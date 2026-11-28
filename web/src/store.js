@@ -17,6 +17,9 @@ export const S = reactive({
   role: 'BA',
   roleName: '',
   acts: [],
+  actor: '',        // 写事实时落账的 actor 字符串（如 DA:zk），来自会话；#15
+  actorDisplay: '', // 给人看的说法：DA · zk / DA · 未记主体
+  selfReported: false, // 主体名是自报的，不是 SSO 认证出来的
   homeTab: 'todo',
   planTab: 'edit',
   editArt: 'prd',
@@ -116,6 +119,15 @@ async function loadActs() {
   S.role = ib.role;
   S.roleName = ib.name;
   S.acts = ib.acts || [];
+  syncActor(ib);
+}
+
+// syncActor 记下「我以谁的身份写事实」（#15）。selfReported 决定页面怎么说：
+// 自报的名字只能写「自报」，不能写成认证过的身份。
+function syncActor(ib) {
+  S.actor = ib.actor || ib.role || '';
+  S.actorDisplay = ib.actorDisplay || S.actor;
+  S.selfReported = !!ib.selfReported;
 }
 
 // 单个 PBC 的投影 + 单元列表 + 通知，按需拉。
@@ -126,6 +138,7 @@ async function loadPbc() {
   S.role = ib.role;
   S.roleName = ib.name;
   S.acts = ib.acts || [];
+  syncActor(ib);
   // 空项目没有交付单元：不拉 /api/state（那需要一个 pbc），状态置空。
   if (!S.pbcId) {
     S.state = null;

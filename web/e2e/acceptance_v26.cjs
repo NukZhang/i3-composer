@@ -1,7 +1,7 @@
 // v2.6 验收：Vue 前端 + 真实 Dapr 后端（端口由 BASE 决定）。
 // 断言「所见即账本」：编排改 digest、验收判定落事实、bug 进 backlog。
 //
-// 断言数：69。依赖顺序：在 v32 之后跑；可与 exec / flow / plan 任意顺序。
+// 断言数：72。依赖顺序：在 v32 之后跑；可与 exec / flow / plan 任意顺序。
 // 试跑类断言按面板上的 data-run（runId）找回自己那一轮，多实例并行也能自证（#61）。
 const { chromium } = require('playwright');
 const fs = require('fs');
@@ -603,6 +603,51 @@ function check(name, ok, detail) {
     back.gate.detail === tgBase.gates.detail &&
     /编排用了名单外的工具/.test(back.text) === (baseOutside.length > 0),
     { put: putBack, gate: back.gate, was: tgBase.gates });
+
+  // ---- 10b. 事实里能追到具体是谁写的（#15） ----
+  // 以前事实的 actor 只有角色（BA/DA/SA），追不到是哪一位。现在切角色时可以填一个
+  // 自报的名字，之后写的事实是 `角色:名字`；旧事实仍是 `BA`，页面上如实写「未记主体」——
+  // 不许拿今天的会话名反填到旧事实上。
+  const subj = 'e2e' + Date.now().toString(36).slice(-5);
+  await page.fill('.actorbox', subj);
+  await page.click('.rolebtn:has-text("PA")');
+  await page.waitForTimeout(600);
+  const actorBefore = await page.evaluate(async (base) => {
+    const j = await fetch(base + '/api/inbox?pbc=qa').then((r) => r.json());
+    return { actor: j.actor || '', selfReported: !!j.selfReported, display: j.actorDisplay || '', role: j.role };
+  }, BASE);
+  // 真写一条事实：批注是 PA 的活（acceptProto），账本里随即多一条 annotation.added，
+  // 不碰别的状态。别用 BA 的接口——那会 403，也证明不了「写成功的事实带主体」。
+  const mkAnn = await page.evaluate(async ([base, subj]) => {
+    const r = await fetch(base + '/api/annotations?pbc=qa', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'actor 验收 ' + subj }),
+    });
+    return { code: r.status, body: await r.json().catch(() => null) };
+  }, [BASE, subj]);
+  const actorAfter = await page.evaluate(async ([base, subjArg]) => {
+    const j = await fetch(base + '/api/facts?pbc=qa').then((r) => r.json());
+    const list = j.facts || [];
+    const mine = list.filter((f) => f.actor === 'PA:' + subjArg);
+    const old = list.find((f) => f.actor === 'BA');
+    return {
+      withSubject: mine.map((f) => ({ type: f.type, actor: f.actor, subject: f.actorSubject, display: f.actorDisplay })).slice(0, 3),
+      old: old ? { actor: old.actor, subject: old.actorSubject, display: old.actorDisplay } : null,
+    };
+  }, [BASE, subj]);
+  check('10b 填了自报名字后，/api/inbox 回的角色带主体（并标明是自报）',
+    actorBefore.actor === 'PA:' + subj && actorBefore.selfReported === true && actorBefore.display === 'PA · ' + subj,
+    actorBefore);
+  check('10b 之后写的事实带主体：账本 actor 是「角色:名字」，解析出 actorSubject',
+    mkAnn.code === 201 && actorAfter.withSubject.some((f) => f.actor === 'PA:' + subj && f.subject === subj),
+    { code: mkAnn.code, body: mkAnn.body, withSubject: actorAfter.withSubject });
+  check('10b 旧事实仍是「BA」，页面说「未记主体」，没有凭空补一个主体（#15 宪法 I）',
+    !actorAfter.old || (actorAfter.old.subject === undefined && actorAfter.old.display === 'BA · 未记主体'),
+    actorAfter.old);
+  // 复原：清空名字再切回 BA，后续断言按旧形状走（不让这一条把账本弄成「每个人都有名字」）。
+  await page.fill('.actorbox', '');
+  await page.click('.rolebtn:has-text("BA")');
+  await page.waitForTimeout(600);
 
   // ---- 11. 验证页不再展示机器自检 ----
   await page.click('.trow.sub2:has-text("验证")');

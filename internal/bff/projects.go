@@ -151,14 +151,14 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, c reqCtx)
 	if err := s.Log.Ensure(r.Context(), projectsLog); err != nil {
 		return err
 	}
-	if _, err := s.Log.Append(r.Context(), projectsLog, store.FactProjectCreated, c.Role.String(), map[string]any{
-		"id": id, "ws": in.Ws, "name": in.Name, "owner": c.Role.String(),
+	if _, err := s.Log.Append(r.Context(), projectsLog, store.FactProjectCreated, c.Actor(), map[string]any{
+		"id": id, "ws": in.Ws, "name": in.Name, "owner": c.Actor(),
 	}); err != nil {
 		return err
 	}
 	// 先写 BRD（0.1 模板），再把项目摘要挂上去：侧栏要显示「待建 / v0.1」。
 	if in.Start == "brd" {
-		if _, err := s.startBRDFor(r.Context(), id, in.Name, c.Role.String()); err != nil {
+		if _, err := s.startBRDFor(r.Context(), id, in.Name, c.Actor()); err != nil {
 			return err
 		}
 	}
@@ -186,7 +186,7 @@ func (s *Server) startBRD(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 	if proj == nil {
 		return fmt.Errorf("%w：项目 %s 不存在", errNotFound, id)
 	}
-	v, err := s.startBRDFor(r.Context(), id, proj.Name, c.Role.String())
+	v, err := s.startBRDFor(r.Context(), id, proj.Name, c.Actor())
 	if err != nil {
 		return err
 	}
@@ -265,7 +265,7 @@ func (s *Server) createWorkspace(w http.ResponseWriter, r *http.Request, c reqCt
 	if err := s.Log.Ensure(r.Context(), projectsLog); err != nil {
 		return err
 	}
-	if _, err := s.Log.Append(r.Context(), projectsLog, store.FactWorkspaceCreated, c.Role.String(), map[string]any{
+	if _, err := s.Log.Append(r.Context(), projectsLog, store.FactWorkspaceCreated, c.Actor(), map[string]any{
 		"id": id, "name": in.Name, "use": in.Use,
 	}); err != nil {
 		return err
@@ -317,7 +317,7 @@ func (s *Server) joinProject(w http.ResponseWriter, r *http.Request, c reqCtx) e
 	if err := s.Log.Ensure(r.Context(), projectsLog); err != nil {
 		return err
 	}
-	if _, err := s.Log.Append(r.Context(), projectsLog, store.FactProjectJoined, c.Role.String(), map[string]any{
+	if _, err := s.Log.Append(r.Context(), projectsLog, store.FactProjectJoined, c.Actor(), map[string]any{
 		"id": cand.ID, "ws": wsID, "name": cand.Name, "owner": cand.Owner, "shared": true,
 		"brd": map[string]any{"v": "v1.0", "file": cand.Name + " · 需求说明书.docx", "size": "1.6 MB", "at": "11-19 10:00"},
 	}); err != nil {
@@ -360,7 +360,7 @@ func (s *Server) joinWorkspace(w http.ResponseWriter, r *http.Request, c reqCtx)
 	if err := s.Log.Ensure(r.Context(), projectsLog); err != nil {
 		return err
 	}
-	if _, err := s.Log.Append(r.Context(), projectsLog, store.FactWorkspaceJoined, c.Role.String(), map[string]any{
+	if _, err := s.Log.Append(r.Context(), projectsLog, store.FactWorkspaceJoined, c.Actor(), map[string]any{
 		"id": cand.ID, "name": cand.Name, "shared": true,
 	}); err != nil {
 		return err

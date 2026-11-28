@@ -122,6 +122,15 @@ function stepMark(st) {
   return st === 'done' ? '✓' : st === 'doing' ? '·' : st === 'blocked' ? '!' : st.human ? '你' : '';
 }
 // 事实类型 → 人可以读懂的一句话。它只是给事实加注释，不新增任何状态。
+// actorText 是事实里「谁写的」的一行字（#15）。
+// 后端已经把 actor 解析成 actorRole / actorSubject 一起发下来，页面不再自己切冒号：
+// 分开切容易和 domain.ParseActor 的口径分叉（主体里可以带冒号）。
+function actorText(f) {
+  if (f.actorUnknown) return '（无法解析：' + f.actor + '）';
+  if (!f.actorRole) return f.actor;
+  return f.actorSubject ? f.actorRole + ' · ' + f.actorSubject : f.actorRole + ' · 未记主体';
+}
+
 function factText(f) {
   return {
     'item.created': '工作项创建',
@@ -310,8 +319,10 @@ function factDetail(f) {
         <span class="mono small" style="color: var(--tx-11); width: 42px">#{{ f.seq }}</span>
         <span class="tag t-gray" style="font-size: 9px">{{ f.type }}</span>
         <span class="muted" style="flex: 1">{{ factText(f) }}<span v-if="factDetail(f)" class="mono small" style="color: var(--tx-11); margin-left: 6px">{{ factDetail(f) }}</span></span>
-        <span class="small muted">{{ f.actor }} · {{ f.at }}</span>
+        <!-- 主体（#15）：有名字写「DA · zk」；旧事实如实写「DA · 未记主体」，不拿今天的会话名反填 -->
+        <span class="small muted" :title="f.actor">{{ actorText(f) }} · {{ f.at }}</span>
         <span v-if="f.actor === 'seed'" class="tag t-gray" style="font-size: 8px">演示数据</span>
+        <span v-if="f.actorUnknown" class="tag t-warn" style="font-size: 8px">actor 解析不了</span>
       </div>
     </div>
   </template>

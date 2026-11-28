@@ -106,10 +106,10 @@ func (s *Server) admitInputs(w http.ResponseWriter, r *http.Request, c reqCtx) e
 	// 补的是输入，不是结论：这里只追加一条 item.admit.inputs，
 	// 不改写历史上已经落下的 item.admitted / item.admit.rejected。
 	// 下一次发起按最新输入重判，上一轮的结论在账本里仍然查得到。
-	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemInputs, c.Role.String(),
+	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemInputs, c.Actor(),
 		map[string]any{
 			"id": c.ItemID, "accept": cleanInputs(in.Accept), "data": cleanInputs(in.Data),
-			"acceptBy": in.AcceptBy, "complyBy": in.ComplyBy, "by": c.Role.String(),
+			"acceptBy": in.AcceptBy, "complyBy": in.ComplyBy, "by": c.Actor(),
 		}); err != nil {
 		return err
 	}

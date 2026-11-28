@@ -52,14 +52,37 @@ function toggleTheme() {
   }
 }
 
+// 自报主体名（#15）：它只是「这一轮是谁在点」，不是身份凭据。
+// 存在 localStorage 里，刷新后还在；服务端不校验它归谁，页面也一直标「自报」。
+const subject = ref('');
+function loadSubject() {
+  try {
+    subject.value = localStorage.getItem('i3-subject') || '';
+  } catch {
+    /* 隐私模式：忽略 */
+  }
+}
+function saveSubject() {
+  try {
+    const v = subject.value.trim().slice(0, 32);
+    subject.value = v;
+    localStorage.setItem('i3-subject', v);
+  } catch {
+    /* 忽略 */
+  }
+}
+
 async function setRole(id) {
   try {
-    const j = await api.setRole(id);
+    const j = await api.setRole(id, subject.value.trim());
     S.role = j.role;
     // /api/role 的响应里已经带了新角色的 acts：当场写进去，别等 refresh() 拉完账本才解锁按钮（#46）。
     // 否则账本一大，「我是谁」已经变了而「我能干什么」还要等近 1 秒。
     S.roleName = j.name;
     S.acts = j.acts || [];
+    S.actor = j.actor || j.role;
+    S.actorDisplay = j.subject ? j.role + ' · ' + j.subject : j.role + ' · 未记主体';
+    S.selfReported = !!j.selfReported;
     toast('已切换为 ' + j.name + ' · 只显示与你有关的待办与确认', 'ok');
   } catch (e) {
     toast(e.message, 'err');
@@ -93,6 +116,7 @@ watch(
 
 let closeStream = null;
 onMounted(() => {
+  loadSubject();
   try {
     light.value = localStorage.getItem('i3-theme') === 'light';
   } catch {
@@ -132,6 +156,17 @@ onUnmounted(() => closeStream && closeStream());
       <svg class="i-moon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M20.5 14.4A8.6 8.6 0 1 1 9.6 3.5a6.9 6.9 0 0 0 10.9 10.9z" /></svg>
     </button>
     <div class="rolebar">
+      <!-- 自报名字（#15）：只影响「写进事实的 actor 带不带主体」，不影响权限。
+           权限永远来自服务端会话里的角色，一个名字不换来任何新动作。 -->
+      <input
+        v-model="subject"
+        class="actorbox"
+        maxlength="32"
+        placeholder="你的名字（自报）"
+        :title="'写事实时会记成 <角色>:<这个名字>；它不是身份凭据，服务端不校验它归谁（#15）'"
+        @change="saveSubject"
+        @blur="saveSubject"
+      />
       <button
         v-for="id in ROLE_IDS"
         :key="id"
@@ -143,7 +178,7 @@ onUnmounted(() => closeStream && closeStream());
         <span v-html="icon('robot', 12)" /> Agent 工厂 {{ S.agents.filter((a) => a.product).length }}
       </button>
     </div>
-    <div class="avatar">{{ (S.roleName || 'BA').slice(0, 2) }}</div>
+    <div class="avatar" :title="S.actorDisplay + (S.selfReported ? '（主体名自报，未认证）' : '（未记主体）')">{{ (S.roleName || 'BA').slice(0, 2) }}</div>
   </div>
 
   <!-- 与账本失联（#55）：保留最后一次成功数据，黄条说明现状，自动重连成功后自己消失 -->

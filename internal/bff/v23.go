@@ -259,10 +259,10 @@ func (s *Server) removeUnit(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		return fmt.Errorf("%w：单元 %s 已经发不过，作废收不掉线上进程——先回滚那个批次", errBadRequest, id)
 	}
 	fact := map[string]any{
-		"id": id, "name": u.Name, "proj": u.Proj, "by": c.Role.String(),
+		"id": id, "name": u.Name, "proj": u.Proj, "by": c.Actor(),
 		"at": time.Now().Format(time.RFC3339), "note": strings.TrimSpace(in.Note),
 	}
-	if _, err := s.Log.Append(r.Context(), unitsLog, store.FactUnitRemoved, c.Role.String(), fact); err != nil {
+	if _, err := s.Log.Append(r.Context(), unitsLog, store.FactUnitRemoved, c.Actor(), fact); err != nil {
 		return err
 	}
 	s.publish(unitsLog, "unit.removed", map[string]any{"id": id})
@@ -372,12 +372,12 @@ func (s *Server) createUnit(w http.ResponseWriter, r *http.Request, c reqCtx) er
 	if reborn {
 		created["reborn"] = true
 	}
-	if _, err := s.Log.Append(r.Context(), unitsLog, store.FactUnitCreated, c.Role.String(), created); err != nil {
+	if _, err := s.Log.Append(r.Context(), unitsLog, store.FactUnitCreated, c.Actor(), created); err != nil {
 		return err
 	}
 	// 单元自己的日志也要有 unit.created：/api/state 的 kind / name / agentId 由此而来。
 	// 同一条写入同时落两处（注册表 + 单元日志），两者都是投影的输出，不会分叉。
-	if _, err := s.Log.Append(r.Context(), in.ID, store.FactUnitCreated, c.Role.String(), map[string]any{
+	if _, err := s.Log.Append(r.Context(), in.ID, store.FactUnitCreated, c.Actor(), map[string]any{
 		"name": in.Name, "kind": k.String(), "agentId": in.AgentID,
 	}); err != nil {
 		return err
@@ -435,9 +435,9 @@ func (s *Server) saveBRD(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	if note == "" {
 		note = "保存 BRD 草稿"
 	}
-	if _, err := s.Log.Append(r.Context(), unitsLog, store.FactBRDSaved, c.Role.String(), map[string]any{
+	if _, err := s.Log.Append(r.Context(), unitsLog, store.FactBRDSaved, c.Actor(), map[string]any{
 		"proj": brdProj(r),
-		"v":    ver, "at": time.Now().Format("01-02 15:04"), "by": c.Role.String(),
+		"v":    ver, "at": time.Now().Format("01-02 15:04"), "by": c.Actor(),
 		"st": "draft", "note": note, "text": in.Text,
 	}); err != nil {
 		return err
@@ -574,7 +574,7 @@ func (s *Server) agentEval(w http.ResponseWriter, r *http.Request, c reqCtx) err
 		Ver: ver, Pass: in.Pass, Total: in.Total, Cost: in.Cost, P50: in.P50, P95: in.P95, Tok: in.Tok,
 		Digest: a.BuiltDigest,
 	}
-	if _, err := s.Log.Append(r.Context(), agentsLog, store.FactAgentEvalRun, c.Role.String(), map[string]any{
+	if _, err := s.Log.Append(r.Context(), agentsLog, store.FactAgentEvalRun, c.Actor(), map[string]any{
 		"agentId": a.ID, "run": run,
 	}); err != nil {
 		return err
@@ -612,7 +612,7 @@ func (s *Server) agentBaseline(w http.ResponseWriter, r *http.Request, c reqCtx)
 	if !found {
 		return fmt.Errorf("%w：运行 %s 不存在", errBadRequest, in.RunID)
 	}
-	if _, err := s.Log.Append(r.Context(), agentsLog, store.FactAgentBaseline, c.Role.String(), map[string]any{
+	if _, err := s.Log.Append(r.Context(), agentsLog, store.FactAgentBaseline, c.Actor(), map[string]any{
 		"agentId": a.ID, "runId": in.RunID,
 	}); err != nil {
 		return err
@@ -646,7 +646,7 @@ func (s *Server) agentPublish(w http.ResponseWriter, r *http.Request, c reqCtx) 
 		return fmt.Errorf("%w：Agent 四闸未过：%s", errBadRequest, strings.Join(bad, "、"))
 	}
 	a.EnsureDigest()
-	if _, err := s.Log.Append(r.Context(), agentsLog, store.FactAgentPublish, c.Role.String(), map[string]any{
+	if _, err := s.Log.Append(r.Context(), agentsLog, store.FactAgentPublish, c.Actor(), map[string]any{
 		"agentId": a.ID, "ver": a.Ver, "digest": a.Digest, "tag": "v" + a.Ver,
 		"at": time.Now().Format("01-02 15:04"),
 	}); err != nil {
@@ -691,7 +691,7 @@ func (s *Server) agentRollout(w http.ResponseWriter, r *http.Request, c reqCtx) 
 	if a.Rollout == 0 && in.Pct != 10 {
 		return fmt.Errorf("%w：首发只能从 10%% 开始", errBadRequest)
 	}
-	if _, err := s.Log.Append(r.Context(), agentsLog, store.FactAgentRollout, c.Role.String(), map[string]any{
+	if _, err := s.Log.Append(r.Context(), agentsLog, store.FactAgentRollout, c.Actor(), map[string]any{
 		"agentId": a.ID, "pct": in.Pct,
 	}); err != nil {
 		return err
@@ -724,7 +724,7 @@ func (s *Server) agentRollback(w http.ResponseWriter, r *http.Request, c reqCtx)
 			break
 		}
 	}
-	if _, err := s.Log.Append(r.Context(), agentsLog, store.FactAgentRollback, c.Role.String(), map[string]any{
+	if _, err := s.Log.Append(r.Context(), agentsLog, store.FactAgentRollback, c.Actor(), map[string]any{
 		"agentId": a.ID, "to": to,
 	}); err != nil {
 		return err
@@ -762,7 +762,7 @@ func (s *Server) svcVerify(w http.ResponseWriter, r *http.Request, c reqCtx) err
 	if !found {
 		return fmt.Errorf("%w：%s", errNotFound, c.ItemID)
 	}
-	if _, err := s.Log.Append(r.Context(), c.ItemID, store.FactSvcVerified, c.Role.String(), in); err != nil {
+	if _, err := s.Log.Append(r.Context(), c.ItemID, store.FactSvcVerified, c.Actor(), in); err != nil {
 		return err
 	}
 	s.publish(c.ItemID, "svc.verified", map[string]any{"pass": in.Pass, "total": in.Total})
@@ -784,7 +784,19 @@ func (s *Server) facts(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	}
 	out := make([]map[string]any, 0, len(facts))
 	for _, f := range facts {
-		m := map[string]any{"seq": f.Seq, "at": f.At, "type": f.Type, "actor": f.Actor}
+		// actor 是账本原文；actorRole / actorSubject / actorDisplay 是解析结果（#15），
+		// 页面据此说「DA · zk」还是「DA · 未记主体」，不用在前端再猜一遍格式。
+		a := domain.ParseActor(f.Actor)
+		m := map[string]any{
+			"seq": f.Seq, "at": f.At, "type": f.Type,
+			"actor": f.Actor, "actorRole": a.Role, "actorDisplay": a.Display(),
+		}
+		if a.Subject != "" {
+			m["actorSubject"] = a.Subject
+		}
+		if a.Bad {
+			m["actorUnknown"] = true
+		}
 		// 试跑事实带上「kb 节点这轮拿到了什么 query」，0 篇时靠它分清
 		// 「没读到输入」和「没召回」——只给类型名，失败详情还得去翻别处（#33）。
 		if f.Type == store.FactAgentTrial {
@@ -890,7 +902,7 @@ func (s *Server) saveDraft(w http.ResponseWriter, r *http.Request, c reqCtx) err
 	} else {
 		ver.MD = in.Text
 	}
-	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactArtifactDrafted, c.Role.String(), ver); err != nil {
+	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactArtifactDrafted, c.Actor(), ver); err != nil {
 		return err
 	}
 	s.publish(c.PBC, "artifact.drafted", map[string]any{"artifact": string(t), "version": nv})
@@ -940,8 +952,8 @@ func (s *Server) addAnnotation(w http.ResponseWriter, r *http.Request, c reqCtx)
 	if strings.TrimSpace(in.Text) == "" {
 		return fmt.Errorf("%w：批注内容不能为空", errBadRequest)
 	}
-	in.By, in.At = c.Role.String(), time.Now().Format("01-02 15:04")
-	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactAnnotationAdded, c.Role.String(), in); err != nil {
+	in.By, in.At = c.Actor(), time.Now().Format("01-02 15:04")
+	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactAnnotationAdded, c.Actor(), in); err != nil {
 		return err
 	}
 	s.publish(c.PBC, "annotation.added", nil)
@@ -975,8 +987,16 @@ func (s *Server) inbox(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	// 页面顶部要如实显示「我以谁的身份写事实」（#15）：actor 是落账字符串，
+	// actorDisplay 是给人看的说法（有主体 / 未记主体），selfReported 标明
+	// 这个名字是自报的、不是认证过的身份。
+	a := c.Author
+	if a.Role == "" {
+		a = domain.ParseActor(string(c.Role))
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"role": c.Role, "name": roleNames[c.Role], "acts": roleActs[c.Role], "items": out,
+		"actor": a.String(), "actorDisplay": a.Display(), "selfReported": a.Subject != "",
 	})
 	return nil
 }

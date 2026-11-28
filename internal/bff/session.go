@@ -17,6 +17,8 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+
+	"github.com/zhangkun/i3-composer/internal/domain"
 )
 
 // Role 是四个真人角色。
@@ -73,8 +75,13 @@ func (r Role) Can(a Act) bool {
 
 // ---------- 会话 ----------
 
-// Sessions 是签名 cookie 会话。存的是角色，不是身份凭据——
-// 真接入 SSO 时只需把 role 换成 token 解析结果，Can() 一行不动。
+// Sessions 是签名 cookie 会话。存的是角色 + 自报的主体名，不是身份凭据——
+// 真接入 SSO 时只需把这段换成 token 解析结果，Can() 一行不动。
+//
+// 主体名（#15）：cookie 里多带一段 subject，来自「切角色时自己填的名字」。
+// 它**不是身份**——服务端不校验这个人是不是 zk，谁填什么就记什么。
+// 所以事实里写的是 `DA:zk` 而不是 `zk`，且页面上写「自报」二字，
+// 不把它冒充成 SSO 出来的凭据。
 type Sessions struct {
 	key []byte
 }
@@ -90,9 +97,16 @@ func NewSessions(key []byte) *Sessions {
 
 const sessionCookie = "i3_sess"
 
-// Issue 写入会话 cookie。
-func (s *Sessions) Issue(w http.ResponseWriter, r Role) {
+// Issue 写入会话 cookie：第一段是角色（旧格式，只有角色时字节不变），
+// 第二段是自报的主体名（可空）。
+func (s *Sessions) Issue(w http.ResponseWriter, r Role) { s.IssueAs(w, r, "") }
+
+// IssueAs 写入会话 cookie 并带上自报主体名。
+func (s *Sessions) IssueAs(w http.ResponseWriter, r Role, subject string) {
 	v := base64.RawURLEncoding.EncodeToString([]byte(r))
+	if subject = strings.TrimSpace(subject); subject != "" {
+		v = base64.RawURLEncoding.EncodeToString([]byte(string(r) + ":" + subject))
+	}
 	sig := s.sign(v)
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookie,
@@ -104,28 +118,44 @@ func (s *Sessions) Issue(w http.ResponseWriter, r Role) {
 	})
 }
 
+// Who 读会话主体。没有会话或签名不符时返回默认 BA、无主体
+// （只读视角的起点，也是旧 cookie 的形状）。
+func (s *Sessions) Who(req *http.Request) domain.Actor {
+	r, sub := s.read(req)
+	if sub == "" {
+		return domain.Actor{Raw: string(r), Role: string(r)}
+	}
+	return domain.Actor{Raw: string(r) + ":" + sub, Role: string(r), Subject: sub}
+}
+
 // Get 读会话角色。没有或签名不符时返回默认 BA（只读视角的起点）。
 func (s *Sessions) Get(req *http.Request) Role {
+	r, _ := s.read(req)
+	return r
+}
+
+func (s *Sessions) read(req *http.Request) (Role, string) {
 	c, err := req.Cookie(sessionCookie)
 	if err != nil {
-		return RoleBA
+		return RoleBA, ""
 	}
 	parts := strings.SplitN(c.Value, ".", 2)
 	if len(parts) != 2 {
-		return RoleBA
+		return RoleBA, ""
 	}
 	if !hmac.Equal([]byte(s.sign(parts[0])), []byte(parts[1])) {
-		return RoleBA
+		return RoleBA, ""
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
-		return RoleBA
+		return RoleBA, ""
 	}
-	r := Role(raw)
+	roleStr, sub, _ := strings.Cut(string(raw), ":")
+	r := Role(roleStr)
 	if !r.Valid() {
-		return RoleBA
+		return RoleBA, ""
 	}
-	return r
+	return r, strings.TrimSpace(sub)
 }
 
 func (s *Sessions) sign(v string) string {

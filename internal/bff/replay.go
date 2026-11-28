@@ -20,11 +20,18 @@ import (
 // 窗口的右端是 tag.created 的 seq，包含它自己。
 
 // replayFact 是回放窗口里的一条事实，只给查询用的标量。
+//
+// Actor 是账本原文（一字不改）；actorRole / actorSubject / actorUnknown
+// 是解析结果（#15）——页面据此说「DA · zk」还是「DA · 未记主体」，
+// 不用在前端再猜一遍格式。
 type replayFact struct {
-	Seq   int    `json:"seq"`
-	At    string `json:"at"`
-	Type  string `json:"type"`
-	Actor string `json:"actor"`
+	Seq          int    `json:"seq"`
+	At           string `json:"at"`
+	Type         string `json:"type"`
+	Actor        string `json:"actor"`
+	ActorRole    string `json:"actorRole"`
+	ActorSubject string `json:"actorSubject,omitempty"`
+	ActorUnknown bool   `json:"actorUnknown,omitempty"`
 }
 
 // replayView 是回放结果。
@@ -128,7 +135,11 @@ func (s *Server) replay(w http.ResponseWriter, r *http.Request, c reqCtx) error 
 		out.Tags = []string{}
 	}
 	for _, f := range store.UpTo(facts, taggedAt) {
-		out.Facts = append(out.Facts, replayFact{Seq: f.Seq, At: f.At, Type: f.Type, Actor: f.Actor})
+		a := domain.ParseActor(f.Actor)
+		out.Facts = append(out.Facts, replayFact{
+			Seq: f.Seq, At: f.At, Type: f.Type,
+			Actor: f.Actor, ActorRole: a.Role, ActorSubject: a.Subject, ActorUnknown: a.Bad,
+		})
 	}
 	// 闸优先用当时落账的那组；没有就如实说没有，绝不拿今天的账本重算当当时。
 	for _, e := range v.GateEvals {

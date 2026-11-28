@@ -50,7 +50,7 @@ func (s *Server) agentFlow(w http.ResponseWriter, r *http.Request, c reqCtx) err
 	if err := in.Flow.Valid(); err != nil {
 		return fmt.Errorf("%w：%v", errBadRequest, err)
 	}
-	if _, err := s.Log.Append(r.Context(), agentsLog, store.FactAgentFlowSaved, c.Role.String(), map[string]any{
+	if _, err := s.Log.Append(r.Context(), agentsLog, store.FactAgentFlowSaved, c.Actor(), map[string]any{
 		"agentId": a.ID, "flow": in.Flow,
 	}); err != nil {
 		return err
@@ -97,7 +97,7 @@ func (s *Server) agentBuild(w http.ResponseWriter, r *http.Request, c reqCtx) er
 	if err != nil {
 		return fmt.Errorf("%w：%v", errBadRequest, err)
 	}
-	if _, err := s.Log.Append(r.Context(), agentsLog, store.FactAgentBuilt, c.Role.String(), map[string]any{
+	if _, err := s.Log.Append(r.Context(), agentsLog, store.FactAgentBuilt, c.Actor(), map[string]any{
 		"agentId": a.ID, "ver": ver, "digest": a.Digest,
 	}); err != nil {
 		return err
@@ -203,20 +203,20 @@ func (s *Server) agentTrial(w http.ResponseWriter, r *http.Request, c reqCtx) er
 	// 反过来的话，中途崩了就会出现「有结论、不知道它读的是哪一版库」——
 	// 这正是评测失败没法归因到「没召回」的原因。
 	for _, asm := range trial.Assemblies {
-		if _, err := s.Log.Append(r.Context(), agentsLog, store.FactContextAssembled, c.Role.String(),
+		if _, err := s.Log.Append(r.Context(), agentsLog, store.FactContextAssembled, c.Actor(),
 			map[string]any{"agentId": a.ID, "assembly": asm, "at": at}); err != nil {
 			return err
 		}
 	}
 	runID := strings.TrimSpace(in.RunID)
 	fact := map[string]any{
-		"agentId": a.ID, "trial": trial, "at": at, "by": c.Role.String(), "source": trial.Source,
+		"agentId": a.ID, "trial": trial, "at": at, "by": c.Actor(), "source": trial.Source,
 	}
 	// 调用方没给 runId 就不落这个键：老账本与外部提交的结果都没有它，重放时按空处理（#61）。
 	if runID != "" {
 		fact["runId"] = runID
 	}
-	if _, err := s.Log.Append(r.Context(), agentsLog, store.FactAgentTrial, c.Role.String(), fact); err != nil {
+	if _, err := s.Log.Append(r.Context(), agentsLog, store.FactAgentTrial, c.Actor(), fact); err != nil {
 		return err
 	}
 	s.publish(agentsLog, "agent.trial.run", map[string]any{"id": a.ID})
@@ -337,7 +337,7 @@ func (s *Server) agentCase(w http.ResponseWriter, r *http.Request, c reqCtx) err
 	if in.OK != nil {
 		cse.OK = *in.OK
 	}
-	if _, err := s.Log.Append(r.Context(), agentsLog, store.FactAgentCase, c.Role.String(), map[string]any{
+	if _, err := s.Log.Append(r.Context(), agentsLog, store.FactAgentCase, c.Actor(), map[string]any{
 		"agentId": a.ID, "case": cse,
 	}); err != nil {
 		return err
@@ -370,7 +370,7 @@ func (s *Server) kbDispatch(w http.ResponseWriter, r *http.Request, c reqCtx) er
 	if a.KB.Issues[idx].Dispatched {
 		return fmt.Errorf("%w：这条问题单已经派过了", errBadRequest)
 	}
-	if _, err := s.Log.Append(r.Context(), agentsLog, store.FactKBIssue, c.Role.String(), map[string]any{
+	if _, err := s.Log.Append(r.Context(), agentsLog, store.FactKBIssue, c.Actor(), map[string]any{
 		"agentId": a.ID, "idx": idx,
 	}); err != nil {
 		return err
@@ -429,8 +429,8 @@ func (s *Server) checkDecide(w http.ResponseWriter, r *http.Request, c reqCtx) e
 		return fmt.Errorf("%w：验收项 %s", errNotFound, c.ItemID)
 	}
 	now := time.Now().Format("01-02 15:04")
-	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactCheckDecided, c.Role.String(), map[string]any{
-		"id": cur.ID, "st": in.ST, "at": now, "by": c.Role.String(),
+	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactCheckDecided, c.Actor(), map[string]any{
+		"id": cur.ID, "st": in.ST, "at": now, "by": c.Actor(),
 	}); err != nil {
 		return err
 	}
@@ -438,9 +438,9 @@ func (s *Server) checkDecide(w http.ResponseWriter, r *http.Request, c reqCtx) e
 	if in.ST == domain.CheckFail {
 		d := domain.Defect{
 			ID: domain.NextDefectID(v.Defects), PBC: c.PBC, AC: cur.ID,
-			T: in.Title, Sev: in.Sev, Steps: in.Steps, At: now, By: c.Role.String(),
+			T: in.Title, Sev: in.Sev, Steps: in.Steps, At: now, By: c.Actor(),
 		}
-		if _, err := s.Log.Append(r.Context(), c.PBC, store.FactDefect, c.Role.String(), d); err != nil {
+		if _, err := s.Log.Append(r.Context(), c.PBC, store.FactDefect, c.Actor(), d); err != nil {
 			return err
 		}
 		bug = &d
@@ -454,13 +454,13 @@ func (s *Server) checkDecide(w http.ResponseWriter, r *http.Request, c reqCtx) e
 		it := store.Item{
 			ID: id, Title: "修复：" + in.Title, PT: 2, St: "todo", Owner: "—", Kind: "Story",
 			PBC: c.PBC, Type: "defect", Mode: "fast", Env: "test", Run: "idea",
-			By: string(c.Role), At: now,
+			By: c.Actor(), At: now,
 		}
-		if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemCreated, c.Role.String(), it); err != nil {
+		if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemCreated, c.Actor(), it); err != nil {
 			return err
 		}
 		s.publish(c.PBC, "defect.created", map[string]any{
-			"id": d.ID, "ac": d.AC, "item": id, "by": c.Role.String(),
+			"id": d.ID, "ac": d.AC, "item": id, "by": c.Actor(),
 		})
 	}
 	s.publish(c.PBC, "check.decided", map[string]any{"id": cur.ID, "st": in.ST})
@@ -571,8 +571,8 @@ func (s *Server) verifyChat(w http.ResponseWriter, r *http.Request, c reqCtx) er
 	// 问与答一起落账：这一轮没跑通就一条都不落，账本上不会留下
 	// 「客户问过、AI 答过」的假记录（拒绝时事实是零）。
 	now := time.Now().Format("01-02 15:04")
-	if _, err := s.Log.Append(r.Context(), c.ItemID, store.FactVerifyChat, c.Role.String(), map[string]any{
-		"who": "me", "t": in.Text, "at": now, "by": c.Role.String(), "from": "customer",
+	if _, err := s.Log.Append(r.Context(), c.ItemID, store.FactVerifyChat, c.Actor(), map[string]any{
+		"who": "me", "t": in.Text, "at": now, "by": c.Actor(), "from": "customer",
 	}); err != nil {
 		return err
 	}

@@ -87,6 +87,7 @@ type harness struct {
 	fake *fakeDapr
 	st   *store.Store
 	ds   *httptest.Server // sidecar 的替身：要给另一份 Server 接线时用
+	b    *Server          // 测会话主体（#15）时要拿它自己那套 Sessions 签发 cookie
 }
 
 func newHarness(t *testing.T) *harness {
@@ -100,7 +101,7 @@ func newHarness(t *testing.T) *harness {
 	st.Notify = b.NotifyChange
 	s := httptest.NewServer(b.Handler())
 	t.Cleanup(s.Close)
-	return &harness{srv: s, fake: f, st: st, ds: ds}
+	return &harness{srv: s, fake: f, st: st, ds: ds, b: b}
 }
 
 // registerUnit 在 units 注册表里登记一个单元：/api/state 只对登记过的 id 出投影（#43）。

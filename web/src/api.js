@@ -69,7 +69,8 @@ export const api = {
   inbox: () => request('/api/inbox'),
 
   // 写（角色来自服务端会话 cookie）
-  setRole: (role) => request('/api/role', { method: 'POST', body: JSON.stringify({ role }) }),
+  // subject 是自报的主体名（#15）：填了之后写进账本的事实是 `DA:zk`，不填还是 `DA`。
+  setRole: (role, subject) => request('/api/role', { method: 'POST', body: JSON.stringify({ role, subject: subject || '' }) }),
   createTask: (pbc, body) => request('/api/tasks' + q(pbc), { method: 'POST', body: JSON.stringify(body) }),
   runItem: (id, pbc) => request('/api/items/' + encodeURIComponent(id) + '/run' + q(pbc), { method: 'POST' }),
   // 准入被拒后补输入：验收口径 / 数据范围 / 责任人。发起时重判。

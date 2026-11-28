@@ -20,6 +20,14 @@ const defects = computed(() => (S.state && S.state.defects) || []);
 const chats = computed(() => (S.state && S.state.chats) || []);
 const can = (a) => (S.acts || []).includes(a);
 
+// actorText 是回放事实里「谁写的」那一行（#15）。解析口径在服务端
+// （domain.ParseActor），页面只负责把三种情况说清楚。
+function actorText(f) {
+  if (f.actorUnknown) return '（无法解析：' + f.actor + '）';
+  if (!f.actorRole) return f.actor;
+  return f.actorSubject ? f.actorRole + ' · ' + f.actorSubject : f.actorRole + ' · 未记主体';
+}
+
 const idx = computed(() => Math.min(S.vIdx || 0, Math.max(0, checks.value.length - 1)));
 const cur = computed(() => checks.value[idx.value] || null);
 const done = computed(() => checks.value.filter((c) => c.st !== 'todo').length);
@@ -331,7 +339,8 @@ function pushDefect(d) {
           <div v-for="f in replay.facts" :key="f.seq" class="replay-fact">
             <span class="mono small muted">#{{ f.seq }}</span>
             <span class="tag t-gray" style="font-size: 9px">{{ f.type }}</span>
-            <span class="small muted">{{ f.actor }} · {{ f.at }}</span>
+            <span class="small muted" :title="f.actor">{{ actorText(f) }} · {{ f.at }}</span>
+            <span v-if="f.actorUnknown" class="tag t-warn" style="font-size: 8px">actor 解析不了</span>
           </div>
         </div>
       </div>

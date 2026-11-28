@@ -157,6 +157,19 @@ type reqCtx struct {
 	Role   Role
 	PBC    string
 	ItemID string
+	// Author 是这次请求的主体（角色 + 自报主体名，#15）。写事实时用它，
+	// 而不是 Role.String()——后者只写得出角色，追不到是谁。
+	Author domain.Actor
+}
+
+// Actor 是写事实用的 actor 字符串。没有自报主体时与旧的 string(Role)
+// 完全一致，所以没填名字的账本字节不变。
+func (c reqCtx) Actor() string {
+	if c.Author.Role == "" {
+		// 不经 wrap 的调用点没有 Author，退回角色，与 #15 之前一致。
+		return string(c.Role)
+	}
+	return c.Author.String()
 }
 
 type handler func(http.ResponseWriter, *http.Request, reqCtx) error
@@ -169,7 +182,7 @@ func (s *Server) wrap(h handler) http.HandlerFunc {
 		if pbc == "" {
 			pbc = "fee" // 单 PBC 阶段的默认；多 PBC 时由前端显式带
 		}
-		ctx := reqCtx{Role: role, PBC: pbc, ItemID: r.PathValue("id")}
+		ctx := reqCtx{Role: role, PBC: pbc, ItemID: r.PathValue("id"), Author: s.Sess.Who(r)}
 		if err := h(w, r, ctx); err != nil {
 			// sidecar 失联不是「服务写错了」，是「现在读不到账本」（#55）：
 			// 回 503 + retryable，客户端据此保留上一份投影、稍后自动重试，
@@ -320,11 +333,16 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 		head = v.Commits[0].No
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"role":  c.Role,
-		"name":  roleNames[c.Role],
-		"acts":  roleActs[c.Role],
-		"pbc":   c.PBC,
-		"items": all,
+		"role": c.Role,
+		"name": roleNames[c.Role],
+		"acts": roleActs[c.Role],
+		// 会话主体（#15）：actor 是写事实时会落进去的那个字符串，
+		// selfReported 表示它是自报的名字，不是 SSO 认证出来的身份。
+		"actor":        c.Actor(),
+		"actorDisplay": c.Author.Display(),
+		"selfReported": c.Author.Subject != "",
+		"pbc":          c.PBC,
+		"items":        all,
 		"progress": map[string]any{
 			"pbc":     c.PBC,
 			"head":    head,
@@ -413,9 +431,9 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		Type: in.Type, Mode: in.Mode, Env: in.Env, Run: "idea",
 		Accept: in.Accept, Data: in.Data,
 		AcceptBy: strings.TrimSpace(in.AcceptBy), ComplyBy: strings.TrimSpace(in.ComplyBy),
-		By: string(c.Role), At: time.Now().Format("01-02 15:04"),
+		By: c.Actor(), At: time.Now().Format("01-02 15:04"),
 	}
-	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemCreated, string(c.Role), it); err != nil {
+	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemCreated, c.Actor(), it); err != nil {
 		return err
 	}
 	s.publish(c.PBC, "item.created", map[string]any{"id": id, "title": in.Title})
@@ -554,8 +572,8 @@ func (s *Server) runItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 			reasons = append(reasons, fmt.Sprintf("%s：%s；找 %s；%s", r.Label, r.Missing, r.Ask, r.Fix))
 		}
 		// 拒绝也要留痕：账本记「谁在什么时候被哪几项挡住」，页面才解释得清。
-		if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemAdmitRejected, c.Role.String(),
-			map[string]any{"id": it.ID, "reasons": reasons, "by": c.Role.String()}); err != nil {
+		if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemAdmitRejected, c.Actor(),
+			map[string]any{"id": it.ID, "reasons": reasons, "by": c.Actor()}); err != nil {
 			return err
 		}
 		s.publish(c.PBC, "item.admit.rejected", map[string]any{"id": it.ID})
@@ -581,13 +599,13 @@ func (s *Server) runItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	if err != nil {
 		return err
 	}
-	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemAdmitted, c.Role.String(),
-		map[string]any{"id": it.ID, "waivers": adm.Waivers, "by": c.Role.String()}); err != nil {
+	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemAdmitted, c.Actor(),
+		map[string]any{"id": it.ID, "waivers": adm.Waivers, "by": c.Actor()}); err != nil {
 		return err
 	}
 	s.publish(c.PBC, "item.admitted", map[string]any{"id": it.ID, "waivers": len(adm.Waivers)})
 	// 先记一条起始事实，让投影立刻显示 running，不必等 activity 回来。
-	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemRunStarted, c.Role.String(),
+	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemRunStarted, c.Actor(),
 		map[string]any{"id": it.ID}); err != nil {
 		return err
 	}
@@ -625,11 +643,11 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request, c reqCtx) error 
 
 	// 把决定记成事实（先落账，再唤醒），再作为外部事件送给 workflow。
 	// 顺序不能反：先唤醒后落账，若落账失败，人看到「已发布」但账本里没有。
-	payload := map[string]any{"id": it.ID, "approve": in.Approve, "by": string(c.Role), "note": in.Note}
-	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactPublishDecided, string(c.Role), payload); err != nil {
+	payload := map[string]any{"id": it.ID, "approve": in.Approve, "by": c.Actor(), "note": in.Note}
+	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactPublishDecided, c.Actor(), payload); err != nil {
 		return err
 	}
-	ans := wf.Answer{Approve: in.Approve, By: string(c.Role), Note: in.Note}
+	ans := wf.Answer{Approve: in.Approve, By: c.Actor(), Note: in.Note}
 	if err := s.Dapr.RaiseEvent(r.Context(), s.Comp, s.instanceID(c.PBC+"_"+it.ID), wf.EventPublish, ans); err != nil {
 		return err
 	}
@@ -639,9 +657,14 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request, c reqCtx) error 
 }
 
 // setRole 切换会话角色。角色是会话级的，不写进账本。
+//
+// subject（#15，可选）是自报的主体名：填了之后写进事实的是 `DA:zk`，
+// 不填就还是 `DA`（旧行为，账本字节不变）。它**不是身份凭据**——
+// 服务端不校验这个名字归谁，页面上也标「自报」。
 func (s *Server) setRole(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	var in struct {
-		Role string `json:"role"`
+		Role    string `json:"role"`
+		Subject string `json:"subject"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&in); err != nil {
 		return fmt.Errorf("%w：%v", errBadRequest, err)
@@ -650,8 +673,23 @@ func (s *Server) setRole(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	if !nr.Valid() {
 		return fmt.Errorf("%w：未知角色 %q", errBadRequest, in.Role)
 	}
-	s.Sess.Issue(w, nr)
-	writeJSON(w, http.StatusOK, map[string]any{"role": nr, "name": roleNames[nr], "acts": roleActs[nr]})
+	// 主体名校验收到 domain.Author：角色段不许带冒号、主体不许带换行。
+	// 长度上限 32：它要进每一条事实的 actor 字段，不能让人把一句话写进去。
+	sub := strings.TrimSpace(in.Subject)
+	if len([]rune(sub)) > 32 {
+		return fmt.Errorf("%w：主体名最多 32 个字", errBadRequest)
+	}
+	actorStr, err := domain.Author(string(nr), sub)
+	if err != nil {
+		return fmt.Errorf("%w：%v", errBadRequest, err)
+	}
+	s.Sess.IssueAs(w, nr, sub)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"role": nr, "name": roleNames[nr], "acts": roleActs[nr],
+		"actor": actorStr, "subject": sub,
+		// selfReported 让前端不说谎：这个主体名是自报的，不是 SSO 认证出来的。
+		"selfReported": sub != "",
+	})
 	return nil
 }
 

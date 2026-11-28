@@ -167,18 +167,18 @@ func (s *Server) tagUnit(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	// 回放时以 tag.created 的 seq 为界，切出来的窗口里必然含这组闸；
 	// 反过来先落 tag 再补证据，中间崩一次就会出现「有 tag、没依据」的账。
 	ev := store.GateEvaluation{Tag: tag, Commit: head.No, Gates: gates,
-		Checks: checkSummary(v.Checks), By: string(c.Role)}
+		Checks: checkSummary(v.Checks), By: c.Actor()}
 	if v.Test != nil {
 		t := *v.Test
 		ev.Test = &t
 	}
-	if _, err := s.Log.Append(r.Context(), id, store.FactGateEvaluated, string(c.Role), ev); err != nil {
+	if _, err := s.Log.Append(r.Context(), id, store.FactGateEvaluated, c.Actor(), ev); err != nil {
 		return err
 	}
 	p := map[string]any{
-		"tag": tag, "commit": head.No, "treeSha": head.TreeSHA, "digest": head.Digest, "by": string(c.Role),
+		"tag": tag, "commit": head.No, "treeSha": head.TreeSHA, "digest": head.Digest, "by": c.Actor(),
 	}
-	if _, err := s.Log.Append(r.Context(), id, store.FactTagCreated, string(c.Role), p); err != nil {
+	if _, err := s.Log.Append(r.Context(), id, store.FactTagCreated, c.Actor(), p); err != nil {
 		return err
 	}
 	s.publish(id, "tag.created", map[string]any{"pbc": id, "tag": tag, "commit": head.No})
@@ -436,14 +436,14 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	id := s.nextBatchID(r.Context(), proj)
 	b := store.ReleaseBatch{
 		ID: id, Proj: proj, Env: in.Env, Mode: in.Mode, Units: locked,
-		By: string(c.Role), At: stampNow(), Status: "active",
+		By: c.Actor(), At: stampNow(), Status: "active",
 	}
 	// 批次在公共账本里：单元自己的账本也要先存在（失败的单元同样要有撤销事实可落）。
 	rel := s.sharedLog()
 	if err := rel.Ensure(r.Context(), releasesLog); err != nil {
 		return err
 	}
-	if _, err := rel.Append(r.Context(), releasesLog, store.FactReleaseBatch, string(c.Role), b); err != nil {
+	if _, err := rel.Append(r.Context(), releasesLog, store.FactReleaseBatch, c.Actor(), b); err != nil {
 		return err
 	}
 	// fail 收尾一次失败：停进程、逐条撤销已落的部署事实、把批次标成 failed，然后把原因报给调用方。
@@ -456,7 +456,7 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 			s.Pipe.Stop(l.ID, in.Env)
 			// 撤销事实落在单元自己的账本里（部署事实就在那儿）；落不进去就如实报，不吞。
 			rb := map[string]any{"url": l.URL, "batch": id, "reason": reason, "at": stampNow()}
-			if _, err := s.Log.Append(r.Context(), l.ID, store.FactDeployRolledback, string(c.Role), rb); err != nil {
+			if _, err := s.Log.Append(r.Context(), l.ID, store.FactDeployRolledback, c.Actor(), rb); err != nil {
 				slog.Warn("发布失败后撤销部署事实没落账", "unit", l.ID, "url", l.URL, "err", err)
 			}
 			// 头号嫌疑自查：fail 之前同 pbc 的旧 env 进程有没有被收掉。
@@ -466,7 +466,7 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 			}
 			l.Status = "rolledback"
 		}
-		if _, err := rel.Append(r.Context(), releasesLog, store.FactReleaseFailed, string(c.Role),
+		if _, err := rel.Append(r.Context(), releasesLog, store.FactReleaseFailed, c.Actor(),
 			map[string]any{"id": id, "reason": reason, "at": stampNow()}); err != nil {
 			slog.Warn("批次失败事实没落账", "batch", id, "err", err)
 		}
@@ -496,11 +496,11 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 		// 部署事实落在单元自己的账本里：这条线的「谁在哪个环境、部署了哪个字节」可查。
 		// batch 让每条部署都能被某个批次认领——这是 #41 里那些「无批次引用的 success」不再出现的原因。
 		d := store.Deploy{ID: "release", Tag: l.Tag, Commit: l.Commit, URL: out.URL, Env: in.Env,
-			At: stampNow(), By: string(c.Role), Status: "success", Batch: id}
-		if _, err := s.Log.Append(r.Context(), l.ID, store.FactDeploySucceeded, string(c.Role), d); err != nil {
+			At: stampNow(), By: c.Actor(), Status: "success", Batch: id}
+		if _, err := s.Log.Append(r.Context(), l.ID, store.FactDeploySucceeded, c.Actor(), d); err != nil {
 			return fail("部署 " + l.Name + " 已起进程，但部署事实没落进账本：" + err.Error())
 		}
-		if _, err := rel.Append(r.Context(), releasesLog, store.FactReleaseProgress, string(c.Role),
+		if _, err := rel.Append(r.Context(), releasesLog, store.FactReleaseProgress, c.Actor(),
 			map[string]any{"id": id, "unit": l.ID, "url": out.URL, "at": stampNow()}); err != nil {
 			// progress 只是「这一批已经上到第几个」，丢了不影响真相（部署事实 + 批次都在）；
 			// 但账本不全会让人以为没上，宁可让发布失败、由人决定重发。
@@ -521,7 +521,7 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 		}
 		reason := "批次上线复核：地址不再应答"
 		rb := map[string]any{"url": l.URL, "batch": id, "reason": reason, "at": stampNow()}
-		if _, err := s.Log.Append(r.Context(), l.ID, store.FactDeployLost, string(c.Role), rb); err != nil {
+		if _, err := s.Log.Append(r.Context(), l.ID, store.FactDeployLost, c.Actor(), rb); err != nil {
 			slog.Warn("部署进程不见了，deploy.lost 没落账", "unit", l.ID, "url", l.URL, "err", err)
 		}
 		l.Status = "lost"
@@ -568,7 +568,7 @@ func (s *Server) rollback(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 			s.Pipe.Stop(u.ID, b.Env)
 			// 回滚同样要撤销单元账本里的那条部署事实：否则单元账本永远停在「成功上线」（#41）。
 			rb := map[string]any{"url": u.URL, "batch": b.ID, "reason": "整批回滚：" + in.Note, "at": stampNow()}
-			if _, err := s.Log.Append(r.Context(), u.ID, store.FactDeployRolledback, string(c.Role), rb); err != nil {
+			if _, err := s.Log.Append(r.Context(), u.ID, store.FactDeployRolledback, c.Actor(), rb); err != nil {
 				slog.Error("回滚：撤销事实没落账", "unit", u.ID, "err", err)
 				return err
 			}
@@ -584,8 +584,8 @@ func (s *Server) rollback(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 	if err := rel.Ensure(r.Context(), releasesLog); err != nil {
 		return err
 	}
-	if _, err := rel.Append(r.Context(), releasesLog, store.FactReleaseRollback, string(c.Role),
-		map[string]any{"id": b.ID, "by": string(c.Role), "at": stampNow(), "note": in.Note}); err != nil {
+	if _, err := rel.Append(r.Context(), releasesLog, store.FactReleaseRollback, c.Actor(),
+		map[string]any{"id": b.ID, "by": c.Actor(), "at": stampNow(), "note": in.Note}); err != nil {
 		return err
 	}
 	s.publish("releases", "release.batch.rolledback", map[string]any{"id": b.ID})

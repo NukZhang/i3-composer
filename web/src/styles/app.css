@@ -338,6 +338,10 @@ table.tb tr:hover td{background:var(--bg-hover6)}
 .rolebtn:hover{color:var(--tx-2b);background:var(--bg-hover)}
 .rolebtn.on{background:var(--accent);color:#1a1207;font-weight:600}
 .rolebtn.x.on{background:var(--purple-2);color:#1a1230}
+/* 自报名字（#15）：窄一点，别把角色按钮挤走 */
+.actorbox{width:104px;padding:4px 7px;border-radius:6px;border:1px solid var(--line-h);background:var(--bg-btn);color:var(--tx-2b);font-size:11px;font-family:inherit;outline:none}
+.actorbox:focus{border-color:var(--accent)}
+.actorbox::placeholder{color:var(--tx-10)}
 .home-tabs{display:flex;gap:4px;border-bottom:1px solid var(--line-1);margin-bottom:12px}
 .home-tab{padding:7px 12px;font-size:12.5px;color:var(--tx-7);cursor:pointer;border-bottom:2px solid transparent}
 .home-tab.on{color:var(--accent-tx);border-bottom-color:var(--accent)}
