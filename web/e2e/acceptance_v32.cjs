@@ -7,6 +7,9 @@
 //   - 回滚：release.batch.rolledback，且部署进程真的停了
 //
 // 用法：BASE=http://127.0.0.1:8080 RUN_TAG=v32 node acceptance_v32.cjs
+//
+// 断言数：57。依赖顺序：必须第一棒——第 2 段断言项目下只有 4 个种子单元，
+// 别的套件建过单元之后再跑必红（不是产品缺陷，是这条脚本的前提）。
 const { chromium } = require('playwright');
 const { requirePubsub } = require('./require_pubsub.cjs');
 const fs = require('fs');
@@ -73,10 +76,37 @@ async function requireSeedLedger() {
   page.on('console', (m) => { if (m.type() === 'error') pageErrors.push('console: ' + m.text()); });
   page.on('response', (r) => { if (r.status() >= 400) httpErrors.push(r.status() + ' ' + r.url()); });
 
+  // 回滚前记一笔本机时钟：之后要判断「地址还应答」是不是 SIGKILL 刚过、内核还没收端口。
+  let tRollback = 0;
+  // 「进程停没停」用 Node 侧的新连接判：它不是页面的一部分，没有浏览器缓存/连接的干扰。
+  // #41 自测遇过：浏览器里的 fetch 对已停掉的地址仍回 200（缓存/HTTP 缓存语义），
+  // Node 侧 0.6s 就是连不上——用浏览器判会把「已经停了」判成「没停」。
+  // 部署进程的 /healthz 正文是 JSON；别的东西（浏览器错误页、代理回答、别的服务）不是。
+  // 只比 200 会把「端口被别的进程占着」误判成「我们的部署还活着」（#41 自测遇过：地址回 200，正文却不是 JSON）。
+  const probeSvc = async (url) => {
+    let ctl; let timer;
+    try {
+      ctl = new AbortController();
+      timer = setTimeout(() => ctl.abort(), 1500);
+      const r = await fetch(url + '/healthz', { cache: 'no-store', signal: ctl.signal });
+      const txt = await r.text();
+      let json = false;
+      try { JSON.parse(txt); json = true; } catch { json = false; }
+      return { code: r.status, json, server: r.headers.get('server') || '', body: txt.slice(0, 60) };
+    } catch (e) {
+      return { code: 0, err: String(e && e.message || e).slice(0, 60) };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   const api = (p, opts) => page.evaluate(async ([x, o]) => {
     const r = await fetch(x, o || {});
     return { code: r.status, body: await r.json().catch(() => null) };
   }, [p, opts]);
+  // postJSON 带请求体：checkDecide 读 body 里的判定结论，没有 body 会 400。
+  const postJSON = (p, body) => api(p, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
   const role = async (r) => {
     await page.click('.rolebtn:has-text("' + r + '")');
     await page.waitForTimeout(400);
@@ -174,14 +204,43 @@ async function requireSeedLedger() {
     body: JSON.stringify({ id: batch.id, note: '验收回滚' }),
   });
   check('4 整批回滚返回 200', rb.code === 200 && rb.body.status === 'rolledback', rb.body);
+  tRollback = Date.now();
   const revoked = await fetch(new URL(verifyPath, BASE));
   check('4 回滚后同源核对入口失效', revoked.status === 404, await revoked.json());
   if (pbcUnit && pbcUnit.url) {
+    // SIGKILL 不会让进程自己释放端口：内核异步回收它的 fd，几十毫秒内还可能应答一次
+    // （#41 自测遇过：600ms 仍读到 200）。这里等到「不再 200」为止，上限 5s，
+    // 超时才判失败并带上最终状态——不是一读到 200 就断言。
     await new Promise((r) => setTimeout(r, 600));
-    let after = null;
-    try { after = (await fetch(pbcUnit.url + '/healthz')).status; } catch { after = 0; }
-    check('4 回滚后部署进程真的停了', after !== 200, after);
+    let after = { code: 0 };
+    const end = Date.now() + 5000;
+    for (;;) {
+      after = await probeSvc(pbcUnit.url);
+      if (!(after.code === 200 && after.json) || Date.now() > end) break;
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    check('4 回滚后部署进程真的停了', !(after.code === 200 && after.json), { http: after, msAfterRollback: Date.now() - tRollback });
   }
+  // #41 / #29：回滚之后账本不再说「部署成功」，批次状态与进程状态分开说
+  const depAfter = ((await api('/api/state?pbc=' + pbcUnit.id)).body || {}).deploys || [];
+  // 只看批次里那个单元的部署：本批次的 success 必须已被撤销，且每条都带批次号。
+  // 不要求「一条 success 都没有」——别的批次/账号里的历史部署不归这条断言管，而它只应该
+  // 在「这条部署本该被撤销却还写着 success」时失败。
+  const mine = depAfter.filter((d) => d.batch === batch.id);
+  check('4 回滚后单元账本里没有仍算数的部署（旧 success 被撤销）',
+    mine.length > 0 && !mine.some((d) => d.status === 'success'),
+    depAfter.map((d) => d.status + ' ' + d.url + ' @' + d.batch));
+  check('4 部署事实能被批次认领（带 batch 号）',
+    depAfter.every((d) => d.batch), depAfter.map((d) => d.batch));
+  const orchAfter = ((await api('/api/projects/p1/orch')).body || {});
+  const bi = (orchAfter.batches || []).findIndex((x) => x.id === batch.id);
+  check('4 编排接口给出批次进程是否在线（回滚后不在线）', bi >= 0 && orchAfter.live[bi] === false,
+    { live: orchAfter.live && orchAfter.live[bi], status: bi >= 0 && orchAfter.batches[bi].status });
+  // #29：批次回滚后，里面上过线的单元行也要撤销——不能只改批次状态、单元还写着 deployed。
+  const rbUnits = bi >= 0 ? orchAfter.batches[bi].units.filter((u) => u.binary) : [];
+  check('4 批次回滚后单元行不再是 deployed', rbUnits.length > 0 && rbUnits.every((u) => u.status === 'rolledback'),
+    rbUnits.map((u) => u.id + ':' + u.status));
+
   const rb2 = await api('/api/projects/p1/orch/rollback', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id: batch.id }),
@@ -189,11 +248,42 @@ async function requireSeedLedger() {
   check('4 重复回滚被拒（批次已经回滚过）', rb2.code === 400, rb2.body);
 
   // ---- 5. 未打 tag 的单元进不了批次 ----
+  // #23：灰度还没接，接口必须拒绝——不能再「收下但行为与全量一样」。
+  {
+    const gray = await api('/api/projects/p1/orch/release', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ env: 'SIT', mode: 'gray', units: [pbcUnit && pbcUnit.id] }),
+    });
+    check('4.2 灰度放量未开放：mode=gray 被拒绝且点名', gray.code === 400 && /灰度/.test(gray.body.error), gray.body);
+  }
   const relFee = await api('/api/projects/p1/orch/release', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ env: 'SIT', mode: 'full', units: ['fee'] }),
   });
   check('5 未打 tag 的单元被拦，且点名', relFee.code === 400 && /还没打 tag/.test(relFee.body.error) && /收费缴费/.test(relFee.body.error), relFee.body);
+
+  // #29：同单元再发一次，新批次在线、旧地址已死——账本状态与进程状态分开说。
+  {
+    const rel1 = await api('/api/projects/p1/orch/release', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ env: '预发', mode: 'full', units: [pbcUnit && pbcUnit.id] }),
+    });
+    const okURL = rel1.code === 201 ? ((rel1.body.units || [])[0] || {}).url : '';
+    const o2 = ((await api('/api/projects/p1/orch')).body || {});
+    const i2 = (o2.batches || []).findIndex((x) => x.id === (rel1.body && rel1.body.id));
+    check('5.1 同单元再发一次，新批次 live=true', !!okURL && i2 >= 0 && o2.live[i2] === true,
+      { code: rel1.code, okURL, live: o2.live && o2.live[i2] });
+    const newFacts = ((((await api('/api/state?pbc=' + pbcUnit.id)).body || {}).deploys) || []);
+    // 同一账本跑过多轮时，这个单元身上会有前面几轮的部署事实（各自带批次号）。
+    // 只认「最后两条」：上一轮发的那条（已被本轮换版本收掉，仍记 success 但进程不在）
+    // 与本轮这条；判据是「两个不同的批次号、后一条是 success 且归本轮批次」（#61）。
+    const tail = newFacts.slice(-2);
+    const ids = new Set(tail.map((d) => d.batch));
+    check('5.1 两条部署事实分别归两个批次（后一条 success 并带新批次号）',
+      tail.length === 2 && ids.size === 2 && tail[1].status === 'success' &&
+        tail[1].batch === rel1.body.id,
+      { facts: newFacts.map((d) => d.status + '@' + d.batch), batch: rel1.body && rel1.body.id });
+  }
 
   // ---- 6. 打 tag 的前置：验收没全过就打不动 ----
   const tagFee = await api('/api/units/fee/tag', { method: 'POST' });
@@ -273,6 +363,12 @@ async function requireSeedLedger() {
   check('7 人工验收待判定时 SA 不能打 tag', pending.code === 400 && /还差 1 条/.test(pending.body.error), pending.body);
   const st = (await api(`/api/state?pbc=${unitID}`)).body;
   const head = st.commits[0];
+  // 清单必须真的进账本，并绑在 HEAD 这一版提交上（#70）：
+  // 以前这里什么都不查，AT 正文写着结论、账本里 checks 是空的，tag 闸整段被跳过。
+  const checks70 = st.checks || [];
+  check('7 交付后账本里有验收清单，且每条都绑定 HEAD 这个提交',
+    checks70.length >= 1 && checks70.every((c) => c.commit === head.no),
+    { total: checks70.length, head: head.no, commits: checks70.map((c) => c.commit) });
   const hasEvidence = st.checkCommit === head.no && st.test?.commit === head.no
     && st.test.total > 0 && st.test.pass === st.test.total && /^sha256:[0-9a-f]{64}$/.test(head.digest);
   await role('BA');
@@ -463,8 +559,9 @@ async function requireSeedLedger() {
   const rp = await api(`/api/units/${unitID}/replay?tag=${encodeURIComponent(tag.body.tag)}`);
   check('11 已打 tag 的单元可回放（200）', rp.code === 200, rp.body && rp.body.tag);
   check('11 回放停在打 tag 的那次提交', rp.code === 200 && rp.body.commit === tag.body.commit, rp.body && { commit: rp.body.commit, tagCommit: tag.body.commit });
-  check('11 回放带出当时那组闸（四条，含「判不了」）',
-    rp.code === 200 && (rp.body.gates || []).length === 4 && rp.body.gates.some((g) => g.unknown),
+  check('11 回放带出当时那组闸（五条，含「判不了」）',
+    rp.code === 200 && (rp.body.gates || []).length === 5 && rp.body.gates.some((g) => g.unknown)
+      && rp.body.gates.some((g) => g.key === 'spec'),
     rp.body && rp.body.gates);
   const nowGate = (await api(statePath)).body.gates.all.find((g) => g.key === 'accepted');
   const historicGate = rp.body.gates?.find((g) => g.key === 'accepted');
@@ -508,7 +605,7 @@ async function requireSeedLedger() {
     const box = document.querySelector('.replay-box');
     return box ? { text: box.textContent.trim().slice(0, 200), chips: box.querySelectorAll('.replay-gates .tag').length } : null;
   });
-  check('11 验证页显示回放证据区（tag 与四闸）', !!rpUI && rpUI.text.includes(tag.body.tag) && rpUI.chips === 4, rpUI);
+  check('11 验证页显示回放证据区（tag 与五闸）', !!rpUI && rpUI.text.includes(tag.body.tag) && rpUI.chips === 5, rpUI);
   if (rpUI) {
     await page.evaluate(() => { const b = Array.from(document.querySelectorAll('.replay-box button')).find((x) => x.textContent.includes('看依据')); if (b) b.click(); });
     await page.waitForTimeout(400);

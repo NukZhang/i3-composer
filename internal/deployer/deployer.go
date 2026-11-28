@@ -17,6 +17,7 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
@@ -41,6 +42,7 @@ type Instance struct {
 }
 
 // Deployer 管理本机上的部署实例：同 (pbc, env) 只有一个活着的。
+// 不同 env 各自登记、各自活着（#19）：收的时候只收指定的那一份，不连坐别的环境。
 type Deployer struct {
 	launchMu sync.Mutex
 	mu       sync.Mutex
@@ -73,8 +75,15 @@ func (d *Deployer) Deploy(ctx context.Context, pbc, env, commit, digest, binary 
 	// 同一运行目录不能被两个并发启动的版本同时写入。
 	d.launchMu.Lock()
 	defer d.launchMu.Unlock()
-	// 同 (pbc, env) 换版本：先停旧的，别让两个版本抢同一个端口。
-	d.Stop(pbc, env)
+	// 同 (pbc, env) 换版本：先把旧的那个让出来。注意这里只能摘自己那一份——
+	// 走 Stop 的话，它「没找到就按 pbc 兜底」的分支会把同一单元**别的环境**
+	// 刚起来的进程一起收掉（#19：SIT 刚上线，UAT 一部署它就死了）。
+	// 端口是每个进程自己挑的（ADDR=127.0.0.1:0），不同环境的进程不会抢端口。
+	old := d.take(key(pbc, env))
+	if old != nil {
+		slog.Info("同 (pbc, env) 换版本，先停旧的", "pbc", pbc, "env", env, "pid", old.inst.PID)
+		stopProc(old)
+	}
 
 	cmd := exec.Command(binary)
 	cmd.Env = append(os.Environ(), "ADDR=127.0.0.1:0", "ENV="+env, "COMMIT="+commit)
@@ -130,8 +139,30 @@ func (d *Deployer) Deploy(ctx context.Context, pbc, env, commit, digest, binary 
 	}()
 
 	d.mu.Lock()
+	// 登记的同一刻就派一个哨兵盯着 reaper：进程自己退出/被杀之后，这张表必须跟着清掉。
+	// 不这样做的话，表里留着一个已经死掉的 proc，「同 (pbc, env) 只有一个活着的」就成了假话：
+	// 回滚 Stop 收的是这个死条目，真正占着端口的那次部署（同 pbc、另一个 env 键）就漏掉了（#41 自测遇过）。
+	// 顺带把 PID 落日志：进程没被收掉时，日志里能直接看到是哪一个。
+	slog.Info("部署进程已起", "pbc", pbc, "env", env, "pid", inst.PID, "url", inst.URL, "key", key(pbc, env))
+	// 登记之前再看一眼：Deploy 开头停旧进程之后、登记之前，可能已经有同一个键的新进程登记进来
+	// （并发发布同一个单元）。直接覆盖会让先登记的那个变成没人认领的孤儿。
+	// 注意这里也不能走 Stop：这条路径上另一个环境可能刚登记好，按 pbc 兜底会把它一起收掉（#19）。
+	prev, had := d.running[key(pbc, env)]
 	d.running[key(pbc, env)] = p
 	d.mu.Unlock()
+	if had && prev != nil && prev != p {
+		slog.Warn("同一 (pbc, env) 已有登记的进程，覆盖前先收掉旧的", "pbc", pbc, "env", env, "旧pid", prev.inst.PID, "新pid", inst.PID)
+		stopProc(prev)
+	}
+	go func() {
+		<-p.done
+		d.mu.Lock()
+		if d.running[key(pbc, env)] == p {
+			delete(d.running, key(pbc, env))
+			slog.Info("部署进程自行退出，已从登记表移除", "pbc", pbc, "env", env, "pid", inst.PID)
+		}
+		d.mu.Unlock()
+	}()
 	return inst, nil
 }
 
@@ -211,6 +242,15 @@ func (d *Deployer) waitHealth(ctx context.Context, base string) error {
 	return fmt.Errorf("健康检查超时（%s）", last)
 }
 
+// take 从登记表里摘掉一个键对应的进程（不收）。摘不到返回 nil。
+func (d *Deployer) take(k string) *proc {
+	d.mu.Lock()
+	p := d.running[k]
+	delete(d.running, k)
+	d.mu.Unlock()
+	return p
+}
+
 // Stop 停掉某个 (pbc, env) 的部署进程。回滚走这里。
 func (d *Deployer) Stop(pbc, env string) {
 	k := key(pbc, env)
@@ -218,7 +258,35 @@ func (d *Deployer) Stop(pbc, env string) {
 	p := d.running[k]
 	delete(d.running, k)
 	d.mu.Unlock()
+	if p == nil {
+		// 「回滚了但进程还在应答」比「多杀一个」严重，所以这一下按 pbc 兜底：同 pbc 名下
+		// 还活着的部署都收掉。但要说是谁按的——并发发布同一个单元到别的环境时，
+		// 这一下收掉的正是那个环境**刚起来**的进程（#19：SIT 刚 201，UAT 一失败它就死了）。
+		// 正常回滚的调用方先找准自己的 (pbc, env)，不会走到这里，所以这里如实记 WARN。
+		var extra []*proc
+		d.mu.Lock()
+		for kk, pp := range d.running {
+			if strings.HasPrefix(kk, pbc+"/") {
+				extra = append(extra, pp)
+				delete(d.running, kk)
+			}
+		}
+		d.mu.Unlock()
+		for _, pp := range extra {
+			slog.Warn("Stop 没找到该 (pbc, env) 的登记，按 pbc 兜底收掉", "pbc", pbc, "env", env,
+				"foundEnv", pp.inst.Env, "pid", pp.inst.PID)
+			stopProc(pp)
+		}
+		slog.Info("Stop：登记表里没有对应进程", "pbc", pbc, "env", env, "兜底收掉", len(extra))
+		return
+	}
 	stopProc(p)
+	select {
+	case <-p.done:
+		slog.Info("Stop：已收掉部署进程", "pbc", pbc, "env", env, "pid", p.inst.PID)
+	case <-time.After(3 * time.Second):
+		slog.Error("Stop：进程 3s 内没收掉", "pbc", pbc, "env", env, "pid", p.inst.PID)
+	}
 }
 
 func (d *Deployer) StopRuntime(pbc, env, runtimeID string) bool {

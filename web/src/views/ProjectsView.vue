@@ -29,6 +29,22 @@ const canBrd = computed(() => (S.acts || []).includes('brd'));
 const creating = ref(false);
 const nf = ref({ id: '', name: '', kind: 'pbc', agentId: '', profile: '' });
 
+// 作废单元：账本只追加，作废是一条 unit.removed 事实，单元自己的日志一条不动（#40）。
+// createdSeq 是 CAS：作废只针对「列表里看到的那一版登记」，登记换过就 409，让调用方刷新重来。
+async function removeUnit(u) {
+  const why = window.prompt(
+    '作废单元「' + u.name + '」？\n\n账本只追加：作废是一条 unit.removed 事实，单元自己的日志一条不动。\n' +
+    '作废后它不再出现在单元列表与发布编排里，id 可以在没有历史作业时重建。\n\n作废原因（可留空）：', '');
+  if (why === null) return;
+  try {
+    await api.removeUnit(u.id, u.registrySeq);
+    toast('已作废 ' + u.id + '（账本上多了一条 unit.removed）', 'ok');
+  } catch (e) {
+    toast(e.message, 'err');
+  }
+  await refresh();
+}
+
 function stTag(st) {
   return st === 'done' ? 't-ok' : st === 'doing' ? 't-info' : 't-gray';
 }
@@ -39,11 +55,11 @@ function runText(run) {
   return {
     idea: '未发起', draft: '未发起', running: '执行中',
     verified: '待打 tag', waiting: '待打 tag', tagged: '已交付',
-    paused: '已介入', blocked: '受阻', published: '已交付',
+    paused: '已介入', blocked: '受阻', failed: '失败', published: '已交付',
   }[run] || run || '—';
 }
 function runCls(run) {
-  return 'cr-state ' + (['published', 'running', 'waiting', 'paused', 'blocked'].includes(run) ? run : 'draft');
+  return 'cr-state ' + (['published', 'running', 'waiting', 'paused', 'blocked', 'failed'].includes(run) ? run : 'draft');
 }
 function openItem(x) {
   S.pbcId = x.pbc;
@@ -151,7 +167,7 @@ async function submitTask() {
         <span v-else-if="brd && brd.words" class="small muted">{{ (brd.versions || []).length }} 个版本 · {{ brd.words }} 字</span>
       </div>
     </div>
-    <div v-else class="card" style="border-style: dashed">
+    <div v-if="!hasBRD" class="card" style="border-style: dashed">
       <div class="ch">
         <span v-html="icon('doc')" /><h3>还没有 BRD</h3><span class="spacer" />
         <span class="tag t-warn" style="font-size: 9px">待建</span>
@@ -181,10 +197,15 @@ async function submitTask() {
         <div v-if="units.some((u) => (u.kind || 'pbc') === g[0])" class="row" style="padding: 8px 0; border-bottom: 1px solid var(--line-e); align-items: flex-start; gap: 9px">
           <span class="tag" :class="kindCls(g[0])" style="font-size: 9px; min-width: 92px; justify-content: center">{{ g[1] }}</span>
           <div class="row wrap" style="gap: 6px; flex: 1">
-            <button v-for="u in units.filter((x) => (x.kind || 'pbc') === g[0])" :key="u.id" class="btn small" @click="openUnit(u.id)">
-              <span v-html="icon(g[0] === 'agent' ? 'robot' : 'layers', 12)" /> {{ u.name }}
-              <span class="mono small" style="color: var(--accent-tx2)">{{ u.head }}</span>
-            </button>
+            <span v-for="u in units.filter((x) => (x.kind || 'pbc') === g[0])" :key="u.id" class="row" style="gap: 2px">
+              <button class="btn small" @click="openUnit(u.id)">
+                <span v-html="icon(g[0] === 'agent' ? 'robot' : 'layers', 12)" /> {{ u.name }}
+                <span class="mono small" style="color: var(--accent-tx2)">{{ u.head }}</span>
+              </button>
+              <!-- 删错的东西要有退路：没有这条入口，做错的单元只能换 id 重来（#40）。 -->
+              <button v-if="canPbc" class="btn small" :title="'作废单元 ' + u.id + '（账本追加一条 unit.removed，不物理删除）'"
+                :data-remove-unit="u.id" @click="removeUnit(u)">作废</button>
+            </span>
           </div>
         </div>
       </div>

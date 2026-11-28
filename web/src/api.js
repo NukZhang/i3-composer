@@ -7,9 +7,13 @@
 //   3. 错误只把后端原文抛出来，前端不发明措辞。
 
 export class ApiError extends Error {
-  constructor(message, status) {
+  constructor(message, status, body) {
     super(message);
     this.status = status;
+    // retryable：服务端说「现在读不到账本，稍后再试」（503 + degraded=dapr，见 #55）。
+    // 界面据此保留上一份投影、挂黄条自动重连，而不是把页面清空。
+    this.retryable = !!(body && body.retryable);
+    this.degraded = (body && body.degraded) || '';
   }
 }
 
@@ -25,8 +29,15 @@ async function request(path, opts) {
       body = null; // 非 JSON：保留 null，错误信息退化成状态码
     }
   }
+  if (body && body.retryable) {
+    // 标准做法报 503；部分代理/网关会把 5xx 改写成 200 再透传 JSON。
+    // 判据以 body 为准：只要服务端说「可重试」，就按失联处理（#55）。
+    const e = new ApiError(body.error || '请求失败', 503, body);
+    e.httpStatus = r.status;
+    throw e;
+  }
   if (!r.ok) {
-    throw new ApiError((body && body.error) || '请求失败（HTTP ' + r.status + '）', r.status);
+    throw new ApiError((body && body.error) || '请求失败（HTTP ' + r.status + '）', r.status, body);
   }
   return body;
 }
@@ -90,6 +101,10 @@ export const api = {
     }),
   createUnit: (body) => request('/api/units', { method: 'POST', body: JSON.stringify(body) }),
   materialPreview: (id) => request('/api/units/' + encodeURIComponent(id) + '/material-preview', { method: 'POST' }),
+  // 作废单元：账本只追加，删掉就是一条 unit.removed 事实，单元自己的日志一条不动（#40）。
+  // createdSeq 是 CAS：作废只针对「列表里看到的那一版登记」，登记换过就 409，让调用方刷新重来。
+  removeUnit: (id, createdSeq) =>
+    request('/api/units/' + encodeURIComponent(id) + '?createdSeq=' + encodeURIComponent(createdSeq), { method: 'DELETE' }),
   svcVerify: (id, body) =>
     request('/api/units/' + encodeURIComponent(id) + '/svcverify', {
       method: 'POST',

@@ -10,6 +10,8 @@
 //   - pubsub 收到的事件落了 event.received 事实
 //
 // 用法：BASE=http://127.0.0.1:8080 node acceptance_exec.cjs
+//
+// 断言数：28。依赖顺序：在 v32 之后跑；自己带 RUN_TAG 建单元，可与 v26 / plan 任意顺序。
 const { chromium } = require('playwright');
 const { requirePubsub } = require('./require_pubsub.cjs');
 const { mkdirSync } = require('node:fs');
@@ -22,6 +24,20 @@ const results = [];
 function check(name, ok, detail) {
   results.push({ name, ok: !!ok, detail });
   console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail === undefined ? '' : ' :: ' + JSON.stringify(detail)));
+}
+
+// healthPre 先问 /api/health：连不上、以及「BFF 在但账本失联」（503 + degraded=dapr，见 #55）
+// 都算前置不通，并且把 sidecar 的结论带出来——带着失联的账本跑整轮，每条 check 都会是假的。
+async function healthPre(BASE) {
+  let r;
+  try { r = await fetch(BASE + '/api/health'); } catch (e) { return { ok: false, reason: '连不上，先起服务再跑' }; }
+  let b = null;
+  try { b = await r.json(); } catch { /* 非 JSON */ }
+  const d = (b && b.dapr) || {};
+  if (!r.ok || (b && b.ok === false) || d.ok === false) {
+    return { ok: false, reason: 'BFF 在，但与账本失联（sidecar 连不上），先起 sidecar 再跑', code: r.status, dapr: d, health: b && { ok: b.ok } };
+  }
+  return { ok: true };
 }
 
 (async () => {
@@ -42,6 +58,15 @@ function check(name, ok, detail) {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role: r }),
   });
 
+  // 服务起没起先说清楚：连不上时 goto 会抛一句「navigating to …」，
+  // 看不出是哪个接口、什么状态。前置不通就只报这一条，后面无从谈起（#56）。
+  const up = await healthPre(BASE);
+  if (!up.ok) {
+    check('前置：BFF 可用（' + BASE + '）', false, up);
+    await browser.close();
+    console.log('SUMMARY 0/' + results.length + ' passed');
+    process.exit(1);
+  }
   await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(1500);
 
@@ -260,6 +285,22 @@ function check(name, ok, detail) {
   const stepEvents = itemEvents.filter((e) => e.payload.data.kind === 'step' || e.payload.data.kind === 'verified');
   check('7 workflow 每一步都经总线发过事件（不是装饰品）',
     stepEvents.length >= 6, { 收到: itemEvents.length, 其中步骤: stepEvents.length });
+
+  // ---- 7.2 验收清单进账本、人验过才打得了 tag（#70）----
+  const execSt = (await api('/api/state?pbc=' + unit)).body || {};
+  const execChecks = execSt.checks || [];
+  const execHead = ((execSt.commits || [])[0] || {}).no;
+  check('7.2 交付后账本里有验收清单，并绑在 HEAD 上',
+    execChecks.length >= 5 && execChecks.every((c) => c.commit === execHead),
+    { total: execChecks.length, head: execHead, commits: execChecks.map((c) => c.commit) });
+  await role('BA');
+  const vv = [];
+  for (const c of execChecks) {
+    vv.push((await api('/api/checks/' + c.id + '/decide?pbc=' + unit, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ st: 'pass' }),
+    })).code);
+  }
+  check('7.2 BA 逐条判定通过', vv.length === execChecks.length && vv.every((x) => x === 200 || x === 201), vv);
 
   // ---- 8. 打 tag + 批次发布：部署挪到项目级 ----
   await role('BA');
