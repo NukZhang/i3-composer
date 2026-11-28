@@ -43,6 +43,20 @@ func env(k, def string) string {
 	return def
 }
 
+// durationEnv 读一个时长环境变量；解析不了就用默认值并吭一声。
+func durationEnv(k string, def time.Duration) time.Duration {
+	v := strings.TrimSpace(os.Getenv(k))
+	if v == "" {
+		return def
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		slog.Warn("环境变量不是合法时长，已用默认值", "key", k, "value", v, "default", def)
+		return def
+	}
+	return d
+}
+
 func main() {
 	if err := run(); err != nil {
 		slog.Error("退出", "err", err)
@@ -60,10 +74,12 @@ func run() error {
 		addr     = env("ADDR", ":8080")
 		sessKey  = os.Getenv("SESSION_KEY")
 		seedDemo = env("SEED_DEMO", "1") == "1"
-		workDir  = env("WORK_DIR", "")                   // 执行侧工作区（空则用系统临时目录）
-		artDir   = env("ARTIFACT_DIR", "")               // 产物仓库（空则用 ./.i3-artifacts）
-		ledger   = env("LEDGER_PREFIX", "")              // 账本前缀：同一套 Dapr 上跑隔离账本时用
-		wfName   = env("WORKFLOW_NAME", wf.NameDelivery) // workflow 名：不同名 = 不同 actor 类型
+		workDir  = env("WORK_DIR", "")                     // 执行侧工作区（空则用系统临时目录）
+		artDir   = env("ARTIFACT_DIR", "")                 // 产物仓库（空则用 ./.i3-artifacts）
+		ledger   = env("LEDGER_PREFIX", "")                // 账本前缀：同一套 Dapr 上跑隔离账本时用
+		wfName   = env("WORKFLOW_NAME", wf.NameDelivery)   // workflow 名：不同名 = 不同 actor 类型
+		credKey  = os.Getenv("CRED_KEY")                   // 任务级短时凭据的签名密钥（#15 第二步）
+		credTTL  = durationEnv("CRED_TTL", 30*time.Minute) // 凭据有效期：够跑完五步，不是长期可用
 	)
 
 	dc := dapr.New(httpEnd)
@@ -116,6 +132,12 @@ func run() error {
 		Exec:   exec,
 		LogFor: logFor,
 	}}
+	// 验签密钥与发起侧同一把：activity 只认自己签得过的凭据。
+	// 没配 = 不验，与 #15 之前一致（旧部署不受影响）。
+	if credKey != "" {
+		acts.CredKey = []byte(credKey)
+		acts.Now = time.Now
+	}
 	if err := wf.RegisterAs(registry, acts, wfName); err != nil {
 		return fmt.Errorf("注册 workflow 失败：%w", err)
 	}
@@ -165,6 +187,11 @@ func run() error {
 	}
 	srv := bff.NewServer(log, dc, bff.NewSessions([]byte(sessKey)), wfComp)
 	srv.WfName = wfName
+	// 发起侧签发、执行侧验签，必须是同一把密钥；没配就不签发（旧行为）。
+	// 派生而不是复用 SESSION_KEY：会话密钥泄露不该顺带拿到「能指挥流水线」的能力。
+	srv.CredKey = []byte(credKey)
+	srv.CredTTL = credTTL
+	srv.Now = time.Now
 	// 发布批次的部署与回滚都用执行侧同一套东西：构建产物在哪、进程归谁收，
 	// 不能有两份实现。
 	srv.Pipe = exec

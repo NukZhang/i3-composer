@@ -363,3 +363,50 @@ func TestCheckDefinedWithCommitReplacesWholeList(t *testing.T) {
 		}
 	}
 }
+
+// #15 第二步：item.run.started 的凭据摘要进投影，重跑时整段换新；
+// 旧事实没有这一段 → 清空，不把上一轮的凭据挂在新一轮上。
+func TestProjectRunCredential(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	steps := StepPlan("test")
+	it := Item{ID: "US-01", Title: "t", Kind: "Story", PBC: "fee", Type: "feature",
+		Env: "test", Run: "idea", Steps: steps}
+	if _, err := s.Append(ctx, "fee", FactItemCreated, "BA", it); err != nil {
+		t.Fatal(err)
+	}
+	first := map[string]any{"id": "US-01", "credential": map[string]any{
+		"id": "cred-aaaaaaaaaaaa", "digest": "sha256:aa", "agentId": "i3-pipeline",
+		"scopes": []string{"gen", "test"}, "issued": "2026-01-02T03:00:00Z",
+		"exp": "2026-01-02T03:30:00Z", "by": "DA:张三",
+	}}
+	if _, err := s.Append(ctx, "fee", FactItemRunStarted, "DA", first); err != nil {
+		t.Fatal(err)
+	}
+	load := func() *Item {
+		fs, err := s.Load(ctx, "fee")
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := Project("fee", fs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.Items["US-01"]
+	}
+	got := load().RunCred
+	if got == nil || got.ID != "cred-aaaaaaaaaaaa" || got.Digest != "sha256:aa" || len(got.Scopes) != 2 {
+		t.Fatalf("凭据摘要没进投影：%+v", got)
+	}
+	if got.By != "DA:张三" || got.Exp != "2026-01-02T03:30:00Z" {
+		t.Fatalf("签发人与到期该原样保留：%+v", got)
+	}
+
+	// 重跑且新事实不带凭据（例如没配密钥的实例）：不能留着上一轮的凭据。
+	if _, err := s.Append(ctx, "fee", FactItemRunStarted, "DA", map[string]any{"id": "US-01"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := load().RunCred; got != nil {
+		t.Fatalf("新一轮没签发凭据时应清空，实际 %+v", got)
+	}
+}

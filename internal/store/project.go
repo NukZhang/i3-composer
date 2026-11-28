@@ -169,6 +169,27 @@ type Item struct {
 	// Admit 是最近一次入口准入的结论。它不参与 run 状态机——
 	// 那是 workflow 的事；这里只回答「进流水线之前判过什么」。
 	Admit *AdmitInfo `json:"admit,omitempty"`
+
+	// RunCred 是「这一轮」执行体拿到的短时凭据的公开摘要（#15 第二步）。
+	//
+	// 只有摘要 / 作用域 / 到期 / 执行体——**没有 token 本身**：
+	// 账本 append-only，写全文等于把凭据永久存档。
+	// 旧事实没有这一项 → 为 nil，前端按「未签发」显示。
+	RunCred *CredentialInfo `json:"runCred,omitempty"`
+}
+
+// CredentialInfo 是写进 item.run.started 的凭据摘要。
+//
+// 它同时出现在两处：账本事实的 credential 字段，和投影后的 Item.RunCred。
+// 两者的字段名必须一致（前端只认这一份）。
+type CredentialInfo struct {
+	ID      string   `json:"id"`
+	Digest  string   `json:"digest"`
+	AgentID string   `json:"agentId"`
+	Scopes  []string `json:"scopes,omitempty"`
+	Issued  string   `json:"issued"`
+	Exp     string   `json:"exp"`
+	By      string   `json:"by,omitempty"`
 }
 
 // AdmitInfo 是入口准入的落账结论。
@@ -492,7 +513,8 @@ func apply(v *View, f Fact) error {
 
 	case FactItemRunStarted:
 		var p struct {
-			ID string `json:"id"`
+			ID         string          `json:"id"`
+			Credential *CredentialInfo `json:"credential"`
 		}
 		if err := dec(&p); err != nil {
 			return err
@@ -507,6 +529,9 @@ func apply(v *View, f Fact) error {
 			it.Tag, it.Version, it.URL = "", "", ""
 			it.Blocked, it.BlockedBy = "", ""
 			it.Failed, it.FailedStatus = "", ""
+			// 这一轮的凭据（#15 第二步）：摘要 / 作用域 / 到期 / 执行体。
+			// 账本里从来没有 token，投影也就只给这些。旧事实没有这一段 → 清空。
+			it.RunCred = p.Credential
 			for i := range it.Steps {
 				it.Steps[i].St = "todo"
 				it.Steps[i].At = ""

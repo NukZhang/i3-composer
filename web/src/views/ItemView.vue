@@ -29,6 +29,25 @@ const canBacklog = computed(() => (S.acts || []).includes('backlog'));
 const canBuild = computed(() => (S.acts || []).includes('build'));
 const canTag = computed(() => (S.acts || []).includes('tag'));
 
+// 这一轮的短时凭据（#15 第二步）：只有摘要 / 作用域 / 到期，账本里没有 token。
+// 老事实没有这一段 → null，页面按「未签发」显示，不假装有。
+// 只认有 id + 摘要的那种：签发失败时账本里会是一段 {"error": …}，
+// 不能把它当成「这一轮有凭据」画一张空卡片。
+const runCred = computed(() => {
+  const c = item.value && item.value.runCred;
+  return c && c.id && c.digest ? c : null;
+});
+const credExpired = computed(() => {
+  if (!runCred.value || !runCred.value.exp) return false;
+  const t = Date.parse(runCred.value.exp);
+  return Number.isFinite(t) && t <= Date.now();
+});
+// 作用域的中文名：账本里存的是英文 scope，页面给人看中文，映射是页面的事。
+const SCOPE_NAME = { gen: '生成制品', converge: '转原型', commit: '提交', test: '测试', build: '构建' };
+function scopeName(s) {
+  return SCOPE_NAME[s] || s;
+}
+
 // 这一轮真跑出来的结论：测试条数、构建摘要、部署地址。
 const testResult = computed(() => (S.state && S.state.test) || null);
 const buildDigest = computed(() => {
@@ -205,6 +224,24 @@ function factDetail(f) {
         </span>
         <span class="spacer" style="flex: 1" />
         <span class="small muted">{{ item.pbc }} · 作者 {{ item.by }}</span>
+      </div>
+    </div>
+
+    <!-- 这一轮的短时凭据（#15 第二步）：只显示摘要与作用域，token 永远不出现在页面上 -->
+    <div v-if="runCred" class="card runcred" :data-expired="credExpired ? '1' : '0'" style="padding: 10px 13px">
+      <div class="row" style="gap: 8px; align-items: center; flex-wrap: wrap">
+        <span v-html="icon('lock', 13)" />
+        <b>这一轮凭据</b>
+        <code class="small">{{ runCred.id }}</code>
+        <span class="tag" :class="credExpired ? 't-warn' : 't-ok'" style="font-size: 9px">
+          {{ credExpired ? '已过期' : '有效至 ' + (runCred.exp || '').replace('T', ' ').replace('Z', ' UTC') }}
+        </span>
+        <span class="small muted">执行体 {{ runCred.agentId }} · 由 {{ runCred.by }} 签发</span>
+      </div>
+      <div class="row" style="gap: 4px; margin-top: 6px; flex-wrap: wrap">
+        <span v-for="s in runCred.scopes || []" :key="s" class="achip" style="font-size: 10px">{{ scopeName(s) }}</span>
+        <span class="spacer" style="flex: 1" />
+        <span class="small muted" style="font-family: var(--mono, monospace)">摘要 {{ (runCred.digest || '').slice(0, 23) }}…</span>
       </div>
     </div>
 

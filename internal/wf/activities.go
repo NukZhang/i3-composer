@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -61,11 +62,87 @@ type Executor interface {
 }
 
 // Activities 把所有 activity 挂成方法，便于注入依赖。
-type Activities struct{ D Deps }
+type Activities struct {
+	D Deps
+	// CredKey 是任务级短时凭据的验签密钥（#15 第二步）。
+	//
+	// 为空时不验凭据，也不写 credential.expired——这是旧部署的行为。
+	// 配了之后每一步都验：过期 / 越作用域 / 签名不对就停，并落一条说明原因的事实。
+	CredKey []byte
+	// Now 是时钟。activity 里不读时钟是铁律（回放要确定），时钟从外面给。
+	Now func() time.Time
+}
 
-func now() string { return time.Now().UTC().Format("2006-01-02T15:04:05Z07:00") }
+// nowString 是事实里的时间戳。它可以读时钟：写事实本身就发生在 activity 里。
+func nowString(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05Z07:00") }
+
+func (a *Activities) clock() time.Time {
+	if a.Now != nil {
+		return a.Now()
+	}
+	return time.Now()
+}
+
+func now() string { return nowString(time.Now()) }
 
 func stamp() string { return time.Now().Format("01-02 15:04") }
+
+// scopeOf 把步骤号映射到作用域。五步各一个，与 domain.DeliveryScopes 对齐。
+func scopeOf(step int) string {
+	scopes := domain.DeliveryScopes
+	if step >= 0 && step < len(scopes) {
+		return scopes[step]
+	}
+	return ""
+}
+
+// guard 在每一步 activity 的开头验凭据。
+//
+// 返回非 nil 表示这一轮不能继续：调用方应把它当成「业务受阻」返回
+// （StepResult.OK=false），而不是 error——error 会被 Dapr 重试，
+// 而凭据过期重试一万次也不会变好。同时落一条 credential.expired 事实，
+// 让页面说得出「是哪一枚、什么时候到期、哪一步被挡」。
+func (a *Activities) guard(ctx context.Context, in StepInput) *StepResult {
+	if len(a.CredKey) == 0 {
+		return nil
+	}
+	if in.Cred == "" {
+		// 配了密钥却没带凭据：不接受。安静放行等于把整条链降级成无凭据。
+		res := StepResult{OK: false, Step: in.Step,
+			Detail: "这一轮没有带任务凭据，拒绝执行（在配了签名密钥的实例上，发起必须签发凭据）"}
+		a.logCred(ctx, in, "missing", res.Detail)
+		return &res
+	}
+	t := a.clock()
+	if _, err := domain.VerifyCredential(a.CredKey, in.Cred, t, scopeOf(in.Step)); err != nil {
+		res := StepResult{OK: false, Step: in.Step, Detail: "凭据不通过：" + err.Error()}
+		reason := "invalid"
+		if errors.Is(err, domain.ErrCredentialExpired) {
+			reason = "expired"
+		} else if errors.Is(err, domain.ErrCredentialScope) {
+			reason = "scope"
+		}
+		a.logCred(ctx, in, reason, err.Error())
+		return &res
+	}
+	return nil
+}
+
+// logCred 落一条 credential.expired。名字沿用 issue 里约定的 `credential.expired`，
+// 但带 reason 区分「过期 / 越作用域 / 没带 / 签名不对」——三件事的处理方式不同，
+// 混成「过期」会让人去查有效期，而真正的原因是别处。
+//
+// 写失败不影响主判断：凭据校验已经是「停」，事实只是解释。
+func (a *Activities) logCred(ctx context.Context, in StepInput, reason, detail string) {
+	p := map[string]any{"id": in.ItemID, "step": in.Step, "reason": reason, "detail": detail,
+		"credId": in.CredID, "by": CredActor}
+	_, _ = a.logOf(in.Input).AppendOp(ctx, in.PBC, in.OpID+"/credential",
+		store.FactCredentialExpired, CredActor, p)
+}
+
+// CredActor 是执行侧写事实的 actor。带主体（#15 第一步的格式）：
+// 账本上能看出这条是 i3-pipeline 这个执行体在第几步被凭据挡住。
+const CredActor = "i3-pipeline:credential"
 
 // StepInput 是每个步骤 activity 的入参。
 //
@@ -186,6 +263,9 @@ type BlockInput struct {
 // 制品带真内容：文档类带 markdown 正文，代码类带可编译的文件。
 // 空壳制品会让下游的测试、构建、部署只能对着空气编数字。
 func (a *Activities) GenArtifacts(ctx context.Context, in StepInput) (StepResult, error) {
+	if stop := a.guard(ctx, in); stop != nil {
+		return *stop, nil
+	}
 	pbc := in.PBC
 	log := a.logOf(in.Input)
 	facts, err := log.Load(ctx, pbc)
@@ -289,6 +369,9 @@ func (a *Activities) agentOf(ctx context.Context, in Input, id string) *domain.A
 // Converge 按依赖顺序重算过期制品，直到工作区干净（单次遍历即可，因为
 // 依赖是 DAG 且顺序固定；护栏 8 轮防止逻辑异常导致死循环）。
 func (a *Activities) Converge(ctx context.Context, in StepInput) (StepResult, error) {
+	if stop := a.guard(ctx, in); stop != nil {
+		return *stop, nil
+	}
 	pbc := in.PBC
 	unit := a.unitOf(ctx, in.Input)
 	for round := 0; round < 8; round++ {
@@ -389,6 +472,9 @@ func (a *Activities) defineChecks(ctx context.Context, in StepInput, unit UnitIn
 
 // Commit 原子提交整棵树。草稿或过期则拒绝——这道判定在 domain 里。
 func (a *Activities) Commit(ctx context.Context, in StepInput) (StepResult, error) {
+	if stop := a.guard(ctx, in); stop != nil {
+		return *stop, nil
+	}
 	pbc := in.PBC
 	facts, err := a.logOf(in.Input).Load(ctx, pbc)
 	if err != nil {
@@ -437,6 +523,9 @@ func (a *Activities) Commit(ctx context.Context, in StepInput) (StepResult, erro
 // 通过数与失败数是 go test 的输出，不是我编的条数。不过就是不过——
 // 这一步失败会阻断整条链路。
 func (a *Activities) Test(ctx context.Context, in StepInput) (StepResult, error) {
+	if stop := a.guard(ctx, in); stop != nil {
+		return *stop, nil
+	}
 	facts, err := a.logOf(in.Input).Load(ctx, in.PBC)
 	if err != nil {
 		return StepResult{}, err
@@ -502,6 +591,9 @@ func codeFiles(v *store.View, c domain.Commit) map[string]string {
 // digest 是内容寻址的：编译型产物是二进制字节的 sha256，
 // 非编译型产物是文件内容的 sha256。改一个字节，digest 就变。
 func (a *Activities) Build(ctx context.Context, in StepInput) (StepResult, error) {
+	if stop := a.guard(ctx, in); stop != nil {
+		return *stop, nil
+	}
 	facts, err := a.logOf(in.Input).Load(ctx, in.PBC)
 	if err != nil {
 		return StepResult{}, err
@@ -548,6 +640,9 @@ func (a *Activities) Build(ctx context.Context, in StepInput) (StepResult, error
 // 真部署：把构建产物跑起来，等它的 /healthz 真的返回 200 才算成功。
 // 没有独立进程的产物（Agent 定义）如实说「没有独立进程」，不编 URL。
 func (a *Activities) Deploy(ctx context.Context, in StepInput) (StepResult, error) {
+	if stop := a.guard(ctx, in); stop != nil {
+		return *stop, nil
+	}
 	facts, err := a.logOf(in.Input).Load(ctx, in.PBC)
 	if err != nil {
 		return StepResult{}, err

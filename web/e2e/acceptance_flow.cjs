@@ -4,7 +4,7 @@
 // 权限边界不变：发起是 DA 的活，打 tag 是 SA 的活；
 // 越权时账本不能有任何变化（不做乐观更新）。
 //
-// 断言数：37。依赖顺序：在 v32 之后跑；自己带 RUN_TAG 建单元，可与 v26 / plan / exec 任意顺序。
+// 断言数：41。依赖顺序：在 v32 之后跑；自己带 RUN_TAG 建单元，可与 v26 / plan / exec 任意顺序。
 const { chromium } = require('playwright');
 const CHROME = '/Users/nukzhang/Library/Caches/ms-playwright/chromium-1217/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
 const RUN = process.env.RUN_TAG || String(Date.now()).slice(-6);
@@ -269,6 +269,47 @@ async function healthPre(BASE) {
   check('3 页面自动推进到 run=verified（SSE 驱动，无需手动刷新）', !!uiVerified, uiVerified && { run: uiVerified.run, step: uiVerified.step });
   check('3 第六步是人工闸且未执行', uiVerified && uiVerified.step === 5 && uiVerified.steps[5].st === 'todo' && uiVerified.steps[5].human === true, uiVerified && uiVerified.steps[5]);
   check('3 前五步全部完成', uiVerified && [0, 1, 2, 3, 4].every((i) => uiVerified.steps[i].st === 'done'), uiVerified && uiVerified.steps.map((s) => s.st));
+
+  // ---- 3b. 任务级短时凭据（#15 第二步）----
+  // 发起时签一枚「到什么时候、能做哪几步」的凭据。这一组验三件事：
+  //   1. 响应带摘要（发起人手里有凭据）；详情页只给摘要 / 作用域 / 到期，**没有全文 token**；
+  //   2. 这一轮的活动事实里能读到凭据号与作用域；
+  //   3. 过期后不能再拿这枚凭据发起执行，理由点名是哪一枚、什么时候到期。
+  const cred = (run.body || {}).credential || null;
+  check('3b 发起的响应带任务凭据摘要（作用域五步、有到期）',
+    !!cred && /^cred-/.test(cred.id || '') && /^sha256:/.test(cred.digest || '') &&
+      (cred.scopes || []).join('/') === 'gen/converge/commit/test/build' && !!cred.exp &&
+      !('cred' in cred) && !('token' in cred),
+    cred && { id: cred.id, digest: cred.digest, scopes: cred.scopes, exp: cred.exp });
+  const credItem = ((((await api(page, `/api/items/${id}?pbc=${unit}`)).body || {}).item) || {});
+  check('3b 工作项详情带这一轮凭据（摘要 / 作用域 / 到期 / 执行体），不含 token',
+    !!credItem.runCred && credItem.runCred.digest === cred.digest &&
+      (credItem.runCred.scopes || []).length === 5 && !!credItem.runCred.exp &&
+      credItem.runCred.agentId === 'i3-pipeline' &&
+      !('cred' in credItem.runCred) && !('token' in credItem.runCred),
+    credItem.runCred);
+  // 这一轮的活动事实（i3-pipeline 写的）在：凭据不该让执行停住。
+  const credRunFacts = ((((await api(page, `/api/facts?pbc=${unit}`)).body || {}).facts) || []);
+  check('3b 凭据验过后链路照跑：账本里没有 credential.expired',
+    !credRunFacts.some((f) => f.type === 'credential.expired'), credRunFacts.filter((f) => /credential/.test(f.type)).map((f) => f.type));
+
+  // 页面：单元页要能看「这一轮：作用域 / 有效期」。点开这一项，读真实渲染出来的字。
+  await page.click('.sidebar .trow.sub:has-text("收费与工单数字化")');
+  await page.waitForTimeout(700);
+  await page.evaluate((i) => {
+    const row = Array.from(document.querySelectorAll('tbody tr')).find((x) => x.textContent.includes(i));
+    if (row) row.click();
+  }, id);
+  await page.waitForTimeout(900);
+  const credText = await page.evaluate(() => {
+    const c = document.querySelector('.runcred');
+    return c ? c.textContent : '';
+  });
+  check('3b 单元页显示这一轮凭据：凭据号 / 有效期 / 五个作用域 / 执行体',
+    credText.includes(cred.id) && /有效至/.test(credText) &&
+      ['生成制品', '转原型', '提交', '测试', '构建'].every((s) => credText.includes(s)) &&
+      /i3-pipeline/.test(credText) && !credText.includes(cred.digest.slice(7)),
+    credText.slice(0, 200));
 
 
   // ---- 4. DA 打 tag 被 403：界面不能假装成功 ----

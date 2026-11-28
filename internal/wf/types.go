@@ -38,6 +38,15 @@ type Input struct {
 	// 是 Dapr 决定的，进程不能自己决定「我用的是哪本账」。
 	// 把前缀放进输入，activity 就永远写进工作项该去的那本账。
 	Ledger string `json:"ledger,omitempty"`
+
+	// Cred 是这一轮的任务级短时凭据（#15 第二步）。
+	//
+	// 它只在 workflow 输入 / activity 入参里传递，**不进账本**：账本里落的是
+	// 摘要 + 作用域 + 到期时间（item.run.started 的 credential 字段），
+	// 写全文等于把凭据永久存进 append-only 日志。
+	Cred string `json:"cred,omitempty"`
+	// CredID 是凭据号，只用于报错时指代是哪一枚（签名绑定了内容，号本身不敏感）。
+	CredID string `json:"credId,omitempty"`
 }
 
 // StepResult 是单个 activity 的结果。只回报「成没成」+ 一句说明；

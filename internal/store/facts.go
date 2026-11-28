@@ -105,6 +105,12 @@ const (
 	// v3.2：单元只做到「可以交付」。机器跑完五步就停，人打 tag 进池；
 	// 上哪个环境、和谁一起上，在项目级「发布编排」里定，单元不再自己发布。
 	FactItemVerified = "item.verified"
+
+	// #15 第二步：任务级短时凭据被拒。一行事实说清「哪一枚、哪一步、为什么」，
+	// payload.reason 区分 expired / scope / missing / invalid——处理方式各不相同，
+	// 不混成一句「过期」。
+	FactCredentialExpired = "credential.expired"
+
 	// v3.3：一次 run 的失败也要落账（#53）。
 	//
 	// item.run.started 是发起方写的；workflow 之后失败时没有 activity 能可靠地

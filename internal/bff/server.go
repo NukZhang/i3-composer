@@ -42,9 +42,32 @@ type Server struct {
 	LocalPort int
 	// Pubsub 是启动时算出的投递地址校验结果，/api/health 原样带出。
 	Pubsub map[string]any
+	// CredKey 是任务级短时凭据的签名密钥（#15 第二步）。
+	//
+	// 为空时不发凭据：item.run.started 里没有 credential 段，执行器也收不到令牌——
+	// 与 #15 之前完全一致。只有配了密钥才会签发。
+	CredKey []byte
+	// CredTTL 是凭据有效期。零值用默认 30 分钟：够跑完五步，又不是长期可用。
+	CredTTL time.Duration
+	// Now 是时钟。凭据的签发与校验都走它，测试里才能验「过期」。
+	Now func() time.Time
 
 	mu   sync.Mutex
 	subs map[chan string]struct{} // SSE 订阅者（进程内即可：断线重连是常态）
+}
+
+func (s *Server) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+func (s *Server) credTTL() time.Duration {
+	if s.CredTTL > 0 {
+		return s.CredTTL
+	}
+	return 30 * time.Minute
 }
 
 func NewServer(log *store.Store, d *dapr.Client, sess *Sessions, comp string) *Server {
@@ -289,6 +312,9 @@ type Task struct {
 	At        string       `json:"at,omitempty"`
 	// Admit 是入口准入的最近一次结论：页面据此挂 waiver 黄条或拒单三行。
 	Admit *store.AdmitInfo `json:"admit,omitempty"`
+	// RunCred 是这一轮凭据的公开摘要（#15 第二步）：id / 摘要 / 作用域 / 到期。
+	// **不含 token**：账本里本来就没有，出口也没有。
+	RunCred *store.CredentialInfo `json:"runCred,omitempty"`
 }
 
 func toTask(it *store.Item) Task {
@@ -298,6 +324,7 @@ func toTask(it *store.Item) Task {
 		PBC:    it.PBC, Type: it.Type, Mode: it.Mode, Env: it.Env, Run: it.Run, Step: it.Step,
 		Steps: it.Steps, Version: it.Version, Tag: it.Tag, URL: it.URL, By: it.By,
 		Blocked: it.Blocked, BlockedBy: it.BlockedBy, At: it.At, Admit: it.Admit,
+		RunCred: it.RunCred,
 	}
 }
 
@@ -589,6 +616,9 @@ func (s *Server) runItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	// 账本前缀必须由发起方带过去，不能由执行方自己猜。
 	in := wf.Input{ItemID: it.ID, PBC: it.PBC, Title: it.Title, Type: it.Type, Env: it.Env, Mode: it.Mode,
 		Ledger: s.Log.Prefix()}
+	// 任务级短时凭据（#15 第二步）：这一轮的五步机器动作允许谁、到什么时候。
+	// 只在配了密钥时签发；没配就是旧行为，输入里不带 Cred，账本也不多字段。
+	credInfo := s.issueRunCredential(&in, c, it)
 	// 实例号 = 账本前缀 + 单元 + 工作项。单元必须进来：不同单元下
 	// 各有一份 US-01 是常态，只带工作项号会让两份工作项抢同一个实例。
 	inst := s.instanceID(c.PBC + "_" + it.ID)
@@ -605,14 +635,55 @@ func (s *Server) runItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	}
 	s.publish(c.PBC, "item.admitted", map[string]any{"id": it.ID, "waivers": len(adm.Waivers)})
 	// 先记一条起始事实，让投影立刻显示 running，不必等 activity 回来。
-	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemRunStarted, c.Actor(),
-		map[string]any{"id": it.ID}); err != nil {
+	started := map[string]any{"id": it.ID}
+	if credInfo != nil {
+		// 只落摘要、作用域、到期与「发给谁」——**不落 token**。
+		started["credential"] = credInfo
+	}
+	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemRunStarted, c.Actor(), started); err != nil {
 		return err
 	}
 	s.publish(c.PBC, "item.run.started", map[string]any{"id": it.ID})
-	writeJSON(w, http.StatusAccepted, map[string]any{"id": it.ID, "instance": inst})
+	writeJSON(w, http.StatusAccepted, map[string]any{"id": it.ID, "instance": inst, "credential": credInfo})
 	return nil
 }
+
+// issueRunCredential 给这一轮执行签发短时凭据，并把 token 放进 workflow 输入。
+//
+// 返回进账本的那一段（摘要 + 作用域 + 到期 + 执行体），**不含 token**。
+// 没配 CredKey 时返回 nil、输入也不动——与 #15 之前逐字一致。
+func (s *Server) issueRunCredential(in *wf.Input, c reqCtx, it *store.Item) map[string]any {
+	if len(s.CredKey) == 0 {
+		return nil
+	}
+	now := s.now()
+	cred := domain.Credential{
+		ID:      domain.NewCredentialID(),
+		AgentID: CredAgentID,
+		Unit:    c.PBC,
+		Item:    it.ID,
+		Scopes:  domain.DeliveryScopes,
+		Issued:  now,
+		Exp:     now.Add(s.credTTL()),
+	}
+	token, digest, err := domain.IssueCredential(s.CredKey, cred)
+	if err != nil {
+		// 签发失败不能悄悄退回「无凭据」：那等于把这轮降级成不受约束，
+		// 而调用方以为自己已经授权过了。如实记一条，页面看得见。
+		slog.Warn("bff: issue credential failed", "item", it.ID, "err", err.Error())
+		return map[string]any{"error": err.Error()}
+	}
+	in.Cred, in.CredID = token, cred.ID
+	return map[string]any{
+		"id": cred.ID, "digest": digest, "agentId": cred.AgentID,
+		"scopes": cred.Scopes,
+		"issued": now.UTC().Format(time.RFC3339), "exp": cred.Exp.UTC().Format(time.RFC3339),
+		"by": c.Actor(),
+	}
+}
+
+// CredAgentID 是执行体的标识：这一轮是 i3-pipeline 在替人跑。
+const CredAgentID = "i3-pipeline"
 
 // answer 是人类拍板的唯一入口：同意 / 拒绝发布。
 //

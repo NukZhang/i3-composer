@@ -4,7 +4,7 @@
 
 一份 BRD → 拆成若干交付单元（PBC / Agent）→ 每个单元走完「方案 · 原型 · 构建 · 验证」并打 tag → 项目级发布编排按批次上环境、按批次回滚。整个过程写在一条只追加、可回放的事实账本里。
 
-`Go` · `Dapr` · `Redis` · `Vue 3.5` · `Vite 6` · 五套自动化验收 **214/214**、方案页布局 12/12 · [MIT](./LICENSE)
+`Go` · `Dapr` · `Redis` · `Vue 3.5` · `Vite 6` · 五套自动化验收 **218/218**、方案页布局 12/12 · [MIT](./LICENSE)
 
 ---
 
@@ -170,13 +170,13 @@ cd web && npm run build
 cd web/e2e
 BASE=http://127.0.0.1:8080 RUN_TAG=fin node acceptance_v32.cjs    # 57 项
 BASE=http://127.0.0.1:8080 RUN_TAG=fin node acceptance_exec.cjs   # 28 项
-BASE=http://127.0.0.1:8080 RUN_TAG=fin node acceptance_flow.cjs   # 37 项
+BASE=http://127.0.0.1:8080 RUN_TAG=fin node acceptance_flow.cjs   # 41 项
 BASE=http://127.0.0.1:8080 RUN_TAG=fin node acceptance_v26.cjs    # 72 项
 BASE=http://127.0.0.1:8080 RUN_TAG=fin node acceptance_full.cjs   # 20 项
 BASE=http://127.0.0.1:8080 node acceptance_plan.cjs               # 12 项（只读布局，不写账本）
 ```
 
-合计 **226/226**。断言查的是账本事实，不是页面文案。
+合计 **230/230**。断言查的是账本事实，不是页面文案。
 
 「五套」指前五条（各自 `SUMMARY n/n passed` 收尾、都走 `check()`）；`acceptance_plan.cjs` 是同目录的第 6 套，
 测方案页布局，按同一套 SUMMARY 口径跑，但既不需要 Dapr 也不写账本。六个脚本各自的开头注释写了
@@ -236,6 +236,8 @@ docs/                     白皮书、执行说明、前端接线、自测报告
 | `ARTIFACT_DIR` | `./.i3-artifacts` | 产物仓库（内容寻址） |
 | `SEED_DEMO` | `1` | 是否写入演示起点数据 |
 | `SESSION_KEY` | 随机 | 会话签名密钥 |
+| `CRED_KEY` | 空（不签发） | 任务级短时凭据的签名密钥（#15）；空则退回签发前的行为 |
+| `CRED_TTL` | `30m` | 任务凭据有效期；够跑完五步，不是长期可用 |
 
 ---
 
