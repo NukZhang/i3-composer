@@ -20,13 +20,13 @@ const ANNOTATION_CHANNEL = 'i3-prototype-annotations';
 const anchorPath = /^(?:[0-9]{1,6}(?:\/[0-9]{1,6})*)?$/;
 const routeEncoder = new TextEncoder();
 const fileInput = ref(null);
-const drawButton = ref(null);
 const overlay = ref(null);
 const note = ref(null);
 const nativeFrame = ref(null);
 const nativeRoute = ref(null);
 const previewReady = ref(false);
-const interactive = ref(false);
+const interactive = computed(() => selected.value?.mediaType === 'text/html');
+const openEvidence = ref(null);
 const readyToDraw = computed(() => interactive.value ? nativeRoute.value !== null : previewReady.value);
 const uploading = ref(false);
 const saving = ref(false);
@@ -36,14 +36,16 @@ const drawing = ref(false);
 const snapshotReview = reactive({ box: null, text: '', error: '' });
 const nativeReview = reactive({ box: null, text: '', error: '' });
 const review = computed(() => interactive.value ? nativeReview : snapshotReview);
-const visibleAnnotations = computed(() => {
+const importAnnotations = computed(() => {
   if (!selected.value) return [];
-  return props.annotations.filter((annotation) => annotation.importSeq === selected.value.seq &&
-    (interactive.value ? annotation.preview?.route === nativeRoute.value : !annotation.preview));
+  return props.annotations.filter((annotation) => annotation.importSeq === selected.value.seq);
 });
+const visibleAnnotations = computed(() => importAnnotations.value.filter((annotation) =>
+  interactive.value ? annotation.preview?.route === nativeRoute.value : !annotation.preview));
 const lines = computed(() => visibleAnnotations.value.filter((annotation) => annotation.line));
 const boxes = computed(() => visibleAnnotations.value.filter((annotation) => !annotation.line && validBox(annotation)));
 const cursor = ref(null);
+let drawButton = null;
 let start = null;
 let pointerId = null;
 let selectionRevision = 0;
@@ -84,7 +86,7 @@ watch(() => selected.value?.seq, (seq) => {
   clearReview(snapshotReview);
   clearReview(nativeReview);
   nativeRoute.value = null;
-  interactive.value = false;
+  openEvidence.value = null;
 }, { immediate: true, flush: 'sync' });
 watch(() => props.canWrite, (allowed) => {
   if (allowed) return;
@@ -102,13 +104,22 @@ function updatePreviewStatus(seq, ready) {
   }
 }
 
-function togglePreview() {
-  if (saving.value) return;
-  if (drawing.value) resetDrawing();
-  selectionRevision++;
-  clearReview(nativeReview);
-  nativeRoute.value = null;
-  interactive.value = !interactive.value;
+function showEvidence(index) {
+  openEvidence.value = openEvidence.value === index ? null : index;
+}
+
+function evidenceCenter(annotation) {
+  return annotation.line ? (annotation.line.y1 + annotation.line.y2) / 2 : annotation.y + annotation.h / 2;
+}
+
+function evidencePosition(annotation) {
+  const percent = (value) => (value * 100).toFixed(1) + '%';
+  if (annotation.line) {
+    const { x1, y1, x2, y2 } = annotation.line;
+    return '线段起点（' + percent(x1) + '，' + percent(y1) + '），终点（' + percent(x2) + '，' + percent(y2) + '）';
+  }
+  const { x, y, w, h } = annotation;
+  return '框左上角（' + percent(x) + '，' + percent(y) + '），宽 ' + percent(w) + '，高 ' + percent(h);
 }
 
 function normalizeRoute(value) {
@@ -314,7 +325,8 @@ function drawWithKeyboard(event, top, bottom) {
   event.preventDefault();
 }
 
-async function toggleDrawing() {
+async function toggleDrawing(event) {
+  drawButton = event.currentTarget;
   if (drawing.value) {
     cancelDrawing();
     return;
@@ -330,7 +342,7 @@ async function toggleDrawing() {
 async function cancelDrawing() {
   resetDrawing();
   await nextTick();
-  drawButton.value?.focus({ preventScroll: true });
+  drawButton?.focus({ preventScroll: true });
 }
 
 async function save() {
@@ -357,16 +369,18 @@ async function save() {
   } finally {
     saving.value = false;
     await nextTick();
-    if (saved && stillInUnit(unit) && revision === selectionRevision) drawButton.value?.focus({ preventScroll: true });
+    if (saved && stillInUnit(unit) && revision === selectionRevision) drawButton?.focus({ preventScroll: true });
   }
 }
 </script>
 
 <template>
+  <slot name="header" :show-draw="canWrite && !!selected" :can-draw="readyToDraw && !saving"
+    :drawing="drawing" :toggle-drawing="toggleDrawing" />
   <section v-if="canWrite || selected" aria-labelledby="prototype-import-heading" class="card imported-prototype">
     <div class="ch import-toolbar">
       <h3 id="prototype-import-heading">导入原型评审</h3>
-      <span v-if="selected" class="tag">{{ interactive ? '交互预览' : '只读 · 导入' }}</span>
+      <span v-if="selected" class="tag">{{ interactive ? '交互预览' : '只读预览' }}</span>
       <span class="spacer" />
       <template v-if="canWrite">
         <input ref="fileInput" data-testid="prototype-import-input" type="file" hidden
@@ -389,13 +403,6 @@ async function save() {
             </option>
           </select>
         </label>
-        <button v-if="selected.mediaType === 'text/html'" type="button" class="btn small"
-          :disabled="saving" data-testid="prototype-native-toggle" @click="togglePreview">
-          {{ interactive ? '返回只读预览' : '交互预览' }}
-        </button>
-        <button v-if="canWrite" ref="drawButton" type="button" class="btn small" :class="{ primary: drawing }"
-          :disabled="!readyToDraw || saving" :aria-pressed="drawing" data-testid="prototype-import-draw"
-          @click="toggleDrawing">画框批注</button>
       </div>
       <div class="small muted import-meta">
         <span>导入者 {{ selected.by === 'PA' ? 'PA 产品' : selected.by }}</span>
@@ -408,21 +415,21 @@ async function save() {
       <iframe v-if="interactive" :key="selected.seq" ref="nativeFrame" :title="selected.fileName + ' 的交互预览'"
         :src="api.nativePrototypeURL(unit, selected.seq)" class="native-preview" data-testid="prototype-native-frame"
         sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer" />
-      <div v-show="!interactive" class="review-preview">
+      <template v-else>
         <PrototypeImportPreview :key="selected.seq" :unit="unit" :artifact="selected" @status="updatePreviewStatus"
           v-slot="{ top, bottom }">
           <svg
             ref="overlay"
             data-testid="prototype-import-lines"
             class="import-overlay"
-            :class="{ 'is-drawing': drawing && !interactive }"
+            :class="{ 'is-drawing': drawing }"
             viewBox="0 0 1 1"
             preserveAspectRatio="none"
-            :tabindex="drawing && !interactive ? 0 : undefined"
-            :role="drawing && !interactive ? 'application' : undefined"
-            :aria-hidden="drawing && !interactive ? undefined : true"
-            :aria-label="drawing && !interactive ? '画框批注区域' : undefined"
-            :aria-describedby="drawing && !interactive ? 'prototype-import-draw-help' : undefined"
+            :tabindex="drawing ? 0 : undefined"
+            :role="drawing ? 'application' : undefined"
+            :aria-hidden="drawing ? undefined : true"
+            :aria-label="drawing ? '画框批注区域' : undefined"
+            :aria-describedby="drawing ? 'prototype-import-draw-help' : undefined"
             @pointerdown="pointerDown"
             @pointermove="pointerMove"
             @pointerup="pointerUp"
@@ -430,20 +437,18 @@ async function save() {
             @lostpointercapture="cancelPointer"
             @keydown="drawWithKeyboard($event, top, bottom)"
           >
-            <template v-if="!interactive">
-              <line v-for="(annotation, i) in lines" :key="i" v-bind="annotation.line" vector-effect="non-scaling-stroke" />
-              <g data-testid="prototype-import-boxes">
-                <rect v-for="(box, i) in boxes" :key="i" :x="box.x" :y="box.y" :width="box.w" :height="box.h"
-                  vector-effect="non-scaling-stroke" />
-                <rect v-if="snapshotReview.box" :x="snapshotReview.box.x" :y="snapshotReview.box.y"
-                  :width="snapshotReview.box.w" :height="snapshotReview.box.h" class="draft-box"
-                  vector-effect="non-scaling-stroke" />
-              </g>
-              <path v-if="cursor" :d="'M ' + cursor.x + ' 0 V 1 M 0 ' + cursor.y + ' H 1'" vector-effect="non-scaling-stroke" />
-            </template>
+            <line v-for="(annotation, i) in lines" :key="i" v-bind="annotation.line" vector-effect="non-scaling-stroke" />
+            <g data-testid="prototype-import-boxes">
+              <rect v-for="(box, i) in boxes" :key="i" :x="box.x" :y="box.y" :width="box.w" :height="box.h"
+                vector-effect="non-scaling-stroke" />
+              <rect v-if="snapshotReview.box" :x="snapshotReview.box.x" :y="snapshotReview.box.y"
+                :width="snapshotReview.box.w" :height="snapshotReview.box.h" class="draft-box"
+                vector-effect="non-scaling-stroke" />
+            </g>
+            <path v-if="cursor" :d="'M ' + cursor.x + ' 0 V 1 M 0 ' + cursor.y + ' H 1'" vector-effect="non-scaling-stroke" />
           </svg>
         </PrototypeImportPreview>
-      </div>
+      </template>
 
       <form v-if="canWrite && review.box && !drawing" class="import-form" @submit.prevent="save">
         <div class="field">
@@ -457,19 +462,41 @@ async function save() {
         </div>
       </form>
 
-      <ul v-if="visibleAnnotations.length" class="import-annotations" aria-label="导入原型批注">
-        <li v-for="(annotation, i) in visibleAnnotations" :key="i" class="anno-item">
-          <span>{{ annotation.text }}</span>
-          <span class="small muted">{{ annotation.by }} · {{ annotation.at }}</span>
-        </li>
-      </ul>
+      <section aria-labelledby="prototype-review-notes" class="review-notes">
+        <h3 id="prototype-review-notes">评审批注（{{ importAnnotations.length }}）</h3>
+        <p v-if="!importAnnotations.length" class="small muted import-message">当前导入版本暂无批注。</p>
+        <ul v-else class="import-annotations" aria-labelledby="prototype-review-notes">
+          <li v-for="(annotation, i) in importAnnotations" :key="i" class="review-note">
+            <div class="anno-item">
+              <span>{{ annotation.text }}</span>
+              <span class="small muted">{{ annotation.by }} · {{ annotation.at }}</span>
+              <span v-if="annotation.preview" class="small muted">{{ annotation.preview.route || '首页' }}</span>
+              <button v-if="interactive && !annotation.preview && (annotation.line || validBox(annotation))"
+                type="button" class="btn small" :aria-expanded="openEvidence === i" @click="showEvidence(i)">
+                {{ openEvidence === i ? '收起原始快照' : '查看原始位置' }}
+              </button>
+            </div>
+            <div v-if="openEvidence === i" data-testid="prototype-annotation-evidence" class="annotation-evidence">
+              <p class="small muted import-message">{{ evidencePosition(annotation) }}</p>
+              <PrototypeImportPreview :key="selected.seq + ':' + i" :unit="unit" :artifact="selected"
+                :focus-y="evidenceCenter(annotation)">
+                <svg data-testid="prototype-import-lines" class="import-overlay" viewBox="0 0 1 1"
+                  preserveAspectRatio="none" aria-hidden="true">
+                  <line v-if="annotation.line" v-bind="annotation.line" vector-effect="non-scaling-stroke" />
+                  <rect v-else :x="annotation.x" :y="annotation.y" :width="annotation.w" :height="annotation.h"
+                    vector-effect="non-scaling-stroke" />
+                </svg>
+              </PrototypeImportPreview>
+            </div>
+          </li>
+        </ul>
+      </section>
     </template>
   </section>
 </template>
 
 <style scoped>
 .imported-prototype { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; }
-.review-preview { display: contents; }
 .native-preview {
   width: 100%;
   height: clamp(520px, 72vh, 880px);
@@ -499,6 +526,9 @@ async function save() {
 .import-overlay:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .import-history select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .import-form { max-width: 560px; }
+.review-notes { border-top: 1px solid var(--line-e); padding-top: 9px; }
+.review-notes h3 { margin: 0 0 6px; }
+.annotation-evidence { margin: 6px 0 10px; }
 .import-annotations { list-style: none; margin: 0; padding: 0; overflow-wrap: anywhere; }
 .import-annotations .anno-item { align-items: baseline; flex-wrap: wrap; }
 </style>
