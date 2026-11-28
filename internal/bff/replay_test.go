@@ -76,8 +76,22 @@ func TestTagRecordsGateEvaluation(t *testing.T) {
 		t.Fatalf("已打 tag 的单元回放应 200，实际 %d %v", resp.StatusCode, rv)
 	}
 	gates, _ := rv["gates"].([]any)
-	if len(gates) != 4 {
-		t.Fatalf("回放应给出当时那四闸，实际 %v", rv["gates"])
+	if len(gates) != 5 {
+		t.Fatalf("回放应给出当时那五闸（四闸 + 符合规格，#95），实际 %v", rv["gates"])
+	}
+	// 这套样例的代码制品没有文件内容：第五闸判不了，但必须出现在回放里，
+	// 不能因为「判不了」就从证据里消失。
+	var specSeen bool
+	for _, g := range gates {
+		if m, _ := g.(map[string]any); m["key"] == "spec" {
+			specSeen = true
+			if m["unknown"] != true {
+				t.Fatalf("没有代码内容时「符合规格」应判不了，实际 %v", m)
+			}
+		}
+	}
+	if !specSeen {
+		t.Fatalf("回放的闸表里必须有「符合规格」这一条：%v", rv["gates"])
 	}
 	if rv["gatesNote"] != nil {
 		t.Fatalf("有落账的闸就不该给「没有记录」的说明：%v", rv["gatesNote"])

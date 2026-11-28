@@ -167,8 +167,8 @@ func TestHybridUnitNeedsSvcVerifyAndEval(t *testing.T) {
 	// 没验过服务侧 → svc-verify 闸红。
 	_, out := h.do(t, http.MethodGet, "/api/state?pbc=dun", nil, RoleBA)
 	all := out["gates"].(map[string]any)["all"].([]any)
-	if len(all) != 8 {
-		t.Fatalf("组合单元应是 3(服务)+1(验收)+4(Agent)=8 闸，实际 %d", len(all))
+	if len(all) != 9 {
+		t.Fatalf("组合单元应是 4(服务，去掉被验收替换的原型还原)+1(验收)+4(Agent)=9 闸，实际 %d", len(all))
 	}
 	for _, g := range all {
 		m := g.(map[string]any)
@@ -201,8 +201,8 @@ func TestHybridUnitNeedsSvcVerifyAndEval(t *testing.T) {
 			ok++
 		}
 	}
-	if ok != 8 {
-		t.Fatalf("两侧全过后应 8 闸全绿，实际 %d", ok)
+	if ok != 9 {
+		t.Fatalf("两侧全过后应 9 闸全绿（含判不了的「符合规格」不挡发布），实际 %d", ok)
 	}
 }
 

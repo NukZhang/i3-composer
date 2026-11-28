@@ -132,11 +132,13 @@ sha256sum .i3-artifacts/blobs/sha256/<hex>   # 与事实里的 digest 一致
 | 模板 | 一条骨架：单文件 `main.go` + 进程内 `map` 存储；资源名与字段按标题选（#93） | #92：没有分层、领域模型、持久化；#94：修复/变更也是整份重渲染，不改已有实现 |
 | 规格 | 没有 spec 环节：标题进、骨架出 | #90：specify → clarify → plan → tasks → implement 全缺，AC 是骨架自带的，不是从需求推出来的 |
 | 验收连接 | 清单绑提交、没清单不许打 tag（#70） | 清单里的 AC 来自骨架，不是 spec 的 User Story / scenario，所以「测试全过」≠「需求被验过」 |
-| 生成质量 | 没有闸 | #95：四闸只看闭合 / 草稿 / digest / 视觉，退化不到「不按规格实现」这一层 |
+| 生成质量 | 第五闸「符合规格」：AT 的 `### AC-n` 与代码 `// TestXxx：AC-n` 对账（#95） | 对账的是**落点有没有**，不是实现对不对；约定没用上时判不了，不假装通过 |
 
 一句话：**机制真、内容假（截至 #90 之前）。** 拿它当「跑通交付链路」的骨架是成立的；
-拿它当「按我的需求生成了代码」是不成立的——那要等 #90/#91/#92/#94，且 #95 得有一条闸把它盯住。
+拿它当「按我的需求生成了代码」是不成立的——那要等 #90/#91/#92/#94。
 #93 之后至少有一件事变了：生成物里不再夹带模板作者自己拍板的业务口径（费率、上限、种子数据）。
+#95 补了第五闸「符合规格」，但它只对账「AT 声明的每条 AC 在代码里有没有落点用例」，
+**判不出实现得对不对**——那仍然要人验收，不能拿这条闸当「按需求做到了」的证据。
 
 ---
 
@@ -156,7 +158,7 @@ cd web/e2e
 BASE=http://127.0.0.1:8080 RUN_TAG=fin node acceptance_v32.cjs   # 57 项：四阶段 / 打 tag / 批次发布 / 整批回滚
 BASE=http://127.0.0.1:8080 RUN_TAG=fin node acceptance_exec.cjs  # 28 项：真测试 / 真构建 / 批次部署 / 真收发
 BASE=http://127.0.0.1:8080 RUN_TAG=fin node acceptance_flow.cjs  # 37 项：建单元 → 发起 → 越权 → 打 tag → 作废
-BASE=http://127.0.0.1:8080 RUN_TAG=fin node acceptance_v26.cjs   # 68 项：编排工作台 / 质量报告 / 验收台
+BASE=http://127.0.0.1:8080 RUN_TAG=fin node acceptance_v26.cjs   # 69 项：编排工作台 / 质量报告 / 验收台
 BASE=http://127.0.0.1:8080 RUN_TAG=fin node acceptance_full.cjs  # 20 项：从零建单元 → 真跑五步 → 打 tag → 批次
 BASE=http://127.0.0.1:8080 node acceptance_plan.cjs              # 12 项：方案页三页签的布局宽度
 ```
@@ -168,12 +170,12 @@ BASE=http://127.0.0.1:8080 node acceptance_plan.cjs              # 12 项：方�
 | `acceptance_v32.cjs` | 四阶段、打 tag 进池、项目级批次发布与整批回滚、验收清单绑提交 | 57 | **必须第一棒**：第 2 段断言项目下只有 4 个种子单元 | 否 |
 | `acceptance_exec.cjs` | 执行侧证据：真测试条数、内容摘要 digest、真进程与 `/healthz`、pub/sub 真收发、验收清单 | 28 | v32 之后；自带 `RUN_TAG` 建单元 | 否 |
 | `acceptance_flow.cjs` | 写路径：建单元 → 建任务 → 发起 → 越权被拒 → 验收 → 打 tag → 作废与重建 | 37 | v32 之后；自带 `RUN_TAG` | 否 |
-| `acceptance_v26.cjs` | v2.6 界面与 Agent 编排：digest 闸、试跑与装配、质量报告、验收台、对话拦截 | 68 | v32 之后 | 否 |
+| `acceptance_v26.cjs` | v2.6 界面与 Agent 编排：digest 闸、试跑与装配、质量报告（含 #95 第五闸）、验收台、对话拦截 | 69 | v32 之后 | 否 |
 | `acceptance_full.cjs` | 从空账本跑完整链路：建单元 → 建任务 → 五步真跑 → 打 tag → 批次 | 20 | **放最后**：会新建单元并真起进程 | 否 |
 | `acceptance_plan.cjs` | 方案页（PRD / AD / AT）预览与编辑区的布局宽度（2 个视口） | 12 | 无：只读，不写账本 | 否 |
 | `shots_v26.cjs` | 不出断言，只截图 | — | 任意 | 否 |
 
-前五套是「五套验收」（合计 210 项）；第六套 `acceptance_plan.cjs` 只测布局，不依赖 Dapr、不写账本，
+前五套是「五套验收」（合计 211 项）；第六套 `acceptance_plan.cjs` 只测布局，不依赖 Dapr、不写账本，
 以前没人跑也没有文档——现在与其它套件同口径（`SUMMARY n/n passed`），并在这张表里列明。
 断言数字以本表为准：改断言时，这里、`README.md` 的验收段、脚本开头注释三处一起改。
 
@@ -212,7 +214,7 @@ go test ./internal/wf/ -run TestDeliveryChainReallyBuildsTestsAndDeploys -v
 | 真业务数据 | 工具读仓内语料 | `internal/agentexec.runTool` | 换成调真实接口；工具名与入参映射不变 |
 | 真还原对比 | 视觉比对未接：这条闸判不了 | `domain.CheckCommit(..., unhandled *int)` | 传 nil 表示「没比对过」，闸显示「判不了」而不是「无差异」；接上比对后传入差异数 |
 | 按规格生成 | 生成内容是骨架，不是本单元的 spec 实现 | `codegen.Spec` / `pipeline.specOf` | #90：补 specify → clarify → plan → tasks → implement 五段，`Spec` 收 spec / plan 而不是只有标题 |
-| 生成质量闸 | 四闸不覆盖「是不是按规格/结构可接手」 | `domain.CheckCommit` + 闸表 | #95：加一条结构约定检查（分层存在、领域不依赖 HTTP、存储走接口），退化在账本里看得见 |
+| 生成质量闸 | 只对账 AC 落点是否存在，判不了「实现得对不对」 | `domain.specGate` | #95 已加「符合规格」闸：AT 声明了 AC 而用例没落点就红；不引入新事实，约定没启用时标「判不了」 |
 
 这四处都是**换实现，不改结构**：编排、账本、闸门、页面都已经是真的了。
 

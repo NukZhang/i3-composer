@@ -1,7 +1,7 @@
 // v2.6 验收：Vue 前端 + 真实 Dapr 后端（端口由 BASE 决定）。
 // 断言「所见即账本」：编排改 digest、验收判定落事实、bug 进 backlog。
 //
-// 断言数：68。依赖顺序：在 v32 之后跑；可与 exec / flow / plan 任意顺序。
+// 断言数：69。依赖顺序：在 v32 之后跑；可与 exec / flow / plan 任意顺序。
 // 试跑类断言按面板上的 data-run（runId）找回自己那一轮，多实例并行也能自证（#61）。
 const { chromium } = require('playwright');
 const fs = require('fs');
@@ -254,11 +254,11 @@ function check(name, ok, detail) {
     text: (document.querySelector('.stage') || {}).textContent || '',
     metrics: document.querySelectorAll('.ev-m').length,
   }));
-  check('5 质量报告有四闸 + 评测台 + 知识库准确度',
-    /交付四闸/.test(quality.text) && /实验对比/.test(quality.text) && /知识库准确度/.test(quality.text),
+  check('5 质量报告有闸表 + 评测台 + 知识库准确度',
+    /交付闸/.test(quality.text) && /实验对比/.test(quality.text) && /知识库准确度/.test(quality.text),
     { m: quality.metrics });
   check('5 知识库准确度有召回/忠实度/引用四格', quality.metrics >= 9, quality.metrics);
-  // 视觉比对还没接：PBC 单元的四闸里，这一条必须标成「判不了」，
+  // 视觉比对还没接：PBC 单元的闸表里，这一条必须标成「判不了」，
   // 不能画成绿勾冒充「比过了、没差异」。Agent 单元没有这条闸，
   // 所以要看 PBC（fee）的投影。
   const feeGates = await page.evaluate(async (b) => {
@@ -270,6 +270,16 @@ function check(name, ok, detail) {
   check('5 视觉比对未接入时，这条闸标成判不了（不是假装通过）',
     visual.unknown === true && /未接入/.test(visual.detail || ''),
     visual);
+  // #95 第五闸：四闸全过也不代表这份代码是照需求实现的。
+  // fee 的代码制品确实带 `// TestXxx：AC-n` 落点，所以这条应判「过」，
+  // 且 detail 要点名它比对的是 AT 的哪几条 AC——不是一句空「通过」。
+  // 「拿不到 AT / 没有落点」时判不了的那条路，由 domain 单测和 v32 回放断言覆盖
+  //（那里的单元没有代码文件，闸必须是 unknown）。
+  const specGate = feeGates.find((g) => g.key === 'spec') || {};
+  check('5 「符合规格」闸按 AT 的 AC 落点对账（#95）',
+    specGate.key === 'spec' && specGate.ok === true && specGate.unknown !== true
+      && /AC 都有对应用例/.test(specGate.detail || ''),
+    specGate);
 
   // ---- 6. 验证页 = 真人验收台（BA 的活：验收判定是 acceptAT） ----
   await page.click('.rolebtn:has-text("BA")');
@@ -356,7 +366,7 @@ function check(name, ok, detail) {
   const dunQ = await page.evaluate(() => ({
     text: (document.querySelector('.stage') || {}).textContent || '',
   }));
-  check('8 催缴策略质量报告是四闸（不再有组合的合并门禁）',
+  check('8 催缴策略质量报告是闸表（不再有组合的合并门禁）',
     /引用闭合/.test(dunQ.text) && !/合并门禁/.test(dunQ.text), dunQ.text.slice(0, 80));
 
   // ---- 9. Agent 工厂详情：编排摘要 + 去编排页 ----

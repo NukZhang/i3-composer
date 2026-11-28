@@ -122,9 +122,14 @@ func (s *Server) stateWithAgent(ctx context.Context, v *store.View) (stateView, 
 			svc = *v.SvcVerify
 		}
 		// 组合单元的服务侧用验收清单替换「原型还原」，与原型 renderVerifyHybrid 一致。
-		pbc3 := sv.Gates.PBC
-		if len(pbc3) == 4 {
-			pbc3 = pbc3[:3]
+		// 按 key 过滤而不是截前三条：闸表长短会变（#95 加了「符合规格」），
+		// 按下标截会把新闸悄悄丢掉。
+		pbc3 := make([]domain.Gate, 0, len(sv.Gates.PBC))
+		for _, g := range sv.Gates.PBC {
+			if g.Key == "visual" {
+				continue
+			}
+			pbc3 = append(pbc3, g)
 		}
 		sv.Gates.All = domain.HybridGates(pbc3, svc, sv.Gates.Agent)
 	default:

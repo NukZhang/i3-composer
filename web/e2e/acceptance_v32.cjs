@@ -413,8 +413,9 @@ async function waitFor(fn, ms, step) {
   const rp = await api(`/api/units/${unitID}/replay?tag=${encodeURIComponent(tag.body.tag)}`);
   check('11 已打 tag 的单元可回放（200）', rp.code === 200, rp.body && rp.body.tag);
   check('11 回放停在打 tag 的那次提交', rp.code === 200 && rp.body.commit === tag.body.commit, rp.body && { commit: rp.body.commit, tagCommit: tag.body.commit });
-  check('11 回放带出当时那组闸（四条，含「判不了」）',
-    rp.code === 200 && (rp.body.gates || []).length === 4 && rp.body.gates.some((g) => g.unknown),
+  check('11 回放带出当时那组闸（五条，含「判不了」）',
+    rp.code === 200 && (rp.body.gates || []).length === 5 && rp.body.gates.some((g) => g.unknown)
+      && rp.body.gates.some((g) => g.key === 'spec'),
     rp.body && rp.body.gates);
   check('11 回放窗口右端是 tag.created 的 seq', rp.code === 200 && (rp.body.facts || []).some((f) => f.seq === rp.body.seq && f.type === 'tag.created'), rp.body && { seq: rp.body.seq });
   // 证据先于凭据落账：闸那条紧挨着 tag 那条。
@@ -450,7 +451,7 @@ async function waitFor(fn, ms, step) {
     const box = document.querySelector('.replay-box');
     return box ? { text: box.textContent.trim().slice(0, 200), chips: box.querySelectorAll('.replay-gates .tag').length } : null;
   });
-  check('11 验证页显示回放证据区（tag 与四闸）', !!rpUI && rpUI.text.includes(tag.body.tag) && rpUI.chips === 4, rpUI);
+  check('11 验证页显示回放证据区（tag 与五闸）', !!rpUI && rpUI.text.includes(tag.body.tag) && rpUI.chips === 5, rpUI);
   if (rpUI) {
     await page.evaluate(() => { const b = Array.from(document.querySelectorAll('.replay-box button')).find((x) => x.textContent.includes('看依据')); if (b) b.click(); });
     await page.waitForTimeout(400);
