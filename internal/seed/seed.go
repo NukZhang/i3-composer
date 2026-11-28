@@ -43,7 +43,7 @@ const ActorSeed = "seed"
 //
 // 种子用它给基线提交一个真 digest：种子说「这棵树构建过」，
 // 那 digest 就得是真的构建出来的，而不是树摘要拼的。
-type BuildFunc func(ctx context.Context, pbc, commit string, files map[string]string) (digest string, binary bool, err error)
+type BuildFunc func(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string) (digest string, binary bool, err error)
 
 // Options 是种子的可选项。
 type Options struct {
@@ -55,7 +55,7 @@ type Options struct {
 }
 
 // TestFunc 真跑一遍测试，返回真实条数。
-type TestFunc func(ctx context.Context, pbc, commit string, files map[string]string) (pass, total int, failures []string, err error)
+type TestFunc func(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string) (pass, total int, failures []string, err error)
 
 // Agents 解出 7 名数字员工的定义（v2.6：新增 X-质检员，X-测试工程师回测试执行）。
 // 返回的是值拷贝，调用方可以随便改。
@@ -270,7 +270,7 @@ func writeContentVersion(ctx context.Context, log *store.Store, u Unit, spec pbc
 	digest := ""
 	binary := false
 	if opts.Build != nil {
-		d, b, err := opts.Build(ctx, u.ID, newV[domain.Code], code)
+		d, b, err := opts.Build(ctx, u.ID, newV[domain.Code], domain.ParseKind(u.Kind), code)
 		if err != nil {
 			return fmt.Errorf("补内容后构建失败（%s）：%w", u.ID, err)
 		}
@@ -296,7 +296,7 @@ func writeContentVersion(ctx context.Context, log *store.Store, u Unit, spec pbc
 		}
 	}
 	if opts.Test != nil {
-		pass, total, fails, err := opts.Test(ctx, u.ID, no, code)
+		pass, total, fails, err := opts.Test(ctx, u.ID, no, domain.ParseKind(u.Kind), code)
 		if err != nil {
 			return fmt.Errorf("补内容后测试失败（%s）：%w", u.ID, err)
 		}
@@ -715,7 +715,7 @@ func seedBaseline(ctx context.Context, log *store.Store, pbc, name string, spec 
 	digest := ""
 	binary := false
 	if opts.Build != nil {
-		d, b, err := opts.Build(ctx, pbc, "1.0.1", code)
+		d, b, err := opts.Build(ctx, pbc, "1.0.1", domain.ParseKind(spec.kind), code)
 		if err != nil {
 			return fmt.Errorf("基线构建失败（%s）：%w", pbc, err)
 		}
@@ -740,7 +740,7 @@ func seedBaseline(ctx context.Context, log *store.Store, pbc, name string, spec 
 	// 基线也真跑一遍测试：没有测试事实的提交打不了 tag，
 	// 种子里编一个「5/5」等于伪造凭据。
 	if opts.Test != nil {
-		pass, total, fails, err := opts.Test(ctx, pbc, "1.0.1", code)
+		pass, total, fails, err := opts.Test(ctx, pbc, "1.0.1", domain.ParseKind(spec.kind), code)
 		if err != nil {
 			return fmt.Errorf("基线测试失败（%s）：%w", pbc, err)
 		}

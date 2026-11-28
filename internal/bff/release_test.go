@@ -135,7 +135,7 @@ func TestReleaseRuntimeIgnoresOutOfOrderBatchRecords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	build, err := pipe.Build(ctx, unitID, commit, files)
+	build, err := pipe.Build(ctx, unitID, commit, domain.KindPBC, files)
 	if err != nil {
 		t.Fatal(err)
 	}

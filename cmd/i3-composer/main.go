@@ -31,6 +31,7 @@ import (
 	"github.com/zhangkun/i3-composer/internal/artifacts"
 	"github.com/zhangkun/i3-composer/internal/bff"
 	"github.com/zhangkun/i3-composer/internal/dapr"
+	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/pipeline"
 	"github.com/zhangkun/i3-composer/internal/seed"
 	"github.com/zhangkun/i3-composer/internal/store"
@@ -199,14 +200,14 @@ func run() error {
 	if seedDemo {
 		// 种子要真的构建一次基线：digest 得是真的构建产物的摘要，
 		// 不是拿树摘要拼一个假的 sha256:baseline。
-		so := seed.Options{Build: func(ctx context.Context, pbc, commit string, files map[string]string) (string, bool, error) {
-			out, err := exec.Build(ctx, pbc, commit, files)
+		so := seed.Options{Build: func(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string) (string, bool, error) {
+			out, err := exec.Build(ctx, pbc, commit, kind, files)
 			if err != nil {
 				return "", false, err
 			}
 			return out.Digest, out.Binary, nil
-		}, Test: func(ctx context.Context, pbc, commit string, files map[string]string) (int, int, []string, error) {
-			out, err := exec.Test(ctx, pbc, commit, files)
+		}, Test: func(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string) (int, int, []string, error) {
+			out, err := exec.Test(ctx, pbc, commit, kind, files)
 			return out.Pass, out.Total, out.Failures, err
 		}}
 		// 种子跑在 sidecar 起来之后：拿不到账本就一直重试到 ctx 结束，

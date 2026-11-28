@@ -10,6 +10,7 @@ import (
 
 	"github.com/zhangkun/i3-composer/internal/artifacts"
 	"github.com/zhangkun/i3-composer/internal/codegen"
+	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/wf"
 )
 
@@ -63,18 +64,18 @@ func TestRealBuildAndDeploy(t *testing.T) {
 	}
 
 	// 构建：必须是真编译，且 digest 是二进制字节的摘要。
-	out, err := p.Build(ctx, "fee", "1.0.1", files)
+	out, err := p.Build(ctx, "fee", "1.0.1", domain.KindPBC, files)
 	if err != nil {
 		t.Fatalf("构建应成功：%v", err)
 	}
 	if !out.Binary {
-		t.Fatal("含 go.mod 的制品应产出可执行文件")
+		t.Fatal("PBC 制品应产出可执行文件")
 	}
 	if !strings.HasPrefix(out.Digest, "sha256:") || len(out.Digest) != len("sha256:")+64 {
 		t.Fatalf("digest 格式不对：%s", out.Digest)
 	}
 	// 同样的源码必须得到同样的 digest：内容寻址。
-	out2, err := p.Build(ctx, "fee", "1.0.1", files)
+	out2, err := p.Build(ctx, "fee", "1.0.1", domain.KindPBC, files)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,25 +129,20 @@ func TestRealBuildAndDeploy(t *testing.T) {
 func TestAgentArtifactHasNoProcess(t *testing.T) {
 	ctx := context.Background()
 	p := newTestPipeline(t)
-	spec := testSpec()
-	spec.Kind = "agent"
-	code := map[string]string{}
-	for _, f := range filesOf(spec) {
-		code[f.Path] = f.Content
-	}
-	// Agent 单元的代码制品走的是 agentFiles 分支，这里直接构造一份。
-	code = map[string]string{
+	code := map[string]string{
 		"agent/definition.json": `{"unit":"qa","name":"交付质检 Agent","version":"1.0.0","stages":["方案","原型","构建","验证","发布"]}`,
 		"agent/README.md":       "# 定义\n",
+		// 即使夹带 Go 模块文件，也按登记类型校验定义。
+		"go.mod": "module example.com/notes\n",
 	}
-	res, err := p.Test(ctx, "qa", "1.0.1", code)
+	res, err := p.Test(ctx, "qa", "1.0.1", domain.KindAgent, code)
 	if err != nil {
 		t.Fatalf("Agent 制品的结构校验应通过：%v", err)
 	}
 	if res.Total == 0 || res.Pass != res.Total {
 		t.Fatalf("结构校验应全过：%+v", res)
 	}
-	out, err := p.Build(ctx, "qa", "1.0.1", code)
+	out, err := p.Build(ctx, "qa", "1.0.1", domain.KindAgent, code)
 	if err != nil {
 		t.Fatalf("Agent 制品应能构建（内容摘要）：%v", err)
 	}
@@ -174,7 +170,7 @@ func TestBrokenCodeFailsTheTest(t *testing.T) {
 		"main.go":      "package main\n\nfunc main() { this is not go }\n",
 		"main_test.go": "package main\n",
 	}
-	if _, err := p.Test(ctx, "broken", "1.0.1", files); err == nil {
+	if _, err := p.Test(ctx, "broken", "1.0.1", domain.KindPBC, files); err == nil {
 		t.Fatal("编译不过的代码必须让测试失败")
 	}
 }
@@ -190,7 +186,7 @@ func TestScaffoldScopeFollowsExecutedTestsAndRuntime(t *testing.T) {
 	t.Run("删说明不能把健康检查变成业务测试", func(t *testing.T) {
 		withoutReadme := maps.Clone(files)
 		delete(withoutReadme, "README.scaffold.md")
-		result, err := pipe.Test(ctx, "visitor", "1.0.1", withoutReadme)
+		result, err := pipe.Test(ctx, "visitor", "1.0.1", domain.KindPBC, withoutReadme)
 		if err != nil || result.Total != 1 || result.Scope != "scaffold" {
 			t.Fatalf("应标为脚手架：%+v, %v", result, err)
 		}
@@ -214,7 +210,7 @@ func TestManualHealth(t *testing.T) {
 	}
 }
 `
-		result, err := pipe.Test(ctx, "visitor", "1.0.2", extra)
+		result, err := pipe.Test(ctx, "visitor", "1.0.2", domain.KindPBC, extra)
 		if err != nil || result.Total != 2 || result.Scope != "scaffold" {
 			t.Fatalf("应标为脚手架：%+v, %v", result, err)
 		}
@@ -236,7 +232,7 @@ func TestVisitorPass(t *testing.T) {
 	}
 }
 `
-		result, err := pipe.Test(ctx, "visitor", "1.0.3", withBusiness)
+		result, err := pipe.Test(ctx, "visitor", "1.0.3", domain.KindPBC, withBusiness)
 		if err != nil || result.Total != 2 || result.Scope == "scaffold" {
 			t.Fatalf("技术和业务测试同时通过：%+v, %v", result, err)
 		}
