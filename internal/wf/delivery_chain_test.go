@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/zhangkun/i3-composer/internal/artifacts"
@@ -439,5 +440,99 @@ func TestGenerationKeepsCommittedManualCode(t *testing.T) {
 	code, _ := domain.Find(view.Versions, domain.Code, view.Commits[0].Tree[domain.Code])
 	if code.Source != domain.SourceManual || len(code.Files) != 1 || code.Files["main.go"] != manual.Files["main.go"] {
 		t.Fatalf("当前提交应保留人工业务代码：版本=%s 来源=%s 文件数=%d", code.V, code.Source, len(code.Files))
+	}
+}
+
+// 执行被拒绝时，直接重试活动也不能留下通过结论或可部署的摘要。
+func TestDeliveryRejectsUnsupportedArtifacts(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		kind   domain.UnitKind
+		legacy bool
+		files  map[string]string
+		detail string
+	}{
+		{
+			name: "PBC 不能用 Agent 定义代替可执行模块",
+			kind: domain.KindPBC,
+			files: map[string]string{
+				"agent/definition.json": `{"unit":"test","name":"测试","version":"1.0.0","stages":["方案","原型","构建","验证","发布"]}`,
+			},
+			detail: "缺少 go.mod",
+		},
+		{
+			name:   "历史 Agent 输入继续从单元登记读取类型",
+			kind:   domain.KindAgent,
+			legacy: true,
+			files:  map[string]string{"agent/definition.json": `{"unit":"test","name":"测试","version":"1.0.0","stages":[]}`},
+			detail: "Agent 必须走五个阶段",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			fs := newFakeState()
+			var failRegistry atomic.Bool
+			ds := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "log:units:head") && failRegistry.Swap(false) {
+					http.Error(w, "登记暂时无法读取", http.StatusServiceUnavailable)
+					return
+				}
+				fs.ServeHTTP(w, r)
+			}))
+			defer ds.Close()
+			log := store.New(dapr.New(ds.URL), "fake")
+			pipe, err := pipeline.New(log, t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			pipe.Store = artifacts.New(t.TempDir())
+			acts := &wf.Activities{D: wf.Deps{Log: log, Exec: pipe}}
+			const unitID, version = "test", "1.0.1"
+			unit := &wf.UnitInfo{ID: unitID, Name: unitID, Kind: tc.kind.String()}
+			in := wf.Input{ItemID: "US-01", PBC: unitID, Unit: unit}
+			if tc.legacy {
+				if _, err := log.Append(ctx, "units", store.FactUnitCreated, "PA", unit); err != nil {
+					t.Fatal(err)
+				}
+				in.Unit = nil
+			}
+			code := domain.Version{T: domain.Code, V: version, St: domain.StDraft, Files: tc.files}
+			if _, err := log.Append(ctx, unitID, store.FactArtifactDrafted, "PA", code); err != nil {
+				t.Fatal(err)
+			}
+			commit := domain.Commit{No: version, Tree: map[domain.Artifact]string{domain.Code: version}}
+			if _, err := log.Append(ctx, unitID, store.FactCommitCreated, "PA", store.CommitCreated{Commit: commit}); err != nil {
+				t.Fatal(err)
+			}
+			for _, step := range []struct {
+				name string
+				run  func(context.Context, wf.StepInput) (wf.StepResult, error)
+			}{
+				{"测试", acts.Test},
+				{"构建", acts.Build},
+			} {
+				input := wf.StepInput{Input: in, OpID: step.name}
+				if tc.legacy {
+					failRegistry.Store(true)
+					if _, err := step.run(ctx, input); err == nil {
+						t.Errorf("%s 读登记失败时应交给工作流重试", step.name)
+					}
+				}
+				out, err := step.run(ctx, input)
+				if err != nil || out.OK || !strings.Contains(out.Detail, tc.detail) {
+					t.Errorf("%s 应明确阻断：%+v，%v", step.name, out, err)
+				}
+			}
+			facts, err := log.Load(ctx, unitID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range facts {
+				switch f.Type {
+				case store.FactTestRun, store.FactBuildSucceeded, store.FactItemStepDone:
+					t.Errorf("失败的制品留下了成功事实：%s", f.Type)
+				}
+			}
+		})
 	}
 }

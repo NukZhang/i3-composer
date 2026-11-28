@@ -147,32 +147,36 @@ func agentFiles(spec codegen.Spec) map[string]string {
 
 // Test 真跑测试。
 //
-// PBC 与组合单元：go test 跑代码制品里的单元测试。
-// Agent 单元：跑编排的结构校验（节点合法、工具都接线、digest 对得上）——
-// 同样是真实检查，不是编出来的条数。
-func (p *Pipeline) Test(ctx context.Context, pbc, commit string, files map[string]string) (wf.TestOut, error) {
+// 只有登记为 Agent 的单元能用编排结构检查代替服务测试。
+func (p *Pipeline) Test(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string) (wf.TestOut, error) {
 	if len(files) == 0 {
 		return wf.TestOut{}, fmt.Errorf("制品里没有可测的文件")
 	}
-	if _, ok := files["go.mod"]; ok {
-		dir, err := p.workspace(pbc, commit)
-		if err != nil {
-			return wf.TestOut{}, err
+	if kind == domain.KindAgent {
+		checks, failures := validateAgentFiles(files)
+		out := wf.TestOut{Pass: checks - len(failures), Total: checks, Failures: failures}
+		if len(failures) != 0 {
+			return out, fmt.Errorf("Agent 定义校验失败：%s", strings.Join(failures, "、"))
 		}
-		if err := builder.Materialize(dir, toFiles(files)); err != nil {
-			return wf.TestOut{}, err
-		}
-		res, err := builder.Test(ctx, dir)
-		out := wf.TestOut{Pass: res.Pass, Total: res.Total, Failures: res.Failures, Output: res.Output}
-		onlyHealthTest := res.Total == 1 && len(res.Passed) == 1 && res.Passed[0] == codegen.ScaffoldHealthTest
-		if onlyHealthTest || codegen.IsScaffoldRuntime(files["main.go"]) {
-			out.Scope = domain.TestScopeScaffold
-		}
-		return out, err
+		return out, nil
 	}
-	// Agent 单元：结构校验。
-	checks, failures := validateAgentFiles(files)
-	return wf.TestOut{Pass: checks - len(failures), Total: checks, Failures: failures}, nil
+	if _, ok := files["go.mod"]; !ok {
+		return wf.TestOut{}, fmt.Errorf("服务制品缺少 go.mod，当前只支持 Go 模块")
+	}
+	dir, err := p.workspace(pbc, commit)
+	if err != nil {
+		return wf.TestOut{}, err
+	}
+	if err := builder.Materialize(dir, toFiles(files)); err != nil {
+		return wf.TestOut{}, err
+	}
+	res, err := builder.Test(ctx, dir)
+	out := wf.TestOut{Pass: res.Pass, Total: res.Total, Failures: res.Failures, Output: res.Output}
+	onlyHealthTest := res.Total == 1 && len(res.Passed) == 1 && res.Passed[0] == codegen.ScaffoldHealthTest
+	if onlyHealthTest || codegen.IsScaffoldRuntime(files["main.go"]) {
+		out.Scope = domain.TestScopeScaffold
+	}
+	return out, err
 }
 
 // validateAgentFiles 校验 Agent 定义：JSON 能解析、关键字段在、阶段齐全。
@@ -205,11 +209,14 @@ func validateAgentFiles(files map[string]string) (int, []string) {
 //
 // 编译型产物：go build 出二进制，digest 是二进制字节的 sha256（内容寻址）。
 // 非编译型产物（Agent 定义）：digest 是文件内容的 sha256，同样内容寻址。
-func (p *Pipeline) Build(ctx context.Context, pbc, commit string, files map[string]string) (wf.BuildOut, error) {
+func (p *Pipeline) Build(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string) (wf.BuildOut, error) {
 	if len(files) == 0 {
 		return wf.BuildOut{}, fmt.Errorf("制品里没有可构建的文件")
 	}
-	if _, ok := files["go.mod"]; ok {
+	if kind != domain.KindAgent {
+		if _, ok := files["go.mod"]; !ok {
+			return wf.BuildOut{}, fmt.Errorf("服务制品缺少 go.mod，当前只支持 Go 模块")
+		}
 		dir, err := p.workspace(pbc, commit)
 		if err != nil {
 			return wf.BuildOut{}, err
@@ -234,7 +241,11 @@ func (p *Pipeline) Build(ctx context.Context, pbc, commit string, files map[stri
 			Detail: fmt.Sprintf("go build %s · %d 字节 · %s", res.Package, size, res.GoVersion),
 		}, nil
 	}
-	// 非编译型：按路径排序后整体算摘要，保证与顺序无关。
+	// 构建活动可能单独重试，须先确认定义有效再保存内容摘要。
+	if _, failures := validateAgentFiles(files); len(failures) != 0 {
+		return wf.BuildOut{}, fmt.Errorf("Agent 定义校验失败：%s", strings.Join(failures, "、"))
+	}
+	// 保留定义制品的摘要算法，旧版本仍可按原规则复算。
 	paths := make([]string, 0, len(files))
 	for p := range files {
 		paths = append(paths, p)

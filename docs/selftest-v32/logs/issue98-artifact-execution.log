@@ -1,0 +1,41 @@
+Git 基线 129b3c016aba124c5ec7d82fc55f732bd6cb04fa
+被测源码补丁 SHA-256 57237b97a987db6f3175d5d4cb2cd472eae19f9d2a3d4838e6a7e06d9c4d3735
+执行时段 01:17:06–01:22:48 UTC+08:00
+Compose 项目 i3-issue-98-hostrun，账本 i98r1129h/
+Pub/Sub {"ok":true,"pubsub":{"checked":true,"detail":"sidecar 的 app-port=20124，与本实例一致","localPort":20124,"ok":true,"sidecarAddress":"host.docker.internal","sidecarAppPort":20124},"time":"2026-11-28T17:17:17Z"}
+
+演示基线
+{"unit":"fee","commit":"1.0.1","digest":"sha256:f1d3ae8d48079d45fb29925e73f24a7ac65cd1175b94e6ebb8c34c5cc2e829dd"}
+{"unit":"qa","commit":"1.0.1","digest":"sha256:bdbd7f0ea50958307ab7f0a92bcb9759694e56cecce947bc74e434e8299f0892"}
+{"unit":"dun","commit":"1.0.1","digest":"sha256:3fd8b4a7a2ef693329a7bb2370bb44fdb29acf85c70834d6e59224a042dbbd8c"}
+{"unit":"dunx","commit":"1.0.1","digest":"sha256:7cc873780e27124a2230b74c1daa4dea61861db61f130270ce50c1a0fb89473e"}
+
+Go 专项
+=== RUN   TestDeliveryRejectsUnsupportedArtifacts
+=== RUN   TestDeliveryRejectsUnsupportedArtifacts/PBC_不能用_Agent_定义代替可执行模块
+=== RUN   TestDeliveryRejectsUnsupportedArtifacts/历史_Agent_输入继续从单元登记读取类型
+--- PASS: TestDeliveryRejectsUnsupportedArtifacts (0.01s)
+    --- PASS: TestDeliveryRejectsUnsupportedArtifacts/PBC_不能用_Agent_定义代替可执行模块 (0.00s)
+    --- PASS: TestDeliveryRejectsUnsupportedArtifacts/历史_Agent_输入继续从单元登记读取类型 (0.00s)
+PASS
+ok  	github.com/zhangkun/i3-composer/internal/wf	1.895s
+=== RUN   TestAgentArtifactHasNoProcess
+--- PASS: TestAgentArtifactHasNoProcess (0.00s)
+PASS
+ok  	github.com/zhangkun/i3-composer/internal/pipeline	2.377s
+
+工作项受阻证据
+{"kind":"pbc","unit":"issue98-pbc","item":"US-12","commit":"1.0.1","draft":"1.0.1","submitted":"1.0.6","blockedSeq":30,"blocked":"测试未通过：服务制品缺少 go.mod，当前只支持 Go 模块","testRunAndBuildFacts":0,"digest":null}
+{"kind":"agent","unit":"issue98-agent","item":"US-13","commit":"1.0.1","draft":"1.0.1","submitted":"1.0.6","blockedSeq":30,"blocked":"测试未通过：Agent 必须走五个阶段","testRunAndBuildFacts":0,"digest":null}
+
+原有执行链证据
+PASS 7 账本有 test.run / build.succeeded，且没有 deploy.succeeded :: ["item.created","item.admitted","item.run.started","item.step.done","item.step.done","item.step.done","test.run","item.step.done","build.succeeded","item.step.done","item.verified"]
+PASS 7 测试是真跑出来的 :: {"by":"x-qa","commit":"1.0.1","failures":null,"id":"US-04","pass":1,"scope":"scaffold","total":1}
+PASS 7 digest 是 sha256 内容摘要 :: "sha256:70d083b9de980b682a32e4c454979fe07d9bc192414f9ffcfc8ce61a0b6deabe"
+
+顺序回归
+acceptance_v32.cjs 70/70
+acceptance_exec.cjs 38/38
+acceptance_flow.cjs 33/33
+acceptance_full.cjs 20/20
+acceptance_v26.cjs 76/76

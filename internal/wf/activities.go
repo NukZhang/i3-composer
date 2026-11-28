@@ -53,9 +53,9 @@ type Executor interface {
 	// Code 产出代码类制品的文件。
 	Code(ctx context.Context, in GenerationInput) (map[string]string, error)
 	// Test 真跑测试。
-	Test(ctx context.Context, pbc, commit string, files map[string]string) (TestOut, error)
+	Test(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string) (TestOut, error)
 	// Build 真构建，产出内容寻址的 digest。
-	Build(ctx context.Context, pbc, commit string, files map[string]string) (BuildOut, error)
+	Build(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string) (BuildOut, error)
 	// Deploy 真部署：起进程、等健康检查。
 	Deploy(ctx context.Context, pbc, env, commit, digest string, binary bool) (DeployResult, error)
 }
@@ -326,22 +326,28 @@ func keepManualContent(v domain.Version) bool {
 	return manualPlan(v) || (v.Source == domain.SourceManual && (v.St == domain.StDraft || v.T == domain.Code))
 }
 
-// unitOf 读这个工作项所属交付单元的登记信息。
+// unitOf 给既有调用保留旧实例的 PBC 默认值。
+func (a *Activities) unitOf(ctx context.Context, in Input) UnitInfo {
+	u, _ := a.loadUnit(ctx, in)
+	return u
+}
+
+// loadUnit 优先用工作流快照，旧实例从工作项所属账本读取登记。
 //
 // 它从「工作项该去的那本账」里读：同一个交付单元在不同账本里是不同东西
 // （名字、构成、Agent 关联都可能不同）。
-func (a *Activities) unitOf(ctx context.Context, in Input) UnitInfo {
+func (a *Activities) loadUnit(ctx context.Context, in Input) (UnitInfo, error) {
 	if in.Unit != nil {
-		return *in.Unit
+		return *in.Unit, nil
 	}
 	u := UnitInfo{ID: in.PBC, Name: in.PBC, Kind: string(domain.KindPBC)}
 	facts, err := a.logOf(in).Load(ctx, "units")
 	if err != nil {
-		return u
+		return u, err
 	}
 	uv, err := store.ProjectUnits(facts)
 	if err != nil {
-		return u
+		return u, err
 	}
 	// 已经发起的工作流继续使用原单元定义；作废只撤销面向新请求的登记。
 	unit := uv.Removed[in.PBC]
@@ -354,7 +360,7 @@ func (a *Activities) unitOf(ctx context.Context, in Input) UnitInfo {
 	if unit.ID != "" {
 		u.Name, u.Kind, u.AgentID, u.Profile = unit.Name, unit.Kind, unit.AgentID, unit.Profile
 	}
-	return u
+	return u, nil
 }
 
 // agentOf 从 agents 日志取一个数字员工的定义（发布闸要看它的评测与 digest）。
@@ -543,11 +549,19 @@ func (a *Activities) Test(ctx context.Context, in StepInput) (StepResult, error)
 		return a.done(ctx, in, StepResult{OK: true, Step: in.Step, Pass: unit + ui, Total: unit + ui,
 			Detail: fmt.Sprintf("单元 %d + UI 还原 %d 全过（未接执行侧）", unit, ui)})
 	}
-	res, err := a.D.Exec.Test(ctx, in.PBC, head.No, files)
+	unit, err := a.loadUnit(ctx, in.Input)
 	if err != nil {
-		// 测试没过：如实失败，并把失败条目带出去。
+		return StepResult{}, fmt.Errorf("读取交付单元登记：%w", err)
+	}
+	res, err := a.D.Exec.Test(ctx, in.PBC, head.No, domain.ParseKind(unit.Kind), files)
+	if err != nil {
+		// 缺少执行条件时没有失败用例，仍需把实际阻断原因传给工作流。
+		detail := strings.Join(res.Failures, "、")
+		if detail == "" {
+			detail = err.Error()
+		}
 		return StepResult{OK: false, Step: in.Step, Pass: res.Pass, Total: res.Total,
-			Detail: "测试未通过：" + strings.Join(res.Failures, "、")}, nil
+			Detail: "测试未通过：" + detail}, nil
 	}
 	// 测试结论进账本：谁在什么版本上跑了什么，事后可查。
 	// 带上工作项号，这条事实才会出现在「这条工作项的账本事实」里。
@@ -610,7 +624,11 @@ func (a *Activities) Build(ctx context.Context, in StepInput) (StepResult, error
 		// 看着像镜像摘要，其实什么字节都没编译过。
 		return StepResult{OK: false, Step: in.Step, Detail: "没有执行侧，无法构建（不接受假的 digest）"}, nil
 	}
-	out, err := a.D.Exec.Build(ctx, in.PBC, head.No, files)
+	unit, err := a.loadUnit(ctx, in.Input)
+	if err != nil {
+		return StepResult{}, fmt.Errorf("读取交付单元登记：%w", err)
+	}
+	out, err := a.D.Exec.Build(ctx, in.PBC, head.No, domain.ParseKind(unit.Kind), files)
 	if err != nil {
 		return StepResult{OK: false, Step: in.Step, Detail: "构建失败：" + err.Error()}, nil
 	}
