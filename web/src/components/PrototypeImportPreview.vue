@@ -5,6 +5,7 @@ import { api } from '../api.js';
 const props = defineProps({
   unit: { type: String, required: true },
   artifact: { type: Object, required: true },
+  focusY: { type: Number, default: null },
 });
 const emit = defineEmits(['status']);
 
@@ -88,6 +89,14 @@ function ready(width, height) {
   clearTimeout(timeout);
   dimensions.value = { width, height };
   emit('status', seq, true);
+  if (canScroll.value && props.focusY !== null) {
+    // 历史批注按原快照整页高度存储，打开时滚到该批注所在区域。
+    void nextTick(() => {
+      if (!scrollport.value) return;
+      scrollport.value.scrollTop = (props.focusY * height - HTML_HEIGHT / 2) * frameScale.value;
+      syncFrameScroll();
+    });
+  }
 }
 
 function fail(message) {

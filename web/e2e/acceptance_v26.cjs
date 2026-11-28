@@ -307,8 +307,12 @@ function check(name, ok, detail) {
   check('6 「不提过」展开 bug 表单（标题预填、步骤自动带入）',
     bugForm.open && bugForm.title.length > 3 && bugForm.steps.length > 0, bugForm);
   await page.fill('.bug-title', '情绪没接住：客户不满时客服直接报价');
-  await page.click('button:has-text("提交")');
-  await page.waitForTimeout(1500);
+  // 缺陷和修复项同一次提交落链，等待服务端响应后再读取投影。
+  await Promise.all([
+    page.waitForResponse((response) =>
+      new URL(response.url()).pathname === '/api/checks/AR-3/decide' && response.request().method() === 'POST'),
+    page.getByRole('button', { name: '提交', exact: true }).click(),
+  ]);
   const afterBug = await page.evaluate(async (base) => {
     const st = await fetch(base + '/api/state?pbc=qa').then((r) => r.json());
     const items = Object.values(st.items || {});
@@ -337,11 +341,15 @@ function check(name, ok, detail) {
   await page.waitForTimeout(800);
   await page.click('.trow.sub2:has-text("原型")');
   await page.waitForTimeout(800);
-  const dunProto = await page.evaluate(() => ({
-    text: (document.querySelector('.stage') || {}).textContent || '',
-  }));
-  check('8 催缴策略是 PBC 单元：原型页是线框与批注（来自账本）',
-    /线框/.test(dunProto.text) && /批注/.test(dunProto.text), dunProto.text.slice(0, 80));
+  const dunStage = page.locator('.stage');
+  await dunStage.getByRole('heading', { name: '原型版本线', exact: true }).waitFor();
+  const dunProto = {
+    hasVersions: await dunStage.getByRole('heading', { name: '原型版本线', exact: true }).isVisible(),
+    hasDemo: await dunStage.getByText('通用示例原型', { exact: true }).count() > 0,
+    canDraw: await dunStage.getByTestId('prototype-import-draw').count() > 0,
+  };
+  check('8 催缴策略的原型页保留版本，未导入文件时无示例和框选入口',
+    dunProto.hasVersions && !dunProto.hasDemo && !dunProto.canDraw, dunProto);
 
   await page.click('.trow.sub2:has-text("构建")');
   await page.waitForTimeout(600);
