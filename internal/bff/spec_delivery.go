@@ -34,6 +34,7 @@ type specDeliveryRequest struct {
 	Action   string              `json:"action"`
 	Revision *int                `json:"revision"`
 	Spec     *domain.ServiceSpec `json:"spec,omitempty"`
+	Stack    string              `json:"stack,omitempty"`
 	Storage  string              `json:"storage,omitempty"`
 	Reason   string              `json:"reason,omitempty"`
 	Base     *specCodeBase       `json:"base,omitempty"`
@@ -102,7 +103,7 @@ func (s *Server) postSpecDelivery(w http.ResponseWriter, r *http.Request, c reqC
 	switch in.Action {
 	case "save":
 		act = ActBacklog
-	case "approve", "return", "revise", "reopen", "patch":
+	case "approve", "return", "revise", "reopen", "patch", "stack":
 		act = ActBuild
 	default:
 		return fmt.Errorf("%w：未知规格交付操作 %q", errBadRequest, in.Action)
@@ -116,6 +117,10 @@ func (s *Server) postSpecDelivery(w http.ResponseWriter, r *http.Request, c reqC
 	}
 	if (in.Action == "save") != (in.Spec != nil) || (in.Action == "revise") != (in.Storage != "") {
 		return fmt.Errorf("%w：保存需要规格，重出方案需要选择存储", errBadRequest)
+	}
+	if (in.Action != "stack" && in.Stack != "") ||
+		(in.Action == "stack" && in.Stack != domain.SpecGoExecutor && in.Stack != domain.SpecTypeScriptExecutor) {
+		return fmt.Errorf("%w：选择技术栈时需要指定 Go 或 TypeScript", errBadRequest)
 	}
 	if (in.Base != nil && in.Action != "approve" && in.Action != "patch") || (in.CodeMode != "" && in.Action != "approve") {
 		return fmt.Errorf("%w：只有确认方案与修复补丁可以选择代码基线", errBadRequest)
@@ -200,6 +205,9 @@ func (s *Server) nextSpecDecision(unit store.Unit, v *store.View, it *store.Item
 			return next, fmt.Errorf("%w：该工作项无法启用规格交付", errSpecConflict)
 		}
 		next = domain.SpecDelivery{Round: 1, Stage: domain.SpecDraft}
+		if len(v.Commits) != 0 && v.Commits[0].Execution != nil {
+			next.Stack = domain.SpecTypeScriptExecutor
+		}
 	} else {
 		next = *it.SpecDelivery
 		if next.Revision != *in.Revision {
@@ -235,6 +243,14 @@ func (s *Server) nextSpecDecision(unit store.Unit, v *store.View, it *store.Item
 			}
 			return updated, nil
 		}
+	case "stack":
+		if next.Stage == domain.SpecReview {
+			next.Stack = in.Stack
+			if err := checkSpecStack(v, next.Stack); err != nil {
+				return next, err
+			}
+			return prepareSpecCandidate(next, it)
+		}
 	case "approve":
 		if next.Stage == domain.SpecReview {
 			if err := s.checkSpecAdmission(v, it, next.Spec); err != nil {
@@ -261,7 +277,7 @@ func (s *Server) nextSpecDecision(unit store.Unit, v *store.View, it *store.Item
 				return next, fmt.Errorf("%w：已有其他交付占用当前基线", errSpecConflict)
 			}
 			next = domain.SpecDelivery{Round: next.Round + 1, Revision: next.Revision, Stage: domain.SpecDraft,
-				Spec: next.Spec, Storage: next.Storage}
+				Spec: next.Spec, Storage: next.Storage, Stack: next.Stack}
 			return prepareSpecCandidate(next, it)
 		}
 	}

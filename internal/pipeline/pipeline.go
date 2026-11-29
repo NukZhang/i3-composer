@@ -169,7 +169,13 @@ func agentFiles(spec codegen.Spec) map[string]string {
 // Test 真跑测试。
 //
 // 只有登记为 Agent 的单元能用编排结构检查代替服务测试。
-func (p *Pipeline) Test(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string) (wf.TestOut, error) {
+func (p *Pipeline) Test(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string, execution ...*domain.ExecutionPlan) (wf.TestOut, error) {
+	if len(execution) != 0 && execution[0] != nil {
+		if kind != domain.KindPBC {
+			return wf.TestOut{}, fmt.Errorf("TypeScript 执行方案仅支持 PBC")
+		}
+		return p.testNode(ctx, files, execution[0])
+	}
 	if len(files) == 0 {
 		return wf.TestOut{}, fmt.Errorf("制品里没有可测的文件")
 	}
@@ -182,7 +188,7 @@ func (p *Pipeline) Test(ctx context.Context, pbc, commit string, kind domain.Uni
 		return out, nil
 	}
 	if _, ok := files["go.mod"]; !ok {
-		return wf.TestOut{}, fmt.Errorf("服务制品缺少 go.mod，当前只支持 Go 模块")
+		return wf.TestOut{}, fmt.Errorf("服务制品缺少 go.mod，Go 执行方案需要模块声明")
 	}
 	dir, err := p.workspace(pbc, commit)
 	if err != nil {
@@ -230,13 +236,19 @@ func validateAgentFiles(files map[string]string) (int, []string) {
 //
 // 编译型产物：go build 出二进制，digest 是二进制字节的 sha256（内容寻址）。
 // 非编译型产物（Agent 定义）：digest 是文件内容的 sha256，同样内容寻址。
-func (p *Pipeline) Build(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string) (wf.BuildOut, error) {
+func (p *Pipeline) Build(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string, execution ...*domain.ExecutionPlan) (wf.BuildOut, error) {
+	if len(execution) != 0 && execution[0] != nil {
+		if kind != domain.KindPBC {
+			return wf.BuildOut{}, fmt.Errorf("TypeScript 执行方案仅支持 PBC")
+		}
+		return p.buildNode(ctx, files, execution[0])
+	}
 	if len(files) == 0 {
 		return wf.BuildOut{}, fmt.Errorf("制品里没有可构建的文件")
 	}
 	if kind != domain.KindAgent {
 		if _, ok := files["go.mod"]; !ok {
-			return wf.BuildOut{}, fmt.Errorf("服务制品缺少 go.mod，当前只支持 Go 模块")
+			return wf.BuildOut{}, fmt.Errorf("服务制品缺少 go.mod，Go 执行方案需要模块声明")
 		}
 		dir, err := p.workspace(pbc, commit)
 		if err != nil {
@@ -292,7 +304,13 @@ func (p *Pipeline) Build(ctx context.Context, pbc, commit string, kind domain.Un
 // Deploy 真部署：把产物跑起来，等它健康。
 //
 // 没有可执行产物（Agent 定义）时如实说「没有独立进程」，不编一个 URL。
-func (p *Pipeline) Deploy(ctx context.Context, pbc, env, commit, digest string, binary bool) (wf.DeployResult, error) {
+func (p *Pipeline) Deploy(ctx context.Context, pbc, env, commit, digest string, binary bool, execution ...*domain.ExecutionPlan) (wf.DeployResult, error) {
+	if len(execution) != 0 && execution[0] != nil {
+		if !binary {
+			return wf.DeployResult{}, fmt.Errorf("TypeScript 提交缺少可部署产物")
+		}
+		return p.deployNode(ctx, pbc, env, commit, digest, execution[0])
+	}
 	if !binary {
 		return wf.DeployResult{Skipped: true, Detail: "该产物没有独立进程（编排 + digest 即交付物）"}, nil
 	}
@@ -324,21 +342,26 @@ func (p *Pipeline) Deploy(ctx context.Context, pbc, env, commit, digest string, 
 	if err := os.Rename(tmp.Name(), path); err != nil {
 		return wf.DeployResult{}, err
 	}
-	// 数据随账本、单元和环境保留。新版本仍在同一目录读写，不受临时构建目录影响。
+	dataEnv, err := p.specDataEnv(pbc, env)
+	if err != nil {
+		return wf.DeployResult{}, err
+	}
+	inst, err := p.Dep.Deploy(ctx, pbc, env, commit, digest, path, dataEnv)
+	if err != nil {
+		return wf.DeployResult{}, err
+	}
+	return wf.DeployResult{RuntimeID: inst.RuntimeID, URL: inst.URL, PID: inst.PID, Health: inst.Health}, nil
+}
+
+func (p *Pipeline) specDataEnv(pbc, env string) (string, error) {
+	// 数据随账本、单元和环境保留，与启动目录及版本无关。
 	prefix := ""
 	if p.Log != nil {
 		prefix = p.Log.Prefix()
 	}
 	identity := artifacts.DigestOf([]byte(prefix + "\x00" + pbc + "\x00" + env))
 	dir, err := filepath.Abs(filepath.Join(p.Store.Root(), "spec-data", strings.TrimPrefix(identity, "sha256:")))
-	if err != nil {
-		return wf.DeployResult{}, err
-	}
-	inst, err := p.Dep.Deploy(ctx, pbc, env, commit, digest, path, "I3_SPEC_DATA_DIR="+dir)
-	if err != nil {
-		return wf.DeployResult{}, err
-	}
-	return wf.DeployResult{RuntimeID: inst.RuntimeID, URL: inst.URL, PID: inst.PID, Health: inst.Health}, nil
+	return "I3_SPEC_DATA_DIR=" + dir, err
 }
 
 // Stop 停掉某个部署（回滚用）。

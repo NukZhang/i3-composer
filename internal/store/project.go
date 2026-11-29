@@ -87,15 +87,16 @@ type VerifyChat struct {
 
 // TestResult 是一次真跑测试的结果。
 type TestResult struct {
-	ItemID   string   `json:"id,omitempty"`
-	Commit   string   `json:"commit"`
-	Pass     int      `json:"pass"`
-	Total    int      `json:"total"`
-	Failures []string `json:"failures,omitempty"`
-	Passed   []string `json:"passed,omitempty"`
-	Scope    string   `json:"scope,omitempty"`
-	At       string   `json:"at"`
-	By       string   `json:"by"`
+	Execution *domain.ExecutionPlan `json:"execution,omitempty"`
+	ItemID    string                `json:"id,omitempty"`
+	Commit    string                `json:"commit"`
+	Pass      int                   `json:"pass"`
+	Total     int                   `json:"total"`
+	Failures  []string              `json:"failures,omitempty"`
+	Passed    []string              `json:"passed,omitempty"`
+	Scope     string                `json:"scope,omitempty"`
+	At        string                `json:"at"`
+	By        string                `json:"by"`
 }
 
 // EventRecord 是一条经 pub/sub 收到的事件。
@@ -803,20 +804,21 @@ func apply(v *View, f Fact) error {
 
 	case FactTestRun:
 		var p struct {
-			ID       string   `json:"id"`
-			Commit   string   `json:"commit"`
-			Pass     int      `json:"pass"`
-			Total    int      `json:"total"`
-			Failures []string `json:"failures"`
-			Passed   []string `json:"passed"`
-			Scope    string   `json:"scope"`
-			By       string   `json:"by"`
+			Execution *domain.ExecutionPlan `json:"execution"`
+			ID        string                `json:"id"`
+			Commit    string                `json:"commit"`
+			Pass      int                   `json:"pass"`
+			Total     int                   `json:"total"`
+			Failures  []string              `json:"failures"`
+			Passed    []string              `json:"passed"`
+			Scope     string                `json:"scope"`
+			By        string                `json:"by"`
 		}
 		if err := dec(&p); err != nil {
 			return err
 		}
 		v.Test = &TestResult{
-			ItemID: p.ID, Commit: p.Commit, Pass: p.Pass, Total: p.Total,
+			ItemID: p.ID, Commit: p.Commit, Pass: p.Pass, Total: p.Total, Execution: p.Execution,
 			Failures: p.Failures, Passed: p.Passed, Scope: p.Scope, At: f.At, By: p.By,
 		}
 

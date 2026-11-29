@@ -53,6 +53,21 @@ const scaffold = computed(() => props.test?.scope === 'scaffold');
       <div v-if="scaffold" class="small muted" style="margin-top: 8px; line-height: 1.7">
         业务未验证。请查看人工验收清单和业务测试证据。
       </div>
+      <dl v-else-if="test.execution" class="small muted" style="margin-top: 8px; line-height: 1.7; overflow-wrap: anywhere">
+        <dt>执行器</dt>
+        <dd>Node.js {{ test.execution.runtime }} · TypeScript {{ test.execution.compiler }} · @types/node {{ test.execution.types }}</dd>
+        <dt>执行命令</dt>
+        <dd><code>{{ test.execution.test }}</code></dd>
+        <template v-if="digest">
+          <dd><code>{{ test.execution.build }}</code></dd>
+          <dt>构建产物 · {{ test.execution.format }}</dt>
+          <dd><code>{{ digest }}</code></dd>
+          <dt>启动命令</dt>
+          <dd><code>{{ test.execution.start }}</code></dd>
+        </template>
+        <dt>工具链锁文件摘要</dt>
+        <dd><code>{{ test.execution.lockSha }}</code></dd>
+      </dl>
       <div v-else class="small muted" style="margin-top: 8px; line-height: 1.7">
         测试条数是 <code>go test</code> 的真实输出，摘要是编译产物的字节 sha256——
         两者都不是编出来的：构建不过、测试不过，这一页就会红。

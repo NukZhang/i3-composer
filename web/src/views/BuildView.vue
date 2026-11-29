@@ -261,7 +261,7 @@ const acMap = computed(() => {
       <span v-html="icon('cloud', 11)" /> 启动预览
     </div>
     <div class="spacer" />
-    <span class="small muted">{{ hasSvc ? '自动生成的服务代码仅支持 Go' : '自动生成 Agent 编排定义' }}</span>
+    <span class="small muted">{{ hasSvc ? (head?.execution ? 'TypeScript · Node.js 24 LTS 服务' : '通用服务代码使用 Go') : '自动生成 Agent 编排定义' }}</span>
   </div>
 
   <!-- Backlog（v3.2）：版本下拉 → 工作项 → 文档收在最后 -->

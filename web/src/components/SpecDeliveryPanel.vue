@@ -65,6 +65,11 @@ watch(() => [props.base?.commit, props.base?.draft, props.base?.rules, currentVe
 }, { immediate: true });
 const canApproveCode = computed(() => !hasCodeBase.value || !!codeMode.value);
 const storage = ref('');
+const stack = ref('go');
+const stackControlId = useId();
+const selectedStack = computed(() => props.current?.stack || 'go');
+const stackChanged = computed(() => stack.value !== selectedStack.value);
+watch([currentVersion, selectedStack], () => { stack.value = selectedStack.value; }, { immediate: true });
 let cleanDraft = '';
 let nextField = 0;
 let nextScenario = 0;
@@ -207,7 +212,8 @@ async function submit(action) {
   if (busy.value) return;
   const allowed = {
     save: editable.value && !stale.value,
-    approve: canDecide.value && canApproveCode.value,
+    approve: canDecide.value && canApproveCode.value && !stackChanged.value,
+    stack: canDecide.value && !props.base?.commit && stackChanged.value,
     return: canDecide.value && !!returnReason.value.trim(),
     revise: canRevise.value && !!storage.value,
     reopen: canReopen.value,
@@ -224,6 +230,7 @@ async function submit(action) {
     }
     if (action === 'return') body.reason = returnReason.value.trim();
     if (action === 'revise') body.storage = storage.value;
+    if (action === 'stack') body.stack = stack.value;
     if (action === 'approve' && hasCodeBase.value) {
       const { commit, code, draft } = props.base;
       body.base = { commit, code, draft };
@@ -296,6 +303,14 @@ async function submit(action) {
     <p v-if="pending" class="small muted" role="status">正在提交并刷新…</p>
 
     <div v-if="canDecide || canRevise || canReopen" class="delivery-section da-actions">
+      <div v-if="canDecide && !base?.commit" class="row wrap">
+        <label :for="stackControlId">技术栈</label>
+        <select :id="stackControlId" v-model="stack" :disabled="busy">
+          <option value="go">Go</option>
+          <option value="typescript">TypeScript · Node.js 24 LTS</option>
+        </select>
+        <button type="button" class="btn small" :disabled="busy || !stackChanged" @click="submit('stack')">更新技术方案</button>
+      </div>
       <div v-if="canDecide && hasCodeBase" class="row wrap">
         <span class="small muted">基线提交 {{ base.commit || '无' }} · 代码 {{ base.code || '无' }} · 草稿 {{ base.draft || '无' }}</span>
         <label v-if="base.draft || !base.rules">代码处理方式
@@ -308,7 +323,7 @@ async function submit(action) {
         <button v-if="base.draft || !base.rules" type="button" class="btn small" @click="$emit('edit-code')">打开代码编辑器</button>
       </div>
       <div class="row wrap">
-        <button v-if="canDecide" type="button" class="btn primary small" :disabled="busy || !canApproveCode" @click="submit('approve')">确认技术方案</button>
+        <button v-if="canDecide" type="button" class="btn primary small" :disabled="busy || !canApproveCode || stackChanged" @click="submit('approve')">确认技术方案</button>
         <button v-if="canReopen" type="button" class="btn small" :disabled="busy" @click="submit('reopen')">开启新轮次</button>
         <span v-if="canReopen" class="small muted">本轮证据会进入历史，新轮次需重新确认方案。</span>
       </div>

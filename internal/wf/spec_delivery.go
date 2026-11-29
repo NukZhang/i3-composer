@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -118,7 +119,7 @@ func (a *Activities) AdvanceSpec(ctx context.Context, in StepInput) (StepResult,
 	case domain.SpecApproved:
 		state.ApprovedRevision = state.Revision
 		state.Stage, state.Revision = domain.SpecRunning, state.Revision+1
-		state.Trace, state.Docs.Tasks = buildSpecTasks(state.Spec)
+		state.Trace, state.Docs.Tasks = buildSpecTasks(state.Spec, state.Architecture)
 		if err := a.appendSpec(ctx, in, v.Seq, "implement", state); err != nil {
 			return StepResult{}, err
 		}
@@ -162,6 +163,7 @@ func specHeadMatches(v *store.View, in StepInput, state *domain.SpecDelivery) bo
 	head := v.Commits[0]
 	link := v.SpecCommits[head.No]
 	return link.ItemID == in.ItemID && link.Round == state.Round && link.Revision == state.ApprovedRevision &&
+		reflect.DeepEqual(head.Execution, state.Execution) &&
 		maps.Equal(head.Tree, state.Tree) && maps.Equal(specWorkingTree(v, state), state.Tree)
 }
 
@@ -273,13 +275,17 @@ func (a *Activities) generateSpecArtifacts(ctx context.Context, in StepInput, v 
 	return res, nil
 }
 
-func buildSpecTasks(spec domain.ServiceSpec) ([]domain.SpecTrace, string) {
+func buildSpecTasks(spec domain.ServiceSpec, architecture string) ([]domain.SpecTrace, string) {
+	handler := "internal/httpapi/handler.go"
+	if architecture == domain.NodeLayeredV1 {
+		handler = "src/httpapi/handler.ts"
+	}
 	var tasks strings.Builder
 	tasks.WriteString("# 实现任务\n")
 	var trace []domain.SpecTrace
 	for i, scenario := range spec.Scenarios {
 		link := domain.SpecTrace{ID: scenario.ID, Task: fmt.Sprintf("T-%02d", i+1),
-			Implementation: "internal/httpapi/handler.go", Test: domain.SpecTestName(scenario.ID)}
+			Implementation: handler, Test: domain.SpecTestName(scenario.ID)}
 		fmt.Fprintf(&tasks, "\n- %s · %s · %s → %s\n", link.Task, link.ID, scenario.Title, link.Test)
 		trace = append(trace, link)
 	}

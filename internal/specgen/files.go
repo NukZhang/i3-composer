@@ -1,4 +1,4 @@
-// Package specgen 把确认过的服务规格转换成可离线构建的 Go 模块。
+// Package specgen 把确认过的服务规格转换成可离线构建的服务源码。
 package specgen
 
 import (
@@ -25,11 +25,14 @@ var scenarioID = regexp.MustCompile(`^AC-[0-9]+$`)
 
 // Files 生成以模块根目录为基准的相对路径和文件内容。
 func Files(spec domain.ServiceSpec, architecture string) (map[string]string, error) {
-	if architecture != "" && architecture != domain.GoLayeredV1 {
-		return nil, fmt.Errorf("不支持的 Go 结构约定 %q", architecture)
-	}
 	if err := validateRules(spec); err != nil {
 		return nil, err
+	}
+	if architecture == domain.NodeLayeredV1 {
+		return nodeFiles(spec)
+	}
+	if architecture != "" && architecture != domain.GoLayeredV1 {
+		return nil, fmt.Errorf("不支持的结构约定 %q", architecture)
 	}
 	files := map[string]string{"go.mod": "module " + domain.GoSpecModule + "\n\ngo 1.22\n"}
 	err := fs.WalkDir(module, "module", func(path string, entry fs.DirEntry, err error) error {

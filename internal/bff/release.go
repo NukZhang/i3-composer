@@ -407,7 +407,7 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 		}
 		locked = append(locked, store.ReleaseUnit{
 			ID: u.ID, Name: u.Name, Kind: u.Kind, AgentID: u.AgentID,
-			Tag: h.Tag, Commit: h.No, Digest: h.Digest, Binary: v.Binaries[h.No],
+			Tag: h.Tag, Commit: h.No, Digest: h.Digest, Binary: v.Binaries[h.No], Execution: h.Execution,
 		})
 		views[u.ID] = v
 		// 记下 digest 是哪次构建落账的：产物找不到时要能回答「谁算出这个 digest」，
@@ -495,7 +495,7 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 			l.Status = "activated"
 			continue
 		}
-		out, err := s.Pipe.Deploy(r.Context(), l.ID, in.Env, l.Commit, l.Digest, true)
+		out, err := s.Pipe.Deploy(r.Context(), l.ID, in.Env, l.Commit, l.Digest, true, l.Execution)
 		if err != nil {
 			// 产物找不到时把「谁算出这个 digest、仓库在哪」一起报出来：
 			// 换 ARTIFACT_DIR 或清掉目录后重启，账本还在、字节没了——

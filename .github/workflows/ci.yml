@@ -27,6 +27,15 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.22.3'
+          cache: npm
+          cache-dependency-path: toolchains/node24/package-lock.json
+
+      - name: 安装 TypeScript 执行工具链
+        run: npm --prefix toolchains/node24 ci --ignore-scripts --no-audit --no-fund
+
       - name: 格式
         run: |
           out=$(gofmt -l .)
@@ -45,6 +54,8 @@ jobs:
       # 单测里有真编译、真起进程、真等健康检查的用例：
       # 它们需要 go 工具链（有）和 sleep（有），不需要 Dapr。
       - name: 单测
+        env:
+          I3_NODE_TOOLCHAIN: ${{ github.workspace }}/toolchains/node24
         run: go test ./... -count=1
 
   web:

@@ -3,6 +3,8 @@ package store
 import (
 	"encoding/json"
 	"fmt"
+
+	"github.com/zhangkun/i3-composer/internal/domain"
 )
 
 // 发布编排是项目级的动作（v3.2）：单元只做到「可以交付」并打 tag 进池，
@@ -15,18 +17,19 @@ import (
 
 // ReleaseUnit 是批次里锁定的一个交付物。
 type ReleaseUnit struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Kind       string `json:"kind"`
-	AgentID    string `json:"agentId,omitempty"`
-	Tag        string `json:"tag"`
-	Commit     string `json:"commit"`
-	Digest     string `json:"digest"`
-	Binary     bool   `json:"binary"`
-	URL        string `json:"url,omitempty"` // Agent 产物没有进程，就是空
-	BrowserURL string `json:"browserUrl,omitempty"`
-	RuntimeID  string `json:"runtimeId,omitempty"`
-	Status     string `json:"status"` // deployed | activated | rolledback
+	Execution  *domain.ExecutionPlan `json:"execution,omitempty"`
+	ID         string                `json:"id"`
+	Name       string                `json:"name"`
+	Kind       string                `json:"kind"`
+	AgentID    string                `json:"agentId,omitempty"`
+	Tag        string                `json:"tag"`
+	Commit     string                `json:"commit"`
+	Digest     string                `json:"digest"`
+	Binary     bool                  `json:"binary"`
+	URL        string                `json:"url,omitempty"` // Agent 产物没有进程，就是空
+	BrowserURL string                `json:"browserUrl,omitempty"`
+	RuntimeID  string                `json:"runtimeId,omitempty"`
+	Status     string                `json:"status"` // deployed | activated | rolledback
 }
 
 // ReleaseBatch 是一个发布批次。

@@ -11,7 +11,7 @@ import (
 func MergeGenerated(current, previous, desired map[string]string) (map[string]string, error) {
 	result := maps.Clone(current)
 	var conflicts []string
-	for _, name := range []string{"internal/domain/schema.go", scenarioFile} {
+	for _, name := range []string{"internal/domain/schema.go", scenarioFile, nodeSchemaFile, nodeScenarioFile} {
 		before, hadBefore := previous[name]
 		next, hasNext := desired[name]
 		if before == next && hadBefore == hasNext {
