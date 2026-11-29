@@ -76,7 +76,12 @@ func Materialize(dir string, files []File) error {
 // digest 是二进制字节的 sha256——和镜像仓库里的做法一致：digest 变了
 // 就一定是内容变了，反过来也成立。
 func Build(ctx context.Context, dir string) (Result, error) {
-	cmd := exec.CommandContext(ctx, goBin(), "build", "-trimpath", "-o", "app.bin", ".")
+	return BuildPackage(ctx, dir, ".")
+}
+
+// BuildPackage 保留模块根目录作为命令目录，确保子包入口沿用同一个模块和产物位置。
+func BuildPackage(ctx context.Context, dir, target string) (Result, error) {
+	cmd := exec.CommandContext(ctx, goBin(), "build", "-trimpath", "-o", "app.bin", target)
 	cmd.Dir = dir
 	cmd.Env = buildEnv()
 	out, err := cmd.CombinedOutput()

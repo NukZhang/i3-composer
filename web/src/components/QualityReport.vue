@@ -93,8 +93,7 @@ const scaffold = computed(() => props.test?.scope === 'scaffold');
       </div>
     </div>
 
-    <!-- 单侧闸表：四条结构闸 + 一条「符合规格」(#95)。
-         数不写死：闸表长短会随维度增加而变，写死 4 会在加闸后显示成 4/4 的假满贯。 -->
+    <!-- 长度由账本投影决定，新增闸也会参与计数。 -->
     <div v-else class="card">
       <div class="ch">
         <span v-html="icon('check')" /><h3>交付闸 · {{ head || '—' }}</h3><span class="spacer" />

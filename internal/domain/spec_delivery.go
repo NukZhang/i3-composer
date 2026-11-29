@@ -80,6 +80,7 @@ type SpecDelivery struct {
 	Trace            []SpecTrace    `json:"trace,omitempty"`
 	Executor         string         `json:"executor,omitempty"`
 	Storage          string         `json:"storage,omitempty"`
+	Architecture     string         `json:"architecture,omitempty"`
 	Reason           string         `json:"reason,omitempty"`
 	BaseCommit       string         `json:"baseCommit,omitempty"`
 	Commit           string         `json:"commit,omitempty"`
@@ -264,6 +265,7 @@ func PrepareSpecDelivery(state SpecDelivery, title string, accept []string) (Spe
 	}
 	state.Questions = questions
 	state.Stage, state.Reason, state.Executor = SpecClarification, "", ""
+	state.Architecture = ""
 	state.Docs = SpecDocuments{Spec: renderServiceSpec(title, accept, state.Spec, questions)}
 	state.SpecSHA, state.PlanSHA = specSHA(state.Docs.Spec), ""
 	if len(questions) > 0 {
@@ -277,9 +279,12 @@ func PrepareSpecDelivery(state SpecDelivery, title string, accept []string) (Spe
 		return state, nil
 	}
 	state.Stage, state.Executor = SpecReview, SpecGoExecutor
+	state.Architecture = GoLayeredV1
 	state.Docs.Plan = "# 技术方案\n\nGo 标准库 · HTTP · 文件存储\n\n" +
-		"- 实体与校验由已确认规格决定。\n- 应用入口、领域、HTTP 与文件存储分层。\n" +
-		"- 按单元和环境配置独立数据目录。\n- 用 Go 工具链执行对应验收场景，构建可执行文件。\n"
+		"- 实体与校验由已确认规格决定。\n- 应用入口 cmd/service 组装领域、HTTP 和文件存储。\n" +
+		"- 领域通过 Repository 接口使用存储，文件存储按单元与环境隔离数据。\n" +
+		"- 用 Go 工具链执行对应验收场景并构建可执行文件。\n" +
+		"- 提交时记录 " + GoLayeredV1 + " 结构检查，失败会阻止打 tag。\n"
 	state.PlanSHA = specSHA(state.Docs.Plan)
 	return state, nil
 }

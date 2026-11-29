@@ -1,4 +1,4 @@
-// #90：用浏览器操作规格和验收表单，从账本核对每轮的提交和测试证据。
+// #90 / #92：用浏览器操作规格和验收表单，从账本核对提交、测试和结构证据。
 const assert = require('node:assert/strict');
 const { randomBytes } = require('node:crypto');
 const { mkdirSync } = require('node:fs');
@@ -115,7 +115,11 @@ async function waitForStage(read, round, stage) {
       return body.instance;
     };
     const assertNoMachineWrites = async () => {
-      assert.equal((await get(statePath)).commits?.length ?? 0, 0);
+      const draft = await get(statePath);
+      assert.equal(draft.commits?.length ?? 0, 0);
+      const structure = draft.gates.all.find(({ key }) => key === 'structure');
+      assert.equal(structure?.unknown, true);
+      assert.match(structure.detail, /判不了/);
       const facts = await itemFacts();
       for (const type of ['test.run', 'build.succeeded', 'item.verified']) {
         assert.ok(!facts.some((fact) => fact.type === type), `批准前出现 ${type}`);
@@ -137,11 +141,24 @@ async function waitForStage(read, round, stage) {
       assert.match(head.digest, /^sha256:[0-9a-f]{64}$/);
       assert.deepEqual([view.test.id, view.test.commit, view.test.pass, view.test.total], [id, head.no, 4, 4]);
       assert.deepEqual([...view.test.passed].sort(), trace.map(({ test }) => test));
-      assert.ok(view.versions.code.find(({ v }) => v === head.tree.code)?.files[trace[0].implementation]);
+      const files = view.versions.code.find(({ v }) => v === head.tree.code)?.files;
+      assert.ok(files?.[trace[0].implementation]);
+      for (const name of ['cmd/service/main.go', 'internal/domain/service.go', 'internal/filestore/repository.go', 'README.md']) {
+        assert.ok(files[name], '缺少制品 ' + name);
+      }
+      assert.ok(!files['main.go']);
+      const architecture = view.gates.all.find(({ key }) => key === 'structure');
+      assert.equal(architecture?.ok, true);
+      assert.notEqual(architecture.unknown, true);
+      const facts = await itemFacts();
+      const committed = facts.find(({ type, payload }) => type === 'commit.created' && payload.no === head.no);
+      assert.ok(committed, '找不到选中提交的事实');
+      assert.deepEqual([view.specHead.commit, view.specHead.architecture, view.specHead.structure], [head.no, 'go-layered-v1', {}]);
+      console.log('PASS #92 结构证据随提交落账', JSON.stringify({ unit, id, round, commit: head.no,
+        seq: committed.seq, result: view.specHead.structure, gate: architecture }));
       assert.equal(view.checkCommit, head.no);
       assert.deepEqual(view.checks.map(({ id, n, g, w, t, st, commit }) => [id, n, g, w, t, st, commit]),
         result.spec.scenarios.map(({ id, title, given, when, then }) => [id, title, given, when, then, 'todo', head.no]));
-      const facts = await itemFacts();
       const tested = facts.find(({ type, payload }) => type === 'test.run' && payload.commit === head.no);
       const built = facts.find(({ type, payload }) => type === 'build.succeeded' && payload.commit === head.no);
       const done = facts.find(({ type, payload }) => type === 'item.verified' && payload.version === head.no);
@@ -158,6 +175,7 @@ async function waitForStage(read, round, stage) {
       await button('前往验证').click();
       await switchRole('BA');
       await verifyTrace.getByText(`提交 ${commit}`, { exact: false }).waitFor();
+      await verifyTrace.getByRole('listitem').filter({ hasText: / · 通过$/ }).nth(traceRows.length - 1).waitFor();
       const text = await verifyTrace.getByRole('listitem').allTextContents();
       assert.deepEqual(text.map((row) => row.trim().replace(/\s+/g, ' ')),
         traceRows.map((row) => row.join(' → ') + ' · 通过'));
@@ -344,10 +362,19 @@ async function waitForStage(read, round, stage) {
     assert.ok(gateEval, '缺少打 tag 时的门禁快照');
     assert.deepEqual([gateEval.by, gateEval.commit, gateEval.checks],
       ['SA', second.head.no, { total: 4, pass: 4, fail: 0, todo: 0 }]);
+    assert.equal(gateEval.gates.find(({ key }) => key === 'structure')?.ok, true);
     const tagFacts = (await get(`/api/facts${query}`)).facts.filter(({ type }) => type === 'tag.created');
     assert.deepEqual(tagFacts.map(({ actor }) => actor), ['SA']);
     await screenshot(page, '12-round-two-tag', tagBadge);
-    console.log('SUMMARY #90 规格交付浏览器验收通过', JSON.stringify({ unit, id,
+    await page.locator('.sidebar .trow.sub2').filter({ hasText: '构建' }).click();
+    await page.locator('.ptab').filter({ hasText: '质量报告' }).click();
+    const structureChip = page.locator('.achip').filter({ hasText: '结构约定' });
+    assert.equal(await structureChip.locator('b').innerText(), '✓');
+    if (shots) {
+      const report = page.locator('.card').filter({ has: page.getByRole('heading', { name: /^交付闸 ·/ }) });
+      await report.screenshot({ path: join(shots, 'issue92-structure-gate.png'), animations: 'disabled' });
+    }
+    console.log('SUMMARY #90 / #92 规格交付与结构闸浏览器验收通过', JSON.stringify({ unit, id,
       first: first.head.no, second: second.head.no, tag: tagged.tag, tagSeq: tagFacts[0].seq }));
   } finally {
     await browser.close();

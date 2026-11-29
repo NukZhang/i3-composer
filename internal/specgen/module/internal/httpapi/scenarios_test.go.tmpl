@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	{{if layered}}"os"
+	"path/filepath"{{end}}
 	"testing"
 
 	"i3/specservice/internal/domain"
@@ -27,7 +29,12 @@ func {{testName .ID}}(t *testing.T) {
 
 func exercise(t *testing.T, action string, lookupExisting bool, wantStatus int, fields map[string]string) {
 	t.Helper()
+	{{if layered}}
+	dataDir := t.TempDir()
+	store, err := filestore.Open(dataDir)
+	{{else}}
 	store, err := filestore.Open(t.TempDir())
+	{{end}}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,6 +47,17 @@ func exercise(t *testing.T, action string, lookupExisting bool, wantStatus int, 
 		if lookupExisting {
 			registered := send(t, handler, http.MethodPost, "/records", fields, http.StatusCreated)
 			id = readRecord(t, registered, "", fields).ID
+			{{if layered}}
+			// 读回时使用新实例，并先确认对应的记录确实写入数据目录。
+			if _, err := os.Stat(filepath.Join(dataDir, id+".json")); err != nil {
+				t.Fatalf("登记未持久化到数据目录: %v", err)
+			}
+			reopened, err := filestore.Open(dataDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			handler = httpapi.New(domain.New(reopened))
+			{{end}}
 		}
 		method, path, body = http.MethodGet, "/records/"+url.PathEscape(id), nil
 	}

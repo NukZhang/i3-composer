@@ -62,6 +62,10 @@ func TestRealBuildAndDeploy(t *testing.T) {
 	for _, f := range filesOf(spec) {
 		files[f.Path] = f.Content
 	}
+	// 老模块有独立辅助命令时，仍应构建原来的根包。
+	files["server.go"] = files["main.go"]
+	delete(files, "main.go")
+	files["cmd/service/main.go"] = "package main\nfunc main() {}\n"
 
 	// 构建：必须是真编译，且 digest 是二进制字节的摘要。
 	out, err := p.Build(ctx, "fee", "1.0.1", domain.KindPBC, files)
