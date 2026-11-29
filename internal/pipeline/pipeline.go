@@ -299,10 +299,24 @@ func (p *Pipeline) Deploy(ctx context.Context, pbc, env, commit, digest string, 
 	if err != nil {
 		return wf.DeployResult{}, err
 	}
-	// 按 (内容摘要, 环境) 写一份自己的文件：以前所有环境共用一个 app.bin，
-	// 第二个环境一写就把第一个环境正在执行的那个覆盖了，那个进程当场退出，
-	// 账本却还记着 active（#19）。文件名里带摘要与环境，不同环境的进程不会互相踩。
-	if err := os.WriteFile(path, bin, 0o755); err != nil {
+	// 同一环境重发同一摘要时旧进程可能仍在执行。原子替换路径，旧进程仍可使用原文件，
+	// Linux 也允许新部署完整落盘之后再收旧进程。
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".app-*.tmp")
+	if err != nil {
+		return wf.DeployResult{}, err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(bin)
+	if err == nil {
+		err = tmp.Chmod(0o755)
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return wf.DeployResult{}, err
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
 		return wf.DeployResult{}, err
 	}
 	inst, err := p.Dep.Deploy(ctx, pbc, env, commit, digest, path)
@@ -326,8 +340,7 @@ func (p *Pipeline) Alive(pbc, env string) bool { return p.Dep.Alive(pbc, env) }
 //
 // 文件名按摘要 + 环境分：同一份构建产物推到 SIT 与 UAT，是**两个**正在运行的进程，
 // 必须各自有一份文件。归到提交目录下是为了排查时一眼看到它是哪个版本的部署。
-// 摘要算进文件名而不是随便加序号：重发同一版本到同一环境会覆盖同一个文件，
-// 但那时旧进程已经先被停掉了（Deploy 开头 Stop 同 (pbc, env)），覆盖的是没人跑的文件。
+// 重发同一版本使用同一路径，部署写入通过原子替换保留旧进程正在使用的文件。
 func (p *Pipeline) binPath(pbc, env, commit, digest string) (string, error) {
 	dir, err := p.workspace(pbc, commit)
 	if err != nil {
