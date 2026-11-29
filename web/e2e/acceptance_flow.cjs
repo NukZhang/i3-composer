@@ -94,14 +94,10 @@ async function healthPre(BASE) {
 
   // ---- 1. 建任务（BA / backlog）----
   // 侧栏是「工作空间 → 项目 → 单元」：先点项目行、再点单元行。
-  await page.click('.sidebar .trow.sub:has-text("收费与工单数字化")');
-  await page.waitForTimeout(600);
-  await page.evaluate((name) => {
-    const rows = Array.from(document.querySelectorAll('.sidebar .trow'));
-    const p = rows.find((x) => x.textContent.trim().startsWith(name));
-    if (p) p.click();
-  }, '写路径验收单元');
-  await page.waitForTimeout(500);
+  const projectRow = page.locator('.sidebar .trow.sub').filter({ hasText: '收费与工单数字化' });
+  const unitRow = page.locator(`.sidebar [data-unit="${unit}"]`);
+  if (!await unitRow.isVisible()) await projectRow.click({ timeout: 45000 });
+  await unitRow.click({ timeout: 45000 });
   const title = '写路径验收-' + Date.now();
   // 通过 UI 建单：切到项目的需求池表单（后端按 pbc 参数建）。
   await page.evaluate(([u, t]) => {
@@ -135,7 +131,7 @@ async function healthPre(BASE) {
   // 刷新后仍在 = 来自事实日志。
   //
   // 以前 reload 后固定等 1200ms 再读一次：测的其实是「1200ms 够不够」，而不只是
-  // 「刷新后事实还在」——慢一点的机器上一次红一次绿（#58）。现在轮询到出现为止（10s 上限），
+  // 「刷新后事实还在」——慢一点的机器上一次红一次绿（#58）。现在轮询到出现为止，
   // 并把「页面能从零渲染出这一项」也一起核对：只读接口的话，换个数据来源也能过。
   // /api/facts 只给「谁在何时写了哪类事实」，不带 payload，没法按 id 定位那一条；
   // 于是用「状态快照 + 事实条数」两样来核对「刷新前后读的是同一本账」。
@@ -152,9 +148,9 @@ async function healthPre(BASE) {
       return sidebar && /收费与工单数字化/.test((document.querySelector('#app') || {}).textContent || '');
     });
     return it && st && Object.keys(st).length && shown ? { it, st } : null;
-  }, 10000, 400);
+  }, 45000, 500);
   check('1 刷新后仍在（事实日志而非前端内存）', !!persisted,
-    persisted ? undefined : { reason: '10s 内 /api/inbox 没有这一项，或页面渲染不出本项目', id, unit });
+    persisted ? undefined : { reason: '45s 内 /api/inbox 没有这一项，或页面渲染不出本项目', id, unit });
   // 状态快照与事实条数都和刷新前一致：数据来自同一本事实日志，不是前端另存了一份，
   // 刷新也没有凭空多写事实（#58 建议的第二条）。
   const afterState = ((((await api(page, `/api/state?pbc=${unit}`)).body || {}).items || {})[id]) || null;
@@ -187,19 +183,17 @@ async function healthPre(BASE) {
   // ---- 2c. 页面上把「缺什么 / 找谁 / 补哪」摊开，并就地补输入 ----
   // 被拒不是一个 toast 就完事：从下面几条理由里能直接读出要补什么、找谁要。
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.waitForTimeout(1200);
   await page.click('.rolebtn:has-text("BA")');
-  await page.waitForTimeout(500);
   // 项目页的需求池列的是本项目所有单元的工作项，点项目行就够了。
-  await page.click('.sidebar .trow.sub:has-text("收费与工单数字化")');
-  await page.waitForTimeout(900);
-  const rowHit = await page.evaluate((i) => {
-    const row = Array.from(document.querySelectorAll('tbody tr')).find((x) => x.textContent.includes(i));
-    if (row) row.click();
-    return !!row;
-  }, bareID);
+  await projectRow.click({ timeout: 45000 });
+  const bareRow = page.locator('.stage').getByRole('row')
+    .filter({ has: page.getByRole('cell', { name: bareID, exact: true }) })
+    .filter({ has: page.getByRole('cell', { name: unit, exact: true }) });
+  const rowHit = await bareRow.waitFor({ timeout: 45000 }).then(() => true, () => false);
   check('2c 被拒的工作项仍在需求池里（说明进过账本）', rowHit, bareID);
-  await page.waitForTimeout(900);
+  if (rowHit) await bareRow.getByRole('cell', { name: bareID, exact: true }).click();
+  const inputGate = page.locator('.stage .gate').filter({ hasText: '入口准入没过' });
+  await inputGate.waitFor({ timeout: 45000 }).catch(() => {});
   const gateText = await page.evaluate(() => {
     const g = document.querySelector('.gate');
     return g ? g.textContent : '';
@@ -208,15 +202,10 @@ async function healthPre(BASE) {
     /目标可断言/.test(gateText) && /找 BA 业务/.test(gateText) && /补一句验收口径/.test(gateText)
       && /数据与权限/.test(gateText) && /责任人/.test(gateText), gateText.slice(0, 160));
 
-  await page.click('.rolebtn:has-text("BA")');
-  await page.waitForTimeout(500);
-  const fixBtn = await page.evaluate(() => {
-    const b = Array.from(document.querySelectorAll('.gate button')).find((x) => x.textContent.includes('补输入'));
-    if (b) b.click();
-    return !!b;
-  });
+  const fixButton = inputGate.getByRole('button', { name: '补输入', exact: true });
+  const fixBtn = await fixButton.waitFor({ timeout: 45000 }).then(() => true, () => false);
   check('2c BA 有「补输入」入口（DA 只读，按钮不给）', fixBtn);
-  await page.waitForTimeout(300);
+  if (fixBtn) await fixButton.click();
   await page.fill('.gate .admit-fix textarea', '当业主提交缴费单，则应生成幂等键且重复提交不重复入账');
   const fixInputs = await page.$$('.gate .admit-fix input');
   await fixInputs[0].fill('fee.bill.amount');
@@ -256,7 +245,7 @@ async function healthPre(BASE) {
   await page.waitForTimeout(600);
   const noChecks = await api(page, `/api/units/${unit}/tag`, { method: 'POST' });
   check('2c 零条人工验收被打 tag 门禁拒绝',
-    !(bareVerified?.checks || []).length && noChecks.code === 400 && /没有对应的人工验收清单/.test(noChecks.body.error),
+    !(bareVerified?.checks || []).length && noChecks.code === 400 && /没有验收清单/.test(noChecks.body.error),
     noChecks.body);
 
   await page.click('.rolebtn:has-text("BA")');
@@ -306,13 +295,14 @@ async function healthPre(BASE) {
   const cs = st1.checks || [];
   const headNo = ((st1.commits || [])[0] || {}).no;
   check('4b 交付后账本里有验收清单，并绑在 HEAD 上',
-    cs.length >= 5 && cs.every((c) => c.commit === headNo), { total: cs.length, head: headNo, st: cs.map((c) => c.st) });
+    cs.length === 1 && cs[0].id === 'AT-01' && cs[0].st === 'todo' && cs[0].commit === headNo &&
+      st1.checkCommit === headNo, { total: cs.length, head: headNo, st: cs.map((c) => c.st) });
   await page.click('.rolebtn:has-text("BA")');
   await page.waitForTimeout(500);
   const ds = [];
   for (const c of cs) {
     ds.push((await api(page, `/api/checks/${c.id}/decide?pbc=${unit}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ st: 'pass' }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ st: 'pass', commit: headNo }),
     })).code);
   }
   check('4b BA 逐条判定通过', ds.length === cs.length && ds.every((x) => x === 200 || x === 201), ds);
