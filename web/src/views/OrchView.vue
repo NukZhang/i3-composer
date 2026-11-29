@@ -240,7 +240,20 @@ async function rollback(b) {
         <span class="mono small">{{ b.id }}</span>
         <span class="tag t-info" style="font-size: 9px">{{ b.env }}</span>
         <span class="tag t-gray" style="font-size: 9px" :title="b.mode === 'gray' ? '这是早期批次留下的记录：当时灰度没有真正分批放量' : ''">{{ b.mode === 'gray' ? '灰度（未开放）' : '全量' }}</span>
-        <span class="small" style="flex: 1">{{ b.units.map((u) => u.name + ' ' + u.tag + (u.url ? ' · ' + u.url : ' · 定义')).join('；') }}</span>
+        <span class="small" style="flex: 1">
+          <template v-for="(u, idx) in b.units" :key="u.id">
+            {{ idx ? '；' : '' }}{{ u.name }} {{ u.tag }}
+            <template v-if="u.url">
+              <span class="muted"> · 进程内部 {{ u.url }} · </span>
+              <a v-if="u.healthUrl" :href="u.healthUrl" target="_blank" rel="noopener">核对 PBC 运行</a>
+              <span v-else class="muted">批次核对入口不可用</span>
+              <template v-if="u.browserUrl && b.status === 'active'">
+                · <a :href="u.browserUrl" target="_blank" rel="noopener">打开 SIT 业务页面</a>
+              </template>
+            </template>
+            <template v-else> · 定义</template>
+          </template>
+        </span>
         <!-- 状态只说账本里的结论；进程在不在由 live 单独说（#29：以前旧批次明明已经死了还写「已上线」） -->
         <span class="tag" :class="batchCls(b)" style="font-size: 9px">{{ batchText(b) }}</span>
         <span v-if="b.status === 'active' && hasURL(b)" class="tag" :class="liveOf(b) ? 't-ok' : 't-err'" style="font-size: 9px">{{ liveOf(b) ? '进程在线' : '进程不在' }}</span>
