@@ -5,8 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zhangkun/i3-composer/internal/domain"
@@ -26,8 +30,20 @@ const releasesLog = "releases"
 // 是同一份编排的四个规格档；生产只允许通过批次变更。
 var ReleaseEnvs = []string{"SIT", "UAT", "预发", "生产"}
 
+// sharedLog 是服务主账本（空前缀）。发布批次是项目级资产、落在主账本上；
+// 隔离实例（LEDGER_PREFIX 非空）里 s.Log 是隔离账本，读批次也必须读主账本，
+// 否则「刚发的批次查不到」——接口回 201，回滚却 404（#41 自测遇过）。
+func (s *Server) sharedLog() *store.Store {
+	if s.Log.Prefix() == "" {
+		return s.Log
+	}
+	o := store.New(s.Log.Client(), s.Log.StateStore())
+	o.Notify = s.Log.Notify
+	return o
+}
+
 func (s *Server) loadReleases(ctx context.Context) (*store.ReleasesView, error) {
-	facts, err := s.Log.Load(ctx, releasesLog)
+	facts, err := s.sharedLog().Load(ctx, releasesLog)
 	if err != nil {
 		return nil, err
 	}
@@ -82,10 +98,10 @@ func checkSummary(cs []domain.Check) store.CheckSummary {
 
 // tagUnit 是人在验证页按下的「打 tag 固化交付物」。
 //
-// 打 tag 前核对构建、测试、人工验收与交付闸门：
+// 打 tag 前核对构建、测试、人工验收与交付闸门，缺一不可：
 //  1. HEAD 有真构建的 digest；
 //  2. 最近一次测试针对 HEAD 且全过；
-//  3. PBC 有当前提交的人工验收清单且全过；
+//  3. 验收清单出自 HEAD 且全验过（没有清单也算没过）；
 //  4. 闸门全过（判不了的不挡，但也不当成通过）。
 func (s *Server) tagUnit(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	if err := Require(c.Role, ActTag); err != nil {
@@ -126,26 +142,20 @@ func (s *Server) tagUnit(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	if v.Test.Pass != v.Test.Total {
 		return fmt.Errorf("%w：测试未全过（%d/%d），不能打 tag", errBadRequest, v.Test.Pass, v.Test.Total)
 	}
-	if domain.ParseKind(u.Kind) != domain.KindAgent && (len(v.Checks) == 0 || v.CheckCommit != head.No) {
-		return fmt.Errorf("%w：HEAD %s 没有对应的人工验收清单，须提交带验收项的 AT 并由 BA 判定", errBadRequest, head.No)
+	// #77：还有修复在跑的验收项不能打 tag——它的结论还没回来，现在固化会把
+	// 「修完了但没验」当成「验过了」。这条与下面的清单口径互补，不能被 CheckBlock 取代。
+	for _, c := range v.Checks {
+		if v.HasRunningRepair(c.ID) {
+			return fmt.Errorf("%w：验收项 %s 的修复正在执行，完成后再重验和打 tag", errBadRequest, c.ID)
+		}
 	}
-	// Agent 仍按既有口径检查已有清单和评测闸。
-	if len(v.Checks) > 0 {
-		left, pass := 0, 0
-		for _, c := range v.Checks {
-			if v.HasRunningRepair(c.ID) {
-				return fmt.Errorf("%w：验收项 %s 的修复正在执行，完成后再重验和打 tag", errBadRequest, c.ID)
-			}
-			switch c.ST {
-			case domain.CheckPass:
-				pass++
-			default:
-				left++
-			}
-		}
-		if left > 0 {
-			return fmt.Errorf("%w：还差 %d 条验收未通过（%d/%d），不能打 tag", errBadRequest, left, pass, len(v.Checks))
-		}
+	// 4. 验收清单是 HEAD 这一版的，并且全验过。
+	//
+	// 「没有清单」不等于「不用验收」：清单随 AT 制品里的 AC 进账本
+	// （见 pipeline.Doc），一条都没有说明这个单元还没出过 AT——
+	// 机器测试过了也不代表人验过（#70）。
+	if block := domain.CheckBlock(v.Checks, head.No); block != "" {
+		return fmt.Errorf("%w：%s，不能打 tag", errBadRequest, block)
 	}
 	gates := s.unitGates(r.Context(), v, u)
 	if !domain.GatesPass(gates) {
@@ -204,6 +214,8 @@ type orchView struct {
 	Units   []orchUnit         `json:"units"`
 	Batches []releaseBatchView `json:"batches"`
 	Envs    []string           `json:"envs"`
+	// Live 与 Batches 一一对应：这个批次现在是否还全部在线（#29）。
+	Live []bool `json:"live"`
 }
 
 // orch 是项目级发布编排的读接口：编排链上的单元 + 就绪判断 + 历史批次。
@@ -265,6 +277,45 @@ func (s *Server) orch(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 			out.Batches = append(out.Batches, s.releaseBatchView(b))
 		}
 	}
+	// 每个批次带一句「进程还在不在」：#29 的现象是旧批次仍显示「已上线」而地址已经死了。
+	// 探测并行走。一个批次里只要有一条地址不通，就算「不全在线」：多环境并存时
+	// 只看碰巧活着的那个，会把「SIT 已经死了」说成「批次还活着」（#19）。
+	lives := make([][]bool, len(out.Batches))
+	var wg sync.WaitGroup
+	for i := range out.Batches {
+		b := &out.Batches[i]
+		if b.Status != "active" {
+			continue
+		}
+		lives[i] = make([]bool, len(b.Units))
+		for j := range b.Units {
+			u := &b.Units[j]
+			if u.URL == "" || u.Status == "rolledback" {
+				continue
+			}
+			wg.Add(1)
+			go func(i, j int, url string) {
+				defer wg.Done()
+				lives[i][j] = liveURL(r.Context(), url)
+			}(i, j, u.URL)
+		}
+	}
+	wg.Wait()
+	out.Live = make([]bool, len(out.Batches))
+	for i := range out.Batches {
+		if out.Batches[i].Status != "active" {
+			continue
+		}
+		all, any := true, false
+		for _, ok := range lives[i] {
+			if ok {
+				any = true
+			} else {
+				all = false
+			}
+		}
+		out.Live[i] = any && all
+	}
 	writeJSON(w, http.StatusOK, out)
 	return nil
 }
@@ -299,8 +350,14 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	if in.Mode == "" {
 		in.Mode = "full"
 	}
-	if in.Mode != "full" && in.Mode != "gray" {
-		return fmt.Errorf("%w：方式只能是 full（全量）或 gray（灰度）", errBadRequest)
+	// 灰度放量还没接（#23）：以前 gray 只是存进批次、行为与全量一模一样——
+	// 「选了灰度」的人以为自己在控制风险，其实什么都没变。判不了就不装作能判：
+	// 这里直接拒绝，等真的做了分批放量再放开。
+	if in.Mode == "gray" {
+		return fmt.Errorf("%w：灰度放量还没接，请用全量（mode=full）；按比例分批起进程还没实现", errBadRequest)
+	}
+	if in.Mode != "full" {
+		return fmt.Errorf("%w：方式只能是 full（全量）", errBadRequest)
 	}
 	if len(in.Units) == 0 {
 		return fmt.Errorf("%w：至少勾选一个单元", errBadRequest)
@@ -372,15 +429,60 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 		return fmt.Errorf("执行侧未接入，无法发布")
 	}
 	// 真部署：PBC 产物起进程并等 /healthz；Agent 产物没有进程，如实标 activated。
-	var done []store.ReleaseUnit
-	fail := func(reason string) error {
-		for _, unit := range done {
-			s.Pipe.Dep.StopRuntime(unit.ID, in.Env, unit.RuntimeID)
-		}
-		return fmt.Errorf("%w：%s", errBadRequest, reason)
-	}
+	// 单元账本要先存在，后面的部署事实与撤销事实才落得进去。
 	for i := range locked {
-		l := &locked[i]
+		if err := s.Log.Ensure(r.Context(), locked[i].ID); err != nil {
+			return err
+		}
+	}
+	// 真部署：PBC 产物起进程并等 /healthz；Agent 产物没有进程，如实标 activated。
+	//
+	// 落账顺序（#41）：**先写批次，再部署，成功一个补一条 progress**。
+	// 以前是先部署、全部成功后才写批次：中途失败时前面几条 deploy.succeeded 已经落进单元账本，
+	// 却没有任何批次引用它们，进程又被收回——账本上留下一串「success 的死地址」，而且只会累加。
+	// 现在失败也有记录：已起的进程逐个收回，每个都补一条 deploy.rolledback，再补一条 release.batch.failed。
+	id := s.nextBatchID(r.Context(), proj)
+	b := store.ReleaseBatch{
+		ID: id, Proj: proj, Env: in.Env, Mode: in.Mode, Units: locked,
+		By: string(c.Role), At: stampNow(), Status: "active",
+	}
+	// 批次在公共账本里：单元自己的账本也要先存在（失败的单元同样要有撤销事实可落）。
+	rel := s.sharedLog()
+	if err := rel.Ensure(r.Context(), releasesLog); err != nil {
+		return err
+	}
+	if _, err := rel.Append(r.Context(), releasesLog, store.FactReleaseBatch, string(c.Role), b); err != nil {
+		return err
+	}
+	// fail 收尾一次失败：停进程、逐条撤销已落的部署事实、把批次标成 failed，然后把原因报给调用方。
+	fail := func(reason string) error {
+		for i := range b.Units {
+			l := &b.Units[i]
+			if l.URL == "" || !l.Binary {
+				continue
+			}
+			s.Pipe.Stop(l.ID, in.Env)
+			// 撤销事实落在单元自己的账本里（部署事实就在那儿）；落不进去就如实报，不吞。
+			rb := map[string]any{"url": l.URL, "batch": id, "reason": reason, "at": stampNow()}
+			if _, err := s.Log.Append(r.Context(), l.ID, store.FactDeployRolledback, string(c.Role), rb); err != nil {
+				slog.Warn("发布失败后撤销部署事实没落账", "unit", l.ID, "url", l.URL, "err", err)
+			}
+			// 头号嫌疑自查：fail 之前同 pbc 的旧 env 进程有没有被收掉。
+			// 没收掉的话，新进程可能根本没起在自己的键上（#41 自测遇过：进程还在应答，账本却说是回滚了）。
+			if s.Pipe != nil {
+				slog.Info("发布失败收尾后核对进程是否还在", "unit", l.ID, "env", in.Env, "alive", s.Pipe.Alive(l.ID, in.Env))
+			}
+			l.Status = "rolledback"
+		}
+		if _, err := rel.Append(r.Context(), releasesLog, store.FactReleaseFailed, string(c.Role),
+			map[string]any{"id": id, "reason": reason, "at": stampNow()}); err != nil {
+			slog.Warn("批次失败事实没落账", "batch", id, "err", err)
+		}
+		s.publish("releases", "release.batch.failed", map[string]any{"id": id, "proj": proj})
+		return fmt.Errorf("%w：批次 %s 没有上线：%s", errBadRequest, id, reason)
+	}
+	for i := range b.Units {
+		l := &b.Units[i]
 		if !l.Binary {
 			l.Status = "activated"
 			continue
@@ -402,26 +504,40 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 		if in.Env == "SIT" && byID[l.ID].Profile == domain.ProfileMaterialInbound {
 			l.BrowserURL = materialURL(l.ID, in.Env) + "?commit=" + l.Commit
 		}
-		done = append(done, *l)
 		// 部署事实落在单元自己的账本里：这条线的「谁在哪个环境、部署了哪个字节」可查。
-		d := store.Deploy{ID: "release", Tag: l.Tag, Commit: l.Commit, URL: out.URL,
-			At: stampNow(), By: string(c.Role), Status: "success"}
+		// batch 让每条部署都能被某个批次认领——这是 #41 里那些「无批次引用的 success」不再出现的原因。
+		d := store.Deploy{ID: "release", Tag: l.Tag, Commit: l.Commit, URL: out.URL, Env: in.Env,
+			At: stampNow(), By: string(c.Role), Status: "success", Batch: id}
 		if _, err := s.Log.Append(r.Context(), l.ID, store.FactDeploySucceeded, string(c.Role), d); err != nil {
-			return err
+			return fail("部署 " + l.Name + " 已起进程，但部署事实没落进账本：" + err.Error())
+		}
+		if _, err := rel.Append(r.Context(), releasesLog, store.FactReleaseProgress, string(c.Role),
+			map[string]any{"id": id, "unit": l.ID, "url": out.URL, "runtimeId": out.RuntimeID, "at": stampNow()}); err != nil {
+			// progress 只是「这一批已经上到第几个」，丢了不影响真相（部署事实 + 批次都在）；
+			// 但账本不全会让人以为没上，宁可让发布失败、由人决定重发。
+			return fail("部署事实已落账，但批次进度没记上：" + err.Error())
 		}
 	}
-
-	b := store.ReleaseBatch{
-		Proj: proj, Env: in.Env, Mode: in.Mode, Units: locked,
-		By: string(c.Role), At: stampNow(), Status: "active",
-	}
-	if err := s.recordReleaseBatch(r.Context(), &b); err != nil {
-		for _, unit := range done {
-			s.Pipe.Dep.StopRuntime(unit.ID, in.Env, unit.RuntimeID)
+	// 上线之后复核一遍：同一单元别的环境还可能也在跑（#19），前一次部署在新进程起来之后
+	// 死掉了，这里才看得见。死了的落 deploy.lost——账本不能明明记着 success、
+	// 现实里进程已经没了，还一声不吭（宪法 I：事实日志是唯一权威；判不了就说判不了）。
+	// 部署器自己看得到的（登记表里那份）不算「lost」：那是正常换版本留下的。
+	for i := range b.Units {
+		l := &b.Units[i]
+		if l.URL == "" || !l.Binary || liveURL(r.Context(), l.URL) {
+			continue
 		}
-		return err
+		if s.Pipe != nil && s.Pipe.Alive(l.ID, in.Env) {
+			continue
+		}
+		reason := "批次上线复核：地址不再应答"
+		rb := map[string]any{"url": l.URL, "batch": id, "reason": reason, "at": stampNow()}
+		if _, err := s.Log.Append(r.Context(), l.ID, store.FactDeployLost, string(c.Role), rb); err != nil {
+			slog.Warn("部署进程不见了，deploy.lost 没落账", "unit", l.ID, "url", l.URL, "err", err)
+		}
+		l.Status = "lost"
 	}
-	s.publish("releases", "release.batch.created", map[string]any{"id": b.ID, "proj": proj})
+	s.publish("releases", "release.batch.created", map[string]any{"id": id, "proj": proj})
 	writeJSON(w, http.StatusCreated, s.releaseBatchView(b))
 	return nil
 }
@@ -455,12 +571,36 @@ func (s *Server) rollback(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 	if b.Status == "rolledback" {
 		return fmt.Errorf("%w：批次 %s 已经回滚过", errBadRequest, in.ID)
 	}
-	for _, unit := range b.Units {
-		if instance, ok := s.releaseUnitInstance(*b, unit); ok {
-			s.Pipe.Dep.StopRuntime(unit.ID, b.Env, instance.RuntimeID)
+	if s.Pipe != nil {
+		for _, u := range b.Units {
+			// 停进程只认这条批次冻结的实例：同单元后来换的版本不会被顺手收掉。
+			// 不能退回按 (pbc, env) 停——批次账本的写入顺序不代表进程身份，
+			// 回滚旧批次会误杀新批次刚起的进程（#41 自测遇过）。
+			if instance, ok := s.releaseUnitInstance(*b, u); ok {
+				s.Pipe.Dep.StopRuntime(u.ID, b.Env, instance.RuntimeID)
+			}
+			if u.URL == "" || !u.Binary {
+				continue
+			}
+			// 回滚同样要撤销单元账本里的那条部署事实：否则单元账本永远停在「成功上线」（#41）。
+			rb := map[string]any{"url": u.URL, "batch": b.ID, "reason": "整批回滚：" + in.Note, "at": stampNow()}
+			if _, err := s.Log.Append(r.Context(), u.ID, store.FactDeployRolledback, string(c.Role), rb); err != nil {
+				slog.Error("回滚：撤销事实没落账", "unit", u.ID, "err", err)
+				return err
+			}
+			slog.Info("回滚：撤销事实已落账", "unit", u.ID, "batch", b.ID)
+			// 进程账要留痕：回滚之后登记表里还认不认得这个 (pbc, env)，日志里说清楚。
+			// 「接口回 200 但进程还在应答」只有靠这一行才能区分是「没收」还是「别的进程在应答」。
+			slog.Info("回滚：部署事实已撤销", "unit", u.ID, "env", b.Env, "url", u.URL, "alive", s.Pipe.Alive(u.ID, b.Env))
 		}
 	}
-	if _, err := s.Log.Append(r.Context(), releasesLog, store.FactReleaseRollback, string(c.Role),
+	// 回滚写两份账：单元账本上的撤销事实（上面）与公共账本上的批次回滚。
+	// 公共账本同样要从前缀里找出来——以前拿主账本写，隔离实例上接口回 200 却没落账（#41 自测遇过）。
+	rel := s.sharedLog()
+	if err := rel.Ensure(r.Context(), releasesLog); err != nil {
+		return err
+	}
+	if _, err := rel.Append(r.Context(), releasesLog, store.FactReleaseRollback, string(c.Role),
 		map[string]any{"id": b.ID, "proj": b.Proj, "by": string(c.Role), "at": stampNow(), "note": in.Note}); err != nil {
 		return err
 	}
@@ -469,26 +609,60 @@ func (s *Server) rollback(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 	return nil
 }
 
+// recordReleaseBatch 落一条发布批次并分配批次号。
+//
+// 号码在锁里分配（#并发）：两个请求同时发布，读到的「已有最大号」可能一样，
+// 于是发出同一个号——回滚时捞到哪个批次就说不清。取「已有最大号 + 1」而不是
+// 「个数 + 1」：失败批次也留在账上（#41），按个数数会把同一个号发两次。
 func (s *Server) recordReleaseBatch(ctx context.Context, batch *store.ReleaseBatch) error {
 	s.releaseMu.Lock()
 	defer s.releaseMu.Unlock()
-	if err := s.Log.Ensure(ctx, releasesLog); err != nil {
+	batch.ID = s.nextBatchID(ctx, batch.Proj)
+	rel := s.sharedLog()
+	if err := rel.Ensure(ctx, releasesLog); err != nil {
 		return err
 	}
+	_, err := rel.Append(ctx, releasesLog, store.FactReleaseBatch, batch.By, *batch)
+	return err
+}
+
+// nextBatchID 生成 REL-YYYYMMDD-NN：同一项目当天按顺序编号。调用方必须已持有 releaseMu。
+func (s *Server) nextBatchID(ctx context.Context, proj string) string {
 	day := time.Now().Format("20060102")
 	rv, err := s.loadReleases(ctx)
-	if err != nil {
-		return err
-	}
-	n := 0
-	for _, previous := range rv.Batches {
-		if previous.Proj == batch.Proj && strings.Contains(previous.ID, day) {
-			n++
+	max := 0
+	if err == nil {
+		for _, b := range rv.Batches {
+			if b.Proj != proj {
+				continue
+			}
+			if n, err := strconv.Atoi(b.ID[strings.LastIndex(b.ID, "-")+1:]); err == nil && strings.Contains(b.ID, day) && n > max {
+				max = n
+			}
 		}
 	}
-	batch.ID = fmt.Sprintf("REL-%s-%02d", day, n+1)
-	_, err = s.Log.Append(ctx, releasesLog, store.FactReleaseBatch, batch.By, *batch)
-	return err
+	return fmt.Sprintf("REL-%s-%02d", day, max+1)
+}
+
+// liveURL 探一次部署地址是否还活着：账本说「部署过这个字节」，进程还在不在是执行侧的事实，
+// 两边都要说清楚（宪法 I）。编排页据此区分「在线」与「进程不在」，而不是拿账本当进程真相（#29）。
+func liveURL(ctx context.Context, u string) bool {
+	if u == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 800*time.Millisecond)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(u, "/")+"/healthz", nil)
+	if err != nil {
+		return false
+	}
+	resp, err := (&http.Client{Timeout: 800 * time.Millisecond}).Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<12))
+	return resp.StatusCode == http.StatusOK
 }
 
 func stampNow() string { return time.Now().Format("01-02 15:04") }

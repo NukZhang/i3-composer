@@ -67,13 +67,21 @@ const gatesOK = computed(() => {
   return gs.length > 0 && gs.every((g) => g.ok || g.unknown);
 });
 const remainAccept = computed(() => checks.value.filter((c) => c.st !== 'pass').length);
+// 清单是「这一版」的吗：改完代码重新提交后，旧清单不该继续算数（#70）。
+// 后端 CheckBlock 用的是同一条判据，页面先说清楚，别让人点了才吃 400。
+const staleAccept = computed(() => {
+  const h = head.value && head.value.no;
+  if (!h) return 0;
+  return checks.value.filter((c) => c.st === 'pass' && c.commit !== h).length;
+});
 const tagReason = computed(() => {
   if (!head.value) return '还没有提交';
   if (!head.value.digest) return 'HEAD 还没构建';
   if (!testsOK.value) return '机器测试未全过';
-  if (!gatesOK.value) return '闸门未过';
-  if (kind.value !== 'agent' && !checks.value.length) return '当前提交缺少人工验收清单';
+  if (!checks.value.length) return '没有验收清单';
   if (remainAccept.value) return '还差 ' + remainAccept.value + ' 条验收未通过';
+  if (staleAccept.value) return '验收清单出自旧提交，要重出 AT 再验';
+  if (!gatesOK.value) return '闸门未过';
   return '';
 });
 const canTag = computed(() => !unitTag.value && !tagReason.value);
@@ -199,6 +207,7 @@ function pushDefect(d) {
   <div class="unitbar">
     <span class="tag" :class="kindCls(kind)" style="font-size: 9px">{{ kindText(kind) }}</span>
     <span class="muted">{{ unit.name || '' }} · 验收清单 {{ checks.length }} 条</span>
+    <span v-if="checks.length && checks[0].commit" class="small muted">· 出自提交 {{ checks[0].commit }}</span>
   </div>
 
   <div v-if="!can('acceptAT')" class="perm-note">
@@ -220,8 +229,7 @@ function pushDefect(d) {
   </div>
 
   <div v-if="!checks.length" class="card">
-    <div v-if="kind !== 'agent'" class="empty">请提交有明确验收项的人工 AT。每项使用 AT-01 或 AC-01 等编号，写齐 Given、When、Then。BA 按当前提交逐条验收后方可打 tag。</div>
-    <div v-else class="empty">本单元尚无人工验收清单，交付检查按 Agent 评测闸执行。</div>
+    <div class="empty">这个单元还没有验收清单。清单随 AT 制品里的验收标准（AC-1..AC-5）进账本——没有清单就不能打 tag。</div>
   </div>
 
   <template v-else>
@@ -329,7 +337,7 @@ function pushDefect(d) {
       <template v-else>
         <div class="row" style="gap: 8px; align-items: center">
           <span v-if="tagReason" class="tag t-warn" style="font-size: 9px">{{ tagReason }}</span>
-          <span v-else class="tag t-ok" style="font-size: 9px">{{ checks.length ? '验收全过，可以打 tag' : 'Agent 评测闸已通过，可以打 tag' }}</span>
+          <span v-else class="tag t-ok" style="font-size: 9px">验收全过，可以打 tag</span>
           <span class="spacer" style="flex: 1" />
           <button class="btn small primary" :disabled="!canTag || !can('tag')" @click="doTag">
             <span v-html="icon('tag', 11)" /> 打 tag 固化交付物

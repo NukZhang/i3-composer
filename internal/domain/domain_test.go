@@ -426,3 +426,125 @@ func TestHybridGatesBothSidesMustPass(t *testing.T) {
 		t.Fatal("两侧全过应可发布")
 	}
 }
+
+// 打 tag 的验收闸口：没有清单、没验完、验的是旧提交，三种都要挡；
+// 清单是 HEAD 这一版且全过才放行（#70）。
+func TestCheckBlock(t *testing.T) {
+	pass := func(id, commit string) Check {
+		return Check{ID: id, N: id, ST: CheckPass, Commit: commit}
+	}
+	cases := []struct {
+		name string
+		list []Check
+		want string
+	}{
+		{"没有清单", nil, "没有验收清单"},
+		{"还是空的", []Check{{ID: "AC-1", ST: CheckTodo, Commit: "1.0.1"}}, "还差"},
+		{"有一条不过", []Check{pass("AC-1", "1.0.1"), {ID: "AC-2", ST: CheckFail, Commit: "1.0.1"}}, "还差"},
+		{"结论看不懂按没验算", []Check{pass("AC-1", "1.0.1"), {ID: "AC-2", ST: "", Commit: "1.0.1"}}, "还差"},
+		{"全过但是旧提交", []Check{pass("AC-1", "1.0.0"), pass("AC-2", "1.0.0")}, "不是 HEAD 1.0.1"},
+		{"全过且是 HEAD", []Check{pass("AC-1", "1.0.1"), pass("AC-2", "1.0.1")}, ""},
+	}
+	for _, c := range cases {
+		got := CheckBlock(c.list, "1.0.1")
+		if c.want == "" && got != "" {
+			t.Fatalf("%s：应放行，实际挡住：%s", c.name, got)
+		}
+		if c.want != "" {
+			if got == "" {
+				t.Fatalf("%s：应挡住，实际放行", c.name)
+			}
+			if !strings.Contains(got, c.want) {
+				t.Fatalf("%s：拒绝理由应含 %q，实际 %q", c.name, c.want, got)
+			}
+		}
+	}
+}
+
+// #95：第五闸「符合规格」——四闸过了不代表这份代码是照需求实现的。
+//
+// 这条闸只看两样账本里已有的东西：代码制品依存的 AT 正文里的 `### AC-n`，
+// 和代码制品测试文件里的 `// TestXxx：AC-n`。三种结果必须分得开。
+func TestSpecGateJudgesCoverageNotShape(t *testing.T) {
+	tree := Tree{PRD: "1.0.1", Proto: "1.0.1", AD: "1.0.1", AT: "1.0.1", Backlog: "1.0.1", Code: "1.0.1"}
+	atMD := "# 验收标准\n\n### AC-1 健康检查\n### AC-2 列表可读\n"
+	codeVer := func(testBody string) Version {
+		return Version{T: Code, V: "1.0.1", St: StAccepted,
+			DF:    []Ref{{AT, "1.0.1"}, {Backlog, "1.0.1"}},
+			Files: map[string]string{"go.mod": "module x\n", "main.go": "package main\n", "main_test.go": testBody}}
+	}
+	m := func(code Version) map[Artifact][]Version {
+		return line(
+			ver(PRD, "1.0.1", StAccepted),
+			ver(Proto, "1.0.1", StAccepted, Ref{PRD, "1.0.1"}),
+			ver(AD, "1.0.1", StAccepted, Ref{PRD, "1.0.1"}, Ref{Proto, "1.0.1"}),
+			Version{T: AT, V: "1.0.1", St: StAccepted, MD: atMD, DF: []Ref{{PRD, "1.0.1"}, {AD, "1.0.1"}}},
+			ver(Backlog, "1.0.1", StAccepted, Ref{AT, "1.0.1"}),
+			code,
+		)
+	}
+	c := Commit{No: "1.0.1", Tree: tree, Digest: "sha256:x"}
+	spec := func(gs []Gate) Gate {
+		for _, g := range gs {
+			if g.Key == "spec" {
+				return g
+			}
+		}
+		t.Fatalf("闸表里必须有 spec 这一条，实际 %+v", gs)
+		return Gate{}
+	}
+
+	// 1. 每条 AC 都有用例：过。
+	g := spec(CheckCommit(c, m(codeVer("// TestHealth：AC-1\n// TestList：AC-2\n")), intPtr(0)))
+	if g.Unknown || !g.OK {
+		t.Fatalf("AC 全有落点时应判过，实际 %+v", g)
+	}
+	if !strings.Contains(g.Detail, "2 条") {
+		t.Fatalf("应点名覆盖了几条，实际 %q", g.Detail)
+	}
+
+	// 2. 测试全绿但有一条 AC 没用例：这是「四闸全过、需求没被验」的形状，必须真的不过。
+	g = spec(CheckCommit(c, m(codeVer("// TestHealth：AC-1\n")), intPtr(0)))
+	if g.OK || g.Unknown {
+		t.Fatalf("AC-2 没有用例时必须判不过（不是判不了），实际 %+v", g)
+	}
+	if !strings.Contains(g.Detail, "AC-2") {
+		t.Fatalf("要点名缺的是哪条，实际 %q", g.Detail)
+	}
+
+	// 3. AT 正文没有 AC 声明：判不了，不挡发布，但也不能当证据。
+	noAC := m(codeVer("// TestHealth：AC-1\n"))
+	atv := noAC[AT][0]
+	atv.MD = "# 验收标准\n\n（这一版还没写 Given/When/Then）\n"
+	noAC[AT][0] = atv
+	g = spec(CheckCommit(c, noAC, intPtr(0)))
+	if !g.Unknown || !g.OK {
+		t.Fatalf("AT 没有 AC 声明时应标判不了，实际 %+v", g)
+	}
+	if !strings.Contains(g.Detail, "没有 AC 声明") {
+		t.Fatalf("要说清为什么判不了，实际 %q", g.Detail)
+	}
+
+	// 4. 代码里没有落点约定：判不了（约定没用上，不能读成「没过」）。
+	g = spec(CheckCommit(c, m(codeVer("func TestHealth(t *testing.T) {}\n")), intPtr(0)))
+	if !g.Unknown || !g.OK {
+		t.Fatalf("没有落点标记时应标判不了，实际 %+v", g)
+	}
+
+	// 5. 代码制品没声明 AT：判不了，而且要说明是「没声明」而不是「不符」。
+	orphan := codeVer("// TestHealth：AC-1\n")
+	orphan.DF = []Ref{{Backlog, "1.0.1"}}
+	g = spec(CheckCommit(c, m(orphan), intPtr(0)))
+	if !g.Unknown || !strings.Contains(g.Detail, "AT") {
+		t.Fatalf("代码没声明 AT 时应判不了并点名 AT，实际 %+v", g)
+	}
+
+	// 6. 判不了的第五闸不挡发布——和视觉那条同口径。
+	if !GatesPass(CheckCommit(c, m(codeVer("func TestX(t *testing.T) {}\n")), nil)) {
+		t.Error("判不了的闸不该挡住发布")
+	}
+	// 但真的缺用例时必须挡住。
+	if GatesPass(CheckCommit(c, m(codeVer("// TestHealth：AC-1\n")), nil)) {
+		t.Error("AC 缺用例时闸应挡住")
+	}
+}
