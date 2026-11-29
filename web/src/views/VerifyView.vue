@@ -25,6 +25,7 @@ const chats = computed(() => state.value?.chats || []);
 const can = (a) => (S.acts || []).includes(a);
 const head = computed(() => state.value?.commits?.[0] || null);
 const specHead = computed(() => state.value?.specHead || null);
+const testApp = computed(() => state.value?.testApp);
 const checkCommit = computed(() => state.value?.checkCommit || '');
 const checks = computed(() => {
   if (kind.value !== 'agent' && head.value && checkCommit.value !== head.value.no) return [];
@@ -220,7 +221,7 @@ function pushDefect(d) {
   </div>
 
   <div class="row wrap" style="gap: 6px; margin-bottom: 9px; font-size: 11px">
-    <span v-if="material || agentUnit || specHead" class="tag t-info" style="font-size: 9px">验收环境 test</span>
+    <span v-if="material || agentUnit || specHead || testApp" class="tag t-info" style="font-size: 9px">验收环境 test</span>
     <span class="small muted">以 {{ S.roleName || S.role }} 身份验收</span>
   </div>
 
@@ -243,6 +244,14 @@ function pushDefect(d) {
     <SpecRuntime v-if="can('acceptAT') && !specHead.blocked" :key="S.pbcId + '/' + specHead.commit"
       :unit="S.pbcId" :commit="specHead.commit" />
   </template>
+  <section v-else-if="testApp" class="card" aria-label="test 业务应用">
+    <div class="row wrap" style="gap: 8px">
+      <strong>test 业务应用</strong>
+      <span v-if="testApp.commit" class="small muted">提交 {{ testApp.commit }}</span>
+      <a v-if="testApp.url && can('acceptAT')" class="btn small" :href="testApp.url" target="_blank" rel="noopener noreferrer">打开 test 业务页面</a>
+      <span v-else class="small muted">{{ testApp.reason || '请切换到 BA 打开业务页面' }}</span>
+    </div>
+  </section>
   <div v-else-if="!agentUnit && checks.length" class="card small muted">
     当前单元未接入可操作的业务制品。请按验收清单核对实际操作和结果。
   </div>

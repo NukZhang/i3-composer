@@ -248,9 +248,11 @@ async function rollback(b) {
               <a v-if="u.healthUrl" :href="u.healthUrl" target="_blank" rel="noopener">核对 PBC 运行</a>
               <span v-else class="muted">批次核对入口不可用</span>
               <template v-if="u.browserUrl && b.status === 'active'">
-                · <a :href="u.browserUrl" target="_blank" rel="noopener">打开 SIT 业务页面</a>
+                · <a :href="u.browserUrl" target="_blank" rel="noopener noreferrer">打开 SIT 业务页面</a>
               </template>
+              <span v-else-if="u.browserReason" class="muted"> · {{ u.browserReason }}</span>
             </template>
+            <span v-else-if="u.browserReason" class="muted"> · {{ u.browserReason }}</span>
             <template v-else> · 定义</template>
           </template>
         </span>

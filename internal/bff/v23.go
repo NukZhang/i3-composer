@@ -100,6 +100,7 @@ type stateView struct {
 	*store.View
 	Agent          *domain.Agent          `json:"agent,omitempty"`
 	Gates          gateSet                `json:"gates"`
+	TestApp        *pbcAppView            `json:"testApp,omitempty"`
 	SpecHead       *specHeadView          `json:"specHead,omitempty"`
 	StructureGates map[string]domain.Gate `json:"structureGates,omitempty"`
 	// Events 是经 pub/sub 收到的事件（收发闭环的证据）。
@@ -198,7 +199,8 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	}
 	// 注册表里没有的 id 是 404，和 /api/replay 一致；只有「在注册表里、日志还空」才回 200 空投影——
 	// 那才是「刚建好还没事实」，和「id 写错了」必须分得开。
-	if err := s.requireRegisteredUnit(r.Context(), c.PBC); err != nil {
+	unit, err := s.registeredUnit(r.Context(), c.PBC)
+	if err != nil {
 		return err
 	}
 	// 这里才是 /api/state 真正的投影出口：v3 起 v23.state 覆盖了 v2 的 state，
@@ -211,6 +213,10 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	sv, err := s.stateWithAgent(r.Context(), v)
 	if err != nil {
 		return err
+	}
+	if isGenericPBC(unit) && sv.SpecHead == nil {
+		testApp := s.pbcTestView(r, unit, v)
+		sv.TestApp = &testApp
 	}
 	writeJSON(w, http.StatusOK, sv)
 	return nil

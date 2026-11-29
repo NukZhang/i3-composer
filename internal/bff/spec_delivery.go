@@ -2,9 +2,7 @@ package bff
 
 import (
 	"context"
-	"crypto/hmac"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -45,19 +43,6 @@ func explicitSpecScope(r *http.Request) error {
 	values := r.URL.Query()["pbc"]
 	if len(values) != 1 || strings.TrimSpace(values[0]) == "" {
 		return fmt.Errorf("%w：规格交付需要明确指定一个 ?pbc=<单元 id>", errBadRequest)
-	}
-	return nil
-}
-
-// Sessions.Get 给未登录的浏览请求默认 BA 视角。写规格要验证有真实签发的会话。
-func (s *Server) requireSpecRole(r *http.Request, role Role, act Act) error {
-	if err := Require(role, act); err != nil {
-		return err
-	}
-	encoded := base64.RawURLEncoding.EncodeToString([]byte(role))
-	cookie, err := r.Cookie(sessionCookie)
-	if err != nil || !hmac.Equal([]byte(cookie.Value), []byte(encoded+"."+s.Sess.sign(encoded))) {
-		return ErrForbidden
 	}
 	return nil
 }
@@ -108,7 +93,7 @@ func (s *Server) postSpecDelivery(w http.ResponseWriter, r *http.Request, c reqC
 	default:
 		return fmt.Errorf("%w：未知规格交付操作 %q", errBadRequest, in.Action)
 	}
-	if err := s.requireSpecRole(r, c.Role, act); err != nil {
+	if err := s.requireSignedRole(r, c.Role, act); err != nil {
 		return err
 	}
 	in.Reason, in.Storage = strings.TrimSpace(in.Reason), strings.TrimSpace(in.Storage)

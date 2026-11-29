@@ -3,7 +3,7 @@
 // 以前的 Deploy 拼一个假 URL 就写一条 deploy.succeeded 事实，
 // 于是「已部署」这件事没有任何东西可以验证。这里的部署是真的：
 //
-//   - 起进程（构建产物的二进制），监听端口由进程自己决定
+//   - 起进程（构建产物的二进制），部署器向应用提供监听端口
 //   - 轮询 /healthz，直到真的返回 200
 //   - 记录真实 URL、端口、进程号；换版本时先停旧进程
 //   - 回滚 = 停掉进程，端口释放
@@ -18,6 +18,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -31,14 +32,16 @@ import (
 // Instance 是一个正在跑的部署。
 type Instance struct {
 	RuntimeID string `json:"-"`
-	PBC       string `json:"pbc"`
-	Env       string `json:"env"`
-	Commit    string `json:"commit"`
-	Digest    string `json:"digest"`
-	URL       string `json:"url"`
-	Health    string `json:"health"`
-	PID       int    `json:"pid"`
-	Started   string `json:"started"`
+	// 只有遵循部署器分配地址的实例才可从浏览器域转发请求。
+	BrowserReady bool   `json:"-"`
+	PBC          string `json:"pbc"`
+	Env          string `json:"env"`
+	Commit       string `json:"commit"`
+	Digest       string `json:"digest"`
+	URL          string `json:"url"`
+	Health       string `json:"health"`
+	PID          int    `json:"pid"`
+	Started      string `json:"started"`
 }
 
 // Deployer 管理本机上的部署实例：同 (pbc, env) 只有一个活着的。
@@ -91,14 +94,22 @@ func (d *Deployer) DeployCommand(ctx context.Context, pbc, env, commit, digest s
 	// 同 (pbc, env) 换版本：先把旧的那个让出来。注意这里只能摘自己那一份——
 	// 走 Stop 的话，它「没找到就按 pbc 兜底」的分支会把同一单元**别的环境**
 	// 刚起来的进程一起收掉（#19：SIT 刚上线，UAT 一部署它就死了）。
-	// 端口是每个进程自己挑的（ADDR=127.0.0.1:0），不同环境的进程不会抢端口。
 	old := d.take(key(pbc, env))
 	if old != nil {
 		slog.Info("同 (pbc, env) 换版本，先停旧的", "pbc", pbc, "env", env, "pid", old.inst.PID)
 		stopProc(old)
 	}
 
-	cmd.Env = append(cmd.Environ(), "ADDR=127.0.0.1:0", "ENV="+env, "COMMIT="+commit)
+	// 浏览器入口只信部署器分配的端口，避免进程的 listen 日志改变代理目标。旧制品仍可走原健康检查。
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return nil, fmt.Errorf("分配部署端口失败：%w", err)
+	}
+	assigned := listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		return nil, fmt.Errorf("释放部署端口失败：%w", err)
+	}
+	cmd.Env = append(cmd.Environ(), "ADDR="+assigned, "ENV="+env, "COMMIT="+commit)
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		return nil, err
@@ -132,7 +143,7 @@ func (d *Deployer) DeployCommand(ctx context.Context, pbc, env, commit, digest s
 	}
 
 	inst := &Instance{
-		RuntimeID: rand.Text(), PBC: pbc, Env: env, Commit: commit, Digest: digest,
+		RuntimeID: rand.Text(), BrowserReady: addr == assigned, PBC: pbc, Env: env, Commit: commit, Digest: digest,
 		URL: "http://" + addr, PID: cmd.Process.Pid,
 		Started: time.Now().Format("01-02 15:04:05"),
 	}
@@ -231,7 +242,12 @@ func (d *Deployer) waitHealth(ctx context.Context, base string) error {
 		to = 30 * time.Second
 	}
 	deadline := time.Now().Add(to)
-	client := &http.Client{Timeout: 3 * time.Second}
+	client := &http.Client{
+		Timeout: 3 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 	var last string
 	for time.Now().Before(deadline) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/healthz", nil)

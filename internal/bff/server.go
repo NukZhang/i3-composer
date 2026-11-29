@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	path "path"
 	"strconv"
@@ -138,6 +139,8 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/units/{id}/replay", s.wrap(s.replay))
 	m.HandleFunc("GET /api/projects/{id}/orch", s.wrap(s.orch))
 	m.HandleFunc("GET /api/projects/{id}/releases/{batchID}/units/{unitID}/health", s.wrap(s.releaseUnitHealth))
+	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/test/open", s.wrap(s.openPBCTest))
+	m.HandleFunc("GET /api/projects/{id}/releases/{batchID}/units/{unitID}/open", s.wrap(s.openPBCRelease))
 	m.HandleFunc("POST /api/projects/{id}/orch/release", s.wrap(s.release))
 	m.HandleFunc("POST /api/projects/{id}/orch/rollback", s.wrap(s.rollback))
 	m.HandleFunc("GET /api/agents", s.wrap(s.agents))
@@ -175,7 +178,19 @@ func (s *Server) Handler() http.Handler {
 		webDir = "web/dist"
 	}
 	m.Handle("/", spa(http.Dir(webDir)))
-	return m
+	runtime := s.wrap(s.servePBCRuntime)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if pbcRuntimeHost(r.Host) {
+			runtime(w, r)
+			return
+		}
+		// 即使在同一台机器上，业务域也不能借用用户的工作台会话写操作。
+		if origin, err := url.Parse(r.Header.Get("Origin")); err == nil && pbcRuntimeHost(origin.Host) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "业务应用不能访问工作台接口"})
+			return
+		}
+		m.ServeHTTP(w, r)
+	})
 }
 
 // 请求上下文。
