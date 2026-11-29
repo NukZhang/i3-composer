@@ -10,6 +10,8 @@
   let layer;
   let drawing = false;
   let annotations = [];
+  let locating;
+  let highlighted;
   let gesture;
   let cursor;
   let previousFocus;
@@ -157,14 +159,102 @@
       x + w <= 1.000001 && y + h <= 1.000001;
   }
 
+  function markBounds(mark, area) {
+    return {
+      x: area.x + mark.x * area.width * area.scaleX,
+      y: area.y + mark.y * area.height * area.scaleY,
+      width: mark.w * area.width * area.scaleX,
+      height: mark.h * area.height * area.scaleY,
+    };
+  }
+
+  function sameMark(mark, other) {
+    return other && mark.preview?.anchor === other.preview.anchor &&
+      mark.preview?.route === other.preview.route &&
+      ['x', 'y', 'w', 'h'].every((key) => mark[key] === other[key]);
+  }
+
+  function scrollDelta(start, end, min, max) {
+    if ((start >= min && end <= max) || (start <= min && end >= max)) return 0;
+    return (start + end - min - max) / 2;
+  }
+
+  function revealMark(mark) {
+    const anchor = mark.preview.anchor;
+    const root = document.scrollingElement;
+    // 先在内层找框，再滚动外层。每次滚动后坐标都要按最新布局换算。
+    for (let node = resolveAnchor(anchor); node; node = node.parentElement) {
+      const isRoot = node === root;
+      if (isRoot || canScroll(node)) {
+        const area = metrics(anchor);
+        if (!area) return null;
+        const { x, y, width, height } = markBounds(mark, area);
+        const { left, top, right, bottom, scaleX = 1, scaleY = 1 } = isRoot ? viewport() : boxFor(node);
+        const leftDelta = scrollDelta(x, x + width, left, right) / scaleX;
+        const topDelta = scrollDelta(y, y + height, top, bottom) / scaleY;
+        if (leftDelta || topDelta) node.scrollBy({ left: leftDelta, top: topDelta, behavior: 'instant' });
+      }
+      if (isRoot) break;
+    }
+    const area = metrics(anchor);
+    if (!area) return null;
+    const { x, y, width, height } = markBounds(mark, area);
+    const { left, top, right, bottom } = area.visible;
+    const visibleTop = Math.max(top, y);
+    const visibleBottom = Math.min(bottom, y + height);
+    if (Math.max(left, x) >= Math.min(right, x + width) || visibleTop >= visibleBottom) return null;
+    return Math.round((visibleTop + visibleBottom) / 2);
+  }
+
+  function locate(request) {
+    if (locating !== request) return;
+    checkRoute();
+    if (locating !== request) return;
+    const offsetY = request.mark.preview.route === route ? revealMark(request.mark) : null;
+    if (offsetY === null) {
+      if (request.offsetY === null) requestAnimationFrame(() => locate(request));
+      return;
+    }
+    highlighted = request.mark;
+    schedule();
+    if (request.offsetY !== offsetY) {
+      request.offsetY = offsetY;
+      send('located', { id: request.id, found: true, offsetY });
+    }
+  }
+
+  function stopLocation() {
+    if (locating?.offsetY === null) send('located', { id: locating.id, found: false });
+    locating = undefined;
+  }
+
+  function updateLayout() {
+    schedule();
+    // 原型可能在 hashchange 之后异步渲染并重置滚动位置。
+    if (locating && locating.offsetY !== null) locate(locating);
+  }
+
+  function requestLocation({ id, mark }) {
+    if (!Number.isSafeInteger(id) || !validAnnotation(mark)) return;
+    const target = mark.preview.route;
+    // 原型路由只能在同一文档内切换，沿用文件自己的 hashchange 处理。
+    if (target && (!target.startsWith('#/') || target.length > 1024 || /[?\u0000-\u001f\u007f]/.test(target))) return;
+    highlighted = undefined;
+    const request = { id, mark, offsetY: null };
+    locating = request;
+    if (target !== currentRoute()) location.hash = target;
+    schedule();
+    requestAnimationFrame(() => requestAnimationFrame(() => locate(request)));
+    setTimeout(() => {
+      if (locating === request) stopLocation();
+    }, 2500);
+  }
+
   function appendMark(fragment, mark, anchor, draft) {
     const area = metrics(anchor);
     if (!area) return;
     const { left, top, right, bottom } = area.visible;
-    const width = mark.w * area.width * area.scaleX;
-    const height = mark.h * area.height * area.scaleY;
-    const x = area.x + mark.x * area.width * area.scaleX;
-    const y = area.y + mark.y * area.height * area.scaleY;
+    const { x, y, width, height } = markBounds(mark, area);
     if (right <= left || bottom <= top || x + width < left || x > right || y + height < top || y > bottom) return;
 
     // 先裁切再画原边框，滚出视口的边不会变成滚动区边缘的一条新线。
@@ -183,10 +273,12 @@
     rect.setAttribute('width', width);
     rect.setAttribute('height', height);
     rect.setAttribute('data-testid', 'prototype-native-annotation-box');
+    const located = !draft && sameMark(mark, highlighted);
     if (draft) rect.setAttribute('data-draft', 'true');
-    rect.style.setProperty('fill', draft ? '#1b75e820' : '#ff9a2424', 'important');
-    rect.style.setProperty('stroke', draft ? '#1b75e8' : '#b34c00', 'important');
-    rect.style.setProperty('stroke-width', '2px', 'important');
+    if (located) rect.setAttribute('data-located', 'true');
+    rect.style.setProperty('fill', draft || located ? '#1b75e830' : '#ff9a2424', 'important');
+    rect.style.setProperty('stroke', draft || located ? '#1b75e8' : '#b34c00', 'important');
+    rect.style.setProperty('stroke-width', located ? '3px' : '2px', 'important');
     rect.style.setProperty('pointer-events', 'none', 'important');
     if (draft) rect.style.setProperty('stroke-dasharray', '5 3', 'important');
     clip.append(rect);
@@ -255,6 +347,8 @@
     if (next === route) return false;
     const interrupted = drawing || annotations.some((mark) => mark.draft && mark.preview.route === route);
     route = next;
+    highlighted = undefined;
+    if (locating && locating.mark.preview.route !== route) stopLocation();
     setDrawing(false);
     send('route');
     if (interrupted) send('cancel');
@@ -350,8 +444,12 @@
 
   window.addEventListener('message', (event) => {
     const data = event.data;
-    if (event.source !== parent || event.origin !== parentOrigin || data?.channel !== channel ||
-        data.type !== 'state' || typeof data.drawing !== 'boolean' || !Array.isArray(data.annotations)) return;
+    if (event.source !== parent || event.origin !== parentOrigin || data?.channel !== channel) return;
+    if (data.type === 'locate') {
+      requestLocation(data);
+      return;
+    }
+    if (data.type !== 'state' || typeof data.drawing !== 'boolean' || !Array.isArray(data.annotations)) return;
     const changed = checkRoute();
     annotations = data.annotations.filter(validAnnotation);
     if (!changed || !data.drawing) setDrawing(data.drawing);
@@ -372,6 +470,9 @@
       drawing = false;
       setDrawing(true);
     }
+    window.addEventListener('pointerdown', stopLocation, true);
+    window.addEventListener('wheel', stopLocation, { capture: true, passive: true });
+    window.addEventListener('keydown', stopLocation, true);
     window.addEventListener('pointerdown', armPointer, true);
     window.addEventListener('pointermove', movePointer, true);
     window.addEventListener('pointerup', releasePointer, true);
@@ -384,12 +485,12 @@
     }, true);
     window.addEventListener('contextmenu', (event) => { if (drawing) consume(event); }, true);
     window.addEventListener('keydown', key, true);
-    window.addEventListener('scroll', schedule, { capture: true, passive: true });
+    window.addEventListener('scroll', updateLayout, { capture: true, passive: true });
     window.addEventListener('resize', schedule, { passive: true });
     window.addEventListener('hashchange', checkRoute);
     window.addEventListener('popstate', checkRoute);
-    window.addEventListener('load', schedule, true);
-    new MutationObserver(schedule).observe(document.body, {
+    window.addEventListener('load', updateLayout, true);
+    new MutationObserver(updateLayout).observe(document.body, {
       childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden'],
     });
     // history.pushState 不触发 hashchange，保留 SPA 路由器自己的 history 实现。
