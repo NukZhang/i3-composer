@@ -204,17 +204,18 @@ async function healthPre(BASE) {
     /\d+\/\d+ 通过/.test(pageText) && pageText.includes(shortDigest),
     { digest: shortDigest, shown: shot, hasPass: /\d+\/\d+ 通过/.test(pageText), unit: picked });
 
-  const gateCard = page.locator('.card').filter({ has: page.getByRole('heading', { name: /^交付四闸/ }) });
+  const gateCard = page.locator('.card').filter({ has: page.getByRole('heading', { name: /^交付闸 ·/ }) });
   const gateSummary = await gateCard.locator('.ch .tag').evaluate((tag) => ({
     text: tag.textContent.trim(), warning: tag.classList.contains('t-warn'),
   }));
   const visualMark = await gateCard.locator('.achip').filter({ hasText: '原型还原' }).locator('b').innerText();
+  const specMark = await gateCard.locator('.achip').filter({ hasText: '符合规格' }).locator('b').innerText();
   const gates = st.gates.all;
-  const unknown = gates.filter((gate) => gate.unknown);
-  check('5 判不了的门禁用问号且不计入通过数（#78）',
-    gates.length === 4 && unknown.length === 1 && unknown[0].key === 'visual' &&
-    gateSummary.text === '3/4 通过 · 1 判不了' && gateSummary.warning && visualMark === '?',
-    { summary: gateSummary, visualMark, unknown: unknown.map((gate) => gate.key) });
+  const unknown = gates.filter((gate) => gate.unknown).map((gate) => gate.key).sort();
+  check('5 判不了的门禁用问号且不计入通过数（#78、#95）',
+    gates.length === 5 && unknown.join(',') === 'spec,visual' &&
+    gateSummary.text === '3/5 通过 · 2 判不了' && gateSummary.warning && visualMark === '?' && specMark === '?',
+    { summary: gateSummary, visualMark, specMark, unknown });
 
   // 先等质量报告显示这次构建的摘要，再检查同一前端投影的预览。
   await checkUnconfiguredPreview('5 已构建单元的启动预览仍以运行凭据为准（#72）', true);
@@ -291,13 +292,14 @@ async function healthPre(BASE) {
   const execChecks = execSt.checks || [];
   const execHead = ((execSt.commits || [])[0] || {}).no;
   check('7.2 交付后账本里有验收清单，并绑在 HEAD 上',
-    execChecks.length >= 5 && execChecks.every((c) => c.commit === execHead),
+    execChecks.length === 1 && execChecks[0].id === 'AT-01' && execChecks[0].st === 'todo' &&
+      execChecks[0].commit === execHead && execSt.checkCommit === execHead,
     { total: execChecks.length, head: execHead, commits: execChecks.map((c) => c.commit) });
   await role('BA');
   const vv = [];
   for (const c of execChecks) {
     vv.push((await api('/api/checks/' + c.id + '/decide?pbc=' + unit, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ st: 'pass' }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ st: 'pass', commit: execHead }),
     })).code);
   }
   check('7.2 BA 逐条判定通过', vv.length === execChecks.length && vv.every((x) => x === 200 || x === 201), vv);

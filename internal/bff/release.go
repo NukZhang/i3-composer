@@ -133,6 +133,9 @@ func (s *Server) tagUnit(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	if head.Tag != "" {
 		return fmt.Errorf("%w：HEAD %s 已经打过 tag %s", errBadRequest, head.No, head.Tag)
 	}
+	if block := v.SpecTagBlock(head.No); block != "" {
+		return fmt.Errorf("%w：%s，不能打 tag", errBadRequest, block)
+	}
 	if head.Digest == "" {
 		return fmt.Errorf("%w：HEAD %s 没有构建 digest，先构建", errBadRequest, head.No)
 	}

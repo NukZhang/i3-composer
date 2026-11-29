@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -16,8 +17,9 @@ import (
 
 // Deps 是 activity 的依赖。activity 是唯一允许产生副作用的地方。
 type Deps struct {
-	Log *store.Store
-	Pub Pub
+	Log         *store.Store
+	GenSpecCode func(domain.ServiceSpec) (map[string]string, error)
+	Pub         Pub
 	// Exec 是执行侧：真生成内容、真跑测试、真构建、真部署。
 	// 它是必需的：少了它就不构建，也不产出假的 digest。
 	Exec Executor
@@ -87,8 +89,27 @@ type StepInput struct {
 // 页面上的推进也就有一条公开的、可被别人订阅的事件流。
 func (a *Activities) done(ctx context.Context, in StepInput, res StepResult) (StepResult, error) {
 	p := map[string]any{"id": in.ItemID, "step": in.Step, "at": stamp()}
-	if _, err := a.logOf(in.Input).AppendOp(ctx, in.PBC, in.OpID+"/done",
-		store.FactItemStepDone, "i3-pipeline", p); err != nil {
+	log := a.logOf(in.Input)
+	var cond []store.AppendCondition
+	if in.SpecStart != nil {
+		facts, err := log.Load(ctx, in.PBC)
+		if err != nil {
+			return res, err
+		}
+		if store.HasOp(facts, in.OpID+"/done") {
+			return res, nil
+		}
+		v, err := store.Project(in.PBC, facts)
+		if err != nil {
+			return res, err
+		}
+		if activeSpec(v, in) == nil {
+			return StepResult{Step: in.Step, Detail: "该规格交付轮次已结束"}, nil
+		}
+		cond = append(cond, store.AppendCondition{AfterSeq: v.Seq})
+	}
+	if _, err := log.AppendOp(ctx, in.PBC, in.OpID+"/done",
+		store.FactItemStepDone, "i3-pipeline", p, cond...); err != nil {
 		return res, err
 	}
 	a.publish(ctx, TopicItemChanged, map[string]any{
@@ -123,7 +144,8 @@ func (a *Activities) verifySnapshot(ctx context.Context, in StepInput) (StepResu
 	if err != nil {
 		return StepResult{}, err
 	}
-	if item := v.Items[in.ItemID]; item != nil && store.HasOp(facts, in.OpID+"/verified") {
+	if item := v.Items[in.ItemID]; item != nil &&
+		(store.HasOp(facts, in.OpID+"/verified") || store.HasOp(facts, in.OpID+"/spec/verified")) {
 		return StepResult{OK: true, Step: in.Step, CommitNo: item.Version, Detail: "已可交付 · " + item.Version}, nil
 	}
 	if len(v.Commits) == 0 {
@@ -142,14 +164,31 @@ func (a *Activities) verifySnapshot(ctx context.Context, in StepInput) (StepResu
 	if item := v.Items[in.ItemID]; item != nil && item.Repair != nil && v.Test.ItemID != item.ID {
 		return StepResult{OK: false, Step: in.Step, Detail: "当前提交缺少本修复项的测试结果"}, nil
 	}
-	// 交付收了口，就把「这一版要人验哪几条」写进账本：tag 闸拿它挡（#70）。
-	if err := a.defineChecks(ctx, in, a.unitOf(ctx, in.Input), head.No); err != nil {
-		return StepResult{}, err
-	}
 	p := map[string]any{"id": in.ItemID, "version": head.No}
-	if _, err := a.logOf(in.Input).AppendOp(ctx, in.PBC, in.OpID+"/verified",
-		store.FactItemVerified, "i3-pipeline", p, store.AppendCondition{AfterSeq: v.Seq}); err != nil {
-		return StepResult{}, err
+	if in.SpecStart != nil {
+		prior := activeSpec(v, in)
+		if !specHeadMatches(v, in, prior) || v.CheckCommit != head.No || len(v.Checks) != len(prior.Trace) ||
+			v.Test.ItemID != in.ItemID || len(specMissingTests(prior, v.Test.Passed)) != 0 {
+			return StepResult{Step: in.Step, Detail: "当前规格提交缺少对应的测试或验收证据"}, nil
+		}
+		state := *prior
+		state.Stage, state.Commit, state.Revision = domain.SpecVerified, head.No, state.Revision+1
+		for i := range state.Trace {
+			state.Trace[i].Result = "通过"
+		}
+		if err := a.appendSpec(ctx, in, v.Seq, "verified", state,
+			store.PendingFact{Type: store.FactItemVerified, Payload: p}); err != nil {
+			return StepResult{}, err
+		}
+	} else {
+		// 规格场景已随提交绑定。其余交付继续在验证时定义清单（#70）。
+		if err := a.defineChecks(ctx, in, a.unitOf(ctx, in.Input), head.No); err != nil {
+			return StepResult{}, err
+		}
+		if _, err := a.logOf(in.Input).AppendOp(ctx, in.PBC, in.OpID+"/verified",
+			store.FactItemVerified, "i3-pipeline", p, store.AppendCondition{AfterSeq: v.Seq}); err != nil {
+			return StepResult{}, err
+		}
 	}
 	a.publish(ctx, TopicItemChanged, map[string]any{
 		"pbc": in.PBC, "item": in.ItemID, "kind": "verified",
@@ -163,8 +202,21 @@ func (a *Activities) verifySnapshot(ctx context.Context, in StepInput) (StepResu
 // 事实日志里必须留下谁在等什么。
 func (a *Activities) Blocked(ctx context.Context, in BlockInput) (StepResult, error) {
 	p := map[string]any{"id": in.ItemID, "reason": in.Reason, "by": in.By}
-	if _, err := a.logOf(in.Input).AppendOp(ctx, in.PBC, in.OpID,
-		store.FactItemBlocked, in.By, p); err != nil {
+	log := a.logOf(in.Input)
+	var cond []store.AppendCondition
+	if start := in.OrdinaryStart; start != nil {
+		facts, err := log.Load(ctx, in.PBC)
+		if err != nil {
+			return StepResult{}, err
+		}
+		if !store.HasOp(facts, start.OpID) {
+			// 试点先取得账本占位时，已排队的普通实例不能把它标为受阻。
+			return StepResult{Step: in.Step, Detail: in.Reason}, nil
+		}
+		cond = append(cond, store.AppendCondition{AfterSeq: len(facts)})
+	}
+	if _, err := log.AppendOp(ctx, in.PBC, in.OpID,
+		store.FactItemBlocked, in.By, p, cond...); err != nil {
 		return StepResult{}, err
 	}
 	a.publish(ctx, TopicItemChanged, map[string]any{
@@ -232,7 +284,33 @@ func (a *Activities) GenArtifacts(ctx context.Context, in StepInput) (StepResult
 	if err != nil {
 		return StepResult{}, err
 	}
-	if start := in.RepairStart; start != nil && !store.HasOp(facts, start.OpID) {
+	if in.SpecStart != nil {
+		return a.generateSpecArtifacts(ctx, in, v, facts)
+	}
+	if start := in.OrdinaryStart; start != nil {
+		claimed, err := RecordOrdinaryStart(ctx, log, v, in.Input)
+		if errors.Is(err, ErrOrdinaryStartConflict) || errors.Is(err, store.ErrSnapshotChanged) {
+			return StepResult{Step: in.Step, Detail: "普通交付没有取得当前账本的启动凭据"}, nil
+		}
+		if err != nil {
+			return StepResult{}, err
+		}
+		if !claimed {
+			return StepResult{Step: in.Step, Detail: "普通交付没有取得当前账本的启动凭据"}, nil
+		}
+		facts, err = log.Load(ctx, pbc)
+		if err != nil {
+			return StepResult{}, err
+		}
+		v, err = store.Project(pbc, facts)
+		if err != nil {
+			return StepResult{}, err
+		}
+		item := v.Items[in.ItemID]
+		if item == nil || item.Run != "running" || CheckOrdinarySpecRun(v, item) != nil {
+			return StepResult{Step: in.Step, Detail: "普通交付的启动凭据已失效"}, nil
+		}
+	} else if start := in.RepairStart; start != nil && !store.HasOp(facts, start.OpID) {
 		ok, err := RecordRepairStart(ctx, log, v, in.Input)
 		if err != nil {
 			return StepResult{}, err
@@ -399,6 +477,13 @@ func (a *Activities) Converge(ctx context.Context, in StepInput) (StepResult, er
 		if err != nil {
 			return StepResult{}, err
 		}
+		if in.SpecStart != nil {
+			state := activeSpec(v, in)
+			if state == nil || !specBaseMatches(v, state) || !maps.Equal(state.Tree, latestTree(v)) || len(domain.Stale(v.Versions)) > 0 {
+				return StepResult{Step: in.Step, Detail: "规格制品生成后工作区发生变化，请检查并重开"}, nil
+			}
+			return a.done(ctx, in, StepResult{OK: true, Step: in.Step, Detail: "规格制品的引用已收敛"})
+		}
 		input := generationInput(unit, in.Input, v.Items[in.ItemID])
 		stale := domain.Stale(v.Versions)
 		if len(stale) == 0 {
@@ -471,6 +556,10 @@ func (a *Activities) defineChecks(ctx context.Context, in StepInput, unit UnitIn
 	if err != nil {
 		return err
 	}
+	if v.CheckCommit == head && len(v.Checks) > 0 {
+		// 有提交绑定的验收标准时，生成器不能按下一条工作项重写它。
+		return nil
+	}
 	items := a.D.Exec.Acceptances(ctx, unit, in.Title, in.Type)
 	if len(items) == 0 {
 		return nil
@@ -508,18 +597,29 @@ func (a *Activities) Commit(ctx context.Context, in StepInput) (StepResult, erro
 	if err != nil {
 		return StepResult{}, err
 	}
+	var spec *domain.SpecDelivery
+	if in.SpecStart != nil {
+		spec = activeSpec(v, in)
+		if store.HasOp(facts, in.OpID+"/commit") && specHeadMatches(v, in, spec) {
+			no := v.Commits[0].No
+			return a.done(ctx, in, StepResult{OK: true, Step: in.Step, CommitNo: no, Detail: "已提交 " + no})
+		}
+		if spec == nil || !specBaseMatches(v, spec) || !maps.Equal(spec.Tree, latestTree(v)) {
+			return StepResult{Step: in.Step, Detail: "规格批准后的代码基线或制品发生变化"}, nil
+		}
+	}
 	if len(domain.Stale(v.Versions)) > 0 {
 		return StepResult{OK: false, Step: in.Step, Detail: "存在过期制品，不能提交"}, nil
 	}
 	drafts := domain.Drafts(v.Versions)
 	if len(drafts) == 0 {
+		if spec != nil {
+			return StepResult{Step: in.Step, Detail: "本轮没有可提交的规格草稿"}, nil
+		}
 		return a.done(ctx, in, StepResult{OK: true, Step: in.Step, Detail: "工作区无变更，沿用 HEAD"})
 	}
 
-	tree := domain.Tree{}
-	for _, t := range domain.Order {
-		tree[t] = domain.Latest(v.Versions, t)
-	}
+	tree := latestTree(v)
 	no := nextCommitNo(v.Commits)
 	// 提交前用 domain 的闸校验「引用闭合」，不闭合直接拒绝。
 	// 视觉比对没接：传 nil（这条判不了），这里也只看 gates[0]。
@@ -535,10 +635,20 @@ func (a *Activities) Commit(ctx context.Context, in StepInput) (StepResult, erro
 		TreeSHA: domain.TreeSHA(tree),
 	}
 	payload := store.CommitCreated{Commit: c}
-	if domain.ParseKind(a.unitOf(ctx, in.Input).Kind) != domain.KindAgent {
+	if spec != nil {
+		payload.Spec = &store.SpecCommit{ItemID: in.ItemID, Round: spec.Round, Revision: spec.ApprovedRevision}
+		payload.Checks = specChecks(spec.Spec)
+	} else if domain.ParseKind(a.unitOf(ctx, in.Input).Kind) != domain.KindAgent {
 		at, _ := domain.Find(v.Versions, domain.AT, tree[domain.AT])
 		if manualPlan(at) {
 			payload.Checks = domain.ChecksFromAT(at.MD)
+		} else if at.Source == domain.SourceSpecGenerated && len(v.Commits) != 0 &&
+			v.Commits[0].Tree[domain.AT] == at.V && v.CheckCommit == v.Commits[0].No {
+			payload.Checks = append([]domain.Check(nil), v.Checks...)
+			for i := range payload.Checks {
+				c := &payload.Checks[i]
+				c.Commit, c.ST, c.RetestItem = "", domain.CheckTodo, ""
+			}
 		} else if item := v.Items[in.ItemID]; item != nil {
 			payload.Checks = legacyRepairChecks(v, item.Repair)
 		}
@@ -590,6 +700,13 @@ func (a *Activities) Test(ctx context.Context, in StepInput) (StepResult, error)
 		return StepResult{OK: false, Step: in.Step, Detail: "没有可测的提交"}, nil
 	}
 	head := v.Commits[0]
+	var spec *domain.SpecDelivery
+	if in.SpecStart != nil {
+		spec = activeSpec(v, in)
+		if !specHeadMatches(v, in, spec) || a.D.Exec == nil {
+			return StepResult{Step: in.Step, Detail: "无法测试本轮规格对应的提交"}, nil
+		}
+	}
 	files := codeFiles(v, head)
 	if len(files) == 0 {
 		return StepResult{OK: false, Step: in.Step, Detail: "提交里没有代码制品，无法测试"}, nil
@@ -615,6 +732,11 @@ func (a *Activities) Test(ctx context.Context, in StepInput) (StepResult, error)
 		return StepResult{OK: false, Step: in.Step, Pass: res.Pass, Total: res.Total,
 			Detail: "测试未通过：" + detail}, nil
 	}
+	if spec != nil {
+		if missing := specMissingTests(spec, res.Passed); len(missing) != 0 {
+			return StepResult{Step: in.Step, Detail: "缺少规格用例通过证据：" + strings.Join(missing, "、")}, nil
+		}
+	}
 	// 测试结论进账本：谁在什么版本上跑了什么，事后可查。
 	// 带上工作项号，这条事实才会出现在「这条工作项的账本事实」里。
 	p := map[string]any{
@@ -624,7 +746,12 @@ func (a *Activities) Test(ctx context.Context, in StepInput) (StepResult, error)
 	if res.Scope != "" {
 		p["scope"] = res.Scope
 	}
-	if _, err := a.logOf(in.Input).AppendOp(ctx, in.PBC, in.OpID+"/test", store.FactTestRun, "x-qa", p); err != nil {
+	var cond []store.AppendCondition
+	if spec != nil {
+		p["passed"] = res.Passed
+		cond = append(cond, store.AppendCondition{AfterSeq: v.Seq})
+	}
+	if _, err := a.logOf(in.Input).AppendOp(ctx, in.PBC, in.OpID+"/test", store.FactTestRun, "x-qa", p, cond...); err != nil {
 		return StepResult{}, err
 	}
 	a.publish(ctx, TopicItemChanged, map[string]any{
@@ -664,6 +791,14 @@ func (a *Activities) Build(ctx context.Context, in StepInput) (StepResult, error
 		return StepResult{OK: false, Step: in.Step, Detail: "没有可构建的提交"}, nil
 	}
 	head := v.Commits[0]
+	var cond []store.AppendCondition
+	if in.SpecStart != nil {
+		spec := activeSpec(v, in)
+		if !specHeadMatches(v, in, spec) || v.Test == nil || v.Test.Commit != head.No || v.Test.ItemID != in.ItemID {
+			return StepResult{Step: in.Step, Detail: "无法构建缺少本轮测试证据的提交"}, nil
+		}
+		cond = append(cond, store.AppendCondition{AfterSeq: v.Seq})
+	}
 	files := codeFiles(v, head)
 	if len(files) == 0 {
 		return StepResult{OK: false, Step: in.Step, Detail: "提交里没有代码制品，无法构建"}, nil
@@ -687,7 +822,7 @@ func (a *Activities) Build(ctx context.Context, in StepInput) (StepResult, error
 	digest, binary, detail = out.Digest, out.Binary, out.Detail
 	p := map[string]any{"id": in.ItemID, "commit": head.No, "digest": digest, "treeSha": head.TreeSHA, "binary": binary}
 	if _, err := a.logOf(in.Input).AppendOp(ctx, in.PBC, in.OpID+"/image",
-		store.FactBuildSucceeded, "x-ops", p); err != nil {
+		store.FactBuildSucceeded, "x-ops", p, cond...); err != nil {
 		return StepResult{}, err
 	}
 	a.publish(ctx, TopicItemChanged, map[string]any{

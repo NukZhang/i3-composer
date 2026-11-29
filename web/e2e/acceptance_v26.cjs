@@ -33,6 +33,16 @@ function check(name, ok, detail) {
   const browser = await chromium.launch({ executablePath: CHROME });
   const ctx = await browser.newContext();
   const page = await ctx.newPage();
+  const clickQAAction = async (button, endpoint) => {
+    const [response] = await Promise.all([
+      page.waitForResponse((result) =>
+        new URL(result.url()).pathname === '/api/agents/qa-agent/' + endpoint
+        && result.request().method() === 'POST', { timeout: 45000 }),
+      button.click(),
+    ]);
+    return response;
+  };
+  const runQA = () => clickQAAction(page.locator('.as-top').getByRole('button', { name: '试跑这一条' }), 'trial');
   const latestTrialSeq = () => page.evaluate(async () => {
     const response = await fetch('/api/facts?pbc=agents');
     const { facts } = await response.json();
@@ -208,8 +218,13 @@ function check(name, ok, detail) {
   const kbHeading = page.locator('.as-cfg > .row > span').first();
   await kbHeading.filter({ hasText: '检索口径' }).waitFor();
   const beforeTrial = await kbHeading.textContent();
-  await page.click('.as-top button:has-text("试跑这一条")');
-  await page.waitForTimeout(1200);
+  const recallTrialResponse = await runQA();
+  const recallRunID = recallTrialResponse.request().postDataJSON()?.runId;
+  await page.waitForFunction((run) =>
+    document.querySelector('.as-top')?.dataset.run === run &&
+    document.querySelectorAll('.as-chain span').length >= 4 &&
+    /risk/.test(document.querySelector('.as-dbg-r')?.textContent || ''),
+  recallRunID, { timeout: 45000 }).catch(() => {});
   const ran = await page.evaluate(() => ({
     out: (document.querySelector('.as-dbg-r') || {}).textContent || '',
     chain: document.querySelectorAll('.as-chain span').length,
@@ -217,7 +232,9 @@ function check(name, ok, detail) {
     // 有了它就能按 runId 找回刚点的这一轮，而不是赌它待在 TrialRun 上。
     run: (document.querySelector('.as-top') || {}).dataset?.run || '',
   }));
-  check('4 试跑有输出与逐节点耗时链', /risk/.test(ran.out) && ran.chain >= 4, { chain: ran.chain, out: ran.out.slice(0, 60) });
+  check('4 试跑有输出与逐节点耗时链',
+    recallTrialResponse.ok() && ran.run === recallRunID && /risk/.test(ran.out) && ran.chain >= 4,
+    { chain: ran.chain, out: ran.out.slice(0, 60), run: ran.run });
 
   // ---- 4b. 当轮装配：kb 节点能展开「载入 N 篇 / 省略 M 篇（原因）」 ----
   // 光看「跑通」回答不了「是不是没召回」，所以装配要落事实、也要看得见。
@@ -228,18 +245,15 @@ function check(name, ok, detail) {
     const a = await fetch(base + '/api/agents/qa-agent').then((r) => r.json());
     const runs = a.trialRuns || [];
     const mine = run ? runs.find((r) => r.runId === run) : null;
-    // 4b 的装配取「本轮」；老账本里没有 runId 时才退回最近一次真召回（#33 的语义不变）。
-    const t = (mine && mine.trial) || a.lastLoadedTrial || {};
+    const t = mine?.trial || {};
     const seen = runs.map((r) => ({ runId: r.runId || '', trialAt: r.at || '' }));
     return {
       assemblies: t.assemblies || [],
-      lastAtExact: (a.lastLoadedTrial || {}).atExact || '',
-      trialAtExact: (a.trialRun || {}).atExact || '',
       mine: !!mine, run, seen: seen.slice(0, 5),
     };
   }, { base: BASE, run: ran.run });
   check('4b 本轮试跑能按 runId 找回来（不被别的实例顶掉）',
-    !ran.run || trialAsm.mine, { run: ran.run, mine: trialAsm.mine, trials: trialAsm.seen });
+    ran.run === recallRunID && trialAsm.mine, { run: ran.run, mine: trialAsm.mine, trials: trialAsm.seen });
   // #33：以前只读 assemblies[0]，而同一本账上更早那轮「被白名单拦下、载入 0 篇」的试跑也在这份
   // 清单里，读到空轮就把原因写成「没召回」。现在挑「真的拿到 query 的那一轮」，并断言空轮的
   // 归因是「没读到输入」——两种 0 篇要分得开，否则失败详情会把人引到错的排查方向。
@@ -268,8 +282,9 @@ function check(name, ok, detail) {
   // 点错节点时这里永远等不到，5 秒后下面两条断言会把「面板渲染的是谁」报出来（#47）。
   await page.waitForFunction((node) => {
     const mark = document.querySelector('.as-cfg [data-node]');
-    return !!mark && mark.getAttribute('data-node') === node;
-  }, (asm0 && asm0.node) || '', { timeout: 5000 }).catch(() => {});
+    return !!mark && mark.getAttribute('data-node') === node
+      && /当轮装配/.test(document.querySelector('.as-cfg')?.textContent || '');
+  }, (asm0 && asm0.node) || '', { timeout: 45000 }).catch(() => {});
   const kbPanel = await page.evaluate(() => {
     const el = document.querySelector('.as-cfg');
     const mark = document.querySelector('.as-cfg [data-node]');
@@ -283,13 +298,14 @@ function check(name, ok, detail) {
     /当轮装配/.test(kbPanel.text) && /载入 \d+ 篇/.test(kbPanel.text) && /省略 \d+ 篇/.test(kbPanel.text)
       && /没有省略|省略原因/.test(kbPanel.text) && /预算占用/.test(kbPanel.text), kbPanel.text.slice(0, 200));
 
-  await page.click('.as-dbg-r button:has-text("沉淀为评测用例")');
-  await page.waitForTimeout(1200);
+  const caseResponse = await clickQAAction(page.locator('.as-dbg-r')
+    .getByRole('button', { name: '沉淀为评测用例' }), 'cases');
   const caseAfter = await page.evaluate(async (base) => {
     const a = await fetch(base + '/api/agents/qa-agent').then((r) => r.json());
     return { n: (a.cases || []).length, last: (a.cases || []).slice(-1)[0] };
   }, BASE);
-  check('4 沉淀的用例进评测集', caseAfter.n === caseBefore + 1 && caseAfter.last && caseAfter.last.v === '试跑沉淀',
+  check('4 沉淀的用例进评测集',
+    caseResponse.ok() && caseAfter.n === caseBefore + 1 && caseAfter.last && caseAfter.last.v === '试跑沉淀',
     { before: caseBefore, after: caseAfter.n });
   check('4b 沉淀的用例钉住当轮装配（失败详情才答得出「没召回还是答歪」）',
     !!caseAfter.last && Array.isArray(caseAfter.last.assemblies) && caseAfter.last.assemblies.length > 0,
@@ -318,16 +334,17 @@ function check(name, ok, detail) {
   check('5 视觉比对未接入时，这条闸标成判不了（不是假装通过）',
     visual.unknown === true && /未接入/.test(visual.detail || ''),
     visual);
-  // #95 第五闸：四闸全过也不代表这份代码是照需求实现的。
-  // fee 的代码制品确实带 `// TestXxx：AC-n` 落点，所以这条应判「过」，
-  // 且 detail 要点名它比对的是 AT 的哪几条 AC——不是一句空「通过」。
-  // 「拿不到 AT / 没有落点」时判不了的那条路，由 domain 单测和 v32 回放断言覆盖
-  //（那里的单元没有代码文件，闸必须是 unknown）。
-  const specGate = feeGates.find((g) => g.key === 'spec') || {};
+  // fee 的基线是验收草案，dun 的基线带五条 AC 和对应测试。
+  const feeSpecGate = feeGates.find((g) => g.key === 'spec') || {};
+  const dunSpecGate = await page.evaluate(async () => {
+    const response = await fetch('/api/state?pbc=dun');
+    const state = await response.json();
+    return (state.gates?.all || []).find((gate) => gate.key === 'spec') || {};
+  });
   check('5 「符合规格」闸按 AT 的 AC 落点对账（#95）',
-    specGate.key === 'spec' && specGate.ok === true && specGate.unknown !== true
-      && /AC 都有对应用例/.test(specGate.detail || ''),
-    specGate);
+    feeSpecGate.unknown === true && /没有 AC 声明/.test(feeSpecGate.detail || '') &&
+      dunSpecGate.ok === true && dunSpecGate.unknown !== true && /5 条 AC 都有对应用例/.test(dunSpecGate.detail || ''),
+    { fee: feeSpecGate, dun: dunSpecGate });
 
   // ---- 6. 验证页 = 真人验收台（BA 的活：验收判定是 acceptAT） ----
   await page.click('.rolebtn:has-text("BA")');
@@ -413,11 +430,11 @@ function check(name, ok, detail) {
   await page.click('.trow.sub2:has-text("构建")');
   await page.waitForTimeout(600);
   await page.click('.ptab:has-text("质量报告")');
-  // 切单元会触发重拉，质量报告要用新账本的 gates 才渲染。等四闸出现再读，
-  // 定长等待会读到上一个单元的空报告（#44 里 digest 对不上是同一个形状）。
+  // 等催缴策略的账本投影和闸表就绪后再读取当前页面。
   await page.waitForFunction(
-    () => ((document.querySelector('.stage') || {}).textContent || '').includes('引用闭合'),
-    null, { timeout: 8000 },
+    () => !!document.querySelector('.sidebar [data-unit="dun"].on') &&
+      (document.querySelector('.stage')?.textContent || '').includes('引用闭合'),
+    null, { timeout: 45000 },
   ).catch(() => {});
   const dunQ = await page.evaluate(() => ({
     text: (document.querySelector('.stage') || {}).textContent || '',
@@ -530,8 +547,13 @@ function check(name, ok, detail) {
     /编排用了名单外的工具/.test(dirtyView.text) && dirtyView.text.includes(foreign), null);
 
   // 试跑：照样跑完，但被拒的节点要留痕，不能只显示「跑通」。
-  await page.click('.as-top button:has-text("试跑这一条")');
-  await page.waitForTimeout(1500);
+  const blockedTrialResponse = await runQA();
+  const blockedRunID = blockedTrialResponse.request().postDataJSON()?.runId;
+  await page.waitForFunction((run) =>
+    document.querySelector('.as-top')?.dataset.run === run &&
+    /跑完 · 被拒 \d+ 步/.test(document.querySelector('.as-dbg-r .tag')?.textContent || '') &&
+    Array.from(document.querySelectorAll('.as-chain .is-blocked')).some((node) => node.textContent.includes('读会话')),
+  blockedRunID, { timeout: 45000 }).catch(() => {});
   const tgRun = await page.evaluate(async (base) => {
     const pills = Array.from(document.querySelectorAll('.as-dbg-r .tag')).map((x) => x.textContent.trim());
     const stuck = Array.from(document.querySelectorAll('.as-chain span.is-blocked')).map((x) => x.textContent.trim());
@@ -540,7 +562,7 @@ function check(name, ok, detail) {
     const run = (document.querySelector('.as-top') || {}).dataset?.run || '';
     const runs = a.trialRuns || [];
     const mine = run ? runs.find((r) => r.runId === run) : null;
-    const t = (mine && mine.trial) || a.trialRun || {};
+    const t = mine?.trial || {};
     const nodes = (t.nodes || []).map((n) => ({ n: n.n, blocked: (n.blocked || []).join(' ') }));
     return { pills, stuck, nodes, run, mine: !!mine, seen: runs.map((r) => r.runId || '').slice(0, 5) };
   }, BASE);
@@ -549,7 +571,7 @@ function check(name, ok, detail) {
   check('10 被拒的节点在链上单独标出（读会话）',
     tgRun.stuck.length >= 1 && /读会话/.test(tgRun.stuck.join('')), tgRun.stuck);
   check('10 试跑结果进账本：tool.blocked 可从 /api/agents/{id} 查回',
-    tgRun.nodes.some((n) => n.n === '读会话' && n.blocked.includes(foreign)),
+    tgRun.run === blockedRunID && tgRun.mine && tgRun.nodes.some((n) => n.n === '读会话' && n.blocked.includes(foreign)),
     { nodes: tgRun.nodes, run: tgRun.run, mine: tgRun.mine, trials: tgRun.seen });
 
   // 这一轮「读会话」被白名单拦了，kb 节点拿到的 query 是空的——一篇没载入，
@@ -558,25 +580,16 @@ function check(name, ok, detail) {
     const a = await fetch(base + '/api/agents/qa-agent').then((r) => r.json());
     const runs = a.trialRuns || [];
     const mine = run ? runs.find((r) => r.runId === run) : null;
-    const asms = (((mine && mine.trial) || a.trialRun || {}).assemblies) || [];
+    const asms = mine?.trial?.assemblies || [];
     const empty = asms.find((x) => !x.query && (!x.loaded || x.loaded.length === 0));
     // 「这轮 kb 拿到的是空 query」与「上游被拦所以没拿到」要能分开：读会话节点上留了拦截原因。
     const blockedNode = (mine && mine.trial ? mine.trial.nodes || [] : []).find((n) => (n.blocked || []).length);
-    // #33：这一轮被拦了，但它不能污染「最近一次检索的结果」。这一套件里真召回的那一轮是
-    // 4b（trialRunAt 记的是本套件刚跑的那次），所以 lastLoadedTrial 必须正是 4b 那一轮
-    // （query 非空、有载入），而不是跟着最新的空轮走。
-    //
-    // 以前这里看的是「lastLoadedTrial 的 at ≠ 本轮 at」：在同一本账上连跑多轮时（#45），
-    // lastLoadedTrial 停在**更早**某轮的召回上，at 也不等于本轮，于是断言过了——空轮
-    // 把 lastLoadedTrial 顶掉那一刻恰好撞上同一分钟，它才显形（#47 的间歇失败）。
-    // 现在直接比对「是不是 4b 那一轮」：4b 的精确落地时间落在 lastLoadedTrial 上才算对。
     const last = a.lastLoadedTrial || null;
     const lastAsm = last ? ((last.assemblies || [])[0] || null) : null;
     return {
       note: empty && empty.note, query: empty && empty.query, loaded: empty ? (empty.loaded || []).length : null,
       pinned: !!lastAsm && !!lastAsm.query && (lastAsm.loaded || []).length > 0,
-      lastAt: a.lastLoadedAt || '', trialAt: a.trialAt || '',
-      lastExact: last ? last.atExact || '' : '', trialExact: (a.trialRun || {}).atExact || '',
+      lastTrial: last, recent: runs,
       run, mine: !!mine, seen: runs.map((r) => r.runId || '').slice(0, 5),
       upstreamBlocked: !!blockedNode, upstreamNote: blockedNode ? (blockedNode.blocked || []).join(' ') : '',
     };
@@ -586,38 +599,12 @@ function check(name, ok, detail) {
       && /^没读到输入/.test(blockedAsm.note || '') && /query 是空/.test(blockedAsm.note || ''),
     { note: blockedAsm && blockedAsm.note, upstreamBlocked: blockedAsm && blockedAsm.upstreamBlocked,
       upstreamNote: blockedAsm && blockedAsm.upstreamNote, mine: blockedAsm && blockedAsm.mine });
-  // 失败时分清两种情况：本轮自己没被拦（pinned=false），或本轮被拦了但「最近一轮」读了空轮。
-  // 「最近一轮试跑」在同一本 agents 日志上是全局的，多实例共用时这里会是别人的一轮（#61）；
-  // 同一本账上连跑多轮时（#45），lastLoadedTrial 往往停在本轮 4b 那一回的真召回上——
-  // 本轮只试跑了一次、之后没有新召回，它在被拦轮之前，同样没有「空轮混进最近一次检索」。
-  //
-  // 分这几种情况报出来：只看一句布尔，会把人引到错的排查方向（#61 多实例 vs #45 多轮）。
-  // 时间戳带秒（trialStamp）：同一分钟内连跑两轮时按分钟比永远相等，分不出先后（#47）。
-  const after = blockedAsm.lastAt > blockedAsm.trialAt; // "MM-DD HH:MM:SS" 字面序即时间序
-  const pinnedToRun4b = !!trialAsm.lastAtExact && blockedAsm.lastExact === trialAsm.lastAtExact;
-  // 没找回本轮时，「最近一次检索」是别人的一轮——那是多实例共用日志（#61），不是空轮顶掉（#47），
-  // 先分开报，免得把人引去查错的地方。
-  const recallState = !blockedAsm.mine ? 'not-mine'
-    : !blockedAsm.pinned ? 'unpinned' : after || pinnedToRun4b ? 'ok' : 'stale';
-  // 判「最近一次检索没有被空轮顶掉」两种说法都对：
-  //   · 被拦轮之后又有新召回（lastAt > trialAt）——本账上还跑过别的试跑；
-  //   · lastLoadedTrial 仍是 4b 那一轮（精确落地时间一致）——本轮只召回了一次，之后没有新召回，
-  //     它当然早于被拦轮，而这恰恰是对的。以前只认第一种，同一本账连跑多轮时（#45）必挂（#47）。
+  // 最近一次检索应等于 4b 的试跑快照。用试跑标识找回 4b，避免时间粒度和其他试跑影响判断。
+  const recall = blockedAsm.recent.find(({ runId }) => runId === trialAsm.run);
+  const pinnedToRun4b = !!recall && isDeepStrictEqual(recall.trial, blockedAsm.lastTrial);
   check('10 被白名单拦掉的一轮不进 lastLoadedTrial（最近一次检索仍钉在真召回那轮）',
-    blockedAsm.mine && blockedAsm.pinned && blockedAsm.lastAt !== '' && (trialAsm.lastAtExact ? pinnedToRun4b : after),
-    {
-      lastAt: blockedAsm.lastAt, trialAt: blockedAsm.trialAt, pinned: blockedAsm.pinned, recallState,
-      lastExact: blockedAsm.lastExact, run4bExact: trialAsm.lastAtExact,
-      // 失败时先答「这是谁的那一轮」：多实例共用日志时，只看 null/false 分不清是自己的问题（#61）。
-      mine: blockedAsm.mine, run: blockedAsm.run, run4b: trialAsm.run, trials: blockedAsm.seen,
-      reason: !blockedAsm.mine
-        ? '没找回本轮（runId=' + blockedAsm.run + '）：「最近一轮」已是别人的一轮——同一本 agents 日志上多实例同时试跑，见 #61'
-        : recallState === 'unpinned'
-          ? '本轮这一轮没被标成拦下（kb 装配里没有空 query 那轮），先确认白名单闸是不是真的生效了'
-          : recallState === 'stale'
-            ? '最近一次召回既不是本套件 4b 那一轮，也不在被拦轮之后：空轮混进了「最近一次检索」（见 #47）'
-            : '',
-    });
+    blockedAsm.run === blockedRunID && blockedAsm.mine && blockedAsm.pinned && pinnedToRun4b,
+    { mine: blockedAsm.mine, run: blockedAsm.run, run4b: trialAsm.run, trials: blockedAsm.seen, pinnedToRun4b });
 
   // 对话验收不能拿一轮被拦下的执行拼回复：拒绝，且一条对话事实都不落。
   // 对话是 BA 的活（验收台），DA 点这个口子会被 403 拦住——先切回 BA。
@@ -799,6 +786,9 @@ function check(name, ok, detail) {
 
   await showBacklog();
   await openTask('US-02');
+  await taskPage.waitForFunction(() => Array.from(document.querySelectorAll('.stage button'))
+    .some((button) => button.textContent.trim() === '发起直通' && !button.disabled),
+  null, { timeout: 20000 }).catch(() => {});
   check('12 DA 仍可发起具有执行步骤的 Story（#76）',
     await taskPage.getByRole('button', { name: '发起直通' }).isEnabled());
   await taskContext.close();

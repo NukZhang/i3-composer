@@ -1,22 +1,37 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
-import { S, refresh, toast, unitById } from '../store.js';
+import SpecDeliveryPanel from '../components/SpecDeliveryPanel.vue';
+import { S, refresh, setSessionRole, toast, unitById } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
 
-const item = computed(() => S.inbox.find((x) => x.pbc === S.pbcId && x.id === S.itemId) || S.inbox.find((x) => x.id === S.itemId) || null);
+const inboxItem = computed(() => S.inbox.find((x) => x.pbc === S.pbcId && x.id === S.itemId) || null);
+const itemKey = computed(() => JSON.stringify([S.pbcId, S.itemId]));
 const detail = ref(null);
 const err = ref('');
+const scopedDetail = computed(() => detail.value?.item?.id === S.itemId && detail.value?.item?.pbc === S.pbcId ? detail.value : null);
+// 详情会对账 workflow 终态，收件箱可能仍显示对账前的运行状态。
+const item = computed(() => inboxItem.value && (scopedDetail.value?.item || inboxItem.value));
 
 watch(
-  () => [S.pbcId, S.itemId, S.state && S.state.seq],
-  async () => {
-    if (!S.itemId) return;
+  [itemKey, () => S.tick],
+  async ([key], [previousKey], onCleanup) => {
+    if (key !== previousKey) {
+      detail.value = null;
+      err.value = '';
+    }
+    const { itemId, pbcId } = S;
+    if (!itemId || !pbcId) return;
+    let active = true;
+    onCleanup(() => { active = false; });
     try {
-      detail.value = await api.item(S.itemId, S.pbcId);
+      const result = await api.item(itemId, pbcId);
+      if (!active) return;
+      detail.value = result;
       err.value = '';
     } catch (e) {
+      if (!active) return;
       detail.value = null;
       err.value = e.message;
     }
@@ -24,20 +39,102 @@ watch(
   { immediate: true },
 );
 
-const facts = computed(() => detail.value?.item?.id === item.value?.id ? (detail.value?.facts || []) : []);
+const facts = computed(() => scopedDetail.value?.facts || []);
 const canBacklog = computed(() => (S.acts || []).includes('backlog'));
+const canEditSpec = computed(() => canBacklog.value && S.role === 'BA');
 const canBuild = computed(() => (S.acts || []).includes('build'));
 const hasWorkflow = computed(() => item.value?.kind === 'Story' && !!item.value.steps?.length);
 const deliveryUnit = computed(() => unitById(item.value?.pbc));
 const repair = computed(() => item.value?.repair || null);
-const repairInputs = computed(() => detail.value?.item?.id === item.value?.id ? detail.value?.repairInputs : null);
+const repairInputs = computed(() => scopedDetail.value?.repairInputs);
 
-// 工作项只能引用自己的执行事实，项目批次的部署地址由发布编排展示。
-const testResult = computed(() => facts.value.findLast((f) => f.type === 'test.run')?.payload);
-const buildDigest = computed(() => facts.value.findLast((f) => f.type === 'build.succeeded')?.payload?.digest);
-const deployURL = computed(() => facts.value.findLast((f) => f.type === 'deploy.succeeded')?.payload?.url);
+// 重开后旧事实仍可查，但执行结论要从新轮次开始取。
+const roundFacts = computed(() => facts.value.slice(facts.value.findLastIndex((f) => f.type === 'item.spec-delivery' && f.payload?.action === 'reopen') + 1));
+const testResult = computed(() => roundFacts.value.findLast((f) => f.type === 'test.run')?.payload);
+const buildDigest = computed(() => roundFacts.value.findLast((f) => f.type === 'build.succeeded')?.payload?.digest);
+const deployURL = computed(() => roundFacts.value.findLast((f) => f.type === 'deploy.succeeded')?.payload?.url);
 
 const busy = ref(false);
+const specDelivery = ref(null);
+const specLoading = ref(false);
+const specError = ref('');
+const specReload = ref(0);
+const baSessionReady = ref(false);
+watch(() => S.role, () => { baSessionReady.value = false; });
+
+watch(
+  [itemKey, () => !!item.value, () => S.tick, specReload],
+  async ([key, hasItem], [previousKey], onCleanup) => {
+    if (key !== previousKey || !hasItem) {
+      specDelivery.value = null;
+      specError.value = '';
+    }
+    specLoading.value = hasItem;
+    if (!hasItem) return;
+    const { id, pbc } = item.value;
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    try {
+      const result = await api.specDelivery(id, pbc, controller.signal);
+      if (controller.signal.aborted) return;
+      specDelivery.value = result;
+      specError.value = '';
+    } catch (e) {
+      if (controller.signal.aborted) return;
+      // 旧版 BFF 没有规格入口，工作项依然可以走原执行链。
+      if (e.status === 404 && !specDelivery.value?.eligible) {
+        specDelivery.value = { eligible: false };
+        specError.value = '';
+      } else {
+        specError.value = e.message;
+      }
+    } finally {
+      if (!controller.signal.aborted) specLoading.value = false;
+    }
+  },
+  { immediate: true },
+);
+
+const specEligible = computed(() => specDelivery.value?.eligible === true);
+const specCurrent = computed(() => specDelivery.value?.current);
+const specLocked = computed(() => !!item.value?.tag || ['tagged', 'published'].includes(item.value?.run));
+const specFailed = computed(() => !!specCurrent.value && item.value?.run === 'failed');
+const specRunReady = computed(() => !specLoading.value && !specError.value
+  && (!specCurrent.value || (S.role === 'DA' && !specFailed.value && !specLocked.value && specCurrent.value.stage === 'draft')));
+
+async function activateBASession() {
+  if (!canEditSpec.value || busy.value) return;
+  busy.value = true;
+  try {
+    await setSessionRole('BA');
+    baSessionReady.value = true;
+    toast('BA 会话已建立', 'ok');
+    await refresh();
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function updateSpecDelivery(body) {
+  const { id, pbc } = item.value;
+  const key = itemKey.value;
+  busy.value = true;
+  try {
+    await api.updateSpecDelivery(id, body, pbc);
+    if (body.action === 'save') baSessionReady.value = true;
+    const tick = S.tick;
+    await refresh();
+    if (key === itemKey.value && tick === S.tick) specReload.value++;
+  } catch (e) {
+    if (e.status === 403 && body.action === 'save') baSessionReady.value = false;
+    if ((e.httpStatus ?? e.status) === 409 && key === itemKey.value) specReload.value++;
+    throw e;
+  } finally {
+    busy.value = false;
+  }
+}
 
 // 入口准入的结论挂在工作项上（admit 字段，来自 item.admitted / item.admit.rejected）。
 const admit = computed(() => (item.value && item.value.admit) || null);
@@ -48,61 +145,90 @@ const rejectLines = computed(() => {
   return (repairInputs.value?.reasons || []).map((r) => `${r.n}：${r.missing}；找 ${r.ask}；${r.fix}`);
 });
 const needsInputs = computed(() => repair.value ? rejectLines.value.length > 0 : admit.value?.st === 'rejected');
+const specInputsEditable = computed(() => !!specCurrent.value && !specLocked.value && !specFailed.value
+  && ['draft', 'clarification', 'review', 'returned'].includes(specCurrent.value.stage));
+const canEditInputs = computed(() => canBacklog.value && (!specCurrent.value || (canEditSpec.value && specInputsEditable.value)));
 const checkPassed = computed(() => repair.value && S.state?.pbc === item.value?.pbc
   && S.state.checks?.some((check) => check.id === repair.value.check && check.st === 'pass'));
-const canStart = computed(() => canBuild.value && (!repair.value || (repairInputs.value && !needsInputs.value && !checkPassed.value)));
+const canStart = computed(() => canBuild.value && specRunReady.value && (!repair.value || (repairInputs.value && !needsInputs.value && !checkPassed.value)));
 const waivers = computed(() => (admit.value && admit.value.waivers) || []);
 
 // 补输入的表单：只补三项硬项（验收口径 / 数据范围 / 责任人）。
 const fixing = ref(false);
 const fix = ref({ accept: '', data: '', acceptBy: '', complyBy: '' });
-watch(() => [S.pbcId, S.itemId], () => { fixing.value = false; });
+let originalFix = {};
+const admitInputs = computed(() => {
+  if (repairInputs.value) return repairInputs.value;
+  const inputs = {};
+  // 普通项详情的事实摘要与投影使用相同的非空覆盖规则。
+  for (const { type, payload } of facts.value) {
+    if (!['item.created', 'item.admit.inputs'].includes(type) || payload?.id !== item.value?.id) continue;
+    for (const key of ['accept', 'data', 'acceptBy', 'complyBy']) {
+      if (payload[key]?.length) inputs[key] = payload[key];
+    }
+  }
+  return inputs;
+});
+const inputSummaryLimited = computed(() => !repairInputs.value
+  && (admitInputs.value.accept?.length === 20 || admitInputs.value.data?.length === 20));
+watch([itemKey, specInputsEditable], ([key, editable], [previousKey]) => {
+  if (key !== previousKey || !editable) fixing.value = false;
+});
 
 function toggleFix() {
   if (!fixing.value) {
-    const inputs = repairInputs.value;
+    const inputs = admitInputs.value;
     fix.value = {
       accept: (inputs?.accept || []).join('\n'),
       data: (inputs?.data || []).join(', '),
       acceptBy: inputs?.acceptBy || '',
       complyBy: inputs?.complyBy || '',
     };
+    originalFix = { ...fix.value };
   }
   fixing.value = !fixing.value;
 }
 
 async function run() {
+  if (busy.value || !canStart.value) return;
+  const { id, pbc } = item.value;
+  const key = itemKey.value;
   busy.value = true;
   try {
-    const j = await api.runItem(item.value.id, item.value.pbc);
-    toast(item.value.id + ' 已发起（实例 ' + j.instance + '）', 'ok');
-    fixing.value = false;
+    const j = await api.runItem(id, pbc);
+    toast(id + ' 已发起（实例 ' + j.instance + '）', 'ok');
+    if (key === itemKey.value) fixing.value = false;
   } catch (e) {
     toast(e.message, 'err');
     // 被准入挡下时，直接把「补哪」的表单摊出来，不让用户猜怎么补。
-    if (e.status === 400 && /准入/.test(e.message) && !fixing.value) toggleFix();
+    if (key === itemKey.value && e.status === 400 && /准入/.test(e.message) && !fixing.value) toggleFix();
   }
   busy.value = false;
   await refresh();
 }
 
 async function submitFix() {
+  if (busy.value || !canEditInputs.value) return;
   const body = {
-    accept: fix.value.accept.split('\n').map((s) => s.trim()).filter(Boolean),
-    data: fix.value.data.split(/[\n,，、]/).map((s) => s.trim()).filter(Boolean),
-    acceptBy: fix.value.acceptBy.trim(),
-    complyBy: fix.value.complyBy.trim(),
+    accept: fix.value.accept === originalFix.accept ? [] : fix.value.accept.split('\n').map((s) => s.trim()).filter(Boolean),
+    data: fix.value.data === originalFix.data ? [] : fix.value.data.split(/[\n,，、]/).map((s) => s.trim()).filter(Boolean),
+    acceptBy: fix.value.acceptBy === originalFix.acceptBy ? '' : fix.value.acceptBy.trim(),
+    complyBy: fix.value.complyBy === originalFix.complyBy ? '' : fix.value.complyBy.trim(),
   };
   if (!body.accept.length && !body.data.length && !body.acceptBy && !body.complyBy) {
     toast('至少补一项再提交', 'err');
     return;
   }
+  const { id, pbc } = item.value;
+  const key = itemKey.value;
   busy.value = true;
   try {
-    await api.admitInputs(item.value.id, body, item.value.pbc);
-    toast('准入输入已补进账本，可以再发起', 'ok');
-    fixing.value = false;
+    await api.admitInputs(id, body, pbc);
+    if (specCurrent.value && key === itemKey.value) baSessionReady.value = true;
+    toast('准入输入已保存', 'ok');
+    if (key === itemKey.value) fixing.value = false;
   } catch (e) {
+    if (e.status === 403 && specCurrent.value && key === itemKey.value) baSessionReady.value = false;
     toast(e.message, 'err');
   }
   busy.value = false;
@@ -200,6 +326,7 @@ function factDetail(f) {
         <span class="small muted">
           <template v-if="item.run === 'published'">已发布 {{ item.version || '' }}{{ item.tag ? ' · tag ' + item.tag : '' }}</template>
           <template v-else-if="item.run === 'blocked'">卡在 {{ ((item.steps || [])[item.step] || {}).n || '' }}：{{ item.blocked || '' }}</template>
+          <template v-else-if="item.run === 'failed'">{{ roundFacts.findLast((f) => f.type === 'item.run.failed')?.payload?.reason }}</template>
           <template v-else-if="hasWorkflow && item.run === 'running'">正在跑，可以随时介入</template>
         </span>
         <span class="spacer" style="flex: 1" />
@@ -224,21 +351,25 @@ function factDetail(f) {
       <div class="small muted">放行不等于判过：这些是软项，不挡发起，但会一直挂在账本上，直到补上。</div>
     </div>
 
-    <!-- 入口准入：硬项不过被拒 → 三行「缺什么 / 找谁 / 补哪」，并就地补 -->
-    <div v-if="needsInputs" class="gate" style="flex-direction: column; align-items: stretch; gap: 8px">
+    <!-- 规格评审另查每个业务字段是否在数据范围内，补录入口要在评审前就可用。 -->
+    <div v-if="needsInputs || (canEditInputs && specInputsEditable)" class="gate" style="flex-direction: column; align-items: stretch; gap: 8px">
       <div class="row" style="gap: 8px; align-items: center">
         <span v-html="icon('lock')" />
-        <b v-if="repair">发起修复前需补准入输入</b>
-        <b v-else>入口准入没过 · {{ admit.at }} 由 {{ admit.by }} 判</b>
+        <b v-if="needsInputs && repair">发起修复前需补准入输入</b>
+        <b v-else-if="needsInputs">入口准入没过 · {{ admit.at }} 由 {{ admit.by }} 判</b>
+        <b v-else>准入输入</b>
         <span class="spacer" style="flex: 1" />
-        <button v-if="canBacklog" class="btn small" @click="toggleFix">{{ fixing ? '收起补录' : '补输入' }}</button>
+        <button v-if="canEditInputs" class="btn small" :disabled="busy || !scopedDetail" @click="toggleFix">{{ fixing ? '收起补录' : '补输入' }}</button>
       </div>
-      <ul class="admit-list">
+      <ul v-if="needsInputs" class="admit-list">
         <li v-for="(r, i) in rejectLines" :key="i">{{ r }}</li>
       </ul>
-      <div v-if="!canBacklog" class="small muted">补准入输入是 BA 的业务动作；当前角色只能看，补不了。</div>
-      <div v-if="fixing && canBacklog" class="admit-fix">
-        <div class="small muted">按「补哪」的顺序逐项补。补的是输入，发起时会重新判。</div>
+      <div v-if="!canBacklog" class="small muted">由 BA 补录准入输入。</div>
+      <div v-else-if="!canEditInputs" class="small muted">本轮准入输入已锁定。</div>
+      <div v-else-if="specInputsEditable" class="small muted">规格中的字段须纳入声明的数据范围，DA 才能确认方案。</div>
+      <div v-if="fixing && canEditInputs" class="admit-fix">
+        <div v-if="!specInputsEditable" class="small muted">按「补哪」的顺序逐项补，发起时会重新判。</div>
+        <div v-if="inputSummaryLimited" class="small muted">账本摘要每项最多显示 20 条。修改范围或口径时，请填写要保留的完整列表。</div>
         <label>验收口径（每行一条，写成「当……则……」）
           <textarea v-model="fix.accept" rows="2" placeholder="当业主提交缴费单，则应生成幂等键且重复提交不重复入账" /></label>
         <label>数据范围（库表 / 字段，逗号或换行分隔）
@@ -251,6 +382,25 @@ function factDetail(f) {
           <button class="btn primary small" :disabled="busy" @click="submitFix">补进账本</button>
         </div>
       </div>
+    </div>
+
+    <SpecDeliveryPanel
+      v-if="specEligible"
+      :key="itemKey"
+      :current="specCurrent"
+      :history="specDelivery.history || []"
+      :can-edit="canEditSpec"
+      :can-review="canBuild && S.role === 'DA'"
+      :locked="specLocked"
+      :failed="specFailed"
+      :offer-ba-session="!baSessionReady"
+      :busy="busy || specLoading || !!specError"
+      :submit-action="updateSpecDelivery"
+      @activate-ba="activateBASession"
+    />
+    <div v-if="specError" class="card row wrap" role="status">
+      <span class="small">规格交付读取失败：{{ specError }}</span>
+      <button type="button" class="btn small" :disabled="specLoading" @click="specReload++">重试</button>
     </div>
 
     <div v-if="!hasWorkflow" class="card">
@@ -278,12 +428,18 @@ function factDetail(f) {
     </div>
 
     <!-- failed 与 blocked 一样给出口：失败是可看见、可重来的一次事件，不是永久损伤（#53） -->
-    <div v-if="hasWorkflow && ['idea', 'blocked', 'failed'].includes(item.run)" class="row" style="margin-bottom: 11px; gap: 6px; flex-wrap: wrap">
+    <div v-if="hasWorkflow && !specFailed && ['idea', 'blocked', 'failed'].includes(item.run)" class="row" style="margin-bottom: 11px; gap: 6px; flex-wrap: wrap">
       <button class="btn primary" :disabled="!canStart || busy" @click="run">
         <span v-html="icon('play', 12)" /> {{ item.run === 'idea' ? '发起直通' : '重新发起' }}
       </button>
       <span class="small muted">
-        {{ checkPassed ? '关联验收项已通过，如需继续修复，请重新登记失败。' : canBuild ? '生成制品、收敛、提交、测试并构建。机器完成后进入验证。' : '当前角色没有 build 权限（DA 专属）' }}
+        <template v-if="checkPassed">关联验收项已通过，如需继续修复，请重新登记失败。</template>
+        <template v-else-if="!canBuild">当前角色没有 build 权限（DA 专属）</template>
+        <template v-else-if="specLoading">正在读取规格交付状态。</template>
+        <template v-else-if="specError">请先重新读取规格交付状态。</template>
+        <template v-else-if="specEligible && !specCurrent">当前按普通交付流程发起。BA 首次保存业务规格可启用规格交付。</template>
+        <template v-else-if="specCurrent?.stage === 'blocked'">开启新轮次后可以重新发起交付。</template>
+        <template v-else>生成制品、收敛、提交、测试并构建。机器完成后进入验证。</template>
       </span>
     </div>
 

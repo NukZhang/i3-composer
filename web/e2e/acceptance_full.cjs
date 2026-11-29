@@ -136,13 +136,14 @@ async function waitFor(fn, ms, step) {
   const stNow = (await api('/api/state?pbc=' + unitID)).body || {};
   const acs = stNow.checks || [];
   check('9b 交付后账本里有验收清单（每条都绑在 HEAD 上）',
-    acs.length >= 5 && acs.every((c) => c.commit === ((stNow.commits || [])[0] || {}).no),
+    acs.length === 1 && acs[0].id === 'AT-01' && acs[0].st === 'todo' &&
+      acs[0].commit === head.no && stNow.checkCommit === head.no,
     { total: acs.length, commits: acs.map((c) => c.commit) });
   await setRole('BA');
   const verdicts = [];
   for (const c of acs) {
     verdicts.push((await api('/api/checks/' + c.id + '/decide?pbc=' + unitID, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ st: 'pass' }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ st: 'pass', commit: head.no }),
     })).code);
   }
   check('9b BA 逐条判定通过', verdicts.length === acs.length && verdicts.every((x) => x === 200 || x === 201), verdicts);

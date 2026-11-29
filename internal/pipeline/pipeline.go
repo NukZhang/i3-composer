@@ -192,7 +192,7 @@ func (p *Pipeline) Test(ctx context.Context, pbc, commit string, kind domain.Uni
 		return wf.TestOut{}, err
 	}
 	res, err := builder.Test(ctx, dir)
-	out := wf.TestOut{Pass: res.Pass, Total: res.Total, Failures: res.Failures, Output: res.Output}
+	out := wf.TestOut{Pass: res.Pass, Total: res.Total, Passed: res.Passed, Failures: res.Failures, Output: res.Output}
 	onlyHealthTest := res.Total == 1 && len(res.Passed) == 1 && res.Passed[0] == codegen.ScaffoldHealthTest
 	if onlyHealthTest || codegen.IsScaffoldRuntime(files["main.go"]) {
 		out.Scope = domain.TestScopeScaffold
@@ -319,7 +319,17 @@ func (p *Pipeline) Deploy(ctx context.Context, pbc, env, commit, digest string, 
 	if err := os.Rename(tmp.Name(), path); err != nil {
 		return wf.DeployResult{}, err
 	}
-	inst, err := p.Dep.Deploy(ctx, pbc, env, commit, digest, path)
+	// 数据随账本、单元和环境保留。新版本仍在同一目录读写，不受临时构建目录影响。
+	prefix := ""
+	if p.Log != nil {
+		prefix = p.Log.Prefix()
+	}
+	identity := artifacts.DigestOf([]byte(prefix + "\x00" + pbc + "\x00" + env))
+	dir, err := filepath.Abs(filepath.Join(p.Store.Root(), "spec-data", strings.TrimPrefix(identity, "sha256:")))
+	if err != nil {
+		return wf.DeployResult{}, err
+	}
+	inst, err := p.Dep.Deploy(ctx, pbc, env, commit, digest, path, "I3_SPEC_DATA_DIR="+dir)
 	if err != nil {
 		return wf.DeployResult{}, err
 	}

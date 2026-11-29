@@ -1,0 +1,106 @@
+package filestore
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"i3/specservice/internal/domain"
+)
+
+const idBytes = 16
+
+type Store struct {
+	dir string
+	mu  sync.Mutex
+}
+
+func Open(dir string) (*Store, error) {
+	if strings.TrimSpace(dir) == "" {
+		return nil, errors.New("必须配置 I3_SPEC_DATA_DIR")
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, fmt.Errorf("解析数据目录: %w", err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("准备数据目录: %w", err)
+	}
+	return &Store{dir: dir}, nil
+}
+
+func (s *Store) Create(fields map[string]string) (domain.Record, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var bytes [idBytes]byte
+	if _, err := rand.Read(bytes[:]); err != nil {
+		return domain.Record{}, err
+	}
+	record := domain.Record{ID: hex.EncodeToString(bytes[:]), Fields: fields}
+	if err := s.write(record); err != nil {
+		return domain.Record{}, err
+	}
+	return record, nil
+}
+
+func (s *Store) Find(id string) (domain.Record, error) {
+	// 编号直接用于文件名，先约束为生成时使用的格式。
+	if len(id) != 2*idBytes {
+		return domain.Record{}, domain.ErrNotFound
+	}
+	if _, err := hex.DecodeString(id); err != nil {
+		return domain.Record{}, domain.ErrNotFound
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	data, err := os.ReadFile(filepath.Join(s.dir, id+".json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return domain.Record{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return domain.Record{}, err
+	}
+	var record domain.Record
+	if err := json.Unmarshal(data, &record); err != nil {
+		return domain.Record{}, err
+	}
+	if record.ID != id || record.Fields == nil {
+		return domain.Record{}, fmt.Errorf("记录 %q 的文件内容不完整", id)
+	}
+	return record, nil
+}
+
+func (s *Store) write(record domain.Record) error {
+	dir, err := os.Open(s.dir)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	// 临时文件与目标文件在同一目录。同步内容后才原子发布，再同步目录项。
+	tmp, err := os.CreateTemp(s.dir, ".record-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	defer tmp.Close()
+	if err := json.NewEncoder(tmp).Encode(record); err != nil {
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp.Name(), filepath.Join(s.dir, record.ID+".json")); err != nil {
+		return err
+	}
+	return dir.Sync()
+}

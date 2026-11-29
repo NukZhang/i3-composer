@@ -1,0 +1,17 @@
+项目 i3-issue-90-final-run10
+账本 i90final10/
+{"dapr":{"checked":true,"ok":true},"pubsub":{"checked":true,"detail":"sidecar 的 app-port=20130，与本实例一致","localPort":20130,"ok":true,"sidecarAddress":"host.docker.internal","sidecarAppPort":20130},"time":"2026-11-29T03:41:26Z"}
+acceptance_v32 SUMMARY 78/78 passed
+acceptance_exec SUMMARY 40/40 passed
+acceptance_flow SUMMARY 41/41 passed
+acceptance_full SUMMARY 22/22 passed
+acceptance_v26 SUMMARY 80/80 passed
+结束时间 2026-11-29 11:47:40 CST
+go vet ./... PASS
+go build ./... PASS
+go test -count=1 ./... PASS
+ok  	github.com/zhangkun/i3-composer/internal/wf	12.765s
+npm ci PASS
+npm run build PASS
+✓ built in 1.69s
+SUMMARY #90 规格交付浏览器验收通过 {"unit":"spec90-i90target6-7558dd","id":"US-09","first":"1.0.1","second":"1.0.2","tag":"v1.0.0","tagSeq":62}

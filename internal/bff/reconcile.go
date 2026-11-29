@@ -24,39 +24,45 @@ func (s *Server) reconcileRuns(ctx context.Context, pbc string, v *store.View) b
 	}
 	changed := false
 	for id, it := range v.Items {
-		if it.Run != "running" && it.Run != "waiting" {
-			continue
+		if s.reconcileRun(ctx, pbc, v, id, it) {
+			changed = true
 		}
-		inst := s.instanceID(pbc + "_" + id)
-		st, err := s.Dapr.GetWorkflow(ctx, s.Comp, inst)
-		if err != nil {
-			// 查不了就如实留着 running：不拿「查不到」冒充「没失败」（宪法 II）。
-			slog.Warn("对账 workflow 终态失败", "item", id, "instance", inst, "err", err)
-			continue
-		}
-		reason := ""
-		switch {
-		case st == nil:
-			reason = fmt.Sprintf("sidecar 查不到实例 %s（可能已重启或数据被清）", inst)
-		case st.RuntimeStatus == "FAILED", st.RuntimeStatus == "CANCELLED", st.RuntimeStatus == "TERMINATED":
-			reason = st.DaprStatus()
-		default:
-			continue
-		}
-		status := "NOT_FOUND"
-		if st != nil {
-			status = st.RuntimeStatus
-		}
-		if _, err := s.Log.Append(ctx, pbc, store.FactItemRunFailed, "i3-bff", map[string]any{
-			"id": id, "instance": inst, "status": status, "reason": reason,
-		}); err != nil {
-			slog.Warn("补落 item.run.failed 失败", "item", id, "err", err)
-			continue
-		}
-		it.Run, it.St, it.Failed, it.FailedStatus = "failed", "done", reason, status
-		changed = true
 	}
 	return changed
+}
+
+func (s *Server) reconcileRun(ctx context.Context, pbc string, v *store.View, id string, it *store.Item) bool {
+	if s.Dapr == nil || (it.Run != "running" && it.Run != "waiting") {
+		return false
+	}
+	inst := s.instanceID(pbc + "_" + id)
+	if it.SpecDelivery != nil {
+		inst = s.specInstanceID(pbc, id, it.SpecDelivery)
+	}
+	st, err := s.Dapr.GetWorkflow(ctx, s.Comp, inst)
+	if err != nil {
+		// 查不了就如实留着 running：不拿「查不到」冒充「没失败」（宪法 II）。
+		slog.Warn("对账 workflow 终态失败", "item", id, "instance", inst, "err", err)
+		return false
+	}
+	status, reason := "NOT_FOUND", ""
+	switch {
+	case st == nil:
+		reason = fmt.Sprintf("sidecar 查不到实例 %s（可能已重启或数据被清）", inst)
+	case st.RuntimeStatus == "FAILED", st.RuntimeStatus == "CANCELLED", st.RuntimeStatus == "TERMINATED":
+		status, reason = st.RuntimeStatus, st.DaprStatus()
+	default:
+		return false
+	}
+	payload := map[string]any{"id": id, "instance": inst, "status": status, "reason": reason}
+	if _, err := s.Log.Append(ctx, pbc, store.FactItemRunFailed, "i3-bff", payload,
+		store.AppendCondition{AfterSeq: v.Seq}); err != nil {
+		slog.Warn("补落 item.run.failed 失败", "item", id, "err", err)
+		return false
+	}
+	// 失败事实必须绑定本次读取的实例，避免迟到的旧轮次终态盖住新轮次。
+	v.Seq++
+	return true
 }
 
 // loadState 是 /api/state 专用读取：先对账，再给投影。

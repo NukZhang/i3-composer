@@ -98,14 +98,16 @@ type gateSet struct {
 
 type stateView struct {
 	*store.View
-	Agent *domain.Agent `json:"agent,omitempty"`
-	Gates gateSet       `json:"gates"`
+	Agent    *domain.Agent `json:"agent,omitempty"`
+	Gates    gateSet       `json:"gates"`
+	SpecHead *specHeadView `json:"specHead,omitempty"`
 	// Events 是经 pub/sub 收到的事件（收发闭环的证据）。
 	Events []store.EventRecord `json:"events,omitempty"`
 }
 
 func (s *Server) stateWithAgent(ctx context.Context, v *store.View) (stateView, error) {
 	sv := stateView{View: v}
+	sv.SpecHead = projectSpecHead(v)
 	// 经 pub/sub 收到的事件：附在视图上，页面能看见「事件真的回来了」。
 	sv.Events = s.eventsFor(ctx, v.PBC)
 	// 单元构成以 units 日志（注册表）为准：PBC 自己的日志可能早于 v2.3，
