@@ -78,6 +78,8 @@ const staleAccept = computed(() => {
 });
 const tagReason = computed(() => {
   if (!head.value) return '还没有提交';
+  const structure = state.value?.gates?.all?.find((gate) => gate.key === 'structure');
+  if (structure && !structure.ok) return structure.label + '：' + structure.detail;
   if (specHead.value?.blocked) return specHead.value.blocked;
   if (!head.value.digest) return 'HEAD 还没构建';
   if (!testsOK.value) return '机器测试未全过';

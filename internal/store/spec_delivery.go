@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/zhangkun/i3-composer/internal/domain"
 )
@@ -16,9 +17,29 @@ type SpecDeliveryFact struct {
 
 // SpecCommit 把提交永久关联到审批轮次，新一轮不能改变历史提交的归属。
 type SpecCommit struct {
-	ItemID   string `json:"itemId"`
-	Round    int    `json:"round"`
-	Revision int    `json:"revision"`
+	ItemID       string                 `json:"itemId"`
+	Round        int                    `json:"round"`
+	Revision     int                    `json:"revision"`
+	Architecture string                 `json:"architecture,omitempty"`
+	Structure    *domain.StructureCheck `json:"structure,omitempty"`
+}
+
+func (v *View) StructureGate(commit string) domain.Gate {
+	gate := domain.Gate{Key: "structure", Label: "结构约定"}
+	link := v.SpecCommits[commit]
+	switch {
+	case commit == "":
+		gate.OK, gate.Unknown, gate.Detail = true, true, "尚无提交，结构约定判不了"
+	case link.Architecture == "":
+		gate.OK, gate.Unknown, gate.Detail = true, true, "此提交没有新版 Go 结构检查证据，判不了"
+	case link.Architecture != domain.GoLayeredV1 || link.Structure == nil:
+		gate.Unknown, gate.Detail = true, "缺少 "+link.Architecture+" 结构检查证据，判不了"
+	case len(link.Structure.Failures) > 0:
+		gate.Detail = strings.Join(link.Structure.Failures, "；")
+	default:
+		gate.OK, gate.Detail = true, link.Architecture+" 通过，入口、领域、HTTP 与文件存储分层"
+	}
+	return gate
 }
 
 func (v *View) SpecTagBlock(commit string) string {

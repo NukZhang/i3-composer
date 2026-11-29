@@ -98,9 +98,10 @@ type gateSet struct {
 
 type stateView struct {
 	*store.View
-	Agent    *domain.Agent `json:"agent,omitempty"`
-	Gates    gateSet       `json:"gates"`
-	SpecHead *specHeadView `json:"specHead,omitempty"`
+	Agent          *domain.Agent          `json:"agent,omitempty"`
+	Gates          gateSet                `json:"gates"`
+	SpecHead       *specHeadView          `json:"specHead,omitempty"`
+	StructureGates map[string]domain.Gate `json:"structureGates,omitempty"`
 	// Events 是经 pub/sub 收到的事件（收发闭环的证据）。
 	Events []store.EventRecord `json:"events,omitempty"`
 }
@@ -122,8 +123,18 @@ func (s *Server) stateWithAgent(ctx context.Context, v *store.View) (stateView, 
 			}
 		}
 	}
-	if v.AgentID == "" {
+	kind := domain.ParseKind(v.Kind)
+	if kind == domain.KindPBC {
 		sv.Gates.All = pbcGates(v)
+		sv.StructureGates = make(map[string]domain.Gate, len(v.Commits))
+		for _, commit := range v.Commits {
+			sv.StructureGates[commit.No] = v.StructureGate(commit.No)
+		}
+	}
+	if v.AgentID == "" {
+		if kind != domain.KindPBC {
+			sv.Gates.All = serviceCommitGates(v)
+		}
 		return sv, nil
 	}
 	av, err := s.loadAgents(ctx)
@@ -132,12 +143,12 @@ func (s *Server) stateWithAgent(ctx context.Context, v *store.View) (stateView, 
 	}
 	a := av.Agents[v.AgentID]
 	sv.Agent = a
-	switch domain.ParseKind(v.Kind) {
+	switch kind {
 	case domain.KindAgent:
 		sv.Gates.Agent = domain.AgentGates(a)
 		sv.Gates.All = sv.Gates.Agent
 	case domain.KindHybrid:
-		sv.Gates.PBC = pbcGates(v)
+		sv.Gates.PBC = serviceCommitGates(v)
 		sv.Gates.Agent = domain.AgentGates(a)
 		var svc domain.SvcVerify
 		if v.SvcVerify != nil {
@@ -154,13 +165,19 @@ func (s *Server) stateWithAgent(ctx context.Context, v *store.View) (stateView, 
 			pbc3 = append(pbc3, g)
 		}
 		sv.Gates.All = domain.HybridGates(pbc3, svc, sv.Gates.Agent)
-	default:
-		sv.Gates.All = pbcGates(v)
 	}
 	return sv, nil
 }
 
 func pbcGates(v *store.View) []domain.Gate {
+	var commit string
+	if len(v.Commits) != 0 {
+		commit = v.Commits[0].No
+	}
+	return append(serviceCommitGates(v), v.StructureGate(commit))
+}
+
+func serviceCommitGates(v *store.View) []domain.Gate {
 	if len(v.Commits) == 0 {
 		return nil
 	}

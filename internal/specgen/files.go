@@ -24,16 +24,22 @@ const scenarioFile = "internal/httpapi/scenarios_test.go"
 var scenarioID = regexp.MustCompile(`^AC-[0-9]+$`)
 
 // Files 生成以模块根目录为基准的相对路径和文件内容。
-func Files(spec domain.ServiceSpec) (map[string]string, error) {
+func Files(spec domain.ServiceSpec, architecture string) (map[string]string, error) {
+	if architecture != "" && architecture != domain.GoLayeredV1 {
+		return nil, fmt.Errorf("不支持的 Go 结构约定 %q", architecture)
+	}
 	if err := validateRules(spec); err != nil {
 		return nil, err
 	}
-	files := map[string]string{"go.mod": "module i3/specservice\n\ngo 1.22\n"}
+	files := map[string]string{"go.mod": "module " + domain.GoSpecModule + "\n\ngo 1.22\n"}
 	err := fs.WalkDir(module, "module", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
 		}
 		name := strings.TrimSuffix(strings.TrimPrefix(path, "module/"), ".tmpl")
+		if architecture == "" && (name == "README.md" || name == "internal/filestore/repository.go") {
+			return nil
+		}
 		if name == scenarioFile && len(spec.Scenarios) == 0 {
 			return nil
 		}
@@ -41,9 +47,17 @@ func Files(spec domain.ServiceSpec) (map[string]string, error) {
 		if err != nil {
 			return err
 		}
+		if name == "README.md" {
+			files[name] = string(contents)
+			return nil
+		}
+		// 已批准的旧轮次仍按原方案生成根入口，避免重试时换掉制品字节。
+		if name == "main.go" && architecture == domain.GoLayeredV1 {
+			name = domain.GoServiceEntry
+		}
 		switch name {
 		case "internal/domain/schema.go", scenarioFile:
-			contents, err = render(name, contents, spec)
+			contents, err = render(name, contents, spec, architecture == domain.GoLayeredV1)
 			if err != nil {
 				return fmt.Errorf("生成 %s: %w", name, err)
 			}
@@ -61,10 +75,11 @@ func Files(spec domain.ServiceSpec) (map[string]string, error) {
 	return files, nil
 }
 
-func render(name string, source []byte, spec domain.ServiceSpec) ([]byte, error) {
+func render(name string, source []byte, spec domain.ServiceSpec, layered bool) ([]byte, error) {
 	tmpl, err := template.New(name).Funcs(template.FuncMap{
 		"quote":    strconv.Quote,
 		"testName": domain.SpecTestName,
+		"layered":  func() bool { return layered },
 	}).Parse(string(source))
 	if err != nil {
 		return nil, err

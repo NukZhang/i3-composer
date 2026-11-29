@@ -21,6 +21,9 @@ func TestFilesBuildsServiceFromChangedRules(t *testing.T) {
 	const oldKind = `访客"临时` + "\n凭证"
 	const newKind = "承包商"
 	first := generate(t, visitorSpec(oldKind, newKind))
+	if first["cmd/service/main.go"] == "" || first["main.go"] != "" {
+		t.Fatal("新版方案应只在 cmd/service 下生成应用入口")
+	}
 	if first["internal/httpapi/handler.go"] == "" {
 		t.Fatal("追踪路径 internal/httpapi/handler.go 缺少 HTTP 适配器")
 	}
@@ -82,6 +85,61 @@ func TestFilesBuildsServiceFromChangedRules(t *testing.T) {
 
 	base = deploy(secondBuild)
 	checkRecord(t, request(t, http.MethodGet, base+"/records/"+newRecord.ID, "", http.StatusOK), newRecord.ID, newFields)
+}
+
+func TestGoStructureChecksDependencyAndRepositoryBoundaries(t *testing.T) {
+	spec := visitorSpec("访客", "承包商")
+	first := generate(t, spec)
+	if got := domain.CheckGoStructure(first); len(got.Failures) != 0 {
+		t.Fatalf("新版 Go 制品应满足结构约定：%v", got.Failures)
+	}
+	legacy, err := Files(spec, "")
+	if err != nil || legacy["main.go"] == "" || legacy["cmd/service/main.go"] != "" {
+		t.Fatalf("旧方案仍应按根目录入口生成：%v", err)
+	}
+	for _, tc := range []struct {
+		name, detail string
+		edit         func(map[string]string)
+	}{
+		{"根目录入口", "缺少入口 cmd/service/main.go", func(m map[string]string) {
+			m["main.go"] = m["cmd/service/main.go"]
+			delete(m, "cmd/service/main.go")
+		}},
+		{"空 HTTP 包", "缺少 internal/httpapi 的 httpapi 实现包", func(m map[string]string) {
+			delete(m, "internal/httpapi/handler.go")
+		}},
+		{"领域直接依赖 HTTP", "领域层依赖 HTTP 包 net/http", func(m map[string]string) {
+			m["internal/domain/leak.go"] = "package domain\nimport _ \"net/http\"\n"
+		}},
+		{"领域依赖存储适配器", "越层依赖 i3/specservice/internal/filestore", func(m map[string]string) {
+			m["internal/domain/leak.go"] = "package domain\nimport _ \"i3/specservice/internal/filestore\"\n"
+		}},
+		{"以注释伪造接口断言", "缺少 Store 对领域 Repository 的编译期实现断言", func(m map[string]string) {
+			m["internal/filestore/repository.go"] = "package filestore\n// var _ domain.Repository = (*Store)(nil)\n"
+		}},
+		{"空存储接口", "缺少 Record 模型、Repository 存储接口或使用该接口的服务构造器", func(m map[string]string) {
+			const service = "internal/domain/service.go"
+			m[service] = strings.Replace(m[service], "Create(fields map[string]string) (Record, error)", "", 1)
+		}},
+		{"用例绕过接口", "Register 必须调用 Repository.Create", func(m map[string]string) {
+			const service = "internal/domain/service.go"
+			m[service] = strings.Replace(m[service], "return s.repository.Create(fields)", "return Record{Fields: fields}, nil", 1)
+		}},
+		{"入口未注入仓库", "入口必须把打开的文件存储注入领域服务与 HTTP 适配器", func(m map[string]string) {
+			const entry = "cmd/service/main.go"
+			m[entry] = strings.Replace(m[entry], "store, err := filestore.Open", "_, err := filestore.Open", 1)
+			m[entry] = strings.Replace(m[entry], "domain.New(store)", "domain.New(nil)", 1)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := maps.Clone(first)
+			tc.edit(files)
+			got := domain.CheckGoStructure(files)
+			if !strings.Contains(strings.Join(got.Failures, "\n"), tc.detail) {
+				t.Fatalf("应报告 %q，实际 %v", tc.detail, got.Failures)
+			}
+		})
+	}
 }
 
 func TestFilesGeneratesExecutableScenarioExpectations(t *testing.T) {
@@ -149,7 +207,7 @@ func TestFilesRejectsUnsupportedRules(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			spec := visitorSpec("访客", "承包商")
 			tt.edit(&spec)
-			if files, err := Files(spec); err == nil || len(files) != 0 {
+			if files, err := Files(spec, domain.GoLayeredV1); err == nil || len(files) != 0 {
 				t.Fatalf("应拒绝规格，实际生成 %d 个文件，error=%v", len(files), err)
 			}
 		})
@@ -176,7 +234,7 @@ func visitorSpec(allowed, denied string) domain.ServiceSpec {
 
 func generate(t *testing.T, spec domain.ServiceSpec) map[string]string {
 	t.Helper()
-	files, err := Files(spec)
+	files, err := Files(spec, domain.GoLayeredV1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +262,7 @@ func buildModule(t *testing.T, ctx context.Context, files map[string]string) bui
 	if err != nil || !slices.Equal(tests.Passed, []string{"TestAC01", "TestAC02", "TestAC03", "TestAC04"}) {
 		t.Fatalf("四个场景测试应实际通过，error=%v\n%s", err, tests.Output)
 	}
-	build, err := builder.Build(ctx, dir)
+	build, err := builder.BuildPackage(ctx, dir, "./cmd/service")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -199,7 +199,7 @@ func (a *Activities) generateSpecArtifacts(ctx context.Context, in StepInput, v 
 		res.Detail = "未接入规格代码生成器"
 		return res, nil
 	}
-	files, err := a.D.GenSpecCode(prior.Spec)
+	files, err := a.D.GenSpecCode(prior.Spec, prior.Architecture)
 	if err != nil {
 		res.Detail = "规格无法生成实现：" + err.Error()
 		return res, nil

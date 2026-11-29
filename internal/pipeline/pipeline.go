@@ -245,7 +245,12 @@ func (p *Pipeline) Build(ctx context.Context, pbc, commit string, kind domain.Un
 		if err := builder.Materialize(dir, toFiles(files)); err != nil {
 			return wf.BuildOut{}, err
 		}
-		res, err := builder.Build(ctx, dir)
+		target := "."
+		// 保留旧模块的根入口。新版方案只生成 cmd/service，后续普通提交也能复用这份代码。
+		if files[domain.GoServiceEntry] != "" && !domain.HasRootGoSource(files) {
+			target = "./cmd/service"
+		}
+		res, err := builder.BuildPackage(ctx, dir, target)
 		if err != nil {
 			return wf.BuildOut{}, err
 		}

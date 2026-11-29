@@ -61,7 +61,7 @@ func (s *Server) unitGates(ctx context.Context, v *store.View, u store.Unit) []d
 		}
 		return domain.AgentGates(av.Agents[u.AgentID])
 	case domain.KindHybrid:
-		pbc := pbcGates(v)
+		pbc := serviceCommitGates(v)
 		sv := domain.SvcVerify{}
 		if v.SvcVerify != nil {
 			sv = *v.SvcVerify
@@ -132,6 +132,11 @@ func (s *Server) tagUnit(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	head := v.Commits[0]
 	if head.Tag != "" {
 		return fmt.Errorf("%w：HEAD %s 已经打过 tag %s", errBadRequest, head.No, head.Tag)
+	}
+	if domain.ParseKind(u.Kind) == domain.KindPBC {
+		if gate := v.StructureGate(head.No); !gate.OK {
+			return fmt.Errorf("%w：%s：%s，不能打 tag", errBadRequest, gate.Label, gate.Detail)
+		}
 	}
 	if block := v.SpecTagBlock(head.No); block != "" {
 		return fmt.Errorf("%w：%s，不能打 tag", errBadRequest, block)

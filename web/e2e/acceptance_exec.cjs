@@ -210,12 +210,14 @@ async function healthPre(BASE) {
   }));
   const visualMark = await gateCard.locator('.achip').filter({ hasText: '原型还原' }).locator('b').innerText();
   const specMark = await gateCard.locator('.achip').filter({ hasText: '符合规格' }).locator('b').innerText();
+  const structureMark = await gateCard.locator('.achip').filter({ hasText: '结构约定' }).locator('b').innerText();
   const gates = st.gates.all;
   const unknown = gates.filter((gate) => gate.unknown).map((gate) => gate.key).sort();
   check('5 判不了的门禁用问号且不计入通过数（#78、#95）',
-    gates.length === 5 && unknown.join(',') === 'spec,visual' &&
-    gateSummary.text === '3/5 通过 · 2 判不了' && gateSummary.warning && visualMark === '?' && specMark === '?',
-    { summary: gateSummary, visualMark, specMark, unknown });
+    gates.length === 6 && unknown.join(',') === 'spec,structure,visual' &&
+    gateSummary.text === '3/6 通过 · 3 判不了' && gateSummary.warning &&
+    visualMark === '?' && specMark === '?' && structureMark === '?',
+    { summary: gateSummary, visualMark, specMark, structureMark, unknown });
 
   // 先等质量报告显示这次构建的摘要，再检查同一前端投影的预览。
   await checkUnconfiguredPreview('5 已构建单元的启动预览仍以运行凭据为准（#72）', true);

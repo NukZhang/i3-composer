@@ -559,9 +559,9 @@ async function requireSeedLedger() {
   const rp = await api(`/api/units/${unitID}/replay?tag=${encodeURIComponent(tag.body.tag)}`);
   check('11 已打 tag 的单元可回放（200）', rp.code === 200, rp.body && rp.body.tag);
   check('11 回放停在打 tag 的那次提交', rp.code === 200 && rp.body.commit === tag.body.commit, rp.body && { commit: rp.body.commit, tagCommit: tag.body.commit });
-  check('11 回放带出当时那组闸（五条，含「判不了」）',
-    rp.code === 200 && (rp.body.gates || []).length === 5 && rp.body.gates.some((g) => g.unknown)
-      && rp.body.gates.some((g) => g.key === 'spec'),
+  check('11 回放带出打 tag 当时的六条闸，旧流程的结构约定为「判不了」',
+    rp.code === 200 && (rp.body.gates || []).length === 6 && rp.body.gates.some((g) => g.key === 'spec')
+      && rp.body.gates.some((g) => g.key === 'structure' && g.unknown),
     rp.body && rp.body.gates);
   const nowGate = (await api(statePath)).body.gates.all.find((g) => g.key === 'accepted');
   const historicGate = rp.body.gates?.find((g) => g.key === 'accepted');
@@ -603,9 +603,14 @@ async function requireSeedLedger() {
   await page.waitForSelector('.replay-box', { timeout: 5000 }).catch(() => {});
   const rpUI = await page.evaluate(() => {
     const box = document.querySelector('.replay-box');
-    return box ? { text: box.textContent.trim().slice(0, 200), chips: box.querySelectorAll('.replay-gates .tag').length } : null;
+    return box ? {
+      text: box.textContent.trim().slice(0, 200),
+      chips: Array.from(box.querySelectorAll('.replay-gates .tag'), (chip) => chip.textContent.trim()),
+    } : null;
   });
-  check('11 验证页显示回放证据区（tag 与五闸）', !!rpUI && rpUI.text.includes(tag.body.tag) && rpUI.chips === 5, rpUI);
+  check('11 验证页显示回放 tag 和结构约定的「判不了」',
+    !!rpUI && rpUI.text.includes(tag.body.tag) && rpUI.chips.length === rp.body.gates?.length
+      && rpUI.chips.includes('结构约定 · 判不了'), rpUI);
   if (rpUI) {
     await page.evaluate(() => { const b = Array.from(document.querySelectorAll('.replay-box button')).find((x) => x.textContent.includes('看依据')); if (b) b.click(); });
     await page.waitForTimeout(400);
