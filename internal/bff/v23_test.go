@@ -499,6 +499,70 @@ func TestSaveCodeDraftKeepsFiles(t *testing.T) {
 	}
 }
 
+func TestCodeDraftReplacesTreeWithVersionCheck(t *testing.T) {
+	h := newHarness(t)
+	registerUnit(t, h.st, "source-demo")
+	const target = "/api/artifacts?pbc=source-demo"
+	files := map[string]string{"go.mod": "module demo\n", "internal/service.go": "package internal\n"}
+	save := func(role Role, version string, files map[string]string, want int) string {
+		t.Helper()
+		resp, out := h.do(t, http.MethodPost, target, map[string]any{
+			"artifact": "code", "fromCode": version, "files": files,
+		}, role)
+		if resp.StatusCode != want {
+			t.Fatalf("保存代码草稿：预期 %d，实际 %d %v", want, resp.StatusCode, out)
+		}
+		v, _ := out["version"].(string)
+		return v
+	}
+	save(RoleBA, "", files, http.StatusForbidden)
+	first := save(RoleDA, "", files, http.StatusCreated)
+	edit := map[string]string{"go.mod": files["go.mod"], "cmd/service/main.go": "package main\n"}
+	save(RoleDA, "", edit, http.StatusConflict)
+	next := save(RoleDA, first, edit, http.StatusCreated)
+	facts, err := h.st.Load(t.Context(), "source-demo")
+	if err != nil || len(facts) != 2 || facts[0].Type != store.FactArtifactDrafted || facts[1].Type != store.FactArtifactDrafted {
+		t.Fatalf("只为成功的草稿写入两条事实：%v %v", facts, err)
+	}
+	view, err := store.Project("source-demo", facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous, _ := domain.Find(view.Versions, domain.Code, first)
+	latest, _ := domain.Find(view.Versions, domain.Code, next)
+	if previous.Files["internal/service.go"] != files["internal/service.go"] ||
+		latest.Files["internal/service.go"] != "" || latest.Files["cmd/service/main.go"] != edit["cmd/service/main.go"] ||
+		latest.Source != domain.SourceManual || latest.St != domain.StDraft || len(view.Commits) != 0 {
+		t.Fatalf("草稿应替换文件树、保留历史且不更改 HEAD：%+v %+v", previous, latest)
+	}
+}
+
+func TestCodeDraftRejectsInvalidSourceTree(t *testing.T) {
+	for name, files := range map[string]map[string]string{
+		"absolute path":           {"/main.go": "package main\n"},
+		"traversal":               {"lib/../main.go": "package main\n"},
+		"backslash":               {`internal\service.go`: "package internal\n"},
+		"git metadata":            {".git/config": "config\n"},
+		"file directory conflict": {"internal": "data", "internal/service.go": "package internal\n"},
+		"not text":                {"app.bin": "\x00"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			registerUnit(t, h.st, "source-demo")
+			resp, out := h.do(t, http.MethodPost, "/api/artifacts?pbc=source-demo", map[string]any{
+				"artifact": "code", "fromCode": "", "files": files,
+			}, RoleDA)
+			if resp.StatusCode != http.StatusBadRequest {
+				t.Fatalf("无效源码树应返回 400：%d %v", resp.StatusCode, out)
+			}
+			facts, err := h.st.Load(t.Context(), "source-demo")
+			if err != nil || len(facts) != 0 {
+				t.Fatalf("无效源码树不得落账：%v %v", facts, err)
+			}
+		})
+	}
+}
+
 // #43：/api/state 不许回落某个默认单元，也不许把「不存在的 id」答成 200 空投影。
 func TestStateRequiresKnownPBC(t *testing.T) {
 	h := newHarness(t)

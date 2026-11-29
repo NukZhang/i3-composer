@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
+	"path"
 	"regexp"
 	"sort"
 	"strconv"
@@ -906,6 +908,9 @@ func (s *Server) saveDraft(w http.ResponseWriter, r *http.Request, c reqCtx) err
 		if len(in.Files) == 0 {
 			return fmt.Errorf("%w：代码草稿必须给出 files", errBadRequest)
 		}
+		if err := validateSourceFiles(in.Files); err != nil {
+			return err
+		}
 	} else if strings.TrimSpace(in.Text) == "" {
 		return fmt.Errorf("%w：内容为空，不能保存", errBadRequest)
 	}
@@ -950,6 +955,25 @@ func (s *Server) saveDraft(w http.ResponseWriter, r *http.Request, c reqCtx) err
 	}
 	s.publish(c.PBC, "artifact.drafted", map[string]any{"artifact": string(t), "version": nv})
 	writeJSON(w, http.StatusCreated, map[string]any{"artifact": t, "version": nv})
+	return nil
+}
+
+func validateSourceFiles(files map[string]string) error {
+	// 文件路径既是账本中的键，又会在不同平台落盘。只保留唯一、可移植的相对路径。
+	for name, body := range files {
+		if !fs.ValidPath(name) || name == "." || strings.ContainsAny(name, "\\:\x00\r\n\t") ||
+			strings.Contains("/"+strings.ToLower(name)+"/", "/.git/") {
+			return fmt.Errorf("%w：源码文件路径无效 %q", errBadRequest, name)
+		}
+		if strings.ContainsRune(body, 0) {
+			return fmt.Errorf("%w：源码文件必须为 UTF-8 文本 %q", errBadRequest, name)
+		}
+		for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
+			if _, exists := files[dir]; exists {
+				return fmt.Errorf("%w：路径 %q 同时作为文件和目录", errBadRequest, dir)
+			}
+		}
+	}
 	return nil
 }
 
