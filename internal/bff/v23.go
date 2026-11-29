@@ -864,6 +864,7 @@ func (s *Server) saveDraft(w http.ResponseWriter, r *http.Request, c reqCtx) err
 		Text     string            `json:"text"`
 		Files    map[string]string `json:"files"`
 		Note     string            `json:"note"`
+		FromCode *string           `json:"fromCode,omitempty"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&in); err != nil {
 		return fmt.Errorf("%w：%v", errBadRequest, err)
@@ -894,6 +895,12 @@ func (s *Server) saveDraft(w http.ResponseWriter, r *http.Request, c reqCtx) err
 	}
 	latest := func(x domain.Artifact) string { return domain.Latest(v.Versions, x) }
 	cur := latest(t)
+	if t == domain.Code {
+		current, _ := domain.LatestVersion(v.Versions, t)
+		if (in.FromCode == nil && current.St == domain.StDraft) || (in.FromCode != nil && *in.FromCode != cur) {
+			return fmt.Errorf("%w：请提供当前代码版本，刷新后重新编辑", errSpecConflict)
+		}
+	}
 	nv, err := domain.NextVersion(cur)
 	if err != nil {
 		return fmt.Errorf("%w：%v", errBadRequest, err)

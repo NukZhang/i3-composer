@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/zhangkun/i3-composer/internal/domain"
@@ -22,6 +23,121 @@ type SpecCommit struct {
 	Revision     int                    `json:"revision"`
 	Architecture string                 `json:"architecture,omitempty"`
 	Structure    *domain.StructureCheck `json:"structure,omitempty"`
+	BaseCommit   string                 `json:"baseCommit,omitempty"`
+	CodeChange   *domain.CodeChange     `json:"codeChange,omitempty"`
+}
+
+func (v *View) SpecBase(commit string) (domain.SpecDelivery, bool) {
+	if state, ok := v.specBases[commit]; ok {
+		return state, state.Spec.Entity != ""
+	}
+	// 普通文档交付有时重接版本引用。内容保持一致时，当前 HEAD 仍可接续原规格。
+	var current *domain.Commit
+	for i := range v.Commits {
+		candidate := &v.Commits[i]
+		if current == nil {
+			if candidate.No == commit {
+				current = candidate
+			}
+			continue
+		}
+		if state, ok := v.specBases[candidate.No]; ok && state.Spec.Entity != "" {
+			code, _ := domain.Find(v.Versions, domain.Code, current.Tree[domain.Code])
+			olderCode, _ := domain.Find(v.Versions, domain.Code, candidate.Tree[domain.Code])
+			at, _ := domain.Find(v.Versions, domain.AT, current.Tree[domain.AT])
+			olderAT, _ := domain.Find(v.Versions, domain.AT, candidate.Tree[domain.AT])
+			if len(code.Files) > 0 && maps.Equal(code.Files, olderCode.Files) && at.V != "" && olderAT.V != "" && at.MD == olderAT.MD {
+				return state, true
+			}
+			return domain.SpecDelivery{}, false
+		}
+	}
+	return domain.SpecDelivery{}, false
+}
+
+// SpecDescendsFrom 沿批准过的规格基线向后查。内容相同的普通文档提交可接续同一条链。
+func (v *View) SpecDescendsFrom(commit, earlier string) bool {
+	if earlier == "" || commit == earlier {
+		return false
+	}
+	seen := make(map[string]bool)
+	for commit != "" && !seen[commit] {
+		seen[commit] = true
+		link, direct := v.SpecCommits[commit]
+		if direct {
+			commit = link.BaseCommit
+		} else if state, ok := v.SpecBase(commit); ok {
+			commit = state.Commit
+		} else {
+			return false
+		}
+		if commit == earlier {
+			return true
+		}
+	}
+	return false
+}
+
+// CodeBaseline 从 HEAD 与最新草稿分别读取版本。提交有明确选择后才允许推进它们。
+func (v *View) CodeBaseline() (commit, code, draft string) {
+	if len(v.Commits) != 0 {
+		commit = v.Commits[0].No
+		code = v.Commits[0].Tree[domain.Code]
+	}
+	if current, ok := domain.LatestVersion(v.Versions, domain.Code); ok && current.St == domain.StDraft {
+		draft = current.V
+	}
+	return
+}
+
+func (v *View) CodeBaseMatches(state domain.SpecDelivery) bool {
+	commit, code, draft := v.CodeBaseline()
+	return state.BaseCommit == commit && state.CodeChange != nil &&
+		state.CodeChange.Code == code && state.CodeChange.Draft == draft
+}
+
+func (v *View) RepairFailureCurrent(item *Item) bool {
+	if item.Repair == nil || item.Repair.DecisionSeq == 0 {
+		return false
+	}
+	decision := v.checkDecisions[item.Repair.Check]
+	if decision.seq != item.Repair.DecisionSeq || decision.lastFailure != item.Repair.DecisionSeq {
+		return false
+	}
+	for _, check := range v.Checks {
+		if check.ID == item.Repair.Check {
+			return check.ST != domain.CheckPass
+		}
+	}
+	return false
+}
+
+func (v *View) HasUnconfirmedRepairDraft() bool {
+	_, code, draft := v.CodeBaseline()
+	working, ok := domain.Find(v.Versions, domain.Code, draft)
+	if !ok || working.Source != domain.SourceManual {
+		return false
+	}
+	head, _ := domain.Find(v.Versions, domain.Code, code)
+	if maps.Equal(head.Files, working.Files) {
+		return false
+	}
+	for _, item := range v.Items {
+		if item.Repair != nil && item.Repair.PatchRequired && v.RepairFailureCurrent(item) &&
+			(item.SpecDelivery == nil || item.SpecDelivery.Stage != domain.SpecVerified) {
+			return true
+		}
+	}
+	return false
+}
+
+func (v *View) HasOtherDrafts() bool {
+	for _, draft := range domain.Drafts(v.Versions) {
+		if draft.T != domain.Code {
+			return true
+		}
+	}
+	return false
 }
 
 func (v *View) StructureGate(commit string) domain.Gate {

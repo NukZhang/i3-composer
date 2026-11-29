@@ -87,6 +87,24 @@ func TestFilesBuildsServiceFromChangedRules(t *testing.T) {
 	checkRecord(t, request(t, http.MethodGet, base+"/records/"+newRecord.ID, "", http.StatusOK), newRecord.ID, newFields)
 }
 
+func TestMergeGeneratedUpdatesRulesAndPreservesExistingFiles(t *testing.T) {
+	before := generate(t, visitorSpec("访客", "承包商"))
+	after := generate(t, visitorSpec("承包商", "访客"))
+	current := maps.Clone(before)
+	current["internal/httpapi/handler.go"] += "// 人工维护\n"
+	current["notes.md"] = "人工说明"
+	got, err := MergeGenerated(current, before, after)
+	if err != nil || got["internal/domain/schema.go"] != after["internal/domain/schema.go"] ||
+		got["internal/httpapi/scenarios_test.go"] != after["internal/httpapi/scenarios_test.go"] ||
+		got["internal/httpapi/handler.go"] != current["internal/httpapi/handler.go"] || got["notes.md"] != "人工说明" {
+		t.Fatalf("应只更新规则与场景文件，保留人工文件，error=%v", err)
+	}
+	current["internal/domain/schema.go"] += "// 人工规则\n"
+	if got, err := MergeGenerated(current, before, after); got != nil || err == nil || !strings.Contains(err.Error(), "internal/domain/schema.go") {
+		t.Fatalf("重叠的人工修改应报告文件冲突：%v", err)
+	}
+}
+
 func TestGoStructureChecksDependencyAndRepositoryBoundaries(t *testing.T) {
 	spec := visitorSpec("访客", "承包商")
 	first := generate(t, spec)

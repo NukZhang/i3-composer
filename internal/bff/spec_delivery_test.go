@@ -239,8 +239,13 @@ func TestSpecDeliveryReturnAndReviseKeepsUnsupportedStorageBlocked(t *testing.T)
 
 func TestSpecDeliveryReopenResetsRoundAndUsesLatestBaseline(t *testing.T) {
 	h := newPilot(t)
-	commit := domain.Commit{No: "1.0.1"}
-	if _, err := h.st.Append(t.Context(), "fee", store.FactCommitCreated, "i3-pipeline", commit); err != nil {
+	commit := domain.Commit{No: "1.0.1", Tree: domain.Tree{domain.Code: "1.0.1"}}
+	baseline := domain.SpecDelivery{Round: 1, Revision: 3, Stage: domain.SpecRunning, ApprovedRevision: 2,
+		Spec: pilotSpec(), Architecture: domain.GoLayeredV1}
+	pilotWorkflowState(t, h, baseline)
+	if _, err := h.st.Append(t.Context(), "fee", store.FactCommitCreated, "i3-pipeline", store.CommitCreated{
+		Commit: commit, Spec: &store.SpecCommit{ItemID: "US-01", Round: 1, Revision: 2, Architecture: domain.GoLayeredV1},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	pilotWorkflowState(t, h, domain.SpecDelivery{Round: 1, Revision: 5, Stage: domain.SpecVerified,
@@ -255,8 +260,12 @@ func TestSpecDeliveryReopenResetsRoundAndUsesLatestBaseline(t *testing.T) {
 	review.Stage = domain.SpecReview
 	review.Docs.Plan = "第二轮方案"
 	pilotWorkflowState(t, h, review)
-	out = pilotAction(t, h, RoleDA, http.StatusOK, "approve", 6, nil)
-	if out.Current == nil || out.Current.BaseCommit != "1.0.1" {
+	pilotAction(t, h, RoleDA, http.StatusConflict, "approve", 6, nil)
+	out = pilotAction(t, h, RoleDA, http.StatusOK, "approve", 6, map[string]any{
+		"codeMode": "increment", "base": map[string]string{"commit": "1.0.1", "code": "1.0.1"},
+	})
+	if out.Current == nil || out.Current.BaseCommit != "1.0.1" || out.Current.CodeChange == nil ||
+		out.Current.CodeChange.Code != "1.0.1" || out.Current.CodeChange.Mode != domain.CodeIncrement {
 		t.Fatalf("确认没有固定最新基线: %+v", out.Current)
 	}
 }

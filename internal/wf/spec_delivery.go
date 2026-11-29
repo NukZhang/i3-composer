@@ -96,9 +96,16 @@ func (a *Activities) AdvanceSpec(ctx context.Context, in StepInput) (StepResult,
 		if state.Revision != start.Revision || state.Instance != "" {
 			return StepResult{Detail: "规格输入已更新，请重新发起"}, nil
 		}
-		state, err = domain.PrepareSpecDelivery(state, item.Title, item.Accept)
-		if err != nil {
-			return StepResult{}, err
+		if state.CodeChange != nil && state.CodeChange.Mode == domain.CodeRepair {
+			if !v.CodeBaseMatches(state) || !v.RepairFailureCurrent(item) {
+				return StepResult{Detail: "HEAD、补丁草稿或失败判定变化，请重新确认补丁"}, nil
+			}
+			state.Stage, state.ApprovedRevision = domain.SpecRunning, state.Revision
+		} else {
+			state, err = domain.PrepareSpecDelivery(state, item.Title, item.Accept)
+			if err != nil {
+				return StepResult{}, err
+			}
 		}
 		state.Instance, state.Revision = start.Instance, state.Revision+1
 		before := []store.PendingFact{
@@ -155,7 +162,7 @@ func specHeadMatches(v *store.View, in StepInput, state *domain.SpecDelivery) bo
 	head := v.Commits[0]
 	link := v.SpecCommits[head.No]
 	return link.ItemID == in.ItemID && link.Round == state.Round && link.Revision == state.ApprovedRevision &&
-		maps.Equal(head.Tree, state.Tree) && maps.Equal(latestTree(v), state.Tree)
+		maps.Equal(head.Tree, state.Tree) && maps.Equal(specWorkingTree(v, state), state.Tree)
 }
 
 func specMissingTests(state *domain.SpecDelivery, passed []string) []string {
@@ -187,22 +194,33 @@ func (a *Activities) generateSpecArtifacts(ctx context.Context, in StepInput, v 
 		res.OK, res.Detail = true, "规格制品已生成"
 		return res, nil
 	}
-	tree := latestTree(v)
-	for _, t := range domain.Order {
-		cur, _ := domain.LatestVersion(v.Versions, t)
-		if keepManualContent(cur) {
-			res.Detail = fmt.Sprintf("已有人工维护的 %s %s，规格生成已暂停", t, cur.V)
-			return res, nil
-		}
-	}
-	if a.D.GenSpecCode == nil {
-		res.Detail = "未接入规格代码生成器"
+	item := v.Items[in.ItemID]
+	if isRepairPatch(prior) && !v.RepairFailureCurrent(item) {
+		res.Detail = "验收失败判定已变化，请重新确认补丁"
 		return res, nil
 	}
-	files, err := a.D.GenSpecCode(prior.Spec, prior.Architecture)
+	if prior.CodeChange != nil && !v.CodeBaseMatches(*prior) {
+		res.Detail = "HEAD 或代码草稿已变化，请重新确认代码基线"
+		return res, nil
+	}
+	files, err := a.specCode(v, *prior)
 	if err != nil {
-		res.Detail = "规格无法生成实现：" + err.Error()
+		res.Detail = err.Error()
 		return res, nil
+	}
+	tree := specWorkingTree(v, prior)
+	artifacts := domain.Order
+	repair := isRepairPatch(prior)
+	if repair {
+		artifacts = []domain.Artifact{domain.Code}
+	} else {
+		for _, t := range domain.Order {
+			cur, _ := domain.LatestVersion(v.Versions, t)
+			if keepManualContent(cur) && (t != domain.Code || prior.CodeChange == nil) {
+				res.Detail = fmt.Sprintf("已有人工维护的 %s %s，规格生成已暂停", t, cur.V)
+				return res, nil
+			}
+		}
 	}
 	if len(files) == 0 {
 		res.Detail = "生成器没有输出代码文件"
@@ -214,7 +232,7 @@ func (a *Activities) generateSpecArtifacts(ctx context.Context, in StepInput, v 
 		domain.Backlog: prior.Docs.Tasks,
 	}
 	batch := make([]store.PendingFact, 0, len(domain.Order)+1)
-	for _, t := range domain.Order {
+	for _, t := range artifacts {
 		nv, err := domain.NextVersion(tree[t])
 		if err != nil {
 			return res, err
@@ -224,6 +242,9 @@ func (a *Activities) generateSpecArtifacts(ctx context.Context, in StepInput, v 
 			St: domain.StDraft, Note: trimTitle(in.Title), MD: docs[t]}
 		if t == domain.Code {
 			ver.Files = files
+			if prior.CodeChange != nil && prior.CodeChange.Mode != domain.CodeIncrement {
+				ver.Source = domain.SourceManual
+			}
 		}
 		tree[t] = nv
 		batch = append(batch, store.PendingFact{Type: store.FactArtifactDrafted, Payload: ver})
@@ -232,6 +253,16 @@ func (a *Activities) generateSpecArtifacts(ctx context.Context, in StepInput, v 
 		Payload: map[string]any{"id": in.ItemID, "step": in.Step, "at": stamp()}})
 	state := *prior
 	state.Tree, state.Revision = tree, state.Revision+1
+	if prior.CodeChange != nil {
+		change := *prior.CodeChange
+		before, _ := domain.Find(v.Versions, domain.Code, change.Code)
+		change.Paths = domain.FileChanges(before.Files, files)
+		if repair && len(change.Paths) == 0 {
+			res.Detail = "补丁没有改变当前提交的代码文件"
+			return res, nil
+		}
+		state.CodeChange = &change
+	}
 	if err := a.appendSpec(ctx, in, v.Seq, "artifacts", state, batch...); err != nil {
 		return res, err
 	}

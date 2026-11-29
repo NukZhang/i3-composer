@@ -431,9 +431,9 @@ func (s *Server) checkDecide(w http.ResponseWriter, r *http.Request, c reqCtx) e
 		return err
 	}
 	commit := ""
+	kind := domain.ParseKind(v.Kind)
 	if len(v.Commits) > 0 {
 		// 老单元的构成可能只在登记表里，与验证页和打 tag 一样以登记为准。
-		kind := domain.ParseKind(v.Kind)
 		for _, u := range units.Units {
 			if u.ID == c.PBC {
 				kind = domain.ParseKind(u.Kind)
@@ -478,7 +478,8 @@ func (s *Server) checkDecide(w http.ResponseWriter, r *http.Request, c reqCtx) e
 			ID: id, Title: "修复：" + in.Title, PT: 2, St: "todo", Owner: "—", Kind: "Story",
 			PBC: c.PBC, Type: "defect", Mode: "fast", Env: "test", Run: "idea",
 			By: string(c.Role), At: now,
-			Repair: &store.RepairRef{Defect: bug.ID, Check: cur.ID, Commit: commit, DecisionSeq: v.Seq + 1},
+			Repair: &store.RepairRef{Defect: bug.ID, Check: cur.ID, Commit: commit, DecisionSeq: v.Seq + 1,
+				PatchRequired: kind == domain.KindPBC && commit != ""},
 		}
 		inheritRepairInputs(&it, v, *cur)
 		typ, payload = store.FactItemCreated, it

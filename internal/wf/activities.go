@@ -167,7 +167,7 @@ func (a *Activities) verifySnapshot(ctx context.Context, in StepInput) (StepResu
 	p := map[string]any{"id": in.ItemID, "version": head.No}
 	if in.SpecStart != nil {
 		prior := activeSpec(v, in)
-		if !specHeadMatches(v, in, prior) || v.CheckCommit != head.No || len(v.Checks) != len(prior.Trace) ||
+		if !specHeadMatches(v, in, prior) || v.CheckCommit != head.No || !specChecksMatch(prior, v.Checks) ||
 			v.Test.ItemID != in.ItemID || len(specMissingTests(prior, v.Test.Passed)) != 0 {
 			return StepResult{Step: in.Step, Detail: "当前规格提交缺少对应的测试或验收证据"}, nil
 		}
@@ -479,10 +479,14 @@ func (a *Activities) Converge(ctx context.Context, in StepInput) (StepResult, er
 		}
 		if in.SpecStart != nil {
 			state := activeSpec(v, in)
-			if state == nil || !specBaseMatches(v, state) || !maps.Equal(state.Tree, latestTree(v)) || len(domain.Stale(v.Versions)) > 0 {
+			if state == nil || !specBaseMatches(v, state) || !maps.Equal(state.Tree, specWorkingTree(v, state)) ||
+				(!isRepairPatch(state) && len(domain.Stale(v.Versions)) > 0) {
 				return StepResult{Step: in.Step, Detail: "规格制品生成后工作区发生变化，请检查并重开"}, nil
 			}
 			return a.done(ctx, in, StepResult{OK: true, Step: in.Step, Detail: "规格制品的引用已收敛"})
+		}
+		if v.HasUnconfirmedRepairDraft() {
+			return StepResult{Step: in.Step, Detail: "待确认的修复代码草稿须从修复工作项交付"}, nil
 		}
 		input := generationInput(unit, in.Input, v.Items[in.ItemID])
 		stale := domain.Stale(v.Versions)
@@ -503,7 +507,8 @@ func (a *Activities) Converge(ctx context.Context, in StepInput) (StepResult, er
 			}
 			// 重算也要带真内容：否则重算出来的制品是空壳，
 			// 收敛之后的工作区反而比收敛前更假。
-			if prev, _ := domain.LatestVersion(v.Versions, s.T); keepManualContent(prev) || len(s.On) == 0 {
+			if prev, _ := domain.LatestVersion(v.Versions, s.T); keepManualContent(prev) || len(s.On) == 0 ||
+				keepSpecContent(v, in.Type, prev) {
 				ver.MD, ver.Files, ver.By, ver.Source = prev.MD, prev.Files, prev.By, prev.Source
 				ver.Note = "保留人工制品内容，按上游最新版本更新引用"
 			} else if a.D.Exec != nil {
@@ -604,14 +609,23 @@ func (a *Activities) Commit(ctx context.Context, in StepInput) (StepResult, erro
 			no := v.Commits[0].No
 			return a.done(ctx, in, StepResult{OK: true, Step: in.Step, CommitNo: no, Detail: "已提交 " + no})
 		}
-		if spec == nil || !specBaseMatches(v, spec) || !maps.Equal(spec.Tree, latestTree(v)) {
+		if spec == nil || !specBaseMatches(v, spec) || !maps.Equal(spec.Tree, specWorkingTree(v, spec)) {
 			return StepResult{Step: in.Step, Detail: "规格批准后的代码基线或制品发生变化"}, nil
 		}
+	} else if v.HasUnconfirmedRepairDraft() {
+		return StepResult{Step: in.Step, Detail: "待确认的修复代码草稿须从修复工作项交付"}, nil
 	}
-	if len(domain.Stale(v.Versions)) > 0 {
+	if !isRepairPatch(spec) && len(domain.Stale(v.Versions)) > 0 {
 		return StepResult{OK: false, Step: in.Step, Detail: "存在过期制品，不能提交"}, nil
 	}
 	drafts := domain.Drafts(v.Versions)
+	if isRepairPatch(spec) {
+		code, _ := domain.LatestVersion(v.Versions, domain.Code)
+		if code.St != domain.StDraft {
+			return StepResult{Step: in.Step, Detail: "本轮没有可提交的代码补丁"}, nil
+		}
+		drafts = []domain.Version{code}
+	}
 	if len(drafts) == 0 {
 		if spec != nil {
 			return StepResult{Step: in.Step, Detail: "本轮没有可提交的规格草稿"}, nil
@@ -619,7 +633,7 @@ func (a *Activities) Commit(ctx context.Context, in StepInput) (StepResult, erro
 		return a.done(ctx, in, StepResult{OK: true, Step: in.Step, Detail: "工作区无变更，沿用 HEAD"})
 	}
 
-	tree := latestTree(v)
+	tree := specWorkingTree(v, spec)
 	no := nextCommitNo(v.Commits)
 	// 提交前用 domain 的闸校验「引用闭合」，不闭合直接拒绝。
 	// 视觉比对没接：传 nil（这条判不了），这里也只看 gates[0]。
@@ -636,19 +650,28 @@ func (a *Activities) Commit(ctx context.Context, in StepInput) (StepResult, erro
 	}
 	payload := store.CommitCreated{Commit: c}
 	if spec != nil {
-		payload.Spec = &store.SpecCommit{ItemID: in.ItemID, Round: spec.Round, Revision: spec.ApprovedRevision}
+		payload.Spec = &store.SpecCommit{ItemID: in.ItemID, Round: spec.Round, Revision: spec.ApprovedRevision,
+			BaseCommit: spec.BaseCommit, CodeChange: spec.CodeChange}
 		payload.Spec.Architecture = spec.Architecture
 		if spec.Architecture == domain.GoLayeredV1 {
 			check := domain.CheckGoStructure(codeFiles(v, c))
 			payload.Spec.Structure = &check
 		}
 		payload.Checks = specChecks(spec.Spec)
+		if spec.CodeChange != nil && spec.CodeChange.Mode == domain.CodeRepair {
+			if !v.RepairFailureCurrent(v.Items[in.ItemID]) || v.CheckCommit != spec.BaseCommit || len(v.Checks) == 0 {
+				return StepResult{Step: in.Step, Detail: "原验收判定或清单已变化，不能提交修复"}, nil
+			}
+			payload.Checks = append([]domain.Check(nil), v.Checks...)
+			for i := range payload.Checks {
+				payload.Checks[i].Commit, payload.Checks[i].ST, payload.Checks[i].RetestItem = "", domain.CheckTodo, ""
+			}
+		}
 	} else if domain.ParseKind(a.unitOf(ctx, in.Input).Kind) != domain.KindAgent {
 		at, _ := domain.Find(v.Versions, domain.AT, tree[domain.AT])
 		if manualPlan(at) {
 			payload.Checks = domain.ChecksFromAT(at.MD)
-		} else if at.Source == domain.SourceSpecGenerated && len(v.Commits) != 0 &&
-			v.Commits[0].Tree[domain.AT] == at.V && v.CheckCommit == v.Commits[0].No {
+		} else if sameCommittedSpecAcceptance(v, at) {
 			payload.Checks = append([]domain.Check(nil), v.Checks...)
 			for i := range payload.Checks {
 				c := &payload.Checks[i]
@@ -752,8 +775,12 @@ func (a *Activities) Test(ctx context.Context, in StepInput) (StepResult, error)
 		p["scope"] = res.Scope
 	}
 	var cond []store.AppendCondition
-	if spec != nil {
+	// 文档收尾也要核对保留下来的业务场景，验证页使用新 HEAD 的测试证据。
+	_, hasSpecBase := v.SpecBase(head.No)
+	if spec != nil || hasSpecBase {
 		p["passed"] = res.Passed
+	}
+	if spec != nil {
 		cond = append(cond, store.AppendCondition{AfterSeq: v.Seq})
 	}
 	if _, err := a.logOf(in.Input).AppendOp(ctx, in.PBC, in.OpID+"/test", store.FactTestRun, "x-qa", p, cond...); err != nil {
