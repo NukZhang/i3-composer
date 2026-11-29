@@ -318,7 +318,7 @@ func TestAgentPublishRefusesBelowThreshold(t *testing.T) {
 func TestAgentRolloutIsStepwise(t *testing.T) {
 	h := newHarness(t)
 	a := domain.Agent{ID: "x-ok", Name: "ok", Ver: "1.0.0", Model: "m", Prompt: "p",
-		Tools: []string{"t"}, Stages: []string{"done", "done", "done", "done", "done"}, Eval: [2]int{10, 10}}
+		Flow: qcFlow(), Tools: []string{"session.read"}, Stages: []string{"done", "done", "done", "done", "done"}, Eval: [2]int{10, 10}}
 	seedAgent(t, h.st, a, 10, 10)
 	if resp, _ := h.do(t, http.MethodPost, "/api/agents/x-ok/publish", nil, RoleSA); resp.StatusCode != http.StatusAccepted {
 		t.Fatalf("发布应 202，实际 %d", resp.StatusCode)

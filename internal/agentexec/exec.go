@@ -401,7 +401,7 @@ func (e *Exec) runTool(tool string, cfg map[string]any, input map[string]any, va
 func (e *Exec) decide(a *domain.Agent, n *domain.FlowNode, input map[string]any, vars map[string]any, outs map[string]map[string]any) map[string]any {
 	prompt, _ := n.Cfg["prompt"].(string)
 	switch a.ID {
-	case "x-qc":
+	case "x-qc", "qa-agent":
 		text := stringFrom(vars, "customerText", "sessionText")
 		reply := stringFrom(vars, "agentText")
 		hits := theCorpus.judge(text + " " + reply)
@@ -423,7 +423,7 @@ func (e *Exec) decide(a *domain.Agent, n *domain.FlowNode, input map[string]any,
 			"prompt":    prompt,
 		}
 
-	case "x-dun":
+	case "x-dun", "dun-agent":
 		amount := floatFrom(vars, "amount")
 		days := intFrom(vars, "overdueDays")
 		attempt := intFrom(vars, "attempt")

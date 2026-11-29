@@ -126,15 +126,16 @@ function check(name, ok, detail) {
   }
   const publishedState = await page.request.get(BASE + '/api/agents/qa-agent').then((r) => r.json());
   const published = await releaseCard.getByText(/已注册 agent\/qa-agent/).innerText();
-  check('1 已发布的 Agent 显示账本档位并标明未接分流（#30）',
+  check('1 已发布的 Agent 显示账本档位和业务入口状态（#30）',
     publishedState.published && publishedState.rollout === 10 &&
-    published.includes(`灰度档位 ${publishedState.rollout}%（未接流量分流）`), published);
+    published.includes(`灰度档位 ${publishedState.rollout}%`) &&
+    published.includes(publishedState.invokeEnabled ? 'invoke 按会话分流' : '业务入口未启用'), published);
 
   await page.locator('.sidebar .trow').filter({ hasText: '技术架构' }).click();
   await page.getByRole('heading', { name: '技术架构', exact: true }).waitFor();
   const rolloutRows = await page.getByRole('row').filter({ hasText: /Agent.*灰度/ }).allTextContents();
-  check('1 技术架构标明 Agent 灰度只记录档位（#30）',
-    rolloutRows.some((row) => row.includes('仅记录档位，未接流量分流') && !row.includes('已实现')), rolloutRows);
+  check('1 技术架构标明 Agent 业务调用按会话分流（#30）',
+    rolloutRows.some((row) => row.includes('业务调用按会话分流') && row.includes('/invoke')), rolloutRows);
 
   // ---- 2. Agent 单元的构建页 = 编排工作台 ----
   // 编排与构建是 DA 的活：先切角色（会话由服务端签发，前端改不动权限）。
@@ -471,7 +472,8 @@ function check(name, ok, detail) {
   const registered = await releaseCard.getByText(/已注册 agent\/qa-agent/).innerText();
   check('9 新构建的版本号和既有的 Agent 注册档位分别显示（#30）',
     rebuiltLine.includes('v' + afterBuild.ver) && !/已注册|灰度档位/.test(rebuiltLine) &&
-    registered.includes('灰度档位 10%（未接流量分流）'), { rebuiltLine, registered });
+    registered.includes(`v${publishedState.ver}`) && registered.includes('灰度档位 10%') &&
+    registered.includes(publishedState.invokeEnabled ? 'invoke 按会话分流' : '业务入口未启用'), { rebuiltLine, registered });
   await page.locator('.ptab').filter({ hasText: '构建' }).click();
 
   // ---- 10. 工具白名单：编排越界 → 闸红 / 试跑留痕 / 对话拒绝 ----

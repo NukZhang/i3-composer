@@ -498,8 +498,15 @@ func nextBRDVersion(cur *store.BRDView) string {
 
 type agentView struct {
 	*domain.Agent
-	Gates []domain.Gate `json:"gates"`
-	Units []string      `json:"units,omitempty"`
+	Gates         []domain.Gate      `json:"gates"`
+	Units         []string           `json:"units,omitempty"`
+	Traffic       store.AgentTraffic `json:"traffic"`
+	InvokeEnabled bool               `json:"invokeEnabled"`
+}
+
+func (s *Server) agentDTO(av *store.AgentsView, a *domain.Agent, units []string) agentView {
+	return agentView{Agent: a, Gates: domain.AgentGates(a), Units: units,
+		Traffic: av.Traffic[a.ID], InvokeEnabled: len(s.agentInvokeDigest) != 0 && s.Exec != nil}
 }
 
 func (s *Server) agents(w http.ResponseWriter, r *http.Request, c reqCtx) error {
@@ -523,7 +530,7 @@ func (s *Server) agents(w http.ResponseWriter, r *http.Request, c reqCtx) error 
 		if a == nil {
 			continue
 		}
-		out = append(out, agentView{Agent: a, Gates: domain.AgentGates(a), Units: refs[id]})
+		out = append(out, s.agentDTO(av, a, refs[id]))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"agents": out})
 	return nil
@@ -548,7 +555,7 @@ func (s *Server) agent(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 			refs = append(refs, u.ID)
 		}
 	}
-	writeJSON(w, http.StatusOK, agentView{Agent: a, Gates: domain.AgentGates(a), Units: refs})
+	writeJSON(w, http.StatusOK, s.agentDTO(av, a, refs))
 	return nil
 }
 
@@ -668,10 +675,19 @@ func (s *Server) agentPublish(w http.ResponseWriter, r *http.Request, c reqCtx) 
 		return fmt.Errorf("%w：Agent 四闸未过：%s", errBadRequest, strings.Join(bad, "、"))
 	}
 	a.EnsureDigest()
+	traffic := av.Traffic[a.ID]
+	active := traffic.Candidate
+	if active == nil {
+		active = traffic.Previous
+	}
+	if active != nil && active.Runnable && a.Digest == active.Digest {
+		writeJSON(w, http.StatusAccepted, map[string]any{"id": a.ID, "ver": active.Version, "digest": active.Digest})
+		return nil
+	}
 	if _, err := s.Log.Append(r.Context(), agentsLog, store.FactAgentPublish, c.Role.String(), map[string]any{
 		"agentId": a.ID, "ver": a.Ver, "digest": a.Digest, "tag": "v" + a.Ver,
 		"at": time.Now().Format("01-02 15:04"),
-	}); err != nil {
+	}, store.AppendCondition{AfterSeq: av.Seq}); err != nil {
 		return err
 	}
 	s.publish(agentsLog, "agent.published", map[string]any{"id": a.ID, "ver": a.Ver})
@@ -698,8 +714,9 @@ func (s *Server) agentRollout(w http.ResponseWriter, r *http.Request, c reqCtx) 
 	if a == nil {
 		return fmt.Errorf("%w：Agent %s", errNotFound, c.ItemID)
 	}
-	if !a.Published {
-		return fmt.Errorf("%w：%s 尚未发布，不能放量", errBadRequest, a.ID)
+	traffic := av.Traffic[a.ID]
+	if traffic.Candidate == nil || !traffic.Candidate.Runnable {
+		return fmt.Errorf("%w：%s 没有可执行的候选版本", errBadRequest, a.ID)
 	}
 	if in.Pct != 10 && in.Pct != 50 && in.Pct != 100 {
 		return fmt.Errorf("%w：放量档位只能是 10 / 50 / 100", errBadRequest)
@@ -714,8 +731,8 @@ func (s *Server) agentRollout(w http.ResponseWriter, r *http.Request, c reqCtx) 
 		return fmt.Errorf("%w：首发只能从 10%% 开始", errBadRequest)
 	}
 	if _, err := s.Log.Append(r.Context(), agentsLog, store.FactAgentRollout, c.Role.String(), map[string]any{
-		"agentId": a.ID, "pct": in.Pct,
-	}); err != nil {
+		"agentId": a.ID, "pct": in.Pct, "publishSeq": traffic.Candidate.PublishSeq,
+	}, store.AppendCondition{AfterSeq: av.Seq}); err != nil {
 		return err
 	}
 	s.publish(agentsLog, "agent.rollout", map[string]any{"id": a.ID, "pct": in.Pct})
@@ -723,7 +740,7 @@ func (s *Server) agentRollout(w http.ResponseWriter, r *http.Request, c reqCtx) 
 	return nil
 }
 
-// agentRollback 回滚到上一版：流量归零，版本指针回到上一个已发布版本。
+// agentRollback 撤下当前候选，恢复上一个可执行发布版本。
 func (s *Server) agentRollback(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	if err := Require(c.Role, ActDeploy); err != nil {
 		return err
@@ -736,19 +753,17 @@ func (s *Server) agentRollback(w http.ResponseWriter, r *http.Request, c reqCtx)
 	if a == nil {
 		return fmt.Errorf("%w：Agent %s", errNotFound, c.ItemID)
 	}
-	if !a.Published {
-		return fmt.Errorf("%w：%s 尚未发布，没有可回滚的版本", errBadRequest, a.ID)
+	traffic := av.Traffic[a.ID]
+	if traffic.Candidate == nil {
+		return fmt.Errorf("%w：%s 没有可回滚的发布版本", errBadRequest, a.ID)
 	}
 	to := ""
-	for _, r := range a.Runs {
-		if r.Ver != a.Ver {
-			to = r.Ver
-			break
-		}
+	if traffic.Previous != nil {
+		to = traffic.Previous.Version
 	}
 	if _, err := s.Log.Append(r.Context(), agentsLog, store.FactAgentRollback, c.Role.String(), map[string]any{
-		"agentId": a.ID, "to": to,
-	}); err != nil {
+		"agentId": a.ID, "to": to, "publishSeq": traffic.Candidate.PublishSeq,
+	}, store.AppendCondition{AfterSeq: av.Seq}); err != nil {
 		return err
 	}
 	s.publish(agentsLog, "agent.rollback", map[string]any{"id": a.ID, "to": to})
@@ -799,6 +814,9 @@ func (s *Server) svcVerify(w http.ResponseWriter, r *http.Request, c reqCtx) err
 // 那会占住 refresh，切角色后权限位要等它跑完才更新（#46）。
 // 不带 limit 仍然回全量（验收脚本核对账本用）。
 func (s *Server) facts(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	if c.PBC == agentInvocationsLog && !s.agentCaller(r) {
+		return ErrForbidden
+	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	facts, err := s.Log.Load(r.Context(), c.PBC)
 	if err != nil {
@@ -818,6 +836,9 @@ func (s *Server) facts(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 					m["queries"] = q
 				}
 			}
+		}
+		if f.Type == store.FactAgentInvocation {
+			m["decision"] = factScalars(f.Payload)
 		}
 		out = append(out, m)
 	}

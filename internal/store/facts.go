@@ -60,15 +60,16 @@ const (
 	// v2.3：交付单元、BRD、服务验收与 Agent 生命周期。
 	// Agent 的定义与评测走独立的 agent 日志（见 ProjectAgents），
 	// 因为它属于「数字员工」而不是某个 PBC。
-	FactUnitCreated   = "unit.created"
-	FactBRDSaved      = "brd.saved"
-	FactSvcVerified   = "svc.verified"
-	FactAgentDefined  = "agent.defined"
-	FactAgentEvalRun  = "agent.eval.run"
-	FactAgentPublish  = "agent.published"
-	FactAgentRollout  = "agent.rollout"
-	FactAgentRollback = "agent.rollback"
-	FactAgentBaseline = "agent.baseline"
+	FactUnitCreated     = "unit.created"
+	FactBRDSaved        = "brd.saved"
+	FactSvcVerified     = "svc.verified"
+	FactAgentDefined    = "agent.defined"
+	FactAgentEvalRun    = "agent.eval.run"
+	FactAgentPublish    = "agent.published"
+	FactAgentRollout    = "agent.rollout"
+	FactAgentRollback   = "agent.rollback"
+	FactAgentBaseline   = "agent.baseline"
+	FactAgentInvocation = "agent.invoke.routed"
 
 	// v2.6：Agent 编排（流程图）、构建、试跑与「沉淀为评测用例」。
 	// 编排改了但没构建，digest 就对不上——gate 会红，旧评测也不能给新版本背书。
@@ -214,7 +215,7 @@ func shortHash(hash string) string {
 }
 
 // Ensure 建日志。head 写成 seq=0 的空游标，目的是让之后的 Append 有 etag 可用——
-// etag 为空的写入在 first-write-wins 下没有前置条件，并发时会互相覆盖。
+// Redis 的 first-write 与 ETag 0 保证多实例只创建一次空游标。
 // 已存在则原样返回，可重复调用。
 func (s *Store) Ensure(ctx context.Context, pbc string) error {
 	_, etag, err := s.c.GetState(ctx, s.state, s.headKey(pbc))
@@ -233,7 +234,11 @@ func (s *Store) Ensure(ctx context.Context, pbc string) error {
 	if etag != "" {
 		return nil
 	}
-	_, err = s.c.SetState(ctx, s.state, s.headKey(pbc), head{Seq: 0, Hash: ""}, "")
+	_, err = s.c.SetState(ctx, s.state, s.headKey(pbc), head{Seq: 0, Hash: ""}, "0")
+	if errors.Is(err, dapr.ErrConflict) {
+		// 另一个实例已创建游标。它可能已追加事实，不能再写空游标。
+		return nil
+	}
 	return err
 }
 

@@ -562,7 +562,8 @@ func seedAgents(ctx context.Context, log *store.Store) error {
 			return err
 		}
 	}
-	if old := av.Agents["x-ops"]; old == nil || !old.Published {
+	// 有发布生命周期事实时保留用户状态，停用的版本不能因重启再次上线。
+	if old := av.Agents["x-ops"]; old == nil || (!old.Published && av.Traffic["x-ops"].PolicySeq == 0) {
 		if _, err := log.AppendOp(ctx, "agents", "seed/v26/agent/x-ops/publish", store.FactAgentPublish, ActorSeed,
 			map[string]any{"agentId": "x-ops", "ver": "1.2.1", "digest": agentDigestOf(as, "x-ops"), "tag": "v1.2.1"}); err != nil {
 			return err
