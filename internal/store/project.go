@@ -119,7 +119,8 @@ type Deploy struct {
 	Env    string `json:"env,omitempty"`
 	Status string `json:"status"`
 	// Batch 是落下这条部署的批次号：让每条部署都能被某个批次认领（#41）。
-	Batch string `json:"batch,omitempty"`
+	Batch     string `json:"batch,omitempty"`
+	RuntimeID string `json:"runtimeId,omitempty"`
 	// Reason 是回退原因（deploy.rolledback 之后才有）：让人知道这条部署为什么不算数了。
 	Reason string `json:"reason,omitempty"`
 }

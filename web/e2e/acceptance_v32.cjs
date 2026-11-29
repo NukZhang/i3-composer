@@ -373,8 +373,11 @@ async function requireSeedLedger() {
     && st.test.total > 0 && st.test.pass === st.test.total && /^sha256:[0-9a-f]{64}$/.test(head.digest);
   await role('BA');
   const verifyStage = page.locator('.stage');
-  check('7 通用 PBC 显示当前验收项和可用操作说明，不显示缴费单演示',
-    await verifyStage.getByText('当前单元未接入可操作的业务制品', { exact: false }).isVisible()
+  const testApp = verifyStage.getByRole('region', { name: 'test 业务应用' });
+  check('7 通用 PBC 仅有脚手架时显示待验原因和验收项，隐藏业务入口和缴费单演示',
+    await testApp.getByText('待验提交尚无通过机器测试的业务构建').isVisible()
+      && await testApp.getByRole('button', { name: '启动 test 实例' }).count() === 0
+      && await testApp.getByRole('link', { name: '打开 test 业务页面' }).count() === 0
       && await verifyStage.locator('.ac-chip').filter({ hasText: 'AT-01' }).isVisible()
       && await verifyStage.getByRole('button', { name: '批量生成缴费单' }).count() === 0);
   const openBug = verifyStage.getByRole('button', { name: '不提过' });

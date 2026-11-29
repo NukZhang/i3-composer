@@ -116,7 +116,7 @@ func (s *Server) admitInputs(w http.ResponseWriter, r *http.Request, c reqCtx) e
 		if err := explicitSpecScope(r); err != nil {
 			return err
 		}
-		if err := s.requireSpecRole(r, c.Role, ActBacklog); err != nil {
+		if err := s.requireSignedRole(r, c.Role, ActBacklog); err != nil {
 			return err
 		}
 		if it.Tag != "" || it.Run == "failed" || it.Run == "tagged" || it.Run == "published" || specCommitTagged(v, state.Commit) {

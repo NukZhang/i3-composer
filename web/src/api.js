@@ -104,6 +104,7 @@ export const api = {
       body: JSON.stringify(body || {}),
     }),
   createUnit: (body) => request('/api/units', { method: 'POST', body: JSON.stringify(body) }),
+  startPBCTest: (path) => request(path, { method: 'POST' }),
   materialPreview: (id) => request('/api/units/' + encodeURIComponent(id) + '/material-preview', { method: 'POST' }),
   specPreview: (id, body) =>
     request('/api/units/' + encodeURIComponent(id) + '/spec-preview', { method: 'POST', body: JSON.stringify(body) }),

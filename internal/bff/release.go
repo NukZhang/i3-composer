@@ -247,10 +247,12 @@ func (s *Server) orch(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 		return err
 	}
 	out := orchView{Proj: proj, Envs: ReleaseEnvs}
+	byID := map[string]store.Unit{}
 	for _, u := range uv.Units {
 		if u.Proj != proj {
 			continue
 		}
+		byID[u.ID] = u
 		v, err := s.load(r, u.ID)
 		if err != nil {
 			return err
@@ -282,7 +284,7 @@ func (s *Server) orch(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	}
 	for _, b := range rv.Batches {
 		if b.Proj == proj {
-			out.Batches = append(out.Batches, s.releaseBatchView(b))
+			out.Batches = append(out.Batches, s.releaseBatchView(r, b, byID))
 		}
 	}
 	// 每个批次带一句「进程还在不在」：#29 的现象是旧批次仍显示「已上线」而地址已经死了。
@@ -546,7 +548,7 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 		l.Status = "lost"
 	}
 	s.publish("releases", "release.batch.created", map[string]any{"id": id, "proj": proj})
-	writeJSON(w, http.StatusCreated, s.releaseBatchView(b))
+	writeJSON(w, http.StatusCreated, s.releaseBatchView(r, b, byID))
 	return nil
 }
 

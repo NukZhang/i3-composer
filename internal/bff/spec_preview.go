@@ -67,7 +67,7 @@ var specRecordID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 
 // specPreview 仅执行验收提交已生成的两种业务操作。调用方不提供目标主机或任意路径。
 func (s *Server) specPreview(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := s.requireSpecRole(r, c.Role, ActAcceptAT); err != nil {
+	if err := s.requireSignedRole(r, c.Role, ActAcceptAT); err != nil {
 		return err
 	}
 	id := r.PathValue("id")
@@ -108,8 +108,8 @@ func (s *Server) specPreview(w http.ResponseWriter, r *http.Request, c reqCtx) e
 	if s.Pipe == nil {
 		return fmt.Errorf("执行侧未接入，无法启动测试实例")
 	}
-	s.materialPreviewMu.Lock()
-	defer s.materialPreviewMu.Unlock()
+	s.testRuntimeMu.Lock()
+	defer s.testRuntimeMu.Unlock()
 
 	v, err := s.load(r, id)
 	if err != nil {

@@ -15,7 +15,9 @@ import (
 
 type releaseUnitView struct {
 	store.ReleaseUnit
-	HealthURL string `json:"healthUrl,omitempty"`
+	HealthURL     string `json:"healthUrl,omitempty"`
+	BrowserURL    string `json:"browserUrl,omitempty"`
+	BrowserReason string `json:"browserReason,omitempty"`
 }
 
 type releaseBatchView struct {
@@ -23,13 +25,31 @@ type releaseBatchView struct {
 	Units []releaseUnitView `json:"units"`
 }
 
-func (s *Server) releaseBatchView(batch store.ReleaseBatch) releaseBatchView {
+func (s *Server) releaseBatchView(r *http.Request, batch store.ReleaseBatch, units map[string]store.Unit) releaseBatchView {
 	view := releaseBatchView{ReleaseBatch: batch, Units: make([]releaseUnitView, 0, len(batch.Units))}
 	for _, unit := range batch.Units {
 		entry := releaseUnitView{ReleaseUnit: unit}
-		if _, _, ok := s.releaseUnitRuntime(batch, unit); ok {
-			entry.HealthURL = "/api/projects/" + url.PathEscape(batch.Proj) + "/releases/" +
-				url.PathEscape(batch.ID) + "/units/" + url.PathEscape(unit.ID) + "/health"
+		instance, _, alive := s.releaseUnitRuntime(batch, unit)
+		path := "/api/projects/" + url.PathEscape(batch.Proj) + "/releases/" +
+			url.PathEscape(batch.ID) + "/units/" + url.PathEscape(unit.ID)
+		if alive {
+			entry.HealthURL = path + "/health"
+		}
+		if batch.Status == "active" && batch.Env == "SIT" && isGenericPBC(units[unit.ID]) {
+			// 入口属于当前部署进程和批次，不能把历史 URL 当成仍能访问的应用。
+			_, local := workbenchRuntimePort(r)
+			switch {
+			case !alive || unit.Status != "deployed":
+				entry.BrowserReason = "该批次的业务进程未运行或已替换"
+			case !instance.BrowserReady:
+				entry.BrowserReason = "该批次未使用部署器分配的地址，业务入口不可用"
+			case !local:
+				entry.BrowserReason = "请从本机工作台地址打开业务页面"
+			default:
+				entry.BrowserURL = path + "/open"
+			}
+		} else {
+			entry.BrowserURL = unit.BrowserURL
 		}
 		view.Units = append(view.Units, entry)
 	}
