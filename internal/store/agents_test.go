@@ -150,6 +150,29 @@ func TestProjectAgentsRollbackZeroesTraffic(t *testing.T) {
 	}
 }
 
+func TestAgentTrafficReplaysLegacyRollbackToPublishedSnapshot(t *testing.T) {
+	a := domain.Agent{ID: "x-ops", Ver: "1.0.0", Flow: &domain.Flow{
+		Nodes: []domain.FlowNode{{ID: "start", T: domain.NodeStart}, {ID: "end", T: domain.NodeEnd}},
+		Edges: [][3]string{{"start", "end", ""}},
+	}}
+	a.BuiltDigest = domain.AgentDigest(a)
+	facts := []Fact{
+		{Seq: 1, Type: FactAgentDefined, Payload: mustJSON(a)},
+		{Seq: 2, Type: FactAgentPublish, Payload: mustJSON(map[string]any{"agentId": a.ID, "ver": a.Ver, "digest": a.BuiltDigest})},
+		{Seq: 3, Type: FactAgentBuilt, Payload: mustJSON(map[string]any{"agentId": a.ID, "ver": "1.0.1", "digest": "新草稿摘要"})},
+		{Seq: 4, Type: FactAgentRollback, Payload: mustJSON(map[string]any{"agentId": a.ID, "to": a.Ver})},
+	}
+	v, err := ProjectAgents(facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := v.Traffic[a.ID]
+	if got.Candidate != nil || got.Previous == nil || !got.Previous.Runnable ||
+		got.Previous.Digest != a.BuiltDigest || got.Previous.PublishSeq != 2 || got.PolicySeq != 4 {
+		t.Fatalf("历史回滚没有恢复原发布定义：%+v", got)
+	}
+}
+
 func TestProjectAgentsIgnoresIllegalRollout(t *testing.T) {
 	facts := agentFacts(10, 10)
 	facts = append(facts,
@@ -339,5 +362,35 @@ func TestTrialRunsListNewestFirstWithRunID(t *testing.T) {
 	}
 	if a.TrialRuns[1].Trial == nil || a.TrialRuns[1].Trial.In != "a" {
 		t.Fatalf("每轮要带结论本身，实际 %+v", a.TrialRuns[1].Trial)
+	}
+}
+
+func TestAgentTrafficCanReplayRollbackBeyondTwoPublications(t *testing.T) {
+	var facts []Fact
+	var firstDigest string
+	for _, version := range []string{"1.0.0", "1.0.1", "1.0.2"} {
+		a := domain.Agent{ID: "agent", Ver: version, Prompt: version, Flow: &domain.Flow{
+			Nodes: []domain.FlowNode{{ID: "start", T: domain.NodeStart}, {ID: "end", T: domain.NodeEnd}},
+			Edges: [][3]string{{"start", "end", ""}},
+		}}
+		a.BuiltDigest = domain.AgentDigest(a)
+		if firstDigest == "" {
+			firstDigest = a.BuiltDigest
+		}
+		facts = append(facts,
+			Fact{Seq: len(facts) + 1, Type: FactAgentDefined, Payload: mustJSON(a)},
+			Fact{Seq: len(facts) + 2, Type: FactAgentPublish,
+				Payload: mustJSON(map[string]any{"agentId": a.ID, "ver": version, "digest": a.BuiltDigest})},
+		)
+	}
+	facts = append(facts, Fact{Seq: 7, Type: FactAgentRollback,
+		Payload: mustJSON(map[string]any{"agentId": "agent", "to": "1.0.0"})})
+	view, err := ProjectAgents(facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := view.Traffic["agent"].Previous
+	if got == nil || got.Digest != firstDigest || got.PublishSeq != 2 {
+		t.Fatalf("历史回滚未恢复目标版本：%+v", got)
 	}
 }

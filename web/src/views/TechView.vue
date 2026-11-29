@@ -30,7 +30,7 @@ const mp = [
   ['知识库依赖与准确度', 'agent.kb + 失败归因 / 问题单', '已实现', 't-ok'],
   ['真人验收台（AC 判定 / 提 bug）', 'POST /api/checks/{id}/decide + defect.created', '已实现', 't-ok'],
   ['Agent 评测', 'POST /api/agents/{id}/eval', '已实现', 't-ok'],
-  ['Agent 灰度分流', 'POST /api/agents/{id}/rollout', '仅记录档位，未接流量分流', 't-warn'],
+  ['Agent 灰度分流', 'POST /api/agents/{id}/invoke', '业务调用按会话分流', 't-ok'],
 ];
 </script>
 

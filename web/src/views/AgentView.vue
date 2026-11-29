@@ -5,7 +5,7 @@ import KbAccuracy from '../components/KbAccuracy.vue';
 import { S, toast, refresh } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
-import { evCur, evBase, evPct, evRate, nodeType, flowStats, toolWiring } from '../derive.js';
+import { evCur, evPct, evRate, nodeType, flowStats, toolWiring } from '../derive.js';
 
 const can = (a) => (S.acts || []).includes(a);
 const STAGES = ['方案', '原型', '构建', '验证', '发布'];
@@ -14,7 +14,7 @@ const TABS = ['方案 · Agent 定义', '原型 · 用真实任务试跑', '构�
 const a = computed(() => S.agents.find((x) => x.id === S.agentId) || S.agents[0] || null);
 const tab = computed(() => String(S.agTab || '0'));
 const cur = computed(() => evCur(a.value));
-const base = computed(() => evBase(a.value));
+const traffic = computed(() => a.value?.traffic || {});
 const stats = computed(() => flowStats(a.value && a.value.flow));
 const wiring = computed(() => toolWiring(a.value));
 
@@ -150,14 +150,23 @@ function stageColor(s) {
           <div class="tree-line">
             <span class="k">注册状态</span>
             <span class="v">
-              <template v-if="a.published">已注册 agent/{{ a.id }} · 灰度档位 {{ a.rollout }}%（未接流量分流）</template>
+              <template v-if="traffic.candidate">
+                已注册 agent/{{ a.id }} · v{{ traffic.candidate.version || '—' }} · 灰度档位 {{ traffic.percent }}%
+                <template v-if="!a.invokeEnabled">（业务入口未启用）</template>
+                <template v-else-if="!traffic.candidate.runnable">（缺少可执行发布版本）</template>
+                <template v-else>（invoke 按会话分流）</template>
+              </template>
+              <template v-else-if="traffic.previous">已注册 agent/{{ a.id }} · v{{ traffic.previous.version }} 承接全部调用<template v-if="!a.invokeEnabled">（业务入口未启用）</template></template>
               <template v-else>未发布</template>
             </span>
           </div>
-          <div class="tree-line"><span class="k">v{{ (base && base.ver) || '—' }}</span><span class="v">上一版 · 回滚目标</span></div>
+          <div v-if="traffic.candidate" class="tree-line">
+            <span class="k">上一发布版本</span>
+            <span class="v">{{ traffic.previous ? 'v' + traffic.previous.version : '无可执行旧版，未命中由调用方兜底' }}</span>
+          </div>
           <div v-if="a.rollbackTo" class="tree-line"><span class="k">回滚</span><span class="v">已回滚到 v{{ a.rollbackTo }}</span></div>
         </div>
-        <div class="small muted" style="margin-top: 9px">发布会在账本中登记版本与摘要。</div>
+        <div class="small muted" style="margin-top: 9px">分流版本、档位和选择结果随调用记到账本。</div>
       </div>
     </template>
   </template>

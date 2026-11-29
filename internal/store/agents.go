@@ -64,9 +64,10 @@ type BRDView struct {
 
 // AgentsView 是 agents 日志的投影。
 type AgentsView struct {
-	Seq    int                      `json:"seq"`
-	Agents map[string]*domain.Agent `json:"agents"`
-	Order  []string                 `json:"order"` // 首次定义的顺序，前端名片按此排列
+	Seq     int                      `json:"seq"`
+	Agents  map[string]*domain.Agent `json:"agents"`
+	Order   []string                 `json:"order"` // 首次定义的顺序，前端名片按此排列
+	Traffic map[string]AgentTraffic  `json:"-"`
 }
 
 func ProjectUnits(facts []Fact) (*UnitsView, error) {
@@ -177,7 +178,7 @@ func ProjectBRD(facts []Fact, proj string) (*BRDView, error) {
 }
 
 func ProjectAgents(facts []Fact) (*AgentsView, error) {
-	v := &AgentsView{Seq: len(facts), Agents: map[string]*domain.Agent{}}
+	v := &AgentsView{Seq: len(facts), Agents: map[string]*domain.Agent{}, Traffic: map[string]AgentTraffic{}}
 	for _, f := range facts {
 		switch f.Type {
 		case FactAgentDefined:
@@ -236,6 +237,7 @@ func ProjectAgents(facts []Fact) (*AgentsView, error) {
 				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
 			}
 			if a := v.Agents[p.AgentID]; a != nil {
+				v.publishAgent(a, p.Ver, p.Digest, f.Seq)
 				if p.Ver != "" {
 					a.Ver = p.Ver
 				}
@@ -249,27 +251,36 @@ func ProjectAgents(facts []Fact) (*AgentsView, error) {
 
 		case FactAgentRollout:
 			var p struct {
-				AgentID string `json:"agentId"`
-				Pct     int    `json:"pct"`
+				AgentID    string `json:"agentId"`
+				Pct        int    `json:"pct"`
+				PublishSeq int    `json:"publishSeq"`
 			}
 			if err := json.Unmarshal(f.Payload, &p); err != nil {
 				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
 			}
 			if a := v.Agents[p.AgentID]; a != nil && validRollout(p.Pct) {
+				traffic := v.Traffic[p.AgentID]
+				if p.PublishSeq != 0 && (traffic.Candidate == nil || traffic.Candidate.PublishSeq != p.PublishSeq) {
+					continue
+				}
 				a.Rollout = p.Pct
+				if traffic.Candidate != nil {
+					traffic.Percent, traffic.PolicySeq = p.Pct, f.Seq
+					v.Traffic[p.AgentID] = traffic
+				}
 			}
 
 		case FactAgentRollback:
 			var p struct {
-				AgentID string `json:"agentId"`
-				To      string `json:"to"`
+				AgentID    string `json:"agentId"`
+				To         string `json:"to"`
+				PublishSeq int    `json:"publishSeq"`
 			}
 			if err := json.Unmarshal(f.Payload, &p); err != nil {
 				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
 			}
 			if a := v.Agents[p.AgentID]; a != nil {
-				a.Rollout = 0
-				a.RollbackTo = p.To
+				v.rollbackAgent(a, p.To, p.PublishSeq, f.Seq)
 			}
 
 		case FactAgentBaseline:
@@ -384,6 +395,9 @@ func ProjectAgents(facts []Fact) (*AgentsView, error) {
 				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
 			}
 			if a := v.Agents[p.AgentID]; a != nil {
+				traffic := v.Traffic[p.AgentID]
+				traffic.Candidate, traffic.Previous, traffic.Percent, traffic.PolicySeq = nil, nil, 0, f.Seq
+				v.Traffic[p.AgentID] = traffic
 				a.Published = false
 				a.Rollout = 0
 				a.RollbackTo = ""

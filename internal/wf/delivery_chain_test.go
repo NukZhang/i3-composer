@@ -108,7 +108,7 @@ func (f *fakeState) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewDecoder(r.Body).Decode(&items)
 		for _, it := range items {
-			if it.Etag != "" && it.Etag != fmt.Sprintf("e%d", f.etags[it.Key]) {
+			if it.Etag != "" && it.Etag != fmt.Sprintf("e%d", f.etags[it.Key]) && !(it.Etag == "0" && f.etags[it.Key] == 0) {
 				w.WriteHeader(http.StatusConflict)
 				return
 			}

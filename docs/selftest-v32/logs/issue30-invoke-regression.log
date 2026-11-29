@@ -1,0 +1,16 @@
+账本 i30accept/
+{"dapr":{"checked":true,"ok":true},"ok":true,"pubsub":{"checked":true,"detail":"sidecar 的 app-port=20241，与本实例一致","localPort":20241,"ok":true,"sidecarAddress":"host.docker.internal","sidecarAppPort":20241},"time":"2026-11-29T07:09:37Z"}
+acceptance_v32 SUMMARY 78/78 passed
+acceptance_exec SUMMARY 40/40 passed
+acceptance_flow SUMMARY 41/41 passed
+acceptance_full SUMMARY 22/22 passed
+acceptance_v26 SUMMARY 80/80 passed
+SUMMARY Agent invoke 7/7
+结束时间 2026-11-29 15:15:59 CST
+gofmt -l . PASS
+go vet ./... PASS
+go build ./... PASS
+go test -count=1 ./... PASS
+npm --prefix web ci PASS
+npm --prefix web run build PASS
+真实 Dapr Redis 以 ETag 0 创建 204，后到创建 409，已有 seq=1 保留

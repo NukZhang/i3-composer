@@ -51,6 +51,30 @@ DA 在新 PBC 的规格审查中选择「TypeScript · Node.js 24 LTS」，更�
 
 专项脚本 `web/e2e/acceptance_typescript.cjs` 使用与规格专项相同的环境变量，验证技术方案、质量证据、人工验收、打 tag、发布及回滚。
 
+### Agent 业务调用与灰度（#30）
+
+业务调用方通过 `POST /api/agents/{id}/invoke` 调用已发布的 Agent。调用方生成随机服务凭据并保管原值，请求带 `Authorization: Bearer <服务凭据>`。服务端通过 `I3_AGENT_INVOKE_TOKEN_SHA256` 配置凭据的 SHA-256 十六进制摘要。未配置时入口返回 503。工作台的角色会话用于发布操作，试跑和对话验收继续使用各自的入口。
+
+请求体包含调用方提供的稳定会话标识和编排输入。会话标识以外层 `sessionId` 为准。
+
+```json
+{"sessionId":"conversation-42","input":{"customerText":"请核对这次服务。"}}
+```
+
+SA 发布后进入 10% 档，DA 依次放到 50% 和 100%。同一账本命名空间、Agent 和会话使用固定桶号，放量会扩大新版覆盖范围。执行使用账本中该次发布时的编排、工具和知识库配置，以及对应的版本和构建摘要。历史记录需要有匹配的构建及定义证据才可执行。回滚后由可执行的上一发布版本承接全部请求，首发回滚则撤下注册。
+
+| 响应 | 调用方处理 |
+|---|---|
+| 200，`route=canary` 或 `route=previous` | 使用该发布版本的执行结果。 |
+| 409，`AGENT_NOT_IN_ROLLOUT` | 首发未命中，由调用方继续原流程或转人工。 |
+| 409，`AGENT_NOT_PUBLISHED` 或 `AGENT_RELEASE_UNAVAILABLE` | 当前没有可执行的目标版本，由调用方兜底。 |
+| 403 或 503 | 核对服务凭据与入口配置。 |
+| 422，`AGENT_EXECUTION_FAILED` | 已选择版本，执行未成功。 |
+
+每个分流决定先写入 `@agent-invocations` 账本，再执行已选择的版本。调用方带同一服务凭据访问 `GET /api/facts?pbc=@agent-invocations&limit=100`，用响应的 `decisionSeq` 核对，记录档位、桶号、选路、版本、摘要与发布策略序号。分流事实省略会话原文、输入和回复。与放量或回滚重叠的请求沿用已读取的发布快照，后续请求读取更新后的策略。
+
+当前 `invoke` 使用仓库里的 Agent 执行器。外部业务流量由调用方接入。专项可用 `web/e2e/acceptance_agent_invoke.cjs` 在独立演示账本运行，服务配置临时凭据的摘要，验收脚本通过 `I3_AGENT_INVOKE_TOKEN` 读取原值。
+
 ### 交付单元作废与复登
 
 PA 从 `GET /api/units` 读取单元的 `registrySeq`，再调用 `DELETE /api/units/{id}?createdSeq=<registrySeq>` 作废这次登记。列表会移除该单元，详情返回 404。请求指向已更换的登记时返回 409，刷新后可核对当前登记。

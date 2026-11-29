@@ -1,13 +1,17 @@
 package store
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/zhangkun/i3-composer/internal/dapr"
 	"github.com/zhangkun/i3-composer/internal/domain"
@@ -54,7 +58,8 @@ func (m *memDapr) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&items)
 		for _, it := range items {
 			cur := m.etags[it.Key]
-			if it.Options.Concurrency == dapr.ConcurrencyFirstWrite && it.Etag != "" && it.Etag != etagOf(cur) {
+			if it.Options.Concurrency == dapr.ConcurrencyFirstWrite && it.Etag != "" &&
+				it.Etag != etagOf(cur) && !(it.Etag == "0" && cur == 0) {
 				w.WriteHeader(http.StatusConflict)
 				return
 			}
@@ -432,5 +437,57 @@ func TestCheckDefinedWithCommitReplacesWholeList(t *testing.T) {
 		if c.Commit != "1.0.2" || c.ST != domain.CheckTodo {
 			t.Fatalf("新提交的清单每条都该是 1.0.2/待验：%+v", c)
 		}
+	}
+}
+
+func TestEnsureKeepsFactsWrittenByAnotherStore(t *testing.T) {
+	backend := newMem()
+	waiting := make(chan struct{})
+	release := make(chan struct{})
+	var delayed atomic.Bool
+	var resume sync.Once
+	defer resume.Do(func() { close(release) })
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				w.WriteHeader(500)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			var writes []struct {
+				Key   string
+				Value head
+			}
+			if json.Unmarshal(body, &writes) == nil && len(writes) == 1 &&
+				writes[0].Key == "log:invoke:head" && writes[0].Value.Seq == 0 && delayed.CompareAndSwap(false, true) {
+				close(waiting)
+				<-release
+			}
+		}
+		backend.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	ctx := t.Context()
+	initial := New(dapr.New(server.URL), "mem")
+	other := New(dapr.New(server.URL), "mem")
+	pending := make(chan error, 1)
+	go func() { pending <- initial.Ensure(ctx, "invoke") }()
+	select {
+	case <-waiting:
+	case <-time.After(5 * time.Second):
+		t.Fatal("未收到第一个实例的建账请求")
+	}
+	record, err := other.Append(ctx, "invoke", FactAgentInvocation, "agent-caller", map[string]int{"bucket": 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resume.Do(func() { close(release) })
+	if err := <-pending; err != nil {
+		t.Fatal(err)
+	}
+	facts, err := initial.Load(ctx, "invoke")
+	if err != nil || len(facts) != 1 || facts[0].Hash != record.Hash {
+		t.Fatalf("较晚的建账请求覆盖了调用事实：%+v %v", facts, err)
 	}
 }

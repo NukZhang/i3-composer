@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	path "path"
 	"strconv"
 	"strings"
@@ -32,6 +33,8 @@ type Server struct {
 	// WfName 是 workflow 的名字。名字不同 = Dapr 里不同的 actor 类型，
 	// 多套流程可以并存而不抢工作项。
 	WfName string
+	// 服务调用凭据由部署端配置，与可切换角色的工作台会话分开。
+	agentInvokeDigest []byte
 	// Exec 是 Agent 执行器：试跑与对话验收都靠它真跑一遍编排，
 	// 不是把定义里存的样例端出来。
 	Exec *agentexec.Exec
@@ -58,7 +61,7 @@ type Server struct {
 
 func NewServer(log *store.Store, d *dapr.Client, sess *Sessions, comp string) *Server {
 	return &Server{Log: log, Dapr: d, Sess: sess, Comp: comp,
-		Exec: &agentexec.Exec{},
+		Exec: &agentexec.Exec{}, agentInvokeDigest: agentInvokeVerifier(os.Getenv("I3_AGENT_INVOKE_TOKEN_SHA256")),
 		subs: map[chan string]struct{}{}}
 }
 
@@ -143,6 +146,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/agents/{id}/baseline", s.wrap(s.agentBaseline))
 	m.HandleFunc("POST /api/agents/{id}/publish", s.wrap(s.agentPublish))
 	m.HandleFunc("POST /api/agents/{id}/rollout", s.wrap(s.agentRollout))
+	m.HandleFunc("POST /api/agents/{id}/invoke", s.wrap(s.agentInvoke))
 	m.HandleFunc("POST /api/agents/{id}/rollback", s.wrap(s.agentRollback))
 	m.HandleFunc("POST /api/prototype-imports", s.wrap(s.uploadPrototypeImport))
 	m.HandleFunc("GET /api/prototype-imports/{seq}", s.wrap(s.readPrototypeImport))
@@ -335,6 +339,10 @@ func (s *Server) load(r *http.Request, pbc string) (*store.View, error) {
 // NotifyChange 由事实日志在每次成功落链后回调，把「某个 PBC 变了」推给 SSE。
 // 它不携带账本内容：订阅者收到后重新 GET 全量投影。
 func (s *Server) NotifyChange(pbc string) {
+	// 调用审计由服务凭据授权，公开工作台事件不广播逐次业务流量。
+	if pbc == agentInvocationsLog {
+		return
+	}
 	s.publish(pbc, "fact.appended", nil)
 }
 

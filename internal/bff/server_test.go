@@ -58,7 +58,7 @@ func (f *fakeDapr) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&items)
 		for _, it := range items {
 			if it.Options.Concurrency == dapr.ConcurrencyFirstWrite && it.Etag != "" &&
-				it.Etag != "e"+string(rune('0'+f.etags[it.Key]%10)) {
+				it.Etag != "e"+string(rune('0'+f.etags[it.Key]%10)) && !(it.Etag == "0" && f.etags[it.Key] == 0) {
 				w.WriteHeader(http.StatusConflict)
 				return
 			}
