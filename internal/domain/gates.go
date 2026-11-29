@@ -26,15 +26,16 @@ type Gate struct {
 
 // Commit 是一个原子提交：整棵树落一个版本号，全落或全不落。
 type Commit struct {
-	No      string `json:"no"`
-	Tree    Tree   `json:"tree"`
-	By      string `json:"by"`
-	At      string `json:"at"`
-	Msg     string `json:"msg"`
-	Type    string `json:"type"`
-	Digest  string `json:"digest,omitempty"` // 构建产物 sha256；空表示尚未构建
-	TreeSHA string `json:"treeSha"`
-	Tag     string `json:"tag,omitempty"`
+	No        string         `json:"no"`
+	Tree      Tree           `json:"tree"`
+	By        string         `json:"by"`
+	At        string         `json:"at"`
+	Msg       string         `json:"msg"`
+	Type      string         `json:"type"`
+	Digest    string         `json:"digest,omitempty"` // 构建产物 sha256；空表示尚未构建
+	TreeSHA   string         `json:"treeSha"`
+	Tag       string         `json:"tag,omitempty"`
+	Execution *ExecutionPlan `json:"execution,omitempty"`
 }
 
 // TreeSHA 计算树摘要。必须是确定性的：key 排序后再哈希，不能依赖 map 迭代序。
@@ -202,7 +203,9 @@ func specGate(c Commit, versions map[Artifact][]Version) Gate {
 	}
 	tested := map[string]bool{}
 	for path, body := range ver.Files {
-		if !strings.HasSuffix(path, "_test.go") {
+		goTest := c.Execution == nil && strings.HasSuffix(path, "_test.go")
+		nodeTest := c.Execution != nil && c.Execution.Executor == NodeLayeredV1 && strings.HasPrefix(path, "test/") && strings.HasSuffix(path, ".test.ts")
+		if !goTest && !nodeTest {
 			continue
 		}
 		for _, m := range acTestRe.FindAllStringSubmatch(body, -1) {

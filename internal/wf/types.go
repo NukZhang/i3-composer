@@ -96,7 +96,7 @@ type StepResult struct {
 type BuildOut struct {
 	Digest string `json:"digest"` // 内容寻址：sha256:<hex>
 	Size   int64  `json:"size"`   // 字节数
-	Binary bool   `json:"binary"` // 是否产出了可执行文件
+	Binary bool   `json:"binary"` // 是否产出了可独立部署的进程制品（保留历史字段名）
 	Detail string `json:"detail,omitempty"`
 }
 

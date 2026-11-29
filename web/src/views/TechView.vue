@@ -116,7 +116,7 @@ const mp = [
   <div class="card">
     <div class="ch"><span v-html="icon('alert')" /><h3>当前状态：目标形态 ≠ 已完成</h3></div>
     <div class="honest">
-      <b>已接 Dapr。</b>事实写入 Redis，交付五步由 durabletask 编排。构建使用本机 Go 工具链，部署由项目发布批次执行。
+      <b>已接 Dapr。</b>事实写入 Redis，交付五步由 durabletask 编排。构建使用已确认的 Go 或 TypeScript 工具链，部署由项目发布批次执行。
       交付构建的外部 CI、模型调用、飞书和企微卡片、Agent 灰度分流仍待接入。
     </div>
     <div class="row" style="margin-top: 11px; gap: 10px; align-items: flex-start">

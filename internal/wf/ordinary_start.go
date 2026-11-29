@@ -82,6 +82,9 @@ func CheckOrdinarySpecRun(v *store.View, it *store.Item) error {
 	if it.SpecDelivery != nil {
 		return fmt.Errorf("%w：工作项 %s 已选择规格交付", ErrOrdinaryStartConflict, it.ID)
 	}
+	if len(v.Commits) != 0 && v.Commits[0].Execution != nil && !documentChange(it.Type) {
+		return fmt.Errorf("%w：请从规格工作项或修复补丁修改 TypeScript 服务", ErrOrdinaryStartConflict)
+	}
 	if it.Repair != nil && it.Repair.PatchRequired {
 		return fmt.Errorf("%w：请先在修复工作项确认代码补丁", ErrOrdinaryStartConflict)
 	}

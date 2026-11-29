@@ -72,6 +72,19 @@ var listenLine = regexp.MustCompile(`listen=(\S+)`)
 //
 // binary 是构建产物的路径；它必须来自 build.succeeded 事实指向的那个文件。
 func (d *Deployer) Deploy(ctx context.Context, pbc, env, commit, digest, binary string, extraEnv ...string) (*Instance, error) {
+	cmd := exec.Command(binary)
+	cmd.Env = append(os.Environ(), extraEnv...)
+	return d.DeployCommand(ctx, pbc, env, commit, digest, cmd, nil)
+}
+
+// DeployCommand 与原生二进制共用登记、健康检查和进程回收。cleanup 释放本次启动的临时产物。
+func (d *Deployer) DeployCommand(ctx context.Context, pbc, env, commit, digest string, cmd *exec.Cmd, cleanup func()) (*Instance, error) {
+	registered := false
+	defer func() {
+		if !registered && cleanup != nil {
+			cleanup()
+		}
+	}()
 	// 同一运行目录不能被两个并发启动的版本同时写入。
 	d.launchMu.Lock()
 	defer d.launchMu.Unlock()
@@ -85,9 +98,7 @@ func (d *Deployer) Deploy(ctx context.Context, pbc, env, commit, digest, binary 
 		stopProc(old)
 	}
 
-	cmd := exec.Command(binary)
-	cmd.Env = append(os.Environ(), extraEnv...)
-	cmd.Env = append(cmd.Env, "ADDR=127.0.0.1:0", "ENV="+env, "COMMIT="+commit)
+	cmd.Env = append(cmd.Environ(), "ADDR=127.0.0.1:0", "ENV="+env, "COMMIT="+commit)
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		return nil, err
@@ -136,6 +147,9 @@ func (d *Deployer) Deploy(ctx context.Context, pbc, env, commit, digest, binary 
 	p := &proc{inst: inst, cmd: cmd, done: make(chan struct{})}
 	go func() {
 		_ = cmd.Wait()
+		if cleanup != nil {
+			cleanup()
+		}
 		close(p.done)
 	}()
 
@@ -164,6 +178,7 @@ func (d *Deployer) Deploy(ctx context.Context, pbc, env, commit, digest, binary 
 		}
 		d.mu.Unlock()
 	}()
+	registered = true
 	return inst, nil
 }
 

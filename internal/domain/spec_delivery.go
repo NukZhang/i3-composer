@@ -79,6 +79,8 @@ type SpecDelivery struct {
 	Docs             SpecDocuments  `json:"docs"`
 	Trace            []SpecTrace    `json:"trace,omitempty"`
 	Executor         string         `json:"executor,omitempty"`
+	Stack            string         `json:"stack,omitempty"`
+	Execution        *ExecutionPlan `json:"execution,omitempty"`
 	Storage          string         `json:"storage,omitempty"`
 	Architecture     string         `json:"architecture,omitempty"`
 	Reason           string         `json:"reason,omitempty"`
@@ -267,6 +269,7 @@ func PrepareSpecDelivery(state SpecDelivery, title string, accept []string) (Spe
 	state.Questions = questions
 	state.Stage, state.Reason, state.Executor = SpecClarification, "", ""
 	state.Architecture = ""
+	state.Execution = nil
 	state.Docs = SpecDocuments{Spec: renderServiceSpec(title, accept, state.Spec, questions)}
 	state.SpecSHA, state.PlanSHA = specSHA(state.Docs.Spec), ""
 	if len(questions) > 0 {
@@ -280,6 +283,21 @@ func PrepareSpecDelivery(state SpecDelivery, title string, accept []string) (Spe
 		return state, nil
 	}
 	state.Stage, state.Executor = SpecReview, SpecGoExecutor
+	if state.Stack == SpecTypeScriptExecutor {
+		plan := NodeExecutionPlan()
+		state.Executor, state.Architecture, state.Execution = SpecTypeScriptExecutor, NodeLayeredV1, &plan
+		state.Docs.Plan = fmt.Sprintf("# 技术方案\n\nTypeScript · Node.js 24 LTS · HTTP · 文件存储\n\n"+
+			"- 入口 src/main.ts，领域、HTTP 和文件存储适配器分层。\n"+
+			"- Node.js %s，TypeScript %s，@types/node %s。\n"+
+			"- 构建工具依赖锁定为 %s。服务运行只使用 Node 内置模块。\n"+
+			"- 编译：%s\n- 测试：%s\n- 启动：%s\n- 产物：编译后 ZIP 的 SHA-256。\n",
+			plan.Runtime, plan.Compiler, plan.Types, plan.LockSHA, plan.Build, plan.Test, plan.Start)
+		state.PlanSHA = specSHA(state.Docs.Plan)
+		return state, nil
+	}
+	if state.Stack != "" && state.Stack != SpecGoExecutor {
+		return state, fmt.Errorf("不支持的技术栈 %q", state.Stack)
+	}
 	state.Architecture = GoLayeredV1
 	state.Docs.Plan = "# 技术方案\n\nGo 标准库 · HTTP · 文件存储\n\n" +
 		"- 实体与校验由已确认规格决定。\n- 应用入口 cmd/service 组装领域、HTTP 和文件存储。\n" +

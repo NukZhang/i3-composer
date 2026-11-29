@@ -57,11 +57,11 @@ type Executor interface {
 	// Acceptances 把 AT 制品里的验收标准做成待验清单。
 	Acceptances(ctx context.Context, u UnitInfo, title, change string) []domain.Check
 	// Test 真跑测试。
-	Test(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string) (TestOut, error)
+	Test(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string, execution ...*domain.ExecutionPlan) (TestOut, error)
 	// Build 真构建，产出内容寻址的 digest。
-	Build(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string) (BuildOut, error)
+	Build(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string, execution ...*domain.ExecutionPlan) (BuildOut, error)
 	// Deploy 真部署：起进程、等健康检查。
-	Deploy(ctx context.Context, pbc, env, commit, digest string, binary bool) (DeployResult, error)
+	Deploy(ctx context.Context, pbc, env, commit, digest string, binary bool, execution ...*domain.ExecutionPlan) (DeployResult, error)
 }
 
 // Activities 把所有 activity 挂成方法，便于注入依赖。
@@ -648,12 +648,17 @@ func (a *Activities) Commit(ctx context.Context, in StepInput) (StepResult, erro
 		Type:    in.Type,
 		TreeSHA: domain.TreeSHA(tree),
 	}
+	if spec != nil {
+		c.Execution = spec.Execution
+	} else if len(v.Commits) != 0 {
+		c.Execution = v.Commits[0].Execution
+	}
 	payload := store.CommitCreated{Commit: c}
 	if spec != nil {
 		payload.Spec = &store.SpecCommit{ItemID: in.ItemID, Round: spec.Round, Revision: spec.ApprovedRevision,
 			BaseCommit: spec.BaseCommit, CodeChange: spec.CodeChange}
-		payload.Spec.Architecture = spec.Architecture
 		if spec.Architecture == domain.GoLayeredV1 {
+			payload.Spec.Architecture = spec.Architecture
 			check := domain.CheckGoStructure(codeFiles(v, c))
 			payload.Spec.Structure = &check
 		}
@@ -750,7 +755,7 @@ func (a *Activities) Test(ctx context.Context, in StepInput) (StepResult, error)
 	if err != nil {
 		return StepResult{}, fmt.Errorf("读取交付单元登记：%w", err)
 	}
-	res, err := a.D.Exec.Test(ctx, in.PBC, head.No, domain.ParseKind(unit.Kind), files)
+	res, err := a.D.Exec.Test(ctx, in.PBC, head.No, domain.ParseKind(unit.Kind), files, head.Execution)
 	if err != nil {
 		// 缺少执行条件时没有失败用例，仍需把实际阻断原因传给工作流。
 		detail := strings.Join(res.Failures, "、")
@@ -770,6 +775,9 @@ func (a *Activities) Test(ctx context.Context, in StepInput) (StepResult, error)
 	p := map[string]any{
 		"id": in.ItemID, "commit": head.No, "pass": res.Pass, "total": res.Total,
 		"failures": res.Failures, "by": "x-qa",
+	}
+	if head.Execution != nil {
+		p["execution"] = head.Execution
 	}
 	if res.Scope != "" {
 		p["scope"] = res.Scope
@@ -847,12 +855,15 @@ func (a *Activities) Build(ctx context.Context, in StepInput) (StepResult, error
 	if err != nil {
 		return StepResult{}, fmt.Errorf("读取交付单元登记：%w", err)
 	}
-	out, err := a.D.Exec.Build(ctx, in.PBC, head.No, domain.ParseKind(unit.Kind), files)
+	out, err := a.D.Exec.Build(ctx, in.PBC, head.No, domain.ParseKind(unit.Kind), files, head.Execution)
 	if err != nil {
 		return StepResult{OK: false, Step: in.Step, Detail: "构建失败：" + err.Error()}, nil
 	}
 	digest, binary, detail = out.Digest, out.Binary, out.Detail
 	p := map[string]any{"id": in.ItemID, "commit": head.No, "digest": digest, "treeSha": head.TreeSHA, "binary": binary}
+	if head.Execution != nil {
+		p["execution"] = head.Execution
+	}
 	if _, err := a.logOf(in.Input).AppendOp(ctx, in.PBC, in.OpID+"/image",
 		store.FactBuildSucceeded, "x-ops", p, cond...); err != nil {
 		return StepResult{}, err
@@ -886,7 +897,7 @@ func (a *Activities) Deploy(ctx context.Context, in StepInput) (StepResult, erro
 	}
 	binary := v.Binaries[head.No]
 	if a.D.Exec != nil {
-		out, err := a.D.Exec.Deploy(ctx, in.PBC, in.Env, head.No, head.Digest, binary)
+		out, err := a.D.Exec.Deploy(ctx, in.PBC, in.Env, head.No, head.Digest, binary, head.Execution)
 		if err != nil {
 			return StepResult{OK: false, Step: in.Step, Detail: "部署失败：" + err.Error()}, nil
 		}

@@ -126,7 +126,7 @@ func (s *Server) specPreview(w http.ResponseWriter, r *http.Request, c reqCtx) e
 	const env = "test"
 	run, ok := s.Pipe.Dep.Instance(id, env)
 	if !ok || run.Commit != head.No || run.Digest != head.Digest {
-		out, err := s.Pipe.Deploy(r.Context(), id, env, head.No, head.Digest, true)
+		out, err := s.Pipe.Deploy(r.Context(), id, env, head.No, head.Digest, true, head.Execution)
 		if err != nil {
 			return err
 		}

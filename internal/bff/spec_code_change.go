@@ -29,7 +29,7 @@ func codeBaseView(v *store.View) specCodeBase {
 	ver, ok := domain.Find(v.Versions, domain.Code, draft)
 	previous, hasSpec := v.SpecBase(commit)
 	return specCodeBase{Commit: commit, Code: code, Draft: draft, Manual: ok && ver.Source == domain.SourceManual,
-		Rules: hasSpec && previous.Architecture == domain.GoLayeredV1}
+		Rules: hasSpec && (previous.Architecture == domain.GoLayeredV1 || previous.Architecture == domain.NodeLayeredV1)}
 }
 
 func repairCodeContext(v *store.View, it *store.Item) *repairCodeView {
@@ -66,7 +66,17 @@ func checkSelectedCode(v *store.View, selected *specCodeBase) (specCodeBase, err
 	return base, nil
 }
 
+func checkSpecStack(v *store.View, stack string) error {
+	if len(v.Commits) != 0 && (v.Commits[0].Execution != nil) != (stack == domain.SpecTypeScriptExecutor) {
+		return fmt.Errorf("%w：已有提交的单元沿用原技术栈，请在新单元选择另一技术栈", errSpecConflict)
+	}
+	return nil
+}
+
 func approveSpecCode(v *store.View, next domain.SpecDelivery, in specDeliveryRequest) (domain.SpecDelivery, error) {
+	if err := checkSpecStack(v, next.Stack); err != nil {
+		return next, err
+	}
 	base := codeBaseView(v)
 	next.BaseCommit = base.Commit
 	if base.Commit == "" && base.Draft == "" && in.CodeMode == "" && in.Base == nil {
@@ -79,7 +89,7 @@ func approveSpecCode(v *store.View, next domain.SpecDelivery, in specDeliveryReq
 	switch in.CodeMode {
 	case domain.CodeIncrement:
 		if !base.Rules {
-			return next, fmt.Errorf("%w：当前提交缺少新版 Go 规格基线，请保存并确认人工实现", errSpecConflict)
+			return next, fmt.Errorf("%w：当前提交缺少可增量生成的规格基线，请保存并确认人工实现", errSpecConflict)
 		}
 	case domain.CodeManual:
 		if base.Draft == "" {
@@ -125,6 +135,7 @@ func prepareRepairPatch(unit store.Unit, v *store.View, it *store.Item, in specD
 		next.Spec, next.Docs, next.Trace = previous.Spec, previous.Docs, previous.Trace
 		next.SpecSHA, next.PlanSHA = previous.SpecSHA, previous.PlanSHA
 		next.Architecture, next.Storage, next.Executor = previous.Architecture, previous.Storage, previous.Executor
+		next.Stack, next.Execution = previous.Stack, previous.Execution
 	}
 	next.Round, next.Revision, next.Stage = round, revision+1, domain.SpecDraft
 	next.BaseCommit, next.ApprovedBy = base.Commit, RoleDA.String()
