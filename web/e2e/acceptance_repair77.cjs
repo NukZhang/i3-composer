@@ -34,6 +34,21 @@ const acceptText = [
     const decide = (id, commit, pbc, data) =>
       post('/api/checks/' + id + '/decide?pbc=' + pbc, 201, { ...data, commit });
     const runItem = (id, pbc) => post('/api/items/' + id + '/run?pbc=' + pbc, 202);
+    const confirmPatch = async (id, pbc, extraFiles) => {
+      const view = await state(pbc);
+      const head = view.commits[0];
+      const code = view.versions.code.find((v) => v.v === head.tree.code);
+      const draft = await post('/api/artifacts?pbc=' + pbc, 201, {
+        artifact: 'code', fromCode: code.v,
+        files: { ...code.files, ...extraFiles },
+      });
+      return post('/api/items/' + id + '/spec-delivery?pbc=' + pbc, 200, {
+        action: 'patch', revision: 0, base: { commit: head.no, code: code.v, draft: draft.version },
+      });
+    };
+    const repairFixture = (id) => ({
+      'repair_fixture.go': 'package main\nconst repairFixture = ' + JSON.stringify(id) + '\n',
+    });
     const verified = async (id, pbc) => {
       for (const deadline = Date.now() + 90000; Date.now() < deadline; await delay(500)) {
         const view = await state(pbc);
@@ -97,6 +112,7 @@ const acceptText = [
     await page.getByRole('button', { name: '修复项 ' + id, exact: true }).click();
     await page.getByRole('heading', { name: '缺陷 ' + defect.id + ' · 验收项 AT-02', exact: true }).waitFor();
     await page.getByRole('button', { name: 'DA', exact: true }).click();
+    await confirmPatch(id, unit, repairFixture(id));
     const [started] = await Promise.all([
       page.waitForResponse((res) => res.url().endsWith('/api/items/' + id + '/run?pbc=' + unit) && res.request().method() === 'POST'),
       page.getByRole('button', { name: '发起直通', exact: true }).click(),
@@ -113,7 +129,7 @@ const acceptText = [
     await page.getByRole('button', { name: '前往验证', exact: true }).click();
     await page.locator('.ac-chip.on').filter({ hasText: 'AT-02' }).filter({ hasText: '待重验' }).waitFor();
     await screenshot('issue77-retest.png');
-    console.log('PASS DA 直接发起，机器交付后当前提交仅对关联验收项标记待重验', JSON.stringify({
+    console.log('PASS DA 确认补丁后发起，机器交付后当前提交仅对关联验收项标记待重验', JSON.stringify({
       pbc: unit, id, old: firstCommit, commit: newCommit, checks: fixed.checks, test: fixed.test,
     }));
 
@@ -151,6 +167,7 @@ const acceptText = [
     ]);
     assert.equal(filled.status(), 200);
     await role('DA');
+    await confirmPatch(legacyID, 'dun', repairFixture(legacyID));
     await runItem(legacyID, 'dun');
     const legacyFixed = await verified(legacyID, 'dun');
     assert.notEqual(legacyFixed.checkCommit, failingCommit);
@@ -167,6 +184,7 @@ const acceptText = [
       data: ['dun.contact.draft'], acceptBy: '催缴验收岗', complyBy: '催缴合规岗',
     });
     await role('DA');
+    await confirmPatch(nextDefect.repairItem, 'dun', repairFixture(nextDefect.repairItem));
     await runItem(nextDefect.repairItem, 'dun');
     const nextFixed = await verified(nextDefect.repairItem, 'dun');
     assert.notEqual(nextFixed.checkCommit, legacyFixed.checkCommit);
@@ -180,16 +198,10 @@ const acceptText = [
     await role('BA');
     const failingRepair = await decide('AT-02', tag.commit, unit, { st: 'fail', title: '验证机器测试受阻记录' });
     await role('DA');
-    const built = await state(unit);
-    const code = built.versions.code.find((v) => v.v === built.commits[0].tree.code);
-    await post('/api/artifacts?pbc=' + unit, 201, {
-      artifact: 'code',
-      files: {
-        ...code.files,
-        'repair_failure_test.go': 'package main\nimport "testing"\nfunc TestRepairFailure(t *testing.T) { t.Fatal("专项验证受阻") }\n',
-      },
-    });
     const failingID = failingRepair.defect.repairItem;
+    await confirmPatch(failingID, unit, {
+      'repair_failure_test.go': 'package main\nimport "testing"\nfunc TestRepairFailure(t *testing.T) { t.Fatal("专项验证受阻") }\n',
+    });
     await runItem(failingID, unit);
     let failed;
     for (const deadline = Date.now() + 90000; Date.now() < deadline; await delay(500)) {

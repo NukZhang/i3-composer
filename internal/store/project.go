@@ -20,6 +20,7 @@ type View struct {
 	Tags        []string                             `json:"tags"`
 	Builds      map[string]string                    `json:"builds"` // commitNo → digest
 	SpecCommits map[string]SpecCommit                `json:"-"`
+	specBases   map[string]domain.SpecDelivery       // 读取提交时的规格，轮次重开后原审批仍可复用。
 	Binaries    map[string]bool                      `json:"binaries"` // commitNo → 是否产出了可执行文件
 	Deploys     []Deploy                             `json:"deploys"`
 	Items       map[string]*Item                     `json:"items"`
@@ -221,11 +222,12 @@ type Item struct {
 
 // RepairRef 固定这条修复项来自哪次验收失败。重验只处理仍有效的那次失败。
 type RepairRef struct {
-	Defect      string `json:"defect"`
-	Check       string `json:"check"`
-	Commit      string `json:"commit,omitempty"`
-	DecisionSeq int    `json:"decisionSeq"`
-	SourceItem  string `json:"sourceItem,omitempty"`
+	Defect        string `json:"defect"`
+	Check         string `json:"check"`
+	Commit        string `json:"commit,omitempty"`
+	DecisionSeq   int    `json:"decisionSeq"`
+	SourceItem    string `json:"sourceItem,omitempty"`
+	PatchRequired bool   `json:"patchRequired,omitempty"`
 }
 
 type checkDecision struct {
@@ -378,6 +380,16 @@ func apply(v *View, f Fact) error {
 				v.SpecCommits = make(map[string]SpecCommit)
 			}
 			v.SpecCommits[c.No] = *c.Spec
+			if item := v.Items[c.Spec.ItemID]; item != nil && item.SpecDelivery != nil {
+				state := *item.SpecDelivery
+				if state.Round == c.Spec.Round && state.ApprovedRevision == c.Spec.Revision {
+					if v.specBases == nil {
+						v.specBases = make(map[string]domain.SpecDelivery)
+					}
+					state.Commit = c.No
+					v.specBases[c.No] = state
+				}
+			}
 		}
 		// 随提交固化的 AT 清单属于这次提交：补上 commit，清单才能回答
 		// 「验的是哪一版」（CheckBlock 按它判断，缺了就当成旧版挡住打 tag）。
@@ -520,7 +532,7 @@ func apply(v *View, f Fact) error {
 		}
 		if it := v.Items[p.ID]; it != nil {
 			it.SpecDelivery = &p.State
-			if p.Action == "reopen" {
+			if p.Action == "reopen" || p.Action == "patch" {
 				it.Run, it.St, it.Step, it.Version, it.Tag = "idea", "todo", 0, "", ""
 				it.Blocked, it.BlockedBy, it.Failed, it.FailedStatus = "", "", "", ""
 				it.Steps = StepPlan(it.Env)

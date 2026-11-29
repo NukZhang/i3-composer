@@ -25,6 +25,9 @@ type specDeliveryResponse struct {
 	Eligible bool                  `json:"eligible"`
 	Current  *domain.SpecDelivery  `json:"current"`
 	History  []domain.SpecDelivery `json:"history"`
+	Base     specCodeBase          `json:"base"`
+	BaseSpec *domain.ServiceSpec   `json:"baseSpec,omitempty"`
+	Repair   *repairCodeView       `json:"repair,omitempty"`
 }
 
 type specDeliveryRequest struct {
@@ -33,6 +36,8 @@ type specDeliveryRequest struct {
 	Spec     *domain.ServiceSpec `json:"spec,omitempty"`
 	Storage  string              `json:"storage,omitempty"`
 	Reason   string              `json:"reason,omitempty"`
+	Base     *specCodeBase       `json:"base,omitempty"`
+	CodeMode string              `json:"codeMode,omitempty"`
 }
 
 func explicitSpecScope(r *http.Request) error {
@@ -97,7 +102,7 @@ func (s *Server) postSpecDelivery(w http.ResponseWriter, r *http.Request, c reqC
 	switch in.Action {
 	case "save":
 		act = ActBacklog
-	case "approve", "return", "revise", "reopen":
+	case "approve", "return", "revise", "reopen", "patch":
 		act = ActBuild
 	default:
 		return fmt.Errorf("%w：未知规格交付操作 %q", errBadRequest, in.Action)
@@ -111,6 +116,9 @@ func (s *Server) postSpecDelivery(w http.ResponseWriter, r *http.Request, c reqC
 	}
 	if (in.Action == "save") != (in.Spec != nil) || (in.Action == "revise") != (in.Storage != "") {
 		return fmt.Errorf("%w：保存需要规格，重出方案需要选择存储", errBadRequest)
+	}
+	if (in.Base != nil && in.Action != "approve" && in.Action != "patch") || (in.CodeMode != "" && in.Action != "approve") {
+		return fmt.Errorf("%w：只有确认方案与修复补丁可以选择代码基线", errBadRequest)
 	}
 	if in.Action == "return" && in.Reason == "" {
 		return fmt.Errorf("%w：需要填写退回理由", errBadRequest)
@@ -183,6 +191,9 @@ func (s *Server) applySpecDecision(ctx context.Context, c reqCtx, in specDeliver
 }
 
 func (s *Server) nextSpecDecision(unit store.Unit, v *store.View, it *store.Item, in specDeliveryRequest) (domain.SpecDelivery, error) {
+	if in.Action == "patch" {
+		return prepareRepairPatch(unit, v, it, in)
+	}
 	var next domain.SpecDelivery
 	if it.SpecDelivery == nil {
 		if in.Action != "save" || *in.Revision != 0 || !specEligible(unit, v, it) {
@@ -199,6 +210,9 @@ func (s *Server) nextSpecDecision(unit store.Unit, v *store.View, it *store.Item
 		}
 		if it.Run == "failed" && in.Action != "reopen" {
 			return next, fmt.Errorf("%w：执行失败后需先重开轮次", errSpecConflict)
+		}
+		if next.CodeChange != nil && next.CodeChange.Mode == domain.CodeRepair {
+			return next, fmt.Errorf("%w：请从修复补丁入口更新本轮实现", errSpecConflict)
 		}
 	}
 	next.Revision++
@@ -227,11 +241,7 @@ func (s *Server) nextSpecDecision(unit store.Unit, v *store.View, it *store.Item
 				return next, err
 			}
 			next.Stage, next.ApprovedBy, next.Reason = domain.SpecApproved, RoleDA.String(), ""
-			next.BaseCommit = ""
-			if len(v.Commits) != 0 {
-				next.BaseCommit = v.Commits[0].No
-			}
-			return next, nil
+			return approveSpecCode(v, next, in)
 		}
 	case "return":
 		if next.Stage == domain.SpecReview {
@@ -247,6 +257,9 @@ func (s *Server) nextSpecDecision(unit store.Unit, v *store.View, it *store.Item
 		}
 	case "reopen":
 		if next.Stage == domain.SpecVerified || next.Stage == domain.SpecBlocked || it.Run == "failed" {
+			if specUnitBusy(v, it.ID) || (next.Commit != "" && len(v.Commits) != 0 && v.Commits[0].No != next.Commit) {
+				return next, fmt.Errorf("%w：已有其他交付占用当前基线", errSpecConflict)
+			}
 			next = domain.SpecDelivery{Round: next.Round + 1, Revision: next.Revision, Stage: domain.SpecDraft,
 				Spec: next.Spec, Storage: next.Storage}
 			return prepareSpecCandidate(next, it)
@@ -322,15 +335,36 @@ func specEligible(unit store.Unit, v *store.View, it *store.Item) bool {
 	}
 	if unit.Kind != string(domain.KindPBC) || unit.Profile != "" || it.Kind != "Story" ||
 		(it.Type != "feature" && it.Type != "new") || it.Repair != nil ||
-		(it.Run != "" && it.Run != "idea") || it.Tag != "" || len(v.Commits) > 0 || len(v.Tags) > 0 {
+		(it.Run != "" && it.Run != "idea") || it.Tag != "" || specUnitBusy(v, it.ID) {
 		return false
 	}
+	if len(v.Commits) == 0 {
+		return len(v.Tags) == 0
+	}
+	head := v.Commits[0]
+	_, known := v.SpecBase(head.No)
+	return known && head.Tag != ""
+}
+
+func specUnitBusy(v *store.View, id string) bool {
 	for _, item := range v.Items {
-		if item.ID != it.ID && (item.SpecDelivery != nil || item.Run == "running" || item.Run == "waiting") {
-			return false
+		if item.ID == id {
+			continue
+		}
+		if item.Run == "running" || item.Run == "waiting" {
+			return true
+		}
+		other := item.SpecDelivery
+		if other != nil && other.CodeChange != nil && other.CodeChange.Mode == domain.CodeRepair &&
+			other.Stage == domain.SpecDraft && !v.RepairFailureCurrent(item) {
+			continue
+		}
+		if other != nil && item.Run != "failed" &&
+			other.Stage != domain.SpecVerified && other.Stage != domain.SpecBlocked {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 func specCommitTagged(v *store.View, commit string) bool {
@@ -360,7 +394,14 @@ func specDeliveryDTO(unit store.Unit, facts []store.Fact, v *store.View, id stri
 	if history == nil {
 		history = []domain.SpecDelivery{}
 	}
-	return specDeliveryResponse{Eligible: specEligible(unit, v, it), Current: it.SpecDelivery, History: history}, err
+	out := specDeliveryResponse{Eligible: specEligible(unit, v, it), Current: it.SpecDelivery, History: history,
+		Base: codeBaseView(v), Repair: repairCodeContext(v, it)}
+	if out.Eligible && out.Current == nil {
+		if prior, ok := v.SpecBase(out.Base.Commit); ok {
+			out.BaseSpec = &prior.Spec
+		}
+	}
+	return out, err
 }
 
 func writeSpecDelivery(w http.ResponseWriter, unit store.Unit, facts []store.Fact, v *store.View, id string) error {

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,7 +32,29 @@ func projectSpecHead(v *store.View) *specHeadView {
 	head := v.Commits[0].No
 	link, ok := v.SpecCommits[head]
 	if !ok {
-		return nil
+		base, known := v.SpecBase(head)
+		if !known {
+			return nil
+		}
+		link = v.SpecCommits[base.Commit]
+		out := &specHeadView{SpecCommit: link, Commit: head, Trace: slices.Clone(base.Trace), Blocked: v.SpecTagBlock(base.Commit)}
+		if v.Test == nil || v.Test.Commit != head || v.Test.Pass != v.Test.Total {
+			out.Blocked = "当前提交尚缺通过的规格场景验证"
+			return out
+		}
+		for i := range out.Trace {
+			if slices.Contains(v.Test.Passed, out.Trace[i].Test) {
+				out.Trace[i].Result = "通过"
+			} else {
+				out.Blocked = "当前提交缺少场景 " + out.Trace[i].ID + " 的通过证据"
+			}
+		}
+		return out
+	}
+	if link.CodeChange != nil && link.CodeChange.Mode == domain.CodeRepair {
+		if _, structured := v.SpecBase(head); !structured {
+			return nil
+		}
 	}
 	out := &specHeadView{SpecCommit: link, Commit: head, Blocked: v.SpecTagBlock(head)}
 	if it := v.Items[link.ItemID]; it != nil && it.SpecDelivery != nil && it.SpecDelivery.Round == link.Round {

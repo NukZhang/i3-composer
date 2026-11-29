@@ -584,6 +584,10 @@ func (s *Server) runItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 		if it.SpecDelivery.Stage != domain.SpecDraft || it.SpecDelivery.Instance != "" || it.Tag != "" {
 			return fmt.Errorf("%w：仅可发起未启动的规格草稿", errSpecConflict)
 		}
+		if change := it.SpecDelivery.CodeChange; change != nil && change.Mode == domain.CodeRepair &&
+			(!v.CodeBaseMatches(*it.SpecDelivery) || !v.RepairFailureCurrent(it)) {
+			return fmt.Errorf("%w：HEAD、补丁草稿或失败判定变化，请重新确认补丁", errSpecConflict)
+		}
 	} else if err := wf.CheckOrdinarySpecRun(v, it); err != nil {
 		return err
 	}
@@ -636,7 +640,8 @@ func (s *Server) runItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 		}
 	}
 	if it.SpecDelivery != nil {
-		if in.PBC != c.PBC || in.Unit.Kind != string(domain.KindPBC) || in.Unit.Profile != "" {
+		repair := it.SpecDelivery.CodeChange != nil && it.SpecDelivery.CodeChange.Mode == domain.CodeRepair
+		if in.PBC != c.PBC || in.Unit.Kind != string(domain.KindPBC) || (in.Unit.Profile != "" && !repair) {
 			return fmt.Errorf("%w：单元登记已不符合规格试点条件", errSpecConflict)
 		}
 		return s.startSpecDelivery(w, r, c, in, it.SpecDelivery, adm)

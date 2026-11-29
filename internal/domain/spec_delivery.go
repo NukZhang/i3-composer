@@ -83,6 +83,7 @@ type SpecDelivery struct {
 	Architecture     string         `json:"architecture,omitempty"`
 	Reason           string         `json:"reason,omitempty"`
 	BaseCommit       string         `json:"baseCommit,omitempty"`
+	CodeChange       *CodeChange    `json:"codeChange,omitempty"`
 	Commit           string         `json:"commit,omitempty"`
 	Instance         string         `json:"instance,omitempty"`
 	ApprovedBy       string         `json:"approvedBy,omitempty"`

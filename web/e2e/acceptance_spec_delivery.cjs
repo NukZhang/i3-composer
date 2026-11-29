@@ -1,4 +1,4 @@
-// #90 / #92：用浏览器操作规格和验收表单，从账本核对提交、测试和结构证据。
+// 用浏览器操作规格、增量交付和修复补丁，从账本核对提交与验收证据。
 const assert = require('node:assert/strict');
 const { randomBytes } = require('node:crypto');
 const { mkdirSync } = require('node:fs');
@@ -330,10 +330,31 @@ async function waitForStage(read, round, stage) {
     assert.notEqual(secondInstance, firstInstance);
     await waitForStage(readSpec, 2, 'review');
     await stage('待方案确认');
+    const sourcePath = 'internal/httpapi/handler.go';
+    const filesOf = (view, head) => view.versions.code.find(({ v }) => v === head.tree.code).files;
+    const firstFiles = filesOf(await get(statePath), first.head);
+    const faultyGuard = '\tif fields["name"] == "修复专项访客" {\n\t\twriteError(w, http.StatusBadRequest, "登记异常")\n\t\treturn\n\t}\n';
+    const registerCall = '\trecord, err := h.service.Register(fields)';
+    assert.ok(firstFiles[sourcePath].includes(registerCall));
+    const human = await post('/api/artifacts' + query, 201, {
+      artifact: 'code', fromCode: first.head.tree.code,
+      files: { ...firstFiles, [sourcePath]: firstFiles[sourcePath].replace(registerCall, faultyGuard + registerCall),
+        'handoff.md': '由 DA 保留的业务说明' },
+    });
+    await panel.getByLabel('代码处理方式').selectOption('increment');
+    await panel.getByText(new RegExp('草稿 ' + human.version.replaceAll('.', '\\.'))).waitFor();
     await act('确认技术方案', 'approve');
     const second = await verified(2);
     assert.notEqual(second.head.no, first.head.no);
     assert.notEqual(second.head.digest, first.head.digest);
+    const secondFiles = filesOf(await get(statePath), second.head);
+    assert.equal(secondFiles['handoff.md'], '由 DA 保留的业务说明');
+    assert.ok(secondFiles[sourcePath].includes(faultyGuard));
+    assert.deepEqual([second.result.baseCommit, second.result.codeChange.draft], [first.head.no, human.version]);
+    assert.deepEqual(second.result.codeChange.paths, ['handoff.md', 'internal/domain/schema.go', sourcePath,
+      'internal/httpapi/scenarios_test.go']);
+    console.log('PASS #94 增量生成保留人工草稿文件', JSON.stringify({ unit, id,
+      base: second.result.baseCommit, commit: second.head.no, change: second.result.codeChange }));
     await screenshot(page, '09-round-two-trace', panel.getByText('场景追踪（4）', { exact: true }));
     const changed = await openRuntime(second.head.no);
     await changed.register(oldFields, 400);
@@ -347,11 +368,88 @@ async function waitForStage(read, round, stage) {
     console.log('PASS 第二轮新提交执行新枚举并保留历史记录', JSON.stringify({ unit, id, round: second.result.round,
       instance: secondInstance, previousCommit: first.head.no, commit: second.head.no, digest: second.head.digest }));
 
-    await passManualChecks(second.head.no);
+    const edgeFields = { ...newFields, name: '修复专项访客' };
+    await changed.register(edgeFields, 400);
+    const otherDraft = await post('/api/artifacts' + query, 201, { artifact: 'backlog', text: '# 待单独提交的后续安排' });
+    const { defect } = await post('/api/checks/AC-01/decide' + query, 201, {
+      st: 'fail', commit: second.head.no, title: '合法访客登记被拒绝',
+      steps: '以修复专项访客登记，预期 201，实际 400',
+    });
+    const repairID = defect.repairItem;
+    const repairItemPath = '/api/items/' + repairID;
+    const readRepair = () => get(repairItemPath + '/spec-delivery' + query);
+    await button('修复项 ' + repairID).click();
+    const repairCard = page.locator('.card').filter({ has: page.getByRole('heading', { name: /缺陷 .*验收项 AC-01/ }) });
+    await repairCard.getByText(/预期 201，实际 400/).waitFor();
+    await repairCard.getByText(sourcePath, { exact: true }).waitFor();
+    await switchRole('DA');
+    const unconfirmed = await post(repairItemPath + '/run' + query, 409);
+    assert.match(unconfirmed.error, /确认代码补丁/);
+    const patch = await post('/api/artifacts' + query, 201, {
+      artifact: 'code', fromCode: second.head.tree.code,
+      files: { ...secondFiles, [sourcePath]: secondFiles[sourcePath].replace(faultyGuard, '') },
+    });
+    await button('确认修复补丁').waitFor();
+    const { body: confirmed } = await clickPost(page, button('确认修复补丁'), repairItemPath + '/spec-delivery' + query, 200);
+    assert.deepEqual([confirmed.current.baseCommit, confirmed.current.codeChange.draft], [second.head.no, patch.version]);
+    await repairCard.getByText('本轮确认的补丁 ' + patch.version, { exact: true }).waitFor();
+    if (shots) await repairCard.screenshot({ path: join(shots, 'issue94-confirmed-patch.png'), animations: 'disabled' });
+    await clickPost(page, button('发起直通'), repairItemPath + '/run' + query, 202);
+    const repaired = await waitForStage(readRepair, 1, 'verified');
+    const repairedView = await get(statePath);
+    const repairedHead = repairedView.commits[0];
+    assert.deepEqual([repaired.commit, repaired.baseCommit, repaired.codeChange.paths],
+      [repairedHead.no, second.head.no, [sourcePath]]);
+    assert.equal(repairedHead.tree.backlog, second.head.tree.backlog);
+    assert.equal(repairedView.versions.backlog.find(({ v }) => v === otherDraft.version).st, 'draft');
+    assert.equal(filesOf(repairedView, repairedHead)['handoff.md'], secondFiles['handoff.md']);
+    assert.equal(repairedView.checks.find(({ id }) => id === 'AC-01').retestItem, repairID);
+    assert.deepEqual([repairedView.test.id, repairedView.test.commit, repairedView.test.pass], [repairID, repairedHead.no, 4]);
+    const fixed = await openRuntime(repairedHead.no);
+    const fixedRecord = await fixed.register(edgeFields, 201);
+    assert.deepEqual(fixedRecord.fields, edgeFields);
+    assert.deepEqual(await fixed.lookup(oldRecord.id, 200), oldRecord);
+    console.log('PASS #94 确认补丁后真实修复并要求重验', JSON.stringify({ unit, repairID, check: 'AC-01',
+      base: repaired.baseCommit, commit: repairedHead.no, draft: patch.version, files: repaired.codeChange.paths,
+      previousStatus: 400, repairedStatus: 201, retestItem: repairID }));
+    await passManualChecks(repairedHead.no);
     await screenshot(page, '11-round-two-manual-acceptance', page.locator('.ac-bar'));
     await switchRole('SA');
+    const blockedByDraft = await post(tagPath, 400);
+    assert.match(blockedByDraft.error, /草稿/);
+    await switchRole('BA');
+    const docsInput = {
+      title: '提交独立的 Backlog 草稿', type: 'backlog', env: 'test', mode: 'fast',
+      accept: ['当记录后续安排时，则应保留人工说明'], data: ['visitor.name'],
+      acceptBy: 'BA 访客验收岗', complyBy: 'SA 访客合规岗',
+    };
+    const docs = await post('/api/tasks' + query, 201, docsInput);
+    await switchRole('DA');
+    await post('/api/items/' + docs.id + '/run' + query, 202);
+    let afterDocs;
+    for (const deadline = Date.now() + 90_000; Date.now() < deadline; await delay(500)) {
+      afterDocs = await get(statePath);
+      if (afterDocs.items[docs.id].run === 'verified') break;
+      assert.notEqual(afterDocs.items[docs.id].run, 'blocked', JSON.stringify(afterDocs.items[docs.id]));
+    }
+    assert.equal(afterDocs.items[docs.id].run, 'verified');
+    const releaseHead = afterDocs.commits[0];
+    assert.equal(releaseHead.tree.backlog, otherDraft.version);
+    assert.deepEqual(filesOf(afterDocs, releaseHead), filesOf(repairedView, repairedHead));
+    assert.equal(afterDocs.checkCommit, releaseHead.no);
+    console.log('PASS #94 无关草稿只在后续工作项提交并保留规格基线', JSON.stringify({
+      unit, item: docs.id, repaired: repairedHead.no, commit: releaseHead.no, draft: otherDraft.version,
+    }));
+    await switchRole('BA');
+    assert.equal(afterDocs.specHead.commit, releaseHead.no);
+    assert.ok(afterDocs.specHead.trace.every(({ result }) => result === '通过'));
+    const carried = await post('/api/units/' + unit + '/spec-preview', 200,
+      { action: 'lookup', commit: releaseHead.no, recordId: oldRecord.id });
+    assert.deepEqual([carried.status, carried.result], [200, oldRecord]);
+    await passManualChecks(releaseHead.no);
+    await switchRole('SA');
     const { body: tagged } = await clickPost(page, button('打 tag 固化交付物'), tagPath, 201);
-    assert.deepEqual([tagged.unit, tagged.commit, tagged.digest, tagged.pooled], [unit, second.head.no, second.head.digest, true]);
+    assert.deepEqual([tagged.unit, tagged.commit, tagged.digest, tagged.pooled], [unit, releaseHead.no, releaseHead.digest, true]);
     assert.ok(tagged.tag);
     const tagBadge = page.getByText(`${tagged.tag} 已交付`, { exact: true });
     await tagBadge.waitFor();
@@ -361,21 +459,34 @@ async function waitForStage(read, round, stage) {
     const gateEval = gateEvals.find(({ tag }) => tag === tagged.tag);
     assert.ok(gateEval, '缺少打 tag 时的门禁快照');
     assert.deepEqual([gateEval.by, gateEval.commit, gateEval.checks],
-      ['SA', second.head.no, { total: 4, pass: 4, fail: 0, todo: 0 }]);
-    assert.equal(gateEval.gates.find(({ key }) => key === 'structure')?.ok, true);
+      ['SA', releaseHead.no, { total: 4, pass: 4, fail: 0, todo: 0 }]);
+    assert.equal(gateEval.gates.find(({ key }) => key === 'structure')?.unknown, true);
     const tagFacts = (await get(`/api/facts${query}`)).facts.filter(({ type }) => type === 'tag.created');
     assert.deepEqual(tagFacts.map(({ actor }) => actor), ['SA']);
     await screenshot(page, '12-round-two-tag', tagBadge);
     await page.locator('.sidebar .trow.sub2').filter({ hasText: '构建' }).click();
     await page.locator('.ptab').filter({ hasText: '质量报告' }).click();
     const structureChip = page.locator('.achip').filter({ hasText: '结构约定' });
-    assert.equal(await structureChip.locator('b').innerText(), '✓');
-    if (shots) {
-      const report = page.locator('.card').filter({ has: page.getByRole('heading', { name: /^交付闸 ·/ }) });
-      await report.screenshot({ path: join(shots, 'issue92-structure-gate.png'), animations: 'disabled' });
+    assert.equal(await structureChip.locator('b').innerText(), '?');
+    await switchRole('BA');
+    const followup = await post('/api/tasks' + query, 201, { title: '扩展访客业务规格', type: 'feature', env: 'test', mode: 'fast' });
+    const candidate = await get('/api/items/' + followup.id + '/spec-delivery' + query);
+    assert.deepEqual([candidate.eligible, candidate.base.commit, candidate.baseSpec.entity],
+      [true, releaseHead.no, repaired.spec.entity]);
+    const nextDocs = await post('/api/tasks' + query, 201, { ...docsInput, title: '接续下一条 Backlog 工作项' });
+    await switchRole('DA');
+    await post('/api/items/' + nextDocs.id + '/run' + query, 202);
+    let nextView;
+    for (const deadline = Date.now() + 90_000; Date.now() < deadline; await delay(500)) {
+      nextView = await get(statePath);
+      if (nextView.items[nextDocs.id].run === 'verified') break;
+      assert.notEqual(nextView.items[nextDocs.id].run, 'blocked', JSON.stringify(nextView.items[nextDocs.id]));
     }
-    console.log('SUMMARY #90 / #92 规格交付与结构闸浏览器验收通过', JSON.stringify({ unit, id,
-      first: first.head.no, second: second.head.no, tag: tagged.tag, tagSeq: tagFacts[0].seq }));
+    assert.equal(nextView.items[nextDocs.id].run, 'verified');
+    assert.deepEqual(filesOf(nextView, nextView.commits[0]), filesOf(afterDocs, releaseHead));
+    console.log('SUMMARY #94 规格增量与人工补丁验收通过', JSON.stringify({ unit, id,
+      first: first.head.no, second: second.head.no, repairID, repaired: repairedHead.no,
+      followup: followup.id, nextDocs: nextDocs.id, release: releaseHead.no, tag: tagged.tag, tagSeq: tagFacts[0].seq }));
   } finally {
     await browser.close();
   }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 
 	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/store"
@@ -81,6 +82,12 @@ func CheckOrdinarySpecRun(v *store.View, it *store.Item) error {
 	if it.SpecDelivery != nil {
 		return fmt.Errorf("%w：工作项 %s 已选择规格交付", ErrOrdinaryStartConflict, it.ID)
 	}
+	if it.Repair != nil && it.Repair.PatchRequired {
+		return fmt.Errorf("%w：请先在修复工作项确认代码补丁", ErrOrdinaryStartConflict)
+	}
+	if v.HasUnconfirmedRepairDraft() {
+		return fmt.Errorf("%w：待确认的修复代码草稿须从修复工作项交付", ErrOrdinaryStartConflict)
+	}
 	hasPilot := false
 	for _, owner := range v.Items {
 		state := owner.SpecDelivery
@@ -88,11 +95,24 @@ func CheckOrdinarySpecRun(v *store.View, it *store.Item) error {
 			continue
 		}
 		link := v.SpecCommits[state.Commit]
+		if isRepairPatch(state) && state.Stage == domain.SpecDraft && !v.RepairFailureCurrent(owner) {
+			continue
+		}
+		if isRepairPatch(state) && state.Stage == domain.SpecVerified && repairDocFollowup(v, it, state.Commit) {
+			continue
+		}
+		if state.Stage == domain.SpecVerified && len(v.Commits) > 0 &&
+			link.ItemID == owner.ID && v.SpecDescendsFrom(v.Commits[0].No, state.Commit) {
+			// 后续规格提交已接续当前交付，旧工作项的未发布版本不再占用当前 HEAD。
+			continue
+		}
 		if state.Stage != domain.SpecVerified || state.ApprovedRevision == 0 || !ordinaryPilotCommitTagged(v, state.Commit) ||
 			link.ItemID != owner.ID || link.Round != state.Round || link.Revision != state.ApprovedRevision {
 			return fmt.Errorf("%w：工作项 %s 的规格交付尚未打 tag", ErrOrdinaryStartConflict, owner.ID)
 		}
-		hasPilot = true
+		if state.CodeChange == nil || state.CodeChange.Mode != domain.CodeRepair || state.Spec.Entity != "" {
+			hasPilot = true
+		}
 	}
 	if !hasPilot {
 		return nil
@@ -116,11 +136,50 @@ func CheckOrdinarySpecRun(v *store.View, it *store.Item) error {
 		for _, ref := range ver.DF {
 			changed[artifact] = changed[artifact] || changed[ref.T]
 		}
-		if (artifact == domain.AT || artifact == domain.Code) && changed[artifact] && ver.Source != domain.SourceManual {
+		if (artifact == domain.AT || artifact == domain.Code) && changed[artifact] &&
+			ver.Source != domain.SourceManual && !keepSpecContent(v, it.Type, ver) {
 			return fmt.Errorf("%w：普通交付会覆盖规格制品 %s，请先确认后续维护方式", ErrOrdinaryStartConflict, artifact)
 		}
 	}
 	return nil
+}
+
+func documentChange(change string) bool {
+	return change == "doc" || change == "backlog"
+}
+
+func repairDocFollowup(v *store.View, item *store.Item, commit string) bool {
+	if !documentChange(item.Type) || len(v.Commits) == 0 || !v.StructureGate(commit).OK {
+		return false
+	}
+	head := v.Commits[0]
+	if head.No == commit {
+		return v.HasOtherDrafts()
+	}
+	for _, older := range v.Commits[1:] {
+		if older.No == commit {
+			currentCode := codeFiles(v, head)
+			return len(currentCode) > 0 && maps.Equal(currentCode, codeFiles(v, older))
+		}
+	}
+	return false
+}
+
+func keepSpecContent(v *store.View, change string, version domain.Version) bool {
+	if !documentChange(change) || (version.T != domain.AT && version.T != domain.Code) || len(v.Commits) == 0 {
+		return false
+	}
+	head := v.Commits[0]
+	_, known := v.SpecBase(head.No)
+	return known && version.V == head.Tree[version.T]
+}
+
+func sameCommittedSpecAcceptance(v *store.View, at domain.Version) bool {
+	if at.Source != domain.SourceSpecGenerated || len(v.Commits) == 0 || v.CheckCommit != v.Commits[0].No {
+		return false
+	}
+	current, ok := domain.Find(v.Versions, domain.AT, v.Commits[0].Tree[domain.AT])
+	return ok && current.MD == at.MD
 }
 
 func ordinaryPilotCommitTagged(v *store.View, commit string) bool {

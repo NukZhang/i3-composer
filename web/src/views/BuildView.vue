@@ -117,7 +117,8 @@ async function saveCode() {
     return;
   }
   try {
-    const j = await api.saveDraft(S.pbcId, { artifact: 'code', files: files.value, note: '人工修改：' + path.value });
+    const j = await api.saveDraft(S.pbcId, { artifact: 'code', files: files.value,
+      fromCode: code.value.v || '', note: '人工修改：' + path.value });
     pushRuntime('STATE', 'artifact.drafted code ' + j.version);
     toast('已保存代码草稿 ' + j.version + '。打 tag 前需重新提交、测试和构建。', 'ok');
   } catch (e) {

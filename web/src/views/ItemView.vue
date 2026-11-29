@@ -49,7 +49,8 @@ const repair = computed(() => item.value?.repair || null);
 const repairInputs = computed(() => scopedDetail.value?.repairInputs);
 
 // 重开后旧事实仍可查，但执行结论要从新轮次开始取。
-const roundFacts = computed(() => facts.value.slice(facts.value.findLastIndex((f) => f.type === 'item.spec-delivery' && f.payload?.action === 'reopen') + 1));
+const roundFacts = computed(() => facts.value.slice(facts.value.findLastIndex((f) =>
+  f.type === 'item.spec-delivery' && ['reopen', 'patch'].includes(f.payload?.action)) + 1));
 const testResult = computed(() => roundFacts.value.findLast((f) => f.type === 'test.run')?.payload);
 const buildDigest = computed(() => roundFacts.value.findLast((f) => f.type === 'build.succeeded')?.payload?.digest);
 const deployURL = computed(() => roundFacts.value.findLast((f) => f.type === 'deploy.succeeded')?.payload?.url);
@@ -97,9 +98,20 @@ watch(
 
 const specEligible = computed(() => specDelivery.value?.eligible === true);
 const specCurrent = computed(() => specDelivery.value?.current);
+const repairCode = computed(() => specDelivery.value?.repair);
+const codeBase = computed(() => specDelivery.value?.base || {});
+const patchReady = computed(() => {
+  const state = specCurrent.value;
+  const base = codeBase.value;
+  return state?.stage === 'draft' && state.baseCommit === base.commit &&
+    state.codeChange?.code === base.code && state.codeChange?.draft === base.draft;
+});
+const canConfirmPatch = computed(() => !!repairCode.value?.current && canBuild.value && !!codeBase.value.manual &&
+  ['idea', 'blocked', 'failed'].includes(item.value?.run) && !patchReady.value);
 const specLocked = computed(() => !!item.value?.tag || ['tagged', 'published'].includes(item.value?.run));
 const specFailed = computed(() => !!specCurrent.value && item.value?.run === 'failed');
 const specRunReady = computed(() => !specLoading.value && !specError.value
+  && (!repair.value?.patchRequired || (repairCode.value?.current && patchReady.value))
   && (!specCurrent.value || (S.role === 'DA' && !specFailed.value && !specLocked.value && specCurrent.value.stage === 'draft')));
 
 async function activateBASession() {
@@ -133,6 +145,25 @@ async function updateSpecDelivery(body) {
     throw e;
   } finally {
     busy.value = false;
+  }
+}
+
+function openCode() {
+  const unit = deliveryUnit.value;
+  if (!unit) return;
+  S.projId = unit.proj;
+  S.pbcId = unit.id;
+  S.bpTab = 'code';
+  S.view = 'build';
+}
+
+async function confirmPatch() {
+  const { commit, code, draft } = codeBase.value;
+  try {
+    await updateSpecDelivery({ action: 'patch', revision: specCurrent.value?.revision ?? 0, base: { commit, code, draft } });
+    toast('已确认修复补丁 ' + draft, 'ok');
+  } catch (e) {
+    toast(e.message, 'err');
   }
 }
 
@@ -338,6 +369,22 @@ function factDetail(f) {
       <div class="ch"><h3>缺陷 {{ repair.defect }} · 验收项 {{ repair.check }}</h3></div>
       <div v-for="accept in repairInputs?.accept || []" :key="accept" class="small">{{ accept }}</div>
       <div v-if="repair.sourceItem" class="small muted">准入数据和责任人来源于工作项 {{ repair.sourceItem }}。</div>
+      <template v-if="repairCode">
+        <p class="small muted">失败提交 {{ repairCode.failureCommit }} · 失败判定 #{{ repairCode.decisionSeq }}</p>
+        <p class="small">复现步骤 {{ repairCode.steps || '未记录' }}</p>
+        <p class="small">实现位置 <code>{{ repairCode.implementation || '判不了' }}</code>
+          <template v-if="repairCode.test"> · 场景测试 <code>{{ repairCode.test }}</code></template>
+        </p>
+        <p class="small muted">当前基线 {{ codeBase.commit }} · 代码 {{ codeBase.code }} · 草稿 {{ codeBase.draft || '无' }}</p>
+        <p v-if="specCurrent?.codeChange" class="small muted">本轮确认的补丁 {{ specCurrent.codeChange.draft }}
+          <template v-if="specCurrent.codeChange.paths?.length"> · {{ specCurrent.codeChange.paths.join('、') }}</template>
+        </p>
+        <div v-if="canBuild && repairCode.current && ['idea', 'blocked', 'failed'].includes(item.run)" class="row wrap">
+          <button type="button" class="btn small" :disabled="busy" @click="openCode">打开代码编辑器</button>
+          <button type="button" class="btn small primary" :disabled="busy || !canConfirmPatch" @click="confirmPatch">确认修复补丁</button>
+        </div>
+        <p v-if="!patchReady && item.run === 'idea'" class="small muted">DA 保存代码草稿并确认补丁后可发起修复。</p>
+      </template>
     </div>
 
     <!-- 入口准入：放行了但软项没补 → 黄条（别把自己卡死，也别假装五项全判过） -->
@@ -385,9 +432,11 @@ function factDetail(f) {
     </div>
 
     <SpecDeliveryPanel
-      v-if="specEligible"
+      v-if="specEligible && !repairCode"
       :key="itemKey"
       :current="specCurrent"
+      :base="codeBase"
+      :base-spec="specDelivery.baseSpec"
       :history="specDelivery.history || []"
       :can-edit="canEditSpec"
       :can-review="canBuild && S.role === 'DA'"
@@ -397,6 +446,7 @@ function factDetail(f) {
       :busy="busy || specLoading || !!specError"
       :submit-action="updateSpecDelivery"
       @activate-ba="activateBASession"
+      @edit-code="openCode"
     />
     <div v-if="specError" class="card row wrap" role="status">
       <span class="small">规格交付读取失败：{{ specError }}</span>

@@ -5,6 +5,8 @@ import { md2html } from '../md.js';
 
 const props = defineProps({
   current: Object,
+  base: Object,
+  baseSpec: Object,
   history: { type: Array, default: () => [] },
   canEdit: Boolean,
   canReview: Boolean,
@@ -14,7 +16,7 @@ const props = defineProps({
   busy: Boolean,
   submitAction: { type: Function, required: true },
 });
-const emit = defineEmits(['activate-ba']);
+const emit = defineEmits(['activate-ba', 'edit-code']);
 
 const stages = {
   draft: '草稿', clarification: '待业务澄清', review: '待方案确认', returned: '方案已退回',
@@ -56,6 +58,12 @@ const approvalScopeError = computed(() => submitError.value?.action === 'approve
   && submitError.value.error.status === 400 && /数据范围/.test(submitError.value.error.message));
 const pending = ref(false);
 const returnReason = ref('');
+const codeMode = ref('');
+const hasCodeBase = computed(() => !!(props.base?.commit || props.base?.draft));
+watch(() => [props.base?.commit, props.base?.draft, props.base?.rules, currentVersion.value].join('/'), () => {
+  codeMode.value = props.base?.rules && !props.base?.draft ? 'increment' : '';
+}, { immediate: true });
+const canApproveCode = computed(() => !hasCodeBase.value || !!codeMode.value);
 const storage = ref('');
 let cleanDraft = '';
 let nextField = 0;
@@ -90,7 +98,7 @@ function specForm(spec) {
 }
 
 function resetDraft() {
-  draft.value = { ...specForm(props.current?.spec), reason: '' };
+  draft.value = { ...specForm(props.current?.spec || props.baseSpec), reason: '' };
   nextField = draft.value.fields.length;
   nextScenario = draft.value.scenarios.length;
   draftVersion.value = currentVersion.value;
@@ -98,7 +106,7 @@ function resetDraft() {
 }
 
 // SSE 重拉同一修订不会覆盖正在填写的答案。修订变化时，保留未保存的输入并要求 BA 确认重载。
-watch(currentVersion, () => {
+watch([currentVersion, () => props.baseSpec && props.base?.commit], () => {
   if (!draft.value || JSON.stringify(draft.value) === cleanDraft) resetDraft();
   if (approvalScopeError.value) submitError.value = null;
 }, { immediate: true });
@@ -199,7 +207,7 @@ async function submit(action) {
   if (busy.value) return;
   const allowed = {
     save: editable.value && !stale.value,
-    approve: canDecide.value,
+    approve: canDecide.value && canApproveCode.value,
     return: canDecide.value && !!returnReason.value.trim(),
     revise: canRevise.value && !!storage.value,
     reopen: canReopen.value,
@@ -216,6 +224,11 @@ async function submit(action) {
     }
     if (action === 'return') body.reason = returnReason.value.trim();
     if (action === 'revise') body.storage = storage.value;
+    if (action === 'approve' && hasCodeBase.value) {
+      const { commit, code, draft } = props.base;
+      body.base = { commit, code, draft };
+      body.codeMode = codeMode.value;
+    }
     const submittedVersion = currentVersion.value;
     await props.submitAction(body);
     if (action === 'save') {
@@ -267,6 +280,11 @@ async function submit(action) {
       </button>
     </div>
     <p v-if="shown?.reason && shownStage !== 'failed'" class="delivery-reason">{{ shown.reason }}</p>
+    <p v-if="shown?.codeChange" class="small muted">
+      代码基线 {{ shown.baseCommit || '首次交付' }}<template v-if="shown.codeChange.code"> · 代码 {{ shown.codeChange.code }}</template>
+      <template v-if="shown.codeChange.draft"> · 人工草稿 {{ shown.codeChange.draft }}</template>
+    </p>
+    <p v-if="shown?.codeChange?.paths?.length" class="small muted">变更文件 {{ shown.codeChange.paths.join('、') }}</p>
 
     <p v-if="!shown" class="small muted">BA 首次保存业务规格会为此工作项启用规格交付。</p>
     <div v-if="editable && offerBaSession" class="row wrap small">
@@ -278,8 +296,19 @@ async function submit(action) {
     <p v-if="pending" class="small muted" role="status">正在提交并刷新…</p>
 
     <div v-if="canDecide || canRevise || canReopen" class="delivery-section da-actions">
+      <div v-if="canDecide && hasCodeBase" class="row wrap">
+        <span class="small muted">基线提交 {{ base.commit || '无' }} · 代码 {{ base.code || '无' }} · 草稿 {{ base.draft || '无' }}</span>
+        <label v-if="base.draft || !base.rules">代码处理方式
+          <select v-model="codeMode">
+            <option value="">请选择</option>
+            <option v-if="base.rules && base.manual" value="increment">在选定草稿上增量生成</option>
+            <option v-if="base.manual" value="manual">采用人工草稿作为实现</option>
+          </select>
+        </label>
+        <button v-if="base.draft || !base.rules" type="button" class="btn small" @click="$emit('edit-code')">打开代码编辑器</button>
+      </div>
       <div class="row wrap">
-        <button v-if="canDecide" type="button" class="btn primary small" :disabled="busy" @click="submit('approve')">确认技术方案</button>
+        <button v-if="canDecide" type="button" class="btn primary small" :disabled="busy || !canApproveCode" @click="submit('approve')">确认技术方案</button>
         <button v-if="canReopen" type="button" class="btn small" :disabled="busy" @click="submit('reopen')">开启新轮次</button>
         <span v-if="canReopen" class="small muted">本轮证据会进入历史，新轮次需重新确认方案。</span>
       </div>
