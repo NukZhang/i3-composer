@@ -9,6 +9,7 @@ import { api } from '../api.js';
 import { icon } from '../icons.js';
 import { latest, kindCls, kindText, ART, WORKER_NAME } from '../derive.js';
 import { md2html } from '../md.js';
+import { MAX_SOURCE_DRAFT_BYTES, readSourceFolder, validSourcePath } from '../sourceFiles.js';
 
 const versions = computed(() => (S.state && S.state.versions) || {});
 const kind = computed(() => unitKind());
@@ -16,7 +17,7 @@ const material = computed(() => currentUnit()?.profile === 'material-inbound');
 const hasSvc = computed(() => kind.value !== 'agent');
 const isAgent = computed(() => kind.value !== 'pbc');
 const agent = computed(() => currentAgent());
-const code = computed(() => latest(versions.value, 'code') || {});
+const code = computed(() => (S.state?.pbc === S.pbcId && latest(versions.value, 'code')) || {});
 const gates = computed(() => (S.state && S.state.gates) || { all: [] });
 const svc = computed(() => (S.state && S.state.svcVerify) || { pass: 0, total: 0, fails: [] });
 const test = computed(() => (S.state && S.state.test) || null);
@@ -89,22 +90,99 @@ const looseTasks = computed(() => items.value.filter((x) => x.kind !== 'Story' &
 const doingCount = computed(() => items.value.filter((x) => x.badge === runningBadge).length);
 
 // 代码编辑器：草稿内容从投影里取；改动只有「保存为草稿」才会落账。
-const files = ref({});
+const files = ref(Object.create(null));
 const path = ref('');
 const dirty = ref(false);
+const editUnit = ref('');
+const baseCode = ref('');
+const saving = ref(false);
+const readingFolder = ref(false);
+const folderInput = ref(null);
+const newFilePath = ref('');
+const adding = ref(false);
+const pendingFolder = ref(null);
+const canEdit = computed(() => S.acts.includes('build') && S.state?.pbc === S.pbcId);
+const outdated = computed(() => baseCode.value !== (code.value.v || ''));
+const busy = computed(() => saving.value || readingFolder.value);
+
+function loadSavedSource() {
+  files.value = Object.assign(Object.create(null), code.value.files);
+  if (!Object.hasOwn(files.value, path.value)) path.value = Object.keys(files.value).sort()[0] || '';
+  baseCode.value = code.value.v || '';
+  dirty.value = false;
+  pendingFolder.value = null;
+}
+
 watch(
   () => [S.pbcId, code.value.v],
-  () => {
-    files.value = JSON.parse(JSON.stringify(code.value.files || {}));
-    const keys = Object.keys(files.value);
-    path.value = keys.length ? keys[0] : '';
-    dirty.value = false;
+  ([unit]) => {
+    if (editUnit.value !== unit) {
+      editUnit.value = unit;
+      adding.value = false;
+      newFilePath.value = '';
+      path.value = '';
+      loadSavedSource();
+    } else if (!dirty.value && !saving.value) {
+      loadSavedSource();
+    }
   },
   { immediate: true },
 );
 
-const fileList = computed(() => Object.keys(files.value));
+const fileList = computed(() => Object.keys(files.value).sort());
 const current = computed(() => files.value[path.value] || '');
+
+function addSourceFile() {
+  const name = newFilePath.value.trim();
+  if (!validSourcePath(name)) {
+    toast('请输入有效的相对文件路径，如 internal/service.go', 'warn');
+    return;
+  }
+  if (fileList.value.some((p) => p === name || p.startsWith(name + '/') || name.startsWith(p + '/'))) {
+    toast('路径已存在或与文件树冲突：' + name, 'warn');
+    return;
+  }
+  files.value[name] = '';
+  path.value = name;
+  dirty.value = true;
+  adding.value = false;
+  newFilePath.value = '';
+}
+
+function removeSourceFile() {
+  delete files.value[path.value];
+  path.value = fileList.value[0] || '';
+  dirty.value = true;
+}
+
+function stageFolder(tree) {
+  files.value = tree;
+  path.value = Object.hasOwn(tree, 'main.go') ? 'main.go' : fileList.value[0];
+  dirty.value = true;
+  pendingFolder.value = null;
+}
+
+async function importFolder(event) {
+  const selection = Array.from(event.target.files);
+  event.target.value = '';
+  if (!selection.length || !canEdit.value || busy.value || outdated.value) return;
+  const unit = S.pbcId;
+  const version = baseCode.value;
+  readingFolder.value = true;
+  try {
+    const tree = await readSourceFolder(selection, head.value?.execution ? 'package.json' : 'go.mod');
+    if (S.pbcId !== unit || !canEdit.value || version !== baseCode.value || outdated.value) {
+      toast('源码版本或编辑权限已变化，请重新选择目录', 'warn');
+      return;
+    }
+    if (fileList.value.length) pendingFolder.value = tree;
+    else stageFolder(tree);
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    readingFolder.value = false;
+  }
+}
 
 function onCodeInput(e) {
   files.value[path.value] = e.target.value;
@@ -112,19 +190,31 @@ function onCodeInput(e) {
 }
 
 async function saveCode() {
-  if (!dirty.value) {
-    toast('代码没有改动', 'warn');
+  if (!canEdit.value || !dirty.value || busy.value || outdated.value || !fileList.value.length) return;
+  const unit = S.pbcId;
+  const draft = { artifact: 'code', files: files.value, fromCode: baseCode.value, note: '人工维护源码文件树' };
+  if (new TextEncoder().encode(JSON.stringify(draft)).byteLength > MAX_SOURCE_DRAFT_BYTES) {
+    toast('代码草稿超过 2 MiB，请减少文件后再保存', 'err');
     return;
   }
+  saving.value = true;
   try {
-    const j = await api.saveDraft(S.pbcId, { artifact: 'code', files: files.value,
-      fromCode: code.value.v || '', note: '人工修改：' + path.value });
+    const j = await api.saveDraft(unit, draft);
     pushRuntime('STATE', 'artifact.drafted code ' + j.version);
     toast('已保存代码草稿 ' + j.version + '。打 tag 前需重新提交、测试和构建。', 'ok');
+    // 正文仍由账本回读。若回读延迟，保留当前编辑区并等 SSE 更新版本。
+    if (S.pbcId === unit) {
+      baseCode.value = j.version;
+      dirty.value = false;
+    }
+    await refresh();
+    if (S.pbcId === unit && code.value.v && code.value.v !== draft.fromCode) loadSavedSource();
   } catch (e) {
     toast(e.message, 'err');
+    if (e.status === 409 || e.httpStatus === 409) await refresh();
+  } finally {
+    saving.value = false;
   }
-  await refresh();
 }
 
 function ownerText(o) {
@@ -145,25 +235,30 @@ const prevVer = computed(() => {
 });
 const curFiles = computed(() => code.value.files || {});
 const prevFiles = computed(() => (prevVer.value && prevVer.value.files) || {});
+const ownFile = (tree, name) => Object.hasOwn(tree, name) ? tree[name] : undefined;
 const diffPaths = computed(() => {
   const out = [];
   const seen = new Set();
   for (const p of [...Object.keys(prevFiles.value), ...Object.keys(curFiles.value)]) {
     if (seen.has(p)) continue;
     seen.add(p);
-    const a = prevFiles.value[p];
-    const b = curFiles.value[p];
+    const a = ownFile(prevFiles.value, p);
+    const b = ownFile(curFiles.value, p);
     if (a !== b) out.push(p);
   }
   return out;
 });
 const diffOpen = ref(false);
-// 逐行 LCS：文件不大（骨架三份），慢不了；只为显示，不影响任何判定。
 function lineDiff(a, b) {
-  const A = String(a == null ? '' : a).split('\n');
-  const B = String(b == null ? '' : b).split('\n');
+  const oldText = a ?? '';
+  const newText = b ?? '';
+  // 导入的源码可包含大模板。限制 LCS 的开销，正文仍可在编辑器里完整查看。
+  if (oldText.length + newText.length > 192 * 1024) return null;
+  const A = a == null ? [] : a.split('\n');
+  const B = b == null ? [] : b.split('\n');
   const n = A.length;
   const m = B.length;
+  if (n + m > 6000 || n * m > 300000) return null;
   const L = Array.from({ length: n + 1 }, () => new Int32Array(m + 1));
   for (let i = n - 1; i >= 0; i--) {
     for (let j = m - 1; j >= 0; j--) {
@@ -191,12 +286,11 @@ function lineDiff(a, b) {
   return out;
 }
 const diffs = computed(() =>
-  diffPaths.value.map((p) => ({
-    path: p,
-    lines: lineDiff(prevFiles.value[p], curFiles.value[p]),
-    added: lineDiff(prevFiles.value[p], curFiles.value[p]).filter((l) => l.t === '+').length,
-    removed: lineDiff(prevFiles.value[p], curFiles.value[p]).filter((l) => l.t === '-').length,
-  })),
+  diffPaths.value.map((p) => {
+    const lines = lineDiff(ownFile(prevFiles.value, p), ownFile(curFiles.value, p));
+    return { path: p, lines, added: lines?.filter((l) => l.t === '+').length,
+      removed: lines?.filter((l) => l.t === '-').length };
+  }),
 );
 
 // AC 清单的取法有讲究：必须取「这一版代码自己依存的 AT」。
@@ -365,10 +459,34 @@ const acMap = computed(() => {
       <div class="small muted">保存为草稿才算一次版本变化；未保存的内容不会进入构建。</div>
     </div>
 
+    <div v-if="canEdit" class="card">
+      <div class="row wrap source-actions">
+        <button type="button" class="btn small" :disabled="busy || outdated || !!pendingFolder" @click="adding = !adding">新增文件</button>
+        <button type="button" class="btn small" :disabled="busy || outdated || !!pendingFolder" @click="folderInput?.click()">{{ readingFolder ? '正在读取目录…' : '导入源码目录' }}</button>
+        <input ref="folderInput" type="file" webkitdirectory hidden data-testid="code-source-folder" @change="importFolder" />
+        <span class="spacer" />
+        <button v-if="dirty" type="button" class="btn small" :disabled="busy" @click="loadSavedSource">放弃未保存改动</button>
+        <button type="button" class="btn small primary" :disabled="!dirty || !fileList.length || busy || outdated || !!pendingFolder" @click="saveCode">保存为草稿</button>
+      </div>
+      <p v-if="outdated && dirty" class="small source-message" role="status">账本上的代码版本已变化。可先复制未保存的内容，再点「放弃未保存改动」载入最新版本。</p>
+      <p v-else-if="!fileList.length" class="small muted source-message">新增文件，或选择包含 {{ head?.execution ? 'package.json' : 'go.mod' }} 的源码目录。目录导入支持 UTF-8 文本，保存上限为 2 MiB。</p>
+      <p v-else-if="!pendingFolder" class="small muted source-message">导入目录会保留相对路径，保存后才会生成新版本。</p>
+      <form v-if="adding" class="row wrap source-form" @submit.prevent="addSourceFile">
+        <label for="new-source-path" class="small">文件路径</label>
+        <input id="new-source-path" v-model="newFilePath" placeholder="internal/service.go" required />
+        <button class="btn small" type="submit" :disabled="busy || outdated || !!pendingFolder">添加文件</button>
+      </form>
+      <div v-if="pendingFolder" class="row wrap source-form">
+        <span class="small">用选中的 {{ Object.keys(pendingFolder).length }} 个文件替换编辑区？</span>
+        <button type="button" class="btn small" :disabled="outdated" @click="stageFolder(pendingFolder)">替换文件树</button>
+        <button type="button" class="btn small" @click="pendingFolder = null">取消导入</button>
+      </div>
+    </div>
+
     <!-- 生成说明（#96）：先把「这是什么生成的、边界在哪」摆出来，
          再让人看文件。不这样的话，第一眼就是三个 Go 文件，人会以为
          这是按自己的工作项定制的实现。 -->
-    <div class="card gennote">
+    <div v-if="code.v && code.source !== '手动编辑'" class="card gennote">
       <div class="ch">
         <span v-html="icon('cpu', 11)" /><h3>这一版代码是怎么来的</h3>
         <span class="spacer" />
@@ -427,12 +545,15 @@ const acMap = computed(() => {
       <template v-else>
         <div class="row wrap" style="gap: 5px">
           <span v-for="d in diffs" :key="d.path" class="tag t-gray mono" style="font-size: 9px">
-            {{ d.path }} <span style="color: var(--ok)">+{{ d.added }}</span> <span style="color: var(--err)">-{{ d.removed }}</span>
+            {{ d.path }}
+            <template v-if="d.lines"><span style="color: var(--ok)">+{{ d.added }}</span> <span style="color: var(--err)">-{{ d.removed }}</span></template>
+            <span v-else>文件差异过大</span>
           </span>
         </div>
         <div v-if="diffOpen" class="diffbox">
           <template v-for="d in diffs" :key="'b' + d.path">
             <div class="diff-h mono">{{ d.path }}</div>
+            <div v-if="!d.lines" class="diff-l">文件差异过大，当前内容可在文件树查看。</div>
             <div v-for="(l, i) in d.lines" :key="i" class="diff-l" :class="l.t === '+' ? 'add' : l.t === '-' ? 'del' : ''">
               <span class="sign">{{ l.t }}</span><span class="code">{{ l.s || ' ' }}</span>
             </div>
@@ -440,14 +561,16 @@ const acMap = computed(() => {
         </div>
       </template>
     </div>
-    <div v-if="!fileList.length" class="card"><div class="empty">代码制品还没有文件内容。Agent 生成或人工保存草稿后会显示在这里。</div></div>
+    <div v-if="!fileList.length" class="card"><div class="empty">代码制品还没有文件内容。</div></div>
     <div v-else class="bwrap">
       <div class="ftree">
         <div class="ftree-h"><span v-html="icon('box', 11)" /> 文件</div>
-        <div v-for="p in fileList" :key="p" class="fitem" :class="{ on: p === path }" @click="path = p">
-          <span v-html="icon('doc', 11)" /><span class="fname">{{ p.split('/').pop() }}</span>
+        <div class="source-file-list">
+          <button v-for="p in fileList" :key="p" type="button" class="fitem" :class="{ on: p === path }" :title="p" @click="path = p">
+            <span v-html="icon('doc', 11)" /><span class="fname">{{ p }}</span>
+          </button>
         </div>
-        <div class="ftree-f"><span class="mono">{{ code.v }}</span><span class="small muted">{{ code.source || '生成' }}</span></div>
+        <div class="ftree-f"><span class="mono">{{ code.v || '待保存' }}</span><span class="small muted">{{ code.source || '手动编辑' }}</span></div>
       </div>
       <div class="codepane">
         <div class="ed-bar">
@@ -455,9 +578,9 @@ const acMap = computed(() => {
           <span class="spacer" style="flex: 1" />
           <span class="small muted">{{ current.split('\n').length }} 行</span>
           <span v-if="dirty" class="tag t-warn" style="margin-left: 8px">未保存</span>
-          <button class="btn small primary" style="margin-left: 8px" @click="saveCode">保存为草稿</button>
+          <button v-if="canEdit" type="button" class="btn small" :disabled="busy || outdated || !!pendingFolder" @click="removeSourceFile">删除此文件</button>
         </div>
-        <textarea spellcheck="false" :value="current" @input="onCodeInput" />
+        <textarea aria-label="源码内容" spellcheck="false" :value="current" :readonly="!canEdit || busy || outdated || !!pendingFolder" @input="onCodeInput" />
         <div class="row" style="padding: 5px 10px; border-top: 1px solid var(--line-1); background: var(--bg-panel); font-size: 10.5px; color: var(--tx-11)">
           <span class="mono">CODE {{ code.v }}</span>
           <span>· 衍生自 {{ (code.df || []).map((d) => d.t.toUpperCase() + ' ' + d.v).join(' · ') || '—' }}</span>
@@ -465,7 +588,7 @@ const acMap = computed(() => {
         </div>
       </div>
       <div class="pipe-col">
-        <div class="step done"><div class="step-n">① 代码生成</div><div class="step-s">X-Dev · 依据 AT + Backlog</div></div>
+        <div class="step" :class="{ done: !!code.v }"><div class="step-n">① 源码准备</div><div class="step-s">{{ code.source || '待保存' }}</div></div>
         <div class="step" :class="code.st === 'draft' ? 'doing' : ''"><div class="step-n">② 提交</div><div class="step-s">版本变化原子落地</div></div>
         <div class="step"><div class="step-n">③ 自测</div><div class="step-s">单测 + BDD 验收，在质量报告</div></div>
         <div class="step"><div class="step-n">④ 构建镜像</div><div class="step-s">产出 digest 写回提交</div></div>
@@ -479,6 +602,13 @@ const acMap = computed(() => {
 </template>
 
 <style scoped>
+.source-actions,.source-form{gap:8px}
+.source-form{margin-top:8px}
+.source-message{margin:8px 0 0}
+.source-file-list{min-height:0;overflow:auto}
+.source-file-list .fitem{width:100%;font-family:inherit;text-align:left;background:none;border:0;border-left:2px solid transparent}
+.source-file-list .fitem:hover{background:var(--bg-hover3)}
+.source-file-list .fitem.on{background:var(--bg-accent-soft);border-left-color:var(--accent)}
 /* #96：生成说明 / AC 落点 / diff 三块的样式。跟页面既有卡片同口径，
    只用已有的色变量，不引入新主题。 */
 .gennote .small code { font-family: var(--mono, ui-monospace); font-size: 10.5px; padding: 0 3px; background: var(--bg-panel); border-radius: 3px; }
