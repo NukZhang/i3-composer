@@ -8,6 +8,7 @@ import { computed, ref, watch } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
 import AcceptTerminal from '../components/AcceptTerminal.vue';
 import MaterialRuntime from '../components/MaterialRuntime.vue';
+import SpecRuntime from '../components/SpecRuntime.vue';
 import { S, unitKind, currentAgent, currentUnit, toast, refresh } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
@@ -23,6 +24,7 @@ const defects = computed(() => state.value?.defects || []);
 const chats = computed(() => state.value?.chats || []);
 const can = (a) => (S.acts || []).includes(a);
 const head = computed(() => state.value?.commits?.[0] || null);
+const specHead = computed(() => state.value?.specHead || null);
 const checkCommit = computed(() => state.value?.checkCommit || '');
 const checks = computed(() => {
   if (kind.value !== 'agent' && head.value && checkCommit.value !== head.value.no) return [];
@@ -76,6 +78,7 @@ const staleAccept = computed(() => {
 });
 const tagReason = computed(() => {
   if (!head.value) return '还没有提交';
+  if (specHead.value?.blocked) return specHead.value.blocked;
   if (!head.value.digest) return 'HEAD 还没构建';
   if (!testsOK.value) return '机器测试未全过';
   if (!checks.value.length) return '没有验收清单';
@@ -215,11 +218,29 @@ function pushDefect(d) {
   </div>
 
   <div class="row wrap" style="gap: 6px; margin-bottom: 9px; font-size: 11px">
-    <span v-if="material || agentUnit" class="tag t-info" style="font-size: 9px">验收环境 test</span>
+    <span v-if="material || agentUnit || specHead" class="tag t-info" style="font-size: 9px">验收环境 test</span>
     <span class="small muted">以 {{ S.roleName || S.role }} 身份验收</span>
   </div>
 
   <MaterialRuntime v-if="material" />
+  <template v-else-if="specHead">
+    <section class="card" aria-label="规格追踪">
+      <div class="row wrap" style="gap: 8px">
+        <strong>规格追踪</strong>
+        <span class="small muted">第 {{ specHead.round }} 轮 · 方案版本 {{ specHead.revision }} · 提交 {{ specHead.commit }}</span>
+        <button class="btn small" type="button" @click="openRepair(specHead.itemId)">查看规格工作项</button>
+      </div>
+      <p v-if="specHead.blocked" class="small">{{ specHead.blocked }}</p>
+      <ul v-if="specHead.trace?.length">
+        <li v-for="entry in specHead.trace" :key="entry.id" class="small">
+          {{ entry.id }} → {{ entry.task }} → <code>{{ entry.implementation }}</code>
+          → <code>{{ entry.test }}</code> · {{ entry.result || '判不了' }}
+        </li>
+      </ul>
+    </section>
+    <SpecRuntime v-if="can('acceptAT') && !specHead.blocked" :key="S.pbcId + '/' + specHead.commit"
+      :unit="S.pbcId" :commit="specHead.commit" />
+  </template>
   <div v-else-if="!agentUnit && checks.length" class="card small muted">
     当前单元未接入可操作的业务制品。请按验收清单核对实际操作和结果。
   </div>

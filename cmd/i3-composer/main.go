@@ -34,6 +34,7 @@ import (
 	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/pipeline"
 	"github.com/zhangkun/i3-composer/internal/seed"
+	"github.com/zhangkun/i3-composer/internal/specgen"
 	"github.com/zhangkun/i3-composer/internal/store"
 	"github.com/zhangkun/i3-composer/internal/wf"
 )
@@ -169,10 +170,11 @@ func run() error {
 	}
 	exec.LogFor = logFor
 	acts := &wf.Activities{D: wf.Deps{
-		Log:    log,
-		Pub:    publisher{dc: dc, pubsub: pubsub},
-		Exec:   exec,
-		LogFor: logFor,
+		Log:         log,
+		GenSpecCode: specgen.Files,
+		Pub:         publisher{dc: dc, pubsub: pubsub},
+		Exec:        exec,
+		LogFor:      logFor,
 	}}
 	if err := wf.RegisterAs(registry, acts, wfName); err != nil {
 		return fmt.Errorf("注册 workflow 失败：%w", err)

@@ -116,10 +116,15 @@ func RegisterAs(r *workflow.Registry, a *Activities, name string) error {
 	if err := r.AddWorkflowN(name, Delivery); err != nil {
 		return err
 	}
+	if err := r.AddWorkflowN(SpecWorkflowName(name), SpecDelivery); err != nil {
+		return err
+	}
 	acts := []struct {
 		name string
 		fn   workflow.Activity
 	}{
+		{actSpecAdvance, activity(a.AdvanceSpec)},
+		{actSpecStop, activity(a.BlockSpec)},
 		{ActGenArtifacts, activity(a.GenArtifacts)},
 		{ActConverge, activity(a.Converge)},
 		{ActCommit, activity(a.Commit)},

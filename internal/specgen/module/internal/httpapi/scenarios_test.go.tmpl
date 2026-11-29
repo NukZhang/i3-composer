@@ -1,0 +1,80 @@
+package httpapi_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"testing"
+
+	"i3/specservice/internal/domain"
+	"i3/specservice/internal/filestore"
+	"i3/specservice/internal/httpapi"
+)
+
+{{range .Scenarios}}
+// {{testName .ID}}：{{.ID}}
+func {{testName .ID}}(t *testing.T) {
+	exercise(t, {{quote .Action}}, {{if eq .Action "lookup"}}{{.LookupExisting}}{{else}}false{{end}}, {{.ExpectedStatus}}, map[string]string{
+		{{- range $name, $value := .Input}}
+		{{quote $name}}: {{quote $value}},
+		{{- end}}
+	})
+}
+{{end}}
+
+func exercise(t *testing.T, action string, lookupExisting bool, wantStatus int, fields map[string]string) {
+	t.Helper()
+	store, err := filestore.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := httpapi.New(domain.New(store))
+	method, path, body := http.MethodPost, "/records", fields
+	var id string
+	if action == "lookup" {
+		// 查询前置条件独立于断言。空目录里的有效编号会触发真实的存储未命中。
+		id = "00000000000000000000000000000000"
+		if lookupExisting {
+			registered := send(t, handler, http.MethodPost, "/records", fields, http.StatusCreated)
+			id = readRecord(t, registered, "", fields).ID
+		}
+		method, path, body = http.MethodGet, "/records/"+url.PathEscape(id), nil
+	}
+	response := send(t, handler, method, path, body, wantStatus)
+	if wantStatus == http.StatusCreated || wantStatus == http.StatusOK {
+		readRecord(t, response, id, fields)
+	}
+}
+
+func send(t *testing.T, handler http.Handler, method, path string, fields map[string]string, wantStatus int) *httptest.ResponseRecorder {
+	t.Helper()
+	var body bytes.Buffer
+	if fields != nil {
+		if err := json.NewEncoder(&body).Encode(fields); err != nil {
+			t.Fatal(err)
+		}
+	}
+	request := httptest.NewRequest(method, path, &body)
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != wantStatus {
+		t.Fatalf("%s %s 返回 %d，预期 %d：%s", method, path, response.Code, wantStatus, response.Body.String())
+	}
+	return response
+}
+
+func readRecord(t *testing.T, response *httptest.ResponseRecorder, id string, fields map[string]string) domain.Record {
+	t.Helper()
+	var record domain.Record
+	if err := json.NewDecoder(response.Body).Decode(&record); err != nil {
+		t.Fatal(err)
+	}
+	if record.ID == "" || (id != "" && record.ID != id) || record.Fields == nil || !maps.Equal(record.Fields, fields) {
+		t.Fatalf("记录 %+v，预期编号 %q、字段 %v", record, id, fields)
+	}
+	return record
+}

@@ -71,7 +71,7 @@ var listenLine = regexp.MustCompile(`listen=(\S+)`)
 // Deploy 启动构建产物，等它健康，返回真实实例。
 //
 // binary 是构建产物的路径；它必须来自 build.succeeded 事实指向的那个文件。
-func (d *Deployer) Deploy(ctx context.Context, pbc, env, commit, digest, binary string) (*Instance, error) {
+func (d *Deployer) Deploy(ctx context.Context, pbc, env, commit, digest, binary string, extraEnv ...string) (*Instance, error) {
 	// 同一运行目录不能被两个并发启动的版本同时写入。
 	d.launchMu.Lock()
 	defer d.launchMu.Unlock()
@@ -86,7 +86,8 @@ func (d *Deployer) Deploy(ctx context.Context, pbc, env, commit, digest, binary 
 	}
 
 	cmd := exec.Command(binary)
-	cmd.Env = append(os.Environ(), "ADDR=127.0.0.1:0", "ENV="+env, "COMMIT="+commit)
+	cmd.Env = append(os.Environ(), extraEnv...)
+	cmd.Env = append(cmd.Env, "ADDR=127.0.0.1:0", "ENV="+env, "COMMIT="+commit)
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		return nil, err

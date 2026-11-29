@@ -10,20 +10,21 @@ import (
 // View 是投影：把事实日志折叠成一个可渲染的状态。
 // 任何时候都可以从日志重放得到同一个 View —— 这是「投影可重建」的含义。
 type View struct {
-	PBC       string                               `json:"pbc"`
-	Name      string                               `json:"name"`
-	Kind      string                               `json:"kind"`              // pbc | agent | hybrid
-	AgentID   string                               `json:"agentId,omitempty"` // kind != pbc 时关联的 Agent
-	Seq       int                                  `json:"seq"`
-	Versions  map[domain.Artifact][]domain.Version `json:"versions"`
-	Commits   []domain.Commit                      `json:"commits"`
-	Tags      []string                             `json:"tags"`
-	Builds    map[string]string                    `json:"builds"`   // commitNo → digest
-	Binaries  map[string]bool                      `json:"binaries"` // commitNo → 是否产出了可执行文件
-	Deploys   []Deploy                             `json:"deploys"`
-	Items     map[string]*Item                     `json:"items"`
-	Annos     []Anno                               `json:"annos"`
-	SvcVerify *domain.SvcVerify                    `json:"svcVerify,omitempty"`
+	PBC         string                               `json:"pbc"`
+	Name        string                               `json:"name"`
+	Kind        string                               `json:"kind"`              // pbc | agent | hybrid
+	AgentID     string                               `json:"agentId,omitempty"` // kind != pbc 时关联的 Agent
+	Seq         int                                  `json:"seq"`
+	Versions    map[domain.Artifact][]domain.Version `json:"versions"`
+	Commits     []domain.Commit                      `json:"commits"`
+	Tags        []string                             `json:"tags"`
+	Builds      map[string]string                    `json:"builds"` // commitNo → digest
+	SpecCommits map[string]SpecCommit                `json:"-"`
+	Binaries    map[string]bool                      `json:"binaries"` // commitNo → 是否产出了可执行文件
+	Deploys     []Deploy                             `json:"deploys"`
+	Items       map[string]*Item                     `json:"items"`
+	Annos       []Anno                               `json:"annos"`
+	SvcVerify   *domain.SvcVerify                    `json:"svcVerify,omitempty"`
 
 	// 评审原件单独投影，避免导入推进正式制品版本。
 	ProtoImports []PrototypeImport `json:"protoImports"`
@@ -50,6 +51,7 @@ type View struct {
 type CommitCreated struct {
 	domain.Commit
 	Checks []domain.Check `json:"checks,omitempty"`
+	Spec   *SpecCommit    `json:"spec,omitempty"`
 }
 
 // GateEvaluation 是打 tag 那一刻的判定快照。
@@ -89,6 +91,7 @@ type TestResult struct {
 	Pass     int      `json:"pass"`
 	Total    int      `json:"total"`
 	Failures []string `json:"failures,omitempty"`
+	Passed   []string `json:"passed,omitempty"`
 	Scope    string   `json:"scope,omitempty"`
 	At       string   `json:"at"`
 	By       string   `json:"by"`
@@ -195,10 +198,11 @@ type Item struct {
 	Blocked   string `json:"blocked,omitempty"`
 	BlockedBy string `json:"blockedBy,omitempty"`
 	// 最近一轮 run 的失败原因与 Dapr 终态（#53）。重跑时清空。
-	Failed       string     `json:"failed,omitempty"`
-	FailedStatus string     `json:"failedStatus,omitempty"`
-	At           string     `json:"at,omitempty"`
-	Repair       *RepairRef `json:"repair,omitempty"`
+	Failed       string               `json:"failed,omitempty"`
+	FailedStatus string               `json:"failedStatus,omitempty"`
+	At           string               `json:"at,omitempty"`
+	Repair       *RepairRef           `json:"repair,omitempty"`
+	SpecDelivery *domain.SpecDelivery `json:"-"`
 
 	// 准入输入：建单时由人写下的目标断言、数据范围与责任人。
 	//
@@ -369,6 +373,12 @@ func apply(v *View, f Fact) error {
 			return err
 		}
 		v.Commits = append([]domain.Commit{c.Commit}, v.Commits...) // 新的在前
+		if c.Spec != nil {
+			if v.SpecCommits == nil {
+				v.SpecCommits = make(map[string]SpecCommit)
+			}
+			v.SpecCommits[c.No] = *c.Spec
+		}
 		// 随提交固化的 AT 清单属于这次提交：补上 commit，清单才能回答
 		// 「验的是哪一版」（CheckBlock 按它判断，缺了就当成旧版挡住打 tag）。
 		v.commitChecks = append([]domain.Check(nil), c.Checks...)
@@ -500,6 +510,20 @@ func apply(v *View, f Fact) error {
 					v.Deploys[i].Reason = p.Reason
 				}
 				break
+			}
+		}
+
+	case FactSpecDelivery:
+		var p SpecDeliveryFact
+		if err := dec(&p); err != nil {
+			return err
+		}
+		if it := v.Items[p.ID]; it != nil {
+			it.SpecDelivery = &p.State
+			if p.Action == "reopen" {
+				it.Run, it.St, it.Step, it.Version, it.Tag = "idea", "todo", 0, "", ""
+				it.Blocked, it.BlockedBy, it.Failed, it.FailedStatus = "", "", "", ""
+				it.Steps = StepPlan(it.Env)
 			}
 		}
 
@@ -772,6 +796,7 @@ func apply(v *View, f Fact) error {
 			Pass     int      `json:"pass"`
 			Total    int      `json:"total"`
 			Failures []string `json:"failures"`
+			Passed   []string `json:"passed"`
 			Scope    string   `json:"scope"`
 			By       string   `json:"by"`
 		}
@@ -780,7 +805,7 @@ func apply(v *View, f Fact) error {
 		}
 		v.Test = &TestResult{
 			ItemID: p.ID, Commit: p.Commit, Pass: p.Pass, Total: p.Total,
-			Failures: p.Failures, Scope: p.Scope, At: f.At, By: p.By,
+			Failures: p.Failures, Passed: p.Passed, Scope: p.Scope, At: f.At, By: p.By,
 		}
 
 	case FactBRDSaved:

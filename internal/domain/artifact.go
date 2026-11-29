@@ -48,6 +48,7 @@ const (
 )
 
 const SourceManual = "手动编辑"
+const SourceSpecGenerated = "规格生成"
 
 // Ref 是一条「衍生自」引用：本制品这一版是基于上游哪个版本生成的。
 type Ref struct {

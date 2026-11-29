@@ -43,6 +43,7 @@ async function request(path, opts) {
 }
 
 const q = (pbc) => (pbc ? '?pbc=' + encodeURIComponent(pbc) : '');
+const specDeliveryURL = (id, pbc) => '/api/items/' + encodeURIComponent(id) + '/spec-delivery' + q(pbc);
 const prototypeImportURL = (pbc, seq) => '/api/prototype-imports/' + encodeURIComponent(seq) + q(pbc);
 export const MAX_PROTOTYPE_IMPORT_BYTES = 20 * 1024 * 1024;
 
@@ -84,6 +85,7 @@ export const api = {
   agent: (id) => request('/api/agents/' + encodeURIComponent(id)),
   tasks: (pbc, tab) => request('/api/tasks' + q(pbc) + '&tab=' + encodeURIComponent(tab)),
   item: (id, pbc) => request('/api/items/' + encodeURIComponent(id) + q(pbc)),
+  specDelivery: (id, pbc, signal) => request(specDeliveryURL(id, pbc), { signal }),
   // 页面只看最近的事实流；整本账（几百条还在长）不该每轮 refresh 都走一遍（#46）。
   facts: (pbc, limit) => request('/api/facts' + q(pbc) + (limit ? '&limit=' + limit : '')),
   notifications: () => request('/api/notifications'),
@@ -93,6 +95,8 @@ export const api = {
   setRole: (role) => request('/api/role', { method: 'POST', body: JSON.stringify({ role }) }),
   createTask: (pbc, body) => request('/api/tasks' + q(pbc), { method: 'POST', body: JSON.stringify(body) }),
   runItem: (id, pbc) => request('/api/items/' + encodeURIComponent(id) + '/run' + q(pbc), { method: 'POST' }),
+  updateSpecDelivery: (id, body, pbc) =>
+    request(specDeliveryURL(id, pbc), { method: 'POST', body: JSON.stringify(body) }),
   // 准入被拒后补输入：验收口径 / 数据范围 / 责任人。发起时重判。
   admitInputs: (id, body, pbc) =>
     request('/api/items/' + encodeURIComponent(id) + '/inputs' + q(pbc), {
@@ -101,6 +105,8 @@ export const api = {
     }),
   createUnit: (body) => request('/api/units', { method: 'POST', body: JSON.stringify(body) }),
   materialPreview: (id) => request('/api/units/' + encodeURIComponent(id) + '/material-preview', { method: 'POST' }),
+  specPreview: (id, body) =>
+    request('/api/units/' + encodeURIComponent(id) + '/spec-preview', { method: 'POST', body: JSON.stringify(body) }),
   // 作废单元：账本只追加，删掉就是一条 unit.removed 事实，单元自己的日志一条不动（#40）。
   // createdSeq 是 CAS：作废只针对「列表里看到的那一版登记」，登记换过就 409，让调用方刷新重来。
   removeUnit: (id, createdSeq) =>

@@ -48,11 +48,29 @@ type Input struct {
 	// 把前缀放进输入，activity 就永远写进工作项该去的那本账。
 	Ledger string `json:"ledger,omitempty"`
 	// 登记可能在交付途中被作废或改名，新实例保持发起时的制品输入。
-	Unit        *UnitInfo    `json:"unit,omitempty"`
-	RepairStart *RepairStart `json:"repairStart,omitempty"`
+	Unit          *UnitInfo      `json:"unit,omitempty"`
+	RepairStart   *RepairStart   `json:"repairStart,omitempty"`
+	SpecStart     *SpecStart     `json:"specStart,omitempty"`
+	OrdinaryStart *OrdinaryStart `json:"ordinaryStart,omitempty"`
+}
+
+// OrdinaryStart 固定 HTTP 准入读取的游标，两端以同一个凭据提交启动事实。
+type OrdinaryStart struct {
+	OpID     string   `json:"opId"`
+	By       string   `json:"by"`
+	Waivers  []string `json:"waivers,omitempty"`
+	AfterSeq int      `json:"afterSeq"`
 }
 
 // RepairStart 让发起端与第一个 activity 共用同一次修复的准入和开始凭据。
+type SpecStart struct {
+	Round    int      `json:"round"`
+	Revision int      `json:"revision"`
+	By       string   `json:"by"`
+	Waivers  []string `json:"waivers,omitempty"`
+	Instance string   `json:"instance"`
+}
+
 type RepairStart struct {
 	OpID    string   `json:"opId"`
 	By      string   `json:"by"`
@@ -87,6 +105,7 @@ type TestOut struct {
 	Pass     int      `json:"pass"`
 	Total    int      `json:"total"`
 	Failures []string `json:"failures,omitempty"`
+	Passed   []string `json:"passed,omitempty"`
 	Scope    string   `json:"scope,omitempty"`
 	Output   string   `json:"output,omitempty"`
 }

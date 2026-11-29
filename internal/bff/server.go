@@ -104,6 +104,8 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/tasks", s.wrap(s.createTask))
 	m.HandleFunc("GET /api/items/{id}", s.wrap(s.getItem))
 	m.HandleFunc("POST /api/items/{id}/run", s.wrap(s.runItem))
+	m.HandleFunc("GET /api/items/{id}/spec-delivery", s.wrap(s.getSpecDelivery))
+	m.HandleFunc("POST /api/items/{id}/spec-delivery", s.wrap(s.postSpecDelivery))
 	// 准入被拒后补输入：补的是验收口径 / 数据范围 / 责任人，发起时重判。
 	m.HandleFunc("POST /api/items/{id}/inputs", s.wrap(s.admitInputs))
 	m.HandleFunc("POST /api/role", s.wrap(s.setRole))
@@ -126,6 +128,7 @@ func (s *Server) Handler() http.Handler {
 	// v3.2：单元把 tag 打进「发布编排」池；发布是项目级动作，批次只能整批回滚。
 	m.HandleFunc("POST /api/units/{id}/tag", s.wrap(s.tagUnit))
 	m.HandleFunc("POST /api/units/{id}/material-preview", s.wrap(s.startMaterialPreview))
+	m.HandleFunc("POST /api/units/{id}/spec-preview", s.wrap(s.specPreview))
 	m.HandleFunc("GET /pbc/{id}/{env}/{rest...}", s.wrap(s.materialRuntime))
 	m.HandleFunc("POST /pbc/{id}/{env}/api/inbounds", s.wrap(s.materialRuntime))
 	// 只读回放：按 tag.created 的时点重算当时的投影，回答「凭什么能发」。
@@ -205,7 +208,8 @@ func (s *Server) wrap(h handler) http.HandlerFunc {
 				return
 			}
 			code := http.StatusInternalServerError
-			if errors.Is(err, store.ErrAppendBusy) || errors.Is(err, dapr.ErrConflict) {
+			if errors.Is(err, store.ErrAppendBusy) || errors.Is(err, store.ErrSnapshotChanged) ||
+				errors.Is(err, errSpecConflict) || errors.Is(err, wf.ErrOrdinaryStartConflict) || errors.Is(err, dapr.ErrConflict) {
 				// 写入没成是「这会儿并发太高」，不是「账本坏了」，更不是「不存在」（#41）。
 				code = http.StatusConflict
 			} else if errors.Is(err, ErrForbidden) {
@@ -573,6 +577,16 @@ func (s *Server) runItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	if !ok {
 		return fmt.Errorf("%w：%s", errNotFound, c.ItemID)
 	}
+	if it.SpecDelivery != nil {
+		if err := explicitSpecScope(r); err != nil {
+			return err
+		}
+		if it.SpecDelivery.Stage != domain.SpecDraft || it.SpecDelivery.Instance != "" || it.Tag != "" {
+			return fmt.Errorf("%w：仅可发起未启动的规格草稿", errSpecConflict)
+		}
+	} else if err := wf.CheckOrdinarySpecRun(v, it); err != nil {
+		return err
+	}
 	// running 只说明发起过；失败的那一轮要当场对账掉，否则人永远等不到重跑（#53）。
 	if it.Run == "running" || it.Run == "waiting" {
 		return fmt.Errorf("%w：%s 已在执行中（run=%s）", errBadRequest, c.ItemID, it.Run)
@@ -596,10 +610,7 @@ func (s *Server) runItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	// 否则账本里会出现一条「跑过」却没有任何步骤的事实指向不存在的执行。
 	adm := domain.Admit(s.admitInput(v, it))
 	if !adm.Pass {
-		reasons := make([]string, 0, len(adm.Reasons))
-		for _, r := range adm.Reasons {
-			reasons = append(reasons, fmt.Sprintf("%s：%s；找 %s；%s", r.Label, r.Missing, r.Ask, r.Fix))
-		}
+		reasons := admissionReasons(adm)
 		// 拒绝也要留痕：账本记「谁在什么时候被哪几项挡住」，页面才解释得清。
 		if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemAdmitRejected, c.Role.String(),
 			map[string]any{"id": it.ID, "reasons": reasons, "by": c.Role.String()}); err != nil {
@@ -624,14 +635,21 @@ func (s *Server) runItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 			break
 		}
 	}
+	if it.SpecDelivery != nil {
+		if in.PBC != c.PBC || in.Unit.Kind != string(domain.KindPBC) || in.Unit.Profile != "" {
+			return fmt.Errorf("%w：单元登记已不符合规格试点条件", errSpecConflict)
+		}
+		return s.startSpecDelivery(w, r, c, in, it.SpecDelivery, adm)
+	}
 	// 实例号 = 账本前缀 + 单元 + 工作项。单元必须进来：不同单元下
 	// 各有一份 US-01 是常态，只带工作项号会让两份工作项抢同一个实例。
 	inst := s.instanceID(c.PBC + "_" + it.ID)
+	claim := &wf.OrdinaryStart{OpID: fmt.Sprintf("%s/ordinary/%d", inst, v.Seq+1), By: c.Role.String(),
+		Waivers: adm.Waivers, AfterSeq: v.Seq}
+	in.OrdinaryStart = claim
 	if it.Repair != nil {
-		in.RepairStart = &wf.RepairStart{
-			OpID: fmt.Sprintf("%s/repair/%d", inst, v.Seq+1),
-			By:   c.Role.String(), Waivers: adm.Waivers,
-		}
+		// 修复的历史调度继续使用 RepairStart.OpID。新修复与普通交付共用一次账本占位。
+		in.RepairStart = &wf.RepairStart{OpID: claim.OpID, By: claim.By, Waivers: claim.Waivers}
 	}
 	err = s.Dapr.StartWorkflow(r.Context(), s.Comp, s.wfName(), inst, in)
 	if errors.Is(err, dapr.ErrConflict) {
@@ -640,28 +658,14 @@ func (s *Server) runItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	if err != nil {
 		return err
 	}
-	if in.RepairStart != nil {
-		started, recordErr := wf.RecordRepairStart(r.Context(), s.Log, v, in)
-		if recordErr != nil && !errors.Is(recordErr, store.ErrSnapshotChanged) {
-			slog.Warn("修复启动记录交由工作流补记", "item", it.ID, "err", recordErr)
-		}
-		if started {
-			s.publish(c.PBC, "item.admitted", map[string]any{"id": it.ID, "waivers": len(adm.Waivers)})
-			s.publish(c.PBC, "item.run.started", map[string]any{"id": it.ID})
-		}
-		writeJSON(w, http.StatusAccepted, map[string]any{"id": it.ID, "instance": inst})
-		return nil
-	}
-	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemAdmitted, c.Role.String(),
-		map[string]any{"id": it.ID, "waivers": adm.Waivers, "by": c.Role.String()}); err != nil {
+	started, err := wf.RecordOrdinaryStart(r.Context(), s.Log, v, in)
+	if err != nil {
 		return err
+	}
+	if !started {
+		return fmt.Errorf("%w：工作项 %s 未取得启动凭据", wf.ErrOrdinaryStartConflict, it.ID)
 	}
 	s.publish(c.PBC, "item.admitted", map[string]any{"id": it.ID, "waivers": len(adm.Waivers)})
-	// 先记一条起始事实，让投影立刻显示 running，不必等 activity 回来。
-	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemRunStarted, c.Role.String(),
-		map[string]any{"id": it.ID}); err != nil {
-		return err
-	}
 	s.publish(c.PBC, "item.run.started", map[string]any{"id": it.ID})
 	writeJSON(w, http.StatusAccepted, map[string]any{"id": it.ID, "instance": inst})
 	return nil

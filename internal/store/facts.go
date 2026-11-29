@@ -45,6 +45,7 @@ const (
 	FactMaterialPreview  = "material.preview.started"
 	FactDeploySucceeded  = "deploy.succeeded"
 	FactItemCreated      = "item.created"
+	FactSpecDelivery     = "item.spec-delivery"
 	FactItemRunStarted   = "item.run.started"
 	FactItemStepDone     = "item.step.done"
 	FactItemWaiting      = "item.waiting"
