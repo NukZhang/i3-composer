@@ -42,12 +42,27 @@ function pdfFixture() {
 const htmlFixture = Buffer.from(`<!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><title>外部原型</title>
 <style>body { margin: 0 } main { box-sizing: border-box; padding: 36px; min-height: 100vh; background: rgb(21, 48, 88); color: white }
+#review-scroll { margin-top: 110vh; height: 52vh; overflow: auto; background: #325c96 }
+#review-scroll > div { height: 1600px }
 footer { padding: 24px; background: #e9edf6; color: #142448 }</style>
 <main><h1>在线预览 · 静态 HTML</h1><p id="script-status">静态文案</p>
-<img id="embedded" alt="内嵌图标" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='36'%3E%3Ccircle cx='18' cy='18' r='16' fill='white'/%3E%3C/svg%3E"></main>
-<footer>视口高度布局后的页尾 <a href="#/other">查看附页</a> <a href="#">返回首页</a></footer>
+<img id="embedded" alt="内嵌图标" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='36'%3E%3Ccircle cx='18' cy='18' r='16' fill='white'/%3E%3C/svg%3E"><section id="review-scroll"><div>可滚动明细区域</div></section></main>
+<footer>视口高度布局后的页尾 <a href="#/other">查看附页</a></footer>
 <img alt="" src="/api/health?proto-preview-egress=1">
-<script>document.querySelector('#script-status').textContent = '脚本已运行';</script>
+<script>
+document.querySelector('#script-status').textContent = '脚本已运行';
+// 模拟路由完成后异步替换滚动区，并把文档滚回顶部。
+window.addEventListener('hashchange', () => {
+  if (location.hash) return;
+  setTimeout(() => {
+    const area = document.querySelector('#review-scroll');
+    const replacement = area.cloneNode(true);
+    replacement.dataset.routeReady = 'true';
+    area.replaceWith(replacement);
+    window.scrollTo(0, 0);
+  }, 300);
+});
+</script>
 </html>`);
 
 const dynamicFixture = Buffer.from(`<!doctype html><html lang="zh-CN"><meta charset="utf-8">
@@ -294,6 +309,11 @@ function assertBoxNear(actual, expected) {
     assert.equal(await notes.getByRole('heading').innerText(), '评审批注（0）');
 
     const htmlText = 'HTML 批注：检查预览布局';
+    const scroller = live.locator('#review-scroll');
+    await scroller.evaluate((node) => {
+      node.scrollIntoView({ block: 'center' });
+      node.scrollTop = 780;
+    });
     await draw.click();
     await nativeDrawLayer.waitFor();
     await page.keyboard.press('Enter');
@@ -305,24 +325,64 @@ function assertBoxNear(actual, expected) {
     const htmlBox = await submitAnnotation(htmlText);
     assert.equal(htmlBox.importSeq, html.seq);
     assert.equal(htmlBox.preview.route, '');
-    const placement = async () => {
-      await nativeBoxes.first().waitFor();
-      return nativeBoxes.first().evaluate((node) =>
-        ['x', 'y', 'width', 'height'].map((name) => node.getAttribute(name)));
+    assert.notEqual(htmlBox.preview.anchor, '');
+    const placement = (locator) => locator.evaluate((node) => {
+      const scroller = node.ownerDocument.querySelector('#review-scroll');
+      const box = node.getBoundingClientRect();
+      const area = scroller.getBoundingClientRect();
+      return [box.x - area.x + scroller.scrollLeft, box.y - area.y + scroller.scrollTop, box.width, box.height];
+    });
+    const firstPlacement = await placement(nativeBoxes.first());
+    const locatedBox = live.locator('[data-testid="prototype-native-annotation-box"][data-located]');
+    const clickNoteAndVerify = async () => {
+      await notes.getByRole('button', { name: htmlText, exact: true }).click();
+      await locatedBox.waitFor();
+      await page.getByText('已定位批注', { exact: true }).waitFor();
+      (await placement(locatedBox)).forEach((value, i) => near(value, firstPlacement[i], 1));
+      assert.ok(await scroller.evaluate((node) => node.scrollTop > 500 && node.ownerDocument.defaultView.scrollY > 400));
     };
-    const firstPlacement = await placement();
-    await screenshot('issue109-html.png');
     await live.getByRole('link', { name: '查看附页' }).click();
     await nativeBoxes.first().waitFor({ state: 'detached' });
     await note(htmlText).waitFor();
-    await live.getByRole('link', { name: '返回首页' }).click();
-    await live.locator('main').evaluate(() => window.scrollTo(0, 0));
-    assert.deepEqual(await placement(), firstPlacement);
+    await scroller.evaluate((node) => {
+      node.scrollTop = 0;
+      node.ownerDocument.defaultView.scrollTo(0, 0);
+    });
+    await clickNoteAndVerify();
+    const currentFrame = await (await iframe.elementHandle()).contentFrame();
+    assert.equal(new URL(currentFrame.url()).hash, '');
+    await live.locator('#review-scroll[data-route-ready="true"]').waitFor();
+    await locatedBox.waitFor();
+    (await placement(locatedBox)).forEach((value, i) => near(value, firstPlacement[i], 1));
+    await screenshot('issue112-html.png');
+
     await showPrototype();
     await history.selectOption(String(html.seq));
     await note(htmlText).waitFor();
-    assert.deepEqual(await placement(), firstPlacement);
-    console.log('PASS HTML 默认原生渲染，切路由列表保留，返回和刷新回放原框，外部请求隔离');
+    await nativeBoxes.first().waitFor({ state: 'hidden' });
+    await clickNoteAndVerify();
+    console.log('PASS HTML 切页保留列表，点击批注可返回所属页面，异步换页和刷新后都能定位原框');
+
+    await page.setViewportSize({ width: 1450, height: 480 });
+    await showPrototype();
+    await history.selectOption(String(html.seq));
+    await note(htmlText).waitFor();
+    const lowerText = 'HTML 批注：短视口中的底部区域';
+    const lowerMark = await scroller.evaluate((node) => {
+      const root = node.ownerDocument.scrollingElement;
+      return { x: 0.33, y: (root.clientHeight - 35) / root.scrollHeight, w: 0.16, h: 16 / root.scrollHeight };
+    });
+    await post('/api/annotations?pbc=' + unit, 201, {
+      importSeq: html.seq, text: lowerText, ...lowerMark, preview: { route: '', anchor: '' },
+    });
+    await notes.getByRole('button', { name: lowerText, exact: true }).click();
+    await locatedBox.waitFor();
+    await page.getByText('已定位批注', { exact: true }).waitFor();
+    const screen = await page.locator('.stage').boundingBox();
+    const mark = await locatedBox.boundingBox();
+    assert.ok(mark && screen && mark.y >= screen.y && mark.y + mark.height <= screen.y + screen.height);
+    await page.setViewportSize({ width: 1450, height: 1100 });
+    console.log('PASS 矮窗口会滚动工作台，让 iframe 底部的目标框进入可视区');
 
     await history.selectOption(String(image.seq));
     await note(pngText).waitFor();
@@ -370,7 +430,7 @@ function assertBoxNear(actual, expected) {
     const receipts = final.protoImports.filter(({ seq }) => seq > initial.seq);
     assert.deepEqual(new Set(receipts.map(({ seq }) => seq)), new Set([image.seq, jpeg.seq, pdf.seq, html.seq]));
     const annos = final.annos.filter(({ importSeq }) => [image.seq, jpeg.seq, pdf.seq, html.seq].includes(importSeq));
-    assert.deepEqual(annos.map(({ text }) => text), [pngText, jpegText, pdfText, htmlText]);
+    assert.deepEqual(annos.map(({ text }) => text), [pngText, jpegText, pdfText, htmlText, lowerText]);
     assertBoxNear(boxValues(annos[0]), pngBox);
     assert.ok(Object.values(annos[1].line).every((n) => n >= 0 && n <= 1));
     assertBoxNear(boxValues(annos[2]), pdfBox);
@@ -381,7 +441,7 @@ function assertBoxNear(actual, expected) {
     const { facts } = await (await request('GET', '/api/facts?pbc=' + unit, 200)).json();
     const featureFacts = facts.filter(({ seq, type }) => seq > initial.seq && ['prototype.imported', 'annotation.added'].includes(type));
     assert.deepEqual(featureFacts.map(({ type }) => type), [
-      'annotation.added', 'prototype.imported', 'annotation.added', 'prototype.imported',
+      'annotation.added', 'annotation.added', 'prototype.imported', 'annotation.added', 'prototype.imported',
       'annotation.added', 'prototype.imported', 'annotation.added', 'prototype.imported',
     ]);
     console.log('PASS 超限、错误格式、非法坐标及越权请求不落账，原型还原维持「判不了」');
@@ -479,9 +539,16 @@ function assertBoxNear(actual, expected) {
           await keyword.waitFor();
           await nativeBoxes.first().waitFor();
           assert.equal(await nativeBoxes.count(), 1);
-          const field = await keyword.boundingBox();
-          const box = await nativeBoxes.first().boundingBox();
-          assert.ok(field && box && field.width > 60 && field.height > 20);
+          const field = await keyword.evaluate((node) => node.getBoundingClientRect().toJSON());
+          // 高亮加粗描边。只比较原框几何，避免 Playwright 的描边外接矩形引入半像素偏差。
+          const box = await nativeBoxes.first().evaluate((node) => {
+            const { x, y, width, height } = node.getBBox();
+            const matrix = node.getScreenCTM();
+            const start = new DOMPoint(x, y).matrixTransform(matrix);
+            const end = new DOMPoint(x + width, y + height).matrixTransform(matrix);
+            return { x: start.x, y: start.y, width: end.x - start.x, height: end.y - start.y };
+          });
+          assert.ok(field.width > 60 && field.height > 20);
           return [(box.x - field.x) / field.width, (box.y - field.y) / field.height,
             box.width / field.width, box.height / field.height];
         };
@@ -515,15 +582,18 @@ function assertBoxNear(actual, expected) {
         await openRoute('出库管理', outbound);
         await nativeBoxes.first().waitFor({ state: 'hidden' });
         await note(nativeText).waitFor();
-        await openRoute('入库管理', inbound);
-        await note(nativeText).waitFor();
+        await notes.getByRole('button', { name: nativeText, exact: true }).click();
+        const highlighted = live.locator('[data-testid="prototype-native-annotation-box"][data-located]');
+        await highlighted.waitFor();
+        assert.equal((await (await iframe.elementHandle()).contentFrame()).url().split('#')[1], inbound.slice(1));
         assertBoxNear(await nativeBoxInField(), originalPlacement);
 
         await showPrototype(otherUnit);
         await history.selectOption(String(imported.seq));
         await note(nativeText).waitFor();
         await note(text).waitFor();
-        await openRoute('入库管理', inbound);
+        await notes.getByRole('button', { name: nativeText, exact: true }).click();
+        await highlighted.waitFor();
         await note(nativeText).waitFor();
         assertBoxNear(await nativeBoxInField(), originalPlacement);
         assert.deepEqual(await findAnnotation(), saved);
@@ -541,7 +611,7 @@ function assertBoxNear(actual, expected) {
         console.log('PASS 切出库仅隐藏画面上的框，返回和刷新后框回到原位，切导入版本后列表隔离');
       }
     }
-    const count = dynamicEnabled ? (externalHTML ? 12 : 10) : 6;
+    const count = dynamicEnabled ? (externalHTML ? 13 : 11) : 7;
     console.log(`SUMMARY ${count}/${count} pass, 0 fail`);
   } finally {
     await browser.close();

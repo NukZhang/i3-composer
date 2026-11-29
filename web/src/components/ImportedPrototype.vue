@@ -27,6 +27,7 @@ const nativeRoute = ref(null);
 const previewReady = ref(false);
 const interactive = computed(() => selected.value?.mediaType === 'text/html');
 const openEvidence = ref(null);
+const locationStatus = ref('');
 const readyToDraw = computed(() => interactive.value ? nativeRoute.value !== null : previewReady.value);
 const uploading = ref(false);
 const saving = ref(false);
@@ -36,6 +37,7 @@ const drawing = ref(false);
 const snapshotReview = reactive({ box: null, text: '', error: '' });
 const nativeReview = reactive({ box: null, text: '', error: '' });
 const review = computed(() => interactive.value ? nativeReview : snapshotReview);
+const canLocate = computed(() => nativeRoute.value !== null && !drawing.value && !nativeReview.box && !saving.value);
 const importAnnotations = computed(() => {
   if (!selected.value) return [];
   return props.annotations.filter((annotation) => annotation.importSeq === selected.value.seq);
@@ -51,11 +53,15 @@ let pointerId = null;
 let selectionRevision = 0;
 let manualSelectionRevision = 0;
 let pickerTarget = null;
+let locationSequence = 0;
+let locationRequest = null;
+let locationTimeout;
 const lifetime = new AbortController();
 onMounted(() => window.addEventListener('message', receiveNativeMessage));
 onBeforeUnmount(() => {
   window.removeEventListener('message', receiveNativeMessage);
   lifetime.abort();
+  clearLocation();
 });
 
 function stopDrawing() {
@@ -87,6 +93,7 @@ watch(() => selected.value?.seq, (seq) => {
   clearReview(nativeReview);
   nativeRoute.value = null;
   openEvidence.value = null;
+  clearLocation();
 }, { immediate: true, flush: 'sync' });
 watch(() => props.canWrite, (allowed) => {
   if (allowed) return;
@@ -123,7 +130,7 @@ function evidencePosition(annotation) {
 }
 
 function normalizeRoute(value) {
-  if (typeof value !== 'string' || value.length > 1024 || (value && !value.startsWith('#'))) return null;
+  if (typeof value !== 'string' || value.length > 1024 || (value && !value.startsWith('#/'))) return null;
   if (/[\u0000-\u001f\u007f]/.test(value) || routeEncoder.encode(value).length > 1024) return null;
   return value.split('?', 1)[0];
 }
@@ -138,6 +145,53 @@ function validBox({ x, y, w, h }) {
 
 function nativeGeometry({ x, y, w, h, preview: { route, anchor } }) {
   return { x, y, w, h, preview: { route, anchor } };
+}
+
+function hasNativeLocation(annotation) {
+  return interactive.value && !annotation.line && annotation.preview &&
+    normalizeRoute(annotation.preview.route) === annotation.preview.route &&
+    validAnchor(annotation.preview.anchor) && validBox(annotation);
+}
+
+function clearLocation() {
+  clearTimeout(locationTimeout);
+  locationRequest = null;
+  locationStatus.value = '';
+}
+
+function finishLocation(id, found, offsetY) {
+  if (locationRequest?.id !== id) return;
+  if (!found) {
+    clearLocation();
+    locationStatus.value = '无法在当前原型中定位这条批注';
+    return;
+  }
+  const frame = nativeFrame.value;
+  if (!frame || !Number.isFinite(offsetY) || offsetY < 0 || offsetY > frame.clientHeight) return;
+  clearTimeout(locationTimeout);
+  locationRequest.found = true;
+  locationStatus.value = '已定位批注';
+
+  // 矮视口可能只显示 iframe 的一部分，按框的位置滚动工作台。
+  const stage = frame.closest('.stage');
+  const viewport = stage?.getBoundingClientRect();
+  if (!viewport) return;
+  const y = frame.getBoundingClientRect().top + frame.clientTop + offsetY;
+  if (y < viewport.top + 12 || y > viewport.bottom - 12) {
+    stage.scrollBy({ top: y - (viewport.top + viewport.bottom) / 2, behavior: 'instant' });
+  }
+}
+
+function locateAnnotation(annotation) {
+  const frame = nativeFrame.value?.contentWindow;
+  if (!frame || !canLocate.value || !hasNativeLocation(annotation)) return;
+  clearLocation();
+  const id = ++locationSequence;
+  locationRequest = { id, route: annotation.preview.route };
+  locationStatus.value = '正在定位批注…';
+  locationTimeout = setTimeout(() => finishLocation(id, false), 4000);
+  // 只传已保存的几何和路由，批注正文停留在工作台。
+  frame.postMessage({ channel: ANNOTATION_CHANNEL, type: 'locate', id, mark: nativeGeometry(annotation) }, '*');
 }
 
 function syncNativeState() {
@@ -164,9 +218,16 @@ function receiveNativeMessage(event) {
     if (route !== nativeRoute.value) {
       selectionRevision++;
       nativeRoute.value = route;
+      if (!locationRequest || locationRequest.found) clearLocation();
       resetDrawing();
     } else if (data.type === 'ready') {
       syncNativeState();
+    }
+    return;
+  }
+  if (data.type === 'located') {
+    if (locationRequest && (data.found === false || data.route === locationRequest.route)) {
+      finishLocation(data.id, data.found === true, data.offsetY);
     }
     return;
   }
@@ -464,11 +525,16 @@ async function save() {
 
       <section aria-labelledby="prototype-review-notes" class="review-notes">
         <h3 id="prototype-review-notes">评审批注（{{ importAnnotations.length }}）</h3>
+        <p v-if="interactive" role="status" class="small muted location-status">{{ locationStatus }}</p>
         <p v-if="!importAnnotations.length" class="small muted import-message">当前导入版本暂无批注。</p>
         <ul v-else class="import-annotations" aria-labelledby="prototype-review-notes">
           <li v-for="(annotation, i) in importAnnotations" :key="i" class="review-note">
             <div class="anno-item">
-              <span>{{ annotation.text }}</span>
+              <button v-if="hasNativeLocation(annotation)" type="button" class="annotation-locate"
+                title="跳转并定位批注" :disabled="!canLocate" @click="locateAnnotation(annotation)">
+                {{ annotation.text }}
+              </button>
+              <span v-else>{{ annotation.text }}</span>
               <span class="small muted">{{ annotation.by }} · {{ annotation.at }}</span>
               <span v-if="annotation.preview" class="small muted">{{ annotation.preview.route || '首页' }}</span>
               <button v-if="interactive && !annotation.preview && (annotation.line || validBox(annotation))"
@@ -500,6 +566,7 @@ async function save() {
 .native-preview {
   width: 100%;
   height: clamp(520px, 72vh, 880px);
+  scroll-margin-block-start: 8px;
   border: 1px solid var(--line-g);
   border-radius: 8px;
   background: #fff;
@@ -528,6 +595,20 @@ async function save() {
 .import-form { max-width: 560px; }
 .review-notes { border-top: 1px solid var(--line-e); padding-top: 9px; }
 .review-notes h3 { margin: 0 0 6px; }
+.location-status { margin: 0 0 6px; }
+.location-status:empty { margin: 0; }
+.annotation-locate {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-align: start;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.annotation-locate:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.annotation-locate:disabled { color: var(--muted); cursor: default; }
 .annotation-evidence { margin: 6px 0 10px; }
 .import-annotations { list-style: none; margin: 0; padding: 0; overflow-wrap: anywhere; }
 .import-annotations .anno-item { align-items: baseline; flex-wrap: wrap; }

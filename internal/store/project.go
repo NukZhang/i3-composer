@@ -174,26 +174,26 @@ type Step struct {
 // Parent 指向它挂在哪条 Story 下：task 自身没有 pbc 字段的语义负担，
 // 归属由 parent 决定（v3.2 的 story / task 分层渲染就靠它）。
 type Item struct {
-	ID        string     `json:"id"`
-	Title     string     `json:"t"`
-	PT        int        `json:"pt"`
-	St        string     `json:"st"` // todo | doing | done
-	Owner     string     `json:"owner"`
-	Kind      string     `json:"kind"` // Story | Task
-	PBC       string     `json:"pbc"`
-	Parent    string     `json:"parent,omitempty"`
-	Type      string     `json:"type"` // new | feature | defect | backlog | doc
-	Mode      string     `json:"mode"` // fast | guided
-	Env       string     `json:"env"`
-	Run       string     `json:"run"` // idea | running | waiting | paused | blocked | failed | published
-	Step      int        `json:"step"`
-	Steps     []Step     `json:"steps,omitempty"`
-	Version   string     `json:"version,omitempty"`
-	Tag       string     `json:"tag,omitempty"`
-	URL       string     `json:"url,omitempty"`
-	By        string     `json:"by,omitempty"`
-	Blocked   string     `json:"blocked,omitempty"`
-	BlockedBy string     `json:"blockedBy,omitempty"`
+	ID        string `json:"id"`
+	Title     string `json:"t"`
+	PT        int    `json:"pt"`
+	St        string `json:"st"` // todo | doing | done
+	Owner     string `json:"owner"`
+	Kind      string `json:"kind"` // Story | Task
+	PBC       string `json:"pbc"`
+	Parent    string `json:"parent,omitempty"`
+	Type      string `json:"type"` // new | feature | defect | backlog | doc
+	Mode      string `json:"mode"` // fast | guided
+	Env       string `json:"env"`
+	Run       string `json:"run"` // idea | running | waiting | paused | blocked | failed | published
+	Step      int    `json:"step"`
+	Steps     []Step `json:"steps,omitempty"`
+	Version   string `json:"version,omitempty"`
+	Tag       string `json:"tag,omitempty"`
+	URL       string `json:"url,omitempty"`
+	By        string `json:"by,omitempty"`
+	Blocked   string `json:"blocked,omitempty"`
+	BlockedBy string `json:"blockedBy,omitempty"`
 	// 最近一轮 run 的失败原因与 Dapr 终态（#53）。重跑时清空。
 	Failed       string     `json:"failed,omitempty"`
 	FailedStatus string     `json:"failedStatus,omitempty"`

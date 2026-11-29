@@ -255,7 +255,7 @@ func TestSameUnitTwoEnvsStayAlive(t *testing.T) {
 	for _, f := range filesOf(spec) {
 		files[f.Path] = f.Content
 	}
-	out, err := p.Build(ctx, "fee", "1.0.1", files)
+	out, err := p.Build(ctx, "fee", "1.0.1", domain.KindPBC, files)
 	if err != nil {
 		t.Fatalf("构建应成功：%v", err)
 	}
