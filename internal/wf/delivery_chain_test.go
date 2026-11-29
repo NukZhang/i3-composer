@@ -3,6 +3,7 @@ package wf_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -473,7 +474,7 @@ func TestDeliveryRejectsUnsupportedArtifacts(t *testing.T) {
 			fs := newFakeState()
 			var failRegistry atomic.Bool
 			ds := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "log:units:head") && failRegistry.Swap(false) {
+				if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "log:units:head") && failRegistry.Load() {
 					http.Error(w, "登记暂时无法读取", http.StatusServiceUnavailable)
 					return
 				}
@@ -513,9 +514,12 @@ func TestDeliveryRejectsUnsupportedArtifacts(t *testing.T) {
 			} {
 				input := wf.StepInput{Input: in, OpID: step.name}
 				if tc.legacy {
+					// 整次活动都保持失联，覆盖 Dapr 客户端读重试耗尽后的交付分支。
 					failRegistry.Store(true)
-					if _, err := step.run(ctx, input); err == nil {
-						t.Errorf("%s 读登记失败时应交给工作流重试", step.name)
+					_, err := step.run(ctx, input)
+					failRegistry.Store(false)
+					if !errors.Is(err, dapr.ErrDown) {
+						t.Errorf("%s 读登记失联应交给工作流重试：%v", step.name, err)
 					}
 				}
 				out, err := step.run(ctx, input)
