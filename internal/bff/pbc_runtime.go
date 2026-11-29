@@ -32,10 +32,11 @@ const (
 var runtimeLabel = regexp.MustCompile(`^[a-z2-7]{26}$`)
 
 type pbcAppView struct {
-	URL    string `json:"url,omitempty"`
-	Reason string `json:"reason,omitempty"`
-	Commit string `json:"commit,omitempty"`
-	Digest string `json:"digest,omitempty"`
+	URL      string `json:"url,omitempty"`
+	StartURL string `json:"startUrl,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+	Commit   string `json:"commit,omitempty"`
+	Digest   string `json:"digest,omitempty"`
 }
 
 type pbcRuntimeAccess struct {
@@ -56,28 +57,43 @@ func isGenericPBC(unit store.Unit) bool {
 }
 
 func (s *Server) pbcTestView(r *http.Request, unit store.Unit, view *store.View) pbcAppView {
-	instance, reason := s.findPBCTestRuntime(unit.ID, view)
+	head, reason := pbcTestBuild(view)
 	if reason != "" {
 		return pbcAppView{Reason: reason}
 	}
 	if _, local := workbenchRuntimePort(r); !local {
 		return pbcAppView{Reason: "当前工作台地址未接入独立业务预览域，请从本机地址访问"}
 	}
-	path := "/api/projects/" + url.PathEscape(unit.Proj) + "/units/" + url.PathEscape(unit.ID) + "/test/open"
-	return pbcAppView{
-		URL:    path + "?" + url.Values{"commit": {instance.Commit}, "runtime": {instance.RuntimeID}}.Encode(),
-		Commit: instance.Commit, Digest: instance.Digest,
+	path := "/api/projects/" + url.PathEscape(unit.Proj) + "/units/" + url.PathEscape(unit.ID) + "/test"
+	app := pbcAppView{Commit: head.No, Digest: head.Digest}
+	instance, reason := s.findPBCTestRuntime(unit.ID, view)
+	if reason != "" {
+		app.Reason = reason
+		if s.Pipe != nil && s.Pipe.Dep != nil {
+			app.StartURL = path + "/start?" + url.Values{"commit": {head.No}, "digest": {head.Digest}}.Encode()
+		}
+		return app
 	}
+	app.URL = path + "/open?" + url.Values{"commit": {instance.Commit}, "runtime": {instance.RuntimeID}}.Encode()
+	return app
 }
 
-func (s *Server) findPBCTestRuntime(unit string, view *store.View) (deployer.Instance, string) {
+func pbcTestBuild(view *store.View) (domain.Commit, string) {
 	if len(view.Commits) == 0 || view.CheckCommit != view.Commits[0].No || len(view.Checks) == 0 {
-		return deployer.Instance{}, "当前提交还没有对应的验收清单"
+		return domain.Commit{}, "当前提交还没有对应的验收清单"
 	}
 	head := view.Commits[0]
 	if head.Digest == "" || !view.Binaries[head.No] || view.Test == nil || view.Test.Commit != head.No ||
 		view.Test.Total == 0 || view.Test.Pass != view.Test.Total || view.Test.Scope == "scaffold" {
-		return deployer.Instance{}, "待验提交尚无通过机器测试的业务构建"
+		return domain.Commit{}, "待验提交尚无通过机器测试的业务构建"
+	}
+	return head, ""
+}
+
+func (s *Server) findPBCTestRuntime(unit string, view *store.View) (deployer.Instance, string) {
+	head, reason := pbcTestBuild(view)
+	if reason != "" {
+		return deployer.Instance{}, reason
 	}
 	if s.Pipe == nil || s.Pipe.Dep == nil {
 		return deployer.Instance{}, "当前提交的 test 运行实例未启动"
@@ -99,13 +115,21 @@ func (s *Server) findPBCTestRuntime(unit string, view *store.View) (deployer.Ins
 	return deployer.Instance{}, "当前提交还没有对应的 test 部署记录"
 }
 
+func (s *Server) registeredPBCRuntime(r *http.Request, project, id string) (store.Unit, error) {
+	unit, err := s.registeredUnit(r.Context(), id)
+	if err != nil {
+		return store.Unit{}, err
+	}
+	if unit.Proj != project || !isGenericPBC(unit) {
+		return store.Unit{}, fmt.Errorf("%w：该项目没有这个通用 PBC", errNotFound)
+	}
+	return unit, nil
+}
+
 func (s *Server) pbcRuntimeInstance(r *http.Request, access pbcRuntimeAccess) (deployer.Instance, error) {
-	unit, err := s.registeredUnit(r.Context(), access.Unit)
+	unit, err := s.registeredPBCRuntime(r, access.Project, access.Unit)
 	if err != nil {
 		return deployer.Instance{}, err
-	}
-	if unit.Proj != access.Project || !isGenericPBC(unit) {
-		return deployer.Instance{}, fmt.Errorf("%w：该项目没有这个通用 PBC", errNotFound)
 	}
 	if access.Env == "test" && access.Batch == "" {
 		view, err := s.load(r, unit.ID)
@@ -141,6 +165,59 @@ func (s *Server) pbcRuntimeInstance(r *http.Request, access pbcRuntimeAccess) (d
 		}
 	}
 	return deployer.Instance{}, fmt.Errorf("%w：该 SIT 批次的业务进程未运行或已替换", errNotFound)
+}
+
+func (s *Server) startPBCTest(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	if err := s.requireSignedRole(r, c.Role, ActAcceptAT); err != nil {
+		return err
+	}
+	if _, local := workbenchRuntimePort(r); !local {
+		return fmt.Errorf("%w：请从本机工作台地址启动业务页面", errBadRequest)
+	}
+	if s.Pipe == nil || s.Pipe.Dep == nil {
+		return fmt.Errorf("%w：执行侧未接入，无法启动测试实例", errBadRequest)
+	}
+	// 人工启动只为待验提交增加 test 进程，和工作流五步及环境发布互不替代。
+	s.testRuntimeMu.Lock()
+	defer s.testRuntimeMu.Unlock()
+
+	unit, err := s.registeredPBCRuntime(r, r.PathValue("id"), r.PathValue("unitID"))
+	if err != nil {
+		return err
+	}
+	view, err := s.load(r, unit.ID)
+	if err != nil {
+		return err
+	}
+	head, reason := pbcTestBuild(view)
+	if reason != "" {
+		return fmt.Errorf("%w：%s", errBadRequest, reason)
+	}
+	if r.URL.Query().Get("commit") != head.No || r.URL.Query().Get("digest") != head.Digest {
+		return fmt.Errorf("%w：待验提交已变化，请刷新后启动", store.ErrSnapshotChanged)
+	}
+	if _, reason := s.findPBCTestRuntime(unit.ID, view); reason == "" {
+		writeJSON(w, http.StatusOK, s.pbcTestView(r, unit, view))
+		return nil
+	}
+	const env = "test"
+	out, err := s.Pipe.Deploy(r.Context(), unit.ID, env, head.No, head.Digest, true, head.Execution)
+	if err != nil {
+		return fmt.Errorf("启动 test 业务进程：%w", err)
+	}
+	deployed := store.Deploy{
+		Commit: head.No, URL: out.URL, Env: env, By: string(c.Role), At: stampNow(),
+		Status: "success", RuntimeID: out.RuntimeID,
+	}
+	// 新提交若在启动期间落账，旧进程不能冒充新验收件；只清理自己刚启动的实例。
+	if _, err := s.Log.Append(r.Context(), unit.ID, store.FactDeploySucceeded, string(c.Role), deployed,
+		store.AppendCondition{AfterSeq: view.Seq}); err != nil {
+		s.Pipe.Dep.StopRuntime(unit.ID, env, out.RuntimeID)
+		return err
+	}
+	view.Deploys = append(view.Deploys, deployed)
+	writeJSON(w, http.StatusCreated, s.pbcTestView(r, unit, view))
+	return nil
 }
 
 func (s *Server) openPBCTest(w http.ResponseWriter, r *http.Request, c reqCtx) error {

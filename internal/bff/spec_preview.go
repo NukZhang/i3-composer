@@ -108,8 +108,8 @@ func (s *Server) specPreview(w http.ResponseWriter, r *http.Request, c reqCtx) e
 	if s.Pipe == nil {
 		return fmt.Errorf("执行侧未接入，无法启动测试实例")
 	}
-	s.materialPreviewMu.Lock()
-	defer s.materialPreviewMu.Unlock()
+	s.testRuntimeMu.Lock()
+	defer s.testRuntimeMu.Unlock()
 
 	v, err := s.load(r, id)
 	if err != nil {

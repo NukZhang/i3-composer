@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zhangkun/i3-composer/internal/artifacts"
 	"github.com/zhangkun/i3-composer/internal/dapr"
 	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/pipeline"
@@ -200,6 +201,102 @@ func TestPBCRuntimeUsesExactDeployment(t *testing.T) {
 	handler.ServeHTTP(w, old)
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("验收提交变化后旧 URL 仍能用：%d", w.Code)
+	}
+}
+
+func TestPBCTestStartsBuiltArtifactForPendingAcceptance(t *testing.T) {
+	h := newHarness(t)
+	b := NewServer(h.st, dapr.New(h.ds.URL), NewSessions([]byte("test-key")), "dapr")
+	pipe, err := pipeline.New(h.st, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pipe.Store = artifacts.New(t.TempDir())
+	b.Pipe = pipe
+	t.Cleanup(pipe.StopAll)
+	api := httptest.NewServer(b.Handler())
+	t.Cleanup(api.Close)
+	const unit, commit = "catalog", "1.0.1"
+	registerUnit(t, h.st, unit)
+	build, err := pipe.Build(t.Context(), unit, commit, domain.KindPBC, map[string]string{
+		"go.mod": "module catalog\n\ngo 1.26\n",
+		"main.go": `package main
+import ("fmt"; "net"; "net/http"; "os")
+func main() {
+	listener, err := net.Listen("tcp", os.Getenv("ADDR"))
+	if err != nil { panic(err) }
+	fmt.Fprintf(os.Stderr, "listen=%s\n", listener.Addr())
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, "{}")
+	})
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, "<title>catalog</title>")
+	})
+	panic(http.Serve(listener, mux))
+}`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fact := range []store.PendingFact{
+		{Type: store.FactCommitCreated, Payload: store.CommitCreated{
+			Commit: domain.Commit{No: commit}, Checks: []domain.Check{{ID: "AC-01", ST: "todo"}},
+		}},
+		{Type: store.FactTestRun, Payload: store.TestResult{Commit: commit, Pass: 1, Total: 1}},
+		{Type: store.FactBuildSucceeded, Payload: map[string]any{"commit": commit, "digest": build.Digest, "binary": true}},
+	} {
+		if _, err := h.st.Append(t.Context(), unit, fact.Type, "test", fact.Payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, before := h.doOn(t, api, http.MethodGet, "/api/state?pbc="+unit, nil, RoleBA)
+	app, ok := before["testApp"].(map[string]any)
+	if !ok || app["startUrl"] == nil {
+		t.Fatalf("待验制品缺少启动入口：%v", before["testApp"])
+	}
+	start := app["startUrl"].(string)
+	for _, check := range []struct {
+		path string
+		role Role
+		want int
+	}{
+		{start, RoleDA, http.StatusForbidden},
+		{strings.Replace(start, commit, "9.9.9", 1), RoleBA, http.StatusConflict},
+		{start, RoleBA, http.StatusCreated},
+		{start, RoleBA, http.StatusOK},
+	} {
+		resp, body := h.doOn(t, api, http.MethodPost, check.path, nil, check.role)
+		if resp.StatusCode != check.want {
+			t.Fatalf("启动返回 %d，期望 %d：%v", resp.StatusCode, check.want, body)
+		}
+	}
+	instance, live := pipe.Dep.Instance(unit, "test")
+	if !live || instance.Commit != commit || instance.Digest != build.Digest {
+		t.Fatalf("测试实例启动了错误的制品：%+v", instance)
+	}
+	_, after := h.doOn(t, api, http.MethodGet, "/api/state?pbc="+unit, nil, RoleBA)
+	app = after["testApp"].(map[string]any)
+	if app["url"] == nil || app["digest"] != build.Digest {
+		t.Fatalf("运行实例没有生成业务入口：%v", app)
+	}
+	facts, err := h.st.Load(t.Context(), unit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var deploys []store.Deploy
+	for _, fact := range facts {
+		if fact.Type == store.FactDeploySucceeded {
+			var deploy store.Deploy
+			if err := json.Unmarshal(fact.Payload, &deploy); err != nil {
+				t.Fatal(err)
+			}
+			deploys = append(deploys, deploy)
+		}
+	}
+	if len(deploys) != 1 || deploys[0].RuntimeID != instance.RuntimeID || deploys[0].Env != "test" {
+		t.Fatalf("启动和重复提交应只产生一个对应的部署事实：%+v", deploys)
 	}
 }
 

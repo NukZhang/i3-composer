@@ -26,6 +26,7 @@ const can = (a) => (S.acts || []).includes(a);
 const head = computed(() => state.value?.commits?.[0] || null);
 const specHead = computed(() => state.value?.specHead || null);
 const testApp = computed(() => state.value?.testApp);
+const testStarting = ref(false);
 const checkCommit = computed(() => state.value?.checkCommit || '');
 const checks = computed(() => {
   if (kind.value !== 'agent' && head.value && checkCommit.value !== head.value.no) return [];
@@ -91,6 +92,19 @@ const tagReason = computed(() => {
   return '';
 });
 const canTag = computed(() => !unitTag.value && !tagReason.value);
+
+async function startTestApp() {
+  if (!testApp.value?.startUrl || testStarting.value) return;
+  testStarting.value = true;
+  try {
+    await api.startPBCTest(testApp.value.startUrl);
+    await refresh();
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    testStarting.value = false;
+  }
+}
 
 async function doTag() {
   try {
@@ -250,6 +264,9 @@ function pushDefect(d) {
       <span v-if="testApp.commit" class="small muted">提交 {{ testApp.commit }}</span>
       <a v-if="testApp.url && can('acceptAT')" class="btn small" :href="testApp.url" target="_blank" rel="noopener noreferrer">打开 test 业务页面</a>
       <span v-else class="small muted">{{ testApp.reason || '请切换到 BA 打开业务页面' }}</span>
+      <button v-if="testApp.startUrl && can('acceptAT')" type="button" class="btn small" :disabled="testStarting" @click="startTestApp">
+        {{ testStarting ? '正在启动…' : '启动 test 实例' }}
+      </button>
     </div>
   </section>
   <div v-else-if="!agentUnit && checks.length" class="card small muted">

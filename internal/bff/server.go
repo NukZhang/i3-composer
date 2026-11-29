@@ -54,7 +54,7 @@ type Server struct {
 
 	mu                  sync.Mutex
 	subs                map[chan string]struct{} // SSE 订阅者（进程内即可：断线重连是常态）
-	materialPreviewMu   sync.Mutex
+	testRuntimeMu       sync.Mutex
 	prototypeSnapshotMu sync.Mutex
 	releaseMu           sync.Mutex
 	unitRegistryMu      sync.Mutex
@@ -139,6 +139,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/units/{id}/replay", s.wrap(s.replay))
 	m.HandleFunc("GET /api/projects/{id}/orch", s.wrap(s.orch))
 	m.HandleFunc("GET /api/projects/{id}/releases/{batchID}/units/{unitID}/health", s.wrap(s.releaseUnitHealth))
+	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/test/start", s.wrap(s.startPBCTest))
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/test/open", s.wrap(s.openPBCTest))
 	m.HandleFunc("GET /api/projects/{id}/releases/{batchID}/units/{unitID}/open", s.wrap(s.openPBCRelease))
 	m.HandleFunc("POST /api/projects/{id}/orch/release", s.wrap(s.release))
