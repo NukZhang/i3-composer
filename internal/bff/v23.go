@@ -142,9 +142,14 @@ func (s *Server) stateWithAgent(ctx context.Context, v *store.View) (stateView, 
 			svc = *v.SvcVerify
 		}
 		// 组合单元的服务侧用验收清单替换「原型还原」，与原型 renderVerifyHybrid 一致。
-		pbc3 := sv.Gates.PBC
-		if len(pbc3) == 4 {
-			pbc3 = pbc3[:3]
+		// 按 key 过滤而不是截前三条：闸表长短会变（#95 加了「符合规格」），
+		// 按下标截会把新闸悄悄丢掉。
+		pbc3 := make([]domain.Gate, 0, len(sv.Gates.PBC))
+		for _, g := range sv.Gates.PBC {
+			if g.Key == "visual" {
+				continue
+			}
+			pbc3 = append(pbc3, g)
 		}
 		sv.Gates.All = domain.HybridGates(pbc3, svc, sv.Gates.Agent)
 	default:
@@ -177,7 +182,10 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	if err := s.requireRegisteredUnit(r.Context(), c.PBC); err != nil {
 		return err
 	}
-	v, err := s.load(r, c.PBC)
+	// 这里才是 /api/state 真正的投影出口：v3 起 v23.state 覆盖了 v2 的 state，
+	// 对账必须挂在这一层，否则前端永远看不到失败（#53）。
+	// 走 loadState 而不是 load：读的时候先把 Dapr 已终态但账本仍 running 的执行项补落失败事实。
+	v, err := s.loadState(r, c.PBC)
 	if err != nil {
 		return err
 	}
@@ -222,6 +230,46 @@ func (s *Server) units(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"units": out})
 	return nil
+}
+
+// removeUnit 作废一个交付单元：账本只追加，不物理删除——删除就是一条 unit.removed 事实。
+//
+// createdSeq 是 CAS：作废针对「当时看到的这一版登记」，迟到的请求不能误删同 ID 的后续登记。
+// 已经作废的 id 还可以重建，重建后拿到新的 registrySeq，旧请求自然失效。
+func (s *Server) removeUnit(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	if err := Require(c.Role, ActPbc); err != nil {
+		return err
+	}
+	seq, err := strconv.Atoi(r.URL.Query().Get("createdSeq"))
+	if err != nil || seq < 1 {
+		return fmt.Errorf("%w：作废需要当前登记序号 createdSeq（见 /api/units 的 registrySeq）", errBadRequest)
+	}
+	s.unitRegistryMu.Lock()
+	defer s.unitRegistryMu.Unlock()
+	units, err := s.loadUnits(r.Context())
+	if err != nil {
+		return err
+	}
+	id := r.PathValue("id")
+	for _, unit := range units.Units {
+		if unit.ID != id {
+			continue
+		}
+		if unit.RegistrySeq != seq {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "单元登记已变化，请刷新后重新确认"})
+			return nil
+		}
+		// 作废针对当前登记。迟到的请求不能误删同 ID 的后续登记。
+		opID := fmt.Sprintf("unit/removed/%s/%d", id, unit.RegistrySeq)
+		if _, err := s.Log.AppendOp(r.Context(), unitsLog, opID, store.FactUnitRemoved, c.Role.String(),
+			map[string]any{"id": id, "createdSeq": unit.RegistrySeq}); err != nil {
+			return err
+		}
+		s.publish(id, store.FactUnitRemoved, map[string]any{"id": id})
+		writeJSON(w, http.StatusOK, map[string]string{"id": id, "status": "removed"})
+		return nil
+	}
+	return fmt.Errorf("%w：单元 %s 不存在", errNotFound, id)
 }
 
 var unitIDRe = regexp.MustCompile(`^[a-z][a-z0-9-]{1,23}$`)
@@ -340,42 +388,6 @@ func (s *Server) createUnit(w http.ResponseWriter, r *http.Request, c reqCtx) er
 	s.publish(in.ID, "unit.created", map[string]any{"id": in.ID})
 	writeJSON(w, http.StatusCreated, map[string]any{"id": in.ID, "kind": k.String(), "proj": in.Proj, "profile": in.Profile, "registrySeq": record.Seq})
 	return nil
-}
-
-func (s *Server) removeUnit(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActPbc); err != nil {
-		return err
-	}
-	seq, err := strconv.Atoi(r.URL.Query().Get("createdSeq"))
-	if err != nil || seq < 1 {
-		return fmt.Errorf("%w：作废需要当前登记序号 createdSeq（见 /api/units 的 registrySeq）", errBadRequest)
-	}
-	s.unitRegistryMu.Lock()
-	defer s.unitRegistryMu.Unlock()
-	units, err := s.loadUnits(r.Context())
-	if err != nil {
-		return err
-	}
-	id := r.PathValue("id")
-	for _, unit := range units.Units {
-		if unit.ID != id {
-			continue
-		}
-		if unit.RegistrySeq != seq {
-			writeJSON(w, http.StatusConflict, map[string]string{"error": "单元登记已变化，请刷新后重新确认"})
-			return nil
-		}
-		// 作废针对当前登记。迟到的请求不能误删同 ID 的后续登记。
-		opID := fmt.Sprintf("unit/removed/%s/%d", id, unit.RegistrySeq)
-		if _, err := s.Log.AppendOp(r.Context(), unitsLog, opID, store.FactUnitRemoved, c.Role.String(),
-			map[string]any{"id": id, "createdSeq": unit.RegistrySeq}); err != nil {
-			return err
-		}
-		s.publish(id, store.FactUnitRemoved, map[string]any{"id": id})
-		writeJSON(w, http.StatusOK, map[string]string{"id": id, "status": "removed"})
-		return nil
-	}
-	return fmt.Errorf("%w：单元 %s 不存在", errNotFound, id)
 }
 
 // ---------- BRD ----------
@@ -775,7 +787,20 @@ func (s *Server) facts(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	}
 	out := make([]map[string]any, 0, len(facts))
 	for _, f := range facts {
-		out = append(out, map[string]any{"seq": f.Seq, "at": f.At, "type": f.Type, "actor": f.Actor})
+		m := map[string]any{"seq": f.Seq, "at": f.At, "type": f.Type, "actor": f.Actor}
+		// 试跑事实带上「kb 节点这轮拿到了什么 query」，0 篇时靠它分清
+		// 「没读到输入」和「没召回」——只给类型名，失败详情还得去翻别处（#33）。
+		if f.Type == store.FactAgentTrial {
+			var p struct {
+				Trial domain.Trial `json:"trial"`
+			}
+			if json.Unmarshal(f.Payload, &p) == nil {
+				if q := trialQueries(p.Trial); len(q) > 0 {
+					m["queries"] = q
+				}
+			}
+		}
+		out = append(out, m)
 	}
 	// 新的在前：和运行时日志的阅读顺序一致。
 	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
@@ -786,6 +811,20 @@ func (s *Server) facts(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"pbc": c.PBC, "facts": out})
 	return nil
+}
+
+// trialQueries 把一轮试跑里每个 kb 节点拿到的 query 收成「节点: query」或「节点: (空)」。
+// 被拦掉的节点在事实里看起来也是「什么都没载入」，得靠这个字段分开（#33）。
+func trialQueries(t domain.Trial) []string {
+	out := make([]string, 0, len(t.Assemblies))
+	for _, a := range t.Assemblies {
+		q := a.Query
+		if q == "" {
+			q = "(空)"
+		}
+		out = append(out, a.Node+": "+q)
+	}
+	return out
 }
 
 // ---------- 制品草稿 ----------

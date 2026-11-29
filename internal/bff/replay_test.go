@@ -10,7 +10,8 @@ import (
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
-// seedTagCandidate 登记一个已构建、机器测试通过的 PBC。
+// seedTagCandidate 登记一个已构建、机器测试通过的 PBC，但**不出验收清单**。
+// 「没有清单不许打 tag」的用例需要这个前提（#70）。
 func seedTagCandidate(t *testing.T, h *harness, id string) {
 	t.Helper()
 	ctx := t.Context()
@@ -30,11 +31,19 @@ func seedTagCandidate(t *testing.T, h *harness, id string) {
 	}
 }
 
+// taggedUnit 造一个可打 tag 的单元：seedTagCandidate 的产物 + 针对这次提交的验收清单。
+//
+// 清单不能省：没有清单就不许打 tag（#70），夹具少了这一条，
+// 后面每一个「打 tag 应成功」的用例都变成了在验错误的前提。
 func taggedUnit(t *testing.T, h *harness, id string) {
 	t.Helper()
 	seedTagCandidate(t, h, id)
-	if _, err := h.st.Append(t.Context(), id, store.FactCheckDefined, "BA", map[string]any{
-		"items": []domain.Check{{ID: "AT-01", N: "验证构建", ST: domain.CheckPass}},
+	if _, err := h.st.Append(t.Context(), id, store.FactCheckDefined, "x-qa", map[string]any{
+		"commit": "1.0.1",
+		"items": []domain.Check{
+			{ID: "AC-1", N: "健康检查可用", ST: domain.CheckPass, Commit: "1.0.1"},
+			{ID: "AC-2", N: "列表可读", ST: domain.CheckPass, Commit: "1.0.1"},
+		},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +142,8 @@ func TestLegacyAgentAcceptanceDoesNotRequireCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedNewCommit(t, h.st, "qa", "1.0.2")
-	if resp, out := h.do(t, http.MethodPost, "/api/checks/AT-01/decide?pbc=qa", map[string]string{"st": "pass"}, RoleBA); resp.StatusCode != http.StatusCreated {
+	// 清单沿用 taggedUnit 的 AC-1：Agent 不要求判定时带 commit（旧口径）。
+	if resp, out := h.do(t, http.MethodPost, "/api/checks/AC-1/decide?pbc=qa", map[string]string{"st": "pass"}, RoleBA); resp.StatusCode != http.StatusCreated {
 		t.Fatalf("旧 Agent 仍能判定已有清单：%d %v", resp.StatusCode, out)
 	}
 }
@@ -172,15 +182,33 @@ func TestTagRecordsGateEvaluation(t *testing.T) {
 		t.Fatalf("已打 tag 的单元回放应 200，实际 %d %v", resp.StatusCode, rv)
 	}
 	gates, _ := rv["gates"].([]any)
-	if len(gates) != 4 {
-		t.Fatalf("回放应给出当时那四闸，实际 %v", rv["gates"])
+	if len(gates) != 5 {
+		t.Fatalf("回放应给出当时那五闸（四闸 + 符合规格，#95），实际 %v", rv["gates"])
+	}
+	// 这套样例的代码制品没有文件内容：第五闸判不了，但必须出现在回放里，
+	// 不能因为「判不了」就从证据里消失。
+	var specSeen bool
+	for _, g := range gates {
+		if m, _ := g.(map[string]any); m["key"] == "spec" {
+			specSeen = true
+			if m["unknown"] != true {
+				t.Fatalf("没有代码内容时「符合规格」应判不了，实际 %v", m)
+			}
+		}
+	}
+	if !specSeen {
+		t.Fatalf("回放的闸表里必须有「符合规格」这一条：%v", rv["gates"])
 	}
 	if rv["gatesNote"] != nil {
 		t.Fatalf("有落账的闸就不该给「没有记录」的说明：%v", rv["gatesNote"])
 	}
+	// 回放要带上打 tag 那一刻的清单，并且说清它验的是哪个提交（#70）。
 	checks, ok := rv["checks"].([]any)
-	if !ok || len(checks) != 1 || checks[0].(map[string]any)["st"] != domain.CheckPass {
-		t.Fatalf("回放应保留打 tag 时已通过的验收项，实际 %v", rv["checks"])
+	if !ok || len(checks) != 2 {
+		t.Fatalf("回放应带上当时的两条验收，实际 %v", rv["checks"])
+	}
+	if c, _ := checks[0].(map[string]any); c["st"] != domain.CheckPass || c["commit"] != "1.0.1" {
+		t.Fatalf("回放的验收要保留当时的结论并绑定当时的提交，实际 %v", checks[0])
 	}
 	if _, ok := rv["facts"].([]any); !ok {
 		t.Fatalf("回归窗口的事实应是数组，实际 %v", rv["facts"])

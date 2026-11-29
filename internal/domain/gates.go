@@ -4,11 +4,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 )
 
-// Gate 是交付四闸之一。原型 L952-957 的 checkCommit 是它的前端版本，
+// Gate 是交付闸表里的一条（结构四闸 + #95 的「符合规格」）。原型 L952-957 的 checkCommit 是它的前端版本，
 // 这里是唯一权威版本：前端只做展示，服务端不通过就不许打 tag。
 type Gate struct {
 	Key    string `json:"key"`
@@ -50,7 +51,7 @@ func TreeSHA(t Tree) string {
 	return "sha256:" + hex.EncodeToString(h.Sum(nil))[:12]
 }
 
-// CheckCommit 判定一次提交是否满足交付四闸。
+// CheckCommit 判定一次提交是否满足交付闸。
 //
 // unhandled 是「原型还原未处理差异数」，由 BFF 从视觉比对结果传入——
 // 本包不做图像比对，只消费它的结论，保持纯函数。
@@ -135,10 +136,99 @@ func CheckCommit(c Commit, versions map[Artifact][]Version, unhandled *int) []Ga
 			Detail: acceptedDetail},
 		{Key: "digest", Label: "镜像与树一致", OK: digestOK, Detail: digestDetail},
 		visual,
+		specGate(c, versions),
 	}
 }
 
-// GatesPass 判定四闸是否全过。
+// acDecl 是一条 AT 正文里声明的验收标准。
+var (
+	acDeclRe = regexp.MustCompile(`(?m)^###\s*(AC-\d+)\s+(.+)$`)
+	acTestRe = regexp.MustCompile(`//\s*\w+：\s*(AC-\d+)`)
+)
+
+// specGate 是第五闸「符合规格」（#95）。
+//
+// 前四闸回答的是「结构齐不齐」：引用闭合、全部 accepted、有 digest、视觉比对。
+// 一份模板生成的代码四条都能轻松满足，可它可能跟这个单元的需求毫无关系。
+// 这里补的那一维是：**AT 里声明的验收标准，代码里到底有没有对应用例。**
+//
+// 判据只用账本里已有的两样东西——代码制品依存的 AT 版本（正文里的 `### AC-n`），
+// 和代码制品自己的测试文件（`// TestXxx：AC-n`）。不新造事实。
+//
+// 三种结果分得开：
+//   - 拿不到 AT、AT 里没有 AC 声明、代码里一个落点标记都没有 → 判不了（Unknown），
+//     因为这套约定可能压根没用上，不能读成「没过」；
+//   - 标记在用、但有 AC 没有对应用例 → **真的不过**——这正是「测试全绿、
+//     需求没被验」的形状，四闸看不见它；
+//   - 每条 AC 都找得到用例 → 才算过。
+func specGate(c Commit, versions map[Artifact][]Version) Gate {
+	const key, label = "spec", "符合规格"
+	unknown := func(why string) Gate {
+		return Gate{Key: key, Label: label, OK: true, Unknown: true, Detail: "判不了：" + why}
+	}
+	ver, found := Find(versions, Code, c.Tree[Code])
+	if !found {
+		return unknown("树里没有代码制品")
+	}
+	if len(ver.Files) == 0 {
+		return unknown("代码制品没有文件内容")
+	}
+	// 代码依存的 AT：只在 DF 里找，不拿「当前最新 AT」顶替——
+	// 最新 AT 可能已经是另一版需求了（#70 抓过同一类错位）。
+	var at Version
+	atFound := false
+	for _, d := range ver.DF {
+		if d.T != AT {
+			continue
+		}
+		if v, ok := Find(versions, AT, d.V); ok {
+			at, atFound = v, true
+		}
+		break
+	}
+	if !atFound {
+		return unknown("代码制品没有声明它依存的 AT 版本")
+	}
+	var declared []string
+	seen := map[string]bool{}
+	for _, m := range acDeclRe.FindAllStringSubmatch(at.MD, -1) {
+		if !seen[m[1]] {
+			seen[m[1]] = true
+			declared = append(declared, m[1])
+		}
+	}
+	if len(declared) == 0 {
+		return unknown(fmt.Sprintf("AT %s 正文里没有 AC 声明", at.V))
+	}
+	tested := map[string]bool{}
+	for path, body := range ver.Files {
+		if !strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		for _, m := range acTestRe.FindAllStringSubmatch(body, -1) {
+			tested[m[1]] = true
+		}
+	}
+	if len(tested) == 0 {
+		return unknown("代码里没有 `// TestXxx：AC-n` 落点标记（约定没用上，或根本没写用例）")
+	}
+	sort.Strings(declared)
+	var missing []string
+	for _, id := range declared {
+		if !tested[id] {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) > 0 {
+		return Gate{Key: key, Label: label, OK: false,
+			Detail: fmt.Sprintf("AT %s 的 %s 没有对应用例（%d/%d 有落点）",
+				at.V, strings.Join(missing, "、"), len(declared)-len(missing), len(declared))}
+	}
+	return Gate{Key: key, Label: label, OK: true,
+		Detail: fmt.Sprintf("AT %s 的 %d 条 AC 都有对应用例", at.V, len(declared))}
+}
+
+// GatesPass 判定闸表是否全过。
 //
 // Unknown 的闸不挡发布：它表示这条「判不了」，不是「没过」。
 // 但要让人知道哪几条判不了——Gate.Unknown 就是给这个用的。

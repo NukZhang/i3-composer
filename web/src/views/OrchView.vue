@@ -64,6 +64,27 @@ const blocked = computed(() => selected.value.filter((u) => !u.ready));
 const unselected = computed(() => units.value.filter((u) => !sel.value[u.id]));
 const canRelease = computed(() => selected.value.length > 0 && blocked.value.length === 0);
 
+// 批次状态：账本里是什么就是什么；failed / superseded 不再被画成绿色「已上线」。
+function batchText(b) {
+  // active 只代表「账本上是这一批在上」，不代表进程还活着——是否在线由 live 标签单独说（#29）。
+  return ({ active: '已发布', rolledback: '已回滚', failed: '发布失败' })[b.status] || b.status;
+}
+function batchCls(b) {
+  return ({ active: 't-ok', rolledback: 't-err', failed: 't-err' })[b.status] || 't-gray';
+}
+// 只有 active 且没回滚的批次还能「整批回滚」；失败批次已收过进程，不需要再回滚。
+function canRollback(b) {
+  return b.status === 'active' || b.status === 'failed';
+}
+function hasURL(b) {
+  return (b.units || []).some((u) => u.url);
+}
+// live 是编排接口现场探的 /healthz：账本说发过，进程在不在是另一回事（#29）。
+function liveOf(b) {
+  const i = ((data.value && data.value.batches) || []).findIndex((x) => x.id === b.id);
+  return i >= 0 && !!((data.value.live || [])[i]);
+}
+
 function toggle(u) {
   sel.value[u.id] = !sel.value[u.id];
 }
@@ -187,9 +208,11 @@ async function rollback(b) {
           <span class="small muted" style="width: 34px">方式</span>
           <select v-model="mode" class="bug-sev" style="flex: 1; font-size: 11px">
             <option value="full">全量</option>
-            <option value="gray">灰度 10-50-100</option>
+            <!-- 灰度还没接（#23）：标成不可选并写明原因，别让人以为自己选了一个有区别的方式。 -->
+            <option value="gray" disabled>灰度（还没接，请用全量）</option>
           </select>
         </div>
+        <div class="small muted" style="margin: -3px 0 9px 40px">灰度按比例分批放量还没实现，现在只有全量。</div>
         <div v-for="u in selected" :key="'r-' + u.id" class="small" style="padding: 3px 0">
           <span :style="{ color: u.ready ? 'var(--ok)' : 'var(--err)' }">{{ u.ready ? '✓' : '✕' }}</span>
           {{ u.name }}
@@ -216,24 +239,14 @@ async function rollback(b) {
       <div v-for="b in data.batches || []" :key="b.id" class="row wrap" style="padding: 7px 0; border-bottom: 1px solid var(--line-e); gap: 8px; align-items: center">
         <span class="mono small">{{ b.id }}</span>
         <span class="tag t-info" style="font-size: 9px">{{ b.env }}</span>
-        <span class="tag t-gray" style="font-size: 9px">{{ b.mode === 'gray' ? '灰度' : '全量' }}</span>
-        <span class="small" style="flex: 1">
-          <template v-for="(u, idx) in b.units" :key="u.id">
-            {{ idx ? '；' : '' }}{{ u.name }} {{ u.tag }}
-            <template v-if="u.url">
-              <span class="muted"> · 进程内部 {{ u.url }} · </span>
-              <a v-if="u.healthUrl" :href="u.healthUrl" target="_blank" rel="noopener">核对 PBC 运行</a>
-              <span v-else class="muted">批次核对入口不可用</span>
-              <template v-if="u.browserUrl && b.status !== 'rolledback'">
-                · <a :href="u.browserUrl" target="_blank" rel="noopener">打开 SIT 业务页面</a>
-              </template>
-            </template>
-            <template v-else> · 定义</template>
-          </template>
-        </span>
-        <span class="tag" :class="b.status === 'rolledback' ? 't-err' : 't-ok'" style="font-size: 9px">{{ b.status === 'rolledback' ? '已回滚' : '已发布' }}</span>
+        <span class="tag t-gray" style="font-size: 9px" :title="b.mode === 'gray' ? '这是早期批次留下的记录：当时灰度没有真正分批放量' : ''">{{ b.mode === 'gray' ? '灰度（未开放）' : '全量' }}</span>
+        <span class="small" style="flex: 1">{{ b.units.map((u) => u.name + ' ' + u.tag + (u.url ? ' · ' + u.url : ' · 定义')).join('；') }}</span>
+        <!-- 状态只说账本里的结论；进程在不在由 live 单独说（#29：以前旧批次明明已经死了还写「已上线」） -->
+        <span class="tag" :class="batchCls(b)" style="font-size: 9px">{{ batchText(b) }}</span>
+        <span v-if="b.status === 'active' && hasURL(b)" class="tag" :class="liveOf(b) ? 't-ok' : 't-err'" style="font-size: 9px">{{ liveOf(b) ? '进程在线' : '进程不在' }}</span>
+        <span v-if="b.reason" class="small" style="color: var(--err); flex: 1 0 100%">{{ b.reason }}</span>
         <span class="small muted">{{ b.by }} · {{ b.at }}</span>
-        <button class="btn small" v-if="b.status !== 'rolledback' && can('tag')" :disabled="busy" @click="rollback(b)">整批回滚</button>
+        <button class="btn small" v-if="canRollback(b) && can('tag')" :disabled="busy" @click="rollback(b)">整批回滚</button>
       </div>
     </div>
 

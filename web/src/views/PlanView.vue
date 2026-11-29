@@ -237,7 +237,7 @@ async function addAnnotationRound() {
               <span class="df">衍生自 {{ (findVer(versions, t, selCommit.tree[t]) && findVer(versions, t, selCommit.tree[t]).df || []).map((d) => d.t.toUpperCase() + ' ' + d.v).join(' · ') || '—' }}</span>
             </div>
           </div>
-          <div class="small" style="color: var(--tx-7); margin-bottom: 4px">交付四闸</div>
+          <div class="small" style="color: var(--tx-7); margin-bottom: 4px">交付闸</div>
           <!-- 判不了的闸（unknown）用灰色问号，不能画成绿勾：
                绿勾说的是「查过了、没问题」，这里根本没查。 -->
           <div v-for="g in gates.all" :key="g.key" class="ck">

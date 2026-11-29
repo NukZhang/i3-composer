@@ -194,11 +194,13 @@ internal/
 ├── wf/                   Dapr workflow：五步交付、打 tag 前置、发布闸
 ├── pipeline/             执行侧：生成、测试、构建、部署
 ├── codegen/ builder/ artifacts/ deployer/   真执行链的四个环节
+│   └── codegen：机制真（真落文件、真能编译测试），内容是按标题选术语 + 填骨架，
+│       不是按 spec 生成——边界见 docs/EXECUTION.md 第三节
 ├── agentexec/            Agent 试跑与对话验收（规则实现，可替换）
 └── seed/                 演示起点（actor=seed，可识别）
 web/
 ├── src/                  Vue 3.5：views / components / store.js / api.js
-└── e2e/                  Playwright 五套验收
+└── e2e/                  Playwright 五套验收 + 方案页布局（acceptance_plan）
 specs/                    spec-kit 规格（spec / plan / tasks）
 docs/                     白皮书、执行说明、前端接线、自测报告
 ```
@@ -250,7 +252,7 @@ docs/                     白皮书、执行说明、前端接线、自测报告
 ## 贡献
 
 - 开发约定见 [AGENTS.md](AGENTS.md)。在 Codex 对话中用 `$speckit-specify` 开始规格，再依次调用 `$speckit-plan`、`$speckit-tasks` 和 `$speckit-implement`。Claude Code 使用对应的 `/speckit-…` 命令。
-- 提交前跑通：`go vet` / `go test` / `npm run build` / 五套 e2e；
+- 提交前跑通：`go vet` / `go test` / `npm run build` / 五套 e2e（外加 `acceptance_plan.cjs`）；
 - 改门禁、部署或账本语义时，同一轮更新自测报告与截图；
 - 提交信息用中文，说明「改了什么、为什么」。
 

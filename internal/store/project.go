@@ -110,7 +110,13 @@ type Deploy struct {
 	URL    string `json:"url"`
 	At     string `json:"at"`
 	By     string `json:"by"`
+	// Env 是这条部署落在哪个环境（#19 #28）：以前不带环境，注释却写「谁在哪个环境可查」。
+	Env    string `json:"env,omitempty"`
 	Status string `json:"status"`
+	// Batch 是落下这条部署的批次号：让每条部署都能被某个批次认领（#41）。
+	Batch string `json:"batch,omitempty"`
+	// Reason 是回退原因（deploy.rolledback 之后才有）：让人知道这条部署为什么不算数了。
+	Reason string `json:"reason,omitempty"`
 }
 
 type Anno struct {
@@ -179,7 +185,7 @@ type Item struct {
 	Type      string     `json:"type"` // new | feature | defect | backlog | doc
 	Mode      string     `json:"mode"` // fast | guided
 	Env       string     `json:"env"`
-	Run       string     `json:"run"` // idea | running | waiting | paused | blocked | published
+	Run       string     `json:"run"` // idea | running | waiting | paused | blocked | failed | published
 	Step      int        `json:"step"`
 	Steps     []Step     `json:"steps,omitempty"`
 	Version   string     `json:"version,omitempty"`
@@ -188,8 +194,11 @@ type Item struct {
 	By        string     `json:"by,omitempty"`
 	Blocked   string     `json:"blocked,omitempty"`
 	BlockedBy string     `json:"blockedBy,omitempty"`
-	At        string     `json:"at,omitempty"`
-	Repair    *RepairRef `json:"repair,omitempty"`
+	// 最近一轮 run 的失败原因与 Dapr 终态（#53）。重跑时清空。
+	Failed       string     `json:"failed,omitempty"`
+	FailedStatus string     `json:"failedStatus,omitempty"`
+	At           string     `json:"at,omitempty"`
+	Repair       *RepairRef `json:"repair,omitempty"`
 
 	// 准入输入：建单时由人写下的目标断言、数据范围与责任人。
 	//
@@ -360,7 +369,14 @@ func apply(v *View, f Fact) error {
 			return err
 		}
 		v.Commits = append([]domain.Commit{c.Commit}, v.Commits...) // 新的在前
-		v.commitChecks = c.Checks
+		// 随提交固化的 AT 清单属于这次提交：补上 commit，清单才能回答
+		// 「验的是哪一版」（CheckBlock 按它判断，缺了就当成旧版挡住打 tag）。
+		v.commitChecks = append([]domain.Check(nil), c.Checks...)
+		for i := range v.commitChecks {
+			if v.commitChecks[i].Commit == "" {
+				v.commitChecks[i].Commit = c.No
+			}
+		}
 		// 提交即接受：把树里引用的版本标为 accepted。
 		for _, t := range domain.Order {
 			vv := c.Tree[t]
@@ -445,6 +461,47 @@ func apply(v *View, f Fact) error {
 			return err
 		}
 		v.Deploys = append(v.Deploys, d)
+
+	case FactDeployRolledback:
+		// 部署成功之后才发现整批没成：进程已经收回，那条 success 不能只剩下一句谎话。
+		// 账本只追加，所以这里按 URL 认领那条部署事实、把读出来的状态改成 rolledback。
+		var p struct {
+			URL    string `json:"url"`
+			Reason string `json:"reason"`
+		}
+		if err := dec(&p); err != nil {
+			return err
+		}
+		for i := len(v.Deploys) - 1; i >= 0; i-- {
+			if v.Deploys[i].URL == p.URL && v.Deploys[i].Status == "success" {
+				v.Deploys[i].Status = "rolledback"
+				if v.Deploys[i].Reason == "" {
+					v.Deploys[i].Reason = p.Reason
+				}
+				break
+			}
+		}
+
+	case FactDeployLost:
+		// 部署成功之后进程没了（自己崩了、被别的东西杀了）：账本不能再沉默地记 success。
+		// 同样按 url 认领那条事实，状态改成 lost——「账本说 active、现实里已经死了」
+		// 正是这个 issue 要消灭的那种偏差（#19）。
+		var p struct {
+			URL    string `json:"url"`
+			Reason string `json:"reason"`
+		}
+		if err := dec(&p); err != nil {
+			return err
+		}
+		for i := len(v.Deploys) - 1; i >= 0; i-- {
+			if v.Deploys[i].URL == p.URL && v.Deploys[i].Status == "success" {
+				v.Deploys[i].Status = "lost"
+				if v.Deploys[i].Reason == "" {
+					v.Deploys[i].Reason = p.Reason
+				}
+				break
+			}
+		}
 
 	case FactItemCreated:
 		var it Item
@@ -541,6 +598,7 @@ func apply(v *View, f Fact) error {
 			it.Step = 0
 			it.Tag, it.Version, it.URL = "", "", ""
 			it.Blocked, it.BlockedBy = "", ""
+			it.Failed, it.FailedStatus = "", ""
 			for i := range it.Steps {
 				it.Steps[i].St = "todo"
 				it.Steps[i].At = ""
@@ -560,6 +618,26 @@ func apply(v *View, f Fact) error {
 			it.Steps[p.Step].St = "done"
 			it.Steps[p.Step].At = p.At
 			it.Step = p.Step + 1
+		}
+
+	case FactItemRunFailed:
+		var p struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+			Reason string `json:"reason"`
+		}
+		if err := dec(&p); err != nil {
+			return err
+		}
+		if it := v.Items[p.ID]; it != nil {
+			// 只对「还在跑」的那一轮生效：失败事实晚于重跑起始到达时，
+			// 不能把新一轮又打回失败。
+			if it.Run == "running" {
+				it.Run = "failed"
+				it.St = "done"
+				it.Failed = p.Reason
+				it.FailedStatus = p.Status
+			}
 		}
 
 	case FactItemWaiting:
@@ -711,31 +789,63 @@ func apply(v *View, f Fact) error {
 
 	case FactCheckDefined:
 		var p struct {
-			Items []domain.Check `json:"items"`
+			Commit string         `json:"commit"`
+			Items  []domain.Check `json:"items,omitempty"`
+			// 老事实把清单放在 checks 里，两种都认。
+			Checks []domain.Check `json:"checks,omitempty"`
 		}
 		if err := dec(&p); err != nil {
 			return err
 		}
-		// 旧式清单以首次落账时的 HEAD 为归属，后续提交不能沿用。
-		if len(v.Checks) == 0 && len(p.Items) > 0 && len(v.Commits) > 0 {
+		items := append(append([]domain.Check(nil), p.Items...), p.Checks...)
+		// 旧式清单（无 commit）以首次落账时的 HEAD 为归属，后续提交不能沿用。
+		if len(v.Checks) == 0 && len(items) > 0 && p.Commit == "" && len(v.Commits) > 0 {
 			v.CheckCommit = v.Commits[0].No
 		}
-		for _, c := range p.Items {
-			delete(v.checkDecisions, c.ID)
+		// 带 commit 的是「整份清单」：它描述这一版要验哪几条，
+		// 顶掉旧的整份，而不是和旧条目混在一起——混着就会出现
+		// 「三条验过了、两条还是上一版的」这种谁也解释不清的清单。
+		prev := map[string]domain.Check{}
+		for _, c := range v.Checks {
+			prev[c.ID] = c
+		}
+		fresh := p.Commit != ""
+		out := v.Checks
+		if fresh {
+			out = nil
+		}
+		for _, c := range items {
 			if c.ST == "" {
 				c.ST = domain.CheckTodo
 			}
+			if c.Commit == "" {
+				c.Commit = p.Commit
+			}
+			if !fresh {
+				// 旧式逐条清单：覆盖同 ID 条目，并让它重新成为待判。
+				delete(v.checkDecisions, c.ID)
+			}
+			if fresh {
+				// 同一条、针对同一个提交、已经判过：保留结论。
+				// 清单重出一遍不该把「验过了」打回 todo。
+				if old, ok := prev[c.ID]; ok && old.Commit == c.Commit && old.ST != domain.CheckTodo {
+					c.ST = old.ST
+				}
+				out = append(out, c)
+				continue
+			}
 			replaced := false
-			for i := range v.Checks {
-				if v.Checks[i].ID == c.ID {
-					v.Checks[i] = c
+			for i := range out {
+				if out[i].ID == c.ID {
+					out[i] = c
 					replaced = true
 				}
 			}
 			if !replaced {
-				v.Checks = append(v.Checks, c)
+				out = append(out, c)
 			}
 		}
+		v.Checks = out
 
 	case FactCheckDecided:
 		var p struct {

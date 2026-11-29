@@ -144,6 +144,7 @@ function factText(f) {
     'publish.decided': '人的发布决定',
     'item.published': '已发布（打 tag）',
     'item.blocked': '受阻',
+    'item.run.failed': '这一轮执行失败',
     'tag.created': '打了 tag',
     'test.run': '真跑测试',
     'build.succeeded': '镜像构建完成',
@@ -276,6 +277,7 @@ function factDetail(f) {
       </div>
     </div>
 
+    <!-- failed 与 blocked 一样给出口：失败是可看见、可重来的一次事件，不是永久损伤（#53） -->
     <div v-if="hasWorkflow && ['idea', 'blocked', 'failed'].includes(item.run)" class="row" style="margin-bottom: 11px; gap: 6px; flex-wrap: wrap">
       <button class="btn primary" :disabled="!canStart || busy" @click="run">
         <span v-html="icon('play', 12)" /> {{ item.run === 'idea' ? '发起直通' : '重新发起' }}
