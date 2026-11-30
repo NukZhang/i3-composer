@@ -193,7 +193,26 @@ watch(() => S.projId, () => {
   });
 }, { flush: 'sync' });
 
+let nextProjectRead = 0;
+let appliedProjectRead = 0;
+
+function applyProjectList(pj, read) {
+  // 创建成功后会独立重拉项目；更早的全量同步可能稍后才结束。
+  if (read < appliedProjectRead) return;
+  appliedProjectRead = read;
+  S.projects = pj.projects || [];
+  S.workspaces = pj.workspaces || [];
+  S.catalog = pj.catalog || { projects: [], spaces: [] };
+  S.projUnits = pj.unitCount || {};
+}
+
+export async function refreshProjectsAfterWrite() {
+  const read = ++nextProjectRead;
+  applyProjectList(await api.projects(), read);
+}
+
 async function loadGlobal() {
+  const projectRead = ++nextProjectRead;
   const [units, agents, pj, notifications] = await Promise.all([
     api.units(),
     api.agents(),
@@ -203,10 +222,7 @@ async function loadGlobal() {
   S.units = units.units || [];
   S.removedUnits = units.removed || [];
   S.agents = agents.agents || [];
-  S.projects = pj.projects || [];
-  S.workspaces = pj.workspaces || [];
-  S.catalog = pj.catalog || { projects: [], spaces: [] };
-  S.projUnits = pj.unitCount || {};
+  applyProjectList(pj, projectRead);
   S.notifications = notifications.notifications || [];
 
   // 当前项目：沿用已知的；没有或已经被删就落到第一个项目。

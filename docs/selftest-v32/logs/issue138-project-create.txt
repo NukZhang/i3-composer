@@ -1,0 +1,13 @@
+独立 Compose 项目 i3-issue-138-fresh，账本 i138fresh/。
+PASS 未签发 PA 会话时拒绝创建且没有事实
+PASS 空值、纯空格、41 个字均在字段旁显示原因且没有落账
+PASS 服务端返回的名称错误也显示在字段旁且没有落账
+PASS 首次响应丢失后复用原键和编号，旧项目列表返回后仍进入新项目概览
+PASS 相同请求只落一条项目创建事实，服务端记录创建者 {"project":"p70ba","actor":"PA","seq":3}
+SUMMARY project create 5/5
+
+v32 SUMMARY 78/78 passed
+exec SUMMARY 40/40 passed
+flow SUMMARY 41/41 passed
+full SUMMARY 22/22 passed
+v26 SUMMARY 80/80 passed

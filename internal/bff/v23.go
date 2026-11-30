@@ -455,26 +455,48 @@ func (s *Server) saveBRD(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	if len([]rune(in.Text)) > 200000 {
 		return fmt.Errorf("%w：BRD 超过 20 万字", errBadRequest)
 	}
-	cur, err := s.loadBRD(r.Context(), brdProj(r))
-	if err != nil {
-		return err
-	}
-	ver := nextBRDVersion(cur)
-	// 上一版草稿要被新草稿取代；ProjectBRD 会在重放时处理 superseded。
+	proj := brdProj(r)
 	note := strings.TrimSpace(in.Note)
 	if note == "" {
 		note = "保存 BRD 草稿"
 	}
-	if _, err := s.Log.Append(r.Context(), unitsLog, store.FactBRDSaved, c.Role.String(), map[string]any{
-		"proj": brdProj(r),
-		"v":    ver, "at": time.Now().Format("01-02 15:04"), "by": c.Role.String(),
-		"st": "draft", "note": note, "text": in.Text,
-	}); err != nil {
+	ver, err := s.appendBRDDraft(r.Context(), proj, c.Role.String(), note, in.Text, false)
+	if err != nil {
 		return err
 	}
-	s.publish("units", "brd.saved", map[string]any{"v": ver, "proj": brdProj(r)})
-	writeJSON(w, http.StatusCreated, map[string]any{"v": ver, "proj": brdProj(r)})
+	writeJSON(w, http.StatusCreated, map[string]any{"v": ver, "proj": proj})
 	return nil
+}
+
+func (s *Server) appendBRDDraft(ctx context.Context, proj, by, note, text string, initial bool) (string, error) {
+	for range 8 {
+		facts, err := s.Log.Load(ctx, unitsLog)
+		if err != nil {
+			return "", err
+		}
+		cur, err := store.ProjectBRD(facts, proj)
+		if err != nil {
+			return "", err
+		}
+		if initial && len(cur.Vers) > 0 {
+			return cur.V, nil
+		}
+		ver := nextBRDVersion(cur)
+		// 版本号和初始模板的判断同一次落链，避免迟来的初始化覆盖人工草稿。
+		_, err = s.Log.Append(ctx, unitsLog, store.FactBRDSaved, by, map[string]any{
+			"proj": proj, "v": ver, "at": nowStamp(), "by": by, "st": "draft",
+			"note": note, "text": text,
+		}, store.AppendCondition{AfterSeq: len(facts)})
+		if errors.Is(err, store.ErrSnapshotChanged) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		s.publish("units", "brd.saved", map[string]any{"v": ver, "proj": proj})
+		return ver, nil
+	}
+	return "", store.ErrAppendBusy
 }
 
 func nextBRDVersion(cur *store.BRDView) string {

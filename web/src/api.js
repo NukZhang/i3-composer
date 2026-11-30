@@ -10,6 +10,7 @@ export class ApiError extends Error {
   constructor(message, status, body) {
     super(message);
     this.status = status;
+    this.body = body;
     // retryable：服务端说「现在读不到账本，稍后再试」（503 + degraded=dapr，见 #55）。
     // 界面据此保留上一份投影、挂黄条自动重连，而不是把页面清空。
     this.retryable = !!(body && body.retryable);
@@ -76,7 +77,11 @@ export const api = {
   brd: (proj) => request('/api/brd' + (proj ? '?proj=' + encodeURIComponent(proj) : '')),
   // v2.7：工作空间 → 项目
   projects: () => request('/api/projects'),
-  createProject: (body) => request('/api/projects', { method: 'POST', body: JSON.stringify(body) }),
+  createProject: (body, key) => request('/api/projects', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+    body: JSON.stringify(body),
+  }),
   joinProject: (id) => request('/api/projects/join', { method: 'POST', body: JSON.stringify({ id }) }),
   startBRD: (proj) => request('/api/projects/' + encodeURIComponent(proj) + '/brd', { method: 'POST' }),
   createWorkspace: (body) => request('/api/workspaces', { method: 'POST', body: JSON.stringify(body) }),
