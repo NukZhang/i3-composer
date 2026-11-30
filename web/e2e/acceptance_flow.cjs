@@ -3,7 +3,10 @@
 //
 // 权限边界不变：发起是 DA 的活，打 tag 是 SA 的活；
 // 越权时账本不能有任何变化（不做乐观更新）。
+//
+// 断言数：37。依赖顺序：在 v32 之后跑；自己带 RUN_TAG 建单元，可与 v26 / plan / exec 任意顺序。
 const { chromium } = require('playwright');
+const { requirePubsub } = require('./require_pubsub.cjs');
 const CHROME = '/Users/nukzhang/Library/Caches/ms-playwright/chromium-1217/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
 const RUN = process.env.RUN_TAG || String(Date.now()).slice(-6);
 
@@ -37,7 +40,23 @@ const needCall = (res, what) => {
   return null;
 };
 
+// healthPre 先问 /api/health：连不上、以及「BFF 在但账本失联」（503 + degraded=dapr，见 #55）
+// 都算前置不通，并且把 sidecar 的结论带出来——带着失联的账本跑整轮，每条 check 都会是假的。
+async function healthPre(BASE) {
+  let r;
+  try { r = await fetch(BASE + '/api/health'); } catch (e) { return { ok: false, reason: '连不上，先起服务再跑' }; }
+  let b = null;
+  try { b = await r.json(); } catch { /* 非 JSON */ }
+  const d = (b && b.dapr) || {};
+  if (!r.ok || (b && b.ok === false) || d.ok === false) {
+    return { ok: false, reason: 'BFF 在，但与账本失联（sidecar 连不上），先起 sidecar 再跑', code: r.status, dapr: d, health: b && { ok: b.ok } };
+  }
+  return { ok: true };
+}
+
 (async () => {
+  const BASE = process.env.BASE || 'http://127.0.0.1:8080';
+  await requirePubsub(BASE);
   const browser = await chromium.launch({ executablePath: CHROME });
   const ctx = await browser.newContext();
   const page = await ctx.newPage();
@@ -47,12 +66,11 @@ const needCall = (res, what) => {
   page.on('console', (m) => { if (m.type() === 'error') pageErrors.push('console: ' + m.text()); });
   page.on('response', (r) => { if (r.status() >= 400) httpErrors.push(r.status() + ' ' + r.url()); });
 
-  const BASE = process.env.BASE || 'http://127.0.0.1:8080';
   // 本服务起没起：连不上时别让页面落到 origin 的 SPA 兜底（那里 /api/* 返回的是 HTML，
   // 每种读都会被当成「接口可用」）。起不来就只报这一条，后面的 check 无从谈起（#56）。
-  const up = await fetch(BASE + '/api/health').then((r) => r.ok).catch(() => false);
-  if (!up) {
-    check('前置：BFF 可用（' + BASE + '）', false, { reason: '连不上，先起服务再跑' });
+  const up = await healthPre(BASE);
+  if (!up.ok) {
+    check('前置：BFF 可用（' + BASE + '）', false, up);
     await browser.close();
     console.log('SUMMARY 0/' + results.length + ' passed');
     process.exit(1);
@@ -76,14 +94,10 @@ const needCall = (res, what) => {
 
   // ---- 1. 建任务（BA / backlog）----
   // 侧栏是「工作空间 → 项目 → 单元」：先点项目行、再点单元行。
-  await page.click('.sidebar .trow.sub:has-text("收费与工单数字化")');
-  await page.waitForTimeout(600);
-  await page.evaluate((name) => {
-    const rows = Array.from(document.querySelectorAll('.sidebar .trow'));
-    const p = rows.find((x) => x.textContent.trim().startsWith(name));
-    if (p) p.click();
-  }, '写路径验收单元');
-  await page.waitForTimeout(500);
+  const projectRow = page.locator('.sidebar .trow.sub').filter({ hasText: '收费与工单数字化' });
+  const unitRow = page.locator(`.sidebar [data-unit="${unit}"]`);
+  if (!await unitRow.isVisible()) await projectRow.click({ timeout: 45000 });
+  await unitRow.click({ timeout: 45000 });
   const title = '写路径验收-' + Date.now();
   // 通过 UI 建单：切到项目的需求池表单（后端按 pbc 参数建）。
   await page.evaluate(([u, t]) => {
@@ -114,11 +128,37 @@ const needCall = (res, what) => {
 
   const id = created.id;
 
-  // 刷新后仍在 = 来自事实日志
+  // 刷新后仍在 = 来自事实日志。
+  //
+  // 以前 reload 后固定等 1200ms 再读一次：测的其实是「1200ms 够不够」，而不只是
+  // 「刷新后事实还在」——慢一点的机器上一次红一次绿（#58）。现在轮询到出现为止，
+  // 并把「页面能从零渲染出这一项」也一起核对：只读接口的话，换个数据来源也能过。
+  // /api/facts 只给「谁在何时写了哪类事实」，不带 payload，没法按 id 定位那一条；
+  // 于是用「状态快照 + 事实条数」两样来核对「刷新前后读的是同一本账」。
+  const beforeState = ((((await api(page, `/api/state?pbc=${unit}`)).body || {}).items || {})[id]) || null;
+  const beforeFactCount = ((((await api(page, `/api/facts?pbc=${unit}`)).body || {}).facts) || []).length;
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.waitForTimeout(1200);
-  const persisted = ((((await api(page, '/api/inbox')).body || {}).items) || []).some((x) => x.id === id);
-  check('1 刷新后仍在（事实日志而非前端内存）', persisted);
+  const persisted = await waitFor(async () => {
+    const items = ((((await api(page, '/api/inbox')).body || {}).items) || []);
+    const it = items.find((x) => x.id === id);
+    const st = ((((await api(page, `/api/state?pbc=${unit}`)).body || {}).items || {})[id]) || {};
+    // 页面侧：刷新后从零渲染，侧栏与主区里都能读到本项目（页面不是在读前端内存）。
+    const shown = await page.evaluate(() => {
+      const sidebar = Array.from(document.querySelectorAll('.sidebar .trow')).some((x) => /收费与工单数字化/.test(x.textContent));
+      return sidebar && /收费与工单数字化/.test((document.querySelector('#app') || {}).textContent || '');
+    });
+    return it && st && Object.keys(st).length && shown ? { it, st } : null;
+  }, 45000, 500);
+  check('1 刷新后仍在（事实日志而非前端内存）', !!persisted,
+    persisted ? undefined : { reason: '45s 内 /api/inbox 没有这一项，或页面渲染不出本项目', id, unit });
+  // 状态快照与事实条数都和刷新前一致：数据来自同一本事实日志，不是前端另存了一份，
+  // 刷新也没有凭空多写事实（#58 建议的第二条）。
+  const afterState = ((((await api(page, `/api/state?pbc=${unit}`)).body || {}).items || {})[id]) || null;
+  const afterFactCount = ((((await api(page, `/api/facts?pbc=${unit}`)).body || {}).facts) || []).length;
+  check('1 刷新前后状态一致且没有多写事实（读的是同一本账）',
+    !!beforeState && JSON.stringify(beforeState) === JSON.stringify(afterState) && beforeFactCount === afterFactCount,
+    { stSame: JSON.stringify(beforeState) === JSON.stringify(afterState), beforeFactCount, afterFactCount,
+      before: beforeState && { run: beforeState.run, st: beforeState.st }, after: afterState && { run: afterState.run, st: afterState.st } });
 
   // ---- 2. BA 发起被 403（build 是 DA 的权限）----
   const denied = await api(page, `/api/items/${id}/run?pbc=${unit}`, { method: 'POST' });
@@ -143,19 +183,17 @@ const needCall = (res, what) => {
   // ---- 2c. 页面上把「缺什么 / 找谁 / 补哪」摊开，并就地补输入 ----
   // 被拒不是一个 toast 就完事：从下面几条理由里能直接读出要补什么、找谁要。
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.waitForTimeout(1200);
   await page.click('.rolebtn:has-text("BA")');
-  await page.waitForTimeout(500);
   // 项目页的需求池列的是本项目所有单元的工作项，点项目行就够了。
-  await page.click('.sidebar .trow.sub:has-text("收费与工单数字化")');
-  await page.waitForTimeout(900);
-  const rowHit = await page.evaluate((i) => {
-    const row = Array.from(document.querySelectorAll('tbody tr')).find((x) => x.textContent.includes(i));
-    if (row) row.click();
-    return !!row;
-  }, bareID);
+  await projectRow.click({ timeout: 45000 });
+  const bareRow = page.locator('.stage').getByRole('row')
+    .filter({ has: page.getByRole('cell', { name: bareID, exact: true }) })
+    .filter({ has: page.getByRole('cell', { name: unit, exact: true }) });
+  const rowHit = await bareRow.waitFor({ timeout: 45000 }).then(() => true, () => false);
   check('2c 被拒的工作项仍在需求池里（说明进过账本）', rowHit, bareID);
-  await page.waitForTimeout(900);
+  if (rowHit) await bareRow.getByRole('cell', { name: bareID, exact: true }).click();
+  const inputGate = page.locator('.stage .gate').filter({ hasText: '入口准入没过' });
+  await inputGate.waitFor({ timeout: 45000 }).catch(() => {});
   const gateText = await page.evaluate(() => {
     const g = document.querySelector('.gate');
     return g ? g.textContent : '';
@@ -164,15 +202,10 @@ const needCall = (res, what) => {
     /目标可断言/.test(gateText) && /找 BA 业务/.test(gateText) && /补一句验收口径/.test(gateText)
       && /数据与权限/.test(gateText) && /责任人/.test(gateText), gateText.slice(0, 160));
 
-  await page.click('.rolebtn:has-text("BA")');
-  await page.waitForTimeout(500);
-  const fixBtn = await page.evaluate(() => {
-    const b = Array.from(document.querySelectorAll('.gate button')).find((x) => x.textContent.includes('补输入'));
-    if (b) b.click();
-    return !!b;
-  });
+  const fixButton = inputGate.getByRole('button', { name: '补输入', exact: true });
+  const fixBtn = await fixButton.waitFor({ timeout: 45000 }).then(() => true, () => false);
   check('2c BA 有「补输入」入口（DA 只读，按钮不给）', fixBtn);
-  await page.waitForTimeout(300);
+  if (fixBtn) await fixButton.click();
   await page.fill('.gate .admit-fix textarea', '当业主提交缴费单，则应生成幂等键且重复提交不重复入账');
   const fixInputs = await page.$$('.gate .admit-fix input');
   await fixInputs[0].fill('fee.bill.amount');
@@ -212,7 +245,7 @@ const needCall = (res, what) => {
   await page.waitForTimeout(600);
   const noChecks = await api(page, `/api/units/${unit}/tag`, { method: 'POST' });
   check('2c 零条人工验收被打 tag 门禁拒绝',
-    !(bareVerified?.checks || []).length && noChecks.code === 400 && /没有对应的人工验收清单/.test(noChecks.body.error),
+    !(bareVerified?.checks || []).length && noChecks.code === 400 && /没有验收清单/.test(noChecks.body.error),
     noChecks.body);
 
   await page.click('.rolebtn:has-text("BA")');
@@ -256,6 +289,24 @@ const needCall = (res, what) => {
   const afterDeny = (await api(page, `/api/state?pbc=${unit}`)).body.commits[0];
   check('4 越权后账本状态没变（无 tag）', !afterDeny.tag && afterDeny.no === before.no, { before: before.tag, after: afterDeny.tag });
 
+  // ---- 4b. 验收：清单从 AT 进账本，人逐条判定（#70）----
+  // 没有清单、没验完、验的是旧提交，`tagUnit` 一律拒绝——201 不能凭空拿到。
+  const st1 = (await api(page, `/api/state?pbc=${unit}`)).body || {};
+  const cs = st1.checks || [];
+  const headNo = ((st1.commits || [])[0] || {}).no;
+  check('4b 交付后账本里有验收清单，并绑在 HEAD 上',
+    cs.length === 1 && cs[0].id === 'AT-01' && cs[0].st === 'todo' && cs[0].commit === headNo &&
+      st1.checkCommit === headNo, { total: cs.length, head: headNo, st: cs.map((c) => c.st) });
+  await page.click('.rolebtn:has-text("BA")');
+  await page.waitForTimeout(500);
+  const ds = [];
+  for (const c of cs) {
+    ds.push((await api(page, `/api/checks/${c.id}/decide?pbc=${unit}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ st: 'pass', commit: headNo }),
+    })).code);
+  }
+  check('4b BA 逐条判定通过', ds.length === cs.length && ds.every((x) => x === 200 || x === 201), ds);
+
   // ---- 5. SA 打 tag → 进「发布编排」池 ----
   await page.click('.rolebtn:has-text("BA")');
   await page.waitForTimeout(600);
@@ -279,6 +330,32 @@ const needCall = (res, what) => {
   const facts = ((((await api(page, `/api/facts?pbc=${unit}`)).body || {}).facts) || []).map((f) => f.type);
   check('5 账本里有 tag.created 与 item.verified',
     facts.includes('tag.created') && facts.includes('item.verified'), facts.filter((t) => t === 'tag.created' || t === 'item.verified'));
+
+  // ---- 5b. 作废单元：账本只追加，删掉是一条 unit.removed 事实；id 作废后可重建（#40）----
+  // 用另一个 id 走这一条，不动上面那个带 tag 的单元（作废它会挡住后续断言）。
+  // 作废是 PA 的写动作：上一段是 SA 在打 tag，先切回来。
+  await page.click('.rolebtn:has-text("PA")');
+  await page.waitForTimeout(500);
+  const gone = unit + 'x';
+  const mk = await api(page, '/api/units', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: gone, name: '作废验收单元', kind: 'pbc', proj: 'p1' }),
+  });
+  check('5b 建一个待作废的单元', mk.code === 201, mk.body);
+  // createdSeq 是 CAS：作废只针对「列表里看到的那一版登记」，登记换过就 409（#40）。
+  const rm = await api(page, `/api/units/${gone}?createdSeq=${mk.body?.registrySeq}`, { method: 'DELETE' });
+  check('5b PA 作废单元返回 200', rm.code === 200, rm.body);
+  const afterRm = (await api(page, '/api/units')).body || {};
+  const stillThere = (afterRm.units || []).some((u) => u.id === gone);
+  // 作废后的单元不再出现在 /api/units 的单元列表里，单元自己的事实链一条不动。
+  check('5b 作废后不再列在单元里', !stillThere, { stillThere });
+  const goneFacts = ((((await api(page, `/api/facts?pbc=units`)).body || {}).facts) || []).map((f) => f.type);
+  check('5b 账本上留下的是 unit.removed 事实（不是物理删除）', goneFacts.includes('unit.removed'), goneFacts.slice(0, 6));
+  const again = await api(page, '/api/units', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: gone, name: '作废验收单元（重建）', kind: 'pbc', proj: 'p1' }),
+  });
+  check('5b 作废后的 id 可以重建（单元日志里没有历史作业）', again.code === 201, again.body);
 
   // ---- 6. 通知中心由事实派生 ----
   const notes = ((await api(page, '/api/notifications')).body || {}).notifications || [];

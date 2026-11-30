@@ -18,6 +18,10 @@ const stale = computed(() => staleList(versions.value));
 const head = computed(() => commits.value[0] || null);
 
 const selCommit = computed(() => commits.value.find((c) => c.no === S.selCommit) || head.value);
+const commitGates = computed(() => {
+  const structure = S.state?.structureGates?.[selCommit.value?.no];
+  return gates.value.all.map((gate) => gate.key === 'structure' && structure ? structure : gate);
+});
 
 // 编辑器状态：只存「未保存的文本」，保存后立刻回到投影。
 const text = ref('');
@@ -237,10 +241,10 @@ async function addAnnotationRound() {
               <span class="df">衍生自 {{ (findVer(versions, t, selCommit.tree[t]) && findVer(versions, t, selCommit.tree[t]).df || []).map((d) => d.t.toUpperCase() + ' ' + d.v).join(' · ') || '—' }}</span>
             </div>
           </div>
-          <div class="small" style="color: var(--tx-7); margin-bottom: 4px">交付四闸</div>
+          <div class="small" style="color: var(--tx-7); margin-bottom: 4px">交付闸</div>
           <!-- 判不了的闸（unknown）用灰色问号，不能画成绿勾：
                绿勾说的是「查过了、没问题」，这里根本没查。 -->
-          <div v-for="g in gates.all" :key="g.key" class="ck">
+          <div v-for="g in commitGates" :key="g.key" class="ck">
             <span class="dot" :style="'background:' + (g.unknown ? 'var(--bg-gray)' : (g.ok ? 'var(--bg-ok-soft4)' : 'var(--bg-err-soft3)') ) + ';color:' + (g.unknown ? 'var(--tx-7)' : (g.ok ? 'var(--ok)' : 'var(--err)'))">
               <span v-html="icon(g.unknown ? 'alert' : (g.ok ? 'check' : 'alert'), 10)" />
             </span>
@@ -253,10 +257,10 @@ async function addAnnotationRound() {
             <button v-if="selCommit.tag" class="btn small" style="margin-left: auto" @click="S.view = 'orch'">去发布编排</button>
             <template v-else>
               <!-- 判不了的闸不算「通过」，单独说清楚是哪几条。 -->
-              <span class="tag" :class="gates.all.length && gates.all.every((g) => g.ok || g.unknown) ? 't-ok' : 't-warn'">
-                {{ gates.all.filter((g) => g.ok && !g.unknown).length }}/{{ gates.all.length }} 闸通过<template v-if="gates.all.some((g) => g.unknown)"> · {{ gates.all.filter((g) => g.unknown).length }} 判不了</template>
+              <span class="tag" :class="commitGates.length && commitGates.every((g) => g.ok) ? 't-ok' : 't-warn'">
+                {{ commitGates.filter((g) => g.ok && !g.unknown).length }}/{{ commitGates.length }} 闸通过<template v-if="commitGates.some((g) => g.unknown)"> · {{ commitGates.filter((g) => g.unknown).length }} 判不了</template>
               </span>
-              <span class="small muted">打 tag 由 SA 在发布页完成（审批 = 那条 publish.decided 事实）</span>
+              <span v-if="isHead(selCommit)" class="small muted">验收通过后，SA 在验证页打 tag。</span>
             </template>
           </div>
         </div>

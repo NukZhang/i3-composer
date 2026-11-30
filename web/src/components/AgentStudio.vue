@@ -23,20 +23,27 @@ const sel = ref(null);
 const dirty = ref(false);
 const promptDraft = ref('');
 
+const nodes = computed(() => (flow.value && flow.value.nodes) || []);
+const edges = computed(() => (flow.value && flow.value.edges) || []);
+const cur = computed(() => nodes.value.find((n) => n.id === sel.value) || null);
+
+// #54 的选中保持以 main 上的实现为准（按前后 agent 是否同一个 id 判断）。
+// #61 只补 runId 这一件事：main 尚未合入，故从 tools-gate 侧带过来。
+// 上一次「试跑这一条」用的 runId：面板挂成 data-run，与本轮事实上的标签对得上（#61）。
+const lastRunID = ref('');
+
 watch(
   () => props.agent,
-  (a) => {
-    flow.value = a && a.flow ? JSON.parse(JSON.stringify(a.flow)) : null;
-    sel.value = flow.value && flow.value.nodes.length ? flow.value.nodes[0].id : null;
+  (agent, previousAgent) => {
+    flow.value = agent?.flow ? JSON.parse(JSON.stringify(agent.flow)) : null;
+    const preserveSelection = agent && previousAgent && agent.id === previousAgent.id &&
+      nodes.value.some((node) => node.id === sel.value);
+    select(preserveSelection ? sel.value : (nodes.value[0]?.id ?? null));
     dirty.value = false;
-    promptDraft.value = '';
   },
   { immediate: true },
 );
 
-const nodes = computed(() => (flow.value && flow.value.nodes) || []);
-const edges = computed(() => (flow.value && flow.value.edges) || []);
-const cur = computed(() => nodes.value.find((n) => n.id === sel.value) || null);
 const stats = computed(() => flowStats(flow.value));
 const wiring = computed(() => toolWiring(props.agent));
 // 编排越界的工具在页面上也要点名：只在后端红一条闸，写 Agent 的人看不到是哪一步。
@@ -122,7 +129,11 @@ async function build() {
 async function runTrial() {
   if (!props.agent) return;
   try {
-    const j = await api.agentTrial(props.agent.id, {});
+    // 带一个本轮 id：agents 日志是多实例共用的，光看「最近一轮」分不清是不是自己跑的（#61）。
+    // 也挂在面板上（data-run），e2e 据此认出「刚点的是哪一轮」，不必猜最新一轮是自己。
+    const runId = 'ui-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
+    lastRunID.value = runId;
+    const j = await api.agentTrial(props.agent.id, { runId });
     pushRuntime('ACTOR', 'agent.trial.run ' + props.agent.id);
     S.agRan = true;
     toast('跑通一条' + (j.source === 'sample' ? '（回放定义里的样例）' : ''), 'ok');
@@ -217,7 +228,7 @@ const curAssembly = computed(() => {
       </div>
     </div>
 
-    <div class="as-top">
+    <div class="as-top" :data-run="lastRunID">
       <span class="tag t-warn" style="font-size: 9px">草稿</span>
       <span class="mono small" style="color: var(--tx-2)">v{{ agent.ver }}</span>
       <span class="small muted">{{ stats.nodes }} 节点 · {{ stats.ms }}ms · {{ tokText(stats.tok) }} tok / 轮</span>
@@ -296,6 +307,9 @@ const curAssembly = computed(() => {
 
     <div class="as-bottom">
       <div class="as-cfg">
+        <!-- data-node 标明这块面板此刻渲染的是哪个节点：切换选中时面板内容跟着换，
+             e2e 与排查时能当场看出「读到的不是以为的那个节点」（#47）。 -->
+        <div v-if="cur" :data-node="cur.id" data-testid="as-cfg-node" />
         <div class="row" style="gap: 6px; align-items: center; margin-bottom: 8px">
           <span style="font-size: 12px; font-weight: 600; color: var(--tx-1)">{{ cur ? cur.n : '—' }}</span>
           <span class="tag t-gray" style="font-size: 9px; margin-left: auto">{{ cur ? nodeType(cur.t).n : '' }}</span>

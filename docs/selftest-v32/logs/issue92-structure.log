@@ -1,0 +1,48 @@
+PASS BA 直接提交澄清答案 {"unit":"spec90-i92final5-79e2bf","id":"US-12","control":"提交澄清答案","fromRevision":2,"toRevision":3,"stage":"review"}
+PASS #92 结构证据随提交落账 {"unit":"spec90-i92final5-79e2bf","id":"US-12","round":1,"commit":"1.0.1","seq":21,"result":{},"gate":{"key":"structure","label":"结构约定","ok":true,"detail":"go-layered-v1 通过，入口、领域、HTTP 与文件存储分层"}}
+PASS 规格场景、机器结果与当前提交一致 {"unit":"spec90-i92final5-79e2bf","id":"US-12","round":1,"commit":"1.0.1","digest":"sha256:8bef07f24dec5c4eb138fa32fa2775bb4bf11fd525d72dbd0bbb862543f7d05c","testSeq":23,"buildSeq":25,"verifiedSeq":27,"trace":[{"id":"AC-01","task":"T-01","implementation":"internal/httpapi/handler.go","test":"TestAC01","result":"通过"},{"id":"AC-02","task":"T-02","implementation":"internal/httpapi/handler.go","test":"TestAC02","result":"通过"},{"id":"AC-03","task":"T-03","implementation":"internal/httpapi/handler.go","test":"TestAC03","result":"通过"},{"id":"AC-04","task":"T-04","implementation":"internal/httpapi/handler.go","test":"TestAC04","result":"通过"}]}
+PASS 重开后旧提交打 tag 被拒绝 {"unit":"spec90-i92final5-79e2bf","id":"US-12","commit":"1.0.1","reason":"请求不合法：该规格交付轮次尚未完成或已经重开，不能打 tag"}
+PASS BA 保存第二轮业务规格 {"unit":"spec90-i92final5-79e2bf","id":"US-12","control":"保存业务规格","round":2,"revision":11,"values":["临时访客","承包商"]}
+PASS #92 结构证据随提交落账 {"unit":"spec90-i92final5-79e2bf","id":"US-12","round":2,"commit":"1.0.2","seq":49,"result":{},"gate":{"key":"structure","label":"结构约定","ok":true,"detail":"go-layered-v1 通过，入口、领域、HTTP 与文件存储分层"}}
+PASS 规格场景、机器结果与当前提交一致 {"unit":"spec90-i92final5-79e2bf","id":"US-12","round":2,"commit":"1.0.2","digest":"sha256:12a83b3dde4f21b583fa303af97e9bed97e82867d1073fd3c7af40755ef6112d","testSeq":51,"buildSeq":53,"verifiedSeq":55,"trace":[{"id":"AC-01","task":"T-01","implementation":"internal/httpapi/handler.go","test":"TestAC01","result":"通过"},{"id":"AC-02","task":"T-02","implementation":"internal/httpapi/handler.go","test":"TestAC02","result":"通过"},{"id":"AC-03","task":"T-03","implementation":"internal/httpapi/handler.go","test":"TestAC03","result":"通过"},{"id":"AC-04","task":"T-04","implementation":"internal/httpapi/handler.go","test":"TestAC04","result":"通过"}]}
+PASS 第二轮新提交执行新枚举并保留历史记录 {"unit":"spec90-i92final5-79e2bf","id":"US-12","round":2,"instance":"i92final5_spec90-i92final5-79e2bf_US-12_spec_2_11","previousCommit":"1.0.1","commit":"1.0.2","digest":"sha256:12a83b3dde4f21b583fa303af97e9bed97e82867d1073fd3c7af40755ef6112d"}
+SUMMARY #90 / #92 规格交付与结构闸浏览器验收通过 {"unit":"spec90-i92final5-79e2bf","id":"US-12","first":"1.0.1","second":"1.0.2","tag":"v1.0.0","tagSeq":62}
+
+定向测试
+=== RUN   TestGoStructureChecksDependencyAndRepositoryBoundaries
+=== RUN   TestGoStructureChecksDependencyAndRepositoryBoundaries/根目录入口
+=== RUN   TestGoStructureChecksDependencyAndRepositoryBoundaries/空_HTTP_包
+=== RUN   TestGoStructureChecksDependencyAndRepositoryBoundaries/领域直接依赖_HTTP
+=== RUN   TestGoStructureChecksDependencyAndRepositoryBoundaries/领域依赖存储适配器
+=== RUN   TestGoStructureChecksDependencyAndRepositoryBoundaries/以注释伪造接口断言
+=== RUN   TestGoStructureChecksDependencyAndRepositoryBoundaries/空存储接口
+=== RUN   TestGoStructureChecksDependencyAndRepositoryBoundaries/用例绕过接口
+=== RUN   TestGoStructureChecksDependencyAndRepositoryBoundaries/入口未注入仓库
+--- PASS: TestGoStructureChecksDependencyAndRepositoryBoundaries (0.00s)
+    --- PASS: TestGoStructureChecksDependencyAndRepositoryBoundaries/根目录入口 (0.00s)
+    --- PASS: TestGoStructureChecksDependencyAndRepositoryBoundaries/空_HTTP_包 (0.00s)
+    --- PASS: TestGoStructureChecksDependencyAndRepositoryBoundaries/领域直接依赖_HTTP (0.00s)
+    --- PASS: TestGoStructureChecksDependencyAndRepositoryBoundaries/领域依赖存储适配器 (0.00s)
+    --- PASS: TestGoStructureChecksDependencyAndRepositoryBoundaries/以注释伪造接口断言 (0.00s)
+    --- PASS: TestGoStructureChecksDependencyAndRepositoryBoundaries/空存储接口 (0.00s)
+    --- PASS: TestGoStructureChecksDependencyAndRepositoryBoundaries/用例绕过接口 (0.00s)
+    --- PASS: TestGoStructureChecksDependencyAndRepositoryBoundaries/入口未注入仓库 (0.00s)
+ok  	github.com/zhangkun/i3-composer/internal/specgen	0.464s
+=== RUN   TestPBCStructureGateDistinguishesLegacyFromDraft
+--- PASS: TestPBCStructureGateDistinguishesLegacyFromDraft (0.04s)
+=== RUN   TestPBCStructureGateControlsTag
+=== RUN   TestPBCStructureGateControlsTag/结构检查失败
+2026/11/29 12:43:57 WARN bff path=/api/units/fee/tag role=SA err="请求不合法：结构约定：internal/domain/service.go 的领域层依赖 HTTP 包 net/http，不能打 tag"
+=== RUN   TestPBCStructureGateControlsTag/缺少新版证据
+2026/11/29 12:43:57 WARN bff path=/api/units/fee/tag role=SA err="请求不合法：结构约定：缺少 go-layered-v1 结构检查证据，判不了，不能打 tag"
+=== RUN   TestPBCStructureGateControlsTag/结构检查通过
+--- PASS: TestPBCStructureGateControlsTag (0.09s)
+    --- PASS: TestPBCStructureGateControlsTag/结构检查失败 (0.04s)
+    --- PASS: TestPBCStructureGateControlsTag/缺少新版证据 (0.03s)
+    --- PASS: TestPBCStructureGateControlsTag/结构检查通过 (0.02s)
+=== RUN   TestTagRecordsGateEvaluation
+--- PASS: TestTagRecordsGateEvaluation (0.02s)
+ok  	github.com/zhangkun/i3-composer/internal/bff	2.605s
+=== RUN   TestRealBuildAndDeploy
+--- PASS: TestRealBuildAndDeploy (2.56s)
+ok  	github.com/zhangkun/i3-composer/internal/pipeline	4.514s

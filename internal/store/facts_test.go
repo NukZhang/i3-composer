@@ -1,12 +1,17 @@
 package store
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/zhangkun/i3-composer/internal/dapr"
 	"github.com/zhangkun/i3-composer/internal/domain"
@@ -53,7 +58,8 @@ func (m *memDapr) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&items)
 		for _, it := range items {
 			cur := m.etags[it.Key]
-			if it.Options.Concurrency == dapr.ConcurrencyFirstWrite && it.Etag != "" && it.Etag != etagOf(cur) {
+			if it.Options.Concurrency == dapr.ConcurrencyFirstWrite && it.Etag != "" &&
+				it.Etag != etagOf(cur) && !(it.Etag == "0" && cur == 0) {
 				w.WriteHeader(http.StatusConflict)
 				return
 			}
@@ -101,6 +107,49 @@ func TestAppendChainsHashes(t *testing.T) {
 	}
 	if len(fs) != 2 || fs[0].Seq != 1 || fs[1].Seq != 2 {
 		t.Fatalf("加载应按 seq 升序返回 2 条，实际 %+v", fs)
+	}
+}
+
+func TestAppendConditionRequiresCurrentSnapshot(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	snapshot, err := s.Append(ctx, "fee", FactPBCCreated, "PA", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft, err := s.Append(ctx, "fee", FactArtifactDrafted, "DA", map[string]string{"v": "1.0.2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	notified := 0
+	s.Notify = func(string) { notified++ }
+	pair := AppendCondition{
+		AfterSeq: snapshot.Seq,
+		Before:   []PendingFact{{Type: FactGateEvaluated, Payload: GateEvaluation{Tag: "v1.0.0"}}},
+	}
+	if _, err := s.Append(ctx, "fee", FactTagCreated, "SA", map[string]string{"tag": "v1.0.0"}, pair); !errors.Is(err, ErrSnapshotChanged) {
+		t.Fatalf("草稿先落链时，应拒绝基于旧快照的打 tag：%v", err)
+	}
+	facts, err := s.Load(ctx, "fee")
+	if err != nil || len(facts) != draft.Seq || notified != 0 {
+		t.Fatalf("被拒的条件写入不能留下事实或通知：facts=%v notify=%d err=%v", facts, notified, err)
+	}
+	pair.AfterSeq = draft.Seq
+	tag, err := s.AppendOp(ctx, "fee", "delivery/tag", FactTagCreated, "SA", map[string]string{"tag": "v1.0.0"}, pair)
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts, err = s.Load(ctx, "fee")
+	if err != nil || len(facts) != tag.Seq || tag.Seq != draft.Seq+2 || notified != 1 {
+		t.Fatalf("成功时应同时落入两条连续事实，并且只通知一次：facts=%v notify=%d err=%v", facts, notified, err)
+	}
+	ev := facts[len(facts)-2]
+	if ev.Type != FactGateEvaluated || ev.Prev != draft.Hash || tag.Prev != ev.Hash {
+		t.Fatalf("判定和 tag 必须相邻且保持哈希链：ev=%+v tag=%+v", ev, tag)
+	}
+	retry, err := s.AppendOp(ctx, "fee", "delivery/tag", FactTagCreated, "SA", nil, pair)
+	if err != nil || retry.Hash != tag.Hash || notified != 1 {
+		t.Fatalf("重放应复用已写入的 tag 和证据：retry=%+v notify=%d err=%v", retry, notified, err)
 	}
 }
 
@@ -299,5 +348,146 @@ func TestRunStartedResetsPreviousRound(t *testing.T) {
 		if st.St != "todo" || st.At != "" {
 			t.Fatalf("第 %d 步应为 todo 且无时间，实际 %s/%q", i, st.St, st.At)
 		}
+	}
+}
+
+func TestRepairRetestUsesLatestLinkedDecision(t *testing.T) {
+	const check = "AR-1"
+	const item = "US-01"
+	facts := []Fact{
+		factOf(t, 1, FactCommitCreated, CommitCreated{Commit: domain.Commit{No: "1.0.1"}}),
+		factOf(t, 2, FactCheckDefined, map[string]any{"items": []domain.Check{{ID: check, ST: domain.CheckTodo}}}),
+		factOf(t, 3, FactCheckDecided, map[string]string{"id": check, "st": domain.CheckFail}),
+		factOf(t, 4, FactItemCreated, Item{
+			ID: item, Kind: "Story", Type: "defect",
+			Repair: &RepairRef{Defect: "BUG-118", Check: check, DecisionSeq: 3},
+		}),
+		factOf(t, 5, FactTestRun, TestResult{ItemID: item, Commit: "1.0.1", Pass: 5, Total: 5}),
+	}
+	verified := func(seq int) Fact {
+		return factOf(t, seq, FactItemVerified, map[string]string{"id": item, "version": "1.0.1"})
+	}
+	first, err := Project("qa", append(facts, verified(6)))
+	if err != nil || len(first.Checks) != 1 || first.Checks[0].ST != domain.CheckTodo || first.Checks[0].RetestItem != item {
+		t.Fatalf("修复交付后应标记同一条验收待重验：%+v，%v", first, err)
+	}
+	newDecision := factOf(t, 6, FactCheckDecided, map[string]string{"id": check, "st": domain.CheckPass})
+	current, err := Project("qa", append(facts, newDecision, verified(7)))
+	if err != nil || len(current.Checks) != 1 || current.Checks[0].ST != domain.CheckPass || current.Checks[0].RetestItem != "" {
+		t.Fatalf("修复交付不能覆盖更新的人工判定：%+v，%v", current, err)
+	}
+}
+
+// 带 commit 的 check.defined 是「这一版要验哪几条」的整份清单：
+// 它顶掉旧的整份，而不是和旧条目混在一起；同 ID 同提交的已判结论要保住，
+// 换提交则整份重来（#70）。
+func TestCheckDefinedWithCommitReplacesWholeList(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	v1 := map[string]any{"commit": "1.0.1", "items": []domain.Check{
+		{ID: "AC-1", N: "健康检查", ST: domain.CheckPass, Commit: "1.0.1"},
+		{ID: "AC-2", N: "列表", ST: domain.CheckTodo, Commit: "1.0.1"},
+	}}
+	if _, err := s.Append(ctx, "fee", FactCheckDefined, "x-qa", v1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Append(ctx, "fee", FactCheckDecided, "BA", map[string]any{"id": "AC-2", "st": domain.CheckPass}); err != nil {
+		t.Fatal(err)
+	}
+
+	load := func() *View {
+		fs, err := s.Load(ctx, "fee")
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := Project("fee", fs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	v := load()
+	if len(v.Checks) != 2 || v.Checks[1].ST != domain.CheckPass {
+		t.Fatalf("先判的 AC-2 应是 pass：%+v", v.Checks)
+	}
+
+	// 同一个提交再出一次清单：AC-2 已经验过，不能被打回 todo。
+	if _, err := s.Append(ctx, "fee", FactCheckDefined, "x-qa", v1); err != nil {
+		t.Fatal(err)
+	}
+	v = load()
+	if v.Checks[1].ST != domain.CheckPass {
+		t.Fatalf("同一提交重出一遍清单不该把已判的改回 todo：%+v", v.Checks)
+	}
+
+	// 换了提交：整份重来，旧的 AC-2 结论不顺延。
+	v2 := map[string]any{"commit": "1.0.2", "items": []domain.Check{
+		{ID: "AC-1", N: "健康检查", ST: domain.CheckTodo, Commit: "1.0.2"},
+		{ID: "AC-2", N: "列表", ST: domain.CheckTodo, Commit: "1.0.2"},
+		{ID: "AC-3", N: "幂等", ST: domain.CheckTodo, Commit: "1.0.2"},
+	}}
+	if _, err := s.Append(ctx, "fee", FactCheckDefined, "x-qa", v2); err != nil {
+		t.Fatal(err)
+	}
+	v = load()
+	if len(v.Checks) != 3 {
+		t.Fatalf("新提交的清单应整份替换（3 条），实际 %d 条：%+v", len(v.Checks), v.Checks)
+	}
+	for _, c := range v.Checks {
+		if c.Commit != "1.0.2" || c.ST != domain.CheckTodo {
+			t.Fatalf("新提交的清单每条都该是 1.0.2/待验：%+v", c)
+		}
+	}
+}
+
+func TestEnsureKeepsFactsWrittenByAnotherStore(t *testing.T) {
+	backend := newMem()
+	waiting := make(chan struct{})
+	release := make(chan struct{})
+	var delayed atomic.Bool
+	var resume sync.Once
+	defer resume.Do(func() { close(release) })
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				w.WriteHeader(500)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			var writes []struct {
+				Key   string
+				Value head
+			}
+			if json.Unmarshal(body, &writes) == nil && len(writes) == 1 &&
+				writes[0].Key == "log:invoke:head" && writes[0].Value.Seq == 0 && delayed.CompareAndSwap(false, true) {
+				close(waiting)
+				<-release
+			}
+		}
+		backend.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	ctx := t.Context()
+	initial := New(dapr.New(server.URL), "mem")
+	other := New(dapr.New(server.URL), "mem")
+	pending := make(chan error, 1)
+	go func() { pending <- initial.Ensure(ctx, "invoke") }()
+	select {
+	case <-waiting:
+	case <-time.After(5 * time.Second):
+		t.Fatal("未收到第一个实例的建账请求")
+	}
+	record, err := other.Append(ctx, "invoke", FactAgentInvocation, "agent-caller", map[string]int{"bucket": 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resume.Do(func() { close(release) })
+	if err := <-pending; err != nil {
+		t.Fatal(err)
+	}
+	facts, err := initial.Load(ctx, "invoke")
+	if err != nil || len(facts) != 1 || facts[0].Hash != record.Hash {
+		t.Fatalf("较晚的建账请求覆盖了调用事实：%+v %v", facts, err)
 	}
 }

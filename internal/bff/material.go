@@ -38,8 +38,8 @@ func (s *Server) startMaterialPreview(w http.ResponseWriter, r *http.Request, c 
 	if s.Pipe == nil {
 		return fmt.Errorf("执行侧未接入，无法启动测试实例")
 	}
-	s.materialPreviewMu.Lock()
-	defer s.materialPreviewMu.Unlock()
+	s.testRuntimeMu.Lock()
+	defer s.testRuntimeMu.Unlock()
 
 	v, err := s.load(r, id)
 	if err != nil {
@@ -59,7 +59,7 @@ func (s *Server) startMaterialPreview(w http.ResponseWriter, r *http.Request, c 
 		writeJSON(w, http.StatusOK, result)
 		return nil
 	}
-	if _, err := s.Pipe.Deploy(r.Context(), id, env, head.No, head.Digest, true); err != nil {
+	if _, err := s.Pipe.Deploy(r.Context(), id, env, head.No, head.Digest, true, head.Execution); err != nil {
 		return err
 	}
 	if _, err := s.Log.Append(r.Context(), id, store.FactMaterialPreview, string(c.Role), result); err != nil {

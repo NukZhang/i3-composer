@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/zhangkun/i3-composer/internal/domain"
@@ -40,10 +41,12 @@ func (s *Server) admitInput(v *store.View, it *store.Item) domain.AdmitInput {
 	in.HasBacklog = domain.Latest(v.Versions, domain.Backlog) != ""
 
 	// 人写下的验收口径：AT 优先，其次 PRD；只认 source=手动编辑 的最新一版。
-	if md, ok := manualText(v.Versions, domain.AT); ok {
-		in.HumanAcceptText, in.HumanAcceptFrom = md, "AT"
-	} else if md, ok := manualText(v.Versions, domain.PRD); ok {
-		in.HumanAcceptText, in.HumanAcceptFrom = md, "PRD"
+	if it.Repair == nil {
+		if md, ok := manualText(v.Versions, domain.AT); ok {
+			in.HumanAcceptText, in.HumanAcceptFrom = md, "AT"
+		} else if md, ok := manualText(v.Versions, domain.PRD); ok {
+			in.HumanAcceptText, in.HumanAcceptFrom = md, "PRD"
+		}
 	}
 
 	// AD 只用来核「声明的表与设计对不对得上」；哪一版都行，最新的最接近现状。
@@ -90,28 +93,77 @@ func (s *Server) admitInputs(w http.ResponseWriter, r *http.Request, c reqCtx) e
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&in); err != nil {
 		return fmt.Errorf("%w：%v", errBadRequest, err)
 	}
+	in.Accept, in.Data = cleanInputs(in.Accept), cleanInputs(in.Data)
 	in.AcceptBy = strings.TrimSpace(in.AcceptBy)
 	in.ComplyBy = strings.TrimSpace(in.ComplyBy)
-	if len(cleanInputs(in.Accept)) == 0 && len(cleanInputs(in.Data)) == 0 &&
-		in.AcceptBy == "" && in.ComplyBy == "" {
+	if len(in.Accept) == 0 && len(in.Data) == 0 && in.AcceptBy == "" && in.ComplyBy == "" {
 		return fmt.Errorf("%w：没给任何要补的输入（accept / data / acceptBy / complyBy）", errBadRequest)
 	}
 	v, err := s.load(r, c.PBC)
 	if err != nil {
 		return err
 	}
-	if _, ok := v.Items[c.ItemID]; !ok {
+	it := v.Items[c.ItemID]
+	if it == nil {
 		return fmt.Errorf("%w：%s", errNotFound, c.ItemID)
 	}
-	// 补的是输入，不是结论：这里只追加一条 item.admit.inputs，
-	// 不改写历史上已经落下的 item.admitted / item.admit.rejected。
-	// 下一次发起按最新输入重判，上一轮的结论在账本里仍然查得到。
-	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemInputs, c.Role.String(),
-		map[string]any{
-			"id": c.ItemID, "accept": cleanInputs(in.Accept), "data": cleanInputs(in.Data),
-			"acceptBy": in.AcceptBy, "complyBy": in.ComplyBy, "by": c.Role.String(),
-		}); err != nil {
-		return err
+	payload := map[string]any{
+		"id": c.ItemID, "accept": in.Accept, "data": in.Data,
+		"acceptBy": in.AcceptBy, "complyBy": in.ComplyBy, "by": c.Role.String(),
+	}
+	condition := store.AppendCondition{AfterSeq: v.Seq}
+	if state := it.SpecDelivery; state != nil {
+		if err := explicitSpecScope(r); err != nil {
+			return err
+		}
+		if err := s.requireSignedRole(r, c.Role, ActBacklog); err != nil {
+			return err
+		}
+		if it.Tag != "" || it.Run == "failed" || it.Run == "tagged" || it.Run == "published" || specCommitTagged(v, state.Commit) {
+			return fmt.Errorf("%w：本轮输入已锁定", errSpecConflict)
+		}
+		switch state.Stage {
+		case domain.SpecDraft, domain.SpecClarification, domain.SpecReview, domain.SpecReturned:
+		default:
+			return fmt.Errorf("%w：%s 阶段的输入已锁定", errSpecConflict, state.Stage)
+		}
+		acceptChanged := len(in.Accept) != 0 && !slices.Equal(in.Accept, it.Accept)
+		dataChanged := len(in.Data) != 0 && !slices.Equal(in.Data, it.Data)
+		switch {
+		case acceptChanged || dataChanged:
+			item := *it
+			if acceptChanged {
+				item.Accept = in.Accept
+			}
+			next := *state
+			next.Revision++
+			next, err := prepareSpecCandidate(next, &item)
+			if err != nil {
+				return err
+			}
+			if state.Stage == domain.SpecReturned {
+				// BA 补业务输入不替代 DA 对技术方案的退回决定。
+				next.Stage, next.Reason = state.Stage, state.Reason
+			}
+			condition.Before = []store.PendingFact{{Type: store.FactItemInputs, Payload: payload}}
+			if _, err := s.Log.Append(r.Context(), c.PBC, store.FactSpecDelivery, c.Role.String(),
+				store.SpecDeliveryFact{ID: it.ID, Action: "inputs", State: next}, condition); err != nil {
+				return err
+			}
+			s.wakeSpecWorkflow(r.Context(), next)
+		case (in.AcceptBy != "" && in.AcceptBy != it.AcceptBy) || (in.ComplyBy != "" && in.ComplyBy != it.ComplyBy):
+			if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemInputs, c.Role.String(), payload, condition); err != nil {
+				return err
+			}
+		default:
+			writeJSON(w, http.StatusOK, map[string]any{"id": c.ItemID})
+			return nil
+		}
+	} else {
+		// 即使当前尚未启用规格，也要防止补输入与首次启用互相越过。
+		if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemInputs, c.Role.String(), payload, condition); err != nil {
+			return err
+		}
 	}
 	s.publish(c.PBC, "item.admit.inputs", map[string]any{"id": c.ItemID})
 	writeJSON(w, http.StatusOK, map[string]any{"id": c.ItemID})
@@ -131,4 +183,12 @@ func cleanInputs(xs []string) []string {
 		out = append(out, x)
 	}
 	return out
+}
+
+func admissionReasons(adm domain.AdmitResult) []string {
+	reasons := make([]string, 0, len(adm.Reasons))
+	for _, reason := range adm.Reasons {
+		reasons = append(reasons, fmt.Sprintf("%s：%s；找 %s；%s", reason.Label, reason.Missing, reason.Ask, reason.Fix))
+	}
+	return reasons
 }

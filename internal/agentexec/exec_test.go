@@ -49,6 +49,18 @@ func qcAgent() *domain.Agent {
 		Tools: []string{"session.read", "report.write"}}
 }
 
+func TestPublishedQAUsesComplianceRules(t *testing.T) {
+	a := qcAgent()
+	a.ID = "qa-agent"
+	run, err := (&Exec{}).Execute(t.Context(), a, map[string]any{"sessionId": "S-20261124-0912"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Output["risk"] != "high" || !run.Escalated {
+		t.Fatalf("质检产物没有执行合规判定：%+v", run.Output)
+	}
+}
+
 // 命中红线的会话应判 high 并走人工分支。
 func TestJudgeProducesRealVerdict(t *testing.T) {
 	e := &Exec{}

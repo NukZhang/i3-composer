@@ -4,7 +4,7 @@
 
 一份 BRD → 拆成若干交付单元（PBC / Agent）→ 每个单元走完「方案 · 原型 · 构建 · 验证」并打 tag → 项目级发布编排按批次上环境、按批次回滚。整个过程写在一条只追加、可回放的事实账本里。
 
-`Go` · `Dapr` · `Redis` · `Vue 3.5` · `Vite 6` · 五套自动化验收 **133/133** · [MIT](./LICENSE)
+`Go` · `Dapr` · `Redis` · `Vue 3.5` · `Vite 6` · [五套自动化验收](docs/selftest-v32/自测报告.md#可复核的基线复跑) · [MIT](./LICENSE)
 
 ---
 
@@ -135,6 +135,7 @@ sequenceDiagram
 docker compose up -d
 
 # 2) 构建并启动
+npm --prefix web ci && npm --prefix web run build
 go build -o /tmp/i3-composer-bin ./cmd/i3-composer
 
 ADDR=:8080 \
@@ -148,9 +149,10 @@ ARTIFACT_DIR=/tmp/i3-artifacts \
 
 打开 <http://127.0.0.1:8080>。
 
-> **两个必须知道的点**
+> **启动注意事项**
 > - 用编译好的二进制启动，不要用 `go run`：`go run` 不向前台子进程转发 SIGTERM，部署起的进程会残留。
-> - 应用必须监听 8080：daprd 的 `--app-port` 固定为 8080，换端口时工作流照跑，但 pubsub 事件收不到（启动日志与 `/api/health` 的 `pubsub` 字段会直接说明原因）。
+> - 默认托管当前目录下的 `web/dist`。从其他目录启动时，把 `WEB_DIR` 指向已构建的前端目录；缺少 `index.html` 会直接报出绝对路径并退出。
+> - 本地 Compose 的 daprd 固定投递到 8080。验收时设置 `REQUIRE_PUBSUB=1`，投递端口与 `ADDR` 不匹配或无法核对时拒绝启动；未开启时仍在日志和 `/api/health` 报告接线异常。
 
 前端单独开发：
 
@@ -162,20 +164,10 @@ cd web && npm install && npm run dev   # 默认代理到 8080
 
 ## 验收与截图
 
-```bash
-go vet ./... && go test ./...
-cd web && npm run build
+按[执行说明](docs/EXECUTION.md#三怎么自己验一遍)从干净工作树构建，再用新的演示账本依次运行五套验收。
+各套结果、被测提交和工作树状态见[自测报告](docs/selftest-v32/自测报告.md#可复核的基线复跑)，不代表后续提交的通过率。
 
-# 行为验收（先用干净账本；v32 必须第一棒）
-cd web/e2e
-BASE=http://127.0.0.1:8080 RUN_TAG=fin node acceptance_v32.cjs    # 37 项
-BASE=http://127.0.0.1:8080 RUN_TAG=fin node acceptance_exec.cjs   # 25 项
-BASE=http://127.0.0.1:8080 RUN_TAG=fin node acceptance_flow.cjs   # 19 项
-BASE=http://127.0.0.1:8080 RUN_TAG=fin node acceptance_full.cjs   # 18 项
-BASE=http://127.0.0.1:8080 node acceptance_v26.cjs                # 34 项
-```
-
-合计 **133/133**。断言查的是账本事实，不是页面文案。
+以下截图是历史界面示例，不是基线复跑的截图。
 
 ### 发布编排：就绪 / 阻塞一眼可见
 
@@ -202,11 +194,13 @@ internal/
 ├── wf/                   Dapr workflow：五步交付、打 tag 前置、发布闸
 ├── pipeline/             执行侧：生成、测试、构建、部署
 ├── codegen/ builder/ artifacts/ deployer/   真执行链的四个环节
+│   └── codegen：机制真（真落文件、真能编译测试），内容是按标题选术语 + 填骨架，
+│       不是按 spec 生成——边界见 docs/EXECUTION.md 第三节
 ├── agentexec/            Agent 试跑与对话验收（规则实现，可替换）
 └── seed/                 演示起点（actor=seed，可识别）
 web/
 ├── src/                  Vue 3.5：views / components / store.js / api.js
-└── e2e/                  Playwright 五套验收
+└── e2e/                  Playwright 五套验收 + 方案页布局（acceptance_plan）
 specs/                    spec-kit 规格（spec / plan / tasks）
 docs/                     白皮书、执行说明、前端接线、自测报告
 ```
@@ -218,10 +212,12 @@ docs/                     白皮书、执行说明、前端接线、自测报告
 | 变量 | 默认 | 说明 |
 |---|---|---|
 | `ADDR` | `:8080` | 监听地址；必须与 sidecar 的 `app-port` 一致 |
+| `WEB_DIR` | `web/dist` | Vite 产物目录；必须包含可读取的 `index.html` |
 | `DAPR_HTTP_ENDPOINT` | `http://127.0.0.1:3500` | sidecar HTTP API |
 | `DAPR_GRPC_ENDPOINT` | `127.0.0.1:50001` | workflow work-item 流 |
 | `STATE_STORE` | `statestore` | Dapr 状态组件名 |
 | `PUBSUB` | `pubsub` | Dapr 发布订阅组件名 |
+| `REQUIRE_PUBSUB` | `0` | 设为 `1` 时要求启动前核实 sidecar 投递端口与 `ADDR` 一致 |
 | `WORKFLOW_COMPONENT` | `dapr` | workflow 组件路径段 |
 | `WORKFLOW_NAME` | `i3-delivery` | workflow 名；不同名 = 不同 actor 类型 |
 | `LEDGER_PREFIX` | 空 | 账本前缀：同一套 Dapr 上跑隔离账本 |
@@ -239,7 +235,7 @@ docs/                     白皮书、执行说明、前端接线、自测报告
 | [白皮书](docs/whitepaper.md) | 为什么做、怎么建模、架构、边界与路线图 |
 | [执行链说明](docs/EXECUTION.md) | 哪些是真的、哪些没接、怎么核对 |
 | [前端接线](docs/SPEC-frontend-wiring.md) / [FRONTEND](docs/FRONTEND.md) | 前后端契约与排障 |
-| [v3.2 自测报告](docs/selftest-v32/自测报告.md) | 133/133、截图、问题清单 |
+| [v3.2 自测报告](docs/selftest-v32/自测报告.md) | 按提交记录的验收结果、历史截图、问题清单 |
 | [规格](specs/001-v32-core-chain/spec.md) | v3.2 的需求、方案与任务 |
 
 ---
@@ -248,7 +244,7 @@ docs/                     白皮书、执行说明、前端接线、自测报告
 
 - 接入视觉比对：让「原型还原」从判不了变成真判
 - 真实模型推理与评测；历史评测不能为新版本背书
-- 容器化多环境发布、真实灰度放量
+- 容器化多环境发布、项目批次灰度放量
 - 多租户与审计导出、交付模板市场
 
 ---
@@ -256,7 +252,7 @@ docs/                     白皮书、执行说明、前端接线、自测报告
 ## 贡献
 
 - 开发约定见 [AGENTS.md](AGENTS.md)。在 Codex 对话中用 `$speckit-specify` 开始规格，再依次调用 `$speckit-plan`、`$speckit-tasks` 和 `$speckit-implement`。Claude Code 使用对应的 `/speckit-…` 命令。
-- 提交前跑通：`go vet` / `go test` / `npm run build` / 五套 e2e；
+- 提交前跑通：`go vet` / `go test` / `npm run build` / 五套 e2e（外加 `acceptance_plan.cjs`）；
 - 改门禁、部署或账本语义时，同一轮更新自测报告与截图；
 - 提交信息用中文，说明「改了什么、为什么」。
 

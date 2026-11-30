@@ -43,7 +43,7 @@ const ActorSeed = "seed"
 //
 // 种子用它给基线提交一个真 digest：种子说「这棵树构建过」，
 // 那 digest 就得是真的构建出来的，而不是树摘要拼的。
-type BuildFunc func(ctx context.Context, pbc, commit string, files map[string]string) (digest string, binary bool, err error)
+type BuildFunc func(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string) (digest string, binary bool, err error)
 
 // Options 是种子的可选项。
 type Options struct {
@@ -55,7 +55,7 @@ type Options struct {
 }
 
 // TestFunc 真跑一遍测试，返回真实条数。
-type TestFunc func(ctx context.Context, pbc, commit string, files map[string]string) (pass, total int, failures []string, err error)
+type TestFunc func(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string) (pass, total int, failures []string, err error)
 
 // Agents 解出 7 名数字员工的定义（v2.6：新增 X-质检员，X-测试工程师回测试执行）。
 // 返回的是值拷贝，调用方可以随便改。
@@ -203,7 +203,7 @@ func writeContentVersion(ctx context.Context, log *store.Store, u Unit, spec pbc
 	const at = "11-24 12:00"
 	cspec := codegen.Spec{
 		UnitID: u.ID, UnitName: u.Name, Kind: u.Kind,
-		Title: spec.title, Change: "feature", At: at,
+		Title: spec.title, Change: "feature", At: at, DemoBilling: u.Kind == "pbc",
 	}
 	docs := codegen.Docs(cspec)
 	code := map[string]string{}
@@ -270,7 +270,7 @@ func writeContentVersion(ctx context.Context, log *store.Store, u Unit, spec pbc
 	digest := ""
 	binary := false
 	if opts.Build != nil {
-		d, b, err := opts.Build(ctx, u.ID, newV[domain.Code], code)
+		d, b, err := opts.Build(ctx, u.ID, newV[domain.Code], domain.ParseKind(u.Kind), code)
 		if err != nil {
 			return fmt.Errorf("补内容后构建失败（%s）：%w", u.ID, err)
 		}
@@ -296,7 +296,7 @@ func writeContentVersion(ctx context.Context, log *store.Store, u Unit, spec pbc
 		}
 	}
 	if opts.Test != nil {
-		pass, total, fails, err := opts.Test(ctx, u.ID, no, code)
+		pass, total, fails, err := opts.Test(ctx, u.ID, no, domain.ParseKind(u.Kind), code)
 		if err != nil {
 			return fmt.Errorf("补内容后测试失败（%s）：%w", u.ID, err)
 		}
@@ -485,7 +485,9 @@ func seedProject(ctx context.Context, log *store.Store) error {
 	}
 	for _, u := range Units() {
 		cur, ok := have[u.ID]
-		if ok && cur.Kind == u.Kind && cur.AgentID == u.AgentID {
+		// PA 的作废和后续登记优先于演示数据迁移，重启时不复活或覆盖。
+		if _, removed := uv.Removed[u.ID]; removed || cur.Reregistered ||
+			(ok && cur.Kind == u.Kind && cur.AgentID == u.AgentID) {
 			continue
 		}
 		// OpID 里带上构成：构成变了就再落一条（ProjectUnits 按 id 覆盖）。
@@ -498,7 +500,7 @@ func seedProject(ctx context.Context, log *store.Store) error {
 		}
 	}
 	for _, id := range removedUnits {
-		if _, ok := have[id]; !ok {
+		if current, ok := have[id]; !ok || current.Reregistered {
 			continue
 		}
 		if _, err := log.AppendOp(ctx, "units", "seed/v26/unit/removed/"+id, store.FactUnitRemoved, ActorSeed,
@@ -560,7 +562,8 @@ func seedAgents(ctx context.Context, log *store.Store) error {
 			return err
 		}
 	}
-	if old := av.Agents["x-ops"]; old == nil || !old.Published {
+	// 有发布生命周期事实时保留用户状态，停用的版本不能因重启再次上线。
+	if old := av.Agents["x-ops"]; old == nil || (!old.Published && av.Traffic["x-ops"].PolicySeq == 0) {
 		if _, err := log.AppendOp(ctx, "agents", "seed/v26/agent/x-ops/publish", store.FactAgentPublish, ActorSeed,
 			map[string]any{"agentId": "x-ops", "ver": "1.2.1", "digest": agentDigestOf(as, "x-ops"), "tag": "v1.2.1"}); err != nil {
 			return err
@@ -657,12 +660,13 @@ func seedProjects(ctx context.Context, log *store.Store) error {
 func seedBaseline(ctx context.Context, log *store.Store, pbc, name string, spec pbcSpec, opts Options) error {
 	const at = "11-20 17:20"
 	cspec := codegen.Spec{
-		UnitID:   pbc,
-		UnitName: name,
-		Kind:     spec.kind,
-		Title:    spec.title,
-		Change:   "new",
-		At:       at,
+		UnitID:      pbc,
+		UnitName:    name,
+		Kind:        spec.kind,
+		Title:       spec.title,
+		Change:      "new",
+		At:          at,
+		DemoBilling: spec.kind == "pbc",
 	}
 	docs := codegen.Docs(cspec)
 	code := map[string]string{}
@@ -712,7 +716,7 @@ func seedBaseline(ctx context.Context, log *store.Store, pbc, name string, spec 
 	digest := ""
 	binary := false
 	if opts.Build != nil {
-		d, b, err := opts.Build(ctx, pbc, "1.0.1", code)
+		d, b, err := opts.Build(ctx, pbc, "1.0.1", domain.ParseKind(spec.kind), code)
 		if err != nil {
 			return fmt.Errorf("基线构建失败（%s）：%w", pbc, err)
 		}
@@ -737,7 +741,7 @@ func seedBaseline(ctx context.Context, log *store.Store, pbc, name string, spec 
 	// 基线也真跑一遍测试：没有测试事实的提交打不了 tag，
 	// 种子里编一个「5/5」等于伪造凭据。
 	if opts.Test != nil {
-		pass, total, fails, err := opts.Test(ctx, pbc, "1.0.1", code)
+		pass, total, fails, err := opts.Test(ctx, pbc, "1.0.1", domain.ParseKind(spec.kind), code)
 		if err != nil {
 			return fmt.Errorf("基线测试失败（%s）：%w", pbc, err)
 		}

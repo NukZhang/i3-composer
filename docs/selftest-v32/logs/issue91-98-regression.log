@@ -1,0 +1,16 @@
+账本 i9198verified/
+{"dapr":{"checked":true,"ok":true},"ok":true,"pubsub":{"checked":true,"detail":"sidecar 的 app-port=20191，与本实例一致","localPort":20191,"ok":true,"sidecarAddress":"host.docker.internal","sidecarAppPort":20191},"time":"2026-11-29T06:25:31Z"}
+acceptance_v32 SUMMARY 78/78 passed
+acceptance_exec SUMMARY 40/40 passed
+acceptance_flow SUMMARY 41/41 passed
+acceptance_full SUMMARY 22/22 passed
+acceptance_v26 SUMMARY 80/80 passed
+SUMMARY TypeScript 6/6
+结束时间 2026-11-29 14:32:27 CST
+gofmt -l . PASS
+go vet ./... PASS
+go build ./... PASS
+go test -count=1 ./... PASS
+npm --prefix toolchains/node24 ci --ignore-scripts PASS
+npm --prefix web ci PASS
+npm --prefix web run build PASS

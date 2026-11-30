@@ -2,6 +2,7 @@ package bff
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -131,6 +132,10 @@ func (s *Server) agentTrial(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		Raw   string         `json:"raw"`
 		Out   []string       `json:"out"`
 		Reply string         `json:"reply"`
+		// RunID 是调用方给这一轮起的名字（页面用 run-<随机>）。它不进 trial.in，
+		// 只落成事实上的标签：agents 日志多实例共用，「最近一轮」可能不是自己的，
+		// 有了它断言就能找回自己那一轮（#61）。
+		RunID string `json:"runId"`
 	}
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&in)
 
@@ -190,7 +195,11 @@ func (s *Server) agentTrial(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		}
 		trial.Source = source
 	}
-	at := time.Now().Format("01-02 15:04")
+	// 分钟粒度的 at 只给人看；trial.AtExact 带秒与纳秒：4b 的试跑和 10 的「被拦一轮」常在
+	// 同一分钟里连着发生，只按分钟就分不出先后（#47 复跑时看到的那条间歇失败）。
+	now := time.Now()
+	at := now.Format("01-02 15:04")
+	trial.AtExact = now.Format(time.RFC3339Nano)
 	// 装配事实先于试跑结论落账：先记「这一轮看到了什么」，再记「这一轮得出了什么」。
 	// 反过来的话，中途崩了就会出现「有结论、不知道它读的是哪一版库」——
 	// 这正是评测失败没法归因到「没召回」的原因。
@@ -200,9 +209,15 @@ func (s *Server) agentTrial(w http.ResponseWriter, r *http.Request, c reqCtx) er
 			return err
 		}
 	}
-	if _, err := s.Log.Append(r.Context(), agentsLog, store.FactAgentTrial, c.Role.String(), map[string]any{
+	runID := strings.TrimSpace(in.RunID)
+	fact := map[string]any{
 		"agentId": a.ID, "trial": trial, "at": at, "by": c.Role.String(), "source": trial.Source,
-	}); err != nil {
+	}
+	// 调用方没给 runId 就不落这个键：老账本与外部提交的结果都没有它，重放时按空处理（#61）。
+	if runID != "" {
+		fact["runId"] = runID
+	}
+	if _, err := s.Log.Append(r.Context(), agentsLog, store.FactAgentTrial, c.Role.String(), fact); err != nil {
 		return err
 	}
 	s.publish(agentsLog, "agent.trial.run", map[string]any{"id": a.ID})
@@ -402,18 +417,23 @@ func (s *Server) checkDecide(w http.ResponseWriter, r *http.Request, c reqCtx) e
 			return fmt.Errorf("%w：严重级只能是 阻塞 / 严重 / 一般 / 建议", errBadRequest)
 		}
 	}
+	s.unitRegistryMu.Lock()
+	defer s.unitRegistryMu.Unlock()
+	units, err := s.loadUnits(r.Context())
+	if err != nil {
+		return err
+	}
+	if _, removed := units.Removed[c.PBC]; removed {
+		return fmt.Errorf("%w：单元 %s 已作废", errNotFound, c.PBC)
+	}
 	v, err := s.load(r, c.PBC)
 	if err != nil {
 		return err
 	}
 	commit := ""
+	kind := domain.ParseKind(v.Kind)
 	if len(v.Commits) > 0 {
 		// 老单元的构成可能只在登记表里，与验证页和打 tag 一样以登记为准。
-		kind := domain.ParseKind(v.Kind)
-		units, err := s.loadUnits(r.Context())
-		if err != nil {
-			return err
-		}
 		for _, u := range units.Units {
 			if u.ID == c.PBC {
 				kind = domain.ParseKind(u.Kind)
@@ -436,39 +456,49 @@ func (s *Server) checkDecide(w http.ResponseWriter, r *http.Request, c reqCtx) e
 	if cur == nil {
 		return fmt.Errorf("%w：验收项 %s", errNotFound, c.ItemID)
 	}
-	now := time.Now().Format("01-02 15:04")
-	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactCheckDecided, c.Role.String(), map[string]any{
-		"id": cur.ID, "st": in.ST, "commit": commit, "at": now, "by": c.Role.String(),
-	}); err != nil {
-		return err
+	if in.ST == domain.CheckPass && v.HasRunningRepair(cur.ID) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": cur.ID + " 的修复正在执行，机器交付完成后再重验"})
+		return nil
 	}
+	now := time.Now().Format("01-02 15:04")
+	decision := map[string]any{"id": cur.ID, "st": in.ST, "commit": commit, "at": now, "by": c.Role.String()}
+	typ, payload := store.FactCheckDecided, any(decision)
+	condition := store.AppendCondition{AfterSeq: v.Seq}
 	var bug *domain.Defect
 	if in.ST == domain.CheckFail {
-		d := domain.Defect{
-			ID: domain.NextDefectID(v.Defects), PBC: c.PBC, AC: cur.ID,
-			T: in.Title, Sev: in.Sev, Steps: in.Steps, At: now, By: c.Role.String(),
-		}
-		if _, err := s.Log.Append(r.Context(), c.PBC, store.FactDefect, c.Role.String(), d); err != nil {
-			return err
-		}
-		bug = &d
-		// bug 进 backlog：修复项由 X 领活，走同一条交付链路。
-		// 编号在全项目范围内取，不能各单元各自从 US-01 开始——
-		// 需求池是把各单元的工作项合在一起看的，编号撞了就没法指认。
 		id, err := s.nextGlobalItemID(r, c.PBC)
 		if err != nil {
 			return err
+		}
+		bug = &domain.Defect{
+			ID: domain.NextDefectID(v.Defects), PBC: c.PBC, AC: cur.ID, RepairItem: id,
+			T: in.Title, Sev: in.Sev, Steps: in.Steps, At: now, By: c.Role.String(),
 		}
 		it := store.Item{
 			ID: id, Title: "修复：" + in.Title, PT: 2, St: "todo", Owner: "—", Kind: "Story",
 			PBC: c.PBC, Type: "defect", Mode: "fast", Env: "test", Run: "idea",
 			By: string(c.Role), At: now,
+			Repair: &store.RepairRef{Defect: bug.ID, Check: cur.ID, Commit: commit, DecisionSeq: v.Seq + 1,
+				PatchRequired: kind == domain.KindPBC && commit != ""},
 		}
-		if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemCreated, c.Role.String(), it); err != nil {
-			return err
+		inheritRepairInputs(&it, v, *cur)
+		typ, payload = store.FactItemCreated, it
+		condition.Before = []store.PendingFact{
+			{Type: store.FactCheckDecided, Payload: decision},
+			{Type: store.FactDefect, Payload: bug},
 		}
+	}
+	// 旧提交的判定不能落到新 HEAD。失败判定、缺陷和修复项同时可见。
+	if _, err := s.Log.Append(r.Context(), c.PBC, typ, c.Role.String(), payload, condition); err != nil {
+		if errors.Is(err, store.ErrSnapshotChanged) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "单元账本已更新，请刷新后重新判定"})
+			return nil
+		}
+		return err
+	}
+	if bug != nil {
 		s.publish(c.PBC, "defect.created", map[string]any{
-			"id": d.ID, "ac": d.AC, "item": id, "by": c.Role.String(),
+			"id": bug.ID, "ac": bug.AC, "item": bug.RepairItem, "by": c.Role.String(),
 		})
 	}
 	s.publish(c.PBC, "check.decided", map[string]any{"id": cur.ID, "st": in.ST})
@@ -476,6 +506,22 @@ func (s *Server) checkDecide(w http.ResponseWriter, r *http.Request, c reqCtx) e
 		"pbc": c.PBC, "id": cur.ID, "st": in.ST, "defect": bug,
 	})
 	return nil
+}
+
+// 只有当前提交的测试事实点名了原工作项，才继承它申报过的数据和责任人。
+func inheritRepairInputs(item *store.Item, v *store.View, check domain.Check) {
+	oneLine := func(text string) string { return strings.Join(strings.Fields(text), " ") }
+	g, w, then := oneLine(check.G), oneLine(check.W), oneLine(check.T)
+	if g != "" && w != "" && then != "" {
+		item.Accept = []string{"Given " + g + "，When " + w + "，Then " + then}
+	}
+	if len(v.Commits) == 0 || v.Test == nil || v.Test.Commit != v.Commits[0].No {
+		return
+	}
+	if source := v.Items[v.Test.ItemID]; source != nil {
+		item.Data, item.AcceptBy, item.ComplyBy = source.Data, source.AcceptBy, source.ComplyBy
+		item.Repair.SourceItem = source.ID
+	}
 }
 
 // nextGlobalItemID 在全项目范围内取下一个工作项编号。
@@ -487,8 +533,16 @@ func (s *Server) nextGlobalItemID(r *http.Request, current string) (string, erro
 	if err != nil {
 		return "", err
 	}
+	if _, removed := uv.Removed[current]; removed {
+		return "", fmt.Errorf("%w：单元 %s 已作废", errNotFound, current)
+	}
+	// 作废保留历史工作项。复登后它们会重新出现在需求池，编号不能被其他单元抢用。
+	units := uv.Units
+	for _, u := range uv.Removed {
+		units = append(units, u)
+	}
 	ids := map[string]*store.Item{}
-	for _, u := range uv.Units {
+	for _, u := range units {
 		v, err := s.load(r, u.ID)
 		if err != nil {
 			return "", err

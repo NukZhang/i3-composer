@@ -23,6 +23,39 @@ export function findVer(versions, t, v) {
   return ((versions && versions[t]) || []).find((x) => x.v === v) || null;
 }
 
+// 质量报告的来源要同时对得上当前提交及其测试事实。
+export function pbcTestSource(head, test, versions, material, commits = []) {
+  if (!head?.no || test?.commit !== head.no || !(test.total > 0)) {
+    return '当前提交暂无测试证据';
+  }
+  const codeVersion = head.tree?.code;
+  const matches = (versions?.code || []).filter((version) => version.v === codeVersion && version.st === 'accepted');
+  const code = matches.length === 1 ? matches[0] : null;
+  const generated = ['生成', '重算'].includes(code?.source);
+  if (test.scope === 'scaffold') return generated ? '通用示例测试（脚手架检查）' : '脚手架检查';
+  if (code?.source === '手动编辑') {
+    const tests = Object.entries(code.files || {}).filter(([path]) => path.endsWith('_test.go'));
+    let sharesExample = false;
+    for (const commit of commits) {
+      if (commit.by !== 'seed') continue;
+      const samples = versions.code.filter((version) => version.v === commit.tree?.code);
+      if (samples.length !== 1 || samples[0].source !== '生成') continue;
+      const files = samples[0].files || {};
+      const shared = tests.filter(([path, content]) => files[path] === content).length;
+      const sampleCount = Object.keys(files).filter(path => path.endsWith('_test.go')).length;
+      if (shared > 0 && shared === tests.length && shared === sampleCount) return '通用示例测试';
+      sharesExample ||= shared > 0;
+    }
+    // 保留了样例又加了其他文件时，旧测试事实无法证明执行了哪一组。
+    // 例如 Go 可能按平台排除新文件。没有证据就保留未知来源。
+    return sharesExample ? '测试来源判不了' : '当前提交的业务测试';
+  }
+  if (code?.source === '规格生成') return '规格业务测试';
+  if (material && generated) return '材料入库业务测试';
+  if (head.by === 'seed' && code?.source === '生成') return '通用示例测试';
+  return '测试来源判不了';
+}
+
 export function drafts(versions) {
   const out = [];
   for (const t of ART_ORDER) {

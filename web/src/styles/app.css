@@ -372,12 +372,11 @@ table.tb tr:hover td{background:var(--bg-hover6)}
 .cr-card .cr-main b{display:block;font-size:12.5px;font-weight:550;color:var(--tx-2)}
 .cr-card .cr-main span{font-size:10.5px;color:var(--tx-9)}
 .cr-state{font-size:10.5px;padding:2px 8px;border-radius:11px;white-space:nowrap}
-.cr-state.waiting{background:var(--bg-warn-soft);color:var(--warn);border:1px solid var(--line-warn)}
 .cr-state.running{background:var(--bg-info-soft);color:var(--info);border:1px solid var(--line-info)}
-.cr-state.published{background:var(--bg-ok-soft3);color:var(--ok);border:1px solid var(--line-ok3)}
+.cr-state.verified,.cr-state.published{background:var(--bg-ok-soft3);color:var(--ok);border:1px solid var(--line-ok3)}
 .cr-state.draft{background:var(--bg-gray);color:var(--tx-6);border:1px solid var(--line-g)}
 .cr-state.paused{background:var(--bg-purple-soft);color:var(--purple);border:1px solid var(--line-purple)}
-.cr-state.blocked{background:var(--bg-err-soft3);color:var(--err);border:1px solid var(--line-err3)}
+.cr-state.blocked,.cr-state.failed{background:var(--bg-err-soft3);color:var(--err);border:1px solid var(--line-err3)}
 .tl{position:relative;padding-left:26px}
 .tl:before{content:"";position:absolute;left:8px;top:6px;bottom:10px;width:1px;background:var(--line-c)}
 .tl-item{position:relative;padding:9px 0 9px 0}
@@ -434,6 +433,10 @@ input:focus,textarea:focus{border-color:var(--accent)}
 textarea{resize:vertical;min-height:62px}
 .mfoot{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
 #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;gap:7px;z-index:80;align-items:center}
+.degraded{display:flex;align-items:center;gap:8px;padding:6px 14px;font-size:12px;
+  background:var(--bg-warn-soft);color:var(--warn);border-bottom:1px solid var(--line-warn)}
+.degraded .dot{width:6px;height:6px;border-radius:50%;background:var(--warn);animation:pulse 1.2s infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
 .tst{background:var(--bg-el);border:1px solid var(--line-tst);border-radius:8px;padding:8px 14px;font-size:12.5px;color:var(--tx-2);box-shadow:0 10px 30px var(--shadow-2);animation:up .2s}
 .tst.ok{border-color:var(--line-ok);color:var(--ok-tx2)}
 .tst.warn{border-color:var(--line-warn);color:var(--warn-2)}
@@ -624,7 +627,6 @@ details.as-exp summary::marker{color:var(--tx-11)}
   background:var(--bg-el);border:1px solid var(--line-f);color:var(--tx-2)}
 .ac-term .m:not(.me) .bubble{background:var(--bg-accent-soft);border-color:var(--line-accent)}
 .ac-term .who{font-size:10px;color:var(--tx-11);margin-bottom:2px}
-.ac-steps{font-size:10.5px;color:var(--tx-10);padding:7px 10px;border-top:1px solid var(--line-e);background:var(--bg-panel)}
 .ac-bug{border-left:2px solid var(--err);padding:5px 0 5px 9px;margin-top:6px}
 
 /* ---------- v2.7 侧栏：工作空间 → 项目 ---------- */

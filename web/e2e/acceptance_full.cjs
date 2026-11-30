@@ -10,7 +10,11 @@
 //   - pubsub 收到的事件落了 event.received 事实
 //
 // 用法：BASE=http://127.0.0.1:8093 node acceptance_full.cjs
+//
+// 断言数：20。依赖顺序：放最后跑——它自己建单元并真部署进程，先跑会让别的套件的
+// 「项目下只有种子单元」类断言看到多余单元。
 const { chromium } = require('playwright');
+const { requirePubsub } = require('./require_pubsub.cjs');
 const CHROME = '/Users/nukzhang/Library/Caches/ms-playwright/chromium-1217/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
 const BASE = process.env.BASE || 'http://127.0.0.1:8093';
 
@@ -30,6 +34,7 @@ async function waitFor(fn, ms, step) {
 }
 
 (async () => {
+  await requirePubsub(BASE);
   const browser = await chromium.launch({ executablePath: CHROME });
   const ctx = await browser.newContext();
   const page = await ctx.newPage();
@@ -127,6 +132,22 @@ async function waitFor(fn, ms, step) {
   const deployFact = (facts.body.facts || []).find((f) => f.type === 'deploy.succeeded');
   check('9 单元交付不部署（部署属于发布批次）', !deployFact, deployFact && deployFact.payload);
 
+  // ---- 9b. 验收清单：AT 的 AC 落成 check.defined，人逐条验过才打得了 tag（#70）----
+  const stNow = (await api('/api/state?pbc=' + unitID)).body || {};
+  const acs = stNow.checks || [];
+  check('9b 交付后账本里有验收清单（每条都绑在 HEAD 上）',
+    acs.length === 1 && acs[0].id === 'AT-01' && acs[0].st === 'todo' &&
+      acs[0].commit === head.no && stNow.checkCommit === head.no,
+    { total: acs.length, commits: acs.map((c) => c.commit) });
+  await setRole('BA');
+  const verdicts = [];
+  for (const c of acs) {
+    verdicts.push((await api('/api/checks/' + c.id + '/decide?pbc=' + unitID, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ st: 'pass', commit: head.no }),
+    })).code);
+  }
+  check('9b BA 逐条判定通过', verdicts.length === acs.length && verdicts.every((x) => x === 200 || x === 201), verdicts);
+
   // ---- 10. 打 tag → 批次发布 ----
   await setRole('BA');
   const test = st.body.test;
@@ -159,7 +180,7 @@ async function waitFor(fn, ms, step) {
   // ---- 11. pubsub 收到了事件 ----
   // 投递地址先核对：sidecar 只往 app-port 投事件，本实例端口不一致就一条也收不到。
   const wiring = (await api('/api/health')).body.pubsub || {};
-  check('11 pubsub 投递地址与本实例端口一致', wiring.ok === true, wiring);
+  check('11 pubsub 投递地址与本实例端口一致', wiring.checked === true && wiring.ok === true, wiring);
   const evs = await api('/api/events');
   const list = (evs.body && evs.body.events) || [];
   check('11 pubsub 收到的事件落了 event.received 事实', list.length > 0, list.slice(0, 2).map((e) => e.payload && e.payload.topic));

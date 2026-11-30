@@ -1,0 +1,8 @@
+PASS 工作台角色和无效凭据不能调用或读取审计 {"agent":"dun-agent"}
+PASS 首发 10% 命中真的执行，未命中 409 且交回调用方 {"hit":0,"miss":29,"hitSeq":6,"missSeq":7,"version":"0.9.4","digest":"sha256:efe69894acff","publication":30}
+PASS 首发回滚后停止服务，重新发布按 10→50→100 扩围 {"stoppedSeq":9,"fiftySeq":11,"hundredSeq":13,"buckets":[0,29,94]}
+PASS 草稿与运行隔离，新版和旧版分别运行已发布内容 {"draftSeq":14,"candidateSeq":15,"previousSeq":16,"candidateVersion":"0.9.5","previousVersion":"0.9.4","candidateDigest":"sha256:ad22492aa858","previousDigest":"sha256:efe69894acff"}
+PASS 版本线显示候选与旧版，回滚后所有会话恢复旧版 {"rollbackTo":"0.9.4","restoredSeq":17,"policySeq":40}
+PASS 已发布质检 Agent 命中合规规则并转人工 {"decisionSeq":19,"version":"1.2.0","risk":"high","escalated":true}
+PASS 账本按序号核对选路、档位、发布版本和兜底原因 {"verifiedDecisions":9,"latestSeq":19}
+SUMMARY Agent invoke 7/7

@@ -82,6 +82,94 @@ func TestUnitsEndpointReportsKindAndProgress(t *testing.T) {
 	}
 }
 
+func TestRemoveUnitPreservesFactsAndAllowsReregisteringID(t *testing.T) {
+	h := newHarness(t)
+	const path = "/api/units/retired?createdSeq=1"
+	const statePath = "/api/state?pbc=retired"
+	create := func(name string) {
+		t.Helper()
+		resp, out := h.do(t, http.MethodPost, "/api/units", map[string]string{
+			"id": "retired", "name": name, "kind": "pbc",
+		}, RolePA)
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("登记应返回 201，实际 %d %v", resp.StatusCode, out)
+		}
+	}
+	registry := func() []store.Fact {
+		t.Helper()
+		facts, err := h.st.Load(t.Context(), unitsLog)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return facts
+	}
+	create("旧登记")
+	if _, err := h.st.Append(t.Context(), "retired", store.FactItemCreated, "BA", store.Item{
+		ID: "US-01", Title: "历史工作项", Kind: "Story", PBC: "retired",
+		Type: "feature", Env: "test", Mode: "fast", Run: "idea", By: "BA",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := h.st.Load(t.Context(), "retired")
+	if err != nil || len(before) < 2 {
+		t.Fatalf("单元历史未准备好：%+v，%v", before, err)
+	}
+	if resp, out := h.do(t, http.MethodDelete, path, nil, RoleDA); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("越权作废应返回 403，实际 %d %v", resp.StatusCode, out)
+	}
+	if facts := registry(); len(facts) != 1 {
+		t.Fatalf("越权作废不得落账：%+v", facts)
+	}
+	if resp, out := h.do(t, http.MethodDelete, path, nil, RolePA); resp.StatusCode != http.StatusOK {
+		t.Fatalf("PA 作废应返回 200，实际 %d %v", resp.StatusCode, out)
+	}
+	facts := registry()
+	if len(facts) != 2 || facts[1].Type != store.FactUnitRemoved || facts[1].Actor != "PA" {
+		t.Fatalf("应追加一条 PA 作废事实：%+v", facts)
+	}
+	if resp, _ := h.do(t, http.MethodDelete, path, nil, RolePA); resp.StatusCode != http.StatusNotFound || len(registry()) != 2 {
+		t.Fatalf("重复作废应返回 404 且不追加事实，实际 %d", resp.StatusCode)
+	}
+	if resp, out := h.do(t, http.MethodGet, "/api/units", nil, RolePA); resp.StatusCode != http.StatusOK || len(out["units"].([]any)) != 0 {
+		t.Fatalf("作废后列表不应包含该单元，实际 %d %v", resp.StatusCode, out)
+	}
+	if resp, out := h.do(t, http.MethodGet, statePath, nil, RolePA); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("作废后详情应返回 404，实际 %d %v", resp.StatusCode, out)
+	}
+	if resp, out := h.do(t, http.MethodPost, "/api/items/US-01/run?pbc=retired", nil, RoleDA); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("作废后不得发起交付，实际 %d %v", resp.StatusCode, out)
+	}
+	if resp, out := h.do(t, http.MethodPost, "/api/tasks?pbc=retired", map[string]string{"title": "作废后新需求"}, RoleBA); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("作废后不得新建工作项，实际 %d %v", resp.StatusCode, out)
+	}
+	if resp, out := h.do(t, http.MethodPost, "/api/units", map[string]string{
+		"id": "retired", "name": "改业务实现", "kind": "pbc", "profile": domain.ProfileMaterialInbound,
+	}, RolePA); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("旧业务账本不能复用为另一种实现，实际 %d %v", resp.StatusCode, out)
+	}
+	registerUnit(t, h.st, "other")
+	if resp, out := h.do(t, http.MethodPost, "/api/tasks?pbc=other", map[string]string{"title": "另一单元的工作项"}, RoleBA); resp.StatusCode != http.StatusCreated || out["id"] != "US-02" {
+		t.Fatalf("别的单元不得占用历史编号，实际 %d %v", resp.StatusCode, out)
+	}
+
+	create("新登记")
+	if resp, out := h.do(t, http.MethodDelete, path, nil, RolePA); resp.StatusCode != http.StatusConflict {
+		t.Fatalf("旧登记的作废请求应返回 409，实际 %d %v", resp.StatusCode, out)
+	}
+	if resp, out := h.do(t, http.MethodGet, statePath, nil, RolePA); resp.StatusCode != http.StatusOK || out["name"] != "新登记" {
+		t.Fatalf("重登后应读到新登记，实际 %d %v", resp.StatusCode, out)
+	}
+	after, err := h.st.Load(t.Context(), "retired")
+	if err != nil || len(after) != len(before)+1 {
+		t.Fatalf("重登应只追加单元登记事实：%+v，%v", after, err)
+	}
+	for i := range before {
+		if before[i].Hash != after[i].Hash {
+			t.Fatalf("原事实序号 %d 的摘要变化", before[i].Seq)
+		}
+	}
+}
+
 func TestCreateUnitRequiresPbcActAndAgentRef(t *testing.T) {
 	h := newHarness(t)
 	// DA 没有 pbc 权限。
@@ -167,8 +255,8 @@ func TestHybridUnitNeedsSvcVerifyAndEval(t *testing.T) {
 	// 没验过服务侧 → svc-verify 闸红。
 	_, out := h.do(t, http.MethodGet, "/api/state?pbc=dun", nil, RoleBA)
 	all := out["gates"].(map[string]any)["all"].([]any)
-	if len(all) != 8 {
-		t.Fatalf("组合单元应是 3(服务)+1(验收)+4(Agent)=8 闸，实际 %d", len(all))
+	if len(all) != 9 {
+		t.Fatalf("组合单元应是 4(服务，去掉被验收替换的原型还原)+1(验收)+4(Agent)=9 闸，实际 %d", len(all))
 	}
 	for _, g := range all {
 		m := g.(map[string]any)
@@ -201,8 +289,8 @@ func TestHybridUnitNeedsSvcVerifyAndEval(t *testing.T) {
 			ok++
 		}
 	}
-	if ok != 8 {
-		t.Fatalf("两侧全过后应 8 闸全绿，实际 %d", ok)
+	if ok != 9 {
+		t.Fatalf("两侧全过后应 9 闸全绿（含判不了的「符合规格」不挡发布），实际 %d", ok)
 	}
 }
 
@@ -230,7 +318,7 @@ func TestAgentPublishRefusesBelowThreshold(t *testing.T) {
 func TestAgentRolloutIsStepwise(t *testing.T) {
 	h := newHarness(t)
 	a := domain.Agent{ID: "x-ok", Name: "ok", Ver: "1.0.0", Model: "m", Prompt: "p",
-		Tools: []string{"t"}, Stages: []string{"done", "done", "done", "done", "done"}, Eval: [2]int{10, 10}}
+		Flow: qcFlow(), Tools: []string{"session.read"}, Stages: []string{"done", "done", "done", "done", "done"}, Eval: [2]int{10, 10}}
 	seedAgent(t, h.st, a, 10, 10)
 	if resp, _ := h.do(t, http.MethodPost, "/api/agents/x-ok/publish", nil, RoleSA); resp.StatusCode != http.StatusAccepted {
 		t.Fatalf("发布应 202，实际 %d", resp.StatusCode)
@@ -411,6 +499,70 @@ func TestSaveCodeDraftKeepsFiles(t *testing.T) {
 	}
 }
 
+func TestCodeDraftReplacesTreeWithVersionCheck(t *testing.T) {
+	h := newHarness(t)
+	registerUnit(t, h.st, "source-demo")
+	const target = "/api/artifacts?pbc=source-demo"
+	files := map[string]string{"go.mod": "module demo\n", "internal/service.go": "package internal\n"}
+	save := func(role Role, version string, files map[string]string, want int) string {
+		t.Helper()
+		resp, out := h.do(t, http.MethodPost, target, map[string]any{
+			"artifact": "code", "fromCode": version, "files": files,
+		}, role)
+		if resp.StatusCode != want {
+			t.Fatalf("保存代码草稿：预期 %d，实际 %d %v", want, resp.StatusCode, out)
+		}
+		v, _ := out["version"].(string)
+		return v
+	}
+	save(RoleBA, "", files, http.StatusForbidden)
+	first := save(RoleDA, "", files, http.StatusCreated)
+	edit := map[string]string{"go.mod": files["go.mod"], "cmd/service/main.go": "package main\n"}
+	save(RoleDA, "", edit, http.StatusConflict)
+	next := save(RoleDA, first, edit, http.StatusCreated)
+	facts, err := h.st.Load(t.Context(), "source-demo")
+	if err != nil || len(facts) != 2 || facts[0].Type != store.FactArtifactDrafted || facts[1].Type != store.FactArtifactDrafted {
+		t.Fatalf("只为成功的草稿写入两条事实：%v %v", facts, err)
+	}
+	view, err := store.Project("source-demo", facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous, _ := domain.Find(view.Versions, domain.Code, first)
+	latest, _ := domain.Find(view.Versions, domain.Code, next)
+	if previous.Files["internal/service.go"] != files["internal/service.go"] ||
+		latest.Files["internal/service.go"] != "" || latest.Files["cmd/service/main.go"] != edit["cmd/service/main.go"] ||
+		latest.Source != domain.SourceManual || latest.St != domain.StDraft || len(view.Commits) != 0 {
+		t.Fatalf("草稿应替换文件树、保留历史且不更改 HEAD：%+v %+v", previous, latest)
+	}
+}
+
+func TestCodeDraftRejectsInvalidSourceTree(t *testing.T) {
+	for name, files := range map[string]map[string]string{
+		"absolute path":           {"/main.go": "package main\n"},
+		"traversal":               {"lib/../main.go": "package main\n"},
+		"backslash":               {`internal\service.go`: "package internal\n"},
+		"git metadata":            {".git/config": "config\n"},
+		"file directory conflict": {"internal": "data", "internal/service.go": "package internal\n"},
+		"not text":                {"app.bin": "\x00"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			registerUnit(t, h.st, "source-demo")
+			resp, out := h.do(t, http.MethodPost, "/api/artifacts?pbc=source-demo", map[string]any{
+				"artifact": "code", "fromCode": "", "files": files,
+			}, RoleDA)
+			if resp.StatusCode != http.StatusBadRequest {
+				t.Fatalf("无效源码树应返回 400：%d %v", resp.StatusCode, out)
+			}
+			facts, err := h.st.Load(t.Context(), "source-demo")
+			if err != nil || len(facts) != 0 {
+				t.Fatalf("无效源码树不得落账：%v %v", facts, err)
+			}
+		})
+	}
+}
+
 // #43：/api/state 不许回落某个默认单元，也不许把「不存在的 id」答成 200 空投影。
 func TestStateRequiresKnownPBC(t *testing.T) {
 	h := newHarness(t)
@@ -484,5 +636,35 @@ func TestFactsEndpointHonoursLimit(t *testing.T) {
 	_, all := h.do(t, http.MethodGet, "/api/facts?pbc=fee", nil, RoleBA)
 	if n := len(all["facts"].([]any)); n != 2 {
 		t.Fatalf("不带 limit 应回全量（两条 work item），实际 %d", n)
+	}
+}
+
+// 被白名单拦掉的那一轮 kb 节点拿到空 query：/api/facts 要能直接看出来，
+// 否则 0 篇这件事与「没召回」在账本上长得一模一样（#33）。
+func TestFactsExposeTrialQueries(t *testing.T) {
+	h := newHarness(t)
+	loaded := domain.Trial{In: "a", Source: "executor", Assemblies: []domain.ContextAssembly{
+		{Node: "kb", Query: "票据打印", Loaded: []domain.LoadedChunk{{Lib: "l", Doc: "d", Score: 3, Class: "可选参考"}}},
+	}}
+	blocked := domain.Trial{In: "b", Source: "executor", Assemblies: []domain.ContextAssembly{
+		{Node: "kb", Note: "没读到输入：上游 query 是空"},
+	}}
+	for _, tr := range []domain.Trial{loaded, blocked} {
+		if _, err := h.st.Append(t.Context(), "fee", store.FactAgentTrial, "DA",
+			map[string]any{"agentId": "x-fe", "trial": tr, "at": "01:00", "by": "DA"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, out := h.do(t, http.MethodGet, "/api/facts?pbc=fee&limit=1", nil, RoleBA)
+	top := out["facts"].([]any)[0].(map[string]any)
+	qs, _ := top["queries"].([]any)
+	if len(qs) != 1 || qs[0] != "kb: (空)" {
+		t.Fatalf("被拦那轮应标出空 query，实际 %v", top["queries"])
+	}
+	_, out = h.do(t, http.MethodGet, "/api/facts?pbc=fee&limit=2", nil, RoleBA)
+	prev := out["facts"].([]any)[1].(map[string]any)
+	qs, _ = prev["queries"].([]any)
+	if len(qs) != 1 || qs[0] != "kb: 票据打印" {
+		t.Fatalf("召回那轮应带真 query，实际 %v", prev["queries"])
 	}
 }

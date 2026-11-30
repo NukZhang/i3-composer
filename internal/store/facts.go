@@ -45,6 +45,7 @@ const (
 	FactMaterialPreview  = "material.preview.started"
 	FactDeploySucceeded  = "deploy.succeeded"
 	FactItemCreated      = "item.created"
+	FactSpecDelivery     = "item.spec-delivery"
 	FactItemRunStarted   = "item.run.started"
 	FactItemStepDone     = "item.step.done"
 	FactItemWaiting      = "item.waiting"
@@ -54,18 +55,21 @@ const (
 	FactAnnotationAdded  = "annotation.added"
 	FactRoleSwitch       = "role.switch"
 
+	FactPrototypeImported = "prototype.imported"
+
 	// v2.3：交付单元、BRD、服务验收与 Agent 生命周期。
 	// Agent 的定义与评测走独立的 agent 日志（见 ProjectAgents），
 	// 因为它属于「数字员工」而不是某个 PBC。
-	FactUnitCreated   = "unit.created"
-	FactBRDSaved      = "brd.saved"
-	FactSvcVerified   = "svc.verified"
-	FactAgentDefined  = "agent.defined"
-	FactAgentEvalRun  = "agent.eval.run"
-	FactAgentPublish  = "agent.published"
-	FactAgentRollout  = "agent.rollout"
-	FactAgentRollback = "agent.rollback"
-	FactAgentBaseline = "agent.baseline"
+	FactUnitCreated     = "unit.created"
+	FactBRDSaved        = "brd.saved"
+	FactSvcVerified     = "svc.verified"
+	FactAgentDefined    = "agent.defined"
+	FactAgentEvalRun    = "agent.eval.run"
+	FactAgentPublish    = "agent.published"
+	FactAgentRollout    = "agent.rollout"
+	FactAgentRollback   = "agent.rollback"
+	FactAgentBaseline   = "agent.baseline"
+	FactAgentInvocation = "agent.invoke.routed"
 
 	// v2.6：Agent 编排（流程图）、构建、试跑与「沉淀为评测用例」。
 	// 编排改了但没构建，digest 就对不上——gate 会红，旧评测也不能给新版本背书。
@@ -106,9 +110,21 @@ const (
 	// v3.2：单元只做到「可以交付」。机器跑完五步就停，人打 tag 进池；
 	// 上哪个环境、和谁一起上，在项目级「发布编排」里定，单元不再自己发布。
 	FactItemVerified = "item.verified"
+	// v3.3：一次 run 的失败也要落账（#53）。
+	//
+	// item.run.started 是发起方写的；workflow 之后失败时没有 activity 能可靠地
+	// 回来写一句（失败本身就可能发生在 activity 跑不起来的时候）。所以失败由
+	// 读取侧向 Dapr 对账后补落——它同样是发生过的事实，只是晚一步记账。
+	FactItemRunFailed = "item.run.failed"
 	// 批次是发布的单位：一个批次锁多个 tag 与 digest，只能整批回滚。
 	FactReleaseBatch    = "release.batch.created"
 	FactReleaseRollback = "release.batch.rolledback"
+	// v3.3：批次的中间态与失败态（#41）。账本只追加：部署成功的事实已经落下之后
+	// 才发现整批没成，不能删，只能再落一条「它被撤销了」，读出来才是最终真相。
+	FactReleaseProgress  = "release.batch.progress" // 批次里第 i 个单元已部署（带 batch / url）
+	FactReleaseFailed    = "release.batch.failed"   // 批次没走完：已起的进程已收回，原因在 payload
+	FactDeployRolledback = "deploy.rolledback"      // 某条部署事实（按 url 认）被撤销
+	FactDeployLost       = "deploy.lost"            // 某条部署事实对应的进程已经不在了（#19）
 
 	// v3.3：入口准入。工作项进流水线之前，先判五件事（三项硬、两项软）。
 	//
@@ -199,7 +215,7 @@ func shortHash(hash string) string {
 }
 
 // Ensure 建日志。head 写成 seq=0 的空游标，目的是让之后的 Append 有 etag 可用——
-// etag 为空的写入在 first-write-wins 下没有前置条件，并发时会互相覆盖。
+// Redis 的 first-write 与 ETag 0 保证多实例只创建一次空游标。
 // 已存在则原样返回，可重复调用。
 func (s *Store) Ensure(ctx context.Context, pbc string) error {
 	_, etag, err := s.c.GetState(ctx, s.state, s.headKey(pbc))
@@ -218,26 +234,94 @@ func (s *Store) Ensure(ctx context.Context, pbc string) error {
 	if etag != "" {
 		return nil
 	}
-	_, err = s.c.SetState(ctx, s.state, s.headKey(pbc), head{Seq: 0, Hash: ""}, "")
+	_, err = s.c.SetState(ctx, s.state, s.headKey(pbc), head{Seq: 0, Hash: ""}, "0")
+	if errors.Is(err, dapr.ErrConflict) {
+		// 另一个实例已创建游标。它可能已追加事实，不能再写空游标。
+		return nil
+	}
 	return err
 }
 
-// Append 追加一条事实并返回它。失败自动重试（etag 冲突说明有并发写入者，
-// 重新读 head 再算哈希即可，无需上锁）。
-//
-// opID 非空时做幂等去重：Dapr activity 是「至少一次」语义，同一个 OpID 被重放
-// 不会产生第二条事实。去重靠扫日志，调用方通常已经读过日志，成本可忽略。
-func (s *Store) Append(ctx context.Context, pbc, typ, actor string, payload any) (Fact, error) {
-	return s.AppendOp(ctx, pbc, "", typ, actor, payload)
+type PendingFact struct {
+	Type    string
+	Payload any
 }
 
-func (s *Store) AppendOp(ctx context.Context, pbc, opID, typ, actor string, payload any) (Fact, error) {
+var ErrSnapshotChanged = errors.New("store: 账本自读入后已更新")
+
+// AppendCondition 将本次写入绑定到用于判断的账本序号。
+// Before 中的关联事实与最终事实共用一次 head CAS。
+type AppendCondition struct {
+	AfterSeq int
+	Before   []PendingFact
+}
+
+// AppendFor 是「用某个 handler 的账本写某个单元的事实」。
+//
+// 平时 s 就是前缀为空的账本，Append 用起来和以前一样。在隔离账本实例上
+// （LEDGER_PREFIX 非空，见 #41 自测）遇到过更隐蔽的一种：s 是隔离账本，
+// 而事实其实该落在空前缀的那本账上——以前调用方拿到的 s 是真账本（LogFor），
+// 现在一律换成 s 再写，就写进了另一本账：接口回 200、读出来却没有。
+// 所以凡是跨单元、跨线的写入都显式说明「用哪本账」：
+// 空 = 服务主账本；非空 = 前缀账本。落到别的账本时沿用调用方那本账的 Notify，
+// 不然 SSE 收不到这次变化，页面要等下一次轮询才动。
+func (s *Store) AppendFor(ctx context.Context, ledger, pbc, typ, actor string, payload any) (Fact, error) {
+	if ledger != "" && ledger != s.prefix {
+		o := New(s.c, s.state, ledger)
+		o.Notify = s.Notify
+		return o.Append(ctx, pbc, typ, actor, payload)
+	}
+	return s.Append(ctx, pbc, typ, actor, payload)
+}
+
+// Client 返回账本背后的 Dapr 客户端：只给「同一客户端上开另一本账」这种装配用，
+// 业务读写一律走 Store 的方法。
+func (s *Store) Client() *dapr.Client { return s.c }
+
+// AppendShared 写服务主账本（空前缀）。跨单元/跨线的公共事实（发布批次、单元构成）用它。
+func (s *Store) AppendShared(ctx context.Context, pbc, typ, actor string, payload any) (Fact, error) {
+	if s.prefix == "" {
+		return s.Append(ctx, pbc, typ, actor, payload)
+	}
+	return New(s.c, s.state, "").Append(ctx, pbc, typ, actor, payload)
+}
+
+// Append 追加一条事实并返回它。普通写入遇到 etag 冲突时重新读 head；
+// 带条件的写入遇到新事实时拒绝使用旧判断。
+func (s *Store) Append(ctx context.Context, pbc, typ, actor string, payload any, condition ...AppendCondition) (Fact, error) {
+	return s.AppendOp(ctx, pbc, "", typ, actor, payload, condition...)
+}
+
+// AppendOp 对非空 opID 去重，以便 Dapr 重放 activity 时复用已经落链的事实。
+func (s *Store) AppendOp(ctx context.Context, pbc, opID, typ, actor string, payload any, condition ...AppendCondition) (Fact, error) {
+	switch len(condition) {
+	case 0:
+		return s.append(ctx, pbc, opID, typ, actor, payload, nil)
+	case 1:
+		return s.append(ctx, pbc, opID, typ, actor, payload, &condition[0])
+	default:
+		return Fact{}, fmt.Errorf("append 只接受一个账本条件")
+	}
+}
+
+func (s *Store) append(ctx context.Context, pbc, opID, typ, actor string, payload any, condition *AppendCondition) (Fact, error) {
+	var last error
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return Fact{}, err
 	}
+	var before []json.RawMessage
+	if condition != nil {
+		for _, pending := range condition.Before {
+			data, err := json.Marshal(pending.Payload)
+			if err != nil {
+				return Fact{}, err
+			}
+			before = append(before, data)
+		}
+	}
 	for attempt := 0; attempt < s.maxRetry; attempt++ {
-		f, err := s.appendOnce(ctx, pbc, opID, typ, actor, raw)
+		f, err := s.appendOnce(ctx, pbc, opID, typ, actor, raw, condition, before)
 		if err == nil {
 			return f, nil
 		}
@@ -262,18 +346,28 @@ func (s *Store) AppendOp(ctx context.Context, pbc, opID, typ, actor string, payl
 			}
 			return Fact{}, err
 		}
+		last = err
 		if backoff(ctx, attempt) != nil {
 			return Fact{}, ctx.Err()
 		}
 	}
-	return Fact{}, fmt.Errorf("append 放弃：%d 次 etag 冲突，写入并发过高", s.maxRetry)
+	// 冲突耗尽：必须如实说「是冲突」，不能说「不存在」——
+	// 调用方据此把 409 报成 404，批次循环里的 return err 也就看不出是没写成（#41）。
+	if last != nil {
+		return Fact{}, fmt.Errorf("append 放弃：%d 次写入都没有成功，最后一次是 %v：%w", s.maxRetry, last, ErrAppendBusy)
+	}
+	return Fact{}, fmt.Errorf("append 放弃：%d 次 etag 冲突，写入并发过高：%w", s.maxRetry, ErrAppendBusy)
 }
+
+// ErrAppendBusy 表示重试耗尽仍没写进去（多数是 etag 冲突）。调用方应回 409/503 并让人重试，
+// 而不是把它当成「不存在」或「账本坏了」。
+var ErrAppendBusy = errors.New("store: 写入没有成功，请重试")
 
 // errNoLog 表示日志尚未建立（head 不存在）。此时 etag 为空，
 // first-write-wins 无法串行化并发写，所以不能直接写。
 var errNoLog = errors.New("store: 日志未建立")
 
-func (s *Store) appendOnce(ctx context.Context, pbc, opID, typ, actor string, payload json.RawMessage) (Fact, error) {
+func (s *Store) appendOnce(ctx context.Context, pbc, opID, typ, actor string, payload json.RawMessage, condition *AppendCondition, before []json.RawMessage) (Fact, error) {
 	rawHead, etag, err := s.c.GetState(ctx, s.state, s.headKey(pbc))
 	if err != nil {
 		return Fact{}, err
@@ -287,7 +381,6 @@ func (s *Store) appendOnce(ctx context.Context, pbc, opID, typ, actor string, pa
 			return Fact{}, fmt.Errorf("head 损坏 %s: %w", pbc, err)
 		}
 	}
-
 	// 幂等：同一 OpID 已经落过，直接返回那条事实。
 	if opID != "" && h.Seq > 0 {
 		done, err := s.findOp(ctx, pbc, h, opID)
@@ -298,7 +391,33 @@ func (s *Store) appendOnce(ctx context.Context, pbc, opID, typ, actor string, pa
 			return *done, nil
 		}
 	}
+	if condition != nil && h.Seq != condition.AfterSeq {
+		return Fact{}, ErrSnapshotChanged
+	}
 
+	for i, data := range before {
+		f, err := s.writeFact(ctx, pbc, "", condition.Before[i].Type, actor, data, h)
+		if err != nil {
+			return Fact{}, err
+		}
+		h = head{Seq: f.Seq, Hash: f.Hash}
+	}
+	f, err := s.writeFact(ctx, pbc, opID, typ, actor, payload, h)
+	if err != nil {
+		return Fact{}, err
+	}
+	// 只推进一次 head，关联事实同时对读者可见。
+	if _, err := s.c.SetState(ctx, s.state, s.headKey(pbc),
+		head{Seq: f.Seq, Hash: f.Hash}, etag); err != nil {
+		return Fact{}, err
+	}
+	if s.Notify != nil {
+		s.Notify(pbc)
+	}
+	return f, nil
+}
+
+func (s *Store) writeFact(ctx context.Context, pbc, opID, typ, actor string, payload json.RawMessage, h head) (Fact, error) {
 	f := Fact{
 		Seq:     h.Seq + 1,
 		At:      nowRFC3339(),
@@ -315,14 +434,6 @@ func (s *Store) appendOnce(ctx context.Context, pbc, opID, typ, actor string, pa
 	// 并发输家写的事实落在另一个哈希键上，同样不会被 head 引用。
 	if _, err := s.c.SetState(ctx, s.state, s.factKey(pbc, f.Seq, f.Hash), f, ""); err != nil {
 		return Fact{}, err
-	}
-	if _, err := s.c.SetState(ctx, s.state, s.headKey(pbc),
-		head{Seq: f.Seq, Hash: f.Hash}, etag); err != nil {
-		return Fact{}, err
-	}
-	// 只在 head 推进成功后通知：没落链的事实不算「有变化」。
-	if s.Notify != nil {
-		s.Notify(pbc)
 	}
 	return f, nil
 }
@@ -341,6 +452,10 @@ func (s *Store) findOp(ctx context.Context, pbc string, h head, opID string) (*F
 	}
 	return nil, nil
 }
+
+// StateStore 是账本所在的 Dapr 状态组件名。健康探测（#55）用它直接读一格，
+// 不经过账本逻辑——探测的是「sidecar 通不通」，不是「账本对不对」。
+func (s *Store) StateStore() string { return s.state }
 
 // Load 读出某个 PBC 的全部事实，按 seq 升序。遇哈希链断裂立即报错——
 // 宁可服务不可用，也不能把被篡改的日志当成真的。

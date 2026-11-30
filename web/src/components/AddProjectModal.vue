@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
-import { S, refresh, toast } from '../store.js';
+import { S, refresh, refreshProjectsAfterWrite, toast } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
 
@@ -12,6 +12,8 @@ const ws = ref('');
 const start = ref('blank');
 const use = ref('org');
 const busy = ref(false);
+const nameError = ref('');
+let projectRequest = null;
 
 watch(
   () => S.addOpen,
@@ -22,6 +24,8 @@ watch(
       start.value = 'blank';
       use.value = 'org';
       busy.value = false;
+      nameError.value = '';
+      projectRequest = null;
     }
   },
 );
@@ -46,28 +50,50 @@ function kind(k) {
 }
 
 async function submitNew() {
+  if (busy.value || !canCreate.value) return;
   const n = (name.value || '').trim();
-  if (!n) {
-    toast('给' + (S.addKind === 'proj' ? '项目' : '工作空间') + '起个名字', 'err');
+  const isProject = S.addKind === 'proj';
+  if (isProject) {
+    if (!n) {
+      nameError.value = '请输入项目名称';
+      return;
+    }
+    if ([...n].length > 40) {
+      nameError.value = '项目名称不能超过 40 字';
+      return;
+    }
+  } else if (!n) {
+    toast('给工作空间起个名字', 'err');
     return;
   }
   busy.value = true;
   try {
-    if (S.addKind === 'ws') {
+    if (!isProject) {
       await api.createWorkspace({ name: n, use: use.value });
       toast('工作空间已建：「' + n + '」', 'ok');
     } else {
-      const j = await api.createProject({ name: n, ws: ws.value || '', start: start.value });
+      const draft = { name: n, ws: ws.value || '', start: start.value };
+      const signature = JSON.stringify(draft);
+      // 响应可能在项目落账后丢失，同一份表单的重试继续用原键。
+      if (projectRequest?.signature !== signature) {
+        const bytes = crypto.getRandomValues(new Uint8Array(16));
+        const key = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+        projectRequest = { signature, key };
+      }
+      const j = await api.createProject(draft, projectRequest.key);
+      await refreshProjectsAfterWrite();
+      if (!S.projects.some(p => p.id === j.id)) throw new Error('项目已创建，项目列表获取失败，请重试');
       toast('项目已建：「' + n + '」', 'ok');
       S.projId = j.id;
-      S.wsId = ws.value || '';
+      S.wsId = draft.ws;
       S.pbcId = '';
       S.view = 'projects';
     }
     close();
     await refresh();
   } catch (e) {
-    toast(e.message, 'err');
+    if (isProject && e.body?.field === 'name') nameError.value = e.message;
+    else toast(e.message, 'err');
   } finally {
     busy.value = false;
   }
@@ -106,7 +132,7 @@ async function joinW(id) {
 </script>
 
 <template>
-  <div v-if="S.addOpen" id="modal" class="on" @click.self="close">
+  <div v-if="S.addOpen" id="modal" class="on" @click.self="!busy && close()">
     <div class="mbox">
       <h2>新建项目 / 工作空间</h2>
       <div class="msub">项目是承接容器（一份 BRD + 多个交付单元）；工作空间是文件夹，把多个项目放在一起。两者都能现建，也能加入已有的。</div>
@@ -135,17 +161,30 @@ async function joinW(id) {
         </div>
 
         <template v-if="S.addKind === 'proj'">
-          <div class="field"><label>项目名称</label><input v-model="name" placeholder="例如：门禁与访客改造" @keyup.enter="submitNew" /></div>
+          <div class="field">
+            <label for="project-name">项目名称</label>
+            <input
+              id="project-name"
+              v-model="name"
+              placeholder="例如：门禁与访客改造"
+              :disabled="busy"
+              :aria-invalid="!!nameError"
+              :aria-describedby="nameError ? 'project-name-error' : undefined"
+              @input="nameError = ''"
+              @keyup.enter="submitNew"
+            />
+            <div v-if="nameError" id="project-name-error" class="small" role="alert" style="color: var(--err); margin-top: 4px">{{ nameError }}</div>
+          </div>
           <div class="field">
             <label>归入工作空间</label>
-            <select v-model="ws">
+            <select v-model="ws" :disabled="busy">
               <option value="">不归入（独立项目）</option>
               <option v-for="w in wsOptions" :key="w.id" :value="w.id">{{ w.name }}</option>
             </select>
           </div>
           <div class="field">
             <label>起步方式</label>
-            <select v-model="start">
+            <select v-model="start" :disabled="busy">
               <option value="blank">空白项目（先建，BRD 后面写）</option>
               <option value="brd">先写 BRD（建完直接打开编辑器）</option>
             </select>
@@ -154,7 +193,7 @@ async function joinW(id) {
             新建项目是 <b>PA</b> 的职责。换成 PA 再建，或到「加入已有」里把你现在需要的项目加进侧栏。
           </div>
           <div class="mfoot">
-            <button class="btn" @click="close">取消</button>
+            <button class="btn" :disabled="busy" @click="close">取消</button>
             <button class="btn primary" :disabled="busy || !canCreate" :title="canCreate ? '' : '新建项目是 PA 的职责'" @click="submitNew">创建项目</button>
           </div>
         </template>

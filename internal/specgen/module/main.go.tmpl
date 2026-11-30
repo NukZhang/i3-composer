@@ -1,0 +1,35 @@
+package main
+
+import (
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"time"
+
+	"i3/specservice/internal/domain"
+	"i3/specservice/internal/filestore"
+	"i3/specservice/internal/httpapi"
+)
+
+func main() {
+	store, err := filestore.Open(os.Getenv("I3_SPEC_DATA_DIR"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	addr := os.Getenv("ADDR")
+	if addr == "" {
+		addr = "127.0.0.1:0"
+	}
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	server := &http.Server{
+		Handler:           httpapi.New(domain.New(store)),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	// 部署器从 stderr 读取系统分配的端口，再探测 /healthz。
+	log.Printf("listen=%s", listener.Addr())
+	log.Fatal(server.Serve(listener))
+}

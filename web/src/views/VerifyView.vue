@@ -8,6 +8,7 @@ import { computed, ref, watch } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
 import AcceptTerminal from '../components/AcceptTerminal.vue';
 import MaterialRuntime from '../components/MaterialRuntime.vue';
+import SpecRuntime from '../components/SpecRuntime.vue';
 import { S, unitKind, currentAgent, currentUnit, toast, refresh } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
@@ -16,49 +17,94 @@ import { kindCls, kindText } from '../derive.js';
 const kind = computed(() => unitKind());
 const unit = computed(() => currentUnit() || {});
 const material = computed(() => unit.value.profile === 'material-inbound');
+const agentUnit = computed(() => kind.value === 'agent');
 const agent = computed(() => currentAgent());
-const defects = computed(() => (S.state && S.state.defects) || []);
-const chats = computed(() => (S.state && S.state.chats) || []);
+const state = computed(() => S.state?.pbc === S.pbcId ? S.state : null);
+const defects = computed(() => state.value?.defects || []);
+const chats = computed(() => state.value?.chats || []);
 const can = (a) => (S.acts || []).includes(a);
-const head = computed(() => (S.state && S.state.commits && S.state.commits[0]) || null);
-const checkCommit = computed(() => S.state?.checkCommit || '');
+const head = computed(() => state.value?.commits?.[0] || null);
+const specHead = computed(() => state.value?.specHead || null);
+const testApp = computed(() => state.value?.testApp);
+const testStarting = ref(false);
+const checkCommit = computed(() => state.value?.checkCommit || '');
 const checks = computed(() => {
   if (kind.value !== 'agent' && head.value && checkCommit.value !== head.value.no) return [];
-  return S.state?.checks || [];
+  return state.value?.checks || [];
 });
 
-const idx = computed(() => Math.min(S.vIdx || 0, Math.max(0, checks.value.length - 1)));
+const idx = computed(() => {
+  if (S.retestCheck?.pbc === S.pbcId) {
+    const requested = checks.value.findIndex((c) => c.id === S.retestCheck.id);
+    if (requested >= 0) return requested;
+  }
+  return Math.min(S.vIdx || 0, Math.max(0, checks.value.length - 1));
+});
 const cur = computed(() => checks.value[idx.value] || null);
+const repairing = computed(() => Object.values(state.value?.items || {}).some(
+  (item) => item.run === 'running' && cur.value && item.repair?.check === cur.value.id,
+));
 const done = computed(() => checks.value.filter((c) => c.st !== 'todo').length);
 const passN = computed(() => checks.value.filter((c) => c.st === 'pass').length);
 
 const terminal = ref(null);
+const bugOpen = ref(false);
 const bugTitle = ref('');
 const bugSev = ref('一般');
 const bugSteps = ref('');
+// 刷新可以切换当前单元或验收清单，旧表单不能提交给新对象。
+watch([() => S.pbcId, checkCommit], () => { bugOpen.value = false; });
 
 // v3.2：打 tag 挪到验证页末尾。tag 是发布编排唯一认的东西——
 // 没有 tag 的单元不会出现在批次里，也不会被「顺手带上」。
 const unitTag = computed(() => (head.value && head.value.tag) || '');
 const testsOK = computed(() => {
-  const t = S.state && S.state.test;
+  const t = state.value?.test;
   return !!(t && head.value && t.commit === head.value.no && t.pass === t.total);
 });
+const scaffold = computed(() => {
+  const test = state.value?.test;
+  return test?.scope === 'scaffold' && test.commit === head.value?.no;
+});
 const gatesOK = computed(() => {
-  const gs = (S.state && S.state.gates && S.state.gates.all) || [];
+  const gs = state.value?.gates?.all || [];
   return gs.length > 0 && gs.every((g) => g.ok || g.unknown);
 });
 const remainAccept = computed(() => checks.value.filter((c) => c.st !== 'pass').length);
+// 清单是「这一版」的吗：改完代码重新提交后，旧清单不该继续算数（#70）。
+// 后端 CheckBlock 用的是同一条判据，页面先说清楚，别让人点了才吃 400。
+const staleAccept = computed(() => {
+  const h = head.value && head.value.no;
+  if (!h) return 0;
+  return checks.value.filter((c) => c.st === 'pass' && c.commit !== h).length;
+});
 const tagReason = computed(() => {
   if (!head.value) return '还没有提交';
+  const structure = state.value?.gates?.all?.find((gate) => gate.key === 'structure');
+  if (structure && !structure.ok) return structure.label + '：' + structure.detail;
+  if (specHead.value?.blocked) return specHead.value.blocked;
   if (!head.value.digest) return 'HEAD 还没构建';
   if (!testsOK.value) return '机器测试未全过';
-  if (!gatesOK.value) return '闸门未过';
-  if (kind.value !== 'agent' && !checks.value.length) return '当前提交缺少人工验收清单';
+  if (!checks.value.length) return '没有验收清单';
   if (remainAccept.value) return '还差 ' + remainAccept.value + ' 条验收未通过';
+  if (staleAccept.value) return '验收清单出自旧提交，要重出 AT 再验';
+  if (!gatesOK.value) return '闸门未过';
   return '';
 });
 const canTag = computed(() => !unitTag.value && !tagReason.value);
+
+async function startTestApp() {
+  if (!testApp.value?.startUrl || testStarting.value) return;
+  testStarting.value = true;
+  try {
+    await api.startPBCTest(testApp.value.startUrl);
+    await refresh();
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    testStarting.value = false;
+  }
+}
 
 async function doTag() {
   try {
@@ -101,8 +147,13 @@ function gateText(g) {
 }
 
 function sel(i) {
+  S.retestCheck = null;
   S.vIdx = i;
-  S.vBugOpen = false;
+  bugOpen.value = false;
+}
+function openRepair(id) {
+  S.itemId = id;
+  S.view = 'item';
 }
 function markCls(st) {
   return st === 'pass' ? 'pass' : st === 'fail' ? 'fail' : 'todo';
@@ -131,14 +182,14 @@ function openBug() {
   if (!c) return;
   bugTitle.value = c.n + '：' + String(c.t || '').slice(0, 12);
   bugSev.value = '一般';
-  // 复现步骤自动带入刚才的操作，不用手写。
-  bugSteps.value = terminal.value && terminal.value.repro ? terminal.value.repro : '';
-  S.vBugOpen = true;
+  // Agent 对话有可引用的记录。PBC 由 BA 填写实际操作。
+  bugSteps.value = agentUnit.value ? (terminal.value?.repro || '') : '';
+  bugOpen.value = true;
 }
 
 async function submitBug() {
   const c = cur.value;
-  if (!c) return;
+  if (!bugOpen.value || !c) return;
   const t = bugTitle.value.trim();
   if (!t) {
     toast('先写清 bug 标题', 'err');
@@ -150,8 +201,8 @@ async function submitBug() {
       { st: 'fail', commit: checkCommit.value, title: t, sev: bugSev.value, steps: bugSteps.value },
       S.pbcId,
     );
-    S.vBugOpen = false;
-    toast('已提 bug：' + t + '（复现步骤已自动带入）', 'ok');
+    bugOpen.value = false;
+    toast('已提 bug：' + t, 'ok');
     if (j.defect) pushDefect(j.defect);
   } catch (e) {
     toast(e.message, 'err');
@@ -176,6 +227,7 @@ function pushDefect(d) {
   <div class="unitbar">
     <span class="tag" :class="kindCls(kind)" style="font-size: 9px">{{ kindText(kind) }}</span>
     <span class="muted">{{ unit.name || '' }} · 验收清单 {{ checks.length }} 条</span>
+    <span v-if="checks.length && checks[0].commit" class="small muted">· 出自提交 {{ checks[0].commit }}</span>
   </div>
 
   <div v-if="!can('acceptAT')" class="perm-note">
@@ -183,18 +235,50 @@ function pushDefect(d) {
   </div>
 
   <div class="row wrap" style="gap: 6px; margin-bottom: 9px; font-size: 11px">
-    <span class="tag t-info" style="font-size: 9px">验收环境 test</span>
+    <span v-if="material || agentUnit || specHead || testApp" class="tag t-info" style="font-size: 9px">验收环境 test</span>
     <span class="small muted">以 {{ S.roleName || S.role }} 身份验收</span>
-    <span class="small muted">· 会话 s-{{ S.pbcId }}-0924</span>
-    <span class="spacer" style="flex: 1" />
-    <span v-if="!material" class="small muted">你的每一步操作都会记进复现步骤</span>
   </div>
 
   <MaterialRuntime v-if="material" />
+  <template v-else-if="specHead">
+    <section class="card" aria-label="规格追踪">
+      <div class="row wrap" style="gap: 8px">
+        <strong>规格追踪</strong>
+        <span class="small muted">第 {{ specHead.round }} 轮 · 方案版本 {{ specHead.revision }} · 提交 {{ specHead.commit }}</span>
+        <button class="btn small" type="button" @click="openRepair(specHead.itemId)">查看规格工作项</button>
+      </div>
+      <p v-if="specHead.blocked" class="small">{{ specHead.blocked }}</p>
+      <ul v-if="specHead.trace?.length">
+        <li v-for="entry in specHead.trace" :key="entry.id" class="small">
+          {{ entry.id }} → {{ entry.task }} → <code>{{ entry.implementation }}</code>
+          → <code>{{ entry.test }}</code> · {{ entry.result || '判不了' }}
+        </li>
+      </ul>
+    </section>
+    <SpecRuntime v-if="can('acceptAT') && !specHead.blocked" :key="S.pbcId + '/' + specHead.commit"
+      :unit="S.pbcId" :commit="specHead.commit" />
+  </template>
+  <section v-else-if="testApp" class="card" aria-label="test 业务应用">
+    <div class="row wrap" style="gap: 8px">
+      <strong>test 业务应用</strong>
+      <span v-if="testApp.commit" class="small muted">提交 {{ testApp.commit }}</span>
+      <a v-if="testApp.url && can('acceptAT')" class="btn small" :href="testApp.url" target="_blank" rel="noopener noreferrer">打开 test 业务页面</a>
+      <span v-else class="small muted">{{ testApp.reason || '请切换到 BA 打开业务页面' }}</span>
+      <button v-if="testApp.startUrl && can('acceptAT')" type="button" class="btn small" :disabled="testStarting" @click="startTestApp">
+        {{ testStarting ? '正在启动…' : '启动 test 实例' }}
+      </button>
+    </div>
+  </section>
+  <div v-else-if="!agentUnit && checks.length" class="card small muted">
+    当前单元未接入可操作的业务制品。请按验收清单核对实际操作和结果。
+  </div>
+
+  <div v-if="scaffold" class="card small muted">
+    当前提交仅通过脚手架检查，业务未验证。
+  </div>
 
   <div v-if="!checks.length" class="card">
-    <div v-if="kind !== 'agent'" class="empty">请提交有明确验收项的人工 AT。每项使用 AT-01 或 AC-01 等编号，写齐 Given、When、Then。BA 按当前提交逐条验收后方可打 tag。</div>
-    <div v-else class="empty">本单元尚无人工验收清单，交付检查按 Agent 评测闸执行。</div>
+    <div class="empty">这个单元还没有验收清单。清单随 AT 制品里的验收标准（AC-1..AC-5）进账本——没有清单就不能打 tag。</div>
   </div>
 
   <template v-else>
@@ -208,48 +292,53 @@ function pushDefect(d) {
           @click="sel(i)"
         >
           <span class="m">{{ markText(c.st) }}</span>{{ c.id }} {{ c.n }}
+          <span v-if="c.retestItem" class="tag t-warn">待重验</span>
         </button>
       </div>
     </div>
 
-    <div :style="{ display: 'grid', gridTemplateColumns: material ? '1fr' : '1fr 234px', gap: '9px', alignItems: 'start' }">
-      <AcceptTerminal v-if="!material" ref="terminal" :kind="kind" :unit="S.pbcId" :agent="agent" :chats="chats" />
+    <div :style="{ display: 'grid', gridTemplateColumns: agentUnit ? '1fr 234px' : '1fr', gap: '9px', alignItems: 'start' }">
+      <AcceptTerminal v-if="agentUnit" ref="terminal" :unit="S.pbcId" :agent="agent" :chats="chats" />
 
       <div class="card" style="margin: 0">
         <div class="ch" style="padding: 8px 10px">
           <h3 style="font-size: 12px">{{ cur.id }}</h3>
           <span class="spacer" />
-          <span class="tag" :class="cur.st === 'pass' ? 't-ok' : cur.st === 'fail' ? 't-err' : 't-gray'" style="font-size: 9px">{{ stText(cur.st) }}</span>
+          <span class="tag" :class="cur.retestItem ? 't-warn' : cur.st === 'pass' ? 't-ok' : cur.st === 'fail' ? 't-err' : 't-gray'" style="font-size: 9px">{{ cur.retestItem ? '待重验' : stText(cur.st) }}</span>
         </div>
         <div style="padding: 0 10px 10px">
           <div style="font-size: 11.5px; font-weight: 600; color: var(--tx-2); margin-bottom: 7px">{{ cur.n }}</div>
+          <p v-if="cur.retestItem" class="small">修复项 {{ cur.retestItem }} 已完成机器交付。请按本条验收口径重新判定。</p>
+          <p v-if="repairing" class="small muted">修复正在执行，机器交付完成后即可重验。</p>
           <div class="tree-box" style="margin: 0; font-size: 10.5px">
             <div class="tree-line"><span class="k" style="width: 34px">Given</span><span class="v">{{ cur.g }}</span></div>
             <div class="tree-line"><span class="k" style="width: 34px">When</span><span class="v">{{ cur.w }}</span></div>
             <div class="tree-line"><span class="k" style="width: 34px">Then</span><span class="v">{{ cur.t }}</span></div>
           </div>
           <div class="row" style="gap: 5px; margin-top: 9px">
-            <button class="btn small primary" style="flex: 1" :disabled="!can('acceptAT')" @click="pass">
+            <button class="btn small primary" style="flex: 1" :disabled="!can('acceptAT') || repairing" @click="pass">
               <span v-html="icon('check', 11)" /> 通过
             </button>
             <button class="btn small" style="flex: 1; color: var(--err)" :disabled="!can('acceptAT')" @click="openBug">
               <span v-html="icon('alert', 11)" /> 不提过
             </button>
           </div>
-          <div class="small muted" style="margin-top: 7px; line-height: 1.6">{{ material ? '不通过时记录操作、单号和实际结果。' : '不通过就提 bug：复现步骤会把你刚才的操作带进去，不用手写。' }}</div>
+          <div v-if="!agentUnit" class="small muted" style="margin-top: 7px; line-height: 1.6">
+            不通过时请填写实际操作、结果及相关编号。
+          </div>
 
-          <div v-if="S.vBugOpen" style="margin-top: 9px; padding-top: 9px; border-top: 1px dashed var(--line-i)">
+          <div v-if="bugOpen" style="margin-top: 9px; padding-top: 9px; border-top: 1px dashed var(--line-i)">
             <div class="small muted" style="margin-bottom: 4px">bug 标题</div>
             <input v-model="bugTitle" class="bug-title" style="font-size: 11px; margin-bottom: 6px; width: 100%" />
             <div class="small muted" style="margin-bottom: 4px">严重级</div>
             <select v-model="bugSev" class="bug-sev" style="font-size: 11px; margin-bottom: 8px; width: 100%">
               <option>阻塞</option><option>严重</option><option>一般</option><option>建议</option>
             </select>
-            <div class="small muted" style="margin-bottom: 4px">{{ material ? '复现步骤' : '复现步骤（自动带入）' }}</div>
+            <div class="small muted" style="margin-bottom: 4px">{{ agentUnit ? '复现步骤（自动带入对话）' : '复现步骤' }}</div>
             <textarea v-model="bugSteps" class="bug-steps" style="font-size: 10.5px; height: 56px; width: 100%; margin-bottom: 8px" />
             <div class="row" style="gap: 5px">
               <button class="btn small primary" style="flex: 1" @click="submitBug">提交</button>
-              <button class="btn small" @click="S.vBugOpen = false">取消</button>
+              <button class="btn small" @click="bugOpen = false">取消</button>
             </div>
           </div>
         </div>
@@ -260,7 +349,7 @@ function pushDefect(d) {
       <div class="ch"><span v-html="icon('alert')" /><h3>本轮提的 bug</h3><span class="spacer" />
         <span class="small muted">{{ defects.length }} 条 · 会进 backlog 由 X 修</span>
       </div>
-      <div v-if="!defects.length" class="small muted">{{ material ? '暂无缺陷。' : '还没有提 bug。不通过时点「不提过」，复现步骤自动带入。' }}</div>
+      <div v-if="!defects.length" class="small muted">暂无缺陷。</div>
       <div
         v-for="d in defects"
         :key="d.id"
@@ -271,6 +360,7 @@ function pushDefect(d) {
         <span class="small" style="flex: 1">{{ d.t }}</span>
         <span class="small muted mono">{{ d.ac }}</span>
         <span class="tag" :class="d.sev === '阻塞' ? 't-err' : d.sev === '严重' ? 't-warn' : 't-gray'" style="font-size: 9px">{{ d.sev }}</span>
+        <button v-if="d.repairItem" class="btn small" @click="openRepair(d.repairItem)">修复项 {{ d.repairItem }}</button>
       </div>
       <div class="small muted" style="margin-top: 8px">
         {{ kind === 'agent' ? '缺陷进入 backlog。修复后可以重新判定这条验收。' : '缺陷进入 backlog。修复并创建新提交后，BA 按新提交的清单重新验收。' }}
@@ -296,7 +386,7 @@ function pushDefect(d) {
       <template v-else>
         <div class="row" style="gap: 8px; align-items: center">
           <span v-if="tagReason" class="tag t-warn" style="font-size: 9px">{{ tagReason }}</span>
-          <span v-else class="tag t-ok" style="font-size: 9px">{{ checks.length ? '验收全过，可以打 tag' : 'Agent 评测闸已通过，可以打 tag' }}</span>
+          <span v-else class="tag t-ok" style="font-size: 9px">验收全过，可以打 tag</span>
           <span class="spacer" style="flex: 1" />
           <button class="btn small primary" :disabled="!canTag || !can('tag')" @click="doTag">
             <span v-html="icon('tag', 11)" /> 打 tag 固化交付物
@@ -317,7 +407,7 @@ function pushDefect(d) {
           </button>
         </div>
         <div class="small muted" style="margin-top: 5px">
-          这一刻 HEAD 是 {{ replay.commit }}，测试 {{ replay.test ? (replay.test.pass + '/' + replay.test.total) : '没有记录' }}；
+          这一刻 HEAD 是 {{ replay.commit }}，{{ replay.test?.scope === 'scaffold' ? '脚手架检查' : '测试' }} {{ replay.test ? (replay.test.pass + '/' + replay.test.total) : '没有记录' }}；
           验收 {{ replay.checks.length ? (replay.checks.filter((c) => c.st === 'pass').length + '/' + replay.checks.length + ' 通过') : '无清单' }}。
         </div>
         <div v-if="replay.gatesNote" class="small" style="margin-top: 6px; color: var(--warn)">{{ replay.gatesNote }}</div>

@@ -6,6 +6,7 @@ import (
 
 	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/store"
+	"github.com/zhangkun/i3-composer/internal/wf"
 )
 
 // 一张最小可执行编排：开始 → 工具 → 结束。
@@ -155,6 +156,14 @@ func TestAcceptanceDecideCreatesDefectAndBacklogItem(t *testing.T) {
 		m := it.(map[string]any)
 		if m["type"] == "defect" {
 			found = true
+			accept, _ := m["accept"].([]any)
+			if len(accept) != 1 || accept[0] != "Given 勾选 32 户，When 点批量生成，Then 二次确认后生成" {
+				t.Errorf("修复项应继承原验收口径：%v", m)
+			}
+			repair, _ := m["repair"].(map[string]any)
+			if repair["check"] != "AC-2" || repair["defect"] != defect["id"] {
+				t.Errorf("修复项应关联原缺陷和验收项：%v", repair)
+			}
 		}
 	}
 	if !found {
@@ -167,6 +176,155 @@ func TestAcceptanceDecideCreatesDefectAndBacklogItem(t *testing.T) {
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("DA 验收应 403，实际 %d", resp.StatusCode)
 	}
+}
+
+func TestRepairAdmitsWithInputsFromCurrentCommit(t *testing.T) {
+	h := newHarness(t)
+	ctx := t.Context()
+	seedTagCandidate(t, h, "fee")
+	check := domain.Check{ID: "AT-01", G: "已有账单", W: "查询列表", T: "显示本期账单", ST: domain.CheckTodo}
+	seedNewCommit(t, h.st, "fee", "1.0.2", check)
+	seedItem(t, h.st, store.Item{
+		ID: "US-01", PBC: "fee", Kind: "Story", Title: "收费列表",
+		Data: []string{"fee.bill.amount"}, AcceptBy: "收费验收岗", ComplyBy: "合规岗",
+	})
+	if _, err := h.st.Append(ctx, "fee", store.FactTestRun, "x-qa", store.TestResult{
+		ItemID: "US-01", Commit: "1.0.2", Pass: 5, Total: 5,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resp, body := h.do(t, http.MethodPost, "/api/checks/AT-01/decide?pbc=fee",
+		map[string]string{"st": "fail", "commit": "1.0.2", "title": "列表缺少本期账单", "steps": "打开账单列表"}, RoleBA)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("提缺陷返回 %d：%v", resp.StatusCode, body)
+	}
+	defect := body["defect"].(map[string]any)
+	id, _ := defect["repairItem"].(string)
+	if id != "US-02" {
+		t.Fatalf("应关联新修复项：%v", defect)
+	}
+	resp, detail := h.do(t, http.MethodGet, "/api/items/"+id+"?pbc=fee", nil, RoleBA)
+	inputs, _ := detail["repairInputs"].(map[string]any)
+	if resp.StatusCode != http.StatusOK || inputs["reasons"] != nil ||
+		inputs["acceptBy"] != "收费验收岗" || inputs["complyBy"] != "合规岗" {
+		t.Fatalf("应继承当前提交相关工作项的准入输入：%d %v", resp.StatusCode, detail)
+	}
+	runPath := "/api/items/" + id + "/run?pbc=fee"
+	specPath := "/api/items/" + id + "/spec-delivery?pbc=fee"
+	resp, result := h.do(t, http.MethodPost, runPath, nil, RoleDA)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("修复应等待真实补丁：%d %v", resp.StatusCode, result)
+	}
+	_, spec := h.do(t, http.MethodGet, specPath, nil, RoleDA)
+	repair := spec["repair"].(map[string]any)
+	if repair["failureCommit"] != "1.0.2" || repair["steps"] != "打开账单列表" || repair["current"] != true {
+		t.Fatalf("修复应显示原验收失败证据：%v", repair)
+	}
+	save := func(source, from string) string {
+		t.Helper()
+		resp, out := h.do(t, http.MethodPost, "/api/artifacts?pbc=fee", map[string]any{
+			"artifact": "code", "fromCode": from, "files": map[string]string{"main.go": source},
+		}, RoleDA)
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("保存补丁草稿：%d %v", resp.StatusCode, out)
+		}
+		return out["version"].(string)
+	}
+	patch := func(draft string, revision int, role Role, want int) {
+		t.Helper()
+		resp, out := h.do(t, http.MethodPost, specPath, map[string]any{
+			"action": "patch", "revision": revision,
+			"base": map[string]string{"commit": "1.0.2", "code": "1.0.1", "draft": draft},
+		}, role)
+		if resp.StatusCode != want {
+			t.Fatalf("确认补丁：预期 %d，实际 %d %v", want, resp.StatusCode, out)
+		}
+	}
+	draft := save("package main\nfunc main() {}\n", "1.0.1")
+	other := admittedItem()
+	other.ID = "US-03"
+	seedItem(t, h.st, other)
+	if resp, out := h.do(t, http.MethodPost, "/api/items/US-03/run?pbc=fee", nil, RoleDA); resp.StatusCode != http.StatusConflict {
+		t.Fatalf("其他工作项不能顺带提交未确认的修复草稿：%d %v", resp.StatusCode, out)
+	}
+	patch(draft, 0, RoleBA, http.StatusForbidden)
+	patch(draft, 0, RoleDA, http.StatusOK)
+	if resp, out := h.do(t, http.MethodPost, "/api/artifacts?pbc=fee", map[string]any{
+		"artifact": "code", "files": map[string]string{"main.go": "package main\n"},
+	}, RoleDA); resp.StatusCode != http.StatusConflict {
+		t.Fatalf("无版本的请求不能覆盖现有代码草稿：%d %v", resp.StatusCode, out)
+	}
+	newDraft := save("package main\nfunc main() {} // 第二版修复\n", draft)
+	if resp, result := h.do(t, http.MethodPost, runPath, nil, RoleDA); resp.StatusCode != http.StatusConflict {
+		t.Fatalf("草稿更新后须重新确认：%d %v", resp.StatusCode, result)
+	}
+	patch(newDraft, 1, RoleDA, http.StatusOK)
+	resp, result = h.do(t, http.MethodPost, runPath, nil, RoleDA)
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("DA 确认补丁后应能发起修复：%d %v", resp.StatusCode, result)
+	}
+	instance := result["instance"].(string)
+	acts := wf.Activities{D: wf.Deps{Log: h.st}}
+	started, err := acts.AdvanceSpec(ctx, wf.StepInput{Input: wf.Input{PBC: "fee", ItemID: id,
+		SpecStart: &wf.SpecStart{Round: 2, Revision: 2, By: "DA", Instance: instance}}, OpID: instance})
+	if err != nil || !started.OK || started.Detail != domain.SpecRunning {
+		t.Fatalf("工作流应按已确认的补丁启动：%+v %v", started, err)
+	}
+	before, err := h.st.Load(ctx, "fee")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, result = h.do(t, http.MethodPost, "/api/checks/AT-01/decide?pbc=fee",
+		map[string]string{"st": "pass", "commit": "1.0.2"}, RoleBA)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("运行中的修复不能提前判过：%d %v", resp.StatusCode, result)
+	}
+	after, err := h.st.Load(ctx, "fee")
+	if err != nil || len(after) != len(before) {
+		t.Fatalf("提前判过被拒时不得写账本：%d → %d，%v", len(before), len(after), err)
+	}
+}
+
+func TestSupersededRepairDoesNotReserveThePatch(t *testing.T) {
+	h := newHarness(t)
+	taggedUnit(t, h, "fee")
+	seedNewCommit(t, h.st, "fee", "1.0.2", domain.Check{ID: "AC-1", ST: domain.CheckTodo})
+	fail := func() string {
+		t.Helper()
+		resp, out := h.do(t, http.MethodPost, "/api/checks/AC-1/decide?pbc=fee", map[string]string{
+			"st": "fail", "commit": "1.0.2", "title": "复验失败",
+		}, RoleBA)
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("新失败判定：%d %v", resp.StatusCode, out)
+		}
+		return out["defect"].(map[string]any)["repairItem"].(string)
+	}
+	old := fail()
+	resp, saved := h.do(t, http.MethodPost, "/api/artifacts?pbc=fee", map[string]any{
+		"artifact": "code", "fromCode": "1.0.1", "files": map[string]string{"service.go": "package main\n"},
+	}, RoleDA)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("保存补丁：%d %v", resp.StatusCode, saved)
+	}
+	patch := func(id string) {
+		t.Helper()
+		resp, out := h.do(t, http.MethodPost, "/api/items/"+id+"/spec-delivery?pbc=fee", map[string]any{
+			"action": "patch", "revision": 0, "base": map[string]any{"commit": "1.0.2", "code": "1.0.1", "draft": saved["version"]},
+		}, RoleDA)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("应能在 %s 确认补丁：%d %v", id, resp.StatusCode, out)
+		}
+	}
+	patch(old)
+	current := fail()
+	if old == current {
+		t.Fatal("新失败判定应关联新修复")
+	}
+	resp, out := h.do(t, http.MethodPost, "/api/items/"+old+"/run?pbc=fee", nil, RoleDA)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("旧失败判定应失效：%d %v", resp.StatusCode, out)
+	}
+	patch(current)
 }
 
 func TestVerifyChatRecordsBothSides(t *testing.T) {

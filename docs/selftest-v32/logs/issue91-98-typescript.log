@@ -1,0 +1,7 @@
+PASS DA 选择技术栈，越权和过期审批被拒 {"unit":"node24-i9198verif-3447da","id":"US-12","review":3,"approval":4,"plan":{"executor":"node24-typescript-v1","runtime":"v24.22.3","compiler":"5.9.3","types":"24.10.1","lockSha":"sha256:9b4289c1db93b518f9d7f3ef8874a9bd1457ba6dc937e5158f3465c2b0d44cb3","build":"tsc -p tsconfig.json --typeRoots <工具链>/node_modules/@types --noEmitOnError --rootDir . --outDir <编译目录>/dist","test":"node --test --test-reporter <平台报告器> dist/test/*.test.js","start":"node src/main.js","format":"node-zip-v1"}}
+PASS 真实测试、构建与验证按顺序落账 {"commit":"1.0.1","digest":"sha256:65afd128056fe803b2887e8a85f3f930f1a67eafc9fba446085f7b568684f46a","testSeq":21,"buildSeq":23,"verifiedSeq":25,"cases":["TestAC01","TestAC02","TestAC03","TestAC04"]}
+PASS 质量报告显示实际工具链与部署包摘要 {"digest":"sha256:65afd128056fe803b2887e8a85f3f930f1a67eafc9fba446085f7b568684f46a","format":"node-zip-v1"}
+PASS 真实预览与四条人工判定后打 tag {"tag":"v1.0.0","tagSeq":32,"commit":"1.0.1"}
+PASS 批次锁定执行方案，回滚后重发可查询原记录 {"first":"REL-20261129-05","second":"REL-20261129-06","tag":"v1.0.0","digest":"sha256:65afd128056fe803b2887e8a85f3f930f1a67eafc9fba446085f7b568684f46a","recovered":"2532be543542a04dcca86b827cb74a2b"}
+PASS 增量交付继承技术栈，更新规则并保留既有记录 {"item":"US-13","baseCommit":"1.0.1","commit":"1.0.2","digest":"sha256:9d1e1a9ace40085409589874c2e92312d241977a49cdd23c7b20812b71e70509","paths":["src/domain/schema.ts","test/scenarios.test.ts"]}
+SUMMARY TypeScript 6/6

@@ -1,0 +1,81 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+
+	"i3/specservice/internal/domain"
+)
+
+func New(service *domain.Service) http.Handler {
+	h := handler{service: service}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /records", h.register)
+	mux.HandleFunc("GET /records/{id}", h.lookup)
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	})
+	return mux
+}
+
+type handler struct {
+	service *domain.Service
+}
+
+func (h handler) register(w http.ResponseWriter, r *http.Request) {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	// *string 区分 null 和空字符串，避免把非文本值当作合法输入。
+	var input map[string]*string
+	if err := decoder.Decode(&input); err != nil || input == nil || decoder.Decode(new(json.RawMessage)) != io.EOF {
+		writeError(w, http.StatusBadRequest, "请求体必须是一个字段对象")
+		return
+	}
+	fields := make(map[string]string, len(input))
+	for name, value := range input {
+		if value == nil {
+			writeError(w, http.StatusBadRequest, "字段值必须是字符串")
+			return
+		}
+		fields[name] = *value
+	}
+	record, err := h.service.Register(fields)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, record)
+}
+
+func (h handler) lookup(w http.ResponseWriter, r *http.Request) {
+	record, err := h.service.Lookup(r.PathValue("id"))
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, record)
+}
+
+func writeServiceError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, domain.ErrInvalidRecord):
+		writeError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, domain.ErrNotFound):
+		writeError(w, http.StatusNotFound, err.Error())
+	default:
+		log.Print(err)
+		writeError(w, http.StatusInternalServerError, "无法访问记录")
+	}
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]string{"error": message})
+}
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}

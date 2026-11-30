@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -30,8 +31,10 @@ import (
 	"github.com/zhangkun/i3-composer/internal/artifacts"
 	"github.com/zhangkun/i3-composer/internal/bff"
 	"github.com/zhangkun/i3-composer/internal/dapr"
+	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/pipeline"
 	"github.com/zhangkun/i3-composer/internal/seed"
+	"github.com/zhangkun/i3-composer/internal/specgen"
 	"github.com/zhangkun/i3-composer/internal/store"
 	"github.com/zhangkun/i3-composer/internal/wf"
 )
@@ -47,6 +50,46 @@ func main() {
 	if err := run(); err != nil {
 		slog.Error("退出", "err", err)
 		os.Exit(1)
+	}
+}
+
+func resolveWebDir() (string, error) {
+	dir, err := filepath.Abs(env("WEB_DIR", "web/dist"))
+	if err != nil {
+		return "", fmt.Errorf("解析 WEB_DIR 失败：%w", err)
+	}
+	indexPath := filepath.Join(dir, "index.html")
+	info, err := os.Stat(indexPath)
+	if err != nil {
+		return "", fmt.Errorf("无法读取前端入口 %q，请先构建前端或设置 WEB_DIR：%w", indexPath, err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("前端入口 %q 不是普通文件", indexPath)
+	}
+	index, err := os.Open(indexPath)
+	if err != nil {
+		return "", fmt.Errorf("无法打开前端入口 %q：%w", indexPath, err)
+	}
+	defer index.Close()
+	return dir, nil
+}
+
+func waitForPubsubWiring(ctx context.Context, srv *bff.Server) (map[string]any, error) {
+	for {
+		wiring := srv.CheckPubsubWiring(ctx)
+		if wiring["checked"] == true && wiring["ok"] == true {
+			return wiring, nil
+		}
+		if wiring["checked"] == true || srv.LocalPort == 0 {
+			return nil, fmt.Errorf("REQUIRE_PUBSUB=1：%v", wiring["detail"])
+		}
+		timer := time.NewTimer(200 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, fmt.Errorf("REQUIRE_PUBSUB=1：%v（%w）", wiring["detail"], ctx.Err())
+		case <-timer.C:
+		}
 	}
 }
 
@@ -66,8 +109,28 @@ func run() error {
 		wfName   = env("WORKFLOW_NAME", wf.NameDelivery) // workflow 名：不同名 = 不同 actor 类型
 	)
 
+	webDir, err := resolveWebDir()
+	if err != nil {
+		return err
+	}
 	dc := dapr.New(httpEnd)
 	log := store.New(dc, stateSt, ledger)
+
+	srv := bff.NewServer(log, dc, bff.NewSessions([]byte(sessKey)), wfComp)
+	srv.PrototypeRenderSocket = os.Getenv("PROTOTYPE_RENDER_SOCKET")
+	srv.WebDir = webDir
+	srv.WfName = wfName
+	srv.LocalPort = bff.PortOfAddr(addr)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	if env("REQUIRE_PUBSUB", "0") == "1" {
+		wiringCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		srv.Pubsub, err = waitForPubsubWiring(wiringCtx, srv)
+		cancel()
+		if err != nil {
+			return err
+		}
+	}
 
 	// logFor 按前缀给出一本账。
 	//
@@ -90,10 +153,6 @@ func run() error {
 	}
 	defer conn.Close()
 
-	// 信号要在自检之前就有：自检期间 Ctrl-C 也能干净退出，不能被当成「自检失败」。
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
 	wfc := workflow.NewClient(conn)
 	// 启动自检直接用底层 client：探针要「发起 + 等结束 + 看终态」三步，
 	// 这正是它在 gRPC 上做的事。
@@ -111,10 +170,11 @@ func run() error {
 	}
 	exec.LogFor = logFor
 	acts := &wf.Activities{D: wf.Deps{
-		Log:    log,
-		Pub:    publisher{dc: dc, pubsub: pubsub},
-		Exec:   exec,
-		LogFor: logFor,
+		Log:         log,
+		GenSpecCode: specgen.Files,
+		Pub:         publisher{dc: dc, pubsub: pubsub},
+		Exec:        exec,
+		LogFor:      logFor,
 	}}
 	if err := wf.RegisterAs(registry, acts, wfName); err != nil {
 		return fmt.Errorf("注册 workflow 失败：%w", err)
@@ -135,21 +195,25 @@ func run() error {
 	}()
 
 	// 启动自检放在种子与监听之前：名字没被认领时不写任何数据、也不对外服务（#60）。
-	if err := checkWiring(ctx, dc, probe, wfName); err != nil {
+	// SKIP_PROBE=1 只给「只想验证读路径/页面降级」的隔离实例用（#55 验收）：
+	// 它没有自己的 sidecar，探针必然失败。默认仍然要过这关——公共验收跑的是默认值。
+	if os.Getenv("SKIP_PROBE") == "1" {
+		slog.Warn("SKIP_PROBE=1：跳过启动自检（只用于隔离的只读验证，不要用在验收上）")
+	} else if err := checkWiring(ctx, dc, probe, wfName); err != nil {
 		return err
 	}
 
 	if seedDemo {
 		// 种子要真的构建一次基线：digest 得是真的构建产物的摘要，
 		// 不是拿树摘要拼一个假的 sha256:baseline。
-		so := seed.Options{Build: func(ctx context.Context, pbc, commit string, files map[string]string) (string, bool, error) {
-			out, err := exec.Build(ctx, pbc, commit, files)
+		so := seed.Options{Build: func(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string) (string, bool, error) {
+			out, err := exec.Build(ctx, pbc, commit, kind, files)
 			if err != nil {
 				return "", false, err
 			}
 			return out.Digest, out.Binary, nil
-		}, Test: func(ctx context.Context, pbc, commit string, files map[string]string) (int, int, []string, error) {
-			out, err := exec.Test(ctx, pbc, commit, files)
+		}, Test: func(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string) (int, int, []string, error) {
+			out, err := exec.Test(ctx, pbc, commit, kind, files)
 			return out.Pass, out.Total, out.Failures, err
 		}}
 		// 种子跑在 sidecar 起来之后：拿不到账本就一直重试到 ctx 结束，
@@ -159,15 +223,14 @@ func run() error {
 			slog.Warn("种子数据写入失败", "err", err)
 		}
 	}
-	srv := bff.NewServer(log, dc, bff.NewSessions([]byte(sessKey)), wfComp)
-	srv.WfName = wfName
 	// 发布批次的部署与回滚都用执行侧同一套东西：构建产物在哪、进程归谁收，
 	// 不能有两份实现。
 	srv.Pipe = exec
-	srv.LocalPort = bff.PortOfAddr(addr)
 	// 启动就把 pubsub 投递地址核对一遍：sidecar 只往它的 app-port 投事件，
 	// 本实例监听别的端口时工作流照跑、事件一条也收不到，验收里极难看出原因。
-	srv.Pubsub = srv.CheckPubsubWiring(context.Background())
+	if srv.Pubsub == nil {
+		srv.Pubsub = srv.CheckPubsubWiring(ctx)
+	}
 	if w, ok := srv.Pubsub["ok"].(bool); ok && !w {
 		slog.Warn("pubsub 投递地址不一致", "detail", srv.Pubsub["detail"])
 	} else if d, ok := srv.Pubsub["detail"].(string); ok {

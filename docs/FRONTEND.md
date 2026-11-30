@@ -91,7 +91,7 @@ v3.0 起只有两种构成：`pbc` / `agent`。组合不是单元的属性——
 
 | kind | 判据来源 | 能否发布 |
 |---|---|---|
-| `pbc` | `CheckCommit` 四闸：引用闭合 / 制品全部 accepted / 镜像与树一致 / 原型还原 | 四闸全过 |
+| `pbc` | `CheckCommit` 闸表：引用闭合 / 制品全部 accepted / 镜像与树一致 / 原型还原 / 符合规格（#95） | 无 ✕ 即可发（「判不了」的闸不挡发布，页面标灰问号） |
 | `agent` | `AgentGates` 四闸：上游闭合 / 工具白名单 / digest 一致 / 评测达标（通过率 ≥95%） | 四闸全过 |
 
 前端不重复这套判定：`/api/state?pbc=...` 直接返回按 kind 组织好的 `gates`。
@@ -109,13 +109,5 @@ digest 是编译产物的字节 sha256，部署地址上的 `/healthz` 真的返
 
 ## 7. 验收脚本
 
-```bash
-cd web/e2e
-BASE=http://127.0.0.1:8080 node acceptance_exec.cjs   # 执行侧：真测试 / 真构建 / 真部署 / 真收发
-BASE=http://127.0.0.1:8080 node acceptance_flow.cjs  # 写路径：建任务 → 发起 → 拍板 → 发布
-BASE=http://127.0.0.1:8080 node acceptance_v26.cjs   # 界面：编排工作台 / 质量报告 / 验收台
-BASE=http://127.0.0.1:8080 node acceptance_full.cjs  # 从零：建单元 → 真跑六步 → 发布（放最后跑）
-```
-
-`acceptance_full.cjs` 会自己建交付单元，先跑它会让 `acceptance_v26.cjs`
-里「种子单元只剩三个」那条断言看到四个单元——所以它放最后。
+按 [执行说明](EXECUTION.md#三怎么自己验一遍) 在新的干净演示账本上运行五套验收。
+每轮依次执行 v32、exec、flow、full、v26；任一套失败就停止，不在同一账本上重跑整轮。

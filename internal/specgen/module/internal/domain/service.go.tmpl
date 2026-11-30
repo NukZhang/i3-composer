@@ -1,0 +1,65 @@
+package domain
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+)
+
+var (
+	ErrInvalidRecord = errors.New("登记字段无效")
+	ErrNotFound      = errors.New("查无记录")
+)
+
+type Record struct {
+	ID     string            `json:"id"`
+	Fields map[string]string `json:"fields"`
+}
+
+type Repository interface {
+	Create(fields map[string]string) (Record, error)
+	Find(id string) (Record, error)
+}
+
+type Service struct {
+	repository Repository
+}
+
+func New(repository Repository) *Service {
+	return &Service{repository: repository}
+}
+
+func (s *Service) Register(fields map[string]string) (Record, error) {
+	for _, rule := range schema {
+		value, present := fields[rule.name]
+		if rule.required && (!present || strings.TrimSpace(value) == "") {
+			return Record{}, rule.invalid("必填")
+		}
+		if present && rule.values != nil && !slices.Contains(rule.values, value) {
+			return Record{}, rule.invalid("取值不在允许范围内")
+		}
+	}
+	for name := range fields {
+		if !slices.ContainsFunc(schema, func(rule fieldRule) bool { return rule.name == name }) {
+			return Record{}, fmt.Errorf("%w：%s未声明字段 %q", ErrInvalidRecord, entity, name)
+		}
+	}
+	return s.repository.Create(fields)
+}
+
+func (s *Service) Lookup(id string) (Record, error) {
+	// 新一轮可能修改校验规则，已经登记的记录仍按原样读取。
+	return s.repository.Find(id)
+}
+
+type fieldRule struct {
+	name     string
+	label    string
+	required bool
+	values   []string
+}
+
+func (f fieldRule) invalid(reason string) error {
+	return fmt.Errorf("%w：%s字段 %q（%s）%s", ErrInvalidRecord, entity, f.name, f.label, reason)
+}

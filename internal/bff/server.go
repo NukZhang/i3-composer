@@ -7,8 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
+	"os"
 	path "path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,27 +34,35 @@ type Server struct {
 	// WfName 是 workflow 的名字。名字不同 = Dapr 里不同的 actor 类型，
 	// 多套流程可以并存而不抢工作项。
 	WfName string
+	// 服务调用凭据由部署端配置，与可切换角色的工作台会话分开。
+	agentInvokeDigest []byte
 	// Exec 是 Agent 执行器：试跑与对话验收都靠它真跑一遍编排，
 	// 不是把定义里存的样例端出来。
 	Exec *agentexec.Exec
 	// Pipe 是执行侧：发布批次时用它真部署、回滚时用它收进程。
 	// 为 nil 时发布编排会明确报错，而不是假装发成功。
 	Pipe *pipeline.Pipeline
+	// 本地 Unix socket 只接收原件字节，渲染器与工作台不共享网络、会话或制品目录。
+	PrototypeRenderSocket string
 	// LocalPort 是本进程实际监听的端口（0 = 未知）。
 	// sidecar 把 pubsub 事件投到它配置的 app-port；两者不一致时事件会在别处落地，
 	// 验收里只看到「收到 0 条」，看不出原因。见 CheckPubsubWiring。
 	LocalPort int
+	WebDir    string
 	// Pubsub 是启动时算出的投递地址校验结果，/api/health 原样带出。
 	Pubsub map[string]any
 
-	mu                sync.Mutex
-	subs              map[chan string]struct{} // SSE 订阅者（进程内即可：断线重连是常态）
-	materialPreviewMu sync.Mutex
+	mu                  sync.Mutex
+	subs                map[chan string]struct{} // SSE 订阅者（进程内即可：断线重连是常态）
+	testRuntimeMu       sync.Mutex
+	prototypeSnapshotMu sync.Mutex
+	releaseMu           sync.Mutex
+	unitRegistryMu      sync.Mutex
 }
 
 func NewServer(log *store.Store, d *dapr.Client, sess *Sessions, comp string) *Server {
 	return &Server{Log: log, Dapr: d, Sess: sess, Comp: comp,
-		Exec: &agentexec.Exec{},
+		Exec: &agentexec.Exec{}, agentInvokeDigest: agentInvokeVerifier(os.Getenv("I3_AGENT_INVOKE_TOKEN_SHA256")),
 		subs: map[chan string]struct{}{}}
 }
 
@@ -96,15 +108,17 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/tasks", s.wrap(s.createTask))
 	m.HandleFunc("GET /api/items/{id}", s.wrap(s.getItem))
 	m.HandleFunc("POST /api/items/{id}/run", s.wrap(s.runItem))
+	m.HandleFunc("GET /api/items/{id}/spec-delivery", s.wrap(s.getSpecDelivery))
+	m.HandleFunc("POST /api/items/{id}/spec-delivery", s.wrap(s.postSpecDelivery))
 	// 准入被拒后补输入：补的是验收口径 / 数据范围 / 责任人，发起时重判。
 	m.HandleFunc("POST /api/items/{id}/inputs", s.wrap(s.admitInputs))
-	m.HandleFunc("POST /api/items/{id}/answer", s.wrap(s.answer))
 	m.HandleFunc("POST /api/role", s.wrap(s.setRole))
 	m.HandleFunc("GET /api/timeline/stream", s.stream)
 
 	// v2.3：交付单元 / BRD / Agent / 服务验收 / 批注
 	m.HandleFunc("GET /api/units", s.wrap(s.units))
 	m.HandleFunc("POST /api/units", s.wrap(s.createUnit))
+	m.HandleFunc("DELETE /api/units/{id}", s.wrap(s.removeUnit))
 	m.HandleFunc("POST /api/units/{id}/svcverify", s.wrap(s.svcVerify))
 	m.HandleFunc("GET /api/brd", s.wrap(s.brd))
 	m.HandleFunc("POST /api/brd", s.wrap(s.saveBRD))
@@ -118,11 +132,16 @@ func (s *Server) Handler() http.Handler {
 	// v3.2：单元把 tag 打进「发布编排」池；发布是项目级动作，批次只能整批回滚。
 	m.HandleFunc("POST /api/units/{id}/tag", s.wrap(s.tagUnit))
 	m.HandleFunc("POST /api/units/{id}/material-preview", s.wrap(s.startMaterialPreview))
+	m.HandleFunc("POST /api/units/{id}/spec-preview", s.wrap(s.specPreview))
 	m.HandleFunc("GET /pbc/{id}/{env}/{rest...}", s.wrap(s.materialRuntime))
 	m.HandleFunc("POST /pbc/{id}/{env}/api/inbounds", s.wrap(s.materialRuntime))
 	// 只读回放：按 tag.created 的时点重算当时的投影，回答「凭什么能发」。
 	m.HandleFunc("GET /api/units/{id}/replay", s.wrap(s.replay))
 	m.HandleFunc("GET /api/projects/{id}/orch", s.wrap(s.orch))
+	m.HandleFunc("GET /api/projects/{id}/releases/{batchID}/units/{unitID}/health", s.wrap(s.releaseUnitHealth))
+	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/test/start", s.wrap(s.startPBCTest))
+	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/test/open", s.wrap(s.openPBCTest))
+	m.HandleFunc("GET /api/projects/{id}/releases/{batchID}/units/{unitID}/open", s.wrap(s.openPBCRelease))
 	m.HandleFunc("POST /api/projects/{id}/orch/release", s.wrap(s.release))
 	m.HandleFunc("POST /api/projects/{id}/orch/rollback", s.wrap(s.rollback))
 	m.HandleFunc("GET /api/agents", s.wrap(s.agents))
@@ -131,7 +150,12 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/agents/{id}/baseline", s.wrap(s.agentBaseline))
 	m.HandleFunc("POST /api/agents/{id}/publish", s.wrap(s.agentPublish))
 	m.HandleFunc("POST /api/agents/{id}/rollout", s.wrap(s.agentRollout))
+	m.HandleFunc("POST /api/agents/{id}/invoke", s.wrap(s.agentInvoke))
 	m.HandleFunc("POST /api/agents/{id}/rollback", s.wrap(s.agentRollback))
+	m.HandleFunc("POST /api/prototype-imports", s.wrap(s.uploadPrototypeImport))
+	m.HandleFunc("GET /api/prototype-imports/{seq}", s.wrap(s.readPrototypeImport))
+	m.HandleFunc("GET /api/prototype-imports/{seq}/snapshot", s.wrap(s.readPrototypeSnapshot))
+	m.HandleFunc("GET /api/prototype-imports/{seq}/native", s.wrap(s.readNativePrototypeImport))
 	m.HandleFunc("POST /api/annotations", s.wrap(s.addAnnotation))
 	m.HandleFunc("POST /api/artifacts", s.wrap(s.saveDraft))
 	m.HandleFunc("GET /api/facts", s.wrap(s.facts))
@@ -150,9 +174,24 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/events/{topic}", s.wrap(s.receiveEvent))
 	m.HandleFunc("GET /api/events", s.wrap(s.receivedEvents))
 	// ServeMux 里 /api/... 比 / 更具体，优先匹配，静态兜底不会抢接口。
-	// web/dist 是 Vite 构建产物：必须从仓库根起跑（见 docs/SPEC-frontend-wiring.md）。
-	m.Handle("/", spa(http.Dir("web/dist")))
-	return m
+	webDir := s.WebDir
+	if webDir == "" {
+		webDir = "web/dist"
+	}
+	m.Handle("/", spa(http.Dir(webDir)))
+	runtime := s.wrap(s.servePBCRuntime)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if pbcRuntimeHost(r.Host) {
+			runtime(w, r)
+			return
+		}
+		// 即使在同一台机器上，业务域也不能借用用户的工作台会话写操作。
+		if origin, err := url.Parse(r.Header.Get("Origin")); err == nil && pbcRuntimeHost(origin.Host) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "业务应用不能访问工作台接口"})
+			return
+		}
+		m.ServeHTTP(w, r)
+	})
 }
 
 // 请求上下文。
@@ -174,16 +213,46 @@ func (s *Server) wrap(h handler) http.HandlerFunc {
 		}
 		ctx := reqCtx{Role: role, PBC: pbc, ItemID: r.PathValue("id")}
 		if err := h(w, r, ctx); err != nil {
+			// sidecar 失联不是「服务写错了」，是「现在读不到账本」（#55）：
+			// 回 503 + retryable，客户端据此保留上一份投影、稍后自动重试，
+			// 而不是把 500 当成账本坏了把页面清空。
+			if errors.Is(err, dapr.ErrDown) {
+				slog.Warn("bff", "path", r.URL.Path, "degraded", "dapr", "err", err)
+				w.Header().Set("Retry-After", "2")
+				writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+					"error":     dapr.FailHint(err),
+					"detail":    err.Error(),
+					"retryable": true,
+					"degraded":  "dapr",
+				})
+				return
+			}
 			code := http.StatusInternalServerError
-			if errors.Is(err, ErrForbidden) {
+			if errors.Is(err, store.ErrAppendBusy) || errors.Is(err, store.ErrSnapshotChanged) ||
+				errors.Is(err, errSpecConflict) || errors.Is(err, wf.ErrOrdinaryStartConflict) || errors.Is(err, dapr.ErrConflict) {
+				// 写入没成是「这会儿并发太高」，不是「账本坏了」，更不是「不存在」（#41）。
+				code = http.StatusConflict
+			} else if errors.Is(err, ErrForbidden) {
 				code = http.StatusForbidden
 			} else if errors.Is(err, errBadRequest) {
 				code = http.StatusBadRequest
 			} else if errors.Is(err, errNotFound) {
 				code = http.StatusNotFound
+			} else if errors.Is(err, errTooLarge) {
+				code = http.StatusRequestEntityTooLarge
+			} else if errors.Is(err, errUnitRegistrationChanged) {
+				code = http.StatusConflict
+			} else if errors.Is(err, errPrototypeRendererUnavailable) {
+				code = http.StatusServiceUnavailable
+			} else if errors.Is(err, errPrototypeSnapshotFailed) {
+				code = http.StatusUnprocessableEntity
 			}
 			slog.Warn("bff", "path", r.URL.Path, "role", role, "err", err)
-			writeJSON(w, code, map[string]any{"error": err.Error()})
+			body := map[string]any{"error": err.Error()}
+			if code == http.StatusConflict {
+				body["retryable"] = true
+			}
+			writeJSON(w, code, body)
 		}
 	}
 }
@@ -191,6 +260,7 @@ func (s *Server) wrap(h handler) http.HandlerFunc {
 var (
 	errBadRequest = errors.New("请求不合法")
 	errNotFound   = errors.New("不存在")
+	errTooLarge   = errors.New("请求内容超限")
 )
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -257,7 +327,8 @@ type Task struct {
 	BlockedBy string       `json:"blockedBy,omitempty"`
 	At        string       `json:"at,omitempty"`
 	// Admit 是入口准入的最近一次结论：页面据此挂 waiver 黄条或拒单三行。
-	Admit *store.AdmitInfo `json:"admit,omitempty"`
+	Admit  *store.AdmitInfo `json:"admit,omitempty"`
+	Repair *store.RepairRef `json:"repair,omitempty"`
 }
 
 func toTask(it *store.Item) Task {
@@ -266,7 +337,7 @@ func toTask(it *store.Item) Task {
 		Parent: it.Parent,
 		PBC:    it.PBC, Type: it.Type, Mode: it.Mode, Env: it.Env, Run: it.Run, Step: it.Step,
 		Steps: it.Steps, Version: it.Version, Tag: it.Tag, URL: it.URL, By: it.By,
-		Blocked: it.Blocked, BlockedBy: it.BlockedBy, At: it.At, Admit: it.Admit,
+		Blocked: it.Blocked, BlockedBy: it.BlockedBy, At: it.At, Admit: it.Admit, Repair: it.Repair,
 	}
 }
 
@@ -284,10 +355,14 @@ func (s *Server) load(r *http.Request, pbc string) (*store.View, error) {
 // NotifyChange 由事实日志在每次成功落链后回调，把「某个 PBC 变了」推给 SSE。
 // 它不携带账本内容：订阅者收到后重新 GET 全量投影。
 func (s *Server) NotifyChange(pbc string) {
+	// 调用审计由服务凭据授权，公开工作台事件不广播逐次业务流量。
+	if pbc == agentInvocationsLog {
+		return
+	}
 	s.publish(pbc, "fact.appended", nil)
 }
 
-// overview 是工作台首页：待办 / 待确认 / 我发起的 + 项目进度。
+// overview 返回当前单元的工作项、会话权限与交付进度。
 func (s *Server) overview(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	v, err := s.load(r, c.PBC)
 	if err != nil {
@@ -317,10 +392,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 	return nil
 }
 
-// tasks 是「我的待办 / 待我确认 / 我发起的」三个过滤视图。
-//
-// 过滤口径与原型一致：待确认 = 到了发布闸（run=waiting），谁看见谁拍；
-// 但真正能不能拍，看的是 /answer 里的权限判定，这里只是展示。
+// tasks 为旧的只读客户端保留 tab=review，以便查询历史等待记录。
 func (s *Server) tasks(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	tab := r.URL.Query().Get("tab")
 	v, err := s.load(r, c.PBC)
@@ -385,6 +457,8 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request, c reqCtx) er
 
 	// 编号在全项目范围内取：需求池是各单元工作项合起来看的，
 	// 各单元各自从 US-01 开始会出现两个 US-01，谁也说不清指哪一条。
+	s.unitRegistryMu.Lock()
+	defer s.unitRegistryMu.Unlock()
 	id, err := s.nextGlobalItemID(r, c.PBC)
 	if err != nil {
 		return err
@@ -423,7 +497,8 @@ func nextItemID(items map[string]*store.Item) (string, error) {
 }
 
 func (s *Server) getItem(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	v, err := s.load(r, c.PBC)
+	// 详情页要显示失败原因：先对账，别让「执行中」一直挂着（#53）。
+	v, err := s.loadState(r, c.PBC)
 	if err != nil {
 		return err
 	}
@@ -447,7 +522,14 @@ func (s *Server) getItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 			})
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"item": toTask(it), "facts": facts})
+	out := map[string]any{"item": toTask(it), "facts": facts}
+	if it.Repair != nil {
+		out["repairInputs"] = map[string]any{
+			"accept": it.Accept, "data": it.Data, "acceptBy": it.AcceptBy, "complyBy": it.ComplyBy,
+			"reasons": domain.Admit(s.admitInput(v, it)).Reasons,
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 	return nil
 }
 
@@ -502,6 +584,15 @@ func (s *Server) runItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	if err := Require(c.Role, ActBuild); err != nil {
 		return err
 	}
+	s.unitRegistryMu.Lock()
+	defer s.unitRegistryMu.Unlock()
+	units, err := s.loadUnits(r.Context())
+	if err != nil {
+		return err
+	}
+	if _, removed := units.Removed[c.PBC]; removed {
+		return fmt.Errorf("%w：单元 %s 已作废", errNotFound, c.PBC)
+	}
 	v, err := s.load(r, c.PBC)
 	if err != nil {
 		return err
@@ -510,6 +601,21 @@ func (s *Server) runItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	if !ok {
 		return fmt.Errorf("%w：%s", errNotFound, c.ItemID)
 	}
+	if it.SpecDelivery != nil {
+		if err := explicitSpecScope(r); err != nil {
+			return err
+		}
+		if it.SpecDelivery.Stage != domain.SpecDraft || it.SpecDelivery.Instance != "" || it.Tag != "" {
+			return fmt.Errorf("%w：仅可发起未启动的规格草稿", errSpecConflict)
+		}
+		if change := it.SpecDelivery.CodeChange; change != nil && change.Mode == domain.CodeRepair &&
+			(!v.CodeBaseMatches(*it.SpecDelivery) || !v.RepairFailureCurrent(it)) {
+			return fmt.Errorf("%w：HEAD、补丁草稿或失败判定变化，请重新确认补丁", errSpecConflict)
+		}
+	} else if err := wf.CheckOrdinarySpecRun(v, it); err != nil {
+		return err
+	}
+	// running 只说明发起过；失败的那一轮要当场对账掉，否则人永远等不到重跑（#53）。
 	if it.Run == "running" || it.Run == "waiting" {
 		return fmt.Errorf("%w：%s 已在执行中（run=%s）", errBadRequest, c.ItemID, it.Run)
 	}
@@ -519,8 +625,12 @@ func (s *Server) runItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	if it.Run == "published" {
 		return fmt.Errorf("%w：%s 已发布（%s），如需变更请新建工作项", errBadRequest, c.ItemID, it.Tag)
 	}
+	// failed 可以重跑：上一轮为什么失败写在 item.run.failed 里，重跑开新一轮，旧事实不删（#53）。
 	if it.Kind != "Story" || len(it.Steps) == 0 {
 		return fmt.Errorf("%w：%s 不是可执行的工作项", errBadRequest, c.ItemID)
+	}
+	if v.RepairCheckPassed(it) {
+		return fmt.Errorf("%w：验收项 %s 已通过，如需继续修复请重新登记失败", errBadRequest, it.Repair.Check)
 	}
 
 	// 入口准入：硬项不过就停在这里，不落 item.run.started、不调 sidecar。
@@ -528,10 +638,7 @@ func (s *Server) runItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	// 否则账本里会出现一条「跑过」却没有任何步骤的事实指向不存在的执行。
 	adm := domain.Admit(s.admitInput(v, it))
 	if !adm.Pass {
-		reasons := make([]string, 0, len(adm.Reasons))
-		for _, r := range adm.Reasons {
-			reasons = append(reasons, fmt.Sprintf("%s：%s；找 %s；%s", r.Label, r.Missing, r.Ask, r.Fix))
-		}
+		reasons := admissionReasons(adm)
 		// 拒绝也要留痕：账本记「谁在什么时候被哪几项挡住」，页面才解释得清。
 		if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemAdmitRejected, c.Role.String(),
 			map[string]any{"id": it.ID, "reasons": reasons, "by": c.Role.String()}); err != nil {
@@ -549,10 +656,30 @@ func (s *Server) runItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	// Ledger 跟着工作项走：工作项落到哪个进程执行是 Dapr 决定的，
 	// 账本前缀必须由发起方带过去，不能由执行方自己猜。
 	in := wf.Input{ItemID: it.ID, PBC: it.PBC, Title: it.Title, Type: it.Type, Env: it.Env, Mode: it.Mode,
-		Ledger: s.Log.Prefix()}
+		Ledger: s.Log.Prefix(), Unit: &wf.UnitInfo{ID: it.PBC, Name: it.PBC, Kind: string(domain.KindPBC)}}
+	for _, unit := range units.Units {
+		if unit.ID == in.PBC {
+			in.Unit = &wf.UnitInfo{ID: unit.ID, Name: unit.Name, Kind: unit.Kind, AgentID: unit.AgentID, Profile: unit.Profile}
+			break
+		}
+	}
+	if it.SpecDelivery != nil {
+		repair := it.SpecDelivery.CodeChange != nil && it.SpecDelivery.CodeChange.Mode == domain.CodeRepair
+		if in.PBC != c.PBC || in.Unit.Kind != string(domain.KindPBC) || (in.Unit.Profile != "" && !repair) {
+			return fmt.Errorf("%w：单元登记已不符合规格试点条件", errSpecConflict)
+		}
+		return s.startSpecDelivery(w, r, c, in, it.SpecDelivery, adm)
+	}
 	// 实例号 = 账本前缀 + 单元 + 工作项。单元必须进来：不同单元下
 	// 各有一份 US-01 是常态，只带工作项号会让两份工作项抢同一个实例。
 	inst := s.instanceID(c.PBC + "_" + it.ID)
+	claim := &wf.OrdinaryStart{OpID: fmt.Sprintf("%s/ordinary/%d", inst, v.Seq+1), By: c.Role.String(),
+		Waivers: adm.Waivers, AfterSeq: v.Seq}
+	in.OrdinaryStart = claim
+	if it.Repair != nil {
+		// 修复的历史调度继续使用 RepairStart.OpID。新修复与普通交付共用一次账本占位。
+		in.RepairStart = &wf.RepairStart{OpID: claim.OpID, By: claim.By, Waivers: claim.Waivers}
+	}
 	err = s.Dapr.StartWorkflow(r.Context(), s.Comp, s.wfName(), inst, in)
 	if errors.Is(err, dapr.ErrConflict) {
 		return fmt.Errorf("%w：%s 已有一个未结束的实例", errBadRequest, c.ItemID)
@@ -560,60 +687,16 @@ func (s *Server) runItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	if err != nil {
 		return err
 	}
-	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemAdmitted, c.Role.String(),
-		map[string]any{"id": it.ID, "waivers": adm.Waivers, "by": c.Role.String()}); err != nil {
-		return err
-	}
-	s.publish(c.PBC, "item.admitted", map[string]any{"id": it.ID, "waivers": len(adm.Waivers)})
-	// 先记一条起始事实，让投影立刻显示 running，不必等 activity 回来。
-	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemRunStarted, c.Role.String(),
-		map[string]any{"id": it.ID}); err != nil {
-		return err
-	}
-	s.publish(c.PBC, "item.run.started", map[string]any{"id": it.ID})
-	writeJSON(w, http.StatusAccepted, map[string]any{"id": it.ID, "instance": inst})
-	return nil
-}
-
-// answer 是人类拍板的唯一入口：同意 / 拒绝发布。
-//
-// 权限判定只在这里做，且只看会话角色——请求体里的 role / canApprove 一律不读。
-// 决定本身只是一个事件，送给挂起的 workflow；它不直接改任何状态。
-func (s *Server) answer(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActTag); err != nil {
-		return err
-	}
-	var in struct {
-		Approve bool   `json:"approve"`
-		Note    string `json:"note"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil {
-		return fmt.Errorf("%w：%v", errBadRequest, err)
-	}
-	v, err := s.load(r, c.PBC)
+	started, err := wf.RecordOrdinaryStart(r.Context(), s.Log, v, in)
 	if err != nil {
 		return err
 	}
-	it, ok := v.Items[c.ItemID]
-	if !ok {
-		return fmt.Errorf("%w：%s", errNotFound, c.ItemID)
+	if !started {
+		return fmt.Errorf("%w：工作项 %s 未取得启动凭据", wf.ErrOrdinaryStartConflict, it.ID)
 	}
-	if it.Run != "waiting" {
-		return fmt.Errorf("%w：%s 不在发布闸（run=%s）", errBadRequest, c.ItemID, it.Run)
-	}
-
-	// 把决定记成事实（先落账，再唤醒），再作为外部事件送给 workflow。
-	// 顺序不能反：先唤醒后落账，若落账失败，人看到「已发布」但账本里没有。
-	payload := map[string]any{"id": it.ID, "approve": in.Approve, "by": string(c.Role), "note": in.Note}
-	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactPublishDecided, string(c.Role), payload); err != nil {
-		return err
-	}
-	ans := wf.Answer{Approve: in.Approve, By: string(c.Role), Note: in.Note}
-	if err := s.Dapr.RaiseEvent(r.Context(), s.Comp, s.instanceID(c.PBC+"_"+it.ID), wf.EventPublish, ans); err != nil {
-		return err
-	}
-	s.publish(c.PBC, "publish.decided", map[string]any{"id": it.ID, "approve": in.Approve})
-	writeJSON(w, http.StatusAccepted, map[string]any{"id": it.ID, "approve": in.Approve})
+	s.publish(c.PBC, "item.admitted", map[string]any{"id": it.ID, "waivers": len(adm.Waivers)})
+	s.publish(c.PBC, "item.run.started", map[string]any{"id": it.ID})
+	writeJSON(w, http.StatusAccepted, map[string]any{"id": it.ID, "instance": inst})
 	return nil
 }
 
@@ -639,7 +722,38 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	if s.Pubsub != nil {
 		body["pubsub"] = s.Pubsub
 	}
+	// health 要真的读一次账本（#55）：以前它只回 ok:true，sidecar 挂了也说自己健康，
+	// 前置检查、编排入口、e2e 的「起没起」判断全被这一句骗过去。
+	d := s.checkDapr(r.Context())
+	body["dapr"] = d
+	if d["ok"] != true {
+		body["ok"] = false
+		writeJSON(w, http.StatusServiceUnavailable, body)
+		return
+	}
 	writeJSON(w, http.StatusOK, body)
+}
+
+// checkDapr 探一次账本读：读 headKey 那一格就够（不拉整本账）。
+// 探不到时给出 retryable 与一句人话，好让前端挂黄条、e2e 中止而不是继续跑。
+func (s *Server) checkDapr(ctx context.Context) map[string]any {
+	out := map[string]any{"ok": true}
+	if s.Dapr == nil || s.Log == nil {
+		out["checked"] = false
+		out["detail"] = "未配置 Dapr 客户端或账本，跳过探测"
+		return out
+	}
+	out["checked"] = true
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	// 读一个一定存在的键：账本前缀本身不带 pbc 也会有一格 head；
+	// 不存在返回空也不报错——那说明 sidecar 是通的。
+	if _, _, err := s.Dapr.GetState(ctx, s.Log.StateStore(), "__health_probe__"); err != nil {
+		out["ok"] = false
+		out["retryable"] = true
+		out["detail"] = dapr.FailHint(err) + "：" + err.Error()
+	}
+	return out
 }
 
 // CheckPubsubWiring 对比 sidecar 的 app-port 与本进程端口。
@@ -686,15 +800,15 @@ func (s *Server) CheckPubsubWiring(ctx context.Context) map[string]any {
 
 // PortOfAddr 从 ":8080" / "127.0.0.1:8080" 这类监听地址里取端口；取不到返回 0。
 func PortOfAddr(addr string) int {
-	i := strings.LastIndex(addr, ":")
-	if i < 0 || i == len(addr)-1 {
+	_, value, err := net.SplitHostPort(addr)
+	if err != nil {
 		return 0
 	}
-	var p int
-	if _, err := fmt.Sscanf(addr[i+1:], "%d", &p); err != nil {
+	port, err := strconv.ParseUint(value, 10, 16)
+	if err != nil {
 		return 0
 	}
-	return p
+	return int(port)
 }
 
 // ---------- SSE ----------
