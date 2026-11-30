@@ -80,7 +80,7 @@ async function data(response, status) {
     const specPath = itemPath + '/spec-delivery' + query;
     await page.getByRole('row').filter({ hasText: title }).getByRole('cell', { name: id, exact: true }).click();
     const panel = page.locator('section.spec-delivery');
-    const specToggle = panel.getByText('结构化业务规格', { exact: true });
+    const specToggle = panel.locator('.structured-spec > summary');
     const field = (name) => panel.locator('[name="' + name + '"]');
     const stageLabel = (name) => panel.locator('.ch').getByText(name, { exact: true }).waitFor();
     const act = async (name) => (await clickPost(panel.getByRole('button', { name, exact: true }), specPath, 200)).current;
@@ -156,6 +156,10 @@ async function data(response, status) {
     assert.equal(returned.stage, 'returned');
     await noMachineWrites();
     await role('BA');
+    assert.equal(await field('entity').isVisible(), false, 'BA 打开已有规格时也应默认收起');
+    await specToggle.getByText('展开', { exact: true }).waitFor();
+    await specToggle.click();
+    await specToggle.getByText('收起', { exact: true }).waitFor();
     await field('fields.1.label').fill('材料大类');
     await specToggle.click();
     await field('fields.1.label').waitFor({ state: 'hidden' });

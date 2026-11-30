@@ -62,7 +62,7 @@ const canRevise = computed(() => reviewing.value && stage.value === 'returned');
 const canReopen = computed(() => reviewing.value && ['verified', 'blocked', 'failed'].includes(stage.value));
 
 const specOpen = ref(false);
-watch(editable, (value) => { specOpen.value = value; }, { immediate: true });
+watch(editable, (value) => { specOpen.value = value && !props.current; }, { immediate: true });
 const form = ref(null);
 const formId = useId();
 const fieldList = useId();
@@ -406,7 +406,10 @@ async function submit(action) {
 
     <details v-if="editable || shown?.spec" class="delivery-section structured-spec"
       :open="specOpen" @toggle="specOpen = $event.currentTarget.open">
-      <summary>结构化业务规格</summary>
+      <summary>
+        结构化业务规格
+        <span class="small muted spec-toggle" aria-hidden="true">{{ specOpen ? '收起' : '展开' }}</span>
+      </summary>
       <form :id="formId" ref="form" @submit.prevent="submit('save')">
         <datalist v-if="editable" :id="fieldList">
           <option v-for="field in draft.fields.filter(({ name }) => name.trim())" :key="field.index" :value="field.name.trim()">{{ field.label }}</option>
@@ -517,7 +520,8 @@ async function submit(action) {
 .delivery-section h4 { margin: 0; font-size: 12.5px; }
 .delivery-section details + details, .da-actions details { margin-top: 7px; }
 .delivery-section summary { cursor: pointer; }
-.structured-spec > summary { font-weight: 600; }
+.structured-spec > summary { font-weight: 600; padding-block: 3px; }
+.spec-toggle { float: inline-end; font-weight: 400; }
 .structured-spec > form { margin-top: 8px; }
 .spec-example { margin-bottom: 8px; }
 .delivery-doc, .trace-scroll { max-width: 100%; overflow-x: auto; }
