@@ -13,6 +13,7 @@ export const S = reactive({
   pbcId: 'fee',
   agentId: '',
   itemId: '',
+  itemApprovedDesign: null,
   selCommit: '',
   role: 'BA',
   roleName: '',

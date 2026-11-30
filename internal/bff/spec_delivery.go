@@ -88,7 +88,7 @@ func (s *Server) postSpecDelivery(w http.ResponseWriter, r *http.Request, c reqC
 	switch in.Action {
 	case "save":
 		act = ActBacklog
-	case "approve", "return", "revise", "reopen", "patch", "stack":
+	case "approve", "return", "revise", "reopen", "patch", "stack", "refresh-design":
 		act = ActBuild
 	default:
 		return fmt.Errorf("%w：未知规格交付操作 %q", errBadRequest, in.Action)
@@ -236,10 +236,17 @@ func (s *Server) nextSpecDecision(unit store.Unit, v *store.View, it *store.Item
 			}
 			return prepareSpecCandidate(next, it)
 		}
+	case "refresh-design":
+		if next.Stage == domain.SpecReview && !next.Docs.CompleteDesign() {
+			return prepareSpecCandidate(next, it)
+		}
 	case "approve":
 		if next.Stage == domain.SpecReview {
 			if err := s.checkSpecAdmission(v, it, next.Spec); err != nil {
 				return next, err
+			}
+			if !next.Docs.CompleteDesign() {
+				return next, fmt.Errorf("%w：请先补齐本轮设计文档，再确认方案", errSpecConflict)
 			}
 			next.Stage, next.ApprovedBy, next.Reason = domain.SpecApproved, RoleDA.String(), ""
 			return approveSpecCode(v, next, in)

@@ -7,6 +7,7 @@ const props = defineProps({
   current: Object,
   base: Object,
   baseSpec: Object,
+  approvedDesign: Object,
   history: { type: Array, default: () => [] },
   canEdit: Boolean,
   canReview: Boolean,
@@ -22,7 +23,13 @@ const stages = {
   draft: '草稿', clarification: '待业务澄清', review: '待方案确认', returned: '方案已退回',
   approved: '方案已确认', running: '执行中', verified: '机器验证完成', blocked: '交付受阻', failed: '执行失败',
 };
-const docNames = { spec: '业务规格', plan: '技术方案', tasks: '实施任务' };
+const designDocs = [
+  ['spec', '业务规格', 'spec.md'],
+  ['plan', '开发计划', 'plan.md'],
+  ['dataModel', '数据模型', 'data-model.md'],
+  ['contracts', '接口契约', 'contracts/http.md'],
+  ['tasks', '实施任务', 'tasks.md'],
+];
 const storageLabels = { file: '本地文件', other: '需要其他存储（首版暂不支持）' };
 const scenarioText = { id: '场景编号', title: '场景名称', given: '前置条件（Given）', when: '业务操作（When）', then: '预期结果（Then）' };
 const statuses = { 200: '查到记录', 201: '登记成功', 400: '拒绝登记', 404: '查无记录' };
@@ -32,6 +39,11 @@ const historyKey = (delivery) => versionOf(delivery) + ':' + delivery.stage;
 
 const historySelection = ref('');
 const past = computed(() => props.history.filter((entry) => historyKey(entry) !== (props.current && historyKey(props.current))));
+const approvedSnapshot = computed(() => props.approvedDesign && past.value.find((entry) =>
+  entry.stage === 'approved' && entry.round === props.approvedDesign.round && entry.revision === props.approvedDesign.revision));
+watch(approvedSnapshot, (entry) => {
+  if (entry) historySelection.value = historyKey(entry);
+}, { immediate: true });
 const archived = computed(() => past.value.find((entry) => historyKey(entry) === historySelection.value));
 const shown = computed(() => archived.value || props.current);
 const priorTrace = computed(() => !archived.value && !props.current?.trace?.length
@@ -45,9 +57,12 @@ const editable = computed(() => active.value && props.canEdit && ['draft', 'clar
 const canExplain = computed(() => editable.value && ['clarification', 'returned'].includes(stage.value));
 const reviewing = computed(() => active.value && props.canReview && !!props.current);
 const canDecide = computed(() => reviewing.value && stage.value === 'review');
+const completeDesign = computed(() => designDocs.every(([key]) => !!props.current?.docs?.[key]));
 const canRevise = computed(() => reviewing.value && stage.value === 'returned');
 const canReopen = computed(() => reviewing.value && ['verified', 'blocked', 'failed'].includes(stage.value));
 
+const specOpen = ref(false);
+watch(editable, (value) => { specOpen.value = value && !props.current; }, { immediate: true });
 const form = ref(null);
 const formId = useId();
 const fieldList = useId();
@@ -137,6 +152,7 @@ function chooseAction(scenario) {
 }
 
 async function fillAnswer(key) {
+  specOpen.value = true;
   const coverage = /^scenarios\.coverage\.(200|201|400|404)$/.exec(key);
   if (coverage) {
     const expectedStatus = Number(coverage[1]);
@@ -144,8 +160,8 @@ async function fillAnswer(key) {
     const existing = draft.value.scenarios.find((scenario) => scenario.action === action && scenario.expectedStatus === expectedStatus);
     const index = existing?.index ?? addScenario({ action, expectedStatus });
     key = 'scenarios.' + index + '.title';
-    await nextTick();
   }
+  await nextTick();
   if (/^scenarios\.\d+\.input$/.test(key)) {
     const firstInput = form.value?.elements.namedItem(key + '[0].key');
     if (firstInput) {
@@ -212,7 +228,8 @@ async function submit(action) {
   if (busy.value) return;
   const allowed = {
     save: editable.value && !stale.value,
-    approve: canDecide.value && canApproveCode.value && !stackChanged.value,
+    approve: canDecide.value && completeDesign.value && canApproveCode.value && !stackChanged.value,
+    'refresh-design': canDecide.value && !completeDesign.value,
     stack: canDecide.value && !props.base?.commit && stackChanged.value,
     return: canDecide.value && !!returnReason.value.trim(),
     revise: canRevise.value && !!storage.value,
@@ -273,6 +290,7 @@ async function submit(action) {
       <span v-else-if="!canEdit && !canReview">只读</span>
       <span v-if="shown?.storage">存储 {{ storageLabels[shown.storage] || shown.storage }}</span>
       <span v-if="shown?.commit">提交 <code>{{ shown.commit }}</code></span>
+      <span v-if="archived && archived === approvedSnapshot">批准版本 · 提交 <code>{{ approvedDesign.commit }}</code></span>
       <label v-if="past.length" class="row wrap">
         历史版本
         <select v-model="historySelection">
@@ -294,6 +312,7 @@ async function submit(action) {
     <p v-if="shown?.codeChange?.paths?.length" class="small muted">变更文件 {{ shown.codeChange.paths.join('、') }}</p>
 
     <p v-if="!shown" class="small muted">BA 首次保存业务规格会为此工作项启用规格交付。</p>
+    <p v-if="approvedDesign && !approvedSnapshot" class="small muted" role="status">历史账本缺少这版批准设计，无法按提交回看。</p>
     <div v-if="editable && offerBaSession" class="row wrap small">
       <span class="muted">首次使用 BA 视角编辑时，请先建立会话。</span>
       <button type="button" class="btn small" :disabled="busy" @click="emit('activate-ba')">建立 BA 会话</button>
@@ -323,7 +342,8 @@ async function submit(action) {
         <button v-if="base.draft || !base.rules" type="button" class="btn small" @click="$emit('edit-code')">打开代码编辑器</button>
       </div>
       <div class="row wrap">
-        <button v-if="canDecide" type="button" class="btn primary small" :disabled="busy || !canApproveCode || stackChanged" @click="submit('approve')">确认技术方案</button>
+        <button v-if="canDecide && !completeDesign" type="button" class="btn small" :disabled="busy" @click="submit('refresh-design')">补齐设计文档</button>
+        <button v-if="canDecide" type="button" class="btn primary small" :disabled="busy || !completeDesign || !canApproveCode || stackChanged" @click="submit('approve')">确认技术方案</button>
         <button v-if="canReopen" type="button" class="btn small" :disabled="busy" @click="submit('reopen')">开启新轮次</button>
         <span v-if="canReopen" class="small muted">本轮证据会进入历史，新轮次需重新确认方案。</span>
       </div>
@@ -348,10 +368,10 @@ async function submit(action) {
       </details>
     </div>
 
-    <div v-if="shown?.docs?.spec || shown?.docs?.plan || shown?.docs?.tasks || shown?.trace?.length" :key="historyKey(shown)" class="delivery-section">
-      <template v-for="(label, key) in docNames" :key="key">
-        <details v-if="shown.docs?.[key]" :open="key === 'plan' && canDecide">
-          <summary>{{ label }} · {{ key }}.md</summary>
+    <div v-if="shown?.docs || shown?.trace?.length" :key="historyKey(shown)" class="delivery-section">
+      <template v-for="[key, label, filename] in designDocs" :key="key">
+        <details v-if="shown.docs?.[key]" :open="key === 'plan' && (canDecide || archived === approvedSnapshot && !!archived)">
+          <summary>{{ label }} · {{ filename }}</summary>
           <div class="dc-body delivery-doc" v-html="md2html(shown.docs[key])" />
         </details>
       </template>
@@ -384,108 +404,112 @@ async function submit(action) {
         :disabled="busy || stale">提交澄清答案</button>
     </div>
 
-    <form v-if="editable || shown?.spec" :id="formId" ref="form" class="delivery-section" @submit.prevent="submit('save')">
-      <datalist v-if="editable" :id="fieldList">
-        <option v-for="field in draft.fields.filter(({ name }) => name.trim())" :key="field.index" :value="field.name.trim()">{{ field.label }}</option>
-      </datalist>
-      <div class="row wrap form-heading">
-        <h4>结构化业务规格</h4><span class="spacer" />
+    <details v-if="editable || shown?.spec" class="delivery-section structured-spec"
+      :open="specOpen" @toggle="specOpen = $event.currentTarget.open">
+      <summary>
+        结构化业务规格
+        <span class="small muted spec-toggle" aria-hidden="true">{{ specOpen ? '收起' : '展开' }}</span>
+      </summary>
+      <form :id="formId" ref="form" @submit.prevent="submit('save')">
+        <datalist v-if="editable" :id="fieldList">
+          <option v-for="field in draft.fields.filter(({ name }) => name.trim())" :key="field.index" :value="field.name.trim()">{{ field.label }}</option>
+        </datalist>
         <button v-if="editable && !stale && !draft.entity && !draft.fields.length && !draft.scenarios.length"
-          type="button" class="btn small" :disabled="busy" @click="fillExample">填入访客申请示例</button>
-      </div>
-      <div v-if="stale" class="row wrap small" role="status">
-        <span>规格已有新修订。载入最新修订会替换本页尚未保存的输入。</span>
-        <button type="button" class="btn small" :disabled="busy" @click="resetDraft">载入最新修订</button>
-      </div>
-      <fieldset class="spec-fields" :disabled="pending || stale">
-        <label>业务实体
-          <input v-model="displayedSpec.entity" name="entity" :readonly="!editable" placeholder="例如：访客通行申请" />
-        </label>
-        <label v-if="canExplain" class="business-explanation">业务说明（选填）
-          <textarea v-model="draft.reason" rows="2" placeholder="说明本次业务决定的依据" />
-        </label>
-
-        <div class="row wrap form-heading">
-          <b>业务字段</b><span class="spacer" />
-          <button v-if="editable" type="button" name="fields" class="btn small" @click="draft.fields.push(fieldForm(nextField++))">添加字段</button>
+          type="button" class="btn small spec-example" :disabled="busy" @click="fillExample">填入访客申请示例</button>
+        <div v-if="stale" class="row wrap small" role="status">
+          <span>规格已有新修订。载入最新修订会替换本页尚未保存的输入。</span>
+          <button type="button" class="btn small" :disabled="busy" @click="resetDraft">载入最新修订</button>
         </div>
-        <p v-if="!displayedSpec.fields.length" class="small muted">暂无字段。</p>
-        <fieldset v-for="(field, i) in displayedSpec.fields" :key="field.index" class="spec-row">
-          <legend>{{ field.label || '字段 ' + (i + 1) }}</legend>
-          <div class="form-grid">
-            <label>字段名<input v-model="field.name" :name="'fields.' + field.index + '.name'" :readonly="!editable" placeholder="例如：kind" /></label>
-            <label>业务名称<input v-model="field.label" :name="'fields.' + field.index + '.label'" :readonly="!editable" placeholder="例如：通行类型" /></label>
-            <label>字段类型
-              <select v-model="field.kind" :name="'fields.' + field.index + '.kind'" :disabled="!editable">
-                <option value="">待确认</option><option value="text">文本</option><option value="enum">枚举</option>
-              </select>
-            </label>
-            <label>是否必填
-              <select v-model="field.required" :name="'fields.' + field.index + '.required'" :disabled="!editable">
-                <option :value="null">待确认</option><option :value="true">必填</option><option :value="false">选填</option>
-              </select>
-            </label>
-            <label v-if="field.kind === 'enum'" class="field-wide">允许值（每行一项）
-              <textarea v-model="field.values" :name="'fields.' + field.index + '.values'" :readonly="!editable" rows="2" />
-            </label>
-          </div>
-          <button v-if="editable" type="button" class="btn small" @click="draft.fields.splice(i, 1)">移除此字段</button>
-        </fieldset>
+        <fieldset class="spec-fields" :disabled="pending || stale">
+          <label>业务实体
+            <input v-model="displayedSpec.entity" name="entity" :readonly="!editable" placeholder="例如：访客通行申请" />
+          </label>
+          <label v-if="canExplain" class="business-explanation">业务说明（选填）
+            <textarea v-model="draft.reason" rows="2" placeholder="说明本次业务决定的依据" />
+          </label>
 
-        <div class="row wrap form-heading">
-          <b>验收场景</b><span class="spacer" />
-          <button v-if="editable" type="button" name="scenarios" class="btn small" @click="addScenario()">添加场景</button>
-        </div>
-        <p v-if="!displayedSpec.scenarios.length" class="small muted">暂无场景。</p>
-        <fieldset v-for="(scenario, i) in displayedSpec.scenarios" :key="scenario.index" class="spec-row">
-          <legend>{{ scenario.id || '场景 ' + (i + 1) }}{{ scenario.title ? ' · ' + scenario.title : '' }}</legend>
-          <div class="form-grid">
-            <label v-for="(label, key) in scenarioText" :key="key">
-              {{ label }}
-              <input v-model="scenario[key]" :name="'scenarios.' + scenario.index + '.' + key" :readonly="!editable" :placeholder="key === 'id' ? '例如：AC-01' : undefined" />
-            </label>
-            <label>操作类型
-              <select v-model="scenario.action" :name="'scenarios.' + scenario.index + '.action'" :disabled="!editable" @change="chooseAction(scenario)">
-                <option value="">待确认</option><option value="register">登记</option><option value="lookup">按编号查询</option>
-              </select>
-            </label>
-            <label>预期响应
-              <select v-model="scenario.expectedStatus" :name="'scenarios.' + scenario.index + '.expectedStatus'" :disabled="!editable">
-                <option :value="0">待确认</option>
-                <option v-for="status in actionStatuses[scenario.action] || [201, 400, 200, 404]" :key="status" :value="status">
-                  {{ statuses[status] }}（{{ status }}）
-                </option>
-              </select>
-            </label>
-            <label v-if="scenario.action === 'lookup'">查询前是否已登记
-              <select v-model="scenario.lookupExisting" :name="'scenarios.' + scenario.index + '.lookupExisting'" :disabled="!editable">
-                <option :value="null">待确认</option><option :value="true">已登记</option><option :value="false">未登记</option>
-              </select>
-            </label>
-          </div>
           <div class="row wrap form-heading">
-            <b>场景输入</b><span class="spacer" />
-            <button v-if="editable" type="button" :name="'scenarios.' + scenario.index + '.input'" class="btn small"
-              @click="scenario.input.push({ key: '', value: '' })">添加输入</button>
+            <b>业务字段</b><span class="spacer" />
+            <button v-if="editable" type="button" name="fields" class="btn small" @click="draft.fields.push(fieldForm(nextField++))">添加字段</button>
           </div>
-          <p v-if="editable && scenario.action === 'lookup' && scenario.lookupExisting === true" class="small muted">
-            测试会使用这些业务字段先登记一条记录，再按编号查询。
-          </p>
-          <p v-else-if="editable && scenario.action === 'lookup' && scenario.lookupExisting === false" class="small muted">测试会查询一个未登记的编号。</p>
-          <p v-if="!scenario.input.length" class="small muted">暂无输入。</p>
-          <div v-for="(entry, j) in scenario.input" :key="j" class="input-row">
-            <label>输入字段名
-              <input v-model="entry.key" :name="'scenarios.' + scenario.index + '.input[' + j + '].key'"
-                :readonly="!editable" :list="editable ? fieldList : undefined" placeholder="选择已声明字段" />
-            </label>
-            <label>输入值<input v-model="entry.value" :name="'scenarios.' + scenario.index + '.input.' + entry.key" :readonly="!editable" /></label>
-            <button v-if="editable" type="button" class="btn small" @click="scenario.input.splice(j, 1)">移除此输入</button>
+          <p v-if="!displayedSpec.fields.length" class="small muted">暂无字段。</p>
+          <fieldset v-for="(field, i) in displayedSpec.fields" :key="field.index" class="spec-row">
+            <legend>{{ field.label || '字段 ' + (i + 1) }}</legend>
+            <div class="form-grid">
+              <label>字段名<input v-model="field.name" :name="'fields.' + field.index + '.name'" :readonly="!editable" placeholder="例如：kind" /></label>
+              <label>业务名称<input v-model="field.label" :name="'fields.' + field.index + '.label'" :readonly="!editable" placeholder="例如：通行类型" /></label>
+              <label>字段类型
+                <select v-model="field.kind" :name="'fields.' + field.index + '.kind'" :disabled="!editable">
+                  <option value="">待确认</option><option value="text">文本</option><option value="enum">枚举</option>
+                </select>
+              </label>
+              <label>是否必填
+                <select v-model="field.required" :name="'fields.' + field.index + '.required'" :disabled="!editable">
+                  <option :value="null">待确认</option><option :value="true">必填</option><option :value="false">选填</option>
+                </select>
+              </label>
+              <label v-if="field.kind === 'enum'" class="field-wide">允许值（每行一项）
+                <textarea v-model="field.values" :name="'fields.' + field.index + '.values'" :readonly="!editable" rows="2" />
+              </label>
+            </div>
+            <button v-if="editable" type="button" class="btn small" @click="draft.fields.splice(i, 1)">移除此字段</button>
+          </fieldset>
+
+          <div class="row wrap form-heading">
+            <b>验收场景</b><span class="spacer" />
+            <button v-if="editable" type="button" name="scenarios" class="btn small" @click="addScenario()">添加场景</button>
           </div>
-          <button v-if="editable" type="button" class="btn small" @click="draft.scenarios.splice(i, 1)">移除此场景</button>
+          <p v-if="!displayedSpec.scenarios.length" class="small muted">暂无场景。</p>
+          <fieldset v-for="(scenario, i) in displayedSpec.scenarios" :key="scenario.index" class="spec-row">
+            <legend>{{ scenario.id || '场景 ' + (i + 1) }}{{ scenario.title ? ' · ' + scenario.title : '' }}</legend>
+            <div class="form-grid">
+              <label v-for="(label, key) in scenarioText" :key="key">
+                {{ label }}
+                <input v-model="scenario[key]" :name="'scenarios.' + scenario.index + '.' + key" :readonly="!editable" :placeholder="key === 'id' ? '例如：AC-01' : undefined" />
+              </label>
+              <label>操作类型
+                <select v-model="scenario.action" :name="'scenarios.' + scenario.index + '.action'" :disabled="!editable" @change="chooseAction(scenario)">
+                  <option value="">待确认</option><option value="register">登记</option><option value="lookup">按编号查询</option>
+                </select>
+              </label>
+              <label>预期响应
+                <select v-model="scenario.expectedStatus" :name="'scenarios.' + scenario.index + '.expectedStatus'" :disabled="!editable">
+                  <option :value="0">待确认</option>
+                  <option v-for="status in actionStatuses[scenario.action] || [201, 400, 200, 404]" :key="status" :value="status">
+                    {{ statuses[status] }}（{{ status }}）
+                  </option>
+                </select>
+              </label>
+              <label v-if="scenario.action === 'lookup'">查询前是否已登记
+                <select v-model="scenario.lookupExisting" :name="'scenarios.' + scenario.index + '.lookupExisting'" :disabled="!editable">
+                  <option :value="null">待确认</option><option :value="true">已登记</option><option :value="false">未登记</option>
+                </select>
+              </label>
+            </div>
+            <div class="row wrap form-heading">
+              <b>场景输入</b><span class="spacer" />
+              <button v-if="editable" type="button" :name="'scenarios.' + scenario.index + '.input'" class="btn small"
+                @click="scenario.input.push({ key: '', value: '' })">添加输入</button>
+            </div>
+            <p v-if="editable && scenario.action === 'lookup' && scenario.lookupExisting === true" class="small muted">
+              测试会使用这些业务字段先登记一条记录，再按编号查询。
+            </p>
+            <p v-else-if="editable && scenario.action === 'lookup' && scenario.lookupExisting === false" class="small muted">测试会查询一个未登记的编号。</p>
+            <p v-if="!scenario.input.length" class="small muted">暂无输入。</p>
+            <div v-for="(entry, j) in scenario.input" :key="j" class="input-row">
+              <label>输入字段名
+                <input v-model="entry.key" :name="'scenarios.' + scenario.index + '.input[' + j + '].key'"
+                  :readonly="!editable" :list="editable ? fieldList : undefined" placeholder="选择已声明字段" />
+              </label>
+              <label>输入值<input v-model="entry.value" :name="'scenarios.' + scenario.index + '.input.' + entry.key" :readonly="!editable" /></label>
+              <button v-if="editable" type="button" class="btn small" @click="scenario.input.splice(j, 1)">移除此输入</button>
+            </div>
+            <button v-if="editable" type="button" class="btn small" @click="draft.scenarios.splice(i, 1)">移除此场景</button>
+          </fieldset>
         </fieldset>
-      </fieldset>
-      <button v-if="editable" type="submit" class="btn primary small" :disabled="busy || stale">保存业务规格</button>
-    </form>
+        <button v-if="editable" type="submit" class="btn primary small" :disabled="busy || stale">保存业务规格</button>
+      </form>
+    </details>
   </section>
 </template>
 
@@ -496,6 +520,10 @@ async function submit(action) {
 .delivery-section h4 { margin: 0; font-size: 12.5px; }
 .delivery-section details + details, .da-actions details { margin-top: 7px; }
 .delivery-section summary { cursor: pointer; }
+.structured-spec > summary { font-weight: 600; padding-block: 3px; }
+.spec-toggle { float: inline-end; font-weight: 400; }
+.structured-spec > form { margin-top: 8px; }
+.spec-example { margin-bottom: 8px; }
 .delivery-doc, .trace-scroll { max-width: 100%; overflow-x: auto; }
 .delivery-reason { white-space: pre-wrap; }
 .delivery-error { color: var(--err); white-space: pre-wrap; }

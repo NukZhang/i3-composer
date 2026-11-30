@@ -239,6 +239,8 @@ async function waitForStage(read, round, stage) {
     await switchRole('BA');
     await panel.getByRole('heading', { name: '业务澄清（2）', exact: true }).waitFor();
     await screenshot(page, '01-clarification', panel.locator('.ch'));
+    const specToggle = panel.locator('.structured-spec > summary');
+    await field('fields.1.values').waitFor({ state: 'hidden' });
     await answer('字段 kind 允许哪些值？', field('fields.1.values'), '访客\n承包商');
     await answer('AC-04 预期的业务结果是什么？', field('scenarios.3.then'), '返回查无记录');
     const submitClarification = '提交澄清答案';
@@ -316,6 +318,7 @@ async function waitForStage(read, round, stage) {
 
     await button('查看规格工作项').click();
     await switchRole('BA');
+    await specToggle.click();
     await field('fields.1.values').fill('临时访客\n承包商');
     await field('scenarios.0.input.kind').fill('临时访客');
     await field('scenarios.1.input.kind').fill('访客');

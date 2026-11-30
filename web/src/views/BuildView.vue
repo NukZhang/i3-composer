@@ -24,6 +24,15 @@ const reportState = computed(() => S.state?.pbc === S.pbcId ? S.state : null);
 const test = computed(() => reportState.value?.test || null);
 const builds = computed(() => reportState.value?.builds || {});
 const head = computed(() => reportState.value?.commits?.[0] || null);
+const approvedDesign = computed(() => head.value?.tree?.code === code.value.v ? reportState.value?.specHead : null);
+
+function openApprovedDesign() {
+  const link = approvedDesign.value;
+  if (!link) return;
+  S.itemApprovedDesign = { pbc: S.pbcId, itemId: link.itemId, round: link.round, revision: link.revision, commit: link.commit };
+  S.itemId = link.itemId;
+  S.view = 'item';
+}
 const testSource = computed(() => S.pbcId && !reportState.value
   ? '正在读取测试证据'
   : pbcTestSource(head.value, test.value, reportState.value?.versions, material.value, reportState.value?.commits));
@@ -458,6 +467,11 @@ const acMap = computed(() => {
 
   <!-- 源码与流水线 -->
   <template v-else>
+    <div v-if="approvedDesign" class="card row wrap" style="gap: 8px">
+      <strong>已保存源码的批准设计</strong>
+      <span class="small muted">{{ approvedDesign.itemId }} · 第 {{ approvedDesign.round }} 轮 · 修订 {{ approvedDesign.revision }} · 提交 {{ approvedDesign.commit }}</span>
+      <button type="button" class="btn small" @click="openApprovedDesign">查看批准设计</button>
+    </div>
     <div class="ws" :class="{ clean: !dirty }">
       <div class="ws-h"><span v-html="icon(dirty ? 'alert' : 'check')" /> {{ dirty ? '有未保存的代码改动' : '源码与账本一致' }}</div>
       <div class="small muted">保存为草稿才算一次版本变化；未保存的内容不会进入构建。</div>
@@ -490,7 +504,7 @@ const acMap = computed(() => {
     <!-- 生成说明（#96）：先把「这是什么生成的、边界在哪」摆出来，
          再让人看文件。不这样的话，第一眼就是三个 Go 文件，人会以为
          这是按自己的工作项定制的实现。 -->
-    <div v-if="code.v && code.source !== '手动编辑'" class="card gennote">
+    <div v-if="code.v && !approvedDesign && code.source !== '手动编辑'" class="card gennote">
       <div class="ch">
         <span v-html="icon('cpu', 11)" /><h3>这一版代码是怎么来的</h3>
         <span class="spacer" />
@@ -500,7 +514,7 @@ const acMap = computed(() => {
         当前生成器产出的是 <b>Go 单文件骨架</b>：记录结构、进程内存储、健康检查，以及列表 / 统计 / 生成三个接口；
         资源名与字段按工作项标题选（例如标题里的「缴费单」→ <code>invoices</code>、「工单」→ <code>tickets</code>），
         认不出来就用通用记录。它<b>不是</b>按本单元的规格实现的代码——
-        「规格 / 方案 / 任务」三层视图要等 spec 环节接上（#90）才有真数据，这里不摆假占位。
+        使用规格交付的 Story 可在工作项里审阅规格、设计和任务。
       </div>
       <div class="row wrap" style="gap: 5px; margin-top: 8px">
         <span class="tag t-gray" style="font-size: 9px">语言：只有 Go（#91）</span>
@@ -510,8 +524,8 @@ const acMap = computed(() => {
       </div>
     </div>
 
-    <!-- AC ↔ 测试：每条验收落在哪个用例。对不上就如实说，不假装验过。 -->
-    <div v-if="acMap.length" class="card">
+    <!-- 规格交付的验收落点由批准设计和验证页的场景追踪提供。旧骨架继续按测试注释匹配。 -->
+    <div v-if="!approvedDesign && acMap.length" class="card">
       <div class="ch">
         <span v-html="icon('check', 11)" /><h3>验收落点</h3>
         <span class="spacer" />

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -253,7 +254,8 @@ func TestSpecDeliveryReopenResetsRoundAndUsesLatestBaseline(t *testing.T) {
 		Docs: domain.SpecDocuments{Spec: "旧规格", Plan: "旧方案", Tasks: "旧任务"}})
 	out := pilotAction(t, h, RoleDA, http.StatusOK, "reopen", 5, nil)
 	if out.Current == nil || out.Current.Stage != domain.SpecDraft || out.Current.Round != 2 || out.Current.Revision != 6 ||
-		out.Current.Instance != "" || out.Current.Commit != "" || out.Current.ApprovedBy != "" || out.Current.Docs.Tasks != "" {
+		out.Current.Instance != "" || out.Current.Commit != "" || out.Current.ApprovedBy != "" || out.Current.ApprovedRevision != 0 ||
+		!out.Current.Docs.CompleteDesign() || slices.ContainsFunc(out.Current.Trace, func(link domain.SpecTrace) bool { return link.Result != "" }) {
 		t.Fatalf("新轮次没有重置机器证据: %+v", out.Current)
 	}
 	review := *out.Current
@@ -336,8 +338,12 @@ func TestSpecDeliveryStartsDedicatedWorkflowWithoutBFFFacts(t *testing.T) {
 
 func TestSpecDeliveryConcurrentOpposingDecisionsOnlyWriteOnce(t *testing.T) {
 	h := newPilot(t)
-	pilotWorkflowState(t, h, domain.SpecDelivery{Round: 1, Revision: 2, Stage: domain.SpecReview,
-		Storage: domain.SpecFileStorage, Spec: pilotSpec(), Docs: domain.SpecDocuments{Plan: "技术方案"}})
+	review, err := domain.PrepareSpecDelivery(domain.SpecDelivery{Round: 1, Revision: 2, Stage: domain.SpecReview,
+		Storage: domain.SpecFileStorage, Spec: pilotSpec()}, "访客申请", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pilotWorkflowState(t, h, review)
 	// 两个 BFF 共享账本，进程内的注册表锁无法为这两个请求串行化。
 	otherLog := store.New(dapr.New(h.ds.URL), "fake")
 	other := httptest.NewServer(NewServer(otherLog, dapr.New(h.ds.URL), NewSessions([]byte("test-key")), "dapr").Handler())
@@ -373,8 +379,12 @@ func TestSpecDeliveryConcurrentOpposingDecisionsOnlyWriteOnce(t *testing.T) {
 func TestSpecDeliveryDecisionSurvivesLostWake(t *testing.T) {
 	h := newPilot(t)
 	const instance = "fee_US-01_spec_1_1"
-	pilotWorkflowState(t, h, domain.SpecDelivery{Round: 1, Revision: 2, Stage: domain.SpecReview, Instance: instance,
-		Storage: domain.SpecFileStorage, Spec: pilotSpec(), Docs: domain.SpecDocuments{Plan: "技术方案"}})
+	review, err := domain.PrepareSpecDelivery(domain.SpecDelivery{Round: 1, Revision: 2, Stage: domain.SpecReview, Instance: instance,
+		Storage: domain.SpecFileStorage, Spec: pilotSpec()}, "访客申请", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pilotWorkflowState(t, h, review)
 	wake := make(chan string, 2)
 	sidecar := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "raiseEvent") {
@@ -653,4 +663,21 @@ func TestSpecDeliveryOrdinaryActivityClaimWinsAndBFFReusesIt(t *testing.T) {
 		count[store.FactSpecDelivery] != 0 || count[store.FactArtifactDrafted] == 0 {
 		t.Fatalf("首个 Activity 与 BFF 未复用同一对启动事实: %v", count)
 	}
+}
+
+func TestSpecDeliveryLegacyReviewRequiresFullDesignBeforeApproval(t *testing.T) {
+	h := newPilot(t)
+	pilotWorkflowState(t, h, domain.SpecDelivery{Round: 1, Revision: 2, Stage: domain.SpecReview,
+		Storage: domain.SpecFileStorage, Spec: pilotSpec(), Docs: domain.SpecDocuments{Plan: "早期方案"}})
+	before := len(mustLoad(t, h.st))
+	pilotAction(t, h, RoleDA, http.StatusConflict, "approve", 2, nil)
+	if len(mustLoad(t, h.st)) != before {
+		t.Fatal("未展示完整设计的方案不能记录批准")
+	}
+	out := pilotAction(t, h, RoleDA, http.StatusOK, "refresh-design", 2, nil)
+	if out.Current.Stage != domain.SpecReview || out.Current.Revision != 3 || out.Current.Docs.Tasks == "" {
+		t.Fatalf("重新准备设计后应停在完整的新待审版本：%+v", out.Current)
+	}
+	pilotAction(t, h, RoleDA, http.StatusConflict, "approve", 2, nil)
+	pilotAction(t, h, RoleDA, http.StatusOK, "approve", 3, nil)
 }
