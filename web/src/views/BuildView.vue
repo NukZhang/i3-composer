@@ -7,7 +7,7 @@ import MaterialRuntime from '../components/MaterialRuntime.vue';
 import { S, unitKind, currentAgent, currentUnit, toast, refresh, pushRuntime } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
-import { latest, kindCls, kindText, ART, WORKER_NAME } from '../derive.js';
+import { latest, kindCls, kindText, ART, WORKER_NAME, pbcTestSource } from '../derive.js';
 import { md2html } from '../md.js';
 import { MAX_SOURCE_DRAFT_BYTES, readSourceFolder, validSourcePath } from '../sourceFiles.js';
 
@@ -20,9 +20,13 @@ const agent = computed(() => currentAgent());
 const code = computed(() => (S.state?.pbc === S.pbcId && latest(versions.value, 'code')) || {});
 const gates = computed(() => (S.state && S.state.gates) || { all: [] });
 const svc = computed(() => (S.state && S.state.svcVerify) || { pass: 0, total: 0, fails: [] });
-const test = computed(() => (S.state && S.state.test) || null);
-const builds = computed(() => (S.state && S.state.builds) || {});
-const head = computed(() => S.state?.commits?.[0] || null);
+const reportState = computed(() => S.state?.pbc === S.pbcId ? S.state : null);
+const test = computed(() => reportState.value?.test || null);
+const builds = computed(() => reportState.value?.builds || {});
+const head = computed(() => reportState.value?.commits?.[0] || null);
+const testSource = computed(() => S.pbcId && !reportState.value
+  ? '正在读取测试证据'
+  : pbcTestSource(head.value, test.value, reportState.value?.versions, material.value, reportState.value?.commits));
 
 // 标签页按构成给：纯 PBC 有源码与预览，Agent 有编排，组合两者都有，
 // 质量报告对三种都有（机器自检统一收拢在这里）。
@@ -441,7 +445,7 @@ const acMap = computed(() => {
   <!-- 质量报告（机器自检） -->
   <template v-else-if="tab === 'quality'">
     <div class="small muted" style="margin-bottom: 8px">
-      机器自检 · {{ kind === 'pbc' ? (material ? '材料入库业务测试 · 提交中的代码 ' : '通用示例测试 · 提交中的代码 ') + (head?.tree?.code || '—') : kind === 'hybrid' ? '服务 ' + svc.pass + '/' + svc.total + ' · Agent ' + (agent ? agent.eval[0] : 0) + '/' + (agent ? agent.eval[1] : 0) : (agent ? agent.eval[0] : 0) + '/' + (agent ? agent.eval[1] : 0) }} · 判定归验证阶段的人
+      机器自检 · {{ kind === 'pbc' ? testSource + ' · 提交中的代码 ' + (head?.tree?.code || '—') : kind === 'hybrid' ? '服务 ' + svc.pass + '/' + svc.total + ' · Agent ' + (agent ? agent.eval[0] : 0) + '/' + (agent ? agent.eval[1] : 0) : (agent ? agent.eval[0] : 0) + '/' + (agent ? agent.eval[1] : 0) }} · 判定归验证阶段的人
     </div>
     <QualityReport :kind="kind" :gates="gates" :agent="agent" :head="head?.no" :svc="svc" :test="test" :builds="builds" />
   </template>
