@@ -80,6 +80,7 @@ async function data(response, status) {
     const specPath = itemPath + '/spec-delivery' + query;
     await page.getByRole('row').filter({ hasText: title }).getByRole('cell', { name: id, exact: true }).click();
     const panel = page.locator('section.spec-delivery');
+    const specToggle = panel.getByText('结构化业务规格', { exact: true });
     const field = (name) => panel.locator('[name="' + name + '"]');
     const stageLabel = (name) => panel.locator('.ch').getByText(name, { exact: true }).waitFor();
     const act = async (name) => (await clickPost(panel.getByRole('button', { name, exact: true }), specPath, 200)).current;
@@ -139,6 +140,12 @@ async function data(response, status) {
     const started = await clickPost(button('发起直通'), itemPath + '/run' + query, 202);
     const review = await waitForStage('review');
     await stageLabel('待方案确认');
+    assert.equal(await field('entity').isVisible(), false, '只读评审应默认收起规格表单');
+    await specToggle.press('Enter');
+    await field('entity').waitFor();
+    assert.equal(await field('entity').inputValue(), '材料主数据登记');
+    await specToggle.press('Enter');
+    await field('entity').waitFor({ state: 'hidden' });
     await noMachineWrites();
     await verifyDocuments(review);
     await screenshot('01-before-approval', panel.locator('.ch'));
@@ -150,6 +157,10 @@ async function data(response, status) {
     await noMachineWrites();
     await role('BA');
     await field('fields.1.label').fill('材料大类');
+    await specToggle.click();
+    await field('fields.1.label').waitFor({ state: 'hidden' });
+    await specToggle.click();
+    assert.equal(await field('fields.1.label').inputValue(), '材料大类', '折叠后应保留未保存的输入');
     const revised = await act('保存业务规格');
     assert.equal(revised.stage, 'review');
     assert.ok(revised.revision > returned.revision);
@@ -197,6 +208,7 @@ async function data(response, status) {
     await screenshot('02-source-link', button('查看批准设计'));
     await button('查看批准设计').click();
     await panel.getByText('历史只读', { exact: true }).waitFor();
+    assert.equal(await field('entity').isVisible(), false, '批准设计应默认收起结构化表单');
     assert.equal(await panel.getByLabel('历史版本').inputValue(), approved.round + ':' + approved.revision + ':approved');
     await verifyDocuments(approved);
     await screenshot('03-approved-design', panel.locator('.ch'));
