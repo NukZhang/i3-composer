@@ -1,0 +1,34 @@
+旧镜像以 UID 65532 尝试读取
+600 0:0 package.json
+600 0:0 package-lock.json
+EACCES: permission denied, open 'package-lock.json'
+
+新镜像的构建输入清单均为 0600。运行镜像检查如下。
+sha256:f4c8850ea3c427cd594f972f6adf87cc07d36990bd3cf367e1438ece6a575ef7
+755 0:0 /app/toolchains
+755 0:0 .
+644 0:0 package.json
+644 0:0 package-lock.json
+755 0:0 node_modules/typescript/bin/tsc
+package-lock.json: OK
+Version 5.9.3
+uid=65532 gid=65532 groups=65532
+
+TypeScript 专项
+PASS DA 选择技术栈，越权和过期审批被拒 {"unit":"node24-i133tsfina-871986","id":"US-04","review":3,"approval":4,"plan":{"executor":"node24-typescript-v1","runtime":"v24.22.3","compiler":"5.9.3","types":"24.10.1","lockSha":"sha256:9b4289c1db93b518f9d7f3ef8874a9bd1457ba6dc937e5158f3465c2b0d44cb3","build":"tsc -p tsconfig.json --typeRoots <工具链>/node_modules/@types --noEmitOnError --rootDir . --outDir <编译目录>/dist","test":"node --test --test-reporter <平台报告器> dist/test/*.test.js","start":"node src/main.js","format":"node-zip-v1"}}
+PASS 真实测试、构建与验证按顺序落账 {"commit":"1.0.1","digest":"sha256:65afd128056fe803b2887e8a85f3f930f1a67eafc9fba446085f7b568684f46a","testSeq":21,"buildSeq":23,"verifiedSeq":25,"cases":["TestAC01","TestAC02","TestAC03","TestAC04"]}
+PASS 质量报告显示实际工具链与部署包摘要 {"digest":"sha256:65afd128056fe803b2887e8a85f3f930f1a67eafc9fba446085f7b568684f46a","format":"node-zip-v1"}
+PASS 真实预览与四条人工判定后打 tag {"tag":"v1.0.0","tagSeq":32,"commit":"1.0.1"}
+PASS 批次锁定执行方案，回滚后重发可查询原记录 {"first":"REL-20261130-01","second":"REL-20261130-02","tag":"v1.0.0","digest":"sha256:65afd128056fe803b2887e8a85f3f930f1a67eafc9fba446085f7b568684f46a","recovered":"ccf0c3567ee924290361dae04b9b9a9a"}
+PASS 增量交付继承技术栈，更新规则并保留既有记录 {"item":"US-05","baseCommit":"1.0.1","commit":"1.0.2","digest":"sha256:9d1e1a9ace40085409589874c2e92312d241977a49cdd23c7b20812b71e70509","paths":["src/domain/schema.ts","test/scenarios.test.ts"]}
+SUMMARY TypeScript 6/6
+
+五套回归（按运行顺序）
+v32 SUMMARY 78/78 passed
+exec SUMMARY 40/40 passed
+flow SUMMARY 41/41 passed
+full SUMMARY 22/22 passed
+v26 SUMMARY 80/80 passed
+
+两套隔离环境 /api/health 的 ok、pubsub.checked 与 pubsub.ok 均为 true。
+现有 8080 应用、Redis、Dapr 的容器 ID、启动时间、镜像和卷挂载前后一致。
