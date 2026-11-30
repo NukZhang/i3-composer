@@ -639,6 +639,35 @@ func TestFactsEndpointHonoursLimit(t *testing.T) {
 	}
 }
 
+// /api/facts 每条事实要带 payload 原文摘要：轨迹站点「点开看原文」靠它，
+// 否则只剩 seq/actor，看不出这条事实说了什么（#136）。
+func TestFactsExposePayload(t *testing.T) {
+	h := newHarness(t)
+	ctx := t.Context()
+	if err := h.st.Ensure(ctx, unitsLog); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(ctx, unitsLog, store.FactUnitCreated, "PA", map[string]any{
+		"id": "fee", "name": "收费缴费", "kind": "pbc",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(ctx, "fee", store.FactCommitCreated, "seed", map[string]any{
+		"no": "1.0.1", "msg": "收费缴费基线", "digest": "sha256:abc", "type": "new",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, out := h.do(t, http.MethodGet, "/api/facts?pbc=fee&limit=1", nil, RoleBA)
+	top := out["facts"].([]any)[0].(map[string]any)
+	payload, ok := top["payload"].(map[string]any)
+	if !ok {
+		t.Fatalf("事实应带 payload 原文，实际 %v", top)
+	}
+	if payload["digest"] != "sha256:abc" || payload["msg"] != "收费缴费基线" {
+		t.Fatalf("payload 应含提交摘要与说明，实际 %v", payload)
+	}
+}
+
 // 被白名单拦掉的那一轮 kb 节点拿到空 query：/api/facts 要能直接看出来，
 // 否则 0 篇这件事与「没召回」在账本上长得一模一样（#33）。
 func TestFactsExposeTrialQueries(t *testing.T) {

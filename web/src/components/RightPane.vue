@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { S } from '../store.js';
 import { icon } from '../icons.js';
+import TracePane from './TracePane.vue';
 
 // 运行时面板：显示的是真实的事实流（/api/facts），不是模拟日志。
 // 「接口与状态」列的是本页写的接口契约——它帮助评审者知道这一页真在做什么。
@@ -62,10 +63,14 @@ const events = computed(() => (S.state && S.state.events) || []);
   <aside class="rpane" id="rpane">
     <div class="rp-head">
       <div class="rp-tab" :class="{ on: S.rpTab === 'rt' }" @click="S.rpTab = 'rt'">运行时</div>
+      <div class="rp-tab" :class="{ on: S.rpTab === 'trace' }" @click="S.rpTab = 'trace'">轨迹</div>
       <div class="rp-tab" :class="{ on: S.rpTab === 'impl' }" @click="S.rpTab = 'impl'">接口与状态</div>
     </div>
     <div class="rp-body">
-      <template v-if="S.rpTab === 'rt'">
+      <template v-if="S.rpTab === 'trace'">
+        <TracePane />
+      </template>
+      <template v-else-if="S.rpTab === 'rt'">
         <div v-if="events.length" style="padding: 8px 8px 4px">
           <div class="small muted" style="margin-bottom: 4px">经 pub/sub 收到的事件（{{ events.length }}）</div>
           <div v-for="(e, i) in events" :key="'ev' + i" class="rt-line">

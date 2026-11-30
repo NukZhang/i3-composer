@@ -18,6 +18,7 @@ import BRDView from './views/BRDView.vue';
 import NotifyView from './views/NotifyView.vue';
 import TechView from './views/TechView.vue';
 import ConfigView from './views/ConfigView.vue';
+import TraceView from './views/TraceView.vue';
 import AddProjectModal from './components/AddProjectModal.vue';
 
 const VIEWS = {
@@ -35,6 +36,7 @@ const VIEWS = {
   notify: NotifyView,
   tech: TechView,
   config: ConfigView,
+  trace: TraceView,
 };
 
 const current = computed(() => VIEWS[S.view] || ProjectsView);

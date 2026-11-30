@@ -227,6 +227,11 @@ function grayModule(name) {
     </template>
 
     <div class="sb-group">运行</div>
+    <!-- 项目级轨迹：右栏 330px 装不下的多线视图，这里给全宽入口（#136）。 -->
+    <div class="trow" :class="{ on: S.view === 'trace' }" @click="go('trace')">
+      <span v-html="icon('git')" /> 轨迹
+      <span class="cnt">多线</span>
+    </div>
     <div class="trow" :class="{ on: S.view === 'notify' }" @click="go('notify')">
       <span v-html="icon('bell')" /> 通知中心
       <span v-if="unread" class="badge">{{ unread }}</span>

@@ -91,7 +91,13 @@ const (
 	FactCheckDefined = "check.defined"
 	FactCheckDecided = "check.decided"
 	FactDefect       = "defect.created"
-	FactVerifyChat   = "verify.chat"
+	// FactDefectFixed 是「某缺陷由某次提交修复」的关系事实（#137）。
+	//
+	// 独立成一条事实、而不是往 commit.created 里塞 fixes：旧账本无需改写，
+	// 没有这条事实的账本重放结果完全不变；只有它存在时轨迹才画「缺陷 → 修复提交」
+	// 的边，没有就不画——关系靠事实，不按时间猜（宪法 II）。
+	FactDefectFixed = "defect.fixed"
+	FactVerifyChat  = "verify.chat"
 
 	// v2.6：pubsub 的收件事实。发出去的每条事件都在这边留下一条
 	// 「收到了」的记录——收发闭环是可查的，不是靠信任。

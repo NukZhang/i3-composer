@@ -72,6 +72,14 @@ export const S = reactive({
   // 每次重拉投影自增：账本外的东西（如发布批次）没有状态可挂，
   // 订阅者看它来判断「该重新读一遍了」。
   tick: 0,
+
+  // v3.3 轨迹（#135/#136）：读自 /api/units|projects/*/trace 的只读投影。
+  // traceSeq 是这次投影看到的最高账本序号；traceError 非空时页面如实说「读不到」，
+  // 不拿上一份轨迹假装是现在（与「运行时」同一条诚实规则）。
+  traceSeq: 0,
+  traceError: '',
+  // 全宽轨迹页选中的过滤类别（提交/构建/测试/验收/缺陷/发布）。空 = 全亮。
+  traceFilters: [],
 });
 
 let seq = 0;
