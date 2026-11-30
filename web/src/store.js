@@ -4,7 +4,7 @@
 // 引入一个状态库的收益抵不过「多一层间接」的成本。这里只用 Vue 的
 // reactive + 一个 refresh 串行器，语义和 v2.1 的 adapter 完全一致。
 
-import { computed, reactive } from 'vue';
+import { computed, reactive, watch } from 'vue';
 import { api } from './api.js';
 
 export const S = reactive({
@@ -56,6 +56,7 @@ export const S = reactive({
   catalog: { projects: [], spaces: [] },
   projUnits: {},    // 项目 id → 单元数
   brd: null,        // /api/brd?proj=
+  brdError: '',
   agents: [],       // /api/agents
   facts: [],        // /api/facts
   notifications: [],// /api/notifications
@@ -154,6 +155,43 @@ async function loadPbc() {
   }
 }
 
+let brdRequest = null;
+
+async function loadBRD() {
+  const project = S.projId;
+  if (!project) return;
+  if (brdRequest?.project === project) return brdRequest.result;
+
+  const request = { project };
+  brdRequest = request;
+  S.brdError = '';
+  // 接口不返回项目号，用请求的项目标记投影；请求身份还能区分切走再切回。
+  const read = api.brd(project).then((brd) => {
+    if (brdRequest === request) S.brd = { ...brd, project };
+  }).catch((error) => {
+    if (brdRequest !== request) return;
+    S.brdError = error.message;
+    throw error;
+  }).finally(() => {
+    if (brdRequest === request) brdRequest = null;
+  });
+  // 项目切走后，即使旧网络请求还没返回，也要让等待读取的全局同步继续。
+  const superseded = new Promise((resolve) => { request.release = resolve; });
+  request.result = Promise.race([read, superseded]);
+  return request.result;
+}
+
+watch(() => S.projId, () => {
+  // 立即隔离上一项目的投影。两个项目都没有单元时也必须发起读取。
+  brdRequest?.release();
+  brdRequest = null;
+  S.brd = null;
+  S.brdError = '';
+  loadBRD().catch((error) => {
+    if (error.retryable) scheduleRetry();
+  });
+}, { flush: 'sync' });
+
 async function loadGlobal() {
   const [units, agents, pj, notifications] = await Promise.all([
     api.units(),
@@ -184,8 +222,8 @@ async function loadGlobal() {
     S.pbcId = mine.length ? mine[0].id : '';
   }
 
-  // BRD 是项目级的：跟着当前项目走。
-  S.brd = S.projId ? await api.brd(S.projId) : null;
+  // 同一项目的同步仍会刷新版本线，例如保存草稿或收到 SSE 后。
+  await loadBRD();
 }
 
 let inflight = null;
