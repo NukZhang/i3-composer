@@ -211,6 +211,30 @@ func TestRepairAdmitsWithInputsFromCurrentCommit(t *testing.T) {
 	}
 	runPath := "/api/items/" + id + "/run?pbc=fee"
 	specPath := "/api/items/" + id + "/spec-delivery?pbc=fee"
+	if defect["id"] == nil || defect["id"] == "" {
+		t.Fatalf("缺陷应带 id：%v", defect)
+	}
+	// 修复关系落账后，/api/items/{id} 的事实流应能查到 defect.fixed（#137）。
+	// 这里只断言「关系事实的 payload 归属到修复项」，执行侧写入由 wf 测试覆盖。
+	if _, err := h.st.Append(t.Context(), "fee", store.FactDefectFixed, "i3-pipeline", store.DefectFixed{
+		ID: id, Defect: defect["id"].(string), Commit: "1.0.2", By: "i3-pipeline", At: "01-01 00:02",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, fixedDetail := h.do(t, http.MethodGet, "/api/items/"+id+"?pbc=fee", nil, RoleBA)
+	sawFixed := false
+	for _, raw := range fixedDetail["facts"].([]any) {
+		f := raw.(map[string]any)
+		if f["type"] == store.FactDefectFixed {
+			sawFixed = true
+			if f["payload"].(map[string]any)["defect"] != defect["id"] {
+				t.Fatalf("defect.fixed 的 payload 应带原缺陷号：%v", f)
+			}
+		}
+	}
+	if !sawFixed {
+		t.Fatalf("修复项的事实流应能查到 defect.fixed：%v", fixedDetail["facts"])
+	}
 	resp, result := h.do(t, http.MethodPost, runPath, nil, RoleDA)
 	if resp.StatusCode != http.StatusConflict {
 		t.Fatalf("修复应等待真实补丁：%d %v", resp.StatusCode, result)
