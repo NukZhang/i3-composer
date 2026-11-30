@@ -105,6 +105,51 @@ func TestProjectTraceNoGuessedDefectFixEdge(t *testing.T) {
 	}
 }
 
+// 落过 defect.fixed 时，缺陷与提交之间连一条「修复」边；两端站点都在窗口里才连。
+func TestProjectTraceDefectFixEdgeWithFact(t *testing.T) {
+	facts := []Fact{
+		factAt(1, "01-01 00:00", FactDefect, domain.Defect{ID: "BUG-118", AC: "AC-1", Sev: "严重", RepairItem: "T-9"}),
+		factAt(2, "01-01 00:01", FactCommitCreated, CommitCreated{Commit: domain.Commit{No: "1.0.2"}}),
+		factAt(3, "01-01 00:02", FactDefectFixed, DefectFixed{ID: "T-9", Defect: "BUG-118", Commit: "1.0.2", By: "i3-pipeline", At: "01-01 00:02"}),
+	}
+	v, err := ProjectTrace("fee", facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 缺陷、提交、修复三条事实各成站点。
+	if len(v.Stations) != 3 {
+		t.Fatalf("应有 3 个站点，实际 %d：%+v", len(v.Stations), v.Stations)
+	}
+	var fixEdges int
+	for _, e := range v.Edges {
+		if e.Kind == "fix" {
+			fixEdges++
+			if v.Stations[e.From].Kind != "defect" || v.Stations[e.To].Kind != "commit" {
+				t.Fatalf("修复边应是 defect→commit，实际 %s→%s",
+					v.Stations[e.From].Kind, v.Stations[e.To].Kind)
+			}
+		}
+	}
+	if fixEdges != 1 {
+		t.Fatalf("应恰有一条修复边，实际 %d：%+v", fixEdges, v.Edges)
+	}
+}
+
+// defect.fixed 指向的缺陷不在窗口里时不连边（不凭缺陷号臆造站点）。
+func TestProjectTraceDefectFixEdgeNeedsDefectStation(t *testing.T) {
+	facts := []Fact{
+		factAt(2, "01-01 00:01", FactCommitCreated, CommitCreated{Commit: domain.Commit{No: "1.0.2"}}),
+		factAt(3, "01-01 00:02", FactDefectFixed, DefectFixed{ID: "T-9", Defect: "BUG-999", Commit: "1.0.2"}),
+	}
+	v, err := ProjectTrace("fee", facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(v.Edges, []TraceEdge{}) {
+		t.Fatalf("缺缺陷站点时不应有边，实际 %+v", v.Edges)
+	}
+}
+
 // item.parent 写出「Task 拆自哪条 Story」时连边。
 func TestProjectTraceParentEdge(t *testing.T) {
 	facts := []Fact{

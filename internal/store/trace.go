@@ -87,6 +87,7 @@ var traceKinds = map[string]string{
 	FactCheckDefined:     "check",
 	FactCheckDecided:     "check",
 	FactDefect:           "defect",
+	FactDefectFixed:      "fixed",
 	FactGateEvaluated:    "gate",
 	FactDeploySucceeded:  "deploy",
 	FactSvcVerified:      "svc",
@@ -179,6 +180,7 @@ type station struct {
 	commit     string   // tag.created / check.defined 指向的提交号
 	tag        string   // tag.created 的 tag 名
 	batchUnits []string // release.batch 锁定的 tag 列表（用于连到各单元的 tag 站点）
+	fixed      string   // defect.fixed 指向的原缺陷号（用于连到缺陷站点）
 }
 
 func collectStations(ledgers []TraceLedger, sinceSeq int) ([]station, error) {
@@ -333,6 +335,19 @@ func makeStation(f Fact, line, kind string) (station, error) {
 		}
 		s.ref = defectKey(p.ID)
 		s.item = p.Repair
+
+	case FactDefectFixed:
+		var p DefectFixed
+		if err := dec(&p); err != nil {
+			return s, fmt.Errorf("重放 %s 失败：%w", f, err)
+		}
+		s.item = p.ID
+		s.fixed = p.Defect
+		s.commit = p.Commit
+		s.title = "修复 " + p.Defect + " → " + p.Commit
+		if p.Tag != "" {
+			s.title += " · " + p.Tag
+		}
 
 	case FactGateEvaluated:
 		var p struct {
@@ -509,8 +524,9 @@ func makeStation(f Fact, line, kind string) (station, error) {
 	return s, nil
 }
 
-// buildEdges 只画账本里真有依据的关系。没有依据的（例如「这个缺陷由哪次提交修好」
-// 在补上 defect.fixed 之前）不按时间猜一条曲线——站点照常排在线路上，但不连边。
+// buildEdges 只画账本里真有依据的关系。「这个缺陷由哪次提交修好」只有在账本里落了
+// defect.fixed 时才连边；没有这条事实（或它指向的缺陷 / 提交站点不在本次窗口里）
+// 就不按时间猜一条曲线——站点照常排在线路上，但不连边（宪法 II）。
 func buildEdges(raw []station, byKey map[string]int) []TraceEdge {
 	var edges []TraceEdge
 	seen := map[[3]any]bool{}
@@ -526,6 +542,16 @@ func buildEdges(raw []station, byKey map[string]int) []TraceEdge {
 		edges = append(edges, TraceEdge{From: from, To: to, Kind: kind})
 	}
 	for _, s := range raw {
+		// defect.fixed：缺陷 → 修复提交。两端都要在本次窗口里才连边，
+		// 缺任何一端都不画（截断或跨窗时宁可少一条线，也不凭 commit 号臆造站点）。
+		if s.factType == FactDefectFixed {
+			from, okFrom := byKey[defectKey(s.fixed)]
+			to, okTo := byKey[commitKey(s.commit)]
+			if okFrom && okTo {
+				add(from, to, "fix")
+			}
+			continue
+		}
 		to, ok := byKey[s.ref]
 		if !ok {
 			continue

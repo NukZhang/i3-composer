@@ -146,6 +146,14 @@ func (a *Activities) verifySnapshot(ctx context.Context, in StepInput) (StepResu
 	}
 	if item := v.Items[in.ItemID]; item != nil &&
 		(store.HasOp(facts, in.OpID+"/verified") || store.HasOp(facts, in.OpID+"/spec/verified")) {
+		// 已验过：若是修复项而关系事实缺席（上次验完、落 fixed 前中断），补落一次。
+		if item.Repair != nil && !store.HasOp(facts, in.OpID+"/fixed") {
+			fix := store.DefectFixed{ID: in.ItemID, Defect: item.Repair.Defect, Commit: item.Version, By: "i3-pipeline", At: stamp()}
+			if _, err := a.logOf(in.Input).AppendOp(ctx, in.PBC, in.OpID+"/fixed",
+				store.FactDefectFixed, "i3-pipeline", fix); err != nil {
+				return StepResult{}, err
+			}
+		}
 		return StepResult{OK: true, Step: in.Step, CommitNo: item.Version, Detail: "已可交付 · " + item.Version}, nil
 	}
 	if len(v.Commits) == 0 {
@@ -165,6 +173,7 @@ func (a *Activities) verifySnapshot(ctx context.Context, in StepInput) (StepResu
 		return StepResult{OK: false, Step: in.Step, Detail: "当前提交缺少本修复项的测试结果"}, nil
 	}
 	p := map[string]any{"id": in.ItemID, "version": head.No}
+	item := v.Items[in.ItemID]
 	if in.SpecStart != nil {
 		prior := activeSpec(v, in)
 		if !specHeadMatches(v, in, prior) || v.CheckCommit != head.No || !specChecksMatch(prior, v.Checks) ||
@@ -187,6 +196,18 @@ func (a *Activities) verifySnapshot(ctx context.Context, in StepInput) (StepResu
 		}
 		if _, err := a.logOf(in.Input).AppendOp(ctx, in.PBC, in.OpID+"/verified",
 			store.FactItemVerified, "i3-pipeline", p, store.AppendCondition{AfterSeq: v.Seq}); err != nil {
+			return StepResult{}, err
+		}
+	}
+	// 修复项验过：补一条「这个缺陷由这次提交修好」的关系事实（#137）。
+	//
+	// 独立成 defect.fixed、不改 commit.created 的旧形状：旧账本重放不变，轨迹也只有
+	// 见到这条事实才连「缺陷 → 修复提交」的边。OpID 幂等，Dapr 重放只落一次；
+	// 这里不再带 AfterSeq——上一条 verified 已经推进了 head，关系事实紧随其后单独追加。
+	if item != nil && item.Repair != nil {
+		fix := store.DefectFixed{ID: in.ItemID, Defect: item.Repair.Defect, Commit: head.No, By: "i3-pipeline", At: stamp()}
+		if _, err := a.logOf(in.Input).AppendOp(ctx, in.PBC, in.OpID+"/fixed",
+			store.FactDefectFixed, "i3-pipeline", fix); err != nil {
 			return StepResult{}, err
 		}
 	}

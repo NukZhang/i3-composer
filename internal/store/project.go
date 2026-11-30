@@ -77,6 +77,20 @@ type CheckSummary struct {
 	Todo  int `json:"todo"`
 }
 
+// DefectFixed 是「某缺陷由某次提交修复」的关系事实（#137）。
+//
+// ID 是修复项本身的工作项号：getItem 按 payload 里的 `"id":"…"` 把事实归到某条工作项，
+// 带上它，这条关系才能在 `/api/items/{id}` 的事实流里查到。Defect 是原缺陷号，
+// Commit / Tag 是修复落到的提交与（若已打的）tag——三者一起才说得清「谁修好了什么、落到哪」。
+type DefectFixed struct {
+	ID     string `json:"id"`
+	Defect string `json:"defect"`
+	Commit string `json:"commit"`
+	Tag    string `json:"tag,omitempty"`
+	By     string `json:"by"`
+	At     string `json:"at"`
+}
+
 // VerifyChat 是验收台里「你来当那个客户」的一段对话。
 type VerifyChat struct {
 	Who  string `json:"who"` // me | ai
