@@ -6,7 +6,6 @@ import (
 	"maps"
 	"reflect"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/dapr/durabletask-go/workflow"
@@ -119,7 +118,10 @@ func (a *Activities) AdvanceSpec(ctx context.Context, in StepInput) (StepResult,
 	case domain.SpecApproved:
 		state.ApprovedRevision = state.Revision
 		state.Stage, state.Revision = domain.SpecRunning, state.Revision+1
-		state.Trace, state.Docs.Tasks = buildSpecTasks(state.Spec, state.Architecture)
+		if state.Docs.Tasks == "" {
+			// 已获批准的旧轮次按原口径生成任务。新轮次保留审阅过的任务和追踪。
+			state.Trace, state.Docs.Tasks = state.Spec.ImplementationTasks(state.Architecture)
+		}
 		if err := a.appendSpec(ctx, in, v.Seq, "implement", state); err != nil {
 			return StepResult{}, err
 		}
@@ -273,23 +275,6 @@ func (a *Activities) generateSpecArtifacts(ctx context.Context, in StepInput, v 
 		"pbc": in.PBC, "item": in.ItemID, "kind": "step", "step": in.Step, "ok": true, "detail": res.Detail,
 	})
 	return res, nil
-}
-
-func buildSpecTasks(spec domain.ServiceSpec, architecture string) ([]domain.SpecTrace, string) {
-	handler := "internal/httpapi/handler.go"
-	if architecture == domain.NodeLayeredV1 {
-		handler = "src/httpapi/handler.ts"
-	}
-	var tasks strings.Builder
-	tasks.WriteString("# 实现任务\n")
-	var trace []domain.SpecTrace
-	for i, scenario := range spec.Scenarios {
-		link := domain.SpecTrace{ID: scenario.ID, Task: fmt.Sprintf("T-%02d", i+1),
-			Implementation: handler, Test: domain.SpecTestName(scenario.ID)}
-		fmt.Fprintf(&tasks, "\n- %s · %s · %s → %s\n", link.Task, link.ID, scenario.Title, link.Test)
-		trace = append(trace, link)
-	}
-	return trace, tasks.String()
 }
 
 func (a *Activities) BlockSpec(ctx context.Context, in BlockInput) (StepResult, error) {

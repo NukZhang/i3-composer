@@ -56,9 +56,11 @@ type SpecQuestion struct {
 }
 
 type SpecDocuments struct {
-	Spec  string `json:"spec,omitempty"`
-	Plan  string `json:"plan,omitempty"`
-	Tasks string `json:"tasks,omitempty"`
+	Spec      string `json:"spec,omitempty"`
+	Plan      string `json:"plan,omitempty"`
+	DataModel string `json:"dataModel,omitempty"`
+	Contracts string `json:"contracts,omitempty"`
+	Tasks     string `json:"tasks,omitempty"`
 }
 
 type SpecTrace struct {
@@ -271,6 +273,7 @@ func PrepareSpecDelivery(state SpecDelivery, title string, accept []string) (Spe
 	state.Architecture = ""
 	state.Execution = nil
 	state.Docs = SpecDocuments{Spec: renderServiceSpec(title, accept, state.Spec, questions)}
+	state.Trace = nil
 	state.SpecSHA, state.PlanSHA = specSHA(state.Docs.Spec), ""
 	if len(questions) > 0 {
 		return state, nil
@@ -293,6 +296,7 @@ func PrepareSpecDelivery(state SpecDelivery, title string, accept []string) (Spe
 			"- 编译：%s\n- 测试：%s\n- 启动：%s\n- 产物：编译后 ZIP 的 SHA-256。\n",
 			plan.Runtime, plan.Compiler, plan.Types, plan.LockSHA, plan.Build, plan.Test, plan.Start)
 		state.PlanSHA = specSHA(state.Docs.Plan)
+		state.prepareDesign()
 		return state, nil
 	}
 	if state.Stack != "" && state.Stack != SpecGoExecutor {
@@ -305,6 +309,7 @@ func PrepareSpecDelivery(state SpecDelivery, title string, accept []string) (Spe
 		"- 用 Go 工具链执行对应验收场景并构建可执行文件。\n" +
 		"- 提交时记录 " + GoLayeredV1 + " 结构检查，失败会阻止打 tag。\n"
 	state.PlanSHA = specSHA(state.Docs.Plan)
+	state.prepareDesign()
 	return state, nil
 }
 

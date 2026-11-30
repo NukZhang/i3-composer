@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { computed, onUnmounted, ref, watch } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
 import SpecDeliveryPanel from '../components/SpecDeliveryPanel.vue';
 import { S, refresh, setSessionRole, toast, unitById } from '../store.js';
@@ -95,6 +95,10 @@ watch(
   },
   { immediate: true },
 );
+
+const approvedDesign = computed(() => S.itemApprovedDesign?.pbc === S.pbcId && S.itemApprovedDesign.itemId === S.itemId
+  ? S.itemApprovedDesign : null);
+onUnmounted(() => { S.itemApprovedDesign = null; });
 
 const specEligible = computed(() => specDelivery.value?.eligible === true);
 const specCurrent = computed(() => specDelivery.value?.current);
@@ -438,6 +442,7 @@ function factDetail(f) {
       :base="codeBase"
       :base-spec="specDelivery.baseSpec"
       :history="specDelivery.history || []"
+      :approved-design="approvedDesign"
       :can-edit="canEditSpec"
       :can-review="canBuild && S.role === 'DA'"
       :locked="specLocked"

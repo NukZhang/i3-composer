@@ -7,6 +7,7 @@ const props = defineProps({
   current: Object,
   base: Object,
   baseSpec: Object,
+  approvedDesign: Object,
   history: { type: Array, default: () => [] },
   canEdit: Boolean,
   canReview: Boolean,
@@ -22,7 +23,13 @@ const stages = {
   draft: '草稿', clarification: '待业务澄清', review: '待方案确认', returned: '方案已退回',
   approved: '方案已确认', running: '执行中', verified: '机器验证完成', blocked: '交付受阻', failed: '执行失败',
 };
-const docNames = { spec: '业务规格', plan: '技术方案', tasks: '实施任务' };
+const designDocs = [
+  ['spec', '业务规格', 'spec.md'],
+  ['plan', '开发计划', 'plan.md'],
+  ['dataModel', '数据模型', 'data-model.md'],
+  ['contracts', '接口契约', 'contracts/http.md'],
+  ['tasks', '实施任务', 'tasks.md'],
+];
 const storageLabels = { file: '本地文件', other: '需要其他存储（首版暂不支持）' };
 const scenarioText = { id: '场景编号', title: '场景名称', given: '前置条件（Given）', when: '业务操作（When）', then: '预期结果（Then）' };
 const statuses = { 200: '查到记录', 201: '登记成功', 400: '拒绝登记', 404: '查无记录' };
@@ -32,6 +39,11 @@ const historyKey = (delivery) => versionOf(delivery) + ':' + delivery.stage;
 
 const historySelection = ref('');
 const past = computed(() => props.history.filter((entry) => historyKey(entry) !== (props.current && historyKey(props.current))));
+const approvedSnapshot = computed(() => props.approvedDesign && past.value.find((entry) =>
+  entry.stage === 'approved' && entry.round === props.approvedDesign.round && entry.revision === props.approvedDesign.revision));
+watch(approvedSnapshot, (entry) => {
+  if (entry) historySelection.value = historyKey(entry);
+}, { immediate: true });
 const archived = computed(() => past.value.find((entry) => historyKey(entry) === historySelection.value));
 const shown = computed(() => archived.value || props.current);
 const priorTrace = computed(() => !archived.value && !props.current?.trace?.length
@@ -45,6 +57,7 @@ const editable = computed(() => active.value && props.canEdit && ['draft', 'clar
 const canExplain = computed(() => editable.value && ['clarification', 'returned'].includes(stage.value));
 const reviewing = computed(() => active.value && props.canReview && !!props.current);
 const canDecide = computed(() => reviewing.value && stage.value === 'review');
+const completeDesign = computed(() => designDocs.every(([key]) => !!props.current?.docs?.[key]));
 const canRevise = computed(() => reviewing.value && stage.value === 'returned');
 const canReopen = computed(() => reviewing.value && ['verified', 'blocked', 'failed'].includes(stage.value));
 
@@ -212,7 +225,8 @@ async function submit(action) {
   if (busy.value) return;
   const allowed = {
     save: editable.value && !stale.value,
-    approve: canDecide.value && canApproveCode.value && !stackChanged.value,
+    approve: canDecide.value && completeDesign.value && canApproveCode.value && !stackChanged.value,
+    'refresh-design': canDecide.value && !completeDesign.value,
     stack: canDecide.value && !props.base?.commit && stackChanged.value,
     return: canDecide.value && !!returnReason.value.trim(),
     revise: canRevise.value && !!storage.value,
@@ -273,6 +287,7 @@ async function submit(action) {
       <span v-else-if="!canEdit && !canReview">只读</span>
       <span v-if="shown?.storage">存储 {{ storageLabels[shown.storage] || shown.storage }}</span>
       <span v-if="shown?.commit">提交 <code>{{ shown.commit }}</code></span>
+      <span v-if="archived && archived === approvedSnapshot">批准版本 · 提交 <code>{{ approvedDesign.commit }}</code></span>
       <label v-if="past.length" class="row wrap">
         历史版本
         <select v-model="historySelection">
@@ -294,6 +309,7 @@ async function submit(action) {
     <p v-if="shown?.codeChange?.paths?.length" class="small muted">变更文件 {{ shown.codeChange.paths.join('、') }}</p>
 
     <p v-if="!shown" class="small muted">BA 首次保存业务规格会为此工作项启用规格交付。</p>
+    <p v-if="approvedDesign && !approvedSnapshot" class="small muted" role="status">历史账本缺少这版批准设计，无法按提交回看。</p>
     <div v-if="editable && offerBaSession" class="row wrap small">
       <span class="muted">首次使用 BA 视角编辑时，请先建立会话。</span>
       <button type="button" class="btn small" :disabled="busy" @click="emit('activate-ba')">建立 BA 会话</button>
@@ -323,7 +339,8 @@ async function submit(action) {
         <button v-if="base.draft || !base.rules" type="button" class="btn small" @click="$emit('edit-code')">打开代码编辑器</button>
       </div>
       <div class="row wrap">
-        <button v-if="canDecide" type="button" class="btn primary small" :disabled="busy || !canApproveCode || stackChanged" @click="submit('approve')">确认技术方案</button>
+        <button v-if="canDecide && !completeDesign" type="button" class="btn small" :disabled="busy" @click="submit('refresh-design')">补齐设计文档</button>
+        <button v-if="canDecide" type="button" class="btn primary small" :disabled="busy || !completeDesign || !canApproveCode || stackChanged" @click="submit('approve')">确认技术方案</button>
         <button v-if="canReopen" type="button" class="btn small" :disabled="busy" @click="submit('reopen')">开启新轮次</button>
         <span v-if="canReopen" class="small muted">本轮证据会进入历史，新轮次需重新确认方案。</span>
       </div>
@@ -348,10 +365,10 @@ async function submit(action) {
       </details>
     </div>
 
-    <div v-if="shown?.docs?.spec || shown?.docs?.plan || shown?.docs?.tasks || shown?.trace?.length" :key="historyKey(shown)" class="delivery-section">
-      <template v-for="(label, key) in docNames" :key="key">
-        <details v-if="shown.docs?.[key]" :open="key === 'plan' && canDecide">
-          <summary>{{ label }} · {{ key }}.md</summary>
+    <div v-if="shown?.docs || shown?.trace?.length" :key="historyKey(shown)" class="delivery-section">
+      <template v-for="[key, label, filename] in designDocs" :key="key">
+        <details v-if="shown.docs?.[key]" :open="key === 'plan' && (canDecide || archived === approvedSnapshot && !!archived)">
+          <summary>{{ label }} · {{ filename }}</summary>
           <div class="dc-body delivery-doc" v-html="md2html(shown.docs[key])" />
         </details>
       </template>
