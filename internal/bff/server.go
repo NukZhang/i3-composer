@@ -57,6 +57,7 @@ type Server struct {
 	testRuntimeMu       sync.Mutex
 	prototypeSnapshotMu sync.Mutex
 	releaseMu           sync.Mutex
+	gitLabSIT           *gitLabSITTarget
 	unitRegistryMu      sync.Mutex
 }
 

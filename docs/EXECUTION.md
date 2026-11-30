@@ -399,3 +399,14 @@ workflow 不受这个限制：work-item 流是应用**主动**连 sidecar 的 gR
 
 想多套账本真并行，就给每套各起一个 sidecar（各自的 app-port），
 或者让每套用各自独立的 pubsub 组件名。
+
+## GitLab SIT 发布 PBC
+
+首期在独立工作台中装配一个 PBC 目标。SA 在项目发布编排中选择 SIT，批次锁定已打 tag 的提交、CODE 与构建摘要。i3 导出源码到私有 GitLab 项目并触发流水线，GitLab Runner 测试并构建制品，目标机用独立 Docker 容器和数据目录运行。i3 核对流水线、镜像及业务地址的健康响应后显示直达链接。
+
+- `I3_GITLAB_SIT_UNIT` 为首期 PBC ID。缺省时沿用本地发布。
+- `I3_GITLAB_SIT_ORIGIN` 和 `I3_GITLAB_SIT_PROJECT` 为受信 GitLab 地址及其私有项目数字 ID。
+- `I3_GITLAB_SIT_URL` 为产品可访问的固定 IP、端口和协议。工作台也需能访问该地址的 `/healthz`。
+- `I3_GITLAB_SIT_TOKEN_FILE` 为专用项目 API 凭据文件。一个目标由一个启用了 GitLab SIT 的工作台实例执行，启用该实例前核对入口、权限和网络连通性。
+
+受信 CI 模板、Runner、SSH 接收器和安装方式见 [GitLab SIT 部署说明](../deploy/gitlab-sit/README.md)。页面和远端验证见 [验收速查](../specs/003-gitlab-pbc-sit/quickstart.md)。
