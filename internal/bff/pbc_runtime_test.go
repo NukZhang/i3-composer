@@ -86,10 +86,10 @@ func TestPBCRuntimeUsesExactDeployment(t *testing.T) {
 		t.Fatal(err)
 	}
 	releasePath := "/api/projects/p1/releases/" + batch.ID + "/units/catalog/open"
-	launch := func(path string, role Role, status int) *httptest.ResponseRecorder {
+	launch := func(method, path string, role Role, status int) *httptest.ResponseRecorder {
 		t.Helper()
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8188"+path, nil)
+		req := httptest.NewRequest(method, "http://127.0.0.1:8188"+path, nil)
 		if role != "" {
 			signed := httptest.NewRecorder()
 			b.Sess.Issue(signed, role)
@@ -105,14 +105,21 @@ func TestPBCRuntimeUsesExactDeployment(t *testing.T) {
 	if !ok || testPath == "" {
 		t.Fatal("待验提交没有业务入口")
 	}
-	launch(testPath, "", http.StatusForbidden)
-	launch(testPath, RoleDA, http.StatusForbidden)
-	launch(strings.Replace(releasePath, "/p1/", "/wrong/", 1), RoleSA, http.StatusNotFound)
-	launch(releasePath, "", http.StatusForbidden)
+	launch(http.MethodGet, testPath, "", http.StatusForbidden)
+	launch(http.MethodGet, testPath, RoleDA, http.StatusForbidden)
+	launch(http.MethodGet, strings.Replace(releasePath, "/p1/", "/wrong/", 1), RoleSA, http.StatusNotFound)
+	launch(http.MethodGet, releasePath, "", http.StatusForbidden)
+	launch(http.MethodHead, releasePath, "", http.StatusForbidden)
+	for _, role := range []Role{RoleBA, RolePA, RoleDA, RoleSA} {
+		probe := launch(http.MethodHead, releasePath, role, http.StatusNoContent)
+		if probe.Header().Get("Location") != "" || len(probe.Result().Cookies()) != 0 {
+			t.Fatalf("HEAD 检查不应签发跳转地址或会话：%v", probe.Header())
+		}
+	}
 
 	checkApp := func(path string, role Role, id, env string) (*url.URL, *http.Cookie) {
 		t.Helper()
-		entry, err := url.Parse(launch(path, role, http.StatusSeeOther).Header().Get("Location"))
+		entry, err := url.Parse(launch(http.MethodGet, path, role, http.StatusSeeOther).Header().Get("Location"))
 		if err != nil || entry.Host != strings.ToLower(id)+".pbc.localhost:8188" {
 			t.Fatalf("入口没有跳到隔离运行域：%v %v", entry, err)
 		}
@@ -180,11 +187,12 @@ func TestPBCRuntimeUsesExactDeployment(t *testing.T) {
 	if err := b.recordReleaseBatch(t.Context(), &withoutPage); err != nil {
 		t.Fatal(err)
 	}
-	missing := launch("/api/projects/p1/releases/"+withoutPage.ID+"/units/catalog/open", RoleSA, http.StatusNotFound)
+	missing := launch(http.MethodGet, "/api/projects/p1/releases/"+withoutPage.ID+"/units/catalog/open", RoleSA, http.StatusNotFound)
 	if !strings.Contains(missing.Body.String(), "未提供可打开的 HTML 首页") {
 		t.Fatalf("健康进程缺少业务首页时应给出独立原因：%s", missing.Body)
 	}
-	launch(releasePath, RoleSA, http.StatusNotFound)
+	launch(http.MethodGet, releasePath, RoleSA, http.StatusNotFound)
+	launch(http.MethodHead, releasePath, RoleSA, http.StatusNotFound)
 	old := httptest.NewRequest(http.MethodGet, sitEntry.Scheme+"://"+sitEntry.Host+"/", nil)
 	old.AddCookie(sitCookie)
 	w = httptest.NewRecorder()

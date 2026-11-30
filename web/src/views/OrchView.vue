@@ -19,6 +19,8 @@ const mode = ref('full');
 const filter = ref('all');
 const preview = ref(false);
 const busy = ref(false);
+const sitEntryErrors = ref({});
+const openingEntries = new Set();
 const can = (a) => (S.acts || []).includes(a);
 
 function kindText(k) {
@@ -107,6 +109,30 @@ async function doRelease() {
     toast(e.message, 'err');
   } finally {
     busy.value = false;
+  }
+}
+
+async function openSITEntry(event, path) {
+  // 通用 PBC 需要签名会话。专用业务页保留原有链接行为。
+  if (!path.startsWith('/api/projects/')) return;
+  event.preventDefault();
+  if (openingEntries.has(path)) return;
+  delete sitEntryErrors.value[path];
+  // 在点击事件内预开标签，避免异步鉴权结束后触发浏览器的弹窗拦截。
+  const tab = window.open('about:blank', '_blank');
+  if (tab) tab.opener = null;
+  openingEntries.add(path);
+  try {
+    await api.checkSITEntry(path);
+    if (tab && !tab.closed) tab.location.replace(path);
+    else if (!tab) window.location.assign(path);
+  } catch (e) {
+    tab?.close();
+    sitEntryErrors.value[path] = e.status === 403
+      ? '请点击右上角的角色按钮，再打开 SIT 业务页面。'
+      : '无法打开 SIT 业务页面，请刷新发布编排后重试。';
+  } finally {
+    openingEntries.delete(path);
   }
 }
 
@@ -248,7 +274,8 @@ async function rollback(b) {
               <a v-if="u.healthUrl" :href="u.healthUrl" target="_blank" rel="noopener">核对 PBC 运行</a>
               <span v-else class="muted">批次核对入口不可用</span>
               <template v-if="u.browserUrl && b.status === 'active'">
-                · <a :href="u.browserUrl" target="_blank" rel="noopener noreferrer">打开 SIT 业务页面</a>
+                · <a :href="u.browserUrl" target="_blank" rel="noopener noreferrer" @click="openSITEntry($event, u.browserUrl)">打开 SIT 业务页面</a>
+                <span v-if="sitEntryErrors[u.browserUrl]" class="small" style="display: block; color: var(--err)" role="alert">{{ sitEntryErrors[u.browserUrl] }}</span>
               </template>
               <span v-else-if="u.browserReason" class="muted"> · {{ u.browserReason }}</span>
             </template>

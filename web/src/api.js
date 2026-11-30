@@ -123,6 +123,7 @@ export const api = {
   replay: (id, tag) =>
     request('/api/units/' + encodeURIComponent(id) + '/replay' + (tag ? '?tag=' + encodeURIComponent(tag) : '')),
   orch: (proj) => request('/api/projects/' + encodeURIComponent(proj) + '/orch'),
+  checkSITEntry: (path) => request(path, { method: 'HEAD', redirect: 'error', cache: 'no-store' }),
   release: (proj, body) =>
     request('/api/projects/' + encodeURIComponent(proj) + '/orch/release', {
       method: 'POST',
