@@ -57,6 +57,19 @@ DA 在新 PBC 的规格审查中选择「TypeScript · Node.js 24 LTS」，更�
 
 专项脚本 `web/e2e/acceptance_typescript.cjs` 使用与规格专项相同的环境变量，验证技术方案、质量证据、人工验收、打 tag、发布及回滚。
 
+#### 本地 Docker 打包
+
+本地镜像使用仓库根目录的 `Dockerfile`。从仓库根目录可复用工作区的 Compose 配置构建新标签。
+
+```sh
+I3_APP_IMAGE=i3-composer:node24-local docker compose \
+  -f ../docker-local/compose.yml -f docker-compose.local-build.yml build app
+```
+
+合并配置时把工作区的 Compose 文件放在第一位。使用独立 Git worktree 时，设置 `I3_COMPOSER_BUILD_CONTEXT` 为该检出的绝对路径，并使用工作区 Compose 文件的绝对路径。镜像构建会以运行用户 `65532:65532` 验证锁文件可读和 TypeScript 编译器可执行。
+
+Compose 的 `e2e` 服务从同一份检出读取用例。对已启动的独立验收项目，可用同一组 Compose 文件执行 `run --rm --build e2e acceptance_typescript.cjs`，其余套件按仓库规定顺序执行。截图默认保存到工作区 Compose 目录下的 `test-results/<项目名>/e2e`，也可用 `I3_E2E_RESULTS_DIR` 指定绝对路径。
+
 ### Agent 业务调用与灰度（#30）
 
 业务调用方通过 `POST /api/agents/{id}/invoke` 调用已发布的 Agent。调用方生成随机服务凭据并保管原值，请求带 `Authorization: Bearer <服务凭据>`。服务端通过 `I3_AGENT_INVOKE_TOKEN_SHA256` 配置凭据的 SHA-256 十六进制摘要。未配置时入口返回 503。工作台的角色会话用于发布操作，试跑和对话验收继续使用各自的入口。
