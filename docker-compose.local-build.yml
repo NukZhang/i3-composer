@@ -1,0 +1,27 @@
+# 与工作区 docker-local/compose.yml 一起使用，构建路径相对第一份 Compose 文件。
+services:
+  app:
+    build: &composer-build
+      context: ${I3_COMPOSER_BUILD_CONTEXT:-../i3-composer}
+      dockerfile: Dockerfile
+      target: app
+  go-test:
+    build:
+      <<: *composer-build
+      target: go-build
+  e2e:
+    build:
+      <<: *composer-build
+      target: e2e
+    environment:
+      SHOTS: /i3-e2e-results
+    # 测试和镜像使用同一份检出，避免 worktree 构建后跑到主检出的用例。
+    volumes: !override
+      - type: bind
+        source: ${I3_COMPOSER_BUILD_CONTEXT:-../i3-composer}
+        target: /workspace
+        read_only: true
+      - type: bind
+        source: ${I3_E2E_RESULTS_DIR:-./test-results/${COMPOSE_PROJECT_NAME}/e2e}
+        target: /i3-e2e-results
+    entrypoint: ["/bin/sh", "/workspace/web/e2e/run-docker.sh"]
