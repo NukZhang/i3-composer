@@ -854,7 +854,10 @@ func (s *Server) facts(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	}
 	out := make([]map[string]any, 0, len(facts))
 	for _, f := range facts {
-		m := map[string]any{"seq": f.Seq, "at": f.At, "type": f.Type, "actor": f.Actor}
+		// payload 是这条事实的原文摘要（只留标量，大数组截断，见 factScalars）：
+		// 轨迹站点「点开看原文」要能读到它，否则只剩 seq/actor，看不出这条事实说了什么（#136）。
+		m := map[string]any{"seq": f.Seq, "at": f.At, "type": f.Type, "actor": f.Actor,
+			"payload": factScalars(f.Payload)}
 		// 试跑事实带上「kb 节点这轮拿到了什么 query」，0 篇时靠它分清
 		// 「没读到输入」和「没召回」——只给类型名，失败详情还得去翻别处（#33）。
 		if f.Type == store.FactAgentTrial {

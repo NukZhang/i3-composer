@@ -93,6 +93,20 @@ export const api = {
   specDelivery: (id, pbc, signal) => request(specDeliveryURL(id, pbc), { signal }),
   // 页面只看最近的事实流；整本账（几百条还在长）不该每轮 refresh 都走一遍（#46）。
   facts: (pbc, limit) => request('/api/facts' + q(pbc) + (limit ? '&limit=' + limit : '')),
+  // v3.3 轨迹（#135/#136）：把账本读成「线路 + 站点」，站点带 (line, seq) 可回到事实原文。
+  // 只读，不写账本；limit/sinceSeq 原样透传给投影。
+  unitTrace: (id, limit, sinceSeq) =>
+    request('/api/units/' + encodeURIComponent(id) + '/trace'
+      + '?' + new URLSearchParams({
+        ...(limit ? { limit: String(limit) } : {}),
+        ...(sinceSeq ? { sinceSeq: String(sinceSeq) } : {}),
+      }).toString()),
+  projectTrace: (id, limit, sinceSeq) =>
+    request('/api/projects/' + encodeURIComponent(id) + '/trace'
+      + '?' + new URLSearchParams({
+        ...(limit ? { limit: String(limit) } : {}),
+        ...(sinceSeq ? { sinceSeq: String(sinceSeq) } : {}),
+      }).toString()),
   notifications: () => request('/api/notifications'),
   inbox: () => request('/api/inbox'),
 
