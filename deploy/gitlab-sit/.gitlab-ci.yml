@@ -1,0 +1,85 @@
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "api" && $CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_BRANCH =~ /^i3-sit-[a-zA-Z0-9_-]+$/ && $CI_COMMIT_SHA == $I3_RELEASE_SHA'
+    - when: never
+
+stages:
+  - build
+  - deploy
+
+default:
+  tags: [i3-products-sit]
+
+build_pbc:
+  stage: build
+  timeout: 5m
+  image: mirror.ccs.tencentyun.com/library/golang:1.26.1-alpine3.23@sha256:2389ebfa5b7f43eeafbd6be0c3700cc46690ef842ad962f6c5bd6be49ed82039
+  variables:
+    CGO_ENABLED: '0'
+    GOTOOLCHAIN: local
+  script:
+    - |
+      set -eu
+      test "$(cat .git/HEAD)" = "$I3_RELEASE_SHA"
+      mkdir -p .i3-ci
+      cd src
+      go test -mod=readonly ./...
+      GOOS=linux GOARCH=amd64 go build -mod=readonly -trimpath -buildvcs=false -o ../.i3-ci/pbc .
+  artifacts:
+    paths:
+      - .i3-ci/pbc
+    expire_in: 1 day
+
+deploy_sit:
+  stage: deploy
+  timeout: 5m
+  image: mirror.ccs.tencentyun.com/library/alpine:3.23.8@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2
+  needs: [build_pbc]
+  variables:
+    GIT_STRATEGY: empty
+  environment:
+    name: sit
+    url: $I3_PUBLIC_URL
+  resource_group: sit
+  script:
+    - |
+      set -eu
+      test "$CI_COMMIT_SHA" = "$I3_RELEASE_SHA"
+      : "${I3_COMMIT:?missing i3 version}" "${I3_PUBLIC_URL:?missing SIT public URL}"
+      test -s "$SIT_SSH_KEY"
+      test -s "$SIT_SSH_KNOWN_HOSTS"
+      ssh_user=${SIT_SSH_USER:-i3-sit}
+      ssh_port=${SIT_SSH_PORT:-22}
+      printf '%s\n' "$SIT_SSH_HOST" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9.-]*$'
+      printf '%s\n' "$ssh_user" | grep -Eq '^[a-z_][a-z0-9_-]*$'
+      printf '%s\n' "$ssh_port" | grep -Eq '^[1-9][0-9]{0,4}$'
+      apk add --no-cache --repositories-file /dev/null \
+        --repository https://mirrors.cloud.tencent.com/alpine/v3.23/main openssh-client-default
+      chmod 0600 "$SIT_SSH_KEY"
+
+      umask 077
+      request=$(mktemp)
+      trap 'rm -f "$request"' EXIT
+      rollback_image=${I3_ROLLBACK_IMAGE:--}
+      rollback_source=${I3_ROLLBACK_SOURCE_SHA:--}
+      hash=-
+      if [ "$rollback_image" = '-' ]; then
+        hash=$(sha256sum .i3-ci/pbc)
+        hash=${hash%% *}
+      fi
+      printf '%s\n' "$I3_RELEASE_SHA" "$I3_COMMIT" "$I3_PUBLIC_URL" \
+        "$rollback_source" "$rollback_image" "$hash" > "$request"
+      if [ "$rollback_image" = '-' ]; then
+        cat .i3-ci/pbc >> "$request"
+      fi
+      ssh -T -F /dev/null -p "$ssh_port" -i "$SIT_SSH_KEY" \
+        -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none \
+        -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
+        -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
+        -o "UserKnownHostsFile=$SIT_SSH_KNOWN_HOSTS" \
+        -- "$ssh_user@$SIT_SSH_HOST" < "$request" > deploy-result.json
+  artifacts:
+    paths:
+      - deploy-result.json
+    when: always
+    expire_in: 30 days

@@ -1,0 +1,9 @@
+[Unit]
+Description=Recover interrupted i3 material-master SIT deployment
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/i3-sit-receive /etc/i3-sit/material-master.conf --recover
+TimeoutStartSec=180

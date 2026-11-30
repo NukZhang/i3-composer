@@ -32,16 +32,43 @@ type ReleaseUnit struct {
 	Status     string                `json:"status"` // deployed | activated | rolledback
 }
 
+// RemoteRelease 保存可恢复的 GitLab 发布证据。
+type RemoteRelease struct {
+	ProjectID           int64  `json:"projectId"`
+	Ref                 string `json:"ref"`
+	PublicURL           string `json:"publicUrl"`
+	CommitSHA           string `json:"commitSha,omitempty"`
+	PipelineID          int64  `json:"pipelineId,omitempty"`
+	PipelineURL         string `json:"pipelineUrl,omitempty"`
+	ImageDigest         string `json:"imageDigest,omitempty"`
+	RollbackOf          string `json:"rollbackOf,omitempty"`
+	RollbackImage       string `json:"rollbackImage,omitempty"`
+	RollbackSource      string `json:"rollbackSource,omitempty"`
+	VerificationPending bool   `json:"verificationPending,omitempty"`
+}
+
+type RemoteReleaseUpdate struct {
+	ID          string `json:"id"`
+	Proj        string `json:"proj"`
+	Phase       string `json:"phase"`
+	CommitSHA   string `json:"commitSha,omitempty"`
+	PipelineID  int64  `json:"pipelineId,omitempty"`
+	PipelineURL string `json:"pipelineUrl,omitempty"`
+	ImageDigest string `json:"imageDigest,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+}
+
 // ReleaseBatch 是一个发布批次。
 type ReleaseBatch struct {
-	ID     string        `json:"id"`
-	Proj   string        `json:"proj"`
-	Env    string        `json:"env"`
-	Mode   string        `json:"mode"` // full（gray 自 #23 起不开放：早期批次里可能还有这个值，读出来照实显示）
-	Units  []ReleaseUnit `json:"units"`
-	By     string        `json:"by"`
-	At     string        `json:"at"`
-	Status string        `json:"status"` // active | rolledback | failed
+	Remote *RemoteRelease `json:"remote,omitempty"`
+	ID     string         `json:"id"`
+	Proj   string         `json:"proj"`
+	Env    string         `json:"env"`
+	Mode   string         `json:"mode"` // full（gray 自 #23 起不开放：早期批次里可能还有这个值，读出来照实显示）
+	Units  []ReleaseUnit  `json:"units"`
+	By     string         `json:"by"`
+	At     string         `json:"at"`
+	Status string         `json:"status"` // active | rolledback | failed
 	// Reason 只在 failed 时有：哪一步没成。失败批次也留在账上——
 	// 以前它连记录都没有，账本于是留下「success、无批次引用、指向死进程」的部署事实（#41）。
 	Reason     string `json:"reason,omitempty"`
@@ -80,6 +107,7 @@ func ProjectReleases(facts []Fact) (*ReleasesView, error) {
 			// 进程留在机器上（#41 自测遇过）。progress 自己说清是哪个单元。
 			var p struct {
 				ID   string `json:"id"`
+				Proj string `json:"proj"`
 				Unit string `json:"unit"`
 				URL  string `json:"url"`
 				// RuntimeID 是这条进度对应的那一个进程。回滚按它认人：
@@ -92,7 +120,7 @@ func ProjectReleases(facts []Fact) (*ReleasesView, error) {
 				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
 			}
 			for i := range v.Batches {
-				if v.Batches[i].ID != p.ID {
+				if v.Batches[i].Remote != nil || v.Batches[i].ID != p.ID || (p.Proj != "" && v.Batches[i].Proj != p.Proj) {
 					continue
 				}
 				for j := range v.Batches[i].Units {
@@ -115,16 +143,23 @@ func ProjectReleases(facts []Fact) (*ReleasesView, error) {
 					break
 				}
 			}
+		case FactReleaseRemote:
+			var update RemoteReleaseUpdate
+			if err := json.Unmarshal(f.Payload, &update); err != nil {
+				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
+			}
+			v.applyRemoteRelease(update)
 		case FactReleaseFailed:
 			var p struct {
 				ID     string `json:"id"`
+				Proj   string `json:"proj"`
 				Reason string `json:"reason"`
 			}
 			if err := json.Unmarshal(f.Payload, &p); err != nil {
 				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
 			}
 			for i := range v.Batches {
-				if v.Batches[i].ID == p.ID {
+				if v.Batches[i].Remote == nil && v.Batches[i].ID == p.ID && (p.Proj == "" || v.Batches[i].Proj == p.Proj) {
 					v.Batches[i].Status = "failed"
 					v.Batches[i].Reason = p.Reason
 				}
@@ -140,7 +175,7 @@ func ProjectReleases(facts []Fact) (*ReleasesView, error) {
 				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
 			}
 			for i := range v.Batches {
-				if v.Batches[i].ID == p.ID && (p.Proj == "" || v.Batches[i].Proj == p.Proj) {
+				if v.Batches[i].Remote == nil && v.Batches[i].ID == p.ID && (p.Proj == "" || v.Batches[i].Proj == p.Proj) {
 					v.Batches[i].Status = "rolledback"
 					v.Batches[i].RollbackAt = p.At
 					v.Batches[i].RollbackBy = p.By
@@ -156,4 +191,43 @@ func ProjectReleases(facts []Fact) (*ReleasesView, error) {
 		}
 	}
 	return v, nil
+}
+
+func (v *ReleasesView) applyRemoteRelease(update RemoteReleaseUpdate) {
+	for i := range v.Batches {
+		batch := &v.Batches[i]
+		remote := batch.Remote
+		if batch.Proj != update.Proj || batch.ID != update.ID || remote == nil ||
+			batch.Status != "pending" || len(batch.Units) != 1 {
+			continue
+		}
+		switch update.Phase {
+		case "exported":
+			remote.CommitSHA = update.CommitSHA
+		case "running":
+			remote.PipelineID, remote.PipelineURL = update.PipelineID, update.PipelineURL
+		case "verify":
+			remote.VerificationPending = true
+		case "failed":
+			remote.VerificationPending = false
+			batch.Status, batch.Reason = "failed", update.Reason
+		case "deployed":
+			remote.VerificationPending = false
+			remote.ImageDigest = update.ImageDigest
+			batch.Status = "active"
+			batch.Units[0].Status, batch.Units[0].URL = "deployed", remote.PublicURL
+			for j := range v.Batches {
+				prior := &v.Batches[j]
+				if j == i || prior.Proj != batch.Proj || prior.Env != batch.Env || prior.Status != "active" ||
+					prior.Remote == nil || len(prior.Units) != 1 || prior.Units[0].ID != batch.Units[0].ID {
+					continue
+				}
+				prior.Status, prior.Units[0].Status = "superseded", "superseded"
+				if remote.RollbackOf == prior.ID {
+					prior.Status, prior.Units[0].Status = "rolledback", "rolledback"
+				}
+			}
+		}
+		return
+	}
 }

@@ -502,16 +502,19 @@ func apply(v *View, f Fact) error {
 
 	case FactDeployRolledback:
 		// 部署成功之后才发现整批没成：进程已经收回，那条 success 不能只剩下一句谎话。
-		// 账本只追加，所以这里按 URL 认领那条部署事实、把读出来的状态改成 rolledback。
+		// 远端各版本共享固定 URL。有批次证据时同时核对批次，避免撤销刚恢复的版本。
+		// 旧部署没有批次字段，仍可按当时的独占 URL 重放。
 		var p struct {
 			URL    string `json:"url"`
+			Batch  string `json:"batch"`
 			Reason string `json:"reason"`
 		}
 		if err := dec(&p); err != nil {
 			return err
 		}
 		for i := len(v.Deploys) - 1; i >= 0; i-- {
-			if v.Deploys[i].URL == p.URL && v.Deploys[i].Status == "success" {
+			if v.Deploys[i].URL == p.URL && v.Deploys[i].Status == "success" &&
+				(p.Batch == "" || v.Deploys[i].Batch == "" || v.Deploys[i].Batch == p.Batch) {
 				v.Deploys[i].Status = "rolledback"
 				if v.Deploys[i].Reason == "" {
 					v.Deploys[i].Reason = p.Reason

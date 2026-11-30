@@ -208,13 +208,14 @@ func (s *Server) tagUnit(w http.ResponseWriter, r *http.Request, c reqCtx) error
 
 type orchUnit struct {
 	store.Unit
-	Head   string        `json:"head"`
-	Tag    string        `json:"tag"` // HEAD 上的 tag；空 = 未进池
-	Digest string        `json:"digest"`
-	Binary bool          `json:"binary"`
-	Ready  bool          `json:"ready"`
-	Reason string        `json:"reason,omitempty"`
-	Gates  []domain.Gate `json:"gates"`
+	Head       string        `json:"head"`
+	Tag        string        `json:"tag"` // HEAD 上的 tag；空 = 未进池
+	Digest     string        `json:"digest"`
+	Binary     bool          `json:"binary"`
+	SITBackend string        `json:"sitBackend,omitempty"`
+	Ready      bool          `json:"ready"`
+	Reason     string        `json:"reason,omitempty"`
+	Gates      []domain.Gate `json:"gates"`
 }
 
 type orchView struct {
@@ -258,6 +259,9 @@ func (s *Server) orch(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 			return err
 		}
 		ou := orchUnit{Unit: u}
+		if s.gitLabSIT != nil && s.gitLabSIT.unit == u.ID {
+			ou.SITBackend = "gitlab"
+		}
 		if len(v.Commits) > 0 {
 			h := v.Commits[0]
 			ou.Head, ou.Tag, ou.Digest = h.No, h.Tag, h.Digest
@@ -298,6 +302,12 @@ func (s *Server) orch(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 			continue
 		}
 		lives[i] = make([]bool, len(b.Units))
+		if b.Remote != nil {
+			if len(b.Units) == 1 {
+				lives[i][0] = b.Units[0].BrowserURL != ""
+			}
+			continue
+		}
 		for j := range b.Units {
 			u := &b.Units[j]
 			if u.URL == "" || u.Status == "rolledback" {
@@ -435,6 +445,17 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 		}
 	}
 
+	if s.gitLabSIT.includes(in.Env, locked) {
+		if len(locked) != 1 || locked[0].Kind != "pbc" || !locked[0].Binary || locked[0].Execution != nil {
+			return fmt.Errorf("%w：远端 SIT 当前每批仅支持一个 Go PBC", errBadRequest)
+		}
+		batch := store.ReleaseBatch{Proj: proj, Env: in.Env, Mode: in.Mode, Units: locked, By: string(c.Role), At: stampNow()}
+		if err := s.recordGitLabRelease(r, c.Role, &batch, ""); err != nil {
+			return err
+		}
+		writeJSON(w, http.StatusAccepted, s.releaseBatchView(r, batch, byID))
+		return nil
+	}
 	if s.Pipe == nil {
 		return fmt.Errorf("执行侧未接入，无法发布")
 	}
@@ -451,19 +472,16 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	// 以前是先部署、全部成功后才写批次：中途失败时前面几条 deploy.succeeded 已经落进单元账本，
 	// 却没有任何批次引用它们，进程又被收回——账本上留下一串「success 的死地址」，而且只会累加。
 	// 现在失败也有记录：已起的进程逐个收回，每个都补一条 deploy.rolledback，再补一条 release.batch.failed。
-	id := s.nextBatchID(r.Context(), proj)
 	b := store.ReleaseBatch{
-		ID: id, Proj: proj, Env: in.Env, Mode: in.Mode, Units: locked,
+		Proj: proj, Env: in.Env, Mode: in.Mode, Units: locked,
 		By: string(c.Role), At: stampNow(), Status: "active",
 	}
 	// 批次在公共账本里：单元自己的账本也要先存在（失败的单元同样要有撤销事实可落）。
 	rel := s.sharedLog()
-	if err := rel.Ensure(r.Context(), releasesLog); err != nil {
+	if err := s.recordReleaseBatch(r.Context(), &b); err != nil {
 		return err
 	}
-	if _, err := rel.Append(r.Context(), releasesLog, store.FactReleaseBatch, string(c.Role), b); err != nil {
-		return err
-	}
+	id := b.ID
 	// fail 收尾一次失败：停进程、逐条撤销已落的部署事实、把批次标成 failed，然后把原因报给调用方。
 	fail := func(reason string) error {
 		for i := range b.Units {
@@ -485,7 +503,7 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 			l.Status = "rolledback"
 		}
 		if _, err := rel.Append(r.Context(), releasesLog, store.FactReleaseFailed, string(c.Role),
-			map[string]any{"id": id, "reason": reason, "at": stampNow()}); err != nil {
+			map[string]any{"id": id, "proj": proj, "reason": reason, "at": stampNow()}); err != nil {
 			slog.Warn("批次失败事实没落账", "batch", id, "err", err)
 		}
 		s.publish("releases", "release.batch.failed", map[string]any{"id": id, "proj": proj})
@@ -522,7 +540,7 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 			return fail("部署 " + l.Name + " 已起进程，但部署事实没落进账本：" + err.Error())
 		}
 		if _, err := rel.Append(r.Context(), releasesLog, store.FactReleaseProgress, string(c.Role),
-			map[string]any{"id": id, "unit": l.ID, "url": out.URL, "runtimeId": out.RuntimeID, "at": stampNow()}); err != nil {
+			map[string]any{"id": id, "proj": proj, "unit": l.ID, "url": out.URL, "runtimeId": out.RuntimeID, "at": stampNow()}); err != nil {
 			// progress 只是「这一批已经上到第几个」，丢了不影响真相（部署事实 + 批次都在）；
 			// 但账本不全会让人以为没上，宁可让发布失败、由人决定重发。
 			return fail("部署事实已落账，但批次进度没记上：" + err.Error())
@@ -578,6 +596,17 @@ func (s *Server) rollback(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 	if b == nil {
 		return fmt.Errorf("%w：批次 %s 不存在", errNotFound, in.ID)
 	}
+	if b.Remote != nil {
+		if !s.gitLabSIT.matches(*b) || b.Status != "active" {
+			return fmt.Errorf("%w：此远端批次当前无法回滚", errBadRequest)
+		}
+		batch := store.ReleaseBatch{Proj: proj, Env: b.Env, Mode: b.Mode, By: string(c.Role), At: stampNow()}
+		if err := s.recordGitLabRelease(r, c.Role, &batch, b.ID); err != nil {
+			return err
+		}
+		writeJSON(w, http.StatusAccepted, batch)
+		return nil
+	}
 	if b.Status == "rolledback" {
 		return fmt.Errorf("%w：批次 %s 已经回滚过", errBadRequest, in.ID)
 	}
@@ -627,22 +656,26 @@ func (s *Server) rollback(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 func (s *Server) recordReleaseBatch(ctx context.Context, batch *store.ReleaseBatch) error {
 	s.releaseMu.Lock()
 	defer s.releaseMu.Unlock()
-	batch.ID = s.nextBatchID(ctx, batch.Proj)
 	rel := s.sharedLog()
 	if err := rel.Ensure(ctx, releasesLog); err != nil {
 		return err
 	}
-	_, err := rel.Append(ctx, releasesLog, store.FactReleaseBatch, batch.By, *batch)
+	view, err := s.loadReleases(ctx)
+	if err != nil {
+		return err
+	}
+	batch.ID = s.nextBatchID(ctx, batch.Proj)
+	_, err = rel.Append(ctx, releasesLog, store.FactReleaseBatch, batch.By, *batch, store.AppendCondition{AfterSeq: view.Seq})
 	return err
 }
 
 // nextBatchID 生成 REL-YYYYMMDD-NN：同一项目当天按顺序编号。调用方必须已持有 releaseMu。
 func (s *Server) nextBatchID(ctx context.Context, proj string) string {
 	day := time.Now().Format("20060102")
-	rv, err := s.loadReleases(ctx)
+	view, err := s.loadReleases(ctx)
 	max := 0
 	if err == nil {
-		for _, b := range rv.Batches {
+		for _, b := range view.Batches {
 			if b.Proj != proj {
 				continue
 			}

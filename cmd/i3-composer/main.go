@@ -117,6 +117,9 @@ func run() error {
 	log := store.New(dc, stateSt, ledger)
 
 	srv := bff.NewServer(log, dc, bff.NewSessions([]byte(sessKey)), wfComp)
+	if err := srv.ConfigureGitLabSIT(); err != nil {
+		return err
+	}
 	srv.PrototypeRenderSocket = os.Getenv("PROTOTYPE_RENDER_SOCKET")
 	srv.WebDir = webDir
 	srv.WfName = wfName
@@ -239,6 +242,7 @@ func run() error {
 	// 每一次事实落链（包括 workflow activity 写的）都通知 SSE：前端收到后重拉全量投影。
 	// 这样「页面自动推进」不依赖某个 handler 是否记得调 publish。
 	log.Notify = srv.NotifyChange
+	go srv.RunGitLabSIT(ctx)
 	hs := &http.Server{
 		Addr: addr,
 		// CORS 只对 CORS_ORIGINS 里显式列出的来源放行；默认空 = 不发 CORS 头（#42）。

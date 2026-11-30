@@ -29,6 +29,15 @@ func (s *Server) releaseBatchView(r *http.Request, batch store.ReleaseBatch, uni
 	view := releaseBatchView{ReleaseBatch: batch, Units: make([]releaseUnitView, 0, len(batch.Units))}
 	for _, unit := range batch.Units {
 		entry := releaseUnitView{ReleaseUnit: unit}
+		if batch.Remote != nil {
+			if s.gitLabSIT.matches(batch) && batch.Status == "active" && remoteSITHealthy(r.Context(), batch.Remote.PublicURL, unit.ID, unit.Commit) {
+				entry.BrowserURL = batch.Remote.PublicURL
+			} else if batch.Status == "active" {
+				entry.BrowserReason = "远端地址未通过本批提交的健康检查"
+			}
+			view.Units = append(view.Units, entry)
+			continue
+		}
 		instance, _, alive := s.releaseUnitRuntime(batch, unit)
 		path := "/api/projects/" + url.PathEscape(batch.Proj) + "/releases/" +
 			url.PathEscape(batch.ID) + "/units/" + url.PathEscape(unit.ID)
