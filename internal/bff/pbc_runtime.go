@@ -259,6 +259,12 @@ func (s *Server) openPBCRuntime(w http.ResponseWriter, r *http.Request, access p
 	if !runtimeHasPage(r.Context(), target) {
 		return fmt.Errorf("%w：运行实例已启动，但未提供可打开的 HTML 首页", errNotFound)
 	}
+	// 工作台先用 HEAD 检查实际入口，失败时可在原页提示。只有导航才签发跳转凭证。
+	if r.Method == http.MethodHead {
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	}
 	access.Commit, access.Digest, access.RuntimeID = instance.Commit, instance.Digest, instance.RuntimeID
 	access.Host = label + pbcRuntimeSuffix + port
 	entry := url.URL{Scheme: "http", Host: access.Host, Path: pbcRuntimeStart,
