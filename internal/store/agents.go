@@ -20,12 +20,13 @@ import (
 
 // Unit 是一个交付单元的登记信息。进度（head/tags）由各自的 PBC 日志给出。
 type Unit struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Code    string `json:"code"`
-	Kind    string `json:"kind"`
-	AgentID string `json:"agentId,omitempty"`
-	Profile string `json:"profile,omitempty"`
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	Code           string `json:"code"`
+	Kind           string `json:"kind"`
+	AgentID        string `json:"agentId,omitempty"`
+	Profile        string `json:"profile,omitempty"`
+	Responsibility string `json:"responsibility,omitempty"`
 	// Proj 是所属项目（v2.7 起交付单元挂在项目下，不再是全局列表）。
 	// 老账本里没有这个字段的单元归入 DefaultProject。
 	Proj string `json:"proj,omitempty"`

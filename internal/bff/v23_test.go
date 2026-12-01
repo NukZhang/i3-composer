@@ -1,11 +1,15 @@
 package bff
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/zhangkun/i3-composer/internal/dapr"
 	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/store"
 )
@@ -195,6 +199,104 @@ func TestCreateUnitRequiresPbcActAndAgentRef(t *testing.T) {
 		map[string]any{"id": "x1", "name": "又一个", "kind": "pbc"}, RolePA)
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("重复单元应 400，实际 %d", resp.StatusCode)
+	}
+}
+
+func TestProjectPBCNameAndResponsibility(t *testing.T) {
+	h := newHarness(t)
+	createProject := func(name string) string {
+		t.Helper()
+		resp, result := h.do(t, http.MethodPost, "/api/projects", map[string]any{"name": name}, RolePA)
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("创建项目：%d %v", resp.StatusCode, result)
+		}
+		return result["id"].(string)
+	}
+	firstProject := createProject("甲项目")
+	secondProject := createProject("乙项目")
+	const name = "库存 PBC"
+	const responsibility = "管理库存变更"
+	createPBC := func(project, id string) (*http.Response, map[string]any) {
+		t.Helper()
+		return h.do(t, http.MethodPost, "/api/units", map[string]any{
+			"proj": project, "kind": "pbc", "id": id, "name": name, "responsibility": responsibility,
+		}, RolePA)
+	}
+
+	resp, first := createPBC(firstProject, "")
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("填写名称和职责应生成编号：%d %v", resp.StatusCode, first)
+	}
+	firstID, _ := first["id"].(string)
+	if !unitIDRe.MatchString(firstID) {
+		t.Fatalf("生成的编号无效：%q", firstID)
+	}
+
+	resp, duplicate := createPBC(firstProject, "duplicate-pbc")
+	if resp.StatusCode != http.StatusConflict || !strings.Contains(duplicate["error"].(string), name) {
+		t.Fatalf("同项目同名应返回名称冲突：%d %v", resp.StatusCode, duplicate)
+	}
+	if facts, err := h.st.Load(t.Context(), "duplicate-pbc"); err != nil || len(facts) != 0 {
+		t.Fatalf("同名被拒后不得创建单元账本：%v %v", facts, err)
+	}
+
+	resp, second := createPBC(secondProject, "")
+	if resp.StatusCode != http.StatusCreated || second["id"] == firstID {
+		t.Fatalf("跨项目应允许同名且编号不同：%d %v", resp.StatusCode, second)
+	}
+	facts, err := h.st.Load(t.Context(), unitsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := store.ProjectUnits(facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(view.Units) != 2 {
+		t.Fatalf("只应登记两个 PBC：%+v", view.Units)
+	}
+	for _, u := range view.Units {
+		if u.Name != name || u.Responsibility != responsibility {
+			t.Fatalf("重放应保留已登记的名称和职责：%+v", u)
+		}
+		if (u.ID == firstID && u.Proj != firstProject) || (u.ID == second["id"] && u.Proj != secondProject) {
+			t.Fatalf("重放应保留项目归属：%+v", u)
+		}
+	}
+}
+
+func TestRejectedUnitRegistrationLeavesUnitLedgerUnchanged(t *testing.T) {
+	h := newHarness(t)
+	registerUnit(t, h.st, "fee")
+	// 在推进登记表 head 时失败，模拟登记尚未生效的提交。
+	sidecar := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/v1.0/state/fake" {
+			req, err := io.ReadAll(r.Body)
+			if err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if bytes.Contains(req, []byte(`"key":"log:units:head"`)) {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(req))
+		}
+		h.fake.ServeHTTP(w, r)
+	}))
+	defer sidecar.Close()
+	d := dapr.New(sidecar.URL)
+	app := httptest.NewServer(NewServer(store.New(d, "fake"), d, NewSessions([]byte("test-key")), "dapr").Handler())
+	defer app.Close()
+	resp, result := h.doOn(t, app, http.MethodPost, "/api/units", map[string]string{
+		"id": "denied-pbc", "name": "登记未生效",
+	}, RolePA)
+	if resp.StatusCode < http.StatusBadRequest {
+		t.Fatalf("登记失败不得返回成功：%d %v", resp.StatusCode, result)
+	}
+	facts, err := h.st.Load(t.Context(), "denied-pbc")
+	if err != nil || len(facts) != 0 {
+		t.Fatalf("登记未生效时不得写单元事实：%v %v", facts, err)
 	}
 }
 
@@ -450,12 +552,36 @@ func seedCommit(t *testing.T, st *store.Store, pbc string) {
 	}
 }
 
+func TestSaveDraftRequiresSelectedRegisteredUnit(t *testing.T) {
+	h := newHarness(t)
+	registerUnit(t, h.st, "fee")
+	for _, tc := range []struct {
+		path string
+		want int
+	}{
+		{"/api/artifacts", http.StatusBadRequest},
+		{"/api/artifacts?pbc=unknown", http.StatusNotFound},
+	} {
+		resp, result := h.do(t, http.MethodPost, tc.path,
+			map[string]string{"artifact": "prd", "text": "# 不应保存"}, RoleBA)
+		if resp.StatusCode != tc.want {
+			t.Errorf("%s 应返回 %d，实际 %d %v", tc.path, tc.want, resp.StatusCode, result)
+		}
+	}
+	for _, id := range []string{"fee", "unknown"} {
+		facts, err := h.st.Load(t.Context(), id)
+		if err != nil || len(facts) != 0 {
+			t.Errorf("拒绝写入时 %s 账本应保持为空：%v %v", id, facts, err)
+		}
+	}
+}
+
 func TestSaveDraftCreatesNewVersionWithContent(t *testing.T) {
 	h := newHarness(t)
 	registerUnit(t, h.st, "fee") // #43：/api/state 只认登记过的单元
 	seedCommit(t, h.st, "fee")   // v1.0.1 全树 accepted
 	// BA 写 PRD：允许。
-	resp, out := h.do(t, http.MethodPost, "/api/artifacts",
+	resp, out := h.do(t, http.MethodPost, "/api/artifacts?pbc=fee",
 		map[string]any{"artifact": "prd", "text": "# 新需求", "note": "补 §4"}, RoleBA)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("BA 存 PRD 应 201，实际 %d %v", resp.StatusCode, out)
@@ -464,13 +590,13 @@ func TestSaveDraftCreatesNewVersionWithContent(t *testing.T) {
 		t.Fatalf("新草稿应是 1.0.2，实际 %v", out["version"])
 	}
 	// DA 写 PRD：拒绝（没有产品侧动作）。
-	resp, _ = h.do(t, http.MethodPost, "/api/artifacts",
+	resp, _ = h.do(t, http.MethodPost, "/api/artifacts?pbc=fee",
 		map[string]any{"artifact": "prd", "text": "# x"}, RoleDA)
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("DA 存 PRD 应 403，实际 %d", resp.StatusCode)
 	}
 	// 空内容：拒绝。
-	resp, _ = h.do(t, http.MethodPost, "/api/artifacts",
+	resp, _ = h.do(t, http.MethodPost, "/api/artifacts?pbc=fee",
 		map[string]any{"artifact": "prd", "text": "  "}, RoleBA)
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("空内容应 400，实际 %d", resp.StatusCode)
@@ -486,13 +612,14 @@ func TestSaveDraftCreatesNewVersionWithContent(t *testing.T) {
 
 func TestSaveCodeDraftKeepsFiles(t *testing.T) {
 	h := newHarness(t)
+	registerUnit(t, h.st, "fee")
 	seedCommit(t, h.st, "fee")
-	resp, out := h.do(t, http.MethodPost, "/api/artifacts",
+	resp, out := h.do(t, http.MethodPost, "/api/artifacts?pbc=fee",
 		map[string]any{"artifact": "code", "files": map[string]string{"a.go": "package a"}}, RoleDA)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("DA 存代码草稿应 201，实际 %d %v", resp.StatusCode, out)
 	}
-	resp, _ = h.do(t, http.MethodPost, "/api/artifacts",
+	resp, _ = h.do(t, http.MethodPost, "/api/artifacts?pbc=fee",
 		map[string]any{"artifact": "code"}, RoleDA)
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("没有 files 应 400，实际 %d", resp.StatusCode)
