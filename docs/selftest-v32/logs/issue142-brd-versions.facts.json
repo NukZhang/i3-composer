@@ -1,0 +1,31 @@
+[
+  {
+    "actor": "BA",
+    "at": "2026-12-01T04:05:23Z",
+    "payload": {
+      "at": "12-01 04:05",
+      "by": "BA",
+      "file": "需求原件.markdown",
+      "note": "上传 Markdown",
+      "proj": "peb01",
+      "st": "draft",
+      "v": "v0.1"
+    },
+    "seq": 8,
+    "type": "brd.saved"
+  },
+  {
+    "actor": "BA",
+    "at": "2026-12-01T04:05:23Z",
+    "payload": {
+      "at": "12-01 04:05",
+      "by": "BA",
+      "note": "  手填说明  ",
+      "proj": "peb01",
+      "st": "draft",
+      "v": "v0.2"
+    },
+    "seq": 9,
+    "type": "brd.saved"
+  }
+]

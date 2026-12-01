@@ -31,8 +31,9 @@ type Unit struct {
 	// 老账本里没有这个字段的单元归入 DefaultProject。
 	Proj string `json:"proj,omitempty"`
 	// RegistrySeq 绑定作废请求与这一版登记，避免延迟写入误伤重登后的单元。
-	RegistrySeq  int  `json:"registrySeq,omitempty"`
-	Reregistered bool `json:"-"`
+	RegistrySeq   int  `json:"registrySeq,omitempty"`
+	Reregistered  bool `json:"-"`
+	ScopeStartSeq int  `json:"-"`
 }
 
 // UnitsView 是 units 日志的投影。
@@ -44,12 +45,15 @@ type UnitsView struct {
 
 // BRDVersion 是项目级 BRD 的一次保存。
 type BRDVersion struct {
-	V    string `json:"v"`
-	At   string `json:"at"`
-	By   string `json:"by"`
-	St   string `json:"st"`
-	Note string `json:"note"`
-	Text string `json:"text,omitempty"`
+	V        string `json:"v"`
+	At       string `json:"at"`
+	By       string `json:"by"`
+	St       string `json:"st"`
+	Note     string `json:"note"`
+	Text     string `json:"text,omitempty"`
+	File     string `json:"file,omitempty"`
+	Original string `json:"-"`
+	Seq      int    `json:"-"`
 }
 
 // BRDView 是 BRD 的版本线。Text 只在最新一版上返回，避免每次全量。
@@ -93,13 +97,18 @@ func ProjectUnits(facts []Fact) (*UnitsView, error) {
 				for i := range v.Units {
 					if v.Units[i].ID == u.ID {
 						u.Reregistered = v.Units[i].Reregistered
+						u.withPriorScope(v.Units[i])
 						v.Units[i] = u
 					}
 				}
 				continue
 			}
 			seen[u.ID] = true
-			_, u.Reregistered = v.Removed[u.ID]
+			previous, removed := v.Removed[u.ID]
+			u.Reregistered = removed
+			if removed {
+				u.withPriorScope(previous)
+			}
 			delete(v.Removed, u.ID)
 			v.Units = append(v.Units, u)
 
@@ -125,6 +134,14 @@ func ProjectUnits(facts []Fact) (*UnitsView, error) {
 	return v, nil
 }
 
+// 同一项目复登会保留原账本。只有归属改变才需要划定新旧制品的范围。
+func (u *Unit) withPriorScope(previous Unit) {
+	u.ScopeStartSeq = previous.ScopeStartSeq
+	if u.Proj != previous.Proj || u.Kind != previous.Kind {
+		u.ScopeStartSeq = u.RegistrySeq
+	}
+}
+
 // ProjectBRD 重放某个项目的 BRD 版本线。
 //
 // v2.7 起 BRD 挂在项目上：同一条 units 日志里按 payload 的 proj 过滤。
@@ -139,13 +156,9 @@ func ProjectBRD(facts []Fact, proj string) (*BRDView, error) {
 			continue
 		}
 		var p struct {
-			Proj string `json:"proj"`
-			V    string `json:"v"`
-			At   string `json:"at"`
-			By   string `json:"by"`
-			St   string `json:"st"`
-			Note string `json:"note"`
-			Text string `json:"text"`
+			Proj       string `json:"proj"`
+			TextBase64 []byte `json:"textBase64"`
+			BRDVersion
 		}
 		if err := json.Unmarshal(f.Payload, &p); err != nil {
 			return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
@@ -168,7 +181,16 @@ func ProjectBRD(facts []Fact, proj string) (*BRDView, error) {
 				}
 			}
 		}
-		v.Vers = append(v.Vers, BRDVersion{V: p.V, At: p.At, By: p.By, St: p.St, Note: p.Note, Text: p.Text})
+		if p.TextBase64 != nil {
+			p.Text = string(p.TextBase64)
+			if p.File != "" {
+				// BOM 只从编辑正文移除，下载的原件仍逐字节等于上传内容。
+				p.Original = p.Text
+				p.Text = strings.TrimPrefix(p.Text, "\ufeff")
+			}
+		}
+		p.Seq = f.Seq
+		v.Vers = append(v.Vers, p.BRDVersion)
 		if p.Text != "" {
 			v.Text = p.Text
 			v.Words = len([]rune(p.Text))

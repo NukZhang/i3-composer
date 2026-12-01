@@ -238,7 +238,7 @@ func (s *Server) startBRD(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 
 // startBRDFor 写一版 0.1 的空白模板。已有 BRD 就不重复建。
 func (s *Server) startBRDFor(ctx context.Context, proj, name, by string) (string, error) {
-	return s.appendBRDDraft(ctx, proj, by, "新建 BRD：空白模板", brdTemplate(name), true)
+	return s.appendBRDDraft(ctx, proj, by, brdDraft{Note: "新建 BRD：空白模板", Text: brdTemplate(name)}, true)
 }
 
 // brdTemplate 是新项目 BRD 的骨架。

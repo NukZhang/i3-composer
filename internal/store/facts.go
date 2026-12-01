@@ -20,6 +20,7 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -255,12 +256,28 @@ type PendingFact struct {
 }
 
 var ErrSnapshotChanged = errors.New("store: 账本自读入后已更新")
+var ErrGuardCommitUnknown = errors.New("store: 无法确认跨账本追加结果")
 
 // AppendCondition 将本次写入绑定到用于判断的账本序号。
 // Before 中的关联事实与最终事实共用一次 head CAS。
 type AppendCondition struct {
 	AfterSeq int
 	Before   []PendingFact
+	Guard    *AppendGuard
+}
+
+// AppendGuard 将另一条账本参与的判断也绑定到读取时的序号。
+// ProofType 记录本次事实的精确身份，兼容可能只执行成功一侧 CAS 的状态组件。
+type AppendGuard struct {
+	Ledger    string
+	AfterSeq  int
+	ProofType string
+}
+
+type AppendProof struct {
+	Ledger string `json:"ledger"`
+	Seq    int    `json:"seq"`
+	Hash   string `json:"hash"`
 }
 
 // AppendFor 是「用某个 handler 的账本写某个单元的事实」。
@@ -305,6 +322,9 @@ func (s *Store) AppendOp(ctx context.Context, pbc, opID, typ, actor string, payl
 	case 0:
 		return s.append(ctx, pbc, opID, typ, actor, payload, nil)
 	case 1:
+		if condition[0].Guard != nil && opID != "" {
+			return Fact{}, errors.New("跨账本追加使用独立写入凭据")
+		}
 		return s.append(ctx, pbc, opID, typ, actor, payload, &condition[0])
 	default:
 		return Fact{}, fmt.Errorf("append 只接受一个账本条件")
@@ -341,6 +361,9 @@ func (s *Store) append(ctx context.Context, pbc, opID, typ, actor string, payloa
 				continue
 			}
 			continue
+		}
+		if errors.Is(err, ErrGuardCommitUnknown) {
+			return Fact{}, err
 		}
 		if !errors.Is(err, dapr.ErrConflict) {
 			// 连不上 sidecar 是可恢复的：进程可能比 sidecar 早起来（启动顺序不归我们管），
@@ -402,6 +425,33 @@ func (s *Store) appendOnce(ctx context.Context, pbc, opID, typ, actor string, pa
 		return Fact{}, ErrSnapshotChanged
 	}
 
+	var guard *AppendGuard
+	if condition != nil {
+		guard = condition.Guard
+	}
+	if guard != nil {
+		if guard.Ledger == pbc && guard.AfterSeq != h.Seq {
+			return Fact{}, ErrSnapshotChanged
+		}
+		// Seq、秒级时间和 payload 可以完全相同。两笔尝试各自的半提交不能拼成一个成功。
+		opID = "guarded-attempt/" + rand.Text()
+	}
+	var guardHead head
+	var guardETag string
+	if guard != nil && guard.Ledger != pbc {
+		raw, guardTag, err := s.c.GetState(ctx, s.state, s.headKey(guard.Ledger))
+		if err != nil {
+			return Fact{}, err
+		}
+		if err := json.Unmarshal(raw, &guardHead); err != nil {
+			return Fact{}, fmt.Errorf("读取账本 %s 游标：%w", guard.Ledger, err)
+		}
+		if guardHead.Seq != guard.AfterSeq || guardTag == "" {
+			return Fact{}, ErrSnapshotChanged
+		}
+		guardETag = guardTag
+	}
+
 	for i, data := range before {
 		f, err := s.writeFact(ctx, pbc, "", condition.Before[i].Type, actor, data, h)
 		if err != nil {
@@ -413,15 +463,47 @@ func (s *Store) appendOnce(ctx context.Context, pbc, opID, typ, actor string, pa
 	if err != nil {
 		return Fact{}, err
 	}
-	// 只推进一次 head，关联事实同时对读者可见。
-	if _, err := s.c.SetState(ctx, s.state, s.headKey(pbc),
-		head{Seq: f.Seq, Hash: f.Hash}, etag); err != nil {
-		return Fact{}, err
+	var proof Fact
+	if guardETag == "" {
+		// 只推进一次 head，关联事实同时对读者可见。
+		_, err = s.c.SetState(ctx, s.state, s.headKey(pbc), head{Seq: f.Seq, Hash: f.Hash}, etag)
+	} else {
+		// 两条链都要保留证据。旧版 Redis 事务失败时，另一侧 CAS 仍可能已成功。
+		proofJSON, encodeErr := json.Marshal(AppendProof{Ledger: pbc, Seq: f.Seq, Hash: f.Hash})
+		if encodeErr != nil {
+			return Fact{}, encodeErr
+		}
+		proof, err = s.writeFact(ctx, guard.Ledger, "", guard.ProofType, actor, proofJSON, guardHead)
+		if err != nil {
+			return Fact{}, err
+		}
+		err = s.c.CompareAndSetState(ctx, s.state,
+			dapr.StateCAS{Key: s.headKey(guard.Ledger), Value: head{Seq: proof.Seq, Hash: proof.Hash}, ETag: guardETag},
+			dapr.StateCAS{Key: s.headKey(pbc), Value: head{Seq: f.Seq, Hash: f.Hash}, ETag: etag},
+		)
+	}
+	if err != nil {
+		switch {
+		case guard == nil:
+			return Fact{}, err
+		case errors.Is(err, dapr.ErrConflict):
+			return Fact{}, ErrSnapshotChanged
+		case !dapr.Unreachable(err) && !errors.Is(err, dapr.ErrDown):
+			return Fact{}, err
+		case !s.containsFact(ctx, f) || (proof.Seq > 0 && !s.containsFact(ctx, proof)):
+			// 超时后可能仍在提交。只按本次尝试的双链凭据确认，无法确认就交给调用方刷新。
+			return Fact{}, fmt.Errorf("%w：%v", ErrGuardCommitUnknown, err)
+		}
 	}
 	if s.Notify != nil {
 		s.Notify(pbc)
 	}
 	return f, nil
+}
+
+func (s *Store) containsFact(ctx context.Context, expected Fact) bool {
+	facts, err := s.Load(ctx, expected.PBC)
+	return err == nil && expected.Seq <= len(facts) && facts[expected.Seq-1].Hash == expected.Hash
 }
 
 func (s *Store) writeFact(ctx context.Context, pbc, opID, typ, actor string, payload json.RawMessage, h head) (Fact, error) {

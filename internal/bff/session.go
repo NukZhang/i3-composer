@@ -35,6 +35,7 @@ type Act string
 const (
 	ActBrd         Act = "brd"
 	ActBacklog     Act = "backlog"
+	ActBacklogLock Act = "lockBacklogInputs"
 	ActAcceptAT    Act = "acceptAT"
 	ActPbc         Act = "pbc"
 	ActStore       Act = "store"
@@ -49,7 +50,7 @@ const (
 
 var roleActs = map[Role][]Act{
 	RoleBA: {ActBrd, ActBacklog, ActAcceptAT, ActView},
-	RolePA: {ActPbc, ActStore, ActAcceptProto, ActView},
+	RolePA: {ActPbc, ActStore, ActAcceptProto, ActBacklogLock, ActView},
 	RoleDA: {ActBuild, ActTest, ActDeploy, ActView},
 	RoleSA: {ActConfig, ActTag, ActView},
 }
