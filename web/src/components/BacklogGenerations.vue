@@ -43,6 +43,7 @@ const groups = computed(() => {
   return [
     { title: 'AT 验收用例', entries: fields(draft.value.tests, [
       ['Given', 'given'], ['When', 'when'], ['Then', 'then'], ['关联故事', 'storyIds'],
+      ['类型', 'type'], ['数据需求', 'data'], ['预期结果', 'expected'],
     ]) },
   ].filter(group => group.entries.length);
 });
@@ -233,7 +234,11 @@ async function submit(send) {
       <div v-for="group in groups" :key="group.title" class="draft-group">
         <h5>{{ group.title }}</h5>
         <article v-for="entry in group.entries" :key="entry.id" class="draft-entry">
-          <h6><code>{{ entry.id }}</code> {{ entry.title }}</h6>
+          <h6>
+            <code>{{ entry.id }}</code> {{ entry.title }}
+            <span v-if="entry.manual" class="tag t-warn" title="这条用例无法自动跑，需人工验证，不算自动通过">人工验证</span>
+          </h6>
+          <p v-if="entry.manual && entry.manualReason" class="small muted manual-reason">原因：{{ entry.manualReason }}</p>
           <dl v-if="entry.fields.length" class="draft-fields">
             <template v-for="[label, value] in entry.fields" :key="label">
               <dt>{{ label }}</dt>
@@ -283,6 +288,7 @@ async function submit(send) {
 .draft-entry { border-top: 1px solid var(--line-e); padding: 8px 0 10px; overflow-wrap: anywhere; }
 .draft-entry h6 { margin: 0; font-size: 13px; }
 .draft-entry h6 code, .draft-gaps code { margin-inline-end: 6px; }
+.manual-reason { margin: 4px 0 0; }
 .draft-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; margin: 6px 0; }
 .draft-fields dt { color: var(--tx-7); }
 .draft-fields dd { margin: 0; white-space: pre-wrap; }

@@ -75,11 +75,19 @@ func (s *Server) backlogTasks(w http.ResponseWriter, r *http.Request, c reqCtx) 
 		}
 		tasks = append(tasks, row)
 	}
+	// 验收映射确认：有 Story 完全没有可断言的验收用例就不许确认，
+	// 点名缺哪几条，别让人对着「页面能打开」放行（#157）。
+	unmapped := job.Draft.UnmappedStories()
+	acceptance := struct {
+		Eligible bool     `json:"eligible"`
+		Unmapped []string `json:"unmapped"`
+	}{len(unmapped) == 0, unmapped}
 	writeJSON(w, http.StatusOK, struct {
 		Latest       bool                           `json:"latest"`
 		Confirmation domain.BacklogTaskConfirmation `json:"confirmation"`
+		Acceptance   any                            `json:"acceptance"`
 		Tasks        []backlogTaskView              `json:"tasks"`
-	}{latest, plan.ValidateConfirmation(), tasks})
+	}{latest, plan.ValidateConfirmation(), acceptance, tasks})
 	return nil
 }
 
