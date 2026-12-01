@@ -204,12 +204,13 @@ export const api = {
       body: JSON.stringify({ text }),
     }),
 
-  importPrototype(pbc, file, createdSeq) {
+  importPrototype(pbc, file, createdSeq, delivery = false) {
     const body = new FormData();
     body.append('file', file);
     // 浏览器生成 multipart boundary，不能沿用 JSON 请求头。
     const registration = createdSeq > 0 ? '&createdSeq=' + encodeURIComponent(createdSeq) : '';
-    return request('/api/prototype-imports' + q(pbc) + registration, { method: 'POST', headers: {}, body });
+    const route = delivery ? '/api/prototype-deliveries' : '/api/prototype-imports';
+    return request(route + q(pbc) + registration, { method: 'POST', headers: {}, body });
   },
   addAnnotation: (body, pbc) => request('/api/annotations' + q(pbc), { method: 'POST', body: JSON.stringify(body) }),
   saveDraft: (pbc, body) =>
