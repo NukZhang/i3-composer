@@ -241,9 +241,12 @@ function assertSource(entry, snapshot, kind, startLine, endLine) {
       [first, [2, 1, 1], oldSource],
       [second, [0, 0, 1], newSource],
     ]) {
-      const { draft: body, workers, ...summary } = detail;
+      const { draft: body, workers, progress, ...summary } = detail;
       assert.deepEqual(history.find(job => job.id === detail.id), summary);
       assert.deepEqual([summary.storyCount, summary.taskCount, summary.testCount], [storyCount, taskCount, testCount]);
+      assert.deepEqual(progress.artifacts, [
+        { kind: 'stories', count: storyCount }, { kind: 'tasks', count: taskCount }, { kind: 'tests', count: testCount },
+      ]);
       const lockFact = finalFacts.find(fact => fact.seq === snapshot.seq);
       assert.equal(lockFact.type, 'backlog.inputs.locked');
       assert.equal(lockFact.actor, snapshot.by);
@@ -254,13 +257,21 @@ function assertSource(entry, snapshot, kind, startLine, endLine) {
       assert.equal(sourceFact.payload.t, 'prd');
       assert.equal(sourceFact.payload.v, lockedPRD.version);
       assert.equal(sourceFact.payload.md, lockedPRD.text);
-      const generationFacts = finalFacts.filter(fact => fact.payload?.id === detail.id);
-      assert.deepEqual(generationFacts.map(fact => fact.type), ['backlog.generation.finished', 'backlog.generation.requested']);
-      const [completed, requested] = generationFacts;
+      const generationFacts = finalFacts.filter(fact => fact.payload?.id === detail.id)
+        .sort((left, right) => left.seq - right.seq);
+      assert.deepEqual(generationFacts.map(fact => fact.type), [
+        'backlog.generation.requested',
+        'backlog.generation.progressed', 'backlog.generation.progressed',
+        'backlog.generation.progressed', 'backlog.generation.progressed',
+        'backlog.generation.finished',
+      ]);
+      const requested = generationFacts[0];
+      const completed = generationFacts.at(-1);
+      assert.deepEqual(generationFacts.slice(1, -1).map(fact => fact.payload.stage), ['plan', 'plan', 'checks', 'checks']);
       assert.equal(requested.actor, detail.by);
       assert.deepEqual(requested.payload, {
         id: detail.id, projectId: project, unitId: pbc, registrySeq: snapshot.registrySeq,
-        snapshotSeq: detail.snapshotSeq, snapshotHash: detail.snapshotHash,
+        snapshotSeq: detail.snapshotSeq, snapshotHash: detail.snapshotHash, workflowVersion: 2,
       });
       assert.equal(completed.actor, 'i3-backlog');
       assert.deepEqual(completed.payload.workers, workers);

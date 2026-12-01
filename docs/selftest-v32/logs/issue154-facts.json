@@ -1,0 +1,419 @@
+{
+  "project": "p272f",
+  "unit": "attempts-i154d",
+  "snapshot": {
+    "projectId": "p272f",
+    "unitId": "attempts-i154d",
+    "registrySeq": 8,
+    "pins": [
+      {
+        "kind": "brd",
+        "version": "v0.1",
+        "digest": "sha256:1a88680a0d1506cdc7a0cb0d2ec57b88013955d8e39fe08e06564e8cfa8f484a",
+        "format": "markdown",
+        "sourceSeq": 9,
+        "sourceHash": "sha256:3b2242516155b7f567abb2fe676a68c3a22dbf8a653d01f3a132315ea2294b30"
+      },
+      {
+        "kind": "prd",
+        "version": "1.0.1",
+        "digest": "sha256:b6ac440c0c2aed96c0b867da1c7a97c71011fb64b827673b104b907788f6131c",
+        "format": "markdown",
+        "sourceSeq": 2,
+        "sourceHash": "sha256:32d5272e00f3e7d7fd2d07608c7d9989bec3d1bc680a69b3ea6950a35cbb3fc7"
+      },
+      {
+        "kind": "ad",
+        "version": "1.0.1",
+        "digest": "sha256:177c2a0f46b5ad42fa06af2569316e73bf2489648789ca2643ae105b97df1415",
+        "format": "markdown",
+        "sourceSeq": 4,
+        "sourceHash": "sha256:4e3725387a3e76e372f0565d295b44a773b8e32d3aee8dd57360a3501f98b4cd"
+      },
+      {
+        "kind": "at",
+        "version": "1.0.1",
+        "digest": "sha256:1c59977e13820385daf6db99e4ff54492de954dc3601a1b7d52dc1f843845477",
+        "format": "markdown",
+        "sourceSeq": 3,
+        "sourceHash": "sha256:331ea299bdeff19a052054c52ba9d0810e18b94206a2c1f4fed3d3c71a8ddf5d"
+      },
+      {
+        "kind": "proto",
+        "version": "1.0.1",
+        "digest": "sha256:d0b9697a9c2c03461604499f17fbd21d582b168603785e3d43392476dc75cf29",
+        "format": "html",
+        "sourceSeq": 5,
+        "sourceHash": "sha256:72afb16d1fb18f41754f028dcf7c4ac3cc0b81549627408f566279d148c151c3"
+      }
+    ],
+    "seq": 6,
+    "by": "PA",
+    "at": "2026-12-01T05:54:35Z",
+    "hash": "sha256:ed39ace7d4ff060bf0587a9fac8807b2eb64c78fef0bf0dea615644f5322c985"
+  },
+  "fixedSnapshot": {
+    "projectId": "p272f",
+    "unitId": "attempts-i154d",
+    "registrySeq": 8,
+    "pins": [
+      {
+        "kind": "brd",
+        "version": "v0.1",
+        "digest": "sha256:1a88680a0d1506cdc7a0cb0d2ec57b88013955d8e39fe08e06564e8cfa8f484a",
+        "format": "markdown",
+        "sourceSeq": 9,
+        "sourceHash": "sha256:3b2242516155b7f567abb2fe676a68c3a22dbf8a653d01f3a132315ea2294b30"
+      },
+      {
+        "kind": "prd",
+        "version": "1.0.2",
+        "digest": "sha256:56cb799079d03bd32f52bbcadd4c8a084dc12fea7e59af346aab28ad1d11ab6d",
+        "format": "markdown",
+        "sourceSeq": 13,
+        "sourceHash": "sha256:2c863345c80b5ddee166d529f9481233967513a025a419fa8c645b110791c73d"
+      },
+      {
+        "kind": "ad",
+        "version": "1.0.1",
+        "digest": "sha256:177c2a0f46b5ad42fa06af2569316e73bf2489648789ca2643ae105b97df1415",
+        "format": "markdown",
+        "sourceSeq": 4,
+        "sourceHash": "sha256:4e3725387a3e76e372f0565d295b44a773b8e32d3aee8dd57360a3501f98b4cd"
+      },
+      {
+        "kind": "at",
+        "version": "1.0.1",
+        "digest": "sha256:1c59977e13820385daf6db99e4ff54492de954dc3601a1b7d52dc1f843845477",
+        "format": "markdown",
+        "sourceSeq": 3,
+        "sourceHash": "sha256:331ea299bdeff19a052054c52ba9d0810e18b94206a2c1f4fed3d3c71a8ddf5d"
+      },
+      {
+        "kind": "proto",
+        "version": "1.0.1",
+        "digest": "sha256:d0b9697a9c2c03461604499f17fbd21d582b168603785e3d43392476dc75cf29",
+        "format": "html",
+        "sourceSeq": 5,
+        "sourceHash": "sha256:72afb16d1fb18f41754f028dcf7c4ac3cc0b81549627408f566279d148c151c3"
+      }
+    ],
+    "seq": 14,
+    "by": "PA",
+    "at": "2026-12-01T05:54:41Z",
+    "hash": "sha256:d9ef3107601b61ef81fdfad6817eaf5b4090671691bddd84369bacea04147f2d"
+  },
+  "original": {
+    "id": "backlog_attempts_i154d_6_3f1cb3cd199a41830a433ed5",
+    "rootId": "backlog_attempts_i154d_6_3f1cb3cd199a41830a433ed5",
+    "attempt": 1,
+    "canRetry": true,
+    "startedAt": "2026-12-01T05:54:35Z",
+    "snapshotSeq": 6,
+    "snapshotHash": "sha256:ed39ace7d4ff060bf0587a9fac8807b2eb64c78fef0bf0dea615644f5322c985",
+    "status": "failed",
+    "by": "PA",
+    "at": "2026-12-01T05:54:35Z",
+    "storyCount": 0,
+    "taskCount": 0,
+    "testCount": 0,
+    "error": "锁定的 PRD 中有重复的 Story 编号（第 7 行）",
+    "progress": {
+      "stage": "plan",
+      "agent": "PA",
+      "startedAt": "2026-12-01T05:54:35Z",
+      "artifacts": []
+    },
+    "failure": {
+      "stage": "plan",
+      "reason": "锁定的 PRD 中有重复的 Story 编号（第 7 行）",
+      "executionId": "backlog_attempts_i154d_6_3f1cb3cd199a41830a433ed5"
+    }
+  },
+  "repeatedFailure": {
+    "id": "backlog_attempts_i154d_6_3f1cb3cd199a41830a433ed5_a2",
+    "rootId": "backlog_attempts_i154d_6_3f1cb3cd199a41830a433ed5",
+    "attempt": 2,
+    "retryOf": "backlog_attempts_i154d_6_3f1cb3cd199a41830a433ed5",
+    "canRetry": true,
+    "startedAt": "2026-12-01T05:54:38Z",
+    "snapshotSeq": 6,
+    "snapshotHash": "sha256:ed39ace7d4ff060bf0587a9fac8807b2eb64c78fef0bf0dea615644f5322c985",
+    "status": "failed",
+    "by": "PA",
+    "at": "2026-12-01T05:54:38Z",
+    "storyCount": 0,
+    "taskCount": 0,
+    "testCount": 0,
+    "error": "锁定的 PRD 中有重复的 Story 编号（第 7 行）",
+    "progress": {
+      "stage": "plan",
+      "agent": "PA",
+      "startedAt": "2026-12-01T05:54:38Z",
+      "artifacts": []
+    },
+    "failure": {
+      "stage": "plan",
+      "reason": "锁定的 PRD 中有重复的 Story 编号（第 7 行）",
+      "executionId": "backlog_attempts_i154d_6_3f1cb3cd199a41830a433ed5_a2"
+    }
+  },
+  "success": {
+    "id": "backlog_attempts_i154d_14_5dfc4b5e163ed7436367df23",
+    "rootId": "backlog_attempts_i154d_14_5dfc4b5e163ed7436367df23",
+    "attempt": 1,
+    "canRetry": false,
+    "startedAt": "2026-12-01T05:54:41Z",
+    "snapshotSeq": 14,
+    "snapshotHash": "sha256:d9ef3107601b61ef81fdfad6817eaf5b4090671691bddd84369bacea04147f2d",
+    "status": "generated",
+    "by": "PA",
+    "at": "2026-12-01T05:54:41Z",
+    "storyCount": 1,
+    "taskCount": 1,
+    "testCount": 1,
+    "draft": {
+      "stories": [
+        {
+          "id": "US-001",
+          "title": "登记领料",
+          "role": "仓管员",
+          "capability": "登记领料",
+          "value": "追踪库存",
+          "priority": "",
+          "status": "draft",
+          "sources": [
+            {
+              "kind": "prd",
+              "version": "1.0.2",
+              "digest": "sha256:56cb799079d03bd32f52bbcadd4c8a084dc12fea7e59af346aab28ad1d11ab6d",
+              "sourceSeq": 13,
+              "startLine": 2,
+              "endLine": 4
+            }
+          ],
+          "acceptanceIds": [
+            "AC-001"
+          ],
+          "dependsOn": []
+        }
+      ],
+      "tasks": [
+        {
+          "id": "US-001-T1",
+          "storyId": "US-001",
+          "title": "校验领料单",
+          "owner": "",
+          "sources": [
+            {
+              "kind": "prd",
+              "version": "1.0.2",
+              "digest": "sha256:56cb799079d03bd32f52bbcadd4c8a084dc12fea7e59af346aab28ad1d11ab6d",
+              "sourceSeq": 13,
+              "startLine": 5,
+              "endLine": 5
+            }
+          ]
+        }
+      ],
+      "emptyReason": "",
+      "tests": [
+        {
+          "id": "AC-001",
+          "title": "登记成功",
+          "given": "仓库已有领料单",
+          "when": "仓管员登记领料",
+          "then": "系统保存领料记录",
+          "storyIds": [
+            "US-001"
+          ],
+          "sources": [
+            {
+              "kind": "at",
+              "version": "1.0.1",
+              "digest": "sha256:1c59977e13820385daf6db99e4ff54492de954dc3601a1b7d52dc1f843845477",
+              "sourceSeq": 3,
+              "startLine": 2,
+              "endLine": 6
+            },
+            {
+              "kind": "prd",
+              "version": "1.0.2",
+              "digest": "sha256:56cb799079d03bd32f52bbcadd4c8a084dc12fea7e59af346aab28ad1d11ab6d",
+              "sourceSeq": 13,
+              "startLine": 4,
+              "endLine": 4
+            }
+          ]
+        }
+      ],
+      "gaps": []
+    },
+    "workers": [
+      "PA",
+      "DA"
+    ],
+    "progress": {
+      "stage": "checks",
+      "agent": "DA",
+      "startedAt": "2026-12-01T05:54:41Z",
+      "artifacts": [
+        {
+          "kind": "stories",
+          "count": 1
+        },
+        {
+          "kind": "tasks",
+          "count": 1
+        },
+        {
+          "kind": "tests",
+          "count": 1
+        }
+      ]
+    }
+  },
+  "generationFacts": [
+    {
+      "actor": "PA",
+      "at": "2026-12-01T05:54:35Z",
+      "payload": {
+        "id": "backlog_attempts_i154d_6_3f1cb3cd199a41830a433ed5",
+        "projectId": "p272f",
+        "registrySeq": 8,
+        "snapshotHash": "sha256:ed39ace7d4ff060bf0587a9fac8807b2eb64c78fef0bf0dea615644f5322c985",
+        "snapshotSeq": 6,
+        "unitId": "attempts-i154d",
+        "workflowVersion": 2
+      },
+      "seq": 7,
+      "type": "backlog.generation.requested"
+    },
+    {
+      "actor": "i3-backlog",
+      "at": "2026-12-01T05:54:35Z",
+      "payload": {
+        "id": "backlog_attempts_i154d_6_3f1cb3cd199a41830a433ed5",
+        "stage": "plan"
+      },
+      "seq": 8,
+      "type": "backlog.generation.progressed"
+    },
+    {
+      "actor": "i3-backlog",
+      "at": "2026-12-01T05:54:35Z",
+      "payload": {
+        "error": "锁定的 PRD 中有重复的 Story 编号（第 7 行）",
+        "id": "backlog_attempts_i154d_6_3f1cb3cd199a41830a433ed5",
+        "stage": "plan"
+      },
+      "seq": 9,
+      "type": "backlog.generation.finished"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T05:54:38Z",
+      "payload": {
+        "id": "backlog_attempts_i154d_6_3f1cb3cd199a41830a433ed5_a2",
+        "projectId": "p272f",
+        "registrySeq": 8,
+        "retryOf": "backlog_attempts_i154d_6_3f1cb3cd199a41830a433ed5",
+        "snapshotHash": "sha256:ed39ace7d4ff060bf0587a9fac8807b2eb64c78fef0bf0dea615644f5322c985",
+        "snapshotSeq": 6,
+        "unitId": "attempts-i154d",
+        "workflowVersion": 2
+      },
+      "seq": 10,
+      "type": "backlog.generation.requested"
+    },
+    {
+      "actor": "i3-backlog",
+      "at": "2026-12-01T05:54:38Z",
+      "payload": {
+        "id": "backlog_attempts_i154d_6_3f1cb3cd199a41830a433ed5_a2",
+        "stage": "plan"
+      },
+      "seq": 11,
+      "type": "backlog.generation.progressed"
+    },
+    {
+      "actor": "i3-backlog",
+      "at": "2026-12-01T05:54:38Z",
+      "payload": {
+        "error": "锁定的 PRD 中有重复的 Story 编号（第 7 行）",
+        "id": "backlog_attempts_i154d_6_3f1cb3cd199a41830a433ed5_a2",
+        "stage": "plan"
+      },
+      "seq": 12,
+      "type": "backlog.generation.finished"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T05:54:41Z",
+      "payload": {
+        "id": "backlog_attempts_i154d_14_5dfc4b5e163ed7436367df23",
+        "projectId": "p272f",
+        "registrySeq": 8,
+        "snapshotHash": "sha256:d9ef3107601b61ef81fdfad6817eaf5b4090671691bddd84369bacea04147f2d",
+        "snapshotSeq": 14,
+        "unitId": "attempts-i154d",
+        "workflowVersion": 2
+      },
+      "seq": 15,
+      "type": "backlog.generation.requested"
+    },
+    {
+      "actor": "i3-backlog",
+      "at": "2026-12-01T05:54:41Z",
+      "payload": {
+        "id": "backlog_attempts_i154d_14_5dfc4b5e163ed7436367df23",
+        "stage": "plan"
+      },
+      "seq": 16,
+      "type": "backlog.generation.progressed"
+    },
+    {
+      "actor": "i3-backlog",
+      "at": "2026-12-01T05:54:41Z",
+      "payload": {
+        "id": "backlog_attempts_i154d_14_5dfc4b5e163ed7436367df23",
+        "stage": "plan"
+      },
+      "seq": 17,
+      "type": "backlog.generation.progressed"
+    },
+    {
+      "actor": "i3-backlog",
+      "at": "2026-12-01T05:54:41Z",
+      "payload": {
+        "id": "backlog_attempts_i154d_14_5dfc4b5e163ed7436367df23",
+        "stage": "checks"
+      },
+      "seq": 18,
+      "type": "backlog.generation.progressed"
+    },
+    {
+      "actor": "i3-backlog",
+      "at": "2026-12-01T05:54:41Z",
+      "payload": {
+        "id": "backlog_attempts_i154d_14_5dfc4b5e163ed7436367df23",
+        "stage": "checks"
+      },
+      "seq": 19,
+      "type": "backlog.generation.progressed"
+    },
+    {
+      "actor": "i3-backlog",
+      "at": "2026-12-01T05:54:41Z",
+      "payload": {
+        "id": "backlog_attempts_i154d_14_5dfc4b5e163ed7436367df23",
+        "workers": [
+          "PA",
+          "DA"
+        ]
+      },
+      "seq": 20,
+      "type": "backlog.generation.finished"
+    }
+  ]
+}

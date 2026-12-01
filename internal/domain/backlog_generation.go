@@ -49,11 +49,16 @@ type BacklogStory struct {
 }
 
 type BacklogTask struct {
-	ID      string             `json:"id"`
-	StoryID string             `json:"storyId"`
-	Title   string             `json:"title"`
-	Owner   string             `json:"owner"`
-	Sources []BacklogSourceRef `json:"sources"`
+	ID              string             `json:"id"`
+	StoryID         string             `json:"storyId"`
+	IDDeclared      bool               `json:"idDeclared,omitempty"`
+	Title           string             `json:"title"`
+	Owner           string             `json:"owner"`
+	Type            string             `json:"type,omitempty"`
+	Output          string             `json:"output,omitempty"`
+	ResponsibleType string             `json:"responsibleType,omitempty"`
+	DependsOn       []string           `json:"dependsOn,omitempty"`
+	Sources         []BacklogSourceRef `json:"sources"`
 }
 
 type BacklogTest struct {
@@ -127,6 +132,7 @@ func GenerateBacklogPlan(sources []BacklogSource) (BacklogPlan, error) {
 			return BacklogPlan{}, fmt.Errorf("Backlog Task 数量超过 %d", backlogRowLimit)
 		}
 	}
+	assignBacklogTaskDisplayIDs(plan.Tasks)
 	if len(plan.Stories) == 0 {
 		plan.EmptyReason = "PRD 中缺少写明角色、能力和价值的当前范围 Story"
 	}
@@ -405,6 +411,17 @@ func backlogMarkdownLines(text string) iter.Seq[backlogLine] {
 	}
 }
 
+// BacklogDuplicateIDError 让执行侧能指出重复位置，避免把原文编号和消息直接展示给用户。
+type BacklogDuplicateIDError struct {
+	Kind string
+	ID   string
+	Line int
+}
+
+func (e *BacklogDuplicateIDError) Error() string {
+	return fmt.Sprintf("Backlog %s 编号 %s 重复（第 %d 行）", e.Kind, e.ID, e.Line)
+}
+
 func backlogBlocks(source BacklogSource, kinds ...string) ([]backlogBlock, error) {
 	var blocks []backlogBlock
 	seen := map[string]bool{}
@@ -431,7 +448,7 @@ func backlogBlocks(source BacklogSource, kinds ...string) ([]backlogBlock, error
 				continue
 			}
 			if seen[id] {
-				return nil, fmt.Errorf("Backlog %s 编号 %s 重复（第 %d 行）", source.Kind, id, line.number)
+				return nil, &BacklogDuplicateIDError{Kind: source.Kind, ID: id, Line: line.number}
 			}
 			seen[id], depth = true, line.depth
 			if err := add(backlogBlock{id: id, title: strings.TrimSpace(match[2]), start: line.number}); err != nil {
@@ -610,26 +627,33 @@ func parseBacklogStory(prd BacklogSource, block backlogBlock) backlogStoryEntry 
 	entry := backlogStoryEntry{}
 	last := block.narrativeLine
 	taskLine := 0
+	taskOwnerDeclared := false
 	seenDependencies, seenAcceptance := map[string]bool{}, map[string]bool{}
 	for _, line := range block.lines {
 		key, value := backlogLabel(line.text)
-		if key == "" && line.section != "" {
+		// 无前缀的 Tasks 列表项也允许方括号字段，方括号内的冒号不表示行级标签。
+		if line.section != "" && (key == "" || (line.section == "task" && strings.ContainsRune(key, '['))) {
 			key, value = line.section, line.text
 		}
 		switch key {
 		case "task", "任务":
-			if backlogText(value) != "" {
-				entry.tasks = append(entry.tasks, BacklogTask{
-					ID: fmt.Sprintf("%s-T%d", story.ID, len(entry.tasks)+1), StoryID: story.ID,
-					Title: value, Sources: []BacklogSourceRef{prd.ref(line.number, line.number)},
-				})
-				taskLine = line.number
+			task, ownerDeclared := parseBacklogTask(value)
+			if backlogText(task.Title) != "" {
+				task.StoryID, task.Sources = story.ID, []BacklogSourceRef{prd.ref(line.number, line.number)}
+				entry.tasks = append(entry.tasks, task)
+				taskLine, taskOwnerDeclared = line.number, ownerDeclared
 				continue
 			}
 		case "owner", "负责人":
 			if taskLine != 0 && line.number == taskLine+1 && value != "" {
 				task := &entry.tasks[len(entry.tasks)-1]
-				task.Owner, task.Sources[0].EndLine = value, line.number
+				task.Sources[0].EndLine = line.number
+				if taskOwnerDeclared && !strings.EqualFold(task.Owner, value) {
+					// 原文指定了不同的负责人，无法据此授权提交。
+					task.Owner = ""
+				} else {
+					task.Owner = value
+				}
 			}
 		case "priority", "优先级":
 			if value != "" {
@@ -654,6 +678,97 @@ func parseBacklogStory(prd BacklogSource, block backlogBlock) backlogStoryEntry 
 	story.Sources = []BacklogSourceRef{prd.ref(block.start, last)}
 	entry.story = story
 	return entry
+}
+
+var (
+	backlogTaskTag      = regexp.MustCompile(`(?i)\[(id|type|output|depends-on|responsible|owner)[ \t]*[:：]([^\[\]]*)\]`)
+	backlogStableTaskID = regexp.MustCompile(`^[A-Z0-9]+(?:-[A-Z0-9]+)*$`)
+)
+
+func parseBacklogTask(text string) (BacklogTask, bool) {
+	fields := map[string]string{}
+	var dependencies []string
+	end := len(text)
+	// 仅末尾连续的显式字段属于元数据，旧标题中的普通方括号仍是原文。
+	for _, match := range slices.Backward(backlogTaskTag.FindAllStringSubmatchIndex(text, -1)) {
+		if strings.TrimSpace(text[match[1]:end]) != "" ||
+			(match[0] > 0 && !strings.ContainsRune(" \t", rune(text[match[0]-1]))) {
+			break
+		}
+		key := strings.ToLower(text[match[2]:match[3]])
+		value := strings.TrimSpace(text[match[4]:match[5]])
+		if key == "id" {
+			value = strings.ToUpper(value)
+		}
+		if key == "depends-on" {
+			dependencies = append(dependencies, value)
+		} else {
+			previous, exists := fields[key]
+			if exists && previous != value {
+				// 有冲突的字段无法充当可靠声明，尤其不能据此授权。
+				value = ""
+			}
+			fields[key] = value
+		}
+		end = match[0]
+	}
+
+	task := BacklogTask{Title: strings.TrimSpace(text[:end]), Type: fields["type"], Output: fields["output"], Owner: fields["owner"]}
+	declaredID, declared := fields["id"]
+	task.IDDeclared = declared
+	if backlogStableTaskID.MatchString(declaredID) {
+		task.ID = declaredID
+	}
+	switch responsible := strings.ToLower(fields["responsible"]); responsible {
+	case BacklogTaskManual, BacklogTaskAgent:
+		task.ResponsibleType = responsible
+	}
+	seen := map[string]bool{}
+	for _, declaration := range slices.Backward(dependencies) {
+		tokens := strings.FieldsFunc(declaration, func(r rune) bool {
+			return unicode.IsSpace(r) || strings.ContainsRune(",，、;；", r)
+		})
+		if len(tokens) == 0 {
+			// 显式空依赖是缺失的引用，不能当成从未声明依赖。
+			tokens = []string{""}
+		}
+		for _, token := range tokens {
+			// 未识别或不存在的引用也要交给依赖校验，忽略它们会提前放行。
+			id := strings.ToUpper(strings.Trim(token, "`*"))
+			if !seen[id] {
+				task.DependsOn = append(task.DependsOn, id)
+				seen[id] = true
+			}
+		}
+	}
+	_, ownerDeclared := fields["owner"]
+	return task, ownerDeclared
+}
+
+func assignBacklogTaskDisplayIDs(tasks []BacklogTask) {
+	used := map[string]bool{}
+	positions := map[string]int{}
+	for i := range tasks {
+		task := &tasks[i]
+		positions[task.StoryID]++
+		if task.IDDeclared {
+			used[task.ID] = true
+		} else {
+			task.ID = fmt.Sprintf("%s-T%d", task.StoryID, positions[task.StoryID])
+		}
+	}
+	for i := range tasks {
+		task := &tasks[i]
+		if task.IDDeclared || !used[task.ID] {
+			continue
+		}
+		// 只移动与显式编号冲突的展示号，并从已有行号之后取号，保住其余旧式编号。
+		for used[task.ID] {
+			positions[task.StoryID]++
+			task.ID = fmt.Sprintf("%s-T%d", task.StoryID, positions[task.StoryID])
+		}
+		used[task.ID] = true
+	}
 }
 
 func parseBacklogTest(block backlogBlock) (BacklogTest, []string, int) {

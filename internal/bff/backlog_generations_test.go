@@ -164,7 +164,11 @@ func TestBacklogGenerationKeepsOneTaskAndOriginalSources(t *testing.T) {
 
 func TestBacklogGenerationReconcilesTerminalInstance(t *testing.T) {
 	s, _, handler, _ := prototypeReviewFixture(t)
-	s.StartBacklog = func(context.Context, string, wf.BacklogGenerationInput) error { return nil }
+	var request store.BacklogGenerationRequest
+	s.StartBacklog = func(_ context.Context, _ string, in wf.BacklogGenerationInput) error {
+		request = in.Request
+		return nil
+	}
 	sidecar := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"runtimeStatus": "FAILED"})
 	}))
@@ -184,12 +188,23 @@ func TestBacklogGenerationReconcilesTerminalInstance(t *testing.T) {
 	if err := json.Unmarshal(submitted.Body.Bytes(), &job); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.Log.RecordBacklogGenerationProgress(t.Context(), unitsLog, request, store.BacklogStagePlan); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Log.RecordBacklogGenerationProgress(t.Context(), unitsLog, request, store.BacklogStagePlan,
+		store.BacklogGenerationArtifact{Kind: "stories", Count: 1}, store.BacklogGenerationArtifact{Kind: "tasks", Count: 1}); err != nil {
+		t.Fatal(err)
+	}
 	backlogDraft(t, s.Log, "fee", domain.PRD, "1.0.2", "draft", "# 换版后的 PRD")
 	for _, path := range []string{backlogGenerationPath, backlogGenerationPath + "/" + job.ID} {
 		got := backlogRequest(t, handler, http.MethodGet, path, RoleBA, nil, http.StatusOK)
 		if !strings.Contains(got.Body.String(), `"status":"failed"`) || strings.Contains(got.Body.String(), `"draft":`) {
 			t.Fatalf("失败实例继续显示排队或返回了假草稿：%s", got.Body)
 		}
+	}
+	detail := backlogRequest(t, handler, http.MethodGet, backlogGenerationPath+"/"+job.ID, RoleBA, nil, http.StatusOK)
+	if !strings.Contains(detail.Body.String(), `"failure":{"stage":"unknown"`) || !strings.Contains(detail.Body.String(), `"progress":{"stage":"plan"`) {
+		t.Fatalf("实例终态只能确认失败，应保留已完成阶段并将原因阶段标为未知：%s", detail.Body)
 	}
 	facts, err := s.Log.Load(t.Context(), "fee")
 	if err != nil {
