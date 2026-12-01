@@ -18,7 +18,7 @@ const agent = computed(() => currentAgent());
 const hasBacklogInputs = computed(() => kind.value === 'pbc' && !!unit.value.id && unit.value.proj === S.projId);
 // Backlog 输入与生成是 BA / PA 的业务视角；DA、SA 能看单元，但读不到 Backlog 面板，
 // 与服务端 backlog 读口的权限一致（#158）。
-const canReadBacklog = computed(() => S.acts.includes('backlog'));
+const canReadBacklog = computed(() => ['backlog', 'runBacklog', 'build'].some(act => S.acts.includes(act)));
 const showBacklogInputs = computed(() => hasBacklogInputs.value && canReadBacklog.value && S.planTab === 'backlog-inputs');
 const editing = computed(() => S.planTab !== 'history' && !showBacklogInputs.value);
 const ws = computed(() => drafts(versions.value));

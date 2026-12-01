@@ -170,6 +170,7 @@ type backlogViewDraft struct {
 	Revision          int                              `json:"revision"`
 	Saved             bool                             `json:"saved"`
 	Confirmed         bool                             `json:"confirmed"`
+	ConfirmationSeq   int                              `json:"confirmationSeq,omitempty"`
 	ConfirmedCurrent  bool                             `json:"confirmedCurrent"`
 	ConfirmedAt       string                           `json:"confirmedAt,omitempty"`
 	ConfirmedBy       string                           `json:"confirmedBy,omitempty"`
@@ -196,6 +197,7 @@ func (s *Server) backlogViewDraft(r *http.Request, job store.BacklogGeneration) 
 	}
 	view.Revision, view.Saved = job.Revision, job.Revision != 0
 	view.Confirmed, view.ConfirmedAt, view.ConfirmedBy = job.Confirmed != 0, job.ConfirmedAt, job.ConfirmedBy
+	view.ConfirmationSeq = job.Confirmed
 	view.ConfirmedCurrent = domain.ConfirmedEdition(job.Revision, job.Confirmed)
 	if job.ConfirmedSnapshot != nil {
 		view.ConfirmedSnapshot = job.ConfirmedSnapshot

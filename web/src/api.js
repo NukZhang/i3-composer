@@ -52,6 +52,10 @@ const backlogTasksURL = (project, unit, generation) =>
   backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(generation) + '/tasks';
 const backlogTestsURL = (project, unit, generation) =>
   backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(generation) + '/tests';
+const backlogRunsURL = (project, unit, generation) =>
+  backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(generation) + '/runs';
+const backlogRunURL = (project, unit, generation, run) =>
+  backlogRunsURL(project, unit, generation) + '/' + encodeURIComponent(run);
 const backlogRefURL = (project, unit, loc) => {
   const query = new URLSearchParams({
     generation: loc.generation, snapshotSeq: String(loc.snapshotSeq), kind: loc.kind,
@@ -108,6 +112,32 @@ export const api = {
     request(backlogEditURL(project, unit, generation), { method: 'POST', body: JSON.stringify({ edit }) }),
   confirmBacklogDraft: (project, unit, generation) =>
     request(backlogConfirmURL(project, unit, generation), { method: 'POST' }),
+  backlogRunPlan: (project, unit, generation, selection, signal) =>
+    request(backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(generation) + '/run-plan', {
+      method: 'POST',
+      body: JSON.stringify(selection),
+      signal,
+    }),
+  backlogRuns: (project, unit, generation, signal) =>
+    request(backlogRunsURL(project, unit, generation), { signal }),
+  backlogRun: (project, unit, generation, run, signal) =>
+    request(backlogRunURL(project, unit, generation, run), { signal }),
+  createBacklogRun: (project, unit, generation, payload) =>
+    request(backlogRunsURL(project, unit, generation), { method: 'POST', body: JSON.stringify(payload) }),
+  submitBacklogRunContract: (project, unit, generation, run, contract) =>
+    request(backlogRunURL(project, unit, generation, run) + '/contract', {
+      method: 'POST',
+      body: JSON.stringify(contract),
+    }),
+  dispatchBacklogRun: (project, unit, generation, run) =>
+    request(backlogRunURL(project, unit, generation, run) + '/dispatch', { method: 'POST' }),
+  recordBacklogRunManual: (project, unit, generation, run, result) =>
+    request(backlogRunURL(project, unit, generation, run) + '/manual', {
+      method: 'POST',
+      body: JSON.stringify(result),
+    }),
+  backlogRunPreviewURL: (project, unit, generation, run) =>
+    backlogRunURL(project, unit, generation, run) + '/preview',
   retryBacklogGeneration: (project, unit, id) =>
     request(backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(id) + '/retry', { method: 'POST' }),
   prototypeImportURL,

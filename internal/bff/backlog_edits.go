@@ -79,7 +79,7 @@ func (s *Server) confirmBacklogGeneration(w http.ResponseWriter, r *http.Request
 	draft := job.Current
 	draft.BacklogChecks = s.backlogChecksWithManualReasons(r, *job, draft.BacklogChecks)
 	check := domain.CheckBacklogConfirmation(draft, func(role string) bool { return Role(role).Valid() }, nil, answers)
-	inputIssue, err := s.backlogGenerationInputIssue(scope, *job)
+	_, inputIssue, err := s.backlogGenerationInput(scope, *job)
 	if err != nil {
 		return err
 	}
@@ -199,7 +199,7 @@ func (s *Server) backlogUnconfirmed(r *http.Request, unitID string, it store.Ite
 	if err := scope.useRegistration(unit); err != nil {
 		return nil, err
 	}
-	if issue, err := s.backlogGenerationInputIssue(scope, job); err != nil {
+	if _, issue, err := s.backlogGenerationInput(scope, job); err != nil {
 		return nil, err
 	} else if issue != "" {
 		return []string{issue}, nil

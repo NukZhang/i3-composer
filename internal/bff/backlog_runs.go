@@ -1,0 +1,372 @@
+package bff
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/zhangkun/i3-composer/internal/dapr"
+	"github.com/zhangkun/i3-composer/internal/domain"
+	"github.com/zhangkun/i3-composer/internal/store"
+	"github.com/zhangkun/i3-composer/internal/wf"
+)
+
+const backlogRunsPattern = "/api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/runs"
+
+var backlogRunKey = regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$`)
+
+func (s *Server) registerBacklogRunRoutes(m *http.ServeMux) {
+	m.HandleFunc("POST "+backlogRunsPattern, s.wrap(s.startBacklogRun))
+	m.HandleFunc("GET "+backlogRunsPattern, s.wrap(s.listBacklogRuns))
+	detail := backlogRunsPattern + "/{runID}"
+	m.HandleFunc("GET "+detail, s.wrap(s.readBacklogRun))
+	m.HandleFunc("POST "+detail+"/dispatch", s.wrap(s.retryBacklogRunDispatch))
+	m.HandleFunc("POST "+detail+"/contract", s.wrap(s.confirmBacklogRunContract))
+	m.HandleFunc("POST "+detail+"/manual", s.wrap(s.recordBacklogRunManual))
+	m.HandleFunc("GET "+detail+"/preview", s.wrap(s.previewBacklogRunService))
+	m.HandleFunc("POST "+detail+"/preview", s.wrap(s.previewBacklogRunService))
+}
+
+type backlogRunStart struct {
+	backlogRunSelection
+	RequestID       string `json:"requestId"`
+	ConfirmationSeq int    `json:"confirmationSeq"`
+}
+
+func (scope backlogScope) runs() ([]store.BacklogRun, error) {
+	return store.ProjectBacklogRuns(scope.unit.Proj, scope.unit.ID, unitsLog, scope.registryFacts, scope.unitFacts)
+}
+
+func (s *Server) startBacklogRun(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	if err := s.requireSignedRole(r, c.Role, ActBacklogRun); err != nil {
+		return err
+	}
+	var in backlogRunStart
+	if err := decodeBacklogRunJSON(w, r, &in, 64<<10); err != nil {
+		return err
+	}
+	if in.ConfirmationSeq < 1 || !backlogRunKey.MatchString(in.RequestID) {
+		return fmt.Errorf("%w：请先核对执行范围，再发起执行", errBadRequest)
+	}
+	scope, err := s.loadBacklogScope(r)
+	if err != nil {
+		return err
+	}
+	key := sha256.Sum256([]byte(scope.unit.Proj + "\x00" + scope.unit.ID + "\x00" + in.RequestID))
+	id := s.instanceID(fmt.Sprintf("backlog_run_%x", key[:16]))
+	runs, err := scope.runs()
+	if err != nil {
+		return err
+	}
+	excluded := slices.Clone(in.ExcludedStoryIDs)
+	slices.Sort(excluded)
+	knownRun := func(runs []store.BacklogRun) (bool, error) {
+		for _, run := range runs {
+			if run.ID != id {
+				continue
+			}
+			if run.GenerationID != r.PathValue("generationID") || run.ConfirmationSeq != in.ConfirmationSeq ||
+				run.Environment != in.Environment || !slices.Equal(run.ExcludedStoryIDs, excluded) {
+				return true, backlogRunConflict(w, "执行请求标识已用于其他范围，请重新核对")
+			}
+			return true, s.dispatchBacklogRun(w, r, run)
+		}
+		return false, nil
+	}
+	if found, err := knownRun(runs); found {
+		return err
+	}
+	scope, job, plan, err := s.prepareBacklogRun(w, r, in.backlogRunSelection)
+	if err != nil || plan == nil {
+		return err
+	}
+	if plan.ConfirmationSeq != in.ConfirmationSeq {
+		return backlogRunConflict(w, "确认版本已变化，请重新核对执行范围")
+	}
+	runs, err = scope.runs()
+	if err != nil {
+		return err
+	}
+	if found, err := knownRun(runs); found {
+		return err
+	}
+	for _, run := range runs {
+		if run.GenerationID == job.ID && run.ConfirmationSeq == plan.ConfirmationSeq &&
+			(run.Status == "queued" || run.Status == "running" || run.Status == "clarification") {
+			return backlogRunConflict(w, "此确认版本已有未结束的执行 "+run.ID+"，请查看原执行详情")
+		}
+	}
+	request := store.BacklogRunRequest{
+		ID: id, GenerationID: job.ID, ProjectID: scope.unit.Proj, UnitID: scope.unit.ID, RegistrySeq: scope.unit.RegistrySeq,
+		ConfirmationSeq: plan.ConfirmationSeq, SnapshotSeq: plan.SnapshotSeq, SnapshotHash: plan.SnapshotHash,
+		Inputs: plan.Inputs, Environment: plan.Environment, ExcludedStoryIDs: excluded,
+		AutomaticTestIDs: plan.AutomaticTestIDs, ManualTestIDs: plan.ManualTestIDs,
+	}
+	for _, story := range plan.Stories {
+		if story.Included {
+			request.IncludedStoryIDs = append(request.IncludedStoryIDs, story.ID)
+		}
+	}
+	sources, err := s.BacklogGenerationSources(r.Context(), s.Log, job.BacklogGenerationRequest)
+	if err != nil {
+		return err
+	}
+	var design string
+	for _, source := range sources {
+		if source.Kind == string(domain.AD) {
+			design = source.Text
+			break
+		}
+	}
+	contract, gaps := domain.ResolveBacklogRunContract(*job.ConfirmedDraft, request.IncludedStoryIDs, design, nil)
+	reserve := store.BacklogRunReservation{BacklogRunRequest: request, Gaps: gaps}
+	if len(gaps) == 0 {
+		reserve.Contract = &contract
+	}
+	cond := store.AppendCondition{
+		AfterSeq: len(scope.unitFacts),
+		Guard:    &store.AppendGuard{Ledger: unitsLog, AfterSeq: len(scope.registryFacts), ProofType: store.FactBacklogRunGuard},
+	}
+	fact, err := s.Log.Append(r.Context(), scope.unit.ID, store.FactBacklogRunRequested, c.Role.String(), reserve, cond)
+	if err != nil {
+		return writeBacklogRunWriteError(w, err)
+	}
+	status := "clarification"
+	if reserve.Contract != nil {
+		status = "queued"
+	}
+	return s.dispatchBacklogRun(w, r, store.BacklogRun{
+		BacklogRunRequest: request, Status: status, Gaps: gaps, At: fact.At, By: fact.Actor,
+		Manual: map[string]store.BacklogRunManual{},
+	})
+}
+
+func (s *Server) dispatchBacklogRun(w http.ResponseWriter, r *http.Request, run store.BacklogRun) error {
+	if run.Status == "queued" {
+		in := wf.BacklogRunInput{Ledger: s.Log.Prefix(), ProjectID: run.ProjectID, UnitID: run.UnitID, ID: run.ID}
+		err := s.Dapr.StartWorkflow(r.Context(), s.Comp, wf.BacklogRunWorkflowName(s.wfName()), run.ID, in)
+		if err != nil && !errors.Is(err, dapr.ErrConflict) {
+			return err
+		}
+	}
+	writeJSON(w, http.StatusAccepted, run)
+	return nil
+}
+
+func (s *Server) retryBacklogRunDispatch(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	act := ActBacklogRun
+	if c.Role.Can(ActBuild) {
+		act = ActBuild
+	}
+	if err := s.requireSignedRole(r, c.Role, act); err != nil {
+		return err
+	}
+	_, run, err := s.loadBacklogRun(r)
+	if err != nil {
+		return err
+	}
+	if run.Status == "clarification" || run.Status == "failed" {
+		return backlogRunConflict(w, "当前执行无法重试发起，请查看详情")
+	}
+	return s.dispatchBacklogRun(w, r, *run)
+}
+
+func (s *Server) listBacklogRuns(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	if err := Require(c.Role, ActView); err != nil {
+		return err
+	}
+	scope, err := s.loadBacklogScope(r)
+	if err != nil {
+		return err
+	}
+	runs, err := scope.runs()
+	if err != nil {
+		return err
+	}
+	runs = slices.DeleteFunc(runs, func(run store.BacklogRun) bool { return run.GenerationID != r.PathValue("generationID") })
+	writeJSON(w, http.StatusOK, map[string]any{"runs": runs})
+	return nil
+}
+
+func (s *Server) loadBacklogRun(r *http.Request) (backlogScope, *store.BacklogRun, error) {
+	scope, err := s.loadBacklogScope(r)
+	if err != nil {
+		return scope, nil, err
+	}
+	runs, err := scope.runs()
+	if err != nil {
+		return scope, nil, err
+	}
+	for _, run := range runs {
+		if run.ID == r.PathValue("runID") && run.GenerationID == r.PathValue("generationID") {
+			return scope, &run, nil
+		}
+	}
+	return scope, nil, fmt.Errorf("%w：未找到该 Backlog 执行", errNotFound)
+}
+
+func pinnedRunDraft(scope backlogScope, run store.BacklogRun) (*domain.BacklogDraft, error) {
+	jobs, err := store.ProjectBacklogGenerations(run.ProjectID, run.UnitID, unitsLog, scope.registryFacts,
+		store.UpTo(scope.unitFacts, run.ConfirmationSeq))
+	if err != nil {
+		return nil, err
+	}
+	for _, job := range jobs {
+		if job.ID == run.GenerationID && job.Confirmed == run.ConfirmationSeq &&
+			job.SnapshotSeq == run.SnapshotSeq && job.SnapshotHash == run.SnapshotHash &&
+			job.RegistrySeq == run.RegistrySeq {
+			return job.ConfirmedDraft, nil
+		}
+	}
+	return nil, fmt.Errorf("%w：判不了，缺少执行时固定的 Backlog 确认版本", errNotFound)
+}
+
+func (s *Server) readBacklogRun(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	if err := Require(c.Role, ActView); err != nil {
+		return err
+	}
+	scope, run, err := s.loadBacklogRun(r)
+	if err != nil {
+		return err
+	}
+	s.reconcileBacklogRun(r.Context(), scope, run)
+	draft, err := pinnedRunDraft(scope, *run)
+	if err != nil {
+		return err
+	}
+	checks := []domain.BacklogTest{}
+	for _, test := range draft.Tests {
+		if slices.Contains(run.AutomaticTestIDs, test.ID) || slices.Contains(run.ManualTestIDs, test.ID) {
+			checks = append(checks, test)
+		}
+	}
+	writeJSON(w, http.StatusOK, struct {
+		store.BacklogRun
+		Checks []domain.BacklogTest `json:"checks"`
+	}{*run, checks})
+	return nil
+}
+
+func (s *Server) reconcileBacklogRun(ctx context.Context, scope backlogScope, run *store.BacklogRun) {
+	if s.Dapr == nil || (run.Status != "queued" && run.Status != "running") {
+		return
+	}
+	statusCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	state, err := s.Dapr.GetWorkflow(statusCtx, s.Comp, run.ID)
+	cancel()
+	if err != nil || state == nil {
+		return
+	}
+	switch strings.ToUpper(state.RuntimeStatus) {
+	case "COMPLETED", "FAILED", "TERMINATED", "CANCELED", "CANCELLED":
+	default:
+		return
+	}
+	evidence := store.BacklogRunResultRecord{BacklogRunExecution: store.BacklogRunExecution{
+		ID: run.ID, Stage: "workflow", Error: "判不了：工作流已结束，账本缺少可核对的终态",
+	}}
+	fact, err := s.Log.AppendOp(ctx, run.UnitID, run.ID+"/finish", store.FactBacklogRunFinished, "DA", evidence,
+		store.AppendCondition{AfterSeq: len(scope.unitFacts)})
+	if err != nil {
+		return
+	}
+	// 终态可能在查询期间由真实活动提交。以账本回读结果为准。
+	var recorded store.BacklogRunResultRecord
+	if json.Unmarshal(fact.Payload, &recorded) == nil && recorded.Stage == "workflow" {
+		run.Status, run.Result = "failed", &recorded.BacklogRunExecution
+	}
+}
+
+func (s *Server) confirmBacklogRunContract(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	if err := s.requireSignedRole(r, c.Role, ActBuild); err != nil {
+		return err
+	}
+	var supplied domain.BacklogRunContract
+	if err := decodeBacklogRunJSON(w, r, &supplied, 128<<10); err != nil {
+		return err
+	}
+	scope, run, err := s.loadBacklogRun(r)
+	if err != nil {
+		return err
+	}
+	if run.Status == "queued" {
+		return s.dispatchBacklogRun(w, r, *run)
+	}
+	if run.Status != "clarification" {
+		return backlogRunConflict(w, "当前执行的契约已经固定")
+	}
+	draft, err := pinnedRunDraft(scope, *run)
+	if err != nil {
+		return err
+	}
+	contract, gaps := domain.ResolveBacklogRunContract(*draft, run.IncludedStoryIDs, "", &supplied)
+	if len(gaps) > 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "契约还有待补齐的字段", "gaps": gaps})
+		return nil
+	}
+	_, err = s.Log.AppendOp(r.Context(), run.UnitID, run.ID+"/contract", store.FactBacklogRunContract, c.Role.String(),
+		store.BacklogRunContractRecord{ID: run.ID, Contract: contract}, store.AppendCondition{AfterSeq: len(scope.unitFacts)})
+	if err != nil {
+		return writeBacklogRunWriteError(w, err)
+	}
+	run.Status, run.Gaps = "queued", nil
+	return s.dispatchBacklogRun(w, r, *run)
+}
+
+func (s *Server) recordBacklogRunManual(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	if err := s.requireSignedRole(r, c.Role, ActTest); err != nil {
+		return err
+	}
+	var in struct {
+		TestID   string `json:"testId"`
+		Passed   *bool  `json:"passed"`
+		Evidence string `json:"evidence"`
+	}
+	if err := decodeBacklogRunJSON(w, r, &in, 16<<10); err != nil {
+		return err
+	}
+	scope, run, err := s.loadBacklogRun(r)
+	if err != nil {
+		return err
+	}
+	if run.Status != "passed" {
+		return backlogRunConflict(w, "目标环境通过运行检查后才能登记人工验证")
+	}
+	if !slices.Contains(run.ManualTestIDs, in.TestID) || in.Passed == nil || strings.TrimSpace(in.Evidence) == "" {
+		return fmt.Errorf("%w：请选择本轮人工用例，并填写验证结论和证据", errBadRequest)
+	}
+	record := store.BacklogRunManual{ID: run.ID, TestID: in.TestID, Passed: *in.Passed, Evidence: strings.TrimSpace(in.Evidence)}
+	fact, err := s.Log.Append(r.Context(), run.UnitID, store.FactBacklogRunManual, c.Role.String(), record,
+		store.AppendCondition{AfterSeq: len(scope.unitFacts)})
+	if err != nil {
+		return writeBacklogRunWriteError(w, err)
+	}
+	record.At, record.By = fact.At, fact.Actor
+	run.Manual[in.TestID] = record
+	writeJSON(w, http.StatusOK, run)
+	return nil
+}
+
+func backlogRunConflict(w http.ResponseWriter, reason string) error {
+	writeJSON(w, http.StatusConflict, map[string]string{"error": reason})
+	return nil
+}
+
+func writeBacklogRunWriteError(w http.ResponseWriter, err error) error {
+	switch {
+	case errors.Is(err, store.ErrSnapshotChanged):
+		return backlogRunConflict(w, "输入或执行状态已变化，请刷新后重试")
+	case errors.Is(err, store.ErrGuardCommitUnknown):
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "暂时无法核对执行预约，请使用原请求重试"})
+		return nil
+	default:
+		return err
+	}
+}

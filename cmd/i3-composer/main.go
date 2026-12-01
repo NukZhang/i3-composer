@@ -197,13 +197,28 @@ func run() error {
 	}
 	srv.SpecCoding = coding != nil
 	acts := &wf.Activities{D: wf.Deps{
-		Log:            log,
-		GenSpecCode:    specgen.Files,
-		BacklogSources: srv.BacklogGenerationSources,
-		Coding:         coding,
-		Pub:            publisher{dc: dc, pubsub: pubsub},
-		Exec:           exec,
-		LogFor:         logFor,
+		Log:                   log,
+		GenSpecCode:           specgen.Files,
+		GenBacklogCode:        specgen.BacklogFiles,
+		BacklogSources:        srv.BacklogGenerationSources,
+		CheckAndCommitBacklog: exec.CheckAndCommitBacklogSource,
+		StartBacklogImage: func(ctx context.Context, id, env, digest string) (wf.BacklogRunImage, error) {
+			result, err := exec.StartBacklogImage(ctx, id, env, digest)
+			if err == nil {
+				health, probeErr := exec.ExecuteBacklogPreview(ctx, id, env, result, digest,
+					pipeline.BacklogPreviewRequest{Method: http.MethodGet, Path: "/healthz"})
+				if probeErr != nil {
+					err = fmt.Errorf("原容器的交互预览检查未通过：%w", probeErr)
+				} else if health.Status != http.StatusOK {
+					err = fmt.Errorf("原容器的交互预览检查返回 HTTP %d", health.Status)
+				}
+			}
+			return wf.BacklogRunImage{ImageDigest: result.ImageDigest, ContainerID: result.ContainerID, PreviewTarget: result.PreviewURL}, err
+		},
+		Coding: coding,
+		Pub:    publisher{dc: dc, pubsub: pubsub},
+		Exec:   exec,
+		LogFor: logFor,
 	}}
 	if err := wf.RegisterAs(registry, acts, wfName); err != nil {
 		return fmt.Errorf("注册 workflow 失败：%w", err)
