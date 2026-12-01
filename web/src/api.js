@@ -108,6 +108,11 @@ export const api = {
     request(backlogEditURL(project, unit, generation), { method: 'POST', body: JSON.stringify({ edit }) }),
   confirmBacklogDraft: (project, unit, generation) =>
     request(backlogConfirmURL(project, unit, generation), { method: 'POST' }),
+  backlogRunPlan: (project, unit, generation, selection) =>
+    request(backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(generation) + '/run-plan', {
+      method: 'POST',
+      body: JSON.stringify(selection),
+    }),
   retryBacklogGeneration: (project, unit, id) =>
     request(backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(id) + '/retry', { method: 'POST' }),
   prototypeImportURL,
