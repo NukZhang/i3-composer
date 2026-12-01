@@ -1,0 +1,7 @@
+# 由 SIT 运维核准并填写独立端口和业务访问地址。
+UNIT=material-master
+NAME=i3-sit-material-master
+PUBLISH_PORT=18081
+BIND_IP=0.0.0.0
+PUBLIC_URL=http://sit.example.invalid:18081
+STATE_DIR=/var/lib/i3-sit/material-master
