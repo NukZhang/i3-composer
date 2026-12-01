@@ -62,6 +62,10 @@ const backlogRefURL = (project, unit, loc) => {
 const backlogConflictAnswerURL = (project, unit, generation, conflict) =>
   backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(generation) +
   '/conflicts/' + encodeURIComponent(conflict) + '/answer';
+const backlogEditURL = (project, unit, generation) =>
+  backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(generation) + '/edits';
+const backlogConfirmURL = (project, unit, generation) =>
+  backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(generation) + '/confirmation';
 const specDeliveryURL = (id, pbc) => '/api/items/' + encodeURIComponent(id) + '/spec-delivery' + q(pbc);
 const prototypeImportURL = (pbc, seq) => '/api/prototype-imports/' + encodeURIComponent(seq) + q(pbc);
 export const MAX_PROTOTYPE_IMPORT_BYTES = 20 * 1024 * 1024;
@@ -99,6 +103,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ text }),
     }),
+  // 草稿修订与确认（#160）：保存落一条修订事实产出新一版；确认锁住版本与输入快照。
+  editBacklogDraft: (project, unit, generation, edit) =>
+    request(backlogEditURL(project, unit, generation), { method: 'POST', body: JSON.stringify({ edit }) }),
+  confirmBacklogDraft: (project, unit, generation) =>
+    request(backlogConfirmURL(project, unit, generation), { method: 'POST' }),
   retryBacklogGeneration: (project, unit, id) =>
     request(backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(id) + '/retry', { method: 'POST' }),
   prototypeImportURL,

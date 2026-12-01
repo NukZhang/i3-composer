@@ -158,6 +158,8 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/tasks/{taskID}/completion", s.wrap(s.completeBacklogTask))
 	// 集中答复一条待确认项：答复人、时间、文字落账，原上传文件不改写（#159）。
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/conflicts/{conflictID}/answer", s.wrap(s.answerBacklogConflict))
+	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/edits", s.wrap(s.editBacklogGeneration))
+	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/confirmation", s.wrap(s.confirmBacklogGeneration))
 	// 只读定位：工作项点「来源」回到生成时锁定版本的原文段落（#158）。
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-ref", s.wrap(s.backlogRef))
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/tests", s.wrap(s.backlogTests))
@@ -666,6 +668,23 @@ func (s *Server) runItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	// 与宪法 V「越权不留事实」同一条道理——被拒的发起不该留下半条链，
 	// 否则账本里会出现一条「跑过」却没有任何步骤的事实指向不存在的执行。
 	adm := domain.Admit(s.admitInput(v, it))
+	// 只有已确认的 Backlog 版本可以进入代码执行（#160）：确认之后又保存了修订，
+	// 说明人还在改口径，执行要等新版本再确认。与下面那条拦截同一条路径。
+	if reason, err := s.backlogUnconfirmed(r, it.PBC, *it); err != nil {
+		return err
+	} else if reason != nil {
+		adm.Pass = false
+		for _, text := range reason {
+			adm.Reasons = append(adm.Reasons, domain.AdmitCheck{
+				Key: "backlog:confirmed", Label: "Backlog 版本", Hard: true, Verdict: "fail",
+				Detail:  text,
+				Missing: text,
+				// 核对不过的原因已经写在 Missing 里，不再给一句笼统的「去点确认」。
+				Ask: "项目创建者/PA",
+				Fix: "在 Backlog 草稿里逐项处理核对清单，再点确认",
+			})
+		}
+	}
 	// 还有没答复的阻塞待确认项时，口径本身没定，准入判得再齐也只是在一套猜测上判：
 	// 这里直接拦下，理由落成一块准入缺口，与硬项被拒同一条路径、同样不留半条链（#159）。
 	// 只拦点到这次执行验收口径的待确认项：别把某一处口径拖成全项目一起等。
