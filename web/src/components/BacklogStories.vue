@@ -29,7 +29,8 @@ let sourceRequest;
 const sourceName = kind => kind === 'brd' ? '项目 BRD' : (ART[kind]?.n || kind);
 const sourceKey = source => [source.kind, source.sourceSeq, source.startLine, source.endLine].join('/');
 const storyTitle = id => stories.value.find(story => story.id === id)?.title;
-const statusLabel = status => status === 'draft' ? '草稿' : (status || '—');
+// 「判不了」只用于引用失效（#158）：草稿本身还在，但依据已无法在锁定输入上重新算出。
+const statusLabel = status => status === 'stale' ? '判不了' : status === 'draft' ? '草稿' : (status || '—');
 const acceptance = story => story.acceptanceIds?.join('、') || '未关联';
 
 async function selectStory(id) {
@@ -87,7 +88,7 @@ onUnmounted(() => sourceRequest?.abort());
               </th>
               <td class="story-summary">作为{{ story.role }}，我希望{{ story.capability }}，以便{{ story.value }}</td>
               <td>{{ story.priority || '未标注' }}</td>
-              <td>{{ statusLabel(story.status) }}</td>
+              <td :class="{ 't-warn': story.status === 'stale' }">{{ statusLabel(story.status) }}</td>
               <td>{{ acceptance(story) }}</td>
             </tr>
           </tbody>
@@ -101,7 +102,10 @@ onUnmounted(() => sourceRequest?.abort());
           <dt>能力</dt><dd>{{ selected.capability }}</dd>
           <dt>价值</dt><dd>{{ selected.value }}</dd>
           <dt>优先级</dt><dd>{{ selected.priority || '未标注' }}</dd>
-          <dt>状态</dt><dd>{{ statusLabel(selected.status) }}</dd>
+          <dt>状态</dt><dd :class="{ 't-warn': selected.status === 'stale' }">{{ statusLabel(selected.status) }}</dd>
+          <template v-if="selected.staleReason">
+            <dt>引用状态</dt><dd class="story-stale-reason" data-testid="backlog-story-stale-reason">{{ selected.staleReason }}</dd>
+          </template>
           <dt>验收引用</dt><dd>{{ acceptance(selected) }}</dd>
         </dl>
 
@@ -122,7 +126,8 @@ onUnmounted(() => sourceRequest?.abort());
           <div class="story-tasks">
             <dt>关联任务</dt>
             <dd>
-              <BacklogTasks :project-id="projectId" :unit-id="unitId" :generation-id="generationId" :story-id="selected.id" />
+              <BacklogTasks :project-id="projectId" :unit-id="unitId" :generation-id="generationId" :story-id="selected.id"
+                :snapshot-seq="snapshotSeq" :stale-tasks="draft.staleTasks || []" />
             </dd>
           </div>
           <div>
@@ -169,6 +174,7 @@ onUnmounted(() => sourceRequest?.abort());
 .story-source-list { display: flex; gap: 4px; flex-wrap: wrap; }
 .story-source pre { max-height: 16rem; overflow: auto; padding: 8px; white-space: pre-wrap; background: var(--bg-panel); }
 .story-error { color: var(--err); }
+.story-stale-reason { color: var(--err); }
 .story-relations { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 8px 18px; margin: 10px 0 0; }
 .story-relations dt { font-weight: 600; }
 .story-tasks { grid-column: 1 / -1; }

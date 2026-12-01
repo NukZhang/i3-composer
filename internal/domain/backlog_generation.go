@@ -35,6 +35,15 @@ type BacklogSourceRef struct {
 	EndLine   int    `json:"endLine"`
 }
 
+// BacklogInferredIDPrefix 标记 Agent 按内容推导出的 Story 编号：
+// 原文没写编号，也找不到可以承接的编号，编号由内容摘要生成。
+// 页面据此标「推导建议」，不把它当成原文明确要求（#158）。
+const BacklogInferredIDPrefix = "US-AUTO-"
+
+// StaleBacklogStory 只用于页面投影：这条 Story 在当前锁定输入上重新算不出来，
+// 不是它在账本里的状态。账本里的草稿保持生成时的原样。
+const StaleBacklogStory = "stale"
+
 type BacklogStory struct {
 	ID            string             `json:"id"`
 	Title         string             `json:"title"`
@@ -46,6 +55,9 @@ type BacklogStory struct {
 	Sources       []BacklogSourceRef `json:"sources"`
 	AcceptanceIDs []string           `json:"acceptanceIds"`
 	DependsOn     []string           `json:"dependsOn"`
+	// StaleReason 只在页面投影里出现：这条在锁定输入上算不出来时说明为什么。
+	// 生成结果本身不写这个字段（omitempty）。
+	StaleReason string `json:"staleReason,omitempty"`
 }
 
 type BacklogTask struct {
@@ -62,13 +74,18 @@ type BacklogTask struct {
 }
 
 type BacklogTest struct {
-	ID       string             `json:"id"`
-	Title    string             `json:"title"`
-	Given    string             `json:"given"`
-	When     string             `json:"when"`
-	Then     string             `json:"then"`
-	StoryIDs []string           `json:"storyIds"`
-	Sources  []BacklogSourceRef `json:"sources"`
+	ID           string             `json:"id"`
+	Title        string             `json:"title"`
+	Given        string             `json:"given"`
+	When         string             `json:"when"`
+	Then         string             `json:"then"`
+	Type         string             `json:"type,omitempty"`
+	Data         string             `json:"data,omitempty"`
+	Expected     string             `json:"expected,omitempty"`
+	Manual       bool               `json:"manual,omitempty"`
+	ManualReason string             `json:"manualReason,omitempty"`
+	StoryIDs     []string           `json:"storyIds"`
+	Sources      []BacklogSourceRef `json:"sources"`
 }
 
 type BacklogGap struct {
@@ -86,6 +103,24 @@ type BacklogPlan struct {
 type BacklogChecks struct {
 	Tests []BacklogTest `json:"tests"`
 	Gaps  []BacklogGap  `json:"gaps"`
+}
+
+// unmappedStoryReason 是「这条 Story 没有任何完整且已关联的验收用例」缺口的固定原因。
+const unmappedStoryReason = "Story 缺少完整且明确关联的验收测试"
+
+// UnmappedStories 列出没有验收映射的 Story：确认 Backlog 前要据此拦下并点名，
+// 不能让人对着「页面能打开」就把没有客观判据的 Story 放行。
+func (c BacklogChecks) UnmappedStories() []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, gap := range c.Gaps {
+		if gap.StoryID == "" || gap.Reason != unmappedStoryReason || seen[gap.StoryID] {
+			continue
+		}
+		seen[gap.StoryID] = true
+		out = append(out, gap.StoryID)
+	}
+	return out
 }
 
 type BacklogDraft struct {
@@ -259,7 +294,7 @@ func GenerateBacklogChecks(sources []BacklogSource, plan BacklogPlan) (BacklogCh
 	}
 	for _, story := range plan.Stories {
 		if !covered[story.ID] {
-			checks.Gaps = append(checks.Gaps, BacklogGap{StoryID: story.ID, Reason: "Story 缺少完整且明确关联的验收测试"})
+			checks.Gaps = append(checks.Gaps, BacklogGap{StoryID: story.ID, Reason: unmappedStoryReason})
 		}
 	}
 	if len(checks.Gaps) > backlogRowLimit {
@@ -582,7 +617,7 @@ func backlogStories(prd BacklogSource) ([]backlogStoryEntry, error) {
 		if inferred {
 			// 内容不变时，移动段落或换版本不会改号。先为原文编号保留位置。
 			digest := specSHA(strings.Join(block.narrative, "\x00"))
-			base := "US-AUTO-" + strings.ToUpper(digest[len("sha256:"):len("sha256:")+16])
+			base := BacklogInferredIDPrefix + strings.ToUpper(digest[len("sha256:"):len("sha256:")+16])
 			block.id = base
 			for n := 2; used[block.id]; n++ {
 				block.id = fmt.Sprintf("%s-%d", base, n)
@@ -802,7 +837,29 @@ func parseBacklogTest(block backlogBlock) (BacklogTest, []string, int) {
 				set("when", match[2])
 				set("then", match[3])
 				last = line.number
-			} else if match := backlogStep.FindStringSubmatch(line.text); match != nil {
+				continue
+			}
+			if key == "类型" || key == "test type" || key == "type" {
+				test.Type = backlogText(value)
+				last = line.number
+				continue
+			}
+			if key == "数据" || key == "数据需求" || key == "data" || key == "data needs" {
+				test.Data = backlogText(value)
+				last = line.number
+				continue
+			}
+			if key == "预期" || key == "预期结果" || key == "结果" || key == "expected" || key == "expected result" {
+				test.Expected = backlogText(value)
+				last = line.number
+				continue
+			}
+			if key == "自动化" || key == "自动" || key == "auto" || key == "automated" || key == "人工" || key == "manual" {
+				test.Manual, test.ManualReason = backlogManualFlag(key, value)
+				last = line.number
+				continue
+			}
+			if match := backlogStep.FindStringSubmatch(line.text); match != nil {
 				set(strings.ToLower(match[1]), match[2])
 				last = line.number
 			}
@@ -840,6 +897,40 @@ func backlogText(text string) string {
 		return ""
 	}
 	return text
+}
+
+// backlogManualFlag 判定一条用例是否只能人工验证。
+// 显式写了「人工 / manual / 需真人」就是要人工；「自动 / auto / 是」是能自动跑；
+// 冒号后或括号里的说明作为原因保留，不伪装成自动通过。
+func backlogManualFlag(key, value string) (bool, string) {
+	v := strings.ToLower(strings.TrimSpace(value))
+	reason := ""
+	// 去掉开头的判断词，剩下的文字当作原因（比如「否（需真机验证）」把「需真机验证」留下）。
+	for _, prefix := range []string{"需", "要", "必须", "手工", "人工", "是", "否", "不是", "不能", "无法"} {
+		if strings.HasPrefix(v, prefix) {
+			reason = strings.TrimSpace(strings.Trim(strings.TrimPrefix(v, prefix), "（()）:："))
+			break
+		}
+	}
+	manual := strings.Contains(key, "人工") || strings.Contains(key, "manual")
+	if !manual {
+		for _, token := range []string{"人工", "manual", "真人", "手测", "手工"} {
+			if strings.Contains(v, token) {
+				manual = true
+				break
+			}
+		}
+	}
+	if !manual {
+		// 写了「自动：否 / auto: no」也是人工。
+		for _, token := range []string{"否", "no", "false", "不是", "不能", "无法"} {
+			if v == token || strings.HasPrefix(v, token+"（") || strings.HasPrefix(v, token+"(") {
+				manual = true
+				break
+			}
+		}
+	}
+	return manual, reason
 }
 
 func backlogSupportingRefs(sources []BacklogSource, entries []backlogStoryEntry) (map[string][]BacklogSourceRef, error) {

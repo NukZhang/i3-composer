@@ -103,13 +103,23 @@ func (s *Server) backlogGeneration(w http.ResponseWriter, r *http.Request, c req
 		}
 		failure = &backlogGenerationFailure{Stage: stage, Reason: reason, ExecutionID: job.ID}
 	}
+	// 草稿在详情里按锁定输入重算引用状态：失效引用不能以「看起来生成的草稿」原样给出，
+	// 页面与 Test List、确认口看到的是同一份投影（#158）。
+	view, err := s.backlogViewDraft(r, job)
+	if err != nil {
+		return err
+	}
+	var draft any
+	if view != nil {
+		draft = view
+	}
 	writeJSON(w, http.StatusOK, struct {
 		backlogGenerationSummary
-		Draft    *domain.BacklogDraft             `json:"draft,omitempty"`
+		Draft    any                              `json:"draft,omitempty"`
 		Workers  []string                         `json:"workers,omitempty"`
 		Progress *store.BacklogGenerationProgress `json:"progress,omitempty"`
 		Failure  *backlogGenerationFailure        `json:"failure,omitempty"`
-	}{summarizeBacklogGeneration(job), job.Draft, job.Workers, job.Progress, failure})
+	}{summarizeBacklogGeneration(job), draft, job.Workers, job.Progress, failure})
 	return nil
 }
 

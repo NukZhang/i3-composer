@@ -326,3 +326,65 @@ func TestGenerateBacklogAllocatesStableIDForExplicitNarrative(t *testing.T) {
 		t.Fatalf("checks = %+v, error = %v", checks, err)
 	}
 }
+
+// 一条 AT 用例写了类型、数据、预期和「人工」标记：这些字段要原样带进 Test List，
+// 人工验证要标明原因，不能伪装成自动通过（#157）。
+func TestBacklogTestCarriesTypeDataExpectedAndManual(t *testing.T) {
+	prd := backlogFixture("prd", 1, "## US-001 登记领料\n作为仓管员，我希望登记领料，以便追踪库存。\n")
+	at := backlogFixture("at", 2, "## AC-001 登记成功\nStory: US-001\n"+
+		"Given 有效的领料单\nWhen 仓管员登记领料\nThen 库存记录更新\n"+
+		"类型：接口\n数据需求：三张测试领料单\n预期结果：库存减少 3\n人工：需真机扫码验证\n")
+	plan, err := GenerateBacklogPlan([]BacklogSource{prd, at})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks, err := GenerateBacklogChecks([]BacklogSource{prd, at}, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(checks.Tests) != 1 || len(checks.Gaps) != 0 {
+		t.Fatalf("checks = %+v", checks)
+	}
+	got := checks.Tests[0]
+	if got.Type != "接口" || got.Data != "三张测试领料单" || got.Expected != "库存减少 3" {
+		t.Fatalf("类型/数据/预期没带上：%+v", got)
+	}
+	if !got.Manual || got.ManualReason == "" {
+		t.Fatalf("应判定为人工验证并留下原因：%+v", got)
+	}
+}
+
+// 全自动的用例（Type/Data/Expected 齐全、标「自动：是」）不带人工标记。
+func TestBacklogTestAutomatedStaysNonManual(t *testing.T) {
+	prd := backlogFixture("prd", 1, "## US-001 登记领料\n作为仓管员，我希望登记领料，以便追踪库存。\n")
+	at := backlogFixture("at", 2, "## AC-001 登记成功\nStory: US-001\n"+
+		"Given 有效的领料单\nWhen 仓管员登记领料\nThen 库存记录更新\n自动化：是\n")
+	plan, _ := GenerateBacklogPlan([]BacklogSource{prd, at})
+	checks, err := GenerateBacklogChecks([]BacklogSource{prd, at}, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(checks.Tests) != 1 || checks.Tests[0].Manual {
+		t.Fatalf("自动用例不该判为人工：%+v", checks.Tests)
+	}
+}
+
+// 没有验收映射的 Story 要被点名，供确认时拦截（#157 第二条）。
+func TestUnmappedStoriesListsStoriesWithoutMapping(t *testing.T) {
+	prd := backlogFixture("prd", 1, "## US-001 登记领料\n作为仓管员，我希望登记领料，以便追踪库存。\n"+
+		"## US-002 查看库存\n作为仓管员，我希望查看库存，以便估补货。\n")
+	// 只给 US-001 一条完整用例，US-002 没有。
+	at := backlogFixture("at", 2, "## AC-001 登记成功\nStory: US-001\n"+
+		"Given 有效的领料单\nWhen 仓管员登记领料\nThen 库存记录更新\n")
+	plan, err := GenerateBacklogPlan([]BacklogSource{prd, at})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks, err := GenerateBacklogChecks([]BacklogSource{prd, at}, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := checks.UnmappedStories(); !reflect.DeepEqual(got, []string{"US-002"}) {
+		t.Fatalf("UnmappedStories = %v, want [US-002]", got)
+	}
+}

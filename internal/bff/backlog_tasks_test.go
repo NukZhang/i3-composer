@@ -60,6 +60,40 @@ func taskGenerationFixture(t *testing.T, s *Server, h http.Handler, version, prd
 	return backlogGenerationPath + "/" + started.Request.ID + "/tasks", started.Request
 }
 
+// taskGenerationFixtureWithChecks 与 taskGenerationFixture 相同，但把给定的验收缺口
+// 一起写进草稿，用来验证「有 Story 没有验收映射就不许确认」（#157）。
+func taskGenerationFixtureWithChecks(t *testing.T, s *Server, h http.Handler, version, prd string, checks domain.BacklogChecks) string {
+	t.Helper()
+	var started wf.BacklogGenerationInput
+	s.StartBacklog = func(_ context.Context, _ string, in wf.BacklogGenerationInput) error {
+		started = in
+		return nil
+	}
+	backlogDraft(t, s.Log, "fee", domain.PRD, version, "draft", prd)
+	p := backlogPreflight(t, h, backlogInputsPath)
+	var snapshot store.BacklogSnapshot
+	locked := backlogRequest(t, h, "POST", backlogInputsPath, RolePA, map[string]string{"token": p.Token}, 201)
+	if err := json.Unmarshal(locked.Body.Bytes(), &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	backlogRequest(t, h, "POST", backlogGenerationPath, RolePA, map[string]any{
+		"snapshotSeq": snapshot.Seq, "snapshotHash": snapshot.Hash,
+	}, 202)
+	sources, err := s.BacklogGenerationSources(t.Context(), s.Log, started.Request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := domain.GenerateBacklogPlan(sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft := domain.AssembleBacklogDraft(plan, checks)
+	if _, err := s.Log.FinishBacklogGeneration(t.Context(), unitsLog, started.Request, store.BacklogGenerationResult{Draft: &draft}); err != nil {
+		t.Fatal(err)
+	}
+	return backlogGenerationPath + "/" + started.Request.ID + "/tasks"
+}
+
 type testBacklogTaskCompletion struct {
 	TaskID, Evidence, Actor, At string
 	Seq                         int
@@ -73,6 +107,10 @@ type testBacklogTaskView struct {
 			Kind string
 			Path []string
 		}
+	}
+	Acceptance struct {
+		Eligible bool
+		Unmapped []string
 	}
 	Tasks []struct {
 		ID, Status string
@@ -305,5 +343,29 @@ func TestBacklogTaskDependencyRequiresDeclaredIDEvenAfterImplicitTaskCompletes(t
 	backlogRequest(t, h, "POST", next+"/US-001-T1/completion", RoleDA, body, 201)
 	if got := readBacklogTasks(t, h, next, RoleDA); got.Tasks[2].Status != "ready" {
 		t.Fatalf("完成声明编号的依赖后应可开始：%+v", got.Tasks[2])
+	}
+}
+
+// 有 Story 没有验收映射时，tasks 接口的 acceptance 要判不合格并点名该 Story（#157）。
+func TestBacklogAcceptanceBlocksUnmappedStory(t *testing.T) {
+	s, _, h, _ := prototypeReviewFixture(t)
+	backlogReadyDrafts(t, s.Log)
+	checks := domain.BacklogChecks{Gaps: []domain.BacklogGap{
+		{StoryID: "US-001", Reason: "Story 缺少完整且明确关联的验收测试"},
+	}}
+	path := taskGenerationFixtureWithChecks(t, s, h, "1.0.1", taskStoryPRD, checks)
+	view := readBacklogTasks(t, h, path, RoleBA)
+	if view.Acceptance.Eligible {
+		t.Fatalf("有未映射 Story 时 acceptance 不应合格：%+v", view.Acceptance)
+	}
+	if !reflect.DeepEqual(view.Acceptance.Unmapped, []string{"US-001"}) {
+		t.Fatalf("应点名 US-001，实际 %v", view.Acceptance.Unmapped)
+	}
+
+	// 验收映射齐全时合格。
+	path2 := taskGenerationFixtureWithChecks(t, s, h, "1.0.1", taskStoryPRD, domain.BacklogChecks{})
+	view2 := readBacklogTasks(t, h, path2, RoleBA)
+	if !view2.Acceptance.Eligible || len(view2.Acceptance.Unmapped) != 0 {
+		t.Fatalf("映射齐全时 acceptance 应合格：%+v", view2.Acceptance)
 	}
 }

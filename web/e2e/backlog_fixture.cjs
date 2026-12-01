@@ -27,6 +27,9 @@ async function withBacklog({ name, prd, at }, run) {
     const panel = page.getByRole('region', { name: 'Backlog 草稿生成', exact: true });
     const request = async (method, path, data, expected = 200) =>
       readJSON(await page.request.fetch(new URL(path, base).href, { method, data }), expected);
+    // 用例要拼单元级路径（如 backlog-ref）时不必自己再拼一次项目与单元 id。
+    request.project = project;
+    request.unit = unit;
     const upload = async (path, name, mimeType, text) => readJSON(await page.request.post(new URL(path, base).href, {
       multipart: { file: { name, mimeType, buffer: Buffer.from(text) } },
     }), 201);
