@@ -31,8 +31,9 @@ type Unit struct {
 	// 老账本里没有这个字段的单元归入 DefaultProject。
 	Proj string `json:"proj,omitempty"`
 	// RegistrySeq 绑定作废请求与这一版登记，避免延迟写入误伤重登后的单元。
-	RegistrySeq  int  `json:"registrySeq,omitempty"`
-	Reregistered bool `json:"-"`
+	RegistrySeq   int  `json:"registrySeq,omitempty"`
+	Reregistered  bool `json:"-"`
+	ScopeStartSeq int  `json:"-"`
 }
 
 // UnitsView 是 units 日志的投影。
@@ -52,6 +53,7 @@ type BRDVersion struct {
 	Text     string `json:"text,omitempty"`
 	File     string `json:"file,omitempty"`
 	Original string `json:"-"`
+	Seq      int    `json:"-"`
 }
 
 // BRDView 是 BRD 的版本线。Text 只在最新一版上返回，避免每次全量。
@@ -95,13 +97,18 @@ func ProjectUnits(facts []Fact) (*UnitsView, error) {
 				for i := range v.Units {
 					if v.Units[i].ID == u.ID {
 						u.Reregistered = v.Units[i].Reregistered
+						u.withPriorScope(v.Units[i])
 						v.Units[i] = u
 					}
 				}
 				continue
 			}
 			seen[u.ID] = true
-			_, u.Reregistered = v.Removed[u.ID]
+			previous, removed := v.Removed[u.ID]
+			u.Reregistered = removed
+			if removed {
+				u.withPriorScope(previous)
+			}
 			delete(v.Removed, u.ID)
 			v.Units = append(v.Units, u)
 
@@ -125,6 +132,14 @@ func ProjectUnits(facts []Fact) (*UnitsView, error) {
 		}
 	}
 	return v, nil
+}
+
+// 同一项目复登会保留原账本。只有归属改变才需要划定新旧制品的范围。
+func (u *Unit) withPriorScope(previous Unit) {
+	u.ScopeStartSeq = previous.ScopeStartSeq
+	if u.Proj != previous.Proj || u.Kind != previous.Kind {
+		u.ScopeStartSeq = u.RegistrySeq
+	}
 }
 
 // ProjectBRD 重放某个项目的 BRD 版本线。
@@ -174,6 +189,7 @@ func ProjectBRD(facts []Fact, proj string) (*BRDView, error) {
 				p.Text = strings.TrimPrefix(p.Text, "\ufeff")
 			}
 		}
+		p.Seq = f.Seq
 		v.Vers = append(v.Vers, p.BRDVersion)
 		if p.Text != "" {
 			v.Text = p.Text

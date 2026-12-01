@@ -13,6 +13,7 @@ package artifacts
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -75,6 +76,8 @@ func (s *Store) Put(b []byte) (string, int64, error) {
 	return d, int64(len(b)), nil
 }
 
+var ErrDigestMismatch = errors.New("产物内容与 digest 不符")
+
 // Get 按 digest 取回产物，并核对内容确实对得上这个 digest。
 func (s *Store) Get(digest string) ([]byte, error) {
 	hexPart := strings.TrimPrefix(digest, "sha256:")
@@ -86,7 +89,7 @@ func (s *Store) Get(digest string) ([]byte, error) {
 		return nil, fmt.Errorf("产物 %s 不在仓库里：%w", digest, err)
 	}
 	if got := DigestOf(b); got != digest {
-		return nil, fmt.Errorf("产物内容与 digest 不符：期望 %s，实际 %s", digest, got)
+		return nil, fmt.Errorf("%w：期望 %s，实际 %s", ErrDigestMismatch, digest, got)
 	}
 	return b, nil
 }

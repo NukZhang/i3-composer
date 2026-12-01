@@ -1,0 +1,493 @@
+{
+  "missing": {
+    "projectId": "p1c7c",
+    "unitId": "pins-i147b",
+    "ready": false,
+    "inputs": [
+      {
+        "kind": "brd",
+        "status": "missing",
+        "reason": "还没有保存该输入",
+        "location": "brd"
+      },
+      {
+        "kind": "prd",
+        "status": "missing",
+        "reason": "还没有保存该输入",
+        "location": "plan"
+      },
+      {
+        "kind": "ad",
+        "status": "missing",
+        "reason": "还没有保存该输入",
+        "location": "plan"
+      },
+      {
+        "kind": "at",
+        "status": "missing",
+        "reason": "还没有保存该输入",
+        "location": "plan"
+      },
+      {
+        "kind": "proto",
+        "status": "missing",
+        "reason": "还没有保存该输入",
+        "location": "proto"
+      }
+    ],
+    "snapshots": []
+  },
+  "invalid": {
+    "projectId": "p1c7c",
+    "unitId": "pins-i147b",
+    "ready": false,
+    "inputs": [
+      {
+        "kind": "brd",
+        "version": "v0.1",
+        "digest": "sha256:4102fc3e0c40a231d79372d84eab4740f9267341df88800550387d6abaa03927",
+        "format": "markdown",
+        "sourceSeq": 10,
+        "sourceHash": "sha256:60464b15398f0603ac43406868a6c85a808ee418a8430b25f06d44aeba79baf7",
+        "status": "ready",
+        "location": "brd"
+      },
+      {
+        "kind": "prd",
+        "version": "1.0.2",
+        "digest": "sha256:8fc9539ecda827860af6eba91ff427ab5b4be6023757de0641201f2b7b6c84ac",
+        "format": "markdown",
+        "sourceSeq": 4,
+        "sourceHash": "sha256:7c19f80bffaf46c2a96469cb961c857ae990979d9aeb905329427ab1951e69dd",
+        "status": "invalid",
+        "reason": "正文为空或含有不支持的字符，需要有效的 UTF-8 Markdown",
+        "location": "plan"
+      },
+      {
+        "kind": "ad",
+        "status": "missing",
+        "reason": "还没有保存该输入",
+        "location": "plan"
+      },
+      {
+        "kind": "at",
+        "version": "1.0.1",
+        "digest": "sha256:bd12eb8fc4de1da2031571bd6b1d14b141a557ec4739491b57df69baf701ed30",
+        "format": "markdown",
+        "sourceSeq": 3,
+        "sourceHash": "sha256:8adc95285dde65f52ff8b425478015e961ba1d53e39aa98d8fc381bc18e06353",
+        "status": "ready",
+        "location": "plan"
+      },
+      {
+        "kind": "proto",
+        "status": "missing",
+        "reason": "还没有保存该输入",
+        "location": "proto"
+      }
+    ],
+    "snapshots": []
+  },
+  "ready": {
+    "projectId": "p1c7c",
+    "unitId": "pins-i147b",
+    "ready": true,
+    "token": "sha256:606cf95b928a9ceb3bc8c828ab2561933890cd37a0e08f8a5786b18d843ce529",
+    "inputs": [
+      {
+        "kind": "brd",
+        "version": "v0.1",
+        "digest": "sha256:4102fc3e0c40a231d79372d84eab4740f9267341df88800550387d6abaa03927",
+        "format": "markdown",
+        "sourceSeq": 10,
+        "sourceHash": "sha256:60464b15398f0603ac43406868a6c85a808ee418a8430b25f06d44aeba79baf7",
+        "status": "ready",
+        "location": "brd"
+      },
+      {
+        "kind": "prd",
+        "version": "1.0.3",
+        "digest": "sha256:fc3b8f63e1c2640c5ebf7804b5b15b592e9d7c30b75c88bf52d96b74bc710687",
+        "format": "markdown",
+        "sourceSeq": 5,
+        "sourceHash": "sha256:7605eabba85fea7e54557e6c05d15a809d41dcf05349708be5d3f6f3cc25381d",
+        "status": "ready",
+        "location": "plan"
+      },
+      {
+        "kind": "ad",
+        "version": "1.0.1",
+        "digest": "sha256:098588061e69072f280b2c43b5c852bdf3a0e00a2618ddf4be033355d607e351",
+        "format": "markdown",
+        "sourceSeq": 6,
+        "sourceHash": "sha256:1e923bed3518bb8d62abff0464aacf73ccdf347a97591094ec0edf1524f526cd",
+        "status": "ready",
+        "location": "plan"
+      },
+      {
+        "kind": "at",
+        "version": "1.0.1",
+        "digest": "sha256:bd12eb8fc4de1da2031571bd6b1d14b141a557ec4739491b57df69baf701ed30",
+        "format": "markdown",
+        "sourceSeq": 3,
+        "sourceHash": "sha256:8adc95285dde65f52ff8b425478015e961ba1d53e39aa98d8fc381bc18e06353",
+        "status": "ready",
+        "location": "plan"
+      },
+      {
+        "kind": "proto",
+        "version": "1.0.1",
+        "digest": "sha256:d0b9697a9c2c03461604499f17fbd21d582b168603785e3d43392476dc75cf29",
+        "format": "html",
+        "sourceSeq": 7,
+        "sourceHash": "sha256:b1b17a3c1d748b9cb1ef459f47e8c5a06ab1bf83e380c749ff057e59ad500555",
+        "status": "ready",
+        "location": "proto"
+      }
+    ],
+    "snapshots": []
+  },
+  "first": {
+    "projectId": "p1c7c",
+    "unitId": "pins-i147b",
+    "registrySeq": 8,
+    "pins": [
+      {
+        "kind": "brd",
+        "version": "v0.1",
+        "digest": "sha256:4102fc3e0c40a231d79372d84eab4740f9267341df88800550387d6abaa03927",
+        "format": "markdown",
+        "sourceSeq": 10,
+        "sourceHash": "sha256:60464b15398f0603ac43406868a6c85a808ee418a8430b25f06d44aeba79baf7"
+      },
+      {
+        "kind": "prd",
+        "version": "1.0.3",
+        "digest": "sha256:fc3b8f63e1c2640c5ebf7804b5b15b592e9d7c30b75c88bf52d96b74bc710687",
+        "format": "markdown",
+        "sourceSeq": 5,
+        "sourceHash": "sha256:7605eabba85fea7e54557e6c05d15a809d41dcf05349708be5d3f6f3cc25381d"
+      },
+      {
+        "kind": "ad",
+        "version": "1.0.1",
+        "digest": "sha256:098588061e69072f280b2c43b5c852bdf3a0e00a2618ddf4be033355d607e351",
+        "format": "markdown",
+        "sourceSeq": 6,
+        "sourceHash": "sha256:1e923bed3518bb8d62abff0464aacf73ccdf347a97591094ec0edf1524f526cd"
+      },
+      {
+        "kind": "at",
+        "version": "1.0.1",
+        "digest": "sha256:bd12eb8fc4de1da2031571bd6b1d14b141a557ec4739491b57df69baf701ed30",
+        "format": "markdown",
+        "sourceSeq": 3,
+        "sourceHash": "sha256:8adc95285dde65f52ff8b425478015e961ba1d53e39aa98d8fc381bc18e06353"
+      },
+      {
+        "kind": "proto",
+        "version": "1.0.1",
+        "digest": "sha256:d0b9697a9c2c03461604499f17fbd21d582b168603785e3d43392476dc75cf29",
+        "format": "html",
+        "sourceSeq": 7,
+        "sourceHash": "sha256:b1b17a3c1d748b9cb1ef459f47e8c5a06ab1bf83e380c749ff057e59ad500555"
+      }
+    ],
+    "seq": 8,
+    "by": "PA",
+    "at": "2026-12-01T04:14:58Z",
+    "hash": "sha256:0e7cf5110b057d1f2ba29245f0eaecaa129f71367c32df880e2f3c610ae062c8"
+  },
+  "locked": {
+    "projectId": "p1c7c",
+    "unitId": "pins-i147b",
+    "ready": true,
+    "token": "sha256:606cf95b928a9ceb3bc8c828ab2561933890cd37a0e08f8a5786b18d843ce529",
+    "inputs": [
+      {
+        "kind": "brd",
+        "version": "v0.1",
+        "digest": "sha256:4102fc3e0c40a231d79372d84eab4740f9267341df88800550387d6abaa03927",
+        "format": "markdown",
+        "sourceSeq": 10,
+        "sourceHash": "sha256:60464b15398f0603ac43406868a6c85a808ee418a8430b25f06d44aeba79baf7",
+        "status": "ready",
+        "location": "brd"
+      },
+      {
+        "kind": "prd",
+        "version": "1.0.3",
+        "digest": "sha256:fc3b8f63e1c2640c5ebf7804b5b15b592e9d7c30b75c88bf52d96b74bc710687",
+        "format": "markdown",
+        "sourceSeq": 5,
+        "sourceHash": "sha256:7605eabba85fea7e54557e6c05d15a809d41dcf05349708be5d3f6f3cc25381d",
+        "status": "ready",
+        "location": "plan"
+      },
+      {
+        "kind": "ad",
+        "version": "1.0.1",
+        "digest": "sha256:098588061e69072f280b2c43b5c852bdf3a0e00a2618ddf4be033355d607e351",
+        "format": "markdown",
+        "sourceSeq": 6,
+        "sourceHash": "sha256:1e923bed3518bb8d62abff0464aacf73ccdf347a97591094ec0edf1524f526cd",
+        "status": "ready",
+        "location": "plan"
+      },
+      {
+        "kind": "at",
+        "version": "1.0.1",
+        "digest": "sha256:bd12eb8fc4de1da2031571bd6b1d14b141a557ec4739491b57df69baf701ed30",
+        "format": "markdown",
+        "sourceSeq": 3,
+        "sourceHash": "sha256:8adc95285dde65f52ff8b425478015e961ba1d53e39aa98d8fc381bc18e06353",
+        "status": "ready",
+        "location": "plan"
+      },
+      {
+        "kind": "proto",
+        "version": "1.0.1",
+        "digest": "sha256:d0b9697a9c2c03461604499f17fbd21d582b168603785e3d43392476dc75cf29",
+        "format": "html",
+        "sourceSeq": 7,
+        "sourceHash": "sha256:b1b17a3c1d748b9cb1ef459f47e8c5a06ab1bf83e380c749ff057e59ad500555",
+        "status": "ready",
+        "location": "proto"
+      }
+    ],
+    "snapshots": [
+      {
+        "projectId": "p1c7c",
+        "unitId": "pins-i147b",
+        "registrySeq": 8,
+        "pins": [
+          {
+            "kind": "brd",
+            "version": "v0.1",
+            "digest": "sha256:4102fc3e0c40a231d79372d84eab4740f9267341df88800550387d6abaa03927",
+            "format": "markdown",
+            "sourceSeq": 10,
+            "sourceHash": "sha256:60464b15398f0603ac43406868a6c85a808ee418a8430b25f06d44aeba79baf7"
+          },
+          {
+            "kind": "prd",
+            "version": "1.0.3",
+            "digest": "sha256:fc3b8f63e1c2640c5ebf7804b5b15b592e9d7c30b75c88bf52d96b74bc710687",
+            "format": "markdown",
+            "sourceSeq": 5,
+            "sourceHash": "sha256:7605eabba85fea7e54557e6c05d15a809d41dcf05349708be5d3f6f3cc25381d"
+          },
+          {
+            "kind": "ad",
+            "version": "1.0.1",
+            "digest": "sha256:098588061e69072f280b2c43b5c852bdf3a0e00a2618ddf4be033355d607e351",
+            "format": "markdown",
+            "sourceSeq": 6,
+            "sourceHash": "sha256:1e923bed3518bb8d62abff0464aacf73ccdf347a97591094ec0edf1524f526cd"
+          },
+          {
+            "kind": "at",
+            "version": "1.0.1",
+            "digest": "sha256:bd12eb8fc4de1da2031571bd6b1d14b141a557ec4739491b57df69baf701ed30",
+            "format": "markdown",
+            "sourceSeq": 3,
+            "sourceHash": "sha256:8adc95285dde65f52ff8b425478015e961ba1d53e39aa98d8fc381bc18e06353"
+          },
+          {
+            "kind": "proto",
+            "version": "1.0.1",
+            "digest": "sha256:d0b9697a9c2c03461604499f17fbd21d582b168603785e3d43392476dc75cf29",
+            "format": "html",
+            "sourceSeq": 7,
+            "sourceHash": "sha256:b1b17a3c1d748b9cb1ef459f47e8c5a06ab1bf83e380c749ff057e59ad500555"
+          }
+        ],
+        "seq": 8,
+        "by": "PA",
+        "at": "2026-12-01T04:14:58Z",
+        "hash": "sha256:0e7cf5110b057d1f2ba29245f0eaecaa129f71367c32df880e2f3c610ae062c8",
+        "freshness": "current"
+      }
+    ]
+  },
+  "changed": {
+    "projectId": "p1c7c",
+    "unitId": "pins-i147b",
+    "ready": true,
+    "token": "sha256:5a82852ddf7c1ab4ff1dd6514ba7973f0f874bd9dfd972fc5201a739de4eaab9",
+    "inputs": [
+      {
+        "kind": "brd",
+        "version": "v0.2",
+        "digest": "sha256:a24d94918b5e89c2ae8a271df8bec1f730f48e6d534b35402a1660a8cd5b082b",
+        "format": "markdown",
+        "sourceSeq": 12,
+        "sourceHash": "sha256:f7693d71fb210df86898af369dcabf52d90b7ed86f903f83b05a83e08d463f67",
+        "status": "ready",
+        "location": "brd"
+      },
+      {
+        "kind": "prd",
+        "version": "1.0.3",
+        "digest": "sha256:fc3b8f63e1c2640c5ebf7804b5b15b592e9d7c30b75c88bf52d96b74bc710687",
+        "format": "markdown",
+        "sourceSeq": 5,
+        "sourceHash": "sha256:7605eabba85fea7e54557e6c05d15a809d41dcf05349708be5d3f6f3cc25381d",
+        "status": "ready",
+        "location": "plan"
+      },
+      {
+        "kind": "ad",
+        "version": "1.0.1",
+        "digest": "sha256:098588061e69072f280b2c43b5c852bdf3a0e00a2618ddf4be033355d607e351",
+        "format": "markdown",
+        "sourceSeq": 6,
+        "sourceHash": "sha256:1e923bed3518bb8d62abff0464aacf73ccdf347a97591094ec0edf1524f526cd",
+        "status": "ready",
+        "location": "plan"
+      },
+      {
+        "kind": "at",
+        "version": "1.0.2",
+        "digest": "sha256:447627296bac92d3344edd8d9db5401f8dafa4146173358fa3082ab28603cc90",
+        "format": "markdown",
+        "sourceSeq": 9,
+        "sourceHash": "sha256:f67b6b5a732c1717de8f22dc2cf39143ef075fcafc39e40fa77c661fd26d7027",
+        "status": "ready",
+        "location": "plan"
+      },
+      {
+        "kind": "proto",
+        "version": "1.0.1",
+        "digest": "sha256:d0b9697a9c2c03461604499f17fbd21d582b168603785e3d43392476dc75cf29",
+        "format": "html",
+        "sourceSeq": 7,
+        "sourceHash": "sha256:b1b17a3c1d748b9cb1ef459f47e8c5a06ab1bf83e380c749ff057e59ad500555",
+        "status": "ready",
+        "location": "proto"
+      }
+    ],
+    "snapshots": [
+      {
+        "projectId": "p1c7c",
+        "unitId": "pins-i147b",
+        "registrySeq": 8,
+        "pins": [
+          {
+            "kind": "brd",
+            "version": "v0.1",
+            "digest": "sha256:4102fc3e0c40a231d79372d84eab4740f9267341df88800550387d6abaa03927",
+            "format": "markdown",
+            "sourceSeq": 10,
+            "sourceHash": "sha256:60464b15398f0603ac43406868a6c85a808ee418a8430b25f06d44aeba79baf7"
+          },
+          {
+            "kind": "prd",
+            "version": "1.0.3",
+            "digest": "sha256:fc3b8f63e1c2640c5ebf7804b5b15b592e9d7c30b75c88bf52d96b74bc710687",
+            "format": "markdown",
+            "sourceSeq": 5,
+            "sourceHash": "sha256:7605eabba85fea7e54557e6c05d15a809d41dcf05349708be5d3f6f3cc25381d"
+          },
+          {
+            "kind": "ad",
+            "version": "1.0.1",
+            "digest": "sha256:098588061e69072f280b2c43b5c852bdf3a0e00a2618ddf4be033355d607e351",
+            "format": "markdown",
+            "sourceSeq": 6,
+            "sourceHash": "sha256:1e923bed3518bb8d62abff0464aacf73ccdf347a97591094ec0edf1524f526cd"
+          },
+          {
+            "kind": "at",
+            "version": "1.0.1",
+            "digest": "sha256:bd12eb8fc4de1da2031571bd6b1d14b141a557ec4739491b57df69baf701ed30",
+            "format": "markdown",
+            "sourceSeq": 3,
+            "sourceHash": "sha256:8adc95285dde65f52ff8b425478015e961ba1d53e39aa98d8fc381bc18e06353"
+          },
+          {
+            "kind": "proto",
+            "version": "1.0.1",
+            "digest": "sha256:d0b9697a9c2c03461604499f17fbd21d582b168603785e3d43392476dc75cf29",
+            "format": "html",
+            "sourceSeq": 7,
+            "sourceHash": "sha256:b1b17a3c1d748b9cb1ef459f47e8c5a06ab1bf83e380c749ff057e59ad500555"
+          }
+        ],
+        "seq": 8,
+        "by": "PA",
+        "at": "2026-12-01T04:14:58Z",
+        "hash": "sha256:0e7cf5110b057d1f2ba29245f0eaecaa129f71367c32df880e2f3c610ae062c8",
+        "freshness": "changed",
+        "changed": [
+          "brd",
+          "at"
+        ]
+      }
+    ]
+  },
+  "old": {
+    "kind": "brd",
+    "version": "v0.1",
+    "digest": "sha256:4102fc3e0c40a231d79372d84eab4740f9267341df88800550387d6abaa03927",
+    "format": "markdown",
+    "sourceSeq": 10,
+    "sourceHash": "sha256:60464b15398f0603ac43406868a6c85a808ee418a8430b25f06d44aeba79baf7",
+    "text": "# 领料项目需求\n登记领料流程。"
+  },
+  "neighborInputs": {
+    "projectId": "p1c7c",
+    "unitId": "neighbor-i147b",
+    "ready": false,
+    "inputs": [
+      {
+        "kind": "brd",
+        "version": "v0.2",
+        "digest": "sha256:a24d94918b5e89c2ae8a271df8bec1f730f48e6d534b35402a1660a8cd5b082b",
+        "format": "markdown",
+        "sourceSeq": 12,
+        "sourceHash": "sha256:f7693d71fb210df86898af369dcabf52d90b7ed86f903f83b05a83e08d463f67",
+        "status": "ready",
+        "location": "brd"
+      },
+      {
+        "kind": "prd",
+        "status": "missing",
+        "reason": "还没有保存该输入",
+        "location": "plan"
+      },
+      {
+        "kind": "ad",
+        "status": "missing",
+        "reason": "还没有保存该输入",
+        "location": "plan"
+      },
+      {
+        "kind": "at",
+        "status": "missing",
+        "reason": "还没有保存该输入",
+        "location": "plan"
+      },
+      {
+        "kind": "proto",
+        "status": "missing",
+        "reason": "还没有保存该输入",
+        "location": "proto"
+      }
+    ],
+    "snapshots": []
+  },
+  "lockFacts": [
+    {
+      "actor": "PA",
+      "at": "2026-12-01T04:14:58Z",
+      "payload": {
+        "projectId": "p1c7c",
+        "registrySeq": 8,
+        "unitId": "pins-i147b"
+      },
+      "seq": 8,
+      "type": "backlog.inputs.locked"
+    }
+  ]
+}
