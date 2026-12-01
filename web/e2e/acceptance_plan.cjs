@@ -28,7 +28,15 @@ let total = 0;
       for (const artifact of ['PRD', 'AD', 'AT']) {
         await page.locator('.ptabs').getByText(artifact, { exact: true }).click();
         await page.getByRole('heading', { name: artifact + ' · 文档', exact: true }).waitFor();
-        await page.waitForFunction(() => document.querySelector('.md-edit')?.value.trim());
+        // 编辑器只在「写方」角色出现（PRD/AT 归 BA、AD 归 PA）。这里要量的是编辑器宽度，
+        // 所以先切到写方；权限本身由上传专项的用例断言。
+        const owner = artifact === 'AD' ? 'PA' : 'BA';
+        const role = page.locator('.rolebtn', { hasText: new RegExp('^' + owner + '$') });
+        if (!(await role.getAttribute('class') || '').split(/\s+/).includes('on')) {
+          await role.click();
+          await page.locator('.rolebtn.on', { hasText: new RegExp('^' + owner + '$') }).waitFor();
+        }
+        await page.waitForFunction(() => document.querySelector('.md-edit')?.value.trim(), null, { timeout: 15000 });
         const widths = await page.locator('.dc').evaluate((element) => ({
           shell: element.clientWidth,
           preview: element.querySelector('.dc-scroll').clientWidth,
