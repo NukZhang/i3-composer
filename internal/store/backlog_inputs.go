@@ -77,20 +77,9 @@ func BacklogSourceBoundary(unit Unit, facts []Fact) (int, error) {
 // ProjectBacklogSnapshots 用两条链的凭据确认一次跨账本锁定。旧 Redis 组件若只提交
 // 其中一个 CAS，单边事实仍可审计，但不能作为后续生成或发起执行的输入。
 func ProjectBacklogSnapshots(unit Unit, registryLog string, registryFacts, unitFacts []Fact) ([]BacklogSnapshot, error) {
-	guards := map[AppendProof]bool{}
-	if registryLog != unit.ID {
-		for _, fact := range registryFacts {
-			if fact.Type != FactBacklogInputsGuard {
-				continue
-			}
-			var proof AppendProof
-			if err := json.Unmarshal(fact.Payload, &proof); err != nil {
-				return nil, fmt.Errorf("重放 %s 失败：%w", fact, err)
-			}
-			if proof.Ledger == unit.ID {
-				guards[proof] = true
-			}
-		}
+	guards, err := backlogAppendProofs(unit.ID, registryLog, FactBacklogInputsGuard, registryFacts)
+	if err != nil {
+		return nil, err
 	}
 	history := []BacklogSnapshot{}
 	for _, fact := range slices.Backward(unitFacts) {
@@ -107,6 +96,25 @@ func ProjectBacklogSnapshots(unit Unit, registryLog string, registryFacts, unitF
 		}
 	}
 	return history, nil
+}
+
+func backlogAppendProofs(unit, registryLog, kind string, registryFacts []Fact) (map[AppendProof]bool, error) {
+	guards := map[AppendProof]bool{}
+	if registryLog != unit {
+		for _, fact := range registryFacts {
+			if fact.Type != kind {
+				continue
+			}
+			var proof AppendProof
+			if err := json.Unmarshal(fact.Payload, &proof); err != nil {
+				return nil, fmt.Errorf("重放 %s 失败：%w", fact, err)
+			}
+			if proof.Ledger == unit {
+				guards[proof] = true
+			}
+		}
+	}
+	return guards, nil
 }
 
 // CompareBacklogInputs 对既有快照和当前预检做纯比较。落账标识可以识别历史同号、

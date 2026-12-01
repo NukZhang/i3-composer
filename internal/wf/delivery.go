@@ -91,7 +91,7 @@ func Delivery(ctx *workflow.WorkflowContext) (any, error) {
 // 用显式名字（Add*N）而不是反射名，否则改个函数名就把历史实例全打断了。
 // activity 把一个「context + 类型化入参」的业务函数适配成 durabletask 的
 // Activity 签名。适配层只做解码，不放任何判断——判断永远在 domain 或业务函数里。
-func activity[In any](fn func(context.Context, In) (StepResult, error)) workflow.Activity {
+func activity[In, Out any](fn func(context.Context, In) (Out, error)) workflow.Activity {
 	return func(actx workflow.ActivityContext) (any, error) {
 		var in In
 		if err := actx.GetInput(&in); err != nil {
@@ -119,12 +119,18 @@ func RegisterAs(r *workflow.Registry, a *Activities, name string) error {
 	if err := r.AddWorkflowN(SpecWorkflowName(name), SpecDelivery); err != nil {
 		return err
 	}
+	if err := r.AddWorkflowN(BacklogGenerationWorkflowName(name), BacklogGeneration); err != nil {
+		return err
+	}
 	acts := []struct {
 		name string
 		fn   workflow.Activity
 	}{
 		{actSpecAdvance, activity(a.AdvanceSpec)},
 		{actSpecStop, activity(a.BlockSpec)},
+		{actBacklogPlan, activity(a.planBacklog)},
+		{actBacklogChecks, activity(a.checkBacklog)},
+		{actBacklogFinish, activity(a.finishBacklog)},
 		{ActGenArtifacts, activity(a.GenArtifacts)},
 		{ActConverge, activity(a.Converge)},
 		{ActCommit, activity(a.Commit)},
