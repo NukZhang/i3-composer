@@ -16,7 +16,10 @@ const unit = computed(() => currentUnit() || {});
 const kind = computed(() => unitKind());
 const agent = computed(() => currentAgent());
 const hasBacklogInputs = computed(() => kind.value === 'pbc' && !!unit.value.id && unit.value.proj === S.projId);
-const showBacklogInputs = computed(() => hasBacklogInputs.value && S.planTab === 'backlog-inputs');
+// Backlog 输入与生成是 BA / PA 的业务视角；DA、SA 能看单元，但读不到 Backlog 面板，
+// 与服务端 backlog 读口的权限一致（#158）。
+const canReadBacklog = computed(() => S.acts.includes('backlog'));
+const showBacklogInputs = computed(() => hasBacklogInputs.value && canReadBacklog.value && S.planTab === 'backlog-inputs');
 const editing = computed(() => S.planTab !== 'history' && !showBacklogInputs.value);
 const ws = computed(() => drafts(versions.value));
 const stale = computed(() => staleList(versions.value));
@@ -260,7 +263,7 @@ async function addAnnotationRound() {
       {{ ART[t].n }}
       <span v-if="ws.some((x) => x.t === t)" class="dot" />
     </div>
-    <button v-if="hasBacklogInputs" type="button" class="ptab backlog-tab" :class="{ on: showBacklogInputs }"
+    <button v-if="hasBacklogInputs && canReadBacklog" type="button" class="ptab backlog-tab" :class="{ on: showBacklogInputs }"
       :aria-pressed="showBacklogInputs" @click="S.planTab = 'backlog-inputs'">Backlog</button>
     <div class="ptab" :class="{ on: S.planTab === 'history' }" @click="S.planTab = 'history'">
       <span v-html="icon('git', 11)" /> 提交历史

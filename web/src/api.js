@@ -50,6 +50,15 @@ const backlogInputsURL = (project, unit) => backlogUnitURL(project, unit) + '/ba
 const backlogGenerationsURL = (project, unit) => backlogUnitURL(project, unit) + '/backlog-generations';
 const backlogTasksURL = (project, unit, generation) =>
   backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(generation) + '/tasks';
+const backlogTestsURL = (project, unit, generation) =>
+  backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(generation) + '/tests';
+const backlogRefURL = (project, unit, loc) => {
+  const query = new URLSearchParams({
+    generation: loc.generation, snapshotSeq: String(loc.snapshotSeq), kind: loc.kind,
+    v: loc.version, digest: loc.digest, startLine: String(loc.startLine), endLine: String(loc.endLine),
+  });
+  return backlogUnitURL(project, unit) + '/backlog-ref?' + query.toString();
+};
 const specDeliveryURL = (id, pbc) => '/api/items/' + encodeURIComponent(id) + '/spec-delivery' + q(pbc);
 const prototypeImportURL = (pbc, seq) => '/api/prototype-imports/' + encodeURIComponent(seq) + q(pbc);
 export const MAX_PROTOTYPE_IMPORT_BYTES = 20 * 1024 * 1024;
@@ -68,6 +77,9 @@ export const api = {
   backlogGeneration: (project, unit, id, signal) =>
     request(backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(id), { signal }),
   backlogTasks: (project, unit, generation, signal) => request(backlogTasksURL(project, unit, generation), { signal }),
+  backlogTests: (project, unit, generation, signal) => request(backlogTestsURL(project, unit, generation), { signal }),
+  // 工作项回到生成时锁定的原文段落（#158）：版本或摘要对不上时后端判失效，不拿新正文顶替。
+  backlogRef: (project, unit, loc, signal) => request(backlogRefURL(project, unit, loc), { signal }),
   completeBacklogTask: (project, unit, generation, task, evidence) =>
     request(backlogTasksURL(project, unit, generation) + '/' + encodeURIComponent(task) + '/completion', {
       method: 'POST',
