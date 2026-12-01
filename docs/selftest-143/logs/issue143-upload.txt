@@ -1,0 +1,38 @@
+git SHA: 2816a7d53dfe70468fd0ca42a1f4b38c0a9a1033
+branch: feat/143-upload-prd
+worktree:
+ M internal/bff/server.go
+ M internal/domain/artifact.go
+ M web/src/api.js
+ M web/src/styles/app.css
+ M web/src/views/PlanView.vue
+?? docs/selftest-143/
+?? internal/bff/artifact_upload.go
+?? internal/bff/artifact_upload_test.go
+?? web/e2e/acceptance_artifact_upload.cjs
+go vet OK
+ok  	github.com/zhangkun/i3-composer/cmd/i3-composer	5.243s
+ok  	github.com/zhangkun/i3-composer/internal/agentexec	3.483s
+ok  	github.com/zhangkun/i3-composer/internal/artifacts	1.724s
+ok  	github.com/zhangkun/i3-composer/internal/bff	16.783s
+?   	github.com/zhangkun/i3-composer/internal/builder	[no test files]
+ok  	github.com/zhangkun/i3-composer/internal/codegen	9.653s
+ok  	github.com/zhangkun/i3-composer/internal/codegen/materialinbound	2.174s
+ok  	github.com/zhangkun/i3-composer/internal/dapr	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/deployer	3.327s
+ok  	github.com/zhangkun/i3-composer/internal/domain	5.295s
+ok  	github.com/zhangkun/i3-composer/internal/gitlab	2.601s
+ok  	github.com/zhangkun/i3-composer/internal/pipeline	15.556s
+?   	github.com/zhangkun/i3-composer/internal/seed	[no test files]
+ok  	github.com/zhangkun/i3-composer/internal/specgen	14.975s
+ok  	github.com/zhangkun/i3-composer/internal/store	4.517s
+ok  	github.com/zhangkun/i3-composer/internal/wf	10.437s
+
+# e2e：web/e2e/acceptance_artifact_upload.cjs
+SUMMARY 15/15 passed
+PASS 2 新版本的来源是「手动上传」 {"v":"1.0.8","source":"手动上传","file":"visitor-prd-….md"}
+PASS 7 保存草稿接在上传版本之后 ["1.0.1",…,"1.0.9"]
+PASS 14 非 .md 被拒且说明原因 请求不合法：PRD 只接受 .md 文件，收到的是 "prd-….docx"
+
+# 回归：web/e2e/acceptance_plan.cjs
+SUMMARY 12/12 passed

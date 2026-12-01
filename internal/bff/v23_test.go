@@ -563,7 +563,7 @@ func TestSaveDraftRequiresSelectedRegisteredUnit(t *testing.T) {
 		{"/api/artifacts?pbc=unknown", http.StatusNotFound},
 	} {
 		resp, result := h.do(t, http.MethodPost, tc.path,
-			map[string]string{"artifact": "prd", "text": "# 不应保存"}, RoleBA)
+			map[string]string{"artifact": "prd", "text": "# 不应保存"}, RolePA)
 		if resp.StatusCode != tc.want {
 			t.Errorf("%s 应返回 %d，实际 %d %v", tc.path, tc.want, resp.StatusCode, result)
 		}
@@ -580,24 +580,26 @@ func TestSaveDraftCreatesNewVersionWithContent(t *testing.T) {
 	h := newHarness(t)
 	registerUnit(t, h.st, "fee") // #43：/api/state 只认登记过的单元
 	seedCommit(t, h.st, "fee")   // v1.0.1 全树 accepted
-	// BA 写 PRD：允许。
+	// PA 写 PRD：允许（PRD 由产品架构师上传和保存，#143）。
 	resp, out := h.do(t, http.MethodPost, "/api/artifacts?pbc=fee",
-		map[string]any{"artifact": "prd", "text": "# 新需求", "note": "补 §4"}, RoleBA)
+		map[string]any{"artifact": "prd", "text": "# 新需求", "note": "补 §4"}, RolePA)
 	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("BA 存 PRD 应 201，实际 %d %v", resp.StatusCode, out)
+		t.Fatalf("PA 存 PRD 应 201，实际 %d %v", resp.StatusCode, out)
 	}
 	if out["version"] != "1.0.2" {
 		t.Fatalf("新草稿应是 1.0.2，实际 %v", out["version"])
 	}
-	// DA 写 PRD：拒绝（没有产品侧动作）。
-	resp, _ = h.do(t, http.MethodPost, "/api/artifacts?pbc=fee",
-		map[string]any{"artifact": "prd", "text": "# x"}, RoleDA)
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("DA 存 PRD 应 403，实际 %d", resp.StatusCode)
+	// BA / DA 写 PRD：拒绝（PRD 归 PA，BA 只读）。
+	for _, r := range []Role{RoleBA, RoleDA} {
+		resp, _ = h.do(t, http.MethodPost, "/api/artifacts?pbc=fee",
+			map[string]any{"artifact": "prd", "text": "# x"}, r)
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("%s 存 PRD 应 403，实际 %d", r, resp.StatusCode)
+		}
 	}
 	// 空内容：拒绝。
 	resp, _ = h.do(t, http.MethodPost, "/api/artifacts?pbc=fee",
-		map[string]any{"artifact": "prd", "text": "  "}, RoleBA)
+		map[string]any{"artifact": "prd", "text": "  "}, RolePA)
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("空内容应 400，实际 %d", resp.StatusCode)
 	}
