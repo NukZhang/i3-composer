@@ -1,3 +1,5 @@
+ARG I3_DSH_DEBIAN_IMAGE=node:24.11.1-bookworm
+
 FROM alpine:3.22 AS node-build
 ARG APK_MIRROR=https://mirrors.aliyun.com/alpine
 RUN sed -i "s|https://dl-cdn.alpinelinux.org/alpine|${APK_MIRROR}|" /etc/apk/repositories \
@@ -68,3 +70,36 @@ RUN test -r "$I3_NODE_TOOLCHAIN/package.json" \
     && test -x "$I3_NODE_TOOLCHAIN/node_modules/typescript/bin/tsc" \
     && node "$I3_NODE_TOOLCHAIN/node_modules/typescript/bin/tsc" --version
 CMD ["sh", "-ec", "until wget -q -T 2 -O /dev/null http://127.0.0.1:3500/v1.0/healthz/outbound; do sleep 1; done; exec i3-composer"]
+
+FROM go-build AS dsh-bin
+RUN go build -trimpath -o /out/i3-dsh-runner ./cmd/i3-dsh-runner
+
+FROM docker:29-cli AS docker-cli
+
+FROM alpine:3.22 AS dsh-relay
+COPY --from=dsh-bin /out/i3-dsh-runner /usr/local/bin/i3-dsh-runner
+ENTRYPOINT ["/usr/local/bin/i3-dsh-runner"]
+
+FROM dsh-relay AS dsh-control
+COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
+
+FROM ${I3_DSH_DEBIAN_IMAGE} AS dsh-worker
+COPY --from=dsh-bin /usr/local/go /usr/local/go
+COPY --from=dsh-bin /out/i3-dsh-runner /usr/local/bin/i3-dsh-runner
+# 已验证的本地 Debian 依赖镜像可以复用。默认镜像直接安装锁定版本的发行包。
+RUN if [ ! -r /opt/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js ]; then \
+      npm install --prefix /opt/dsh --ignore-scripts --no-audit --no-fund @deepseek-ai/dsh@0.2.2-rc.5; \
+    fi \
+    && node /opt/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js --version | grep -Fx 0.2.2-rc.5
+ENV PATH=/usr/local/go/bin:$PATH \
+    GOCACHE=/tmp/go-cache \
+    GOTOOLCHAIN=local \
+    GOPROXY=off \
+    GOSUMDB=off \
+    HOME=/tmp \
+    SHELL=/bin/bash
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/i3-dsh-runner"]
+
+# 保留无 --target 时原有的应用镜像。
+FROM app AS default

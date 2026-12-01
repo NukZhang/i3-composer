@@ -1,0 +1,69 @@
+# 附加到 docker-local/compose.yml 与 docker-compose.local-build.yml。
+services:
+  app:
+    environment:
+      I3_DSH_RUNNER_URL: http://dsh-runner:8123
+      I3_DSH_RUNNER_TOKEN: ${I3_DSH_RUNNER_TOKEN:?DSH Runner token is required}
+    depends_on:
+      dsh-runner:
+        condition: service_started
+
+  dsh-runner:
+    image: ${I3_DSH_CONTROL_IMAGE:-i3-dsh-control:local}
+    build:
+      context: ${I3_COMPOSER_BUILD_CONTEXT:-../i3-composer}
+      dockerfile: Dockerfile
+      target: dsh-control
+    command: [runner]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      I3_DSH_RUNNER_TOKEN: ${I3_DSH_RUNNER_TOKEN:?DSH Runner token is required}
+      I3_DSH_WORKER_IMAGE: ${I3_DSH_WORKER_IMAGE:-i3-dsh-worker:0.2.2-rc.5}
+      I3_DSH_WORKER_NETWORK: ${COMPOSE_PROJECT_NAME}-dsh-sandbox
+      I3_DSH_RELAY: http://dsh-relay:8123/v1
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      dsh-relay:
+        condition: service_started
+
+  dsh-relay:
+    image: ${I3_DSH_RELAY_IMAGE:-i3-dsh-relay:local}
+    build:
+      context: ${I3_COMPOSER_BUILD_CONTEXT:-../i3-composer}
+      dockerfile: Dockerfile
+      target: dsh-relay
+    command: [relay]
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      I3_ARK_API_KEY_FILE: /run/secrets/dsh-ark
+    volumes:
+      - type: bind
+        source: ${I3_DSH_ARK_KEY_FILE:?Ark model key file is required}
+        target: /run/secrets/dsh-ark
+        read_only: true
+    networks:
+      dsh-sandbox: {}
+      dsh-egress:
+        gw_priority: 1
+
+  dsh-worker:
+    profiles: [dsh-image]
+    image: ${I3_DSH_WORKER_IMAGE:-i3-dsh-worker:0.2.2-rc.5}
+    build:
+      context: ${I3_COMPOSER_BUILD_CONTEXT:-../i3-composer}
+      dockerfile: Dockerfile
+      target: dsh-worker
+      args:
+        I3_DSH_DEBIAN_IMAGE: ${I3_DSH_DEBIAN_IMAGE:-node:24.11.1-bookworm}
+
+networks:
+  dsh-sandbox:
+    name: ${COMPOSE_PROJECT_NAME}-dsh-sandbox
+    internal: true
+  dsh-egress: {}

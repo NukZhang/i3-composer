@@ -1,6 +1,7 @@
 // 所有业务操作走页面，通过只读接口核对批准版本与机器事实。
 const assert = require('node:assert/strict');
-const { mkdirSync } = require('node:fs');
+const { createHash } = require('node:crypto');
+const { mkdirSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { chromium } = require('playwright');
@@ -8,7 +9,8 @@ const { requirePubsub } = require('./require_pubsub.cjs');
 
 const base = process.env.BASE || 'http://127.0.0.1:18129';
 const shots = process.env.SHOTS;
-const run = (process.env.RUN_TAG || Date.now().toString(36)).replace(/[^a-z0-9]/gi, '').toLowerCase();
+const expectDSH = process.env.EXPECT_DSH === '1';
+const run = (process.env.RUN_TAG || Date.now().toString(36)).replace(/[^a-z0-9]/gi, '').slice(0, 8).toLowerCase();
 const project = '物资管理 · 规格评审 ' + run;
 const unit = 'material-review-' + run;
 const title = '材料登记与按编号查询';
@@ -83,11 +85,20 @@ async function data(response, status) {
     const specToggle = panel.locator('.structured-spec > summary');
     const field = (name) => panel.locator('[name="' + name + '"]');
     const stageLabel = (name) => panel.locator('.ch').getByText(name, { exact: true }).waitFor();
-    const act = async (name) => (await clickPost(panel.getByRole('button', { name, exact: true }), specPath, 200)).current;
+    const act = async (name) => {
+      const control = panel.getByRole('button', { name, exact: true });
+      try {
+        return (await clickPost(control, specPath, 200)).current;
+      } catch (failure) {
+        if (shots) await page.screenshot({ path: join(shots, 'failed-spec-action.png') });
+        console.error('规格操作失败', name, (await panel.innerText()).slice(0, 900));
+        throw failure;
+      }
+    };
     const facts = async () => (await get(itemPath + query)).facts;
     const waitForStage = async (stage) => {
       let current;
-      for (const deadline = Date.now() + 420_000; Date.now() < deadline; await delay(1000)) {
+      for (const deadline = Date.now() + (expectDSH ? 660_000 : 420_000); Date.now() < deadline; await delay(1000)) {
         ({ current } = await get(specPath));
         if (current?.stage === stage) return current;
         assert.notEqual(current?.stage, 'blocked', current?.reason);
@@ -114,7 +125,15 @@ async function data(response, status) {
     };
 
     await stageLabel('可启用规格交付');
-    await button('填入访客申请示例').click();
+    const example = button('填入访客申请示例');
+    for (let attempt = 0; attempt < 3 && !await field('fields.0.label').count(); attempt++) {
+      await example.waitFor();
+      const handle = await example.elementHandle();
+      await page.waitForFunction(el => !el.disabled, handle);
+      await example.press('Enter');
+      await field('fields.0.label').waitFor({ timeout: 1500 }).catch(() => {});
+    }
+    await field('fields.0.label').waitFor();
     await field('entity').fill('材料主数据登记');
     await field('fields.0.label').fill('材料名称');
     await field('fields.1.label').fill('材料类别');
@@ -154,12 +173,19 @@ async function data(response, status) {
     await panel.getByLabel('退回原因').fill('请将类别字段名称与材料字典统一。');
     const returned = await act('退回方案');
     assert.equal(returned.stage, 'returned');
+    assert.equal(returned.coding, undefined);
     await noMachineWrites();
     await role('BA');
+    await stageLabel('方案已退回');
     assert.equal(await field('entity').isVisible(), false, 'BA 打开已有规格时也应默认收起');
     await specToggle.getByText('展开', { exact: true }).waitFor();
     await specToggle.click();
     await specToggle.getByText('收起', { exact: true }).waitFor();
+    const reloadRevision = panel.getByRole('button', { name: '载入最新修订', exact: true });
+    if (await reloadRevision.isVisible()) {
+      await reloadRevision.click();
+      await reloadRevision.waitFor({ state: 'hidden' });
+    }
     await field('fields.1.label').fill('材料大类');
     await specToggle.click();
     await field('fields.1.label').waitFor({ state: 'hidden' });
@@ -184,7 +210,22 @@ async function data(response, status) {
     assert.equal(view.specHead.commit, verified.commit);
     assert.equal(view.specHead.round, approved.round);
     assert.equal(view.specHead.revision, approved.revision);
-    assert.deepEqual([view.test.pass, view.test.total], [4, 4]);
+    if (expectDSH) {
+      assert.equal(approved.coding.engine, 'dsh-debian');
+      assert.equal(approved.coding.session, undefined);
+      assert.equal(view.commits[0].isolated, true);
+      assert.match(view.commits[0].buildSandbox, /^i3-dsh-build-/);
+      assert.match(view.test.sandbox, /^i3-dsh-test-/);
+      assert.ok(view.test.pass >= 4);
+      assert.equal(view.test.pass, view.test.total);
+      assert.equal(verified.coding.engine, 'dsh-debian');
+      assert.equal(verified.coding.model, 'deepseek-v4.1-flash');
+      assert.match(verified.coding.session, /^session-/);
+      assert.equal(verified.coding.designSha, 'sha256:' + createHash('sha256').update(JSON.stringify(approved.docs)).digest('hex'));
+      assert.deepEqual(view.specHead.coding, verified.coding);
+    } else {
+      assert.deepEqual([view.test.pass, view.test.total], [4, 4]);
+    }
     assert.deepEqual(verified.docs, approved.docs);
     const events = await facts();
     const event = (type) => events.find((fact) => fact.type === type);
@@ -195,6 +236,21 @@ async function data(response, status) {
     const tested = event('test.run');
     const built = event('build.succeeded');
     const done = event('item.verified');
+    if (expectDSH) {
+      assert.match(verified.coding.sandbox, /^i3-dsh-implement-/);
+      assert.match(tested.payload.sandbox, /^i3-dsh-test-/);
+      assert.match(built.payload.sandbox, /^i3-dsh-build-/);
+      assert.match(built.payload.digest, /^sha256:[a-f0-9]{64}$/);
+      assert.deepEqual(['TestAC01', 'TestAC02', 'TestAC03', 'TestAC04'], tested.payload.passed.filter((name) => /^TestAC0[1-4]$/.test(name)).sort());
+      if (shots) writeFileSync(join(shots, 'facts.json'), JSON.stringify(
+        { unit, id, approval, commit: committed, test: tested, build: built, verified: done,
+          approvedVersion: { round: approved.round, revision: approved.revision, approvedBy: approved.approvedBy, coding: approved.coding },
+          verifiedVersion: { round: verified.round, revision: verified.revision, commit: verified.commit, coding: verified.coding, trace: verified.trace },
+        }, null, 2) + '\n');
+      console.log('PASS DSH 根据批准材料写代码，独立 Debian 自测及构建', JSON.stringify({
+        coding: verified.coding, testSandbox: tested.payload.sandbox, buildSandbox: built.payload.sandbox, digest: built.payload.digest,
+      }));
+    }
     assert.ok(approval.seq < committed.seq && committed.seq < tested.seq && tested.seq < built.seq && built.seq < done.seq);
     console.log('PASS 页面创建、评审退回重提及批准后机器验证', JSON.stringify({
       project: created.id, unit, id, instance: started.instance, review: review.revision, returned: returned.revision,
@@ -207,6 +263,7 @@ async function data(response, status) {
     await openBuild();
     await page.locator('.ptab').getByText('源码与流水线', { exact: true }).click();
     await button('查看批准设计').waitFor();
+    if (expectDSH) await page.getByText('DSH · deepseek-v4.1-flash', { exact: true }).waitFor();
     assert.equal(await page.getByText('这一版代码是怎么来的', { exact: true }).count(), 0);
     assert.equal(await page.getByText('代码里没有对应用例', { exact: true }).count(), 0);
     await screenshot('02-source-link', button('查看批准设计'));
@@ -220,21 +277,28 @@ async function data(response, status) {
 
     await button('前往验证').click();
     await role('BA');
-    const summary = page.getByText('运行验收实例 · ' + verified.commit, { exact: true });
-    await summary.click();
-    const runtime = page.locator('details').filter({ has: summary });
-    const fields = { name: '热轧角钢', kind: '钢材' };
-    await runtime.getByLabel('登记字段（JSON）').fill(JSON.stringify(fields));
-    const registered = await clickPost(runtime.getByRole('button', { name: '登记', exact: true }), '/api/units/' + unit + '/spec-preview', 200);
-    assert.equal(registered.status, 201);
-    assert.ok(registered.result.id);
-    await runtime.getByLabel('登记编号').fill(registered.result.id);
-    const found = await clickPost(runtime.getByRole('button', { name: '查询', exact: true }), '/api/units/' + unit + '/spec-preview', 200);
-    assert.equal(found.status, 200);
-    assert.deepEqual(found.result.fields, fields);
-    await runtime.getByRole('status').filter({ hasText: 'HTTP 200' }).waitFor();
-    await screenshot('04-material-runtime', summary);
-    console.log('PASS 页面登记和按编号查询', JSON.stringify({ register: registered.status, lookup: found.status, commit: found.commit }));
+    if (expectDSH) {
+      await page.getByText('测试与构建已在独立容器完成。此制品需在独立环境中运行。', { exact: true }).waitFor();
+      const trace = page.getByRole('region', { name: '规格追踪' });
+      assert.equal(await trace.locator('li').count(), 4);
+      await screenshot('04-isolated-verification', trace);
+    } else {
+      const summary = page.getByText('运行验收实例 · ' + verified.commit, { exact: true });
+      await summary.click();
+      const runtime = page.locator('details').filter({ has: summary });
+      const fields = { name: '热轧角钢', kind: '钢材' };
+      await runtime.getByLabel('登记字段（JSON）').fill(JSON.stringify(fields));
+      const registered = await clickPost(runtime.getByRole('button', { name: '登记', exact: true }), '/api/units/' + unit + '/spec-preview', 200);
+      assert.equal(registered.status, 201);
+      assert.ok(registered.result.id);
+      await runtime.getByLabel('登记编号').fill(registered.result.id);
+      const found = await clickPost(runtime.getByRole('button', { name: '查询', exact: true }), '/api/units/' + unit + '/spec-preview', 200);
+      assert.equal(found.status, 200);
+      assert.deepEqual(found.result.fields, fields);
+      await runtime.getByRole('status').filter({ hasText: 'HTTP 200' }).waitFor();
+      await screenshot('04-material-runtime', summary);
+      console.log('PASS 页面登记和按编号查询', JSON.stringify({ register: registered.status, lookup: found.status, commit: found.commit }));
+    }
 
     await role('DA');
     await page.locator('.sidebar .trow.sub').filter({ hasText: project }).click();

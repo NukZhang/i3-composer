@@ -43,7 +43,8 @@ type Server struct {
 	Exec *agentexec.Exec
 	// Pipe 是执行侧：发布批次时用它真部署、回滚时用它收进程。
 	// 为 nil 时发布编排会明确报错，而不是假装发成功。
-	Pipe *pipeline.Pipeline
+	Pipe       *pipeline.Pipeline
+	SpecCoding bool
 	// 本地 Unix socket 只接收原件字节，渲染器与工作台不共享网络、会话或制品目录。
 	PrototypeRenderSocket string
 	// LocalPort 是本进程实际监听的端口（0 = 未知）。
