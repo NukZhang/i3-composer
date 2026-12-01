@@ -62,7 +62,8 @@ onUnmounted(() => sourceRequest?.abort());
         <!-- #157：只能人工验证的用例明确标出，不伪装成自动通过。 -->
         <span v-if="test.manual" class="tag t-warn" title="这条用例无法自动跑，需人工验证，不算自动通过">人工验证</span>
       </h6>
-      <p v-if="test.manual && test.manualReason" class="small muted manual-reason">原因：{{ test.manualReason }}</p>
+      <p v-if="test.manual && test.manualReason?.trim()" class="small muted manual-reason">原因：{{ test.manualReason }}</p>
+      <p v-else-if="test.manual" class="small tests-pending manual-reason">请补充采用人工验证的原因。</p>
       <dl class="test-fields">
         <template v-if="test.type || test.data || test.expected">
           <dt v-if="test.type">类型</dt><dd v-if="test.type">{{ test.type }}</dd>

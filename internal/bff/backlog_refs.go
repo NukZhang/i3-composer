@@ -222,8 +222,18 @@ func draftForRead(job store.BacklogGeneration) *domain.BacklogDraft {
 	return &current
 }
 
+func (s *Server) backlogChecksWithManualReasons(r *http.Request, job store.BacklogGeneration, checks domain.BacklogChecks) domain.BacklogChecks {
+	if checks.HasMissingManualReasons() {
+		if sources, err := s.BacklogGenerationSources(r.Context(), s.Log, job.BacklogGenerationRequest); err == nil {
+			return checks.RecoverBacklogManualReasons(sources)
+		}
+	}
+	return checks
+}
+
 func projectBacklogView(sources []domain.BacklogSource, draft *domain.BacklogDraft, answers map[string]domain.BacklogAnswer) (*backlogViewDraft, error) {
 	view := backlogViewDraft{BacklogDraft: *draft, StaleStories: []string{}, StaleTasks: []string{}, Confirmable: true}
+	view.BacklogChecks = view.BacklogChecks.RecoverBacklogManualReasons(sources)
 	current := map[string]map[string]bool{}
 	if plan, err := domain.GenerateBacklogPlan(sources); err == nil {
 		// 测试步骤来自 AT，缺 AT 时只核对 Story 与 Task。
@@ -275,7 +285,7 @@ func projectBacklogView(sources []domain.BacklogSource, draft *domain.BacklogDra
 	}
 	view.Gaps = gaps
 	tests := make([]domain.BacklogTest, 0, len(draft.Tests))
-	for _, test := range draft.Tests {
+	for _, test := range view.Tests {
 		ids := make([]string, 0, len(test.StoryIDs))
 		for _, id := range test.StoryIDs {
 			if validStories[id] {
@@ -356,8 +366,7 @@ func (s *Server) backlogDraftRef(w http.ResponseWriter, r *http.Request, c reqCt
 
 // backlogTests 返回 Test List（#157）：每条用例带测试 ID、关联 Story、
 // 依据的 AT/PRD 引用和 Given/When/Then，以及引用是否还能在锁定输入上重新算出。
-// 本仓库的 Agent 只从 AT 读测试步骤，没有人工补写，所以不会出现「人工验证」标注；
-// 缺 Given/When/Then 的用例不进入 Test List，以缺口形式列在 gaps 里。
+// 人工标记和原因也从锁定 AT 读取。缺 Given/When/Then 的用例作为缺口展示。
 func (s *Server) backlogTests(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	_, view, err := s.backlogDraftRef(w, r, c)
 	if err != nil {

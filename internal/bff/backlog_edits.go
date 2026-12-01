@@ -76,7 +76,9 @@ func (s *Server) confirmBacklogGeneration(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		return err
 	}
-	check := domain.CheckBacklogConfirmation(job.Current, func(role string) bool { return Role(role).Valid() }, nil, answers)
+	draft := job.Current
+	draft.BacklogChecks = s.backlogChecksWithManualReasons(r, *job, draft.BacklogChecks)
+	check := domain.CheckBacklogConfirmation(draft, func(role string) bool { return Role(role).Valid() }, nil, answers)
 	if !check.Eligible {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"id": job.ID, "revision": job.Revision, "state": "blocked",
