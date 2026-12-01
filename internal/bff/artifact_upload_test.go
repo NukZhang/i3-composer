@@ -102,7 +102,7 @@ func TestUploadPRDCreatesVersionWithAttribution(t *testing.T) {
 	h := newHarness(t)
 	registerUnit(t, h.st, "fee")
 
-	resp, out := h.uploadFile(t, "/api/artifacts/upload?pbc=fee&artifact=prd&proj=p1", "访客通行.md", []byte(prdMD()), RoleBA)
+	resp, out := h.uploadFile(t, "/api/artifacts/upload?pbc=fee&artifact=prd&proj=p1", "访客通行.md", []byte(prdMD()), RolePA)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("上传 PRD 应 201，实际 %d %v", resp.StatusCode, out)
 	}
@@ -116,7 +116,7 @@ func TestUploadPRDCreatesVersionWithAttribution(t *testing.T) {
 		t.Fatalf("PRD 版本线应有 1 版，实际 %d", len(rows))
 	}
 	row := rows[0]
-	if row["v"] != "1.0.1" || row["source"] != "手动上传" || row["st"] != domain.StDraft || row["by"] != "BA" {
+	if row["v"] != "1.0.1" || row["source"] != "手动上传" || row["st"] != domain.StDraft || row["by"] != "PA" {
 		t.Fatalf("版本归属不对：%v", row)
 	}
 	md, _ := row["md"].(string)
@@ -132,9 +132,10 @@ func TestUploadPRDCreatesVersionWithAttribution(t *testing.T) {
 	}
 
 	// 再有编辑保存时，新草稿接着这版往后编：上传版本是版本线的一环，不是旁路。
+	// 保存同由 PA 走（上传与保存同一条权限）。
 	_, saved := h.do(t, http.MethodPost, "/api/artifacts?pbc=fee", map[string]any{
 		"artifact": "prd", "text": md + "\n## 5. 验收口径\n编号可查。",
-	}, RoleBA)
+	}, RolePA)
 	if saved["version"] != "1.0.2" {
 		t.Fatalf("保存草稿应接在上传版本之后，实际 %v", saved)
 	}
@@ -164,17 +165,18 @@ func TestUploadRejectsWithNamedReason(t *testing.T) {
 		code int
 		want string
 	}{
-		{"不是 md", "/api/artifacts/upload?pbc=fee&artifact=prd", "prd.docx", []byte("x"), RoleBA, 400, "只接受 .md"},
-		{"空文件", "/api/artifacts/upload?pbc=fee&artifact=prd", "prd.md", nil, RoleBA, 400, "是空的"},
-		{"只有空白", "/api/artifacts/upload?pbc=fee&artifact=prd", "prd.md", []byte(" \n\n"), RoleBA, 400, "只有空白"},
-		{"改了扩展名的图片", "/api/artifacts/upload?pbc=fee&artifact=prd", "prd.md", []byte{0x89, 'P', 'N', 'G', '\r', '\n'}, RoleBA, 400, "不是 UTF-8 文本"},
+		{"不是 md", "/api/artifacts/upload?pbc=fee&artifact=prd", "prd.docx", []byte("x"), RolePA, 400, "只接受 .md"},
+		{"空文件", "/api/artifacts/upload?pbc=fee&artifact=prd", "prd.md", nil, RolePA, 400, "是空的"},
+		{"只有空白", "/api/artifacts/upload?pbc=fee&artifact=prd", "prd.md", []byte(" \n\n"), RolePA, 400, "只有空白"},
+		{"改了扩展名的图片", "/api/artifacts/upload?pbc=fee&artifact=prd", "prd.md", []byte{0x89, 'P', 'N', 'G', '\r', '\n'}, RolePA, 400, "不是 UTF-8 文本"},
 		// AD 归 PA 管：用 PA 上传，才能走到「内容类型不对」这一步而不是先 403。
 		{"改了扩展名的 HTML", "/api/artifacts/upload?pbc=fee&artifact=ad", "ad.md", []byte("<!DOCTYPE html>\n<html lang=\"zh\"></html>\n"), RolePA, 400, "不是可读的 markdown"},
 		{"原型不走这条", "/api/artifacts/upload?pbc=fee&artifact=proto", "p.md", []byte("# x"), RolePA, 400, "只能是"},
 		{"Backlog 不走这条", "/api/artifacts/upload?pbc=fee&artifact=backlog", "b.md", []byte("# x"), RoleBA, 400, "只能是"},
-		{"没指定单元", "/api/artifacts/upload?artifact=prd", "prd.md", []byte("# x"), RoleBA, 400, "需要 ?pbc="},
-		{"没登记的单元", "/api/artifacts/upload?pbc=nope&artifact=prd", "prd.md", []byte("# x"), RoleBA, 404, "不存在"},
+		{"没指定单元", "/api/artifacts/upload?artifact=prd", "prd.md", []byte("# x"), RolePA, 400, "需要 ?pbc="},
+		{"没登记的单元", "/api/artifacts/upload?pbc=nope&artifact=prd", "prd.md", []byte("# x"), RolePA, 404, "不存在"},
 		{"PRD 不是 DA 的活", "/api/artifacts/upload?pbc=fee&artifact=prd", "prd.md", []byte("# x"), RoleDA, 403, ""},
+		{"PRD 也不是 BA 的活：归 PA 上传和保存", "/api/artifacts/upload?pbc=fee&artifact=prd", "prd.md", []byte("# x"), RoleBA, 403, ""},
 		{"AD 不是 BA 的活", "/api/artifacts/upload?pbc=fee&artifact=ad", "ad.md", []byte("# x"), RoleBA, 403, ""},
 	}
 	for _, tc := range cases {
@@ -248,11 +250,11 @@ func TestUploadLandsSameFactAsSaveDraft(t *testing.T) {
 func TestArtifactVersionsRejectsUnknownVersionAndUnit(t *testing.T) {
 	h := newHarness(t)
 	registerUnit(t, h.st, "fee")
-	if _, out := h.uploadFile(t, "/api/artifacts/upload?pbc=fee&artifact=prd", "prd.md", []byte("# PRD\n"), RoleBA); out["version"] != "1.0.1" {
+	if _, out := h.uploadFile(t, "/api/artifacts/upload?pbc=fee&artifact=prd", "prd.md", []byte("# PRD\n"), RolePA); out["version"] != "1.0.1" {
 		t.Fatalf("上传失败：%v", out)
 	}
 
-	resp, out := h.do(t, http.MethodGet, "/api/artifacts/versions?pbc=fee&artifact=prd&v=9.9.9", nil, RoleBA)
+	resp, out := h.do(t, http.MethodGet, "/api/artifacts/versions?pbc=fee&artifact=prd&v=9.9.9", nil, RolePA)
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("不存在的版本应 404，实际 %d %v", resp.StatusCode, out)
 	}
@@ -260,7 +262,7 @@ func TestArtifactVersionsRejectsUnknownVersionAndUnit(t *testing.T) {
 		t.Fatalf("404 应点名缺哪一版，实际 %q", msg)
 	}
 
-	resp, _ = h.do(t, http.MethodGet, "/api/artifacts/versions?pbc=nope&artifact=prd", nil, RoleBA)
+	resp, _ = h.do(t, http.MethodGet, "/api/artifacts/versions?pbc=nope&artifact=prd", nil, RolePA)
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("没登记的单元应 404，实际 %d", resp.StatusCode)
 	}

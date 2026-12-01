@@ -1,7 +1,7 @@
 // #143 / US-005 手动上传 PRD 的浏览器验收。
 //
 // 判据是账本（GET /api/facts 里的 artifact.drafted）、版本线接口和页面本身，
-// 不是 toast 文案。断言数：14。依赖顺序：无——自己在 fee 下追加版本，
+// 不是 toast 文案。断言数：16。依赖顺序：无——自己在 fee 下追加版本，
 // 不依赖种子账本恰好有几版。
 //
 // 用法：BASE=http://127.0.0.1:8080 CHROMIUM_PATH=... node acceptance_artifact_upload.cjs
@@ -46,17 +46,26 @@ const prdFile = () => [
     const pageErrors = [];
     page.on('pageerror', (e) => pageErrors.push(String(e)));
 
+    // 角色是服务端会话，页面上的高亮是本地状态、跟着 refresh 走：切过角色再回来，
+    // 高亮不会自己复位。先用按钮名把会话切过去（带 #12 那条断言顺带核对），再等页面追上。
+    const beRole = async (role) => {
+      const btn = page.locator('.rolebtn', { hasText: new RegExp('^' + role + '$') });
+      if ((await btn.getAttribute('class') || '').split(/\s+/).includes('on')) return;
+      await btn.click();
+      await page.locator('.rolebtn.on', { hasText: new RegExp('^' + role + '$') }).waitFor();
+    };
+
     const api = (path, init) => page.evaluate(async ([p, o]) => {
       const r = await fetch(p, o || {});
       return { code: r.status, body: await r.json().catch(() => null) };
     }, [path, init]);
 
-    // 切入收费缴费单元的方案页，并选回 BA（PRD 的编辑权在 BA）。
+    // 切入收费缴费单元的方案页，并选回 PA（PRD 由 PA 上传和保存，#143）。
     await page.goto('/', { waitUntil: 'domcontentloaded' });
     await page.locator('.sidebar .trow').filter({ hasText: '收费与工单数字化' }).click();
     await page.locator('.sidebar .trow').filter({ hasText: '收费缴费' }).click();
     await page.locator('.sidebar .trow.sub2').filter({ hasText: '方案' }).click();
-    await page.locator('.rolebtn', { hasText: /^BA$/ }).click();
+    await beRole('PA');
     await page.locator('.ptabs').getByText('PRD', { exact: true }).click();
     await page.getByRole('heading', { name: 'PRD · 文档', exact: true }).waitFor();
 
@@ -88,7 +97,7 @@ const prdFile = () => [
     const ver = added[0] || {};
     check('2 新版本的来源是「手动上传」', ver.source === '手动上传', ver);
     check('3 新版本带上传人、时间与来源文件名',
-      ver.by === 'BA' && !!ver.at && String(ver.file || '').endsWith('.md'), ver);
+      ver.by === 'PA' && !!ver.at && String(ver.file || '').endsWith('.md'), ver);
     check('4 新版本是 PRD 草稿', ver.t === 'prd' && ver.st === 'draft', ver);
 
     // ---- 3. 版本线接口：列表不带正文，按 v 才取正文 ----
@@ -113,6 +122,17 @@ const prdFile = () => [
     check('7 保存草稿接在上传版本之后（上传那版仍在）', afterEdit.length === list.length + 1 && versionsNow.includes(ver.v), versionsNow);
 
     // ---- 5. 页面：点版本线里上传的那一版，看到的是只读正文 ----
+    // 保存草稿后页面靠 SSE 重拉投影。点旧版本前要等界面真的追上新版：
+    // 否则 S.versions 里上传那版仍是最新，openVersion 会把它当「回到最新」而不是阅读，
+    // 随后重拉落地，阅读态就被冲掉了（测试先前在这里偶发失败）。
+    await page.waitForFunction(
+      (latestV) => {
+        const first = document.querySelector('.vline');
+        return first && first.textContent.includes(latestV);
+      },
+      versionsNow[versionsNow.length - 1],
+      { timeout: 12000 },
+    );
     const row = page.locator('.vline').filter({ hasText: ver.v }).first();
     await row.click();
     await page.getByText('阅读 ' + ver.v, { exact: true }).waitFor();
@@ -124,30 +144,30 @@ const prdFile = () => [
         (await page.locator('.dc-meta').innerText()).includes(String(ver.file)), await page.locator('.dc-meta').innerText());
     await shot(page, '02-reading-version');
 
-    await page.getByRole('button', { name: new RegExp('回到最新') }).click();
+    const backBtn = page.getByRole('button', { name: new RegExp('回到最新') });
+    await backBtn.scrollIntoViewIfNeeded();
+    await backBtn.click();
     await page.locator('.md-edit').first().waitFor();
     check('11 回到最新后编辑区重新出现', (await page.locator('.md-edit').count()) === 1);
 
     // ---- 6. 越权与坏文件：不落事实 ----
     const beforeReject = (await drafted()).length;
-    await page.locator('.rolebtn', { hasText: /^DA$/ }).click();
-    await page.waitForTimeout(300);
-    const chooser2 = page.waitForEvent('filechooser');
-    await page.getByRole('button', { name: /上传 \.md/ }).click();
-    (await chooser2).setFiles(file);
-    await page.waitForTimeout(800);
-    check('12 DA 上传 PRD 被拒，账本没变', (await drafted()).length === beforeReject,
-      (await drafted()).length);
+    await beRole('DA');
+    // 上传按钮按角色收起（PRD 归 PA）：没入口可点，不给一个点了会报错的按钮。
+    check('12 DA 角色下 PRD 没有上传入口，保存草稿也不可用',
+      (await page.getByRole('button', { name: /上传 \.md/ }).count()) === 0 &&
+        (await page.getByRole('button', { name: '保存草稿' }).isDisabled()) &&
+        (await page.locator('.md-edit').count()) === 0,
+      await page.locator('.dc').innerText().then((t) => t.slice(0, 80)));
     await shot(page, '03-role-rejected');
     // 前端只做展示：权限真判在服务端，页面禁用与否都不影响这条断言。
     const forbidden = await api('/api/artifacts/upload?pbc=' + unit + '&artifact=prd', {
       method: 'POST',
       body: (() => { const f = new FormData(); f.append('file', new Blob([prdFile()], { type: 'text/markdown' }), 'x.md'); return f; })(),
     });
-    check('13 DA 直接打接口也是 403', forbidden.code === 403, forbidden.body);
+    check('13 DA 直接打接口也是 403 且没写账本', forbidden.code === 403 && (await drafted()).length === beforeReject, forbidden.body);
 
-    await page.locator('.rolebtn', { hasText: /^BA$/ }).click();
-    await page.waitForTimeout(300);
+    await beRole('PA');
     const badFile = join(shots || '/tmp', 'prd-' + Date.now() + '.docx');
     writeFileSync(badFile, 'not markdown');
     const chooser3 = page.waitForEvent('filechooser');
@@ -161,9 +181,18 @@ const prdFile = () => [
       .catch(() => '');
     check('14 非 .md 被拒且说明原因，账本没变',
       /只接受 \.md/.test(toast) && (await drafted()).length === beforeReject, toast);
+    // 点版本线读旧版只是视图：不写任何事实。
+    const beforeRead = (await drafted()).length;
+    await page.locator('.vline').filter({ hasText: ver.v }).first().click();
+    await page.getByText('阅读 ' + ver.v, { exact: true }).waitFor();
+    // 读旧版只是视图：再点另一版（上传那版之外的旧版）也不写事实。
+    const otherRow = page.locator('.vline').filter({ hasNotText: ver.v }).first();
+    await otherRow.click();
+    await page.waitForTimeout(400);
+    check('15 读旧版本不写账本', (await drafted()).length === beforeRead, (await drafted()).length);
     await shot(page, '04-bad-file');
 
-    check('页面无脚本错误', pageErrors.length === 0, pageErrors);
+    check('16 页面无脚本错误', pageErrors.length === 0, pageErrors);
   } finally {
     await browser.close();
   }

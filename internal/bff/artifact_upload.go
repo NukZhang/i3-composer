@@ -70,7 +70,7 @@ func (s *Server) uploadArtifact(w http.ResponseWriter, r *http.Request, c reqCtx
 	}
 	// 上传必须显式指定单元：回落默认单元等于「把文件传进了另一个单元的账本」（#43）。
 	// 单元必须在注册表里：没登记的 id 回 404，而不是在账本里凭空开一条线。
-	if err := requireExplicitReviewUnit(r); err != nil {
+	if err := requireExplicitUnit(r); err != nil {
 		return err
 	}
 	if _, err := s.registeredUnit(r.Context(), c.PBC); err != nil {
@@ -232,7 +232,7 @@ func (s *Server) artifactVersions(w http.ResponseWriter, r *http.Request, c reqC
 	if !t.Valid() {
 		return fmt.Errorf("%w：未知制品 %q", errBadRequest, t)
 	}
-	if err := requireExplicitReviewUnit(r); err != nil {
+	if err := requireExplicitUnit(r); err != nil {
 		return err
 	}
 	vs, err := s.loadArtifactVersions(r.Context(), c.PBC, t)

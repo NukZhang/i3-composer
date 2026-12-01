@@ -1,0 +1,59 @@
+base: http://127.0.0.1:8099  ledger prefix: i3143/
+ee3671bf832617efe294c52d06523ce10882327a
+
+$ go vet ./... && go test ./...
+ok  	github.com/zhangkun/i3-composer/cmd/i3-composer	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/agentexec	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/artifacts	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/bff	(cached)
+?   	github.com/zhangkun/i3-composer/internal/builder	[no test files]
+ok  	github.com/zhangkun/i3-composer/internal/codegen	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/codegen/materialinbound	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/dapr	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/deployer	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/domain	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/gitlab	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/pipeline	(cached)
+?   	github.com/zhangkun/i3-composer/internal/seed	[no test files]
+ok  	github.com/zhangkun/i3-composer/internal/specgen	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/store	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/wf	(cached)
+
+$ node acceptance_artifact_fields.cjs
+PASS 1 PA 上传 AD 落在账本里，来源与上传人都对 :: [{"at":"12-01 07:14","by":"PA","file":"visitor-ad-1796109260060.md","md":"# 访客通行 AD\n\n## 1. 分层\n接口 / 领域 / 存储；凭证签发走领域服务。\n\n## 2. 接口\n- POST /visitors/passes","note":"手动上传 visitor-ad-1796109260060.md","source":"手动上传","st":"draft","t":"ad","v":"1.0.2"}]
+PASS 2 AD 保存草稿生成新版本，上传那版仍在 :: ["1.0.1/生成","1.0.2/手动上传","1.0.3/手动编辑","1.0.4/手动上传","1.0.5/手动编辑","1.0.6/手动上传","1.0.7/手动编辑","1.0.8/手动上传","1.0.9/手动编辑","1.0.10/手动上传","1.0.11/手动编辑","1.0.12/手动上传","1.0.13/手动编辑","1.0.14/手动上传","1.0.15/手动编辑"]
+PASS 3 DA 上传 AD 被拒（403）且没落账 :: {"code":403,"versions":15}
+PASS 4 DA 角色下 AD 没有上传入口、保存草稿不可用 :: "收费缴费\n/\nAD\n100 字\n1.0.15\n·\nx-fe\n·\n12-01 07:31\n访客通行 AD\n1. 分层\n\n接"
+PASS 5 BA 上传 AT 落在账本里，来源与上传人都对 :: {"at":"12-01 07:14","by":"BA","file":"visitor-at-1796109261200.md","md":"# 访客通行 AT\n\n- AT-01 Given 访客未登记 When 申请凭证 Then 拒绝\n- AT-02 Given 凭证已签发 When 30 分钟后使用 Then 作废","note":"手动上传 visitor-at-1796109261200.md","source":"手动上传","st":"draft","t":"at","v":"1.0.2"}
+PASS 6 AT 上传不影响 AD 的版本线 :: ["1.0.1","1.0.2","1.0.3","1.0.4","1.0.5","1.0.6","1.0.7","1.0.8","1.0.9","1.0.10","1.0.11","1.0.12","1.0.13","1.0.14","1.0.15"]
+PASS 7 点开 AT 旧版本能读到该版正文 :: "访客通行 AT\nAT-01 Given 访客未登记 When 申请凭证 Then"
+PASS 页面无脚本错误 :: []
+SUMMARY 8/8 passed
+
+$ node acceptance_artifact_upload.cjs
+PASS 1 账本多了一条 artifact.drafted :: {"before":67,"after":68}
+PASS 2 新版本的来源是「手动上传」 :: {"at":"12-01 07:31","by":"BA","df":null,"file":"visitor-prd-1796110280774.md","md":"# 访客通行 PRD\n\n## 1. 背景\n访客到园区门口要等人来开闸。\n\n## 4. 关键规则\n- 凭证一次有效，过期 30 分钟作废。","note":"手动上传 visitor-prd-1796110280774.md","source":"手动上传","st":"draft","t":"prd","v":"1.0.42"}
+PASS 3 新版本带上传人、时间与来源文件名 :: {"at":"12-01 07:31","by":"BA","df":null,"file":"visitor-prd-1796110280774.md","md":"# 访客通行 PRD\n\n## 1. 背景\n访客到园区门口要等人来开闸。\n\n## 4. 关键规则\n- 凭证一次有效，过期 30 分钟作废。","note":"手动上传 visitor-prd-1796110280774.md","source":"手动上传","st":"draft","t":"prd","v":"1.0.42"}
+PASS 4 新版本是 PRD 草稿 :: {"at":"12-01 07:31","by":"BA","df":null,"file":"visitor-prd-1796110280774.md","md":"# 访客通行 PRD\n\n## 1. 背景\n访客到园区门口要等人来开闸。\n\n## 4. 关键规则\n- 凭证一次有效，过期 30 分钟作废。","note":"手动上传 visitor-prd-1796110280774.md","source":"手动上传","st":"draft","t":"prd","v":"1.0.42"}
+PASS 5 版本线比上传前多一版 :: {"before":41,"after":42}
+PASS 6 列表不带正文，但带来源/来源文件 :: {"at":"12-01 07:31","by":"BA","df":null,"file":"visitor-prd-1796110280774.md","note":"手动上传 visitor-prd-1796110280774.md","source":"手动上传","st":"draft","v":"1.0.42","words":68}
+PASS 7 保存草稿接在上传版本之后（上传那版仍在） :: ["1.0.1","1.0.2","1.0.3","1.0.4","1.0.5","1.0.6","1.0.7","1.0.8","1.0.9","1.0.10","1.0.11","1.0.12","1.0.13","1.0.14","1.0.15","1.0.16","1.0.17","1.0.18","1.0.19","1.0.20","1.0.21","1.0.22","1.0.23","1.0.24","1.0.25","1.0.26","1.0.27","1.0.28","1.0.29","1.0.30","1.0.31","1.0.32","1.0.33","1.0.34","1.0.35","1.0.36","1.0.37","1.0.38","1.0.39","1.0.40","1.0.41","1.0.42","1.0.43"]
+PASS 8 点开版本后正文是该版 PRD :: "访客通行 PRD\n1. 背景\n\n访客到园区门口要等人来开闸。\n\n4. 关键规则\n凭证一次有效，过期 30 分钟作废。"
+PASS 9 阅读旧版本时编辑区收起（只读）
+PASS 10 阅读状态记着来源与文件名 :: "1.0.42\n·\nBA\n·\n12-01 07:31\n·\n手动上传\n·\nvisitor-prd-1796110280774.md"
+PASS 11 回到最新后编辑区重新出现
+PASS 12 DA 角色下 PRD 没有上传入口，保存草稿也不可用 :: "收费缴费\n/\nPRD\n93 字\n1.0.43\n·\nx-ba\n·\n12-01 07:31\n访客通行 PRD\n1. 背景\n\n访客到园区门口要等人来开闸。\n\n4. 关"
+PASS 13 DA 直接打接口也是 403 且没写账本 :: {"error":"权限不足"}
+PASS 14 非 .md 被拒且说明原因，账本没变 :: "请求不合法：PRD 只接受 .md 文件，收到的是 \"prd-1796110282099.docx\""
+PASS 15 读旧版本不写账本 :: 69
+PASS 16 页面无脚本错误 :: []
+SUMMARY 16/16 passed
+
+$ node acceptance_plan.cjs
+PASS PRD @ 1475px，预览和编辑区使用完整容器宽度
+PASS AD @ 1475px，预览和编辑区使用完整容器宽度
+PASS AT @ 1475px，预览和编辑区使用完整容器宽度
+PASS PRD @ 1050px，预览和编辑区使用完整容器宽度
+PASS AD @ 1050px，预览和编辑区使用完整容器宽度
+PASS AT @ 1050px，预览和编辑区使用完整容器宽度
+SUMMARY 12/12 passed

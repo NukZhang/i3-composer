@@ -40,8 +40,9 @@ const readText = ref('');
 const readMeta = ref(null);
 const uploadInput = ref(null);
 
+// 切换制品 / 换单元时才强制回到「编辑最新版」。
 watch(
-  () => [S.editArt, S.pbcId, latest(versions.value, S.editArt) && latest(versions.value, S.editArt).v],
+  () => [S.editArt, S.pbcId],
   () => {
     const l = latest(versions.value, S.editArt);
     text.value = (l && l.md) || '';
@@ -50,6 +51,20 @@ watch(
     backToLatest();
   },
   { immediate: true },
+);
+
+// 最新版推进（保存草稿、上传、他人写入都走 refresh）时只更新编辑器缓冲，
+// 不动阅读态：正在读某一旧版时，后台刷新不该把人从旧版正文里拽出来
+// （#143 上传用例在保存后偶发丢按钮就是这个）。仍在编辑最新版的人才跟着走。
+watch(
+  () => latest(versions.value, S.editArt) && latest(versions.value, S.editArt).v,
+  () => {
+    if (reading.value) return;
+    const l = latest(versions.value, S.editArt);
+    text.value = (l && l.md) || '';
+    note.value = '';
+    dirty.value = false;
+  },
 );
 
 function onInput(e) {
@@ -140,6 +155,10 @@ function changesOf(c) {
     .map((t) => ({ t, from: (older && older.tree && older.tree[t]) || '—', to: (c.tree && c.tree[t]) || '—' }));
 }
 const latestArt = computed(() => latest(versions.value, S.editArt) || {});
+// 文档由谁写：与服务端的 actFor 保持一致（PRD→PA、AD→PA、AT/Backlog→BA）。
+// 上传与保存走同一条权限，页面只用来提示，真判在服务端（403 不落事实）。
+const DOC_OWNER = { prd: 'PA', ad: 'PA', at: 'BA', backlog: 'BA' };
+const canWriteDoc = computed(() => !DOC_OWNER[S.editArt] || DOC_OWNER[S.editArt] === S.role);
 
 async function addAnnotationRound() {
   try {
@@ -368,8 +387,11 @@ async function addAnnotationRound() {
           style="display: none"
           @change="onUpload"
         />
-        <button v-if="S.editArt !== 'backlog'" class="btn small" style="margin-left: 8px" @click="pickUpload"><span v-html="icon('plus', 11)" /> 上传 .md</button>
-        <button class="btn small primary" style="margin-left: 8px" :disabled="!!reading" @click="saveDraft">保存草稿</button>
+        <button v-if="S.editArt !== 'backlog' && canWriteDoc" class="btn small" style="margin-left: 8px" @click="pickUpload"><span v-html="icon('plus', 11)" /> 上传 .md</button>
+        <button class="btn small primary" style="margin-left: 8px" :disabled="!!reading || !canWriteDoc" @click="saveDraft">保存草稿</button>
+      </div>
+      <div v-if="!canWriteDoc" class="small muted" style="margin-top: 7px">
+        {{ ART[S.editArt].n }} 由 {{ DOC_OWNER[S.editArt] }} 上传和保存，当前是 {{ S.role }}：这里只能阅读。
       </div>
       <div class="dc">
         <div class="dc-main">
@@ -385,14 +407,14 @@ async function addAnnotationRound() {
               <div class="dc-meta">
                 <template v-if="reading && readMeta">
                   <span>{{ readMeta.v }}</span><span style="color: var(--tx-13)">·</span>
-                  <span>{{ readMeta.by || '—' }}</span><span style="color: var(--tx-13)">·</span>
+                  <span :title="'按角色记录，没有账号级身份'">{{ readMeta.by || '—' }}</span><span style="color: var(--tx-13)">·</span>
                   <span>{{ readMeta.at || '—' }}</span><span style="color: var(--tx-13)">·</span>
                   <span>{{ readMeta.source || '—' }}</span>
                   <template v-if="readMeta.file"><span style="color: var(--tx-13)">·</span><span>{{ readMeta.file }}</span></template>
                 </template>
                 <template v-else>
                   <span>{{ latestArt.v }}</span><span style="color: var(--tx-13)">·</span>
-                  <span>{{ latestArt.by || '—' }}</span><span style="color: var(--tx-13)">·</span>
+                  <span :title="'按角色记录，没有账号级身份'">{{ latestArt.by || '—' }}</span><span style="color: var(--tx-13)">·</span>
                   <span>{{ latestArt.at || '—' }}</span>
                 </template>
               </div>
@@ -404,6 +426,12 @@ async function addAnnotationRound() {
             <span class="mono small" style="color: var(--info)">{{ S.editArt }}.md · {{ reading }}</span>
             <span class="spacer" style="flex: 1" />
             <button class="btn small" @click="backToLatest">回到最新{{ latestArt.v || '' }}</button>
+          </div>
+          <!-- 不是这份文档的写方：只给阅读。按钮藏起来只是提示，服务端照样会拒（403 不落事实）。 -->
+          <div v-else-if="!canWriteDoc" class="ed-bar">
+            <span class="mono small" style="color: var(--info)">{{ S.editArt }}.md</span>
+            <span class="spacer" style="flex: 1" />
+            <span class="small muted">当前角色只能阅读</span>
           </div>
           <template v-else>
             <div class="ed-bar">
