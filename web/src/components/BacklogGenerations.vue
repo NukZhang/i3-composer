@@ -228,9 +228,9 @@ async function submit(send) {
       <BacklogEdits v-if="selected.id === generations[0]?.id" :key="selected.id + ':edits'"
         :project-id="projectId" :unit-id="unitId" :generation-id="selected.id" :draft="draft"
         :input-freshness="inputFreshness" />
-      <BacklogRunPlan v-if="selected.id === generations[0]?.id && draft.confirmedCurrent && inputFreshness === 'current'"
-        :key="selected.id + ':' + draft.confirmationSeq" :project-id="projectId" :unit-id="unitId"
-        :generation-id="selected.id" :stories="draft.stories" />
+      <BacklogRunPlan :key="selected.id" :project-id="projectId" :unit-id="unitId"
+        :generation-id="selected.id" :draft="draft"
+        :input-freshness="selected.id === generations[0]?.id ? inputFreshness : 'historical'" />
       <BacklogStories :key="selected.id" :project-id="projectId" :unit-id="unitId"
         :generation-id="selected.id" :snapshot-seq="selected.snapshotSeq" :draft="draft" />
       <!-- Test List 单列成组件：每条用例带关联 Story、AT/PRD 依据与 Given/When/Then（#157）。 -->

@@ -1,95 +1,257 @@
 <script setup>
-import { ref, watch } from 'vue';
+import { computed, onUnmounted, ref, watch } from 'vue';
 import { api } from '../api.js';
+import { S } from '../store.js';
+import BacklogRunDetail, { runStatus } from './BacklogRunDetail.vue';
 
 const props = defineProps({
   projectId: { type: String, required: true },
   unitId: { type: String, required: true },
   generationId: { type: String, required: true },
-  stories: { type: Array, required: true },
+  stories: { type: Array, default: undefined },
+  draft: { type: Object, default: null },
+  inputFreshness: { type: String, default: 'current' },
+  canBuild: { type: Boolean, default: true },
 });
 
 const environments = { dev: '开发', test: '测试' };
 const inputNames = { brd: 'BRD', prd: 'PRD', ad: 'AD', at: 'AT', proto: '原型' };
 const environment = ref('dev');
 const excluded = ref([]);
+const scope = computed(() => [props.projectId, props.unitId, props.generationId]);
+const stories = computed(() => props.draft?.stories ?? props.stories ?? []);
+const canPlan = computed(() => props.inputFreshness === 'current' &&
+  (props.draft ? props.draft.confirmedCurrent === true : props.stories !== undefined));
+const canStart = computed(() => S.acts.includes('runBacklog'));
+const canBuild = computed(() => props.canBuild && S.acts.includes('build'));
+const selection = computed(() => ({ environment: environment.value, excludedStoryIds: [...excluded.value].sort() }));
 const plan = ref(null);
 const reading = ref(false);
 const error = ref('');
+const starting = ref(false);
+const startError = ref('');
+const runs = ref(null);
+const selectedId = ref('');
+const detail = ref(null);
+const historyError = ref('');
+const history = computed(() => (runs.value ?? []).map(run => ({
+  id: run.id,
+  environment: environments[run.environment] || run.environment,
+  status: runStatus(detail.value?.id === run.id ? detail.value.status : run.status),
+})));
 
-watch([environment, excluded], () => {
+let planRead;
+let historyRead;
+let pollTimer;
+let createAttempt;
+let mounted = true;
+
+function clearPlan() {
+  planRead?.abort();
+  reading.value = false;
   plan.value = null;
   error.value = '';
-});
+  startError.value = '';
+}
+
+watch([selection, () => props.draft?.confirmationSeq], () => {
+  createAttempt = null;
+  clearPlan();
+}, { flush: 'sync' });
+watch(canPlan, clearPlan, { flush: 'sync' });
 
 async function preview() {
-  if (reading.value) return;
+  if (!canPlan.value || reading.value || starting.value) return;
+  planRead = new AbortController();
+  const { signal } = planRead;
   reading.value = true;
   error.value = '';
+  startError.value = '';
   plan.value = null;
   try {
-    plan.value = await api.backlogRunPlan(props.projectId, props.unitId, props.generationId, {
-      environment: environment.value,
-      excludedStoryIds: excluded.value,
-    });
+    const result = await api.backlogRunPlan(...scope.value, selection.value, signal);
+    if (!signal.aborted) plan.value = result;
   } catch (e) {
-    error.value = e.message;
+    if (!signal.aborted) error.value = e.message;
   } finally {
-    reading.value = false;
+    if (!signal.aborted) reading.value = false;
   }
 }
+
+function newRequestId() {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  // 内网 HTTP 可能没有 randomUUID，仍可用随机字节生成同格式的幂等键。
+  const bytes = new Uint8Array(16);
+  if (globalThis.crypto?.getRandomValues) {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+async function start() {
+  if (!canStart.value || !canPlan.value || !plan.value || starting.value || S.degraded) return;
+  const target = scope.value;
+  const payload = { ...selection.value, confirmationSeq: plan.value.confirmationSeq };
+  const key = JSON.stringify(payload);
+  // 响应丢失时服务端可能已预约。重发同一份范围必须携带原请求号。
+  if (createAttempt?.key !== key) createAttempt = { key, requestId: newRequestId() };
+  starting.value = true;
+  startError.value = '';
+  try {
+    const run = await api.createBacklogRun(...target, { ...payload, requestId: createAttempt.requestId });
+    if (mounted && target === scope.value) {
+      createAttempt = null;
+      await reload(run.id);
+    }
+  } catch (e) {
+    if (mounted && target === scope.value) startError.value = e.message;
+  } finally {
+    if (mounted && target === scope.value) starting.value = false;
+  }
+}
+
+const transient = run => run?.status === 'queued' || run?.status === 'running';
+
+async function reload(id = selectedId.value) {
+  if (!mounted) return;
+  clearTimeout(pollTimer);
+  historyRead?.abort();
+  historyRead = new AbortController();
+  const { signal } = historyRead;
+  const target = scope.value;
+  if (id !== selectedId.value) {
+    selectedId.value = id;
+    detail.value = null;
+  }
+  let retryRead = false;
+  try {
+    const result = await api.backlogRuns(...target, signal);
+    if (signal.aborted) return;
+    runs.value = result.runs || [];
+    selectedId.value ||= runs.value[0]?.id || '';
+    const run = selectedId.value ? await api.backlogRun(...target, selectedId.value, signal) : null;
+    if (signal.aborted) return;
+    detail.value = run;
+    historyError.value = '';
+  } catch (e) {
+    if (!signal.aborted) {
+      historyError.value = e.message;
+      retryRead = !e.status || e.status === 429 || e.status >= 500;
+    }
+  } finally {
+    if (!signal.aborted) {
+      const pending = transient(detail.value) || runs.value?.some(run => run.id !== detail.value?.id && transient(run));
+      if (retryRead || (pending && !historyError.value)) {
+        pollTimer = setTimeout(() => reload(), retryRead ? 5000 : 2000);
+      }
+    }
+  }
+}
+
+watch(scope, () => {
+  excluded.value = [];
+  clearPlan();
+  starting.value = false;
+  createAttempt = null;
+  runs.value = null;
+  selectedId.value = '';
+  detail.value = null;
+  historyError.value = '';
+  reload();
+}, { immediate: true });
+// 全局投影同步由 SSE 触发。运行中仍补读，覆盖通知暂时断开的情况。
+watch(() => S.tick, () => reload());
+onUnmounted(() => {
+  mounted = false;
+  planRead?.abort();
+  historyRead?.abort();
+  clearTimeout(pollTimer);
+});
 </script>
 
 <template>
-  <details class="run-plan">
-    <summary>自动跑通执行范围</summary>
-    <form @submit.prevent="preview">
-      <fieldset :disabled="reading">
-        <label for="backlog-run-environment">目标环境</label>
-        <select id="backlog-run-environment" v-model="environment">
-          <option v-for="(label, value) in environments" :key="value" :value="value">{{ label }}</option>
-        </select>
-      </fieldset>
-      <fieldset :disabled="reading">
-        <legend>本轮排除的 Story</legend>
-        <label v-for="story in stories" :key="story.id" class="story-option">
-          <input v-model="excluded" type="checkbox" :value="story.id">
-          <span><code>{{ story.id }}</code> {{ story.title }}</span>
-        </label>
-      </fieldset>
-      <button class="btn small" type="submit" :disabled="reading">
-        {{ reading ? '正在核对…' : '核对执行范围' }}
+  <div class="backlog-run">
+    <details v-if="canPlan" class="run-plan">
+      <summary>自动跑通执行范围</summary>
+      <form @submit.prevent="preview">
+        <fieldset :disabled="reading || starting">
+          <label for="backlog-run-environment">目标环境</label>
+          <select id="backlog-run-environment" v-model="environment">
+            <option v-for="(label, value) in environments" :key="value" :value="value">{{ label }}</option>
+          </select>
+        </fieldset>
+        <fieldset :disabled="reading || starting">
+          <legend>本轮排除的 Story</legend>
+          <label v-for="story in stories" :key="story.id" class="story-option">
+            <input v-model="excluded" type="checkbox" :value="story.id">
+            <span><code>{{ story.id }}</code> {{ story.title }}</span>
+          </label>
+        </fieldset>
+        <button class="btn small" type="submit" :disabled="reading || starting">
+          {{ reading ? '正在核对…' : '核对执行范围' }}
+        </button>
+      </form>
+      <p v-if="error" class="small t-err" role="alert">{{ error }}</p>
+      <dl v-if="plan" class="run-summary" aria-label="执行摘要">
+        <dt>目标环境</dt><dd>{{ environments[plan.environment] }}</dd>
+        <dt>Backlog 版本</dt><dd>确认 #{{ plan.confirmationSeq }}，快照 #{{ plan.snapshotSeq }}</dd>
+        <dt>输入制品</dt>
+        <dd>
+          <ul>
+            <li v-for="input in plan.inputs" :key="input.kind">{{ inputNames[input.kind] }} {{ input.version }}</li>
+          </ul>
+        </dd>
+        <dt>本轮 Story</dt>
+        <dd>
+          <ul>
+            <li v-for="story in plan.stories" :key="story.id">
+              <code>{{ story.id }}</code> {{ story.title }} <span v-if="!story.included" class="muted">（已排除）</span>
+            </li>
+          </ul>
+        </dd>
+        <dt>自动测试</dt><dd>{{ plan.automaticTestIds.join('、') || '无' }}</dd>
+        <dt>人工验证</dt><dd>{{ plan.manualTestIds.join('、') || '无' }}</dd>
+        <dt>自动通过判据</dt>
+        <dd>
+          <ol>
+            <li v-for="criterion in plan.successCriteria" :key="criterion">{{ criterion }}</li>
+          </ol>
+        </dd>
+        <dt>执行边界</dt><dd>{{ plan.boundary }}</dd>
+      </dl>
+      <button v-if="plan && canStart" class="btn small primary" type="button" :disabled="starting || !!S.degraded" @click="start">
+        {{ starting ? '正在启动…' : '启动自动跑通' }}
       </button>
-    </form>
-    <p v-if="error" class="small t-err" role="alert">{{ error }}</p>
-    <dl v-if="plan" class="run-summary" aria-label="执行摘要">
-      <dt>目标环境</dt><dd>{{ environments[plan.environment] }}</dd>
-      <dt>Backlog 版本</dt><dd>确认 #{{ plan.confirmationSeq }}，快照 #{{ plan.snapshotSeq }}</dd>
-      <dt>输入制品</dt>
-      <dd>
-        <ul>
-          <li v-for="input in plan.inputs" :key="input.kind">{{ inputNames[input.kind] }} {{ input.version }}</li>
-        </ul>
-      </dd>
-      <dt>本轮 Story</dt>
-      <dd>
-        <ul>
-          <li v-for="story in plan.stories" :key="story.id">
-            <code>{{ story.id }}</code> {{ story.title }} <span v-if="!story.included" class="muted">（已排除）</span>
-          </li>
-        </ul>
-      </dd>
-      <dt>自动测试</dt><dd>{{ plan.automaticTestIds.join('、') || '无' }}</dd>
-      <dt>人工验证</dt><dd>{{ plan.manualTestIds.join('、') || '无' }}</dd>
-      <dt>自动通过判据</dt>
-      <dd>
-        <ol>
-          <li v-for="criterion in plan.successCriteria" :key="criterion">{{ criterion }}</li>
-        </ol>
-      </dd>
-      <dt>执行边界</dt><dd>{{ plan.boundary }}</dd>
-    </dl>
-  </details>
+      <p v-if="startError" class="small t-err" role="alert">{{ startError }}</p>
+    </details>
+
+    <section class="run-history" aria-label="自动跑通记录">
+      <header class="run-history-header">
+        <h5>自动跑通记录</h5>
+        <button type="button" class="btn small" @click="reload()">刷新运行记录</button>
+      </header>
+      <p v-if="historyError" class="small t-err" role="alert">{{ historyError }}</p>
+      <p v-else-if="!runs" class="small muted" role="status">正在读取运行记录…</p>
+      <p v-else-if="!runs.length && !selectedId" class="small muted">暂无运行记录。</p>
+      <ul v-if="history.length" class="run-history-list">
+        <li v-for="run in history" :key="run.id">
+          <button class="btn small run-history-item" type="button" :aria-pressed="selectedId === run.id" @click="reload(run.id)">
+            <code>{{ run.id }}</code>
+            <span class="run-history-environment">{{ run.environment }}</span>
+            <span class="tag" :class="run.status[1]">{{ run.status[0] }}</span>
+          </button>
+        </li>
+      </ul>
+      <p v-if="selectedId && !detail && !historyError" class="small muted" role="status">正在读取运行详情…</p>
+      <BacklogRunDetail v-if="detail" :key="detail.id" :run="detail" :project-id="projectId"
+        :unit-id="unitId" :generation-id="generationId" :can-build="canBuild" :reload="reload" />
+    </section>
+  </div>
 </template>
 
 <style scoped>
@@ -103,4 +265,14 @@ async function preview() {
 .run-summary { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 12px; }
 .run-summary dd { margin: 0; overflow-wrap: anywhere; }
 .run-summary :is(ul, ol) { padding-inline-start: 16px; margin: 0; }
+.run-history { margin: 12px 0; min-width: 0; }
+.run-history-header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.run-history-header h5 { margin: 0; font-size: 13px; }
+.run-history-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; padding: 0; list-style: none; }
+.run-history-list li { min-width: 0; max-width: 100%; }
+.run-history-item { max-width: 100%; flex-wrap: wrap; text-align: start; white-space: normal; }
+.run-history-item code { overflow-wrap: anywhere; }
+.run-history-item[aria-pressed="true"] { border-color: var(--accent); background: var(--bg-sel); }
+.run-history-environment { color: var(--tx-7); }
+.backlog-run :is(button, summary, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 </style>

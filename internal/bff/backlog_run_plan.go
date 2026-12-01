@@ -42,55 +42,70 @@ func (s *Server) previewBacklogRun(w http.ResponseWriter, r *http.Request, c req
 	if err := Require(c.Role, ActView); err != nil {
 		return err
 	}
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
-	decoder.DisallowUnknownFields()
 	var selection backlogRunSelection
-	if err := decoder.Decode(&selection); err != nil {
+	if err := decodeBacklogRunJSON(w, r, &selection, 64<<10); err != nil {
+		return err
+	}
+	_, _, plan, err := s.prepareBacklogRun(w, r, selection)
+	if err != nil || plan == nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, plan)
+	return nil
+}
+
+func decodeBacklogRunJSON(w http.ResponseWriter, r *http.Request, out any, limit int64) error {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(out); err != nil {
 		return fmt.Errorf("%w：%v", errBadRequest, err)
 	}
 	if err := decoder.Decode(new(json.RawMessage)); !errors.Is(err, io.EOF) {
-		return fmt.Errorf("%w：请选择一组执行范围", errBadRequest)
+		return fmt.Errorf("%w：请求只能包含一个 JSON 值", errBadRequest)
 	}
+	return nil
+}
+
+func (s *Server) prepareBacklogRun(w http.ResponseWriter, r *http.Request, selection backlogRunSelection) (backlogScope, *store.BacklogGeneration, *backlogRunPlan, error) {
 	if selection.Environment != "dev" && selection.Environment != "test" {
-		return fmt.Errorf("%w：目标环境只能选择开发或测试", errBadRequest)
+		return backlogScope{}, nil, nil, fmt.Errorf("%w：目标环境只能选择开发或测试", errBadRequest)
 	}
 	scope, job, err := s.loadEditableBacklog(r, w)
 	if err != nil || job == nil {
-		return err
+		return scope, nil, nil, err
 	}
 	if !domain.ConfirmedEdition(job.Revision, job.Confirmed) || job.ConfirmedDraft == nil {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "这一版 Backlog 还没有确认"})
-		return nil
+		return scope, nil, nil, nil
 	}
 	snapshot, inputIssue, err := s.backlogGenerationInput(scope, *job)
 	if err != nil {
-		return err
+		return scope, nil, nil, err
 	}
 	if inputIssue != "" {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": inputIssue})
-		return nil
+		return scope, nil, nil, nil
 	}
 	if job.ConfirmedSnapshot == nil || job.ConfirmedSnapshot.Seq != snapshot.Seq || job.ConfirmedSnapshot.Hash != snapshot.Hash {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "判不了：确认记录与锁定快照不一致"})
-		return nil
+		return scope, nil, nil, nil
 	}
 	answers, err := backlogAnswersIn(scope.unitFacts)
 	if err != nil {
-		return err
+		return scope, nil, nil, err
 	}
 	draft := *job.ConfirmedDraft
 	draft.BacklogChecks = s.backlogChecksWithManualReasons(r, *job, draft.BacklogChecks)
 	check := domain.CheckBacklogConfirmation(draft, func(role string) bool { return Role(role).Valid() }, nil, answers)
 	if !check.Eligible {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": "确认版本仍有未通过的核对项", "check": check})
-		return nil
+		return scope, nil, nil, nil
 	}
 	plan, err := planBacklogRun(draft, *job, snapshot, selection)
 	if err != nil {
-		return err
+		return scope, nil, nil, err
 	}
-	writeJSON(w, http.StatusOK, plan)
-	return nil
+	return scope, job, &plan, nil
 }
 
 func planBacklogRun(draft domain.BacklogDraft, job store.BacklogGeneration, snapshot store.BacklogSnapshot, selection backlogRunSelection) (backlogRunPlan, error) {
