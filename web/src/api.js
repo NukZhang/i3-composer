@@ -243,6 +243,25 @@ export const api = {
   saveDraft: (pbc, body) =>
     request('/api/artifacts' + q(pbc), { method: 'POST', body: JSON.stringify(body) }),
 
+  // v3.3：制品文件上传（#143 PRD / #144 AD / #145 AT）。
+  // 与保存草稿同一条事实，所以成功后同样只需重拉：版本线自己会多出一版。
+  uploadArtifact(pbc, artifact, file, proj) {
+    const body = new FormData();
+    body.append('file', file);
+    const path =
+      '/api/artifacts/upload' + q(pbc) +
+      '&artifact=' + encodeURIComponent(artifact) +
+      (proj ? '&proj=' + encodeURIComponent(proj) : '');
+    // 浏览器生成 multipart boundary，不能沿用 JSON 请求头。
+    return request(path, { method: 'POST', headers: {}, body });
+  },
+  // 版本列表只给元数据；要正文再按 v 单独取（正文可能上万字，不随列表搬）。
+  artifactVersions: (pbc, artifact, v) =>
+    request(
+      '/api/artifacts/versions' + q(pbc) + '&artifact=' + encodeURIComponent(artifact) +
+        (v ? '&v=' + encodeURIComponent(v) : ''),
+    ),
+
   // SSE：只通知「有变化了」，不携带账本内容。
   stream(pbc, onChange) {
     const es = new EventSource('/api/timeline/stream' + q(pbc));
