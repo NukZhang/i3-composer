@@ -300,3 +300,16 @@ func TestSameUnitTwoEnvsStayAlive(t *testing.T) {
 		t.Fatal("停掉 SIT 不应把 UAT 的进程一起收掉")
 	}
 }
+
+func TestIsolatedBuildCannotRunInComposer(t *testing.T) {
+	repo := newTestStore(t)
+	digest, _, err := repo.PutIsolated([]byte("验收用制品"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &Pipeline{Store: repo}
+	_, err = p.Deploy(t.Context(), "material", "test", "1.0.1", digest, true)
+	if err == nil || !strings.Contains(err.Error(), "需要独立运行环境") {
+		t.Fatalf("应在接触本机部署器之前拒绝隔离制品：%v", err)
+	}
+}

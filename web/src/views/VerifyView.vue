@@ -255,7 +255,8 @@ function pushDefect(d) {
         </li>
       </ul>
     </section>
-    <SpecRuntime v-if="can('acceptAT') && !specHead.blocked" :key="S.pbcId + '/' + specHead.commit"
+    <p v-if="(specHead.coding?.session || state?.commits?.[0]?.isolated) && !specHead.blocked" class="small muted">测试与构建已在独立容器完成。此制品需在独立环境中运行。</p>
+    <SpecRuntime v-else-if="can('acceptAT') && !specHead.blocked" :key="S.pbcId + '/' + specHead.commit"
       :unit="S.pbcId" :commit="specHead.commit" />
   </template>
   <section v-else-if="testApp" class="card" aria-label="test 业务应用">

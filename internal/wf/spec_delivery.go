@@ -118,7 +118,7 @@ func (a *Activities) AdvanceSpec(ctx context.Context, in StepInput) (StepResult,
 	case domain.SpecApproved:
 		state.ApprovedRevision = state.Revision
 		state.Stage, state.Revision = domain.SpecRunning, state.Revision+1
-		if state.Docs.Tasks == "" {
+		if state.Docs.Tasks == "" && !usesDSH(&state) {
 			// 已获批准的旧轮次按原口径生成任务。新轮次保留审阅过的任务和追踪。
 			state.Trace, state.Docs.Tasks = state.Spec.ImplementationTasks(state.Architecture)
 		}
@@ -164,7 +164,7 @@ func specHeadMatches(v *store.View, in StepInput, state *domain.SpecDelivery) bo
 	}
 	head := v.Commits[0]
 	link := v.SpecCommits[head.No]
-	return link.ItemID == in.ItemID && link.Round == state.Round && link.Revision == state.ApprovedRevision &&
+	return link.ItemID == in.ItemID && link.Round == state.Round && link.Revision == state.ApprovedRevision && reflect.DeepEqual(link.Coding, state.Coding) &&
 		reflect.DeepEqual(head.Execution, state.Execution) &&
 		maps.Equal(head.Tree, state.Tree) && maps.Equal(specWorkingTree(v, state), state.Tree)
 }
@@ -207,11 +207,6 @@ func (a *Activities) generateSpecArtifacts(ctx context.Context, in StepInput, v 
 		res.Detail = "HEAD 或代码草稿已变化，请重新确认代码基线"
 		return res, nil
 	}
-	files, err := a.specCode(v, *prior)
-	if err != nil {
-		res.Detail = err.Error()
-		return res, nil
-	}
 	tree := specWorkingTree(v, prior)
 	artifacts := domain.Order
 	repair := isRepairPatch(prior)
@@ -225,6 +220,11 @@ func (a *Activities) generateSpecArtifacts(ctx context.Context, in StepInput, v 
 				return res, nil
 			}
 		}
+	}
+	files, coding, err := a.implementation(ctx, v, in, *prior)
+	if err != nil {
+		res.Detail = err.Error()
+		return res, nil
 	}
 	if len(files) == 0 {
 		res.Detail = "生成器没有输出代码文件"
@@ -246,6 +246,9 @@ func (a *Activities) generateSpecArtifacts(ctx context.Context, in StepInput, v 
 			St: domain.StDraft, Note: trimTitle(in.Title), MD: docs[t]}
 		if t == domain.Code {
 			ver.Files = files
+			if coding != nil {
+				ver.Source = domain.SourceDSHGenerated
+			}
 			if prior.CodeChange != nil && prior.CodeChange.Mode != domain.CodeIncrement {
 				ver.Source = domain.SourceManual
 			}
@@ -256,7 +259,7 @@ func (a *Activities) generateSpecArtifacts(ctx context.Context, in StepInput, v 
 	batch = append(batch, store.PendingFact{Type: store.FactItemStepDone,
 		Payload: map[string]any{"id": in.ItemID, "step": in.Step, "at": stamp()}})
 	state := *prior
-	state.Tree, state.Revision = tree, state.Revision+1
+	state.Tree, state.Revision, state.Coding = tree, state.Revision+1, coding
 	if prior.CodeChange != nil {
 		change := *prior.CodeChange
 		before, _ := domain.Find(v.Versions, domain.Code, change.Code)

@@ -120,6 +120,9 @@ func (s *Server) specPreview(w http.ResponseWriter, r *http.Request, c reqCtx) e
 		return fmt.Errorf("%w：请刷新并选择当前已验证的规格提交", errSpecConflict)
 	}
 	head := v.Commits[0]
+	if head.Isolated {
+		return fmt.Errorf("%w：此制品需要独立应用运行环境", errBadRequest)
+	}
 	if head.Digest == "" || !v.Binaries[head.No] {
 		return fmt.Errorf("%w：当前提交缺少可运行的业务制品", errBadRequest)
 	}

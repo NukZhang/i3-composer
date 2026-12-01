@@ -1,0 +1,128 @@
+{
+  "unit": "material-review-ship5171",
+  "id": "US-09",
+  "approval": {
+    "actor": "DA",
+    "at": "2026-12-01T06:27:32Z",
+    "payload": {
+      "action": "approve",
+      "id": "US-09"
+    },
+    "seq": 9,
+    "type": "item.spec-delivery"
+  },
+  "commit": {
+    "actor": "i3-pipeline",
+    "at": "2026-12-01T06:29:25Z",
+    "payload": {
+      "at": "12-01 06:29",
+      "by": "fast",
+      "isolated": true,
+      "msg": "prd 1.0.1 · proto 1.0.1 · ad 1.0.1 · at 1.0.1 · backlog 1.0.1 · code 1.0.1",
+      "no": "1.0.1",
+      "treeSha": "sha256:762edfab02a7",
+      "type": "feature"
+    },
+    "seq": 20,
+    "type": "commit.created"
+  },
+  "test": {
+    "actor": "x-qa",
+    "at": "2026-12-01T06:29:33Z",
+    "payload": {
+      "by": "x-qa",
+      "commit": "1.0.1",
+      "failures": null,
+      "id": "US-09",
+      "pass": 5,
+      "passed": [
+        "TestAC01",
+        "TestAC02",
+        "TestAC03",
+        "TestAC04",
+        "TestHealthz"
+      ],
+      "sandbox": "i3-dsh-test-P56TF5J65PB3FQL6UM3A562AHR",
+      "total": 5
+    },
+    "seq": 22,
+    "type": "test.run"
+  },
+  "build": {
+    "actor": "x-ops",
+    "at": "2026-12-01T06:29:40Z",
+    "payload": {
+      "binary": true,
+      "commit": "1.0.1",
+      "digest": "sha256:5f322bf7e1bd1486b3741653e254784cd8081225a0869cba7f8f2b7a2f6b251c",
+      "id": "US-09",
+      "isolated": true,
+      "sandbox": "i3-dsh-build-3KQX5V4AZIQYDMRAWZDNDBU2KC",
+      "treeSha": "sha256:762edfab02a7"
+    },
+    "seq": 24,
+    "type": "build.succeeded"
+  },
+  "verified": {
+    "actor": "i3-pipeline",
+    "at": "2026-12-01T06:29:40Z",
+    "payload": {
+      "id": "US-09",
+      "version": "1.0.1"
+    },
+    "seq": 26,
+    "type": "item.verified"
+  },
+  "approvedVersion": {
+    "round": 1,
+    "revision": 5,
+    "approvedBy": "DA",
+    "coding": {
+      "engine": "dsh-debian",
+      "designSha": "sha256:280dd3c39d1424494145042e18ad682e5da8d5192500dd3b0ebe95c1619f0b36"
+    }
+  },
+  "verifiedVersion": {
+    "round": 1,
+    "revision": 8,
+    "commit": "1.0.1",
+    "coding": {
+      "engine": "dsh-debian",
+      "designSha": "sha256:280dd3c39d1424494145042e18ad682e5da8d5192500dd3b0ebe95c1619f0b36",
+      "model": "deepseek-v4.1-flash",
+      "version": "0.2.2-rc.5",
+      "session": "session-072ac72b-a8ea-4763-8ee2-1b7091fd44ee",
+      "sandbox": "i3-dsh-implement-XXWUDWA357AJYNYMFDXD6ZZKKR"
+    },
+    "trace": [
+      {
+        "id": "AC-01",
+        "task": "T-01",
+        "implementation": "internal/httpapi/handler.go",
+        "test": "TestAC01",
+        "result": "通过"
+      },
+      {
+        "id": "AC-02",
+        "task": "T-02",
+        "implementation": "internal/httpapi/handler.go",
+        "test": "TestAC02",
+        "result": "通过"
+      },
+      {
+        "id": "AC-03",
+        "task": "T-03",
+        "implementation": "internal/httpapi/handler.go",
+        "test": "TestAC03",
+        "result": "通过"
+      },
+      {
+        "id": "AC-04",
+        "task": "T-04",
+        "implementation": "internal/httpapi/handler.go",
+        "test": "TestAC04",
+        "result": "通过"
+      }
+    ]
+  }
+}
