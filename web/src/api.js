@@ -84,6 +84,8 @@ export const api = {
   }),
   joinProject: (id) => request('/api/projects/join', { method: 'POST', body: JSON.stringify({ id }) }),
   startBRD: (proj) => request('/api/projects/' + encodeURIComponent(proj) + '/brd', { method: 'POST' }),
+  // v3.3 项目概览（#140）：只读。五类制品状态、当前 Backlog 版本、最近执行、唯一下一步。
+  projectOverview: (id) => request('/api/projects/' + encodeURIComponent(id) + '/overview'),
   createWorkspace: (body) => request('/api/workspaces', { method: 'POST', body: JSON.stringify(body) }),
   joinWorkspace: (id) => request('/api/workspaces/join', { method: 'POST', body: JSON.stringify({ id }) }),
   agents: () => request('/api/agents'),

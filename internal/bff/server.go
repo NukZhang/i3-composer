@@ -141,6 +141,7 @@ func (s *Server) Handler() http.Handler {
 	// 只读「轨迹」投影（#135）：线路 + 站点 + 有事实依据的分叉/合流。
 	m.HandleFunc("GET /api/units/{id}/trace", s.wrap(s.unitTrace))
 	m.HandleFunc("GET /api/projects/{id}/trace", s.wrap(s.projectTrace))
+	m.HandleFunc("GET /api/projects/{id}/overview", s.wrap(s.projectOverview))
 	m.HandleFunc("GET /api/projects/{id}/orch", s.wrap(s.orch))
 	m.HandleFunc("GET /api/projects/{id}/releases/{batchID}/units/{unitID}/health", s.wrap(s.releaseUnitHealth))
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/test/start", s.wrap(s.startPBCTest))
