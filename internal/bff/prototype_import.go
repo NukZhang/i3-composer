@@ -47,7 +47,7 @@ func (s *Server) uploadPrototypeImport(w http.ResponseWriter, r *http.Request, c
 	if err := Require(c.Role, ActAcceptProto); err != nil {
 		return err
 	}
-	if err := requireExplicitReviewUnit(r); err != nil {
+	if err := requireExplicitUnit(r); err != nil {
 		return err
 	}
 	registration, err := s.prototypeUploadRegistration(r, c.PBC)
@@ -118,10 +118,10 @@ func (s *Server) prototypeUploadRegistration(r *http.Request, pbc string) (int, 
 	return unit.RegistrySeq, nil
 }
 
-func requireExplicitReviewUnit(r *http.Request) error {
+func requireExplicitUnit(r *http.Request) error {
 	ids := r.URL.Query()["pbc"]
 	if len(ids) != 1 || strings.TrimSpace(ids[0]) == "" {
-		return fmt.Errorf("%w：需要 ?pbc=<单元 id>", errBadRequest)
+		return fmt.Errorf("%w：请先创建或选择交付单元（需要 ?pbc=<单元 id>）", errBadRequest)
 	}
 	return nil
 }
@@ -289,7 +289,7 @@ func validPrototypeHTML(data []byte) bool {
 }
 
 func (s *Server) scopedPrototypeImport(r *http.Request, pbc string, seq int) (store.PrototypeImport, error) {
-	if err := requireExplicitReviewUnit(r); err != nil {
+	if err := requireExplicitUnit(r); err != nil {
 		return store.PrototypeImport{}, err
 	}
 	if err := s.requireRegisteredUnit(r.Context(), pbc); err != nil {

@@ -1,0 +1,67 @@
+{
+  "registrations": [
+    {
+      "unit": {
+        "id": "pbc-a582b6ca926ce6383ccd",
+        "kind": "pbc",
+        "profile": "",
+        "proj": "pd9ce",
+        "registrySeq": 1
+      },
+      "responsibility": "维护库存变更",
+      "fact": {
+        "actor": "PA",
+        "at": "2026-12-01T02:24:11Z",
+        "payload": {
+          "agentId": "",
+          "kind": "pbc",
+          "name": "同名库存 PBC",
+          "profile": "",
+          "registrySeq": 1
+        },
+        "seq": 1,
+        "type": "unit.created"
+      }
+    },
+    {
+      "unit": {
+        "id": "pbc-f65c0b6de907ec92796c",
+        "kind": "pbc",
+        "profile": "",
+        "proj": "p8dc3",
+        "registrySeq": 2
+      },
+      "responsibility": "处理跨仓调拨",
+      "fact": {
+        "actor": "PA",
+        "at": "2026-12-01T02:24:14Z",
+        "payload": {
+          "agentId": "",
+          "kind": "pbc",
+          "name": "同名库存 PBC",
+          "profile": "",
+          "registrySeq": 2
+        },
+        "seq": 1,
+        "type": "unit.created"
+      }
+    }
+  ],
+  "written": {
+    "actor": "BA",
+    "at": "2026-12-01T02:24:15Z",
+    "payload": {
+      "at": "12-01 02:24",
+      "by": "x-ba",
+      "df": null,
+      "md": "# 仅对应乙项目的 PBC",
+      "note": "人工编辑",
+      "source": "手动编辑",
+      "st": "draft",
+      "t": "prd",
+      "v": "1.0.1"
+    },
+    "seq": 2,
+    "type": "artifact.drafted"
+  }
+}

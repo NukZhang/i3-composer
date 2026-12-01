@@ -28,7 +28,8 @@ const canPbc = computed(() => (S.acts || []).includes('pbc'));
 const canBrd = computed(() => (S.acts || []).includes('brd'));
 
 const creating = ref(false);
-const nf = ref({ id: '', name: '', kind: 'pbc', agentId: '', profile: '' });
+const savingUnit = ref(false);
+const nf = ref({ id: '', name: '', kind: 'pbc', agentId: '', profile: '', responsibility: '' });
 
 // 作废单元：账本只追加，作废是一条 unit.removed 事实，单元自己的日志一条不动（#40）。
 // createdSeq 是 CAS：作废只针对「列表里看到的那一版登记」，登记换过就 409，让调用方刷新重来。
@@ -89,21 +90,31 @@ async function newBRD() {
 
 function startCreate() {
   creating.value = true;
-  nf.value = { id: '', name: '', kind: 'pbc', agentId: '', profile: '' };
+  nf.value = { id: '', name: '', kind: 'pbc', agentId: '', profile: '', responsibility: '' };
 }
 async function submitUnit() {
+  if (savingUnit.value) return;
   const f = nf.value;
-  if (!f.id.trim() || !f.name.trim()) {
-    toast('单元编号与名称都要填', 'err');
+  if (!f.name.trim() || (f.kind === 'agent' && !f.id.trim())) {
+    toast(f.kind === 'pbc' ? '请填写 PBC 名称' : '单元编号与名称都要填', 'err');
     return;
   }
+  const projectID = S.projId;
+  savingUnit.value = true;
   try {
-    await api.createUnit({ ...f, profile: f.kind === 'pbc' ? f.profile : '', proj: S.projId });
+    await api.createUnit({
+      ...f,
+      profile: f.kind === 'pbc' ? f.profile : '',
+      responsibility: f.kind === 'pbc' ? f.responsibility : '',
+      proj: projectID,
+    });
     toast('已建交付单元：' + f.name, 'ok');
     creating.value = false;
     await refresh();
   } catch (e) {
     toast(e.message, 'err');
+  } finally {
+    savingUnit.value = false;
   }
 }
 
@@ -117,6 +128,10 @@ const admitForm = ref({ accept: '', data: '', acceptBy: '', complyBy: '' });
 const splitLines = (s) => String(s || '').split('\n').map((x) => x.trim()).filter(Boolean);
 const splitList = (s) => String(s || '').split(/[\n,，、]/).map((x) => x.trim()).filter(Boolean);
 async function submitTask() {
+  if (!unitIDs.value.has(S.pbcId)) {
+    toast('请先创建或选择交付单元', 'err');
+    return;
+  }
   const t = (S.newTask || '').trim();
   if (!t) {
     toast('先写一句要做什么', 'err');
@@ -202,7 +217,7 @@ async function submitTask() {
           <span class="tag" :class="kindCls(g[0])" style="font-size: 9px; min-width: 92px; justify-content: center">{{ g[1] }}</span>
           <div class="row wrap" style="gap: 6px; flex: 1">
             <span v-for="u in units.filter((x) => (x.kind || 'pbc') === g[0])" :key="u.id" class="row" style="gap: 2px">
-              <button class="btn small" @click="openUnit(u.id)">
+              <button class="btn small" :title="u.responsibility || undefined" @click="openUnit(u.id)">
                 <span v-html="icon(g[0] === 'agent' ? 'robot' : 'layers', 12)" /> {{ u.name }}
                 <span class="mono small" style="color: var(--accent-tx2)">{{ u.head }}</span>
               </button>
@@ -239,8 +254,12 @@ async function submitTask() {
     <div v-if="creating" class="card">
       <div class="ch"><span v-html="icon('plus')" /><h3>新建交付单元</h3><span class="spacer" /><span class="small muted">挂在项目「{{ proj.name }}」下</span></div>
       <div class="row wrap" style="gap: 8px; align-items: flex-end">
-        <div class="field" style="margin: 0"><label>编号</label><input v-model="nf.id" placeholder="例如：gate" style="width: 140px" /></div>
-        <div class="field" style="margin: 0"><label>名称</label><input v-model="nf.name" placeholder="例如：门禁通行" style="width: 200px" /></div>
+        <div class="field" style="margin: 0"><label for="new-unit-id">{{ nf.kind === 'pbc' ? '编号（留空自动生成）' : '编号' }}</label><input id="new-unit-id" v-model="nf.id" placeholder="例如：gate" style="width: 140px" /></div>
+        <div class="field" style="margin: 0"><label for="new-unit-name">名称</label><input id="new-unit-name" v-model="nf.name" placeholder="例如：门禁通行" style="width: 200px" /></div>
+        <div v-if="nf.kind === 'pbc'" class="field" style="margin: 0">
+          <label for="new-pbc-responsibility">职责</label>
+          <input id="new-pbc-responsibility" v-model="nf.responsibility" maxlength="240" style="width: 240px" />
+        </div>
         <div class="field" style="margin: 0">
           <label>构成</label>
           <select v-model="nf.kind" style="width: 130px">
@@ -262,7 +281,7 @@ async function submitTask() {
             <option v-for="a in S.agents.filter((x) => x.product)" :key="a.id" :value="a.id">{{ a.name }}</option>
           </select>
         </div>
-        <button class="btn small primary" @click="submitUnit">创建</button>
+        <button class="btn small primary" :disabled="savingUnit" @click="submitUnit">创建</button>
         <button class="btn small" @click="creating = false">取消</button>
       </div>
     </div>

@@ -2,11 +2,14 @@ package bff
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"path"
 	"regexp"
@@ -122,6 +125,9 @@ func (s *Server) stateWithAgent(ctx context.Context, v *store.View) (stateView, 
 		for _, u := range uv.Units {
 			if u.ID == v.PBC {
 				v.Kind, v.AgentID = u.Kind, u.AgentID
+				if u.Name != "" {
+					v.Name = u.Name
+				}
 				break
 			}
 		}
@@ -307,26 +313,41 @@ func (s *Server) createUnit(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		return err
 	}
 	var in struct {
-		ID      string `json:"id"`
-		Name    string `json:"name"`
-		Code    string `json:"code"`
-		Kind    string `json:"kind"`
-		AgentID string `json:"agentId"`
-		Proj    string `json:"proj"`
-		Profile string `json:"profile"`
+		ID             string `json:"id"`
+		Name           string `json:"name"`
+		Code           string `json:"code"`
+		Kind           string `json:"kind"`
+		AgentID        string `json:"agentId"`
+		Proj           string `json:"proj"`
+		Profile        string `json:"profile"`
+		Responsibility string `json:"responsibility"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil {
 		return fmt.Errorf("%w：%v", errBadRequest, err)
 	}
 	in.ID = strings.TrimSpace(in.ID)
 	in.Name = strings.TrimSpace(in.Name)
+	in.Proj = strings.TrimSpace(in.Proj)
+	in.Responsibility = strings.TrimSpace(in.Responsibility)
+	k := domain.ParseKind(in.Kind)
+	generatedID := in.ID == "" && k == domain.KindPBC
+	if generatedID {
+		if in.Proj == "" {
+			return fmt.Errorf("%w：请先选择项目，再创建 PBC", errBadRequest)
+		}
+		var random [10]byte
+		rand.Read(random[:])
+		in.ID = "pbc-" + hex.EncodeToString(random[:])
+	}
 	if !unitIDRe.MatchString(in.ID) {
 		return fmt.Errorf("%w：单元 id 只能是小写字母开头的 a-z0-9-（2–24 位）", errBadRequest)
 	}
 	if in.Name == "" || len([]rune(in.Name)) > 40 {
 		return fmt.Errorf("%w：名称必填且不超过 40 字", errBadRequest)
 	}
-	k := domain.ParseKind(in.Kind)
+	if len([]rune(in.Responsibility)) > 240 {
+		return fmt.Errorf("%w：职责不得超过 240 字", errBadRequest)
+	}
 	// v3.0 起只有两种构成：pbc / agent。组合不是单元的属性——
 	// 一个单元只有一个 tag，硬拆会在回滚时说不清回哪一半；
 	// 「服务 + Agent 一起上」改到发布编排里勾进同一批次表达。
@@ -345,7 +366,6 @@ func (s *Server) createUnit(w http.ResponseWriter, r *http.Request, c reqCtx) er
 	}
 	// 交付单元挂在项目下：项目必须存在（v2.7）。
 	// 老账本还没有 projects 日志：此时默认项目视为存在，升级不打断。
-	in.Proj = strings.TrimSpace(in.Proj)
 	if in.Proj == "" {
 		in.Proj = store.DefaultProject
 	}
@@ -369,6 +389,13 @@ func (s *Server) createUnit(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		return err
 	}
 	for _, u := range uv.Units {
+		if k == domain.KindPBC && u.Kind == k.String() && u.Proj == in.Proj &&
+			strings.EqualFold(strings.TrimSpace(u.Name), in.Name) {
+			writeJSON(w, http.StatusConflict, map[string]string{
+				"error": fmt.Sprintf("项目中已存在同名 PBC「%s」，请选择已有 PBC 或更换名称", u.Name),
+			})
+			return nil
+		}
 		if u.ID == in.ID {
 			return fmt.Errorf("%w：单元 %s 已存在", errBadRequest, in.ID)
 		}
@@ -381,6 +408,9 @@ func (s *Server) createUnit(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		if av.Agents[in.AgentID] == nil {
 			return fmt.Errorf("%w：Agent %s 不存在", errBadRequest, in.AgentID)
 		}
+	}
+	if _, removed := uv.Removed[in.ID]; generatedID && removed {
+		return fmt.Errorf("%w：生成的编号与历史登记冲突", store.ErrSnapshotChanged)
 	}
 	// 已经有业务事实的单元复登后仍使用原账本。不能把旧项目、构成或
 	// Agent 的提交和发布证明移到另一个交付物上。
@@ -400,17 +430,22 @@ func (s *Server) createUnit(w http.ResponseWriter, r *http.Request, c reqCtx) er
 	if code == "" {
 		code = "PBC-" + strings.ToUpper(in.ID)
 	}
-	// 先更新单元元数据，再发布有效登记。中途失败时单元仍未登记，客户端可以继续重试。
-	if _, err := s.Log.Append(r.Context(), in.ID, store.FactUnitCreated, c.Role.String(), map[string]any{
-		"name": in.Name, "kind": k.String(), "agentId": in.AgentID, "profile": in.Profile,
-	}); err != nil {
-		return err
+	unit := store.Unit{
+		ID: in.ID, Name: in.Name, Code: code, Kind: k.String(),
+		AgentID: in.AgentID, Proj: in.Proj, Profile: in.Profile, Responsibility: in.Responsibility,
 	}
-	record, err := s.Log.Append(r.Context(), unitsLog, store.FactUnitCreated, c.Role.String(), map[string]any{
-		"id": in.ID, "name": in.Name, "code": code, "kind": k.String(), "agentId": in.AgentID, "proj": in.Proj, "profile": in.Profile,
-	})
+	// 进程内的锁只覆盖本实例。用登记快照做 CAS，防止多实例各自通过判重后都成功。
+	record, err := s.Log.Append(r.Context(), unitsLog, store.FactUnitCreated, c.Role.String(), unit,
+		store.AppendCondition{AfterSeq: uv.Seq})
 	if err != nil {
 		return err
+	}
+	// 登记表是元数据的权威。只有登记成功的请求才为单元轨迹记录这次登记，
+	// 否则另一个实例被拒的请求仍可能写入同一个单元账本。
+	if _, err := s.Log.Append(r.Context(), in.ID, store.FactUnitCreated, c.Role.String(), map[string]any{
+		"name": in.Name, "kind": k.String(), "agentId": in.AgentID, "profile": in.Profile, "registrySeq": record.Seq,
+	}); err != nil {
+		slog.Warn("单元登记已落账，单元轨迹未记录登记", "unit", in.ID, "registrySeq", record.Seq, "err", err)
 	}
 	s.publish(in.ID, "unit.created", map[string]any{"id": in.ID})
 	writeJSON(w, http.StatusCreated, map[string]any{"id": in.ID, "kind": k.String(), "proj": in.Proj, "profile": in.Profile, "registrySeq": record.Seq})
@@ -933,6 +968,12 @@ func (s *Server) saveDraft(w http.ResponseWriter, r *http.Request, c reqCtx) err
 	//   backlog → BA（backlog）
 	//   code → DA（build）——代码是交付物，不是产品文档
 	if err := Require(c.Role, actFor(t)); err != nil {
+		return err
+	}
+	if err := requireExplicitUnit(r); err != nil {
+		return err
+	}
+	if err := s.requireRegisteredUnit(r.Context(), c.PBC); err != nil {
 		return err
 	}
 	if t == domain.Code {
