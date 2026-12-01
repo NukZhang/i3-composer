@@ -126,6 +126,9 @@ func (c BacklogChecks) UnmappedStories() []string {
 type BacklogDraft struct {
 	BacklogPlan
 	BacklogChecks
+	// Conflicts 是待确认项（#159）：与缺口不同，它记的是「同一件事两套说法」。
+	// 生成结果里留着它，是为了草稿本身能回答「当时卡在哪些口径上」。
+	Conflicts []BacklogConflict `json:"conflicts,omitempty"`
 }
 
 const (

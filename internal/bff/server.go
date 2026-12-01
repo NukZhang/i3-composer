@@ -156,6 +156,8 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/retry", s.wrap(s.retryBacklogGeneration))
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/tasks", s.wrap(s.backlogTasks))
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/tasks/{taskID}/completion", s.wrap(s.completeBacklogTask))
+	// 集中答复一条待确认项：答复人、时间、文字落账，原上传文件不改写（#159）。
+	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/conflicts/{conflictID}/answer", s.wrap(s.answerBacklogConflict))
 	// 只读定位：工作项点「来源」回到生成时锁定版本的原文段落（#158）。
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-ref", s.wrap(s.backlogRef))
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/tests", s.wrap(s.backlogTests))
@@ -664,6 +666,23 @@ func (s *Server) runItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	// 与宪法 V「越权不留事实」同一条道理——被拒的发起不该留下半条链，
 	// 否则账本里会出现一条「跑过」却没有任何步骤的事实指向不存在的执行。
 	adm := domain.Admit(s.admitInput(v, it))
+	// 还有没答复的阻塞待确认项时，口径本身没定，准入判得再齐也只是在一套猜测上判：
+	// 这里直接拦下，理由落成一块准入缺口，与硬项被拒同一条路径、同样不留半条链（#159）。
+	// 只拦点到这次执行验收口径的待确认项：别把某一处口径拖成全项目一起等。
+	if conflicts, err := s.backlogBlockingConflicts(r, it.PBC, *it); err != nil {
+		return err
+	} else if len(conflicts) > 0 {
+		adm.Pass = false
+		for _, conflict := range conflicts {
+			adm.Reasons = append(adm.Reasons, domain.AdmitCheck{
+				Key: "conflict:" + conflict.ID, Label: "待确认项", Hard: true, Verdict: "fail",
+				Detail:  conflict.Reason,
+				Missing: fmt.Sprintf("阻塞待确认项 %s（%s）还没有答复", conflict.ID, conflict.Rule),
+				Ask:     "项目创建者/PA",
+				Fix:     fmt.Sprintf("先在 Backlog 待确认项里答复 %s（PRD「%s」与 AT「%s」口径不同）再发起执行", conflict.ID, conflict.PRD.Text, conflict.AT.Text),
+			})
+		}
+	}
 	if !adm.Pass {
 		reasons := admissionReasons(adm)
 		// 拒绝也要留痕：账本记「谁在什么时候被哪几项挡住」，页面才解释得清。

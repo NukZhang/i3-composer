@@ -40,21 +40,23 @@ const (
 	ActBacklog         Act = "backlog"
 	ActBacklogLock     Act = "lockBacklogInputs"
 	ActBacklogGenerate Act = "generateBacklog"
-	ActAcceptAT        Act = "acceptAT"
-	ActPbc             Act = "pbc"
-	ActStore           Act = "store"
-	ActAcceptProto     Act = "acceptProto"
-	ActBuild           Act = "build"
-	ActTest            Act = "test"
-	ActDeploy          Act = "deploy"
-	ActConfig          Act = "config"
-	ActTag             Act = "tag"
-	ActView            Act = "view"
+	// ActAnswerBacklogConflict 单独给「集中答复待确认项」：它是口径裁决，不是建单（#159）。
+	ActAnswerBacklogConflict Act = "answerBacklogConflict"
+	ActAcceptAT              Act = "acceptAT"
+	ActPbc                   Act = "pbc"
+	ActStore                 Act = "store"
+	ActAcceptProto           Act = "acceptProto"
+	ActBuild                 Act = "build"
+	ActTest                  Act = "test"
+	ActDeploy                Act = "deploy"
+	ActConfig                Act = "config"
+	ActTag                   Act = "tag"
+	ActView                  Act = "view"
 )
 
 var roleActs = map[Role][]Act{
-	RoleBA: {ActBrd, ActBacklog, ActAcceptAT, ActView},
-	RolePA: {ActPbc, ActStore, ActAcceptProto, ActPrd, ActBacklogLock, ActBacklogGenerate, ActView},
+	RoleBA: {ActBrd, ActBacklog, ActAcceptAT, ActView, ActAnswerBacklogConflict},
+	RolePA: {ActPbc, ActStore, ActAcceptProto, ActPrd, ActBacklogLock, ActBacklogGenerate, ActView, ActAnswerBacklogConflict},
 	RoleDA: {ActBuild, ActTest, ActDeploy, ActView},
 	RoleSA: {ActConfig, ActTag, ActView},
 }

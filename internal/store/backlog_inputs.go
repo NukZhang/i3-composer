@@ -10,6 +10,10 @@ const (
 	FactBacklogInputsLocked = "backlog.inputs.locked"
 	FactBacklogInputsGuard  = "backlog.inputs.guard"
 
+	// FactBacklogConflictAnswered 是一次集中答复：答复人、时间、文字。
+	// 它不改写输入版本线——原上传文件保持原样，答案是账本里的另一条事实（#159）。
+	FactBacklogConflictAnswered = "backlog.conflict.answered"
+
 	BacklogInputReady   = "ready"
 	BacklogInputMissing = "missing"
 	BacklogInputInvalid = "invalid"
