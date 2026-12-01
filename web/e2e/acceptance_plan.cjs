@@ -28,9 +28,9 @@ let total = 0;
       for (const artifact of ['PRD', 'AD', 'AT']) {
         await page.locator('.ptabs').getByText(artifact, { exact: true }).click();
         await page.getByRole('heading', { name: artifact + ' · 文档', exact: true }).waitFor();
-        // 编辑器只在「写方」角色出现（PRD/AT 归 BA、AD 归 PA）。这里要量的是编辑器宽度，
+        // 编辑器只在「写方」角色出现（PRD/AD 归 PA、AT 归 BA）。这里要量的是编辑器宽度，
         // 所以先切到写方；权限本身由上传专项的用例断言。
-        const owner = artifact === 'AD' ? 'PA' : 'BA';
+        const owner = artifact === 'AT' ? 'BA' : 'PA';
         const role = page.locator('.rolebtn', { hasText: new RegExp('^' + owner + '$') });
         if (!(await role.getAttribute('class') || '').split(/\s+/).includes('on')) {
           await role.click();

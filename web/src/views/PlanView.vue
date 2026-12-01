@@ -40,8 +40,9 @@ const readText = ref('');
 const readMeta = ref(null);
 const uploadInput = ref(null);
 
+// 切换制品 / 换单元时才强制回到「编辑最新版」。
 watch(
-  () => [S.editArt, S.pbcId, latest(versions.value, S.editArt) && latest(versions.value, S.editArt).v],
+  () => [S.editArt, S.pbcId],
   () => {
     const l = latest(versions.value, S.editArt);
     text.value = (l && l.md) || '';
@@ -50,6 +51,20 @@ watch(
     backToLatest();
   },
   { immediate: true },
+);
+
+// 最新版推进（保存草稿、上传、他人写入都走 refresh）时只更新编辑器缓冲，
+// 不动阅读态：正在读某一旧版时，后台刷新不该把人从旧版正文里拽出来
+// （#143 上传用例在保存后偶发丢按钮就是这个）。仍在编辑最新版的人才跟着走。
+watch(
+  () => latest(versions.value, S.editArt) && latest(versions.value, S.editArt).v,
+  () => {
+    if (reading.value) return;
+    const l = latest(versions.value, S.editArt);
+    text.value = (l && l.md) || '';
+    note.value = '';
+    dirty.value = false;
+  },
 );
 
 function onInput(e) {
@@ -140,9 +155,9 @@ function changesOf(c) {
     .map((t) => ({ t, from: (older && older.tree && older.tree[t]) || '—', to: (c.tree && c.tree[t]) || '—' }));
 }
 const latestArt = computed(() => latest(versions.value, S.editArt) || {});
-// 文档由谁写：与服务端的 actFor 保持一致（PRD→BA、AD→PA、AT/Backlog→BA）。
+// 文档由谁写：与服务端的 actFor 保持一致（PRD→PA、AD→PA、AT/Backlog→BA）。
 // 上传与保存走同一条权限，页面只用来提示，真判在服务端（403 不落事实）。
-const DOC_OWNER = { prd: 'BA', ad: 'PA', at: 'BA', backlog: 'BA' };
+const DOC_OWNER = { prd: 'PA', ad: 'PA', at: 'BA', backlog: 'BA' };
 const canWriteDoc = computed(() => !DOC_OWNER[S.editArt] || DOC_OWNER[S.editArt] === S.role);
 
 async function addAnnotationRound() {

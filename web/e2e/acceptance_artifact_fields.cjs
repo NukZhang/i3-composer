@@ -1,4 +1,4 @@
-// #144 / #145：AD 由 PA、AT 由 BA 单独上传和保存，PRD 的写方仍是 BA。
+// #144 / #145：AD 由 PA、AT 由 BA 单独上传和保存，PRD 由 PA 上传和保存（#143）。
 //
 // 接口本来就按制品收 AD / AT（#143 留下的 artifact 参数），这里验证的是：
 //   - 各自的上传人在账本里是角色，并且 AD/AT 的上传与保存用同一条权限；
@@ -142,9 +142,22 @@ const atFile = () => [
     // 三个制品各写各的版本线：AT 的上传不会动到 AD。
     const adUnchanged = await versionsOf('ad');
     check('6 AT 上传不影响 AD 的版本线', adUnchanged.length === beforeForbid, adUnchanged.map((x) => x.v));
-    // 点第二行（上传那版此刻是最新，点它会留在编辑态），验证读的是旧版。
-    await page.locator('.vline').nth(1).click();
-    await page.getByText('阅读 ' + (await page.locator('.vline').nth(1).locator('.mono').innerText()), { exact: true }).waitFor();
+    // 上传那版此刻是最新版，点它会留在编辑态；先存一版草稿把它挤成旧版，
+    // 再按版本号点回去，读到的应是上传那版正文（含 AT-01），不是种子占位。
+    await page.locator('.md-edit').fill(atFile() + '\n\n- AT-03 Given 凭证过期 When 被扫描 Then 提示已作废\n');
+    await page.getByRole('button', { name: '保存草稿' }).click();
+    for (let i = 0; i < 40; i += 1) {
+      if ((await versionsOf('at')).length > beforeAt + 1) break;
+      await page.waitForTimeout(150);
+    }
+    // 等界面追上新版再点旧版，避免把「仍是最新」误当「阅读」（#143 同款竞态）。
+    await page.waitForFunction(
+      (latestV) => document.querySelector('.vline')?.textContent.includes(latestV),
+      (await versionsOf('at')).slice(-1)[0].v,
+      { timeout: 12000 },
+    );
+    await page.locator('.vline').filter({ hasText: atVer.v }).first().click();
+    await page.getByText('阅读 ' + atVer.v, { exact: true }).waitFor();
     check('7 点开 AT 旧版本能读到该版正文',
       (await page.locator('.dc-body').innerText()).includes('AT-01'), (await page.locator('.dc-body').innerText()).slice(0, 40));
     await page.getByRole('button', { name: new RegExp('回到最新') }).click();

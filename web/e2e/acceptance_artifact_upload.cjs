@@ -60,12 +60,12 @@ const prdFile = () => [
       return { code: r.status, body: await r.json().catch(() => null) };
     }, [path, init]);
 
-    // 切入收费缴费单元的方案页，并选回 BA（PRD 的编辑权在 BA）。
+    // 切入收费缴费单元的方案页，并选回 PA（PRD 由 PA 上传和保存，#143）。
     await page.goto('/', { waitUntil: 'domcontentloaded' });
     await page.locator('.sidebar .trow').filter({ hasText: '收费与工单数字化' }).click();
     await page.locator('.sidebar .trow').filter({ hasText: '收费缴费' }).click();
     await page.locator('.sidebar .trow.sub2').filter({ hasText: '方案' }).click();
-    await beRole('BA');
+    await beRole('PA');
     await page.locator('.ptabs').getByText('PRD', { exact: true }).click();
     await page.getByRole('heading', { name: 'PRD · 文档', exact: true }).waitFor();
 
@@ -97,7 +97,7 @@ const prdFile = () => [
     const ver = added[0] || {};
     check('2 新版本的来源是「手动上传」', ver.source === '手动上传', ver);
     check('3 新版本带上传人、时间与来源文件名',
-      ver.by === 'BA' && !!ver.at && String(ver.file || '').endsWith('.md'), ver);
+      ver.by === 'PA' && !!ver.at && String(ver.file || '').endsWith('.md'), ver);
     check('4 新版本是 PRD 草稿', ver.t === 'prd' && ver.st === 'draft', ver);
 
     // ---- 3. 版本线接口：列表不带正文，按 v 才取正文 ----
@@ -122,6 +122,17 @@ const prdFile = () => [
     check('7 保存草稿接在上传版本之后（上传那版仍在）', afterEdit.length === list.length + 1 && versionsNow.includes(ver.v), versionsNow);
 
     // ---- 5. 页面：点版本线里上传的那一版，看到的是只读正文 ----
+    // 保存草稿后页面靠 SSE 重拉投影。点旧版本前要等界面真的追上新版：
+    // 否则 S.versions 里上传那版仍是最新，openVersion 会把它当「回到最新」而不是阅读，
+    // 随后重拉落地，阅读态就被冲掉了（测试先前在这里偶发失败）。
+    await page.waitForFunction(
+      (latestV) => {
+        const first = document.querySelector('.vline');
+        return first && first.textContent.includes(latestV);
+      },
+      versionsNow[versionsNow.length - 1],
+      { timeout: 12000 },
+    );
     const row = page.locator('.vline').filter({ hasText: ver.v }).first();
     await row.click();
     await page.getByText('阅读 ' + ver.v, { exact: true }).waitFor();
@@ -133,14 +144,16 @@ const prdFile = () => [
         (await page.locator('.dc-meta').innerText()).includes(String(ver.file)), await page.locator('.dc-meta').innerText());
     await shot(page, '02-reading-version');
 
-    await page.getByRole('button', { name: new RegExp('回到最新') }).click();
+    const backBtn = page.getByRole('button', { name: new RegExp('回到最新') });
+    await backBtn.scrollIntoViewIfNeeded();
+    await backBtn.click();
     await page.locator('.md-edit').first().waitFor();
     check('11 回到最新后编辑区重新出现', (await page.locator('.md-edit').count()) === 1);
 
     // ---- 6. 越权与坏文件：不落事实 ----
     const beforeReject = (await drafted()).length;
     await beRole('DA');
-    // 上传按钮按角色收起（PRD 归 BA）：没入口可点，不给一个点了会报错的按钮。
+    // 上传按钮按角色收起（PRD 归 PA）：没入口可点，不给一个点了会报错的按钮。
     check('12 DA 角色下 PRD 没有上传入口，保存草稿也不可用',
       (await page.getByRole('button', { name: /上传 \.md/ }).count()) === 0 &&
         (await page.getByRole('button', { name: '保存草稿' }).isDisabled()) &&
@@ -154,7 +167,7 @@ const prdFile = () => [
     });
     check('13 DA 直接打接口也是 403 且没写账本', forbidden.code === 403 && (await drafted()).length === beforeReject, forbidden.body);
 
-    await beRole('BA');
+    await beRole('PA');
     const badFile = join(shots || '/tmp', 'prd-' + Date.now() + '.docx');
     writeFileSync(badFile, 'not markdown');
     const chooser3 = page.waitForEvent('filechooser');

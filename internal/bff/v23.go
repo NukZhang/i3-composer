@@ -852,7 +852,8 @@ func (s *Server) saveDraft(w http.ResponseWriter, r *http.Request, c reqCtx) err
 		return fmt.Errorf("%w：未知制品 %q", errBadRequest, in.Artifact)
 	}
 	// 编辑权按制品类型落到真正负责它的角色：
-	//   prd / at → BA（brd / acceptAT）
+	//   prd → PA（prd）：PRD 由产品架构师上传和保存，BA 只能读
+	//   at → BA（acceptAT）
 	//   proto / ad → PA（acceptProto / pbc）
 	//   backlog → BA（backlog）
 	//   code → DA（build）——代码是交付物，不是产品文档
@@ -942,7 +943,7 @@ func validateSourceFiles(files map[string]string) error {
 func actFor(t domain.Artifact) Act {
 	switch t {
 	case domain.PRD:
-		return ActBrd
+		return ActPrd
 	case domain.AT, domain.Backlog:
 		return ActAcceptAT
 	case domain.Code:
