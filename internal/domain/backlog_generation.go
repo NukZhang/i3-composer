@@ -119,11 +119,6 @@ func (c BacklogChecks) UnmappedStories() []string {
 			out = append(out, storyID)
 		}
 	}
-	for _, gap := range c.Gaps {
-		if gap.Reason == unmappedStoryReason {
-			add(gap.StoryID)
-		}
-	}
 	// 兼容已生成但尚未记录此缺口的历史草稿。仍有其他有效用例的 Story 可以确认。
 	covered := map[string]bool{}
 	for _, test := range c.Tests {
@@ -132,6 +127,11 @@ func (c BacklogChecks) UnmappedStories() []string {
 		}
 		for _, storyID := range test.StoryIDs {
 			covered[storyID] = true
+		}
+	}
+	for _, gap := range c.Gaps {
+		if gap.Reason == unmappedStoryReason && !covered[gap.StoryID] {
+			add(gap.StoryID)
 		}
 	}
 	for _, test := range c.Tests {

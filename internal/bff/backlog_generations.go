@@ -43,8 +43,8 @@ func summarizeBacklogGeneration(job store.BacklogGeneration) backlogGenerationSu
 		RootID: job.RootID, Attempt: job.Attempt, RetryOf: job.RetryOf,
 		CanRetry: job.Status == store.BacklogGenerationFailed && !job.Retried,
 	}
-	if job.Draft != nil {
-		summary.StoryCount, summary.TaskCount, summary.TestCount = len(job.Draft.Stories), len(job.Draft.Tasks), len(job.Draft.Tests)
+	if draft := draftForRead(job); draft != nil {
+		summary.StoryCount, summary.TaskCount, summary.TestCount = len(draft.Stories), len(draft.Tasks), len(draft.Tests)
 	}
 	return summary
 }

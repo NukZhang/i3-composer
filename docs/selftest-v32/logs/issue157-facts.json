@@ -1,9 +1,9 @@
 {
-  "project": "p55d5",
-  "unit": "mapping-i157b",
+  "project": "pf972",
+  "unit": "mapping-i157c",
   "snapshot": {
-    "projectId": "p55d5",
-    "unitId": "mapping-i157b",
+    "projectId": "pf972",
+    "unitId": "mapping-i157c",
     "registrySeq": 8,
     "pins": [
       {
@@ -12,7 +12,7 @@
         "digest": "sha256:1a88680a0d1506cdc7a0cb0d2ec57b88013955d8e39fe08e06564e8cfa8f484a",
         "format": "markdown",
         "sourceSeq": 9,
-        "sourceHash": "sha256:e68d7c47115d91c93788a40b13daf68a51d51b53d828621ee9a082c7af884b73"
+        "sourceHash": "sha256:6645713a8e42ee82d8c7b89a291882ac6790573b6d9996b85df607579f645a81"
       },
       {
         "kind": "prd",
@@ -20,7 +20,7 @@
         "digest": "sha256:8b9af36462de936431be19541c0ca77915078bacaa83e529c5fac023412280ba",
         "format": "markdown",
         "sourceSeq": 2,
-        "sourceHash": "sha256:26f051c92c87df86016e2c9f04f347f4fbd4d0e083ed33128008a7591cc500e5"
+        "sourceHash": "sha256:dd585297fa46bd6e553b7d2f5e07d6dfcf4beb03725686f05f5c7b94bd337f5d"
       },
       {
         "kind": "ad",
@@ -28,7 +28,7 @@
         "digest": "sha256:177c2a0f46b5ad42fa06af2569316e73bf2489648789ca2643ae105b97df1415",
         "format": "markdown",
         "sourceSeq": 4,
-        "sourceHash": "sha256:a28d2193bf78a506f467e3ab58a8aa10036456e05640bf97625b64e41a570479"
+        "sourceHash": "sha256:66204b9e534f30e557d86b2278ce39e40c4be8cf0783f84db8c92da7ed1b45d9"
       },
       {
         "kind": "at",
@@ -36,7 +36,7 @@
         "digest": "sha256:42c97799ef6848d44132e4fc76beffcfc15c31d4ecf73ce181e72f6af0e4c51b",
         "format": "markdown",
         "sourceSeq": 3,
-        "sourceHash": "sha256:f239239257fca81468ae6699c5df72ea4af785241517f32272f97c9a6ff8f69f"
+        "sourceHash": "sha256:556a1beb0e425179d0cb9f46e3c0132b0155e7a2e4181b5ec61d44259e16616a"
       },
       {
         "kind": "proto",
@@ -44,15 +44,15 @@
         "digest": "sha256:d0b9697a9c2c03461604499f17fbd21d582b168603785e3d43392476dc75cf29",
         "format": "html",
         "sourceSeq": 5,
-        "sourceHash": "sha256:458368f88892ec20094dc38ef4727cbf4f4370e0133fb8666fd076391e57ea94"
+        "sourceHash": "sha256:e3db9397adeecae8703f1ee3bee0665949872a4e7d4e1b1ba1b622bbd5bd525e"
       }
     ],
     "seq": 6,
     "by": "PA",
-    "at": "2026-12-01T09:56:53Z",
-    "hash": "sha256:421d5dc71c0a64e6f10ede5c4c126ed0001f6967dd5208e58bf830bef14a4a20"
+    "at": "2026-12-01T10:19:19Z",
+    "hash": "sha256:6e2ec7a3d6e3a81d4edcbb8109c8d4c997539ee494504305773162280d56f02c"
   },
-  "generationID": "backlog_mapping_i157b_6_f5207c1121a2cb75465fa771",
+  "generationID": "backlog_mapping_i157c_6_23d249e6d0ed35a457c7a4e4",
   "tests": [
     {
       "id": "AC-001",
@@ -107,12 +107,32 @@
       "US-001"
     ]
   },
+  "confirmation": {
+    "check": {
+      "eligible": false,
+      "issues": [
+        {
+          "category": "unmapped",
+          "id": "US-001",
+          "reason": "US-001 没有完整且已关联的验收用例，执行时无法判定做没做到"
+        }
+      ],
+      "staleStories": [],
+      "blocking": []
+    },
+    "confirmed": false,
+    "confirmedCurrent": false,
+    "error": "核对清单还有 1 项没有通过，这一版不能确认",
+    "id": "backlog_mapping_i157c_6_23d249e6d0ed35a457c7a4e4",
+    "revision": 0,
+    "state": "blocked"
+  },
   "ledger": [
     {
       "actor": "i3-backlog",
-      "at": "2026-12-01T09:56:53Z",
+      "at": "2026-12-01T10:19:19Z",
       "payload": {
-        "id": "backlog_mapping_i157b_6_f5207c1121a2cb75465fa771",
+        "id": "backlog_mapping_i157c_6_23d249e6d0ed35a457c7a4e4",
         "workers": [
           "PA",
           "DA"
@@ -123,9 +143,9 @@
     },
     {
       "actor": "i3-backlog",
-      "at": "2026-12-01T09:56:53Z",
+      "at": "2026-12-01T10:19:19Z",
       "payload": {
-        "id": "backlog_mapping_i157b_6_f5207c1121a2cb75465fa771",
+        "id": "backlog_mapping_i157c_6_23d249e6d0ed35a457c7a4e4",
         "stage": "checks"
       },
       "seq": 11,
@@ -133,9 +153,9 @@
     },
     {
       "actor": "i3-backlog",
-      "at": "2026-12-01T09:56:53Z",
+      "at": "2026-12-01T10:19:19Z",
       "payload": {
-        "id": "backlog_mapping_i157b_6_f5207c1121a2cb75465fa771",
+        "id": "backlog_mapping_i157c_6_23d249e6d0ed35a457c7a4e4",
         "stage": "checks"
       },
       "seq": 10,
@@ -143,9 +163,9 @@
     },
     {
       "actor": "i3-backlog",
-      "at": "2026-12-01T09:56:53Z",
+      "at": "2026-12-01T10:19:19Z",
       "payload": {
-        "id": "backlog_mapping_i157b_6_f5207c1121a2cb75465fa771",
+        "id": "backlog_mapping_i157c_6_23d249e6d0ed35a457c7a4e4",
         "stage": "plan"
       },
       "seq": 9,
@@ -153,9 +173,9 @@
     },
     {
       "actor": "i3-backlog",
-      "at": "2026-12-01T09:56:53Z",
+      "at": "2026-12-01T10:19:19Z",
       "payload": {
-        "id": "backlog_mapping_i157b_6_f5207c1121a2cb75465fa771",
+        "id": "backlog_mapping_i157c_6_23d249e6d0ed35a457c7a4e4",
         "stage": "plan"
       },
       "seq": 8,
@@ -163,14 +183,14 @@
     },
     {
       "actor": "PA",
-      "at": "2026-12-01T09:56:53Z",
+      "at": "2026-12-01T10:19:19Z",
       "payload": {
-        "id": "backlog_mapping_i157b_6_f5207c1121a2cb75465fa771",
-        "projectId": "p55d5",
+        "id": "backlog_mapping_i157c_6_23d249e6d0ed35a457c7a4e4",
+        "projectId": "pf972",
         "registrySeq": 8,
-        "snapshotHash": "sha256:421d5dc71c0a64e6f10ede5c4c126ed0001f6967dd5208e58bf830bef14a4a20",
+        "snapshotHash": "sha256:6e2ec7a3d6e3a81d4edcbb8109c8d4c997539ee494504305773162280d56f02c",
         "snapshotSeq": 6,
-        "unitId": "mapping-i157b",
+        "unitId": "mapping-i157c",
         "workflowVersion": 2
       },
       "seq": 7,

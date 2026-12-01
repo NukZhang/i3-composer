@@ -1,9 +1,9 @@
 {
-  "sourceSha256": "3bee89a59a5bf9aa0b5416a6182a3c7ee1bc88b0f5584607adcb1c2593507664",
+  "sourceSha256": "73fede02623376a79767b4198f2885bba18d32f235a22e096a07dfa0ce527def",
   "issue": 157,
   "environment": "local isolated Compose projects, fresh ledger per project",
-  "base": "63acfcd224ba22370484687750082df55935f2e3",
-  "imageId": "sha256:2381893220615f7fd149f23ba40734b8beda026541d6b254f96a374a4df4a61e",
+  "base": "30b267a761cf464e1126792072e5a776925bfee5",
+  "imageId": "sha256:616262516cba8464e00fda27b1478bccc3d284af4a318a9ab1cfac737445c4ea",
   "pubsubOk": true,
   "special": [
     {

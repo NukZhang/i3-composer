@@ -54,6 +54,11 @@ withBacklog({ name: 'mapping', prd, at }, async ({
     kind === 'at' && version === atPin.version && digest === atPin.digest));
   console.log('PASS 有步骤、预期和原因的人工验证计入映射，保留原文和锁定来源');
 
+  const confirmation = await request('POST', path + '/confirmation');
+  assert.equal(confirmation.confirmed, false);
+  assert.equal(confirmation.check.eligible, false);
+  assert.deepEqual(confirmation.check.issues.filter(({ category }) => category === 'unmapped')
+    .map(({ id }) => id), ['US-001']);
   await role('BA');
   await open();
   const list = panel.getByTestId('backlog-tests');
@@ -66,8 +71,9 @@ withBacklog({ name: 'mapping', prd, at }, async ({
   await screenshot(readiness, '02-mapping-blocked.png');
   const ledger = (await facts()).filter((entry) => entry.payload?.id === job.id);
   assert.equal(ledger.filter(({ type }) => type === 'backlog.generation.finished').length, 1);
-  saveFacts({ snapshot, generationID: job.id, tests, acceptance, ledger });
-  console.log('PASS 页面给出缺项提示和受阻 Story，结论与真实账本对应');
+  assert(!ledger.some(({ type }) => type === 'backlog.generation.confirmed'));
+  saveFacts({ snapshot, generationID: job.id, tests, acceptance, confirmation, ledger });
+  console.log('PASS 页面和确认接口均点名受阻 Story，账本无确认事实');
 }).then(() => console.log('SUMMARY 3/3 passed')).catch((error) => {
   console.error('FATAL', error);
   process.exitCode = 1;
