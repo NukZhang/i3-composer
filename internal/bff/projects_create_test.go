@@ -184,6 +184,9 @@ func TestBRDInitializationKeepsConcurrentManualFirstDraft(t *testing.T) {
 		t.Fatal(err)
 	}
 	const project = "p-first-draft"
+	if _, err := log.Append(ctx, projectsLog, store.FactProjectCreated, "PA", projectCreation{ID: project, Name: "验收项目", Owner: "PA"}); err != nil {
+		t.Fatal(err)
+	}
 	errs := make(chan error, 1)
 	go func() {
 		_, err := server.startBRDFor(ctx, project, "验收项目", "PA")
@@ -198,6 +201,9 @@ func TestBRDInitializationKeepsConcurrentManualFirstDraft(t *testing.T) {
 	}
 
 	req := httptest.NewRequest(http.MethodPost, "/api/brd?proj="+project, strings.NewReader(`{"text":"人工先保存的正文"}`))
+	session := httptest.NewRecorder()
+	server.Sess.Issue(session, RoleBA)
+	req.AddCookie(session.Result().Cookies()[0])
 	rec := httptest.NewRecorder()
 	server.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusCreated {

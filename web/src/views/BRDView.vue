@@ -1,8 +1,9 @@
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
 import { S, refresh, toast, currentProject, currentWorkspace } from '../store.js';
 import { api } from '../api.js';
+import { brdAPI } from '../brd-api.js';
 import { icon } from '../icons.js';
 
 const brd = computed(() => S.brd?.project === S.projId ? S.brd : null);
@@ -14,8 +15,22 @@ const title = computed(() => {
   return 'BRD · ' + (ws.value ? ws.value.name + ' / ' : '') + p.name;
 });
 const can = computed(() => (S.acts || []).includes('brd'));
-const canEdit = computed(() => can.value && !!brd.value);
+const selected = ref('');
+const historical = ref(null);
+const historyError = ref('');
+const readingHistory = computed(() => !!selected.value);
+let historyRequest;
+const writing = ref(false);
+const ownWrite = ref(null);
+const canEdit = computed(() => can.value && !!brd.value && !readingHistory.value && !writing.value && !ownWrite.value);
+const visibleVersion = computed(() => readingHistory.value ? historical.value : brd.value?.versions?.at(-1));
+const fileInput = ref(null);
+let fileProject = '';
+const byteLimit = 1024 * 1024;
+const encoder = new TextEncoder();
 const text = ref('');
+const visibleText = computed(() => readingHistory.value ? historical.value?.text || '' : text.value);
+const overLimit = computed(() => encoder.encode(text.value).length > byteLimit);
 const note = ref('');
 const dirty = computed(() => text.value !== (brd.value?.text || ''));
 const templateOpen = ref(false);
@@ -35,19 +50,96 @@ const undoStart = computed(() => {
   return start === text.value.lastIndexOf(insertedTemplate.value) ? start : -1;
 });
 
+function replaceDraft(snapshot) {
+  text.value = snapshot?.text || '';
+  templateOpen.value = false;
+  insertedTemplate.value = '';
+}
+
 watch(
-  [() => S.projId, () => brd.value?.v],
-  ([project], [previousProject]) => {
-    text.value = brd.value?.text || '';
-    if (project !== previousProject) note.value = '';
-    templateOpen.value = false;
-    insertedTemplate.value = '';
+  [() => S.projId, brd, ownWrite],
+  ([project, snapshot, write], [previousProject, previous]) => {
+    if (project !== previousProject) {
+      ownWrite.value = null;
+      note.value = '';
+      showLatest();
+      replaceDraft(snapshot);
+      return;
+    }
+    // SSE 可能先于写响应到达。以版本已出现在服务端投影为准更新本次写入的正文。
+    if (write?.project === project && snapshot?.versions?.some(version => version.v === write.version)) {
+      ownWrite.value = null;
+      replaceDraft(snapshot);
+      return;
+    }
+    if (snapshot?.v !== previous?.v && text.value === (previous?.text || '')) {
+      replaceDraft(snapshot);
+    }
   },
   { immediate: true },
 );
 
+function refreshAfterWrite(project, version) {
+  if (S.projId === project) ownWrite.value = { project, version };
+  return refresh();
+}
+
+onBeforeUnmount(() => historyRequest?.abort());
+
 function onInput(e) {
-  text.value = e.target.value;
+  if (canEdit.value) text.value = e.target.value;
+}
+
+function showLatest() {
+  historyRequest?.abort();
+  historyRequest = null;
+  selected.value = '';
+  historical.value = null;
+  historyError.value = '';
+}
+
+async function showVersion(version) {
+  showLatest();
+  if (version === brd.value?.v) return;
+  selected.value = version;
+  templateOpen.value = false;
+  const request = new AbortController();
+  historyRequest = request;
+  try {
+    const snapshot = await brdAPI.version(S.projId, version, request.signal);
+    if (historyRequest === request) historical.value = snapshot;
+  } catch (error) {
+    if (historyRequest === request) historyError.value = error.message;
+  }
+}
+
+function chooseFile() {
+  fileProject = S.projId;
+  fileInput.value?.click();
+}
+
+async function upload(event) {
+  const [file] = event.target.files;
+  event.target.value = '';
+  const project = S.projId;
+  const chosenFor = fileProject;
+  fileProject = '';
+  if (!file || !canEdit.value || (chosenFor && chosenFor !== project)) return;
+  if (file.size > byteLimit) {
+    toast('BRD 正文不能超过 1 MiB', 'err');
+    return;
+  }
+  writing.value = true;
+  try {
+    const draft = await brdAPI.upload(project, file);
+    toast('已上传 BRD ' + draft.v, 'ok');
+    if (S.projId === project) note.value = '';
+    await refreshAfterWrite(project, draft.v);
+  } catch (error) {
+    toast(error.status === 403 ? '请点击顶部 BA 角色，再上传 BRD' : error.message, 'err');
+  } finally {
+    writing.value = false;
+  }
 }
 
 async function save() {
@@ -55,21 +147,24 @@ async function save() {
     toast('只有 BA 能保存 BRD', 'err');
     return;
   }
-  if (!canEdit.value) return;
+  if (!canEdit.value || overLimit.value) return;
   if (!text.value.trim()) {
     toast('内容为空，不能保存', 'err');
     return;
   }
   const project = brd.value.project;
   const savedNote = note.value;
+  writing.value = true;
   try {
-    const j = await api.saveBRD(text.value, savedNote || '人工编辑：' + text.value.split('\n')[0].slice(0, 18), project);
+    const j = await api.saveBRD(text.value, savedNote, project);
     toast('已保存草稿 ' + j.v, 'ok');
     if (S.projId === project && note.value === savedNote) note.value = '';
+    await refreshAfterWrite(project, j.v);
   } catch (e) {
-    toast(e.message, 'err');
+    toast(e.status === 403 ? '请点击顶部 BA 角色，再保存 BRD' : e.message, 'err');
+  } finally {
+    writing.value = false;
   }
-  await refresh();
 }
 
 function appendTemplate() {
@@ -103,7 +198,11 @@ function undoTemplate() {
     <button v-if="insertedTemplate && canEdit" class="btn small" :disabled="undoStart < 0" :title="undoStart < 0 ? '请在正文中手动调整改动过的模板' : undefined" @click="undoTemplate">
       撤销模板插入
     </button>
-    <button class="btn small primary" :disabled="!canEdit" @click="save">保存为草稿</button>
+    <template v-if="can">
+      <input id="brd-file" ref="fileInput" type="file" accept=".md,.markdown" hidden @change="upload" />
+      <button class="btn small" :disabled="!canEdit" title=".md / .markdown · UTF-8 · 1 MiB" @click="chooseFile">上传 Markdown</button>
+    </template>
+    <button class="btn small primary" :disabled="!canEdit || overLimit" @click="save">保存为草稿</button>
   </PageHeader>
 
   <div v-if="!can" class="perm-note">
@@ -131,13 +230,25 @@ function undoTemplate() {
 
     <div class="card" style="padding: 0; overflow: hidden; margin-bottom: 11px">
       <div class="ed-bar">
-        <span class="mono small" style="color: var(--info)">BRD.md</span>
+        <span class="mono small" style="color: var(--info)">{{ visibleVersion?.file || 'BRD.md' }}</span>
+        <a v-if="visibleVersion?.file" class="btn small" :href="brdAPI.originalURL(S.projId, visibleVersion.v)">下载原件</a>
         <span class="spacer" style="flex: 1" />
-        <span class="small muted">{{ text.length }} 字 · {{ text.split('\n').length }} 行</span>
-        <span v-if="dirty" class="tag t-warn" style="margin-left: 8px">未保存</span>
-        <input v-model="note" :disabled="!canEdit" placeholder="保存说明（可选）" style="width: 200px; margin-left: 8px; padding: 4px 8px; font-size: 11px" />
+        <template v-if="readingHistory">
+          <span class="small muted">历史版本 {{ selected }} · 只读</span>
+          <button class="btn small" @click="showLatest">回到最新</button>
+        </template>
+        <template v-else>
+          <span class="small muted">{{ text.length }} 字 · {{ text.split('\n').length }} 行</span>
+          <span v-if="overLimit" role="status" class="tag t-warn">正文超过 1 MiB</span>
+          <span v-if="dirty" class="tag t-warn" style="margin-left: 8px">未保存</span>
+          <input v-model="note" :disabled="!canEdit" placeholder="保存说明（可选）" style="width: 200px; margin-left: 8px; padding: 4px 8px; font-size: 11px" />
+        </template>
       </div>
-      <textarea id="brd-ed" class="md-edit" spellcheck="false" :readonly="!canEdit" :value="text" @input="onInput" />
+      <div v-if="readingHistory && !historical" class="card small muted" role="status">
+        {{ historyError || '正在加载历史版本…' }}
+        <button v-if="historyError" class="btn small" @click="showVersion(selected)">重新加载</button>
+      </div>
+      <textarea v-else id="brd-ed" class="md-edit" spellcheck="false" :readonly="!canEdit" :value="visibleText" aria-label="BRD 正文" @input="onInput" />
     </div>
 
     <div class="card">
@@ -146,14 +257,14 @@ function undoTemplate() {
         <span class="small muted">{{ brd.v }} · 草稿随提交进入制品树</span>
       </div>
       <div v-for="v in (brd.versions || []).slice().reverse()" :key="v.v + v.at" class="row" style="padding: 5px 0; border-bottom: 1px solid var(--line-e); font-size: 11.5px">
-        <span class="mono" style="color: var(--warn); width: 50px">{{ v.v }}</span>
+        <button class="btn small mono" :aria-pressed="(selected || brd.v) === v.v" @click="showVersion(v.v)">{{ v.v }}</button>
         <span class="tag" :class="v.st === 'draft' ? 't-warn' : v.st === 'superseded' ? 't-gray' : 't-ok'" style="font-size: 9px">
           {{ v.st === 'draft' ? '草稿' : v.st === 'superseded' ? '已被覆盖' : '已接受' }}
         </span>
-        <span class="muted" style="flex: 1">{{ v.note }}</span>
+        <span class="muted" style="flex: 1">{{ v.note }}<span v-if="v.file"> · {{ v.file }}</span></span>
         <span class="small muted">{{ v.by }} · {{ v.at }}</span>
       </div>
-      <div v-if="!(brd.versions || []).length" class="small muted">还没有版本。保存一次就会生成 v1.0 草稿。</div>
+      <div v-if="!(brd.versions || []).length" class="small muted">还没有版本。上传或保存后生成 v0.1 草稿。</div>
     </div>
   </template>
 </template>
