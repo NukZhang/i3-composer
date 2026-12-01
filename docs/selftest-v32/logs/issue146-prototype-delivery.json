@@ -1,0 +1,63 @@
+{
+  "project": "p326c",
+  "unit": "delivery-i146a",
+  "other": "neighbor-i146a",
+  "origins": [
+    {
+      "seq": 2,
+      "digest": "sha256:5630879c89eeb6f75df93be86f9471a877926cf53a11fe78f49b27fc733c5b2a",
+      "fileName": "inventory-1.html",
+      "mediaType": "text/html",
+      "size": 621,
+      "by": "PA",
+      "at": "2026-12-01T03:12:11Z",
+      "deliveryVersion": "1.0.1",
+      "projectId": "p326c"
+    },
+    {
+      "seq": 3,
+      "digest": "sha256:f8b19cc5f72c91f5be387dd45639dd89f26be693269c0265f33462a1bad10b95",
+      "fileName": "inventory-2.html",
+      "mediaType": "text/html",
+      "size": 621,
+      "by": "PA",
+      "at": "2026-12-01T03:12:12Z",
+      "deliveryVersion": "1.0.2",
+      "projectId": "p326c"
+    }
+  ],
+  "facts": [
+    {
+      "actor": "PA",
+      "at": "2026-12-01T03:12:12Z",
+      "payload": {
+        "at": "12-01 03:12",
+        "by": "PA",
+        "note": "inventory-2.html",
+        "prototypeImportSeq": 3,
+        "source": "手动上传",
+        "st": "draft",
+        "t": "proto",
+        "v": "1.0.2"
+      },
+      "seq": 3,
+      "type": "artifact.drafted"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T03:12:11Z",
+      "payload": {
+        "at": "12-01 03:12",
+        "by": "PA",
+        "note": "inventory-1.html",
+        "prototypeImportSeq": 2,
+        "source": "手动上传",
+        "st": "draft",
+        "t": "proto",
+        "v": "1.0.1"
+      },
+      "seq": 2,
+      "type": "artifact.drafted"
+    }
+  ]
+}

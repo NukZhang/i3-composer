@@ -9,17 +9,21 @@ const props = defineProps({
   imports: { type: Array, required: true },
   annotations: { type: Array, required: true },
   canWrite: { type: Boolean, required: true },
+  canUploadDelivery: { type: Boolean, default: false },
+  preferredSeq: { type: Number, default: null },
 });
 
 const history = computed(() => props.imports.slice().sort((a, b) => b.seq - a.seq));
 const requestedSeq = ref(null);
 const lastSeq = ref(null);
 const selected = computed(() => history.value.find((item) => item.seq === requestedSeq.value)
-  || history.value.find((item) => item.seq === lastSeq.value) || history.value[0]);
+  || history.value.find((item) => item.seq === lastSeq.value)
+  || history.value.find((item) => item.seq === props.preferredSeq) || history.value[0]);
 const ANNOTATION_CHANNEL = 'i3-prototype-annotations';
 const anchorPath = /^(?:[0-9]{1,6}(?:\/[0-9]{1,6})*)?$/;
 const routeEncoder = new TextEncoder();
 const fileInput = ref(null);
+const deliveryInput = ref(null);
 const overlay = ref(null);
 const note = ref(null);
 const nativeFrame = ref(null);
@@ -256,27 +260,28 @@ function uploadTarget() {
   return { unit: props.unit, createdSeq: currentUnit()?.registrySeq };
 }
 
-function openPicker() {
+function openPicker(input) {
   // 文件选择器打开期间，账本可能已作废并重新登记同名的单元。
   pickerTarget = uploadTarget();
-  fileInput.value?.click();
+  input?.click();
 }
 
-async function upload(event) {
+async function upload(event, delivery = false) {
   const input = event.currentTarget;
   const file = input.files?.[0];
   input.value = '';
   const { unit, createdSeq } = pickerTarget || uploadTarget();
   pickerTarget = null;
-  if (!file || uploading.value || !props.canWrite) return;
+  if (!file || uploading.value || !props.canWrite || (delivery && !props.canUploadDelivery)) return;
 
   const revision = manualSelectionRevision;
   uploadError.value = '';
   uploading.value = true;
   try {
     if (file.size > MAX_PROTOTYPE_IMPORT_BYTES) throw new Error('原型文件不能超过 20 MiB');
-    const signature = await file.slice(0, 5).text();
-    if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name) || signature === '%PDF-') {
+    const looksLikePDF = !delivery && (file.type === 'application/pdf' || /\.pdf$/i.test(file.name) ||
+      await file.slice(0, 5).text() === '%PDF-');
+    if (looksLikePDF) {
       try {
         const { renderPDFPage } = await import('../prototypePDF.js');
         await renderPDFPage(file, document.createElement('canvas'), lifetime.signal, { validate: true });
@@ -285,11 +290,11 @@ async function upload(event) {
       }
     }
     if (!stillInUnit(unit) || !S.acts.includes('acceptProto')) return;
-    const imported = await api.importPrototype(unit, file, createdSeq);
+    const imported = await api.importPrototype(unit, file, createdSeq, delivery);
     // 等服务端投影读到该序号再预览；期间用户手动选的历史文件优先。
     if (stillInUnit(unit) && (!createdSeq || currentUnit()?.registrySeq === createdSeq)) {
       if (revision === manualSelectionRevision) requestedSeq.value = imported.seq;
-      toast('原型已导入', 'ok');
+      toast(delivery ? '已上传交付原型 ' + imported.deliveryVersion : '原型已导入', 'ok');
     }
     await refresh();
   } catch (e) {
@@ -440,19 +445,28 @@ async function save() {
     :drawing="drawing" :toggle-drawing="toggleDrawing" />
   <section v-if="canWrite || selected" aria-labelledby="prototype-import-heading" class="card imported-prototype">
     <div class="ch import-toolbar">
-      <h3 id="prototype-import-heading">导入原型评审</h3>
+      <h3 id="prototype-import-heading">{{ canUploadDelivery ? '原型上传与预览' : '导入原型评审' }}</h3>
       <span v-if="selected" class="tag">{{ interactive ? '交互预览' : '只读预览' }}</span>
+      <span v-if="selected?.deliveryVersion" class="tag">交付上传 {{ selected.deliveryVersion }}</span>
       <span class="spacer" />
       <template v-if="canWrite">
+        <template v-if="canUploadDelivery">
+          <input ref="deliveryInput" data-testid="prototype-delivery-input" type="file" hidden
+            aria-label="交付原型文件" accept=".html" @change="upload($event, true)" @cancel="pickerTarget = null" />
+          <button type="button" class="btn primary small" :disabled="uploading" @click="openPicker(deliveryInput)">上传交付原型</button>
+        </template>
         <input ref="fileInput" data-testid="prototype-import-input" type="file" hidden
           aria-label="导入原型文件" accept=".png,.jpeg,.jpg,.pdf,.html,.htm,image/png,image/jpeg,application/pdf,text/html"
           @change="upload" @cancel="pickerTarget = null" />
-        <button type="button" class="btn small" :disabled="uploading" @click="openPicker">导入原型</button>
+        <button type="button" class="btn small" :disabled="uploading" @click="openPicker(fileInput)">导入原型</button>
       </template>
     </div>
     <p v-if="uploading" role="status" class="small muted import-message">正在处理原型文件…</p>
     <p v-if="uploadError" role="alert" class="import-error import-message">{{ uploadError }}</p>
-    <p v-if="!selected" class="small muted import-message">支持 PNG、JPEG、PDF 和 HTML，单文件上限 20 MiB。</p>
+    <p v-if="!selected" class="small muted import-message">
+      <template v-if="canUploadDelivery">交付原型支持单个 .html 文件。</template>
+      评审可导入 PNG、JPEG、PDF 和 HTML，单文件上限 20 MiB。
+    </p>
 
     <template v-if="selected">
       <div class="import-controls">
@@ -460,7 +474,7 @@ async function save() {
           历史导入
           <select data-testid="prototype-import-select" :value="selected.seq" @change="choose">
             <option v-for="item in history" :key="item.seq" :value="item.seq">
-              #{{ item.seq }} {{ item.fileName }}
+              {{ item.deliveryVersion ? '交付上传 ' + item.deliveryVersion : '#' + item.seq }} {{ item.fileName }}
             </option>
           </select>
         </label>

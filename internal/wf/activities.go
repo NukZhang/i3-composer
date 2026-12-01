@@ -365,7 +365,7 @@ func (a *Activities) GenArtifacts(ctx context.Context, in StepInput) (StepResult
 			continue
 		}
 		cur, _ := domain.LatestVersion(v.Versions, t)
-		if keepManualContent(cur) {
+		if keepManualContent(cur) || hasUploadedPrototype(cur) {
 			continue
 		}
 		nv, err := domain.NextVersion(cur.V)
@@ -429,6 +429,11 @@ func manualPlan(v domain.Version) bool {
 // 人工代码提交后仍由人维护，生成器只更新引用，避免脚手架覆盖已有实现。
 func keepManualContent(v domain.Version) bool {
 	return manualPlan(v) || (v.Source == domain.SourceManual && (v.St == domain.StDraft || v.T == domain.Code))
+}
+
+// 上传内容由常规交付保留，规格流程仍按已批准的规格生成。
+func hasUploadedPrototype(v domain.Version) bool {
+	return v.T == domain.Proto && v.PrototypeImportSeq > 0
 }
 
 // unitOf 给既有调用保留旧实例的 PBC 默认值。
@@ -528,9 +533,10 @@ func (a *Activities) Converge(ctx context.Context, in StepInput) (StepResult, er
 			}
 			// 重算也要带真内容：否则重算出来的制品是空壳，
 			// 收敛之后的工作区反而比收敛前更假。
-			if prev, _ := domain.LatestVersion(v.Versions, s.T); keepManualContent(prev) || len(s.On) == 0 ||
+			if prev, _ := domain.LatestVersion(v.Versions, s.T); keepManualContent(prev) || hasUploadedPrototype(prev) || len(s.On) == 0 ||
 				keepSpecContent(v, in.Type, prev) {
 				ver.MD, ver.Files, ver.By, ver.Source = prev.MD, prev.Files, prev.By, prev.Source
+				ver.PrototypeImportSeq = prev.PrototypeImportSeq
 				ver.Note = "保留人工制品内容，按上游最新版本更新引用"
 			} else if a.D.Exec != nil {
 				if s.T == domain.Code {

@@ -158,6 +158,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/agents/{id}/invoke", s.wrap(s.agentInvoke))
 	m.HandleFunc("POST /api/agents/{id}/rollback", s.wrap(s.agentRollback))
 	m.HandleFunc("POST /api/prototype-imports", s.wrap(s.uploadPrototypeImport))
+	m.HandleFunc("POST /api/prototype-deliveries", s.wrap(s.uploadDeliveryPrototype))
 	m.HandleFunc("GET /api/prototype-imports/{seq}", s.wrap(s.readPrototypeImport))
 	m.HandleFunc("GET /api/prototype-imports/{seq}/snapshot", s.wrap(s.readPrototypeSnapshot))
 	m.HandleFunc("GET /api/prototype-imports/{seq}/native", s.wrap(s.readNativePrototypeImport))

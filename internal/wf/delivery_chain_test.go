@@ -48,6 +48,18 @@ func TestDeliveryKeepsManualPlanAndCreatesPendingChecks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	original, err := log.Append(ctx, pbc, store.FactPrototypeImported, "PA", store.PrototypeImport{
+		FileName: "material.html", MediaType: "text/html", DeliveryVersion: "1.0.1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.Append(ctx, pbc, store.FactArtifactDrafted, "PA", domain.Version{
+		T: domain.Proto, V: "1.0.1", St: domain.StDraft, Source: domain.SourceManualUpload,
+		PrototypeImportSeq: original.Seq, DF: []domain.Ref{{T: domain.PRD, V: ""}},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	acts := &wf.Activities{D: wf.Deps{Log: log, Exec: exec}}
 	in := wf.Input{ItemID: "US-01", PBC: pbc, Title: "材料入库", Type: "feature", Mode: "fast"}
 	for i, run := range []func(context.Context, wf.StepInput) (wf.StepResult, error){acts.GenArtifacts, acts.Converge, acts.Commit} {
@@ -70,6 +82,11 @@ func TestDeliveryKeepsManualPlanAndCreatesPendingChecks(t *testing.T) {
 		if got.MD != md || got.Source != domain.SourceManual || got.St != domain.StAccepted {
 			t.Errorf("%s 提交应保留人工正文和来源，实际 %+v", typ, got)
 		}
+	}
+	prototype, found := domain.Find(v.Versions, domain.Proto, head.Tree[domain.Proto])
+	if !found || prototype.PrototypeImportSeq != original.Seq || prototype.Source != domain.SourceManualUpload ||
+		prototype.St != domain.StAccepted || prototype.V == "1.0.1" || len(prototype.DF) != 1 || prototype.DF[0].V != "1.0.1" {
+		t.Fatalf("收敛关联最新 PRD 后应保留交付原型原件：%+v", prototype)
 	}
 	if v.CheckCommit != head.No || len(v.Checks) != 1 || v.Checks[0].ID != "AT-01" || v.Checks[0].ST != domain.CheckTodo {
 		t.Fatalf("提交的人工 AT 应转为待验收项：%+v", v.Checks)

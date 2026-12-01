@@ -24,6 +24,7 @@ import (
 	"github.com/pdfcpu/pdfcpu/pkg/api"
 	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu"
 	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
+	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/store"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
@@ -44,6 +45,14 @@ const (
 var errUnitRegistrationChanged = errors.New("单元登记已变化，请刷新后重新上传")
 
 func (s *Server) uploadPrototypeImport(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	return s.savePrototypeImport(w, r, c, false)
+}
+
+func (s *Server) uploadDeliveryPrototype(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	return s.savePrototypeImport(w, r, c, true)
+}
+
+func (s *Server) savePrototypeImport(w http.ResponseWriter, r *http.Request, c reqCtx, delivery bool) error {
 	if err := Require(c.Role, ActAcceptProto); err != nil {
 		return err
 	}
@@ -58,11 +67,27 @@ func (s *Server) uploadPrototypeImport(w http.ResponseWriter, r *http.Request, c
 	if err != nil {
 		return err
 	}
-	meta, err := validatePrototypeFile(r.Context(), data)
-	if err != nil {
-		return err
+	var meta store.PrototypeImport
+	if delivery {
+		if !strings.EqualFold(path.Ext(name), ".html") || !validPrototypeHTML(data) {
+			return fmt.Errorf("%w：交付原型仅支持一个有效的 UTF-8 .html 文件", errBadRequest)
+		}
+		meta.MediaType = "text/html"
+	} else {
+		meta, err = validatePrototypeFile(r.Context(), data)
+		if err != nil {
+			return err
+		}
 	}
 	meta.FileName = name
+	var draftBase *store.View
+	if delivery {
+		// 先读原型版本，再复核登记。另一个实例追加的复登事实也会使这个快照失效。
+		draftBase, err = s.load(r, c.PBC)
+		if err != nil {
+			return err
+		}
+	}
 	if s.Pipe == nil || s.Pipe.Store == nil {
 		return errors.New("原件制品仓库未配置")
 	}
@@ -80,11 +105,29 @@ func (s *Server) uploadPrototypeImport(w http.ResponseWriter, r *http.Request, c
 	if current.RegistrySeq != registration {
 		return errUnitRegistrationChanged
 	}
+	if delivery && current.Kind != domain.KindPBC.String() {
+		return fmt.Errorf("%w：请先选择 PBC，再上传交付原型", errBadRequest)
+	}
 	meta.Digest, meta.Size, err = s.Pipe.Store.Put(data)
 	if err != nil {
 		return fmt.Errorf("保存原型原件失败：%w", err)
 	}
 	// 有原件才落链。追加失败时保留按摘要存放的字节，避免误删其他导入引用的同一份原件。
+	if delivery {
+		meta.ProjectID = current.Proj
+		active, checkErr := s.registeredUnit(r.Context(), c.PBC)
+		if errors.Is(checkErr, errNotFound) || (checkErr == nil && active.RegistrySeq != registration) {
+			return errUnitRegistrationChanged
+		}
+		if checkErr != nil {
+			return checkErr
+		}
+		meta, err = s.appendDeliveryPrototype(r, c, draftBase, meta)
+		if err == nil {
+			writeJSON(w, http.StatusCreated, meta)
+		}
+		return err
+	}
 	fact, err := s.Log.Append(r.Context(), c.PBC, store.FactPrototypeImported, c.Role.String(), meta)
 	if err != nil {
 		return err
@@ -93,6 +136,28 @@ func (s *Server) uploadPrototypeImport(w http.ResponseWriter, r *http.Request, c
 	meta.Seq, meta.By, meta.At = fact.Seq, fact.Actor, fact.At
 	writeJSON(w, http.StatusCreated, meta)
 	return nil
+}
+
+func (s *Server) appendDeliveryPrototype(r *http.Request, c reqCtx, v *store.View, meta store.PrototypeImport) (store.PrototypeImport, error) {
+	latest := func(t domain.Artifact) string { return domain.Latest(v.Versions, t) }
+	version, err := domain.NextVersion(latest(domain.Proto))
+	if err != nil {
+		return meta, err
+	}
+	meta.DeliveryVersion = version
+	draft := domain.Version{
+		T: domain.Proto, V: version, By: c.Role.String(), At: nowStamp(),
+		Source: domain.SourceManualUpload, St: domain.StDraft, Note: meta.FileName,
+		DF: domain.DeriveRefs(domain.Proto, latest), PrototypeImportSeq: v.Seq + 1,
+	}
+	// 原件与草稿共用一条事实。历史回放不会看到一个尚无原件的版本。
+	fact, err := s.Log.Append(r.Context(), c.PBC, store.FactArtifactDrafted, c.Role.String(),
+		store.PrototypeDeliveryDraft{Version: draft, Original: &meta}, store.AppendCondition{AfterSeq: v.Seq})
+	if err != nil {
+		return meta, err
+	}
+	meta.Seq, meta.By, meta.At = fact.Seq, fact.Actor, fact.At
+	return meta, nil
 }
 
 func (s *Server) prototypeUploadRegistration(r *http.Request, pbc string) (int, error) {
@@ -292,7 +357,8 @@ func (s *Server) scopedPrototypeImport(r *http.Request, pbc string, seq int) (st
 	if err := requireExplicitUnit(r); err != nil {
 		return store.PrototypeImport{}, err
 	}
-	if err := s.requireRegisteredUnit(r.Context(), pbc); err != nil {
+	unit, err := s.registeredUnit(r.Context(), pbc)
+	if err != nil {
 		return store.PrototypeImport{}, err
 	}
 	v, err := s.load(r, pbc)
@@ -300,7 +366,7 @@ func (s *Server) scopedPrototypeImport(r *http.Request, pbc string, seq int) (st
 		return store.PrototypeImport{}, err
 	}
 	for _, meta := range v.ProtoImports {
-		if meta.Seq == seq {
+		if meta.Seq == seq && (meta.ProjectID == "" || meta.ProjectID == unit.Proj) {
 			return meta, nil
 		}
 	}
