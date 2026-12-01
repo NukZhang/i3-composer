@@ -165,6 +165,17 @@ type backlogViewDraft struct {
 	StaleTasks   []string `json:"staleTasks"`
 	// Confirmable 只有草稿里所有引用都能在锁定输入上重新算出时才为真。
 	Confirmable bool `json:"confirmable"`
+	// 修订与确认（#160）：页面上「未保存/已保存」「已确认版本是不是这一版」都看这几项。
+	// 未保存指编辑框里有还没保存的改动，只在保存请求里判。
+	Revision          int                              `json:"revision"`
+	Saved             bool                             `json:"saved"`
+	Confirmed         bool                             `json:"confirmed"`
+	ConfirmedCurrent  bool                             `json:"confirmedCurrent"`
+	ConfirmedAt       string                           `json:"confirmedAt,omitempty"`
+	ConfirmedBy       string                           `json:"confirmedBy,omitempty"`
+	ConfirmedSnapshot *domain.BacklogConfirmedSnapshot `json:"confirmedSnapshot,omitempty"`
+	// Check 是确认前逐项核对的当前结果：编辑过程中就能看到还差什么。
+	Check domain.BacklogConfirmCheck `json:"check"`
 }
 
 func (s *Server) backlogViewDraft(r *http.Request, job store.BacklogGeneration) (*backlogViewDraft, error) {
@@ -179,7 +190,18 @@ func (s *Server) backlogViewDraft(r *http.Request, job store.BacklogGeneration) 
 	if err != nil {
 		return nil, err
 	}
-	return projectBacklogView(sources, job.Draft, answers), nil
+	view, err := projectBacklogView(sources, draftForRead(job), answers)
+	if err != nil {
+		return nil, err
+	}
+	view.Revision, view.Saved = job.Revision, job.Revision != 0
+	view.Confirmed, view.ConfirmedAt, view.ConfirmedBy = job.Confirmed != 0, job.ConfirmedAt, job.ConfirmedBy
+	view.ConfirmedCurrent = domain.ConfirmedEdition(job.Revision, job.Confirmed)
+	if job.ConfirmedSnapshot != nil {
+		view.ConfirmedSnapshot = job.ConfirmedSnapshot
+	}
+	view.Check = checkBacklogView(view, answers)
+	return view, nil
 }
 
 // projectBacklogView 把草稿投影成页面的样子。
@@ -187,7 +209,20 @@ func (s *Server) backlogViewDraft(r *http.Request, job store.BacklogGeneration) 
 // 待确认项不在页面上现算：账本里生成时已经算过并落账，这里只把答复叠上去。
 // 现算会让「换版本之后页面上的冲突点变了、但草稿还是旧的那份」，
 // 人答复的和 Agent 用的是两套问题（#159）。
-func projectBacklogView(sources []domain.BacklogSource, draft *domain.BacklogDraft, answers map[string]domain.BacklogAnswer) *backlogViewDraft {
+// draftForRead 是草稿在页面上该看的那一版：有修订看修订后的当前版本，
+// 历史生成记录没有修订时就是生成结果本身。账本里的生成结果不改写（#160）。
+func draftForRead(job store.BacklogGeneration) *domain.BacklogDraft {
+	if job.Draft == nil {
+		return nil
+	}
+	if job.Revision == 0 {
+		return job.Draft
+	}
+	current := job.Current
+	return &current
+}
+
+func projectBacklogView(sources []domain.BacklogSource, draft *domain.BacklogDraft, answers map[string]domain.BacklogAnswer) (*backlogViewDraft, error) {
 	view := backlogViewDraft{BacklogDraft: *draft, StaleStories: []string{}, StaleTasks: []string{}, Confirmable: true}
 	current := map[string]map[string]bool{}
 	if plan, err := domain.GenerateBacklogPlan(sources); err == nil {
@@ -254,7 +289,14 @@ func projectBacklogView(sources []domain.BacklogSource, draft *domain.BacklogDra
 	}
 	view.Tests = tests
 	view.Conflicts = domain.ApplyBacklogAnswers(draft.Conflicts, answers)
-	return &view
+	return &view, nil
+}
+
+// checkBacklogView 按页面上看到的那份投影逐项核对：#160 要求确认前列出
+// 结构错误、失效引用、阻塞待确认项与无验收 Story，编辑过程中也要看得到还差什么。
+func checkBacklogView(view *backlogViewDraft, answers map[string]domain.BacklogAnswer) domain.BacklogConfirmCheck {
+	return domain.CheckBacklogConfirmation(view.BacklogDraft, func(role string) bool { return Role(role).Valid() },
+		view.StaleStories, answers)
 }
 
 // gapDeferred 判断一条缺口是否只属于已标失效的 Story：失效 Story 已经带着原因

@@ -3,6 +3,7 @@ import { computed, onUnmounted, ref, watch } from 'vue';
 import { api } from '../api.js';
 import { S, refresh } from '../store.js';
 import BacklogConflicts from './BacklogConflicts.vue';
+import BacklogEdits from './BacklogEdits.vue';
 import BacklogStories from './BacklogStories.vue';
 import BacklogTests from './BacklogTests.vue';
 
@@ -216,6 +217,9 @@ async function submit(send) {
 
     <section v-if="draft" class="generation-draft" aria-labelledby="backlog-draft-heading">
       <h4 id="backlog-draft-heading">Backlog 草稿</h4>
+      <!-- 修改并确认（#160）：确认前逐项核对，确认后锁住版本与输入快照。 -->
+      <BacklogEdits v-if="selected.id === generations[0]?.id" :key="selected.id + ':edits'"
+        :project-id="projectId" :unit-id="unitId" :generation-id="selected.id" :draft="draft" />
       <BacklogStories :key="selected.id" :project-id="projectId" :unit-id="unitId"
         :generation-id="selected.id" :snapshot-seq="selected.snapshotSeq" :draft="draft" />
       <!-- Test List 单列成组件：每条用例带关联 Story、AT/PRD 依据与 Given/When/Then（#157）。 -->

@@ -14,6 +14,9 @@ const (
 	FactBacklogGenerationRequested = "backlog.generation.requested"
 	FactBacklogGenerationGuard     = "backlog.generation.guard"
 	FactBacklogGenerationFinished  = "backlog.generation.finished"
+	// 草稿修订与确认（#160）：修订叠在生成结果上得到当前版本，确认锁住版本与输入快照。
+	FactBacklogGenerationEdited    = "backlog.generation.edited"
+	FactBacklogGenerationConfirmed = "backlog.generation.confirmed"
 
 	BacklogGenerationQueued    = "queued"
 	BacklogGenerationGenerated = "generated"
@@ -55,6 +58,16 @@ type BacklogGeneration struct {
 	Retried   bool
 	StartedAt string
 	Progress  *BacklogGenerationProgress
+
+	// Current 是生成结果叠上全部修订之后的草稿；Revision 是最后一次修订的序号。
+	// Confirmed 是确认事实的序号（0 = 没确认），ConfirmedDraft 是确认时锁住的那一版。
+	Current           domain.BacklogDraft
+	Revision          int
+	Confirmed         int
+	ConfirmedDraft    *domain.BacklogDraft
+	ConfirmedBy       string
+	ConfirmedAt       string
+	ConfirmedSnapshot *domain.BacklogConfirmedSnapshot
 
 	progressOrder int
 }
@@ -117,6 +130,37 @@ func ProjectBacklogGenerations(project, unit, registryLog string, registryFacts,
 				continue
 			}
 			applyBacklogGenerationResult(&jobs[i], result)
+
+		case FactBacklogGenerationEdited:
+			var edit backlogGenerationEditRecord
+			if err := json.Unmarshal(fact.Payload, &edit); err != nil {
+				return nil, fmt.Errorf("重放 %s 失败：%w", fact, err)
+			}
+			i, ok := index[edit.ID]
+			if !ok || jobs[i].Draft == nil || fact.Seq <= jobs[i].Revision {
+				continue
+			}
+			current, err := domain.ApplyBacklogDraftEdit(jobs[i].Current, edit.Edit, nil)
+			if err != nil {
+				return nil, fmt.Errorf("重放修订 %s 失败：%w", fact, err)
+			}
+			jobs[i].Current, jobs[i].Revision = current, fact.Seq
+
+		case FactBacklogGenerationConfirmed:
+			var confirmation backlogGenerationConfirmRecord
+			if err := json.Unmarshal(fact.Payload, &confirmation); err != nil {
+				return nil, fmt.Errorf("重放 %s 失败：%w", fact, err)
+			}
+			i, ok := index[confirmation.ID]
+			if !ok || jobs[i].Draft == nil || fact.Seq <= jobs[i].Confirmed {
+				continue
+			}
+			draft := jobs[i].Current
+			jobs[i].Confirmed, jobs[i].ConfirmedDraft = fact.Seq, &draft
+			// 确认人取账本事实的 actor（服务端会话签出来的角色）；payload 里不放 actor，
+			// 免得同一条事实有两个自相矛盾的作者。
+			jobs[i].ConfirmedBy, jobs[i].ConfirmedAt = fact.Actor, fact.At
+			jobs[i].ConfirmedSnapshot = &confirmation.Snapshot
 		}
 	}
 	slices.Reverse(jobs)
@@ -133,6 +177,7 @@ func validBacklogRetry(parent BacklogGeneration, request BacklogGenerationReques
 func applyBacklogGenerationResult(job *BacklogGeneration, result BacklogGenerationResult) {
 	if result.Draft != nil && result.Error == "" {
 		job.Status, job.Draft, job.Workers = BacklogGenerationGenerated, result.Draft, result.Workers
+		job.Current = *result.Draft
 	} else {
 		job.Status, job.Error, job.Stage = BacklogGenerationFailed, result.Error, result.Stage
 	}
