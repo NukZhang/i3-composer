@@ -48,6 +48,8 @@ const backlogUnitURL = (project, unit) =>
   '/api/projects/' + encodeURIComponent(project) + '/units/' + encodeURIComponent(unit);
 const backlogInputsURL = (project, unit) => backlogUnitURL(project, unit) + '/backlog-inputs';
 const backlogGenerationsURL = (project, unit) => backlogUnitURL(project, unit) + '/backlog-generations';
+const backlogTasksURL = (project, unit, generation) =>
+  backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(generation) + '/tasks';
 const specDeliveryURL = (id, pbc) => '/api/items/' + encodeURIComponent(id) + '/spec-delivery' + q(pbc);
 const prototypeImportURL = (pbc, seq) => '/api/prototype-imports/' + encodeURIComponent(seq) + q(pbc);
 export const MAX_PROTOTYPE_IMPORT_BYTES = 20 * 1024 * 1024;
@@ -65,6 +67,12 @@ export const api = {
   backlogGenerations: (project, unit, signal) => request(backlogGenerationsURL(project, unit), { signal }),
   backlogGeneration: (project, unit, id, signal) =>
     request(backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(id), { signal }),
+  backlogTasks: (project, unit, generation, signal) => request(backlogTasksURL(project, unit, generation), { signal }),
+  completeBacklogTask: (project, unit, generation, task, evidence) =>
+    request(backlogTasksURL(project, unit, generation) + '/' + encodeURIComponent(task) + '/completion', {
+      method: 'POST',
+      body: JSON.stringify({ evidence }),
+    }),
   generateBacklog: (project, unit, snapshotSeq, snapshotHash) =>
     request(backlogGenerationsURL(project, unit), {
       method: 'POST',
