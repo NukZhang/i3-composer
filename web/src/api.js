@@ -78,6 +78,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ snapshotSeq, snapshotHash }),
     }),
+  retryBacklogGeneration: (project, unit, id) =>
+    request(backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(id) + '/retry', { method: 'POST' }),
   prototypeImportURL,
   nativePrototypeURL: (pbc, seq) => '/api/prototype-imports/' + encodeURIComponent(seq) + '/native' + q(pbc),
   async prototypeImportFile(pbc, seq, signal) {

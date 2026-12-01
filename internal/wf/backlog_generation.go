@@ -35,7 +35,9 @@ type backlogFinishInput struct {
 	Result store.BacklogGenerationResult `json:"result"`
 }
 
-func BacklogGenerationWorkflowName(base string) string { return base + "-backlog-v1" }
+func LegacyBacklogGenerationWorkflowName(base string) string { return base + "-backlog-v1" }
+
+func BacklogGenerationWorkflowName(base string) string { return base + "-backlog-v2" }
 
 func BacklogGeneration(ctx *workflow.WorkflowContext) (any, error) {
 	var in BacklogGenerationInput

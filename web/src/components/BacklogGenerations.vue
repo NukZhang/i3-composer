@@ -15,9 +15,12 @@ const status = {
   generated: ['已生成', 't-ok'],
   failed: ['生成失败', 't-err'],
 };
+const stageNames = { plan: '生成 Story 与 Task', checks: '生成验收用例', unknown: '判不了' };
+const artifactNames = { stories: '故事', tasks: '任务', tests: '验收用例' };
 const sourceNames = { brd: '项目 BRD', prd: 'PRD', ad: 'AD', at: 'AT', proto: '原型' };
 const pollLimit = 8;
 const pollInterval = 1500;
+const fallbackInterval = 5000;
 
 const generations = ref(null);
 const selectedId = ref('');
@@ -71,15 +74,16 @@ async function load() {
     }
     readError.value = '';
   } catch (e) {
-    if (!signal.aborted) readError.value = e.message;
+    if (!signal.aborted) readError.value = e?.message || '暂时无法读取生成记录';
   } finally {
-    // 挂载时可能错过完成通知。短轮询用于补读，之后由 SSE 或手动刷新继续。
-    if (!signal.aborted && pollsLeft > 0 &&
-      (readError.value || generations.value?.some(generation => generation.status === 'queued') || selected.value?.status === 'queued')) {
+    // 工作流可能在另一个进程执行。详情读取失败时，列表上的终态也不能结束补读。
+    const pending = generations.value?.some(generation => generation.status === 'queued');
+    if (!signal.aborted && (pending || readError.value)) {
+      const interval = pollsLeft > 0 ? pollInterval : fallbackInterval;
       pollTimer = setTimeout(() => {
-        pollsLeft--;
+        if (pollsLeft > 0) pollsLeft--;
         load();
-      }, pollInterval);
+      }, interval);
     }
   }
 }
@@ -106,12 +110,25 @@ function generate() {
   return submitGeneration(props.snapshot.seq, props.snapshot.hash);
 }
 
-async function submitGeneration(seq, hash) {
+function submitGeneration(seq, hash) {
+  return submit(() => api.generateBacklog(props.projectId, props.unitId, seq, hash));
+}
+
+function resend(generation) {
+  if (generation.retryOf) return retry(generation.retryOf);
+  return submitGeneration(generation.snapshotSeq, generation.snapshotHash);
+}
+
+function retry(id) {
+  return submit(() => api.retryBacklogGeneration(props.projectId, props.unitId, id));
+}
+
+async function submit(send) {
   if (!canGenerate.value || submitting.value || S.degraded) return;
   submitting.value = true;
   submitError.value = '';
   try {
-    const result = await api.generateBacklog(props.projectId, props.unitId, seq, hash);
+    const result = await send();
     if (mounted) selectedId.value = result.id;
   } catch (e) {
     if (mounted) submitError.value = e.message;
@@ -149,14 +166,19 @@ async function submitGeneration(seq, hash) {
           <tr><th scope="col">任务</th><th scope="col">状态</th><th scope="col">锁定快照</th><th scope="col">结果计数</th><th scope="col">提交人及时间</th></tr>
         </thead>
         <tbody>
-          <tr v-for="generation in generations" :key="generation.id">
+          <tr v-for="generation in generations" :key="generation.id" :data-generation-id="generation.id">
             <td>
               <button class="btn small mono generation-id" type="button" :aria-pressed="selectedId === generation.id"
                 @click="select(generation.id)">{{ generation.id }}</button>
-              <button v-if="canGenerate && generation.status === 'queued'" type="button" class="btn small"
-                :disabled="submitting || !!S.degraded" @click="submitGeneration(generation.snapshotSeq, generation.snapshotHash)">重发预约</button>
+              <button v-if="canGenerate && generation.status === 'queued' && !generation.startedAt" type="button" class="btn small"
+                :disabled="submitting || !!S.degraded" @click="resend(generation)">重发预约</button>
             </td>
-            <td><span class="tag" :class="status[generation.status]?.[1]">{{ status[generation.status]?.[0] || generation.status }}</span></td>
+            <td>
+              <span class="tag" :class="status[generation.status]?.[1]">
+                {{ generation.status === 'queued' && generation.startedAt ? '生成中' : (status[generation.status]?.[0] || generation.status) }}
+              </span>
+              <span class="attempt-number small muted">第 {{ generation.attempt }} 次尝试</span>
+            </td>
             <td>
               <b>快照 #{{ generation.snapshotSeq }}</b>
               <code class="snapshot-hash">{{ generation.snapshotHash }}</code>
@@ -171,8 +193,36 @@ async function submitGeneration(seq, hash) {
       </table>
     </div>
 
-    <p v-if="selected?.status === 'failed'" class="generation-error" role="status">{{ selected.error || '草稿生成失败。' }}</p>
-    <p v-else-if="selected?.status === 'queued'" class="small muted" role="status">已排队，等待生成草稿…</p>
+    <div v-if="selected?.progress" class="generation-step" data-testid="backlog-generation-progress" role="status">
+      <dl class="draft-fields">
+        <dt>最近阶段</dt>
+        <dd>{{ stageNames[selected.progress.stage] }}</dd>
+        <dt>Agent</dt>
+        <dd>{{ selected.progress.agent }}</dd>
+        <dt>阶段开始时间</dt>
+        <dd><time :datetime="selected.progress.startedAt">{{ selected.progress.startedAt }}</time></dd>
+        <dt>已产出</dt>
+        <dd>
+          <template v-if="selected.progress.artifacts.length">
+            {{ selected.progress.artifacts.map(({ kind, count }) => `${count} ${artifactNames[kind]}`).join(' · ') }}
+          </template>
+          <template v-else>暂无制品</template>
+        </dd>
+      </dl>
+    </div>
+    <div v-if="selected?.failure" class="generation-step" data-testid="backlog-generation-failure">
+      <dl class="draft-fields" role="status">
+        <dt>失败阶段</dt>
+        <dd>{{ stageNames[selected.failure.stage] }}</dd>
+        <dt>原因</dt>
+        <dd class="generation-error">{{ selected.failure.reason }}</dd>
+        <dt>执行 ID</dt>
+        <dd><code>{{ selected.failure.executionId }}</code></dd>
+      </dl>
+      <button v-if="canGenerate && selected.canRetry" type="button" class="btn small primary"
+        :disabled="submitting || !!S.degraded" @click="retry(selected.id)">重试生成</button>
+    </div>
+    <p v-else-if="selected?.status === 'queued' && !selected.progress" class="small muted" role="status">已排队，等待生成草稿…</p>
     <p v-else-if="selectedId && !selected && !readError" class="small muted" role="status">正在读取任务详情…</p>
     <p v-else-if="selected?.status === 'generated' && !draft" class="small muted">草稿内容暂不可用。</p>
 
@@ -223,6 +273,8 @@ async function submitGeneration(seq, hash) {
 .generation-id { max-width: 100%; text-align: start; white-space: normal; overflow-wrap: anywhere; }
 .generation-id[aria-pressed="true"] { border-color: var(--accent); }
 .generation-error { color: var(--err); }
+.attempt-number { display: block; margin-top: 4px; }
+.generation-step { margin-top: 12px; overflow-wrap: anywhere; }
 .snapshot-hash { display: block; min-width: 14ch; overflow-wrap: anywhere; }
 .generation-draft { margin-top: 20px; }
 .generation-draft h4 { margin: 0 0 12px; font-size: 14px; }

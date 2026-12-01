@@ -153,6 +153,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-generations", s.wrap(s.backlogGenerations))
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-generations", s.wrap(s.startBacklogGeneration))
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}", s.wrap(s.backlogGeneration))
+	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/retry", s.wrap(s.retryBacklogGeneration))
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/tasks", s.wrap(s.backlogTasks))
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/tasks/{taskID}/completion", s.wrap(s.completeBacklogTask))
 	m.HandleFunc("GET /api/projects/{id}/orch", s.wrap(s.orch))
