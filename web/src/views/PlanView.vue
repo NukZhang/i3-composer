@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
 import BacklogInputs from '../components/BacklogInputs.vue';
+import BacklogGenerations from '../components/BacklogGenerations.vue';
 import { S, refresh, currentUnit, unitKind, currentAgent, toast } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
@@ -296,7 +297,11 @@ async function addAnnotationRound() {
     </div>
   </template>
 
-  <BacklogInputs v-else-if="showBacklogInputs" :key="unit.id + '/' + unit.registrySeq" :project-id="unit.proj" :unit-id="unit.id" />
+  <BacklogInputs v-else-if="showBacklogInputs" :key="unit.id + '/' + unit.registrySeq" :project-id="unit.proj" :unit-id="unit.id">
+    <template #default="{ snapshot }">
+      <BacklogGenerations :project-id="unit.proj" :unit-id="unit.id" :snapshot="snapshot" />
+    </template>
+  </BacklogInputs>
 
   <template v-else>
     <div class="card">

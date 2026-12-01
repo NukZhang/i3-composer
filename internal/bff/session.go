@@ -33,24 +33,25 @@ const (
 type Act string
 
 const (
-	ActBrd         Act = "brd"
-	ActBacklog     Act = "backlog"
-	ActBacklogLock Act = "lockBacklogInputs"
-	ActAcceptAT    Act = "acceptAT"
-	ActPbc         Act = "pbc"
-	ActStore       Act = "store"
-	ActAcceptProto Act = "acceptProto"
-	ActBuild       Act = "build"
-	ActTest        Act = "test"
-	ActDeploy      Act = "deploy"
-	ActConfig      Act = "config"
-	ActTag         Act = "tag"
-	ActView        Act = "view"
+	ActBrd             Act = "brd"
+	ActBacklog         Act = "backlog"
+	ActBacklogLock     Act = "lockBacklogInputs"
+	ActBacklogGenerate Act = "generateBacklog"
+	ActAcceptAT        Act = "acceptAT"
+	ActPbc             Act = "pbc"
+	ActStore           Act = "store"
+	ActAcceptProto     Act = "acceptProto"
+	ActBuild           Act = "build"
+	ActTest            Act = "test"
+	ActDeploy          Act = "deploy"
+	ActConfig          Act = "config"
+	ActTag             Act = "tag"
+	ActView            Act = "view"
 )
 
 var roleActs = map[Role][]Act{
 	RoleBA: {ActBrd, ActBacklog, ActAcceptAT, ActView},
-	RolePA: {ActPbc, ActStore, ActAcceptProto, ActBacklogLock, ActView},
+	RolePA: {ActPbc, ActStore, ActAcceptProto, ActBacklogLock, ActBacklogGenerate, ActView},
 	RoleDA: {ActBuild, ActTest, ActDeploy, ActView},
 	RoleSA: {ActConfig, ActTag, ActView},
 }

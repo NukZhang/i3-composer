@@ -33,6 +33,9 @@ let mounted = true;
 
 const canLock = computed(() => S.acts.includes('lockBacklogInputs'));
 const current = computed(() => data.value?.snapshots[0]?.freshness === 'current');
+const generationSnapshot = computed(() =>
+  current.value && data.value.ready && !loading.value && !saving.value ? data.value.snapshots[0] : null,
+);
 
 async function load() {
   const version = ++readVersion;
@@ -180,6 +183,7 @@ async function readOriginal(snapshot, pin) {
       </div>
     </template>
   </section>
+  <slot :snapshot="generationSnapshot" />
 </template>
 
 <style scoped>

@@ -17,9 +17,10 @@ import (
 
 // Deps 是 activity 的依赖。activity 是唯一允许产生副作用的地方。
 type Deps struct {
-	Log         *store.Store
-	GenSpecCode func(domain.ServiceSpec, string) (map[string]string, error)
-	Pub         Pub
+	Log            *store.Store
+	GenSpecCode    func(domain.ServiceSpec, string) (map[string]string, error)
+	BacklogSources func(context.Context, *store.Store, store.BacklogGenerationRequest) ([]domain.BacklogSource, error)
+	Pub            Pub
 	// Exec 是执行侧：真生成内容、真跑测试、真构建、真部署。
 	// 它是必需的：少了它就不构建，也不产出假的 digest。
 	Exec Executor

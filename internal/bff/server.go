@@ -34,6 +34,8 @@ type Server struct {
 	// WfName 是 workflow 的名字。名字不同 = Dapr 里不同的 actor 类型，
 	// 多套流程可以并存而不抢工作项。
 	WfName string
+	// StartBacklog 调度只允许使用一次的 Dapr 实例号。
+	StartBacklog func(context.Context, string, wf.BacklogGenerationInput) error
 	// 服务调用凭据由部署端配置，与可切换角色的工作台会话分开。
 	agentInvokeDigest []byte
 	// Exec 是 Agent 执行器：试跑与对话验收都靠它真跑一遍编排，
@@ -148,6 +150,9 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-inputs", s.wrap(s.backlogInputs))
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-inputs", s.wrap(s.lockBacklogInputs))
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-inputs/{snapshotSeq}/{kind}", s.wrap(s.readBacklogSnapshotInput))
+	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-generations", s.wrap(s.backlogGenerations))
+	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-generations", s.wrap(s.startBacklogGeneration))
+	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}", s.wrap(s.backlogGeneration))
 	m.HandleFunc("GET /api/projects/{id}/orch", s.wrap(s.orch))
 	m.HandleFunc("GET /api/projects/{id}/releases/{batchID}/units/{unitID}/health", s.wrap(s.releaseUnitHealth))
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/test/start", s.wrap(s.startPBCTest))
