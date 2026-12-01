@@ -2,10 +2,12 @@
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { api } from '../api.js';
 import { ART } from '../derive.js';
+import BacklogTasks from './BacklogTasks.vue';
 
 const props = defineProps({
   projectId: { type: String, required: true },
   unitId: { type: String, required: true },
+  generationId: { type: String, required: true },
   snapshotSeq: { type: Number, required: true },
   draft: { type: Object, required: true },
 });
@@ -13,7 +15,6 @@ const props = defineProps({
 const stories = computed(() => props.draft.stories || []);
 const selectedId = ref('');
 const selected = computed(() => stories.value.find(story => story.id === selectedId.value) || stories.value[0]);
-const tasks = computed(() => props.draft.tasks?.filter(task => task.storyId === selected.value?.id) || []);
 const tests = computed(() => props.draft.tests?.filter(test => test.storyIds?.includes(selected.value?.id)) || []);
 const pending = computed(() => {
   const story = selected.value;
@@ -118,10 +119,11 @@ onUnmounted(() => sourceRequest?.abort());
         </section>
 
         <dl class="story-relations">
-          <div>
+          <div class="story-tasks">
             <dt>关联任务</dt>
-            <dd v-if="tasks.length"><ul><li v-for="task in tasks" :key="task.id"><code>{{ task.id }}</code> {{ task.title }}</li></ul></dd>
-            <dd v-else class="muted">—</dd>
+            <dd>
+              <BacklogTasks :project-id="projectId" :unit-id="unitId" :generation-id="generationId" :story-id="selected.id" />
+            </dd>
           </div>
           <div>
             <dt>关联 Test List</dt>
@@ -169,5 +171,6 @@ onUnmounted(() => sourceRequest?.abort());
 .story-error { color: var(--err); }
 .story-relations { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 8px 18px; margin: 10px 0 0; }
 .story-relations dt { font-weight: 600; }
+.story-tasks { grid-column: 1 / -1; }
 .story-relations ul { margin: 4px 0 0; padding-inline-start: 18px; }
 </style>

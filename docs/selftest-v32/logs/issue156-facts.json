@@ -1,0 +1,219 @@
+{
+  "project": "pb69c",
+  "unit": "tasks-i156c",
+  "chainID": "backlog_tasks_i156c_6_b5de44e19f4b0b62be631cee",
+  "cycleID": "backlog_tasks_i156c_11_a2858f50905b8e819b1c3150",
+  "startView": {
+    "latest": true,
+    "confirmation": {
+      "eligible": true,
+      "issues": []
+    },
+    "tasks": [
+      {
+        "id": "US-001-T1",
+        "storyId": "US-001",
+        "idDeclared": true,
+        "title": "人工核对库存",
+        "owner": "DA",
+        "type": "验证",
+        "output": "对账记录",
+        "responsibleType": "manual",
+        "sources": [
+          {
+            "kind": "prd",
+            "version": "1.0.1",
+            "digest": "sha256:2473f97c649d1c452e0e79753f8f205cfdd425f9651c6ec9099ab6f27464a254",
+            "sourceSeq": 2,
+            "startLine": 4,
+            "endLine": 4
+          }
+        ],
+        "responsibleRole": "DA",
+        "status": "ready",
+        "waitingOn": [],
+        "canSubmit": false
+      },
+      {
+        "id": "US-001-T2",
+        "storyId": "US-001",
+        "idDeclared": true,
+        "title": "编写领料接口",
+        "owner": "",
+        "type": "实现",
+        "output": "HTTP 接口",
+        "responsibleType": "agent",
+        "dependsOn": [
+          "US-001-T1"
+        ],
+        "sources": [
+          {
+            "kind": "prd",
+            "version": "1.0.1",
+            "digest": "sha256:2473f97c649d1c452e0e79753f8f205cfdd425f9651c6ec9099ab6f27464a254",
+            "sourceSeq": 2,
+            "startLine": 5,
+            "endLine": 5
+          }
+        ],
+        "status": "blocked",
+        "waitingOn": [
+          "US-001-T1"
+        ],
+        "canSubmit": false
+      }
+    ]
+  },
+  "after": {
+    "latest": true,
+    "confirmation": {
+      "eligible": true,
+      "issues": []
+    },
+    "tasks": [
+      {
+        "id": "US-001-T1",
+        "storyId": "US-001",
+        "idDeclared": true,
+        "title": "人工核对库存",
+        "owner": "DA",
+        "type": "验证",
+        "output": "对账记录",
+        "responsibleType": "manual",
+        "sources": [
+          {
+            "kind": "prd",
+            "version": "1.0.1",
+            "digest": "sha256:2473f97c649d1c452e0e79753f8f205cfdd425f9651c6ec9099ab6f27464a254",
+            "sourceSeq": 2,
+            "startLine": 4,
+            "endLine": 4
+          }
+        ],
+        "responsibleRole": "DA",
+        "status": "completed",
+        "waitingOn": [],
+        "canSubmit": false,
+        "completion": {
+          "taskId": "US-001-T1",
+          "evidence": "核对领料单 L-107 与库存表，数量一致。",
+          "actor": "DA",
+          "at": "2026-12-01T05:48:33Z",
+          "seq": 9
+        }
+      },
+      {
+        "id": "US-001-T2",
+        "storyId": "US-001",
+        "idDeclared": true,
+        "title": "编写领料接口",
+        "owner": "",
+        "type": "实现",
+        "output": "HTTP 接口",
+        "responsibleType": "agent",
+        "dependsOn": [
+          "US-001-T1"
+        ],
+        "sources": [
+          {
+            "kind": "prd",
+            "version": "1.0.1",
+            "digest": "sha256:2473f97c649d1c452e0e79753f8f205cfdd425f9651c6ec9099ab6f27464a254",
+            "sourceSeq": 2,
+            "startLine": 5,
+            "endLine": 5
+          }
+        ],
+        "status": "ready",
+        "waitingOn": [],
+        "canSubmit": false
+      }
+    ]
+  },
+  "cycleView": {
+    "latest": true,
+    "confirmation": {
+      "eligible": false,
+      "issues": [
+        {
+          "kind": "cycle",
+          "path": [
+            "US-001-T1",
+            "US-001-T2",
+            "US-001-T1"
+          ]
+        }
+      ]
+    },
+    "tasks": [
+      {
+        "id": "US-001-T1",
+        "storyId": "US-001",
+        "idDeclared": true,
+        "title": "生成库存表",
+        "owner": "",
+        "responsibleType": "agent",
+        "dependsOn": [
+          "US-001-T2"
+        ],
+        "sources": [
+          {
+            "kind": "prd",
+            "version": "1.0.2",
+            "digest": "sha256:bfdb68649017dc321ac813d0c1c9055ed85ba0d08550f9626aa9cff45a1df8ef",
+            "sourceSeq": 10,
+            "startLine": 4,
+            "endLine": 4
+          }
+        ],
+        "status": "blocked",
+        "waitingOn": [
+          "US-001-T2"
+        ],
+        "canSubmit": false
+      },
+      {
+        "id": "US-001-T2",
+        "storyId": "US-001",
+        "idDeclared": true,
+        "title": "导入原始记录",
+        "owner": "",
+        "responsibleType": "agent",
+        "dependsOn": [
+          "US-001-T1"
+        ],
+        "sources": [
+          {
+            "kind": "prd",
+            "version": "1.0.2",
+            "digest": "sha256:bfdb68649017dc321ac813d0c1c9055ed85ba0d08550f9626aa9cff45a1df8ef",
+            "sourceSeq": 10,
+            "startLine": 5,
+            "endLine": 5
+          }
+        ],
+        "status": "blocked",
+        "waitingOn": [
+          "US-001-T1"
+        ],
+        "canSubmit": false
+      }
+    ]
+  },
+  "onLedger": [
+    {
+      "actor": "DA",
+      "at": "2026-12-01T05:48:33Z",
+      "payload": {
+        "evidence": "核对领料单 L-107 与库存表，数量一致。",
+        "generationId": "backlog_tasks_i156c_6_b5de44e19f4b0b62be631cee",
+        "projectId": "pb69c",
+        "registrySeq": 8,
+        "taskId": "US-001-T1",
+        "unitId": "tasks-i156c"
+      },
+      "seq": 9,
+      "type": "backlog.task.completed"
+    }
+  ]
+}

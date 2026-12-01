@@ -38,7 +38,6 @@ const groups = computed(() => {
     fields: keys.map(([label, key]) => [label, entry[key]]).filter(([, value]) => value?.length),
   })) || [];
   return [
-    { title: '任务', entries: fields(draft.value.tasks, [['用户故事', 'storyId'], ['负责人', 'owner']]) },
     { title: 'AT 验收用例', entries: fields(draft.value.tests, [
       ['Given', 'given'], ['When', 'when'], ['Then', 'then'], ['关联故事', 'storyIds'],
     ]) },
@@ -180,7 +179,7 @@ async function submitGeneration(seq, hash) {
     <section v-if="draft" class="generation-draft" aria-labelledby="backlog-draft-heading">
       <h4 id="backlog-draft-heading">Backlog 草稿</h4>
       <BacklogStories :key="selected.id" :project-id="projectId" :unit-id="unitId"
-        :snapshot-seq="selected.snapshotSeq" :draft="draft" />
+        :generation-id="selected.id" :snapshot-seq="selected.snapshotSeq" :draft="draft" />
       <div v-for="group in groups" :key="group.title" class="draft-group">
         <h5>{{ group.title }}</h5>
         <article v-for="entry in group.entries" :key="entry.id" class="draft-entry">
