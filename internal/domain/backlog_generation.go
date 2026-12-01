@@ -113,14 +113,82 @@ const unmappedStoryReason = "Story 缺少完整且明确关联的验收测试"
 func (c BacklogChecks) UnmappedStories() []string {
 	seen := map[string]bool{}
 	out := []string{}
+	add := func(storyID string) {
+		if storyID != "" && !seen[storyID] {
+			seen[storyID] = true
+			out = append(out, storyID)
+		}
+	}
 	for _, gap := range c.Gaps {
-		if gap.StoryID == "" || gap.Reason != unmappedStoryReason || seen[gap.StoryID] {
+		if gap.Reason == unmappedStoryReason {
+			add(gap.StoryID)
+		}
+	}
+	// 兼容已生成但尚未记录此缺口的历史草稿。仍有其他有效用例的 Story 可以确认。
+	covered := map[string]bool{}
+	for _, test := range c.Tests {
+		if test.Given == "" || test.When == "" || test.Then == "" || test.missingManualReason() {
 			continue
 		}
-		seen[gap.StoryID] = true
-		out = append(out, gap.StoryID)
+		for _, storyID := range test.StoryIDs {
+			covered[storyID] = true
+		}
+	}
+	for _, test := range c.Tests {
+		if !test.missingManualReason() {
+			continue
+		}
+		for _, storyID := range test.StoryIDs {
+			if !covered[storyID] {
+				add(storyID)
+			}
+		}
 	}
 	return out
+}
+
+func (t BacklogTest) missingManualReason() bool {
+	return t.Manual && backlogReason(t.ManualReason) == ""
+}
+
+func (c BacklogChecks) HasMissingManualReasons() bool {
+	return slices.ContainsFunc(c.Tests, BacklogTest.missingManualReason)
+}
+
+func (c BacklogChecks) RecoverBacklogManualReasons(sources []BacklogSource) BacklogChecks {
+	if !c.HasMissingManualReasons() {
+		return c
+	}
+	at, err := backlogSourceOf(sources, string(AT))
+	if err != nil {
+		return c
+	}
+	blocks, err := backlogBlocks(at, "AC", "AT")
+	if err != nil {
+		return c
+	}
+	type lockedTest struct {
+		ref    BacklogSourceRef
+		reason string
+	}
+	locked := make(map[string]lockedTest, len(blocks))
+	for _, block := range blocks {
+		test, _, last := parseBacklogTest(block)
+		if test.Manual && !test.missingManualReason() {
+			locked[test.ID] = lockedTest{at.ref(block.start, last), test.ManualReason}
+		}
+	}
+	// 旧版曾丢弃部分原文原因。只从同一快照、同一个 AT 段落补读，已落账的草稿保留原样。
+	c.Tests = slices.Clone(c.Tests)
+	for i, test := range c.Tests {
+		if test.missingManualReason() {
+			c.Tests[i].ManualReason = ""
+			if match, ok := locked[test.ID]; ok && slices.Contains(test.Sources, match.ref) {
+				c.Tests[i].ManualReason = match.reason
+			}
+		}
+	}
+	return c
 }
 
 type BacklogDraft struct {
@@ -275,8 +343,10 @@ func GenerateBacklogChecks(sources []BacklogSource, plan BacklogPlan) (BacklogCh
 			// 完整用例可以留待人工关联，覆盖情况仍只按已关联的 Story 计算。
 			checks.Tests = append(checks.Tests, test)
 			acceptanceBytes += len(test.StoryIDs) * (len(test.ID) + 3)
-			for _, id := range test.StoryIDs {
-				covered[id] = true
+			if !test.missingManualReason() {
+				for _, id := range test.StoryIDs {
+					covered[id] = true
+				}
 			}
 		}
 		if len(checks.Gaps) > backlogRowLimit {
@@ -902,38 +972,52 @@ func backlogText(text string) string {
 	return text
 }
 
-// backlogManualFlag 判定一条用例是否只能人工验证。
-// 显式写了「人工 / manual / 需真人」就是要人工；「自动 / auto / 是」是能自动跑；
-// 冒号后或括号里的说明作为原因保留，不伪装成自动通过。
+// backlogManualFlag 将是非标记和真实的人工原因分别保存。
 func backlogManualFlag(key, value string) (bool, string) {
-	v := strings.ToLower(strings.TrimSpace(value))
-	reason := ""
-	// 去掉开头的判断词，剩下的文字当作原因（比如「否（需真机验证）」把「需真机验证」留下）。
-	for _, prefix := range []string{"需", "要", "必须", "手工", "人工", "是", "否", "不是", "不能", "无法"} {
-		if strings.HasPrefix(v, prefix) {
-			reason = strings.TrimSpace(strings.Trim(strings.TrimPrefix(v, prefix), "（()）:："))
-			break
+	value = backlogText(value)
+	marker, explanation := value, ""
+	if i := strings.IndexAny(value, "（("); i >= 0 && (strings.HasSuffix(value, ")") || strings.HasSuffix(value, "）")) {
+		_, opening := utf8.DecodeRuneInString(value[i:])
+		_, closing := utf8.DecodeLastRuneInString(value)
+		marker, explanation = value[:i], value[i+opening:len(value)-closing]
+	}
+	manualKey := key == "人工" || key == "manual"
+	switch strings.ToLower(strings.Trim(marker, " \t。.！!：:")) {
+	case "是", "yes", "true", "":
+		if manualKey {
+			return true, backlogReason(explanation)
+		}
+		return false, ""
+	case "否", "no", "false", "不是", "不能", "无法":
+		if !manualKey {
+			return true, backlogReason(explanation)
+		}
+		return false, ""
+	case "人工", "manual", "手工", "必需", "必须":
+		return true, backlogReason(explanation)
+	case "自动", "auto", "automated":
+		return false, ""
+	}
+	if manualKey {
+		return true, backlogReason(value)
+	}
+	lower := strings.ToLower(value)
+	for _, token := range []string{"人工", "manual", "真人", "手测", "手工"} {
+		if strings.Contains(lower, token) {
+			return true, backlogReason(value)
 		}
 	}
-	manual := strings.Contains(key, "人工") || strings.Contains(key, "manual")
-	if !manual {
-		for _, token := range []string{"人工", "manual", "真人", "手测", "手工"} {
-			if strings.Contains(v, token) {
-				manual = true
-				break
-			}
-		}
+	return false, ""
+}
+
+func backlogReason(text string) string {
+	text = strings.TrimSpace(text)
+	switch strings.ToLower(strings.Trim(text, " \t\r\n。.!！-—（）()")) {
+	case "", "tbd", "todo", "n/a", "待补充", "待填写", "待定":
+		return ""
+	default:
+		return text
 	}
-	if !manual {
-		// 写了「自动：否 / auto: no」也是人工。
-		for _, token := range []string{"否", "no", "false", "不是", "不能", "无法"} {
-			if v == token || strings.HasPrefix(v, token+"（") || strings.HasPrefix(v, token+"(") {
-				manual = true
-				break
-			}
-		}
-	}
-	return manual, reason
 }
 
 func backlogSupportingRefs(sources []BacklogSource, entries []backlogStoryEntry) (map[string][]BacklogSourceRef, error) {

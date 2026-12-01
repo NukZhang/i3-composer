@@ -77,7 +77,13 @@ func (s *Server) backlogTasks(w http.ResponseWriter, r *http.Request, c reqCtx) 
 	}
 	// 验收映射确认：有 Story 完全没有可断言的验收用例就不许确认，
 	// 点名缺哪几条，别让人对着「页面能打开」放行（#157）。
-	unmapped := job.Draft.UnmappedStories()
+	checks := job.Draft.BacklogChecks
+	if checks.HasMissingManualReasons() {
+		if sources, err := s.BacklogGenerationSources(r.Context(), s.Log, job.BacklogGenerationRequest); err == nil {
+			checks = checks.RecoverBacklogManualReasons(sources)
+		}
+	}
+	unmapped := checks.UnmappedStories()
 	acceptance := struct {
 		Eligible bool     `json:"eligible"`
 		Unmapped []string `json:"unmapped"`

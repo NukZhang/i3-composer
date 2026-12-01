@@ -1,0 +1,180 @@
+{
+  "project": "p55d5",
+  "unit": "mapping-i157b",
+  "snapshot": {
+    "projectId": "p55d5",
+    "unitId": "mapping-i157b",
+    "registrySeq": 8,
+    "pins": [
+      {
+        "kind": "brd",
+        "version": "v0.1",
+        "digest": "sha256:1a88680a0d1506cdc7a0cb0d2ec57b88013955d8e39fe08e06564e8cfa8f484a",
+        "format": "markdown",
+        "sourceSeq": 9,
+        "sourceHash": "sha256:e68d7c47115d91c93788a40b13daf68a51d51b53d828621ee9a082c7af884b73"
+      },
+      {
+        "kind": "prd",
+        "version": "1.0.1",
+        "digest": "sha256:8b9af36462de936431be19541c0ca77915078bacaa83e529c5fac023412280ba",
+        "format": "markdown",
+        "sourceSeq": 2,
+        "sourceHash": "sha256:26f051c92c87df86016e2c9f04f347f4fbd4d0e083ed33128008a7591cc500e5"
+      },
+      {
+        "kind": "ad",
+        "version": "1.0.1",
+        "digest": "sha256:177c2a0f46b5ad42fa06af2569316e73bf2489648789ca2643ae105b97df1415",
+        "format": "markdown",
+        "sourceSeq": 4,
+        "sourceHash": "sha256:a28d2193bf78a506f467e3ab58a8aa10036456e05640bf97625b64e41a570479"
+      },
+      {
+        "kind": "at",
+        "version": "1.0.1",
+        "digest": "sha256:42c97799ef6848d44132e4fc76beffcfc15c31d4ecf73ce181e72f6af0e4c51b",
+        "format": "markdown",
+        "sourceSeq": 3,
+        "sourceHash": "sha256:f239239257fca81468ae6699c5df72ea4af785241517f32272f97c9a6ff8f69f"
+      },
+      {
+        "kind": "proto",
+        "version": "1.0.1",
+        "digest": "sha256:d0b9697a9c2c03461604499f17fbd21d582b168603785e3d43392476dc75cf29",
+        "format": "html",
+        "sourceSeq": 5,
+        "sourceHash": "sha256:458368f88892ec20094dc38ef4727cbf4f4370e0133fb8666fd076391e57ea94"
+      }
+    ],
+    "seq": 6,
+    "by": "PA",
+    "at": "2026-12-01T09:56:53Z",
+    "hash": "sha256:421d5dc71c0a64e6f10ede5c4c126ed0001f6967dd5208e58bf830bef14a4a20"
+  },
+  "generationID": "backlog_mapping_i157b_6_f5207c1121a2cb75465fa771",
+  "tests": [
+    {
+      "id": "AC-001",
+      "title": "现场登记",
+      "given": "有效领料单",
+      "when": "仓管员登记",
+      "then": "库存更新",
+      "manual": true,
+      "storyIds": [
+        "US-001"
+      ],
+      "sources": [
+        {
+          "kind": "at",
+          "version": "1.0.1",
+          "digest": "sha256:42c97799ef6848d44132e4fc76beffcfc15c31d4ecf73ce181e72f6af0e4c51b",
+          "sourceSeq": 3,
+          "startLine": 1,
+          "endLine": 6
+        }
+      ]
+    },
+    {
+      "id": "AC-002",
+      "title": "扫码复核",
+      "given": "纸质凭条",
+      "when": "使用相机扫码",
+      "then": "条码与库存一致",
+      "type": "现场操作",
+      "data": "领料单 L-107",
+      "expected": "条码对应库存记录",
+      "manual": true,
+      "manualReason": "Check the QR code on site",
+      "storyIds": [
+        "US-002"
+      ],
+      "sources": [
+        {
+          "kind": "at",
+          "version": "1.0.1",
+          "digest": "sha256:42c97799ef6848d44132e4fc76beffcfc15c31d4ecf73ce181e72f6af0e4c51b",
+          "sourceSeq": 3,
+          "startLine": 7,
+          "endLine": 15
+        }
+      ]
+    }
+  ],
+  "acceptance": {
+    "eligible": false,
+    "unmapped": [
+      "US-001"
+    ]
+  },
+  "ledger": [
+    {
+      "actor": "i3-backlog",
+      "at": "2026-12-01T09:56:53Z",
+      "payload": {
+        "id": "backlog_mapping_i157b_6_f5207c1121a2cb75465fa771",
+        "workers": [
+          "PA",
+          "DA"
+        ]
+      },
+      "seq": 12,
+      "type": "backlog.generation.finished"
+    },
+    {
+      "actor": "i3-backlog",
+      "at": "2026-12-01T09:56:53Z",
+      "payload": {
+        "id": "backlog_mapping_i157b_6_f5207c1121a2cb75465fa771",
+        "stage": "checks"
+      },
+      "seq": 11,
+      "type": "backlog.generation.progressed"
+    },
+    {
+      "actor": "i3-backlog",
+      "at": "2026-12-01T09:56:53Z",
+      "payload": {
+        "id": "backlog_mapping_i157b_6_f5207c1121a2cb75465fa771",
+        "stage": "checks"
+      },
+      "seq": 10,
+      "type": "backlog.generation.progressed"
+    },
+    {
+      "actor": "i3-backlog",
+      "at": "2026-12-01T09:56:53Z",
+      "payload": {
+        "id": "backlog_mapping_i157b_6_f5207c1121a2cb75465fa771",
+        "stage": "plan"
+      },
+      "seq": 9,
+      "type": "backlog.generation.progressed"
+    },
+    {
+      "actor": "i3-backlog",
+      "at": "2026-12-01T09:56:53Z",
+      "payload": {
+        "id": "backlog_mapping_i157b_6_f5207c1121a2cb75465fa771",
+        "stage": "plan"
+      },
+      "seq": 8,
+      "type": "backlog.generation.progressed"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T09:56:53Z",
+      "payload": {
+        "id": "backlog_mapping_i157b_6_f5207c1121a2cb75465fa771",
+        "projectId": "p55d5",
+        "registrySeq": 8,
+        "snapshotHash": "sha256:421d5dc71c0a64e6f10ede5c4c126ed0001f6967dd5208e58bf830bef14a4a20",
+        "snapshotSeq": 6,
+        "unitId": "mapping-i157b",
+        "workflowVersion": 2
+      },
+      "seq": 7,
+      "type": "backlog.generation.requested"
+    }
+  ]
+}
