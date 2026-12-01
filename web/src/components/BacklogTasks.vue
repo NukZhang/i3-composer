@@ -8,6 +8,8 @@ const props = defineProps({
   unitId: { type: String, required: true },
   generationId: { type: String, required: true },
   storyId: { type: String, required: true },
+  snapshotSeq: { type: Number, required: true },
+  staleTasks: { type: Array, default: () => [] },
 });
 
 const state = ref(null);
@@ -17,6 +19,36 @@ const submitting = ref('');
 const inputs = reactive({});
 const errors = reactive({});
 const tasks = computed(() => state.value?.tasks.filter(task => task.storyId === props.storyId) || []);
+const stale = computed(() => tasks.value.filter(task => props.staleTasks.includes(task.id)));
+
+// 来源段落按生成时锁定的快照回读（#158）。同一时间只展开一条，避免多处原文挤在一起。
+const reader = ref(null);
+let sourceRequest;
+const sourceKey = source => [source.kind, source.version, source.startLine, source.endLine].join('/');
+
+async function readSource(source) {
+  const key = sourceKey(source);
+  if (reader.value?.key === key) {
+    sourceRequest?.abort();
+    reader.value = null;
+    return;
+  }
+  sourceRequest?.abort();
+  const request = new AbortController();
+  sourceRequest = request;
+  reader.value = { key, loading: true };
+  try {
+    const view = await api.backlogRef(props.projectId, props.unitId, {
+      generation: props.generationId, snapshotSeq: props.snapshotSeq, ...source,
+    }, request.signal);
+    if (request.signal.aborted) return;
+    reader.value = view.stale
+      ? { key, error: '判不了，' + view.reason }
+      : { key, text: view.text, stale: false };
+  } catch (error) {
+    if (!request.signal.aborted) reader.value = { key, error: error.message };
+  }
+}
 
 const status = {
   ready: ['可开始', 't-ok'],
@@ -80,6 +112,7 @@ watch([() => S.tick, () => S.role], load, { immediate: true });
 onUnmounted(() => {
   mounted = false;
   activeRead?.abort();
+  sourceRequest?.abort();
 });
 </script>
 
@@ -123,6 +156,19 @@ onUnmounted(() => {
       </div>
 
       <p v-if="!tasks.length" class="small muted">该 Story 下暂无 Task。</p>
+
+      <p v-if="stale.length" class="small t-warn" data-testid="backlog-task-stale" role="status">
+        {{ stale.length }} 条 Task 依赖已失效的 Story（{{ stale.map(task => task.id).join('、') }}），已从草稿正列移出；
+        已落账的完成依据不受影响，请修复引用或重新生成草稿。
+      </p>
+      <p v-if="!tasks.length && !stale.length" class="small muted">该 Story 下暂无 Task。</p>
+      <article v-for="(task, index) in stale" :key="'stale:' + task.id + ':' + index" class="task-entry task-stale"
+        :data-testid="'backlog-task-' + task.id">
+        <div class="task-heading">
+          <h6><code>{{ task.id }}</code> {{ task.title }}</h6>
+          <span class="tag t-warn">判不了</span>
+        </div>
+      </article>
       <article v-for="(task, index) in tasks" :key="task.id + ':' + index" class="task-entry"
         :aria-labelledby="'backlog-task-title-' + index" :data-testid="'backlog-task-' + task.id">
         <div class="task-heading">
@@ -145,9 +191,17 @@ onUnmounted(() => {
           <summary>查看来源</summary>
           <ul aria-label="Task 来源">
             <li v-for="(source, sourceIndex) in task.sources" :key="sourceIndex">
-              {{ source.kind.toUpperCase() }} {{ source.version }} · 来源事实 #{{ source.sourceSeq }} ·
-              第 {{ source.startLine }}<template v-if="source.endLine !== source.startLine">–{{ source.endLine }}</template> 行
+              <button type="button" class="btn small source-open" :aria-expanded="reader?.key === sourceKey(source)"
+                :data-testid="'task-source-' + task.id + '-' + sourceIndex" @click="readSource(source)">
+                {{ source.kind.toUpperCase() }} {{ source.version }} · 来源事实 #{{ source.sourceSeq }} ·
+                第 {{ source.startLine }}<template v-if="source.endLine !== source.startLine">–{{ source.endLine }}</template> 行
+              </button>
               <code>{{ source.digest }}</code>
+              <template v-if="reader?.key === sourceKey(source)">
+                <p v-if="reader.loading" class="small muted" role="status">正在读取锁定段落…</p>
+                <p v-else-if="reader.error" class="small task-error" role="alert">{{ reader.error }}</p>
+                <pre v-else aria-label="Task 来源段落" tabindex="0">{{ reader.text }}</pre>
+              </template>
             </li>
           </ul>
         </details>
@@ -190,4 +244,8 @@ onUnmounted(() => {
 .task-form { display: grid; gap: 4px; justify-items: start; }
 .task-form textarea { width: 100%; box-sizing: border-box; }
 .task-error { color: var(--err); }
+.source-open { text-align: start; white-space: normal; overflow-wrap: anywhere; }
+.source-open[aria-expanded="true"] { border-color: var(--accent); }
+.task-sources pre { max-height: 12rem; overflow: auto; margin: 4px 0 0; padding: 6px; white-space: pre-wrap; background: var(--bg-panel); }
+.task-stale { opacity: .75; }
 </style>

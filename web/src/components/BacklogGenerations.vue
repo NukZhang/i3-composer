@@ -3,6 +3,7 @@ import { computed, onUnmounted, ref, watch } from 'vue';
 import { api } from '../api.js';
 import { S, refresh } from '../store.js';
 import BacklogStories from './BacklogStories.vue';
+import BacklogTests from './BacklogTests.vue';
 
 const props = defineProps({
   projectId: { type: String, required: true },
@@ -17,7 +18,6 @@ const status = {
 };
 const stageNames = { plan: '生成 Story 与 Task', checks: '生成验收用例', unknown: '判不了' };
 const artifactNames = { stories: '故事', tasks: '任务', tests: '验收用例' };
-const sourceNames = { brd: '项目 BRD', prd: 'PRD', ad: 'AD', at: 'AT', proto: '原型' };
 const pollLimit = 8;
 const pollInterval = 1500;
 const fallbackInterval = 5000;
@@ -33,20 +33,6 @@ const canSubmit = computed(() => canGenerate.value && props.snapshot?.seq > 0 &&
   !submitting.value && !S.degraded);
 const selected = computed(() => detail.value?.id === selectedId.value ? detail.value : null);
 const draft = computed(() => selected.value?.status === 'generated' ? selected.value.draft : null);
-
-const groups = computed(() => {
-  if (!draft.value) return [];
-  const fields = (entries, keys) => entries?.map(entry => ({
-    ...entry,
-    fields: keys.map(([label, key]) => [label, entry[key]]).filter(([, value]) => value?.length),
-  })) || [];
-  return [
-    { title: 'AT 验收用例', entries: fields(draft.value.tests, [
-      ['Given', 'given'], ['When', 'when'], ['Then', 'then'], ['关联故事', 'storyIds'],
-      ['类型', 'type'], ['数据需求', 'data'], ['预期结果', 'expected'],
-    ]) },
-  ].filter(group => group.entries.length);
-});
 
 let activeRead;
 let pollTimer;
@@ -231,32 +217,9 @@ async function submit(send) {
       <h4 id="backlog-draft-heading">Backlog 草稿</h4>
       <BacklogStories :key="selected.id" :project-id="projectId" :unit-id="unitId"
         :generation-id="selected.id" :snapshot-seq="selected.snapshotSeq" :draft="draft" />
-      <div v-for="group in groups" :key="group.title" class="draft-group">
-        <h5>{{ group.title }}</h5>
-        <article v-for="entry in group.entries" :key="entry.id" class="draft-entry">
-          <h6>
-            <code>{{ entry.id }}</code> {{ entry.title }}
-            <span v-if="entry.manual" class="tag t-warn" title="这条用例无法自动跑，需人工验证，不算自动通过">人工验证</span>
-          </h6>
-          <p v-if="entry.manual && entry.manualReason" class="small muted manual-reason">原因：{{ entry.manualReason }}</p>
-          <dl v-if="entry.fields.length" class="draft-fields">
-            <template v-for="[label, value] in entry.fields" :key="label">
-              <dt>{{ label }}</dt>
-              <dd>{{ Array.isArray(value) ? value.join('、') : value }}</dd>
-            </template>
-          </dl>
-          <ul v-if="entry.sources?.length" class="source-refs" aria-label="来源">
-            <li v-for="(source, index) in entry.sources" :key="index">
-              <span>
-                {{ sourceNames[source.kind] || source.kind }}
-                {{ source.version }} · 来源事实 #{{ source.sourceSeq }} ·
-                第 {{ source.startLine }}<template v-if="source.endLine !== source.startLine">–{{ source.endLine }}</template> 行
-              </span>
-              <code>{{ source.digest }}</code>
-            </li>
-          </ul>
-        </article>
-      </div>
+      <!-- Test List 单列成组件：每条用例带关联 Story、AT/PRD 依据与 Given/When/Then（#157）。 -->
+      <BacklogTests :key="selected.id + ':tests'" :project-id="projectId" :unit-id="unitId"
+        :generation-id="selected.id" :snapshot-seq="selected.snapshotSeq" :draft="draft" />
       <div v-if="draft.gaps?.length" class="draft-group">
         <h5>验收映射缺口</h5>
         <ul class="draft-gaps">

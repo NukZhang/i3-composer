@@ -156,6 +156,9 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/retry", s.wrap(s.retryBacklogGeneration))
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/tasks", s.wrap(s.backlogTasks))
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/tasks/{taskID}/completion", s.wrap(s.completeBacklogTask))
+	// 只读定位：工作项点「来源」回到生成时锁定版本的原文段落（#158）。
+	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-ref", s.wrap(s.backlogRef))
+	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/tests", s.wrap(s.backlogTests))
 	m.HandleFunc("GET /api/projects/{id}/orch", s.wrap(s.orch))
 	m.HandleFunc("GET /api/projects/{id}/releases/{batchID}/units/{unitID}/health", s.wrap(s.releaseUnitHealth))
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/test/start", s.wrap(s.startPBCTest))

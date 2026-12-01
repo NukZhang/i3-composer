@@ -35,6 +35,15 @@ type BacklogSourceRef struct {
 	EndLine   int    `json:"endLine"`
 }
 
+// BacklogInferredIDPrefix 标记 Agent 按内容推导出的 Story 编号：
+// 原文没写编号，也找不到可以承接的编号，编号由内容摘要生成。
+// 页面据此标「推导建议」，不把它当成原文明确要求（#158）。
+const BacklogInferredIDPrefix = "US-AUTO-"
+
+// StaleBacklogStory 只用于页面投影：这条 Story 在当前锁定输入上重新算不出来，
+// 不是它在账本里的状态。账本里的草稿保持生成时的原样。
+const StaleBacklogStory = "stale"
+
 type BacklogStory struct {
 	ID            string             `json:"id"`
 	Title         string             `json:"title"`
@@ -46,6 +55,9 @@ type BacklogStory struct {
 	Sources       []BacklogSourceRef `json:"sources"`
 	AcceptanceIDs []string           `json:"acceptanceIds"`
 	DependsOn     []string           `json:"dependsOn"`
+	// StaleReason 只在页面投影里出现：这条在锁定输入上算不出来时说明为什么。
+	// 生成结果本身不写这个字段（omitempty）。
+	StaleReason string `json:"staleReason,omitempty"`
 }
 
 type BacklogTask struct {
@@ -605,7 +617,7 @@ func backlogStories(prd BacklogSource) ([]backlogStoryEntry, error) {
 		if inferred {
 			// 内容不变时，移动段落或换版本不会改号。先为原文编号保留位置。
 			digest := specSHA(strings.Join(block.narrative, "\x00"))
-			base := "US-AUTO-" + strings.ToUpper(digest[len("sha256:"):len("sha256:")+16])
+			base := BacklogInferredIDPrefix + strings.ToUpper(digest[len("sha256:"):len("sha256:")+16])
 			block.id = base
 			for n := 2; used[block.id]; n++ {
 				block.id = fmt.Sprintf("%s-%d", base, n)
