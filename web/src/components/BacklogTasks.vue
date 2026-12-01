@@ -108,6 +108,20 @@ onUnmounted(() => {
         </template>
       </div>
 
+      <div v-if="state.acceptance" class="task-validation" data-testid="backlog-acceptance-confirmation">
+        <p class="small" :class="state.acceptance.eligible ? 't-ok' : 't-err'">
+          {{ state.acceptance.eligible ? '每条 Story 都有验收映射' : '有 Story 没有验收映射，不能确认' }}
+        </p>
+        <template v-if="!state.acceptance.eligible">
+          <ul>
+            <li v-for="id in state.acceptance.unmapped" :key="id" data-testid="backlog-acceptance-unmapped">
+              <code>{{ id }}</code> 缺少完整且已关联的验收用例
+            </li>
+          </ul>
+          <p class="small muted">请在 AT 中为这些 Story 补 Given/When/Then 并关联，或修正 PRD 引用后重新生成草稿。</p>
+        </template>
+      </div>
+
       <p v-if="!tasks.length" class="small muted">该 Story 下暂无 Task。</p>
       <article v-for="(task, index) in tasks" :key="task.id + ':' + index" class="task-entry"
         :aria-labelledby="'backlog-task-title-' + index" :data-testid="'backlog-task-' + task.id">
