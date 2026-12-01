@@ -10,11 +10,12 @@ import (
 // View 是投影：把事实日志折叠成一个可渲染的状态。
 // 任何时候都可以从日志重放得到同一个 View —— 这是「投影可重建」的含义。
 type View struct {
-	PBC         string                               `json:"pbc"`
-	Name        string                               `json:"name"`
-	Kind        string                               `json:"kind"`              // pbc | agent | hybrid
-	AgentID     string                               `json:"agentId,omitempty"` // kind != pbc 时关联的 Agent
-	Seq         int                                  `json:"seq"`
+	PBC         string `json:"pbc"`
+	Name        string `json:"name"`
+	Kind        string `json:"kind"`              // pbc | agent | hybrid
+	AgentID     string `json:"agentId,omitempty"` // kind != pbc 时关联的 Agent
+	Seq         int    `json:"seq"`
+	registrySeq int
 	Versions    map[domain.Artifact][]domain.Version `json:"versions"`
 	Commits     []domain.Commit                      `json:"commits"`
 	Tags        []string                             `json:"tags"`
@@ -797,13 +798,19 @@ func apply(v *View, f Fact) error {
 		// 交付单元构成：pbc / agent / hybrid。一条事实定终身，不允许改——
 		// 「同一个 PBC 从 pbc 变 hybrid」在账本里就是两个不同的交付物。
 		var p struct {
-			Kind    string `json:"kind"`
-			AgentID string `json:"agentId"`
-			Name    string `json:"name"`
+			Kind        string `json:"kind"`
+			AgentID     string `json:"agentId"`
+			Name        string `json:"name"`
+			RegistrySeq int    `json:"registrySeq"`
 		}
 		if err := dec(&p); err != nil {
 			return err
 		}
+		// 单元轨迹的写入顺序可能不同于登记顺序，迟到的旧登记不能覆盖新登记。
+		if p.RegistrySeq < v.registrySeq {
+			break
+		}
+		v.registrySeq = p.RegistrySeq
 		k := domain.ParseKind(p.Kind)
 		if !k.Valid() {
 			return fmt.Errorf("unit 事的 kind 非法：%q", p.Kind)
