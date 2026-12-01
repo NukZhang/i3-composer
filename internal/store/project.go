@@ -16,6 +16,7 @@ type View struct {
 	AgentID     string `json:"agentId,omitempty"` // kind != pbc 时关联的 Agent
 	Seq         int    `json:"seq"`
 	registrySeq int
+	artifactSeq map[domain.Artifact]int
 	Versions    map[domain.Artifact][]domain.Version `json:"versions"`
 	Commits     []domain.Commit                      `json:"commits"`
 	Tags        []string                             `json:"tags"`
@@ -316,6 +317,7 @@ func Project(pbc string, facts []Fact) (*View, error) {
 		Kind:           string(domain.KindPBC),
 		Seq:            len(facts),
 		Versions:       map[domain.Artifact][]domain.Version{},
+		artifactSeq:    map[domain.Artifact]int{},
 		Builds:         map[string]string{},
 		Binaries:       map[string]bool{},
 		Items:          map[string]*Item{},
@@ -333,6 +335,9 @@ func Project(pbc string, facts []Fact) (*View, error) {
 	}
 	return v, nil
 }
+
+// LatestArtifactFactSeq 区分旧账本上可能同号的制品版本。
+func (v *View) LatestArtifactFactSeq(t domain.Artifact) int { return v.artifactSeq[t] }
 
 // UpTo 截出「seq 及之前」的事实窗口。它不排序、不去重、不改写：
 // 调用方传入的就是账本顺序（Load 按 seq 升序返回）。
@@ -402,6 +407,7 @@ func apply(v *View, f Fact) error {
 			}
 		}
 		v.Versions[ver.T] = append(arr, ver)
+		v.artifactSeq[ver.T] = f.Seq
 
 	case FactCommitCreated:
 		var c CommitCreated

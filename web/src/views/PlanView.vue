@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
+import BacklogInputs from '../components/BacklogInputs.vue';
 import { S, refresh, currentUnit, unitKind, currentAgent, toast } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
@@ -13,6 +14,9 @@ const gates = computed(() => (S.state && S.state.gates) || { all: [] });
 const unit = computed(() => currentUnit() || {});
 const kind = computed(() => unitKind());
 const agent = computed(() => currentAgent());
+const hasBacklogInputs = computed(() => kind.value === 'pbc' && !!unit.value.id && unit.value.proj === S.projId);
+const showBacklogInputs = computed(() => hasBacklogInputs.value && S.planTab === 'backlog-inputs');
+const editing = computed(() => S.planTab !== 'history' && !showBacklogInputs.value);
 const ws = computed(() => drafts(versions.value));
 const stale = computed(() => staleList(versions.value));
 const head = computed(() => commits.value[0] || null);
@@ -180,17 +184,19 @@ async function addAnnotationRound() {
       v-for="t in PLAN_ARTS"
       :key="t"
       class="ptab"
-      :class="{ on: S.planTab === 'edit' && S.editArt === t }"
+      :class="{ on: editing && S.editArt === t }"
       @click="openArt(t)"
     >
       {{ ART[t].n }}
       <span v-if="ws.some((x) => x.t === t)" class="dot" />
     </div>
+    <button v-if="hasBacklogInputs" type="button" class="ptab backlog-tab" :class="{ on: showBacklogInputs }"
+      :aria-pressed="showBacklogInputs" @click="S.planTab = 'backlog-inputs'">Backlog</button>
     <div class="ptab" :class="{ on: S.planTab === 'history' }" @click="S.planTab = 'history'">
       <span v-html="icon('git', 11)" /> 提交历史
     </div>
     <div class="spacer" />
-    <template v-if="S.planTab === 'edit'">
+    <template v-if="editing">
       <span class="small muted" style="margin-right: 8px">
         {{ latestArt.v || '—' }} · {{ latestArt.st === 'draft' ? '草稿' : '已接受' }}
       </span>
@@ -290,6 +296,8 @@ async function addAnnotationRound() {
     </div>
   </template>
 
+  <BacklogInputs v-else-if="showBacklogInputs" :key="unit.id + '/' + unit.registrySeq" :project-id="unit.proj" :unit-id="unit.id" />
+
   <template v-else>
     <div class="card">
       <div class="ch">
@@ -351,3 +359,7 @@ async function addAnnotationRound() {
     </div>
   </template>
 </template>
+
+<style scoped>
+.backlog-tab { background: transparent; border-inline: 0; border-top: 0; }
+</style>

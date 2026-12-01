@@ -1,0 +1,50 @@
+{
+  "sourceSha256": "9899664d5136d9d3c7d2618d136c2a9f291343d54fe02596f21c28035cf969e4",
+  "issue": 147,
+  "environment": "local isolated Compose projects, fresh ledger per project",
+  "base": "444d1318e24096c6259039a87186736174ee827a",
+  "imageId": "sha256:8c2fae93bfa6487acd594484ee0cf805eb6eb6bf110000255e3c28e27bc6a3ce",
+  "pubsubOk": true,
+  "special": [
+    {
+      "suite": "acceptance_backlog_inputs",
+      "passed": 4,
+      "total": 4
+    }
+  ],
+  "regressions": [
+    {
+      "suite": "acceptance_v32",
+      "passed": 78,
+      "total": 78
+    },
+    {
+      "suite": "acceptance_exec",
+      "passed": 40,
+      "total": 40
+    },
+    {
+      "suite": "acceptance_flow",
+      "passed": 41,
+      "total": 41
+    },
+    {
+      "suite": "acceptance_full",
+      "passed": 22,
+      "total": 22
+    },
+    {
+      "suite": "acceptance_v26",
+      "passed": 80,
+      "total": 80
+    }
+  ],
+  "verification": [
+    "go vet ./...",
+    "go test ./...",
+    "npm --prefix web ci",
+    "npm --prefix web run build"
+  ],
+  "remainingContainers": [],
+  "remainingNetworks": []
+}

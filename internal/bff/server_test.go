@@ -20,11 +20,12 @@ import (
 
 // fakeDapr 记录 BFF 发往 sidecar 的调用，用于断言「权限拒绝时不发 start/raiseEvent」。
 type fakeDapr struct {
-	mu       sync.Mutex
-	calls    []string
-	data     map[string][]byte
-	etags    map[string]int
-	conflict bool
+	mu                 sync.Mutex
+	calls              []string
+	data               map[string][]byte
+	etags              map[string]int
+	conflict           bool
+	partialTransaction bool
 }
 
 func newFake() *fakeDapr {
@@ -45,6 +46,52 @@ func (f *fakeDapr) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("ETag", "e"+string(rune('0'+f.etags[key]%10)))
 		_, _ = w.Write(b)
+
+	case r.Method == http.MethodPost && r.URL.Path == "/v1.0/state/fake/transaction":
+		var tx struct {
+			Operations []struct {
+				Operation string
+				Request   struct {
+					Key     string
+					Value   json.RawMessage
+					ETag    string
+					Options struct {
+						Concurrency string
+					}
+				}
+			}
+		}
+		if err := json.NewDecoder(r.Body).Decode(&tx); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		valid := make([]bool, len(tx.Operations))
+		conflict := false
+		for i, op := range tx.Operations {
+			item := op.Request
+			valid[i] = op.Operation == "upsert" &&
+				item.Options.Concurrency == dapr.ConcurrencyFirstWrite &&
+				item.ETag == "e"+string(rune('0'+f.etags[item.Key]%10))
+			conflict = conflict || !valid[i]
+		}
+		if !conflict || f.partialTransaction {
+			for i, op := range tx.Operations {
+				if valid[i] {
+					f.data[op.Request.Key] = op.Request.Value
+					f.etags[op.Request.Key]++
+				}
+			}
+		}
+		if conflict {
+			w.WriteHeader(http.StatusInternalServerError)
+			if f.partialTransaction {
+				_, _ = w.Write([]byte(`{"errorCode":"ERR_STATE_TRANSACTION","message":"ERR user_script: failed to set key log:units:head"}`))
+			} else {
+				_, _ = w.Write([]byte(`{"errorCode":"ERR_STATE_TRANSACTION","message":"ETAGMISMATCH"}`))
+			}
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 
 	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1.0/state/"):
 		var items []struct {

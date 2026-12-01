@@ -44,6 +44,8 @@ async function request(path, opts) {
 }
 
 const q = (pbc) => (pbc ? '?pbc=' + encodeURIComponent(pbc) : '');
+const backlogInputsURL = (project, unit) =>
+  '/api/projects/' + encodeURIComponent(project) + '/units/' + encodeURIComponent(unit) + '/backlog-inputs';
 const specDeliveryURL = (id, pbc) => '/api/items/' + encodeURIComponent(id) + '/spec-delivery' + q(pbc);
 const prototypeImportURL = (pbc, seq) => '/api/prototype-imports/' + encodeURIComponent(seq) + q(pbc);
 export const MAX_PROTOTYPE_IMPORT_BYTES = 20 * 1024 * 1024;
@@ -53,6 +55,11 @@ export const api = {
 
   // 读
   state: (pbc) => request('/api/state' + q(pbc)),
+  backlogInputs: (project, unit) => request(backlogInputsURL(project, unit)),
+  lockBacklogInputs: (project, unit, token) =>
+    request(backlogInputsURL(project, unit), { method: 'POST', body: JSON.stringify({ token }) }),
+  backlogSnapshotInput: (project, unit, seq, kind) =>
+    request(backlogInputsURL(project, unit) + '/' + encodeURIComponent(seq) + '/' + encodeURIComponent(kind)),
   prototypeImportURL,
   nativePrototypeURL: (pbc, seq) => '/api/prototype-imports/' + encodeURIComponent(seq) + '/native' + q(pbc),
   async prototypeImportFile(pbc, seq, signal) {
