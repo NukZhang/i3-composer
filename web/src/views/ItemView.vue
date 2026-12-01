@@ -236,7 +236,8 @@ async function run() {
   } catch (e) {
     toast(e.message, 'err');
     // 被准入挡下时，直接把「补哪」的表单摊出来，不让用户猜怎么补。
-    if (key === itemKey.value && e.status === 400 && /准入/.test(e.message) && !fixing.value) toggleFix();
+    // 待确认项挡住的不摊表单：那是 Backlog 里的口径裁决，不是这条工作项缺输入（#159）。
+    if (key === itemKey.value && e.status === 400 && /准入/.test(e.message) && !/待确认项/.test(e.message) && !fixing.value) toggleFix();
   }
   busy.value = false;
   await refresh();

@@ -175,10 +175,19 @@ func (s *Server) backlogViewDraft(r *http.Request, job store.BacklogGeneration) 
 	if err != nil {
 		return nil, err
 	}
-	return projectBacklogView(sources, job.Draft), nil
+	answers, err := s.backlogAnswers(r, job)
+	if err != nil {
+		return nil, err
+	}
+	return projectBacklogView(sources, job.Draft, answers), nil
 }
 
-func projectBacklogView(sources []domain.BacklogSource, draft *domain.BacklogDraft) *backlogViewDraft {
+// projectBacklogView 把草稿投影成页面的样子。
+//
+// 待确认项不在页面上现算：账本里生成时已经算过并落账，这里只把答复叠上去。
+// 现算会让「换版本之后页面上的冲突点变了、但草稿还是旧的那份」，
+// 人答复的和 Agent 用的是两套问题（#159）。
+func projectBacklogView(sources []domain.BacklogSource, draft *domain.BacklogDraft, answers map[string]domain.BacklogAnswer) *backlogViewDraft {
 	view := backlogViewDraft{BacklogDraft: *draft, StaleStories: []string{}, StaleTasks: []string{}, Confirmable: true}
 	current := map[string]map[string]bool{}
 	if plan, err := domain.GenerateBacklogPlan(sources); err == nil {
@@ -244,6 +253,7 @@ func projectBacklogView(sources []domain.BacklogSource, draft *domain.BacklogDra
 		}
 	}
 	view.Tests = tests
+	view.Conflicts = domain.ApplyBacklogAnswers(draft.Conflicts, answers)
 	return &view
 }
 

@@ -52,7 +52,15 @@ func trackedBacklogGeneration(ctx *workflow.WorkflowContext) (any, error) {
 		if checks.Reason != "" {
 			result.Error, result.Stage = checks.Reason, store.BacklogStageChecks
 		} else {
+			var conflicts []domain.BacklogConflict
+			input := backlogConflictsInput{BacklogGenerationInput: in, Plan: plan.Output, Checks: checks.Output}
+			// 待确认项算不出来不改变草稿内容，只是少一张要人处理的清单：
+			// 不把整次生成判失败，草稿照常交付（#159）。
+			if err := ctx.CallActivity(actBacklogConflicts, workflow.WithActivityInput(input), workflow.WithActivityRetryPolicy(retry)).Await(&conflicts); err != nil {
+				conflicts = nil
+			}
 			draft := domain.AssembleBacklogDraft(plan.Output, checks.Output)
+			draft.Conflicts = conflicts
 			result.Draft, result.Workers = &draft, []string{"PA", "DA"}
 		}
 	}

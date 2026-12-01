@@ -2,6 +2,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { api } from '../api.js';
 import { S, refresh } from '../store.js';
+import BacklogConflicts from './BacklogConflicts.vue';
 import BacklogStories from './BacklogStories.vue';
 import BacklogTests from './BacklogTests.vue';
 
@@ -218,6 +219,9 @@ async function submit(send) {
       <BacklogStories :key="selected.id" :project-id="projectId" :unit-id="unitId"
         :generation-id="selected.id" :snapshot-seq="selected.snapshotSeq" :draft="draft" />
       <!-- Test List 单列成组件：每条用例带关联 Story、AT/PRD 依据与 Given/When/Then（#157）。 -->
+      <!-- 待确认项在草稿前面：口径没定的部分，先给人看要裁决什么（#159）。 -->
+      <BacklogConflicts v-if="draft.conflicts?.length" :key="selected.id + ':conflicts'"
+        :project-id="projectId" :unit-id="unitId" :generation-id="selected.id" :conflicts="draft.conflicts" />
       <BacklogTests :key="selected.id + ':tests'" :project-id="projectId" :unit-id="unitId"
         :generation-id="selected.id" :snapshot-seq="selected.snapshotSeq" :draft="draft" />
       <div v-if="draft.gaps?.length" class="draft-group">

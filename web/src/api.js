@@ -59,6 +59,9 @@ const backlogRefURL = (project, unit, loc) => {
   });
   return backlogUnitURL(project, unit) + '/backlog-ref?' + query.toString();
 };
+const backlogConflictAnswerURL = (project, unit, generation, conflict) =>
+  backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(generation) +
+  '/conflicts/' + encodeURIComponent(conflict) + '/answer';
 const specDeliveryURL = (id, pbc) => '/api/items/' + encodeURIComponent(id) + '/spec-delivery' + q(pbc);
 const prototypeImportURL = (pbc, seq) => '/api/prototype-imports/' + encodeURIComponent(seq) + q(pbc);
 export const MAX_PROTOTYPE_IMPORT_BYTES = 20 * 1024 * 1024;
@@ -89,6 +92,12 @@ export const api = {
     request(backlogGenerationsURL(project, unit), {
       method: 'POST',
       body: JSON.stringify({ snapshotSeq, snapshotHash }),
+    }),
+  // 集中答复待确认项（#159）：答复落成一条事实，原上传文件不改写。
+  answerBacklogConflict: (project, unit, generation, conflict, text) =>
+    request(backlogConflictAnswerURL(project, unit, generation, conflict), {
+      method: 'POST',
+      body: JSON.stringify({ text }),
     }),
   retryBacklogGeneration: (project, unit, id) =>
     request(backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(id) + '/retry', { method: 'POST' }),

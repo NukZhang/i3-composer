@@ -15,6 +15,9 @@ const (
 	actBacklogPlan   = "i3-backlog-pa-v1"
 	actBacklogChecks = "i3-backlog-da-v1"
 	actBacklogFinish = "i3-backlog-finish-v1"
+	// 待确认项是确定性计算，单独一个活动：它要读锁定原文与两侧草稿，
+	// 与生成阶段分开登记，重跑时哪一步失败一目了然（#159）。
+	actBacklogConflicts = "i3-backlog-conflicts-v1"
 
 	// 每个角色的结构化输出要经过 Dapr。留足两个阶段及 JSON 信封的大小余量。
 	backlogStageLimit = 768 << 10
@@ -28,6 +31,12 @@ type BacklogGenerationInput struct {
 type backlogChecksInput struct {
 	BacklogGenerationInput
 	Plan domain.BacklogPlan `json:"plan"`
+}
+
+type backlogConflictsInput struct {
+	BacklogGenerationInput
+	Plan   domain.BacklogPlan   `json:"plan"`
+	Checks domain.BacklogChecks `json:"checks"`
 }
 
 type backlogFinishInput struct {
@@ -57,7 +66,15 @@ func BacklogGeneration(ctx *workflow.WorkflowContext) (any, error) {
 		if err := ctx.CallActivity(actBacklogChecks, workflow.WithActivityInput(input), workflow.WithActivityRetryPolicy(retry)).Await(&checks); err != nil {
 			result.Error = "DA Agent 未能从锁定输入生成 Test List"
 		} else {
+			var conflicts []domain.BacklogConflict
+			input := backlogConflictsInput{BacklogGenerationInput: in, Plan: plan, Checks: checks}
+			// 待确认项算不出来也照样出草稿：少列冲突不改变草稿内容，
+			// 但页面会少一张要人处理的清单，所以失败原因要跟着草稿走（见下）。
+			if err := ctx.CallActivity(actBacklogConflicts, workflow.WithActivityInput(input), workflow.WithActivityRetryPolicy(retry)).Await(&conflicts); err != nil {
+				conflicts = nil
+			}
 			draft := domain.AssembleBacklogDraft(plan, checks)
+			draft.Conflicts = conflicts
 			result.Draft = &draft
 			result.Workers = []string{"PA", "DA"}
 		}
@@ -97,6 +114,14 @@ func (a *Activities) checkBacklog(ctx context.Context, in backlogChecksInput) (d
 		return domain.BacklogChecks{}, err
 	}
 	return out, checkBacklogStageSize(out)
+}
+
+func (a *Activities) detectBacklogConflicts(ctx context.Context, in backlogConflictsInput) ([]domain.BacklogConflict, error) {
+	sources, err := a.backlogSources(ctx, in.BacklogGenerationInput)
+	if err != nil {
+		return nil, err
+	}
+	return domain.DetectBacklogConflicts(sources, in.Plan, in.Checks)
 }
 
 func checkBacklogStageSize(value any) error {
