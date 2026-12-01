@@ -119,7 +119,11 @@ func RegisterAs(r *workflow.Registry, a *Activities, name string) error {
 	if err := r.AddWorkflowN(SpecWorkflowName(name), SpecDelivery); err != nil {
 		return err
 	}
-	if err := r.AddWorkflowN(BacklogGenerationWorkflowName(name), BacklogGeneration); err != nil {
+	// 新活动的返回值包含可展示原因。旧实例重放时仍使用原活动名和原结果格式。
+	if err := r.AddWorkflowN(LegacyBacklogGenerationWorkflowName(name), BacklogGeneration); err != nil {
+		return err
+	}
+	if err := r.AddWorkflowN(BacklogGenerationWorkflowName(name), trackedBacklogGeneration); err != nil {
 		return err
 	}
 	acts := []struct {
@@ -131,6 +135,8 @@ func RegisterAs(r *workflow.Registry, a *Activities, name string) error {
 		{actBacklogPlan, activity(a.planBacklog)},
 		{actBacklogChecks, activity(a.checkBacklog)},
 		{actBacklogFinish, activity(a.finishBacklog)},
+		{actBacklogTrackedPlan, activity(a.trackedBacklogPlan)},
+		{actBacklogTrackedChecks, activity(a.trackedBacklogChecks)},
 		{ActGenArtifacts, activity(a.GenArtifacts)},
 		{ActConverge, activity(a.Converge)},
 		{ActCommit, activity(a.Commit)},

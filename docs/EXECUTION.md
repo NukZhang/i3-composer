@@ -400,6 +400,12 @@ workflow 不受这个限制：work-item 流是应用**主动**连 sidecar 的 gR
 想多套账本真并行，就给每套各起一个 sidecar（各自的 app-port），
 或者让每套用各自独立的 pubsub 组件名。
 
+### Backlog 生成升级
+
+仓库部署按每个 Dapr app-id 对应一个 i3 Composer worker 运行。需要并行运行不同版本时，每套使用独立 sidecar 和 app-id。Workflow 名区分实例定义。连接同一任务流的 worker 共同消费工作项，需要相同的工作流和活动注册。
+
+升级到 Backlog 生成 v2 时，先停止连接该任务流的旧 i3 Composer 进程，再沿用原 app-id、`WORKFLOW_NAME`、账本与制品卷启动新版。新版同时注册 `-backlog-v1` 的工作流和活动，已预约或执行中的旧实例可继续恢复。新版预约才会使用 `-backlog-v2` 的活动和进度事实。
+
 ## GitLab SIT 发布 PBC
 
 首期在独立工作台中装配一个 PBC 目标。SA 在项目发布编排中选择 SIT，批次锁定已打 tag 的提交、CODE 与构建摘要。i3 导出源码到私有 GitLab 项目并触发流水线，GitLab Runner 测试并构建制品，目标机用独立 Docker 容器和数据目录运行。i3 核对流水线、镜像及业务地址的健康响应后显示直达链接。

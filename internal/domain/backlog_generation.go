@@ -411,6 +411,17 @@ func backlogMarkdownLines(text string) iter.Seq[backlogLine] {
 	}
 }
 
+// BacklogDuplicateIDError 让执行侧能指出重复位置，避免把原文编号和消息直接展示给用户。
+type BacklogDuplicateIDError struct {
+	Kind string
+	ID   string
+	Line int
+}
+
+func (e *BacklogDuplicateIDError) Error() string {
+	return fmt.Sprintf("Backlog %s 编号 %s 重复（第 %d 行）", e.Kind, e.ID, e.Line)
+}
+
 func backlogBlocks(source BacklogSource, kinds ...string) ([]backlogBlock, error) {
 	var blocks []backlogBlock
 	seen := map[string]bool{}
@@ -437,7 +448,7 @@ func backlogBlocks(source BacklogSource, kinds ...string) ([]backlogBlock, error
 				continue
 			}
 			if seen[id] {
-				return nil, fmt.Errorf("Backlog %s 编号 %s 重复（第 %d 行）", source.Kind, id, line.number)
+				return nil, &BacklogDuplicateIDError{Kind: source.Kind, ID: id, Line: line.number}
 			}
 			seen[id], depth = true, line.depth
 			if err := add(backlogBlock{id: id, title: strings.TrimSpace(match[2]), start: line.number}); err != nil {

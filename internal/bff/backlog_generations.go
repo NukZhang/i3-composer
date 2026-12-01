@@ -20,6 +20,11 @@ import (
 
 type backlogGenerationSummary struct {
 	ID           string `json:"id"`
+	RootID       string `json:"rootId"`
+	Attempt      int    `json:"attempt"`
+	RetryOf      string `json:"retryOf,omitempty"`
+	CanRetry     bool   `json:"canRetry"`
+	StartedAt    string `json:"startedAt,omitempty"`
 	SnapshotSeq  int    `json:"snapshotSeq"`
 	SnapshotHash string `json:"snapshotHash"`
 	Status       string `json:"status"`
@@ -34,7 +39,9 @@ type backlogGenerationSummary struct {
 func summarizeBacklogGeneration(job store.BacklogGeneration) backlogGenerationSummary {
 	summary := backlogGenerationSummary{
 		ID: job.ID, SnapshotSeq: job.SnapshotSeq, SnapshotHash: job.SnapshotHash, Status: job.Status,
-		By: job.By, At: job.At, Error: job.Error,
+		By: job.By, At: job.At, Error: job.Error, StartedAt: job.StartedAt,
+		RootID: job.RootID, Attempt: job.Attempt, RetryOf: job.RetryOf,
+		CanRetry: job.Status == store.BacklogGenerationFailed && !job.Retried,
 	}
 	if job.Draft != nil {
 		summary.StoryCount, summary.TaskCount, summary.TestCount = len(job.Draft.Stories), len(job.Draft.Tasks), len(job.Draft.Tests)
@@ -85,12 +92,31 @@ func (s *Server) backlogGeneration(w http.ResponseWriter, r *http.Request, c req
 		return fmt.Errorf("%w：此 PBC 没有该 Backlog 生成任务", errNotFound)
 	}
 	job := s.reconcileBacklogGeneration(r.Context(), r.Context(), jobs[i])
+	var failure *backlogGenerationFailure
+	if job.Status == store.BacklogGenerationFailed {
+		stage, reason := job.Stage, job.Error
+		if stage == "" {
+			stage = "unknown"
+		}
+		if reason == "" {
+			reason = "生成结束时没有可核对的草稿结果"
+		}
+		failure = &backlogGenerationFailure{Stage: stage, Reason: reason, ExecutionID: job.ID}
+	}
 	writeJSON(w, http.StatusOK, struct {
 		backlogGenerationSummary
-		Draft   *domain.BacklogDraft `json:"draft,omitempty"`
-		Workers []string             `json:"workers,omitempty"`
-	}{summarizeBacklogGeneration(job), job.Draft, job.Workers})
+		Draft    *domain.BacklogDraft             `json:"draft,omitempty"`
+		Workers  []string                         `json:"workers,omitempty"`
+		Progress *store.BacklogGenerationProgress `json:"progress,omitempty"`
+		Failure  *backlogGenerationFailure        `json:"failure,omitempty"`
+	}{summarizeBacklogGeneration(job), job.Draft, job.Workers, job.Progress, failure})
 	return nil
+}
+
+type backlogGenerationFailure struct {
+	Stage       string `json:"stage"`
+	Reason      string `json:"reason"`
+	ExecutionID string `json:"executionId"`
 }
 
 func (s *Server) startBacklogGeneration(w http.ResponseWriter, r *http.Request, c reqCtx) error {
@@ -118,7 +144,7 @@ func (s *Server) startBacklogGeneration(w http.ResponseWriter, r *http.Request, 
 			return err
 		}
 		i := slices.IndexFunc(jobs, func(job store.BacklogGeneration) bool {
-			return job.SnapshotSeq == in.SnapshotSeq && job.SnapshotHash == in.SnapshotHash
+			return job.RetryOf == "" && job.SnapshotSeq == in.SnapshotSeq && job.SnapshotHash == in.SnapshotHash
 		})
 		if i >= 0 {
 			// 恢复已写入的预约沿用旧快照，新版本只影响下一次创建。
@@ -143,40 +169,88 @@ func (s *Server) startBacklogGeneration(w http.ResponseWriter, r *http.Request, 
 		request := store.BacklogGenerationRequest{
 			ID: id, ProjectID: snapshot.ProjectID, UnitID: snapshot.UnitID, RegistrySeq: snapshot.RegistrySeq,
 			SnapshotSeq: snapshot.Seq, SnapshotHash: snapshot.Hash,
+			WorkflowVersion: store.BacklogGenerationTrackedWorkflow,
 		}
-		if s.StartBacklog == nil {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Backlog 生成服务尚未连接"})
-			return nil
-		}
-
-		fact, err := s.Log.Append(r.Context(), scope.unit.ID, store.FactBacklogGenerationRequested, c.Role.String(), request,
-			store.AppendCondition{
-				AfterSeq: len(scope.unitFacts),
-				Guard:    &store.AppendGuard{Ledger: unitsLog, AfterSeq: len(scope.registryFacts), ProofType: store.FactBacklogGenerationGuard},
-			})
-		switch {
-		case errors.Is(err, store.ErrSnapshotChanged):
-			continue
-		case errors.Is(err, store.ErrGuardCommitUnknown):
-			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
-				"error": "暂时无法确认生成任务是否已预约，请刷新后重试", "retryable": true,
-			})
-			return nil
-		case err != nil:
+		err = s.reserveBacklogGeneration(w, r, c, scope, request, id, 1)
+		if !errors.Is(err, store.ErrSnapshotChanged) {
 			return err
 		}
-		job := store.BacklogGeneration{
-			BacklogGenerationRequest: request,
-			By:                       fact.Actor, At: fact.At, Status: store.BacklogGenerationQueued,
-		}
-		return s.dispatchBacklogGeneration(w, r, job)
 	}
 	return store.ErrAppendBusy
+}
+
+func (s *Server) retryBacklogGeneration(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	if err := s.requireSignedRole(r, c.Role, ActBacklogGenerate); err != nil {
+		return err
+	}
+	id := r.PathValue("generationID")
+	for range 6 {
+		scope, err := s.loadBacklogScope(r)
+		if err != nil {
+			return err
+		}
+		jobs, err := scope.generations()
+		if err != nil {
+			return err
+		}
+		i := slices.IndexFunc(jobs, func(job store.BacklogGeneration) bool { return job.ID == id })
+		if i < 0 {
+			return fmt.Errorf("%w：此 PBC 没有该 Backlog 生成任务", errNotFound)
+		}
+		if child := slices.IndexFunc(jobs, func(job store.BacklogGeneration) bool { return job.RetryOf == id }); child >= 0 {
+			return s.dispatchBacklogGeneration(w, r, s.reconcileBacklogGeneration(r.Context(), r.Context(), jobs[child]))
+		}
+		parent := s.reconcileBacklogGeneration(r.Context(), r.Context(), jobs[i])
+		if parent.Status != store.BacklogGenerationFailed {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "仅失败的生成尝试可以重试"})
+			return nil
+		}
+		attempt := parent.Attempt + 1
+		// 同一个父尝试只派生这个实例号。用原锁定凭据创建预约，当前版输入仍需单独锁定。
+		request := parent.BacklogGenerationRequest
+		request.ID = parent.RootID + "_a" + strconv.Itoa(attempt)
+		request.RetryOf = id
+		request.WorkflowVersion = store.BacklogGenerationTrackedWorkflow
+		err = s.reserveBacklogGeneration(w, r, c, scope, request, parent.RootID, attempt)
+		if !errors.Is(err, store.ErrSnapshotChanged) {
+			return err
+		}
+	}
+	return store.ErrAppendBusy
+}
+
+func (s *Server) reserveBacklogGeneration(w http.ResponseWriter, r *http.Request, c reqCtx, scope backlogScope, request store.BacklogGenerationRequest, rootID string, attempt int) error {
+	if s.StartBacklog == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Backlog 生成服务尚未连接"})
+		return nil
+	}
+	fact, err := s.Log.Append(r.Context(), scope.unit.ID, store.FactBacklogGenerationRequested, c.Role.String(), request,
+		store.AppendCondition{
+			AfterSeq: len(scope.unitFacts),
+			Guard:    &store.AppendGuard{Ledger: unitsLog, AfterSeq: len(scope.registryFacts), ProofType: store.FactBacklogGenerationGuard},
+		})
+	if errors.Is(err, store.ErrGuardCommitUnknown) {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"error": "暂时无法确认生成任务是否已预约，请刷新后重试", "retryable": true,
+		})
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return s.dispatchBacklogGeneration(w, r, store.BacklogGeneration{
+		BacklogGenerationRequest: request,
+		By:                       fact.Actor, At: fact.At, Status: store.BacklogGenerationQueued, RootID: rootID, Attempt: attempt,
+	})
 }
 
 func (s *Server) dispatchBacklogGeneration(w http.ResponseWriter, r *http.Request, job store.BacklogGeneration) error {
 	if job.Status != store.BacklogGenerationQueued {
 		writeJSON(w, http.StatusOK, summarizeBacklogGeneration(job))
+		return nil
+	}
+	if job.StartedAt != "" {
+		writeJSON(w, http.StatusAccepted, summarizeBacklogGeneration(job))
 		return nil
 	}
 	if s.StartBacklog == nil {
@@ -186,7 +260,11 @@ func (s *Server) dispatchBacklogGeneration(w http.ResponseWriter, r *http.Reques
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	input := wf.BacklogGenerationInput{Request: job.BacklogGenerationRequest, Ledger: s.Log.Prefix()}
-	err := s.StartBacklog(ctx, wf.BacklogGenerationWorkflowName(s.wfName()), input)
+	name := wf.BacklogGenerationWorkflowName(s.wfName())
+	if job.WorkflowVersion != store.BacklogGenerationTrackedWorkflow {
+		name = wf.LegacyBacklogGenerationWorkflowName(s.wfName())
+	}
+	err := s.StartBacklog(ctx, name, input)
 	if err != nil && !errors.Is(err, dapr.ErrConflict) {
 		// 核对与预约已落账，重发继续使用同一实例号。
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
@@ -205,20 +283,31 @@ func (s *Server) reconcileBacklogGeneration(ctx, statusReads context.Context, jo
 	statusCtx, cancel := context.WithTimeout(statusReads, 2*time.Second)
 	state, err := s.Dapr.GetWorkflow(statusCtx, s.Comp, job.ID)
 	cancel()
-	if err != nil || state == nil {
-		// 尚未接单或查不到实例时继续保留预约，允许 PA 重发。
+	if err != nil {
 		return job
 	}
-	switch strings.ToUpper(state.RuntimeStatus) {
-	case "COMPLETED", "FAILED", "TERMINATED", "CANCELED", "CANCELLED":
-		// 正常完成先落账再退出。已确认的终态用请求上下文对账，不占状态查询的时限。
-		reconciled, err := s.Log.FinishBacklogGeneration(ctx, unitsLog, job.BacklogGenerationRequest,
-			store.BacklogGenerationResult{Error: "生成实例已结束，未能核对草稿结果"})
-		if err == nil {
-			return reconciled
+	var reason string
+	if state == nil {
+		// GetWorkflow 仅在收到 404 时返回空实例。未执行的预约仍可沿用原实例号。
+		if job.StartedAt == "" {
+			return job
+		}
+		reason = "找不到已开始的生成实例，可重试生成"
+	} else {
+		switch strings.ToUpper(state.RuntimeStatus) {
+		case "COMPLETED", "FAILED", "TERMINATED", "CANCELED", "CANCELLED":
+			reason = "生成实例已结束，未能核对草稿结果"
+		default:
+			return job
 		}
 	}
-	return job
+	// 已落账的进度无法证明失败阶段。用请求上下文对账，不占状态查询的时限。
+	reconciled, err := s.Log.FinishBacklogGeneration(ctx, unitsLog, job.BacklogGenerationRequest,
+		store.BacklogGenerationResult{Error: reason})
+	if err != nil {
+		return job
+	}
+	return reconciled
 }
 
 // BacklogGenerationSources 由两个活动独立回读预约和快照。使用锁定时的登记，
