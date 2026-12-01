@@ -138,6 +138,25 @@ func (scope backlogScope) snapshots() ([]store.BacklogSnapshot, error) {
 	return store.ProjectBacklogSnapshots(scope.unit, unitsLog, scope.registryFacts, scope.unitFacts)
 }
 
+func (s *Server) backlogGenerationInputIssue(scope backlogScope, job store.BacklogGeneration) (string, error) {
+	preflight, _, err := s.evaluateBacklogInputs(scope)
+	if err != nil {
+		return "", err
+	}
+	for _, snapshot := range preflight.Snapshots {
+		if snapshot.Seq != job.SnapshotSeq || snapshot.Hash != job.SnapshotHash {
+			continue
+		}
+		switch snapshot.Freshness {
+		case store.BacklogInputsCurrent:
+			return "", nil
+		case store.BacklogInputsChanged:
+			return "输入已变化，请重新锁定输入、生成草稿并确认 Backlog", nil
+		}
+	}
+	return "判不了：无法核对锁定快照与当前输入，请检查前置条件", nil
+}
+
 func (s *Server) lockBacklogInputs(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	if err := s.requireSignedRole(r, c.Role, ActBacklogLock); err != nil {
 		return err

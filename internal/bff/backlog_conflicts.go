@@ -121,11 +121,11 @@ func (s *Server) answerBacklogConflict(w http.ResponseWriter, r *http.Request, c
 func (s *Server) backlogBlockingConflicts(r *http.Request, unitID string, it store.Item) ([]domain.BacklogConflict, error) {
 	// 不属于任何注册单元的账本（历史环境）没有 Backlog 记录可查，按「没有待确认项」处理：
 	// 拦执行是附加条件，不能因为查不到记录就把执行整个挡成 404。
-	project, units, facts, ok := s.backlogUnitFacts(r, unitID)
-	if !ok {
-		return nil, nil
+	unit, units, facts, err := s.backlogUnitFacts(r, unitID)
+	if err != nil || unit.ID == "" {
+		return nil, err
 	}
-	jobs, err := store.ProjectBacklogGenerations(project, unitID, unitsLog, units, facts)
+	jobs, err := store.ProjectBacklogGenerations(unit.Proj, unitID, unitsLog, units, facts)
 	if err != nil {
 		return nil, err
 	}
@@ -159,26 +159,26 @@ func (s *Server) backlogBlockingConflicts(r *http.Request, unitID string, it sto
 
 // backlogUnitFacts 直接按单元 id 取账本事实：发起执行只看这一路的输入，
 // 不必再走「项目/单元」路径参数（run 的路径里本来就没有 project）。
-func (s *Server) backlogUnitFacts(r *http.Request, unitID string) (string, []store.Fact, []store.Fact, bool) {
+func (s *Server) backlogUnitFacts(r *http.Request, unitID string) (store.Unit, []store.Fact, []store.Fact, error) {
 	registry, err := s.Log.Load(r.Context(), unitsLog)
 	if err != nil {
-		return "", nil, nil, false
+		return store.Unit{}, nil, nil, err
 	}
 	units, err := store.ProjectUnits(registry)
 	if err != nil {
-		return "", nil, nil, false
+		return store.Unit{}, nil, nil, err
 	}
 	i := slices.IndexFunc(units.Units, func(unit store.Unit) bool { return unit.ID == unitID })
 	if i < 0 {
-		return "", nil, nil, false
+		return store.Unit{}, nil, nil, nil
 	}
 	facts := registry
 	if unitID != unitsLog {
 		if facts, err = s.Log.Load(r.Context(), unitID); err != nil {
-			return "", nil, nil, false
+			return store.Unit{}, nil, nil, err
 		}
 	}
-	return units.Units[i].Proj, registry, facts, true
+	return units.Units[i], registry, facts, nil
 }
 
 // conflictTouches 判断这条待确认项是否落在工作项声明的验收口径上：
