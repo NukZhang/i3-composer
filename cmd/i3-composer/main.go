@@ -23,10 +23,13 @@ import (
 	"syscall"
 	"time"
 
+	workflowapi "github.com/dapr/durabletask-go/api"
 	"github.com/dapr/durabletask-go/client"
 	"github.com/dapr/durabletask-go/workflow"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 
 	"github.com/zhangkun/i3-composer/internal/artifacts"
 	"github.com/zhangkun/i3-composer/internal/bff"
@@ -146,8 +149,7 @@ func run() error {
 		return store.New(dc, stateSt, prefix)
 	}
 
-	// 与 sidecar 建一条 gRPC 连接，用于注册并运行 workflow worker。
-	// 这条连接只承载 work-item stream，业务 API 全走上面的 HTTP。
+	// worker 和需要强制实例号唯一的调度共享这条 sidecar gRPC 连接。
 	conn, err := grpc.NewClient(grpcEnd,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 	)
@@ -160,6 +162,17 @@ func run() error {
 	// 启动自检直接用底层 client：探针要「发起 + 等结束 + 看终态」三步，
 	// 这正是它在 gRPC 上做的事。
 	probe := client.NewTaskHubGrpcClient(conn, nil)
+	srv.StartBacklog = func(ctx context.Context, name string, in wf.BacklogGenerationInput) error {
+		_, err := probe.ScheduleNewWorkflow(ctx, name,
+			workflowapi.WithInstanceID(workflowapi.InstanceID(in.Request.ID)),
+			workflowapi.WithInput(in),
+			workflowapi.WithEnforceUniqueInstanceID(),
+		)
+		if status.Code(err) == codes.AlreadyExists {
+			return dapr.ErrConflict
+		}
+		return err
+	}
 	registry := workflow.NewRegistry()
 	// 执行侧：真生成制品、真跑测试、真构建、真部署。
 	// 以前这里是 mockBuilder——digest 是树摘要拼的，测试条数是编的，
@@ -172,12 +185,15 @@ func run() error {
 		exec.Store = artifacts.New(artDir)
 	}
 	exec.LogFor = logFor
+	// 工作流接单后可能从现有实例恢复，因此先接好锁定原件使用的制品库。
+	srv.Pipe = exec
 	acts := &wf.Activities{D: wf.Deps{
-		Log:         log,
-		GenSpecCode: specgen.Files,
-		Pub:         publisher{dc: dc, pubsub: pubsub},
-		Exec:        exec,
-		LogFor:      logFor,
+		Log:            log,
+		GenSpecCode:    specgen.Files,
+		BacklogSources: srv.BacklogGenerationSources,
+		Pub:            publisher{dc: dc, pubsub: pubsub},
+		Exec:           exec,
+		LogFor:         logFor,
 	}}
 	if err := wf.RegisterAs(registry, acts, wfName); err != nil {
 		return fmt.Errorf("注册 workflow 失败：%w", err)
@@ -226,9 +242,6 @@ func run() error {
 			slog.Warn("种子数据写入失败", "err", err)
 		}
 	}
-	// 发布批次的部署与回滚都用执行侧同一套东西：构建产物在哪、进程归谁收，
-	// 不能有两份实现。
-	srv.Pipe = exec
 	// 启动就把 pubsub 投递地址核对一遍：sidecar 只往它的 app-port 投事件，
 	// 本实例监听别的端口时工作流照跑、事件一条也收不到，验收里极难看出原因。
 	if srv.Pubsub == nil {

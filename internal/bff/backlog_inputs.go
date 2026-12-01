@@ -243,30 +243,42 @@ func (s *Server) readBacklogSnapshotInput(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	var brd *store.BRDView
-	var pbc *store.View
-	if kind == backlogBRDKind {
-		brd, err = store.ProjectBRD(store.UpTo(scope.registryFacts, pin.SourceSeq), scope.unit.Proj)
-	} else {
-		pbc, err = store.ProjectAsOf(scope.unit.ID, scope.unitFacts, pin.SourceSeq)
-	}
+	content, err := s.backlogPinnedSource(scope, pin)
 	if err != nil {
-		return err
-	}
-	row, content := s.backlogInput(scope, brd, pbc, kind)
-	if row.Status != store.BacklogInputReady || row.BacklogInputPin != pin {
-		reason := row.Reason
-		if reason == "" {
-			reason = "原件与锁定的来源或哈希不一致"
+		if errors.Is(err, store.ErrSnapshotChanged) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			return nil
 		}
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "无法核实快照原件：" + reason})
-		return nil
+		return err
 	}
 	writeJSON(w, http.StatusOK, struct {
 		store.BacklogInputPin
 		Text string `json:"text"`
 	}{pin, content})
 	return nil
+}
+
+func (s *Server) backlogPinnedSource(scope backlogScope, pin store.BacklogInputPin) (string, error) {
+	var brd *store.BRDView
+	var pbc *store.View
+	var err error
+	if pin.Kind == backlogBRDKind {
+		brd, err = store.ProjectBRD(store.UpTo(scope.registryFacts, pin.SourceSeq), scope.unit.Proj)
+	} else {
+		pbc, err = store.ProjectAsOf(scope.unit.ID, scope.unitFacts, pin.SourceSeq)
+	}
+	if err != nil {
+		return "", err
+	}
+	row, content := s.backlogInput(scope, brd, pbc, pin.Kind)
+	if row.Status != store.BacklogInputReady || row.BacklogInputPin != pin {
+		reason := row.Reason
+		if reason == "" {
+			reason = "原件与锁定的来源或哈希不一致"
+		}
+		return "", fmt.Errorf("%w：无法核实快照原件：%s", store.ErrSnapshotChanged, reason)
+	}
+	return content, nil
 }
 
 func (s *Server) backlogInput(scope backlogScope, brd *store.BRDView, pbc *store.View, kind string) (store.BacklogInput, string) {
