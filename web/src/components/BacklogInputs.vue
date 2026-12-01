@@ -183,7 +183,7 @@ async function readOriginal(snapshot, pin) {
       </div>
     </template>
   </section>
-  <slot :snapshot="generationSnapshot" />
+  <slot :snapshot="generationSnapshot" :snapshots="data?.snapshots || []" />
 </template>
 
 <style scoped>

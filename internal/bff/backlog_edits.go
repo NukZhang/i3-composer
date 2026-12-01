@@ -79,6 +79,14 @@ func (s *Server) confirmBacklogGeneration(w http.ResponseWriter, r *http.Request
 	draft := job.Current
 	draft.BacklogChecks = s.backlogChecksWithManualReasons(r, *job, draft.BacklogChecks)
 	check := domain.CheckBacklogConfirmation(draft, func(role string) bool { return Role(role).Valid() }, nil, answers)
+	inputIssue, err := s.backlogGenerationInputIssue(scope, *job)
+	if err != nil {
+		return err
+	}
+	if inputIssue != "" {
+		check.Eligible = false
+		check.Issues = append(check.Issues, domain.BacklogEditIssue{Category: "inputs", ID: job.ID, Reason: inputIssue})
+	}
 	if !check.Eligible {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"id": job.ID, "revision": job.Revision, "state": "blocked",
@@ -88,10 +96,21 @@ func (s *Server) confirmBacklogGeneration(w http.ResponseWriter, r *http.Request
 		})
 		return nil
 	}
+	// 同一次确认必须使用读入时的草稿和输入。并发替换制品后，让用户重新核对。
+	condition := store.AppendCondition{
+		AfterSeq: len(scope.unitFacts),
+		Guard:    &store.AppendGuard{Ledger: unitsLog, AfterSeq: len(scope.registryFacts), ProofType: store.FactBacklogGenerationGuard},
+	}
 	confirmed, err := s.Log.ConfirmBacklogGeneration(r.Context(), unitsLog, job.BacklogGenerationRequest,
-		domain.BacklogConfirmedSnapshot{Seq: job.SnapshotSeq, Hash: job.SnapshotHash}, c.Role.String())
+		domain.BacklogConfirmedSnapshot{Seq: job.SnapshotSeq, Hash: job.SnapshotHash}, c.Role.String(), condition)
 	switch {
 	case err == nil:
+	case errors.Is(err, store.ErrSnapshotChanged):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "输入或草稿已变化，请刷新并重新核对"})
+		return nil
+	case errors.Is(err, store.ErrGuardCommitUnknown):
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "暂时无法确认是否已记录，请刷新核对结果"})
+		return nil
 	case isEditError(err):
 		writeEditError(w, err)
 		return nil
@@ -163,11 +182,11 @@ func (s *Server) writeBacklogEditView(w http.ResponseWriter, r *http.Request, jo
 // 判据只覆盖生成记录投影里的最新一版：旧版本的修订不会被当成当前执行口径。
 // 账本里没有任何 Backlog 生成记录时（历史环境）不拦——那不是「未确认」，是「没有 Backlog」。
 func (s *Server) backlogUnconfirmed(r *http.Request, unitID string, it store.Item) ([]string, error) {
-	project, units, facts, ok := s.backlogUnitFacts(r, unitID)
-	if !ok {
-		return nil, nil
+	unit, units, facts, err := s.backlogUnitFacts(r, unitID)
+	if err != nil || unit.ID == "" {
+		return nil, err
 	}
-	jobs, err := store.ProjectBacklogGenerations(project, unitID, unitsLog, units, facts)
+	jobs, err := store.ProjectBacklogGenerations(unit.Proj, unitID, unitsLog, units, facts)
 	if err != nil {
 		return nil, err
 	}
@@ -176,12 +195,23 @@ func (s *Server) backlogUnconfirmed(r *http.Request, unitID string, it store.Ite
 		return nil, nil
 	}
 	job := jobs[i]
+	scope := backlogScope{registryFacts: units, unitFacts: facts}
+	if err := scope.useRegistration(unit); err != nil {
+		return nil, err
+	}
+	if issue, err := s.backlogGenerationInputIssue(scope, job); err != nil {
+		return nil, err
+	} else if issue != "" {
+		return []string{issue}, nil
+	}
 	answers, err := backlogAnswersIn(facts)
 	if err != nil {
 		return nil, err
 	}
 	if domain.ConfirmedEdition(job.Revision, job.Confirmed) {
-		check := domain.CheckBacklogConfirmation(job.Current, func(role string) bool { return Role(role).Valid() },
+		draft := job.Current
+		draft.BacklogChecks = s.backlogChecksWithManualReasons(r, job, draft.BacklogChecks)
+		check := domain.CheckBacklogConfirmation(draft, func(role string) bool { return Role(role).Valid() },
 			nil, answers)
 		if check.Eligible {
 			return nil, nil

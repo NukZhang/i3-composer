@@ -71,35 +71,27 @@ func (s *Store) EditBacklogGeneration(ctx context.Context, registryLog string, r
 // ConfirmBacklogGeneration 确认当前版本：锁住草稿与输入快照。
 // 确认也要 CAS：确认的必须是读取时看到的那一版草稿，期间有人保存了修订就得重新确认。
 func (s *Store) ConfirmBacklogGeneration(ctx context.Context, registryLog string, request BacklogGenerationRequest,
-	snapshot domain.BacklogConfirmedSnapshot, actor string) (BacklogGeneration, error) {
-	for range 6 {
-		registry, err := s.Load(ctx, registryLog)
-		if err != nil {
-			return BacklogGeneration{}, err
-		}
-		job, cursor, err := s.loadBacklogGeneration(ctx, registryLog, request)
-		if err != nil {
-			return BacklogGeneration{}, err
-		}
-		if job.Status != BacklogGenerationGenerated {
-			return job, fmt.Errorf("%w：这次生成还没有可确认的草稿", ErrEditNotReady)
-		}
-		fact, err := s.Append(ctx, request.UnitID, FactBacklogGenerationConfirmed, actor,
-			backlogGenerationConfirmRecord{ID: request.ID, Snapshot: snapshot},
-			AppendCondition{AfterSeq: cursor, Guard: &AppendGuard{Ledger: registryLog, AfterSeq: len(registry), ProofType: FactBacklogGenerationGuard}})
-		if errors.Is(err, ErrSnapshotChanged) || errors.Is(err, ErrGuardCommitUnknown) {
-			continue
-		}
-		if err != nil {
-			return BacklogGeneration{}, err
-		}
-		draft := job.Current
-		job.Confirmed, job.ConfirmedDraft = fact.Seq, &draft
-		job.ConfirmedBy, job.ConfirmedAt = fact.Actor, fact.At
-		job.ConfirmedSnapshot = &snapshot
-		return job, nil
+	snapshot domain.BacklogConfirmedSnapshot, actor string, condition AppendCondition) (BacklogGeneration, error) {
+	job, cursor, err := s.loadBacklogGeneration(ctx, registryLog, request)
+	if err != nil {
+		return BacklogGeneration{}, err
 	}
-	return BacklogGeneration{}, ErrAppendBusy
+	if cursor != condition.AfterSeq {
+		return BacklogGeneration{}, ErrSnapshotChanged
+	}
+	if job.Status != BacklogGenerationGenerated {
+		return job, fmt.Errorf("%w：这次生成还没有可确认的草稿", ErrEditNotReady)
+	}
+	fact, err := s.Append(ctx, request.UnitID, FactBacklogGenerationConfirmed, actor,
+		backlogGenerationConfirmRecord{ID: request.ID, Snapshot: snapshot}, condition)
+	if err != nil {
+		return BacklogGeneration{}, err
+	}
+	draft := job.Current
+	job.Confirmed, job.ConfirmedDraft = fact.Seq, &draft
+	job.ConfirmedBy, job.ConfirmedAt = fact.Actor, fact.At
+	job.ConfirmedSnapshot = &snapshot
+	return job, nil
 }
 
 // ErrEditNotReady 表示生成记录还没有草稿或已经失败：修订与确认都无从谈起。

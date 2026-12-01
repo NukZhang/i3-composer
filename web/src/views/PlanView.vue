@@ -370,8 +370,8 @@ async function addAnnotationRound() {
   </template>
 
   <BacklogInputs v-else-if="showBacklogInputs" :key="unit.id + '/' + unit.registrySeq" :project-id="unit.proj" :unit-id="unit.id">
-    <template #default="{ snapshot }">
-      <BacklogGenerations :project-id="unit.proj" :unit-id="unit.id" :snapshot="snapshot" />
+    <template #default="{ snapshot, snapshots }">
+      <BacklogGenerations :project-id="unit.proj" :unit-id="unit.id" :snapshot="snapshot" :snapshots="snapshots" />
     </template>
   </BacklogInputs>
 
