@@ -169,15 +169,23 @@ type AnnoPreview struct {
 
 // PrototypeImport 的来源取自事实信封，重复导入同一摘要仍各有自己的 seq。
 type PrototypeImport struct {
-	Seq       int    `json:"seq,omitempty"`
-	Digest    string `json:"digest"`
-	FileName  string `json:"fileName"`
-	MediaType string `json:"mediaType"`
-	Size      int64  `json:"size"`
-	Width     int    `json:"width,omitempty"`
-	Height    int    `json:"height,omitempty"`
-	By        string `json:"by,omitempty"`
-	At        string `json:"at,omitempty"`
+	Seq             int    `json:"seq,omitempty"`
+	Digest          string `json:"digest"`
+	FileName        string `json:"fileName"`
+	MediaType       string `json:"mediaType"`
+	Size            int64  `json:"size"`
+	Width           int    `json:"width,omitempty"`
+	Height          int    `json:"height,omitempty"`
+	By              string `json:"by,omitempty"`
+	At              string `json:"at,omitempty"`
+	DeliveryVersion string `json:"deliveryVersion,omitempty"`
+	ProjectID       string `json:"projectId,omitempty"`
+}
+
+// PrototypeDeliveryDraft 让制品版本和原件共用同一事实序号。
+type PrototypeDeliveryDraft struct {
+	domain.Version
+	Original *PrototypeImport `json:"prototypeOriginal,omitempty"`
 }
 
 // Step 是执行链路的一步。
@@ -370,12 +378,21 @@ func apply(v *View, f Fact) error {
 		v.Name = p.Name
 
 	case FactArtifactDrafted, FactArtifactAccepted:
-		var ver domain.Version
-		if err := dec(&ver); err != nil {
+		var payload PrototypeDeliveryDraft
+		if err := dec(&payload); err != nil {
 			return err
 		}
+		ver := payload.Version
 		if ver.T == "" {
 			return fmt.Errorf("artifact 事缺少制品类型")
+		}
+		if payload.Original != nil {
+			original := *payload.Original
+			if ver.T != domain.Proto || ver.PrototypeImportSeq != f.Seq || original.DeliveryVersion != ver.V {
+				return fmt.Errorf("交付原型的原件与草稿关联不一致")
+			}
+			original.Seq, original.By, original.At = f.Seq, f.Actor, f.At
+			v.ProtoImports = append(v.ProtoImports, original)
 		}
 		// 同制品若已有草稿，草稿被新版本取代（superseded），不删。
 		arr := v.Versions[ver.T]

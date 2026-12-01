@@ -25,6 +25,8 @@ const stale = computed(() => staleList(versions.value).find((x) => x.t === 'prot
     :imports="state?.protoImports || []"
     :annotations="state?.annos || []"
     :can-write="S.acts.includes('acceptProto')"
+    :can-upload-delivery="kind === 'pbc'"
+    :preferred-seq="proto.prototypeImportSeq"
   >
     <template #header="{ showDraw, canDraw, drawing, toggleDrawing }">
       <PageHeader
@@ -59,7 +61,7 @@ const stale = computed(() => staleList(versions.value).find((x) => x.t === 'prot
       <div class="ch"><span v-html="icon('git')" /><h3>原型版本线</h3></div>
       <div v-for="x in (versions.proto || []).slice().reverse()" :key="x.v" class="row" style="padding: 4px 0; border-bottom: 1px solid var(--line-e); font-size: 11.5px">
         <span class="mono" style="color: var(--purple); width: 52px">{{ x.v }}</span>
-        <span class="tag" :class="x.st === 'draft' ? 't-warn' : 't-ok'" style="font-size: 9px">{{ x.st === 'draft' ? '草稿' : '已接受' }}</span>
+        <span class="tag" :class="{ 't-warn': x.st === 'draft', 't-ok': x.st === 'accepted' }" style="font-size: 9px">{{ { draft: '草稿', accepted: '已接受', superseded: '已替代' }[x.st] || x.st }}</span>
         <span class="muted" style="flex: 1">{{ x.note || '' }}</span>
         <span class="small muted">{{ x.by }} · {{ x.at }}</span>
       </div>
