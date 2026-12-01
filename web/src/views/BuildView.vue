@@ -470,6 +470,7 @@ const acMap = computed(() => {
     <div v-if="approvedDesign" class="card row wrap" style="gap: 8px">
       <strong>已保存源码的批准设计</strong>
       <span class="small muted">{{ approvedDesign.itemId }} · 第 {{ approvedDesign.round }} 轮 · 修订 {{ approvedDesign.revision }} · 提交 {{ approvedDesign.commit }}</span>
+      <span v-if="approvedDesign.coding?.session" class="tag t-info">DSH · {{ approvedDesign.coding.model }}</span>
       <button type="button" class="btn small" @click="openApprovedDesign">查看批准设计</button>
     </div>
     <div class="ws" :class="{ clean: !dirty }">

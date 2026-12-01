@@ -76,6 +76,34 @@ func (s *Store) Put(b []byte) (string, int64, error) {
 	return d, int64(len(b)), nil
 }
 
+// PutIsolated 给制品摘要标记运行边界。先写标记，发布字节后本机部署入口才能读到制品。
+func (s *Store) PutIsolated(b []byte) (string, int64, error) {
+	dir := filepath.Join(s.root, "isolated")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", 0, err
+	}
+	name := strings.TrimPrefix(DigestOf(b), "sha256:")
+	if err := os.WriteFile(filepath.Join(dir, name), nil, 0o644); err != nil {
+		return "", 0, err
+	}
+	return s.Put(b)
+}
+
+func (s *Store) RequiresIsolatedRuntime(digest string) (bool, error) {
+	name, ok := strings.CutPrefix(digest, "sha256:")
+	if !ok || len(name) != 64 {
+		return false, nil
+	}
+	if _, err := hex.DecodeString(name); err != nil {
+		return false, nil
+	}
+	_, err := os.Stat(filepath.Join(s.root, "isolated", name))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 var ErrDigestMismatch = errors.New("产物内容与 digest 不符")
 
 // Get 按 digest 取回产物，并核对内容确实对得上这个 digest。

@@ -11,6 +11,7 @@ import (
 )
 
 const (
+	DSHCodingEngine   = "dsh-debian"
 	SpecDraft         = "draft"
 	SpecClarification = "clarification"
 	SpecReview        = "review"
@@ -63,6 +64,21 @@ type SpecDocuments struct {
 	Tasks     string `json:"tasks,omitempty"`
 }
 
+// CodingRun 固定批准后的执行器与输入摘要，后续工具结果只补在这一轮。
+type CodingRun struct {
+	Engine    string `json:"engine"`
+	DesignSHA string `json:"designSha"`
+	Model     string `json:"model,omitempty"`
+	Version   string `json:"version,omitempty"`
+	Session   string `json:"session,omitempty"`
+	Sandbox   string `json:"sandbox,omitempty"`
+}
+
+func (d SpecDocuments) Digest() string {
+	data, _ := json.Marshal(d)
+	return fmt.Sprintf("sha256:%x", sha256.Sum256(data))
+}
+
 type SpecTrace struct {
 	ID             string `json:"id"`
 	Task           string `json:"task"`
@@ -92,6 +108,7 @@ type SpecDelivery struct {
 	Instance         string         `json:"instance,omitempty"`
 	ApprovedBy       string         `json:"approvedBy,omitempty"`
 	ApprovedRevision int            `json:"approvedRevision,omitempty"`
+	Coding           *CodingRun     `json:"coding,omitempty"`
 	SpecSHA          string         `json:"specSha,omitempty"`
 	PlanSHA          string         `json:"planSha,omitempty"`
 	Tree             Tree           `json:"tree,omitempty"`

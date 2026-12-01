@@ -26,16 +26,18 @@ type Gate struct {
 
 // Commit 是一个原子提交：整棵树落一个版本号，全落或全不落。
 type Commit struct {
-	No        string         `json:"no"`
-	Tree      Tree           `json:"tree"`
-	By        string         `json:"by"`
-	At        string         `json:"at"`
-	Msg       string         `json:"msg"`
-	Type      string         `json:"type"`
-	Digest    string         `json:"digest,omitempty"` // 构建产物 sha256；空表示尚未构建
-	TreeSHA   string         `json:"treeSha"`
-	Tag       string         `json:"tag,omitempty"`
-	Execution *ExecutionPlan `json:"execution,omitempty"`
+	No           string         `json:"no"`
+	Tree         Tree           `json:"tree"`
+	By           string         `json:"by"`
+	At           string         `json:"at"`
+	Msg          string         `json:"msg"`
+	Type         string         `json:"type"`
+	Digest       string         `json:"digest,omitempty"` // 构建产物 sha256；空表示尚未构建
+	TreeSHA      string         `json:"treeSha"`
+	Tag          string         `json:"tag,omitempty"`
+	Execution    *ExecutionPlan `json:"execution,omitempty"`
+	Isolated     bool           `json:"isolated,omitempty"`
+	BuildSandbox string         `json:"buildSandbox,omitempty"`
 }
 
 // TreeSHA 计算树摘要。必须是确定性的：key 排序后再哈希，不能依赖 map 迭代序。

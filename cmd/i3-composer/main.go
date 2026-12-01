@@ -35,6 +35,7 @@ import (
 	"github.com/zhangkun/i3-composer/internal/bff"
 	"github.com/zhangkun/i3-composer/internal/dapr"
 	"github.com/zhangkun/i3-composer/internal/domain"
+	"github.com/zhangkun/i3-composer/internal/dshrunner"
 	"github.com/zhangkun/i3-composer/internal/pipeline"
 	"github.com/zhangkun/i3-composer/internal/seed"
 	"github.com/zhangkun/i3-composer/internal/specgen"
@@ -185,12 +186,21 @@ func run() error {
 		exec.Store = artifacts.New(artDir)
 	}
 	exec.LogFor = logFor
-	// 工作流接单后可能从现有实例恢复，因此先接好锁定原件使用的制品库。
+	// 工作流恢复前需要锁定原件与 DSH 制品共用的仓库。
 	srv.Pipe = exec
+	var coding wf.CodingExecutor
+	if runner := os.Getenv("I3_DSH_RUNNER_URL"); runner != "" {
+		coding, err = dshrunner.NewClient(runner, os.Getenv("I3_DSH_RUNNER_TOKEN"), exec.Store)
+		if err != nil {
+			return fmt.Errorf("初始化 DSH 执行器：%w", err)
+		}
+	}
+	srv.SpecCoding = coding != nil
 	acts := &wf.Activities{D: wf.Deps{
 		Log:            log,
 		GenSpecCode:    specgen.Files,
 		BacklogSources: srv.BacklogGenerationSources,
+		Coding:         coding,
 		Pub:            publisher{dc: dc, pubsub: pubsub},
 		Exec:           exec,
 		LogFor:         logFor,

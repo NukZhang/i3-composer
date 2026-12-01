@@ -305,6 +305,15 @@ func (p *Pipeline) Build(ctx context.Context, pbc, commit string, kind domain.Un
 //
 // 没有可执行产物（Agent 定义）时如实说「没有独立进程」，不编一个 URL。
 func (p *Pipeline) Deploy(ctx context.Context, pbc, env, commit, digest string, binary bool, execution ...*domain.ExecutionPlan) (wf.DeployResult, error) {
+	if binary {
+		isolated, err := p.Store.RequiresIsolatedRuntime(digest)
+		if err != nil {
+			return wf.DeployResult{}, err
+		}
+		if isolated {
+			return wf.DeployResult{}, fmt.Errorf("此制品需要独立运行环境，当前本机进程部署不支持")
+		}
+	}
 	if len(execution) != 0 && execution[0] != nil {
 		if !binary {
 			return wf.DeployResult{}, fmt.Errorf("TypeScript 提交缺少可部署产物")

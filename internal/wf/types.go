@@ -94,10 +94,11 @@ type StepResult struct {
 
 // BuildOut 是构建产物。
 type BuildOut struct {
-	Digest string `json:"digest"` // 内容寻址：sha256:<hex>
-	Size   int64  `json:"size"`   // 字节数
-	Binary bool   `json:"binary"` // 是否产出了可独立部署的进程制品（保留历史字段名）
-	Detail string `json:"detail,omitempty"`
+	Digest  string `json:"digest"` // 内容寻址：sha256:<hex>
+	Size    int64  `json:"size"`   // 字节数
+	Binary  bool   `json:"binary"` // 是否产出了可独立部署的进程制品（保留历史字段名）
+	Detail  string `json:"detail,omitempty"`
+	Sandbox string `json:"sandbox,omitempty"`
 }
 
 // TestOut 是测试的真实结果。
@@ -108,6 +109,7 @@ type TestOut struct {
 	Passed   []string `json:"passed,omitempty"`
 	Scope    string   `json:"scope,omitempty"`
 	Output   string   `json:"output,omitempty"`
+	Sandbox  string   `json:"sandbox,omitempty"`
 }
 
 // DeployResult 是部署的真实结果。

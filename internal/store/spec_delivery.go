@@ -25,6 +25,7 @@ type SpecCommit struct {
 	Structure    *domain.StructureCheck `json:"structure,omitempty"`
 	BaseCommit   string                 `json:"baseCommit,omitempty"`
 	CodeChange   *domain.CodeChange     `json:"codeChange,omitempty"`
+	Coding       *domain.CodingRun      `json:"coding,omitempty"`
 }
 
 func (v *View) SpecBase(commit string) (domain.SpecDelivery, bool) {
@@ -187,4 +188,19 @@ func SpecDeliveryHistory(facts []Fact, itemID string) ([]domain.SpecDelivery, er
 		}
 	}
 	return out, nil
+}
+
+// RequiresIsolatedGo 固定已由 DSH 接管的源码执行边界。后续手工补丁和文档提交仍可能包含模型写出的代码。
+func (v *View) RequiresIsolatedGo() bool {
+	for _, commit := range v.Commits {
+		if commit.Isolated {
+			return true
+		}
+	}
+	for _, code := range v.Versions[domain.Code] {
+		if code.Source == domain.SourceDSHGenerated {
+			return true
+		}
+	}
+	return false
 }
