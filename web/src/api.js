@@ -60,8 +60,8 @@ export const api = {
   backlogInputs: (project, unit) => request(backlogInputsURL(project, unit)),
   lockBacklogInputs: (project, unit, token) =>
     request(backlogInputsURL(project, unit), { method: 'POST', body: JSON.stringify({ token }) }),
-  backlogSnapshotInput: (project, unit, seq, kind) =>
-    request(backlogInputsURL(project, unit) + '/' + encodeURIComponent(seq) + '/' + encodeURIComponent(kind)),
+  backlogSnapshotInput: (project, unit, seq, kind, signal) =>
+    request(backlogInputsURL(project, unit) + '/' + encodeURIComponent(seq) + '/' + encodeURIComponent(kind), { signal }),
   backlogGenerations: (project, unit, signal) => request(backlogGenerationsURL(project, unit), { signal }),
   backlogGeneration: (project, unit, id, signal) =>
     request(backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(id), { signal }),
