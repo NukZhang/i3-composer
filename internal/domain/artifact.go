@@ -73,6 +73,8 @@ type Version struct {
 	// 它们随版本一起进日志，所以「保存草稿」是一件真实的事，不是前端内存。
 	MD    string            `json:"md,omitempty"`
 	Files map[string]string `json:"files,omitempty"`
+	// File 是这一版正文的来源文件名（手动上传才有）。没有它的版本是编辑出来的。
+	File string `json:"file,omitempty"`
 }
 
 // Tree 是一棵制品树的快照：制品 → 版本号。

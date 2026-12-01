@@ -28,6 +28,13 @@ const text = ref('');
 const note = ref('');
 const dirty = ref(false);
 
+// 版本线里点开的旧版本：非空时编辑器切到「阅读」状态（只读），
+// 正文单独按版本取——版本列表不该为了看一版把整条版本线的正文都搬过来。
+const reading = ref('');
+const readText = ref('');
+const readMeta = ref(null);
+const uploadInput = ref(null);
+
 watch(
   () => [S.editArt, S.pbcId, latest(versions.value, S.editArt) && latest(versions.value, S.editArt).v],
   () => {
@@ -35,6 +42,7 @@ watch(
     text.value = (l && l.md) || '';
     note.value = '';
     dirty.value = false;
+    backToLatest();
   },
   { immediate: true },
 );
@@ -56,6 +64,48 @@ async function saveDraft() {
     toast(e.message, 'err');
   }
   await refresh();
+}
+
+// 上传 .md 原件：落成一条新的草稿版本，来源记「手动上传」。
+// 成功后统一走 refresh，界面看到的版本线就是账本，不在本地拼一版。
+function pickUpload() {
+  uploadInput.value?.click();
+}
+
+async function onUpload(e) {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = ''; // 选同一个文件两次也要能触发 change
+  if (!file) return;
+  try {
+    const j = await api.uploadArtifact(S.pbcId, S.editArt, file, S.projId);
+    toast('已上传 ' + j.file + '，生成草稿 ' + j.version, 'ok');
+  } catch (err) {
+    toast(err.message, 'err');
+  }
+  await refresh();
+}
+
+async function openVersion(v) {
+  if (!v || v === latestArt.value.v) {
+    backToLatest();
+    return;
+  }
+  try {
+    const j = await api.artifactVersions(S.pbcId, S.editArt, v);
+    const row = (j.versions || [])[0];
+    if (!row) throw new Error('账本里读不到 ' + v);
+    reading.value = v;
+    readText.value = row.md || '';
+    readMeta.value = row;
+  } catch (err) {
+    toast(err.message, 'err');
+  }
+}
+
+function backToLatest() {
+  reading.value = '';
+  readText.value = '';
+  readMeta.value = null;
 }
 
 function openArt(t) {
@@ -297,35 +347,62 @@ async function addAnnotationRound() {
         <span class="tag" :class="dirty ? 't-warn' : latestArt.st === 'draft' ? 't-warn' : 't-ok'">
           {{ latestArt.v || '—' }} {{ latestArt.st === 'draft' ? '草稿' : '已接受' }}
         </span>
-        <button class="btn small primary" style="margin-left: 8px" @click="saveDraft">保存草稿</button>
+        <!-- 上传只对 PRD / AD / AT 开放：原型走导入，Backlog 由 AT 生成。 -->
+        <input
+          ref="uploadInput"
+          type="file"
+          accept=".md,.markdown,text/markdown"
+          style="display: none"
+          @change="onUpload"
+        />
+        <button v-if="S.editArt !== 'backlog'" class="btn small" style="margin-left: 8px" @click="pickUpload"><span v-html="icon('plus', 11)" /> 上传 .md</button>
+        <button class="btn small primary" style="margin-left: 8px" :disabled="!!reading" @click="saveDraft">保存草稿</button>
       </div>
       <div class="dc">
         <div class="dc-main">
           <div class="dc-top">
             <div class="dc-crumb"><span v-html="icon('box', 11)" /> <b>{{ unit.name }}</b> <span style="color: var(--tx-13)">/</span> <b>{{ ART[S.editArt].n }}</b></div>
+            <span v-if="reading" class="tag t-gray" style="margin-left: 8px">阅读 {{ reading }}</span>
             <span class="spacer" style="flex: 1" />
-            <span class="small muted">{{ text.length }} 字</span>
-            <span v-if="dirty" class="tag t-warn" style="margin-left: 8px">未保存</span>
+            <span class="small muted">{{ (reading ? readText : text).length }} 字</span>
+            <span v-if="dirty && !reading" class="tag t-warn" style="margin-left: 8px">未保存</span>
           </div>
           <div class="dc-scroll" style="cursor: auto">
             <div class="dc-paper">
               <div class="dc-meta">
-                <span>{{ latestArt.v }}</span><span style="color: var(--tx-13)">·</span>
-                <span>{{ latestArt.by || '—' }}</span><span style="color: var(--tx-13)">·</span>
-                <span>{{ latestArt.at || '—' }}</span>
+                <template v-if="reading && readMeta">
+                  <span>{{ readMeta.v }}</span><span style="color: var(--tx-13)">·</span>
+                  <span>{{ readMeta.by || '—' }}</span><span style="color: var(--tx-13)">·</span>
+                  <span>{{ readMeta.at || '—' }}</span><span style="color: var(--tx-13)">·</span>
+                  <span>{{ readMeta.source || '—' }}</span>
+                  <template v-if="readMeta.file"><span style="color: var(--tx-13)">·</span><span>{{ readMeta.file }}</span></template>
+                </template>
+                <template v-else>
+                  <span>{{ latestArt.v }}</span><span style="color: var(--tx-13)">·</span>
+                  <span>{{ latestArt.by || '—' }}</span><span style="color: var(--tx-13)">·</span>
+                  <span>{{ latestArt.at || '—' }}</span>
+                </template>
               </div>
-              <div class="dc-body" v-html="md2html(text)" />
+              <div class="dc-body" v-html="md2html(reading ? readText : text)" />
             </div>
           </div>
-          <div class="ed-bar">
-            <span class="mono small" style="color: var(--info)">{{ S.editArt }}.md</span>
+          <!-- 旧版本只读：要接着改，回到最新版再编辑，而不是在一个历史版本上漂移。 -->
+          <div v-if="reading" class="ed-bar">
+            <span class="mono small" style="color: var(--info)">{{ S.editArt }}.md · {{ reading }}</span>
             <span class="spacer" style="flex: 1" />
-            <input v-model="note" placeholder="保存说明（可选）" style="width: 200px; padding: 4px 8px; font-size: 11px" />
+            <button class="btn small" @click="backToLatest">回到最新{{ latestArt.v || '' }}</button>
           </div>
-          <textarea class="md-edit" spellcheck="false" :value="text" @input="onInput" />
-          <div v-if="S.editArt === 'at'" class="small muted" style="padding: 7px 8px">
-            每条验收用 AT-01 或 AC-01 编号，并写清 Given（前提）、When（操作）、Then（预期）。提交后由 BA 在验证页判定。
-          </div>
+          <template v-else>
+            <div class="ed-bar">
+              <span class="mono small" style="color: var(--info)">{{ S.editArt }}.md</span>
+              <span class="spacer" style="flex: 1" />
+              <input v-model="note" placeholder="保存说明（可选）" style="width: 200px; padding: 4px 8px; font-size: 11px" />
+            </div>
+            <textarea class="md-edit" spellcheck="false" :value="text" @input="onInput" />
+            <div v-if="S.editArt === 'at'" class="small muted" style="padding: 7px 8px">
+              每条验收用 AT-01 或 AC-01 编号，并写清 Given（前提）、When（操作）、Then（预期）。提交后由 BA 在验证页判定。
+            </div>
+          </template>
         </div>
       </div>
       <div class="small muted" style="margin-top: 7px">
@@ -334,18 +411,21 @@ async function addAnnotationRound() {
       </div>
     </div>
     <div class="card">
-      <div class="ch"><span v-html="icon('git')" /><h3>{{ ART[S.editArt].n }} 版本线</h3><span class="spacer" /><span class="small muted">{{ (versions[S.editArt] || []).length }} 版</span></div>
+      <div class="ch"><span v-html="icon('git')" /><h3>{{ ART[S.editArt].n }} 版本线</h3><span class="spacer" /><span class="small muted">{{ (versions[S.editArt] || []).length }} 版 · 点任意版本查看</span></div>
       <div
         v-for="x in (versions[S.editArt] || []).slice().reverse()"
         :key="x.v"
-        class="row"
-        style="padding: 5px 0; border-bottom: 1px solid var(--line-e); font-size: 11.5px"
+        class="row vline"
+        :class="{ on: reading === x.v }"
+        style="padding: 5px 0; border-bottom: 1px solid var(--line-e); font-size: 11.5px; cursor: pointer"
+        @click="openVersion(x.v)"
       >
         <span class="mono" style="color: var(--warn); width: 50px">{{ x.v }}</span>
         <span class="tag" :class="x.st === 'draft' ? 't-warn' : x.st === 'superseded' ? 't-gray' : 't-ok'" style="font-size: 9px">
           {{ x.st === 'draft' ? '草稿' : x.st === 'superseded' ? '已被覆盖' : '已接受' }}
         </span>
         <span class="muted" style="flex: 1">{{ x.note || '' }}</span>
+        <span v-if="x.file" class="small muted" style="margin-right: 8px">{{ x.file }}</span>
         <span class="small muted">{{ x.by }} · {{ x.at }}</span>
       </div>
     </div>

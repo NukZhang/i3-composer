@@ -181,6 +181,11 @@ table.tb tr:hover td{background:var(--bg-hover6)}
 .ws-item{display:flex;align-items:center;gap:7px;font-size:11.5px;padding:3px 0;color:var(--tx-4)}
 .ws-item .st{color:var(--err)}
 
+/* 版本线：整行可点，当前读的那一版高亮。#143 */
+.vline{border-radius:6px;transition:.14s}
+.vline:hover{background:var(--bg-btnh2)}
+.vline.on{background:var(--bg-accent-soft)}
+
 /* commit list */
 .clist{max-height:none}
 .citem{padding:9px 10px;border-radius:8px;border:1px solid var(--bg-btnh2);cursor:pointer;margin-bottom:7px;background:var(--bg-panel);transition:.14s}
