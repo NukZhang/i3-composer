@@ -44,12 +44,14 @@ type UnitsView struct {
 
 // BRDVersion 是项目级 BRD 的一次保存。
 type BRDVersion struct {
-	V    string `json:"v"`
-	At   string `json:"at"`
-	By   string `json:"by"`
-	St   string `json:"st"`
-	Note string `json:"note"`
-	Text string `json:"text,omitempty"`
+	V        string `json:"v"`
+	At       string `json:"at"`
+	By       string `json:"by"`
+	St       string `json:"st"`
+	Note     string `json:"note"`
+	Text     string `json:"text,omitempty"`
+	File     string `json:"file,omitempty"`
+	Original string `json:"-"`
 }
 
 // BRDView 是 BRD 的版本线。Text 只在最新一版上返回，避免每次全量。
@@ -139,13 +141,9 @@ func ProjectBRD(facts []Fact, proj string) (*BRDView, error) {
 			continue
 		}
 		var p struct {
-			Proj string `json:"proj"`
-			V    string `json:"v"`
-			At   string `json:"at"`
-			By   string `json:"by"`
-			St   string `json:"st"`
-			Note string `json:"note"`
-			Text string `json:"text"`
+			Proj       string `json:"proj"`
+			TextBase64 []byte `json:"textBase64"`
+			BRDVersion
 		}
 		if err := json.Unmarshal(f.Payload, &p); err != nil {
 			return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
@@ -168,7 +166,15 @@ func ProjectBRD(facts []Fact, proj string) (*BRDView, error) {
 				}
 			}
 		}
-		v.Vers = append(v.Vers, BRDVersion{V: p.V, At: p.At, By: p.By, St: p.St, Note: p.Note, Text: p.Text})
+		if p.TextBase64 != nil {
+			p.Text = string(p.TextBase64)
+			if p.File != "" {
+				// BOM 只从编辑正文移除，下载的原件仍逐字节等于上传内容。
+				p.Original = p.Text
+				p.Text = strings.TrimPrefix(p.Text, "\ufeff")
+			}
+		}
+		v.Vers = append(v.Vers, p.BRDVersion)
 		if p.Text != "" {
 			v.Text = p.Text
 			v.Words = len([]rune(p.Text))

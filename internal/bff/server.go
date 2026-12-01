@@ -128,6 +128,9 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/projects", s.wrap(s.createProject))
 	m.HandleFunc("POST /api/projects/join", s.wrap(s.joinProject))
 	m.HandleFunc("POST /api/projects/{id}/brd", s.wrap(s.startBRD))
+	m.HandleFunc("POST /api/projects/{id}/brd/uploads", s.wrap(s.uploadBRD))
+	m.HandleFunc("GET /api/projects/{id}/brd/versions/{version}", s.wrap(s.brdVersion))
+	m.HandleFunc("GET /api/projects/{id}/brd/versions/{version}/original", s.wrap(s.brdOriginal))
 	m.HandleFunc("POST /api/workspaces", s.wrap(s.createWorkspace))
 	m.HandleFunc("POST /api/workspaces/join", s.wrap(s.joinWorkspace))
 	// v3.2：单元把 tag 打进「发布编排」池；发布是项目级动作，批次只能整批回滚。

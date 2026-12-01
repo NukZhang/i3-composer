@@ -69,15 +69,6 @@ func (s *Server) loadAgents(ctx context.Context) (*store.AgentsView, error) {
 	return store.ProjectAgents(facts)
 }
 
-// loadBRD 读某个项目的 BRD 版本线（v2.7 起 BRD 挂在项目上）。
-func (s *Server) loadBRD(ctx context.Context, proj string) (*store.BRDView, error) {
-	facts, err := s.Log.Load(ctx, unitsLog)
-	if err != nil {
-		return nil, err
-	}
-	return store.ProjectBRD(facts, proj)
-}
-
 // ---------- 视图 ----------
 
 // UnitProgress 是侧栏用的单元摘要：构成 + HEAD + tag。
@@ -452,113 +443,6 @@ func (s *Server) createUnit(w http.ResponseWriter, r *http.Request, c reqCtx) er
 	return nil
 }
 
-// ---------- BRD ----------
-
-// brdProj 取请求里的项目号：?proj=xxx；不传就是种子项目。
-func brdProj(r *http.Request) string {
-	p := strings.TrimSpace(r.URL.Query().Get("proj"))
-	if p == "" {
-		return store.DefaultProject
-	}
-	return p
-}
-
-func (s *Server) brd(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	v, err := s.loadBRD(r.Context(), brdProj(r))
-	if err != nil {
-		return err
-	}
-	writeJSON(w, http.StatusOK, v)
-	return nil
-}
-
-// saveBRD 每次保存都落一个草稿版本，和制品版本线同一规则。
-func (s *Server) saveBRD(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActBrd); err != nil {
-		return err
-	}
-	var in struct {
-		Text string `json:"text"`
-		Note string `json:"note"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512<<10)).Decode(&in); err != nil {
-		return fmt.Errorf("%w：%v", errBadRequest, err)
-	}
-	if strings.TrimSpace(in.Text) == "" {
-		return fmt.Errorf("%w：BRD 不能为空", errBadRequest)
-	}
-	if len([]rune(in.Text)) > 200000 {
-		return fmt.Errorf("%w：BRD 超过 20 万字", errBadRequest)
-	}
-	proj := brdProj(r)
-	note := strings.TrimSpace(in.Note)
-	if note == "" {
-		note = "保存 BRD 草稿"
-	}
-	ver, err := s.appendBRDDraft(r.Context(), proj, c.Role.String(), note, in.Text, false)
-	if err != nil {
-		return err
-	}
-	writeJSON(w, http.StatusCreated, map[string]any{"v": ver, "proj": proj})
-	return nil
-}
-
-func (s *Server) appendBRDDraft(ctx context.Context, proj, by, note, text string, initial bool) (string, error) {
-	for range 8 {
-		facts, err := s.Log.Load(ctx, unitsLog)
-		if err != nil {
-			return "", err
-		}
-		cur, err := store.ProjectBRD(facts, proj)
-		if err != nil {
-			return "", err
-		}
-		if initial && len(cur.Vers) > 0 {
-			return cur.V, nil
-		}
-		ver := nextBRDVersion(cur)
-		// 版本号和初始模板的判断同一次落链，避免迟来的初始化覆盖人工草稿。
-		_, err = s.Log.Append(ctx, unitsLog, store.FactBRDSaved, by, map[string]any{
-			"proj": proj, "v": ver, "at": nowStamp(), "by": by, "st": "draft",
-			"note": note, "text": text,
-		}, store.AppendCondition{AfterSeq: len(facts)})
-		if errors.Is(err, store.ErrSnapshotChanged) {
-			continue
-		}
-		if err != nil {
-			return "", err
-		}
-		s.publish("units", "brd.saved", map[string]any{"v": ver, "proj": proj})
-		return ver, nil
-	}
-	return "", store.ErrAppendBusy
-}
-
-func nextBRDVersion(cur *store.BRDView) string {
-	if len(cur.Vers) == 0 {
-		// 第一版是 0.1，不是 1.1：新项目刚开始写，还没到「能对外」的版本。
-		return "v0.1"
-	}
-	// 0.x 阶段就在 0.x 上递增（0.1 → 0.2）：把 0.1 强行提到 1.2 会假装
-	// 这份 BRD 已经「到 1 了」，评审时会误读成熟度。
-	major, minor := -1, -1
-	for _, v := range cur.Vers {
-		var a, b int
-		if _, err := fmt.Sscanf(v.V, "v%d.%d", &a, &b); err == nil {
-			if a > major || (a == major && b > minor) {
-				major, minor = a, b
-			}
-		}
-	}
-	if major < 0 {
-		return "v0.1"
-	}
-	if major == 0 {
-		return fmt.Sprintf("v0.%d", minor+1)
-	}
-	return fmt.Sprintf("v1.%d", minor+1)
-}
-
 // ---------- Agent ----------
 
 type agentView struct {
@@ -891,8 +775,13 @@ func (s *Server) facts(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	for _, f := range facts {
 		// payload 是这条事实的原文摘要（只留标量，大数组截断，见 factScalars）：
 		// 轨迹站点「点开看原文」要能读到它，否则只剩 seq/actor，看不出这条事实说了什么（#136）。
-		m := map[string]any{"seq": f.Seq, "at": f.At, "type": f.Type, "actor": f.Actor,
-			"payload": factScalars(f.Payload)}
+		payload := factScalars(f.Payload)
+		if f.Type == store.FactBRDSaved {
+			// BRD 正文（包括 Base64 原件）可通过项目版本接口读取。
+			delete(payload, "text")
+			delete(payload, "textBase64")
+		}
+		m := map[string]any{"seq": f.Seq, "at": f.At, "type": f.Type, "actor": f.Actor, "payload": payload}
 		// 试跑事实带上「kb 节点这轮拿到了什么 query」，0 篇时靠它分清
 		// 「没读到输入」和「没召回」——只给类型名，失败详情还得去翻别处（#33）。
 		if f.Type == store.FactAgentTrial {
