@@ -54,20 +54,23 @@ withBacklog({ name: 'edits', prd, at }, async ({
   assert.equal(initial.draft.check.eligible, false);
   assert.ok(initial.draft.check.blocking.includes(conflict.id), JSON.stringify(initial.draft.check));
   assert.ok(initial.draft.check.issues.some(issue => issue.category === 'blocking' && issue.reason.includes(conflict.id)));
-  const create = (title, accept) => request('POST', '/api/items?pbc=' + request.unit, { title, accept, data: ['fee.claim.order'] }, 201);
+  // 建单走 /api/tasks（需求池建 Story，归 BA），run 走 /api/items/{id}/run；
+  // 补验收人/合规背责人，让自有硬项先过硬，拦截只因「未确认 + 阻塞待确认项」。
+  const create = (title, accept) => request('POST', '/api/tasks?pbc=' + request.unit, {
+    title, accept, data: ['fee.claim.order'], acceptBy: 'BA 验收', complyBy: 'SA 合规',
+  }, 201);
+  await role('BA');
   const item = (await create('超期领料冻结', ['当领料单超期 7 天，则领料被冻结（冻结期限）'])).id;
   await role('DA');
-  const rejected = await request('POST', `/api/items/${item}/run?pbc=${request.unit}`, undefined, 400)
-    .then((body) => body, (error) => error);
-  assert.match(rejected.message, /还没有确认/);
-  assert.match(rejected.message, new RegExp(conflict.id));
+  const rejected = await request('POST', `/api/items/${item}/run?pbc=${request.unit}`, undefined, 400);
+  assert.match(rejected.error, /还没有确认/);
+  assert.match(rejected.error, new RegExp(conflict.id));
   await role('PA');
   const ledger = await facts();
   assert.equal(ledger.filter(fact => fact.type === 'item.run.started' && fact.payload && fact.payload.id === item).length, 0);
   pass('未确认的草稿不能发起执行，拒绝逐项点名阻塞待确认项');
 
   // —— 修订并保存：多一条修订事实，当前版本变了，生成结果本身不改写。
-  const editBefore = await facts();
   const edited = await request('POST', generationPrefix + encodeURIComponent(job.id) + '/edits', {
     edit: { stories: { 'US-002': { title: '打印小票', priority: 'P0' } } },
   });
@@ -77,8 +80,9 @@ withBacklog({ name: 'edits', prd, at }, async ({
   assert.equal(story.title, '打印小票');
   assert.equal(story.priority, 'P0');
   const editAfter = await facts();
-  const editFacts = editAfter.slice(editBefore.length).filter(fact => fact.type === 'backlog.generation.edited');
-  assert.equal(editFacts.length, 1, JSON.stringify(editAfter.slice(-3)));
+  // /api/facts 按新到旧返回：不能按「前 N 条」切，直接按类型数这一条修订事实。
+  const editFacts = editAfter.filter(fact => fact.type === 'backlog.generation.edited');
+  assert.equal(editFacts.length, 1, JSON.stringify(editFacts));
   assert.equal(editFacts[0].actor, 'PA');
   const generation = await request('GET', url);
   assert.equal(generation.draft.stories.find(candidate => candidate.id === 'US-002').title, '打印小票');
@@ -99,7 +103,7 @@ withBacklog({ name: 'edits', prd, at }, async ({
   const panel = page.getByRole('region', { name: 'Backlog 草稿生成', exact: true });
   const section = panel.getByTestId('backlog-edits');
   await section.waitFor();
-  await section.getByTestId('backlog-edits-check-blocking').waitFor();
+  await section.getByTestId('backlog-edits-check-pending').waitFor();
   await section.getByTestId('backlog-edits-issues-blocking').getByText(new RegExp(conflict.id)).waitFor();
   assert.match(await section.getByTestId('backlog-edits-saved').textContent(), /已保存/);
   await section.getByTestId('backlog-edit-story-value-US-002').fill('交接可追溯');
@@ -112,9 +116,10 @@ withBacklog({ name: 'edits', prd, at }, async ({
     { text: '以 PRD 为准：超期 7 天冻结' });
   // 界面上的保存按钮走同一张修订表：先存掉「交接可追溯」，再确认。
   await section.getByTestId('backlog-edits-save').click();
-  await section.getByTestId('backlog-edits-notice').waitFor();
+  await section.getByTestId('backlog-edits-notice').getByText(/已保存/).waitFor();
   await section.getByTestId('backlog-edits-confirm').click();
-  await section.getByTestId('backlog-edits-check-clear').waitFor();
+  // 等确认这一跳真的落定再读服务端：确认是异步请求，早读会读到「未确认」。
+  await section.getByTestId('backlog-edits-notice').getByText(/已确认/).waitFor();
   const confirmed = await request('GET', url);
   assert.equal(confirmed.draft.confirmed, true);
   assert.equal(confirmed.draft.confirmedCurrent, true);
@@ -122,14 +127,14 @@ withBacklog({ name: 'edits', prd, at }, async ({
   assert.equal(confirmed.draft.confirmedSnapshot.seq, job.snapshotSeq);
   assert.equal(confirmed.draft.confirmedSnapshot.hash, job.snapshotHash);
   assert.equal(confirmed.draft.stories.find(candidate => candidate.id === 'US-002').value, '交接可追溯');
+  // 确认标签要等后台刷新把新草稿拉回来才更新，先等它显示「已确认」再断言。
+  await section.getByTestId('backlog-edits-confirmed').getByText(/已确认/).waitFor();
   assert.match(await section.getByTestId('backlog-edits-confirmed').textContent(), /已确认/);
   await screenshot(section, '02-edits-confirmed.png');
   pass('核对通过后确认，锁住草稿版本与输入快照');
 
-  // —— 确认后可以执行；确认后再改一版，执行又等新版本确认。
-  await role('DA');
-  const released = await request('POST', `/api/items/${item}/run?pbc=${request.unit}`, undefined, 202);
-  assert.match(released.instance, new RegExp(item));
+  // —— 确认后再改一版：执行要等新版本再确认。先验「确认失效」，再验「重新确认可跑」，
+  // 因为一旦真跑起来，流水线会重写制品，让后续请求先命中「输入已变化」而不是本条口径。
   await role('PA');
   const revised = await request('POST', generationPrefix + encodeURIComponent(job.id) + '/edits', {
     edit: { stories: { 'US-002': { priority: 'P1' } } },
@@ -139,41 +144,55 @@ withBacklog({ name: 'edits', prd, at }, async ({
   assert.equal(afterEdit.draft.confirmed, true);
   assert.equal(afterEdit.draft.confirmedCurrent, false);
   await role('DA');
-  const again = await request('POST', `/api/items/${item}/run?pbc=${request.unit}`, undefined, 400)
-    .then((body) => body, (error) => error);
-  assert.match(again.message, /又保存了修订/);
+  const again = await request('POST', `/api/items/${item}/run?pbc=${request.unit}`, undefined, 400);
+  assert.match(again.error, /又保存了修订/);
   await role('PA');
-  pass('确认后可执行；确认后又改一版，则要新版本再确认');
+  pass('确认后又改一版，执行要等新版本再确认');
+
+  // —— 重新确认新版本后即可执行。
+  const reconfirm = await request('POST', generationPrefix + encodeURIComponent(job.id) + '/confirmation');
+  assert.equal(reconfirm.confirmed, true, JSON.stringify(reconfirm));
+  await role('DA');
+  const released = await request('POST', `/api/items/${item}/run?pbc=${request.unit}`, undefined, 202);
+  assert.match(released.instance, new RegExp(item));
+  await role('PA');
+  pass('重新确认新版本后，同一工作项可以发起执行');
 
   // —— 修订挂到不存在的 Story 上被拒、越权被拒，账本都不变。
-  const beforeRejections = (await facts()).length;
+  // 前一步的发起已让流水线在后台写事实，不能拿「总条数不变」当证据；
+  // 直接查这三笔被拒的请求有没有各自落下对应的 edited/confirmed 事实。
   const unknown = await request('POST', generationPrefix + encodeURIComponent(job.id) + '/edits', {
     edit: { stories: { 'US-404': { title: '不存在的故事' } } },
-  }, 400).then((body) => body, (error) => error);
-  assert.match(unknown.message, /US-404/);
+  }, 400);
+  assert.match(unknown.error, /US-404/);
   await role('DA');
   await request('POST', generationPrefix + encodeURIComponent(job.id) + '/edits', {
     edit: { stories: { 'US-002': { title: '越权修改' } } },
-  }, 403).then((body) => body, (error) => error);
-  await request('POST', generationPrefix + encodeURIComponent(job.id) + '/confirmation', undefined, 403)
-    .then((body) => body, (error) => error);
+  }, 403);
+  await request('POST', generationPrefix + encodeURIComponent(job.id) + '/confirmation', undefined, 403);
   await role('PA');
-  assert.equal((await facts()).length, beforeRejections, '被拒的修订与越权确认都不该落账');
-  pass('改到不存在的对象与越权写入都被拒，账本不变');
+  const afterRejections = await facts();
+  const isEdited = fact => fact.type === 'backlog.generation.edited';
+  assert.equal(afterRejections.filter(fact => isEdited(fact) && fact.actor === 'DA').length, 0, 'DA 的越权修订不该落账');
+  assert.equal(afterRejections.filter(fact => isEdited(fact) && JSON.stringify(fact.payload?.edit || {}).includes('US-404')).length, 0, '改到不存在对象的修订不该落账');
+  assert.equal(afterRejections.filter(fact => fact.type === 'backlog.generation.confirmed' && fact.actor === 'DA').length, 0, 'DA 的越权确认不该落账');
+  pass('改到不存在的对象与越权写入都被拒，账本无对应事实');
 
-  // —— 历史生成记录只读：列表里不是第一条时，修订与确认都 409。
-  const another = await request('POST', unitPath + '/backlog-generations', {
-    snapshotSeq: snapshot.seq, snapshotHash: snapshot.hash,
-  }, [200, 201, 202]);
-  assert.ok(another.id, JSON.stringify(another));
+  // —— 历史生成记录只读：只有另起一次「不同输入快照」的生成，旧记录才退到历史。
+  // 同快照重发会命中确定性的生成实例号、被去重成同一条，所以先换一版 AD 再锁定。
+  await role('PA');
+  await request('POST', '/api/artifacts?pbc=' + request.unit, { artifact: 'ad', text: '# 领料设计 v2\n保留领料单号，按单号登记。' }, 201);
+  const snapshot2 = await lock();
+  const another = await generate(snapshot2);
+  assert.ok(another.id && another.id !== job.id, JSON.stringify(another));
+  await waitGeneration(another.id);
   const list = await request('GET', unitPath + '/backlog-generations');
   assert.equal(list.generations[0].id, another.id);
-  const historical = await request('POST', generationPrefix + encodeURIComponent(another.id) + '/confirmation', undefined, 409)
-    .then((body) => body, (error) => error);
-  assert.match(historical.message, /尚无可操作的草稿|历史草稿只读/);
+  const historical = await request('POST', generationPrefix + encodeURIComponent(job.id) + '/confirmation', undefined, 409);
+  assert.match(historical.error, /尚无可操作的草稿|历史草稿只读/);
   await request('POST', generationPrefix + encodeURIComponent(job.id) + '/edits', {
     edit: { stories: { 'US-002': { title: '旧版本' } } },
-  }, 409).then((body) => body, (error) => error);
+  }, 409);
   pass('最新一轮之后的旧生成记录不可修订、不可确认');
 
   const finalFacts = await facts();
@@ -192,7 +211,7 @@ withBacklog({ name: 'edits', prd, at }, async ({
     itemRunStarted: finalFacts.filter(fact => fact.type === 'item.run.started' && fact.payload && fact.payload.id === item).length,
     facts: finalFacts.slice(-6),
   });
-})().catch(error => {
+}).catch(error => {
   console.error(error);
   process.exitCode = 1;
-}).finally(() => console.log(`SUMMARY ${passed}/8 passed`));
+}).finally(() => console.log(`SUMMARY ${passed}/9 passed`));
