@@ -140,11 +140,12 @@ func uniqueID(base string, used map[string]bool) string {
 }
 
 type projectCreation struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Ws    string `json:"ws"`
-	Owner string `json:"owner"`
-	Start string `json:"start,omitempty"`
+	ID    string             `json:"id"`
+	Name  string             `json:"name"`
+	Ws    string             `json:"ws"`
+	Owner string             `json:"owner"`
+	Start string             `json:"start,omitempty"`
+	Repo  *store.RepoBinding `json:"repo,omitempty"`
 }
 
 // createProject 新建一个项目。start=brd 时顺带建 0.1 的 BRD 草稿。
@@ -153,9 +154,10 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, c reqCtx)
 		return err
 	}
 	var in struct {
-		Name  string `json:"name"`
-		Ws    string `json:"ws"`
-		Start string `json:"start"`
+		Name  string     `json:"name"`
+		Ws    string     `json:"ws"`
+		Start string     `json:"start"`
+		Repo  *repoInput `json:"repo"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil {
 		return fmt.Errorf("%w：%v", errBadRequest, err)
@@ -182,11 +184,19 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, c reqCtx)
 	if in.Start == "brd" {
 		cmd.Start = in.Start
 	}
+	if in.Repo != nil {
+		binding, err := s.normalizeRepoBinding(r.Context(), *in.Repo)
+		if err != nil {
+			return err
+		}
+		cmd.Repo = &binding
+	}
 	created, err := s.appendProject(r.Context(), opID, cmd)
 	if err != nil {
 		return err
 	}
-	if created.Name != cmd.Name || created.Ws != cmd.Ws || created.Start != cmd.Start || created.Owner != cmd.Owner {
+	if created.Name != cmd.Name || created.Ws != cmd.Ws || created.Start != cmd.Start || created.Owner != cmd.Owner ||
+		repoBindingKey(created.Repo) != repoBindingKey(cmd.Repo) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "同一个幂等键已用于不同的项目创建请求"})
 		return nil
 	}

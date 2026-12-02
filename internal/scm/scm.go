@@ -1,0 +1,246 @@
+package scm
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"sort"
+	"strings"
+	"time"
+)
+
+// Git 仓库访问（#229）。
+//
+// 支持 GitHub 与 GitLab：项目可绑定一个仓库，把一组代码文件提交到指定分支，
+// 或先验证仓库可访问、凭据有权限。凭据由 internal/gitcred 解密后传入，这里不落盘。
+
+// Ref 是一次仓库访问需要的上下文。
+type Ref struct {
+	Provider string // github | gitlab
+	BaseURL  string // GitLab 实例地址；GitHub 置空走 api.github.com
+	Repo     string // GitHub: owner/name；GitLab: project path 或数字 ID
+	Token    string
+}
+
+// CommitRequest 是把一组文件提交到分支。
+type CommitRequest struct {
+	Ref
+	Branch  string
+	Message string
+	Files   map[string]string
+}
+
+func (r Ref) apiBase() (string, error) {
+	base := strings.TrimRight(strings.TrimSpace(r.BaseURL), "/")
+	switch r.Provider {
+	case "github":
+		if base == "" {
+			return "https://api.github.com", nil
+		}
+		return base, nil
+	case "gitlab":
+		if base == "" {
+			return "", fmt.Errorf("GitLab 需要填写实例地址")
+		}
+		return base + "/api/v4", nil
+	default:
+		return "", fmt.Errorf("不支持的提供方 %q", r.Provider)
+	}
+}
+
+func httpClient(c *http.Client) *http.Client {
+	if c == nil {
+		return &http.Client{Timeout: 15 * time.Second}
+	}
+	return c
+}
+
+func (r Ref) do(ctx context.Context, client *http.Client, method, u string, body any, out any) error {
+	var reader io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		reader = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, reader)
+	if err != nil {
+		return err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("Accept", "application/json")
+	switch r.Provider {
+	case "github":
+		req.Header.Set("Authorization", "Bearer "+r.Token)
+		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	case "gitlab":
+		req.Header.Set("PRIVATE-TOKEN", r.Token)
+	}
+	resp, err := httpClient(client).Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("%s %s：HTTP %d %s", method, u, resp.StatusCode, bytes.TrimSpace(raw))
+	}
+	if out != nil && len(raw) > 0 {
+		return json.Unmarshal(raw, out)
+	}
+	return nil
+}
+
+// TestRepo 验证仓库可访问且凭据有权限。
+func TestRepo(ctx context.Context, client *http.Client, ref Ref) error {
+	base, err := ref.apiBase()
+	if err != nil {
+		return err
+	}
+	var u string
+	switch ref.Provider {
+	case "github":
+		u = base + "/repos/" + strings.Trim(ref.Repo, "/")
+	case "gitlab":
+		u = base + "/projects/" + url.PathEscape(ref.Repo)
+	}
+	var out map[string]any
+	if err := ref.do(ctx, client, http.MethodGet, u, nil, &out); err != nil {
+		return err
+	}
+	return nil
+}
+
+// Commit 把文件提交到分支，返回新提交的 SHA。
+func Commit(ctx context.Context, client *http.Client, req CommitRequest) (string, error) {
+	if len(req.Files) == 0 {
+		return "", fmt.Errorf("没有要提交的文件")
+	}
+	if strings.TrimSpace(req.Branch) == "" {
+		return "", fmt.Errorf("请指定目标分支")
+	}
+	if strings.TrimSpace(req.Message) == "" {
+		return "", fmt.Errorf("请填写提交说明")
+	}
+	switch req.Provider {
+	case "github":
+		return commitGitHub(ctx, client, req)
+	case "gitlab":
+		return commitGitLab(ctx, client, req)
+	default:
+		return "", fmt.Errorf("不支持的提供方 %q", req.Provider)
+	}
+}
+
+// sortedPaths 让提交内容确定：测试与对账都依赖同一顺序。
+func sortedPaths(files map[string]string) []string {
+	paths := make([]string, 0, len(files))
+	for p := range files {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	return paths
+}
+
+func commitGitHub(ctx context.Context, client *http.Client, req CommitRequest) (string, error) {
+	base, err := req.apiBase()
+	if err != nil {
+		return "", err
+	}
+	repo := strings.Trim(req.Repo, "/")
+
+	// 1) 当前分支顶端的提交与树。
+	var ref struct {
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	if err := req.do(ctx, client, http.MethodGet, base+"/repos/"+repo+"/git/ref/heads/"+url.PathEscape(req.Branch), nil, &ref); err != nil {
+		return "", fmt.Errorf("读取分支 %s：%w", req.Branch, err)
+	}
+	if ref.Object.SHA == "" {
+		return "", fmt.Errorf("分支 %s 没有提交", req.Branch)
+	}
+	var commit struct {
+		Tree struct {
+			SHA string `json:"sha"`
+		} `json:"tree"`
+	}
+	if err := req.do(ctx, client, http.MethodGet, base+"/repos/"+repo+"/git/commits/"+ref.Object.SHA, nil, &commit); err != nil {
+		return "", err
+	}
+
+	// 2) 每个文件建 blob。
+	type treeEntry struct {
+		Path string `json:"path"`
+		Mode string `json:"mode"`
+		Type string `json:"type"`
+		SHA  string `json:"sha"`
+	}
+	entries := make([]treeEntry, 0, len(req.Files))
+	for _, path := range sortedPaths(req.Files) {
+		var blob struct {
+			SHA string `json:"sha"`
+		}
+		if err := req.do(ctx, client, http.MethodPost, base+"/repos/"+repo+"/git/blobs",
+			map[string]any{"content": req.Files[path], "encoding": "utf-8"}, &blob); err != nil {
+			return "", fmt.Errorf("写入文件 %s：%w", path, err)
+		}
+		entries = append(entries, treeEntry{Path: path, Mode: "100644", Type: "blob", SHA: blob.SHA})
+	}
+
+	// 3) 新树。
+	var tree struct {
+		SHA string `json:"sha"`
+	}
+	if err := req.do(ctx, client, http.MethodPost, base+"/repos/"+repo+"/git/trees",
+		map[string]any{"base_tree": commit.Tree.SHA, "tree": entries}, &tree); err != nil {
+		return "", err
+	}
+
+	// 4) 新提交。
+	var created struct {
+		SHA string `json:"sha"`
+	}
+	if err := req.do(ctx, client, http.MethodPost, base+"/repos/"+repo+"/git/commits",
+		map[string]any{"message": req.Message, "tree": tree.SHA, "parents": []string{ref.Object.SHA}}, &created); err != nil {
+		return "", err
+	}
+
+	// 5) 推进分支。
+	if err := req.do(ctx, client, http.MethodPatch, base+"/repos/"+repo+"/git/refs/heads/"+url.PathEscape(req.Branch),
+		map[string]any{"sha": created.SHA}, nil); err != nil {
+		return "", err
+	}
+	return created.SHA, nil
+}
+
+func commitGitLab(ctx context.Context, client *http.Client, req CommitRequest) (string, error) {
+	base, err := req.apiBase()
+	if err != nil {
+		return "", err
+	}
+	actions := make([]map[string]any, 0, len(req.Files))
+	for _, path := range sortedPaths(req.Files) {
+		actions = append(actions, map[string]any{
+			"action": "update", "file_path": path, "content": req.Files[path],
+		})
+	}
+	var out struct {
+		ID string `json:"id"`
+	}
+	u := base + "/projects/" + url.PathEscape(req.Repo) + "/repository/commits"
+	if err := req.do(ctx, client, http.MethodPost, u, map[string]any{
+		"branch": req.Branch, "commit_message": req.Message, "actions": actions,
+	}, &out); err != nil {
+		return "", err
+	}
+	return out.ID, nil
+}
