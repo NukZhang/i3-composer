@@ -75,6 +75,11 @@ async function purgeDemo() {
 function close() {
   S.addOpen = false;
 }
+// 没有可用凭据时，引导去「平台模块 · 配置」添加（#235）。
+function goConfig() {
+  close();
+  S.view = 'config';
+}
 function tab(t) {
   S.addTab = t;
 }
@@ -267,7 +272,8 @@ async function joinW(id) {
               </div>
             </div>
             <div class="msub" v-if="!providerCreds.length" style="color: var(--warn); margin-top: 4px">
-              还没有 {{ repoProvider }} 凭据。先到项目页「Git 访问凭据」里加一把，再回来绑定。
+              还没有 {{ repoProvider }} 凭据。先到「平台模块 · 配置」里加一把，再回来绑定。
+              <button class="btn small" style="margin-left: 6px" @click="goConfig">去配置</button>
             </div>
           </template>
           <div class="msub" v-if="!canCreate" style="color: var(--warn); margin-top: 4px">

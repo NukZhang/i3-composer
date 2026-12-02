@@ -1,5 +1,6 @@
 <script setup>
 import PageHeader from '../components/PageHeader.vue';
+import GitCredentials from '../components/GitCredentials.vue';
 import { S } from '../store.js';
 import { icon } from '../icons.js';
 
@@ -49,4 +50,8 @@ const LANGS = ['Go（当前）', 'Python', 'Java', 'TypeScript'];
     </div>
     <div class="small muted" style="margin-top: 8px">ADR：4 人小组保持单体，多语言是模板维度不是服务拆分依据。</div>
   </div>
+
+  <!-- Git 访问凭据（#230/#235）：平台级集成配置，放在「平台模块 · 配置」里管理；
+       项目新建/绑定仓库时只从这里已配置的凭据里选。 -->
+  <GitCredentials />
 </template>

@@ -46,7 +46,7 @@ func TestProjectRepoBindTestAndCommit(t *testing.T) {
 	defer func() { scmHTTPClient = old }()
 
 	// 先建一把 GitLab 凭据。
-	rec := archiveRequest(t, handler, RolePA, http.MethodPost, "/api/integrations/git-credentials",
+	rec := archiveRequest(t, handler, RoleSA, http.MethodPost, "/api/integrations/git-credentials",
 		`{"provider":"gitlab","baseUrl":"`+srv.URL+`","token":"glpat"}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("credential = %d %s", rec.Code, rec.Body.String())
@@ -127,7 +127,7 @@ func TestBindRepoValidatesCredential(t *testing.T) {
 		t.Fatalf("missing credential = %d %s", rec.Code, rec.Body.String())
 	}
 	// 提供方不一致。
-	rec := archiveRequest(t, handler, RolePA, http.MethodPost, "/api/integrations/git-credentials",
+	rec := archiveRequest(t, handler, RoleSA, http.MethodPost, "/api/integrations/git-credentials",
 		`{"provider":"github","token":"ghp"}`)
 	var cred credentialResponse
 	_ = json.Unmarshal(rec.Body.Bytes(), &cred)
