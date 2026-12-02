@@ -37,7 +37,7 @@ func TaskCompletionFromFact(fact Fact, record BacklogTaskCompletionRecord) Backl
 }
 
 func ProjectBacklogTaskCompletions(job BacklogGeneration, plan domain.BacklogTaskPlan, registryLog string, registryFacts, unitFacts []Fact) (map[string]BacklogTaskCompletion, error) {
-	guards, err := backlogAppendProofs(job.UnitID, registryLog, FactBacklogTaskGuard, registryFacts)
+	guards, err := backlogAppendProofs(job.UnitID, registryLog, FactBacklogTaskGuard, registryFacts, unitFacts)
 	if err != nil {
 		return nil, err
 	}
@@ -48,7 +48,7 @@ func ProjectBacklogTaskCompletions(job BacklogGeneration, plan domain.BacklogTas
 	}
 	for _, fact := range unitFacts {
 		if fact.Type != FactBacklogTaskCompleted ||
-			(registryLog != job.UnitID && !guards[AppendProof{Ledger: job.UnitID, Seq: fact.Seq, Hash: fact.Hash}]) {
+			(registryLog != job.UnitID && !hasBacklogGuard(guards, fact)) {
 			continue
 		}
 		var record BacklogTaskCompletionRecord

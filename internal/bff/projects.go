@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/zhangkun/i3-composer/internal/demo"
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
@@ -29,7 +31,35 @@ func (s *Server) loadProjects(ctx context.Context) (*store.ProjectsView, error) 
 	if err != nil {
 		return nil, err
 	}
-	return store.ProjectProjects(facts)
+	pv, err := store.ProjectProjects(facts)
+	if err != nil {
+		return nil, err
+	}
+	// 候选目录按配置注入，不再由投影内置演示数据（#231）。
+	pv.Catalog = s.catalogView()
+	return pv, nil
+}
+
+// catalogView 决定「加入已有」的候选来自哪里：
+//   - I3_CATALOG_FILE 给了 JSON 文件，就用它（自定义/多租户下发）；
+//   - 否则 I3_DEMO_CATALOG=0 时为空；
+//   - 默认返回内置演示目录（首次体验仍能看到示例）。
+func (s *Server) catalogView() store.Catalog {
+	if path := strings.TrimSpace(os.Getenv("I3_CATALOG_FILE")); path != "" {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return store.Catalog{}
+		}
+		c, err := store.ParseCatalog(raw)
+		if err != nil {
+			return store.Catalog{}
+		}
+		return c
+	}
+	if os.Getenv("I3_DEMO_CATALOG") == "0" {
+		return store.Catalog{}
+	}
+	return demo.Catalog()
 }
 
 // projectExists 判定一个项目在不在账本里。
@@ -63,7 +93,7 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 	}
 	// BRD 摘要：版本线在 units 日志里，项目日志只存「挂了哪份 BRD」。
 	// 这里按项目重放一次，让侧栏的「v1.2 / 待建」跟着真实版本走。
-	facts, err := s.Log.Load(r.Context(), unitsLog)
+	facts, err := s.sharedLog().Load(r.Context(), unitsLog)
 	if err != nil {
 		return err
 	}
@@ -78,10 +108,20 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 			}
 		}
 	}
+	// 默认不列已归档项目；?archived=1 时才连归档一起返回（用于恢复入口，#231）。
+	projectsOut := pv.Projects
+	if r.URL.Query().Get("archived") != "1" {
+		projectsOut = make([]store.ProjectRow, 0, len(pv.Projects))
+		for _, p := range pv.Projects {
+			if !p.Archived {
+				projectsOut = append(projectsOut, p)
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"seq":        pv.Seq,
 		"workspaces": pv.Workspaces,
-		"projects":   pv.Projects,
+		"projects":   projectsOut,
 		"catalog":    pv.Catalog,
 		"unitCount":  count,
 	})
@@ -100,11 +140,12 @@ func uniqueID(base string, used map[string]bool) string {
 }
 
 type projectCreation struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Ws    string `json:"ws"`
-	Owner string `json:"owner"`
-	Start string `json:"start,omitempty"`
+	ID    string             `json:"id"`
+	Name  string             `json:"name"`
+	Ws    string             `json:"ws"`
+	Owner string             `json:"owner"`
+	Start string             `json:"start,omitempty"`
+	Repo  *store.RepoBinding `json:"repo,omitempty"`
 }
 
 // createProject 新建一个项目。start=brd 时顺带建 0.1 的 BRD 草稿。
@@ -113,9 +154,10 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, c reqCtx)
 		return err
 	}
 	var in struct {
-		Name  string `json:"name"`
-		Ws    string `json:"ws"`
-		Start string `json:"start"`
+		Name  string     `json:"name"`
+		Ws    string     `json:"ws"`
+		Start string     `json:"start"`
+		Repo  *repoInput `json:"repo"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil {
 		return fmt.Errorf("%w：%v", errBadRequest, err)
@@ -142,11 +184,19 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, c reqCtx)
 	if in.Start == "brd" {
 		cmd.Start = in.Start
 	}
+	if in.Repo != nil {
+		binding, err := s.normalizeRepoBinding(r.Context(), *in.Repo)
+		if err != nil {
+			return err
+		}
+		cmd.Repo = &binding
+	}
 	created, err := s.appendProject(r.Context(), opID, cmd)
 	if err != nil {
 		return err
 	}
-	if created.Name != cmd.Name || created.Ws != cmd.Ws || created.Start != cmd.Start || created.Owner != cmd.Owner {
+	if created.Name != cmd.Name || created.Ws != cmd.Ws || created.Start != cmd.Start || created.Owner != cmd.Owner ||
+		repoBindingKey(created.Repo) != repoBindingKey(cmd.Repo) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "同一个幂等键已用于不同的项目创建请求"})
 		return nil
 	}

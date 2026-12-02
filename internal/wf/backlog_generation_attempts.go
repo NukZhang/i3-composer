@@ -90,9 +90,13 @@ func (a *Activities) trackedBacklogChecks(ctx context.Context, in backlogChecksI
 
 func runBacklogStage[T any](ctx context.Context, a *Activities, in BacklogGenerationInput, stage, fallback string,
 	generate func([]domain.BacklogSource) (T, error), artifacts func(T) []store.BacklogGenerationArtifact) (backlogStageResult[T], error) {
+	// 活动写的是工作项那本账；单元登记在主账本上（见 store.RegistryFacts），
+	// 要按登记那本账来判预约、写进度——拿本账名去读主账本，预约的凭据就对不上，
+	// 收尾时报「找不到已预约的生成任务」（#161 验收在隔离实例上遇过）。
+	// 预约按登记（主账本）判，进度写回工作项自己那本账（log）。
 	log := a.logOf(Input{Ledger: in.Ledger})
 	var result backlogStageResult[T]
-	if err := log.RecordBacklogGenerationProgress(ctx, "units", in.Request, stage); err != nil {
+	if err := log.Shared().RecordBacklogGenerationProgressOn(ctx, log, "units", in.Request, stage); err != nil {
 		return result, fmt.Errorf("%s: %w", backlogProgressWriteError, err)
 	}
 	sources, err := a.backlogSources(ctx, in)
@@ -109,7 +113,7 @@ func runBacklogStage[T any](ctx context.Context, a *Activities, in BacklogGenera
 		return backlogStageResult[T]{Reason: "锁定输入生成的草稿超过单阶段大小上限"}, nil
 	}
 	// 瞬时读取和写入错误由 Dapr 重试。确定的原文问题由工作流记录为该尝试的终态。
-	if err := log.RecordBacklogGenerationProgress(ctx, "units", in.Request, stage, artifacts(output)...); err != nil {
+	if err := log.RecordBacklogGenerationProgress(ctx, store.UnitsLog, in.Request, stage, artifacts(output)...); err != nil {
 		return result, fmt.Errorf("%s: %w", backlogProgressWriteError, err)
 	}
 	return result, nil

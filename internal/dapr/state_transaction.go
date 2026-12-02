@@ -21,12 +21,18 @@ type StateCAS struct {
 func (c *Client) CompareAndSetState(ctx context.Context, store string, updates ...StateCAS) error {
 	ops := make([]map[string]any, 0, len(updates))
 	for _, update := range updates {
+		request := map[string]any{
+			"key": update.Key, "value": update.Value,
+			"options": map[string]string{"concurrency": ConcurrencyFirstWrite, "consistency": "strong"},
+		}
+		// 只在实际带了 etag 时才发这个字段：空 etag 是「没有前置条件」，
+		// first-write（先写赢）配上它，语义就不再是 CAS。空串照发还会让 Redis 组件
+		// 把「空串」当成当前 etag 去比，链根（etag 记为 0）那种格子永远比不过。
+		if update.ETag != "" {
+			request["etag"] = update.ETag
+		}
 		ops = append(ops, map[string]any{
-			"operation": "upsert",
-			"request": map[string]any{
-				"key": update.Key, "value": update.Value, "etag": update.ETag,
-				"options": map[string]string{"concurrency": ConcurrencyFirstWrite, "consistency": "strong"},
-			},
+			"operation": "upsert", "request": request,
 		})
 	}
 	raw, err := json.Marshal(map[string]any{"operations": ops})

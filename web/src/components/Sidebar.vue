@@ -26,10 +26,12 @@ const STAGES = [
 ];
 
 // 两级结构：工作空间（文件夹）→ 项目。项目可以不属于任何工作空间。
+// 已归档项目默认不显示；勾选「显示已归档」时才列出来（#231）。
+const visible = (p) => S.showArchived || !p.archived;
 const grouped = computed(() =>
-  S.workspaces.map((w) => ({ w, projects: S.projects.filter((p) => p.ws === w.id) })),
+  S.workspaces.map((w) => ({ w, projects: S.projects.filter((p) => p.ws === w.id && visible(p)) })),
 );
-const solo = computed(() => S.projects.filter((p) => !p.ws));
+const solo = computed(() => S.projects.filter((p) => !p.ws && visible(p)));
 const currentProject = computed(() => S.projects.find((p) => p.id === S.projId) || null);
 const curUnits = computed(() => unitsOfProject(S.projId));
 
@@ -118,9 +120,14 @@ function grayModule(name) {
       >+</span>
     </div>
 
+    <!-- 已归档项目默认隐藏；需要恢复时勾上这一项（#231）。 -->
+    <label class="sb-archived small muted" style="display:flex; align-items:center; gap:4px; padding:2px 12px 4px">
+      <input v-model="S.showArchived" type="checkbox" /> 显示已归档
+    </label>
+
     <!-- 工作空间 → 项目 -->
     <template v-for="g in grouped" :key="g.w.id">
-      <div v-if="g.projects.length || g.w.shared" class="sb-ws" @click="open(g.w.id)">
+      <div v-if="g.projects.length || g.w.shared" class="sb-ws" :data-ws="g.w.id" @click="open(g.w.id)">
         <span class="ar2" :style="isOpen(g.w.id) ? 'transform:rotate(90deg)' : ''" />
         <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ g.w.name }}</span>
         <span class="cnt">{{ g.projects.length }}</span>
@@ -132,6 +139,7 @@ function grayModule(name) {
             :class="{ on: S.projId === p.id && S.view !== 'orch' }"
             :title="p.owner || ''"
             style="padding-left:18px"
+            :data-proj="p.id"
             @click="openProject(p.id)"
           >
             <span v-html="icon('box', 12)" /> {{ p.name }}
@@ -187,7 +195,7 @@ function grayModule(name) {
     <template v-if="solo.length">
       <div class="sb-solo">未归入工作空间</div>
       <template v-for="p in solo" :key="p.id">
-        <div class="trow sub" :class="{ on: S.projId === p.id && S.view !== 'orch' }" :title="p.owner || ''" style="padding-left:18px" @click="openProject(p.id)">
+        <div class="trow sub" :class="{ on: S.projId === p.id && S.view !== 'orch' }" :title="p.owner || ''" style="padding-left:18px" :data-proj="p.id" @click="openProject(p.id)">
           <span v-html="icon('box', 12)" /> {{ p.name }}
           <span v-if="p.shared" class="cnt" style="color: var(--info)">共享</span>
           <button

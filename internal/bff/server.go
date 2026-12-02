@@ -136,6 +136,23 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/projects/{id}/brd/versions/{version}/original", s.wrap(s.brdOriginal))
 	m.HandleFunc("POST /api/workspaces", s.wrap(s.createWorkspace))
 	m.HandleFunc("POST /api/workspaces/join", s.wrap(s.joinWorkspace))
+	// 项目 / 工作空间归档与恢复；演示数据可一键清理（#231）。账本只追加，归档是事实。
+	m.HandleFunc("POST /api/projects/{id}/archive", s.wrap(s.archiveProject))
+	m.HandleFunc("POST /api/projects/{id}/restore", s.wrap(s.restoreProject))
+	m.HandleFunc("POST /api/workspaces/{id}/archive", s.wrap(s.archiveWorkspace))
+	m.HandleFunc("POST /api/workspaces/{id}/restore", s.wrap(s.restoreWorkspace))
+	m.HandleFunc("POST /api/demo/purge", s.wrap(s.purgeDemo))
+	// Git 访问凭据（#230）：密文加密进状态存储，账本只留元数据。
+	m.HandleFunc("GET /api/integrations/git-credentials", s.wrap(s.gitCredentials))
+	m.HandleFunc("POST /api/integrations/git-credentials", s.wrap(s.saveGitCredential))
+	m.HandleFunc("DELETE /api/integrations/git-credentials/{id}", s.wrap(s.revokeGitCredential))
+	m.HandleFunc("POST /api/integrations/git-credentials/{id}/test", s.wrap(s.testGitCredential))
+	// 项目绑定 Git 仓库（#229）：绑定、解绑、连通性测试与提交。
+	m.HandleFunc("GET /api/projects/{id}/repo", s.wrap(s.projectRepo))
+	m.HandleFunc("POST /api/projects/{id}/repo", s.wrap(s.bindProjectRepo))
+	m.HandleFunc("DELETE /api/projects/{id}/repo", s.wrap(s.unbindProjectRepo))
+	m.HandleFunc("POST /api/projects/{id}/repo/test", s.wrap(s.testProjectRepo))
+	m.HandleFunc("POST /api/projects/{id}/repo/commit", s.wrap(s.commitProjectRepo))
 	// v3.2：单元把 tag 打进「发布编排」池；发布是项目级动作，批次只能整批回滚。
 	m.HandleFunc("POST /api/units/{id}/tag", s.wrap(s.tagUnit))
 	m.HandleFunc("POST /api/units/{id}/material-preview", s.wrap(s.startMaterialPreview))
@@ -233,6 +250,38 @@ type reqCtx struct {
 	Role   Role
 	PBC    string
 	ItemID string
+
+	// units 是一次请求里已经读出来的单元登记。同一请求里「登记 + 单元事实」这类
+	// 组合读取有好几处（权限、作用域、状态），登记账本每页几百条事实，
+	// 每处都整本读一遍会让一个请求变成几百次状态往返（#161 验收超时的根因）。
+	// 一个请求里登记账本只认第一次读到的样子：同一请求内的读取本来就是一份快照。
+	units *store.UnitsView
+}
+
+// ErrUnitsLoadTimeout 表示一次请求内的登记账本读取超时，调用方据此回 503。
+var ErrUnitsLoadTimeout = errors.New("单元登记读取超时，稍后重试")
+
+// unitsDeadline 是一个请求里留给登记账本的读取时间。登记账本是整本读的，
+// 账本越长读得越久；超过这个时限还读不完，宁可回 503 让页面稍后重试，
+// 也不让一个请求挂在 open 的读上把其他请求一起拖住（#161 验收超时的根因）。
+const unitsDeadline = 10 * time.Second
+
+// unitRegistry 返回本请求的单元登记投影；第一次调用时读账，之后复用。
+func (s *Server) unitRegistry(r *http.Request, c *reqCtx) (*store.UnitsView, error) {
+	if c.units != nil {
+		return c.units, nil
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), unitsDeadline)
+	defer cancel()
+	uv, err := s.loadUnits(ctx)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, ErrUnitsLoadTimeout
+		}
+		return nil, err
+	}
+	c.units = uv
+	return uv, nil
 }
 
 type handler func(http.ResponseWriter, *http.Request, reqCtx) error
@@ -274,16 +323,23 @@ func (s *Server) wrap(h handler) http.HandlerFunc {
 				code = http.StatusNotFound
 			} else if errors.Is(err, errTooLarge) {
 				code = http.StatusRequestEntityTooLarge
+			} else if errors.Is(err, errAppendBusy) {
+				code = http.StatusConflict
 			} else if errors.Is(err, errUnitRegistrationChanged) {
 				code = http.StatusConflict
 			} else if errors.Is(err, errPrototypeRendererUnavailable) {
 				code = http.StatusServiceUnavailable
 			} else if errors.Is(err, errPrototypeSnapshotFailed) {
 				code = http.StatusUnprocessableEntity
+			} else if errors.Is(err, ErrUnitsLoadTimeout) {
+				// 登记账本读太久：这是「这会儿读不到」，不是「请求写错了」（#161）。
+				// 客户端据此保留上一份投影、稍后重试。
+				code = http.StatusServiceUnavailable
 			}
 			slog.Warn("bff", "path", r.URL.Path, "role", role, "err", err)
 			body := map[string]any{"error": err.Error()}
-			if code == http.StatusConflict {
+			// 冲突与「登记读超时」都可以刷新后重试；503 里其它原因（渲染器不可用）不承诺重试。
+			if code == http.StatusConflict || errors.Is(err, ErrUnitsLoadTimeout) {
 				body["retryable"] = true
 			}
 			writeJSON(w, code, body)
@@ -295,6 +351,9 @@ var (
 	errBadRequest = errors.New("请求不合法")
 	errNotFound   = errors.New("不存在")
 	errTooLarge   = errors.New("请求内容超限")
+	// errAppendBusy 是「两边账本都被别的事实推了一把，重试也不算数」：回 409 + retryable，
+	// 让页面重读一遍再提交，而不是把攒出来的内部提示直接抛给人看。
+	errAppendBusy = errors.New("账本正在被其他操作更新，请刷新后重试")
 )
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -556,7 +615,15 @@ func (s *Server) getItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 			})
 		}
 	}
-	out := map[string]any{"item": toTask(it), "facts": facts}
+	// 执行状态（#161）：与需求池同一份判据、同一处读法（见 item_status.go 的
+	// loadItemStatusLedger）；更新时间取自事实流，不用进程时钟冒充。
+	ledger, err := s.loadItemStatusLedger(r, c.PBC)
+	if err != nil {
+		return err
+	}
+	ledger.view, ledger.facts = v, fs
+	status := itemStatus(ledger, it, c)
+	out := map[string]any{"item": toTask(it), "facts": facts, "status": status}
 	if it.Repair != nil {
 		out["repairInputs"] = map[string]any{
 			"accept": it.Accept, "data": it.Data, "acceptBy": it.AcceptBy, "complyBy": it.ComplyBy,
@@ -620,7 +687,7 @@ func (s *Server) runItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	}
 	s.unitRegistryMu.Lock()
 	defer s.unitRegistryMu.Unlock()
-	units, err := s.loadUnits(r.Context())
+	units, err := s.unitRegistry(r, &c)
 	if err != nil {
 		return err
 	}

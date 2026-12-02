@@ -200,7 +200,10 @@ function toggleStory(testId, storyId) {
         核对清单全绿，可以确认。
       </p>
       <template v-else>
-        <p class="small t-warn" role="status" data-testid="backlog-edits-check-pending">
+        <p v-if="check.eligible" class="small t-ok" role="status" data-testid="backlog-edits-check-pending">
+          核对清单全绿，这一版还没有确认：点「确认这一版」才生效。
+        </p>
+        <p v-else class="small t-warn" role="status" data-testid="backlog-edits-check-pending">
           核对清单还有 {{ check.issues?.length || 0 }} 项没通过，确认前要逐项处理。
         </p>
         <div v-for="group in issueGroups" :key="group.category" :data-testid="'backlog-edits-issues-' + group.category">

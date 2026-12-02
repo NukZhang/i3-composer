@@ -35,17 +35,43 @@ const (
 	agentsLog = "agents"
 )
 
+// loadUnits 读单元登记。登记与 BRD 版本线是项目级资产、落在服务主账本上
+// （见 release.go 的 sharedLog）：隔离实例里 s.Log 是本实例账本，
+// 拿它去读只能读到种子与 BRD，本实例刚登记的单元反而查不到（#161 验收第 1 条）。
 func (s *Server) loadUnits(ctx context.Context) (*store.UnitsView, error) {
-	facts, err := s.Log.Load(ctx, unitsLog)
+	facts, err := s.sharedLog().Load(ctx, unitsLog)
 	if err != nil {
 		return nil, err
 	}
 	return store.ProjectUnits(facts)
 }
 
+// requireRegisteredUnit 判单元是否在登记里。只看登记投影，不重放单元账本：
+// 首次写入本账的入口（保存制品、建单）用得到它，而那时本账可能还只有 seed 与 BRD。
 func (s *Server) requireRegisteredUnit(ctx context.Context, pbc string) error {
-	_, err := s.registeredUnit(ctx, pbc)
-	return err
+	return s.unitRegisteredIn(ctx, pbc)
+}
+
+// unitRegisteredIn 只查登记，不重放单元账本。建单这类会紧接着写本账的入口用它：
+// 本项目账本本来可能是空的，此时单元重放只会是一条 unit.created（见 v23 的建单），
+// 但要读的是登记这件事本身，从主账本的 units 投影里查就够了（#161 验收在隔离实例上遇过）。
+func (s *Server) unitRegisteredIn(ctx context.Context, pbc string) error {
+	facts, err := s.sharedLog().Load(ctx, unitsLog)
+	if err != nil {
+		return err
+	}
+	uv, err := store.ProjectUnits(facts)
+	if err != nil {
+		return err
+	}
+	for _, unit := range uv.Units {
+		if unit.ID != pbc {
+			continue
+		}
+		return nil
+	}
+	// 措辞与清单读取那条保持一致：同一个原因，别让调用方按两句话写两个分支。
+	return fmt.Errorf("%w：所选项目下没有 PBC %s", errNotFound, pbc)
 }
 
 func (s *Server) registeredUnit(ctx context.Context, pbc string) (store.Unit, error) {
@@ -285,7 +311,7 @@ func (s *Server) removeUnit(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		}
 		// 作废针对当前登记。迟到的请求不能误删同 ID 的后续登记。
 		opID := fmt.Sprintf("unit/removed/%s/%d", id, unit.RegistrySeq)
-		if _, err := s.Log.AppendOp(r.Context(), unitsLog, opID, store.FactUnitRemoved, c.Role.String(),
+		if _, err := s.sharedLog().AppendOp(r.Context(), unitsLog, opID, store.FactUnitRemoved, c.Role.String(),
 			map[string]any{"id": id, "createdSeq": unit.RegistrySeq}); err != nil {
 			return err
 		}
@@ -426,8 +452,22 @@ func (s *Server) createUnit(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		AgentID: in.AgentID, Proj: in.Proj, Profile: in.Profile, Responsibility: in.Responsibility,
 	}
 	// 进程内的锁只覆盖本实例。用登记快照做 CAS，防止多实例各自通过判重后都成功。
-	record, err := s.Log.Append(r.Context(), unitsLog, store.FactUnitCreated, c.Role.String(), unit,
-		store.AppendCondition{AfterSeq: uv.Seq})
+	// 并发撞上时重读登记快照再试：登记在主账本上，别的实例（以及工作流活动）也在写它，
+	// 读与写之间的空档足够让快照过期；一次不成功就放弃会让建单元偶发 409。
+	var record store.Fact
+	for attempt := range 4 {
+		if attempt > 0 {
+			time.Sleep(time.Duration(attempt) * 50 * time.Millisecond)
+			if uv, err = s.loadUnits(r.Context()); err != nil {
+				return err
+			}
+		}
+		record, err = s.sharedLog().Append(r.Context(), unitsLog, store.FactUnitCreated, c.Role.String(), unit,
+			store.AppendCondition{AfterSeq: uv.Seq})
+		if !errors.Is(err, store.ErrSnapshotChanged) {
+			break
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -1050,17 +1090,43 @@ func (s *Server) inbox(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 		Task
 		Unit string `json:"unit"`
 		Kind string `json:"unitKind"`
+		// Status 与详情页头部同一份判据（#161）：需求池每一行直接显示阶段与下一步，
+		// 不再靠点进详情才知道这一项卡在哪。
+		Status *domain.ItemStatus `json:"status,omitempty"`
 	}
 	out := make([]inboxItem, 0, 16)
+	// 单元 id 在根账本上可能重名（验收每轮都叫 status-<tag>、各在一本隔离账上）。
+	// 每个 id 只认最新那一版登记（同 id、同项目）：先在投影里把 id 收敛成最后一次出现的单元，
+	// 再按「最后登记的先读」走一遍，本实例的登记后写，先被读到。
+	latest := map[string]store.Unit{}
 	for _, u := range uv.Units {
+		latest[u.ID] = u
+	}
+	for i := len(uv.Units) - 1; i >= 0; i-- {
+		u := uv.Units[i]
+		if last := latest[u.ID]; last.RegistrySeq > u.RegistrySeq {
+			continue
+		}
+		if latest[u.ID].RegistrySeq != u.RegistrySeq || latest[u.ID].Proj != u.Proj {
+			continue
+		}
 		v, err := s.load(r, u.ID)
+		if err != nil {
+			return err
+		}
+		if len(v.Items) == 0 {
+			continue
+		}
+		// 每个单元读一次账本、重投影一次生成记录，同单元的工作项共用这份结论。
+		ledger, err := s.loadItemStatusLedger(r, u.ID)
 		if err != nil {
 			return err
 		}
 		for _, it := range v.Items {
 			t := toTask(it)
 			t.PBC = u.ID
-			out = append(out, inboxItem{Task: t, Unit: u.Name, Kind: u.Kind})
+			status := itemStatus(ledger, it, c)
+			out = append(out, inboxItem{Task: t, Unit: u.Name, Kind: u.Kind, Status: &status})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })

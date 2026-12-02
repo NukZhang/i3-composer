@@ -338,3 +338,31 @@ func containsString(list []string, want string) bool {
 }
 
 var _ = httptest.NewRequest
+
+// 确认完发起、接着又生成新一版时，发起仍然按「已确认的那一版」放行（#161 验收）：
+// 需求池那边已经按登记序号认这一项依据的是哪一版，执行拦不拦也得是同一个口径。
+// 生成新一版草稿不需要先修订——同快照重生成是幂等的，这里造记录时换一份快照。
+func TestRunItemUsesConfirmedEditionAfterNewGeneration(t *testing.T) {
+	s, _, handler, fake := prototypeReviewFixture(t)
+	job := editableBacklog(t, s, handler)
+	seedItem(t, s.Log, store.Item{
+		ID: "US-02", Title: "打印凭条", Kind: "Story", PBC: "fee",
+		Type: "feature", Env: "test", Mode: "fast", Run: "idea", By: "BA",
+		Accept: []string{"当领料已完成 1 次，则打印凭条留痕"}, Data: []string{"fee.claim.print"},
+		AcceptBy: "BA 业务", ComplyBy: "SA 系统",
+	})
+	s, handler = signedReviewServer(t, s, fake)
+	confirmBacklog(t, s, handler, job.ID)
+
+	registry := mustFacts(t, s, unitsLog)
+	unitFacts := mustFacts(t, s, "fee")
+	if _, err := s.Log.Append(t.Context(), "fee", store.FactBacklogGenerationRequested, "PA", store.BacklogGenerationRequest{
+		ID: "backlog_fee_next", ProjectID: "p1", UnitID: "fee", RegistrySeq: job.RegistrySeq,
+		SnapshotSeq: job.SnapshotSeq + 1, SnapshotHash: "sha256:" + strings.Repeat("0", 64),
+	}, store.AppendCondition{AfterSeq: len(unitFacts),
+		Guard: &store.AppendGuard{Ledger: unitsLog, AfterSeq: len(registry), ProofType: store.FactBacklogGenerationGuard}}); err != nil {
+		t.Fatal(err)
+	}
+	// 新一版还没生成出草稿：这一项依据的仍是已确认的旧版，发起不该被拦。
+	backlogRequest(t, handler, http.MethodPost, "/api/items/US-02/run?pbc=fee", RoleDA, nil, http.StatusAccepted)
+}

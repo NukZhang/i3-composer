@@ -43,7 +43,8 @@ async function main() {
     const alert = modal.getByRole('alert');
     const requests = [];
     let captureStaleList;
-    await page.route('**/api/projects', async route => {
+    // 前端读项目列表会带 ?archived=1（#231），匹配要覆盖查询串。
+    await page.route('**/api/projects*', async route => {
       const request = route.request();
       if (request.method() === 'GET') {
         if (!captureStaleList) return route.continue();

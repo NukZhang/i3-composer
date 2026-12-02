@@ -14,6 +14,13 @@ const use = ref('org');
 const busy = ref(false);
 const nameError = ref('');
 let projectRequest = null;
+// 新建项目时可选的 Git 仓库绑定（#229）：只存仓库标识与凭据引用。
+const repoProvider = ref('');
+const repoRepo = ref('');
+const repoBranch = ref('main');
+const repoCred = ref('');
+const creds = ref([]);
+const providerCreds = computed(() => creds.value.filter((c) => !c.revoked && c.provider === repoProvider.value));
 
 watch(
   () => S.addOpen,
@@ -26,6 +33,15 @@ watch(
       busy.value = false;
       nameError.value = '';
       projectRequest = null;
+      repoProvider.value = '';
+      repoRepo.value = '';
+      repoBranch.value = 'main';
+      repoCred.value = '';
+      creds.value = [];
+      // 打开弹窗时按需读取可用凭据（仅 PA 有权限，失败就留空）。
+      if ((S.acts || []).includes('pbc')) {
+        api.gitCredentials().then((j) => { creds.value = j.credentials || []; }).catch(() => {});
+      }
     }
   },
 );
@@ -38,9 +54,31 @@ const joinedSpaces = computed(() => new Set(S.workspaces.map((w) => w.name)));
 // 建项目 / 建工作空间都要求 ActPbc（服务端 projects.go 的 Require(c.Role, ActPbc)），实际就是 PA。
 // 没有这个权限的人不该看到一个「看着能点、点了 403」的主操作（#36）。
 const canCreate = computed(() => (S.acts || []).includes('pbc'));
+// 演示数据（actor=seed 写入的项目）可一键清理；没有就不显示入口（#231）。
+const demoCount = computed(() => S.projects.filter((p) => p.seed && !p.archived).length);
+async function purgeDemo() {
+  if (busy.value || !canCreate.value) return;
+  if (!window.confirm('清理演示数据？\n\n会把演示种子写入的项目（' + demoCount.value + ' 个）归档，并作废其下的种子单元。' +
+    '账本只追加：历史与制品保留，之后可在「显示已归档」里恢复。')) return;
+  busy.value = true;
+  try {
+    const j = await api.purgeDemo();
+    toast('已清理演示数据：项目 ' + j.projects + ' 个、工作空间 ' + j.workspaces + ' 个、单元 ' + j.units + ' 个', 'ok');
+    await refresh();
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    busy.value = false;
+  }
+}
 
 function close() {
   S.addOpen = false;
+}
+// 没有可用凭据时，引导去「平台模块 · 配置」添加（#235）。
+function goConfig() {
+  close();
+  S.view = 'config';
 }
 function tab(t) {
   S.addTab = t;
@@ -62,6 +100,16 @@ async function submitNew() {
       nameError.value = '项目名称不能超过 40 字';
       return;
     }
+    if (repoProvider.value) {
+      if (!repoRepo.value.trim()) {
+        toast('请填写仓库地址（owner/repo 或 GitLab 项目路径）', 'err');
+        return;
+      }
+      if (!repoCred.value) {
+        toast('请选择一把该提供方的 Git 凭据', 'err');
+        return;
+      }
+    }
   } else if (!n) {
     toast('给工作空间起个名字', 'err');
     return;
@@ -73,6 +121,14 @@ async function submitNew() {
       toast('工作空间已建：「' + n + '」', 'ok');
     } else {
       const draft = { name: n, ws: ws.value || '', start: start.value };
+      if (repoProvider.value) {
+        draft.repo = {
+          provider: repoProvider.value,
+          repo: repoRepo.value.trim(),
+          branch: repoBranch.value.trim() || 'main',
+          credentialId: repoCred.value,
+        };
+      }
       const signature = JSON.stringify(draft);
       // 响应可能在项目落账后丢失，同一份表单的重试继续用原键。
       if (projectRequest?.signature !== signature) {
@@ -189,6 +245,37 @@ async function joinW(id) {
               <option value="brd">先写 BRD（建完直接打开编辑器）</option>
             </select>
           </div>
+          <div class="field">
+            <label>绑定 Git 仓库（可选）</label>
+            <select v-model="repoProvider" :disabled="busy">
+              <option value="">不绑定</option>
+              <option value="github">GitHub</option>
+              <option value="gitlab">GitLab</option>
+            </select>
+          </div>
+          <template v-if="repoProvider">
+            <div class="field">
+              <label>仓库（owner/repo 或 GitLab 项目路径）</label>
+              <input v-model="repoRepo" :disabled="busy" placeholder="例如：acme/orders 或 group/orders" />
+            </div>
+            <div class="row" style="gap: 8px">
+              <div class="field" style="flex: 1">
+                <label>默认分支</label>
+                <input v-model="repoBranch" :disabled="busy" placeholder="main" />
+              </div>
+              <div class="field" style="flex: 1">
+                <label>访问凭据</label>
+                <select v-model="repoCred" :disabled="busy">
+                  <option value="">选择凭据</option>
+                  <option v-for="c in providerCreds" :key="c.id" :value="c.id">{{ c.mask }}</option>
+                </select>
+              </div>
+            </div>
+            <div class="msub" v-if="!providerCreds.length" style="color: var(--warn); margin-top: 4px">
+              还没有 {{ repoProvider }} 凭据。先到「平台模块 · 配置」里加一把，再回来绑定。
+              <button class="btn small" style="margin-left: 6px" @click="goConfig">去配置</button>
+            </div>
+          </template>
           <div class="msub" v-if="!canCreate" style="color: var(--warn); margin-top: 4px">
             新建项目是 <b>PA</b> 的职责。换成 PA 再建，或到「加入已有」里把你现在需要的项目加进侧栏。
           </div>
@@ -221,6 +308,7 @@ async function joinW(id) {
       <template v-else>
         <div class="msub" style="margin: 0 0 10px">加入不等于复制：项目还在原处、还是原来的人在管，只是出现在你的侧栏。</div>
         <div class="small" style="color: var(--tx-4); margin-bottom: 4px">可加入的项目</div>
+        <div v-if="!catalogProjects.length" class="small muted" style="padding: 6px 0">没有可加入的项目（候选目录未配置）。</div>
         <div v-for="c in catalogProjects" :key="c.id" class="row" style="padding: 7px 0; border-bottom: 1px solid var(--line-e); gap: 8px; align-items: flex-start">
           <div style="flex: 1; min-width: 0">
             <div class="small"><b>{{ c.name }}</b></div>
@@ -230,6 +318,7 @@ async function joinW(id) {
           <button v-else class="btn small" :disabled="busy" @click="joinP(c.id)">加入</button>
         </div>
         <div class="small" style="color: var(--tx-4); margin: 12px 0 4px">可加入的工作空间</div>
+        <div v-if="!catalogSpaces.length" class="small muted" style="padding: 6px 0">没有可加入的工作空间（候选目录未配置）。</div>
         <div v-for="c in catalogSpaces" :key="c.id" class="row" style="padding: 7px 0; border-bottom: 1px solid var(--line-e); gap: 8px; align-items: flex-start">
           <div style="flex: 1; min-width: 0">
             <div class="small"><b>{{ c.name }}</b></div>
@@ -238,7 +327,10 @@ async function joinW(id) {
           <span v-if="joinedSpaces.has(c.name)" class="tag t-ok" style="font-size: 9px">已加入</span>
           <button v-else class="btn small" :disabled="busy" @click="joinW(c.id)">加入</button>
         </div>
-        <div class="mfoot"><button class="btn" @click="close">关闭</button></div>
+        <div class="mfoot">
+          <button v-if="canCreate && demoCount" class="btn small" :disabled="busy" @click="purgeDemo">清理演示数据（{{ demoCount }}）</button>
+          <button class="btn" @click="close">关闭</button>
+        </div>
       </template>
     </div>
   </div>

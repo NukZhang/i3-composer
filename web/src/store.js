@@ -52,8 +52,9 @@ export const S = reactive({
   state: null,      // /api/state
   units: [],        // /api/units
   removedUnits: [], // /api/units.removed：作废过的单元（账本只追加，作废是一条事实，#40）
-  projects: [],     // /api/projects → projects
+  projects: [],     // /api/projects → projects（含已归档，flagged archived）
   workspaces: [],   // /api/projects → workspaces
+  showArchived: false, // 侧栏是否连已归档项目一起列出（#231）
   catalog: { projects: [], spaces: [] },
   projUnits: {},    // 项目 id → 单元数
   brd: null,        // /api/brd?proj=
@@ -219,6 +220,14 @@ export async function refreshProjectsAfterWrite() {
   applyProjectList(await api.projects(), read);
 }
 
+// createdUnitId：刚登记的单元。下一次全量刷新时把选中落到它所属的项目上。
+//
+// 侧栏只在项目被选中时才列出它的单元，而选中是一个本地状态：
+// 用接口新建的、还没有单元的项目，界面上一进工作台就会被退回「第一个项目」，
+// 从此再也点不中——它刚登记的那个单元也就永远不出现在侧栏。这里记一下，
+// 在全量刷新里显式把选中交还给这个单元（见 loadGlobal 里的 created）。
+let createdUnitId = '';
+
 async function loadGlobal() {
   const projectRead = ++nextProjectRead;
   const [units, agents, pj, notifications] = await Promise.all([
@@ -233,10 +242,27 @@ async function loadGlobal() {
   applyProjectList(pj, projectRead);
   S.notifications = notifications.notifications || [];
 
-  // 当前项目：沿用已知的；没有或已经被删就落到第一个项目。
+  // 当前单元刚登记时补上：侧栏的项目行要「有单元才列出来」，而选中项目时它还没有单元。
+  // 只限当前项目，不动其他项目的选中态。
+  const created = createdUnitId;
+  createdUnitId = '';
+  if (created) {
+    const u = S.units.find((x) => x.id === created);
+    if (u && u.proj) {
+      S.projId = u.proj;
+      const p = S.projects.find((x) => x.id === u.proj);
+      S.wsId = (p && p.ws) || '';
+      S.pbcId = u.id;
+      await loadBRD();
+      return;
+    }
+  }
+
+  // 当前项目：沿用已知的；没有或已经被删就落到第一个未归档项目（#231）。
   const ids = S.projects.map((p) => p.id);
   if (!S.projId || ids.indexOf(S.projId) < 0) {
-    S.projId = S.projects.length ? S.projects[0].id : '';
+    const firstVisible = S.projects.find((p) => !p.archived) || S.projects[0];
+    S.projId = firstVisible ? firstVisible.id : '';
   }
   const cur = currentProject();
   S.wsId = (cur && cur.ws) || '';

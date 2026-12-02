@@ -16,9 +16,12 @@ const unit = computed(() => currentUnit() || {});
 const kind = computed(() => unitKind());
 const agent = computed(() => currentAgent());
 const hasBacklogInputs = computed(() => kind.value === 'pbc' && !!unit.value.id && unit.value.proj === S.projId);
-// Backlog 输入与生成是 BA / PA 的业务视角；DA、SA 能看单元，但读不到 Backlog 面板，
-// 与服务端 backlog 读口的权限一致（#158）。
-const canReadBacklog = computed(() => ['backlog', 'runBacklog', 'build'].some(act => S.acts.includes(act)));
+// Backlog 面板的可见性合并两侧意图：读口只要求 view，面板按「有这个视角的动作」放行——
+// BA（backlog / 答复 / 跑批）、PA（锁定输入 / 生成草稿 / 答复 / 跑批）、DA（build / 跑批）。
+// 这样既保留 #158 让 PA 看得到面板的修复，也保留「已确认 Backlog 跑通」给 DA 的入口。
+const canReadBacklog = computed(() => [
+  'backlog', 'lockBacklogInputs', 'generateBacklog', 'answerBacklogConflict', 'runBacklog', 'build',
+].some((act) => S.acts.includes(act)));
 const showBacklogInputs = computed(() => hasBacklogInputs.value && canReadBacklog.value && S.planTab === 'backlog-inputs');
 const editing = computed(() => S.planTab !== 'history' && !showBacklogInputs.value);
 const ws = computed(() => drafts(versions.value));

@@ -34,7 +34,8 @@ func taskGenerationFixture(t *testing.T, s *Server, h http.Handler, version, prd
 	backlogDraft(t, s.Log, "fee", domain.PRD, version, "draft", prd)
 	p := backlogPreflight(t, h, backlogInputsPath)
 	var snapshot store.BacklogSnapshot
-	locked := backlogRequest(t, h, "POST", backlogInputsPath, RolePA, map[string]string{"token": p.Token}, 201)
+	// 同一份输入内容再锁一次是幂等的（200 返回既有快照）；内容没变就不该造新快照。
+	locked := backlogRequest(t, h, "POST", backlogInputsPath, RolePA, map[string]string{"token": p.Token}, 200, 201)
 	if err := json.Unmarshal(locked.Body.Bytes(), &snapshot); err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +73,8 @@ func taskGenerationFixtureWithChecks(t *testing.T, s *Server, h http.Handler, ve
 	backlogDraft(t, s.Log, "fee", domain.PRD, version, "draft", prd)
 	p := backlogPreflight(t, h, backlogInputsPath)
 	var snapshot store.BacklogSnapshot
-	locked := backlogRequest(t, h, "POST", backlogInputsPath, RolePA, map[string]string{"token": p.Token}, 201)
+	// 同一份输入内容再锁一次是幂等的（200 返回既有快照）；内容没变就不该造新快照。
+	locked := backlogRequest(t, h, "POST", backlogInputsPath, RolePA, map[string]string{"token": p.Token}, 200, 201)
 	if err := json.Unmarshal(locked.Body.Bytes(), &snapshot); err != nil {
 		t.Fatal(err)
 	}

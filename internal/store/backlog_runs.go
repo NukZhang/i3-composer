@@ -85,7 +85,7 @@ type BacklogRunResultRecord struct {
 
 // ProjectBacklogRuns 只投影两本账都已接受的执行预约。后续改版不影响已预约的版本。
 func ProjectBacklogRuns(project, unit, registryLog string, registryFacts, facts []Fact) ([]BacklogRun, error) {
-	guards, err := backlogAppendProofs(unit, registryLog, FactBacklogRunGuard, registryFacts)
+	guards, err := backlogAppendProofs(unit, registryLog, FactBacklogRunGuard, registryFacts, facts)
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +93,9 @@ func ProjectBacklogRuns(project, unit, registryLog string, registryFacts, facts 
 	index := make(map[string]int)
 	for _, fact := range facts {
 		if fact.Type == FactBacklogRunRequested {
-			if unit != registryLog && !guards[AppendProof{Ledger: unit, Seq: fact.Seq, Hash: fact.Hash}] {
+			// 凭据表按 {Seq, Hash} 建键（#161 起不再把 Ledger 放进键里）：序号会跨账本重复，
+			// 但内容哈希不会，Seq+Hash 足以唯一确定一条凭据，与 inputs/generations/tasks 同一把钥匙。
+			if unit != registryLog && !guards[AppendProof{Seq: fact.Seq, Hash: fact.Hash}] {
 				continue
 			}
 			var in BacklogRunReservation

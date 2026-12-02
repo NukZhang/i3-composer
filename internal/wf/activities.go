@@ -199,8 +199,16 @@ func (a *Activities) verifySnapshot(ctx context.Context, in StepInput) (StepResu
 		if err := a.defineChecks(ctx, in, a.unitOf(ctx, in.Input), head.No); err != nil {
 			return StepResult{}, err
 		}
+		// 到发布闸了、等人打 tag：这一步以前只在旧流程里跑，五步收口后漏掉了，
+		// 账上没有这条事实，投影只能拿测试结果猜「等打 tag」（#161）。
+		// 它和验证完成同一次落账：分两次写时，两次各读一次事实流、各推一次 head，
+		// 重放（或并发的另一笔写入）会把后一次判成「快照变了」重做，
+		// 重做期间读者看到的永远是「已验证、没在等」那一半。
 		if _, err := a.logOf(in.Input).AppendOp(ctx, in.PBC, in.OpID+"/verified",
-			store.FactItemVerified, "i3-pipeline", p, store.AppendCondition{AfterSeq: v.Seq}); err != nil {
+			store.FactItemVerified, "i3-pipeline", p, store.AppendCondition{
+				AfterSeq: v.Seq,
+				Before:   []store.PendingFact{{Type: store.FactItemWaiting, Payload: map[string]any{"id": in.ItemID}}},
+			}); err != nil {
 			return StepResult{}, err
 		}
 	}
@@ -456,7 +464,13 @@ func (a *Activities) loadUnit(ctx context.Context, in Input) (UnitInfo, error) {
 		return *in.Unit, nil
 	}
 	u := UnitInfo{ID: in.PBC, Name: in.PBC, Kind: string(domain.KindPBC)}
-	facts, err := a.logOf(in).Load(ctx, "units")
+	// 单元登记落在主账本上（见 store.RegistryFacts）：隔离实例里拿本账前缀去读
+	// 只能读到种子与 BRD，登记就算查不到。
+	reg := a.logOf(in)
+	if reg.Prefix() != "" {
+		reg = reg.Shared()
+	}
+	facts, err := reg.Load(ctx, "units")
 	if err != nil {
 		return u, err
 	}

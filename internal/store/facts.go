@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -114,6 +115,24 @@ const (
 	FactProjectCreated   = "project.created"
 	FactProjectJoined    = "project.joined"
 
+	// 归档不是物理删除：账本只追加，归档是一条事实，原有历史一条不动（#231）。
+	// 演示数据（actor=seed）也通过归档清理，而不是从账本里抠掉。
+	FactWorkspaceArchived = "workspace.archived"
+	FactWorkspaceRestored = "workspace.restored"
+	FactProjectArchived   = "project.archived"
+	FactProjectRestored   = "project.restored"
+	FactDemoPurged        = "demo.purged"
+
+	// Git 访问凭据的元数据（#230）。账本只存 id / 提供方 / 掩码 / 操作人 / 时间，
+	// 永不落明文 token；密文由 internal/gitcred 加密后进状态存储。
+	FactGitCredentialAdded   = "git.credential.added"
+	FactGitCredentialRotated = "git.credential.rotated"
+	FactGitCredentialRevoked = "git.credential.revoked"
+
+	// 项目绑定 Git 仓库（#229）：绑定/解绑各是一条事实，凭据只存引用 id。
+	FactProjectRepoBound   = "project.repo.bound"
+	FactProjectRepoUnbound = "project.repo.unbound"
+
 	// v3.2：单元只做到「可以交付」。机器跑完五步就停，人打 tag 进池；
 	// 上哪个环境、和谁一起上，在项目级「发布编排」里定，单元不再自己发布。
 	FactItemVerified = "item.verified"
@@ -184,6 +203,7 @@ type Store struct {
 	prefix   string     // 账本前缀：同一套 Dapr 上跑多套账本时用它隔开
 	mu       sync.Mutex // 进程内降噪；跨副本靠 etag CAS
 	maxRetry int
+	cache    *ledgerCache // 账本读缓存，见 ledgerCache
 
 	// Notify 在一条事实真正落链后回调，用于把「有变化了」推给 BFF 的 SSE 订阅者。
 	// 它只做通知，不携带账本内容；进程重启后自行丢失也无妨——下一次读取仍是全量。
@@ -198,7 +218,7 @@ func New(c *dapr.Client, stateStore string, prefix ...string) *Store {
 	if len(prefix) > 0 {
 		p = prefix[0]
 	}
-	return &Store{c: c, state: stateStore, prefix: p, maxRetry: 32}
+	return &Store{c: c, state: stateStore, prefix: p, maxRetry: 32, cache: newLedgerCache()}
 }
 
 // Prefix 是账本前缀（空表示默认账本）。
@@ -250,6 +270,11 @@ func (s *Store) Ensure(ctx context.Context, pbc string) error {
 	return err
 }
 
+// PendingFact 是同一次写入里跟在主事实后面的关联事实。
+//
+// 整次写入只推一次 head（凭据分支除外）：读者要么一条都看不到，要么两条一起看到，
+// 不会读到「主事实到了、关联事实还没到」的中间态（#161：验证完成与「等打 tag」必须一起落）。
+// 关联事实不带 OpID——它们随主事实的 OpID 一起幂等，重放时主事实已落就直接返回。
 type PendingFact struct {
 	Type    string
 	Payload any
@@ -397,6 +422,10 @@ var ErrAppendBusy = errors.New("store: 写入没有成功，请重试")
 // first-write-wins 无法串行化并发写，所以不能直接写。
 var errNoLog = errors.New("store: 日志未建立")
 
+// ErrGuardLedgerUnreachable 表示凭据账本上连游标都没有：名字指到了一本不存在的账上，
+// 追加本身并没有失败，换一本账（或先建好那本账）才能写。
+var ErrGuardLedgerUnreachable = errors.New("store: 凭据账本不在本账上")
+
 func (s *Store) appendOnce(ctx context.Context, pbc, opID, typ, actor string, payload json.RawMessage, condition *AppendCondition, before []json.RawMessage) (Fact, error) {
 	rawHead, etag, err := s.c.GetState(ctx, s.state, s.headKey(pbc))
 	if err != nil {
@@ -438,18 +467,38 @@ func (s *Store) appendOnce(ctx context.Context, pbc, opID, typ, actor string, pa
 	}
 	var guardHead head
 	var guardETag string
+	// 凭据落在另一本账上时，那本账的 head 要在哪本账的前缀下读：
+	// guard.Ledger 已由调用方解析成主账本上的名字（不带本实例前缀）时就在空前缀下读；
+	// 没解析过（按本账拼出来、恰好带前缀）就照旧按 s 的前缀读。
+	guardStore := s
+	if guard != nil && s.prefix != "" && !strings.HasPrefix(guard.Ledger, s.prefix) {
+		guardStore = s.Shared()
+	}
 	if guard != nil && guard.Ledger != pbc {
-		raw, guardTag, err := s.c.GetState(ctx, s.state, s.headKey(guard.Ledger))
+		raw, guardTag, err := guardStore.c.GetState(ctx, guardStore.state, guardStore.headKey(guard.Ledger))
 		if err != nil {
 			return Fact{}, err
 		}
-		if err := json.Unmarshal(raw, &guardHead); err != nil {
-			return Fact{}, fmt.Errorf("读取账本 %s 游标：%w", guard.Ledger, err)
+		if len(raw) == 0 {
+			// 凭据账本在 s 的前缀下没有游标。有三种情况，分开说，别让调用方猜：
+			//   1. 名字按本账拼错了（selftest/units 这类）：主账本上有同名的真账 → 指向错误；
+			//   2. 主账本上也没有：那是还没建的空账，交回建账后重试；
+			//   3. 名字本身就落在主账本上（不带前缀）：下面那段直接在主账本上写凭据。
+			if guardStore == s && s.prefix != "" && strings.HasPrefix(guard.Ledger, s.prefix) {
+				root := strings.TrimPrefix(guard.Ledger, s.prefix)
+				if rootHead, _, _ := s.c.GetState(ctx, s.state, s.Shared().headKey(root)); len(rootHead) > 0 {
+					return Fact{}, ErrGuardLedgerUnreachable
+				}
+			}
+		} else {
+			if err := json.Unmarshal(raw, &guardHead); err != nil {
+				return Fact{}, fmt.Errorf("读取账本 %s 游标：%w", guard.Ledger, err)
+			}
+			if guardHead.Seq != guard.AfterSeq || guardTag == "" {
+				return Fact{}, ErrSnapshotChanged
+			}
+			guardETag = guardTag
 		}
-		if guardHead.Seq != guard.AfterSeq || guardTag == "" {
-			return Fact{}, ErrSnapshotChanged
-		}
-		guardETag = guardTag
 	}
 
 	for i, data := range before {
@@ -464,23 +513,49 @@ func (s *Store) appendOnce(ctx context.Context, pbc, opID, typ, actor string, pa
 		return Fact{}, err
 	}
 	var proof Fact
-	if guardETag == "" {
+	if guard == nil {
 		// 只推进一次 head，关联事实同时对读者可见。
 		_, err = s.c.SetState(ctx, s.state, s.headKey(pbc), head{Seq: f.Seq, Hash: f.Hash}, etag)
+		if err == nil && s.cache != nil {
+			s.cache.drop(s.prefix, pbc)
+		}
+	} else if guard.Ledger == pbc {
+		// 同链凭据（凭据账本就是这条链）：两侧写进同一条链，head 只推进一次，
+		// 落在凭据上——它挂在关联事实后面，读链时两侧都在。
+		// 以前这里也按「两条链」走，给同一个 head 推两次，第二次拿着读入时的旧 etag 必然冲突，
+		// 调用方重试多少轮都是「写入没有成功」（#161 验收时在生产路径上暴露）。
+		proofJSON, encodeErr := json.Marshal(AppendProof{Ledger: pbc, Seq: f.Seq, Hash: f.Hash})
+		if encodeErr != nil {
+			return Fact{}, encodeErr
+		}
+		proof, err = s.writeFact(ctx, pbc, "", guard.ProofType, actor, proofJSON, head{Seq: f.Seq, Hash: f.Hash})
+		if err != nil {
+			return Fact{}, err
+		}
+		// 读入时拿到的 etag 就是 chain 本身的 etag：一次 CAS 把它推到凭据上。
+		_, err = s.c.SetState(ctx, s.state, s.headKey(pbc), head{Seq: proof.Seq, Hash: proof.Hash}, etag)
+		if err == nil && s.cache != nil {
+			s.cache.drop(s.prefix, pbc)
+		}
 	} else {
 		// 两条链都要保留证据。旧版 Redis 事务失败时，另一侧 CAS 仍可能已成功。
 		proofJSON, encodeErr := json.Marshal(AppendProof{Ledger: pbc, Seq: f.Seq, Hash: f.Hash})
 		if encodeErr != nil {
 			return Fact{}, encodeErr
 		}
-		proof, err = s.writeFact(ctx, guard.Ledger, "", guard.ProofType, actor, proofJSON, guardHead)
+		// 凭据写到它所在的那本账上：guardStore 的 writeFact 带的是那本账自己的前缀与游标。
+		proof, err = guardStore.writeFact(ctx, guard.Ledger, "", guard.ProofType, actor, proofJSON, guardHead)
 		if err != nil {
 			return Fact{}, err
 		}
 		err = s.c.CompareAndSetState(ctx, s.state,
-			dapr.StateCAS{Key: s.headKey(guard.Ledger), Value: head{Seq: proof.Seq, Hash: proof.Hash}, ETag: guardETag},
+			dapr.StateCAS{Key: guardStore.headKey(guard.Ledger), Value: head{Seq: proof.Seq, Hash: proof.Hash}, ETag: guardETag},
 			dapr.StateCAS{Key: s.headKey(pbc), Value: head{Seq: f.Seq, Hash: f.Hash}, ETag: etag},
 		)
+		if err == nil && s.cache != nil {
+			s.cache.drop(s.prefix, pbc)
+			s.cache.drop(guardStore.prefix, guard.Ledger)
+		}
 	}
 	if err != nil {
 		switch {
@@ -542,6 +617,36 @@ func (s *Store) findOp(ctx context.Context, pbc string, h head, opID string) (*F
 	return nil, nil
 }
 
+// Ledger 给出这本账上某个账本的名字：前缀为空时就是它自己的名字，
+// 否则是拼上前缀之后的名字。跨账本写入要把名字交给**同一本**账来解析：
+// 调用方自己拼「前缀 + 名字」，在隔离实例里会拼出一本空的隔离账。
+// 已经按本账前缀拼过的名字原样返回，重复调用不会把前缀叠第二层。
+func (s *Store) Ledger(name string) string {
+	if s.prefix == "" {
+		return name
+	}
+	// 结尾带斜杠的前缀段（"p/"）本身就是「这本账」：空名字就是它的默认账本。
+	// 早先拼成 "p/"+"" 得 "p/"，再解析到本账就成了另一条链，凭据永远读不到。
+	if name == "" || name == s.prefix || name == strings.TrimSuffix(s.prefix, "/") {
+		return name
+	}
+	if strings.HasPrefix(name, s.prefix) {
+		return name
+	}
+	return s.prefix + name
+}
+
+// Shared 给出主账本（空前缀）上的同一本账：跨实例共享的账本（单元登记、项目、
+// 发布批次）落在那里，隔离实例里不能拿自己的前缀账去冒充。冲突写要靠同一本账来串行化。
+func (s *Store) Shared() *Store {
+	if s.prefix == "" {
+		return s
+	}
+	o := New(s.c, s.state, "")
+	o.Notify = s.Notify
+	return o
+}
+
 // StateStore 是账本所在的 Dapr 状态组件名。健康探测（#55）用它直接读一格，
 // 不经过账本逻辑——探测的是「sidecar 通不通」，不是「账本对不对」。
 func (s *Store) StateStore() string { return s.state }
@@ -560,7 +665,81 @@ func (s *Store) Load(ctx context.Context, pbc string) ([]Fact, error) {
 	if err := json.Unmarshal(rawHead, &h); err != nil {
 		return nil, fmt.Errorf("head 损坏 %s: %w", pbc, err)
 	}
-	return s.loadChain(ctx, pbc, h, 0)
+	if s.cache != nil {
+		if cached := s.cache.get(s.prefix, pbc, h); cached != nil {
+			return cached, nil
+		}
+	}
+	facts, err := s.loadChain(ctx, pbc, h, 0)
+	if err == nil && s.cache != nil {
+		s.cache.put(s.prefix, pbc, h, facts)
+	}
+	return facts, err
+}
+
+// ledgerCache 是进程内的账本读缓存。没有它，每次 /api/inbox 都要把主账本上那本
+// 累积了上千条事实的 units 逐条读一遍（每条一次 sidecar 往返，约 10ms），
+// 一个单元的登记就要三百毫秒，整页直接撞上请求超时。
+//
+// 键带 head 的序号与哈希：账本一变 head 就换，旧条目自然失效，不会读到陈旧内容。
+// TTL 只覆盖「别的进程（工作流活动、另一个实例）在本进程没写过的账本上追加」——
+// 过期后重读一次 head，把那份写入也收进来。本进程自己的写入会就地丢掉这本账的缓存。
+type ledgerCache struct {
+	mu      sync.Mutex
+	entries map[cacheKey]cacheEntry
+}
+
+type cacheKey struct {
+	prefix, pbc string
+	seq         int
+	hash        string
+}
+
+type cacheEntry struct {
+	facts []Fact
+	at    time.Time
+}
+
+// cacheTTL 是「别人写的、本进程还没见过」的那份读的有效期。
+const cacheTTL = 3 * time.Second
+
+func newLedgerCache() *ledgerCache {
+	return &ledgerCache{entries: map[cacheKey]cacheEntry{}}
+}
+
+func (c *ledgerCache) get(prefix, pbc string, h head) []Fact {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	key := cacheKey{prefix, pbc, h.Seq, h.Hash}
+	e, ok := c.entries[key]
+	if !ok || time.Since(e.at) > cacheTTL {
+		delete(c.entries, key)
+		return nil
+	}
+	return e.facts
+}
+
+func (c *ledgerCache) put(prefix, pbc string, h head, facts []Fact) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.entries[cacheKey{prefix, pbc, h.Seq, h.Hash}] = cacheEntry{facts: facts, at: time.Now()}
+}
+
+// drop 丢掉一整本账的缓存：刚刚自己写过，之前读到的都不再是链尾。
+func (c *ledgerCache) drop(prefix, pbc string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for key := range c.entries {
+		if key.prefix == prefix && key.pbc == pbc {
+			delete(c.entries, key)
+		}
+	}
 }
 
 // loadChain 从 head 往回走：每条事实的 Prev 就是前一条的哈希，所以逆向天然可走，

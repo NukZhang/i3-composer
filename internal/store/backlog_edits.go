@@ -33,7 +33,9 @@ func (s *Store) EditBacklogGeneration(ctx context.Context, registryLog string, r
 		return BacklogGeneration{}, errors.New("修订表是空的")
 	}
 	for range 6 {
-		registry, err := s.Load(ctx, registryLog)
+		// registryLog 指的是单元登记所在的那本账（服务主账本）。本实例跑在隔离前缀上时，
+		// 这本账不在 s 的前缀下：带前缀去读只会拿到空游标，凭据也就指错了链。
+		registry, _, err := s.RegistryFacts(ctx, registryLog)
 		if err != nil {
 			return BacklogGeneration{}, err
 		}

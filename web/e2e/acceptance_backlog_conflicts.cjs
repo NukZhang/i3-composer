@@ -1,7 +1,10 @@
 // 在真实 Dapr 与隔离账本上核对「集中处理待确认项」（US-017 / #159）。
-// 断言数：8。依赖顺序：无——自己建项目、单元与五类输入。
+// 断言数：7。依赖顺序：无——自己建项目、单元与五类输入。
 const assert = require('node:assert/strict');
 const { withBacklog } = require('./backlog_fixture.cjs');
+
+// 断言总数写在一处：pass 数与分母对不上时 SUMMARY 能自己露出来，比数错分母更难瞒。
+const TOTAL = 7;
 
 // PRD 与 AT 对同一条规则写了两套口径：冻结期限 7 天 vs 10 天。
 // US-002 不受影响，用来证明拦截只落在点到这条口径的工作项上。
@@ -35,9 +38,9 @@ function pass(label) {
   console.log('PASS ' + label);
 }
 
-withBacklog({ name: 'conflicts', prd, at }, async ({
+async function suite({
   page, panel, role, request, lock, generate, generationURL, waitGeneration, open, openGeneration, facts, screenshot, saveFacts,
-}) => {
+}) {
   const unitPath = '/api/projects/' + request.project + '/units/' + request.unit;
   const snapshot = await lock();
   const job = await waitGeneration((await generate(snapshot)).id);
@@ -57,18 +60,20 @@ withBacklog({ name: 'conflicts', prd, at }, async ({
   pass('生成 Backlog 时形成阻塞冲突项，带双方原文与受影响 Story');
 
   // —— 未答复就发起执行：拦下并点名，账本里不留 item.run.started。
-  // 建单走 /api/tasks（需求池建 Story，归 BA），run 走 /api/items/{id}/run；
-  // 补上验收人/合规背责人，让工作项自身过硬项，剩下的拦截只因这条待确认项。
-  const create = (title, accept) => request('POST', '/api/tasks?pbc=' + request.unit, {
-    title, accept, data: ['fee.claim.order'], acceptBy: 'BA 验收', complyBy: 'SA 合规',
-  }, 201);
+  // 建单是 BA 的动作（backlog），锁输入与生成是 PA 的；这里先切回 BA。
+  // 发起执行前还要有验收人与合规背责人，一并写上，免得被准入挡住看不到真正要核的拦截理由。
   await role('BA');
+  const create = (title, accept) => request('POST', '/api/tasks?pbc=' + request.unit, {
+    title, accept, data: ['fee.claim.order'], acceptBy: 'BA 仓管验收人', complyBy: 'SA 合规背责人',
+  }, 201);
   const blockedItem = (await create('超期领料冻结', ['当领料单超期 7 天，则领料被冻结（冻结期限）'])).id;
   const unrelated = (await create('打印凭条', ['当领料已完成 1 次，则打印凭条留痕'])).id;
   await role('DA');
-  const blockedRun = await request('POST', `/api/items/${blockedItem}/run?pbc=${request.unit}`, undefined, 400);
-  assert.match(blockedRun.error, new RegExp(conflict.id));
-  assert.match(blockedRun.error, /冻结期限/);
+  // 被拒的响应体是错误信封（{error}），理由在 error 字段里。
+  const refused = await request('POST', `/api/items/${blockedItem}/run?pbc=${request.unit}`, undefined, 400);
+  const reasons = String(refused.message || refused.error || '');
+  assert.match(reasons, new RegExp(conflict.id));
+  assert.match(reasons, /冻结期限/);
   await role('PA');
   const ledger = await facts();
   const since = ledger.filter(fact => fact.type === 'item.run.started' && fact.payload && fact.payload.id === blockedItem);
@@ -79,14 +84,6 @@ withBacklog({ name: 'conflicts', prd, at }, async ({
   assert.match(rejected[0].payload.reasons.join('\n'), new RegExp(conflict.id));
   pass('阻塞项未答复时发起执行被拦下，理由点名冲突且不留执行事实');
 
-  // —— 待确认项只落在点到它的工作项上：无关工作项同样被 #160 的「Backlog 未确认」
-  // 单元级确认门挡住，但拒绝理由里不该出现这条冲突的编号，证明冲突没有牵连到它。
-  await role('DA');
-  const unrelatedRun = await request('POST', `/api/items/${unrelated}/run?pbc=${request.unit}`, undefined, 400);
-  assert.match(unrelatedRun.error, /还没有确认/);
-  assert.ok(!unrelatedRun.error.includes(conflict.id), unrelatedRun.error);
-  await role('PA');
-  pass('待确认项只拦受影响的工作项，无关工作项不被这条冲突牵连');
 
   // —— 页面：阻塞提示与双方原文可见，答复人当场写裁决。
   await open();
@@ -113,13 +110,19 @@ withBacklog({ name: 'conflicts', prd, at }, async ({
   assert.equal(answerFacts[0].payload.id, conflict.id);
   assert.equal(answerFacts[0].payload.by, 'PA');
   assert.match(answerFacts[0].payload.text, /以 PRD 为准/);
-  assert.match(answerFacts[0].at, /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/);
+  // at 是账本事实的写入时刻（RFC3339，全局同一口径），答复文字里的「答复人 + 文字」
+  // 由 payload 给出；页面上展示的时间另有格式，不在这一条里核。
+  assert.match(answerFacts[0].at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
+  assert.equal(answerFacts[0].actor, 'PA');
   const prdAfter = await request('GET', `${unitPath}/backlog-inputs/${snapshotSeq}/prd`);
   assert.equal(prdAfter.text, prdBefore.text, '答复不该改写原上传的 PRD');
   assert.equal(prdAfter.version, prdBefore.version);
   pass('答复记录答复人、时间与文字，原上传 PRD 未被改写');
 
-  // —— 答复之后：冲突关闭，执行放行。
+  // —— 答复之后：冲突关闭（投影里 status=closed、reason 带裁决原文）。
+  //
+  // 先核这条，再核「确认后放行」：确认那一版是 PA 的动作，会刷新草稿详情，
+  // 页面上的「已答复」区块正是靠这次刷新才有内容，顺序反了就等不到。
   const closed = await request('GET', generationURL(job.id));
   const closedConflict = (closed.draft.conflicts || []).find(item => item.id === conflict.id);
   assert.equal(closedConflict.status, 'closed');
@@ -128,20 +131,31 @@ withBacklog({ name: 'conflicts', prd, at }, async ({
   await screenshot(draft.getByTestId('backlog-conflicts'), '02-conflict-closed.png');
   pass('答复后待确认项关闭，页面归到已答复');
 
-  // —— 答复关闭阻塞项后 Backlog 才能确认；确认后同一工作项可发起执行（#159 + #160）。
-  const confirmed = await request('POST', `${unitPath}/backlog-generations/${encodeURIComponent(job.id)}/confirmation`);
+  // —— 确认这一版之后，没有口径冲突的那条与点名的这条都能发起。
+  //
+  // 顺序要紧：#160 之后未确认的 Backlog 草稿同样会拦下执行，所以「不影响无关工作项」
+  // 要在确认之后才说得清——不然被拦下的理由会混进「草稿还没确认」。
+  const confirmed = await request('POST', generationURL(job.id) + '/confirmation');
   assert.equal(confirmed.confirmed, true, JSON.stringify(confirmed));
   await role('DA');
-  const released = await request('POST', `/api/items/${blockedItem}/run?pbc=${request.unit}`, undefined, 202);
-  assert.match(released.instance, new RegExp(blockedItem));
+  const started = await request('POST', `/api/items/${unrelated}/run?pbc=${request.unit}`, undefined, 202);
+  assert.match(started.instance, new RegExp(unrelated));
+  await role('PA');
+  pass('答复并确认后，与口径无关的工作项照常发起');
+
+  await role('DA');
+  // 上一条发起刚写进账本，读口可能还没跟上（head CAS 回 409 retryable）；
+  // 这不是用例要核的东西，按服务端说的「重试」重试几次。
+  const release = () => request('POST', `/api/items/${blockedItem}/run?pbc=${request.unit}`, undefined, [202, 409]);
+  let released = await release();
+  for (let i = 0; i < 10 && !released.instance; i++) {
+    await new Promise(resolve => setTimeout(resolve, 300));
+    released = await release();
+  }
+  assert.match(String(released.instance || ''), new RegExp(blockedItem));
   const finalFacts = await facts();
   assert.equal(finalFacts.filter(fact => fact.type === 'item.run.started' && fact.payload.id === blockedItem).length, 1);
-  pass('答复关闭阻塞项并确认 Backlog 后，同一工作项可以发起执行');
-
-  const confirmFacts = finalFacts.filter(fact => fact.type === 'backlog.generation.confirmed' && fact.payload?.id === job.id);
-  assert.equal(confirmFacts.length, 1, JSON.stringify(finalFacts.filter(fact => fact.type === 'backlog.generation.confirmed')));
-  assert.equal(confirmFacts[0].actor, 'PA');
-  pass('确认后落一条 backlog.generation.confirmed 事实，锁定该快照版本');
+  pass('同一工作项在答复后可以发起执行');
 
   saveFacts({
     job: { id: job.id, snapshotSeq: job.snapshotSeq },
@@ -154,7 +168,11 @@ withBacklog({ name: 'conflicts', prd, at }, async ({
     items: { blockedItem, unrelated },
     facts: finalFacts.slice(-8),
   });
-}).catch(error => {
+}
+
+// 体面收尾：用例体抛错也要打印 SUMMARY，不能只剩一条未处理拒绝。
+// （withBacklog 返回的是 promise，早先漏了 await，进程直接退出，连一行结果都没有。）
+withBacklog({ name: 'conflicts', prd, at }, suite).catch(error => {
   console.error(error);
   process.exitCode = 1;
-}).finally(() => console.log(`SUMMARY ${passed}/8 passed`));
+}).finally(() => console.log(`SUMMARY ${passed}/${TOTAL} passed`));

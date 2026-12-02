@@ -160,7 +160,9 @@ func (s *Server) backlogBlockingConflicts(r *http.Request, unitID string, it sto
 // backlogUnitFacts 直接按单元 id 取账本事实：发起执行只看这一路的输入，
 // 不必再走「项目/单元」路径参数（run 的路径里本来就没有 project）。
 func (s *Server) backlogUnitFacts(r *http.Request, unitID string) (store.Unit, []store.Fact, []store.Fact, error) {
-	registry, err := s.Log.Load(r.Context(), unitsLog)
+	// 单元登记在服务主账本上（隔离实例里与 s.Log 不是同一本），必须用 sharedLog 读，
+	// 否则查不到单元就当「没有待确认项」，冲突会被静默放行（见 item_status.go 同一口径）。
+	registry, err := s.sharedLog().Load(r.Context(), unitsLog)
 	if err != nil {
 		return store.Unit{}, nil, nil, err
 	}
