@@ -162,10 +162,22 @@ func CompareBacklogInputs(snapshot BacklogSnapshotPins, unit Unit, latest []Back
 			continue
 		}
 		row := latest[i]
-		if (row.SourceSeq > 0 && (row.SourceSeq != old.SourceSeq || row.SourceHash != old.SourceHash || row.Version != old.Version)) ||
-			(row.Digest != "" && row.Digest != old.Digest) {
+		// 判「输入有没有变」看内容，不看版本号与来源事实：执行流水线在收敛时会把
+		// AD/AT 重算出新版本号，正文却与锁定的一版逐字相同（见 wf 的「按上游最新版本重算」）。
+		// 若按版本号/来源序号比，跑通一个工作项就让别的已确认 Backlog 判成「输入已变化」，
+		// 下一个工作项再也接不上（#162 执行 × #160 锁定快照）。内容相同即视为没变。
+		bothDigest := row.Digest != "" && old.Digest != ""
+		sourceMatches := row.SourceSeq > 0 && row.SourceSeq == old.SourceSeq &&
+			row.SourceHash == old.SourceHash && row.Version == old.Version
+		switch {
+		case bothDigest:
+			if row.Digest != old.Digest {
+				changed = append(changed, old.Kind)
+			}
+		case !sourceMatches:
 			changed = append(changed, old.Kind)
-		} else if row.Status != BacklogInputReady || row.BacklogInputPin != old {
+		}
+		if row.Status != BacklogInputReady {
 			freshness = BacklogInputsUnknown
 		}
 	}

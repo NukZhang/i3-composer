@@ -203,7 +203,10 @@ func (s *Server) lockBacklogInputs(w http.ResponseWriter, r *http.Request, c req
 			writeJSON(w, http.StatusConflict, map[string]any{"error": message, "preflight": preflight})
 			return nil
 		}
-		if len(preflight.Snapshots) > 0 && preflight.Snapshots[0].Freshness == store.BacklogInputsCurrent {
+		// 幂等复用只在「同一份 pin」时生效：内容相同但版本被重算过（pin 的版本号/来源序号变了）
+		// 仍要落一张新快照，才能对应到一次新的生成，而不是把旧的生成原样返回。
+		if len(preflight.Snapshots) > 0 && preflight.Snapshots[0].Freshness == store.BacklogInputsCurrent &&
+			slices.Equal(preflight.Snapshots[0].Pins, pins.Pins) {
 			writeJSON(w, http.StatusOK, preflight.Snapshots[0].BacklogSnapshot)
 			return nil
 		}
