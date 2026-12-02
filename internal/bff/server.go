@@ -142,6 +142,11 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/workspaces/{id}/archive", s.wrap(s.archiveWorkspace))
 	m.HandleFunc("POST /api/workspaces/{id}/restore", s.wrap(s.restoreWorkspace))
 	m.HandleFunc("POST /api/demo/purge", s.wrap(s.purgeDemo))
+	// Git 访问凭据（#230）：密文加密进状态存储，账本只留元数据。
+	m.HandleFunc("GET /api/integrations/git-credentials", s.wrap(s.gitCredentials))
+	m.HandleFunc("POST /api/integrations/git-credentials", s.wrap(s.saveGitCredential))
+	m.HandleFunc("DELETE /api/integrations/git-credentials/{id}", s.wrap(s.revokeGitCredential))
+	m.HandleFunc("POST /api/integrations/git-credentials/{id}/test", s.wrap(s.testGitCredential))
 	// v3.2：单元把 tag 打进「发布编排」池；发布是项目级动作，批次只能整批回滚。
 	m.HandleFunc("POST /api/units/{id}/tag", s.wrap(s.tagUnit))
 	m.HandleFunc("POST /api/units/{id}/material-preview", s.wrap(s.startMaterialPreview))
