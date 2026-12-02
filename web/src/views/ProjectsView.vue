@@ -96,6 +96,34 @@ async function newBRD() {
   await refresh();
 }
 
+// 归档不是删除：落一条 project.archived 事实，历史与制品一条不动；
+// 默认列表/侧栏不再显示，随时可恢复（#231）。
+async function archiveProj() {
+  if (!proj.value) return;
+  const why = window.prompt(
+    '归档项目「' + proj.value.name + '」？\n\n账本只追加：归档是一条 project.archived 事实，历史和制品一条不动。\n' +
+    '归档后默认列表与侧栏不再显示，可勾选「显示已归档」后恢复。\n\n归档原因（可留空）：', '');
+  if (why === null) return;
+  try {
+    await api.archiveProject(proj.value.id, why);
+    toast('已归档项目「' + proj.value.name + '」', 'ok');
+  } catch (e) {
+    toast(e.message, 'err');
+  }
+  await refresh();
+}
+
+async function restoreProj() {
+  if (!proj.value) return;
+  try {
+    await api.restoreProject(proj.value.id);
+    toast('已恢复项目「' + proj.value.name + '」', 'ok');
+  } catch (e) {
+    toast(e.message, 'err');
+  }
+  await refresh();
+}
+
 function startCreate() {
   creating.value = true;
   nf.value = { id: '', name: '', kind: 'pbc', agentId: '', profile: '', responsibility: '' };
@@ -169,6 +197,9 @@ async function submitTask() {
     :sub="'项目是承接容器：一个项目一份 BRD，BRD 拆成多个交付单元，每个单元各自交付。' + (ws ? '归属工作空间「' + ws.name + '」。' : '这个项目没归入工作空间，独立存在。')"
   >
     <button class="btn small" @click="S.view = 'brd'"><span v-html="icon('doc', 12)" /> 打开 BRD</button>
+    <span v-if="proj && proj.archived" class="tag t-warn" style="margin-left: 6px">已归档</span>
+    <button v-if="proj && proj.archived && canPbc" class="btn small" style="margin-left: 6px" @click="restoreProj">恢复项目</button>
+    <button v-else-if="proj && canPbc" class="btn small" style="margin-left: 6px" @click="archiveProj">归档项目</button>
   </PageHeader>
 
   <div v-if="!proj" class="card">

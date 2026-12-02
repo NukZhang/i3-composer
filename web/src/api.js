@@ -163,7 +163,7 @@ export const api = {
   units: () => request('/api/units'),
   brd: (proj) => request('/api/brd' + (proj ? '?proj=' + encodeURIComponent(proj) : '')),
   // v2.7：工作空间 → 项目
-  projects: () => request('/api/projects'),
+  projects: () => request('/api/projects?archived=1'),
   createProject: (body, key) => request('/api/projects', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
@@ -171,6 +171,12 @@ export const api = {
   }),
   joinProject: (id) => request('/api/projects/join', { method: 'POST', body: JSON.stringify({ id }) }),
   startBRD: (proj) => request('/api/projects/' + encodeURIComponent(proj) + '/brd', { method: 'POST' }),
+  // 归档 / 恢复：账本只追加，归档是一条事实；演示数据可一键清理（#231）。
+  archiveProject: (id, reason) => request('/api/projects/' + encodeURIComponent(id) + '/archive', { method: 'POST', body: JSON.stringify({ reason: reason || '' }) }),
+  restoreProject: (id) => request('/api/projects/' + encodeURIComponent(id) + '/restore', { method: 'POST' }),
+  archiveWorkspace: (id) => request('/api/workspaces/' + encodeURIComponent(id) + '/archive', { method: 'POST' }),
+  restoreWorkspace: (id) => request('/api/workspaces/' + encodeURIComponent(id) + '/restore', { method: 'POST' }),
+  purgeDemo: () => request('/api/demo/purge', { method: 'POST' }),
   // v3.3 项目概览（#140）：只读。五类制品状态、当前 Backlog 版本、最近执行、唯一下一步。
   projectOverview: (id) => request('/api/projects/' + encodeURIComponent(id) + '/overview'),
   createWorkspace: (body) => request('/api/workspaces', { method: 'POST', body: JSON.stringify(body) }),

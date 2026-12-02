@@ -136,6 +136,12 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/projects/{id}/brd/versions/{version}/original", s.wrap(s.brdOriginal))
 	m.HandleFunc("POST /api/workspaces", s.wrap(s.createWorkspace))
 	m.HandleFunc("POST /api/workspaces/join", s.wrap(s.joinWorkspace))
+	// 项目 / 工作空间归档与恢复；演示数据可一键清理（#231）。账本只追加，归档是事实。
+	m.HandleFunc("POST /api/projects/{id}/archive", s.wrap(s.archiveProject))
+	m.HandleFunc("POST /api/projects/{id}/restore", s.wrap(s.restoreProject))
+	m.HandleFunc("POST /api/workspaces/{id}/archive", s.wrap(s.archiveWorkspace))
+	m.HandleFunc("POST /api/workspaces/{id}/restore", s.wrap(s.restoreWorkspace))
+	m.HandleFunc("POST /api/demo/purge", s.wrap(s.purgeDemo))
 	// v3.2：单元把 tag 打进「发布编排」池；发布是项目级动作，批次只能整批回滚。
 	m.HandleFunc("POST /api/units/{id}/tag", s.wrap(s.tagUnit))
 	m.HandleFunc("POST /api/units/{id}/material-preview", s.wrap(s.startMaterialPreview))

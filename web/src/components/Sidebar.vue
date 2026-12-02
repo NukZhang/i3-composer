@@ -26,10 +26,12 @@ const STAGES = [
 ];
 
 // 两级结构：工作空间（文件夹）→ 项目。项目可以不属于任何工作空间。
+// 已归档项目默认不显示；勾选「显示已归档」时才列出来（#231）。
+const visible = (p) => S.showArchived || !p.archived;
 const grouped = computed(() =>
-  S.workspaces.map((w) => ({ w, projects: S.projects.filter((p) => p.ws === w.id) })),
+  S.workspaces.map((w) => ({ w, projects: S.projects.filter((p) => p.ws === w.id && visible(p)) })),
 );
-const solo = computed(() => S.projects.filter((p) => !p.ws));
+const solo = computed(() => S.projects.filter((p) => !p.ws && visible(p)));
 const currentProject = computed(() => S.projects.find((p) => p.id === S.projId) || null);
 const curUnits = computed(() => unitsOfProject(S.projId));
 
@@ -117,6 +119,11 @@ function grayModule(name) {
         @click="add"
       >+</span>
     </div>
+
+    <!-- 已归档项目默认隐藏；需要恢复时勾上这一项（#231）。 -->
+    <label class="sb-archived small muted" style="display:flex; align-items:center; gap:4px; padding:2px 12px 4px">
+      <input v-model="S.showArchived" type="checkbox" /> 显示已归档
+    </label>
 
     <!-- 工作空间 → 项目 -->
     <template v-for="g in grouped" :key="g.w.id">

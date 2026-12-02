@@ -51,8 +51,16 @@ const confirming = ref(false);
 const error = ref('');
 const notice = ref('');
 
-// 草稿换了（保存成功、别人答复、切换生成记录）就重铺编辑框。
+// 草稿换了（保存成功、切换生成记录）就重铺编辑框；后台轮询重读同一版
+// 不能把人正在改的内容冲掉——只有「哪一版」变了才重铺（revision 变化）。
+let resetKey = '';
+let resetGen = '';
 watch(() => props.draft, () => {
+  const key = props.generationId + ':' + (props.draft?.revision || 0);
+  if (key === resetKey) return;
+  const genChanged = resetGen !== props.generationId;
+  resetKey = key;
+  resetGen = props.generationId;
   const next = {};
   for (const story of stories.value) {
     next[story.id] = { title: story.title || '', capability: story.capability || '', value: story.value || '', priority: story.priority || '' };
@@ -66,8 +74,11 @@ watch(() => props.draft, () => {
   const nextTests = {};
   for (const test of tests.value) nextTests[test.id] = [...(test.storyIds || [])];
   draftTests.value = nextTests;
-  notice.value = '';
-  error.value = '';
+  // 保存后 revision 变化也会走到这里，别顺手抹掉「已保存」提示；换生成记录才清。
+  if (genChanged) {
+    notice.value = '';
+    error.value = '';
+  }
 }, { immediate: true, deep: true });
 
 // 只提交真正改过的格子：没改的字段不进修订表，账本里就不会出现「改了但没变」。

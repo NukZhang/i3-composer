@@ -115,6 +115,14 @@ const (
 	FactProjectCreated   = "project.created"
 	FactProjectJoined    = "project.joined"
 
+	// 归档不是物理删除：账本只追加，归档是一条事实，原有历史一条不动（#231）。
+	// 演示数据（actor=seed）也通过归档清理，而不是从账本里抠掉。
+	FactWorkspaceArchived = "workspace.archived"
+	FactWorkspaceRestored = "workspace.restored"
+	FactProjectArchived   = "project.archived"
+	FactProjectRestored   = "project.restored"
+	FactDemoPurged        = "demo.purged"
+
 	// v3.2：单元只做到「可以交付」。机器跑完五步就停，人打 tag 进池；
 	// 上哪个环境、和谁一起上，在项目级「发布编排」里定，单元不再自己发布。
 	FactItemVerified = "item.verified"
