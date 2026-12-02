@@ -411,6 +411,9 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 			return fmt.Errorf("%w：%s 还没有提交", errBadRequest, id)
 		}
 		h := v.Commits[0]
+		if h.Isolated {
+			return fmt.Errorf("%w：%s 需要独立应用运行环境", errBadRequest, u.Name)
+		}
 		if h.Tag == "" {
 			return fmt.Errorf("%w：%s 还没打 tag，不能进批次", errBadRequest, u.Name)
 		}

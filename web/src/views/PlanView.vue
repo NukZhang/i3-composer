@@ -16,12 +16,12 @@ const unit = computed(() => currentUnit() || {});
 const kind = computed(() => unitKind());
 const agent = computed(() => currentAgent());
 const hasBacklogInputs = computed(() => kind.value === 'pbc' && !!unit.value.id && unit.value.proj === S.projId);
-// Backlog 面板跟着服务端「读口」的权限走，不跟「建单」的权限走。
-// 读口（backlog-inputs / backlog-generations）只要求 view；建单才要 backlog（BA）。
-// #158 当初拿 backlog 当门禁，结果是 PA 打开单元根本看不到 Backlog 页签——
-// 而锁定输入、生成草稿、确认草稿全是 PA 的动作，PA 恰恰是最该看到这个面板的人。
-// 所以这里看的是「有没有这个视角相关的动作」：BA（backlog）与 PA（lock / generate / 答复待确认项）。
-const canReadBacklog = computed(() => ['backlog', 'lockBacklogInputs', 'generateBacklog', 'answerBacklogConflict'].some((act) => S.acts.includes(act)));
+// Backlog 面板的可见性合并两侧意图：读口只要求 view，面板按「有这个视角的动作」放行——
+// BA（backlog / 答复 / 跑批）、PA（锁定输入 / 生成草稿 / 答复 / 跑批）、DA（build / 跑批）。
+// 这样既保留 #158 让 PA 看得到面板的修复，也保留「已确认 Backlog 跑通」给 DA 的入口。
+const canReadBacklog = computed(() => [
+  'backlog', 'lockBacklogInputs', 'generateBacklog', 'answerBacklogConflict', 'runBacklog', 'build',
+].some((act) => S.acts.includes(act)));
 const showBacklogInputs = computed(() => hasBacklogInputs.value && canReadBacklog.value && S.planTab === 'backlog-inputs');
 const editing = computed(() => S.planTab !== 'history' && !showBacklogInputs.value);
 const ws = computed(() => drafts(versions.value));
@@ -373,8 +373,8 @@ async function addAnnotationRound() {
   </template>
 
   <BacklogInputs v-else-if="showBacklogInputs" :key="unit.id + '/' + unit.registrySeq" :project-id="unit.proj" :unit-id="unit.id">
-    <template #default="{ snapshot }">
-      <BacklogGenerations :project-id="unit.proj" :unit-id="unit.id" :snapshot="snapshot" />
+    <template #default="{ snapshot, snapshots }">
+      <BacklogGenerations :project-id="unit.proj" :unit-id="unit.id" :snapshot="snapshot" :snapshots="snapshots" />
     </template>
   </BacklogInputs>
 

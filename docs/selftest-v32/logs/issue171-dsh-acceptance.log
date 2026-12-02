@@ -1,0 +1,16 @@
+PASS DSH 根据批准材料写代码，独立 Debian 自测及构建 {"coding":{"engine":"dsh-debian","designSha":"sha256:280dd3c39d1424494145042e18ad682e5da8d5192500dd3b0ebe95c1619f0b36","model":"deepseek-v4.1-flash","version":"0.2.2-rc.5","session":"session-072ac72b-a8ea-4763-8ee2-1b7091fd44ee","sandbox":"i3-dsh-implement-XXWUDWA357AJYNYMFDXD6ZZKKR"},"testSandbox":"i3-dsh-test-P56TF5J65PB3FQL6UM3A562AHR","buildSandbox":"i3-dsh-build-3KQX5V4AZIQYDMRAWZDNDBU2KC","digest":"sha256:5f322bf7e1bd1486b3741653e254784cd8081225a0869cba7f8f2b7a2f6b251c"}
+PASS 页面创建、评审退回重提及批准后机器验证 {"project":"pe46e","unit":"material-review-ship5171","id":"US-09","instance":"material-review-ship5171_US-09_spec_1_1","review":2,"returned":3,"revised":4,"approved":5,"commit":"1.0.1","digest":"sha256:5f322bf7e1bd1486b3741653e254784cd8081225a0869cba7f8f2b7a2f6b251c","seq":{"approval":9,"commit":20,"test":22,"build":24,"verified":26},"pass":5,"total":5}
+PASS 源码链接打开批准设计 {"commit":"1.0.1","revision":5}
+PASS 重开后源码仍指向已批准的旧轮次 1:5
+isolated binary sha256:5f322bf7e1bd1486b3741653e254784cd8081225a0869cba7f8f2b7a2f6b251c
+2026/12/01 06:29:45 listening on 127.0.0.1:8081, data dir /tmp/material-data
+{"health":200,"register":201,"invalid":400,"lookup":200,"missing":404}
+SUMMARY 78/78 passed
+SUMMARY 40/40 passed
+SUMMARY 41/41 passed
+SUMMARY 22/22 passed
+SUMMARY 80/80 passed
+PASS 页面创建、评审退回重提及批准后机器验证 {"project":"p17f7","unit":"material-review-leg171","id":"US-12","instance":"material-review-leg171_US-12_spec_1_1","review":2,"returned":3,"revised":4,"approved":5,"commit":"1.0.1","digest":"sha256:979c157bc0920ff8816786c36da098f164334cb2ae15ac7dc0ca2f27ffa0b0da","seq":{"approval":9,"commit":20,"test":22,"build":24,"verified":26},"pass":4,"total":4}
+PASS 源码链接打开批准设计 {"commit":"1.0.1","revision":5}
+PASS 页面登记和按编号查询 {"register":201,"lookup":200,"commit":"1.0.1"}
+PASS 重开后源码仍指向已批准的旧轮次 1:5

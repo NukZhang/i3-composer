@@ -83,6 +83,9 @@ func pbcTestBuild(view *store.View) (domain.Commit, string) {
 		return domain.Commit{}, "当前提交还没有对应的验收清单"
 	}
 	head := view.Commits[0]
+	if head.Isolated {
+		return domain.Commit{}, "此制品需要独立应用运行环境"
+	}
 	if head.Digest == "" || !view.Binaries[head.No] || view.Test == nil || view.Test.Commit != head.No ||
 		view.Test.Total == 0 || view.Test.Pass != view.Test.Total || view.Test.Scope == "scaffold" {
 		return domain.Commit{}, "待验提交尚无通过机器测试的业务构建"

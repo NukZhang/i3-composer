@@ -47,12 +47,15 @@ async function withBacklog({ name, prd, at }, run) {
     await page.goto(base);
     await role('PA');
     const { id: project } = await request('POST', '/api/projects', { name: projectName }, 201);
+    // 隔离项目登记后才有真实项目 ID，专项用它构造单元级接口。
+    request.project = project;
+    request.unit = unit;
     await request('POST', '/api/units', { id: unit, name: '领料验收 PBC', proj: project, kind: 'pbc' }, 201);
     const unitPath = `/api/projects/${project}/units/${unit}`;
     const inputs = unitPath + '/backlog-inputs';
     const generations = unitPath + '/backlog-generations';
     const generationURL = (id) => generations + '/' + encodeURIComponent(id);
-    // PRD 只有 PA 能上传（#143 把 prd 单独拆成一个动作，BA 专写 BRD）。
+    // PRD 归 PA 写（#143 把 prd 拆成独立动作，#178 起 PA 专写 PRD），AT 归 BA，AD 归 PA。
     const updatePRD = async (prd) => {
       await role('PA');
       await request('POST', '/api/artifacts?pbc=' + unit, { artifact: 'prd', text: prd }, 201);

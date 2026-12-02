@@ -16,6 +16,7 @@ const props = defineProps({
   unitId: { type: String, required: true },
   generationId: { type: String, required: true },
   draft: { type: Object, required: true },
+  inputFreshness: { type: String, required: true },
 });
 
 const canEdit = computed(() => S.acts.includes('answerBacklogConflict'));
@@ -28,6 +29,7 @@ const snapshot = computed(() => props.draft.confirmedSnapshot || null);
 const categoryNames = {
   structure: '结构错误',
   stale: '失效引用',
+  inputs: '锁定输入',
   unmapped: '无验收 Story',
   blocking: '阻塞待确认项',
 };
@@ -126,7 +128,7 @@ async function save() {
 }
 
 async function confirm() {
-  if (!canEdit.value || confirming.value) return;
+  if (!canEdit.value || confirming.value || props.inputFreshness !== 'current') return;
   confirming.value = true;
   error.value = '';
   notice.value = '';
@@ -176,17 +178,15 @@ function toggleStory(testId, storyId) {
     <div class="edits-actions">
       <button type="button" class="btn small primary" :disabled="!canEdit || saving || !unsaved"
         data-testid="backlog-edits-save" @click="save">{{ saving ? '保存中…' : '保存修订' }}</button>
-      <button type="button" class="btn small" :disabled="!canEdit || confirming || !check.eligible"
+      <button type="button" class="btn small" :disabled="!canEdit || confirming || !check.eligible || inputFreshness !== 'current'"
         data-testid="backlog-edits-confirm" @click="confirm">{{ confirming ? '确认中…' : '确认这一版' }}</button>
       <span v-if="!canEdit" class="small muted">由 BA 或 PA 修订与确认</span>
     </div>
 
     <!-- 确认前的逐项清单：类别固定，每一项说清哪里不对、要改成什么。 -->
-    <div class="edits-check" data-testid="backlog-edits-check">
-      <!-- 确认是否已生效看服务端的确认版本：草稿是修订后的新版时，核对清单可能已经全绿，
-           但这一版还没确认，所以这两件事分开说，不拿「清单全绿」冒充「已确认」。 -->
-      <p v-if="confirmedCurrent" class="small t-ok" role="status" data-testid="backlog-edits-check-clear">
-        已确认这一版：清单全绿，已锁住草稿版本与输入快照。
+    <div v-if="inputFreshness === 'current' || !check.eligible" class="edits-check" data-testid="backlog-edits-check">
+      <p v-if="check.eligible" class="small t-ok" role="status" data-testid="backlog-edits-check-clear">
+        核对清单全绿，可以确认。
       </p>
       <template v-else>
         <p v-if="check.eligible" class="small t-ok" role="status" data-testid="backlog-edits-check-pending">

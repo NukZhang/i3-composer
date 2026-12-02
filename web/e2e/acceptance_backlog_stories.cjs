@@ -134,9 +134,10 @@ function assertSource(entry, snapshot, kind, startLine, endLine) {
 
     await role('BA');
     await upload('/api/projects/' + project + '/brd/uploads', 'brd.md', 'text/markdown', '# 仓库领料\n跟踪出库。');
-    const savedPRD = await save('prd', prd);
     await save('at', acceptanceTest);
+    // PRD 归 PA（#143/#178），AT、BRD 归 BA。
     await role('PA');
+    const savedPRD = await save('prd', prd);
     await save('ad', '# 领料设计\n按领料单号登记与审核。');
     await upload('/api/prototype-deliveries?pbc=' + pbc, 'prototype.html', 'text/html', '<!doctype html><h1>领料审核</h1>');
     const first = await generate();
@@ -208,9 +209,8 @@ function assertSource(entry, snapshot, kind, startLine, endLine) {
     assert(!(await group('待确认项').innerText()).includes(unrelatedGap.reason));
     pass('列表显示两条真实 Story，点击第二条后专用详情只显示该条的关系和待确认项');
 
-    await role('BA');
-    const savedReplacement = await save('prd', replacementPrd);
     await role('PA');
+    const savedReplacement = await save('prd', replacementPrd);
     const second = await generate();
     const secondPRDPin = second.snapshot.pins.find(input => input.kind === 'prd');
     assert(secondPRDPin, '第二份快照缺少可用 PRD');
@@ -253,7 +253,7 @@ function assertSource(entry, snapshot, kind, startLine, endLine) {
       assert.deepEqual(lockFact.payload, { projectId: project, unitId: pbc, registrySeq: snapshot.registrySeq });
       const sourceFact = finalFacts.find(fact => fact.seq === lockedPRD.sourceSeq);
       assert.equal(sourceFact.type, 'artifact.drafted');
-      assert.equal(sourceFact.actor, 'BA');
+      assert.equal(sourceFact.actor, 'PA');
       assert.equal(sourceFact.payload.t, 'prd');
       assert.equal(sourceFact.payload.v, lockedPRD.version);
       assert.equal(sourceFact.payload.md, lockedPRD.text);

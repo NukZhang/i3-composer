@@ -17,10 +17,14 @@ import (
 
 // Deps 是 activity 的依赖。activity 是唯一允许产生副作用的地方。
 type Deps struct {
-	Log            *store.Store
-	GenSpecCode    func(domain.ServiceSpec, string) (map[string]string, error)
-	BacklogSources func(context.Context, *store.Store, store.BacklogGenerationRequest) ([]domain.BacklogSource, error)
-	Pub            Pub
+	Log                   *store.Store
+	GenSpecCode           func(domain.ServiceSpec, string) (map[string]string, error)
+	GenBacklogCode        func(domain.ServiceSpec) (map[string]string, error)
+	BacklogSources        func(context.Context, *store.Store, store.BacklogGenerationRequest) ([]domain.BacklogSource, error)
+	CheckAndCommitBacklog func(context.Context, string, map[string]string) (string, error)
+	StartBacklogImage     func(context.Context, string, string, string) (BacklogRunImage, error)
+	Coding                CodingExecutor
+	Pub                   Pub
 	// Exec 是执行侧：真生成内容、真跑测试、真构建、真部署。
 	// 它是必需的：少了它就不构建，也不产出假的 digest。
 	Exec Executor
@@ -695,10 +699,11 @@ func (a *Activities) Commit(ctx context.Context, in StepInput) (StepResult, erro
 	} else if len(v.Commits) != 0 {
 		c.Execution = v.Commits[0].Execution
 	}
+	c.Isolated = c.Execution == nil && (usesDSH(spec) || v.RequiresIsolatedGo())
 	payload := store.CommitCreated{Commit: c}
 	if spec != nil {
 		payload.Spec = &store.SpecCommit{ItemID: in.ItemID, Round: spec.Round, Revision: spec.ApprovedRevision,
-			BaseCommit: spec.BaseCommit, CodeChange: spec.CodeChange}
+			BaseCommit: spec.BaseCommit, CodeChange: spec.CodeChange, Coding: spec.Coding}
 		if spec.Architecture == domain.GoLayeredV1 {
 			payload.Spec.Architecture = spec.Architecture
 			check := domain.CheckGoStructure(codeFiles(v, c))
@@ -797,7 +802,16 @@ func (a *Activities) Test(ctx context.Context, in StepInput) (StepResult, error)
 	if err != nil {
 		return StepResult{}, fmt.Errorf("读取交付单元登记：%w", err)
 	}
-	res, err := a.D.Exec.Test(ctx, in.PBC, head.No, domain.ParseKind(unit.Kind), files, head.Execution)
+	var res TestOut
+	isolated := head.Isolated || usesDSH(spec) || (head.Execution == nil && v.RequiresIsolatedGo())
+	if isolated {
+		if a.D.Coding == nil {
+			return StepResult{Step: in.Step, Detail: "本轮的 DSH 隔离执行器未配置"}, nil
+		}
+		res, err = a.D.Coding.Test(ctx, files)
+	} else {
+		res, err = a.D.Exec.Test(ctx, in.PBC, head.No, domain.ParseKind(unit.Kind), files, head.Execution)
+	}
 	if err != nil {
 		// 缺少执行条件时没有失败用例，仍需把实际阻断原因传给工作流。
 		detail := strings.Join(res.Failures, "、")
@@ -820,6 +834,9 @@ func (a *Activities) Test(ctx context.Context, in StepInput) (StepResult, error)
 	}
 	if head.Execution != nil {
 		p["execution"] = head.Execution
+	}
+	if isolated {
+		p["sandbox"] = res.Sandbox
 	}
 	if res.Scope != "" {
 		p["scope"] = res.Scope
@@ -874,8 +891,9 @@ func (a *Activities) Build(ctx context.Context, in StepInput) (StepResult, error
 	}
 	head := v.Commits[0]
 	var cond []store.AppendCondition
+	var spec *domain.SpecDelivery
 	if in.SpecStart != nil {
-		spec := activeSpec(v, in)
+		spec = activeSpec(v, in)
 		if !specHeadMatches(v, in, spec) || v.Test == nil || v.Test.Commit != head.No || v.Test.ItemID != in.ItemID {
 			return StepResult{Step: in.Step, Detail: "无法构建缺少本轮测试证据的提交"}, nil
 		}
@@ -897,12 +915,24 @@ func (a *Activities) Build(ctx context.Context, in StepInput) (StepResult, error
 	if err != nil {
 		return StepResult{}, fmt.Errorf("读取交付单元登记：%w", err)
 	}
-	out, err := a.D.Exec.Build(ctx, in.PBC, head.No, domain.ParseKind(unit.Kind), files, head.Execution)
+	var out BuildOut
+	isolated := head.Isolated || usesDSH(spec) || (head.Execution == nil && v.RequiresIsolatedGo())
+	if isolated {
+		if a.D.Coding == nil {
+			return StepResult{Step: in.Step, Detail: "本轮的 DSH 隔离执行器未配置"}, nil
+		}
+		out, err = a.D.Coding.Build(ctx, files)
+	} else {
+		out, err = a.D.Exec.Build(ctx, in.PBC, head.No, domain.ParseKind(unit.Kind), files, head.Execution)
+	}
 	if err != nil {
 		return StepResult{OK: false, Step: in.Step, Detail: "构建失败：" + err.Error()}, nil
 	}
 	digest, binary, detail = out.Digest, out.Binary, out.Detail
 	p := map[string]any{"id": in.ItemID, "commit": head.No, "digest": digest, "treeSha": head.TreeSHA, "binary": binary}
+	if isolated {
+		p["sandbox"], p["isolated"] = out.Sandbox, true
+	}
 	if head.Execution != nil {
 		p["execution"] = head.Execution
 	}
@@ -938,6 +968,9 @@ func (a *Activities) Deploy(ctx context.Context, in StepInput) (StepResult, erro
 		return StepResult{OK: false, Step: in.Step, Detail: "镜像未构建"}, nil
 	}
 	binary := v.Binaries[head.No]
+	if head.Isolated {
+		return StepResult{Step: in.Step, Detail: "此制品需要独立应用运行环境"}, nil
+	}
 	if a.D.Exec != nil {
 		out, err := a.D.Exec.Deploy(ctx, in.PBC, in.Env, head.No, head.Digest, binary, head.Execution)
 		if err != nil {

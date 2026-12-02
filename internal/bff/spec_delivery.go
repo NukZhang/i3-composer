@@ -249,7 +249,12 @@ func (s *Server) nextSpecDecision(unit store.Unit, v *store.View, it *store.Item
 				return next, fmt.Errorf("%w：请先补齐本轮设计文档，再确认方案", errSpecConflict)
 			}
 			next.Stage, next.ApprovedBy, next.Reason = domain.SpecApproved, RoleDA.String(), ""
-			return approveSpecCode(v, next, in)
+			next, err := approveSpecCode(v, next, in)
+			if err == nil && s.SpecCoding && next.Architecture == domain.GoLayeredV1 &&
+				(next.CodeChange == nil || next.CodeChange.Mode == domain.CodeIncrement) {
+				next.Coding = &domain.CodingRun{Engine: domain.DSHCodingEngine, DesignSHA: next.Docs.Digest()}
+			}
+			return next, err
 		}
 	case "return":
 		if next.Stage == domain.SpecReview {

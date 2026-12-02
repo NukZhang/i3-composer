@@ -94,9 +94,10 @@ function pass(label) {
 
     await role('BA');
     await upload('/api/projects/' + project + '/brd/uploads', 'brd.md', 'text/markdown', '# 仓库领料\n追踪库存。');
-    await save('prd', prd);
     await save('at', acceptanceTest);
+    // PRD 归 PA（#143/#178），AT 归 BA。
     await role('PA');
+    await save('prd', prd);
     await save('ad', '# 领料设计\n以领料单号登记。');
     await upload('/api/prototype-deliveries?pbc=' + pbc, 'prototype.html', 'text/html', '<!doctype html><h1>领料登记</h1>');
     const ready = await request('GET', inputsPath);
@@ -116,11 +117,10 @@ function pass(label) {
     const first = await lock(ready);
     const enabledGenerate = panel.locator('button:enabled').and(generate);
     await enabledGenerate.waitFor();
-    await role('BA');
+    await role('PA');
     await save('prd', prd + '\n\n领料记录需保留。');
     const firstSnapshot = inputs.locator(`[data-snapshot="${first.seq}"]`);
     await firstSnapshot.getByText('输入已变化').waitFor();
-    await role('PA');
     await generate.waitFor();
     assert(await generate.isDisabled());
     const beforeStale = await ledgers();
