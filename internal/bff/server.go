@@ -147,6 +147,12 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/integrations/git-credentials", s.wrap(s.saveGitCredential))
 	m.HandleFunc("DELETE /api/integrations/git-credentials/{id}", s.wrap(s.revokeGitCredential))
 	m.HandleFunc("POST /api/integrations/git-credentials/{id}/test", s.wrap(s.testGitCredential))
+	// 项目绑定 Git 仓库（#229）：绑定、解绑、连通性测试与提交。
+	m.HandleFunc("GET /api/projects/{id}/repo", s.wrap(s.projectRepo))
+	m.HandleFunc("POST /api/projects/{id}/repo", s.wrap(s.bindProjectRepo))
+	m.HandleFunc("DELETE /api/projects/{id}/repo", s.wrap(s.unbindProjectRepo))
+	m.HandleFunc("POST /api/projects/{id}/repo/test", s.wrap(s.testProjectRepo))
+	m.HandleFunc("POST /api/projects/{id}/repo/commit", s.wrap(s.commitProjectRepo))
 	// v3.2：单元把 tag 打进「发布编排」池；发布是项目级动作，批次只能整批回滚。
 	m.HandleFunc("POST /api/units/{id}/tag", s.wrap(s.tagUnit))
 	m.HandleFunc("POST /api/units/{id}/material-preview", s.wrap(s.startMaterialPreview))

@@ -14,6 +14,13 @@ const use = ref('org');
 const busy = ref(false);
 const nameError = ref('');
 let projectRequest = null;
+// 新建项目时可选的 Git 仓库绑定（#229）：只存仓库标识与凭据引用。
+const repoProvider = ref('');
+const repoRepo = ref('');
+const repoBranch = ref('main');
+const repoCred = ref('');
+const creds = ref([]);
+const providerCreds = computed(() => creds.value.filter((c) => !c.revoked && c.provider === repoProvider.value));
 
 watch(
   () => S.addOpen,
@@ -26,6 +33,15 @@ watch(
       busy.value = false;
       nameError.value = '';
       projectRequest = null;
+      repoProvider.value = '';
+      repoRepo.value = '';
+      repoBranch.value = 'main';
+      repoCred.value = '';
+      creds.value = [];
+      // 打开弹窗时按需读取可用凭据（仅 PA 有权限，失败就留空）。
+      if ((S.acts || []).includes('pbc')) {
+        api.gitCredentials().then((j) => { creds.value = j.credentials || []; }).catch(() => {});
+      }
     }
   },
 );
@@ -79,6 +95,16 @@ async function submitNew() {
       nameError.value = '项目名称不能超过 40 字';
       return;
     }
+    if (repoProvider.value) {
+      if (!repoRepo.value.trim()) {
+        toast('请填写仓库地址（owner/repo 或 GitLab 项目路径）', 'err');
+        return;
+      }
+      if (!repoCred.value) {
+        toast('请选择一把该提供方的 Git 凭据', 'err');
+        return;
+      }
+    }
   } else if (!n) {
     toast('给工作空间起个名字', 'err');
     return;
@@ -90,6 +116,14 @@ async function submitNew() {
       toast('工作空间已建：「' + n + '」', 'ok');
     } else {
       const draft = { name: n, ws: ws.value || '', start: start.value };
+      if (repoProvider.value) {
+        draft.repo = {
+          provider: repoProvider.value,
+          repo: repoRepo.value.trim(),
+          branch: repoBranch.value.trim() || 'main',
+          credentialId: repoCred.value,
+        };
+      }
       const signature = JSON.stringify(draft);
       // 响应可能在项目落账后丢失，同一份表单的重试继续用原键。
       if (projectRequest?.signature !== signature) {
@@ -206,6 +240,36 @@ async function joinW(id) {
               <option value="brd">先写 BRD（建完直接打开编辑器）</option>
             </select>
           </div>
+          <div class="field">
+            <label>绑定 Git 仓库（可选）</label>
+            <select v-model="repoProvider" :disabled="busy">
+              <option value="">不绑定</option>
+              <option value="github">GitHub</option>
+              <option value="gitlab">GitLab</option>
+            </select>
+          </div>
+          <template v-if="repoProvider">
+            <div class="field">
+              <label>仓库（owner/repo 或 GitLab 项目路径）</label>
+              <input v-model="repoRepo" :disabled="busy" placeholder="例如：acme/orders 或 group/orders" />
+            </div>
+            <div class="row" style="gap: 8px">
+              <div class="field" style="flex: 1">
+                <label>默认分支</label>
+                <input v-model="repoBranch" :disabled="busy" placeholder="main" />
+              </div>
+              <div class="field" style="flex: 1">
+                <label>访问凭据</label>
+                <select v-model="repoCred" :disabled="busy">
+                  <option value="">选择凭据</option>
+                  <option v-for="c in providerCreds" :key="c.id" :value="c.id">{{ c.mask }}</option>
+                </select>
+              </div>
+            </div>
+            <div class="msub" v-if="!providerCreds.length" style="color: var(--warn); margin-top: 4px">
+              还没有 {{ repoProvider }} 凭据。先到项目页「Git 访问凭据」里加一把，再回来绑定。
+            </div>
+          </template>
           <div class="msub" v-if="!canCreate" style="color: var(--warn); margin-top: 4px">
             新建项目是 <b>PA</b> 的职责。换成 PA 再建，或到「加入已有」里把你现在需要的项目加进侧栏。
           </div>

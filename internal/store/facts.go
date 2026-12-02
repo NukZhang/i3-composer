@@ -128,6 +128,10 @@ const (
 	FactGitCredentialRotated = "git.credential.rotated"
 	FactGitCredentialRevoked = "git.credential.revoked"
 
+	// 项目绑定 Git 仓库（#229）：绑定/解绑各是一条事实，凭据只存引用 id。
+	FactProjectRepoBound   = "project.repo.bound"
+	FactProjectRepoUnbound = "project.repo.unbound"
+
 	// v3.2：单元只做到「可以交付」。机器跑完五步就停，人打 tag 进池；
 	// 上哪个环境、和谁一起上，在项目级「发布编排」里定，单元不再自己发布。
 	FactItemVerified = "item.verified"

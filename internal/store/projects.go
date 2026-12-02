@@ -41,6 +41,16 @@ type ProjectBRDRef struct {
 	At   string `json:"at,omitempty"`
 }
 
+// RepoBinding 是项目绑定的 Git 仓库（#229）。
+type RepoBinding struct {
+	Provider     string `json:"provider"`         // github | gitlab
+	Repo         string `json:"repo"`             // GitHub: owner/name；GitLab: path 或数字 ID
+	Branch       string `json:"branch,omitempty"` // 默认分支，空则 main
+	Subdir       string `json:"subdir,omitempty"` // 代码在仓库里的根路径
+	AutoPR       bool   `json:"autoPr,omitempty"` // 交付后自动开 PR/MR
+	CredentialID string `json:"credentialId,omitempty"`
+}
+
 // ProjectRow 是一个项目：承接容器。
 //
 // 名字不叫 Project：那个名字已经给了「重放某本账」的纯函数（project.go）。
@@ -51,6 +61,7 @@ type ProjectRow struct {
 	Owner  string         `json:"owner,omitempty"`
 	Shared bool           `json:"shared,omitempty"` // 加入别人的项目：原处不动，只出现在你的侧栏
 	BRD    *ProjectBRDRef `json:"brd,omitempty"`
+	Repo   *RepoBinding   `json:"repo,omitempty"`
 	// 归档：默认列表与侧栏不显示，可恢复；历史事实与制品一条不动（#231）。
 	Archived   bool   `json:"archived,omitempty"`
 	ArchivedAt string `json:"archivedAt,omitempty"`
@@ -144,8 +155,9 @@ func ProjectProjects(facts []Fact) (*ProjectsView, error) {
 				v.Workspaces = append(v.Workspaces, w)
 			}
 
-		case FactProjectCreated, FactProjectJoined, FactProjectArchived, FactProjectRestored:
-			if f.Type == FactProjectArchived || f.Type == FactProjectRestored {
+		case FactProjectCreated, FactProjectJoined, FactProjectArchived, FactProjectRestored, FactProjectRepoBound, FactProjectRepoUnbound:
+			switch f.Type {
+			case FactProjectArchived, FactProjectRestored:
 				var p struct {
 					ID string `json:"id"`
 					By string `json:"by"`
@@ -162,6 +174,22 @@ func ProjectProjects(facts []Fact) (*ProjectsView, error) {
 					}
 				}
 				continue
+			case FactProjectRepoBound, FactProjectRepoUnbound:
+				var p struct {
+					ID   string       `json:"id"`
+					Repo *RepoBinding `json:"repo"`
+				}
+				if err := json.Unmarshal(f.Payload, &p); err != nil {
+					return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
+				}
+				if i, ok := pjSeen[p.ID]; ok {
+					if f.Type == FactProjectRepoBound {
+						v.Projects[i].Repo = p.Repo
+					} else {
+						v.Projects[i].Repo = nil
+					}
+				}
+				continue
 			}
 			var p struct {
 				ID     string         `json:"id"`
@@ -170,6 +198,7 @@ func ProjectProjects(facts []Fact) (*ProjectsView, error) {
 				Owner  string         `json:"owner"`
 				Shared bool           `json:"shared"`
 				BRD    *ProjectBRDRef `json:"brd"`
+				Repo   *RepoBinding   `json:"repo"`
 			}
 			if err := json.Unmarshal(f.Payload, &p); err != nil {
 				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
@@ -177,11 +206,14 @@ func ProjectProjects(facts []Fact) (*ProjectsView, error) {
 			if p.ID == "" || p.Name == "" {
 				continue
 			}
-			pj := ProjectRow{ID: p.ID, Ws: p.Ws, Name: p.Name, Owner: p.Owner, Shared: p.Shared, BRD: p.BRD, Seed: f.Actor == "seed"}
+			pj := ProjectRow{ID: p.ID, Ws: p.Ws, Name: p.Name, Owner: p.Owner, Shared: p.Shared, BRD: p.BRD, Repo: p.Repo, Seed: f.Actor == "seed"}
 			if i, ok := pjSeen[p.ID]; ok {
 				// 后到的 BRD 摘要合并进已有项目（先建项目、再写 BRD 是正常顺序）。
 				if pj.BRD == nil {
 					pj.BRD = v.Projects[i].BRD
+				}
+				if pj.Repo == nil {
+					pj.Repo = v.Projects[i].Repo
 				}
 				// 归档状态与 seed 标记不因后续登记被冲掉。
 				pj.Archived, pj.ArchivedAt, pj.ArchivedBy = v.Projects[i].Archived, v.Projects[i].ArchivedAt, v.Projects[i].ArchivedBy
