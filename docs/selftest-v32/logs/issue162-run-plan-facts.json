@@ -1,0 +1,441 @@
+{
+  "project": "p11d4",
+  "unit": "run-plan-i162b",
+  "snapshot": {
+    "projectId": "p11d4",
+    "unitId": "run-plan-i162b",
+    "registrySeq": 8,
+    "pins": [
+      {
+        "kind": "brd",
+        "version": "v0.1",
+        "digest": "sha256:1a88680a0d1506cdc7a0cb0d2ec57b88013955d8e39fe08e06564e8cfa8f484a",
+        "format": "markdown",
+        "sourceSeq": 9,
+        "sourceHash": "sha256:1dcc05691266aaba6f4acec22d8a9851d80d7880f73d573b22a095203ee0b1b1"
+      },
+      {
+        "kind": "prd",
+        "version": "1.0.1",
+        "digest": "sha256:43fd853842f8daaacb399a6843ebfa40e64682a0a0aa8bdfe1806c03380b09e2",
+        "format": "markdown",
+        "sourceSeq": 2,
+        "sourceHash": "sha256:91c96c2f5c329809a9cada42bb16d919f4280c2faa50c84ca439f19d3750cc5d"
+      },
+      {
+        "kind": "ad",
+        "version": "1.0.1",
+        "digest": "sha256:177c2a0f46b5ad42fa06af2569316e73bf2489648789ca2643ae105b97df1415",
+        "format": "markdown",
+        "sourceSeq": 4,
+        "sourceHash": "sha256:caad9ff154f94c9917f0f3d8bfac9195fbbe8b85064d2ac7a31a1605b3ca6e62"
+      },
+      {
+        "kind": "at",
+        "version": "1.0.1",
+        "digest": "sha256:184aede5c3e5c30ea49c45ad42cb23dbd34897fb185a32858baaffa7fb1264c4",
+        "format": "markdown",
+        "sourceSeq": 3,
+        "sourceHash": "sha256:1cab0481d875df57ef0d30f1922ec18abff21a44be5bb2b219ed533a28b5929e"
+      },
+      {
+        "kind": "proto",
+        "version": "1.0.1",
+        "digest": "sha256:d0b9697a9c2c03461604499f17fbd21d582b168603785e3d43392476dc75cf29",
+        "format": "html",
+        "sourceSeq": 5,
+        "sourceHash": "sha256:85aa27d83e45c9bcc11a7802f418bb1cdf8a5661e5d0cedc1fb955afc704592a"
+      }
+    ],
+    "seq": 6,
+    "by": "PA",
+    "at": "2026-12-01T16:22:58Z",
+    "hash": "sha256:2e35056d981af3f2b3ef11d6ea51a54b184bc366596f9f396db2b42ff1b35371"
+  },
+  "confirmed": {
+    "confirmed": true,
+    "confirmedCurrent": true,
+    "draft": {
+      "stories": [
+        {
+          "id": "US-001",
+          "title": "登记领料",
+          "role": "仓管员",
+          "capability": "登记领料",
+          "value": "追踪库存",
+          "priority": "",
+          "status": "draft",
+          "sources": [
+            {
+              "kind": "prd",
+              "version": "1.0.1",
+              "digest": "sha256:43fd853842f8daaacb399a6843ebfa40e64682a0a0aa8bdfe1806c03380b09e2",
+              "sourceSeq": 2,
+              "startLine": 1,
+              "endLine": 2
+            }
+          ],
+          "acceptanceIds": [
+            "AC-001"
+          ],
+          "dependsOn": []
+        },
+        {
+          "id": "US-002",
+          "title": "校对领料凭证",
+          "role": "审计员",
+          "capability": "校对纸质凭证",
+          "value": "留存实物证据",
+          "priority": "",
+          "status": "draft",
+          "sources": [
+            {
+              "kind": "prd",
+              "version": "1.0.1",
+              "digest": "sha256:43fd853842f8daaacb399a6843ebfa40e64682a0a0aa8bdfe1806c03380b09e2",
+              "sourceSeq": 2,
+              "startLine": 3,
+              "endLine": 4
+            }
+          ],
+          "acceptanceIds": [
+            "AC-002"
+          ],
+          "dependsOn": []
+        }
+      ],
+      "tasks": [],
+      "emptyReason": "",
+      "tests": [
+        {
+          "id": "AC-001",
+          "title": "登记成功",
+          "given": "仓库已有有效领料单",
+          "when": "仓管员登记领料",
+          "then": "系统保存领料记录",
+          "storyIds": [
+            "US-001"
+          ],
+          "sources": [
+            {
+              "kind": "at",
+              "version": "1.0.1",
+              "digest": "sha256:184aede5c3e5c30ea49c45ad42cb23dbd34897fb185a32858baaffa7fb1264c4",
+              "sourceSeq": 3,
+              "startLine": 1,
+              "endLine": 5
+            }
+          ]
+        },
+        {
+          "id": "AC-002",
+          "title": "纸质附件完整",
+          "given": "已打印领料凭证",
+          "when": "审计员核对凭证上的签字",
+          "then": "留存签字记录",
+          "manual": true,
+          "manualReason": "需要现场核对纸质凭证",
+          "storyIds": [
+            "US-002"
+          ],
+          "sources": [
+            {
+              "kind": "at",
+              "version": "1.0.1",
+              "digest": "sha256:184aede5c3e5c30ea49c45ad42cb23dbd34897fb185a32858baaffa7fb1264c4",
+              "sourceSeq": 3,
+              "startLine": 6,
+              "endLine": 11
+            }
+          ]
+        }
+      ],
+      "gaps": [],
+      "staleStories": [],
+      "staleTasks": [],
+      "confirmable": true,
+      "revision": 0,
+      "saved": false,
+      "confirmed": true,
+      "confirmationSeq": 13,
+      "confirmedCurrent": true,
+      "confirmedAt": "2026-12-01T16:22:58Z",
+      "confirmedBy": "PA",
+      "confirmedSnapshot": {
+        "seq": 6,
+        "hash": "sha256:2e35056d981af3f2b3ef11d6ea51a54b184bc366596f9f396db2b42ff1b35371"
+      },
+      "check": {
+        "eligible": true,
+        "issues": [],
+        "staleStories": [],
+        "blocking": []
+      }
+    },
+    "id": "backlog_run_plan_i162b_6_b351c5d752c6597c49c06887",
+    "revision": 0,
+    "state": "saved"
+  },
+  "plan": {
+    "generationId": "backlog_run_plan_i162b_6_b351c5d752c6597c49c06887",
+    "confirmationSeq": 13,
+    "snapshotSeq": 6,
+    "snapshotHash": "sha256:2e35056d981af3f2b3ef11d6ea51a54b184bc366596f9f396db2b42ff1b35371",
+    "inputs": [
+      {
+        "kind": "brd",
+        "version": "v0.1",
+        "digest": "sha256:1a88680a0d1506cdc7a0cb0d2ec57b88013955d8e39fe08e06564e8cfa8f484a",
+        "format": "markdown",
+        "sourceSeq": 9,
+        "sourceHash": "sha256:1dcc05691266aaba6f4acec22d8a9851d80d7880f73d573b22a095203ee0b1b1"
+      },
+      {
+        "kind": "prd",
+        "version": "1.0.1",
+        "digest": "sha256:43fd853842f8daaacb399a6843ebfa40e64682a0a0aa8bdfe1806c03380b09e2",
+        "format": "markdown",
+        "sourceSeq": 2,
+        "sourceHash": "sha256:91c96c2f5c329809a9cada42bb16d919f4280c2faa50c84ca439f19d3750cc5d"
+      },
+      {
+        "kind": "ad",
+        "version": "1.0.1",
+        "digest": "sha256:177c2a0f46b5ad42fa06af2569316e73bf2489648789ca2643ae105b97df1415",
+        "format": "markdown",
+        "sourceSeq": 4,
+        "sourceHash": "sha256:caad9ff154f94c9917f0f3d8bfac9195fbbe8b85064d2ac7a31a1605b3ca6e62"
+      },
+      {
+        "kind": "at",
+        "version": "1.0.1",
+        "digest": "sha256:184aede5c3e5c30ea49c45ad42cb23dbd34897fb185a32858baaffa7fb1264c4",
+        "format": "markdown",
+        "sourceSeq": 3,
+        "sourceHash": "sha256:1cab0481d875df57ef0d30f1922ec18abff21a44be5bb2b219ed533a28b5929e"
+      },
+      {
+        "kind": "proto",
+        "version": "1.0.1",
+        "digest": "sha256:d0b9697a9c2c03461604499f17fbd21d582b168603785e3d43392476dc75cf29",
+        "format": "html",
+        "sourceSeq": 5,
+        "sourceHash": "sha256:85aa27d83e45c9bcc11a7802f418bb1cdf8a5661e5d0cedc1fb955afc704592a"
+      }
+    ],
+    "environment": "test",
+    "stories": [
+      {
+        "id": "US-001",
+        "title": "登记领料",
+        "included": false
+      },
+      {
+        "id": "US-002",
+        "title": "校对领料凭证",
+        "included": true
+      }
+    ],
+    "automaticTestIds": [],
+    "manualTestIds": [
+      "AC-002"
+    ],
+    "successCriteria": [
+      "将本轮全部 Story 纳入同一个工程",
+      "通过静态检查、依赖解析、编译和本轮全部自动测试",
+      "生成提交和镜像，在目标环境启动，并通过健康及预览检查"
+    ],
+    "boundary": "本次执行不会发布生产"
+  },
+  "unconfirmed": {
+    "error": "这一版 Backlog 还没有确认"
+  },
+  "stale": {
+    "error": "输入已变化，请重新锁定输入、生成草稿并确认 Backlog"
+  },
+  "ledger": [
+    {
+      "actor": "PA",
+      "at": "2026-12-01T16:23:01Z",
+      "payload": {
+        "at": "12-01 16:23",
+        "by": "x-ba",
+        "df": null,
+        "md": "## US-001 登记新的领料单\n作为仓管员，我希望登记领料，以便追踪库存。\n## US-002 校对领料凭证\n作为审计员，我希望校对纸质凭证，以便留存实物证据。",
+        "note": "人工编辑",
+        "source": "手动编辑",
+        "st": "draft",
+        "t": "prd",
+        "v": "1.0.2"
+      },
+      "seq": 14,
+      "type": "artifact.drafted"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T16:22:58Z",
+      "payload": {
+        "id": "backlog_run_plan_i162b_6_b351c5d752c6597c49c06887"
+      },
+      "seq": 13,
+      "type": "backlog.generation.confirmed"
+    },
+    {
+      "actor": "i3-backlog",
+      "at": "2026-12-01T16:22:58Z",
+      "payload": {
+        "id": "backlog_run_plan_i162b_6_b351c5d752c6597c49c06887",
+        "workers": [
+          "PA",
+          "DA"
+        ]
+      },
+      "seq": 12,
+      "type": "backlog.generation.finished"
+    },
+    {
+      "actor": "i3-backlog",
+      "at": "2026-12-01T16:22:58Z",
+      "payload": {
+        "id": "backlog_run_plan_i162b_6_b351c5d752c6597c49c06887",
+        "stage": "checks"
+      },
+      "seq": 11,
+      "type": "backlog.generation.progressed"
+    },
+    {
+      "actor": "i3-backlog",
+      "at": "2026-12-01T16:22:58Z",
+      "payload": {
+        "id": "backlog_run_plan_i162b_6_b351c5d752c6597c49c06887",
+        "stage": "checks"
+      },
+      "seq": 10,
+      "type": "backlog.generation.progressed"
+    },
+    {
+      "actor": "i3-backlog",
+      "at": "2026-12-01T16:22:58Z",
+      "payload": {
+        "id": "backlog_run_plan_i162b_6_b351c5d752c6597c49c06887",
+        "stage": "plan"
+      },
+      "seq": 9,
+      "type": "backlog.generation.progressed"
+    },
+    {
+      "actor": "i3-backlog",
+      "at": "2026-12-01T16:22:58Z",
+      "payload": {
+        "id": "backlog_run_plan_i162b_6_b351c5d752c6597c49c06887",
+        "stage": "plan"
+      },
+      "seq": 8,
+      "type": "backlog.generation.progressed"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T16:22:58Z",
+      "payload": {
+        "id": "backlog_run_plan_i162b_6_b351c5d752c6597c49c06887",
+        "projectId": "p11d4",
+        "registrySeq": 8,
+        "snapshotHash": "sha256:2e35056d981af3f2b3ef11d6ea51a54b184bc366596f9f396db2b42ff1b35371",
+        "snapshotSeq": 6,
+        "unitId": "run-plan-i162b",
+        "workflowVersion": 2
+      },
+      "seq": 7,
+      "type": "backlog.generation.requested"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T16:22:58Z",
+      "payload": {
+        "projectId": "p11d4",
+        "registrySeq": 8,
+        "unitId": "run-plan-i162b"
+      },
+      "seq": 6,
+      "type": "backlog.inputs.locked"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T16:22:58Z",
+      "payload": {
+        "at": "12-01 16:22",
+        "by": "PA",
+        "note": "prototype.html",
+        "prototypeImportSeq": 5,
+        "source": "手动上传",
+        "st": "draft",
+        "t": "proto",
+        "v": "1.0.1"
+      },
+      "seq": 5,
+      "type": "artifact.drafted"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T16:22:58Z",
+      "payload": {
+        "at": "12-01 16:22",
+        "by": "x-fe",
+        "md": "# 领料设计\n保留领料单号。",
+        "note": "人工编辑",
+        "source": "手动编辑",
+        "st": "draft",
+        "t": "ad",
+        "v": "1.0.1"
+      },
+      "seq": 4,
+      "type": "artifact.drafted"
+    },
+    {
+      "actor": "BA",
+      "at": "2026-12-01T16:22:58Z",
+      "payload": {
+        "at": "12-01 16:22",
+        "by": "x-qa",
+        "md": "## AC-001 登记成功\nStory: US-001\nGiven 仓库已有有效领料单\nWhen 仓管员登记领料\nThen 系统保存领料记录\n## AC-002 纸质附件完整\nStory: US-002\nGiven 已打印领料凭证\nWhen 审计员核对凭证上的签字\nThen 留存签字记录\nManual: 需要现场核对纸质凭证",
+        "note": "人工编辑",
+        "source": "手动编辑",
+        "st": "draft",
+        "t": "at",
+        "v": "1.0.1"
+      },
+      "seq": 3,
+      "type": "artifact.drafted"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T16:22:57Z",
+      "payload": {
+        "at": "12-01 16:22",
+        "by": "x-ba",
+        "df": null,
+        "md": "## US-001 登记领料\n作为仓管员，我希望登记领料，以便追踪库存。\n## US-002 校对领料凭证\n作为审计员，我希望校对纸质凭证，以便留存实物证据。",
+        "note": "人工编辑",
+        "source": "手动编辑",
+        "st": "draft",
+        "t": "prd",
+        "v": "1.0.1"
+      },
+      "seq": 2,
+      "type": "artifact.drafted"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T16:22:57Z",
+      "payload": {
+        "agentId": "",
+        "kind": "pbc",
+        "name": "领料验收 PBC",
+        "profile": "",
+        "registrySeq": 8
+      },
+      "seq": 1,
+      "type": "unit.created"
+    }
+  ]
+}

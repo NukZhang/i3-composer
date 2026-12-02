@@ -1,0 +1,904 @@
+{
+  "project": "p98fe",
+  "unit": "auto-run-test-i162e",
+  "confirmed": {
+    "snapshot": {
+      "projectId": "p98fe",
+      "unitId": "auto-run-test-i162e",
+      "registrySeq": 8,
+      "pins": [
+        {
+          "kind": "brd",
+          "version": "v0.1",
+          "digest": "sha256:1a88680a0d1506cdc7a0cb0d2ec57b88013955d8e39fe08e06564e8cfa8f484a",
+          "format": "markdown",
+          "sourceSeq": 9,
+          "sourceHash": "sha256:ab547817132995854a15bee9060715cc2568f563f388c098a88b60d88b28c0d4"
+        },
+        {
+          "kind": "prd",
+          "version": "1.0.1",
+          "digest": "sha256:43fd853842f8daaacb399a6843ebfa40e64682a0a0aa8bdfe1806c03380b09e2",
+          "format": "markdown",
+          "sourceSeq": 2,
+          "sourceHash": "sha256:48e603cd6f5f1636ceaf119189cac070eee90c35f2271bc4ecbabbe772b8c9fe"
+        },
+        {
+          "kind": "ad",
+          "version": "1.0.1",
+          "digest": "sha256:177c2a0f46b5ad42fa06af2569316e73bf2489648789ca2643ae105b97df1415",
+          "format": "markdown",
+          "sourceSeq": 4,
+          "sourceHash": "sha256:8e6d758299795d7e09f8856c268cfbc8b953a5e11622b9f6cfed5b5e9f8a68cb"
+        },
+        {
+          "kind": "at",
+          "version": "1.0.1",
+          "digest": "sha256:184aede5c3e5c30ea49c45ad42cb23dbd34897fb185a32858baaffa7fb1264c4",
+          "format": "markdown",
+          "sourceSeq": 3,
+          "sourceHash": "sha256:0f970652e5bbbe7254f182870d47ed6b13de966869870cfeb53ee84ba23fbcaa"
+        },
+        {
+          "kind": "proto",
+          "version": "1.0.1",
+          "digest": "sha256:d0b9697a9c2c03461604499f17fbd21d582b168603785e3d43392476dc75cf29",
+          "format": "html",
+          "sourceSeq": 5,
+          "sourceHash": "sha256:f678504175b21ad8d835db938f3edf945d08cf842a4eab40f90ef163fd51b63b"
+        }
+      ],
+      "seq": 6,
+      "by": "PA",
+      "at": "2026-12-01T17:18:56Z",
+      "hash": "sha256:12cc69ff8bf41ed17f7960ae393764a9b5d1e0c6a8e40cf4de1f322b3defa428"
+    },
+    "generationId": "backlog_auto_run_test_i162e_6_53cc7c9209e60fb69ad78274",
+    "confirmationSeq": 13,
+    "runsPath": "/api/projects/p98fe/units/auto-run-test-i162e/backlog-generations/backlog_auto_run_test_i162e_6_53cc7c9209e60fb69ad78274/runs"
+  },
+  "plan": {
+    "generationId": "backlog_auto_run_test_i162e_6_53cc7c9209e60fb69ad78274",
+    "confirmationSeq": 13,
+    "snapshotSeq": 6,
+    "snapshotHash": "sha256:12cc69ff8bf41ed17f7960ae393764a9b5d1e0c6a8e40cf4de1f322b3defa428",
+    "inputs": [
+      {
+        "kind": "brd",
+        "version": "v0.1",
+        "digest": "sha256:1a88680a0d1506cdc7a0cb0d2ec57b88013955d8e39fe08e06564e8cfa8f484a",
+        "format": "markdown",
+        "sourceSeq": 9,
+        "sourceHash": "sha256:ab547817132995854a15bee9060715cc2568f563f388c098a88b60d88b28c0d4"
+      },
+      {
+        "kind": "prd",
+        "version": "1.0.1",
+        "digest": "sha256:43fd853842f8daaacb399a6843ebfa40e64682a0a0aa8bdfe1806c03380b09e2",
+        "format": "markdown",
+        "sourceSeq": 2,
+        "sourceHash": "sha256:48e603cd6f5f1636ceaf119189cac070eee90c35f2271bc4ecbabbe772b8c9fe"
+      },
+      {
+        "kind": "ad",
+        "version": "1.0.1",
+        "digest": "sha256:177c2a0f46b5ad42fa06af2569316e73bf2489648789ca2643ae105b97df1415",
+        "format": "markdown",
+        "sourceSeq": 4,
+        "sourceHash": "sha256:8e6d758299795d7e09f8856c268cfbc8b953a5e11622b9f6cfed5b5e9f8a68cb"
+      },
+      {
+        "kind": "at",
+        "version": "1.0.1",
+        "digest": "sha256:184aede5c3e5c30ea49c45ad42cb23dbd34897fb185a32858baaffa7fb1264c4",
+        "format": "markdown",
+        "sourceSeq": 3,
+        "sourceHash": "sha256:0f970652e5bbbe7254f182870d47ed6b13de966869870cfeb53ee84ba23fbcaa"
+      },
+      {
+        "kind": "proto",
+        "version": "1.0.1",
+        "digest": "sha256:d0b9697a9c2c03461604499f17fbd21d582b168603785e3d43392476dc75cf29",
+        "format": "html",
+        "sourceSeq": 5,
+        "sourceHash": "sha256:f678504175b21ad8d835db938f3edf945d08cf842a4eab40f90ef163fd51b63b"
+      }
+    ],
+    "environment": "test",
+    "stories": [
+      {
+        "id": "US-001",
+        "title": "登记领料",
+        "included": true
+      },
+      {
+        "id": "US-002",
+        "title": "校对领料凭证",
+        "included": true
+      }
+    ],
+    "automaticTestIds": [
+      "AC-001"
+    ],
+    "manualTestIds": [
+      "AC-002"
+    ],
+    "successCriteria": [
+      "将本轮全部 Story 纳入同一个工程",
+      "通过静态检查、依赖解析、编译和本轮全部自动测试",
+      "生成提交和镜像，在目标环境启动，并通过健康及预览检查"
+    ],
+    "boundary": "本次执行不会发布生产"
+  },
+  "start": {
+    "environment": "test",
+    "excludedStoryIds": [],
+    "confirmationSeq": 13,
+    "requestId": "a8458f8d-2b69-448c-a14d-96017b0f5924"
+  },
+  "pinned": {
+    "id": "backlog_run_5e99edcbd7e79f5e857c8203585a88b8",
+    "generationId": "backlog_auto_run_test_i162e_6_53cc7c9209e60fb69ad78274",
+    "projectId": "p98fe",
+    "unitId": "auto-run-test-i162e",
+    "registrySeq": 8,
+    "confirmationSeq": 13,
+    "snapshotSeq": 6,
+    "snapshotHash": "sha256:12cc69ff8bf41ed17f7960ae393764a9b5d1e0c6a8e40cf4de1f322b3defa428",
+    "inputs": [
+      {
+        "kind": "brd",
+        "version": "v0.1",
+        "digest": "sha256:1a88680a0d1506cdc7a0cb0d2ec57b88013955d8e39fe08e06564e8cfa8f484a",
+        "format": "markdown",
+        "sourceSeq": 9,
+        "sourceHash": "sha256:ab547817132995854a15bee9060715cc2568f563f388c098a88b60d88b28c0d4"
+      },
+      {
+        "kind": "prd",
+        "version": "1.0.1",
+        "digest": "sha256:43fd853842f8daaacb399a6843ebfa40e64682a0a0aa8bdfe1806c03380b09e2",
+        "format": "markdown",
+        "sourceSeq": 2,
+        "sourceHash": "sha256:48e603cd6f5f1636ceaf119189cac070eee90c35f2271bc4ecbabbe772b8c9fe"
+      },
+      {
+        "kind": "ad",
+        "version": "1.0.1",
+        "digest": "sha256:177c2a0f46b5ad42fa06af2569316e73bf2489648789ca2643ae105b97df1415",
+        "format": "markdown",
+        "sourceSeq": 4,
+        "sourceHash": "sha256:8e6d758299795d7e09f8856c268cfbc8b953a5e11622b9f6cfed5b5e9f8a68cb"
+      },
+      {
+        "kind": "at",
+        "version": "1.0.1",
+        "digest": "sha256:184aede5c3e5c30ea49c45ad42cb23dbd34897fb185a32858baaffa7fb1264c4",
+        "format": "markdown",
+        "sourceSeq": 3,
+        "sourceHash": "sha256:0f970652e5bbbe7254f182870d47ed6b13de966869870cfeb53ee84ba23fbcaa"
+      },
+      {
+        "kind": "proto",
+        "version": "1.0.1",
+        "digest": "sha256:d0b9697a9c2c03461604499f17fbd21d582b168603785e3d43392476dc75cf29",
+        "format": "html",
+        "sourceSeq": 5,
+        "sourceHash": "sha256:f678504175b21ad8d835db938f3edf945d08cf842a4eab40f90ef163fd51b63b"
+      }
+    ],
+    "environment": "test",
+    "includedStoryIds": [
+      "US-001",
+      "US-002"
+    ],
+    "excludedStoryIds": [],
+    "automaticTestIds": [
+      "AC-001"
+    ],
+    "manualTestIds": [
+      "AC-002"
+    ],
+    "status": "clarification",
+    "by": "PA",
+    "at": "2026-12-01T17:18:57Z",
+    "gaps": [
+      {
+        "storyId": "US-001",
+        "testId": "AC-001",
+        "detail": "锁定 AD 缺少 backlog-run-contract JSON 围栏；请在锁定 AD 中提供明确执行数据，或由 DA 补交本轮契约"
+      }
+    ],
+    "manual": {},
+    "checks": [
+      {
+        "id": "AC-001",
+        "title": "登记成功",
+        "given": "仓库已有有效领料单",
+        "when": "仓管员登记领料",
+        "then": "系统保存领料记录",
+        "storyIds": [
+          "US-001"
+        ],
+        "sources": [
+          {
+            "kind": "at",
+            "version": "1.0.1",
+            "digest": "sha256:184aede5c3e5c30ea49c45ad42cb23dbd34897fb185a32858baaffa7fb1264c4",
+            "sourceSeq": 3,
+            "startLine": 1,
+            "endLine": 5
+          }
+        ]
+      },
+      {
+        "id": "AC-002",
+        "title": "纸质附件完整",
+        "given": "已打印领料凭证",
+        "when": "审计员核对凭证上的签字",
+        "then": "留存签字记录",
+        "manual": true,
+        "manualReason": "需要现场核对纸质凭证",
+        "storyIds": [
+          "US-002"
+        ],
+        "sources": [
+          {
+            "kind": "at",
+            "version": "1.0.1",
+            "digest": "sha256:184aede5c3e5c30ea49c45ad42cb23dbd34897fb185a32858baaffa7fb1264c4",
+            "sourceSeq": 3,
+            "startLine": 6,
+            "endLine": 11
+          }
+        ]
+      }
+    ]
+  },
+  "blockedGet": {
+    "error": "目标环境的服务启动、健康和预览检查通过后才开放人工预览"
+  },
+  "blockedPost": {
+    "error": "目标环境的服务启动、健康和预览检查通过后才开放人工预览"
+  },
+  "upload": {
+    "artifact": "prd",
+    "at": "12-01 17:18",
+    "by": "PA",
+    "file": "run-replacement-prd.md",
+    "pbc": "auto-run-test-i162e",
+    "proj": "",
+    "source": "手动上传",
+    "version": "1.0.2"
+  },
+  "staleSnapshot": {
+    "projectId": "p98fe",
+    "unitId": "auto-run-test-i162e",
+    "registrySeq": 8,
+    "pins": [
+      {
+        "kind": "brd",
+        "version": "v0.1",
+        "digest": "sha256:1a88680a0d1506cdc7a0cb0d2ec57b88013955d8e39fe08e06564e8cfa8f484a",
+        "format": "markdown",
+        "sourceSeq": 9,
+        "sourceHash": "sha256:ab547817132995854a15bee9060715cc2568f563f388c098a88b60d88b28c0d4"
+      },
+      {
+        "kind": "prd",
+        "version": "1.0.1",
+        "digest": "sha256:43fd853842f8daaacb399a6843ebfa40e64682a0a0aa8bdfe1806c03380b09e2",
+        "format": "markdown",
+        "sourceSeq": 2,
+        "sourceHash": "sha256:48e603cd6f5f1636ceaf119189cac070eee90c35f2271bc4ecbabbe772b8c9fe"
+      },
+      {
+        "kind": "ad",
+        "version": "1.0.1",
+        "digest": "sha256:177c2a0f46b5ad42fa06af2569316e73bf2489648789ca2643ae105b97df1415",
+        "format": "markdown",
+        "sourceSeq": 4,
+        "sourceHash": "sha256:8e6d758299795d7e09f8856c268cfbc8b953a5e11622b9f6cfed5b5e9f8a68cb"
+      },
+      {
+        "kind": "at",
+        "version": "1.0.1",
+        "digest": "sha256:184aede5c3e5c30ea49c45ad42cb23dbd34897fb185a32858baaffa7fb1264c4",
+        "format": "markdown",
+        "sourceSeq": 3,
+        "sourceHash": "sha256:0f970652e5bbbe7254f182870d47ed6b13de966869870cfeb53ee84ba23fbcaa"
+      },
+      {
+        "kind": "proto",
+        "version": "1.0.1",
+        "digest": "sha256:d0b9697a9c2c03461604499f17fbd21d582b168603785e3d43392476dc75cf29",
+        "format": "html",
+        "sourceSeq": 5,
+        "sourceHash": "sha256:f678504175b21ad8d835db938f3edf945d08cf842a4eab40f90ef163fd51b63b"
+      }
+    ],
+    "seq": 6,
+    "by": "PA",
+    "at": "2026-12-01T17:18:56Z",
+    "hash": "sha256:12cc69ff8bf41ed17f7960ae393764a9b5d1e0c6a8e40cf4de1f322b3defa428",
+    "freshness": "changed",
+    "changed": [
+      "prd"
+    ]
+  },
+  "oldPRD": {
+    "kind": "prd",
+    "version": "1.0.1",
+    "digest": "sha256:43fd853842f8daaacb399a6843ebfa40e64682a0a0aa8bdfe1806c03380b09e2",
+    "format": "markdown",
+    "sourceSeq": 2,
+    "sourceHash": "sha256:48e603cd6f5f1636ceaf119189cac070eee90c35f2271bc4ecbabbe772b8c9fe",
+    "text": "## US-001 登记领料\n作为仓管员，我希望登记领料，以便追踪库存。\n## US-002 校对领料凭证\n作为审计员，我希望校对纸质凭证，以便留存实物证据。"
+  },
+  "rejected": {
+    "error": "输入已变化，请重新锁定输入、生成草稿并确认 Backlog"
+  },
+  "retry": {
+    "id": "backlog_run_5e99edcbd7e79f5e857c8203585a88b8",
+    "generationId": "backlog_auto_run_test_i162e_6_53cc7c9209e60fb69ad78274",
+    "projectId": "p98fe",
+    "unitId": "auto-run-test-i162e",
+    "registrySeq": 8,
+    "confirmationSeq": 13,
+    "snapshotSeq": 6,
+    "snapshotHash": "sha256:12cc69ff8bf41ed17f7960ae393764a9b5d1e0c6a8e40cf4de1f322b3defa428",
+    "inputs": [
+      {
+        "kind": "brd",
+        "version": "v0.1",
+        "digest": "sha256:1a88680a0d1506cdc7a0cb0d2ec57b88013955d8e39fe08e06564e8cfa8f484a",
+        "format": "markdown",
+        "sourceSeq": 9,
+        "sourceHash": "sha256:ab547817132995854a15bee9060715cc2568f563f388c098a88b60d88b28c0d4"
+      },
+      {
+        "kind": "prd",
+        "version": "1.0.1",
+        "digest": "sha256:43fd853842f8daaacb399a6843ebfa40e64682a0a0aa8bdfe1806c03380b09e2",
+        "format": "markdown",
+        "sourceSeq": 2,
+        "sourceHash": "sha256:48e603cd6f5f1636ceaf119189cac070eee90c35f2271bc4ecbabbe772b8c9fe"
+      },
+      {
+        "kind": "ad",
+        "version": "1.0.1",
+        "digest": "sha256:177c2a0f46b5ad42fa06af2569316e73bf2489648789ca2643ae105b97df1415",
+        "format": "markdown",
+        "sourceSeq": 4,
+        "sourceHash": "sha256:8e6d758299795d7e09f8856c268cfbc8b953a5e11622b9f6cfed5b5e9f8a68cb"
+      },
+      {
+        "kind": "at",
+        "version": "1.0.1",
+        "digest": "sha256:184aede5c3e5c30ea49c45ad42cb23dbd34897fb185a32858baaffa7fb1264c4",
+        "format": "markdown",
+        "sourceSeq": 3,
+        "sourceHash": "sha256:0f970652e5bbbe7254f182870d47ed6b13de966869870cfeb53ee84ba23fbcaa"
+      },
+      {
+        "kind": "proto",
+        "version": "1.0.1",
+        "digest": "sha256:d0b9697a9c2c03461604499f17fbd21d582b168603785e3d43392476dc75cf29",
+        "format": "html",
+        "sourceSeq": 5,
+        "sourceHash": "sha256:f678504175b21ad8d835db938f3edf945d08cf842a4eab40f90ef163fd51b63b"
+      }
+    ],
+    "environment": "test",
+    "includedStoryIds": [
+      "US-001",
+      "US-002"
+    ],
+    "excludedStoryIds": [],
+    "automaticTestIds": [
+      "AC-001"
+    ],
+    "manualTestIds": [
+      "AC-002"
+    ],
+    "status": "clarification",
+    "by": "PA",
+    "at": "2026-12-01T17:18:57Z",
+    "gaps": [
+      {
+        "storyId": "US-001",
+        "testId": "AC-001",
+        "detail": "锁定 AD 缺少 backlog-run-contract JSON 围栏；请在锁定 AD 中提供明确执行数据，或由 DA 补交本轮契约"
+      }
+    ],
+    "manual": {}
+  },
+  "queued": {
+    "id": "backlog_run_5e99edcbd7e79f5e857c8203585a88b8",
+    "generationId": "backlog_auto_run_test_i162e_6_53cc7c9209e60fb69ad78274",
+    "projectId": "p98fe",
+    "unitId": "auto-run-test-i162e",
+    "registrySeq": 8,
+    "confirmationSeq": 13,
+    "snapshotSeq": 6,
+    "snapshotHash": "sha256:12cc69ff8bf41ed17f7960ae393764a9b5d1e0c6a8e40cf4de1f322b3defa428",
+    "inputs": [
+      {
+        "kind": "brd",
+        "version": "v0.1",
+        "digest": "sha256:1a88680a0d1506cdc7a0cb0d2ec57b88013955d8e39fe08e06564e8cfa8f484a",
+        "format": "markdown",
+        "sourceSeq": 9,
+        "sourceHash": "sha256:ab547817132995854a15bee9060715cc2568f563f388c098a88b60d88b28c0d4"
+      },
+      {
+        "kind": "prd",
+        "version": "1.0.1",
+        "digest": "sha256:43fd853842f8daaacb399a6843ebfa40e64682a0a0aa8bdfe1806c03380b09e2",
+        "format": "markdown",
+        "sourceSeq": 2,
+        "sourceHash": "sha256:48e603cd6f5f1636ceaf119189cac070eee90c35f2271bc4ecbabbe772b8c9fe"
+      },
+      {
+        "kind": "ad",
+        "version": "1.0.1",
+        "digest": "sha256:177c2a0f46b5ad42fa06af2569316e73bf2489648789ca2643ae105b97df1415",
+        "format": "markdown",
+        "sourceSeq": 4,
+        "sourceHash": "sha256:8e6d758299795d7e09f8856c268cfbc8b953a5e11622b9f6cfed5b5e9f8a68cb"
+      },
+      {
+        "kind": "at",
+        "version": "1.0.1",
+        "digest": "sha256:184aede5c3e5c30ea49c45ad42cb23dbd34897fb185a32858baaffa7fb1264c4",
+        "format": "markdown",
+        "sourceSeq": 3,
+        "sourceHash": "sha256:0f970652e5bbbe7254f182870d47ed6b13de966869870cfeb53ee84ba23fbcaa"
+      },
+      {
+        "kind": "proto",
+        "version": "1.0.1",
+        "digest": "sha256:d0b9697a9c2c03461604499f17fbd21d582b168603785e3d43392476dc75cf29",
+        "format": "html",
+        "sourceSeq": 5,
+        "sourceHash": "sha256:f678504175b21ad8d835db938f3edf945d08cf842a4eab40f90ef163fd51b63b"
+      }
+    ],
+    "environment": "test",
+    "includedStoryIds": [
+      "US-001",
+      "US-002"
+    ],
+    "excludedStoryIds": [],
+    "automaticTestIds": [
+      "AC-001"
+    ],
+    "manualTestIds": [
+      "AC-002"
+    ],
+    "status": "queued",
+    "by": "PA",
+    "at": "2026-12-01T17:18:57Z",
+    "manual": {}
+  },
+  "ready": {
+    "id": "backlog_run_5e99edcbd7e79f5e857c8203585a88b8",
+    "generationId": "backlog_auto_run_test_i162e_6_53cc7c9209e60fb69ad78274",
+    "projectId": "p98fe",
+    "unitId": "auto-run-test-i162e",
+    "registrySeq": 8,
+    "confirmationSeq": 13,
+    "snapshotSeq": 6,
+    "snapshotHash": "sha256:12cc69ff8bf41ed17f7960ae393764a9b5d1e0c6a8e40cf4de1f322b3defa428",
+    "inputs": [
+      {
+        "kind": "brd",
+        "version": "v0.1",
+        "digest": "sha256:1a88680a0d1506cdc7a0cb0d2ec57b88013955d8e39fe08e06564e8cfa8f484a",
+        "format": "markdown",
+        "sourceSeq": 9,
+        "sourceHash": "sha256:ab547817132995854a15bee9060715cc2568f563f388c098a88b60d88b28c0d4"
+      },
+      {
+        "kind": "prd",
+        "version": "1.0.1",
+        "digest": "sha256:43fd853842f8daaacb399a6843ebfa40e64682a0a0aa8bdfe1806c03380b09e2",
+        "format": "markdown",
+        "sourceSeq": 2,
+        "sourceHash": "sha256:48e603cd6f5f1636ceaf119189cac070eee90c35f2271bc4ecbabbe772b8c9fe"
+      },
+      {
+        "kind": "ad",
+        "version": "1.0.1",
+        "digest": "sha256:177c2a0f46b5ad42fa06af2569316e73bf2489648789ca2643ae105b97df1415",
+        "format": "markdown",
+        "sourceSeq": 4,
+        "sourceHash": "sha256:8e6d758299795d7e09f8856c268cfbc8b953a5e11622b9f6cfed5b5e9f8a68cb"
+      },
+      {
+        "kind": "at",
+        "version": "1.0.1",
+        "digest": "sha256:184aede5c3e5c30ea49c45ad42cb23dbd34897fb185a32858baaffa7fb1264c4",
+        "format": "markdown",
+        "sourceSeq": 3,
+        "sourceHash": "sha256:0f970652e5bbbe7254f182870d47ed6b13de966869870cfeb53ee84ba23fbcaa"
+      },
+      {
+        "kind": "proto",
+        "version": "1.0.1",
+        "digest": "sha256:d0b9697a9c2c03461604499f17fbd21d582b168603785e3d43392476dc75cf29",
+        "format": "html",
+        "sourceSeq": 5,
+        "sourceHash": "sha256:f678504175b21ad8d835db938f3edf945d08cf842a4eab40f90ef163fd51b63b"
+      }
+    ],
+    "environment": "test",
+    "includedStoryIds": [
+      "US-001",
+      "US-002"
+    ],
+    "excludedStoryIds": [],
+    "automaticTestIds": [
+      "AC-001"
+    ],
+    "manualTestIds": [
+      "AC-002"
+    ],
+    "status": "passed",
+    "by": "PA",
+    "at": "2026-12-01T17:18:57Z",
+    "result": {
+      "id": "backlog_run_5e99edcbd7e79f5e857c8203585a88b8",
+      "stage": "ready",
+      "commit": "sha256:1ff5ae4068ebb4b20cccbf8d22b35ee55109ecedeb7cdc5447fa50f3f05a70a8",
+      "binaryDigest": "sha256:d316be70833610cd3498d75d87c8cde2509b7ad3d306334c92a50600f211835b",
+      "passedTestIds": [
+        "AC-001"
+      ],
+      "imageDigest": "sha256:e03f8f96b18f697fa9bfae31041e195c23145fedec910a3a07355665182de19e",
+      "containerId": "6c465b5c0caf8d590476439c0770f99af12c78796c19c136154b2546c3adb0f1",
+      "previewReady": true
+    },
+    "manual": {},
+    "checks": [
+      {
+        "id": "AC-001",
+        "title": "登记成功",
+        "given": "仓库已有有效领料单",
+        "when": "仓管员登记领料",
+        "then": "系统保存领料记录",
+        "storyIds": [
+          "US-001"
+        ],
+        "sources": [
+          {
+            "kind": "at",
+            "version": "1.0.1",
+            "digest": "sha256:184aede5c3e5c30ea49c45ad42cb23dbd34897fb185a32858baaffa7fb1264c4",
+            "sourceSeq": 3,
+            "startLine": 1,
+            "endLine": 5
+          }
+        ]
+      },
+      {
+        "id": "AC-002",
+        "title": "纸质附件完整",
+        "given": "已打印领料凭证",
+        "when": "审计员核对凭证上的签字",
+        "then": "留存签字记录",
+        "manual": true,
+        "manualReason": "需要现场核对纸质凭证",
+        "storyIds": [
+          "US-002"
+        ],
+        "sources": [
+          {
+            "kind": "at",
+            "version": "1.0.1",
+            "digest": "sha256:184aede5c3e5c30ea49c45ad42cb23dbd34897fb185a32858baaffa7fb1264c4",
+            "sourceSeq": 3,
+            "startLine": 6,
+            "endLine": 11
+          }
+        ]
+      }
+    ]
+  },
+  "record": {
+    "id": "360997a0b75b417f5dbe53f4c65c0a9f",
+    "fields": {
+      "reference": "LL-17ef53e5-0ced-428a-8a10-ddb79f9e4f5b"
+    }
+  },
+  "manualFailed": {
+    "id": "backlog_run_5e99edcbd7e79f5e857c8203585a88b8",
+    "testId": "AC-002",
+    "passed": false,
+    "evidence": "首次核对：纸质凭证缺少经办人签字。",
+    "by": "DA",
+    "at": "2026-12-01T17:19:07Z"
+  },
+  "manualPassed": {
+    "id": "backlog_run_5e99edcbd7e79f5e857c8203585a88b8",
+    "testId": "AC-002",
+    "passed": true,
+    "evidence": "复核：纸质凭证已补签，经办人签字清晰。",
+    "by": "DA",
+    "at": "2026-12-01T17:19:07Z"
+  },
+  "ledger": [
+    {
+      "actor": "DA",
+      "at": "2026-12-01T17:19:07Z",
+      "payload": {
+        "evidence": "复核：纸质凭证已补签，经办人签字清晰。",
+        "id": "backlog_run_5e99edcbd7e79f5e857c8203585a88b8",
+        "passed": true,
+        "testId": "AC-002"
+      },
+      "seq": 20,
+      "type": "backlog.run.manual.recorded"
+    },
+    {
+      "actor": "DA",
+      "at": "2026-12-01T17:19:07Z",
+      "payload": {
+        "evidence": "首次核对：纸质凭证缺少经办人签字。",
+        "id": "backlog_run_5e99edcbd7e79f5e857c8203585a88b8",
+        "passed": false,
+        "testId": "AC-002"
+      },
+      "seq": 19,
+      "type": "backlog.run.manual.recorded"
+    },
+    {
+      "actor": "DA",
+      "at": "2026-12-01T17:19:06Z",
+      "payload": {
+        "binaryDigest": "sha256:d316be70833610cd3498d75d87c8cde2509b7ad3d306334c92a50600f211835b",
+        "commit": "sha256:1ff5ae4068ebb4b20cccbf8d22b35ee55109ecedeb7cdc5447fa50f3f05a70a8",
+        "containerId": "6c465b5c0caf8d590476439c0770f99af12c78796c19c136154b2546c3adb0f1",
+        "id": "backlog_run_5e99edcbd7e79f5e857c8203585a88b8",
+        "imageDigest": "sha256:e03f8f96b18f697fa9bfae31041e195c23145fedec910a3a07355665182de19e",
+        "passedTestIds": [
+          "AC-001"
+        ],
+        "previewReady": true,
+        "previewTarget": "http://172.22.0.3:8080",
+        "stage": "ready"
+      },
+      "seq": 18,
+      "type": "backlog.run.finished"
+    },
+    {
+      "actor": "DA",
+      "at": "2026-12-01T17:19:02Z",
+      "payload": {
+        "id": "backlog_run_5e99edcbd7e79f5e857c8203585a88b8"
+      },
+      "seq": 17,
+      "type": "backlog.run.started"
+    },
+    {
+      "actor": "DA",
+      "at": "2026-12-01T17:19:02Z",
+      "payload": {
+        "id": "backlog_run_5e99edcbd7e79f5e857c8203585a88b8"
+      },
+      "seq": 16,
+      "type": "backlog.run.contract.confirmed"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T17:18:57Z",
+      "payload": {
+        "at": "12-01 17:18",
+        "by": "PA",
+        "df": null,
+        "file": "run-replacement-prd.md",
+        "md": "## US-001 登记领料并记录经办人\n作为仓管员，我希望登记领料，以便追踪库存。\n## US-002 校对领料凭证\n作为审计员，我希望校对纸质凭证，以便留存实物证据。",
+        "note": "手动上传 run-replacement-prd.md",
+        "source": "手动上传",
+        "st": "draft",
+        "t": "prd",
+        "v": "1.0.2"
+      },
+      "seq": 15,
+      "type": "artifact.drafted"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T17:18:57Z",
+      "payload": {
+        "automaticTestIds": [
+          "AC-001"
+        ],
+        "confirmationSeq": 13,
+        "environment": "test",
+        "generationId": "backlog_auto_run_test_i162e_6_53cc7c9209e60fb69ad78274",
+        "id": "backlog_run_5e99edcbd7e79f5e857c8203585a88b8",
+        "includedStoryIds": [
+          "US-001",
+          "US-002"
+        ],
+        "manualTestIds": [
+          "AC-002"
+        ],
+        "projectId": "p98fe",
+        "registrySeq": 8,
+        "snapshotHash": "sha256:12cc69ff8bf41ed17f7960ae393764a9b5d1e0c6a8e40cf4de1f322b3defa428",
+        "snapshotSeq": 6,
+        "unitId": "auto-run-test-i162e"
+      },
+      "seq": 14,
+      "type": "backlog.run.requested"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T17:18:57Z",
+      "payload": {
+        "id": "backlog_auto_run_test_i162e_6_53cc7c9209e60fb69ad78274"
+      },
+      "seq": 13,
+      "type": "backlog.generation.confirmed"
+    },
+    {
+      "actor": "i3-backlog",
+      "at": "2026-12-01T17:18:56Z",
+      "payload": {
+        "id": "backlog_auto_run_test_i162e_6_53cc7c9209e60fb69ad78274",
+        "workers": [
+          "PA",
+          "DA"
+        ]
+      },
+      "seq": 12,
+      "type": "backlog.generation.finished"
+    },
+    {
+      "actor": "i3-backlog",
+      "at": "2026-12-01T17:18:56Z",
+      "payload": {
+        "id": "backlog_auto_run_test_i162e_6_53cc7c9209e60fb69ad78274",
+        "stage": "checks"
+      },
+      "seq": 11,
+      "type": "backlog.generation.progressed"
+    },
+    {
+      "actor": "i3-backlog",
+      "at": "2026-12-01T17:18:56Z",
+      "payload": {
+        "id": "backlog_auto_run_test_i162e_6_53cc7c9209e60fb69ad78274",
+        "stage": "checks"
+      },
+      "seq": 10,
+      "type": "backlog.generation.progressed"
+    },
+    {
+      "actor": "i3-backlog",
+      "at": "2026-12-01T17:18:56Z",
+      "payload": {
+        "id": "backlog_auto_run_test_i162e_6_53cc7c9209e60fb69ad78274",
+        "stage": "plan"
+      },
+      "seq": 9,
+      "type": "backlog.generation.progressed"
+    },
+    {
+      "actor": "i3-backlog",
+      "at": "2026-12-01T17:18:56Z",
+      "payload": {
+        "id": "backlog_auto_run_test_i162e_6_53cc7c9209e60fb69ad78274",
+        "stage": "plan"
+      },
+      "seq": 8,
+      "type": "backlog.generation.progressed"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T17:18:56Z",
+      "payload": {
+        "id": "backlog_auto_run_test_i162e_6_53cc7c9209e60fb69ad78274",
+        "projectId": "p98fe",
+        "registrySeq": 8,
+        "snapshotHash": "sha256:12cc69ff8bf41ed17f7960ae393764a9b5d1e0c6a8e40cf4de1f322b3defa428",
+        "snapshotSeq": 6,
+        "unitId": "auto-run-test-i162e",
+        "workflowVersion": 2
+      },
+      "seq": 7,
+      "type": "backlog.generation.requested"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T17:18:56Z",
+      "payload": {
+        "projectId": "p98fe",
+        "registrySeq": 8,
+        "unitId": "auto-run-test-i162e"
+      },
+      "seq": 6,
+      "type": "backlog.inputs.locked"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T17:18:56Z",
+      "payload": {
+        "at": "12-01 17:18",
+        "by": "PA",
+        "note": "prototype.html",
+        "prototypeImportSeq": 5,
+        "source": "手动上传",
+        "st": "draft",
+        "t": "proto",
+        "v": "1.0.1"
+      },
+      "seq": 5,
+      "type": "artifact.drafted"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T17:18:56Z",
+      "payload": {
+        "at": "12-01 17:18",
+        "by": "x-fe",
+        "md": "# 领料设计\n保留领料单号。",
+        "note": "人工编辑",
+        "source": "手动编辑",
+        "st": "draft",
+        "t": "ad",
+        "v": "1.0.1"
+      },
+      "seq": 4,
+      "type": "artifact.drafted"
+    },
+    {
+      "actor": "BA",
+      "at": "2026-12-01T17:18:56Z",
+      "payload": {
+        "at": "12-01 17:18",
+        "by": "x-qa",
+        "md": "## AC-001 登记成功\nStory: US-001\nGiven 仓库已有有效领料单\nWhen 仓管员登记领料\nThen 系统保存领料记录\n## AC-002 纸质附件完整\nStory: US-002\nGiven 已打印领料凭证\nWhen 审计员核对凭证上的签字\nThen 留存签字记录\nManual: 需要现场核对纸质凭证",
+        "note": "人工编辑",
+        "source": "手动编辑",
+        "st": "draft",
+        "t": "at",
+        "v": "1.0.1"
+      },
+      "seq": 3,
+      "type": "artifact.drafted"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T17:18:56Z",
+      "payload": {
+        "at": "12-01 17:18",
+        "by": "x-ba",
+        "df": null,
+        "md": "## US-001 登记领料\n作为仓管员，我希望登记领料，以便追踪库存。\n## US-002 校对领料凭证\n作为审计员，我希望校对纸质凭证，以便留存实物证据。",
+        "note": "人工编辑",
+        "source": "手动编辑",
+        "st": "draft",
+        "t": "prd",
+        "v": "1.0.1"
+      },
+      "seq": 2,
+      "type": "artifact.drafted"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T17:18:56Z",
+      "payload": {
+        "agentId": "",
+        "kind": "pbc",
+        "name": "领料验收 PBC",
+        "profile": "",
+        "registrySeq": 8
+      },
+      "seq": 1,
+      "type": "unit.created"
+    }
+  ]
+}

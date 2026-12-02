@@ -27,9 +27,6 @@ async function withBacklog({ name, prd, at }, run) {
     const panel = page.getByRole('region', { name: 'Backlog 草稿生成', exact: true });
     const request = async (method, path, data, expected = 200) =>
       readJSON(await page.request.fetch(new URL(path, base).href, { method, data }), expected);
-    // 用例要拼单元级路径（如 backlog-ref）时不必自己再拼一次项目与单元 id。
-    request.project = project;
-    request.unit = unit;
     const upload = async (path, name, mimeType, text) => readJSON(await page.request.post(new URL(path, base).href, {
       multipart: { file: { name, mimeType, buffer: Buffer.from(text) } },
     }), 201);
@@ -43,15 +40,17 @@ async function withBacklog({ name, prd, at }, run) {
     await page.goto(base);
     await role('PA');
     const { id: project } = await request('POST', '/api/projects', { name: projectName }, 201);
+    // 隔离项目登记后才有真实项目 ID，专项用它构造单元级接口。
+    request.project = project;
+    request.unit = unit;
     await request('POST', '/api/units', { id: unit, name: '领料验收 PBC', proj: project, kind: 'pbc' }, 201);
     const unitPath = `/api/projects/${project}/units/${unit}`;
     const inputs = unitPath + '/backlog-inputs';
     const generations = unitPath + '/backlog-generations';
     const generationURL = (id) => generations + '/' + encodeURIComponent(id);
     const updatePRD = async (prd) => {
-      await role('BA');
-      await request('POST', '/api/artifacts?pbc=' + unit, { artifact: 'prd', text: prd }, 201);
       await role('PA');
+      await request('POST', '/api/artifacts?pbc=' + unit, { artifact: 'prd', text: prd }, 201);
     };
     await updatePRD(prd);
     await role('BA');

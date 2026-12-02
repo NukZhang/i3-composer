@@ -243,12 +243,14 @@ func TestRunItemBlockedByUnansweredConflict(t *testing.T) {
 		t.Fatalf("拒绝要留痕：%+v", ledgerAfter[len(ledgerBefore):])
 	}
 
-	// 答复之后同一条工作项可以发起。
+	// 答复之后同一条工作项可以发起。确认前先把这一版固定下来（#160）：
+	// 只有已确认版本能执行，两条拦截各自独立，这里核对的是待确认项那一条。
 	answer := signedRequest(t, s, http.MethodPost, answerPath(job, conflict.ID), RolePA,
 		map[string]string{"text": "以 PRD 为准：超期 7 天冻结"})
 	if answer.Code != http.StatusOK {
 		t.Fatalf("答复应成功：%d %s", answer.Code, answer.Body)
 	}
+	confirmBacklog(t, s, handler, job.ID)
 	backlogRequest(t, handler, http.MethodPost, "/api/items/US-02/run?pbc=fee", RoleDA, nil, http.StatusAccepted)
 }
 
@@ -257,7 +259,7 @@ func TestRunItemIgnoresUnrelatedConflict(t *testing.T) {
 	s, _, handler, fake := prototypeReviewFixture(t)
 	// 答复口要求签名会话；发起执行还要调 sidecar，所以让假件单独跑一个服务再换服务器。
 	s, handler = signedReviewServer(t, s, fake)
-	_ = conflictedBacklog(t, s, handler)
+	job := conflictedBacklog(t, s, handler)
 	// 答复口要求签名会话；发起执行还要调 sidecar，所以让假件单独跑一个服务再换服务器。
 	s, handler = signedReviewServer(t, s, fake)
 	seedItem(t, s.Log, store.Item{
@@ -266,6 +268,14 @@ func TestRunItemIgnoresUnrelatedConflict(t *testing.T) {
 		Accept: []string{"当领料已完成 1 次，则打印凭条"}, Data: []string{"fee.claim.print"},
 		AcceptBy: "BA 业务", ComplyBy: "SA 系统",
 	})
+	// 待确认项与这次执行无关；版本要先确认才能执行（#160）。先把这条待确认项答复掉，
+	// 好让「无关的冲突不拦 US-03」成为唯一被核对的条件。
+	reply := signedRequest(t, s, http.MethodPost, answerPath(job, job.Draft.Conflicts[0].ID), RolePA,
+		map[string]string{"text": "以 PRD 为准：超期 7 天冻结"})
+	if reply.Code != http.StatusOK {
+		t.Fatalf("答复应成功：%d %s", reply.Code, reply.Body)
+	}
+	confirmBacklog(t, s, handler, job.ID)
 	backlogRequest(t, handler, http.MethodPost, "/api/items/US-03/run?pbc=fee", RoleDA, nil, http.StatusAccepted)
 }
 

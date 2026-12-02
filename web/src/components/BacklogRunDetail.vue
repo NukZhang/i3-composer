@@ -1,0 +1,286 @@
+<script>
+const statuses = {
+  queued: ['排队中', 't-warn'],
+  clarification: ['待补执行契约', 't-warn'],
+  running: ['执行中', 't-warn'],
+  passed: ['自动步骤通过', 't-ok'],
+  failed: ['执行失败', 't-err'],
+};
+
+export function runStatus(status) {
+  return statuses[status] ?? ['判不了', 't-warn'];
+}
+</script>
+
+<script setup>
+import { computed, onUnmounted, reactive, ref, useId, watch } from 'vue';
+import { api } from '../api.js';
+import { S } from '../store.js';
+
+const props = defineProps({
+  projectId: { type: String, required: true },
+  unitId: { type: String, required: true },
+  generationId: { type: String, required: true },
+  run: { type: Object, required: true },
+  canBuild: { type: Boolean, required: true },
+  reload: { type: Function, required: true },
+});
+
+const id = useId();
+const target = computed(() => [props.projectId, props.unitId, props.generationId, props.run.id]);
+const status = computed(() => runStatus(props.run.status));
+const previewURL = computed(() => props.run.result?.previewReady === true ? api.backlogRunPreviewURL(...target.value) : '');
+const checks = computed(() => new Map((props.run.checks ?? []).map(check => [check.id, check])));
+const automaticIds = computed(() => props.run.automaticTestIds ?? []);
+const manualIds = computed(() => props.run.manualTestIds ?? []);
+const passedIds = computed(() => new Set(props.run.result?.passedTestIds ?? []));
+const canTest = computed(() => props.run.status === 'passed' && S.acts.includes('test'));
+const pendingManual = computed(() => manualIds.value.filter(id => !manualFact(id)).length);
+const failedManual = computed(() => manualIds.value.some(id => manualFact(id)?.passed === false));
+const allAutomaticTestsPassed = computed(() => automaticIds.value.length > 0 &&
+  automaticIds.value.every(id => passedIds.value.has(id)) &&
+  ['commit', 'build', 'runtime', 'ready'].includes(props.run.result?.stage));
+
+const contractText = ref('');
+const contractError = ref('');
+const contractGaps = ref([]);
+const manualDrafts = reactive(new Map());
+const saving = ref(false);
+const writeDisabled = computed(() => saving.value || !!S.degraded);
+const visibleGaps = computed(() => contractGaps.value.length ? contractGaps.value : (props.run.gaps ?? []));
+const canRetryDispatch = computed(() => props.run.status === 'queued' &&
+  (props.canBuild || S.acts.includes('runBacklog')));
+
+const groups = computed(() => [
+  {
+    title: '自动测试',
+    manual: false,
+    tests: automaticIds.value.map(id => ({ id, check: checks.value.get(id), passed: passedIds.value.has(id) })),
+  },
+  {
+    title: '人工验证',
+    manual: true,
+    tests: manualIds.value.map(id => ({
+      id, check: checks.value.get(id), fact: manualFact(id), draft: manualDrafts.get(id),
+    })),
+  },
+]);
+
+let mounted = true;
+
+watch(manualIds, ids => {
+  for (const testId of ids) {
+    if (!manualDrafts.has(testId)) manualDrafts.set(testId, { outcome: '', evidence: '', error: '' });
+  }
+}, { immediate: true });
+
+onUnmounted(() => { mounted = false; });
+
+const contractExample = JSON.stringify({
+  spec: {
+    entity: '领料单',
+    fields: [{ name: 'reference', label: '领料单号', kind: 'text', required: true }],
+    scenarios: [{ id: 'AC-001', action: 'register', input: { reference: 'LL-001' }, expectedStatus: 201 }],
+  },
+  stories: [{ storyId: 'US-001', actions: ['register'] }],
+}, null, 2);
+
+async function save(send) {
+  saving.value = true;
+  try {
+    await send();
+    if (mounted) await props.reload();
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function submitContract() {
+  let contract;
+  try {
+    contract = JSON.parse(contractText.value);
+  } catch (e) {
+    contractError.value = 'JSON 格式有误。' + e.message;
+    return;
+  }
+  if (typeof contract?.spec?.entity !== 'string' || !Array.isArray(contract.spec.fields) ||
+    !Array.isArray(contract.spec.scenarios) || !Array.isArray(contract.stories)) {
+    contractError.value = '请填写含 spec（entity、fields、scenarios）和 stories 的 JSON 对象。';
+    return;
+  }
+  await sendContract(contract);
+}
+
+async function sendContract(contract) {
+  if (!props.canBuild || writeDisabled.value || props.run.status !== 'clarification') return;
+  contractError.value = '';
+  contractGaps.value = [];
+  try {
+    await save(() => api.submitBacklogRunContract(...target.value, contract));
+  } catch (e) {
+    contractError.value = e.message;
+    if (Array.isArray(e.body?.gaps)) contractGaps.value = e.body.gaps;
+    if (!e.status || e.status >= 500) await props.reload();
+  }
+}
+
+async function retryDispatch() {
+  if (!canRetryDispatch.value || writeDisabled.value) return;
+  contractError.value = '';
+  try {
+    await save(() => api.dispatchBacklogRun(...target.value));
+  } catch (e) {
+    contractError.value = e.message;
+  }
+}
+
+function manualFact(testId) {
+  const facts = props.run.manual;
+  return facts && Object.hasOwn(facts, testId) ? facts[testId] : null;
+}
+
+async function saveManual(testId) {
+  if (!canTest.value || writeDisabled.value) return;
+  const draft = manualDrafts.get(testId);
+  const evidence = draft.evidence.trim();
+  if (!draft.outcome || !evidence) {
+    draft.error = '请选择人工判定并填写证据。';
+    return;
+  }
+  draft.error = '';
+  try {
+    await save(() => api.recordBacklogRunManual(...target.value, {
+      testId, passed: draft.outcome === 'passed', evidence,
+    }));
+    draft.outcome = '';
+    draft.evidence = '';
+  } catch (e) {
+    draft.error = e.message;
+  }
+}
+</script>
+
+<template>
+  <article class="run-detail" :aria-labelledby="id + '-heading'">
+    <header class="run-detail-header">
+      <h6 :id="id + '-heading'">运行详情 <code>{{ run.id }}</code></h6>
+      <span role="status" class="tag" :class="status[1]">{{ status[0] }}</span>
+      <a v-if="previewURL" class="btn small" :href="previewURL" target="_blank" rel="noopener noreferrer">
+        打开交互预览（新标签页）
+      </a>
+    </header>
+    <p v-if="run.status === 'passed'" class="small" role="status">
+      <span v-if="failedManual" class="t-err">人工验证未通过</span>
+      <span v-else-if="pendingManual" class="t-warn">待人工验证 {{ pendingManual }} 项</span>
+      <template v-else>
+        <span v-if="!manualIds.length" class="muted">无需人工验证。 </span>
+        <span class="t-ok">业务验收完成</span>
+      </template>
+    </p>
+    <p v-else-if="allAutomaticTestsPassed" class="small t-ok">自动测试通过</p>
+    <dl class="run-facts">
+      <dt>目标环境</dt><dd>{{ { dev: '开发', test: '测试' }[run.environment] || run.environment }}</dd>
+      <dt>锁定版本</dt><dd>确认 #{{ run.confirmationSeq }}，快照 #{{ run.snapshotSeq }}</dd>
+      <template v-if="run.snapshotHash"><dt>快照摘要</dt><dd><code>{{ run.snapshotHash }}</code></dd></template>
+      <template v-if="run.includedStoryIds?.length"><dt>本轮 Story</dt><dd>{{ run.includedStoryIds.join('、') }}</dd></template>
+      <template v-if="run.result?.stage"><dt>执行阶段</dt><dd>{{ run.result.stage }}</dd></template>
+      <template v-if="run.result?.commit"><dt>提交</dt><dd><code>{{ run.result.commit }}</code></dd></template>
+      <template v-if="run.result?.imageDigest"><dt>镜像摘要</dt><dd><code>{{ run.result.imageDigest }}</code></dd></template>
+      <template v-if="run.result?.containerId"><dt>容器</dt><dd><code>{{ run.result.containerId }}</code></dd></template>
+    </dl>
+    <p v-if="run.result?.error" class="t-err" role="alert">{{ run.result.error }}</p>
+
+    <section v-if="run.gaps?.length || run.status === 'clarification'" class="run-gaps">
+      <h6>执行契约缺口</h6>
+      <ul v-if="visibleGaps.length">
+        <li v-for="(gap, index) in visibleGaps" :key="index">
+          <code v-if="gap.storyId">{{ gap.storyId }}</code>
+          <code v-if="gap.testId">{{ gap.testId }}</code>
+          {{ gap.detail }}
+        </li>
+      </ul>
+      <form v-if="run.status === 'clarification' && canBuild" class="run-form" @submit.prevent="submitContract">
+        <label :for="id + '-contract'">执行契约 JSON</label>
+        <p :id="id + '-contract-hint'" class="small muted">
+          用锁定的 Story 和 AC 编号填写映射。自动场景填写 register 或 lookup，查询场景需注明 lookupExisting。
+        </p>
+        <textarea :id="id + '-contract'" v-model="contractText" :aria-describedby="id + '-contract-hint'"
+          rows="8" spellcheck="false" class="mono" required :disabled="writeDisabled" />
+        <details class="run-contract-example">
+          <summary>查看 JSON 示例</summary>
+          <pre>{{ contractExample }}</pre>
+        </details>
+        <button class="btn small primary" type="submit" :disabled="writeDisabled">提交契约并继续</button>
+      </form>
+      <p v-else-if="run.status === 'clarification'" class="small muted">由 DA 补交执行契约。</p>
+    </section>
+    <p v-if="contractError && (run.status === 'clarification' || canRetryDispatch)" class="small t-err" role="alert">{{ contractError }}</p>
+    <button v-if="canRetryDispatch" class="btn small primary" type="button" :disabled="writeDisabled"
+      @click="retryDispatch">重试启动执行</button>
+
+    <section v-for="group in groups" :key="group.title" class="run-checks">
+      <h6>{{ group.title }}</h6>
+      <p v-if="!group.tests.length" class="small muted">无</p>
+      <div v-for="(test, index) in group.tests" :key="test.id" class="run-check">
+        <header class="run-detail-header">
+          <strong><code>{{ test.id }}</code> {{ test.check?.title }}</strong>
+          <span v-if="test.fact" class="tag" :class="test.fact.passed ? 't-ok' : 't-err'">
+            {{ test.fact.passed ? '人工通过' : '人工未通过' }}
+          </span>
+          <span v-else-if="group.manual" class="small muted">暂无人工结果</span>
+          <span v-else-if="test.passed" class="tag t-ok">自动测试通过</span>
+          <span v-else class="small muted">暂无自动通过证据</span>
+        </header>
+        <dl v-if="test.check" class="run-facts run-gwt">
+          <dt>Given</dt><dd>{{ test.check.given }}</dd>
+          <dt>When</dt><dd>{{ test.check.when }}</dd>
+          <dt>Then</dt><dd>{{ test.check.then }}</dd>
+        </dl>
+        <p v-else class="small muted">判不了，暂缺锁定用例原文。</p>
+        <dl v-if="test.fact" class="run-facts run-gwt">
+          <dt>人工证据</dt><dd>{{ test.fact.evidence }}</dd>
+          <dt>记录</dt><dd>{{ test.fact.by }} <time :datetime="test.fact.at">{{ test.fact.at }}</time></dd>
+        </dl>
+        <form v-if="test.draft && canTest" class="run-form" @submit.prevent="saveManual(test.id)">
+          <div class="run-manual-outcome">
+            <label :for="id + '-outcome-' + index">人工判定</label>
+            <select :id="id + '-outcome-' + index" v-model="test.draft.outcome" required :disabled="writeDisabled">
+              <option value="" disabled>请选择</option>
+              <option value="passed">通过</option>
+              <option value="failed">未通过</option>
+            </select>
+          </div>
+          <label :for="id + '-evidence-' + index">人工证据</label>
+          <textarea :id="id + '-evidence-' + index" v-model="test.draft.evidence"
+            rows="2" required :disabled="writeDisabled" />
+          <button class="btn small" type="submit" :disabled="writeDisabled">保存人工结果</button>
+          <p v-if="test.draft.error" class="small t-err" role="alert">{{ test.draft.error }}</p>
+        </form>
+      </div>
+    </section>
+  </article>
+</template>
+
+<style scoped>
+.run-detail { border-inline-start: 2px solid var(--accent); padding-inline-start: 12px; overflow-wrap: anywhere; }
+.run-detail-header { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 9px; }
+.run-detail h6 { margin: 0; font-size: 13px; }
+.run-detail-header code, .run-gaps code { margin-inline-end: 4px; }
+.run-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 10px; margin: 8px 0; }
+.run-facts dt { color: var(--tx-7); }
+.run-facts dd { margin: 0; }
+.run-gwt dd { max-width: 76ch; white-space: pre-wrap; }
+.run-gaps { background: var(--bg-inset); border: 1px solid var(--line-e); border-radius: 6px; padding: 10px; margin: 12px 0; }
+.run-gaps ul { margin: 6px 0; padding-inline-start: 18px; }
+.run-checks { margin-top: 12px; }
+.run-checks > h6 { padding: 4px 0; }
+.run-check { border-top: 1px solid var(--line-e); padding: 8px 0; }
+.run-form { display: grid; justify-items: start; gap: 6px; margin: 10px 0 0; max-width: 68ch; }
+.run-form p { margin: 0; }
+.run-form textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+.run-manual-outcome { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
+.run-contract-example { max-width: 100%; min-width: 0; }
+.run-contract-example summary { color: var(--tx-7); cursor: pointer; }
+.run-contract-example pre { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.run-detail :is(a, button, summary, select, textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+</style>

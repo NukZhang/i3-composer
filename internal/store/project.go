@@ -111,6 +111,7 @@ type TestResult struct {
 	Failures  []string              `json:"failures,omitempty"`
 	Passed    []string              `json:"passed,omitempty"`
 	Scope     string                `json:"scope,omitempty"`
+	Sandbox   string                `json:"sandbox,omitempty"`
 	At        string                `json:"at"`
 	By        string                `json:"by"`
 }
@@ -502,9 +503,11 @@ func apply(v *View, f Fact) error {
 
 	case FactBuildSucceeded:
 		var p struct {
-			Commit string `json:"commit"`
-			Digest string `json:"digest"`
-			Binary bool   `json:"binary"`
+			Commit   string `json:"commit"`
+			Digest   string `json:"digest"`
+			Binary   bool   `json:"binary"`
+			Isolated bool   `json:"isolated"`
+			Sandbox  string `json:"sandbox"`
 		}
 		if err := dec(&p); err != nil {
 			return err
@@ -514,6 +517,8 @@ func apply(v *View, f Fact) error {
 		for i := range v.Commits {
 			if v.Commits[i].No == p.Commit {
 				v.Commits[i].Digest = p.Digest
+				v.Commits[i].Isolated = v.Commits[i].Isolated || p.Isolated
+				v.Commits[i].BuildSandbox = p.Sandbox
 			}
 		}
 
@@ -860,6 +865,7 @@ func apply(v *View, f Fact) error {
 			Failures  []string              `json:"failures"`
 			Passed    []string              `json:"passed"`
 			Scope     string                `json:"scope"`
+			Sandbox   string                `json:"sandbox"`
 			By        string                `json:"by"`
 		}
 		if err := dec(&p); err != nil {
@@ -867,7 +873,7 @@ func apply(v *View, f Fact) error {
 		}
 		v.Test = &TestResult{
 			ItemID: p.ID, Commit: p.Commit, Pass: p.Pass, Total: p.Total, Execution: p.Execution,
-			Failures: p.Failures, Passed: p.Passed, Scope: p.Scope, At: f.At, By: p.By,
+			Failures: p.Failures, Passed: p.Passed, Scope: p.Scope, Sandbox: p.Sandbox, At: f.At, By: p.By,
 		}
 
 	case FactBRDSaved:

@@ -126,6 +126,9 @@ func RegisterAs(r *workflow.Registry, a *Activities, name string) error {
 	if err := r.AddWorkflowN(BacklogGenerationWorkflowName(name), trackedBacklogGeneration); err != nil {
 		return err
 	}
+	if err := r.AddWorkflowN(BacklogRunWorkflowName(name), BacklogRun); err != nil {
+		return err
+	}
 	acts := []struct {
 		name string
 		fn   workflow.Activity
@@ -138,6 +141,7 @@ func RegisterAs(r *workflow.Registry, a *Activities, name string) error {
 		{actBacklogConflicts, activity(a.detectBacklogConflicts)},
 		{actBacklogTrackedPlan, activity(a.trackedBacklogPlan)},
 		{actBacklogTrackedChecks, activity(a.trackedBacklogChecks)},
+		{actBacklogRun, activity(a.executeBacklogRun)},
 		{ActGenArtifacts, activity(a.GenArtifacts)},
 		{ActConverge, activity(a.Converge)},
 		{ActCommit, activity(a.Commit)},

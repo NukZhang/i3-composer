@@ -1,0 +1,224 @@
+package pipeline
+
+import (
+	"bytes"
+	"compress/zlib"
+	"context"
+	"crypto/sha1"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/zhangkun/i3-composer/internal/builder"
+)
+
+// CheckAndCommitBacklogSource 将固定模板生成的 Go 模块校验并保存为 Git bundle。
+// 返回制品仓库的 SHA-256 摘要，供活动按同一个标识取回整个提交。
+func (p *Pipeline) CheckAndCommitBacklogSource(ctx context.Context, runID string, files map[string]string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if p.Store == nil {
+		return "", errors.New("未配置 Backlog 源码制品仓库")
+	}
+	if _, ok := files["go.mod"]; !ok {
+		return "", errors.New("Backlog Go 源码缺少 go.mod")
+	}
+	source := toFiles(files)
+	for _, f := range source {
+		// Materialize 会清理路径。提交前拒绝路径别名，确保落盘、校验与 Git 树看到同一份源码。
+		if _, err := filepath.Localize(f.Path); err != nil || f.Path == "." ||
+			strings.ContainsAny(f.Path, "\\:\x00\r\n\t") || strings.Contains("/"+strings.ToLower(f.Path)+"/", "/.git/") {
+			return "", fmt.Errorf("Backlog 源码路径非法：%.256q", f.Path)
+		}
+	}
+	name := safeName(runID)
+	temp, err := os.MkdirTemp("", "i3-backlog-source-"+name[:min(len(name), 40)]+"-")
+	if err != nil {
+		return "", fmt.Errorf("创建 Backlog 源码临时目录：%w", err)
+	}
+	defer os.RemoveAll(temp)
+	dir := filepath.Join(temp, "source")
+	if err := builder.Materialize(dir, source); err != nil {
+		return "", fmt.Errorf("写入 Backlog 源码：%w", err)
+	}
+
+	// 模板仅依赖标准库。禁用宿主工作区、模块缓存与工具链下载，重试不依赖机器上的模块状态。
+	env := append(os.Environ(),
+		"GOENV=off", "GOFLAGS=", "GO111MODULE=on", "GOWORK=off",
+		"GOTOOLCHAIN=local", "GOPROXY=off", "GONOPROXY=none", "GOSUMDB=off", "GOVCS=*:off",
+		"GOMODCACHE="+filepath.Join(temp, "modcache"), "GOCACHEPROG=", "CGO_ENABLED=0",
+	)
+	const packageKind = `{{if .Module}}{{if .Module.Main}}main{{else}}external {{.ImportPath}}{{end}}{{end}}`
+	packages, err := runBacklogSourceCheck(ctx, dir, env, "list", "-mod=readonly", "-deps", "-test", "-f", packageKind, "./...")
+	if err != nil {
+		return "", err
+	}
+	if external := strings.Index(packages, "external "); external >= 0 {
+		pkg, _, _ := strings.Cut(packages[external+len("external "):], "\n")
+		return "", fmt.Errorf("Backlog Go 依赖检查发现外部模块包：%.256s", pkg)
+	}
+	if strings.TrimSpace(packages) == "" {
+		return "", errors.New("Backlog Go 源码没有 Go 包")
+	}
+	if _, err := runBacklogSourceCheck(ctx, dir, env, "vet", "-mod=readonly", "./..."); err != nil {
+		return "", err
+	}
+
+	bundle, err := backlogGitBundle(dir, files)
+	if err != nil {
+		return "", fmt.Errorf("封装 Backlog 源码提交：%w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	digest, _, err := p.Store.Put(bundle)
+	if err != nil {
+		return "", fmt.Errorf("保存 Backlog 源码提交：%w", err)
+	}
+	// Put 会复用已有文件。回读校验防止把仓库里损坏的同名制品登记为成功。
+	if _, err := p.Store.Get(digest); err != nil {
+		return "", fmt.Errorf("校验 Backlog 源码提交：%w", err)
+	}
+	return digest, nil
+}
+
+func runBacklogSourceCheck(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+	goTool := builder.GoTool
+	if goTool == "" {
+		goTool = "go"
+	}
+	cmd := exec.CommandContext(ctx, goTool, args...)
+	cmd.Dir = dir
+	cmd.Env = env
+	out, err := cmd.Output()
+	if err == nil {
+		return string(out), nil
+	}
+	if ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		if detail := strings.TrimSpace(string(exit.Stderr)); detail != "" {
+			return "", fmt.Errorf("Backlog 源码 go %s 失败：%w：%.4000s", args[0], err, detail)
+		}
+	}
+	return "", fmt.Errorf("Backlog 源码 go %s 失败：%w", args[0], err)
+}
+
+// Git pack v2 可以顺序保存完整对象，不需要 Git CLI、增量基线或本地分支。
+const (
+	backlogGitCommit = 1
+	backlogGitTree   = 2
+	backlogGitBlob   = 3
+)
+
+type backlogGitObject struct {
+	kind int
+	data []byte
+}
+
+func backlogGitBundle(dir string, files map[string]string) ([]byte, error) {
+	gitObjects := make([]backlogGitObject, 0, len(files)+2)
+	seen := make(map[[sha1.Size]byte]bool)
+	add := func(kind int, name string, data []byte) [sha1.Size]byte {
+		h := sha1.New()
+		fmt.Fprintf(h, "%s %d\x00", name, len(data))
+		h.Write(data)
+		var id [sha1.Size]byte
+		copy(id[:], h.Sum(nil))
+		if !seen[id] {
+			gitObjects = append(gitObjects, backlogGitObject{kind, data})
+			seen[id] = true
+		}
+		return id
+	}
+
+	var tree func(string) ([sha1.Size]byte, error)
+	count := 0
+	tree = func(rel string) ([sha1.Size]byte, error) {
+		entries, err := os.ReadDir(filepath.Join(dir, rel))
+		if err != nil {
+			return [sha1.Size]byte{}, err
+		}
+		// Git 比较树条目时视目录名为带尾斜杠，以便与同前缀的普通文件排序。
+		sortKey := func(e os.DirEntry) string {
+			if e.IsDir() {
+				return e.Name() + "/"
+			}
+			return e.Name()
+		}
+		sort.Slice(entries, func(i, j int) bool { return sortKey(entries[i]) < sortKey(entries[j]) })
+		var data bytes.Buffer
+		for _, entry := range entries {
+			path := filepath.Join(rel, entry.Name())
+			var id [sha1.Size]byte
+			if entry.IsDir() {
+				id, err = tree(path)
+				if err != nil {
+					return [sha1.Size]byte{}, err
+				}
+				fmt.Fprintf(&data, "40000 %s\x00", entry.Name())
+			} else {
+				contents, err := os.ReadFile(filepath.Join(dir, path))
+				if err != nil {
+					return [sha1.Size]byte{}, err
+				}
+				want, ok := files[filepath.ToSlash(path)]
+				if !ok || string(contents) != want {
+					return [sha1.Size]byte{}, fmt.Errorf("落盘源码与输入不一致：%.256q", path)
+				}
+				count++
+				id = add(backlogGitBlob, "blob", contents)
+				fmt.Fprintf(&data, "100644 %s\x00", entry.Name())
+			}
+			data.Write(id[:])
+		}
+		return add(backlogGitTree, "tree", data.Bytes()), nil
+	}
+	root, err := tree("")
+	if err != nil {
+		return nil, err
+	}
+	if count != len(files) {
+		return nil, errors.New("落盘源码文件数与输入不一致")
+	}
+	// 固定提交者和时间，只让源码树决定提交 ID。执行时间与发起人另由运行事实记录。
+	const identity = "i3 Composer <composer@i3.local> 0 +0000"
+	commit := fmt.Appendf(nil, "tree %x\nauthor %s\ncommitter %s\n\nBacklog source\n", root, identity, identity)
+	head := add(backlogGitCommit, "commit", commit)
+
+	var bundle bytes.Buffer
+	fmt.Fprintf(&bundle, "# v2 git bundle\n%x refs/heads/source\n\n", head)
+	packStart := bundle.Len()
+	bundle.WriteString("PACK")
+	bundle.Write(binary.BigEndian.AppendUint32(nil, 2))
+	bundle.Write(binary.BigEndian.AppendUint32(nil, uint32(len(gitObjects))))
+	zip := zlib.NewWriter(&bundle)
+	for _, object := range gitObjects {
+		size := len(object.data)
+		// 首字节编码对象类型及长度低四位，其余长度按七位一组存放。
+		header := byte(object.kind<<4 | size&0x0f)
+		for size >>= 4; size != 0; size >>= 7 {
+			bundle.WriteByte(header | 0x80)
+			header = byte(size & 0x7f)
+		}
+		bundle.WriteByte(header)
+		zip.Reset(&bundle)
+		if _, err := zip.Write(object.data); err != nil {
+			return nil, err
+		}
+		if err := zip.Close(); err != nil {
+			return nil, err
+		}
+	}
+	checksum := sha1.Sum(bundle.Bytes()[packStart:])
+	bundle.Write(checksum[:])
+	return bundle.Bytes(), nil
+}

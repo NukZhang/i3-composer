@@ -41,6 +41,18 @@ DA 发起交付后，工作流完成生成、收敛、提交、测试和构建�
 
 专项脚本 `web/e2e/acceptance_spec_design_review.cjs` 从页面创建物资主数据项目、PBC 和 Story。它覆盖五份设计文档、退回与再审、源码到批准修订的回查，以及运行实例中的材料登记和编号查询。请将 `BASE` 指向独立的测试实例。
 
+### Backlog 自动跑通（#162）
+
+BA 或 PA 在已确认草稿的「自动跑通执行范围」选择开发或测试。先核对制品版本、确认序号、明确排除的 Story 和应执行用例，再发起。预约落账后，工作流使用这次锁定的确认版本。换版后的新请求需要重新锁定并确认。已有运行记录仍可查看。
+
+首版使用仓库内的 Go 服务生成器，支持一个业务实体的登记与按编号查询。AD 的 `backlog-run-contract` Markdown 围栏以 JSON 保存 `spec` 与 `stories`，分别定义字段规则和 Story 对应的服务操作。仅有登记一种操作时，AT 可以通过 `Data:` 提供 JSON 字段对象，通过 `Expected:` 提供明确的 HTTP 201 或 400，执行器据此生成场景。AD 也可以按锁定 AC 编号直接提供精确场景。查询场景需要 `lookupExisting` 明确前置数据。口径不全时，DA 在运行详情里对照锁定原文补交本轮契约。
+
+运行证据包含真实通过的自动 AC、Go 源码 Git bundle 的内容摘要、二进制摘要、Docker 镜像 ID 和实际启动的容器 ID。服务健康和预览探测通过后才开放交互预览。表单操作送到原容器 ID 对应的服务。人工验证单独记录结论及证据，待办或失败都可在同一执行详情查阅。
+
+预览需要可信的 Linux Docker Engine Unix socket，通过 `BACKLOG_RUN_DOCKER_SOCKET` 配置绝对路径。容器化工作台还需通过 `BACKLOG_RUN_DOCKER_NETWORK` 指定工作台已加入的专用内部 IPv4 bridge。预览容器按执行 ID 隔离，存储位于该容器的临时目录。独立验收使用与日常实例隔离的 Compose 项目、账本和预览网络。缺少 Docker 配置时，执行详情显示镜像阶段失败。正式发布沿用项目发布流程。
+
+专项脚本 `web/e2e/acceptance_backlog_auto_run.cjs` 通过 `BASE`、`RUN_TAG`、`SHOTS` 和 `CHROMIUM_PATH` 对接该独立实例。完成后按预览网络、容器标签和实际容器 ID 清理本轮应用与预览资源。
+
 ### TypeScript 执行环境（#91、#98）
 
 发布或构建主机安装 Node.js `v24.22.3`。执行应用使用 PATH 上的 `node`，也可用 `I3_NODE24` 指定可执行文件路径。

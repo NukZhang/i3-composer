@@ -52,18 +52,19 @@ func (s *Server) backlogTasks(w http.ResponseWriter, r *http.Request, c reqCtx) 
 	if err != nil {
 		return err
 	}
-	if job.Draft == nil {
+	draft := draftForRead(job)
+	if draft == nil {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "这次生成尚无可校验的草稿"})
 		return nil
 	}
-	plan := backlogTaskPlan(job.Draft)
+	plan := backlogTaskPlan(draft)
 	completions, err := store.ProjectBacklogTaskCompletions(job, plan, unitsLog, scope.registryFacts, scope.unitFacts)
 	if err != nil {
 		return err
 	}
 	signed := s.requireSignedRole(r, c.Role, ActView) == nil
-	tasks := make([]backlogTaskView, 0, len(job.Draft.Tasks))
-	for _, task := range job.Draft.Tasks {
+	tasks := make([]backlogTaskView, 0, len(draft.Tasks))
+	for _, task := range draft.Tasks {
 		status, waiting := plan.Readiness(task, func(id string) bool {
 			_, done := completions[id]
 			return done
@@ -77,7 +78,7 @@ func (s *Server) backlogTasks(w http.ResponseWriter, r *http.Request, c reqCtx) 
 	}
 	// 验收映射确认：有 Story 完全没有可断言的验收用例就不许确认，
 	// 点名缺哪几条，别让人对着「页面能打开」放行（#157）。
-	unmapped := job.Draft.UnmappedStories()
+	unmapped := s.backlogChecksWithManualReasons(r, job, draft.BacklogChecks).UnmappedStories()
 	acceptance := struct {
 		Eligible bool     `json:"eligible"`
 		Unmapped []string `json:"unmapped"`
@@ -103,14 +104,15 @@ func (s *Server) completeBacklogTask(w http.ResponseWriter, r *http.Request, c r
 		if err != nil {
 			return err
 		}
-		if job.Draft == nil {
+		draft := draftForRead(job)
+		if draft == nil {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "这次生成尚无可提交证据的草稿"})
 			return nil
 		}
-		plan := backlogTaskPlan(job.Draft)
+		plan := backlogTaskPlan(draft)
 		task, unique := plan.Find(taskID)
 		if !unique {
-			if !slices.ContainsFunc(job.Draft.Tasks, func(task domain.BacklogTask) bool { return task.ID == taskID }) {
+			if !slices.ContainsFunc(draft.Tasks, func(task domain.BacklogTask) bool { return task.ID == taskID }) {
 				return fmt.Errorf("%w：草稿中没有 Task %s", errNotFound, taskID)
 			}
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "任务编号不唯一，请修正 PRD 并重新生成草稿"})

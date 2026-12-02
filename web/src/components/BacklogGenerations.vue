@@ -3,6 +3,8 @@ import { computed, onUnmounted, ref, watch } from 'vue';
 import { api } from '../api.js';
 import { S, refresh } from '../store.js';
 import BacklogConflicts from './BacklogConflicts.vue';
+import BacklogEdits from './BacklogEdits.vue';
+import BacklogRunPlan from './BacklogRunPlan.vue';
 import BacklogStories from './BacklogStories.vue';
 import BacklogTests from './BacklogTests.vue';
 
@@ -10,6 +12,7 @@ const props = defineProps({
   projectId: { type: String, required: true },
   unitId: { type: String, required: true },
   snapshot: { type: Object, default: null },
+  snapshots: { type: Array, default: () => [] },
 });
 
 const status = {
@@ -33,6 +36,8 @@ const canGenerate = computed(() => S.acts.includes('generateBacklog'));
 const canSubmit = computed(() => canGenerate.value && props.snapshot?.seq > 0 && !!props.snapshot.hash &&
   !submitting.value && !S.degraded);
 const selected = computed(() => detail.value?.id === selectedId.value ? detail.value : null);
+const inputFreshness = computed(() => props.snapshots.find(snapshot =>
+  snapshot.seq === selected.value?.snapshotSeq && snapshot.hash === selected.value?.snapshotHash)?.freshness || 'unknown');
 const draft = computed(() => selected.value?.status === 'generated' ? selected.value.draft : null);
 
 let activeRead;
@@ -216,6 +221,16 @@ async function submit(send) {
 
     <section v-if="draft" class="generation-draft" aria-labelledby="backlog-draft-heading">
       <h4 id="backlog-draft-heading">Backlog 草稿</h4>
+      <p v-if="inputFreshness !== 'current'" class="small t-warn" data-testid="backlog-draft-input-status" role="status">
+        {{ inputFreshness === 'changed' ? '输入已变化，请重新锁定输入、生成草稿并确认 Backlog' : '判不了，暂时无法核对锁定快照与当前输入' }}
+      </p>
+      <!-- 修改并确认（#160）：确认前逐项核对，确认后锁住版本与输入快照。 -->
+      <BacklogEdits v-if="selected.id === generations[0]?.id" :key="selected.id + ':edits'"
+        :project-id="projectId" :unit-id="unitId" :generation-id="selected.id" :draft="draft"
+        :input-freshness="inputFreshness" />
+      <BacklogRunPlan :key="selected.id" :project-id="projectId" :unit-id="unitId"
+        :generation-id="selected.id" :draft="draft"
+        :input-freshness="selected.id === generations[0]?.id ? inputFreshness : 'historical'" />
       <BacklogStories :key="selected.id" :project-id="projectId" :unit-id="unitId"
         :generation-id="selected.id" :snapshot-seq="selected.snapshotSeq" :draft="draft" />
       <!-- Test List 单列成组件：每条用例带关联 Story、AT/PRD 依据与 Given/When/Then（#157）。 -->

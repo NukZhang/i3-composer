@@ -3,6 +3,7 @@ package domain
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -386,5 +387,63 @@ func TestUnmappedStoriesListsStoriesWithoutMapping(t *testing.T) {
 	}
 	if got := checks.UnmappedStories(); !reflect.DeepEqual(got, []string{"US-002"}) {
 		t.Fatalf("UnmappedStories = %v, want [US-002]", got)
+	}
+}
+
+func TestBacklogManualMappingRequiresReason(t *testing.T) {
+	prd := backlogFixture("prd", 1, "## US-001 登记领料\n作为仓管员，我希望登记领料，以便追踪库存。\n"+
+		"## US-002 审核领料\n作为主管，我希望审核领料，以便核对库存。\n")
+	at := backlogFixture("at", 2, "## AC-001 现场登记\nStory: US-001\n"+
+		"Given 有效领料单\nWhen 登记\nThen 库存更新\n人工：是\n"+
+		"## AC-002 现场复核\nStory: US-002\n"+
+		"Given 已登记\nWhen 复核\nThen 结果已记录\n人工：是\n"+
+		"## AC-003 扫码复核\nStory: US-002\n"+
+		"Given 纸质凭条\nWhen 用相机扫描\nThen 条码与记录一致\nManual: Check the QR code on site\n")
+	sources := []BacklogSource{prd, at}
+	plan, err := GenerateBacklogPlan(sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks, err := GenerateBacklogChecks(sources, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(checks.Tests) != 3 || !checks.Tests[0].Manual || checks.Tests[0].ManualReason != "" ||
+		!checks.Tests[2].Manual || checks.Tests[2].ManualReason != "Check the QR code on site" {
+		t.Fatalf("人工用例及原始原因应保留在测试清单：%+v", checks.Tests)
+	}
+	if got := checks.UnmappedStories(); !reflect.DeepEqual(got, []string{"US-001"}) {
+		t.Fatalf("缺少原因的人工用例不能单独满足验收：%v", got)
+	}
+	checks.Gaps = nil
+	legacy := checks
+	legacy.Tests = slices.Clone(checks.Tests)
+	legacy.Tests[2].ManualReason = ""
+	recovered := legacy.RecoverBacklogManualReasons(sources)
+	if got := recovered.UnmappedStories(); !reflect.DeepEqual(got, []string{"US-001"}) ||
+		recovered.Tests[2].ManualReason != "Check the QR code on site" || legacy.Tests[2].ManualReason != "" {
+		t.Fatalf("应从锁定 AT 恢复旧用例原因，保持原草稿不变：%+v", recovered)
+	}
+	if got := checks.UnmappedStories(); !reflect.DeepEqual(got, []string{"US-001"}) {
+		t.Fatalf("旧草稿没有落下原因缺口时仍须阻断：%v", got)
+	}
+}
+
+func TestBacklogManualFlagsKeepEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		key, input string
+		manual     bool
+		reason     string
+	}{
+		{"人工", "是（）", true, ""},
+		{"manual", "yes (TBD)", true, ""},
+		{"automated", "No (Requires a USB token)", true, "Requires a USB token"},
+		{"自动化", "否（需真人核对）", true, "需真人核对"},
+		{"人工", "需真机扫码验证", true, "需真机扫码验证"},
+		{"自动化", "是", false, ""},
+	} {
+		if manual, reason := backlogManualFlag(tc.key, tc.input); manual != tc.manual || reason != tc.reason {
+			t.Errorf("%q %q 得到 %t %q，预期 %t %q", tc.key, tc.input, manual, reason, tc.manual, tc.reason)
+		}
 	}
 }
