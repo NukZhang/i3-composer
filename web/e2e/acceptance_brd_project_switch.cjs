@@ -125,7 +125,8 @@ async function main() {
 
     // 侧栏标记出现时，全局同步已应用项目列表并开始等待乙，不能只等一个并行请求返回。
     const marker = '刷新标记-' + run;
-    await page.route('**/api/projects', async route => {
+    // 前端读项目列表会带 ?archived=1（#231），匹配要覆盖查询串。
+    await page.route('**/api/projects*', async route => {
       const response = await route.fetch();
       const data = await response.json();
       data.projects.find(p => p.id === a.id).name = marker;

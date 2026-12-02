@@ -25,6 +25,12 @@ type Workspace struct {
 	Name   string `json:"name"`
 	Use    string `json:"use,omitempty"` // org（按客户/园区）| team（按团队）
 	Shared bool   `json:"shared,omitempty"`
+	// 归档：账本只追加，归档是一条事实；默认列表与侧栏不显示，可恢复（#231）。
+	Archived   bool   `json:"archived,omitempty"`
+	ArchivedAt string `json:"archivedAt,omitempty"`
+	ArchivedBy string `json:"archivedBy,omitempty"`
+	// Seed 标记这条记录由演示种子写入（actor=seed），一键清理演示数据据此识别。
+	Seed bool `json:"seed,omitempty"`
 }
 
 // ProjectBRDRef 是项目上挂的那份 BRD 的摘要（正文在 BRD 版本线里）。
@@ -45,6 +51,12 @@ type ProjectRow struct {
 	Owner  string         `json:"owner,omitempty"`
 	Shared bool           `json:"shared,omitempty"` // 加入别人的项目：原处不动，只出现在你的侧栏
 	BRD    *ProjectBRDRef `json:"brd,omitempty"`
+	// 归档：默认列表与侧栏不显示，可恢复；历史事实与制品一条不动（#231）。
+	Archived   bool   `json:"archived,omitempty"`
+	ArchivedAt string `json:"archivedAt,omitempty"`
+	ArchivedBy string `json:"archivedBy,omitempty"`
+	// Seed 标记演示种子写入的项目，一键清理演示数据据此识别。
+	Seed bool `json:"seed,omitempty"`
 }
 
 // CatalogProject 是「加入已有」里可选的别人的项目。
@@ -84,12 +96,31 @@ type ProjectsView struct {
 
 // ProjectProjects 重放 projects 日志。
 func ProjectProjects(facts []Fact) (*ProjectsView, error) {
-	v := &ProjectsView{Seq: len(facts), Catalog: DefaultCatalog()}
+	// 候选目录不再由投影内置演示数据：由调用方按配置（env / 文件）注入（#231）。
+	v := &ProjectsView{Seq: len(facts), Catalog: Catalog{}}
 	wsSeen := map[string]int{}
 	pjSeen := map[string]int{}
 	for _, f := range facts {
 		switch f.Type {
-		case FactWorkspaceCreated, FactWorkspaceJoined:
+		case FactWorkspaceCreated, FactWorkspaceJoined, FactWorkspaceArchived, FactWorkspaceRestored:
+			if f.Type == FactWorkspaceArchived || f.Type == FactWorkspaceRestored {
+				var p struct {
+					ID string `json:"id"`
+					By string `json:"by"`
+					At string `json:"at"`
+				}
+				if err := json.Unmarshal(f.Payload, &p); err != nil {
+					return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
+				}
+				if i, ok := wsSeen[p.ID]; ok {
+					if f.Type == FactWorkspaceArchived {
+						v.Workspaces[i].Archived, v.Workspaces[i].ArchivedAt, v.Workspaces[i].ArchivedBy = true, p.At, p.By
+					} else {
+						v.Workspaces[i].Archived, v.Workspaces[i].ArchivedAt, v.Workspaces[i].ArchivedBy = false, "", ""
+					}
+				}
+				continue
+			}
 			var p struct {
 				ID     string `json:"id"`
 				Name   string `json:"name"`
@@ -102,15 +133,36 @@ func ProjectProjects(facts []Fact) (*ProjectsView, error) {
 			if p.ID == "" || p.Name == "" {
 				continue
 			}
-			w := Workspace{ID: p.ID, Name: p.Name, Use: p.Use, Shared: p.Shared}
+			w := Workspace{ID: p.ID, Name: p.Name, Use: p.Use, Shared: p.Shared, Seed: f.Actor == "seed"}
 			if i, ok := wsSeen[p.ID]; ok {
+				// 后来的同名登记（加入已有等）不该把归档状态冲掉。
+				w.Archived, w.ArchivedAt, w.ArchivedBy = v.Workspaces[i].Archived, v.Workspaces[i].ArchivedAt, v.Workspaces[i].ArchivedBy
+				w.Seed = w.Seed || v.Workspaces[i].Seed
 				v.Workspaces[i] = w
 			} else {
 				wsSeen[p.ID] = len(v.Workspaces)
 				v.Workspaces = append(v.Workspaces, w)
 			}
 
-		case FactProjectCreated, FactProjectJoined:
+		case FactProjectCreated, FactProjectJoined, FactProjectArchived, FactProjectRestored:
+			if f.Type == FactProjectArchived || f.Type == FactProjectRestored {
+				var p struct {
+					ID string `json:"id"`
+					By string `json:"by"`
+					At string `json:"at"`
+				}
+				if err := json.Unmarshal(f.Payload, &p); err != nil {
+					return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
+				}
+				if i, ok := pjSeen[p.ID]; ok {
+					if f.Type == FactProjectArchived {
+						v.Projects[i].Archived, v.Projects[i].ArchivedAt, v.Projects[i].ArchivedBy = true, p.At, p.By
+					} else {
+						v.Projects[i].Archived, v.Projects[i].ArchivedAt, v.Projects[i].ArchivedBy = false, "", ""
+					}
+				}
+				continue
+			}
 			var p struct {
 				ID     string         `json:"id"`
 				Ws     string         `json:"ws"`
@@ -125,12 +177,15 @@ func ProjectProjects(facts []Fact) (*ProjectsView, error) {
 			if p.ID == "" || p.Name == "" {
 				continue
 			}
-			pj := ProjectRow{ID: p.ID, Ws: p.Ws, Name: p.Name, Owner: p.Owner, Shared: p.Shared, BRD: p.BRD}
+			pj := ProjectRow{ID: p.ID, Ws: p.Ws, Name: p.Name, Owner: p.Owner, Shared: p.Shared, BRD: p.BRD, Seed: f.Actor == "seed"}
 			if i, ok := pjSeen[p.ID]; ok {
 				// 后到的 BRD 摘要合并进已有项目（先建项目、再写 BRD 是正常顺序）。
 				if pj.BRD == nil {
 					pj.BRD = v.Projects[i].BRD
 				}
+				// 归档状态与 seed 标记不因后续登记被冲掉。
+				pj.Archived, pj.ArchivedAt, pj.ArchivedBy = v.Projects[i].Archived, v.Projects[i].ArchivedAt, v.Projects[i].ArchivedBy
+				pj.Seed = pj.Seed || v.Projects[i].Seed
 				v.Projects[i] = pj
 			} else {
 				pjSeen[p.ID] = len(v.Projects)
@@ -163,20 +218,15 @@ func ProjectProjects(facts []Fact) (*ProjectsView, error) {
 // DefaultProject 是种子项目的 id：老账本里没有 proj 字段的单元/BRD 都归它。
 const DefaultProject = "p1"
 
-// DefaultCatalog 是「加入已有」的候选。
-//
-// 演示数据：候选是别人那边的东西，不在这本账里。真接多租户时
-// 这张表由服务端按权限下发，形状不变。
-func DefaultCatalog() Catalog {
-	return Catalog{
-		Projects: []CatalogProject{
-			{ID: "c1", Name: "门禁与访客改造", Ws: "星河湾", Owner: "李月", Members: 4, Note: "智能通行 / 访客预约 / 与收费联动"},
-			{ID: "c2", Name: "客服质检二期", Ws: "悦府物业", Owner: "梦杰", Members: 3, Note: "质检规则扩展 + 复核工作台"},
-			{ID: "c3", Name: "公域投放归因看板", Ws: "星河湾", Owner: "斯媛", Members: 2, Note: "投放 → 私域 → 成交归因"},
-		},
-		Spaces: []CatalogSpace{
-			{ID: "s1", Name: "星河湾", Projects: 3, Note: "门禁、巡更、能耗三个项目"},
-			{ID: "s2", Name: "集团共享", Projects: 7, Note: "集团级公共项目与模板"},
-		},
+// ParseCatalog 解析「加入已有」候选目录（JSON）。候选不再硬编码在代码里，
+// 由服务端按配置注入；解析失败就当没有候选，不阻断主流程（#231）。
+func ParseCatalog(raw []byte) (Catalog, error) {
+	var c Catalog
+	if len(raw) == 0 {
+		return c, nil
 	}
+	if err := json.Unmarshal(raw, &c); err != nil {
+		return Catalog{}, fmt.Errorf("候选目录不是合法 JSON：%w", err)
+	}
+	return c, nil
 }

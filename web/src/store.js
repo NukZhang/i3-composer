@@ -52,8 +52,9 @@ export const S = reactive({
   state: null,      // /api/state
   units: [],        // /api/units
   removedUnits: [], // /api/units.removed：作废过的单元（账本只追加，作废是一条事实，#40）
-  projects: [],     // /api/projects → projects
+  projects: [],     // /api/projects → projects（含已归档，flagged archived）
   workspaces: [],   // /api/projects → workspaces
+  showArchived: false, // 侧栏是否连已归档项目一起列出（#231）
   catalog: { projects: [], spaces: [] },
   projUnits: {},    // 项目 id → 单元数
   brd: null,        // /api/brd?proj=
@@ -233,10 +234,11 @@ async function loadGlobal() {
   applyProjectList(pj, projectRead);
   S.notifications = notifications.notifications || [];
 
-  // 当前项目：沿用已知的；没有或已经被删就落到第一个项目。
+  // 当前项目：沿用已知的；没有或已经被删就落到第一个未归档项目（#231）。
   const ids = S.projects.map((p) => p.id);
   if (!S.projId || ids.indexOf(S.projId) < 0) {
-    S.projId = S.projects.length ? S.projects[0].id : '';
+    const firstVisible = S.projects.find((p) => !p.archived) || S.projects[0];
+    S.projId = firstVisible ? firstVisible.id : '';
   }
   const cur = currentProject();
   S.wsId = (cur && cur.ws) || '';

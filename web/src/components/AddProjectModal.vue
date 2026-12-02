@@ -38,6 +38,23 @@ const joinedSpaces = computed(() => new Set(S.workspaces.map((w) => w.name)));
 // 建项目 / 建工作空间都要求 ActPbc（服务端 projects.go 的 Require(c.Role, ActPbc)），实际就是 PA。
 // 没有这个权限的人不该看到一个「看着能点、点了 403」的主操作（#36）。
 const canCreate = computed(() => (S.acts || []).includes('pbc'));
+// 演示数据（actor=seed 写入的项目）可一键清理；没有就不显示入口（#231）。
+const demoCount = computed(() => S.projects.filter((p) => p.seed && !p.archived).length);
+async function purgeDemo() {
+  if (busy.value || !canCreate.value) return;
+  if (!window.confirm('清理演示数据？\n\n会把演示种子写入的项目（' + demoCount.value + ' 个）归档，并作废其下的种子单元。' +
+    '账本只追加：历史与制品保留，之后可在「显示已归档」里恢复。')) return;
+  busy.value = true;
+  try {
+    const j = await api.purgeDemo();
+    toast('已清理演示数据：项目 ' + j.projects + ' 个、工作空间 ' + j.workspaces + ' 个、单元 ' + j.units + ' 个', 'ok');
+    await refresh();
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    busy.value = false;
+  }
+}
 
 function close() {
   S.addOpen = false;
@@ -221,6 +238,7 @@ async function joinW(id) {
       <template v-else>
         <div class="msub" style="margin: 0 0 10px">加入不等于复制：项目还在原处、还是原来的人在管，只是出现在你的侧栏。</div>
         <div class="small" style="color: var(--tx-4); margin-bottom: 4px">可加入的项目</div>
+        <div v-if="!catalogProjects.length" class="small muted" style="padding: 6px 0">没有可加入的项目（候选目录未配置）。</div>
         <div v-for="c in catalogProjects" :key="c.id" class="row" style="padding: 7px 0; border-bottom: 1px solid var(--line-e); gap: 8px; align-items: flex-start">
           <div style="flex: 1; min-width: 0">
             <div class="small"><b>{{ c.name }}</b></div>
@@ -230,6 +248,7 @@ async function joinW(id) {
           <button v-else class="btn small" :disabled="busy" @click="joinP(c.id)">加入</button>
         </div>
         <div class="small" style="color: var(--tx-4); margin: 12px 0 4px">可加入的工作空间</div>
+        <div v-if="!catalogSpaces.length" class="small muted" style="padding: 6px 0">没有可加入的工作空间（候选目录未配置）。</div>
         <div v-for="c in catalogSpaces" :key="c.id" class="row" style="padding: 7px 0; border-bottom: 1px solid var(--line-e); gap: 8px; align-items: flex-start">
           <div style="flex: 1; min-width: 0">
             <div class="small"><b>{{ c.name }}</b></div>
@@ -238,7 +257,10 @@ async function joinW(id) {
           <span v-if="joinedSpaces.has(c.name)" class="tag t-ok" style="font-size: 9px">已加入</span>
           <button v-else class="btn small" :disabled="busy" @click="joinW(c.id)">加入</button>
         </div>
-        <div class="mfoot"><button class="btn" @click="close">关闭</button></div>
+        <div class="mfoot">
+          <button v-if="canCreate && demoCount" class="btn small" :disabled="busy" @click="purgeDemo">清理演示数据（{{ demoCount }}）</button>
+          <button class="btn" @click="close">关闭</button>
+        </div>
       </template>
     </div>
   </div>
