@@ -30,12 +30,28 @@ func TestBacklogProgressHonorsReservationAndAppendFailures(t *testing.T) {
 	legacy := request
 	legacy.ID, legacy.WorkflowVersion = "legacy", 0
 	for _, in := range []BacklogGenerationRequest{request, legacy} {
-		f, err := log.Append(ctx, "fee", FactBacklogGenerationRequested, "PA", in)
+		// 预约与它的凭据是一笔跨账本追加：凭据落在登记那本账（units）上，
+		// 拆成两次普通写入的话，凭据本身的序号对不上，重放时谁也认不出这条预约。
+		// 登记账本要先有游标（服务启动时由种子/自检建），凭据才有地方落。
+		if err := log.Ensure(ctx, "units"); err != nil {
+			t.Fatal(err)
+		}
+		// AfterSeq 指的是**写之前**登记账本的序号：上一条凭据落下去之后它已经变了，
+		// 每条预约都要重新读一次，不能拿循环外读到的旧值。
+		units, err := log.Load(ctx, "units")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := log.Append(ctx, "units", FactBacklogGenerationGuard, "PA",
-			AppendProof{Ledger: "fee", Seq: f.Seq, Hash: f.Hash}); err != nil {
+		if in.ID == "legacy" {
+			// 旧版本（WorkflowVersion=0）的预约是普通追加，没有凭据。
+			if _, err := log.Append(ctx, "fee", FactBacklogGenerationRequested, "PA", in); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if _, err := log.Append(ctx, "fee", FactBacklogGenerationRequested, "PA", in, AppendCondition{
+			Guard: &AppendGuard{Ledger: "units", AfterSeq: len(units), ProofType: FactBacklogGenerationGuard},
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}

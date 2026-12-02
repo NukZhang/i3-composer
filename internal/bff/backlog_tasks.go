@@ -58,7 +58,7 @@ func (s *Server) backlogTasks(w http.ResponseWriter, r *http.Request, c reqCtx) 
 		return nil
 	}
 	plan := backlogTaskPlan(draft)
-	completions, err := store.ProjectBacklogTaskCompletions(job, plan, unitsLog, scope.registryFacts, scope.unitFacts)
+	completions, err := store.ProjectBacklogTaskCompletions(job, plan, scope.registryLedger, scope.registryFacts, scope.unitFacts)
 	if err != nil {
 		return err
 	}
@@ -132,7 +132,7 @@ func (s *Server) completeBacklogTask(w http.ResponseWriter, r *http.Request, c r
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "历史草稿只读，请切换到最新生成记录"})
 			return nil
 		}
-		completions, err := store.ProjectBacklogTaskCompletions(job, plan, unitsLog, scope.registryFacts, scope.unitFacts)
+		completions, err := store.ProjectBacklogTaskCompletions(job, plan, scope.registryLedger, scope.registryFacts, scope.unitFacts)
 		if err != nil {
 			return err
 		}
@@ -160,7 +160,7 @@ func (s *Server) completeBacklogTask(w http.ResponseWriter, r *http.Request, c r
 		// 两边都要保持读取时的游标。只核对单元账本会漏掉同时发生的注销或迁移。
 		fact, err := s.Log.Append(r.Context(), job.UnitID, store.FactBacklogTaskCompleted, actor, record, store.AppendCondition{
 			AfterSeq: len(scope.unitFacts),
-			Guard:    &store.AppendGuard{Ledger: unitsLog, AfterSeq: len(scope.registryFacts), ProofType: store.FactBacklogTaskGuard},
+			Guard:    &store.AppendGuard{Ledger: scope.registryGuardLedger(s), AfterSeq: len(scope.registryFacts), ProofType: store.FactBacklogTaskGuard},
 		})
 		switch {
 		case errors.Is(err, store.ErrSnapshotChanged):

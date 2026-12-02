@@ -761,6 +761,51 @@ func apply(v *View, f Fact) error {
 			return err
 		}
 		if it := v.Items[p.ID]; it != nil {
+			// 只有脚手架检查当证据时（scope=scaffold，按约定也是 1/1 通过）不能说「能交付了」：
+			// 那一步只证明了工程骨架能跑，业务根本没验证。工作流照样会写 item.verified，
+			// 投影这边据测试证据把它落成「等打 tag」的 waiting，并保留当前步骤号——
+			// 否则刚发起的工作项一两个步骤之内就变成「已完成」，需求池上没人看得出它还在跑（#161）。
+			// 只认「这一项自己的、对得上这一版提交的」脚手架检查：别的项的检查按约定也是 1/1，
+			// 拿它当证据等于没验。对不上本项时走下面的常规分支（有 item.verified 就算能交付）。
+			scaffoldOnly := v.Test != nil && v.Test.ItemID == it.ID &&
+				v.Test.Commit == p.Version && v.Test.Scope == domain.TestScopeScaffold
+			if scaffoldOnly {
+				// 「等打 tag」也要有测试证据才算数，而且只对还在跑的这一轮生效：
+				// 清空重跑时 item.verified 往往晚于新一轮的 run.started 到达，
+				// 不看 run 就会把刚发起的工作项又打回 waiting，时间线上也没了「正在做」那格。
+				//
+				// 当前步骤直接落到最后一步「打 tag」：账上的顺序往往是前四步的完成事实、
+				// 测试、item.verified，构建那一步的完成事实最后才到（构建在测试之后才产出）。
+				// 不在这里落下，读到的就是构建那格待做、Step 停在打 tag 之外（#161 验收：
+				// 跑完了仍显示做了一半）。
+				//
+				// 门槛是「测试这一步已经落完成事实」：Step 是下一条待做步骤的序号，
+				// 测试（第 4 步，下标 3）落了 done 之后 Step 正好是 4。以前写成 3，
+				// 测试一落账这条就作废，工作项停在「第 6/6 步 打 tag 进池」永远执行中
+				// ——机器五步其实已经跑完（#161 验收：执行中一直不变成等打 tag）。
+				//
+				// run 换成 waiting：等打 tag 的人要看得出来「它跑完了、在等我」，
+				// 留着 running 会一直显示执行中，页面还会给出「介入」这种对跑完的项没意义的动作。
+				if n := len(it.Steps); it.Run != "running" || n == 0 || it.Step < 4 {
+					break
+				}
+				it.Steps[3].St = "done"
+				it.Steps[3].At = v.Test.At
+				it.Run = "waiting"
+				it.St = "done"
+				// 构建那一步的完成事实可能已经在账上（Step 已越过它），也可能还没到：
+				// 测试之后落账的步骤一律记成做完，当前步骤推到打 tag（下标 n-1）为止，
+				// 别推过它——推过头页面就把「已完成」写出来，而它其实在等人打 tag。
+				last := len(it.Steps) - 1
+				for i := 4; i < last; i++ {
+					it.Steps[i].St = "done"
+					it.Steps[i].At = v.Test.At
+				}
+				if it.Step < last {
+					it.Step = last
+				}
+				break
+			}
 			v.requestRepairRetest(it, p.Version)
 			it.Run = "verified"
 			it.St = "done"
@@ -995,6 +1040,12 @@ func (v *View) requestRepairRetest(item *Item, version string) {
 	r := item.Repair
 	if r == nil || r.DecisionSeq == 0 || len(v.Commits) == 0 || version != v.Commits[0].No || v.Test == nil ||
 		v.Test.ItemID != item.ID || v.Test.Commit != version || v.Test.Pass != v.Test.Total {
+		return
+	}
+	// 「全过」不能只看 pass==total：脚手架检查按约定也是 1/1 通过，业务根本没验证。
+	// 拿它当证据会把刚发起的工作项直接推成 verified 并清掉步骤状态
+	// （#161 验收第 2 条：发起后立刻就是「已完成」、时间线上没有「正在做」的那一格）。
+	if v.Test.Scope == domain.TestScopeScaffold {
 		return
 	}
 	decision := v.checkDecisions[r.Check]

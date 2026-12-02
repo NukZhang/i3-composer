@@ -126,9 +126,10 @@ func TestRealChainEndToEnd(t *testing.T) {
 	if !strings.HasPrefix(head.Digest, "sha256:") || len(head.Digest) != len("sha256:")+64 {
 		t.Fatalf("当前提交需要编译产物摘要，实际 %q", head.Digest)
 	}
+	// item.waiting（到发布闸、等人打 tag）是五步收口后正常停下的证据，不在此列（#161）。
 	for _, f := range facts {
 		switch f.Type {
-		case store.FactItemWaiting, store.FactPublishDecided, store.FactItemPublished, store.FactDeploySucceeded:
+		case store.FactPublishDecided, store.FactItemPublished, store.FactDeploySucceeded:
 			t.Fatalf("五步结束后尚未进入项目发布，出现 %s", f.Type)
 		}
 	}

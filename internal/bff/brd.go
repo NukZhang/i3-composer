@@ -26,7 +26,7 @@ const (
 
 // loadBRD 读某个项目的 BRD 版本线（v2.7 起 BRD 挂在项目上）。
 func (s *Server) loadBRD(ctx context.Context, proj string) (*store.BRDView, error) {
-	facts, err := s.Log.Load(ctx, unitsLog)
+	facts, err := s.sharedLog().Load(ctx, unitsLog)
 	if err != nil {
 		return nil, err
 	}
@@ -245,7 +245,7 @@ func (s *Server) writeBRDDraft(w http.ResponseWriter, r *http.Request, project s
 
 func (s *Server) appendBRDDraft(ctx context.Context, project, by string, draft brdDraft, initial bool) (string, error) {
 	for range 8 {
-		facts, err := s.Log.Load(ctx, unitsLog)
+		facts, err := s.sharedLog().Load(ctx, unitsLog)
 		if err != nil {
 			return "", err
 		}
@@ -258,7 +258,7 @@ func (s *Server) appendBRDDraft(ctx context.Context, project, by string, draft b
 		}
 		version := nextBRDVersion(cur)
 		// 版本号和初始模板的判断同一次落链，避免迟来的初始化覆盖人工草稿。
-		_, err = s.Log.Append(ctx, unitsLog, store.FactBRDSaved, by, struct {
+		_, err = s.sharedLog().Append(ctx, unitsLog, store.FactBRDSaved, by, struct {
 			Proj string `json:"proj"`
 			V    string `json:"v"`
 			At   string `json:"at"`

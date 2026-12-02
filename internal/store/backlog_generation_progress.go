@@ -78,6 +78,17 @@ func (job *BacklogGeneration) applyProgress(event backlogGenerationProgressEvent
 // RecordBacklogGenerationProgress 用同一次 head CAS 验证阶段和终态。活动重放复用
 // 已落链的阶段，生成结果只在规则执行成功之后才作为制品计数落账。
 func (s *Store) RecordBacklogGenerationProgress(ctx context.Context, registryLog string, request BacklogGenerationRequest, stage string, artifacts ...BacklogGenerationArtifact) error {
+	return s.recordBacklogProgress(ctx, s, registryLog, request, stage, artifacts...)
+}
+
+// RecordBacklogGenerationProgressOn 与 RecordBacklogGenerationProgress 相同，只是把进度写到
+// units 那本账上：s 是凭据所在的主账本，units 是工作项自己的账。
+func (s *Store) RecordBacklogGenerationProgressOn(ctx context.Context, units *Store, registryLog string, request BacklogGenerationRequest, stage string, artifacts ...BacklogGenerationArtifact) error {
+	return s.recordBacklogProgress(ctx, units, registryLog, request, stage, artifacts...)
+}
+
+// recordBacklogProgress 在 s 上读登记、判预约；进度写到 units 这本账上。
+func (s *Store) recordBacklogProgress(ctx context.Context, units *Store, registryLog string, request BacklogGenerationRequest, stage string, artifacts ...BacklogGenerationArtifact) error {
 	if request.WorkflowVersion != BacklogGenerationTrackedWorkflow {
 		return errors.New("该 Backlog 工作流版本没有执行进度")
 	}
@@ -86,8 +97,12 @@ func (s *Store) RecordBacklogGenerationProgress(ctx context.Context, registryLog
 	if order == 0 {
 		return errors.New("Backlog 生成进度缺少有效阶段或制品")
 	}
+	if _, _, err := s.RegistryFacts(ctx, registryLog); err != nil {
+		return err
+	}
 	for range 6 {
-		job, seq, err := s.loadBacklogGeneration(ctx, registryLog, request)
+		// 预约按登记那本账判；单元事实从 units 这本账读、进度也写回它。
+		job, seq, err := loadBacklogGenerationOn(ctx, s, units, registryLog, request)
 		if err != nil {
 			return err
 		}
@@ -98,7 +113,8 @@ func (s *Store) RecordBacklogGenerationProgress(ctx context.Context, registryLog
 			return errors.New("Backlog 生成进度缺少前置阶段")
 		}
 		op := fmt.Sprintf("%s/progress/%d", request.ID, order)
-		_, err = s.AppendOp(ctx, request.UnitID, op, FactBacklogGenerationProgressed, "i3-backlog", event, AppendCondition{AfterSeq: seq})
+		// 活动里的追加不带凭据：凭据落在登记账本上，而这里写的是工作项那本账。
+		_, err = units.AppendOp(ctx, request.UnitID, op, FactBacklogGenerationProgressed, "i3-backlog", event, AppendCondition{AfterSeq: seq})
 		if !errors.Is(err, ErrSnapshotChanged) {
 			return err
 		}

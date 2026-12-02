@@ -50,7 +50,7 @@ func summarizeBacklogGeneration(job store.BacklogGeneration) backlogGenerationSu
 }
 
 func (scope backlogScope) generations() ([]store.BacklogGeneration, error) {
-	return store.ProjectBacklogGenerations(scope.unit.Proj, scope.unit.ID, unitsLog, scope.registryFacts, scope.unitFacts)
+	return store.ProjectBacklogGenerations(scope.unit.Proj, scope.unit.ID, scope.registryLedger, scope.registryFacts, scope.unitFacts)
 }
 
 func (s *Server) backlogGenerations(w http.ResponseWriter, r *http.Request, c reqCtx) error {
@@ -182,6 +182,9 @@ func (s *Server) startBacklogGeneration(w http.ResponseWriter, r *http.Request, 
 			WorkflowVersion: store.BacklogGenerationTrackedWorkflow,
 		}
 		err = s.reserveBacklogGeneration(w, r, c, scope, request, id, 1)
+		if errors.Is(err, store.ErrAppendBusy) {
+			return errAppendBusy
+		}
 		if !errors.Is(err, store.ErrSnapshotChanged) {
 			return err
 		}
@@ -222,6 +225,9 @@ func (s *Server) retryBacklogGeneration(w http.ResponseWriter, r *http.Request, 
 		request.RetryOf = id
 		request.WorkflowVersion = store.BacklogGenerationTrackedWorkflow
 		err = s.reserveBacklogGeneration(w, r, c, scope, request, parent.RootID, attempt)
+		if errors.Is(err, store.ErrAppendBusy) {
+			return errAppendBusy
+		}
 		if !errors.Is(err, store.ErrSnapshotChanged) {
 			return err
 		}
@@ -237,7 +243,7 @@ func (s *Server) reserveBacklogGeneration(w http.ResponseWriter, r *http.Request
 	fact, err := s.Log.Append(r.Context(), scope.unit.ID, store.FactBacklogGenerationRequested, c.Role.String(), request,
 		store.AppendCondition{
 			AfterSeq: len(scope.unitFacts),
-			Guard:    &store.AppendGuard{Ledger: unitsLog, AfterSeq: len(scope.registryFacts), ProofType: store.FactBacklogGenerationGuard},
+			Guard:    &store.AppendGuard{Ledger: scope.registryGuardLedger(s), AfterSeq: len(scope.registryFacts), ProofType: store.FactBacklogGenerationGuard},
 		})
 	if errors.Is(err, store.ErrGuardCommitUnknown) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
@@ -323,10 +329,15 @@ func (s *Server) reconcileBacklogGeneration(ctx, statusReads context.Context, jo
 // BacklogGenerationSources 由两个活动独立回读预约和快照。使用锁定时的登记，
 // 让已接单的生成继续按原文工作，即使当前制品后来换版。
 func (s *Server) BacklogGenerationSources(ctx context.Context, log *store.Store, request store.BacklogGenerationRequest) ([]domain.BacklogSource, error) {
-	registry, err := log.Load(ctx, unitsLog)
+	// 活动拿到的 log 是工作项那本隔离账：单元登记在服务主账本上，用这本账去读只能读到
+	// 一本空账，锁定时的登记也就查不到（#161 验收在隔离实例上遇过）。
+	// 登记具体落在哪本账、凭据上该写哪个名字，交给 RegistryFacts 统一判断：
+	// 读到的账和凭据名字必须一致，否则预约会被当成「没预约过」。
+	registry, ledger, err := log.RegistryFacts(ctx, unitsLog)
 	if err != nil {
 		return nil, err
 	}
+	// 工作项自己的事实、锁定快照、凭据都在这本账上。
 	facts := registry
 	if request.UnitID != unitsLog {
 		facts, err = log.Load(ctx, request.UnitID)
@@ -344,7 +355,7 @@ func (s *Server) BacklogGenerationSources(ctx context.Context, log *store.Store,
 	if i < 0 {
 		return nil, fmt.Errorf("%w：生成任务缺少锁定时的 PBC 登记", errNotFound)
 	}
-	scope := backlogScope{registryFacts: registry, unitFacts: facts}
+	scope := backlogScope{registryFacts: registry, unitFacts: facts, registryLedger: ledger}
 	if err := scope.useRegistration(units.Units[i]); err != nil {
 		return nil, err
 	}

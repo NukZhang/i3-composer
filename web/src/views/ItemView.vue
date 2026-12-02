@@ -2,6 +2,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
 import SpecDeliveryPanel from '../components/SpecDeliveryPanel.vue';
+import ItemStatus from '../components/ItemStatus.vue';
 import { S, refresh, setSessionRole, toast, unitById } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
@@ -40,6 +41,9 @@ watch(
 );
 
 const facts = computed(() => scopedDetail.value?.facts || []);
+// 执行状态整份来自服务端（#161）：阶段、当前节点、负责方、最近更新与可执行动作。
+// 收件箱里也带同一份结论，详情读不到时用它兜底，不让这一块空着。
+const status = computed(() => scopedDetail.value?.status || inboxItem.value?.status || null);
 const canBacklog = computed(() => (S.acts || []).includes('backlog'));
 const canEditSpec = computed(() => canBacklog.value && S.role === 'BA');
 const canBuild = computed(() => (S.acts || []).includes('build'));
@@ -369,6 +373,8 @@ function factDetail(f) {
         <span class="small muted">{{ item.pbc }} · 作者 {{ item.by }}</span>
       </div>
     </div>
+
+    <ItemStatus v-if="status" :status="status" />
 
     <div v-if="repair" class="card">
       <div class="ch"><h3>缺陷 {{ repair.defect }} · 验收项 {{ repair.check }}</h3></div>

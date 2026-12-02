@@ -48,21 +48,29 @@ async function removeUnit(u) {
   await refresh();
 }
 
-function stTag(st) {
-  return st === 'done' ? 't-ok' : st === 'doing' ? 't-info' : 't-gray';
+// 执行状态（#161）：阶段、负责方、最近更新时间一律读服务端判好的结论，
+// 页面不再自己按 run/st 各拼一套——需求池与详情要靠同一份判据才不会打架。
+function phaseOf(x) {
+  return x.status || { phase: 'todo', phaseText: '判不了', node: '判不了', responsible: '—', updatedAt: '判不了', readOnly: false, backlog: {}, reason: '', actions: [] };
 }
-function stText(st) {
-  return st === 'done' ? '已完成' : st === 'doing' ? '进行中' : '待领取';
+function stTag(phase) {
+  return phase === 'done' ? 't-ok' : phase === 'doing' ? 't-info' : phase === 'stuck' ? 't-err' : 't-gray';
 }
-function runText(run) {
-  return {
-    idea: '未发起', draft: '未发起', running: '执行中',
-    verified: '待打 tag', waiting: '待打 tag', tagged: '已交付',
-    paused: '已介入', blocked: '受阻', failed: '失败', published: '已交付',
-  }[run] || run || '—';
+function stText(x) {
+  const s = phaseOf(x);
+  return s.readOnly ? s.phaseText + ' · 历史只读' : s.phaseText;
 }
-function runCls(run) {
-  return 'cr-state ' + (['published', 'running', 'waiting', 'paused', 'blocked', 'failed'].includes(run) ? run : 'draft');
+function runText(x) {
+  const s = phaseOf(x);
+  if (s.reason) return s.reason;
+  return s.node || '判不了';
+}
+function runCls(x) {
+  const phase = phaseOf(x).phase;
+  return 'cr-state ' + (phase === 'stuck' ? 'blocked' : phase === 'done' ? 'published' : phase === 'doing' ? 'running' : 'draft');
+}
+function backlogText(x) {
+  return phaseOf(x).backlog?.text || '判不了';
 }
 function openItem(x) {
   S.pbcId = x.pbc;
@@ -348,7 +356,8 @@ async function submitTask() {
         <thead>
           <tr>
             <th style="width: 62px">编号</th><th>内容</th><th style="width: 66px">单元</th>
-            <th style="width: 52px">点数</th><th style="width: 88px">执行</th><th style="width: 128px">交付状态</th>
+            <th style="width: 52px">点数</th><th style="width: 88px">负责方</th>
+            <th style="width: 92px">执行状态</th><th>当前执行节点</th><th style="width: 118px">最近更新</th>
           </tr>
         </thead>
         <tbody>
@@ -357,8 +366,13 @@ async function submitTask() {
             <td>{{ x.t }}<div class="small muted">{{ x.kind }} · {{ ownerName(x.owner) }}</div></td>
             <td class="small muted">{{ x.pbc }}</td>
             <td class="mono">{{ x.pt }}</td>
-            <td><span class="tag" :class="stTag(x.st)">{{ stText(x.st) }}</span></td>
-            <td><span :class="runCls(x.run)">{{ runText(x.run) }}</span></td>
+            <td class="small" :data-testid="'pool-owner-' + x.id">{{ phaseOf(x).responsible }}</td>
+            <td><span class="tag" :class="stTag(phaseOf(x).phase)" :data-testid="'pool-phase-' + x.id">{{ stText(x) }}</span></td>
+            <td class="small" :data-testid="'pool-node-' + x.id">
+              <span :class="runCls(x)">{{ runText(x) }}</span>
+              <div class="small muted" :data-testid="'pool-backlog-' + x.id">{{ backlogText(x) }}</div>
+            </td>
+            <td class="small muted" :data-testid="'pool-updated-' + x.id">{{ phaseOf(x).updatedAt }}</td>
           </tr>
         </tbody>
       </table>

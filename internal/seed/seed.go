@@ -468,10 +468,7 @@ func seedPBC(ctx context.Context, log *store.Store, pbc, name string, spec pbcSp
 // 老账本（v2.1/v2.3）里可能还挂着 ticket 单元、qa 单元指向 x-qa：
 // 这些用 OpID 幂等的事实就地迁移成 v2.6 的构成。
 func seedProject(ctx context.Context, log *store.Store) error {
-	if err := log.Ensure(ctx, "units"); err != nil {
-		return err
-	}
-	facts, err := log.Load(ctx, "units")
+	facts, err := log.Shared().Load(ctx, "units")
 	if err != nil {
 		return err
 	}

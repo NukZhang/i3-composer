@@ -23,12 +23,13 @@ func TestSameUnitTwoEnvsBothLive(t *testing.T) {
 	if err := iso.Ensure(ctx, unitsLog); err != nil {
 		t.Fatal(err)
 	}
+	// 项目落在服务这本账上；单元登记写主账本（生产同构：登记是项目级资产，见 loadUnits）。
 	if _, err := iso.Append(ctx, projectsLog, store.FactProjectCreated, "PA", map[string]any{
 		"id": "p1", "name": "项目一",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := iso.Append(ctx, unitsLog, store.FactUnitCreated, "PA", map[string]any{
+	if _, err := iso.Shared().Append(ctx, unitsLog, store.FactUnitCreated, "PA", map[string]any{
 		"id": "p19", "name": "p19", "kind": "pbc", "proj": "p1",
 	}); err != nil {
 		t.Fatal(err)

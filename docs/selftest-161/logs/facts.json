@@ -1,0 +1,365 @@
+{
+ "unit": "status-1202024123",
+ "project": "p698a",
+ "ledger": "selftest161/1202024123",
+ "units_ledger_seq": 916,
+ "run": "acceptance_item_status.cjs SUMMARY 6/6 passed",
+ "facts": [
+  {
+   "seq": 1,
+   "type": "unit.created",
+   "id": "",
+   "at": "2026-12-02T02:42:21Z",
+   "payload": "{\"kind\": \"pbc\", \"name\": \"领料验收 PBC\", \"profile\": \"\", \"registrySeq\": 908,"
+  },
+  {
+   "seq": 2,
+   "type": "artifact.drafted",
+   "id": "prd",
+   "at": "2026-12-02T02:42:26Z",
+   "payload": "{\"v\": \"1.0.1\", \"at\": \"12-02 02:42\", \"by\": \"x-ba\", \"df\": null, \"t\": \"pr"
+  },
+  {
+   "seq": 3,
+   "type": "artifact.drafted",
+   "id": "at",
+   "at": "2026-12-02T02:42:32Z",
+   "payload": "{\"t\": \"at\", \"v\": \"1.0.1\", \"by\": \"x-qa\", \"df\": [{\"t\": \"prd\", \"v\": \"1.0."
+  },
+  {
+   "seq": 4,
+   "type": "artifact.drafted",
+   "id": "ad",
+   "at": "2026-12-02T02:42:36Z",
+   "payload": "{\"source\": \"手动编辑\", \"note\": \"人工编辑\", \"v\": \"1.0.1\", \"at\": \"12-02 02:42\", "
+  },
+  {
+   "seq": 5,
+   "type": "artifact.drafted",
+   "id": "proto",
+   "at": "2026-12-02T02:42:38Z",
+   "payload": "{\"at\": \"12-02 02:42\", \"by\": \"PA\", \"source\": \"手动上传\", \"df\": [{\"v\": \"1.0."
+  },
+  {
+   "seq": 6,
+   "type": "backlog.inputs.locked",
+   "id": "",
+   "at": "2026-12-02T02:42:40Z",
+   "payload": "{\"pins\": [{\"kind\": \"brd\", \"version\": \"v0.2\", \"digest\": \"sha256:1a88680"
+  },
+  {
+   "seq": 7,
+   "type": "item.created",
+   "id": "US-04",
+   "at": "2026-12-02T02:42:44Z",
+   "payload": "{\"st\": \"todo\", \"kind\": \"Story\", \"run\": \"idea\", \"step\": 0, \"accept\": [\""
+  },
+  {
+   "seq": 8,
+   "type": "item.created",
+   "id": "US-05",
+   "at": "2026-12-02T02:42:45Z",
+   "payload": "{\"mode\": \"fast\", \"data\": [\"fee.claim.order\"], \"st\": \"todo\", \"env\": \"te"
+  },
+  {
+   "seq": 9,
+   "type": "backlog.generation.requested",
+   "id": "backlog_status_1202024123_6_9da212e6c59a968b7eaf9ade",
+   "at": "2026-12-02T02:42:50Z",
+   "payload": "{\"id\": \"backlog_status_1202024123_6_9da212e6c59a968b7eaf9ade\", \"projec"
+  },
+  {
+   "seq": 10,
+   "type": "backlog.generation.progressed",
+   "id": "backlog_status_1202024123_6_9da212e6c59a968b7eaf9ade",
+   "at": "2026-12-02T02:42:51Z",
+   "payload": "{\"id\": \"backlog_status_1202024123_6_9da212e6c59a968b7eaf9ade\", \"stage\""
+  },
+  {
+   "seq": 11,
+   "type": "backlog.generation.progressed",
+   "id": "backlog_status_1202024123_6_9da212e6c59a968b7eaf9ade",
+   "at": "2026-12-02T02:42:53Z",
+   "payload": "{\"id\": \"backlog_status_1202024123_6_9da212e6c59a968b7eaf9ade\", \"stage\""
+  },
+  {
+   "seq": 12,
+   "type": "backlog.generation.progressed",
+   "id": "backlog_status_1202024123_6_9da212e6c59a968b7eaf9ade",
+   "at": "2026-12-02T02:42:54Z",
+   "payload": "{\"id\": \"backlog_status_1202024123_6_9da212e6c59a968b7eaf9ade\", \"stage\""
+  },
+  {
+   "seq": 13,
+   "type": "backlog.generation.progressed",
+   "id": "backlog_status_1202024123_6_9da212e6c59a968b7eaf9ade",
+   "at": "2026-12-02T02:42:56Z",
+   "payload": "{\"id\": \"backlog_status_1202024123_6_9da212e6c59a968b7eaf9ade\", \"stage\""
+  },
+  {
+   "seq": 14,
+   "type": "backlog.generation.finished",
+   "id": "backlog_status_1202024123_6_9da212e6c59a968b7eaf9ade",
+   "at": "2026-12-02T02:42:59Z",
+   "payload": "{\"id\": \"backlog_status_1202024123_6_9da212e6c59a968b7eaf9ade\", \"draft\""
+  },
+  {
+   "seq": 15,
+   "type": "backlog.generation.confirmed",
+   "id": "backlog_status_1202024123_6_9da212e6c59a968b7eaf9ade",
+   "at": "2026-12-02T02:43:04Z",
+   "payload": "{\"id\": \"backlog_status_1202024123_6_9da212e6c59a968b7eaf9ade\", \"snapsh"
+  },
+  {
+   "seq": 16,
+   "type": "item.admitted",
+   "id": "US-04",
+   "at": "2026-12-02T02:43:16Z",
+   "payload": "{\"by\": \"DA\", \"id\": \"US-04\", \"waivers\": [\"范围边界：没拆到 task，涉及哪几个单元、要不要跨系统没"
+  },
+  {
+   "seq": 17,
+   "type": "item.run.started",
+   "id": "US-04",
+   "at": "2026-12-02T02:43:16Z",
+   "payload": {
+    "id": "US-04"
+   }
+  },
+  {
+   "seq": 18,
+   "type": "artifact.drafted",
+   "id": "code",
+   "at": "2026-12-02T02:43:16Z",
+   "payload": "{\"t\": \"code\", \"v\": \"1.0.1\", \"at\": \"12-02 02:43\", \"by\": \"x-fe\", \"source"
+  },
+  {
+   "seq": 19,
+   "type": "artifact.drafted",
+   "id": "backlog",
+   "at": "2026-12-02T02:43:16Z",
+   "payload": "{\"t\": \"backlog\", \"by\": \"x-ba\", \"source\": \"生成\", \"note\": \"超期领料冻结\", \"v\": "
+  },
+  {
+   "seq": 20,
+   "type": "item.step.done",
+   "id": "US-04",
+   "at": "2026-12-02T02:43:17Z",
+   "payload": {
+    "at": "12-02 02:43",
+    "id": "US-04",
+    "step": 0
+   }
+  },
+  {
+   "seq": 21,
+   "type": "artifact.drafted",
+   "id": "ad",
+   "at": "2026-12-02T02:43:17Z",
+   "payload": "{\"t\": \"ad\", \"v\": \"1.0.2\", \"by\": \"x-fe\", \"df\": [{\"t\": \"prd\", \"v\": \"1.0."
+  },
+  {
+   "seq": 22,
+   "type": "artifact.drafted",
+   "id": "at",
+   "at": "2026-12-02T02:43:17Z",
+   "payload": "{\"t\": \"at\", \"at\": \"12-02 02:43\", \"by\": \"x-qa\", \"source\": \"手动编辑\", \"df\":"
+  },
+  {
+   "seq": 23,
+   "type": "artifact.drafted",
+   "id": "code",
+   "at": "2026-12-02T02:43:17Z",
+   "payload": "{\"t\": \"code\", \"v\": \"1.0.2\", \"at\": \"12-02 02:43\", \"by\": \"x-fe\", \"source"
+  },
+  {
+   "seq": 24,
+   "type": "artifact.drafted",
+   "id": "at",
+   "at": "2026-12-02T02:43:17Z",
+   "payload": "{\"t\": \"at\", \"by\": \"x-qa\", \"df\": [{\"t\": \"prd\", \"v\": \"1.0.1\"}, {\"t\": \"ad"
+  },
+  {
+   "seq": 25,
+   "type": "artifact.drafted",
+   "id": "backlog",
+   "at": "2026-12-02T02:43:17Z",
+   "payload": "{\"t\": \"backlog\", \"v\": \"1.0.2\", \"at\": \"12-02 02:43\", \"source\": \"重算\", \"n"
+  },
+  {
+   "seq": 26,
+   "type": "artifact.drafted",
+   "id": "code",
+   "at": "2026-12-02T02:43:17Z",
+   "payload": "{\"v\": \"1.0.3\", \"df\": [{\"t\": \"at\", \"v\": \"1.0.2\"}, {\"t\": \"backlog\", \"v\":"
+  },
+  {
+   "seq": 27,
+   "type": "artifact.drafted",
+   "id": "backlog",
+   "at": "2026-12-02T02:43:17Z",
+   "payload": "{\"v\": \"1.0.3\", \"source\": \"重算\", \"note\": \"按上游最新版本重算\", \"at\": \"12-02 02:43"
+  },
+  {
+   "seq": 28,
+   "type": "artifact.drafted",
+   "id": "code",
+   "at": "2026-12-02T02:43:17Z",
+   "payload": "{\"t\": \"code\", \"at\": \"12-02 02:43\", \"by\": \"x-fe\", \"source\": \"重算\", \"df\":"
+  },
+  {
+   "seq": 29,
+   "type": "artifact.drafted",
+   "id": "code",
+   "at": "2026-12-02T02:43:17Z",
+   "payload": "{\"by\": \"x-fe\", \"source\": \"重算\", \"df\": [{\"t\": \"at\", \"v\": \"1.0.3\"}, {\"t\":"
+  },
+  {
+   "seq": 30,
+   "type": "item.step.done",
+   "id": "US-04",
+   "at": "2026-12-02T02:43:17Z",
+   "payload": {
+    "at": "12-02 02:43",
+    "id": "US-04",
+    "step": 1
+   }
+  },
+  {
+   "seq": 31,
+   "type": "commit.created",
+   "id": "",
+   "at": "2026-12-02T02:43:17Z",
+   "payload": "{\"at\": \"12-02 02:43\", \"msg\": \"prd 1.0.1 · proto 1.0.1 · ad 1.0.2 · at "
+  },
+  {
+   "seq": 32,
+   "type": "item.step.done",
+   "id": "US-04",
+   "at": "2026-12-02T02:43:17Z",
+   "payload": {
+    "at": "12-02 02:43",
+    "id": "US-04",
+    "step": 2
+   }
+  },
+  {
+   "seq": 33,
+   "type": "test.run",
+   "id": "US-04",
+   "at": "2026-12-02T02:43:19Z",
+   "payload": "{\"id\": \"US-04\", \"pass\": 1, \"scope\": \"scaffold\", \"total\": 1, \"by\": \"x-q"
+  },
+  {
+   "seq": 34,
+   "type": "item.step.done",
+   "id": "US-04",
+   "at": "2026-12-02T02:43:19Z",
+   "payload": {
+    "id": "US-04",
+    "step": 3,
+    "at": "12-02 02:43"
+   }
+  },
+  {
+   "seq": 35,
+   "type": "build.succeeded",
+   "id": "US-04",
+   "at": "2026-12-02T02:43:20Z",
+   "payload": "{\"binary\": true, \"commit\": \"1.0.1\", \"digest\": \"sha256:ff98f19a2949b4ce"
+  },
+  {
+   "seq": 36,
+   "type": "item.step.done",
+   "id": "US-04",
+   "at": "2026-12-02T02:43:20Z",
+   "payload": {
+    "step": 4,
+    "at": "12-02 02:43",
+    "id": "US-04"
+   }
+  },
+  {
+   "seq": 37,
+   "type": "item.waiting",
+   "id": "US-04",
+   "at": "2026-12-02T02:43:20Z",
+   "payload": {
+    "id": "US-04"
+   }
+  },
+  {
+   "seq": 38,
+   "type": "item.verified",
+   "id": "US-04",
+   "at": "2026-12-02T02:43:20Z",
+   "payload": {
+    "id": "US-04",
+    "version": "1.0.1"
+   }
+  },
+  {
+   "seq": 39,
+   "type": "artifact.drafted",
+   "id": "prd",
+   "at": "2026-12-02T02:43:37Z",
+   "payload": "{\"t\": \"prd\", \"by\": \"x-ba\", \"source\": \"手动编辑\", \"df\": null, \"note\": \"人工编辑"
+  },
+  {
+   "seq": 40,
+   "type": "backlog.inputs.locked",
+   "id": "",
+   "at": "2026-12-02T02:43:39Z",
+   "payload": "{\"projectId\": \"p698a\", \"unitId\": \"status-1202024123\", \"registrySeq\": 9"
+  },
+  {
+   "seq": 41,
+   "type": "backlog.generation.requested",
+   "id": "backlog_status_1202024123_40_ef4e142d06d94994f64ce878",
+   "at": "2026-12-02T02:43:40Z",
+   "payload": "{\"unitId\": \"status-1202024123\", \"registrySeq\": 908, \"snapshotSeq\": 40,"
+  },
+  {
+   "seq": 42,
+   "type": "backlog.generation.progressed",
+   "id": "backlog_status_1202024123_40_ef4e142d06d94994f64ce878",
+   "at": "2026-12-02T02:43:41Z",
+   "payload": "{\"id\": \"backlog_status_1202024123_40_ef4e142d06d94994f64ce878\", \"stage"
+  },
+  {
+   "seq": 43,
+   "type": "backlog.generation.progressed",
+   "id": "backlog_status_1202024123_40_ef4e142d06d94994f64ce878",
+   "at": "2026-12-02T02:43:44Z",
+   "payload": "{\"id\": \"backlog_status_1202024123_40_ef4e142d06d94994f64ce878\", \"stage"
+  },
+  {
+   "seq": 44,
+   "type": "backlog.generation.progressed",
+   "id": "backlog_status_1202024123_40_ef4e142d06d94994f64ce878",
+   "at": "2026-12-02T02:43:45Z",
+   "payload": "{\"id\": \"backlog_status_1202024123_40_ef4e142d06d94994f64ce878\", \"stage"
+  },
+  {
+   "seq": 45,
+   "type": "backlog.generation.progressed",
+   "id": "backlog_status_1202024123_40_ef4e142d06d94994f64ce878",
+   "at": "2026-12-02T02:43:48Z",
+   "payload": "{\"id\": \"backlog_status_1202024123_40_ef4e142d06d94994f64ce878\", \"stage"
+  },
+  {
+   "seq": 46,
+   "type": "backlog.generation.finished",
+   "id": "backlog_status_1202024123_40_ef4e142d06d94994f64ce878",
+   "at": "2026-12-02T02:43:51Z",
+   "payload": "{\"workers\": [\"PA\", \"DA\"], \"id\": \"backlog_status_1202024123_40_ef4e142d"
+  },
+  {
+   "seq": 47,
+   "type": "backlog.generation.confirmed",
+   "id": "backlog_status_1202024123_40_ef4e142d06d94994f64ce878",
+   "at": "2026-12-02T02:44:04Z",
+   "payload": "{\"snapshot\": {\"seq\": 40, \"hash\": \"sha256:7a4fe12de54d547a41a13174b3137"
+  }
+ ]
+}

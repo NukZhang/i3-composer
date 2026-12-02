@@ -152,7 +152,8 @@ func TestReleaseOnPrefixedLedgerStillRollsBack(t *testing.T) {
 	if err := iso.Ensure(ctx, unitsLog); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := iso.Append(ctx, unitsLog, store.FactUnitCreated, "PA", map[string]any{
+	// 单元登记写主账本（生产同构：登记是项目级资产，见 loadUnits），隔离前缀只管交付事实。
+	if _, err := iso.Shared().Append(ctx, unitsLog, store.FactUnitCreated, "PA", map[string]any{
 		"id": "p1x", "name": "p1x", "kind": "pbc", "proj": "p1",
 	}); err != nil {
 		t.Fatal(err)

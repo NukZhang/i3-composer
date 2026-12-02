@@ -53,14 +53,16 @@ func (p testBacklogPreflight) check(t *testing.T, kind, status, version, digest 
 	t.Fatalf("缺少 %s 输入行：%+v", kind, p)
 }
 
-func backlogRequest(t *testing.T, h http.Handler, method, path string, role Role, body any, status int) *httptest.ResponseRecorder {
+func backlogRequest(t *testing.T, h http.Handler, method, path string, role Role, body any, status ...int) *httptest.ResponseRecorder {
 	t.Helper()
 	b, err := json.Marshal(body)
 	if err != nil {
 		t.Fatal(err)
 	}
 	result := prototypeReviewRequest(h, method, path, bytes.NewReader(b), "application/json", role, nil)
-	reviewStatus(t, result, status)
+	if !slices.Contains(status, result.Code) {
+		t.Fatalf("%s %s 状态码 = %d，期望 %v，body = %s", method, path, result.Code, status, result.Body.String())
+	}
 	return result
 }
 
@@ -192,7 +194,8 @@ func TestBacklogSnapshotPinsAndFreshness(t *testing.T) {
 		t.Fatalf("无关事实误判为输入更新：%+v", got)
 	}
 
-	// 版本号和正文即使完全相同，新的版本事实仍不是先前核对的版本。
+	// 内容相同的新版本事实不算输入变化（执行流水线收敛时会这样重算 AD/AT）；
+	// 只有正文真的变了才算变化。这里 PRD 重存同样正文 ⇒ 不判变化，BRD/原型换了正文 ⇒ 判变化。
 	backlogDraft(t, s.Log, "fee", domain.PRD, "1.0.1", "draft", "# prd\n")
 	backlogBRD(t, s.Log, "p1", "v0.2", "draft", "# 新项目需求\n")
 	reviewStatus(t, uploadDeliveryPrototype(t, h, "?pbc=fee", "prototype.html", "<h1>新版</h1>", RolePA), 201)
@@ -200,7 +203,7 @@ func TestBacklogSnapshotPinsAndFreshness(t *testing.T) {
 	changed := backlogPreflight(t, h, backlogInputsPath)
 	if !changed.Ready || len(changed.Snapshots) != 1 ||
 		changed.Snapshots[0].Freshness != "changed" ||
-		!slices.Equal(changed.Snapshots[0].Changed, []string{"brd", "prd", "proto"}) ||
+		!slices.Equal(changed.Snapshots[0].Changed, []string{"brd", "proto"}) ||
 		!slices.Equal(changed.Snapshots[0].Pins, snapshot.Pins) {
 		t.Fatalf("替换后快照应保持旧引用并标记变化：%+v", changed)
 	}
@@ -218,6 +221,41 @@ func TestBacklogSnapshotPinsAndFreshness(t *testing.T) {
 	got := backlogPreflight(t, h, backlogInputsPath)
 	if len(got.Snapshots) != 2 || got.Snapshots[0].Freshness != "current" || got.Snapshots[1].Freshness != "changed" {
 		t.Fatalf("预期新快照在前，旧快照仍可追溯：%+v", got.Snapshots)
+	}
+}
+
+func TestBacklogSnapshotIgnoresContentIdenticalRecompute(t *testing.T) {
+	s, _, h, _ := prototypeReviewFixture(t)
+	backlogBRD(t, s.Log, "", "v0.1", "draft", "# 项目需求\n")
+	for _, kind := range []domain.Artifact{domain.PRD, domain.AD, domain.AT, domain.Proto} {
+		backlogFact(t, s.Log, "fee", store.FactArtifactDrafted,
+			domain.Version{T: kind, V: "1.0.1", St: "draft", MD: "# " + string(kind) + "\n", Source: domain.SourceManual})
+	}
+	p := backlogPreflight(t, h, backlogInputsPath)
+	if !p.Ready {
+		t.Fatalf("人写输入齐全应可锁定：%+v", p)
+	}
+	backlogRequest(t, h, "POST", backlogInputsPath, RolePA, map[string]string{"token": p.Token}, 201)
+
+	// 执行流水线收敛时把 AD/AT 重算出新版本号，正文与锁定的一版逐字相同（见 wf 的「按上游最新版本重算」）。
+	// 这不是人改了口径，不能让已确认的 Backlog 判成「输入已变化」——否则跑通一个工作项，
+	// 别的已确认工作项就再也接不上（#162 执行 × #160 锁定快照）。
+	for _, kind := range []domain.Artifact{domain.AD, domain.AT} {
+		backlogFact(t, s.Log, "fee", store.FactArtifactDrafted,
+			domain.Version{T: kind, V: "1.0.2", St: "accepted", MD: "# " + string(kind) + "\n", Source: domain.SourceManual})
+	}
+	got := backlogPreflight(t, h, backlogInputsPath)
+	if len(got.Snapshots) != 1 || got.Snapshots[0].Freshness != "current" {
+		t.Fatalf("正文相同的重算版本不应让快照过期：%+v", got.Snapshots)
+	}
+
+	// 正文真的变了才判输入变化，且只点名改动的那一类。
+	backlogFact(t, s.Log, "fee", store.FactArtifactDrafted,
+		domain.Version{T: domain.AT, V: "1.0.3", St: "draft", MD: "# 人工修订 AT\n", Source: domain.SourceManual})
+	changed := backlogPreflight(t, h, backlogInputsPath)
+	if len(changed.Snapshots) != 1 || changed.Snapshots[0].Freshness != "changed" ||
+		!slices.Equal(changed.Snapshots[0].Changed, []string{"at"}) {
+		t.Fatalf("正文变化应判为输入变化：%+v", changed.Snapshots)
 	}
 }
 
