@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/zhangkun/i3-composer/internal/demo"
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
@@ -29,7 +31,35 @@ func (s *Server) loadProjects(ctx context.Context) (*store.ProjectsView, error) 
 	if err != nil {
 		return nil, err
 	}
-	return store.ProjectProjects(facts)
+	pv, err := store.ProjectProjects(facts)
+	if err != nil {
+		return nil, err
+	}
+	// 候选目录按配置注入，不再由投影内置演示数据（#231）。
+	pv.Catalog = s.catalogView()
+	return pv, nil
+}
+
+// catalogView 决定「加入已有」的候选来自哪里：
+//   - I3_CATALOG_FILE 给了 JSON 文件，就用它（自定义/多租户下发）；
+//   - 否则 I3_DEMO_CATALOG=0 时为空；
+//   - 默认返回内置演示目录（首次体验仍能看到示例）。
+func (s *Server) catalogView() store.Catalog {
+	if path := strings.TrimSpace(os.Getenv("I3_CATALOG_FILE")); path != "" {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return store.Catalog{}
+		}
+		c, err := store.ParseCatalog(raw)
+		if err != nil {
+			return store.Catalog{}
+		}
+		return c
+	}
+	if os.Getenv("I3_DEMO_CATALOG") == "0" {
+		return store.Catalog{}
+	}
+	return demo.Catalog()
 }
 
 // projectExists 判定一个项目在不在账本里。
@@ -78,10 +108,20 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 			}
 		}
 	}
+	// 默认不列已归档项目；?archived=1 时才连归档一起返回（用于恢复入口，#231）。
+	projectsOut := pv.Projects
+	if r.URL.Query().Get("archived") != "1" {
+		projectsOut = make([]store.ProjectRow, 0, len(pv.Projects))
+		for _, p := range pv.Projects {
+			if !p.Archived {
+				projectsOut = append(projectsOut, p)
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"seq":        pv.Seq,
 		"workspaces": pv.Workspaces,
-		"projects":   pv.Projects,
+		"projects":   projectsOut,
 		"catalog":    pv.Catalog,
 		"unitCount":  count,
 	})
