@@ -84,8 +84,10 @@ let passed = 0;
       multipart: { file: { name: 'brd.md', mimeType: 'text/markdown', buffer: Buffer.from('\uFEFF' + contents.brd) } },
     });
     assert.equal(brdUploaded.status(), 201, await brdUploaded.text());
-    await save('prd', contents.prd);
     await save('at', contents.at);
+    // PRD 归 PA（#143/#178），AT、BRD 归 BA。
+    await role('PA');
+    await save('prd', contents.prd);
     await save('prd', '无效\u0000正文');
     await row('PRD').getByText('无效', { exact: true }).waitFor();
     const invalid = await request('GET', mainPath);
@@ -94,8 +96,6 @@ let passed = 0;
     pass('最新 PRD 无效时阻止锁定');
     await screenshot('02-invalid-latest.png');
     await save('prd', contents.prd);
-
-    await role('PA');
     await save('ad', contents.ad);
     const upload = await page.request.post(base + '/api/prototype-deliveries?pbc=' + pbc, {
       multipart: { file: { name: 'prototype.html', mimeType: 'text/html', buffer: Buffer.from(contents.proto) } },

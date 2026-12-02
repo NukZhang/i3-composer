@@ -48,6 +48,7 @@ async function withBacklog({ name, prd, at }, run) {
     const inputs = unitPath + '/backlog-inputs';
     const generations = unitPath + '/backlog-generations';
     const generationURL = (id) => generations + '/' + encodeURIComponent(id);
+    // PRD 归 PA 写（#143/#178），AT 归 BA，AD 归 PA。
     const updatePRD = async (prd) => {
       await role('PA');
       await request('POST', '/api/artifacts?pbc=' + unit, { artifact: 'prd', text: prd }, 201);
