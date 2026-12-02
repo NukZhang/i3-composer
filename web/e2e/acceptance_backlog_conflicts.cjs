@@ -57,14 +57,18 @@ withBacklog({ name: 'conflicts', prd, at }, async ({
   pass('生成 Backlog 时形成阻塞冲突项，带双方原文与受影响 Story');
 
   // —— 未答复就发起执行：拦下并点名，账本里不留 item.run.started。
-  const create = (title, accept) => request('POST', '/api/items?pbc=' + request.unit, { title, accept, data: ['fee.claim.order'] }, 201);
+  // 建单走 /api/tasks（需求池建 Story，归 BA），run 走 /api/items/{id}/run；
+  // 补上验收人/合规背责人，让工作项自身过硬项，剩下的拦截只因这条待确认项。
+  const create = (title, accept) => request('POST', '/api/tasks?pbc=' + request.unit, {
+    title, accept, data: ['fee.claim.order'], acceptBy: 'BA 验收', complyBy: 'SA 合规',
+  }, 201);
+  await role('BA');
   const blockedItem = (await create('超期领料冻结', ['当领料单超期 7 天，则领料被冻结（冻结期限）'])).id;
   const unrelated = (await create('打印凭条', ['当领料已完成 1 次，则打印凭条留痕'])).id;
   await role('DA');
-  await request('POST', `/api/items/${blockedItem}/run?pbc=${request.unit}`, undefined, 400).then(error => {
-    assert.match(error.message, new RegExp(conflict.id));
-    assert.match(error.message, /冻结期限/);
-  });
+  const blockedRun = await request('POST', `/api/items/${blockedItem}/run?pbc=${request.unit}`, undefined, 400);
+  assert.match(blockedRun.error, new RegExp(conflict.id));
+  assert.match(blockedRun.error, /冻结期限/);
   await role('PA');
   const ledger = await facts();
   const since = ledger.filter(fact => fact.type === 'item.run.started' && fact.payload && fact.payload.id === blockedItem);
@@ -75,12 +79,14 @@ withBacklog({ name: 'conflicts', prd, at }, async ({
   assert.match(rejected[0].payload.reasons.join('\n'), new RegExp(conflict.id));
   pass('阻塞项未答复时发起执行被拦下，理由点名冲突且不留执行事实');
 
-  // —— 与这次执行无关的工作项不被牵连。
+  // —— 待确认项只落在点到它的工作项上：无关工作项同样被 #160 的「Backlog 未确认」
+  // 单元级确认门挡住，但拒绝理由里不该出现这条冲突的编号，证明冲突没有牵连到它。
   await role('DA');
-  const started = await request('POST', `/api/items/${unrelated}/run?pbc=${request.unit}`, undefined, 202);
-  assert.match(started.instance, new RegExp(unrelated));
+  const unrelatedRun = await request('POST', `/api/items/${unrelated}/run?pbc=${request.unit}`, undefined, 400);
+  assert.match(unrelatedRun.error, /还没有确认/);
+  assert.ok(!unrelatedRun.error.includes(conflict.id), unrelatedRun.error);
   await role('PA');
-  pass('与验收口径无关的工作项照常发起');
+  pass('待确认项只拦受影响的工作项，无关工作项不被这条冲突牵连');
 
   // —— 页面：阻塞提示与双方原文可见，答复人当场写裁决。
   await open();
@@ -107,7 +113,7 @@ withBacklog({ name: 'conflicts', prd, at }, async ({
   assert.equal(answerFacts[0].payload.id, conflict.id);
   assert.equal(answerFacts[0].payload.by, 'PA');
   assert.match(answerFacts[0].payload.text, /以 PRD 为准/);
-  assert.match(answerFacts[0].at, /\d{2}-\d{2} \d{2}:\d{2}/);
+  assert.match(answerFacts[0].at, /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/);
   const prdAfter = await request('GET', `${unitPath}/backlog-inputs/${snapshotSeq}/prd`);
   assert.equal(prdAfter.text, prdBefore.text, '答复不该改写原上传的 PRD');
   assert.equal(prdAfter.version, prdBefore.version);
@@ -122,12 +128,20 @@ withBacklog({ name: 'conflicts', prd, at }, async ({
   await screenshot(draft.getByTestId('backlog-conflicts'), '02-conflict-closed.png');
   pass('答复后待确认项关闭，页面归到已答复');
 
+  // —— 答复关闭阻塞项后 Backlog 才能确认；确认后同一工作项可发起执行（#159 + #160）。
+  const confirmed = await request('POST', `${unitPath}/backlog-generations/${encodeURIComponent(job.id)}/confirmation`);
+  assert.equal(confirmed.confirmed, true, JSON.stringify(confirmed));
   await role('DA');
   const released = await request('POST', `/api/items/${blockedItem}/run?pbc=${request.unit}`, undefined, 202);
   assert.match(released.instance, new RegExp(blockedItem));
   const finalFacts = await facts();
   assert.equal(finalFacts.filter(fact => fact.type === 'item.run.started' && fact.payload.id === blockedItem).length, 1);
-  pass('同一工作项在答复后可以发起执行');
+  pass('答复关闭阻塞项并确认 Backlog 后，同一工作项可以发起执行');
+
+  const confirmFacts = finalFacts.filter(fact => fact.type === 'backlog.generation.confirmed' && fact.payload?.id === job.id);
+  assert.equal(confirmFacts.length, 1, JSON.stringify(finalFacts.filter(fact => fact.type === 'backlog.generation.confirmed')));
+  assert.equal(confirmFacts[0].actor, 'PA');
+  pass('确认后落一条 backlog.generation.confirmed 事实，锁定该快照版本');
 
   saveFacts({
     job: { id: job.id, snapshotSeq: job.snapshotSeq },
@@ -140,7 +154,7 @@ withBacklog({ name: 'conflicts', prd, at }, async ({
     items: { blockedItem, unrelated },
     facts: finalFacts.slice(-8),
   });
-})().catch(error => {
+}).catch(error => {
   console.error(error);
   process.exitCode = 1;
 }).finally(() => console.log(`SUMMARY ${passed}/8 passed`));
