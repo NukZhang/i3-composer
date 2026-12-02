@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"strings"
 	"time"
 
@@ -28,6 +29,8 @@ type Deps struct {
 	// Exec 是执行侧：真生成内容、真跑测试、真构建、真部署。
 	// 它是必需的：少了它就不构建，也不产出假的 digest。
 	Exec Executor
+	// RepoClient 是提交到远端 Git 仓库时用的 HTTP 客户端（测试可注入假仓库）。
+	RepoClient *http.Client
 	// LogFor 给出一本账的日志。账本前缀跟着工作项走，
 	// 所以 activity 必须按输入里的前缀选账本，而不是用进程自己那本。
 	//
@@ -176,6 +179,11 @@ func (a *Activities) verifySnapshot(ctx context.Context, in StepInput) (StepResu
 	}
 	if item := v.Items[in.ItemID]; item != nil && item.Repair != nil && v.Test.ItemID != item.ID {
 		return StepResult{OK: false, Step: in.Step, Detail: "当前提交缺少本修复项的测试结果"}, nil
+	}
+	// 已验证通过、写 verified 之前，把代码提交到项目绑定的仓库（#229）。
+	// 失败会返回错误让人处理；重放靠 project.repo.committed 的 OpID 去重。
+	if err := a.autoCommitRepo(ctx, in, v, head); err != nil {
+		return StepResult{}, err
 	}
 	p := map[string]any{"id": in.ItemID, "version": head.No}
 	item := v.Items[in.ItemID]
@@ -488,6 +496,7 @@ func (a *Activities) loadUnit(ctx context.Context, in Input) (UnitInfo, error) {
 	}
 	if unit.ID != "" {
 		u.Name, u.Kind, u.AgentID, u.Profile = unit.Name, unit.Kind, unit.AgentID, unit.Profile
+		u.Proj = unit.Proj
 	}
 	return u, nil
 }
