@@ -6,7 +6,6 @@ import { api } from '../api.js';
 import { icon } from '../icons.js';
 import { kindCls, kindText, WORKER_NAME } from '../derive.js';
 import ProjectOverview from '../components/ProjectOverview.vue';
-import GitCredentials from '../components/GitCredentials.vue';
 
 // 项目页：一个项目一份 BRD、多个交付单元。空项目就该看起来是空的——
 // 不塞假数据，否则评审时会把「模板」当成「已经做出来的东西」。
@@ -210,8 +209,6 @@ async function submitTask() {
   <template v-else>
     <!-- 项目概览（US-002 / #140）：五类制品状态、当前 Backlog、最近执行、唯一下一步 -->
     <ProjectOverview />
-    <!-- Git 访问凭据（#230）：供项目绑定仓库使用；只对 PA 显示。 -->
-    <GitCredentials />
 
     <!-- BRD：有就给版本，没有就给入口 -->
     <div v-if="hasBRD" class="card">

@@ -4,9 +4,10 @@ import { S, toast } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
 
-// Git 访问凭据（#230）：配置 GitHub / GitLab 的 token，供项目绑定仓库与提交使用。
+// Git 访问凭据（#230/#235）：平台级配置，放在「平台模块 · 配置」里，由 SA 管理。
+// 新增/轮换/吊销/测试只有平台配置（ActConfig）能做；PA 在建项目时从列表里选一把。
 // 服务端加密存储，页面只显示掩码，不回显明文。
-const can = computed(() => (S.acts || []).includes('pbc'));
+const can = computed(() => (S.acts || []).includes('config'));
 const list = ref([]);
 const loading = ref(false);
 const saving = ref(false);

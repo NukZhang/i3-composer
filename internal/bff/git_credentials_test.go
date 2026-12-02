@@ -40,17 +40,17 @@ func TestGitCredentialLifecycle(t *testing.T) {
 	}
 
 	// 缺 provider / token 被拒。
-	if rec := archiveRequest(t, handler, RolePA, http.MethodPost, "/api/integrations/git-credentials",
+	if rec := archiveRequest(t, handler, RoleSA, http.MethodPost, "/api/integrations/git-credentials",
 		`{"provider":"svn","token":"x"}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("bad provider = %d", rec.Code)
 	}
-	if rec := archiveRequest(t, handler, RolePA, http.MethodPost, "/api/integrations/git-credentials",
+	if rec := archiveRequest(t, handler, RoleSA, http.MethodPost, "/api/integrations/git-credentials",
 		`{"provider":"github","token":"  "}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("empty token = %d", rec.Code)
 	}
 
 	const token = "ghp_secret_token_123456"
-	rec := archiveRequest(t, handler, RolePA, http.MethodPost, "/api/integrations/git-credentials",
+	rec := archiveRequest(t, handler, RoleSA, http.MethodPost, "/api/integrations/git-credentials",
 		`{"provider":"github","token":"`+token+`"}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d %s", rec.Code, rec.Body.String())
@@ -64,10 +64,18 @@ func TestGitCredentialLifecycle(t *testing.T) {
 		t.Fatalf("created = %+v", created)
 	}
 
-	// 列表只回元数据，不回 token。
+	// 列表只回元数据，不回 token；PA 可读（建项目时选凭据），BA 不可读。
 	rec = archiveRequest(t, handler, RolePA, http.MethodGet, "/api/integrations/git-credentials", "")
 	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), token) {
 		t.Fatalf("list = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := archiveRequest(t, handler, RoleBA, http.MethodGet, "/api/integrations/git-credentials", ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("BA list = %d", rec.Code)
+	}
+	// 管理动作只给平台配置（SA）：PA 不能新增。
+	if rec := archiveRequest(t, handler, RolePA, http.MethodPost, "/api/integrations/git-credentials",
+		`{"provider":"github","token":"ghp_x"}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("PA create = %d", rec.Code)
 	}
 
 	// 账本事实里不含明文。
@@ -82,14 +90,14 @@ func TestGitCredentialLifecycle(t *testing.T) {
 	}
 
 	// 轮换：同一 id 再写一次。
-	rec = archiveRequest(t, handler, RolePA, http.MethodPost, "/api/integrations/git-credentials",
+	rec = archiveRequest(t, handler, RoleSA, http.MethodPost, "/api/integrations/git-credentials",
 		`{"id":"`+created.ID+`","provider":"github","token":"ghp_rotated_token_9999"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("rotate = %d %s", rec.Code, rec.Body.String())
 	}
 
 	// 吊销后不能再轮换，测试返回失败。
-	rec = archiveRequest(t, handler, RolePA, http.MethodDelete, "/api/integrations/git-credentials/"+created.ID, "")
+	rec = archiveRequest(t, handler, RoleSA, http.MethodDelete, "/api/integrations/git-credentials/"+created.ID, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("revoke = %d %s", rec.Code, rec.Body.String())
 	}
@@ -98,7 +106,7 @@ func TestGitCredentialLifecycle(t *testing.T) {
 	if !revoked.Revoked {
 		t.Fatalf("revoked = %+v", revoked)
 	}
-	rec = archiveRequest(t, handler, RolePA, http.MethodPost, "/api/integrations/git-credentials/"+created.ID+"/test", "")
+	rec = archiveRequest(t, handler, RoleSA, http.MethodPost, "/api/integrations/git-credentials/"+created.ID+"/test", "")
 	var tested credentialResponse
 	_ = json.Unmarshal(rec.Body.Bytes(), &tested)
 	if rec.Code != http.StatusOK || tested.OK || !strings.Contains(tested.Error, "吊销") {
@@ -120,7 +128,7 @@ func TestGitCredentialWithoutKeyRefusesToSave(t *testing.T) {
 	h := newHarness(t)
 	t.Setenv("I3_SECRET_KEY", "")
 	handler := NewServer(h.st, dapr.New(h.ds.URL), NewSessions([]byte("test-key")), "dapr").Handler()
-	rec := archiveRequest(t, handler, RolePA, http.MethodPost, "/api/integrations/git-credentials",
+	rec := archiveRequest(t, handler, RoleSA, http.MethodPost, "/api/integrations/git-credentials",
 		`{"provider":"github","token":"ghp_secret"}`)
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("missing key = %d %s", rec.Code, rec.Body.String())
@@ -148,12 +156,12 @@ func TestGitCredentialTestConnection(t *testing.T) {
 	gitCredHTTPClient = srv.Client()
 	defer func() { gitCredHTTPClient = old }()
 
-	rec := archiveRequest(t, handler, RolePA, http.MethodPost, "/api/integrations/git-credentials",
+	rec := archiveRequest(t, handler, RoleSA, http.MethodPost, "/api/integrations/git-credentials",
 		`{"provider":"github","baseUrl":"`+srv.URL+`","token":"good"}`)
 	var created credentialResponse
 	_ = json.Unmarshal(rec.Body.Bytes(), &created)
 
-	rec = archiveRequest(t, handler, RolePA, http.MethodPost, "/api/integrations/git-credentials/"+created.ID+"/test", "")
+	rec = archiveRequest(t, handler, RoleSA, http.MethodPost, "/api/integrations/git-credentials/"+created.ID+"/test", "")
 	var tested credentialResponse
 	_ = json.Unmarshal(rec.Body.Bytes(), &tested)
 	if !tested.OK {
