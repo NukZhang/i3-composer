@@ -26,7 +26,10 @@ var backlogDigestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 type backlogScope struct {
 	unit                     store.Unit
 	registryFacts, unitFacts []store.Fact
-	sourceBoundary           int
+	// registryLedger 是凭据上写的账本名：必须和 registryFacts 实际读到的那本账一致，
+	// 否则登记在根账本、凭据按本账名字写，预约就核对不上（见 store.RegistryFacts）。
+	registryLedger string
+	sourceBoundary int
 }
 
 type backlogSnapshotSummary struct {
@@ -46,7 +49,7 @@ type backlogPreflightView struct {
 
 func (s *Server) loadBacklogScope(r *http.Request) (backlogScope, error) {
 	project, id := r.PathValue("id"), r.PathValue("unitID")
-	registry, err := s.Log.Load(r.Context(), unitsLog)
+	registry, ledger, err := s.registryFacts(r.Context(), unitsLog)
 	if err != nil {
 		return backlogScope{}, err
 	}
@@ -67,11 +70,17 @@ func (s *Server) loadBacklogScope(r *http.Request) (backlogScope, error) {
 			return backlogScope{}, err
 		}
 	}
-	scope := backlogScope{registryFacts: registry, unitFacts: facts}
+	scope := backlogScope{registryFacts: registry, unitFacts: facts, registryLedger: ledger}
 	if err := scope.useRegistration(units.Units[i]); err != nil {
 		return backlogScope{}, err
 	}
 	return scope, nil
+}
+
+// registryGuardLedger 给出凭据要落的那本账的名字：登记读到的是主账本上的 units，
+// 凭据就落在主账本上，名字交给主账本解析（隔离实例里不带前缀）。
+func (scope backlogScope) registryGuardLedger(s *Server) string {
+	return s.sharedLog().Ledger(scope.registryLedger)
 }
 
 func (scope *backlogScope) useRegistration(unit store.Unit) error {
@@ -135,7 +144,7 @@ func (s *Server) evaluateBacklogInputs(scope backlogScope) (backlogPreflightView
 }
 
 func (scope backlogScope) snapshots() ([]store.BacklogSnapshot, error) {
-	return store.ProjectBacklogSnapshots(scope.unit, unitsLog, scope.registryFacts, scope.unitFacts)
+	return store.ProjectBacklogSnapshots(scope.unit, scope.registryLedger, scope.registryFacts, scope.unitFacts)
 }
 
 func (s *Server) lockBacklogInputs(w http.ResponseWriter, r *http.Request, c reqCtx) error {
@@ -155,6 +164,12 @@ func (s *Server) lockBacklogInputs(w http.ResponseWriter, r *http.Request, c req
 	for range 6 {
 		scope, err := s.loadBacklogScope(r)
 		if err != nil {
+			// 隔离实例里登记在另一本账本上，读到「不存在」多半是本实例的登记刚写进去，
+			// 不是真没有这个 PBC：下一页就是幂等复用，据实回 409 并让人重试。
+			if errors.Is(err, errNotFound) && s.Log.Prefix() != "" {
+				writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "retryable": true})
+				return nil
+			}
 			return err
 		}
 		preflight, pins, err := s.evaluateBacklogInputs(scope)
@@ -176,7 +191,13 @@ func (s *Server) lockBacklogInputs(w http.ResponseWriter, r *http.Request, c req
 		fact, err := s.Log.Append(r.Context(), scope.unit.ID, store.FactBacklogInputsLocked, c.Role.String(), pins,
 			store.AppendCondition{
 				AfterSeq: len(scope.unitFacts),
-				Guard:    &store.AppendGuard{Ledger: unitsLog, AfterSeq: len(scope.registryFacts), ProofType: store.FactBacklogInputsGuard},
+				Guard: &store.AppendGuard{
+					// 凭据落在单元登记实际读到的那本账上（见 registryGuardLedger）：
+					// 名字不能自己拼前缀，那样拼出来的是本实例前缀下的一本空账。
+					Ledger:    scope.registryGuardLedger(s),
+					AfterSeq:  len(scope.registryFacts),
+					ProofType: store.FactBacklogInputsGuard,
+				},
 			})
 		if errors.Is(err, store.ErrSnapshotChanged) {
 			continue
@@ -184,6 +205,14 @@ func (s *Server) lockBacklogInputs(w http.ResponseWriter, r *http.Request, c req
 		if errors.Is(err, store.ErrGuardCommitUnknown) {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
 				"error": "暂时无法确认快照是否已锁定，请刷新前置检查", "retryable": true,
+			})
+			return nil
+		}
+		if errors.Is(err, store.ErrAppendBusy) {
+			// 两边账本都被别的事实推了一把，重试也写不进：如实说「稍后重试」，
+			// 不要把内部提示（写入没有成功）直接抛给页面。
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"error": "账本正在被其他操作更新，请重新核对前置检查后重试", "retryable": true,
 			})
 			return nil
 		}

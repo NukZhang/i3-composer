@@ -1,0 +1,299 @@
+{
+  "project": "p698a",
+  "unit": "status-1202024123",
+  "job": {
+    "id": "backlog_status_1202024123_6_9da212e6c59a968b7eaf9ade",
+    "snapshotSeq": 6
+  },
+  "next": {
+    "id": "backlog_status_1202024123_40_ef4e142d06d94994f64ce878",
+    "snapshotSeq": 40
+  },
+  "items": {
+    "story": "US-04",
+    "idle": "US-05"
+  },
+  "todo": {
+    "phase": "todo",
+    "phaseText": "待领取",
+    "node": "未发起",
+    "responsible": "—",
+    "updatedAt": "2026-12-02T02:42:44Z",
+    "actions": [
+      {
+        "key": "run",
+        "label": "重新发起",
+        "reason": "当前角色没有 build 权限（DA 专属）"
+      },
+      {
+        "key": "backlog",
+        "label": "回到 Backlog 处理"
+      }
+    ],
+    "readOnly": false,
+    "backlog": {
+      "revision": 1,
+      "confirmed": true,
+      "text": "已确认 Backlog 第 1 版"
+    },
+    "steps": [
+      {
+        "index": 0,
+        "title": "生成制品",
+        "state": "todo",
+        "isNode": false
+      },
+      {
+        "index": 1,
+        "title": "收敛过期",
+        "state": "todo",
+        "isNode": false
+      },
+      {
+        "index": 2,
+        "title": "原子提交",
+        "state": "todo",
+        "isNode": false
+      },
+      {
+        "index": 3,
+        "title": "测试",
+        "state": "todo",
+        "isNode": false
+      },
+      {
+        "index": 4,
+        "title": "构建产物",
+        "state": "todo",
+        "isNode": false
+      },
+      {
+        "index": 5,
+        "title": "打 tag 进池",
+        "state": "todo",
+        "isNode": false
+      }
+    ]
+  },
+  "running": {
+    "phase": "todo",
+    "phaseText": "待领取",
+    "node": "第 6/6 步 打 tag 进池",
+    "responsible": "—",
+    "updatedAt": "2026-12-02T02:43:20Z",
+    "actions": [
+      {
+        "key": "run",
+        "label": "发起执行"
+      },
+      {
+        "key": "backlog",
+        "label": "回到 Backlog 处理",
+        "reason": "由 BA 或 PA 处理"
+      }
+    ],
+    "readOnly": false,
+    "backlog": {
+      "revision": 1,
+      "confirmed": true,
+      "text": "已确认 Backlog 第 1 版"
+    },
+    "steps": [
+      {
+        "index": 0,
+        "title": "生成制品",
+        "state": "done",
+        "isNode": false
+      },
+      {
+        "index": 1,
+        "title": "收敛过期",
+        "state": "done",
+        "isNode": false
+      },
+      {
+        "index": 2,
+        "title": "原子提交",
+        "state": "done",
+        "isNode": false
+      },
+      {
+        "index": 3,
+        "title": "测试",
+        "state": "done",
+        "isNode": false
+      },
+      {
+        "index": 4,
+        "title": "构建产物",
+        "state": "done",
+        "isNode": false
+      },
+      {
+        "index": 5,
+        "title": "打 tag 进池",
+        "state": "todo",
+        "isNode": true
+      }
+    ]
+  },
+  "awaitingTag": true,
+  "idle": {
+    "phase": "todo",
+    "phaseText": "待领取",
+    "node": "未发起",
+    "responsible": "—",
+    "updatedAt": "2026-12-02T02:42:45Z",
+    "actions": [
+      {
+        "key": "run",
+        "label": "重新发起",
+        "reason": "当前角色没有 build 权限（DA 专属）"
+      },
+      {
+        "key": "backlog",
+        "label": "回到 Backlog 处理"
+      }
+    ],
+    "readOnly": false,
+    "backlog": {
+      "revision": 1,
+      "confirmed": true,
+      "text": "已确认 Backlog 第 1 版"
+    },
+    "steps": [
+      {
+        "index": 0,
+        "title": "生成制品",
+        "state": "todo",
+        "isNode": false
+      },
+      {
+        "index": 1,
+        "title": "收敛过期",
+        "state": "todo",
+        "isNode": false
+      },
+      {
+        "index": 2,
+        "title": "原子提交",
+        "state": "todo",
+        "isNode": false
+      },
+      {
+        "index": 3,
+        "title": "测试",
+        "state": "todo",
+        "isNode": false
+      },
+      {
+        "index": 4,
+        "title": "构建产物",
+        "state": "todo",
+        "isNode": false
+      },
+      {
+        "index": 5,
+        "title": "打 tag 进池",
+        "state": "todo",
+        "isNode": false
+      }
+    ]
+  },
+  "runFact": {
+    "seq": 17,
+    "at": "2026-12-02T02:43:16Z",
+    "type": "item.run.started"
+  },
+  "facts": [
+    {
+      "actor": "PA",
+      "at": "2026-12-02T02:42:40Z",
+      "payload": {
+        "projectId": "p698a",
+        "registrySeq": 908,
+        "unitId": "status-1202024123"
+      },
+      "seq": 6,
+      "type": "backlog.inputs.locked"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-02T02:42:38Z",
+      "payload": {
+        "at": "12-02 02:42",
+        "by": "PA",
+        "note": "prototype.html",
+        "prototypeImportSeq": 5,
+        "source": "手动上传",
+        "st": "draft",
+        "t": "proto",
+        "v": "1.0.1"
+      },
+      "seq": 5,
+      "type": "artifact.drafted"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-02T02:42:36Z",
+      "payload": {
+        "at": "12-02 02:42",
+        "by": "x-fe",
+        "md": "# 领料设计\n保留领料单号。",
+        "note": "人工编辑",
+        "source": "手动编辑",
+        "st": "draft",
+        "t": "ad",
+        "v": "1.0.1"
+      },
+      "seq": 4,
+      "type": "artifact.drafted"
+    },
+    {
+      "actor": "BA",
+      "at": "2026-12-02T02:42:32Z",
+      "payload": {
+        "at": "12-02 02:42",
+        "by": "x-qa",
+        "md": "## AC-001 超期领料被冻结\nStory: US-001\nGiven 领料单已超期\nWhen 仓管员提交领料\nThen 领料被冻结\n\n## AC-002 打印成功\nStory: US-002\nGiven 已领料\nWhen 打印凭条\nThen 留痕",
+        "note": "人工编辑",
+        "source": "手动编辑",
+        "st": "draft",
+        "t": "at",
+        "v": "1.0.1"
+      },
+      "seq": 3,
+      "type": "artifact.drafted"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-02T02:42:26Z",
+      "payload": {
+        "at": "12-02 02:42",
+        "by": "x-ba",
+        "df": null,
+        "md": "## US-001 登记领料逾期\n作为仓管员，我希望超期领料被冻结，以便控制损耗。\n- Task: 校验领料单\n\n## US-002 打印凭条\n作为仓管员，我希望打印凭条，以便交接留痕。\n- Task: 打印凭条",
+        "note": "人工编辑",
+        "source": "手动编辑",
+        "st": "draft",
+        "t": "prd",
+        "v": "1.0.1"
+      },
+      "seq": 2,
+      "type": "artifact.drafted"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-02T02:42:21Z",
+      "payload": {
+        "agentId": "",
+        "kind": "pbc",
+        "name": "领料验收 PBC",
+        "profile": "",
+        "registrySeq": 908
+      },
+      "seq": 1,
+      "type": "unit.created"
+    }
+  ]
+}

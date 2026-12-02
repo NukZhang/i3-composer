@@ -137,6 +137,8 @@ func checkBacklogStageSize(value any) error {
 
 func (a *Activities) finishBacklog(ctx context.Context, in backlogFinishInput) (StepResult, error) {
 	log := a.logOf(Input{Ledger: in.Ledger})
-	result, err := log.FinishBacklogGeneration(ctx, "units", in.Request, in.Result)
+	// 收尾要用同一个登记账本名：活动拿到的 log 是工作项那本隔离账，
+	// "units" 在这本账上另有一份谁的看不着——凭据得对着真登记，重放才认得出来。
+	result, err := log.FinishBacklogGeneration(ctx, store.UnitsLog, in.Request, in.Result)
 	return StepResult{OK: result.Status == store.BacklogGenerationGenerated, Detail: result.Error}, err
 }

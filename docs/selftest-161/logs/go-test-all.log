@@ -1,0 +1,15 @@
+ok  	github.com/zhangkun/i3-composer/internal/agentexec	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/artifacts	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/bff	(cached)
+?   	github.com/zhangkun/i3-composer/internal/builder	[no test files]
+ok  	github.com/zhangkun/i3-composer/internal/codegen	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/codegen/materialinbound	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/dapr	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/deployer	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/domain	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/gitlab	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/pipeline	(cached)
+?   	github.com/zhangkun/i3-composer/internal/seed	[no test files]
+ok  	github.com/zhangkun/i3-composer/internal/specgen	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/store	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/wf	(cached)

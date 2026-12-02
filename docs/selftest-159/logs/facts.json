@@ -1,0 +1,230 @@
+{
+  "project": "pb564",
+  "unit": "conflicts-run159",
+  "job": {
+    "id": "backlog_conflicts_run159_6_482f43b01e694531159935fe",
+    "snapshotSeq": 6
+  },
+  "conflict": {
+    "id": "CF-B0BAFE05",
+    "type": "conflict",
+    "rule": "冻结期限",
+    "storyIds": [
+      "US-001"
+    ],
+    "storyRefs": null,
+    "prd": {
+      "kind": "prd",
+      "version": "1.0.1",
+      "digest": "sha256:66dddf2f1223779d8447cc056fba3db893ea9a01f6e6252de5ada2908616939b",
+      "line": 3,
+      "text": "冻结期限：7 天",
+      "value": "7 天"
+    },
+    "at": {
+      "kind": "at",
+      "version": "1.0.1",
+      "digest": "sha256:384fd622df93713c5acb5dd61206cb45dca66b96c3c7dee82610c511ce5b5928",
+      "line": 6,
+      "text": "冻结期限：10 天",
+      "value": "10 天"
+    },
+    "blocking": true,
+    "status": "open",
+    "reason": "PRD 与 AT 对「冻结期限」给出不同口径：PRD 是「7 天」，AT 是「10 天」"
+  },
+  "closedConflict": {
+    "id": "CF-B0BAFE05",
+    "type": "conflict",
+    "rule": "冻结期限",
+    "storyIds": [
+      "US-001"
+    ],
+    "storyRefs": null,
+    "prd": {
+      "kind": "prd",
+      "version": "1.0.1",
+      "digest": "sha256:66dddf2f1223779d8447cc056fba3db893ea9a01f6e6252de5ada2908616939b",
+      "line": 3,
+      "text": "冻结期限：7 天",
+      "value": "7 天"
+    },
+    "at": {
+      "kind": "at",
+      "version": "1.0.1",
+      "digest": "sha256:384fd622df93713c5acb5dd61206cb45dca66b96c3c7dee82610c511ce5b5928",
+      "line": 6,
+      "text": "冻结期限：10 天",
+      "value": "10 天"
+    },
+    "blocking": true,
+    "status": "closed",
+    "reason": "PRD 与 AT 对「冻结期限」给出不同口径：PRD 是「7 天」，AT 是「10 天」\n已答复（PA 12-01 14:15）：以 PRD 为准：超期 7 天冻结，AT 的 10 天改为 7 天"
+  },
+  "answer": {
+    "at": "12-01 14:15",
+    "by": "PA",
+    "generation": "backlog_conflicts_run159_6_482f43b01e694531159935fe",
+    "id": "CF-B0BAFE05",
+    "text": "以 PRD 为准：超期 7 天冻结，AT 的 10 天改为 7 天"
+  },
+  "answerFact": {
+    "seq": 16,
+    "at": "2026-12-01T14:15:00Z",
+    "actor": "PA"
+  },
+  "rejected": {
+    "actor": "DA",
+    "at": "2026-12-01T14:14:53Z",
+    "payload": {
+      "by": "DA",
+      "id": "US-28",
+      "reasons": [
+        "Backlog 版本：Backlog backlog_conflicts_run159_6_482f43b01e694531159935fe 还没有确认：只有已确认的快照版本可以进入代码执行；找 项目创建者/PA；在 Backlog 草稿里逐项处理核对清单，再点确认",
+        "待确认项：阻塞待确认项 CF-B0BAFE05（冻结期限）还没有答复；找 项目创建者/PA；先在 Backlog 待确认项里答复 CF-B0BAFE05（PRD「冻结期限：7 天」与 AT「冻结期限：10 天」口径不同）再发起执行"
+      ]
+    },
+    "seq": 15,
+    "type": "item.admit.rejected"
+  },
+  "prd": {
+    "before": {
+      "kind": "prd",
+      "version": "1.0.1",
+      "digest": "sha256:66dddf2f1223779d8447cc056fba3db893ea9a01f6e6252de5ada2908616939b",
+      "format": "markdown",
+      "sourceSeq": 2,
+      "sourceHash": "sha256:470ac691bf48c25edb7293dff5db6dc05d6989dca276471dbef819cb361c8e98",
+      "text": "## US-001 登记领料逾期\n作为仓管员，我希望超期领料被冻结，以便控制损耗。\n冻结期限：7 天\n- Task: 校验领料单\n\n## US-002 打印凭条\n作为仓管员，我希望打印凭条，以便交接留痕。"
+    },
+    "after": {
+      "kind": "prd",
+      "version": "1.0.1",
+      "digest": "sha256:66dddf2f1223779d8447cc056fba3db893ea9a01f6e6252de5ada2908616939b",
+      "format": "markdown",
+      "sourceSeq": 2,
+      "sourceHash": "sha256:470ac691bf48c25edb7293dff5db6dc05d6989dca276471dbef819cb361c8e98",
+      "text": "## US-001 登记领料逾期\n作为仓管员，我希望超期领料被冻结，以便控制损耗。\n冻结期限：7 天\n- Task: 校验领料单\n\n## US-002 打印凭条\n作为仓管员，我希望打印凭条，以便交接留痕。"
+    }
+  },
+  "items": {
+    "blockedItem": "US-28",
+    "unrelated": "US-29"
+  },
+  "facts": [
+    {
+      "actor": "i3-backlog",
+      "at": "2026-12-01T14:14:46Z",
+      "payload": {
+        "id": "backlog_conflicts_run159_6_482f43b01e694531159935fe",
+        "stage": "plan"
+      },
+      "seq": 8,
+      "type": "backlog.generation.progressed"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T14:14:46Z",
+      "payload": {
+        "id": "backlog_conflicts_run159_6_482f43b01e694531159935fe",
+        "projectId": "pb564",
+        "registrySeq": 110,
+        "snapshotHash": "sha256:f85e2f0a5bcedfba741c7434102d50ca4549427a403c17d868747e5ab8965c0a",
+        "snapshotSeq": 6,
+        "unitId": "conflicts-run159",
+        "workflowVersion": 2
+      },
+      "seq": 7,
+      "type": "backlog.generation.requested"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T14:14:46Z",
+      "payload": {
+        "projectId": "pb564",
+        "registrySeq": 110,
+        "unitId": "conflicts-run159"
+      },
+      "seq": 6,
+      "type": "backlog.inputs.locked"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T14:14:46Z",
+      "payload": {
+        "at": "12-01 14:14",
+        "by": "PA",
+        "note": "prototype.html",
+        "prototypeImportSeq": 5,
+        "source": "手动上传",
+        "st": "draft",
+        "t": "proto",
+        "v": "1.0.1"
+      },
+      "seq": 5,
+      "type": "artifact.drafted"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T14:14:45Z",
+      "payload": {
+        "at": "12-01 14:14",
+        "by": "x-fe",
+        "md": "# 领料设计\n保留领料单号。",
+        "note": "人工编辑",
+        "source": "手动编辑",
+        "st": "draft",
+        "t": "ad",
+        "v": "1.0.1"
+      },
+      "seq": 4,
+      "type": "artifact.drafted"
+    },
+    {
+      "actor": "BA",
+      "at": "2026-12-01T14:14:43Z",
+      "payload": {
+        "at": "12-01 14:14",
+        "by": "x-qa",
+        "md": "## AC-001 超期领料被冻结\nStory: US-001\nGiven 领料单已超期\nWhen 仓管员提交领料\nThen 领料被冻结\n冻结期限：10 天\n\n## AC-002 打印成功\nStory: US-002\nGiven 已领料\nWhen 打印凭条\nThen 留痕",
+        "note": "人工编辑",
+        "source": "手动编辑",
+        "st": "draft",
+        "t": "at",
+        "v": "1.0.1"
+      },
+      "seq": 3,
+      "type": "artifact.drafted"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T14:14:41Z",
+      "payload": {
+        "at": "12-01 14:14",
+        "by": "x-ba",
+        "df": null,
+        "md": "## US-001 登记领料逾期\n作为仓管员，我希望超期领料被冻结，以便控制损耗。\n冻结期限：7 天\n- Task: 校验领料单\n\n## US-002 打印凭条\n作为仓管员，我希望打印凭条，以便交接留痕。",
+        "note": "人工编辑",
+        "source": "手动编辑",
+        "st": "draft",
+        "t": "prd",
+        "v": "1.0.1"
+      },
+      "seq": 2,
+      "type": "artifact.drafted"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T14:14:39Z",
+      "payload": {
+        "agentId": "",
+        "kind": "pbc",
+        "name": "领料验收 PBC",
+        "profile": "",
+        "registrySeq": 110
+      },
+      "seq": 1,
+      "type": "unit.created"
+    }
+  ]
+}

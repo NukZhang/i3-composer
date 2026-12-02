@@ -45,12 +45,15 @@ func (s *Server) editBacklogGeneration(w http.ResponseWriter, r *http.Request, c
 	if err != nil || job == nil {
 		return err
 	}
+	// 修订与确认同源：事实落在本实例的工作项账本上，登记在主账本上（见 registryFacts）。
 	updated, err := s.Log.EditBacklogGeneration(r.Context(), unitsLog, job.BacklogGenerationRequest, edit, c.Role.String(), func(role string) bool { return Role(role).Valid() })
 	switch {
 	case err == nil:
 	case isEditError(err):
 		writeEditError(w, err)
 		return nil
+	case errors.Is(err, store.ErrAppendBusy):
+		return errAppendBusy
 	default:
 		return err
 	}
@@ -78,14 +81,22 @@ func (s *Server) confirmBacklogGeneration(w http.ResponseWriter, r *http.Request
 	}
 	check := domain.CheckBacklogConfirmation(job.Current, func(role string) bool { return Role(role).Valid() }, nil, answers)
 	if !check.Eligible {
+		// 核对不过也把当前草稿整份带回去：页面按同一份投影判断「还差哪几项」，
+		// 不必自己再拼一遍；state 说明这次确认没有生效（#160）。
+		view, err := s.backlogViewDraft(r, *job)
+		if err != nil {
+			return err
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"id": job.ID, "revision": job.Revision, "state": "blocked",
 			"confirmed": false, "confirmedCurrent": domain.ConfirmedEdition(job.Revision, job.Confirmed),
-			"check": check,
+			"check": check, "draft": view,
 			"error": fmt.Sprintf("核对清单还有 %d 项没有通过，这一版不能确认", len(check.Issues)),
 		})
 		return nil
 	}
+	// 确认要在本实例的工作项账本上落事实：登记在主账本，事实却在隔离账本，
+	// 拿主账本去写只能写进另一条链，确认完再看本账仍是「没确认」。
 	confirmed, err := s.Log.ConfirmBacklogGeneration(r.Context(), unitsLog, job.BacklogGenerationRequest,
 		domain.BacklogConfirmedSnapshot{Seq: job.SnapshotSeq, Hash: job.SnapshotHash}, c.Role.String())
 	switch {
@@ -93,6 +104,8 @@ func (s *Server) confirmBacklogGeneration(w http.ResponseWriter, r *http.Request
 	case isEditError(err):
 		writeEditError(w, err)
 		return nil
+	case errors.Is(err, store.ErrAppendBusy):
+		return errAppendBusy
 	default:
 		return err
 	}
@@ -169,7 +182,29 @@ func (s *Server) backlogUnconfirmed(r *http.Request, unitID string, it store.Ite
 	if err != nil {
 		return nil, err
 	}
-	i := slices.IndexFunc(jobs, func(job store.BacklogGeneration) bool { return job.Draft != nil })
+	// 认「发起时依据的那一版」，和需求池的判法一致（见 item_status.go 的 backlogStatusFor）：
+	// 先认这一项的登记序号，再取最新一版。不认登记序号的话，确认完发起、接着又生成
+	// 新一版时，发起这件事会被新一版的「未确认」拦下——依据的其实是已确认的旧版（#161）。
+	//
+	// 登记序号取单元当前登记（与需求池那边的 registrySeq 同一处口径）：同一单元 id 在根账本上
+	// 可以重名，只按 id 认会把这一项挂到别的项目的生成记录上。
+	registrySeq := 0
+	if view, err := store.ProjectUnits(units); err == nil {
+		for _, unit := range view.Units {
+			if unit.ID == unitID {
+				registrySeq = unit.RegistrySeq
+			}
+		}
+	}
+	i := -1
+	if registrySeq > 0 {
+		i = slices.IndexFunc(jobs, func(job store.BacklogGeneration) bool {
+			return job.Draft != nil && job.RegistrySeq == registrySeq
+		})
+	}
+	if i < 0 {
+		i = slices.IndexFunc(jobs, func(job store.BacklogGeneration) bool { return job.Draft != nil })
+	}
 	if i < 0 {
 		return nil, nil
 	}

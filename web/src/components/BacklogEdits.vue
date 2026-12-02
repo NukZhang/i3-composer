@@ -183,11 +183,16 @@ function toggleStory(testId, storyId) {
 
     <!-- 确认前的逐项清单：类别固定，每一项说清哪里不对、要改成什么。 -->
     <div class="edits-check" data-testid="backlog-edits-check">
-      <p v-if="check.eligible" class="small t-ok" role="status" data-testid="backlog-edits-check-clear">
-        核对清单全绿，可以确认。
+      <!-- 确认是否已生效看服务端的确认版本：草稿是修订后的新版时，核对清单可能已经全绿，
+           但这一版还没确认，所以这两件事分开说，不拿「清单全绿」冒充「已确认」。 -->
+      <p v-if="confirmedCurrent" class="small t-ok" role="status" data-testid="backlog-edits-check-clear">
+        已确认这一版：清单全绿，已锁住草稿版本与输入快照。
       </p>
       <template v-else>
-        <p class="small t-warn" role="status" data-testid="backlog-edits-check-pending">
+        <p v-if="check.eligible" class="small t-ok" role="status" data-testid="backlog-edits-check-pending">
+          核对清单全绿，这一版还没有确认：点「确认这一版」才生效。
+        </p>
+        <p v-else class="small t-warn" role="status" data-testid="backlog-edits-check-pending">
           核对清单还有 {{ check.issues?.length || 0 }} 项没通过，确认前要逐项处理。
         </p>
         <div v-for="group in issueGroups" :key="group.category" :data-testid="'backlog-edits-issues-' + group.category">

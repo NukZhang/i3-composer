@@ -16,9 +16,12 @@ const unit = computed(() => currentUnit() || {});
 const kind = computed(() => unitKind());
 const agent = computed(() => currentAgent());
 const hasBacklogInputs = computed(() => kind.value === 'pbc' && !!unit.value.id && unit.value.proj === S.projId);
-// Backlog 输入与生成是 BA / PA 的业务视角；DA、SA 能看单元，但读不到 Backlog 面板，
-// 与服务端 backlog 读口的权限一致（#158）。
-const canReadBacklog = computed(() => S.acts.includes('backlog'));
+// Backlog 面板跟着服务端「读口」的权限走，不跟「建单」的权限走。
+// 读口（backlog-inputs / backlog-generations）只要求 view；建单才要 backlog（BA）。
+// #158 当初拿 backlog 当门禁，结果是 PA 打开单元根本看不到 Backlog 页签——
+// 而锁定输入、生成草稿、确认草稿全是 PA 的动作，PA 恰恰是最该看到这个面板的人。
+// 所以这里看的是「有没有这个视角相关的动作」：BA（backlog）与 PA（lock / generate / 答复待确认项）。
+const canReadBacklog = computed(() => ['backlog', 'lockBacklogInputs', 'generateBacklog', 'answerBacklogConflict'].some((act) => S.acts.includes(act)));
 const showBacklogInputs = computed(() => hasBacklogInputs.value && canReadBacklog.value && S.planTab === 'backlog-inputs');
 const editing = computed(() => S.planTab !== 'history' && !showBacklogInputs.value);
 const ws = computed(() => drafts(versions.value));

@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -213,7 +214,30 @@ func run() error {
 		}
 	}()
 
-	// 启动自检放在种子与监听之前：名字没被认领时不写任何数据、也不对外服务（#60）。
+	// 监听先于启动自检：sidecar 要能回调本进程（pubsub、活动、状态存储的应用通道）
+	// 才会把探针实例认领下去，探针挂在监听之前就会一直等不到回调而超时。
+	hs := &http.Server{
+		Addr: addr,
+		// CORS 只对 CORS_ORIGINS 里显式列出的来源放行；默认空 = 不发 CORS 头（#42）。
+		Handler:           bff.NewCORS(srv.Handler(), bff.ParseOrigins(env("CORS_ORIGINS", ""))),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("监听 %s 失败：%w", addr, err)
+	}
+	var listenErr error
+	go func() {
+		slog.Info("BFF 监听", "addr", addr, "stateStore", stateSt, "workflowComponent", wfComp)
+		if err := hs.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("http 服务异常", "err", err)
+			listenErr = err
+			stop()
+		}
+	}()
+
+	// 启动自检放在种子之前：名字没被认领时不写任何数据、也不对外服务（#60）。
+	// 监听本身已经打开（上面），但自检不过就直接退出，页面与接口都拿不到任何响应。
 	// SKIP_PROBE=1 只给「只想验证读路径/页面降级」的隔离实例用（#55 验收）：
 	// 它没有自己的 sidecar，探针必然失败。默认仍然要过这关——公共验收跑的是默认值。
 	if os.Getenv("SKIP_PROBE") == "1" {
@@ -256,22 +280,6 @@ func run() error {
 	// 这样「页面自动推进」不依赖某个 handler 是否记得调 publish。
 	log.Notify = srv.NotifyChange
 	go srv.RunGitLabSIT(ctx)
-	hs := &http.Server{
-		Addr: addr,
-		// CORS 只对 CORS_ORIGINS 里显式列出的来源放行；默认空 = 不发 CORS 头（#42）。
-		Handler:           bff.NewCORS(srv.Handler(), bff.ParseOrigins(env("CORS_ORIGINS", ""))),
-		ReadHeaderTimeout: 10 * time.Second,
-	}
-	var listenErr error
-	go func() {
-		slog.Info("BFF 监听", "addr", addr, "stateStore", stateSt, "workflowComponent", wfComp)
-		if err := hs.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			slog.Error("http 服务异常", "err", err)
-			listenErr = err
-			stop()
-		}
-	}()
-
 	<-ctx.Done()
 	slog.Info("收尾中…")
 	// 部署起的进程归我们收：不停掉的话，进程会在机器上赖着不走。

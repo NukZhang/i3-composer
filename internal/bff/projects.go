@@ -63,7 +63,7 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 	}
 	// BRD 摘要：版本线在 units 日志里，项目日志只存「挂了哪份 BRD」。
 	// 这里按项目重放一次，让侧栏的「v1.2 / 待建」跟着真实版本走。
-	facts, err := s.Log.Load(r.Context(), unitsLog)
+	facts, err := s.sharedLog().Load(r.Context(), unitsLog)
 	if err != nil {
 		return err
 	}

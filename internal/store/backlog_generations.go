@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/zhangkun/i3-composer/internal/domain"
 )
@@ -23,6 +24,10 @@ const (
 	BacklogGenerationFailed    = "failed"
 
 	BacklogGenerationTrackedWorkflow = 2
+
+	// UnitsLog 是单元登记所在那本账的名字。接口侧与服务主账本同层（空前缀），
+	// 工作流活动里要按「登记那本账」去读凭据，不能拿自己那本隔离账冒充。
+	UnitsLog = "units"
 )
 
 type BacklogGenerationRequest struct {
@@ -75,7 +80,7 @@ type BacklogGeneration struct {
 // ProjectBacklogGenerations 仅投影同项目中两条账本都确认的预约。一次半提交
 // 即使落在 PBC 账本，也不能驱动 Agent 或给前端报为已预约。
 func ProjectBacklogGenerations(project, unit, registryLog string, registryFacts, unitFacts []Fact) ([]BacklogGeneration, error) {
-	guards, err := backlogAppendProofs(unit, registryLog, FactBacklogGenerationGuard, registryFacts)
+	guards, err := backlogAppendProofs(unit, registryLog, FactBacklogGenerationGuard, registryFacts, unitFacts)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +89,7 @@ func ProjectBacklogGenerations(project, unit, registryLog string, registryFacts,
 	for _, fact := range unitFacts {
 		switch fact.Type {
 		case FactBacklogGenerationRequested:
-			if registryLog != unit && !guards[AppendProof{Ledger: unit, Seq: fact.Seq, Hash: fact.Hash}] {
+			if registryLog != unit && !hasBacklogGuard(guards, fact) {
 				continue
 			}
 			var request BacklogGenerationRequest
@@ -186,6 +191,9 @@ func applyBacklogGenerationResult(job *BacklogGeneration, result BacklogGenerati
 // FinishBacklogGeneration 保留首个完成结果。Dapr 活动可能重放，账本已有终态时
 // 直接复用，避免因超时重试覆盖原草稿或再写入一份结果。
 func (s *Store) FinishBacklogGeneration(ctx context.Context, registryLog string, request BacklogGenerationRequest, result BacklogGenerationResult) (BacklogGeneration, error) {
+	if _, _, err := s.RegistryFacts(ctx, registryLog); err != nil {
+		return BacklogGeneration{}, err
+	}
 	for range 6 {
 		job, seq, err := s.loadBacklogGeneration(ctx, registryLog, request)
 		if err != nil {
@@ -214,19 +222,49 @@ func (s *Store) FinishBacklogGeneration(ctx context.Context, registryLog string,
 	return BacklogGeneration{}, ErrAppendBusy
 }
 
+// RegistryFacts 读单元登记那本账，返回事实和凭据上写着的账本名。
+//
+// 隔离实例里单元登记落在主账本（空前缀）上：seed 与项目创建都经 Shared 写 units，
+// 按设计「登记在服务主账本上，隔离前缀只管交付事实」。主账本上那本 units
+// 因此会一直长（每套实例都往里加），但它是**唯一**的登记来源：以前这里先读本账，
+// 本账里种子写下的 brd 事实一非空就去读主账本，结果种子与 BRD 当成了登记，
+// 本实例刚登记的单元反而漏掉（#161 验收第 1 条）。
+//
+// 名字要与凭据一致：凭据落在登记那本账上（主账本），名字因此是不带前缀的 units。
+func (s *Store) RegistryFacts(ctx context.Context, registryLog string) ([]Fact, string, error) {
+	if s.prefix == "" {
+		facts, err := s.Load(ctx, registryLog)
+		return facts, registryLog, err
+	}
+	// 主账本上的登记用不带前缀的名字：本账解析出的 selftest/units 拿去主账本只会读到空账。
+	rootName := strings.TrimPrefix(registryLog, s.prefix)
+	facts, err := s.Shared().Load(ctx, rootName)
+	return facts, rootName, err
+}
+
 func (s *Store) loadBacklogGeneration(ctx context.Context, registryLog string, request BacklogGenerationRequest) (BacklogGeneration, int, error) {
-	registry, err := s.Load(ctx, registryLog)
+	return loadBacklogGenerationOn(ctx, s, s, registryLog, request)
+}
+
+// loadBacklogGenerationOn 用 s 读登记、判预约，用 units 读单元事实：
+// 调用方可能是已经换到主账本的 Store（凭据、进度都在主账本上），
+// 单元链这时要回到工作项自己那本账上去读，拿主账本读只能读到空账（#161 验收）。
+func loadBacklogGenerationOn(ctx context.Context, s, units *Store, registryLog string, request BacklogGenerationRequest) (BacklogGeneration, int, error) {
+	registry, name, err := s.RegistryFacts(ctx, registryLog)
 	if err != nil {
 		return BacklogGeneration{}, 0, err
 	}
+	// 单元事实一律读本账：隔离实例里工作流写的是本账，哪怕登记是在根账本上读到的。
+	// 拿 registry 当事实源只在「本来就该读本账」时成立，填进来会把根账上的登记事实
+	// 当成单元链重放，预约号对不上，收尾时报「找不到已预约的生成任务」。
 	facts := registry
 	if request.UnitID != registryLog {
-		facts, err = s.Load(ctx, request.UnitID)
+		facts, err = units.Load(ctx, request.UnitID)
 		if err != nil {
 			return BacklogGeneration{}, 0, err
 		}
 	}
-	jobs, err := ProjectBacklogGenerations(request.ProjectID, request.UnitID, registryLog, registry, facts)
+	jobs, err := ProjectBacklogGenerations(request.ProjectID, request.UnitID, name, registry, facts)
 	if err != nil {
 		return BacklogGeneration{}, 0, err
 	}

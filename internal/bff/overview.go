@@ -81,7 +81,7 @@ func (s *Server) projectOverview(w http.ResponseWriter, r *http.Request, c reqCt
 	// BRD 版本线在 units 账本里，项目日志只存「挂了哪份 BRD」。
 	// 这里按项目重放一次，与 /api/projects 保持同一口径——否则概览会把
 	// 已经写了 BRD 的项目报成「还没有 BRD」，下一步也就永远停在 create_brd。
-	if facts, err := s.Log.Load(r.Context(), unitsLog); err == nil {
+	if facts, err := s.sharedLog().Load(r.Context(), unitsLog); err == nil {
 		if brd, err := store.ProjectBRD(facts, proj); err == nil && len(brd.Vers) > 0 {
 			row.BRD = &store.ProjectBRDRef{V: brd.V, File: row.Name + " · 需求说明书", At: brd.At}
 		}

@@ -81,14 +81,14 @@ func BacklogSourceBoundary(unit Unit, facts []Fact) (int, error) {
 // ProjectBacklogSnapshots 用两条链的凭据确认一次跨账本锁定。旧 Redis 组件若只提交
 // 其中一个 CAS，单边事实仍可审计，但不能作为后续生成或发起执行的输入。
 func ProjectBacklogSnapshots(unit Unit, registryLog string, registryFacts, unitFacts []Fact) ([]BacklogSnapshot, error) {
-	guards, err := backlogAppendProofs(unit.ID, registryLog, FactBacklogInputsGuard, registryFacts)
+	guards, err := backlogAppendProofs(unit.ID, registryLog, FactBacklogInputsGuard, registryFacts, unitFacts)
 	if err != nil {
 		return nil, err
 	}
 	history := []BacklogSnapshot{}
 	for _, fact := range slices.Backward(unitFacts) {
 		if fact.Type != FactBacklogInputsLocked ||
-			(registryLog != unit.ID && !guards[AppendProof{Ledger: unit.ID, Seq: fact.Seq, Hash: fact.Hash}]) {
+			(registryLog != unit.ID && !hasBacklogGuard(guards, fact)) {
 			continue
 		}
 		var pins BacklogSnapshotPins
@@ -102,23 +102,50 @@ func ProjectBacklogSnapshots(unit Unit, registryLog string, registryFacts, unitF
 	return history, nil
 }
 
-func backlogAppendProofs(unit, registryLog, kind string, registryFacts []Fact) (map[AppendProof]bool, error) {
+// backlogAppendProofs 收集凭据指向的「哪条预约、哪个内容」。
+//
+// 凭据里的 Ledger 记的是预约事实所在账本的名字，而这本账在两边叫法不同：
+// 预约与凭据平时分写两本账（Ledger 是单元号），登记链与单元链重合时凭据写的是
+// 那本账自己的名字（units、或带前缀的账本名），单元链自己却仍以单元号被读到。
+// 名字对不上不代表凭据不属于这条链——凭据的序号与哈希就是预约事实的序号与哈希，
+// 两条链各自是一条 SHA-256 事实链，跨链撞出同一对序号与哈希实际上不可能。
+// 所以判据只看「预约事实有没有被某条凭据指向」，不再按名字筛；
+// 名字仍保留在凭据里，供审计时看出它落的是哪本账。
+func backlogAppendProofs(unit, registryLog, kind string, registryFacts, unitFacts []Fact) (map[AppendProof]bool, error) {
 	guards := map[AppendProof]bool{}
-	if registryLog != unit {
+	// 凭据与预约可能落在同一本账上（隔离实例里登记、预约、凭据都在主账本上）：
+	// 凭据挂在预约后面，直接参与重放时先遇到预约、还没有凭据，预约就会被当成
+	// 「没有凭据的半提交」跳过，Backlog 整个显示成「不挂在生成记录上」（#161 验收）。
+	// 所以只要两本账是同一本，就先预扫一遍凭据，再重放。
+	if registryLog == unit {
+		for _, fact := range unitFacts {
+			if fact.Type == kind {
+				addBacklogAppendProof(guards, fact)
+			}
+		}
+	} else {
 		for _, fact := range registryFacts {
-			if fact.Type != kind {
-				continue
-			}
-			var proof AppendProof
-			if err := json.Unmarshal(fact.Payload, &proof); err != nil {
-				return nil, fmt.Errorf("重放 %s 失败：%w", fact, err)
-			}
-			if proof.Ledger == unit {
-				guards[proof] = true
+			if fact.Type == kind {
+				addBacklogAppendProof(guards, fact)
 			}
 		}
 	}
 	return guards, nil
+}
+
+// addBacklogAppendProof 把一条凭据事实收进「已凭过的写入」：只认序号与哈希。
+func addBacklogAppendProof(guards map[AppendProof]bool, fact Fact) {
+	var proof AppendProof
+	if err := json.Unmarshal(fact.Payload, &proof); err != nil {
+		return
+	}
+	guards[AppendProof{Seq: proof.Seq, Hash: proof.Hash}] = true
+}
+
+// hasBacklogGuard 判预约事实有没有对应的凭据。只比序号与哈希：
+// 凭据上的账本名随两侧是不是同一本账而变，见 backlogAppendProofs。
+func hasBacklogGuard(guards map[AppendProof]bool, fact Fact) bool {
+	return guards[AppendProof{Seq: fact.Seq, Hash: fact.Hash}]
 }
 
 // CompareBacklogInputs 对既有快照和当前预检做纯比较。落账标识可以识别历史同号、
