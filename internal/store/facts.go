@@ -122,6 +122,12 @@ const (
 	FactProjectRestored   = "project.restored"
 	FactDemoPurged        = "demo.purged"
 
+	// Git 访问凭据的元数据（#230）。账本只存 id / 提供方 / 掩码 / 操作人 / 时间，
+	// 永不落明文 token；密文由 internal/gitcred 加密后进状态存储。
+	FactGitCredentialAdded   = "git.credential.added"
+	FactGitCredentialRotated = "git.credential.rotated"
+	FactGitCredentialRevoked = "git.credential.revoked"
+
 	// v3.2：单元只做到「可以交付」。机器跑完五步就停，人打 tag 进池；
 	// 上哪个环境、和谁一起上，在项目级「发布编排」里定，单元不再自己发布。
 	FactItemVerified = "item.verified"
