@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/zhangkun/i3-composer/internal/dapr"
@@ -220,5 +221,45 @@ func TestBacklogWorkspaceReadRetriesAcceptedArtifact(t *testing.T) {
 	files, digest, err := activities.backlogWorkspace(t.Context(), nil, run)
 	if err != nil || digest != "accepted" || len(files) != 1 || reads != 2 {
 		t.Fatalf("下一次应回读同一制品：%s %v %v", digest, files, err)
+	}
+}
+
+func TestBacklogVersionChangeStopsBeforeIrreversibleStage(t *testing.T) {
+	run := store.BacklogRun{BacklogRunRequest: store.BacklogRunRequest{ID: "run", Environment: "test", AutomaticTestIDs: []string{"AC-1"}}}
+	report := store.BacklogSourceReport{Steps: []store.BacklogSourceCheck{{Command: "list"}, {Command: "vet"}, {Command: "build"}}}
+	tests := store.BacklogTestReport{ExecutedAt: "now", TestCodeDigest: "code", LogDigest: "log",
+		Passed: 1, Cases: []store.BacklogTestCase{{TestID: "AC-1", Status: "passed"}}}
+	for _, stage := range []string{"commit", "build", "runtime"} {
+		t.Run(stage, func(t *testing.T) {
+			var called []string
+			a := &Activities{D: Deps{
+				CheckAndCommitBacklog: func(context.Context, string, map[string]string) (string, error) {
+					called = append(called, "commit")
+					return "commit", nil
+				},
+				ResumeBacklogImage: func(context.Context, string, string) (string, BacklogRunImage, error) {
+					called = append(called, "runtime")
+					return "", BacklogRunImage{}, nil
+				},
+				BuildBacklogSource: func(context.Context, string, map[string]string) (string, error) {
+					called = append(called, "build")
+					return "binary", nil
+				},
+				StartBacklogImage: func(context.Context, string, string, string) (BacklogRunImage, error) {
+					t.Fatal("版本已失效，不能启动实例")
+					return BacklogRunImage{}, nil
+				},
+			}}
+			progress := func(check, state, evidence string) (string, error) {
+				if state == "running" && (check == stage || (stage == "runtime" && check == "recover")) {
+					return "", ErrBacklogRunStale
+				}
+				return evidence, nil
+			}
+			result, err := a.runBacklogProject(t.Context(), run, nil, report, tests, progress)
+			if !errors.Is(err, ErrBacklogRunStale) || result.Stage != stage || slices.Contains(called, stage) {
+				t.Fatalf("失效轮次进入了后续节点：%+v，%v，%v", result, err, called)
+			}
+		})
 	}
 }

@@ -1,0 +1,152 @@
+{
+  "awaitingContract": {
+    "id": "backlog_run_04b2a0f8dd8f0297f9b66506a2db9f47",
+    "validity": {
+      "status": "changed",
+      "reason": "锁定的输入已变化，此处继续展示原执行",
+      "changedInputs": [
+        "prd"
+      ],
+      "rerun": [
+        "lock-inputs",
+        "generate-backlog",
+        "confirm-backlog",
+        "workspace",
+        "source-check",
+        "tests",
+        "commit",
+        "build",
+        "runtime",
+        "preview"
+      ]
+    },
+    "refusal": {
+      "error": "锁定的输入已变化，此处继续展示原执行"
+    },
+    "facts": [
+      {
+        "seq": 14,
+        "at": "2026-12-03T08:09:26Z",
+        "type": "backlog.run.requested",
+        "actor": "PA"
+      }
+    ]
+  },
+  "running": {
+    "id": "backlog_run_71640712568fff2e6548a047e0b32afc",
+    "replacementSeq": 19,
+    "validity": {
+      "status": "changed",
+      "reason": "锁定的输入已变化，此处继续展示原执行",
+      "changedInputs": [
+        "prd"
+      ],
+      "rerun": [
+        "lock-inputs",
+        "generate-backlog",
+        "confirm-backlog",
+        "workspace",
+        "source-check",
+        "tests",
+        "commit",
+        "build",
+        "runtime",
+        "preview"
+      ]
+    },
+    "result": {
+      "id": "backlog_run_71640712568fff2e6548a047e0b32afc",
+      "stage": "commit",
+      "error": "执行版本不可推进：锁定的输入已变化，此处继续展示原执行",
+      "passedTestIds": [
+        "AC-001"
+      ],
+      "previewReady": false
+    },
+    "facts": [
+      {
+        "seq": 15,
+        "at": "2026-12-03T08:09:29Z",
+        "type": "backlog.run.requested",
+        "actor": "PA"
+      },
+      {
+        "seq": 16,
+        "at": "2026-12-03T08:09:29Z",
+        "type": "backlog.run.started",
+        "actor": "DA"
+      },
+      {
+        "seq": 17,
+        "at": "2026-12-03T08:09:29Z",
+        "type": "backlog.run.workspace.generated",
+        "actor": "DA"
+      },
+      {
+        "seq": 18,
+        "at": "2026-12-03T08:09:29Z",
+        "type": "backlog.run.stage.recorded",
+        "actor": "DA"
+      },
+      {
+        "seq": 20,
+        "at": "2026-12-03T08:09:30Z",
+        "type": "backlog.run.source.checked",
+        "actor": "DA"
+      },
+      {
+        "seq": 21,
+        "at": "2026-12-03T08:09:30Z",
+        "type": "backlog.run.stage.recorded",
+        "actor": "DA"
+      },
+      {
+        "seq": 22,
+        "at": "2026-12-03T08:09:31Z",
+        "type": "backlog.run.tests.completed",
+        "actor": "DA"
+      },
+      {
+        "seq": 23,
+        "at": "2026-12-03T08:09:31Z",
+        "type": "backlog.run.finished",
+        "actor": "DA"
+      }
+    ]
+  },
+  "historical": {
+    "id": "backlog_run_1e02807710fe1d47ef1a123929287278",
+    "validity": {
+      "status": "changed",
+      "reason": "锁定的输入已变化，此处继续展示原执行",
+      "changedInputs": [
+        "prd",
+        "proto"
+      ],
+      "rerun": [
+        "lock-inputs",
+        "generate-backlog",
+        "confirm-backlog",
+        "workspace",
+        "source-check",
+        "tests",
+        "commit",
+        "build",
+        "runtime",
+        "preview"
+      ]
+    },
+    "preview": {
+      "status": "ready",
+      "freshness": "changed",
+      "freshnessReason": "锁定的输入已变化，此处继续展示原执行"
+    },
+    "lookupStatus": 200,
+    "registerRefusal": {
+      "error": "锁定的输入已变化，此处继续展示原执行"
+    },
+    "manualRefusal": {
+      "error": "锁定的输入已变化，此处继续展示原执行"
+    }
+  }
+}

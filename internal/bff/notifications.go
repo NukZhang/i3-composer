@@ -10,14 +10,16 @@ import (
 )
 
 type notification struct {
-	ID      string          `json:"id"`
-	At      string          `json:"at"`
-	Type    string          `json:"type"`
-	Text    string          `json:"text"`
-	Unit    string          `json:"unit"`
-	Href    string          `json:"href,omitempty"`
-	Receipt *backlogReceipt `json:"receipt,omitempty"`
-	seq     int
+	ID                string          `json:"id"`
+	At                string          `json:"at"`
+	Type              string          `json:"type"`
+	Text              string          `json:"text"`
+	Unit              string          `json:"unit"`
+	Href              string          `json:"href,omitempty"`
+	Receipt           *backlogReceipt `json:"receipt,omitempty"`
+	seq               int
+	backlogRun        *store.BacklogRun
+	backlogProjection *backlogReceiptProjection
 }
 
 // notifications 从账本挑出人需要知道的变化。重读、重放和多个订阅者共用同一终态回执。
@@ -83,6 +85,15 @@ func (s *Server) notifications(w http.ResponseWriter, r *http.Request, c reqCtx)
 	})
 	if len(out) > 60 {
 		out = out[:60]
+	}
+	// 只对最终返回的回执核对证据。同单元的回执共享一次输入预检。
+	for i := range out {
+		note := &out[i]
+		if note.backlogRun != nil {
+			if err := s.completeBacklogReceipt(note); err != nil {
+				return err
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"notifications": out})
 	return nil

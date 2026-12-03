@@ -24,6 +24,12 @@ var (
 	errBacklogRunFinished    = errors.New("执行已登记终态")
 )
 
+// ErrBacklogRunStale 表示已核对的输入或代码已换版，或缺少足以推进的证据。
+var ErrBacklogRunStale = errors.New("执行版本不可推进")
+
+// ErrBacklogRunUnverified 可重试，不能把临时缺失的证据写成已确认过期。
+var ErrBacklogRunUnverified = errors.New("暂时判不了执行版本")
+
 type BacklogRunInput struct {
 	Ledger    string `json:"ledger"`
 	ProjectID string `json:"projectId"`
@@ -135,14 +141,41 @@ func (a *Activities) executeBacklogRun(ctx context.Context, in BacklogRunInput) 
 		}
 	}
 	if run.Status == "queued" {
-		_, err = log.AppendOp(ctx, in.UnitID, in.ID+"/start", store.FactBacklogRunStarted, "DA",
-			map[string]string{"id": in.ID}, store.AppendCondition{AfterSeq: len(facts)})
+		condition := store.AppendCondition{AfterSeq: len(facts)}
+		if a.D.CheckBacklogRunCurrent != nil {
+			condition, err = a.D.CheckBacklogRunCurrent(ctx, log, run)
+		}
+		if err != nil {
+			if !errors.Is(err, ErrBacklogRunStale) {
+				return store.BacklogRunExecution{}, err
+			}
+			return recordBacklogResult(ctx, log, in, store.BacklogRunResultRecord{
+				BacklogRunExecution: store.BacklogRunExecution{ID: run.ID, Stage: "workflow", Error: err.Error()},
+			})
+		}
+		if condition.Guard != nil {
+			_, err = log.Append(ctx, in.UnitID, store.FactBacklogRunStarted, "DA",
+				map[string]any{"id": in.ID, "versionGuarded": true}, condition)
+		} else {
+			_, err = log.AppendOp(ctx, in.UnitID, in.ID+"/start", store.FactBacklogRunStarted, "DA",
+				map[string]string{"id": in.ID}, condition)
+		}
 		if err != nil {
 			return store.BacklogRunExecution{}, err
 		}
 	}
 	progress := func(stage, state, evidence string) (string, error) {
-		return recordBacklogStage(ctx, log, in, registry, stage, state, evidence)
+		requiresVersion := (stage == "commit" && state == "passed") ||
+			(state == "running" && (stage == "commit" || stage == "build" || stage == "recover" || stage == "runtime"))
+		if requiresVersion && a.D.CheckBacklogRunCurrent != nil {
+			// 以双账本 CAS 接受的节点事实为开始时间。节点开始后还能留下实际结果。
+			condition, err := a.D.CheckBacklogRunCurrent(ctx, log, run)
+			if err != nil {
+				return "", err
+			}
+			return recordBacklogStage(ctx, log, in, stage, state, evidence, &condition)
+		}
+		return recordBacklogStage(ctx, log, in, stage, state, evidence, nil)
 	}
 	// 活动只认预约时的契约、范围和目标环境。这里不会再读取单元的当前草稿。
 	files, digest, err := a.backlogWorkspace(ctx, log, run)
@@ -177,15 +210,21 @@ func (a *Activities) executeBacklogRun(ctx context.Context, in BacklogRunInput) 
 			}
 		}
 		evidence, err = a.runBacklogProject(ctx, run, files, report, tests, progress)
-		if err != nil {
+		if errors.Is(err, ErrBacklogRunStale) {
+			evidence.Error = err.Error()
+		} else if err != nil {
 			return store.BacklogRunExecution{}, err
 		}
 	}
-	return recordBacklogResult(ctx, log, in, registry, evidence)
+	return recordBacklogResult(ctx, log, in, evidence)
 }
 
-func recordBacklogResult(ctx context.Context, log *store.Store, in BacklogRunInput, registry []store.Fact, evidence store.BacklogRunResultRecord) (store.BacklogRunExecution, error) {
+func recordBacklogResult(ctx context.Context, log *store.Store, in BacklogRunInput, evidence store.BacklogRunResultRecord) (store.BacklogRunExecution, error) {
 	facts, err := log.Load(ctx, in.UnitID)
+	if err != nil {
+		return store.BacklogRunExecution{}, err
+	}
+	registry, _, err := log.RegistryFacts(ctx, "units")
 	if err != nil {
 		return store.BacklogRunExecution{}, err
 	}
@@ -212,8 +251,12 @@ func recordBacklogResult(ctx context.Context, log *store.Store, in BacklogRunInp
 }
 
 // 进度沿用执行号与幂等键。并发写入只使用账本第一次接受的制品。
-func recordBacklogStage(ctx context.Context, log *store.Store, in BacklogRunInput, registry []store.Fact, stage, state, evidence string) (string, error) {
+func recordBacklogStage(ctx context.Context, log *store.Store, in BacklogRunInput, stage, state, evidence string, condition *store.AppendCondition) (string, error) {
 	facts, err := log.Load(ctx, in.UnitID)
+	if err != nil {
+		return "", err
+	}
+	registry, _, err := log.RegistryFacts(ctx, "units")
 	if err != nil {
 		return "", err
 	}
@@ -227,9 +270,15 @@ func recordBacklogStage(ctx context.Context, log *store.Store, in BacklogRunInpu
 	if accepted := run.StageEvidence(stage); accepted != "" {
 		return accepted, nil
 	}
-	fact, err := log.AppendOp(ctx, in.UnitID, in.ID+"/stage/"+stage+"/"+state, store.FactBacklogRunStage, "DA",
-		store.BacklogRunStageRecord{ID: in.ID, Stage: stage, State: state, Evidence: evidence},
-		store.AppendCondition{AfterSeq: len(facts)})
+	var fact store.Fact
+	if condition != nil && condition.Guard != nil {
+		payload := store.BacklogRunStageRecord{ID: in.ID, Stage: stage, State: state, Evidence: evidence, VersionGuarded: true}
+		fact, err = log.Append(ctx, in.UnitID, store.FactBacklogRunStage, "DA", payload, *condition)
+	} else {
+		payload := store.BacklogRunStageRecord{ID: in.ID, Stage: stage, State: state, Evidence: evidence}
+		fact, err = log.AppendOp(ctx, in.UnitID, in.ID+"/stage/"+stage+"/"+state, store.FactBacklogRunStage, "DA", payload,
+			store.AppendCondition{AfterSeq: len(facts)})
+	}
 	if err != nil {
 		return "", err
 	}
@@ -323,6 +372,9 @@ func (a *Activities) runBacklogProject(ctx context.Context, run store.BacklogRun
 		image, err = a.D.StartBacklogImage(ctx, run.ID, run.Environment, result.BinaryDigest)
 		if err != nil {
 			// 上一活动的创建请求可能在本轮编译途中才生效。仍需完整核验命中的原容器。
+			if _, err := progress("runtime", "running", ""); err != nil {
+				return result, err
+			}
 			digest, recovered, resumeErr := a.D.ResumeBacklogImage(ctx, run.ID, run.Environment)
 			if resumeErr != nil || digest == "" {
 				return fail(errors.Join(err, resumeErr))

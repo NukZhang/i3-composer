@@ -8,10 +8,11 @@ import (
 const FactBacklogRunStage = "backlog.run.stage.recorded"
 
 type BacklogRunStageRecord struct {
-	ID       string `json:"id"`
-	Stage    string `json:"stage"`
-	State    string `json:"state"`
-	Evidence string `json:"evidence,omitempty"`
+	ID             string `json:"id"`
+	Stage          string `json:"stage"`
+	State          string `json:"state"`
+	Evidence       string `json:"evidence,omitempty"`
+	VersionGuarded bool   `json:"versionGuarded,omitempty"`
 }
 
 type BacklogRunTimeline struct {

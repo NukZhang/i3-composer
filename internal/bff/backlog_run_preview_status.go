@@ -42,12 +42,14 @@ func (s *Server) readBacklogPreviewStatus(w http.ResponseWriter, r *http.Request
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	status := backlogPreviewStatus{Status: "blocked", Reason: previewGatedReason}
+	if run.Result != nil || run.TestReport != nil {
+		status.Freshness, status.FreshnessReason = s.backlogPreviewFreshness(scope, run)
+	}
 	if backlogPreviewReady(run) {
 		if _, _, err := s.openBacklogPreview(r.Context(), run); err != nil {
 			status.Status, status.Reason = "unavailable", err.Error()
 		} else {
 			status.Status, status.Reason = "ready", ""
-			status.Freshness, status.FreshnessReason = s.backlogPreviewFreshness(scope, run)
 		}
 	}
 	writeJSON(w, http.StatusOK, status)
@@ -133,48 +135,6 @@ func backlogPreviewFormsHTML(markup string) ([]string, error) {
 }
 
 func (s *Server) backlogPreviewFreshness(scope backlogScope, run *store.BacklogRun) (string, string) {
-	unknown := "判不了是否为当前版本，请核对输入与代码证据"
-	if scope.unit.RegistrySeq != run.RegistrySeq {
-		return store.BacklogInputsChanged, "单元登记已变化，此处继续展示原执行"
-	}
-	jobs, err := scope.generations()
-	if err != nil {
-		return store.BacklogInputsUnknown, unknown
-	}
-	for _, job := range jobs {
-		if job.ID == run.GenerationID && job.Revision > run.ConfirmationSeq {
-			return store.BacklogInputsChanged, "Backlog 已有后续修订，此处继续展示原执行"
-		}
-	}
-	runs, err := scope.runs()
-	if err != nil {
-		return store.BacklogInputsUnknown, unknown
-	}
-	for _, newer := range runs {
-		if newer.ID == run.ID {
-			break
-		}
-		if newer.Environment != run.Environment || newer.Workspace == nil || run.Workspace == nil {
-			continue
-		}
-		if newer.Workspace.Digest != run.Workspace.Digest {
-			return store.BacklogInputsChanged, "此环境已有后续代码工作区，此处继续展示原执行"
-		}
-	}
-	preflight, _, err := s.evaluateBacklogInputs(scope)
-	if err != nil {
-		return store.BacklogInputsUnknown, unknown
-	}
-	for _, snapshot := range preflight.Snapshots {
-		if snapshot.Seq != run.SnapshotSeq || snapshot.Hash != run.SnapshotHash {
-			continue
-		}
-		switch snapshot.Freshness {
-		case store.BacklogInputsCurrent:
-			return store.BacklogInputsCurrent, ""
-		case store.BacklogInputsChanged:
-			return store.BacklogInputsChanged, "锁定的输入已变化，此处继续展示原执行"
-		}
-	}
-	return store.BacklogInputsUnknown, unknown
+	validity := s.backlogRunEvidence(scope, nil).validity(run)
+	return validity.Status, validity.Reason
 }

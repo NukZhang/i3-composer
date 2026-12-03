@@ -35,11 +35,24 @@ const selectedId = ref('');
 const detail = ref(null);
 const comparisonRevision = ref(0);
 const historyError = ref('');
-const history = computed(() => (runs.value ?? []).map(run => ({
-  id: run.id,
-  environment: environments[run.environment] || run.environment,
-  status: runStatus(detail.value?.id === run.id ? detail.value.status : run.status),
-})));
+const displayedDetail = computed(() => {
+  const run = detail.value;
+  if (!run) return null;
+  const versions = [run.validity, runs.value?.find(item => item.id === run.id)?.validity];
+  const validity = versions.find(item => item?.status === 'changed') ??
+    versions.find(item => item?.status === 'unknown') ?? versions[0] ?? versions[1];
+  return validity === run.validity ? run : { ...run, validity };
+});
+const history = computed(() => (runs.value ?? []).map(run => {
+  const view = displayedDetail.value?.id === run.id ? displayedDetail.value : run;
+  return {
+    id: run.id,
+    environment: environments[run.environment] || run.environment,
+    status: runStatus(view.status, false, view.validity),
+    validityLabel: view.status === 'passed' ? '' :
+      ({ changed: '版本已过期', unknown: '当前版本判不了' }[view.validity?.status] || ''),
+  };
+}));
 
 let planRead;
 let historyRead;
@@ -235,6 +248,9 @@ onUnmounted(() => {
       </button>
       <p v-if="startError" class="small t-err" role="alert">{{ startError }}</p>
     </details>
+    <p v-else-if="inputFreshness !== 'current'" class="small muted">
+      请使用最新输入锁定快照并确认 Backlog 后发起新执行。
+    </p>
 
     <section class="run-history" aria-label="自动跑通记录">
       <header class="run-history-header">
@@ -250,11 +266,12 @@ onUnmounted(() => {
             <code>{{ run.id }}</code>
             <span class="run-history-environment">{{ run.environment }}</span>
             <span class="tag" :class="run.status[1]">{{ run.status[0] }}</span>
+            <span v-if="run.validityLabel" class="tag t-warn">{{ run.validityLabel }}</span>
           </button>
         </li>
       </ul>
       <p v-if="selectedId && !detail && !historyError" class="small muted" role="status">正在读取运行详情…</p>
-      <BacklogRunDetail v-if="detail" :key="detail.id" :run="detail" :project-id="projectId"
+      <BacklogRunDetail v-if="displayedDetail" :key="displayedDetail.id" :run="displayedDetail" :project-id="projectId"
         :unit-id="unitId" :generation-id="generationId" :can-build="canBuild" :reload="reload"
         :comparison-revision="comparisonRevision" />
     </section>

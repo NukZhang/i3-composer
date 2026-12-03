@@ -7,7 +7,9 @@ const statuses = {
   failed: ['执行失败', 't-err'],
 };
 
-export function runStatus(status, previewAvailable = false) {
+export function runStatus(status, previewAvailable = false, validity) {
+  if (status === 'passed' && validity?.status === 'changed') return ['历史执行 · 版本已过期', 't-warn'];
+  if (status === 'passed' && validity?.status === 'unknown') return ['执行已记录 · 当前版本判不了', 't-warn'];
   if (status === 'passed' && !previewAvailable) return ['自动执行已记录', 't-warn'];
   return statuses[status] ?? ['判不了', 't-warn'];
 }
@@ -36,7 +38,7 @@ const target = computed(() => [props.projectId, props.unitId, props.generationId
 const stageFailures = { generate: '生成受阻', check: '源码检查失败', tests: '自动测试失败' };
 const status = computed(() => {
   const failure = props.run.status === 'failed' && stageFailures[props.run.result?.stage];
-  return failure ? [failure, 't-err'] : runStatus(props.run.status, previewAvailable.value);
+  return failure ? [failure, 't-err'] : runStatus(props.run.status, previewAvailable.value, effectiveValidity.value);
 });
 const workspaceInputs = computed(() => (props.run.inputs ?? []).filter(input => ['ad', 'at', 'proto'].includes(input.kind.toLowerCase())));
 const sourceCommands = [
@@ -56,17 +58,39 @@ const timelineLinks = computed(() => ({
   'test-log': props.run.testReport?.logDigest ? { href: api.backlogRunTestLogURL(...target.value), download: true } : null,
   preview: previewAvailable.value ? { href: lockedPreviewURL.value, newTab: true } : null,
 }));
+// 两个接口可能读到不同的账本快照。任一侧已有过期证据时，不能显示当前验收完成。
+const effectiveValidity = computed(() => {
+  const detail = props.run.validity;
+  const freshness = previewStatus.value?.freshness || (previewAvailable.value ? 'unknown' : '');
+  if (detail?.status === 'changed' || detail?.status === freshness) return detail;
+  if (freshness === 'changed' || freshness === 'unknown') {
+    return {
+      status: freshness,
+      reason: previewStatus.value?.freshnessReason ||
+        (freshness === 'changed' ? '版本已过期，此处继续展示原执行。' : '判不了是否为当前版本，请核对输入与代码证据。'),
+    };
+  }
+  return detail;
+});
+const runReadOnly = computed(() => ['changed', 'unknown'].includes(effectiveValidity.value?.status));
 const freshnessHint = computed(() => {
-  if (previewStatus.value?.freshness === 'changed') return '历史预览';
-  if (previewStatus.value?.freshness === 'unknown' ||
-      (previewAvailable.value && !previewStatus.value.freshness)) return '判不了预览是否对应当前输入。';
+  if (effectiveValidity.value?.status === 'changed') return '历史预览';
+  if (effectiveValidity.value?.status === 'unknown') return '判不了预览是否对应当前输入。';
   return '';
 });
+const nodeNames = {
+  'lock-inputs': '锁定输入', 'generate-backlog': '生成 Backlog', 'confirm-backlog': '确认 Backlog',
+  workspace: '生成代码', 'source-check': '源码检查', tests: '自动测试', commit: '提交',
+  build: '构建镜像', runtime: '启动与健康检查', preview: '预览',
+};
+const rerun = computed(() => (effectiveValidity.value?.rerun ?? []).map(node => nodeNames[node] || node).join(' → '));
+const changedInputs = computed(() => (effectiveValidity.value?.changedInputs ?? [])
+  .map(kind => kind === 'proto' ? '原型' : kind.toUpperCase()).join('、'));
 const checks = computed(() => new Map((props.run.checks ?? []).map(check => [check.id, check])));
 const automaticIds = computed(() => props.run.automaticTestIds ?? []);
 const manualIds = computed(() => props.run.manualTestIds ?? []);
 const passedIds = computed(() => new Set(props.run.result?.passedTestIds ?? []));
-const canTest = computed(() => props.run.status === 'passed' && S.acts.includes('test'));
+const canTest = computed(() => props.run.status === 'passed' && !runReadOnly.value && S.acts.includes('test'));
 const pendingManual = computed(() => manualIds.value.filter(id => !manualFact(id)).length);
 const failedManual = computed(() => manualIds.value.some(id => manualFact(id)?.passed === false));
 const allAutomaticTestsPassed = computed(() => automaticIds.value.length > 0 &&
@@ -152,7 +176,8 @@ const manualDrafts = reactive(new Map());
 const saving = ref(false);
 const writeDisabled = computed(() => saving.value || !!S.degraded);
 const visibleGaps = computed(() => contractGaps.value.length ? contractGaps.value : (props.run.gaps ?? []));
-const canRetryDispatch = computed(() => props.run.status === 'queued' &&
+const canSubmitContract = computed(() => props.run.status === 'clarification' && !runReadOnly.value && props.canBuild);
+const canRetryDispatch = computed(() => props.run.status === 'queued' && !runReadOnly.value &&
   (props.canBuild || S.acts.includes('runBacklog')));
 
 const groups = computed(() => [
@@ -230,7 +255,7 @@ async function submitContract() {
 }
 
 async function sendContract(contract) {
-  if (!props.canBuild || writeDisabled.value || props.run.status !== 'clarification') return;
+  if (!canSubmitContract.value || writeDisabled.value) return;
   contractError.value = '';
   contractGaps.value = [];
   try {
@@ -238,7 +263,7 @@ async function sendContract(contract) {
   } catch (e) {
     contractError.value = e.message;
     if (Array.isArray(e.body?.gaps)) contractGaps.value = e.body.gaps;
-    if (!e.status || e.status >= 500) await props.reload();
+    if (!e.status || e.status === 409 || e.status >= 500) await props.reload();
   }
 }
 
@@ -249,6 +274,7 @@ async function retryDispatch() {
     await save(() => api.dispatchBacklogRun(...target.value));
   } catch (e) {
     contractError.value = e.message;
+    if (e.status === 409) await props.reload();
   }
 }
 
@@ -274,6 +300,7 @@ async function saveManual(testId) {
     draft.evidence = '';
   } catch (e) {
     draft.error = e.message;
+    if (e.status === 409) await props.reload();
   }
 }
 </script>
@@ -287,6 +314,12 @@ async function saveManual(testId) {
         打开交互预览（新标签页）
       </a>
     </header>
+    <section v-if="runReadOnly" class="run-preview-status" aria-label="结果有效性">
+      <p class="small t-warn" role="status">{{ effectiveValidity.reason }}</p>
+      <p v-if="changedInputs" class="small">变更输入：{{ changedInputs }}</p>
+      <p v-if="rerun" class="small">需重跑：{{ rerun }}</p>
+      <p class="small">本轮保留为只读证据。请核对最新输入与 Backlog 确认版本后发起新执行。</p>
+    </section>
     <section v-if="lockedPreviewURL" class="run-preview-status" aria-label="预览状态">
       <p class="small" role="status">
         <span v-if="!previewStatus" class="muted">正在核对预览</span>
@@ -297,16 +330,17 @@ async function saveManual(testId) {
           <span v-if="previewStatus.reason"> · {{ previewStatus.reason }}</span>
         </template>
       </p>
-      <p v-if="freshnessHint" class="small t-warn">
-        <span>{{ freshnessHint }}</span><template v-if="previewStatus.freshnessReason"> {{ previewStatus.freshnessReason }}</template>
-      </p>
+      <p v-if="freshnessHint" class="small t-warn">{{ freshnessHint }}</p>
+      <p v-if="runReadOnly && previewAvailable" class="small muted">预览保留为只读证据。</p>
     </section>
-    <p v-if="run.status === 'passed' && (failedManual || pendingManual || previewAvailable)" class="small" role="status">
+    <p v-if="run.status === 'passed' && (failedManual || pendingManual || previewAvailable || runReadOnly)" class="small" role="status">
       <span v-if="failedManual" class="t-err">人工验证未通过</span>
       <span v-else-if="pendingManual" class="t-warn">待人工验证 {{ pendingManual }} 项</span>
       <template v-else>
         <span v-if="!manualIds.length" class="muted">无需人工验证。 </span>
-        <span class="t-ok">业务验收完成</span>
+        <span v-if="effectiveValidity?.status === 'current'" class="t-ok">业务验收完成</span>
+        <span v-else-if="effectiveValidity?.status === 'changed' && manualIds.length" class="muted">历史人工验证已通过</span>
+        <span v-else class="muted">已记录本轮验收证据</span>
       </template>
     </p>
     <p v-else-if="run.status !== 'passed' && allAutomaticTestsPassed" class="small t-ok">自动测试通过</p>
@@ -386,7 +420,7 @@ async function saveManual(testId) {
           {{ gap.detail }}
         </li>
       </ul>
-      <form v-if="run.status === 'clarification' && canBuild" class="run-form" @submit.prevent="submitContract">
+      <form v-if="canSubmitContract" class="run-form" @submit.prevent="submitContract">
         <label :for="id + '-contract'">执行契约 JSON</label>
         <p :id="id + '-contract-hint'" class="small muted">
           用锁定的 Story 和 AC 编号填写映射。自动场景填写 register 或 lookup，查询场景需注明 lookupExisting。
@@ -399,9 +433,9 @@ async function saveManual(testId) {
         </details>
         <button class="btn small primary" type="submit" :disabled="writeDisabled">提交契约并继续</button>
       </form>
-      <p v-else-if="run.status === 'clarification'" class="small muted">由 DA 补交执行契约。</p>
+      <p v-else-if="run.status === 'clarification' && !runReadOnly" class="small muted">由 DA 补交执行契约。</p>
     </section>
-    <p v-if="contractError && (run.status === 'clarification' || canRetryDispatch)" class="small t-err" role="alert">{{ contractError }}</p>
+    <p v-if="contractError && (run.status === 'clarification' || run.status === 'queued')" class="small t-err" role="alert">{{ contractError }}</p>
     <button v-if="canRetryDispatch" class="btn small primary" type="button" :disabled="writeDisabled"
       @click="retryDispatch">重试启动执行</button>
 

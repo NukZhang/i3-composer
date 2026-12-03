@@ -128,3 +128,22 @@ func TestBacklogRunTimelineRetainsAcceptedWorkspaceAfterHistoricalReadFailure(t 
 		t.Fatalf("历史回读失败应保留已核验的生成事实：%+v", view)
 	}
 }
+
+func TestBacklogVersionCheckpointNeedsBothLedgerProofs(t *testing.T) {
+	request := BacklogRunReservation{BacklogRunRequest: BacklogRunRequest{ID: "run", ProjectID: "p", UnitID: "u"},
+		Contract: &domain.BacklogRunContract{}}
+	reserved := factOf(t, 1, FactBacklogRunRequested, request)
+	reserved.Hash = "reservation"
+	start := factOf(t, 2, FactBacklogRunStarted, map[string]any{"id": "run", "versionGuarded": true})
+	start.Hash = "start"
+	proof := factOf(t, 1, FactBacklogRunGuard, AppendProof{Ledger: "u", Seq: 1, Hash: "reservation"})
+	runs, err := ProjectBacklogRuns("p", "u", "units", []Fact{proof}, []Fact{reserved, start})
+	if err != nil || len(runs) != 1 || runs[0].Status != "queued" {
+		t.Fatalf("没有登记账本凭据的启动仍处于排队：%+v，%v", runs, err)
+	}
+	accepted := factOf(t, 2, FactBacklogRunVersionGuard, AppendProof{Ledger: "u", Seq: 2, Hash: "start"})
+	runs, err = ProjectBacklogRuns("p", "u", "units", []Fact{proof, accepted}, []Fact{reserved, start})
+	if err != nil || len(runs) != 1 || runs[0].Status != "running" {
+		t.Fatalf("有双账本凭据才允许启动：%+v，%v", runs, err)
+	}
+}

@@ -22,6 +22,16 @@ function localHref(value) {
     return '';
   }
 }
+function receiptStatus(receipt) {
+  if (receipt.status === 'failed') return '执行失败';
+  if (receipt.validity?.status === 'changed') return '历史执行 · 版本已过期';
+  if (receipt.validity?.status === 'unknown') return '执行已记录 · 当前版本判不了';
+  return '自动步骤通过';
+}
+
+function historicalPreview(receipt) {
+  return ['changed', 'unknown'].includes(receipt.validity?.status);
+}
 </script>
 
 <template>
@@ -31,13 +41,14 @@ function localHref(value) {
     <li v-for="(n, index) in S.notifications" :key="n.id ?? index" class="notification">
       <article v-if="n.receipt" :aria-label="'Backlog 执行回执 ' + n.receipt.runId">
         <header class="row wrap">
-          <span class="tag" :class="n.receipt.status === 'passed' ? 't-ok' : 't-err'">
-            {{ n.receipt.status === 'passed' ? '自动步骤通过' : '执行失败' }}
+          <span class="tag" :class="n.receipt.status === 'failed' ? 't-err' : n.receipt.validity?.status === 'current' ? 't-ok' : 't-warn'">
+            {{ receiptStatus(n.receipt) }}
           </span>
           <strong class="notification-text">{{ n.text }}</strong>
           <span class="spacer" />
           <time class="small muted">{{ n.at }}</time>
         </header>
+        <p v-if="n.receipt.validity?.reason" class="small t-warn">{{ n.receipt.validity.reason }}</p>
         <dl class="receipt-facts">
           <template v-if="n.receipt.status === 'failed' && n.receipt.failureStage">
             <dt>失败阶段</dt><dd><span class="tag t-err" data-testid="backlog-receipt-failure-stage">{{ n.receipt.failureStage }}</span></dd>
@@ -69,7 +80,10 @@ function localHref(value) {
             <span v-if="n.receipt.manual.pending > 0" class="tag t-warn">待人工验证 {{ n.receipt.manual.pending }} 项</span>
             <span v-if="n.receipt.manual.failed > 0" class="tag t-err">人工验证未通过 {{ n.receipt.manual.failed }} 项</span>
             <template v-if="n.receipt.manual.pending === 0 && n.receipt.manual.failed === 0">
-              <span v-if="n.receipt.status === 'passed'" class="tag t-ok">业务验收完成</span>
+              <span v-if="n.receipt.status === 'passed' && n.receipt.validity?.status === 'current'" class="tag t-ok">业务验收完成</span>
+              <span v-else-if="n.receipt.status === 'passed' && n.receipt.validity?.status === 'changed' && n.receipt.manual.total > 0">
+                历史人工验证已通过
+              </span>
               <span v-else-if="n.receipt.manual.total > 0">人工验证已完成</span>
             </template>
           </template>
@@ -83,7 +97,9 @@ function localHref(value) {
             :href="localHref(n.receipt.previewURL)" target="_blank" rel="noopener noreferrer">
             打开交互预览（新标签页）
           </a>
-          <span v-if="n.receipt.previewURL" class="small muted">打开时核对容器当前状态</span>
+          <span v-if="n.receipt.status === 'passed' && localHref(n.receipt.previewURL)" class="small muted">
+            <template v-if="historicalPreview(n.receipt)">历史预览只读，</template>打开时核对容器当前状态
+          </span>
         </div>
       </article>
       <button v-else type="button" class="row wrap notification-legacy" @click="go(n)">
