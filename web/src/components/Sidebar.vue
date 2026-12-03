@@ -244,6 +244,10 @@ function grayModule(name) {
       <span v-html="icon('bell')" /> 通知中心
       <span v-if="unread" class="badge">{{ unread }}</span>
     </div>
+    <button type="button" class="trow metrics-nav" :class="{ on: S.view === 'deliveryMetrics' }"
+      :aria-current="S.view === 'deliveryMetrics' ? 'page' : undefined" @click="go('deliveryMetrics')">
+      <span aria-hidden="true" v-html="icon('list')" /> 交付指标
+    </button>
     <div class="trow" :class="{ on: S.view === 'tech' }" @click="go('tech')">
       <span v-html="icon('cpu')" /> 技术架构
     </div>
@@ -257,3 +261,9 @@ function grayModule(name) {
     </div>
   </nav>
 </template>
+
+<style scoped>
+.metrics-nav { border: 0; width: 100%; text-align: start; }
+.metrics-nav:not(.on):not(:hover) { background: transparent; }
+.metrics-nav:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+</style>

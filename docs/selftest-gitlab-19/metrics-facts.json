@@ -1,0 +1,656 @@
+{
+  "successfulRun": {
+    "projectId": "p1967",
+    "unitId": "auto-run-test-i19d",
+    "runId": "backlog_run_80b9503ad2dc28dc6a1b5ae47295396e",
+    "trace": [
+      {
+        "seq": 24,
+        "at": "2026-12-03T06:50:30Z",
+        "type": "backlog.run.manual.recorded",
+        "actor": "DA"
+      },
+      {
+        "seq": 23,
+        "at": "2026-12-03T06:50:30Z",
+        "type": "backlog.run.manual.recorded",
+        "actor": "DA"
+      },
+      {
+        "seq": 22,
+        "at": "2026-12-03T06:50:28Z",
+        "type": "backlog.run.finished",
+        "actor": "DA"
+      },
+      {
+        "seq": 18,
+        "at": "2026-12-03T06:50:25Z",
+        "type": "backlog.run.started",
+        "actor": "DA"
+      },
+      {
+        "seq": 14,
+        "at": "2026-12-03T06:50:24Z",
+        "type": "backlog.run.requested",
+        "actor": "PA"
+      },
+      {
+        "seq": 13,
+        "at": "2026-12-03T06:50:23Z",
+        "type": "backlog.generation.confirmed",
+        "actor": "PA"
+      },
+      {
+        "seq": 12,
+        "at": "2026-12-03T06:50:22Z",
+        "type": "backlog.generation.finished",
+        "actor": "i3-backlog"
+      },
+      {
+        "seq": 11,
+        "at": "2026-12-03T06:50:22Z",
+        "type": "backlog.generation.progressed",
+        "actor": "i3-backlog"
+      },
+      {
+        "seq": 10,
+        "at": "2026-12-03T06:50:22Z",
+        "type": "backlog.generation.progressed",
+        "actor": "i3-backlog"
+      },
+      {
+        "seq": 9,
+        "at": "2026-12-03T06:50:22Z",
+        "type": "backlog.generation.progressed",
+        "actor": "i3-backlog"
+      },
+      {
+        "seq": 8,
+        "at": "2026-12-03T06:50:22Z",
+        "type": "backlog.generation.progressed",
+        "actor": "i3-backlog"
+      },
+      {
+        "seq": 7,
+        "at": "2026-12-03T06:50:22Z",
+        "type": "backlog.generation.requested",
+        "actor": "PA"
+      }
+    ],
+    "metrics": {
+      "pending": {
+        "projectCreated": {
+          "count": 1,
+          "samples": [
+            {
+              "projectId": "p1967",
+              "projectName": "Backlog auto-run-test i19d",
+              "at": "2026-12-03T06:50:22Z",
+              "seq": 3,
+              "href": "/api/projects/p1967/overview"
+            }
+          ]
+        },
+        "inputs": {
+          "ready": 5,
+          "total": 5,
+          "samples": [
+            {
+              "projectId": "p1967",
+              "projectName": "Backlog auto-run-test i19d",
+              "unitId": "auto-run-test-i19d",
+              "status": "ready",
+              "ready": 5,
+              "total": 5,
+              "href": "/api/projects/p1967/units/auto-run-test-i19d/backlog-inputs"
+            }
+          ]
+        },
+        "generation": {
+          "passed": 1,
+          "total": 1,
+          "duration": {
+            "count": 1,
+            "averageMs": 0
+          },
+          "samples": [
+            {
+              "projectId": "p1967",
+              "projectName": "Backlog auto-run-test i19d",
+              "unitId": "auto-run-test-i19d",
+              "generationId": "backlog_auto_run_test_i19d_6_bd4a175c9f053a1b0c91824a",
+              "status": "generated",
+              "at": "2026-12-03T06:50:22Z",
+              "seq": 12,
+              "elapsedMs": 0,
+              "href": "/api/projects/p1967/units/auto-run-test-i19d/backlog-generations/backlog_auto_run_test_i19d_6_bd4a175c9f053a1b0c91824a"
+            }
+          ]
+        },
+        "confirmations": {
+          "count": 1,
+          "samples": [
+            {
+              "projectId": "p1967",
+              "projectName": "Backlog auto-run-test i19d",
+              "unitId": "auto-run-test-i19d",
+              "generationId": "backlog_auto_run_test_i19d_6_bd4a175c9f053a1b0c91824a",
+              "status": "confirmed",
+              "at": "2026-12-03T06:50:23Z",
+              "seq": 13,
+              "href": "/api/projects/p1967/units/auto-run-test-i19d/backlog-generations/backlog_auto_run_test_i19d_6_bd4a175c9f053a1b0c91824a/confirmations/13"
+            }
+          ]
+        },
+        "automatic": {
+          "passed": 1,
+          "total": 1,
+          "duration": {
+            "count": 1,
+            "averageMs": 3000
+          },
+          "samples": [
+            {
+              "projectId": "p1967",
+              "projectName": "Backlog auto-run-test i19d",
+              "unitId": "auto-run-test-i19d",
+              "generationId": "backlog_auto_run_test_i19d_6_bd4a175c9f053a1b0c91824a",
+              "runId": "backlog_run_80b9503ad2dc28dc6a1b5ae47295396e",
+              "status": "passed",
+              "at": "2026-12-03T06:50:28Z",
+              "seq": 22,
+              "elapsedMs": 3000,
+              "href": "/?backlogGeneration=backlog_auto_run_test_i19d_6_bd4a175c9f053a1b0c91824a&backlogProject=p1967&backlogRun=backlog_run_80b9503ad2dc28dc6a1b5ae47295396e&backlogUnit=auto-run-test-i19d"
+            }
+          ]
+        },
+        "failures": [],
+        "manual": {
+          "completed": 0,
+          "passed": 0,
+          "total": 1,
+          "samples": [
+            {
+              "projectId": "p1967",
+              "projectName": "Backlog auto-run-test i19d",
+              "unitId": "auto-run-test-i19d",
+              "generationId": "backlog_auto_run_test_i19d_6_bd4a175c9f053a1b0c91824a",
+              "runId": "backlog_run_80b9503ad2dc28dc6a1b5ae47295396e",
+              "status": "pending",
+              "at": "2026-12-03T06:50:28Z",
+              "seq": 22,
+              "ready": 0,
+              "total": 1,
+              "href": "/?backlogGeneration=backlog_auto_run_test_i19d_6_bd4a175c9f053a1b0c91824a&backlogProject=p1967&backlogRun=backlog_run_80b9503ad2dc28dc6a1b5ae47295396e&backlogUnit=auto-run-test-i19d"
+            }
+          ]
+        }
+      },
+      "completed": {
+        "projectCreated": {
+          "count": 1,
+          "samples": [
+            {
+              "projectId": "p1967",
+              "projectName": "Backlog auto-run-test i19d",
+              "at": "2026-12-03T06:50:22Z",
+              "seq": 3,
+              "href": "/api/projects/p1967/overview"
+            }
+          ]
+        },
+        "inputs": {
+          "ready": 5,
+          "total": 5,
+          "samples": [
+            {
+              "projectId": "p1967",
+              "projectName": "Backlog auto-run-test i19d",
+              "unitId": "auto-run-test-i19d",
+              "status": "ready",
+              "ready": 5,
+              "total": 5,
+              "href": "/api/projects/p1967/units/auto-run-test-i19d/backlog-inputs"
+            }
+          ]
+        },
+        "generation": {
+          "passed": 1,
+          "total": 1,
+          "duration": {
+            "count": 1,
+            "averageMs": 0
+          },
+          "samples": [
+            {
+              "projectId": "p1967",
+              "projectName": "Backlog auto-run-test i19d",
+              "unitId": "auto-run-test-i19d",
+              "generationId": "backlog_auto_run_test_i19d_6_bd4a175c9f053a1b0c91824a",
+              "status": "generated",
+              "at": "2026-12-03T06:50:22Z",
+              "seq": 12,
+              "elapsedMs": 0,
+              "href": "/api/projects/p1967/units/auto-run-test-i19d/backlog-generations/backlog_auto_run_test_i19d_6_bd4a175c9f053a1b0c91824a"
+            }
+          ]
+        },
+        "confirmations": {
+          "count": 1,
+          "samples": [
+            {
+              "projectId": "p1967",
+              "projectName": "Backlog auto-run-test i19d",
+              "unitId": "auto-run-test-i19d",
+              "generationId": "backlog_auto_run_test_i19d_6_bd4a175c9f053a1b0c91824a",
+              "status": "confirmed",
+              "at": "2026-12-03T06:50:23Z",
+              "seq": 13,
+              "href": "/api/projects/p1967/units/auto-run-test-i19d/backlog-generations/backlog_auto_run_test_i19d_6_bd4a175c9f053a1b0c91824a/confirmations/13"
+            }
+          ]
+        },
+        "automatic": {
+          "passed": 1,
+          "total": 1,
+          "duration": {
+            "count": 1,
+            "averageMs": 3000
+          },
+          "samples": [
+            {
+              "projectId": "p1967",
+              "projectName": "Backlog auto-run-test i19d",
+              "unitId": "auto-run-test-i19d",
+              "generationId": "backlog_auto_run_test_i19d_6_bd4a175c9f053a1b0c91824a",
+              "runId": "backlog_run_80b9503ad2dc28dc6a1b5ae47295396e",
+              "status": "passed",
+              "at": "2026-12-03T06:50:28Z",
+              "seq": 22,
+              "elapsedMs": 3000,
+              "href": "/?backlogGeneration=backlog_auto_run_test_i19d_6_bd4a175c9f053a1b0c91824a&backlogProject=p1967&backlogRun=backlog_run_80b9503ad2dc28dc6a1b5ae47295396e&backlogUnit=auto-run-test-i19d"
+            }
+          ]
+        },
+        "failures": [],
+        "manual": {
+          "completed": 1,
+          "passed": 1,
+          "total": 1,
+          "samples": [
+            {
+              "projectId": "p1967",
+              "projectName": "Backlog auto-run-test i19d",
+              "unitId": "auto-run-test-i19d",
+              "generationId": "backlog_auto_run_test_i19d_6_bd4a175c9f053a1b0c91824a",
+              "runId": "backlog_run_80b9503ad2dc28dc6a1b5ae47295396e",
+              "status": "reviewed-passed",
+              "at": "2026-12-03T06:50:30Z",
+              "seq": 24,
+              "ready": 1,
+              "total": 1,
+              "href": "/?backlogGeneration=backlog_auto_run_test_i19d_6_bd4a175c9f053a1b0c91824a&backlogProject=p1967&backlogRun=backlog_run_80b9503ad2dc28dc6a1b5ae47295396e&backlogUnit=auto-run-test-i19d"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "sameRequestReplay": {
+    "projectId": "p859c",
+    "unitId": "auto-run-dev-i19d",
+    "runId": "backlog_run_747e832400aa09db35024d7168bc160a",
+    "trace": [
+      {
+        "seq": 21,
+        "at": "2026-12-03T06:50:36Z",
+        "type": "backlog.run.finished",
+        "actor": "DA"
+      },
+      {
+        "seq": 16,
+        "at": "2026-12-03T06:50:33Z",
+        "type": "backlog.run.started",
+        "actor": "DA"
+      },
+      {
+        "seq": 15,
+        "at": "2026-12-03T06:50:33Z",
+        "type": "backlog.run.requested",
+        "actor": "PA"
+      },
+      {
+        "seq": 14,
+        "at": "2026-12-03T06:50:33Z",
+        "type": "backlog.generation.confirmed",
+        "actor": "PA"
+      },
+      {
+        "seq": 13,
+        "at": "2026-12-03T06:50:32Z",
+        "type": "backlog.generation.finished",
+        "actor": "i3-backlog"
+      },
+      {
+        "seq": 12,
+        "at": "2026-12-03T06:50:32Z",
+        "type": "backlog.generation.progressed",
+        "actor": "i3-backlog"
+      },
+      {
+        "seq": 11,
+        "at": "2026-12-03T06:50:32Z",
+        "type": "backlog.generation.progressed",
+        "actor": "i3-backlog"
+      },
+      {
+        "seq": 10,
+        "at": "2026-12-03T06:50:32Z",
+        "type": "backlog.generation.progressed",
+        "actor": "i3-backlog"
+      },
+      {
+        "seq": 9,
+        "at": "2026-12-03T06:50:32Z",
+        "type": "backlog.generation.progressed",
+        "actor": "i3-backlog"
+      },
+      {
+        "seq": 8,
+        "at": "2026-12-03T06:50:32Z",
+        "type": "backlog.generation.requested",
+        "actor": "PA"
+      }
+    ],
+    "metrics": {
+      "projectCreated": {
+        "count": 1,
+        "samples": [
+          {
+            "projectId": "p859c",
+            "projectName": "Backlog auto-run-dev i19d",
+            "at": "2026-12-03T06:50:32Z",
+            "seq": 4,
+            "href": "/api/projects/p859c/overview"
+          }
+        ]
+      },
+      "inputs": {
+        "ready": 5,
+        "total": 5,
+        "samples": [
+          {
+            "projectId": "p859c",
+            "projectName": "Backlog auto-run-dev i19d",
+            "unitId": "auto-run-dev-i19d",
+            "status": "ready",
+            "ready": 5,
+            "total": 5,
+            "href": "/api/projects/p859c/units/auto-run-dev-i19d/backlog-inputs"
+          }
+        ]
+      },
+      "generation": {
+        "passed": 1,
+        "total": 1,
+        "duration": {
+          "count": 1,
+          "averageMs": 0
+        },
+        "samples": [
+          {
+            "projectId": "p859c",
+            "projectName": "Backlog auto-run-dev i19d",
+            "unitId": "auto-run-dev-i19d",
+            "generationId": "backlog_auto_run_dev_i19d_7_397461c32d2f30a4e49594f8",
+            "status": "generated",
+            "at": "2026-12-03T06:50:32Z",
+            "seq": 13,
+            "elapsedMs": 0,
+            "href": "/api/projects/p859c/units/auto-run-dev-i19d/backlog-generations/backlog_auto_run_dev_i19d_7_397461c32d2f30a4e49594f8"
+          }
+        ]
+      },
+      "confirmations": {
+        "count": 1,
+        "samples": [
+          {
+            "projectId": "p859c",
+            "projectName": "Backlog auto-run-dev i19d",
+            "unitId": "auto-run-dev-i19d",
+            "generationId": "backlog_auto_run_dev_i19d_7_397461c32d2f30a4e49594f8",
+            "status": "confirmed",
+            "at": "2026-12-03T06:50:33Z",
+            "seq": 14,
+            "href": "/api/projects/p859c/units/auto-run-dev-i19d/backlog-generations/backlog_auto_run_dev_i19d_7_397461c32d2f30a4e49594f8/confirmations/14"
+          }
+        ]
+      },
+      "automatic": {
+        "passed": 1,
+        "total": 1,
+        "duration": {
+          "count": 1,
+          "averageMs": 3000
+        },
+        "samples": [
+          {
+            "projectId": "p859c",
+            "projectName": "Backlog auto-run-dev i19d",
+            "unitId": "auto-run-dev-i19d",
+            "generationId": "backlog_auto_run_dev_i19d_7_397461c32d2f30a4e49594f8",
+            "runId": "backlog_run_747e832400aa09db35024d7168bc160a",
+            "status": "passed",
+            "at": "2026-12-03T06:50:36Z",
+            "seq": 21,
+            "elapsedMs": 3000,
+            "href": "/?backlogGeneration=backlog_auto_run_dev_i19d_7_397461c32d2f30a4e49594f8&backlogProject=p859c&backlogRun=backlog_run_747e832400aa09db35024d7168bc160a&backlogUnit=auto-run-dev-i19d"
+          }
+        ]
+      },
+      "failures": [],
+      "manual": {
+        "completed": 0,
+        "passed": 0,
+        "total": 1,
+        "samples": [
+          {
+            "projectId": "p859c",
+            "projectName": "Backlog auto-run-dev i19d",
+            "unitId": "auto-run-dev-i19d",
+            "generationId": "backlog_auto_run_dev_i19d_7_397461c32d2f30a4e49594f8",
+            "runId": "backlog_run_747e832400aa09db35024d7168bc160a",
+            "status": "pending",
+            "at": "2026-12-03T06:50:36Z",
+            "seq": 21,
+            "ready": 0,
+            "total": 1,
+            "href": "/?backlogGeneration=backlog_auto_run_dev_i19d_7_397461c32d2f30a4e49594f8&backlogProject=p859c&backlogRun=backlog_run_747e832400aa09db35024d7168bc160a&backlogUnit=auto-run-dev-i19d"
+          }
+        ]
+      }
+    }
+  },
+  "testFailure": {
+    "projectId": "p89d2",
+    "unitId": "auto-run-fail-i19d",
+    "runId": "backlog_run_c8a4ae833e8722f8144269dc990529ba",
+    "trace": [
+      {
+        "seq": 20,
+        "at": "2026-12-03T06:50:40Z",
+        "type": "backlog.run.finished",
+        "actor": "DA"
+      },
+      {
+        "seq": 16,
+        "at": "2026-12-03T06:50:40Z",
+        "type": "backlog.run.started",
+        "actor": "DA"
+      },
+      {
+        "seq": 15,
+        "at": "2026-12-03T06:50:40Z",
+        "type": "backlog.run.requested",
+        "actor": "PA"
+      },
+      {
+        "seq": 14,
+        "at": "2026-12-03T06:50:39Z",
+        "type": "backlog.generation.confirmed",
+        "actor": "PA"
+      },
+      {
+        "seq": 13,
+        "at": "2026-12-03T06:50:39Z",
+        "type": "backlog.generation.finished",
+        "actor": "i3-backlog"
+      },
+      {
+        "seq": 12,
+        "at": "2026-12-03T06:50:38Z",
+        "type": "backlog.generation.progressed",
+        "actor": "i3-backlog"
+      },
+      {
+        "seq": 11,
+        "at": "2026-12-03T06:50:38Z",
+        "type": "backlog.generation.progressed",
+        "actor": "i3-backlog"
+      },
+      {
+        "seq": 10,
+        "at": "2026-12-03T06:50:38Z",
+        "type": "backlog.generation.progressed",
+        "actor": "i3-backlog"
+      },
+      {
+        "seq": 9,
+        "at": "2026-12-03T06:50:38Z",
+        "type": "backlog.generation.progressed",
+        "actor": "i3-backlog"
+      },
+      {
+        "seq": 8,
+        "at": "2026-12-03T06:50:38Z",
+        "type": "backlog.generation.requested",
+        "actor": "PA"
+      }
+    ],
+    "metrics": {
+      "projectCreated": {
+        "count": 1,
+        "samples": [
+          {
+            "projectId": "p89d2",
+            "projectName": "Backlog auto-run-fail i19d",
+            "at": "2026-12-03T06:50:38Z",
+            "seq": 5,
+            "href": "/api/projects/p89d2/overview"
+          }
+        ]
+      },
+      "inputs": {
+        "ready": 5,
+        "total": 5,
+        "samples": [
+          {
+            "projectId": "p89d2",
+            "projectName": "Backlog auto-run-fail i19d",
+            "unitId": "auto-run-fail-i19d",
+            "status": "ready",
+            "ready": 5,
+            "total": 5,
+            "href": "/api/projects/p89d2/units/auto-run-fail-i19d/backlog-inputs"
+          }
+        ]
+      },
+      "generation": {
+        "passed": 1,
+        "total": 1,
+        "duration": {
+          "count": 1,
+          "averageMs": 1000
+        },
+        "samples": [
+          {
+            "projectId": "p89d2",
+            "projectName": "Backlog auto-run-fail i19d",
+            "unitId": "auto-run-fail-i19d",
+            "generationId": "backlog_auto_run_fail_i19d_7_8fdab78ea077f36862a1a5aa",
+            "status": "generated",
+            "at": "2026-12-03T06:50:39Z",
+            "seq": 13,
+            "elapsedMs": 1000,
+            "href": "/api/projects/p89d2/units/auto-run-fail-i19d/backlog-generations/backlog_auto_run_fail_i19d_7_8fdab78ea077f36862a1a5aa"
+          }
+        ]
+      },
+      "confirmations": {
+        "count": 1,
+        "samples": [
+          {
+            "projectId": "p89d2",
+            "projectName": "Backlog auto-run-fail i19d",
+            "unitId": "auto-run-fail-i19d",
+            "generationId": "backlog_auto_run_fail_i19d_7_8fdab78ea077f36862a1a5aa",
+            "status": "confirmed",
+            "at": "2026-12-03T06:50:39Z",
+            "seq": 14,
+            "href": "/api/projects/p89d2/units/auto-run-fail-i19d/backlog-generations/backlog_auto_run_fail_i19d_7_8fdab78ea077f36862a1a5aa/confirmations/14"
+          }
+        ]
+      },
+      "automatic": {
+        "passed": 0,
+        "total": 1,
+        "duration": {
+          "count": 1,
+          "averageMs": 0
+        },
+        "samples": [
+          {
+            "projectId": "p89d2",
+            "projectName": "Backlog auto-run-fail i19d",
+            "unitId": "auto-run-fail-i19d",
+            "generationId": "backlog_auto_run_fail_i19d_7_8fdab78ea077f36862a1a5aa",
+            "runId": "backlog_run_c8a4ae833e8722f8144269dc990529ba",
+            "status": "failed",
+            "at": "2026-12-03T06:50:40Z",
+            "seq": 20,
+            "elapsedMs": 0,
+            "href": "/?backlogGeneration=backlog_auto_run_fail_i19d_7_8fdab78ea077f36862a1a5aa&backlogProject=p89d2&backlogRun=backlog_run_c8a4ae833e8722f8144269dc990529ba&backlogUnit=auto-run-fail-i19d"
+          }
+        ]
+      },
+      "failures": [
+        {
+          "kind": "automatic",
+          "stage": "tests",
+          "label": "自动测试",
+          "count": 1,
+          "samples": [
+            {
+              "projectId": "p89d2",
+              "projectName": "Backlog auto-run-fail i19d",
+              "unitId": "auto-run-fail-i19d",
+              "generationId": "backlog_auto_run_fail_i19d_7_8fdab78ea077f36862a1a5aa",
+              "runId": "backlog_run_c8a4ae833e8722f8144269dc990529ba",
+              "status": "failed",
+              "at": "2026-12-03T06:50:40Z",
+              "seq": 20,
+              "elapsedMs": 0,
+              "href": "/?backlogGeneration=backlog_auto_run_fail_i19d_7_8fdab78ea077f36862a1a5aa&backlogProject=p89d2&backlogRun=backlog_run_c8a4ae833e8722f8144269dc990529ba&backlogUnit=auto-run-fail-i19d"
+            }
+          ]
+        }
+      ],
+      "manual": {
+        "completed": 0,
+        "passed": 0,
+        "total": 0,
+        "samples": []
+      }
+    }
+  }
+}

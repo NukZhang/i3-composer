@@ -223,6 +223,8 @@ export const api = {
         ...(sinceSeq ? { sinceSeq: String(sinceSeq) } : {}),
       }).toString()),
   notifications: () => request('/api/notifications'),
+  deliveryMetrics: (project, signal) =>
+    request('/api/delivery-metrics' + (project ? '?project=' + encodeURIComponent(project) : ''), { signal, cache: 'no-store' }),
   inbox: () => request('/api/inbox'),
 
   // 写（角色来自服务端会话 cookie）
