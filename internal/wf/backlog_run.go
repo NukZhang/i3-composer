@@ -12,7 +12,10 @@ import (
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
-const actBacklogRun = "i3-backlog-run-execute-v1"
+const (
+	actBacklogRun        = "i3-backlog-run-execute-v1"
+	actBacklogRunFailure = "i3-backlog-run-failure-v1"
+)
 
 var errBacklogWorkspaceWrite = errors.New("未能将代码工作区写入账本")
 
@@ -41,12 +44,51 @@ func BacklogRun(ctx *workflow.WorkflowContext) (any, error) {
 	}
 	var result store.BacklogRunExecution
 	err := ctx.CallActivity(actBacklogRun, workflow.WithActivityInput(in), workflow.WithActivityRetryPolicy(retry)).Await(&result)
-	return result, err
+	if err == nil {
+		return result, nil
+	}
+	// 执行活动因基础设施异常耗尽重试时，单独尝试登记终态，由落链通知直接刷新工作台。
+	recordErr := ctx.CallActivity(actBacklogRunFailure, workflow.WithActivityInput(in), workflow.WithActivityRetryPolicy(retry)).Await(nil)
+	return result, errors.Join(err, recordErr)
+}
+
+// RecordBacklogRunFailure 与正常活动共用终态键，保留已经落链的实际结果。
+func (a *Activities) RecordBacklogRunFailure(ctx context.Context, in BacklogRunInput) (store.BacklogRunExecution, error) {
+	log := a.logOf(Input{Ledger: in.Ledger})
+	registry, _, err := log.RegistryFacts(ctx, "units")
+	if err != nil {
+		return store.BacklogRunExecution{}, err
+	}
+	facts, err := log.Load(ctx, in.UnitID)
+	if err != nil {
+		return store.BacklogRunExecution{}, err
+	}
+	run, err := backlogRunByID(in, registry, facts)
+	if err != nil {
+		return store.BacklogRunExecution{}, err
+	}
+	if run.Result != nil {
+		return *run.Result, nil
+	}
+	if run.Status != "queued" && run.Status != "running" {
+		return store.BacklogRunExecution{}, fmt.Errorf("当前 Backlog 执行无法登记工作流失败")
+	}
+	evidence := store.BacklogRunResultRecord{BacklogRunExecution: store.BacklogRunExecution{
+		ID: run.ID, Stage: "workflow", Error: "工作流执行失败，请查看本轮运行详情",
+	}}
+	fact, err := log.AppendOp(ctx, in.UnitID, in.ID+"/finish", store.FactBacklogRunFinished, "DA", evidence,
+		store.AppendCondition{AfterSeq: len(facts)})
+	if err != nil {
+		return store.BacklogRunExecution{}, err
+	}
+	var recorded store.BacklogRunResultRecord
+	err = json.Unmarshal(fact.Payload, &recorded)
+	return recorded.BacklogRunExecution, err
 }
 
 func (a *Activities) executeBacklogRun(ctx context.Context, in BacklogRunInput) (store.BacklogRunExecution, error) {
 	log := a.logOf(Input{Ledger: in.Ledger})
-	registry, err := log.Load(ctx, "units")
+	registry, _, err := log.RegistryFacts(ctx, "units")
 	if err != nil {
 		return store.BacklogRunExecution{}, err
 	}

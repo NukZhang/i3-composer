@@ -153,6 +153,8 @@ type BacklogRun struct {
 	Manual        map[string]BacklogRunManual    `json:"manual"`
 	Contract      *domain.BacklogRunContract     `json:"-"`
 	PreviewTarget string                         `json:"-"`
+	FinishedAt    string                         `json:"-"`
+	FinishedSeq   int                            `json:"-"`
 }
 
 type BacklogRunContractRecord struct {
@@ -286,6 +288,7 @@ func (run *BacklogRun) apply(fact Fact) error {
 			return nil
 		}
 		run.Result = &result.BacklogRunExecution
+		run.FinishedAt, run.FinishedSeq = fact.At, fact.Seq
 		run.Status = "failed"
 		if result.Error == "" && result.PreviewReady && result.PreviewTarget != "" && result.ImageDigest != "" {
 			run.Status, run.PreviewTarget = "passed", result.PreviewTarget

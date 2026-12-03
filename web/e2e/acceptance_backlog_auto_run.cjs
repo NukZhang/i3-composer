@@ -385,6 +385,56 @@ async function checkComparison(fixture, detail, runPath, ready, differing) {
   }
 }
 
+// 另一会话保持在通知中心，验证无需切回 Backlog 或手动刷新就能收到终态。
+async function openNotifications(page, base) {
+  const source = page.context();
+  const context = await source.browser().newContext({ storageState: await source.storageState(),
+    viewport: { width: 1440, height: 1024 } });
+  const notifications = await context.newPage();
+  notifications.setDefaultTimeout(browserTimeout);
+  await notifications.goto(base);
+  await notifications.locator('.sidebar .trow').filter({ hasText: '通知中心' }).click();
+  await notifications.getByRole('heading', { name: '通知中心', exact: true }).waitFor();
+  return notifications;
+}
+
+function receiptCard(page, id) {
+  return page.getByRole('article', { name: 'Backlog 执行回执 ' + id, exact: true });
+}
+
+async function readRunReceipt(page, id) {
+  const response = await page.request.get(new URL('/api/notifications', page.url()).href);
+  const { notifications } = await readJSON(response, 200);
+  const matches = notifications.filter(note => note.receipt?.runId === id);
+  assert.equal(matches.length, 1, '同一执行只有一条回执');
+  return matches[0];
+}
+
+async function verifyReceipt(page, ready, runPath, screenshot) {
+  const card = receiptCard(page, ready.id);
+  await card.getByText('待人工验证 1 项', { exact: true }).waitFor();
+  assert.equal(await card.getByText('业务验收完成', { exact: true }).count(), 0);
+  for (const value of [ready.id, ready.generationId, ready.workspace.digest, ready.result.commit,
+    ready.result.imageDigest, ready.result.containerId]) {
+    await card.getByText(value, { exact: true }).waitFor();
+  }
+  const { passed, failed, notRun, incomplete = 0 } = ready.testReport;
+  const testSummary = `通过 ${passed} · 失败 ${failed} · 未执行 ${notRun} · 未完成 ${incomplete}`;
+  await card.getByText(testSummary, { exact: true }).waitFor();
+  const preview = card.getByRole('link', { name: /打开交互预览/ });
+  assert.equal(await preview.getAttribute('href'), runPath + '/preview');
+  const note = await readRunReceipt(page, ready.id);
+  assert.equal(note.receipt.confirmationSeq, ready.confirmationSeq);
+  assert.equal(note.receipt.environment, ready.environment);
+  assert.deepEqual(note.receipt.tests, { passed, failed, notRun, incomplete });
+  assert.equal(note.receipt.previewURL, runPath + '/preview');
+  assert.deepEqual(note.receipt.manual, { total: 1, pending: 1, failed: 0 });
+  const response = await page.request.get(new URL(note.receipt.previewURL, page.url()).href);
+  assert.equal(response.status(), 200);
+  await screenshot(page, '16-receipt-pending.png');
+  return note;
+}
+
 async function testRun(fixture) {
   const { page, panel, request, role, open, openGeneration, facts, screenshot } = fixture;
   const confirmed = await confirmGeneration(fixture);
@@ -466,6 +516,8 @@ async function testRun(fixture) {
   const contractInput = detail.getByLabel('执行契约 JSON', { exact: true });
   await contractInput.fill(contractJSON);
   await capture(fixture, contractInput, '02-da-contract.png');
+  const notifications = await openNotifications(page, fixture.base);
+  assert.equal(await receiptCard(notifications, initial.id).count(), 0);
   const contractResponse = await postFromUI(page, runPath + '/contract',
     detail.getByRole('button', { name: '提交契约并继续', exact: true }));
   assert.deepEqual(contractResponse.request().postDataJSON(), contract);
@@ -475,6 +527,7 @@ async function testRun(fixture) {
 
   const { ready, manualCheck, link } = await verifyReady(fixture, confirmed, runPath, initial.id, 'test', { saveReportEvidence: true });
   await capture(fixture, detail.getByText(ready.result.imageDigest, { exact: true }), '03-test-ready.png');
+  const pendingReceipt = await verifyReceipt(notifications, ready, runPath, screenshot);
   const record = await exercisePreview(page, link, runPath, ready, screenshot);
   pass('DA 从 Backlog 补交契约，AC-001 实跑通过，容器预览现场登记返回 201');
   const livePreview = await request('GET', runPath + '/preview/status');
@@ -488,6 +541,17 @@ async function testRun(fixture) {
   await capture(fixture, manualCheck.getByText(manualFailed.evidence, { exact: true }), '05-manual-failed.png');
   const manualPassed = await recordManual(page, request, runPath, manualCheck, true, '复核：纸质凭证已补签，经办人签字清晰。');
   await detail.getByText('业务验收完成', { exact: true }).waitFor();
+  const completedCard = receiptCard(notifications, ready.id);
+  await completedCard.getByText('业务验收完成', { exact: true }).waitFor();
+  assert.equal(await completedCard.count(), 1);
+  const completedReceipt = await readRunReceipt(notifications, ready.id);
+  assert.equal(completedReceipt.id, pendingReceipt.id);
+  assert.equal(completedReceipt.at, pendingReceipt.at);
+  assert.deepEqual(completedReceipt.receipt.manual, { total: 1, pending: 0, failed: 0 });
+  await completedCard.getByRole('link', { name: '查看运行详情', exact: true }).click();
+  await runDetail(notifications, ready.id).getByText('业务验收完成', { exact: true }).waitFor();
+  await notifications.context().close();
+  pass('通知中心实时收到通过回执，人工结果更新沿用同一回执，详情与预览指向原执行');
   await capture(fixture, manualCheck.getByText(manualPassed.evidence, { exact: true }), '06-manual-passed.png');
   const comparison = await checkComparison(fixture, detail, runPath, ready, true);
   pass('原型换版后仍按锁定原件并排检查，自动与人工测试通过时仍列出可定位差异');
@@ -504,7 +568,7 @@ async function testRun(fixture) {
   assertFinishedFact(ledger, ready);
   saveFacts(request, 'test', {
     confirmed, plan, start, pinned, blockedGet, blockedPost, upload, staleSnapshot, oldPRD, rejected, retry,
-    queued, ready, record, manualFailed, manualPassed, comparison, replacementPrototype, livePreview, ledger,
+    queued, ready, record, manualFailed, manualPassed, comparison, replacementPrototype, livePreview, pendingReceipt, completedReceipt, ledger,
   });
   firstProjectRun = { runPath, requestId: start.requestId, record, ready };
   pass('AC-002 在页面先显示人工未通过，再显示人工通过，两次证据均可回放');
@@ -692,13 +756,14 @@ async function checkStoppedPreview(fixture, detail, runPath, ready) {
 }
 
 async function failingRun(fixture) {
-  const { page, panel, request, facts } = fixture;
+  const { page, panel, request, facts, screenshot } = fixture;
   const broken = structuredClone(contract);
   // 字段满足契约；Go 将这些字符编码为转义序列后，请求体超过服务的 1 MiB 上限。
   broken.spec.scenarios[0].input.reference = '<'.repeat(180_000);
   await uploadMarkdown(fixture, 'ad', 'expected-error.md', ['# 领料设计', '', '~~~backlog-run-contract',
     JSON.stringify(broken, null, 2), '~~~'].join('\n'));
   const { runsPath, confirmationSeq } = await confirmGeneration(fixture);
+  const notifications = await openNotifications(page, fixture.base);
   const initial = await request('POST', runsPath, { confirmationSeq, environment: 'test', excludedStoryIds: [], requestId: randomUUID() }, 202);
   assert.equal(initial.status, 'queued', JSON.stringify(initial.gaps));
   const runPath = runsPath + '/' + encodeURIComponent(initial.id);
@@ -733,7 +798,22 @@ async function failingRun(fixture) {
   await report.getByText('US-001', { exact: true }).waitFor();
   await report.getByText('第 ' + row.logLine + ' 行', { exact: true }).waitFor();
   await capture(fixture, report, '08-test-failed.png');
-  saveFacts(request, 'failed', { ready: failed, ledger: await facts() });
+  const card = receiptCard(notifications, failed.id);
+  await card.getByText('执行失败', { exact: true }).waitFor();
+  await card.locator('dd').getByText('自动测试', { exact: true }).waitFor();
+  assert.equal(await card.getByRole('link', { name: /打开交互预览/ }).count(), 0);
+  const receipt = await readRunReceipt(notifications, failed.id);
+  assert.equal(receipt.receipt.failureStage, '自动测试');
+  assert.equal(receipt.receipt.tests.failed, 1);
+  assert.equal(receipt.receipt.previewURL, undefined);
+  assert.deepEqual(await readRunReceipt(notifications, failed.id), receipt);
+  await screenshot(notifications, '16-receipt-failed.png');
+  await card.getByRole('link', { name: '查看并处理本轮失败', exact: true }).click();
+  await runDetail(notifications, failed.id).getByRole('region', { name: '自动测试报告' })
+    .getByText('AC-001', { exact: true }).waitFor();
+  await notifications.context().close();
+  saveFacts(request, 'failed', { ready: failed, receipt, ledger: await facts() });
+  pass('失败回执指出自动测试节点，重复读取只返回一条，处理入口定位失败执行');
   pass('真实接口测试失败时显示预期、实际诊断和日志行，并阻断提交与预览');
 }
 
@@ -833,4 +913,4 @@ async function main() {
   }
 }
 
-main().finally(() => console.log('SUMMARY ' + passed + '/' + (process.env.I3_PREVIEW_STOP_DIR ? 19 : 18) + ' passed'));
+main().finally(() => console.log('SUMMARY ' + passed + '/' + (process.env.I3_PREVIEW_STOP_DIR ? 21 : 20) + ' passed'));

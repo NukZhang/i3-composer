@@ -1,0 +1,104 @@
+{
+  "terminalFacts": {
+    "passed": {
+      "seq": 22,
+      "at": "2026-12-03T05:52:37Z",
+      "stage": "ready"
+    },
+    "failed": {
+      "seq": 20,
+      "at": "2026-12-03T05:52:49Z",
+      "stage": "tests"
+    }
+  },
+  "pendingReceipt": {
+    "id": "backlog/pc46b/auto-run-test-i16e/backlog_run_51069d7fdec63e8827551a1cbe10d162",
+    "at": "2026-12-03T05:52:37Z",
+    "type": "backlog.run.finished",
+    "text": "领料验收 PBC · Backlog 自动执行通过",
+    "unit": "auto-run-test-i16e",
+    "href": "/?backlogGeneration=backlog_auto_run_test_i16e_6_57de1cf38fa5296eeee0ed08&backlogProject=pc46b&backlogRun=backlog_run_51069d7fdec63e8827551a1cbe10d162&backlogUnit=auto-run-test-i16e",
+    "receipt": {
+      "runId": "backlog_run_51069d7fdec63e8827551a1cbe10d162",
+      "status": "passed",
+      "generationId": "backlog_auto_run_test_i16e_6_57de1cf38fa5296eeee0ed08",
+      "confirmationSeq": 13,
+      "workspaceDigest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18",
+      "commit": "sha256:54c9e851f78a7a463b10d7fce90d23e8d5e6d41c1d3131d1ef6e6c67e958bf17",
+      "imageDigest": "sha256:812cd55ebc23f1cdcf9c09b5a2de417a4c6d072d4365da74452b0f396399d8f1",
+      "environment": "test",
+      "containerId": "7d8de6d803b009bbb15a4547b6cbe713bbcb6a5a60256afba9a4f1c3aa05b8e5",
+      "previewURL": "/api/projects/pc46b/units/auto-run-test-i16e/backlog-generations/backlog_auto_run_test_i16e_6_57de1cf38fa5296eeee0ed08/runs/backlog_run_51069d7fdec63e8827551a1cbe10d162/preview",
+      "tests": {
+        "passed": 2,
+        "failed": 0,
+        "notRun": 0,
+        "incomplete": 0
+      },
+      "manual": {
+        "total": 1,
+        "pending": 1,
+        "failed": 0
+      }
+    }
+  },
+  "completedReceipt": {
+    "id": "backlog/pc46b/auto-run-test-i16e/backlog_run_51069d7fdec63e8827551a1cbe10d162",
+    "at": "2026-12-03T05:52:37Z",
+    "type": "backlog.run.finished",
+    "text": "领料验收 PBC · Backlog 自动执行通过",
+    "unit": "auto-run-test-i16e",
+    "href": "/?backlogGeneration=backlog_auto_run_test_i16e_6_57de1cf38fa5296eeee0ed08&backlogProject=pc46b&backlogRun=backlog_run_51069d7fdec63e8827551a1cbe10d162&backlogUnit=auto-run-test-i16e",
+    "receipt": {
+      "runId": "backlog_run_51069d7fdec63e8827551a1cbe10d162",
+      "status": "passed",
+      "generationId": "backlog_auto_run_test_i16e_6_57de1cf38fa5296eeee0ed08",
+      "confirmationSeq": 13,
+      "workspaceDigest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18",
+      "commit": "sha256:54c9e851f78a7a463b10d7fce90d23e8d5e6d41c1d3131d1ef6e6c67e958bf17",
+      "imageDigest": "sha256:812cd55ebc23f1cdcf9c09b5a2de417a4c6d072d4365da74452b0f396399d8f1",
+      "environment": "test",
+      "containerId": "7d8de6d803b009bbb15a4547b6cbe713bbcb6a5a60256afba9a4f1c3aa05b8e5",
+      "previewURL": "/api/projects/pc46b/units/auto-run-test-i16e/backlog-generations/backlog_auto_run_test_i16e_6_57de1cf38fa5296eeee0ed08/runs/backlog_run_51069d7fdec63e8827551a1cbe10d162/preview",
+      "tests": {
+        "passed": 2,
+        "failed": 0,
+        "notRun": 0,
+        "incomplete": 0
+      },
+      "manual": {
+        "total": 1,
+        "pending": 0,
+        "failed": 0
+      }
+    }
+  },
+  "failedReceipt": {
+    "id": "backlog/p9044/auto-run-fail-i16e/backlog_run_e3669204d840f81dba3adbfa330d8f57",
+    "at": "2026-12-03T05:52:49Z",
+    "type": "backlog.run.finished",
+    "text": "领料验收 PBC · Backlog 自动执行失败",
+    "unit": "auto-run-fail-i16e",
+    "href": "/?backlogGeneration=backlog_auto_run_fail_i16e_7_b7e073fef140df53acc0c9f4&backlogProject=p9044&backlogRun=backlog_run_e3669204d840f81dba3adbfa330d8f57&backlogUnit=auto-run-fail-i16e",
+    "receipt": {
+      "runId": "backlog_run_e3669204d840f81dba3adbfa330d8f57",
+      "status": "failed",
+      "generationId": "backlog_auto_run_fail_i16e_7_b7e073fef140df53acc0c9f4",
+      "confirmationSeq": 14,
+      "workspaceDigest": "sha256:d5ed508de5d8a82723dbbc10ff13464b7cb82f2fb776c7f380582cbb62343c27",
+      "environment": "test",
+      "tests": {
+        "passed": 1,
+        "failed": 1,
+        "notRun": 0,
+        "incomplete": 0
+      },
+      "manual": {
+        "total": 1,
+        "pending": 1,
+        "failed": 0
+      },
+      "failureStage": "自动测试"
+    }
+  }
+}

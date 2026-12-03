@@ -142,6 +142,7 @@ func RegisterAs(r *workflow.Registry, a *Activities, name string) error {
 		{actBacklogTrackedPlan, activity(a.trackedBacklogPlan)},
 		{actBacklogTrackedChecks, activity(a.trackedBacklogChecks)},
 		{actBacklogRun, activity(a.executeBacklogRun)},
+		{actBacklogRunFailure, activity(a.RecordBacklogRunFailure)},
 		{ActGenArtifacts, activity(a.GenArtifacts)},
 		{ActConverge, activity(a.Converge)},
 		{ActCommit, activity(a.Commit)},
