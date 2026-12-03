@@ -66,6 +66,37 @@ func (p *Pipeline) CheckBacklogSource(ctx context.Context, runID string, files m
 	return steps
 }
 
+// BuildBacklogSource 使用与源码检查相同的受控工具链构建待运行二进制。
+func (p *Pipeline) BuildBacklogSource(ctx context.Context, runID string, files map[string]string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if p.Store == nil {
+		return "", errors.New("未配置 Backlog 二进制制品仓库")
+	}
+	source, err := prepareBacklogSource(runID, files)
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(source.temp)
+	binary, err := source.compileService(ctx)
+	if err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(binary)
+	if err != nil {
+		return "", fmt.Errorf("读取 Backlog 二进制：%w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	digest, _, err := p.Store.Put(data)
+	if err != nil {
+		return "", fmt.Errorf("保存 Backlog 二进制：%w", err)
+	}
+	return digest, nil
+}
+
 type localBacklogSource struct {
 	temp string
 	dir  string
@@ -95,12 +126,42 @@ func prepareBacklogSource(runID string, files map[string]string) (localBacklogSo
 		return localBacklogSource{}, fmt.Errorf("写入 Backlog 源码：%w", err)
 	}
 
-	// 模板仅依赖标准库。禁用宿主工作区、模块缓存与工具链下载，重试不依赖机器上的模块状态。
-	env := append(os.Environ(),
+	home := filepath.Join(temp, "home")
+	tmp := filepath.Join(temp, "tmp")
+	modcache := filepath.Join(temp, "modcache")
+	for _, path := range []string{home, tmp, modcache} {
+		if err := os.Mkdir(path, 0o700); err != nil {
+			_ = os.RemoveAll(temp)
+			return localBacklogSource{}, fmt.Errorf("建立 Backlog Go 隔离目录：%w", err)
+		}
+	}
+
+	// 只继承 Go 工具链位置和编译目标。生成模块只用标准库，身份、用户配置和模块缓存留在本轮目录。
+	env := []string{
 		"GOENV=off", "GOFLAGS=", "GO111MODULE=on", "GOWORK=off",
 		"GOTOOLCHAIN=local", "GOPROXY=off", "GONOPROXY=none", "GOSUMDB=off", "GOVCS=*:off",
-		"GOMODCACHE="+filepath.Join(temp, "modcache"), "GOCACHEPROG=", "CGO_ENABLED=0",
-	)
+		"HOME=" + home, "USERPROFILE=" + home,
+		"TMPDIR=" + tmp, "TMP=" + tmp, "TEMP=" + tmp, "GOTMPDIR=" + tmp,
+		"GOMODCACHE=" + modcache, "CGO_ENABLED=0",
+	}
+	for _, key := range []string{
+		"PATH", "GOROOT", "GOOS", "GOARCH", "GOEXPERIMENT",
+		"GO386", "GOAMD64", "GOARM", "GOARM64", "GOMIPS", "GOMIPS64", "GOPPC64", "GORISCV64", "GOWASM",
+	} {
+		if value, ok := os.LookupEnv(key); ok {
+			env = append(env, key+"="+value)
+		}
+	}
+	// 保留部署配置的 Go 构建缓存或工具链的默认缓存位置，避免每个阶段重编标准库。
+	cache := os.Getenv("GOCACHE")
+	if cache == "" {
+		if root, err := os.UserCacheDir(); err == nil && filepath.IsAbs(root) {
+			cache = filepath.Join(root, "go-build")
+		} else {
+			cache = filepath.Join(temp, "buildcache")
+		}
+	}
+	env = append(env, "GOCACHE="+cache)
 	return localBacklogSource{temp: temp, dir: dir, env: env}, nil
 }
 
@@ -120,24 +181,27 @@ func (source localBacklogSource) check(ctx context.Context, compile bool) ([]sto
 		return steps, nil
 	}
 	step = store.BacklogSourceCheck{Command: "build"}
-	err := source.compileService(ctx)
+	_, err := source.compileService(ctx)
 	if err != nil {
 		step.Error = err.Error()
 	}
 	return append(steps, step), err
 }
 
-func (source localBacklogSource) compileService(ctx context.Context) error {
+func (source localBacklogSource) compileService(ctx context.Context) (string, error) {
 	entry := "./" + filepath.ToSlash(filepath.Dir(domain.GoServiceEntry))
 	name, err := runBacklogSourceCheck(ctx, source.dir, source.env, "list", "-mod=readonly", "-f", "{{.Name}}", entry)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if strings.TrimSpace(name) != "main" {
-		return fmt.Errorf("服务入口 %s 必须是 main 包", domain.GoServiceEntry)
+		return "", fmt.Errorf("服务入口 %s 必须是 main 包", domain.GoServiceEntry)
 	}
-	_, err = runBacklogSourceCheck(ctx, source.dir, source.env, "build", "-mod=readonly", "-o", filepath.Join(source.temp, "service"), entry)
-	return err
+	binary := filepath.Join(source.temp, "service")
+	if _, err := runBacklogSourceCheck(ctx, source.dir, source.env, "build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-o", binary, entry); err != nil {
+		return "", err
+	}
+	return binary, nil
 }
 
 func (source localBacklogSource) checkDependencies(ctx context.Context) error {

@@ -28,6 +28,8 @@ type Deps struct {
 	TestBacklogSource     func(context.Context, string, map[string]string) (store.BacklogTestReport, error)
 	BacklogSources        func(context.Context, *store.Store, store.BacklogGenerationRequest) ([]domain.BacklogSource, error)
 	CheckAndCommitBacklog func(context.Context, string, map[string]string) (string, error)
+	BuildBacklogSource    func(context.Context, string, map[string]string) (string, error)
+	ResumeBacklogImage    func(context.Context, string, string) (string, BacklogRunImage, error)
 	StartBacklogImage     func(context.Context, string, string, string) (BacklogRunImage, error)
 	Coding                CodingExecutor
 	Pub                   Pub

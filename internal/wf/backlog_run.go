@@ -121,7 +121,7 @@ func (a *Activities) runBacklogProject(ctx context.Context, run store.BacklogRun
 		result.Stage = "check"
 		return fail(fmt.Errorf("代码工作区未通过依赖、静态检查或编译，请查看检查报告"))
 	}
-	if a.D.Exec == nil || a.D.CheckAndCommitBacklog == nil || a.D.StartBacklogImage == nil {
+	if a.D.BuildBacklogSource == nil || a.D.CheckAndCommitBacklog == nil || a.D.ResumeBacklogImage == nil || a.D.StartBacklogImage == nil {
 		return fail(fmt.Errorf("判不了：Backlog 工程执行器或镜像运行器未接入"))
 	}
 	for _, test := range tests.Cases {
@@ -138,19 +138,32 @@ func (a *Activities) runBacklogProject(ctx context.Context, run store.BacklogRun
 	if err != nil {
 		return fail(err)
 	}
-	result.Stage = "build"
-	build, err := a.D.Exec.Build(ctx, run.UnitID, run.ID, domain.KindPBC, files)
-	if err != nil {
-		return fail(err)
-	}
-	if !build.Binary || build.Digest == "" {
-		return fail(fmt.Errorf("构建未产生可运行制品"))
-	}
-	result.BinaryDigest = build.Digest
+	// 旧活动可能已经启动容器，但还没有写入终态。先核对原制品，再决定是否需要编译。
 	result.Stage = "runtime"
-	image, err := a.D.StartBacklogImage(ctx, run.ID, run.Environment, build.Digest)
+	var image BacklogRunImage
+	result.BinaryDigest, image, err = a.D.ResumeBacklogImage(ctx, run.ID, run.Environment)
 	if err != nil {
 		return fail(err)
+	}
+	if result.BinaryDigest == "" {
+		result.Stage = "build"
+		result.BinaryDigest, err = a.D.BuildBacklogSource(ctx, run.ID, files)
+		if err != nil {
+			return fail(err)
+		}
+		if result.BinaryDigest == "" {
+			return fail(fmt.Errorf("构建未产生可运行制品"))
+		}
+		result.Stage = "runtime"
+		image, err = a.D.StartBacklogImage(ctx, run.ID, run.Environment, result.BinaryDigest)
+		if err != nil {
+			// 上一活动的创建请求可能在本轮编译途中才生效。仍需完整核验命中的原容器。
+			digest, recovered, resumeErr := a.D.ResumeBacklogImage(ctx, run.ID, run.Environment)
+			if resumeErr != nil || digest == "" {
+				return fail(errors.Join(err, resumeErr))
+			}
+			result.BinaryDigest, image = digest, recovered
+		}
 	}
 	if image.ImageDigest == "" || image.ContainerID == "" || image.PreviewTarget == "" {
 		return fail(fmt.Errorf("缺少镜像、启动容器或预览检查证据"))

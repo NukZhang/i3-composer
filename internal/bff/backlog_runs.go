@@ -98,14 +98,17 @@ func (s *Server) startBacklogRun(w http.ResponseWriter, r *http.Request, c reqCt
 	if err != nil {
 		return err
 	}
-	if found, err := knownRun(runs); found {
-		return err
-	}
-	for _, run := range runs {
-		if run.GenerationID == job.ID && run.ConfirmationSeq == plan.ConfirmationSeq &&
-			(run.Status == "queued" || run.Status == "running" || run.Status == "clarification") {
-			return backlogRunConflict(w, "此确认版本已有未结束的执行 "+run.ID+"，请查看原执行详情")
+	checkReservation := func(runs []store.BacklogRun) (bool, error) {
+		if found, err := knownRun(runs); found {
+			return true, err
 		}
+		if active := blockingBacklogRun(runs, job.ID, plan.ConfirmationSeq); active != nil {
+			return true, backlogRunAlreadyActive(w, *active)
+		}
+		return false, nil
+	}
+	if handled, err := checkReservation(runs); handled {
+		return err
 	}
 	request := store.BacklogRunRequest{
 		ID: id, GenerationID: job.ID, ProjectID: scope.unit.Proj, UnitID: scope.unit.ID, RegistrySeq: scope.unit.RegistrySeq,
@@ -140,6 +143,19 @@ func (s *Server) startBacklogRun(w http.ResponseWriter, r *http.Request, c reqCt
 	}
 	fact, err := s.Log.Append(r.Context(), scope.unit.ID, store.FactBacklogRunRequested, c.Role.String(), reserve, cond)
 	if err != nil {
+		// 并发请求或丢失的回执可能已完成预约。只回读经过登记账本确认的结果。
+		if errors.Is(err, store.ErrSnapshotChanged) || errors.Is(err, store.ErrAppendBusy) || errors.Is(err, store.ErrGuardCommitUnknown) {
+			recent, loadErr := s.backlogRunsForRequest(r)
+			if loadErr != nil {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+					"error": "暂时无法核对执行预约，请使用原请求标识重试", "retryable": true,
+				})
+				return nil
+			}
+			if handled, replayErr := checkReservation(recent); handled {
+				return replayErr
+			}
+		}
 		return writeBacklogRunWriteError(w, err)
 	}
 	status := "clarification"
@@ -150,6 +166,31 @@ func (s *Server) startBacklogRun(w http.ResponseWriter, r *http.Request, c reqCt
 		BacklogRunRequest: request, Status: status, Gaps: gaps, At: fact.At, By: fact.Actor,
 		Manual: map[string]store.BacklogRunManual{},
 	})
+}
+
+// 同一 PBC 的排队和执行跨确认版本互斥。待澄清尚未占用执行器，只防止同一确认版本重复预约。
+func blockingBacklogRun(runs []store.BacklogRun, generationID string, confirmationSeq int) *store.BacklogRun {
+	var clarification *store.BacklogRun
+	for i := range runs {
+		run := &runs[i]
+		switch run.Status {
+		case "queued", "running":
+			return run
+		case "clarification":
+			if clarification == nil && generationID != "" && run.GenerationID == generationID && run.ConfirmationSeq == confirmationSeq {
+				clarification = run
+			}
+		}
+	}
+	return clarification
+}
+
+func backlogRunAlreadyActive(w http.ResponseWriter, run store.BacklogRun) error {
+	writeJSON(w, http.StatusConflict, map[string]any{
+		"error": "此 PBC 已有未结束的执行 " + run.ID + "，请查看原执行详情",
+		"runId": run.ID, "generationId": run.GenerationID, "confirmationSeq": run.ConfirmationSeq,
+	})
+	return nil
 }
 
 func (s *Server) dispatchBacklogRun(w http.ResponseWriter, r *http.Request, run store.BacklogRun) error {
@@ -182,15 +223,19 @@ func (s *Server) retryBacklogRunDispatch(w http.ResponseWriter, r *http.Request,
 	return s.dispatchBacklogRun(w, r, *run)
 }
 
+func (s *Server) backlogRunsForRequest(r *http.Request) ([]store.BacklogRun, error) {
+	scope, err := s.loadBacklogScope(r)
+	if err != nil {
+		return nil, err
+	}
+	return scope.runs()
+}
+
 func (s *Server) listBacklogRuns(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	if err := Require(c.Role, ActView); err != nil {
 		return err
 	}
-	scope, err := s.loadBacklogScope(r)
-	if err != nil {
-		return err
-	}
-	runs, err := scope.runs()
+	runs, err := s.backlogRunsForRequest(r)
 	if err != nil {
 		return err
 	}
@@ -359,6 +404,13 @@ func (s *Server) confirmBacklogRunContract(w http.ResponseWriter, r *http.Reques
 	if run.Status != "clarification" {
 		return backlogRunConflict(w, "当前执行的契约已经固定")
 	}
+	runs, err := scope.runs()
+	if err != nil {
+		return err
+	}
+	if active := blockingBacklogRun(runs, "", 0); active != nil {
+		return backlogRunAlreadyActive(w, *active)
+	}
 	draft, err := pinnedRunDraft(scope, *run)
 	if err != nil {
 		return err
@@ -368,8 +420,12 @@ func (s *Server) confirmBacklogRunContract(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "契约还有待补齐的字段", "gaps": gaps})
 		return nil
 	}
-	_, err = s.Log.AppendOp(r.Context(), run.UnitID, run.ID+"/contract", store.FactBacklogRunContract, c.Role.String(),
-		store.BacklogRunContractRecord{ID: run.ID, Contract: contract}, store.AppendCondition{AfterSeq: len(scope.unitFacts)})
+	// 新预约的凭据可能在两次读取之间落链。两本账的游标都一致才允许契约进入排队。
+	_, err = s.Log.Append(r.Context(), run.UnitID, store.FactBacklogRunAdmitted, c.Role.String(),
+		store.BacklogRunContractRecord{ID: run.ID, Contract: contract}, store.AppendCondition{
+			AfterSeq: len(scope.unitFacts),
+			Guard:    &store.AppendGuard{Ledger: unitsLog, AfterSeq: len(scope.registryFacts), ProofType: store.FactBacklogRunGuard},
+		})
 	if err != nil {
 		return writeBacklogRunWriteError(w, err)
 	}

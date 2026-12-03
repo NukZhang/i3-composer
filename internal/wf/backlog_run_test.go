@@ -1,6 +1,7 @@
 package wf
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -44,6 +45,88 @@ func TestBacklogCheckFailureStopsBeforeTestsAndCommit(t *testing.T) {
 		if got.Stage != "check" || got.Error == "" || got.Commit != "" || got.PreviewReady || len(got.PassedTestIDs) != 0 {
 			t.Fatalf("检查失败或证据不完整时应停在检查阶段：%+v", got)
 		}
+	}
+}
+
+func TestBacklogRuntimeRecoveryRunsBeforeBuild(t *testing.T) {
+	run := store.BacklogRun{BacklogRunRequest: store.BacklogRunRequest{
+		ID: "run-1", Environment: "dev", AutomaticTestIDs: []string{"AC-001"},
+	}}
+	checks := store.BacklogSourceReport{Steps: []store.BacklogSourceCheck{
+		{Command: "list"}, {Command: "vet"}, {Command: "build"},
+	}}
+	tests := store.BacklogTestReport{
+		ExecutedAt: "now", TestCodeDigest: "tests", LogDigest: "log", Passed: 1,
+		Cases: []store.BacklogTestCase{{TestID: "AC-001", Status: "passed"}},
+	}
+	wantImage := BacklogRunImage{ImageDigest: "image", ContainerID: "container", PreviewTarget: "preview"}
+	invalid := errors.New("旧容器证据不符")
+	startConflict := errors.New("启动时容器名称已被同轮占用")
+	for _, tc := range []struct {
+		name, previous, late, wantDigest string
+		resumeErr, startErr, lateErr     error
+	}{
+		{name: "existing container", previous: "old-binary", wantDigest: "old-binary"},
+		{name: "no container", wantDigest: "new-binary"},
+		{name: "invalid previous evidence", resumeErr: invalid},
+		{name: "old activity completes create during build", startErr: startConflict, late: "old-binary", wantDigest: "old-binary"},
+		{name: "conflict without a recoverable container", startErr: startConflict},
+		{name: "late invalid evidence", startErr: startConflict, lateErr: invalid},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			started := false
+			activities := &Activities{D: Deps{
+				CheckAndCommitBacklog: func(context.Context, string, map[string]string) (string, error) {
+					return "commit", nil
+				},
+				ResumeBacklogImage: func(_ context.Context, id, env string) (string, BacklogRunImage, error) {
+					if id != run.ID || env != run.Environment {
+						t.Fatalf("恢复范围 = %q/%q", id, env)
+					}
+					if started {
+						if tc.late != "" {
+							return tc.late, wantImage, nil
+						}
+						return "", BacklogRunImage{}, tc.lateErr
+					}
+					if tc.previous != "" {
+						return tc.previous, wantImage, nil
+					}
+					return "", BacklogRunImage{}, tc.resumeErr
+				},
+				BuildBacklogSource: func(context.Context, string, map[string]string) (string, error) {
+					if tc.previous != "" || tc.resumeErr != nil {
+						t.Fatal("已有容器或证据异常时不应编译")
+					}
+					return "new-binary", nil
+				},
+				StartBacklogImage: func(_ context.Context, _, _, digest string) (BacklogRunImage, error) {
+					started = true
+					if digest != "new-binary" {
+						t.Fatalf("新容器二进制 = %q", digest)
+					}
+					return wantImage, tc.startErr
+				},
+			}}
+			got := activities.runBacklogProject(t.Context(), run, nil, checks, tests)
+			if tc.resumeErr != nil {
+				if got.Error != tc.resumeErr.Error() || got.Stage != "runtime" || got.PreviewReady || started {
+					t.Fatalf("恢复证据异常没有阻断：%+v", got)
+				}
+				return
+			}
+			if tc.startErr != nil && tc.late == "" {
+				if got.Error == "" || got.PreviewReady || got.Stage != "runtime" {
+					t.Fatalf("启动失败且无可靠容器时应保持失败：%+v", got)
+				}
+				return
+			}
+			if started != (tc.previous == "") || got.BinaryDigest != tc.wantDigest || got.Error != "" ||
+				got.ImageDigest != wantImage.ImageDigest || got.ContainerID != wantImage.ContainerID ||
+				got.PreviewTarget != wantImage.PreviewTarget || !got.PreviewReady {
+				t.Fatalf("运行结果与锁定制品不符：%+v", got)
+			}
+		})
 	}
 }
 

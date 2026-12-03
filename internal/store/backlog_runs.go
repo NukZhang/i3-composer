@@ -12,6 +12,7 @@ const (
 	FactBacklogRunRequested = "backlog.run.requested"
 	FactBacklogRunGuard     = "backlog.run.guard"
 	FactBacklogRunContract  = "backlog.run.contract.confirmed"
+	FactBacklogRunAdmitted  = "backlog.run.contract.admitted"
 	FactBacklogRunStarted   = "backlog.run.started"
 	FactBacklogRunWorkspace = "backlog.run.workspace.generated"
 	FactBacklogSourceCheck  = "backlog.run.source.checked"
@@ -198,6 +199,11 @@ func ProjectBacklogRuns(project, unit, registryLog string, registryFacts, facts 
 			continue
 		}
 		switch fact.Type {
+		case FactBacklogRunAdmitted:
+			// 新的契约确认也参与跨账本 CAS。任何半提交都不能占用执行器。
+			if !hasBacklogGuard(guards, fact) {
+				continue
+			}
 		case FactBacklogRunContract, FactBacklogRunStarted, FactBacklogRunWorkspace, FactBacklogSourceCheck, FactBacklogTestReport, FactBacklogRunFinished, FactBacklogRunManual:
 		default:
 			continue
@@ -222,7 +228,7 @@ func ProjectBacklogRuns(project, unit, registryLog string, registryFacts, facts 
 
 func (run *BacklogRun) apply(fact Fact) error {
 	switch fact.Type {
-	case FactBacklogRunContract:
+	case FactBacklogRunContract, FactBacklogRunAdmitted:
 		if run.Status != "clarification" {
 			return nil
 		}

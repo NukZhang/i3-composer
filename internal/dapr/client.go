@@ -255,8 +255,7 @@ func (c *Client) appConnectionOnce(ctx context.Context) (AppConnection, error) {
 	return m.AppConnectionProperties, nil
 }
 
-// StartWorkflow 启动一个 workflow 实例。instanceID 相同时 Dapr 返回 409，
-// 这正是「同一 backlog 不许并发跑」的锁：调用方据此判定重复发起。
+// StartWorkflow 启动 workflow 实例，并把 Dapr 的实例冲突统一为 ErrConflict。
 func (c *Client) StartWorkflow(ctx context.Context, component, workflow, instanceID string, input any) error {
 	u := fmt.Sprintf("%s/v1.0/workflows/%s/%s/start?instanceID=%s",
 		c.base, url.PathEscape(component), url.PathEscape(workflow), url.QueryEscape(instanceID))
@@ -275,13 +274,31 @@ func (c *Client) StartWorkflow(ctx context.Context, component, workflow, instanc
 	}
 	defer resp.Body.Close()
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode == http.StatusConflict {
+	if resp.StatusCode == http.StatusConflict ||
+		(resp.StatusCode == http.StatusInternalServerError && workflowAlreadyExists(respBody, instanceID)) {
 		return ErrConflict
 	}
 	if resp.StatusCode >= 300 {
 		return fmt.Errorf("dapr start workflow %s: %d %s", instanceID, resp.StatusCode, respBody)
 	}
 	return nil
+}
+
+// 一些 sidecar 把 gRPC AlreadyExists 包装为 HTTP 500。只识别本次实例，保留其他启动错误。
+func workflowAlreadyExists(body []byte, instanceID string) bool {
+	var response struct {
+		ErrorCode string `json:"errorCode"`
+		Message   string `json:"message"`
+	}
+	if json.Unmarshal(body, &response) != nil || response.ErrorCode != "ERR_START_WORKFLOW" {
+		return false
+	}
+	_, rpc, ok := strings.Cut(response.Message, "rpc error: code = ")
+	if !ok {
+		return false
+	}
+	code, detail, ok := strings.Cut(rpc, " desc = ")
+	return ok && code == "AlreadyExists" && detail == "an active workflow with ID '"+instanceID+"' already exists"
 }
 
 // RaiseEvent 把人的决定送回挂起的 workflow。

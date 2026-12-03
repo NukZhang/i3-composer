@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"debug/buildinfo"
 	"debug/elf"
 	"encoding/json"
@@ -66,23 +67,10 @@ var (
 // 将工作台接入该网络并设置 BACKLOG_RUN_DOCKER_NETWORK 为其精确名称；此模式不
 // 发布主机端口。PreviewURL 只在对应的受信任范围内可达，由工作台提供浏览器入口。
 func (p *Pipeline) StartBacklogImage(ctx context.Context, runKey, env, binaryDigest string) (BacklogImageRun, error) {
-	if env != "dev" && env != "test" {
-		return BacklogImageRun{}, fmt.Errorf("Backlog Docker 环境仅支持 dev/test")
+	if err := validateBacklogDockerScope(runKey, env); err != nil {
+		return BacklogImageRun{}, err
 	}
-	if !backlogRunKeyPattern.MatchString(runKey) {
-		return BacklogImageRun{}, fmt.Errorf("Backlog Docker runKey 格式非法")
-	}
-	if !backlogSHA256.MatchString(binaryDigest) {
-		return BacklogImageRun{}, fmt.Errorf("Backlog Docker binary digest 格式非法")
-	}
-	if p.Store == nil {
-		return BacklogImageRun{}, fmt.Errorf("Backlog Docker 缺少二进制产物仓库")
-	}
-	binary, err := p.Store.Get(binaryDigest)
-	if err != nil {
-		return BacklogImageRun{}, fmt.Errorf("读取 Backlog Docker 二进制：%w", err)
-	}
-	arch, err := backlogBinaryArch(binary)
+	binary, arch, err := p.readBacklogBinary(binaryDigest)
 	if err != nil {
 		return BacklogImageRun{}, err
 	}
@@ -96,6 +84,69 @@ func (p *Pipeline) StartBacklogImage(ctx context.Context, runKey, env, binaryDig
 	defer run.engine.client.CloseIdleConnections()
 	run.arch = arch
 	return run.start(ctx, binary)
+}
+
+// ResumeBacklogImage 恢复终态落账前已创建的原容器。只有按运行名称查询返回 404 才允许重新编译。
+func (p *Pipeline) ResumeBacklogImage(ctx context.Context, runKey, env string) (string, BacklogImageRun, error) {
+	if err := validateBacklogDockerScope(runKey, env); err != nil {
+		return "", BacklogImageRun{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	run, err := backlogDockerRunFor(ctx, runKey, env, "")
+	if err != nil {
+		return "", BacklogImageRun{}, err
+	}
+	defer run.engine.client.CloseIdleConnections()
+	current, err := run.inspectContainer(ctx, run.name)
+	if backlogDockerStatus(err, http.StatusNotFound) {
+		return "", BacklogImageRun{}, nil
+	}
+	if err != nil {
+		return "", BacklogImageRun{}, err
+	}
+	digest := current.Config.Labels[backlogBinaryLabel]
+	binary, arch, err := p.readBacklogBinary(digest)
+	if err != nil {
+		return "", BacklogImageRun{}, err
+	}
+	run.labels[backlogBinaryLabel], run.arch = digest, arch
+	if err := run.checkContainerImage(ctx, current); err != nil {
+		return "", BacklogImageRun{}, err
+	}
+	if err := run.checkContainerBinary(ctx, current.ID, digest, int64(len(binary))); err != nil {
+		return "", BacklogImageRun{}, err
+	}
+	image, err := run.startAndProbe(ctx, current.ID, current.Image)
+	if err != nil {
+		return "", BacklogImageRun{}, err
+	}
+	return digest, image, nil
+}
+
+func validateBacklogDockerScope(runKey, env string) error {
+	if env != "dev" && env != "test" {
+		return fmt.Errorf("Backlog Docker 环境仅支持 dev/test")
+	}
+	if !backlogRunKeyPattern.MatchString(runKey) {
+		return fmt.Errorf("Backlog Docker runKey 格式非法")
+	}
+	return nil
+}
+
+func (p *Pipeline) readBacklogBinary(digest string) ([]byte, string, error) {
+	if !backlogSHA256.MatchString(digest) {
+		return nil, "", fmt.Errorf("Backlog Docker binary digest 格式非法")
+	}
+	if p.Store == nil {
+		return nil, "", fmt.Errorf("Backlog Docker 缺少二进制产物仓库")
+	}
+	binary, err := p.Store.Get(digest)
+	if err != nil {
+		return nil, "", fmt.Errorf("读取 Backlog Docker 二进制：%w", err)
+	}
+	arch, err := backlogBinaryArch(binary)
+	return binary, arch, err
 }
 
 func backlogDockerRunFor(ctx context.Context, runKey, env, binaryDigest string) (backlogDockerRun, error) {
@@ -124,8 +175,9 @@ func backlogDockerRunFor(ctx context.Context, runKey, env, binaryDigest string) 
 	}
 	owner := strings.TrimPrefix(artifacts.DigestOf([]byte(env+"\x00"+runKey)), "sha256:")
 	name := "i3-backlog-" + env + "-" + owner
-	labels := map[string]string{
-		backlogOwnerLabel: owner, backlogEnvLabel: env, backlogBinaryLabel: binaryDigest,
+	labels := map[string]string{backlogOwnerLabel: owner, backlogEnvLabel: env}
+	if binaryDigest != "" {
+		labels[backlogBinaryLabel] = binaryDigest
 	}
 	return backlogDockerRun{engine: engine, name: name, labels: labels, network: network}, nil
 }
@@ -523,14 +575,44 @@ func (r backlogDockerRun) inspectContainer(ctx context.Context, ref string) (bac
 }
 
 func (r backlogDockerRun) reconcile(ctx context.Context, current backlogContainer) (BacklogImageRun, error) {
-	image, err := r.inspectImage(ctx, current.Image)
-	if err != nil {
+	if err := r.checkContainerImage(ctx, current); err != nil {
 		return BacklogImageRun{}, err
 	}
-	if image.ID != current.Image || !r.matchesImage(image) || image.Config.Labels[backlogBuildLabel] == "" {
-		return BacklogImageRun{}, fmt.Errorf("现有 Backlog Docker 容器的镜像与锁定内容不符")
+	return r.startAndProbe(ctx, current.ID, current.Image)
+}
+
+func (r backlogDockerRun) checkContainerImage(ctx context.Context, current backlogContainer) error {
+	image, err := r.inspectImage(ctx, current.Image)
+	if err != nil {
+		return err
 	}
-	return r.startAndProbe(ctx, current.ID, image.ID)
+	if image.ID != current.Image || !r.matchesImage(image) || image.Config.Labels[backlogBuildLabel] == "" {
+		return fmt.Errorf("现有 Backlog Docker 容器的镜像与锁定内容不符")
+	}
+	return nil
+}
+
+// 旧活动的摘要来自容器证据。按完整 ID 只读固定的 /service，验证实际字节与内容制品一致。
+func (r backlogDockerRun) checkContainerBinary(ctx context.Context, id, digest string, size int64) error {
+	res, err := r.engine.request(ctx, http.MethodGet, "/containers/"+id+"/archive?path=%2Fservice", "", nil)
+	if err != nil {
+		return fmt.Errorf("读取原 Backlog 容器二进制：%w", err)
+	}
+	defer res.Body.Close()
+	archive := tar.NewReader(io.LimitReader(res.Body, size+backlogEngineLimit))
+	entry, err := archive.Next()
+	if err != nil || strings.TrimPrefix(entry.Name, "./") != "service" || entry.Typeflag != tar.TypeReg ||
+		entry.Mode&0o111 == 0 || entry.Size != size {
+		return fmt.Errorf("原 Backlog 容器缺少完整的服务二进制")
+	}
+	hash := sha256.New()
+	if _, err := io.Copy(hash, archive); err != nil {
+		return fmt.Errorf("校验原 Backlog 容器二进制：%w", err)
+	}
+	if _, err := archive.Next(); err != io.EOF || fmt.Sprintf("sha256:%x", hash.Sum(nil)) != digest {
+		return fmt.Errorf("原 Backlog 容器二进制与锁定摘要不符")
+	}
+	return nil
 }
 
 func (r backlogDockerRun) startAndProbe(ctx context.Context, containerID, imageID string) (BacklogImageRun, error) {
