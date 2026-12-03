@@ -7,13 +7,14 @@ const statuses = {
   failed: ['执行失败', 't-err'],
 };
 
-export function runStatus(status) {
+export function runStatus(status, previewAvailable = false) {
+  if (status === 'passed' && !previewAvailable) return ['自动执行已记录', 't-warn'];
   return statuses[status] ?? ['判不了', 't-warn'];
 }
 </script>
 
 <script setup>
-import { computed, onUnmounted, reactive, ref, useId, watch } from 'vue';
+import { computed, onMounted, onUnmounted, reactive, ref, useId, watch } from 'vue';
 import { api } from '../api.js';
 import { S } from '../store.js';
 import BacklogTestReport from './BacklogTestReport.vue';
@@ -26,6 +27,7 @@ const props = defineProps({
   canBuild: { type: Boolean, required: true },
   reload: { type: Function, required: true },
   comparisonRevision: { type: Number, required: true },
+  focusManual: { type: Boolean, default: false },
 });
 
 const id = useId();
@@ -33,7 +35,7 @@ const target = computed(() => [props.projectId, props.unitId, props.generationId
 const stageFailures = { generate: '生成受阻', check: '源码检查失败', tests: '自动测试失败' };
 const status = computed(() => {
   const failure = props.run.status === 'failed' && stageFailures[props.run.result?.stage];
-  return failure ? [failure, 't-err'] : runStatus(props.run.status);
+  return failure ? [failure, 't-err'] : runStatus(props.run.status, previewAvailable.value);
 });
 const workspaceInputs = computed(() => (props.run.inputs ?? []).filter(input => ['ad', 'at', 'proto'].includes(input.kind.toLowerCase())));
 const sourceCommands = [
@@ -42,7 +44,15 @@ const sourceCommands = [
   { id: 'build', label: '编译' },
 ];
 const sourceChecks = computed(() => new Map((props.run.sourceCheck?.steps ?? []).map(step => [step.command, step])));
-const previewURL = computed(() => props.run.result?.previewReady === true ? api.backlogRunPreviewURL(...target.value) : '');
+const lockedPreviewURL = computed(() => props.run.result?.previewReady === true ? api.backlogRunPreviewURL(...target.value) : '');
+const previewStatus = ref(null);
+const previewAvailable = computed(() => !!lockedPreviewURL.value && previewStatus.value?.status === 'ready');
+const freshnessHint = computed(() => {
+  if (previewStatus.value?.freshness === 'changed') return '历史预览';
+  if (previewStatus.value?.freshness === 'unknown' ||
+      (previewAvailable.value && !previewStatus.value.freshness)) return '判不了预览是否对应当前输入。';
+  return '';
+});
 const checks = computed(() => new Map((props.run.checks ?? []).map(check => [check.id, check])));
 const automaticIds = computed(() => props.run.automaticTestIds ?? []);
 const manualIds = computed(() => props.run.manualTestIds ?? []);
@@ -57,7 +67,60 @@ const allAutomaticTestsPassed = computed(() => automaticIds.value.length > 0 &&
 const comparison = ref(null);
 const comparisonLoading = ref(false);
 
-watch([previewURL, () => props.comparisonRevision], async ([url], before, onCleanup) => {
+const previewPollInterval = 9000;
+const previewRequestTimeout = 20000;
+let previewTimer;
+let previewRead;
+
+function stopPreviewCheck() {
+  clearTimeout(previewTimer);
+  previewRead?.abort();
+  previewRead = null;
+}
+
+async function checkPreview({ reset = false } = {}) {
+  if (reset) previewStatus.value = null;
+  if (!lockedPreviewURL.value || document.visibilityState !== 'visible' || previewRead) return;
+  clearTimeout(previewTimer);
+  const controller = new AbortController();
+  previewRead = controller;
+  const deadline = setTimeout(() => controller.abort(), previewRequestTimeout);
+  try {
+    const result = await api.backlogRunPreviewStatus(...target.value, controller.signal);
+    if (previewRead !== controller) return;
+    previewStatus.value = ['ready', 'unavailable', 'blocked'].includes(result?.status)
+      ? result
+      : { status: 'unavailable', reason: '预览健康检查未返回有效状态。' };
+  } catch (error) {
+    if (previewRead !== controller) return;
+    const result = error.body;
+    previewStatus.value = ['unavailable', 'blocked'].includes(result?.status)
+      ? result
+      : { status: 'unavailable', reason: controller.signal.aborted ? '预览健康检查超时。' : error.message || '暂时无法核对预览。' };
+  } finally {
+    clearTimeout(deadline);
+    if (previewRead === controller) {
+      previewRead = null;
+      if (document.visibilityState === 'visible' && lockedPreviewURL.value) {
+        previewTimer = setTimeout(checkPreview, previewPollInterval);
+      }
+    }
+  }
+}
+
+function updatePreviewVisibility() {
+  if (document.visibilityState === 'visible') checkPreview({ reset: true });
+  else stopPreviewCheck();
+}
+
+// 普通投影刷新不打断正在进行的核对。健康轮询保留上次读数，直到有新结果。
+watch([lockedPreviewURL, () => S.role, () => props.comparisonRevision], () => {
+  stopPreviewCheck();
+  checkPreview({ reset: true });
+}, { immediate: true });
+
+// 结构比较读锁定运行的证据，独立于本次健康读数。
+watch([lockedPreviewURL, () => props.comparisonRevision], async ([url], _before, onCleanup) => {
   comparison.value = null;
   comparisonLoading.value = !!url;
   if (!url) return;
@@ -99,6 +162,16 @@ const groups = computed(() => [
 ]);
 
 let mounted = true;
+let manualSection;
+
+function setManualSection(section) {
+  manualSection = section;
+}
+
+onMounted(() => {
+  if (props.focusManual) manualSection?.focus();
+  document.addEventListener('visibilitychange', updatePreviewVisibility);
+});
 
 watch(manualIds, ids => {
   for (const testId of ids) {
@@ -106,7 +179,11 @@ watch(manualIds, ids => {
   }
 }, { immediate: true });
 
-onUnmounted(() => { mounted = false; });
+onUnmounted(() => {
+  mounted = false;
+  document.removeEventListener('visibilitychange', updatePreviewVisibility);
+  stopPreviewCheck();
+});
 
 const contractExample = JSON.stringify({
   spec: {
@@ -197,11 +274,25 @@ async function saveManual(testId) {
     <header class="run-detail-header">
       <h6 :id="id + '-heading'">运行详情 <code>{{ run.id }}</code></h6>
       <span role="status" class="tag" :class="status[1]">{{ status[0] }}</span>
-      <a v-if="previewURL" class="btn small" :href="previewURL" target="_blank" rel="noopener noreferrer">
+      <a v-if="previewAvailable" class="btn small" :href="lockedPreviewURL" target="_blank" rel="noopener noreferrer">
         打开交互预览（新标签页）
       </a>
     </header>
-    <p v-if="run.status === 'passed'" class="small" role="status">
+    <section v-if="lockedPreviewURL" class="run-preview-status" aria-label="预览状态">
+      <p class="small" role="status">
+        <span v-if="!previewStatus" class="muted">正在核对预览</span>
+        <template v-else>
+          <span v-if="previewAvailable" class="t-ok">预览健康</span>
+          <span v-else-if="previewStatus.status === 'blocked'" class="t-warn">预览受阻</span>
+          <span v-else class="t-warn">预览不可用</span>
+          <span v-if="previewStatus.reason"> · {{ previewStatus.reason }}</span>
+        </template>
+      </p>
+      <p v-if="freshnessHint" class="small t-warn">
+        <span>{{ freshnessHint }}</span><template v-if="previewStatus.freshnessReason"> {{ previewStatus.freshnessReason }}</template>
+      </p>
+    </section>
+    <p v-if="run.status === 'passed' && (failedManual || pendingManual || previewAvailable)" class="small" role="status">
       <span v-if="failedManual" class="t-err">人工验证未通过</span>
       <span v-else-if="pendingManual" class="t-warn">待人工验证 {{ pendingManual }} 项</span>
       <template v-else>
@@ -209,7 +300,7 @@ async function saveManual(testId) {
         <span class="t-ok">业务验收完成</span>
       </template>
     </p>
-    <p v-else-if="allAutomaticTestsPassed" class="small t-ok">自动测试通过</p>
+    <p v-else-if="run.status !== 'passed' && allAutomaticTestsPassed" class="small t-ok">自动测试通过</p>
     <dl class="run-facts">
       <dt>目标环境</dt><dd>{{ { dev: '开发', test: '测试' }[run.environment] || run.environment }}</dd>
       <dt>锁定版本</dt><dd>确认 #{{ run.confirmationSeq }}，快照 #{{ run.snapshotSeq }}</dd>
@@ -303,7 +394,10 @@ async function saveManual(testId) {
     <button v-if="canRetryDispatch" class="btn small primary" type="button" :disabled="writeDisabled"
       @click="retryDispatch">重试启动执行</button>
 
-    <section v-for="group in groups" :key="group.title" class="run-checks">
+    <section v-for="group in groups" :key="group.title" class="run-checks"
+      :aria-label="group.manual ? '人工验证' : undefined"
+      :tabindex="group.manual && focusManual ? -1 : undefined"
+      :ref="group.manual && focusManual ? setManualSection : undefined">
       <h6>{{ group.title }}</h6>
       <p v-if="!group.tests.length" class="small muted">无</p>
       <div v-for="(test, index) in group.tests" :key="test.id" class="run-check">
@@ -359,6 +453,8 @@ async function saveManual(testId) {
 .run-gaps { background: var(--bg-inset); border: 1px solid var(--line-e); border-radius: 6px; padding: 10px; margin: 12px 0; }
 .run-gaps ul { margin: 6px 0; padding-inline-start: 18px; }
 .run-checks { margin-top: 12px; }
+.run-checks[tabindex="-1"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+.run-preview-status p { margin: 4px 0; }
 .run-checks > h6 { padding: 4px 0; }
 .run-check { border-top: 1px solid var(--line-e); padding: 8px 0; }
 .run-form { display: grid; justify-items: start; gap: 6px; margin: 10px 0 0; max-width: 68ch; }

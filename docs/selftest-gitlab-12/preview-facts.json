@@ -1,0 +1,99 @@
+{
+  "test": {
+    "runId": "backlog_run_dc37f7151e085f5dd6ef23c7e07c98f3",
+    "project": "p1a29",
+    "unit": "auto-run-test-i12e",
+    "environment": "test",
+    "manualTestIDs": [
+      "AC-002"
+    ],
+    "finish": {
+      "actor": "DA",
+      "at": "2026-12-03T05:30:52Z",
+      "payload": {
+        "binaryDigest": "sha256:c6d9086f6bc89d3cfd1fe171780acda455c059dd7ca71b59ac351239045e5a30",
+        "commit": "sha256:54c9e851f78a7a463b10d7fce90d23e8d5e6d41c1d3131d1ef6e6c67e958bf17",
+        "containerId": "fdd26ddfb84b40d1dea59ded5e1434da5f66cc789b393f0be7fd7c17a17839e8",
+        "id": "backlog_run_dc37f7151e085f5dd6ef23c7e07c98f3",
+        "imageDigest": "sha256:75643a6e80ac265ecb7e188f843415a8d93eaadbfe3cba4aa3a268fdaaa8bd45",
+        "passedTestIds": [
+          "AC-001"
+        ],
+        "previewReady": true,
+        "previewTarget": "http://172.22.0.3:8080",
+        "stage": "ready"
+      },
+      "seq": 22,
+      "type": "backlog.run.finished"
+    },
+    "previewStatusDuringPendingManual": {
+      "status": "ready",
+      "freshness": "changed",
+      "freshnessReason": "锁定的输入已变化，此处继续展示原执行"
+    },
+    "businessResponse": {
+      "id": "82b3a9b58baafb7d36b29b2dc5cb00ef",
+      "fields": {
+        "reference": "LL-9e618847-cc7e-4f01-98d4-3cafac532f29"
+      }
+    }
+  },
+  "dev": {
+    "runId": "backlog_run_d4e085895c3f2c6ee152a257eb91adfa",
+    "project": "pece6",
+    "unit": "auto-run-dev-i12e",
+    "environment": "test",
+    "manualTestIDs": [
+      "AC-002"
+    ],
+    "finish": {
+      "actor": "DA",
+      "at": "2026-12-03T05:30:58Z",
+      "payload": {
+        "binaryDigest": "sha256:c6d9086f6bc89d3cfd1fe171780acda455c059dd7ca71b59ac351239045e5a30",
+        "commit": "sha256:54c9e851f78a7a463b10d7fce90d23e8d5e6d41c1d3131d1ef6e6c67e958bf17",
+        "containerId": "6d1fe00e40efb107240e66730d6224c258d81c9b08f5ddfffdd5c67e477352fa",
+        "id": "backlog_run_d4e085895c3f2c6ee152a257eb91adfa",
+        "imageDigest": "sha256:fbea8e21cd703ee74324081292299a9e9f18f11890e89512fea1ff6b9d4dffb0",
+        "passedTestIds": [
+          "AC-001"
+        ],
+        "previewReady": true,
+        "previewTarget": "http://172.22.0.4:8080",
+        "stage": "ready"
+      },
+      "seq": 21,
+      "type": "backlog.run.finished"
+    },
+    "stoppedPreview": {
+      "responseStatus": 503,
+      "submitStatus": 503,
+      "state": {
+        "status": "unavailable",
+        "reason": "执行容器当前不可访问，请查看运行状态"
+      },
+      "containerId": "6d1fe00e40efb107240e66730d6224c258d81c9b08f5ddfffdd5c67e477352fa"
+    }
+  },
+  "failed": {
+    "runId": "backlog_run_4f90c334b12873db06de8554465ccdb9",
+    "project": "p28fa",
+    "unit": "auto-run-fail-i12e",
+    "environment": "test",
+    "manualTestIDs": [
+      "AC-002"
+    ],
+    "finish": {
+      "actor": "DA",
+      "at": "2026-12-03T05:31:12Z",
+      "payload": {
+        "error": "验收用例实跑通过 0/1，仍有失败或漏跑",
+        "id": "backlog_run_4f90c334b12873db06de8554465ccdb9",
+        "previewReady": false,
+        "stage": "tests"
+      },
+      "seq": 20,
+      "type": "backlog.run.finished"
+    }
+  }
+}

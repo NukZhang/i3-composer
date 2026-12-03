@@ -20,6 +20,7 @@ import TechView from './views/TechView.vue';
 import ConfigView from './views/ConfigView.vue';
 import TraceView from './views/TraceView.vue';
 import AddProjectModal from './components/AddProjectModal.vue';
+import BacklogRunVerification from './views/BacklogRunVerification.vue';
 
 const VIEWS = {
   home: HomeView,
@@ -40,6 +41,19 @@ const VIEWS = {
 };
 
 const current = computed(() => VIEWS[S.view] || ProjectsView);
+const backlogParams = ['backlogProject', 'backlogUnit', 'backlogGeneration', 'backlogRun'];
+const params = new URLSearchParams(window.location.search);
+const backlogTarget = backlogParams.some(key => params.has(key)) ? backlogParams.map(key => params.get(key) || '') : null;
+if (backlogTarget) S.view = 'backlog-verification';
+const focusedBacklog = computed(() => S.view === 'backlog-verification' && !!backlogTarget);
+
+watch(focusedBacklog, (focused, wasFocused) => {
+  if (focused || !wasFocused) return;
+  const url = new URL(window.location.href);
+  for (const key of backlogParams) url.searchParams.delete(key);
+  window.history.replaceState(window.history.state, '', url);
+});
+
 const light = ref(false);
 const ROLE_IDS = ['BA', 'PA', 'DA', 'SA'];
 
@@ -120,7 +134,7 @@ onUnmounted(() => closeStream && closeStream());
       <button class="mod lock" @click="grayModule('配置')">配置</button>
     </nav>
     <div class="spacer"></div>
-    <button class="btn ghost small" @click="S.rpOpen = !S.rpOpen">
+    <button v-if="!focusedBacklog" class="btn ghost small" @click="S.rpOpen = !S.rpOpen">
       <span>{{ S.rpOpen ? '隐藏右栏' : '显示右栏' }}</span>
     </button>
     <button class="thbtn" :title="light ? '切换到深色' : '切换到浅色'" @click="toggleTheme">
@@ -150,9 +164,10 @@ onUnmounted(() => closeStream && closeStream());
   <div class="body">
     <SideBar />
     <main class="stage">
-      <component :is="current" />
+      <BacklogRunVerification v-if="focusedBacklog" :target="backlogTarget" />
+      <component v-else :is="current" />
     </main>
-    <RightPane v-show="S.rpOpen" />
+    <RightPane v-if="!focusedBacklog" v-show="S.rpOpen" />
   </div>
 
   <AddProjectModal />
