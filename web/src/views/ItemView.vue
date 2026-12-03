@@ -289,11 +289,11 @@ function openVerification() {
 function runText(run) {
   if (waitingForTag.value) return '待打 tag';
   if (run === 'verified' && item.value.kind !== 'Story') return '已完成';
-  return { idea: '未发起', draft: '未发起', running: '执行中', waiting: '历史待发布', verified: '待打 tag', paused: '已介入', blocked: '受阻', failed: '失败', published: '已发布' }[run] || run || '—';
+  return { idea: '未发起', draft: '未发起', running: '执行中', waiting: '历史待发布', verified: '待打 tag', tagged: '已打 tag', paused: '已介入', blocked: '受阻', failed: '失败', published: '已发布' }[run] || run || '—';
 }
 function runCls(run) {
   if (waitingForTag.value) return 'cr-state waiting';
-  return 'cr-state ' + (['published', 'running', 'verified', 'paused', 'blocked', 'failed'].includes(run) ? run : 'draft');
+  return 'cr-state ' + (['published', 'running', 'verified', 'tagged', 'paused', 'blocked', 'failed'].includes(run) ? run : 'draft');
 }
 function stepCls(st) {
   return st === 'done' ? 'done' : st === 'doing' ? 'doing' : st === 'blocked' ? 'blocked' : st.human ? 'human' : '';

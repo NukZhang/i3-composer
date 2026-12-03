@@ -469,8 +469,7 @@ async function requireSeedLedger() {
   const builtDraft = await waitFor(async () => {
     const value = (await api(statePath)).body;
     const item = value.items?.[rebuildID];
-    const expected = value.test?.scope === 'scaffold' ? 'waiting' : 'verified';
-    const reachedGate = item?.run === expected && item.step === 5;
+    const reachedGate = ['waiting', 'verified'].includes(item?.run) && item.step === 5;
     return reachedGate || ['blocked', 'failed'].includes(item?.run) ? value : null;
   }, 180000, 1000);
   const rebuiltHead = builtDraft?.commits?.[0];
@@ -480,7 +479,7 @@ async function requireSeedLedger() {
   const newBuild = rebuildFacts.find((f) => f.type === 'build.succeeded' && f.payload.commit === rebuiltHead?.no);
   const rebuiltItem = builtDraft?.items?.[rebuildID];
   check('7 重新交付使用人工代码，机器测试与构建证据归属新提交',
-    rebuild.code === 201 && rerun.code === 202 && rebuiltItem?.run === (newTest?.payload.scope === 'scaffold' ? 'waiting' : 'verified')
+    rebuild.code === 201 && rerun.code === 202 && rebuiltItem?.run === 'waiting' && newTest?.payload.scope === 'scaffold'
       && rebuiltItem.step === 5 && rebuiltItem.steps[5]?.human && rebuiltItem.steps[5].st === 'todo'
       && rebuiltHead.no !== head.no && rebuiltCode?.files?.['main.go'] === draftFiles['main.go']
       && rebuiltCode.files['manual_draft_test.go'] === draftFiles['manual_draft_test.go']

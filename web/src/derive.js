@@ -28,7 +28,7 @@ export function isWaitingForTag(item, status = item?.status) {
   if (item?.kind !== 'Story' || item.run !== 'waiting' || status?.readOnly || item.tag) return false;
   const steps = item.steps || [];
   const gate = steps[item.step];
-  return item.step === steps.length - 1 && gate?.human === true && gate.st === 'todo'
+  return item.step === steps.length - 1 && gate?.k === 'tag' && gate.human === true && gate.st === 'todo'
     && steps.slice(0, item.step).every(step => step.st === 'done');
 }
 

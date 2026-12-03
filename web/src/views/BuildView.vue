@@ -54,6 +54,7 @@ const workflowBadges = {
   running: runningBadge,
   waiting: { text: '历史待发布', tone: 't-gray' },
   verified: { text: '待打 tag', tone: 't-ok' },
+  tagged: { text: '已打 tag', tone: 't-ok' },
   published: { text: '已发布', tone: 't-ok' },
   paused: { text: '已介入', tone: 't-warn' },
   blocked: { text: '受阻', tone: 't-err' },

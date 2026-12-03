@@ -324,6 +324,9 @@ async function healthPre(BASE) {
   const tag = await api('/api/units/' + unit + '/tag', { method: 'POST' });
   const tagOk = tag.code === 201 && !!(tag.body && tag.body.tag);
   check('8 SA 打 tag 进池', tagOk, tag.body);
+  const taggedItem = (await api('/api/state?pbc=' + unit)).body?.items?.[id];
+  check('8 工作项同步完成当前提交的打 tag 步骤', tagOk && taggedItem?.run === 'tagged' && taggedItem.tag === tag.body.tag
+    && taggedItem.version === head.no && taggedItem.steps[5].st === 'done', taggedItem && { run: taggedItem.run, tag: taggedItem.tag, version: taggedItem.version });
 
   const b = {};
   const ru = {};
