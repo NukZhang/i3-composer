@@ -19,6 +19,7 @@ export function runStatus(status, previewAvailable = false, validity) {
 import { computed, onMounted, onUnmounted, reactive, ref, useId, watch } from 'vue';
 import { api } from '../api.js';
 import { S } from '../store.js';
+import BacklogCommitEvidence from './BacklogCommitEvidence.vue';
 import BacklogRunTimeline from './BacklogRunTimeline.vue';
 import BacklogTestReport from './BacklogTestReport.vue';
 
@@ -56,6 +57,7 @@ const timelineLinks = computed(() => ({
   'source-check': props.run.sourceCheck ? { href: '#' + id + '-source-check' } : null,
   'test-report': props.run.testReport ? { href: '#' + id + '-test-report' } : null,
   'test-log': props.run.testReport?.logDigest ? { href: api.backlogRunTestLogURL(...target.value), download: true } : null,
+  commit: props.run.commitEvidence ? { href: '#' + id + '-commit-evidence' } : null,
   preview: previewAvailable.value ? { href: lockedPreviewURL.value, newTab: true } : null,
 }));
 // 两个接口可能读到不同的账本快照。任一侧已有过期证据时，不能显示当前验收完成。
@@ -350,11 +352,13 @@ async function saveManual(testId) {
       <template v-if="run.snapshotHash"><dt>快照摘要</dt><dd><code>{{ run.snapshotHash }}</code></dd></template>
       <template v-if="run.includedStoryIds?.length"><dt>本轮 Story</dt><dd>{{ run.includedStoryIds.join('、') }}</dd></template>
       <template v-if="run.result?.stage"><dt>执行阶段</dt><dd>{{ run.result.stage }}</dd></template>
-      <template v-if="run.result?.commit"><dt>提交</dt><dd><code>{{ run.result.commit }}</code></dd></template>
+      <template v-if="run.result?.commit"><dt>提交包摘要</dt><dd><code>{{ run.result.commit }}</code></dd></template>
       <template v-if="run.result?.imageDigest"><dt>镜像摘要</dt><dd><code>{{ run.result.imageDigest }}</code></dd></template>
       <template v-if="run.result?.containerId"><dt>容器</dt><dd><code>{{ run.result.containerId }}</code></dd></template>
     </dl>
     <BacklogRunTimeline v-if="run.timeline" :timeline="run.timeline" :links="timelineLinks" />
+    <BacklogCommitEvidence v-if="run.commitEvidence || run.result?.commit" :id="id + '-commit-evidence'"
+      :evidence="run.commitEvidence" />
     <section v-if="run.workspace" aria-label="代码工作区">
       <h6>代码工作区</h6>
       <dl class="run-facts">

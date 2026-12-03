@@ -22,6 +22,7 @@ var (
 	errBacklogWorkspaceWrite = errors.New("未能将代码工作区写入账本")
 	errBacklogWorkspaceRead  = errors.New("未能回读账本已接受的代码工作区")
 	errBacklogRunFinished    = errors.New("执行已登记终态")
+	errBacklogCommitEvidence = errors.New("提交证据不完整")
 )
 
 // ErrBacklogRunStale 表示已核对的输入或代码已换版，或缺少足以推进的证据。
@@ -209,7 +210,17 @@ func (a *Activities) executeBacklogRun(ctx context.Context, in BacklogRunInput) 
 				return store.BacklogRunExecution{}, err
 			}
 		}
-		evidence, err = a.runBacklogProject(ctx, run, files, report, tests, progress)
+		persistCommit := func(artifact store.BacklogCommitArtifact) (string, error) {
+			if a.D.CheckBacklogRunCurrent == nil {
+				return "", fmt.Errorf("%w：提交时无法核对版本", errBacklogCommitEvidence)
+			}
+			condition, err := a.D.CheckBacklogRunCurrent(ctx, log, run)
+			if err != nil {
+				return "", err
+			}
+			return recordBacklogCommit(ctx, log, in, artifact, condition)
+		}
+		evidence, err = a.runBacklogProject(ctx, run, files, report, tests, progress, persistCommit)
 		if errors.Is(err, ErrBacklogRunStale) {
 			evidence.Error = err.Error()
 		} else if err != nil {
@@ -240,6 +251,14 @@ func recordBacklogResult(ctx context.Context, log *store.Store, in BacklogRunInp
 	if evidence.Error != "" && run.StagePassed(evidence.Stage) {
 		// 另一次活动已完成这一阶段。重试从已接受的制品继续，不能回写本次尝试的失败。
 		return store.BacklogRunExecution{}, store.ErrSnapshotChanged
+	}
+	if evidence.Commit != "" && run.TaskContractRequired() {
+		if run.StageEvidence("commit") != evidence.Commit {
+			return store.BacklogRunExecution{}, store.ErrSnapshotChanged
+		}
+		if run.CommitEvidence != nil {
+			evidence.AtomicCommit = run.CommitEvidence.Number
+		}
 	}
 	evidence.Error = logsafe.Text(evidence.Error)
 	fact, err := log.AppendOp(ctx, in.UnitID, in.ID+"/finish", store.FactBacklogRunFinished, "DA", evidence,
@@ -287,6 +306,54 @@ func recordBacklogStage(ctx context.Context, log *store.Store, in BacklogRunInpu
 	return accepted.Evidence, err
 }
 
+func recordBacklogCommit(ctx context.Context, log *store.Store, in BacklogRunInput, artifact store.BacklogCommitArtifact, condition store.AppendCondition) (string, error) {
+	facts, err := log.Load(ctx, in.UnitID)
+	if err != nil {
+		return "", err
+	}
+	registry, registryLog, err := log.RegistryFacts(ctx, "units")
+	if err != nil {
+		return "", err
+	}
+	runs, err := store.ProjectBacklogRuns(in.ProjectID, in.UnitID, registryLog, registry, facts)
+	if err != nil {
+		return "", err
+	}
+	i := slices.IndexFunc(runs, func(run store.BacklogRun) bool { return run.ID == in.ID })
+	if i < 0 || runs[i].Status != "running" {
+		return "", errBacklogRunFinished
+	}
+	run := runs[i]
+	if accepted := run.StageEvidence("commit"); accepted != "" {
+		return accepted, nil
+	}
+	issues, err := run.TaskEvidence(registryLog, registry, facts)
+	if err != nil {
+		return "", err
+	}
+	if len(issues) > 0 {
+		return "", fmt.Errorf("%w：%w", errBacklogCommitEvidence, issues[0])
+	}
+	commit, err := store.NewBacklogRunCommit(run, store.LatestBacklogRunCommit(runs, run.RegistrySeq), artifact)
+	if err != nil {
+		return "", fmt.Errorf("%w：%w", errBacklogCommitEvidence, err)
+	}
+	if condition.Guard == nil {
+		return "", fmt.Errorf("%w：未取得双账本版本凭据", errBacklogCommitEvidence)
+	}
+	// 完整树与提交节点由同一事实接受，版本门禁的双账本凭据也指向该事实。
+	commit.VersionGuarded = true
+	fact, err := log.Append(ctx, in.UnitID, store.FactBacklogRunCommitted, "DA", commit, condition)
+	if err != nil {
+		return "", err
+	}
+	var accepted store.BacklogRunCommit
+	if err := json.Unmarshal(fact.Payload, &accepted); err != nil {
+		return "", err
+	}
+	return accepted.Artifact.BundleDigest, nil
+}
+
 func backlogRunByID(in BacklogRunInput, registry, facts []store.Fact) (store.BacklogRun, error) {
 	runs, err := store.ProjectBacklogRuns(in.ProjectID, in.UnitID, "units", registry, facts)
 	if err != nil {
@@ -300,7 +367,8 @@ func backlogRunByID(in BacklogRunInput, registry, facts []store.Fact) (store.Bac
 }
 
 func (a *Activities) runBacklogProject(ctx context.Context, run store.BacklogRun, files map[string]string, report store.BacklogSourceReport, tests store.BacklogTestReport,
-	progress func(stage, state, evidence string) (string, error)) (store.BacklogRunResultRecord, error) {
+	progress func(stage, state, evidence string) (string, error),
+	persistCommit func(store.BacklogCommitArtifact) (string, error)) (store.BacklogRunResultRecord, error) {
 	result := store.BacklogRunResultRecord{BacklogRunExecution: store.BacklogRunExecution{ID: run.ID, Stage: "tests"}}
 	fail := func(err error) (store.BacklogRunResultRecord, error) {
 		result.Error = err.Error()
@@ -325,10 +393,22 @@ func (a *Activities) runBacklogProject(ctx context.Context, run store.BacklogRun
 	result.Stage = "commit"
 	result.Commit = run.StageEvidence("commit")
 	if result.Commit == "" {
-		commit, activityErr, ledgerErr := runBacklogArtifactStage("commit", progress, func() (string, error) {
-			return a.D.CheckAndCommitBacklog(ctx, run.ID, files)
+		var artifact store.BacklogCommitArtifact
+		commitProgress := func(stage, state, digest string) (string, error) {
+			if state == "passed" && run.TaskContractRequired() {
+				return persistCommit(artifact)
+			}
+			return progress(stage, state, digest)
+		}
+		commit, activityErr, ledgerErr := runBacklogArtifactStage("commit", commitProgress, func() (string, error) {
+			var err error
+			artifact, err = a.D.CheckAndCommitBacklog(ctx, run.ID, files)
+			return artifact.BundleDigest, err
 		})
 		result.Commit = commit
+		if errors.Is(ledgerErr, errBacklogCommitEvidence) {
+			return fail(ledgerErr)
+		}
 		if ledgerErr != nil {
 			return result, ledgerErr
 		}

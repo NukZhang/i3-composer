@@ -42,7 +42,7 @@ func TestBacklogCheckFailureStopsBeforeTestsAndCommit(t *testing.T) {
 		{Steps: []store.BacklogSourceCheck{{Command: "list"}, {Command: "vet", Error: "main.go:3: static check"}}},
 		{Steps: []store.BacklogSourceCheck{{Command: "list"}, {Command: "vet"}}},
 	} {
-		got, err := activities.runBacklogProject(t.Context(), run, nil, report, store.BacklogTestReport{}, ignoreBacklogProgress)
+		got, err := activities.runBacklogProject(t.Context(), run, nil, report, store.BacklogTestReport{}, ignoreBacklogProgress, ignoreBacklogCommit)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -80,8 +80,8 @@ func TestBacklogRuntimeRecoveryRunsBeforeBuild(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			started := false
 			activities := &Activities{D: Deps{
-				CheckAndCommitBacklog: func(context.Context, string, map[string]string) (string, error) {
-					return "commit", nil
+				CheckAndCommitBacklog: func(context.Context, string, map[string]string) (store.BacklogCommitArtifact, error) {
+					return store.BacklogCommitArtifact{BundleDigest: "commit"}, nil
 				},
 				ResumeBacklogImage: func(_ context.Context, id, env string) (string, BacklogRunImage, error) {
 					if id != run.ID || env != run.Environment {
@@ -112,7 +112,11 @@ func TestBacklogRuntimeRecoveryRunsBeforeBuild(t *testing.T) {
 					return wantImage, tc.startErr
 				},
 			}}
-			got, err := activities.runBacklogProject(t.Context(), run, nil, checks, tests, ignoreBacklogProgress)
+			legacyCommit := func(store.BacklogCommitArtifact) (string, error) {
+				t.Fatal("旧预约缺少任务契约，应继续使用已有提交协议")
+				return "", nil
+			}
+			got, err := activities.runBacklogProject(t.Context(), run, nil, checks, tests, ignoreBacklogProgress, legacyCommit)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -156,6 +160,10 @@ func TestBacklogReportCountsMissingAcceptanceSeparatelyFromManual(t *testing.T) 
 		report.GenerationID != "g1" || report.ConfirmationSeq != 10 || report.WorkspaceDigest != "workspace" {
 		t.Fatalf("报告应区分测试结果和人工项，并保留锁定版本：%+v", report)
 	}
+}
+
+func ignoreBacklogCommit(artifact store.BacklogCommitArtifact) (string, error) {
+	return artifact.BundleDigest, nil
 }
 
 func ignoreBacklogProgress(_, _, evidence string) (string, error) { return evidence, nil }
@@ -233,9 +241,9 @@ func TestBacklogVersionChangeStopsBeforeIrreversibleStage(t *testing.T) {
 		t.Run(stage, func(t *testing.T) {
 			var called []string
 			a := &Activities{D: Deps{
-				CheckAndCommitBacklog: func(context.Context, string, map[string]string) (string, error) {
+				CheckAndCommitBacklog: func(context.Context, string, map[string]string) (store.BacklogCommitArtifact, error) {
 					called = append(called, "commit")
-					return "commit", nil
+					return store.BacklogCommitArtifact{BundleDigest: "commit"}, nil
 				},
 				ResumeBacklogImage: func(context.Context, string, string) (string, BacklogRunImage, error) {
 					called = append(called, "runtime")
@@ -256,7 +264,7 @@ func TestBacklogVersionChangeStopsBeforeIrreversibleStage(t *testing.T) {
 				}
 				return evidence, nil
 			}
-			result, err := a.runBacklogProject(t.Context(), run, nil, report, tests, progress)
+			result, err := a.runBacklogProject(t.Context(), run, nil, report, tests, progress, ignoreBacklogCommit)
 			if !errors.Is(err, ErrBacklogRunStale) || result.Stage != stage || slices.Contains(called, stage) {
 				t.Fatalf("失效轮次进入了后续节点：%+v，%v，%v", result, err, called)
 			}

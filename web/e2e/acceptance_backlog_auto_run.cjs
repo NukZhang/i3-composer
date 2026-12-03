@@ -613,7 +613,7 @@ async function testRun(fixture) {
   assert.deepEqual(events.map(({ type, actor }) => [type, actor]), [
     ['backlog.run.requested', 'PA'], ['backlog.run.contract.admitted', 'DA'],
     ['backlog.run.started', 'DA'], ['backlog.run.workspace.generated', 'DA'], ['backlog.run.source.checked', 'DA'],
-    ['backlog.run.tests.completed', 'DA'], ['backlog.run.finished', 'DA'],
+    ['backlog.run.tests.completed', 'DA'], ['backlog.run.committed', 'DA'], ['backlog.run.finished', 'DA'],
     ['backlog.run.manual.recorded', 'DA'], ['backlog.run.manual.recorded', 'DA'],
   ]);
   const manualFacts = events.filter(({ type }) => type === 'backlog.run.manual.recorded').map(({ payload }) => {
@@ -624,13 +624,58 @@ async function testRun(fixture) {
   assert.deepEqual(manualFacts,
     [manualFailed, manualPassed].map(({ id, testId, passed, evidence }) => ({ id, testId, passed, evidence })));
   assertFinishedFact(ledger, ready);
+  const commit = ready.commitEvidence;
+  assert.match(commit.number, /^sha256:[0-9a-f]{64}$/);
+  assert.equal(commit.treeSha, commit.number);
+  assert.equal(commit.workspaceDigest, ready.workspace.digest);
+  assert.equal(commit.snapshotSeq, ready.snapshotSeq);
+  assert.equal(commit.snapshotHash, ready.snapshotHash);
+  assert.equal(commit.confirmationSeq, ready.confirmationSeq);
+  assert.equal(commit.artifact.bundleDigest, ready.result.commit);
+  assert.match(commit.artifact.commitId, /^[0-9a-f]{40}$/);
+  assert.match(commit.artifact.codeTreeSha, /^[0-9a-f]{40}$/);
+  const goMod = commit.artifact.files.find(file => file.path === 'go.mod');
+  assert.match(goMod?.digest, /^sha256:[0-9a-f]{64}$/);
+  assert.deepEqual(commit.inputs, [...ready.inputs].sort((a, b) => a.kind.localeCompare(b.kind)));
+  assert.equal(commit.changeStatus, 'initial');
+  assert.equal(commit.changes.length, commit.artifact.files.length + commit.inputs.length);
+  assert.ok(commit.changes.every(change => change.change === 'added'));
+  const committed = events.filter(({ type }) => type === 'backlog.run.committed');
+  assert.equal(committed.length, 1);
+  const [atomicFact] = committed;
+  const { versionGuarded, ...recordedCommit } = atomicFact.payload;
+  if (versionGuarded !== undefined) assert.equal(versionGuarded, true);
+  // /api/facts 仅公开标量，文件清单和锁定输入通过运行详情核对。
+  const { artifact, inputs, changes, versionGuarded: detailGuard, ...commitScalars } = commit;
+  if (detailGuard !== undefined) assert.equal(detailGuard, true);
+  assert.deepEqual(recordedCommit, commitScalars);
+  const commitStep = ready.timeline.steps.find(step => step.id === 'commit');
+  assert.equal(commitStep.finishedAt, atomicFact.at);
+  assert.deepEqual(commitStep.evidence, [{ kind: 'commit', value: ready.result.commit }]);
+
+  const commitEvidence = detail.getByTestId('backlog-commit-evidence');
+  await commitEvidence.getByText('查看完整提交树与变更', { exact: true }).click();
+  await commitEvidence.locator('details[open]').waitFor();
+  const fileTree = commitEvidence.getByRole('table', { name: '完整文件树', exact: true });
+  const fileRow = fileTree.getByRole('row').filter({ has: page.getByText(goMod.path, { exact: true }) });
+  await fileRow.getByText(goMod.digest, { exact: true }).waitFor();
+  const prdInput = inputs.find(pin => pin.kind === 'prd');
+  const inputRefs = commitEvidence.getByRole('table', { name: '锁定输入引用', exact: true });
+  const inputRow = inputRefs.getByRole('row').filter({ has: page.getByText(prdInput.kind, { exact: true }) });
+  await inputRow.getByText('#' + prdInput.sourceSeq, { exact: true }).waitFor();
+  await inputRow.getByText(prdInput.digest, { exact: true }).waitFor();
+  await screenshot(commitEvidence, '21-atomic-commit-evidence.png');
+  pass('提交号码、锁定制品树、变更清单和通过节点来自同一账本事实');
+
   const timelineFacts = runFacts(ledger, ready.id).filter(({ type }) => type === 'backlog.run.stage.recorded');
   const stageFact = (stage, state) => timelineFacts.find(({ payload }) =>
     payload.stage === stage && payload.state === state);
   assert.deepEqual(timelineFacts.map(({ payload }) => [payload.stage, payload.state]), [
-    ['check', 'running'], ['tests', 'running'], ['commit', 'running'], ['commit', 'passed'],
+    ['check', 'running'], ['tests', 'running'], ['commit', 'running'],
     ['recover', 'running'], ['recover', 'passed'], ['build', 'running'], ['build', 'passed'], ['runtime', 'running'],
   ]);
+  assert.ok(stageFact('commit', 'running').seq < atomicFact.seq && atomicFact.seq < stageFact('recover', 'running').seq,
+    '提交节点开始后由原子事实完成，再进入运行恢复');
   assert.deepEqual(ready.timeline.steps.map(({ id, state }) => [id, state]),
     ['request', 'generate', 'check', 'tests', 'commit', 'recover', 'build', 'runtime'].map(id => [id, 'passed']));
   for (const stage of ['check', 'tests', 'commit', 'recover', 'build', 'runtime']) {
@@ -883,6 +928,7 @@ async function staleActiveRun(fixture) {
   for (const key of ['commit', 'binaryDigest', 'imageDigest', 'containerId']) {
     assert.equal(failed.result[key], undefined, '过期执行不应取得 ' + key);
   }
+  assert.equal(failed.commitEvidence, undefined);
   assert.equal(failed.result.previewReady, false);
   const preview = await request('GET', runPath + '/preview/status');
   assert.equal(preview.status, 'blocked');
@@ -1034,7 +1080,7 @@ async function devRun(fixture) {
   const events = runFacts(ledger, initial.id).filter(({ type }) => type !== 'backlog.run.stage.recorded');
   assert.deepEqual(events.map(({ type }) => type),
     ['backlog.run.requested', 'backlog.run.started', 'backlog.run.workspace.generated', 'backlog.run.source.checked',
-      'backlog.run.tests.completed', 'backlog.run.finished']);
+      'backlog.run.tests.completed', 'backlog.run.committed', 'backlog.run.finished']);
   const [runReservation, runStart] = events;
   assertFinishedFact(ledger, ready);
 
@@ -1165,6 +1211,8 @@ async function failingRun(fixture) {
   assert.equal(failed.status, 'failed');
   assert.equal(failed.result.stage, 'tests');
   assert.equal(failed.result.commit, undefined);
+  assert.equal(failed.commitEvidence, undefined);
+  assert.equal(runFacts(await facts(), failed.id).filter(event => event.type === 'backlog.run.committed').length, 0);
   assert.equal(failed.result.imageDigest, undefined);
   assert.equal(failed.result.previewReady, false);
   const row = failed.testReport.cases.find(item => item.testId === 'AC-001');
@@ -1334,4 +1382,4 @@ async function main() {
   }
 }
 
-main().finally(() => console.log('SUMMARY ' + passed + '/' + (process.env.I3_PREVIEW_STOP_DIR ? 29 : 28) + ' passed'));
+main().finally(() => console.log('SUMMARY ' + passed + '/' + (process.env.I3_PREVIEW_STOP_DIR ? 30 : 29) + ' passed'));

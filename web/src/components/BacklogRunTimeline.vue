@@ -76,7 +76,7 @@ function shortValue(value) {
               :download="links[item.kind].download ? '' : undefined"
               :target="links[item.kind].newTab ? '_blank' : undefined"
               :rel="links[item.kind].newTab ? 'noopener noreferrer' : undefined">
-              {{ evidenceNames[item.kind] }}
+              {{ item.kind === 'commit' ? '查看提交证据' : evidenceNames[item.kind] }}
             </a>
             <code v-else-if="valueEvidence.has(item.kind) && item.value" class="small" :title="item.value">
               {{ evidenceNames[item.kind] }} {{ shortValue(item.value) }}
