@@ -156,7 +156,7 @@ func (s *Server) CheckBacklogRunCurrent(ctx context.Context, log *store.Store, r
 		if current.ID != run.ID {
 			continue
 		}
-		if current.Result != nil {
+		if current.Result != nil || current.RuntimeAttemptID != run.RuntimeAttemptID {
 			return store.AppendCondition{}, store.ErrSnapshotChanged
 		}
 		state := s.backlogRunEvidence(scope, runs).validity(&current)

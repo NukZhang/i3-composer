@@ -1,6 +1,7 @@
 package wf
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,17 +33,21 @@ var ErrBacklogRunStale = errors.New("执行版本不可推进")
 var ErrBacklogRunUnverified = errors.New("暂时判不了执行版本")
 
 type BacklogRunInput struct {
-	Ledger    string `json:"ledger"`
-	ProjectID string `json:"projectId"`
-	UnitID    string `json:"unitId"`
-	ID        string `json:"id"`
+	Ledger           string `json:"ledger"`
+	ProjectID        string `json:"projectId"`
+	UnitID           string `json:"unitId"`
+	ID               string `json:"id"`
+	RuntimeAttemptID string `json:"runtimeAttemptId,omitempty"`
 }
 
 type BacklogRunImage struct {
-	ImageDigest   string
-	ContainerID   string
-	PreviewTarget string
+	ImageDigest         string
+	ContainerID         string
+	PreviewTarget       string
+	RuntimeHealthStatus int
 }
+
+func (in BacklogRunInput) WorkflowID() string { return cmp.Or(in.RuntimeAttemptID, in.ID) }
 
 func BacklogRunWorkflowName(base string) string { return base + "-backlog-run-v1" }
 
@@ -51,7 +56,7 @@ func BacklogRun(ctx *workflow.WorkflowContext) (any, error) {
 	if err := ctx.GetInput(&in); err != nil {
 		return nil, err
 	}
-	if in.ID == "" || in.ID != ctx.ID() {
+	if in.ID == "" || in.WorkflowID() != ctx.ID() {
 		return nil, fmt.Errorf("Backlog 执行缺少已预约的实例号")
 	}
 	var result store.BacklogRunExecution
@@ -84,6 +89,9 @@ func (a *Activities) RecordBacklogRunFailure(ctx context.Context, in BacklogRunI
 	if err != nil {
 		return store.BacklogRunExecution{}, err
 	}
+	if run.RuntimeAttemptID != in.RuntimeAttemptID {
+		return store.BacklogRunExecution{}, store.ErrSnapshotChanged
+	}
 	if run.Result != nil {
 		result := *run.Result
 		result.Error = logsafe.Text(result.Error)
@@ -95,7 +103,14 @@ func (a *Activities) RecordBacklogRunFailure(ctx context.Context, in BacklogRunI
 	evidence := store.BacklogRunResultRecord{BacklogRunExecution: store.BacklogRunExecution{
 		ID: run.ID, Stage: "workflow", Error: "工作流执行失败，请查看本轮运行详情",
 	}}
-	fact, err := log.AppendOp(ctx, in.UnitID, in.ID+"/finish", store.FactBacklogRunFinished, "DA", evidence,
+	if in.RuntimeAttemptID != "" || run.RuntimeStarted() {
+		if run.BuildEvidence == nil {
+			return store.BacklogRunExecution{}, errBacklogBuildEvidence
+		}
+		evidence = BacklogRuntimeResult(run)
+		evidence.Error = "隔离实例启动超时或暂时不可用，可以重试启动"
+	}
+	fact, err := log.AppendOp(ctx, in.UnitID, in.WorkflowID()+"/finish", store.FactBacklogRunFinished, "DA", evidence,
 		store.AppendCondition{AfterSeq: len(facts)})
 	if err != nil {
 		return store.BacklogRunExecution{}, err
@@ -124,10 +139,16 @@ func (a *Activities) executeBacklogRun(ctx context.Context, in BacklogRunInput) 
 	if err != nil {
 		return store.BacklogRunExecution{}, err
 	}
+	if run.RuntimeAttemptID != in.RuntimeAttemptID {
+		return store.BacklogRunExecution{}, store.ErrSnapshotChanged
+	}
 	if run.Result != nil {
 		result := *run.Result
 		result.Error = logsafe.Text(result.Error)
 		return result, nil
+	}
+	if in.RuntimeAttemptID != "" {
+		return a.executeBacklogRuntimeRetry(ctx, log, in, run)
 	}
 	if run.Contract == nil || (run.Status != "queued" && run.Status != "running") {
 		return store.BacklogRunExecution{}, fmt.Errorf("当前 Backlog 执行未固定契约")
@@ -246,6 +267,9 @@ func recordBacklogResult(ctx context.Context, log *store.Store, in BacklogRunInp
 	if err != nil {
 		return store.BacklogRunExecution{}, err
 	}
+	if run.RuntimeAttemptID != in.RuntimeAttemptID || evidence.RuntimeAttemptID != in.RuntimeAttemptID {
+		return store.BacklogRunExecution{}, store.ErrSnapshotChanged
+	}
 	if run.Result != nil {
 		result := *run.Result
 		result.Error = logsafe.Text(result.Error)
@@ -268,7 +292,7 @@ func recordBacklogResult(ctx context.Context, log *store.Store, in BacklogRunInp
 		return store.BacklogRunExecution{}, store.ErrSnapshotChanged
 	}
 	evidence.Error = logsafe.Text(evidence.Error)
-	fact, err := log.AppendOp(ctx, in.UnitID, in.ID+"/finish", store.FactBacklogRunFinished, "DA", evidence,
+	fact, err := log.AppendOp(ctx, in.UnitID, in.WorkflowID()+"/finish", store.FactBacklogRunFinished, "DA", evidence,
 		store.AppendCondition{AfterSeq: len(facts)})
 	if err != nil {
 		return store.BacklogRunExecution{}, err
@@ -290,7 +314,8 @@ func recordBacklogStage(ctx context.Context, log *store.Store, in BacklogRunInpu
 	if err != nil {
 		return "", err
 	}
-	if run.Status != "running" {
+	retryStarting := run.Status == "queued" && in.RuntimeAttemptID != "" && stage == "runtime" && state == "running"
+	if (run.Status != "running" && !retryStarting) || run.RuntimeAttemptID != in.RuntimeAttemptID {
 		return "", errBacklogRunFinished
 	}
 	if accepted := run.StageEvidence(stage); accepted != "" {
@@ -298,7 +323,8 @@ func recordBacklogStage(ctx context.Context, log *store.Store, in BacklogRunInpu
 	}
 	var fact store.Fact
 	if condition != nil && condition.Guard != nil {
-		payload := store.BacklogRunStageRecord{ID: in.ID, Stage: stage, State: state, Evidence: evidence, VersionGuarded: true}
+		payload := store.BacklogRunStageRecord{ID: in.ID, Stage: stage, State: state, Evidence: evidence, VersionGuarded: true,
+			RuntimeAttemptID: in.RuntimeAttemptID}
 		fact, err = log.Append(ctx, in.UnitID, store.FactBacklogRunStage, "DA", payload, *condition)
 	} else {
 		payload := store.BacklogRunStageRecord{ID: in.ID, Stage: stage, State: state, Evidence: evidence}

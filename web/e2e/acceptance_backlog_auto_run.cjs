@@ -1396,10 +1396,222 @@ async function overlappingProjects() {
   });
 }
 
+async function isolatedEnvironments(fixture) {
+  const { page, request, facts } = fixture;
+  const ad = ['# 领料设计', '', '~~~backlog-run-contract', contractJSON, '~~~'].join('\n');
+  await uploadMarkdown(fixture, 'ad', 'isolated-environments-ad.md', ad);
+  const confirmed = await confirmGeneration(fixture);
+  const { runsPath, confirmationSeq } = confirmed;
+  const before = await Promise.all([facts(), facts('units')]);
+  const production = await request('POST', runsPath, {
+    confirmationSeq, environment: 'production', excludedStoryIds: [], requestId: randomUUID(),
+  }, 400);
+  assert.match(production.error, /不支持部署到生产环境/);
+  assert.deepEqual(await Promise.all([facts(), facts('units')]), before, '生产环境请求不得留下预约或登记凭据');
+  pass('直接发起生产环境执行被拒绝，单元与登记账本均无新增事实');
+
+  const runs = [];
+  for (const environment of ['dev', 'test']) {
+    const initial = await request('POST', runsPath, {
+      confirmationSeq, environment, excludedStoryIds: [], requestId: randomUUID(),
+    }, 202);
+    const path = runsPath + '/' + encodeURIComponent(initial.id);
+    const ready = await waitReady(request, path);
+    assertPinnedRun(ready, confirmed, environment);
+    assert.equal(ready.result.runtimeHealthStatus, 200);
+    assert.equal(ready.result.previewReady, true);
+    assert.match(ready.result.containerId, /^[0-9a-f]{64}$/);
+    assert.match(ready.result.imageDigest, /^sha256:[0-9a-f]{64}$/);
+    assert.equal(ready.result.imageDigest, ready.buildEvidence.artifact.imageDigest);
+    runs.push({ path, ready });
+  }
+
+  const ledger = await facts();
+  const verified = await Promise.all(runs.map(async ({ path, ready }) => {
+    const detail = await request('GET', path);
+    assert.equal(detail.status, 'passed');
+    assert.equal(detail.result.containerId, ready.result.containerId);
+    const health = await request('GET', path + '/preview/status');
+    assert.equal(health.status, 'ready');
+    assert.equal(health.freshness, 'current');
+    const preview = await page.request.get(new URL(path + '/preview', page.url()).href);
+    assert.equal(preview.status(), 200, await preview.text());
+    const terminal = runFacts(ledger, ready.id).filter(({ type }) => type === 'backlog.run.finished');
+    assert.equal(terminal.length, 1);
+    assert.equal(terminal[0].payload.runtimeHealthStatus, 200);
+    assert.equal(terminal[0].payload.containerId, ready.result.containerId);
+    assert.equal(terminal[0].payload.imageDigest, ready.buildEvidence.artifact.imageDigest);
+    return { ready, health, terminal: terminal[0] };
+  }));
+  const [dev, test] = verified;
+  assert.equal(dev.ready.commitEvidence.number, test.ready.commitEvidence.number);
+  assert.equal(dev.ready.commitEvidence.treeSha, test.ready.commitEvidence.treeSha);
+  assert.deepEqual(dev.ready.buildEvidence.artifact, test.ready.buildEvidence.artifact);
+  assert.equal(dev.terminal.payload.imageDigest, test.terminal.payload.imageDigest);
+  assert.notEqual(dev.ready.id, test.ready.id);
+  assert.notEqual(dev.ready.result.containerId, test.ready.result.containerId);
+  assert.notEqual(dev.terminal.payload.previewTarget, test.terminal.payload.previewTarget);
+  saveFacts(request, 'isolated-environments', { production, verified, ledger });
+  pass('同一 PBC 的开发和测试环境复用同一提交的镜像，独立容器的真实预览同时健康');
+}
+
+async function runtimeNetworkControl(action) {
+  const exchange = process.env.I3_RUNTIME_FAIL_DIR;
+  const command = join(exchange, 'command.json');
+  const response = join(exchange, 'response.json');
+  const temporary = command + '.tmp';
+  writeFileSync(temporary, JSON.stringify({ action }));
+  renameSync(temporary, command);
+  const deadline = Date.now() + 60_000;
+  do {
+    if (existsSync(response)) {
+      const receipt = JSON.parse(readFileSync(response, 'utf8'));
+      if (receipt.action === action) {
+        assert.equal(receipt.ok, true, JSON.stringify(receipt));
+        return receipt;
+      }
+    }
+    await delay(100);
+  } while (Date.now() < deadline);
+  assert.fail('隔离验收控制端未确认网络操作 ' + action);
+}
+
+async function runtimeRetryRun(fixture) {
+  const { page, panel, request, role, open, openGeneration, facts } = fixture;
+  const confirmed = await confirmGeneration(fixture);
+  const { runsPath, confirmationSeq, generationId } = confirmed;
+  const initial = await request('POST', runsPath, {
+    confirmationSeq, environment: 'test', excludedStoryIds: [], requestId: randomUUID(),
+  }, 202);
+  assert.equal(initial.status, 'clarification');
+  const runPath = runsPath + '/' + encodeURIComponent(initial.id);
+  await role('DA');
+  await open();
+  await openGeneration(generationId);
+  await panel.getByRole('button', { name: '刷新运行记录', exact: true }).click();
+  const detail = runDetail(panel, initial.id);
+
+  let failed, exhausted, released;
+  try {
+    exhausted = await runtimeNetworkControl('exhaust');
+    await request('POST', runPath + '/contract', contract, 202);
+    const deadline = Date.now() + readyTimeout;
+    do {
+      failed = await request('GET', runPath);
+      if (failed.status === 'failed') break;
+      assert.ok(['queued', 'running'].includes(failed.status), JSON.stringify(failed));
+      await delay(300);
+    } while (Date.now() < deadline);
+    assert.equal(failed.status, 'failed', JSON.stringify(failed));
+  } finally {
+    released = await runtimeNetworkControl('release');
+  }
+
+  assert.equal(failed.id, initial.id);
+  assertPinnedRun(failed, confirmed, 'test');
+  assert.equal(failed.result.stage, 'runtime');
+  assert.match(failed.result.error, /启动|创建|地址|资源|network|available|IP/i);
+  assert.equal(failed.result.previewReady, false);
+  assert.match(failed.buildEvidence.artifact.imageDigest, /^sha256:[0-9a-f]{64}$/);
+  assert.equal(failed.result.builtImage, failed.buildEvidence.artifact.imageDigest);
+  assert.equal(failed.buildEvidence.commitNumber, failed.commitEvidence.number);
+  assert.equal(failed.buildEvidence.testLogDigest, failed.testReport.logDigest);
+  const blockedPreview = await request('GET', runPath + '/preview/status');
+  assert.equal(blockedPreview.status, 'blocked');
+  await request('GET', runPath + '/preview', undefined, 409);
+  const before = runFacts(await facts(), initial.id);
+  const terminals = before.filter(({ type }) => type === 'backlog.run.finished');
+  assert.equal(terminals.length, 1);
+  const [failure] = terminals;
+  assert.equal(failure.payload.stage, 'runtime');
+  assert.equal(failure.payload.previewReady, false);
+  const retryType = 'backlog.run.runtime.retry.requested';
+  assert.equal(before.filter(({ type }) => type === retryType).length, 0);
+
+  const retryPath = runPath + '/runtime-retry';
+  const payload = { previousFinishedSeq: failure.seq };
+  const ledgerBeforeDeniedRetry = await Promise.all([facts(), facts('units')]);
+  await role('SA');
+  await request('POST', retryPath, payload, 403);
+  assert.deepEqual(await Promise.all([facts(), facts('units')]), ledgerBeforeDeniedRetry);
+  await role('DA');
+  await open();
+  await openGeneration(generationId);
+  await panel.getByRole('button', { name: '刷新运行记录', exact: true }).click();
+  const retryButton = detail.getByRole('button', { name: '重试启动实例', exact: true });
+  await retryButton.waitFor();
+  assert.equal(await detail.getByRole('link', { name: /打开交互预览/ }).count(), 0);
+  await capture(fixture, retryButton, '23-runtime-launch-failed.png');
+  pass('专用网络地址耗尽让真实容器启动失败，保留本轮构建证据且不开放预览');
+
+  const retry = await postFromUI(page, retryPath, retryButton);
+  assert.deepEqual(retry.request().postDataJSON(), payload);
+  assert.equal((await readJSON(retry, 202)).id, initial.id);
+
+  let recovered;
+  const deadline = Date.now() + readyTimeout;
+  do {
+    recovered = await request('GET', runPath);
+    if (recovered.status === 'passed') break;
+    assert.ok(['queued', 'running', 'failed'].includes(recovered.status), JSON.stringify(recovered));
+    if (recovered.status === 'failed') assert.deepEqual(recovered.result, failed.result);
+    await delay(300);
+  } while (Date.now() < deadline);
+  assert.equal(recovered.status, 'passed', JSON.stringify(recovered));
+  assert.equal(recovered.id, initial.id);
+  assertPinnedRun(recovered, confirmed, 'test');
+  assert.equal(recovered.result.stage, 'ready');
+  assert.equal(recovered.result.runtimeHealthStatus, 200);
+  assert.equal(recovered.result.previewReady, true);
+  assert.equal(recovered.result.imageDigest, failed.buildEvidence.artifact.imageDigest);
+  assert.match(recovered.result.containerId, /^[0-9a-f]{64}$/);
+  assert.deepEqual(recovered.buildEvidence, failed.buildEvidence);
+  assert.deepEqual(recovered.commitEvidence, failed.commitEvidence);
+  assert.deepEqual(recovered.testReport, failed.testReport);
+  assert.deepEqual(recovered.runtimeFailures, [{ seq: failure.seq, at: failure.at, reason: failed.result.error }]);
+  assert.equal((await request('GET', runPath + '/preview/status')).status, 'ready');
+  await detail.getByTestId('backlog-runtime-health').filter({ hasText: /^HTTP 200$/ }).waitFor();
+  await detail.getByRole('link', { name: /打开交互预览/ }).waitFor();
+  const failures = detail.getByTestId('backlog-runtime-failures');
+  await failures.getByText('历史启动失败（1 次）', { exact: true }).click();
+  await failures.getByText(failed.result.error, { exact: true }).waitFor();
+
+  const duplicate = await request('POST', retryPath, payload, 202);
+  assert.equal(duplicate.id, initial.id);
+  assert.deepEqual(duplicate.result, recovered.result);
+  const after = runFacts(await facts(), initial.id);
+  const requests = after.filter(({ type }) => type === retryType);
+  assert.equal(requests.length, 1, '重复请求不得新增启动尝试');
+  const [requested] = requests;
+  assert.equal(requested.payload.previousFinishedSeq, failure.seq);
+  assert.ok(requested.payload.attemptId, '重试事实须标识本次启动尝试');
+  const outcomes = after.filter(({ type }) => type === 'backlog.run.finished');
+  assert.equal(outcomes.length, 2);
+  assert.deepEqual(outcomes[0], failure, '原启动失败须保留在账本');
+  assert.ok(failure.seq < requested.seq && requested.seq < outcomes[1].seq);
+  assert.equal(outcomes[1].payload.runtimeAttemptId, requested.payload.attemptId);
+  assert.equal(outcomes[1].payload.runtimeHealthStatus, 200);
+  assert.equal(outcomes[1].payload.imageDigest, recovered.result.imageDigest);
+  assert.equal(outcomes[1].payload.containerId, recovered.result.containerId);
+  for (const type of [
+    'backlog.run.requested', 'backlog.run.workspace.generated', 'backlog.run.source.checked',
+    'backlog.run.tests.completed', 'backlog.run.committed', 'backlog.run.image.built',
+  ]) {
+    const original = before.filter(fact => fact.type === type);
+    assert.equal(original.length, 1, type);
+    assert.deepEqual(after.filter(fact => fact.type === type), original, '启动重试不得重做 ' + type);
+  }
+  assert.equal((await request('GET', runsPath)).runs.length, 1);
+  await capture(fixture, detail.getByTestId('backlog-runtime-health'), '24-runtime-launch-retried.png');
+  saveFacts(request, 'runtime-retry', { exhausted, released, failed, recovered, blockedPreview, before, after });
+  pass('释放地址后从界面重试原运行，复用镜像并取得 HTTP 200，重复请求不新增尝试');
+}
+
 async function main() {
   for (const [name, run] of [
     ['auto-run-test', testRun], ['auto-run-dev', devRun], ['auto-run-fail', failingRun],
     ['auto-stale-contract', staleClarificationRun], ['auto-stale-active', staleActiveRun],
+    ['iso-envs', isolatedEnvironments],
   ]) {
     try {
       const options = { name, prd, at: name === 'auto-run-dev' ? devAT : at };
@@ -1417,6 +1629,15 @@ async function main() {
     console.error('FAIL overlapping-projects', error);
     process.exitCode = 1;
   }
+  if (process.env.I3_RUNTIME_FAIL_DIR) {
+    try {
+      await withBacklog({ name: 'auto-runtime-retry', prd, at, prototype: matchingPrototype }, runtimeRetryRun);
+    } catch (error) {
+      console.error('FAIL auto-runtime-retry', error);
+      process.exitCode = 1;
+    }
+  }
 }
 
-main().finally(() => console.log('SUMMARY ' + passed + '/' + (process.env.I3_PREVIEW_STOP_DIR ? 31 : 30) + ' passed'));
+const expected = 32 + (process.env.I3_PREVIEW_STOP_DIR ? 1 : 0) + (process.env.I3_RUNTIME_FAIL_DIR ? 2 : 0);
+main().finally(() => console.log('SUMMARY ' + passed + '/' + expected + ' passed'));

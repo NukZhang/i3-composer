@@ -170,9 +170,9 @@ func run() error {
 	// 启动自检直接用底层 client：探针要「发起 + 等结束 + 看终态」三步，
 	// 这正是它在 gRPC 上做的事。
 	probe := client.NewTaskHubGrpcClient(conn, nil)
-	srv.StartBacklog = func(ctx context.Context, name string, in wf.BacklogGenerationInput) error {
+	scheduleUnique := func(ctx context.Context, name, instanceID string, in any) error {
 		_, err := probe.ScheduleNewWorkflow(ctx, name,
-			workflowapi.WithInstanceID(workflowapi.InstanceID(in.Request.ID)),
+			workflowapi.WithInstanceID(workflowapi.InstanceID(instanceID)),
 			workflowapi.WithInput(in),
 			workflowapi.WithEnforceUniqueInstanceID(),
 		)
@@ -180,6 +180,12 @@ func run() error {
 			return dapr.ErrConflict
 		}
 		return err
+	}
+	srv.StartBacklog = func(ctx context.Context, name string, in wf.BacklogGenerationInput) error {
+		return scheduleUnique(ctx, name, in.Request.ID, in)
+	}
+	srv.StartBacklogRuntimeRetry = func(ctx context.Context, name string, in wf.BacklogRunInput) error {
+		return scheduleUnique(ctx, name, in.WorkflowID(), in)
 	}
 	registry := workflow.NewRegistry()
 	// 执行侧：真生成制品、真跑测试、真构建、真部署。
@@ -212,7 +218,8 @@ func run() error {
 		if health.Status != http.StatusOK {
 			return wf.BacklogRunImage{}, fmt.Errorf("原容器的交互预览检查返回 HTTP %d", health.Status)
 		}
-		return wf.BacklogRunImage{ImageDigest: result.ImageDigest, ContainerID: result.ContainerID, PreviewTarget: result.PreviewURL}, nil
+		return wf.BacklogRunImage{ImageDigest: result.ImageDigest, ContainerID: result.ContainerID, PreviewTarget: result.PreviewURL,
+			RuntimeHealthStatus: health.Status}, nil
 	}
 	acts := &wf.Activities{D: wf.Deps{
 		Log:                        log,

@@ -8,11 +8,12 @@ import (
 const FactBacklogRunStage = "backlog.run.stage.recorded"
 
 type BacklogRunStageRecord struct {
-	ID             string `json:"id"`
-	Stage          string `json:"stage"`
-	State          string `json:"state"`
-	Evidence       string `json:"evidence,omitempty"`
-	VersionGuarded bool   `json:"versionGuarded,omitempty"`
+	ID               string `json:"id"`
+	Stage            string `json:"stage"`
+	State            string `json:"state"`
+	Evidence         string `json:"evidence,omitempty"`
+	VersionGuarded   bool   `json:"versionGuarded,omitempty"`
+	RuntimeAttemptID string `json:"runtimeAttemptId,omitempty"`
 }
 
 type BacklogRunTimeline struct {
@@ -55,12 +56,23 @@ var backlogRunErrors = map[string]BacklogRunTimelineError{
 }
 
 func (run *BacklogRun) applyStage(fact Fact) error {
-	if run.Status != "running" {
+	if run.Status != "running" && (run.Status != "queued" || run.RuntimeAttemptID == "") {
 		return nil
 	}
 	var event BacklogRunStageRecord
 	if err := json.Unmarshal(fact.Payload, &event); err != nil {
 		return err
+	}
+	if event.RuntimeAttemptID != run.RuntimeAttemptID {
+		return nil
+	}
+	if run.RuntimeAttemptID != "" {
+		if run.Status == "queued" && event.Stage == "runtime" && event.State == "running" &&
+			run.BuildEvidence != nil && run.CommitEvidence != nil && run.timelineSteps["runtime"].State == "" {
+			run.Status = "running"
+			run.recordStage(fact, "runtime", "running")
+		}
+		return nil
 	}
 	switch event.Stage {
 	case "check":
@@ -199,6 +211,9 @@ func (run BacklogRun) Timeline() BacklogRunTimeline {
 		request.State, view.CurrentStep = "clarification", "request"
 	case "queued":
 		view.CurrentStep = "request"
+		if run.RuntimeAttemptID != "" {
+			view.CurrentStep = "runtime"
+		}
 	}
 	if run.Workspace != nil {
 		generate.Agent = run.Workspace.Generator

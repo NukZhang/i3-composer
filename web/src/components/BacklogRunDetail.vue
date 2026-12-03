@@ -49,6 +49,11 @@ const sourceCommands = [
 ];
 const sourceChecks = computed(() => new Map((props.run.sourceCheck?.steps ?? []).map(step => [step.command, step])));
 const lockedPreviewURL = computed(() => props.run.result?.previewReady === true ? api.backlogRunPreviewURL(...target.value) : '');
+const recordedRuntimeHealth = computed(() => {
+  const { status, result } = props.run;
+  return status === 'passed' && result?.stage === 'ready' &&
+    result.previewReady === true && result.runtimeHealthStatus === 200;
+});
 const previewStatus = ref(null);
 const previewAvailable = computed(() => !!lockedPreviewURL.value && previewStatus.value?.status === 'ready');
 const buildLogURL = computed(() => props.run.buildEvidence?.artifact?.logDigest
@@ -198,13 +203,23 @@ watch([lockedPreviewURL, () => props.comparisonRevision], async ([url], _before,
 const contractText = ref('');
 const contractError = ref('');
 const contractGaps = ref([]);
+const runtimeRetryError = ref('');
 const manualDrafts = reactive(new Map());
 const saving = ref(false);
 const writeDisabled = computed(() => saving.value || !!S.degraded);
 const visibleGaps = computed(() => contractGaps.value.length ? contractGaps.value : (props.run.gaps ?? []));
 const canSubmitContract = computed(() => props.run.status === 'clarification' && !runReadOnly.value && props.canBuild);
+const canDispatch = computed(() => props.canBuild || S.acts.includes('runBacklog'));
 const canRetryDispatch = computed(() => props.run.status === 'queued' && !runReadOnly.value &&
-  (props.canBuild || S.acts.includes('runBacklog')));
+  !props.run.runtimeRetryPending && !(props.run.runtimeRetryFromSeq > 0) && canDispatch.value);
+const runtimeRetryPending = computed(() => props.run.status === 'queued' && props.run.runtimeRetryPending === true);
+const runtimeRetrySeq = computed(() => {
+  const run = props.run;
+  if (effectiveValidity.value?.status !== 'current' || !canDispatch.value) return 0;
+  if (!runtimeRetryPending.value && run.status !== 'failed') return 0;
+  const seq = runtimeRetryPending.value ? run.runtimeRetryFromSeq : run.runtimeRetryAfterSeq;
+  return Number.isSafeInteger(seq) && seq > 0 ? seq : 0;
+});
 
 const groups = computed(() => [
   {
@@ -304,6 +319,20 @@ async function retryDispatch() {
   }
 }
 
+async function retryRuntime() {
+  const previousFinishedSeq = runtimeRetrySeq.value;
+  if (!previousFinishedSeq || writeDisabled.value) return;
+  runtimeRetryError.value = '';
+  await save(async () => {
+    try {
+      await api.retryBacklogRunRuntime(...target.value, previousFinishedSeq);
+    } catch (e) {
+      // 调度报错前可能已记录重试请求。重读详情才能继续使用原终态序号。
+      runtimeRetryError.value = e.message;
+    }
+  });
+}
+
 function manualFact(testId) {
   const facts = props.run.manual;
   return facts && Object.hasOwn(facts, testId) ? facts[testId] : null;
@@ -379,6 +408,9 @@ async function saveManual(testId) {
       <template v-if="run.result?.commit"><dt>提交包摘要</dt><dd><code>{{ run.result.commit }}</code></dd></template>
       <template v-if="run.result?.imageDigest"><dt>镜像摘要</dt><dd><code>{{ run.result.imageDigest }}</code></dd></template>
       <template v-if="run.result?.containerId"><dt>容器</dt><dd><code>{{ run.result.containerId }}</code></dd></template>
+      <template v-if="recordedRuntimeHealth">
+        <dt>启动时健康检查</dt><dd data-testid="backlog-runtime-health">HTTP {{ run.result.runtimeHealthStatus }}</dd>
+      </template>
     </dl>
     <BacklogRunTimeline v-if="run.timeline" :timeline="run.timeline" :links="timelineLinks" />
     <BacklogCommitEvidence v-if="run.commitEvidence || run.result?.commit" :id="id + '-commit-evidence'"
@@ -430,6 +462,22 @@ async function saveManual(testId) {
     <BacklogTestReport v-if="run.testReport" :id="id + '-test-report'" tabindex="-1"
       :report="run.testReport" :checks="checks" :log-url="api.backlogRunTestLogURL(...target)" />
     <p v-if="run.result?.error" class="t-err" role="alert">{{ run.result.error }}</p>
+    <p v-if="runtimeRetryError && (runtimeRetrySeq || run.status === 'failed')" class="small t-err" role="alert">{{ runtimeRetryError }}</p>
+    <p v-if="runtimeRetrySeq && runtimeRetryPending" :id="id + '-runtime-retry-hint'" class="small muted" role="status">
+      启动重试请求已记录。如果调度未完成，可再次点击，继续同一次启动重试。
+    </p>
+    <button v-if="runtimeRetrySeq" class="btn small primary" type="button" :disabled="writeDisabled"
+      :aria-describedby="runtimeRetryPending ? id + '-runtime-retry-hint' : undefined"
+      @click="retryRuntime">重试启动实例</button>
+    <details v-if="run.runtimeFailures?.length" class="run-runtime-failures" data-testid="backlog-runtime-failures">
+      <summary>历史启动失败（{{ run.runtimeFailures.length }} 次）</summary>
+      <ol>
+        <li v-for="failure in run.runtimeFailures" :key="failure.seq" :data-runtime-failure-seq="failure.seq">
+          <div class="small muted">账本 #{{ failure.seq }} · <time :datetime="failure.at">{{ failure.at }}</time></div>
+          <p class="small">{{ failure.reason }}</p>
+        </li>
+      </ol>
+    </details>
     <section class="run-checks" aria-label="原型与运行态对比">
       <h6>原型与运行态对比</h6>
       <p class="small" role="status">
@@ -543,6 +591,10 @@ async function saveManual(testId) {
 .run-checks { margin-top: 12px; }
 .run-checks[tabindex="-1"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 .run-preview-status p { margin: 4px 0; }
+.run-runtime-failures { margin: 8px 0; }
+.run-runtime-failures summary { cursor: pointer; }
+.run-runtime-failures ol { margin: 6px 0; padding-inline-start: 20px; }
+.run-runtime-failures p { margin: 2px 0 6px; white-space: pre-wrap; }
 .run-checks > h6 { padding: 4px 0; }
 .run-check { border-top: 1px solid var(--line-e); padding: 8px 0; }
 .run-form { display: grid; justify-items: start; gap: 6px; margin: 10px 0 0; max-width: 68ch; }
