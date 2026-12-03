@@ -220,8 +220,11 @@ func (a *Activities) executeBacklogRun(ctx context.Context, in BacklogRunInput) 
 			}
 			return recordBacklogCommit(ctx, log, in, artifact, condition)
 		}
-		evidence, err = a.runBacklogProject(ctx, run, files, report, tests, progress, persistCommit)
-		if errors.Is(err, ErrBacklogRunStale) {
+		finishImage := func(result store.BacklogRunResultRecord) (*store.BacklogRunResultRecord, error) {
+			return a.finishCommittedBacklogImage(ctx, log, in, files, progress, result)
+		}
+		evidence, err = a.runBacklogProject(ctx, run, files, report, tests, progress, persistCommit, finishImage)
+		if errors.Is(err, ErrBacklogRunStale) || errors.Is(err, errBacklogBuildEvidence) {
 			evidence.Error = err.Error()
 		} else if err != nil {
 			return store.BacklogRunExecution{}, err
@@ -259,6 +262,10 @@ func recordBacklogResult(ctx context.Context, log *store.Store, in BacklogRunInp
 		if run.CommitEvidence != nil {
 			evidence.AtomicCommit = run.CommitEvidence.Number
 		}
+	}
+	if evidence.BuiltImage != "" && (run.BuildEvidence == nil ||
+		run.BuildEvidence.Artifact.ImageDigest != evidence.BuiltImage || run.BuildEvidence.Artifact.BinaryDigest != evidence.BinaryDigest) {
+		return store.BacklogRunExecution{}, store.ErrSnapshotChanged
 	}
 	evidence.Error = logsafe.Text(evidence.Error)
 	fact, err := log.AppendOp(ctx, in.UnitID, in.ID+"/finish", store.FactBacklogRunFinished, "DA", evidence,
@@ -368,7 +375,8 @@ func backlogRunByID(in BacklogRunInput, registry, facts []store.Fact) (store.Bac
 
 func (a *Activities) runBacklogProject(ctx context.Context, run store.BacklogRun, files map[string]string, report store.BacklogSourceReport, tests store.BacklogTestReport,
 	progress func(stage, state, evidence string) (string, error),
-	persistCommit func(store.BacklogCommitArtifact) (string, error)) (store.BacklogRunResultRecord, error) {
+	persistCommit func(store.BacklogCommitArtifact) (string, error),
+	finishImage func(store.BacklogRunResultRecord) (*store.BacklogRunResultRecord, error)) (store.BacklogRunResultRecord, error) {
 	result := store.BacklogRunResultRecord{BacklogRunExecution: store.BacklogRunExecution{ID: run.ID, Stage: "tests"}}
 	fail := func(err error) (store.BacklogRunResultRecord, error) {
 		result.Error = err.Error()
@@ -414,6 +422,12 @@ func (a *Activities) runBacklogProject(ctx context.Context, run store.BacklogRun
 		}
 		if activityErr != nil {
 			return fail(activityErr)
+		}
+	}
+	if finishImage != nil {
+		completed, err := finishImage(result)
+		if completed != nil {
+			return *completed, err
 		}
 	}
 	// 并发活动可能已经启动容器。先核对实际实例，再决定是否需要编译和启动。

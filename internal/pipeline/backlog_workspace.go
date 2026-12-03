@@ -60,6 +60,10 @@ func (p *Pipeline) ReadBacklogWorkspace(digest string) ([]byte, error) {
 	return p.readBacklogArtifact(digest, "代码工作区")
 }
 
+func (p *Pipeline) ReadBacklogBuildLog(digest string) ([]byte, error) {
+	return p.readBacklogArtifact(digest, "镜像构建日志")
+}
+
 func (p *Pipeline) ReadBacklogTestLog(digest string) ([]byte, error) {
 	return p.readBacklogArtifact(digest, "测试日志")
 }

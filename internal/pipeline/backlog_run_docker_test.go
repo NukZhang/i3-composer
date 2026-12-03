@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/zhangkun/i3-composer/internal/artifacts"
@@ -247,7 +249,9 @@ type backlogDockerFake struct {
 	rootStatus     int
 	wrongImage     bool
 	createConflict bool
+	createResponse func(http.ResponseWriter, *backlogDockerFake)
 	buildError     bool
+	buildStream    []string
 	hostIP         string
 	network        string
 	imageID        string
@@ -258,6 +262,7 @@ type backlogDockerFake struct {
 	labels         map[string]string
 	builds         int
 	creates        int
+	nameInspects   int
 	starts         int
 	probes         []string
 	deletes        []string
@@ -336,12 +341,15 @@ func (f *backlogDockerFake) serveDocker(w http.ResponseWriter, r *http.Request) 
 		f.inspectContainer(w, strings.TrimSuffix(strings.TrimPrefix(path, "/containers/"), "/json"))
 	case r.Method == "GET" && path == "/containers/"+f.containerID+"/archive" && r.URL.Query().Get("path") == "/service":
 		tw := tar.NewWriter(w)
-		if err := tw.WriteHeader(&tar.Header{Name: "service", Mode: 0o755, Size: int64(len(f.archiveBinary))}); err != nil {
-			f.t.Error(err)
-		} else if _, err := tw.Write(f.archiveBinary); err != nil {
-			f.t.Error(err)
+		err := tw.WriteHeader(&tar.Header{Name: "service", Mode: 0o755, Size: int64(len(f.archiveBinary))})
+		if err == nil {
+			_, err = tw.Write(f.archiveBinary)
 		}
-		if err := tw.Close(); err != nil {
+		if err == nil {
+			err = tw.Close()
+		}
+		// Archive validation can reject the header and close the socket before the fake finishes sending.
+		if err != nil && !errors.Is(err, syscall.EPIPE) && !errors.Is(err, syscall.ECONNRESET) {
 			f.t.Error(err)
 		}
 	case r.Method == "POST" && path == "/containers/"+f.containerID+"/start":
@@ -396,6 +404,9 @@ func (f *backlogDockerFake) build(w http.ResponseWriter, r *http.Request) {
 		f.t.Errorf("unexpected member in build context: %v", err)
 	}
 	enc := json.NewEncoder(w)
+	for _, stream := range f.buildStream {
+		_ = enc.Encode(map[string]string{"stream": stream})
+	}
 	_ = enc.Encode(map[string]any{"aux": map[string]string{"ID": f.imageID}})
 	if f.buildError {
 		_ = enc.Encode(map[string]any{"errorDetail": map[string]string{"message": "build failed"}})
@@ -444,10 +455,17 @@ func (f *backlogDockerFake) create(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusConflict)
 		return
 	}
+	if f.createResponse != nil {
+		f.createResponse(w, f)
+		return
+	}
 	writeBacklogDockerJSON(w, 201, map[string]string{"Id": f.containerID})
 }
 
 func (f *backlogDockerFake) inspectContainer(w http.ResponseWriter, ref string) {
+	if !backlogDockerID.MatchString(ref) {
+		f.nameInspects++
+	}
 	if f.name == "" || (ref != f.name && ref != f.containerID) {
 		w.WriteHeader(http.StatusNotFound)
 		return

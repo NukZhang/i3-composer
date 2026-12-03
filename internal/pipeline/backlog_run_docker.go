@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -150,24 +151,10 @@ func (p *Pipeline) readBacklogBinary(digest string) ([]byte, string, error) {
 }
 
 func backlogDockerRunFor(ctx context.Context, runKey, env, binaryDigest string) (backlogDockerRun, error) {
-	socket := os.Getenv(backlogDockerSocket)
-	if !filepath.IsAbs(socket) {
-		return backlogDockerRun{}, fmt.Errorf("Backlog Docker 需要将 %s 配置为可信 Engine 的 Unix socket 绝对路径", backlogDockerSocket)
-	}
-	info, err := os.Stat(socket)
+	engine, err := backlogDockerEngineFor()
 	if err != nil {
-		return backlogDockerRun{}, fmt.Errorf("访问 %s：%w", backlogDockerSocket, err)
+		return backlogDockerRun{}, err
 	}
-	if info.Mode()&os.ModeSocket == 0 {
-		return backlogDockerRun{}, fmt.Errorf("%s 指定的路径不是 Unix socket", backlogDockerSocket)
-	}
-	dialer := net.Dialer{Timeout: 3 * time.Second}
-	engine := backlogEngine{client: &http.Client{
-		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return dialer.DialContext(ctx, "unix", socket)
-		}},
-		CheckRedirect: backlogNoRedirect,
-	}}
 	network, err := engine.previewNetwork(ctx, os.Getenv(backlogDockerNetwork))
 	if err != nil {
 		engine.client.CloseIdleConnections()
@@ -180,6 +167,27 @@ func backlogDockerRunFor(ctx context.Context, runKey, env, binaryDigest string) 
 		labels[backlogBinaryLabel] = binaryDigest
 	}
 	return backlogDockerRun{engine: engine, name: name, labels: labels, network: network}, nil
+}
+
+func backlogDockerEngineFor() (backlogEngine, error) {
+	socket := os.Getenv(backlogDockerSocket)
+	if !filepath.IsAbs(socket) {
+		return backlogEngine{}, fmt.Errorf("Backlog Docker 需要将 %s 配置为可信 Engine 的 Unix socket 绝对路径", backlogDockerSocket)
+	}
+	info, err := os.Stat(socket)
+	if err != nil {
+		return backlogEngine{}, fmt.Errorf("访问 %s：%w", backlogDockerSocket, err)
+	}
+	if info.Mode()&os.ModeSocket == 0 {
+		return backlogEngine{}, fmt.Errorf("%s 指定的路径不是 Unix socket", backlogDockerSocket)
+	}
+	dialer := net.Dialer{Timeout: 3 * time.Second}
+	return backlogEngine{client: &http.Client{
+		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, "unix", socket)
+		}},
+		CheckRedirect: backlogNoRedirect,
+	}}, nil
 }
 
 func backlogBinaryArch(binary []byte) (string, error) {
@@ -408,9 +416,14 @@ func (r backlogDockerRun) start(ctx context.Context, binary []byte) (out Backlog
 }
 
 func (r backlogDockerRun) build(ctx context.Context, binary []byte, tag, attempt string) (string, error) {
+	return r.buildScratch(ctx, binary, tag, attempt, nil)
+}
+
+// When provided, output receives the decoded daemon messages in stream order.
+func (r backlogDockerRun) buildScratch(ctx context.Context, binary []byte, tag, attempt string, output *strings.Builder) (string, error) {
 	// 不接受调用方的 Dockerfile、目录或参数。构建器只收到锁定二进制和固定指令。
 	dockerfile := fmt.Sprintf("FROM scratch\nCOPY service /service\nUSER %s\nEXPOSE %s\nENTRYPOINT [\"/service\"]\n", backlogServiceUser, backlogExposedPort)
-	for _, key := range []string{backlogOwnerLabel, backlogEnvLabel, backlogBinaryLabel} {
+	for _, key := range slices.Sorted(maps.Keys(r.labels)) {
 		dockerfile += fmt.Sprintf("LABEL %s=%q\n", key, r.labels[key])
 	}
 	dockerfile += fmt.Sprintf("LABEL %s=%q\n", backlogBuildLabel, attempt)
@@ -446,6 +459,7 @@ func (r backlogDockerRun) build(ctx context.Context, binary []byte, tag, attempt
 	for {
 		var event struct {
 			Aux         struct{ ID string }
+			Stream      string
 			Error       string
 			ErrorDetail struct{ Message string }
 		}
@@ -459,12 +473,22 @@ func (r backlogDockerRun) build(ctx context.Context, binary []byte, tag, attempt
 		if message := cmp.Or(event.ErrorDetail.Message, event.Error); message != "" {
 			return "", fmt.Errorf("构建 Backlog Docker scratch 镜像：%s", message)
 		}
+		if output != nil {
+			output.WriteString(event.Stream)
+		}
 		if event.Aux.ID != "" {
 			imageID = event.Aux.ID
 		}
 	}
 	if limited.N == 0 || !backlogSHA256.MatchString(imageID) {
 		return "", fmt.Errorf("Backlog Docker 构建没有返回可核对的完整镜像 ID")
+	}
+	if output != nil {
+		if output.Len() != 0 && output.String()[output.Len()-1] != '\n' {
+			output.WriteByte('\n')
+		}
+		output.WriteString(imageID)
+		output.WriteByte('\n')
 	}
 	return imageID, nil
 }

@@ -215,18 +215,26 @@ func run() error {
 		return wf.BacklogRunImage{ImageDigest: result.ImageDigest, ContainerID: result.ContainerID, PreviewTarget: result.PreviewURL}, nil
 	}
 	acts := &wf.Activities{D: wf.Deps{
-		Log:                    log,
-		GenSpecCode:            specgen.Files,
-		GenBacklogCode:         specgen.BacklogFiles,
-		BacklogCodeVersion:     specgen.BacklogGeneratorVersion,
-		SaveBacklogWorkspace:   exec.SaveBacklogWorkspace,
-		LoadBacklogWorkspace:   exec.LoadBacklogWorkspace,
-		CheckBacklogSource:     exec.CheckBacklogSource,
-		TestBacklogSource:      exec.TestBacklogSource,
-		BacklogSources:         srv.BacklogGenerationSources,
-		CheckBacklogRunCurrent: srv.CheckBacklogRunCurrent,
-		CheckAndCommitBacklog:  exec.CheckAndCommitBacklogSource,
-		BuildBacklogSource:     exec.BuildBacklogSource,
+		Log:                        log,
+		GenSpecCode:                specgen.Files,
+		GenBacklogCode:             specgen.BacklogFiles,
+		BacklogCodeVersion:         specgen.BacklogGeneratorVersion,
+		SaveBacklogWorkspace:       exec.SaveBacklogWorkspace,
+		LoadBacklogWorkspace:       exec.LoadBacklogWorkspace,
+		CheckBacklogSource:         exec.CheckBacklogSource,
+		TestBacklogSource:          exec.TestBacklogSource,
+		BacklogSources:             srv.BacklogGenerationSources,
+		CheckBacklogRunCurrent:     srv.CheckBacklogRunCurrent,
+		CheckAndCommitBacklog:      exec.CheckAndCommitBacklogSource,
+		BuildBacklogSource:         exec.BuildBacklogSource,
+		BuildBacklogCommittedImage: exec.BuildBacklogCommittedImage,
+		StartBacklogCommittedImage: func(ctx context.Context, id, env string, artifact store.BacklogBuildArtifact) (wf.BacklogRunImage, error) {
+			result, err := exec.StartBacklogCommittedImage(ctx, id, env, artifact)
+			if err != nil {
+				return wf.BacklogRunImage{}, err
+			}
+			return checkBacklogPreview(ctx, id, env, artifact.BinaryDigest, result)
+		},
 		ResumeBacklogImage: func(ctx context.Context, id, env string) (string, wf.BacklogRunImage, error) {
 			digest, result, err := exec.ResumeBacklogImage(ctx, id, env)
 			if err != nil || digest == "" {

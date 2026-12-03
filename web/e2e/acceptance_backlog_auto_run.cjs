@@ -187,7 +187,7 @@ async function verifyReady(fixture, confirmed, runPath, runId, environment, { sa
   await detail.getByText('待人工验证 1 项', { exact: true }).waitFor();
   assert.equal(await detail.getByText('业务验收完成', { exact: true }).count(), 0);
   await detail.getByText('ready', { exact: true }).waitFor();
-  await detail.getByText(ready.result.imageDigest, { exact: true }).waitFor();
+  await detail.getByLabel('锁定输入', { exact: true }).getByText(ready.result.imageDigest, { exact: true }).waitFor();
   await detail.getByText(ready.result.containerId, { exact: true }).waitFor();
   const workspace = detail.getByRole('region', { name: '代码工作区' });
   await workspace.getByText(ready.workspace.digest, { exact: true }).waitFor();
@@ -488,7 +488,7 @@ async function verifyDeliveryDashboard({ page, request, screenshot }, sample, ru
   const [evidence] = await Promise.all([page.waitForEvent('popup'), link.click()]);
   try {
     const detail = runDetail(evidence, run.id);
-    await detail.getByText(run.result.imageDigest, { exact: true }).waitFor();
+    await detail.getByLabel('锁定输入', { exact: true }).getByText(run.result.imageDigest, { exact: true }).waitFor();
     await detail.getByText('业务验收完成', { exact: true }).waitFor();
     const opened = new URL(evidence.url());
     assert.equal(opened.href, new URL(sample.href, page.url()).href);
@@ -573,7 +573,7 @@ async function testRun(fixture) {
   assert.deepEqual([pendingMetrics.automatic.passed, pendingMetrics.automatic.total], [1, 1]);
   assert.deepEqual([pendingMetrics.manual.completed, pendingMetrics.manual.passed, pendingMetrics.manual.total], [0, 0, 1]);
   const automaticSample = assertDeliveryRunSample(pendingMetrics.automatic.samples, request, ready);
-  await capture(fixture, detail.getByText(ready.result.imageDigest, { exact: true }), '03-test-ready.png');
+  await capture(fixture, detail.getByLabel('锁定输入', { exact: true }).getByText(ready.result.imageDigest, { exact: true }), '03-test-ready.png');
   const pendingReceipt = await verifyReceipt(notifications, ready, runPath, screenshot);
   const record = await exercisePreview(page, link, runPath, ready, screenshot);
   const lookup = await page.request.post(new URL(runPath + '/preview', page.url()).href, {
@@ -613,7 +613,7 @@ async function testRun(fixture) {
   assert.deepEqual(events.map(({ type, actor }) => [type, actor]), [
     ['backlog.run.requested', 'PA'], ['backlog.run.contract.admitted', 'DA'],
     ['backlog.run.started', 'DA'], ['backlog.run.workspace.generated', 'DA'], ['backlog.run.source.checked', 'DA'],
-    ['backlog.run.tests.completed', 'DA'], ['backlog.run.committed', 'DA'], ['backlog.run.finished', 'DA'],
+    ['backlog.run.tests.completed', 'DA'], ['backlog.run.committed', 'DA'], ['backlog.run.image.built', 'DA'], ['backlog.run.finished', 'DA'],
     ['backlog.run.manual.recorded', 'DA'], ['backlog.run.manual.recorded', 'DA'],
   ]);
   const manualFacts = events.filter(({ type }) => type === 'backlog.run.manual.recorded').map(({ payload }) => {
@@ -672,21 +672,54 @@ async function testRun(fixture) {
     payload.stage === stage && payload.state === state);
   assert.deepEqual(timelineFacts.map(({ payload }) => [payload.stage, payload.state]), [
     ['check', 'running'], ['tests', 'running'], ['commit', 'running'],
-    ['recover', 'running'], ['recover', 'passed'], ['build', 'running'], ['build', 'passed'], ['runtime', 'running'],
+    ['build', 'running'], ['runtime', 'running'],
   ]);
-  assert.ok(stageFact('commit', 'running').seq < atomicFact.seq && atomicFact.seq < stageFact('recover', 'running').seq,
-    '提交节点开始后由原子事实完成，再进入运行恢复');
+  const imageFacts = events.filter(({ type }) => type === 'backlog.run.image.built');
+  assert.equal(imageFacts.length, 1);
+  const [imageFact] = imageFacts;
+  assert.ok(stageFact('commit', 'running').seq < atomicFact.seq && atomicFact.seq < stageFact('build', 'running').seq &&
+    stageFact('build', 'running').seq < imageFact.seq && imageFact.seq < stageFact('runtime', 'running').seq,
+  '验收通过后提交，生成并记录镜像后才启动');
+  const image = ready.buildEvidence;
+  assert.equal(image.commitNumber, commit.number);
+  assert.equal(image.treeSha, commit.treeSha);
+  assert.equal(image.workspaceDigest, ready.workspace.digest);
+  assert.equal(image.testLogDigest, ready.testReport.logDigest);
+  assert.equal(image.artifact.binaryDigest, ready.result.binaryDigest);
+  assert.equal(image.artifact.imageDigest, ready.result.imageDigest);
+  assert.equal(image.artifact.imageRef, ready.result.imageDigest);
+  assert.equal(ready.result.builtImage, image.artifact.imageDigest);
+  assert.equal(imageFact.payload.commitNumber, commit.number);
+  const logURL = new URL(runPath + '/build-log', page.url()).href;
+  const buildLog = await page.request.get(logURL);
+  assert.equal(buildLog.status(), 200);
+  assert.match(await buildLog.text(), /FROM scratch|COPY service|Successfully built/i);
+  assert.equal('sha256:' + createHash('sha256').update(await buildLog.body()).digest('hex'), image.artifact.logDigest);
+  const unsigned = await page.context().browser().newContext();
+  try {
+    assert.equal((await unsigned.request.get(logURL)).status(), 403);
+  } finally {
+    await unsigned.close();
+  }
+  const evidence = detail.getByTestId('backlog-build-evidence');
+  await evidence.waitFor();
+  assert.equal(new URL(await evidence.getByRole('link', { name: /构建日志/ }).getAttribute('href'), page.url()).href, logURL);
+  await capture(fixture, evidence, '22-committed-image-evidence.png');
+  pass('真实镜像、同一提交与通过的测试报告一次关联，镜像日志可回读且需要会话');
   assert.deepEqual(ready.timeline.steps.map(({ id, state }) => [id, state]),
-    ['request', 'generate', 'check', 'tests', 'commit', 'recover', 'build', 'runtime'].map(id => [id, 'passed']));
-  for (const stage of ['check', 'tests', 'commit', 'recover', 'build', 'runtime']) {
+    ['request', 'generate', 'check', 'tests', 'commit', 'build', 'runtime'].map(id => [id, 'passed']));
+  for (const stage of ['check', 'tests', 'commit', 'build', 'runtime']) {
     const step = ready.timeline.steps.find(({ id }) => id === stage);
     const started = stageFact(stage, 'running');
     assert.equal(step.startedAt, started.at);
     assert.equal(step.actor, started.actor);
   }
   const build = ready.timeline.steps.find(({ id }) => id === 'build');
-  assert.equal(build.finishedAt, stageFact('build', 'passed').at);
-  assert.deepEqual(build.evidence, [{ kind: 'binary', value: ready.result.binaryDigest }]);
+  assert.equal(build.finishedAt, imageFact.at);
+  assert.deepEqual(build.evidence, [
+    { kind: 'binary', value: ready.result.binaryDigest }, { kind: 'image-build', value: image.artifact.imageDigest },
+    { kind: 'build-log', value: image.artifact.logDigest },
+  ]);
   const progress = detail.getByTestId('backlog-run-timeline');
   await progress.locator('[data-step="runtime"]').getByText('已通过', { exact: true }).waitFor();
   await capture(fixture, progress, '18-run-timeline.png');
@@ -943,7 +976,7 @@ async function staleActiveRun(fixture) {
   assert.ok(changed && started.seq < changed.seq && changed.seq < finished[0].seq,
     '单元账本须证明先开始执行、再换版、最后被阻断');
   assert.ok(events.some(({ type }) => type === 'backlog.run.tests.completed'), '保留本轮的节点诊断事实');
-  assert.ok(!events.some(({ type, payload }) => type === 'backlog.run.committed' ||
+  assert.ok(!events.some(({ type, payload }) => type === 'backlog.run.committed' || type === 'backlog.run.image.built' ||
     (type === 'backlog.run.stage.recorded' && sideEffects.has(payload.stage))),
   '旧执行在换版后不得开始提交、构建或启动');
   saveFacts(request, 'stale-active', { confirmed, initial, started, replacement, changed, failed, preview, ledger });
@@ -1018,7 +1051,7 @@ async function devRun(fixture) {
   const preview = await fixture.page.request.get(new URL(runPath + '/preview', fixture.page.url()).href);
   assert.equal(preview.status(), 200, await preview.text());
   assert.match(await preview.text(), /name="field_reference"/);
-  await capture(fixture, detail.getByText(ready.result.imageDigest, { exact: true }), '07-dev-ready.png');
+  await capture(fixture, detail.getByLabel('锁定输入', { exact: true }).getByText(ready.result.imageDigest, { exact: true }), '07-dev-ready.png');
   await checkPreviewRefresh(fixture, detail, runPath);
   const comparison = await checkComparison(fixture, detail, runPath, ready, false);
   pass('同名同类型控件一致时明确显示结构检查结果与像素覆盖范围');
@@ -1040,6 +1073,8 @@ async function devRun(fixture) {
   const recovery = await request('POST', runsPath, devStart, 202);
   assert.deepEqual(recovery.result, ready.result);
   assert.equal(recovery.status, 'passed');
+  assert.deepEqual((await request('GET', runPath)).buildEvidence, ready.buildEvidence);
+  assert.equal(runFacts(await facts(), ready.id).filter(fact => fact.type === 'backlog.run.image.built').length, 1);
   const deliveryMetrics = await readDeliveryMetrics(request);
   assert.equal(deliveryMetrics.automatic.total, 1, '并发发起及完成后重放只计入一次自动执行');
   assertDeliveryRunSample(deliveryMetrics.automatic.samples, request, ready);
@@ -1080,7 +1115,7 @@ async function devRun(fixture) {
   const events = runFacts(ledger, initial.id).filter(({ type }) => type !== 'backlog.run.stage.recorded');
   assert.deepEqual(events.map(({ type }) => type),
     ['backlog.run.requested', 'backlog.run.started', 'backlog.run.workspace.generated', 'backlog.run.source.checked',
-      'backlog.run.tests.completed', 'backlog.run.committed', 'backlog.run.finished']);
+      'backlog.run.tests.completed', 'backlog.run.committed', 'backlog.run.image.built', 'backlog.run.finished']);
   const [runReservation, runStart] = events;
   assertFinishedFact(ledger, ready);
 
@@ -1212,7 +1247,9 @@ async function failingRun(fixture) {
   assert.equal(failed.result.stage, 'tests');
   assert.equal(failed.result.commit, undefined);
   assert.equal(failed.commitEvidence, undefined);
-  assert.equal(runFacts(await facts(), failed.id).filter(event => event.type === 'backlog.run.committed').length, 0);
+  assert.equal(runFacts(await facts(), failed.id).filter(event =>
+    ['backlog.run.committed', 'backlog.run.image.built'].includes(event.type)).length, 0);
+  await request('GET', runPath + '/build-log', undefined, 404);
   assert.equal(failed.result.imageDigest, undefined);
   assert.equal(failed.result.previewReady, false);
   const row = failed.testReport.cases.find(item => item.testId === 'AC-001');
@@ -1382,4 +1419,4 @@ async function main() {
   }
 }
 
-main().finally(() => console.log('SUMMARY ' + passed + '/' + (process.env.I3_PREVIEW_STOP_DIR ? 30 : 29) + ' passed'));
+main().finally(() => console.log('SUMMARY ' + passed + '/' + (process.env.I3_PREVIEW_STOP_DIR ? 31 : 30) + ' passed'));

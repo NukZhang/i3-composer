@@ -30,6 +30,7 @@ func (s *Server) registerBacklogRunRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET "+detail, s.wrap(s.readBacklogRun))
 	m.HandleFunc("GET "+detail+"/workspace", s.wrap(s.downloadBacklogWorkspace))
 	m.HandleFunc("GET "+detail+"/test-log", s.wrap(s.downloadBacklogTestLog))
+	m.HandleFunc("GET "+detail+"/build-log", s.wrap(s.downloadBacklogBuildLog))
 	m.HandleFunc("POST "+detail+"/dispatch", s.wrap(s.retryBacklogRunDispatch))
 	m.HandleFunc("POST "+detail+"/contract", s.wrap(s.confirmBacklogRunContract))
 	m.HandleFunc("POST "+detail+"/manual", s.wrap(s.recordBacklogRunManual))
@@ -351,7 +352,8 @@ func (s *Server) readBacklogRun(w http.ResponseWriter, r *http.Request, c reqCtx
 		Checks         []domain.BacklogTest     `json:"checks"`
 		Timeline       store.BacklogRunTimeline `json:"timeline"`
 		CommitEvidence *store.BacklogRunCommit  `json:"commitEvidence,omitempty"`
-	}{view, checks, timeline, view.CommitEvidence})
+		BuildEvidence  *store.BacklogRunBuild   `json:"buildEvidence,omitempty"`
+	}{view, checks, timeline, view.CommitEvidence, view.BuildEvidence})
 	return nil
 }
 

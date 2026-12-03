@@ -54,6 +54,7 @@ type BacklogRunExecution struct {
 	Error         string   `json:"error,omitempty"`
 	Commit        string   `json:"commit,omitempty"`
 	AtomicCommit  string   `json:"atomicCommit,omitempty"`
+	BuiltImage    string   `json:"builtImage,omitempty"`
 	BinaryDigest  string   `json:"binaryDigest,omitempty"`
 	PassedTestIDs []string `json:"passedTestIds,omitempty"`
 	ImageDigest   string   `json:"imageDigest,omitempty"`
@@ -162,6 +163,7 @@ type BacklogRun struct {
 	StartedAt      string                         `json:"-"`
 	FinishedAt     string                         `json:"-"`
 	FinishedSeq    int                            `json:"-"`
+	BuildEvidence  *BacklogRunBuild               `json:"-"`
 	CommitEvidence *BacklogRunCommit              `json:"-"`
 	CommitSeq      int                            `json:"-"`
 	finishedBy     string
@@ -225,7 +227,7 @@ func ProjectBacklogRuns(project, unit, registryLog string, registryFacts, facts 
 			if !hasBacklogGuard(guards, fact) {
 				continue
 			}
-		case FactBacklogRunContract, FactBacklogRunStarted, FactBacklogRunWorkspace, FactBacklogSourceCheck, FactBacklogTestReport, FactBacklogRunFinished, FactBacklogRunManual, FactBacklogRunStage, FactBacklogRunCommitted:
+		case FactBacklogRunContract, FactBacklogRunStarted, FactBacklogRunWorkspace, FactBacklogSourceCheck, FactBacklogTestReport, FactBacklogRunFinished, FactBacklogRunManual, FactBacklogRunStage, FactBacklogRunCommitted, FactBacklogRunImageBuilt:
 		default:
 			continue
 		}
@@ -236,7 +238,7 @@ func ProjectBacklogRuns(project, unit, registryLog string, registryFacts, facts 
 		if err := json.Unmarshal(fact.Payload, &key); err != nil {
 			return nil, fmt.Errorf("重放 %s 失败：%w", fact, err)
 		}
-		if (key.VersionGuarded || fact.Type == FactBacklogRunCommitted) && !hasBacklogGuard(versionProofs, fact) {
+		if (key.VersionGuarded || fact.Type == FactBacklogRunCommitted || fact.Type == FactBacklogRunImageBuilt) && !hasBacklogGuard(versionProofs, fact) {
 			continue
 		}
 		i, exists := index[key.ID]
@@ -300,6 +302,8 @@ func (run *BacklogRun) apply(fact Fact) error {
 		}
 	case FactBacklogRunStage:
 		return run.applyStage(fact)
+	case FactBacklogRunImageBuilt:
+		return run.applyImageBuild(fact)
 	case FactBacklogRunWorkspace:
 		if run.Status != "running" || run.Workspace != nil {
 			return nil
@@ -358,6 +362,11 @@ func (run *BacklogRun) apply(fact Fact) error {
 		// 两本账可能读到不同游标。新终态只能与同一轮已接受的原子提交同时可见。
 		if result.AtomicCommit != "" && (run.CommitEvidence == nil ||
 			run.CommitEvidence.Number != result.AtomicCommit || run.CommitEvidence.Artifact.BundleDigest != result.Commit) {
+			return nil
+		}
+		if result.BuiltImage != "" && (run.BuildEvidence == nil || run.BuildEvidence.Artifact.ImageDigest != result.BuiltImage ||
+			run.BuildEvidence.Artifact.BinaryDigest != result.BinaryDigest ||
+			(result.ImageDigest != "" && result.ImageDigest != result.BuiltImage)) {
 			return nil
 		}
 		run.Result = &result.BacklogRunExecution

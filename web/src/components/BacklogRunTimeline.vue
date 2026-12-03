@@ -27,6 +27,8 @@ const evidenceNames = {
   'test-report': '查看测试报告证据',
   'test-log': '下载测试日志证据',
   commit: '提交',
+  'image-build': '查看镜像构建证据',
+  'build-log': '下载构建日志',
   binary: '二进制摘要',
   image: '镜像摘要',
   preview: '查看预览证据（新标签页）',
