@@ -1,0 +1,103 @@
+{
+  "projectId": "pf170",
+  "unitId": "auto-run-dev-i20f",
+  "generationReservation": {
+    "seq": 8,
+    "summary": {
+      "id": "backlog_auto_run_dev_i20f_7_cb3cdf76a267c843abfa41d0",
+      "projectId": "pf170",
+      "registrySeq": 16,
+      "snapshotHash": "sha256:2c0971608f28bfa633dca16e1d4b004d844257eb6f578590da45d37200aafff5",
+      "snapshotSeq": 7,
+      "taskContractVersion": 1,
+      "unitId": "auto-run-dev-i20f",
+      "workflowVersion": 2
+    }
+  },
+  "generationTaskDetail": {
+    "projectId": "pf170",
+    "unitId": "auto-run-dev-i20f",
+    "registrySeq": 16,
+    "snapshotSeq": 7,
+    "snapshotHash": "sha256:2c0971608f28bfa633dca16e1d4b004d844257eb6f578590da45d37200aafff5",
+    "id": "backlog_auto_run_dev_i20f_7_cb3cdf76a267c843abfa41d0",
+    "taskContract": {
+      "type": "backlog-generation",
+      "goal": "从锁定输入生成可确认的 Backlog 草稿",
+      "successCriteria": [
+        "生成与锁定输入关联的 Story、Task、验收用例与待确认项"
+      ],
+      "riskLevel": "low",
+      "executionStrategy": "locked-inputs-draft"
+    }
+  },
+  "codeReservation": {
+    "seq": 15,
+    "summary": {
+      "automaticTestIds": [
+        "AC-001"
+      ],
+      "confirmationSeq": 14,
+      "environment": "test",
+      "generationId": "backlog_auto_run_dev_i20f_7_cb3cdf76a267c843abfa41d0",
+      "id": "backlog_run_ef14239d3efc66565166b2f477d9f806",
+      "includedStoryIds": [
+        "US-001",
+        "US-002"
+      ],
+      "manualTestIds": [
+        "AC-002"
+      ],
+      "projectId": "pf170",
+      "registrySeq": 16,
+      "snapshotHash": "sha256:2c0971608f28bfa633dca16e1d4b004d844257eb6f578590da45d37200aafff5",
+      "snapshotSeq": 7,
+      "taskContractVersion": 1,
+      "unitId": "auto-run-dev-i20f"
+    }
+  },
+  "codeTaskDetail": {
+    "type": "code-execution",
+    "goal": "在选定的非生产环境跑通已确认的 Backlog 范围",
+    "successCriteria": [
+      "将本轮全部 Story 纳入同一个工程",
+      "通过静态检查、依赖解析、编译和本轮全部自动测试",
+      "生成提交和镜像，在目标环境启动，并通过健康及预览检查"
+    ],
+    "riskLevel": "medium",
+    "executionStrategy": "isolated-nonproduction"
+  },
+  "codeStartedSeq": 16,
+  "replayedRunId": "backlog_run_ef14239d3efc66565166b2f477d9f806",
+  "replayedTaskContract": {
+    "type": "code-execution",
+    "goal": "在选定的非生产环境跑通已确认的 Backlog 范围",
+    "successCriteria": [
+      "将本轮全部 Story 纳入同一个工程",
+      "通过静态检查、依赖解析、编译和本轮全部自动测试",
+      "生成提交和镜像，在目标环境启动，并通过健康及预览检查"
+    ],
+    "riskLevel": "medium",
+    "executionStrategy": "isolated-nonproduction"
+  },
+  "completedRunId": "backlog_run_ef14239d3efc66565166b2f477d9f806",
+  "completedRunEvidence": {
+    "workspace": {
+      "digest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18",
+      "generator": "go-backlog-workspace/v2"
+    },
+    "imageDigest": "sha256:7618fc3168852d4c85fb3f86ad2183181d9f8c63500681cabcd5d1bccffebdcd",
+    "containerId": "08b5db4882f2cd7cacfc491b4ec1618f1d2e63c83891afc97a6b6afbc4da984f"
+  },
+  "lockedWorkspaceScreenshotEvidence": {
+    "projectId": "pa0c5",
+    "unitId": "auto-run-test-i20f",
+    "runId": "backlog_run_a09fdbea13b89b70b38b80f466bf9283",
+    "confirmationSeq": 13,
+    "snapshotHash": "sha256:f151a07810b4853a76b80f79958160a8722cdac0cacb213e9ab51574c2a86943",
+    "workspace": {
+      "digest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18",
+      "generator": "go-backlog-workspace/v2"
+    }
+  }
+}

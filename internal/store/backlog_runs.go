@@ -22,20 +22,22 @@ const (
 )
 
 type BacklogRunRequest struct {
-	ID               string            `json:"id"`
-	GenerationID     string            `json:"generationId"`
-	ProjectID        string            `json:"projectId"`
-	UnitID           string            `json:"unitId"`
-	RegistrySeq      int               `json:"registrySeq"`
-	ConfirmationSeq  int               `json:"confirmationSeq"`
-	SnapshotSeq      int               `json:"snapshotSeq"`
-	SnapshotHash     string            `json:"snapshotHash"`
-	Inputs           []BacklogInputPin `json:"inputs"`
-	Environment      string            `json:"environment"`
-	IncludedStoryIDs []string          `json:"includedStoryIds"`
-	ExcludedStoryIDs []string          `json:"excludedStoryIds"`
-	AutomaticTestIDs []string          `json:"automaticTestIds"`
-	ManualTestIDs    []string          `json:"manualTestIds"`
+	ID                  string               `json:"id"`
+	GenerationID        string               `json:"generationId"`
+	ProjectID           string               `json:"projectId"`
+	UnitID              string               `json:"unitId"`
+	RegistrySeq         int                  `json:"registrySeq"`
+	ConfirmationSeq     int                  `json:"confirmationSeq"`
+	SnapshotSeq         int                  `json:"snapshotSeq"`
+	SnapshotHash        string               `json:"snapshotHash"`
+	Inputs              []BacklogInputPin    `json:"inputs"`
+	Environment         string               `json:"environment"`
+	IncludedStoryIDs    []string             `json:"includedStoryIds"`
+	ExcludedStoryIDs    []string             `json:"excludedStoryIds"`
+	AutomaticTestIDs    []string             `json:"automaticTestIds"`
+	ManualTestIDs       []string             `json:"manualTestIds"`
+	TaskContract        *BacklogTaskContract `json:"taskContract,omitempty"`
+	TaskContractVersion int                  `json:"taskContractVersion,omitempty"`
 }
 
 type BacklogRunReservation struct {

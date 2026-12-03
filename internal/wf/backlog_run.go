@@ -88,7 +88,7 @@ func (a *Activities) RecordBacklogRunFailure(ctx context.Context, in BacklogRunI
 
 func (a *Activities) executeBacklogRun(ctx context.Context, in BacklogRunInput) (store.BacklogRunExecution, error) {
 	log := a.logOf(Input{Ledger: in.Ledger})
-	registry, _, err := log.RegistryFacts(ctx, "units")
+	registry, registryLog, err := log.RegistryFacts(ctx, store.UnitsLog)
 	if err != nil {
 		return store.BacklogRunExecution{}, err
 	}
@@ -105,6 +105,15 @@ func (a *Activities) executeBacklogRun(ctx context.Context, in BacklogRunInput) 
 	}
 	if run.Contract == nil || (run.Status != "queued" && run.Status != "running") {
 		return store.BacklogRunExecution{}, fmt.Errorf("当前 Backlog 执行未固定契约")
+	}
+	if run.TaskContractRequired() {
+		issues, err := run.TaskEvidence(registryLog, registry, facts)
+		if err != nil {
+			return store.BacklogRunExecution{}, err
+		}
+		if len(issues) > 0 {
+			return store.BacklogRunExecution{}, issues[0]
+		}
 	}
 	if run.Status == "queued" {
 		_, err = log.AppendOp(ctx, in.UnitID, in.ID+"/start", store.FactBacklogRunStarted, "DA",

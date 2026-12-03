@@ -112,45 +112,22 @@ func planBacklogRun(draft domain.BacklogDraft, job store.BacklogGeneration, snap
 	plan := backlogRunPlan{
 		GenerationID: job.ID, ConfirmationSeq: job.Confirmed, SnapshotSeq: snapshot.Seq, SnapshotHash: snapshot.Hash,
 		Inputs: snapshot.Pins, Environment: selection.Environment, Stories: make([]backlogRunStory, 0, len(draft.Stories)),
-		AutomaticTestIDs: []string{}, ManualTestIDs: []string{}, Boundary: "本次执行不会发布生产",
+		Boundary: "本次执行不会发布生产",
 		SuccessCriteria: []string{
 			"将本轮全部 Story 纳入同一个工程",
 			"通过静态检查、依赖解析、编译和本轮全部自动测试",
 			"生成提交和镜像，在目标环境启动，并通过健康及预览检查",
 		},
 	}
-	included := make(map[string]bool, len(draft.Stories))
-	for _, story := range draft.Stories {
-		included[story.ID] = true
-	}
-	for _, id := range selection.ExcludedStoryIDs {
-		if !included[id] {
-			return backlogRunPlan{}, fmt.Errorf("%w：确认版本中没有可排除的 Story %s", errBadRequest, id)
-		}
-		included[id] = false
-	}
-	if len(included) == len(selection.ExcludedStoryIDs) {
-		return backlogRunPlan{}, fmt.Errorf("%w：本轮至少需要包含一条 Story", errBadRequest)
+	scope, err := domain.ResolveBacklogExecutionScope(draft, selection.ExcludedStoryIDs)
+	if err != nil {
+		return backlogRunPlan{}, fmt.Errorf("%w：%v", errBadRequest, err)
 	}
 	for _, story := range draft.Stories {
-		if included[story.ID] {
-			for _, dependency := range story.DependsOn {
-				if !included[dependency] {
-					return backlogRunPlan{}, fmt.Errorf("%w：Story %s 依赖 %s，请将依赖一并纳入", errBadRequest, story.ID, dependency)
-				}
-			}
-		}
-		plan.Stories = append(plan.Stories, backlogRunStory{ID: story.ID, Title: story.Title, Included: included[story.ID]})
+		plan.Stories = append(plan.Stories, backlogRunStory{
+			ID: story.ID, Title: story.Title, Included: slices.Contains(scope.IncludedStoryIDs, story.ID),
+		})
 	}
-	for _, test := range draft.Tests {
-		if !slices.ContainsFunc(test.StoryIDs, func(id string) bool { return included[id] }) {
-			continue
-		}
-		if test.Manual {
-			plan.ManualTestIDs = append(plan.ManualTestIDs, test.ID)
-		} else {
-			plan.AutomaticTestIDs = append(plan.AutomaticTestIDs, test.ID)
-		}
-	}
+	plan.AutomaticTestIDs, plan.ManualTestIDs = scope.AutomaticTestIDs, scope.ManualTestIDs
 	return plan, nil
 }

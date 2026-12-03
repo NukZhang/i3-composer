@@ -31,14 +31,23 @@ const (
 )
 
 type BacklogGenerationRequest struct {
-	ID              string `json:"id"`
-	ProjectID       string `json:"projectId"`
-	UnitID          string `json:"unitId"`
-	RegistrySeq     int    `json:"registrySeq"`
-	SnapshotSeq     int    `json:"snapshotSeq"`
-	SnapshotHash    string `json:"snapshotHash"`
-	WorkflowVersion int    `json:"workflowVersion,omitempty"`
-	RetryOf         string `json:"retryOf,omitempty"`
+	ID                  string               `json:"id"`
+	ProjectID           string               `json:"projectId"`
+	UnitID              string               `json:"unitId"`
+	RegistrySeq         int                  `json:"registrySeq"`
+	SnapshotSeq         int                  `json:"snapshotSeq"`
+	SnapshotHash        string               `json:"snapshotHash"`
+	WorkflowVersion     int                  `json:"workflowVersion,omitempty"`
+	RetryOf             string               `json:"retryOf,omitempty"`
+	TaskContract        *BacklogTaskContract `json:"taskContract,omitempty"`
+	TaskContractVersion int                  `json:"taskContractVersion,omitempty"`
+}
+
+// SameReservation 比较事实与 Dapr 输入中的契约正文，指针地址在反序列化后会变化。
+func (request BacklogGenerationRequest) SameReservation(other BacklogGenerationRequest) bool {
+	sameTask := request.TaskContract.equal(other.TaskContract)
+	request.TaskContract, other.TaskContract = nil, nil
+	return sameTask && request == other
 }
 
 type BacklogGenerationResult struct {
@@ -80,7 +89,12 @@ type BacklogGeneration struct {
 // ProjectBacklogGenerations 仅投影同项目中两条账本都确认的预约。一次半提交
 // 即使落在 PBC 账本，也不能驱动 Agent 或给前端报为已预约。
 func ProjectBacklogGenerations(project, unit, registryLog string, registryFacts, unitFacts []Fact) ([]BacklogGeneration, error) {
-	guards, err := backlogAppendProofs(unit, registryLog, FactBacklogGenerationGuard, registryFacts, unitFacts)
+	proofFacts := unitFacts
+	if unit == registryLog && len(registryFacts) > len(unitFacts) {
+		// 读历史草稿时单元链可能截在确认序号；同链凭据紧跟在确认之后。
+		proofFacts = registryFacts
+	}
+	guards, err := backlogAppendProofs(unit, registryLog, FactBacklogGenerationGuard, registryFacts, proofFacts)
 	if err != nil {
 		return nil, err
 	}
@@ -137,6 +151,10 @@ func ProjectBacklogGenerations(project, unit, registryLog string, registryFacts,
 			applyBacklogGenerationResult(&jobs[i], result)
 
 		case FactBacklogGenerationEdited:
+			// 旧记录可直接回放。已经标记为跨账本写入的事实必须有对应凭据。
+			if strings.HasPrefix(fact.OpID, guardedAttemptPrefix) && !hasBacklogGuard(guards, fact) {
+				continue
+			}
 			var edit backlogGenerationEditRecord
 			if err := json.Unmarshal(fact.Payload, &edit); err != nil {
 				return nil, fmt.Errorf("重放 %s 失败：%w", fact, err)
@@ -152,6 +170,10 @@ func ProjectBacklogGenerations(project, unit, registryLog string, registryFacts,
 			jobs[i].Current, jobs[i].Revision = current, fact.Seq
 
 		case FactBacklogGenerationConfirmed:
+			// 旧记录可直接回放。已经标记为跨账本写入的事实必须有对应凭据。
+			if strings.HasPrefix(fact.OpID, guardedAttemptPrefix) && !hasBacklogGuard(guards, fact) {
+				continue
+			}
 			var confirmation backlogGenerationConfirmRecord
 			if err := json.Unmarshal(fact.Payload, &confirmation); err != nil {
 				return nil, fmt.Errorf("重放 %s 失败：%w", fact, err)
@@ -176,7 +198,8 @@ func validBacklogRetry(parent BacklogGeneration, request BacklogGenerationReques
 	// 一次失败只能派生一个子尝试。原登记和锁定凭据决定了可回读的输入。
 	return parent.Status == BacklogGenerationFailed && !parent.Retried &&
 		parent.RegistrySeq == request.RegistrySeq && parent.SnapshotSeq == request.SnapshotSeq &&
-		parent.SnapshotHash == request.SnapshotHash
+		parent.SnapshotHash == request.SnapshotHash &&
+		(parent.TaskContract == nil || parent.TaskContract.equal(request.TaskContract))
 }
 
 func applyBacklogGenerationResult(job *BacklogGeneration, result BacklogGenerationResult) {
@@ -269,7 +292,7 @@ func loadBacklogGenerationOn(ctx context.Context, s, units *Store, registryLog s
 		return BacklogGeneration{}, 0, err
 	}
 	for _, job := range jobs {
-		if job.BacklogGenerationRequest == request {
+		if job.BacklogGenerationRequest.SameReservation(request) {
 			return job, len(facts), nil
 		}
 	}

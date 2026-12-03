@@ -20,7 +20,7 @@ import (
 
 const backlogBRDKind = "brd"
 
-var backlogInputKinds = []string{backlogBRDKind, string(domain.PRD), string(domain.AD), string(domain.AT), string(domain.Proto)}
+var backlogInputKinds = store.BacklogInputKinds()
 var backlogDigestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 type backlogScope struct {

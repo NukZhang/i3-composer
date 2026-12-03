@@ -122,6 +122,15 @@ func (s *Server) startBacklogRun(w http.ResponseWriter, r *http.Request, c reqCt
 			request.IncludedStoryIDs = append(request.IncludedStoryIDs, story.ID)
 		}
 	}
+	request.TaskContract = store.NewBacklogCodeTask(plan.SuccessCriteria)
+	request.TaskContractVersion = store.BacklogTaskContractV1
+	issues, err := request.TaskEvidence(scope.registryLedger, scope.registryFacts, scope.unitFacts)
+	if err != nil {
+		return err
+	}
+	if len(issues) > 0 {
+		return writeBacklogTaskErrors(w, issues)
+	}
 	sources, err := s.BacklogGenerationSources(r.Context(), s.Log, job.BacklogGenerationRequest)
 	if err != nil {
 		return err
@@ -196,6 +205,19 @@ func backlogRunAlreadyActive(w http.ResponseWriter, run store.BacklogRun) error 
 
 func (s *Server) dispatchBacklogRun(w http.ResponseWriter, r *http.Request, run store.BacklogRun) error {
 	if run.Status == "queued" {
+		if run.TaskContractRequired() {
+			scope, err := s.loadBacklogScope(r)
+			if err != nil {
+				return err
+			}
+			issues, err := run.TaskEvidence(scope.registryLedger, scope.registryFacts, scope.unitFacts)
+			if err != nil {
+				return err
+			}
+			if len(issues) > 0 {
+				return writeBacklogTaskErrors(w, issues)
+			}
+		}
 		in := wf.BacklogRunInput{Ledger: s.Log.Prefix(), ProjectID: run.ProjectID, UnitID: run.UnitID, ID: run.ID}
 		err := s.Dapr.StartWorkflow(r.Context(), s.Comp, wf.BacklogRunWorkflowName(s.wfName()), run.ID, in)
 		if err != nil && !errors.Is(err, dapr.ErrConflict) {
@@ -270,19 +292,14 @@ func (s *Server) loadBacklogRun(r *http.Request) (backlogScope, *store.BacklogRu
 }
 
 func pinnedRunDraft(scope backlogScope, run store.BacklogRun) (*domain.BacklogDraft, error) {
-	jobs, err := store.ProjectBacklogGenerations(run.ProjectID, run.UnitID, unitsLog, scope.registryFacts,
-		store.UpTo(scope.unitFacts, run.ConfirmationSeq))
+	draft, err := run.ConfirmedDraft(scope.registryLedger, scope.registryFacts, scope.unitFacts)
 	if err != nil {
 		return nil, err
 	}
-	for _, job := range jobs {
-		if job.ID == run.GenerationID && job.Confirmed == run.ConfirmationSeq &&
-			job.SnapshotSeq == run.SnapshotSeq && job.SnapshotHash == run.SnapshotHash &&
-			job.RegistrySeq == run.RegistrySeq {
-			return job.ConfirmedDraft, nil
-		}
+	if draft == nil {
+		return nil, fmt.Errorf("%w：判不了，缺少执行时固定的 Backlog 确认版本", errNotFound)
 	}
-	return nil, fmt.Errorf("%w：判不了，缺少执行时固定的 Backlog 确认版本", errNotFound)
+	return draft, nil
 }
 
 func (s *Server) readBacklogRun(w http.ResponseWriter, r *http.Request, c reqCtx) error {
@@ -415,6 +432,15 @@ func (s *Server) confirmBacklogRunContract(w http.ResponseWriter, r *http.Reques
 	draft, err := pinnedRunDraft(scope, *run)
 	if err != nil {
 		return err
+	}
+	if run.TaskContractRequired() {
+		issues, err := run.TaskEvidence(scope.registryLedger, scope.registryFacts, scope.unitFacts)
+		if err != nil {
+			return err
+		}
+		if len(issues) > 0 {
+			return writeBacklogTaskErrors(w, issues)
+		}
 	}
 	contract, gaps := domain.ResolveBacklogRunContract(*draft, run.IncludedStoryIDs, "", &supplied)
 	if len(gaps) > 0 {

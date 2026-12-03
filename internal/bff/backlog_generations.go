@@ -115,11 +115,18 @@ func (s *Server) backlogGeneration(w http.ResponseWriter, r *http.Request, c req
 	}
 	writeJSON(w, http.StatusOK, struct {
 		backlogGenerationSummary
-		Draft    any                              `json:"draft,omitempty"`
-		Workers  []string                         `json:"workers,omitempty"`
-		Progress *store.BacklogGenerationProgress `json:"progress,omitempty"`
-		Failure  *backlogGenerationFailure        `json:"failure,omitempty"`
-	}{summarizeBacklogGeneration(job), draft, job.Workers, job.Progress, failure})
+		ProjectID    string                           `json:"projectId"`
+		UnitID       string                           `json:"unitId"`
+		RegistrySeq  int                              `json:"registrySeq"`
+		TaskContract *store.BacklogTaskContract       `json:"taskContract,omitempty"`
+		Draft        any                              `json:"draft,omitempty"`
+		Workers      []string                         `json:"workers,omitempty"`
+		Progress     *store.BacklogGenerationProgress `json:"progress,omitempty"`
+		Failure      *backlogGenerationFailure        `json:"failure,omitempty"`
+	}{
+		backlogGenerationSummary: summarizeBacklogGeneration(job), ProjectID: job.ProjectID, UnitID: job.UnitID,
+		RegistrySeq: job.RegistrySeq, TaskContract: job.TaskContract, Draft: draft, Workers: job.Workers, Progress: job.Progress, Failure: failure,
+	})
 	return nil
 }
 
@@ -158,7 +165,7 @@ func (s *Server) startBacklogGeneration(w http.ResponseWriter, r *http.Request, 
 		})
 		if i >= 0 {
 			// 恢复已写入的预约沿用旧快照，新版本只影响下一次创建。
-			return s.dispatchBacklogGeneration(w, r, s.reconcileBacklogGeneration(r.Context(), r.Context(), jobs[i]))
+			return s.dispatchBacklogGeneration(w, r, scope, s.reconcileBacklogGeneration(r.Context(), r.Context(), jobs[i]))
 		}
 		preflight, _, err := s.evaluateBacklogInputs(scope)
 		if err != nil {
@@ -211,7 +218,7 @@ func (s *Server) retryBacklogGeneration(w http.ResponseWriter, r *http.Request, 
 			return fmt.Errorf("%w：此 PBC 没有该 Backlog 生成任务", errNotFound)
 		}
 		if child := slices.IndexFunc(jobs, func(job store.BacklogGeneration) bool { return job.RetryOf == id }); child >= 0 {
-			return s.dispatchBacklogGeneration(w, r, s.reconcileBacklogGeneration(r.Context(), r.Context(), jobs[child]))
+			return s.dispatchBacklogGeneration(w, r, scope, s.reconcileBacklogGeneration(r.Context(), r.Context(), jobs[child]))
 		}
 		parent := s.reconcileBacklogGeneration(r.Context(), r.Context(), jobs[i])
 		if parent.Status != store.BacklogGenerationFailed {
@@ -236,6 +243,19 @@ func (s *Server) retryBacklogGeneration(w http.ResponseWriter, r *http.Request, 
 }
 
 func (s *Server) reserveBacklogGeneration(w http.ResponseWriter, r *http.Request, c reqCtx, scope backlogScope, request store.BacklogGenerationRequest, rootID string, attempt int) error {
+	if !request.TaskContractRequired() {
+		request.TaskContract = store.NewBacklogGenerationTask()
+	}
+	if request.TaskContractVersion == 0 {
+		request.TaskContractVersion = store.BacklogTaskContractV1
+	}
+	snapshot, err := scope.generationTaskSnapshot(request)
+	if err != nil {
+		return err
+	}
+	if issues := request.TaskErrors(snapshot); len(issues) > 0 {
+		return writeBacklogTaskErrors(w, issues)
+	}
 	if s.StartBacklog == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Backlog 生成服务尚未连接"})
 		return nil
@@ -254,13 +274,13 @@ func (s *Server) reserveBacklogGeneration(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		return err
 	}
-	return s.dispatchBacklogGeneration(w, r, store.BacklogGeneration{
+	return s.dispatchBacklogGeneration(w, r, scope, store.BacklogGeneration{
 		BacklogGenerationRequest: request,
 		By:                       fact.Actor, At: fact.At, Status: store.BacklogGenerationQueued, RootID: rootID, Attempt: attempt,
 	})
 }
 
-func (s *Server) dispatchBacklogGeneration(w http.ResponseWriter, r *http.Request, job store.BacklogGeneration) error {
+func (s *Server) dispatchBacklogGeneration(w http.ResponseWriter, r *http.Request, scope backlogScope, job store.BacklogGeneration) error {
 	if job.Status != store.BacklogGenerationQueued {
 		writeJSON(w, http.StatusOK, summarizeBacklogGeneration(job))
 		return nil
@@ -268,6 +288,16 @@ func (s *Server) dispatchBacklogGeneration(w http.ResponseWriter, r *http.Reques
 	if job.StartedAt != "" {
 		writeJSON(w, http.StatusAccepted, summarizeBacklogGeneration(job))
 		return nil
+	}
+	// 旧版已预约任务没有任务契约；新版重发只校验原快照，不能替换到当前输入。
+	if job.TaskContractRequired() {
+		snapshot, err := scope.generationTaskSnapshot(job.BacklogGenerationRequest)
+		if err != nil {
+			return err
+		}
+		if issues := job.TaskErrors(snapshot); len(issues) > 0 {
+			return writeBacklogTaskErrors(w, issues)
+		}
 	}
 	if s.StartBacklog == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Backlog 生成服务尚未连接"})
@@ -363,21 +393,23 @@ func (s *Server) BacklogGenerationSources(ctx context.Context, log *store.Store,
 	if err != nil {
 		return nil, err
 	}
-	if !slices.ContainsFunc(jobs, func(job store.BacklogGeneration) bool { return job.BacklogGenerationRequest == request }) {
+	if !slices.ContainsFunc(jobs, func(job store.BacklogGeneration) bool { return job.BacklogGenerationRequest.SameReservation(request) }) {
 		return nil, fmt.Errorf("%w：关联生成任务未预约成功", errNotFound)
 	}
 
-	history, err := scope.snapshots()
+	snapshot, err := scope.generationTaskSnapshot(request)
 	if err != nil {
 		return nil, err
 	}
-	i = slices.IndexFunc(history, func(snapshot store.BacklogSnapshot) bool {
-		return snapshot.RegistrySeq == request.RegistrySeq && snapshot.Seq == request.SnapshotSeq && snapshot.Hash == request.SnapshotHash
-	})
-	if i < 0 {
+	if snapshot.Seq == 0 {
 		return nil, fmt.Errorf("%w：生成任务缺少完整的锁定快照", errNotFound)
 	}
-	pins := history[i].Pins
+	if request.TaskContractRequired() {
+		if issues := request.TaskErrors(snapshot); len(issues) > 0 {
+			return nil, issues[0]
+		}
+	}
+	pins := snapshot.Pins
 	sources := make([]domain.BacklogSource, 0, len(backlogInputKinds))
 	for _, kind := range backlogInputKinds {
 		i := slices.IndexFunc(pins, func(pin store.BacklogInputPin) bool { return pin.Kind == kind })
@@ -394,4 +426,17 @@ func (s *Server) BacklogGenerationSources(ctx context.Context, log *store.Store,
 		})
 	}
 	return sources, nil
+}
+
+func (scope backlogScope) generationTaskSnapshot(request store.BacklogGenerationRequest) (store.BacklogSnapshot, error) {
+	history, err := scope.snapshots()
+	if err != nil {
+		return store.BacklogSnapshot{}, err
+	}
+	for _, snapshot := range history {
+		if snapshot.RegistrySeq == request.RegistrySeq && snapshot.Seq == request.SnapshotSeq && snapshot.Hash == request.SnapshotHash {
+			return snapshot, nil
+		}
+	}
+	return store.BacklogSnapshot{}, nil
 }
