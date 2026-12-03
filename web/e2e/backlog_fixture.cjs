@@ -23,7 +23,7 @@ async function readJSON(response, expected) {
   return JSON.parse(raw);
 }
 
-async function withBacklog({ name, prd, at }, run) {
+async function withBacklog({ name, prd, at, prototype = '<!doctype html><h1>领料登记</h1>' }, run) {
   await requirePubsub(base);
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
   try {
@@ -69,7 +69,7 @@ async function withBacklog({ name, prd, at }, run) {
     await request('POST', '/api/artifacts?pbc=' + unit, { artifact: 'at', text: at }, 201);
     await role('PA');
     await request('POST', '/api/artifacts?pbc=' + unit, { artifact: 'ad', text: '# 领料设计\n保留领料单号。' }, 201);
-    await upload('/api/prototype-deliveries?pbc=' + unit, 'prototype.html', 'text/html', '<!doctype html><h1>领料登记</h1>');
+    await upload('/api/prototype-deliveries?pbc=' + unit, 'prototype.html', 'text/html', prototype);
 
     // 锁输入偶发 409「账本自读入后已更新」是可重试的（读与写之间又有事实落链），
     // 重读前置检查再锁一次；两次都不过就是真问题，交给断言报出来。

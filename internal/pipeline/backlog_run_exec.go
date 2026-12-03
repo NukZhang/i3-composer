@@ -18,8 +18,9 @@ type BacklogPreviewRequest struct {
 }
 
 type BacklogPreviewResponse struct {
-	Status int
-	Body   string
+	Status      int
+	ContentType string
+	Body        string
 }
 
 // ExecuteBacklogPreview 把操作交给原容器的 exec ID。即使地址在核对后被回收，也不会向后来的容器发送表单。

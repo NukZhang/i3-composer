@@ -142,6 +142,10 @@ export const api = {
     backlogRunURL(project, unit, generation, run) + '/test-log',
   backlogRunPreviewURL: (project, unit, generation, run) =>
     backlogRunURL(project, unit, generation, run) + '/preview',
+  backlogRunComparisonURL: (project, unit, generation, run) =>
+    backlogRunURL(project, unit, generation, run) + '/comparison',
+  backlogRunComparison: (project, unit, generation, run, signal) =>
+    request(backlogRunURL(project, unit, generation, run) + '/comparison?summary=1', { signal }),
   retryBacklogGeneration: (project, unit, id) =>
     request(backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(id) + '/retry', { method: 'POST' }),
   prototypeImportURL,

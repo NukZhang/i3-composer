@@ -33,6 +33,7 @@ const startError = ref('');
 const runs = ref(null);
 const selectedId = ref('');
 const detail = ref(null);
+const comparisonRevision = ref(0);
 const historyError = ref('');
 const history = computed(() => (runs.value ?? []).map(run => ({
   id: run.id,
@@ -153,6 +154,11 @@ async function reload(id = selectedId.value) {
   }
 }
 
+async function refreshRuns() {
+  await reload();
+  if (mounted) comparisonRevision.value++;
+}
+
 watch(scope, () => {
   excluded.value = [];
   clearPlan();
@@ -233,7 +239,7 @@ onUnmounted(() => {
     <section class="run-history" aria-label="自动跑通记录">
       <header class="run-history-header">
         <h5>自动跑通记录</h5>
-        <button type="button" class="btn small" @click="reload()">刷新运行记录</button>
+        <button type="button" class="btn small" @click="refreshRuns">刷新运行记录</button>
       </header>
       <p v-if="historyError" class="small t-err" role="alert">{{ historyError }}</p>
       <p v-else-if="!runs" class="small muted" role="status">正在读取运行记录…</p>
@@ -249,7 +255,8 @@ onUnmounted(() => {
       </ul>
       <p v-if="selectedId && !detail && !historyError" class="small muted" role="status">正在读取运行详情…</p>
       <BacklogRunDetail v-if="detail" :key="detail.id" :run="detail" :project-id="projectId"
-        :unit-id="unitId" :generation-id="generationId" :can-build="canBuild" :reload="reload" />
+        :unit-id="unitId" :generation-id="generationId" :can-build="canBuild" :reload="reload"
+        :comparison-revision="comparisonRevision" />
     </section>
   </div>
 </template>

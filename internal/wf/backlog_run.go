@@ -172,7 +172,7 @@ func (a *Activities) backlogWorkspace(ctx context.Context, log *store.Store, run
 	if a.D.GenBacklogCode == nil || a.D.SaveBacklogWorkspace == nil || a.D.BacklogCodeVersion == "" {
 		return nil, "", fmt.Errorf("代码工作区存储、生成器或版本未配置")
 	}
-	files, err := a.D.GenBacklogCode(run.Contract.Spec)
+	files, err := a.D.GenBacklogCode(*run.Contract)
 	if err != nil {
 		return nil, "", err
 	}

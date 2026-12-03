@@ -1,0 +1,16 @@
+{{define "forms"}}
+{{if .Register}}
+<form{{if not .ReadOnly}} method="post"{{end}}>
+<h2>登记记录</h2>
+{{range .Fields}}<p><label>{{.Label}} <input name="field_{{.Name}}" maxlength="2048"></label></p>{{end}}
+<button {{if .ReadOnly}}type="button"{{else}}name="action" value="register"{{end}}>登记</button>
+</form>
+{{end}}
+{{if .Lookup}}
+<form{{if not .ReadOnly}} method="post"{{end}}>
+<h2>查询记录</h2>
+<p><label>记录编号 <input name="recordId" maxlength="128" required></label></p>
+<button {{if .ReadOnly}}type="button"{{else}}name="action" value="lookup"{{end}}>查询</button>
+</form>
+{{end}}
+{{end}}

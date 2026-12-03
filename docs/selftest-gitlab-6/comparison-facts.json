@@ -1,0 +1,141 @@
+{
+  "test": {
+    "unit": "auto-run-test-i6c",
+    "project": "p9be2",
+    "prototype": {
+      "kind": "proto",
+      "version": "1.0.1",
+      "digest": "sha256:a87154950233435e0eefdec220825acaf7822e15f3407815f07c5499d2242b83",
+      "format": "html",
+      "sourceSeq": 5,
+      "sourceHash": "sha256:fc7934940b203ecc64390afc0d0cf334e7c0864faf1d94f9463a8ec89d9beaff"
+    },
+    "run": {
+      "id": "backlog_run_4a9cb7e8c1f872916e28020e3877a57b",
+      "status": "passed",
+      "snapshotSeq": 6,
+      "confirmationSeq": 13,
+      "environment": "test"
+    },
+    "comparison": {
+      "runId": "backlog_run_4a9cb7e8c1f872916e28020e3877a57b",
+      "result": "发现结构差异（4 项）",
+      "commit": "sha256:54c9e851f78a7a463b10d7fce90d23e8d5e6d41c1d3131d1ef6e6c67e958bf17",
+      "differences": [
+        "运行态缺少：仓库（input:text）\n原型位置 html:nth-of-type(1) > body:nth-of-type(1) > form:nth-of-type(2) > label:nth-of-type(1) > input:nth-of-type(1)",
+        "运行态缺少：扫描（button）\n原型位置 html:nth-of-type(1) > body:nth-of-type(1) > form:nth-of-type(2) > button:nth-of-type(1)",
+        "运行态新增：记录编号（input:text）\n运行态位置 html:nth-of-type(1) > body:nth-of-type(1) > main:nth-of-type(1) > form:nth-of-type(2) > p:nth-of-type(1) > label:nth-of-type(1) > input:nth-of-type(1)",
+        "运行态新增：查询（button）\n运行态位置 html:nth-of-type(1) > body:nth-of-type(1) > main:nth-of-type(1) > form:nth-of-type(2) > button:nth-of-type(1)"
+      ]
+    },
+    "events": [
+      {
+        "seq": 14,
+        "type": "backlog.run.requested",
+        "actor": "PA",
+        "payload": {
+          "id": "backlog_run_4a9cb7e8c1f872916e28020e3877a57b",
+          "snapshotHash": "sha256:804c0a53471ec77a448d3ea5134b5cfde4ff4c537a90f8aa0801990e7c0dde45",
+          "confirmationSeq": 13
+        }
+      },
+      {
+        "seq": 21,
+        "type": "backlog.run.tests.completed",
+        "actor": "DA",
+        "payload": {
+          "id": "backlog_run_4a9cb7e8c1f872916e28020e3877a57b",
+          "passed": 2,
+          "failed": 0,
+          "notRun": 0
+        }
+      },
+      {
+        "seq": 22,
+        "type": "backlog.run.finished",
+        "actor": "DA",
+        "payload": {
+          "id": "backlog_run_4a9cb7e8c1f872916e28020e3877a57b",
+          "commit": "sha256:54c9e851f78a7a463b10d7fce90d23e8d5e6d41c1d3131d1ef6e6c67e958bf17",
+          "imageDigest": "sha256:ee094216cebdacbe2882f917dc1b93324c825f8a04faefeff89af2937bf672c5",
+          "containerId": "51e25b3ba234f4e8b090842f8b72a33395395d51ed00827ebcef3e9614e5cd84",
+          "previewReady": true
+        }
+      },
+      {
+        "seq": 23,
+        "type": "backlog.run.manual.recorded",
+        "actor": "DA",
+        "payload": {
+          "id": "backlog_run_4a9cb7e8c1f872916e28020e3877a57b",
+          "testId": "AC-002",
+          "passed": false
+        }
+      }
+    ],
+    "laterPrototype": {
+      "seq": 16,
+      "digest": "sha256:c6c5f7834100ea2f876313a085204c08caa72b996d51388bf7169ae8e7fce3e7"
+    }
+  },
+  "dev": {
+    "unit": "auto-run-dev-i6c",
+    "project": "p8345",
+    "prototype": {
+      "kind": "proto",
+      "version": "1.0.1",
+      "digest": "sha256:c6c5f7834100ea2f876313a085204c08caa72b996d51388bf7169ae8e7fce3e7",
+      "format": "html",
+      "sourceSeq": 5,
+      "sourceHash": "sha256:2e62d46be206f9b35725965058ce91f4bea7c6ac3d361746647cf37141bf7019"
+    },
+    "run": {
+      "id": "backlog_run_774b7404e5e5689d679e98301da73c2c",
+      "status": "passed",
+      "snapshotSeq": 7,
+      "confirmationSeq": 14,
+      "environment": "dev"
+    },
+    "comparison": {
+      "runId": "backlog_run_774b7404e5e5689d679e98301da73c2c",
+      "result": "已检查的表单结构一致",
+      "commit": "sha256:54c9e851f78a7a463b10d7fce90d23e8d5e6d41c1d3131d1ef6e6c67e958bf17",
+      "differences": []
+    },
+    "events": [
+      {
+        "seq": 15,
+        "type": "backlog.run.requested",
+        "actor": "PA",
+        "payload": {
+          "id": "backlog_run_774b7404e5e5689d679e98301da73c2c",
+          "snapshotHash": "sha256:c41cc99b65e4f8574daadc58acc10cec24e592e81fb2a5a111ca0497b3176cff",
+          "confirmationSeq": 14
+        }
+      },
+      {
+        "seq": 20,
+        "type": "backlog.run.tests.completed",
+        "actor": "DA",
+        "payload": {
+          "id": "backlog_run_774b7404e5e5689d679e98301da73c2c",
+          "passed": 2,
+          "failed": 0,
+          "notRun": 0
+        }
+      },
+      {
+        "seq": 21,
+        "type": "backlog.run.finished",
+        "actor": "DA",
+        "payload": {
+          "id": "backlog_run_774b7404e5e5689d679e98301da73c2c",
+          "commit": "sha256:54c9e851f78a7a463b10d7fce90d23e8d5e6d41c1d3131d1ef6e6c67e958bf17",
+          "imageDigest": "sha256:845e31b225e7fd5a8a33eeee340153fc0cf6c07cf5503e5e924177000305110c",
+          "containerId": "5d72c0760f7d4b6c1b08880832455680e28ec02d7ba06ba8d5a9e8d3619fed0a",
+          "previewReady": true
+        }
+      }
+    ]
+  }
+}

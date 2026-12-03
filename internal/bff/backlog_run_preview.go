@@ -1,46 +1,37 @@
 package bff
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"html/template"
 	"net/http"
 	"regexp"
-	"slices"
 
-	"github.com/zhangkun/i3-composer/internal/domain"
+	"github.com/zhangkun/i3-composer/internal/backlogui"
 	"github.com/zhangkun/i3-composer/internal/pipeline"
+	"github.com/zhangkun/i3-composer/internal/store"
 )
 
 var backlogRecordID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 
 type backlogRunPreviewView struct {
-	ID               string
-	Environment      string
-	Fields           []domain.SpecField
-	Register, Lookup bool
-	Error            string
-	Status           int
-	Output           string
+	ID          string
+	Environment string
+	backlogui.Forms
+	Error  string
+	Status int
+	Output string
 }
 
-var backlogRunPreview = template.Must(template.New("backlog-preview").Parse(`<!doctype html>
+var backlogRunPreview = template.Must(backlogui.Template("backlog-preview").Parse(`<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Backlog 人工预览</title></head><body>
 <main>
 <h1>Backlog 人工预览</h1>
 <p>执行 {{.ID}}，目标环境 {{.Environment}}</p>
 {{if .Error}}<p role="alert">{{.Error}}</p>{{else}}
-{{if .Register}}<form method="post">
-<h2>登记记录</h2>
-{{range .Fields}}<p><label>{{.Label}} <input name="field_{{.Name}}" maxlength="2048"></label></p>{{end}}
-<button name="action" value="register">登记</button>
-</form>{{end}}
-{{if .Lookup}}<form method="post">
-<h2>查询记录</h2>
-<p><label>记录编号 <input name="recordId" maxlength="128" required></label></p>
-<button name="action" value="lookup">查询</button>
-</form>{{end}}
+{{template "forms" .Forms}}
 {{if .Status}}<h2>服务返回 HTTP {{.Status}}</h2><pre>{{.Output}}</pre>{{end}}
 {{end}}
 </main>
@@ -58,17 +49,13 @@ func (s *Server) previewBacklogRunService(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		return err
 	}
-	if run.Status != "passed" || run.Contract == nil || run.Result == nil || !run.Result.PreviewReady {
+	if !backlogPreviewReady(run) {
 		return backlogRunConflict(w, "目标环境的服务启动、健康和预览检查通过后才开放人工预览")
 	}
 	if s.Pipe == nil {
 		return backlogRunConflict(w, "当前环境无法核对预览容器")
 	}
-	view := backlogRunPreviewView{ID: run.ID, Environment: run.Environment, Fields: run.Contract.Spec.Fields}
-	for _, story := range run.Contract.Stories {
-		view.Register = view.Register || slices.Contains(story.Actions, "register")
-		view.Lookup = view.Lookup || slices.Contains(story.Actions, "lookup")
-	}
+	view := backlogRunPreviewView{ID: run.ID, Environment: run.Environment, Forms: backlogui.ForRun(*run.Contract, false)}
 	method, path, body := http.MethodGet, "/healthz", ""
 	if r.Method == http.MethodPost {
 		r.Body = http.MaxBytesReader(w, r.Body, 48<<10)
@@ -94,9 +81,7 @@ func (s *Server) previewBacklogRunService(w http.ResponseWriter, r *http.Request
 			return fmt.Errorf("%w：当前预览不支持该操作，或记录编号无效", errBadRequest)
 		}
 	}
-	evidence := pipeline.BacklogImageRun{ImageDigest: run.Result.ImageDigest, ContainerID: run.Result.ContainerID, PreviewURL: run.PreviewTarget}
-	response, err := s.Pipe.ExecuteBacklogPreview(r.Context(), run.ID, run.Environment, evidence, run.Result.BinaryDigest,
-		pipeline.BacklogPreviewRequest{Method: method, Path: path, Body: body})
+	response, err := s.executeBacklogRunPreview(r.Context(), run, method, path, body)
 	status := http.StatusOK
 	if err != nil {
 		view.Error, status = "执行容器当前不可访问，请查看运行状态", http.StatusServiceUnavailable
@@ -112,4 +97,14 @@ func (s *Server) previewBacklogRunService(w http.ResponseWriter, r *http.Request
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	return backlogRunPreview.Execute(w, view)
+}
+
+func backlogPreviewReady(run *store.BacklogRun) bool {
+	return run.Status == "passed" && run.Contract != nil && run.Result != nil && run.Result.PreviewReady
+}
+
+func (s *Server) executeBacklogRunPreview(ctx context.Context, run *store.BacklogRun, method, path, body string) (pipeline.BacklogPreviewResponse, error) {
+	evidence := pipeline.BacklogImageRun{ImageDigest: run.Result.ImageDigest, ContainerID: run.Result.ContainerID, PreviewURL: run.PreviewTarget}
+	return s.Pipe.ExecuteBacklogPreview(ctx, run.ID, run.Environment, evidence, run.Result.BinaryDigest,
+		pipeline.BacklogPreviewRequest{Method: method, Path: path, Body: body})
 }
