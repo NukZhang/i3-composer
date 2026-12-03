@@ -68,7 +68,7 @@ func decodeBacklogRunJSON(w http.ResponseWriter, r *http.Request, out any, limit
 
 func (s *Server) prepareBacklogRun(w http.ResponseWriter, r *http.Request, selection backlogRunSelection) (backlogScope, *store.BacklogGeneration, *backlogRunPlan, error) {
 	if selection.Environment != "dev" && selection.Environment != "test" {
-		return backlogScope{}, nil, nil, fmt.Errorf("%w：目标环境只能选择开发或测试", errBadRequest)
+		return backlogScope{}, nil, nil, fmt.Errorf("%w：目标环境只能选择开发或测试，本流程不支持部署到生产环境", errBadRequest)
 	}
 	scope, job, err := s.loadEditableBacklog(r, w)
 	if err != nil || job == nil {

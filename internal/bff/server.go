@@ -36,6 +36,8 @@ type Server struct {
 	WfName string
 	// StartBacklog 调度只允许使用一次的 Dapr 实例号。
 	StartBacklog func(context.Context, string, wf.BacklogGenerationInput) error
+	// 重试实例号锁定对应的失败回执，Dapr 不允许完成后用同一编号覆盖。
+	StartBacklogRuntimeRetry func(context.Context, string, wf.BacklogRunInput) error
 	// 服务调用凭据由部署端配置，与可切换角色的工作台会话分开。
 	agentInvokeDigest []byte
 	// Exec 是 Agent 执行器：试跑与对话验收都靠它真跑一遍编排，

@@ -32,6 +32,7 @@ func (s *Server) registerBacklogRunRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET "+detail+"/test-log", s.wrap(s.downloadBacklogTestLog))
 	m.HandleFunc("GET "+detail+"/build-log", s.wrap(s.downloadBacklogBuildLog))
 	m.HandleFunc("POST "+detail+"/dispatch", s.wrap(s.retryBacklogRunDispatch))
+	m.HandleFunc("POST "+detail+"/runtime-retry", s.wrap(s.retryBacklogRuntime))
 	m.HandleFunc("POST "+detail+"/contract", s.wrap(s.confirmBacklogRunContract))
 	m.HandleFunc("POST "+detail+"/manual", s.wrap(s.recordBacklogRunManual))
 	m.HandleFunc("GET "+detail+"/comparison", s.wrap(s.readBacklogRunComparison))
@@ -210,6 +211,9 @@ func backlogRunAlreadyActive(w http.ResponseWriter, run store.BacklogRun) error 
 }
 
 func (s *Server) dispatchBacklogRun(w http.ResponseWriter, r *http.Request, run store.BacklogRun) error {
+	if run.RuntimeAttemptID != "" && (run.Status == "queued" || run.Status == "running") {
+		return s.dispatchBacklogRuntimeRetry(w, r, run)
+	}
 	if run.Status == "queued" {
 		scope, err := s.loadBacklogScope(r)
 		if err != nil {
@@ -347,13 +351,26 @@ func (s *Server) readBacklogRun(w http.ResponseWriter, r *http.Request, c reqCtx
 	}
 	view := s.backlogRunEvidence(scope, nil).view(backlogRunForView(*run))
 	timeline := view.Timeline()
+	var retryAfter int
+	if run.RuntimeRetryable() {
+		retryAfter = run.FinishedSeq
+	}
+	retryPending := run.RuntimeAttemptID != "" && run.Status == "queued"
+	failures := slices.Clone(run.RuntimeFailures)
+	for i := range failures {
+		failures[i].Reason = logsafe.Text(failures[i].Reason)
+	}
 	writeJSON(w, http.StatusOK, struct {
 		backlogRunView
-		Checks         []domain.BacklogTest     `json:"checks"`
-		Timeline       store.BacklogRunTimeline `json:"timeline"`
-		CommitEvidence *store.BacklogRunCommit  `json:"commitEvidence,omitempty"`
-		BuildEvidence  *store.BacklogRunBuild   `json:"buildEvidence,omitempty"`
-	}{view, checks, timeline, view.CommitEvidence, view.BuildEvidence})
+		Checks               []domain.BacklogTest          `json:"checks"`
+		Timeline             store.BacklogRunTimeline      `json:"timeline"`
+		CommitEvidence       *store.BacklogRunCommit       `json:"commitEvidence,omitempty"`
+		BuildEvidence        *store.BacklogRunBuild        `json:"buildEvidence,omitempty"`
+		RuntimeRetryAfterSeq int                           `json:"runtimeRetryAfterSeq,omitempty"`
+		RuntimeRetryFromSeq  int                           `json:"runtimeRetryFromSeq,omitempty"`
+		RuntimeRetryPending  bool                          `json:"runtimeRetryPending,omitempty"`
+		RuntimeFailures      []store.BacklogRuntimeFailure `json:"runtimeFailures,omitempty"`
+	}{view, checks, timeline, view.CommitEvidence, view.BuildEvidence, retryAfter, run.RuntimeRetryFromSeq, retryPending, failures})
 	return nil
 }
 
@@ -408,8 +425,9 @@ func (s *Server) reconcileBacklogRun(ctx context.Context, scope backlogScope, ru
 	if s.Dapr == nil || (run.Status != "queued" && run.Status != "running") {
 		return false
 	}
+	in := wf.BacklogRunInput{ID: run.ID, RuntimeAttemptID: run.RuntimeAttemptID}
 	statusCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	state, err := s.Dapr.GetWorkflow(statusCtx, s.Comp, run.ID)
+	state, err := s.Dapr.GetWorkflow(statusCtx, s.Comp, in.WorkflowID())
 	cancel()
 	if err != nil || state == nil {
 		return false
@@ -422,7 +440,14 @@ func (s *Server) reconcileBacklogRun(ctx context.Context, scope backlogScope, ru
 	evidence := store.BacklogRunResultRecord{BacklogRunExecution: store.BacklogRunExecution{
 		ID: run.ID, Stage: "workflow", Error: "判不了：工作流已结束，账本缺少可核对的终态",
 	}}
-	fact, err := s.Log.AppendOp(ctx, run.UnitID, run.ID+"/finish", store.FactBacklogRunFinished, "DA", evidence,
+	if run.RuntimeAttemptID != "" || run.RuntimeStarted() {
+		if run.BuildEvidence == nil {
+			return false
+		}
+		evidence = wf.BacklogRuntimeResult(*run)
+		evidence.Error = "隔离实例启动工作流已结束，未取得可核对的健康结果，可以重试启动"
+	}
+	fact, err := s.Log.AppendOp(ctx, run.UnitID, in.WorkflowID()+"/finish", store.FactBacklogRunFinished, "DA", evidence,
 		store.AppendCondition{AfterSeq: len(scope.unitFacts)})
 	if err != nil {
 		return false

@@ -1,0 +1,193 @@
+{
+  "project": "p5288",
+  "unit": "iso-envs-i11c",
+  "independentEnvironments": [
+    {
+      "environment": "dev",
+      "run": "backlog_run_ad769552f226d3cfdaf065783f8061d2",
+      "receipt": {
+        "actor": "DA",
+        "at": "2026-12-03T09:07:33Z",
+        "payload": {
+          "atomicCommit": "sha256:72f42a11b0ad155070069e718f9a41f0d3ed731a9b5dc1c7e747cd5749e95408",
+          "binaryDigest": "sha256:c6d9086f6bc89d3cfd1fe171780acda455c059dd7ca71b59ac351239045e5a30",
+          "builtImage": "sha256:81f8e1c6c08435b160ee9d954f80b0cea2fd681164b7df34b14b793749d97590",
+          "commit": "sha256:54c9e851f78a7a463b10d7fce90d23e8d5e6d41c1d3131d1ef6e6c67e958bf17",
+          "containerId": "7aaa7e19ff7b7b97734b32382015158fe604ac8a7008e90fa8c5e20ad83d41f7",
+          "id": "backlog_run_ad769552f226d3cfdaf065783f8061d2",
+          "imageDigest": "sha256:81f8e1c6c08435b160ee9d954f80b0cea2fd681164b7df34b14b793749d97590",
+          "passedTestIds": [
+            "AC-001"
+          ],
+          "previewReady": true,
+          "previewTarget": "http://10.247.11.37:8080",
+          "runtimeHealthStatus": 200,
+          "stage": "ready"
+        },
+        "seq": 27,
+        "type": "backlog.run.finished"
+      },
+      "currentHealth": {
+        "status": "ready",
+        "freshness": "current"
+      }
+    },
+    {
+      "environment": "test",
+      "run": "backlog_run_ce70aba1e7a4070b1c416ca12b814d97",
+      "receipt": {
+        "actor": "DA",
+        "at": "2026-12-03T09:07:37Z",
+        "payload": {
+          "atomicCommit": "sha256:72f42a11b0ad155070069e718f9a41f0d3ed731a9b5dc1c7e747cd5749e95408",
+          "binaryDigest": "sha256:c6d9086f6bc89d3cfd1fe171780acda455c059dd7ca71b59ac351239045e5a30",
+          "builtImage": "sha256:81f8e1c6c08435b160ee9d954f80b0cea2fd681164b7df34b14b793749d97590",
+          "commit": "sha256:54c9e851f78a7a463b10d7fce90d23e8d5e6d41c1d3131d1ef6e6c67e958bf17",
+          "containerId": "ef82fa6b8281e5bcc2ed83eaa1e86a63e01a84f48696709142637d39f3724bd7",
+          "id": "backlog_run_ce70aba1e7a4070b1c416ca12b814d97",
+          "imageDigest": "sha256:81f8e1c6c08435b160ee9d954f80b0cea2fd681164b7df34b14b793749d97590",
+          "passedTestIds": [
+            "AC-001"
+          ],
+          "previewReady": true,
+          "previewTarget": "http://10.247.11.38:8080",
+          "runtimeHealthStatus": 200,
+          "stage": "ready"
+        },
+        "seq": 40,
+        "type": "backlog.run.finished"
+      },
+      "currentHealth": {
+        "status": "ready",
+        "freshness": "current"
+      }
+    }
+  ],
+  "productionRejected": {
+    "error": "请求不合法：目标环境只能选择开发或测试，本流程不支持部署到生产环境"
+  },
+  "retry": {
+    "project": "pd9ff",
+    "unit": "auto-runtime-retry-i11c",
+    "run": "backlog_run_e07d3953e5cb83e6051bca0ebfe416c2",
+    "networkExhaustion": {
+      "action": "exhaust",
+      "ok": true,
+      "count": 6
+    },
+    "networkRecovery": {
+      "action": "release",
+      "ok": true,
+      "count": 6
+    },
+    "previewsBlocked": {
+      "status": "blocked",
+      "reason": "目标环境的服务启动、健康和预览检查通过后才开放人工预览",
+      "freshness": "current"
+    },
+    "reusedFacts": [
+      {
+        "actor": "DA",
+        "at": "2026-12-03T09:07:57Z",
+        "payload": {
+          "confirmationSeq": 13,
+          "executedAt": "2026-12-03T09:07:56.981697835Z",
+          "failed": 0,
+          "generationId": "backlog_auto_runtime_retry_i11c_6_bf9166848a22f7a7baa82068",
+          "id": "backlog_run_e07d3953e5cb83e6051bca0ebfe416c2",
+          "logDigest": "sha256:8ec94aacd7428cab3d2a6aa32c2c4108af0846322b3e13537cc8afdc65d85649",
+          "manual": 1,
+          "notRun": 0,
+          "passed": 2,
+          "testCodeDigest": "sha256:95b402d2b43845628b47b2f62d3e01adaea67b836af354dab41a6130cdce51c1",
+          "workspaceDigest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18"
+        },
+        "seq": 21,
+        "type": "backlog.run.tests.completed"
+      },
+      {
+        "actor": "DA",
+        "at": "2026-12-03T09:07:57Z",
+        "payload": {
+          "changeStatus": "initial",
+          "confirmationSeq": 13,
+          "id": "backlog_run_e07d3953e5cb83e6051bca0ebfe416c2",
+          "number": "sha256:8c40ae3c4ce75ed301de5560a7e0c7ac565d32b1309690bdc3733936e5455179",
+          "snapshotHash": "sha256:f7e8f3ab32d33725b42778459e7a33763d4a876a5909d1c5e6e1ad072c52b817",
+          "snapshotSeq": 6,
+          "treeSha": "sha256:8c40ae3c4ce75ed301de5560a7e0c7ac565d32b1309690bdc3733936e5455179",
+          "versionGuarded": true,
+          "workspaceDigest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18"
+        },
+        "seq": 23,
+        "type": "backlog.run.committed"
+      },
+      {
+        "actor": "DA",
+        "at": "2026-12-03T09:07:59Z",
+        "payload": {
+          "commitNumber": "sha256:8c40ae3c4ce75ed301de5560a7e0c7ac565d32b1309690bdc3733936e5455179",
+          "id": "backlog_run_e07d3953e5cb83e6051bca0ebfe416c2",
+          "testLogDigest": "sha256:8ec94aacd7428cab3d2a6aa32c2c4108af0846322b3e13537cc8afdc65d85649",
+          "treeSha": "sha256:8c40ae3c4ce75ed301de5560a7e0c7ac565d32b1309690bdc3733936e5455179",
+          "workspaceDigest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18"
+        },
+        "seq": 25,
+        "type": "backlog.run.image.built"
+      }
+    ],
+    "failure": {
+      "actor": "DA",
+      "at": "2026-12-03T09:08:00Z",
+      "payload": {
+        "atomicCommit": "sha256:8c40ae3c4ce75ed301de5560a7e0c7ac565d32b1309690bdc3733936e5455179",
+        "binaryDigest": "sha256:c6d9086f6bc89d3cfd1fe171780acda455c059dd7ca71b59ac351239045e5a30",
+        "builtImage": "sha256:0a3673abdfcc2f7041d156a14861265dead97bd7b70d4a1646e6a7c09e996ce4",
+        "commit": "sha256:54c9e851f78a7a463b10d7fce90d23e8d5e6d41c1d3131d1ef6e6c67e958bf17",
+        "error": "启动 Backlog Docker 容器：Docker Engine HTTP 500 failed to set up container networking: no available IPv4 addresses on this network's address pools: i3-gitlab-issue-11-c-special-preview (bf76a0277bd3e62f24328df66b2a7b13037d9222457908b0304e1f42891c27f9)",
+        "id": "backlog_run_e07d3953e5cb83e6051bca0ebfe416c2",
+        "passedTestIds": [
+          "AC-001"
+        ],
+        "previewReady": false,
+        "stage": "runtime"
+      },
+      "seq": 27,
+      "type": "backlog.run.finished"
+    },
+    "request": {
+      "actor": "DA",
+      "at": "2026-12-03T09:08:02Z",
+      "payload": {
+        "attemptId": "backlog_run_e07d3953e5cb83e6051bca0ebfe416c2_runtime_27",
+        "id": "backlog_run_e07d3953e5cb83e6051bca0ebfe416c2",
+        "previousFinishedSeq": 27
+      },
+      "seq": 28,
+      "type": "backlog.run.runtime.retry.requested"
+    },
+    "success": {
+      "actor": "DA",
+      "at": "2026-12-03T09:08:02Z",
+      "payload": {
+        "atomicCommit": "sha256:8c40ae3c4ce75ed301de5560a7e0c7ac565d32b1309690bdc3733936e5455179",
+        "binaryDigest": "sha256:c6d9086f6bc89d3cfd1fe171780acda455c059dd7ca71b59ac351239045e5a30",
+        "builtImage": "sha256:0a3673abdfcc2f7041d156a14861265dead97bd7b70d4a1646e6a7c09e996ce4",
+        "commit": "sha256:54c9e851f78a7a463b10d7fce90d23e8d5e6d41c1d3131d1ef6e6c67e958bf17",
+        "containerId": "2fc59e7be7b97d5b622ee6729f22d7339fdcc5da3ae6efbe5c93e3fbf91fe80d",
+        "id": "backlog_run_e07d3953e5cb83e6051bca0ebfe416c2",
+        "imageDigest": "sha256:0a3673abdfcc2f7041d156a14861265dead97bd7b70d4a1646e6a7c09e996ce4",
+        "passedTestIds": [
+          "AC-001"
+        ],
+        "previewReady": true,
+        "previewTarget": "http://10.247.11.41:8080",
+        "runtimeAttemptId": "backlog_run_e07d3953e5cb83e6051bca0ebfe416c2_runtime_27",
+        "runtimeHealthStatus": 200,
+        "stage": "ready"
+      },
+      "seq": 30,
+      "type": "backlog.run.finished"
+    }
+  }
+}

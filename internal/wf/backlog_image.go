@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"slices"
 
 	"github.com/zhangkun/i3-composer/internal/store"
 )
@@ -28,7 +30,7 @@ func (a *Activities) finishCommittedBacklogImage(ctx context.Context, log *store
 	if err != nil {
 		return &result, err
 	}
-	if run.Status != "running" || run.StageEvidence("commit") != result.Commit {
+	if run.Status != "running" || run.RuntimeAttemptID != in.RuntimeAttemptID || run.StageEvidence("commit") != result.Commit {
 		return &result, store.ErrSnapshotChanged
 	}
 	if run.CommitEvidence == nil {
@@ -89,22 +91,72 @@ func (a *Activities) finishCommittedBacklogImage(ctx context.Context, log *store
 	if _, err := progress("runtime", "running", ""); err != nil {
 		return &result, err
 	}
-	image, err := a.D.StartBacklogCommittedImage(ctx, in.ID, run.Environment, built.Artifact)
+	err = a.startCommittedBacklogRuntime(ctx, run, built.Artifact, &result)
+	return &result, err
+}
+
+func (a *Activities) startCommittedBacklogRuntime(ctx context.Context, run store.BacklogRun, artifact store.BacklogBuildArtifact,
+	result *store.BacklogRunResultRecord) error {
+	if a.D.StartBacklogCommittedImage == nil {
+		result.Error = "判不了：隔离实例运行器未接入"
+		return nil
+	}
+	image, err := a.D.StartBacklogCommittedImage(ctx, run.ID, run.Environment, artifact)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 			// 超时也可能已经创建容器。重试时用同一镜像和运行号回读，再决定终态。
-			return &result, err
+			return err
 		}
 		result.Error = err.Error()
-		return &result, nil
+		return nil
 	}
-	if image.ImageDigest != built.Artifact.ImageDigest || image.ContainerID == "" || image.PreviewTarget == "" {
-		result.Error = "已启动实例或预览缺少与本轮构建镜像一致的证据"
-		return &result, nil
+	if image.ImageDigest != artifact.ImageDigest || image.ContainerID == "" || image.PreviewTarget == "" ||
+		image.RuntimeHealthStatus != http.StatusOK {
+		result.Error = "已启动实例缺少与锁定镜像一致的健康或预览证据"
+		return nil
 	}
 	result.ImageDigest, result.ContainerID, result.PreviewTarget = image.ImageDigest, image.ContainerID, image.PreviewTarget
+	result.RuntimeHealthStatus = image.RuntimeHealthStatus
 	result.PreviewReady, result.Stage = true, "ready"
-	return &result, nil
+	return nil
+}
+
+// BacklogRuntimeResult 让活动与工作流异常后的归并使用同一份已接受制品。
+func BacklogRuntimeResult(run store.BacklogRun) store.BacklogRunResultRecord {
+	return store.BacklogRunResultRecord{
+		BacklogRunExecution: store.BacklogRunExecution{
+			ID: run.ID, Stage: "runtime", Commit: run.StageEvidence("commit"), AtomicCommit: run.BuildEvidence.CommitNumber,
+			BinaryDigest: run.BuildEvidence.Artifact.BinaryDigest, BuiltImage: run.BuildEvidence.Artifact.ImageDigest,
+			PassedTestIDs: slices.Clone(run.AutomaticTestIDs),
+		},
+		RuntimeAttemptID: run.RuntimeAttemptID,
+	}
+}
+
+func (a *Activities) executeBacklogRuntimeRetry(ctx context.Context, log *store.Store, in BacklogRunInput,
+	run store.BacklogRun) (store.BacklogRunExecution, error) {
+	if (run.Status != "queued" && run.Status != "running") || run.BuildEvidence == nil || a.D.CheckBacklogRunCurrent == nil {
+		return store.BacklogRunExecution{}, errBacklogBuildEvidence
+	}
+	result := BacklogRuntimeResult(run)
+	condition, err := a.D.CheckBacklogRunCurrent(ctx, log, run)
+	if errors.Is(err, ErrBacklogRunStale) {
+		result.Error = err.Error()
+		return recordBacklogResult(ctx, log, in, result)
+	}
+	if err != nil {
+		return store.BacklogRunExecution{}, err
+	}
+	if condition.Guard == nil {
+		return store.BacklogRunExecution{}, errBacklogBuildEvidence
+	}
+	if _, err := recordBacklogStage(ctx, log, in, "runtime", "running", "", &condition); err != nil {
+		return store.BacklogRunExecution{}, err
+	}
+	if err := a.startCommittedBacklogRuntime(ctx, run, run.BuildEvidence.Artifact, &result); err != nil {
+		return store.BacklogRunExecution{}, err
+	}
+	return recordBacklogResult(ctx, log, in, result)
 }
 
 func recordBacklogImageBuild(ctx context.Context, log *store.Store, in BacklogRunInput,

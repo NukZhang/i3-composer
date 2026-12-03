@@ -20,6 +20,7 @@ const (
 	FactBacklogSourceCheck     = "backlog.run.source.checked"
 	FactBacklogTestReport      = "backlog.run.tests.completed"
 	FactBacklogRunFinished     = "backlog.run.finished"
+	FactBacklogRunRuntimeRetry = "backlog.run.runtime.retry.requested"
 	FactBacklogRunManual       = "backlog.run.manual.recorded"
 )
 
@@ -49,17 +50,18 @@ type BacklogRunReservation struct {
 }
 
 type BacklogRunExecution struct {
-	ID            string   `json:"id"`
-	Stage         string   `json:"stage"`
-	Error         string   `json:"error,omitempty"`
-	Commit        string   `json:"commit,omitempty"`
-	AtomicCommit  string   `json:"atomicCommit,omitempty"`
-	BuiltImage    string   `json:"builtImage,omitempty"`
-	BinaryDigest  string   `json:"binaryDigest,omitempty"`
-	PassedTestIDs []string `json:"passedTestIds,omitempty"`
-	ImageDigest   string   `json:"imageDigest,omitempty"`
-	ContainerID   string   `json:"containerId,omitempty"`
-	PreviewReady  bool     `json:"previewReady"`
+	ID                  string   `json:"id"`
+	Stage               string   `json:"stage"`
+	Error               string   `json:"error,omitempty"`
+	Commit              string   `json:"commit,omitempty"`
+	AtomicCommit        string   `json:"atomicCommit,omitempty"`
+	BuiltImage          string   `json:"builtImage,omitempty"`
+	BinaryDigest        string   `json:"binaryDigest,omitempty"`
+	PassedTestIDs       []string `json:"passedTestIds,omitempty"`
+	ImageDigest         string   `json:"imageDigest,omitempty"`
+	ContainerID         string   `json:"containerId,omitempty"`
+	PreviewReady        bool     `json:"previewReady"`
+	RuntimeHealthStatus int      `json:"runtimeHealthStatus,omitempty"`
 }
 
 type BacklogRunManual struct {
@@ -149,25 +151,28 @@ type BacklogTestReportRecord struct {
 
 type BacklogRun struct {
 	BacklogRunRequest
-	Status         string                         `json:"status"`
-	By             string                         `json:"by"`
-	At             string                         `json:"at"`
-	Gaps           []domain.BacklogRunContractGap `json:"gaps,omitempty"`
-	Workspace      *BacklogRunWorkspace           `json:"workspace,omitempty"`
-	SourceCheck    *BacklogSourceReport           `json:"sourceCheck,omitempty"`
-	TestReport     *BacklogTestReport             `json:"testReport,omitempty"`
-	Result         *BacklogRunExecution           `json:"result,omitempty"`
-	Manual         map[string]BacklogRunManual    `json:"manual"`
-	Contract       *domain.BacklogRunContract     `json:"-"`
-	PreviewTarget  string                         `json:"-"`
-	StartedAt      string                         `json:"-"`
-	FinishedAt     string                         `json:"-"`
-	FinishedSeq    int                            `json:"-"`
-	BuildEvidence  *BacklogRunBuild               `json:"-"`
-	CommitEvidence *BacklogRunCommit              `json:"-"`
-	CommitSeq      int                            `json:"-"`
-	finishedBy     string
-	timelineSteps  map[string]BacklogRunTimelineStep
+	Status              string                         `json:"status"`
+	By                  string                         `json:"by"`
+	At                  string                         `json:"at"`
+	Gaps                []domain.BacklogRunContractGap `json:"gaps,omitempty"`
+	Workspace           *BacklogRunWorkspace           `json:"workspace,omitempty"`
+	SourceCheck         *BacklogSourceReport           `json:"sourceCheck,omitempty"`
+	TestReport          *BacklogTestReport             `json:"testReport,omitempty"`
+	Result              *BacklogRunExecution           `json:"result,omitempty"`
+	Manual              map[string]BacklogRunManual    `json:"manual"`
+	Contract            *domain.BacklogRunContract     `json:"-"`
+	PreviewTarget       string                         `json:"-"`
+	StartedAt           string                         `json:"-"`
+	FinishedAt          string                         `json:"-"`
+	FinishedSeq         int                            `json:"-"`
+	RuntimeAttemptID    string                         `json:"-"`
+	RuntimeRetryFromSeq int                            `json:"-"`
+	RuntimeFailures     []BacklogRuntimeFailure        `json:"-"`
+	BuildEvidence       *BacklogRunBuild               `json:"-"`
+	CommitEvidence      *BacklogRunCommit              `json:"-"`
+	CommitSeq           int                            `json:"-"`
+	finishedBy          string
+	timelineSteps       map[string]BacklogRunTimelineStep
 }
 
 type BacklogRunContractRecord struct {
@@ -177,7 +182,8 @@ type BacklogRunContractRecord struct {
 
 type BacklogRunResultRecord struct {
 	BacklogRunExecution
-	PreviewTarget string `json:"previewTarget,omitempty"`
+	PreviewTarget    string `json:"previewTarget,omitempty"`
+	RuntimeAttemptID string `json:"runtimeAttemptId,omitempty"`
 }
 
 // ProjectBacklogRuns 只投影两本账都已接受的执行预约。后续改版不影响已预约的版本。
@@ -193,6 +199,8 @@ func ProjectBacklogRuns(project, unit, registryLog string, registryFacts, facts 
 	runs := []BacklogRun{}
 	index := make(map[string]int)
 	commitBases := make(map[int]BacklogCommitBaseline)
+	type retryKey struct{ runID, attemptID string }
+	retries := make(map[retryKey]bool)
 	for _, fact := range facts {
 		if fact.Type == FactBacklogRunRequested {
 			// 凭据表按 {Seq, Hash} 建键（#161 起不再把 Ledger 放进键里）：序号会跨账本重复，
@@ -227,33 +235,49 @@ func ProjectBacklogRuns(project, unit, registryLog string, registryFacts, facts 
 			if !hasBacklogGuard(guards, fact) {
 				continue
 			}
-		case FactBacklogRunContract, FactBacklogRunStarted, FactBacklogRunWorkspace, FactBacklogSourceCheck, FactBacklogTestReport, FactBacklogRunFinished, FactBacklogRunManual, FactBacklogRunStage, FactBacklogRunCommitted, FactBacklogRunImageBuilt:
+		case FactBacklogRunContract, FactBacklogRunStarted, FactBacklogRunWorkspace, FactBacklogSourceCheck, FactBacklogTestReport, FactBacklogRunFinished, FactBacklogRunManual, FactBacklogRunStage, FactBacklogRunCommitted, FactBacklogRunImageBuilt, FactBacklogRunRuntimeRetry:
 		default:
 			continue
 		}
 		var key struct {
-			ID             string `json:"id"`
-			VersionGuarded bool   `json:"versionGuarded"`
+			ID               string `json:"id"`
+			VersionGuarded   bool   `json:"versionGuarded"`
+			RuntimeAttemptID string `json:"runtimeAttemptId"`
 		}
 		if err := json.Unmarshal(fact.Payload, &key); err != nil {
 			return nil, fmt.Errorf("重放 %s 失败：%w", fact, err)
 		}
-		if (key.VersionGuarded || fact.Type == FactBacklogRunCommitted || fact.Type == FactBacklogRunImageBuilt) && !hasBacklogGuard(versionProofs, fact) {
+		if (key.VersionGuarded || fact.Type == FactBacklogRunCommitted || fact.Type == FactBacklogRunImageBuilt ||
+			fact.Type == FactBacklogRunRuntimeRetry || (fact.Type == FactBacklogRunStage && key.RuntimeAttemptID != "")) &&
+			!hasBacklogGuard(versionProofs, fact) {
 			continue
 		}
 		i, exists := index[key.ID]
 		if !exists {
 			continue
 		}
-		if fact.Type == FactBacklogRunCommitted {
-			run := &runs[i]
+		run := &runs[i]
+		switch fact.Type {
+		case FactBacklogRunCommitted:
 			if err := run.applyCommit(fact, commitBases[run.RegistrySeq]); err != nil {
 				return nil, fmt.Errorf("重放 %s 失败：%w", fact, err)
 			}
-		} else if err := runs[i].apply(fact); err != nil {
-			return nil, fmt.Errorf("重放 %s 失败：%w", fact, err)
+		case FactBacklogRunRuntimeRetry:
+			var retry BacklogRuntimeRetryRecord
+			if err := json.Unmarshal(fact.Payload, &retry); err != nil {
+				return nil, fmt.Errorf("重放 %s 失败：%w", fact, err)
+			}
+			attempt := retryKey{run.ID, retry.AttemptID}
+			if retries[attempt] || !run.canApplyRuntimeRetry(retry, runs) {
+				continue
+			}
+			run.queueRuntimeRetry(retry)
+			retries[attempt] = true
+		default:
+			if err := run.apply(fact); err != nil {
+				return nil, fmt.Errorf("重放 %s 失败：%w", fact, err)
+			}
 		}
-		run := &runs[i]
 		if run.CommitSeq == fact.Seq {
 			commitBases[run.RegistrySeq] = run.commitBaseline()
 		}
@@ -296,7 +320,7 @@ func (run *BacklogRun) apply(fact Fact) error {
 		run.Contract, run.Gaps, run.Status = &event.Contract, nil, "queued"
 		run.recordStage(fact, "request", "passed")
 	case FactBacklogRunStarted:
-		if run.Status == "queued" {
+		if run.Status == "queued" && run.RuntimeAttemptID == "" {
 			run.Status, run.StartedAt = "running", fact.At
 			run.recordStage(fact, "generate", "running")
 		}
@@ -356,17 +380,25 @@ func (run *BacklogRun) apply(fact Fact) error {
 		if err := json.Unmarshal(fact.Payload, &result); err != nil {
 			return err
 		}
-		if run.Status == "queued" && result.Stage != "workflow" {
+		if result.RuntimeAttemptID != run.RuntimeAttemptID ||
+			(run.RuntimeAttemptID != "" && !run.acceptsRuntimeRetryTerminal(result)) {
 			return nil
+		}
+		if run.Status == "queued" {
+			stage := "workflow"
+			if run.RuntimeAttemptID != "" {
+				stage = "runtime"
+			}
+			if result.Stage != stage {
+				return nil
+			}
 		}
 		// 两本账可能读到不同游标。新终态只能与同一轮已接受的原子提交同时可见。
 		if result.AtomicCommit != "" && (run.CommitEvidence == nil ||
 			run.CommitEvidence.Number != result.AtomicCommit || run.CommitEvidence.Artifact.BundleDigest != result.Commit) {
 			return nil
 		}
-		if result.BuiltImage != "" && (run.BuildEvidence == nil || run.BuildEvidence.Artifact.ImageDigest != result.BuiltImage ||
-			run.BuildEvidence.Artifact.BinaryDigest != result.BinaryDigest ||
-			(result.ImageDigest != "" && result.ImageDigest != result.BuiltImage)) {
+		if result.BuiltImage != "" && !run.matchesRuntimeBuild(result.BacklogRunExecution) {
 			return nil
 		}
 		run.Result = &result.BacklogRunExecution
