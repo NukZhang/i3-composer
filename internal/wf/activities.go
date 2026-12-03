@@ -18,22 +18,24 @@ import (
 
 // Deps 是 activity 的依赖。activity 是唯一允许产生副作用的地方。
 type Deps struct {
-	Log                    *store.Store
-	GenSpecCode            func(domain.ServiceSpec, string) (map[string]string, error)
-	GenBacklogCode         func(domain.BacklogRunContract) (map[string]string, error)
-	BacklogCodeVersion     string
-	SaveBacklogWorkspace   func(map[string]string) (string, error)
-	LoadBacklogWorkspace   func(string) (map[string]string, error)
-	CheckBacklogSource     func(context.Context, string, map[string]string) []store.BacklogSourceCheck
-	TestBacklogSource      func(context.Context, string, map[string]string) (store.BacklogTestReport, error)
-	BacklogSources         func(context.Context, *store.Store, store.BacklogGenerationRequest) ([]domain.BacklogSource, error)
-	CheckBacklogRunCurrent func(context.Context, *store.Store, store.BacklogRun) (store.AppendCondition, error)
-	CheckAndCommitBacklog  func(context.Context, string, map[string]string) (store.BacklogCommitArtifact, error)
-	BuildBacklogSource     func(context.Context, string, map[string]string) (string, error)
-	ResumeBacklogImage     func(context.Context, string, string) (string, BacklogRunImage, error)
-	StartBacklogImage      func(context.Context, string, string, string) (BacklogRunImage, error)
-	Coding                 CodingExecutor
-	Pub                    Pub
+	Log                        *store.Store
+	GenSpecCode                func(domain.ServiceSpec, string) (map[string]string, error)
+	GenBacklogCode             func(domain.BacklogRunContract) (map[string]string, error)
+	BacklogCodeVersion         string
+	SaveBacklogWorkspace       func(map[string]string) (string, error)
+	LoadBacklogWorkspace       func(string) (map[string]string, error)
+	CheckBacklogSource         func(context.Context, string, map[string]string) []store.BacklogSourceCheck
+	TestBacklogSource          func(context.Context, string, map[string]string) (store.BacklogTestReport, error)
+	BacklogSources             func(context.Context, *store.Store, store.BacklogGenerationRequest) ([]domain.BacklogSource, error)
+	CheckBacklogRunCurrent     func(context.Context, *store.Store, store.BacklogRun) (store.AppendCondition, error)
+	CheckAndCommitBacklog      func(context.Context, string, map[string]string) (store.BacklogCommitArtifact, error)
+	BuildBacklogCommittedImage func(context.Context, string, string, string, string, string) (store.BacklogBuildArtifact, error)
+	StartBacklogCommittedImage func(context.Context, string, string, store.BacklogBuildArtifact) (BacklogRunImage, error)
+	BuildBacklogSource         func(context.Context, string, map[string]string) (string, error)
+	ResumeBacklogImage         func(context.Context, string, string) (string, BacklogRunImage, error)
+	StartBacklogImage          func(context.Context, string, string, string) (BacklogRunImage, error)
+	Coding                     CodingExecutor
+	Pub                        Pub
 	// Exec 是执行侧：真生成内容、真跑测试、真构建、真部署。
 	// 它是必需的：少了它就不构建，也不产出假的 digest。
 	Exec Executor

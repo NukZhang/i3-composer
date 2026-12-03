@@ -51,6 +51,28 @@ const sourceChecks = computed(() => new Map((props.run.sourceCheck?.steps ?? [])
 const lockedPreviewURL = computed(() => props.run.result?.previewReady === true ? api.backlogRunPreviewURL(...target.value) : '');
 const previewStatus = ref(null);
 const previewAvailable = computed(() => !!lockedPreviewURL.value && previewStatus.value?.status === 'ready');
+const buildLogURL = computed(() => props.run.buildEvidence?.artifact?.logDigest
+  ? api.backlogRunBuildLogURL(...target.value) : '');
+const buildFacts = computed(() => {
+  const evidence = props.run.buildEvidence;
+  if (!evidence) return [];
+  const artifact = evidence.artifact;
+  return [
+    ['commit-number', '提交号', evidence.commitNumber],
+    ['tree-sha', '提交树摘要', evidence.treeSha],
+    ['workspace-digest', '工作区摘要', evidence.workspaceDigest],
+    ['test-log-digest', '测试日志摘要', evidence.testLogDigest],
+    ['binary-digest', '二进制摘要', artifact?.binaryDigest],
+    ['image-ref', '镜像引用', artifact?.imageRef],
+    ['image-digest', '镜像摘要', artifact?.imageDigest],
+    ['log-digest', '构建日志摘要', artifact?.logDigest],
+  ];
+});
+
+function shortBuildDigest(value) {
+  return value.length > 24 ? value.slice(0, 20) + '…' : value;
+}
+
 const timelineLinks = computed(() => ({
   inputs: props.run.snapshotSeq ? { href: '#' + id + '-inputs' } : null,
   workspace: props.run.workspace?.digest ? { href: api.backlogRunWorkspaceURL(...target.value), download: true } : null,
@@ -58,6 +80,8 @@ const timelineLinks = computed(() => ({
   'test-report': props.run.testReport ? { href: '#' + id + '-test-report' } : null,
   'test-log': props.run.testReport?.logDigest ? { href: api.backlogRunTestLogURL(...target.value), download: true } : null,
   commit: props.run.commitEvidence ? { href: '#' + id + '-commit-evidence' } : null,
+  'image-build': props.run.buildEvidence ? { href: '#' + id + '-build-evidence' } : null,
+  'build-log': buildLogURL.value ? { href: buildLogURL.value, download: true } : null,
   preview: previewAvailable.value ? { href: lockedPreviewURL.value, newTab: true } : null,
 }));
 // 两个接口可能读到不同的账本快照。任一侧已有过期证据时，不能显示当前验收完成。
@@ -359,6 +383,20 @@ async function saveManual(testId) {
     <BacklogRunTimeline v-if="run.timeline" :timeline="run.timeline" :links="timelineLinks" />
     <BacklogCommitEvidence v-if="run.commitEvidence || run.result?.commit" :id="id + '-commit-evidence'"
       :evidence="run.commitEvidence" />
+    <section v-if="run.buildEvidence" :id="id + '-build-evidence'" class="run-build-evidence" data-testid="backlog-build-evidence"
+      aria-label="镜像构建证据" tabindex="-1">
+      <h6>镜像构建证据</h6>
+      <dl class="run-facts">
+        <template v-for="[field, label, value] in buildFacts" :key="field">
+          <dt>{{ label }}</dt>
+          <dd :data-build-field="field">
+            <code v-if="value" :title="value">{{ field === 'image-ref' ? value : shortBuildDigest(value) }}</code>
+            <span v-else class="muted">判不了</span>
+          </dd>
+        </template>
+      </dl>
+      <a v-if="buildLogURL" class="btn small" :href="buildLogURL" download>下载构建日志</a>
+    </section>
     <section v-if="run.workspace" aria-label="代码工作区">
       <h6>代码工作区</h6>
       <dl class="run-facts">
@@ -498,6 +536,7 @@ async function saveManual(testId) {
 .run-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 10px; margin: 8px 0; }
 .run-facts dt { color: var(--tx-7); }
 .run-facts dd { margin: 0; }
+.run-build-evidence:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .run-gwt dd { max-width: 76ch; white-space: pre-wrap; }
 .run-gaps { background: var(--bg-inset); border: 1px solid var(--line-e); border-radius: 6px; padding: 10px; margin: 12px 0; }
 .run-gaps ul { margin: 6px 0; padding-inline-start: 18px; }

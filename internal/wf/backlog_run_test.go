@@ -42,7 +42,7 @@ func TestBacklogCheckFailureStopsBeforeTestsAndCommit(t *testing.T) {
 		{Steps: []store.BacklogSourceCheck{{Command: "list"}, {Command: "vet", Error: "main.go:3: static check"}}},
 		{Steps: []store.BacklogSourceCheck{{Command: "list"}, {Command: "vet"}}},
 	} {
-		got, err := activities.runBacklogProject(t.Context(), run, nil, report, store.BacklogTestReport{}, ignoreBacklogProgress, ignoreBacklogCommit)
+		got, err := activities.runBacklogProject(t.Context(), run, nil, report, store.BacklogTestReport{}, ignoreBacklogProgress, ignoreBacklogCommit, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -116,7 +116,7 @@ func TestBacklogRuntimeRecoveryRunsBeforeBuild(t *testing.T) {
 				t.Fatal("旧预约缺少任务契约，应继续使用已有提交协议")
 				return "", nil
 			}
-			got, err := activities.runBacklogProject(t.Context(), run, nil, checks, tests, ignoreBacklogProgress, legacyCommit)
+			got, err := activities.runBacklogProject(t.Context(), run, nil, checks, tests, ignoreBacklogProgress, legacyCommit, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -264,7 +264,7 @@ func TestBacklogVersionChangeStopsBeforeIrreversibleStage(t *testing.T) {
 				}
 				return evidence, nil
 			}
-			result, err := a.runBacklogProject(t.Context(), run, nil, report, tests, progress, ignoreBacklogCommit)
+			result, err := a.runBacklogProject(t.Context(), run, nil, report, tests, progress, ignoreBacklogCommit, nil)
 			if !errors.Is(err, ErrBacklogRunStale) || result.Stage != stage || slices.Contains(called, stage) {
 				t.Fatalf("失效轮次进入了后续节点：%+v，%v，%v", result, err, called)
 			}

@@ -1,0 +1,139 @@
+package wf
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/zhangkun/i3-composer/internal/store"
+)
+
+func loadBacklogImageRun(ctx context.Context, log *store.Store, in BacklogRunInput) (store.BacklogRun, error) {
+	facts, err := log.Load(ctx, in.UnitID)
+	if err != nil {
+		return store.BacklogRun{}, err
+	}
+	registry, _, err := log.RegistryFacts(ctx, "units")
+	if err != nil {
+		return store.BacklogRun{}, err
+	}
+	return backlogRunByID(in, registry, facts)
+}
+
+func (a *Activities) finishCommittedBacklogImage(ctx context.Context, log *store.Store, in BacklogRunInput,
+	files map[string]string, progress func(string, string, string) (string, error),
+	result store.BacklogRunResultRecord) (*store.BacklogRunResultRecord, error) {
+	run, err := loadBacklogImageRun(ctx, log, in)
+	if err != nil {
+		return &result, err
+	}
+	if run.Status != "running" || run.StageEvidence("commit") != result.Commit {
+		return &result, store.ErrSnapshotChanged
+	}
+	if run.CommitEvidence == nil {
+		// 已有的旧式提交仍走原执行协议，不能事后补造新镜像构建事实。
+		return nil, nil
+	}
+	result.Stage = "build"
+	commit, err := run.BuildCommit()
+	if err != nil {
+		result.Error = err.Error()
+		return &result, nil
+	}
+	if !commit.Artifact.MatchesFiles(files) {
+		result.Error = "待构建文件与已提交且测试通过的代码树不一致，请按当前版本重新测试"
+		return &result, nil
+	}
+	if a.D.BuildBacklogCommittedImage == nil || a.D.StartBacklogCommittedImage == nil || a.D.CheckBacklogRunCurrent == nil {
+		result.Error = "判不了：镜像构建器或版本核对能力尚未接入"
+		return &result, nil
+	}
+
+	built := run.BuildEvidence
+	if built == nil {
+		if _, err := progress("build", "running", ""); err != nil {
+			return &result, err
+		}
+		binary, err := a.D.BuildBacklogSource(ctx, in.ID, files)
+		if err != nil {
+			result.Error = err.Error()
+			return &result, nil
+		}
+		// 编译可能耗时。将二进制交给镜像构建器前，重新核对已测试的版本。
+		if _, err := a.D.CheckBacklogRunCurrent(ctx, log, run); err != nil {
+			return &result, err
+		}
+		artifact, err := a.D.BuildBacklogCommittedImage(ctx, in.ID, run.Environment, binary, commit.Number, commit.TreeSHA)
+		if err != nil {
+			result.Error = err.Error()
+			return &result, nil
+		}
+		if artifact.BinaryDigest != binary {
+			result.Error = "镜像构建证据引用了另一份二进制"
+			return &result, nil
+		}
+		condition, err := a.D.CheckBacklogRunCurrent(ctx, log, run)
+		if err != nil {
+			return &result, err
+		}
+		built, err = recordBacklogImageBuild(ctx, log, in, artifact, condition)
+		if err != nil {
+			return &result, err
+		}
+	}
+
+	result.BinaryDigest = built.Artifact.BinaryDigest
+	result.BuiltImage = built.Artifact.ImageDigest
+	result.Stage = "runtime"
+	if _, err := progress("runtime", "running", ""); err != nil {
+		return &result, err
+	}
+	image, err := a.D.StartBacklogCommittedImage(ctx, in.ID, run.Environment, built.Artifact)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			// 超时也可能已经创建容器。重试时用同一镜像和运行号回读，再决定终态。
+			return &result, err
+		}
+		result.Error = err.Error()
+		return &result, nil
+	}
+	if image.ImageDigest != built.Artifact.ImageDigest || image.ContainerID == "" || image.PreviewTarget == "" {
+		result.Error = "已启动实例或预览缺少与本轮构建镜像一致的证据"
+		return &result, nil
+	}
+	result.ImageDigest, result.ContainerID, result.PreviewTarget = image.ImageDigest, image.ContainerID, image.PreviewTarget
+	result.PreviewReady, result.Stage = true, "ready"
+	return &result, nil
+}
+
+func recordBacklogImageBuild(ctx context.Context, log *store.Store, in BacklogRunInput,
+	artifact store.BacklogBuildArtifact, condition store.AppendCondition) (*store.BacklogRunBuild, error) {
+	run, err := loadBacklogImageRun(ctx, log, in)
+	if err != nil {
+		return nil, err
+	}
+	if run.Status != "running" {
+		return nil, store.ErrSnapshotChanged
+	}
+	if run.BuildEvidence != nil {
+		return run.BuildEvidence, nil
+	}
+	proof, err := store.NewBacklogRunBuild(run, artifact)
+	if err != nil {
+		return nil, fmt.Errorf("%w：%w", errBacklogBuildEvidence, err)
+	}
+	if condition.Guard == nil {
+		return nil, errBacklogBuildEvidence
+	}
+	// 成功事实和锁定版本的双账本凭据绑定在一起。重放只接受首次成功落链的镜像。
+	written, err := log.Append(ctx, in.UnitID, store.FactBacklogRunImageBuilt, "DA", proof, condition)
+	if err != nil {
+		return nil, err
+	}
+	var accepted store.BacklogRunBuild
+	err = json.Unmarshal(written.Payload, &accepted)
+	return &accepted, err
+}
+
+var errBacklogBuildEvidence = errors.New("镜像构建缺少有效证据")

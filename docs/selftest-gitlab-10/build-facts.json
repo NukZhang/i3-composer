@@ -1,0 +1,88 @@
+{
+  "success": {
+    "project": "p8f5b",
+    "unit": "auto-run-test-i10d",
+    "run": "backlog_run_6d466c103d4c33478bc2a9ccd3983672",
+    "detailEvidence": {
+      "id": "backlog_run_6d466c103d4c33478bc2a9ccd3983672",
+      "commitNumber": "sha256:8b96c2d6a084ac4e08c10e8f46a69742ddae3b9ab593a68972a6ae11f48aca4f",
+      "treeSha": "sha256:8b96c2d6a084ac4e08c10e8f46a69742ddae3b9ab593a68972a6ae11f48aca4f",
+      "workspaceDigest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18",
+      "testLogDigest": "sha256:c64411083a866d61e9ecfb988d04fa9273d0cdbf8feae13ea35a2f0a2478868e",
+      "artifact": {
+        "binaryDigest": "sha256:c6d9086f6bc89d3cfd1fe171780acda455c059dd7ca71b59ac351239045e5a30",
+        "imageRef": "sha256:ad7bf196ace4537bc30bd59251ac32e4b5266433822c504e9932ec6b4abbd178",
+        "imageDigest": "sha256:ad7bf196ace4537bc30bd59251ac32e4b5266433822c504e9932ec6b4abbd178",
+        "logDigest": "sha256:a6861ba96229a00952b1a00f385766b07a1653671a239d16a276b3a5ab66ca7e"
+      }
+    },
+    "factSummary": {
+      "actor": "DA",
+      "at": "2026-12-03T08:40:00Z",
+      "payload": {
+        "commitNumber": "sha256:8b96c2d6a084ac4e08c10e8f46a69742ddae3b9ab593a68972a6ae11f48aca4f",
+        "id": "backlog_run_6d466c103d4c33478bc2a9ccd3983672",
+        "testLogDigest": "sha256:c64411083a866d61e9ecfb988d04fa9273d0cdbf8feae13ea35a2f0a2478868e",
+        "treeSha": "sha256:8b96c2d6a084ac4e08c10e8f46a69742ddae3b9ab593a68972a6ae11f48aca4f",
+        "workspaceDigest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18"
+      },
+      "seq": 25,
+      "type": "backlog.run.image.built"
+    }
+  },
+  "replayed": {
+    "project": "pc495",
+    "unit": "auto-run-dev-i10d",
+    "run": "backlog_run_deea995341e0b18a6eff2e8d08cb9043",
+    "detailEvidence": {
+      "id": "backlog_run_deea995341e0b18a6eff2e8d08cb9043",
+      "commitNumber": "sha256:d774b85313974be7e3fdf5c2ed67407dbc8e8430dfaf4285877fb92f8d33a96f",
+      "treeSha": "sha256:d774b85313974be7e3fdf5c2ed67407dbc8e8430dfaf4285877fb92f8d33a96f",
+      "workspaceDigest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18",
+      "testLogDigest": "sha256:c4fc85efcc6b65c683f34094c8f3000898eba4b1f9792e596264b6c267534150",
+      "artifact": {
+        "binaryDigest": "sha256:c6d9086f6bc89d3cfd1fe171780acda455c059dd7ca71b59ac351239045e5a30",
+        "imageRef": "sha256:5eee4ede4ee07761c882c618499be89a164e3dd358e1c4d932de1857424d0d0d",
+        "imageDigest": "sha256:5eee4ede4ee07761c882c618499be89a164e3dd358e1c4d932de1857424d0d0d",
+        "logDigest": "sha256:877de1da88e1c2fde49f75d7d7b56946607da5d2912e9103c56976477a87feb0"
+      }
+    },
+    "factSummary": {
+      "actor": "DA",
+      "at": "2026-12-03T08:40:12Z",
+      "payload": {
+        "commitNumber": "sha256:d774b85313974be7e3fdf5c2ed67407dbc8e8430dfaf4285877fb92f8d33a96f",
+        "id": "backlog_run_deea995341e0b18a6eff2e8d08cb9043",
+        "testLogDigest": "sha256:c4fc85efcc6b65c683f34094c8f3000898eba4b1f9792e596264b6c267534150",
+        "treeSha": "sha256:d774b85313974be7e3fdf5c2ed67407dbc8e8430dfaf4285877fb92f8d33a96f",
+        "workspaceDigest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18"
+      },
+      "seq": 25,
+      "type": "backlog.run.image.built"
+    }
+  },
+  "testFailure": {
+    "run": "backlog_run_7053e0fa0fb45b758e391e7512d2f72c",
+    "acceptedImageFacts": 0,
+    "result": {
+      "id": "backlog_run_7053e0fa0fb45b758e391e7512d2f72c",
+      "stage": "tests",
+      "error": "验收用例实跑通过 0/1，仍有失败或漏跑",
+      "previewReady": false
+    }
+  },
+  "staleExecution": {
+    "run": "backlog_run_882ecae97279dfd8dca43ffe2ae0e49d",
+    "acceptedImageFacts": 0,
+    "result": {
+      "id": "backlog_run_882ecae97279dfd8dca43ffe2ae0e49d",
+      "stage": "commit",
+      "error": "执行版本不可推进：锁定的输入已变化，此处继续展示原执行",
+      "passedTestIds": [
+        "AC-001"
+      ],
+      "previewReady": false
+    },
+    "replacementSeq": 19
+  }
+}

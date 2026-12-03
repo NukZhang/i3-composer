@@ -213,6 +213,11 @@ func (run BacklogRun) Timeline() BacklogRunTimeline {
 			tests.addEvidence("test-log", run.TestReport.LogDigest)
 		}
 	}
+	if run.BuildEvidence != nil {
+		build := &view.Steps[6]
+		build.addEvidence("image-build", run.BuildEvidence.Artifact.ImageDigest)
+		build.addEvidence("build-log", run.BuildEvidence.Artifact.LogDigest)
+	}
 	if run.Status == "running" {
 		for i := range view.Steps {
 			if view.Steps[i].State == "running" || view.Steps[i].State == "failed" {
