@@ -45,6 +45,11 @@ const contract = {
   ],
 };
 const contractJSON = JSON.stringify(contract, null, 2);
+const registerUI = '<form><label>领料单号 <input name="reference"></label><button>登记</button></form>';
+const differingPrototype = '<!doctype html><h1>锁定的领料原型</h1>' + registerUI +
+  '<form><label>仓库 <input name="warehouse"></label><button>扫描</button></form>';
+const matchingPrototype = '<!doctype html><h1>领料登记</h1>' + registerUI +
+  '<form><label>记录编号 <input name="recordId"></label><button>查询</button></form>';
 const browserTimeout = 30_000;
 const readyTimeout = 240_000;
 
@@ -325,6 +330,46 @@ async function recordManual(page, request, runPath, check, passed, evidence) {
   return manual;
 }
 
+async function checkComparison(fixture, detail, runPath, ready, differing) {
+  const { page, facts, screenshot } = fixture;
+  const before = await facts();
+  const quality = detail.getByRole('region', { name: '原型与运行态对比', exact: true });
+  const result = differing ? '发现结构差异（4 项）' : '已检查的表单结构一致';
+  await quality.getByText(result, { exact: true }).waitFor();
+  if (differing) {
+    await quality.getByText('查看差异', { exact: true }).click();
+    await quality.getByText('运行态缺少：仓库').waitFor();
+  }
+  const link = quality.getByRole('link', { name: '打开还原对比（新标签页）', exact: true });
+  await link.waitFor();
+  const [comparison] = await Promise.all([page.waitForEvent('popup'), link.click()]);
+  try {
+    await comparison.waitForLoadState();
+    assert.equal(new URL(comparison.url()).pathname, runPath + '/comparison');
+    await comparison.getByText('静态 HTML 表单结构检查 · 未覆盖像素级还原', { exact: true }).waitFor();
+    await comparison.getByText(ready.result.commit, { exact: true }).waitFor();
+    const prototype = comparison.frameLocator('iframe[title="锁定原型"]');
+    const actual = comparison.frameLocator('iframe[title="实际运行预览"]');
+    await prototype.locator('body').getByText(differing ? '锁定的领料原型' : '领料登记', { exact: true }).waitFor({ state: 'attached' });
+    await actual.locator('h1').getByText('领料单运行界面', { exact: true }).waitFor({ state: 'attached' });
+    await actual.locator('input[name="field_reference"]').waitFor({ state: 'attached' });
+    const heading = comparison.locator('#comparison-result');
+    assert.equal(await heading.innerText(), result);
+    if (differing) {
+      assert.match(await comparison.locator('li').filter({ hasText: '运行态缺少：仓库' }).locator('code').innerText(), /原型位置 .*form:nth-of-type/);
+      assert.match(await comparison.locator('li').filter({ hasText: '运行态新增：记录编号' }).locator('code').innerText(), /运行态位置 .*form:nth-of-type/);
+      await screenshot(comparison, '09-comparison-differences.png');
+    } else {
+      assert.equal(await comparison.locator('li').count(), 0);
+      await screenshot(comparison, '10-comparison-matched.png');
+    }
+    assert.deepEqual(await facts(), before);
+    return { runId: ready.id, result: await heading.textContent(), commit: ready.result.commit, differences: await comparison.locator('li').allTextContents() };
+  } finally {
+    await comparison.close();
+  }
+}
+
 async function testRun(fixture) {
   const { page, panel, request, role, open, openGeneration, facts, screenshot } = fixture;
   const confirmed = await confirmGeneration(fixture);
@@ -362,6 +407,12 @@ async function testRun(fixture) {
   await detail.getByText('由 DA 补交执行契约。', { exact: true }).waitFor();
   assert.equal(await detail.getByRole('link', { name: /打开交互预览/ }).count(), 0);
   pass('PA 确认并启动测试环境，缺少 AD 契约时等待澄清，预览返回 409');
+  const pendingComparison = await page.request.get(new URL(runPath + '/comparison', page.url()).href);
+  assert.equal(pendingComparison.status(), 200);
+  assert.match(await pendingComparison.text(), /<h2 id="comparison-result">判不了<\/h2>/);
+  assert.match(await pendingComparison.text(), /执行尚无可核对的运行预览/);
+  assert.doesNotMatch(await pendingComparison.text(), /title="实际运行预览" srcdoc=/);
+  pass('运行容器未就绪时，还原对比返回判不了');
 
   const prdPin = snapshot.pins.find(({ kind }) => kind === 'prd');
   const pinnedPRDPath = inputsURL(request) + '/' + snapshot.seq + '/prd';
@@ -387,6 +438,11 @@ async function testRun(fixture) {
   assert.deepEqual(await facts(), ledgerAfterUpload);
   await panel.getByTestId('backlog-draft-input-status').filter({ hasText: '输入已变化' }).waitFor();
   await capture(fixture, clarification, '01-stale-clarification.png');
+  const replacementPrototype = await readJSON(await page.request.post(
+    new URL('/api/prototype-deliveries?pbc=' + request.unit, page.url()).href, {
+      multipart: { file: { name: 'replacement.html', mimeType: 'text/html', buffer: Buffer.from(matchingPrototype) } },
+    }), 201);
+  assert.notEqual(replacementPrototype.digest, snapshot.pins.find(({ kind }) => kind === 'proto').digest);
   pass('PRD 上传后新请求返回 409，原请求重放仍返回锁定版本且不追加事实');
 
   await role('DA');
@@ -414,6 +470,8 @@ async function testRun(fixture) {
   const manualPassed = await recordManual(page, request, runPath, manualCheck, true, '复核：纸质凭证已补签，经办人签字清晰。');
   await detail.getByText('业务验收完成', { exact: true }).waitFor();
   await capture(fixture, manualCheck.getByText(manualPassed.evidence, { exact: true }), '06-manual-passed.png');
+  const comparison = await checkComparison(fixture, detail, runPath, ready, true);
+  pass('原型换版后仍按锁定原件并排检查，自动与人工测试通过时仍列出可定位差异');
   const ledger = await facts();
   const events = runFacts(ledger, initial.id);
   assert.deepEqual(events.map(({ type, actor }) => [type, actor]), [
@@ -427,7 +485,7 @@ async function testRun(fixture) {
   assertFinishedFact(ledger, ready);
   saveFacts(request, 'test', {
     confirmed, plan, start, pinned, blockedGet, blockedPost, upload, staleSnapshot, oldPRD, rejected, retry,
-    queued, ready, record, manualFailed, manualPassed, ledger,
+    queued, ready, record, manualFailed, manualPassed, comparison, replacementPrototype, ledger,
   });
   pass('AC-002 在页面先显示人工未通过，再显示人工通过，两次证据均可回放');
 }
@@ -475,6 +533,21 @@ async function devRun(fixture) {
   assert.equal(preview.status(), 200, await preview.text());
   assert.match(await preview.text(), /name="field_reference"/);
   await capture(fixture, detail.getByText(ready.result.imageDigest, { exact: true }), '07-dev-ready.png');
+  const comparison = await checkComparison(fixture, detail, runPath, ready, false);
+  pass('同名同类型控件一致时明确显示结构检查结果与像素覆盖范围');
+  // 模拟同一已完成执行的容器在上次核对后不可用，验证显式刷新会重新请求质量摘要。
+  const summaryURL = new URL(runPath + '/comparison?summary=1', fixture.page.url()).href;
+  const unavailable = route => route.fulfill({ json: { status: 'unknown', reason: '锁定的执行容器未返回可核对的 HTML 页面。' } });
+  await fixture.page.route(summaryURL, unavailable);
+  try {
+    await fixture.panel.getByRole('button', { name: '刷新运行记录', exact: true }).click();
+    const quality = detail.getByRole('region', { name: '原型与运行态对比', exact: true });
+    await quality.getByText(/判不了。锁定的执行容器未返回可核对的 HTML 页面/).waitFor();
+    assert.equal(await quality.getByText('已检查的表单结构一致', { exact: true }).count(), 0);
+  } finally {
+    await fixture.page.unroute(summaryURL, unavailable);
+  }
+  pass('刷新同一运行时重新核对质量摘要，容器不可用时由一致变为判不了');
 
   const ledger = await facts();
   assert.deepEqual(runFacts(ledger, initial.id).map(({ type }) => type),
@@ -485,7 +558,7 @@ async function devRun(fixture) {
   const inputChange = ledger.find(({ type, payload }) => type === 'artifact.drafted' && payload.t === 'prd' && payload.v === replacement.version);
   assert(runStart.seq < inputChange.seq && inputChange.seq < runFinish.seq, 'PRD 换版发生于工作流实际启动与结束之间');
   assertFinishedFact(ledger, ready);
-  saveFacts(request, 'dev', { upload, lockedAD, confirmed, initial, active, replacement, blocked, replay, ready, previewStatus: preview.status(), ledger });
+  saveFacts(request, 'dev', { upload, lockedAD, confirmed, initial, active, replacement, blocked, replay, ready, comparison, previewStatus: preview.status(), ledger });
   pass('开发环境根据锁定 AD 与 AT 生成契约，启动后替换 PRD，原快照继续实跑并开放预览');
 }
 
@@ -542,7 +615,10 @@ async function requestTestLog(page, runPath) {
 async function main() {
   for (const [name, run] of [['auto-run-test', testRun], ['auto-run-dev', devRun], ['auto-run-fail', failingRun]]) {
     try {
-      await withBacklog({ name, prd, at: name === 'auto-run-dev' ? devAT : at }, run);
+      const options = { name, prd, at: name === 'auto-run-dev' ? devAT : at };
+      if (name === 'auto-run-test') options.prototype = differingPrototype;
+      if (name === 'auto-run-dev') options.prototype = matchingPrototype;
+      await withBacklog(options, run);
     } catch (error) {
       console.error('FAIL ' + name, error);
       process.exitCode = 1;
@@ -550,4 +626,4 @@ async function main() {
   }
 }
 
-main().finally(() => console.log('SUMMARY ' + passed + '/9 passed'));
+main().finally(() => console.log('SUMMARY ' + passed + '/13 passed'));

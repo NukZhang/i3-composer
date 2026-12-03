@@ -11,6 +11,18 @@ import (
 	"time"
 )
 
+// 对比读取容器真正提供的 HTML。业务操作继续经过既有 API。
+func withBacklogStructure(api http.Handler) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /_i3/structure", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; form-action 'none'; base-uri 'none'")
+		_, _ = io.WriteString(w, BACKLOG_STRUCTURE_HTML)
+	})
+	mux.Handle("/", api)
+	return mux
+}
+
 var previewRecordPath = regexp.MustCompile(`^/records/[a-zA-Z0-9_-]{1,128}$`)
 
 func runBacklogPreviewCommand() bool {
@@ -25,7 +37,7 @@ func runBacklogPreviewCommand() bool {
 	if err := json.NewDecoder(io.LimitReader(os.Stdin, 64<<10)).Decode(&in); err != nil {
 		return true
 	}
-	allowed := in.Method == http.MethodGet && (in.Path == "/healthz" || previewRecordPath.MatchString(in.Path))
+	allowed := in.Method == http.MethodGet && (in.Path == "/healthz" || in.Path == "/_i3/structure" || previewRecordPath.MatchString(in.Path))
 	allowed = allowed || (in.Method == http.MethodPost && in.Path == "/records")
 	if !allowed {
 		return true
@@ -52,7 +64,8 @@ func runBacklogPreviewCommand() bool {
 	}
 	_ = json.NewEncoder(os.Stdout).Encode(struct {
 		Status int
+		ContentType string
 		Body string
-	}{response.StatusCode, string(body)})
+	}{response.StatusCode, response.Header.Get("Content-Type"), string(body)})
 	return true
 }

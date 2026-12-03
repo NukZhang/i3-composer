@@ -12,7 +12,7 @@ import (
 
 func TestBacklogWorkspaceKeepsGeneratedFilesAndRejectsMissingTemplate(t *testing.T) {
 	p := &Pipeline{Store: artifacts.New(t.TempDir())}
-	files, err := specgen.BacklogFiles(domain.ServiceSpec{})
+	files, err := specgen.BacklogFiles(domain.BacklogRunContract{})
 	if err != nil {
 		t.Fatal(err)
 	}

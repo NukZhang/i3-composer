@@ -1,17 +1,26 @@
 package specgen
 
 import (
+	"bytes"
 	_ "embed"
 	"encoding/json"
 	"fmt"
 	"go/format"
+	"html/template"
+	"strconv"
 	"strings"
 
+	"github.com/zhangkun/i3-composer/internal/backlogui"
 	"github.com/zhangkun/i3-composer/internal/domain"
 )
 
 //go:embed backlog_preview.go.tmpl
-var backlogPreviewSource []byte
+var backlogPreviewSource string
+
+//go:embed backlog_structure.html
+var backlogStructureSource string
+
+var backlogStructure = template.Must(backlogui.Template("backlog-structure").Parse(backlogStructureSource))
 
 //go:embed backlog_openapi.yaml
 var backlogOpenAPI string
@@ -23,10 +32,11 @@ var backlogDockerfile string
 var backlogHealthTest string
 
 // BacklogGeneratorVersion 标识固定的全栈工程师生成器和工作区模板版本。
-const BacklogGeneratorVersion = "go-backlog-workspace/v1"
+const BacklogGeneratorVersion = "go-backlog-workspace/v2"
 
 // BacklogFiles 让预览操作在已绑定的 Docker 容器内走本地服务，避免 IP 复用时转发给别的容器。
-func BacklogFiles(spec domain.ServiceSpec) (map[string]string, error) {
+func BacklogFiles(contract domain.BacklogRunContract) (map[string]string, error) {
+	spec := contract.Spec
 	files, err := Files(spec, domain.GoLayeredV1)
 	if err != nil {
 		return nil, err
@@ -36,9 +46,23 @@ func BacklogFiles(spec domain.ServiceSpec) (map[string]string, error) {
 	if strings.Count(entry, mainDeclaration) != 1 {
 		return nil, fmt.Errorf("Backlog 服务入口缺少预览命令装配位置")
 	}
+	const defaultHandler = "httpapi.New(domain.New(store))"
+	if strings.Count(entry, defaultHandler) != 1 {
+		return nil, fmt.Errorf("Backlog 服务入口缺少运行界面装配位置")
+	}
+	entry = strings.Replace(entry, defaultHandler, "withBacklogStructure("+defaultHandler+")", 1)
 	files[domain.GoServiceEntry] = strings.Replace(entry, mainDeclaration,
 		mainDeclaration+"\n\tif runBacklogPreviewCommand() {\n\t\treturn\n\t}", 1)
-	preview, err := format.Source(backlogPreviewSource)
+	var structure bytes.Buffer
+	view := struct {
+		Entity string
+		Forms  backlogui.Forms
+	}{Entity: spec.Entity, Forms: backlogui.ForRun(contract, true)}
+	if err := backlogStructure.Execute(&structure, view); err != nil {
+		return nil, err
+	}
+	previewCode := strings.Replace(backlogPreviewSource, "BACKLOG_STRUCTURE_HTML", strconv.Quote(structure.String()), 1)
+	preview, err := format.Source([]byte(previewCode))
 	if err != nil {
 		return nil, err
 	}

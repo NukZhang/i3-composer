@@ -19,7 +19,7 @@ func TestBacklogWorkspaceLedgerWriteCanRetry(t *testing.T) {
 	log := store.New(dapr.New(sidecar.URL), "state")
 	files := map[string]string{"go.mod": "module i3/specservice"}
 	activities := &Activities{D: Deps{
-		GenBacklogCode:       func(domain.ServiceSpec) (map[string]string, error) { return files, nil },
+		GenBacklogCode:       func(domain.BacklogRunContract) (map[string]string, error) { return files, nil },
 		SaveBacklogWorkspace: func(map[string]string) (string, error) { return "workspace-digest", nil },
 		LoadBacklogWorkspace: func(string) (map[string]string, error) { return files, nil },
 		BacklogCodeVersion:   "generator-version",

@@ -25,6 +25,7 @@ const props = defineProps({
   run: { type: Object, required: true },
   canBuild: { type: Boolean, required: true },
   reload: { type: Function, required: true },
+  comparisonRevision: { type: Number, required: true },
 });
 
 const id = useId();
@@ -52,6 +53,25 @@ const failedManual = computed(() => manualIds.value.some(id => manualFact(id)?.p
 const allAutomaticTestsPassed = computed(() => automaticIds.value.length > 0 &&
   automaticIds.value.every(id => passedIds.value.has(id)) &&
   ['commit', 'build', 'runtime', 'ready'].includes(props.run.result?.stage));
+
+const comparison = ref(null);
+const comparisonLoading = ref(false);
+
+watch([previewURL, () => props.comparisonRevision], async ([url], before, onCleanup) => {
+  comparison.value = null;
+  comparisonLoading.value = !!url;
+  if (!url) return;
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
+  try {
+    const result = await api.backlogRunComparison(...target.value, controller.signal);
+    if (!controller.signal.aborted) comparison.value = result;
+  } catch {
+    if (!controller.signal.aborted) comparison.value = { status: 'unknown', reason: '暂时无法读取对比结果。' };
+  } finally {
+    if (!controller.signal.aborted) comparisonLoading.value = false;
+  }
+}, { immediate: true });
 
 const contractText = ref('');
 const contractError = ref('');
@@ -232,6 +252,28 @@ async function saveManual(testId) {
     </section>
     <BacklogTestReport v-if="run.testReport" :report="run.testReport" :checks="checks" :log-url="api.backlogRunTestLogURL(...target)" />
     <p v-if="run.result?.error" class="t-err" role="alert">{{ run.result.error }}</p>
+    <section class="run-checks" aria-label="原型与运行态对比">
+      <h6>原型与运行态对比</h6>
+      <p class="small" role="status">
+        <span v-if="comparisonLoading" class="muted">正在检查表单结构…</span>
+        <span v-else-if="comparison?.status === 'differences'" class="t-err">发现结构差异（{{ comparison.differences.length }} 项）</span>
+        <span v-else-if="comparison?.status === 'matched'">已检查的表单结构一致</span>
+        <span v-else class="t-warn">判不了。{{ comparison?.reason || '执行尚无可核对的运行预览。' }}</span>
+      </p>
+      <details v-if="comparison?.differences?.length">
+        <summary>查看差异</summary>
+        <ul>
+          <li v-for="diff in comparison.differences" :key="diff.side + diff.control.location">
+            {{ diff.side === 'prototype' ? '运行态缺少' : '运行态新增' }}：{{ diff.control.label }}
+            <code>{{ diff.control.location }}</code>
+          </li>
+        </ul>
+      </details>
+      <p class="small muted">未覆盖像素级还原。</p>
+      <a class="btn small" :href="api.backlogRunComparisonURL(...target)" target="_blank" rel="noopener noreferrer">
+        打开还原对比（新标签页）
+      </a>
+    </section>
 
     <section v-if="run.gaps?.length || run.status === 'clarification'" class="run-gaps">
       <h6>执行契约缺口</h6>
