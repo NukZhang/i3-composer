@@ -159,6 +159,8 @@ type BacklogRun struct {
 	StartedAt     string                         `json:"-"`
 	FinishedAt    string                         `json:"-"`
 	FinishedSeq   int                            `json:"-"`
+	finishedBy    string
+	timelineSteps map[string]BacklogRunTimelineStep
 }
 
 type BacklogRunContractRecord struct {
@@ -202,6 +204,9 @@ func ProjectBacklogRuns(project, unit, registryLog string, registryFacts, facts 
 				BacklogRunRequest: in.BacklogRunRequest, Status: status, By: fact.Actor, At: fact.At,
 				Contract: in.Contract, Gaps: in.Gaps, Manual: make(map[string]BacklogRunManual),
 			})
+			if status == "queued" {
+				runs[len(runs)-1].recordStage(fact, "request", "passed")
+			}
 			continue
 		}
 		switch fact.Type {
@@ -210,7 +215,7 @@ func ProjectBacklogRuns(project, unit, registryLog string, registryFacts, facts 
 			if !hasBacklogGuard(guards, fact) {
 				continue
 			}
-		case FactBacklogRunContract, FactBacklogRunStarted, FactBacklogRunWorkspace, FactBacklogSourceCheck, FactBacklogTestReport, FactBacklogRunFinished, FactBacklogRunManual:
+		case FactBacklogRunContract, FactBacklogRunStarted, FactBacklogRunWorkspace, FactBacklogSourceCheck, FactBacklogTestReport, FactBacklogRunFinished, FactBacklogRunManual, FactBacklogRunStage:
 		default:
 			continue
 		}
@@ -243,10 +248,14 @@ func (run *BacklogRun) apply(fact Fact) error {
 			return err
 		}
 		run.Contract, run.Gaps, run.Status = &event.Contract, nil, "queued"
+		run.recordStage(fact, "request", "passed")
 	case FactBacklogRunStarted:
 		if run.Status == "queued" {
 			run.Status, run.StartedAt = "running", fact.At
+			run.recordStage(fact, "generate", "running")
 		}
+	case FactBacklogRunStage:
+		return run.applyStage(fact)
 	case FactBacklogRunWorkspace:
 		if run.Status != "running" || run.Workspace != nil {
 			return nil
@@ -257,6 +266,7 @@ func (run *BacklogRun) apply(fact Fact) error {
 		}
 		if event.Digest != "" && event.Generator != "" {
 			run.Workspace = &event.BacklogRunWorkspace
+			run.recordStage(fact, "generate", "passed")
 		}
 	case FactBacklogSourceCheck:
 		if run.Status != "running" || run.Workspace == nil || run.SourceCheck != nil {
@@ -268,6 +278,11 @@ func (run *BacklogRun) apply(fact Fact) error {
 		}
 		if event.WorkspaceDigest == run.Workspace.Digest {
 			run.SourceCheck = &event.BacklogSourceReport
+			state := "failed"
+			if run.SourceCheck.Passed() {
+				state = "passed"
+			}
+			run.recordStage(fact, "check", state)
 		}
 	case FactBacklogTestReport:
 		if run.Status != "running" || run.Workspace == nil || run.SourceCheck == nil || !run.SourceCheck.Passed() || run.TestReport != nil {
@@ -279,6 +294,11 @@ func (run *BacklogRun) apply(fact Fact) error {
 		}
 		if event.WorkspaceDigest == run.Workspace.Digest && event.GenerationID == run.GenerationID && event.ConfirmationSeq == run.ConfirmationSeq {
 			run.TestReport = &event.BacklogTestReport
+			state := "failed"
+			if run.backlogTestsPassed() {
+				state = "passed"
+			}
+			run.recordStage(fact, "tests", state)
 		}
 	case FactBacklogRunFinished:
 		if run.Status != "running" && run.Status != "queued" {
@@ -292,7 +312,7 @@ func (run *BacklogRun) apply(fact Fact) error {
 			return nil
 		}
 		run.Result = &result.BacklogRunExecution
-		run.FinishedAt, run.FinishedSeq = fact.At, fact.Seq
+		run.FinishedAt, run.FinishedSeq, run.finishedBy = fact.At, fact.Seq, fact.Actor
 		run.Status = "failed"
 		if result.Error == "" && result.PreviewReady && result.PreviewTarget != "" && result.ImageDigest != "" {
 			run.Status, run.PreviewTarget = "passed", result.PreviewTarget

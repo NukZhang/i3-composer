@@ -586,6 +586,13 @@ async function testRun(fixture) {
   assert.equal(queued.id, initial.id);
   assert.equal(queued.status, 'queued');
 
+  const liveTimeline = detail.getByTestId('backlog-run-timeline');
+  const runningStep = liveTimeline.locator('[data-state="running"][aria-current="step"]');
+  await runningStep.getByText('执行中', { exact: true }).waitFor({ timeout: 30_000 });
+  await runningStep.locator('time[datetime]').first().waitFor();
+  await capture(fixture, liveTimeline, '20-live-run-timeline.png');
+  pass('运行面板自动显示当前执行节点及账本记录的开始时间');
+
   const { ready, manualCheck, link } = await verifyReady(fixture, confirmed, runPath, initial.id, 'test', { saveReportEvidence: true });
   const pendingMetrics = await readDeliveryMetrics(request);
   assert.equal(pendingMetrics.projectCreated.count, 1);
@@ -628,7 +635,7 @@ async function testRun(fixture) {
   const comparison = await checkComparison(fixture, detail, runPath, ready, true);
   pass('原型换版后仍按锁定原件并排检查，自动与人工测试通过时仍列出可定位差异');
   const ledger = await facts();
-  const events = runFacts(ledger, initial.id);
+  const events = runFacts(ledger, initial.id).filter(({ type }) => type !== 'backlog.run.stage.recorded');
   assert.deepEqual(events.map(({ type, actor }) => [type, actor]), [
     ['backlog.run.requested', 'PA'], ['backlog.run.contract.admitted', 'DA'],
     ['backlog.run.started', 'DA'], ['backlog.run.workspace.generated', 'DA'], ['backlog.run.source.checked', 'DA'],
@@ -638,6 +645,29 @@ async function testRun(fixture) {
   assert.deepEqual(events.slice(-2).map(({ payload }) => payload),
     [manualFailed, manualPassed].map(({ id, testId, passed, evidence }) => ({ id, testId, passed, evidence })));
   assertFinishedFact(ledger, ready);
+  const timelineFacts = runFacts(ledger, ready.id).filter(({ type }) => type === 'backlog.run.stage.recorded');
+  const stageFact = (stage, state) => timelineFacts.find(({ payload }) =>
+    payload.stage === stage && payload.state === state);
+  assert.deepEqual(timelineFacts.map(({ payload }) => [payload.stage, payload.state]), [
+    ['check', 'running'], ['tests', 'running'], ['commit', 'running'], ['commit', 'passed'],
+    ['recover', 'running'], ['recover', 'passed'], ['build', 'running'], ['build', 'passed'], ['runtime', 'running'],
+  ]);
+  assert.deepEqual(ready.timeline.steps.map(({ id, state }) => [id, state]),
+    ['request', 'generate', 'check', 'tests', 'commit', 'recover', 'build', 'runtime'].map(id => [id, 'passed']));
+  for (const stage of ['check', 'tests', 'commit', 'recover', 'build', 'runtime']) {
+    const step = ready.timeline.steps.find(({ id }) => id === stage);
+    const started = stageFact(stage, 'running');
+    assert.equal(step.startedAt, started.at);
+    assert.equal(step.actor, started.actor);
+  }
+  const build = ready.timeline.steps.find(({ id }) => id === 'build');
+  assert.equal(build.finishedAt, stageFact('build', 'passed').at);
+  assert.deepEqual(build.evidence, [{ kind: 'binary', value: ready.result.binaryDigest }]);
+  const progress = detail.getByTestId('backlog-run-timeline');
+  await progress.locator('[data-step="runtime"]').getByText('已通过', { exact: true }).waitFor();
+  await capture(fixture, progress, '18-run-timeline.png');
+  pass('执行轨迹的步骤、时间、主体和构建制品与本次账本事实一致');
+
   const dashboardRunHref = await verifyDeliveryDashboard(fixture, automaticSample, ready);
   pass('交付指标区分自动通过与人工验收，仪表盘样本打开同一轮执行和镜像');
   saveFacts(request, 'test', {
@@ -780,7 +810,7 @@ async function devRun(fixture) {
   pass('两个项目复用请求标识仍获得独立执行及容器，账本、工作区入口和运行数据各自归属');
 
   const ledger = await facts();
-  const events = runFacts(ledger, initial.id);
+  const events = runFacts(ledger, initial.id).filter(({ type }) => type !== 'backlog.run.stage.recorded');
   assert.deepEqual(events.map(({ type }) => type),
     ['backlog.run.requested', 'backlog.run.started', 'backlog.run.workspace.generated', 'backlog.run.source.checked',
       'backlog.run.tests.completed', 'backlog.run.finished']);
@@ -938,9 +968,30 @@ async function failingRun(fixture) {
   const gated = await request('GET', runPath + '/preview/status');
   assert.equal(gated.status, 'blocked');
   const log = await requestTestLog(page, runPath);
+  const stage = failed.timeline.steps.find(({ id }) => id === 'tests');
+  assert.equal(failed.timeline.currentStep, 'tests');
+  assert.equal(stage.error.code, 'AUTOMATIC_TEST_FAILED');
+  assert.ok(stage.error.summary);
+  assert.deepEqual(stage.evidence.map(({ kind }) => kind), ['test-report', 'test-log']);
+  await request('GET', runPath.replace('/projects/' + request.project + '/', '/projects/p1/') + '/test-log', undefined, 404);
+  const unsigned = await page.context().browser().newContext();
+  try {
+    const unsignedLog = await unsigned.request.get(new URL(runPath + '/test-log', page.url()).href);
+    assert.equal(unsignedLog.status(), 403);
+  } finally {
+    await unsigned.close();
+  }
+
   assert.match(JSON.parse(log.split('\n')[row.logLine - 1]).Output, /返回 400，预期 201/);
-  await panel.getByRole('button', { name: '刷新运行记录', exact: true }).click();
+  // 从已打开的运行面板观察终态，验证 SSE 或运行轮询能自动更新。
   const detail = runDetail(panel, initial.id);
+  const progress = detail.getByTestId('backlog-run-timeline');
+  const failedStage = progress.locator('[data-step="tests"][aria-current="step"]');
+  await failedStage.getByText('AUTOMATIC_TEST_FAILED', { exact: true }).waitFor();
+  const links = await failedStage.getByRole('link').evaluateAll(anchors => anchors.map(anchor => new URL(anchor.href).pathname));
+  assert.ok(links.includes(runPath + '/test-log'));
+  await capture(fixture, progress, '19-run-timeline-failed.png');
+  pass('失败节点自动刷新并提供结构化错误、同轮诊断及受会话和项目路径保护的日志');
   const report = detail.getByRole('region', { name: '自动测试报告' });
   await report.getByText('AC-001', { exact: true }).click();
   await report.getByText(/返回 400，预期 201/).waitFor();
@@ -1062,4 +1113,4 @@ async function main() {
   }
 }
 
-main().finally(() => console.log('SUMMARY ' + passed + '/' + (process.env.I3_PREVIEW_STOP_DIR ? 24 : 23) + ' passed'));
+main().finally(() => console.log('SUMMARY ' + passed + '/' + (process.env.I3_PREVIEW_STOP_DIR ? 27 : 26) + ' passed'));

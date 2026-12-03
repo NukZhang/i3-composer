@@ -817,6 +817,7 @@ func (s *Server) facts(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 		// payload 是这条事实的原文摘要（只留标量，大数组截断，见 factScalars）：
 		// 轨迹站点「点开看原文」要能读到它，否则只剩 seq/actor，看不出这条事实说了什么（#136）。
 		payload := factScalars(f.Payload)
+		redactBacklogFactSummary(f.Type, payload)
 		if f.Type == store.FactBRDSaved {
 			// BRD 正文（包括 Base64 原件）可通过项目版本接口读取。
 			delete(payload, "text")

@@ -1,0 +1,380 @@
+{
+  "passed": {
+    "project": "pfd73",
+    "unit": "auto-run-test-i3d",
+    "run": "backlog_run_6751b4317213d265974874d187af6411",
+    "timeline": {
+      "steps": [
+        {
+          "id": "request",
+          "state": "passed",
+          "actor": "DA",
+          "startedAt": "2026-12-03T07:17:46Z",
+          "finishedAt": "2026-12-03T07:17:47Z",
+          "evidence": [
+            {
+              "kind": "inputs"
+            }
+          ]
+        },
+        {
+          "id": "generate",
+          "state": "passed",
+          "actor": "DA",
+          "agent": "go-backlog-workspace/v2",
+          "startedAt": "2026-12-03T07:17:47Z",
+          "finishedAt": "2026-12-03T07:17:47Z",
+          "evidence": [
+            {
+              "kind": "workspace",
+              "value": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18"
+            }
+          ]
+        },
+        {
+          "id": "check",
+          "state": "passed",
+          "actor": "DA",
+          "startedAt": "2026-12-03T07:17:47Z",
+          "finishedAt": "2026-12-03T07:17:48Z",
+          "evidence": [
+            {
+              "kind": "source-check"
+            }
+          ]
+        },
+        {
+          "id": "tests",
+          "state": "passed",
+          "actor": "DA",
+          "startedAt": "2026-12-03T07:17:48Z",
+          "finishedAt": "2026-12-03T07:17:48Z",
+          "evidence": [
+            {
+              "kind": "test-report"
+            },
+            {
+              "kind": "test-log",
+              "value": "sha256:cd9b557538251e8798b6abceb150b1efdb06028b7b531ee18005a35478652e3f"
+            }
+          ]
+        },
+        {
+          "id": "commit",
+          "state": "passed",
+          "actor": "DA",
+          "startedAt": "2026-12-03T07:17:48Z",
+          "finishedAt": "2026-12-03T07:17:48Z",
+          "evidence": [
+            {
+              "kind": "commit",
+              "value": "sha256:54c9e851f78a7a463b10d7fce90d23e8d5e6d41c1d3131d1ef6e6c67e958bf17"
+            }
+          ]
+        },
+        {
+          "id": "recover",
+          "state": "passed",
+          "actor": "DA",
+          "startedAt": "2026-12-03T07:17:49Z",
+          "finishedAt": "2026-12-03T07:17:49Z"
+        },
+        {
+          "id": "build",
+          "state": "passed",
+          "actor": "DA",
+          "startedAt": "2026-12-03T07:17:49Z",
+          "finishedAt": "2026-12-03T07:17:49Z",
+          "evidence": [
+            {
+              "kind": "binary",
+              "value": "sha256:c6d9086f6bc89d3cfd1fe171780acda455c059dd7ca71b59ac351239045e5a30"
+            }
+          ]
+        },
+        {
+          "id": "runtime",
+          "state": "passed",
+          "actor": "DA",
+          "startedAt": "2026-12-03T07:17:49Z",
+          "finishedAt": "2026-12-03T07:17:50Z",
+          "evidence": [
+            {
+              "kind": "image",
+              "value": "sha256:d38e28a812b593c45f150ceb2d931b91578349c73f331fd4e12d60680a80eeb3"
+            },
+            {
+              "kind": "preview"
+            }
+          ]
+        }
+      ]
+    },
+    "logDigest": "sha256:cd9b557538251e8798b6abceb150b1efdb06028b7b531ee18005a35478652e3f",
+    "facts": [
+      {
+        "seq": 14,
+        "at": "2026-12-03T07:17:46Z",
+        "type": "backlog.run.requested",
+        "actor": "PA"
+      },
+      {
+        "seq": 17,
+        "at": "2026-12-03T07:17:47Z",
+        "type": "backlog.run.contract.admitted",
+        "actor": "DA"
+      },
+      {
+        "seq": 18,
+        "at": "2026-12-03T07:17:47Z",
+        "type": "backlog.run.started",
+        "actor": "DA"
+      },
+      {
+        "seq": 19,
+        "at": "2026-12-03T07:17:47Z",
+        "type": "backlog.run.workspace.generated",
+        "actor": "DA"
+      },
+      {
+        "seq": 20,
+        "at": "2026-12-03T07:17:47Z",
+        "type": "backlog.run.stage.recorded",
+        "actor": "DA",
+        "stage": "check",
+        "state": "running"
+      },
+      {
+        "seq": 21,
+        "at": "2026-12-03T07:17:48Z",
+        "type": "backlog.run.source.checked",
+        "actor": "DA"
+      },
+      {
+        "seq": 22,
+        "at": "2026-12-03T07:17:48Z",
+        "type": "backlog.run.stage.recorded",
+        "actor": "DA",
+        "stage": "tests",
+        "state": "running"
+      },
+      {
+        "seq": 23,
+        "at": "2026-12-03T07:17:48Z",
+        "type": "backlog.run.tests.completed",
+        "actor": "DA"
+      },
+      {
+        "seq": 24,
+        "at": "2026-12-03T07:17:48Z",
+        "type": "backlog.run.stage.recorded",
+        "actor": "DA",
+        "stage": "commit",
+        "state": "running"
+      },
+      {
+        "seq": 25,
+        "at": "2026-12-03T07:17:48Z",
+        "type": "backlog.run.stage.recorded",
+        "actor": "DA",
+        "stage": "commit",
+        "state": "passed",
+        "evidence": "sha256:54c9e851f78a7a463b10d7fce90d23e8d5e6d41c1d3131d1ef6e6c67e958bf17"
+      },
+      {
+        "seq": 26,
+        "at": "2026-12-03T07:17:49Z",
+        "type": "backlog.run.stage.recorded",
+        "actor": "DA",
+        "stage": "recover",
+        "state": "running"
+      },
+      {
+        "seq": 27,
+        "at": "2026-12-03T07:17:49Z",
+        "type": "backlog.run.stage.recorded",
+        "actor": "DA",
+        "stage": "recover",
+        "state": "passed"
+      },
+      {
+        "seq": 28,
+        "at": "2026-12-03T07:17:49Z",
+        "type": "backlog.run.stage.recorded",
+        "actor": "DA",
+        "stage": "build",
+        "state": "running"
+      },
+      {
+        "seq": 29,
+        "at": "2026-12-03T07:17:49Z",
+        "type": "backlog.run.stage.recorded",
+        "actor": "DA",
+        "stage": "build",
+        "state": "passed",
+        "evidence": "sha256:c6d9086f6bc89d3cfd1fe171780acda455c059dd7ca71b59ac351239045e5a30"
+      },
+      {
+        "seq": 30,
+        "at": "2026-12-03T07:17:49Z",
+        "type": "backlog.run.stage.recorded",
+        "actor": "DA",
+        "stage": "runtime",
+        "state": "running"
+      },
+      {
+        "seq": 31,
+        "at": "2026-12-03T07:17:50Z",
+        "type": "backlog.run.finished",
+        "actor": "DA"
+      },
+      {
+        "seq": 32,
+        "at": "2026-12-03T07:17:53Z",
+        "type": "backlog.run.manual.recorded",
+        "actor": "DA"
+      },
+      {
+        "seq": 33,
+        "at": "2026-12-03T07:17:53Z",
+        "type": "backlog.run.manual.recorded",
+        "actor": "DA"
+      }
+    ]
+  },
+  "failed": {
+    "project": "pc6c1",
+    "unit": "auto-run-fail-i3d",
+    "run": "backlog_run_a3ac3e400bd9b08db0422b6b7f771177",
+    "timeline": {
+      "currentStep": "tests",
+      "steps": [
+        {
+          "id": "request",
+          "state": "passed",
+          "actor": "PA",
+          "startedAt": "2026-12-03T07:18:02Z",
+          "finishedAt": "2026-12-03T07:18:02Z",
+          "evidence": [
+            {
+              "kind": "inputs"
+            }
+          ]
+        },
+        {
+          "id": "generate",
+          "state": "passed",
+          "actor": "DA",
+          "agent": "go-backlog-workspace/v2",
+          "startedAt": "2026-12-03T07:18:02Z",
+          "finishedAt": "2026-12-03T07:18:02Z",
+          "evidence": [
+            {
+              "kind": "workspace",
+              "value": "sha256:d5ed508de5d8a82723dbbc10ff13464b7cb82f2fb776c7f380582cbb62343c27"
+            }
+          ]
+        },
+        {
+          "id": "check",
+          "state": "passed",
+          "actor": "DA",
+          "startedAt": "2026-12-03T07:18:03Z",
+          "finishedAt": "2026-12-03T07:18:03Z",
+          "evidence": [
+            {
+              "kind": "source-check"
+            }
+          ]
+        },
+        {
+          "id": "tests",
+          "state": "failed",
+          "actor": "DA",
+          "startedAt": "2026-12-03T07:18:03Z",
+          "finishedAt": "2026-12-03T07:18:03Z",
+          "evidence": [
+            {
+              "kind": "test-report"
+            },
+            {
+              "kind": "test-log",
+              "value": "sha256:ea8e6396f89f47c18ff924ae20078cd6ee616ba360af980063e6e60e6f9fcd25"
+            }
+          ],
+          "error": {
+            "code": "AUTOMATIC_TEST_FAILED",
+            "summary": "验收用例实跑通过 0/1，仍有失败或漏跑"
+          }
+        },
+        {
+          "id": "commit",
+          "state": "waiting"
+        },
+        {
+          "id": "build",
+          "state": "waiting"
+        },
+        {
+          "id": "runtime",
+          "state": "waiting"
+        }
+      ]
+    },
+    "logDigest": "sha256:ea8e6396f89f47c18ff924ae20078cd6ee616ba360af980063e6e60e6f9fcd25",
+    "facts": [
+      {
+        "seq": 15,
+        "at": "2026-12-03T07:18:02Z",
+        "type": "backlog.run.requested",
+        "actor": "PA"
+      },
+      {
+        "seq": 16,
+        "at": "2026-12-03T07:18:02Z",
+        "type": "backlog.run.started",
+        "actor": "DA"
+      },
+      {
+        "seq": 17,
+        "at": "2026-12-03T07:18:02Z",
+        "type": "backlog.run.workspace.generated",
+        "actor": "DA"
+      },
+      {
+        "seq": 18,
+        "at": "2026-12-03T07:18:03Z",
+        "type": "backlog.run.stage.recorded",
+        "actor": "DA",
+        "stage": "check",
+        "state": "running"
+      },
+      {
+        "seq": 19,
+        "at": "2026-12-03T07:18:03Z",
+        "type": "backlog.run.source.checked",
+        "actor": "DA"
+      },
+      {
+        "seq": 20,
+        "at": "2026-12-03T07:18:03Z",
+        "type": "backlog.run.stage.recorded",
+        "actor": "DA",
+        "stage": "tests",
+        "state": "running"
+      },
+      {
+        "seq": 21,
+        "at": "2026-12-03T07:18:03Z",
+        "type": "backlog.run.tests.completed",
+        "actor": "DA"
+      },
+      {
+        "seq": 22,
+        "at": "2026-12-03T07:18:03Z",
+        "type": "backlog.run.finished",
+        "actor": "DA"
+      }
+    ]
+  }
+}

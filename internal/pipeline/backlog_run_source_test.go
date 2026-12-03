@@ -180,6 +180,37 @@ func TestCheckBacklogSourceCompilesWithoutExecuting(t *testing.T) {
 	}
 }
 
+func TestBacklogSourceCheckScrubsCommandDiagnostic(t *testing.T) {
+	p := &Pipeline{}
+	steps := p.CheckBacklogSource(t.Context(), "redaction", map[string]string{
+		"go.mod": "module example.invalid/source\n\ngo 1.22\nfixture@example.invalid\n",
+		"x.go":   "package source\n",
+	})
+	if len(steps) != 1 || steps[0].Command != "list" || !strings.Contains(steps[0].Error, "unknown directive") {
+		t.Fatal("expected the Go list diagnostic")
+	}
+	if strings.Contains(steps[0].Error, "fixture@example.invalid") {
+		t.Error("a synthetic email leaked into the source check")
+	}
+}
+
+func TestBacklogSourceCheckScrubsBeforeTruncatingCommandDiagnostic(t *testing.T) {
+	p := &Pipeline{}
+	const goMod = "module example.invalid/source\n\ngo 1.22\n"
+	// 保留错误头的工具诊断，并让测试值跨过展示截断边界。
+	input := goMod + strings.Repeat("unknownDirective\n", 65) + "ghp_" + strings.Repeat("x", 1800) + "\n" +
+		strings.Repeat("unknownDirective\n", 200)
+	steps := p.CheckBacklogSource(t.Context(), "redaction-cap", map[string]string{
+		"go.mod": input,
+		"x.go":   "package source\n",
+	})
+	if len(steps) != 1 || !strings.Contains(steps[0].Error, "unknown directive") ||
+		!strings.Contains(steps[0].Error, "[REDACTED]") || strings.Contains(steps[0].Error, "ghp_") ||
+		len(steps[0].Error) < 4000 || len(steps[0].Error) > 4200 {
+		t.Fatal("expected retained bounded Go diagnostic with the synthetic value scrubbed")
+	}
+}
+
 func TestBacklogGoTestIsolatesChildEnvironment(t *testing.T) {
 	host := t.TempDir()
 	t.Setenv("HOME", host)

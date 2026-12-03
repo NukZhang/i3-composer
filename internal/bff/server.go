@@ -615,9 +615,11 @@ func (s *Server) getItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	for _, f := range fs {
 		if strings.Contains(string(f.Payload), `"id":"`+c.ItemID+`"`) ||
 			strings.Contains(string(f.Payload), `"itemId":"`+c.ItemID+`"`) {
+			payload := factScalars(f.Payload)
+			redactBacklogFactSummary(f.Type, payload)
 			facts = append(facts, map[string]any{
 				"seq": f.Seq, "at": f.At, "type": f.Type, "actor": f.Actor,
-				"payload": factScalars(f.Payload),
+				"payload": payload,
 			})
 		}
 	}

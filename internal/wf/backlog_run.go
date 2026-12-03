@@ -9,6 +9,7 @@ import (
 
 	"github.com/dapr/durabletask-go/workflow"
 	"github.com/zhangkun/i3-composer/internal/domain"
+	"github.com/zhangkun/i3-composer/internal/logsafe"
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
@@ -17,7 +18,11 @@ const (
 	actBacklogRunFailure = "i3-backlog-run-failure-v1"
 )
 
-var errBacklogWorkspaceWrite = errors.New("未能将代码工作区写入账本")
+var (
+	errBacklogWorkspaceWrite = errors.New("未能将代码工作区写入账本")
+	errBacklogWorkspaceRead  = errors.New("未能回读账本已接受的代码工作区")
+	errBacklogRunFinished    = errors.New("执行已登记终态")
+)
 
 type BacklogRunInput struct {
 	Ledger    string `json:"ledger"`
@@ -48,7 +53,12 @@ func BacklogRun(ctx *workflow.WorkflowContext) (any, error) {
 		return result, nil
 	}
 	// 执行活动因基础设施异常耗尽重试时，单独尝试登记终态，由落链通知直接刷新工作台。
-	recordErr := ctx.CallActivity(actBacklogRunFailure, workflow.WithActivityInput(in), workflow.WithActivityRetryPolicy(retry)).Await(nil)
+	var recorded store.BacklogRunExecution
+	recordErr := ctx.CallActivity(actBacklogRunFailure, workflow.WithActivityInput(in), workflow.WithActivityRetryPolicy(retry)).Await(&recorded)
+	if recordErr == nil && recorded.ID == in.ID && recorded.Stage != "workflow" {
+		// 重试穷尽前另一个活动可能已经登记业务终态。以该终态作为工作流结果。
+		return recorded, nil
+	}
 	return result, errors.Join(err, recordErr)
 }
 
@@ -68,7 +78,9 @@ func (a *Activities) RecordBacklogRunFailure(ctx context.Context, in BacklogRunI
 		return store.BacklogRunExecution{}, err
 	}
 	if run.Result != nil {
-		return *run.Result, nil
+		result := *run.Result
+		result.Error = logsafe.Text(result.Error)
+		return result, nil
 	}
 	if run.Status != "queued" && run.Status != "running" {
 		return store.BacklogRunExecution{}, fmt.Errorf("当前 Backlog 执行无法登记工作流失败")
@@ -81,8 +93,13 @@ func (a *Activities) RecordBacklogRunFailure(ctx context.Context, in BacklogRunI
 	if err != nil {
 		return store.BacklogRunExecution{}, err
 	}
+	return backlogRecordedResult(fact)
+}
+
+func backlogRecordedResult(fact store.Fact) (store.BacklogRunExecution, error) {
 	var recorded store.BacklogRunResultRecord
-	err = json.Unmarshal(fact.Payload, &recorded)
+	err := json.Unmarshal(fact.Payload, &recorded)
+	recorded.Error = logsafe.Text(recorded.Error)
 	return recorded.BacklogRunExecution, err
 }
 
@@ -101,7 +118,9 @@ func (a *Activities) executeBacklogRun(ctx context.Context, in BacklogRunInput) 
 		return store.BacklogRunExecution{}, err
 	}
 	if run.Result != nil {
-		return *run.Result, nil
+		result := *run.Result
+		result.Error = logsafe.Text(result.Error)
+		return result, nil
 	}
 	if run.Contract == nil || (run.Status != "queued" && run.Status != "running") {
 		return store.BacklogRunExecution{}, fmt.Errorf("当前 Backlog 执行未固定契约")
@@ -122,9 +141,12 @@ func (a *Activities) executeBacklogRun(ctx context.Context, in BacklogRunInput) 
 			return store.BacklogRunExecution{}, err
 		}
 	}
+	progress := func(stage, state, evidence string) (string, error) {
+		return recordBacklogStage(ctx, log, in, registry, stage, state, evidence)
+	}
 	// 活动只认预约时的契约、范围和目标环境。这里不会再读取单元的当前草稿。
 	files, digest, err := a.backlogWorkspace(ctx, log, run)
-	if errors.Is(err, errBacklogWorkspaceWrite) || ctx.Err() != nil {
+	if errors.Is(err, errBacklogWorkspaceWrite) || errors.Is(err, errBacklogWorkspaceRead) || ctx.Err() != nil {
 		return store.BacklogRunExecution{}, errors.Join(err, ctx.Err())
 	}
 	var evidence store.BacklogRunResultRecord
@@ -133,21 +155,87 @@ func (a *Activities) executeBacklogRun(ctx context.Context, in BacklogRunInput) 
 			ID: run.ID, Stage: "generate", Error: "代码工作区生成受阻：" + err.Error(),
 		}
 	} else {
+		if run.SourceCheck == nil {
+			if _, err := progress("check", "running", ""); err != nil {
+				return store.BacklogRunExecution{}, err
+			}
+		}
 		report, err := a.checkBacklogWorkspace(ctx, log, in, registry, run, digest, files)
 		if err != nil {
 			return store.BacklogRunExecution{}, err
 		}
 		var tests store.BacklogTestReport
 		if report.Passed() {
+			if run.TestReport == nil {
+				if _, err := progress("tests", "running", ""); err != nil {
+					return store.BacklogRunExecution{}, err
+				}
+			}
 			tests, err = a.testBacklogWorkspace(ctx, log, in, registry, run, digest, files)
 			if err != nil {
 				return store.BacklogRunExecution{}, err
 			}
 		}
-		evidence = a.runBacklogProject(ctx, run, files, report, tests)
+		evidence, err = a.runBacklogProject(ctx, run, files, report, tests, progress)
+		if err != nil {
+			return store.BacklogRunExecution{}, err
+		}
 	}
-	_, err = log.AppendOp(ctx, in.UnitID, in.ID+"/finish", store.FactBacklogRunFinished, "DA", evidence)
-	return evidence.BacklogRunExecution, err
+	return recordBacklogResult(ctx, log, in, registry, evidence)
+}
+
+func recordBacklogResult(ctx context.Context, log *store.Store, in BacklogRunInput, registry []store.Fact, evidence store.BacklogRunResultRecord) (store.BacklogRunExecution, error) {
+	facts, err := log.Load(ctx, in.UnitID)
+	if err != nil {
+		return store.BacklogRunExecution{}, err
+	}
+	run, err := backlogRunByID(in, registry, facts)
+	if err != nil {
+		return store.BacklogRunExecution{}, err
+	}
+	if run.Result != nil {
+		result := *run.Result
+		result.Error = logsafe.Text(result.Error)
+		return result, nil
+	}
+	if evidence.Error != "" && run.StagePassed(evidence.Stage) {
+		// 另一次活动已完成这一阶段。重试从已接受的制品继续，不能回写本次尝试的失败。
+		return store.BacklogRunExecution{}, store.ErrSnapshotChanged
+	}
+	evidence.Error = logsafe.Text(evidence.Error)
+	fact, err := log.AppendOp(ctx, in.UnitID, in.ID+"/finish", store.FactBacklogRunFinished, "DA", evidence,
+		store.AppendCondition{AfterSeq: len(facts)})
+	if err != nil {
+		return store.BacklogRunExecution{}, err
+	}
+	return backlogRecordedResult(fact)
+}
+
+// 进度沿用执行号与幂等键。并发写入只使用账本第一次接受的制品。
+func recordBacklogStage(ctx context.Context, log *store.Store, in BacklogRunInput, registry []store.Fact, stage, state, evidence string) (string, error) {
+	facts, err := log.Load(ctx, in.UnitID)
+	if err != nil {
+		return "", err
+	}
+	run, err := backlogRunByID(in, registry, facts)
+	if err != nil {
+		return "", err
+	}
+	if run.Status != "running" {
+		return "", errBacklogRunFinished
+	}
+	if accepted := run.StageEvidence(stage); accepted != "" {
+		return accepted, nil
+	}
+	fact, err := log.AppendOp(ctx, in.UnitID, in.ID+"/stage/"+stage+"/"+state, store.FactBacklogRunStage, "DA",
+		store.BacklogRunStageRecord{ID: in.ID, Stage: stage, State: state, Evidence: evidence},
+		store.AppendCondition{AfterSeq: len(facts)})
+	if err != nil {
+		return "", err
+	}
+	var accepted store.BacklogRunStageRecord
+	err = json.Unmarshal(fact.Payload, &accepted)
+	return accepted.Evidence, err
 }
 
 func backlogRunByID(in BacklogRunInput, registry, facts []store.Fact) (store.BacklogRun, error) {
@@ -162,50 +250,76 @@ func backlogRunByID(in BacklogRunInput, registry, facts []store.Fact) (store.Bac
 	return runs[i], nil
 }
 
-func (a *Activities) runBacklogProject(ctx context.Context, run store.BacklogRun, files map[string]string, report store.BacklogSourceReport, tests store.BacklogTestReport) store.BacklogRunResultRecord {
+func (a *Activities) runBacklogProject(ctx context.Context, run store.BacklogRun, files map[string]string, report store.BacklogSourceReport, tests store.BacklogTestReport,
+	progress func(stage, state, evidence string) (string, error)) (store.BacklogRunResultRecord, error) {
 	result := store.BacklogRunResultRecord{BacklogRunExecution: store.BacklogRunExecution{ID: run.ID, Stage: "tests"}}
-	fail := func(err error) store.BacklogRunResultRecord {
+	fail := func(err error) (store.BacklogRunResultRecord, error) {
 		result.Error = err.Error()
-		return result
+		return result, nil
 	}
 	if !report.Passed() {
 		result.Stage = "check"
 		return fail(fmt.Errorf("代码工作区未通过依赖、静态检查或编译，请查看检查报告"))
-	}
-	if a.D.BuildBacklogSource == nil || a.D.CheckAndCommitBacklog == nil || a.D.ResumeBacklogImage == nil || a.D.StartBacklogImage == nil {
-		return fail(fmt.Errorf("判不了：Backlog 工程执行器或镜像运行器未接入"))
 	}
 	for _, test := range tests.Cases {
 		if test.TestID != "" && test.Status == "passed" {
 			result.PassedTestIDs = append(result.PassedTestIDs, test.TestID)
 		}
 	}
-	if !tests.Successful() || len(result.PassedTestIDs) != len(run.AutomaticTestIDs) {
+	if !run.AcceptsTestReport(tests) {
 		return fail(fmt.Errorf("验收用例实跑通过 %d/%d，仍有失败或漏跑", len(result.PassedTestIDs), len(run.AutomaticTestIDs)))
 	}
-	result.Stage = "commit"
-	var err error
-	result.Commit, err = a.D.CheckAndCommitBacklog(ctx, run.ID, files)
-	if err != nil {
-		return fail(err)
+	if a.D.BuildBacklogSource == nil || a.D.CheckAndCommitBacklog == nil || a.D.ResumeBacklogImage == nil || a.D.StartBacklogImage == nil {
+		result.Stage = "workflow"
+		return fail(fmt.Errorf("判不了：Backlog 工程执行器或镜像运行器未接入"))
 	}
-	// 旧活动可能已经启动容器，但还没有写入终态。先核对原制品，再决定是否需要编译。
+	result.Stage = "commit"
+	result.Commit = run.StageEvidence("commit")
+	if result.Commit == "" {
+		commit, activityErr, ledgerErr := runBacklogArtifactStage("commit", progress, func() (string, error) {
+			return a.D.CheckAndCommitBacklog(ctx, run.ID, files)
+		})
+		result.Commit = commit
+		if ledgerErr != nil {
+			return result, ledgerErr
+		}
+		if activityErr != nil {
+			return fail(activityErr)
+		}
+	}
+	// 并发活动可能已经启动容器。先核对实际实例，再决定是否需要编译和启动。
 	result.Stage = "runtime"
+	if _, err := progress("recover", "running", ""); err != nil {
+		return result, err
+	}
 	var image BacklogRunImage
+	var err error
 	result.BinaryDigest, image, err = a.D.ResumeBacklogImage(ctx, run.ID, run.Environment)
 	if err != nil {
 		return fail(err)
 	}
+	if _, err := progress("recover", "passed", ""); err != nil {
+		return result, err
+	}
 	if result.BinaryDigest == "" {
 		result.Stage = "build"
-		result.BinaryDigest, err = a.D.BuildBacklogSource(ctx, run.ID, files)
-		if err != nil {
-			return fail(err)
-		}
+		result.BinaryDigest = run.StageEvidence("build")
 		if result.BinaryDigest == "" {
-			return fail(fmt.Errorf("构建未产生可运行制品"))
+			binary, activityErr, ledgerErr := runBacklogArtifactStage("build", progress, func() (string, error) {
+				return a.D.BuildBacklogSource(ctx, run.ID, files)
+			})
+			result.BinaryDigest = binary
+			if ledgerErr != nil {
+				return result, ledgerErr
+			}
+			if activityErr != nil {
+				return fail(activityErr)
+			}
 		}
 		result.Stage = "runtime"
+		if _, err := progress("runtime", "running", ""); err != nil {
+			return result, err
+		}
 		image, err = a.D.StartBacklogImage(ctx, run.ID, run.Environment, result.BinaryDigest)
 		if err != nil {
 			// 上一活动的创建请求可能在本轮编译途中才生效。仍需完整核验命中的原容器。
@@ -221,17 +335,37 @@ func (a *Activities) runBacklogProject(ctx context.Context, run store.BacklogRun
 	}
 	result.ImageDigest, result.ContainerID, result.PreviewTarget = image.ImageDigest, image.ContainerID, image.PreviewTarget
 	result.PreviewReady, result.Stage = true, "ready"
-	return result
+	return result, nil
+}
+
+// 区分活动失败和进度落账失败：前者形成真实终态，后者让 Dapr 重试并复用已落链的制品。
+func runBacklogArtifactStage(stage string, record func(string, string, string) (string, error), produce func() (string, error)) (value string, activityErr, ledgerErr error) {
+	accepted, err := record(stage, "running", "")
+	if err != nil || accepted != "" {
+		return accepted, nil, err
+	}
+	value, activityErr = produce()
+	if activityErr == nil && value != "" {
+		accepted, err = record(stage, "passed", value)
+		return accepted, nil, err
+	}
+	accepted, err = record(stage, "running", "")
+	if err != nil || accepted != "" {
+		return accepted, nil, err
+	}
+	if activityErr == nil {
+		activityErr = fmt.Errorf("执行未产生可核对的制品")
+	}
+	return "", activityErr, nil
 }
 
 // backlogWorkspace 先登记生成结果，再用同一制品执行测试和提交。Dapr 重放时读取原工作区。
 func (a *Activities) backlogWorkspace(ctx context.Context, log *store.Store, run store.BacklogRun) (map[string]string, string, error) {
+	if run.Workspace != nil {
+		return a.loadAcceptedBacklogWorkspace(run.Workspace.Digest)
+	}
 	if a.D.LoadBacklogWorkspace == nil {
 		return nil, "", fmt.Errorf("代码工作区读取器未接入")
-	}
-	if run.Workspace != nil {
-		files, err := a.D.LoadBacklogWorkspace(run.Workspace.Digest)
-		return files, run.Workspace.Digest, err
 	}
 	if a.D.GenBacklogCode == nil || a.D.SaveBacklogWorkspace == nil || a.D.BacklogCodeVersion == "" {
 		return nil, "", fmt.Errorf("代码工作区存储、生成器或版本未配置")
@@ -263,8 +397,19 @@ func (a *Activities) backlogWorkspace(ctx context.Context, log *store.Store, run
 	if recorded.Digest == digest {
 		return saved, digest, nil
 	}
-	files, err = a.D.LoadBacklogWorkspace(recorded.Digest)
-	return files, recorded.Digest, err
+	return a.loadAcceptedBacklogWorkspace(recorded.Digest)
+}
+
+func (a *Activities) loadAcceptedBacklogWorkspace(digest string) (map[string]string, string, error) {
+	// 工作区已经落链。仓库短暂不可用时重试回读，不能把生成节点反转为失败。
+	if a.D.LoadBacklogWorkspace == nil {
+		return nil, "", errBacklogWorkspaceRead
+	}
+	files, err := a.D.LoadBacklogWorkspace(digest)
+	if err != nil {
+		return nil, "", fmt.Errorf("%w：%s", errBacklogWorkspaceRead, logsafe.Text(err.Error()))
+	}
+	return files, digest, nil
 }
 
 // 检查和自动测试读取同一工作区。只有当前摘要的落账结果可在活动重放时复用。
