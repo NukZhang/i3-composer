@@ -14,6 +14,7 @@ const (
 	FactBacklogRunContract  = "backlog.run.contract.confirmed"
 	FactBacklogRunStarted   = "backlog.run.started"
 	FactBacklogRunWorkspace = "backlog.run.workspace.generated"
+	FactBacklogSourceCheck  = "backlog.run.source.checked"
 	FactBacklogRunFinished  = "backlog.run.finished"
 	FactBacklogRunManual    = "backlog.run.manual.recorded"
 )
@@ -72,6 +73,34 @@ type BacklogRunWorkspaceRecord struct {
 	BacklogRunWorkspace
 }
 
+type BacklogSourceCheck struct {
+	Command string `json:"command"`
+	Error   string `json:"error,omitempty"`
+}
+
+type BacklogSourceReport struct {
+	WorkspaceDigest string               `json:"workspaceDigest"`
+	Steps           []BacklogSourceCheck `json:"steps"`
+}
+
+func (r BacklogSourceReport) Passed() bool {
+	commands := [...]string{"list", "vet", "build"}
+	if len(r.Steps) != len(commands) {
+		return false
+	}
+	for i, step := range r.Steps {
+		if step.Command != commands[i] || step.Error != "" {
+			return false
+		}
+	}
+	return true
+}
+
+type BacklogSourceReportRecord struct {
+	ID string `json:"id"`
+	BacklogSourceReport
+}
+
 type BacklogRun struct {
 	BacklogRunRequest
 	Status        string                         `json:"status"`
@@ -79,6 +108,7 @@ type BacklogRun struct {
 	At            string                         `json:"at"`
 	Gaps          []domain.BacklogRunContractGap `json:"gaps,omitempty"`
 	Workspace     *BacklogRunWorkspace           `json:"workspace,omitempty"`
+	SourceCheck   *BacklogSourceReport           `json:"sourceCheck,omitempty"`
 	Result        *BacklogRunExecution           `json:"result,omitempty"`
 	Manual        map[string]BacklogRunManual    `json:"manual"`
 	Contract      *domain.BacklogRunContract     `json:"-"`
@@ -129,7 +159,7 @@ func ProjectBacklogRuns(project, unit, registryLog string, registryFacts, facts 
 			continue
 		}
 		switch fact.Type {
-		case FactBacklogRunContract, FactBacklogRunStarted, FactBacklogRunWorkspace, FactBacklogRunFinished, FactBacklogRunManual:
+		case FactBacklogRunContract, FactBacklogRunStarted, FactBacklogRunWorkspace, FactBacklogSourceCheck, FactBacklogRunFinished, FactBacklogRunManual:
 		default:
 			continue
 		}
@@ -176,6 +206,17 @@ func (run *BacklogRun) apply(fact Fact) error {
 		}
 		if event.Digest != "" && event.Generator != "" {
 			run.Workspace = &event.BacklogRunWorkspace
+		}
+	case FactBacklogSourceCheck:
+		if run.Status != "running" || run.Workspace == nil || run.SourceCheck != nil {
+			return nil
+		}
+		var event BacklogSourceReportRecord
+		if err := json.Unmarshal(fact.Payload, &event); err != nil {
+			return err
+		}
+		if event.WorkspaceDigest == run.Workspace.Digest {
+			run.SourceCheck = &event.BacklogSourceReport
 		}
 	case FactBacklogRunFinished:
 		if run.Status != "running" && run.Status != "queued" {

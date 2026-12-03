@@ -15,6 +15,8 @@ import (
 	"strings"
 
 	"github.com/zhangkun/i3-composer/internal/builder"
+	"github.com/zhangkun/i3-composer/internal/domain"
+	"github.com/zhangkun/i3-composer/internal/store"
 )
 
 // CheckAndCommitBacklogSource 将固定模板生成的 Go 模块校验并保存为 Git bundle。
@@ -26,51 +28,16 @@ func (p *Pipeline) CheckAndCommitBacklogSource(ctx context.Context, runID string
 	if p.Store == nil {
 		return "", errors.New("未配置 Backlog 源码制品仓库")
 	}
-	if _, ok := files["go.mod"]; !ok {
-		return "", errors.New("Backlog Go 源码缺少 go.mod")
-	}
-	source := toFiles(files)
-	for _, f := range source {
-		// Materialize 会清理路径。提交前拒绝路径别名，确保落盘、校验与 Git 树看到同一份源码。
-		if _, err := filepath.Localize(f.Path); err != nil || f.Path == "." ||
-			strings.ContainsAny(f.Path, "\\:\x00\r\n\t") || strings.Contains("/"+strings.ToLower(f.Path)+"/", "/.git/") {
-			return "", fmt.Errorf("Backlog 源码路径非法：%.256q", f.Path)
-		}
-	}
-	name := safeName(runID)
-	temp, err := os.MkdirTemp("", "i3-backlog-source-"+name[:min(len(name), 40)]+"-")
-	if err != nil {
-		return "", fmt.Errorf("创建 Backlog 源码临时目录：%w", err)
-	}
-	defer os.RemoveAll(temp)
-	dir := filepath.Join(temp, "source")
-	if err := builder.Materialize(dir, source); err != nil {
-		return "", fmt.Errorf("写入 Backlog 源码：%w", err)
-	}
-
-	// 模板仅依赖标准库。禁用宿主工作区、模块缓存与工具链下载，重试不依赖机器上的模块状态。
-	env := append(os.Environ(),
-		"GOENV=off", "GOFLAGS=", "GO111MODULE=on", "GOWORK=off",
-		"GOTOOLCHAIN=local", "GOPROXY=off", "GONOPROXY=none", "GOSUMDB=off", "GOVCS=*:off",
-		"GOMODCACHE="+filepath.Join(temp, "modcache"), "GOCACHEPROG=", "CGO_ENABLED=0",
-	)
-	const packageKind = `{{if .Module}}{{if .Module.Main}}main{{else}}external {{.ImportPath}}{{end}}{{end}}`
-	packages, err := runBacklogSourceCheck(ctx, dir, env, "list", "-mod=readonly", "-deps", "-test", "-f", packageKind, "./...")
+	source, err := prepareBacklogSource(runID, files)
 	if err != nil {
 		return "", err
 	}
-	if external := strings.Index(packages, "external "); external >= 0 {
-		pkg, _, _ := strings.Cut(packages[external+len("external "):], "\n")
-		return "", fmt.Errorf("Backlog Go 依赖检查发现外部模块包：%.256s", pkg)
-	}
-	if strings.TrimSpace(packages) == "" {
-		return "", errors.New("Backlog Go 源码没有 Go 包")
-	}
-	if _, err := runBacklogSourceCheck(ctx, dir, env, "vet", "-mod=readonly", "./..."); err != nil {
+	defer os.RemoveAll(source.temp)
+	if _, err := source.check(ctx, false); err != nil {
 		return "", err
 	}
 
-	bundle, err := backlogGitBundle(dir, files)
+	bundle, err := backlogGitBundle(source.dir, files)
 	if err != nil {
 		return "", fmt.Errorf("封装 Backlog 源码提交：%w", err)
 	}
@@ -86,6 +53,107 @@ func (p *Pipeline) CheckAndCommitBacklogSource(ctx context.Context, runID string
 		return "", fmt.Errorf("校验 Backlog 源码提交：%w", err)
 	}
 	return digest, nil
+}
+
+// CheckBacklogSource 在独立目录核对依赖、静态规则和编译。任何一步失败后停止检查。
+func (p *Pipeline) CheckBacklogSource(ctx context.Context, runID string, files map[string]string) []store.BacklogSourceCheck {
+	source, err := prepareBacklogSource(runID, files)
+	if err != nil {
+		return []store.BacklogSourceCheck{{Command: "list", Error: err.Error()}}
+	}
+	defer os.RemoveAll(source.temp)
+	steps, _ := source.check(ctx, true)
+	return steps
+}
+
+type localBacklogSource struct {
+	temp string
+	dir  string
+	env  []string
+}
+
+func prepareBacklogSource(runID string, files map[string]string) (localBacklogSource, error) {
+	if _, ok := files["go.mod"]; !ok {
+		return localBacklogSource{}, errors.New("Backlog Go 源码缺少 go.mod")
+	}
+	source := toFiles(files)
+	for _, f := range source {
+		// Materialize 会清理路径。提交前拒绝路径别名，确保落盘、校验与 Git 树看到同一份源码。
+		if _, err := filepath.Localize(f.Path); err != nil || f.Path == "." ||
+			strings.ContainsAny(f.Path, "\\:\x00\r\n\t") || strings.Contains("/"+strings.ToLower(f.Path)+"/", "/.git/") {
+			return localBacklogSource{}, fmt.Errorf("Backlog 源码路径非法：%.256q", f.Path)
+		}
+	}
+	name := safeName(runID)
+	temp, err := os.MkdirTemp("", "i3-backlog-source-"+name[:min(len(name), 40)]+"-")
+	if err != nil {
+		return localBacklogSource{}, fmt.Errorf("创建 Backlog 源码临时目录：%w", err)
+	}
+	dir := filepath.Join(temp, "source")
+	if err := builder.Materialize(dir, source); err != nil {
+		_ = os.RemoveAll(temp)
+		return localBacklogSource{}, fmt.Errorf("写入 Backlog 源码：%w", err)
+	}
+
+	// 模板仅依赖标准库。禁用宿主工作区、模块缓存与工具链下载，重试不依赖机器上的模块状态。
+	env := append(os.Environ(),
+		"GOENV=off", "GOFLAGS=", "GO111MODULE=on", "GOWORK=off",
+		"GOTOOLCHAIN=local", "GOPROXY=off", "GONOPROXY=none", "GOSUMDB=off", "GOVCS=*:off",
+		"GOMODCACHE="+filepath.Join(temp, "modcache"), "GOCACHEPROG=", "CGO_ENABLED=0",
+	)
+	return localBacklogSource{temp: temp, dir: dir, env: env}, nil
+}
+
+func (source localBacklogSource) check(ctx context.Context, compile bool) ([]store.BacklogSourceCheck, error) {
+	steps := []store.BacklogSourceCheck{{Command: "list"}}
+	if err := source.checkDependencies(ctx); err != nil {
+		steps[0].Error = err.Error()
+		return steps, err
+	}
+	step := store.BacklogSourceCheck{Command: "vet"}
+	if _, err := runBacklogSourceCheck(ctx, source.dir, source.env, "vet", "-mod=readonly", "./..."); err != nil {
+		step.Error = err.Error()
+		return append(steps, step), err
+	}
+	steps = append(steps, step)
+	if !compile {
+		return steps, nil
+	}
+	step = store.BacklogSourceCheck{Command: "build"}
+	err := source.compileService(ctx)
+	if err != nil {
+		step.Error = err.Error()
+	}
+	return append(steps, step), err
+}
+
+func (source localBacklogSource) compileService(ctx context.Context) error {
+	entry := "./" + filepath.ToSlash(filepath.Dir(domain.GoServiceEntry))
+	name, err := runBacklogSourceCheck(ctx, source.dir, source.env, "list", "-mod=readonly", "-f", "{{.Name}}", entry)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(name) != "main" {
+		return fmt.Errorf("服务入口 %s 必须是 main 包", domain.GoServiceEntry)
+	}
+	_, err = runBacklogSourceCheck(ctx, source.dir, source.env, "build", "-mod=readonly", "-o", filepath.Join(source.temp, "service"), entry)
+	return err
+}
+
+func (source localBacklogSource) checkDependencies(ctx context.Context) error {
+	const packageKind = `{{if .Module}}{{if .Module.Main}}main{{else}}external {{.ImportPath}}{{end}}{{end}}`
+	packages, err := runBacklogSourceCheck(ctx, source.dir, source.env, "list", "-mod=readonly", "-deps", "-test", "-f", packageKind, "./...")
+	if err != nil {
+		return err
+	}
+	if external := strings.Index(packages, "external "); external >= 0 {
+		pkg, _, _ := strings.Cut(packages[external+len("external "):], "\n")
+		return fmt.Errorf("Backlog Go 依赖检查发现外部模块包：%.256s", pkg)
+	}
+	if strings.TrimSpace(packages) == "" {
+		return errors.New("Backlog Go 源码没有 Go 包")
+	}
+	return nil
 }
 
 func runBacklogSourceCheck(ctx context.Context, dir string, env []string, args ...string) (string, error) {

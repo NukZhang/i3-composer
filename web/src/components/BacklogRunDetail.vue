@@ -28,9 +28,18 @@ const props = defineProps({
 
 const id = useId();
 const target = computed(() => [props.projectId, props.unitId, props.generationId, props.run.id]);
-const status = computed(() => props.run.status === 'failed' && props.run.result?.stage === 'generate'
-  ? ['生成受阻', 't-err'] : runStatus(props.run.status));
+const stageFailures = { generate: '生成受阻', check: '源码检查失败' };
+const status = computed(() => {
+  const failure = props.run.status === 'failed' && stageFailures[props.run.result?.stage];
+  return failure ? [failure, 't-err'] : runStatus(props.run.status);
+});
 const workspaceInputs = computed(() => (props.run.inputs ?? []).filter(input => ['ad', 'at', 'proto'].includes(input.kind.toLowerCase())));
+const sourceCommands = [
+  { id: 'list', label: '依赖解析' },
+  { id: 'vet', label: '静态检查' },
+  { id: 'build', label: '编译' },
+];
+const sourceChecks = computed(() => new Map((props.run.sourceCheck?.steps ?? []).map(step => [step.command, step])));
 const previewURL = computed(() => props.run.result?.previewReady === true ? api.backlogRunPreviewURL(...target.value) : '');
 const checks = computed(() => new Map((props.run.checks ?? []).map(check => [check.id, check])));
 const automaticIds = computed(() => props.run.automaticTestIds ?? []);
@@ -203,6 +212,23 @@ async function saveManual(testId) {
       </dl>
       <a class="btn small" :href="api.backlogRunWorkspaceURL(...target)" download>下载代码工作区</a>
     </section>
+    <section v-if="run.sourceCheck" aria-label="源码检查报告">
+      <h6>源码检查报告</h6>
+      <dl class="run-facts">
+        <dt>代码版本</dt><dd><code>{{ run.sourceCheck.workspaceDigest }}</code></dd>
+        <template v-for="command in sourceCommands" :key="command.id">
+          <dt>{{ command.label }} <code>go {{ command.id }}</code></dt>
+          <dd>
+            <span v-if="!sourceChecks.has(command.id)" class="muted">未执行</span>
+            <template v-else-if="sourceChecks.get(command.id).error">
+              <span class="t-err">失败</span>
+              <pre class="source-check-error">{{ sourceChecks.get(command.id).error }}</pre>
+            </template>
+            <span v-else class="t-ok">通过</span>
+          </dd>
+        </template>
+      </dl>
+    </section>
     <p v-if="run.result?.error" class="t-err" role="alert">{{ run.result.error }}</p>
 
     <section v-if="run.gaps?.length || run.status === 'clarification'" class="run-gaps">
@@ -277,6 +303,7 @@ async function saveManual(testId) {
 </template>
 
 <style scoped>
+.source-check-error { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0 0; }
 .run-detail { border-inline-start: 2px solid var(--accent); padding-inline-start: 12px; overflow-wrap: anywhere; }
 .run-detail-header { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 9px; }
 .run-detail h6 { margin: 0; font-size: 13px; }
