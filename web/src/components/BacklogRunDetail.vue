@@ -16,6 +16,7 @@ export function runStatus(status) {
 import { computed, onUnmounted, reactive, ref, useId, watch } from 'vue';
 import { api } from '../api.js';
 import { S } from '../store.js';
+import BacklogTestReport from './BacklogTestReport.vue';
 
 const props = defineProps({
   projectId: { type: String, required: true },
@@ -28,7 +29,7 @@ const props = defineProps({
 
 const id = useId();
 const target = computed(() => [props.projectId, props.unitId, props.generationId, props.run.id]);
-const stageFailures = { generate: '生成受阻', check: '源码检查失败' };
+const stageFailures = { generate: '生成受阻', check: '源码检查失败', tests: '自动测试失败' };
 const status = computed(() => {
   const failure = props.run.status === 'failed' && stageFailures[props.run.result?.stage];
   return failure ? [failure, 't-err'] : runStatus(props.run.status);
@@ -229,6 +230,7 @@ async function saveManual(testId) {
         </template>
       </dl>
     </section>
+    <BacklogTestReport v-if="run.testReport" :report="run.testReport" :checks="checks" :log-url="api.backlogRunTestLogURL(...target)" />
     <p v-if="run.result?.error" class="t-err" role="alert">{{ run.result.error }}</p>
 
     <section v-if="run.gaps?.length || run.status === 'clarification'" class="run-gaps">

@@ -86,7 +86,14 @@ func (a *Activities) executeBacklogRun(ctx context.Context, in BacklogRunInput) 
 		if err != nil {
 			return store.BacklogRunExecution{}, err
 		}
-		evidence = a.runBacklogProject(ctx, run, files, report)
+		var tests store.BacklogTestReport
+		if report.Passed() {
+			tests, err = a.testBacklogWorkspace(ctx, log, in, registry, run, digest, files)
+			if err != nil {
+				return store.BacklogRunExecution{}, err
+			}
+		}
+		evidence = a.runBacklogProject(ctx, run, files, report, tests)
 	}
 	_, err = log.AppendOp(ctx, in.UnitID, in.ID+"/finish", store.FactBacklogRunFinished, "DA", evidence)
 	return evidence.BacklogRunExecution, err
@@ -104,7 +111,7 @@ func backlogRunByID(in BacklogRunInput, registry, facts []store.Fact) (store.Bac
 	return runs[i], nil
 }
 
-func (a *Activities) runBacklogProject(ctx context.Context, run store.BacklogRun, files map[string]string, report store.BacklogSourceReport) store.BacklogRunResultRecord {
+func (a *Activities) runBacklogProject(ctx context.Context, run store.BacklogRun, files map[string]string, report store.BacklogSourceReport, tests store.BacklogTestReport) store.BacklogRunResultRecord {
 	result := store.BacklogRunResultRecord{BacklogRunExecution: store.BacklogRunExecution{ID: run.ID, Stage: "tests"}}
 	fail := func(err error) store.BacklogRunResultRecord {
 		result.Error = err.Error()
@@ -117,26 +124,22 @@ func (a *Activities) runBacklogProject(ctx context.Context, run store.BacklogRun
 	if a.D.Exec == nil || a.D.CheckAndCommitBacklog == nil || a.D.StartBacklogImage == nil {
 		return fail(fmt.Errorf("判不了：Backlog 工程执行器或镜像运行器未接入"))
 	}
-	testKey := run.ID
-	tests, err := a.D.Exec.Test(ctx, run.UnitID, testKey, domain.KindPBC, files)
-	for _, id := range run.AutomaticTestIDs {
-		if slices.Contains(tests.Passed, domain.SpecTestName(id)) {
-			result.PassedTestIDs = append(result.PassedTestIDs, id)
+	for _, test := range tests.Cases {
+		if test.TestID != "" && test.Status == "passed" {
+			result.PassedTestIDs = append(result.PassedTestIDs, test.TestID)
 		}
 	}
-	if err != nil {
-		return fail(err)
-	}
-	if tests.Total != tests.Pass || len(tests.Failures) != 0 || len(result.PassedTestIDs) != len(run.AutomaticTestIDs) {
+	if !tests.Successful() || len(result.PassedTestIDs) != len(run.AutomaticTestIDs) {
 		return fail(fmt.Errorf("验收用例实跑通过 %d/%d，仍有失败或漏跑", len(result.PassedTestIDs), len(run.AutomaticTestIDs)))
 	}
 	result.Stage = "commit"
+	var err error
 	result.Commit, err = a.D.CheckAndCommitBacklog(ctx, run.ID, files)
 	if err != nil {
 		return fail(err)
 	}
 	result.Stage = "build"
-	build, err := a.D.Exec.Build(ctx, run.UnitID, testKey, domain.KindPBC, files)
+	build, err := a.D.Exec.Build(ctx, run.UnitID, run.ID, domain.KindPBC, files)
 	if err != nil {
 		return fail(err)
 	}
@@ -215,23 +218,16 @@ func (a *Activities) checkBacklogWorkspace(ctx context.Context, log *store.Store
 		return store.BacklogSourceReport{}, err
 	}
 	// 检查期间另一活动可能已经登记结果。先读全量投影，再用账本序号守护写入；冲突由活动重试。
-	facts, err := log.Load(ctx, run.UnitID)
+	current, seq, err := currentBacklogWorkspace(ctx, log, in, registry, digest)
 	if err != nil {
 		return store.BacklogSourceReport{}, err
-	}
-	current, err := backlogRunByID(in, registry, facts)
-	if err != nil {
-		return store.BacklogSourceReport{}, err
-	}
-	if current.Status != "running" || current.Workspace == nil || current.Workspace.Digest != digest {
-		return store.BacklogSourceReport{}, fmt.Errorf("执行或工作区已变化，请重新读取检查状态")
 	}
 	if current.SourceCheck != nil {
 		return *current.SourceCheck, nil
 	}
 	event := store.BacklogSourceReportRecord{ID: run.ID, BacklogSourceReport: report}
 	fact, err := log.AppendOp(ctx, run.UnitID, run.ID+"/source-check/"+digest, store.FactBacklogSourceCheck, "DA", event,
-		store.AppendCondition{AfterSeq: len(facts)})
+		store.AppendCondition{AfterSeq: seq})
 	if err != nil {
 		return store.BacklogSourceReport{}, fmt.Errorf("未能将代码检查报告写入账本：%w", err)
 	}
@@ -243,4 +239,98 @@ func (a *Activities) checkBacklogWorkspace(ctx context.Context, log *store.Store
 		return store.BacklogSourceReport{}, fmt.Errorf("代码检查证据与当前工作区不一致")
 	}
 	return recorded.BacklogSourceReport, nil
+}
+
+func currentBacklogWorkspace(ctx context.Context, log *store.Store, in BacklogRunInput, registry []store.Fact, digest string) (store.BacklogRun, int, error) {
+	facts, err := log.Load(ctx, in.UnitID)
+	if err != nil {
+		return store.BacklogRun{}, 0, err
+	}
+	current, err := backlogRunByID(in, registry, facts)
+	if err != nil {
+		return store.BacklogRun{}, 0, err
+	}
+	if current.Status != "running" || current.Workspace == nil || current.Workspace.Digest != digest {
+		return store.BacklogRun{}, 0, fmt.Errorf("执行或工作区已变化，请重新读取运行状态")
+	}
+	return current, len(facts), nil
+}
+
+func (a *Activities) testBacklogWorkspace(ctx context.Context, log *store.Store, in BacklogRunInput, registry []store.Fact, run store.BacklogRun, digest string, files map[string]string) (store.BacklogTestReport, error) {
+	if run.TestReport != nil && run.TestReport.WorkspaceDigest == digest {
+		return *run.TestReport, nil
+	}
+	var report store.BacklogTestReport
+	if a.D.TestBacklogSource == nil {
+		report.Error = "Backlog 自动测试执行器未接入"
+	} else {
+		var err error
+		report, err = a.D.TestBacklogSource(ctx, run.ID, files)
+		if err != nil {
+			return store.BacklogTestReport{}, err
+		}
+	}
+	bindBacklogTestReport(&report, run, digest)
+	current, seq, err := currentBacklogWorkspace(ctx, log, in, registry, digest)
+	if err != nil {
+		return store.BacklogTestReport{}, err
+	}
+	if current.SourceCheck == nil || !current.SourceCheck.Passed() {
+		return store.BacklogTestReport{}, fmt.Errorf("缺少工作区检查通过的账本证据")
+	}
+	if current.TestReport != nil {
+		return *current.TestReport, nil
+	}
+	entry := store.BacklogTestReportRecord{ID: run.ID, BacklogTestReport: report}
+	fact, err := log.AppendOp(ctx, run.UnitID, run.ID+"/test-report/"+digest, store.FactBacklogTestReport, "DA", entry,
+		store.AppendCondition{AfterSeq: seq})
+	if err != nil {
+		return store.BacklogTestReport{}, fmt.Errorf("未能将自动测试报告写入账本：%w", err)
+	}
+	var recorded store.BacklogTestReportRecord
+	if err := json.Unmarshal(fact.Payload, &recorded); err != nil {
+		return store.BacklogTestReport{}, err
+	}
+	if recorded.ID != run.ID || recorded.WorkspaceDigest != digest || recorded.GenerationID != run.GenerationID || recorded.ConfirmationSeq != run.ConfirmationSeq {
+		return store.BacklogTestReport{}, fmt.Errorf("自动测试报告与当前工作区或 Backlog 版本不一致")
+	}
+	return recorded.BacklogTestReport, nil
+}
+
+func bindBacklogTestReport(report *store.BacklogTestReport, run store.BacklogRun, digest string) {
+	report.WorkspaceDigest, report.GenerationID, report.ConfirmationSeq = digest, run.GenerationID, run.ConfirmationSeq
+	report.Manual = len(run.ManualTestIDs)
+	indices := map[string]int{}
+	const scenarioPackage = domain.GoSpecModule + "/internal/httpapi"
+	for i, test := range report.Cases {
+		if test.Package == scenarioPackage {
+			indices[test.Name] = i
+		}
+	}
+	expected := map[string]int{}
+	for _, scenario := range run.Contract.Spec.Scenarios {
+		expected[scenario.ID] = scenario.ExpectedStatus
+	}
+	for _, id := range run.AutomaticTestIDs {
+		name := domain.SpecTestName(id)
+		if i, found := indices[name]; found {
+			report.Cases[i].TestID, report.Cases[i].ExpectedHTTP = id, expected[id]
+		} else {
+			report.Cases = append(report.Cases, store.BacklogTestCase{
+				Name: name, TestID: id, ExpectedHTTP: expected[id], Status: "notRun",
+			})
+		}
+	}
+	for _, test := range report.Cases {
+		switch test.Status {
+		case "passed":
+			report.Passed++
+		case "failed":
+			report.Failed++
+		case "notRun":
+			report.NotRun++
+		default:
+			report.Incomplete++
+		}
+	}
 }

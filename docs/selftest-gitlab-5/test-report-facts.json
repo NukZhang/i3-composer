@@ -1,0 +1,208 @@
+[
+  {
+    "run": {
+      "id": "backlog_run_6c9e35ab8f343bc56263eafb2acaabc3",
+      "generationId": "backlog_auto_run_test_i5c_6_fa23965787e80e5d0993061e",
+      "confirmationSeq": 13,
+      "workspace": {
+        "digest": "sha256:a7d78fad2d7c69daa70e8c7c481b5f671d44b1f0255721cbb63e621a1add05ec",
+        "generator": "go-backlog-workspace/v1"
+      },
+      "testReport": {
+        "workspaceDigest": "sha256:a7d78fad2d7c69daa70e8c7c481b5f671d44b1f0255721cbb63e621a1add05ec",
+        "generationId": "backlog_auto_run_test_i5c_6_fa23965787e80e5d0993061e",
+        "confirmationSeq": 13,
+        "testCodeDigest": "sha256:95b402d2b43845628b47b2f62d3e01adaea67b836af354dab41a6130cdce51c1",
+        "executedAt": "2026-12-03T04:13:29.164692504Z",
+        "logDigest": "sha256:eb4b68cd782c2a00d9697b29f5e84022f7ed14936956817207a4509b37ce5fb5",
+        "passed": 2,
+        "failed": 0,
+        "notRun": 0,
+        "manual": 1,
+        "cases": [
+          {
+            "package": "i3/specservice/internal/httpapi",
+            "name": "TestHealthEndpoint",
+            "status": "passed",
+            "logLine": 11
+          },
+          {
+            "package": "i3/specservice/internal/httpapi",
+            "name": "TestAC001",
+            "testId": "AC-001",
+            "status": "passed",
+            "expectedHttp": 201,
+            "logLine": 15
+          }
+        ]
+      },
+      "result": {
+        "id": "backlog_run_6c9e35ab8f343bc56263eafb2acaabc3",
+        "stage": "ready",
+        "commit": "sha256:bfb645b7160b7a68f21a67a6361be7323763f7cf9bf5d8c4d02126124afc5311",
+        "binaryDigest": "sha256:d316be70833610cd3498d75d87c8cde2509b7ad3d306334c92a50600f211835b",
+        "passedTestIds": [
+          "AC-001"
+        ],
+        "imageDigest": "sha256:efe5c6a09ec8f85fb3c76cb01b4f4e3cd29080d619c15c7ffb9eb42eb54e314d",
+        "containerId": "b08033e9035381d0cf19c0a81dbe0ab1f0228c3fa4aca1a99993f6e87d1cfdfc",
+        "previewReady": true
+      }
+    },
+    "facts": [
+      {
+        "seq": 18,
+        "type": "backlog.run.workspace.generated",
+        "actor": "DA",
+        "payload": {
+          "digest": "sha256:a7d78fad2d7c69daa70e8c7c481b5f671d44b1f0255721cbb63e621a1add05ec",
+          "generator": "go-backlog-workspace/v1",
+          "id": "backlog_run_6c9e35ab8f343bc56263eafb2acaabc3"
+        }
+      },
+      {
+        "seq": 19,
+        "type": "backlog.run.source.checked",
+        "actor": "DA",
+        "payload": {
+          "id": "backlog_run_6c9e35ab8f343bc56263eafb2acaabc3",
+          "workspaceDigest": "sha256:a7d78fad2d7c69daa70e8c7c481b5f671d44b1f0255721cbb63e621a1add05ec"
+        }
+      },
+      {
+        "seq": 20,
+        "type": "backlog.run.tests.completed",
+        "actor": "DA",
+        "payload": {
+          "confirmationSeq": 13,
+          "executedAt": "2026-12-03T04:13:29.164692504Z",
+          "failed": 0,
+          "generationId": "backlog_auto_run_test_i5c_6_fa23965787e80e5d0993061e",
+          "id": "backlog_run_6c9e35ab8f343bc56263eafb2acaabc3",
+          "logDigest": "sha256:eb4b68cd782c2a00d9697b29f5e84022f7ed14936956817207a4509b37ce5fb5",
+          "manual": 1,
+          "notRun": 0,
+          "passed": 2,
+          "testCodeDigest": "sha256:95b402d2b43845628b47b2f62d3e01adaea67b836af354dab41a6130cdce51c1",
+          "workspaceDigest": "sha256:a7d78fad2d7c69daa70e8c7c481b5f671d44b1f0255721cbb63e621a1add05ec"
+        }
+      },
+      {
+        "seq": 21,
+        "type": "backlog.run.finished",
+        "actor": "DA",
+        "payload": {
+          "binaryDigest": "sha256:d316be70833610cd3498d75d87c8cde2509b7ad3d306334c92a50600f211835b",
+          "commit": "sha256:bfb645b7160b7a68f21a67a6361be7323763f7cf9bf5d8c4d02126124afc5311",
+          "containerId": "b08033e9035381d0cf19c0a81dbe0ab1f0228c3fa4aca1a99993f6e87d1cfdfc",
+          "id": "backlog_run_6c9e35ab8f343bc56263eafb2acaabc3",
+          "imageDigest": "sha256:efe5c6a09ec8f85fb3c76cb01b4f4e3cd29080d619c15c7ffb9eb42eb54e314d",
+          "passedTestIds": [
+            "AC-001"
+          ],
+          "previewReady": true,
+          "previewTarget": "http://172.22.0.3:8080",
+          "stage": "ready"
+        }
+      }
+    ]
+  },
+  {
+    "run": {
+      "id": "backlog_run_63b8b510b6fb6c34269ba67648393271",
+      "generationId": "backlog_auto_run_fail_i5c_7_c125af334e312253d2ed696d",
+      "confirmationSeq": 14,
+      "workspace": {
+        "digest": "sha256:0af68defffe89f56c6ad9e795ddd0e78bd52b29e12cc436a9fd0c9c2d6ab4ca4",
+        "generator": "go-backlog-workspace/v1"
+      },
+      "testReport": {
+        "workspaceDigest": "sha256:0af68defffe89f56c6ad9e795ddd0e78bd52b29e12cc436a9fd0c9c2d6ab4ca4",
+        "generationId": "backlog_auto_run_fail_i5c_7_c125af334e312253d2ed696d",
+        "confirmationSeq": 14,
+        "testCodeDigest": "sha256:3771939d94db1745f7753dfbd2e9650a00fb51633811b8a09220fd3d1aa84c36",
+        "executedAt": "2026-12-03T04:13:41.082209844Z",
+        "logDigest": "sha256:6607fcf5430b30ae99bea93f57e5e94beb3cf3a6802e4ee4b940522d387612fc",
+        "error": "Go 自动测试未完整通过，请查看执行日志",
+        "passed": 1,
+        "failed": 1,
+        "notRun": 0,
+        "manual": 1,
+        "cases": [
+          {
+            "package": "i3/specservice/internal/httpapi",
+            "name": "TestHealthEndpoint",
+            "status": "passed",
+            "logLine": 11
+          },
+          {
+            "package": "i3/specservice/internal/httpapi",
+            "name": "TestAC001",
+            "testId": "AC-001",
+            "status": "failed",
+            "expectedHttp": 201,
+            "actual": "scenarios_test.go:21: POST /records 返回 400，预期 201：{\"error\":\"请求体必须是一个字段对象\"}",
+            "logLine": 17
+          }
+        ]
+      },
+      "result": {
+        "id": "backlog_run_63b8b510b6fb6c34269ba67648393271",
+        "stage": "tests",
+        "error": "验收用例实跑通过 0/1，仍有失败或漏跑",
+        "previewReady": false
+      }
+    },
+    "facts": [
+      {
+        "seq": 17,
+        "type": "backlog.run.workspace.generated",
+        "actor": "DA",
+        "payload": {
+          "digest": "sha256:0af68defffe89f56c6ad9e795ddd0e78bd52b29e12cc436a9fd0c9c2d6ab4ca4",
+          "generator": "go-backlog-workspace/v1",
+          "id": "backlog_run_63b8b510b6fb6c34269ba67648393271"
+        }
+      },
+      {
+        "seq": 18,
+        "type": "backlog.run.source.checked",
+        "actor": "DA",
+        "payload": {
+          "id": "backlog_run_63b8b510b6fb6c34269ba67648393271",
+          "workspaceDigest": "sha256:0af68defffe89f56c6ad9e795ddd0e78bd52b29e12cc436a9fd0c9c2d6ab4ca4"
+        }
+      },
+      {
+        "seq": 19,
+        "type": "backlog.run.tests.completed",
+        "actor": "DA",
+        "payload": {
+          "confirmationSeq": 14,
+          "error": "Go 自动测试未完整通过，请查看执行日志",
+          "executedAt": "2026-12-03T04:13:41.082209844Z",
+          "failed": 1,
+          "generationId": "backlog_auto_run_fail_i5c_7_c125af334e312253d2ed696d",
+          "id": "backlog_run_63b8b510b6fb6c34269ba67648393271",
+          "logDigest": "sha256:6607fcf5430b30ae99bea93f57e5e94beb3cf3a6802e4ee4b940522d387612fc",
+          "manual": 1,
+          "notRun": 0,
+          "passed": 1,
+          "testCodeDigest": "sha256:3771939d94db1745f7753dfbd2e9650a00fb51633811b8a09220fd3d1aa84c36",
+          "workspaceDigest": "sha256:0af68defffe89f56c6ad9e795ddd0e78bd52b29e12cc436a9fd0c9c2d6ab4ca4"
+        }
+      },
+      {
+        "seq": 20,
+        "type": "backlog.run.finished",
+        "actor": "DA",
+        "payload": {
+          "error": "验收用例实跑通过 0/1，仍有失败或漏跑",
+          "id": "backlog_run_63b8b510b6fb6c34269ba67648393271",
+          "previewReady": false,
+          "stage": "tests"
+        }
+      }
+    ]
+  }
+]
