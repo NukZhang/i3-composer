@@ -351,7 +351,7 @@ func (st *WorkflowStatus) DaprStatus() string {
 	return st.RuntimeStatus
 }
 
-// GetWorkflow 查询实例状态。实例不存在返回 (nil, nil)。
+// GetWorkflow 查询实例状态。Dapr 确认实例不存在时返回 (nil, nil)。
 //
 // 读路径同样带重试（#55）：对账时一次抖动不该被当成「实例不存在」。
 func (c *Client) GetWorkflow(ctx context.Context, component, instanceID string) (st *WorkflowStatus, err error) {
@@ -375,7 +375,13 @@ func (c *Client) getWorkflowOnce(ctx context.Context, component, instanceID stri
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, nil
+		// 路由和代理也可能返回 404，只有 Dapr 的实例错误码能确认实例不存在。
+		var failure struct {
+			Code string `json:"errorCode"`
+		}
+		if json.Unmarshal(body, &failure) == nil && failure.Code == "ERR_INSTANCE_ID_NOT_FOUND" {
+			return nil, nil
+		}
 	}
 	if resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("dapr get workflow %s: %d %s", instanceID, resp.StatusCode, body)

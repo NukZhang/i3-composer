@@ -334,7 +334,7 @@ func (s *Server) reconcileBacklogGeneration(ctx, statusReads context.Context, jo
 	}
 	var reason string
 	if state == nil {
-		// GetWorkflow 仅在收到 404 时返回空实例。未执行的预约仍可沿用原实例号。
+		// Dapr 已确认该实例不存在。未执行的预约仍可沿用原实例号。
 		if job.StartedAt == "" {
 			return job
 		}

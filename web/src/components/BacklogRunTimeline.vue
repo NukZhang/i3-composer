@@ -6,20 +6,34 @@ export const backlogRunStepNames = {
 </script>
 
 <script setup>
-import { useId } from 'vue';
+import { computed, useId } from 'vue';
 
-defineProps({
+const props = defineProps({
   timeline: { type: Object, required: true },
   links: { type: Object, required: true },
+  interventionStep: { type: String, default: '' },
 });
 
 const headingId = useId();
+const visibleTimeline = computed(() => {
+  const { timeline, interventionStep } = props;
+  if (!interventionStep) return timeline;
+  const steps = timeline.steps ?? [];
+  const overlay = { id: interventionStep, state: 'intervention' };
+  return {
+    currentStep: interventionStep,
+    steps: steps.some(step => step.id === interventionStep)
+      ? steps.map(step => step.id === interventionStep ? { ...step, ...overlay } : step)
+      : [...steps, overlay],
+  };
+});
 const states = {
   waiting: ['等待中', 't-gray'],
   running: ['执行中', 't-info'],
   passed: ['已通过', 't-ok'],
   failed: ['失败', 't-err'],
   clarification: ['待澄清', 't-warn'],
+  intervention: ['待介入', 't-warn'],
   unknown: ['判不了', 't-gray'],
 };
 const timeFields = [['startedAt', '开始'], ['finishedAt', '结束']];
@@ -54,14 +68,14 @@ function shortValue(value) {
 <template>
   <section class="run-timeline" data-testid="backlog-run-timeline" :aria-labelledby="headingId">
     <h6 :id="headingId">执行时间线</h6>
-    <p v-if="!timeline.steps?.length" class="small muted">判不了，暂无时间线证据。</p>
+    <p v-if="!visibleTimeline.steps?.length" class="small muted">判不了，暂无时间线证据。</p>
     <ol v-else class="timeline-steps" role="list">
-      <li v-for="step in timeline.steps" :key="step.id" :data-step="step.id" :data-state="step.state"
-        :aria-current="step.id === timeline.currentStep ? 'step' : undefined">
+      <li v-for="step in visibleTimeline.steps" :key="step.id" :data-step="step.id" :data-state="step.state"
+        :aria-current="step.id === visibleTimeline.currentStep ? 'step' : undefined">
         <div class="row wrap timeline-step-heading">
           <strong>{{ backlogRunStepNames[step.id] || step.id }}</strong>
           <span class="tag" :class="(states[step.state] || states.unknown)[1]">{{ (states[step.state] || states.unknown)[0] }}</span>
-          <span v-if="step.id === timeline.currentStep" class="small">当前步骤</span>
+          <span v-if="step.id === visibleTimeline.currentStep" class="small">当前步骤</span>
         </div>
         <div class="row wrap small muted timeline-meta">
           <span v-if="step.actor">执行方 {{ step.actor }}</span>

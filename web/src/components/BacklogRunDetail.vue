@@ -3,6 +3,7 @@ const statuses = {
   queued: ['排队中', 't-warn'],
   clarification: ['待补执行契约', 't-warn'],
   running: ['执行中', 't-warn'],
+  intervention: ['待介入', 't-warn'],
   passed: ['自动步骤通过', 't-ok'],
   failed: ['执行失败', 't-err'],
 };
@@ -12,6 +13,10 @@ export function runStatus(status, previewAvailable = false, validity) {
   if (status === 'passed' && validity?.status === 'unknown') return ['执行已记录 · 当前版本判不了', 't-warn'];
   if (status === 'passed' && !previewAvailable) return ['自动执行已记录', 't-warn'];
   return statuses[status] ?? ['判不了', 't-warn'];
+}
+
+export function isActiveBacklogRun(run) {
+  return run?.status === 'queued' || run?.status === 'running';
 }
 </script>
 
@@ -32,13 +37,27 @@ const props = defineProps({
   reload: { type: Function, required: true },
   selectRun: { type: Function, default: null },
   comparisonRevision: { type: Number, required: true },
+  readFailure: { type: Object, default: null },
   focusManual: { type: Boolean, default: false },
 });
 
 const id = useId();
 const target = computed(() => [props.projectId, props.unitId, props.generationId, props.run.id]);
+const recoveryReasons = {
+  'dispatch-missing': '未找到此预约对应的工作流。',
+  'started-missing': '已启动的工作流暂时无法定位，请重新核对运行状态。',
+  unavailable: '暂时无法核对工作流状态，请重新读取运行记录。',
+};
+const intervention = computed(() => {
+  const run = props.run;
+  const recovery = run.recovery?.status === 'intervention' ? run.recovery : null;
+  const step = recovery?.step || run.timeline?.currentStep || (run.status === 'queued' ? 'request' : 'workflow');
+  if (props.readFailure?.active) return { step, reason: props.readFailure.reason };
+  return recovery ? { step, reason: recoveryReasons[recovery.reason] || recovery.reason } : null;
+});
 const stageFailures = { generate: '生成受阻', check: '源码检查失败', tests: '自动测试失败' };
 const status = computed(() => {
+  if (intervention.value) return runStatus('intervention');
   const failure = props.run.status === 'failed' && stageFailures[props.run.result?.stage];
   return failure ? [failure, 't-err'] : runStatus(props.run.status, previewAvailable.value, effectiveValidity.value);
 });
@@ -212,7 +231,7 @@ const runtimeRetryError = ref('');
 const stageRetryError = ref('');
 const manualDrafts = reactive(new Map());
 const saving = ref(false);
-const writeDisabled = computed(() => saving.value || !!S.degraded);
+const writeDisabled = computed(() => saving.value || !!S.degraded || !!props.readFailure);
 const visibleGaps = computed(() => contractGaps.value.length ? contractGaps.value : (props.run.gaps ?? []));
 const canSubmitContract = computed(() => props.run.status === 'clarification' && !runReadOnly.value && props.canBuild);
 const canDispatch = computed(() => props.canBuild || S.acts.includes('runBacklog'));
@@ -235,13 +254,16 @@ const stageRetrySeq = computed(() => {
   if (!canDispatch.value || !stageRetryPlan.value || run.retryRunId || run.retryBlockedReason) return 0;
   return Number.isSafeInteger(run.retryAfterSeq) && run.retryAfterSeq > 0 ? run.retryAfterSeq : 0;
 });
-const canRetryDispatch = computed(() => props.run.status === 'queued' && !runReadOnly.value &&
+const dispatchMissing = computed(() => props.run.recovery?.status === 'intervention' && props.run.recovery.reason === 'dispatch-missing');
+const canRetryDispatch = computed(() => props.run.status === 'queued' && effectiveValidity.value?.status === 'current' &&
+  !props.readFailure && dispatchMissing.value &&
   !props.run.runtimeRetryPending && !(props.run.runtimeRetryFromSeq > 0) && canDispatch.value);
 const runtimeRetryPending = computed(() => props.run.status === 'queued' && props.run.runtimeRetryPending === true);
 const runtimeRetrySeq = computed(() => {
   const run = props.run;
   if (effectiveValidity.value?.status !== 'current' || !canDispatch.value) return 0;
   if (!runtimeRetryPending.value && run.status !== 'failed') return 0;
+  if (runtimeRetryPending.value && intervention.value && !dispatchMissing.value) return 0;
   const seq = runtimeRetryPending.value ? run.runtimeRetryFromSeq : run.runtimeRetryAfterSeq;
   return Number.isSafeInteger(seq) && seq > 0 ? seq : 0;
 });
@@ -336,12 +358,19 @@ async function sendContract(contract) {
 async function retryDispatch() {
   if (!canRetryDispatch.value || writeDisabled.value) return;
   contractError.value = '';
-  try {
-    await save(() => api.dispatchBacklogRun(...target.value));
-  } catch (e) {
-    contractError.value = e.message;
-    if (e.status === 409) await props.reload();
-  }
+  await save(async () => {
+    try {
+      await api.dispatchBacklogRun(...target.value);
+      return {};
+    } catch (e) {
+      contractError.value = e.message;
+      // 派发可能已经被接受。即使此回读被刷新抢占，也要等到新详情才能再次派发。
+      if (!e.status || e.status === 408 || e.status >= 500) {
+        return { reason: '暂时无法确认派发结果。' };
+      }
+      return e.status === 409 ? {} : null;
+    }
+  }, refresh => refresh ? props.reload(refresh.reason) : undefined);
 }
 
 function retryRunHref(runId) {
@@ -431,6 +460,14 @@ async function saveManual(testId) {
         打开交互预览（新标签页）
       </a>
     </header>
+    <p class="small muted" data-testid="backlog-pause-unsupported">在线暂停暂不支持</p>
+    <section v-if="intervention" class="run-preview-status" data-testid="backlog-run-recovery" aria-label="运行待介入">
+      <p class="small t-warn" role="status">
+        {{ intervention.reason || '暂时无法确认执行状态。' }}
+        <span v-if="readFailure"> 显示的是上次读取的证据。</span>
+      </p>
+      <button class="btn small" type="button" @click="reload()">重新核对运行状态</button>
+    </section>
     <section v-if="runReadOnly" :id="id + '-validity'" class="run-preview-status" aria-label="结果有效性" tabindex="-1">
       <p class="small t-warn" role="status">{{ effectiveValidity.reason }}</p>
       <p v-if="changedInputs" class="small">变更输入：{{ changedInputs }}</p>
@@ -474,7 +511,8 @@ async function saveManual(testId) {
         <dt>启动时健康检查</dt><dd data-testid="backlog-runtime-health">HTTP {{ run.result.runtimeHealthStatus }}</dd>
       </template>
     </dl>
-    <BacklogRunTimeline v-if="run.timeline" :timeline="run.timeline" :links="timelineLinks" />
+    <BacklogRunTimeline v-if="run.timeline || intervention" :timeline="run.timeline || {}"
+      :links="timelineLinks" :intervention-step="intervention?.step" />
     <BacklogCommitEvidence v-if="run.commitEvidence || run.result?.commit" :id="id + '-commit-evidence'"
       :evidence="run.commitEvidence" />
     <section v-if="run.buildEvidence" :id="id + '-build-evidence'" class="run-build-evidence" data-testid="backlog-build-evidence"

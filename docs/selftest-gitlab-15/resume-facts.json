@@ -1,0 +1,114 @@
+{
+  "project": "p8c07",
+  "unit": "run-resume-i15c",
+  "previousRunId": "backlog_run_7de1783cf8084606f2165e4381ebde60",
+  "runId": "backlog_run_fd64004c3f1a90e5e2eb8043ad27756c",
+  "requestId": "b254a78d-d86e-4226-b246-0a635713c474",
+  "failedDispatchHTTP": 500,
+  "unavailableStatus": "queued",
+  "confirmedMissing": {
+    "status": "intervention",
+    "step": "request",
+    "reason": "dispatch-missing"
+  },
+  "unavailable": {
+    "status": "intervention",
+    "step": "request",
+    "reason": "unavailable"
+  },
+  "reconnect": {
+    "stream": "/api/timeline/stream",
+    "firstStream": "1491.346",
+    "secondStream": "1491.379",
+    "refreshStatus": 200
+  },
+  "unauthorized": {
+    "error": "权限不足"
+  },
+  "final": {
+    "status": "passed",
+    "healthStatus": 200,
+    "previewReady": true,
+    "duplicateRunId": "backlog_run_fd64004c3f1a90e5e2eb8043ad27756c"
+  },
+  "facts": [
+    {
+      "seq": 28,
+      "actor": "PA",
+      "type": "backlog.run.requested",
+      "id": "backlog_run_fd64004c3f1a90e5e2eb8043ad27756c"
+    },
+    {
+      "seq": 29,
+      "actor": "DA",
+      "type": "backlog.run.started",
+      "id": "backlog_run_fd64004c3f1a90e5e2eb8043ad27756c"
+    },
+    {
+      "seq": 30,
+      "actor": "DA",
+      "type": "backlog.run.workspace.generated",
+      "id": "backlog_run_fd64004c3f1a90e5e2eb8043ad27756c"
+    },
+    {
+      "seq": 31,
+      "actor": "DA",
+      "type": "backlog.run.stage.recorded",
+      "id": "backlog_run_fd64004c3f1a90e5e2eb8043ad27756c"
+    },
+    {
+      "seq": 32,
+      "actor": "DA",
+      "type": "backlog.run.source.checked",
+      "id": "backlog_run_fd64004c3f1a90e5e2eb8043ad27756c"
+    },
+    {
+      "seq": 33,
+      "actor": "DA",
+      "type": "backlog.run.stage.recorded",
+      "id": "backlog_run_fd64004c3f1a90e5e2eb8043ad27756c"
+    },
+    {
+      "seq": 34,
+      "actor": "DA",
+      "type": "backlog.run.tests.completed",
+      "id": "backlog_run_fd64004c3f1a90e5e2eb8043ad27756c"
+    },
+    {
+      "seq": 35,
+      "actor": "DA",
+      "type": "backlog.run.stage.recorded",
+      "id": "backlog_run_fd64004c3f1a90e5e2eb8043ad27756c"
+    },
+    {
+      "seq": 36,
+      "actor": "DA",
+      "type": "backlog.run.committed",
+      "id": "backlog_run_fd64004c3f1a90e5e2eb8043ad27756c"
+    },
+    {
+      "seq": 37,
+      "actor": "DA",
+      "type": "backlog.run.stage.recorded",
+      "id": "backlog_run_fd64004c3f1a90e5e2eb8043ad27756c"
+    },
+    {
+      "seq": 38,
+      "actor": "DA",
+      "type": "backlog.run.image.built",
+      "id": "backlog_run_fd64004c3f1a90e5e2eb8043ad27756c"
+    },
+    {
+      "seq": 39,
+      "actor": "DA",
+      "type": "backlog.run.stage.recorded",
+      "id": "backlog_run_fd64004c3f1a90e5e2eb8043ad27756c"
+    },
+    {
+      "seq": 40,
+      "actor": "DA",
+      "type": "backlog.run.finished",
+      "id": "backlog_run_fd64004c3f1a90e5e2eb8043ad27756c"
+    }
+  ]
+}

@@ -25,7 +25,7 @@ func sidecarWithWorkflow(t *testing.T, status map[string]string) *httptest.Serve
 		id := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
 		body, ok := status[id]
 		if !ok {
-			w.WriteHeader(http.StatusNotFound)
+			writeJSON(w, http.StatusNotFound, map[string]string{"errorCode": "ERR_INSTANCE_ID_NOT_FOUND"})
 			return
 		}
 		w.Write([]byte(body))

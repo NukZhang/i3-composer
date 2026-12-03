@@ -1,7 +1,6 @@
 package bff
 
 import (
-	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -10,7 +9,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/zhangkun/i3-composer/internal/dapr"
 	"github.com/zhangkun/i3-composer/internal/domain"
@@ -342,11 +340,16 @@ func (s *Server) readBacklogRun(w http.ResponseWriter, r *http.Request, c reqCtx
 	if err != nil {
 		return err
 	}
-	if s.reconcileBacklogRun(r.Context(), scope, run) {
+	recoveryReason, reload := s.reconcileBacklogRun(r.Context(), scope, run)
+	if reload {
 		// 并发活动可能先写终态。重放账本才能让状态、证据和节点时间来自同一份事实。
+		attempt := run.RuntimeAttemptID
 		scope, run, err = s.loadBacklogRun(r)
 		if err != nil {
 			return err
+		}
+		if run.RuntimeAttemptID != attempt {
+			recoveryReason = ""
 		}
 	}
 	draft, err := pinnedRunDraft(scope, *run)
@@ -361,6 +364,14 @@ func (s *Server) readBacklogRun(w http.ResponseWriter, r *http.Request, c reqCtx
 	}
 	view := s.backlogRunEvidence(scope, nil).view(backlogRunForView(*run))
 	timeline := view.Timeline()
+	var recovery *backlogRunRecovery
+	if recoveryReason != "" && (run.Status == "queued" || run.Status == "running") {
+		step := timeline.CurrentStep
+		if step == "" {
+			step = "workflow"
+		}
+		recovery = &backlogRunRecovery{Status: "intervention", Step: step, Reason: recoveryReason}
+	}
 	var retryAfter int
 	if run.RuntimeRetryable() {
 		retryAfter = run.FinishedSeq
@@ -383,6 +394,7 @@ func (s *Server) readBacklogRun(w http.ResponseWriter, r *http.Request, c reqCtx
 		backlogRunView
 		Checks               []domain.BacklogTest          `json:"checks"`
 		Timeline             store.BacklogRunTimeline      `json:"timeline"`
+		Recovery             *backlogRunRecovery           `json:"recovery,omitempty"`
 		CommitEvidence       *store.BacklogRunCommit       `json:"commitEvidence,omitempty"`
 		BuildEvidence        *store.BacklogRunBuild        `json:"buildEvidence,omitempty"`
 		RuntimeRetryAfterSeq int                           `json:"runtimeRetryAfterSeq,omitempty"`
@@ -396,7 +408,8 @@ func (s *Server) readBacklogRun(w http.ResponseWriter, r *http.Request, c reqCtx
 		RetryStage           string                        `json:"retryStage,omitempty"`
 		RetryBlockedReason   string                        `json:"retryBlockedReason,omitempty"`
 	}{
-		backlogRunView: view, Checks: checks, Timeline: timeline, CommitEvidence: view.CommitEvidence, BuildEvidence: view.BuildEvidence,
+		backlogRunView: view, Checks: checks, Timeline: timeline, Recovery: recovery,
+		CommitEvidence: view.CommitEvidence, BuildEvidence: view.BuildEvidence,
 		RuntimeRetryAfterSeq: retryAfter, RuntimeRetryFromSeq: run.RuntimeRetryFromSeq, RuntimeRetryPending: retryPending,
 		RuntimeFailures: failures, RetryPlan: stagePlan, RetryAfterSeq: stageRetryAfter, RetryRunID: run.RetryRunID,
 		RetryParentID: run.RetryParentID, RetryStage: run.RetryStage, RetryBlockedReason: retryBlockedReason,
@@ -449,40 +462,6 @@ func (s *Server) downloadBacklogTestLog(w http.ResponseWriter, r *http.Request, 
 	// 旧日志内容寻址，保留原账本与摘要，下载时返回脱敏后的同一份诊断。
 	_, err = w.Write([]byte(logsafe.TestLog(string(data))))
 	return err
-}
-
-func (s *Server) reconcileBacklogRun(ctx context.Context, scope backlogScope, run *store.BacklogRun) bool {
-	if s.Dapr == nil || (run.Status != "queued" && run.Status != "running") {
-		return false
-	}
-	in := wf.BacklogRunInput{ID: run.ID, RuntimeAttemptID: run.RuntimeAttemptID}
-	statusCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	state, err := s.Dapr.GetWorkflow(statusCtx, s.Comp, in.WorkflowID())
-	cancel()
-	if err != nil || state == nil {
-		return false
-	}
-	switch strings.ToUpper(state.RuntimeStatus) {
-	case "COMPLETED", "FAILED", "TERMINATED", "CANCELED", "CANCELLED":
-	default:
-		return false
-	}
-	evidence := store.BacklogRunResultRecord{BacklogRunExecution: store.BacklogRunExecution{
-		ID: run.ID, Stage: "workflow", Error: "判不了：工作流已结束，账本缺少可核对的终态",
-	}}
-	if run.RuntimeAttemptID != "" || run.BuildEvidence != nil {
-		if run.BuildEvidence == nil {
-			return false
-		}
-		evidence = wf.BacklogRuntimeResult(*run)
-		evidence.Error = "隔离实例启动工作流已结束，未取得可核对的健康结果，可以重试启动"
-	}
-	fact, err := s.Log.AppendOp(ctx, run.UnitID, in.WorkflowID()+"/finish", store.FactBacklogRunFinished, "DA", evidence,
-		store.AppendCondition{AfterSeq: len(scope.unitFacts)})
-	if err != nil {
-		return false
-	}
-	return fact.Seq > 0
 }
 
 func (s *Server) confirmBacklogRunContract(w http.ResponseWriter, r *http.Request, c reqCtx) error {
