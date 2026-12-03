@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 
 	"github.com/zhangkun/i3-composer/internal/domain"
@@ -52,6 +53,7 @@ type BacklogRunExecution struct {
 	Stage         string   `json:"stage"`
 	Error         string   `json:"error,omitempty"`
 	Commit        string   `json:"commit,omitempty"`
+	AtomicCommit  string   `json:"atomicCommit,omitempty"`
 	BinaryDigest  string   `json:"binaryDigest,omitempty"`
 	PassedTestIDs []string `json:"passedTestIds,omitempty"`
 	ImageDigest   string   `json:"imageDigest,omitempty"`
@@ -146,22 +148,24 @@ type BacklogTestReportRecord struct {
 
 type BacklogRun struct {
 	BacklogRunRequest
-	Status        string                         `json:"status"`
-	By            string                         `json:"by"`
-	At            string                         `json:"at"`
-	Gaps          []domain.BacklogRunContractGap `json:"gaps,omitempty"`
-	Workspace     *BacklogRunWorkspace           `json:"workspace,omitempty"`
-	SourceCheck   *BacklogSourceReport           `json:"sourceCheck,omitempty"`
-	TestReport    *BacklogTestReport             `json:"testReport,omitempty"`
-	Result        *BacklogRunExecution           `json:"result,omitempty"`
-	Manual        map[string]BacklogRunManual    `json:"manual"`
-	Contract      *domain.BacklogRunContract     `json:"-"`
-	PreviewTarget string                         `json:"-"`
-	StartedAt     string                         `json:"-"`
-	FinishedAt    string                         `json:"-"`
-	FinishedSeq   int                            `json:"-"`
-	finishedBy    string
-	timelineSteps map[string]BacklogRunTimelineStep
+	Status         string                         `json:"status"`
+	By             string                         `json:"by"`
+	At             string                         `json:"at"`
+	Gaps           []domain.BacklogRunContractGap `json:"gaps,omitempty"`
+	Workspace      *BacklogRunWorkspace           `json:"workspace,omitempty"`
+	SourceCheck    *BacklogSourceReport           `json:"sourceCheck,omitempty"`
+	TestReport     *BacklogTestReport             `json:"testReport,omitempty"`
+	Result         *BacklogRunExecution           `json:"result,omitempty"`
+	Manual         map[string]BacklogRunManual    `json:"manual"`
+	Contract       *domain.BacklogRunContract     `json:"-"`
+	PreviewTarget  string                         `json:"-"`
+	StartedAt      string                         `json:"-"`
+	FinishedAt     string                         `json:"-"`
+	FinishedSeq    int                            `json:"-"`
+	CommitEvidence *BacklogRunCommit              `json:"-"`
+	CommitSeq      int                            `json:"-"`
+	finishedBy     string
+	timelineSteps  map[string]BacklogRunTimelineStep
 }
 
 type BacklogRunContractRecord struct {
@@ -186,6 +190,7 @@ func ProjectBacklogRuns(project, unit, registryLog string, registryFacts, facts 
 	}
 	runs := []BacklogRun{}
 	index := make(map[string]int)
+	commitBases := make(map[int]BacklogCommitBaseline)
 	for _, fact := range facts {
 		if fact.Type == FactBacklogRunRequested {
 			// 凭据表按 {Seq, Hash} 建键（#161 起不再把 Ledger 放进键里）：序号会跨账本重复，
@@ -220,7 +225,7 @@ func ProjectBacklogRuns(project, unit, registryLog string, registryFacts, facts 
 			if !hasBacklogGuard(guards, fact) {
 				continue
 			}
-		case FactBacklogRunContract, FactBacklogRunStarted, FactBacklogRunWorkspace, FactBacklogSourceCheck, FactBacklogTestReport, FactBacklogRunFinished, FactBacklogRunManual, FactBacklogRunStage:
+		case FactBacklogRunContract, FactBacklogRunStarted, FactBacklogRunWorkspace, FactBacklogSourceCheck, FactBacklogTestReport, FactBacklogRunFinished, FactBacklogRunManual, FactBacklogRunStage, FactBacklogRunCommitted:
 		default:
 			continue
 		}
@@ -231,19 +236,49 @@ func ProjectBacklogRuns(project, unit, registryLog string, registryFacts, facts 
 		if err := json.Unmarshal(fact.Payload, &key); err != nil {
 			return nil, fmt.Errorf("重放 %s 失败：%w", fact, err)
 		}
-		if key.VersionGuarded && !hasBacklogGuard(versionProofs, fact) {
+		if (key.VersionGuarded || fact.Type == FactBacklogRunCommitted) && !hasBacklogGuard(versionProofs, fact) {
 			continue
 		}
 		i, exists := index[key.ID]
 		if !exists {
 			continue
 		}
-		if err := runs[i].apply(fact); err != nil {
+		if fact.Type == FactBacklogRunCommitted {
+			run := &runs[i]
+			if err := run.applyCommit(fact, commitBases[run.RegistrySeq]); err != nil {
+				return nil, fmt.Errorf("重放 %s 失败：%w", fact, err)
+			}
+		} else if err := runs[i].apply(fact); err != nil {
 			return nil, fmt.Errorf("重放 %s 失败：%w", fact, err)
+		}
+		run := &runs[i]
+		if run.CommitSeq == fact.Seq {
+			commitBases[run.RegistrySeq] = run.commitBaseline()
 		}
 	}
 	slices.Reverse(runs)
 	return runs, nil
+}
+
+func (run *BacklogRun) applyCommit(fact Fact, base BacklogCommitBaseline) error {
+	if run.CommitEvidence != nil || run.StagePassed("commit") {
+		return nil
+	}
+	var recorded BacklogRunCommit
+	if err := json.Unmarshal(fact.Payload, &recorded); err != nil {
+		return err
+	}
+	expected, err := NewBacklogRunCommit(*run, base, recorded.Artifact)
+	expected.VersionGuarded = recorded.VersionGuarded
+	if err != nil || !reflect.DeepEqual(recorded, expected) {
+		return nil
+	}
+	run.CommitEvidence, run.CommitSeq = &recorded, fact.Seq
+	run.recordStage(fact, "commit", "passed")
+	step := run.timelineSteps["commit"]
+	step.addEvidence("commit", recorded.Artifact.BundleDigest)
+	run.timelineSteps["commit"] = step
+	return nil
 }
 
 func (run *BacklogRun) apply(fact Fact) error {
@@ -320,7 +355,15 @@ func (run *BacklogRun) apply(fact Fact) error {
 		if run.Status == "queued" && result.Stage != "workflow" {
 			return nil
 		}
+		// 两本账可能读到不同游标。新终态只能与同一轮已接受的原子提交同时可见。
+		if result.AtomicCommit != "" && (run.CommitEvidence == nil ||
+			run.CommitEvidence.Number != result.AtomicCommit || run.CommitEvidence.Artifact.BundleDigest != result.Commit) {
+			return nil
+		}
 		run.Result = &result.BacklogRunExecution
+		if run.CommitSeq == 0 && result.Commit != "" {
+			run.CommitSeq = fact.Seq
+		}
 		run.FinishedAt, run.FinishedSeq, run.finishedBy = fact.At, fact.Seq, fact.Actor
 		run.Status = "failed"
 		if result.Error == "" && result.PreviewReady && result.PreviewTarget != "" && result.ImageDigest != "" {

@@ -28,7 +28,7 @@ type Deps struct {
 	TestBacklogSource      func(context.Context, string, map[string]string) (store.BacklogTestReport, error)
 	BacklogSources         func(context.Context, *store.Store, store.BacklogGenerationRequest) ([]domain.BacklogSource, error)
 	CheckBacklogRunCurrent func(context.Context, *store.Store, store.BacklogRun) (store.AppendCondition, error)
-	CheckAndCommitBacklog  func(context.Context, string, map[string]string) (string, error)
+	CheckAndCommitBacklog  func(context.Context, string, map[string]string) (store.BacklogCommitArtifact, error)
 	BuildBacklogSource     func(context.Context, string, map[string]string) (string, error)
 	ResumeBacklogImage     func(context.Context, string, string) (string, BacklogRunImage, error)
 	StartBacklogImage      func(context.Context, string, string, string) (BacklogRunImage, error)

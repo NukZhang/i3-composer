@@ -348,9 +348,10 @@ func (s *Server) readBacklogRun(w http.ResponseWriter, r *http.Request, c reqCtx
 	timeline := view.Timeline()
 	writeJSON(w, http.StatusOK, struct {
 		backlogRunView
-		Checks   []domain.BacklogTest     `json:"checks"`
-		Timeline store.BacklogRunTimeline `json:"timeline"`
-	}{view, checks, timeline})
+		Checks         []domain.BacklogTest     `json:"checks"`
+		Timeline       store.BacklogRunTimeline `json:"timeline"`
+		CommitEvidence *store.BacklogRunCommit  `json:"commitEvidence,omitempty"`
+	}{view, checks, timeline, view.CommitEvidence})
 	return nil
 }
 

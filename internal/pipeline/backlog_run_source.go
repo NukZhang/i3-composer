@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/zhangkun/i3-composer/internal/artifacts"
 	"github.com/zhangkun/i3-composer/internal/builder"
 	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/logsafe"
@@ -21,39 +22,40 @@ import (
 )
 
 // CheckAndCommitBacklogSource 将固定模板生成的 Go 模块校验并保存为 Git bundle。
-// 返回制品仓库的 SHA-256 摘要，供活动按同一个标识取回整个提交。
-func (p *Pipeline) CheckAndCommitBacklogSource(ctx context.Context, runID string, files map[string]string) (string, error) {
+// 提交、根树和文件清单都来自同一份经过校验的源码。
+func (p *Pipeline) CheckAndCommitBacklogSource(ctx context.Context, runID string, files map[string]string) (store.BacklogCommitArtifact, error) {
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return store.BacklogCommitArtifact{}, err
 	}
 	if p.Store == nil {
-		return "", errors.New("未配置 Backlog 源码制品仓库")
+		return store.BacklogCommitArtifact{}, errors.New("未配置 Backlog 源码制品仓库")
 	}
 	source, err := prepareBacklogSource(runID, files)
 	if err != nil {
-		return "", err
+		return store.BacklogCommitArtifact{}, err
 	}
 	defer os.RemoveAll(source.temp)
 	if _, err := source.check(ctx, false); err != nil {
-		return "", err
+		return store.BacklogCommitArtifact{}, err
 	}
 
-	bundle, err := backlogGitBundle(source.dir, files)
+	bundle, artifact, err := backlogGitBundle(source.dir, files)
 	if err != nil {
-		return "", fmt.Errorf("封装 Backlog 源码提交：%w", err)
+		return store.BacklogCommitArtifact{}, fmt.Errorf("封装 Backlog 源码提交：%w", err)
 	}
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return store.BacklogCommitArtifact{}, err
 	}
 	digest, _, err := p.Store.Put(bundle)
 	if err != nil {
-		return "", fmt.Errorf("保存 Backlog 源码提交：%w", err)
+		return store.BacklogCommitArtifact{}, fmt.Errorf("保存 Backlog 源码提交：%w", err)
 	}
 	// Put 会复用已有文件。回读校验防止把仓库里损坏的同名制品登记为成功。
 	if _, err := p.Store.Get(digest); err != nil {
-		return "", fmt.Errorf("校验 Backlog 源码提交：%w", err)
+		return store.BacklogCommitArtifact{}, fmt.Errorf("校验 Backlog 源码提交：%w", err)
 	}
-	return digest, nil
+	artifact.BundleDigest = digest
+	return artifact, nil
 }
 
 // CheckBacklogSource 在独立目录核对依赖、静态规则和编译。任何一步失败后停止检查。
@@ -261,7 +263,7 @@ type backlogGitObject struct {
 	data []byte
 }
 
-func backlogGitBundle(dir string, files map[string]string) ([]byte, error) {
+func backlogGitBundle(dir string, files map[string]string) ([]byte, store.BacklogCommitArtifact, error) {
 	gitObjects := make([]backlogGitObject, 0, len(files)+2)
 	seen := make(map[[sha1.Size]byte]bool)
 	add := func(kind int, name string, data []byte) [sha1.Size]byte {
@@ -278,7 +280,7 @@ func backlogGitBundle(dir string, files map[string]string) ([]byte, error) {
 	}
 
 	var tree func(string) ([sha1.Size]byte, error)
-	count := 0
+	manifest := make([]store.BacklogCommitFile, 0, len(files))
 	tree = func(rel string) ([sha1.Size]byte, error) {
 		entries, err := os.ReadDir(filepath.Join(dir, rel))
 		if err != nil {
@@ -307,11 +309,12 @@ func backlogGitBundle(dir string, files map[string]string) ([]byte, error) {
 				if err != nil {
 					return [sha1.Size]byte{}, err
 				}
-				want, ok := files[filepath.ToSlash(path)]
+				manifestPath := filepath.ToSlash(path)
+				want, ok := files[manifestPath]
 				if !ok || string(contents) != want {
 					return [sha1.Size]byte{}, fmt.Errorf("落盘源码与输入不一致：%.256q", path)
 				}
-				count++
+				manifest = append(manifest, store.BacklogCommitFile{Path: manifestPath, Digest: artifacts.DigestOf(contents)})
 				id = add(backlogGitBlob, "blob", contents)
 				fmt.Fprintf(&data, "100644 %s\x00", entry.Name())
 			}
@@ -321,11 +324,12 @@ func backlogGitBundle(dir string, files map[string]string) ([]byte, error) {
 	}
 	root, err := tree("")
 	if err != nil {
-		return nil, err
+		return nil, store.BacklogCommitArtifact{}, err
 	}
-	if count != len(files) {
-		return nil, errors.New("落盘源码文件数与输入不一致")
+	if len(manifest) != len(files) {
+		return nil, store.BacklogCommitArtifact{}, errors.New("落盘源码文件数与输入不一致")
 	}
+	sort.Slice(manifest, func(i, j int) bool { return manifest[i].Path < manifest[j].Path })
 	// 固定提交者和时间，只让源码树决定提交 ID。执行时间与发起人另由运行事实记录。
 	const identity = "i3 Composer <composer@i3.local> 0 +0000"
 	commit := fmt.Appendf(nil, "tree %x\nauthor %s\ncommitter %s\n\nBacklog source\n", root, identity, identity)
@@ -349,13 +353,17 @@ func backlogGitBundle(dir string, files map[string]string) ([]byte, error) {
 		bundle.WriteByte(header)
 		zip.Reset(&bundle)
 		if _, err := zip.Write(object.data); err != nil {
-			return nil, err
+			return nil, store.BacklogCommitArtifact{}, err
 		}
 		if err := zip.Close(); err != nil {
-			return nil, err
+			return nil, store.BacklogCommitArtifact{}, err
 		}
 	}
 	checksum := sha1.Sum(bundle.Bytes()[packStart:])
 	bundle.Write(checksum[:])
-	return bundle.Bytes(), nil
+	return bundle.Bytes(), store.BacklogCommitArtifact{
+		CommitID:    fmt.Sprintf("%x", head),
+		CodeTreeSHA: fmt.Sprintf("%x", root),
+		Files:       manifest,
+	}, nil
 }

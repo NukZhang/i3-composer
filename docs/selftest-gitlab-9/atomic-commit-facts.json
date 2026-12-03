@@ -1,0 +1,476 @@
+{
+  "success": {
+    "project": "p78ba",
+    "unit": "auto-run-test-i9d",
+    "run": "backlog_run_95e84d9751ec2cc35a4216c54ae0e0e2",
+    "proof": {
+      "id": "backlog_run_95e84d9751ec2cc35a4216c54ae0e0e2",
+      "versionGuarded": true,
+      "number": "sha256:e8f0f49a10bfa49e4fc173970b61c6d08c1e5cdb413fd11105e7aeaf18c218aa",
+      "treeSha": "sha256:e8f0f49a10bfa49e4fc173970b61c6d08c1e5cdb413fd11105e7aeaf18c218aa",
+      "workspaceDigest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18",
+      "snapshotSeq": 6,
+      "snapshotHash": "sha256:145298f62e71a36d2090d8358c70aabc7af45cd6a645c535f2e2165fb00cd811",
+      "confirmationSeq": 13,
+      "inputs": [
+        {
+          "kind": "ad",
+          "version": "1.0.1",
+          "digest": "sha256:177c2a0f46b5ad42fa06af2569316e73bf2489648789ca2643ae105b97df1415",
+          "format": "markdown",
+          "sourceSeq": 4,
+          "sourceHash": "sha256:f8290cbaa21109d7e820a04436135bb9fcf48bcb77a6c612530b95f251a1b6b8"
+        },
+        {
+          "kind": "at",
+          "version": "1.0.1",
+          "digest": "sha256:184aede5c3e5c30ea49c45ad42cb23dbd34897fb185a32858baaffa7fb1264c4",
+          "format": "markdown",
+          "sourceSeq": 3,
+          "sourceHash": "sha256:2bc829c327aa79230c754d448e2fc4cfea23c725e9906b573252ba71241053f1"
+        },
+        {
+          "kind": "brd",
+          "version": "v0.2",
+          "digest": "sha256:1a88680a0d1506cdc7a0cb0d2ec57b88013955d8e39fe08e06564e8cfa8f484a",
+          "format": "markdown",
+          "sourceSeq": 10,
+          "sourceHash": "sha256:1d056bf7e914ae497ed6fe963d45c4426fc6f5d15b0a2efe34259c124e156ffe"
+        },
+        {
+          "kind": "prd",
+          "version": "1.0.1",
+          "digest": "sha256:43fd853842f8daaacb399a6843ebfa40e64682a0a0aa8bdfe1806c03380b09e2",
+          "format": "markdown",
+          "sourceSeq": 2,
+          "sourceHash": "sha256:3826ecf258853bd164117a59df18776e84571c4ac35ee4e355b1ab17e6ee0fc7"
+        },
+        {
+          "kind": "proto",
+          "version": "1.0.1",
+          "digest": "sha256:a87154950233435e0eefdec220825acaf7822e15f3407815f07c5499d2242b83",
+          "format": "html",
+          "sourceSeq": 5,
+          "sourceHash": "sha256:251862412601c7271dd8e14422e1e195b8bad5038e846fcbfd7a8aab59669050"
+        }
+      ],
+      "artifact": {
+        "commitId": "5540354b91ae48da87ae8e032f107f925af12031",
+        "codeTreeSha": "2ee93ee4ee283d518bbfee9d333e0f99b36c3680",
+        "bundleDigest": "sha256:54c9e851f78a7a463b10d7fce90d23e8d5e6d41c1d3131d1ef6e6c67e958bf17",
+        "files": [
+          {
+            "path": "Dockerfile",
+            "digest": "sha256:e8bab8dca77e47a592374b393a1478361e75caf5b2526787cf59c1ec73371c5e"
+          },
+          {
+            "path": "README.md",
+            "digest": "sha256:fe3797100831c07aaae253e5b67aa39ab188b7191dbf1f663c2c906799df38e1"
+          },
+          {
+            "path": "api/openapi.yaml",
+            "digest": "sha256:e7d152ef16a175b5aacc5af96e0ce068443c62d92fb12a43431b4c55cbf40c57"
+          },
+          {
+            "path": "cmd/service/backlog_preview.go",
+            "digest": "sha256:c62d30dcded403e97b4a221c9d4af5d48b8950aee0c5a86eb3722919a6832126"
+          },
+          {
+            "path": "cmd/service/main.go",
+            "digest": "sha256:02d89e4c3c2e0660de57399ebb5adc9660f3386986d2f3dd3429159cc4e8061c"
+          },
+          {
+            "path": "go.mod",
+            "digest": "sha256:8b8e5ce21b2a9f9e51ed17220797283c81b25949b71a11069c50148ddfe2d4fa"
+          },
+          {
+            "path": "internal/domain/schema.go",
+            "digest": "sha256:59959af53fbb7ea2019f67f9c5c07fbcd01ff262e145f168ed84801f66fec8a7"
+          },
+          {
+            "path": "internal/domain/service.go",
+            "digest": "sha256:5401ddb8e792850d7e1c62a53a5a1653d595171c31b447ecb433691f57572ee4"
+          },
+          {
+            "path": "internal/filestore/repository.go",
+            "digest": "sha256:d0d8ac84d5cd36e14a27087f876b43d23961063512dacab498256d45ccc2b293"
+          },
+          {
+            "path": "internal/filestore/store.go",
+            "digest": "sha256:d7e5367c113e9f166b3a2398578a9248a9b166ee47d6dc9097fc1c018bcc55d1"
+          },
+          {
+            "path": "internal/httpapi/handler.go",
+            "digest": "sha256:443a34ad55eed761fd92dce0d0f947ddb6bdcbba89c9d942e83b820c3c347cc6"
+          },
+          {
+            "path": "internal/httpapi/health_test.go",
+            "digest": "sha256:36232a1f3d55a95d32d819bbd57f90af378315e51110a8cf28d2bb545fd2031b"
+          },
+          {
+            "path": "internal/httpapi/scenarios_test.go",
+            "digest": "sha256:f16f0a5fba07829b0811981283076d94bf0d7a410fb76f0a8566559076a53e04"
+          }
+        ]
+      },
+      "changeStatus": "initial",
+      "changes": [
+        {
+          "kind": "file",
+          "name": "Dockerfile",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "README.md",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "api/openapi.yaml",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "cmd/service/backlog_preview.go",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "cmd/service/main.go",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "go.mod",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "internal/domain/schema.go",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "internal/domain/service.go",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "internal/filestore/repository.go",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "internal/filestore/store.go",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "internal/httpapi/handler.go",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "internal/httpapi/health_test.go",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "internal/httpapi/scenarios_test.go",
+          "change": "added"
+        },
+        {
+          "kind": "input",
+          "name": "ad",
+          "change": "added"
+        },
+        {
+          "kind": "input",
+          "name": "at",
+          "change": "added"
+        },
+        {
+          "kind": "input",
+          "name": "brd",
+          "change": "added"
+        },
+        {
+          "kind": "input",
+          "name": "prd",
+          "change": "added"
+        },
+        {
+          "kind": "input",
+          "name": "proto",
+          "change": "added"
+        }
+      ]
+    },
+    "fact": {
+      "actor": "DA",
+      "at": "2026-12-03T08:17:46Z",
+      "payload": {
+        "changeStatus": "initial",
+        "confirmationSeq": 13,
+        "id": "backlog_run_95e84d9751ec2cc35a4216c54ae0e0e2",
+        "number": "sha256:e8f0f49a10bfa49e4fc173970b61c6d08c1e5cdb413fd11105e7aeaf18c218aa",
+        "snapshotHash": "sha256:145298f62e71a36d2090d8358c70aabc7af45cd6a645c535f2e2165fb00cd811",
+        "snapshotSeq": 6,
+        "treeSha": "sha256:e8f0f49a10bfa49e4fc173970b61c6d08c1e5cdb413fd11105e7aeaf18c218aa",
+        "versionGuarded": true,
+        "workspaceDigest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18"
+      },
+      "seq": 23,
+      "type": "backlog.run.committed"
+    }
+  },
+  "replayed": {
+    "project": "pdd5f",
+    "unit": "auto-run-dev-i9d",
+    "run": "backlog_run_ac9de87b6fd771ee98d6865f025a5e01",
+    "proof": {
+      "id": "backlog_run_ac9de87b6fd771ee98d6865f025a5e01",
+      "versionGuarded": true,
+      "number": "sha256:02bf3feeb1dc6752012f7ee773d5c5e0422ffd2bd56ce9b66e73eedc735dd34a",
+      "treeSha": "sha256:02bf3feeb1dc6752012f7ee773d5c5e0422ffd2bd56ce9b66e73eedc735dd34a",
+      "workspaceDigest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18",
+      "snapshotSeq": 7,
+      "snapshotHash": "sha256:147069262079568133e124f845365457a7741ab476b93b45c32a3827d7b702e2",
+      "confirmationSeq": 14,
+      "inputs": [
+        {
+          "kind": "ad",
+          "version": "1.0.2",
+          "digest": "sha256:c31c826d8d70283d705c0996c97bae8f8b4c813b3d99b0fddb4552ecc5fd1fcf",
+          "format": "markdown",
+          "sourceSeq": 6,
+          "sourceHash": "sha256:db84bf5076b2f2f613f880556013f82aee27aa58bc489aaf00fd4564a6eb9794"
+        },
+        {
+          "kind": "at",
+          "version": "1.0.1",
+          "digest": "sha256:e3f65e6fe948ac76fd49bdbf985314bff5716b80ea010d458db3f64a4f069e1d",
+          "format": "markdown",
+          "sourceSeq": 3,
+          "sourceHash": "sha256:8284c9dbc8e7f723bcdbacbe7aa1b97e6405c3c1c830d5fd716e56d332f1b66f"
+        },
+        {
+          "kind": "brd",
+          "version": "v0.2",
+          "digest": "sha256:1a88680a0d1506cdc7a0cb0d2ec57b88013955d8e39fe08e06564e8cfa8f484a",
+          "format": "markdown",
+          "sourceSeq": 26,
+          "sourceHash": "sha256:636c4bfbb42feca64d650a4f362a99f293b626795722918ba35229a4d4a056ca"
+        },
+        {
+          "kind": "prd",
+          "version": "1.0.1",
+          "digest": "sha256:43fd853842f8daaacb399a6843ebfa40e64682a0a0aa8bdfe1806c03380b09e2",
+          "format": "markdown",
+          "sourceSeq": 2,
+          "sourceHash": "sha256:a74137c43ca471d2dd8a34351003415665b1bffd3802f74af64fb48cc2c38769"
+        },
+        {
+          "kind": "proto",
+          "version": "1.0.1",
+          "digest": "sha256:c6c5f7834100ea2f876313a085204c08caa72b996d51388bf7169ae8e7fce3e7",
+          "format": "html",
+          "sourceSeq": 5,
+          "sourceHash": "sha256:6773e2d4546fd284d972518a9331d3921f13b6185ae8664c178dd433b0b88136"
+        }
+      ],
+      "artifact": {
+        "commitId": "5540354b91ae48da87ae8e032f107f925af12031",
+        "codeTreeSha": "2ee93ee4ee283d518bbfee9d333e0f99b36c3680",
+        "bundleDigest": "sha256:54c9e851f78a7a463b10d7fce90d23e8d5e6d41c1d3131d1ef6e6c67e958bf17",
+        "files": [
+          {
+            "path": "Dockerfile",
+            "digest": "sha256:e8bab8dca77e47a592374b393a1478361e75caf5b2526787cf59c1ec73371c5e"
+          },
+          {
+            "path": "README.md",
+            "digest": "sha256:fe3797100831c07aaae253e5b67aa39ab188b7191dbf1f663c2c906799df38e1"
+          },
+          {
+            "path": "api/openapi.yaml",
+            "digest": "sha256:e7d152ef16a175b5aacc5af96e0ce068443c62d92fb12a43431b4c55cbf40c57"
+          },
+          {
+            "path": "cmd/service/backlog_preview.go",
+            "digest": "sha256:c62d30dcded403e97b4a221c9d4af5d48b8950aee0c5a86eb3722919a6832126"
+          },
+          {
+            "path": "cmd/service/main.go",
+            "digest": "sha256:02d89e4c3c2e0660de57399ebb5adc9660f3386986d2f3dd3429159cc4e8061c"
+          },
+          {
+            "path": "go.mod",
+            "digest": "sha256:8b8e5ce21b2a9f9e51ed17220797283c81b25949b71a11069c50148ddfe2d4fa"
+          },
+          {
+            "path": "internal/domain/schema.go",
+            "digest": "sha256:59959af53fbb7ea2019f67f9c5c07fbcd01ff262e145f168ed84801f66fec8a7"
+          },
+          {
+            "path": "internal/domain/service.go",
+            "digest": "sha256:5401ddb8e792850d7e1c62a53a5a1653d595171c31b447ecb433691f57572ee4"
+          },
+          {
+            "path": "internal/filestore/repository.go",
+            "digest": "sha256:d0d8ac84d5cd36e14a27087f876b43d23961063512dacab498256d45ccc2b293"
+          },
+          {
+            "path": "internal/filestore/store.go",
+            "digest": "sha256:d7e5367c113e9f166b3a2398578a9248a9b166ee47d6dc9097fc1c018bcc55d1"
+          },
+          {
+            "path": "internal/httpapi/handler.go",
+            "digest": "sha256:443a34ad55eed761fd92dce0d0f947ddb6bdcbba89c9d942e83b820c3c347cc6"
+          },
+          {
+            "path": "internal/httpapi/health_test.go",
+            "digest": "sha256:36232a1f3d55a95d32d819bbd57f90af378315e51110a8cf28d2bb545fd2031b"
+          },
+          {
+            "path": "internal/httpapi/scenarios_test.go",
+            "digest": "sha256:f16f0a5fba07829b0811981283076d94bf0d7a410fb76f0a8566559076a53e04"
+          }
+        ]
+      },
+      "changeStatus": "initial",
+      "changes": [
+        {
+          "kind": "file",
+          "name": "Dockerfile",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "README.md",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "api/openapi.yaml",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "cmd/service/backlog_preview.go",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "cmd/service/main.go",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "go.mod",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "internal/domain/schema.go",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "internal/domain/service.go",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "internal/filestore/repository.go",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "internal/filestore/store.go",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "internal/httpapi/handler.go",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "internal/httpapi/health_test.go",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "internal/httpapi/scenarios_test.go",
+          "change": "added"
+        },
+        {
+          "kind": "input",
+          "name": "ad",
+          "change": "added"
+        },
+        {
+          "kind": "input",
+          "name": "at",
+          "change": "added"
+        },
+        {
+          "kind": "input",
+          "name": "brd",
+          "change": "added"
+        },
+        {
+          "kind": "input",
+          "name": "prd",
+          "change": "added"
+        },
+        {
+          "kind": "input",
+          "name": "proto",
+          "change": "added"
+        }
+      ]
+    },
+    "fact": {
+      "actor": "DA",
+      "at": "2026-12-03T08:17:58Z",
+      "payload": {
+        "changeStatus": "initial",
+        "confirmationSeq": 14,
+        "id": "backlog_run_ac9de87b6fd771ee98d6865f025a5e01",
+        "number": "sha256:02bf3feeb1dc6752012f7ee773d5c5e0422ffd2bd56ce9b66e73eedc735dd34a",
+        "snapshotHash": "sha256:147069262079568133e124f845365457a7741ab476b93b45c32a3827d7b702e2",
+        "snapshotSeq": 7,
+        "treeSha": "sha256:02bf3feeb1dc6752012f7ee773d5c5e0422ffd2bd56ce9b66e73eedc735dd34a",
+        "versionGuarded": true,
+        "workspaceDigest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18"
+      },
+      "seq": 23,
+      "type": "backlog.run.committed"
+    }
+  },
+  "testFailure": {
+    "run": "backlog_run_0a2dd338d5c46ea2badc5de56fd20ea0",
+    "result": {
+      "id": "backlog_run_0a2dd338d5c46ea2badc5de56fd20ea0",
+      "stage": "tests",
+      "error": "验收用例实跑通过 0/1，仍有失败或漏跑",
+      "previewReady": false
+    }
+  },
+  "staleExecution": {
+    "run": "backlog_run_5a686fbd8cd1e323ad7bd12830452b11",
+    "result": {
+      "id": "backlog_run_5a686fbd8cd1e323ad7bd12830452b11",
+      "stage": "commit",
+      "error": "执行版本不可推进：锁定的输入已变化，此处继续展示原执行",
+      "passedTestIds": [
+        "AC-001"
+      ],
+      "previewReady": false
+    },
+    "replacementSeq": 19
+  }
+}

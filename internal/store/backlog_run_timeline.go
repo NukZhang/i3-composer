@@ -100,6 +100,8 @@ func (run *BacklogRun) applyStage(fact Fact) error {
 			kind := "commit"
 			if event.Stage == "build" {
 				kind = "binary"
+			} else {
+				run.CommitSeq = fact.Seq
 			}
 			step.addEvidence(kind, event.Evidence)
 			run.timelineSteps[event.Stage] = step
