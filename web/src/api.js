@@ -142,6 +142,8 @@ export const api = {
     backlogRunURL(project, unit, generation, run) + '/test-log',
   backlogRunPreviewURL: (project, unit, generation, run) =>
     backlogRunURL(project, unit, generation, run) + '/preview',
+  backlogRunPreviewStatus: (project, unit, generation, run, signal) =>
+    request(backlogRunURL(project, unit, generation, run) + '/preview/status', { signal, cache: 'no-store' }),
   backlogRunComparisonURL: (project, unit, generation, run) =>
     backlogRunURL(project, unit, generation, run) + '/comparison',
   backlogRunComparison: (project, unit, generation, run, signal) =>

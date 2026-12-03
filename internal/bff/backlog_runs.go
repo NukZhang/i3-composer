@@ -34,6 +34,7 @@ func (s *Server) registerBacklogRunRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST "+detail+"/contract", s.wrap(s.confirmBacklogRunContract))
 	m.HandleFunc("POST "+detail+"/manual", s.wrap(s.recordBacklogRunManual))
 	m.HandleFunc("GET "+detail+"/comparison", s.wrap(s.readBacklogRunComparison))
+	m.HandleFunc("GET "+detail+"/preview/status", s.wrap(s.readBacklogPreviewStatus))
 	m.HandleFunc("GET "+detail+"/preview", s.wrap(s.previewBacklogRunService))
 	m.HandleFunc("POST "+detail+"/preview", s.wrap(s.previewBacklogRunService))
 }

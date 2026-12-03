@@ -154,9 +154,9 @@ async function reload(id = selectedId.value) {
   }
 }
 
-async function refreshRuns() {
-  await reload();
-  if (mounted) comparisonRevision.value++;
+function refreshRuns() {
+  comparisonRevision.value++;
+  return reload();
 }
 
 watch(scope, () => {

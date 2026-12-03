@@ -1,7 +1,7 @@
 // #162 / #148：在隔离账本上核对执行、锁定输入回读和容器人工预览。
 const assert = require('node:assert/strict');
 const { createHash, randomUUID } = require('node:crypto');
-const { mkdirSync, writeFileSync } = require('node:fs');
+const { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { readJSON, withBacklog } = require('./backlog_fixture.cjs');
@@ -278,7 +278,7 @@ function saveFacts(request, environment, evidence) {
   }, null, 2) + '\n');
 }
 
-async function exercisePreview(page, link, runPath, runId, screenshot) {
+async function exercisePreview(page, link, runPath, run, screenshot) {
   const context = page.context();
   const previewPath = runPath + '/preview';
   const [preview, opened] = await Promise.all([
@@ -295,7 +295,21 @@ async function exercisePreview(page, link, runPath, runId, screenshot) {
     assert.equal(opened.status(), 200, opened.ok() ? undefined : await opened.text());
     await preview.getByRole('heading', { name: 'Backlog 人工预览', exact: true }).waitFor();
     assert.equal(new URL(preview.url()).pathname, previewPath);
-    await preview.getByText('执行 ' + runId + '，目标环境 test', { exact: true }).waitFor();
+    await preview.getByText('执行 ' + run.id + '，目标环境 test', { exact: true }).waitFor();
+    await preview.getByText('健康检查通过', { exact: true }).waitFor();
+    for (const evidence of [run.result.containerId, run.workspace.digest, run.result.commit, run.result.imageDigest]) {
+      await preview.getByText(evidence, { exact: true }).waitFor();
+    }
+    await preview.getByText(/待人工验证 1 项，尚未业务验收完成/).waitFor();
+    await preview.getByText('版本已过期', { exact: true }).waitFor();
+    await screenshot(preview, '12-live-preview-evidence.png');
+    await preview.getByRole('link', { name: '打开人工验证用例', exact: true }).click();
+    await preview.getByRole('heading', { name: 'Backlog 人工验证', exact: true }).waitFor();
+    const manual = preview.getByRole('article', { name: '运行详情 ' + run.id, exact: true });
+    await manual.getByText('AC-002', { exact: true }).waitFor();
+    await manual.getByRole('combobox', { name: '人工判定', exact: true }).waitFor();
+    await screenshot(preview, '13-manual-verification-entry.png');
+    await preview.goBack();
     const reference = 'LL-' + randomUUID();
     await preview.locator('input[name="field_reference"]').fill(reference);
     const response = await postFromUI(preview, previewPath,
@@ -461,8 +475,12 @@ async function testRun(fixture) {
 
   const { ready, manualCheck, link } = await verifyReady(fixture, confirmed, runPath, initial.id, 'test', { saveReportEvidence: true });
   await capture(fixture, detail.getByText(ready.result.imageDigest, { exact: true }), '03-test-ready.png');
-  const record = await exercisePreview(page, link, runPath, initial.id, screenshot);
+  const record = await exercisePreview(page, link, runPath, ready, screenshot);
   pass('DA 从 Backlog 补交契约，AC-001 实跑通过，容器预览现场登记返回 201');
+  const livePreview = await request('GET', runPath + '/preview/status');
+  assert.equal(livePreview.status, 'ready');
+  assert.equal(livePreview.freshness, 'changed');
+  pass('预览核对真实实例、版本和待人工验证，旧输入明确提示过期，验证入口定位同一执行');
 
   const manualFailed = await recordManual(page, request, runPath, manualCheck, false, '首次核对：纸质凭证缺少经办人签字。');
   await detail.getByText('人工验证未通过', { exact: true }).waitFor();
@@ -486,7 +504,7 @@ async function testRun(fixture) {
   assertFinishedFact(ledger, ready);
   saveFacts(request, 'test', {
     confirmed, plan, start, pinned, blockedGet, blockedPost, upload, staleSnapshot, oldPRD, rejected, retry,
-    queued, ready, record, manualFailed, manualPassed, comparison, replacementPrototype, ledger,
+    queued, ready, record, manualFailed, manualPassed, comparison, replacementPrototype, livePreview, ledger,
   });
   firstProjectRun = { runPath, requestId: start.requestId, record, ready };
   pass('AC-002 在页面先显示人工未通过，再显示人工通过，两次证据均可回放');
@@ -546,6 +564,7 @@ async function devRun(fixture) {
   assert.equal(preview.status(), 200, await preview.text());
   assert.match(await preview.text(), /name="field_reference"/);
   await capture(fixture, detail.getByText(ready.result.imageDigest, { exact: true }), '07-dev-ready.png');
+  await checkPreviewRefresh(fixture, detail, runPath);
   const comparison = await checkComparison(fixture, detail, runPath, ready, false);
   pass('同名同类型控件一致时明确显示结构检查结果与像素覆盖范围');
   // 模拟同一已完成执行的容器在上次核对后不可用，验证显式刷新会重新请求质量摘要。
@@ -599,8 +618,77 @@ async function devRun(fixture) {
   const inputChange = ledger.find(({ type, payload }) => type === 'artifact.drafted' && payload.t === 'prd' && payload.v === replacement.version);
   assert(runStart.seq < inputChange.seq && inputChange.seq < runFinish.seq, 'PRD 换版发生于工作流实际启动与结束之间');
   assertFinishedFact(ledger, ready);
-  saveFacts(request, 'dev', { upload, lockedAD, confirmed, initial, duplicate, competing, active, replacement, blocked, replay, ready, recovery, comparison, isolation, previewStatus: preview.status(), ledger });
+  const stoppedPreview = process.env.I3_PREVIEW_STOP_DIR ? await checkStoppedPreview(fixture, detail, runPath, ready) : null;
+  saveFacts(request, 'dev', { stoppedPreview, upload, lockedAD, confirmed, initial, duplicate, competing, active, replacement, blocked, replay, ready, recovery, comparison, isolation, previewStatus: preview.status(), ledger });
   pass('第二个项目根据锁定 AD 与 AT 生成契约，启动后替换 PRD，原快照继续实跑并开放预览');
+}
+
+async function checkPreviewRefresh(fixture, detail, runPath) {
+  const { page, panel } = fixture;
+  const statusURL = new URL(runPath + '/preview/status', page.url()).href;
+  const refresh = panel.getByRole('button', { name: '刷新运行记录', exact: true });
+  let firstSeen, releaseFirst;
+  const reached = new Promise(resolve => { firstSeen = resolve; });
+  const held = new Promise(resolve => { releaseFirst = resolve; });
+  let checks = 0;
+  const delayFirst = async route => {
+    checks++;
+    if (checks !== 1) return route.continue();
+    firstSeen();
+    await held;
+    await route.abort().catch(() => {});
+  };
+  await page.route(statusURL, delayFirst);
+  try {
+    await refresh.click();
+    await Promise.race([reached, delay(5000).then(() => assert.fail('首次健康核对未发出'))]);
+    const [fresh] = await Promise.all([
+      page.waitForResponse(response => response.url() === statusURL && response.status() === 200),
+      page.waitForRequest(request => request.url() === statusURL, { timeout: 5000 }),
+      refresh.click(),
+    ]);
+    assert.equal((await fresh.json()).status, 'ready');
+    assert.ok(checks >= 2);
+    await detail.getByText('预览健康', { exact: true }).waitFor();
+  } finally {
+    releaseFirst();
+    await page.unroute(statusURL, delayFirst);
+  }
+  pass('手工刷新取消在途的旧健康核对，使用新响应恢复预览状态');
+}
+
+async function checkStoppedPreview(fixture, detail, runPath, ready) {
+  await fixture.page.bringToFront();
+  const exchange = process.env.I3_PREVIEW_STOP_DIR;
+  const command = join(exchange, 'stop-preview.json');
+  const temporary = command + '.tmp';
+  const receipt = join(exchange, 'stop-preview-result.json');
+  writeFileSync(temporary, JSON.stringify({ containerId: ready.result.containerId }));
+  renameSync(temporary, command);
+  const deadline = Date.now() + 20_000;
+  while (!existsSync(receipt) && Date.now() < deadline) await delay(100);
+  assert.ok(existsSync(receipt), '隔离验收控制端未返回停机结果');
+  assert.deepEqual(JSON.parse(readFileSync(receipt, 'utf8')), { stopped: ready.result.containerId });
+
+  const stopped = await fixture.request('GET', runPath + '/preview/status');
+  assert.equal(stopped.status, 'unavailable');
+  assert.match(stopped.reason, /容器|健康/);
+  const before = await fixture.facts();
+  await detail.getByText('预览不可用', { exact: true }).waitFor();
+
+  assert.equal(await detail.getByRole('link', { name: /打开交互预览/ }).count(), 0);
+  assert.equal(await detail.getByText('自动步骤通过', { exact: true }).count(), 0);
+  await capture(fixture, detail.getByRole('region', { name: '预览状态' }), '14-stopped-preview.png');
+  const url = new URL(runPath + '/preview', fixture.page.url()).href;
+  const response = await fixture.page.request.get(url);
+  assert.equal(response.status(), 503);
+  assert.doesNotMatch(await response.text(), /<form/);
+  const submit = await fixture.page.request.post(url, { form: { action: 'register', field_reference: 'LL-stopped-fixture' } });
+  assert.equal(submit.status(), 503);
+  assert.deepEqual(await fixture.facts(), before);
+  pass('停止专用容器后，当前详情自动更新并隐藏自动通过和预览入口，直接访问与旧表单均返回 503');
+  return { responseStatus: response.status(), submitStatus: submit.status(), state: stopped,
+    containerId: ready.result.containerId };
 }
 
 async function failingRun(fixture) {
@@ -633,6 +721,8 @@ async function failingRun(fixture) {
   assert.match(row.actual, /返回 400，预期 201/);
   assert.equal(failed.testReport.failed, 1);
   await request('GET', runPath + '/preview', undefined, 409);
+  const gated = await request('GET', runPath + '/preview/status');
+  assert.equal(gated.status, 'blocked');
   const log = await requestTestLog(page, runPath);
   assert.match(JSON.parse(log.split('\n')[row.logLine - 1]).Output, /返回 400，预期 201/);
   await panel.getByRole('button', { name: '刷新运行记录', exact: true }).click();
@@ -709,6 +799,10 @@ async function overlappingProjects() {
       assert.ok(runningWitness || latestStart < earliestFinish, '执行状态查询或账本区间必须证明两条工作流重叠');
       assert.notEqual(ready[0].result.containerId, ready[1].result.containerId);
       assert.notEqual(evidence[0].finish.payload.previewTarget, evidence[1].finish.payload.previewTarget);
+      for (const [i, fixture] of [first, second].entries()) {
+        const previewStatus = await fixture.request('GET', paths[i] + '/preview/status');
+        assert.deepEqual(previewStatus, { status: 'ready', freshness: 'current' });
+      }
       assert.equal((await first.request('GET', paths[0])).result.imageDigest, ready[0].result.imageDigest);
       assert.equal((await second.request('GET', paths[1])).result.imageDigest, ready[1].result.imageDigest);
       if (process.env.SHOTS) {
@@ -739,4 +833,4 @@ async function main() {
   }
 }
 
-main().finally(() => console.log('SUMMARY ' + passed + '/16 passed'));
+main().finally(() => console.log('SUMMARY ' + passed + '/' + (process.env.I3_PREVIEW_STOP_DIR ? 19 : 18) + ' passed'));
