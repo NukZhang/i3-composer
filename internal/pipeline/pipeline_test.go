@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"os/exec"
 	"strings"
@@ -9,6 +10,8 @@ import (
 
 	"github.com/zhangkun/i3-composer/internal/artifacts"
 	"github.com/zhangkun/i3-composer/internal/codegen"
+	"github.com/zhangkun/i3-composer/internal/domain"
+	"github.com/zhangkun/i3-composer/internal/wf"
 )
 
 // newTestStore 造一个落在临时目录里的产物仓库。
@@ -59,20 +62,24 @@ func TestRealBuildAndDeploy(t *testing.T) {
 	for _, f := range filesOf(spec) {
 		files[f.Path] = f.Content
 	}
+	// 老模块有独立辅助命令时，仍应构建原来的根包。
+	files["server.go"] = files["main.go"]
+	delete(files, "main.go")
+	files["cmd/service/main.go"] = "package main\nfunc main() {}\n"
 
 	// 构建：必须是真编译，且 digest 是二进制字节的摘要。
-	out, err := p.Build(ctx, "fee", "1.0.1", files)
+	out, err := p.Build(ctx, "fee", "1.0.1", domain.KindPBC, files)
 	if err != nil {
 		t.Fatalf("构建应成功：%v", err)
 	}
 	if !out.Binary {
-		t.Fatal("含 go.mod 的制品应产出可执行文件")
+		t.Fatal("PBC 制品应产出可执行文件")
 	}
 	if !strings.HasPrefix(out.Digest, "sha256:") || len(out.Digest) != len("sha256:")+64 {
 		t.Fatalf("digest 格式不对：%s", out.Digest)
 	}
 	// 同样的源码必须得到同样的 digest：内容寻址。
-	out2, err := p.Build(ctx, "fee", "1.0.1", files)
+	out2, err := p.Build(ctx, "fee", "1.0.1", domain.KindPBC, files)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,25 +133,20 @@ func TestRealBuildAndDeploy(t *testing.T) {
 func TestAgentArtifactHasNoProcess(t *testing.T) {
 	ctx := context.Background()
 	p := newTestPipeline(t)
-	spec := testSpec()
-	spec.Kind = "agent"
-	code := map[string]string{}
-	for _, f := range filesOf(spec) {
-		code[f.Path] = f.Content
-	}
-	// Agent 单元的代码制品走的是 agentFiles 分支，这里直接构造一份。
-	code = map[string]string{
+	code := map[string]string{
 		"agent/definition.json": `{"unit":"qa","name":"交付质检 Agent","version":"1.0.0","stages":["方案","原型","构建","验证","发布"]}`,
 		"agent/README.md":       "# 定义\n",
+		// 即使夹带 Go 模块文件，也按登记类型校验定义。
+		"go.mod": "module example.com/notes\n",
 	}
-	res, err := p.Test(ctx, "qa", "1.0.1", code)
+	res, err := p.Test(ctx, "qa", "1.0.1", domain.KindAgent, code)
 	if err != nil {
 		t.Fatalf("Agent 制品的结构校验应通过：%v", err)
 	}
 	if res.Total == 0 || res.Pass != res.Total {
 		t.Fatalf("结构校验应全过：%+v", res)
 	}
-	out, err := p.Build(ctx, "qa", "1.0.1", code)
+	out, err := p.Build(ctx, "qa", "1.0.1", domain.KindAgent, code)
 	if err != nil {
 		t.Fatalf("Agent 制品应能构建（内容摘要）：%v", err)
 	}
@@ -172,7 +174,142 @@ func TestBrokenCodeFailsTheTest(t *testing.T) {
 		"main.go":      "package main\n\nfunc main() { this is not go }\n",
 		"main_test.go": "package main\n",
 	}
-	if _, err := p.Test(ctx, "broken", "1.0.1", files); err == nil {
+	if _, err := p.Test(ctx, "broken", "1.0.1", domain.KindPBC, files); err == nil {
 		t.Fatal("编译不过的代码必须让测试失败")
+	}
+}
+
+func TestScaffoldScopeFollowsExecutedTestsAndRuntime(t *testing.T) {
+	ctx := t.Context()
+	pipe := newTestPipeline(t)
+	spec := wf.GenerationInput{Unit: wf.UnitInfo{ID: "visitor", Kind: "pbc"}, Title: "访客通行凭证"}
+	files, err := pipe.Code(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("删说明不能把健康检查变成业务测试", func(t *testing.T) {
+		withoutReadme := maps.Clone(files)
+		delete(withoutReadme, "README.scaffold.md")
+		result, err := pipe.Test(ctx, "visitor", "1.0.1", domain.KindPBC, withoutReadme)
+		if err != nil || result.Total != 1 || result.Scope != "scaffold" {
+			t.Fatalf("应标为脚手架：%+v, %v", result, err)
+		}
+	})
+	t.Run("加技术检查仍只有脚手架", func(t *testing.T) {
+		extra := maps.Clone(files)
+		extra["main.go"] = strings.Replace(extra["main.go"], `"ok": true`, `"ok": true, "ready": true`, 1)
+		extra["manual_test.go"] = `package main
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+func TestManualHealth(t *testing.T) {
+	rec := httptest.NewRecorder()
+	newMux().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	var response map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil || response["ready"] != true {
+		t.Fatalf("健康检查应返回 ready，实际 %s", rec.Body)
+	}
+}
+`
+		result, err := pipe.Test(ctx, "visitor", "1.0.2", domain.KindPBC, extra)
+		if err != nil || result.Total != 2 || result.Scope != "scaffold" {
+			t.Fatalf("应标为脚手架：%+v, %v", result, err)
+		}
+	})
+	t.Run("人工实现和业务测试不受遗留说明影响", func(t *testing.T) {
+		withBusiness := maps.Clone(files)
+		withBusiness["main.go"] = strings.Replace(withBusiness["main.go"], `i3ScaffoldHealthScope = "scaffold"`, `i3ScaffoldHealthScope = "business"`, 1)
+		withBusiness["main.go"] = strings.Replace(withBusiness["main.go"], "\treturn mux", `	mux.HandleFunc("/visitor/pass", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode("valid")
+	})
+	return mux`, 1)
+		withBusiness["main_test.go"] = strings.Replace(withBusiness["main_test.go"], `body["scope"] != "scaffold"`, `body["scope"] != "business"`, 1) + `
+func TestVisitorPass(t *testing.T) {
+	rec := httptest.NewRecorder()
+	newMux().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/visitor/pass", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("访客凭证接口应返回 200，实际 %d", rec.Code)
+	}
+}
+`
+		result, err := pipe.Test(ctx, "visitor", "1.0.3", domain.KindPBC, withBusiness)
+		if err != nil || result.Total != 2 || result.Scope == "scaffold" {
+			t.Fatalf("技术和业务测试同时通过：%+v, %v", result, err)
+		}
+	})
+}
+
+// 同一单元推到两个环境：两个进程必须同时活着（#19）。
+//
+// 根因是所有环境共用一个 app.bin，第二个环境的 WriteFile 覆盖了第一个环境
+// 正在执行的可执行文件，那个进程当场退出。这里按真实路径起两个进程来验。
+func TestSameUnitTwoEnvsStayAlive(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("环境里没有 go，跳过")
+	}
+	ctx := context.Background()
+	p := newTestPipeline(t)
+
+	spec := testSpec()
+	files := map[string]string{}
+	for _, f := range filesOf(spec) {
+		files[f.Path] = f.Content
+	}
+	out, err := p.Build(ctx, "fee", "1.0.1", domain.KindPBC, files)
+	if err != nil {
+		t.Fatalf("构建应成功：%v", err)
+	}
+	a, err := p.Deploy(ctx, "fee", "SIT", "1.0.1", out.Digest, true)
+	if err != nil {
+		t.Fatalf("部署 SIT 应成功：%v", err)
+	}
+	b, err := p.Deploy(ctx, "fee", "UAT", "1.0.1", out.Digest, true)
+	if err != nil {
+		t.Fatalf("部署 UAT 应成功：%v", err)
+	}
+	if a.URL == b.URL {
+		t.Fatalf("两个环境应是两个进程，URL 却相同：%s", a.URL)
+	}
+	if !p.Alive("fee", "SIT") {
+		t.Fatal("部署 UAT 之后 SIT 的进程不应被带走")
+	}
+	if !p.Alive("fee", "UAT") {
+		t.Fatal("UAT 的进程应活着")
+	}
+	// 两个地址都要真的能应答：只看登记表不够，进程可能已经死了而哨兵还没清。
+	for _, u := range []string{a.URL, b.URL} {
+		resp, err := http.Get(u + "/healthz")
+		if err != nil {
+			t.Fatalf("%s 应可访问：%v", u, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s 健康检查应 200，实际 %d", u, resp.StatusCode)
+		}
+	}
+	// 停一个环境不连坐另一个：回滚只收回自己那一份。
+	p.Stop("fee", "SIT")
+	if p.Alive("fee", "SIT") {
+		t.Fatal("停掉 SIT 之后不应还活着")
+	}
+	if !p.Alive("fee", "UAT") {
+		t.Fatal("停掉 SIT 不应把 UAT 的进程一起收掉")
+	}
+}
+
+func TestIsolatedBuildCannotRunInComposer(t *testing.T) {
+	repo := newTestStore(t)
+	digest, _, err := repo.PutIsolated([]byte("验收用制品"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &Pipeline{Store: repo}
+	_, err = p.Deploy(t.Context(), "material", "test", "1.0.1", digest, true)
+	if err == nil || !strings.Contains(err.Error(), "需要独立运行环境") {
+		t.Fatalf("应在接触本机部署器之前拒绝隔离制品：%v", err)
 	}
 }

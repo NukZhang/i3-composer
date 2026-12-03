@@ -13,6 +13,9 @@ import (
 //   - hybrid 微服务 + Agent，一次 tag 锁两条产物
 type UnitKind string
 
+// ProfileMaterialInbound 选择随材料入库 PBC 交付的领域制品。
+const ProfileMaterialInbound = "material-inbound"
+
 const (
 	KindPBC    UnitKind = "pbc"
 	KindAgent  UnitKind = "agent"
@@ -78,6 +81,12 @@ type EvalCase struct {
 	Tok   string  `json:"tok"`
 	Score float64 `json:"score"`
 	OK    bool    `json:"ok"`
+	// Assemblies 是沉淀这条用例时那一轮的上下文装配结果。
+	//
+	// 评测说「这条失败」时，光有输入输出回答不了「是不是没召回」；
+	// 把当轮装配钉在用例上，点开失败详情就能看到这一轮到底载入了什么、
+	// 漏了多少——而不是去查最新一轮（那条常常已经不是失败的那次了）。
+	Assemblies []ContextAssembly `json:"assemblies,omitempty"`
 }
 
 // FailGroup 是失败聚类：同一原因归一组。
@@ -100,22 +109,22 @@ type TraceStep struct {
 // 它不是「配置项」：提示词、工具白名单、模型、评测集共同决定 digest，
 // 任何一项变化都是新版本，和 PBC 的提交模型一致。
 type Agent struct {
-	ID     string   `json:"id"`
-	Name   string   `json:"n"`
-	Role   string   `json:"role"`
+	ID   string `json:"id"`
+	Name string `json:"n"`
+	Role string `json:"role"`
 	// Product 区分两种东西：false = 平台员工（写代码、跑测试、画原型的执行者），
 	// true = 交付给客户的 Agent 产物（随单元走四阶段、有评测集、能打 tag）。
 	// 把两者混在一个花名册里，就会出现「给测试工程师配版本号」这种概念错误。
 	Product bool     `json:"product,omitempty"`
-	Spe    string   `json:"spe"`
-	Task   string   `json:"task"`
-	Ver    string   `json:"ver"`
-	Model  string   `json:"model"`
-	Cost   string   `json:"cost"`
-	Stages []string `json:"st"`   // 方案/原型/构建/验证/发布 五阶段状态
-	Eval   [2]int   `json:"eval"` // [pass,total]
-	Tools  []string `json:"tools"`
-	Prompt string   `json:"prompt"`
+	Spe     string   `json:"spe"`
+	Task    string   `json:"task"`
+	Ver     string   `json:"ver"`
+	Model   string   `json:"model"`
+	Cost    string   `json:"cost"`
+	Stages  []string `json:"st"`   // 方案/原型/构建/验证/发布 五阶段状态
+	Eval    [2]int   `json:"eval"` // [pass,total]
+	Tools   []string `json:"tools"`
+	Prompt  string   `json:"prompt"`
 
 	Runs  []EvalRun   `json:"runs"`
 	Fails []FailGroup `json:"fails"`
@@ -130,7 +139,22 @@ type Agent struct {
 	Trial    *Trial `json:"trial,omitempty"`
 	TrialRun *Trial `json:"trialRun,omitempty"`
 	TrialAt  string `json:"trialAt,omitempty"`
-	TrialBy  string `json:"trialBy,omitempty"`
+	// TrialRunAt 是「最近一轮试跑」的精确落地时间（事实里的 atExact），
+	// 同一分钟内连跑两轮时靠它分先后；老账本里没有这条时为空（#47）。
+	TrialRunAt string `json:"trialRunAt,omitempty"`
+	TrialBy    string `json:"trialBy,omitempty"`
+	// LastLoadedTrial 是**最近一次真的载入了知识**的试跑（任一 kb 节点 loaded>0），
+	// 连同当轮 assemblies 一起。TrialRun 只记最后一次，而最后一次可能是被白名单
+	// 拦掉的一轮（kb 的 query 为空、loaded=0）——「上一次检索到底召回没召回」这类
+	// 问题不该依赖「最后一次恰好也是成功的那次」这种运气（#33）。
+	LastLoadedTrial *Trial `json:"lastLoadedTrial,omitempty"`
+	LastLoadedAt    string `json:"lastLoadedAt,omitempty"`
+
+	// TrialRuns 是最近的若干轮试跑（新的在前），每轮带发起人给的 runId。
+	// TrialRun 只有「最后一次」，而 agents 日志是多实例共用的：两台 BFF 并行跑
+	// 浏览器套件时，谁的最后一次都可能被别人顶掉。有了这份清单，断言按
+	// 「我自己那一轮」找，不必假定最新一轮就是自己的（#61）。
+	TrialRuns []TrialRunRef `json:"trialRuns,omitempty"`
 
 	Digest string `json:"digest"`
 	// BuiltDigest 是最后一次「构建」落下的 digest。它和 Digest 不一致，
@@ -140,6 +164,30 @@ type Agent struct {
 	Published  bool   `json:"published"`
 	Rollout    int    `json:"rollout"`              // 10 / 50 / 100，0 表示未放量
 	RollbackTo string `json:"rollbackTo,omitempty"` // 最近一次回滚目标版本
+}
+
+// TrialRunRef 是一轮试跑在账上的引用：发起人给的 runId、落地时间、以及结论本身。
+type TrialRunRef struct {
+	RunID   string `json:"runId,omitempty"`
+	At      string `json:"at,omitempty"` // 给人看的（带秒）
+	AtExact string `json:"atExact,omitempty"`
+	By      string `json:"by,omitempty"`
+	Trial   *Trial `json:"trial,omitempty"`
+}
+
+// Allows 判定一个工具在不在白名单里。执行器用它拦越界调用。
+//
+// 白名单为空时一律不许：那不是「不限制」，是「没给权限」。
+func (a *Agent) Allows(tool string) bool {
+	if a == nil || tool == "" {
+		return false
+	}
+	for _, t := range a.Tools {
+		if t == tool {
+			return true
+		}
+	}
+	return false
 }
 
 // Rate 返回评测通过率；没有用例时返回 0。
@@ -225,10 +273,20 @@ func AgentGates(a *Agent) []Gate {
 	if !closed && detail == "方案 / 原型 / 构建 / 验证 / 发布 齐" {
 		detail = "定义链不完整"
 	}
+	// 「无越权」必须是算出来的，不能因为「名单非空」就说。编排里用了名单外的
+	// 工具，执行器照样会跑（它只认工具名）——这条闸以前只看了名单非空，
+	// 于是把「没核对」说成了「没问题」。
 	toolsOK := len(a.Tools) > 0
 	toolsDetail := fmt.Sprintf("%d 个，无越权", len(a.Tools))
+	// 白名单为空时下面必然没有越界项（一个都不允许），但那条红要单独说清楚：
+	// 「没给名单」和「给了名单但有越界」是两种毛病，修法不同。
 	if !toolsOK {
 		toolsDetail = "没有工具白名单"
+	} else if a.Flow != nil {
+		if outside := a.Flow.ToolsOutside(a.Tools); len(outside) > 0 {
+			toolsOK = false
+			toolsDetail = DescribeOutside(outside)
+		}
 	}
 	a.EnsureDigest()
 	digestOK := a.BuiltDigest != "" && a.BuiltDigest == a.Digest

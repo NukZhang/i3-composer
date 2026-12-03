@@ -7,9 +7,14 @@
 //   3. 错误只把后端原文抛出来，前端不发明措辞。
 
 export class ApiError extends Error {
-  constructor(message, status) {
+  constructor(message, status, body) {
     super(message);
     this.status = status;
+    this.body = body;
+    // retryable：服务端说「现在读不到账本，稍后再试」（503 + degraded=dapr，见 #55）。
+    // 界面据此保留上一份投影、挂黄条自动重连，而不是把页面清空。
+    this.retryable = !!(body && body.retryable);
+    this.degraded = (body && body.degraded) || '';
   }
 }
 
@@ -25,27 +30,164 @@ async function request(path, opts) {
       body = null; // 非 JSON：保留 null，错误信息退化成状态码
     }
   }
+  if (body && body.retryable) {
+    // 标准做法报 503；部分代理/网关会把 5xx 改写成 200 再透传 JSON。
+    // 判据以 body 为准：只要服务端说「可重试」，就按失联处理（#55）。
+    const e = new ApiError(body.error || '请求失败', 503, body);
+    e.httpStatus = r.status;
+    throw e;
+  }
   if (!r.ok) {
-    throw new ApiError((body && body.error) || '请求失败（HTTP ' + r.status + '）', r.status);
+    throw new ApiError((body && body.error) || '请求失败（HTTP ' + r.status + '）', r.status, body);
   }
   return body;
 }
 
 const q = (pbc) => (pbc ? '?pbc=' + encodeURIComponent(pbc) : '');
+const backlogUnitURL = (project, unit) =>
+  '/api/projects/' + encodeURIComponent(project) + '/units/' + encodeURIComponent(unit);
+const backlogInputsURL = (project, unit) => backlogUnitURL(project, unit) + '/backlog-inputs';
+const backlogGenerationsURL = (project, unit) => backlogUnitURL(project, unit) + '/backlog-generations';
+const backlogTasksURL = (project, unit, generation) =>
+  backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(generation) + '/tasks';
+const backlogTestsURL = (project, unit, generation) =>
+  backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(generation) + '/tests';
+const backlogRunsURL = (project, unit, generation) =>
+  backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(generation) + '/runs';
+const backlogRunURL = (project, unit, generation, run) =>
+  backlogRunsURL(project, unit, generation) + '/' + encodeURIComponent(run);
+const backlogRefURL = (project, unit, loc) => {
+  const query = new URLSearchParams({
+    generation: loc.generation, snapshotSeq: String(loc.snapshotSeq), kind: loc.kind,
+    v: loc.version, digest: loc.digest, startLine: String(loc.startLine), endLine: String(loc.endLine),
+  });
+  return backlogUnitURL(project, unit) + '/backlog-ref?' + query.toString();
+};
+const backlogConflictAnswerURL = (project, unit, generation, conflict) =>
+  backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(generation) +
+  '/conflicts/' + encodeURIComponent(conflict) + '/answer';
+const backlogEditURL = (project, unit, generation) =>
+  backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(generation) + '/edits';
+const backlogConfirmURL = (project, unit, generation) =>
+  backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(generation) + '/confirmation';
+const specDeliveryURL = (id, pbc) => '/api/items/' + encodeURIComponent(id) + '/spec-delivery' + q(pbc);
+const prototypeImportURL = (pbc, seq) => '/api/prototype-imports/' + encodeURIComponent(seq) + q(pbc);
+export const MAX_PROTOTYPE_IMPORT_BYTES = 20 * 1024 * 1024;
 
 export const api = {
   health: () => request('/api/health'),
 
   // 读
   state: (pbc) => request('/api/state' + q(pbc)),
+  backlogInputs: (project, unit) => request(backlogInputsURL(project, unit)),
+  lockBacklogInputs: (project, unit, token) =>
+    request(backlogInputsURL(project, unit), { method: 'POST', body: JSON.stringify({ token }) }),
+  backlogSnapshotInput: (project, unit, seq, kind, signal) =>
+    request(backlogInputsURL(project, unit) + '/' + encodeURIComponent(seq) + '/' + encodeURIComponent(kind), { signal }),
+  backlogGenerations: (project, unit, signal) => request(backlogGenerationsURL(project, unit), { signal }),
+  backlogGeneration: (project, unit, id, signal) =>
+    request(backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(id), { signal }),
+  backlogTasks: (project, unit, generation, signal) => request(backlogTasksURL(project, unit, generation), { signal }),
+  backlogTests: (project, unit, generation, signal) => request(backlogTestsURL(project, unit, generation), { signal }),
+  // 工作项回到生成时锁定的原文段落（#158）：版本或摘要对不上时后端判失效，不拿新正文顶替。
+  backlogRef: (project, unit, loc, signal) => request(backlogRefURL(project, unit, loc), { signal }),
+  completeBacklogTask: (project, unit, generation, task, evidence) =>
+    request(backlogTasksURL(project, unit, generation) + '/' + encodeURIComponent(task) + '/completion', {
+      method: 'POST',
+      body: JSON.stringify({ evidence }),
+    }),
+  generateBacklog: (project, unit, snapshotSeq, snapshotHash) =>
+    request(backlogGenerationsURL(project, unit), {
+      method: 'POST',
+      body: JSON.stringify({ snapshotSeq, snapshotHash }),
+    }),
+  // 集中答复待确认项（#159）：答复落成一条事实，原上传文件不改写。
+  answerBacklogConflict: (project, unit, generation, conflict, text) =>
+    request(backlogConflictAnswerURL(project, unit, generation, conflict), {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+    }),
+  // 草稿修订与确认（#160）：保存落一条修订事实产出新一版；确认锁住版本与输入快照。
+  editBacklogDraft: (project, unit, generation, edit) =>
+    request(backlogEditURL(project, unit, generation), { method: 'POST', body: JSON.stringify({ edit }) }),
+  confirmBacklogDraft: (project, unit, generation) =>
+    request(backlogConfirmURL(project, unit, generation), { method: 'POST' }),
+  backlogRunPlan: (project, unit, generation, selection, signal) =>
+    request(backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(generation) + '/run-plan', {
+      method: 'POST',
+      body: JSON.stringify(selection),
+      signal,
+    }),
+  backlogRuns: (project, unit, generation, signal) =>
+    request(backlogRunsURL(project, unit, generation), { signal }),
+  backlogRun: (project, unit, generation, run, signal) =>
+    request(backlogRunURL(project, unit, generation, run), { signal }),
+  createBacklogRun: (project, unit, generation, payload) =>
+    request(backlogRunsURL(project, unit, generation), { method: 'POST', body: JSON.stringify(payload) }),
+  submitBacklogRunContract: (project, unit, generation, run, contract) =>
+    request(backlogRunURL(project, unit, generation, run) + '/contract', {
+      method: 'POST',
+      body: JSON.stringify(contract),
+    }),
+  dispatchBacklogRun: (project, unit, generation, run) =>
+    request(backlogRunURL(project, unit, generation, run) + '/dispatch', { method: 'POST' }),
+  recordBacklogRunManual: (project, unit, generation, run, result) =>
+    request(backlogRunURL(project, unit, generation, run) + '/manual', {
+      method: 'POST',
+      body: JSON.stringify(result),
+    }),
+  backlogRunPreviewURL: (project, unit, generation, run) =>
+    backlogRunURL(project, unit, generation, run) + '/preview',
+  retryBacklogGeneration: (project, unit, id) =>
+    request(backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(id) + '/retry', { method: 'POST' }),
+  prototypeImportURL,
+  nativePrototypeURL: (pbc, seq) => '/api/prototype-imports/' + encodeURIComponent(seq) + '/native' + q(pbc),
+  async prototypeImportFile(pbc, seq, signal) {
+    const response = await fetch(prototypeImportURL(pbc, seq), { signal });
+    if (!response.ok) throw new ApiError('原型文件读取失败（HTTP ' + response.status + '）', response.status);
+    return response.blob();
+  },
+  async prototypeImportSnapshot(pbc, seq, signal) {
+    const path = '/api/prototype-imports/' + encodeURIComponent(seq) + '/snapshot' + q(pbc);
+    const response = await fetch(path, { signal });
+    if (!response.ok) {
+      const body = await response.json().catch(() => null);
+      throw new ApiError(body?.error || '快照读取失败（HTTP ' + response.status + '）', response.status);
+    }
+    if (response.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase() !== 'image/png') {
+      throw new ApiError('快照响应格式无效，应为 PNG', response.status);
+    }
+    return response.blob();
+  },
   overview: (pbc) => request('/api/overview' + q(pbc)),
   units: () => request('/api/units'),
   brd: (proj) => request('/api/brd' + (proj ? '?proj=' + encodeURIComponent(proj) : '')),
   // v2.7：工作空间 → 项目
-  projects: () => request('/api/projects'),
-  createProject: (body) => request('/api/projects', { method: 'POST', body: JSON.stringify(body) }),
+  projects: () => request('/api/projects?archived=1'),
+  createProject: (body, key) => request('/api/projects', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+    body: JSON.stringify(body),
+  }),
   joinProject: (id) => request('/api/projects/join', { method: 'POST', body: JSON.stringify({ id }) }),
   startBRD: (proj) => request('/api/projects/' + encodeURIComponent(proj) + '/brd', { method: 'POST' }),
+  // 归档 / 恢复：账本只追加，归档是一条事实；演示数据可一键清理（#231）。
+  archiveProject: (id, reason) => request('/api/projects/' + encodeURIComponent(id) + '/archive', { method: 'POST', body: JSON.stringify({ reason: reason || '' }) }),
+  restoreProject: (id) => request('/api/projects/' + encodeURIComponent(id) + '/restore', { method: 'POST' }),
+  archiveWorkspace: (id) => request('/api/workspaces/' + encodeURIComponent(id) + '/archive', { method: 'POST' }),
+  restoreWorkspace: (id) => request('/api/workspaces/' + encodeURIComponent(id) + '/restore', { method: 'POST' }),
+  purgeDemo: () => request('/api/demo/purge', { method: 'POST' }),
+  // Git 访问凭据（#230）：密文由服务端加密入库，接口只回元数据与掩码。
+  gitCredentials: () => request('/api/integrations/git-credentials'),
+  saveGitCredential: (body) => request('/api/integrations/git-credentials', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }),
+  revokeGitCredential: (id) => request('/api/integrations/git-credentials/' + encodeURIComponent(id), { method: 'DELETE' }),
+  testGitCredential: (id) => request('/api/integrations/git-credentials/' + encodeURIComponent(id) + '/test', { method: 'POST' }),
+  // v3.3 项目概览（#140）：只读。五类制品状态、当前 Backlog 版本、最近执行、唯一下一步。
+  projectOverview: (id) => request('/api/projects/' + encodeURIComponent(id) + '/overview'),
   createWorkspace: (body) => request('/api/workspaces', { method: 'POST', body: JSON.stringify(body) }),
   joinWorkspace: (id) => request('/api/workspaces/join', { method: 'POST', body: JSON.stringify({ id }) }),
   agents: () => request('/api/agents'),
@@ -53,7 +195,23 @@ export const api = {
   runWorker: (id, body) => request('/api/agents/' + encodeURIComponent(id) + '/work', { method: 'POST', body: JSON.stringify(body) }),
   tasks: (pbc, tab) => request('/api/tasks' + q(pbc) + '&tab=' + encodeURIComponent(tab)),
   item: (id, pbc) => request('/api/items/' + encodeURIComponent(id) + q(pbc)),
-  facts: (pbc) => request('/api/facts' + q(pbc)),
+  specDelivery: (id, pbc, signal) => request(specDeliveryURL(id, pbc), { signal }),
+  // 页面只看最近的事实流；整本账（几百条还在长）不该每轮 refresh 都走一遍（#46）。
+  facts: (pbc, limit) => request('/api/facts' + q(pbc) + (limit ? '&limit=' + limit : '')),
+  // v3.3 轨迹（#135/#136）：把账本读成「线路 + 站点」，站点带 (line, seq) 可回到事实原文。
+  // 只读，不写账本；limit/sinceSeq 原样透传给投影。
+  unitTrace: (id, limit, sinceSeq) =>
+    request('/api/units/' + encodeURIComponent(id) + '/trace'
+      + '?' + new URLSearchParams({
+        ...(limit ? { limit: String(limit) } : {}),
+        ...(sinceSeq ? { sinceSeq: String(sinceSeq) } : {}),
+      }).toString()),
+  projectTrace: (id, limit, sinceSeq) =>
+    request('/api/projects/' + encodeURIComponent(id) + '/trace'
+      + '?' + new URLSearchParams({
+        ...(limit ? { limit: String(limit) } : {}),
+        ...(sinceSeq ? { sinceSeq: String(sinceSeq) } : {}),
+      }).toString()),
   notifications: () => request('/api/notifications'),
   inbox: () => request('/api/inbox'),
 
@@ -61,12 +219,23 @@ export const api = {
   setRole: (role) => request('/api/role', { method: 'POST', body: JSON.stringify({ role }) }),
   createTask: (pbc, body) => request('/api/tasks' + q(pbc), { method: 'POST', body: JSON.stringify(body) }),
   runItem: (id, pbc) => request('/api/items/' + encodeURIComponent(id) + '/run' + q(pbc), { method: 'POST' }),
-  answer: (id, pbc, approve, note) =>
-    request('/api/items/' + encodeURIComponent(id) + '/answer' + q(pbc), {
+  updateSpecDelivery: (id, body, pbc) =>
+    request(specDeliveryURL(id, pbc), { method: 'POST', body: JSON.stringify(body) }),
+  // 准入被拒后补输入：验收口径 / 数据范围 / 责任人。发起时重判。
+  admitInputs: (id, body, pbc) =>
+    request('/api/items/' + encodeURIComponent(id) + '/inputs' + q(pbc), {
       method: 'POST',
-      body: JSON.stringify({ approve, note: note || '' }),
+      body: JSON.stringify(body || {}),
     }),
   createUnit: (body) => request('/api/units', { method: 'POST', body: JSON.stringify(body) }),
+  startPBCTest: (path) => request(path, { method: 'POST' }),
+  materialPreview: (id) => request('/api/units/' + encodeURIComponent(id) + '/material-preview', { method: 'POST' }),
+  specPreview: (id, body) =>
+    request('/api/units/' + encodeURIComponent(id) + '/spec-preview', { method: 'POST', body: JSON.stringify(body) }),
+  // 作废单元：账本只追加，删掉就是一条 unit.removed 事实，单元自己的日志一条不动（#40）。
+  // createdSeq 是 CAS：作废只针对「列表里看到的那一版登记」，登记换过就 409，让调用方刷新重来。
+  removeUnit: (id, createdSeq) =>
+    request('/api/units/' + encodeURIComponent(id) + '?createdSeq=' + encodeURIComponent(createdSeq), { method: 'DELETE' }),
   svcVerify: (id, body) =>
     request('/api/units/' + encodeURIComponent(id) + '/svcverify', {
       method: 'POST',
@@ -74,7 +243,11 @@ export const api = {
     }),
   // v3.2：单元打 tag 进「发布编排」池；发布会是项目级批次
   tagUnit: (id) => request('/api/units/' + encodeURIComponent(id) + '/tag', { method: 'POST' }),
+  // 只读回放：按 tag 打下去的那一刻重算投影，回答「凭什么能发」。
+  replay: (id, tag) =>
+    request('/api/units/' + encodeURIComponent(id) + '/replay' + (tag ? '?tag=' + encodeURIComponent(tag) : '')),
   orch: (proj) => request('/api/projects/' + encodeURIComponent(proj) + '/orch'),
+  checkSITEntry: (path) => request(path, { method: 'HEAD', redirect: 'error', cache: 'no-store' }),
   release: (proj, body) =>
     request('/api/projects/' + encodeURIComponent(proj) + '/orch/release', {
       method: 'POST',
@@ -134,9 +307,36 @@ export const api = {
       body: JSON.stringify({ text }),
     }),
 
-  addAnnotation: (body) => request('/api/annotations', { method: 'POST', body: JSON.stringify(body) }),
+  importPrototype(pbc, file, createdSeq, delivery = false) {
+    const body = new FormData();
+    body.append('file', file);
+    // 浏览器生成 multipart boundary，不能沿用 JSON 请求头。
+    const registration = createdSeq > 0 ? '&createdSeq=' + encodeURIComponent(createdSeq) : '';
+    const route = delivery ? '/api/prototype-deliveries' : '/api/prototype-imports';
+    return request(route + q(pbc) + registration, { method: 'POST', headers: {}, body });
+  },
+  addAnnotation: (body, pbc) => request('/api/annotations' + q(pbc), { method: 'POST', body: JSON.stringify(body) }),
   saveDraft: (pbc, body) =>
     request('/api/artifacts' + q(pbc), { method: 'POST', body: JSON.stringify(body) }),
+
+  // v3.3：制品文件上传（#143 PRD / #144 AD / #145 AT）。
+  // 与保存草稿同一条事实，所以成功后同样只需重拉：版本线自己会多出一版。
+  uploadArtifact(pbc, artifact, file, proj) {
+    const body = new FormData();
+    body.append('file', file);
+    const path =
+      '/api/artifacts/upload' + q(pbc) +
+      '&artifact=' + encodeURIComponent(artifact) +
+      (proj ? '&proj=' + encodeURIComponent(proj) : '');
+    // 浏览器生成 multipart boundary，不能沿用 JSON 请求头。
+    return request(path, { method: 'POST', headers: {}, body });
+  },
+  // 版本列表只给元数据；要正文再按 v 单独取（正文可能上万字，不随列表搬）。
+  artifactVersions: (pbc, artifact, v) =>
+    request(
+      '/api/artifacts/versions' + q(pbc) + '&artifact=' + encodeURIComponent(artifact) +
+        (v ? '&v=' + encodeURIComponent(v) : ''),
+    ),
 
   // SSE：只通知「有变化了」，不携带账本内容。
   stream(pbc, onChange) {

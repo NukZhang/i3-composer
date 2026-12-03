@@ -2,11 +2,19 @@ package bff
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
 	"net/http"
+	"path"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,12 +35,56 @@ const (
 	agentsLog = "agents"
 )
 
+// loadUnits 读单元登记。登记与 BRD 版本线是项目级资产、落在服务主账本上
+// （见 release.go 的 sharedLog）：隔离实例里 s.Log 是本实例账本，
+// 拿它去读只能读到种子与 BRD，本实例刚登记的单元反而查不到（#161 验收第 1 条）。
 func (s *Server) loadUnits(ctx context.Context) (*store.UnitsView, error) {
-	facts, err := s.Log.Load(ctx, unitsLog)
+	facts, err := s.sharedLog().Load(ctx, unitsLog)
 	if err != nil {
 		return nil, err
 	}
 	return store.ProjectUnits(facts)
+}
+
+// requireRegisteredUnit 判单元是否在登记里。只看登记投影，不重放单元账本：
+// 首次写入本账的入口（保存制品、建单）用得到它，而那时本账可能还只有 seed 与 BRD。
+func (s *Server) requireRegisteredUnit(ctx context.Context, pbc string) error {
+	return s.unitRegisteredIn(ctx, pbc)
+}
+
+// unitRegisteredIn 只查登记，不重放单元账本。建单这类会紧接着写本账的入口用它：
+// 本项目账本本来可能是空的，此时单元重放只会是一条 unit.created（见 v23 的建单），
+// 但要读的是登记这件事本身，从主账本的 units 投影里查就够了（#161 验收在隔离实例上遇过）。
+func (s *Server) unitRegisteredIn(ctx context.Context, pbc string) error {
+	facts, err := s.sharedLog().Load(ctx, unitsLog)
+	if err != nil {
+		return err
+	}
+	uv, err := store.ProjectUnits(facts)
+	if err != nil {
+		return err
+	}
+	for _, unit := range uv.Units {
+		if unit.ID != pbc {
+			continue
+		}
+		return nil
+	}
+	// 措辞与清单读取那条保持一致：同一个原因，别让调用方按两句话写两个分支。
+	return fmt.Errorf("%w：所选项目下没有 PBC %s", errNotFound, pbc)
+}
+
+func (s *Server) registeredUnit(ctx context.Context, pbc string) (store.Unit, error) {
+	uv, err := s.loadUnits(ctx)
+	if err != nil {
+		return store.Unit{}, err
+	}
+	for _, unit := range uv.Units {
+		if unit.ID == pbc {
+			return unit, nil
+		}
+	}
+	return store.Unit{}, fmt.Errorf("%w：单元 %s 不存在", errNotFound, pbc)
 }
 
 func (s *Server) loadAgents(ctx context.Context) (*store.AgentsView, error) {
@@ -41,15 +93,6 @@ func (s *Server) loadAgents(ctx context.Context) (*store.AgentsView, error) {
 		return nil, err
 	}
 	return store.ProjectAgents(facts)
-}
-
-// loadBRD 读某个项目的 BRD 版本线（v2.7 起 BRD 挂在项目上）。
-func (s *Server) loadBRD(ctx context.Context, proj string) (*store.BRDView, error) {
-	facts, err := s.Log.Load(ctx, unitsLog)
-	if err != nil {
-		return nil, err
-	}
-	return store.ProjectBRD(facts, proj)
 }
 
 // ---------- 视图 ----------
@@ -77,14 +120,18 @@ type gateSet struct {
 
 type stateView struct {
 	*store.View
-	Agent *domain.Agent `json:"agent,omitempty"`
-	Gates gateSet       `json:"gates"`
+	Agent          *domain.Agent          `json:"agent,omitempty"`
+	Gates          gateSet                `json:"gates"`
+	TestApp        *pbcAppView            `json:"testApp,omitempty"`
+	SpecHead       *specHeadView          `json:"specHead,omitempty"`
+	StructureGates map[string]domain.Gate `json:"structureGates,omitempty"`
 	// Events 是经 pub/sub 收到的事件（收发闭环的证据）。
 	Events []store.EventRecord `json:"events,omitempty"`
 }
 
 func (s *Server) stateWithAgent(ctx context.Context, v *store.View) (stateView, error) {
 	sv := stateView{View: v}
+	sv.SpecHead = projectSpecHead(v)
 	// 经 pub/sub 收到的事件：附在视图上，页面能看见「事件真的回来了」。
 	sv.Events = s.eventsFor(ctx, v.PBC)
 	// 单元构成以 units 日志（注册表）为准：PBC 自己的日志可能早于 v2.3，
@@ -95,12 +142,25 @@ func (s *Server) stateWithAgent(ctx context.Context, v *store.View) (stateView, 
 		for _, u := range uv.Units {
 			if u.ID == v.PBC {
 				v.Kind, v.AgentID = u.Kind, u.AgentID
+				if u.Name != "" {
+					v.Name = u.Name
+				}
 				break
 			}
 		}
 	}
-	if v.AgentID == "" {
+	kind := domain.ParseKind(v.Kind)
+	if kind == domain.KindPBC {
 		sv.Gates.All = pbcGates(v)
+		sv.StructureGates = make(map[string]domain.Gate, len(v.Commits))
+		for _, commit := range v.Commits {
+			sv.StructureGates[commit.No] = v.StructureGate(commit.No)
+		}
+	}
+	if v.AgentID == "" {
+		if kind != domain.KindPBC {
+			sv.Gates.All = serviceCommitGates(v)
+		}
 		return sv, nil
 	}
 	av, err := s.loadAgents(ctx)
@@ -109,30 +169,41 @@ func (s *Server) stateWithAgent(ctx context.Context, v *store.View) (stateView, 
 	}
 	a := av.Agents[v.AgentID]
 	sv.Agent = a
-	switch domain.ParseKind(v.Kind) {
+	switch kind {
 	case domain.KindAgent:
 		sv.Gates.Agent = domain.AgentGates(a)
 		sv.Gates.All = sv.Gates.Agent
 	case domain.KindHybrid:
-		sv.Gates.PBC = pbcGates(v)
+		sv.Gates.PBC = serviceCommitGates(v)
 		sv.Gates.Agent = domain.AgentGates(a)
 		var svc domain.SvcVerify
 		if v.SvcVerify != nil {
 			svc = *v.SvcVerify
 		}
 		// 组合单元的服务侧用验收清单替换「原型还原」，与原型 renderVerifyHybrid 一致。
-		pbc3 := sv.Gates.PBC
-		if len(pbc3) == 4 {
-			pbc3 = pbc3[:3]
+		// 按 key 过滤而不是截前三条：闸表长短会变（#95 加了「符合规格」），
+		// 按下标截会把新闸悄悄丢掉。
+		pbc3 := make([]domain.Gate, 0, len(sv.Gates.PBC))
+		for _, g := range sv.Gates.PBC {
+			if g.Key == "visual" {
+				continue
+			}
+			pbc3 = append(pbc3, g)
 		}
 		sv.Gates.All = domain.HybridGates(pbc3, svc, sv.Gates.Agent)
-	default:
-		sv.Gates.All = pbcGates(v)
 	}
 	return sv, nil
 }
 
 func pbcGates(v *store.View) []domain.Gate {
+	var commit string
+	if len(v.Commits) != 0 {
+		commit = v.Commits[0].No
+	}
+	return append(serviceCommitGates(v), v.StructureGate(commit))
+}
+
+func serviceCommitGates(v *store.View) []domain.Gate {
 	if len(v.Commits) == 0 {
 		return nil
 	}
@@ -146,13 +217,31 @@ func pbcGates(v *store.View) []domain.Gate {
 //
 // 注意：这不是另一份真相——它就是 Project(facts) 的输出，和 /overview 同源。
 func (s *Server) state(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	v, err := s.load(r, c.PBC)
+	// 不带 pbc 不许回落某个默认单元（#43）：那是「拿另一个单元的完整答案冒充这个问题的答案」。
+	// 前端在 S.pbcId 为空时根本不发这个请求，套件全部显式带参——去掉默认不影响谁。
+	if strings.TrimSpace(r.URL.Query().Get("pbc")) == "" {
+		return fmt.Errorf("%w：/api/state 需要 ?pbc=<单元 id>", errBadRequest)
+	}
+	// 注册表里没有的 id 是 404，和 /api/replay 一致；只有「在注册表里、日志还空」才回 200 空投影——
+	// 那才是「刚建好还没事实」，和「id 写错了」必须分得开。
+	unit, err := s.registeredUnit(r.Context(), c.PBC)
+	if err != nil {
+		return err
+	}
+	// 这里才是 /api/state 真正的投影出口：v3 起 v23.state 覆盖了 v2 的 state，
+	// 对账必须挂在这一层，否则前端永远看不到失败（#53）。
+	// 走 loadState 而不是 load：读的时候先把 Dapr 已终态但账本仍 running 的执行项补落失败事实。
+	v, err := s.loadState(r, c.PBC)
 	if err != nil {
 		return err
 	}
 	sv, err := s.stateWithAgent(r.Context(), v)
 	if err != nil {
 		return err
+	}
+	if isGenericPBC(unit) && sv.SpecHead == nil {
+		testApp := s.pbcTestView(r, unit, v)
+		sv.TestApp = &testApp
 	}
 	writeJSON(w, http.StatusOK, sv)
 	return nil
@@ -193,6 +282,46 @@ func (s *Server) units(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	return nil
 }
 
+// removeUnit 作废一个交付单元：账本只追加，不物理删除——删除就是一条 unit.removed 事实。
+//
+// createdSeq 是 CAS：作废针对「当时看到的这一版登记」，迟到的请求不能误删同 ID 的后续登记。
+// 已经作废的 id 还可以重建，重建后拿到新的 registrySeq，旧请求自然失效。
+func (s *Server) removeUnit(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	if err := Require(c.Role, ActPbc); err != nil {
+		return err
+	}
+	seq, err := strconv.Atoi(r.URL.Query().Get("createdSeq"))
+	if err != nil || seq < 1 {
+		return fmt.Errorf("%w：作废需要当前登记序号 createdSeq（见 /api/units 的 registrySeq）", errBadRequest)
+	}
+	s.unitRegistryMu.Lock()
+	defer s.unitRegistryMu.Unlock()
+	units, err := s.loadUnits(r.Context())
+	if err != nil {
+		return err
+	}
+	id := r.PathValue("id")
+	for _, unit := range units.Units {
+		if unit.ID != id {
+			continue
+		}
+		if unit.RegistrySeq != seq {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "单元登记已变化，请刷新后重新确认"})
+			return nil
+		}
+		// 作废针对当前登记。迟到的请求不能误删同 ID 的后续登记。
+		opID := fmt.Sprintf("unit/removed/%s/%d", id, unit.RegistrySeq)
+		if _, err := s.sharedLog().AppendOp(r.Context(), unitsLog, opID, store.FactUnitRemoved, c.Role.String(),
+			map[string]any{"id": id, "createdSeq": unit.RegistrySeq}); err != nil {
+			return err
+		}
+		s.publish(id, store.FactUnitRemoved, map[string]any{"id": id})
+		writeJSON(w, http.StatusOK, map[string]string{"id": id, "status": "removed"})
+		return nil
+	}
+	return fmt.Errorf("%w：单元 %s 不存在", errNotFound, id)
+}
+
 var unitIDRe = regexp.MustCompile(`^[a-z][a-z0-9-]{1,23}$`)
 
 // createUnit 建一个交付单元。构成一经确定不可改：它在账本里是三条不同的交付物。
@@ -201,25 +330,41 @@ func (s *Server) createUnit(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		return err
 	}
 	var in struct {
-		ID      string `json:"id"`
-		Name    string `json:"name"`
-		Code    string `json:"code"`
-		Kind    string `json:"kind"`
-		AgentID string `json:"agentId"`
-		Proj    string `json:"proj"`
+		ID             string `json:"id"`
+		Name           string `json:"name"`
+		Code           string `json:"code"`
+		Kind           string `json:"kind"`
+		AgentID        string `json:"agentId"`
+		Proj           string `json:"proj"`
+		Profile        string `json:"profile"`
+		Responsibility string `json:"responsibility"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil {
 		return fmt.Errorf("%w：%v", errBadRequest, err)
 	}
 	in.ID = strings.TrimSpace(in.ID)
 	in.Name = strings.TrimSpace(in.Name)
+	in.Proj = strings.TrimSpace(in.Proj)
+	in.Responsibility = strings.TrimSpace(in.Responsibility)
+	k := domain.ParseKind(in.Kind)
+	generatedID := in.ID == "" && k == domain.KindPBC
+	if generatedID {
+		if in.Proj == "" {
+			return fmt.Errorf("%w：请先选择项目，再创建 PBC", errBadRequest)
+		}
+		var random [10]byte
+		rand.Read(random[:])
+		in.ID = "pbc-" + hex.EncodeToString(random[:])
+	}
 	if !unitIDRe.MatchString(in.ID) {
 		return fmt.Errorf("%w：单元 id 只能是小写字母开头的 a-z0-9-（2–24 位）", errBadRequest)
 	}
 	if in.Name == "" || len([]rune(in.Name)) > 40 {
 		return fmt.Errorf("%w：名称必填且不超过 40 字", errBadRequest)
 	}
-	k := domain.ParseKind(in.Kind)
+	if len([]rune(in.Responsibility)) > 240 {
+		return fmt.Errorf("%w：职责不得超过 240 字", errBadRequest)
+	}
 	// v3.0 起只有两种构成：pbc / agent。组合不是单元的属性——
 	// 一个单元只有一个 tag，硬拆会在回滚时说不清回哪一半；
 	// 「服务 + Agent 一起上」改到发布编排里勾进同一批次表达。
@@ -230,12 +375,14 @@ func (s *Server) createUnit(w http.ResponseWriter, r *http.Request, c reqCtx) er
 	if in.Kind != "" && !k.Valid() {
 		return fmt.Errorf("%w：kind 只能是 pbc / agent", errBadRequest)
 	}
+	if in.Profile != "" && (k != domain.KindPBC || in.Profile != domain.ProfileMaterialInbound) {
+		return fmt.Errorf("%w：业务实现类型无效", errBadRequest)
+	}
 	if k != domain.KindPBC && in.AgentID == "" {
 		return fmt.Errorf("%w：agent 单元必须指定 agentId（交付的 Agent 产物）", errBadRequest)
 	}
 	// 交付单元挂在项目下：项目必须存在（v2.7）。
 	// 老账本还没有 projects 日志：此时默认项目视为存在，升级不打断。
-	in.Proj = strings.TrimSpace(in.Proj)
 	if in.Proj == "" {
 		in.Proj = store.DefaultProject
 	}
@@ -252,11 +399,20 @@ func (s *Server) createUnit(w http.ResponseWriter, r *http.Request, c reqCtx) er
 			return fmt.Errorf("%w：项目 %s 不存在", errBadRequest, in.Proj)
 		}
 	}
+	s.unitRegistryMu.Lock()
+	defer s.unitRegistryMu.Unlock()
 	uv, err := s.loadUnits(r.Context())
 	if err != nil {
 		return err
 	}
 	for _, u := range uv.Units {
+		if k == domain.KindPBC && u.Kind == k.String() && u.Proj == in.Proj &&
+			strings.EqualFold(strings.TrimSpace(u.Name), in.Name) {
+			writeJSON(w, http.StatusConflict, map[string]string{
+				"error": fmt.Sprintf("项目中已存在同名 PBC「%s」，请选择已有 PBC 或更换名称", u.Name),
+			})
+			return nil
+		}
 		if u.ID == in.ID {
 			return fmt.Errorf("%w：单元 %s 已存在", errBadRequest, in.ID)
 		}
@@ -270,123 +426,77 @@ func (s *Server) createUnit(w http.ResponseWriter, r *http.Request, c reqCtx) er
 			return fmt.Errorf("%w：Agent %s 不存在", errBadRequest, in.AgentID)
 		}
 	}
+	if _, removed := uv.Removed[in.ID]; generatedID && removed {
+		return fmt.Errorf("%w：生成的编号与历史登记冲突", store.ErrSnapshotChanged)
+	}
+	// 已经有业务事实的单元复登后仍使用原账本。不能把旧项目、构成或
+	// Agent 的提交和发布证明移到另一个交付物上。
+	if old, removed := uv.Removed[in.ID]; removed && (old.Proj != in.Proj || old.Kind != k.String() ||
+		old.AgentID != in.AgentID || old.Profile != in.Profile) {
+		facts, err := s.Log.Load(r.Context(), in.ID)
+		if err != nil {
+			return err
+		}
+		for _, fact := range facts {
+			if fact.Type != store.FactUnitCreated {
+				return fmt.Errorf("%w：同 ID 复登会保留原账本，请沿用项目、构成及业务实现", errBadRequest)
+			}
+		}
+	}
 	code := strings.TrimSpace(in.Code)
 	if code == "" {
 		code = "PBC-" + strings.ToUpper(in.ID)
 	}
-	if _, err := s.Log.Append(r.Context(), unitsLog, store.FactUnitCreated, c.Role.String(), map[string]any{
-		"id": in.ID, "name": in.Name, "code": code, "kind": k.String(), "agentId": in.AgentID, "proj": in.Proj,
-	}); err != nil {
-		return err
+	unit := store.Unit{
+		ID: in.ID, Name: in.Name, Code: code, Kind: k.String(),
+		AgentID: in.AgentID, Proj: in.Proj, Profile: in.Profile, Responsibility: in.Responsibility,
 	}
-	// 单元自己的日志也要有 unit.created：/api/state 的 kind / name / agentId 由此而来。
-	// 同一条写入同时落两处（注册表 + 单元日志），两者都是投影的输出，不会分叉。
-	if _, err := s.Log.Append(r.Context(), in.ID, store.FactUnitCreated, c.Role.String(), map[string]any{
-		"name": in.Name, "kind": k.String(), "agentId": in.AgentID,
-	}); err != nil {
-		return err
-	}
-	s.publish(in.ID, "unit.created", map[string]any{"id": in.ID})
-	writeJSON(w, http.StatusCreated, map[string]any{"id": in.ID, "kind": k.String(), "proj": in.Proj})
-	return nil
-}
-
-// ---------- BRD ----------
-
-// brdProj 取请求里的项目号：?proj=xxx；不传就是种子项目。
-func brdProj(r *http.Request) string {
-	p := strings.TrimSpace(r.URL.Query().Get("proj"))
-	if p == "" {
-		return store.DefaultProject
-	}
-	return p
-}
-
-func (s *Server) brd(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	proj := brdProj(r)
-	v, err := s.loadBRD(r.Context(), proj)
-	if err != nil {
-		return err
-	}
-	writeJSON(w, http.StatusOK, struct {
-		*store.BRDView
-		Project string `json:"project"`
-	}{BRDView: v, Project: proj})
-	return nil
-}
-
-// saveBRD 每次保存都落一个草稿版本，和制品版本线同一规则。
-func (s *Server) saveBRD(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActBrd); err != nil {
-		return err
-	}
-	var in struct {
-		Text string `json:"text"`
-		Note string `json:"note"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512<<10)).Decode(&in); err != nil {
-		return fmt.Errorf("%w：%v", errBadRequest, err)
-	}
-	if strings.TrimSpace(in.Text) == "" {
-		return fmt.Errorf("%w：BRD 不能为空", errBadRequest)
-	}
-	if len([]rune(in.Text)) > 200000 {
-		return fmt.Errorf("%w：BRD 超过 20 万字", errBadRequest)
-	}
-	cur, err := s.loadBRD(r.Context(), brdProj(r))
-	if err != nil {
-		return err
-	}
-	ver := nextBRDVersion(cur)
-	// 上一版草稿要被新草稿取代；ProjectBRD 会在重放时处理 superseded。
-	note := strings.TrimSpace(in.Note)
-	if note == "" {
-		note = "保存 BRD 草稿"
-	}
-	if _, err := s.Log.Append(r.Context(), unitsLog, store.FactBRDSaved, c.Role.String(), map[string]any{
-		"proj": brdProj(r),
-		"v":    ver, "at": time.Now().Format("01-02 15:04"), "by": c.Role.String(),
-		"st": "draft", "note": note, "text": in.Text,
-	}); err != nil {
-		return err
-	}
-	s.publish("units", "brd.saved", map[string]any{"v": ver, "proj": brdProj(r)})
-	writeJSON(w, http.StatusCreated, map[string]any{"v": ver, "proj": brdProj(r)})
-	return nil
-}
-
-func nextBRDVersion(cur *store.BRDView) string {
-	if len(cur.Vers) == 0 {
-		// 第一版是 0.1，不是 1.1：新项目刚开始写，还没到「能对外」的版本。
-		return "v0.1"
-	}
-	// 0.x 阶段就在 0.x 上递增（0.1 → 0.2）：把 0.1 强行提到 1.2 会假装
-	// 这份 BRD 已经「到 1 了」，评审时会误读成熟度。
-	major, minor := -1, -1
-	for _, v := range cur.Vers {
-		var a, b int
-		if _, err := fmt.Sscanf(v.V, "v%d.%d", &a, &b); err == nil {
-			if a > major || (a == major && b > minor) {
-				major, minor = a, b
+	// 进程内的锁只覆盖本实例。用登记快照做 CAS，防止多实例各自通过判重后都成功。
+	// 并发撞上时重读登记快照再试：登记在主账本上，别的实例（以及工作流活动）也在写它，
+	// 读与写之间的空档足够让快照过期；一次不成功就放弃会让建单元偶发 409。
+	var record store.Fact
+	for attempt := range 4 {
+		if attempt > 0 {
+			time.Sleep(time.Duration(attempt) * 50 * time.Millisecond)
+			if uv, err = s.loadUnits(r.Context()); err != nil {
+				return err
 			}
 		}
+		record, err = s.sharedLog().Append(r.Context(), unitsLog, store.FactUnitCreated, c.Role.String(), unit,
+			store.AppendCondition{AfterSeq: uv.Seq})
+		if !errors.Is(err, store.ErrSnapshotChanged) {
+			break
+		}
 	}
-	if major < 0 {
-		return "v0.1"
+	if err != nil {
+		return err
 	}
-	if major == 0 {
-		return fmt.Sprintf("v0.%d", minor+1)
+	// 登记表是元数据的权威。只有登记成功的请求才为单元轨迹记录这次登记，
+	// 否则另一个实例被拒的请求仍可能写入同一个单元账本。
+	if _, err := s.Log.Append(r.Context(), in.ID, store.FactUnitCreated, c.Role.String(), map[string]any{
+		"name": in.Name, "kind": k.String(), "agentId": in.AgentID, "profile": in.Profile, "registrySeq": record.Seq,
+	}); err != nil {
+		slog.Warn("单元登记已落账，单元轨迹未记录登记", "unit", in.ID, "registrySeq", record.Seq, "err", err)
 	}
-	return fmt.Sprintf("v1.%d", minor+1)
+	s.publish(in.ID, "unit.created", map[string]any{"id": in.ID})
+	writeJSON(w, http.StatusCreated, map[string]any{"id": in.ID, "kind": k.String(), "proj": in.Proj, "profile": in.Profile, "registrySeq": record.Seq})
+	return nil
 }
 
 // ---------- Agent ----------
 
 type agentView struct {
 	*domain.Agent
-	Gates  []domain.Gate `json:"gates"`
-	Units  []string      `json:"units,omitempty"`
-	Worker *workerStatus `json:"worker,omitempty"`
+	Gates         []domain.Gate      `json:"gates"`
+	Units         []string           `json:"units,omitempty"`
+	Traffic       store.AgentTraffic `json:"traffic"`
+	Worker        *workerStatus      `json:"worker,omitempty"`
+	InvokeEnabled bool               `json:"invokeEnabled"`
+}
+
+func (s *Server) agentDTO(av *store.AgentsView, a *domain.Agent, units []string, role Role) agentView {
+	return agentView{Agent: a, Gates: domain.AgentGates(a), Units: units,
+		Traffic: av.Traffic[a.ID], Worker: s.workerStatus(a, role), InvokeEnabled: len(s.agentInvokeDigest) != 0 && s.Exec != nil}
 }
 
 func (s *Server) agents(w http.ResponseWriter, r *http.Request, c reqCtx) error {
@@ -410,7 +520,7 @@ func (s *Server) agents(w http.ResponseWriter, r *http.Request, c reqCtx) error 
 		if a == nil {
 			continue
 		}
-		out = append(out, agentView{Agent: a, Gates: domain.AgentGates(a), Units: refs[id], Worker: s.workerStatus(a, c.Role)})
+		out = append(out, s.agentDTO(av, a, refs[id], c.Role))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"agents": out})
 	return nil
@@ -435,7 +545,7 @@ func (s *Server) agent(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 			refs = append(refs, u.ID)
 		}
 	}
-	writeJSON(w, http.StatusOK, agentView{Agent: a, Gates: domain.AgentGates(a), Units: refs, Worker: s.workerStatus(a, c.Role)})
+	writeJSON(w, http.StatusOK, s.agentDTO(av, a, refs, c.Role))
 	return nil
 }
 
@@ -555,10 +665,19 @@ func (s *Server) agentPublish(w http.ResponseWriter, r *http.Request, c reqCtx) 
 		return fmt.Errorf("%w：Agent 四闸未过：%s", errBadRequest, strings.Join(bad, "、"))
 	}
 	a.EnsureDigest()
+	traffic := av.Traffic[a.ID]
+	active := traffic.Candidate
+	if active == nil {
+		active = traffic.Previous
+	}
+	if active != nil && active.Runnable && a.Digest == active.Digest {
+		writeJSON(w, http.StatusAccepted, map[string]any{"id": a.ID, "ver": active.Version, "digest": active.Digest})
+		return nil
+	}
 	if _, err := s.Log.Append(r.Context(), agentsLog, store.FactAgentPublish, c.Role.String(), map[string]any{
 		"agentId": a.ID, "ver": a.Ver, "digest": a.Digest, "tag": "v" + a.Ver,
 		"at": time.Now().Format("01-02 15:04"),
-	}); err != nil {
+	}, store.AppendCondition{AfterSeq: av.Seq}); err != nil {
 		return err
 	}
 	s.publish(agentsLog, "agent.published", map[string]any{"id": a.ID, "ver": a.Ver})
@@ -585,8 +704,9 @@ func (s *Server) agentRollout(w http.ResponseWriter, r *http.Request, c reqCtx) 
 	if a == nil {
 		return fmt.Errorf("%w：Agent %s", errNotFound, c.ItemID)
 	}
-	if !a.Published {
-		return fmt.Errorf("%w：%s 尚未发布，不能放量", errBadRequest, a.ID)
+	traffic := av.Traffic[a.ID]
+	if traffic.Candidate == nil || !traffic.Candidate.Runnable {
+		return fmt.Errorf("%w：%s 没有可执行的候选版本", errBadRequest, a.ID)
 	}
 	if in.Pct != 10 && in.Pct != 50 && in.Pct != 100 {
 		return fmt.Errorf("%w：放量档位只能是 10 / 50 / 100", errBadRequest)
@@ -601,8 +721,8 @@ func (s *Server) agentRollout(w http.ResponseWriter, r *http.Request, c reqCtx) 
 		return fmt.Errorf("%w：首发只能从 10%% 开始", errBadRequest)
 	}
 	if _, err := s.Log.Append(r.Context(), agentsLog, store.FactAgentRollout, c.Role.String(), map[string]any{
-		"agentId": a.ID, "pct": in.Pct,
-	}); err != nil {
+		"agentId": a.ID, "pct": in.Pct, "publishSeq": traffic.Candidate.PublishSeq,
+	}, store.AppendCondition{AfterSeq: av.Seq}); err != nil {
 		return err
 	}
 	s.publish(agentsLog, "agent.rollout", map[string]any{"id": a.ID, "pct": in.Pct})
@@ -610,7 +730,7 @@ func (s *Server) agentRollout(w http.ResponseWriter, r *http.Request, c reqCtx) 
 	return nil
 }
 
-// agentRollback 回滚到上一版：流量归零，版本指针回到上一个已发布版本。
+// agentRollback 撤下当前候选，恢复上一个可执行发布版本。
 func (s *Server) agentRollback(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	if err := Require(c.Role, ActDeploy); err != nil {
 		return err
@@ -623,19 +743,17 @@ func (s *Server) agentRollback(w http.ResponseWriter, r *http.Request, c reqCtx)
 	if a == nil {
 		return fmt.Errorf("%w：Agent %s", errNotFound, c.ItemID)
 	}
-	if !a.Published {
-		return fmt.Errorf("%w：%s 尚未发布，没有可回滚的版本", errBadRequest, a.ID)
+	traffic := av.Traffic[a.ID]
+	if traffic.Candidate == nil {
+		return fmt.Errorf("%w：%s 没有可回滚的发布版本", errBadRequest, a.ID)
 	}
 	to := ""
-	for _, r := range a.Runs {
-		if r.Ver != a.Ver {
-			to = r.Ver
-			break
-		}
+	if traffic.Previous != nil {
+		to = traffic.Previous.Version
 	}
 	if _, err := s.Log.Append(r.Context(), agentsLog, store.FactAgentRollback, c.Role.String(), map[string]any{
-		"agentId": a.ID, "to": to,
-	}); err != nil {
+		"agentId": a.ID, "to": to, "publishSeq": traffic.Candidate.PublishSeq,
+	}, store.AppendCondition{AfterSeq: av.Seq}); err != nil {
 		return err
 	}
 	s.publish(agentsLog, "agent.rollback", map[string]any{"id": a.ID, "to": to})
@@ -681,21 +799,70 @@ func (s *Server) svcVerify(w http.ResponseWriter, r *http.Request, c reqCtx) err
 
 // facts 是右栏「运行时」的数据源：真实的事实流，不是模拟日志。
 // 只给 seq/at/type/actor，不带 payload——运行时面板要的是「谁在什么时候做了什么」。
+// facts 列出某本账的事实。?limit=N 只回最近 N 条：
+// 页面只要一条事实流给人看，不需要每轮 refresh 都把整本账（几百条、还在长）从 Dapr 走一遍——
+// 那会占住 refresh，切角色后权限位要等它跑完才更新（#46）。
+// 不带 limit 仍然回全量（验收脚本核对账本用）。
 func (s *Server) facts(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	if c.PBC == agentInvocationsLog && !s.agentCaller(r) {
+		return ErrForbidden
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	facts, err := s.Log.Load(r.Context(), c.PBC)
 	if err != nil {
 		return err
 	}
 	out := make([]map[string]any, 0, len(facts))
 	for _, f := range facts {
-		out = append(out, map[string]any{"seq": f.Seq, "at": f.At, "type": f.Type, "actor": f.Actor})
+		// payload 是这条事实的原文摘要（只留标量，大数组截断，见 factScalars）：
+		// 轨迹站点「点开看原文」要能读到它，否则只剩 seq/actor，看不出这条事实说了什么（#136）。
+		payload := factScalars(f.Payload)
+		if f.Type == store.FactBRDSaved {
+			// BRD 正文（包括 Base64 原件）可通过项目版本接口读取。
+			delete(payload, "text")
+			delete(payload, "textBase64")
+		}
+		m := map[string]any{"seq": f.Seq, "at": f.At, "type": f.Type, "actor": f.Actor, "payload": payload}
+		// 试跑事实带上「kb 节点这轮拿到了什么 query」，0 篇时靠它分清
+		// 「没读到输入」和「没召回」——只给类型名，失败详情还得去翻别处（#33）。
+		if f.Type == store.FactAgentTrial {
+			var p struct {
+				Trial domain.Trial `json:"trial"`
+			}
+			if json.Unmarshal(f.Payload, &p) == nil {
+				if q := trialQueries(p.Trial); len(q) > 0 {
+					m["queries"] = q
+				}
+			}
+		}
+		if f.Type == store.FactAgentInvocation {
+			m["decision"] = factScalars(f.Payload)
+		}
+		out = append(out, m)
 	}
 	// 新的在前：和运行时日志的阅读顺序一致。
 	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
 		out[i], out[j] = out[j], out[i]
 	}
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"pbc": c.PBC, "facts": out})
 	return nil
+}
+
+// trialQueries 把一轮试跑里每个 kb 节点拿到的 query 收成「节点: query」或「节点: (空)」。
+// 被拦掉的节点在事实里看起来也是「什么都没载入」，得靠这个字段分开（#33）。
+func trialQueries(t domain.Trial) []string {
+	out := make([]string, 0, len(t.Assemblies))
+	for _, a := range t.Assemblies {
+		q := a.Query
+		if q == "" {
+			q = "(空)"
+		}
+		out = append(out, a.Node+": "+q)
+	}
+	return out
 }
 
 // ---------- 制品草稿 ----------
@@ -716,6 +883,7 @@ func (s *Server) saveDraft(w http.ResponseWriter, r *http.Request, c reqCtx) err
 		Text     string            `json:"text"`
 		Files    map[string]string `json:"files"`
 		Note     string            `json:"note"`
+		FromCode *string           `json:"fromCode,omitempty"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&in); err != nil {
 		return fmt.Errorf("%w：%v", errBadRequest, err)
@@ -725,16 +893,26 @@ func (s *Server) saveDraft(w http.ResponseWriter, r *http.Request, c reqCtx) err
 		return fmt.Errorf("%w：未知制品 %q", errBadRequest, in.Artifact)
 	}
 	// 编辑权按制品类型落到真正负责它的角色：
-	//   prd / at → BA（brd / acceptAT）
+	//   prd → PA（prd）：PRD 由产品架构师上传和保存，BA 只能读
+	//   at → BA（acceptAT）
 	//   proto / ad → PA（acceptProto / pbc）
 	//   backlog → BA（backlog）
 	//   code → DA（build）——代码是交付物，不是产品文档
 	if err := Require(c.Role, actFor(t)); err != nil {
 		return err
 	}
+	if err := requireExplicitUnit(r); err != nil {
+		return err
+	}
+	if err := s.requireRegisteredUnit(r.Context(), c.PBC); err != nil {
+		return err
+	}
 	if t == domain.Code {
 		if len(in.Files) == 0 {
 			return fmt.Errorf("%w：代码草稿必须给出 files", errBadRequest)
+		}
+		if err := validateSourceFiles(in.Files); err != nil {
+			return err
 		}
 	} else if strings.TrimSpace(in.Text) == "" {
 		return fmt.Errorf("%w：内容为空，不能保存", errBadRequest)
@@ -746,6 +924,12 @@ func (s *Server) saveDraft(w http.ResponseWriter, r *http.Request, c reqCtx) err
 	}
 	latest := func(x domain.Artifact) string { return domain.Latest(v.Versions, x) }
 	cur := latest(t)
+	if t == domain.Code {
+		current, _ := domain.LatestVersion(v.Versions, t)
+		if (in.FromCode == nil && current.St == domain.StDraft) || (in.FromCode != nil && *in.FromCode != cur) {
+			return fmt.Errorf("%w：请提供当前代码版本，刷新后重新编辑", errSpecConflict)
+		}
+	}
 	nv, err := domain.NextVersion(cur)
 	if err != nil {
 		return fmt.Errorf("%w：%v", errBadRequest, err)
@@ -753,7 +937,7 @@ func (s *Server) saveDraft(w http.ResponseWriter, r *http.Request, c reqCtx) err
 	// 同制品已有草稿时，新草稿取代它（superseded 由投影处理）。
 	ver := domain.Version{
 		T: t, V: nv, At: time.Now().Format("01-02 15:04"), By: workerFor(t),
-		Source: "手动编辑", DF: domain.DeriveRefs(t, latest), St: domain.StDraft,
+		Source: domain.SourceManual, DF: domain.DeriveRefs(t, latest), St: domain.StDraft,
 		Note: strings.TrimSpace(in.Note),
 	}
 	if ver.Note == "" {
@@ -764,7 +948,12 @@ func (s *Server) saveDraft(w http.ResponseWriter, r *http.Request, c reqCtx) err
 	} else {
 		ver.MD = in.Text
 	}
-	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactArtifactDrafted, c.Role.String(), ver); err != nil {
+	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactArtifactDrafted, c.Role.String(), ver,
+		store.AppendCondition{AfterSeq: v.Seq}); err != nil {
+		if errors.Is(err, store.ErrSnapshotChanged) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "单元账本已更新，请刷新后重新保存草稿"})
+			return nil
+		}
 		return err
 	}
 	s.publish(c.PBC, "artifact.drafted", map[string]any{"artifact": string(t), "version": nv})
@@ -772,11 +961,30 @@ func (s *Server) saveDraft(w http.ResponseWriter, r *http.Request, c reqCtx) err
 	return nil
 }
 
+func validateSourceFiles(files map[string]string) error {
+	// 文件路径既是账本中的键，又会在不同平台落盘。只保留唯一、可移植的相对路径。
+	for name, body := range files {
+		if !fs.ValidPath(name) || name == "." || strings.ContainsAny(name, "\\:\x00\r\n\t") ||
+			strings.Contains("/"+strings.ToLower(name)+"/", "/.git/") {
+			return fmt.Errorf("%w：源码文件路径无效 %q", errBadRequest, name)
+		}
+		if strings.ContainsRune(body, 0) {
+			return fmt.Errorf("%w：源码文件必须为 UTF-8 文本 %q", errBadRequest, name)
+		}
+		for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
+			if _, exists := files[dir]; exists {
+				return fmt.Errorf("%w：路径 %q 同时作为文件和目录", errBadRequest, dir)
+			}
+		}
+	}
+	return nil
+}
+
 // actFor 是制品编辑权对应的动作名。前端只做展示，真正的判定在这里。
 func actFor(t domain.Artifact) Act {
 	switch t {
 	case domain.PRD:
-		return ActBrd
+		return ActPrd
 	case domain.AT, domain.Backlog:
 		return ActAcceptAT
 	case domain.Code:
@@ -807,12 +1015,60 @@ func (s *Server) addAnnotation(w http.ResponseWriter, r *http.Request, c reqCtx)
 	if err := Require(c.Role, ActAcceptProto); err != nil {
 		return err
 	}
-	var in store.Anno
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil {
+	var body struct {
+		store.Anno
+		ImportSeq json.RawMessage `json:"importSeq"`
+		Line      json.RawMessage `json:"line"`
+		Preview   json.RawMessage `json:"preview"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+	if err := dec.Decode(&body); err != nil {
 		return fmt.Errorf("%w：%v", errBadRequest, err)
 	}
+	if dec.Decode(new(json.RawMessage)) != io.EOF {
+		return fmt.Errorf("%w：批注请求只接受一个 JSON 对象", errBadRequest)
+	}
+	in := body.Anno
 	if strings.TrimSpace(in.Text) == "" {
 		return fmt.Errorf("%w：批注内容不能为空", errBadRequest)
+	}
+	if body.ImportSeq != nil || body.Line != nil || body.Preview != nil {
+		if err := json.Unmarshal(body.ImportSeq, &in.ImportSeq); err != nil || in.ImportSeq <= 0 {
+			return fmt.Errorf("%w：批注需要正整数导入序号", errBadRequest)
+		}
+		imported := store.Anno{ImportSeq: in.ImportSeq, Text: in.Text}
+		if body.Line != nil {
+			if body.Preview != nil {
+				return fmt.Errorf("%w：交互预览批注需要矩形", errBadRequest)
+			}
+			line, err := decodePrototypeLine(body.Line)
+			if err != nil {
+				return err
+			}
+			imported.Line = line
+		} else {
+			if err := setPrototypeBox(&imported, in); err != nil {
+				return err
+			}
+			if body.Preview != nil {
+				preview, err := decodePrototypeBoxScope(body.Preview)
+				if err != nil {
+					return err
+				}
+				imported.Preview = preview
+			}
+		}
+		// 作废和落链要按同一把锁排序；普通原型框选继续走原有入口。
+		s.unitRegistryMu.Lock()
+		defer s.unitRegistryMu.Unlock()
+		meta, err := s.scopedPrototypeImport(r, c.PBC, imported.ImportSeq)
+		if err != nil {
+			return err
+		}
+		if imported.Preview != nil && meta.MediaType != "text/html" {
+			return fmt.Errorf("%w：交互页批注需要 HTML 导入", errBadRequest)
+		}
+		in = imported
 	}
 	in.By, in.At = c.Role.String(), time.Now().Format("01-02 15:04")
 	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactAnnotationAdded, c.Role.String(), in); err != nil {
@@ -835,17 +1091,43 @@ func (s *Server) inbox(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 		Task
 		Unit string `json:"unit"`
 		Kind string `json:"unitKind"`
+		// Status 与详情页头部同一份判据（#161）：需求池每一行直接显示阶段与下一步，
+		// 不再靠点进详情才知道这一项卡在哪。
+		Status *domain.ItemStatus `json:"status,omitempty"`
 	}
 	out := make([]inboxItem, 0, 16)
+	// 单元 id 在根账本上可能重名（验收每轮都叫 status-<tag>、各在一本隔离账上）。
+	// 每个 id 只认最新那一版登记（同 id、同项目）：先在投影里把 id 收敛成最后一次出现的单元，
+	// 再按「最后登记的先读」走一遍，本实例的登记后写，先被读到。
+	latest := map[string]store.Unit{}
 	for _, u := range uv.Units {
+		latest[u.ID] = u
+	}
+	for i := len(uv.Units) - 1; i >= 0; i-- {
+		u := uv.Units[i]
+		if last := latest[u.ID]; last.RegistrySeq > u.RegistrySeq {
+			continue
+		}
+		if latest[u.ID].RegistrySeq != u.RegistrySeq || latest[u.ID].Proj != u.Proj {
+			continue
+		}
 		v, err := s.load(r, u.ID)
+		if err != nil {
+			return err
+		}
+		if len(v.Items) == 0 {
+			continue
+		}
+		// 每个单元读一次账本、重投影一次生成记录，同单元的工作项共用这份结论。
+		ledger, err := s.loadItemStatusLedger(r, u.ID)
 		if err != nil {
 			return err
 		}
 		for _, it := range v.Items {
 			t := toTask(it)
 			t.PBC = u.ID
-			out = append(out, inboxItem{Task: t, Unit: u.Name, Kind: u.Kind})
+			status := itemStatus(ledger, it, c)
+			out = append(out, inboxItem{Task: t, Unit: u.Name, Kind: u.Kind, Status: &status})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })

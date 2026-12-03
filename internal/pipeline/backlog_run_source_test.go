@@ -1,0 +1,140 @@
+package pipeline
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/zhangkun/i3-composer/internal/artifacts"
+	"github.com/zhangkun/i3-composer/internal/domain"
+	"github.com/zhangkun/i3-composer/internal/specgen"
+)
+
+func TestCheckAndCommitBacklogSource(t *testing.T) {
+	t.Setenv("GOFLAGS", "-toolexec=/does-not-exist")
+	t.Setenv("GOWORK", "/does-not-exist")
+	p := &Pipeline{Store: artifacts.New(t.TempDir()), Work: filepath.Join(t.TempDir(), "pbc-work")}
+	files, err := specgen.Files(domain.ServiceSpec{}, domain.GoLayeredV1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files["internal/httpapi/check_only_test.go"] = "package httpapi\nfunc init() { panic(\"source checks ran generated code\") }\n"
+	files["docs/a-b.md"] = "before nested folder"
+	files["docs/a/example.md"] = "nested file\x00\xff\n"
+	ctx := context.Background()
+
+	digest, err := p.CheckAndCommitBacklogSource(ctx, "../run", files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retry, err := p.CheckAndCommitBacklogSource(ctx, "retry", maps.Clone(files)); err != nil || retry != digest {
+		t.Fatalf("retry = %q, %v, want %q", retry, err, digest)
+	}
+	bundle, err := p.Store.Get(digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(p.Work); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("PBC workspace was accessed: stat error = %v", err)
+	}
+	updated := maps.Clone(files)
+	updated["docs/a/example.md"] += "changed"
+	if changed, err := p.CheckAndCommitBacklogSource(ctx, "retry", updated); err != nil || changed == digest {
+		t.Fatalf("updated source = %q, %v, previous digest = %q", changed, err, digest)
+	}
+	t.Run("Git can recover the entire tree", func(t *testing.T) {
+		git, err := exec.LookPath("git")
+		if err != nil {
+			t.Skip("Git CLI is only needed to verify bundle interoperability")
+		}
+		tmp := t.TempDir()
+		bundlePath := filepath.Join(tmp, "source.bundle")
+		if err := os.WriteFile(bundlePath, bundle, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		runGit := func(args ...string) string {
+			t.Helper()
+			cmd := exec.CommandContext(ctx, git, args...)
+			cmd.Dir = tmp
+			cmd.Env = append(slices.DeleteFunc(os.Environ(), func(entry string) bool {
+				return strings.HasPrefix(entry, "GIT_")
+			}), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("git %v: %v\n%s", args, err, out)
+			}
+			return string(out)
+		}
+		runGit("init", "--bare", "--object-format=sha1")
+		commit := strings.Fields(runGit("bundle", "unbundle", bundlePath))[0]
+		runGit("fsck", "--strict", commit)
+		gotPaths := strings.Split(strings.TrimSuffix(runGit("ls-tree", "-r", "--name-only", "-z", commit), "\x00"), "\x00")
+		sort.Strings(gotPaths)
+		wantPaths := make([]string, 0, len(files))
+		for path, contents := range files {
+			wantPaths = append(wantPaths, path)
+			if got := runGit("cat-file", "blob", commit+":"+path); got != contents {
+				t.Errorf("recovered bytes differ for %s", path)
+			}
+		}
+		sort.Strings(wantPaths)
+		if !slices.Equal(gotPaths, wantPaths) {
+			t.Fatalf("recovered paths = %v, want %v", gotPaths, wantPaths)
+		}
+	})
+	t.Run("retry detects corrupted artifact", func(t *testing.T) {
+		blob := filepath.Join(p.Store.Root(), "blobs", "sha256", strings.TrimPrefix(digest, "sha256:"))
+		if err := os.WriteFile(blob, []byte("corrupted"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := p.CheckAndCommitBacklogSource(ctx, "retry", files)
+		if got != "" || !errors.Is(err, artifacts.ErrDigestMismatch) {
+			t.Fatalf("corrupted artifact = %q, %v, want digest mismatch", got, err)
+		}
+	})
+}
+
+func TestCheckAndCommitBacklogSourceRejectsBeforePublishing(t *testing.T) {
+	for _, tc := range []struct {
+		name, path, source, diagnostic string
+	}{
+		{"dependency", "main.go", "package main\nimport _ \"example.invalid/unknown/module\"\nfunc main() {}\n", "go list"},
+		{"static", "main.go", "package main\nimport \"fmt\"\nfunc main() { fmt.Printf(\"%d\", \"wrong\") }\n", "go vet"},
+		{"no Go packages", "README.md", "no code", "没有 Go 包"},
+		{"parent traversal", "dir/../main.go", "package main\n", "路径"},
+		{"absolute path", "/main.go", "package main\n", "路径"},
+		{"Git directory", "dir/.GIT/config", "", "路径"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &Pipeline{Store: artifacts.New(t.TempDir())}
+			files := map[string]string{"go.mod": "module example.com/source\n\ngo 1.22\n", tc.path: tc.source}
+			digest, err := p.CheckAndCommitBacklogSource(context.Background(), "run", files)
+			if digest != "" || err == nil || !strings.Contains(err.Error(), tc.diagnostic) {
+				t.Fatalf("digest = %q, error = %v, want %q", digest, err, tc.diagnostic)
+			}
+			if stored, err := p.Store.List(); err != nil || len(stored) != 0 {
+				t.Fatalf("failed check published artifacts: %v, %v", stored, err)
+			}
+		})
+	}
+}
+
+func TestCheckAndCommitBacklogSourceCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	p := &Pipeline{Store: artifacts.New(t.TempDir())}
+	digest, err := p.CheckAndCommitBacklogSource(ctx, "run", map[string]string{
+		"go.mod": "module example.com/source\n\ngo 1.22\n",
+		"x.go":   "package source\n",
+	})
+	if digest != "" || !errors.Is(err, context.Canceled) {
+		t.Fatalf("digest = %q, error = %v, want context cancellation", digest, err)
+	}
+}

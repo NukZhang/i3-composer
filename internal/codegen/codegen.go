@@ -6,7 +6,7 @@
 //
 //   - 文档类（PRD / AD / AT / Backlog）：markdown 正文，可读可编辑。
 //   - 代码类（code）：一个能 `go build`、能 `go test` 的 Go 模块，
-//     它的行为由验收标准（AT）决定，所以测试跑的是真实现。
+//     没有对应领域实现时只生成标明范围的脚手架。
 //
 // 生成是确定性的：同样的输入永远得到同样的字节，所以 digest 可复算。
 //
@@ -25,29 +25,15 @@ import (
 
 // Spec 是一次生成所需的全部输入。
 type Spec struct {
-	UnitID   string // 交付单元 id
-	UnitName string // 交付单元名
-	Kind     string // pbc | agent | hybrid
-	Title    string // 工作项标题
-	Change   string // new | feature | defect | backlog | doc
-	At       string // 时间戳
-}
-
-// Plural 是资源集合名（URL 路径用）。
-func (s Spec) Plural() string {
-	switch s.UnitID {
-	case "fee":
-		return "bills"
-	case "qa":
-		return "reviews"
-	case "dun":
-		return "collections"
-	default:
-		if s.UnitID == "" {
-			return "records"
-		}
-		return s.UnitID + "s"
-	}
+	UnitID      string   // 交付单元 id
+	UnitName    string   // 交付单元名
+	Kind        string   // pbc | agent | hybrid
+	Profile     string   // 业务 PBC 的制品类型，空表示无领域模板
+	DemoBilling bool     // 保留显式演示数据的缴费模板
+	Accept      []string // 账本中由业务人员填写的工作项口径
+	Title       string   // 工作项标题
+	Change      string   // new | feature | defect | backlog | doc
+	At          string   // 时间戳
 }
 
 // Acceptance 是一条验收标准。
@@ -63,27 +49,43 @@ type Acceptance struct {
 //
 // 文档（AT）与代码（单元测试）共用同一份清单：文档里写「Then 什么」，
 // 测试里就断言什么。这样「文档说一套、代码做另一套」不会发生。
+//
+// 有领域模板（material 入库）或显式演示（DemoBilling）时用各自的清单；
+// 否则只给「这套骨架本来就能被验的」五条——健康检查、列表、幂等、统计一致、
+// 错误可读。业务口径（费率、上限、状态流转）必须来自 spec 制品，
+// 不能由模板替客户拍板（#93）。
 func (s Spec) Acceptance() []Acceptance {
+	if s.Profile == domain.ProfileMaterialInbound {
+		return materialAcceptance
+	}
+	if !s.DemoBilling {
+		criteria, _ := s.scaffoldCriteria()
+		return criteria
+	}
+	w := s.Terms().Word
 	return []Acceptance{
 		{ID: "AC-1", Name: "健康检查可用", Given: "服务已启动", When: "请求 /healthz", Then: "返回 200 且带单元标识"},
-		{ID: "AC-2", Name: "列表可读", Given: "单元内有若干条记录", When: "请求列表接口", Then: "返回非空列表，且金额与逾期天数可读"},
+		{ID: "AC-2", Name: w + "列表可读", Given: "单元内有若干条" + w, When: "请求列表接口", Then: "返回非空列表，每条都有 id 与业务字段"},
 		{ID: "AC-3", Name: "批量生成幂等", Given: "带同一个幂等键提交两次", When: "调用生成接口", Then: "只入账一次，第二次返回同一结果"},
-		{ID: "AC-4", Name: "滞纳金封顶", Given: "逾期 400 天、金额 10000", When: "计算滞纳金", Then: "封顶在 2000（本金 20%），逾期更久也不增加"},
-		{ID: "AC-5", Name: "统计口径一致", Given: "列表非空", When: "请求统计接口", Then: "条数与金额合计与列表一致"},
+		{ID: "AC-4", Name: "统计口径一致", Given: "列表非空", When: "请求统计接口", Then: "条数与列表一致"},
+		{ID: "AC-5", Name: "错误可读", Given: "请求体不是合法 JSON", When: "调用生成接口", Then: "返回 400 且带一句原因"},
 	}
 }
 
 // render 做占位符替换。{{KEY}} 会被替换成对应值。
 func render(tmpl string, subs map[string]string) string {
-	out := tmpl
+	pairs := make([]string, 0, len(subs)*2)
 	for k, v := range subs {
-		out = strings.ReplaceAll(out, "{{"+k+"}}", v)
+		pairs = append(pairs, "{{"+k+"}}", v)
 	}
-	return out
+	return strings.NewReplacer(pairs...).Replace(tmpl)
 }
 
 // Docs 生成文档类制品的 markdown 正文。
 func Docs(s Spec) map[domain.Artifact]string {
+	if !s.DemoBilling && s.Profile != domain.ProfileMaterialInbound {
+		return s.scaffoldDocs()
+	}
 	out := map[domain.Artifact]string{}
 	out[domain.PRD] = s.prd()
 	out[domain.Proto] = s.proto()
@@ -95,12 +97,18 @@ func Docs(s Spec) map[domain.Artifact]string {
 
 // proto 是原型说明：这块交付物长什么样、用户怎么用它。
 func (s Spec) proto() string {
+	if s.Profile == domain.ProfileMaterialInbound {
+		return "# 材料入库原型\n\n入库单按类型带出来源单据、资产归属与财务口径，提交前核对计划余量。库房收发存明细支持按入库单号追溯。可操作界面随当前构建的业务制品发布。"
+	}
 	return render(protoTmpl, map[string]string{
 		"UNIT": s.UnitName, "TITLE": s.Title, "AT": s.At,
 	})
 }
 
 func (s Spec) prd() string {
+	if s.Profile == domain.ProfileMaterialInbound {
+		return "# 材料入库\n\n支持采购入库和甲供入库。确认前核对来源与计划余量，确认后按单号追溯材料、数量及归属。"
+	}
 	goal := map[string]string{
 		"new":     "新增一个此前不存在的交付能力",
 		"feature": "在已有能力上扩展边界",
@@ -117,8 +125,11 @@ func (s Spec) prd() string {
 }
 
 func (s Spec) ad() string {
+	if s.Profile == domain.ProfileMaterialInbound {
+		return "# 材料入库技术方案\n\nPOST /api/inbounds 校验来源、库房、单位及余量。确认事实固化入库明细与扣减后余量，GET /api/inbounds/{单号} 回放追溯。数量按千分位整数存算。"
+	}
 	return render(adTmpl, map[string]string{
-		"UNIT": s.UnitName, "TITLE": s.Title, "AT": s.At, "PLURAL": s.Plural(),
+		"UNIT": s.UnitName, "TITLE": s.Title, "AT": s.At, "PLURAL": s.Terms().Plural,
 	})
 }
 
@@ -149,22 +160,19 @@ func (s Spec) backlog() string {
 
 // Code 生成代码类制品：一个能编译、能测试的 Go 模块。
 //
-// 关键点：它实现的正是 AT 里写的那些口径（幂等、滞纳金封顶、统计一致），
-// 所以 `go test` 跑的是真实现，而不是对着空壳编出来的条数。
+// 有领域模板（material 入库）或显式演示（DemoBilling）时走各自实现；
+// 否则生成通用骨架——它实现的是 AT 里与业务无关的那几条
+// （健康、列表、幂等、统计一致），`go test` 跑的是真实现，
+// 而不是对着空壳编出来的条数。术语跟标题走，不夹带写死口径（#93）。
 func Code(s Spec) map[string]string {
-	p := s.Plural()
-	mod := "i3/" + s.UnitID
-	if s.UnitID == "" {
-		mod = "i3/unit"
+	if s.Profile == domain.ProfileMaterialInbound {
+		return materialCode(s)
 	}
-	subs := map[string]string{
-		"UNIT":   s.UnitName,
-		"TITLE":  s.Title,
-		"AT":     s.At,
-		"UNITID": s.UnitID,
-		"PLURAL": p,
-		"MOD":    mod,
+	if !s.DemoBilling {
+		return s.scaffoldCode()
 	}
+	subs := codeSubs(s)
+	subs["UNITID"] = s.UnitID
 	return map[string]string{
 		"go.mod":       render(goModTmpl, subs),
 		"main.go":      render(mainTmpl, subs),

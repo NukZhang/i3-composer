@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/zhangkun/i3-composer/internal/domain"
 )
@@ -29,6 +30,26 @@ func TestProjectUnitsRejectsMissingID(t *testing.T) {
 	_, err := ProjectUnits([]Fact{{Type: FactUnitCreated, Payload: []byte(`{"kind":"pbc"}`)}})
 	if err == nil {
 		t.Fatal("缺 id 必须报错")
+	}
+}
+
+func TestProjectUnitsAllowsReregisteringRemovedID(t *testing.T) {
+	facts := []Fact{
+		{Seq: 1, Type: FactUnitCreated, Payload: []byte(`{"id":"fee","name":"旧登记","kind":"pbc"}`)},
+		{Seq: 2, Type: FactUnitCreated, Payload: []byte(`{"id":"dun","name":"催缴","kind":"pbc"}`)},
+		{Seq: 3, Type: FactUnitRemoved, Payload: []byte(`{"id":"fee"}`)},
+		{Seq: 4, Type: FactUnitCreated, Payload: []byte(`{"id":"fee","name":"新登记","kind":"pbc"}`)},
+		{Seq: 5, Type: FactUnitRemoved, Payload: []byte(`{"id":"fee","createdSeq":1}`)},
+	}
+	v, err := ProjectUnits(facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Units) != 2 || v.Units[0].ID != "dun" || v.Units[1].ID != "fee" || v.Units[1].Name != "新登记" {
+		t.Fatalf("重登后的单元应重新出现在登记顺序末尾：%+v", v.Units)
+	}
+	if !v.Units[1].Reregistered || v.Units[1].RegistrySeq != 4 || len(v.Removed) != 0 {
+		t.Fatalf("过时的作废事实不能撤销新登记：%+v", v)
 	}
 }
 
@@ -129,6 +150,29 @@ func TestProjectAgentsRollbackZeroesTraffic(t *testing.T) {
 	}
 }
 
+func TestAgentTrafficReplaysLegacyRollbackToPublishedSnapshot(t *testing.T) {
+	a := domain.Agent{ID: "x-ops", Ver: "1.0.0", Flow: &domain.Flow{
+		Nodes: []domain.FlowNode{{ID: "start", T: domain.NodeStart}, {ID: "end", T: domain.NodeEnd}},
+		Edges: [][3]string{{"start", "end", ""}},
+	}}
+	a.BuiltDigest = domain.AgentDigest(a)
+	facts := []Fact{
+		{Seq: 1, Type: FactAgentDefined, Payload: mustJSON(a)},
+		{Seq: 2, Type: FactAgentPublish, Payload: mustJSON(map[string]any{"agentId": a.ID, "ver": a.Ver, "digest": a.BuiltDigest})},
+		{Seq: 3, Type: FactAgentBuilt, Payload: mustJSON(map[string]any{"agentId": a.ID, "ver": "1.0.1", "digest": "新草稿摘要"})},
+		{Seq: 4, Type: FactAgentRollback, Payload: mustJSON(map[string]any{"agentId": a.ID, "to": a.Ver})},
+	}
+	v, err := ProjectAgents(facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := v.Traffic[a.ID]
+	if got.Candidate != nil || got.Previous == nil || !got.Previous.Runnable ||
+		got.Previous.Digest != a.BuiltDigest || got.Previous.PublishSeq != 2 || got.PolicySeq != 4 {
+		t.Fatalf("历史回滚没有恢复原发布定义：%+v", got)
+	}
+}
+
 func TestProjectAgentsIgnoresIllegalRollout(t *testing.T) {
 	facts := agentFacts(10, 10)
 	facts = append(facts,
@@ -174,4 +218,179 @@ func mustJSON(v any) []byte {
 		panic(err)
 	}
 	return b
+}
+
+// #33：TrialRun 只记最后一次试跑，而最后一次可能是被白名单拦掉的一轮（query 空、loaded 0）。
+// lastLoadedTrial 必须钉在「最近一次真的载入了知识」的那一轮，不随后来的空装配滚掉。
+func TestProjectAgentsLastLoadedTrialSurvivesEmptyTrial(t *testing.T) {
+	loaded := domain.Trial{
+		In: "你们这个热玛吉能维持多久",
+		Assemblies: []domain.ContextAssembly{{
+			Node:   "n3",
+			Query:  "你们这个热玛吉能维持多久",
+			Loaded: []domain.LoadedChunk{{Doc: "产品口径字典/热玛吉", Ver: "2026.11.1", Score: 3}},
+		}},
+	}
+	// 第二轮：工具被白名单拦掉，kb 没拿到输入。
+	empty := domain.Trial{
+		In:         "你们这个热玛吉能维持多久",
+		Assemblies: []domain.ContextAssembly{{Node: "n3", Query: "", Loaded: nil}},
+	}
+	facts := agentFacts(9, 10)
+	facts = append(facts,
+		Fact{Type: FactAgentTrial, Payload: mustJSON(map[string]any{"agentId": "x-fe", "trial": loaded, "at": "01:00", "by": "DA"})},
+		Fact{Type: FactAgentTrial, Payload: mustJSON(map[string]any{"agentId": "x-fe", "trial": empty, "at": "02:00", "by": "DA"})},
+	)
+	v, err := ProjectAgents(facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := v.Agents["x-fe"]
+	if a == nil {
+		t.Fatal("agent 未投影出来")
+	}
+	if a.TrialAt != "02:00" {
+		t.Fatalf("TrialRun 仍应是最新一轮，实际 at=%q", a.TrialAt)
+	}
+	if a.LastLoadedTrial == nil || a.LastLoadedAt != "01:00" {
+		t.Fatalf("lastLoadedTrial 应停在真召回的那一轮（01:00），实际 %+v at=%q", a.LastLoadedTrial, a.LastLoadedAt)
+	}
+	if len(a.LastLoadedTrial.Assemblies) != 1 || a.LastLoadedTrial.Assemblies[0].Query == "" {
+		t.Fatalf("lastLoadedTrial 必须带着当轮装配：%+v", a.LastLoadedTrial.Assemblies)
+	}
+}
+
+// TestTrialPreciseTimeOrdersSameMinute：同一分钟内连跑两轮（先真召回、后被白名单拦掉），
+// 分钟粒度的 at 分不出先后；trial.atExact 必须能把「最近一次检索」钉在真召回的那一轮（#47）。
+func TestTrialPreciseTimeOrdersSameMinute(t *testing.T) {
+	loaded := &domain.Trial{In: "x", Assemblies: []domain.ContextAssembly{
+		{Node: "n3", Query: "退款时效", Loaded: []domain.LoadedChunk{{Doc: "a.md", Score: 9}}, Budget: domain.BudgetInfo{Total: 1}},
+	}}
+	empty := &domain.Trial{In: "x", Assemblies: []domain.ContextAssembly{{Node: "n3", Query: "", Budget: domain.BudgetInfo{Total: 1}}}}
+	loaded.AtExact = "2026-11-27T08:35:01.000000001Z"
+	empty.AtExact = "2026-11-27T08:35:30.000000002Z"
+	facts := agentFacts(9, 10)
+	facts = append(facts,
+		Fact{Type: FactAgentTrial, Payload: mustJSON(map[string]any{"agentId": "x-fe", "trial": loaded, "at": "08:35", "by": "DA"})},
+		Fact{Type: FactAgentTrial, Payload: mustJSON(map[string]any{"agentId": "x-fe", "trial": empty, "at": "08:35", "by": "DA"})},
+	)
+	v, err := ProjectAgents(facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := v.Agents["x-fe"]
+	if a.TrialRunAt != empty.AtExact {
+		t.Fatalf("TrialRunAt 应是最后一轮的精确时间，实际 %q", a.TrialRunAt)
+	}
+	if a.LastLoadedTrial == nil || a.LastLoadedTrial.AtExact != loaded.AtExact {
+		t.Fatalf("lastLoadedTrial 应停在真召回的那一轮，实际 %+v", a.LastLoadedTrial)
+	}
+	// 被拦的一轮（08:35:30）之后没有新的召回：不能反着说「已重新载入」。
+	if v.LoadedSinceTrial(a, empty.AtExact, "08:35") {
+		t.Fatal("被拦一轮之后没有真召回，LoadedSinceTrial 不应为真")
+	}
+	// 真召回一轮（08:35:01）之后有新的召回（就是它自己之后的那轮不算，这里反向验证）：
+	if !v.LoadedSinceTrial(a, loaded.AtExact, "08:35") {
+		t.Fatal("真召回一轮落地后最近一次召回就是它自己，LoadedSinceTrial 应为真")
+	}
+}
+
+// TestTrialWithEmptyQueryDoesNotPinLastLoaded：query 非空、却被白名单挡到一篇没进（note 归因
+// 「没读到输入」）的一轮不算「最近一次检索」；真·没召回（query 有、note「没召回」）是真检索过。
+func TestTrialWithEmptyQueryDoesNotPinLastLoaded(t *testing.T) {
+	loaded := &domain.Trial{Assemblies: []domain.ContextAssembly{
+		{Node: "n3", Query: "退款时效", Loaded: []domain.LoadedChunk{{Doc: "a.md", Score: 9}}},
+	}}
+	blocked := &domain.Trial{Assemblies: []domain.ContextAssembly{{
+		Node: "n3", Query: "退款时效", Note: "没读到输入：这一轮 kb 节点拿到的 query 是空的，不是知识库没召回",
+	}}}
+	missed := &domain.Trial{Assemblies: []domain.ContextAssembly{{
+		Node: "n3", Query: "退款时效", Note: "没召回：query 读到了，但没有一篇文档命中阈值，该进知识库补文档或调阈值",
+	}}}
+	facts := agentFacts(9, 10)
+	facts = append(facts,
+		Fact{Type: FactAgentTrial, Payload: mustJSON(map[string]any{"agentId": "x-fe", "trial": loaded, "at": "08:00"})},
+		Fact{Type: FactAgentTrial, Payload: mustJSON(map[string]any{"agentId": "x-fe", "trial": blocked, "at": "08:01"})},
+	)
+	v, _ := ProjectAgents(facts)
+	if a := v.Agents["x-fe"]; a.LastLoadedTrial == nil || a.LastLoadedAt != "08:00" {
+		t.Fatalf("被挡的一轮不应改写 lastLoadedTrial，实际 at=%q", a.LastLoadedAt)
+	}
+	facts = append(facts, Fact{Type: FactAgentTrial, Payload: mustJSON(map[string]any{"agentId": "x-fe", "trial": missed, "at": "08:02"})})
+	v, _ = ProjectAgents(facts)
+	if a := v.Agents["x-fe"]; a.LastLoadedAt != "08:02" {
+		t.Fatalf("真·没召回的一轮是查过了的，应更新 lastLoadedTrial，实际 at=%q", a.LastLoadedAt)
+	}
+}
+
+// agents 日志多实例共用：最近一轮可能是别人跑的那一轮。TrialRuns 按轮列出并带 runId，
+// 断言才能找回自己那一轮，而不是假定 TrialRun 就是自己的（#61）。
+func TestTrialRunsListNewestFirstWithRunID(t *testing.T) {
+	loaded := domain.Trial{In: "a", AtExact: "2026-11-27T08:48:12.100Z"}
+	empty := domain.Trial{In: "b", AtExact: "2026-11-27T08:48:20.500Z"}
+	// runId 为空的老事实排最前：投影按事实顺序追加，这一条最新，回滚时它先于其他轮落地。
+	facts := agentFacts(9, 10)
+	facts = append(facts,
+		Fact{Type: FactAgentTrial, Payload: mustJSON(map[string]any{
+			"agentId": "x-fe", "trial": loaded, "at": "11-27 08:47", "by": "SA"})},
+		Fact{Type: FactAgentTrial, Payload: mustJSON(map[string]any{
+			"agentId": "x-fe", "trial": loaded, "at": "11-27 08:48", "by": "DA", "runId": "v26-4b"})},
+		Fact{Type: FactAgentTrial, Payload: mustJSON(map[string]any{
+			"agentId": "x-fe", "trial": empty, "at": "11-27 08:48", "by": "DA", "runId": "exec-5"})},
+	)
+	v, err := ProjectAgents(facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := v.Agents["x-fe"]
+	got := make([]string, 0, len(a.TrialRuns))
+	for _, r := range a.TrialRuns {
+		got = append(got, r.RunID)
+	}
+	// 没带 runId 的那轮（外部提交/老账本）照样列出来，runId 为空。
+	if len(got) != 3 || got[0] != "exec-5" || got[1] != "v26-4b" || got[2] != "" {
+		t.Fatalf("TrialRuns 应新的在前并带 runId，实际 %v", got)
+	}
+	// 人看的那个时间按本机时区渲染（账本里存的是精确 UTC），断言必须同样换算，
+	// 否则这条用例只在 UTC 机器上过（分支上写死 08:48:12，在 CST 必挂）。
+	wantAt, err := time.Parse(time.RFC3339Nano, "2026-11-27T08:48:12.100Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := wantAt.Local().Format("01-02 15:04:05"); a.TrialRuns[1].At != want || a.TrialRuns[1].AtExact != "2026-11-27T08:48:12.100Z" {
+		t.Fatalf("每轮要带落地时间（人看的带秒 + 精确），期望 %q，实际 %+v", want, a.TrialRuns[1])
+	}
+	if a.TrialRuns[1].Trial == nil || a.TrialRuns[1].Trial.In != "a" {
+		t.Fatalf("每轮要带结论本身，实际 %+v", a.TrialRuns[1].Trial)
+	}
+}
+
+func TestAgentTrafficCanReplayRollbackBeyondTwoPublications(t *testing.T) {
+	var facts []Fact
+	var firstDigest string
+	for _, version := range []string{"1.0.0", "1.0.1", "1.0.2"} {
+		a := domain.Agent{ID: "agent", Ver: version, Prompt: version, Flow: &domain.Flow{
+			Nodes: []domain.FlowNode{{ID: "start", T: domain.NodeStart}, {ID: "end", T: domain.NodeEnd}},
+			Edges: [][3]string{{"start", "end", ""}},
+		}}
+		a.BuiltDigest = domain.AgentDigest(a)
+		if firstDigest == "" {
+			firstDigest = a.BuiltDigest
+		}
+		facts = append(facts,
+			Fact{Seq: len(facts) + 1, Type: FactAgentDefined, Payload: mustJSON(a)},
+			Fact{Seq: len(facts) + 2, Type: FactAgentPublish,
+				Payload: mustJSON(map[string]any{"agentId": a.ID, "ver": version, "digest": a.BuiltDigest})},
+		)
+	}
+	facts = append(facts, Fact{Seq: 7, Type: FactAgentRollback,
+		Payload: mustJSON(map[string]any{"agentId": "agent", "to": "1.0.0"})})
+	view, err := ProjectAgents(facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := view.Traffic["agent"].Previous
+	if got == nil || got.Digest != firstDigest || got.PublishSeq != 2 {
+		t.Fatalf("历史回滚未恢复目标版本：%+v", got)
+	}
 }

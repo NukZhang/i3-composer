@@ -1,0 +1,491 @@
+{
+  "project": "p236a",
+  "pbc": "story-i155e",
+  "first": {
+    "snapshot": {
+      "projectId": "p236a",
+      "unitId": "story-i155e",
+      "registrySeq": 8,
+      "pins": [
+        {
+          "kind": "brd",
+          "version": "v0.1",
+          "digest": "sha256:1285383ad301db89a086cf67ff290b058e71f267eb6cd47b60f8f94fbec33b2a",
+          "format": "markdown",
+          "sourceSeq": 9,
+          "sourceHash": "sha256:521967ac04e0adfbc7c23fa951c3c6c663f6dc31857cc0b75fe34e784f924b2b"
+        },
+        {
+          "kind": "prd",
+          "version": "1.0.1",
+          "digest": "sha256:9d595e4b1bc3046b79dd6908d636ea11e1efb7de286a48b36bf975ba9b3ff9d0",
+          "format": "markdown",
+          "sourceSeq": 2,
+          "sourceHash": "sha256:7f6e6091e9c363939bc6969af1dcd90c63d4a52cc42a95eb2d0d8eb02928a1a1"
+        },
+        {
+          "kind": "ad",
+          "version": "1.0.1",
+          "digest": "sha256:b54477cf5787c25426bfe74fa89ac6d5dd99448c28e6cc231ffe44de9fe324d7",
+          "format": "markdown",
+          "sourceSeq": 4,
+          "sourceHash": "sha256:fe3d9b498283718f2d896c355fcaff85cc31488d2a667c3f836fe3ca199ce5c0"
+        },
+        {
+          "kind": "at",
+          "version": "1.0.1",
+          "digest": "sha256:fa98a267fb6cadfbd0b4b23072a1d04d6b8d34e6f750a5007079b0e04d6b80df",
+          "format": "markdown",
+          "sourceSeq": 3,
+          "sourceHash": "sha256:86d3f3f2279f50df11a144fb4be8245c4ac14085d306bad40a1205be9e940657"
+        },
+        {
+          "kind": "proto",
+          "version": "1.0.1",
+          "digest": "sha256:00f9c04be53efd6aea59a68dc8300bb466459e1f54dd892293abfa3c900e5b55",
+          "format": "html",
+          "sourceSeq": 5,
+          "sourceHash": "sha256:96c9da679c845f9c90b1ae6a0774a8ffc7be3d606dbca91b052ce611b5f79e8d"
+        }
+      ],
+      "seq": 6,
+      "by": "PA",
+      "at": "2026-12-01T05:11:32Z",
+      "hash": "sha256:4f4986243854d93c378a8caa62a4e15c3b2776e3cc309193208ca1665acdb44f"
+    },
+    "detail": {
+      "id": "backlog_story_i155e_6_b7ecd48b27dcb04fa80a3ff0",
+      "snapshotSeq": 6,
+      "snapshotHash": "sha256:4f4986243854d93c378a8caa62a4e15c3b2776e3cc309193208ca1665acdb44f",
+      "status": "generated",
+      "by": "PA",
+      "at": "2026-12-01T05:11:32Z",
+      "storyCount": 2,
+      "taskCount": 1,
+      "testCount": 1,
+      "draft": {
+        "stories": [
+          {
+            "id": "US-001",
+            "title": "登记领料",
+            "role": "仓管员",
+            "capability": "登记领料",
+            "value": "追踪库存",
+            "priority": "P1",
+            "status": "draft",
+            "sources": [
+              {
+                "kind": "prd",
+                "version": "1.0.1",
+                "digest": "sha256:9d595e4b1bc3046b79dd6908d636ea11e1efb7de286a48b36bf975ba9b3ff9d0",
+                "sourceSeq": 2,
+                "startLine": 2,
+                "endLine": 4
+              }
+            ],
+            "acceptanceIds": [],
+            "dependsOn": []
+          },
+          {
+            "id": "US-002",
+            "title": "审核领料",
+            "role": "库管主管",
+            "capability": "审核领料",
+            "value": "阻止未经批准的出库",
+            "priority": "P2",
+            "status": "draft",
+            "sources": [
+              {
+                "kind": "prd",
+                "version": "1.0.1",
+                "digest": "sha256:9d595e4b1bc3046b79dd6908d636ea11e1efb7de286a48b36bf975ba9b3ff9d0",
+                "sourceSeq": 2,
+                "startLine": 6,
+                "endLine": 10
+              }
+            ],
+            "acceptanceIds": [
+              "AC-002"
+            ],
+            "dependsOn": [
+              "US-001"
+            ]
+          }
+        ],
+        "tasks": [
+          {
+            "id": "US-002-T1",
+            "storyId": "US-002",
+            "title": "校验领料审批权限",
+            "owner": "",
+            "sources": [
+              {
+                "kind": "prd",
+                "version": "1.0.1",
+                "digest": "sha256:9d595e4b1bc3046b79dd6908d636ea11e1efb7de286a48b36bf975ba9b3ff9d0",
+                "sourceSeq": 2,
+                "startLine": 11,
+                "endLine": 11
+              }
+            ]
+          }
+        ],
+        "emptyReason": "",
+        "tests": [
+          {
+            "id": "AC-002",
+            "title": "审核通过",
+            "given": "仓库已有待审核的领料单",
+            "when": "库管主管通过审核",
+            "then": "领料单记为已审核",
+            "storyIds": [
+              "US-002"
+            ],
+            "sources": [
+              {
+                "kind": "at",
+                "version": "1.0.1",
+                "digest": "sha256:fa98a267fb6cadfbd0b4b23072a1d04d6b8d34e6f750a5007079b0e04d6b80df",
+                "sourceSeq": 3,
+                "startLine": 2,
+                "endLine": 6
+              }
+            ]
+          }
+        ],
+        "gaps": [
+          {
+            "storyId": "US-002",
+            "testId": "AC-009",
+            "reason": "PRD 引用的验收编号在当前 AT 中缺失"
+          },
+          {
+            "storyId": "US-001",
+            "testId": "",
+            "reason": "Story 缺少完整且明确关联的验收测试"
+          }
+        ]
+      },
+      "workers": [
+        "PA",
+        "DA"
+      ]
+    }
+  },
+  "second": {
+    "snapshot": {
+      "projectId": "p236a",
+      "unitId": "story-i155e",
+      "registrySeq": 8,
+      "pins": [
+        {
+          "kind": "brd",
+          "version": "v0.1",
+          "digest": "sha256:1285383ad301db89a086cf67ff290b058e71f267eb6cd47b60f8f94fbec33b2a",
+          "format": "markdown",
+          "sourceSeq": 9,
+          "sourceHash": "sha256:521967ac04e0adfbc7c23fa951c3c6c663f6dc31857cc0b75fe34e784f924b2b"
+        },
+        {
+          "kind": "prd",
+          "version": "1.0.2",
+          "digest": "sha256:158a5286f8ea1ed8d18bc3014a736ca1c7daf5a770f3a0ebfc3d1455d1b4a938",
+          "format": "markdown",
+          "sourceSeq": 9,
+          "sourceHash": "sha256:011bf3048d5b9ce87f579c26bda3af48f2ac75b510bd31cfee63fa951db5d0b0"
+        },
+        {
+          "kind": "ad",
+          "version": "1.0.1",
+          "digest": "sha256:b54477cf5787c25426bfe74fa89ac6d5dd99448c28e6cc231ffe44de9fe324d7",
+          "format": "markdown",
+          "sourceSeq": 4,
+          "sourceHash": "sha256:fe3d9b498283718f2d896c355fcaff85cc31488d2a667c3f836fe3ca199ce5c0"
+        },
+        {
+          "kind": "at",
+          "version": "1.0.1",
+          "digest": "sha256:fa98a267fb6cadfbd0b4b23072a1d04d6b8d34e6f750a5007079b0e04d6b80df",
+          "format": "markdown",
+          "sourceSeq": 3,
+          "sourceHash": "sha256:86d3f3f2279f50df11a144fb4be8245c4ac14085d306bad40a1205be9e940657"
+        },
+        {
+          "kind": "proto",
+          "version": "1.0.1",
+          "digest": "sha256:00f9c04be53efd6aea59a68dc8300bb466459e1f54dd892293abfa3c900e5b55",
+          "format": "html",
+          "sourceSeq": 5,
+          "sourceHash": "sha256:96c9da679c845f9c90b1ae6a0774a8ffc7be3d606dbca91b052ce611b5f79e8d"
+        }
+      ],
+      "seq": 10,
+      "by": "PA",
+      "at": "2026-12-01T05:11:33Z",
+      "hash": "sha256:3c440f599337bba0f66b617d68fc69c97d53d090a6902e3686ae23c488ceeee7"
+    },
+    "detail": {
+      "id": "backlog_story_i155e_10_77f03bbce857769a3336a47a",
+      "snapshotSeq": 10,
+      "snapshotHash": "sha256:3c440f599337bba0f66b617d68fc69c97d53d090a6902e3686ae23c488ceeee7",
+      "status": "generated",
+      "by": "PA",
+      "at": "2026-12-01T05:11:33Z",
+      "storyCount": 0,
+      "taskCount": 0,
+      "testCount": 1,
+      "draft": {
+        "stories": [],
+        "tasks": [],
+        "emptyReason": "PRD 中缺少写明角色、能力和价值的当前范围 Story",
+        "tests": [
+          {
+            "id": "AC-002",
+            "title": "审核通过",
+            "given": "仓库已有待审核的领料单",
+            "when": "库管主管通过审核",
+            "then": "领料单记为已审核",
+            "storyIds": [],
+            "sources": [
+              {
+                "kind": "at",
+                "version": "1.0.1",
+                "digest": "sha256:fa98a267fb6cadfbd0b4b23072a1d04d6b8d34e6f750a5007079b0e04d6b80df",
+                "sourceSeq": 3,
+                "startLine": 2,
+                "endLine": 6
+              }
+            ]
+          }
+        ],
+        "gaps": [
+          {
+            "storyId": "US-002",
+            "testId": "AC-002",
+            "reason": "AT 引用的 Story 不在当前 Backlog 范围"
+          }
+        ]
+      },
+      "workers": [
+        "PA",
+        "DA"
+      ]
+    }
+  },
+  "history": [
+    {
+      "id": "backlog_story_i155e_10_77f03bbce857769a3336a47a",
+      "snapshotSeq": 10,
+      "snapshotHash": "sha256:3c440f599337bba0f66b617d68fc69c97d53d090a6902e3686ae23c488ceeee7",
+      "status": "generated",
+      "by": "PA",
+      "at": "2026-12-01T05:11:33Z",
+      "storyCount": 0,
+      "taskCount": 0,
+      "testCount": 1
+    },
+    {
+      "id": "backlog_story_i155e_6_b7ecd48b27dcb04fa80a3ff0",
+      "snapshotSeq": 6,
+      "snapshotHash": "sha256:4f4986243854d93c378a8caa62a4e15c3b2776e3cc309193208ca1665acdb44f",
+      "status": "generated",
+      "by": "PA",
+      "at": "2026-12-01T05:11:32Z",
+      "storyCount": 2,
+      "taskCount": 1,
+      "testCount": 1
+    }
+  ],
+  "oldSource": {
+    "kind": "prd",
+    "version": "1.0.1",
+    "digest": "sha256:9d595e4b1bc3046b79dd6908d636ea11e1efb7de286a48b36bf975ba9b3ff9d0",
+    "format": "markdown",
+    "sourceSeq": 2,
+    "sourceHash": "sha256:7f6e6091e9c363939bc6969af1dcd90c63d4a52cc42a95eb2d0d8eb02928a1a1",
+    "text": "# 库存领料要求\n## US-001 登记领料\n作为仓管员，我希望登记领料，以便追踪库存。\n- Priority: P1\n\n## US-002 审核领料\n作为库管主管，我希望审核领料，以便阻止未经批准的出库。\n- Priority: P2\n- Depends on: US-001\n- Acceptance: AC-009\n- Task: 校验领料审批权限"
+  },
+  "newSource": {
+    "kind": "prd",
+    "version": "1.0.2",
+    "digest": "sha256:158a5286f8ea1ed8d18bc3014a736ca1c7daf5a770f3a0ebfc3d1455d1b4a938",
+    "format": "markdown",
+    "sourceSeq": 9,
+    "sourceHash": "sha256:011bf3048d5b9ce87f579c26bda3af48f2ac75b510bd31cfee63fa951db5d0b0",
+    "text": "领料申请须保留单号与申请日期。库存管理员每天盘点余量，差异由审核人员复核。"
+  },
+  "renderedSnippet": "## US-002 审核领料\n作为库管主管，我希望审核领料，以便阻止未经批准的出库。\n- Priority: P2\n- Depends on: US-001\n- Acceptance: AC-009",
+  "finalFacts": [
+    {
+      "actor": "i3-backlog",
+      "at": "2026-12-01T05:11:33Z",
+      "payload": {
+        "id": "backlog_story_i155e_10_77f03bbce857769a3336a47a",
+        "workers": [
+          "PA",
+          "DA"
+        ]
+      },
+      "seq": 12,
+      "type": "backlog.generation.finished"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T05:11:33Z",
+      "payload": {
+        "id": "backlog_story_i155e_10_77f03bbce857769a3336a47a",
+        "projectId": "p236a",
+        "registrySeq": 8,
+        "snapshotHash": "sha256:3c440f599337bba0f66b617d68fc69c97d53d090a6902e3686ae23c488ceeee7",
+        "snapshotSeq": 10,
+        "unitId": "story-i155e"
+      },
+      "seq": 11,
+      "type": "backlog.generation.requested"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T05:11:33Z",
+      "payload": {
+        "projectId": "p236a",
+        "registrySeq": 8,
+        "unitId": "story-i155e"
+      },
+      "seq": 10,
+      "type": "backlog.inputs.locked"
+    },
+    {
+      "actor": "BA",
+      "at": "2026-12-01T05:11:33Z",
+      "payload": {
+        "at": "12-01 05:11",
+        "by": "x-ba",
+        "df": null,
+        "md": "领料申请须保留单号与申请日期。库存管理员每天盘点余量，差异由审核人员复核。",
+        "note": "人工编辑",
+        "source": "手动编辑",
+        "st": "draft",
+        "t": "prd",
+        "v": "1.0.2"
+      },
+      "seq": 9,
+      "type": "artifact.drafted"
+    },
+    {
+      "actor": "i3-backlog",
+      "at": "2026-12-01T05:11:32Z",
+      "payload": {
+        "id": "backlog_story_i155e_6_b7ecd48b27dcb04fa80a3ff0",
+        "workers": [
+          "PA",
+          "DA"
+        ]
+      },
+      "seq": 8,
+      "type": "backlog.generation.finished"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T05:11:32Z",
+      "payload": {
+        "id": "backlog_story_i155e_6_b7ecd48b27dcb04fa80a3ff0",
+        "projectId": "p236a",
+        "registrySeq": 8,
+        "snapshotHash": "sha256:4f4986243854d93c378a8caa62a4e15c3b2776e3cc309193208ca1665acdb44f",
+        "snapshotSeq": 6,
+        "unitId": "story-i155e"
+      },
+      "seq": 7,
+      "type": "backlog.generation.requested"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T05:11:32Z",
+      "payload": {
+        "projectId": "p236a",
+        "registrySeq": 8,
+        "unitId": "story-i155e"
+      },
+      "seq": 6,
+      "type": "backlog.inputs.locked"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T05:11:32Z",
+      "payload": {
+        "at": "12-01 05:11",
+        "by": "PA",
+        "note": "prototype.html",
+        "prototypeImportSeq": 5,
+        "source": "手动上传",
+        "st": "draft",
+        "t": "proto",
+        "v": "1.0.1"
+      },
+      "seq": 5,
+      "type": "artifact.drafted"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T05:11:32Z",
+      "payload": {
+        "at": "12-01 05:11",
+        "by": "x-fe",
+        "md": "# 领料设计\n按领料单号登记与审核。",
+        "note": "人工编辑",
+        "source": "手动编辑",
+        "st": "draft",
+        "t": "ad",
+        "v": "1.0.1"
+      },
+      "seq": 4,
+      "type": "artifact.drafted"
+    },
+    {
+      "actor": "BA",
+      "at": "2026-12-01T05:11:32Z",
+      "payload": {
+        "at": "12-01 05:11",
+        "by": "x-qa",
+        "md": "# 领料验收\n## AC-002 审核通过\nStory: US-002\nGiven 仓库已有待审核的领料单\nWhen 库管主管通过审核\nThen 领料单记为已审核",
+        "note": "人工编辑",
+        "source": "手动编辑",
+        "st": "draft",
+        "t": "at",
+        "v": "1.0.1"
+      },
+      "seq": 3,
+      "type": "artifact.drafted"
+    },
+    {
+      "actor": "BA",
+      "at": "2026-12-01T05:11:32Z",
+      "payload": {
+        "at": "12-01 05:11",
+        "by": "x-ba",
+        "df": null,
+        "md": "# 库存领料要求\n## US-001 登记领料\n作为仓管员，我希望登记领料，以便追踪库存。\n- Priority: P1\n\n## US-002 审核领料\n作为库管主管，我希望审核领料，以便阻止未经批准的出库。\n- Priority: P2\n- Depends on: US-001\n- Acceptance: AC-009\n- Task: 校验领料审批权限",
+        "note": "人工编辑",
+        "source": "手动编辑",
+        "st": "draft",
+        "t": "prd",
+        "v": "1.0.1"
+      },
+      "seq": 2,
+      "type": "artifact.drafted"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-01T05:11:32Z",
+      "payload": {
+        "agentId": "",
+        "kind": "pbc",
+        "name": "领料审核 PBC",
+        "profile": "",
+        "registrySeq": 8
+      },
+      "seq": 1,
+      "type": "unit.created"
+    }
+  ]
+}

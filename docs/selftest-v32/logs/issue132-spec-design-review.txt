@@ -1,0 +1,4 @@
+PASS 页面创建、评审退回重提及批准后机器验证 {"project":"p0ce2","unit":"material-review-102919","id":"US-14","instance":"material-review-102919_US-14_spec_1_1","review":2,"returned":3,"revised":4,"approved":5,"commit":"1.0.1","digest":"sha256:979c157bc0920ff8816786c36da098f164334cb2ae15ac7dc0ca2f27ffa0b0da","seq":{"approval":9,"commit":20,"test":22,"build":24,"verified":26},"pass":4,"total":4}
+PASS 源码链接打开批准设计 {"commit":"1.0.1","revision":5}
+PASS 页面登记和按编号查询 {"register":201,"lookup":200,"commit":"1.0.1"}
+PASS 重开后源码仍指向已批准的旧轮次 1:5

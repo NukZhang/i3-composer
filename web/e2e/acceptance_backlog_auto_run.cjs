@@ -1,0 +1,426 @@
+// #162 / #148：在隔离账本上核对执行、锁定输入回读和容器人工预览。
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const { mkdirSync, writeFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
+const { readJSON, withBacklog } = require('./backlog_fixture.cjs');
+
+const prd = [
+  '## US-001 登记领料',
+  '作为仓管员，我希望登记领料，以便追踪库存。',
+  '## US-002 校对领料凭证',
+  '作为审计员，我希望校对纸质凭证，以便留存实物证据。',
+].join('\n');
+const checks = [
+  {
+    id: 'AC-001', title: '登记成功', storyIds: ['US-001'],
+    given: '仓库已有有效领料单', when: '仓管员登记领料', then: '系统保存领料记录',
+  },
+  {
+    id: 'AC-002', title: '纸质附件完整', storyIds: ['US-002'],
+    given: '已打印领料凭证', when: '审计员核对凭证上的签字', then: '留存签字记录',
+    manualReason: '需要现场核对纸质凭证',
+  },
+];
+const at = checks.map(check => [
+  '## ' + check.id + ' ' + check.title,
+  'Story: ' + check.storyIds[0],
+  'Given ' + check.given,
+  'When ' + check.when,
+  'Then ' + check.then,
+  ...(check.manualReason ? ['Manual: ' + check.manualReason] : []),
+].join('\n')).join('\n');
+const devAT = at.replace('Then ' + checks[0].then,
+  'Then ' + checks[0].then + '\nData: {"reference":"LL-001"}\nExpected: HTTP 201');
+const contract = {
+  spec: {
+    entity: '领料单',
+    fields: [{ name: 'reference', label: '领料单号', kind: 'text', required: true }],
+    scenarios: [{ id: 'AC-001', action: 'register', input: { reference: 'LL-001' }, expectedStatus: 201 }],
+  },
+  stories: [
+    { storyId: 'US-001', actions: ['register'] },
+    { storyId: 'US-002', actions: ['lookup'] },
+  ],
+};
+const contractJSON = JSON.stringify(contract, null, 2);
+const browserTimeout = 30_000;
+const readyTimeout = 240_000;
+
+let passed = 0;
+function pass(label) {
+  passed++;
+  console.log('PASS ' + label);
+}
+
+async function postFromUI(page, path, button) {
+  const [response] = await Promise.all([
+    page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === path),
+    button.click(),
+  ]);
+  return response;
+}
+
+async function uploadMarkdown({ page, request }, artifact, name, markdown) {
+  const query = new URLSearchParams({ pbc: request.unit, artifact });
+  const url = new URL('/api/artifacts/upload?' + query, page.url());
+  const uploaded = await readJSON(await page.request.post(url.href, {
+    multipart: { file: { name, mimeType: 'text/markdown', buffer: Buffer.from(markdown) } },
+  }), 201);
+  assert.equal(uploaded.artifact, artifact);
+  assert.equal(uploaded.pbc, request.unit);
+  assert.equal(uploaded.by, 'PA');
+  assert.equal(uploaded.file, name);
+  assert.equal(uploaded.source, '手动上传');
+  return uploaded;
+}
+
+function inputsURL(request) {
+  return '/api/projects/' + request.project + '/units/' + request.unit + '/backlog-inputs';
+}
+
+async function confirmGeneration(fixture) {
+  const { page, panel, lock, generate, generationURL, waitGeneration, open, openGeneration, facts } = fixture;
+  const snapshot = await lock();
+  const generation = await waitGeneration((await generate(snapshot)).id);
+  assert.equal(generation.status, 'generated', JSON.stringify(generation));
+  assert.deepEqual(generation.draft.stories.map(({ id }) => id), ['US-001', 'US-002']);
+  const url = generationURL(generation.id);
+
+  await open();
+  await openGeneration(generation.id);
+  const response = await postFromUI(page, url + '/confirmation', panel.getByTestId('backlog-edits-confirm'));
+  const confirmation = await readJSON(response, 200);
+  assert.equal(confirmation.confirmedCurrent, true, JSON.stringify(confirmation));
+  assert.deepEqual(confirmation.draft.confirmedSnapshot, { seq: snapshot.seq, hash: snapshot.hash });
+  const confirmationSeq = confirmation.draft.confirmationSeq;
+  assert.deepEqual((await facts()).filter(({ type }) => type === 'backlog.generation.confirmed')
+    .map(({ seq, actor, payload }) => [seq, actor, payload.id]), [[confirmationSeq, 'PA', generation.id]]);
+  await panel.getByTestId('backlog-edits-confirmed').filter({ hasText: /已确认：PA/ }).waitFor();
+  return { snapshot, generationId: generation.id, confirmationSeq, runsPath: url + '/runs' };
+}
+
+function assertPinnedRun(run, confirmed, environment) {
+  assert.equal(run.generationId, confirmed.generationId);
+  assert.equal(run.environment, environment);
+  assert.equal(run.confirmationSeq, confirmed.confirmationSeq);
+  assert.equal(run.snapshotSeq, confirmed.snapshot.seq);
+  assert.equal(run.snapshotHash, confirmed.snapshot.hash);
+  assert.deepEqual(run.inputs, confirmed.snapshot.pins);
+  assert.deepEqual(run.includedStoryIds, ['US-001', 'US-002']);
+  assert.deepEqual(run.excludedStoryIds ?? [], []);
+  assert.deepEqual(run.automaticTestIds, ['AC-001']);
+  assert.deepEqual(run.manualTestIds, ['AC-002']);
+}
+
+function assertPinnedChecks(run) {
+  assert.deepEqual(run.checks.map(({ id, title, storyIds, given, when, then, manual, manualReason }) => ({
+    id, title, storyIds, given, when, then, manual: manual === true, manualReason: manualReason ?? '',
+  })), checks.map(check => ({
+    ...check, manual: !!check.manualReason, manualReason: check.manualReason ?? '',
+  })));
+}
+
+function runDetail(panel, id) {
+  return panel.getByRole('article', { name: '运行详情 ' + id, exact: true });
+}
+
+function runStatus(detail, label) {
+  return detail.getByRole('status').filter({ hasText: new RegExp('^' + label + '$') });
+}
+
+async function capture(fixture, anchor, file) {
+  await anchor.evaluate(element => element.scrollIntoView({ block: 'center' }));
+  await fixture.screenshot(fixture.page, file);
+}
+
+async function waitReady(request, runPath) {
+  const deadline = Date.now() + readyTimeout;
+  let run;
+  do {
+    run = await request('GET', runPath);
+    if (run.status === 'passed') return run;
+    assert(['queued', 'running'].includes(run.status), '执行未完成：' + JSON.stringify(run));
+    if (Date.now() < deadline) await delay(1_000);
+  } while (Date.now() < deadline);
+  assert.fail('等待执行终态超时：' + JSON.stringify(run));
+}
+
+async function verifyReady(fixture, confirmed, runPath, runId, environment) {
+  const ready = await waitReady(fixture.request, runPath);
+  assert.equal(ready.id, runId);
+  assertPinnedRun(ready, confirmed, environment);
+  assertPinnedChecks(ready);
+  assert.equal(ready.result.stage, 'ready');
+  assert.deepEqual(ready.result.passedTestIds, ['AC-001']);
+  assert.match(ready.result.imageDigest, /^sha256:[0-9a-f]{64}$/);
+  assert.match(ready.result.containerId, /^[0-9a-f]{64}$/);
+  assert.equal(ready.result.previewReady, true);
+  assert.deepEqual(ready.manual, {});
+
+  const detail = runDetail(fixture.panel, runId);
+  await runStatus(detail, '自动步骤通过').waitFor();
+  await detail.getByText('待人工验证 1 项', { exact: true }).waitFor();
+  assert.equal(await detail.getByText('业务验收完成', { exact: true }).count(), 0);
+  await detail.getByText('ready', { exact: true }).waitFor();
+  await detail.getByText(ready.result.imageDigest, { exact: true }).waitFor();
+  await detail.getByText(ready.result.containerId, { exact: true }).waitFor();
+  const autoCheck = detail.locator('.run-check').filter({ has: fixture.page.getByText('AC-001', { exact: true }) });
+  await autoCheck.getByText('自动测试通过', { exact: true }).waitFor();
+  const manualCheck = detail.locator('.run-check').filter({ has: fixture.page.getByText('AC-002', { exact: true }) });
+  await manualCheck.getByText('暂无人工结果', { exact: true }).waitFor();
+  const link = detail.getByRole('link', { name: '打开交互预览（新标签页）', exact: true });
+  await link.waitFor();
+  assert.equal(new URL(await link.getAttribute('href'), fixture.page.url()).pathname, runPath + '/preview');
+  return { ready, detail, manualCheck, link };
+}
+
+function runFacts(ledger, id) {
+  return ledger.filter(({ type, payload }) => type.startsWith('backlog.run.') && payload.id === id).reverse();
+}
+
+function assertFinishedFact(ledger, ready) {
+  const finished = runFacts(ledger, ready.id).filter(({ type }) => type === 'backlog.run.finished');
+  assert.equal(finished.length, 1);
+  const { previewTarget, ...result } = finished[0].payload;
+  assert.deepEqual(result, ready.result);
+  assert.match(previewTarget, /^http:\/\//);
+}
+
+function saveFacts(request, environment, evidence) {
+  const shots = process.env.SHOTS;
+  if (!shots) return;
+  mkdirSync(shots, { recursive: true });
+  writeFileSync(join(shots, 'facts-' + environment + '.json'), JSON.stringify({
+    project: request.project, unit: request.unit, ...evidence,
+  }, null, 2) + '\n');
+}
+
+async function exercisePreview(page, link, runPath, runId, screenshot) {
+  const context = page.context();
+  const previewPath = runPath + '/preview';
+  const [preview, opened] = await Promise.all([
+    context.waitForEvent('page', { timeout: browserTimeout }),
+    context.waitForEvent('response', {
+      timeout: browserTimeout,
+      predicate: response => response.request().isNavigationRequest() &&
+        response.request().method() === 'GET' && new URL(response.url()).pathname === previewPath,
+    }),
+    link.click(),
+  ]);
+  try {
+    preview.setDefaultTimeout(browserTimeout);
+    assert.equal(opened.status(), 200, opened.ok() ? undefined : await opened.text());
+    await preview.getByRole('heading', { name: 'Backlog 人工预览', exact: true }).waitFor();
+    assert.equal(new URL(preview.url()).pathname, previewPath);
+    await preview.getByText('执行 ' + runId + '，目标环境 test', { exact: true }).waitFor();
+    const reference = 'LL-' + randomUUID();
+    await preview.locator('input[name="field_reference"]').fill(reference);
+    const response = await postFromUI(preview, previewPath,
+      preview.getByRole('button', { name: '登记', exact: true }));
+    assert.equal(response.status(), 200, response.ok() ? undefined : await response.text());
+    await preview.getByRole('heading', { name: '服务返回 HTTP 201', exact: true }).waitFor();
+    const record = JSON.parse(await preview.locator('pre').innerText());
+    assert.match(record.id, /^[a-zA-Z0-9_-]+$/);
+    assert.deepEqual(record.fields, { reference });
+    await screenshot(preview, '04-preview-register.png');
+    return record;
+  } finally {
+    await preview.close();
+  }
+}
+
+async function recordManual(page, request, runPath, check, passed, evidence) {
+  await check.getByLabel('人工判定', { exact: true }).selectOption(passed ? 'passed' : 'failed');
+  await check.getByLabel('人工证据', { exact: true }).fill(evidence);
+  const response = await postFromUI(page, runPath + '/manual',
+    check.getByRole('button', { name: '保存人工结果', exact: true }));
+  assert.deepEqual(response.request().postDataJSON(), { testId: 'AC-002', passed, evidence });
+  const saved = await readJSON(response, 200);
+  const run = await request('GET', runPath);
+  assert.equal(run.status, 'passed');
+  const manual = run.manual['AC-002'];
+  assert.deepEqual(manual, saved.manual['AC-002']);
+  assert.deepEqual({ testId: manual.testId, passed: manual.passed, evidence: manual.evidence, by: manual.by },
+    { testId: 'AC-002', passed, evidence, by: 'DA' });
+  assert.ok(manual.at);
+  await check.getByText(passed ? '人工通过' : '人工未通过', { exact: true }).waitFor();
+  await check.getByText(evidence, { exact: true }).waitFor();
+  return manual;
+}
+
+async function testRun(fixture) {
+  const { page, panel, request, role, open, openGeneration, facts, screenshot } = fixture;
+  const confirmed = await confirmGeneration(fixture);
+  const { runsPath, snapshot, confirmationSeq, generationId } = confirmed;
+  await panel.getByText('自动跑通执行范围', { exact: true }).click();
+  await panel.getByLabel('目标环境', { exact: true }).selectOption('test');
+  const plan = await readJSON(await postFromUI(page, runsPath.replace(/\/runs$/, '/run-plan'),
+    panel.getByRole('button', { name: '核对执行范围', exact: true })), 200);
+  assert.deepEqual(plan.stories.map(({ id, included }) => [id, included]), [['US-001', true], ['US-002', true]]);
+  const response = await postFromUI(page, runsPath, panel.getByRole('button', { name: '启动自动跑通', exact: true }));
+  const start = response.request().postDataJSON();
+  assert.match(start.requestId, /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+  assert.deepEqual(start, { confirmationSeq, environment: 'test', excludedStoryIds: [], requestId: start.requestId });
+  const initial = await readJSON(response, 202);
+  assert.equal(initial.status, 'clarification');
+  assertPinnedRun(initial, confirmed, 'test');
+  assert(initial.gaps.some(({ storyId, testId, detail }) =>
+    storyId === 'US-001' && testId === 'AC-001' && detail.includes('backlog-run-contract')), JSON.stringify(initial.gaps));
+
+  const runPath = runsPath + '/' + encodeURIComponent(initial.id);
+  const readRun = () => request('GET', runPath);
+  const pinned = await readRun();
+  assert.equal(pinned.status, 'clarification');
+  assertPinnedRun(pinned, confirmed, 'test');
+  assertPinnedChecks(pinned);
+  const blockedGet = await request('GET', runPath + '/preview', undefined, 409);
+  assert.match(blockedGet.error, /健康和预览检查通过后/);
+  const blockedPost = await readJSON(await page.request.post(new URL(runPath + '/preview', page.url()).href, {
+    form: { action: 'register', field_reference: 'LL-before-ready' },
+  }), 409);
+  assert.deepEqual(blockedPost, blockedGet);
+  const detail = runDetail(panel, initial.id);
+  const clarification = runStatus(detail, '待补执行契约');
+  await clarification.waitFor();
+  await detail.getByText('由 DA 补交执行契约。', { exact: true }).waitFor();
+  assert.equal(await detail.getByRole('link', { name: /打开交互预览/ }).count(), 0);
+  pass('PA 确认并启动测试环境，缺少 AD 契约时等待澄清，预览返回 409');
+
+  const prdPin = snapshot.pins.find(({ kind }) => kind === 'prd');
+  const pinnedPRDPath = inputsURL(request) + '/' + snapshot.seq + '/prd';
+  const replacement = prd.replace('## US-001 登记领料', '## US-001 登记领料并记录经办人');
+  const upload = await uploadMarkdown(fixture, 'prd', 'run-replacement-prd.md', replacement);
+  assert.notEqual(upload.version, prdPin.version);
+  const preflight = await request('GET', inputsURL(request));
+  const staleSnapshot = preflight.snapshots.find(({ seq }) => seq === snapshot.seq);
+  assert.equal(staleSnapshot.freshness, 'changed');
+  assert.deepEqual(staleSnapshot.changed, ['prd']);
+  assert.equal(staleSnapshot.hash, snapshot.hash);
+  assert.deepEqual(staleSnapshot.pins, snapshot.pins);
+  assert.equal(preflight.inputs.find(({ kind }) => kind === 'prd').version, upload.version);
+  const oldPRD = await request('GET', pinnedPRDPath);
+  assert.deepEqual(oldPRD, { ...prdPin, text: prd });
+
+  const ledgerAfterUpload = await facts();
+  const rejected = await request('POST', runsPath, { ...start, requestId: randomUUID() }, 409);
+  assert.match(rejected.error, /输入已变化/);
+  const retry = await request('POST', runsPath, start, 202);
+  assert.deepEqual(retry, initial);
+  assert.deepEqual(await readRun(), pinned);
+  assert.deepEqual(await facts(), ledgerAfterUpload);
+  await panel.getByTestId('backlog-draft-input-status').filter({ hasText: '输入已变化' }).waitFor();
+  await capture(fixture, clarification, '01-stale-clarification.png');
+  pass('PRD 上传后新请求返回 409，原请求重放仍返回锁定版本且不追加事实');
+
+  await role('DA');
+  await open();
+  await openGeneration(generationId);
+  const contractInput = detail.getByLabel('执行契约 JSON', { exact: true });
+  await contractInput.fill(contractJSON);
+  await capture(fixture, contractInput, '02-da-contract.png');
+  const contractResponse = await postFromUI(page, runPath + '/contract',
+    detail.getByRole('button', { name: '提交契约并继续', exact: true }));
+  assert.deepEqual(contractResponse.request().postDataJSON(), contract);
+  const queued = await readJSON(contractResponse, 202);
+  assert.equal(queued.id, initial.id);
+  assert.equal(queued.status, 'queued');
+
+  const { ready, manualCheck, link } = await verifyReady(fixture, confirmed, runPath, initial.id, 'test');
+  await capture(fixture, detail.getByText(ready.result.imageDigest, { exact: true }), '03-test-ready.png');
+  const record = await exercisePreview(page, link, runPath, initial.id, screenshot);
+  pass('DA 从 Backlog 补交契约，AC-001 实跑通过，容器预览现场登记返回 201');
+
+  const manualFailed = await recordManual(page, request, runPath, manualCheck, false, '首次核对：纸质凭证缺少经办人签字。');
+  await detail.getByText('人工验证未通过', { exact: true }).waitFor();
+  assert.equal(await detail.getByText('业务验收完成', { exact: true }).count(), 0);
+  await capture(fixture, manualCheck.getByText(manualFailed.evidence, { exact: true }), '05-manual-failed.png');
+  const manualPassed = await recordManual(page, request, runPath, manualCheck, true, '复核：纸质凭证已补签，经办人签字清晰。');
+  await detail.getByText('业务验收完成', { exact: true }).waitFor();
+  await capture(fixture, manualCheck.getByText(manualPassed.evidence, { exact: true }), '06-manual-passed.png');
+  const ledger = await facts();
+  const events = runFacts(ledger, initial.id);
+  assert.deepEqual(events.map(({ type, actor }) => [type, actor]), [
+    ['backlog.run.requested', 'PA'], ['backlog.run.contract.confirmed', 'DA'],
+    ['backlog.run.started', 'DA'], ['backlog.run.finished', 'DA'],
+    ['backlog.run.manual.recorded', 'DA'], ['backlog.run.manual.recorded', 'DA'],
+  ]);
+  assert.deepEqual(events.slice(-2).map(({ payload }) => payload),
+    [manualFailed, manualPassed].map(({ id, testId, passed, evidence }) => ({ id, testId, passed, evidence })));
+  assertFinishedFact(ledger, ready);
+  saveFacts(request, 'test', {
+    confirmed, plan, start, pinned, blockedGet, blockedPost, upload, staleSnapshot, oldPRD, rejected, retry,
+    queued, ready, record, manualFailed, manualPassed, ledger,
+  });
+  pass('AC-002 在页面先显示人工未通过，再显示人工通过，两次证据均可回放');
+}
+
+async function devRun(fixture) {
+  const { request, facts } = fixture;
+  // 先替换夹具的普通 AD，再锁定快照，让本轮从固定的 Markdown 围栏读取契约。
+  const ad = ['# 领料设计', '', '~~~backlog-run-contract',
+    JSON.stringify({ ...contract, spec: { ...contract.spec, scenarios: [] } }, null, 2), '~~~'].join('\n');
+  const upload = await uploadMarkdown(fixture, 'ad', 'run-contract-ad.md', ad);
+  const confirmed = await confirmGeneration(fixture);
+  const { snapshot, runsPath, confirmationSeq } = confirmed;
+  const adPin = snapshot.pins.find(({ kind }) => kind === 'ad');
+  assert.equal(adPin.version, upload.version);
+  const lockedAD = await request('GET', inputsURL(request) + '/' + snapshot.seq + '/ad');
+  assert.deepEqual(lockedAD, { ...adPin, text: ad });
+  const devStart = {
+    confirmationSeq, environment: 'dev', excludedStoryIds: [], requestId: randomUUID(),
+  };
+  const initial = await request('POST', runsPath, devStart, 202);
+  assert.equal(initial.status, 'queued');
+  assert.deepEqual(initial.gaps ?? [], []);
+  const runPath = runsPath + '/' + encodeURIComponent(initial.id);
+  const deadline = Date.now() + readyTimeout;
+  let active;
+  do {
+    active = await request('GET', runPath);
+    if (active.status === 'running') break;
+    assert.equal(active.status, 'queued', JSON.stringify(active));
+    await delay(100);
+  } while (Date.now() < deadline);
+  assert.equal(active.status, 'running');
+  const replacement = await uploadMarkdown(fixture, 'prd', 'run-dev-replacement-prd.md',
+    prd.replace('## US-001 登记领料', '## US-001 登记现场领料'));
+  const blocked = await request('POST', runsPath, {
+    confirmationSeq, environment: 'dev', excludedStoryIds: [], requestId: randomUUID(),
+  }, 409);
+  assert.match(blocked.error, /输入已变化/);
+  const replay = await request('POST', runsPath, devStart, 202);
+  assert.equal(replay.id, initial.id);
+  assertPinnedRun(replay, confirmed, 'dev');
+  await fixture.panel.getByRole('button', { name: '刷新运行记录', exact: true }).click();
+  const { ready, detail } = await verifyReady(fixture, confirmed, runPath, initial.id, 'dev');
+  const preview = await fixture.page.request.get(new URL(runPath + '/preview', fixture.page.url()).href);
+  assert.equal(preview.status(), 200, await preview.text());
+  assert.match(await preview.text(), /name="field_reference"/);
+  await capture(fixture, detail.getByText(ready.result.imageDigest, { exact: true }), '07-dev-ready.png');
+
+  const ledger = await facts();
+  assert.deepEqual(runFacts(ledger, initial.id).map(({ type }) => type),
+    ['backlog.run.requested', 'backlog.run.started', 'backlog.run.finished']);
+  const runStart = runFacts(ledger, initial.id).find(({ type }) => type === 'backlog.run.started');
+  const runFinish = runFacts(ledger, initial.id).find(({ type }) => type === 'backlog.run.finished');
+  const inputChange = ledger.find(({ type, payload }) => type === 'artifact.drafted' && payload.t === 'prd' && payload.v === replacement.version);
+  assert(runStart.seq < inputChange.seq && inputChange.seq < runFinish.seq, 'PRD 换版发生于工作流实际启动与结束之间');
+  assertFinishedFact(ledger, ready);
+  saveFacts(request, 'dev', { upload, lockedAD, confirmed, initial, active, replacement, blocked, replay, ready, previewStatus: preview.status(), ledger });
+  pass('开发环境根据锁定 AD 与 AT 生成契约，启动后替换 PRD，原快照继续实跑并开放预览');
+}
+
+async function main() {
+  for (const [name, run] of [['auto-run-test', testRun], ['auto-run-dev', devRun]]) {
+    try {
+      await withBacklog({ name, prd, at: name === 'auto-run-dev' ? devAT : at }, run);
+    } catch (error) {
+      console.error('FAIL ' + name, error);
+      process.exitCode = 1;
+    }
+  }
+}
+
+main().finally(() => console.log('SUMMARY ' + passed + '/5 passed'));

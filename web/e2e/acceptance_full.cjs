@@ -10,7 +10,11 @@
 //   - pubsub 收到的事件落了 event.received 事实
 //
 // 用法：BASE=http://127.0.0.1:8093 node acceptance_full.cjs
+//
+// 断言数：20。依赖顺序：放最后跑——它自己建单元并真部署进程，先跑会让别的套件的
+// 「项目下只有种子单元」类断言看到多余单元。
 const { chromium } = require('playwright');
+const { requirePubsub } = require('./require_pubsub.cjs');
 const CHROME = '/Users/nukzhang/Library/Caches/ms-playwright/chromium-1217/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
 const BASE = process.env.BASE || 'http://127.0.0.1:8093';
 
@@ -30,6 +34,7 @@ async function waitFor(fn, ms, step) {
 }
 
 (async () => {
+  await requirePubsub(BASE);
   const browser = await chromium.launch({ executablePath: CHROME });
   const ctx = await browser.newContext();
   const page = await ctx.newPage();
@@ -66,10 +71,21 @@ async function waitFor(fn, ms, step) {
 
   // ---- 3. 建任务 ----
   await setRole('BA');
+  const atText = '- AT-01 构建质量。Given 当前提交完成构建，When 查看质量报告，Then 机器测试全部通过且构建含 SHA-256 摘要';
+  const at = await api('/api/artifacts?pbc=' + unitID, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ artifact: 'at', text: atText }),
+  });
+  check('3 BA 保存人工验收标准', at.code === 201, at.body);
   const title = '端到端验收-' + Date.now();
   const task = await api('/api/tasks?pbc=' + unitID, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ title, type: 'feature', env: 'test', mode: 'fast' }),
+    body: JSON.stringify({
+      title, type: 'feature', env: 'test', mode: 'fast',
+      // 入口准入要的硬输入：可断言的验收口径 / 数据范围 / 验收人 / 合规背责人。
+      accept: ['当业主提交账单，则应生成幂等键且重复提交不重复入账'],
+      data: ['fee.bill.amount'], acceptBy: 'BA 业务', complyBy: 'SA 系统',
+    }),
   });
   check('3 建任务', task.code === 201, task.body);
   const itemID = task.body && task.body.id;
@@ -97,9 +113,9 @@ async function waitFor(fn, ms, step) {
   const hasTest = Object.keys(files).indexOf('main_test.go') >= 0;
   check('6 代码制品带可编译的文件（go.mod / main.go / main_test.go）',
     hasGoMod && hasMain && hasTest, Object.keys(files));
-  const atVer = (vers.at || []).slice(-1)[0] || {};
-  check('6 AT 制品有验收标准正文', typeof atVer.md === 'string' && atVer.md.length > 50,
-    (atVer.md || '').slice(0, 60));
+  const head = st.body.commits[0];
+  const atVer = (vers.at || []).find((v) => v.v === head.tree.at);
+  check('6 当前提交的 AT 保留人工验收标准正文', atVer?.md === atText, atVer?.md);
 
   // ---- 7. 测试结论是真实跑出来的 ----
   const facts = await api('/api/items/' + itemID + '?pbc=' + unitID);
@@ -116,7 +132,32 @@ async function waitFor(fn, ms, step) {
   const deployFact = (facts.body.facts || []).find((f) => f.type === 'deploy.succeeded');
   check('9 单元交付不部署（部署属于发布批次）', !deployFact, deployFact && deployFact.payload);
 
+  // ---- 9b. 验收清单：AT 的 AC 落成 check.defined，人逐条验过才打得了 tag（#70）----
+  const stNow = (await api('/api/state?pbc=' + unitID)).body || {};
+  const acs = stNow.checks || [];
+  check('9b 交付后账本里有验收清单（每条都绑在 HEAD 上）',
+    acs.length === 1 && acs[0].id === 'AT-01' && acs[0].st === 'todo' &&
+      acs[0].commit === head.no && stNow.checkCommit === head.no,
+    { total: acs.length, commits: acs.map((c) => c.commit) });
+  await setRole('BA');
+  const verdicts = [];
+  for (const c of acs) {
+    verdicts.push((await api('/api/checks/' + c.id + '/decide?pbc=' + unitID, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ st: 'pass', commit: head.no }),
+    })).code);
+  }
+  check('9b BA 逐条判定通过', verdicts.length === acs.length && verdicts.every((x) => x === 200 || x === 201), verdicts);
+
   // ---- 10. 打 tag → 批次发布 ----
+  await setRole('BA');
+  const test = st.body.test;
+  const hasEvidence = st.body.checkCommit === head.no && test?.commit === head.no
+    && test.total > 0 && test.pass === test.total && /^sha256:[0-9a-f]{64}$/.test(digest);
+  const verdict = hasEvidence && await api('/api/checks/AT-01/decide?pbc=' + unitID, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ st: 'pass', commit: head.no }),
+  });
+  check('10 BA 核实当前提交的测试与摘要并判定通过', verdict?.code === 201, verdict?.body);
   await setRole('SA');
   const tag = await api('/api/units/' + unitID + '/tag', { method: 'POST' });
   check('10 SA 打 tag 进池', tag.code === 201 && !!tag.body.tag, tag.body);
@@ -139,7 +180,7 @@ async function waitFor(fn, ms, step) {
   // ---- 11. pubsub 收到了事件 ----
   // 投递地址先核对：sidecar 只往 app-port 投事件，本实例端口不一致就一条也收不到。
   const wiring = (await api('/api/health')).body.pubsub || {};
-  check('11 pubsub 投递地址与本实例端口一致', wiring.ok === true, wiring);
+  check('11 pubsub 投递地址与本实例端口一致', wiring.checked === true && wiring.ok === true, wiring);
   const evs = await api('/api/events');
   const list = (evs.body && evs.body.events) || [];
   check('11 pubsub 收到的事件落了 event.received 事实', list.length > 0, list.slice(0, 2).map((e) => e.payload && e.payload.topic));

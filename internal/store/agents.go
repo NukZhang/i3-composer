@@ -3,6 +3,8 @@ package store
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/zhangkun/i3-composer/internal/domain"
 )
@@ -18,30 +20,40 @@ import (
 
 // Unit 是一个交付单元的登记信息。进度（head/tags）由各自的 PBC 日志给出。
 type Unit struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Code    string `json:"code"`
-	Kind    string `json:"kind"`
-	AgentID string `json:"agentId,omitempty"`
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	Code           string `json:"code"`
+	Kind           string `json:"kind"`
+	AgentID        string `json:"agentId,omitempty"`
+	Profile        string `json:"profile,omitempty"`
+	Responsibility string `json:"responsibility,omitempty"`
 	// Proj 是所属项目（v2.7 起交付单元挂在项目下，不再是全局列表）。
 	// 老账本里没有这个字段的单元归入 DefaultProject。
 	Proj string `json:"proj,omitempty"`
+	// RegistrySeq 绑定作废请求与这一版登记，避免延迟写入误伤重登后的单元。
+	RegistrySeq   int  `json:"registrySeq,omitempty"`
+	Reregistered  bool `json:"-"`
+	ScopeStartSeq int  `json:"-"`
 }
 
 // UnitsView 是 units 日志的投影。
 type UnitsView struct {
-	Seq   int    `json:"seq"`
-	Units []Unit `json:"units"`
+	Seq     int             `json:"seq"`
+	Units   []Unit          `json:"units"`
+	Removed map[string]Unit `json:"-"`
 }
 
 // BRDVersion 是项目级 BRD 的一次保存。
 type BRDVersion struct {
-	V    string `json:"v"`
-	At   string `json:"at"`
-	By   string `json:"by"`
-	St   string `json:"st"`
-	Note string `json:"note"`
-	Text string `json:"text,omitempty"`
+	V        string `json:"v"`
+	At       string `json:"at"`
+	By       string `json:"by"`
+	St       string `json:"st"`
+	Note     string `json:"note"`
+	Text     string `json:"text,omitempty"`
+	File     string `json:"file,omitempty"`
+	Original string `json:"-"`
+	Seq      int    `json:"-"`
 }
 
 // BRDView 是 BRD 的版本线。Text 只在最新一版上返回，避免每次全量。
@@ -57,63 +69,77 @@ type BRDView struct {
 
 // AgentsView 是 agents 日志的投影。
 type AgentsView struct {
-	Seq    int                      `json:"seq"`
-	Agents map[string]*domain.Agent `json:"agents"`
-	Order  []string                 `json:"order"` // 首次定义的顺序，前端名片按此排列
+	Seq     int                      `json:"seq"`
+	Agents  map[string]*domain.Agent `json:"agents"`
+	Order   []string                 `json:"order"` // 首次定义的顺序，前端名片按此排列
+	Traffic map[string]AgentTraffic  `json:"-"`
 }
 
 func ProjectUnits(facts []Fact) (*UnitsView, error) {
-	v := &UnitsView{Seq: len(facts)}
+	v := &UnitsView{Seq: len(facts), Removed: map[string]Unit{}}
 	seen := map[string]bool{}
 	for _, f := range facts {
 		switch f.Type {
 		case FactUnitCreated:
-			var p struct {
-				ID      string `json:"id"`
-				Name    string `json:"name"`
-				Code    string `json:"code"`
-				Kind    string `json:"kind"`
-				AgentID string `json:"agentId"`
-				Proj    string `json:"proj"`
-			}
-			if err := json.Unmarshal(f.Payload, &p); err != nil {
+			var u Unit
+			if err := json.Unmarshal(f.Payload, &u); err != nil {
 				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
 			}
-			if p.ID == "" {
+			if u.ID == "" {
 				return nil, fmt.Errorf("unit 事缺少 id")
 			}
-			if p.Proj == "" {
-				p.Proj = DefaultProject
+			if u.Proj == "" {
+				u.Proj = DefaultProject
 			}
-			u := Unit{ID: p.ID, Name: p.Name, Code: p.Code,
-				Kind: domain.ParseKind(p.Kind).String(), AgentID: p.AgentID, Proj: p.Proj}
-			if seen[p.ID] {
+			u.Kind = domain.ParseKind(u.Kind).String()
+			u.RegistrySeq = f.Seq
+			if seen[u.ID] {
 				for i := range v.Units {
-					if v.Units[i].ID == p.ID {
+					if v.Units[i].ID == u.ID {
+						u.Reregistered = v.Units[i].Reregistered
+						u.withPriorScope(v.Units[i])
 						v.Units[i] = u
 					}
 				}
 				continue
 			}
-			seen[p.ID] = true
+			seen[u.ID] = true
+			previous, removed := v.Removed[u.ID]
+			u.Reregistered = removed
+			if removed {
+				u.withPriorScope(previous)
+			}
+			delete(v.Removed, u.ID)
 			v.Units = append(v.Units, u)
 
 		case FactUnitRemoved:
 			var p struct {
-				ID string `json:"id"`
+				ID         string `json:"id"`
+				CreatedSeq int    `json:"createdSeq"`
 			}
 			if err := json.Unmarshal(f.Payload, &p); err != nil {
 				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
 			}
 			for i := range v.Units {
-				if v.Units[i].ID == p.ID {
+				// 旧账本的作废事实没有登记序号，仍按 ID 重放。
+				if v.Units[i].ID == p.ID && (p.CreatedSeq == 0 || v.Units[i].RegistrySeq == p.CreatedSeq) {
+					v.Removed[p.ID] = v.Units[i]
 					v.Units = append(v.Units[:i], v.Units[i+1:]...)
+					delete(seen, p.ID)
 					break
 				}
 			}
 		}
 	}
 	return v, nil
+}
+
+// 同一项目复登会保留原账本。只有归属改变才需要划定新旧制品的范围。
+func (u *Unit) withPriorScope(previous Unit) {
+	u.ScopeStartSeq = previous.ScopeStartSeq
+	if u.Proj != previous.Proj || u.Kind != previous.Kind {
+		u.ScopeStartSeq = u.RegistrySeq
+	}
 }
 
 // ProjectBRD 重放某个项目的 BRD 版本线。
@@ -130,13 +156,9 @@ func ProjectBRD(facts []Fact, proj string) (*BRDView, error) {
 			continue
 		}
 		var p struct {
-			Proj string `json:"proj"`
-			V    string `json:"v"`
-			At   string `json:"at"`
-			By   string `json:"by"`
-			St   string `json:"st"`
-			Note string `json:"note"`
-			Text string `json:"text"`
+			Proj       string `json:"proj"`
+			TextBase64 []byte `json:"textBase64"`
+			BRDVersion
 		}
 		if err := json.Unmarshal(f.Payload, &p); err != nil {
 			return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
@@ -159,7 +181,16 @@ func ProjectBRD(facts []Fact, proj string) (*BRDView, error) {
 				}
 			}
 		}
-		v.Vers = append(v.Vers, BRDVersion{V: p.V, At: p.At, By: p.By, St: p.St, Note: p.Note, Text: p.Text})
+		if p.TextBase64 != nil {
+			p.Text = string(p.TextBase64)
+			if p.File != "" {
+				// BOM 只从编辑正文移除，下载的原件仍逐字节等于上传内容。
+				p.Original = p.Text
+				p.Text = strings.TrimPrefix(p.Text, "\ufeff")
+			}
+		}
+		p.Seq = f.Seq
+		v.Vers = append(v.Vers, p.BRDVersion)
 		if p.Text != "" {
 			v.Text = p.Text
 			v.Words = len([]rune(p.Text))
@@ -170,7 +201,7 @@ func ProjectBRD(facts []Fact, proj string) (*BRDView, error) {
 }
 
 func ProjectAgents(facts []Fact) (*AgentsView, error) {
-	v := &AgentsView{Seq: len(facts), Agents: map[string]*domain.Agent{}}
+	v := &AgentsView{Seq: len(facts), Agents: map[string]*domain.Agent{}, Traffic: map[string]AgentTraffic{}}
 	for _, f := range facts {
 		switch f.Type {
 		case FactAgentDefined:
@@ -229,6 +260,7 @@ func ProjectAgents(facts []Fact) (*AgentsView, error) {
 				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
 			}
 			if a := v.Agents[p.AgentID]; a != nil {
+				v.publishAgent(a, p.Ver, p.Digest, f.Seq)
 				if p.Ver != "" {
 					a.Ver = p.Ver
 				}
@@ -242,27 +274,36 @@ func ProjectAgents(facts []Fact) (*AgentsView, error) {
 
 		case FactAgentRollout:
 			var p struct {
-				AgentID string `json:"agentId"`
-				Pct     int    `json:"pct"`
+				AgentID    string `json:"agentId"`
+				Pct        int    `json:"pct"`
+				PublishSeq int    `json:"publishSeq"`
 			}
 			if err := json.Unmarshal(f.Payload, &p); err != nil {
 				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
 			}
 			if a := v.Agents[p.AgentID]; a != nil && validRollout(p.Pct) {
+				traffic := v.Traffic[p.AgentID]
+				if p.PublishSeq != 0 && (traffic.Candidate == nil || traffic.Candidate.PublishSeq != p.PublishSeq) {
+					continue
+				}
 				a.Rollout = p.Pct
+				if traffic.Candidate != nil {
+					traffic.Percent, traffic.PolicySeq = p.Pct, f.Seq
+					v.Traffic[p.AgentID] = traffic
+				}
 			}
 
 		case FactAgentRollback:
 			var p struct {
-				AgentID string `json:"agentId"`
-				To      string `json:"to"`
+				AgentID    string `json:"agentId"`
+				To         string `json:"to"`
+				PublishSeq int    `json:"publishSeq"`
 			}
 			if err := json.Unmarshal(f.Payload, &p); err != nil {
 				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
 			}
 			if a := v.Agents[p.AgentID]; a != nil {
-				a.Rollout = 0
-				a.RollbackTo = p.To
+				v.rollbackAgent(a, p.To, p.PublishSeq, f.Seq)
 			}
 
 		case FactAgentBaseline:
@@ -318,13 +359,28 @@ func ProjectAgents(facts []Fact) (*AgentsView, error) {
 				Trial   *domain.Trial `json:"trial"`
 				At      string        `json:"at"`
 				By      string        `json:"by"`
+				RunID   string        `json:"runId"`
 			}
 			if err := json.Unmarshal(f.Payload, &p); err != nil {
 				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
 			}
 			if a := v.Agents[p.AgentID]; a != nil && p.Trial != nil {
 				a.TrialRun = p.Trial
-				a.TrialAt, a.TrialBy = p.At, p.By
+				a.TrialAt, a.TrialBy = trialStamp(p.At, p.Trial.AtExact), p.By
+				a.TrialRunAt = p.Trial.AtExact
+				a.TrialRuns = append([]domain.TrialRunRef{{
+					RunID: p.RunID, At: trialStamp(p.At, p.Trial.AtExact), AtExact: p.Trial.AtExact,
+					By: p.By, Trial: p.Trial,
+				}}, a.TrialRuns...)
+				if len(a.TrialRuns) > trialRunHistory {
+					a.TrialRuns = a.TrialRuns[:trialRunHistory]
+				}
+				// 只有真载入了知识的那一轮才更新 lastLoadedTrial：被工具白名单拦掉的一轮
+				// kb 拿到的 query 是空的、loaded=0，它不是「最近一次检索的结果」（#33）。
+				if trialRetrieved(p.Trial) {
+					a.LastLoadedTrial = p.Trial
+					a.LastLoadedAt = trialStamp(p.At, p.Trial.AtExact)
+				}
 			}
 
 		case FactAgentCase:
@@ -362,6 +418,9 @@ func ProjectAgents(facts []Fact) (*AgentsView, error) {
 				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
 			}
 			if a := v.Agents[p.AgentID]; a != nil {
+				traffic := v.Traffic[p.AgentID]
+				traffic.Candidate, traffic.Previous, traffic.Percent, traffic.PolicySeq = nil, nil, 0, f.Seq
+				v.Traffic[p.AgentID] = traffic
 				a.Published = false
 				a.Rollout = 0
 				a.RollbackTo = ""
@@ -369,6 +428,71 @@ func ProjectAgents(facts []Fact) (*AgentsView, error) {
 		}
 	}
 	return v, nil
+}
+
+// trialRetrieved 判定这一轮试跑是否真的检索过并载入了知识：
+// 至少一条装配有 query、且载入数 > 0。被工具白名单拦掉的一轮，kb 的输入没进来，
+// query 空、loaded 0——它是证据，但不是「最近一次检索的结果」。
+// LoadedSinceTrial 回答：「这一轮（按它落地时的 atExact / at）之后，有没有再真召回一轮？」
+//
+// 为什么需要精确时间：同一分钟内连跑两轮（4b 的试跑接着 10 的被拦一轮）时按分钟比较
+// 永远相等，调用方就分不出「最近一次检索」是这一轮之前的还是之后的（#47）。
+// 老账本里的事实没有 atExact：那时退回分钟粒度比较，相等就按 true 处理——
+// 宁可说「之后已重召回」，也不把真召回误报成没载入。
+func (v *AgentsView) LoadedSinceTrial(a *domain.Agent, atExact, at string) bool {
+	if a == nil || a.LastLoadedTrial == nil {
+		return false
+	}
+	if atExact != "" && a.TrialRunAt != "" {
+		return atExact < a.TrialRunAt
+	}
+	return at == "" || at <= a.LastLoadedAt
+}
+
+// trialRunHistory 是 TrialRuns 保留的轮数。浏览器套件每套要来回试跑几十次，
+// 全留会让 /api/agents/{id} 越拉越大；留最近 20 轮足够「找回自己那一轮」（#61）。
+const trialRunHistory = 20
+
+// trialStamp 是给人看的试跑时间戳：事实里的 at 只有分钟，同一分钟内连跑两轮时
+// 「最近一次检索」与「本轮」会显示成同一时刻，分不出先后（#47）。有精确时间就带上
+// 秒（「11-27 08:48:12」），老账本没有就保持原样（「11-27 08:48」）。
+//
+// 精确到秒而不是全部精度：用户看的是「哪一轮更新」，纳秒没有意义；同一秒内的两轮
+// 仍会相等，但 e2e 的试跑每轮要跑几秒，实际不会撞上。
+func trialStamp(at, exact string) string {
+	if at == "" || exact == "" {
+		return at
+	}
+	t, err := time.Parse(time.RFC3339Nano, exact)
+	if err != nil {
+		return at
+	}
+	return t.Local().Format("01-02 15:04:05")
+}
+
+func trialRetrieved(t *domain.Trial) bool {
+	for _, a := range t.Assemblies {
+		if retrieved(a) {
+			return true
+		}
+	}
+	return false
+}
+
+// retrieved 判断一条装配是不是「真检索了」：有 query、确实进了文档、而且不是因为没用的
+// 原因被全部挡掉。只看 query 非空不够——被工具白名单拦掉的那一轮，kb 节点照样带着
+// 非空 query 去查，但载入全被挡掉，它既不是「最近一次检索的结果」，也不该把
+// lastLoadedTrial 钉到自己身上（#47：4b 之后的这一轮把 10 的断言弄挂）。
+//
+// 注意不能用 omitted.count 判：省略计数在载入之后才省，它 > 0 恰恰说明真检索过。
+// 「被挡掉」的标志只有 note 以「没读到输入」开头（服务端算出来的归因，见 #32）。
+// 不能用「note 非空」判：读到 query 但一片没命中时 note 是「没召回」，那是真查过了。
+func retrieved(a domain.ContextAssembly) bool {
+	if a.Query == "" || strings.HasPrefix(a.Note, "没读到输入") {
+		return false
+	}
+	// 读到 query 却没命中（note「没召回」）也是真检索过：它回答的就是「该不该补文档」。
+	return true
 }
 
 func validRollout(p int) bool { return p == 10 || p == 50 || p == 100 }

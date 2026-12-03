@@ -1,0 +1,10 @@
+package domain
+
+const entity = {{quote .Entity}}
+
+var schema = []fieldRule{
+{{- range .Fields}}
+	{name: {{quote .Name}}, label: {{quote .Label}}, required: {{.Required}}, {{if eq .Kind "enum"}}values: []string{
+	{{- range .Values}}{{quote .}}, {{end}}},{{end}}},
+{{- end}}
+}

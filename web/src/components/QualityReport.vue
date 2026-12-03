@@ -1,7 +1,7 @@
 <script setup>
 // QualityReport —— 构建页的「质量报告」：机器自检。
 //
-// 这是构建跑完后的自检（四闸、还原、评测台、知识库准确度），
+// 这是构建跑完后的自检（闸表、还原、评测台、知识库准确度），
 // 判定归验证阶段的人：机器说「做出来没有、像不像」，
 // 人要说「能不能用、好不好用」。
 import { computed } from 'vue';
@@ -22,13 +22,14 @@ const props = defineProps({
 const all = computed(() => props.gates.all || []);
 const pbcGates = computed(() => props.gates.pbc || []);
 const agGates = computed(() => props.gates.agent || []);
-const passAll = computed(() => all.value.filter((g) => g.ok).length);
 // 判不了的闸（比如此刻还没接视觉比对的那条）不算通过，但要单独说清楚。
+const passAll = computed(() => all.value.filter((g) => g.ok && !g.unknown).length);
 const unknownCount = computed(() => all.value.filter((g) => g.unknown).length);
-const canRelease = computed(() => all.value.length > 0 && passAll.value === all.value.length);
+const canRelease = computed(() => all.value.length > 0 && all.value.every((g) => g.ok));
 
-// 这次提交构建出来的产物摘要。
-const digest = computed(() => (props.head && props.builds[props.head]) || '');
+// 测试与产物放在一起时必须来自同一次提交。
+const digest = computed(() => props.builds[props.test?.commit] || '');
+const scaffold = computed(() => props.test?.scope === 'scaffold');
 </script>
 
 <template>
@@ -36,20 +37,38 @@ const digest = computed(() => (props.head && props.builds[props.head]) || '');
     <!-- 真跑测试与构建产物的结论 -->
     <div v-if="test" class="card">
       <div class="ch">
-        <span v-html="icon('check')" /><h3>测试与构建</h3><span class="spacer" />
+        <span v-html="icon('check')" /><h3>测试与构建 · 提交 {{ test.commit || '—' }}</h3><span class="spacer" />
         <span class="small muted">{{ test.by || 'x-qa' }} · {{ test.at || '' }}</span>
       </div>
       <div class="row wrap" style="gap: 6px">
         <span class="achip" :style="'border-color:' + (test.pass === test.total ? 'var(--line-ok)' : 'var(--line-err)')">
           <b :style="{ color: test.pass === test.total ? 'var(--ok)' : 'var(--err)' }">{{ test.pass }}/{{ test.total }}</b>
-          测试通过
+          {{ scaffold ? '脚手架检查通过' : '测试通过' }}
         </span>
         <span v-if="digest" class="achip"><b>{{ digest.slice(0, 19) }}…</b> 构建产物摘要</span>
         <span v-if="test.failures && test.failures.length" class="achip" style="border-color: var(--line-err)">
           <b style="color: var(--err)">{{ test.failures.join('、') }}</b> 失败用例
         </span>
       </div>
-      <div class="small muted" style="margin-top: 8px; line-height: 1.7">
+      <div v-if="scaffold" class="small muted" style="margin-top: 8px; line-height: 1.7">
+        业务未验证。请查看人工验收清单和业务测试证据。
+      </div>
+      <dl v-else-if="test.execution" class="small muted" style="margin-top: 8px; line-height: 1.7; overflow-wrap: anywhere">
+        <dt>执行器</dt>
+        <dd>Node.js {{ test.execution.runtime }} · TypeScript {{ test.execution.compiler }} · @types/node {{ test.execution.types }}</dd>
+        <dt>执行命令</dt>
+        <dd><code>{{ test.execution.test }}</code></dd>
+        <template v-if="digest">
+          <dd><code>{{ test.execution.build }}</code></dd>
+          <dt>构建产物 · {{ test.execution.format }}</dt>
+          <dd><code>{{ digest }}</code></dd>
+          <dt>启动命令</dt>
+          <dd><code>{{ test.execution.start }}</code></dd>
+        </template>
+        <dt>工具链锁文件摘要</dt>
+        <dd><code>{{ test.execution.lockSha }}</code></dd>
+      </dl>
+      <div v-else class="small muted" style="margin-top: 8px; line-height: 1.7">
         测试条数是 <code>go test</code> 的真实输出，摘要是编译产物的字节 sha256——
         两者都不是编出来的：构建不过、测试不过，这一页就会红。
       </div>
@@ -64,7 +83,7 @@ const digest = computed(() => (props.head && props.builds[props.head]) || '');
       <div style="display: grid; grid-template-columns: 1fr 62px 1fr; gap: 0; align-items: center">
         <div class="ev-exp" style="min-width: 0">
           <div class="ev-tag">服务侧 · PBC</div>
-          <div style="font-size: 12px; font-weight: 600; color: var(--tx-1); margin-bottom: 4px">{{ pbcGates.filter((g) => g.ok).length }}/4 通过</div>
+          <div style="font-size: 12px; font-weight: 600; color: var(--tx-1); margin-bottom: 4px">{{ pbcGates.filter((g) => g.ok).length }}/{{ pbcGates.length }} 通过</div>
           <div v-for="g in pbcGates" :key="g.key" class="row" style="gap: 6px; padding: 3px 0; font-size: 11px">
             <b :style="{ color: g.ok ? 'var(--ok)' : 'var(--err)' }">{{ g.ok ? '✓' : '✕' }}</b>
             <span style="color: var(--tx-3)">{{ g.label }}</span>
@@ -74,7 +93,7 @@ const digest = computed(() => (props.head && props.builds[props.head]) || '');
         <div :style="'text-align:center;font-size:16px;color:' + (canRelease ? 'var(--ok)' : 'var(--err)')">{{ canRelease ? '→' : '✕' }}</div>
         <div class="ev-exp" style="min-width: 0">
           <div class="ev-tag">Agent 侧 · {{ agent && agent.n }}</div>
-          <div style="font-size: 12px; font-weight: 600; color: var(--tx-1); margin-bottom: 4px">{{ agGates.filter((g) => g.ok).length }}/4 通过</div>
+          <div style="font-size: 12px; font-weight: 600; color: var(--tx-1); margin-bottom: 4px">{{ agGates.filter((g) => g.ok).length }}/{{ agGates.length }} 通过</div>
           <div v-for="g in agGates" :key="g.key" class="row" style="gap: 6px; padding: 3px 0; font-size: 11px">
             <b :style="{ color: g.ok ? 'var(--ok)' : 'var(--err)' }">{{ g.ok ? '✓' : '✕' }}</b>
             <span style="color: var(--tx-3)">{{ g.label }}</span>
@@ -89,11 +108,11 @@ const digest = computed(() => (props.head && props.builds[props.head]) || '');
       </div>
     </div>
 
-    <!-- 单侧四闸 -->
+    <!-- 长度由账本投影决定，新增闸也会参与计数。 -->
     <div v-else class="card">
       <div class="ch">
-        <span v-html="icon('check')" /><h3>交付四闸 · {{ head || '—' }}</h3><span class="spacer" />
-        <span class="tag" :class="passAll === 4 ? 't-ok' : 't-warn'">{{ passAll }}/4 通过<template v-if="unknownCount"> · {{ unknownCount }} 判不了</template></span>
+        <span v-html="icon('check')" /><h3>交付闸 · {{ head || '—' }}</h3><span class="spacer" />
+        <span class="tag" :class="all.length && passAll === all.length ? 't-ok' : 't-warn'">{{ passAll }}/{{ all.length }} 通过<template v-if="unknownCount"> · {{ unknownCount }} 判不了</template></span>
       </div>
       <div class="row wrap" style="gap: 6px">
         <!-- 判不了的闸用「?」和灰边，别用绿勾：绿勾是「查过了没问题」的意思。 -->
@@ -106,7 +125,7 @@ const digest = computed(() => (props.head && props.builds[props.head]) || '');
           <b :style="{ color: g.unknown ? 'var(--tx-9)' : (g.ok ? 'var(--ok)' : 'var(--err)') }">{{ g.unknown ? '?' : (g.ok ? '✓' : '✕') }}</b> {{ g.label }}
           <span style="color: var(--tx-9); margin-left: 5px">{{ g.detail }}</span>
         </span>
-        <span v-if="!all.length" class="small muted">还没有提交，四闸无从判定。</span>
+        <span v-if="!all.length" class="small muted">还没有提交，闸门无从判定。</span>
       </div>
     </div>
 
@@ -115,12 +134,12 @@ const digest = computed(() => (props.head && props.builds[props.head]) || '');
       <div style="margin-top: 16px">
         <div class="row" style="gap: 7px; margin-bottom: 8px; align-items: baseline">
           <span style="font-size: 15px; font-weight: 650; color: var(--tx-1)">② 服务侧判据</span>
-          <span class="small muted">四闸 + 验收清单 · 和其它 PBC 同一套标准</span>
+          <span class="small muted">服务侧闸 + 验收清单 · 和其它 PBC 同一套标准</span>
         </div>
       </div>
       <div class="card">
-        <div class="ch"><span v-html="icon('check')" /><h3>服务四闸</h3><span class="spacer" />
-          <span class="tag" :class="pbcGates.filter((g) => g.ok).length === 4 ? 't-ok' : 't-err'">{{ pbcGates.filter((g) => g.ok).length }}/4</span>
+        <div class="ch"><span v-html="icon('check')" /><h3>服务侧闸</h3><span class="spacer" />
+          <span class="tag" :class="pbcGates.length && pbcGates.filter((g) => g.ok).length === pbcGates.length ? 't-ok' : 't-err'">{{ pbcGates.filter((g) => g.ok).length }}/{{ pbcGates.length }}</span>
         </div>
         <div class="row wrap" style="gap: 6px">
           <span
@@ -155,8 +174,8 @@ const digest = computed(() => (props.head && props.builds[props.head]) || '');
         </div>
       </div>
       <div class="card">
-        <div class="ch"><span v-html="icon('check')" /><h3>Agent 四闸</h3><span class="spacer" />
-          <span class="tag" :class="agGates.filter((g) => g.ok).length === 4 ? 't-ok' : 't-err'">{{ agGates.filter((g) => g.ok).length }}/4</span>
+        <div class="ch"><span v-html="icon('check')" /><h3>Agent 闸</h3><span class="spacer" />
+          <span class="tag" :class="agGates.length && agGates.filter((g) => g.ok).length === agGates.length ? 't-ok' : 't-err'">{{ agGates.filter((g) => g.ok).length }}/{{ agGates.length }}</span>
         </div>
         <div class="row wrap" style="gap: 6px">
           <span

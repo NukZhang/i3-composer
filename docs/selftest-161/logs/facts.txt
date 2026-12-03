@@ -1,0 +1,47 @@
+1 unit.created  2026-12-02T02:42:21Z {"kind": "pbc", "name": "领料验收 PBC", "profile": "", "registrySeq": 908,
+2 artifact.drafted prd 2026-12-02T02:42:26Z {"v": "1.0.1", "at": "12-02 02:42", "by": "x-ba", "df": null, "t": "pr
+3 artifact.drafted at 2026-12-02T02:42:32Z {"t": "at", "v": "1.0.1", "by": "x-qa", "df": [{"t": "prd", "v": "1.0.
+4 artifact.drafted ad 2026-12-02T02:42:36Z {"source": "手动编辑", "note": "人工编辑", "v": "1.0.1", "at": "12-02 02:42", 
+5 artifact.drafted proto 2026-12-02T02:42:38Z {"at": "12-02 02:42", "by": "PA", "source": "手动上传", "df": [{"v": "1.0.
+6 backlog.inputs.locked  2026-12-02T02:42:40Z {"pins": [{"kind": "brd", "version": "v0.2", "digest": "sha256:1a88680
+7 item.created US-04 2026-12-02T02:42:44Z {"st": "todo", "kind": "Story", "run": "idea", "step": 0, "accept": ["
+8 item.created US-05 2026-12-02T02:42:45Z {"mode": "fast", "data": ["fee.claim.order"], "st": "todo", "env": "te
+9 backlog.generation.requested backlog_status_1202024123_6_9da212e6c59a968b7eaf9ade 2026-12-02T02:42:50Z {"id": "backlog_status_1202024123_6_9da212e6c59a968b7eaf9ade", "projec
+10 backlog.generation.progressed backlog_status_1202024123_6_9da212e6c59a968b7eaf9ade 2026-12-02T02:42:51Z {"id": "backlog_status_1202024123_6_9da212e6c59a968b7eaf9ade", "stage"
+11 backlog.generation.progressed backlog_status_1202024123_6_9da212e6c59a968b7eaf9ade 2026-12-02T02:42:53Z {"id": "backlog_status_1202024123_6_9da212e6c59a968b7eaf9ade", "stage"
+12 backlog.generation.progressed backlog_status_1202024123_6_9da212e6c59a968b7eaf9ade 2026-12-02T02:42:54Z {"id": "backlog_status_1202024123_6_9da212e6c59a968b7eaf9ade", "stage"
+13 backlog.generation.progressed backlog_status_1202024123_6_9da212e6c59a968b7eaf9ade 2026-12-02T02:42:56Z {"id": "backlog_status_1202024123_6_9da212e6c59a968b7eaf9ade", "stage"
+14 backlog.generation.finished backlog_status_1202024123_6_9da212e6c59a968b7eaf9ade 2026-12-02T02:42:59Z {"id": "backlog_status_1202024123_6_9da212e6c59a968b7eaf9ade", "draft"
+15 backlog.generation.confirmed backlog_status_1202024123_6_9da212e6c59a968b7eaf9ade 2026-12-02T02:43:04Z {"id": "backlog_status_1202024123_6_9da212e6c59a968b7eaf9ade", "snapsh
+16 item.admitted US-04 2026-12-02T02:43:16Z {"by": "DA", "id": "US-04", "waivers": ["范围边界：没拆到 task，涉及哪几个单元、要不要跨系统没
+17 item.run.started US-04 2026-12-02T02:43:16Z {"id": "US-04"}
+18 artifact.drafted code 2026-12-02T02:43:16Z {"t": "code", "v": "1.0.1", "at": "12-02 02:43", "by": "x-fe", "source
+19 artifact.drafted backlog 2026-12-02T02:43:16Z {"t": "backlog", "by": "x-ba", "source": "生成", "note": "超期领料冻结", "v": 
+20 item.step.done US-04 2026-12-02T02:43:17Z {"at": "12-02 02:43", "id": "US-04", "step": 0}
+21 artifact.drafted ad 2026-12-02T02:43:17Z {"t": "ad", "v": "1.0.2", "by": "x-fe", "df": [{"t": "prd", "v": "1.0.
+22 artifact.drafted at 2026-12-02T02:43:17Z {"t": "at", "at": "12-02 02:43", "by": "x-qa", "source": "手动编辑", "df":
+23 artifact.drafted code 2026-12-02T02:43:17Z {"t": "code", "v": "1.0.2", "at": "12-02 02:43", "by": "x-fe", "source
+24 artifact.drafted at 2026-12-02T02:43:17Z {"t": "at", "by": "x-qa", "df": [{"t": "prd", "v": "1.0.1"}, {"t": "ad
+25 artifact.drafted backlog 2026-12-02T02:43:17Z {"t": "backlog", "v": "1.0.2", "at": "12-02 02:43", "source": "重算", "n
+26 artifact.drafted code 2026-12-02T02:43:17Z {"v": "1.0.3", "df": [{"t": "at", "v": "1.0.2"}, {"t": "backlog", "v":
+27 artifact.drafted backlog 2026-12-02T02:43:17Z {"v": "1.0.3", "source": "重算", "note": "按上游最新版本重算", "at": "12-02 02:43
+28 artifact.drafted code 2026-12-02T02:43:17Z {"t": "code", "at": "12-02 02:43", "by": "x-fe", "source": "重算", "df":
+29 artifact.drafted code 2026-12-02T02:43:17Z {"by": "x-fe", "source": "重算", "df": [{"t": "at", "v": "1.0.3"}, {"t":
+30 item.step.done US-04 2026-12-02T02:43:17Z {"at": "12-02 02:43", "id": "US-04", "step": 1}
+31 commit.created  2026-12-02T02:43:17Z {"at": "12-02 02:43", "msg": "prd 1.0.1 · proto 1.0.1 · ad 1.0.2 · at 
+32 item.step.done US-04 2026-12-02T02:43:17Z {"at": "12-02 02:43", "id": "US-04", "step": 2}
+33 test.run US-04 2026-12-02T02:43:19Z {"id": "US-04", "pass": 1, "scope": "scaffold", "total": 1, "by": "x-q
+34 item.step.done US-04 2026-12-02T02:43:19Z {"id": "US-04", "step": 3, "at": "12-02 02:43"}
+35 build.succeeded US-04 2026-12-02T02:43:20Z {"binary": true, "commit": "1.0.1", "digest": "sha256:ff98f19a2949b4ce
+36 item.step.done US-04 2026-12-02T02:43:20Z {"step": 4, "at": "12-02 02:43", "id": "US-04"}
+37 item.waiting US-04 2026-12-02T02:43:20Z {"id": "US-04"}
+38 item.verified US-04 2026-12-02T02:43:20Z {"id": "US-04", "version": "1.0.1"}
+39 artifact.drafted prd 2026-12-02T02:43:37Z {"t": "prd", "by": "x-ba", "source": "手动编辑", "df": null, "note": "人工编辑
+40 backlog.inputs.locked  2026-12-02T02:43:39Z {"projectId": "p698a", "unitId": "status-1202024123", "registrySeq": 9
+41 backlog.generation.requested backlog_status_1202024123_40_ef4e142d06d94994f64ce878 2026-12-02T02:43:40Z {"unitId": "status-1202024123", "registrySeq": 908, "snapshotSeq": 40,
+42 backlog.generation.progressed backlog_status_1202024123_40_ef4e142d06d94994f64ce878 2026-12-02T02:43:41Z {"id": "backlog_status_1202024123_40_ef4e142d06d94994f64ce878", "stage
+43 backlog.generation.progressed backlog_status_1202024123_40_ef4e142d06d94994f64ce878 2026-12-02T02:43:44Z {"id": "backlog_status_1202024123_40_ef4e142d06d94994f64ce878", "stage
+44 backlog.generation.progressed backlog_status_1202024123_40_ef4e142d06d94994f64ce878 2026-12-02T02:43:45Z {"id": "backlog_status_1202024123_40_ef4e142d06d94994f64ce878", "stage
+45 backlog.generation.progressed backlog_status_1202024123_40_ef4e142d06d94994f64ce878 2026-12-02T02:43:48Z {"id": "backlog_status_1202024123_40_ef4e142d06d94994f64ce878", "stage
+46 backlog.generation.finished backlog_status_1202024123_40_ef4e142d06d94994f64ce878 2026-12-02T02:43:51Z {"workers": ["PA", "DA"], "id": "backlog_status_1202024123_40_ef4e142d
+47 backlog.generation.confirmed backlog_status_1202024123_40_ef4e142d06d94994f64ce878 2026-12-02T02:44:04Z {"snapshot": {"seq": 40, "hash": "sha256:7a4fe12de54d547a41a13174b3137

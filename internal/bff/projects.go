@@ -5,11 +5,15 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/zhangkun/i3-composer/internal/demo"
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
@@ -27,7 +31,35 @@ func (s *Server) loadProjects(ctx context.Context) (*store.ProjectsView, error) 
 	if err != nil {
 		return nil, err
 	}
-	return store.ProjectProjects(facts)
+	pv, err := store.ProjectProjects(facts)
+	if err != nil {
+		return nil, err
+	}
+	// 候选目录按配置注入，不再由投影内置演示数据（#231）。
+	pv.Catalog = s.catalogView()
+	return pv, nil
+}
+
+// catalogView 决定「加入已有」的候选来自哪里：
+//   - I3_CATALOG_FILE 给了 JSON 文件，就用它（自定义/多租户下发）；
+//   - 否则 I3_DEMO_CATALOG=0 时为空；
+//   - 默认返回内置演示目录（首次体验仍能看到示例）。
+func (s *Server) catalogView() store.Catalog {
+	if path := strings.TrimSpace(os.Getenv("I3_CATALOG_FILE")); path != "" {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return store.Catalog{}
+		}
+		c, err := store.ParseCatalog(raw)
+		if err != nil {
+			return store.Catalog{}
+		}
+		return c
+	}
+	if os.Getenv("I3_DEMO_CATALOG") == "0" {
+		return store.Catalog{}
+	}
+	return demo.Catalog()
 }
 
 // projectExists 判定一个项目在不在账本里。
@@ -61,7 +93,7 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 	}
 	// BRD 摘要：版本线在 units 日志里，项目日志只存「挂了哪份 BRD」。
 	// 这里按项目重放一次，让侧栏的「v1.2 / 待建」跟着真实版本走。
-	facts, err := s.Log.Load(r.Context(), unitsLog)
+	facts, err := s.sharedLog().Load(r.Context(), unitsLog)
 	if err != nil {
 		return err
 	}
@@ -76,29 +108,24 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 			}
 		}
 	}
+	// 默认不列已归档项目；?archived=1 时才连归档一起返回（用于恢复入口，#231）。
+	projectsOut := pv.Projects
+	if r.URL.Query().Get("archived") != "1" {
+		projectsOut = make([]store.ProjectRow, 0, len(pv.Projects))
+		for _, p := range pv.Projects {
+			if !p.Archived {
+				projectsOut = append(projectsOut, p)
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"seq":        pv.Seq,
 		"workspaces": pv.Workspaces,
-		"projects":   pv.Projects,
+		"projects":   projectsOut,
 		"catalog":    pv.Catalog,
 		"unitCount":  count,
 	})
 	return nil
-}
-
-// newProjectID 给新项目编号：p + 时间戳后 4 位（与原型一致的做法）。
-// 撞了就在后面加一位，直到不重。
-func (s *Server) newProjectID(ctx context.Context) (string, error) {
-	pv, err := s.loadProjects(ctx)
-	if err != nil {
-		return "", err
-	}
-	used := map[string]bool{}
-	for _, p := range pv.Projects {
-		used[p.ID] = true
-	}
-	base := strings.ToLower(newID("p"))
-	return uniqueID(base, used), nil
 }
 
 // uniqueID 在 base 已占用时依次试 base0、base1……，直到不重。
@@ -112,59 +139,124 @@ func uniqueID(base string, used map[string]bool) string {
 	return id
 }
 
+type projectCreation struct {
+	ID    string             `json:"id"`
+	Name  string             `json:"name"`
+	Ws    string             `json:"ws"`
+	Owner string             `json:"owner"`
+	Start string             `json:"start,omitempty"`
+	Repo  *store.RepoBinding `json:"repo,omitempty"`
+}
+
 // createProject 新建一个项目。start=brd 时顺带建 0.1 的 BRD 草稿。
 func (s *Server) createProject(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	if err := Require(c.Role, ActPbc); err != nil {
 		return err
 	}
 	var in struct {
-		Name  string `json:"name"`
-		Ws    string `json:"ws"`
-		Start string `json:"start"`
+		Name  string     `json:"name"`
+		Ws    string     `json:"ws"`
+		Start string     `json:"start"`
+		Repo  *repoInput `json:"repo"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil {
 		return fmt.Errorf("%w：%v", errBadRequest, err)
 	}
 	in.Name = strings.TrimSpace(in.Name)
-	if in.Name == "" || len([]rune(in.Name)) > 40 {
-		return fmt.Errorf("%w：项目名称必填且不超过 40 字", errBadRequest)
+	if in.Name == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"field": "name", "error": "请输入项目名称"})
+		return nil
 	}
-	if in.Ws != "" {
-		pv, err := s.loadProjects(r.Context())
+	if len([]rune(in.Name)) > 40 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"field": "name", "error": "项目名称不能超过 40 字"})
+		return nil
+	}
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if len(key) > 128 {
+		return fmt.Errorf("%w：Idempotency-Key 不能超过 128 字节", errBadRequest)
+	}
+	var opID string
+	if key != "" {
+		// 按字节编码请求键，避免非 UTF-8 请求头在账本 JSON 中被改写。
+		opID = "project/create/" + hex.EncodeToString([]byte(key))
+	}
+	cmd := projectCreation{Name: in.Name, Ws: in.Ws, Owner: c.Role.String()}
+	if in.Start == "brd" {
+		cmd.Start = in.Start
+	}
+	if in.Repo != nil {
+		binding, err := s.normalizeRepoBinding(r.Context(), *in.Repo)
 		if err != nil {
 			return err
 		}
-		ok := false
-		for _, w := range pv.Workspaces {
-			if w.ID == in.Ws {
-				ok = true
-			}
-		}
-		if !ok {
-			return fmt.Errorf("%w：工作空间 %s 不存在", errBadRequest, in.Ws)
-		}
+		cmd.Repo = &binding
 	}
-	id, err := s.newProjectID(r.Context())
+	created, err := s.appendProject(r.Context(), opID, cmd)
 	if err != nil {
 		return err
 	}
-	if err := s.Log.Ensure(r.Context(), projectsLog); err != nil {
-		return err
+	if created.Name != cmd.Name || created.Ws != cmd.Ws || created.Start != cmd.Start || created.Owner != cmd.Owner ||
+		repoBindingKey(created.Repo) != repoBindingKey(cmd.Repo) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "同一个幂等键已用于不同的项目创建请求"})
+		return nil
 	}
-	if _, err := s.Log.Append(r.Context(), projectsLog, store.FactProjectCreated, c.Role.String(), map[string]any{
-		"id": id, "ws": in.Ws, "name": in.Name, "owner": c.Role.String(),
-	}); err != nil {
-		return err
-	}
-	// 先写 BRD（0.1 模板），再把项目摘要挂上去：侧栏要显示「待建 / v0.1」。
-	if in.Start == "brd" {
-		if _, err := s.startBRDFor(r.Context(), id, in.Name, c.Role.String()); err != nil {
+	// 项目和 BRD 分属两本账，断线重试复用已登记的项目并补齐初始 BRD。
+	if created.Start == "brd" {
+		if _, err := s.startBRDFor(r.Context(), created.ID, created.Name, created.Owner); err != nil {
 			return err
 		}
 	}
-	s.publish("projects", "project.created", map[string]any{"id": id, "name": in.Name})
-	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "name": in.Name})
+	s.publish("projects", "project.created", map[string]any{"id": created.ID, "name": created.Name})
+	writeJSON(w, http.StatusCreated, map[string]string{"id": created.ID, "name": created.Name})
 	return nil
+}
+
+func (s *Server) appendProject(ctx context.Context, opID string, cmd projectCreation) (projectCreation, error) {
+	base := newID("p")
+	for range 8 {
+		facts, err := s.Log.Load(ctx, projectsLog)
+		if err != nil {
+			return projectCreation{}, err
+		}
+		// HTTP 重试可能晚于 AppendOp 的近期查找窗口，长期去重需要核对完整账本。
+		if opID != "" {
+			i := slices.IndexFunc(facts, func(f store.Fact) bool { return f.OpID == opID })
+			if i >= 0 {
+				return decodeProjectCreation(facts[i])
+			}
+		}
+		pv, err := store.ProjectProjects(facts)
+		if err != nil {
+			return projectCreation{}, err
+		}
+		if cmd.Ws != "" && !slices.ContainsFunc(pv.Workspaces, func(w store.Workspace) bool { return w.ID == cmd.Ws }) {
+			return projectCreation{}, fmt.Errorf("%w：工作空间 %s 不存在", errBadRequest, cmd.Ws)
+		}
+		used := make(map[string]bool, len(pv.Projects))
+		for _, project := range pv.Projects {
+			used[project.ID] = true
+		}
+		cmd.ID = uniqueID(base, used)
+		// 同一个账本快照选编号和落链，多个服务实例也不会登记同一个编号。
+		fact, err := s.Log.AppendOp(ctx, projectsLog, opID, store.FactProjectCreated, cmd.Owner, cmd,
+			store.AppendCondition{AfterSeq: pv.Seq})
+		if errors.Is(err, store.ErrSnapshotChanged) {
+			continue
+		}
+		if err != nil {
+			return projectCreation{}, err
+		}
+		return decodeProjectCreation(fact)
+	}
+	return projectCreation{}, store.ErrAppendBusy
+}
+
+func decodeProjectCreation(fact store.Fact) (projectCreation, error) {
+	var saved projectCreation
+	if err := json.Unmarshal(fact.Payload, &saved); err != nil {
+		return projectCreation{}, fmt.Errorf("读取已登记项目：%w", err)
+	}
+	return saved, nil
 }
 
 // startBRD 给已有项目建 0.1 的 BRD 草稿（正文是空白模板）。
@@ -196,29 +288,7 @@ func (s *Server) startBRD(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 
 // startBRDFor 写一版 0.1 的空白模板。已有 BRD 就不重复建。
 func (s *Server) startBRDFor(ctx context.Context, proj, name, by string) (string, error) {
-	facts, err := s.Log.Load(ctx, unitsLog)
-	if err != nil {
-		return "", err
-	}
-	cur, err := store.ProjectBRD(facts, proj)
-	if err != nil {
-		return "", err
-	}
-	if len(cur.Vers) > 0 {
-		return cur.V, nil
-	}
-	text := brdTemplate(name)
-	if err := s.Log.Ensure(ctx, unitsLog); err != nil {
-		return "", err
-	}
-	if _, err := s.Log.Append(ctx, unitsLog, store.FactBRDSaved, by, map[string]any{
-		"proj": proj, "v": "v0.1", "at": nowStamp(), "by": by, "st": "draft",
-		"note": "新建 BRD：空白模板", "text": text,
-	}); err != nil {
-		return "", err
-	}
-	s.publish("units", "brd.saved", map[string]any{"proj": proj, "v": "v0.1"})
-	return "v0.1", nil
+	return s.appendBRDDraft(ctx, proj, by, brdDraft{Note: "新建 BRD：空白模板", Text: brdTemplate(name)}, true)
 }
 
 // brdTemplate 是新项目 BRD 的骨架。

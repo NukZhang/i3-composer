@@ -3,7 +3,7 @@
 // 以前的 Deploy 拼一个假 URL 就写一条 deploy.succeeded 事实，
 // 于是「已部署」这件事没有任何东西可以验证。这里的部署是真的：
 //
-//   - 起进程（构建产物的二进制），监听端口由进程自己决定
+//   - 起进程（构建产物的二进制），部署器向应用提供监听端口
 //   - 轮询 /healthz，直到真的返回 200
 //   - 记录真实 URL、端口、进程号；换版本时先停旧进程
 //   - 回滚 = 停掉进程，端口释放
@@ -15,7 +15,10 @@ package deployer
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"fmt"
+	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -28,18 +31,23 @@ import (
 
 // Instance 是一个正在跑的部署。
 type Instance struct {
-	PBC     string `json:"pbc"`
-	Env     string `json:"env"`
-	Commit  string `json:"commit"`
-	Digest  string `json:"digest"`
-	URL     string `json:"url"`
-	Health  string `json:"health"`
-	PID     int    `json:"pid"`
-	Started string `json:"started"`
+	RuntimeID string `json:"-"`
+	// 只有遵循部署器分配地址的实例才可从浏览器域转发请求。
+	BrowserReady bool   `json:"-"`
+	PBC          string `json:"pbc"`
+	Env          string `json:"env"`
+	Commit       string `json:"commit"`
+	Digest       string `json:"digest"`
+	URL          string `json:"url"`
+	Health       string `json:"health"`
+	PID          int    `json:"pid"`
+	Started      string `json:"started"`
 }
 
 // Deployer 管理本机上的部署实例：同 (pbc, env) 只有一个活着的。
+// 不同 env 各自登记、各自活着（#19）：收的时候只收指定的那一份，不连坐别的环境。
 type Deployer struct {
+	launchMu sync.Mutex
 	mu       sync.Mutex
 	running  map[string]*proc
 	HealthTO time.Duration
@@ -66,12 +74,42 @@ var listenLine = regexp.MustCompile(`listen=(\S+)`)
 // Deploy 启动构建产物，等它健康，返回真实实例。
 //
 // binary 是构建产物的路径；它必须来自 build.succeeded 事实指向的那个文件。
-func (d *Deployer) Deploy(ctx context.Context, pbc, env, commit, digest, binary string) (*Instance, error) {
-	// 同 (pbc, env) 换版本：先停旧的，别让两个版本抢同一个端口。
-	d.Stop(pbc, env)
-
+func (d *Deployer) Deploy(ctx context.Context, pbc, env, commit, digest, binary string, extraEnv ...string) (*Instance, error) {
 	cmd := exec.Command(binary)
-	cmd.Env = append(os.Environ(), "ADDR=127.0.0.1:0", "ENV="+env, "COMMIT="+commit)
+	cmd.Env = append(os.Environ(), extraEnv...)
+	return d.DeployCommand(ctx, pbc, env, commit, digest, cmd, nil)
+}
+
+// DeployCommand 与原生二进制共用登记、健康检查和进程回收。cleanup 释放本次启动的临时产物。
+func (d *Deployer) DeployCommand(ctx context.Context, pbc, env, commit, digest string, cmd *exec.Cmd, cleanup func()) (*Instance, error) {
+	registered := false
+	defer func() {
+		if !registered && cleanup != nil {
+			cleanup()
+		}
+	}()
+	// 同一运行目录不能被两个并发启动的版本同时写入。
+	d.launchMu.Lock()
+	defer d.launchMu.Unlock()
+	// 同 (pbc, env) 换版本：先把旧的那个让出来。注意这里只能摘自己那一份——
+	// 走 Stop 的话，它「没找到就按 pbc 兜底」的分支会把同一单元**别的环境**
+	// 刚起来的进程一起收掉（#19：SIT 刚上线，UAT 一部署它就死了）。
+	old := d.take(key(pbc, env))
+	if old != nil {
+		slog.Info("同 (pbc, env) 换版本，先停旧的", "pbc", pbc, "env", env, "pid", old.inst.PID)
+		stopProc(old)
+	}
+
+	// 浏览器入口只信部署器分配的端口，避免进程的 listen 日志改变代理目标。旧制品仍可走原健康检查。
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return nil, fmt.Errorf("分配部署端口失败：%w", err)
+	}
+	assigned := listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		return nil, fmt.Errorf("释放部署端口失败：%w", err)
+	}
+	cmd.Env = append(cmd.Environ(), "ADDR="+assigned, "ENV="+env, "COMMIT="+commit)
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		return nil, err
@@ -105,7 +143,7 @@ func (d *Deployer) Deploy(ctx context.Context, pbc, env, commit, digest, binary 
 	}
 
 	inst := &Instance{
-		PBC: pbc, Env: env, Commit: commit, Digest: digest,
+		RuntimeID: rand.Text(), BrowserReady: addr == assigned, PBC: pbc, Env: env, Commit: commit, Digest: digest,
 		URL: "http://" + addr, PID: cmd.Process.Pid,
 		Started: time.Now().Format("01-02 15:04:05"),
 	}
@@ -120,13 +158,54 @@ func (d *Deployer) Deploy(ctx context.Context, pbc, env, commit, digest, binary 
 	p := &proc{inst: inst, cmd: cmd, done: make(chan struct{})}
 	go func() {
 		_ = cmd.Wait()
+		if cleanup != nil {
+			cleanup()
+		}
 		close(p.done)
 	}()
 
 	d.mu.Lock()
+	// 登记的同一刻就派一个哨兵盯着 reaper：进程自己退出/被杀之后，这张表必须跟着清掉。
+	// 不这样做的话，表里留着一个已经死掉的 proc，「同 (pbc, env) 只有一个活着的」就成了假话：
+	// 回滚 Stop 收的是这个死条目，真正占着端口的那次部署（同 pbc、另一个 env 键）就漏掉了（#41 自测遇过）。
+	// 顺带把 PID 落日志：进程没被收掉时，日志里能直接看到是哪一个。
+	slog.Info("部署进程已起", "pbc", pbc, "env", env, "pid", inst.PID, "url", inst.URL, "key", key(pbc, env))
+	// 登记之前再看一眼：Deploy 开头停旧进程之后、登记之前，可能已经有同一个键的新进程登记进来
+	// （并发发布同一个单元）。直接覆盖会让先登记的那个变成没人认领的孤儿。
+	// 注意这里也不能走 Stop：这条路径上另一个环境可能刚登记好，按 pbc 兜底会把它一起收掉（#19）。
+	prev, had := d.running[key(pbc, env)]
 	d.running[key(pbc, env)] = p
 	d.mu.Unlock()
+	if had && prev != nil && prev != p {
+		slog.Warn("同一 (pbc, env) 已有登记的进程，覆盖前先收掉旧的", "pbc", pbc, "env", env, "旧pid", prev.inst.PID, "新pid", inst.PID)
+		stopProc(prev)
+	}
+	go func() {
+		<-p.done
+		d.mu.Lock()
+		if d.running[key(pbc, env)] == p {
+			delete(d.running, key(pbc, env))
+			slog.Info("部署进程自行退出，已从登记表移除", "pbc", pbc, "env", env, "pid", inst.PID)
+		}
+		d.mu.Unlock()
+	}()
+	registered = true
 	return inst, nil
+}
+
+// Instance 返回已启动且尚未退出的本地进程。
+func (d *Deployer) Instance(pbc, env string) (Instance, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	p := d.running[key(pbc, env)]
+	if p != nil {
+		select {
+		case <-p.done:
+		default:
+			return *p.inst, true
+		}
+	}
+	return Instance{}, false
 }
 
 // kill 杀掉进程并回收它。
@@ -163,7 +242,12 @@ func (d *Deployer) waitHealth(ctx context.Context, base string) error {
 		to = 30 * time.Second
 	}
 	deadline := time.Now().Add(to)
-	client := &http.Client{Timeout: 3 * time.Second}
+	client := &http.Client{
+		Timeout: 3 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 	var last string
 	for time.Now().Before(deadline) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/healthz", nil)
@@ -190,6 +274,15 @@ func (d *Deployer) waitHealth(ctx context.Context, base string) error {
 	return fmt.Errorf("健康检查超时（%s）", last)
 }
 
+// take 从登记表里摘掉一个键对应的进程（不收）。摘不到返回 nil。
+func (d *Deployer) take(k string) *proc {
+	d.mu.Lock()
+	p := d.running[k]
+	delete(d.running, k)
+	d.mu.Unlock()
+	return p
+}
+
 // Stop 停掉某个 (pbc, env) 的部署进程。回滚走这里。
 func (d *Deployer) Stop(pbc, env string) {
 	k := key(pbc, env)
@@ -197,7 +290,52 @@ func (d *Deployer) Stop(pbc, env string) {
 	p := d.running[k]
 	delete(d.running, k)
 	d.mu.Unlock()
+	if p == nil {
+		// 「回滚了但进程还在应答」比「多杀一个」严重，所以这一下按 pbc 兜底：同 pbc 名下
+		// 还活着的部署都收掉。但要说是谁按的——并发发布同一个单元到别的环境时，
+		// 这一下收掉的正是那个环境**刚起来**的进程（#19：SIT 刚 201，UAT 一失败它就死了）。
+		// 正常回滚的调用方先找准自己的 (pbc, env)，不会走到这里，所以这里如实记 WARN。
+		var extra []*proc
+		d.mu.Lock()
+		for kk, pp := range d.running {
+			if strings.HasPrefix(kk, pbc+"/") {
+				extra = append(extra, pp)
+				delete(d.running, kk)
+			}
+		}
+		d.mu.Unlock()
+		for _, pp := range extra {
+			slog.Warn("Stop 没找到该 (pbc, env) 的登记，按 pbc 兜底收掉", "pbc", pbc, "env", env,
+				"foundEnv", pp.inst.Env, "pid", pp.inst.PID)
+			stopProc(pp)
+		}
+		slog.Info("Stop：登记表里没有对应进程", "pbc", pbc, "env", env, "兜底收掉", len(extra))
+		return
+	}
 	stopProc(p)
+	select {
+	case <-p.done:
+		slog.Info("Stop：已收掉部署进程", "pbc", pbc, "env", env, "pid", p.inst.PID)
+	case <-time.After(3 * time.Second):
+		slog.Error("Stop：进程 3s 内没收掉", "pbc", pbc, "env", env, "pid", p.inst.PID)
+	}
+}
+
+func (d *Deployer) StopRuntime(pbc, env, runtimeID string) bool {
+	if runtimeID == "" {
+		return false
+	}
+	k := key(pbc, env)
+	d.mu.Lock()
+	p := d.running[k]
+	if p == nil || p.inst.RuntimeID != runtimeID {
+		d.mu.Unlock()
+		return false
+	}
+	delete(d.running, k)
+	d.mu.Unlock()
+	stopProc(p)
+	return true
 }
 
 // StopAll 停掉所有还在跑的部署。

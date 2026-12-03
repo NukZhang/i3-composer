@@ -1,5 +1,6 @@
 <script setup>
 import PageHeader from '../components/PageHeader.vue';
+import GitCredentials from '../components/GitCredentials.vue';
 import { S } from '../store.js';
 import { icon } from '../icons.js';
 
@@ -17,7 +18,9 @@ const LANGS = ['Go（当前）', 'Python', 'Java', 'TypeScript'];
     title="配置 · 企业适配底座"
     sub="SA 的职责：多语言运行时、外部系统连接器、架构与资源管理。"
   >
-    <button class="btn small" :disabled="!can('config')"><span v-html="icon('plus', 12)" /> 登记连接器</button>
+    <!-- 连接器登记还没接，SA 也不该点到一个没反应的按钮。一律禁用 + 说明原因（#24），
+         与全站「判不了/没实现就写明」一致（宪法 II）。 -->
+    <button class="btn small" disabled title="连接器登记还没接"><span v-html="icon('plus', 12)" /> 登记连接器</button>
   </PageHeader>
 
   <div v-if="!can('config')" class="perm-note">
@@ -47,4 +50,8 @@ const LANGS = ['Go（当前）', 'Python', 'Java', 'TypeScript'];
     </div>
     <div class="small muted" style="margin-top: 8px">ADR：4 人小组保持单体，多语言是模板维度不是服务拆分依据。</div>
   </div>
+
+  <!-- Git 访问凭据（#230/#235）：平台级集成配置，放在「平台模块 · 配置」里管理；
+       项目新建/绑定仓库时只从这里已配置的凭据里选。 -->
+  <GitCredentials />
 </template>

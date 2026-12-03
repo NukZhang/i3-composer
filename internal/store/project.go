@@ -10,20 +10,27 @@ import (
 // View 是投影：把事实日志折叠成一个可渲染的状态。
 // 任何时候都可以从日志重放得到同一个 View —— 这是「投影可重建」的含义。
 type View struct {
-	PBC       string                               `json:"pbc"`
-	Name      string                               `json:"name"`
-	Kind      string                               `json:"kind"`              // pbc | agent | hybrid
-	AgentID   string                               `json:"agentId,omitempty"` // kind != pbc 时关联的 Agent
-	Seq       int                                  `json:"seq"`
-	Versions  map[domain.Artifact][]domain.Version `json:"versions"`
-	Commits   []domain.Commit                      `json:"commits"`
-	Tags      []string                             `json:"tags"`
-	Builds    map[string]string                    `json:"builds"`   // commitNo → digest
-	Binaries  map[string]bool                      `json:"binaries"` // commitNo → 是否产出了可执行文件
-	Deploys   []Deploy                             `json:"deploys"`
-	Items     map[string]*Item                     `json:"items"`
-	Annos     []Anno                               `json:"annos"`
-	SvcVerify *domain.SvcVerify                    `json:"svcVerify,omitempty"`
+	PBC         string `json:"pbc"`
+	Name        string `json:"name"`
+	Kind        string `json:"kind"`              // pbc | agent | hybrid
+	AgentID     string `json:"agentId,omitempty"` // kind != pbc 时关联的 Agent
+	Seq         int    `json:"seq"`
+	registrySeq int
+	artifactSeq map[domain.Artifact]int
+	Versions    map[domain.Artifact][]domain.Version `json:"versions"`
+	Commits     []domain.Commit                      `json:"commits"`
+	Tags        []string                             `json:"tags"`
+	Builds      map[string]string                    `json:"builds"` // commitNo → digest
+	SpecCommits map[string]SpecCommit                `json:"-"`
+	specBases   map[string]domain.SpecDelivery       // 读取提交时的规格，轮次重开后原审批仍可复用。
+	Binaries    map[string]bool                      `json:"binaries"` // commitNo → 是否产出了可执行文件
+	Deploys     []Deploy                             `json:"deploys"`
+	Items       map[string]*Item                     `json:"items"`
+	Annos       []Anno                               `json:"annos"`
+	SvcVerify   *domain.SvcVerify                    `json:"svcVerify,omitempty"`
+
+	// 评审原件单独投影，避免导入推进正式制品版本。
+	ProtoImports []PrototypeImport `json:"protoImports"`
 
 	// Test 是最近一次真跑测试的结果（go test 的真实输出，不是编出来的条数）。
 	Test *TestResult `json:"test,omitempty"`
@@ -31,9 +38,59 @@ type View struct {
 	Events []EventRecord `json:"events,omitempty"`
 
 	// v2.5/v2.6：真人验收台的清单、判定、bug 与对话。
-	Checks  []domain.Check  `json:"checks,omitempty"`
-	Defects []domain.Defect `json:"defects,omitempty"`
-	Chats   []VerifyChat    `json:"chats,omitempty"`
+	Checks         []domain.Check `json:"checks,omitempty"`
+	CheckCommit    string         `json:"checkCommit,omitempty"`
+	commitChecks   []domain.Check
+	checkDecisions map[string]checkDecision
+	Defects        []domain.Defect `json:"defects,omitempty"`
+	Chats          []VerifyChat    `json:"chats,omitempty"`
+
+	// GateEvals 是历次打 tag 时算出的那组闸。它是「当时」的证据，
+	// 不是按今天的账本重算的结果——重算给的永远是现在。
+	GateEvals []GateEvaluation `json:"gateEvals,omitempty"`
+}
+
+// CommitCreated 将本次人工 AT 清单与制品树原子固化。旧提交仍可解码。
+type CommitCreated struct {
+	domain.Commit
+	Checks []domain.Check `json:"checks,omitempty"`
+	Spec   *SpecCommit    `json:"spec,omitempty"`
+}
+
+// GateEvaluation 是打 tag 那一刻的判定快照。
+//
+// 它存在的理由只有一个：tag 是交付凭据，凭据要能自证。
+// 只看 tag.created 能回答「打了 tag」，回答不了「当时四闸、验收、测试分别是什么」。
+type GateEvaluation struct {
+	Tag    string        `json:"tag"`
+	Commit string        `json:"commit"`
+	Gates  []domain.Gate `json:"gates"`
+	Checks CheckSummary  `json:"checks"`
+	Test   *TestResult   `json:"test,omitempty"`
+	By     string        `json:"by"`
+	At     string        `json:"at"`
+}
+
+// CheckSummary 是验收清单在打 tag 那一刻的分布。
+type CheckSummary struct {
+	Total int `json:"total"`
+	Pass  int `json:"pass"`
+	Fail  int `json:"fail"`
+	Todo  int `json:"todo"`
+}
+
+// DefectFixed 是「某缺陷由某次提交修复」的关系事实（#137）。
+//
+// ID 是修复项本身的工作项号：getItem 按 payload 里的 `"id":"…"` 把事实归到某条工作项，
+// 带上它，这条关系才能在 `/api/items/{id}` 的事实流里查到。Defect 是原缺陷号，
+// Commit / Tag 是修复落到的提交与（若已打的）tag——三者一起才说得清「谁修好了什么、落到哪」。
+type DefectFixed struct {
+	ID     string `json:"id"`
+	Defect string `json:"defect"`
+	Commit string `json:"commit"`
+	Tag    string `json:"tag,omitempty"`
+	By     string `json:"by"`
+	At     string `json:"at"`
 }
 
 // VerifyChat 是验收台里「你来当那个客户」的一段对话。
@@ -46,12 +103,17 @@ type VerifyChat struct {
 
 // TestResult 是一次真跑测试的结果。
 type TestResult struct {
-	Commit   string   `json:"commit"`
-	Pass     int      `json:"pass"`
-	Total    int      `json:"total"`
-	Failures []string `json:"failures,omitempty"`
-	At       string   `json:"at"`
-	By       string   `json:"by"`
+	Execution *domain.ExecutionPlan `json:"execution,omitempty"`
+	ItemID    string                `json:"id,omitempty"`
+	Commit    string                `json:"commit"`
+	Pass      int                   `json:"pass"`
+	Total     int                   `json:"total"`
+	Failures  []string              `json:"failures,omitempty"`
+	Passed    []string              `json:"passed,omitempty"`
+	Scope     string                `json:"scope,omitempty"`
+	Sandbox   string                `json:"sandbox,omitempty"`
+	At        string                `json:"at"`
+	By        string                `json:"by"`
 }
 
 // EventRecord 是一条经 pub/sub 收到的事件。
@@ -70,18 +132,62 @@ type Deploy struct {
 	URL    string `json:"url"`
 	At     string `json:"at"`
 	By     string `json:"by"`
+	// Env 是这条部署落在哪个环境（#19 #28）：以前不带环境，注释却写「谁在哪个环境可查」。
+	Env    string `json:"env,omitempty"`
 	Status string `json:"status"`
+	// Batch 是落下这条部署的批次号：让每条部署都能被某个批次认领（#41）。
+	Batch     string `json:"batch,omitempty"`
+	RuntimeID string `json:"runtimeId,omitempty"`
+	// Reason 是回退原因（deploy.rolledback 之后才有）：让人知道这条部署为什么不算数了。
+	Reason string `json:"reason,omitempty"`
 }
 
 type Anno struct {
-	X     float64 `json:"x"`
-	Y     float64 `json:"y"`
-	W     float64 `json:"w"`
-	H     float64 `json:"h"`
-	Text  string  `json:"text"`
-	At    string  `json:"at"`
-	By    string  `json:"by"`
-	Round string  `json:"round"`
+	X         float64      `json:"x"`
+	Y         float64      `json:"y"`
+	W         float64      `json:"w"`
+	H         float64      `json:"h"`
+	Text      string       `json:"text"`
+	At        string       `json:"at"`
+	By        string       `json:"by"`
+	Round     string       `json:"round"`
+	ImportSeq int          `json:"importSeq,omitempty"`
+	Line      *AnnoLine    `json:"line,omitempty"`
+	Preview   *AnnoPreview `json:"preview,omitempty"`
+}
+
+type AnnoLine struct {
+	X1 float64 `json:"x1"`
+	Y1 float64 `json:"y1"`
+	X2 float64 `json:"x2"`
+	Y2 float64 `json:"y2"`
+}
+
+// AnnoPreview 记录交互页和滚动区域。空路径表示文档根滚动区。
+type AnnoPreview struct {
+	Route  string `json:"route"`
+	Anchor string `json:"anchor"`
+}
+
+// PrototypeImport 的来源取自事实信封，重复导入同一摘要仍各有自己的 seq。
+type PrototypeImport struct {
+	Seq             int    `json:"seq,omitempty"`
+	Digest          string `json:"digest"`
+	FileName        string `json:"fileName"`
+	MediaType       string `json:"mediaType"`
+	Size            int64  `json:"size"`
+	Width           int    `json:"width,omitempty"`
+	Height          int    `json:"height,omitempty"`
+	By              string `json:"by,omitempty"`
+	At              string `json:"at,omitempty"`
+	DeliveryVersion string `json:"deliveryVersion,omitempty"`
+	ProjectID       string `json:"projectId,omitempty"`
+}
+
+// PrototypeDeliveryDraft 让制品版本和原件共用同一事实序号。
+type PrototypeDeliveryDraft struct {
+	domain.Version
+	Original *PrototypeImport `json:"prototypeOriginal,omitempty"`
 }
 
 // Step 是执行链路的一步。
@@ -110,7 +216,7 @@ type Item struct {
 	Type      string `json:"type"` // new | feature | defect | backlog | doc
 	Mode      string `json:"mode"` // fast | guided
 	Env       string `json:"env"`
-	Run       string `json:"run"` // idea | running | waiting | paused | blocked | published
+	Run       string `json:"run"` // idea | running | waiting | paused | blocked | failed | published
 	Step      int    `json:"step"`
 	Steps     []Step `json:"steps,omitempty"`
 	Version   string `json:"version,omitempty"`
@@ -119,7 +225,73 @@ type Item struct {
 	By        string `json:"by,omitempty"`
 	Blocked   string `json:"blocked,omitempty"`
 	BlockedBy string `json:"blockedBy,omitempty"`
-	At        string `json:"at,omitempty"`
+	// 最近一轮 run 的失败原因与 Dapr 终态（#53）。重跑时清空。
+	Failed       string               `json:"failed,omitempty"`
+	FailedStatus string               `json:"failedStatus,omitempty"`
+	At           string               `json:"at,omitempty"`
+	Repair       *RepairRef           `json:"repair,omitempty"`
+	SpecDelivery *domain.SpecDelivery `json:"-"`
+
+	// 准入输入：建单时由人写下的目标断言、数据范围与责任人。
+	//
+	// 它们和别的状态一样是事实的一部分（随 item.created 落账），
+	// 不是 BFF 的临时变量——否则重启一次，「谁验收、碰哪些表」就没了，
+	// 而准入的门槛还在，工作项会变成永远进不去也说不清缺什么的孤儿。
+	Accept   []string `json:"accept,omitempty"`   // 验收口径，Given/When/Then
+	Data     []string `json:"data,omitempty"`     // 要碰的库表 / 字段
+	AcceptBy string   `json:"acceptBy,omitempty"` // 验收人
+	ComplyBy string   `json:"complyBy,omitempty"` // 合规背责人
+
+	// Admit 是最近一次入口准入的结论。它不参与 run 状态机——
+	// 那是 workflow 的事；这里只回答「进流水线之前判过什么」。
+	Admit *AdmitInfo `json:"admit,omitempty"`
+}
+
+// RepairRef 固定这条修复项来自哪次验收失败。重验只处理仍有效的那次失败。
+type RepairRef struct {
+	Defect        string `json:"defect"`
+	Check         string `json:"check"`
+	Commit        string `json:"commit,omitempty"`
+	DecisionSeq   int    `json:"decisionSeq"`
+	SourceItem    string `json:"sourceItem,omitempty"`
+	PatchRequired bool   `json:"patchRequired,omitempty"`
+}
+
+type checkDecision struct {
+	seq, lastFailure int
+}
+
+func (v *View) HasRunningRepair(check string) bool {
+	for _, item := range v.Items {
+		if item.Repair != nil && item.Repair.Check == check && item.Run == "running" {
+			return true
+		}
+	}
+	return false
+}
+
+func (v *View) RepairCheckPassed(item *Item) bool {
+	if item.Repair == nil {
+		return false
+	}
+	for _, check := range v.Checks {
+		if check.ID == item.Repair.Check {
+			return check.ST == domain.CheckPass
+		}
+	}
+	return false
+}
+
+// AdmitInfo 是入口准入的落账结论。
+//
+// St 只有 admitted / rejected 两种。admitted 时 Waivers 非空表示「放行但没判全」；
+// rejected 时 Reasons 一人一行，是「缺什么 / 找谁 / 补哪」拆开的三段。
+type AdmitInfo struct {
+	St      string   `json:"st"`
+	Waivers []string `json:"waivers,omitempty"`
+	Reasons []string `json:"reasons,omitempty"`
+	By      string   `json:"by,omitempty"`
+	At      string   `json:"at,omitempty"`
 }
 
 // StepPlan 是交付链路的固定六步。
@@ -142,20 +314,55 @@ func StepPlan(env string) []Step {
 // 不读时钟、不读环境、不访问网络。
 func Project(pbc string, facts []Fact) (*View, error) {
 	v := &View{
-		PBC:      pbc,
-		Kind:     string(domain.KindPBC),
-		Seq:      len(facts),
-		Versions: map[domain.Artifact][]domain.Version{},
-		Builds:   map[string]string{},
-		Binaries: map[string]bool{},
-		Items:    map[string]*Item{},
+		PBC:            pbc,
+		Kind:           string(domain.KindPBC),
+		Seq:            len(facts),
+		Versions:       map[domain.Artifact][]domain.Version{},
+		artifactSeq:    map[domain.Artifact]int{},
+		Builds:         map[string]string{},
+		Binaries:       map[string]bool{},
+		Items:          map[string]*Item{},
+		checkDecisions: map[string]checkDecision{},
+		ProtoImports:   []PrototypeImport{},
 	}
 	for _, f := range facts {
 		if err := apply(v, f); err != nil {
 			return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
 		}
 	}
+	if len(v.commitChecks) > 0 {
+		v.Checks = v.commitChecks
+		v.CheckCommit = v.Commits[0].No
+	}
 	return v, nil
+}
+
+// LatestArtifactFactSeq 区分旧账本上可能同号的制品版本。
+func (v *View) LatestArtifactFactSeq(t domain.Artifact) int { return v.artifactSeq[t] }
+
+// UpTo 截出「seq 及之前」的事实窗口。它不排序、不去重、不改写：
+// 调用方传入的就是账本顺序（Load 按 seq 升序返回）。
+//
+// seq <= 0 返回 nil（空账本），而不是偷偷给全量——「指定了一个不存在的
+// 时间点」和「什么也没发生」是两件事，调用方要能分得开。
+func UpTo(facts []Fact, seq int) []Fact {
+	if seq <= 0 {
+		return nil
+	}
+	if seq >= len(facts) {
+		// 传的 seq 比账本还长：多半是拿旧账本的 seq 查新账本。
+		// 仍然只给已有部分，让投影按真实内容算，不编造。
+		return facts[:len(facts)]
+	}
+	return facts[:seq]
+}
+
+// ProjectAsOf 是 Project 的「按时间点」版本：只折叠 seq 及之前的事实。
+//
+// 它仍然是纯函数：切片是确定的，折叠是确定的，不读时钟也不读环境。
+// 与 Project(facts) 的关系只有一条约定：tag 之后没有新增事实时，两者结果一致。
+func ProjectAsOf(pbc string, facts []Fact, seq int) (*View, error) {
+	return Project(pbc, UpTo(facts, seq))
 }
 
 func apply(v *View, f Fact) error {
@@ -177,12 +384,21 @@ func apply(v *View, f Fact) error {
 		v.Name = p.Name
 
 	case FactArtifactDrafted, FactArtifactAccepted:
-		var ver domain.Version
-		if err := dec(&ver); err != nil {
+		var payload PrototypeDeliveryDraft
+		if err := dec(&payload); err != nil {
 			return err
 		}
+		ver := payload.Version
 		if ver.T == "" {
 			return fmt.Errorf("artifact 事缺少制品类型")
+		}
+		if payload.Original != nil {
+			original := *payload.Original
+			if ver.T != domain.Proto || ver.PrototypeImportSeq != f.Seq || original.DeliveryVersion != ver.V {
+				return fmt.Errorf("交付原型的原件与草稿关联不一致")
+			}
+			original.Seq, original.By, original.At = f.Seq, f.Actor, f.At
+			v.ProtoImports = append(v.ProtoImports, original)
 		}
 		// 同制品若已有草稿，草稿被新版本取代（superseded），不删。
 		arr := v.Versions[ver.T]
@@ -192,13 +408,38 @@ func apply(v *View, f Fact) error {
 			}
 		}
 		v.Versions[ver.T] = append(arr, ver)
+		v.artifactSeq[ver.T] = f.Seq
 
 	case FactCommitCreated:
-		var c domain.Commit
+		var c CommitCreated
 		if err := dec(&c); err != nil {
 			return err
 		}
-		v.Commits = append([]domain.Commit{c}, v.Commits...) // 新的在前
+		v.Commits = append([]domain.Commit{c.Commit}, v.Commits...) // 新的在前
+		if c.Spec != nil {
+			if v.SpecCommits == nil {
+				v.SpecCommits = make(map[string]SpecCommit)
+			}
+			v.SpecCommits[c.No] = *c.Spec
+			if item := v.Items[c.Spec.ItemID]; item != nil && item.SpecDelivery != nil {
+				state := *item.SpecDelivery
+				if state.Round == c.Spec.Round && state.ApprovedRevision == c.Spec.Revision {
+					if v.specBases == nil {
+						v.specBases = make(map[string]domain.SpecDelivery)
+					}
+					state.Commit = c.No
+					v.specBases[c.No] = state
+				}
+			}
+		}
+		// 随提交固化的 AT 清单属于这次提交：补上 commit，清单才能回答
+		// 「验的是哪一版」（CheckBlock 按它判断，缺了就当成旧版挡住打 tag）。
+		v.commitChecks = append([]domain.Check(nil), c.Checks...)
+		for i := range v.commitChecks {
+			if v.commitChecks[i].Commit == "" {
+				v.commitChecks[i].Commit = c.No
+			}
+		}
 		// 提交即接受：把树里引用的版本标为 accepted。
 		for _, t := range domain.Order {
 			vv := c.Tree[t]
@@ -245,11 +486,28 @@ func apply(v *View, f Fact) error {
 			}
 		}
 
+	case FactGateEvaluated:
+		// 只记录「当时算出了什么」，不反过来改任何判定：
+		// 闸的结论永远由 domain 现算，这条事实是证据，不是新的真相来源。
+		var p GateEvaluation
+		if err := dec(&p); err != nil {
+			return err
+		}
+		if p.At == "" {
+			p.At = f.At
+		}
+		if p.By == "" {
+			p.By = f.Actor
+		}
+		v.GateEvals = append(v.GateEvals, p)
+
 	case FactBuildSucceeded:
 		var p struct {
-			Commit string `json:"commit"`
-			Digest string `json:"digest"`
-			Binary bool   `json:"binary"`
+			Commit   string `json:"commit"`
+			Digest   string `json:"digest"`
+			Binary   bool   `json:"binary"`
+			Isolated bool   `json:"isolated"`
+			Sandbox  string `json:"sandbox"`
 		}
 		if err := dec(&p); err != nil {
 			return err
@@ -259,6 +517,8 @@ func apply(v *View, f Fact) error {
 		for i := range v.Commits {
 			if v.Commits[i].No == p.Commit {
 				v.Commits[i].Digest = p.Digest
+				v.Commits[i].Isolated = v.Commits[i].Isolated || p.Isolated
+				v.Commits[i].BuildSandbox = p.Sandbox
 			}
 		}
 
@@ -268,6 +528,64 @@ func apply(v *View, f Fact) error {
 			return err
 		}
 		v.Deploys = append(v.Deploys, d)
+
+	case FactDeployRolledback:
+		// 部署成功之后才发现整批没成：进程已经收回，那条 success 不能只剩下一句谎话。
+		// 远端各版本共享固定 URL。有批次证据时同时核对批次，避免撤销刚恢复的版本。
+		// 旧部署没有批次字段，仍可按当时的独占 URL 重放。
+		var p struct {
+			URL    string `json:"url"`
+			Batch  string `json:"batch"`
+			Reason string `json:"reason"`
+		}
+		if err := dec(&p); err != nil {
+			return err
+		}
+		for i := len(v.Deploys) - 1; i >= 0; i-- {
+			if v.Deploys[i].URL == p.URL && v.Deploys[i].Status == "success" &&
+				(p.Batch == "" || v.Deploys[i].Batch == "" || v.Deploys[i].Batch == p.Batch) {
+				v.Deploys[i].Status = "rolledback"
+				if v.Deploys[i].Reason == "" {
+					v.Deploys[i].Reason = p.Reason
+				}
+				break
+			}
+		}
+
+	case FactDeployLost:
+		// 部署成功之后进程没了（自己崩了、被别的东西杀了）：账本不能再沉默地记 success。
+		// 同样按 url 认领那条事实，状态改成 lost——「账本说 active、现实里已经死了」
+		// 正是这个 issue 要消灭的那种偏差（#19）。
+		var p struct {
+			URL    string `json:"url"`
+			Reason string `json:"reason"`
+		}
+		if err := dec(&p); err != nil {
+			return err
+		}
+		for i := len(v.Deploys) - 1; i >= 0; i-- {
+			if v.Deploys[i].URL == p.URL && v.Deploys[i].Status == "success" {
+				v.Deploys[i].Status = "lost"
+				if v.Deploys[i].Reason == "" {
+					v.Deploys[i].Reason = p.Reason
+				}
+				break
+			}
+		}
+
+	case FactSpecDelivery:
+		var p SpecDeliveryFact
+		if err := dec(&p); err != nil {
+			return err
+		}
+		if it := v.Items[p.ID]; it != nil {
+			it.SpecDelivery = &p.State
+			if p.Action == "reopen" || p.Action == "patch" {
+				it.Run, it.St, it.Step, it.Version, it.Tag = "idea", "todo", 0, "", ""
+				it.Blocked, it.BlockedBy, it.Failed, it.FailedStatus = "", "", "", ""
+				it.Steps = StepPlan(it.Env)
+			}
+		}
 
 	case FactItemCreated:
 		var it Item
@@ -281,6 +599,72 @@ func apply(v *View, f Fact) error {
 			it.Steps = StepPlan(it.Env)
 		}
 		v.Items[it.ID] = &it
+
+	case FactItemAdmitted:
+		// 准入放行。它不改 run（run 是 workflow 的事），只记「判过什么、哪几项没判全」。
+		// waivers 为空 = 五项全过；非空 = 软项没过，页面要挂黄条。
+		var p struct {
+			ID      string   `json:"id"`
+			Waivers []string `json:"waivers"`
+			By      string   `json:"by"`
+		}
+		if err := dec(&p); err != nil {
+			return err
+		}
+		if it := v.Items[p.ID]; it != nil {
+			by := p.By
+			if by == "" {
+				by = f.Actor
+			}
+			it.Admit = &AdmitInfo{St: "admitted", Waivers: p.Waivers, By: by, At: f.At}
+		}
+
+	case FactItemAdmitRejected:
+		// 被入口拒掉：不产生 item.run.started，也就没有半条链。
+		// 这条事实是「为什么没发起」的唯一凭据——说完三行话之后还得能查到。
+		var p struct {
+			ID      string   `json:"id"`
+			Reasons []string `json:"reasons"`
+			By      string   `json:"by"`
+		}
+		if err := dec(&p); err != nil {
+			return err
+		}
+		if it := v.Items[p.ID]; it != nil {
+			by := p.By
+			if by == "" {
+				by = f.Actor
+			}
+			it.Admit = &AdmitInfo{St: "rejected", Reasons: p.Reasons, By: by, At: f.At}
+		}
+
+	case FactItemInputs:
+		// 补的是准入输入，不是准入结论：结论只在真正发起时重判一次。
+		// 空数组不覆盖已有值——「这次只补了数据范围」不该把责任人清空。
+		var p struct {
+			ID       string   `json:"id"`
+			Accept   []string `json:"accept"`
+			Data     []string `json:"data"`
+			AcceptBy string   `json:"acceptBy"`
+			ComplyBy string   `json:"complyBy"`
+		}
+		if err := dec(&p); err != nil {
+			return err
+		}
+		if it := v.Items[p.ID]; it != nil {
+			if len(p.Accept) > 0 {
+				it.Accept = p.Accept
+			}
+			if len(p.Data) > 0 {
+				it.Data = p.Data
+			}
+			if p.AcceptBy != "" {
+				it.AcceptBy = p.AcceptBy
+			}
+			if p.ComplyBy != "" {
+				it.ComplyBy = p.ComplyBy
+			}
+		}
 
 	case FactItemRunStarted:
 		var p struct {
@@ -298,6 +682,7 @@ func apply(v *View, f Fact) error {
 			it.Step = 0
 			it.Tag, it.Version, it.URL = "", "", ""
 			it.Blocked, it.BlockedBy = "", ""
+			it.Failed, it.FailedStatus = "", ""
 			for i := range it.Steps {
 				it.Steps[i].St = "todo"
 				it.Steps[i].At = ""
@@ -317,6 +702,26 @@ func apply(v *View, f Fact) error {
 			it.Steps[p.Step].St = "done"
 			it.Steps[p.Step].At = p.At
 			it.Step = p.Step + 1
+		}
+
+	case FactItemRunFailed:
+		var p struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+			Reason string `json:"reason"`
+		}
+		if err := dec(&p); err != nil {
+			return err
+		}
+		if it := v.Items[p.ID]; it != nil {
+			// 只对「还在跑」的那一轮生效：失败事实晚于重跑起始到达时，
+			// 不能把新一轮又打回失败。
+			if it.Run == "running" {
+				it.Run = "failed"
+				it.St = "done"
+				it.Failed = p.Reason
+				it.FailedStatus = p.Status
+			}
 		}
 
 	case FactItemWaiting:
@@ -356,6 +761,52 @@ func apply(v *View, f Fact) error {
 			return err
 		}
 		if it := v.Items[p.ID]; it != nil {
+			// 只有脚手架检查当证据时（scope=scaffold，按约定也是 1/1 通过）不能说「能交付了」：
+			// 那一步只证明了工程骨架能跑，业务根本没验证。工作流照样会写 item.verified，
+			// 投影这边据测试证据把它落成「等打 tag」的 waiting，并保留当前步骤号——
+			// 否则刚发起的工作项一两个步骤之内就变成「已完成」，需求池上没人看得出它还在跑（#161）。
+			// 只认「这一项自己的、对得上这一版提交的」脚手架检查：别的项的检查按约定也是 1/1，
+			// 拿它当证据等于没验。对不上本项时走下面的常规分支（有 item.verified 就算能交付）。
+			scaffoldOnly := v.Test != nil && v.Test.ItemID == it.ID &&
+				v.Test.Commit == p.Version && v.Test.Scope == domain.TestScopeScaffold
+			if scaffoldOnly {
+				// 「等打 tag」也要有测试证据才算数，而且只对还在跑的这一轮生效：
+				// 清空重跑时 item.verified 往往晚于新一轮的 run.started 到达，
+				// 不看 run 就会把刚发起的工作项又打回 waiting，时间线上也没了「正在做」那格。
+				//
+				// 当前步骤直接落到最后一步「打 tag」：账上的顺序往往是前四步的完成事实、
+				// 测试、item.verified，构建那一步的完成事实最后才到（构建在测试之后才产出）。
+				// 不在这里落下，读到的就是构建那格待做、Step 停在打 tag 之外（#161 验收：
+				// 跑完了仍显示做了一半）。
+				//
+				// 门槛是「测试这一步已经落完成事实」：Step 是下一条待做步骤的序号，
+				// 测试（第 4 步，下标 3）落了 done 之后 Step 正好是 4。以前写成 3，
+				// 测试一落账这条就作废，工作项停在「第 6/6 步 打 tag 进池」永远执行中
+				// ——机器五步其实已经跑完（#161 验收：执行中一直不变成等打 tag）。
+				//
+				// run 换成 waiting：等打 tag 的人要看得出来「它跑完了、在等我」，
+				// 留着 running 会一直显示执行中，页面还会给出「介入」这种对跑完的项没意义的动作。
+				if n := len(it.Steps); it.Run != "running" || n == 0 || it.Step < 4 {
+					break
+				}
+				it.Steps[3].St = "done"
+				it.Steps[3].At = v.Test.At
+				it.Run = "waiting"
+				it.St = "done"
+				// 构建那一步的完成事实可能已经在账上（Step 已越过它），也可能还没到：
+				// 测试之后落账的步骤一律记成做完，当前步骤推到打 tag（下标 n-1）为止，
+				// 别推过它——推过头页面就把「已完成」写出来，而它其实在等人打 tag。
+				last := len(it.Steps) - 1
+				for i := 4; i < last; i++ {
+					it.Steps[i].St = "done"
+					it.Steps[i].At = v.Test.At
+				}
+				if it.Step < last {
+					it.Step = last
+				}
+				break
+			}
+			v.requestRepairRetest(it, p.Version)
 			it.Run = "verified"
 			it.St = "done"
 			if p.Version != "" {
@@ -398,6 +849,14 @@ func apply(v *View, f Fact) error {
 			it.BlockedBy = p.By
 		}
 
+	case FactPrototypeImported:
+		var p PrototypeImport
+		if err := dec(&p); err != nil {
+			return err
+		}
+		p.Seq, p.By, p.At = f.Seq, f.Actor, f.At
+		v.ProtoImports = append(v.ProtoImports, p)
+
 	case FactAnnotationAdded:
 		var a Anno
 		if err := dec(&a); err != nil {
@@ -412,13 +871,19 @@ func apply(v *View, f Fact) error {
 		// 交付单元构成：pbc / agent / hybrid。一条事实定终身，不允许改——
 		// 「同一个 PBC 从 pbc 变 hybrid」在账本里就是两个不同的交付物。
 		var p struct {
-			Kind    string `json:"kind"`
-			AgentID string `json:"agentId"`
-			Name    string `json:"name"`
+			Kind        string `json:"kind"`
+			AgentID     string `json:"agentId"`
+			Name        string `json:"name"`
+			RegistrySeq int    `json:"registrySeq"`
 		}
 		if err := dec(&p); err != nil {
 			return err
 		}
+		// 单元轨迹的写入顺序可能不同于登记顺序，迟到的旧登记不能覆盖新登记。
+		if p.RegistrySeq < v.registrySeq {
+			break
+		}
+		v.registrySeq = p.RegistrySeq
 		k := domain.ParseKind(p.Kind)
 		if !k.Valid() {
 			return fmt.Errorf("unit 事的 kind 非法：%q", p.Kind)
@@ -437,18 +902,23 @@ func apply(v *View, f Fact) error {
 
 	case FactTestRun:
 		var p struct {
-			Commit   string   `json:"commit"`
-			Pass     int      `json:"pass"`
-			Total    int      `json:"total"`
-			Failures []string `json:"failures"`
-			By       string   `json:"by"`
+			Execution *domain.ExecutionPlan `json:"execution"`
+			ID        string                `json:"id"`
+			Commit    string                `json:"commit"`
+			Pass      int                   `json:"pass"`
+			Total     int                   `json:"total"`
+			Failures  []string              `json:"failures"`
+			Passed    []string              `json:"passed"`
+			Scope     string                `json:"scope"`
+			Sandbox   string                `json:"sandbox"`
+			By        string                `json:"by"`
 		}
 		if err := dec(&p); err != nil {
 			return err
 		}
 		v.Test = &TestResult{
-			Commit: p.Commit, Pass: p.Pass, Total: p.Total,
-			Failures: p.Failures, At: f.At, By: p.By,
+			ItemID: p.ID, Commit: p.Commit, Pass: p.Pass, Total: p.Total, Execution: p.Execution,
+			Failures: p.Failures, Passed: p.Passed, Scope: p.Scope, Sandbox: p.Sandbox, At: f.At, By: p.By,
 		}
 
 	case FactBRDSaved:
@@ -457,40 +927,93 @@ func apply(v *View, f Fact) error {
 
 	case FactCheckDefined:
 		var p struct {
-			Items []domain.Check `json:"items"`
+			Commit string         `json:"commit"`
+			Items  []domain.Check `json:"items,omitempty"`
+			// 老事实把清单放在 checks 里，两种都认。
+			Checks []domain.Check `json:"checks,omitempty"`
 		}
 		if err := dec(&p); err != nil {
 			return err
 		}
-		for _, c := range p.Items {
+		items := append(append([]domain.Check(nil), p.Items...), p.Checks...)
+		// 旧式清单（无 commit）以首次落账时的 HEAD 为归属，后续提交不能沿用。
+		if len(v.Checks) == 0 && len(items) > 0 && p.Commit == "" && len(v.Commits) > 0 {
+			v.CheckCommit = v.Commits[0].No
+		}
+		// 带 commit 的是「整份清单」：它描述这一版要验哪几条，
+		// 顶掉旧的整份，而不是和旧条目混在一起——混着就会出现
+		// 「三条验过了、两条还是上一版的」这种谁也解释不清的清单。
+		prev := map[string]domain.Check{}
+		for _, c := range v.Checks {
+			prev[c.ID] = c
+		}
+		fresh := p.Commit != ""
+		out := v.Checks
+		if fresh {
+			out = nil
+		}
+		for _, c := range items {
 			if c.ST == "" {
 				c.ST = domain.CheckTodo
 			}
+			if c.Commit == "" {
+				c.Commit = p.Commit
+			}
+			if !fresh {
+				// 旧式逐条清单：覆盖同 ID 条目，并让它重新成为待判。
+				delete(v.checkDecisions, c.ID)
+			}
+			if fresh {
+				// 同一条、针对同一个提交、已经判过：保留结论。
+				// 清单重出一遍不该把「验过了」打回 todo。
+				if old, ok := prev[c.ID]; ok && old.Commit == c.Commit && old.ST != domain.CheckTodo {
+					c.ST = old.ST
+				}
+				out = append(out, c)
+				continue
+			}
 			replaced := false
-			for i := range v.Checks {
-				if v.Checks[i].ID == c.ID {
-					v.Checks[i] = c
+			for i := range out {
+				if out[i].ID == c.ID {
+					out[i] = c
 					replaced = true
 				}
 			}
 			if !replaced {
-				v.Checks = append(v.Checks, c)
+				out = append(out, c)
 			}
 		}
+		v.Checks = out
 
 	case FactCheckDecided:
 		var p struct {
-			ID string `json:"id"`
-			ST string `json:"st"`
+			ID     string `json:"id"`
+			ST     string `json:"st"`
+			Commit string `json:"commit"`
 		}
 		if err := dec(&p); err != nil {
 			return err
 		}
-		out, err := domain.DecideCheck(v.Checks, p.ID, p.ST)
+		checks := &v.Checks
+		if p.Commit != "" {
+			if len(v.Commits) == 0 || v.Commits[0].No != p.Commit {
+				break // 并发提交之后落下的旧判定不能改变新 HEAD 的进度。
+			}
+			if len(v.commitChecks) > 0 {
+				checks = &v.commitChecks
+			}
+		}
+		out, err := domain.DecideCheck(*checks, p.ID, p.ST)
 		if err != nil {
 			return err
 		}
-		v.Checks = out
+		*checks = out
+		decision := v.checkDecisions[p.ID]
+		decision.seq = f.Seq
+		if p.ST == domain.CheckFail {
+			decision.lastFailure = f.Seq
+		}
+		v.checkDecisions[p.ID] = decision
 
 	case FactDefect:
 		var d domain.Defect
@@ -510,4 +1033,36 @@ func apply(v *View, f Fact) error {
 		v.Chats = append(v.Chats, p)
 	}
 	return nil
+}
+
+// 当关联修复完成时重验最新失败。修复完成前的提前判定不能代替重验。
+func (v *View) requestRepairRetest(item *Item, version string) {
+	r := item.Repair
+	if r == nil || r.DecisionSeq == 0 || len(v.Commits) == 0 || version != v.Commits[0].No || v.Test == nil ||
+		v.Test.ItemID != item.ID || v.Test.Commit != version || v.Test.Pass != v.Test.Total {
+		return
+	}
+	// 「全过」不能只看 pass==total：脚手架检查按约定也是 1/1 通过，业务根本没验证。
+	// 拿它当证据会把刚发起的工作项直接推成 verified 并清掉步骤状态
+	// （#161 验收第 2 条：发起后立刻就是「已完成」、时间线上没有「正在做」的那一格）。
+	if v.Test.Scope == domain.TestScopeScaffold {
+		return
+	}
+	decision := v.checkDecisions[r.Check]
+	if decision.lastFailure != r.DecisionSeq || (decision.seq != r.DecisionSeq && item.Run != "running") {
+		return
+	}
+	checks := v.Checks
+	if len(v.commitChecks) > 0 {
+		checks = v.commitChecks
+	} else if r.Commit != "" && v.CheckCommit != version {
+		return // PBC 的历史清单须先绑定当前提交。
+	}
+	for i := range checks {
+		if checks[i].ID == r.Check {
+			checks[i].ST = domain.CheckTodo
+			checks[i].RetestItem = item.ID
+			return
+		}
+	}
 }

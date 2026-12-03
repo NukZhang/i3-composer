@@ -3,20 +3,95 @@ package wf_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/zhangkun/i3-composer/internal/artifacts"
 	"github.com/zhangkun/i3-composer/internal/dapr"
+	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/pipeline"
 	"github.com/zhangkun/i3-composer/internal/store"
 	"github.com/zhangkun/i3-composer/internal/wf"
 )
+
+func TestDeliveryKeepsManualPlanAndCreatesPendingChecks(t *testing.T) {
+	ds := httptest.NewServer(newFakeState())
+	defer ds.Close()
+	ctx := t.Context()
+	log := store.New(dapr.New(ds.URL), "fake")
+	exec, err := pipeline.New(log, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const pbc = "material-inbound"
+	want := map[domain.Artifact]string{
+		domain.PRD: "# 采购入库引用采购合同",
+		domain.AD:  "# material_receipt.source_no",
+		domain.AT:  "- AT-01 正常入库。Given 余量 120.000 吨，When 提交 80.400 吨，Then 剩余 39.600 吨。",
+	}
+	for _, tpe := range []domain.Artifact{domain.PRD, domain.AD, domain.AT} {
+		ver := domain.Version{T: tpe, V: "1.0.1", St: domain.StDraft, Source: domain.SourceManual, MD: want[tpe],
+			DF: domain.DeriveRefs(tpe, func(dep domain.Artifact) string {
+				if want[dep] != "" {
+					return "1.0.1"
+				}
+				return ""
+			})}
+		if _, err := log.Append(ctx, pbc, store.FactArtifactDrafted, "BA", ver); err != nil {
+			t.Fatal(err)
+		}
+	}
+	original, err := log.Append(ctx, pbc, store.FactPrototypeImported, "PA", store.PrototypeImport{
+		FileName: "material.html", MediaType: "text/html", DeliveryVersion: "1.0.1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.Append(ctx, pbc, store.FactArtifactDrafted, "PA", domain.Version{
+		T: domain.Proto, V: "1.0.1", St: domain.StDraft, Source: domain.SourceManualUpload,
+		PrototypeImportSeq: original.Seq, DF: []domain.Ref{{T: domain.PRD, V: ""}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	acts := &wf.Activities{D: wf.Deps{Log: log, Exec: exec}}
+	in := wf.Input{ItemID: "US-01", PBC: pbc, Title: "材料入库", Type: "feature", Mode: "fast"}
+	for i, run := range []func(context.Context, wf.StepInput) (wf.StepResult, error){acts.GenArtifacts, acts.Converge, acts.Commit} {
+		out, err := run(ctx, wf.StepInput{Input: in, Step: i, OpID: fmt.Sprintf("manual/%d", i)})
+		if err != nil || !out.OK {
+			t.Fatalf("步骤 %d 失败：%+v %v", i, out, err)
+		}
+	}
+	facts, err := log.Load(ctx, pbc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := store.Project(pbc, facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := v.Commits[0]
+	for typ, md := range want {
+		got, _ := domain.Find(v.Versions, typ, head.Tree[typ])
+		if got.MD != md || got.Source != domain.SourceManual || got.St != domain.StAccepted {
+			t.Errorf("%s 提交应保留人工正文和来源，实际 %+v", typ, got)
+		}
+	}
+	prototype, found := domain.Find(v.Versions, domain.Proto, head.Tree[domain.Proto])
+	if !found || prototype.PrototypeImportSeq != original.Seq || prototype.Source != domain.SourceManualUpload ||
+		prototype.St != domain.StAccepted || prototype.V == "1.0.1" || len(prototype.DF) != 1 || prototype.DF[0].V != "1.0.1" {
+		t.Fatalf("收敛关联最新 PRD 后应保留交付原型原件：%+v", prototype)
+	}
+	if v.CheckCommit != head.No || len(v.Checks) != 1 || v.Checks[0].ID != "AT-01" || v.Checks[0].ST != domain.CheckTodo {
+		t.Fatalf("提交的人工 AT 应转为待验收项：%+v", v.Checks)
+	}
+}
 
 // fakeState 是一个内存版的 Dapr state store：只实现事实日志用到的读写。
 type fakeState struct {
@@ -50,7 +125,7 @@ func (f *fakeState) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewDecoder(r.Body).Decode(&items)
 		for _, it := range items {
-			if it.Etag != "" && it.Etag != fmt.Sprintf("e%d", f.etags[it.Key]) {
+			if it.Etag != "" && it.Etag != fmt.Sprintf("e%d", f.etags[it.Key]) && !(it.Etag == "0" && f.etags[it.Key] == 0) {
 				w.WriteHeader(http.StatusConflict)
 				return
 			}
@@ -259,5 +334,226 @@ func TestActivitiesWriteToTheLedgerTheWorkItemCarries(t *testing.T) {
 	if len(fa) == len(fb) && len(fa) > 0 {
 		// 事实条数相同是正常的（同样的流程），关键是它们落在不同的键上。
 		t.Logf("两本账各 %d 条事实（键前缀不同）", len(fa))
+	}
+}
+
+func TestDeliveryKeepsVisitorCriteriaSeparateFromScaffoldChecks(t *testing.T) {
+	ds := httptest.NewServer(newFakeState())
+	defer ds.Close()
+	ctx := t.Context()
+	log := store.New(dapr.New(ds.URL), "fake")
+	pipe, err := pipeline.New(log, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const unit = "bvn1"
+	const title = "当访客预约到访则应生成一次性通行凭证"
+	const criterion = "当访客预约到访，则应生成一次性通行凭证并在过期后失效"
+	in := wf.Input{ItemID: "US-01", PBC: unit, Title: title, Type: "new", Env: "test", Mode: "fast",
+		Unit: &wf.UnitInfo{ID: unit, Name: "访客通行凭证", Kind: "pbc"}}
+	item := store.Item{ID: in.ItemID, PBC: unit, Title: title, Accept: []string{criterion}}
+	if _, err := log.Append(ctx, unit, store.FactItemCreated, "BA", item); err != nil {
+		t.Fatal(err)
+	}
+	acts := &wf.Activities{D: wf.Deps{Log: log, Exec: pipe}}
+	for i, step := range []func(context.Context, wf.StepInput) (wf.StepResult, error){
+		acts.GenArtifacts, acts.Converge, acts.Commit, acts.Test,
+	} {
+		result, err := step(ctx, wf.StepInput{Input: in, Step: i, OpID: fmt.Sprintf("visitor/%d", i)})
+		if err != nil || !result.OK {
+			t.Fatalf("第 %d 步失败：%+v, %v", i, result, err)
+		}
+	}
+	facts, err := log.Load(ctx, unit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := store.Project(unit, facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := view.Commits[0]
+	for _, kind := range []domain.Artifact{domain.PRD, domain.Proto, domain.AD, domain.AT, domain.Backlog, domain.Code} {
+		version, _ := domain.Find(view.Versions, kind, head.Tree[kind])
+		body := version.MD
+		if kind == domain.Code {
+			for _, file := range version.Files {
+				body += "\n" + file
+			}
+		}
+		if !strings.Contains(body, "模板占位，非本单元口径") {
+			t.Errorf("%s 缺少模板占位标识", kind)
+		}
+		for _, billing := range []string{"lateFee", "滞纳金", "账期", "批量生成幂等"} {
+			if strings.Contains(body, billing) {
+				t.Errorf("%s 不应包含缴费模板片段 %q", kind, billing)
+			}
+		}
+		if kind == domain.PRD || kind == domain.AT || kind == domain.Backlog || kind == domain.Code {
+			if !strings.Contains(body, "过期后失效") {
+				t.Errorf("%s 没有保留账本里的验收口径", kind)
+			}
+		}
+		if kind == domain.AT {
+			checks := domain.ChecksFromAT(body)
+			if len(checks) != 1 || checks[0].W != "访客预约到访" || checks[0].T != "应生成一次性通行凭证并在过期后失效" {
+				t.Errorf("AT 未按原口径拆分：%+v", checks)
+			}
+		}
+	}
+	if len(view.Checks) != 0 {
+		t.Errorf("机器生成的 AT 不能成为已确认的人工清单：%+v", view.Checks)
+	}
+	var evidence map[string]any
+	for _, fact := range facts {
+		if fact.Type == store.FactTestRun {
+			if err := json.Unmarshal(fact.Payload, &evidence); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if evidence["id"] != in.ItemID || evidence["commit"] != head.No ||
+		evidence["scope"] != "scaffold" || evidence["pass"] != float64(1) || evidence["total"] != float64(1) {
+		t.Errorf("机器测试应只记本提交的脚手架检查：%+v", evidence)
+	}
+}
+
+func TestGenerationKeepsCommittedManualCode(t *testing.T) {
+	ds := httptest.NewServer(newFakeState())
+	defer ds.Close()
+	ctx := t.Context()
+	log := store.New(dapr.New(ds.URL), "fake")
+	pipe, err := pipeline.New(log, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const unit = "manual-visitor"
+	manual := domain.Version{
+		T: domain.Code, V: "1.0.1", Source: domain.SourceManual, St: domain.StDraft,
+		Files: map[string]string{"main.go": "package main\nfunc main() {} // 人工保留"},
+	}
+	if _, err := log.Append(ctx, unit, store.FactArtifactDrafted, "DA", manual); err != nil {
+		t.Fatal(err)
+	}
+	commit := store.CommitCreated{Commit: domain.Commit{No: "1.0.1", Tree: domain.Tree{domain.Code: manual.V}}}
+	if _, err := log.Append(ctx, unit, store.FactCommitCreated, "i3-pipeline", commit); err != nil {
+		t.Fatal(err)
+	}
+	acts := &wf.Activities{D: wf.Deps{Log: log, Exec: pipe}}
+	in := wf.Input{ItemID: "US-02", PBC: unit, Title: "补访客凭证规则", Type: "feature", Mode: "fast"}
+	for i, step := range []func(context.Context, wf.StepInput) (wf.StepResult, error){acts.GenArtifacts, acts.Converge, acts.Commit} {
+		result, err := step(ctx, wf.StepInput{Input: in, Step: i, OpID: fmt.Sprintf("manual/%d", i)})
+		if err != nil || !result.OK {
+			t.Fatalf("第 %d 步失败：%+v, %v", i, result, err)
+		}
+	}
+	facts, err := log.Load(ctx, unit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := store.Project(unit, facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, _ := domain.Find(view.Versions, domain.Code, view.Commits[0].Tree[domain.Code])
+	if code.Source != domain.SourceManual || len(code.Files) != 1 || code.Files["main.go"] != manual.Files["main.go"] {
+		t.Fatalf("当前提交应保留人工业务代码：版本=%s 来源=%s 文件数=%d", code.V, code.Source, len(code.Files))
+	}
+}
+
+// 执行被拒绝时，直接重试活动也不能留下通过结论或可部署的摘要。
+func TestDeliveryRejectsUnsupportedArtifacts(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		kind   domain.UnitKind
+		legacy bool
+		files  map[string]string
+		detail string
+	}{
+		{
+			name: "PBC 不能用 Agent 定义代替可执行模块",
+			kind: domain.KindPBC,
+			files: map[string]string{
+				"agent/definition.json": `{"unit":"test","name":"测试","version":"1.0.0","stages":["方案","原型","构建","验证","发布"]}`,
+			},
+			detail: "缺少 go.mod",
+		},
+		{
+			name:   "历史 Agent 输入继续从单元登记读取类型",
+			kind:   domain.KindAgent,
+			legacy: true,
+			files:  map[string]string{"agent/definition.json": `{"unit":"test","name":"测试","version":"1.0.0","stages":[]}`},
+			detail: "Agent 必须走五个阶段",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			fs := newFakeState()
+			var failRegistry atomic.Bool
+			ds := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "log:units:head") && failRegistry.Load() {
+					http.Error(w, "登记暂时无法读取", http.StatusServiceUnavailable)
+					return
+				}
+				fs.ServeHTTP(w, r)
+			}))
+			defer ds.Close()
+			log := store.New(dapr.New(ds.URL), "fake")
+			pipe, err := pipeline.New(log, t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			pipe.Store = artifacts.New(t.TempDir())
+			acts := &wf.Activities{D: wf.Deps{Log: log, Exec: pipe}}
+			const unitID, version = "test", "1.0.1"
+			unit := &wf.UnitInfo{ID: unitID, Name: unitID, Kind: tc.kind.String()}
+			in := wf.Input{ItemID: "US-01", PBC: unitID, Unit: unit}
+			if tc.legacy {
+				if _, err := log.Append(ctx, "units", store.FactUnitCreated, "PA", unit); err != nil {
+					t.Fatal(err)
+				}
+				in.Unit = nil
+			}
+			code := domain.Version{T: domain.Code, V: version, St: domain.StDraft, Files: tc.files}
+			if _, err := log.Append(ctx, unitID, store.FactArtifactDrafted, "PA", code); err != nil {
+				t.Fatal(err)
+			}
+			commit := domain.Commit{No: version, Tree: map[domain.Artifact]string{domain.Code: version}}
+			if _, err := log.Append(ctx, unitID, store.FactCommitCreated, "PA", store.CommitCreated{Commit: commit}); err != nil {
+				t.Fatal(err)
+			}
+			for _, step := range []struct {
+				name string
+				run  func(context.Context, wf.StepInput) (wf.StepResult, error)
+			}{
+				{"测试", acts.Test},
+				{"构建", acts.Build},
+			} {
+				input := wf.StepInput{Input: in, OpID: step.name}
+				if tc.legacy {
+					// 整次活动都保持失联，覆盖 Dapr 客户端读重试耗尽后的交付分支。
+					failRegistry.Store(true)
+					_, err := step.run(ctx, input)
+					failRegistry.Store(false)
+					if !errors.Is(err, dapr.ErrDown) {
+						t.Errorf("%s 读登记失联应交给工作流重试：%v", step.name, err)
+					}
+				}
+				out, err := step.run(ctx, input)
+				if err != nil || out.OK || !strings.Contains(out.Detail, tc.detail) {
+					t.Errorf("%s 应明确阻断：%+v，%v", step.name, out, err)
+				}
+			}
+			facts, err := log.Load(ctx, unitID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range facts {
+				switch f.Type {
+				case store.FactTestRun, store.FactBuildSucceeded, store.FactItemStepDone:
+					t.Errorf("失败的制品留下了成功事实：%s", f.Type)
+				}
+			}
+		})
 	}
 }

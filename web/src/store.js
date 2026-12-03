@@ -4,7 +4,7 @@
 // 引入一个状态库的收益抵不过「多一层间接」的成本。这里只用 Vue 的
 // reactive + 一个 refresh 串行器，语义和 v2.1 的 adapter 完全一致。
 
-import { reactive } from 'vue';
+import { computed, reactive, watch } from 'vue';
 import { api } from './api.js';
 
 export const S = reactive({
@@ -13,6 +13,7 @@ export const S = reactive({
   pbcId: 'fee',
   agentId: '',
   itemId: '',
+  itemApprovedDesign: null,
   selCommit: '',
   role: 'BA',
   roleName: '',
@@ -32,9 +33,9 @@ export const S = reactive({
   loading: false,
   newTask: '',
 
-  // v2.5 真人验收台：当前验收项、bug 表单是否展开。
+  // v2.5 真人验收台：当前验收项。
   vIdx: 0,
-  vBugOpen: false,
+  retestCheck: null,
   // v2.6 编排工作台：选中的节点、是否跑过一条。
   agNode: null,
   agRan: false,
@@ -50,22 +51,36 @@ export const S = reactive({
   // 投影（全部来自 /api/*，不持有第二份真相）
   state: null,      // /api/state
   units: [],        // /api/units
-  projects: [],     // /api/projects → projects
+  removedUnits: [], // /api/units.removed：作废过的单元（账本只追加，作废是一条事实，#40）
+  projects: [],     // /api/projects → projects（含已归档，flagged archived）
   workspaces: [],   // /api/projects → workspaces
+  showArchived: false, // 侧栏是否连已归档项目一起列出（#231）
   catalog: { projects: [], spaces: [] },
   projUnits: {},    // 项目 id → 单元数
   brd: null,        // /api/brd?proj=
+  brdError: '',
   agents: [],       // /api/agents
   facts: [],        // /api/facts
   notifications: [],// /api/notifications
   inbox: [],        // /api/inbox
 
   // 纯展示态（不进账本）
+  // degraded：与账本失联时的降级状态（#55）。非空时页面保留最后一次成功投影，
+  // 顶部挂黄条并自动重连——不能因为一次抖动就把账本"清空"成第二份真相（状态为空）。
+  degraded: '',
   toasts: [],
   runtime: [],      // 右栏运行时日志
   // 每次重拉投影自增：账本外的东西（如发布批次）没有状态可挂，
   // 订阅者看它来判断「该重新读一遍了」。
   tick: 0,
+
+  // v3.3 轨迹（#135/#136）：读自 /api/units|projects/*/trace 的只读投影。
+  // traceSeq 是这次投影看到的最高账本序号；traceError 非空时页面如实说「读不到」，
+  // 不拿上一份轨迹假装是现在（与「运行时」同一条诚实规则）。
+  traceSeq: 0,
+  traceError: '',
+  // 全宽轨迹页选中的过滤类别（提交/构建/测试/验收/缺陷/发布）。空 = 全亮。
+  traceFilters: [],
 });
 
 let seq = 0;
@@ -106,28 +121,115 @@ function nowHM() {
   return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
 }
 
+let roleRevision = 0;
+
+function applySession(session) {
+  S.role = session.role;
+  S.roleName = session.name;
+  S.acts = session.acts || [];
+}
+
+export async function setSessionRole(role) {
+  const session = await api.setRole(role);
+  roleRevision++;
+  applySession(session);
+  return session;
+}
+
+async function loadInbox() {
+  const revision = roleRevision;
+  const inbox = await api.inbox();
+  // 切换角色前发出的读取可能晚到。只用当前会话的响应更新操作权限。
+  if (revision === roleRevision) applySession(inbox);
+  return inbox;
+}
+
 // 单个 PBC 的投影 + 单元列表 + 通知，按需拉。
 async function loadPbc() {
   // 需求池是跨单元同表：/api/inbox 一直在，空项目也照样能拉。
-  const ib = await api.inbox();
+  const ib = await loadInbox();
   S.inbox = ib.items || [];
-  S.role = ib.role;
-  S.roleName = ib.name;
-  S.acts = ib.acts || [];
   // 空项目没有交付单元：不拉 /api/state（那需要一个 pbc），状态置空。
   if (!S.pbcId) {
     S.state = null;
     S.selCommit = '';
     return;
   }
-  const st = await api.state(S.pbcId);
+  const pbc = S.pbcId;
+  const st = await api.state(pbc);
+  // 切单元时旧请求可能晚到，投影只能交给它对应的页面。
+  if (pbc !== S.pbcId) return;
   S.state = st;
   if (!S.selCommit || !(st.commits || []).some((c) => c.no === S.selCommit)) {
     S.selCommit = st.commits && st.commits.length ? st.commits[0].no : '';
   }
 }
 
+let brdRequest = null;
+
+async function loadBRD() {
+  const project = S.projId;
+  if (!project) return;
+  if (brdRequest?.project === project) return brdRequest.result;
+
+  const request = { project };
+  brdRequest = request;
+  S.brdError = '';
+  // 接口不返回项目号，用请求的项目标记投影；请求身份还能区分切走再切回。
+  const read = api.brd(project).then((brd) => {
+    if (brdRequest === request) S.brd = { ...brd, project };
+  }).catch((error) => {
+    if (brdRequest !== request) return;
+    S.brdError = error.message;
+    throw error;
+  }).finally(() => {
+    if (brdRequest === request) brdRequest = null;
+  });
+  // 项目切走后，即使旧网络请求还没返回，也要让等待读取的全局同步继续。
+  const superseded = new Promise((resolve) => { request.release = resolve; });
+  request.result = Promise.race([read, superseded]);
+  return request.result;
+}
+
+watch(() => S.projId, () => {
+  // 立即隔离上一项目的投影。两个项目都没有单元时也必须发起读取。
+  brdRequest?.release();
+  brdRequest = null;
+  S.brd = null;
+  S.brdError = '';
+  loadBRD().catch((error) => {
+    if (error.retryable) scheduleRetry();
+  });
+}, { flush: 'sync' });
+
+let nextProjectRead = 0;
+let appliedProjectRead = 0;
+
+function applyProjectList(pj, read) {
+  // 创建成功后会独立重拉项目；更早的全量同步可能稍后才结束。
+  if (read < appliedProjectRead) return;
+  appliedProjectRead = read;
+  S.projects = pj.projects || [];
+  S.workspaces = pj.workspaces || [];
+  S.catalog = pj.catalog || { projects: [], spaces: [] };
+  S.projUnits = pj.unitCount || {};
+}
+
+export async function refreshProjectsAfterWrite() {
+  const read = ++nextProjectRead;
+  applyProjectList(await api.projects(), read);
+}
+
+// createdUnitId：刚登记的单元。下一次全量刷新时把选中落到它所属的项目上。
+//
+// 侧栏只在项目被选中时才列出它的单元，而选中是一个本地状态：
+// 用接口新建的、还没有单元的项目，界面上一进工作台就会被退回「第一个项目」，
+// 从此再也点不中——它刚登记的那个单元也就永远不出现在侧栏。这里记一下，
+// 在全量刷新里显式把选中交还给这个单元（见 loadGlobal 里的 created）。
+let createdUnitId = '';
+
 async function loadGlobal() {
+  const projectRead = ++nextProjectRead;
   const [units, agents, pj, notifications] = await Promise.all([
     api.units(),
     api.agents(),
@@ -135,17 +237,32 @@ async function loadGlobal() {
     api.notifications(),
   ]);
   S.units = units.units || [];
+  S.removedUnits = units.removed || [];
   S.agents = agents.agents || [];
-  S.projects = pj.projects || [];
-  S.workspaces = pj.workspaces || [];
-  S.catalog = pj.catalog || { projects: [], spaces: [] };
-  S.projUnits = pj.unitCount || {};
+  applyProjectList(pj, projectRead);
   S.notifications = notifications.notifications || [];
 
-  // 当前项目：沿用已知的；没有或已经被删就落到第一个项目。
+  // 当前单元刚登记时补上：侧栏的项目行要「有单元才列出来」，而选中项目时它还没有单元。
+  // 只限当前项目，不动其他项目的选中态。
+  const created = createdUnitId;
+  createdUnitId = '';
+  if (created) {
+    const u = S.units.find((x) => x.id === created);
+    if (u && u.proj) {
+      S.projId = u.proj;
+      const p = S.projects.find((x) => x.id === u.proj);
+      S.wsId = (p && p.ws) || '';
+      S.pbcId = u.id;
+      await loadBRD();
+      return;
+    }
+  }
+
+  // 当前项目：沿用已知的；没有或已经被删就落到第一个未归档项目（#231）。
   const ids = S.projects.map((p) => p.id);
   if (!S.projId || ids.indexOf(S.projId) < 0) {
-    S.projId = S.projects.length ? S.projects[0].id : '';
+    const firstVisible = S.projects.find((p) => !p.archived) || S.projects[0];
+    S.projId = firstVisible ? firstVisible.id : '';
   }
   const cur = currentProject();
   S.wsId = (cur && cur.ws) || '';
@@ -156,13 +273,26 @@ async function loadGlobal() {
     S.pbcId = mine.length ? mine[0].id : '';
   }
 
-  // BRD 是项目级的：跟着当前项目走。
-  S.brd = S.projId ? await api.brd(S.projId) : null;
+  // 同一项目的同步仍会刷新版本线，例如保存草稿或收到 SSE 后。
+  await loadBRD();
 }
 
 let inflight = null;
 let pending = false;
 let lastError = '';
+let retryTimer = null;
+
+// RETRY_MS 是失联后的自动重连间隔。sidecar 重启通常是秒级；
+// 2 秒一次既不会在它没起来时刷屏，也不会让人盯着旧数据干等。
+const RETRY_MS = 2000;
+
+function scheduleRetry() {
+  if (retryTimer) return;
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    refresh();
+  }, RETRY_MS);
+}
 
 // refresh 是唯一的同步入口：所有写操作成功后都调它。
 export function refresh() {
@@ -173,14 +303,25 @@ export function refresh() {
   inflight = (async () => {
     S.loading = true;
     try {
+      // 「我是谁 / 能干什么」只依赖 /api/inbox 里跟着会话一起回来的 role/acts，跟账本大小无关。
+      // 以前它挂在 loadPbc() 里、排在 loadGlobal()（全量单元/Agent/项目/通知）之后，
+      // 账本一大切角色后按钮要等近 1 秒才解锁——界面已经说「我是 SA」，按钮还按 DA 的状态禁用（#46）。
+      // 所以先单独拉一次权限，再拉全量；loadPbc 之后仍会再拉一次 inbox（顺带刷新需求池），不冲突。
+      await loadInbox();
       await loadGlobal();
       await loadPbc();
-      S.facts = S.pbcId ? (await api.facts(S.pbcId)).facts || [] : [];
+      S.facts = S.pbcId ? (await api.facts(S.pbcId, 60)).facts || [] : [];
       S.tick++;
       lastError = '';
+      // 恢复正常的这一刻把黄条撤掉：降级状态只活在失联期间。
+      S.degraded = '';
     } catch (e) {
       // 拉不到就保留上一份投影；同一条错误只提示一次（SSE 断线时不会刷屏）。
-      if (e.message !== lastError) {
+      // 可重试的（sidecar 失联）挂黄条、自动重连，不弹错误——那不是用户做错了什么（#55）。
+      if (e.retryable) {
+        S.degraded = e.message;
+        scheduleRetry();
+      } else if (e.message !== lastError) {
         lastError = e.message;
         toast('拉取账本失败：' + e.message, 'err');
       }
@@ -200,6 +341,12 @@ export function connect() {
   // SSE 是按账本推的；空项目也要能收到「项目/BRD 变了」的通知。
   return api.stream(S.pbcId || 'units', refresh);
 }
+
+// 侧栏计数和工作台使用同一份待办，账本中的历史等待记录只供查看。
+export const myTodo = computed(() => S.inbox.filter(
+  (item) => item.owner === S.role && item.st !== 'done'
+    && !['waiting', 'verified', 'tagged', 'published'].includes(item.run),
+));
 
 // 便捷读：当前单元与它的 Agent。
 export function currentUnit() {

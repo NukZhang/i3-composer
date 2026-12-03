@@ -21,6 +21,17 @@ type UnitInfo struct {
 	Name    string `json:"name"`
 	Kind    string `json:"kind"`
 	AgentID string `json:"agentId,omitempty"`
+	Profile string `json:"profile,omitempty"`
+	// Proj 是所属项目：自动提交到该项目的 Git 仓库时要用（#229）。
+	Proj string `json:"proj,omitempty"`
+}
+
+// GenerationInput 是生成制品时从工作项账本读取的业务输入。
+type GenerationInput struct {
+	Unit   UnitInfo
+	Title  string
+	Change string
+	Accept []string
 }
 
 // Input 是一个工作项进入 workflow 时的全部输入。
@@ -38,6 +49,34 @@ type Input struct {
 	// 是 Dapr 决定的，进程不能自己决定「我用的是哪本账」。
 	// 把前缀放进输入，activity 就永远写进工作项该去的那本账。
 	Ledger string `json:"ledger,omitempty"`
+	// 登记可能在交付途中被作废或改名，新实例保持发起时的制品输入。
+	Unit          *UnitInfo      `json:"unit,omitempty"`
+	RepairStart   *RepairStart   `json:"repairStart,omitempty"`
+	SpecStart     *SpecStart     `json:"specStart,omitempty"`
+	OrdinaryStart *OrdinaryStart `json:"ordinaryStart,omitempty"`
+}
+
+// OrdinaryStart 固定 HTTP 准入读取的游标，两端以同一个凭据提交启动事实。
+type OrdinaryStart struct {
+	OpID     string   `json:"opId"`
+	By       string   `json:"by"`
+	Waivers  []string `json:"waivers,omitempty"`
+	AfterSeq int      `json:"afterSeq"`
+}
+
+// RepairStart 让发起端与第一个 activity 共用同一次修复的准入和开始凭据。
+type SpecStart struct {
+	Round    int      `json:"round"`
+	Revision int      `json:"revision"`
+	By       string   `json:"by"`
+	Waivers  []string `json:"waivers,omitempty"`
+	Instance string   `json:"instance"`
+}
+
+type RepairStart struct {
+	OpID    string   `json:"opId"`
+	By      string   `json:"by"`
+	Waivers []string `json:"waivers,omitempty"`
 }
 
 // StepResult 是单个 activity 的结果。只回报「成没成」+ 一句说明；
@@ -57,10 +96,11 @@ type StepResult struct {
 
 // BuildOut 是构建产物。
 type BuildOut struct {
-	Digest string `json:"digest"` // 内容寻址：sha256:<hex>
-	Size   int64  `json:"size"`   // 字节数
-	Binary bool   `json:"binary"` // 是否产出了可执行文件
-	Detail string `json:"detail,omitempty"`
+	Digest  string `json:"digest"` // 内容寻址：sha256:<hex>
+	Size    int64  `json:"size"`   // 字节数
+	Binary  bool   `json:"binary"` // 是否产出了可独立部署的进程制品（保留历史字段名）
+	Detail  string `json:"detail,omitempty"`
+	Sandbox string `json:"sandbox,omitempty"`
 }
 
 // TestOut 是测试的真实结果。
@@ -68,14 +108,18 @@ type TestOut struct {
 	Pass     int      `json:"pass"`
 	Total    int      `json:"total"`
 	Failures []string `json:"failures,omitempty"`
+	Passed   []string `json:"passed,omitempty"`
+	Scope    string   `json:"scope,omitempty"`
 	Output   string   `json:"output,omitempty"`
+	Sandbox  string   `json:"sandbox,omitempty"`
 }
 
 // DeployResult 是部署的真实结果。
 type DeployResult struct {
-	URL    string `json:"url"`
-	PID    int    `json:"pid,omitempty"`
-	Health string `json:"health,omitempty"`
+	RuntimeID string `json:"runtimeId,omitempty"`
+	URL       string `json:"url"`
+	PID       int    `json:"pid,omitempty"`
+	Health    string `json:"health,omitempty"`
 	// Skipped 为真表示这个产物没有独立进程可部署（如 Agent 定义本身）。
 	Skipped bool   `json:"skipped,omitempty"`
 	Detail  string `json:"detail,omitempty"`
@@ -99,20 +143,11 @@ const (
 	ActVerified = "i3-mark-verified"
 )
 
-// 事件名。
-const (
-	EventPublish = "publish"
-)
-
 // Pub/Sub 主题。主题名是 BFF 与订阅方之间的契约，集中定义。
 const (
 	TopicTagCreated  = "tag.created"
 	TopicItemChanged = "item.changed"
 )
-
-// 发布闸的等待上限。原型说「等人等三天」，这里给 30 天：
-// 超时不是失败，而是把决定权交回给人（记为 blocked，可重启新实例）。
-const publishWait = 30 * 24 * time.Hour
 
 // 每个 activity 的重试：网络抖动重来一次，业务拒绝不重试
 // （业务拒绝走 StepResult.OK=false，不是 error）。

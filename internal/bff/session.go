@@ -33,23 +33,31 @@ const (
 type Act string
 
 const (
-	ActBrd         Act = "brd"
-	ActBacklog     Act = "backlog"
-	ActAcceptAT    Act = "acceptAT"
-	ActPbc         Act = "pbc"
-	ActStore       Act = "store"
-	ActAcceptProto Act = "acceptProto"
-	ActBuild       Act = "build"
-	ActTest        Act = "test"
-	ActDeploy      Act = "deploy"
-	ActConfig      Act = "config"
-	ActTag         Act = "tag"
-	ActView        Act = "view"
+	ActBrd Act = "brd"
+	// ActPrd 单独给 PRD：产品要求 PRD 由 PA 上传和保存，不能复用 ActBrd——
+	// ActBrd 同时挂在建项目与 BRD 写操作上，改它会顺带放开那些路径（#143）。
+	ActPrd             Act = "prd"
+	ActBacklog         Act = "backlog"
+	ActBacklogLock     Act = "lockBacklogInputs"
+	ActBacklogGenerate Act = "generateBacklog"
+	ActBacklogRun      Act = "runBacklog"
+	// ActAnswerBacklogConflict 单独给「集中答复待确认项」：它是口径裁决，不是建单（#159）。
+	ActAnswerBacklogConflict Act = "answerBacklogConflict"
+	ActAcceptAT              Act = "acceptAT"
+	ActPbc                   Act = "pbc"
+	ActStore                 Act = "store"
+	ActAcceptProto           Act = "acceptProto"
+	ActBuild                 Act = "build"
+	ActTest                  Act = "test"
+	ActDeploy                Act = "deploy"
+	ActConfig                Act = "config"
+	ActTag                   Act = "tag"
+	ActView                  Act = "view"
 )
 
 var roleActs = map[Role][]Act{
-	RoleBA: {ActBrd, ActBacklog, ActAcceptAT, ActView},
-	RolePA: {ActPbc, ActStore, ActAcceptProto, ActView},
+	RoleBA: {ActBrd, ActBacklog, ActAcceptAT, ActView, ActAnswerBacklogConflict, ActBacklogRun},
+	RolePA: {ActPbc, ActStore, ActAcceptProto, ActPrd, ActBacklogLock, ActBacklogGenerate, ActView, ActAnswerBacklogConflict, ActBacklogRun},
 	RoleDA: {ActBuild, ActTest, ActDeploy, ActView},
 	RoleSA: {ActConfig, ActTag, ActView},
 }
@@ -140,6 +148,19 @@ var ErrForbidden = errors.New("权限不足")
 // Require 判定角色能否执行动作。不能则返回 ErrForbidden。
 func Require(r Role, a Act) error {
 	if !r.Can(a) {
+		return ErrForbidden
+	}
+	return nil
+}
+
+// Sessions.Get 给未登录的浏览请求默认 BA 视角。敏感操作要验证有真实签发的会话。
+func (s *Server) requireSignedRole(r *http.Request, role Role, act Act) error {
+	if err := Require(role, act); err != nil {
+		return err
+	}
+	encoded := base64.RawURLEncoding.EncodeToString([]byte(role))
+	cookie, err := r.Cookie(sessionCookie)
+	if err != nil || !hmac.Equal([]byte(cookie.Value), []byte(encoded+"."+s.Sess.sign(encoded))) {
 		return ErrForbidden
 	}
 	return nil

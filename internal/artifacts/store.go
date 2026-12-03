@@ -13,6 +13,7 @@ package artifacts
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -56,12 +57,16 @@ func (s *Store) Put(b []byte) (string, int64, error) {
 		return "", 0, err
 	}
 	path := filepath.Join(dir, hexPart)
-	if _, err := os.Stat(path); err == nil {
-		st, _ := os.Stat(path)
+	if st, err := os.Stat(path); err == nil {
 		return d, st.Size(), nil
 	}
-	// 先写临时文件再改名：避免半个文件被当成完整产物。
-	tmp := path + ".tmp"
+	// 并发写同一摘要时，每次写入要有自己的临时路径，否则会覆盖对方尚未发布的字节。
+	tmpDir, err := os.MkdirTemp(dir, ".put-*")
+	if err != nil {
+		return "", 0, err
+	}
+	defer os.RemoveAll(tmpDir)
+	tmp := filepath.Join(tmpDir, hexPart)
 	if err := os.WriteFile(tmp, b, 0o644); err != nil {
 		return "", 0, err
 	}
@@ -70,6 +75,36 @@ func (s *Store) Put(b []byte) (string, int64, error) {
 	}
 	return d, int64(len(b)), nil
 }
+
+// PutIsolated 给制品摘要标记运行边界。先写标记，发布字节后本机部署入口才能读到制品。
+func (s *Store) PutIsolated(b []byte) (string, int64, error) {
+	dir := filepath.Join(s.root, "isolated")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", 0, err
+	}
+	name := strings.TrimPrefix(DigestOf(b), "sha256:")
+	if err := os.WriteFile(filepath.Join(dir, name), nil, 0o644); err != nil {
+		return "", 0, err
+	}
+	return s.Put(b)
+}
+
+func (s *Store) RequiresIsolatedRuntime(digest string) (bool, error) {
+	name, ok := strings.CutPrefix(digest, "sha256:")
+	if !ok || len(name) != 64 {
+		return false, nil
+	}
+	if _, err := hex.DecodeString(name); err != nil {
+		return false, nil
+	}
+	_, err := os.Stat(filepath.Join(s.root, "isolated", name))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+var ErrDigestMismatch = errors.New("产物内容与 digest 不符")
 
 // Get 按 digest 取回产物，并核对内容确实对得上这个 digest。
 func (s *Store) Get(digest string) ([]byte, error) {
@@ -82,7 +117,7 @@ func (s *Store) Get(digest string) ([]byte, error) {
 		return nil, fmt.Errorf("产物 %s 不在仓库里：%w", digest, err)
 	}
 	if got := DigestOf(b); got != digest {
-		return nil, fmt.Errorf("产物内容与 digest 不符：期望 %s，实际 %s", digest, got)
+		return nil, fmt.Errorf("%w：期望 %s，实际 %s", ErrDigestMismatch, digest, got)
 	}
 	return b, nil
 }

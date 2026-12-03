@@ -10,7 +10,12 @@
 //   - pubsub 收到的事件落了 event.received 事实
 //
 // 用法：BASE=http://127.0.0.1:8080 node acceptance_exec.cjs
+//
+// 断言数：28。依赖顺序：在 v32 之后跑；自己带 RUN_TAG 建单元，可与 v26 / plan 任意顺序。
 const { chromium } = require('playwright');
+const { requirePubsub } = require('./require_pubsub.cjs');
+const { mkdirSync } = require('node:fs');
+const { join } = require('node:path');
 const CHROME = '/Users/nukzhang/Library/Caches/ms-playwright/chromium-1217/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
 const BASE = process.env.BASE || 'http://127.0.0.1:8080';
 const RUN = process.env.RUN_TAG || String(Date.now()).slice(-6);
@@ -21,9 +26,25 @@ function check(name, ok, detail) {
   console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail === undefined ? '' : ' :: ' + JSON.stringify(detail)));
 }
 
+// healthPre 先问 /api/health：连不上、以及「BFF 在但账本失联」（503 + degraded=dapr，见 #55）
+// 都算前置不通，并且把 sidecar 的结论带出来——带着失联的账本跑整轮，每条 check 都会是假的。
+async function healthPre(BASE) {
+  let r;
+  try { r = await fetch(BASE + '/api/health'); } catch (e) { return { ok: false, reason: '连不上，先起服务再跑' }; }
+  let b = null;
+  try { b = await r.json(); } catch { /* 非 JSON */ }
+  const d = (b && b.dapr) || {};
+  if (!r.ok || (b && b.ok === false) || d.ok === false) {
+    return { ok: false, reason: 'BFF 在，但与账本失联（sidecar 连不上），先起 sidecar 再跑', code: r.status, dapr: d, health: b && { ok: b.ok } };
+  }
+  return { ok: true };
+}
+
 (async () => {
+  await requirePubsub(BASE);
   const browser = await chromium.launch({ executablePath: CHROME });
   const ctx = await browser.newContext();
+  await ctx.addInitScript(() => localStorage.setItem('i3-theme', 'light'));
   const page = await ctx.newPage();
   const pageErrors = [];
   page.on('pageerror', (e) => pageErrors.push(String(e)));
@@ -37,6 +58,15 @@ function check(name, ok, detail) {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role: r }),
   });
 
+  // 服务起没起先说清楚：连不上时 goto 会抛一句「navigating to …」，
+  // 看不出是哪个接口、什么状态。前置不通就只报这一条，后面无从谈起（#56）。
+  const up = await healthPre(BASE);
+  if (!up.ok) {
+    check('前置：BFF 可用（' + BASE + '）', false, up);
+    await browser.close();
+    console.log('SUMMARY 0/' + results.length + ' passed');
+    process.exit(1);
+  }
   await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(1500);
 
@@ -49,11 +79,57 @@ function check(name, ok, detail) {
   });
   check('0 建执行侧验收单元', cu.code === 201, cu.body);
 
+  const stage = page.locator('.stage');
+  const previewTab = stage.locator('.ptab').filter({ hasText: '启动预览' });
+  const selectBuild = async () => {
+    const project = page.locator('.sidebar .trow.sub').filter({ hasText: '收费与工单数字化' });
+    const row = page.locator(`.sidebar [data-unit="${unit}"]`);
+    await project.waitFor();
+    if (!await row.isVisible()) await project.click();
+    await row.click();
+    await page.locator('.sidebar .trow.sub2').filter({ hasText: '构建' }).click();
+    return page.locator('.sidebar .trow.on[data-unit]').getAttribute('data-unit');
+  };
+  const checkUnconfiguredPreview = async (label, built) => {
+    await previewTab.click();
+    await stage.locator('.ptab.on').filter({ hasText: '启动预览' }).waitFor();
+    const state = (await api('/api/state?pbc=' + unit)).body;
+    const head = state?.commits?.[0];
+    const { facts } = (await api('/api/facts?pbc=' + unit)).body;
+    const runtimeFacts = facts.filter(({ type }) => type === 'deploy.succeeded' || type === 'material.preview.started');
+    const status = await stage.getByText('通用示例未配置可操作的业务预览。', { exact: true }).isVisible();
+    const text = await stage.innerText();
+    const fakeStatus = /https?:\/\/|服务已启动|健康检查\s*200/.test(text);
+    const actions = await stage.getByRole('button', { name: /重启|启动.*验收/ }).count();
+    const links = await stage.locator('a[href], iframe').count();
+    const expectedBuild = built ? !!head?.digest : (state?.commits || []).length === 0;
+    check(label, expectedBuild && status && !fakeStatus && !actions && !links && runtimeFacts.length === 0,
+      { unit, commit: head?.no ?? null, digest: head?.digest ?? null, status, fakeStatus, actions, links, runtimeFacts: runtimeFacts.length });
+    if (process.env.SHOTS && status) {
+      mkdirSync(process.env.SHOTS, { recursive: true });
+      await page.screenshot({ path: join(process.env.SHOTS, built ? 'issue72-built.png' : 'issue72-empty.png') });
+    }
+  };
+
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await selectBuild();
+  await checkUnconfiguredPreview('0 未提交单元的启动预览不显示运行凭据（#72）', false);
+
   await role('BA');
+  const at = await api('/api/artifacts?pbc=' + unit, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ artifact: 'at', text: '- AT-01 构建质量。Given 当前提交完成构建，When 查看质量报告，Then 机器测试全部通过且构建含 SHA-256 摘要' }),
+  });
+  check('1 BA 保存人工验收标准', at.code === 201, at.body);
   const title = '执行侧验收-' + Date.now();
   const task = await api('/api/tasks?pbc=' + unit, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ title, type: 'feature', env: 'test', mode: 'fast' }),
+    body: JSON.stringify({
+      title, type: 'feature', env: 'test', mode: 'fast',
+      // 入口准入要的硬输入：可断言的验收口径 / 数据范围 / 验收人 / 合规背责人。
+      accept: ['当提交执行侧单据，则应返回幂等键且重复提交不重复入账'],
+      data: ['exec.record.id'], acceptBy: 'BA 业务', complyBy: 'SA 系统',
+    }),
   });
   check('1 建工作项', task.code === 201, task.body);
   const id = task.body && task.body.id;
@@ -71,7 +147,9 @@ function check(name, ok, detail) {
     if (it && ['verified', 'blocked', 'waiting', 'published'].includes(it.run)) { item = it; break; }
     await new Promise((r) => setTimeout(r, 2000));
   }
-  check('1 workflow 五步跑完，停在「打 tag」', !!item && item.run === 'verified', item && { run: item.run, blocked: item.blocked, step: item.step });
+  // 没跑完就把卡在哪一步、哪句原因打出来：只报「null」等于把排查推给人。
+  check('1 workflow 五步跑完，停在「打 tag」', !!item && item.run === 'verified',
+    item ? { run: item.run, step: item.step, blocked: item.blocked } : { run: '(仍 running)', unit: unit });
 
   // ---- 2. 制品里有真内容（能编译） ----
   const st = (await api('/api/state?pbc=' + unit)).body;
@@ -101,38 +179,96 @@ function check(name, ok, detail) {
   check('5 单元交付不部署：账本里没有 deploy.succeeded', deploys.length === 0, deploys.length);
 
   // ---- 5.1 人能在页面上直接看到这些证据 ----
-  await page.evaluate((u) => {
-    const rows = Array.from(document.querySelectorAll('.sidebar .trow'));
-    const p = rows.find((x) => x.textContent.includes('收费与工单数字化'));
-    if (p) p.click();
-  }, unit);
-  await page.waitForTimeout(700);
-  await page.evaluate((name) => {
-    const rows = Array.from(document.querySelectorAll('.sidebar .trow'));
-    const p = rows.find((x) => x.textContent.trim().startsWith(name));
-    if (p) p.click();
-  }, '执行侧验收单元');
-  await page.waitForTimeout(700);
-  await page.evaluate(() => {
-    const s = Array.from(document.querySelectorAll('.sidebar .trow.sub2')).find((x) => x.textContent.trim().startsWith('构建'));
-    if (s) s.click();
-  });
-  await page.waitForTimeout(600);
-  await page.evaluate(() => {
-    const t = Array.from(document.querySelectorAll('.ptab')).find((x) => x.textContent.includes('质量报告'));
-    if (t) t.click();
-  });
-  await page.waitForTimeout(900);
-  const pageText = await page.evaluate(() => (document.querySelector('#app') || {}).textContent || '');
+  // 侧栏用单元 ID 定位，避免同名运行的质量报告和摘要串账。
+  const picked = await selectBuild();
+  check('5.1 侧栏点中本次单元（不是同名的上一轮）', picked === unit, { expected: unit, picked });
+  check('5 通用 PBC 继续使用 Go（#91）',
+    await stage.getByText('通用服务代码使用 Go', { exact: true }).isVisible());
+  await stage.locator('.ptab').filter({ hasText: '质量报告' }).click();
+  // 切单元会触发一次重拉（App.vue 里 watch S.pbcId），质量报告要用新账本的
+  // test / builds 才出现。固定等 900ms 会读到上一个项目的旧报告，digest 对不上——
+  // 所以等到本单元的摘要出现为止，超时再断言并带上此刻页面里真实的摘要（#44）。
   const shortDigest = String(digest).slice(0, 19);
+  const pageText = await (async () => {
+    const end = Date.now() + 10000;
+    for (;;) {
+      const t = await page.evaluate(() => (document.querySelector('#app') || {}).textContent || '');
+      if (t.includes(shortDigest) || Date.now() > end) return t;
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  })();
+  const shot = page
+    ? await page.evaluate(() => (document.querySelector('#app').textContent.match(/sha256:[0-9a-f]+/) || [''])[0]).catch(() => '')
+    : '';
   check('5 质量报告里看得到真证据（测试条数 / digest）',
     /\d+\/\d+ 通过/.test(pageText) && pageText.includes(shortDigest),
-    { digest: shortDigest, hasPass: /\d+\/\d+ 通过/.test(pageText) });
+    { digest: shortDigest, shown: shot, hasPass: /\d+\/\d+ 通过/.test(pageText), unit: picked });
+
+  const gateCard = page.locator('.card').filter({ has: page.getByRole('heading', { name: /^交付闸 ·/ }) });
+  const gateSummary = await gateCard.locator('.ch .tag').evaluate((tag) => ({
+    text: tag.textContent.trim(), warning: tag.classList.contains('t-warn'),
+  }));
+  const visualMark = await gateCard.locator('.achip').filter({ hasText: '原型还原' }).locator('b').innerText();
+  const specMark = await gateCard.locator('.achip').filter({ hasText: '符合规格' }).locator('b').innerText();
+  const structureMark = await gateCard.locator('.achip').filter({ hasText: '结构约定' }).locator('b').innerText();
+  const gates = st.gates.all;
+  const unknown = gates.filter((gate) => gate.unknown).map((gate) => gate.key).sort();
+  check('5 判不了的门禁用问号且不计入通过数（#78、#95）',
+    gates.length === 6 && unknown.join(',') === 'spec,structure,visual' &&
+    gateSummary.text === '3/6 通过 · 3 判不了' && gateSummary.warning &&
+    visualMark === '?' && specMark === '?' && structureMark === '?',
+    { summary: gateSummary, visualMark, specMark, structureMark, unknown });
+
+  // 先等质量报告显示这次构建的摘要，再检查同一前端投影的预览。
+  await checkUnconfiguredPreview('5 已构建单元的启动预览仍以运行凭据为准（#72）', true);
+
+  await page.locator('.ptab').filter({ hasText: 'Backlog' }).click();
+  await page.getByRole('row').filter({ has: page.getByRole('cell', { name: id, exact: true }) })
+    .getByRole('button', { name: '查看' }).click();
+  const badge = await page.locator('.stage .cr-state').evaluate((el) => ({
+    text: el.textContent.trim(), cls: el.className,
+  }));
+  const chain = page.locator('.card').filter({ has: page.getByRole('heading', { name: '执行链路', exact: true }) });
+  const label = await chain.locator('.ch .muted').innerText();
+  const rendered = await chain.locator('.tl-item').count();
+  const human = await chain.locator('.tl-item').filter({ hasText: '人工闸' }).allTextContents();
+  check('5 工作项详情显示待打 tag，不把 verified 当草稿（#74）',
+    item.run === 'verified' && badge.text === '待打 tag' && badge.cls.split(' ').includes('verified'), badge);
+  check('5 执行链路标题按账本步骤计数，打 tag 是人工闸（#74）',
+    rendered === item.steps.length && rendered === 6 && label === `${rendered} 步` &&
+    human.length === 1 && human[0].includes('打 tag'), { label, rendered, human });
+  const verify = stage.getByRole('button', { name: '前往验证', exact: true });
+  const workItemResults = stage.locator('.card').filter({ has: page.getByRole('heading', { name: '这一轮真跑出来的结论' }) });
+  await workItemResults.waitFor();
+  check('5 已构建工作项引导到验证，工作项结果未显示部署地址',
+    await verify.isVisible() && await workItemResults.getByText('部署地址', { exact: true }).count() === 0
+      && await stage.getByRole('button', { name: /退回修改|发布生产/ }).count() === 0,
+    { unit, item: id, run: item.run, step: item.step });
+  if (process.env.SHOTS) {
+    mkdirSync(process.env.SHOTS, { recursive: true });
+    await page.screenshot({ path: join(process.env.SHOTS, 'issue75-work-item.png') });
+  }
+  if (await verify.isVisible()) await verify.click();
+  check('5 前往验证打开当前单元的验收清单和交付物',
+    await stage.locator('.ac-chip').filter({ hasText: 'AT-01' }).isVisible()
+      && await stage.getByRole('heading', { name: '交付物', exact: true }).isVisible()
+      && await page.locator('.sidebar .trow.on[data-unit]').getAttribute('data-unit') === unit);
+  await page.locator('.sidebar .trow.sub2').filter({ hasText: '方案' }).click();
+  await stage.locator('.ptab').filter({ hasText: '提交历史' }).click();
+  check('5 方案页的当前提交指向验证页打 tag',
+    await stage.getByText('验收通过后，SA 在验证页打 tag。', { exact: true }).isVisible());
+  const homeRow = page.locator('.sidebar .trow').filter({ hasText: '工作台' }).first();
+  await homeRow.click();
+  const tabs = await stage.locator('.home-tab').allTextContents();
+  const badgeText = await homeRow.locator('.badge').allTextContents();
+  check('5 工作台与侧栏使用同一待办计数',
+    tabs.map((tab) => tab.trim()).join(' / ') === '我的待办 / 我发起的'
+      && Number(badgeText[0] || '0') === await stage.locator('.task').count(), { tabs, badge: badgeText[0] || '0' });
 
   // ---- 6. 种子写的历史与真跑的事实分得开 ----
   // 种子事实查种子单元（fee）；真跑的事实查这次新建的单元。
-  const facts = (await api('/api/facts?pbc=' + unit)).body.facts || [];
-  const seedFacts = (await api('/api/facts?pbc=fee')).body.facts.filter((f) => f.actor === 'seed');
+  const facts = ((((await api('/api/facts?pbc=' + unit)).body || {}).facts) || []);
+  const seedFacts = ((((await api('/api/facts?pbc=fee')).body || {}).facts) || []).filter((f) => f.actor === 'seed');
   const realFacts = facts.filter((f) => f.actor !== 'seed');
   check('6 种子事实 actor 是 seed（演示数据可识别）', seedFacts.length > 0, seedFacts.length);
   check('6 真跑出来的事实 actor 不是 seed', realFacts.length > 0, realFacts.map((f) => f.actor).slice(0, 4));
@@ -141,7 +277,7 @@ function check(name, ok, detail) {
   // 先核对投递地址：sidecar 只往它配置的 app-port 投事件。本实例换个端口起，
   // 下面必然是 0 条——把根因直接报出来，别让人对着空数组猜。
   const wiring = (await api('/api/health')).body.pubsub || {};
-  check('7 pubsub 投递地址与本实例端口一致', wiring.ok === true, wiring);
+  check('7 pubsub 投递地址与本实例端口一致', wiring.checked === true && wiring.ok === true, wiring);
   const evs = (await api('/api/events')).body.events || [];
   check('7 pubsub 收到的事件落了 event.received 事实', evs.length > 0, evs.slice(0, 2).map((e) => e.payload && e.payload.topic));
 
@@ -153,39 +289,88 @@ function check(name, ok, detail) {
   check('7 workflow 每一步都经总线发过事件（不是装饰品）',
     stepEvents.length >= 6, { 收到: itemEvents.length, 其中步骤: stepEvents.length });
 
-  // ---- 8. 打 tag + 批次发布：部署挪到项目级 ----
-  await role('SA');
-  const tag = await api('/api/units/' + unit + '/tag', { method: 'POST' });
-  check('8 SA 打 tag 进池', tag.code === 201 && !!tag.body.tag, tag.body);
+  // ---- 7.2 验收清单进账本、人验过才打得了 tag（#70）----
+  const execSt = (await api('/api/state?pbc=' + unit)).body || {};
+  const execChecks = execSt.checks || [];
+  const execHead = ((execSt.commits || [])[0] || {}).no;
+  check('7.2 交付后账本里有验收清单，并绑在 HEAD 上',
+    execChecks.length === 1 && execChecks[0].id === 'AT-01' && execChecks[0].st === 'todo' &&
+      execChecks[0].commit === execHead && execSt.checkCommit === execHead,
+    { total: execChecks.length, head: execHead, commits: execChecks.map((c) => c.commit) });
+  await role('BA');
+  const vv = [];
+  for (const c of execChecks) {
+    vv.push((await api('/api/checks/' + c.id + '/decide?pbc=' + unit, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ st: 'pass', commit: execHead }),
+    })).code);
+  }
+  check('7.2 BA 逐条判定通过', vv.length === execChecks.length && vv.every((x) => x === 200 || x === 201), vv);
 
-  const rel = await api('/api/projects/p1/orch/release', {
+  // ---- 8. 打 tag + 批次发布：部署挪到项目级 ----
+  await role('BA');
+  const hasEvidence = st.checkCommit === head.no && st.test?.commit === head.no
+    && st.test.total > 0 && st.test.pass === st.test.total && /^sha256:[0-9a-f]{64}$/.test(digest);
+  const verdict = hasEvidence && await api('/api/checks/AT-01/decide?pbc=' + unit, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ env: 'UAT', mode: 'full', units: [unit] }),
+    body: JSON.stringify({ st: 'pass', commit: head.no }),
   });
-  check('8 批次发布返回 201', rel.code === 201, rel.body && rel.body.id);
-  const b = rel.body || {};
-  const ru = (b.units || [])[0] || {};
-  check('8 批次锁住该单元的 tag 与 digest', ru.tag === tag.body.tag && ru.digest === digest, { tag: ru.tag, digest: ru.digest });
+  check('8 BA 核实当前提交的测试与摘要并判定通过', verdict?.code === 201, verdict?.body);
+  await role('SA');
+  // 发布失败时不崩：后面的 check 记 FAIL 并带原因。以前这里一失败，
+  // 后面每个 check 都是 null.find 的 TypeError，整轮塌成 FATAL，
+  // 看不出到底还坏了哪些（#52）。
+  const tag = await api('/api/units/' + unit + '/tag', { method: 'POST' });
+  const tagOk = tag.code === 201 && !!(tag.body && tag.body.tag);
+  check('8 SA 打 tag 进池', tagOk, tag.body);
+
+  const b = {};
+  const ru = {};
+  let relErr = null;
+  if (!tagOk) {
+    relErr = { reason: '打 tag 没成，批次发布无从发起', tag: tag.body };
+  } else {
+    const rel = await api('/api/projects/p1/orch/release', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ env: 'UAT', mode: 'full', units: [unit] }),
+    });
+    if (rel.code !== 201) relErr = { code: rel.code, body: rel.body };
+    else Object.assign(b, rel.body || {});
+  }
+  check('8 批次发布返回 201', !relErr, relErr || b.id);
+  Object.assign(ru, (b.units || [])[0] || {});
+  check('8 批次锁住该单元的 tag 与 digest',
+    !!ru.tag && ru.tag === (tag.body || {}).tag && ru.digest === digest,
+    { tag: ru.tag, digest: ru.digest });
+  const depState = (await api('/api/state?pbc=' + unit)).body || {};
   check('8 部署事实落在单元账本（deploy.succeeded 带批次号）',
-    !!(await api('/api/state?pbc=' + unit)).body.deploys.find((d) => d.url === ru.url), ru.url);
+    !!ru.url && (depState.deploys || []).some((d) => d.url === ru.url), ru.url);
   let health = null;
   if (ru.url) {
     health = await fetch(ru.url + '/healthz');
     health = { code: health.status, body: await health.text() };
+  } else {
+    health = relErr || { reason: '批次里没有该单元' };
   }
-  check('8 部署地址能访问且 /healthz 返回 200', health && health.code === 200, health);
+  check('8 部署地址能访问且 /healthz 返回 200', !!(health && health.code === 200), health);
 
   // ---- 9. 整批回滚，进程真的收掉 ----
-  const rb = await api('/api/projects/p1/orch/rollback', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id: b.id, note: '执行侧验收回滚' }),
-  });
-  check('9 整批回滚返回 200', rb.code === 200, rb.body);
-  if (ru.url) {
-    await new Promise((r) => setTimeout(r, 600));
-    let after = null;
-    try { after = (await fetch(ru.url + '/healthz')).status; } catch { after = 0; }
-    check('9 回滚后部署进程真的停了', after !== 200, after);
+  if (!b.id) {
+    check('9 整批回滚返回 200', false, { reason: '没有批次可回滚', relErr });
+    check('9 回滚后部署进程真的停了', false, { reason: '没有批次可回滚' });
+  } else {
+    const rb = await api('/api/projects/p1/orch/rollback', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: b.id, note: '执行侧验收回滚' }),
+    });
+    check('9 整批回滚返回 200', rb.code === 200, rb.body);
+    if (ru.url) {
+      await new Promise((r) => setTimeout(r, 600));
+      let after = null;
+      try { after = (await fetch(ru.url + '/healthz')).status; } catch { after = 0; }
+      check('9 回滚后部署进程真的停了', after !== 200, after);
+    } else {
+      check('9 回滚后部署进程真的停了', false, { reason: '没有部署地址（发布未成功）' });
+    }
   }
 
   check('页面无 JS 异常', pageErrors.length === 0, pageErrors.slice(0, 3));

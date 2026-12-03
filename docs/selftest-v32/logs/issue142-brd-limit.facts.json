@@ -1,0 +1,25 @@
+{
+  "project": "p0623",
+  "upload": {
+    "version": "v0.1",
+    "bytes": 1048576,
+    "sha256": "20c5ac4b480ec7eb45b0df5e2bd3f7a6e1c5d96389769adf02a13f1d05ef799d"
+  },
+  "save": {
+    "version": "v0.2",
+    "bytes": 1048576,
+    "sha256": "6b2f1d92b2c44c5bba022e77d6bda5a7c5abfc9b6d81fe2131c8ace6bb07918c"
+  },
+  "versionsAfterRejectedSave": [
+    {
+      "version": "v0.1",
+      "status": "superseded",
+      "actor": "BA"
+    },
+    {
+      "version": "v0.2",
+      "status": "draft",
+      "actor": "BA"
+    }
+  ]
+}

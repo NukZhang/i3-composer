@@ -1,9 +1,8 @@
 <script setup>
 import { onMounted, onUnmounted, ref, computed, watch } from 'vue';
-import { S, refresh, connect, toast } from './store.js';
-import { api } from './api.js';
+import { S, refresh, connect, setSessionRole, toast } from './store.js';
 import { icon } from './icons.js';
-import SideBar from './components/SideBar.vue';
+import SideBar from './components/Sidebar.vue';
 import RightPane from './components/RightPane.vue';
 import HomeView from './views/HomeView.vue';
 import ProjectsView from './views/ProjectsView.vue';
@@ -19,6 +18,7 @@ import BRDView from './views/BRDView.vue';
 import NotifyView from './views/NotifyView.vue';
 import TechView from './views/TechView.vue';
 import ConfigView from './views/ConfigView.vue';
+import TraceView from './views/TraceView.vue';
 import AddProjectModal from './components/AddProjectModal.vue';
 
 const VIEWS = {
@@ -36,6 +36,7 @@ const VIEWS = {
   notify: NotifyView,
   tech: TechView,
   config: ConfigView,
+  trace: TraceView,
 };
 
 const current = computed(() => VIEWS[S.view] || ProjectsView);
@@ -54,8 +55,7 @@ function toggleTheme() {
 
 async function setRole(id) {
   try {
-    const j = await api.setRole(id);
-    S.role = j.role;
+    const j = await setSessionRole(id);
     toast('已切换为 ' + j.name + ' · 只显示与你有关的待办与确认', 'ok');
   } catch (e) {
     toast(e.message, 'err');
@@ -140,6 +140,11 @@ onUnmounted(() => closeStream && closeStream());
       </button>
     </div>
     <div class="avatar">{{ (S.roleName || 'BA').slice(0, 2) }}</div>
+  </div>
+
+  <!-- 与账本失联（#55）：保留最后一次成功数据，黄条说明现状，自动重连成功后自己消失 -->
+  <div v-if="S.degraded" class="degraded" role="status">
+    <span class="dot" /> {{ S.degraded }}
   </div>
 
   <div class="body">

@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue';
-import { S, unitKind, toast, unitsOfProject, refresh } from '../store.js';
+import { S, myTodo, unitKind, toast, unitsOfProject, refresh } from '../store.js';
 import { icon } from '../icons.js';
 
 // 单元 badge：pbc 显示 HEAD；agent 显示「产物」——它是交付出去的东西，
@@ -15,9 +15,6 @@ function badgeColor(k) {
   return k === 'agent' ? 'var(--purple)' : k === 'hybrid' ? 'var(--accent)' : 'var(--tx-9)';
 }
 
-const todoCount = computed(
-  () => S.inbox.filter((x) => x.run === 'waiting' || (x.owner === S.role && x.st !== 'done' && x.run !== 'waiting' && x.run !== 'tagged')).length,
-);
 const unread = computed(() => S.notifications.length);
 // v3.2：单元只剩四个阶段。发布被提到项目级——「发布编排」不是第五个阶段，
 // 它是对整批单元做的动作，入口挂在项目行上。
@@ -29,10 +26,12 @@ const STAGES = [
 ];
 
 // 两级结构：工作空间（文件夹）→ 项目。项目可以不属于任何工作空间。
+// 已归档项目默认不显示；勾选「显示已归档」时才列出来（#231）。
+const visible = (p) => S.showArchived || !p.archived;
 const grouped = computed(() =>
-  S.workspaces.map((w) => ({ w, projects: S.projects.filter((p) => p.ws === w.id) })),
+  S.workspaces.map((w) => ({ w, projects: S.projects.filter((p) => p.ws === w.id && visible(p)) })),
 );
-const solo = computed(() => S.projects.filter((p) => !p.ws));
+const solo = computed(() => S.projects.filter((p) => !p.ws && visible(p)));
 const currentProject = computed(() => S.projects.find((p) => p.id === S.projId) || null);
 const curUnits = computed(() => unitsOfProject(S.projId));
 
@@ -89,9 +88,12 @@ function orchColor(pid) {
   const st = orchState(pid);
   return st === 'ready' ? 'var(--ok)' : st === 'pending' ? 'var(--warn)' : 'var(--tx-9)';
 }
+// 「＋」弹窗里的写操作（建项目 / 建工作空间）都是 PA 的 ActPbc；「加入已有」谁都能做。
+const canAdd = computed(() => (S.acts || []).includes('pbc'));
 function add() {
   S.addOpen = true;
-  S.addTab = 'new';
+  // 没有 ActPbc 的人一打开就落在「加入已有」这页：那里才是他真能做的事（#36）。
+  S.addTab = canAdd.value ? 'new' : 'join';
   S.addKind = 'proj';
 }
 function grayModule(name) {
@@ -104,17 +106,28 @@ function grayModule(name) {
     <div class="sb-group">我的工作</div>
     <div class="trow" :class="{ on: S.view === 'home' }" @click="go('home')">
       <span v-html="icon('box')" /> 工作台
-      <span v-if="todoCount" class="badge">{{ todoCount }}</span>
+      <span v-if="myTodo.length" class="badge">{{ myTodo.length }}</span>
     </div>
 
     <div class="sb-group">
       项目
-      <span class="sb-add" title="新建项目 / 工作空间，或加入已有" @click="add">+</span>
+      <!-- 新建 / 加入弹窗里能做的写操作（建项目、建工作空间）都是 PA 的 ActPbc。
+           没有它的人仍然能打开弹窗加入已有项目，所以入口不藏；但标题先说是谁的活（#36）。 -->
+      <span
+        class="sb-add"
+        :title="canAdd ? '新建项目 / 工作空间，或加入已有' : '新建项目 / 工作空间是 PA 的职责；这里仍可加入已有项目'"
+        @click="add"
+      >+</span>
     </div>
+
+    <!-- 已归档项目默认隐藏；需要恢复时勾上这一项（#231）。 -->
+    <label class="sb-archived small muted" style="display:flex; align-items:center; gap:4px; padding:2px 12px 4px">
+      <input v-model="S.showArchived" type="checkbox" /> 显示已归档
+    </label>
 
     <!-- 工作空间 → 项目 -->
     <template v-for="g in grouped" :key="g.w.id">
-      <div v-if="g.projects.length || g.w.shared" class="sb-ws" @click="open(g.w.id)">
+      <div v-if="g.projects.length || g.w.shared" class="sb-ws" :data-ws="g.w.id" @click="open(g.w.id)">
         <span class="ar2" :style="isOpen(g.w.id) ? 'transform:rotate(90deg)' : ''" />
         <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ g.w.name }}</span>
         <span class="cnt">{{ g.projects.length }}</span>
@@ -126,6 +139,7 @@ function grayModule(name) {
             :class="{ on: S.projId === p.id && S.view !== 'orch' }"
             :title="p.owner || ''"
             style="padding-left:18px"
+            :data-proj="p.id"
             @click="openProject(p.id)"
           >
             <span v-html="icon('box', 12)" /> {{ p.name }}
@@ -149,6 +163,7 @@ function grayModule(name) {
                 class="trow sub"
                 :class="{ on: S.pbcId === u.id && S.view !== 'orch' }"
                 :title="'v' + (u.head || '—') + ' · ' + (u.kind === 'agent' ? 'Agent' : u.kind === 'hybrid' ? 'PBC + Agent' : 'PBC')"
+                :data-unit="u.id"
                 @click="openUnit(u.id)"
               >
                 <span v-html="icon(u.kind === 'agent' ? 'robot' : 'layers', 12)" /> {{ u.name }}
@@ -180,7 +195,7 @@ function grayModule(name) {
     <template v-if="solo.length">
       <div class="sb-solo">未归入工作空间</div>
       <template v-for="p in solo" :key="p.id">
-        <div class="trow sub" :class="{ on: S.projId === p.id && S.view !== 'orch' }" :title="p.owner || ''" style="padding-left:18px" @click="openProject(p.id)">
+        <div class="trow sub" :class="{ on: S.projId === p.id && S.view !== 'orch' }" :title="p.owner || ''" style="padding-left:18px" :data-proj="p.id" @click="openProject(p.id)">
           <span v-html="icon('box', 12)" /> {{ p.name }}
           <span v-if="p.shared" class="cnt" style="color: var(--info)">共享</span>
           <button
@@ -202,6 +217,7 @@ function grayModule(name) {
               class="trow sub"
               :class="{ on: S.pbcId === u.id && S.view !== 'orch' }"
               :title="'v' + (u.head || '—')"
+              :data-unit="u.id"
               @click="openUnit(u.id)"
             >
               <span v-html="icon(u.kind === 'agent' ? 'robot' : 'layers', 12)" /> {{ u.name }}
@@ -219,6 +235,11 @@ function grayModule(name) {
     </template>
 
     <div class="sb-group">运行</div>
+    <!-- 项目级轨迹：右栏 330px 装不下的多线视图，这里给全宽入口（#136）。 -->
+    <div class="trow" :class="{ on: S.view === 'trace' }" @click="go('trace')">
+      <span v-html="icon('git')" /> 轨迹
+      <span class="cnt">多线</span>
+    </div>
     <div class="trow" :class="{ on: S.view === 'notify' }" @click="go('notify')">
       <span v-html="icon('bell')" /> 通知中心
       <span v-if="unread" class="badge">{{ unread }}</span>

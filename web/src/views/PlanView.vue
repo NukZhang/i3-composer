@@ -1,6 +1,8 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
+import BacklogInputs from '../components/BacklogInputs.vue';
+import BacklogGenerations from '../components/BacklogGenerations.vue';
 import { S, refresh, currentUnit, unitKind, currentAgent, toast } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
@@ -13,26 +15,62 @@ const gates = computed(() => (S.state && S.state.gates) || { all: [] });
 const unit = computed(() => currentUnit() || {});
 const kind = computed(() => unitKind());
 const agent = computed(() => currentAgent());
+const hasBacklogInputs = computed(() => kind.value === 'pbc' && !!unit.value.id && unit.value.proj === S.projId);
+// Backlog 面板的可见性合并两侧意图：读口只要求 view，面板按「有这个视角的动作」放行——
+// BA（backlog / 答复 / 跑批）、PA（锁定输入 / 生成草稿 / 答复 / 跑批）、DA（build / 跑批）。
+// 这样既保留 #158 让 PA 看得到面板的修复，也保留「已确认 Backlog 跑通」给 DA 的入口。
+const canReadBacklog = computed(() => [
+  'backlog', 'lockBacklogInputs', 'generateBacklog', 'answerBacklogConflict', 'runBacklog', 'build',
+].some((act) => S.acts.includes(act)));
+const showBacklogInputs = computed(() => hasBacklogInputs.value && canReadBacklog.value && S.planTab === 'backlog-inputs');
+const editing = computed(() => S.planTab !== 'history' && !showBacklogInputs.value);
 const ws = computed(() => drafts(versions.value));
 const stale = computed(() => staleList(versions.value));
 const head = computed(() => commits.value[0] || null);
 
 const selCommit = computed(() => commits.value.find((c) => c.no === S.selCommit) || head.value);
+const commitGates = computed(() => {
+  const structure = S.state?.structureGates?.[selCommit.value?.no];
+  return gates.value.all.map((gate) => gate.key === 'structure' && structure ? structure : gate);
+});
 
 // 编辑器状态：只存「未保存的文本」，保存后立刻回到投影。
 const text = ref('');
 const note = ref('');
 const dirty = ref(false);
 
+// 版本线里点开的旧版本：非空时编辑器切到「阅读」状态（只读），
+// 正文单独按版本取——版本列表不该为了看一版把整条版本线的正文都搬过来。
+const reading = ref('');
+const readText = ref('');
+const readMeta = ref(null);
+const uploadInput = ref(null);
+
+// 切换制品 / 换单元时才强制回到「编辑最新版」。
 watch(
-  () => [S.editArt, S.pbcId, latest(versions.value, S.editArt) && latest(versions.value, S.editArt).v],
+  () => [S.editArt, S.pbcId],
   () => {
     const l = latest(versions.value, S.editArt);
     text.value = (l && l.md) || '';
     note.value = '';
     dirty.value = false;
+    backToLatest();
   },
   { immediate: true },
+);
+
+// 最新版推进（保存草稿、上传、他人写入都走 refresh）时只更新编辑器缓冲，
+// 不动阅读态：正在读某一旧版时，后台刷新不该把人从旧版正文里拽出来
+// （#143 上传用例在保存后偶发丢按钮就是这个）。仍在编辑最新版的人才跟着走。
+watch(
+  () => latest(versions.value, S.editArt) && latest(versions.value, S.editArt).v,
+  () => {
+    if (reading.value) return;
+    const l = latest(versions.value, S.editArt);
+    text.value = (l && l.md) || '';
+    note.value = '';
+    dirty.value = false;
+  },
 );
 
 function onInput(e) {
@@ -52,6 +90,48 @@ async function saveDraft() {
     toast(e.message, 'err');
   }
   await refresh();
+}
+
+// 上传 .md 原件：落成一条新的草稿版本，来源记「手动上传」。
+// 成功后统一走 refresh，界面看到的版本线就是账本，不在本地拼一版。
+function pickUpload() {
+  uploadInput.value?.click();
+}
+
+async function onUpload(e) {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = ''; // 选同一个文件两次也要能触发 change
+  if (!file) return;
+  try {
+    const j = await api.uploadArtifact(S.pbcId, S.editArt, file, S.projId);
+    toast('已上传 ' + j.file + '，生成草稿 ' + j.version, 'ok');
+  } catch (err) {
+    toast(err.message, 'err');
+  }
+  await refresh();
+}
+
+async function openVersion(v) {
+  if (!v || v === latestArt.value.v) {
+    backToLatest();
+    return;
+  }
+  try {
+    const j = await api.artifactVersions(S.pbcId, S.editArt, v);
+    const row = (j.versions || [])[0];
+    if (!row) throw new Error('账本里读不到 ' + v);
+    reading.value = v;
+    readText.value = row.md || '';
+    readMeta.value = row;
+  } catch (err) {
+    toast(err.message, 'err');
+  }
+}
+
+function backToLatest() {
+  reading.value = '';
+  readText.value = '';
+  readMeta.value = null;
 }
 
 function openArt(t) {
@@ -81,6 +161,10 @@ function changesOf(c) {
     .map((t) => ({ t, from: (older && older.tree && older.tree[t]) || '—', to: (c.tree && c.tree[t]) || '—' }));
 }
 const latestArt = computed(() => latest(versions.value, S.editArt) || {});
+// 文档由谁写：与服务端的 actFor 保持一致（PRD→PA、AD→PA、AT/Backlog→BA）。
+// 上传与保存走同一条权限，页面只用来提示，真判在服务端（403 不落事实）。
+const DOC_OWNER = { prd: 'PA', ad: 'PA', at: 'BA', backlog: 'BA' };
+const canWriteDoc = computed(() => !DOC_OWNER[S.editArt] || DOC_OWNER[S.editArt] === S.role);
 
 async function addAnnotationRound() {
   try {
@@ -157,9 +241,11 @@ async function addAnnotationRound() {
         仍指向 {{ s.on.map((d) => d.t.toUpperCase() + ' ' + d.v).join('、') }}，与最新不同步
       </div>
       <div class="row" style="margin-top: 9px">
-        <button class="btn primary small" :disabled="!!stale.length || !ws.length">提交为 {{ nextCommitNo(commits) }}</button>
+        <!-- 提交只能由 workflow 做，这里不该是可点的按钮。降级成状态文本：
+             一个亮着却按了没反应的按钮比一句说明更让人困惑（#24）。 -->
         <span v-if="stale.length" class="small" style="color: var(--warn)">有 {{ stale.length }} 个制品过期，提交已锁定</span>
         <span v-else-if="!ws.length" class="small muted">工作区无变更</span>
+        <span v-else class="small" style="color: var(--accent-tx2)">待 workflow 提交为 {{ nextCommitNo(commits) }}</span>
         <span class="small muted">提交由 workflow 完成（DA 发起交付后自动跑）</span>
       </div>
     </template>
@@ -174,17 +260,19 @@ async function addAnnotationRound() {
       v-for="t in PLAN_ARTS"
       :key="t"
       class="ptab"
-      :class="{ on: S.planTab === 'edit' && S.editArt === t }"
+      :class="{ on: editing && S.editArt === t }"
       @click="openArt(t)"
     >
       {{ ART[t].n }}
       <span v-if="ws.some((x) => x.t === t)" class="dot" />
     </div>
+    <button v-if="hasBacklogInputs && canReadBacklog" type="button" class="ptab backlog-tab" :class="{ on: showBacklogInputs }"
+      :aria-pressed="showBacklogInputs" @click="S.planTab = 'backlog-inputs'">Backlog</button>
     <div class="ptab" :class="{ on: S.planTab === 'history' }" @click="S.planTab = 'history'">
       <span v-html="icon('git', 11)" /> 提交历史
     </div>
     <div class="spacer" />
-    <template v-if="S.planTab === 'edit'">
+    <template v-if="editing">
       <span class="small muted" style="margin-right: 8px">
         {{ latestArt.v || '—' }} · {{ latestArt.st === 'draft' ? '草稿' : '已接受' }}
       </span>
@@ -235,10 +323,10 @@ async function addAnnotationRound() {
               <span class="df">衍生自 {{ (findVer(versions, t, selCommit.tree[t]) && findVer(versions, t, selCommit.tree[t]).df || []).map((d) => d.t.toUpperCase() + ' ' + d.v).join(' · ') || '—' }}</span>
             </div>
           </div>
-          <div class="small" style="color: var(--tx-7); margin-bottom: 4px">交付四闸</div>
+          <div class="small" style="color: var(--tx-7); margin-bottom: 4px">交付闸</div>
           <!-- 判不了的闸（unknown）用灰色问号，不能画成绿勾：
                绿勾说的是「查过了、没问题」，这里根本没查。 -->
-          <div v-for="g in gates.all" :key="g.key" class="ck">
+          <div v-for="g in commitGates" :key="g.key" class="ck">
             <span class="dot" :style="'background:' + (g.unknown ? 'var(--bg-gray)' : (g.ok ? 'var(--bg-ok-soft4)' : 'var(--bg-err-soft3)') ) + ';color:' + (g.unknown ? 'var(--tx-7)' : (g.ok ? 'var(--ok)' : 'var(--err)'))">
               <span v-html="icon(g.unknown ? 'alert' : (g.ok ? 'check' : 'alert'), 10)" />
             </span>
@@ -251,10 +339,10 @@ async function addAnnotationRound() {
             <button v-if="selCommit.tag" class="btn small" style="margin-left: auto" @click="S.view = 'orch'">去发布编排</button>
             <template v-else>
               <!-- 判不了的闸不算「通过」，单独说清楚是哪几条。 -->
-              <span class="tag" :class="gates.all.length && gates.all.every((g) => g.ok || g.unknown) ? 't-ok' : 't-warn'">
-                {{ gates.all.filter((g) => g.ok && !g.unknown).length }}/{{ gates.all.length }} 闸通过<template v-if="gates.all.some((g) => g.unknown)"> · {{ gates.all.filter((g) => g.unknown).length }} 判不了</template>
+              <span class="tag" :class="commitGates.length && commitGates.every((g) => g.ok) ? 't-ok' : 't-warn'">
+                {{ commitGates.filter((g) => g.ok && !g.unknown).length }}/{{ commitGates.length }} 闸通过<template v-if="commitGates.some((g) => g.unknown)"> · {{ commitGates.filter((g) => g.unknown).length }} 判不了</template>
               </span>
-              <span class="small muted">打 tag 由 SA 在发布页完成（审批 = 那条 publish.decided 事实）</span>
+              <span v-if="isHead(selCommit)" class="small muted">验收通过后，SA 在验证页打 tag。</span>
             </template>
           </div>
         </div>
@@ -284,6 +372,12 @@ async function addAnnotationRound() {
     </div>
   </template>
 
+  <BacklogInputs v-else-if="showBacklogInputs" :key="unit.id + '/' + unit.registrySeq" :project-id="unit.proj" :unit-id="unit.id">
+    <template #default="{ snapshot, snapshots }">
+      <BacklogGenerations :project-id="unit.proj" :unit-id="unit.id" :snapshot="snapshot" :snapshots="snapshots" />
+    </template>
+  </BacklogInputs>
+
   <template v-else>
     <div class="card">
       <div class="ch">
@@ -291,32 +385,71 @@ async function addAnnotationRound() {
         <span class="tag" :class="dirty ? 't-warn' : latestArt.st === 'draft' ? 't-warn' : 't-ok'">
           {{ latestArt.v || '—' }} {{ latestArt.st === 'draft' ? '草稿' : '已接受' }}
         </span>
-        <button class="btn small primary" style="margin-left: 8px" @click="saveDraft">保存草稿</button>
+        <!-- 上传只对 PRD / AD / AT 开放：原型走导入，Backlog 由 AT 生成。 -->
+        <input
+          ref="uploadInput"
+          type="file"
+          accept=".md,.markdown,text/markdown"
+          style="display: none"
+          @change="onUpload"
+        />
+        <button v-if="S.editArt !== 'backlog' && canWriteDoc" class="btn small" style="margin-left: 8px" @click="pickUpload"><span v-html="icon('plus', 11)" /> 上传 .md</button>
+        <button class="btn small primary" style="margin-left: 8px" :disabled="!!reading || !canWriteDoc" @click="saveDraft">保存草稿</button>
+      </div>
+      <div v-if="!canWriteDoc" class="small muted" style="margin-top: 7px">
+        {{ ART[S.editArt].n }} 由 {{ DOC_OWNER[S.editArt] }} 上传和保存，当前是 {{ S.role }}：这里只能阅读。
       </div>
       <div class="dc">
         <div class="dc-main">
           <div class="dc-top">
             <div class="dc-crumb"><span v-html="icon('box', 11)" /> <b>{{ unit.name }}</b> <span style="color: var(--tx-13)">/</span> <b>{{ ART[S.editArt].n }}</b></div>
+            <span v-if="reading" class="tag t-gray" style="margin-left: 8px">阅读 {{ reading }}</span>
             <span class="spacer" style="flex: 1" />
-            <span class="small muted">{{ text.length }} 字</span>
-            <span v-if="dirty" class="tag t-warn" style="margin-left: 8px">未保存</span>
+            <span class="small muted">{{ (reading ? readText : text).length }} 字</span>
+            <span v-if="dirty && !reading" class="tag t-warn" style="margin-left: 8px">未保存</span>
           </div>
           <div class="dc-scroll" style="cursor: auto">
             <div class="dc-paper">
               <div class="dc-meta">
-                <span>{{ latestArt.v }}</span><span style="color: var(--tx-13)">·</span>
-                <span>{{ latestArt.by || '—' }}</span><span style="color: var(--tx-13)">·</span>
-                <span>{{ latestArt.at || '—' }}</span>
+                <template v-if="reading && readMeta">
+                  <span>{{ readMeta.v }}</span><span style="color: var(--tx-13)">·</span>
+                  <span :title="'按角色记录，没有账号级身份'">{{ readMeta.by || '—' }}</span><span style="color: var(--tx-13)">·</span>
+                  <span>{{ readMeta.at || '—' }}</span><span style="color: var(--tx-13)">·</span>
+                  <span>{{ readMeta.source || '—' }}</span>
+                  <template v-if="readMeta.file"><span style="color: var(--tx-13)">·</span><span>{{ readMeta.file }}</span></template>
+                </template>
+                <template v-else>
+                  <span>{{ latestArt.v }}</span><span style="color: var(--tx-13)">·</span>
+                  <span :title="'按角色记录，没有账号级身份'">{{ latestArt.by || '—' }}</span><span style="color: var(--tx-13)">·</span>
+                  <span>{{ latestArt.at || '—' }}</span>
+                </template>
               </div>
-              <div class="dc-body" v-html="md2html(text)" />
+              <div class="dc-body" v-html="md2html(reading ? readText : text)" />
             </div>
           </div>
-          <div class="ed-bar">
+          <!-- 旧版本只读：要接着改，回到最新版再编辑，而不是在一个历史版本上漂移。 -->
+          <div v-if="reading" class="ed-bar">
+            <span class="mono small" style="color: var(--info)">{{ S.editArt }}.md · {{ reading }}</span>
+            <span class="spacer" style="flex: 1" />
+            <button class="btn small" @click="backToLatest">回到最新{{ latestArt.v || '' }}</button>
+          </div>
+          <!-- 不是这份文档的写方：只给阅读。按钮藏起来只是提示，服务端照样会拒（403 不落事实）。 -->
+          <div v-else-if="!canWriteDoc" class="ed-bar">
             <span class="mono small" style="color: var(--info)">{{ S.editArt }}.md</span>
             <span class="spacer" style="flex: 1" />
-            <input v-model="note" placeholder="保存说明（可选）" style="width: 200px; padding: 4px 8px; font-size: 11px" />
+            <span class="small muted">当前角色只能阅读</span>
           </div>
-          <textarea class="md-edit" spellcheck="false" :value="text" @input="onInput" />
+          <template v-else>
+            <div class="ed-bar">
+              <span class="mono small" style="color: var(--info)">{{ S.editArt }}.md</span>
+              <span class="spacer" style="flex: 1" />
+              <input v-model="note" placeholder="保存说明（可选）" style="width: 200px; padding: 4px 8px; font-size: 11px" />
+            </div>
+            <textarea class="md-edit" spellcheck="false" :value="text" @input="onInput" />
+            <div v-if="S.editArt === 'at'" class="small muted" style="padding: 7px 8px">
+              每条验收用 AT-01 或 AC-01 编号，并写清 Given（前提）、When（操作）、Then（预期）。提交后由 BA 在验证页判定。
+            </div>
+          </template>
         </div>
       </div>
       <div class="small muted" style="margin-top: 7px">
@@ -325,20 +458,27 @@ async function addAnnotationRound() {
       </div>
     </div>
     <div class="card">
-      <div class="ch"><span v-html="icon('git')" /><h3>{{ ART[S.editArt].n }} 版本线</h3><span class="spacer" /><span class="small muted">{{ (versions[S.editArt] || []).length }} 版</span></div>
+      <div class="ch"><span v-html="icon('git')" /><h3>{{ ART[S.editArt].n }} 版本线</h3><span class="spacer" /><span class="small muted">{{ (versions[S.editArt] || []).length }} 版 · 点任意版本查看</span></div>
       <div
         v-for="x in (versions[S.editArt] || []).slice().reverse()"
         :key="x.v"
-        class="row"
-        style="padding: 5px 0; border-bottom: 1px solid var(--line-e); font-size: 11.5px"
+        class="row vline"
+        :class="{ on: reading === x.v }"
+        style="padding: 5px 0; border-bottom: 1px solid var(--line-e); font-size: 11.5px; cursor: pointer"
+        @click="openVersion(x.v)"
       >
         <span class="mono" style="color: var(--warn); width: 50px">{{ x.v }}</span>
         <span class="tag" :class="x.st === 'draft' ? 't-warn' : x.st === 'superseded' ? 't-gray' : 't-ok'" style="font-size: 9px">
           {{ x.st === 'draft' ? '草稿' : x.st === 'superseded' ? '已被覆盖' : '已接受' }}
         </span>
         <span class="muted" style="flex: 1">{{ x.note || '' }}</span>
+        <span v-if="x.file" class="small muted" style="margin-right: 8px">{{ x.file }}</span>
         <span class="small muted">{{ x.by }} · {{ x.at }}</span>
       </div>
     </div>
   </template>
 </template>
+
+<style scoped>
+.backlog-tab { background: transparent; border-inline: 0; border-top: 0; }
+</style>

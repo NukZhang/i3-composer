@@ -5,6 +5,7 @@ import { S, refresh, toast, currentProject, currentWorkspace, unitsOfProject } f
 import { api } from '../api.js';
 import { icon } from '../icons.js';
 import { kindCls, kindText, WORKER_NAME } from '../derive.js';
+import ProjectOverview from '../components/ProjectOverview.vue';
 
 // 项目页：一个项目一份 BRD、多个交付单元。空项目就该看起来是空的——
 // 不塞假数据，否则评审时会把「模板」当成「已经做出来的东西」。
@@ -27,23 +28,48 @@ const canPbc = computed(() => (S.acts || []).includes('pbc'));
 const canBrd = computed(() => (S.acts || []).includes('brd'));
 
 const creating = ref(false);
-const nf = ref({ id: '', name: '', kind: 'pbc', agentId: '' });
+const savingUnit = ref(false);
+const nf = ref({ id: '', name: '', kind: 'pbc', agentId: '', profile: '', responsibility: '' });
 
-function stTag(st) {
-  return st === 'done' ? 't-ok' : st === 'doing' ? 't-info' : 't-gray';
+// 作废单元：账本只追加，作废是一条 unit.removed 事实，单元自己的日志一条不动（#40）。
+// createdSeq 是 CAS：作废只针对「列表里看到的那一版登记」，登记换过就 409，让调用方刷新重来。
+async function removeUnit(u) {
+  const why = window.prompt(
+    '作废单元「' + u.name + '」？\n\n账本只追加：作废是一条 unit.removed 事实，单元自己的日志一条不动。\n' +
+    '作废后它不再出现在单元列表与发布编排里，id 可以在没有历史作业时重建。\n\n作废原因（可留空）：', '');
+  if (why === null) return;
+  try {
+    await api.removeUnit(u.id, u.registrySeq);
+    toast('已作废 ' + u.id + '（账本上多了一条 unit.removed）', 'ok');
+  } catch (e) {
+    toast(e.message, 'err');
+  }
+  await refresh();
 }
-function stText(st) {
-  return st === 'done' ? '已完成' : st === 'doing' ? '进行中' : '待领取';
+
+// 执行状态（#161）：阶段、负责方、最近更新时间一律读服务端判好的结论，
+// 页面不再自己按 run/st 各拼一套——需求池与详情要靠同一份判据才不会打架。
+function phaseOf(x) {
+  return x.status || { phase: 'todo', phaseText: '判不了', node: '判不了', responsible: '—', updatedAt: '判不了', readOnly: false, backlog: {}, reason: '', actions: [] };
 }
-function runText(run) {
-  return {
-    idea: '未发起', draft: '未发起', running: '执行中',
-    verified: '待打 tag', waiting: '待打 tag', tagged: '已交付',
-    paused: '已介入', blocked: '受阻', published: '已交付',
-  }[run] || run || '—';
+function stTag(phase) {
+  return phase === 'done' ? 't-ok' : phase === 'doing' ? 't-info' : phase === 'stuck' ? 't-err' : 't-gray';
 }
-function runCls(run) {
-  return 'cr-state ' + (['published', 'running', 'waiting', 'paused', 'blocked'].includes(run) ? run : 'draft');
+function stText(x) {
+  const s = phaseOf(x);
+  return s.readOnly ? s.phaseText + ' · 历史只读' : s.phaseText;
+}
+function runText(x) {
+  const s = phaseOf(x);
+  if (s.reason) return s.reason;
+  return s.node || '判不了';
+}
+function runCls(x) {
+  const phase = phaseOf(x).phase;
+  return 'cr-state ' + (phase === 'stuck' ? 'blocked' : phase === 'done' ? 'published' : phase === 'doing' ? 'running' : 'draft');
+}
+function backlogText(x) {
+  return phaseOf(x).backlog?.text || '判不了';
 }
 function openItem(x) {
   S.pbcId = x.pbc;
@@ -70,23 +96,61 @@ async function newBRD() {
   await refresh();
 }
 
+// 归档不是删除：落一条 project.archived 事实，历史与制品一条不动；
+// 默认列表/侧栏不再显示，随时可恢复（#231）。
+async function archiveProj() {
+  if (!proj.value) return;
+  const why = window.prompt(
+    '归档项目「' + proj.value.name + '」？\n\n账本只追加：归档是一条 project.archived 事实，历史和制品一条不动。\n' +
+    '归档后默认列表与侧栏不再显示，可勾选「显示已归档」后恢复。\n\n归档原因（可留空）：', '');
+  if (why === null) return;
+  try {
+    await api.archiveProject(proj.value.id, why);
+    toast('已归档项目「' + proj.value.name + '」', 'ok');
+  } catch (e) {
+    toast(e.message, 'err');
+  }
+  await refresh();
+}
+
+async function restoreProj() {
+  if (!proj.value) return;
+  try {
+    await api.restoreProject(proj.value.id);
+    toast('已恢复项目「' + proj.value.name + '」', 'ok');
+  } catch (e) {
+    toast(e.message, 'err');
+  }
+  await refresh();
+}
+
 function startCreate() {
   creating.value = true;
-  nf.value = { id: '', name: '', kind: 'pbc', agentId: '' };
+  nf.value = { id: '', name: '', kind: 'pbc', agentId: '', profile: '', responsibility: '' };
 }
 async function submitUnit() {
+  if (savingUnit.value) return;
   const f = nf.value;
-  if (!f.id.trim() || !f.name.trim()) {
-    toast('单元编号与名称都要填', 'err');
+  if (!f.name.trim() || (f.kind === 'agent' && !f.id.trim())) {
+    toast(f.kind === 'pbc' ? '请填写 PBC 名称' : '单元编号与名称都要填', 'err');
     return;
   }
+  const projectID = S.projId;
+  savingUnit.value = true;
   try {
-    await api.createUnit({ ...f, proj: S.projId });
+    await api.createUnit({
+      ...f,
+      profile: f.kind === 'pbc' ? f.profile : '',
+      responsibility: f.kind === 'pbc' ? f.responsibility : '',
+      proj: projectID,
+    });
     toast('已建交付单元：' + f.name, 'ok');
     creating.value = false;
     await refresh();
   } catch (e) {
     toast(e.message, 'err');
+  } finally {
+    savingUnit.value = false;
   }
 }
 
@@ -94,15 +158,31 @@ const newTitle = computed({
   get: () => S.newTask || '',
   set: (v) => (S.newTask = v),
 });
+// 入口准入要的三项硬输入（验收口径 / 数据范围 / 责任人）。建单时带上就能直接发起；
+// 不带也能建（需求池先记一笔），但发起时会被准入挡下并点名缺什么、找谁、补哪。
+const admitForm = ref({ accept: '', data: '', acceptBy: '', complyBy: '' });
+const splitLines = (s) => String(s || '').split('\n').map((x) => x.trim()).filter(Boolean);
+const splitList = (s) => String(s || '').split(/[\n,，、]/).map((x) => x.trim()).filter(Boolean);
 async function submitTask() {
+  if (!unitIDs.value.has(S.pbcId)) {
+    toast('请先创建或选择交付单元', 'err');
+    return;
+  }
   const t = (S.newTask || '').trim();
   if (!t) {
     toast('先写一句要做什么', 'err');
     return;
   }
   try {
-    const j = await api.createTask(S.pbcId, { title: t, type: 'feature', env: 'test' });
+    const j = await api.createTask(S.pbcId, {
+      title: t, type: 'feature', env: 'test',
+      accept: splitLines(admitForm.value.accept),
+      data: splitList(admitForm.value.data),
+      acceptBy: admitForm.value.acceptBy.trim(),
+      complyBy: admitForm.value.complyBy.trim(),
+    });
     S.newTask = '';
+    admitForm.value = { accept: '', data: '', acceptBy: '', complyBy: '' };
     toast('已创建 ' + j.id + '；发起交付请切到 DA 点「发起」', 'ok');
   } catch (e) {
     toast(e.message, 'err');
@@ -117,6 +197,9 @@ async function submitTask() {
     :sub="'项目是承接容器：一个项目一份 BRD，BRD 拆成多个交付单元，每个单元各自交付。' + (ws ? '归属工作空间「' + ws.name + '」。' : '这个项目没归入工作空间，独立存在。')"
   >
     <button class="btn small" @click="S.view = 'brd'"><span v-html="icon('doc', 12)" /> 打开 BRD</button>
+    <span v-if="proj && proj.archived" class="tag t-warn" style="margin-left: 6px">已归档</span>
+    <button v-if="proj && proj.archived && canPbc" class="btn small" style="margin-left: 6px" @click="restoreProj">恢复项目</button>
+    <button v-else-if="proj && canPbc" class="btn small" style="margin-left: 6px" @click="archiveProj">归档项目</button>
   </PageHeader>
 
   <div v-if="!proj" class="card">
@@ -124,6 +207,9 @@ async function submitTask() {
   </div>
 
   <template v-else>
+    <!-- 项目概览（US-002 / #140）：五类制品状态、当前 Backlog、最近执行、唯一下一步 -->
+    <ProjectOverview />
+
     <!-- BRD：有就给版本，没有就给入口 -->
     <div v-if="hasBRD" class="card">
       <div class="ch">
@@ -139,7 +225,7 @@ async function submitTask() {
         <span v-else-if="brd && brd.words" class="small muted">{{ (brd.versions || []).length }} 个版本 · {{ brd.words }} 字</span>
       </div>
     </div>
-    <div v-else class="card" style="border-style: dashed">
+    <div v-if="!hasBRD" class="card" style="border-style: dashed">
       <div class="ch">
         <span v-html="icon('doc')" /><h3>还没有 BRD</h3><span class="spacer" />
         <span class="tag t-warn" style="font-size: 9px">待建</span>
@@ -169,10 +255,15 @@ async function submitTask() {
         <div v-if="units.some((u) => (u.kind || 'pbc') === g[0])" class="row" style="padding: 8px 0; border-bottom: 1px solid var(--line-e); align-items: flex-start; gap: 9px">
           <span class="tag" :class="kindCls(g[0])" style="font-size: 9px; min-width: 92px; justify-content: center">{{ g[1] }}</span>
           <div class="row wrap" style="gap: 6px; flex: 1">
-            <button v-for="u in units.filter((x) => (x.kind || 'pbc') === g[0])" :key="u.id" class="btn small" @click="openUnit(u.id)">
-              <span v-html="icon(g[0] === 'agent' ? 'robot' : 'layers', 12)" /> {{ u.name }}
-              <span class="mono small" style="color: var(--accent-tx2)">{{ u.head }}</span>
-            </button>
+            <span v-for="u in units.filter((x) => (x.kind || 'pbc') === g[0])" :key="u.id" class="row" style="gap: 2px">
+              <button class="btn small" :title="u.responsibility || undefined" @click="openUnit(u.id)">
+                <span v-html="icon(g[0] === 'agent' ? 'robot' : 'layers', 12)" /> {{ u.name }}
+                <span class="mono small" style="color: var(--accent-tx2)">{{ u.head }}</span>
+              </button>
+              <!-- 删错的东西要有退路：没有这条入口，做错的单元只能换 id 重来（#40）。 -->
+              <button v-if="canPbc" class="btn small" :title="'作废单元 ' + u.id + '（账本追加一条 unit.removed，不物理删除）'"
+                :data-remove-unit="u.id" @click="removeUnit(u)">作废</button>
+            </span>
           </div>
         </div>
       </div>
@@ -190,7 +281,9 @@ async function submitTask() {
         交付单元从 BRD 里拆。一个 BRD 可以拆成多个单元，每个单元独立走五阶段、独立打 tag，但它们共用这一份 BRD 和同一个需求池。
       </div>
       <div class="row" style="margin-top: 10px; gap: 6px">
-        <button class="btn small" :class="{ primary: hasBRD }" :disabled="!hasBRD || !canPbc">从 BRD 拆解</button>
+        <!-- 拆解是 Agent 跑完后落草稿，没有可直接点的接口；以前这里是个亮着却按了没反应的按钮（#24）。
+             改成说明文本，保留「手动新建」这条真正可用的路径。 -->
+        <span class="small muted">有 BRD 后，拆解由 Agent 跑完落草稿</span>
         <button class="btn small" :disabled="!canPbc" @click="startCreate"><span v-html="icon('plus', 11)" /> 手动新建</button>
         <span v-if="!hasBRD" class="small muted">要先有 BRD</span>
       </div>
@@ -200,8 +293,12 @@ async function submitTask() {
     <div v-if="creating" class="card">
       <div class="ch"><span v-html="icon('plus')" /><h3>新建交付单元</h3><span class="spacer" /><span class="small muted">挂在项目「{{ proj.name }}」下</span></div>
       <div class="row wrap" style="gap: 8px; align-items: flex-end">
-        <div class="field" style="margin: 0"><label>编号</label><input v-model="nf.id" placeholder="例如：gate" style="width: 140px" /></div>
-        <div class="field" style="margin: 0"><label>名称</label><input v-model="nf.name" placeholder="例如：门禁通行" style="width: 200px" /></div>
+        <div class="field" style="margin: 0"><label for="new-unit-id">{{ nf.kind === 'pbc' ? '编号（留空自动生成）' : '编号' }}</label><input id="new-unit-id" v-model="nf.id" placeholder="例如：gate" style="width: 140px" /></div>
+        <div class="field" style="margin: 0"><label for="new-unit-name">名称</label><input id="new-unit-name" v-model="nf.name" placeholder="例如：门禁通行" style="width: 200px" /></div>
+        <div v-if="nf.kind === 'pbc'" class="field" style="margin: 0">
+          <label for="new-pbc-responsibility">职责</label>
+          <input id="new-pbc-responsibility" v-model="nf.responsibility" maxlength="240" style="width: 240px" />
+        </div>
         <div class="field" style="margin: 0">
           <label>构成</label>
           <select v-model="nf.kind" style="width: 130px">
@@ -209,14 +306,21 @@ async function submitTask() {
             <option value="agent">Agent（交付的产物）</option>
           </select>
         </div>
-        <div v-if="nf.kind !== 'pbc'" class="field" style="margin: 0">
+        <div v-if="nf.kind === 'pbc'" class="field" style="margin: 0">
+          <label for="pbc-profile">业务实现</label>
+          <select id="pbc-profile" v-model="nf.profile">
+            <option value="">通用示例</option>
+            <option value="material-inbound">材料入库</option>
+          </select>
+        </div>
+        <div v-else class="field" style="margin: 0">
           <label>Agent</label>
           <select v-model="nf.agentId" style="width: 160px">
             <option value="">选择一个交付的 Agent</option>
             <option v-for="a in S.agents.filter((x) => x.product)" :key="a.id" :value="a.id">{{ a.name }}</option>
           </select>
         </div>
-        <button class="btn small primary" @click="submitUnit">创建</button>
+        <button class="btn small primary" :disabled="savingUnit" @click="submitUnit">创建</button>
         <button class="btn small" @click="creating = false">取消</button>
       </div>
     </div>
@@ -231,11 +335,26 @@ async function submitTask() {
         <input id="cr-title" v-model="newTitle" placeholder="要做什么（一句话）" @keyup.enter="submitTask" />
         <button class="btn primary small" @click="submitTask">提交并直通</button>
       </div>
+      <!-- 建单时顺手把准入输入带上：不填也能建，但发起时准入会点名缺什么 -->
+      <div v-if="canBacklog" class="admit-fix" style="margin-bottom: 10px; border-top: none; padding-top: 0">
+        <div class="small muted">发起前准入要判的四项（可选，现在不填发起时会点名叫你补）</div>
+        <label>验收口径（每行一条，写成「当……则……」）
+          <textarea v-model="admitForm.accept" rows="2" placeholder="当业主提交缴费单，则应生成幂等键且重复提交不重复入账" /></label>
+        <div class="row" style="gap: 8px">
+          <label style="flex: 1">数据范围（逗号或换行分隔）
+            <input v-model="admitForm.data" placeholder="fee.bill.amount, fee.bill.due_date" /></label>
+        </div>
+        <div class="row" style="gap: 8px">
+          <label style="flex: 1">验收人<input v-model="admitForm.acceptBy" placeholder="BA 业务" /></label>
+          <label style="flex: 1">合规背责人<input v-model="admitForm.complyBy" placeholder="SA 系统" /></label>
+        </div>
+      </div>
       <table class="tb">
         <thead>
           <tr>
             <th style="width: 62px">编号</th><th>内容</th><th style="width: 66px">单元</th>
-            <th style="width: 52px">点数</th><th style="width: 88px">执行</th><th style="width: 128px">交付状态</th>
+            <th style="width: 52px">点数</th><th style="width: 88px">负责方</th>
+            <th style="width: 92px">执行状态</th><th>当前执行节点</th><th style="width: 118px">最近更新</th>
           </tr>
         </thead>
         <tbody>
@@ -244,8 +363,13 @@ async function submitTask() {
             <td>{{ x.t }}<div class="small muted">{{ x.kind }} · {{ ownerName(x.owner) }}</div></td>
             <td class="small muted">{{ x.pbc }}</td>
             <td class="mono">{{ x.pt }}</td>
-            <td><span class="tag" :class="stTag(x.st)">{{ stText(x.st) }}</span></td>
-            <td><span :class="runCls(x.run)">{{ runText(x.run) }}</span></td>
+            <td class="small" :data-testid="'pool-owner-' + x.id">{{ phaseOf(x).responsible }}</td>
+            <td><span class="tag" :class="stTag(phaseOf(x).phase)" :data-testid="'pool-phase-' + x.id">{{ stText(x) }}</span></td>
+            <td class="small" :data-testid="'pool-node-' + x.id">
+              <span :class="runCls(x)">{{ runText(x) }}</span>
+              <div class="small muted" :data-testid="'pool-backlog-' + x.id">{{ backlogText(x) }}</div>
+            </td>
+            <td class="small muted" :data-testid="'pool-updated-' + x.id">{{ phaseOf(x).updatedAt }}</td>
           </tr>
         </tbody>
       </table>

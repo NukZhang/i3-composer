@@ -1,6 +1,10 @@
 package domain
 
-import "testing"
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
 
 func line(vs ...Version) map[Artifact][]Version {
 	m := map[Artifact][]Version{}
@@ -64,11 +68,40 @@ func TestNextVersion(t *testing.T) {
 }
 
 func TestNextTag(t *testing.T) {
-	if got := NextTag(nil); got != "v1.0.0" {
-		t.Errorf("空 tag 列表应得 v1.0.0，实际 %s", got)
+	// 每个用例都断言「结果大于列表里最大的那个」——这是 NextTag 唯一不能破的承诺，
+	// 因为 tag 是交付凭据，倒退会撞号。硬编码期望值只是把承诺写得更具体。
+	cases := []struct {
+		name string
+		in   []string
+		want string
+	}{
+		{"空列表", nil, "v1.0.0"},
+		{"只有非法字符串", []string{"abc", "", "v1"}, "v1.0.0"},
+		{"同 minor 取最大 patch", []string{"v1.0.0", "v1.0.2"}, "v1.0.3"},
+		{"乱序输入", []string{"v1.0.2", "v1.0.0", "v1.0.1"}, "v1.0.3"},
+		{"跨 minor", []string{"v1.0.0", "v1.2.0"}, "v1.2.1"},
+		{"跨 major", []string{"v2.0.0"}, "v2.0.1"},
+		{"两位 minor", []string{"v1.10.0"}, "v1.10.1"},
+		{"major 大但 patch 小", []string{"v2.0.0", "v1.0.9"}, "v2.0.1"},
+		{"非法字符串夹在中间", []string{"abc", "v1.0.1", "v3.4"}, "v1.0.2"},
 	}
-	if got := NextTag([]string{"v1.0.0", "v1.0.2"}); got != "v1.0.3" {
-		t.Errorf("应得 v1.0.3，实际 %s", got)
+	for _, c := range cases {
+		got := NextTag(c.in)
+		if got != c.want {
+			t.Errorf("%s：NextTag(%v) = %s，期望 %s", c.name, c.in, got, c.want)
+		}
+		for _, tag := range c.in {
+			var a, b, p int
+			if n, err := fmt.Sscanf(tag, "v%d.%d.%d", &a, &b, &p); n == 3 && err == nil {
+				var x, y, z int
+				if _, err2 := fmt.Sscanf(got, "v%d.%d.%d", &x, &y, &z); err2 != nil {
+					t.Fatalf("%s：返回值 %s 自己都解析不了", c.name, got)
+				}
+				if lessTuple([3]int{x, y, z}, [3]int{a, b, p}) {
+					t.Errorf("%s：结果 %s 比已有 tag %s 小，会撞号", c.name, got, tag)
+				}
+			}
+		}
 	}
 }
 
@@ -95,6 +128,36 @@ func TestCheckCommitFourGates(t *testing.T) {
 	if !GatesPass(CheckCommit(Commit{No: "1.0.1", Tree: tree, Digest: "sha256:x"}, m, intPtr(0))) {
 		t.Error("四闸齐备时应当通过")
 	}
+	t.Run("仅活动草稿阻断新交付", func(t *testing.T) {
+		built := Commit{No: "1.0.1", Tree: tree, Digest: "sha256:x"}
+		m[Code] = append(m[Code], ver(Code, "1.0.3", StSuperseded), ver(Code, "1.0.3", StDraft))
+		m[AT] = append(m[AT], ver(AT, "1.0.2", StDraft))
+		defer func() {
+			m[Code] = m[Code][:1]
+			m[AT] = m[AT][:1]
+		}()
+		gates := CheckCommit(built, m, nil)
+		if !gates[0].OK || gates[1].OK || gates[2].OK ||
+			gates[1].Detail != "待提交草稿：at 1.0.2、code 1.0.3" {
+			t.Fatalf("应按制品顺序点名活动草稿，旧提交的引用仍然闭合：%+v", gates)
+		}
+		m[Code][2].St = StSuperseded
+		m[AT][1].St = StSuperseded
+		if !GatesPass(CheckCommit(built, m, nil)) {
+			t.Fatal("已经被取代的草稿不应阻断打 tag")
+		}
+	})
+	t.Run("旧账本同号活动草稿需要晋版", func(t *testing.T) {
+		versions := line(ver(PRD, "1.0.1", StAccepted), ver(PRD, "1.0.1", StDraft))
+		locked, _ := Find(versions, PRD, "1.0.1")
+		if locked.St != StAccepted {
+			t.Fatal("旧提交仍应引用已接受的版本")
+		}
+		stale := Stale(versions)
+		if len(stale) != 1 || stale[0].T != PRD || stale[0].V != "1.0.1" {
+			t.Fatalf("同号活动草稿须在收敛时晋版，得到 %+v", stale)
+		}
+	})
 	if GatesPass(CheckCommit(Commit{No: "1.0.1", Tree: tree, Digest: "sha256:x"}, m, intPtr(3))) {
 		t.Error("有未处理视觉差异时不应通过")
 	}
@@ -234,6 +297,97 @@ func TestAgentGatesRejectIncompleteDefinition(t *testing.T) {
 	}
 }
 
+// 工具白名单闸：编排用了名单外的工具，闸必须红并点名；Detail 不能再写「无越权」。
+//
+// 这条曾经是「名单非空就绿」，执行器又只认工具名——四闸全绿也能真的读账单。
+func TestAgentToolsGateFlagsOutOfListTools(t *testing.T) {
+	mk := func(tools []string) *Agent {
+		a := &Agent{ID: "x", Ver: "1.0.0", Prompt: "p", Model: "m",
+			Stages: []string{"done", "done", "done", "done", "done"},
+			Tools:  tools, Eval: [2]int{10, 10},
+			Flow: &Flow{
+				Nodes: []FlowNode{
+					{ID: "n1", N: "开始", T: NodeStart},
+					{ID: "n2", N: "读账单", T: NodeTool, Cfg: map[string]any{"tool": "bill.read"}},
+					{ID: "n3", N: "结束", T: NodeEnd},
+				},
+				Edges: [][3]string{{"n1", "n2", ""}, {"n2", "n3", ""}},
+			}}
+		a.Digest = AgentDigest(*a)
+		a.BuiltDigest = a.Digest
+		return a
+	}
+
+	// 名单里没有 bill.read，但 n2 在用：不越界是不可能的。
+	a := mk([]string{"session.read"})
+	gs := AgentGates(a)
+	tools := gs[1]
+	if tools.Key != "agent-tools" {
+		t.Fatalf("闸的顺序变了：%+v", gs)
+	}
+	if tools.OK || tools.Unknown {
+		t.Fatalf("名单外的工具必须判红（而不是「判不了」）：%+v", tools)
+	}
+	if !strings.Contains(tools.Detail, "bill.read") || !strings.Contains(tools.Detail, "n2") {
+		t.Fatalf("Detail 要点名工具与节点：%s", tools.Detail)
+	}
+	if strings.Contains(tools.Detail, "无越权") {
+		t.Fatalf("越界时不许出现「无越权」：%s", tools.Detail)
+	}
+	if GatesPass(gs) {
+		t.Fatal("有越界工具时四闸不许全绿")
+	}
+
+	// 名单为空是另一种毛病，Detail 要分开写。
+	empty := AgentGates(mk(nil))[1]
+	if empty.OK || empty.Detail != "没有工具白名单" {
+		t.Fatalf("空名单要说「没有工具白名单」：%+v", empty)
+	}
+
+	// 名单对得上：照常绿。
+	ok := AgentGates(mk([]string{"session.read", "bill.read"}))[1]
+	if !ok.OK {
+		t.Fatalf("名单对得上时应为绿：%+v", ok)
+	}
+}
+
+// ToolsOutside 是闸与执行器共用的判据：只认结构化字段，不猜 `pre` 里的文字。
+func TestToolsOutside(t *testing.T) {
+	f := &Flow{Nodes: []FlowNode{
+		{ID: "n1", N: "开始", T: NodeStart},
+		{ID: "n2", N: "读账单", T: NodeTool, Cfg: map[string]any{"tool": "bill.read"}},
+		{ID: "n3", N: "候选", T: NodeTool, Cfg: map[string]any{"tools": []any{"shell.exec", "bill.read"}}},
+		{ID: "n4", N: "分支", T: NodeBranch, Cfg: map[string]any{
+			"pre": "不要调用 shell.exec，也不要用 k8s.apply", "conds": []any{[]any{"else", "走"}}}},
+		{ID: "n5", N: "结束", T: NodeEnd},
+	}}
+	got := f.ToolsOutside([]string{"bill.read"})
+	byTool := map[string][]string{}
+	for _, o := range got {
+		for _, n := range o.Nodes {
+			byTool[o.Tool] = append(byTool[o.Tool], n.ID)
+		}
+	}
+	if len(byTool["shell.exec"]) != 1 || byTool["shell.exec"][0] != "n3" {
+		t.Fatalf("cfg.tools 里的越界工具要算：%v", byTool)
+	}
+	if _, ok := byTool["bill.read"]; ok {
+		t.Fatalf("名单内的工具不该出现：%v", byTool)
+	}
+	if _, ok := byTool["k8s.apply"]; ok {
+		t.Fatalf("不许从 pre 的一句话里猜工具名：%v", byTool)
+	}
+	if extra := f.ToolsOutside([]string{"bill.read", "shell.exec"}); len(extra) != 0 {
+		t.Fatalf("都给了名单就应当没有越界：%+v", extra)
+	}
+	if got := (&Flow{}).ToolsOutside([]string{"a"}); len(got) != 0 {
+		t.Fatalf("空编排不该有越界项：%+v", got)
+	}
+	if got := (*Flow)(nil).ToolsOutside([]string{"a"}); got != nil {
+		t.Fatalf("nil 编排要安全返回：%+v", got)
+	}
+}
+
 func TestAgentDigestChangesWithDefinition(t *testing.T) {
 	a := Agent{Ver: "1.0.0", Model: "m", Prompt: "p", Tools: []string{"repo.read"}}
 	d1 := AgentDigest(a)
@@ -270,5 +424,127 @@ func TestHybridGatesBothSidesMustPass(t *testing.T) {
 	}
 	if !HybridCanRelease(HybridGates(pbc, SvcVerify{Pass: 22, Total: 22}, ag)) {
 		t.Fatal("两侧全过应可发布")
+	}
+}
+
+// 打 tag 的验收闸口：没有清单、没验完、验的是旧提交，三种都要挡；
+// 清单是 HEAD 这一版且全过才放行（#70）。
+func TestCheckBlock(t *testing.T) {
+	pass := func(id, commit string) Check {
+		return Check{ID: id, N: id, ST: CheckPass, Commit: commit}
+	}
+	cases := []struct {
+		name string
+		list []Check
+		want string
+	}{
+		{"没有清单", nil, "没有验收清单"},
+		{"还是空的", []Check{{ID: "AC-1", ST: CheckTodo, Commit: "1.0.1"}}, "还差"},
+		{"有一条不过", []Check{pass("AC-1", "1.0.1"), {ID: "AC-2", ST: CheckFail, Commit: "1.0.1"}}, "还差"},
+		{"结论看不懂按没验算", []Check{pass("AC-1", "1.0.1"), {ID: "AC-2", ST: "", Commit: "1.0.1"}}, "还差"},
+		{"全过但是旧提交", []Check{pass("AC-1", "1.0.0"), pass("AC-2", "1.0.0")}, "不是 HEAD 1.0.1"},
+		{"全过且是 HEAD", []Check{pass("AC-1", "1.0.1"), pass("AC-2", "1.0.1")}, ""},
+	}
+	for _, c := range cases {
+		got := CheckBlock(c.list, "1.0.1")
+		if c.want == "" && got != "" {
+			t.Fatalf("%s：应放行，实际挡住：%s", c.name, got)
+		}
+		if c.want != "" {
+			if got == "" {
+				t.Fatalf("%s：应挡住，实际放行", c.name)
+			}
+			if !strings.Contains(got, c.want) {
+				t.Fatalf("%s：拒绝理由应含 %q，实际 %q", c.name, c.want, got)
+			}
+		}
+	}
+}
+
+// #95：第五闸「符合规格」——四闸过了不代表这份代码是照需求实现的。
+//
+// 这条闸只看两样账本里已有的东西：代码制品依存的 AT 正文里的 `### AC-n`，
+// 和代码制品测试文件里的 `// TestXxx：AC-n`。三种结果必须分得开。
+func TestSpecGateJudgesCoverageNotShape(t *testing.T) {
+	tree := Tree{PRD: "1.0.1", Proto: "1.0.1", AD: "1.0.1", AT: "1.0.1", Backlog: "1.0.1", Code: "1.0.1"}
+	atMD := "# 验收标准\n\n### AC-1 健康检查\n### AC-2 列表可读\n"
+	codeVer := func(testBody string) Version {
+		return Version{T: Code, V: "1.0.1", St: StAccepted,
+			DF:    []Ref{{AT, "1.0.1"}, {Backlog, "1.0.1"}},
+			Files: map[string]string{"go.mod": "module x\n", "main.go": "package main\n", "main_test.go": testBody}}
+	}
+	m := func(code Version) map[Artifact][]Version {
+		return line(
+			ver(PRD, "1.0.1", StAccepted),
+			ver(Proto, "1.0.1", StAccepted, Ref{PRD, "1.0.1"}),
+			ver(AD, "1.0.1", StAccepted, Ref{PRD, "1.0.1"}, Ref{Proto, "1.0.1"}),
+			Version{T: AT, V: "1.0.1", St: StAccepted, MD: atMD, DF: []Ref{{PRD, "1.0.1"}, {AD, "1.0.1"}}},
+			ver(Backlog, "1.0.1", StAccepted, Ref{AT, "1.0.1"}),
+			code,
+		)
+	}
+	c := Commit{No: "1.0.1", Tree: tree, Digest: "sha256:x"}
+	spec := func(gs []Gate) Gate {
+		for _, g := range gs {
+			if g.Key == "spec" {
+				return g
+			}
+		}
+		t.Fatalf("闸表里必须有 spec 这一条，实际 %+v", gs)
+		return Gate{}
+	}
+
+	// 1. 每条 AC 都有用例：过。
+	g := spec(CheckCommit(c, m(codeVer("// TestHealth：AC-1\n// TestList：AC-2\n")), intPtr(0)))
+	if g.Unknown || !g.OK {
+		t.Fatalf("AC 全有落点时应判过，实际 %+v", g)
+	}
+	if !strings.Contains(g.Detail, "2 条") {
+		t.Fatalf("应点名覆盖了几条，实际 %q", g.Detail)
+	}
+
+	// 2. 测试全绿但有一条 AC 没用例：这是「四闸全过、需求没被验」的形状，必须真的不过。
+	g = spec(CheckCommit(c, m(codeVer("// TestHealth：AC-1\n")), intPtr(0)))
+	if g.OK || g.Unknown {
+		t.Fatalf("AC-2 没有用例时必须判不过（不是判不了），实际 %+v", g)
+	}
+	if !strings.Contains(g.Detail, "AC-2") {
+		t.Fatalf("要点名缺的是哪条，实际 %q", g.Detail)
+	}
+
+	// 3. AT 正文没有 AC 声明：判不了，不挡发布，但也不能当证据。
+	noAC := m(codeVer("// TestHealth：AC-1\n"))
+	atv := noAC[AT][0]
+	atv.MD = "# 验收标准\n\n（这一版还没写 Given/When/Then）\n"
+	noAC[AT][0] = atv
+	g = spec(CheckCommit(c, noAC, intPtr(0)))
+	if !g.Unknown || !g.OK {
+		t.Fatalf("AT 没有 AC 声明时应标判不了，实际 %+v", g)
+	}
+	if !strings.Contains(g.Detail, "没有 AC 声明") {
+		t.Fatalf("要说清为什么判不了，实际 %q", g.Detail)
+	}
+
+	// 4. 代码里没有落点约定：判不了（约定没用上，不能读成「没过」）。
+	g = spec(CheckCommit(c, m(codeVer("func TestHealth(t *testing.T) {}\n")), intPtr(0)))
+	if !g.Unknown || !g.OK {
+		t.Fatalf("没有落点标记时应标判不了，实际 %+v", g)
+	}
+
+	// 5. 代码制品没声明 AT：判不了，而且要说明是「没声明」而不是「不符」。
+	orphan := codeVer("// TestHealth：AC-1\n")
+	orphan.DF = []Ref{{Backlog, "1.0.1"}}
+	g = spec(CheckCommit(c, m(orphan), intPtr(0)))
+	if !g.Unknown || !strings.Contains(g.Detail, "AT") {
+		t.Fatalf("代码没声明 AT 时应判不了并点名 AT，实际 %+v", g)
+	}
+
+	// 6. 判不了的第五闸不挡发布——和视觉那条同口径。
+	if !GatesPass(CheckCommit(c, m(codeVer("func TestX(t *testing.T) {}\n")), nil)) {
+		t.Error("判不了的闸不该挡住发布")
+	}
+	// 但真的缺用例时必须挡住。
+	if GatesPass(CheckCommit(c, m(codeVer("// TestHealth：AC-1\n")), nil)) {
+		t.Error("AC 缺用例时闸应挡住")
 	}
 }

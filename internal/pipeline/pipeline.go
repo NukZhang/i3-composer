@@ -43,6 +43,10 @@ type Pipeline struct {
 	LogFor func(prefix string) *store.Store
 }
 
+// Root 是产物仓库根目录。产物不在仓库里时要把它报出来：
+// 账本记 digest，不记「字节放在哪个目录」，换目录重启后就对不上了（#52）。
+func (p *Pipeline) Root() string { return p.Store.Root() }
+
 // logOf 按前缀取账本；没有 LogFor 时用 Log。
 func (p *Pipeline) logOf(prefix string) *store.Store {
 	if p.LogFor != nil {
@@ -70,7 +74,8 @@ func New(log *store.Store, work string) (*Pipeline, error) {
 }
 
 // specOf 拼出生成器需要的输入。
-func (p *Pipeline) specOf(ctx context.Context, u wf.UnitInfo, title, change string) codegen.Spec {
+func specOf(in wf.GenerationInput) codegen.Spec {
+	u := in.Unit
 	name := u.Name
 	if name == "" {
 		name = u.ID
@@ -79,15 +84,23 @@ func (p *Pipeline) specOf(ctx context.Context, u wf.UnitInfo, title, change stri
 		UnitID:   u.ID,
 		UnitName: name,
 		Kind:     u.Kind,
-		Title:    title,
-		Change:   change,
+		Profile:  u.Profile,
+		Title:    in.Title,
+		Change:   in.Change,
+		Accept:   in.Accept,
 		At:       stamp(),
 	}
 }
 
+// specOf 是方法形式的入口：Acceptances 拿到的是拆开的 (unit, title, change)，
+// 拼回 GenerationInput 后交给包级 specOf，保证与 Code/Doc 走同一套 profile 与术语。
+func (p *Pipeline) specOf(ctx context.Context, in wf.GenerationInput) codegen.Spec {
+	return specOf(in)
+}
+
 // Doc 产出文档类制品的内容。
-func (p *Pipeline) Doc(ctx context.Context, u wf.UnitInfo, title, change string, t domain.Artifact) (string, error) {
-	docs := codegen.Docs(p.specOf(ctx, u, title, change))
+func (p *Pipeline) Doc(_ context.Context, in wf.GenerationInput, t domain.Artifact) (string, error) {
+	docs := codegen.Docs(specOf(in))
 	md, ok := docs[t]
 	if !ok {
 		return "", fmt.Errorf("制品 %s 没有可生成的文档", t)
@@ -95,13 +108,28 @@ func (p *Pipeline) Doc(ctx context.Context, u wf.UnitInfo, title, change string,
 	return md, nil
 }
 
+// Acceptances 把 AT 制品里的验收标准做成清单条目。
+//
+// 文档里写着 AC-1..AC-5，账本里就得有对应的五条待验——否则「文档说一套、
+// 账本里没有」：新拆出来的单元照样能打 tag（#70）。Commit 由调用方填，
+// 因为「这份 AT 属于哪个提交」只有落账那一刻才知道。
+func (p *Pipeline) Acceptances(ctx context.Context, u wf.UnitInfo, title, change string) []domain.Check {
+	out := []domain.Check{}
+	// 复用生成侧取 spec 的唯一入口：Acceptances 与 Code/Doc 必须看到同一份术语与 profile。
+	spec := p.specOf(ctx, wf.GenerationInput{Unit: u, Title: title, Change: change})
+	for _, a := range spec.Acceptance() {
+		out = append(out, domain.Check{ID: a.ID, N: a.Name, G: a.Given, W: a.When, T: a.Then, ST: domain.CheckTodo})
+	}
+	return out
+}
+
 // Code 产出代码类制品的文件。
 //
 // PBC 与组合单元产出可编译的 Go 服务；Agent 单元产出的是编排定义本身
 // （它的产物是「一份编排 + 一个 digest」，不是一个进程）。
-func (p *Pipeline) Code(ctx context.Context, u wf.UnitInfo, title, change string) (map[string]string, error) {
-	spec := p.specOf(ctx, u, title, change)
-	if u.Kind == "agent" {
+func (p *Pipeline) Code(_ context.Context, in wf.GenerationInput) (map[string]string, error) {
+	spec := specOf(in)
+	if spec.Kind == "agent" {
 		return agentFiles(spec), nil
 	}
 	out := map[string]string{}
@@ -140,31 +168,42 @@ func agentFiles(spec codegen.Spec) map[string]string {
 
 // Test 真跑测试。
 //
-// PBC 与组合单元：go test 跑代码制品里的单元测试。
-// Agent 单元：跑编排的结构校验（节点合法、工具都接线、digest 对得上）——
-// 同样是真实检查，不是编出来的条数。
-func (p *Pipeline) Test(ctx context.Context, pbc, commit string, files map[string]string) (wf.TestOut, error) {
+// 只有登记为 Agent 的单元能用编排结构检查代替服务测试。
+func (p *Pipeline) Test(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string, execution ...*domain.ExecutionPlan) (wf.TestOut, error) {
+	if len(execution) != 0 && execution[0] != nil {
+		if kind != domain.KindPBC {
+			return wf.TestOut{}, fmt.Errorf("TypeScript 执行方案仅支持 PBC")
+		}
+		return p.testNode(ctx, files, execution[0])
+	}
 	if len(files) == 0 {
 		return wf.TestOut{}, fmt.Errorf("制品里没有可测的文件")
 	}
-	if _, ok := files["go.mod"]; ok {
-		dir, err := p.workspace(pbc, commit)
-		if err != nil {
-			return wf.TestOut{}, err
-		}
-		if err := builder.Materialize(dir, toFiles(files)); err != nil {
-			return wf.TestOut{}, err
-		}
-		res, err := builder.Test(ctx, dir)
-		out := wf.TestOut{Pass: res.Pass, Total: res.Total, Failures: res.Failures, Output: res.Output}
-		if err != nil {
-			return out, err
+	if kind == domain.KindAgent {
+		checks, failures := validateAgentFiles(files)
+		out := wf.TestOut{Pass: checks - len(failures), Total: checks, Failures: failures}
+		if len(failures) != 0 {
+			return out, fmt.Errorf("Agent 定义校验失败：%s", strings.Join(failures, "、"))
 		}
 		return out, nil
 	}
-	// Agent 单元：结构校验。
-	checks, failures := validateAgentFiles(files)
-	return wf.TestOut{Pass: checks - len(failures), Total: checks, Failures: failures}, nil
+	if _, ok := files["go.mod"]; !ok {
+		return wf.TestOut{}, fmt.Errorf("服务制品缺少 go.mod，Go 执行方案需要模块声明")
+	}
+	dir, err := p.workspace(pbc, commit)
+	if err != nil {
+		return wf.TestOut{}, err
+	}
+	if err := builder.Materialize(dir, toFiles(files)); err != nil {
+		return wf.TestOut{}, err
+	}
+	res, err := builder.Test(ctx, dir)
+	out := wf.TestOut{Pass: res.Pass, Total: res.Total, Passed: res.Passed, Failures: res.Failures, Output: res.Output}
+	onlyHealthTest := res.Total == 1 && len(res.Passed) == 1 && res.Passed[0] == codegen.ScaffoldHealthTest
+	if onlyHealthTest || codegen.IsScaffoldRuntime(files["main.go"]) {
+		out.Scope = domain.TestScopeScaffold
+	}
+	return out, err
 }
 
 // validateAgentFiles 校验 Agent 定义：JSON 能解析、关键字段在、阶段齐全。
@@ -197,11 +236,20 @@ func validateAgentFiles(files map[string]string) (int, []string) {
 //
 // 编译型产物：go build 出二进制，digest 是二进制字节的 sha256（内容寻址）。
 // 非编译型产物（Agent 定义）：digest 是文件内容的 sha256，同样内容寻址。
-func (p *Pipeline) Build(ctx context.Context, pbc, commit string, files map[string]string) (wf.BuildOut, error) {
+func (p *Pipeline) Build(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string, execution ...*domain.ExecutionPlan) (wf.BuildOut, error) {
+	if len(execution) != 0 && execution[0] != nil {
+		if kind != domain.KindPBC {
+			return wf.BuildOut{}, fmt.Errorf("TypeScript 执行方案仅支持 PBC")
+		}
+		return p.buildNode(ctx, files, execution[0])
+	}
 	if len(files) == 0 {
 		return wf.BuildOut{}, fmt.Errorf("制品里没有可构建的文件")
 	}
-	if _, ok := files["go.mod"]; ok {
+	if kind != domain.KindAgent {
+		if _, ok := files["go.mod"]; !ok {
+			return wf.BuildOut{}, fmt.Errorf("服务制品缺少 go.mod，Go 执行方案需要模块声明")
+		}
 		dir, err := p.workspace(pbc, commit)
 		if err != nil {
 			return wf.BuildOut{}, err
@@ -209,7 +257,12 @@ func (p *Pipeline) Build(ctx context.Context, pbc, commit string, files map[stri
 		if err := builder.Materialize(dir, toFiles(files)); err != nil {
 			return wf.BuildOut{}, err
 		}
-		res, err := builder.Build(ctx, dir)
+		target := "."
+		// 保留旧模块的根入口。新版方案只生成 cmd/service，后续普通提交也能复用这份代码。
+		if files[domain.GoServiceEntry] != "" && !domain.HasRootGoSource(files) {
+			target = "./cmd/service"
+		}
+		res, err := builder.BuildPackage(ctx, dir, target)
 		if err != nil {
 			return wf.BuildOut{}, err
 		}
@@ -226,7 +279,11 @@ func (p *Pipeline) Build(ctx context.Context, pbc, commit string, files map[stri
 			Detail: fmt.Sprintf("go build %s · %d 字节 · %s", res.Package, size, res.GoVersion),
 		}, nil
 	}
-	// 非编译型：按路径排序后整体算摘要，保证与顺序无关。
+	// 构建活动可能单独重试，须先确认定义有效再保存内容摘要。
+	if _, failures := validateAgentFiles(files); len(failures) != 0 {
+		return wf.BuildOut{}, fmt.Errorf("Agent 定义校验失败：%s", strings.Join(failures, "、"))
+	}
+	// 保留定义制品的摘要算法，旧版本仍可按原规则复算。
 	paths := make([]string, 0, len(files))
 	for p := range files {
 		paths = append(paths, p)
@@ -247,7 +304,22 @@ func (p *Pipeline) Build(ctx context.Context, pbc, commit string, files map[stri
 // Deploy 真部署：把产物跑起来，等它健康。
 //
 // 没有可执行产物（Agent 定义）时如实说「没有独立进程」，不编一个 URL。
-func (p *Pipeline) Deploy(ctx context.Context, pbc, env, commit, digest string, binary bool) (wf.DeployResult, error) {
+func (p *Pipeline) Deploy(ctx context.Context, pbc, env, commit, digest string, binary bool, execution ...*domain.ExecutionPlan) (wf.DeployResult, error) {
+	if binary {
+		isolated, err := p.Store.RequiresIsolatedRuntime(digest)
+		if err != nil {
+			return wf.DeployResult{}, err
+		}
+		if isolated {
+			return wf.DeployResult{}, fmt.Errorf("此制品需要独立运行环境，当前本机进程部署不支持")
+		}
+	}
+	if len(execution) != 0 && execution[0] != nil {
+		if !binary {
+			return wf.DeployResult{}, fmt.Errorf("TypeScript 提交缺少可部署产物")
+		}
+		return p.deployNode(ctx, pbc, env, commit, digest, execution[0])
+	}
 	if !binary {
 		return wf.DeployResult{Skipped: true, Detail: "该产物没有独立进程（编排 + digest 即交付物）"}, nil
 	}
@@ -255,19 +327,50 @@ func (p *Pipeline) Deploy(ctx context.Context, pbc, env, commit, digest string, 
 	if err != nil {
 		return wf.DeployResult{}, err
 	}
-	dir, err := p.workspace(pbc, commit)
+	path, err := p.binPath(pbc, env, commit, digest)
 	if err != nil {
 		return wf.DeployResult{}, err
 	}
-	path := filepath.Join(dir, "app.bin")
-	if err := os.WriteFile(path, bin, 0o755); err != nil {
-		return wf.DeployResult{}, err
-	}
-	inst, err := p.Dep.Deploy(ctx, pbc, env, commit, digest, path)
+	// 同一环境重发同一摘要时旧进程可能仍在执行。原子替换路径，旧进程仍可使用原文件，
+	// Linux 也允许新部署完整落盘之后再收旧进程。
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".app-*.tmp")
 	if err != nil {
 		return wf.DeployResult{}, err
 	}
-	return wf.DeployResult{URL: inst.URL, PID: inst.PID, Health: inst.Health}, nil
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(bin)
+	if err == nil {
+		err = tmp.Chmod(0o755)
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return wf.DeployResult{}, err
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return wf.DeployResult{}, err
+	}
+	dataEnv, err := p.specDataEnv(pbc, env)
+	if err != nil {
+		return wf.DeployResult{}, err
+	}
+	inst, err := p.Dep.Deploy(ctx, pbc, env, commit, digest, path, dataEnv)
+	if err != nil {
+		return wf.DeployResult{}, err
+	}
+	return wf.DeployResult{RuntimeID: inst.RuntimeID, URL: inst.URL, PID: inst.PID, Health: inst.Health}, nil
+}
+
+func (p *Pipeline) specDataEnv(pbc, env string) (string, error) {
+	// 数据随账本、单元和环境保留，与启动目录及版本无关。
+	prefix := ""
+	if p.Log != nil {
+		prefix = p.Log.Prefix()
+	}
+	identity := artifacts.DigestOf([]byte(prefix + "\x00" + pbc + "\x00" + env))
+	dir, err := filepath.Abs(filepath.Join(p.Store.Root(), "spec-data", strings.TrimPrefix(identity, "sha256:")))
+	return "I3_SPEC_DATA_DIR=" + dir, err
 }
 
 // Stop 停掉某个部署（回滚用）。
@@ -279,6 +382,43 @@ func (p *Pipeline) StopAll() { p.Dep.StopAll() }
 
 // Alive 判定部署是否还在跑。
 func (p *Pipeline) Alive(pbc, env string) bool { return p.Dep.Alive(pbc, env) }
+
+// binPath 给出某次部署用的可执行文件路径。
+//
+// 文件名按摘要 + 环境分：同一份构建产物推到 SIT 与 UAT，是**两个**正在运行的进程，
+// 必须各自有一份文件。归到提交目录下是为了排查时一眼看到它是哪个版本的部署。
+// 重发同一版本使用同一路径，部署写入通过原子替换保留旧进程正在使用的文件。
+func (p *Pipeline) binPath(pbc, env, commit, digest string) (string, error) {
+	dir, err := p.workspace(pbc, commit)
+	if err != nil {
+		return "", err
+	}
+	sum := digest
+	if i := strings.Index(sum, ":"); i >= 0 {
+		sum = sum[i+1:]
+	}
+	if len(sum) > 16 {
+		sum = sum[:16]
+	}
+	return filepath.Join(dir, "app-"+safeName(env)+"-"+sum+".bin"), nil
+}
+
+// safeName 把环境名变成文件名里安全的片段（只留字母数字和横竖线）。
+func safeName(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+			b.WriteRune(r)
+		default:
+			b.WriteRune('_')
+		}
+	}
+	if b.Len() == 0 {
+		return "default"
+	}
+	return b.String()
+}
 
 // workspace 给出某个提交的工作目录（同一提交复用，便于复算）。
 func (p *Pipeline) workspace(pbc, commit string) (string, error) {

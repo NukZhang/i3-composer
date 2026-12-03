@@ -4,7 +4,11 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
+	"net/http"
 	"strings"
 	"time"
 
@@ -14,11 +18,19 @@ import (
 
 // Deps 是 activity 的依赖。activity 是唯一允许产生副作用的地方。
 type Deps struct {
-	Log *store.Store
-	Pub Pub
+	Log                   *store.Store
+	GenSpecCode           func(domain.ServiceSpec, string) (map[string]string, error)
+	GenBacklogCode        func(domain.ServiceSpec) (map[string]string, error)
+	BacklogSources        func(context.Context, *store.Store, store.BacklogGenerationRequest) ([]domain.BacklogSource, error)
+	CheckAndCommitBacklog func(context.Context, string, map[string]string) (string, error)
+	StartBacklogImage     func(context.Context, string, string, string) (BacklogRunImage, error)
+	Coding                CodingExecutor
+	Pub                   Pub
 	// Exec 是执行侧：真生成内容、真跑测试、真构建、真部署。
 	// 它是必需的：少了它就不构建，也不产出假的 digest。
 	Exec Executor
+	// RepoClient 是提交到远端 Git 仓库时用的 HTTP 客户端（测试可注入假仓库）。
+	RepoClient *http.Client
 	// LogFor 给出一本账的日志。账本前缀跟着工作项走，
 	// 所以 activity 必须按输入里的前缀选账本，而不是用进程自己那本。
 	//
@@ -47,15 +59,17 @@ type Pub interface {
 // 单测可以塞一个假的进来，但生产路径上它必须是真干活的那个。
 type Executor interface {
 	// Doc 产出文档类制品的内容。
-	Doc(ctx context.Context, u UnitInfo, title, change string, t domain.Artifact) (string, error)
+	Doc(ctx context.Context, in GenerationInput, t domain.Artifact) (string, error)
 	// Code 产出代码类制品的文件。
-	Code(ctx context.Context, u UnitInfo, title, change string) (map[string]string, error)
+	Code(ctx context.Context, in GenerationInput) (map[string]string, error)
+	// Acceptances 把 AT 制品里的验收标准做成待验清单。
+	Acceptances(ctx context.Context, u UnitInfo, title, change string) []domain.Check
 	// Test 真跑测试。
-	Test(ctx context.Context, pbc, commit string, files map[string]string) (TestOut, error)
+	Test(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string, execution ...*domain.ExecutionPlan) (TestOut, error)
 	// Build 真构建，产出内容寻址的 digest。
-	Build(ctx context.Context, pbc, commit string, files map[string]string) (BuildOut, error)
+	Build(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string, execution ...*domain.ExecutionPlan) (BuildOut, error)
 	// Deploy 真部署：起进程、等健康检查。
-	Deploy(ctx context.Context, pbc, env, commit, digest string, binary bool) (DeployResult, error)
+	Deploy(ctx context.Context, pbc, env, commit, digest string, binary bool, execution ...*domain.ExecutionPlan) (DeployResult, error)
 }
 
 // Activities 把所有 activity 挂成方法，便于注入依赖。
@@ -83,8 +97,27 @@ type StepInput struct {
 // 页面上的推进也就有一条公开的、可被别人订阅的事件流。
 func (a *Activities) done(ctx context.Context, in StepInput, res StepResult) (StepResult, error) {
 	p := map[string]any{"id": in.ItemID, "step": in.Step, "at": stamp()}
-	if _, err := a.logOf(in.Input).AppendOp(ctx, in.PBC, in.OpID+"/done",
-		store.FactItemStepDone, "i3-pipeline", p); err != nil {
+	log := a.logOf(in.Input)
+	var cond []store.AppendCondition
+	if in.SpecStart != nil {
+		facts, err := log.Load(ctx, in.PBC)
+		if err != nil {
+			return res, err
+		}
+		if store.HasOp(facts, in.OpID+"/done") {
+			return res, nil
+		}
+		v, err := store.Project(in.PBC, facts)
+		if err != nil {
+			return res, err
+		}
+		if activeSpec(v, in) == nil {
+			return StepResult{Step: in.Step, Detail: "该规格交付轮次已结束"}, nil
+		}
+		cond = append(cond, store.AppendCondition{AfterSeq: v.Seq})
+	}
+	if _, err := log.AppendOp(ctx, in.PBC, in.OpID+"/done",
+		store.FactItemStepDone, "i3-pipeline", p, cond...); err != nil {
 		return res, err
 	}
 	a.publish(ctx, TopicItemChanged, map[string]any{
@@ -101,6 +134,16 @@ func (a *Activities) done(ctx context.Context, in StepInput, res StepResult) (St
 //
 // 打 tag 不在这里：那是人在验证页按下的动作，BFF 会重新校验闸门后落账。
 func (a *Activities) Verified(ctx context.Context, in StepInput) (StepResult, error) {
+	for range 4 {
+		res, err := a.verifySnapshot(ctx, in)
+		if !errors.Is(err, store.ErrSnapshotChanged) {
+			return res, err
+		}
+	}
+	return StepResult{OK: false, Step: in.Step, Detail: "账本持续更新，无法核对当前交付"}, nil
+}
+
+func (a *Activities) verifySnapshot(ctx context.Context, in StepInput) (StepResult, error) {
 	facts, err := a.logOf(in.Input).Load(ctx, in.PBC)
 	if err != nil {
 		return StepResult{}, err
@@ -108,6 +151,18 @@ func (a *Activities) Verified(ctx context.Context, in StepInput) (StepResult, er
 	v, err := store.Project(in.PBC, facts)
 	if err != nil {
 		return StepResult{}, err
+	}
+	if item := v.Items[in.ItemID]; item != nil &&
+		(store.HasOp(facts, in.OpID+"/verified") || store.HasOp(facts, in.OpID+"/spec/verified")) {
+		// 已验过：若是修复项而关系事实缺席（上次验完、落 fixed 前中断），补落一次。
+		if item.Repair != nil && !store.HasOp(facts, in.OpID+"/fixed") {
+			fix := store.DefectFixed{ID: in.ItemID, Defect: item.Repair.Defect, Commit: item.Version, By: "i3-pipeline", At: stamp()}
+			if _, err := a.logOf(in.Input).AppendOp(ctx, in.PBC, in.OpID+"/fixed",
+				store.FactDefectFixed, "i3-pipeline", fix); err != nil {
+				return StepResult{}, err
+			}
+		}
+		return StepResult{OK: true, Step: in.Step, CommitNo: item.Version, Detail: "已可交付 · " + item.Version}, nil
 	}
 	if len(v.Commits) == 0 {
 		return StepResult{OK: false, Step: in.Step, Detail: "没有提交，无法交付"}, nil
@@ -122,10 +177,60 @@ func (a *Activities) Verified(ctx context.Context, in StepInput) (StepResult, er
 	if v.Test.Pass != v.Test.Total {
 		return StepResult{OK: false, Step: in.Step, Detail: fmt.Sprintf("测试未全过（%d/%d）", v.Test.Pass, v.Test.Total)}, nil
 	}
-	p := map[string]any{"id": in.ItemID, "version": head.No}
-	if _, err := a.logOf(in.Input).AppendOp(ctx, in.PBC, in.OpID+"/verified",
-		store.FactItemVerified, "i3-pipeline", p); err != nil {
+	if item := v.Items[in.ItemID]; item != nil && item.Repair != nil && v.Test.ItemID != item.ID {
+		return StepResult{OK: false, Step: in.Step, Detail: "当前提交缺少本修复项的测试结果"}, nil
+	}
+	// 已验证通过、写 verified 之前，把代码提交到项目绑定的仓库（#229）。
+	// 失败会返回错误让人处理；重放靠 project.repo.committed 的 OpID 去重。
+	if err := a.autoCommitRepo(ctx, in, v, head); err != nil {
 		return StepResult{}, err
+	}
+	p := map[string]any{"id": in.ItemID, "version": head.No}
+	item := v.Items[in.ItemID]
+	if in.SpecStart != nil {
+		prior := activeSpec(v, in)
+		if !specHeadMatches(v, in, prior) || v.CheckCommit != head.No || !specChecksMatch(prior, v.Checks) ||
+			v.Test.ItemID != in.ItemID || len(specMissingTests(prior, v.Test.Passed)) != 0 {
+			return StepResult{Step: in.Step, Detail: "当前规格提交缺少对应的测试或验收证据"}, nil
+		}
+		state := *prior
+		state.Stage, state.Commit, state.Revision = domain.SpecVerified, head.No, state.Revision+1
+		for i := range state.Trace {
+			state.Trace[i].Result = "通过"
+		}
+		if err := a.appendSpec(ctx, in, v.Seq, "verified", state,
+			store.PendingFact{Type: store.FactItemVerified, Payload: p}); err != nil {
+			return StepResult{}, err
+		}
+	} else {
+		// 规格场景已随提交绑定。其余交付继续在验证时定义清单（#70）。
+		if err := a.defineChecks(ctx, in, a.unitOf(ctx, in.Input), head.No); err != nil {
+			return StepResult{}, err
+		}
+		// 到发布闸了、等人打 tag：这一步以前只在旧流程里跑，五步收口后漏掉了，
+		// 账上没有这条事实，投影只能拿测试结果猜「等打 tag」（#161）。
+		// 它和验证完成同一次落账：分两次写时，两次各读一次事实流、各推一次 head，
+		// 重放（或并发的另一笔写入）会把后一次判成「快照变了」重做，
+		// 重做期间读者看到的永远是「已验证、没在等」那一半。
+		if _, err := a.logOf(in.Input).AppendOp(ctx, in.PBC, in.OpID+"/verified",
+			store.FactItemVerified, "i3-pipeline", p, store.AppendCondition{
+				AfterSeq: v.Seq,
+				Before:   []store.PendingFact{{Type: store.FactItemWaiting, Payload: map[string]any{"id": in.ItemID}}},
+			}); err != nil {
+			return StepResult{}, err
+		}
+	}
+	// 修复项验过：补一条「这个缺陷由这次提交修好」的关系事实（#137）。
+	//
+	// 独立成 defect.fixed、不改 commit.created 的旧形状：旧账本重放不变，轨迹也只有
+	// 见到这条事实才连「缺陷 → 修复提交」的边。OpID 幂等，Dapr 重放只落一次；
+	// 这里不再带 AfterSeq——上一条 verified 已经推进了 head，关系事实紧随其后单独追加。
+	if item != nil && item.Repair != nil {
+		fix := store.DefectFixed{ID: in.ItemID, Defect: item.Repair.Defect, Commit: head.No, By: "i3-pipeline", At: stamp()}
+		if _, err := a.logOf(in.Input).AppendOp(ctx, in.PBC, in.OpID+"/fixed",
+			store.FactDefectFixed, "i3-pipeline", fix); err != nil {
+			return StepResult{}, err
+		}
 	}
 	a.publish(ctx, TopicItemChanged, map[string]any{
 		"pbc": in.PBC, "item": in.ItemID, "kind": "verified",
@@ -139,8 +244,21 @@ func (a *Activities) Verified(ctx context.Context, in StepInput) (StepResult, er
 // 事实日志里必须留下谁在等什么。
 func (a *Activities) Blocked(ctx context.Context, in BlockInput) (StepResult, error) {
 	p := map[string]any{"id": in.ItemID, "reason": in.Reason, "by": in.By}
-	if _, err := a.logOf(in.Input).AppendOp(ctx, in.PBC, in.OpID,
-		store.FactItemBlocked, in.By, p); err != nil {
+	log := a.logOf(in.Input)
+	var cond []store.AppendCondition
+	if start := in.OrdinaryStart; start != nil {
+		facts, err := log.Load(ctx, in.PBC)
+		if err != nil {
+			return StepResult{}, err
+		}
+		if !store.HasOp(facts, start.OpID) {
+			// 试点先取得账本占位时，已排队的普通实例不能把它标为受阻。
+			return StepResult{Step: in.Step, Detail: in.Reason}, nil
+		}
+		cond = append(cond, store.AppendCondition{AfterSeq: len(facts)})
+	}
+	if _, err := log.AppendOp(ctx, in.PBC, in.OpID,
+		store.FactItemBlocked, in.By, p, cond...); err != nil {
 		return StepResult{}, err
 	}
 	a.publish(ctx, TopicItemChanged, map[string]any{
@@ -174,6 +292,24 @@ type BlockInput struct {
 	By     string `json:"by"`
 }
 
+// RecordRepairStart 共用幂等键：HTTP 请求失联时，第一个 activity 接着登记。
+func RecordRepairStart(ctx context.Context, log *store.Store, v *store.View, in Input) (bool, error) {
+	start := in.RepairStart
+	item := v.Items[in.ItemID]
+	if item == nil || v.RepairCheckPassed(item) {
+		return false, nil
+	}
+	_, err := log.AppendOp(ctx, in.PBC, start.OpID, store.FactItemRunStarted, start.By,
+		map[string]string{"id": in.ItemID}, store.AppendCondition{
+			AfterSeq: v.Seq,
+			Before: []store.PendingFact{{
+				Type:    store.FactItemAdmitted,
+				Payload: map[string]any{"id": in.ItemID, "waivers": start.Waivers, "by": start.By},
+			}},
+		})
+	return err == nil, err
+}
+
 // GenArtifacts 生成影响到的制品草稿：每个制品追加一条 artifact.drafted 事实。
 // 注意它不「返回状态」给 workflow 当账本，只是写事实。
 //
@@ -190,17 +326,70 @@ func (a *Activities) GenArtifacts(ctx context.Context, in StepInput) (StepResult
 	if err != nil {
 		return StepResult{}, err
 	}
+	if in.SpecStart != nil {
+		return a.generateSpecArtifacts(ctx, in, v, facts)
+	}
+	if start := in.OrdinaryStart; start != nil {
+		claimed, err := RecordOrdinaryStart(ctx, log, v, in.Input)
+		if errors.Is(err, ErrOrdinaryStartConflict) || errors.Is(err, store.ErrSnapshotChanged) {
+			return StepResult{Step: in.Step, Detail: "普通交付没有取得当前账本的启动凭据"}, nil
+		}
+		if err != nil {
+			return StepResult{}, err
+		}
+		if !claimed {
+			return StepResult{Step: in.Step, Detail: "普通交付没有取得当前账本的启动凭据"}, nil
+		}
+		facts, err = log.Load(ctx, pbc)
+		if err != nil {
+			return StepResult{}, err
+		}
+		v, err = store.Project(pbc, facts)
+		if err != nil {
+			return StepResult{}, err
+		}
+		item := v.Items[in.ItemID]
+		if item == nil || item.Run != "running" || CheckOrdinarySpecRun(v, item) != nil {
+			return StepResult{Step: in.Step, Detail: "普通交付的启动凭据已失效"}, nil
+		}
+	} else if start := in.RepairStart; start != nil && !store.HasOp(facts, start.OpID) {
+		ok, err := RecordRepairStart(ctx, log, v, in.Input)
+		if err != nil {
+			return StepResult{}, err
+		}
+		if !ok {
+			return StepResult{OK: false, Step: in.Step, Detail: "关联验收已通过或修复项已不可用"}, nil
+		}
+		// 追加后重读，后续制品仍得基于实际落账游标生成。
+		facts, err = log.Load(ctx, pbc)
+		if err != nil {
+			return StepResult{}, err
+		}
+		v, err = store.Project(pbc, facts)
+		if err != nil {
+			return StepResult{}, err
+		}
+	}
 	latest := func(t domain.Artifact) string { return domain.Latest(v.Versions, t) }
 	have := map[domain.Artifact]bool{}
 	for _, t := range domain.Order {
 		have[t] = latest(t) != ""
 	}
-	unit := a.unitOf(ctx, in.Input)
+	input := generationInput(a.unitOf(ctx, in.Input), in.Input, v.Items[in.ItemID])
 
 	n := 0
+	seq := v.Seq
 	for _, t := range Complete(Affected(in.Type), have) {
-		cur := latest(t)
-		nv, err := domain.NextVersion(cur)
+		op := fmt.Sprintf("%s/artifact/%s", in.OpID, t)
+		if store.HasOp(facts, op) {
+			n++
+			continue
+		}
+		cur, _ := domain.LatestVersion(v.Versions, t)
+		if keepManualContent(cur) || hasUploadedPrototype(cur) {
+			continue
+		}
+		nv, err := domain.NextVersion(cur.V)
 		if err != nil {
 			return StepResult{}, err
 		}
@@ -217,51 +406,99 @@ func (a *Activities) GenArtifacts(ctx context.Context, in StepInput) (StepResult
 		// 内容：文档给 markdown，代码给文件。
 		if a.D.Exec != nil {
 			if t == domain.Code {
-				files, err := a.D.Exec.Code(ctx, unit, in.Title, in.Type)
+				files, err := a.D.Exec.Code(ctx, input)
 				if err != nil {
 					return StepResult{}, fmt.Errorf("生成代码制品失败：%w", err)
 				}
 				ver.Files = files
 			} else {
-				md, err := a.D.Exec.Doc(ctx, unit, in.Title, in.Type, t)
+				md, err := a.D.Exec.Doc(ctx, input, t)
 				if err != nil {
 					return StepResult{}, fmt.Errorf("生成 %s 失败：%w", t, err)
 				}
 				ver.MD = md
 			}
 		}
-		op := fmt.Sprintf("%s/artifact/%s", in.OpID, t)
-		if _, err := log.AppendOp(ctx, pbc, op, store.FactArtifactDrafted, workerFor(t), ver); err != nil {
+		// 如果人工在生成期间落了草稿，让 activity 重新读账本后再判断。
+		fact, err := log.AppendOp(ctx, pbc, op, store.FactArtifactDrafted, workerFor(t), ver,
+			store.AppendCondition{AfterSeq: seq})
+		if err != nil {
 			return StepResult{}, err
 		}
+		if fact.Seq != seq+1 {
+			return StepResult{}, store.ErrSnapshotChanged
+		}
+		seq = fact.Seq
 		n++
 	}
 	return a.done(ctx, in, StepResult{OK: true, Step: in.Step, Detail: fmt.Sprintf("%d 个制品草稿", n)})
 }
 
-// unitOf 读这个工作项所属交付单元的登记信息。
+func generationInput(unit UnitInfo, in Input, item *store.Item) GenerationInput {
+	input := GenerationInput{Unit: unit, Title: in.Title, Change: in.Type}
+	if item != nil {
+		input.Accept = item.Accept
+	}
+	return input
+}
+
+// 人工方案由负责角色编辑。流水线收敛时只重接这些制品的引用。
+func manualPlan(v domain.Version) bool {
+	return v.Source == domain.SourceManual && (v.T == domain.PRD || v.T == domain.AD || v.T == domain.AT)
+}
+
+// 人工代码提交后仍由人维护，生成器只更新引用，避免脚手架覆盖已有实现。
+func keepManualContent(v domain.Version) bool {
+	return manualPlan(v) || (v.Source == domain.SourceManual && (v.St == domain.StDraft || v.T == domain.Code))
+}
+
+// 上传内容由常规交付保留，规格流程仍按已批准的规格生成。
+func hasUploadedPrototype(v domain.Version) bool {
+	return v.T == domain.Proto && v.PrototypeImportSeq > 0
+}
+
+// unitOf 给既有调用保留旧实例的 PBC 默认值。
+func (a *Activities) unitOf(ctx context.Context, in Input) UnitInfo {
+	u, _ := a.loadUnit(ctx, in)
+	return u
+}
+
+// loadUnit 优先用工作流快照，旧实例从工作项所属账本读取登记。
 //
 // 它从「工作项该去的那本账」里读：同一个交付单元在不同账本里是不同东西
 // （名字、构成、Agent 关联都可能不同）。
-func (a *Activities) unitOf(ctx context.Context, in Input) UnitInfo {
+func (a *Activities) loadUnit(ctx context.Context, in Input) (UnitInfo, error) {
+	if in.Unit != nil {
+		return *in.Unit, nil
+	}
 	u := UnitInfo{ID: in.PBC, Name: in.PBC, Kind: string(domain.KindPBC)}
-	facts, err := a.logOf(in).Load(ctx, "units")
+	// 单元登记落在主账本上（见 store.RegistryFacts）：隔离实例里拿本账前缀去读
+	// 只能读到种子与 BRD，登记就算查不到。
+	reg := a.logOf(in)
+	if reg.Prefix() != "" {
+		reg = reg.Shared()
+	}
+	facts, err := reg.Load(ctx, "units")
 	if err != nil {
-		return u
+		return u, err
 	}
 	uv, err := store.ProjectUnits(facts)
 	if err != nil {
-		return u
+		return u, err
 	}
+	// 已经发起的工作流继续使用原单元定义；作废只撤销面向新请求的登记。
+	unit := uv.Removed[in.PBC]
 	for _, x := range uv.Units {
 		if x.ID == in.PBC {
-			u.Name = x.Name
-			u.Kind = x.Kind
-			u.AgentID = x.AgentID
+			unit = x
 			break
 		}
 	}
-	return u
+	if unit.ID != "" {
+		u.Name, u.Kind, u.AgentID, u.Profile = unit.Name, unit.Kind, unit.AgentID, unit.Profile
+		u.Proj = unit.Proj
+	}
+	return u, nil
 }
 
 // agentOf 从 agents 日志取一个数字员工的定义（发布闸要看它的评测与 digest）。
@@ -294,11 +531,24 @@ func (a *Activities) Converge(ctx context.Context, in StepInput) (StepResult, er
 		if err != nil {
 			return StepResult{}, err
 		}
+		if in.SpecStart != nil {
+			state := activeSpec(v, in)
+			if state == nil || !specBaseMatches(v, state) || !maps.Equal(state.Tree, specWorkingTree(v, state)) ||
+				(!isRepairPatch(state) && len(domain.Stale(v.Versions)) > 0) {
+				return StepResult{Step: in.Step, Detail: "规格制品生成后工作区发生变化，请检查并重开"}, nil
+			}
+			return a.done(ctx, in, StepResult{OK: true, Step: in.Step, Detail: "规格制品的引用已收敛"})
+		}
+		if v.HasUnconfirmedRepairDraft() {
+			return StepResult{Step: in.Step, Detail: "待确认的修复代码草稿须从修复工作项交付"}, nil
+		}
+		input := generationInput(unit, in.Input, v.Items[in.ItemID])
 		stale := domain.Stale(v.Versions)
 		if len(stale) == 0 {
 			return a.done(ctx, in, StepResult{OK: true, Step: in.Step, Detail: "工作区已收敛"})
 		}
 		latest := func(t domain.Artifact) string { return domain.Latest(v.Versions, t) }
+		seq := v.Seq
 		for _, s := range stale {
 			nv, err := domain.NextVersion(s.V)
 			if err != nil {
@@ -311,28 +561,89 @@ func (a *Activities) Converge(ctx context.Context, in StepInput) (StepResult, er
 			}
 			// 重算也要带真内容：否则重算出来的制品是空壳，
 			// 收敛之后的工作区反而比收敛前更假。
-			if a.D.Exec != nil {
+			if prev, _ := domain.LatestVersion(v.Versions, s.T); keepManualContent(prev) || hasUploadedPrototype(prev) || len(s.On) == 0 ||
+				keepSpecContent(v, in.Type, prev) {
+				ver.MD, ver.Files, ver.By, ver.Source = prev.MD, prev.Files, prev.By, prev.Source
+				ver.PrototypeImportSeq = prev.PrototypeImportSeq
+				ver.Note = "保留人工制品内容，按上游最新版本更新引用"
+			} else if a.D.Exec != nil {
 				if s.T == domain.Code {
-					files, err := a.D.Exec.Code(ctx, unit, in.Title, in.Type)
+					files, err := a.D.Exec.Code(ctx, input)
 					if err != nil {
 						return StepResult{}, fmt.Errorf("重算代码制品失败：%w", err)
 					}
 					ver.Files = files
 				} else {
-					md, err := a.D.Exec.Doc(ctx, unit, in.Title, in.Type, s.T)
+					md, err := a.D.Exec.Doc(ctx, input, s.T)
 					if err != nil {
 						return StepResult{}, fmt.Errorf("重算 %s 失败：%w", s.T, err)
 					}
 					ver.MD = md
 				}
 			}
-			op := fmt.Sprintf("%s/recalc/%d/%s", in.OpID, round, s.T)
-			if _, err := a.logOf(in.Input).AppendOp(ctx, pbc, op, store.FactArtifactDrafted, workerFor(s.T), ver); err != nil {
+			op := fmt.Sprintf("%s/recalc/%s/%s", in.OpID, s.T, s.V)
+			fact, err := a.logOf(in.Input).AppendOp(ctx, pbc, op, store.FactArtifactDrafted, workerFor(s.T), ver,
+				store.AppendCondition{AfterSeq: seq})
+			if errors.Is(err, store.ErrSnapshotChanged) || (err == nil && fact.Seq != seq+1) {
+				break
+			}
+			if err != nil {
 				return StepResult{}, err
 			}
+			seq = fact.Seq
 		}
 	}
 	return StepResult{OK: false, Step: in.Step, Detail: "8 轮后仍有制品过期，依赖配置可能有环"}, nil
+}
+
+// defineChecks 把这一版 AT 里的 AC 落成待验清单，绑定到 HEAD。
+//
+// 落点选在「五步跑完」而不是生成/提交：只有到这里 HEAD 才是这一轮最终的那一版，
+// 清单绑错了提交，tag 闸就会一直说「清单是旧提交的」。
+//
+// 清单是跟着提交走的资产：整份重写、带提交号，投影按整份替换（见 store.Project）。
+// 同一个提交上重跑（Dapr 重放、再次经过）不重写——重写会把已经验过的条目打回 todo；
+// 换了提交则整份重来，上一次的「验过了」不能顺延到新版本上。
+func (a *Activities) defineChecks(ctx context.Context, in StepInput, unit UnitInfo, head string) error {
+	if a.D.Exec == nil {
+		return nil
+	}
+	facts, err := a.logOf(in.Input).Load(ctx, in.PBC)
+	if err != nil {
+		return err
+	}
+	v, err := store.Project(in.PBC, facts)
+	if err != nil {
+		return err
+	}
+	if v.CheckCommit == head && len(v.Checks) > 0 {
+		// 有提交绑定的验收标准时，生成器不能按下一条工作项重写它。
+		return nil
+	}
+	items := a.D.Exec.Acceptances(ctx, unit, in.Title, in.Type)
+	if len(items) == 0 {
+		return nil
+	}
+	if len(v.Checks) == len(items) {
+		same := true
+		for i := range items {
+			same = same && v.Checks[i].ID == items[i].ID && v.Checks[i].Commit == head
+		}
+		if same {
+			return nil
+		}
+	}
+	for i := range items {
+		items[i].Commit = head
+	}
+	if _, err := a.logOf(in.Input).AppendOp(ctx, in.PBC, in.OpID+"/checks",
+		store.FactCheckDefined, "x-qa", map[string]any{"commit": head, "items": items}); err != nil {
+		return err
+	}
+	a.publish(ctx, TopicItemChanged, map[string]any{
+		"pbc": in.PBC, "item": in.ItemID, "kind": "checks", "commit": head, "total": len(items),
+	})
+	return nil
 }
 
 // Commit 原子提交整棵树。草稿或过期则拒绝——这道判定在 domain 里。
@@ -346,18 +657,38 @@ func (a *Activities) Commit(ctx context.Context, in StepInput) (StepResult, erro
 	if err != nil {
 		return StepResult{}, err
 	}
-	if len(domain.Stale(v.Versions)) > 0 {
+	var spec *domain.SpecDelivery
+	if in.SpecStart != nil {
+		spec = activeSpec(v, in)
+		if store.HasOp(facts, in.OpID+"/commit") && specHeadMatches(v, in, spec) {
+			no := v.Commits[0].No
+			return a.done(ctx, in, StepResult{OK: true, Step: in.Step, CommitNo: no, Detail: "已提交 " + no})
+		}
+		if spec == nil || !specBaseMatches(v, spec) || !maps.Equal(spec.Tree, specWorkingTree(v, spec)) {
+			return StepResult{Step: in.Step, Detail: "规格批准后的代码基线或制品发生变化"}, nil
+		}
+	} else if v.HasUnconfirmedRepairDraft() {
+		return StepResult{Step: in.Step, Detail: "待确认的修复代码草稿须从修复工作项交付"}, nil
+	}
+	if !isRepairPatch(spec) && len(domain.Stale(v.Versions)) > 0 {
 		return StepResult{OK: false, Step: in.Step, Detail: "存在过期制品，不能提交"}, nil
 	}
 	drafts := domain.Drafts(v.Versions)
+	if isRepairPatch(spec) {
+		code, _ := domain.LatestVersion(v.Versions, domain.Code)
+		if code.St != domain.StDraft {
+			return StepResult{Step: in.Step, Detail: "本轮没有可提交的代码补丁"}, nil
+		}
+		drafts = []domain.Version{code}
+	}
 	if len(drafts) == 0 {
+		if spec != nil {
+			return StepResult{Step: in.Step, Detail: "本轮没有可提交的规格草稿"}, nil
+		}
 		return a.done(ctx, in, StepResult{OK: true, Step: in.Step, Detail: "工作区无变更，沿用 HEAD"})
 	}
 
-	tree := domain.Tree{}
-	for _, t := range domain.Order {
-		tree[t] = domain.Latest(v.Versions, t)
-	}
+	tree := specWorkingTree(v, spec)
 	no := nextCommitNo(v.Commits)
 	// 提交前用 domain 的闸校验「引用闭合」，不闭合直接拒绝。
 	// 视觉比对没接：传 nil（这条判不了），这里也只看 gates[0]。
@@ -372,11 +703,72 @@ func (a *Activities) Commit(ctx context.Context, in StepInput) (StepResult, erro
 		Type:    in.Type,
 		TreeSHA: domain.TreeSHA(tree),
 	}
+	if spec != nil {
+		c.Execution = spec.Execution
+	} else if len(v.Commits) != 0 {
+		c.Execution = v.Commits[0].Execution
+	}
+	c.Isolated = c.Execution == nil && (usesDSH(spec) || v.RequiresIsolatedGo())
+	payload := store.CommitCreated{Commit: c}
+	if spec != nil {
+		payload.Spec = &store.SpecCommit{ItemID: in.ItemID, Round: spec.Round, Revision: spec.ApprovedRevision,
+			BaseCommit: spec.BaseCommit, CodeChange: spec.CodeChange, Coding: spec.Coding}
+		if spec.Architecture == domain.GoLayeredV1 {
+			payload.Spec.Architecture = spec.Architecture
+			check := domain.CheckGoStructure(codeFiles(v, c))
+			payload.Spec.Structure = &check
+		}
+		payload.Checks = specChecks(spec.Spec)
+		if spec.CodeChange != nil && spec.CodeChange.Mode == domain.CodeRepair {
+			if !v.RepairFailureCurrent(v.Items[in.ItemID]) || v.CheckCommit != spec.BaseCommit || len(v.Checks) == 0 {
+				return StepResult{Step: in.Step, Detail: "原验收判定或清单已变化，不能提交修复"}, nil
+			}
+			payload.Checks = append([]domain.Check(nil), v.Checks...)
+			for i := range payload.Checks {
+				payload.Checks[i].Commit, payload.Checks[i].ST, payload.Checks[i].RetestItem = "", domain.CheckTodo, ""
+			}
+		}
+	} else if domain.ParseKind(a.unitOf(ctx, in.Input).Kind) != domain.KindAgent {
+		at, _ := domain.Find(v.Versions, domain.AT, tree[domain.AT])
+		if manualPlan(at) {
+			payload.Checks = domain.ChecksFromAT(at.MD)
+		} else if sameCommittedSpecAcceptance(v, at) {
+			payload.Checks = append([]domain.Check(nil), v.Checks...)
+			for i := range payload.Checks {
+				c := &payload.Checks[i]
+				c.Commit, c.ST, c.RetestItem = "", domain.CheckTodo, ""
+			}
+		} else if item := v.Items[in.ItemID]; item != nil {
+			payload.Checks = legacyRepairChecks(v, item.Repair)
+		}
+	}
 	if _, err := a.logOf(in.Input).AppendOp(ctx, pbc, in.OpID+"/commit",
-		store.FactCommitCreated, "i3-pipeline", c); err != nil {
+		store.FactCommitCreated, "i3-pipeline", payload, store.AppendCondition{AfterSeq: v.Seq}); err != nil {
 		return StepResult{}, err
 	}
 	return a.done(ctx, in, StepResult{OK: true, Step: in.Step, CommitNo: no, Detail: "已提交 " + no})
+}
+
+// 历史清单已由事实定义。后续修复只沿用当前提交的同一份清单，
+// 每次生成新提交时都要重新判定。
+func legacyRepairChecks(v *store.View, repair *store.RepairRef) []domain.Check {
+	if repair == nil || repair.Commit == "" || len(v.Commits) == 0 || v.Commits[0].No != v.CheckCommit {
+		return nil
+	}
+	oldAT, _ := domain.Find(v.Versions, domain.AT, v.Commits[0].Tree[domain.AT])
+	if manualPlan(oldAT) {
+		return nil // 人工 AT 应由当前版本提供清单。
+	}
+	for _, check := range v.Checks {
+		if check.ID == repair.Check {
+			checks := append([]domain.Check(nil), v.Checks...)
+			for i := range checks {
+				checks[i].ST, checks[i].RetestItem = domain.CheckTodo, ""
+			}
+			return checks
+		}
+	}
+	return nil
 }
 
 // Test 跑测试。
@@ -397,6 +789,13 @@ func (a *Activities) Test(ctx context.Context, in StepInput) (StepResult, error)
 		return StepResult{OK: false, Step: in.Step, Detail: "没有可测的提交"}, nil
 	}
 	head := v.Commits[0]
+	var spec *domain.SpecDelivery
+	if in.SpecStart != nil {
+		spec = activeSpec(v, in)
+		if !specHeadMatches(v, in, spec) || a.D.Exec == nil {
+			return StepResult{Step: in.Step, Detail: "无法测试本轮规格对应的提交"}, nil
+		}
+	}
 	files := codeFiles(v, head)
 	if len(files) == 0 {
 		return StepResult{OK: false, Step: in.Step, Detail: "提交里没有代码制品，无法测试"}, nil
@@ -408,11 +807,33 @@ func (a *Activities) Test(ctx context.Context, in StepInput) (StepResult, error)
 		return a.done(ctx, in, StepResult{OK: true, Step: in.Step, Pass: unit + ui, Total: unit + ui,
 			Detail: fmt.Sprintf("单元 %d + UI 还原 %d 全过（未接执行侧）", unit, ui)})
 	}
-	res, err := a.D.Exec.Test(ctx, in.PBC, head.No, files)
+	unit, err := a.loadUnit(ctx, in.Input)
 	if err != nil {
-		// 测试没过：如实失败，并把失败条目带出去。
+		return StepResult{}, fmt.Errorf("读取交付单元登记：%w", err)
+	}
+	var res TestOut
+	isolated := head.Isolated || usesDSH(spec) || (head.Execution == nil && v.RequiresIsolatedGo())
+	if isolated {
+		if a.D.Coding == nil {
+			return StepResult{Step: in.Step, Detail: "本轮的 DSH 隔离执行器未配置"}, nil
+		}
+		res, err = a.D.Coding.Test(ctx, files)
+	} else {
+		res, err = a.D.Exec.Test(ctx, in.PBC, head.No, domain.ParseKind(unit.Kind), files, head.Execution)
+	}
+	if err != nil {
+		// 缺少执行条件时没有失败用例，仍需把实际阻断原因传给工作流。
+		detail := strings.Join(res.Failures, "、")
+		if detail == "" {
+			detail = err.Error()
+		}
 		return StepResult{OK: false, Step: in.Step, Pass: res.Pass, Total: res.Total,
-			Detail: "测试未通过：" + strings.Join(res.Failures, "、")}, nil
+			Detail: "测试未通过：" + detail}, nil
+	}
+	if spec != nil {
+		if missing := specMissingTests(spec, res.Passed); len(missing) != 0 {
+			return StepResult{Step: in.Step, Detail: "缺少规格用例通过证据：" + strings.Join(missing, "、")}, nil
+		}
 	}
 	// 测试结论进账本：谁在什么版本上跑了什么，事后可查。
 	// 带上工作项号，这条事实才会出现在「这条工作项的账本事实」里。
@@ -420,29 +841,45 @@ func (a *Activities) Test(ctx context.Context, in StepInput) (StepResult, error)
 		"id": in.ItemID, "commit": head.No, "pass": res.Pass, "total": res.Total,
 		"failures": res.Failures, "by": "x-qa",
 	}
-	if _, err := a.logOf(in.Input).AppendOp(ctx, in.PBC, in.OpID+"/test", store.FactTestRun, "x-qa", p); err != nil {
+	if head.Execution != nil {
+		p["execution"] = head.Execution
+	}
+	if isolated {
+		p["sandbox"] = res.Sandbox
+	}
+	if res.Scope != "" {
+		p["scope"] = res.Scope
+	}
+	var cond []store.AppendCondition
+	// 文档收尾也要核对保留下来的业务场景，验证页使用新 HEAD 的测试证据。
+	_, hasSpecBase := v.SpecBase(head.No)
+	if spec != nil || hasSpecBase {
+		p["passed"] = res.Passed
+	}
+	if spec != nil {
+		cond = append(cond, store.AppendCondition{AfterSeq: v.Seq})
+	}
+	if _, err := a.logOf(in.Input).AppendOp(ctx, in.PBC, in.OpID+"/test", store.FactTestRun, "x-qa", p, cond...); err != nil {
 		return StepResult{}, err
 	}
 	a.publish(ctx, TopicItemChanged, map[string]any{
 		"pbc": in.PBC, "item": in.ItemID, "kind": "test",
-		"pass": res.Pass, "total": res.Total,
+		"pass": res.Pass, "total": res.Total, "scope": res.Scope,
 	})
-	return a.done(ctx, in, StepResult{OK: true, Step: in.Step, Pass: res.Pass, Total: res.Total,
-		Detail: fmt.Sprintf("%d/%d 通过", res.Pass, res.Total)})
+	detail := fmt.Sprintf("%d/%d 通过", res.Pass, res.Total)
+	if res.Scope == domain.TestScopeScaffold {
+		detail += " · 脚手架检查，业务未验证"
+	}
+	return a.done(ctx, in, StepResult{OK: true, Step: in.Step, Pass: res.Pass, Total: res.Total, Detail: detail})
 }
 
 // codeFiles 取一个提交里代码制品的文件。
 func codeFiles(v *store.View, c domain.Commit) map[string]string {
-	ver := c.Tree[domain.Code]
-	if ver == "" {
+	if c.Tree[domain.Code] == "" {
 		return nil
 	}
-	for _, x := range v.Versions[domain.Code] {
-		if x.V == ver {
-			return x.Files
-		}
-	}
-	return nil
+	code, _ := domain.Find(v.Versions, domain.Code, c.Tree[domain.Code])
+	return code.Files
 }
 
 // Build 构建产物，产出 digest 并写回提交（事实 build.succeeded）。
@@ -462,6 +899,15 @@ func (a *Activities) Build(ctx context.Context, in StepInput) (StepResult, error
 		return StepResult{OK: false, Step: in.Step, Detail: "没有可构建的提交"}, nil
 	}
 	head := v.Commits[0]
+	var cond []store.AppendCondition
+	var spec *domain.SpecDelivery
+	if in.SpecStart != nil {
+		spec = activeSpec(v, in)
+		if !specHeadMatches(v, in, spec) || v.Test == nil || v.Test.Commit != head.No || v.Test.ItemID != in.ItemID {
+			return StepResult{Step: in.Step, Detail: "无法构建缺少本轮测试证据的提交"}, nil
+		}
+		cond = append(cond, store.AppendCondition{AfterSeq: v.Seq})
+	}
 	files := codeFiles(v, head)
 	if len(files) == 0 {
 		return StepResult{OK: false, Step: in.Step, Detail: "提交里没有代码制品，无法构建"}, nil
@@ -474,14 +920,33 @@ func (a *Activities) Build(ctx context.Context, in StepInput) (StepResult, error
 		// 看着像镜像摘要，其实什么字节都没编译过。
 		return StepResult{OK: false, Step: in.Step, Detail: "没有执行侧，无法构建（不接受假的 digest）"}, nil
 	}
-	out, err := a.D.Exec.Build(ctx, in.PBC, head.No, files)
+	unit, err := a.loadUnit(ctx, in.Input)
+	if err != nil {
+		return StepResult{}, fmt.Errorf("读取交付单元登记：%w", err)
+	}
+	var out BuildOut
+	isolated := head.Isolated || usesDSH(spec) || (head.Execution == nil && v.RequiresIsolatedGo())
+	if isolated {
+		if a.D.Coding == nil {
+			return StepResult{Step: in.Step, Detail: "本轮的 DSH 隔离执行器未配置"}, nil
+		}
+		out, err = a.D.Coding.Build(ctx, files)
+	} else {
+		out, err = a.D.Exec.Build(ctx, in.PBC, head.No, domain.ParseKind(unit.Kind), files, head.Execution)
+	}
 	if err != nil {
 		return StepResult{OK: false, Step: in.Step, Detail: "构建失败：" + err.Error()}, nil
 	}
 	digest, binary, detail = out.Digest, out.Binary, out.Detail
 	p := map[string]any{"id": in.ItemID, "commit": head.No, "digest": digest, "treeSha": head.TreeSHA, "binary": binary}
+	if isolated {
+		p["sandbox"], p["isolated"] = out.Sandbox, true
+	}
+	if head.Execution != nil {
+		p["execution"] = head.Execution
+	}
 	if _, err := a.logOf(in.Input).AppendOp(ctx, in.PBC, in.OpID+"/image",
-		store.FactBuildSucceeded, "x-ops", p); err != nil {
+		store.FactBuildSucceeded, "x-ops", p, cond...); err != nil {
 		return StepResult{}, err
 	}
 	a.publish(ctx, TopicItemChanged, map[string]any{
@@ -512,15 +977,18 @@ func (a *Activities) Deploy(ctx context.Context, in StepInput) (StepResult, erro
 		return StepResult{OK: false, Step: in.Step, Detail: "镜像未构建"}, nil
 	}
 	binary := v.Binaries[head.No]
+	if head.Isolated {
+		return StepResult{Step: in.Step, Detail: "此制品需要独立应用运行环境"}, nil
+	}
 	if a.D.Exec != nil {
-		out, err := a.D.Exec.Deploy(ctx, in.PBC, in.Env, head.No, head.Digest, binary)
+		out, err := a.D.Exec.Deploy(ctx, in.PBC, in.Env, head.No, head.Digest, binary, head.Execution)
 		if err != nil {
 			return StepResult{OK: false, Step: in.Step, Detail: "部署失败：" + err.Error()}, nil
 		}
 		if out.Skipped {
 			return a.done(ctx, in, StepResult{OK: true, Step: in.Step, Detail: out.Detail})
 		}
-		d := store.Deploy{ID: in.ItemID, Tag: "", Commit: head.No, URL: out.URL, At: stamp(), By: "x-ops", Status: "success"}
+		d := store.Deploy{ID: in.ItemID, Tag: "", Commit: head.No, URL: out.URL, Env: in.Env, At: stamp(), By: "x-ops", Status: "success", RuntimeID: out.RuntimeID}
 		if _, err := a.logOf(in.Input).AppendOp(ctx, in.PBC, in.OpID+"/deploy",
 			store.FactDeploySucceeded, "x-ops", d); err != nil {
 			return StepResult{}, err
@@ -542,15 +1010,30 @@ func (a *Activities) Deploy(ctx context.Context, in StepInput) (StepResult, erro
 	return a.done(ctx, in, StepResult{OK: true, Step: in.Step, URL: u, Detail: "已部署 " + in.Env})
 }
 
-// Publish 打 tag 并标记发布。这是唯一的人工闸的落地点：
-// workflow 只有在收到 publish 事件后才会走到这里。
-//
-// 这里重新校验四闸，因为从「人看到卡片」到「人点发布」之间可能隔了三天，
-// 期间上游可能又变了。前端显示的通过与否不算数。
+// Publish 为升级前的工作流保留，恢复后写入前要核对当时可见的交付证据。
 func (a *Activities) Publish(ctx context.Context, in StepInput) (StepResult, error) {
-	facts, err := a.logOf(in.Input).Load(ctx, in.PBC)
+	log := a.logOf(in.Input)
+	facts, err := log.Load(ctx, in.PBC)
 	if err != nil {
 		return StepResult{}, err
+	}
+	for _, f := range facts {
+		if f.OpID != in.OpID+"/tag" || f.Type != store.FactTagCreated {
+			continue
+		}
+		// 已打 tag 的重试继续写发布事实，后续草稿不应改变该次交付的身份。
+		var saved struct {
+			Tag    string `json:"tag"`
+			Commit string `json:"commit"`
+		}
+		if err := json.Unmarshal(f.Payload, &saved); err != nil {
+			return StepResult{}, err
+		}
+		snapshot, err := store.ProjectAsOf(in.PBC, facts, f.Seq)
+		if err != nil {
+			return StepResult{}, err
+		}
+		return a.finishPublish(ctx, in, snapshot, saved.Tag, saved.Commit)
 	}
 	v, err := store.Project(in.PBC, facts)
 	if err != nil {
@@ -560,6 +1043,9 @@ func (a *Activities) Publish(ctx context.Context, in StepInput) (StepResult, err
 		return StepResult{OK: false, Step: in.Step, Detail: "没有可发布的提交"}, nil
 	}
 	head := v.Commits[0]
+	if head.Tag != "" {
+		return StepResult{OK: false, Step: in.Step, Detail: "当前提交已打 tag " + head.Tag}, nil
+	}
 
 	// 视觉比对未接入：传 nil。这条闸会说「判不了」，而不是「无差异」。
 	pbcGates := domain.CheckCommit(head, v.Versions, nil)
@@ -568,7 +1054,8 @@ func (a *Activities) Publish(ctx context.Context, in StepInput) (StepResult, err
 	// 结果是 Agent / 组合单元只要制品齐了就能发，它自己的评测与服务验收根本没参与。
 	gates := pbcGates
 	unit := a.unitOf(ctx, in.Input)
-	switch domain.ParseKind(unit.Kind) {
+	kind := domain.ParseKind(unit.Kind)
+	switch kind {
 	case domain.KindAgent:
 		gates = domain.AgentGates(a.agentOf(ctx, in.Input, unit.AgentID))
 	case domain.KindHybrid:
@@ -588,16 +1075,52 @@ func (a *Activities) Publish(ctx context.Context, in StepInput) (StepResult, err
 		}
 		return StepResult{OK: false, Step: in.Step, Detail: "发布闸未过：" + bad}, nil
 	}
+	if kind != domain.KindAgent && (len(v.Checks) == 0 || v.CheckCommit != head.No) {
+		return StepResult{OK: false, Step: in.Step, Detail: "当前提交缺少人工验收清单"}, nil
+	}
+	if kind != domain.KindAgent && (v.Test == nil || v.Test.Commit != head.No || v.Test.Pass != v.Test.Total) {
+		return StepResult{OK: false, Step: in.Step, Detail: "当前提交缺少通过的机器测试"}, nil
+	}
 
 	tag := domain.NextTag(v.Tags)
-	p := map[string]any{"tag": tag, "commit": head.No, "treeSha": head.TreeSHA}
-	if _, err := a.logOf(in.Input).AppendOp(ctx, in.PBC, in.OpID+"/tag",
-		store.FactTagCreated, "SA", p); err != nil {
+	// 与 BFF 的打 tag 同一条规矩：先定格「凭什么是这组闸」，再落 tag。
+	ev := store.GateEvaluation{Tag: tag, Commit: head.No, Gates: gates, By: "SA"}
+	if v.Test != nil {
+		t := *v.Test
+		ev.Test = &t
+	}
+	for _, c := range v.Checks {
+		ev.Checks.Total++
+		switch c.ST {
+		case domain.CheckPass:
+			ev.Checks.Pass++
+		case domain.CheckFail:
+			ev.Checks.Fail++
+		default:
+			ev.Checks.Todo++
+		}
+	}
+	if ev.Checks.Pass != ev.Checks.Total {
+		return StepResult{OK: false, Step: in.Step, Detail: "人工验收未全过"}, nil
+	}
+	p := map[string]any{"tag": tag, "commit": head.No, "treeSha": head.TreeSHA, "digest": head.Digest}
+	saved, err := log.AppendOp(ctx, in.PBC, in.OpID+"/tag", store.FactTagCreated, "SA", p, store.AppendCondition{
+		AfterSeq: v.Seq,
+		Before:   []store.PendingFact{{Type: store.FactGateEvaluated, Payload: ev}},
+	})
+	if err != nil {
 		return StepResult{}, err
 	}
+	if saved.Seq != v.Seq+2 {
+		return StepResult{}, store.ErrSnapshotChanged
+	}
+	return a.finishPublish(ctx, in, v, tag, head.No)
+}
+
+func (a *Activities) finishPublish(ctx context.Context, in StepInput, v *store.View, tag, commit string) (StepResult, error) {
 	// 发布事实与打 tag 分开记：tag 可回滚，published 不可。
 	pub := map[string]any{
-		"id": in.ItemID, "version": head.No, "tag": tag, "url": deployURL(v),
+		"id": in.ItemID, "version": commit, "tag": tag, "url": deployURL(v),
 	}
 	if _, err := a.logOf(in.Input).AppendOp(ctx, in.PBC, in.OpID+"/published",
 		store.FactItemPublished, "SA", pub); err != nil {
@@ -605,9 +1128,9 @@ func (a *Activities) Publish(ctx context.Context, in StepInput) (StepResult, err
 	}
 	if a.D.Pub != nil {
 		_ = a.D.Pub.Publish(ctx, TopicTagCreated,
-			map[string]any{"pbc": in.PBC, "tag": tag, "commit": head.No})
+			map[string]any{"pbc": in.PBC, "tag": tag, "commit": commit})
 	}
-	return a.done(ctx, in, StepResult{OK: true, Step: in.Step, Tag: tag, CommitNo: head.No, Detail: "已打 tag " + tag})
+	return a.done(ctx, in, StepResult{OK: true, Step: in.Step, Tag: tag, CommitNo: commit, Detail: "已打 tag " + tag})
 }
 
 // ---------- 纯辅助 ----------

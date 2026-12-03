@@ -19,6 +19,8 @@ const mode = ref('full');
 const filter = ref('all');
 const preview = ref(false);
 const busy = ref(false);
+const sitEntryErrors = ref({});
+const openingEntries = new Set();
 const can = (a) => (S.acts || []).includes(a);
 
 function kindText(k) {
@@ -62,7 +64,34 @@ const selected = computed(() => units.value.filter((u) => sel.value[u.id]));
 const selectedReady = computed(() => selected.value.filter((u) => u.ready).length);
 const blocked = computed(() => selected.value.filter((u) => !u.ready));
 const unselected = computed(() => units.value.filter((u) => !sel.value[u.id]));
-const canRelease = computed(() => selected.value.length > 0 && blocked.value.length === 0);
+const gitLabSelection = computed(() => env.value === 'SIT' && selected.value.some((u) => u.sitBackend === 'gitlab'));
+const remoteMixed = computed(() => gitLabSelection.value && selected.value.length > 1);
+const canRelease = computed(() => selected.value.length > 0 && blocked.value.length === 0 && !remoteMixed.value);
+
+// 批次状态：账本里是什么就是什么；failed / superseded 不再被画成绿色「已上线」。
+function batchText(b) {
+  // active 只代表「账本上是这一批在上」，不代表进程还活着——是否在线由 live 标签单独说（#29）。
+  if (b.status === 'pending' && b.remote?.verificationPending) return '等待核对 SIT';
+  if (b.status === 'pending') return b.remote?.pipelineId ? 'GitLab 发布中' : b.remote?.commitSha ? '等待 GitLab 流水线' : '等待同步源码';
+  return ({ active: '已发布', rolledback: '已回滚', failed: '发布失败', superseded: '已替换' })[b.status] || b.status;
+}
+function batchCls(b) {
+  return ({ active: 't-ok', pending: 't-warn', rolledback: 't-err', failed: 't-err' })[b.status] || 't-gray';
+}
+// 只有 active 且没回滚的批次还能「整批回滚」；失败批次已收过进程，不需要再回滚。
+function canRollback(b) {
+  if (!b.remote) return b.status === 'active' || b.status === 'failed';
+  return b.status === 'active' && data.value.batches.some((prior) => prior.status === 'superseded' &&
+    prior.remote && prior.units[0]?.id === b.units[0]?.id);
+}
+function hasURL(b) {
+  return (b.units || []).some((u) => u.url);
+}
+// live 是编排接口现场探的 /healthz：账本说发过，进程在不在是另一回事（#29）。
+function liveOf(b) {
+  const i = ((data.value && data.value.batches) || []).findIndex((x) => x.id === b.id);
+  return i >= 0 && !!((data.value.live || [])[i]);
+}
 
 function toggle(u) {
   sel.value[u.id] = !sel.value[u.id];
@@ -79,7 +108,9 @@ async function doRelease() {
   busy.value = true;
   try {
     const b = await api.release(S.projId, { env: env.value, mode: mode.value, units: selected.value.map((u) => u.id) });
-    toast('批次 ' + b.id + ' 已发布到 ' + b.env + ' · 锁定 ' + b.units.length + ' 个 tag', 'ok');
+    toast(b.status === 'pending'
+      ? '批次 ' + b.id + ' 已排队'
+      : '批次 ' + b.id + ' 已发布到 ' + b.env + ' · 锁定 ' + b.units.length + ' 个 tag', 'ok');
     await load();
     refresh();
   } catch (e) {
@@ -89,12 +120,39 @@ async function doRelease() {
   }
 }
 
+async function openSITEntry(event, path) {
+  // 通用 PBC 需要签名会话。专用业务页保留原有链接行为。
+  if (!path.startsWith('/api/projects/')) return;
+  event.preventDefault();
+  if (openingEntries.has(path)) return;
+  delete sitEntryErrors.value[path];
+  // 在点击事件内预开标签，避免异步鉴权结束后触发浏览器的弹窗拦截。
+  const tab = window.open('about:blank', '_blank');
+  if (tab) tab.opener = null;
+  openingEntries.add(path);
+  try {
+    await api.checkSITEntry(path);
+    if (tab && !tab.closed) tab.location.replace(path);
+    else if (!tab) window.location.assign(path);
+  } catch (e) {
+    tab?.close();
+    sitEntryErrors.value[path] = e.status === 403
+      ? '请点击右上角的角色按钮，再打开 SIT 业务页面。'
+      : '无法打开 SIT 业务页面，请刷新发布编排后重试。';
+  } finally {
+    openingEntries.delete(path);
+  }
+}
+
 async function rollback(b) {
-  if (!window.confirm('整批回滚 ' + b.id + '？批次是发布单位，不能只回一半。')) return;
+  const prompt = b.remote ? '恢复到上一个成功的 SIT 版本？' : '整批回滚 ' + b.id + '？批次是发布单位，不能只回一半。';
+  if (!window.confirm(prompt)) return;
   busy.value = true;
   try {
-    await api.rollback(S.projId, b.id);
-    toast('批次 ' + b.id + ' 已整批回滚', 'ok');
+    const result = await api.rollback(S.projId, b.id);
+    toast(result.status === 'pending'
+      ? '恢复批次 ' + result.id + ' 已排队'
+      : '批次 ' + b.id + ' 已整批回滚', 'ok');
     await load();
     refresh();
   } catch (e) {
@@ -145,6 +203,7 @@ async function rollback(b) {
               {{ u.ready ? (u.tag + ' 已进池') : (u.reason || '未就绪') }}
             </div>
             <div class="small muted mono" style="margin-top: 2px">{{ u.head || '—' }}</div>
+            <div v-if="u.sitBackend === 'gitlab' && env === 'SIT'" class="small muted">GitLab SIT</div>
             <div class="row" style="gap: 5px; margin-top: 6px">
               <button class="btn small" @click.stop="S.pbcId = u.id; S.view = 'verify'">去看看</button>
             </div>
@@ -187,9 +246,11 @@ async function rollback(b) {
           <span class="small muted" style="width: 34px">方式</span>
           <select v-model="mode" class="bug-sev" style="flex: 1; font-size: 11px">
             <option value="full">全量</option>
-            <option value="gray">灰度 10-50-100</option>
+            <!-- 灰度还没接（#23）：标成不可选并写明原因，别让人以为自己选了一个有区别的方式。 -->
+            <option value="gray" disabled>灰度（还没接，请用全量）</option>
           </select>
         </div>
+        <div class="small muted" style="margin: -3px 0 9px 40px">灰度按比例分批放量还没实现，现在只有全量。</div>
         <div v-for="u in selected" :key="'r-' + u.id" class="small" style="padding: 3px 0">
           <span :style="{ color: u.ready ? 'var(--ok)' : 'var(--err)' }">{{ u.ready ? '✓' : '✕' }}</span>
           {{ u.name }}
@@ -199,6 +260,7 @@ async function rollback(b) {
           <span v-html="icon('cloud', 12)" /> 发布本批次（{{ selected.length }} 个单元）
         </button>
         <div v-if="!selected.length" class="small muted" style="margin-top: 6px">一个单元都没勾。</div>
+        <div v-else-if="remoteMixed" class="small" style="margin-top: 6px; color: var(--err)">GitLab SIT 每批只支持一个 PBC。</div>
         <div v-else-if="blocked.length" class="small" style="margin-top: 6px; color: var(--err)">
           有 {{ blocked.length }} 个单元未就绪，整批不发——不会被「顺手带上」。
         </div>
@@ -216,11 +278,43 @@ async function rollback(b) {
       <div v-for="b in data.batches || []" :key="b.id" class="row wrap" style="padding: 7px 0; border-bottom: 1px solid var(--line-e); gap: 8px; align-items: center">
         <span class="mono small">{{ b.id }}</span>
         <span class="tag t-info" style="font-size: 9px">{{ b.env }}</span>
-        <span class="tag t-gray" style="font-size: 9px">{{ b.mode === 'gray' ? '灰度' : '全量' }}</span>
-        <span class="small" style="flex: 1">{{ b.units.map((u) => u.name + ' ' + u.tag + (u.url ? ' · ' + u.url : ' · 定义')).join('；') }}</span>
-        <span class="tag" :class="b.status === 'rolledback' ? 't-err' : 't-ok'" style="font-size: 9px">{{ b.status === 'rolledback' ? '已回滚' : '已上线' }}</span>
+        <span class="tag t-gray" style="font-size: 9px" :title="b.mode === 'gray' ? '这是早期批次留下的记录：当时灰度没有真正分批放量' : ''">{{ b.mode === 'gray' ? '灰度（未开放）' : '全量' }}</span>
+        <span class="small" style="flex: 1">
+          <template v-for="(u, idx) in b.units" :key="u.id">
+            {{ idx ? '；' : '' }}{{ u.name }} {{ u.tag }}
+            <template v-if="b.remote">
+              · GitLab SIT · 提交 {{ u.commit }}
+              <span v-if="b.remote.commitSha" class="mono muted" :title="b.remote.commitSha"> · {{ b.remote.commitSha.slice(0, 12) }}</span>
+              <span v-if="b.remote.imageDigest" class="mono muted" :title="b.remote.imageDigest"> · 镜像 {{ b.remote.imageDigest.slice(0, 19) }}…</span>
+              <template v-if="b.remote.pipelineUrl">
+                · <a :href="b.remote.pipelineUrl" target="_blank" rel="noopener noreferrer">流水线 #{{ b.remote.pipelineId }}</a>
+              </template>
+              <template v-if="u.browserUrl && b.status === 'active'">
+                · <a :href="u.browserUrl" target="_blank" rel="noopener noreferrer">打开 SIT 业务页面</a>
+              </template>
+              <span v-else-if="u.browserReason" class="muted"> · {{ u.browserReason }}</span>
+              <span v-if="b.remote.rollbackOf" class="muted"> · 恢复自 {{ b.remote.rollbackOf }} 的上一版本</span>
+            </template>
+            <template v-else-if="u.url">
+              <span class="muted"> · 进程内部 {{ u.url }} · </span>
+              <a v-if="u.healthUrl" :href="u.healthUrl" target="_blank" rel="noopener">核对 PBC 运行</a>
+              <span v-else class="muted">批次核对入口不可用</span>
+              <template v-if="u.browserUrl && b.status === 'active'">
+                · <a :href="u.browserUrl" target="_blank" rel="noopener noreferrer" @click="openSITEntry($event, u.browserUrl)">打开 SIT 业务页面</a>
+                <span v-if="sitEntryErrors[u.browserUrl]" class="small" style="display: block; color: var(--err)" role="alert">{{ sitEntryErrors[u.browserUrl] }}</span>
+              </template>
+              <span v-else-if="u.browserReason" class="muted"> · {{ u.browserReason }}</span>
+            </template>
+            <span v-else-if="u.browserReason" class="muted"> · {{ u.browserReason }}</span>
+            <template v-else> · 定义</template>
+          </template>
+        </span>
+        <!-- 状态只说账本里的结论；进程在不在由 live 单独说（#29：以前旧批次明明已经死了还写「已上线」） -->
+        <span class="tag" :class="batchCls(b)" style="font-size: 9px">{{ batchText(b) }}</span>
+        <span v-if="b.status === 'active' && hasURL(b)" class="tag" :class="liveOf(b) ? 't-ok' : 't-err'" style="font-size: 9px">{{ liveOf(b) ? '进程在线' : '进程不在' }}</span>
+        <span v-if="b.reason" class="small" style="color: var(--err); flex: 1 0 100%">{{ b.reason }}</span>
         <span class="small muted">{{ b.by }} · {{ b.at }}</span>
-        <button class="btn small" v-if="b.status !== 'rolledback' && can('tag')" :disabled="busy" @click="rollback(b)">整批回滚</button>
+        <button class="btn small" v-if="canRollback(b) && can('tag')" :disabled="busy" @click="rollback(b)">整批回滚</button>
       </div>
     </div>
 
