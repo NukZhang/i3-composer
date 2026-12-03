@@ -21,7 +21,7 @@ const list = computed(() => {
 
 // 工作台只看平台员工：交付的 Agent 是产物，不在这里「在岗」。
 const workers = computed(() => S.agents.filter((a) => !a.product));
-const busy = computed(() => workers.value.filter((a) => (a.st || []).includes('doing')));
+const busy = computed(() => workers.value.filter((a) => a.worker?.running));
 const head = computed(() => (S.units.find((u) => u.id === S.pbcId) || {}).head || '—');
 const tags = computed(() => S.units.filter((u) => u.proj === S.projId).flatMap((u) => u.tags || []));
 
@@ -96,7 +96,7 @@ function unitName(id) {
     <div class="card">
       <div class="ch">
         <span v-html="icon('robot')" /><h3>平台员工</h3><span class="spacer" />
-        <span class="tag t-purple">在岗 {{ busy.length }} / {{ workers.length }}</span>
+        <span class="tag t-purple">执行中 {{ busy.length }} / {{ workers.length }}</span>
       </div>
       <div class="small muted">在办：{{ busy.length ? busy.map((w) => w.n).join('、') : '暂无' }}</div>
       <div class="small muted" style="margin-top: 6px">X 是独立团队，不占真人角色；花名册与执行详情在「Agent 工厂」。</div>

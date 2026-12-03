@@ -84,6 +84,7 @@ func (f *fakeDapr) tookCall(sub string) bool {
 
 type harness struct {
 	srv  *httptest.Server
+	bff  *Server
 	fake *fakeDapr
 	st   *store.Store
 }
@@ -99,7 +100,7 @@ func newHarness(t *testing.T) *harness {
 	st.Notify = b.NotifyChange
 	s := httptest.NewServer(b.Handler())
 	t.Cleanup(s.Close)
-	return &harness{srv: s, fake: f, st: st}
+	return &harness{srv: s, bff: b, fake: f, st: st}
 }
 
 func (h *harness) do(t *testing.T, method, path string, body any, role Role) (*http.Response, map[string]any) {

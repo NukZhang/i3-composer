@@ -32,6 +32,8 @@ type Server struct {
 	// Exec 是 Agent 执行器：试跑与对话验收都靠它真跑一遍编排，
 	// 不是把定义里存的样例端出来。
 	Exec *agentexec.Exec
+	// WorkerModel 为平台员工生成任务草稿。未配置时不接受模型任务。
+	WorkerModel *agentexec.ChatModel
 	// Pipe 是执行侧：发布批次时用它真部署、回滚时用它收进程。
 	// 为 nil 时发布编排会明确报错，而不是假装发成功。
 	Pipe *pipeline.Pipeline
@@ -42,14 +44,15 @@ type Server struct {
 	// Pubsub 是启动时算出的投递地址校验结果，/api/health 原样带出。
 	Pubsub map[string]any
 
-	mu   sync.Mutex
-	subs map[chan string]struct{} // SSE 订阅者（进程内即可：断线重连是常态）
+	mu            sync.Mutex
+	subs          map[chan string]struct{} // SSE 订阅者（进程内即可：断线重连是常态）
+	activeWorkers map[string]bool          // 本进程内正在处理的模型请求，不是种子里的阶段状态
 }
 
 func NewServer(log *store.Store, d *dapr.Client, sess *Sessions, comp string) *Server {
 	return &Server{Log: log, Dapr: d, Sess: sess, Comp: comp,
 		Exec: &agentexec.Exec{},
-		subs: map[chan string]struct{}{}}
+		subs: map[chan string]struct{}{}, activeWorkers: map[string]bool{}}
 }
 
 // wfName 是本实例使用的 workflow 名；没配就用默认名。
@@ -118,6 +121,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/projects/{id}/orch/rollback", s.wrap(s.rollback))
 	m.HandleFunc("GET /api/agents", s.wrap(s.agents))
 	m.HandleFunc("GET /api/agents/{id}", s.wrap(s.agent))
+	m.HandleFunc("POST /api/agents/{id}/work", s.wrap(s.workerRun))
 	m.HandleFunc("POST /api/agents/{id}/eval", s.wrap(s.agentEval))
 	m.HandleFunc("POST /api/agents/{id}/baseline", s.wrap(s.agentBaseline))
 	m.HandleFunc("POST /api/agents/{id}/publish", s.wrap(s.agentPublish))

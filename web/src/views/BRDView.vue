@@ -14,12 +14,15 @@ const title = computed(() => {
   return 'BRD · ' + (ws.value ? ws.value.name + ' / ' : '') + p.name;
 });
 const can = computed(() => (S.acts || []).includes('brd'));
+const correctProject = computed(() => brd.value.project === S.projId);
 const text = ref('');
 const note = ref('');
 const dirty = ref(false);
+const suggesting = ref(false);
+const worker = computed(() => S.agents.find((a) => a.id === 'x-ba')?.worker);
 
 watch(
-  () => brd.value.v,
+  [() => brd.value.project, () => brd.value.v],
   () => {
     text.value = brd.value.text || '';
     dirty.value = false;
@@ -51,21 +54,27 @@ async function save() {
   await refresh();
 }
 async function suggest() {
-  // 「续写」是建议，不是自动改写：把建议追加进草稿区，由 BA 决定要不要保存。
-  // 内容是通用骨架，不塞别的项目的业务——新项目不该继承悦府的规则。
-  const name = (proj.value && proj.value.name) || '本项目';
-  const add = [
-    '',
-    '### 待确认事项（X-业务分析工程师整理）',
-    '- ' + name + '：谁在什么场景下用、现在怎么解决',
-    '- 做完之后哪个数会变（量化口径）',
-    '- 不做的话哪个数不会变',
-    '- 边界与例外：哪些情况不做 / 要人工确认',
-    '',
-  ].join('\n');
-  text.value = text.value.replace(/\n## 4\. 关键规则[\s\S]*$/, '') + '\n## 4. 关键规则\n' + add;
-  dirty.value = true;
-  toast('X-业务分析工程师已续写一版「待确认事项」（未保存），请 BA 检查后保存', 'warn');
+  if (!can.value || !correctProject.value || !worker.value?.model || worker.value.running || suggesting.value || !text.value.trim()) return;
+  const projectId = S.projId;
+  const original = text.value;
+  suggesting.value = true;
+  try {
+    const j = await api.runWorker('x-ba', {
+      task: `请为「${proj.value?.name || '本项目'}」续写 BRD 的下一节。只返回新增正文。\n\n${original}`,
+    });
+    // 请求期间切了项目或修改了正文，结果不再基于当前草稿。
+    if (S.projId !== projectId || text.value !== original || !can.value) {
+      toast('BRD 上下文已变化，请重新发起续写', 'warn');
+      return;
+    }
+    text.value = original + '\n\n' + j.text + '\n';
+    dirty.value = true;
+    toast('已用 ' + j.model + ' 续写，内容尚未保存', 'ok');
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    suggesting.value = false;
+  }
 }
 </script>
 
@@ -75,7 +84,7 @@ async function suggest() {
     :sub="'项目级制品。渐进编写：每次保存生成草稿版本，走同一套提交模型；X-业务分析工程师可续写，BA 确认。' + (proj && !proj.brd ? ' 这一份还没建过：先保存一次就是 v0.1。' : '')"
   >
     <button class="btn small" @click="S.view = 'projects'"><span v-html="icon('box', 12)" /> 返回项目</button>
-    <button class="btn small" @click="suggest"><span v-html="icon('robot', 12)" /> 让 X 续写下一节</button>
+    <button class="btn small" :disabled="!can || !correctProject || !worker?.model || worker?.running || suggesting || !text.trim()" title="将当前 BRD 正文发送至火山方舟生成续写草稿" @click="suggest"><span v-html="icon('robot', 12)" /> {{ suggesting ? '正在续写…' : '让 X 续写下一节' }}</button>
     <button class="btn small primary" :disabled="!can" @click="save">保存为草稿</button>
   </PageHeader>
 

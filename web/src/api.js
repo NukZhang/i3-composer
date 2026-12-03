@@ -50,6 +50,7 @@ export const api = {
   joinWorkspace: (id) => request('/api/workspaces/join', { method: 'POST', body: JSON.stringify({ id }) }),
   agents: () => request('/api/agents'),
   agent: (id) => request('/api/agents/' + encodeURIComponent(id)),
+  runWorker: (id, body) => request('/api/agents/' + encodeURIComponent(id) + '/work', { method: 'POST', body: JSON.stringify(body) }),
   tasks: (pbc, tab) => request('/api/tasks' + q(pbc) + '&tab=' + encodeURIComponent(tab)),
   item: (id, pbc) => request('/api/items/' + encodeURIComponent(id) + q(pbc)),
   facts: (pbc) => request('/api/facts' + q(pbc)),

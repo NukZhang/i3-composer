@@ -5,14 +5,54 @@
 //             不对外交付、没有评测集、不单独打 tag——升级它就是升级平台。
 //   交付的 Agent：客户拿到手的那一屏工具，随交付单元走四阶段、有评测集、
 //             能进发布批次——升级它就是一次交付。
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
-import { S } from '../store.js';
+import { S, refresh } from '../store.js';
+import { api } from '../api.js';
 import { icon } from '../icons.js';
 
 const products = computed(() => S.agents.filter((a) => a.product));
 const workers = computed(() => S.agents.filter((a) => !a.product));
 const STAGES = ['方案', '原型', '构建', '验证'];
+const jobs = {
+  'x-fe': '代码与测试草稿',
+  'x-qa': 'BDD 用例与验收报告',
+  'x-ui': '页面与交互原型草稿',
+  'x-ops': '构建与部署诊断报告',
+  'x-ba': 'BRD 续写与工作项草稿',
+};
+const selectedId = ref('');
+const selected = computed(() => workers.value.find((a) => a.id === selectedId.value));
+const task = ref('');
+const unit = ref('');
+const submitting = ref(false);
+const result = ref(null);
+const error = ref('');
+const availableUnits = computed(() => S.units.filter((u) => u.proj === S.projId));
+
+function choose(a) {
+  selectedId.value = a.id;
+  task.value = '';
+  unit.value = '';
+  result.value = null;
+  error.value = '';
+}
+
+async function run() {
+  const a = selected.value;
+  if (!a?.worker?.canRun || !a.worker.model || a.worker.running || submitting.value || !task.value.trim()) return;
+  submitting.value = true;
+  result.value = null;
+  error.value = '';
+  try {
+    result.value = await api.runWorker(a.id, { task: task.value, unit: unit.value });
+  } catch (e) {
+    error.value = e.message;
+  } finally {
+    submitting.value = false;
+    await refresh();
+  }
+}
 
 function openAgent(id) {
   S.agentId = id;
@@ -25,9 +65,6 @@ function unitOf(a) {
 function delivered(a) {
   const u = unitOf(a);
   return !!(u && u.headTag) || !!a.published;
-}
-function busy(a) {
-  return (a.st || []).includes('doing');
 }
 const ev = computed(() => products.value.reduce((n, x) => n + (x.eval ? x.eval[0] : 0), 0));
 const en = computed(() => products.value.reduce((n, x) => n + (x.eval ? x.eval[1] : 0), 0));
@@ -97,29 +134,42 @@ const deliveredCount = computed(() => products.value.filter(delivered).length);
     </div>
   </div>
 
-  <!-- 平台员工：生产者，只读 -->
   <div class="card">
     <div class="ch">
       <span v-html="icon('users')" /><h3>平台员工</h3>
       <span class="spacer" />
-      <span class="small muted">生产者 · 不单独打 tag</span>
+      <span class="small muted">按当前角色权限派发任务</span>
     </div>
-    <div v-for="a in workers" :key="a.id" class="row" style="padding: 8px 0; border-bottom: 1px solid var(--line-e); gap: 9px">
+    <div v-for="a in workers" :key="a.id" class="row wrap" :data-worker="a.id" style="padding: 8px 0; border-bottom: 1px solid var(--line-e); gap: 9px">
       <span style="font-size: 12.5px; font-weight: 600; color: var(--tx-2); min-width: 120px">{{ a.n }}</span>
-      <span class="tag t-gray" style="font-size: 9px">{{ (a.role || '').replace('_', ' ') }}</span>
-      <span class="small muted" style="flex: 1">{{ a.spe }}</span>
-      <span class="tag" :class="busy(a) ? 't-warn' : 't-gray'" style="font-size: 9px">{{ busy(a) ? '在忙' : '空闲' }}</span>
-      <span class="small muted" style="min-width: 150px; text-align: right">{{ a.task }}</span>
+      <span class="small muted" style="flex: 1">{{ jobs[a.id] || a.spe }}</span>
+      <span v-if="a.worker?.model" class="small muted">{{ a.worker.model }}</span>
+      <span class="tag" :class="a.worker?.running ? 't-warn' : 't-gray'">{{ a.worker?.running ? '执行中' : a.worker?.model ? '空闲' : '模型未接入' }}</span>
+      <button class="btn small" :disabled="submitting || !a.worker?.model || !a.worker?.canRun || a.worker.running" @click="choose(a)">派发任务</button>
     </div>
   </div>
 
-  <div class="card">
-    <div class="ch"><span v-html="icon('cpu')" /><h3>为什么员工和产物要分开</h3></div>
-    <div class="small muted" style="line-height: 1.8">
-      员工是平台自带的执行者——写代码、跑测试、画原型、部署、续写 BRD。升级测试工程师等于升级平台，
-      没有评测集，也不打 tag。<br />
-      交付的 Agent 是客户拿到手的东西：它随单元走「方案 → 原型 → 构建 → 验证」，有版本号与评测集；
-      评测不达标就不许打 tag —— 和 PBC 过四闸是同一件事。
+  <div v-if="selected" class="card">
+    <div class="ch"><h3>{{ selected.n }} · {{ jobs[selected.id] }}</h3></div>
+    <form class="col" style="gap: 9px" @submit.prevent="run">
+      <label for="worker-task" class="small muted">任务内容将发送至火山方舟</label>
+      <textarea id="worker-task" v-model="task" class="md-edit" rows="5" style="min-height: 0; width: 100%" :disabled="submitting" placeholder="填写任务目标、已有材料和交付要求" required />
+      <label v-if="['x-qa', 'x-ops'].includes(selected.id)" class="row small" style="gap: 8px">
+        附上单元账本证据
+        <select v-model="unit" :disabled="submitting">
+          <option value="">不附加</option>
+          <option v-for="u in availableUnits" :key="u.id" :value="u.id">{{ u.name }}</option>
+        </select>
+      </label>
+      <div>
+        <button class="btn small primary" :disabled="!selected.worker?.canRun || submitting || selected.worker?.running || !task.trim()">{{ submitting ? '正在生成…' : '执行任务' }}</button>
+      </div>
+    </form>
+    <p v-if="error" role="alert">{{ error }}</p>
+    <div v-if="result" style="margin-top: 12px" aria-live="polite">
+      <div class="small muted">{{ result.model }} · {{ result.ms }} ms · {{ result.tokens ?? '—' }} tokens</div>
+      <div class="small muted">请求编号 {{ result.requestId }}</div>
+      <pre style="white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 0">{{ result.text }}</pre>
     </div>
   </div>
 </template>

@@ -4,7 +4,7 @@
 //	L3  internal/domain（纯判断）+ internal/store（事实日志，唯一权威）
 //	    internal/wf（Dapr Workflow 编排：派活 / 等待 / 重试 / 超时）
 //	L2  Dapr sidecar 的 durable execution（workflow 引擎 + actors）
-//	L1  模型网关：不在本仓库，harness 直连
+//	L1  平台员工模型：服务端接入方舟 Agent Plan
 //
 // 本进程只做业务；持久化、定时器、重放、并发串行化全部交给 Dapr。
 // 不需要 dapr CLI：只要一个 sidecar 监听 HTTP 3500 / gRPC 50001 即可。
@@ -26,6 +26,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
+	"github.com/zhangkun/i3-composer/internal/agentexec"
 	"github.com/zhangkun/i3-composer/internal/artifacts"
 	"github.com/zhangkun/i3-composer/internal/bff"
 	"github.com/zhangkun/i3-composer/internal/dapr"
@@ -65,6 +66,10 @@ func run() error {
 		wfName   = env("WORKFLOW_NAME", wf.NameDelivery) // workflow 名：不同名 = 不同 actor 类型
 	)
 
+	workerModel, err := loadWorkerModel()
+	if err != nil {
+		return err
+	}
 	dc := dapr.New(httpEnd)
 	log := store.New(dc, stateSt, ledger)
 
@@ -143,6 +148,7 @@ func run() error {
 	}
 	srv := bff.NewServer(log, dc, bff.NewSessions([]byte(sessKey)), wfComp)
 	srv.WfName = wfName
+	srv.WorkerModel = workerModel
 	// 发布批次的部署与回滚都用执行侧同一套东西：构建产物在哪、进程归谁收，
 	// 不能有两份实现。
 	srv.Pipe = exec
@@ -178,6 +184,21 @@ func run() error {
 	shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return hs.Shutdown(shutCtx)
+}
+
+func loadWorkerModel() (*agentexec.ChatModel, error) {
+	keyFile := env("I3_AGENT_API_KEY_FILE", "")
+	if keyFile == "" {
+		return nil, nil
+	}
+	key, err := os.ReadFile(keyFile)
+	if err != nil {
+		return nil, fmt.Errorf("读取平台员工模型密钥失败：%w", err)
+	}
+	return agentexec.NewChatModel(
+		env("I3_AGENT_BASE_URL", "https://ark.cn-beijing.volces.com/api/plan/v3"),
+		string(key), env("I3_AGENT_MODEL", "deepseek-v4.1-flash"),
+	)
 }
 
 // publisher 把 activity 的事件发到 Dapr pub/sub。占位 topic 由组件 routing 决定去向。

@@ -303,11 +303,15 @@ func brdProj(r *http.Request) string {
 }
 
 func (s *Server) brd(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	v, err := s.loadBRD(r.Context(), brdProj(r))
+	proj := brdProj(r)
+	v, err := s.loadBRD(r.Context(), proj)
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, v)
+	writeJSON(w, http.StatusOK, struct {
+		*store.BRDView
+		Project string `json:"project"`
+	}{BRDView: v, Project: proj})
 	return nil
 }
 
@@ -380,8 +384,9 @@ func nextBRDVersion(cur *store.BRDView) string {
 
 type agentView struct {
 	*domain.Agent
-	Gates []domain.Gate `json:"gates"`
-	Units []string      `json:"units,omitempty"`
+	Gates  []domain.Gate `json:"gates"`
+	Units  []string      `json:"units,omitempty"`
+	Worker *workerStatus `json:"worker,omitempty"`
 }
 
 func (s *Server) agents(w http.ResponseWriter, r *http.Request, c reqCtx) error {
@@ -405,7 +410,7 @@ func (s *Server) agents(w http.ResponseWriter, r *http.Request, c reqCtx) error 
 		if a == nil {
 			continue
 		}
-		out = append(out, agentView{Agent: a, Gates: domain.AgentGates(a), Units: refs[id]})
+		out = append(out, agentView{Agent: a, Gates: domain.AgentGates(a), Units: refs[id], Worker: s.workerStatus(a, c.Role)})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"agents": out})
 	return nil
@@ -430,7 +435,7 @@ func (s *Server) agent(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 			refs = append(refs, u.ID)
 		}
 	}
-	writeJSON(w, http.StatusOK, agentView{Agent: a, Gates: domain.AgentGates(a), Units: refs})
+	writeJSON(w, http.StatusOK, agentView{Agent: a, Gates: domain.AgentGates(a), Units: refs, Worker: s.workerStatus(a, c.Role)})
 	return nil
 }
 
