@@ -67,10 +67,10 @@ func TestGetWorkflowDoesNotRetryBusinessError(t *testing.T) {
 		http.Error(w, "boom", http.StatusNotFound)
 	}))
 	defer s.Close()
-	// 404 在 GetWorkflow 里是「实例不存在」→ (nil, nil)，只请求一次。
+	// 普通 404 可能由网关产生，只请求一次并保留查询错误。
 	st, err := New(s.URL).GetWorkflow(context.Background(), "dapr", "x")
-	if err != nil || st != nil {
-		t.Fatalf("404 应翻译为实例不存在：st=%v err=%v", st, err)
+	if err == nil || st != nil {
+		t.Fatalf("普通 404 应是查询错误：st=%v err=%v", st, err)
 	}
 	if n := hits.Load(); n != 1 {
 		t.Fatalf("404 不应重试，实际请求 %d 次", n)

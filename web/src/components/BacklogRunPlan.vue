@@ -2,7 +2,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { api } from '../api.js';
 import { S } from '../store.js';
-import BacklogRunDetail, { runStatus } from './BacklogRunDetail.vue';
+import BacklogRunDetail, { isActiveBacklogRun, runStatus } from './BacklogRunDetail.vue';
 
 const props = defineProps({
   projectId: { type: String, required: true },
@@ -19,6 +19,7 @@ const inputNames = { brd: 'BRD', prd: 'PRD', ad: 'AD', at: 'AT', proto: '原型'
 const environment = ref('dev');
 const excluded = ref([]);
 const scope = computed(() => [props.projectId, props.unitId, props.generationId]);
+const selectedRunKey = computed(() => 'i3:backlog-run:' + JSON.stringify(scope.value));
 const stories = computed(() => props.draft?.stories ?? props.stories ?? []);
 const canPlan = computed(() => props.inputFreshness === 'current' &&
   (props.draft ? props.draft.confirmedCurrent === true : props.stories !== undefined));
@@ -35,6 +36,11 @@ const selectedId = ref('');
 const detail = ref(null);
 const comparisonRevision = ref(0);
 const historyError = ref('');
+const readFailure = computed(() => {
+  if (!historyError.value) return null;
+  const selected = runs.value?.find(run => run.id === selectedId.value);
+  return { reason: historyError.value, active: isActiveBacklogRun(detail.value) || isActiveBacklogRun(selected) };
+});
 const displayedDetail = computed(() => {
   const run = detail.value;
   if (!run) return null;
@@ -43,12 +49,20 @@ const displayedDetail = computed(() => {
     versions.find(item => item?.status === 'unknown') ?? versions[0] ?? versions[1];
   return validity === run.validity ? run : { ...run, validity };
 });
+function blocksNewRun(run) {
+  return run?.status === 'running' || (run?.status === 'queued' && run.validity?.status === 'current');
+}
+const activeRunExists = computed(() => blocksNewRun(displayedDetail.value) ||
+  runs.value?.some(run => run.id !== displayedDetail.value?.id && blocksNewRun(run)));
+const startBlocked = computed(() => runs.value === null || !!historyError.value ||
+  (!!selectedId.value && !detail.value) || activeRunExists.value);
 const history = computed(() => (runs.value ?? []).map(run => {
   const view = displayedDetail.value?.id === run.id ? displayedDetail.value : run;
+  const intervention = view.recovery?.status === 'intervention' || (view.id === selectedId.value && readFailure.value?.active);
   return {
     id: run.id,
     environment: environments[run.environment] || run.environment,
-    status: runStatus(view.status, false, view.validity),
+    status: runStatus(intervention ? 'intervention' : view.status, false, view.validity),
     validityLabel: view.status === 'passed' ? '' :
       ({ changed: '版本已过期', unknown: '当前版本判不了' }[view.validity?.status] || ''),
   };
@@ -58,7 +72,33 @@ let planRead;
 let historyRead;
 let pollTimer;
 let createAttempt;
+let restoringId = '';
+let choiceRevision = 0;
 let mounted = true;
+
+function storedRun() {
+  try {
+    return sessionStorage.getItem(selectedRunKey.value) || '';
+  } catch {
+    return '';
+  }
+}
+
+function rememberRun(id) {
+  try {
+    if (id) sessionStorage.setItem(selectedRunKey.value, id);
+    else sessionStorage.removeItem(selectedRunKey.value);
+  } catch {
+    // 浏览器禁用存储时，本次页面内的选择仍然可用。
+  }
+}
+
+function selectRun(id) {
+  choiceRevision++;
+  restoringId = '';
+  rememberRun(id);
+  return reload(id);
+}
 
 function clearPlan() {
   planRead?.abort();
@@ -108,8 +148,9 @@ function newRequestId() {
 }
 
 async function start() {
-  if (!canStart.value || !canPlan.value || !plan.value || starting.value || S.degraded) return;
+  if (!canStart.value || !canPlan.value || !plan.value || starting.value || startBlocked.value || S.degraded) return;
   const target = scope.value;
+  const selectedAtStart = choiceRevision;
   const payload = { ...selection.value, confirmationSeq: plan.value.confirmationSeq };
   const key = JSON.stringify(payload);
   // 响应丢失时服务端可能已预约。重发同一份范围必须携带原请求号。
@@ -120,16 +161,18 @@ async function start() {
     const run = await api.createBacklogRun(...target, { ...payload, requestId: createAttempt.requestId });
     if (mounted && target === scope.value) {
       createAttempt = null;
-      await reload(run.id);
+      if (choiceRevision === selectedAtStart) await selectRun(run.id);
+      else await reload();
     }
   } catch (e) {
-    if (mounted && target === scope.value) startError.value = e.message;
+    if (mounted && target === scope.value) {
+      startError.value = e.message;
+      if (!e.status || e.status === 409 || e.status >= 500) await reload();
+    }
   } finally {
     if (mounted && target === scope.value) starting.value = false;
   }
 }
-
-const transient = run => run?.status === 'queued' || run?.status === 'running';
 
 async function reload(id = selectedId.value) {
   if (!mounted) return;
@@ -141,25 +184,45 @@ async function reload(id = selectedId.value) {
   if (id !== selectedId.value) {
     selectedId.value = id;
     detail.value = null;
+    historyError.value = '';
   }
   let retryRead = false;
+  let loadedHistory = false;
   try {
     const result = await api.backlogRuns(...target, signal);
     if (signal.aborted) return;
     runs.value = result.runs || [];
+    loadedHistory = true;
+    if (restoringId && selectedId.value === restoringId &&
+        !runs.value.some(run => run.id === restoringId)) {
+      rememberRun('');
+      selectedId.value = '';
+    }
+    restoringId = '';
     selectedId.value ||= runs.value[0]?.id || '';
     const run = selectedId.value ? await api.backlogRun(...target, selectedId.value, signal) : null;
     if (signal.aborted) return;
+    if (selectedId.value && run?.id !== selectedId.value) throw new Error('未能核对所选运行。');
     detail.value = run;
     historyError.value = '';
   } catch (e) {
     if (!signal.aborted) {
       historyError.value = e.message;
-      retryRead = !e.status || e.status === 429 || e.status >= 500;
+      retryRead = e.retryable || !e.status || e.status === 429 || e.status >= 500;
+      if (e.status === 401 || e.status === 403 || e.status === 404) {
+        detail.value = null;
+        if (!loadedHistory) runs.value = null;
+        if (loadedHistory && e.status === 404 && selectedId.value) {
+          if (storedRun() === selectedId.value) rememberRun('');
+          runs.value = runs.value.filter(run => run.id !== selectedId.value);
+          selectedId.value = '';
+        }
+      }
     }
   } finally {
     if (!signal.aborted) {
-      const pending = transient(detail.value) || runs.value?.some(run => run.id !== detail.value?.id && transient(run));
+      const pending = isActiveBacklogRun(detail.value) ||
+        runs.value?.some(run => run.id !== detail.value?.id && isActiveBacklogRun(run));
       if (retryRead || (pending && !historyError.value)) {
         pollTimer = setTimeout(() => reload(), retryRead ? 5000 : 2000);
       }
@@ -172,13 +235,19 @@ function refreshRuns() {
   return reload();
 }
 
+function reloadDetail(reason) {
+  if (reason) historyError.value = reason;
+  return reload();
+}
+
 watch(scope, () => {
   excluded.value = [];
   clearPlan();
   starting.value = false;
   createAttempt = null;
   runs.value = null;
-  selectedId.value = '';
+  restoringId = storedRun();
+  selectedId.value = restoringId;
   detail.value = null;
   historyError.value = '';
   reload();
@@ -243,9 +312,13 @@ onUnmounted(() => {
         </dd>
         <dt>执行边界</dt><dd>{{ plan.boundary }}</dd>
       </dl>
-      <button v-if="plan && canStart" class="btn small primary" type="button" :disabled="starting || !!S.degraded" @click="start">
+      <button v-if="plan && canStart" class="btn small primary" type="button"
+        :disabled="starting || startBlocked || !!S.degraded" @click="start">
         {{ starting ? '正在启动…' : '启动自动跑通' }}
       </button>
+      <p v-if="plan && canStart && startBlocked" class="small muted">
+        {{ activeRunExists ? '已有未结束的执行，请查看运行记录。' : '请先刷新运行记录，核对已有执行状态。' }}
+      </p>
       <p v-if="startError" class="small t-err" role="alert">{{ startError }}</p>
     </details>
     <p v-else-if="inputFreshness !== 'current'" class="small muted">
@@ -257,12 +330,17 @@ onUnmounted(() => {
         <h5>自动跑通记录</h5>
         <button type="button" class="btn small" @click="refreshRuns">刷新运行记录</button>
       </header>
-      <p v-if="historyError" class="small t-err" role="alert">{{ historyError }}</p>
+      <p v-if="!displayedDetail" class="small muted" data-testid="backlog-pause-unsupported">在线暂停暂不支持</p>
+      <section v-if="readFailure?.active && !displayedDetail" data-testid="backlog-run-recovery" aria-label="运行待介入">
+        <p class="small t-warn" role="status">待介入 · {{ readFailure.reason }}</p>
+        <button class="btn small" type="button" @click="refreshRuns">重新核对运行状态</button>
+      </section>
+      <p v-else-if="historyError && !readFailure?.active" class="small t-err" role="alert">{{ historyError }}</p>
       <p v-else-if="!runs" class="small muted" role="status">正在读取运行记录…</p>
       <p v-else-if="!runs.length && !selectedId" class="small muted">暂无运行记录。</p>
       <ul v-if="history.length" class="run-history-list">
         <li v-for="run in history" :key="run.id">
-          <button class="btn small run-history-item" type="button" :aria-pressed="selectedId === run.id" @click="reload(run.id)">
+          <button class="btn small run-history-item" type="button" :aria-pressed="selectedId === run.id" @click="selectRun(run.id)">
             <code>{{ run.id }}</code>
             <span class="run-history-environment">{{ run.environment }}</span>
             <span class="tag" :class="run.status[1]">{{ run.status[0] }}</span>
@@ -272,8 +350,8 @@ onUnmounted(() => {
       </ul>
       <p v-if="selectedId && !detail && !historyError" class="small muted" role="status">正在读取运行详情…</p>
       <BacklogRunDetail v-if="displayedDetail" :key="displayedDetail.id" :run="displayedDetail" :project-id="projectId"
-        :unit-id="unitId" :generation-id="generationId" :can-build="canBuild" :reload="reload"
-        :select-run="reload" :comparison-revision="comparisonRevision" />
+        :unit-id="unitId" :generation-id="generationId" :can-build="canBuild" :reload="reloadDetail"
+        :select-run="selectRun" :read-failure="readFailure" :comparison-revision="comparisonRevision" />
     </section>
   </div>
 </template>

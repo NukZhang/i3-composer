@@ -366,12 +366,21 @@ export const api = {
   stream(pbc, onChange) {
     const es = new EventSource('/api/timeline/stream' + q(pbc));
     let timer = null;
-    es.addEventListener('change', () => {
-      // 一次交互可能连着落好几条事实：合并成一次重拉即可。
+    let disconnected = false;
+    function scheduleRefresh() {
       clearTimeout(timer);
       timer = setTimeout(onChange, 120);
+    }
+    es.addEventListener('change', scheduleRefresh);
+    es.addEventListener('error', () => { disconnected = true; });
+    es.addEventListener('open', () => {
+      // SSE 不补发失联期间的变化。重连后从服务端重新读取状态。
+      if (disconnected) scheduleRefresh();
+      disconnected = false;
     });
-    // EventSource 自带重连；这里不自己造重连风暴。
-    return () => es.close();
+    return () => {
+      clearTimeout(timer);
+      es.close();
+    };
   },
 };

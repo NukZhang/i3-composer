@@ -1,7 +1,9 @@
 // #162 / #148：在隔离账本上核对执行、锁定输入回读和容器人工预览。
 const assert = require('node:assert/strict');
 const { createHash, randomUUID } = require('node:crypto');
+const { on, once } = require('node:events');
 const { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } = require('node:fs');
+const { createServer, get } = require('node:http');
 const { join } = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { readJSON, withBacklog } = require('./backlog_fixture.cjs');
@@ -1833,16 +1835,256 @@ async function checkRetryRun(fixture) {
   pass('输入换版后仍可读原检查失败，使用旧输入重试返回 409 且不落事实');
 }
 
-async function main() {
-  if (process.env.I3_RETRY_FAULT_DIR) {
-    assert.ok(process.env.BASE, '工具链故障验收必须设置隔离 Compose 的 BASE');
-    const targetPath = join(process.env.I3_RETRY_FAULT_DIR, 'target.json');
-    const deadline = Date.now() + 10_000;
-    while (!existsSync(targetPath) && Date.now() < deadline) await delay(100);
-    assert.ok(existsSync(targetPath), '隔离控制端未确认专用工作台地址');
-    const { base } = JSON.parse(readFileSync(targetPath, 'utf8'));
-    assert.equal(new URL(process.env.BASE).origin, new URL(base).origin, '浏览器与故障控制端须指向同一隔离工作台');
+async function assertFaultTarget(exchange) {
+  assert.ok(process.env.BASE, '故障验收必须设置隔离 Compose 的 BASE');
+  const targetPath = join(exchange, 'target.json');
+  const deadline = Date.now() + 10_000;
+  while (!existsSync(targetPath) && Date.now() < deadline) await delay(100);
+  assert.ok(existsSync(targetPath), '隔离控制端未确认专用工作台地址');
+  const { base } = JSON.parse(readFileSync(targetPath, 'utf8'));
+  assert.equal(new URL(process.env.BASE).origin, new URL(base).origin, '浏览器与故障控制端须指向同一隔离工作台');
+}
+
+async function verifySSEReconnect(page, base, reopen) {
+  const endpoint = new URL('/api/timeline/stream', base);
+  const matchesStream = url => url.origin === endpoint.origin && url.pathname === endpoint.pathname;
+  let activeStream;
+  const relay = createServer((request, response) => {
+    const target = new URL(request.url, endpoint);
+    if (request.method !== 'GET' || !matchesStream(target)) {
+      response.writeHead(404).end();
+      return;
+    }
+    activeStream = response;
+    const upstream = get(target, stream => {
+      response.writeHead(stream.statusCode, {
+        'Content-Type': stream.headers['content-type'] ?? 'application/octet-stream',
+        'Access-Control-Allow-Origin': endpoint.origin,
+        'Cache-Control': 'no-cache',
+      });
+      stream.pipe(response);
+    });
+    upstream.on('error', () => response.destroy());
+    response.once('close', () => upstream.destroy());
+  });
+  const cdp = await page.context().newCDPSession(page);
+  const routeStream = route => {
+    const url = new URL(route.request().url());
+    url.host = '127.0.0.1:' + relay.address().port;
+    return route.continue({ url: url.href });
+  };
+  // 浏览器能解析真实服务端的 hello，才算工作台连上了事件流。
+  const waitForHello = async () => {
+    for await (const [event] of on(cdp, 'Network.eventSourceMessageReceived', {
+      signal: AbortSignal.timeout(browserTimeout),
+    })) {
+      if (event.eventName === 'hello') return event.requestId;
+    }
+  };
+  try {
+    // 清掉重载前的浏览器连接，避免把普通离线恢复算作专项断流前的 hello。
+    await page.goto('about:blank');
+    await once(relay.listen(0, '127.0.0.1'), 'listening');
+    await cdp.send('Network.enable');
+    await page.route(matchesStream, routeStream);
+    const [firstStream] = await Promise.all([waitForHello(), reopen()]);
+    assert.ok(activeStream && !activeStream.destroyed, '首次 SSE 连接须仍然存活');
+
+    let reconnected = false;
+    const [secondStream, refreshed] = await Promise.all([
+      waitForHello().then(id => {
+        reconnected = true;
+        return id;
+      }),
+      page.waitForRequest(request => reconnected && request.method() === 'GET' &&
+        new URL(request.url()).pathname === '/api/inbox'),
+      // Chromium 离线不会稳定地终止现有流。这里只切断本页 SSE 的真实 TCP 连接。
+      Promise.resolve().then(() => activeStream.destroy()),
+    ]);
+    assert.notEqual(secondStream, firstStream, '浏览器须打开新的 SSE 请求');
+    const response = await refreshed.response();
+    assert.equal(response?.status(), 200, '第二次 hello 后须成功刷新全局收件箱');
+    return { stream: endpoint.pathname, firstStream, secondStream, refreshStatus: response.status() };
+  } finally {
+    await page.unroute(matchesStream, routeStream);
+    relay.close();
+    relay.closeAllConnections();
+    await cdp.detach();
   }
+}
+
+async function backlogResumeRun(fixture) {
+  const { page, panel, request, role, open, openGeneration, facts } = fixture;
+  await uploadMarkdown(fixture, 'ad', 'resume-ad.md', ['# 领料设计', '', '~~~backlog-run-contract',
+    contractJSON, '~~~'].join('\n'));
+  const confirmed = await confirmGeneration(fixture);
+  const { runsPath, confirmationSeq, generationId } = confirmed;
+  const old = await request('POST', runsPath, {
+    confirmationSeq, environment: 'dev', excludedStoryIds: [], requestId: randomUUID(),
+  }, 202);
+  const oldReady = await waitReady(request, runsPath + '/' + encodeURIComponent(old.id));
+  assertPinnedRun(oldReady, confirmed, 'dev');
+
+  const history = panel.getByRole('region', { name: '自动跑通记录', exact: true });
+  const row = id => history.getByRole('button').filter({ has: page.getByText(id, { exact: true }) });
+  const refresh = () => history.getByRole('button', { name: '刷新运行记录', exact: true }).click();
+  const reloadScope = async () => {
+    await open();
+    await openGeneration(generationId);
+  };
+  const ledgers = () => Promise.all([facts(), facts('units')]);
+  const exchange = process.env.I3_RESUME_CONTROL_DIR;
+  let blockedStart, blockedStatus, restored, failedDispatch, start, runId, runPath, queued, reconnect, unreadable, reservation;
+  try {
+    blockedStart = await faultControl(exchange, 'block-start');
+    await panel.getByText('自动跑通执行范围', { exact: true }).click();
+    await panel.getByLabel('目标环境', { exact: true }).selectOption('test');
+    await panel.getByRole('button', { name: '核对执行范围', exact: true }).click();
+    const response = await postFromUI(page, runsPath, panel.getByRole('button', { name: '启动自动跑通', exact: true }));
+    start = response.request().postDataJSON();
+    assert.ok(start.requestId);
+    assert.deepEqual(start, { confirmationSeq, environment: 'test', excludedStoryIds: [], requestId: start.requestId });
+    failedDispatch = { status: response.status(), body: await readJSON(response, [500, 503]) };
+    const listed = (await request('GET', runsPath)).runs;
+    assert.equal(listed.length, 2);
+    const reserved = listed.find(run => run.id !== old.id);
+    assert.ok(reserved);
+    runId = reserved.id;
+    runPath = runsPath + '/' + encodeURIComponent(runId);
+    queued = await request('GET', runPath);
+    assertPinnedRun(queued, confirmed, 'test');
+    assert.equal(queued.status, 'queued');
+    assert.equal(queued.result, undefined);
+    assert.equal(queued.workspace, undefined);
+    assert.equal(queued.timeline.currentStep, 'request');
+    assertTaskFields(queued.recovery, {
+      status: 'intervention', step: 'request', reason: 'dispatch-missing',
+    }, '启动失败的恢复提示');
+    const queuedLedgers = await ledgers();
+    const accepted = runFacts(queuedLedgers[0], runId);
+    assert.deepEqual(accepted.map(fact => fact.type), ['backlog.run.requested']);
+    [reservation] = accepted;
+    assert.equal(reservation.actor, 'PA');
+    assert.equal(reservation.payload.confirmationSeq, confirmationSeq);
+
+    await refresh();
+    await row(runId).click();
+    const detail = runDetail(panel, runId);
+    const recovery = detail.getByTestId('backlog-run-recovery');
+    const intervention = runStatus(detail, '待介入');
+    const dispatch = detail.getByRole('button', { name: '重试启动执行', exact: true });
+    const currentStep = detail.getByTestId('backlog-run-timeline')
+      .locator('[data-step="request"][data-state="intervention"][aria-current="step"]');
+    await intervention.waitFor();
+    await currentStep.getByText('预约执行', { exact: true }).waitFor();
+    await history.getByTestId('backlog-pause-unsupported')
+      .filter({ hasText: /^在线暂停暂不支持$/ }).waitFor();
+    assert.equal(await history.getByRole('button', { name: /暂停|挂起/ }).count(), 0);
+    await recovery.getByRole('status').filter({ hasText: /未找到此预约对应的工作流/ }).waitFor();
+    await capture(fixture, currentStep, '27-backlog-run-intervention.png');
+    pass('调度失败后保留排队回执，页面显示待介入与预约阶段，并明确在线暂停不可用');
+
+    // 最新记录是待介入执行。重开工作台后仍选中较旧执行才证明保留了明确的选择。
+    await row(old.id).click();
+    await runDetail(panel, old.id).waitFor();
+    await reloadScope();
+    await runDetail(panel, old.id).waitFor();
+    await row(old.id).and(history.locator('[aria-pressed="true"]')).waitFor();
+    await row(runId).click();
+    await intervention.waitFor();
+    await reloadScope();
+    await intervention.waitFor();
+
+    const context = page.context();
+    const offlineSnapshot = recovery.getByText('显示的是上次读取的证据。', { exact: true });
+    try {
+      await context.setOffline(true);
+      await page.waitForFunction(() => !navigator.onLine);
+      await offlineSnapshot.waitFor();
+      await currentStep.waitFor();
+    } finally {
+      await context.setOffline(false);
+    }
+    await page.waitForFunction(() => navigator.onLine);
+    await offlineSnapshot.waitFor({ state: 'hidden' });
+    await intervention.waitFor();
+    reconnect = await verifySSEReconnect(page, fixture.base, async () => {
+      await reloadScope();
+      await intervention.waitFor();
+    });
+    await intervention.waitFor();
+    await row(runId).and(history.locator('[aria-pressed="true"]')).waitFor();
+    assert.deepEqual(await ledgers(), queuedLedgers, '离线与重连不得追加执行事实');
+    pass('重载与离线保留选中的执行，真实事件流断开重连后刷新全局收件箱');
+
+    blockedStatus = await faultControl(exchange, 'block-status');
+    unreadable = await request('GET', runPath);
+    assert.equal(unreadable.id, runId);
+    assert.equal(unreadable.status, 'queued');
+    assert.deepEqual(unreadable.timeline, queued.timeline);
+    assert.equal(unreadable.result, undefined);
+    assert.equal(unreadable.workspace, undefined);
+    assert.equal(unreadable.testReport, undefined);
+    assert.equal(unreadable.buildEvidence, undefined);
+    assertTaskFields(unreadable.recovery, {
+      status: 'intervention', step: 'request', reason: 'unavailable',
+    }, '状态查询失败的恢复提示');
+    await refresh();
+    await recovery.getByRole('status').filter({ hasText: /暂时无法核对工作流状态/ }).waitFor();
+    await intervention.waitFor();
+    await currentStep.waitFor();
+    await dispatch.waitFor({ state: 'hidden' });
+    assert.deepEqual(await ledgers(), queuedLedgers, '状态读失败不能追加任何单元或登记事实');
+    pass('只阻断工作流状态读取时显示待介入及可核对阶段，两个账本均无新增事实');
+  } finally {
+    restored = await faultControl(exchange, 'restore');
+  }
+
+  assert.equal((await request('GET', runPath)).status, 'queued', '连接恢复不会自动发起执行');
+  await role('SA');
+  const beforeDenied = await ledgers();
+  const dispatchPath = runPath + '/dispatch';
+  const denied = await request('POST', dispatchPath, undefined, 403);
+  assert.deepEqual(await ledgers(), beforeDenied, '无权调度不得改动单元或登记账本');
+  await role('PA');
+  await reloadScope();
+  const detail = runDetail(panel, runId);
+  const response = await postFromUI(page, dispatchPath, detail.getByRole('button', { name: '重试启动执行', exact: true }));
+  const dispatched = await readJSON(response, 202);
+  assert.equal(dispatched.id, runId);
+  const recovered = await waitReady(request, runPath);
+  assert.equal(recovered.id, runId);
+  assertPinnedRun(recovered, confirmed, 'test');
+  assert.equal(recovered.result.runtimeHealthStatus, 200);
+  assert.equal(recovered.result.previewReady, true);
+  assert.equal((await request('GET', runPath + '/preview/status')).status, 'ready');
+  const after = await ledgers();
+  assert.deepEqual(oneRunFact(after[0], runId, 'backlog.run.requested'), reservation);
+  const started = oneRunFact(after[0], runId, 'backlog.run.started');
+  const finished = oneRunFact(after[0], runId, 'backlog.run.finished');
+  assert.ok(reservation.seq < started.seq && started.seq < finished.seq);
+  assert.equal(finished.payload.imageDigest, recovered.result.imageDigest);
+  assertFinishedFact(after[0], recovered);
+  const duplicate = await request('POST', runsPath, start, 202);
+  assert.equal(duplicate.id, runId, '原请求标识必须重放为同一执行');
+  assert.deepEqual(await ledgers(), after, '重放原请求不得写入新的预约或启动事实');
+  const listed = (await request('GET', runsPath)).runs;
+  assert.deepEqual(listed.map(run => run.id).sort(), [old.id, runId].sort());
+  const timeline = detail.getByTestId('backlog-run-timeline');
+  const readyStep = timeline.locator('[data-step="runtime"][data-state="passed"]');
+  await readyStep.getByRole('link', { name: /查看预览证据/ }).waitFor();
+  await detail.getByTestId('backlog-run-recovery').waitFor({ state: 'hidden' });
+  await capture(fixture, readyStep, '28-backlog-run-resumed.png');
+  saveFacts(request, 'backlog-resume', {
+    blockedStart, blockedStatus, restored, start, failedDispatch, oldReady, queued, reconnect, unreadable,
+    denied, dispatched, recovered, duplicate, ledger: after[0],
+  });
+  pass('恢复后从同一回执授权调度，真实执行到达健康终态，重放旧请求不新增执行');
+}
+
+async function main() {
+  if (process.env.I3_RETRY_FAULT_DIR) await assertFaultTarget(process.env.I3_RETRY_FAULT_DIR);
+  if (process.env.I3_RESUME_CONTROL_DIR) await assertFaultTarget(process.env.I3_RESUME_CONTROL_DIR);
   for (const [name, run] of [
     ['auto-run-test', testRun], ['auto-run-dev', devRun], ['auto-run-fail', failingRun],
     ['auto-stale-contract', staleClarificationRun], ['auto-stale-active', staleActiveRun],
@@ -1880,8 +2122,17 @@ async function main() {
       process.exitCode = 1;
     }
   }
+  if (process.env.I3_RESUME_CONTROL_DIR) {
+    try {
+      await withBacklog({ name: 'run-resume', prd, at, prototype: matchingPrototype }, backlogResumeRun);
+    } catch (error) {
+      console.error('FAIL run-resume', error);
+      process.exitCode = 1;
+    }
+  }
 }
 
 const expected = 32 + (process.env.I3_PREVIEW_STOP_DIR ? 1 : 0) +
-  (process.env.I3_RUNTIME_FAIL_DIR ? 2 : 0) + (process.env.I3_RETRY_FAULT_DIR ? 3 : 0);
+  (process.env.I3_RUNTIME_FAIL_DIR ? 2 : 0) + (process.env.I3_RETRY_FAULT_DIR ? 3 : 0) +
+  (process.env.I3_RESUME_CONTROL_DIR ? 4 : 0);
 main().finally(() => console.log('SUMMARY ' + passed + '/' + expected + ' passed'));

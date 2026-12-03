@@ -218,7 +218,11 @@ func TestBacklogMissingStartedInstanceKeepsProgressAndBecomesRetryable(t *testin
 	var status atomic.Int32
 	status.Store(http.StatusNotFound)
 	sidecar := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "sidecar 内部证据", int(status.Load()))
+		if code := int(status.Load()); code == http.StatusNotFound {
+			writeJSON(w, code, map[string]string{"errorCode": "ERR_INSTANCE_ID_NOT_FOUND", "message": "sidecar 内部证据"})
+		} else {
+			http.Error(w, "sidecar 内部证据", code)
+		}
 	}))
 	t.Cleanup(sidecar.Close)
 	s.Dapr = dapr.New(sidecar.URL)
