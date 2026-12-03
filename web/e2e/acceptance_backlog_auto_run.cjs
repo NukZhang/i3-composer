@@ -54,6 +54,7 @@ const browserTimeout = 30_000;
 const readyTimeout = 240_000;
 
 let passed = 0;
+let firstProjectRun;
 function pass(label) {
   passed++;
   console.log('PASS ' + label);
@@ -152,7 +153,7 @@ async function waitReady(request, runPath) {
   assert.fail('等待执行终态超时：' + JSON.stringify(run));
 }
 
-async function verifyReady(fixture, confirmed, runPath, runId, environment) {
+async function verifyReady(fixture, confirmed, runPath, runId, environment, { saveReportEvidence = false } = {}) {
   const ready = await waitReady(fixture.request, runPath);
   assert.equal(ready.id, runId);
   assertPinnedRun(ready, confirmed, environment);
@@ -221,7 +222,7 @@ async function verifyReady(fixture, confirmed, runPath, runId, environment) {
   assert.equal('sha256:' + createHash('sha256').update(await log.body()).digest('hex'), ready.testReport.logDigest);
   const wrongLog = runPath.replace('/' + ready.generationId + '/', '/unknown-generation/') + '/test-log';
   assert.equal((await fixture.page.request.get(new URL(wrongLog, fixture.page.url()).href)).status(), 404);
-  if (environment === 'test') {
+  if (saveReportEvidence) {
     if (process.env.SHOTS) {
       mkdirSync(process.env.SHOTS, { recursive: true });
       writeFileSync(join(process.env.SHOTS, 'code-workspace.zip'), archive);
@@ -458,7 +459,7 @@ async function testRun(fixture) {
   assert.equal(queued.id, initial.id);
   assert.equal(queued.status, 'queued');
 
-  const { ready, manualCheck, link } = await verifyReady(fixture, confirmed, runPath, initial.id, 'test');
+  const { ready, manualCheck, link } = await verifyReady(fixture, confirmed, runPath, initial.id, 'test', { saveReportEvidence: true });
   await capture(fixture, detail.getByText(ready.result.imageDigest, { exact: true }), '03-test-ready.png');
   const record = await exercisePreview(page, link, runPath, initial.id, screenshot);
   pass('DA 从 Backlog 补交契约，AC-001 实跑通过，容器预览现场登记返回 201');
@@ -475,7 +476,7 @@ async function testRun(fixture) {
   const ledger = await facts();
   const events = runFacts(ledger, initial.id);
   assert.deepEqual(events.map(({ type, actor }) => [type, actor]), [
-    ['backlog.run.requested', 'PA'], ['backlog.run.contract.confirmed', 'DA'],
+    ['backlog.run.requested', 'PA'], ['backlog.run.contract.admitted', 'DA'],
     ['backlog.run.started', 'DA'], ['backlog.run.workspace.generated', 'DA'], ['backlog.run.source.checked', 'DA'],
     ['backlog.run.tests.completed', 'DA'], ['backlog.run.finished', 'DA'],
     ['backlog.run.manual.recorded', 'DA'], ['backlog.run.manual.recorded', 'DA'],
@@ -487,6 +488,7 @@ async function testRun(fixture) {
     confirmed, plan, start, pinned, blockedGet, blockedPost, upload, staleSnapshot, oldPRD, rejected, retry,
     queued, ready, record, manualFailed, manualPassed, comparison, replacementPrototype, ledger,
   });
+  firstProjectRun = { runPath, requestId: start.requestId, record, ready };
   pass('AC-002 在页面先显示人工未通过，再显示人工通过，两次证据均可回放');
 }
 
@@ -502,11 +504,22 @@ async function devRun(fixture) {
   assert.equal(adPin.version, upload.version);
   const lockedAD = await request('GET', inputsURL(request) + '/' + snapshot.seq + '/ad');
   assert.deepEqual(lockedAD, { ...adPin, text: ad });
+  assert.ok(firstProjectRun, '需要先完成测试项目的执行');
   const devStart = {
-    confirmationSeq, environment: 'dev', excludedStoryIds: [], requestId: randomUUID(),
+    confirmationSeq, environment: 'test', excludedStoryIds: [], requestId: firstProjectRun.requestId,
   };
-  const initial = await request('POST', runsPath, devStart, 202);
-  assert.equal(initial.status, 'queued');
+  const [initial, duplicate] = await Promise.all([
+    request('POST', runsPath, devStart, 202),
+    request('POST', runsPath, devStart, 202),
+  ]);
+  assert.ok(['queued', 'running'].includes(initial.status));
+  assert.equal(duplicate.id, initial.id);
+  assert.notEqual(initial.id, firstProjectRun.ready.id);
+  const competing = await request('POST', runsPath, { ...devStart, requestId: randomUUID() }, 409);
+  assert.equal(competing.runId, initial.id);
+  assert.equal(competing.generationId, initial.generationId);
+  assert.equal(competing.confirmationSeq, confirmationSeq);
+  pass('并发重放相同请求标识返回同一执行，不同请求标识被已存在的执行挡住');
   assert.deepEqual(initial.gaps ?? [], []);
   const runPath = runsPath + '/' + encodeURIComponent(initial.id);
   const deadline = Date.now() + readyTimeout;
@@ -521,14 +534,14 @@ async function devRun(fixture) {
   const replacement = await uploadMarkdown(fixture, 'prd', 'run-dev-replacement-prd.md',
     prd.replace('## US-001 登记领料', '## US-001 登记现场领料'));
   const blocked = await request('POST', runsPath, {
-    confirmationSeq, environment: 'dev', excludedStoryIds: [], requestId: randomUUID(),
+    confirmationSeq, environment: 'test', excludedStoryIds: [], requestId: randomUUID(),
   }, 409);
   assert.match(blocked.error, /输入已变化/);
   const replay = await request('POST', runsPath, devStart, 202);
   assert.equal(replay.id, initial.id);
-  assertPinnedRun(replay, confirmed, 'dev');
+  assertPinnedRun(replay, confirmed, 'test');
   await fixture.panel.getByRole('button', { name: '刷新运行记录', exact: true }).click();
-  const { ready, detail } = await verifyReady(fixture, confirmed, runPath, initial.id, 'dev');
+  const { ready, detail, link } = await verifyReady(fixture, confirmed, runPath, initial.id, 'test');
   const preview = await fixture.page.request.get(new URL(runPath + '/preview', fixture.page.url()).href);
   assert.equal(preview.status(), 200, await preview.text());
   assert.match(await preview.text(), /name="field_reference"/);
@@ -549,6 +562,34 @@ async function devRun(fixture) {
   }
   pass('刷新同一运行时重新核对质量摘要，容器不可用时由一致变为判不了');
 
+  assert.notEqual(ready.result.containerId, firstProjectRun.ready.result.containerId);
+  const recovery = await request('POST', runsPath, devStart, 202);
+  assert.deepEqual(recovery.result, ready.result);
+  assert.equal(recovery.status, 'passed');
+  const foreign = runsPath + '/' + encodeURIComponent(firstProjectRun.ready.id);
+  await request('GET', foreign + '/workspace', undefined, 404);
+  await request('GET', foreign + '/preview', undefined, 404);
+  const ownURL = new URL(firstProjectRun.runPath + '/preview', fixture.page.url()).href;
+  const form = { action: 'lookup', recordId: firstProjectRun.record.id };
+  const source = await fixture.page.request.post(ownURL, { form });
+  assert.equal(source.status(), 200);
+  assert.match(await source.text(), /服务返回 HTTP 200/);
+  const [otherPreview] = await Promise.all([fixture.page.waitForEvent('popup'), link.click()]);
+  try {
+    await otherPreview.waitForLoadState();
+    assert.equal(new URL(otherPreview.url()).pathname, runPath + '/preview');
+    await otherPreview.getByLabel('记录编号', { exact: true }).fill(form.recordId);
+    assert.equal((await postFromUI(otherPreview, runPath + '/preview',
+      otherPreview.getByRole('button', { name: '查询', exact: true }))).status(), 200);
+    await otherPreview.getByRole('heading', { name: '服务返回 HTTP 404', exact: true }).waitFor();
+    await fixture.screenshot(otherPreview, '11-project-isolation.png');
+  } finally {
+    await otherPreview.close();
+  }
+  const isolation = { sourceRun: firstProjectRun.ready.id, targetRun: ready.id, recordId: form.recordId,
+    sourceLookup: 200, targetLookup: 404, crossWorkspace: 404, crossPreview: 404 };
+  pass('两个项目复用请求标识仍获得独立执行及容器，账本、工作区入口和运行数据各自归属');
+
   const ledger = await facts();
   assert.deepEqual(runFacts(ledger, initial.id).map(({ type }) => type),
     ['backlog.run.requested', 'backlog.run.started', 'backlog.run.workspace.generated', 'backlog.run.source.checked',
@@ -558,8 +599,8 @@ async function devRun(fixture) {
   const inputChange = ledger.find(({ type, payload }) => type === 'artifact.drafted' && payload.t === 'prd' && payload.v === replacement.version);
   assert(runStart.seq < inputChange.seq && inputChange.seq < runFinish.seq, 'PRD 换版发生于工作流实际启动与结束之间');
   assertFinishedFact(ledger, ready);
-  saveFacts(request, 'dev', { upload, lockedAD, confirmed, initial, active, replacement, blocked, replay, ready, comparison, previewStatus: preview.status(), ledger });
-  pass('开发环境根据锁定 AD 与 AT 生成契约，启动后替换 PRD，原快照继续实跑并开放预览');
+  saveFacts(request, 'dev', { upload, lockedAD, confirmed, initial, duplicate, competing, active, replacement, blocked, replay, ready, recovery, comparison, isolation, previewStatus: preview.status(), ledger });
+  pass('第二个项目根据锁定 AD 与 AT 生成契约，启动后替换 PRD，原快照继续实跑并开放预览');
 }
 
 async function failingRun(fixture) {
@@ -612,6 +653,72 @@ async function requestTestLog(page, runPath) {
   return response.text();
 }
 
+async function overlappingProjects() {
+  const ad = ['# 并发执行验收', '', '~~~backlog-run-contract',
+    JSON.stringify({ ...contract, spec: { ...contract.spec, scenarios: [] } }), '~~~'].join('\n');
+  await withBacklog({ name: 'concurrent-first', prd, at: devAT }, async first => {
+    await uploadMarkdown(first, 'ad', 'concurrent-first.md', ad);
+    const firstConfirmed = await confirmGeneration(first);
+    await withBacklog({ name: 'concurrent-second', prd, at: devAT }, async second => {
+      await uploadMarkdown(second, 'ad', 'concurrent-second.md', ad);
+      const secondConfirmed = await confirmGeneration(second);
+      const requestId = randomUUID();
+      const start = async (fixture, plan, environment) => {
+        const payload = { confirmationSeq: plan.confirmationSeq, environment, excludedStoryIds: [], requestId };
+        // 两次预约可能同时写登记凭据。使用原请求标识重放，保留同一个确认版本和范围。
+        for (let attempt = 1; attempt <= 5; attempt++) {
+          const response = await fixture.page.request.post(new URL(plan.runsPath, fixture.page.url()).href, { data: payload });
+          if (response.status() === 202) return { run: await response.json(), attempt };
+          const problem = await readJSON(response, 409);
+          assert.equal(problem.runId, undefined);
+          assert.match(problem.error, /输入或执行状态已变化|写入没有成功|并发/);
+          await delay(100);
+        }
+        assert.fail('独立项目的预约仍未获得写入凭据');
+      };
+      const admitted = await Promise.all([start(first, firstConfirmed, 'test'), start(second, secondConfirmed, 'test')]);
+      assert.notEqual(admitted[0].run.id, admitted[1].run.id);
+      const paths = [firstConfirmed, secondConfirmed].map((plan, i) => plan.runsPath + '/' + admitted[i].run.id);
+      const limit = Date.now() + readyTimeout;
+      let runningWitness;
+      do {
+        const a = await first.request('GET', paths[0]);
+        const b = await second.request('GET', paths[1]);
+        if (a.status === 'running' && b.status === 'running') {
+          const stillRunning = await first.request('GET', paths[0]);
+          if (stillRunning.status === 'running') {
+            // B 的查询响应夹在 A 两次运行态响应之间，即使账本时间戳同秒也能证明重叠。
+            runningWitness = [a, b, stillRunning].map(({ id, status }) => ({ id, status }));
+          }
+          break;
+        }
+        if (a.result || b.result) break;
+        await delay(150);
+      } while (Date.now() < limit);
+      const ready = await Promise.all([waitReady(first.request, paths[0]), waitReady(second.request, paths[1])]);
+      const allFacts = await Promise.all([first.facts(), second.facts()]);
+      const evidence = ready.map((run, i) => {
+        const events = runFacts(allFacts[i], run.id);
+        const start = events.find(({ type }) => type === 'backlog.run.started');
+        const finish = events.find(({ type }) => type === 'backlog.run.finished');
+        assert.ok(start && finish && start.seq < finish.seq);
+        return { requested: admitted[i], projectId: run.projectId, unitId: run.unitId, start, finish };
+      });
+      const latestStart = Math.max(...evidence.map(run => Date.parse(run.start.at)));
+      const earliestFinish = Math.min(...evidence.map(run => Date.parse(run.finish.at)));
+      assert.ok(runningWitness || latestStart < earliestFinish, '执行状态查询或账本区间必须证明两条工作流重叠');
+      assert.notEqual(ready[0].result.containerId, ready[1].result.containerId);
+      assert.notEqual(evidence[0].finish.payload.previewTarget, evidence[1].finish.payload.previewTarget);
+      assert.equal((await first.request('GET', paths[0])).result.imageDigest, ready[0].result.imageDigest);
+      assert.equal((await second.request('GET', paths[1])).result.imageDigest, ready[1].result.imageDigest);
+      if (process.env.SHOTS) {
+        writeFileSync(join(process.env.SHOTS, 'facts-overlap.json'), JSON.stringify({ requestId, runningWitness, runs: evidence }, null, 2) + '\n');
+      }
+      pass('两个项目实际同时处于工作流执行态，分别产生专用账本事实、运行容器和预览地址');
+    });
+  });
+}
+
 async function main() {
   for (const [name, run] of [['auto-run-test', testRun], ['auto-run-dev', devRun], ['auto-run-fail', failingRun]]) {
     try {
@@ -624,6 +731,12 @@ async function main() {
       process.exitCode = 1;
     }
   }
+  try {
+    await overlappingProjects();
+  } catch (error) {
+    console.error('FAIL overlapping-projects', error);
+    process.exitCode = 1;
+  }
 }
 
-main().finally(() => console.log('SUMMARY ' + passed + '/13 passed'));
+main().finally(() => console.log('SUMMARY ' + passed + '/16 passed'));

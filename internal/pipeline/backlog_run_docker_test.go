@@ -137,6 +137,68 @@ func TestStartBacklogImage(t *testing.T) {
 	})
 }
 
+func TestResumeBacklogImageAcrossUpgrade(t *testing.T) {
+	binary := compileBacklogDockerFixture(t)
+	p := &Pipeline{Store: artifacts.New(t.TempDir())}
+	oldDigest, _, err := p.Store.Put(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newDigest, _, err := p.Store.Put(append(bytes.Clone(binary), 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := newBacklogDockerFake(t, binary, http.StatusNotFound)
+	ctx := t.Context()
+	const runID, env = "upgrade-run", "dev"
+	if digest, image, err := p.ResumeBacklogImage(ctx, runID, env); err != nil || digest != "" || image != (BacklogImageRun{}) {
+		t.Fatalf("no previous container = %q, %+v, %v", digest, image, err)
+	}
+	before, err := p.StartBacklogImage(ctx, runID, env, oldDigest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.StartBacklogImage(ctx, runID, env, newDigest); err == nil {
+		t.Fatal("the strict start accepted a digest change")
+	}
+	fake.mu.Lock()
+	fake.starts = 0 // 模拟旧活动创建容器后尚未写入终态，原容器已停止。
+	fake.mu.Unlock()
+	if digest, image, err := p.ResumeBacklogImage(ctx, runID, env); err != nil || digest != oldDigest || image != before {
+		t.Fatalf("resumed = %q, %+v, %v, want %q, %+v", digest, image, err, oldDigest, before)
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(*backlogDockerFake)
+	}{
+		{"unrelated run", func(f *backlogDockerFake) { f.labels[backlogOwnerLabel] = "other" }},
+		{"wrong environment", func(f *backlogDockerFake) { f.labels[backlogEnvLabel] = "test" }},
+		{"missing binary artifact", func(f *backlogDockerFake) { f.labels[backlogBinaryLabel] = artifacts.DigestOf([]byte("missing")) }},
+		{"wrong image digest binding", func(f *backlogDockerFake) { f.imageLabels[backlogBinaryLabel] = newDigest }},
+		{"wrong executable contents", func(f *backlogDockerFake) { f.archiveBinary = append([]byte{0}, binary[1:]...) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake.mu.Lock()
+			fake.starts = 0
+			fake.labels[backlogOwnerLabel] = fake.imageLabels[backlogOwnerLabel]
+			fake.labels[backlogEnvLabel] = env
+			fake.labels[backlogBinaryLabel] = oldDigest
+			fake.imageLabels[backlogBinaryLabel] = oldDigest
+			fake.archiveBinary = binary
+			tc.edit(fake)
+			fake.mu.Unlock()
+			if digest, image, err := p.ResumeBacklogImage(ctx, runID, env); err == nil || digest != "" || image != (BacklogImageRun{}) {
+				t.Fatalf("unverified container reported evidence: %q, %+v, %v", digest, image, err)
+			}
+			fake.mu.Lock()
+			defer fake.mu.Unlock()
+			if fake.builds != 1 || fake.creates != 1 || fake.starts != 0 || len(fake.deletes) != 0 {
+				t.Fatalf("unexpected mutations: builds=%d creates=%d starts=%d deletes=%v", fake.builds, fake.creates, fake.starts, fake.deletes)
+			}
+		})
+	}
+}
+
 func TestBacklogDockerPreviewBaseUsesExactNetwork(t *testing.T) {
 	var container backlogContainer
 	err := json.Unmarshal([]byte(`{
@@ -179,6 +241,7 @@ func compileBacklogDockerFixture(t *testing.T) []byte {
 type backlogDockerFake struct {
 	t              *testing.T
 	binary         []byte
+	archiveBinary  []byte
 	preview        *httptest.Server
 	mu             sync.Mutex
 	rootStatus     int
@@ -203,7 +266,7 @@ type backlogDockerFake struct {
 func newBacklogDockerFake(t *testing.T, binary []byte, rootStatus int) *backlogDockerFake {
 	t.Helper()
 	f := &backlogDockerFake{
-		t: t, binary: binary, rootStatus: rootStatus, hostIP: "127.0.0.1",
+		t: t, binary: binary, archiveBinary: binary, rootStatus: rootStatus, hostIP: "127.0.0.1",
 		imageID: "sha256:" + strings.Repeat("a", 64), containerID: strings.Repeat("b", 64),
 	}
 	f.preview = httptest.NewServer(http.HandlerFunc(f.servePreview))
@@ -271,6 +334,16 @@ func (f *backlogDockerFake) serveDocker(w http.ResponseWriter, r *http.Request) 
 		f.create(w, r)
 	case r.Method == "GET" && strings.HasPrefix(path, "/containers/") && strings.HasSuffix(path, "/json"):
 		f.inspectContainer(w, strings.TrimSuffix(strings.TrimPrefix(path, "/containers/"), "/json"))
+	case r.Method == "GET" && path == "/containers/"+f.containerID+"/archive" && r.URL.Query().Get("path") == "/service":
+		tw := tar.NewWriter(w)
+		if err := tw.WriteHeader(&tar.Header{Name: "service", Mode: 0o755, Size: int64(len(f.archiveBinary))}); err != nil {
+			f.t.Error(err)
+		} else if _, err := tw.Write(f.archiveBinary); err != nil {
+			f.t.Error(err)
+		}
+		if err := tw.Close(); err != nil {
+			f.t.Error(err)
+		}
 	case r.Method == "POST" && path == "/containers/"+f.containerID+"/start":
 		f.starts++
 		w.WriteHeader(http.StatusNoContent)

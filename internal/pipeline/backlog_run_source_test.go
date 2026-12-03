@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -176,5 +177,102 @@ func TestCheckBacklogSourceCompilesWithoutExecuting(t *testing.T) {
 	}
 	if stored, err := p.Store.List(); err != nil || len(stored) != 0 {
 		t.Fatalf("静态检查不应发布提交或镜像：%v, %v", stored, err)
+	}
+}
+
+func TestBacklogGoTestIsolatesChildEnvironment(t *testing.T) {
+	host := t.TempDir()
+	t.Setenv("HOME", host)
+	t.Setenv("TMPDIR", host)
+	t.Setenv("GOMODCACHE", host)
+	t.Setenv("GOCACHE", filepath.Join(host, "go-build"))
+	t.Setenv("GOROOT", runtime.GOROOT())
+	t.Setenv("GOOS", runtime.GOOS)
+	t.Setenv("GOARCH", runtime.GOARCH)
+	t.Setenv("I3_SYNTHETIC_WORKBENCH_SECRET", "workbench-canary")
+	t.Setenv("I3_SYNTHETIC_PROJECT_SECRET", "project-canary")
+	t.Setenv("GOAUTH", "synthetic-auth-canary")
+	p := &Pipeline{Store: artifacts.New(t.TempDir())}
+	report, err := p.TestBacklogSource(t.Context(), "run", map[string]string{
+		"go.mod": "module example.com/childenv\n\ngo 1.22\n",
+		"env_test.go": `package childenv
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+)
+
+func TestChildEnvironment(t *testing.T) {
+	for _, key := range []string{"I3_SYNTHETIC_WORKBENCH_SECRET", "I3_SYNTHETIC_PROJECT_SECRET", "GOAUTH"} {
+		if _, exists := os.LookupEnv(key); exists {
+			t.Errorf("unexpected inherited variable: %s", key)
+		}
+	}
+	work, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, err = filepath.EvalSymlinks(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	private := filepath.Dir(work)
+	seen := map[string]bool{}
+	for _, key := range []string{"HOME", "TMPDIR", "GOMODCACHE"} {
+		dir := os.Getenv(key)
+		resolved, err := filepath.EvalSymlinks(dir)
+		if !filepath.IsAbs(dir) || err != nil || filepath.Dir(resolved) != private || seen[resolved] {
+			t.Errorf("%s must be a separate directory under the run root", key)
+		}
+		seen[resolved] = true
+	}
+	tmp, err := os.CreateTemp(os.TempDir(), "canary-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp.Close()
+	if filepath.Dir(tmp.Name()) != os.Getenv("TMPDIR") {
+		t.Error("child temporary file escaped TMPDIR")
+	}
+	if os.Getenv("PATH") == "" || os.Getenv("GOROOT") == "" ||
+		os.Getenv("GOOS") != runtime.GOOS || os.Getenv("GOARCH") != runtime.GOARCH ||
+		filepath.Base(os.Getenv("GOCACHE")) != "go-build" {
+		t.Error("required toolchain configuration was lost")
+	}
+}
+`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Error != "" || len(report.Cases) != 1 || report.Cases[0].Status != "passed" {
+		t.Fatalf("synthetic child environment test failed: %s (%+v)", report.Error, report.Cases)
+	}
+}
+
+func TestBuildBacklogSourceRegistersReproducibleLinuxBinary(t *testing.T) {
+	t.Setenv("GOOS", "linux")
+	t.Setenv("GOARCH", "arm64")
+	t.Setenv("GOCACHEPROG", filepath.Join(t.TempDir(), "cache-program-canary"))
+	p := &Pipeline{Store: artifacts.New(t.TempDir())}
+	files := map[string]string{
+		"go.mod":              "module example.com/buildenv\n\ngo 1.22\n",
+		domain.GoServiceEntry: "package main\nfunc main() {}\n",
+	}
+	digest, err := p.BuildBacklogSource(t.Context(), "first-run", files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary, err := p.Store.Get(digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if arch, err := backlogBinaryArch(binary); err != nil || arch != "arm64" {
+		t.Fatalf("stored binary target = %q, %v, want Linux arm64", arch, err)
+	}
+	if retry, err := p.BuildBacklogSource(t.Context(), "another-run", files); err != nil || retry != digest {
+		t.Fatalf("rebuilt digest = %q, %v, want %q", retry, err, digest)
 	}
 }

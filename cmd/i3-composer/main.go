@@ -203,6 +203,17 @@ func run() error {
 		}
 	}
 	srv.SpecCoding = coding != nil
+	checkBacklogPreview := func(ctx context.Context, id, env, digest string, result pipeline.BacklogImageRun) (wf.BacklogRunImage, error) {
+		health, err := exec.ExecuteBacklogPreview(ctx, id, env, result, digest,
+			pipeline.BacklogPreviewRequest{Method: http.MethodGet, Path: "/healthz"})
+		if err != nil {
+			return wf.BacklogRunImage{}, fmt.Errorf("原容器的交互预览检查未通过：%w", err)
+		}
+		if health.Status != http.StatusOK {
+			return wf.BacklogRunImage{}, fmt.Errorf("原容器的交互预览检查返回 HTTP %d", health.Status)
+		}
+		return wf.BacklogRunImage{ImageDigest: result.ImageDigest, ContainerID: result.ContainerID, PreviewTarget: result.PreviewURL}, nil
+	}
 	acts := &wf.Activities{D: wf.Deps{
 		Log:                   log,
 		GenSpecCode:           specgen.Files,
@@ -214,18 +225,21 @@ func run() error {
 		TestBacklogSource:     exec.TestBacklogSource,
 		BacklogSources:        srv.BacklogGenerationSources,
 		CheckAndCommitBacklog: exec.CheckAndCommitBacklogSource,
+		BuildBacklogSource:    exec.BuildBacklogSource,
+		ResumeBacklogImage: func(ctx context.Context, id, env string) (string, wf.BacklogRunImage, error) {
+			digest, result, err := exec.ResumeBacklogImage(ctx, id, env)
+			if err != nil || digest == "" {
+				return "", wf.BacklogRunImage{}, err
+			}
+			image, err := checkBacklogPreview(ctx, id, env, digest, result)
+			return digest, image, err
+		},
 		StartBacklogImage: func(ctx context.Context, id, env, digest string) (wf.BacklogRunImage, error) {
 			result, err := exec.StartBacklogImage(ctx, id, env, digest)
-			if err == nil {
-				health, probeErr := exec.ExecuteBacklogPreview(ctx, id, env, result, digest,
-					pipeline.BacklogPreviewRequest{Method: http.MethodGet, Path: "/healthz"})
-				if probeErr != nil {
-					err = fmt.Errorf("原容器的交互预览检查未通过：%w", probeErr)
-				} else if health.Status != http.StatusOK {
-					err = fmt.Errorf("原容器的交互预览检查返回 HTTP %d", health.Status)
-				}
+			if err != nil {
+				return wf.BacklogRunImage{}, err
 			}
-			return wf.BacklogRunImage{ImageDigest: result.ImageDigest, ContainerID: result.ContainerID, PreviewTarget: result.PreviewURL}, err
+			return checkBacklogPreview(ctx, id, env, digest, result)
 		},
 		Coding: coding,
 		Pub:    publisher{dc: dc, pubsub: pubsub},

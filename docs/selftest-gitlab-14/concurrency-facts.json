@@ -1,0 +1,308 @@
+{
+  "sameRequest": {
+    "initial": {
+      "id": "backlog_run_947eec9e7b852609d430af4c4cfd85de",
+      "status": "queued",
+      "generationId": "backlog_auto_run_dev_i14e_7_68993fa818ff7c5f1a43cd00",
+      "confirmationSeq": 14
+    },
+    "duplicate": {
+      "id": "backlog_run_947eec9e7b852609d430af4c4cfd85de",
+      "status": "queued",
+      "generationId": "backlog_auto_run_dev_i14e_7_68993fa818ff7c5f1a43cd00",
+      "confirmationSeq": 14
+    },
+    "recovery": {
+      "id": "backlog_run_947eec9e7b852609d430af4c4cfd85de",
+      "status": "passed",
+      "generationId": "backlog_auto_run_dev_i14e_7_68993fa818ff7c5f1a43cd00",
+      "confirmationSeq": 14
+    }
+  },
+  "conflictingRequest": {
+    "confirmationSeq": 14,
+    "error": "此 PBC 已有未结束的执行 backlog_run_947eec9e7b852609d430af4c4cfd85de，请查看原执行详情",
+    "generationId": "backlog_auto_run_dev_i14e_7_68993fa818ff7c5f1a43cd00",
+    "runId": "backlog_run_947eec9e7b852609d430af4c4cfd85de"
+  },
+  "projectPreview": {
+    "sourceRun": "backlog_run_947be413102efe0a6322332dc497593e",
+    "targetRun": "backlog_run_947eec9e7b852609d430af4c4cfd85de",
+    "recordId": "dfe6513a91329250ffee073785cb586c",
+    "sourceLookup": 200,
+    "targetLookup": 404,
+    "crossWorkspace": 404,
+    "crossPreview": 404
+  },
+  "overlappingProjects": {
+    "requestId": "cf0c23a1-5c92-437e-bcbb-1d1b14063652",
+    "runningWitness": [
+      {
+        "id": "backlog_run_fb54cc59d20b86471d5993585bbc0f3a",
+        "status": "running"
+      },
+      {
+        "id": "backlog_run_de7f06cf674ce1a504f442fbb0f65d12",
+        "status": "running"
+      },
+      {
+        "id": "backlog_run_fb54cc59d20b86471d5993585bbc0f3a",
+        "status": "running"
+      }
+    ],
+    "runs": [
+      {
+        "requested": {
+          "run": {
+            "id": "backlog_run_fb54cc59d20b86471d5993585bbc0f3a",
+            "generationId": "backlog_concurrent_first_i14e_7_2752b722f5f9648d5365aff8",
+            "projectId": "pddfd",
+            "unitId": "concurrent-first-i14e",
+            "registrySeq": 30,
+            "confirmationSeq": 14,
+            "snapshotSeq": 7,
+            "snapshotHash": "sha256:6f08da2b54d762d50de28209e41d8630ea1f371a749562b7ce5d31c3032769a9",
+            "inputs": [
+              {
+                "kind": "brd",
+                "version": "v0.2",
+                "digest": "sha256:1a88680a0d1506cdc7a0cb0d2ec57b88013955d8e39fe08e06564e8cfa8f484a",
+                "format": "markdown",
+                "sourceSeq": 32,
+                "sourceHash": "sha256:3b5afccc64a1a5de4dbb2edd66c57439c965c3eab2cd0361b0db727f82f21ae9"
+              },
+              {
+                "kind": "prd",
+                "version": "1.0.1",
+                "digest": "sha256:43fd853842f8daaacb399a6843ebfa40e64682a0a0aa8bdfe1806c03380b09e2",
+                "format": "markdown",
+                "sourceSeq": 2,
+                "sourceHash": "sha256:5ff5048afd2ad6faa29f07a1ee9c57c4deef801a3a95b5f6084f9911927614b0"
+              },
+              {
+                "kind": "ad",
+                "version": "1.0.2",
+                "digest": "sha256:b22ef6a20fb676b733eed9416c1d648483b302b88c328adb57b967fef6fb971b",
+                "format": "markdown",
+                "sourceSeq": 6,
+                "sourceHash": "sha256:b73e1334f66de157b5a9145421dd1feefd9cdd265a7be2a2e21c7afc1cf2d5bd"
+              },
+              {
+                "kind": "at",
+                "version": "1.0.1",
+                "digest": "sha256:e3f65e6fe948ac76fd49bdbf985314bff5716b80ea010d458db3f64a4f069e1d",
+                "format": "markdown",
+                "sourceSeq": 3,
+                "sourceHash": "sha256:d768b9971eb49117155cfd1e5256e7bc0d454858d7791ccc1049ae6be3d0cad9"
+              },
+              {
+                "kind": "proto",
+                "version": "1.0.1",
+                "digest": "sha256:d0b9697a9c2c03461604499f17fbd21d582b168603785e3d43392476dc75cf29",
+                "format": "html",
+                "sourceSeq": 5,
+                "sourceHash": "sha256:3c68f197811f17d0e14da5e55e9b7c604c50e312c1d4977dadb7e5e949d72455"
+              }
+            ],
+            "environment": "test",
+            "includedStoryIds": [
+              "US-001",
+              "US-002"
+            ],
+            "excludedStoryIds": [],
+            "automaticTestIds": [
+              "AC-001"
+            ],
+            "manualTestIds": [
+              "AC-002"
+            ],
+            "status": "queued",
+            "by": "PA",
+            "at": "2026-12-03T05:07:22Z",
+            "manual": {}
+          },
+          "attempt": 1
+        },
+        "projectId": "pddfd",
+        "unitId": "concurrent-first-i14e",
+        "start": {
+          "actor": "DA",
+          "at": "2026-12-03T05:07:22Z",
+          "payload": {
+            "id": "backlog_run_fb54cc59d20b86471d5993585bbc0f3a"
+          },
+          "seq": 16,
+          "type": "backlog.run.started"
+        },
+        "finish": {
+          "actor": "DA",
+          "at": "2026-12-03T05:07:25Z",
+          "payload": {
+            "binaryDigest": "sha256:c6d9086f6bc89d3cfd1fe171780acda455c059dd7ca71b59ac351239045e5a30",
+            "commit": "sha256:54c9e851f78a7a463b10d7fce90d23e8d5e6d41c1d3131d1ef6e6c67e958bf17",
+            "containerId": "9046d74e1863ff2cc8c33f80b6579f8301ad386b6fd879a9aecb436f744886b3",
+            "id": "backlog_run_fb54cc59d20b86471d5993585bbc0f3a",
+            "imageDigest": "sha256:7ee51e30fda3752a52e6cc3a60e4b1155b809c175ac51839d2cd3bbe8cf39957",
+            "passedTestIds": [
+              "AC-001"
+            ],
+            "previewReady": true,
+            "previewTarget": "http://172.22.0.5:8080",
+            "stage": "ready"
+          },
+          "seq": 20,
+          "type": "backlog.run.finished"
+        }
+      },
+      {
+        "requested": {
+          "run": {
+            "id": "backlog_run_de7f06cf674ce1a504f442fbb0f65d12",
+            "generationId": "backlog_concurrent_second_i14e_7_e78bbff266c049c3b1927174",
+            "projectId": "pb9f0",
+            "unitId": "concurrent-second-i14e",
+            "registrySeq": 36,
+            "confirmationSeq": 14,
+            "snapshotSeq": 7,
+            "snapshotHash": "sha256:319a17f4508f885f352c610dc2bb4535692acd5aa7beaf48eeba6147fbef7ac2",
+            "inputs": [
+              {
+                "kind": "brd",
+                "version": "v0.2",
+                "digest": "sha256:1a88680a0d1506cdc7a0cb0d2ec57b88013955d8e39fe08e06564e8cfa8f484a",
+                "format": "markdown",
+                "sourceSeq": 38,
+                "sourceHash": "sha256:1b49c02dbf88cda21f7fc44b71d0ab539e62d98af8789068c7a6440bff9ce18b"
+              },
+              {
+                "kind": "prd",
+                "version": "1.0.1",
+                "digest": "sha256:43fd853842f8daaacb399a6843ebfa40e64682a0a0aa8bdfe1806c03380b09e2",
+                "format": "markdown",
+                "sourceSeq": 2,
+                "sourceHash": "sha256:d831ec2431f369973de9baa12cd1baa68919cb9753d54a47b703386f815f720b"
+              },
+              {
+                "kind": "ad",
+                "version": "1.0.2",
+                "digest": "sha256:b22ef6a20fb676b733eed9416c1d648483b302b88c328adb57b967fef6fb971b",
+                "format": "markdown",
+                "sourceSeq": 6,
+                "sourceHash": "sha256:4d31d52a331d6a490d10cef437291b818978268f1c561ca9f03ea866c18c8869"
+              },
+              {
+                "kind": "at",
+                "version": "1.0.1",
+                "digest": "sha256:e3f65e6fe948ac76fd49bdbf985314bff5716b80ea010d458db3f64a4f069e1d",
+                "format": "markdown",
+                "sourceSeq": 3,
+                "sourceHash": "sha256:7a0b1a1add70d3c3ecc6f2c9019f62a1fcefe5f386d51d36408bc98aeadba4ba"
+              },
+              {
+                "kind": "proto",
+                "version": "1.0.1",
+                "digest": "sha256:d0b9697a9c2c03461604499f17fbd21d582b168603785e3d43392476dc75cf29",
+                "format": "html",
+                "sourceSeq": 5,
+                "sourceHash": "sha256:df532ea385bd6ab7ac5d93e973d0257fde7ecff0b8885cca0f6015d54fd914bb"
+              }
+            ],
+            "environment": "test",
+            "includedStoryIds": [
+              "US-001",
+              "US-002"
+            ],
+            "excludedStoryIds": [],
+            "automaticTestIds": [
+              "AC-001"
+            ],
+            "manualTestIds": [
+              "AC-002"
+            ],
+            "status": "queued",
+            "by": "PA",
+            "at": "2026-12-03T05:07:22Z",
+            "manual": {}
+          },
+          "attempt": 2
+        },
+        "projectId": "pb9f0",
+        "unitId": "concurrent-second-i14e",
+        "start": {
+          "actor": "DA",
+          "at": "2026-12-03T05:07:22Z",
+          "payload": {
+            "id": "backlog_run_de7f06cf674ce1a504f442fbb0f65d12"
+          },
+          "seq": 17,
+          "type": "backlog.run.started"
+        },
+        "finish": {
+          "actor": "DA",
+          "at": "2026-12-03T05:07:25Z",
+          "payload": {
+            "binaryDigest": "sha256:c6d9086f6bc89d3cfd1fe171780acda455c059dd7ca71b59ac351239045e5a30",
+            "commit": "sha256:54c9e851f78a7a463b10d7fce90d23e8d5e6d41c1d3131d1ef6e6c67e958bf17",
+            "containerId": "4ad1cca84054bfb036af2755f49cfc37851ec06d2ce54a9165bd6f1c006196f5",
+            "id": "backlog_run_de7f06cf674ce1a504f442fbb0f65d12",
+            "imageDigest": "sha256:2456ab7aaa0eb31fd7a59d32758d7a04f2c0661cadc6a4cb8560b17f39b208c5",
+            "passedTestIds": [
+              "AC-001"
+            ],
+            "previewReady": true,
+            "previewTarget": "http://172.22.0.6:8080",
+            "stage": "ready"
+          },
+          "seq": 21,
+          "type": "backlog.run.finished"
+        }
+      }
+    ]
+  },
+  "runtimeIsolation": {
+    "4ad1cca84054bfb036af2755f49cfc37851ec06d2ce54a9165bd6f1c006196f5": {
+      "ipc": "private",
+      "mountCount": 0,
+      "readOnlyRoot": true,
+      "environmentKeys": [
+        "PORT",
+        "ADDR",
+        "I3_SPEC_DATA_DIR",
+        "PATH"
+      ]
+    },
+    "9046d74e1863ff2cc8c33f80b6579f8301ad386b6fd879a9aecb436f744886b3": {
+      "ipc": "private",
+      "mountCount": 0,
+      "readOnlyRoot": true,
+      "environmentKeys": [
+        "PORT",
+        "ADDR",
+        "I3_SPEC_DATA_DIR",
+        "PATH"
+      ]
+    },
+    "97084165f53d6cbfefcb76715675a2396e93f71b424631ee6f1100b6dee29d77": {
+      "ipc": "private",
+      "mountCount": 0,
+      "readOnlyRoot": true,
+      "environmentKeys": [
+        "PORT",
+        "ADDR",
+        "I3_SPEC_DATA_DIR",
+        "PATH"
+      ]
+    },
+    "1699c71241f01aca66f97cadcd8607e323256d38a84334f211993d11d29b46c8": {
+      "ipc": "private",
+      "mountCount": 0,
+      "readOnlyRoot": true,
+      "environmentKeys": [
+        "PORT",
+        "ADDR",
+        "I3_SPEC_DATA_DIR",
+        "PATH"
+      ]
+    }
+  }
+}
