@@ -138,3 +138,43 @@ func TestCheckAndCommitBacklogSourceCancellation(t *testing.T) {
 		t.Fatalf("digest = %q, error = %v, want context cancellation", digest, err)
 	}
 }
+
+func TestCheckBacklogSourceCompilesWithoutExecuting(t *testing.T) {
+	p := &Pipeline{Store: artifacts.New(t.TempDir())}
+	const module = "module example.com/source\n\ngo 1.22\n"
+	for _, tc := range []struct {
+		name, main, failedCommand, diagnostic string
+	}{
+		{"pass", "package main\nfunc init() { panic(\"静态检查不能执行应用\") }\nfunc main() {}\n", "", ""},
+		{"dependencies", "package main\nimport _ \"example.invalid/unavailable\"\nfunc main() {}\n", "list", "example.invalid/unavailable"},
+		{"static", "package main\nimport \"fmt\"\nfunc main() { fmt.Printf(\"%d\", \"wrong\") }\n", "vet", "main.go:3"},
+		{"compile", "package main\nconst Name = \"缺少 main 入口\"\n", "build", "function main"},
+		{"excluded service", "//go:build excluded\n\npackage main\nfunc main() {}\n", "build", "build constraints exclude all Go files"},
+		{"non-executable service", "package service\n", "build", "main 包"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			steps := p.CheckBacklogSource(t.Context(), "run", map[string]string{
+				"go.mod":              module,
+				domain.GoServiceEntry: tc.main,
+				"internal/other.go":   "package internal\n",
+			})
+			for i, command := range []string{"list", "vet", "build"} {
+				if len(steps) <= i || steps[i].Command != command {
+					t.Fatalf("检查的命令顺序不完整：%+v", steps)
+				}
+				if command == tc.failedCommand {
+					if len(steps) != i+1 || !strings.Contains(steps[i].Error, tc.diagnostic) {
+						t.Fatalf("失败后应保留诊断并停止后续检查：%+v", steps)
+					}
+					return
+				}
+				if steps[i].Error != "" {
+					t.Fatalf("检查意外失败：%+v", steps)
+				}
+			}
+		})
+	}
+	if stored, err := p.Store.List(); err != nil || len(stored) != 0 {
+		t.Fatalf("静态检查不应发布提交或镜像：%v, %v", stored, err)
+	}
+}

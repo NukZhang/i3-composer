@@ -24,11 +24,25 @@ func TestBacklogWorkspaceLedgerWriteCanRetry(t *testing.T) {
 		LoadBacklogWorkspace: func(string) (map[string]string, error) { return files, nil },
 		BacklogCodeVersion:   "generator-version",
 	}}
-	result, err := activities.backlogWorkspace(t.Context(), log, store.BacklogRun{
+	result, _, err := activities.backlogWorkspace(t.Context(), log, store.BacklogRun{
 		BacklogRunRequest: store.BacklogRunRequest{ID: "run-1", UnitID: "fee"},
 		Contract:          &domain.BacklogRunContract{},
 	})
 	if result != nil || !errors.Is(err, errBacklogWorkspaceWrite) {
 		t.Fatalf("工作区登记暂时失败应让活动重试：%v, %v", result, err)
+	}
+}
+
+func TestBacklogCheckFailureStopsBeforeTestsAndCommit(t *testing.T) {
+	activities := &Activities{}
+	run := store.BacklogRun{BacklogRunRequest: store.BacklogRunRequest{ID: "run-1"}}
+	for _, report := range []store.BacklogSourceReport{
+		{Steps: []store.BacklogSourceCheck{{Command: "list"}, {Command: "vet", Error: "main.go:3: static check"}}},
+		{Steps: []store.BacklogSourceCheck{{Command: "list"}, {Command: "vet"}}},
+	} {
+		got := activities.runBacklogProject(t.Context(), run, nil, report)
+		if got.Stage != "check" || got.Error == "" || got.Commit != "" || got.PreviewReady || len(got.PassedTestIDs) != 0 {
+			t.Fatalf("检查失败或证据不完整时应停在检查阶段：%+v", got)
+		}
 	}
 }

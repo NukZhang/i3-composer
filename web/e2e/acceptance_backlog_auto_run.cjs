@@ -189,6 +189,17 @@ async function verifyReady(fixture, confirmed, runPath, runId, environment) {
   for (const name of ['cmd/service/main.go', 'internal/httpapi/scenarios_test.go', 'api/openapi.yaml', 'Dockerfile']) {
     assert.ok(archive.includes(name), '工作区缺少 ' + name);
   }
+  const commands = ['list', 'vet', 'build'];
+  assert.deepEqual(ready.sourceCheck, {
+    workspaceDigest: ready.workspace.digest,
+    steps: commands.map(command => ({ command })),
+  });
+  const report = detail.getByRole('region', { name: '源码检查报告' });
+  await report.getByText(ready.workspace.digest, { exact: true }).waitFor();
+  for (const command of commands) {
+    await report.getByText('go ' + command, { exact: true }).waitFor();
+  }
+  assert.equal(await report.getByText('通过', { exact: true }).count(), commands.length);
   if (environment === 'test') {
     if (process.env.SHOTS) {
       mkdirSync(process.env.SHOTS, { recursive: true });
@@ -196,6 +207,8 @@ async function verifyReady(fixture, confirmed, runPath, runId, environment) {
     }
     await capture(fixture, workspaceLink, '03a-code-workspace.png');
     pass('下载生成工作区，核对 ZIP 版本、模板文件、生成器及确认输入');
+    await capture(fixture, report, '03b-source-check.png');
+    pass('检查报告登记依赖解析、静态检查和编译，绑定当前代码摘要');
   }
   const autoCheck = detail.locator('.run-check').filter({ has: fixture.page.getByText('AC-001', { exact: true }) });
   await autoCheck.getByText('自动测试通过', { exact: true }).waitFor();
@@ -219,7 +232,11 @@ function assertFinishedFact(ledger, ready) {
   const workspace = runFacts(ledger, ready.id).filter(({ type }) => type === 'backlog.run.workspace.generated');
   assert.equal(workspace.length, 1);
   assert.deepEqual(workspace[0].payload, { id: ready.id, ...ready.workspace });
-  assert.ok(workspace[0].seq < finished[0].seq, '工作区在执行结束前已写入账本');
+  const checks = runFacts(ledger, ready.id).filter(({ type }) => type === 'backlog.run.source.checked');
+  assert.equal(checks.length, 1);
+  // 事实列表只返回摘要，报告步骤通过对应的运行详情核对。
+  assert.deepEqual(checks[0].payload, { id: ready.id, workspaceDigest: ready.sourceCheck.workspaceDigest });
+  assert.ok(workspace[0].seq < checks[0].seq && checks[0].seq < finished[0].seq, '检查报告应落在生成工作区和执行结束之间');
   assert.match(previewTarget, /^http:\/\//);
 }
 
@@ -378,7 +395,7 @@ async function testRun(fixture) {
   const events = runFacts(ledger, initial.id);
   assert.deepEqual(events.map(({ type, actor }) => [type, actor]), [
     ['backlog.run.requested', 'PA'], ['backlog.run.contract.confirmed', 'DA'],
-    ['backlog.run.started', 'DA'], ['backlog.run.workspace.generated', 'DA'], ['backlog.run.finished', 'DA'],
+    ['backlog.run.started', 'DA'], ['backlog.run.workspace.generated', 'DA'], ['backlog.run.source.checked', 'DA'], ['backlog.run.finished', 'DA'],
     ['backlog.run.manual.recorded', 'DA'], ['backlog.run.manual.recorded', 'DA'],
   ]);
   assert.deepEqual(events.slice(-2).map(({ payload }) => payload),
@@ -437,7 +454,7 @@ async function devRun(fixture) {
 
   const ledger = await facts();
   assert.deepEqual(runFacts(ledger, initial.id).map(({ type }) => type),
-    ['backlog.run.requested', 'backlog.run.started', 'backlog.run.workspace.generated', 'backlog.run.finished']);
+    ['backlog.run.requested', 'backlog.run.started', 'backlog.run.workspace.generated', 'backlog.run.source.checked', 'backlog.run.finished']);
   const runStart = runFacts(ledger, initial.id).find(({ type }) => type === 'backlog.run.started');
   const runFinish = runFacts(ledger, initial.id).find(({ type }) => type === 'backlog.run.finished');
   const inputChange = ledger.find(({ type, payload }) => type === 'artifact.drafted' && payload.t === 'prd' && payload.v === replacement.version);
@@ -458,4 +475,4 @@ async function main() {
   }
 }
 
-main().finally(() => console.log('SUMMARY ' + passed + '/6 passed'));
+main().finally(() => console.log('SUMMARY ' + passed + '/7 passed'));

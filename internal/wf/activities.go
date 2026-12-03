@@ -24,6 +24,7 @@ type Deps struct {
 	BacklogCodeVersion    string
 	SaveBacklogWorkspace  func(map[string]string) (string, error)
 	LoadBacklogWorkspace  func(string) (map[string]string, error)
+	CheckBacklogSource    func(context.Context, string, map[string]string) []store.BacklogSourceCheck
 	BacklogSources        func(context.Context, *store.Store, store.BacklogGenerationRequest) ([]domain.BacklogSource, error)
 	CheckAndCommitBacklog func(context.Context, string, map[string]string) (string, error)
 	StartBacklogImage     func(context.Context, string, string, string) (BacklogRunImage, error)

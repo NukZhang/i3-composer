@@ -54,15 +54,10 @@ func (a *Activities) executeBacklogRun(ctx context.Context, in BacklogRunInput) 
 	if err != nil {
 		return store.BacklogRunExecution{}, err
 	}
-	runs, err := store.ProjectBacklogRuns(in.ProjectID, in.UnitID, "units", registry, facts)
+	run, err := backlogRunByID(in, registry, facts)
 	if err != nil {
 		return store.BacklogRunExecution{}, err
 	}
-	i := slices.IndexFunc(runs, func(run store.BacklogRun) bool { return run.ID == in.ID })
-	if i < 0 {
-		return store.BacklogRunExecution{}, fmt.Errorf("缺少 Backlog 执行预约 %s", in.ID)
-	}
-	run := runs[i]
 	if run.Result != nil {
 		return *run.Result, nil
 	}
@@ -77,7 +72,7 @@ func (a *Activities) executeBacklogRun(ctx context.Context, in BacklogRunInput) 
 		}
 	}
 	// 活动只认预约时的契约、范围和目标环境。这里不会再读取单元的当前草稿。
-	files, err := a.backlogWorkspace(ctx, log, run)
+	files, digest, err := a.backlogWorkspace(ctx, log, run)
 	if errors.Is(err, errBacklogWorkspaceWrite) || ctx.Err() != nil {
 		return store.BacklogRunExecution{}, errors.Join(err, ctx.Err())
 	}
@@ -87,17 +82,37 @@ func (a *Activities) executeBacklogRun(ctx context.Context, in BacklogRunInput) 
 			ID: run.ID, Stage: "generate", Error: "代码工作区生成受阻：" + err.Error(),
 		}
 	} else {
-		evidence = a.runBacklogProject(ctx, run, files)
+		report, err := a.checkBacklogWorkspace(ctx, log, in, registry, run, digest, files)
+		if err != nil {
+			return store.BacklogRunExecution{}, err
+		}
+		evidence = a.runBacklogProject(ctx, run, files, report)
 	}
 	_, err = log.AppendOp(ctx, in.UnitID, in.ID+"/finish", store.FactBacklogRunFinished, "DA", evidence)
 	return evidence.BacklogRunExecution, err
 }
 
-func (a *Activities) runBacklogProject(ctx context.Context, run store.BacklogRun, files map[string]string) store.BacklogRunResultRecord {
+func backlogRunByID(in BacklogRunInput, registry, facts []store.Fact) (store.BacklogRun, error) {
+	runs, err := store.ProjectBacklogRuns(in.ProjectID, in.UnitID, "units", registry, facts)
+	if err != nil {
+		return store.BacklogRun{}, err
+	}
+	i := slices.IndexFunc(runs, func(run store.BacklogRun) bool { return run.ID == in.ID })
+	if i < 0 {
+		return store.BacklogRun{}, fmt.Errorf("缺少 Backlog 执行预约 %s", in.ID)
+	}
+	return runs[i], nil
+}
+
+func (a *Activities) runBacklogProject(ctx context.Context, run store.BacklogRun, files map[string]string, report store.BacklogSourceReport) store.BacklogRunResultRecord {
 	result := store.BacklogRunResultRecord{BacklogRunExecution: store.BacklogRunExecution{ID: run.ID, Stage: "tests"}}
 	fail := func(err error) store.BacklogRunResultRecord {
 		result.Error = err.Error()
 		return result
+	}
+	if !report.Passed() {
+		result.Stage = "check"
+		return fail(fmt.Errorf("代码工作区未通过依赖、静态检查或编译，请查看检查报告"))
 	}
 	if a.D.Exec == nil || a.D.CheckAndCommitBacklog == nil || a.D.StartBacklogImage == nil {
 		return fail(fmt.Errorf("判不了：Backlog 工程执行器或镜像运行器未接入"))
@@ -143,42 +158,89 @@ func (a *Activities) runBacklogProject(ctx context.Context, run store.BacklogRun
 }
 
 // backlogWorkspace 先登记生成结果，再用同一制品执行测试和提交。Dapr 重放时读取原工作区。
-func (a *Activities) backlogWorkspace(ctx context.Context, log *store.Store, run store.BacklogRun) (map[string]string, error) {
+func (a *Activities) backlogWorkspace(ctx context.Context, log *store.Store, run store.BacklogRun) (map[string]string, string, error) {
 	if a.D.LoadBacklogWorkspace == nil {
-		return nil, fmt.Errorf("代码工作区读取器未接入")
+		return nil, "", fmt.Errorf("代码工作区读取器未接入")
 	}
 	if run.Workspace != nil {
-		return a.D.LoadBacklogWorkspace(run.Workspace.Digest)
+		files, err := a.D.LoadBacklogWorkspace(run.Workspace.Digest)
+		return files, run.Workspace.Digest, err
 	}
 	if a.D.GenBacklogCode == nil || a.D.SaveBacklogWorkspace == nil || a.D.BacklogCodeVersion == "" {
-		return nil, fmt.Errorf("代码工作区存储、生成器或版本未配置")
+		return nil, "", fmt.Errorf("代码工作区存储、生成器或版本未配置")
 	}
 	files, err := a.D.GenBacklogCode(run.Contract.Spec)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	digest, err := a.D.SaveBacklogWorkspace(files)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	// 落账前核对制品可读取，缓存的同摘要文件损坏时不会声称生成成功。
 	saved, err := a.D.LoadBacklogWorkspace(digest)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	event := store.BacklogRunWorkspaceRecord{ID: run.ID, BacklogRunWorkspace: store.BacklogRunWorkspace{
 		Digest: digest, Generator: a.D.BacklogCodeVersion,
 	}}
 	fact, err := log.AppendOp(ctx, run.UnitID, run.ID+"/workspace", store.FactBacklogRunWorkspace, "DA", event)
 	if err != nil {
-		return nil, fmt.Errorf("%w：%w", errBacklogWorkspaceWrite, err)
+		return nil, "", fmt.Errorf("%w：%w", errBacklogWorkspaceWrite, err)
 	}
 	var recorded store.BacklogRunWorkspaceRecord
 	if err := json.Unmarshal(fact.Payload, &recorded); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if recorded.Digest == digest {
-		return saved, nil
+		return saved, digest, nil
 	}
-	return a.D.LoadBacklogWorkspace(recorded.Digest)
+	files, err = a.D.LoadBacklogWorkspace(recorded.Digest)
+	return files, recorded.Digest, err
+}
+
+// 检查和自动测试读取同一工作区。只有当前摘要的落账结果可在活动重放时复用。
+func (a *Activities) checkBacklogWorkspace(ctx context.Context, log *store.Store, in BacklogRunInput, registry []store.Fact, run store.BacklogRun, digest string, files map[string]string) (store.BacklogSourceReport, error) {
+	if run.SourceCheck != nil && run.SourceCheck.WorkspaceDigest == digest {
+		return *run.SourceCheck, nil
+	}
+	report := store.BacklogSourceReport{WorkspaceDigest: digest}
+	if a.D.CheckBacklogSource == nil {
+		report.Steps = []store.BacklogSourceCheck{{Command: "list", Error: "源码检查器未接入"}}
+	} else {
+		report.Steps = a.D.CheckBacklogSource(ctx, run.ID, files)
+	}
+	if err := ctx.Err(); err != nil {
+		return store.BacklogSourceReport{}, err
+	}
+	// 检查期间另一活动可能已经登记结果。先读全量投影，再用账本序号守护写入；冲突由活动重试。
+	facts, err := log.Load(ctx, run.UnitID)
+	if err != nil {
+		return store.BacklogSourceReport{}, err
+	}
+	current, err := backlogRunByID(in, registry, facts)
+	if err != nil {
+		return store.BacklogSourceReport{}, err
+	}
+	if current.Status != "running" || current.Workspace == nil || current.Workspace.Digest != digest {
+		return store.BacklogSourceReport{}, fmt.Errorf("执行或工作区已变化，请重新读取检查状态")
+	}
+	if current.SourceCheck != nil {
+		return *current.SourceCheck, nil
+	}
+	event := store.BacklogSourceReportRecord{ID: run.ID, BacklogSourceReport: report}
+	fact, err := log.AppendOp(ctx, run.UnitID, run.ID+"/source-check/"+digest, store.FactBacklogSourceCheck, "DA", event,
+		store.AppendCondition{AfterSeq: len(facts)})
+	if err != nil {
+		return store.BacklogSourceReport{}, fmt.Errorf("未能将代码检查报告写入账本：%w", err)
+	}
+	var recorded store.BacklogSourceReportRecord
+	if err := json.Unmarshal(fact.Payload, &recorded); err != nil {
+		return store.BacklogSourceReport{}, err
+	}
+	if recorded.WorkspaceDigest != digest || recorded.ID != run.ID {
+		return store.BacklogSourceReport{}, fmt.Errorf("代码检查证据与当前工作区不一致")
+	}
+	return recorded.BacklogSourceReport, nil
 }
