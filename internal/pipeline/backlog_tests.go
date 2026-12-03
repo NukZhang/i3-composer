@@ -11,10 +11,11 @@ import (
 	"time"
 
 	"github.com/zhangkun/i3-composer/internal/artifacts"
+	"github.com/zhangkun/i3-composer/internal/logsafe"
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
-const maxBacklogTestLog = 256 << 10
+const maxBacklogTestLog = logsafe.TestLogLimit
 
 // TestBacklogSource 从 Go 的实际事件收集测试结果并保存可回读的日志。
 func (p *Pipeline) TestBacklogSource(ctx context.Context, runID string, files map[string]string) (store.BacklogTestReport, error) {
@@ -39,7 +40,7 @@ func (p *Pipeline) TestBacklogSource(ctx context.Context, runID string, files ma
 	report.TestCodeDigest = artifacts.DigestOf(encoded)
 	source, err := prepareBacklogSource(runID, files)
 	if err != nil {
-		report.Error = err.Error()
+		report.Error = logsafe.Text(err.Error())
 		return report, nil
 	}
 	defer os.RemoveAll(source.temp)
@@ -50,7 +51,7 @@ func (p *Pipeline) TestBacklogSource(ctx context.Context, runID string, files ma
 		if ctx.Err() != nil {
 			return report, ctx.Err()
 		}
-		report.Error = "无法启动 Go 自动测试：" + err.Error()
+		report.Error = "无法启动 Go 自动测试：" + logsafe.Text(err.Error())
 		return report, nil
 	}
 	report.ExecutedAt = time.Now().UTC().Format(time.RFC3339Nano)
@@ -60,8 +61,8 @@ func (p *Pipeline) TestBacklogSource(ctx context.Context, runID string, files ma
 		}
 		report.Error = "Go 自动测试未完整通过，请查看执行日志"
 	}
-	report.LogTruncated = output.clipped
 	report.Cases = output.finish()
+	report.LogTruncated = output.clipped
 	digest, _, err := p.Store.Put(output.content.Bytes())
 	if err != nil {
 		return report, fmt.Errorf("保存测试日志：%w", err)
@@ -74,14 +75,16 @@ func (p *Pipeline) TestBacklogSource(ctx context.Context, runID string, files ma
 }
 
 type backlogTestLog struct {
-	content    bytes.Buffer
-	clipped    bool
-	line       int
-	consumed   int
-	pending    []byte
-	ignoreLine bool
-	index      map[[2]string]int
-	cases      []backlogGoTestCase
+	content         bytes.Buffer
+	redactor        logsafe.Redactor
+	clipped         bool
+	line            int
+	consumed        int
+	pending         []byte
+	ignoreLine      bool
+	skipDiagnostics bool
+	index           map[[2]string]int
+	cases           []backlogGoTestCase
 }
 
 type backlogGoTestCase struct {
@@ -91,9 +94,6 @@ type backlogGoTestCase struct {
 
 func (log *backlogTestLog) Write(chunk []byte) (int, error) {
 	total := len(chunk)
-	size := min(total, maxBacklogTestLog-log.content.Len())
-	_, _ = log.content.Write(chunk[:size])
-	log.clipped = log.clipped || size < total
 	for len(chunk) != 0 {
 		end := bytes.IndexByte(chunk, '\n')
 		if end < 0 {
@@ -102,7 +102,7 @@ func (log *backlogTestLog) Write(chunk []byte) (int, error) {
 		}
 		log.writeSegment(chunk[:end])
 		log.consumed++
-		log.finishLine()
+		log.finishLine(true)
 		chunk = chunk[end+1:]
 	}
 	return total, nil
@@ -118,17 +118,42 @@ func (log *backlogTestLog) writeSegment(segment []byte) {
 	log.pending = append(log.pending, segment...)
 }
 
-func (log *backlogTestLog) finishLine() {
+func (log *backlogTestLog) finishLine(newline bool) {
 	log.line++
-	if !log.ignoreLine && len(log.pending) > 0 {
-		log.readEvent(log.pending)
+	if log.ignoreLine {
+		// 超大事件可能包含未读到的私钥起始。仍统计后续终态，但不再提取诊断。
+		log.clipped, log.skipDiagnostics = true, true
+	} else {
+		raw := string(log.pending)
+		scrubbed := ""
+		if !log.skipDiagnostics {
+			scrubbed = log.redactor.Text(raw)
+		}
+		size := len(scrubbed)
+		if newline {
+			size++
+		}
+		line := 0
+		// 同时约束原始输入与脱敏后大小。完整保留前缀事件，避免最后一行是不可解析的 JSON。
+		if !log.clipped && log.consumed <= maxBacklogTestLog && size <= maxBacklogTestLog-log.content.Len() {
+			log.content.WriteString(scrubbed)
+			if newline {
+				log.content.WriteByte('\n')
+			}
+			line = log.line
+		} else {
+			log.clipped = true
+		}
+		if raw != "" {
+			log.readEvent(log.pending, raw, scrubbed, line)
+		}
 	}
 	log.pending, log.ignoreLine = log.pending[:0], false
 }
 
 func (log *backlogTestLog) finish() []store.BacklogTestCase {
 	if len(log.pending) != 0 || log.ignoreLine {
-		log.finishLine()
+		log.finishLine(false)
 	}
 	cases := make([]store.BacklogTestCase, 0, len(log.cases))
 	for _, test := range log.cases {
@@ -139,7 +164,7 @@ func (log *backlogTestLog) finish() []store.BacklogTestCase {
 
 var goAssertionLine = regexp.MustCompile(`^[^:]+\.go:[0-9]+:`)
 
-func (log *backlogTestLog) readEvent(data []byte) {
+func (log *backlogTestLog) readEvent(data []byte, raw, scrubbed string, line int) {
 	var event struct {
 		Action  string
 		Package string
@@ -158,7 +183,7 @@ func (log *backlogTestLog) readEvent(data []byte) {
 		i = len(log.cases)
 		log.index[key] = i
 		log.cases = append(log.cases, backlogGoTestCase{
-			row: store.BacklogTestCase{Name: event.Test, Package: event.Package, Status: "incomplete", LogLine: log.retainedLine()},
+			row: store.BacklogTestCase{Name: logsafe.Text(event.Test), Package: logsafe.Text(event.Package), Status: "incomplete", LogLine: line},
 		})
 	}
 	test := &log.cases[i]
@@ -170,6 +195,9 @@ func (log *backlogTestLog) readEvent(data []byte) {
 	case "skip":
 		test.row.Status = "notRun"
 	case "output":
+		if log.skipDiagnostics {
+			return
+		}
 		message := strings.TrimSpace(event.Output)
 		if message == "" || strings.HasPrefix(message, "===") || strings.HasPrefix(message, "---") {
 			return
@@ -182,16 +210,16 @@ func (log *backlogTestLog) readEvent(data []byte) {
 			rank = 3
 		}
 		if rank > test.rank {
+			if scrubbed != raw {
+				var safe struct{ Output string }
+				if json.Unmarshal([]byte(scrubbed), &safe) != nil {
+					return
+				}
+				message = strings.TrimSpace(safe.Output)
+			}
 			test.rank = rank
 			test.row.Actual = strings.ToValidUTF8(message[:min(len(message), 600)], "…")
-			test.row.LogLine = log.retainedLine()
+			test.row.LogLine = line
 		}
 	}
-}
-
-func (log *backlogTestLog) retainedLine() int {
-	if log.consumed <= maxBacklogTestLog {
-		return log.line
-	}
-	return 0
 }

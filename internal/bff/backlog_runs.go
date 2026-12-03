@@ -3,7 +3,6 @@ package bff
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"mime"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/zhangkun/i3-composer/internal/dapr"
 	"github.com/zhangkun/i3-composer/internal/domain"
+	"github.com/zhangkun/i3-composer/internal/logsafe"
 	"github.com/zhangkun/i3-composer/internal/store"
 	"github.com/zhangkun/i3-composer/internal/wf"
 )
@@ -224,7 +224,7 @@ func (s *Server) dispatchBacklogRun(w http.ResponseWriter, r *http.Request, run 
 			return err
 		}
 	}
-	writeJSON(w, http.StatusAccepted, run)
+	writeJSON(w, http.StatusAccepted, backlogRunForView(run))
 	return nil
 }
 
@@ -269,6 +269,7 @@ func (s *Server) listBacklogRuns(w http.ResponseWriter, r *http.Request, c reqCt
 			summary.Cases = nil
 			runs[i].TestReport = &summary
 		}
+		runs[i] = backlogRunForView(runs[i])
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"runs": runs})
 	return nil
@@ -310,7 +311,13 @@ func (s *Server) readBacklogRun(w http.ResponseWriter, r *http.Request, c reqCtx
 	if err != nil {
 		return err
 	}
-	s.reconcileBacklogRun(r.Context(), scope, run)
+	if s.reconcileBacklogRun(r.Context(), scope, run) {
+		// 并发活动可能先写终态。重放账本才能让状态、证据和节点时间来自同一份事实。
+		scope, run, err = s.loadBacklogRun(r)
+		if err != nil {
+			return err
+		}
+	}
 	draft, err := pinnedRunDraft(scope, *run)
 	if err != nil {
 		return err
@@ -321,10 +328,13 @@ func (s *Server) readBacklogRun(w http.ResponseWriter, r *http.Request, c reqCtx
 			checks = append(checks, test)
 		}
 	}
+	view := backlogRunForView(*run)
+	timeline := view.Timeline()
 	writeJSON(w, http.StatusOK, struct {
 		store.BacklogRun
-		Checks []domain.BacklogTest `json:"checks"`
-	}{*run, checks})
+		Checks   []domain.BacklogTest     `json:"checks"`
+		Timeline store.BacklogRunTimeline `json:"timeline"`
+	}{view, checks, timeline})
 	return nil
 }
 
@@ -352,7 +362,7 @@ func (s *Server) downloadBacklogWorkspace(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) downloadBacklogTestLog(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActView); err != nil {
+	if err := s.requireSignedRole(r, c.Role, ActView); err != nil {
 		return err
 	}
 	_, run, err := s.loadBacklogRun(r)
@@ -370,24 +380,25 @@ func (s *Server) downloadBacklogTestLog(w http.ResponseWriter, r *http.Request, 
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "backlog-test.log"}))
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	_, err = w.Write(data)
+	// 旧日志内容寻址，保留原账本与摘要，下载时返回脱敏后的同一份诊断。
+	_, err = w.Write([]byte(logsafe.TestLog(string(data))))
 	return err
 }
 
-func (s *Server) reconcileBacklogRun(ctx context.Context, scope backlogScope, run *store.BacklogRun) {
+func (s *Server) reconcileBacklogRun(ctx context.Context, scope backlogScope, run *store.BacklogRun) bool {
 	if s.Dapr == nil || (run.Status != "queued" && run.Status != "running") {
-		return
+		return false
 	}
 	statusCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	state, err := s.Dapr.GetWorkflow(statusCtx, s.Comp, run.ID)
 	cancel()
 	if err != nil || state == nil {
-		return
+		return false
 	}
 	switch strings.ToUpper(state.RuntimeStatus) {
 	case "COMPLETED", "FAILED", "TERMINATED", "CANCELED", "CANCELLED":
 	default:
-		return
+		return false
 	}
 	evidence := store.BacklogRunResultRecord{BacklogRunExecution: store.BacklogRunExecution{
 		ID: run.ID, Stage: "workflow", Error: "判不了：工作流已结束，账本缺少可核对的终态",
@@ -395,13 +406,9 @@ func (s *Server) reconcileBacklogRun(ctx context.Context, scope backlogScope, ru
 	fact, err := s.Log.AppendOp(ctx, run.UnitID, run.ID+"/finish", store.FactBacklogRunFinished, "DA", evidence,
 		store.AppendCondition{AfterSeq: len(scope.unitFacts)})
 	if err != nil {
-		return
+		return false
 	}
-	// 终态可能在查询期间由真实活动提交。以账本回读结果为准。
-	var recorded store.BacklogRunResultRecord
-	if json.Unmarshal(fact.Payload, &recorded) == nil && recorded.Stage == "workflow" {
-		run.Status, run.Result = "failed", &recorded.BacklogRunExecution
-	}
+	return fact.Seq > 0
 }
 
 func (s *Server) confirmBacklogRunContract(w http.ResponseWriter, r *http.Request, c reqCtx) error {
@@ -490,7 +497,7 @@ func (s *Server) recordBacklogRunManual(w http.ResponseWriter, r *http.Request, 
 	}
 	record.At, record.By = fact.At, fact.Actor
 	run.Manual[in.TestID] = record
-	writeJSON(w, http.StatusOK, run)
+	writeJSON(w, http.StatusOK, backlogRunForView(*run))
 	return nil
 }
 

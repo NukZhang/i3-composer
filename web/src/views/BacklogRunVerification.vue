@@ -14,9 +14,13 @@ const loading = ref(false);
 const comparisonRevision = ref(0);
 const canBuild = computed(() => S.acts.includes('build'));
 let read;
+let pollTimer;
+let reloadPending = false;
 
 async function reload() {
+  clearTimeout(pollTimer);
   read?.abort();
+  reloadPending = false;
   error.value = '';
   if (props.target.some(part => !part)) {
     error.value = '链接缺少运行定位参数，请从对应的运行预览重新打开。';
@@ -32,10 +36,18 @@ async function reload() {
     detail.value = run;
   } catch (e) {
     if (signal.aborted) return;
-    detail.value = null;
+    // 暂时读不到账本时保留原执行，权限和范围错误仍隐藏详情。
+    if (!e.retryable && !(e instanceof TypeError) && e.status !== 429 && !(e.status >= 500)) detail.value = null;
     error.value = e.message;
   } finally {
-    if (!signal.aborted) loading.value = false;
+    if (!signal.aborted) {
+      read = null;
+      loading.value = false;
+      if (reloadPending) reload();
+      else if (detail.value?.status === 'queued' || detail.value?.status === 'running') {
+        pollTimer = setTimeout(reload, error.value ? 5000 : 2000);
+      }
+    }
   }
 }
 
@@ -45,7 +57,14 @@ function refreshRun() {
 }
 
 watch(() => S.role, reload, { immediate: true });
-onUnmounted(() => read?.abort());
+watch(() => S.tick, () => {
+  if (read) reloadPending = true;
+  else reload();
+});
+onUnmounted(() => {
+  clearTimeout(pollTimer);
+  read?.abort();
+});
 </script>
 
 <template>

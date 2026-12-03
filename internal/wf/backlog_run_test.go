@@ -41,7 +41,10 @@ func TestBacklogCheckFailureStopsBeforeTestsAndCommit(t *testing.T) {
 		{Steps: []store.BacklogSourceCheck{{Command: "list"}, {Command: "vet", Error: "main.go:3: static check"}}},
 		{Steps: []store.BacklogSourceCheck{{Command: "list"}, {Command: "vet"}}},
 	} {
-		got := activities.runBacklogProject(t.Context(), run, nil, report, store.BacklogTestReport{})
+		got, err := activities.runBacklogProject(t.Context(), run, nil, report, store.BacklogTestReport{}, ignoreBacklogProgress)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if got.Stage != "check" || got.Error == "" || got.Commit != "" || got.PreviewReady || len(got.PassedTestIDs) != 0 {
 			t.Fatalf("检查失败或证据不完整时应停在检查阶段：%+v", got)
 		}
@@ -108,7 +111,10 @@ func TestBacklogRuntimeRecoveryRunsBeforeBuild(t *testing.T) {
 					return wantImage, tc.startErr
 				},
 			}}
-			got := activities.runBacklogProject(t.Context(), run, nil, checks, tests)
+			got, err := activities.runBacklogProject(t.Context(), run, nil, checks, tests, ignoreBacklogProgress)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if tc.resumeErr != nil {
 				if got.Error != tc.resumeErr.Error() || got.Stage != "runtime" || got.PreviewReady || started {
 					t.Fatalf("恢复证据异常没有阻断：%+v", got)
@@ -148,5 +154,71 @@ func TestBacklogReportCountsMissingAcceptanceSeparatelyFromManual(t *testing.T) 
 		report.Cases[0].TestID != "AC-001" || report.Cases[0].ExpectedHTTP != 400 || report.Cases[2].TestID != "AC-002" ||
 		report.GenerationID != "g1" || report.ConfirmationSeq != 10 || report.WorkspaceDigest != "workspace" {
 		t.Fatalf("报告应区分测试结果和人工项，并保留锁定版本：%+v", report)
+	}
+}
+
+func ignoreBacklogProgress(_, _, evidence string) (string, error) { return evidence, nil }
+
+func TestBacklogArtifactStageUsesAcceptedEvidence(t *testing.T) {
+	var stages []string
+	record := func(stage, state, value string) (string, error) {
+		stages = append(stages, stage+"/"+state)
+		if state == "passed" {
+			if value != "candidate" {
+				t.Fatalf("传入了错误的本轮制品：%q", value)
+			}
+			return "accepted-by-another-attempt", nil
+		}
+		return "", nil
+	}
+	digest, activityErr, ledgerErr := runBacklogArtifactStage("build", record, func() (string, error) {
+		return "candidate", nil
+	})
+	if activityErr != nil || ledgerErr != nil || digest != "accepted-by-another-attempt" || len(stages) != 2 {
+		t.Fatalf("后续步骤只能使用已经落链的制品：%s %v %v %v", digest, activityErr, ledgerErr, stages)
+	}
+}
+
+func TestBacklogArtifactStageContinuesAfterOverlappingAttemptRecordsPass(t *testing.T) {
+	candidateProduced := false
+	record := func(stage, state, value string) (string, error) {
+		if stage != "build" || state != "running" || value != "" {
+			t.Fatalf("此次尝试不应登记通过：%s/%s %q", stage, state, value)
+		}
+		if candidateProduced {
+			return "other-attempt", nil
+		}
+		return "", nil
+	}
+	digest, activityErr, ledgerErr := runBacklogArtifactStage("build", record, func() (string, error) {
+		candidateProduced = true
+		return "", errors.New("本次尝试失败")
+	})
+	if activityErr != nil || ledgerErr != nil || digest != "other-attempt" {
+		t.Fatalf("重叠尝试的实际通过必须保留：%s %v %v", digest, activityErr, ledgerErr)
+	}
+}
+
+func TestBacklogWorkspaceReadRetriesAcceptedArtifact(t *testing.T) {
+	var reads int
+	activities := &Activities{D: Deps{
+		LoadBacklogWorkspace: func(digest string) (map[string]string, error) {
+			if digest != "accepted" {
+				t.Fatalf("回读的工作区错误：%s", digest)
+			}
+			reads++
+			if reads == 1 {
+				return nil, errors.New("制品暂时不可用")
+			}
+			return map[string]string{"go.mod": "module i3/specservice"}, nil
+		},
+	}}
+	run := store.BacklogRun{Workspace: &store.BacklogRunWorkspace{Digest: "accepted"}}
+	if _, _, err := activities.backlogWorkspace(t.Context(), nil, run); !errors.Is(err, errBacklogWorkspaceRead) {
+		t.Fatalf("已接受制品回读失败应可重试：%v", err)
+	}
+	files, digest, err := activities.backlogWorkspace(t.Context(), nil, run)
+	if err != nil || digest != "accepted" || len(files) != 1 || reads != 2 {
+		t.Fatalf("下一次应回读同一制品：%s %v %v", digest, files, err)
 	}
 }

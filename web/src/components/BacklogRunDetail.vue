@@ -17,6 +17,7 @@ export function runStatus(status, previewAvailable = false) {
 import { computed, onMounted, onUnmounted, reactive, ref, useId, watch } from 'vue';
 import { api } from '../api.js';
 import { S } from '../store.js';
+import BacklogRunTimeline from './BacklogRunTimeline.vue';
 import BacklogTestReport from './BacklogTestReport.vue';
 
 const props = defineProps({
@@ -47,6 +48,14 @@ const sourceChecks = computed(() => new Map((props.run.sourceCheck?.steps ?? [])
 const lockedPreviewURL = computed(() => props.run.result?.previewReady === true ? api.backlogRunPreviewURL(...target.value) : '');
 const previewStatus = ref(null);
 const previewAvailable = computed(() => !!lockedPreviewURL.value && previewStatus.value?.status === 'ready');
+const timelineLinks = computed(() => ({
+  inputs: props.run.snapshotSeq ? { href: '#' + id + '-inputs' } : null,
+  workspace: props.run.workspace?.digest ? { href: api.backlogRunWorkspaceURL(...target.value), download: true } : null,
+  'source-check': props.run.sourceCheck ? { href: '#' + id + '-source-check' } : null,
+  'test-report': props.run.testReport ? { href: '#' + id + '-test-report' } : null,
+  'test-log': props.run.testReport?.logDigest ? { href: api.backlogRunTestLogURL(...target.value), download: true } : null,
+  preview: previewAvailable.value ? { href: lockedPreviewURL.value, newTab: true } : null,
+}));
 const freshnessHint = computed(() => {
   if (previewStatus.value?.freshness === 'changed') return '历史预览';
   if (previewStatus.value?.freshness === 'unknown' ||
@@ -301,7 +310,7 @@ async function saveManual(testId) {
       </template>
     </p>
     <p v-else-if="run.status !== 'passed' && allAutomaticTestsPassed" class="small t-ok">自动测试通过</p>
-    <dl class="run-facts">
+    <dl :id="id + '-inputs'" class="run-facts" aria-label="锁定输入" tabindex="-1">
       <dt>目标环境</dt><dd>{{ { dev: '开发', test: '测试' }[run.environment] || run.environment }}</dd>
       <dt>锁定版本</dt><dd>确认 #{{ run.confirmationSeq }}，快照 #{{ run.snapshotSeq }}</dd>
       <template v-if="run.snapshotHash"><dt>快照摘要</dt><dd><code>{{ run.snapshotHash }}</code></dd></template>
@@ -311,6 +320,7 @@ async function saveManual(testId) {
       <template v-if="run.result?.imageDigest"><dt>镜像摘要</dt><dd><code>{{ run.result.imageDigest }}</code></dd></template>
       <template v-if="run.result?.containerId"><dt>容器</dt><dd><code>{{ run.result.containerId }}</code></dd></template>
     </dl>
+    <BacklogRunTimeline v-if="run.timeline" :timeline="run.timeline" :links="timelineLinks" />
     <section v-if="run.workspace" aria-label="代码工作区">
       <h6>代码工作区</h6>
       <dl class="run-facts">
@@ -324,7 +334,7 @@ async function saveManual(testId) {
       </dl>
       <a class="btn small" :href="api.backlogRunWorkspaceURL(...target)" download>下载代码工作区</a>
     </section>
-    <section v-if="run.sourceCheck" aria-label="源码检查报告">
+    <section v-if="run.sourceCheck" :id="id + '-source-check'" aria-label="源码检查报告" tabindex="-1">
       <h6>源码检查报告</h6>
       <dl class="run-facts">
         <dt>代码版本</dt><dd><code>{{ run.sourceCheck.workspaceDigest }}</code></dd>
@@ -341,7 +351,8 @@ async function saveManual(testId) {
         </template>
       </dl>
     </section>
-    <BacklogTestReport v-if="run.testReport" :report="run.testReport" :checks="checks" :log-url="api.backlogRunTestLogURL(...target)" />
+    <BacklogTestReport v-if="run.testReport" :id="id + '-test-report'" tabindex="-1"
+      :report="run.testReport" :checks="checks" :log-url="api.backlogRunTestLogURL(...target)" />
     <p v-if="run.result?.error" class="t-err" role="alert">{{ run.result.error }}</p>
     <section class="run-checks" aria-label="原型与运行态对比">
       <h6>原型与运行态对比</h6>

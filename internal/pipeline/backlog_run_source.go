@@ -16,6 +16,7 @@ import (
 
 	"github.com/zhangkun/i3-composer/internal/builder"
 	"github.com/zhangkun/i3-composer/internal/domain"
+	"github.com/zhangkun/i3-composer/internal/logsafe"
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
@@ -59,7 +60,7 @@ func (p *Pipeline) CheckAndCommitBacklogSource(ctx context.Context, runID string
 func (p *Pipeline) CheckBacklogSource(ctx context.Context, runID string, files map[string]string) []store.BacklogSourceCheck {
 	source, err := prepareBacklogSource(runID, files)
 	if err != nil {
-		return []store.BacklogSourceCheck{{Command: "list", Error: err.Error()}}
+		return []store.BacklogSourceCheck{{Command: "list", Error: logsafe.Text(err.Error())}}
 	}
 	defer os.RemoveAll(source.temp)
 	steps, _ := source.check(ctx, true)
@@ -112,7 +113,7 @@ func prepareBacklogSource(runID string, files map[string]string) (localBacklogSo
 		// Materialize 会清理路径。提交前拒绝路径别名，确保落盘、校验与 Git 树看到同一份源码。
 		if _, err := filepath.Localize(f.Path); err != nil || f.Path == "." ||
 			strings.ContainsAny(f.Path, "\\:\x00\r\n\t") || strings.Contains("/"+strings.ToLower(f.Path)+"/", "/.git/") {
-			return localBacklogSource{}, fmt.Errorf("Backlog 源码路径非法：%.256q", f.Path)
+			return localBacklogSource{}, fmt.Errorf("Backlog 源码路径非法：%.256q", logsafe.Text(f.Path))
 		}
 	}
 	name := safeName(runID)
@@ -168,12 +169,12 @@ func prepareBacklogSource(runID string, files map[string]string) (localBacklogSo
 func (source localBacklogSource) check(ctx context.Context, compile bool) ([]store.BacklogSourceCheck, error) {
 	steps := []store.BacklogSourceCheck{{Command: "list"}}
 	if err := source.checkDependencies(ctx); err != nil {
-		steps[0].Error = err.Error()
+		steps[0].Error = logsafe.Text(err.Error())
 		return steps, err
 	}
 	step := store.BacklogSourceCheck{Command: "vet"}
 	if _, err := runBacklogSourceCheck(ctx, source.dir, source.env, "vet", "-mod=readonly", "./..."); err != nil {
-		step.Error = err.Error()
+		step.Error = logsafe.Text(err.Error())
 		return append(steps, step), err
 	}
 	steps = append(steps, step)
@@ -183,7 +184,7 @@ func (source localBacklogSource) check(ctx context.Context, compile bool) ([]sto
 	step = store.BacklogSourceCheck{Command: "build"}
 	_, err := source.compileService(ctx)
 	if err != nil {
-		step.Error = err.Error()
+		step.Error = logsafe.Text(err.Error())
 	}
 	return append(steps, step), err
 }
@@ -212,7 +213,7 @@ func (source localBacklogSource) checkDependencies(ctx context.Context) error {
 	}
 	if external := strings.Index(packages, "external "); external >= 0 {
 		pkg, _, _ := strings.Cut(packages[external+len("external "):], "\n")
-		return fmt.Errorf("Backlog Go 依赖检查发现外部模块包：%.256s", pkg)
+		return fmt.Errorf("Backlog Go 依赖检查发现外部模块包：%.256s", logsafe.Text(pkg))
 	}
 	if strings.TrimSpace(packages) == "" {
 		return errors.New("Backlog Go 源码没有 Go 包")
@@ -231,7 +232,7 @@ func runBacklogSourceCheck(ctx context.Context, dir string, env []string, args .
 	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
-		if detail := strings.TrimSpace(string(exit.Stderr)); detail != "" {
+		if detail := strings.TrimSpace(logsafe.Text(string(exit.Stderr))); detail != "" {
 			return "", fmt.Errorf("Backlog 源码 go %s 失败：%w：%.4000s", args[0], err, detail)
 		}
 	}
