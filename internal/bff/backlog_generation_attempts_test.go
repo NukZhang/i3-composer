@@ -242,7 +242,7 @@ func TestBacklogMissingStartedInstanceKeepsProgressAndBecomesRetryable(t *testin
 		t.Fatalf("尚未开始的预约收到 404 后应继续等待接单：%s", queued.Body)
 	}
 	backlogRequest(t, handler, http.MethodPost, backlogGenerationPath, RolePA, input, http.StatusAccepted)
-	if len(started) != 2 || started[1] != root {
+	if len(started) != 2 || !started[1].SameReservation(root) {
 		t.Fatalf("未开始的预约应能重发同一实例：%+v", started)
 	}
 

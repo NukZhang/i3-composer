@@ -179,6 +179,8 @@ const (
 	FactGateEvaluated = "gate.evaluated"
 )
 
+const guardedAttemptPrefix = "guarded-attempt/"
+
 // Fact 是一条不可变事实。
 type Fact struct {
 	Seq     int             `json:"seq"`
@@ -465,7 +467,7 @@ func (s *Store) appendOnce(ctx context.Context, pbc, opID, typ, actor string, pa
 			return Fact{}, ErrSnapshotChanged
 		}
 		// Seq、秒级时间和 payload 可以完全相同。两笔尝试各自的半提交不能拼成一个成功。
-		opID = "guarded-attempt/" + rand.Text()
+		opID = guardedAttemptPrefix + rand.Text()
 	}
 	var guardHead head
 	var guardETag string

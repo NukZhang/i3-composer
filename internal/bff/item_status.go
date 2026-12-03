@@ -210,7 +210,7 @@ func backlogStatusFor(ledger *itemStatusLedger, unit, itemID string, registryFac
 	// 不在被采纳的那一版里、却落在更早某一版草稿里的项，挂在已被更新取代的 Backlog 上：
 	// 只读，执行状态不回填。
 	for _, job := range candidates {
-		if job.BacklogGenerationRequest == adopted.BacklogGenerationRequest || !draftHasItem(job.Current, itemID, poolIDs) {
+		if job.ID == adopted.ID || !draftHasItem(job.Current, itemID, poolIDs) {
 			continue
 		}
 		// 被取代的是没确认过的那一版时，执行仍按最新这一版的口径走（草稿里没有它，

@@ -60,7 +60,7 @@ func TestBacklogGenerationKeepsOneTaskAndOriginalSources(t *testing.T) {
 			t.Errorf("未预期的生成流程：%s", name)
 		}
 		if started.Request.ID != "" {
-			if started != in {
+			if started.Ledger != in.Ledger || !started.Request.SameReservation(in.Request) {
 				t.Errorf("重发替换了 Dapr 输入：%+v 和 %+v", started, in)
 			}
 			return dapr.ErrConflict

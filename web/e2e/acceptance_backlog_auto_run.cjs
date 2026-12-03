@@ -120,6 +120,22 @@ function assertPinnedRun(run, confirmed, environment) {
   assert.deepEqual(run.manualTestIds, ['AC-002']);
 }
 
+function assertTaskContract(task, type, riskLevel, executionStrategy) {
+  assert.ok(task, '预约必须带任务契约');
+  assert.equal(task.type, type);
+  assert.equal(task.riskLevel, riskLevel);
+  assert.equal(task.executionStrategy, executionStrategy);
+  assert.ok(typeof task.goal === 'string' && task.goal.trim(), '任务必须有明确目标');
+  assert.ok(Array.isArray(task.successCriteria) && task.successCriteria.length &&
+    task.successCriteria.every(criterion => typeof criterion === 'string' && criterion.trim()), '任务必须有非空成功判据');
+}
+
+function assertTaskFields(actual, expected, label) {
+  for (const [field, value] of Object.entries(expected)) {
+    assert.deepEqual(actual[field], value, label + '：' + field);
+  }
+}
+
 function assertPinnedChecks(run) {
   assert.deepEqual(run.checks.map(({ id, title, storyIds, given, when, then, manual, manualReason }) => ({
     id, title, storyIds, given, when, then, manual: manual === true, manualReason: manualReason ?? '',
@@ -575,13 +591,24 @@ async function testRun(fixture) {
 }
 
 async function devRun(fixture) {
-  const { request, facts } = fixture;
+  const { request, facts, generate, readGeneration } = fixture;
   // 先替换夹具的普通 AD，再锁定快照，让本轮从固定的 Markdown 围栏读取契约。
   const ad = ['# 领料设计', '', '~~~backlog-run-contract',
     JSON.stringify({ ...contract, spec: { ...contract.spec, scenarios: [] } }, null, 2), '~~~'].join('\n');
   const upload = await uploadMarkdown(fixture, 'ad', 'run-contract-ad.md', ad);
   const confirmed = await confirmGeneration(fixture);
-  const { snapshot, runsPath, confirmationSeq } = confirmed;
+  const { snapshot, runsPath, confirmationSeq, generationId } = confirmed;
+  const generation = await readGeneration(generationId);
+  assertTaskContract(generation.taskContract, 'backlog-generation', 'low', 'locked-inputs-draft');
+  assert.ok(Number.isInteger(snapshot.registrySeq) && snapshot.registrySeq > 0);
+  assert.ok(Number.isInteger(snapshot.seq) && snapshot.seq > 0);
+  assert.match(snapshot.hash, /^sha256:[a-f0-9]{64}$/);
+  const scope = {
+    projectId: request.project, unitId: request.unit, registrySeq: snapshot.registrySeq,
+    snapshotSeq: snapshot.seq, snapshotHash: snapshot.hash,
+  };
+  const generationTask = { ...scope, id: generationId, taskContract: generation.taskContract };
+  assertTaskFields(generation, generationTask, '生成详情');
   const adPin = snapshot.pins.find(({ kind }) => kind === 'ad');
   assert.equal(adPin.version, upload.version);
   const lockedAD = await request('GET', inputsURL(request) + '/' + snapshot.seq + '/ad');
@@ -590,11 +617,21 @@ async function devRun(fixture) {
   const devStart = {
     confirmationSeq, environment: 'test', excludedStoryIds: [], requestId: firstProjectRun.requestId,
   };
+  const executionPlan = await request('POST', runsPath.replace(/\/runs$/, '/run-plan'), {
+    environment: devStart.environment, excludedStoryIds: devStart.excludedStoryIds,
+  });
+  const plannedInputs = {
+    generationId, confirmationSeq, environment: devStart.environment,
+    snapshotSeq: snapshot.seq, snapshotHash: snapshot.hash, inputs: snapshot.pins,
+  };
+  assertTaskFields(executionPlan, plannedInputs, '发起前核对执行范围');
   const [initial, duplicate] = await Promise.all([
     request('POST', runsPath, devStart, 202),
     request('POST', runsPath, devStart, 202),
   ]);
   assert.ok(['queued', 'running'].includes(initial.status));
+  assertTaskContract(initial.taskContract, 'code-execution', 'medium', 'isolated-nonproduction');
+  assert.deepEqual(initial.taskContract.successCriteria, executionPlan.successCriteria);
   assert.equal(duplicate.id, initial.id);
   assert.notEqual(initial.id, firstProjectRun.ready.id);
   const competing = await request('POST', runsPath, { ...devStart, requestId: randomUUID() }, 409);
@@ -649,6 +686,13 @@ async function devRun(fixture) {
   const recovery = await request('POST', runsPath, devStart, 202);
   assert.deepEqual(recovery.result, ready.result);
   assert.equal(recovery.status, 'passed');
+  const replayedGeneration = await generate(snapshot);
+  assert.equal(replayedGeneration.id, generationId);
+  const generationAfterReplay = await readGeneration(generationId);
+  assert.equal(generationAfterReplay.status, 'generated');
+  assertTaskFields(generationAfterReplay, generationTask, 'PRD 换版后重放的生成详情');
+  assert.deepEqual(generationAfterReplay.draft.stories.map(({ id, title }) => [id, title]),
+    generation.draft.stories.map(({ id, title }) => [id, title]), '重放后仍展示原输入生成的 Story');
   const foreign = runsPath + '/' + encodeURIComponent(firstProjectRun.ready.id);
   await request('GET', foreign + '/workspace', undefined, 404);
   await request('GET', foreign + '/preview', undefined, 404);
@@ -674,16 +718,49 @@ async function devRun(fixture) {
   pass('两个项目复用请求标识仍获得独立执行及容器，账本、工作区入口和运行数据各自归属');
 
   const ledger = await facts();
-  assert.deepEqual(runFacts(ledger, initial.id).map(({ type }) => type),
+  const events = runFacts(ledger, initial.id);
+  assert.deepEqual(events.map(({ type }) => type),
     ['backlog.run.requested', 'backlog.run.started', 'backlog.run.workspace.generated', 'backlog.run.source.checked',
       'backlog.run.tests.completed', 'backlog.run.finished']);
-  const runStart = runFacts(ledger, initial.id).find(({ type }) => type === 'backlog.run.started');
-  const runFinish = runFacts(ledger, initial.id).find(({ type }) => type === 'backlog.run.finished');
+  const [runReservation, runStart] = events;
+  const runFinish = events.find(({ type }) => type === 'backlog.run.finished');
   const inputChange = ledger.find(({ type, payload }) => type === 'artifact.drafted' && payload.t === 'prd' && payload.v === replacement.version);
   assert(runStart.seq < inputChange.seq && inputChange.seq < runFinish.seq, 'PRD 换版发生于工作流实际启动与结束之间');
   assertFinishedFact(ledger, ready);
+
+  const generationReservations = ledger.filter(({ type, payload }) =>
+    type === 'backlog.generation.requested' && payload.snapshotHash === snapshot.hash);
+  assert.equal(generationReservations.length, 1, '同一输入快照的生成预约只落一次账');
+  const [generationReservation] = generationReservations;
+  // 列表只公开事实标量；Go 集成用例直接核对原事实正文，浏览器通过任务详情核对契约。
+  assertTaskFields(generationReservation.payload, { ...scope, id: generationId }, '生成预约事实');
+  const generationProgress = ledger.filter(({ type, payload }) =>
+    type === 'backlog.generation.progressed' && payload.id === generationId);
+  assert.ok(generationProgress.length && generationProgress.every(({ seq }) => generationReservation.seq < seq),
+    '生成任务契约须先落账，再进入生成节点');
+
+  const executionTask = {
+    ...scope, id: initial.id, generationId, confirmationSeq, environment: devStart.environment,
+    taskContract: initial.taskContract,
+  };
+  assertTaskFields(runReservation.payload, {
+    ...scope, id: initial.id, generationId, confirmationSeq, environment: devStart.environment,
+  }, '代码执行预约事实');
+  assert.ok(runReservation.seq < runStart.seq, '代码执行任务契约须先落账，再启动执行');
+  for (const [label, run] of [
+    ['发起响应', initial], ['并发回执', duplicate], ['运行中详情', active], ['PRD 换版后重放', replay],
+    ['完成详情', ready], ['完成后重放', recovery],
+  ]) {
+    assertTaskFields(run, { ...executionTask, inputs: snapshot.pins }, label);
+  }
+  pass('AG-001 生成与代码执行契约先于节点落账，锁定项目、PBC 与输入，PRD 换版及重放仍沿用原预约');
+
   const stoppedPreview = process.env.I3_PREVIEW_STOP_DIR ? await checkStoppedPreview(fixture, detail, runPath, ready) : null;
-  saveFacts(request, 'dev', { stoppedPreview, upload, lockedAD, confirmed, initial, duplicate, competing, active, replacement, blocked, replay, ready, recovery, comparison, isolation, previewStatus: preview.status(), ledger });
+  saveFacts(request, 'dev', {
+    stoppedPreview, upload, lockedAD, confirmed, initial, duplicate, competing, active, replacement, blocked, replay,
+    ready, recovery, comparison, isolation, previewStatus: preview.status(), ledger, executionPlan,
+    generationTask, generationAfterReplay,
+  });
   pass('第二个项目根据锁定 AD 与 AT 生成契约，启动后替换 PRD，原快照继续实跑并开放预览');
 }
 
@@ -913,4 +990,4 @@ async function main() {
   }
 }
 
-main().finally(() => console.log('SUMMARY ' + passed + '/' + (process.env.I3_PREVIEW_STOP_DIR ? 21 : 20) + ' passed'));
+main().finally(() => console.log('SUMMARY ' + passed + '/' + (process.env.I3_PREVIEW_STOP_DIR ? 22 : 21) + ' passed'));
