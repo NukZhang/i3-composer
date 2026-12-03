@@ -22,6 +22,8 @@ type UnitInfo struct {
 	Kind    string `json:"kind"`
 	AgentID string `json:"agentId,omitempty"`
 	Profile string `json:"profile,omitempty"`
+	// Proj 是所属项目：自动提交到该项目的 Git 仓库时要用（#229）。
+	Proj string `json:"proj,omitempty"`
 }
 
 // GenerationInput 是生成制品时从工作项账本读取的业务输入。
