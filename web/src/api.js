@@ -131,6 +131,11 @@ export const api = {
     }),
   dispatchBacklogRun: (project, unit, generation, run) =>
     request(backlogRunURL(project, unit, generation, run) + '/dispatch', { method: 'POST' }),
+  retryBacklogRun: (project, unit, generation, run, previousFinishedSeq) =>
+    request(backlogRunURL(project, unit, generation, run) + '/retry', {
+      method: 'POST',
+      body: JSON.stringify({ previousFinishedSeq }),
+    }),
   retryBacklogRunRuntime: (project, unit, generation, run, previousFinishedSeq) =>
     request(backlogRunURL(project, unit, generation, run) + '/runtime-retry', {
       method: 'POST',

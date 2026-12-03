@@ -32,6 +32,7 @@ func (s *Server) registerBacklogRunRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET "+detail+"/test-log", s.wrap(s.downloadBacklogTestLog))
 	m.HandleFunc("GET "+detail+"/build-log", s.wrap(s.downloadBacklogBuildLog))
 	m.HandleFunc("POST "+detail+"/dispatch", s.wrap(s.retryBacklogRunDispatch))
+	m.HandleFunc("POST "+detail+"/retry", s.wrap(s.retryBacklogRunStage))
 	m.HandleFunc("POST "+detail+"/runtime-retry", s.wrap(s.retryBacklogRuntime))
 	m.HandleFunc("POST "+detail+"/contract", s.wrap(s.confirmBacklogRunContract))
 	m.HandleFunc("POST "+detail+"/manual", s.wrap(s.recordBacklogRunManual))
@@ -232,7 +233,16 @@ func (s *Server) dispatchBacklogRun(w http.ResponseWriter, r *http.Request, run 
 			return backlogRunConflict(w, state.Reason)
 		}
 		in := wf.BacklogRunInput{Ledger: s.Log.Prefix(), ProjectID: run.ProjectID, UnitID: run.UnitID, ID: run.ID}
-		err = s.Dapr.StartWorkflow(r.Context(), s.Comp, wf.BacklogRunWorkflowName(s.wfName()), run.ID, in)
+		name := wf.BacklogRunWorkflowName(s.wfName())
+		if run.RetryParentID != "" {
+			// 子执行的请求可重放，尝试完成后也不能用相同实例号覆盖工作流历史。
+			if s.StartBacklogRuntimeRetry == nil {
+				return errors.New("失败重试工作流暂时不可用")
+			}
+			err = s.StartBacklogRuntimeRetry(r.Context(), name, in)
+		} else {
+			err = s.Dapr.StartWorkflow(r.Context(), s.Comp, name, run.ID, in)
+		}
 		if err != nil && !errors.Is(err, dapr.ErrConflict) {
 			return err
 		}
@@ -356,6 +366,15 @@ func (s *Server) readBacklogRun(w http.ResponseWriter, r *http.Request, c reqCtx
 		retryAfter = run.FinishedSeq
 	}
 	retryPending := run.RuntimeAttemptID != "" && run.Status == "queued"
+	var stageRetryAfter int
+	stagePlan, _, planErr := s.backlogStageRetryPlan(*run)
+	var retryBlockedReason string
+	if planErr != nil {
+		retryBlockedReason = planErr.Error()
+	}
+	if stagePlan != nil && planErr == nil && run.RetryRunID == "" {
+		stageRetryAfter = run.FinishedSeq
+	}
 	failures := slices.Clone(run.RuntimeFailures)
 	for i := range failures {
 		failures[i].Reason = logsafe.Text(failures[i].Reason)
@@ -370,7 +389,18 @@ func (s *Server) readBacklogRun(w http.ResponseWriter, r *http.Request, c reqCtx
 		RuntimeRetryFromSeq  int                           `json:"runtimeRetryFromSeq,omitempty"`
 		RuntimeRetryPending  bool                          `json:"runtimeRetryPending,omitempty"`
 		RuntimeFailures      []store.BacklogRuntimeFailure `json:"runtimeFailures,omitempty"`
-	}{view, checks, timeline, view.CommitEvidence, view.BuildEvidence, retryAfter, run.RuntimeRetryFromSeq, retryPending, failures})
+		RetryPlan            *store.BacklogRunRetryPlan    `json:"retryPlan,omitempty"`
+		RetryAfterSeq        int                           `json:"retryAfterSeq,omitempty"`
+		RetryRunID           string                        `json:"retryRunId,omitempty"`
+		RetryParentID        string                        `json:"retryParentId,omitempty"`
+		RetryStage           string                        `json:"retryStage,omitempty"`
+		RetryBlockedReason   string                        `json:"retryBlockedReason,omitempty"`
+	}{
+		backlogRunView: view, Checks: checks, Timeline: timeline, CommitEvidence: view.CommitEvidence, BuildEvidence: view.BuildEvidence,
+		RuntimeRetryAfterSeq: retryAfter, RuntimeRetryFromSeq: run.RuntimeRetryFromSeq, RuntimeRetryPending: retryPending,
+		RuntimeFailures: failures, RetryPlan: stagePlan, RetryAfterSeq: stageRetryAfter, RetryRunID: run.RetryRunID,
+		RetryParentID: run.RetryParentID, RetryStage: run.RetryStage, RetryBlockedReason: retryBlockedReason,
+	})
 	return nil
 }
 
@@ -440,7 +470,7 @@ func (s *Server) reconcileBacklogRun(ctx context.Context, scope backlogScope, ru
 	evidence := store.BacklogRunResultRecord{BacklogRunExecution: store.BacklogRunExecution{
 		ID: run.ID, Stage: "workflow", Error: "判不了：工作流已结束，账本缺少可核对的终态",
 	}}
-	if run.RuntimeAttemptID != "" || run.RuntimeStarted() {
+	if run.RuntimeAttemptID != "" || run.BuildEvidence != nil {
 		if run.BuildEvidence == nil {
 			return false
 		}

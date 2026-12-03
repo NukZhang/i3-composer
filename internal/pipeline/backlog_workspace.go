@@ -3,6 +3,7 @@ package pipeline
 import (
 	"archive/zip"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -14,6 +15,8 @@ import (
 )
 
 const maxBacklogWorkspace = 4 << 20
+
+var ErrBacklogWorkspaceInvalid = errors.New("代码工作区制品无法解包")
 
 // SaveBacklogWorkspace 保存实际生成的文件。ZIP 条目按路径排序，活动重放可复用相同内容。
 func (p *Pipeline) SaveBacklogWorkspace(files map[string]string) (string, error) {
@@ -52,7 +55,7 @@ func (p *Pipeline) SaveBacklogWorkspace(files map[string]string) (string, error)
 	if err := writer.Close(); err != nil {
 		return "", err
 	}
-	digest, _, err := p.Store.Put(buffer.Bytes())
+	digest, _, err := p.Store.PutVerified(buffer.Bytes())
 	return digest, err
 }
 
@@ -86,23 +89,23 @@ func (p *Pipeline) LoadBacklogWorkspace(digest string) (map[string]string, error
 	}
 	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w：%w", ErrBacklogWorkspaceInvalid, err)
 	}
 	files := make(map[string]string, len(archive.File))
 	remaining := int64(maxBacklogWorkspace)
 	for _, file := range archive.File {
 		reader, err := file.Open()
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w：%w", ErrBacklogWorkspaceInvalid, err)
 		}
 		content, err := io.ReadAll(io.LimitReader(reader, remaining+1))
 		_ = reader.Close()
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w：%w", ErrBacklogWorkspaceInvalid, err)
 		}
 		remaining -= int64(len(content))
 		if remaining < 0 {
-			return nil, fmt.Errorf("代码工作区超过 4 MiB")
+			return nil, fmt.Errorf("%w：工作区超过 4 MiB", ErrBacklogWorkspaceInvalid)
 		}
 		files[file.Name] = string(content)
 	}

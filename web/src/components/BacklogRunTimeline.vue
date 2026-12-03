@@ -1,3 +1,10 @@
+<script>
+export const backlogRunStepNames = {
+  request: '预约执行', generate: '生成工作区', check: '源码检查', tests: '自动测试',
+  commit: '提交代码', recover: '核对已有实例', build: '构建制品', runtime: '启动与预览', workflow: '工作流',
+};
+</script>
+
 <script setup>
 import { useId } from 'vue';
 
@@ -7,10 +14,6 @@ defineProps({
 });
 
 const headingId = useId();
-const stepNames = {
-  request: '预约执行', generate: '生成工作区', check: '源码检查', tests: '自动测试',
-  commit: '提交代码', recover: '核对已有实例', build: '构建制品', runtime: '启动与预览', workflow: '工作流',
-};
 const states = {
   waiting: ['等待中', 't-gray'],
   running: ['执行中', 't-info'],
@@ -56,7 +59,7 @@ function shortValue(value) {
       <li v-for="step in timeline.steps" :key="step.id" :data-step="step.id" :data-state="step.state"
         :aria-current="step.id === timeline.currentStep ? 'step' : undefined">
         <div class="row wrap timeline-step-heading">
-          <strong>{{ stepNames[step.id] || step.id }}</strong>
+          <strong>{{ backlogRunStepNames[step.id] || step.id }}</strong>
           <span class="tag" :class="(states[step.state] || states.unknown)[1]">{{ (states[step.state] || states.unknown)[0] }}</span>
           <span v-if="step.id === timeline.currentStep" class="small">当前步骤</span>
         </div>

@@ -103,12 +103,15 @@ func (a *Activities) RecordBacklogRunFailure(ctx context.Context, in BacklogRunI
 	evidence := store.BacklogRunResultRecord{BacklogRunExecution: store.BacklogRunExecution{
 		ID: run.ID, Stage: "workflow", Error: "工作流执行失败，请查看本轮运行详情",
 	}}
-	if in.RuntimeAttemptID != "" || run.RuntimeStarted() {
+	if in.RuntimeAttemptID != "" || run.BuildEvidence != nil {
 		if run.BuildEvidence == nil {
 			return store.BacklogRunExecution{}, errBacklogBuildEvidence
 		}
 		evidence = BacklogRuntimeResult(run)
-		evidence.Error = "隔离实例启动超时或暂时不可用，可以重试启动"
+		evidence.Error = "隔离实例未取得可核对的启动结果，可以使用锁定镜像重试"
+		if run.RuntimeStarted() {
+			evidence.Error = "隔离实例启动超时或暂时不可用，可以重试启动"
+		}
 	}
 	fact, err := log.AppendOp(ctx, in.UnitID, in.WorkflowID()+"/finish", store.FactBacklogRunFinished, "DA", evidence,
 		store.AppendCondition{AfterSeq: len(facts)})
@@ -191,11 +194,11 @@ func (a *Activities) executeBacklogRun(ctx context.Context, in BacklogRunInput) 
 			(state == "running" && (stage == "commit" || stage == "build" || stage == "recover" || stage == "runtime"))
 		if requiresVersion && a.D.CheckBacklogRunCurrent != nil {
 			// 以双账本 CAS 接受的节点事实为开始时间。节点开始后还能留下实际结果。
-			condition, err := a.D.CheckBacklogRunCurrent(ctx, log, run)
-			if err != nil {
-				return "", err
-			}
-			return recordBacklogStage(ctx, log, in, stage, state, evidence, &condition)
+			return retryBacklogGuardedWrite(func() (store.AppendCondition, error) {
+				return a.D.CheckBacklogRunCurrent(ctx, log, run)
+			}, func(condition store.AppendCondition) (string, error) {
+				return recordBacklogStage(ctx, log, in, stage, state, evidence, &condition)
+			})
 		}
 		return recordBacklogStage(ctx, log, in, stage, state, evidence, nil)
 	}
@@ -235,11 +238,11 @@ func (a *Activities) executeBacklogRun(ctx context.Context, in BacklogRunInput) 
 			if a.D.CheckBacklogRunCurrent == nil {
 				return "", fmt.Errorf("%w：提交时无法核对版本", errBacklogCommitEvidence)
 			}
-			condition, err := a.D.CheckBacklogRunCurrent(ctx, log, run)
-			if err != nil {
-				return "", err
-			}
-			return recordBacklogCommit(ctx, log, in, artifact, condition)
+			return retryBacklogGuardedWrite(func() (store.AppendCondition, error) {
+				return a.D.CheckBacklogRunCurrent(ctx, log, run)
+			}, func(condition store.AppendCondition) (string, error) {
+				return recordBacklogCommit(ctx, log, in, artifact, condition)
+			})
 		}
 		finishImage := func(result store.BacklogRunResultRecord) (*store.BacklogRunResultRecord, error) {
 			return a.finishCommittedBacklogImage(ctx, log, in, files, progress, result)
@@ -252,6 +255,22 @@ func (a *Activities) executeBacklogRun(ctx context.Context, in BacklogRunInput) 
 		}
 	}
 	return recordBacklogResult(ctx, log, in, evidence)
+}
+
+// 其他项目也会推进登记账本。CAS 冲突时复核本轮版本，只重试写入已取得的制品。
+func retryBacklogGuardedWrite[T any](current func() (store.AppendCondition, error), appendFact func(store.AppendCondition) (T, error)) (T, error) {
+	var zero T
+	for range 4 {
+		condition, err := current()
+		if err != nil {
+			return zero, err
+		}
+		result, err := appendFact(condition)
+		if !errors.Is(err, store.ErrSnapshotChanged) {
+			return result, err
+		}
+	}
+	return zero, store.ErrSnapshotChanged
 }
 
 func recordBacklogResult(ctx context.Context, log *store.Store, in BacklogRunInput, evidence store.BacklogRunResultRecord) (store.BacklogRunExecution, error) {

@@ -63,7 +63,7 @@ func (p *Pipeline) TestBacklogSource(ctx context.Context, runID string, files ma
 	}
 	report.Cases = output.finish()
 	report.LogTruncated = output.clipped
-	digest, _, err := p.Store.Put(output.content.Bytes())
+	digest, _, err := p.Store.PutVerified(output.content.Bytes())
 	if err != nil {
 		return report, fmt.Errorf("保存测试日志：%w", err)
 	}

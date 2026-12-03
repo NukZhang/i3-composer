@@ -20,6 +20,7 @@ const (
 	FactBacklogSourceCheck     = "backlog.run.source.checked"
 	FactBacklogTestReport      = "backlog.run.tests.completed"
 	FactBacklogRunFinished     = "backlog.run.finished"
+	FactBacklogRunRetry        = "backlog.run.retry.requested"
 	FactBacklogRunRuntimeRetry = "backlog.run.runtime.retry.requested"
 	FactBacklogRunManual       = "backlog.run.manual.recorded"
 )
@@ -165,14 +166,20 @@ type BacklogRun struct {
 	StartedAt           string                         `json:"-"`
 	FinishedAt          string                         `json:"-"`
 	FinishedSeq         int                            `json:"-"`
+	RetryParentID       string                         `json:"-"`
+	RetryStage          string                         `json:"-"`
+	RetryRunID          string                         `json:"-"`
+	RetrySourceSeq      int                            `json:"-"`
 	RuntimeAttemptID    string                         `json:"-"`
 	RuntimeRetryFromSeq int                            `json:"-"`
 	RuntimeFailures     []BacklogRuntimeFailure        `json:"-"`
 	BuildEvidence       *BacklogRunBuild               `json:"-"`
 	CommitEvidence      *BacklogRunCommit              `json:"-"`
 	CommitSeq           int                            `json:"-"`
-	finishedBy          string
-	timelineSteps       map[string]BacklogRunTimelineStep
+
+	finishedBy                string
+	finishedWithPreviewTarget bool
+	timelineSteps             map[string]BacklogRunTimelineStep
 }
 
 type BacklogRunContractRecord struct {
@@ -230,6 +237,29 @@ func ProjectBacklogRuns(project, unit, registryLog string, registryFacts, facts 
 			continue
 		}
 		switch fact.Type {
+		case FactBacklogRunRetry:
+			if !hasBacklogGuard(versionProofs, fact) {
+				continue
+			}
+			var retry BacklogRunRetryRecord
+			if err := json.Unmarshal(fact.Payload, &retry); err != nil {
+				return nil, fmt.Errorf("重放 %s 失败：%w", fact, err)
+			}
+			parentIndex, found := index[retry.ParentRunID]
+			if _, used := index[retry.ID]; !found || used || retry.ID == "" {
+				continue
+			}
+			parent := &runs[parentIndex]
+			plan := parent.retryPlanForRecord(retry)
+			if plan == nil || retry.Stage != plan.Stage || retry.PreviousFinishedSeq != parent.FinishedSeq ||
+				!parent.backlogRetrySlotAvailable(runs) {
+				continue
+			}
+			child := parent.stageRetryChild(fact, retry, *plan)
+			parent.RetryRunID = child.ID
+			index[child.ID] = len(runs)
+			runs = append(runs, child)
+			continue
 		case FactBacklogRunAdmitted:
 			// 新的契约确认也参与跨账本 CAS。任何半提交都不能占用执行器。
 			if !hasBacklogGuard(guards, fact) {
@@ -322,7 +352,9 @@ func (run *BacklogRun) apply(fact Fact) error {
 	case FactBacklogRunStarted:
 		if run.Status == "queued" && run.RuntimeAttemptID == "" {
 			run.Status, run.StartedAt = "running", fact.At
-			run.recordStage(fact, "generate", "running")
+			if !run.StagePassed("generate") {
+				run.recordStage(fact, "generate", "running")
+			}
 		}
 	case FactBacklogRunStage:
 		return run.applyStage(fact)
@@ -402,6 +434,7 @@ func (run *BacklogRun) apply(fact Fact) error {
 			return nil
 		}
 		run.Result = &result.BacklogRunExecution
+		run.finishedWithPreviewTarget = result.PreviewTarget != ""
 		if run.CommitSeq == 0 && result.Commit != "" {
 			run.CommitSeq = fact.Seq
 		}

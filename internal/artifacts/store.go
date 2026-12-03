@@ -50,6 +50,15 @@ func DigestOf(b []byte) string {
 //
 // 同一个 digest 存两次是安全的：内容一样，文件一样。
 func (s *Store) Put(b []byte) (string, int64, error) {
+	return s.put(b, false)
+}
+
+// PutVerified 修复需要重新生成的制品，先核对同名文件，再原子发布与摘要匹配的内容。
+func (s *Store) PutVerified(b []byte) (string, int64, error) {
+	return s.put(b, true)
+}
+
+func (s *Store) put(b []byte, verify bool) (string, int64, error) {
 	d := DigestOf(b)
 	hexPart := strings.TrimPrefix(d, "sha256:")
 	dir := filepath.Join(s.root, "blobs", "sha256")
@@ -58,7 +67,14 @@ func (s *Store) Put(b []byte) (string, int64, error) {
 	}
 	path := filepath.Join(dir, hexPart)
 	if st, err := os.Stat(path); err == nil {
-		return d, st.Size(), nil
+		if !verify {
+			return d, st.Size(), nil
+		}
+		if _, err := s.Get(d); err == nil {
+			return d, st.Size(), nil
+		} else if !errors.Is(err, ErrDigestMismatch) && !errors.Is(err, os.ErrNotExist) {
+			return "", 0, err
+		}
 	}
 	// 并发写同一摘要时，每次写入要有自己的临时路径，否则会覆盖对方尚未发布的字节。
 	tmpDir, err := os.MkdirTemp(dir, ".put-*")
