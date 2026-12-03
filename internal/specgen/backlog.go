@@ -2,6 +2,7 @@ package specgen
 
 import (
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"go/format"
 	"strings"
@@ -11,6 +12,18 @@ import (
 
 //go:embed backlog_preview.go.tmpl
 var backlogPreviewSource []byte
+
+//go:embed backlog_openapi.yaml
+var backlogOpenAPI string
+
+//go:embed backlog_Dockerfile
+var backlogDockerfile string
+
+//go:embed backlog_health_test.go.tmpl
+var backlogHealthTest string
+
+// BacklogGeneratorVersion 标识固定的全栈工程师生成器和工作区模板版本。
+const BacklogGeneratorVersion = "go-backlog-workspace/v1"
 
 // BacklogFiles 让预览操作在已绑定的 Docker 容器内走本地服务，避免 IP 复用时转发给别的容器。
 func BacklogFiles(spec domain.ServiceSpec) (map[string]string, error) {
@@ -30,5 +43,38 @@ func BacklogFiles(spec domain.ServiceSpec) (map[string]string, error) {
 		return nil, err
 	}
 	files["cmd/service/backlog_preview.go"] = string(preview)
+	api, err := backlogAPI(spec)
+	if err != nil {
+		return nil, err
+	}
+	files["api/openapi.yaml"] = api
+	files["Dockerfile"] = backlogDockerfile
+	files["internal/httpapi/health_test.go"] = backlogHealthTest
 	return files, nil
+}
+
+func backlogAPI(spec domain.ServiceSpec) (string, error) {
+	properties := make(map[string]map[string]any, len(spec.Fields))
+	var required []string
+	for _, field := range spec.Fields {
+		rule := map[string]any{"type": "string", "description": field.Label}
+		if field.Kind == "enum" {
+			rule["enum"] = field.Values
+		}
+		if *field.Required {
+			// 与服务的 strings.TrimSpace 保持同一组 Unicode 空白字符。
+			rule["pattern"] = `[^\t-\r \u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]`
+			required = append(required, field.Name)
+		}
+		properties[field.Name] = rule
+	}
+	schema := map[string]any{"type": "object", "properties": properties, "additionalProperties": false}
+	if len(required) != 0 {
+		schema["required"] = required
+	}
+	fields, err := json.Marshal(schema)
+	if err != nil {
+		return "", err
+	}
+	return strings.Replace(backlogOpenAPI, "RECORD_FIELDS_SCHEMA", string(fields), 1), nil
 }

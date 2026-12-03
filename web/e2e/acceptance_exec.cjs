@@ -148,7 +148,8 @@ async function healthPre(BASE) {
     await new Promise((r) => setTimeout(r, 2000));
   }
   // 没跑完就把卡在哪一步、哪句原因打出来：只报「null」等于把排查推给人。
-  check('1 workflow 五步跑完，停在「打 tag」', !!item && item.run === 'verified',
+  check('1 workflow 五步跑完，停在「打 tag」', item?.run === 'waiting' && item.step === 5
+    && item.steps[5]?.human && item.steps[5].st === 'todo' && item.steps.slice(0, 5).every(step => step.st === 'done'),
     item ? { run: item.run, step: item.step, blocked: item.blocked } : { run: '(仍 running)', unit: unit });
 
   // ---- 2. 制品里有真内容（能编译） ----
@@ -223,8 +224,9 @@ async function healthPre(BASE) {
   await checkUnconfiguredPreview('5 已构建单元的启动预览仍以运行凭据为准（#72）', true);
 
   await page.locator('.ptab').filter({ hasText: 'Backlog' }).click();
-  await page.getByRole('row').filter({ has: page.getByRole('cell', { name: id, exact: true }) })
-    .getByRole('button', { name: '查看' }).click();
+  const itemRow = page.getByRole('row').filter({ has: page.getByRole('cell', { name: id, exact: true }) });
+  const backlogGateVisible = await itemRow.getByText('待打 tag', { exact: true }).isVisible();
+  await itemRow.getByRole('button', { name: '查看' }).click();
   const badge = await page.locator('.stage .cr-state').evaluate((el) => ({
     text: el.textContent.trim(), cls: el.className,
   }));
@@ -232,8 +234,8 @@ async function healthPre(BASE) {
   const label = await chain.locator('.ch .muted').innerText();
   const rendered = await chain.locator('.tl-item').count();
   const human = await chain.locator('.tl-item').filter({ hasText: '人工闸' }).allTextContents();
-  check('5 工作项详情显示待打 tag，不把 verified 当草稿（#74）',
-    item.run === 'verified' && badge.text === '待打 tag' && badge.cls.split(' ').includes('verified'), badge);
+  check('5 脚手架检查完成后，工作项列表与详情均显示「待打 tag」（#74）',
+    item.run === 'waiting' && backlogGateVisible && badge.text === '待打 tag' && badge.cls.split(' ').includes('waiting'), { backlogGateVisible, badge });
   check('5 执行链路标题按账本步骤计数，打 tag 是人工闸（#74）',
     rendered === item.steps.length && rendered === 6 && label === `${rendered} 步` &&
     human.length === 1 && human[0].includes('打 tag'), { label, rendered, human });
@@ -322,6 +324,9 @@ async function healthPre(BASE) {
   const tag = await api('/api/units/' + unit + '/tag', { method: 'POST' });
   const tagOk = tag.code === 201 && !!(tag.body && tag.body.tag);
   check('8 SA 打 tag 进池', tagOk, tag.body);
+  const taggedItem = (await api('/api/state?pbc=' + unit)).body?.items?.[id];
+  check('8 工作项同步完成当前提交的打 tag 步骤', tagOk && taggedItem?.run === 'tagged' && taggedItem.tag === tag.body.tag
+    && taggedItem.version === head.no && taggedItem.steps[5].st === 'done', taggedItem && { run: taggedItem.run, tag: taggedItem.tag, version: taggedItem.version });
 
   const b = {};
   const ru = {};

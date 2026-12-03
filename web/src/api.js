@@ -136,6 +136,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(result),
     }),
+  backlogRunWorkspaceURL: (project, unit, generation, run) =>
+    backlogRunURL(project, unit, generation, run) + '/workspace',
   backlogRunPreviewURL: (project, unit, generation, run) =>
     backlogRunURL(project, unit, generation, run) + '/preview',
   retryBacklogGeneration: (project, unit, id) =>

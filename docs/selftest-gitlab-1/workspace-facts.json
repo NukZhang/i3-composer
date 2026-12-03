@@ -1,0 +1,48 @@
+{
+  "run": {
+    "id": "backlog_run_7dee80af132e80c693aa8800de125ed9",
+    "generationId": "backlog_auto_run_test_i1g_6_9ca684aec2942a3f1dd55a89",
+    "confirmationSeq": 13,
+    "snapshotSeq": 6,
+    "workspace": {
+      "digest": "sha256:a7d78fad2d7c69daa70e8c7c481b5f671d44b1f0255721cbb63e621a1add05ec",
+      "generator": "go-backlog-workspace/v1"
+    },
+    "inputs": [
+      {
+        "kind": "ad",
+        "version": "1.0.1",
+        "sourceSeq": 4
+      },
+      {
+        "kind": "at",
+        "version": "1.0.1",
+        "sourceSeq": 3
+      },
+      {
+        "kind": "proto",
+        "version": "1.0.1",
+        "sourceSeq": 5
+      }
+    ]
+  },
+  "facts": [
+    {
+      "seq": 17,
+      "type": "backlog.run.started"
+    },
+    {
+      "seq": 18,
+      "type": "backlog.run.workspace.generated",
+      "payload": {
+        "digest": "sha256:a7d78fad2d7c69daa70e8c7c481b5f671d44b1f0255721cbb63e621a1add05ec",
+        "generator": "go-backlog-workspace/v1",
+        "id": "backlog_run_7dee80af132e80c693aa8800de125ed9"
+      }
+    },
+    {
+      "seq": 19,
+      "type": "backlog.run.finished"
+    }
+  ]
+}

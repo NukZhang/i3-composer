@@ -5,6 +5,7 @@ import SpecDeliveryPanel from '../components/SpecDeliveryPanel.vue';
 import ItemStatus from '../components/ItemStatus.vue';
 import { S, refresh, setSessionRole, toast, unitById } from '../store.js';
 import { api } from '../api.js';
+import { isWaitingForTag } from '../derive.js';
 import { icon } from '../icons.js';
 
 const inboxItem = computed(() => S.inbox.find((x) => x.pbc === S.pbcId && x.id === S.itemId) || null);
@@ -44,6 +45,7 @@ const facts = computed(() => scopedDetail.value?.facts || []);
 // 执行状态整份来自服务端（#161）：阶段、当前节点、负责方、最近更新与可执行动作。
 // 收件箱里也带同一份结论，详情读不到时用它兜底，不让这一块空着。
 const status = computed(() => scopedDetail.value?.status || inboxItem.value?.status || null);
+const waitingForTag = computed(() => isWaitingForTag(item.value, status.value));
 const canBacklog = computed(() => (S.acts || []).includes('backlog'));
 const canEditSpec = computed(() => canBacklog.value && S.role === 'BA');
 const canBuild = computed(() => (S.acts || []).includes('build'));
@@ -285,11 +287,13 @@ function openVerification() {
 }
 
 function runText(run) {
+  if (waitingForTag.value) return '待打 tag';
   if (run === 'verified' && item.value.kind !== 'Story') return '已完成';
-  return { idea: '未发起', draft: '未发起', running: '执行中', waiting: '历史待发布', verified: '待打 tag', paused: '已介入', blocked: '受阻', failed: '失败', published: '已发布' }[run] || run || '—';
+  return { idea: '未发起', draft: '未发起', running: '执行中', waiting: '历史待发布', verified: '待打 tag', tagged: '已打 tag', paused: '已介入', blocked: '受阻', failed: '失败', published: '已发布' }[run] || run || '—';
 }
 function runCls(run) {
-  return 'cr-state ' + (['published', 'running', 'verified', 'paused', 'blocked', 'failed'].includes(run) ? run : 'draft');
+  if (waitingForTag.value) return 'cr-state waiting';
+  return 'cr-state ' + (['published', 'running', 'verified', 'tagged', 'paused', 'blocked', 'failed'].includes(run) ? run : 'draft');
 }
 function stepCls(st) {
   return st === 'done' ? 'done' : st === 'doing' ? 'doing' : st === 'blocked' ? 'blocked' : st.human ? 'human' : '';
@@ -505,7 +509,7 @@ function factDetail(f) {
       </span>
     </div>
 
-    <div v-if="hasWorkflow && item.run === 'verified' && deliveryUnit" class="row wrap" style="gap: 8px; margin-bottom: 9px">
+    <div v-if="hasWorkflow && (item.run === 'verified' || waitingForTag) && deliveryUnit" class="row wrap" style="gap: 8px; margin-bottom: 9px">
       <button class="btn small primary" @click="openVerification">前往验证</button>
       <span v-if="repair" class="small muted">机器交付已完成，请 BA 重验 {{ repair.check }}。</span>
       <span v-else class="small muted">在验证页验收并打 tag。打 tag 后可从项目的发布编排发起批次。</span>

@@ -1,0 +1,59 @@
+openapi: 3.1.0
+info:
+  title: 记录服务
+  version: 1.0.0
+paths:
+  /healthz:
+    get:
+      responses:
+        '200':
+          description: 服务可用
+  /records:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: RECORD_FIELDS_SCHEMA
+      responses:
+        '201':
+          description: 已登记记录
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Record'
+        '400':
+          description: 输入字段不合法
+        '500':
+          description: 无法访问记录
+  /records/{id}:
+    get:
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 返回记录
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Record'
+        '404':
+          description: 记录不存在
+        '500':
+          description: 无法访问记录
+components:
+  schemas:
+    Record:
+      type: object
+      required: [id, fields]
+      properties:
+        id:
+          type: string
+        fields:
+          type: object
+          additionalProperties:
+            type: string

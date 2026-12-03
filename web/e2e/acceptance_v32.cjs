@@ -291,7 +291,7 @@ async function requireSeedLedger() {
   const tagDunx = await api('/api/units/dunx/tag', { method: 'POST' });
   check('6 话术 Agent 打不了 tag（评测/验收未过）', tagDunx.code === 400 && /还差/.test(tagDunx.body.error), tagDunx.body);
 
-  // ---- 7. 新单元全链路：建单元 → 交付（五步）→ verified → 打 tag → 进池 ----
+  // ---- 7. 新单元全链路：建单元 → 交付（五步）→ 待打 tag → 进池 ----
   await role('PA');
   const unitID = 'v32x' + RUN;
   const cu = await api('/api/units', {
@@ -326,12 +326,13 @@ async function requireSeedLedger() {
   await role('DA');
   const run = await api(`/api/items/${itemID}/run?pbc=${unitID}`, { method: 'POST' });
   check('7 DA 发起交付', run.code === 202, run.body && run.body.instance);
-  const verified = await waitFor(async () => {
+  const atGate = await waitFor(async () => {
     const st = (await api(`/api/state?pbc=${unitID}`)).body;
     const it = st && st.items && st.items[itemID];
-    return it && it.run === 'verified' ? it : null;
+    return it?.run === 'waiting' && it.step === 5 ? it : null;
   }, 180000, 1500);
-  check('7 五步跑完，停在「打 tag」', !!verified && verified.step === 5, verified && { run: verified.run, step: verified.step });
+  check('7 五步跑完，停在「打 tag」', !!atGate?.steps[5]?.human && atGate.steps[5].st === 'todo'
+    && atGate.steps.slice(0, 5).every(step => step.st === 'done'), atGate && { run: atGate.run, step: atGate.step });
   const facts = (await api(`/api/items/${itemID}?pbc=${unitID}`)).body.facts || [];
   const ft = facts.map((f) => f.type);
   check('7 账本有 test.run / build.succeeded，且没有 deploy.succeeded', ft.includes('test.run') && ft.includes('build.succeeded') && !ft.includes('deploy.succeeded'), ft);
@@ -467,15 +468,19 @@ async function requireSeedLedger() {
   const rerun = await api(`/api/items/${rebuildID}/run?pbc=${unitID}`, { method: 'POST' });
   const builtDraft = await waitFor(async () => {
     const value = (await api(statePath)).body;
-    return ['verified', 'blocked', 'failed'].includes(value.items?.[rebuildID]?.run) ? value : null;
+    const item = value.items?.[rebuildID];
+    const reachedGate = ['waiting', 'verified'].includes(item?.run) && item.step === 5;
+    return reachedGate || ['blocked', 'failed'].includes(item?.run) ? value : null;
   }, 180000, 1000);
   const rebuiltHead = builtDraft?.commits?.[0];
   const rebuiltCode = builtDraft?.versions?.code?.find((v) => v.v === rebuiltHead?.tree.code);
   const rebuildFacts = (await api(`/api/items/${rebuildID}?pbc=${unitID}`)).body.facts || [];
   const newTest = rebuildFacts.find((f) => f.type === 'test.run' && f.payload.commit === rebuiltHead?.no);
   const newBuild = rebuildFacts.find((f) => f.type === 'build.succeeded' && f.payload.commit === rebuiltHead?.no);
+  const rebuiltItem = builtDraft?.items?.[rebuildID];
   check('7 重新交付使用人工代码，机器测试与构建证据归属新提交',
-    rebuild.code === 201 && rerun.code === 202 && builtDraft?.items?.[rebuildID]?.run === 'verified'
+    rebuild.code === 201 && rerun.code === 202 && rebuiltItem?.run === 'waiting' && newTest?.payload.scope === 'scaffold'
+      && rebuiltItem.step === 5 && rebuiltItem.steps[5]?.human && rebuiltItem.steps[5].st === 'todo'
       && rebuiltHead.no !== head.no && rebuiltCode?.files?.['main.go'] === draftFiles['main.go']
       && rebuiltCode.files['manual_draft_test.go'] === draftFiles['manual_draft_test.go']
       && newTest?.payload.total > st.test.total && newTest.payload.pass === newTest.payload.total

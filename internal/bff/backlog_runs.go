@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
 	"regexp"
 	"slices"
@@ -27,6 +28,7 @@ func (s *Server) registerBacklogRunRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET "+backlogRunsPattern, s.wrap(s.listBacklogRuns))
 	detail := backlogRunsPattern + "/{runID}"
 	m.HandleFunc("GET "+detail, s.wrap(s.readBacklogRun))
+	m.HandleFunc("GET "+detail+"/workspace", s.wrap(s.downloadBacklogWorkspace))
 	m.HandleFunc("POST "+detail+"/dispatch", s.wrap(s.retryBacklogRunDispatch))
 	m.HandleFunc("POST "+detail+"/contract", s.wrap(s.confirmBacklogRunContract))
 	m.HandleFunc("POST "+detail+"/manual", s.wrap(s.recordBacklogRunManual))
@@ -252,6 +254,29 @@ func (s *Server) readBacklogRun(w http.ResponseWriter, r *http.Request, c reqCtx
 		Checks []domain.BacklogTest `json:"checks"`
 	}{*run, checks})
 	return nil
+}
+
+func (s *Server) downloadBacklogWorkspace(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	if err := Require(c.Role, ActView); err != nil {
+		return err
+	}
+	_, run, err := s.loadBacklogRun(r)
+	if err != nil {
+		return err
+	}
+	if run.Workspace == nil {
+		return fmt.Errorf("%w：判不了，缺少此执行的代码工作区", errNotFound)
+	}
+	data, err := s.Pipe.ReadBacklogWorkspace(run.Workspace.Digest)
+	if err != nil {
+		return fmt.Errorf("%w：判不了，代码工作区无法回读", errNotFound)
+	}
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "backlog-workspace.zip"}))
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, err = w.Write(data)
+	return err
 }
 
 func (s *Server) reconcileBacklogRun(ctx context.Context, scope backlogScope, run *store.BacklogRun) {

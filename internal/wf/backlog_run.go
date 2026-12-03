@@ -2,6 +2,8 @@ package wf
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -11,6 +13,8 @@ import (
 )
 
 const actBacklogRun = "i3-backlog-run-execute-v1"
+
+var errBacklogWorkspaceWrite = errors.New("未能将代码工作区写入账本")
 
 type BacklogRunInput struct {
 	Ledger    string `json:"ledger"`
@@ -73,26 +77,32 @@ func (a *Activities) executeBacklogRun(ctx context.Context, in BacklogRunInput) 
 		}
 	}
 	// 活动只认预约时的契约、范围和目标环境。这里不会再读取单元的当前草稿。
-	evidence := a.runBacklogProject(ctx, run)
+	files, err := a.backlogWorkspace(ctx, log, run)
+	if errors.Is(err, errBacklogWorkspaceWrite) || ctx.Err() != nil {
+		return store.BacklogRunExecution{}, errors.Join(err, ctx.Err())
+	}
+	var evidence store.BacklogRunResultRecord
+	if err != nil {
+		evidence.BacklogRunExecution = store.BacklogRunExecution{
+			ID: run.ID, Stage: "generate", Error: "代码工作区生成受阻：" + err.Error(),
+		}
+	} else {
+		evidence = a.runBacklogProject(ctx, run, files)
+	}
 	_, err = log.AppendOp(ctx, in.UnitID, in.ID+"/finish", store.FactBacklogRunFinished, "DA", evidence)
 	return evidence.BacklogRunExecution, err
 }
 
-func (a *Activities) runBacklogProject(ctx context.Context, run store.BacklogRun) store.BacklogRunResultRecord {
-	result := store.BacklogRunResultRecord{BacklogRunExecution: store.BacklogRunExecution{ID: run.ID, Stage: "generate"}}
+func (a *Activities) runBacklogProject(ctx context.Context, run store.BacklogRun, files map[string]string) store.BacklogRunResultRecord {
+	result := store.BacklogRunResultRecord{BacklogRunExecution: store.BacklogRunExecution{ID: run.ID, Stage: "tests"}}
 	fail := func(err error) store.BacklogRunResultRecord {
 		result.Error = err.Error()
 		return result
 	}
-	if a.D.GenBacklogCode == nil || a.D.Exec == nil || a.D.CheckAndCommitBacklog == nil || a.D.StartBacklogImage == nil {
+	if a.D.Exec == nil || a.D.CheckAndCommitBacklog == nil || a.D.StartBacklogImage == nil {
 		return fail(fmt.Errorf("判不了：Backlog 工程执行器或镜像运行器未接入"))
 	}
-	files, err := a.D.GenBacklogCode(run.Contract.Spec)
-	if err != nil {
-		return fail(err)
-	}
 	testKey := run.ID
-	result.Stage = "tests"
 	tests, err := a.D.Exec.Test(ctx, run.UnitID, testKey, domain.KindPBC, files)
 	for _, id := range run.AutomaticTestIDs {
 		if slices.Contains(tests.Passed, domain.SpecTestName(id)) {
@@ -130,4 +140,45 @@ func (a *Activities) runBacklogProject(ctx context.Context, run store.BacklogRun
 	result.ImageDigest, result.ContainerID, result.PreviewTarget = image.ImageDigest, image.ContainerID, image.PreviewTarget
 	result.PreviewReady, result.Stage = true, "ready"
 	return result
+}
+
+// backlogWorkspace 先登记生成结果，再用同一制品执行测试和提交。Dapr 重放时读取原工作区。
+func (a *Activities) backlogWorkspace(ctx context.Context, log *store.Store, run store.BacklogRun) (map[string]string, error) {
+	if a.D.LoadBacklogWorkspace == nil {
+		return nil, fmt.Errorf("代码工作区读取器未接入")
+	}
+	if run.Workspace != nil {
+		return a.D.LoadBacklogWorkspace(run.Workspace.Digest)
+	}
+	if a.D.GenBacklogCode == nil || a.D.SaveBacklogWorkspace == nil || a.D.BacklogCodeVersion == "" {
+		return nil, fmt.Errorf("代码工作区存储、生成器或版本未配置")
+	}
+	files, err := a.D.GenBacklogCode(run.Contract.Spec)
+	if err != nil {
+		return nil, err
+	}
+	digest, err := a.D.SaveBacklogWorkspace(files)
+	if err != nil {
+		return nil, err
+	}
+	// 落账前核对制品可读取，缓存的同摘要文件损坏时不会声称生成成功。
+	saved, err := a.D.LoadBacklogWorkspace(digest)
+	if err != nil {
+		return nil, err
+	}
+	event := store.BacklogRunWorkspaceRecord{ID: run.ID, BacklogRunWorkspace: store.BacklogRunWorkspace{
+		Digest: digest, Generator: a.D.BacklogCodeVersion,
+	}}
+	fact, err := log.AppendOp(ctx, run.UnitID, run.ID+"/workspace", store.FactBacklogRunWorkspace, "DA", event)
+	if err != nil {
+		return nil, fmt.Errorf("%w：%w", errBacklogWorkspaceWrite, err)
+	}
+	var recorded store.BacklogRunWorkspaceRecord
+	if err := json.Unmarshal(fact.Payload, &recorded); err != nil {
+		return nil, err
+	}
+	if recorded.Digest == digest {
+		return saved, nil
+	}
+	return a.D.LoadBacklogWorkspace(recorded.Digest)
 }

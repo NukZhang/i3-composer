@@ -99,9 +99,10 @@ async function waitFor(fn, ms, step) {
   const waiting = await waitFor(async () => {
     const st = await api('/api/state?pbc=' + unitID);
     const it = st.body && st.body.items && st.body.items[itemID];
-    return it && it.run === 'verified' ? it : null;
+    return it?.run === 'waiting' && it.step === 5 ? it : null;
   }, 120000, 1500);
-  check('5 workflow 跑完五步停在「打 tag」', !!waiting, waiting && { run: waiting.run, step: waiting.step });
+  check('5 workflow 跑完五步停在「打 tag」', !!waiting?.steps[5]?.human && waiting.steps[5].st === 'todo'
+    && waiting.steps.slice(0, 5).every(step => step.st === 'done'), waiting && { run: waiting.run, step: waiting.step });
 
   // ---- 6. 制品里有真内容 ----
   const st = await api('/api/state?pbc=' + unitID);

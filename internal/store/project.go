@@ -10,24 +10,25 @@ import (
 // View 是投影：把事实日志折叠成一个可渲染的状态。
 // 任何时候都可以从日志重放得到同一个 View —— 这是「投影可重建」的含义。
 type View struct {
-	PBC         string `json:"pbc"`
-	Name        string `json:"name"`
-	Kind        string `json:"kind"`              // pbc | agent | hybrid
-	AgentID     string `json:"agentId,omitempty"` // kind != pbc 时关联的 Agent
-	Seq         int    `json:"seq"`
-	registrySeq int
-	artifactSeq map[domain.Artifact]int
-	Versions    map[domain.Artifact][]domain.Version `json:"versions"`
-	Commits     []domain.Commit                      `json:"commits"`
-	Tags        []string                             `json:"tags"`
-	Builds      map[string]string                    `json:"builds"` // commitNo → digest
-	SpecCommits map[string]SpecCommit                `json:"-"`
-	specBases   map[string]domain.SpecDelivery       // 读取提交时的规格，轮次重开后原审批仍可复用。
-	Binaries    map[string]bool                      `json:"binaries"` // commitNo → 是否产出了可执行文件
-	Deploys     []Deploy                             `json:"deploys"`
-	Items       map[string]*Item                     `json:"items"`
-	Annos       []Anno                               `json:"annos"`
-	SvcVerify   *domain.SvcVerify                    `json:"svcVerify,omitempty"`
+	PBC          string `json:"pbc"`
+	Name         string `json:"name"`
+	Kind         string `json:"kind"`              // pbc | agent | hybrid
+	AgentID      string `json:"agentId,omitempty"` // kind != pbc 时关联的 Agent
+	Seq          int    `json:"seq"`
+	registrySeq  int
+	artifactSeq  map[domain.Artifact]int
+	tagsByCommit map[string]commitTag
+	Versions     map[domain.Artifact][]domain.Version `json:"versions"`
+	Commits      []domain.Commit                      `json:"commits"`
+	Tags         []string                             `json:"tags"`
+	Builds       map[string]string                    `json:"builds"` // commitNo → digest
+	SpecCommits  map[string]SpecCommit                `json:"-"`
+	specBases    map[string]domain.SpecDelivery       // 读取提交时的规格，轮次重开后原审批仍可复用。
+	Binaries     map[string]bool                      `json:"binaries"` // commitNo → 是否产出了可执行文件
+	Deploys      []Deploy                             `json:"deploys"`
+	Items        map[string]*Item                     `json:"items"`
+	Annos        []Anno                               `json:"annos"`
+	SvcVerify    *domain.SvcVerify                    `json:"svcVerify,omitempty"`
 
 	// 评审原件单独投影，避免导入推进正式制品版本。
 	ProtoImports []PrototypeImport `json:"protoImports"`
@@ -48,6 +49,11 @@ type View struct {
 	// GateEvals 是历次打 tag 时算出的那组闸。它是「当时」的证据，
 	// 不是按今天的账本重算的结果——重算给的永远是现在。
 	GateEvals []GateEvaluation `json:"gateEvals,omitempty"`
+}
+
+type commitTag struct {
+	name string
+	at   string
 }
 
 // CommitCreated 将本次人工 AT 清单与制品树原子固化。旧提交仍可解码。
@@ -478,10 +484,13 @@ func apply(v *View, f Fact) error {
 			}
 			// 打过 tag 的那次提交对应的工作项跟着进「已交付」：
 			// 工作项是这次交付的入口，tag 是它的结果。
+			if v.tagsByCommit == nil {
+				v.tagsByCommit = make(map[string]commitTag)
+			}
+			v.tagsByCommit[q.Commit] = commitTag{name: q.Tag, at: f.At}
 			for _, it := range v.Items {
 				if it.Version == q.Commit {
-					it.Run = "tagged"
-					it.Tag = q.Tag
+					v.linkItemTag(it)
 				}
 			}
 		}
@@ -731,7 +740,7 @@ func apply(v *View, f Fact) error {
 		if err := dec(&p); err != nil {
 			return err
 		}
-		if it := v.Items[p.ID]; it != nil {
+		if it := v.Items[p.ID]; it != nil && it.Run != "tagged" && it.Run != "published" {
 			it.Run = "waiting"
 		}
 
@@ -786,17 +795,26 @@ func apply(v *View, f Fact) error {
 				//
 				// run 换成 waiting：等打 tag 的人要看得出来「它跑完了、在等我」，
 				// 留着 running 会一直显示执行中，页面还会给出「介入」这种对跑完的项没意义的动作。
-				if n := len(it.Steps); it.Run != "running" || n == 0 || it.Step < 4 {
+				last := len(it.Steps) - 1
+				if last < 4 || it.Step < 4 || (it.Version != "" && it.Version != p.Version) {
+					break
+				}
+				// 新流程会先写 item.waiting，随后写 item.verified。仍需从后者绑定提交，
+				// 让对应的 tag.created 完成人工闸。旧账本的待发布步骤沿用原口径。
+				currentTagGate := it.Steps[last].K == "tag"
+				if it.Run != "running" && !(it.Run == "waiting" && currentTagGate) {
 					break
 				}
 				it.Steps[3].St = "done"
 				it.Steps[3].At = v.Test.At
 				it.Run = "waiting"
 				it.St = "done"
+				if currentTagGate {
+					it.Version = p.Version
+				}
 				// 构建那一步的完成事实可能已经在账上（Step 已越过它），也可能还没到：
 				// 测试之后落账的步骤一律记成做完，当前步骤推到打 tag（下标 n-1）为止，
 				// 别推过它——推过头页面就把「已完成」写出来，而它其实在等人打 tag。
-				last := len(it.Steps) - 1
 				for i := 4; i < last; i++ {
 					it.Steps[i].St = "done"
 					it.Steps[i].At = v.Test.At
@@ -804,6 +822,8 @@ func apply(v *View, f Fact) error {
 				if it.Step < last {
 					it.Step = last
 				}
+				// 人工验收可在构建产物就绪时完成，tag 事实可能早于活动收口。
+				v.linkItemTag(it)
 				break
 			}
 			v.requestRepairRetest(it, p.Version)
@@ -815,6 +835,7 @@ func apply(v *View, f Fact) error {
 			if n := len(it.Steps); n > 0 {
 				it.Step = n - 1
 			}
+			v.linkItemTag(it)
 		}
 
 	case FactItemBlocked:
@@ -1033,6 +1054,19 @@ func apply(v *View, f Fact) error {
 		v.Chats = append(v.Chats, p)
 	}
 	return nil
+}
+
+// linkItemTag 只按真实 tag 事实和工作项绑定的提交更新人工闸。
+func (v *View) linkItemTag(it *Item) {
+	tag, ok := v.tagsByCommit[it.Version]
+	if !ok || tag.name == "" {
+		return
+	}
+	it.Run, it.Tag = "tagged", tag.name
+	if last := len(it.Steps) - 1; last >= 0 && it.Steps[last].K == "tag" {
+		it.Steps[last].St = "done"
+		it.Steps[last].At = tag.at
+	}
 }
 
 // 当关联修复完成时重验最新失败。修复完成前的提前判定不能代替重验。
