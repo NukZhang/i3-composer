@@ -451,6 +451,51 @@ async function verifyReceipt(page, ready, runPath, screenshot) {
   return note;
 }
 
+function readDeliveryMetrics(request) {
+  return request('GET', '/api/delivery-metrics?project=' + encodeURIComponent(request.project));
+}
+
+function assertDeliveryRunSample(samples, request, run) {
+  assert.equal(samples.length, 1);
+  const [sample] = samples;
+  const { projectId, unitId, generationId, runId, status, href } = sample;
+  assert.deepEqual({ projectId, unitId, generationId, runId, status }, {
+    projectId: request.project, unitId: request.unit, generationId: run.generationId, runId: run.id, status: run.status,
+  });
+  const query = new URLSearchParams({
+    backlogGeneration: run.generationId, backlogProject: request.project, backlogRun: run.id, backlogUnit: request.unit,
+  });
+  assert.equal(href, '/?' + query);
+  return sample;
+}
+
+async function verifyDeliveryDashboard({ page, request, screenshot }, sample, run) {
+  await page.getByRole('button', { name: '交付指标', exact: true }).click();
+  await page.getByRole('heading', { name: '交付指标', exact: true }).waitFor();
+  await page.getByLabel('项目', { exact: true }).selectOption(request.project);
+  const automatic = page.getByRole('region', { name: '自动执行', exact: true });
+  await automatic.getByText('1 / 1', { exact: true }).waitFor();
+  await page.getByRole('region', { name: '人工验证', exact: true }).getByText('1 / 1', { exact: true }).waitFor();
+  await screenshot(page, '17-delivery-metrics.png');
+
+  await automatic.getByRole('button', { name: '查看自动执行样本', exact: true }).click();
+  const table = page.getByRole('table', { name: '自动执行样本表', exact: true });
+  const row = table.getByRole('row').filter({ has: page.getByText(run.id, { exact: true }) });
+  const link = row.getByRole('link', { name: '查看证据（新标签页）', exact: true });
+  assert.equal(await link.getAttribute('href'), sample.href);
+  const [evidence] = await Promise.all([page.waitForEvent('popup'), link.click()]);
+  try {
+    const detail = runDetail(evidence, run.id);
+    await detail.getByText(run.result.imageDigest, { exact: true }).waitFor();
+    await detail.getByText('业务验收完成', { exact: true }).waitFor();
+    const opened = new URL(evidence.url());
+    assert.equal(opened.href, new URL(sample.href, page.url()).href);
+    return opened.pathname + opened.search;
+  } finally {
+    await evidence.close();
+  }
+}
+
 async function testRun(fixture) {
   const { page, panel, request, role, open, openGeneration, facts, screenshot } = fixture;
   const confirmed = await confirmGeneration(fixture);
@@ -542,6 +587,14 @@ async function testRun(fixture) {
   assert.equal(queued.status, 'queued');
 
   const { ready, manualCheck, link } = await verifyReady(fixture, confirmed, runPath, initial.id, 'test', { saveReportEvidence: true });
+  const pendingMetrics = await readDeliveryMetrics(request);
+  assert.equal(pendingMetrics.projectCreated.count, 1);
+  assert.deepEqual([pendingMetrics.inputs.ready, pendingMetrics.inputs.total], [5, 5]);
+  assert.deepEqual([pendingMetrics.generation.passed, pendingMetrics.generation.total], [1, 1]);
+  assert.equal(pendingMetrics.confirmations.count, 1);
+  assert.deepEqual([pendingMetrics.automatic.passed, pendingMetrics.automatic.total], [1, 1]);
+  assert.deepEqual([pendingMetrics.manual.completed, pendingMetrics.manual.passed, pendingMetrics.manual.total], [0, 0, 1]);
+  const automaticSample = assertDeliveryRunSample(pendingMetrics.automatic.samples, request, ready);
   await capture(fixture, detail.getByText(ready.result.imageDigest, { exact: true }), '03-test-ready.png');
   const pendingReceipt = await verifyReceipt(notifications, ready, runPath, screenshot);
   const record = await exercisePreview(page, link, runPath, ready, screenshot);
@@ -556,6 +609,9 @@ async function testRun(fixture) {
   assert.equal(await detail.getByText('业务验收完成', { exact: true }).count(), 0);
   await capture(fixture, manualCheck.getByText(manualFailed.evidence, { exact: true }), '05-manual-failed.png');
   const manualPassed = await recordManual(page, request, runPath, manualCheck, true, '复核：纸质凭证已补签，经办人签字清晰。');
+  const completedMetrics = await readDeliveryMetrics(request);
+  assert.deepEqual(completedMetrics.automatic, pendingMetrics.automatic);
+  assert.deepEqual([completedMetrics.manual.completed, completedMetrics.manual.passed, completedMetrics.manual.total], [1, 1, 1]);
   await detail.getByText('业务验收完成', { exact: true }).waitFor();
   const completedCard = receiptCard(notifications, ready.id);
   await completedCard.getByText('业务验收完成', { exact: true }).waitFor();
@@ -582,9 +638,12 @@ async function testRun(fixture) {
   assert.deepEqual(events.slice(-2).map(({ payload }) => payload),
     [manualFailed, manualPassed].map(({ id, testId, passed, evidence }) => ({ id, testId, passed, evidence })));
   assertFinishedFact(ledger, ready);
+  const dashboardRunHref = await verifyDeliveryDashboard(fixture, automaticSample, ready);
+  pass('交付指标区分自动通过与人工验收，仪表盘样本打开同一轮执行和镜像');
   saveFacts(request, 'test', {
     confirmed, plan, start, pinned, blockedGet, blockedPost, upload, staleSnapshot, oldPRD, rejected, retry,
     queued, ready, record, manualFailed, manualPassed, comparison, replacementPrototype, livePreview, pendingReceipt, completedReceipt, ledger,
+    deliveryMetrics: { pending: pendingMetrics, completed: completedMetrics, dashboardRunHref },
   });
   firstProjectRun = { runPath, requestId: start.requestId, record, ready };
   pass('AC-002 在页面先显示人工未通过，再显示人工通过，两次证据均可回放');
@@ -686,6 +745,9 @@ async function devRun(fixture) {
   const recovery = await request('POST', runsPath, devStart, 202);
   assert.deepEqual(recovery.result, ready.result);
   assert.equal(recovery.status, 'passed');
+  const deliveryMetrics = await readDeliveryMetrics(request);
+  assert.equal(deliveryMetrics.automatic.total, 1, '并发发起及完成后重放只计入一次自动执行');
+  assertDeliveryRunSample(deliveryMetrics.automatic.samples, request, ready);
   const replayedGeneration = await generate(snapshot);
   assert.equal(replayedGeneration.id, generationId);
   const generationAfterReplay = await readGeneration(generationId);
@@ -759,7 +821,7 @@ async function devRun(fixture) {
   saveFacts(request, 'dev', {
     stoppedPreview, upload, lockedAD, confirmed, initial, duplicate, competing, active, replacement, blocked, replay,
     ready, recovery, comparison, isolation, previewStatus: preview.status(), ledger, executionPlan,
-    generationTask, generationAfterReplay,
+    generationTask, generationAfterReplay, deliveryMetrics,
   });
   pass('第二个项目根据锁定 AD 与 AT 生成契约，启动后替换 PRD，原快照继续实跑并开放预览');
 }
@@ -862,6 +924,16 @@ async function failingRun(fixture) {
   assert.equal(row.expectedHttp, 201);
   assert.match(row.actual, /返回 400，预期 201/);
   assert.equal(failed.testReport.failed, 1);
+  const deliveryMetrics = await readDeliveryMetrics(request);
+  assert.deepEqual([deliveryMetrics.automatic.passed, deliveryMetrics.automatic.total], [0, 1]);
+  assert.deepEqual([deliveryMetrics.manual.completed, deliveryMetrics.manual.passed, deliveryMetrics.manual.total], [0, 0, 0]);
+  assert.deepEqual(deliveryMetrics.manual.samples, []);
+  assert.equal(deliveryMetrics.failures.length, 1);
+  const [failure] = deliveryMetrics.failures;
+  assert.deepEqual([failure.kind, failure.stage, failure.count], ['automatic', 'tests', 1]);
+  assertDeliveryRunSample(deliveryMetrics.automatic.samples, request, failed);
+  assertDeliveryRunSample(failure.samples, request, failed);
+  pass('真实 HTTP 验收失败计入自动测试失败，失败样本定位原执行，人工验证分母为零');
   await request('GET', runPath + '/preview', undefined, 409);
   const gated = await request('GET', runPath + '/preview/status');
   assert.equal(gated.status, 'blocked');
@@ -889,7 +961,7 @@ async function failingRun(fixture) {
   await runDetail(notifications, failed.id).getByRole('region', { name: '自动测试报告' })
     .getByText('AC-001', { exact: true }).waitFor();
   await notifications.context().close();
-  saveFacts(request, 'failed', { ready: failed, receipt, ledger: await facts() });
+  saveFacts(request, 'failed', { ready: failed, receipt, ledger: await facts(), deliveryMetrics });
   pass('失败回执指出自动测试节点，重复读取只返回一条，处理入口定位失败执行');
   pass('真实接口测试失败时显示预期、实际诊断和日志行，并阻断提交与预览');
 }
@@ -990,4 +1062,4 @@ async function main() {
   }
 }
 
-main().finally(() => console.log('SUMMARY ' + passed + '/' + (process.env.I3_PREVIEW_STOP_DIR ? 22 : 21) + ' passed'));
+main().finally(() => console.log('SUMMARY ' + passed + '/' + (process.env.I3_PREVIEW_STOP_DIR ? 24 : 23) + ' passed'));

@@ -65,6 +65,7 @@ type BacklogRunManual struct {
 	Evidence string `json:"evidence"`
 	By       string `json:"by,omitempty"`
 	At       string `json:"at,omitempty"`
+	Seq      int    `json:"-"`
 }
 
 type BacklogRunWorkspace struct {
@@ -155,6 +156,7 @@ type BacklogRun struct {
 	Manual        map[string]BacklogRunManual    `json:"manual"`
 	Contract      *domain.BacklogRunContract     `json:"-"`
 	PreviewTarget string                         `json:"-"`
+	StartedAt     string                         `json:"-"`
 	FinishedAt    string                         `json:"-"`
 	FinishedSeq   int                            `json:"-"`
 }
@@ -243,7 +245,7 @@ func (run *BacklogRun) apply(fact Fact) error {
 		run.Contract, run.Gaps, run.Status = &event.Contract, nil, "queued"
 	case FactBacklogRunStarted:
 		if run.Status == "queued" {
-			run.Status = "running"
+			run.Status, run.StartedAt = "running", fact.At
 		}
 	case FactBacklogRunWorkspace:
 		if run.Status != "running" || run.Workspace != nil {
@@ -304,7 +306,7 @@ func (run *BacklogRun) apply(fact Fact) error {
 			return err
 		}
 		if slices.Contains(run.ManualTestIDs, result.TestID) {
-			result.At, result.By = fact.At, fact.Actor
+			result.At, result.By, result.Seq = fact.At, fact.Actor, fact.Seq
 			run.Manual[result.TestID] = result
 		}
 	}

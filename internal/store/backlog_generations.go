@@ -60,18 +60,21 @@ type BacklogGenerationResult struct {
 
 type BacklogGeneration struct {
 	BacklogGenerationRequest
-	By        string
-	At        string
-	Status    string
-	Draft     *domain.BacklogDraft
-	Workers   []string
-	Error     string
-	Stage     string
-	RootID    string
-	Attempt   int
-	Retried   bool
-	StartedAt string
-	Progress  *BacklogGenerationProgress
+	By            string
+	At            string
+	Status        string
+	Draft         *domain.BacklogDraft
+	Workers       []string
+	Error         string
+	Stage         string
+	RootID        string
+	Attempt       int
+	Retried       bool
+	StartedAt     string
+	FinishedAt    string                     `json:"-"`
+	FinishedSeq   int                        `json:"-"`
+	Confirmations []BacklogConfirmationEvent `json:"-"`
+	Progress      *BacklogGenerationProgress
 
 	// Current 是生成结果叠上全部修订之后的草稿；Revision 是最后一次修订的序号。
 	// Confirmed 是确认事实的序号（0 = 没确认），ConfirmedDraft 是确认时锁住的那一版。
@@ -84,6 +87,13 @@ type BacklogGeneration struct {
 	ConfirmedSnapshot *domain.BacklogConfirmedSnapshot
 
 	progressOrder int
+}
+
+type BacklogConfirmationEvent struct {
+	Seq      int
+	At       string
+	By       string
+	Snapshot domain.BacklogConfirmedSnapshot
 }
 
 // ProjectBacklogGenerations 仅投影同项目中两条账本都确认的预约。一次半提交
@@ -149,6 +159,7 @@ func ProjectBacklogGenerations(project, unit, registryLog string, registryFacts,
 				continue
 			}
 			applyBacklogGenerationResult(&jobs[i], result)
+			jobs[i].FinishedAt, jobs[i].FinishedSeq = fact.At, fact.Seq
 
 		case FactBacklogGenerationEdited:
 			// 旧记录可直接回放。已经标记为跨账本写入的事实必须有对应凭据。
@@ -188,6 +199,7 @@ func ProjectBacklogGenerations(project, unit, registryLog string, registryFacts,
 			// 免得同一条事实有两个自相矛盾的作者。
 			jobs[i].ConfirmedBy, jobs[i].ConfirmedAt = fact.Actor, fact.At
 			jobs[i].ConfirmedSnapshot = &confirmation.Snapshot
+			jobs[i].Confirmations = append(jobs[i].Confirmations, BacklogConfirmationEvent{Seq: fact.Seq, At: fact.At, By: fact.Actor, Snapshot: confirmation.Snapshot})
 		}
 	}
 	slices.Reverse(jobs)
@@ -240,6 +252,7 @@ func (s *Store) FinishBacklogGeneration(ctx context.Context, registryLog string,
 			return BacklogGeneration{}, err
 		}
 		applyBacklogGenerationResult(&job, written)
+		job.FinishedAt, job.FinishedSeq = fact.At, fact.Seq
 		return job, nil
 	}
 	return BacklogGeneration{}, ErrAppendBusy

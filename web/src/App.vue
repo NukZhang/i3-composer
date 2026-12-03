@@ -16,6 +16,7 @@ import AgentView from './views/AgentView.vue';
 import ItemView from './views/ItemView.vue';
 import BRDView from './views/BRDView.vue';
 import NotifyView from './views/NotifyView.vue';
+import DeliveryMetricsView from './views/DeliveryMetricsView.vue';
 import TechView from './views/TechView.vue';
 import ConfigView from './views/ConfigView.vue';
 import TraceView from './views/TraceView.vue';
@@ -35,6 +36,7 @@ const VIEWS = {
   item: ItemView,
   brd: BRDView,
   notify: NotifyView,
+  deliveryMetrics: DeliveryMetricsView,
   tech: TechView,
   config: ConfigView,
   trace: TraceView,
