@@ -167,6 +167,11 @@ func CompareBacklogInputs(snapshot BacklogSnapshotPins, unit Unit, latest []Back
 		// 若按版本号/来源序号比，跑通一个工作项就让别的已确认 Backlog 判成「输入已变化」，
 		// 下一个工作项再也接不上（#162 执行 × #160 锁定快照）。内容相同即视为没变。
 		bothDigest := row.Digest != "" && old.Digest != ""
+		if !bothDigest && (row.Status == BacklogInputUnknown || row.Status == BacklogInputParsing) {
+			// 来源换号不能证明内容变化。临时读不到原件时，阻断推进并保留重新核对的机会。
+			freshness = BacklogInputsUnknown
+			continue
+		}
 		sourceMatches := row.SourceSeq > 0 && row.SourceSeq == old.SourceSeq &&
 			row.SourceHash == old.SourceHash && row.Version == old.Version
 		switch {

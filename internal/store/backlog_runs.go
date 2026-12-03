@@ -9,16 +9,17 @@ import (
 )
 
 const (
-	FactBacklogRunRequested = "backlog.run.requested"
-	FactBacklogRunGuard     = "backlog.run.guard"
-	FactBacklogRunContract  = "backlog.run.contract.confirmed"
-	FactBacklogRunAdmitted  = "backlog.run.contract.admitted"
-	FactBacklogRunStarted   = "backlog.run.started"
-	FactBacklogRunWorkspace = "backlog.run.workspace.generated"
-	FactBacklogSourceCheck  = "backlog.run.source.checked"
-	FactBacklogTestReport   = "backlog.run.tests.completed"
-	FactBacklogRunFinished  = "backlog.run.finished"
-	FactBacklogRunManual    = "backlog.run.manual.recorded"
+	FactBacklogRunRequested    = "backlog.run.requested"
+	FactBacklogRunGuard        = "backlog.run.guard"
+	FactBacklogRunVersionGuard = "backlog.run.version.guard"
+	FactBacklogRunContract     = "backlog.run.contract.confirmed"
+	FactBacklogRunAdmitted     = "backlog.run.contract.admitted"
+	FactBacklogRunStarted      = "backlog.run.started"
+	FactBacklogRunWorkspace    = "backlog.run.workspace.generated"
+	FactBacklogSourceCheck     = "backlog.run.source.checked"
+	FactBacklogTestReport      = "backlog.run.tests.completed"
+	FactBacklogRunFinished     = "backlog.run.finished"
+	FactBacklogRunManual       = "backlog.run.manual.recorded"
 )
 
 type BacklogRunRequest struct {
@@ -179,6 +180,10 @@ func ProjectBacklogRuns(project, unit, registryLog string, registryFacts, facts 
 	if err != nil {
 		return nil, err
 	}
+	versionProofs, err := backlogAppendProofs(unit, registryLog, FactBacklogRunVersionGuard, registryFacts, facts)
+	if err != nil {
+		return nil, err
+	}
 	runs := []BacklogRun{}
 	index := make(map[string]int)
 	for _, fact := range facts {
@@ -220,10 +225,14 @@ func ProjectBacklogRuns(project, unit, registryLog string, registryFacts, facts 
 			continue
 		}
 		var key struct {
-			ID string `json:"id"`
+			ID             string `json:"id"`
+			VersionGuarded bool   `json:"versionGuarded"`
 		}
 		if err := json.Unmarshal(fact.Payload, &key); err != nil {
 			return nil, fmt.Errorf("重放 %s 失败：%w", fact, err)
+		}
+		if key.VersionGuarded && !hasBacklogGuard(versionProofs, fact) {
+			continue
 		}
 		i, exists := index[key.ID]
 		if !exists {

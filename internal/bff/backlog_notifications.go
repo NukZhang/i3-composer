@@ -22,6 +22,7 @@ type backlogReceipt struct {
 	Tests                    *backlogReceiptTests `json:"tests,omitempty"`
 	Manual                   backlogManualSummary `json:"manual"`
 	FailureStage             string               `json:"failureStage,omitempty"`
+	Validity                 backlogRunValidity   `json:"validity"`
 }
 
 type backlogReceiptTests struct {
@@ -50,6 +51,12 @@ func summarizeBacklogManual(run *store.BacklogRun) backlogManualSummary {
 	return summary
 }
 
+type backlogReceiptProjection struct {
+	scope    backlogScope
+	runs     []store.BacklogRun
+	evidence *backlogRunEvidence
+}
+
 func appendBacklogReceipts(out []notification, unit store.Unit, registry, facts []store.Fact) ([]notification, error) {
 	if !slices.ContainsFunc(facts, func(f store.Fact) bool { return f.Type == store.FactBacklogRunFinished }) {
 		return out, nil
@@ -58,21 +65,38 @@ func appendBacklogReceipts(out []notification, unit store.Unit, registry, facts 
 	if err != nil {
 		return nil, err
 	}
+	projection := &backlogReceiptProjection{
+		scope: backlogScope{unit: unit, registryFacts: registry, unitFacts: facts, registryLedger: unitsLog},
+		runs:  runs,
+	}
 	for i := range runs {
 		run := &runs[i]
 		if run.Result == nil || run.RegistrySeq < unit.ScopeStartSeq {
 			continue
 		}
-		out = append(out, backlogRunNotification(unit, run))
+		out = append(out, notification{
+			ID: "backlog/" + url.PathEscape(run.ProjectID) + "/" + url.PathEscape(run.UnitID) + "/" + url.PathEscape(run.ID),
+			At: run.FinishedAt, Type: store.FactBacklogRunFinished, Unit: unit.ID, seq: run.FinishedSeq,
+			backlogRun: run, backlogProjection: projection,
+		})
 	}
 	return out, nil
 }
 
-func backlogRunNotification(unit store.Unit, run *store.BacklogRun) notification {
+func (s *Server) completeBacklogReceipt(note *notification) error {
+	run, projection := note.backlogRun, note.backlogProjection
+	if projection.evidence == nil {
+		if err := projection.scope.useRegistration(projection.scope.unit); err != nil {
+			return err
+		}
+		evidence := s.backlogRunEvidence(projection.scope, projection.runs)
+		projection.evidence = &evidence
+	}
+	validity := projection.evidence.validity(run)
 	receipt := &backlogReceipt{
 		RunID: run.ID, Status: run.Status, GenerationID: run.GenerationID, ConfirmationSeq: run.ConfirmationSeq,
 		Commit: run.Result.Commit, ImageDigest: run.Result.ImageDigest, Environment: run.Environment,
-		ContainerID: run.Result.ContainerID, Manual: summarizeBacklogManual(run),
+		ContainerID: run.Result.ContainerID, Manual: summarizeBacklogManual(run), Validity: validity,
 	}
 	if run.Workspace != nil {
 		receipt.WorkspaceDigest = run.Workspace.Digest
@@ -88,6 +112,11 @@ func backlogRunNotification(unit store.Unit, run *store.BacklogRun) notification
 		}
 	}
 	label := "Backlog 自动执行通过"
+	if validity.Status == store.BacklogInputsChanged {
+		label = "Backlog 历史执行"
+	} else if validity.Status == store.BacklogInputsUnknown {
+		label = "Backlog 执行回执"
+	}
 	if run.Status == "failed" {
 		receipt.FailureStage = backlogFailureStage(run.Result.Stage)
 		label = "Backlog 自动执行失败"
@@ -96,11 +125,10 @@ func backlogRunNotification(unit store.Unit, run *store.BacklogRun) notification
 		receipt.PreviewURL = "/api/projects/" + url.PathEscape(run.ProjectID) + "/units/" + url.PathEscape(run.UnitID) +
 			"/backlog-generations/" + url.PathEscape(run.GenerationID) + "/runs/" + url.PathEscape(run.ID) + "/preview"
 	}
-	return notification{
-		ID: "backlog/" + url.PathEscape(run.ProjectID) + "/" + url.PathEscape(run.UnitID) + "/" + url.PathEscape(run.ID),
-		At: run.FinishedAt, Type: store.FactBacklogRunFinished, Text: unit.Name + " · " + label,
-		Unit: unit.ID, Href: backlogRunVerificationURL(run), Receipt: receipt, seq: run.FinishedSeq,
-	}
+	note.Text = projection.scope.unit.Name + " · " + label
+	note.Href = backlogRunVerificationURL(run)
+	note.Receipt = receipt
+	return nil
 }
 
 func backlogRunVerificationURL(run *store.BacklogRun) string {

@@ -103,7 +103,7 @@ func (s *Server) startBacklogRun(w http.ResponseWriter, r *http.Request, c reqCt
 		if found, err := knownRun(runs); found {
 			return true, err
 		}
-		if active := blockingBacklogRun(runs, job.ID, plan.ConfirmationSeq); active != nil {
+		if active := s.backlogRunEvidence(scope, runs).blockingRun(job.ID, plan.ConfirmationSeq); active != nil {
 			return true, backlogRunAlreadyActive(w, *active)
 		}
 		return false, nil
@@ -179,13 +179,18 @@ func (s *Server) startBacklogRun(w http.ResponseWriter, r *http.Request, c reqCt
 }
 
 // 同一 PBC 的排队和执行跨确认版本互斥。待澄清尚未占用执行器，只防止同一确认版本重复预约。
-func blockingBacklogRun(runs []store.BacklogRun, generationID string, confirmationSeq int) *store.BacklogRun {
+func (e backlogRunEvidence) blockingRun(generationID string, confirmationSeq int) *store.BacklogRun {
 	var clarification *store.BacklogRun
-	for i := range runs {
-		run := &runs[i]
+	for i := range e.runs {
+		run := &e.runs[i]
 		switch run.Status {
-		case "queued", "running":
+		case "running":
 			return run
+		case "queued":
+			// 暂时无法启动的旧预约不阻止有完整证据的新版本。实际启动仍需双账本凭据。
+			if e.validity(run).Status == store.BacklogInputsCurrent {
+				return run
+			}
 		case "clarification":
 			if clarification == nil && generationID != "" && run.GenerationID == generationID && run.ConfirmationSeq == confirmationSeq {
 				clarification = run
@@ -205,11 +210,11 @@ func backlogRunAlreadyActive(w http.ResponseWriter, run store.BacklogRun) error 
 
 func (s *Server) dispatchBacklogRun(w http.ResponseWriter, r *http.Request, run store.BacklogRun) error {
 	if run.Status == "queued" {
+		scope, err := s.loadBacklogScope(r)
+		if err != nil {
+			return err
+		}
 		if run.TaskContractRequired() {
-			scope, err := s.loadBacklogScope(r)
-			if err != nil {
-				return err
-			}
 			issues, err := run.TaskEvidence(scope.registryLedger, scope.registryFacts, scope.unitFacts)
 			if err != nil {
 				return err
@@ -218,8 +223,11 @@ func (s *Server) dispatchBacklogRun(w http.ResponseWriter, r *http.Request, run 
 				return writeBacklogTaskErrors(w, issues)
 			}
 		}
+		if state := s.backlogRunEvidence(scope, nil).validity(&run); state.Status != store.BacklogInputsCurrent {
+			return backlogRunConflict(w, state.Reason)
+		}
 		in := wf.BacklogRunInput{Ledger: s.Log.Prefix(), ProjectID: run.ProjectID, UnitID: run.UnitID, ID: run.ID}
-		err := s.Dapr.StartWorkflow(r.Context(), s.Comp, wf.BacklogRunWorkflowName(s.wfName()), run.ID, in)
+		err = s.Dapr.StartWorkflow(r.Context(), s.Comp, wf.BacklogRunWorkflowName(s.wfName()), run.ID, in)
 		if err != nil && !errors.Is(err, dapr.ErrConflict) {
 			return err
 		}
@@ -258,20 +266,28 @@ func (s *Server) listBacklogRuns(w http.ResponseWriter, r *http.Request, c reqCt
 	if err := Require(c.Role, ActView); err != nil {
 		return err
 	}
-	runs, err := s.backlogRunsForRequest(r)
+	scope, err := s.loadBacklogScope(r)
 	if err != nil {
 		return err
 	}
-	runs = slices.DeleteFunc(runs, func(run store.BacklogRun) bool { return run.GenerationID != r.PathValue("generationID") })
-	for i := range runs {
-		if report := runs[i].TestReport; report != nil {
+	runs, err := scope.runs()
+	if err != nil {
+		return err
+	}
+	evidence := s.backlogRunEvidence(scope, runs)
+	history := make([]backlogRunView, 0)
+	for _, run := range runs {
+		if run.GenerationID != r.PathValue("generationID") {
+			continue
+		}
+		if report := run.TestReport; report != nil {
 			summary := *report
 			summary.Cases = nil
-			runs[i].TestReport = &summary
+			run.TestReport = &summary
 		}
-		runs[i] = backlogRunForView(runs[i])
+		history = append(history, evidence.view(backlogRunForView(run)))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"runs": runs})
+	writeJSON(w, http.StatusOK, map[string]any{"runs": history})
 	return nil
 }
 
@@ -328,10 +344,10 @@ func (s *Server) readBacklogRun(w http.ResponseWriter, r *http.Request, c reqCtx
 			checks = append(checks, test)
 		}
 	}
-	view := backlogRunForView(*run)
+	view := s.backlogRunEvidence(scope, nil).view(backlogRunForView(*run))
 	timeline := view.Timeline()
 	writeJSON(w, http.StatusOK, struct {
-		store.BacklogRun
+		backlogRunView
 		Checks   []domain.BacklogTest     `json:"checks"`
 		Timeline store.BacklogRunTimeline `json:"timeline"`
 	}{view, checks, timeline})
@@ -433,7 +449,11 @@ func (s *Server) confirmBacklogRunContract(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		return err
 	}
-	if active := blockingBacklogRun(runs, "", 0); active != nil {
+	evidence := s.backlogRunEvidence(scope, runs)
+	if state := evidence.validity(run); state.Status != store.BacklogInputsCurrent {
+		return backlogRunConflict(w, state.Reason)
+	}
+	if active := evidence.blockingRun("", 0); active != nil {
 		return backlogRunAlreadyActive(w, *active)
 	}
 	draft, err := pinnedRunDraft(scope, *run)
@@ -486,12 +506,20 @@ func (s *Server) recordBacklogRunManual(w http.ResponseWriter, r *http.Request, 
 	if run.Status != "passed" {
 		return backlogRunConflict(w, "目标环境通过运行检查后才能登记人工验证")
 	}
+	if state := s.backlogRunEvidence(scope, nil).validity(run); state.Status != store.BacklogInputsCurrent {
+		return backlogRunConflict(w, state.Reason)
+	}
 	if !slices.Contains(run.ManualTestIDs, in.TestID) || in.Passed == nil || strings.TrimSpace(in.Evidence) == "" {
 		return fmt.Errorf("%w：请选择本轮人工用例，并填写验证结论和证据", errBadRequest)
 	}
 	record := store.BacklogRunManual{ID: run.ID, TestID: in.TestID, Passed: *in.Passed, Evidence: strings.TrimSpace(in.Evidence)}
-	fact, err := s.Log.Append(r.Context(), run.UnitID, store.FactBacklogRunManual, c.Role.String(), record,
-		store.AppendCondition{AfterSeq: len(scope.unitFacts)})
+	payload := struct {
+		store.BacklogRunManual
+		VersionGuarded bool `json:"versionGuarded"`
+	}{record, true}
+	fact, err := s.Log.Append(r.Context(), run.UnitID, store.FactBacklogRunManual, c.Role.String(), payload,
+		store.AppendCondition{AfterSeq: len(scope.unitFacts),
+			Guard: &store.AppendGuard{Ledger: scope.registryLedger, AfterSeq: len(scope.registryFacts), ProofType: store.FactBacklogRunVersionGuard}})
 	if err != nil {
 		return writeBacklogRunWriteError(w, err)
 	}

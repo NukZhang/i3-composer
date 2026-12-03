@@ -87,14 +87,39 @@ func (s *Server) previewBacklogRunService(w http.ResponseWriter, r *http.Request
 		view.Pending, view.ManualFailed = manual.Pending, manual.Failed
 	}
 
+	view.Freshness, view.FreshnessReason = s.backlogPreviewFreshness(scope, run)
+	if r.Method == http.MethodPost && view.Freshness != store.BacklogInputsCurrent {
+		if err := readBacklogPreviewForm(w, r); err != nil {
+			return err
+		}
+		// 旧轮只允许在已运行实例查询原记录，登记会修改该实例。
+		if r.PostForm.Get("action") != "lookup" {
+			return backlogRunConflict(w, view.FreshnessReason)
+		}
+	}
 	status := http.StatusOK
 	forms, legacy, err := s.openBacklogPreview(r.Context(), run)
 	if err != nil {
 		view.Error, status = err.Error(), http.StatusServiceUnavailable
 	} else {
+		if view.Freshness != store.BacklogInputsCurrent {
+			forms.Register = false
+		}
 		view.HealthOK, view.Forms, view.Legacy = true, forms, legacy
-		view.Freshness, view.FreshnessReason = s.backlogPreviewFreshness(scope, run)
 		if r.Method == http.MethodPost {
+			if err := readBacklogPreviewForm(w, r); err != nil {
+				return err
+			}
+			if r.PostForm.Get("action") == "register" {
+				// 健康和结构探测可能耗时。写入原容器前重新读取当前输入，而查询保留原轮证据。
+				latest, err := s.loadBacklogScope(r)
+				if err != nil {
+					return err
+				}
+				if state := s.backlogRunEvidence(latest, nil).validity(run); state.Status != store.BacklogInputsCurrent {
+					return backlogRunConflict(w, state.Reason)
+				}
+			}
 			response, err := s.submitBacklogPreviewForm(w, r, run, forms)
 			if errors.Is(err, errBadRequest) {
 				return err
@@ -114,10 +139,20 @@ func (s *Server) previewBacklogRunService(w http.ResponseWriter, r *http.Request
 	return backlogRunPreview.Execute(w, view)
 }
 
-func (s *Server) submitBacklogPreviewForm(w http.ResponseWriter, r *http.Request, run *store.BacklogRun, forms backlogui.Forms) (pipeline.BacklogPreviewResponse, error) {
+func readBacklogPreviewForm(w http.ResponseWriter, r *http.Request) error {
+	if r.PostForm != nil {
+		return nil
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 48<<10)
 	if err := r.ParseForm(); err != nil {
-		return pipeline.BacklogPreviewResponse{}, fmt.Errorf("%w：预览表单无效", errBadRequest)
+		return fmt.Errorf("%w：预览表单无效", errBadRequest)
+	}
+	return nil
+}
+
+func (s *Server) submitBacklogPreviewForm(w http.ResponseWriter, r *http.Request, run *store.BacklogRun, forms backlogui.Forms) (pipeline.BacklogPreviewResponse, error) {
+	if err := readBacklogPreviewForm(w, r); err != nil {
+		return pipeline.BacklogPreviewResponse{}, err
 	}
 	method, path, body := http.MethodGet, "", ""
 	switch action := r.PostForm.Get("action"); {

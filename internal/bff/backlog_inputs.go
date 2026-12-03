@@ -1,6 +1,7 @@
 package bff
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,8 +49,11 @@ type backlogPreflightView struct {
 }
 
 func (s *Server) loadBacklogScope(r *http.Request) (backlogScope, error) {
-	project, id := r.PathValue("id"), r.PathValue("unitID")
-	registry, ledger, err := s.registryFacts(r.Context(), unitsLog)
+	return loadBacklogScopeFor(r.Context(), s.Log, r.PathValue("id"), r.PathValue("unitID"))
+}
+
+func loadBacklogScopeFor(ctx context.Context, log *store.Store, project, id string) (backlogScope, error) {
+	registry, ledger, err := log.RegistryFacts(ctx, unitsLog)
 	if err != nil {
 		return backlogScope{}, err
 	}
@@ -65,7 +69,7 @@ func (s *Server) loadBacklogScope(r *http.Request) (backlogScope, error) {
 	}
 	facts := registry
 	if id != unitsLog {
-		facts, err = s.Log.Load(r.Context(), id)
+		facts, err = log.Load(ctx, id)
 		if err != nil {
 			return backlogScope{}, err
 		}

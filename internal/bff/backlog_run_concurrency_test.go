@@ -72,6 +72,10 @@ func TestBacklogRunRejectsActiveRunAcrossConfirmations(t *testing.T) {
 		t.Fatalf("原运行结束后应允许新确认版本执行：%d %s", reply.Code, reply.Body)
 	}
 	old.ID = "another-queued-backlog"
+	// 只有仍与当前确认和输入一致的排队执行继续占用本 PBC。
+	old.GenerationID, old.ConfirmationSeq = job.ID, plan.ConfirmationSeq
+	old.SnapshotSeq, old.SnapshotHash = plan.SnapshotSeq, plan.SnapshotHash
+	old.Inputs = plan.Inputs
 	_, err = s.Log.Append(t.Context(), "fee", store.FactBacklogRunRequested, "PA", old, store.AppendCondition{
 		AfterSeq: len(mustFacts(t, s, "fee")),
 		Guard: &store.AppendGuard{
