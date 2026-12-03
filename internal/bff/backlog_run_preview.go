@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
-	"net/url"
 	"regexp"
 	"slices"
 
@@ -83,19 +82,9 @@ func (s *Server) previewBacklogRunService(w http.ResponseWriter, r *http.Request
 		view.Workspace = run.Workspace.Digest
 	}
 	if len(run.ManualTestIDs) > 0 {
-		query := url.Values{
-			"backlogProject": {run.ProjectID}, "backlogUnit": {run.UnitID},
-			"backlogGeneration": {run.GenerationID}, "backlogRun": {run.ID},
-		}
-		view.ManualURL = "/?" + query.Encode()
-		for _, id := range run.ManualTestIDs {
-			manual, exists := run.Manual[id]
-			if !exists {
-				view.Pending++
-			} else if !manual.Passed {
-				view.ManualFailed++
-			}
-		}
+		view.ManualURL = backlogRunVerificationURL(run)
+		manual := summarizeBacklogManual(run)
+		view.Pending, view.ManualFailed = manual.Pending, manual.Failed
 	}
 
 	status := http.StatusOK

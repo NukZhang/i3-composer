@@ -1137,50 +1137,6 @@ func (s *Server) inbox(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	return nil
 }
 
-// notifications 从账本事实里挑出「人需要知道的变化」，不另存一份通知表。
-func (s *Server) notifications(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	uv, err := s.loadUnits(r.Context())
-	if err != nil {
-		return err
-	}
-	type note struct {
-		At   string `json:"at"`
-		Type string `json:"type"`
-		Text string `json:"text"`
-		Unit string `json:"unit"`
-	}
-	var out []note
-	for _, u := range uv.Units {
-		facts, err := s.Log.Load(r.Context(), u.ID)
-		if err != nil {
-			return err
-		}
-		for _, f := range facts {
-			switch f.Type {
-			case store.FactItemPublished, store.FactItemBlocked, store.FactTagCreated,
-				store.FactDeploySucceeded, store.FactSvcVerified:
-				out = append(out, note{At: f.At, Type: f.Type, Text: u.Name + " · " + factSummary(f), Unit: u.ID})
-			}
-		}
-	}
-	af, err := s.Log.Load(r.Context(), agentsLog)
-	if err != nil {
-		return err
-	}
-	for _, f := range af {
-		switch f.Type {
-		case store.FactAgentPublish, store.FactAgentRollout, store.FactAgentRollback:
-			out = append(out, note{At: f.At, Type: f.Type, Text: factSummary(f), Unit: agentsLog})
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].At > out[j].At })
-	if len(out) > 60 {
-		out = out[:60]
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"notifications": out})
-	return nil
-}
-
 func factSummary(f store.Fact) string {
 	var p map[string]any
 	_ = json.Unmarshal(f.Payload, &p)
