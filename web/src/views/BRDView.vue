@@ -32,6 +32,9 @@ const text = ref('');
 const visibleText = computed(() => readingHistory.value ? historical.value?.text || '' : text.value);
 const overLimit = computed(() => encoder.encode(text.value).length > byteLimit);
 const note = ref('');
+const suggesting = ref(false);
+const worker = computed(() => S.agents.find((a) => a.id === 'x-ba')?.worker);
+const canSuggest = computed(() => canEdit.value && worker.value?.model && worker.value.canRun && !worker.value.running && !suggesting.value && !!text.value.trim());
 const dirty = computed(() => text.value !== (brd.value?.text || ''));
 const templateOpen = ref(false);
 const insertedTemplate = ref('');
@@ -167,6 +170,29 @@ async function save() {
   }
 }
 
+async function suggest() {
+  if (!canSuggest.value) return;
+  const projectId = S.projId;
+  const original = text.value;
+  suggesting.value = true;
+  try {
+    const j = await api.runWorker('x-ba', {
+      task: `请为「${proj.value?.name || '本项目'}」续写 BRD 的下一节。只返回新增正文。\n\n${original}`,
+    });
+    // 请求期间切了项目或修改了正文，结果不再基于当前草稿。
+    if (S.projId !== projectId || text.value !== original || !canEdit.value) {
+      toast('BRD 上下文已变化，请重新发起续写', 'warn');
+      return;
+    }
+    text.value = original + '\n\n' + j.text + '\n';
+    toast('已用 ' + j.model + ' 续写，内容尚未保存', 'ok');
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    suggesting.value = false;
+  }
+}
+
 function appendTemplate() {
   if (!canAppendTemplate.value) return;
   const trailingLineBreaks = text.value.match(/\n{0,2}$/)[0].length;
@@ -192,6 +218,7 @@ function undoTemplate() {
     :sub="'项目级制品。BA 编辑 BRD，每次保存生成一个草稿版本。' + (proj && !proj.brd ? ' 这一份还没建过：先保存一次就是 v0.1。' : '')"
   >
     <button class="btn small" @click="S.view = 'projects'"><span v-html="icon('box', 12)" /> 返回项目</button>
+    <button class="btn small" :disabled="!canSuggest" title="将当前 BRD 正文发送至火山方舟生成续写草稿" @click="suggest"><span v-html="icon('robot', 12)" /> {{ suggesting ? '正在续写…' : '让 X 续写下一节' }}</button>
     <button class="btn small" :disabled="!canEdit" :aria-expanded="canEdit && templateOpen" aria-controls="brd-template-preview" @click="templateOpen = !templateOpen">
       <span v-html="icon('doc', 12)" /> 预览待确认事项模板
     </button>

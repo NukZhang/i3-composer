@@ -490,12 +490,13 @@ type agentView struct {
 	Gates         []domain.Gate      `json:"gates"`
 	Units         []string           `json:"units,omitempty"`
 	Traffic       store.AgentTraffic `json:"traffic"`
+	Worker        *workerStatus      `json:"worker,omitempty"`
 	InvokeEnabled bool               `json:"invokeEnabled"`
 }
 
-func (s *Server) agentDTO(av *store.AgentsView, a *domain.Agent, units []string) agentView {
+func (s *Server) agentDTO(av *store.AgentsView, a *domain.Agent, units []string, role Role) agentView {
 	return agentView{Agent: a, Gates: domain.AgentGates(a), Units: units,
-		Traffic: av.Traffic[a.ID], InvokeEnabled: len(s.agentInvokeDigest) != 0 && s.Exec != nil}
+		Traffic: av.Traffic[a.ID], Worker: s.workerStatus(a, role), InvokeEnabled: len(s.agentInvokeDigest) != 0 && s.Exec != nil}
 }
 
 func (s *Server) agents(w http.ResponseWriter, r *http.Request, c reqCtx) error {
@@ -519,7 +520,7 @@ func (s *Server) agents(w http.ResponseWriter, r *http.Request, c reqCtx) error 
 		if a == nil {
 			continue
 		}
-		out = append(out, s.agentDTO(av, a, refs[id]))
+		out = append(out, s.agentDTO(av, a, refs[id], c.Role))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"agents": out})
 	return nil
@@ -544,7 +545,7 @@ func (s *Server) agent(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 			refs = append(refs, u.ID)
 		}
 	}
-	writeJSON(w, http.StatusOK, s.agentDTO(av, a, refs))
+	writeJSON(w, http.StatusOK, s.agentDTO(av, a, refs, c.Role))
 	return nil
 }
 

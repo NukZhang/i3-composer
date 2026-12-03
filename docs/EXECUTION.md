@@ -154,7 +154,7 @@ HTML 的「交互预览」在浏览器的沙箱 iframe 中直接渲染导入原�
 | 种子数据 | ⚠️ 演示数据（已标注） | actor 写作 `seed`，页面上标「演示数据」；真跑出来的事实 actor 是 `x-fe`/`x-qa`/`x-ops`/`SA` |
 | 仓库自己的 CI | ✅ 已接 | `.github/workflows/ci.yml`：每个 PR 跑 gofmt / go vet / go build / go test -count=1 + 前端 npm ci / build |
 | 交付构建走 CI 服务 | ❌ 未接 | 产品里的构建是**真的编译**（`internal/pipeline` → `go build`），但跑在本机而不是 CI；接上要换掉 `pipeline.Build` 的实现，上层契约不变 |
-| 真模型调用 | ❌ 未接 | Agent 的判定由**本地规则引擎**算（合规规则库里的 R-03/R-05/R-07/R-11），不是模型推理 |
+| 平台员工模型调用 | ✅ 可配置 | Agent 工厂五个岗位与 BRD 续写接方舟 Agent Plan。任务返回实际模型、调用编号、耗时与草稿，状态取当前进程的在途请求 |
 | 真实业务数据 | ❌ 未接 | 工具读的是仓内的语料 `internal/agentexec/data/corpus.json`，不是真实会话/账单系统 |
 
 ---
@@ -364,7 +364,7 @@ go test ./internal/wf/ -run TestDeliveryChainReallyBuildsTestsAndDeploys -v
 | 事项 | 缺口 | 接口在哪 | 接上要做什么 |
 |---|---|---|---|
 | 交付构建走 CI 服务 | 构建是本地 `go build`，不是 CI | `internal/pipeline.Build` | 换成调 CI 的实现；上层契约（返回 digest）不变 |
-| 真模型 | Agent 判定是本地规则引擎 | `internal/agentexec.decide` | 换成调模型网关；编排图与节点契约不变 |
+| 交付产物的模型推理 | 交付 Agent 的试跑与验收使用本地规则 | `internal/agentexec.decide` | 为具体编排接入外部模型；保留节点契约 |
 | 真业务数据 | 工具读仓内语料 | `internal/agentexec.runTool` | 换成调真实接口；工具名与入参映射不变 |
 | 真还原对比 | 视觉比对未接：这条闸判不了 | `domain.CheckCommit(..., unhandled *int)` | 传 nil 表示「没比对过」，闸显示「判不了」而不是「无差异」；接上比对后传入差异数 |
 | 规格试点扩围 | 首版支持 Go 单实体登记和查询 | `internal/specgen` / `internal/wf/spec_delivery.go` | 按 #91、#92、#94 扩展语言、架构与增量策略 |
@@ -379,6 +379,12 @@ go test ./internal/wf/ -run TestDeliveryChainReallyBuildsTestsAndDeploys -v
 **顺序是硬约束，但不是自动强制的**：`acceptance_v32.cjs` 的前置是干净账本（4 个种子单元），
 在跑过别的套件之后跑它，会看到多余单元并红 3 条——那是前提没满足，不是产品缺陷。
 想复现「顺序反了会怎样」，在一本跑过 `full` 的账上直接跑 v32 即可。
+
+## 五、启用平台员工模型
+
+服务端设置 `I3_AGENT_API_KEY_FILE` 指向只读密钥文件。默认模型是 `deepseek-v4.1-flash`，接口是方舟 Agent Plan 的 `https://ark.cn-beijing.volces.com/api/plan/v3`。可用 `I3_AGENT_MODEL`、`I3_AGENT_BASE_URL` 覆盖。Docker 部署时将仓库外的密钥文件以只读方式挂到应用容器，确保运行用户可读。密钥只用于服务端请求头。
+
+在 Agent 工厂派发任务时，BA 可使用业务分析，PA 可使用原型，DA 可使用全栈、测试和运维。测试与运维可附上所选单元的历史账本证据。员工返回供人工审核的草稿。BRD 续写把模型文本追加到当前编辑框，仍由 BA 保存。测试执行、构建、部署与发布继续走原有交付流程。
 
 ---
 
