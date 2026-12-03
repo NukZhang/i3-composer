@@ -29,6 +29,7 @@ func (s *Server) registerBacklogRunRoutes(m *http.ServeMux) {
 	detail := backlogRunsPattern + "/{runID}"
 	m.HandleFunc("GET "+detail, s.wrap(s.readBacklogRun))
 	m.HandleFunc("GET "+detail+"/workspace", s.wrap(s.downloadBacklogWorkspace))
+	m.HandleFunc("GET "+detail+"/test-log", s.wrap(s.downloadBacklogTestLog))
 	m.HandleFunc("POST "+detail+"/dispatch", s.wrap(s.retryBacklogRunDispatch))
 	m.HandleFunc("POST "+detail+"/contract", s.wrap(s.confirmBacklogRunContract))
 	m.HandleFunc("POST "+detail+"/manual", s.wrap(s.recordBacklogRunManual))
@@ -193,6 +194,13 @@ func (s *Server) listBacklogRuns(w http.ResponseWriter, r *http.Request, c reqCt
 		return err
 	}
 	runs = slices.DeleteFunc(runs, func(run store.BacklogRun) bool { return run.GenerationID != r.PathValue("generationID") })
+	for i := range runs {
+		if report := runs[i].TestReport; report != nil {
+			summary := *report
+			summary.Cases = nil
+			runs[i].TestReport = &summary
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"runs": runs})
 	return nil
 }
@@ -273,6 +281,29 @@ func (s *Server) downloadBacklogWorkspace(w http.ResponseWriter, r *http.Request
 	}
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "backlog-workspace.zip"}))
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, err = w.Write(data)
+	return err
+}
+
+func (s *Server) downloadBacklogTestLog(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	if err := Require(c.Role, ActView); err != nil {
+		return err
+	}
+	_, run, err := s.loadBacklogRun(r)
+	if err != nil {
+		return err
+	}
+	if run.TestReport == nil || run.TestReport.LogDigest == "" {
+		return fmt.Errorf("%w：本轮没有测试日志", errNotFound)
+	}
+	data, err := s.Pipe.ReadBacklogTestLog(run.TestReport.LogDigest)
+	if err != nil {
+		return fmt.Errorf("%w：测试日志无法回读", errNotFound)
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "backlog-test.log"}))
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, err = w.Write(data)

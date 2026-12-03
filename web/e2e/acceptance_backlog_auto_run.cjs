@@ -200,6 +200,22 @@ async function verifyReady(fixture, confirmed, runPath, runId, environment) {
     await report.getByText('go ' + command, { exact: true }).waitFor();
   }
   assert.equal(await report.getByText('通过', { exact: true }).count(), commands.length);
+  const testReport = detail.getByRole('region', { name: '自动测试报告' });
+  await testReport.getByText('通过 2 · 失败 0 · 未执行 0 · 人工验证项 1', { exact: true }).waitFor();
+  assert.equal(ready.testReport.workspaceDigest, ready.workspace.digest);
+  assert.equal(ready.testReport.generationId, ready.generationId);
+  assert.equal(ready.testReport.confirmationSeq, ready.confirmationSeq);
+  assert.match(ready.testReport.testCodeDigest, /^sha256:[0-9a-f]{64}$/);
+  assert.ok(!Number.isNaN(Date.parse(ready.testReport.executedAt)));
+  assert.deepEqual(ready.testReport.cases.filter(row => row.testId).map(row => [row.testId, row.status, row.expectedHttp]),
+    [['AC-001', 'passed', 201]]);
+  const history = await fixture.request('GET', runPath.slice(0, runPath.lastIndexOf('/')));
+  assert.equal(history.runs.find(run => run.id === ready.id).testReport.cases, undefined);
+  const log = await fixture.page.request.get(new URL(runPath + '/test-log', fixture.page.url()).href);
+  assert.equal(log.status(), 200);
+  assert.equal('sha256:' + createHash('sha256').update(await log.body()).digest('hex'), ready.testReport.logDigest);
+  const wrongLog = runPath.replace('/' + ready.generationId + '/', '/unknown-generation/') + '/test-log';
+  assert.equal((await fixture.page.request.get(new URL(wrongLog, fixture.page.url()).href)).status(), 404);
   if (environment === 'test') {
     if (process.env.SHOTS) {
       mkdirSync(process.env.SHOTS, { recursive: true });
@@ -209,6 +225,8 @@ async function verifyReady(fixture, confirmed, runPath, runId, environment) {
     pass('下载生成工作区，核对 ZIP 版本、模板文件、生成器及确认输入');
     await capture(fixture, report, '03b-source-check.png');
     pass('检查报告登记依赖解析、静态检查和编译，绑定当前代码摘要');
+    await capture(fixture, testReport, '03c-test-report.png');
+    pass('自动测试汇总、人工项、锁定版本和可回读日志一致');
   }
   const autoCheck = detail.locator('.run-check').filter({ has: fixture.page.getByText('AC-001', { exact: true }) });
   await autoCheck.getByText('自动测试通过', { exact: true }).waitFor();
@@ -236,7 +254,12 @@ function assertFinishedFact(ledger, ready) {
   assert.equal(checks.length, 1);
   // 事实列表只返回摘要，报告步骤通过对应的运行详情核对。
   assert.deepEqual(checks[0].payload, { id: ready.id, workspaceDigest: ready.sourceCheck.workspaceDigest });
-  assert.ok(workspace[0].seq < checks[0].seq && checks[0].seq < finished[0].seq, '检查报告应落在生成工作区和执行结束之间');
+  const tests = runFacts(ledger, ready.id).filter(({ type }) => type === 'backlog.run.tests.completed');
+  assert.equal(tests.length, 1);
+  const { cases, ...testSummary } = ready.testReport;
+  assert.deepEqual(tests[0].payload, { id: ready.id, ...testSummary });
+  assert.ok(workspace[0].seq < checks[0].seq && checks[0].seq < tests[0].seq && tests[0].seq < finished[0].seq,
+    '源码检查先于测试报告，执行结束前登记报告');
   assert.match(previewTarget, /^http:\/\//);
 }
 
@@ -395,7 +418,8 @@ async function testRun(fixture) {
   const events = runFacts(ledger, initial.id);
   assert.deepEqual(events.map(({ type, actor }) => [type, actor]), [
     ['backlog.run.requested', 'PA'], ['backlog.run.contract.confirmed', 'DA'],
-    ['backlog.run.started', 'DA'], ['backlog.run.workspace.generated', 'DA'], ['backlog.run.source.checked', 'DA'], ['backlog.run.finished', 'DA'],
+    ['backlog.run.started', 'DA'], ['backlog.run.workspace.generated', 'DA'], ['backlog.run.source.checked', 'DA'],
+    ['backlog.run.tests.completed', 'DA'], ['backlog.run.finished', 'DA'],
     ['backlog.run.manual.recorded', 'DA'], ['backlog.run.manual.recorded', 'DA'],
   ]);
   assert.deepEqual(events.slice(-2).map(({ payload }) => payload),
@@ -454,7 +478,8 @@ async function devRun(fixture) {
 
   const ledger = await facts();
   assert.deepEqual(runFacts(ledger, initial.id).map(({ type }) => type),
-    ['backlog.run.requested', 'backlog.run.started', 'backlog.run.workspace.generated', 'backlog.run.source.checked', 'backlog.run.finished']);
+    ['backlog.run.requested', 'backlog.run.started', 'backlog.run.workspace.generated', 'backlog.run.source.checked',
+      'backlog.run.tests.completed', 'backlog.run.finished']);
   const runStart = runFacts(ledger, initial.id).find(({ type }) => type === 'backlog.run.started');
   const runFinish = runFacts(ledger, initial.id).find(({ type }) => type === 'backlog.run.finished');
   const inputChange = ledger.find(({ type, payload }) => type === 'artifact.drafted' && payload.t === 'prd' && payload.v === replacement.version);
@@ -464,8 +489,58 @@ async function devRun(fixture) {
   pass('开发环境根据锁定 AD 与 AT 生成契约，启动后替换 PRD，原快照继续实跑并开放预览');
 }
 
+async function failingRun(fixture) {
+  const { page, panel, request, facts } = fixture;
+  const broken = structuredClone(contract);
+  // 字段满足契约；Go 将这些字符编码为转义序列后，请求体超过服务的 1 MiB 上限。
+  broken.spec.scenarios[0].input.reference = '<'.repeat(180_000);
+  await uploadMarkdown(fixture, 'ad', 'expected-error.md', ['# 领料设计', '', '~~~backlog-run-contract',
+    JSON.stringify(broken, null, 2), '~~~'].join('\n'));
+  const { runsPath, confirmationSeq } = await confirmGeneration(fixture);
+  const initial = await request('POST', runsPath, { confirmationSeq, environment: 'test', excludedStoryIds: [], requestId: randomUUID() }, 202);
+  assert.equal(initial.status, 'queued', JSON.stringify(initial.gaps));
+  const runPath = runsPath + '/' + encodeURIComponent(initial.id);
+  const deadline = Date.now() + readyTimeout;
+  let failed;
+  do {
+    failed = await request('GET', runPath);
+    if (failed.status === 'failed') break;
+    assert.ok(['queued', 'running'].includes(failed.status), JSON.stringify(failed));
+    await delay(300);
+  } while (Date.now() < deadline);
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.result.stage, 'tests');
+  assert.equal(failed.result.commit, undefined);
+  assert.equal(failed.result.imageDigest, undefined);
+  assert.equal(failed.result.previewReady, false);
+  const row = failed.testReport.cases.find(item => item.testId === 'AC-001');
+  assert.equal(row.status, 'failed');
+  assert.equal(row.expectedHttp, 201);
+  assert.match(row.actual, /返回 400，预期 201/);
+  assert.equal(failed.testReport.failed, 1);
+  await request('GET', runPath + '/preview', undefined, 409);
+  const log = await requestTestLog(page, runPath);
+  assert.match(JSON.parse(log.split('\n')[row.logLine - 1]).Output, /返回 400，预期 201/);
+  await panel.getByRole('button', { name: '刷新运行记录', exact: true }).click();
+  const detail = runDetail(panel, initial.id);
+  const report = detail.getByRole('region', { name: '自动测试报告' });
+  await report.getByText('AC-001', { exact: true }).click();
+  await report.getByText(/返回 400，预期 201/).waitFor();
+  await report.getByText('US-001', { exact: true }).waitFor();
+  await report.getByText('第 ' + row.logLine + ' 行', { exact: true }).waitFor();
+  await capture(fixture, report, '08-test-failed.png');
+  saveFacts(request, 'failed', { ready: failed, ledger: await facts() });
+  pass('真实接口测试失败时显示预期、实际诊断和日志行，并阻断提交与预览');
+}
+
+async function requestTestLog(page, runPath) {
+  const response = await page.request.get(new URL(runPath + '/test-log', page.url()).href);
+  assert.equal(response.status(), 200);
+  return response.text();
+}
+
 async function main() {
-  for (const [name, run] of [['auto-run-test', testRun], ['auto-run-dev', devRun]]) {
+  for (const [name, run] of [['auto-run-test', testRun], ['auto-run-dev', devRun], ['auto-run-fail', failingRun]]) {
     try {
       await withBacklog({ name, prd, at: name === 'auto-run-dev' ? devAT : at }, run);
     } catch (error) {
@@ -475,4 +550,4 @@ async function main() {
   }
 }
 
-main().finally(() => console.log('SUMMARY ' + passed + '/7 passed'));
+main().finally(() => console.log('SUMMARY ' + passed + '/9 passed'));

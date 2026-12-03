@@ -157,13 +157,7 @@ func (source localBacklogSource) checkDependencies(ctx context.Context) error {
 }
 
 func runBacklogSourceCheck(ctx context.Context, dir string, env []string, args ...string) (string, error) {
-	goTool := builder.GoTool
-	if goTool == "" {
-		goTool = "go"
-	}
-	cmd := exec.CommandContext(ctx, goTool, args...)
-	cmd.Dir = dir
-	cmd.Env = env
+	cmd := backlogGoCommand(ctx, dir, env, args...)
 	out, err := cmd.Output()
 	if err == nil {
 		return string(out), nil
@@ -178,6 +172,16 @@ func runBacklogSourceCheck(ctx context.Context, dir string, env []string, args .
 		}
 	}
 	return "", fmt.Errorf("Backlog 源码 go %s 失败：%w", args[0], err)
+}
+
+func backlogGoCommand(ctx context.Context, dir string, env []string, args ...string) *exec.Cmd {
+	goTool := builder.GoTool
+	if goTool == "" {
+		goTool = "go"
+	}
+	cmd := exec.CommandContext(ctx, goTool, args...)
+	cmd.Dir, cmd.Env = dir, env
+	return cmd
 }
 
 // Git pack v2 可以顺序保存完整对象，不需要 Git CLI、增量基线或本地分支。

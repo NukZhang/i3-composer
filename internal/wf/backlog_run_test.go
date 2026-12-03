@@ -40,9 +40,30 @@ func TestBacklogCheckFailureStopsBeforeTestsAndCommit(t *testing.T) {
 		{Steps: []store.BacklogSourceCheck{{Command: "list"}, {Command: "vet", Error: "main.go:3: static check"}}},
 		{Steps: []store.BacklogSourceCheck{{Command: "list"}, {Command: "vet"}}},
 	} {
-		got := activities.runBacklogProject(t.Context(), run, nil, report)
+		got := activities.runBacklogProject(t.Context(), run, nil, report, store.BacklogTestReport{})
 		if got.Stage != "check" || got.Error == "" || got.Commit != "" || got.PreviewReady || len(got.PassedTestIDs) != 0 {
 			t.Fatalf("检查失败或证据不完整时应停在检查阶段：%+v", got)
 		}
+	}
+}
+
+func TestBacklogReportCountsMissingAcceptanceSeparatelyFromManual(t *testing.T) {
+	run := store.BacklogRun{
+		BacklogRunRequest: store.BacklogRunRequest{ID: "run", GenerationID: "g1", ConfirmationSeq: 10,
+			AutomaticTestIDs: []string{"AC-001", "AC-002"}, ManualTestIDs: []string{"AC-003"}},
+		Contract: &domain.BacklogRunContract{Spec: domain.ServiceSpec{Scenarios: []domain.SpecScenario{{ID: "AC-001", ExpectedStatus: 400}}}},
+	}
+	report := store.BacklogTestReport{
+		ExecutedAt: "2026-12-03T04:00:00Z", TestCodeDigest: "tests", LogDigest: "log",
+		Cases: []store.BacklogTestCase{
+			{Package: domain.GoSpecModule + "/internal/httpapi", Name: domain.SpecTestName("AC-001"), Status: "failed", LogLine: 6},
+			{Package: domain.GoSpecModule + "/internal/httpapi", Name: "TestHealthEndpoint", Status: "passed"},
+		},
+	}
+	bindBacklogTestReport(&report, run, "workspace")
+	if report.Successful() || report.Passed != 1 || report.Failed != 1 || report.NotRun != 1 || report.Manual != 1 ||
+		report.Cases[0].TestID != "AC-001" || report.Cases[0].ExpectedHTTP != 400 || report.Cases[2].TestID != "AC-002" ||
+		report.GenerationID != "g1" || report.ConfirmationSeq != 10 || report.WorkspaceDigest != "workspace" {
+		t.Fatalf("报告应区分测试结果和人工项，并保留锁定版本：%+v", report)
 	}
 }

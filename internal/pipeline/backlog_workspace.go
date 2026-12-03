@@ -57,11 +57,19 @@ func (p *Pipeline) SaveBacklogWorkspace(files map[string]string) (string, error)
 }
 
 func (p *Pipeline) ReadBacklogWorkspace(digest string) ([]byte, error) {
+	return p.readBacklogArtifact(digest, "代码工作区")
+}
+
+func (p *Pipeline) ReadBacklogTestLog(digest string) ([]byte, error) {
+	return p.readBacklogArtifact(digest, "测试日志")
+}
+
+func (p *Pipeline) readBacklogArtifact(digest, kind string) ([]byte, error) {
 	if p == nil || p.Store == nil {
-		return nil, fmt.Errorf("未配置代码工作区制品仓库")
+		return nil, fmt.Errorf("未配置%s制品仓库", kind)
 	}
 	if !backlogSHA256.MatchString(digest) {
-		return nil, fmt.Errorf("代码工作区版本格式无效")
+		return nil, fmt.Errorf("%s版本格式无效", kind)
 	}
 	return p.Store.Get(digest)
 }

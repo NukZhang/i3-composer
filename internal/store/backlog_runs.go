@@ -15,6 +15,7 @@ const (
 	FactBacklogRunStarted   = "backlog.run.started"
 	FactBacklogRunWorkspace = "backlog.run.workspace.generated"
 	FactBacklogSourceCheck  = "backlog.run.source.checked"
+	FactBacklogTestReport   = "backlog.run.tests.completed"
 	FactBacklogRunFinished  = "backlog.run.finished"
 	FactBacklogRunManual    = "backlog.run.manual.recorded"
 )
@@ -101,6 +102,43 @@ type BacklogSourceReportRecord struct {
 	BacklogSourceReport
 }
 
+type BacklogTestCase struct {
+	Package      string `json:"package,omitempty"`
+	Name         string `json:"name"`
+	TestID       string `json:"testId,omitempty"`
+	Status       string `json:"status"`
+	ExpectedHTTP int    `json:"expectedHttp,omitempty"`
+	Actual       string `json:"actual,omitempty"`
+	LogLine      int    `json:"logLine,omitempty"`
+}
+
+type BacklogTestReport struct {
+	WorkspaceDigest string            `json:"workspaceDigest"`
+	GenerationID    string            `json:"generationId"`
+	ConfirmationSeq int               `json:"confirmationSeq"`
+	TestCodeDigest  string            `json:"testCodeDigest,omitempty"`
+	ExecutedAt      string            `json:"executedAt,omitempty"`
+	LogDigest       string            `json:"logDigest,omitempty"`
+	LogTruncated    bool              `json:"logTruncated,omitempty"`
+	Error           string            `json:"error,omitempty"`
+	Passed          int               `json:"passed"`
+	Failed          int               `json:"failed"`
+	NotRun          int               `json:"notRun"`
+	Incomplete      int               `json:"incomplete,omitempty"`
+	Manual          int               `json:"manual"`
+	Cases           []BacklogTestCase `json:"cases,omitempty"`
+}
+
+func (r BacklogTestReport) Successful() bool {
+	return r.Error == "" && r.ExecutedAt != "" && r.TestCodeDigest != "" && r.LogDigest != "" &&
+		r.Passed > 0 && r.Passed == len(r.Cases) && r.Failed == 0 && r.NotRun == 0 && r.Incomplete == 0
+}
+
+type BacklogTestReportRecord struct {
+	ID string `json:"id"`
+	BacklogTestReport
+}
+
 type BacklogRun struct {
 	BacklogRunRequest
 	Status        string                         `json:"status"`
@@ -109,6 +147,7 @@ type BacklogRun struct {
 	Gaps          []domain.BacklogRunContractGap `json:"gaps,omitempty"`
 	Workspace     *BacklogRunWorkspace           `json:"workspace,omitempty"`
 	SourceCheck   *BacklogSourceReport           `json:"sourceCheck,omitempty"`
+	TestReport    *BacklogTestReport             `json:"testReport,omitempty"`
 	Result        *BacklogRunExecution           `json:"result,omitempty"`
 	Manual        map[string]BacklogRunManual    `json:"manual"`
 	Contract      *domain.BacklogRunContract     `json:"-"`
@@ -159,7 +198,7 @@ func ProjectBacklogRuns(project, unit, registryLog string, registryFacts, facts 
 			continue
 		}
 		switch fact.Type {
-		case FactBacklogRunContract, FactBacklogRunStarted, FactBacklogRunWorkspace, FactBacklogSourceCheck, FactBacklogRunFinished, FactBacklogRunManual:
+		case FactBacklogRunContract, FactBacklogRunStarted, FactBacklogRunWorkspace, FactBacklogSourceCheck, FactBacklogTestReport, FactBacklogRunFinished, FactBacklogRunManual:
 		default:
 			continue
 		}
@@ -217,6 +256,17 @@ func (run *BacklogRun) apply(fact Fact) error {
 		}
 		if event.WorkspaceDigest == run.Workspace.Digest {
 			run.SourceCheck = &event.BacklogSourceReport
+		}
+	case FactBacklogTestReport:
+		if run.Status != "running" || run.Workspace == nil || run.SourceCheck == nil || !run.SourceCheck.Passed() || run.TestReport != nil {
+			return nil
+		}
+		var event BacklogTestReportRecord
+		if err := json.Unmarshal(fact.Payload, &event); err != nil {
+			return err
+		}
+		if event.WorkspaceDigest == run.Workspace.Digest && event.GenerationID == run.GenerationID && event.ConfirmationSeq == run.ConfirmationSeq {
+			run.TestReport = &event.BacklogTestReport
 		}
 	case FactBacklogRunFinished:
 		if run.Status != "running" && run.Status != "queued" {

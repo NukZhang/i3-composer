@@ -211,6 +211,7 @@ func run() error {
 		SaveBacklogWorkspace:  exec.SaveBacklogWorkspace,
 		LoadBacklogWorkspace:  exec.LoadBacklogWorkspace,
 		CheckBacklogSource:    exec.CheckBacklogSource,
+		TestBacklogSource:     exec.TestBacklogSource,
 		BacklogSources:        srv.BacklogGenerationSources,
 		CheckAndCommitBacklog: exec.CheckAndCommitBacklogSource,
 		StartBacklogImage: func(ctx context.Context, id, env, digest string) (wf.BacklogRunImage, error) {

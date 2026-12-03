@@ -138,6 +138,8 @@ export const api = {
     }),
   backlogRunWorkspaceURL: (project, unit, generation, run) =>
     backlogRunURL(project, unit, generation, run) + '/workspace',
+  backlogRunTestLogURL: (project, unit, generation, run) =>
+    backlogRunURL(project, unit, generation, run) + '/test-log',
   backlogRunPreviewURL: (project, unit, generation, run) =>
     backlogRunURL(project, unit, generation, run) + '/preview',
   retryBacklogGeneration: (project, unit, id) =>
