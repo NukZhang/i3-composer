@@ -268,6 +268,60 @@ func TestBacklogRuntimeRetryEligibilityRequiresPinnedFailure(t *testing.T) {
 	}
 }
 
+func TestBacklogRuntimeRetryHistoricalWorkflowFailureAfterBuild(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		edit     func(*BacklogRunResultRecord)
+		noBuild  bool
+		eligible bool
+	}{
+		{name: "workflow failure before runtime stage", eligible: true},
+		{name: "unproved build", noBuild: true},
+		{name: "missing workflow error", edit: func(r *BacklogRunResultRecord) { r.Error = "" }},
+		{name: "recorded launch image", edit: func(r *BacklogRunResultRecord) { r.ImageDigest = testCommitSHA('8') }},
+		{name: "recorded container", edit: func(r *BacklogRunResultRecord) { r.ContainerID = strings.Repeat("a", 64) }},
+		{name: "marked preview", edit: func(r *BacklogRunResultRecord) { r.PreviewReady = true }},
+		{name: "recorded preview target", edit: func(r *BacklogRunResultRecord) { r.PreviewTarget = "http://127.0.0.1:49152" }},
+		{name: "explicit runtime failure without pins", edit: func(r *BacklogRunResultRecord) { r.Stage = "runtime" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := newBacklogRuntimeRetryLedger(t, false)
+			l.facts = l.facts[:len(l.facts)-2] // Remove runtime-running and the original fixture terminal.
+			if tc.noBuild {
+				l.proofs = l.proofs[:len(l.proofs)-1]
+			}
+			result := BacklogRunResultRecord{BacklogRunExecution: BacklogRunExecution{
+				ID: l.run.ID, Stage: "workflow", Error: "worker stopped after committed image build",
+			}}
+			if tc.edit != nil {
+				tc.edit(&result)
+			}
+			previous := l.append(FactBacklogRunFinished, result)
+			before := l.project(l.run.ID)
+			if before.Status != "failed" || before.RuntimeStarted() || before.RuntimeRetryable() != tc.eligible {
+				t.Fatalf("unexpected pre-retry projection: %+v", before)
+			}
+			l.prove(FactBacklogRunVersionGuard, l.retry("attempt-1", previous.Seq))
+			got := l.project(l.run.ID)
+			if !tc.eligible {
+				if got.Status != "failed" || got.FinishedSeq != previous.Seq {
+					t.Fatalf("ineligible terminal was reopened: %+v", got)
+				}
+				return
+			}
+			if got.Status != "queued" || got.Result != nil || got.RuntimeRetryFromSeq != previous.Seq ||
+				got.RetryRunID != "" || !reflect.DeepEqual(got.BuildEvidence, before.BuildEvidence) {
+				t.Fatalf("retry did not queue the same run with the accepted image: %+v", got)
+			}
+			l.prove(FactBacklogRunVersionGuard, l.runtimeStage("attempt-1"))
+			l.append(FactBacklogRunFinished, l.ready("attempt-1"))
+			if ready := l.project(l.run.ID); ready.Status != "passed" || ready.Result.ImageDigest != before.BuildEvidence.Artifact.ImageDigest {
+				t.Fatalf("retry did not start the original image: %+v", ready)
+			}
+		})
+	}
+}
+
 func TestBacklogRuntimeRetryPendingDispatchDoesNotMoveFreshRun(t *testing.T) {
 	l := newBacklogRuntimeRetryLedger(t, false)
 	l.prove(FactBacklogRunVersionGuard, l.retry("waiting-attempt", l.previous.Seq))

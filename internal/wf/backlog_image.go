@@ -75,11 +75,11 @@ func (a *Activities) finishCommittedBacklogImage(ctx context.Context, log *store
 			result.Error = "镜像构建证据引用了另一份二进制"
 			return &result, nil
 		}
-		condition, err := a.D.CheckBacklogRunCurrent(ctx, log, run)
-		if err != nil {
-			return &result, err
-		}
-		built, err = recordBacklogImageBuild(ctx, log, in, artifact, condition)
+		built, err = retryBacklogGuardedWrite(func() (store.AppendCondition, error) {
+			return a.D.CheckBacklogRunCurrent(ctx, log, run)
+		}, func(condition store.AppendCondition) (*store.BacklogRunBuild, error) {
+			return recordBacklogImageBuild(ctx, log, in, artifact, condition)
+		})
 		if err != nil {
 			return &result, err
 		}
@@ -139,18 +139,19 @@ func (a *Activities) executeBacklogRuntimeRetry(ctx context.Context, log *store.
 		return store.BacklogRunExecution{}, errBacklogBuildEvidence
 	}
 	result := BacklogRuntimeResult(run)
-	condition, err := a.D.CheckBacklogRunCurrent(ctx, log, run)
+	_, err := retryBacklogGuardedWrite(func() (store.AppendCondition, error) {
+		return a.D.CheckBacklogRunCurrent(ctx, log, run)
+	}, func(condition store.AppendCondition) (string, error) {
+		if condition.Guard == nil {
+			return "", errBacklogBuildEvidence
+		}
+		return recordBacklogStage(ctx, log, in, "runtime", "running", "", &condition)
+	})
 	if errors.Is(err, ErrBacklogRunStale) {
 		result.Error = err.Error()
 		return recordBacklogResult(ctx, log, in, result)
 	}
 	if err != nil {
-		return store.BacklogRunExecution{}, err
-	}
-	if condition.Guard == nil {
-		return store.BacklogRunExecution{}, errBacklogBuildEvidence
-	}
-	if _, err := recordBacklogStage(ctx, log, in, "runtime", "running", "", &condition); err != nil {
 		return store.BacklogRunExecution{}, err
 	}
 	if err := a.startCommittedBacklogRuntime(ctx, run, run.BuildEvidence.Artifact, &result); err != nil {

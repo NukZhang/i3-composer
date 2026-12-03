@@ -31,9 +31,20 @@ func (run BacklogRun) RuntimeStarted() bool {
 // RuntimeRetryable 只允许恢复已接受镜像的启动阶段。版本和并发预约由写入门禁核对。
 func (run BacklogRun) RuntimeRetryable() bool {
 	result := run.Result
-	return run.Status == "failed" && run.FinishedSeq > 0 && (run.Environment == "dev" || run.Environment == "test") &&
-		result != nil && result.Stage == "runtime" && !result.PreviewReady && run.PreviewTarget == "" &&
-		run.matchesRuntimeBuild(*result)
+	if run.Status != "failed" || run.FinishedSeq <= 0 || (run.Environment != "dev" && run.Environment != "test") ||
+		result == nil || result.PreviewReady || run.PreviewTarget != "" {
+		return false
+	}
+	switch result.Stage {
+	case "runtime":
+		return run.matchesRuntimeBuild(*result)
+	case "workflow":
+		// 旧工作流在镜像构建后结束时可能没有写入运行节点或镜像锁定字段。
+		return run.BuildEvidence != nil && strings.TrimSpace(result.Error) != "" &&
+			result.ImageDigest == "" && result.ContainerID == "" && !run.finishedWithPreviewTarget
+	default:
+		return false
+	}
 }
 
 func (run BacklogRun) matchesRuntimeBuild(result BacklogRunExecution) bool {
@@ -44,17 +55,8 @@ func (run BacklogRun) matchesRuntimeBuild(result BacklogRunExecution) bool {
 }
 
 func (run BacklogRun) canApplyRuntimeRetry(retry BacklogRuntimeRetryRecord, runs []BacklogRun) bool {
-	if !run.RuntimeRetryable() || retry.PreviousFinishedSeq != run.FinishedSeq || strings.TrimSpace(retry.AttemptID) == "" {
-		return false
-	}
-	return !slices.ContainsFunc(runs, func(other BacklogRun) bool {
-		if other.Status == "running" {
-			return true
-		}
-		// 已过期的旧排队预约不能执行，不占用当前确认版本的重试入口。
-		return other.Status == "queued" && (other.RegistrySeq > run.RegistrySeq ||
-			(other.RegistrySeq == run.RegistrySeq && other.ConfirmationSeq >= run.ConfirmationSeq))
-	})
+	return run.RuntimeRetryable() && retry.PreviousFinishedSeq == run.FinishedSeq &&
+		strings.TrimSpace(retry.AttemptID) != "" && run.backlogRetrySlotAvailable(runs)
 }
 
 func (run *BacklogRun) queueRuntimeRetry(retry BacklogRuntimeRetryRecord) {
@@ -67,6 +69,7 @@ func (run *BacklogRun) queueRuntimeRetry(retry BacklogRuntimeRetryRecord) {
 	run.RuntimeAttemptID, run.RuntimeRetryFromSeq = retry.AttemptID, retry.PreviousFinishedSeq
 	run.Status, run.Result, run.PreviewTarget = "queued", nil, ""
 	run.FinishedAt, run.FinishedSeq, run.finishedBy = "", 0, ""
+	run.finishedWithPreviewTarget = false
 	delete(run.timelineSteps, "runtime")
 }
 

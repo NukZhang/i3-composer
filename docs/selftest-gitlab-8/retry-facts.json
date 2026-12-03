@@ -1,0 +1,629 @@
+{
+  "concurrentLedgerRetry": {
+    "initialFailure": "task failed with an error: store: 账本自读入后已更新",
+    "verifiedRuns": [
+      {
+        "requested": {
+          "run": {
+            "id": "backlog_run_3b6dbe6b8e052e8e499b2b8f3d5ad86f",
+            "generationId": "backlog_concurrent_first_i8g_7_80d44a4f23ebd532fd2fddaa",
+            "projectId": "p6ff7",
+            "unitId": "concurrent-first-i8g",
+            "registrySeq": 80,
+            "confirmationSeq": 14,
+            "snapshotSeq": 7,
+            "snapshotHash": "sha256:9de010d37798b5b1be8d9f49eb594d05e3647a8f59650dddf18f93e32d8ae1de",
+            "inputs": [
+              {
+                "kind": "brd",
+                "version": "v0.2",
+                "digest": "sha256:1a88680a0d1506cdc7a0cb0d2ec57b88013955d8e39fe08e06564e8cfa8f484a",
+                "format": "markdown",
+                "sourceSeq": 82,
+                "sourceHash": "sha256:612605528771819a76807f6e83db4653aa77cc602a26e9abde5842bb0356e41a"
+              },
+              {
+                "kind": "prd",
+                "version": "1.0.1",
+                "digest": "sha256:43fd853842f8daaacb399a6843ebfa40e64682a0a0aa8bdfe1806c03380b09e2",
+                "format": "markdown",
+                "sourceSeq": 2,
+                "sourceHash": "sha256:450f0a1ad1ef86805a221793abcb00f25d9a710f6a513728415beb0dbef0f78c"
+              },
+              {
+                "kind": "ad",
+                "version": "1.0.2",
+                "digest": "sha256:b22ef6a20fb676b733eed9416c1d648483b302b88c328adb57b967fef6fb971b",
+                "format": "markdown",
+                "sourceSeq": 6,
+                "sourceHash": "sha256:1e16afeb17adf2d8e3dfd30ecce55c34fd5de4a088683496c6825920fcfdf796"
+              },
+              {
+                "kind": "at",
+                "version": "1.0.1",
+                "digest": "sha256:e3f65e6fe948ac76fd49bdbf985314bff5716b80ea010d458db3f64a4f069e1d",
+                "format": "markdown",
+                "sourceSeq": 3,
+                "sourceHash": "sha256:11516a1b9725b2af8865ea2366638343db7923481e838c219d167d8e56a6fd40"
+              },
+              {
+                "kind": "proto",
+                "version": "1.0.1",
+                "digest": "sha256:d0b9697a9c2c03461604499f17fbd21d582b168603785e3d43392476dc75cf29",
+                "format": "html",
+                "sourceSeq": 5,
+                "sourceHash": "sha256:9a71258d1d8e211c56dea66a00175819761922acbd40dcf91f465869bd607b97"
+              }
+            ],
+            "environment": "test",
+            "includedStoryIds": [
+              "US-001",
+              "US-002"
+            ],
+            "excludedStoryIds": [],
+            "automaticTestIds": [
+              "AC-001"
+            ],
+            "manualTestIds": [
+              "AC-002"
+            ],
+            "taskContract": {
+              "type": "code-execution",
+              "goal": "在选定的非生产环境跑通已确认的 Backlog 范围",
+              "successCriteria": [
+                "将本轮全部 Story 纳入同一个工程",
+                "通过静态检查、依赖解析、编译和本轮全部自动测试",
+                "生成提交和镜像，在目标环境启动，并通过健康及预览检查"
+              ],
+              "riskLevel": "medium",
+              "executionStrategy": "isolated-nonproduction"
+            },
+            "taskContractVersion": 1,
+            "status": "queued",
+            "by": "PA",
+            "at": "2026-12-03T11:07:05Z",
+            "manual": {}
+          },
+          "attempt": 2
+        },
+        "projectId": "p6ff7",
+        "unitId": "concurrent-first-i8g",
+        "start": {
+          "actor": "DA",
+          "at": "2026-12-03T11:07:05Z",
+          "payload": {
+            "id": "backlog_run_3b6dbe6b8e052e8e499b2b8f3d5ad86f",
+            "versionGuarded": true
+          },
+          "seq": 17,
+          "type": "backlog.run.started"
+        },
+        "finish": {
+          "actor": "DA",
+          "at": "2026-12-03T11:07:11Z",
+          "payload": {
+            "atomicCommit": "sha256:2fde48b6e44b29fd9a55589dd79c2afefa31687aa587cb1d82c5348e682f4a0c",
+            "binaryDigest": "sha256:c6d9086f6bc89d3cfd1fe171780acda455c059dd7ca71b59ac351239045e5a30",
+            "builtImage": "sha256:66bf94d3c076fd95bc257a4c9a1259fe2bc1945f2ef4d04ad90a31400cdb2000",
+            "commit": "sha256:54c9e851f78a7a463b10d7fce90d23e8d5e6d41c1d3131d1ef6e6c67e958bf17",
+            "containerId": "0efa83a060f8a49fcdeab56bbdbeff6627feb5f41e8bc6d9a12f75cdcac9b487",
+            "id": "backlog_run_3b6dbe6b8e052e8e499b2b8f3d5ad86f",
+            "imageDigest": "sha256:66bf94d3c076fd95bc257a4c9a1259fe2bc1945f2ef4d04ad90a31400cdb2000",
+            "passedTestIds": [
+              "AC-001"
+            ],
+            "previewReady": true,
+            "previewTarget": "http://10.247.8.104:8080",
+            "runtimeHealthStatus": 200,
+            "stage": "ready"
+          },
+          "seq": 28,
+          "type": "backlog.run.finished"
+        }
+      },
+      {
+        "requested": {
+          "run": {
+            "id": "backlog_run_0a65d9f26394d13caddd2e296989ce0b",
+            "generationId": "backlog_concurrent_second_i8g_7_ff980c05548d8b203272dd9a",
+            "projectId": "pec68",
+            "unitId": "concurrent-second-i8g",
+            "registrySeq": 86,
+            "confirmationSeq": 14,
+            "snapshotSeq": 7,
+            "snapshotHash": "sha256:efdc97f8a51cf578747e11d0b641d84ea777285001487a4f71b65b707f596935",
+            "inputs": [
+              {
+                "kind": "brd",
+                "version": "v0.2",
+                "digest": "sha256:1a88680a0d1506cdc7a0cb0d2ec57b88013955d8e39fe08e06564e8cfa8f484a",
+                "format": "markdown",
+                "sourceSeq": 88,
+                "sourceHash": "sha256:889c1e36a5a6333e6d8d9fbf664df8cd17c40e080bce39aef884eda96a22f79c"
+              },
+              {
+                "kind": "prd",
+                "version": "1.0.1",
+                "digest": "sha256:43fd853842f8daaacb399a6843ebfa40e64682a0a0aa8bdfe1806c03380b09e2",
+                "format": "markdown",
+                "sourceSeq": 2,
+                "sourceHash": "sha256:3d7425ef3be7e0d93a9995630be166b9997faab381017da1a2f2cea4b27f030b"
+              },
+              {
+                "kind": "ad",
+                "version": "1.0.2",
+                "digest": "sha256:b22ef6a20fb676b733eed9416c1d648483b302b88c328adb57b967fef6fb971b",
+                "format": "markdown",
+                "sourceSeq": 6,
+                "sourceHash": "sha256:1c4f47ab658e19c433dad422651766377c238b02aa13db174e0d582cc636611f"
+              },
+              {
+                "kind": "at",
+                "version": "1.0.1",
+                "digest": "sha256:e3f65e6fe948ac76fd49bdbf985314bff5716b80ea010d458db3f64a4f069e1d",
+                "format": "markdown",
+                "sourceSeq": 3,
+                "sourceHash": "sha256:4d14eef3708e049e064c9dbf3412c18fdc86e20ef8e303a12f3934dd580f6d9a"
+              },
+              {
+                "kind": "proto",
+                "version": "1.0.1",
+                "digest": "sha256:d0b9697a9c2c03461604499f17fbd21d582b168603785e3d43392476dc75cf29",
+                "format": "html",
+                "sourceSeq": 5,
+                "sourceHash": "sha256:b1a6eecf43cc24b0dc7183d64be59b8d427c8f25aae4dc683ca5c3ef457718ea"
+              }
+            ],
+            "environment": "test",
+            "includedStoryIds": [
+              "US-001",
+              "US-002"
+            ],
+            "excludedStoryIds": [],
+            "automaticTestIds": [
+              "AC-001"
+            ],
+            "manualTestIds": [
+              "AC-002"
+            ],
+            "taskContract": {
+              "type": "code-execution",
+              "goal": "在选定的非生产环境跑通已确认的 Backlog 范围",
+              "successCriteria": [
+                "将本轮全部 Story 纳入同一个工程",
+                "通过静态检查、依赖解析、编译和本轮全部自动测试",
+                "生成提交和镜像，在目标环境启动，并通过健康及预览检查"
+              ],
+              "riskLevel": "medium",
+              "executionStrategy": "isolated-nonproduction"
+            },
+            "taskContractVersion": 1,
+            "status": "queued",
+            "by": "PA",
+            "at": "2026-12-03T11:07:05Z",
+            "manual": {}
+          },
+          "attempt": 1
+        },
+        "projectId": "pec68",
+        "unitId": "concurrent-second-i8g",
+        "start": {
+          "actor": "DA",
+          "at": "2026-12-03T11:07:05Z",
+          "payload": {
+            "id": "backlog_run_0a65d9f26394d13caddd2e296989ce0b",
+            "versionGuarded": true
+          },
+          "seq": 16,
+          "type": "backlog.run.started"
+        },
+        "finish": {
+          "actor": "DA",
+          "at": "2026-12-03T11:07:10Z",
+          "payload": {
+            "atomicCommit": "sha256:343df8f4d566fecef2eba4d86921760356dfb34c15d0fc1a539e24b8e0bc7902",
+            "binaryDigest": "sha256:c6d9086f6bc89d3cfd1fe171780acda455c059dd7ca71b59ac351239045e5a30",
+            "builtImage": "sha256:51d4d2f76ce61aeb2571b1c66cb2fb42328fa0bd21c3c42d5301518629335c17",
+            "commit": "sha256:54c9e851f78a7a463b10d7fce90d23e8d5e6d41c1d3131d1ef6e6c67e958bf17",
+            "containerId": "18f03997b75081d1085be28c77d2e3d38a4344d661ed6a63ef0bfd7c687bddd6",
+            "id": "backlog_run_0a65d9f26394d13caddd2e296989ce0b",
+            "imageDigest": "sha256:51d4d2f76ce61aeb2571b1c66cb2fb42328fa0bd21c3c42d5301518629335c17",
+            "passedTestIds": [
+              "AC-001"
+            ],
+            "previewReady": true,
+            "previewTarget": "http://10.247.8.103:8080",
+            "runtimeHealthStatus": 200,
+            "stage": "ready"
+          },
+          "seq": 27,
+          "type": "backlog.run.finished"
+        }
+      }
+    ]
+  },
+  "project": "p50ed",
+  "unit": "retry-check-i8g",
+  "initialFailure": {
+    "run": "backlog_run_e86b502a7aa727195bed8e68cc2ff16f",
+    "status": "failed",
+    "workspace": {
+      "digest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18",
+      "generator": "go-backlog-workspace/v2"
+    },
+    "receipt": {
+      "id": "backlog_run_e86b502a7aa727195bed8e68cc2ff16f",
+      "stage": "check",
+      "error": "代码工作区未通过依赖、静态检查或编译，请查看检查报告",
+      "previewReady": false
+    },
+    "evidence": [
+      {
+        "actor": "DA",
+        "at": "2026-12-03T11:07:28Z",
+        "payload": {
+          "error": "代码工作区未通过依赖、静态检查或编译，请查看检查报告",
+          "id": "backlog_run_e86b502a7aa727195bed8e68cc2ff16f",
+          "previewReady": false,
+          "stage": "check"
+        },
+        "seq": 20,
+        "type": "backlog.run.finished"
+      },
+      {
+        "actor": "DA",
+        "at": "2026-12-03T11:07:28Z",
+        "payload": {
+          "id": "backlog_run_e86b502a7aa727195bed8e68cc2ff16f",
+          "workspaceDigest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18"
+        },
+        "seq": 19,
+        "type": "backlog.run.source.checked"
+      },
+      {
+        "actor": "DA",
+        "at": "2026-12-03T11:07:27Z",
+        "payload": {
+          "id": "backlog_run_e86b502a7aa727195bed8e68cc2ff16f",
+          "stage": "check",
+          "state": "running"
+        },
+        "seq": 18,
+        "type": "backlog.run.stage.recorded"
+      },
+      {
+        "actor": "DA",
+        "at": "2026-12-03T11:07:27Z",
+        "payload": {
+          "digest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18",
+          "generator": "go-backlog-workspace/v2",
+          "id": "backlog_run_e86b502a7aa727195bed8e68cc2ff16f"
+        },
+        "seq": 17,
+        "type": "backlog.run.workspace.generated"
+      },
+      {
+        "actor": "DA",
+        "at": "2026-12-03T11:07:27Z",
+        "payload": {
+          "id": "backlog_run_e86b502a7aa727195bed8e68cc2ff16f",
+          "versionGuarded": true
+        },
+        "seq": 16,
+        "type": "backlog.run.started"
+      },
+      {
+        "actor": "PA",
+        "at": "2026-12-03T11:07:27Z",
+        "payload": {
+          "automaticTestIds": [
+            "AC-001"
+          ],
+          "confirmationSeq": 14,
+          "environment": "test",
+          "generationId": "backlog_retry_check_i8g_7_384ea9cb0f94b797f399ccc7",
+          "id": "backlog_run_e86b502a7aa727195bed8e68cc2ff16f",
+          "includedStoryIds": [
+            "US-001",
+            "US-002"
+          ],
+          "manualTestIds": [
+            "AC-002"
+          ],
+          "projectId": "p50ed",
+          "registrySeq": 122,
+          "snapshotHash": "sha256:215f821646d155c3e7cf8d2090e326ccf5052fdb4e48aafd2245acd8a09604df",
+          "snapshotSeq": 7,
+          "taskContractVersion": 1,
+          "unitId": "retry-check-i8g"
+        },
+        "seq": 15,
+        "type": "backlog.run.requested"
+      }
+    ]
+  },
+  "blockedByUnrestoredToolchain": {
+    "run": "backlog_retry_776d9957dfd51a8a824a6da0867444f4",
+    "status": "failed",
+    "workspace": {
+      "digest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18",
+      "generator": "go-backlog-workspace/v2"
+    },
+    "receipt": {
+      "id": "backlog_retry_776d9957dfd51a8a824a6da0867444f4",
+      "stage": "check",
+      "error": "代码工作区未通过依赖、静态检查或编译，请查看检查报告",
+      "previewReady": false
+    },
+    "evidence": [
+      {
+        "actor": "DA",
+        "at": "2026-12-03T11:07:30Z",
+        "payload": {
+          "error": "代码工作区未通过依赖、静态检查或编译，请查看检查报告",
+          "id": "backlog_retry_776d9957dfd51a8a824a6da0867444f4",
+          "previewReady": false,
+          "stage": "check"
+        },
+        "seq": 25,
+        "type": "backlog.run.finished"
+      },
+      {
+        "actor": "DA",
+        "at": "2026-12-03T11:07:30Z",
+        "payload": {
+          "id": "backlog_retry_776d9957dfd51a8a824a6da0867444f4",
+          "workspaceDigest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18"
+        },
+        "seq": 24,
+        "type": "backlog.run.source.checked"
+      },
+      {
+        "actor": "DA",
+        "at": "2026-12-03T11:07:29Z",
+        "payload": {
+          "id": "backlog_retry_776d9957dfd51a8a824a6da0867444f4",
+          "stage": "check",
+          "state": "running"
+        },
+        "seq": 23,
+        "type": "backlog.run.stage.recorded"
+      },
+      {
+        "actor": "DA",
+        "at": "2026-12-03T11:07:29Z",
+        "payload": {
+          "id": "backlog_retry_776d9957dfd51a8a824a6da0867444f4",
+          "versionGuarded": true
+        },
+        "seq": 22,
+        "type": "backlog.run.started"
+      },
+      {
+        "actor": "DA",
+        "at": "2026-12-03T11:07:28Z",
+        "payload": {
+          "id": "backlog_retry_776d9957dfd51a8a824a6da0867444f4",
+          "parentRunId": "backlog_run_e86b502a7aa727195bed8e68cc2ff16f",
+          "previousFinishedSeq": 20,
+          "stage": "check"
+        },
+        "seq": 21,
+        "type": "backlog.run.retry.requested"
+      }
+    ]
+  },
+  "recovered": {
+    "run": "backlog_retry_6febde9b512b40662fb13239276af460",
+    "status": "passed",
+    "workspace": {
+      "digest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18",
+      "generator": "go-backlog-workspace/v2"
+    },
+    "receipt": {
+      "id": "backlog_retry_6febde9b512b40662fb13239276af460",
+      "stage": "ready",
+      "commit": "sha256:54c9e851f78a7a463b10d7fce90d23e8d5e6d41c1d3131d1ef6e6c67e958bf17",
+      "atomicCommit": "sha256:cfddf6b96f3c68913d7297b32299a4da8ff99ba10ff142206085be7c20dda656",
+      "builtImage": "sha256:69670465c593a4a2188a12a993059b2c074bee9e0555badf3ddbb1356419e4f4",
+      "binaryDigest": "sha256:c6d9086f6bc89d3cfd1fe171780acda455c059dd7ca71b59ac351239045e5a30",
+      "passedTestIds": [
+        "AC-001"
+      ],
+      "imageDigest": "sha256:69670465c593a4a2188a12a993059b2c074bee9e0555badf3ddbb1356419e4f4",
+      "containerId": "ec0afcc45987023e4c37decdfb0259893a09180b1c571bbb20168fe66fba6726",
+      "previewReady": true,
+      "runtimeHealthStatus": 200
+    },
+    "evidence": [
+      {
+        "actor": "DA",
+        "at": "2026-12-03T11:07:37Z",
+        "payload": {
+          "atomicCommit": "sha256:cfddf6b96f3c68913d7297b32299a4da8ff99ba10ff142206085be7c20dda656",
+          "binaryDigest": "sha256:c6d9086f6bc89d3cfd1fe171780acda455c059dd7ca71b59ac351239045e5a30",
+          "builtImage": "sha256:69670465c593a4a2188a12a993059b2c074bee9e0555badf3ddbb1356419e4f4",
+          "commit": "sha256:54c9e851f78a7a463b10d7fce90d23e8d5e6d41c1d3131d1ef6e6c67e958bf17",
+          "containerId": "ec0afcc45987023e4c37decdfb0259893a09180b1c571bbb20168fe66fba6726",
+          "id": "backlog_retry_6febde9b512b40662fb13239276af460",
+          "imageDigest": "sha256:69670465c593a4a2188a12a993059b2c074bee9e0555badf3ddbb1356419e4f4",
+          "passedTestIds": [
+            "AC-001"
+          ],
+          "previewReady": true,
+          "previewTarget": "http://10.247.8.106:8080",
+          "runtimeHealthStatus": 200,
+          "stage": "ready"
+        },
+        "seq": 43,
+        "type": "backlog.run.finished"
+      },
+      {
+        "actor": "DA",
+        "at": "2026-12-03T11:07:37Z",
+        "payload": {
+          "id": "backlog_retry_6febde9b512b40662fb13239276af460",
+          "stage": "runtime",
+          "state": "running",
+          "versionGuarded": true
+        },
+        "seq": 42,
+        "type": "backlog.run.stage.recorded"
+      },
+      {
+        "actor": "DA",
+        "at": "2026-12-03T11:07:37Z",
+        "payload": {
+          "commitNumber": "sha256:cfddf6b96f3c68913d7297b32299a4da8ff99ba10ff142206085be7c20dda656",
+          "id": "backlog_retry_6febde9b512b40662fb13239276af460",
+          "testLogDigest": "sha256:3d90b1076dd90c36de577b223ee343be9a006e9484473b74451ca60e14f684af",
+          "treeSha": "sha256:cfddf6b96f3c68913d7297b32299a4da8ff99ba10ff142206085be7c20dda656",
+          "workspaceDigest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18"
+        },
+        "seq": 41,
+        "type": "backlog.run.image.built"
+      },
+      {
+        "actor": "DA",
+        "at": "2026-12-03T11:07:34Z",
+        "payload": {
+          "id": "backlog_retry_6febde9b512b40662fb13239276af460",
+          "stage": "build",
+          "state": "running",
+          "versionGuarded": true
+        },
+        "seq": 40,
+        "type": "backlog.run.stage.recorded"
+      },
+      {
+        "actor": "DA",
+        "at": "2026-12-03T11:07:34Z",
+        "payload": {
+          "changeStatus": "initial",
+          "confirmationSeq": 14,
+          "id": "backlog_retry_6febde9b512b40662fb13239276af460",
+          "number": "sha256:cfddf6b96f3c68913d7297b32299a4da8ff99ba10ff142206085be7c20dda656",
+          "snapshotHash": "sha256:215f821646d155c3e7cf8d2090e326ccf5052fdb4e48aafd2245acd8a09604df",
+          "snapshotSeq": 7,
+          "treeSha": "sha256:cfddf6b96f3c68913d7297b32299a4da8ff99ba10ff142206085be7c20dda656",
+          "versionGuarded": true,
+          "workspaceDigest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18"
+        },
+        "seq": 39,
+        "type": "backlog.run.committed"
+      },
+      {
+        "actor": "DA",
+        "at": "2026-12-03T11:07:34Z",
+        "payload": {
+          "id": "backlog_retry_6febde9b512b40662fb13239276af460",
+          "stage": "commit",
+          "state": "running",
+          "versionGuarded": true
+        },
+        "seq": 38,
+        "type": "backlog.run.stage.recorded"
+      },
+      {
+        "actor": "DA",
+        "at": "2026-12-03T11:07:34Z",
+        "payload": {
+          "confirmationSeq": 14,
+          "executedAt": "2026-12-03T11:07:34.533459838Z",
+          "failed": 0,
+          "generationId": "backlog_retry_check_i8g_7_384ea9cb0f94b797f399ccc7",
+          "id": "backlog_retry_6febde9b512b40662fb13239276af460",
+          "logDigest": "sha256:3d90b1076dd90c36de577b223ee343be9a006e9484473b74451ca60e14f684af",
+          "manual": 1,
+          "notRun": 0,
+          "passed": 2,
+          "testCodeDigest": "sha256:95b402d2b43845628b47b2f62d3e01adaea67b836af354dab41a6130cdce51c1",
+          "workspaceDigest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18"
+        },
+        "seq": 37,
+        "type": "backlog.run.tests.completed"
+      },
+      {
+        "actor": "DA",
+        "at": "2026-12-03T11:07:34Z",
+        "payload": {
+          "id": "backlog_retry_6febde9b512b40662fb13239276af460",
+          "stage": "tests",
+          "state": "running"
+        },
+        "seq": 36,
+        "type": "backlog.run.stage.recorded"
+      },
+      {
+        "actor": "DA",
+        "at": "2026-12-03T11:07:34Z",
+        "payload": {
+          "id": "backlog_retry_6febde9b512b40662fb13239276af460",
+          "workspaceDigest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18"
+        },
+        "seq": 35,
+        "type": "backlog.run.source.checked"
+      },
+      {
+        "actor": "DA",
+        "at": "2026-12-03T11:07:32Z",
+        "payload": {
+          "id": "backlog_retry_6febde9b512b40662fb13239276af460",
+          "stage": "check",
+          "state": "running"
+        },
+        "seq": 34,
+        "type": "backlog.run.stage.recorded"
+      },
+      {
+        "actor": "DA",
+        "at": "2026-12-03T11:07:32Z",
+        "payload": {
+          "id": "backlog_retry_6febde9b512b40662fb13239276af460",
+          "versionGuarded": true
+        },
+        "seq": 33,
+        "type": "backlog.run.started"
+      },
+      {
+        "actor": "DA",
+        "at": "2026-12-03T11:07:32Z",
+        "payload": {
+          "id": "backlog_retry_6febde9b512b40662fb13239276af460",
+          "parentRunId": "backlog_retry_776d9957dfd51a8a824a6da0867444f4",
+          "previousFinishedSeq": 25,
+          "stage": "check"
+        },
+        "seq": 32,
+        "type": "backlog.run.retry.requested"
+      }
+    ]
+  },
+  "toolchain": "go version go1.26.1 linux/arm64",
+  "unauthorizedDenied": {
+    "error": "权限不足"
+  },
+  "staleDenied": {
+    "error": "锁定的输入已变化，此处继续展示原执行"
+  },
+  "staleRun": "backlog_run_611758c9c7b68fe1086c6b03e3a677b1",
+  "staleValidity": {
+    "status": "changed",
+    "reason": "锁定的输入已变化，此处继续展示原执行",
+    "changedInputs": [
+      "prd"
+    ],
+    "rerun": [
+      "lock-inputs",
+      "generate-backlog",
+      "confirm-backlog",
+      "workspace",
+      "source-check",
+      "tests",
+      "commit",
+      "build",
+      "runtime",
+      "preview"
+    ]
+  }
+}

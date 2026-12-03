@@ -20,7 +20,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, useId, watch } from 'v
 import { api } from '../api.js';
 import { S } from '../store.js';
 import BacklogCommitEvidence from './BacklogCommitEvidence.vue';
-import BacklogRunTimeline from './BacklogRunTimeline.vue';
+import BacklogRunTimeline, { backlogRunStepNames } from './BacklogRunTimeline.vue';
 import BacklogTestReport from './BacklogTestReport.vue';
 
 const props = defineProps({
@@ -30,6 +30,7 @@ const props = defineProps({
   run: { type: Object, required: true },
   canBuild: { type: Boolean, required: true },
   reload: { type: Function, required: true },
+  selectRun: { type: Function, default: null },
   comparisonRevision: { type: Number, required: true },
   focusManual: { type: Boolean, default: false },
 });
@@ -114,6 +115,10 @@ const nodeNames = {
   workspace: '生成代码', 'source-check': '源码检查', tests: '自动测试', commit: '提交',
   build: '构建镜像', runtime: '启动与健康检查', preview: '预览',
 };
+function retryStepName(stage) {
+  return backlogRunStepNames[stage] || nodeNames[stage] || stage || '判不了';
+}
+
 const rerun = computed(() => (effectiveValidity.value?.rerun ?? []).map(node => nodeNames[node] || node).join(' → '));
 const changedInputs = computed(() => (effectiveValidity.value?.changedInputs ?? [])
   .map(kind => kind === 'proto' ? '原型' : kind.toUpperCase()).join('、'));
@@ -204,12 +209,32 @@ const contractText = ref('');
 const contractError = ref('');
 const contractGaps = ref([]);
 const runtimeRetryError = ref('');
+const stageRetryError = ref('');
 const manualDrafts = reactive(new Map());
 const saving = ref(false);
 const writeDisabled = computed(() => saving.value || !!S.degraded);
 const visibleGaps = computed(() => contractGaps.value.length ? contractGaps.value : (props.run.gaps ?? []));
 const canSubmitContract = computed(() => props.run.status === 'clarification' && !runReadOnly.value && props.canBuild);
 const canDispatch = computed(() => props.canBuild || S.acts.includes('runBacklog'));
+const failedStage = computed(() => {
+  const timeline = props.run.timeline;
+  const failures = timeline?.steps?.filter(step => step.state === 'failed') ?? [];
+  return (failures.find(step => step.id === timeline?.currentStep) ?? failures[0])?.id || props.run.result?.stage;
+});
+const stageRetryFailure = computed(() => props.run.status === 'failed' &&
+  failedStage.value !== 'runtime' && props.run.result?.stage !== 'runtime');
+const stageRetryPlan = computed(() => {
+  const plan = props.run.retryPlan;
+  if (stageRetryFailure.value && effectiveValidity.value?.status === 'current' && plan?.stage && plan.stage !== 'runtime') {
+    return plan;
+  }
+  return null;
+});
+const stageRetrySeq = computed(() => {
+  const run = props.run;
+  if (!canDispatch.value || !stageRetryPlan.value || run.retryRunId || run.retryBlockedReason) return 0;
+  return Number.isSafeInteger(run.retryAfterSeq) && run.retryAfterSeq > 0 ? run.retryAfterSeq : 0;
+});
 const canRetryDispatch = computed(() => props.run.status === 'queued' && !runReadOnly.value &&
   !props.run.runtimeRetryPending && !(props.run.runtimeRetryFromSeq > 0) && canDispatch.value);
 const runtimeRetryPending = computed(() => props.run.status === 'queued' && props.run.runtimeRetryPending === true);
@@ -269,11 +294,11 @@ const contractExample = JSON.stringify({
   stories: [{ storyId: 'US-001', actions: ['register'] }],
 }, null, 2);
 
-async function save(send) {
+async function save(send, afterSave = () => props.reload()) {
   saving.value = true;
   try {
-    await send();
-    if (mounted) await props.reload();
+    const result = await send();
+    if (mounted) await afterSave(result);
   } finally {
     saving.value = false;
   }
@@ -317,6 +342,43 @@ async function retryDispatch() {
     contractError.value = e.message;
     if (e.status === 409) await props.reload();
   }
+}
+
+function retryRunHref(runId) {
+  return '/?' + new URLSearchParams({
+    backlogProject: props.projectId, backlogUnit: props.unitId,
+    backlogGeneration: props.generationId, backlogRun: runId,
+  });
+}
+
+function selectRetryRun(runId) {
+  if (props.selectRun) return props.selectRun(runId);
+  window.location.assign(retryRunHref(runId));
+}
+
+function followRetryRun(event, runId) {
+  if (!props.selectRun || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  event.preventDefault();
+  return selectRetryRun(runId);
+}
+
+async function retryFromFailedStage() {
+  const previousFinishedSeq = stageRetrySeq.value;
+  if (!previousFinishedSeq || writeDisabled.value) return;
+  stageRetryError.value = '';
+  await save(async () => {
+    try {
+      const child = await api.retryBacklogRun(...target.value, previousFinishedSeq);
+      if (typeof child?.id !== 'string' || !child.id || child.id === props.run.id) {
+        throw new Error('暂未取得重试执行，请刷新运行记录后核对。');
+      }
+      return child.id;
+    } catch (e) {
+      // 响应丢失时子执行可能已预约，先回读原执行上的关联。
+      stageRetryError.value = e.message;
+      return '';
+    }
+  }, childId => childId ? selectRetryRun(childId) : props.reload());
 }
 
 async function retryRuntime() {
@@ -369,7 +431,7 @@ async function saveManual(testId) {
         打开交互预览（新标签页）
       </a>
     </header>
-    <section v-if="runReadOnly" class="run-preview-status" aria-label="结果有效性">
+    <section v-if="runReadOnly" :id="id + '-validity'" class="run-preview-status" aria-label="结果有效性" tabindex="-1">
       <p class="small t-warn" role="status">{{ effectiveValidity.reason }}</p>
       <p v-if="changedInputs" class="small">变更输入：{{ changedInputs }}</p>
       <p v-if="rerun" class="small">需重跑：{{ rerun }}</p>
@@ -478,6 +540,38 @@ async function saveManual(testId) {
         </li>
       </ol>
     </details>
+    <section v-if="stageRetryFailure || run.retryParentId || run.retryRunId"
+      class="run-checks" data-testid="backlog-stage-retry" aria-label="失败节点重试">
+      <h6>失败节点重试</h6>
+      <dl v-if="stageRetryFailure || run.retryStage" class="run-facts">
+        <template v-if="stageRetryFailure">
+          <dt>失败节点</dt><dd>{{ retryStepName(failedStage) }}</dd>
+        </template>
+        <template v-if="stageRetryPlan || run.retryStage">
+          <dt>重试起点</dt><dd>{{ retryStepName(stageRetryPlan?.stage || run.retryStage) }}</dd>
+        </template>
+        <template v-if="stageRetryPlan">
+          <dt>保留证据</dt><dd>{{ stageRetryPlan.retained?.map(retryStepName).join('、') || '无' }}</dd>
+        </template>
+      </dl>
+      <p v-if="stageRetryError" class="small t-err" role="alert">{{ stageRetryError }}</p>
+      <template v-if="stageRetryFailure && !run.retryRunId">
+        <p v-if="runReadOnly" class="small muted">
+          请查看<a :href="'#' + id + '-validity'">结果有效性</a>，并使用最新确认版本发起新执行。
+        </p>
+        <p v-else-if="run.retryBlockedReason" class="small muted">{{ run.retryBlockedReason }}</p>
+        <p v-else-if="stageRetryPlan" :id="id + '-stage-retry-hint'" class="small muted">请先处理失败原因，再从重试起点继续。</p>
+        <p v-else class="small muted">{{ run.retryAdvice || '判不了可安全重试的范围。请刷新运行记录后核对。' }}</p>
+      </template>
+      <div class="row wrap">
+        <button v-if="stageRetrySeq" class="btn small primary" type="button" :disabled="writeDisabled"
+          :aria-describedby="id + '-stage-retry-hint'" @click="retryFromFailedStage">从失败节点重试</button>
+        <a v-if="run.retryRunId" class="btn small" :href="retryRunHref(run.retryRunId)"
+          @click="followRetryRun($event, run.retryRunId)">查看重试执行</a>
+        <a v-if="run.retryParentId" class="btn small" :href="retryRunHref(run.retryParentId)"
+          @click="followRetryRun($event, run.retryParentId)">查看原执行</a>
+      </div>
+    </section>
     <section class="run-checks" aria-label="原型与运行态对比">
       <h6>原型与运行态对比</h6>
       <p class="small" role="status">

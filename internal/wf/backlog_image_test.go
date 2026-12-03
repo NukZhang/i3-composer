@@ -9,6 +9,35 @@ import (
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
+func TestGuardedBacklogWriteRefreshesSnapshotBeforeRetry(t *testing.T) {
+	for _, stale := range []bool{false, true} {
+		var checks, writes int
+		value, err := retryBacklogGuardedWrite(func() (store.AppendCondition, error) {
+			checks++
+			if stale && checks == 2 {
+				return store.AppendCondition{}, ErrBacklogRunStale
+			}
+			return store.AppendCondition{AfterSeq: checks}, nil
+		}, func(condition store.AppendCondition) (string, error) {
+			writes++
+			if condition.AfterSeq != checks {
+				t.Fatalf("写入使用了失效的账本游标：%+v", condition)
+			}
+			if writes == 1 {
+				return "", store.ErrSnapshotChanged
+			}
+			return "已接受制品", nil
+		})
+		if stale {
+			if checks != 2 || writes != 1 || value != "" || !errors.Is(err, ErrBacklogRunStale) {
+				t.Fatalf("输入已换版时必须停止写入：%d %d %q %v", checks, writes, value, err)
+			}
+		} else if checks != 2 || writes != 2 || value != "已接受制品" || err != nil {
+			t.Fatalf("其他项目推进账本后应复核并写入同一制品：%d %d %q %v", checks, writes, value, err)
+		}
+	}
+}
+
 func TestCommittedBacklogRuntimeRequiresPinnedImageAndHealth(t *testing.T) {
 	run := store.BacklogRun{BacklogRunRequest: store.BacklogRunRequest{ID: "original", Environment: "test"}}
 	artifact := store.BacklogBuildArtifact{ImageDigest: "locked-image"}

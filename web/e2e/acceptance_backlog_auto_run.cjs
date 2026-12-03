@@ -1455,8 +1455,7 @@ async function isolatedEnvironments(fixture) {
   pass('同一 PBC 的开发和测试环境复用同一提交的镜像，独立容器的真实预览同时健康');
 }
 
-async function runtimeNetworkControl(action) {
-  const exchange = process.env.I3_RUNTIME_FAIL_DIR;
+async function faultControl(exchange, action) {
   const command = join(exchange, 'command.json');
   const response = join(exchange, 'response.json');
   const temporary = command + '.tmp';
@@ -1473,7 +1472,7 @@ async function runtimeNetworkControl(action) {
     }
     await delay(100);
   } while (Date.now() < deadline);
-  assert.fail('隔离验收控制端未确认网络操作 ' + action);
+  assert.fail('隔离验收控制端未确认操作 ' + action);
 }
 
 async function runtimeRetryRun(fixture) {
@@ -1493,7 +1492,7 @@ async function runtimeRetryRun(fixture) {
 
   let failed, exhausted, released;
   try {
-    exhausted = await runtimeNetworkControl('exhaust');
+    exhausted = await faultControl(process.env.I3_RUNTIME_FAIL_DIR, 'exhaust');
     await request('POST', runPath + '/contract', contract, 202);
     const deadline = Date.now() + readyTimeout;
     do {
@@ -1504,7 +1503,7 @@ async function runtimeRetryRun(fixture) {
     } while (Date.now() < deadline);
     assert.equal(failed.status, 'failed', JSON.stringify(failed));
   } finally {
-    released = await runtimeNetworkControl('release');
+    released = await faultControl(process.env.I3_RUNTIME_FAIL_DIR, 'release');
   }
 
   assert.equal(failed.id, initial.id);
@@ -1607,7 +1606,243 @@ async function runtimeRetryRun(fixture) {
   pass('释放地址后从界面重试原运行，复用镜像并取得 HTTP 200，重复请求不新增尝试');
 }
 
+async function waitCheckFailure(request, path) {
+  const deadline = Date.now() + readyTimeout;
+  let failed;
+  do {
+    failed = await request('GET', path);
+    if (failed.status === 'failed') break;
+    assert.ok(['queued', 'running'].includes(failed.status), JSON.stringify(failed));
+    await delay(300);
+  } while (Date.now() < deadline);
+  assert.equal(failed.status, 'failed', JSON.stringify(failed));
+  assert.equal(failed.result.stage, 'check');
+  assert.equal(failed.result.previewReady, false);
+  assert.equal(failed.testReport, undefined);
+  assert.equal(failed.commitEvidence, undefined);
+  assert.equal(failed.buildEvidence, undefined);
+  assert.match(failed.workspace.digest, /^sha256:[0-9a-f]{64}$/);
+  assert.equal(failed.sourceCheck.workspaceDigest, failed.workspace.digest);
+  assert.equal(failed.sourceCheck.steps.length, 1);
+  assert.equal(failed.sourceCheck.steps[0].command, 'list');
+  assert.match(failed.sourceCheck.steps[0].error, /go list.*失败/i);
+  assert.equal(failed.timeline.currentStep, 'check');
+  assert.equal(failed.timeline.steps.find(step => step.id === 'check').error.code, 'SOURCE_CHECK_FAILED');
+  assert.equal((await request('GET', path + '/preview/status')).status, 'blocked');
+  await request('GET', path + '/preview', undefined, 409);
+  await request('GET', path + '/test-log', undefined, 404);
+  return failed;
+}
+
+function oneRunFact(ledger, id, type) {
+  const matches = runFacts(ledger, id).filter(fact => fact.type === type);
+  assert.equal(matches.length, 1, id + '：' + type);
+  return matches[0];
+}
+
+function checkRetryPlan(run, ledger) {
+  const finished = oneRunFact(ledger, run.id, 'backlog.run.finished');
+  const laterTypes = ['backlog.run.tests.completed', 'backlog.run.committed', 'backlog.run.image.built'];
+  assert.deepEqual(runFacts(ledger, run.id).filter(fact => laterTypes.includes(fact.type)), [],
+    '源码检查失败不得留下测试、提交或构建事实');
+  assert.equal(run.retryAfterSeq, finished.seq);
+  assert.equal(run.retryPlan?.stage, 'check');
+  assert.deepEqual(run.retryPlan.retained, ['generate']);
+  return { previousFinishedSeq: finished.seq };
+}
+
+function assertCheckRetryChild(child, parent, payload, ledger) {
+  assert.notEqual(child.id, parent.id);
+  assert.equal(child.retryParentId, parent.id);
+  assert.equal(child.retryStage, 'check');
+  assert.deepEqual(child.workspace, parent.workspace);
+  const requested = oneRunFact(ledger, child.id, 'backlog.run.retry.requested');
+  assertTaskFields(requested.payload, {
+    id: child.id, parentRunId: parent.id, previousFinishedSeq: payload.previousFinishedSeq, stage: 'check',
+  }, '子执行重试证据');
+  const started = oneRunFact(ledger, child.id, 'backlog.run.started');
+  const check = oneRunFact(ledger, child.id, 'backlog.run.source.checked');
+  const finished = oneRunFact(ledger, child.id, 'backlog.run.finished');
+  assert.ok(payload.previousFinishedSeq < requested.seq && requested.seq < started.seq &&
+    started.seq < check.seq && check.seq < finished.seq, '子执行须独立启动、检查并终结');
+  assert.equal(check.payload.workspaceDigest, parent.workspace.digest);
+  assert.equal(runFacts(ledger, child.id).filter(fact => fact.type === 'backlog.run.workspace.generated').length, 0,
+    '重用工作区不新增生成事实');
+  return check;
+}
+
+async function checkRetryRun(fixture) {
+  const { page, panel, request, role, open, openGeneration, facts } = fixture;
+  await uploadMarkdown(fixture, 'ad', 'check-retry.md', ['# 领料设计', '', '~~~backlog-run-contract',
+    contractJSON, '~~~'].join('\n'));
+  const confirmed = await confirmGeneration(fixture);
+  const { runsPath, confirmationSeq, generationId } = confirmed;
+  const pathFor = id => runsPath + '/' + encodeURIComponent(id);
+  const start = async environment => {
+    const run = await request('POST', runsPath, {
+      confirmationSeq, environment, excludedStoryIds: [], requestId: randomUUID(),
+    }, 202);
+    assert.ok(['queued', 'running'].includes(run.status), JSON.stringify(run));
+    return pathFor(run.id);
+  };
+  const ledgers = () => Promise.all([facts(), facts('units')]);
+  const refresh = () => panel.getByRole('button', { name: '刷新运行记录', exact: true }).click();
+  const history = panel.getByRole('region', { name: '自动跑通记录', exact: true });
+  const selectRun = id => history.getByRole('button').filter({ has: page.getByText(id, { exact: true }) }).click();
+  const exchange = process.env.I3_RETRY_FAULT_DIR;
+  let disabled, restored, original, originalPayload, originalFacts, denied, failedAgain, unchanged, staleCandidate, stalePayload;
+  try {
+    disabled = await faultControl(exchange, 'disable-go');
+    original = await waitCheckFailure(request, await start('test'));
+    assertPinnedRun(original, confirmed, 'test');
+    const originalLedger = await facts();
+    originalPayload = checkRetryPlan(original, originalLedger);
+    oneRunFact(originalLedger, original.id, 'backlog.run.workspace.generated');
+    originalFacts = runFacts(originalLedger, original.id);
+    const retryPath = pathFor(original.id) + '/retry';
+    await role('SA');
+    const beforeDenied = await ledgers();
+    denied = await request('POST', retryPath, originalPayload, 403);
+    assert.deepEqual(await ledgers(), beforeDenied, '无权重试不得改动单元或登记账本');
+    await role('DA');
+    const retryResponse = await page.request.post(new URL(retryPath, page.url()).href, { data: originalPayload });
+    const retried = await readJSON(retryResponse, [202, 409]);
+    if (retryResponse.status() === 202) {
+      assert.ok(retried.id, JSON.stringify(retried));
+      failedAgain = await waitCheckFailure(request, pathFor(retried.id));
+      assertPinnedRun(failedAgain, confirmed, 'test');
+      assertCheckRetryChild(failedAgain, original, originalPayload, await facts());
+      assert.equal((await request('GET', pathFor(original.id))).retryRunId, failedAgain.id);
+    } else {
+      // 若写入口判定依赖仍不可用，原执行须保持失败且没有子执行预约。
+      assert.ok(retried.error, JSON.stringify(retried));
+      unchanged = retried;
+      assert.equal((await request('GET', runsPath)).runs.length, 1);
+      assert.deepEqual(await ledgers(), beforeDenied, '拒绝继续时不得写入子执行或登记凭据');
+    }
+    await role('PA');
+    staleCandidate = await waitCheckFailure(request, await start('dev'));
+    stalePayload = checkRetryPlan(staleCandidate, await facts());
+  } finally {
+    restored = await faultControl(exchange, 'restore-go');
+  }
+  pass('Go 不可用时源码检查真实失败，测试和预览保持关闭，无权重试不落事实');
+
+  const parent = failedAgain ?? original;
+  const payload = checkRetryPlan(parent, await facts());
+  const parentFacts = runFacts(await facts(), parent.id);
+  await role('DA');
+  await open();
+  await openGeneration(generationId);
+  await refresh();
+  await selectRun(parent.id);
+  const parentDetail = runDetail(panel, parent.id);
+  const retryPlan = parentDetail.getByTestId('backlog-stage-retry');
+  const retryButton = retryPlan.getByRole('button', { name: '从失败节点重试', exact: true });
+  await parentDetail.getByTestId('backlog-run-timeline').locator('[data-step="check"][data-state="failed"]').waitFor();
+  await retryPlan.getByText('生成工作区', { exact: true }).waitFor();
+  await capture(fixture, retryButton, '25-source-check-retry.png');
+  const response = await postFromUI(page, pathFor(parent.id) + '/retry', retryButton);
+  assert.deepEqual(response.request().postDataJSON(), payload);
+  const accepted = await readJSON(response, 202);
+  assert.ok(accepted.id);
+  const recoveredPath = pathFor(accepted.id);
+  const recovered = await waitReady(request, recoveredPath);
+  assertPinnedRun(recovered, confirmed, 'test');
+  assert.deepEqual(recovered.sourceCheck, {
+    workspaceDigest: original.workspace.digest,
+    steps: ['list', 'vet', 'build'].map(command => ({ command })),
+  });
+  assert.equal(recovered.testReport.workspaceDigest, original.workspace.digest);
+  assert.deepEqual(recovered.testReport.cases.filter(row => row.testId).map(row => [row.testId, row.status]),
+    [['AC-001', 'passed']]);
+  assert.equal(recovered.result.runtimeHealthStatus, 200);
+  assert.equal(recovered.result.previewReady, true);
+  assert.match(recovered.result.containerId, /^[0-9a-f]{64}$/);
+  assert.equal(recovered.buildEvidence.commitNumber, recovered.commitEvidence.number);
+  assert.equal(recovered.buildEvidence.testLogDigest, recovered.testReport.logDigest);
+  assert.match(recovered.result.imageDigest, /^sha256:[0-9a-f]{64}$/);
+  assert.equal(recovered.result.imageDigest, recovered.buildEvidence.artifact.imageDigest);
+  assert.equal((await request('GET', recoveredPath + '/preview/status')).status, 'ready');
+  const preview = await page.request.get(new URL(recoveredPath + '/preview', page.url()).href);
+  assert.equal(preview.status(), 200);
+  const archive = await page.request.get(new URL(recoveredPath + '/workspace', page.url()).href);
+  assert.equal(archive.status(), 200);
+  assert.equal('sha256:' + createHash('sha256').update(await archive.body()).digest('hex'), original.workspace.digest);
+
+  const beforeDuplicate = await ledgers();
+  const check = assertCheckRetryChild(recovered, parent, payload, beforeDuplicate[0]);
+  const tests = oneRunFact(beforeDuplicate[0], recovered.id, 'backlog.run.tests.completed');
+  const commit = oneRunFact(beforeDuplicate[0], recovered.id, 'backlog.run.committed');
+  const build = oneRunFact(beforeDuplicate[0], recovered.id, 'backlog.run.image.built');
+  const terminal = oneRunFact(beforeDuplicate[0], recovered.id, 'backlog.run.finished');
+  assert.ok(check.seq < tests.seq && tests.seq < commit.seq && commit.seq < build.seq && build.seq < terminal.seq);
+  assert.equal(tests.payload.logDigest, recovered.testReport.logDigest);
+  assert.equal(terminal.payload.imageDigest, recovered.result.imageDigest);
+  const duplicate = await request('POST', pathFor(parent.id) + '/retry', payload, 202);
+  assert.equal(duplicate.id, recovered.id);
+  assert.deepEqual(await ledgers(), beforeDuplicate, '重复重试不得写入第二次子执行或登记凭据');
+  const historyRuns = (await request('GET', runsPath)).runs;
+  assert.deepEqual(historyRuns.map(run => run.id).sort(),
+    [original.id, staleCandidate.id, recovered.id, ...(failedAgain ? [failedAgain.id] : [])].sort());
+  const historyDetails = await Promise.all([...new Map([original, parent].map(run => [run.id, run])).values()]
+    .map(async old => {
+      const detail = await request('GET', pathFor(old.id));
+      assert.equal(detail.status, 'failed');
+      assert.deepEqual(detail.result, old.result);
+      assert.deepEqual(detail.sourceCheck, old.sourceCheck);
+      assert.deepEqual(detail.workspace, old.workspace);
+      assert.deepEqual(detail.timeline, old.timeline);
+      assert.equal(detail.retryRunId, old.id === parent.id ? recovered.id : failedAgain.id);
+      return detail;
+    }));
+  assert.deepEqual(runFacts(beforeDuplicate[0], original.id), originalFacts);
+  assert.deepEqual(runFacts(beforeDuplicate[0], parent.id), parentFacts);
+  const recoveredDetail = runDetail(panel, recovered.id);
+  const timeline = recoveredDetail.getByTestId('backlog-run-timeline');
+  const runtime = timeline.locator('[data-step="runtime"][data-state="passed"]');
+  await runtime.getByRole('link', { name: /查看预览证据/ }).waitFor();
+  for (const stage of ['check', 'tests', 'commit', 'build']) {
+    await timeline.locator('[data-step="' + stage + '"][data-state="passed"]').waitFor();
+  }
+  await fixture.screenshot(timeline, '26-source-check-recovered.png');
+  await recoveredDetail.getByRole('link', { name: '查看原执行', exact: true }).click();
+  await parentDetail.getByTestId('backlog-run-timeline').locator('[data-step="check"][data-state="failed"]').waitFor();
+  if (parent.id !== original.id) await selectRun(original.id);
+  await runDetail(panel, original.id).getByTestId('backlog-run-timeline')
+    .locator('[data-step="check"][data-state="failed"]').waitFor();
+  pass('恢复 Go 后从界面重试最新失败，子执行复用工作区并重新检查、测试和构建，原失败仍可读');
+
+  // 另一个失败尚未重试，确保 409 来自输入已变化，而非请求已被消费。
+  await role('PA');
+  const replacement = await uploadMarkdown(fixture, 'prd', 'stale-check-retry.md',
+    prd.replace('## US-001 登记领料', '## US-001 登记领料并核对库存'));
+  await role('DA');
+  const stalePath = pathFor(staleCandidate.id);
+  const stale = await request('GET', stalePath);
+  assertStaleValidity(stale.validity, ['prd']);
+  assert.deepEqual(stale.result, staleCandidate.result);
+  const beforeStaleRetry = await ledgers();
+  const rejected = await request('POST', stalePath + '/retry', stalePayload, 409);
+  assert.ok(rejected.error, JSON.stringify(rejected));
+  assert.deepEqual(await ledgers(), beforeStaleRetry, '过期输入不得写入重试或登记凭据');
+  saveFacts(request, 'source-check-retry', {
+    disabled, restored, original, denied, failedAgain, unchanged, recovered, duplicate, historyDetails,
+    staleCandidate, replacement, stale, rejected, ledger: beforeStaleRetry[0],
+  });
+  pass('输入换版后仍可读原检查失败，使用旧输入重试返回 409 且不落事实');
+}
+
 async function main() {
+  if (process.env.I3_RETRY_FAULT_DIR) {
+    assert.ok(process.env.BASE, '工具链故障验收必须设置隔离 Compose 的 BASE');
+    const targetPath = join(process.env.I3_RETRY_FAULT_DIR, 'target.json');
+    const deadline = Date.now() + 10_000;
+    while (!existsSync(targetPath) && Date.now() < deadline) await delay(100);
+    assert.ok(existsSync(targetPath), '隔离控制端未确认专用工作台地址');
+    const { base } = JSON.parse(readFileSync(targetPath, 'utf8'));
+    assert.equal(new URL(process.env.BASE).origin, new URL(base).origin, '浏览器与故障控制端须指向同一隔离工作台');
+  }
   for (const [name, run] of [
     ['auto-run-test', testRun], ['auto-run-dev', devRun], ['auto-run-fail', failingRun],
     ['auto-stale-contract', staleClarificationRun], ['auto-stale-active', staleActiveRun],
@@ -1637,7 +1872,16 @@ async function main() {
       process.exitCode = 1;
     }
   }
+  if (process.env.I3_RETRY_FAULT_DIR) {
+    try {
+      await withBacklog({ name: 'retry-check', prd, at, prototype: matchingPrototype }, checkRetryRun);
+    } catch (error) {
+      console.error('FAIL retry-check', error);
+      process.exitCode = 1;
+    }
+  }
 }
 
-const expected = 32 + (process.env.I3_PREVIEW_STOP_DIR ? 1 : 0) + (process.env.I3_RUNTIME_FAIL_DIR ? 2 : 0);
+const expected = 32 + (process.env.I3_PREVIEW_STOP_DIR ? 1 : 0) +
+  (process.env.I3_RUNTIME_FAIL_DIR ? 2 : 0) + (process.env.I3_RETRY_FAULT_DIR ? 3 : 0);
 main().finally(() => console.log('SUMMARY ' + passed + '/' + expected + ' passed'));

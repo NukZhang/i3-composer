@@ -273,7 +273,7 @@ onUnmounted(() => {
       <p v-if="selectedId && !detail && !historyError" class="small muted" role="status">正在读取运行详情…</p>
       <BacklogRunDetail v-if="displayedDetail" :key="displayedDetail.id" :run="displayedDetail" :project-id="projectId"
         :unit-id="unitId" :generation-id="generationId" :can-build="canBuild" :reload="reload"
-        :comparison-revision="comparisonRevision" />
+        :select-run="reload" :comparison-revision="comparisonRevision" />
     </section>
   </div>
 </template>
