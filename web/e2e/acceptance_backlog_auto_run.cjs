@@ -1,6 +1,6 @@
 // #162 / #148：在隔离账本上核对执行、锁定输入回读和容器人工预览。
 const assert = require('node:assert/strict');
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { mkdirSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -166,6 +166,37 @@ async function verifyReady(fixture, confirmed, runPath, runId, environment) {
   await detail.getByText('ready', { exact: true }).waitFor();
   await detail.getByText(ready.result.imageDigest, { exact: true }).waitFor();
   await detail.getByText(ready.result.containerId, { exact: true }).waitFor();
+  const workspace = detail.getByRole('region', { name: '代码工作区' });
+  await workspace.getByText(ready.workspace.digest, { exact: true }).waitFor();
+  await workspace.getByText(ready.workspace.generator, { exact: true }).waitFor();
+  for (const kind of ['ad', 'at', 'proto']) {
+    const input = ready.inputs.find(input => input.kind === kind);
+    assert.ok(input?.version && input.sourceSeq, '缺少锁定输入 ' + kind);
+    await workspace.getByText(input.version + ' · 账本 #' + input.sourceSeq, { exact: true })
+      .filter({ visible: true }).first().waitFor();
+  }
+  const workspaceLink = workspace.getByRole('link', { name: '下载代码工作区' });
+  const workspaceURL = new URL(await workspaceLink.getAttribute('href'), fixture.page.url());
+  assert.equal(workspaceURL.pathname, runPath + '/workspace');
+  const workspaceResponse = await fixture.page.request.get(workspaceURL.href);
+  assert.equal(workspaceResponse.status(), 200);
+  const otherGeneration = workspaceURL.href.replace('/' + ready.generationId + '/', '/unknown-generation/');
+  assert.notEqual(otherGeneration, workspaceURL.href);
+  assert.equal((await fixture.page.request.get(otherGeneration)).status(), 404);
+  assert.match(workspaceResponse.headers()['content-disposition'], /^attachment/);
+  const archive = await workspaceResponse.body();
+  assert.equal('sha256:' + createHash('sha256').update(archive).digest('hex'), ready.workspace.digest);
+  for (const name of ['cmd/service/main.go', 'internal/httpapi/scenarios_test.go', 'api/openapi.yaml', 'Dockerfile']) {
+    assert.ok(archive.includes(name), '工作区缺少 ' + name);
+  }
+  if (environment === 'test') {
+    if (process.env.SHOTS) {
+      mkdirSync(process.env.SHOTS, { recursive: true });
+      writeFileSync(join(process.env.SHOTS, 'code-workspace.zip'), archive);
+    }
+    await capture(fixture, workspaceLink, '03a-code-workspace.png');
+    pass('下载生成工作区，核对 ZIP 版本、模板文件、生成器及确认输入');
+  }
   const autoCheck = detail.locator('.run-check').filter({ has: fixture.page.getByText('AC-001', { exact: true }) });
   await autoCheck.getByText('自动测试通过', { exact: true }).waitFor();
   const manualCheck = detail.locator('.run-check').filter({ has: fixture.page.getByText('AC-002', { exact: true }) });
@@ -185,6 +216,10 @@ function assertFinishedFact(ledger, ready) {
   assert.equal(finished.length, 1);
   const { previewTarget, ...result } = finished[0].payload;
   assert.deepEqual(result, ready.result);
+  const workspace = runFacts(ledger, ready.id).filter(({ type }) => type === 'backlog.run.workspace.generated');
+  assert.equal(workspace.length, 1);
+  assert.deepEqual(workspace[0].payload, { id: ready.id, ...ready.workspace });
+  assert.ok(workspace[0].seq < finished[0].seq, '工作区在执行结束前已写入账本');
   assert.match(previewTarget, /^http:\/\//);
 }
 
@@ -343,7 +378,7 @@ async function testRun(fixture) {
   const events = runFacts(ledger, initial.id);
   assert.deepEqual(events.map(({ type, actor }) => [type, actor]), [
     ['backlog.run.requested', 'PA'], ['backlog.run.contract.confirmed', 'DA'],
-    ['backlog.run.started', 'DA'], ['backlog.run.finished', 'DA'],
+    ['backlog.run.started', 'DA'], ['backlog.run.workspace.generated', 'DA'], ['backlog.run.finished', 'DA'],
     ['backlog.run.manual.recorded', 'DA'], ['backlog.run.manual.recorded', 'DA'],
   ]);
   assert.deepEqual(events.slice(-2).map(({ payload }) => payload),
@@ -402,7 +437,7 @@ async function devRun(fixture) {
 
   const ledger = await facts();
   assert.deepEqual(runFacts(ledger, initial.id).map(({ type }) => type),
-    ['backlog.run.requested', 'backlog.run.started', 'backlog.run.finished']);
+    ['backlog.run.requested', 'backlog.run.started', 'backlog.run.workspace.generated', 'backlog.run.finished']);
   const runStart = runFacts(ledger, initial.id).find(({ type }) => type === 'backlog.run.started');
   const runFinish = runFacts(ledger, initial.id).find(({ type }) => type === 'backlog.run.finished');
   const inputChange = ledger.find(({ type, payload }) => type === 'artifact.drafted' && payload.t === 'prd' && payload.v === replacement.version);
@@ -423,4 +458,4 @@ async function main() {
   }
 }
 
-main().finally(() => console.log('SUMMARY ' + passed + '/5 passed'));
+main().finally(() => console.log('SUMMARY ' + passed + '/6 passed'));

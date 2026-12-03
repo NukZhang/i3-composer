@@ -1,0 +1,13 @@
+FROM golang:1.26-alpine AS build
+WORKDIR /src
+COPY . .
+RUN mkdir /data
+RUN CGO_ENABLED=0 GOPROXY=off GOTOOLCHAIN=local go build -mod=readonly -trimpath -o /service ./cmd/service
+
+FROM scratch
+COPY --from=build /service /service
+COPY --from=build --chown=65532:65532 /data /data
+ENV ADDR=0.0.0.0:8080 I3_SPEC_DATA_DIR=/data
+EXPOSE 8080
+USER 65532:65532
+ENTRYPOINT ["/service"]

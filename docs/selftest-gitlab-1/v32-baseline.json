@@ -1,0 +1,46 @@
+{
+  "feature": {
+    "unit": "v32xi1c",
+    "id": "US-04",
+    "run": "waiting",
+    "step": 5,
+    "test": {
+      "scope": "scaffold",
+      "pass": 1,
+      "total": 1
+    },
+    "facts": [
+      {
+        "seq": 33,
+        "type": "item.waiting"
+      },
+      {
+        "seq": 34,
+        "type": "item.verified"
+      }
+    ]
+  },
+  "main": {
+    "unit": "v32xi1main",
+    "id": "US-04",
+    "run": "waiting",
+    "step": 5,
+    "test": {
+      "scope": "scaffold",
+      "pass": 1,
+      "total": 1
+    },
+    "facts": [
+      {
+        "seq": 33,
+        "type": "item.waiting"
+      },
+      {
+        "seq": 34,
+        "type": "item.verified"
+      }
+    ]
+  },
+  "baseCommit": "ebab6d76fc3521eed6ae11de453ef59b3151a1ab",
+  "verifiedSourceFingerprint": "74c9a0b4afbe0dd22a983423133d333a25a00250ed978cfc2dd1083e3f5590db"
+}

@@ -13,6 +13,7 @@ const (
 	FactBacklogRunGuard     = "backlog.run.guard"
 	FactBacklogRunContract  = "backlog.run.contract.confirmed"
 	FactBacklogRunStarted   = "backlog.run.started"
+	FactBacklogRunWorkspace = "backlog.run.workspace.generated"
 	FactBacklogRunFinished  = "backlog.run.finished"
 	FactBacklogRunManual    = "backlog.run.manual.recorded"
 )
@@ -61,12 +62,23 @@ type BacklogRunManual struct {
 	At       string `json:"at,omitempty"`
 }
 
+type BacklogRunWorkspace struct {
+	Digest    string `json:"digest"`
+	Generator string `json:"generator"`
+}
+
+type BacklogRunWorkspaceRecord struct {
+	ID string `json:"id"`
+	BacklogRunWorkspace
+}
+
 type BacklogRun struct {
 	BacklogRunRequest
 	Status        string                         `json:"status"`
 	By            string                         `json:"by"`
 	At            string                         `json:"at"`
 	Gaps          []domain.BacklogRunContractGap `json:"gaps,omitempty"`
+	Workspace     *BacklogRunWorkspace           `json:"workspace,omitempty"`
 	Result        *BacklogRunExecution           `json:"result,omitempty"`
 	Manual        map[string]BacklogRunManual    `json:"manual"`
 	Contract      *domain.BacklogRunContract     `json:"-"`
@@ -117,7 +129,7 @@ func ProjectBacklogRuns(project, unit, registryLog string, registryFacts, facts 
 			continue
 		}
 		switch fact.Type {
-		case FactBacklogRunContract, FactBacklogRunStarted, FactBacklogRunFinished, FactBacklogRunManual:
+		case FactBacklogRunContract, FactBacklogRunStarted, FactBacklogRunWorkspace, FactBacklogRunFinished, FactBacklogRunManual:
 		default:
 			continue
 		}
@@ -153,6 +165,17 @@ func (run *BacklogRun) apply(fact Fact) error {
 	case FactBacklogRunStarted:
 		if run.Status == "queued" {
 			run.Status = "running"
+		}
+	case FactBacklogRunWorkspace:
+		if run.Status != "running" || run.Workspace != nil {
+			return nil
+		}
+		var event BacklogRunWorkspaceRecord
+		if err := json.Unmarshal(fact.Payload, &event); err != nil {
+			return err
+		}
+		if event.Digest != "" && event.Generator != "" {
+			run.Workspace = &event.BacklogRunWorkspace
 		}
 	case FactBacklogRunFinished:
 		if run.Status != "running" && run.Status != "queued" {

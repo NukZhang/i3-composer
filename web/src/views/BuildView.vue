@@ -7,7 +7,7 @@ import MaterialRuntime from '../components/MaterialRuntime.vue';
 import { S, unitKind, currentAgent, currentUnit, toast, refresh, pushRuntime } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
-import { latest, kindCls, kindText, ART, WORKER_NAME, pbcTestSource } from '../derive.js';
+import { latest, kindCls, kindText, ART, WORKER_NAME, pbcTestSource, isWaitingForTag } from '../derive.js';
 import { md2html } from '../md.js';
 import { MAX_SOURCE_DRAFT_BYTES, readSourceFolder, validSourcePath } from '../sourceFiles.js';
 
@@ -68,6 +68,7 @@ const taskBadges = {
 function backlogBadge(item) {
   // 历史 Task 的 verified 只是任务完成状态，打 tag 属于交付 Story。
   if (item.kind !== 'Story' && item.run === 'verified') return taskBadges.done;
+  if (isWaitingForTag(item)) return { text: '待打 tag', tone: 't-warn' };
   return workflowBadges[item.run] || taskBadges[item.st] || taskBadges.todo;
 }
 

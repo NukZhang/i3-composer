@@ -207,6 +207,9 @@ func run() error {
 		Log:                   log,
 		GenSpecCode:           specgen.Files,
 		GenBacklogCode:        specgen.BacklogFiles,
+		BacklogCodeVersion:    specgen.BacklogGeneratorVersion,
+		SaveBacklogWorkspace:  exec.SaveBacklogWorkspace,
+		LoadBacklogWorkspace:  exec.LoadBacklogWorkspace,
 		BacklogSources:        srv.BacklogGenerationSources,
 		CheckAndCommitBacklog: exec.CheckAndCommitBacklogSource,
 		StartBacklogImage: func(ctx context.Context, id, env, digest string) (wf.BacklogRunImage, error) {

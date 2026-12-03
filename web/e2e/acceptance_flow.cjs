@@ -236,16 +236,17 @@ async function healthPre(BASE) {
   }), 15000, 800);
   check('2c 页面黄条列出 waived 的两项', !!waiveText && /范围边界/.test(waiveText) && /上下文齐备/.test(waiveText), waiveText && waiveText.slice(0, 120));
 
-  const bareVerified = await waitFor(async () => {
+  const bareAtGate = await waitFor(async () => {
     const { body } = await api(page, `/api/state?pbc=${unit}`);
-    return body.items[bareID]?.run === 'verified' ? body : null;
+    const item = body.items[bareID];
+    return item?.run === 'waiting' && item.step === 5 ? body : null;
   }, 90000, 1000);
-  check('2c 未保存人工 AT 的提交也能完成机器五步', !!bareVerified, bareVerified?.commits[0]?.no);
+  check('2c 未保存人工 AT 的提交也能完成机器五步', !!bareAtGate, bareAtGate?.commits[0]?.no);
   await page.click('.rolebtn:has-text("SA")');
   await page.waitForTimeout(600);
   const noChecks = await api(page, `/api/units/${unit}/tag`, { method: 'POST' });
   check('2c 零条人工验收被打 tag 门禁拒绝',
-    !(bareVerified?.checks || []).length && noChecks.code === 400 && /没有验收清单/.test(noChecks.body.error),
+    !!bareAtGate && !(bareAtGate.checks || []).length && noChecks.code === 400 && /没有验收清单/.test(noChecks.body.error),
     noChecks.body);
 
   await page.click('.rolebtn:has-text("BA")');
@@ -261,6 +262,11 @@ async function healthPre(BASE) {
   await page.waitForTimeout(600);
   const roleNow = (await api(page, `/api/overview?pbc=${unit}`)).body.role;
   check('3 角色切换写入服务端会话', roleNow === 'DA', roleNow);
+  await projectRow.click();
+  const deliveryRow = page.locator('.stage').getByRole('row')
+    .filter({ has: page.getByRole('cell', { name: id, exact: true }) })
+    .filter({ has: page.getByRole('cell', { name: unit, exact: true }) });
+  await deliveryRow.getByRole('cell', { name: id, exact: true }).click();
 
   const run = await api(page, `/api/items/${id}/run?pbc=${unit}`, { method: 'POST' });
   check('3 DA 发起返回 202（实例号绑定工作项）', run.code === 202 && String(run.body.instance || '').endsWith(id), run);
@@ -270,16 +276,12 @@ async function healthPre(BASE) {
   check('3 运行中重复发起被 400 拒绝（Dapr 实例锁）', rerun.code === 400 && /已在执行中/.test((rerun.body || {}).error), rerun);
 
   // 不手动刷新：靠 SSE 通知 + 重拉，页面应自动推进
-  const uiVerified = await waitFor(
-    () => page.evaluate(async ([u, i]) => {
-      const st = await fetch('/api/state?pbc=' + u).then((r) => r.json());
-      return st.items[i] && st.items[i].run === 'verified' ? st.items[i] : null;
-    }, [unit, id]),
-    90000, 1000,
-  );
-  check('3 页面自动推进到 run=verified（SSE 驱动，无需手动刷新）', !!uiVerified, uiVerified && { run: uiVerified.run, step: uiVerified.step });
-  check('3 第六步是人工闸且未执行', uiVerified && uiVerified.step === 5 && uiVerified.steps[5].st === 'todo' && uiVerified.steps[5].human === true, uiVerified && uiVerified.steps[5]);
-  check('3 前五步全部完成', uiVerified && [0, 1, 2, 3, 4].every((i) => uiVerified.steps[i].st === 'done'), uiVerified && uiVerified.steps.map((s) => s.st));
+  const gateBadge = page.locator('.stage .cr-state').filter({ hasText: /^待打 tag$/ });
+  const badgeVisible = await gateBadge.waitFor({ timeout: 90000 }).then(() => true, () => false);
+  const atGate = (await api(page, `/api/state?pbc=${unit}`)).body.items[id];
+  check('3 页面自动显示「待打 tag」（无需手动刷新）', badgeVisible && atGate?.run === 'waiting', atGate && { run: atGate.run, step: atGate.step });
+  check('3 第六步是人工闸且未执行', atGate?.step === 5 && atGate.steps[5].st === 'todo' && atGate.steps[5].human === true, atGate?.steps[5]);
+  check('3 前五步全部完成', atGate?.steps.slice(0, 5).every((step) => step.st === 'done'), atGate?.steps.map((s) => s.st));
 
 
   // ---- 4. DA 打 tag 被 403：界面不能假装成功 ----

@@ -28,7 +28,9 @@ const props = defineProps({
 
 const id = useId();
 const target = computed(() => [props.projectId, props.unitId, props.generationId, props.run.id]);
-const status = computed(() => runStatus(props.run.status));
+const status = computed(() => props.run.status === 'failed' && props.run.result?.stage === 'generate'
+  ? ['生成受阻', 't-err'] : runStatus(props.run.status));
+const workspaceInputs = computed(() => (props.run.inputs ?? []).filter(input => ['ad', 'at', 'proto'].includes(input.kind.toLowerCase())));
 const previewURL = computed(() => props.run.result?.previewReady === true ? api.backlogRunPreviewURL(...target.value) : '');
 const checks = computed(() => new Map((props.run.checks ?? []).map(check => [check.id, check])));
 const automaticIds = computed(() => props.run.automaticTestIds ?? []);
@@ -188,6 +190,19 @@ async function saveManual(testId) {
       <template v-if="run.result?.imageDigest"><dt>镜像摘要</dt><dd><code>{{ run.result.imageDigest }}</code></dd></template>
       <template v-if="run.result?.containerId"><dt>容器</dt><dd><code>{{ run.result.containerId }}</code></dd></template>
     </dl>
+    <section v-if="run.workspace" aria-label="代码工作区">
+      <h6>代码工作区</h6>
+      <dl class="run-facts">
+        <dt>代码版本</dt><dd><code>{{ run.workspace.digest }}</code></dd>
+        <dt>生成器版本</dt><dd><code>{{ run.workspace.generator }}</code></dd>
+        <dt>Backlog</dt><dd>{{ run.generationId }} · 确认 #{{ run.confirmationSeq }}</dd>
+        <template v-for="input in workspaceInputs" :key="input.kind">
+          <dt>{{ input.kind.toLowerCase() === 'proto' ? '原型' : input.kind.toUpperCase() }}</dt>
+          <dd>{{ input.version || '判不了' }}<template v-if="input.sourceSeq"> · 账本 #{{ input.sourceSeq }}</template></dd>
+        </template>
+      </dl>
+      <a class="btn small" :href="api.backlogRunWorkspaceURL(...target)" download>下载代码工作区</a>
+    </section>
     <p v-if="run.result?.error" class="t-err" role="alert">{{ run.result.error }}</p>
 
     <section v-if="run.gaps?.length || run.status === 'clarification'" class="run-gaps">
