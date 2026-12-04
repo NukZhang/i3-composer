@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"archive/tar"
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -26,6 +27,30 @@ import (
 var backlogTestFixture = map[string]string{
 	"go.mod":    "module example.invalid/sandbox\n\ngo 1.22\n",
 	"a_test.go": "package sandbox\nimport \"testing\"\nfunc TestOnlyInContainer(t *testing.T) {}\n",
+}
+
+func TestDockerTestSandboxSeparatesStdoutAndStderr(t *testing.T) {
+	var stream, stdout, stderr bytes.Buffer
+	for _, frame := range []struct {
+		kind byte
+		text string
+	}{
+		{2, "compiler first\n"},
+		{1, "first report\n"},
+		{2, "compiler last\n"},
+		{1, "last report\n"},
+	} {
+		header := [8]byte{frame.kind}
+		binary.BigEndian.PutUint32(header[4:], uint32(len(frame.text)))
+		stream.Write(header[:])
+		stream.WriteString(frame.text)
+	}
+	if err := readBacklogSandboxOutput(&stdout, &stderr, &stream); err != nil {
+		t.Fatal(err)
+	}
+	if stdout.String() != "first report\nlast report\n" || stderr.String() != "compiler first\ncompiler last\n" {
+		t.Fatalf("Docker outputs crossed or were reordered: stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
 }
 
 func TestBacklogTestSandboxCleanupRejectsForeignContainer(t *testing.T) {
@@ -64,16 +89,16 @@ func TestBacklogTestSandboxOnlyPollsUncertainCreate(t *testing.T) {
 			if err == nil {
 				_ = conn.Close()
 			}
-		}, 2, 1, "无法确认 Go 测试沙箱创建结果"},
+		}, 2, 1, "无法确认自动测试沙箱创建结果"},
 		{"unusable receipt", func(w http.ResponseWriter) {
 			writeBacklogDockerJSON(w, http.StatusCreated, map[string]string{"Id": "unusable receipt"})
-		}, 2, 1, "无法确认 Go 测试沙箱创建结果"},
+		}, 2, 1, "无法确认自动测试沙箱创建结果"},
 		{"gateway timeout stays unconfirmed", func(w http.ResponseWriter) {
 			writeBacklogDockerJSON(w, http.StatusGatewayTimeout, map[string]string{"Message": daemonText})
-		}, backlogTestCreateLookups, 0, "无法确认 Go 测试沙箱已回收"},
+		}, backlogTestCreateLookups, 0, "无法确认自动测试沙箱已回收"},
 		{"explicit rejection", func(w http.ResponseWriter) {
 			writeBacklogDockerJSON(w, http.StatusConflict, map[string]string{"Message": daemonText})
-		}, 0, 0, "Docker 拒绝创建 Go 测试沙箱"},
+		}, 0, 0, "Docker 拒绝创建自动测试沙箱"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var lookups, deletes atomic.Int32
@@ -145,14 +170,8 @@ func TestBacklogTestSandboxReportsFixedSetupErrors(t *testing.T) {
 	}
 }
 
-func TestBacklogTestSandboxRealDocker(t *testing.T) {
-	if os.Getenv("I3_BACKLOG_TEST_DOCKER") != "1" {
-		t.Skip("enable only with a dedicated Docker engine and a locally preinstalled Go image")
-	}
-	t.Setenv("I3_SANDBOX_TEST_SECRET", "sandbox-host-canary")
-	p := &Pipeline{Store: artifacts.New(t.TempDir())}
-	runID := "sandbox-fixture-" + filepath.Base(t.TempDir()) + "-" + time.Now().Format("150405.000000000")
-	report, err := p.TestBacklogSource(t.Context(), runID, map[string]string{
+func goSandboxIsolationFiles() map[string]string {
+	return map[string]string{
 		"go.mod": backlogTestFixture["go.mod"],
 		"a_test.go": `package sandbox
 import (
@@ -262,11 +281,26 @@ func assertNoSandboxRoutes(t *testing.T, loopback string) {
 	}
 }
 `,
-	})
+	}
+}
+
+func TestBacklogTestSandboxRealDocker(t *testing.T) {
+	if os.Getenv("I3_BACKLOG_TEST_DOCKER") != "1" {
+		t.Skip("enable only with a dedicated Docker engine and a locally preinstalled Go image")
+	}
+	t.Setenv("I3_SANDBOX_TEST_SECRET", "sandbox-host-canary")
+	p := &Pipeline{Store: artifacts.New(t.TempDir())}
+	runID := "sandbox-fixture-" + filepath.Base(t.TempDir()) + "-" + time.Now().Format("150405.000000000")
+	report, err := p.TestBacklogSource(t.Context(), runID, goSandboxIsolationFiles())
 	if err != nil || report.Error != "" || report.LogDigest == "" || report.ExecutedAt == "" ||
 		len(report.Cases) != 1 || report.Cases[0].Status != "passed" {
 		t.Fatalf("real Docker sandbox report = %+v, %v", report, err)
 	}
+	assertDockerTestSandboxRemoved(t, runID)
+}
+
+func assertDockerTestSandboxRemoved(t *testing.T, runID string) {
+	t.Helper()
 	engine, err := backlogDockerEngineFor()
 	if err != nil {
 		t.Fatal(err)

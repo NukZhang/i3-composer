@@ -12,6 +12,7 @@
 package pipeline
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -187,23 +188,78 @@ func (p *Pipeline) Test(ctx context.Context, pbc, commit string, kind domain.Uni
 		}
 		return out, nil
 	}
+	return testDeliveryGo(ctx, pbc+"\x00"+commit, files, runBacklogTestSandbox)
+}
+
+func testDeliveryGo(ctx context.Context, runID string, files map[string]string, run backlogTestRunner) (wf.TestOut, error) {
+	var out wf.TestOut
 	if _, ok := files["go.mod"]; !ok {
 		return wf.TestOut{}, fmt.Errorf("服务制品缺少 go.mod，Go 执行方案需要模块声明")
 	}
-	dir, err := p.workspace(pbc, commit)
-	if err != nil {
-		return wf.TestOut{}, err
+	var log backlogTestLog
+	execution, err := run(ctx, runID, files, &log)
+	out.Sandbox = execution.sandbox
+	cases := log.finish()
+	for _, test := range cases {
+		switch test.Status {
+		case "passed":
+			out.Passed = append(out.Passed, test.Name)
+		case "failed":
+			out.Failures = append(out.Failures, test.Name)
+		}
 	}
-	if err := builder.Materialize(dir, toFiles(files)); err != nil {
-		return wf.TestOut{}, err
-	}
-	res, err := builder.Test(ctx, dir)
-	out := wf.TestOut{Pass: res.Pass, Total: res.Total, Passed: res.Passed, Failures: res.Failures, Output: res.Output}
-	onlyHealthTest := res.Total == 1 && len(res.Passed) == 1 && res.Passed[0] == codegen.ScaffoldHealthTest
+	out.Pass, out.Total = len(out.Passed), len(out.Passed)+len(out.Failures)
+	out.Output = deliveryGoTestOutput(&log)
+	onlyHealthTest := out.Total == 1 && out.Pass == 1 && out.Passed[0] == codegen.ScaffoldHealthTest
 	if onlyHealthTest || codegen.IsScaffoldRuntime(files["main.go"]) {
 		out.Scope = domain.TestScopeScaffold
 	}
-	return out, err
+	if ctx.Err() != nil {
+		return out, ctx.Err()
+	}
+	if err != nil {
+		return out, fmt.Errorf("%s", backlogSandboxReportError(err))
+	}
+	if detail := log.evidenceError(cases); detail != "" {
+		return out, fmt.Errorf("%s", detail)
+	}
+	if execution.exitCode != 0 {
+		if out.Output == "" {
+			return out, fmt.Errorf("go test 未通过，请核对工具链和测试代码")
+		}
+		return out, fmt.Errorf("go test 失败：%s", out.Output)
+	}
+	if out.Total == 0 || out.Total != out.Pass {
+		return out, fmt.Errorf("go test 没有全部通过的有效用例")
+	}
+	return out, nil
+}
+
+func deliveryGoTestOutput(log *backlogTestLog) string {
+	var output strings.Builder
+	for _, line := range bytes.Split(log.content.Bytes(), []byte{'\n'}) {
+		if len(line) == 0 {
+			continue
+		}
+		var event struct{ Output string }
+		if err := json.Unmarshal(line, &event); err == nil {
+			output.WriteString(event.Output)
+		} else {
+			output.Write(line)
+			output.WriteByte('\n')
+		}
+	}
+	text := strings.TrimSpace(output.String())
+	const limit = 4000
+	if len(text) > limit {
+		text = "…" + strings.ToValidUTF8(text[len(text)-limit:], "…")
+	}
+	if log.eventLost {
+		text += "\n" + lostGoTestEvent
+	} else if log.clipped {
+		text += "\n测试日志超过保留范围"
+	}
+	return strings.TrimSpace(text)
 }
 
 // validateAgentFiles 校验 Agent 定义：JSON 能解析、关键字段在、阶段齐全。

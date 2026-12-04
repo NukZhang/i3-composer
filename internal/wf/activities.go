@@ -854,7 +854,7 @@ func (a *Activities) Test(ctx context.Context, in StepInput) (StepResult, error)
 	if head.Execution != nil {
 		p["execution"] = head.Execution
 	}
-	if isolated {
+	if res.Sandbox != "" {
 		p["sandbox"] = res.Sandbox
 	}
 	if res.Scope != "" {

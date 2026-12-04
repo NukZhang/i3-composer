@@ -1,54 +1,54 @@
 {
-  "sourceFingerprint": "322a74a7998b2008c9a9583dbdf5f5ec4c72b4dd15c6c9e51dfe05c139b88cec",
-  "composerImage": "sha256:1f8831d403c1b83c755f53811f433cf36bf7aca57860b360a6f705876a8b78c3",
+  "sourceFingerprint": "f92da33dbac22efc1d6a1b43b61b3b20642b42939fba1a15d1e0c2694b954708",
+  "composerImage": "sha256:2d2a7fb679045a3e1ac08e129c5e096e6ab8ec9392e0b072dcf02c465cedcf09",
   "toolchainImage": "sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab",
   "uploadRejections": [
     {
       "actor": "PA",
-      "at": "2026-12-04T05:08:08Z",
+      "at": "2026-12-04T09:39:12Z",
       "payload": {
         "mediaType": "text/plain; charset=utf-8",
-        "projectId": "pe7b4",
+        "projectId": "pf7ab",
         "registrationSeq": 8,
         "rule": "prototype-format",
         "target": "prototype",
-        "unitId": "upload-sec-575e6c3c"
+        "unitId": "upload-sec-793b4073"
       },
       "seq": 1,
       "type": "security.upload.rejected"
     },
     {
       "actor": "PA",
-      "at": "2026-12-04T05:08:08Z",
+      "at": "2026-12-04T09:39:12Z",
       "payload": {
         "mediaType": "text/plain; charset=utf-8",
-        "projectId": "pe7b4",
+        "projectId": "pf7ab",
         "registrationSeq": 8,
         "rule": "markdown-format",
         "target": "prd",
-        "unitId": "upload-sec-575e6c3c"
+        "unitId": "upload-sec-793b4073"
       },
       "seq": 2,
       "type": "security.upload.rejected"
     },
     {
       "actor": "PA",
-      "at": "2026-12-04T05:08:08Z",
+      "at": "2026-12-04T09:39:12Z",
       "payload": {
-        "projectId": "pe7b4",
+        "projectId": "pf7ab",
         "registrationSeq": 8,
         "rule": "size-limit",
         "target": "prd",
-        "unitId": "upload-sec-575e6c3c"
+        "unitId": "upload-sec-793b4073"
       },
       "seq": 3,
       "type": "security.upload.rejected"
     },
     {
       "actor": "BA",
-      "at": "2026-12-04T05:08:08Z",
+      "at": "2026-12-04T09:39:13Z",
       "payload": {
-        "projectId": "pe7b4",
+        "projectId": "pf7ab",
         "rule": "markdown-upload",
         "target": "brd"
       },
@@ -59,21 +59,35 @@
   "backlogGoTests": {
     "type": "backlog.run.tests.completed",
     "seq": 23,
-    "at": "2026-12-04T05:08:23Z",
+    "at": "2026-12-04T09:39:30Z",
     "actor": "DA",
     "payload": {
       "confirmationSeq": 15,
-      "executedAt": "2026-12-04T05:08:14.325522462Z",
+      "executedAt": "2026-12-04T09:39:19.23684038Z",
       "failed": 0,
-      "generationId": "backlog_auto_run_test_i17d_6_10cfc2e4e34be6e1bd01f140",
-      "id": "backlog_run_d1b16b003c4b9e20d80dbbfb90197709",
-      "logDigest": "sha256:f9a00eb72978ab46021a4f749338bccb12d51e1a25d15da5d3638885e3c38aa7",
+      "generationId": "backlog_auto_run_test_i17f_6_dac069059c15959050241bd5",
+      "id": "backlog_run_e17e67fe894ee10985b4a51797093e38",
+      "logDigest": "sha256:5f59f9290df2666596e106788fc0e4f4cb96990beab70d5cfe70f7d4c2dd0e4b",
       "manual": 1,
       "notRun": 0,
       "passed": 2,
       "testCodeDigest": "sha256:95b402d2b43845628b47b2f62d3e01adaea67b836af354dab41a6130cdce51c1",
       "workspaceDigest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18"
     }
+  },
+  "typescriptDeliveryTest": {
+    "commit": "1.0.1",
+    "digest": "sha256:65afd128056fe803b2887e8a85f3f930f1a67eafc9fba446085f7b568684f46a",
+    "testSeq": 21,
+    "sandbox": "77976a599925cdafe5a12103f06a69168ce7126bf543e22b006a56e15e071a65",
+    "buildSeq": 23,
+    "verifiedSeq": 25,
+    "cases": [
+      "TestAC01",
+      "TestAC02",
+      "TestAC03",
+      "TestAC04"
+    ]
   },
   "checks": {
     "v32": "78/78",
@@ -82,7 +96,8 @@
     "full": "22/22",
     "v26": "80/80",
     "upload": "7/7",
-    "backlog": "39/39"
+    "backlog": "39/39",
+    "typescript": "6/6"
   },
   "existingComposerHealthy": true
 }

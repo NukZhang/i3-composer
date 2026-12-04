@@ -168,14 +168,14 @@ func TestBrokenCodeFailsTheTest(t *testing.T) {
 		t.Skip("环境里没有 go，跳过")
 	}
 	ctx := context.Background()
-	p := newTestPipeline(t)
 	files := map[string]string{
 		"go.mod":       "module i3/broken\n\ngo 1.21\n",
 		"main.go":      "package main\n\nfunc main() { this is not go }\n",
 		"main_test.go": "package main\n",
 	}
-	if _, err := p.Test(ctx, "broken", "1.0.1", domain.KindPBC, files); err == nil {
-		t.Fatal("编译不过的代码必须让测试失败")
+	out, err := testDeliveryGo(ctx, "broken", files, runBacklogTestOnHost)
+	if err == nil || out.Total != 0 || !strings.Contains(out.Output, "main.go") {
+		t.Fatalf("编译错误必须保留诊断，不计入用例：%+v, %v", out, err)
 	}
 }
 
@@ -190,7 +190,7 @@ func TestScaffoldScopeFollowsExecutedTestsAndRuntime(t *testing.T) {
 	t.Run("删说明不能把健康检查变成业务测试", func(t *testing.T) {
 		withoutReadme := maps.Clone(files)
 		delete(withoutReadme, "README.scaffold.md")
-		result, err := pipe.Test(ctx, "visitor", "1.0.1", domain.KindPBC, withoutReadme)
+		result, err := testDeliveryGo(ctx, "visitor", withoutReadme, runBacklogTestOnHost)
 		if err != nil || result.Total != 1 || result.Scope != "scaffold" {
 			t.Fatalf("应标为脚手架：%+v, %v", result, err)
 		}
@@ -214,7 +214,7 @@ func TestManualHealth(t *testing.T) {
 	}
 }
 `
-		result, err := pipe.Test(ctx, "visitor", "1.0.2", domain.KindPBC, extra)
+		result, err := testDeliveryGo(ctx, "visitor", extra, runBacklogTestOnHost)
 		if err != nil || result.Total != 2 || result.Scope != "scaffold" {
 			t.Fatalf("应标为脚手架：%+v, %v", result, err)
 		}
@@ -236,7 +236,7 @@ func TestVisitorPass(t *testing.T) {
 	}
 }
 `
-		result, err := pipe.Test(ctx, "visitor", "1.0.3", domain.KindPBC, withBusiness)
+		result, err := testDeliveryGo(ctx, "visitor", withBusiness, runBacklogTestOnHost)
 		if err != nil || result.Total != 2 || result.Scope == "scaffold" {
 			t.Fatalf("技术和业务测试同时通过：%+v, %v", result, err)
 		}

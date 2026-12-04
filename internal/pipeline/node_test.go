@@ -12,7 +12,25 @@ import (
 	"github.com/zhangkun/i3-composer/internal/specgen"
 )
 
+func TestTypeScriptTestsRequireSandboxImage(t *testing.T) {
+	t.Setenv("DELIVERY_TEST_NODE_IMAGE", "")
+	t.Setenv("I3_NODE24", t.TempDir()+"/host-node-must-not-run")
+	plan := domain.NodeExecutionPlan()
+	files := map[string]string{
+		"tsconfig.json":     "{}",
+		"src/main.ts":       "export {};",
+		"test/safe.test.ts": "import { test } from 'node:test'; test('safe', () => {});",
+	}
+	out, err := newTestPipeline(t).Test(t.Context(), "visitor", "1", domain.KindPBC, files, &plan)
+	if err == nil || !strings.Contains(err.Error(), "DELIVERY_TEST_NODE_IMAGE") || out.Total != 0 || out.Pass != 0 {
+		t.Fatalf("缺少镜像应直接阻断 Node 测试：%+v，%v", out, err)
+	}
+}
+
 func TestTypeScriptExecution(t *testing.T) {
+	if os.Getenv("I3_DELIVERY_TEST_NODE_DOCKER") != "1" {
+		t.Skip("需要显式启用 Docker 测试并预装 Node 工具链镜像")
+	}
 	if os.Getenv("I3_NODE_TOOLCHAIN") == "" {
 		t.Skip("需要安装固定工具链并设置 I3_NODE_TOOLCHAIN")
 	}

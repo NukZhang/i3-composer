@@ -2,11 +2,13 @@ package wf_test
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -14,12 +16,48 @@ import (
 	"testing"
 
 	"github.com/zhangkun/i3-composer/internal/artifacts"
+	"github.com/zhangkun/i3-composer/internal/builder"
+	"github.com/zhangkun/i3-composer/internal/codegen"
 	"github.com/zhangkun/i3-composer/internal/dapr"
 	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/pipeline"
+	"github.com/zhangkun/i3-composer/internal/seed"
 	"github.com/zhangkun/i3-composer/internal/store"
 	"github.com/zhangkun/i3-composer/internal/wf"
 )
+
+// GitLab 的 Go 单测 Runner 无可信 Docker socket，先在测试夹具中保留真 Go 用例。
+// 显式开启 Docker 专项时通过工作流接到实际的生产测试入口。
+func deliveryFixtureExecutor(t *testing.T, pipe *pipeline.Pipeline) wf.Executor {
+	t.Helper()
+	if os.Getenv("I3_DELIVERY_TEST_DOCKER") == "1" {
+		return pipe
+	}
+	return deliveryFixtureGo{Pipeline: pipe, workspace: t.TempDir()}
+}
+
+type deliveryFixtureGo struct {
+	*pipeline.Pipeline
+	workspace string
+}
+
+func (f deliveryFixtureGo) Test(ctx context.Context, _, _ string, _ domain.UnitKind, files map[string]string, _ ...*domain.ExecutionPlan) (wf.TestOut, error) {
+	source := make([]builder.File, 0, len(files))
+	for name, content := range files {
+		source = append(source, builder.File{Path: name, Content: content})
+	}
+	if err := builder.Materialize(f.workspace, source); err != nil {
+		return wf.TestOut{}, err
+	}
+	result, err := builder.Test(ctx, f.workspace)
+	out := wf.TestOut{
+		Pass: result.Pass, Total: result.Total, Passed: result.Passed, Failures: result.Failures, Output: result.Output,
+	}
+	if codegen.IsScaffoldRuntime(files["main.go"]) {
+		out.Scope = domain.TestScopeScaffold
+	}
+	return out, err
+}
 
 func TestDeliveryKeepsManualPlanAndCreatesPendingChecks(t *testing.T) {
 	ds := httptest.NewServer(newFakeState())
@@ -162,7 +200,7 @@ func TestDeliveryChainReallyBuildsTestsAndDeploys(t *testing.T) {
 	exec.Store = artifacts.New(t.TempDir())
 	// 部署起的是真进程：测试结束必须收掉，否则每次跑测试都在机器上留一个。
 	defer exec.StopAll()
-	acts := &wf.Activities{D: wf.Deps{Log: log, Exec: exec}}
+	acts := &wf.Activities{D: wf.Deps{Log: log, Exec: deliveryFixtureExecutor(t, exec)}}
 
 	ctx := context.Background()
 	const pbc = "fee"
@@ -256,6 +294,15 @@ func TestDeliveryChainReallyBuildsTestsAndDeploys(t *testing.T) {
 		switch f.Type {
 		case store.FactTestRun:
 			sawTest = true
+			if os.Getenv("I3_DELIVERY_TEST_DOCKER") == "1" {
+				var test struct{ Sandbox string }
+				if err := json.Unmarshal(f.Payload, &test); err != nil {
+					t.Fatal(err)
+				}
+				if decoded, err := hex.DecodeString(test.Sandbox); err != nil || len(decoded) != 32 {
+					t.Fatalf("真实隔离测试缺少 Docker 容器 ID：%+v", test)
+				}
+			}
 		case store.FactBuildSucceeded:
 			sawBuild = true
 		case store.FactDeploySucceeded:
@@ -355,7 +402,7 @@ func TestDeliveryKeepsVisitorCriteriaSeparateFromScaffoldChecks(t *testing.T) {
 	if _, err := log.Append(ctx, unit, store.FactItemCreated, "BA", item); err != nil {
 		t.Fatal(err)
 	}
-	acts := &wf.Activities{D: wf.Deps{Log: log, Exec: pipe}}
+	acts := &wf.Activities{D: wf.Deps{Log: log, Exec: deliveryFixtureExecutor(t, pipe)}}
 	for i, step := range []func(context.Context, wf.StepInput) (wf.StepResult, error){
 		acts.GenArtifacts, acts.Converge, acts.Commit, acts.Test,
 	} {
@@ -556,4 +603,42 @@ func TestDeliveryRejectsUnsupportedArtifacts(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSeedCanRetryAfterTestSandboxBecomesAvailable(t *testing.T) {
+	daprServer := httptest.NewServer(newFakeState())
+	t.Cleanup(daprServer.Close)
+	ledger := store.New(dapr.New(daprServer.URL), "fake")
+	ctx := t.Context()
+	unavailable := errors.New("测试沙箱未配置")
+	options := seed.Options{Test: func(context.Context, string, string, domain.UnitKind, map[string]string) (int, int, []string, error) {
+		return 0, 0, nil, unavailable
+	}}
+	if err := seed.Run(ctx, ledger, options); !errors.Is(err, unavailable) {
+		t.Fatalf("应返回测试沙箱启动问题：%v", err)
+	}
+	facts, err := ledger.Load(ctx, "fee")
+	if err != nil || len(facts) != 0 {
+		t.Fatalf("沙箱不可用时本单元应该仍可完整初始化：%d 条事实，%v", len(facts), err)
+	}
+	options.Test = func(context.Context, string, string, domain.UnitKind, map[string]string) (int, int, []string, error) {
+		return 1, 1, nil, nil
+	}
+	if err := seed.Run(ctx, ledger, options); err != nil {
+		t.Fatal(err)
+	}
+	facts, err = ledger.Load(ctx, "fee")
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := store.Project("fee", facts)
+	if err != nil || len(view.Commits) != 1 || len(view.Items) == 0 {
+		t.Fatalf("补齐沙箱后应获得完整演示单元：%+v，%v", view, err)
+	}
+	for _, fact := range facts {
+		if fact.Type == store.FactTestRun {
+			return
+		}
+	}
+	t.Fatal("补齐沙箱后没有基线测试事实")
 }

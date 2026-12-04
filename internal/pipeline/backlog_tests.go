@@ -18,9 +18,12 @@ import (
 
 const maxBacklogTestLog = logsafe.TestLogLimit
 
+const lostGoTestEvent = "Go 测试事件超过单条解析上限，已丢失整条事件"
+
 type backlogTestExecution struct {
 	startedAt time.Time
 	exitCode  int
+	sandbox   string
 }
 
 type backlogTestRunner func(context.Context, string, map[string]string, io.Writer) (backlogTestExecution, error)
@@ -65,6 +68,12 @@ func (p *Pipeline) testBacklogSource(ctx context.Context, runID string, files ma
 		return report, nil
 	}
 	report.Cases = output.finish()
+	if detail := output.evidenceError(report.Cases); detail != "" {
+		if report.Error != "" {
+			report.Error += "。"
+		}
+		report.Error += detail
+	}
 	// 容器启动只证明可保存诊断。源码准备或编译失败时，还没有用例执行证据。
 	if len(report.Cases) > 0 {
 		report.ExecutedAt = execution.startedAt.Format(time.RFC3339Nano)
@@ -87,6 +96,7 @@ type backlogTestLog struct {
 	content         bytes.Buffer
 	redactor        logsafe.Redactor
 	clipped         bool
+	eventLost       bool
 	line            int
 	consumed        int
 	pending         []byte
@@ -131,7 +141,7 @@ func (log *backlogTestLog) finishLine(newline bool) {
 	log.line++
 	if log.ignoreLine {
 		// 超大事件可能包含未读到的私钥起始。仍统计后续终态，但不再提取诊断。
-		log.clipped, log.skipDiagnostics = true, true
+		log.clipped, log.skipDiagnostics, log.eventLost = true, true, true
 	} else {
 		raw := string(log.pending)
 		scrubbed := ""
@@ -169,6 +179,18 @@ func (log *backlogTestLog) finish() []store.BacklogTestCase {
 		cases = append(cases, test.row)
 	}
 	return cases
+}
+
+func (log *backlogTestLog) evidenceError(cases []store.BacklogTestCase) string {
+	if log.eventLost {
+		return lostGoTestEvent
+	}
+	for _, test := range cases {
+		if test.Status == "incomplete" {
+			return "有 Go 测试用例缺少终态，请查看执行日志"
+		}
+	}
+	return ""
 }
 
 var goAssertionLine = regexp.MustCompile(`^[^:]+\.go:[0-9]+:`)

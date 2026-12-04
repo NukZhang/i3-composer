@@ -57,6 +57,33 @@ type Options struct {
 // TestFunc 真跑一遍测试，返回真实条数。
 type TestFunc func(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string) (pass, total int, failures []string, err error)
 
+// seedExecution 先取得构建和测试的真实结果。隔离执行器尚不可用时，
+// 不推进版本线，避免下次启动将写了一半的单元当作已初始化。
+type seedExecution struct {
+	digest string
+	binary bool
+	test   map[string]any
+}
+
+func prepareSeedExecution(ctx context.Context, opts Options, scope, pbc, codeVersion, commit string, kind domain.UnitKind, files map[string]string) (seedExecution, error) {
+	var evidence seedExecution
+	if opts.Test != nil {
+		pass, total, failures, err := opts.Test(ctx, pbc, commit, kind, files)
+		if err != nil {
+			return evidence, fmt.Errorf("%s测试失败（%s）：%w", scope, pbc, err)
+		}
+		evidence.test = map[string]any{"commit": commit, "pass": pass, "total": total, "failures": failures, "by": "x-qa"}
+	}
+	if opts.Build != nil {
+		digest, binary, err := opts.Build(ctx, pbc, codeVersion, kind, files)
+		if err != nil {
+			return evidence, fmt.Errorf("%s构建失败（%s）：%w", scope, pbc, err)
+		}
+		evidence.digest, evidence.binary = digest, binary
+	}
+	return evidence, nil
+}
+
 // Agents 解出 7 名数字员工的定义（v2.6：新增 X-质检员，X-测试工程师回测试执行）。
 // 返回的是值拷贝，调用方可以随便改。
 func Agents() ([]domain.Agent, error) {
@@ -240,6 +267,16 @@ func writeContentVersion(ctx context.Context, log *store.Store, u Unit, spec pbc
 		}
 		newV[t] = nv
 	}
+	no := "1.0.2"
+	if len(v.Commits) > 0 {
+		if n, err := domain.NextVersion(v.Commits[0].No); err == nil {
+			no = n
+		}
+	}
+	evidence, err := prepareSeedExecution(ctx, opts, "补内容后", u.ID, newV[domain.Code], no, domain.ParseKind(u.Kind), code)
+	if err != nil {
+		return err
+	}
 	// 衍生引用按「新版本表」算，保证提交时引用闭合。
 	latestOf := func(t domain.Artifact) string { return newV[t] }
 
@@ -267,41 +304,21 @@ func writeContentVersion(ctx context.Context, log *store.Store, u Unit, spec pbc
 	for _, t := range domain.Order {
 		tree[t] = newV[t]
 	}
-	digest := ""
-	binary := false
-	if opts.Build != nil {
-		d, b, err := opts.Build(ctx, u.ID, newV[domain.Code], domain.ParseKind(u.Kind), code)
-		if err != nil {
-			return fmt.Errorf("补内容后构建失败（%s）：%w", u.ID, err)
-		}
-		digest, binary = d, b
-	}
-	no := "1.0.2"
-	if len(v.Commits) > 0 {
-		if n, err := domain.NextVersion(v.Commits[0].No); err == nil {
-			no = n
-		}
-	}
 	c := domain.Commit{
 		No: no, Tree: tree, By: ActorSeed, At: at, Msg: spec.title, Type: "feature",
-		TreeSHA: domain.TreeSHA(tree), Digest: digest,
+		TreeSHA: domain.TreeSHA(tree), Digest: evidence.digest,
 	}
 	if _, err := log.AppendOp(ctx, u.ID, "seed/v26/content/"+u.ID+"/commit", store.FactCommitCreated, ActorSeed, c); err != nil {
 		return err
 	}
-	if digest != "" {
+	if evidence.digest != "" {
 		if _, err := log.AppendOp(ctx, u.ID, "seed/v26/content/"+u.ID+"/build", store.FactBuildSucceeded, ActorSeed,
-			map[string]any{"commit": no, "digest": digest, "binary": binary}); err != nil {
+			map[string]any{"commit": no, "digest": evidence.digest, "binary": evidence.binary}); err != nil {
 			return err
 		}
 	}
-	if opts.Test != nil {
-		pass, total, fails, err := opts.Test(ctx, u.ID, no, domain.ParseKind(u.Kind), code)
-		if err != nil {
-			return fmt.Errorf("补内容后测试失败（%s）：%w", u.ID, err)
-		}
-		if _, err := log.AppendOp(ctx, u.ID, "seed/v26/content/"+u.ID+"/test", store.FactTestRun, "x-qa",
-			map[string]any{"commit": no, "pass": pass, "total": total, "failures": fails, "by": "x-qa"}); err != nil {
+	if evidence.test != nil {
+		if _, err := log.AppendOp(ctx, u.ID, "seed/v26/content/"+u.ID+"/test", store.FactTestRun, "x-qa", evidence.test); err != nil {
 			return err
 		}
 	}
@@ -447,9 +464,6 @@ func empty(ctx context.Context, log *store.Store, pbc string) (bool, error) {
 func seedPBC(ctx context.Context, log *store.Store, pbc, name string, spec pbcSpec, opts Options) error {
 	ok, err := empty(ctx, log, pbc)
 	if err != nil || !ok {
-		return err
-	}
-	if _, err := log.Append(ctx, pbc, store.FactPBCCreated, ActorSeed, map[string]string{"name": name}); err != nil {
 		return err
 	}
 	if err := seedBaseline(ctx, log, pbc, name, spec, opts); err != nil {
@@ -683,6 +697,13 @@ func seedBaseline(ctx context.Context, log *store.Store, pbc, name string, spec 
 		}
 	}
 
+	evidence, err := prepareSeedExecution(ctx, opts, "基线", pbc, "1.0.1", "1.0.1", domain.ParseKind(spec.kind), code)
+	if err != nil {
+		return err
+	}
+	if _, err := log.AppendOp(ctx, pbc, "seed/"+pbc+"/baseline/unit", store.FactPBCCreated, ActorSeed, map[string]string{"name": name}); err != nil {
+		return err
+	}
 	vers := []domain.Version{
 		{T: domain.PRD, V: "1.0.1", At: at, By: ActorSeed, Source: "生成", St: domain.StAccepted,
 			MD: docs[domain.PRD], Note: spec.title},
@@ -709,41 +730,23 @@ func seedBaseline(ctx context.Context, log *store.Store, pbc, name string, spec 
 		tree[t] = "1.0.1"
 	}
 
-	// 真构建一次：digest 必须是构建产物的摘要。
-	digest := ""
-	binary := false
-	if opts.Build != nil {
-		d, b, err := opts.Build(ctx, pbc, "1.0.1", domain.ParseKind(spec.kind), code)
-		if err != nil {
-			return fmt.Errorf("基线构建失败（%s）：%w", pbc, err)
-		}
-		digest, binary = d, b
-	}
-
 	c := domain.Commit{
 		No: "1.0.1", Tree: tree, By: ActorSeed, At: at, Msg: spec.title, Type: "new",
-		TreeSHA: domain.TreeSHA(tree), Digest: digest,
+		TreeSHA: domain.TreeSHA(tree), Digest: evidence.digest,
 	}
 	if _, err := log.AppendOp(ctx, pbc, "seed/"+pbc+"/baseline/commit", store.FactCommitCreated, ActorSeed, c); err != nil {
 		return err
 	}
-	if digest != "" {
+	if evidence.digest != "" {
 		// 构建事实：digest 与「有无独立进程」都记下来，
 		// 部署那一步才知道该起进程还是该说「没有独立进程」。
 		if _, err := log.AppendOp(ctx, pbc, "seed/"+pbc+"/baseline/build", store.FactBuildSucceeded, ActorSeed,
-			map[string]any{"commit": "1.0.1", "digest": digest, "binary": binary}); err != nil {
+			map[string]any{"commit": "1.0.1", "digest": evidence.digest, "binary": evidence.binary}); err != nil {
 			return err
 		}
 	}
-	// 基线也真跑一遍测试：没有测试事实的提交打不了 tag，
-	// 种子里编一个「5/5」等于伪造凭据。
-	if opts.Test != nil {
-		pass, total, fails, err := opts.Test(ctx, pbc, "1.0.1", domain.ParseKind(spec.kind), code)
-		if err != nil {
-			return fmt.Errorf("基线测试失败（%s）：%w", pbc, err)
-		}
-		if _, err := log.AppendOp(ctx, pbc, "seed/"+pbc+"/baseline/test", store.FactTestRun, "x-qa",
-			map[string]any{"commit": "1.0.1", "pass": pass, "total": total, "failures": fails, "by": "x-qa"}); err != nil {
+	if evidence.test != nil {
+		if _, err := log.AppendOp(ctx, pbc, "seed/"+pbc+"/baseline/test", store.FactTestRun, "x-qa", evidence.test); err != nil {
 			return err
 		}
 	}
@@ -754,7 +757,7 @@ func seedBaseline(ctx context.Context, log *store.Store, pbc, name string, spec 
 	// 补一组 —— 老账本补不上当时的判定，这件事本身就该被看见。
 	if spec.tag != "" {
 		if _, err := log.AppendOp(ctx, pbc, "seed/"+pbc+"/baseline/tag", store.FactTagCreated, ActorSeed,
-			map[string]any{"tag": spec.tag, "commit": "1.0.1", "digest": digest}); err != nil {
+			map[string]any{"tag": spec.tag, "commit": "1.0.1", "digest": evidence.digest}); err != nil {
 			return err
 		}
 	}
