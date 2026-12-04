@@ -70,6 +70,7 @@ const backlogEditURL = (project, unit, generation) =>
   backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(generation) + '/edits';
 const backlogConfirmURL = (project, unit, generation) =>
   backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(generation) + '/confirmation';
+const postJSON = body => ({ method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) });
 const specDeliveryURL = (id, pbc) => '/api/items/' + encodeURIComponent(id) + '/spec-delivery' + q(pbc);
 const prototypeImportURL = (pbc, seq) => '/api/prototype-imports/' + encodeURIComponent(seq) + q(pbc);
 export const MAX_PROTOTYPE_IMPORT_BYTES = 20 * 1024 * 1024;
@@ -83,7 +84,7 @@ export const api = {
   lockBacklogInputs: (project, unit, token) =>
     request(backlogInputsURL(project, unit), { method: 'POST', body: JSON.stringify({ token }) }),
   backlogSnapshotInput: (project, unit, seq, kind, signal) =>
-    request(backlogInputsURL(project, unit) + '/' + encodeURIComponent(seq) + '/' + encodeURIComponent(kind), { signal }),
+    request(api.backlogSnapshotInputURL(project, unit, seq, kind), { signal }),
   backlogGenerations: (project, unit, signal) => request(backlogGenerationsURL(project, unit), { signal }),
   backlogGeneration: (project, unit, id, signal) =>
     request(backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(id), { signal }),
@@ -108,10 +109,12 @@ export const api = {
       body: JSON.stringify({ text }),
     }),
   // 草稿修订与确认（#160）：保存落一条修订事实产出新一版；确认锁住版本与输入快照。
-  editBacklogDraft: (project, unit, generation, edit) =>
-    request(backlogEditURL(project, unit, generation), { method: 'POST', body: JSON.stringify({ edit }) }),
-  confirmBacklogDraft: (project, unit, generation) =>
-    request(backlogConfirmURL(project, unit, generation), { method: 'POST' }),
+  editBacklogDraft: (project, unit, generation, edit, { expectedRevision, opinion } = {}) =>
+    request(backlogEditURL(project, unit, generation), postJSON({ edit, expectedRevision, opinion })),
+  confirmBacklogDraft: (project, unit, generation, decision) =>
+    request(backlogConfirmURL(project, unit, generation), postJSON(decision)),
+  rejectBacklogDraft: (project, unit, generation, decision) =>
+    request(backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(generation) + '/rejection', postJSON(decision)),
   backlogRunPlan: (project, unit, generation, selection, signal) =>
     request(backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(generation) + '/run-plan', {
       method: 'POST',
@@ -122,25 +125,28 @@ export const api = {
     request(backlogRunsURL(project, unit, generation), { signal }),
   backlogRun: (project, unit, generation, run, signal) =>
     request(backlogRunURL(project, unit, generation, run), { signal }),
+  backlogAuditRuns: (project, runId, signal) => {
+    const query = runId ? '?' + new URLSearchParams({ runId }) : '';
+    return request('/api/projects/' + encodeURIComponent(project) + '/backlog-audit' + query, { signal });
+  },
+  backlogRunAudit: (project, unit, generation, run, signal) =>
+    request(backlogRunURL(project, unit, generation, run) + '/audit', { signal }),
+  backlogDraftAudit: (project, unit, generation, signal) =>
+    request(backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(generation) + '/audit', { signal }),
+  backlogSnapshotInputURL: (project, unit, seq, kind) =>
+    backlogInputsURL(project, unit) + '/' + encodeURIComponent(seq) + '/' + encodeURIComponent(kind),
   createBacklogRun: (project, unit, generation, payload) =>
     request(backlogRunsURL(project, unit, generation), { method: 'POST', body: JSON.stringify(payload) }),
-  submitBacklogRunContract: (project, unit, generation, run, contract) =>
-    request(backlogRunURL(project, unit, generation, run) + '/contract', {
-      method: 'POST',
-      body: JSON.stringify(contract),
-    }),
-  dispatchBacklogRun: (project, unit, generation, run) =>
-    request(backlogRunURL(project, unit, generation, run) + '/dispatch', { method: 'POST' }),
-  retryBacklogRun: (project, unit, generation, run, previousFinishedSeq) =>
-    request(backlogRunURL(project, unit, generation, run) + '/retry', {
-      method: 'POST',
-      body: JSON.stringify({ previousFinishedSeq }),
-    }),
-  retryBacklogRunRuntime: (project, unit, generation, run, previousFinishedSeq) =>
-    request(backlogRunURL(project, unit, generation, run) + '/runtime-retry', {
-      method: 'POST',
-      body: JSON.stringify({ previousFinishedSeq }),
-    }),
+  submitBacklogRunContract: (project, unit, generation, run, contract, opinion) =>
+    request(backlogRunURL(project, unit, generation, run) + '/contract',
+      postJSON(opinion === undefined ? contract : { ...contract, opinion })),
+  dispatchBacklogRun: (project, unit, generation, run, opinion, expectedSourceSeq) =>
+    request(backlogRunURL(project, unit, generation, run) + '/dispatch',
+      postJSON(opinion === undefined ? undefined : { opinion, expectedSourceSeq })),
+  retryBacklogRun: (project, unit, generation, run, previousFinishedSeq, opinion) =>
+    request(backlogRunURL(project, unit, generation, run) + '/retry', postJSON({ previousFinishedSeq, opinion })),
+  retryBacklogRunRuntime: (project, unit, generation, run, previousFinishedSeq, opinion) =>
+    request(backlogRunURL(project, unit, generation, run) + '/runtime-retry', postJSON({ previousFinishedSeq, opinion })),
   recordBacklogRunManual: (project, unit, generation, run, result) =>
     request(backlogRunURL(project, unit, generation, run) + '/manual', {
       method: 'POST',
@@ -160,8 +166,9 @@ export const api = {
     backlogRunURL(project, unit, generation, run) + '/comparison',
   backlogRunComparison: (project, unit, generation, run, signal) =>
     request(backlogRunURL(project, unit, generation, run) + '/comparison?summary=1', { signal }),
-  retryBacklogGeneration: (project, unit, id) =>
-    request(backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(id) + '/retry', { method: 'POST' }),
+  retryBacklogGeneration: (project, unit, id, opinion) =>
+    request(backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(id) + '/retry',
+      postJSON(opinion === undefined ? undefined : { opinion })),
   prototypeImportURL,
   nativePrototypeURL: (pbc, seq) => '/api/prototype-imports/' + encodeURIComponent(seq) + '/native' + q(pbc),
   async prototypeImportFile(pbc, seq, signal) {

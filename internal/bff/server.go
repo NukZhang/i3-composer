@@ -177,6 +177,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-generations", s.wrap(s.backlogGenerations))
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-generations", s.wrap(s.startBacklogGeneration))
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}", s.wrap(s.backlogGeneration))
+	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/audit", s.wrap(s.readBacklogDraftAudit))
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/confirmations/{seq}", s.wrap(s.deliveryConfirmationEvidence))
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/retry", s.wrap(s.retryBacklogGeneration))
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/tasks", s.wrap(s.backlogTasks))
@@ -185,6 +186,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/conflicts/{conflictID}/answer", s.wrap(s.answerBacklogConflict))
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/edits", s.wrap(s.editBacklogGeneration))
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/confirmation", s.wrap(s.confirmBacklogGeneration))
+	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/rejection", s.wrap(s.rejectBacklogGeneration))
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/run-plan", s.wrap(s.previewBacklogRun))
 	s.registerBacklogRunRoutes(m)
 	// 只读定位：工作项点「来源」回到生成时锁定版本的原文段落（#158）。

@@ -2,6 +2,7 @@ package bff
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"mime"
@@ -9,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/zhangkun/i3-composer/internal/dapr"
 	"github.com/zhangkun/i3-composer/internal/domain"
@@ -21,11 +23,23 @@ const backlogRunsPattern = "/api/projects/{id}/units/{unitID}/backlog-generation
 
 var backlogRunKey = regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$`)
 
+type backlogRunOpinion string
+
+func (opinion *backlogRunOpinion) UnmarshalJSON(raw []byte) error {
+	// 标准 JSON 解码会替换错误字节，意见必须在替换前核对原始编码。
+	if !utf8.Valid(raw) {
+		return errors.New("操作意见必须使用 UTF-8 编码")
+	}
+	return json.Unmarshal(raw, (*string)(opinion))
+}
+
 func (s *Server) registerBacklogRunRoutes(m *http.ServeMux) {
+	m.HandleFunc("GET /api/projects/{id}/backlog-audit", s.wrap(s.listBacklogAuditRuns))
 	m.HandleFunc("POST "+backlogRunsPattern, s.wrap(s.startBacklogRun))
 	m.HandleFunc("GET "+backlogRunsPattern, s.wrap(s.listBacklogRuns))
 	detail := backlogRunsPattern + "/{runID}"
 	m.HandleFunc("GET "+detail, s.wrap(s.readBacklogRun))
+	m.HandleFunc("GET "+detail+"/audit", s.wrap(s.readBacklogRunAudit))
 	m.HandleFunc("GET "+detail+"/workspace", s.wrap(s.downloadBacklogWorkspace))
 	m.HandleFunc("GET "+detail+"/test-log", s.wrap(s.downloadBacklogTestLog))
 	m.HandleFunc("GET "+detail+"/build-log", s.wrap(s.downloadBacklogBuildLog))
@@ -175,7 +189,7 @@ func (s *Server) startBacklogRun(w http.ResponseWriter, r *http.Request, c reqCt
 	}
 	return s.dispatchBacklogRun(w, r, store.BacklogRun{
 		BacklogRunRequest: request, Status: status, Gaps: gaps, At: fact.At, By: fact.Actor,
-		Manual: map[string]store.BacklogRunManual{},
+		Manual: map[string]store.BacklogRunManual{}, DispatchSourceSeq: fact.Seq,
 	})
 }
 
@@ -218,17 +232,8 @@ func (s *Server) dispatchBacklogRun(w http.ResponseWriter, r *http.Request, run 
 		if err != nil {
 			return err
 		}
-		if run.TaskContractRequired() {
-			issues, err := run.TaskEvidence(scope.registryLedger, scope.registryFacts, scope.unitFacts)
-			if err != nil {
-				return err
-			}
-			if len(issues) > 0 {
-				return writeBacklogTaskErrors(w, issues)
-			}
-		}
-		if state := s.backlogRunEvidence(scope, nil).validity(&run); state.Status != store.BacklogInputsCurrent {
-			return backlogRunConflict(w, state.Reason)
+		if ok, err := s.checkBacklogDispatch(w, scope, &run); !ok {
+			return err
 		}
 		in := wf.BacklogRunInput{Ledger: s.Log.Prefix(), ProjectID: run.ProjectID, UnitID: run.UnitID, ID: run.ID}
 		name := wf.BacklogRunWorkflowName(s.wfName())
@@ -249,6 +254,22 @@ func (s *Server) dispatchBacklogRun(w http.ResponseWriter, r *http.Request, run 
 	return nil
 }
 
+func (s *Server) checkBacklogDispatch(w http.ResponseWriter, scope backlogScope, run *store.BacklogRun) (bool, error) {
+	if run.RuntimeAttemptID == "" && run.TaskContractRequired() {
+		issues, err := run.TaskEvidence(scope.registryLedger, scope.registryFacts, scope.unitFacts)
+		if err != nil {
+			return false, err
+		}
+		if len(issues) > 0 {
+			return false, writeBacklogTaskErrors(w, issues)
+		}
+	}
+	if state := s.backlogRunEvidence(scope, nil).validity(run); state.Status != store.BacklogInputsCurrent {
+		return false, backlogRunConflict(w, state.Reason)
+	}
+	return true, nil
+}
+
 func (s *Server) retryBacklogRunDispatch(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	act := ActBacklogRun
 	if c.Role.Can(ActBuild) {
@@ -257,14 +278,53 @@ func (s *Server) retryBacklogRunDispatch(w http.ResponseWriter, r *http.Request,
 	if err := s.requireSignedRole(r, c.Role, act); err != nil {
 		return err
 	}
-	_, run, err := s.loadBacklogRun(r)
+	var input struct {
+		Opinion           *backlogRunOpinion `json:"opinion"`
+		ExpectedSourceSeq int                `json:"expectedSourceSeq"`
+	}
+	if r.Body != nil && r.Body != http.NoBody {
+		if err := decodeBacklogRunJSON(w, r, &input, 16<<10); err != nil {
+			return err
+		}
+	}
+	opinion, err := normalizeBacklogOpinion((*string)(input.Opinion))
 	if err != nil {
 		return err
 	}
-	if run.Status == "clarification" || run.Status == "failed" {
-		return backlogRunConflict(w, "当前执行无法重试发起，请查看详情")
+	if opinion != "" && input.ExpectedSourceSeq <= 0 {
+		return fmt.Errorf("%w：请指定调度对应的预约版本", errBadRequest)
 	}
-	return s.dispatchBacklogRun(w, r, *run)
+	for attempt := 0; ; attempt++ {
+		scope, run, err := s.loadBacklogRun(r)
+		if err != nil {
+			return err
+		}
+		if opinion != "" && run.DispatchSourceSeq != input.ExpectedSourceSeq {
+			return backlogRunConflict(w, "调度对应的预约已变化，请刷新运行详情")
+		}
+		if run.Status == "clarification" || run.Status == "failed" {
+			return backlogRunConflict(w, "当前执行无法重试发起，请查看详情")
+		}
+		if opinion == "" || run.Status != "queued" || run.DispatchRetrySeq != 0 {
+			return s.dispatchBacklogRun(w, r, *run)
+		}
+		if attempt == 4 {
+			return backlogRunConflict(w, "账本正在更新，请刷新运行详情后重试")
+		}
+		if ok, err := s.checkBacklogDispatch(w, scope, run); !ok {
+			return err
+		}
+		// 请求和凭据共用双账本 CAS。同一排队来源只接受首份意见，派发结果由工作流自行举证。
+		_, err = s.Log.Append(r.Context(), run.UnitID, store.FactBacklogRunDispatchRetry, c.Role.String(),
+			store.BacklogRunDispatchRetryRecord{ID: run.ID, SourceSeq: input.ExpectedSourceSeq,
+				RuntimeAttemptID: run.RuntimeAttemptID, Opinion: opinion},
+			store.AppendCondition{AfterSeq: len(scope.unitFacts),
+				Guard: &store.AppendGuard{Ledger: scope.registryLedger, AfterSeq: len(scope.registryFacts),
+					ProofType: store.FactBacklogRunVersionGuard}})
+		if err != nil && !errors.Is(err, store.ErrSnapshotChanged) {
+			return writeBacklogRunWriteError(w, err)
+		}
+	}
 }
 
 func (s *Server) backlogRunsForRequest(r *http.Request) ([]store.BacklogRun, error) {
@@ -468,8 +528,15 @@ func (s *Server) confirmBacklogRunContract(w http.ResponseWriter, r *http.Reques
 	if err := s.requireSignedRole(r, c.Role, ActBuild); err != nil {
 		return err
 	}
-	var supplied domain.BacklogRunContract
-	if err := decodeBacklogRunJSON(w, r, &supplied, 128<<10); err != nil {
+	var input struct {
+		domain.BacklogRunContract
+		Opinion *backlogRunOpinion `json:"opinion"`
+	}
+	if err := decodeBacklogRunJSON(w, r, &input, 128<<10); err != nil {
+		return err
+	}
+	opinion, err := normalizeBacklogOpinion((*string)(input.Opinion))
+	if err != nil {
 		return err
 	}
 	scope, run, err := s.loadBacklogRun(r)
@@ -506,21 +573,21 @@ func (s *Server) confirmBacklogRunContract(w http.ResponseWriter, r *http.Reques
 			return writeBacklogTaskErrors(w, issues)
 		}
 	}
-	contract, gaps := domain.ResolveBacklogRunContract(*draft, run.IncludedStoryIDs, "", &supplied)
+	contract, gaps := domain.ResolveBacklogRunContract(*draft, run.IncludedStoryIDs, "", &input.BacklogRunContract)
 	if len(gaps) > 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "契约还有待补齐的字段", "gaps": gaps})
 		return nil
 	}
 	// 新预约的凭据可能在两次读取之间落链。两本账的游标都一致才允许契约进入排队。
-	_, err = s.Log.Append(r.Context(), run.UnitID, store.FactBacklogRunAdmitted, c.Role.String(),
-		store.BacklogRunContractRecord{ID: run.ID, Contract: contract}, store.AppendCondition{
+	fact, err := s.Log.Append(r.Context(), run.UnitID, store.FactBacklogRunAdmitted, c.Role.String(),
+		store.BacklogRunContractRecord{ID: run.ID, Contract: contract, Opinion: opinion}, store.AppendCondition{
 			AfterSeq: len(scope.unitFacts),
 			Guard:    &store.AppendGuard{Ledger: unitsLog, AfterSeq: len(scope.registryFacts), ProofType: store.FactBacklogRunGuard},
 		})
 	if err != nil {
 		return writeBacklogRunWriteError(w, err)
 	}
-	run.Status, run.Gaps = "queued", nil
+	run.Status, run.Gaps, run.DispatchSourceSeq = "queued", nil, fact.Seq
 	return s.dispatchBacklogRun(w, r, *run)
 }
 
@@ -529,11 +596,16 @@ func (s *Server) recordBacklogRunManual(w http.ResponseWriter, r *http.Request, 
 		return err
 	}
 	var in struct {
-		TestID   string `json:"testId"`
-		Passed   *bool  `json:"passed"`
-		Evidence string `json:"evidence"`
+		TestID   string             `json:"testId"`
+		Passed   *bool              `json:"passed"`
+		Evidence string             `json:"evidence"`
+		Opinion  *backlogRunOpinion `json:"opinion"`
 	}
 	if err := decodeBacklogRunJSON(w, r, &in, 16<<10); err != nil {
+		return err
+	}
+	opinion, err := normalizeBacklogOpinion((*string)(in.Opinion))
+	if err != nil {
 		return err
 	}
 	scope, run, err := s.loadBacklogRun(r)
@@ -551,9 +623,9 @@ func (s *Server) recordBacklogRunManual(w http.ResponseWriter, r *http.Request, 
 	}
 	record := store.BacklogRunManual{ID: run.ID, TestID: in.TestID, Passed: *in.Passed, Evidence: strings.TrimSpace(in.Evidence)}
 	payload := struct {
-		store.BacklogRunManual
+		store.BacklogRunManualRecord
 		VersionGuarded bool `json:"versionGuarded"`
-	}{record, true}
+	}{store.BacklogRunManualRecord{BacklogRunManual: record, Opinion: opinion}, true}
 	fact, err := s.Log.Append(r.Context(), run.UnitID, store.FactBacklogRunManual, c.Role.String(), payload,
 		store.AppendCondition{AfterSeq: len(scope.unitFacts),
 			Guard: &store.AppendGuard{Ledger: scope.registryLedger, AfterSeq: len(scope.registryFacts), ProofType: store.FactBacklogRunVersionGuard}})

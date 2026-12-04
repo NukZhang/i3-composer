@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"net/http"
 	"regexp"
 	"slices"
@@ -11,6 +12,7 @@ type BacklogRuntimeRetryRecord struct {
 	ID                  string `json:"id"`
 	AttemptID           string `json:"attemptId"`
 	PreviousFinishedSeq int    `json:"previousFinishedSeq"`
+	Opinion             string `json:"opinion,omitempty"`
 }
 
 type BacklogRuntimeFailure struct {
@@ -19,7 +21,8 @@ type BacklogRuntimeFailure struct {
 	Reason string `json:"reason"`
 }
 
-const backlogRuntimeFailureLimit = 10
+// BacklogRuntimeFailureLimit 是执行投影保留的最近启动失败条数。
+const BacklogRuntimeFailureLimit = 10
 
 var backlogContainerID = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
@@ -59,14 +62,17 @@ func (run BacklogRun) canApplyRuntimeRetry(retry BacklogRuntimeRetryRecord, runs
 		strings.TrimSpace(retry.AttemptID) != "" && run.backlogRetrySlotAvailable(runs)
 }
 
-func (run *BacklogRun) queueRuntimeRetry(retry BacklogRuntimeRetryRecord) {
-	if len(run.RuntimeFailures) == backlogRuntimeFailureLimit {
+func (run *BacklogRun) queueRuntimeRetry(fact Fact, retry BacklogRuntimeRetryRecord) {
+	if len(run.RuntimeFailures) == BacklogRuntimeFailureLimit {
 		run.RuntimeFailures = slices.Delete(run.RuntimeFailures, 0, 1)
 	}
 	run.RuntimeFailures = append(run.RuntimeFailures, BacklogRuntimeFailure{
 		Seq: run.FinishedSeq, At: run.FinishedAt, Reason: run.Result.Error,
 	})
+	run.HumanActions = append(run.HumanActions, NewBacklogHumanAction(fact, "runtime.retried", retry.Opinion,
+		cmp.Or(run.RuntimeAttemptID, run.ID)+" "+BacklogVersionSeq(retry.PreviousFinishedSeq), retry.AttemptID, run.ID))
 	run.RuntimeAttemptID, run.RuntimeRetryFromSeq = retry.AttemptID, retry.PreviousFinishedSeq
+	run.DispatchSourceSeq, run.DispatchRetrySeq = fact.Seq, 0
 	run.Status, run.Result, run.PreviewTarget = "queued", nil, ""
 	run.FinishedAt, run.FinishedSeq, run.finishedBy = "", 0, ""
 	run.finishedWithPreviewTarget = false

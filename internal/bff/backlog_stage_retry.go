@@ -66,9 +66,14 @@ func (s *Server) retryBacklogRunStage(w http.ResponseWriter, r *http.Request, c 
 		return err
 	}
 	var input struct {
-		PreviousFinishedSeq int `json:"previousFinishedSeq"`
+		PreviousFinishedSeq int                `json:"previousFinishedSeq"`
+		Opinion             *backlogRunOpinion `json:"opinion"`
 	}
-	if err := decodeBacklogRunJSON(w, r, &input, 4<<10); err != nil {
+	if err := decodeBacklogRunJSON(w, r, &input, 16<<10); err != nil {
+		return err
+	}
+	opinion, err := normalizeBacklogOpinion((*string)(input.Opinion))
+	if err != nil {
 		return err
 	}
 	if input.PreviousFinishedSeq < 1 {
@@ -116,7 +121,7 @@ func (s *Server) retryBacklogRunStage(w http.ResponseWriter, r *http.Request, c 
 		sum := sha256.Sum256(fmt.Appendf(nil, "%s\x00%d", parent.ID, parent.FinishedSeq))
 		request := store.BacklogRunRetryRecord{
 			ID: s.instanceID(fmt.Sprintf("backlog_retry_%x", sum[:16])), ParentRunID: parent.ID,
-			PreviousFinishedSeq: parent.FinishedSeq, Stage: plan.Stage, UnavailableDigest: unavailable,
+			PreviousFinishedSeq: parent.FinishedSeq, Stage: plan.Stage, UnavailableDigest: unavailable, Opinion: opinion,
 		}
 		_, err = s.Log.Append(r.Context(), scope.unit.ID, store.FactBacklogRunRetry, c.Role.String(), request,
 			store.AppendCondition{AfterSeq: len(scope.unitFacts),

@@ -1,0 +1,175 @@
+{
+  "projectId": "pe234",
+  "unitId": "auto-run-test-i18h",
+  "runId": "backlog_run_abd6ba69339cab1004f274cc1c32a1d4",
+  "generationId": "backlog_auto_run_test_i18h_6_af50f0a60ae095dc1ba864fc",
+  "environment": "test",
+  "snapshot": {
+    "projectId": "pe234",
+    "unitId": "auto-run-test-i18h",
+    "registrySeq": 8,
+    "pins": [
+      {
+        "kind": "brd",
+        "version": "v0.2",
+        "digest": "sha256:1a88680a0d1506cdc7a0cb0d2ec57b88013955d8e39fe08e06564e8cfa8f484a",
+        "format": "markdown",
+        "sourceSeq": 10,
+        "sourceHash": "sha256:8614ad6e7baeb3acde00be8a0e9b28cc23105a92be15fc50f4b23228e8fa5166"
+      },
+      {
+        "kind": "prd",
+        "version": "1.0.1",
+        "digest": "sha256:43fd853842f8daaacb399a6843ebfa40e64682a0a0aa8bdfe1806c03380b09e2",
+        "format": "markdown",
+        "sourceSeq": 2,
+        "sourceHash": "sha256:f5a193ed5b6cdc68121eb0c68538325033b201c7c07b29b0b004903368e7cba4"
+      },
+      {
+        "kind": "ad",
+        "version": "1.0.1",
+        "digest": "sha256:177c2a0f46b5ad42fa06af2569316e73bf2489648789ca2643ae105b97df1415",
+        "format": "markdown",
+        "sourceSeq": 4,
+        "sourceHash": "sha256:a773794526ece90cb9f51715657b110c492f6fd62abfa35b33a2da64ed4827bc"
+      },
+      {
+        "kind": "at",
+        "version": "1.0.1",
+        "digest": "sha256:184aede5c3e5c30ea49c45ad42cb23dbd34897fb185a32858baaffa7fb1264c4",
+        "format": "markdown",
+        "sourceSeq": 3,
+        "sourceHash": "sha256:897abffdb2d56e01fd8c4d345b3e700093ab0ec8ae4afa5302d166bf112221e6"
+      },
+      {
+        "kind": "proto",
+        "version": "1.0.1",
+        "digest": "sha256:a87154950233435e0eefdec220825acaf7822e15f3407815f07c5499d2242b83",
+        "format": "html",
+        "sourceSeq": 5,
+        "sourceHash": "sha256:c998fd727154f7394fd1ddea8afbd21d56a003d460fd8bd2aa12e49288036f38"
+      }
+    ],
+    "seq": 6,
+    "by": "PA",
+    "at": "2026-12-04T00:16:58Z",
+    "hash": "sha256:d917c5c1d1e95fee412370484290c5126414ebfaca4930614afb8167902f7893"
+  },
+  "confirmationSeq": 15,
+  "agentSteps": [
+    {
+      "id": "generate",
+      "state": "passed",
+      "agent": "go-backlog-workspace/v2",
+      "startedAt": "2026-12-04T00:17:01Z",
+      "finishedAt": "2026-12-04T00:17:01Z"
+    }
+  ],
+  "tests": {
+    "passed": 2,
+    "failed": 0
+  },
+  "commit": "sha256:ee8293c6c148ee4bd36595ec5f28c5c6a36e0744835eb0a062889507ff45f4f3",
+  "imageDigest": "sha256:2a9290bf401cda345992223899dd875b50af6befc5a5c8d285427925e15440c0",
+  "instance": {
+    "containerId": "eb3feef581fdb949b6b19f33cb2d84fa4d84a38827f6a04c5c0e035d2e9ecd13",
+    "healthStatus": 200,
+    "recordedAt": "2026-12-04T00:17:09Z"
+  },
+  "actions": [
+    {
+      "seq": 13,
+      "at": "2026-12-04T00:17:00Z",
+      "role": "PA",
+      "kind": "draft.rejected",
+      "opinion": "初稿的交接价值需要明确",
+      "before": "#12",
+      "after": "#12",
+      "subject": "backlog_auto_run_test_i18h_6_af50f0a60ae095dc1ba864fc"
+    },
+    {
+      "seq": 14,
+      "at": "2026-12-04T00:17:00Z",
+      "role": "PA",
+      "kind": "draft.edited",
+      "opinion": "补齐交接价值与追溯口径",
+      "before": "#12",
+      "after": "#14",
+      "subject": "backlog_auto_run_test_i18h_6_af50f0a60ae095dc1ba864fc"
+    },
+    {
+      "seq": 15,
+      "at": "2026-12-04T00:17:00Z",
+      "role": "PA",
+      "kind": "draft.confirmed",
+      "opinion": "核对修订与输入快照后确认",
+      "before": "#14",
+      "after": "#14",
+      "subject": "backlog_auto_run_test_i18h_6_af50f0a60ae095dc1ba864fc"
+    },
+    {
+      "seq": 17,
+      "at": "2026-12-04T00:17:01Z",
+      "role": "DA",
+      "kind": "contract.confirmed",
+      "opinion": "核对领料字段、自动用例和执行契约后确认",
+      "before": "#16",
+      "after": "#17",
+      "subject": "backlog_run_abd6ba69339cab1004f274cc1c32a1d4"
+    },
+    {
+      "seq": 30,
+      "at": "2026-12-04T00:17:11Z",
+      "role": "DA",
+      "kind": "manual.recorded",
+      "opinion": "暂缓通过，等待凭证补签",
+      "before": "#29",
+      "after": "#30",
+      "subject": "AC-002"
+    },
+    {
+      "seq": 31,
+      "at": "2026-12-04T00:17:11Z",
+      "role": "DA",
+      "kind": "manual.recorded",
+      "opinion": "复核通过，关闭本次手工验收",
+      "before": "#30",
+      "after": "#31",
+      "subject": "AC-002"
+    }
+  ],
+  "lockedDocumentHTTP": 200,
+  "testLogHTTP": 200,
+  "ledgerReferences": [
+    {
+      "seq": 19,
+      "type": "backlog.run.workspace.generated",
+      "at": "2026-12-04T00:17:01Z",
+      "actor": "DA"
+    },
+    {
+      "seq": 23,
+      "type": "backlog.run.tests.completed",
+      "at": "2026-12-04T00:17:05Z",
+      "actor": "DA"
+    },
+    {
+      "seq": 25,
+      "type": "backlog.run.committed",
+      "at": "2026-12-04T00:17:05Z",
+      "actor": "DA"
+    },
+    {
+      "seq": 27,
+      "type": "backlog.run.image.built",
+      "at": "2026-12-04T00:17:08Z",
+      "actor": "DA"
+    },
+    {
+      "seq": 29,
+      "type": "backlog.run.finished",
+      "at": "2026-12-04T00:17:09Z",
+      "actor": "DA"
+    }
+  ]
+}

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/zhangkun/i3-composer/internal/domain"
+	"github.com/zhangkun/i3-composer/internal/logsafe"
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
@@ -175,6 +176,7 @@ type backlogViewDraft struct {
 	ConfirmedAt       string                           `json:"confirmedAt,omitempty"`
 	ConfirmedBy       string                           `json:"confirmedBy,omitempty"`
 	ConfirmedSnapshot *domain.BacklogConfirmedSnapshot `json:"confirmedSnapshot,omitempty"`
+	Rejection         *store.BacklogDraftRejection     `json:"rejection,omitempty"`
 	// Check 是确认前逐项核对的当前结果：编辑过程中就能看到还差什么。
 	Check domain.BacklogConfirmCheck `json:"check"`
 }
@@ -203,6 +205,19 @@ func (s *Server) backlogViewDraft(r *http.Request, job store.BacklogGeneration) 
 		view.ConfirmedSnapshot = job.ConfirmedSnapshot
 	}
 	view.Check = checkBacklogView(view, answers)
+	if job.Rejection != nil {
+		rejection := *job.Rejection
+		if err := s.requireSignedRole(r, s.Sess.Get(r), ActView); err != nil {
+			rejection.Opinion = ""
+		} else {
+			rejection.Opinion = logsafe.Text(rejection.Opinion)
+		}
+		view.Rejection = &rejection
+		view.Check.Eligible = false
+		view.Check.Issues = append(view.Check.Issues, domain.BacklogEditIssue{
+			Category: "decision", ID: job.ID, Reason: store.ErrDraftDecisionClosed.Error(),
+		})
+	}
 	return view, nil
 }
 

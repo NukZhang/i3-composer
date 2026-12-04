@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -10,19 +11,20 @@ import (
 )
 
 const (
-	FactBacklogRunRequested    = "backlog.run.requested"
-	FactBacklogRunGuard        = "backlog.run.guard"
-	FactBacklogRunVersionGuard = "backlog.run.version.guard"
-	FactBacklogRunContract     = "backlog.run.contract.confirmed"
-	FactBacklogRunAdmitted     = "backlog.run.contract.admitted"
-	FactBacklogRunStarted      = "backlog.run.started"
-	FactBacklogRunWorkspace    = "backlog.run.workspace.generated"
-	FactBacklogSourceCheck     = "backlog.run.source.checked"
-	FactBacklogTestReport      = "backlog.run.tests.completed"
-	FactBacklogRunFinished     = "backlog.run.finished"
-	FactBacklogRunRetry        = "backlog.run.retry.requested"
-	FactBacklogRunRuntimeRetry = "backlog.run.runtime.retry.requested"
-	FactBacklogRunManual       = "backlog.run.manual.recorded"
+	FactBacklogRunRequested     = "backlog.run.requested"
+	FactBacklogRunGuard         = "backlog.run.guard"
+	FactBacklogRunVersionGuard  = "backlog.run.version.guard"
+	FactBacklogRunContract      = "backlog.run.contract.confirmed"
+	FactBacklogRunAdmitted      = "backlog.run.contract.admitted"
+	FactBacklogRunStarted       = "backlog.run.started"
+	FactBacklogRunWorkspace     = "backlog.run.workspace.generated"
+	FactBacklogSourceCheck      = "backlog.run.source.checked"
+	FactBacklogTestReport       = "backlog.run.tests.completed"
+	FactBacklogRunFinished      = "backlog.run.finished"
+	FactBacklogRunRetry         = "backlog.run.retry.requested"
+	FactBacklogRunRuntimeRetry  = "backlog.run.runtime.retry.requested"
+	FactBacklogRunDispatchRetry = "backlog.run.dispatch.retry.requested"
+	FactBacklogRunManual        = "backlog.run.manual.recorded"
 )
 
 type BacklogRunRequest struct {
@@ -73,6 +75,11 @@ type BacklogRunManual struct {
 	By       string `json:"by,omitempty"`
 	At       string `json:"at,omitempty"`
 	Seq      int    `json:"-"`
+}
+
+type BacklogRunManualRecord struct {
+	BacklogRunManual
+	Opinion string `json:"opinion,omitempty"`
 }
 
 type BacklogRunWorkspace struct {
@@ -176,6 +183,9 @@ type BacklogRun struct {
 	BuildEvidence       *BacklogRunBuild               `json:"-"`
 	CommitEvidence      *BacklogRunCommit              `json:"-"`
 	CommitSeq           int                            `json:"-"`
+	HumanActions        []BacklogHumanAction           `json:"-"`
+	DispatchSourceSeq   int                            `json:"dispatchSourceSeq,omitempty"`
+	DispatchRetrySeq    int                            `json:"-"`
 
 	finishedBy                string
 	finishedWithPreviewTarget bool
@@ -185,6 +195,14 @@ type BacklogRun struct {
 type BacklogRunContractRecord struct {
 	ID       string                    `json:"id"`
 	Contract domain.BacklogRunContract `json:"contract"`
+	Opinion  string                    `json:"opinion,omitempty"`
+}
+
+type BacklogRunDispatchRetryRecord struct {
+	ID               string `json:"id"`
+	SourceSeq        int    `json:"sourceSeq"`
+	RuntimeAttemptID string `json:"runtimeAttemptId,omitempty"`
+	Opinion          string `json:"opinion"`
 }
 
 type BacklogRunResultRecord struct {
@@ -230,6 +248,7 @@ func ProjectBacklogRuns(project, unit, registryLog string, registryFacts, facts 
 			runs = append(runs, BacklogRun{
 				BacklogRunRequest: in.BacklogRunRequest, Status: status, By: fact.Actor, At: fact.At,
 				Contract: in.Contract, Gaps: in.Gaps, Manual: make(map[string]BacklogRunManual),
+				DispatchSourceSeq: fact.Seq,
 			})
 			if status == "queued" {
 				runs[len(runs)-1].recordStage(fact, "request", "passed")
@@ -256,6 +275,10 @@ func ProjectBacklogRuns(project, unit, registryLog string, registryFacts, facts 
 				continue
 			}
 			child := parent.stageRetryChild(fact, retry, *plan)
+			action := NewBacklogHumanAction(fact, "run.retried", retry.Opinion,
+				parent.ID+" "+BacklogVersionSeq(retry.PreviousFinishedSeq), child.ID, retry.Stage)
+			parent.HumanActions = append(parent.HumanActions, action)
+			child.HumanActions = append(child.HumanActions, action)
 			parent.RetryRunID = child.ID
 			index[child.ID] = len(runs)
 			runs = append(runs, child)
@@ -265,7 +288,7 @@ func ProjectBacklogRuns(project, unit, registryLog string, registryFacts, facts 
 			if !hasBacklogGuard(guards, fact) {
 				continue
 			}
-		case FactBacklogRunContract, FactBacklogRunStarted, FactBacklogRunWorkspace, FactBacklogSourceCheck, FactBacklogTestReport, FactBacklogRunFinished, FactBacklogRunManual, FactBacklogRunStage, FactBacklogRunCommitted, FactBacklogRunImageBuilt, FactBacklogRunRuntimeRetry:
+		case FactBacklogRunContract, FactBacklogRunStarted, FactBacklogRunWorkspace, FactBacklogSourceCheck, FactBacklogTestReport, FactBacklogRunFinished, FactBacklogRunManual, FactBacklogRunStage, FactBacklogRunCommitted, FactBacklogRunImageBuilt, FactBacklogRunRuntimeRetry, FactBacklogRunDispatchRetry:
 		default:
 			continue
 		}
@@ -278,7 +301,8 @@ func ProjectBacklogRuns(project, unit, registryLog string, registryFacts, facts 
 			return nil, fmt.Errorf("重放 %s 失败：%w", fact, err)
 		}
 		if (key.VersionGuarded || fact.Type == FactBacklogRunCommitted || fact.Type == FactBacklogRunImageBuilt ||
-			fact.Type == FactBacklogRunRuntimeRetry || (fact.Type == FactBacklogRunStage && key.RuntimeAttemptID != "")) &&
+			fact.Type == FactBacklogRunRuntimeRetry || fact.Type == FactBacklogRunDispatchRetry ||
+			(fact.Type == FactBacklogRunStage && key.RuntimeAttemptID != "")) &&
 			!hasBacklogGuard(versionProofs, fact) {
 			continue
 		}
@@ -301,7 +325,7 @@ func ProjectBacklogRuns(project, unit, registryLog string, registryFacts, facts 
 			if retries[attempt] || !run.canApplyRuntimeRetry(retry, runs) {
 				continue
 			}
-			run.queueRuntimeRetry(retry)
+			run.queueRuntimeRetry(fact, retry)
 			retries[attempt] = true
 		default:
 			if err := run.apply(fact); err != nil {
@@ -347,8 +371,26 @@ func (run *BacklogRun) apply(fact Fact) error {
 		if err := json.Unmarshal(fact.Payload, &event); err != nil {
 			return err
 		}
+		run.HumanActions = append(run.HumanActions, NewBacklogHumanAction(fact, "contract.confirmed", event.Opinion,
+			BacklogVersionSeq(run.DispatchSourceSeq), BacklogVersionSeq(fact.Seq), run.ID))
 		run.Contract, run.Gaps, run.Status = &event.Contract, nil, "queued"
+		run.DispatchSourceSeq = fact.Seq
 		run.recordStage(fact, "request", "passed")
+	case FactBacklogRunDispatchRetry:
+		if run.Status != "queued" || run.DispatchRetrySeq != 0 {
+			return nil
+		}
+		var event BacklogRunDispatchRetryRecord
+		if err := json.Unmarshal(fact.Payload, &event); err != nil {
+			return err
+		}
+		if event.SourceSeq > 0 && event.SourceSeq == run.DispatchSourceSeq &&
+			event.RuntimeAttemptID == run.RuntimeAttemptID && event.Opinion != "" {
+			// 调度请求留痕，但不把调度或工作流启动标记为成功。
+			run.DispatchRetrySeq = fact.Seq
+			run.HumanActions = append(run.HumanActions, NewBacklogHumanAction(fact, "run.dispatch-retried", event.Opinion,
+				BacklogVersionSeq(event.SourceSeq), BacklogVersionSeq(fact.Seq), cmp.Or(run.RuntimeAttemptID, run.ID)))
+		}
 	case FactBacklogRunStarted:
 		if run.Status == "queued" && run.RuntimeAttemptID == "" {
 			run.Status, run.StartedAt = "running", fact.At
@@ -447,11 +489,15 @@ func (run *BacklogRun) apply(fact Fact) error {
 		if run.Status != "passed" {
 			return nil
 		}
-		var result BacklogRunManual
-		if err := json.Unmarshal(fact.Payload, &result); err != nil {
+		var event BacklogRunManualRecord
+		if err := json.Unmarshal(fact.Payload, &event); err != nil {
 			return err
 		}
+		result := event.BacklogRunManual
 		if slices.Contains(run.ManualTestIDs, result.TestID) {
+			previous := cmp.Or(run.Manual[result.TestID].Seq, run.FinishedSeq)
+			run.HumanActions = append(run.HumanActions, NewBacklogHumanAction(fact, "manual.recorded",
+				event.Opinion, BacklogVersionSeq(previous), BacklogVersionSeq(fact.Seq), result.TestID))
 			result.At, result.By, result.Seq = fact.At, fact.Actor, fact.Seq
 			run.Manual[result.TestID] = result
 		}

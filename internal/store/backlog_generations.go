@@ -18,6 +18,7 @@ const (
 	// 草稿修订与确认（#160）：修订叠在生成结果上得到当前版本，确认锁住版本与输入快照。
 	FactBacklogGenerationEdited    = "backlog.generation.edited"
 	FactBacklogGenerationConfirmed = "backlog.generation.confirmed"
+	FactBacklogGenerationRejected  = "backlog.generation.rejected"
 
 	BacklogGenerationQueued    = "queued"
 	BacklogGenerationGenerated = "generated"
@@ -41,6 +42,11 @@ type BacklogGenerationRequest struct {
 	RetryOf             string               `json:"retryOf,omitempty"`
 	TaskContract        *BacklogTaskContract `json:"taskContract,omitempty"`
 	TaskContractVersion int                  `json:"taskContractVersion,omitempty"`
+}
+
+type BacklogGenerationReservationRecord struct {
+	BacklogGenerationRequest
+	Action BacklogDraftAction `json:"action,omitzero"`
 }
 
 // SameReservation 比较事实与 Dapr 输入中的契约正文，指针地址在反序列化后会变化。
@@ -74,6 +80,8 @@ type BacklogGeneration struct {
 	FinishedAt    string                     `json:"-"`
 	FinishedSeq   int                        `json:"-"`
 	Confirmations []BacklogConfirmationEvent `json:"-"`
+	HumanActions  []BacklogHumanAction       `json:"-"`
+	Rejection     *BacklogDraftRejection     `json:"-"`
 	Progress      *BacklogGenerationProgress
 
 	// Current 是生成结果叠上全部修订之后的草稿；Revision 是最后一次修订的序号。
@@ -116,9 +124,13 @@ func ProjectBacklogGenerations(project, unit, registryLog string, registryFacts,
 			if registryLog != unit && !hasBacklogGuard(guards, fact) {
 				continue
 			}
-			var request BacklogGenerationRequest
-			if err := json.Unmarshal(fact.Payload, &request); err != nil {
+			var reservation BacklogGenerationReservationRecord
+			if err := json.Unmarshal(fact.Payload, &reservation); err != nil {
 				return nil, fmt.Errorf("重放 %s 失败：%w", fact, err)
+			}
+			request := reservation.BacklogGenerationRequest
+			if reservation.Action.Opinion != "" && (request.RetryOf == "" || !hasBacklogGuard(guards, fact)) {
+				continue
 			}
 			if _, exists := index[request.ID]; exists || request.ProjectID != project || request.UnitID != unit || request.ID == "" {
 				continue
@@ -136,6 +148,8 @@ func ProjectBacklogGenerations(project, unit, registryLog string, registryFacts,
 				parent := &jobs[parentIndex]
 				parent.Retried = true
 				job.RootID, job.Attempt = parent.RootID, parent.Attempt+1
+				job.HumanActions = append(job.HumanActions, NewBacklogHumanAction(fact, "generation.retried",
+					reservation.Action.Opinion, parent.ID, job.ID, job.ID))
 			}
 			index[request.ID] = len(jobs)
 			jobs = append(jobs, job)
@@ -171,14 +185,15 @@ func ProjectBacklogGenerations(project, unit, registryLog string, registryFacts,
 				return nil, fmt.Errorf("重放 %s 失败：%w", fact, err)
 			}
 			i, ok := index[edit.ID]
-			if !ok || jobs[i].Draft == nil || fact.Seq <= jobs[i].Revision {
+			if !ok || jobs[i].Draft == nil || fact.Seq <= jobs[i].Revision ||
+				!edit.Action.matches(jobs[i].Revision) || (edit.Action.ExpectedRevision != nil && !hasBacklogGuard(guards, fact)) {
 				continue
 			}
 			current, err := domain.ApplyBacklogDraftEdit(jobs[i].Current, edit.Edit, nil)
 			if err != nil {
 				return nil, fmt.Errorf("重放修订 %s 失败：%w", fact, err)
 			}
-			jobs[i].Current, jobs[i].Revision = current, fact.Seq
+			jobs[i].acceptDraftEdit(fact, current, edit.Action.Opinion)
 
 		case FactBacklogGenerationConfirmed:
 			// 旧记录可直接回放。已经标记为跨账本写入的事实必须有对应凭据。
@@ -190,16 +205,27 @@ func ProjectBacklogGenerations(project, unit, registryLog string, registryFacts,
 				return nil, fmt.Errorf("重放 %s 失败：%w", fact, err)
 			}
 			i, ok := index[confirmation.ID]
-			if !ok || jobs[i].Draft == nil || fact.Seq <= jobs[i].Confirmed {
+			if !ok || jobs[i].Draft == nil || fact.Seq <= jobs[i].Confirmed || jobs[i].Rejection != nil ||
+				!confirmation.Action.matches(jobs[i].Revision) || (confirmation.Action.ExpectedRevision != nil && !hasBacklogGuard(guards, fact)) ||
+				(confirmation.Action.Opinion != "" && !jobs[i].pendingDraft()) {
 				continue
 			}
-			draft := jobs[i].Current
-			jobs[i].Confirmed, jobs[i].ConfirmedDraft = fact.Seq, &draft
-			// 确认人取账本事实的 actor（服务端会话签出来的角色）；payload 里不放 actor，
-			// 免得同一条事实有两个自相矛盾的作者。
-			jobs[i].ConfirmedBy, jobs[i].ConfirmedAt = fact.Actor, fact.At
-			jobs[i].ConfirmedSnapshot = &confirmation.Snapshot
-			jobs[i].Confirmations = append(jobs[i].Confirmations, BacklogConfirmationEvent{Seq: fact.Seq, At: fact.At, By: fact.Actor, Snapshot: confirmation.Snapshot})
+			jobs[i].acceptDraftConfirmation(fact, confirmation.Snapshot, confirmation.Action.Opinion)
+
+		case FactBacklogGenerationRejected:
+			if !hasBacklogGuard(guards, fact) {
+				continue
+			}
+			var rejection backlogGenerationRejectRecord
+			if err := json.Unmarshal(fact.Payload, &rejection); err != nil {
+				return nil, fmt.Errorf("重放 %s 失败：%w", fact, err)
+			}
+			i, ok := index[rejection.ID]
+			if !ok || rejection.Action.Opinion == "" || rejection.Action.ExpectedRevision == nil ||
+				!rejection.Action.matches(jobs[i].Revision) || !jobs[i].pendingDraft() {
+				continue
+			}
+			jobs[i].acceptDraftRejection(fact, rejection.Action.Opinion)
 		}
 	}
 	slices.Reverse(jobs)

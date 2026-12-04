@@ -248,6 +248,10 @@ function grayModule(name) {
       :aria-current="S.view === 'deliveryMetrics' ? 'page' : undefined" @click="go('deliveryMetrics')">
       <span aria-hidden="true" v-html="icon('list')" /> 交付指标
     </button>
+    <button type="button" class="trow metrics-nav" :class="{ on: S.view === 'backlogAudit' }"
+      :aria-current="S.view === 'backlogAudit' ? 'page' : undefined" @click="go('backlogAudit')">
+      <span aria-hidden="true" v-html="icon('list')" /> 执行审计
+    </button>
     <div class="trow" :class="{ on: S.view === 'tech' }" @click="go('tech')">
       <span v-html="icon('cpu')" /> 技术架构
     </div>

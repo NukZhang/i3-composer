@@ -88,7 +88,18 @@ function inputsURL(request) {
   return '/api/projects/' + request.project + '/units/' + request.unit + '/backlog-inputs';
 }
 
-async function confirmGeneration(fixture) {
+const draftOpinions = {
+  rejected: '初稿的交接价值需要明确',
+  edited: '补齐交接价值与追溯口径',
+  confirmed: '核对修订与输入快照后确认',
+};
+const contractOpinion = '核对领料字段、自动用例和执行契约后确认';
+
+function fillOpinion(scope, opinion) {
+  return scope.getByLabel('操作意见', { exact: true }).fill(opinion);
+}
+
+async function confirmGeneration(fixture, verifyDecisions = false) {
   const { page, panel, lock, generate, generationURL, waitGeneration, open, openGeneration, facts } = fixture;
   const snapshot = await lock();
   const generation = await waitGeneration((await generate(snapshot)).id);
@@ -98,7 +109,33 @@ async function confirmGeneration(fixture) {
 
   await open();
   await openGeneration(generation.id);
-  const response = await postFromUI(page, url + '/confirmation', panel.getByTestId('backlog-edits-confirm'));
+  const edits = panel.getByTestId('backlog-edits');
+  const confirm = edits.getByTestId('backlog-edits-confirm');
+  if (verifyDecisions) {
+    const { request } = fixture;
+    const reject = edits.getByTestId('backlog-edits-reject');
+    assert.ok(await reject.isDisabled());
+    assert.ok(await confirm.isDisabled());
+    await fillOpinion(edits, draftOpinions.rejected);
+    const rejected = await readJSON(await postFromUI(page, url + '/rejection', reject), 200);
+    const rejection = rejected.draft.rejection;
+    assert.equal(rejection.revision, 0);
+    await edits.getByText('当前版本已拒绝，请先保存新的修订。', { exact: true }).waitFor();
+    const draftAudit = await request('GET', url + '/audit');
+    const [action] = draftAudit.actions;
+    assert.deepEqual([action.kind, action.seq, action.role, action.opinion], ['draft.rejected', rejection.seq, 'PA', draftOpinions.rejected]);
+    assert.match(action.before, /^#\d+$/);
+    assert.equal(action.before, action.after);
+    assert.deepEqual((await request('GET', url + '/runs')).runs, []);
+    await edits.getByTestId('backlog-edit-story-value-US-002').fill('交接记录可追溯');
+    await fillOpinion(edits, draftOpinions.edited);
+    await readJSON(await postFromUI(page, url + '/edits', edits.getByTestId('backlog-edits-save')), 200);
+    await edits.getByText('当前版本已拒绝，请先保存新的修订。', { exact: true }).waitFor({ state: 'hidden' });
+    assert.ok(await confirm.isDisabled());
+    pass('意见未填时不能确认或拒绝，拒绝后仅能经实际修订产生新版本，草稿尚无执行也可追溯');
+  }
+  await fillOpinion(edits, draftOpinions.confirmed);
+  const response = await postFromUI(page, url + '/confirmation', confirm);
   const confirmation = await readJSON(response, 200);
   assert.equal(confirmation.confirmedCurrent, true, JSON.stringify(confirmation));
   assert.deepEqual(confirmation.draft.confirmedSnapshot, { seq: snapshot.seq, hash: snapshot.hash });
@@ -345,12 +382,19 @@ async function exercisePreview(page, link, runPath, run, screenshot) {
   }
 }
 
+function manualOpinion(passed) {
+  return passed ? '复核通过，关闭本次手工验收' : '暂缓通过，等待凭证补签';
+}
+
 async function recordManual(page, request, runPath, check, passed, evidence) {
   await check.getByLabel('人工判定', { exact: true }).selectOption(passed ? 'passed' : 'failed');
   await check.getByLabel('人工证据', { exact: true }).fill(evidence);
-  const response = await postFromUI(page, runPath + '/manual',
-    check.getByRole('button', { name: '保存人工结果', exact: true }));
-  assert.deepEqual(response.request().postDataJSON(), { testId: 'AC-002', passed, evidence });
+  const opinion = manualOpinion(passed);
+  const button = check.getByRole('button', { name: '保存人工结果', exact: true });
+  assert.ok(await button.isDisabled());
+  await fillOpinion(check, opinion);
+  const response = await postFromUI(page, runPath + '/manual', button);
+  assert.deepEqual(response.request().postDataJSON(), { testId: 'AC-002', passed, evidence, opinion });
   const saved = await readJSON(response, 200);
   const run = await request('GET', runPath);
   assert.equal(run.status, 'passed');
@@ -502,7 +546,7 @@ async function verifyDeliveryDashboard({ page, request, screenshot }, sample, ru
 
 async function testRun(fixture) {
   const { page, panel, request, role, open, openGeneration, facts, screenshot } = fixture;
-  const confirmed = await confirmGeneration(fixture);
+  const confirmed = await confirmGeneration(fixture, true);
   const { runsPath, confirmationSeq, generationId } = confirmed;
   await panel.getByText('自动跑通执行范围', { exact: true }).click();
   await panel.getByLabel('目标环境', { exact: true }).selectOption('test');
@@ -552,9 +596,10 @@ async function testRun(fixture) {
   await capture(fixture, contractInput, '02-da-contract.png');
   const notifications = await openNotifications(page, fixture.base);
   assert.equal(await receiptCard(notifications, initial.id).count(), 0);
+  await fillOpinion(detail.getByTestId('backlog-run-contract'), contractOpinion);
   const contractResponse = await postFromUI(page, runPath + '/contract',
     detail.getByRole('button', { name: '提交契约并继续', exact: true }));
-  assert.deepEqual(contractResponse.request().postDataJSON(), contract);
+  assert.deepEqual(contractResponse.request().postDataJSON(), { ...contract, opinion: contractOpinion });
   const queued = await readJSON(contractResponse, 202);
   assert.equal(queued.id, initial.id);
   assert.equal(queued.status, 'queued');
@@ -737,6 +782,90 @@ async function testRun(fixture) {
   });
   firstProjectRun = { runPath, requestId: start.requestId, record, ready, sourceLookup: lookup.status() };
   pass('AC-002 在页面先显示人工未通过，再显示人工通过，两次证据均可回放');
+  await verifyHistoricalAudit(fixture, runPath, confirmed, ready);
+}
+
+async function verifyHistoricalAudit(fixture, runPath, confirmed, ready) {
+  const { page, request, facts } = fixture;
+  const runsPath = '/api/projects/' + encodeURIComponent(request.project) + '/backlog-audit';
+  const before = await Promise.all([facts(), facts('units')]);
+  const index = await request('GET', runsPath + '?runId=' + encodeURIComponent(ready.id));
+  assert.equal(index.runs.length, 1);
+  const [entry] = index.runs;
+  assert.deepEqual([entry.runId, entry.unitId, entry.generationId], [ready.id, request.unit, confirmed.generationId]);
+  assert.equal(entry.snapshot, undefined, '索引只返回摘要');
+  const auditPath = runPath + '/audit';
+  const audit = await request('GET', auditPath);
+  const accepted = runFacts(before[0], ready.id);
+  const auditActions = audit.actions;
+  const actionOf = kind => auditActions.find(action => action.kind === kind);
+  const rejected = actionOf('draft.rejected');
+  const edited = actionOf('draft.edited');
+  const confirmedDraft = actionOf('draft.confirmed');
+  const contract = actionOf('contract.confirmed');
+  assert.deepEqual([rejected.opinion, edited.opinion, confirmedDraft.opinion, contract.opinion],
+    [draftOpinions.rejected, draftOpinions.edited, draftOpinions.confirmed, contractOpinion]);
+  assert.deepEqual([rejected.role, edited.role, confirmedDraft.role, contract.role], ['PA', 'PA', 'PA', 'DA']);
+  assert.ok(rejected.seq < edited.seq && edited.seq < confirmedDraft.seq && confirmedDraft.seq < contract.seq);
+  assert.equal(confirmedDraft.seq, confirmed.confirmationSeq);
+  assert.equal(edited.before, rejected.after);
+  assert.equal(edited.after, '#' + edited.seq);
+  assert.equal(confirmedDraft.before, edited.after);
+  assert.equal(confirmedDraft.after, edited.after);
+  assert.deepEqual(auditActions.filter(action => action.kind === 'manual.recorded').map(action => action.opinion),
+    [manualOpinion(false), manualOpinion(true)]);
+  for (const { payload } of before[0].filter(fact => fact.type.startsWith('backlog.'))) {
+    assert.equal(payload?.opinion, undefined, '普通事实摘要不返回操作意见');
+  }
+  assert.equal(audit.productionStatus, 'unknown', '测试预览没有生产批次证据');
+  const byType = type => accepted.find(fact => fact.type === type);
+  assert.deepEqual(audit.snapshot.pins, confirmed.snapshot.pins);
+  assert.equal(audit.snapshot.hash, confirmed.snapshot.hash);
+  assert.equal(audit.confirmationSeq, confirmed.confirmationSeq);
+  assert.equal(audit.tests.passed, byType('backlog.run.tests.completed').payload.passed);
+  assert.deepEqual(audit.sourceChecks, ready.sourceCheck.steps.map(({ command }) => ({ command, passed: true })));
+  assert.equal(audit.commit, byType('backlog.run.committed').payload.number);
+  const built = byType('backlog.run.image.built');
+  const buildStep = audit.timeline.steps.find(step => step.id === 'build');
+  assert.equal(built.payload.commitNumber, audit.commit);
+  assert.equal(buildStep.finishedAt, built.at);
+  assert.equal(audit.imageDigest, byType('backlog.run.finished').payload.imageDigest);
+  assert.equal(audit.imageDigest, ready.buildEvidence.artifact.imageDigest);
+  assert.equal(audit.instance.containerId, byType('backlog.run.finished').payload.containerId);
+  assert.equal(audit.instance.healthStatus, 200);
+  assert.equal(audit.instance.recordedAt, byType('backlog.run.finished').at);
+  const generated = audit.timeline.steps.find(step => step.id === 'generate');
+  assert.equal(generated.agent, byType('backlog.run.workspace.generated').payload.generator);
+  await request('GET', runsPath.replace(request.project, 'unknown-project') + '?runId=' + encodeURIComponent(ready.id), undefined, 404);
+  assert.deepEqual(await Promise.all([facts(), facts('units')]), before, '审计接口不写账本');
+  pass('项目和执行 ID 绑定原锁定输入、Agent 版本、提交、测试、镜像和实例证据');
+
+  await page.getByRole('button', { name: '执行审计', exact: true }).click();
+  await page.getByLabel('项目', { exact: true }).selectOption(request.project);
+  await page.getByLabel('执行 ID', { exact: true }).fill(ready.id);
+  await page.getByRole('button', { name: '查询', exact: true }).click();
+  const detail = page.getByRole('region', { name: '执行审计 ' + ready.id, exact: true });
+  await detail.getByText(audit.instance.containerId, { exact: true }).waitFor();
+  await detail.getByRole('link', { name: '下载测试日志证据', exact: true }).waitFor();
+  const testLog = detail.getByRole('link', { name: '下载测试日志证据', exact: true });
+  const log = await page.request.get(new URL(await testLog.getAttribute('href'), page.url()).href);
+  assert.equal(log.status(), 200);
+  assert.equal('sha256:' + createHash('sha256').update(await log.body()).digest('hex'), ready.testReport.logDigest);
+  const prdLink = detail.getByRole('link', { name: /^PRD / });
+  const oldSource = await page.request.get(new URL(await prdLink.getAttribute('href'), page.url()).href);
+  assert.equal(oldSource.status(), 200);
+  assert.doesNotMatch(await oldSource.text(), /登记领料并记录经办人/);
+  await capture(fixture, detail.getByRole('heading', { name: '执行证据', exact: true }), '29-historical-audit.png');
+  await detail.getByText(contractOpinion, { exact: true }).waitFor();
+  await detail.getByText('判不了，缺少本次执行与生产发布的关联记录。', { exact: true }).waitFor();
+  await capture(fixture, detail.getByText(draftOpinions.edited, { exact: true }), '30-human-audit.png');
+  pass('执行审计显示 PA 和 DA 的意见、前后版本及人工验证，并对普通事实摘要隐藏意见');
+  saveFacts(request, 'historical-audit', {
+    audit, sourceStatus: oldSource.status(), logStatus: log.status(),
+    ledger: accepted.filter(fact => ['backlog.run.workspace.generated', 'backlog.run.tests.completed',
+      'backlog.run.committed', 'backlog.run.image.built', 'backlog.run.finished'].includes(fact.type)),
+  });
+  pass('源码输入换版后仍可从审计界面回读原件和同一执行的测试日志');
 }
 
 function assertStaleValidity(validity, inputs) {
@@ -1336,6 +1465,8 @@ async function verifyManualTestRecovery(fixture, runPath, failed, detail) {
   assert.deepEqual(runFacts(before, failed.id).filter(({ type }) => type === 'backlog.run.retry.requested'), []);
   assert.equal((await request('GET', runPath.slice(0, runPath.lastIndexOf('/')))).runs.length, 1);
   const retry = detail.getByRole('button', { name: '从失败节点重试', exact: true });
+  const opinion = '核对失败报告后显式重试测试';
+  await fillOpinion(detail.getByTestId('backlog-stage-retry'), opinion);
   const response = await postFromUI(page, runPath + '/retry', retry);
   const child = await readJSON(response, 202);
   assert.notEqual(child.id, failed.id);
@@ -1349,6 +1480,8 @@ async function verifyManualTestRecovery(fixture, runPath, failed, detail) {
     await delay(300);
   } while (Date.now() < deadline);
   assert.equal(result.status, 'failed');
+  const audit = await request('GET', childPath + '/audit');
+  assert.equal(audit.actions.find(action => action.kind === 'run.retried').opinion, opinion);
   assert.equal(result.retryParentId, failed.id);
   assert.equal(result.retryStage, 'tests');
   assert.equal(result.result.stage, 'tests');
@@ -1596,8 +1729,10 @@ async function runtimeRetryRun(fixture) {
   await capture(fixture, retryButton, '23-runtime-launch-failed.png');
   pass('专用网络地址耗尽让真实容器启动失败，保留本轮构建证据且不开放预览');
 
+  const opinion = '释放测试网络地址后重新启动实例';
+  await fillOpinion(detail.getByTestId('backlog-run-runtime-retry'), opinion);
   const retry = await postFromUI(page, retryPath, retryButton);
-  assert.deepEqual(retry.request().postDataJSON(), payload);
+  assert.deepEqual(retry.request().postDataJSON(), { ...payload, opinion });
   assert.equal((await readJSON(retry, 202)).id, initial.id);
 
   let recovered;
@@ -1795,8 +1930,10 @@ async function checkRetryRun(fixture) {
   await parentDetail.getByTestId('backlog-run-timeline').locator('[data-step="check"][data-state="failed"]').waitFor();
   await retryPlan.getByText('生成工作区', { exact: true }).waitFor();
   await capture(fixture, retryButton, '25-source-check-retry.png');
+  const opinion = '恢复源文件检查环境后重试';
+  await fillOpinion(retryPlan, opinion);
   const response = await postFromUI(page, pathFor(parent.id) + '/retry', retryButton);
-  assert.deepEqual(response.request().postDataJSON(), payload);
+  assert.deepEqual(response.request().postDataJSON(), { ...payload, opinion });
   const accepted = await readJSON(response, 202);
   assert.ok(accepted.id);
   const recoveredPath = pathFor(accepted.id);
@@ -2100,7 +2237,12 @@ async function backlogResumeRun(fixture) {
   await role('PA');
   await reloadScope();
   const detail = runDetail(panel, runId);
+  const opinion = '确认工作流服务恢复后重新调度';
+  await fillOpinion(detail.getByTestId('backlog-run-dispatch-retry'), opinion);
   const response = await postFromUI(page, dispatchPath, detail.getByRole('button', { name: '重试启动执行', exact: true }));
+  assert.deepEqual(response.request().postDataJSON(), { opinion, expectedSourceSeq: reservation.seq });
+  const audit = await request('GET', runPath + '/audit');
+  assert.equal(audit.actions.find(action => action.kind === 'run.dispatch-retried').opinion, opinion);
   const dispatched = await readJSON(response, 202);
   assert.equal(dispatched.id, runId);
   const recovered = await waitReady(request, runPath);
@@ -2183,7 +2325,7 @@ async function main() {
   }
 }
 
-const expected = 33 + (process.env.I3_PREVIEW_STOP_DIR ? 1 : 0) +
+const expected = 37 + (process.env.I3_PREVIEW_STOP_DIR ? 1 : 0) +
   (process.env.I3_RUNTIME_FAIL_DIR ? 2 : 0) + (process.env.I3_RETRY_FAULT_DIR ? 3 : 0) +
   (process.env.I3_RESUME_CONTROL_DIR ? 4 : 0);
 main().finally(() => console.log('SUMMARY ' + passed + '/' + expected + ' passed'));

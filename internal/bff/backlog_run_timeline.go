@@ -2,6 +2,7 @@ package bff
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/zhangkun/i3-composer/internal/logsafe"
 	"github.com/zhangkun/i3-composer/internal/store"
@@ -38,6 +39,10 @@ func backlogRunForView(run store.BacklogRun) store.BacklogRun {
 }
 
 func redactBacklogFactSummary(kind string, payload map[string]any) {
+	if strings.HasPrefix(kind, "backlog.") {
+		// 意见正文走带会话和项目归属校验的审计读取。
+		delete(payload, "opinion")
+	}
 	switch kind {
 	case store.FactBacklogRunFinished, store.FactBacklogSourceCheck, store.FactBacklogTestReport:
 		if value, ok := payload["error"].(string); ok {

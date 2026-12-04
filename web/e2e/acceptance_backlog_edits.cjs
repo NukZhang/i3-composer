@@ -136,6 +136,7 @@ async function main({
   if (await saveBtn.isDisabled()) {
     await section.getByTestId('backlog-edit-story-value-US-002').fill('交接可追溯');
   }
+  await section.getByLabel('操作意见', { exact: true }).fill('补充交接价值');
   await saveBtn.click();
   await section.getByTestId('backlog-edits-notice').waitFor();
   // 确认是 PA 的口径裁决：界面打开时是 BA 视角，按之前先切回 PA。
@@ -146,6 +147,7 @@ async function main({
   const panel2 = page.getByRole('region', { name: 'Backlog 草稿生成', exact: true });
   const section2 = panel2.getByTestId('backlog-edits');
   await section2.waitFor();
+  await section2.getByLabel('操作意见', { exact: true }).fill('核对待确认项及修订后确认');
   await section2.getByTestId('backlog-edits-confirm').click();
   // 「清单全绿」不等于「这一版已确认」：等的是确认标记，不是清单。
   await section.getByTestId('backlog-edits-confirmed').getByText(/已确认/).waitFor();
@@ -185,7 +187,11 @@ async function main({
   pass('确认后可执行；确认后又改一版，则要新版本再确认');
 
   // —— 修订挂到不存在的 Story 上被拒、越权被拒，账本都不变。
-  const beforeRejections = (await facts()).length;
+  // 刚启动的工作项仍会追加执行事实，只核对被拒请求可能改变的草稿事实。
+  const draftDecisions = async () => (await facts()).filter(({ type, payload }) =>
+    ['backlog.generation.edited', 'backlog.generation.confirmed', 'backlog.generation.rejected'].includes(type) &&
+    payload.id === job.id);
+  const beforeRejections = await draftDecisions();
   const unknown = await request('POST', generationPrefix + encodeURIComponent(job.id) + '/edits', {
     edit: { stories: { 'US-404': { title: '不存在的故事' } } },
   }, 400);
@@ -196,7 +202,7 @@ async function main({
   }, 403);
   await request('POST', generationPrefix + encodeURIComponent(job.id) + '/confirmation', undefined, 403);
   await role('PA');
-  assert.equal((await facts()).length, beforeRejections, '被拒的修订与越权确认都不该落账');
+  assert.deepEqual(await draftDecisions(), beforeRejections, '被拒的修订与越权确认都不该落账');
   pass('改到不存在的对象与越权写入都被拒，账本不变');
 
   // —— 历史生成记录只读：只有最近一轮能改能确认，更早的一轮只读。

@@ -112,6 +112,9 @@ func (s *Server) backlogGeneration(w http.ResponseWriter, r *http.Request, c req
 	var draft any
 	if view != nil {
 		draft = view
+		if view.Rejection != nil {
+			w.Header().Set("Cache-Control", "no-store")
+		}
 	}
 	writeJSON(w, http.StatusOK, struct {
 		backlogGenerationSummary
@@ -188,7 +191,7 @@ func (s *Server) startBacklogGeneration(w http.ResponseWriter, r *http.Request, 
 			SnapshotSeq: snapshot.Seq, SnapshotHash: snapshot.Hash,
 			WorkflowVersion: store.BacklogGenerationTrackedWorkflow,
 		}
-		err = s.reserveBacklogGeneration(w, r, c, scope, request, id, 1)
+		err = s.reserveBacklogGeneration(w, r, c, scope, request, id, 1, "")
 		if errors.Is(err, store.ErrAppendBusy) {
 			return errAppendBusy
 		}
@@ -201,6 +204,16 @@ func (s *Server) startBacklogGeneration(w http.ResponseWriter, r *http.Request, 
 
 func (s *Server) retryBacklogGeneration(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	if err := s.requireSignedRole(r, c.Role, ActBacklogGenerate); err != nil {
+		return err
+	}
+	var in struct {
+		Opinion *string `json:"opinion"`
+	}
+	if err := decodeOptionalBacklogActionJSON(w, r, &in); err != nil {
+		return err
+	}
+	opinion, err := normalizeBacklogOpinion(in.Opinion)
+	if err != nil {
 		return err
 	}
 	id := r.PathValue("generationID")
@@ -231,7 +244,7 @@ func (s *Server) retryBacklogGeneration(w http.ResponseWriter, r *http.Request, 
 		request.ID = parent.RootID + "_a" + strconv.Itoa(attempt)
 		request.RetryOf = id
 		request.WorkflowVersion = store.BacklogGenerationTrackedWorkflow
-		err = s.reserveBacklogGeneration(w, r, c, scope, request, parent.RootID, attempt)
+		err = s.reserveBacklogGeneration(w, r, c, scope, request, parent.RootID, attempt, opinion)
 		if errors.Is(err, store.ErrAppendBusy) {
 			return errAppendBusy
 		}
@@ -242,7 +255,7 @@ func (s *Server) retryBacklogGeneration(w http.ResponseWriter, r *http.Request, 
 	return store.ErrAppendBusy
 }
 
-func (s *Server) reserveBacklogGeneration(w http.ResponseWriter, r *http.Request, c reqCtx, scope backlogScope, request store.BacklogGenerationRequest, rootID string, attempt int) error {
+func (s *Server) reserveBacklogGeneration(w http.ResponseWriter, r *http.Request, c reqCtx, scope backlogScope, request store.BacklogGenerationRequest, rootID string, attempt int, opinion string) error {
 	if !request.TaskContractRequired() {
 		request.TaskContract = store.NewBacklogGenerationTask()
 	}
@@ -260,7 +273,8 @@ func (s *Server) reserveBacklogGeneration(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Backlog 生成服务尚未连接"})
 		return nil
 	}
-	fact, err := s.Log.Append(r.Context(), scope.unit.ID, store.FactBacklogGenerationRequested, c.Role.String(), request,
+	fact, err := s.Log.Append(r.Context(), scope.unit.ID, store.FactBacklogGenerationRequested, c.Role.String(),
+		store.BacklogGenerationReservationRecord{BacklogGenerationRequest: request, Action: store.BacklogDraftAction{Opinion: opinion}},
 		store.AppendCondition{
 			AfterSeq: len(scope.unitFacts),
 			Guard:    &store.AppendGuard{Ledger: scope.registryGuardLedger(s), AfterSeq: len(scope.registryFacts), ProofType: store.FactBacklogGenerationGuard},

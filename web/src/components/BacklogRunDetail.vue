@@ -25,6 +25,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, useId, watch } from 'v
 import { api } from '../api.js';
 import { S } from '../store.js';
 import BacklogCommitEvidence from './BacklogCommitEvidence.vue';
+import BacklogOpinion, { normalizedOpinion } from './BacklogOpinion.vue';
 import BacklogRunTimeline, { backlogRunStepNames } from './BacklogRunTimeline.vue';
 import BacklogTestReport from './BacklogTestReport.vue';
 
@@ -229,6 +230,7 @@ const contractError = ref('');
 const contractGaps = ref([]);
 const runtimeRetryError = ref('');
 const stageRetryError = ref('');
+const opinions = reactive({ contract: '', dispatch: '', stage: '', runtime: '' });
 const manualDrafts = reactive(new Map());
 const saving = ref(false);
 const writeDisabled = computed(() => saving.value || !!S.degraded || !!props.readFailure);
@@ -256,7 +258,7 @@ const stageRetrySeq = computed(() => {
 });
 const dispatchMissing = computed(() => props.run.recovery?.status === 'intervention' && props.run.recovery.reason === 'dispatch-missing');
 const canRetryDispatch = computed(() => props.run.status === 'queued' && effectiveValidity.value?.status === 'current' &&
-  !props.readFailure && dispatchMissing.value &&
+  !props.readFailure && dispatchMissing.value && Number.isSafeInteger(props.run.dispatchSourceSeq) && props.run.dispatchSourceSeq > 0 &&
   !props.run.runtimeRetryPending && !(props.run.runtimeRetryFromSeq > 0) && canDispatch.value);
 const runtimeRetryPending = computed(() => props.run.status === 'queued' && props.run.runtimeRetryPending === true);
 const runtimeRetrySeq = computed(() => {
@@ -266,6 +268,16 @@ const runtimeRetrySeq = computed(() => {
   if (runtimeRetryPending.value && intervention.value && !dispatchMissing.value) return 0;
   const seq = runtimeRetryPending.value ? run.runtimeRetryFromSeq : run.runtimeRetryAfterSeq;
   return Number.isSafeInteger(seq) && seq > 0 ? seq : 0;
+});
+watch(() => S.role, () => {
+  for (const key of Object.keys(opinions)) opinions[key] = '';
+  for (const draft of manualDrafts.values()) draft.opinion = '';
+});
+watch(() => props.run.dispatchSourceSeq, () => {
+  opinions.dispatch = '';
+}, { flush: 'sync' });
+watch(runtimeRetrySeq, (seq, previous) => {
+  if (seq && seq !== previous) opinions.runtime = '';
 });
 
 const groups = computed(() => [
@@ -297,7 +309,7 @@ onMounted(() => {
 
 watch(manualIds, ids => {
   for (const testId of ids) {
-    if (!manualDrafts.has(testId)) manualDrafts.set(testId, { outcome: '', evidence: '', error: '' });
+    if (!manualDrafts.has(testId)) manualDrafts.set(testId, { outcome: '', evidence: '', opinion: '', error: '' });
   }
 }, { immediate: true });
 
@@ -343,11 +355,15 @@ async function submitContract() {
 }
 
 async function sendContract(contract) {
-  if (!canSubmitContract.value || writeDisabled.value) return;
+  const opinion = normalizedOpinion(opinions.contract);
+  if (!canSubmitContract.value || writeDisabled.value || !opinion) return;
   contractError.value = '';
   contractGaps.value = [];
   try {
-    await save(() => api.submitBacklogRunContract(...target.value, contract));
+    await save(async () => {
+      await api.submitBacklogRunContract(...target.value, contract, opinion);
+      opinions.contract = '';
+    });
   } catch (e) {
     contractError.value = e.message;
     if (Array.isArray(e.body?.gaps)) contractGaps.value = e.body.gaps;
@@ -356,11 +372,14 @@ async function sendContract(contract) {
 }
 
 async function retryDispatch() {
-  if (!canRetryDispatch.value || writeDisabled.value) return;
+  const opinion = normalizedOpinion(opinions.dispatch);
+  if (!canRetryDispatch.value || writeDisabled.value || !opinion) return;
+  const expectedSourceSeq = props.run.dispatchSourceSeq;
   contractError.value = '';
   await save(async () => {
     try {
-      await api.dispatchBacklogRun(...target.value);
+      await api.dispatchBacklogRun(...target.value, opinion, expectedSourceSeq);
+      opinions.dispatch = '';
       return {};
     } catch (e) {
       contractError.value = e.message;
@@ -393,14 +412,16 @@ function followRetryRun(event, runId) {
 
 async function retryFromFailedStage() {
   const previousFinishedSeq = stageRetrySeq.value;
-  if (!previousFinishedSeq || writeDisabled.value) return;
+  const opinion = normalizedOpinion(opinions.stage);
+  if (!previousFinishedSeq || writeDisabled.value || !opinion) return;
   stageRetryError.value = '';
   await save(async () => {
     try {
-      const child = await api.retryBacklogRun(...target.value, previousFinishedSeq);
+      const child = await api.retryBacklogRun(...target.value, previousFinishedSeq, opinion);
       if (typeof child?.id !== 'string' || !child.id || child.id === props.run.id) {
         throw new Error('暂未取得重试执行，请刷新运行记录后核对。');
       }
+      opinions.stage = '';
       return child.id;
     } catch (e) {
       // 响应丢失时子执行可能已预约，先回读原执行上的关联。
@@ -412,11 +433,13 @@ async function retryFromFailedStage() {
 
 async function retryRuntime() {
   const previousFinishedSeq = runtimeRetrySeq.value;
-  if (!previousFinishedSeq || writeDisabled.value) return;
+  const opinion = normalizedOpinion(opinions.runtime);
+  if (!previousFinishedSeq || writeDisabled.value || !opinion) return;
   runtimeRetryError.value = '';
   await save(async () => {
     try {
-      await api.retryBacklogRunRuntime(...target.value, previousFinishedSeq);
+      await api.retryBacklogRunRuntime(...target.value, previousFinishedSeq, opinion);
+      opinions.runtime = '';
     } catch (e) {
       // 调度报错前可能已记录重试请求。重读详情才能继续使用原终态序号。
       runtimeRetryError.value = e.message;
@@ -433,17 +456,20 @@ async function saveManual(testId) {
   if (!canTest.value || writeDisabled.value) return;
   const draft = manualDrafts.get(testId);
   const evidence = draft.evidence.trim();
+  const opinion = normalizedOpinion(draft.opinion);
   if (!draft.outcome || !evidence) {
     draft.error = '请选择人工判定并填写证据。';
     return;
   }
+  if (!opinion) return;
   draft.error = '';
   try {
     await save(() => api.recordBacklogRunManual(...target.value, {
-      testId, passed: draft.outcome === 'passed', evidence,
+      testId, passed: draft.outcome === 'passed', evidence, opinion,
     }));
     draft.outcome = '';
     draft.evidence = '';
+    draft.opinion = '';
   } catch (e) {
     draft.error = e.message;
     if (e.status === 409) await props.reload();
@@ -566,9 +592,12 @@ async function saveManual(testId) {
     <p v-if="runtimeRetrySeq && runtimeRetryPending" :id="id + '-runtime-retry-hint'" class="small muted" role="status">
       启动重试请求已记录。如果调度未完成，可再次点击，继续同一次启动重试。
     </p>
-    <button v-if="runtimeRetrySeq" class="btn small primary" type="button" :disabled="writeDisabled"
-      :aria-describedby="runtimeRetryPending ? id + '-runtime-retry-hint' : undefined"
-      @click="retryRuntime">重试启动实例</button>
+    <div v-if="runtimeRetrySeq" data-testid="backlog-run-runtime-retry">
+      <BacklogOpinion v-model="opinions.runtime" :disabled="writeDisabled" />
+      <button class="btn small primary" type="button" :disabled="writeDisabled || !normalizedOpinion(opinions.runtime)"
+        :aria-describedby="runtimeRetryPending ? id + '-runtime-retry-hint' : undefined"
+        @click="retryRuntime">重试启动实例</button>
+    </div>
     <details v-if="run.runtimeFailures?.length" class="run-runtime-failures" data-testid="backlog-runtime-failures">
       <summary>历史启动失败（{{ run.runtimeFailures.length }} 次）</summary>
       <ol>
@@ -606,8 +635,10 @@ async function saveManual(testId) {
         <p v-else-if="stageRetryPlan" :id="id + '-stage-retry-hint'" class="small muted">请先处理失败原因，再从重试起点继续。</p>
         <p v-else class="small muted">{{ run.retryAdvice || '判不了可安全重试的范围。请刷新运行记录后核对。' }}</p>
       </template>
+      <BacklogOpinion v-if="stageRetrySeq" v-model="opinions.stage" :disabled="writeDisabled" />
       <div class="row wrap">
-        <button v-if="stageRetrySeq" class="btn small primary" type="button" :disabled="writeDisabled"
+        <button v-if="stageRetrySeq" class="btn small primary" type="button"
+          :disabled="writeDisabled || !normalizedOpinion(opinions.stage)"
           :aria-describedby="id + '-stage-retry-hint'" @click="retryFromFailedStage">从失败节点重试</button>
         <a v-if="run.retryRunId" class="btn small" :href="retryRunHref(run.retryRunId)"
           @click="followRetryRun($event, run.retryRunId)">查看重试执行</a>
@@ -647,7 +678,7 @@ async function saveManual(testId) {
           {{ gap.detail }}
         </li>
       </ul>
-      <form v-if="canSubmitContract" class="run-form" @submit.prevent="submitContract">
+      <form v-if="canSubmitContract" class="run-form" data-testid="backlog-run-contract" @submit.prevent="submitContract">
         <label :for="id + '-contract'">执行契约 JSON</label>
         <p :id="id + '-contract-hint'" class="small muted">
           用锁定的 Story 和 AC 编号填写映射。自动场景填写 register 或 lookup，查询场景需注明 lookupExisting。
@@ -658,13 +689,18 @@ async function saveManual(testId) {
           <summary>查看 JSON 示例</summary>
           <pre>{{ contractExample }}</pre>
         </details>
-        <button class="btn small primary" type="submit" :disabled="writeDisabled">提交契约并继续</button>
+        <BacklogOpinion v-model="opinions.contract" :disabled="writeDisabled" />
+        <button class="btn small primary" type="submit"
+          :disabled="writeDisabled || !normalizedOpinion(opinions.contract)">提交契约并继续</button>
       </form>
       <p v-else-if="run.status === 'clarification' && !runReadOnly" class="small muted">由 DA 补交执行契约。</p>
     </section>
     <p v-if="contractError && (run.status === 'clarification' || run.status === 'queued')" class="small t-err" role="alert">{{ contractError }}</p>
-    <button v-if="canRetryDispatch" class="btn small primary" type="button" :disabled="writeDisabled"
-      @click="retryDispatch">重试启动执行</button>
+    <div v-if="canRetryDispatch" data-testid="backlog-run-dispatch-retry">
+      <BacklogOpinion v-model="opinions.dispatch" :disabled="writeDisabled" />
+      <button class="btn small primary" type="button" :disabled="writeDisabled || !normalizedOpinion(opinions.dispatch)"
+        @click="retryDispatch">重试启动执行</button>
+    </div>
 
     <section v-for="group in groups" :key="group.title" class="run-checks"
       :aria-label="group.manual ? '人工验证' : undefined"
@@ -692,7 +728,8 @@ async function saveManual(testId) {
           <dt>人工证据</dt><dd>{{ test.fact.evidence }}</dd>
           <dt>记录</dt><dd>{{ test.fact.by }} <time :datetime="test.fact.at">{{ test.fact.at }}</time></dd>
         </dl>
-        <form v-if="test.draft && canTest" class="run-form" @submit.prevent="saveManual(test.id)">
+        <form v-if="test.draft && canTest" class="run-form"
+          :data-testid="'backlog-run-manual-' + test.id" @submit.prevent="saveManual(test.id)">
           <div class="run-manual-outcome">
             <label :for="id + '-outcome-' + index">人工判定</label>
             <select :id="id + '-outcome-' + index" v-model="test.draft.outcome" required :disabled="writeDisabled">
@@ -704,7 +741,9 @@ async function saveManual(testId) {
           <label :for="id + '-evidence-' + index">人工证据</label>
           <textarea :id="id + '-evidence-' + index" v-model="test.draft.evidence"
             rows="2" required :disabled="writeDisabled" />
-          <button class="btn small" type="submit" :disabled="writeDisabled">保存人工结果</button>
+          <BacklogOpinion v-model="test.draft.opinion" :disabled="writeDisabled" />
+          <button class="btn small" type="submit"
+            :disabled="writeDisabled || !normalizedOpinion(test.draft.opinion)">保存人工结果</button>
           <p v-if="test.draft.error" class="small t-err" role="alert">{{ test.draft.error }}</p>
         </form>
       </div>

@@ -14,6 +14,7 @@ type BacklogRunRetryRecord struct {
 	PreviousFinishedSeq int    `json:"previousFinishedSeq"`
 	Stage               string `json:"stage"`
 	UnavailableDigest   string `json:"unavailableDigest,omitempty"`
+	Opinion             string `json:"opinion,omitempty"`
 }
 
 type BacklogRunRetryPlan struct {
@@ -131,6 +132,7 @@ func (run BacklogRun) stageRetryChild(fact Fact, retry BacklogRunRetryRecord, pl
 		BacklogRunRequest: request, Status: "queued", By: fact.Actor, At: fact.At,
 		Contract: cloneBacklogRetryContract(*run.Contract), Manual: make(map[string]BacklogRunManual),
 		RetryParentID: run.ID, RetryStage: plan.Stage, RetrySourceSeq: retry.PreviousFinishedSeq,
+		DispatchSourceSeq: fact.Seq,
 	}
 	child.recordStage(fact, "request", "passed")
 	for _, stage := range plan.Retained {

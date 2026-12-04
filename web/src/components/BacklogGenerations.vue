@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import { S, refresh } from '../store.js';
 import BacklogConflicts from './BacklogConflicts.vue';
 import BacklogEdits from './BacklogEdits.vue';
+import BacklogOpinion, { normalizedOpinion } from './BacklogOpinion.vue';
 import BacklogRunPlan from './BacklogRunPlan.vue';
 import BacklogStories from './BacklogStories.vue';
 import BacklogTests from './BacklogTests.vue';
@@ -32,6 +33,8 @@ const detail = ref(null);
 const readError = ref('');
 const submitError = ref('');
 const submitting = ref(false);
+const retryOpinionText = ref('');
+const retryOpinion = computed(() => normalizedOpinion(retryOpinionText.value));
 const canGenerate = computed(() => S.acts.includes('generateBacklog'));
 const canSubmit = computed(() => canGenerate.value && props.snapshot?.seq > 0 && !!props.snapshot.hash &&
   !submitting.value && !S.degraded);
@@ -91,6 +94,9 @@ function select(id) {
   reload();
 }
 
+watch([() => S.role, () => props.projectId, () => props.unitId, selectedId], () => {
+  retryOpinionText.value = '';
+});
 watch(() => S.tick, load, { immediate: true });
 onUnmounted(() => {
   mounted = false;
@@ -108,12 +114,19 @@ function submitGeneration(seq, hash) {
 }
 
 function resend(generation) {
-  if (generation.retryOf) return retry(generation.retryOf);
+  // 重发已登记的预约会复用原重试及其意见。
+  if (generation.retryOf) return submit(() => api.retryBacklogGeneration(props.projectId, props.unitId, generation.retryOf));
   return submitGeneration(generation.snapshotSeq, generation.snapshotHash);
 }
 
 function retry(id) {
-  return submit(() => api.retryBacklogGeneration(props.projectId, props.unitId, id));
+  const opinion = retryOpinion.value;
+  if (!opinion || !selected.value?.canRetry || selected.value.id !== id) return;
+  return submit(async () => {
+    const result = await api.retryBacklogGeneration(props.projectId, props.unitId, id, opinion);
+    retryOpinionText.value = '';
+    return result;
+  });
 }
 
 async function submit(send) {
@@ -212,8 +225,11 @@ async function submit(send) {
         <dt>执行 ID</dt>
         <dd><code>{{ selected.failure.executionId }}</code></dd>
       </dl>
-      <button v-if="canGenerate && selected.canRetry" type="button" class="btn small primary"
-        :disabled="submitting || !!S.degraded" @click="retry(selected.id)">重试生成</button>
+      <template v-if="canGenerate && selected.canRetry">
+        <BacklogOpinion v-model="retryOpinionText" :disabled="submitting || !!S.degraded" />
+        <button type="button" class="btn small primary" :disabled="submitting || !!S.degraded || !retryOpinion"
+          @click="retry(selected.id)">重试生成</button>
+      </template>
     </div>
     <p v-else-if="selected?.status === 'queued' && !selected.progress" class="small muted" role="status">已排队，等待生成草稿…</p>
     <p v-else-if="selectedId && !selected && !readError" class="small muted" role="status">正在读取任务详情…</p>
@@ -221,6 +237,17 @@ async function submit(send) {
 
     <section v-if="draft" class="generation-draft" aria-labelledby="backlog-draft-heading">
       <h4 id="backlog-draft-heading">Backlog 草稿</h4>
+      <section v-if="draft.rejection" data-testid="backlog-draft-rejection" aria-label="最近一次拒绝">
+        <dl class="draft-fields">
+          <dt>最近一次拒绝</dt>
+          <dd>
+            {{ draft.rejection.role }}
+            <time v-if="draft.rejection.at" :datetime="draft.rejection.at">{{ draft.rejection.at }}</time>
+            <span v-if="draft.rejection.seq"> · 账本 #{{ draft.rejection.seq }}</span>
+          </dd>
+          <dt>操作意见</dt><dd>{{ draft.rejection.opinion }}</dd>
+        </dl>
+      </section>
       <p v-if="inputFreshness !== 'current'" class="small t-warn" data-testid="backlog-draft-input-status" role="status">
         {{ inputFreshness === 'changed' ? '输入已变化，请重新锁定输入、生成草稿并确认 Backlog' : '判不了，暂时无法核对锁定快照与当前输入' }}
       </p>

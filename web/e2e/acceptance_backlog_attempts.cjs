@@ -78,6 +78,7 @@ withBacklog({ name: 'attempts', prd: invalidPRD, at }, async ({
   pass('非 PA 无重试入口，直调 API 返回 403 且未写事实');
 
   await role('PA');
+  await panel.getByTestId('backlog-generation-failure').getByLabel('操作意见', { exact: true }).fill('核对失败的生成记录后重试');
   const [retryResponse, repeatedClick] = await Promise.all([
     page.waitForResponse(isPost(retryURL)),
     page.waitForRequest((req) => new URL(req.url()).pathname === retryURL && req.method() === 'POST')
