@@ -1,0 +1,42 @@
+PASS 0 建执行侧验收单元 :: {"id":"execexec1","kind":"pbc","profile":"","proj":"p1","registrySeq":8}
+PASS 0 未提交单元的启动预览不显示运行凭据（#72） :: {"unit":"execexec1","commit":null,"digest":null,"status":true,"fakeStatus":false,"actions":0,"links":0,"runtimeFacts":0}
+PASS 1 BA 保存人工验收标准 :: {"artifact":"at","version":"1.0.1"}
+PASS 1 建工作项 :: {"id":"US-04"}
+PASS 1 发起交付（真实 Dapr workflow） :: {"id":"US-04","instance":"execexec1_US-04"}
+PASS 1 workflow 五步跑完，停在「打 tag」 :: {"run":"waiting","step":5}
+PASS 2 代码制品带可编译的文件 :: ["README.scaffold.md","go.mod","main.go","main_test.go"]
+PASS 2 文档制品带 markdown 正文 :: "# 执行侧验收单元 · 执行侧验收-1796405384142 · 需求草案\n\n"
+PASS 3 账本里有 test.run 事实 :: {"id":"US-04","commit":"1.0.1","pass":1,"total":1,"scope":"scaffold","sandbox":"edd242a85e54610fa5db82ea3b2ce6173c362c069409fccc67eb223405ec1f33","at":"2026-12-04T17:29:51Z","by":"x-qa"}
+PASS 3 测试条数是真跑出来的（总数 = 用例数） :: {"id":"US-04","commit":"1.0.1","pass":1,"total":1,"scope":"scaffold","sandbox":"edd242a85e54610fa5db82ea3b2ce6173c362c069409fccc67eb223405ec1f33","at":"2026-12-04T17:29:51Z","by":"x-qa"}
+PASS 3 测试没有失败项
+PASS 4 构建产物 digest 是 sha256 内容摘要 :: "sha256:6f5eb8ce3f6fbdad993b47a38f62077083be50b4dbd67d03249932461d068bc8"
+PASS 5 单元交付不部署：账本里没有 deploy.succeeded :: 0
+PASS 5.1 侧栏点中本次单元（不是同名的上一轮） :: {"expected":"execexec1","picked":"execexec1"}
+PASS 5 通用 PBC 继续使用 Go（#91）
+PASS 5 质量报告里看得到真证据（测试条数 / digest） :: {"digest":"sha256:6f5eb8ce3f6f","shown":"sha256:6f5eb8ce3f6f","hasPass":true,"unit":"execexec1"}
+PASS 5 判不了的门禁用问号且不计入通过数（#78、#95） :: {"summary":{"text":"3/6 通过 · 3 判不了","warning":true},"visualMark":"?","specMark":"?","structureMark":"?","unknown":["spec","structure","visual"]}
+PASS 5 已构建单元的启动预览仍以运行凭据为准（#72） :: {"unit":"execexec1","commit":"1.0.1","digest":"sha256:6f5eb8ce3f6fbdad993b47a38f62077083be50b4dbd67d03249932461d068bc8","status":true,"fakeStatus":false,"actions":0,"links":0,"runtimeFacts":0}
+PASS 5 脚手架检查完成后，工作项列表与详情均显示「待打 tag」（#74） :: {"backlogGateVisible":true,"badge":{"text":"待打 tag","cls":"cr-state waiting"}}
+PASS 5 执行链路标题按账本步骤计数，打 tag 是人工闸（#74） :: {"label":"6 步","rendered":6,"human":["你打 tag 进池人工闸验收全过才打得动；tag 是发布编排唯一认的东西"]}
+PASS 5 已构建工作项引导到验证，工作项结果未显示部署地址 :: {"unit":"execexec1","item":"US-04","run":"waiting","step":5}
+PASS 5 前往验证打开当前单元的验收清单和交付物
+PASS 5 方案页的当前提交指向验证页打 tag
+PASS 5 工作台与侧栏使用同一待办计数 :: {"tabs":["我的待办","我发起的"],"badge":"0"}
+PASS 6 种子事实 actor 是 seed（演示数据可识别） :: 19
+PASS 6 真跑出来的事实 actor 不是 seed :: ["i3-pipeline","i3-pipeline","i3-pipeline","x-ops"]
+PASS 7 pubsub 投递地址与本实例端口一致 :: {"checked":true,"detail":"sidecar 的 app-port=9450，与本实例一致","localPort":9450,"ok":true,"sidecarAddress":"host.docker.internal","sidecarAppPort":9450}
+PASS 7 pubsub 收到的事件落了 event.received 事实 :: ["item.changed","item.changed"]
+PASS 7 workflow 每一步都经总线发过事件（不是装饰品） :: {"收到":8,"其中步骤":6}
+PASS 7.2 交付后账本里有验收清单，并绑在 HEAD 上 :: {"total":1,"head":"1.0.1","commits":["1.0.1"]}
+PASS 7.2 BA 逐条判定通过 :: [201]
+PASS 8 BA 核实当前提交的测试与摘要并判定通过 :: {"defect":null,"id":"AT-01","pbc":"execexec1","st":"pass"}
+PASS 8 SA 打 tag 进池 :: {"commit":"1.0.1","digest":"sha256:6f5eb8ce3f6fbdad993b47a38f62077083be50b4dbd67d03249932461d068bc8","pooled":true,"tag":"v1.0.0","unit":"execexec1"}
+PASS 8 工作项同步完成当前提交的打 tag 步骤 :: {"run":"tagged","tag":"v1.0.0","version":"1.0.1"}
+PASS 8 批次发布返回 201 :: "REL-20261204-01"
+PASS 8 批次锁住该单元的 tag 与 digest :: {"tag":"v1.0.0","digest":"sha256:6f5eb8ce3f6fbdad993b47a38f62077083be50b4dbd67d03249932461d068bc8"}
+PASS 8 部署事实落在单元账本（deploy.succeeded 带批次号） :: "http://127.0.0.1:52990"
+PASS 8 部署地址能访问且 /healthz 返回 200 :: {"code":200,"body":"{\"name\":\"执行侧验收单元\",\"ok\":true,\"scope\":\"scaffold\",\"unit\":\"execexec1\"}\n"}
+PASS 9 整批回滚返回 200 :: {"id":"REL-20261204-01","status":"rolledback"}
+PASS 9 回滚后部署进程真的停了 :: 0
+PASS 页面无 JS 异常 :: []
+SUMMARY 41/41 passed

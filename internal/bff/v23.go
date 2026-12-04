@@ -127,6 +127,20 @@ type stateView struct {
 	StructureGates map[string]domain.Gate `json:"structureGates,omitempty"`
 	// Events 是经 pub/sub 收到的事件（收发闭环的证据）。
 	Events []store.EventRecord `json:"events,omitempty"`
+	// Invalidated 说明工作区里的未提交草稿让 HEAD 的哪些证据失效（#IL0GEU）。
+	// 没有草稿时不出现：此时旧证据仍然对得上 HEAD，不该被当成失效。
+	Invalidated *invalidatedEvidence `json:"invalidated,omitempty"`
+}
+
+// invalidatedEvidence 是「旧证据不再代表当前工作区」的一份结论。
+// 只列真的会被草稿改变的证据：测试、镜像、预览。人工验收清单与提交绑定，
+// 新草稿没有提交号，谈不上「清单失效」——它只是没有新提交可验。
+type invalidatedEvidence struct {
+	Draft   string `json:"draft"`
+	Tests   bool   `json:"tests"`
+	Builds  bool   `json:"builds"`
+	Preview bool   `json:"preview"`
+	Reason  string `json:"reason"`
 }
 
 func (s *Server) stateWithAgent(ctx context.Context, v *store.View) (stateView, error) {
@@ -243,8 +257,34 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 		testApp := s.pbcTestView(r, unit, v)
 		sv.TestApp = &testApp
 	}
+	if pending := domain.Drafts(v.Versions); len(pending) > 0 {
+		if ev := invalidatedFromDrafts(pending); ev != nil {
+			sv.Invalidated = ev
+		}
+	}
 	writeJSON(w, http.StatusOK, sv)
 	return nil
+}
+
+// invalidatedFromDrafts 把「有未提交草稿」翻译成页面能直接显示的失效结论。
+// 只有代码草稿会让旧证据失效：测试、镜像与预览验的都是代码，代码没进提交，
+// 这三样就代表不了当前工作区。PRD / AD / AT 之类的文档草稿不动代码树，
+// 存一版需求不该把交付证据一起作废，所以它们不产生失效标注。
+func invalidatedFromDrafts(drafts []domain.Version) *invalidatedEvidence {
+	var code *domain.Version
+	for i := range drafts {
+		if drafts[i].T == domain.Code {
+			code = &drafts[i]
+			break
+		}
+	}
+	if code == nil {
+		return nil
+	}
+	return &invalidatedEvidence{
+		Draft: code.V, Tests: true, Builds: true, Preview: true,
+		Reason: "有未提交草稿（" + draftList(drafts) + "），测试、镜像与预览在提交前都不代表当前代码",
+	}
 }
 
 // units 是侧栏的单元列表。进度来自各自的 PBC 日志，构成来自 units 日志。
@@ -942,8 +982,10 @@ func (s *Server) saveDraft(w http.ResponseWriter, r *http.Request, c reqCtx) err
 		return fmt.Errorf("%w：%v", errBadRequest, err)
 	}
 	// 同制品已有草稿时，新草稿取代它（superseded 由投影处理）。
+	// 修改者记会话角色，与上传同一口径：页面把「谁改的」显示成角色，
+	// 而 By 上记 X worker（x-fe / x-ba）时，人读到的是团队名而不是这次修改的人。
 	ver := domain.Version{
-		T: t, V: nv, At: time.Now().Format("01-02 15:04"), By: workerFor(t),
+		T: t, V: nv, At: time.Now().Format("01-02 15:04"), By: c.Role.String(),
 		Source: domain.SourceManual, DF: domain.DeriveRefs(t, latest), St: domain.StDraft,
 		Note: strings.TrimSpace(in.Note),
 	}
@@ -952,6 +994,15 @@ func (s *Server) saveDraft(w http.ResponseWriter, r *http.Request, c reqCtx) err
 	}
 	if t == domain.Code {
 		ver.Files = in.Files
+		// 基线是保存时读到的版本；差异按基线与新文件树算，只列真正变过的路径。
+		// 没有基线（账本里还没有代码）时只记新树，不编一个「相对空树全新增」的差异。
+		if cur != "" {
+			base, ok := domain.Find(v.Versions, t, cur)
+			if !ok {
+				return fmt.Errorf("%w：请提供当前代码版本，刷新后重新编辑", errSpecConflict)
+			}
+			ver.Base, ver.Changed = cur, domain.FileChanges(base.Files, in.Files)
+		}
 	} else {
 		ver.MD = in.Text
 	}

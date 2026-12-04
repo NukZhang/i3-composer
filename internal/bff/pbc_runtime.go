@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -86,11 +87,31 @@ func pbcTestBuild(view *store.View) (domain.Commit, string) {
 	if head.Isolated {
 		return domain.Commit{}, "此制品需要独立应用运行环境"
 	}
+	// 工作区里还有未提交的代码草稿时，HEAD 的测试、镜像和预览都不能冒充「当前代码」：
+	// 人改过的源码还没进提交，拿旧产物去验就是在拿另一个版本回答这个问题（#IL0GEU）。
+	// 文档草稿（PRD / AD / AT）不动代码树，不挡验证。
+	if pending := domain.Drafts(view.Versions); codeDrafts(pending) {
+		return domain.Commit{}, "有未提交草稿（" + draftList(pending) + "），先提交再验当前代码"
+	}
 	if head.Digest == "" || !view.Binaries[head.No] || view.Test == nil || view.Test.Commit != head.No ||
 		view.Test.Total == 0 || view.Test.Pass != view.Test.Total || view.Test.Scope == "scaffold" {
 		return domain.Commit{}, "待验提交尚无通过机器测试的业务构建"
 	}
 	return head, ""
+}
+
+// draftList 把待提交草稿列成「code 1.0.2」这样的短句，用在失效原因里。
+func draftList(drafts []domain.Version) string {
+	out := make([]string, 0, len(drafts))
+	for _, d := range drafts {
+		out = append(out, string(d.T)+" "+d.V)
+	}
+	return strings.Join(out, "、")
+}
+
+// codeDrafts 判断草稿里有没有代码：只有代码草稿会让旧测试、镜像和预览失去意义。
+func codeDrafts(drafts []domain.Version) bool {
+	return slices.ContainsFunc(drafts, func(d domain.Version) bool { return d.T == domain.Code })
 }
 
 func (s *Server) findPBCTestRuntime(unit string, view *store.View) (deployer.Instance, string) {
