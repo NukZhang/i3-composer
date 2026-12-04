@@ -20,9 +20,14 @@ func (s *Server) retryBacklogRuntime(w http.ResponseWriter, r *http.Request, c r
 		return err
 	}
 	var input struct {
-		PreviousFinishedSeq int `json:"previousFinishedSeq"`
+		PreviousFinishedSeq int                `json:"previousFinishedSeq"`
+		Opinion             *backlogRunOpinion `json:"opinion"`
 	}
-	if err := decodeBacklogRunJSON(w, r, &input, 4<<10); err != nil {
+	if err := decodeBacklogRunJSON(w, r, &input, 16<<10); err != nil {
+		return err
+	}
+	opinion, err := normalizeBacklogOpinion((*string)(input.Opinion))
+	if err != nil {
 		return err
 	}
 	if input.PreviousFinishedSeq < 1 {
@@ -58,7 +63,7 @@ func (s *Server) retryBacklogRuntime(w http.ResponseWriter, r *http.Request, c r
 		// 同一条失败回执只会产生一个新的 Dapr 实例，实例仍使用原运行及其锁定镜像。
 		request := store.BacklogRuntimeRetryRecord{
 			ID: run.ID, AttemptID: run.ID + "_runtime_" + strconv.Itoa(run.FinishedSeq),
-			PreviousFinishedSeq: run.FinishedSeq,
+			PreviousFinishedSeq: run.FinishedSeq, Opinion: opinion,
 		}
 		_, err = s.Log.Append(r.Context(), run.UnitID, store.FactBacklogRunRuntimeRetry, c.Role.String(), request,
 			store.AppendCondition{AfterSeq: len(scope.unitFacts),

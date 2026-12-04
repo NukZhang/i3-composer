@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { api } from '../api.js';
 import { S, refresh } from '../store.js';
+import BacklogOpinion, { normalizedOpinion } from './BacklogOpinion.vue';
 
 // 修改并确认 Backlog（US-018，issue #160）。
 //
@@ -46,10 +47,18 @@ const issueGroups = computed(() => {
 const draftStories = ref({});
 const draftTasks = ref({});
 const draftTests = ref({});
-const saving = ref(false);
-const confirming = ref(false);
+const pending = ref('');
+const opinionText = ref('');
+const opinion = computed(() => normalizedOpinion(opinionText.value));
+const canWrite = computed(() => canEdit.value && !pending.value && !S.degraded);
+const canReject = computed(() => props.inputFreshness === 'current' && !props.draft.confirmedCurrent && !props.draft.rejection);
+const canConfirm = computed(() => canReject.value && check.value.eligible);
 const error = ref('');
 const notice = ref('');
+
+watch([() => S.role, () => props.generationId, () => props.draft.revision], () => {
+  opinionText.value = '';
+});
 
 // 草稿换了（保存成功、切换生成记录）就重铺编辑框；后台轮询重读同一版
 // 不能把人正在改的内容冲掉——只有「哪一版」变了才重铺（revision 变化）。
@@ -122,40 +131,47 @@ const confirmedLabel = computed(() => {
   return `已确认：${props.draft.confirmedBy || ''} ${props.draft.confirmedAt || ''}`.trim();
 });
 
-async function save() {
-  if (!canEdit.value || saving.value || !unsaved.value) return;
-  saving.value = true;
-  error.value = '';
-  notice.value = '';
-  try {
-    await api.editBacklogDraft(props.projectId, props.unitId, props.generationId, collect());
-    notice.value = '已保存为新一版草稿';
-    await refresh();
-  } catch (e) {
-    error.value = e.message;
-  } finally {
-    saving.value = false;
-  }
+function save() {
+  if (!unsaved.value) return;
+  const edit = collect();
+  return decide('save', (target, decision) => api.editBacklogDraft(...target, edit, decision),
+    () => '已保存为新一版草稿');
 }
 
-async function confirm() {
-  if (!canEdit.value || confirming.value || props.inputFreshness !== 'current') return;
-  confirming.value = true;
+function confirm() {
+  if (!canConfirm.value) return;
+  return decide('confirm', (target, decision) => api.confirmBacklogDraft(...target, decision),
+    result => `已确认，锁定快照 #${result.draft?.confirmedSnapshot?.seq ?? ''}`);
+}
+
+function reject() {
+  if (!canReject.value) return;
+  return decide('reject', (target, decision) => api.rejectBacklogDraft(...target, decision),
+    () => '已拒绝这一版草稿');
+}
+
+async function decide(action, send, successNotice) {
+  if (!canWrite.value || !opinion.value) return;
+  const target = [props.projectId, props.unitId, props.generationId];
+  const decision = { expectedRevision: props.draft.revision ?? 0, opinion: opinion.value };
+  pending.value = action;
   error.value = '';
   notice.value = '';
   try {
-    const result = await api.confirmBacklogDraft(props.projectId, props.unitId, props.generationId);
+    const result = await send(target, decision);
     if (result.state === 'blocked') {
       // 核对不过：服务端不落确认事实，这里如实说「还有 N 项」，不改成已确认。
       error.value = result.error || '核对清单还没通过';
     } else {
-      notice.value = `已确认，锁定快照 #${result.draft?.confirmedSnapshot?.seq ?? ''}`;
+      notice.value = successNotice(result);
+      opinionText.value = '';
     }
     await refresh();
   } catch (e) {
     error.value = e.message;
+    if (e.status === 409) await refresh();
   } finally {
-    confirming.value = false;
+    pending.value = '';
   }
 }
 
@@ -186,17 +202,21 @@ function toggleStory(testId, storyId) {
     <p v-if="error" class="edits-error" role="alert" data-testid="backlog-edits-error">{{ error }}</p>
     <p v-else-if="notice" class="small muted" role="status" data-testid="backlog-edits-notice">{{ notice }}</p>
 
+    <BacklogOpinion v-if="canEdit" v-model="opinionText" :disabled="!canWrite" />
     <div class="edits-actions">
-      <button type="button" class="btn small primary" :disabled="!canEdit || saving || !unsaved"
-        data-testid="backlog-edits-save" @click="save">{{ saving ? '保存中…' : '保存修订' }}</button>
-      <button type="button" class="btn small" :disabled="!canEdit || confirming || !check.eligible || inputFreshness !== 'current'"
-        data-testid="backlog-edits-confirm" @click="confirm">{{ confirming ? '确认中…' : '确认这一版' }}</button>
+      <button type="button" class="btn small primary" :disabled="!canWrite || !unsaved || !opinion"
+        data-testid="backlog-edits-save" @click="save">{{ pending === 'save' ? '保存中…' : '保存修订' }}</button>
+      <button type="button" class="btn small" :disabled="!canWrite || !canConfirm || !opinion"
+        data-testid="backlog-edits-confirm" @click="confirm">{{ pending === 'confirm' ? '确认中…' : '确认这一版' }}</button>
+      <button v-if="canEdit && canReject" type="button" class="btn small" :disabled="!canWrite || !opinion"
+        data-testid="backlog-edits-reject" @click="reject">{{ pending === 'reject' ? '拒绝中…' : '拒绝这一版' }}</button>
       <span v-if="!canEdit" class="small muted">由 BA 或 PA 修订与确认</span>
     </div>
 
     <!-- 确认前的逐项清单：类别固定，每一项说清哪里不对、要改成什么。 -->
     <div v-if="inputFreshness === 'current' || !check.eligible" class="edits-check" data-testid="backlog-edits-check">
-      <p v-if="check.eligible" class="small t-ok" role="status" data-testid="backlog-edits-check-clear">
+      <p v-if="draft.rejection" class="small t-warn" role="status">当前版本已拒绝，请先保存新的修订。</p>
+      <p v-else-if="check.eligible" class="small t-ok" role="status" data-testid="backlog-edits-check-clear">
         核对清单全绿，可以确认。
       </p>
       <template v-else>

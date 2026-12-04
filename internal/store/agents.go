@@ -76,6 +76,17 @@ type AgentsView struct {
 }
 
 func ProjectUnits(facts []Fact) (*UnitsView, error) {
+	return projectUnits(facts, nil)
+}
+
+// ProjectUnitRegistrations 提取每次已接受的登记，供历史读取按原登记核对归属。
+func ProjectUnitRegistrations(facts []Fact) (*UnitsView, map[int]Unit, error) {
+	registrations := make(map[int]Unit)
+	view, err := projectUnits(facts, func(unit Unit) { registrations[unit.RegistrySeq] = unit })
+	return view, registrations, err
+}
+
+func projectUnits(facts []Fact, recordRegistration func(Unit)) (*UnitsView, error) {
 	v := &UnitsView{Seq: len(facts), Removed: map[string]Unit{}}
 	seen := map[string]bool{}
 	for _, f := range facts {
@@ -99,6 +110,9 @@ func ProjectUnits(facts []Fact) (*UnitsView, error) {
 						u.Reregistered = v.Units[i].Reregistered
 						u.withPriorScope(v.Units[i])
 						v.Units[i] = u
+						if recordRegistration != nil {
+							recordRegistration(u)
+						}
 					}
 				}
 				continue
@@ -111,6 +125,9 @@ func ProjectUnits(facts []Fact) (*UnitsView, error) {
 			}
 			delete(v.Removed, u.ID)
 			v.Units = append(v.Units, u)
+			if recordRegistration != nil {
+				recordRegistration(u)
+			}
 
 		case FactUnitRemoved:
 			var p struct {

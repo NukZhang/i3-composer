@@ -1,12 +1,15 @@
 package bff
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/store"
@@ -22,6 +25,75 @@ import (
 type backlogEditRequest struct {
 	// Edit 是一张修订表；GenerationID 由路径给出。
 	Edit domain.BacklogDraftEdit `json:"edit"`
+	backlogDraftActionInput
+}
+
+type backlogDraftActionInput struct {
+	Opinion          *string `json:"opinion"`
+	ExpectedRevision *int    `json:"expectedRevision"`
+}
+
+func (in backlogDraftActionInput) action(requireOpinion bool) (store.BacklogDraftAction, error) {
+	opinion, err := normalizeBacklogOpinion(in.Opinion)
+	if err != nil {
+		return store.BacklogDraftAction{}, err
+	}
+	if requireOpinion && opinion == "" {
+		return store.BacklogDraftAction{}, fmt.Errorf("%w：请填写拒绝意见", errBadRequest)
+	}
+	if (opinion != "" && in.ExpectedRevision == nil) || (in.ExpectedRevision != nil && *in.ExpectedRevision < 0) {
+		return store.BacklogDraftAction{}, fmt.Errorf("%w：需要当前草稿修订序号", errBadRequest)
+	}
+	return store.BacklogDraftAction{Opinion: opinion, ExpectedRevision: in.ExpectedRevision}, nil
+}
+
+func decodeOptionalBacklogActionJSON(w http.ResponseWriter, r *http.Request, out any) error {
+	return decodeBacklogDraftActionJSON(w, r, out, 16<<10, true)
+}
+
+func decodeBacklogDraftActionJSON(w http.ResponseWriter, r *http.Request, out any, limit int64, optional bool) error {
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+	if err != nil {
+		return fmt.Errorf("%w：%v", errBadRequest, err)
+	}
+	// JSON 解码器会替换错误的 UTF-8，核对原始字节才能拒绝损坏的意见。
+	if !utf8.Valid(raw) {
+		return fmt.Errorf("%w：请求必须使用有效的 UTF-8", errBadRequest)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	if err := decoder.Decode(out); optional && errors.Is(err, io.EOF) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("%w：%v", errBadRequest, err)
+	}
+	if err := decoder.Decode(new(json.RawMessage)); !errors.Is(err, io.EOF) {
+		return fmt.Errorf("%w：请求只能包含一个 JSON 值", errBadRequest)
+	}
+	return nil
+}
+
+func backlogDraftActionGuard(scope backlogScope) store.AppendCondition {
+	return store.AppendCondition{AfterSeq: len(scope.unitFacts),
+		Guard: &store.AppendGuard{Ledger: scope.registryLedger, AfterSeq: len(scope.registryFacts), ProofType: store.FactBacklogGenerationGuard}}
+}
+
+func writeBacklogDraftActionError(w http.ResponseWriter, err error) error {
+	switch {
+	case errors.Is(err, store.ErrSnapshotChanged):
+		return backlogRunConflict(w, "输入或草稿已变化，请刷新并重新核对")
+	case errors.Is(err, store.ErrDraftDecisionClosed):
+		return backlogRunConflict(w, err.Error())
+	case errors.Is(err, store.ErrGuardCommitUnknown):
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "暂时无法确认是否已记录，请刷新核对结果"})
+		return nil
+	case isEditError(err):
+		writeEditError(w, err)
+		return nil
+	case errors.Is(err, store.ErrAppendBusy):
+		return errAppendBusy
+	default:
+		return err
+	}
 }
 
 func (s *Server) editBacklogGeneration(w http.ResponseWriter, r *http.Request, c reqCtx) error {
@@ -31,8 +103,12 @@ func (s *Server) editBacklogGeneration(w http.ResponseWriter, r *http.Request, c
 		return err
 	}
 	var in backlogEditRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&in); err != nil {
-		return fmt.Errorf("%w：%v", errBadRequest, err)
+	if err := decodeBacklogDraftActionJSON(w, r, &in, 256<<10, false); err != nil {
+		return err
+	}
+	action, err := in.action(false)
+	if err != nil {
+		return err
 	}
 	edit, err := domain.NormalizeBacklogDraftEdit(in.Edit)
 	if err != nil {
@@ -46,16 +122,15 @@ func (s *Server) editBacklogGeneration(w http.ResponseWriter, r *http.Request, c
 		return err
 	}
 	// 修订与确认同源：事实落在本实例的工作项账本上，登记在主账本上（见 registryFacts）。
-	updated, err := s.Log.EditBacklogGeneration(r.Context(), unitsLog, job.BacklogGenerationRequest, edit, c.Role.String(), func(role string) bool { return Role(role).Valid() })
-	switch {
-	case err == nil:
-	case isEditError(err):
-		writeEditError(w, err)
-		return nil
-	case errors.Is(err, store.ErrAppendBusy):
-		return errAppendBusy
-	default:
-		return err
+	var condition *store.AppendCondition
+	if action.ExpectedRevision != nil {
+		check := backlogDraftActionGuard(scope)
+		condition = &check
+	}
+	updated, err := s.Log.EditBacklogGeneration(r.Context(), unitsLog, job.BacklogGenerationRequest,
+		edit, c.Role.String(), func(role string) bool { return Role(role).Valid() }, action, condition)
+	if err != nil {
+		return writeBacklogDraftActionError(w, err)
 	}
 	s.publish(scope.unit.ID, "backlog.generation.edited", map[string]any{"id": job.ID, "revision": updated.Revision})
 	return s.writeBacklogEditView(w, r, updated)
@@ -65,9 +140,23 @@ func (s *Server) confirmBacklogGeneration(w http.ResponseWriter, r *http.Request
 	if err := s.requireSignedRole(r, c.Role, ActAnswerBacklogConflict); err != nil {
 		return err
 	}
+	var in backlogDraftActionInput
+	if err := decodeOptionalBacklogActionJSON(w, r, &in); err != nil {
+		return err
+	}
+	action, err := in.action(false)
+	if err != nil {
+		return err
+	}
 	scope, job, err := s.loadEditableBacklog(r, w)
 	if err != nil || job == nil {
 		return err
+	}
+	if action.ExpectedRevision != nil && *action.ExpectedRevision != job.Revision {
+		return writeBacklogDraftActionError(w, store.ErrSnapshotChanged)
+	}
+	if job.Rejection != nil {
+		return writeBacklogDraftActionError(w, store.ErrDraftDecisionClosed)
 	}
 	// 确认锁住的是「当前这一版 + 现在锁定的输入快照」。快照不在、或不是生成时那份，
 	// 确认下来的版本就说不清依据的是哪一版输入：直接拒，不拿最新输入顶上。
@@ -106,30 +195,48 @@ func (s *Server) confirmBacklogGeneration(w http.ResponseWriter, r *http.Request
 		return nil
 	}
 	// 同一次确认必须使用读入时的草稿和输入。并发替换制品后，让用户重新核对。
-	condition := store.AppendCondition{
-		AfterSeq: len(scope.unitFacts),
-		Guard:    &store.AppendGuard{Ledger: unitsLog, AfterSeq: len(scope.registryFacts), ProofType: store.FactBacklogGenerationGuard},
-	}
 	confirmed, err := s.Log.ConfirmBacklogGeneration(r.Context(), unitsLog, job.BacklogGenerationRequest,
-		domain.BacklogConfirmedSnapshot{Seq: job.SnapshotSeq, Hash: job.SnapshotHash}, c.Role.String(), condition)
-	switch {
-	case err == nil:
-	case errors.Is(err, store.ErrSnapshotChanged):
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "输入或草稿已变化，请刷新并重新核对"})
-		return nil
-	case errors.Is(err, store.ErrGuardCommitUnknown):
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "暂时无法确认是否已记录，请刷新核对结果"})
-		return nil
-	case isEditError(err):
-		writeEditError(w, err)
-		return nil
-	case errors.Is(err, store.ErrAppendBusy):
-		return errAppendBusy
-	default:
-		return err
+		domain.BacklogConfirmedSnapshot{Seq: job.SnapshotSeq, Hash: job.SnapshotHash}, c.Role.String(), backlogDraftActionGuard(scope), action)
+	if err != nil {
+		return writeBacklogDraftActionError(w, err)
 	}
 	s.publish(scope.unit.ID, "backlog.generation.confirmed", map[string]any{"id": job.ID, "snapshotSeq": job.SnapshotSeq})
 	return s.writeBacklogEditView(w, r, confirmed)
+}
+
+func (s *Server) rejectBacklogGeneration(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	if err := s.requireSignedRole(r, c.Role, ActAnswerBacklogConflict); err != nil {
+		return err
+	}
+	var in backlogDraftActionInput
+	if err := decodeOptionalBacklogActionJSON(w, r, &in); err != nil {
+		return err
+	}
+	action, err := in.action(true)
+	if err != nil {
+		return err
+	}
+	scope, job, err := s.loadEditableBacklog(r, w)
+	if err != nil || job == nil {
+		return err
+	}
+	if *action.ExpectedRevision != job.Revision {
+		return writeBacklogDraftActionError(w, store.ErrSnapshotChanged)
+	}
+	_, issue, err := s.backlogGenerationInput(scope, *job)
+	if err != nil {
+		return err
+	}
+	if issue != "" {
+		return backlogRunConflict(w, issue)
+	}
+	rejected, err := s.Log.RejectBacklogGeneration(r.Context(), unitsLog, job.BacklogGenerationRequest,
+		c.Role.String(), backlogDraftActionGuard(scope), action)
+	if err != nil {
+		return writeBacklogDraftActionError(w, err)
+	}
+	s.publish(scope.unit.ID, "backlog.generation.rejected", map[string]any{"id": job.ID, "revision": job.Revision})
+	return s.writeBacklogEditView(w, r, rejected)
 }
 
 // loadEditableBacklog 取路径上的生成记录，并拦下历史记录：只有最新一次生成可修订、可确认。
@@ -177,8 +284,13 @@ func (s *Server) writeBacklogEditView(w http.ResponseWriter, r *http.Request, jo
 	if err != nil {
 		return err
 	}
+	state := "saved"
+	if job.Rejection != nil {
+		state = "rejected"
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"id": job.ID, "revision": job.Revision, "state": "saved",
+		"id": job.ID, "revision": job.Revision, "state": state,
 		"confirmed": job.Confirmed != 0, "confirmedCurrent": domain.ConfirmedEdition(job.Revision, job.Confirmed),
 		"draft": view,
 	})
