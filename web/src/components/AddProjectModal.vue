@@ -59,7 +59,7 @@ const demoCount = computed(() => S.projects.filter((p) => p.seed && !p.archived)
 async function purgeDemo() {
   if (busy.value || !canCreate.value) return;
   if (!window.confirm('清理演示数据？\n\n会把演示种子写入的项目（' + demoCount.value + ' 个）归档，并作废其下的种子单元。' +
-    '账本只追加：历史与制品保留，之后可在「显示已归档」里恢复。')) return;
+    '账本只追加：历史与制品保留，之后可通过侧栏「已归档」找到项目并恢复。')) return;
   busy.value = true;
   try {
     const j = await api.purgeDemo();

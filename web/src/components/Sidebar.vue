@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue';
+import { computed, watch } from 'vue';
 import { S, myTodo, unitKind, toast, unitsOfProject, refresh } from '../store.js';
 import { icon } from '../icons.js';
 
@@ -26,8 +26,12 @@ const STAGES = [
 ];
 
 // 两级结构：工作空间（文件夹）→ 项目。项目可以不属于任何工作空间。
-// 已归档项目默认不显示；勾选「显示已归档」时才列出来（#231）。
+// 已归档项目默认隐藏，主动打开筛选后才和当前项目一起列出（#231）。
 const visible = (p) => S.showArchived || !p.archived;
+const archivedCount = computed(() => S.projects.filter((p) => p.archived).length);
+watch(archivedCount, (count) => {
+  if (count === 0) S.showArchived = false;
+});
 const grouped = computed(() =>
   S.workspaces.map((w) => ({ w, projects: S.projects.filter((p) => p.ws === w.id && visible(p)) })),
 );
@@ -109,21 +113,27 @@ function grayModule(name) {
       <span v-if="myTodo.length" class="badge">{{ myTodo.length }}</span>
     </div>
 
-    <div class="sb-group">
+    <div class="sb-group sb-projects">
       项目
+      <button
+        type="button"
+        class="sb-archived"
+        :aria-label="'显示已归档项目（' + archivedCount + ' 个）'"
+        :aria-pressed="S.showArchived"
+        :disabled="archivedCount === 0"
+        :title="archivedCount === 0 ? '暂无已归档项目' : S.showArchived ? '隐藏已归档项目' : '显示已归档项目'"
+        @click="S.showArchived = !S.showArchived"
+      >已归档 {{ archivedCount }}</button>
       <!-- 新建 / 加入弹窗里能做的写操作（建项目、建工作空间）都是 PA 的 ActPbc。
            没有它的人仍然能打开弹窗加入已有项目，所以入口不藏；但标题先说是谁的活（#36）。 -->
-      <span
+      <button
+        type="button"
         class="sb-add"
+        aria-label="新建或加入项目"
         :title="canAdd ? '新建项目 / 工作空间，或加入已有' : '新建项目 / 工作空间是 PA 的职责；这里仍可加入已有项目'"
         @click="add"
-      >+</span>
+      ><span aria-hidden="true" v-html="icon('plus', 12)" /></button>
     </div>
-
-    <!-- 已归档项目默认隐藏；需要恢复时勾上这一项（#231）。 -->
-    <label class="sb-archived small muted" style="display:flex; align-items:center; gap:4px; padding:2px 12px 4px">
-      <input v-model="S.showArchived" type="checkbox" /> 显示已归档
-    </label>
 
     <!-- 工作空间 → 项目 -->
     <template v-for="g in grouped" :key="g.w.id">
@@ -132,7 +142,7 @@ function grayModule(name) {
         <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ g.w.name }}</span>
         <span class="cnt">{{ g.projects.length }}</span>
       </div>
-      <template v-if="isOpen(g.w.id)">
+      <template v-if="isOpen(g.w.id) && (g.projects.length || g.w.shared)">
         <template v-for="p in g.projects" :key="p.id">
           <div
             class="trow sub"
@@ -143,6 +153,7 @@ function grayModule(name) {
             @click="openProject(p.id)"
           >
             <span v-html="icon('box', 12)" /> {{ p.name }}
+            <span v-if="p.archived" class="sb-archive-state">已归档</span>
             <span v-if="p.shared" class="cnt" style="color: var(--info)">共享</span>
             <button
               class="orch-ico"
@@ -197,6 +208,7 @@ function grayModule(name) {
       <template v-for="p in solo" :key="p.id">
         <div class="trow sub" :class="{ on: S.projId === p.id && S.view !== 'orch' }" :title="p.owner || ''" style="padding-left:18px" :data-proj="p.id" @click="openProject(p.id)">
           <span v-html="icon('box', 12)" /> {{ p.name }}
+          <span v-if="p.archived" class="sb-archive-state">已归档</span>
           <span v-if="p.shared" class="cnt" style="color: var(--info)">共享</span>
           <button
             class="orch-ico"
@@ -267,6 +279,29 @@ function grayModule(name) {
 </template>
 
 <style scoped>
+.sb-projects { gap: 4px; }
+.sb-archived, .sb-projects .sb-add {
+  flex: none;
+  min-height: 24px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+}
+.sb-archived {
+  margin-inline-start: auto;
+  padding: 0 6px;
+  color: var(--tx-8);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.sb-archived:disabled { color: var(--tx-11); }
+.sb-archived:not(:disabled) { cursor: pointer; }
+.sb-archived:not(:disabled):hover { background: var(--bg-el); color: var(--tx-2); }
+.sb-archived[aria-pressed='true'] { background: var(--bg-sel); color: var(--accent-tx); }
+.sb-projects .sb-add { width: 24px; height: 24px; margin: 0; padding: 0; }
+.sb-projects button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.sb-archive-state { flex: none; color: var(--tx-8); font-size: 10px; }
 .metrics-nav { border: 0; width: 100%; text-align: start; }
 .metrics-nav:not(.on):not(:hover) { background: transparent; }
 .metrics-nav:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
