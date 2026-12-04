@@ -4,8 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"os"
+	"io"
 	"regexp"
 	"strings"
 	"time"
@@ -17,8 +18,19 @@ import (
 
 const maxBacklogTestLog = logsafe.TestLogLimit
 
+type backlogTestExecution struct {
+	startedAt time.Time
+	exitCode  int
+}
+
+type backlogTestRunner func(context.Context, string, map[string]string, io.Writer) (backlogTestExecution, error)
+
 // TestBacklogSource 从 Go 的实际事件收集测试结果并保存可回读的日志。
 func (p *Pipeline) TestBacklogSource(ctx context.Context, runID string, files map[string]string) (store.BacklogTestReport, error) {
+	return p.testBacklogSource(ctx, runID, files, runBacklogTestSandbox)
+}
+
+func (p *Pipeline) testBacklogSource(ctx context.Context, runID string, files map[string]string, run backlogTestRunner) (store.BacklogTestReport, error) {
 	var report store.BacklogTestReport
 	if p.Store == nil {
 		return report, fmt.Errorf("未配置测试日志制品仓库")
@@ -38,31 +50,28 @@ func (p *Pipeline) TestBacklogSource(ctx context.Context, runID string, files ma
 		return report, err
 	}
 	report.TestCodeDigest = artifacts.DigestOf(encoded)
-	source, err := prepareBacklogSource(runID, files)
-	if err != nil {
-		report.Error = logsafe.Text(err.Error())
-		return report, nil
-	}
-	defer os.RemoveAll(source.temp)
 	var output backlogTestLog
-	command := backlogGoCommand(ctx, source.dir, source.env, "test", "-json", "-count=1", "-mod=readonly", "./...")
-	command.Stdout, command.Stderr = &output, &output
-	if err := command.Start(); err != nil {
-		if ctx.Err() != nil {
-			return report, ctx.Err()
-		}
-		report.Error = "无法启动 Go 自动测试：" + logsafe.Text(err.Error())
-		return report, nil
+	execution, err := run(ctx, runID, files, &output)
+	if ctx.Err() != nil {
+		return report, ctx.Err()
 	}
-	report.ExecutedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	if err := command.Wait(); err != nil {
-		if ctx.Err() != nil {
-			return report, ctx.Err()
-		}
+	switch {
+	case err != nil:
+		report.Error = backlogSandboxReportError(err)
+	case execution.exitCode != 0:
 		report.Error = "Go 自动测试未完整通过，请查看执行日志"
 	}
+	if execution.startedAt.IsZero() {
+		return report, nil
+	}
 	report.Cases = output.finish()
-	report.LogTruncated = output.clipped
+	// 容器启动只证明可保存诊断。源码准备或编译失败时，还没有用例执行证据。
+	if len(report.Cases) > 0 {
+		report.ExecutedAt = execution.startedAt.Format(time.RFC3339Nano)
+	} else if report.Error == "" {
+		report.Error = "未收到 Go 测试用例执行事件，请查看执行日志"
+	}
+	report.LogTruncated = output.clipped || errors.Is(err, errBacklogSandboxOutputLimit)
 	digest, _, err := p.Store.PutVerified(output.content.Bytes())
 	if err != nil {
 		return report, fmt.Errorf("保存测试日志：%w", err)
@@ -172,6 +181,11 @@ func (log *backlogTestLog) readEvent(data []byte, raw, scrubbed string, line int
 		Output  string
 	}
 	if json.Unmarshal(data, &event) != nil || event.Package == "" || event.Test == "" {
+		return
+	}
+	switch event.Action {
+	case "run", "pause", "cont", "pass", "bench", "fail", "output", "skip":
+	default:
 		return
 	}
 	key := [2]string{event.Package, event.Test}

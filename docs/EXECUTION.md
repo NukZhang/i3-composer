@@ -49,7 +49,11 @@ BA 或 PA 在已确认草稿的「自动跑通执行范围」选择开发或测�
 
 运行证据包含真实通过的自动 AC、Go 源码 Git bundle 的内容摘要、二进制摘要、Docker 镜像 ID 和实际启动的容器 ID。服务健康和预览探测通过后才开放交互预览。表单操作送到原容器 ID 对应的服务。人工验证单独记录结论及证据，待办或失败都可在同一执行详情查阅。
 
-预览需要可信的 Linux Docker Engine Unix socket，通过 `BACKLOG_RUN_DOCKER_SOCKET` 配置绝对路径。容器化工作台还需通过 `BACKLOG_RUN_DOCKER_NETWORK` 指定工作台已加入的专用内部 IPv4 bridge。预览容器按执行 ID 隔离，存储位于该容器的临时目录。独立验收使用与日常实例隔离的 Compose 项目、账本和预览网络。缺少 Docker 配置时，执行详情显示镜像阶段失败。正式发布沿用项目发布流程。
+Backlog 自动 Go 测试由可信的 Linux Docker Engine 运行。启用前将批准的 Go 工具链镜像加载到该 Engine，并设置 `BACKLOG_TEST_GO_IMAGE` 为镜像 ID 或带摘要的引用。镜像需提供 `/bin/sh`、`tar` 和 `/usr/local/go/bin/go`，且不能声明卷。自动测试与预览共用工作台的 `BACKLOG_RUN_DOCKER_SOCKET`。容器化工作台将可信 socket 挂载后，把变量设为容器内路径。测试容器不接收 socket、宿主机目录或工作台的环境变量。
+
+测试容器断网、以非 root 运行，并使用只读根文件系统和有限的临时目录。测试只使用源码自带的依赖。镜像、依赖或隔离配置缺失时，执行详情显示测试阶段失败，工作流停止在提交和预览之前。
+
+预览需要可信的 Linux Docker Engine Unix socket，通过 `BACKLOG_RUN_DOCKER_SOCKET` 配置绝对路径。容器化工作台还需通过 `BACKLOG_RUN_DOCKER_NETWORK` 指定工作台已加入的专用内部 IPv4 bridge。预览容器按执行 ID 隔离，存储位于该容器的临时目录。独立验收使用与日常实例隔离的 Compose 项目、账本和预览网络。镜像或预览运行条件不足时，执行详情显示对应阶段的失败原因。正式发布沿用项目发布流程。
 
 专项脚本 `web/e2e/acceptance_backlog_auto_run.cjs` 通过 `BASE`、`RUN_TAG`、`SHOTS` 和 `CHROMIUM_PATH` 对接该独立实例。完成后按预览网络、容器标签和实际容器 ID 清理本轮应用与预览资源。
 

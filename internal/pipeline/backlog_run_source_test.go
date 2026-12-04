@@ -260,7 +260,8 @@ func TestBacklogGoTestIsolatesChildEnvironment(t *testing.T) {
 	t.Setenv("I3_SYNTHETIC_PROJECT_SECRET", "project-canary")
 	t.Setenv("GOAUTH", "synthetic-auth-canary")
 	p := &Pipeline{Store: artifacts.New(t.TempDir())}
-	report, err := p.TestBacklogSource(t.Context(), "run", map[string]string{
+	// 使用仓库自带的良性夹具核对宿主工具链的子进程环境。
+	report, err := p.testBacklogSource(t.Context(), "run", map[string]string{
 		"go.mod": "module example.com/childenv\n\ngo 1.22\n",
 		"env_test.go": `package childenv
 
@@ -310,7 +311,7 @@ func TestChildEnvironment(t *testing.T) {
 	}
 }
 `,
-	})
+	}, runBacklogTestOnHost)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,487 @@
+package pipeline
+
+import (
+	"archive/tar"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/zhangkun/i3-composer/internal/artifacts"
+)
+
+var backlogTestFixture = map[string]string{
+	"go.mod":    "module example.invalid/sandbox\n\ngo 1.22\n",
+	"a_test.go": "package sandbox\nimport \"testing\"\nfunc TestOnlyInContainer(t *testing.T) {}\n",
+}
+
+func TestBacklogTestSandboxCleanupRejectsForeignContainer(t *testing.T) {
+	id, image := strings.Repeat("b", 64), "sha256:"+strings.Repeat("a", 64)
+	useBacklogTestDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != backlogDockerAPI+"/containers/i3-backlog-test-attempt/json" {
+			t.Errorf("cleanup touched a container without first proving ownership: %s %s", r.Method, r.URL.Path)
+		}
+		writeBacklogDockerJSON(w, http.StatusOK, map[string]any{
+			"Id": id, "Image": image, "Config": map[string]any{"Labels": map[string]string{backlogTestOwnerLabel: "unrelated"}},
+		})
+	})
+	engine, err := backlogDockerEngineFor()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(engine.client.CloseIdleConnections)
+	if err := removeBacklogTestSandbox(t.Context(), engine, "i3-backlog-test-attempt", "", image,
+		map[string]string{backlogTestOwnerLabel: "attempt", backlogTestRunLabel: "our-run"}); err == nil {
+		t.Fatal("cleanup must reject an unowned name after an ambiguous create")
+	}
+}
+
+func TestBacklogTestSandboxOnlyPollsUncertainCreate(t *testing.T) {
+	const daemonText = "daemon denied /private/runtime.sock at 192.0.2.7:2375"
+	imageID := "sha256:" + strings.Repeat("a", 64)
+	id := strings.Repeat("b", 64)
+	for _, tc := range []struct {
+		name                     string
+		create                   func(http.ResponseWriter)
+		wantLookups, wantDeletes int32
+		wantMessage              string
+	}{
+		{"disconnect", func(w http.ResponseWriter) {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				_ = conn.Close()
+			}
+		}, 2, 1, "无法确认 Go 测试沙箱创建结果"},
+		{"unusable receipt", func(w http.ResponseWriter) {
+			writeBacklogDockerJSON(w, http.StatusCreated, map[string]string{"Id": "unusable receipt"})
+		}, 2, 1, "无法确认 Go 测试沙箱创建结果"},
+		{"gateway timeout stays unconfirmed", func(w http.ResponseWriter) {
+			writeBacklogDockerJSON(w, http.StatusGatewayTimeout, map[string]string{"Message": daemonText})
+		}, backlogTestCreateLookups, 0, "无法确认 Go 测试沙箱已回收"},
+		{"explicit rejection", func(w http.ResponseWriter) {
+			writeBacklogDockerJSON(w, http.StatusConflict, map[string]string{"Message": daemonText})
+		}, 0, 0, "Docker 拒绝创建 Go 测试沙箱"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var lookups, deletes atomic.Int32
+			var mu sync.Mutex
+			var name string
+			var labels map[string]string
+			useBacklogTestDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+				path := strings.TrimPrefix(r.URL.Path, backlogDockerAPI)
+				mu.Lock()
+				defer mu.Unlock()
+				switch r.Method + " " + path {
+				case "GET /images/local-only-go:fixture/json":
+					writeBacklogDockerJSON(w, http.StatusOK, map[string]string{"Id": imageID, "Os": "linux"})
+				case "POST /containers/create":
+					var request struct{ Labels map[string]string }
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+						t.Error(err)
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					name, labels = r.URL.Query().Get("name"), request.Labels
+					tc.create(w)
+				case "GET /containers/" + name + "/json":
+					if lookups.Add(1) == 1 || tc.wantDeletes == 0 {
+						w.WriteHeader(http.StatusNotFound)
+						return
+					}
+					writeBacklogDockerJSON(w, http.StatusOK, map[string]any{
+						"Id": id, "Image": imageID, "Config": map[string]any{"Labels": labels},
+					})
+				case "DELETE /containers/" + id:
+					deletes.Add(1)
+					w.WriteHeader(http.StatusNoContent)
+				default:
+					t.Errorf("uncertain or rejected create must not start a container: %s %s", r.Method, path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			})
+			p := &Pipeline{Store: artifacts.New(t.TempDir())}
+			report, err := p.TestBacklogSource(t.Context(), "late-create", backlogTestFixture)
+			if err != nil || !strings.Contains(report.Error, tc.wantMessage) || strings.Contains(report.Error, "/private/") ||
+				strings.Contains(report.Error, "192.0.2.7") || strings.Contains(report.Error, "http://docker") ||
+				report.ExecutedAt != "" || report.LogDigest != "" {
+				t.Fatalf("unexpected create failure report: %+v, %v", report, err)
+			}
+			if lookups.Load() != tc.wantLookups || deletes.Load() != tc.wantDeletes {
+				t.Fatalf("lookups %d and deletes %d, want %d and %d", lookups.Load(), deletes.Load(), tc.wantLookups, tc.wantDeletes)
+			}
+		})
+	}
+}
+
+func TestBacklogTestSandboxReportsFixedSetupErrors(t *testing.T) {
+	t.Setenv("BACKLOG_TEST_GO_IMAGE", "private.registry.invalid/local-go:fixture")
+	t.Setenv("BACKLOG_RUN_DOCKER_SOCKET", "/private/runner/internal-docker.sock")
+	p := &Pipeline{Store: artifacts.New(t.TempDir())}
+	report, err := p.TestBacklogSource(t.Context(), "bad-socket", backlogTestFixture)
+	if err != nil || !strings.Contains(report.Error, "BACKLOG_RUN_DOCKER_SOCKET") || strings.Contains(report.Error, "/private/") {
+		t.Fatalf("expected actionable socket error without filesystem detail: %q, %v", report.Error, err)
+	}
+	const daemonText = "daemon denied /private/runtime.sock at 192.0.2.7:2375"
+	useBacklogTestDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		writeBacklogDockerJSON(w, http.StatusNotFound, map[string]string{"Message": daemonText})
+	})
+	report, err = p.TestBacklogSource(t.Context(), "bad-image", backlogTestFixture)
+	if err != nil || !strings.Contains(report.Error, "BACKLOG_TEST_GO_IMAGE") ||
+		strings.Contains(report.Error, "/private/") || strings.Contains(report.Error, "192.0.2.7") {
+		t.Fatalf("expected actionable image error without daemon detail: %q, %v", report.Error, err)
+	}
+}
+
+func TestBacklogTestSandboxRealDocker(t *testing.T) {
+	if os.Getenv("I3_BACKLOG_TEST_DOCKER") != "1" {
+		t.Skip("enable only with a dedicated Docker engine and a locally preinstalled Go image")
+	}
+	t.Setenv("I3_SANDBOX_TEST_SECRET", "sandbox-host-canary")
+	p := &Pipeline{Store: artifacts.New(t.TempDir())}
+	runID := "sandbox-fixture-" + filepath.Base(t.TempDir()) + "-" + time.Now().Format("150405.000000000")
+	report, err := p.TestBacklogSource(t.Context(), runID, map[string]string{
+		"go.mod": backlogTestFixture["go.mod"],
+		"a_test.go": `package sandbox
+import (
+	"net"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+func TestOnlyInContainer(t *testing.T) {
+	if os.Geteuid() != 65532 || os.Getegid() != 65532 || os.Getenv("HOME") != "/work/home" || os.Getenv("TMPDIR") != "/work/tmp" {
+		t.Fatal("sandbox identity and work directories must be fixed")
+	}
+	for _, key := range []string{"I3_SANDBOX_TEST_SECRET", "DOCKER_HOST", "OPENAI_API_KEY", "GITLAB_TOKEN"} {
+		if _, found := os.LookupEnv(key); found {
+			t.Fatalf("unexpected environment key: %s", key)
+		}
+	}
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var loopback string
+	for _, iface := range interfaces {
+		if iface.Flags&net.FlagLoopback != 0 {
+			if iface.Flags&net.FlagUp != 0 {
+				loopback = iface.Name
+			}
+			continue
+		}
+		addresses, err := iface.Addrs()
+		if err != nil {
+			t.Fatal(err)
+		}
+		// 内核可能为新网络命名空间创建备用隧道设备。
+		if iface.Flags&net.FlagUp != 0 || len(addresses) != 0 {
+			t.Fatalf("non-loopback interface %s has flags %s and %d addresses", iface.Name, iface.Flags, len(addresses))
+		}
+	}
+	if loopback == "" {
+		t.Fatal("sandbox must have an up loopback interface")
+	}
+	assertNoSandboxRoutes(t, loopback)
+	status, err := os.ReadFile("/proc/self/status")
+	if err != nil || !strings.Contains(string(status), "NoNewPrivs:\t1") ||
+		!strings.Contains(string(status), "CapEff:\t0000000000000000") {
+		t.Fatal("sandbox capabilities and no-new-privileges must be enforced")
+	}
+	mounts, err := os.ReadFile("/proc/mounts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootReadOnly, scratchTmpfs := false, false
+	for _, line := range strings.Split(string(mounts), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 4 { continue }
+		if fields[1] == "/" { rootReadOnly = strings.HasPrefix(fields[3], "ro,") || fields[3] == "ro" }
+		if fields[1] == "/work" {
+			scratchTmpfs = fields[2] == "tmpfs" && !strings.Contains(","+fields[3]+",", ",noexec,")
+		}
+	}
+	if !rootReadOnly || !scratchTmpfs {
+		t.Fatal("root must be read-only and work must be executable tmpfs")
+	}
+	file, err := os.CreateTemp("", "sandbox-work-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file.Close()
+}
+
+func assertNoSandboxRoutes(t *testing.T, loopback string) {
+	t.Helper()
+	ipv4, err := os.ReadFile("/proc/net/route")
+	if err != nil {
+		t.Fatal(err)
+	}
+	header, entries, _ := strings.Cut(string(ipv4), "\n")
+	if !strings.HasPrefix(header, "Iface\t") || strings.TrimSpace(entries) != "" {
+		t.Fatal("sandbox must have an empty IPv4 main routing table")
+	}
+	ipv6, err := os.ReadFile("/proc/net/ipv6_route")
+	if err != nil {
+		t.Fatal(err)
+	}
+	zero := strings.Repeat("0", 32)
+	const rejectRoute = 0x200 // Linux RTF_REJECT.
+	for _, line := range strings.Split(string(ipv6), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		if len(fields) != 10 {
+			t.Fatal("unexpected IPv6 route table format")
+		}
+		flags, err := strconv.ParseUint(fields[8], 16, 32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// 仅接受内核的默认拒绝记录或 ::1 本地路由。
+		rejectedDefault := fields[0] == zero && fields[1] == "00" && flags&rejectRoute != 0
+		loopbackLocal := fields[0] == zero[:31]+"1" && fields[1] == "80"
+		if fields[9] != loopback || fields[4] != zero || (!rejectedDefault && !loopbackLocal) {
+			t.Fatalf("unexpected IPv6 route on %s", fields[9])
+		}
+	}
+}
+`,
+	})
+	if err != nil || report.Error != "" || report.LogDigest == "" || report.ExecutedAt == "" ||
+		len(report.Cases) != 1 || report.Cases[0].Status != "passed" {
+		t.Fatalf("real Docker sandbox report = %+v, %v", report, err)
+	}
+	engine, err := backlogDockerEngineFor()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.client.CloseIdleConnections()
+	runHash := strings.TrimPrefix(artifacts.DigestOf([]byte(runID)), "sha256:")
+	filters, err := json.Marshal(map[string][]string{"label": {backlogTestRunLabel + "=" + runHash}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var remaining []struct{ ID string }
+	query := url.Values{"all": {"1"}, "filters": {string(filters)}}
+	if err := engine.json(t.Context(), http.MethodGet, "/containers/json?"+query.Encode(), nil, &remaining); err != nil || len(remaining) != 0 {
+		t.Fatalf("expected exact temporary container to be removed: %v, %v", remaining, err)
+	}
+}
+
+func TestBacklogTestSandboxFailsClosedWithoutImageOrSocket(t *testing.T) {
+	t.Setenv("BACKLOG_TEST_GO_IMAGE", "")
+	t.Setenv("BACKLOG_RUN_DOCKER_SOCKET", "")
+	p := &Pipeline{Store: artifacts.New(t.TempDir())}
+	for _, missing := range []string{"BACKLOG_TEST_GO_IMAGE", "BACKLOG_RUN_DOCKER_SOCKET"} {
+		report, err := p.TestBacklogSource(t.Context(), "closed", backlogTestFixture)
+		if err != nil || !strings.Contains(report.Error, missing) || report.ExecutedAt != "" ||
+			report.LogDigest != "" || len(report.Cases) != 0 {
+			t.Fatalf("missing %s must block before Go execution: %+v, %v", missing, report, err)
+		}
+		t.Setenv("BACKLOG_TEST_GO_IMAGE", "local-only-go:fixture")
+	}
+}
+
+func useBacklogTestDockerSocket(t *testing.T, handler http.HandlerFunc) {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "i3-go-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "s")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewUnstartedServer(handler)
+	_ = server.Listener.Close()
+	server.Listener = listener
+	server.Start()
+	t.Cleanup(server.Close)
+	t.Setenv("BACKLOG_RUN_DOCKER_SOCKET", socket)
+	t.Setenv("BACKLOG_TEST_GO_IMAGE", "local-only-go:fixture")
+}
+
+func TestBacklogTestSandboxDoesNotPullOrAcceptDeclaredVolumes(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		vol    map[string]any
+	}{
+		{"missing image", http.StatusNotFound, nil},
+		{"declared volume", http.StatusOK, map[string]any{"/volume": struct{}{}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			useBacklogTestDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != backlogDockerAPI+"/images/local-only-go:fixture/json" {
+					t.Errorf("unexpected request for unavailable or unsuitable image: %s %s", r.Method, r.URL.Path)
+				}
+				writeBacklogDockerJSON(w, tc.status, map[string]any{
+					"Id": "sha256:" + strings.Repeat("a", 64), "Os": "linux",
+					"Config": map[string]any{"Volumes": tc.vol},
+				})
+			})
+			p := &Pipeline{Store: artifacts.New(t.TempDir())}
+			report, err := p.TestBacklogSource(t.Context(), "no-pull", backlogTestFixture)
+			if err != nil || report.Error == "" || report.ExecutedAt != "" || report.LogDigest != "" {
+				t.Fatalf("unavailable or unsuitable image must fail closed: %+v, %v", report, err)
+			}
+		})
+	}
+}
+
+func TestBacklogTestSandboxRunsFixedCommandAndCleansExactContainer(t *testing.T) {
+	imageID := "sha256:" + strings.Repeat("a", 64)
+	id := strings.Repeat("b", 64)
+	var mu sync.Mutex
+	var labels map[string]string
+	var calls []string
+	var started atomic.Bool
+	t.Setenv("I3_SANDBOX_TEST_SECRET", "never-forward-host")
+	useBacklogTestDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, backlogDockerAPI)
+		mu.Lock()
+		calls = append(calls, r.Method+" "+path)
+		mu.Unlock()
+		switch r.Method + " " + path {
+		case "GET /images/local-only-go:fixture/json":
+			writeBacklogDockerJSON(w, http.StatusOK, map[string]any{
+				"Id": imageID, "Os": "linux",
+				"Config": map[string]any{"Env": []string{"IMAGE_ONLY=never-forward-image", "PATH=/image"}},
+			})
+		case "POST /containers/create":
+			var config struct {
+				Image, User               string
+				Env, Entrypoint, Cmd      []string
+				Labels                    map[string]string
+				HostConfig                map[string]json.RawMessage
+				OpenStdin, StdinOnce, Tty bool
+			}
+			if err := json.NewDecoder(r.Body).Decode(&config); err != nil {
+				t.Error(err)
+			}
+			wantSettings := map[string]string{
+				"NetworkMode": `"none"`, "IpcMode": `"private"`, "ReadonlyRootfs": "true",
+				"CapDrop": `["ALL"]`, "SecurityOpt": `["no-new-privileges"]`,
+				"PidsLimit": "128", "Memory": "805306368", "MemorySwap": "805306368",
+				"NanoCpus": "2000000000", "ShmSize": "16777216",
+				"Tmpfs":     `{"/work":"rw,nosuid,nodev,exec,size=536870912,mode=0700,uid=65532,gid=65532"}`,
+				"LogConfig": `{"Type":"none"}`,
+			}
+			for field, want := range wantSettings {
+				if got := string(config.HostConfig[field]); got != want {
+					t.Errorf("%s = %s, want %s", field, got, want)
+				}
+			}
+			for _, field := range []string{"Binds", "Devices", "Mounts", "PortBindings", "VolumesFrom", "Privileged", "CapAdd"} {
+				if _, exists := config.HostConfig[field]; exists {
+					t.Errorf("unexpected host resource setting %s", field)
+				}
+			}
+			if config.Image != imageID || config.User != "65532:65532" || config.Tty || !config.OpenStdin || !config.StdinOnce ||
+				!slices.Equal(config.Entrypoint, []string{"/bin/sh", "-euc"}) || len(config.Cmd) != 1 ||
+				!strings.Contains(config.Cmd[0], "/usr/local/go/bin/go test -json -count=1 -mod=readonly") ||
+				!slices.Contains(config.Env, "IMAGE_ONLY") || !slices.Contains(config.Env, "GOPROXY=off") ||
+				strings.Contains(strings.Join(config.Env, "\n"), "never-forward") {
+				t.Errorf("unexpected isolated command or environment: %+v", config)
+			}
+			mu.Lock()
+			labels = config.Labels
+			mu.Unlock()
+			if want := "i3-backlog-test-" + config.Labels[backlogTestOwnerLabel]; r.URL.Query().Get("name") != want ||
+				config.Labels[backlogTestOwnerLabel] == "" || !backlogDockerID.MatchString(config.Labels[backlogTestRunLabel]) {
+				t.Errorf("unexpected ownership: name=%s labels=%v", r.URL.Query().Get("name"), config.Labels)
+			}
+			writeBacklogDockerJSON(w, http.StatusCreated, map[string]string{"Id": id})
+		case "POST /containers/" + id + "/attach":
+			if r.Header.Get("Upgrade") != "tcp" || r.URL.Query().Get("stdin") != "1" || r.URL.Query().Get("stream") != "1" {
+				t.Errorf("attach missing input or streaming: %s", r.URL)
+			}
+			conn, rw, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer conn.Close()
+			_, _ = fmt.Fprint(rw, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
+			_ = rw.Flush()
+			workspace := map[string]string{}
+			archive := tar.NewReader(rw)
+			for {
+				header, err := archive.Next()
+				if err == io.EOF {
+					break
+				}
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				content, err := io.ReadAll(archive)
+				if err != nil || header.Typeflag != tar.TypeReg || header.Mode != 0o600 {
+					t.Errorf("unexpected tar entry %q: %v", header.Name, err)
+					return
+				}
+				workspace[header.Name] = string(content)
+			}
+			if _, err := io.Copy(io.Discard, rw); err != nil || !started.Load() || !reflect.DeepEqual(workspace, backlogTestFixture) {
+				t.Errorf("test source was not passed verbatim through the started container: %v, %v", workspace, err)
+			}
+			log := "{\"Action\":\"pass\",\"Package\":\"example.invalid/sandbox\",\"Test\":\"TestOnlyInContainer\"}\n"
+			header := [8]byte{1}
+			binary.BigEndian.PutUint32(header[4:], uint32(len(log)))
+			_, _ = rw.Write(header[:])
+			_, _ = rw.WriteString(log)
+			_ = rw.Flush()
+		case "POST /containers/" + id + "/start":
+			started.Store(true)
+			w.WriteHeader(http.StatusNoContent)
+		case "POST /containers/" + id + "/wait":
+			writeBacklogDockerJSON(w, http.StatusOK, map[string]int{"StatusCode": 0})
+		case "GET /containers/" + id + "/json":
+			mu.Lock()
+			owned := labels
+			mu.Unlock()
+			writeBacklogDockerJSON(w, http.StatusOK, map[string]any{
+				"Id": id, "Image": imageID, "Config": map[string]any{"Labels": owned},
+			})
+		case "DELETE /containers/" + id:
+			if r.URL.Query().Get("force") != "1" {
+				t.Error("cleanup does not cover a still-running sandbox")
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	p := &Pipeline{Store: artifacts.New(t.TempDir())}
+	report, err := p.TestBacklogSource(t.Context(), "run-01", backlogTestFixture)
+	if err != nil || report.Error != "" || report.LogDigest == "" || report.ExecutedAt == "" ||
+		len(report.Cases) != 1 || report.Cases[0].Status != "passed" {
+		t.Fatalf("sandbox report = %+v, %v", report, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"GET /images/local-only-go:fixture/json", "POST /containers/create",
+		"POST /containers/" + id + "/attach", "POST /containers/" + id + "/start", "POST /containers/" + id + "/wait",
+		"GET /containers/" + id + "/json", "DELETE /containers/" + id}; !slices.Equal(calls, want) {
+		t.Errorf("requests = %v, want %v", calls, want)
+	}
+}

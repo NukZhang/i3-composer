@@ -120,7 +120,8 @@ func (s *Server) uploadBRD(w http.ResponseWriter, r *http.Request, c reqCtx) err
 	}
 	name, original, err := readBRDUpload(w, r)
 	if err != nil {
-		return err
+		event := uploadRejection{ProjectID: project, Target: "brd"}
+		return s.rejectUpload(r, c.Role, event, "markdown-upload", nil, err)
 	}
 	return s.writeBRDDraft(w, r, project, c.Role, brdDraft{
 		File: name, TextBase64: original, Note: "上传 Markdown",
@@ -181,7 +182,8 @@ func brdBodyError(err error) error {
 	if errors.As(err, &overflow) {
 		return fmt.Errorf("%w：BRD 请求体过大", errTooLarge)
 	}
-	return fmt.Errorf("%w：%v", errBadRequest, err)
+	// 解析器错误可包含请求头和边界原文，返回请求格式说明即可。
+	return fmt.Errorf("%w：BRD 请求格式不完整或无效", errBadRequest)
 }
 
 func (s *Server) brdVersion(w http.ResponseWriter, r *http.Request, c reqCtx) error {

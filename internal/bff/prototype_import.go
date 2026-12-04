@@ -53,30 +53,32 @@ func (s *Server) uploadDeliveryPrototype(w http.ResponseWriter, r *http.Request,
 }
 
 func (s *Server) savePrototypeImport(w http.ResponseWriter, r *http.Request, c reqCtx, delivery bool) error {
-	if err := Require(c.Role, ActAcceptProto); err != nil {
+	if err := s.requireSignedRole(r, c.Role, ActAcceptProto); err != nil {
 		return err
 	}
 	if err := requireExplicitUnit(r); err != nil {
 		return err
 	}
-	registration, err := s.prototypeUploadRegistration(r, c.PBC)
+	unit, err := s.prototypeUploadRegistration(r, c.PBC)
 	if err != nil {
 		return err
 	}
+	audit := unitUploadRejection(unit, "prototype")
 	data, name, err := readPrototypeUpload(w, r)
 	if err != nil {
-		return err
+		return s.rejectUpload(r, c.Role, audit, "multipart-single-file", nil, err)
 	}
 	var meta store.PrototypeImport
 	if delivery {
 		if !strings.EqualFold(path.Ext(name), ".html") || !validPrototypeHTML(data) {
-			return fmt.Errorf("%w：交付原型仅支持一个有效的 UTF-8 .html 文件", errBadRequest)
+			rejection := fmt.Errorf("%w：交付原型仅支持一个有效的 UTF-8 .html 文件", errBadRequest)
+			return s.rejectUpload(r, c.Role, audit, "delivery-html", data, rejection)
 		}
 		meta.MediaType = "text/html"
 	} else {
 		meta, err = validatePrototypeFile(r.Context(), data)
 		if err != nil {
-			return err
+			return s.rejectUpload(r, c.Role, audit, "prototype-format", data, err)
 		}
 	}
 	meta.FileName = name
@@ -102,7 +104,7 @@ func (s *Server) savePrototypeImport(w http.ResponseWriter, r *http.Request, c r
 	if err != nil {
 		return err
 	}
-	if current.RegistrySeq != registration {
+	if current.RegistrySeq != unit.RegistrySeq {
 		return errUnitRegistrationChanged
 	}
 	if delivery && current.Kind != domain.KindPBC.String() {
@@ -116,7 +118,7 @@ func (s *Server) savePrototypeImport(w http.ResponseWriter, r *http.Request, c r
 	if delivery {
 		meta.ProjectID = current.Proj
 		active, checkErr := s.registeredUnit(r.Context(), c.PBC)
-		if errors.Is(checkErr, errNotFound) || (checkErr == nil && active.RegistrySeq != registration) {
+		if errors.Is(checkErr, errNotFound) || (checkErr == nil && active.RegistrySeq != unit.RegistrySeq) {
 			return errUnitRegistrationChanged
 		}
 		if checkErr != nil {
@@ -160,13 +162,13 @@ func (s *Server) appendDeliveryPrototype(r *http.Request, c reqCtx, v *store.Vie
 	return meta, nil
 }
 
-func (s *Server) prototypeUploadRegistration(r *http.Request, pbc string) (int, error) {
+func (s *Server) prototypeUploadRegistration(r *http.Request, pbc string) (store.Unit, error) {
 	var expected int
 	if values, present := r.URL.Query()["createdSeq"]; present {
 		var err error
 		expected, err = strconv.Atoi(values[0])
 		if len(values) != 1 || err != nil || expected < 1 {
-			return 0, fmt.Errorf("%w：createdSeq 必须是正整数登记序号", errBadRequest)
+			return store.Unit{}, fmt.Errorf("%w：createdSeq 必须是正整数登记序号", errBadRequest)
 		}
 	}
 
@@ -175,12 +177,12 @@ func (s *Server) prototypeUploadRegistration(r *http.Request, pbc string) (int, 
 	defer s.unitRegistryMu.Unlock()
 	unit, err := s.registeredUnit(r.Context(), pbc)
 	if err != nil {
-		return 0, err
+		return store.Unit{}, err
 	}
 	if expected > 0 && unit.RegistrySeq != expected {
-		return 0, errUnitRegistrationChanged
+		return store.Unit{}, errUnitRegistrationChanged
 	}
-	return unit.RegistrySeq, nil
+	return unit, nil
 }
 
 func requireExplicitUnit(r *http.Request) error {

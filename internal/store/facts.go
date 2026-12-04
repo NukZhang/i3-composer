@@ -58,6 +58,7 @@ const (
 	FactRoleSwitch       = "role.switch"
 
 	FactPrototypeImported = "prototype.imported"
+	FactUploadRejected    = "security.upload.rejected"
 
 	// v2.3：交付单元、BRD、服务验收与 Agent 生命周期。
 	// Agent 的定义与评测走独立的 agent 日志（见 ProjectAgents），

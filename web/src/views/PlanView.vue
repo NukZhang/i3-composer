@@ -95,13 +95,13 @@ async function saveDraft() {
 // 上传 .md 原件：落成一条新的草稿版本，来源记「手动上传」。
 // 成功后统一走 refresh，界面看到的版本线就是账本，不在本地拼一版。
 function pickUpload() {
-  uploadInput.value?.click();
+  if (canUploadMarkdown.value) uploadInput.value?.click();
 }
 
 async function onUpload(e) {
   const file = e.target.files && e.target.files[0];
   e.target.value = ''; // 选同一个文件两次也要能触发 change
-  if (!file) return;
+  if (!file || !canUploadMarkdown.value) return;
   try {
     const j = await api.uploadArtifact(S.pbcId, S.editArt, file, S.projId);
     toast('已上传 ' + j.file + '，生成草稿 ' + j.version, 'ok');
@@ -162,9 +162,11 @@ function changesOf(c) {
 }
 const latestArt = computed(() => latest(versions.value, S.editArt) || {});
 // 文档由谁写：与服务端的 actFor 保持一致（PRD→PA、AD→PA、AT/Backlog→BA）。
-// 上传与保存走同一条权限，页面只用来提示，真判在服务端（403 不落事实）。
 const DOC_OWNER = { prd: 'PA', ad: 'PA', at: 'BA', backlog: 'BA' };
 const canWriteDoc = computed(() => !DOC_OWNER[S.editArt] || DOC_OWNER[S.editArt] === S.role);
+const MARKDOWN_UPLOAD_ACT = { prd: 'prd', ad: 'acceptProto', at: 'acceptAT' };
+const hasUploadAct = computed(() => S.acts.includes(MARKDOWN_UPLOAD_ACT[S.editArt]));
+const canUploadMarkdown = computed(() => S.roleSigned && hasUploadAct.value);
 
 async function addAnnotationRound() {
   try {
@@ -386,19 +388,18 @@ async function addAnnotationRound() {
           {{ latestArt.v || '—' }} {{ latestArt.st === 'draft' ? '草稿' : '已接受' }}
         </span>
         <!-- 上传只对 PRD / AD / AT 开放：原型走导入，Backlog 由 AT 生成。 -->
-        <input
-          ref="uploadInput"
-          type="file"
-          accept=".md,.markdown,text/markdown"
-          style="display: none"
-          @change="onUpload"
-        />
-        <button v-if="S.editArt !== 'backlog' && canWriteDoc" class="btn small" style="margin-left: 8px" @click="pickUpload"><span v-html="icon('plus', 11)" /> 上传 .md</button>
+        <template v-if="canUploadMarkdown">
+          <input ref="uploadInput" type="file" accept=".md,.markdown,text/markdown" hidden @change="onUpload" />
+          <button class="btn small" style="margin-left: 8px" @click="pickUpload"><span v-html="icon('plus', 11)" /> 上传 .md</button>
+        </template>
         <button class="btn small primary" style="margin-left: 8px" :disabled="!!reading || !canWriteDoc" @click="saveDraft">保存草稿</button>
       </div>
       <div v-if="!canWriteDoc" class="small muted" style="margin-top: 7px">
         {{ ART[S.editArt].n }} 由 {{ DOC_OWNER[S.editArt] }} 上传和保存，当前是 {{ S.role }}：这里只能阅读。
       </div>
+      <p v-else-if="hasUploadAct && !S.roleSigned" class="small muted" data-testid="markdown-upload-session-hint">
+        请点击顶部的 {{ S.role }} 角色按钮确认会话后上传。
+      </p>
       <div class="dc">
         <div class="dc-main">
           <div class="dc-top">

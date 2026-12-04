@@ -1,0 +1,386 @@
+package pipeline
+
+import (
+	"archive/tar"
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/binary"
+	"errors"
+	"io"
+	"io/fs"
+	"maps"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/zhangkun/i3-composer/internal/artifacts"
+)
+
+const (
+	backlogTestImage          = "BACKLOG_TEST_GO_IMAGE"
+	backlogTestOwnerLabel     = "io.i3-composer.backlog-test"
+	backlogTestRunLabel       = "io.i3-composer.backlog-test-run"
+	backlogTestSandboxTimeout = 2 * time.Minute
+	backlogTestCleanupTimeout = 5 * time.Second
+	backlogTestCreateLookups  = 8
+	backlogTestCreatePoll     = 100 * time.Millisecond
+	backlogTestSandboxFiles   = 1024
+	backlogTestSandboxOutput  = 8 << 20
+	backlogTestSandboxMemory  = 768 << 20
+	// Go 在 TMPDIR 下运行测试二进制，显式覆盖 Docker tmpfs 默认的 noexec。
+	backlogTestSandboxTmpfs   = "rw,nosuid,nodev,exec,size=536870912,mode=0700,uid=65532,gid=65532"
+	backlogTestSandboxCommand = `mkdir -p /work/source /work/home /work/tmp /work/cache /work/modcache
+tar -xf - -C /work/source
+cd /work/source
+exec /usr/local/go/bin/go test -json -count=1 -mod=readonly -p=2 -timeout=90s ./...`
+)
+
+// 只有受控语句可以进入业务报告。Docker 响应及传输错误仅用于分类。
+type backlogSandboxFailure string
+
+func (e backlogSandboxFailure) Error() string { return string(e) }
+
+const (
+	errBacklogSandboxCreateUnknown backlogSandboxFailure = "无法确认 Go 测试沙箱创建结果，请核对 Docker Engine 后重试"
+	errBacklogSandboxCleanup       backlogSandboxFailure = "无法确认 Go 测试沙箱已回收，请联系运维核对本次测试容器"
+	errBacklogSandboxOutputLimit   backlogSandboxFailure = "Go 自动测试输出超过沙箱上限，请减少测试输出后重试"
+)
+
+func backlogSandboxReportError(err error) string {
+	var failure backlogSandboxFailure
+	if !errors.As(err, &failure) {
+		return "无法完成 Go 自动测试，请核对沙箱配置"
+	}
+	if failure != errBacklogSandboxCleanup && errors.Is(err, errBacklogSandboxCleanup) {
+		return failure.Error() + "。" + errBacklogSandboxCleanup.Error()
+	}
+	return failure.Error()
+}
+
+type backlogTestSandboxImage struct {
+	ID     string
+	OS     string
+	Config struct {
+		Env     []string
+		Volumes map[string]any
+	}
+}
+
+func runBacklogTestSandbox(ctx context.Context, runID string, files map[string]string, output io.Writer) (_ backlogTestExecution, retErr error) {
+	var result backlogTestExecution
+	imageRef := strings.TrimSpace(os.Getenv(backlogTestImage))
+	if imageRef == "" {
+		return result, backlogSandboxFailure("未配置 BACKLOG_TEST_GO_IMAGE，请指定预装的本地 Go 工具链镜像")
+	}
+	if os.Getenv(backlogDockerSocket) == "" {
+		return result, backlogSandboxFailure("未配置 BACKLOG_RUN_DOCKER_SOCKET，请指定可信 Docker Engine 的 Unix socket")
+	}
+	engine, err := backlogDockerEngineFor()
+	if err != nil {
+		return result, backlogSandboxFailure("无法使用 BACKLOG_RUN_DOCKER_SOCKET，请核对 Unix socket 配置和访问权限")
+	}
+	defer engine.client.CloseIdleConnections()
+	archive, err := backlogTestArchive(files)
+	if err != nil {
+		return result, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, backlogTestSandboxTimeout)
+	defer cancel()
+	var image backlogTestSandboxImage
+	if err := engine.json(ctx, http.MethodGet, "/images/"+url.PathEscape(imageRef)+"/json", nil, &image); err != nil {
+		if backlogDockerStatus(err, http.StatusNotFound) {
+			return result, backlogSandboxFailure("未找到 BACKLOG_TEST_GO_IMAGE 的本地镜像，请预装该镜像后重试")
+		}
+		return result, backlogSandboxFailure("无法核对本地 Go 工具链镜像，请检查 Docker Engine 与 BACKLOG_TEST_GO_IMAGE")
+	}
+	if !backlogSHA256.MatchString(image.ID) || image.OS != "linux" || len(image.Config.Volumes) != 0 {
+		return result, backlogSandboxFailure("BACKLOG_TEST_GO_IMAGE 必须是可按 ID 锁定且不声明卷的本地 Linux 镜像")
+	}
+	attempt := strings.ToLower(rand.Text())
+	name := "i3-backlog-test-" + attempt
+	labels := map[string]string{
+		backlogTestOwnerLabel: attempt,
+		backlogTestRunLabel:   strings.TrimPrefix(artifacts.DigestOf([]byte(runID)), "sha256:"),
+	}
+	var created struct {
+		ID       string
+		Warnings []string
+	}
+	var cleanupID string
+	unknownCreate := false
+	defer func() {
+		if cleanupID == "" && !unknownCreate {
+			return
+		}
+		cleanupCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), backlogTestCleanupTimeout)
+		defer stop()
+		retErr = errors.Join(retErr, removeBacklogTestSandbox(cleanupCtx, engine, name, cleanupID, image.ID, labels))
+	}()
+	createPath := "/containers/create?" + url.Values{"name": {name}}.Encode()
+	if err := engine.json(ctx, http.MethodPost, createPath, backlogTestContainerConfig(image, labels), &created); err != nil {
+		if backlogSandboxCreateRejected(err) {
+			return result, backlogSandboxFailure("Docker 拒绝创建 Go 测试沙箱，请核对镜像与资源限制配置")
+		}
+		unknownCreate = true
+		return result, errBacklogSandboxCreateUnknown
+	}
+	if !backlogDockerID.MatchString(created.ID) {
+		unknownCreate = true
+		return result, errBacklogSandboxCreateUnknown
+	}
+	cleanupID = created.ID
+	if len(created.Warnings) != 0 {
+		return result, backlogSandboxFailure("Docker 无法保证 Go 测试沙箱限制，请核对资源限制支持")
+	}
+	container := "/containers/" + created.ID
+	if err := streamBacklogTestSandbox(ctx, engine, container, archive, output, &result); err != nil {
+		return result, err
+	}
+	var waited struct {
+		StatusCode *int
+		Error      *struct{ Message string }
+	}
+	if err := engine.json(ctx, http.MethodPost, container+"/wait?condition=not-running", nil, &waited); err != nil {
+		return result, backlogSandboxFailure("无法读取 Go 测试沙箱退出状态，请核对 Docker Engine 后重试")
+	}
+	if waited.StatusCode == nil || *waited.StatusCode < 0 || waited.Error != nil {
+		return result, backlogSandboxFailure("Docker 未返回有效的 Go 测试沙箱退出状态，请核对 Docker Engine 后重试")
+	}
+	result.exitCode = *waited.StatusCode
+	return result, nil
+}
+
+func backlogSandboxCreateRejected(err error) bool {
+	var response *backlogDockerHTTPError
+	if !errors.As(err, &response) {
+		return false
+	}
+	switch response.status {
+	case http.StatusRequestTimeout, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		// 传输层的超时或代理错误没有证明 daemon 是否处理了请求。
+		return false
+	default:
+		return true
+	}
+}
+
+func backlogTestArchive(files map[string]string) ([]byte, error) {
+	if _, ok := files["go.mod"]; !ok {
+		return nil, backlogSandboxFailure("Backlog Go 源码缺少 go.mod，请重新生成工作区")
+	}
+	if len(files) > backlogTestSandboxFiles {
+		return nil, backlogSandboxFailure("Go 测试沙箱工作区文件过多，请缩小执行范围")
+	}
+	var archive bytes.Buffer
+	writer := tar.NewWriter(&archive)
+	remaining := maxBacklogWorkspace
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		if len(name) > 512 || !fs.ValidPath(name) || name == "." || strings.ContainsAny(name, "\\:\x00\r\n\t") ||
+			strings.Contains("/"+strings.ToLower(name)+"/", "/.git/") {
+			return nil, backlogSandboxFailure("Go 测试沙箱工作区包含非法路径，请重新生成工作区")
+		}
+		content := files[name]
+		remaining -= len(content)
+		if remaining < 0 {
+			return nil, backlogSandboxFailure("Go 测试沙箱工作区超过 4 MiB，请缩小执行范围")
+		}
+		header := tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o600, Size: int64(len(content))}
+		if err := writer.WriteHeader(&header); err != nil {
+			return nil, err
+		}
+		if _, err := io.WriteString(writer, content); err != nil {
+			return nil, err
+		}
+	}
+	if err := writer.Close(); err != nil {
+		return nil, err
+	}
+	return archive.Bytes(), nil
+}
+
+func backlogTestContainerConfig(image backlogTestSandboxImage, labels map[string]string) map[string]any {
+	env := []string{
+		"PATH=/usr/local/go/bin:/usr/bin:/bin", "HOME=/work/home", "TMPDIR=/work/tmp",
+		"GOCACHE=/work/cache", "GOMODCACHE=/work/modcache", "GOENV=off", "GOWORK=off",
+		"GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off", "GOVCS=*:off", "CGO_ENABLED=0", "GOMAXPROCS=2",
+	}
+	// Docker 使用不含等号的环境项删除同名镜像默认值，避免把镜像配置带进测试。
+	for _, entry := range image.Config.Env {
+		key, _, _ := strings.Cut(entry, "=")
+		if key != "" && !slices.ContainsFunc(env, func(item string) bool {
+			return item == key || strings.HasPrefix(item, key+"=")
+		}) {
+			env = append(env, key)
+		}
+	}
+	return map[string]any{
+		"Image": image.ID, "Labels": labels, "User": backlogServiceUser, "WorkingDir": "/", "Hostname": "backlog-test",
+		"Entrypoint": []string{"/bin/sh", "-euc"}, "Cmd": []string{backlogTestSandboxCommand}, "Env": env,
+		"OpenStdin": true, "StdinOnce": true, "AttachStdin": true, "AttachStdout": true, "AttachStderr": true,
+		"Healthcheck": map[string]any{"Test": []string{"NONE"}},
+		"HostConfig": map[string]any{
+			"NetworkMode": "none", "IpcMode": "private", "ReadonlyRootfs": true,
+			"CapDrop": []string{"ALL"}, "SecurityOpt": []string{"no-new-privileges"},
+			"PidsLimit": 128, "Memory": backlogTestSandboxMemory, "MemorySwap": backlogTestSandboxMemory,
+			"NanoCpus": 2_000_000_000, "ShmSize": 16 << 20,
+			"Tmpfs":     map[string]string{"/work": backlogTestSandboxTmpfs},
+			"LogConfig": map[string]string{"Type": "none"},
+		},
+	}
+}
+
+func streamBacklogTestSandbox(ctx context.Context, engine backlogEngine, container string, archive []byte, output io.Writer, result *backlogTestExecution) error {
+	stream, reader, closeStream, err := attachBacklogTestSandbox(ctx, engine, container)
+	if err != nil {
+		return err
+	}
+	defer closeStream()
+	if err := engine.json(ctx, http.MethodPost, container+"/start", nil, nil); err != nil {
+		return backlogSandboxFailure("无法启动 Go 测试沙箱，请核对 Docker Engine 和工具链镜像后重试")
+	}
+	result.startedAt = time.Now().UTC()
+	wrote := make(chan error, 1)
+	go func() {
+		_, err := io.Copy(stream, bytes.NewReader(archive))
+		wrote <- errors.Join(err, stream.CloseWrite())
+	}()
+	readErr := readBacklogSandboxOutput(output, reader)
+	// 流异常时关闭连接，确保写入方也离开阻塞，然后才能清理容器。
+	if readErr != nil {
+		_ = stream.Close()
+	}
+	if err := errors.Join(readErr, <-wrote); err != nil {
+		if errors.Is(err, errBacklogSandboxOutputLimit) {
+			return errBacklogSandboxOutputLimit
+		}
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return backlogSandboxFailure("Go 测试沙箱执行超时，请缩小执行范围后重试")
+		}
+		return backlogSandboxFailure("Go 测试沙箱输入或日志传输中断，请核对 Docker Engine 后重试")
+	}
+	return nil
+}
+
+type backlogTestAttachConn interface {
+	net.Conn
+	CloseWrite() error
+}
+
+func attachBacklogTestSandbox(ctx context.Context, engine backlogEngine, container string) (backlogTestAttachConn, *bufio.Reader, func(), error) {
+	transport, ok := engine.client.Transport.(*http.Transport)
+	if !ok || transport.DialContext == nil {
+		return nil, nil, nil, backlogSandboxFailure("无法附加 Go 测试沙箱，请核对 BACKLOG_RUN_DOCKER_SOCKET")
+	}
+	conn, err := transport.DialContext(ctx, "tcp", "docker:80")
+	if err != nil {
+		return nil, nil, nil, backlogSandboxFailure("无法连接 Go 测试沙箱输入输出流，请核对 Docker Engine 后重试")
+	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	closeStream := func() {
+		stop()
+		_ = conn.Close()
+	}
+	stream, ok := conn.(backlogTestAttachConn)
+	if !ok {
+		closeStream()
+		return nil, nil, nil, backlogSandboxFailure("Go 测试沙箱输入流不兼容，请核对 Docker Engine 的 Unix socket")
+	}
+	path := backlogDockerAPI + container + "/attach?stream=1&stdin=1&stdout=1&stderr=1"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://docker"+path, nil)
+	if err == nil {
+		req.Header.Set("Connection", "Upgrade")
+		req.Header.Set("Upgrade", "tcp")
+		err = req.Write(stream)
+	}
+	reader := bufio.NewReader(stream)
+	if err == nil {
+		var response *http.Response
+		response, err = http.ReadResponse(reader, req)
+		if err == nil && response.StatusCode != http.StatusSwitchingProtocols {
+			err = errors.New("Docker 未接受流握手")
+		}
+	}
+	if err != nil {
+		closeStream()
+		return nil, nil, nil, backlogSandboxFailure("无法附加 Go 测试沙箱，请核对 Docker Engine 后重试")
+	}
+	return stream, reader, closeStream, nil
+}
+
+func readBacklogSandboxOutput(output io.Writer, reader io.Reader) error {
+	// Docker 的非 TTY 流以 8 字节头标识 stdout/stderr，避免将帧头写成用户日志。
+	var header [8]byte
+	var remaining int64 = backlogTestSandboxOutput
+	for {
+		_, err := io.ReadFull(reader, header[:])
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if (header[0] != 1 && header[0] != 2) || header[1] != 0 || header[2] != 0 || header[3] != 0 {
+			return errors.New("Go 测试沙箱返回非法 Docker 日志帧")
+		}
+		size := int64(binary.BigEndian.Uint32(header[4:]))
+		remaining -= int64(len(header)) + size
+		if remaining < 0 {
+			return errBacklogSandboxOutputLimit
+		}
+		if _, err := io.CopyN(output, reader, size); err != nil {
+			return err
+		}
+	}
+}
+
+func removeBacklogTestSandbox(ctx context.Context, engine backlogEngine, name, id, imageID string, labels map[string]string) error {
+	key := name // 创建回执丢失时只查本次随机名称，仍需核对精确归属。
+	if id != "" {
+		if !backlogDockerID.MatchString(id) {
+			return errBacklogSandboxCleanup
+		}
+		key = id
+	}
+	var inspected struct {
+		ID     string
+		Image  string
+		Config struct{ Labels map[string]string }
+	}
+	for attempt := 1; ; attempt++ {
+		err := engine.json(ctx, http.MethodGet, "/containers/"+key+"/json", nil, &inspected)
+		if err == nil {
+			break
+		}
+		if !backlogDockerStatus(err, http.StatusNotFound) {
+			return errBacklogSandboxCleanup
+		}
+		if id != "" {
+			return nil
+		}
+		// 回执不明时首个 404 只说明尚未可见。仅回收，永不启动找到的容器。
+		if attempt == backlogTestCreateLookups {
+			return errBacklogSandboxCleanup
+		}
+		select {
+		case <-ctx.Done():
+			return errBacklogSandboxCleanup
+		case <-time.After(backlogTestCreatePoll):
+		}
+	}
+	if !backlogDockerID.MatchString(inspected.ID) || (key == id && inspected.ID != id) || inspected.Image != imageID ||
+		inspected.Config.Labels[backlogTestOwnerLabel] != labels[backlogTestOwnerLabel] ||
+		inspected.Config.Labels[backlogTestRunLabel] != labels[backlogTestRunLabel] {
+		return errBacklogSandboxCleanup
+	}
+	err := engine.json(ctx, http.MethodDelete, "/containers/"+inspected.ID+"?force=1", nil, nil)
+	if err != nil && !backlogDockerStatus(err, http.StatusNotFound) {
+		return errBacklogSandboxCleanup
+	}
+	return nil
+}

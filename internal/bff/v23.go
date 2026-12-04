@@ -804,6 +804,12 @@ func (s *Server) svcVerify(w http.ResponseWriter, r *http.Request, c reqCtx) err
 // 那会占住 refresh，切角色后权限位要等它跑完才更新（#46）。
 // 不带 limit 仍然回全量（验收脚本核对账本用）。
 func (s *Server) facts(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	if c.PBC == uploadSecurityLedger {
+		if err := s.requireSignedRole(r, c.Role, ActConfig); err != nil {
+			return err
+		}
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	if c.PBC == agentInvocationsLog && !s.agentCaller(r) {
 		return ErrForbidden
 	}
@@ -1132,8 +1138,10 @@ func (s *Server) inbox(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"role": c.Role, "name": roleNames[c.Role], "acts": roleActs[c.Role], "items": out,
+		"signed": s.Sess.hasSignedRole(r, c.Role),
 	})
 	return nil
 }

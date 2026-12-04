@@ -1,0 +1,88 @@
+{
+  "sourceFingerprint": "322a74a7998b2008c9a9583dbdf5f5ec4c72b4dd15c6c9e51dfe05c139b88cec",
+  "composerImage": "sha256:1f8831d403c1b83c755f53811f433cf36bf7aca57860b360a6f705876a8b78c3",
+  "toolchainImage": "sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab",
+  "uploadRejections": [
+    {
+      "actor": "PA",
+      "at": "2026-12-04T05:08:08Z",
+      "payload": {
+        "mediaType": "text/plain; charset=utf-8",
+        "projectId": "pe7b4",
+        "registrationSeq": 8,
+        "rule": "prototype-format",
+        "target": "prototype",
+        "unitId": "upload-sec-575e6c3c"
+      },
+      "seq": 1,
+      "type": "security.upload.rejected"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-04T05:08:08Z",
+      "payload": {
+        "mediaType": "text/plain; charset=utf-8",
+        "projectId": "pe7b4",
+        "registrationSeq": 8,
+        "rule": "markdown-format",
+        "target": "prd",
+        "unitId": "upload-sec-575e6c3c"
+      },
+      "seq": 2,
+      "type": "security.upload.rejected"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-04T05:08:08Z",
+      "payload": {
+        "projectId": "pe7b4",
+        "registrationSeq": 8,
+        "rule": "size-limit",
+        "target": "prd",
+        "unitId": "upload-sec-575e6c3c"
+      },
+      "seq": 3,
+      "type": "security.upload.rejected"
+    },
+    {
+      "actor": "BA",
+      "at": "2026-12-04T05:08:08Z",
+      "payload": {
+        "projectId": "pe7b4",
+        "rule": "markdown-upload",
+        "target": "brd"
+      },
+      "seq": 4,
+      "type": "security.upload.rejected"
+    }
+  ],
+  "backlogGoTests": {
+    "type": "backlog.run.tests.completed",
+    "seq": 23,
+    "at": "2026-12-04T05:08:23Z",
+    "actor": "DA",
+    "payload": {
+      "confirmationSeq": 15,
+      "executedAt": "2026-12-04T05:08:14.325522462Z",
+      "failed": 0,
+      "generationId": "backlog_auto_run_test_i17d_6_10cfc2e4e34be6e1bd01f140",
+      "id": "backlog_run_d1b16b003c4b9e20d80dbbfb90197709",
+      "logDigest": "sha256:f9a00eb72978ab46021a4f749338bccb12d51e1a25d15da5d3638885e3c38aa7",
+      "manual": 1,
+      "notRun": 0,
+      "passed": 2,
+      "testCodeDigest": "sha256:95b402d2b43845628b47b2f62d3e01adaea67b836af354dab41a6130cdce51c1",
+      "workspaceDigest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18"
+    }
+  },
+  "checks": {
+    "v32": "78/78",
+    "exec": "41/41",
+    "flow": "41/41",
+    "full": "22/22",
+    "v26": "80/80",
+    "upload": "7/7",
+    "backlog": "39/39"
+  },
+  "existingComposerHealthy": true
+}
