@@ -581,6 +581,11 @@ async function saveManual(testId) {
     <section v-if="stageRetryFailure || run.retryParentId || run.retryRunId"
       class="run-checks" data-testid="backlog-stage-retry" aria-label="失败节点重试">
       <h6>失败节点重试</h6>
+      <div v-if="stageRetryFailure && failedStage === 'tests'" data-testid="backlog-test-handoff" class="run-check">
+        <p class="small"><strong>需要人工处理</strong></p>
+        <p class="small muted">请核对失败的验收项并处理原因。修改锁定输入后，请使用新确认版本发起执行。</p>
+        <a v-if="run.testReport" class="btn tiny" :href="'#' + id + '-test-report'">核对失败的测试报告</a>
+      </div>
       <dl v-if="stageRetryFailure || run.retryStage" class="run-facts">
         <template v-if="stageRetryFailure">
           <dt>失败节点</dt><dd>{{ retryStepName(failedStage) }}</dd>

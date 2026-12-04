@@ -1320,6 +1320,57 @@ async function failingRun(fixture) {
   saveFacts(request, 'failed', { ready: failed, receipt, ledger: await facts(), deliveryMetrics });
   pass('失败回执指出自动测试节点，重复读取只返回一条，处理入口定位失败执行');
   pass('真实接口测试失败时显示预期、实际诊断和日志行，并阻断提交与预览');
+  await verifyManualTestRecovery(fixture, runPath, failed, detail);
+}
+
+async function verifyManualTestRecovery(fixture, runPath, failed, detail) {
+  const { page, request, facts } = fixture;
+  const handoff = detail.getByTestId('backlog-test-handoff');
+  await handoff.getByText('需要人工处理', { exact: true }).waitFor();
+  const report = handoff.getByRole('link', { name: '核对失败的测试报告', exact: true });
+  await report.click();
+  assert.equal(await report.getAttribute('href'), '#' + await detail.getByRole('region', { name: '自动测试报告' }).getAttribute('id'));
+  await capture(fixture, handoff, '29-manual-test-recovery.png');
+
+  const before = await facts();
+  assert.deepEqual(runFacts(before, failed.id).filter(({ type }) => type === 'backlog.run.retry.requested'), []);
+  assert.equal((await request('GET', runPath.slice(0, runPath.lastIndexOf('/')))).runs.length, 1);
+  const retry = detail.getByRole('button', { name: '从失败节点重试', exact: true });
+  const response = await postFromUI(page, runPath + '/retry', retry);
+  const child = await readJSON(response, 202);
+  assert.notEqual(child.id, failed.id);
+  const childPath = runPath.slice(0, runPath.lastIndexOf('/') + 1) + encodeURIComponent(child.id);
+  let result;
+  const deadline = Date.now() + readyTimeout;
+  do {
+    result = await request('GET', childPath);
+    if (result.status === 'failed') break;
+    assert.ok(['queued', 'running'].includes(result.status), JSON.stringify(result));
+    await delay(300);
+  } while (Date.now() < deadline);
+  assert.equal(result.status, 'failed');
+  assert.equal(result.retryParentId, failed.id);
+  assert.equal(result.retryStage, 'tests');
+  assert.equal(result.result.stage, 'tests');
+  assert.equal(result.workspace.digest, failed.workspace.digest);
+  assert.equal(result.testReport.testCodeDigest, failed.testReport.testCodeDigest);
+  const runCase = result.testReport.cases.find(row => row.testId === 'AC-001');
+  assert.equal(runCase.status, 'failed');
+  assert.equal(runCase.expectedHttp, 201);
+  const retryOutput = await requestTestLog(page, childPath);
+  assert.match(JSON.parse(retryOutput.split('\n')[runCase.logLine - 1]).Output, /返回 400，预期 201/);
+  assert.equal((await request('GET', childPath + '/preview/status')).status, 'blocked');
+  const ledger = await facts();
+  assert.deepEqual(runFacts(ledger, failed.id), runFacts(before, failed.id));
+  const childFacts = runFacts(ledger, child.id);
+  assert.equal(childFacts.filter(({ type }) => type === 'backlog.run.retry.requested').length, 1);
+  assert.ok(!childFacts.some(({ type }) => ['backlog.run.committed', 'backlog.run.image.built'].includes(type)));
+  saveFacts(request, 'manual-test-recovery', {
+    parent: failed.id, child: child.id, retryStage: result.retryStage, workspaceDigest: result.workspace.digest,
+    sourceReport: failed.testReport.logDigest, retryReport: result.testReport.logDigest,
+    expectedHTTP: 201, observedHTTP: 400, childFacts: childFacts.map(({ seq, type, actor }) => ({ seq, type, actor })),
+  });
+  pass('真实测试失败转人工，手动重试复用锁定代码和原用例，仍失败时继续阻断提交、构建和预览');
 }
 
 async function requestTestLog(page, runPath) {
@@ -2132,7 +2183,7 @@ async function main() {
   }
 }
 
-const expected = 32 + (process.env.I3_PREVIEW_STOP_DIR ? 1 : 0) +
+const expected = 33 + (process.env.I3_PREVIEW_STOP_DIR ? 1 : 0) +
   (process.env.I3_RUNTIME_FAIL_DIR ? 2 : 0) + (process.env.I3_RETRY_FAULT_DIR ? 3 : 0) +
   (process.env.I3_RESUME_CONTROL_DIR ? 4 : 0);
 main().finally(() => console.log('SUMMARY ' + passed + '/' + expected + ' passed'));

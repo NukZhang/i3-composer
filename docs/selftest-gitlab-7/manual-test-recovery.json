@@ -1,0 +1,39 @@
+{
+  "project": "p5ca9",
+  "unit": "auto-run-fail-i7c",
+  "parent": "backlog_run_aa6ebeddd86109140409fcb40a5bdb25",
+  "child": "backlog_retry_bd67c666701611e5b8f4c08f1556dae1",
+  "retryStage": "tests",
+  "workspaceDigest": "sha256:d5ed508de5d8a82723dbbc10ff13464b7cb82f2fb776c7f380582cbb62343c27",
+  "sourceReport": "sha256:9c0c73c43e92717f242c4fc1fad75056f3a611af9e7023cdac0a8f00d1276991",
+  "retryReport": "sha256:47873c692a7d5487747e9e57878694cc5bcc1d30d3532d3861022a2890ee424e",
+  "expectedHTTP": 201,
+  "observedHTTP": 400,
+  "childFacts": [
+    {
+      "seq": 23,
+      "type": "backlog.run.retry.requested",
+      "actor": "PA"
+    },
+    {
+      "seq": 24,
+      "type": "backlog.run.started",
+      "actor": "DA"
+    },
+    {
+      "seq": 25,
+      "type": "backlog.run.stage.recorded",
+      "actor": "DA"
+    },
+    {
+      "seq": 26,
+      "type": "backlog.run.tests.completed",
+      "actor": "DA"
+    },
+    {
+      "seq": 27,
+      "type": "backlog.run.finished",
+      "actor": "DA"
+    }
+  ]
+}
