@@ -102,7 +102,7 @@ async function archiveProj() {
   if (!proj.value) return;
   const why = window.prompt(
     '归档项目「' + proj.value.name + '」？\n\n账本只追加：归档是一条 project.archived 事实，历史和制品一条不动。\n' +
-    '归档后默认列表与侧栏不再显示，可勾选「显示已归档」后恢复。\n\n归档原因（可留空）：', '');
+    '归档后默认列表与侧栏不再显示，可通过侧栏「已归档」找到项目并恢复。\n\n归档原因（可留空）：', '');
   if (why === null) return;
   try {
     await api.archiveProject(proj.value.id, why);
