@@ -65,7 +65,7 @@ func (s *Server) uploadArtifact(w http.ResponseWriter, r *http.Request, c reqCtx
 	if !uploadableArtifact(t) {
 		return fmt.Errorf("%w：制品类型只能是 %s 之一", errBadRequest, uploadableList())
 	}
-	if err := Require(c.Role, actFor(t)); err != nil {
+	if err := s.requireSignedRole(r, c.Role, actFor(t)); err != nil {
 		return err
 	}
 	// 上传必须显式指定单元：回落默认单元等于「把文件传进了另一个单元的账本」（#43）。
@@ -73,18 +73,20 @@ func (s *Server) uploadArtifact(w http.ResponseWriter, r *http.Request, c reqCtx
 	if err := requireExplicitUnit(r); err != nil {
 		return err
 	}
-	if _, err := s.registeredUnit(r.Context(), c.PBC); err != nil {
+	unit, err := s.registeredUnit(r.Context(), c.PBC)
+	if err != nil {
 		return err
 	}
 	by := s.seat(c)
+	audit := unitUploadRejection(unit, string(t))
 
 	data, name, err := readMarkdownUpload(w, r)
 	if err != nil {
-		return err
+		return s.rejectUpload(r, c.Role, audit, "multipart-single-file", nil, err)
 	}
 	text, note, err := artifactTextFromUpload(t, name, data)
 	if err != nil {
-		return err
+		return s.rejectUpload(r, c.Role, audit, "markdown-format", data, err)
 	}
 	v, err := s.load(r, c.PBC)
 	if err != nil {
@@ -172,31 +174,31 @@ func artifactTextFromUpload(t domain.Artifact, name string, data []byte) (string
 	label := artifactAction(t)
 	ext := strings.ToLower(path.Ext(name))
 	if ext != ".md" && ext != ".markdown" {
-		return "", "", fmt.Errorf("%w：%s 只接受 .md 文件，收到的是 %q", errBadRequest, label, name)
+		return "", "", fmt.Errorf("%w：%s 只接受 .md 文件", errBadRequest, label)
 	}
 	if len(data) == 0 {
-		return "", "", fmt.Errorf("%w：%s 文件是空的", errBadRequest, name)
+		return "", "", fmt.Errorf("%w：%s 文件是空的", errBadRequest, label)
 	}
 	if !utf8.Valid(data) {
-		return "", "", fmt.Errorf("%w：%s 不是 UTF-8 文本，%s 需要可读的 markdown", errBadRequest, name, label)
+		return "", "", fmt.Errorf("%w：%s 不是 UTF-8 文本，需要可读的 markdown", errBadRequest, label)
 	}
 	text := strings.TrimPrefix(string(data), utf8BOM)
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	if strings.TrimSpace(text) == "" {
-		return "", "", fmt.Errorf("%w：%s 只有空白，没有可保存的内容", errBadRequest, name)
+		return "", "", fmt.Errorf("%w：%s 只有空白，没有可保存的内容", errBadRequest, label)
 	}
 	for _, r := range text {
 		if r == '\n' || r == '\t' {
 			continue
 		}
 		if unicode.IsControl(r) {
-			return "", "", fmt.Errorf("%w：%s 含有二进制控制字符（U+%04X），不是可读的 markdown", errBadRequest, name, r)
+			return "", "", fmt.Errorf("%w：%s 含有二进制控制字符（U+%04X），不是可读的 markdown", errBadRequest, label, r)
 		}
 	}
 	// 扩展名与内容都要对得上 markdown：改了扩展名的图片、zip 在这一步被挡下，
 	// 而不是变成一版「解析不了的 PRD」进版本线。
 	if media := http.DetectContentType(data); media != "text/plain; charset=utf-8" {
-		return "", "", fmt.Errorf("%w：%s 的内容类型是 %s，不是可读的 markdown", errBadRequest, name, media)
+		return "", "", fmt.Errorf("%w：%s 的内容类型是 %s，不是可读的 markdown", errBadRequest, label, media)
 	}
 	note := "手动上传 " + name
 	if r := []rune(note); len(r) > artifactNoteLimit {

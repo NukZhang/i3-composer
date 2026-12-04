@@ -1,9 +1,14 @@
 package pipeline
 
 import (
+	"context"
 	"encoding/json"
+	"io"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhangkun/i3-composer/internal/artifacts"
 )
@@ -40,13 +45,58 @@ func TestBacklogGoTestEventsContinueAfterRetainedLogLimit(t *testing.T) {
 	}
 }
 
+func TestBacklogTestReportRequiresCaseEvidenceForExecutedAt(t *testing.T) {
+	startedAt := time.Date(2026, time.December, 4, 4, 30, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, stream string
+		exitCode     int
+		wantStatus   string
+	}{
+		{name: "toolchain failed to start", stream: "/bin/sh: Go toolchain unavailable\n", exitCode: 127},
+		{name: "archive failed to unpack", stream: "tar: invalid archive\n", exitCode: 2},
+		{name: "package failed to compile", stream: "{\"Action\":\"build-fail\",\"ImportPath\":\"service\"}\n" +
+			"{\"Action\":\"fail\",\"Package\":\"service\"}\n", exitCode: 1},
+		{name: "unrecognized case action", stream: `{"Action":"unknown","Package":"service","Test":"TestCheck"}`},
+		{name: "interrupted after run", stream: `{"Action":"run","Package":"service","Test":"TestCheck"}`,
+			exitCode: 1, wantStatus: "incomplete"},
+		{name: "terminal case event", stream: `{"Action":"pass","Package":"service","Test":"TestCheck"}`,
+			wantStatus: "passed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &Pipeline{Store: artifacts.New(t.TempDir())}
+			runner := func(_ context.Context, _ string, _ map[string]string, output io.Writer) (backlogTestExecution, error) {
+				_, err := io.WriteString(output, tc.stream)
+				return backlogTestExecution{startedAt: startedAt, exitCode: tc.exitCode}, err
+			}
+			report, err := p.testBacklogSource(t.Context(), "fixture", backlogTestFixture, runner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := p.Store.Get(report.LogDigest)
+			if err != nil || string(data) != tc.stream {
+				t.Fatalf("started container must retain diagnostic log: %q, %v", data, err)
+			}
+			if tc.wantStatus == "" {
+				if report.ExecutedAt != "" || len(report.Cases) != 0 || report.Error == "" {
+					t.Fatalf("a started container without case events is not an executed test: %+v", report)
+				}
+				return
+			}
+			if report.ExecutedAt != startedAt.Format(time.RFC3339Nano) || len(report.Cases) != 1 ||
+				report.Cases[0].Status != tc.wantStatus {
+				t.Fatalf("case evidence must retain the recorded start and outcome: %+v", report)
+			}
+		})
+	}
+}
+
 func TestBacklogTestSourceScrubsStoredLogAndCaseDiagnostic(t *testing.T) {
 	p := &Pipeline{Store: artifacts.New(t.TempDir())}
 	const email = "fixture@example.invalid"
 	const password = "synthetic-password-fixture"
 	const url = "https://synthetic-url-user:synthetic-url-password@example.invalid/repo"
 	const cookie = "unlisted=synthetic-cookie; arbitrary=synthetic-second"
-	report, err := p.TestBacklogSource(t.Context(), "redaction", map[string]string{
+	report, err := p.testBacklogSource(t.Context(), "redaction", map[string]string{
 		"go.mod": "module example.invalid/redaction\n\ngo 1.22\n",
 		"check_test.go": `package redaction
 import "testing"
@@ -55,7 +105,7 @@ func TestDiagnostic(t *testing.T) {
 		"password", "` + password + `", "` + email + `", "` + url + `", "` + cookie + `")
 }
 `,
-	})
+	}, runBacklogTestOnHost)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,6 +136,30 @@ func TestDiagnostic(t *testing.T) {
 	if !strings.Contains(string(data), "https://example.invalid/repo") {
 		t.Error("redaction must preserve the URL destination")
 	}
+}
+
+// runBacklogTestOnHost 仅供源码完全由测试夹具提供的本机用例使用。
+func runBacklogTestOnHost(ctx context.Context, runID string, files map[string]string, output io.Writer) (backlogTestExecution, error) {
+	var result backlogTestExecution
+	source, err := prepareBacklogSource(runID, files)
+	if err != nil {
+		return result, err
+	}
+	defer os.RemoveAll(source.temp)
+	command := backlogGoCommand(ctx, source.dir, source.env, "test", "-json", "-count=1", "-mod=readonly", "./...")
+	command.Stdout, command.Stderr = output, output
+	if err := command.Start(); err != nil {
+		return result, err
+	}
+	result.startedAt = time.Now().UTC()
+	if err := command.Wait(); err != nil {
+		if exit, ok := err.(*exec.ExitError); ok {
+			result.exitCode = exit.ExitCode()
+			return result, nil
+		}
+		return result, err
+	}
+	return result, nil
 }
 
 func TestBacklogGoTestLogRedactionAtByteLimit(t *testing.T) {

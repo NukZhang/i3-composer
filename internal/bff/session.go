@@ -142,6 +142,15 @@ func (s *Sessions) sign(v string) string {
 	return hex.EncodeToString(m.Sum(nil))
 }
 
+func (s *Sessions) hasSignedRole(req *http.Request, role Role) bool {
+	cookie, err := req.Cookie(sessionCookie)
+	if err != nil {
+		return false
+	}
+	encoded := base64.RawURLEncoding.EncodeToString([]byte(role))
+	return hmac.Equal([]byte(cookie.Value), []byte(encoded+"."+s.sign(encoded)))
+}
+
 // ErrForbidden 是权限不足。handler 统一映射成 403。
 var ErrForbidden = errors.New("权限不足")
 
@@ -158,9 +167,7 @@ func (s *Server) requireSignedRole(r *http.Request, role Role, act Act) error {
 	if err := Require(role, act); err != nil {
 		return err
 	}
-	encoded := base64.RawURLEncoding.EncodeToString([]byte(role))
-	cookie, err := r.Cookie(sessionCookie)
-	if err != nil || !hmac.Equal([]byte(cookie.Value), []byte(encoded+"."+s.Sess.sign(encoded))) {
+	if !s.Sess.hasSignedRole(r, role) {
 		return ErrForbidden
 	}
 	return nil

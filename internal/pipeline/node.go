@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -155,70 +154,6 @@ func (p *Pipeline) compileNode(ctx context.Context, files map[string]string, pla
 		return "", "", fmt.Errorf("tsc 没有生成服务入口：%w", err)
 	}
 	return dir, bin, nil
-}
-
-func (p *Pipeline) testNode(ctx context.Context, files map[string]string, plan *domain.ExecutionPlan) (wf.TestOut, error) {
-	dir, bin, err := p.compileNode(ctx, files, plan)
-	if err != nil {
-		return wf.TestOut{}, err
-	}
-	defer os.RemoveAll(dir)
-	tests, err := filepath.Glob(filepath.Join(dir, "dist", "test", "*.test.js"))
-	if err != nil {
-		return wf.TestOut{}, err
-	}
-	if len(tests) == 0 {
-		return wf.TestOut{}, fmt.Errorf("tsc 没有生成可执行的 TypeScript 测试")
-	}
-	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(nodeManifest), 0o600); err != nil {
-		return wf.TestOut{}, err
-	}
-	reporter := filepath.Join(dir, "reporter.mjs")
-	if err := os.WriteFile(reporter, []byte(nodeReporter), 0o600); err != nil {
-		return wf.TestOut{}, err
-	}
-	cmd := exec.CommandContext(ctx, bin, append([]string{"--test", "--test-reporter", reporter}, tests...)...)
-	cmd.Dir, cmd.Env = dir, nodeEnv()
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	raw, runErr := cmd.Output()
-	out := wf.TestOut{Output: stderr.String()}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	for {
-		var result struct {
-			Name, Message string
-			IsCase, Pass  bool
-		}
-		err := dec.Decode(&result)
-		if err == io.EOF {
-			break
-		}
-		if err != nil || result.Name == "" {
-			return wf.TestOut{}, fmt.Errorf("Node 测试报告格式无效：%s", raw)
-		}
-		// runner 还会为没有用例的文件以及加载失败的文件发事件。
-		// 加载失败保留诊断，但文件自身不计作业务用例。
-		if !result.IsCase {
-			if !result.Pass {
-				out.Failures = append(out.Failures, strings.TrimSuffix(result.Name+" "+result.Message, " "))
-			}
-			continue
-		}
-		out.Total++
-		if result.Pass {
-			out.Pass++
-			out.Passed = append(out.Passed, result.Name)
-		} else {
-			out.Failures = append(out.Failures, strings.TrimSuffix(result.Name+" "+result.Message, " "))
-		}
-	}
-	if runErr != nil {
-		return out, fmt.Errorf("node:test 运行失败：%w\n%s", runErr, out.Output)
-	}
-	if out.Total == 0 || out.Total != out.Pass {
-		return out, fmt.Errorf("node:test 没有全部通过的有效用例")
-	}
-	return out, nil
 }
 
 func nodeRuntimeFile(name string) bool {

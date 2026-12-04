@@ -17,6 +17,7 @@ export const S = reactive({
   selCommit: '',
   role: 'BA',
   roleName: '',
+  roleSigned: false,
   acts: [],
   homeTab: 'todo',
   planTab: 'edit',
@@ -126,6 +127,7 @@ let roleRevision = 0;
 function applySession(session) {
   S.role = session.role;
   S.roleName = session.name;
+  S.roleSigned = session.signed === true;
   S.acts = session.acts || [];
 }
 

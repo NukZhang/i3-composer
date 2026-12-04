@@ -458,8 +458,8 @@ func (s *Server) load(r *http.Request, pbc string) (*store.View, error) {
 // NotifyChange 由事实日志在每次成功落链后回调，把「某个 PBC 变了」推给 SSE。
 // 它不携带账本内容：订阅者收到后重新 GET 全量投影。
 func (s *Server) NotifyChange(pbc string) {
-	// 调用审计由服务凭据授权，公开工作台事件不广播逐次业务流量。
-	if pbc == agentInvocationsLog {
+	// 公开工作台事件无需知道受限审计账本何时追加。
+	if pbc == agentInvocationsLog || pbc == uploadSecurityLedger {
 		return
 	}
 	s.publish(pbc, "fact.appended", nil)
@@ -860,7 +860,7 @@ func (s *Server) setRole(w http.ResponseWriter, r *http.Request, c reqCtx) error
 		return fmt.Errorf("%w：未知角色 %q", errBadRequest, in.Role)
 	}
 	s.Sess.Issue(w, nr)
-	writeJSON(w, http.StatusOK, map[string]any{"role": nr, "name": roleNames[nr], "acts": roleActs[nr]})
+	writeJSON(w, http.StatusOK, map[string]any{"role": nr, "name": roleNames[nr], "acts": roleActs[nr], "signed": true})
 	return nil
 }
 

@@ -142,8 +142,10 @@ async function screenshot(page, file, locator) {
     const verified = facts.find(({ type, payload }) => type === 'item.verified' && payload.version === head.no);
     assert.ok(tested && built && verified && tested.seq < built.seq && built.seq < verified.seq);
     assert.equal(built.payload.digest, head.digest);
-    evidence('真实测试、构建与验证按顺序落账', { commit: head.no, digest: head.digest,
-      testSeq: tested.seq, buildSeq: built.seq, verifiedSeq: verified.seq, cases: view.test.passed });
+    assert.match(tested.payload.sandbox, /^[a-f0-9]{64}$/);
+    assert.equal(view.test.sandbox, tested.payload.sandbox);
+    evidence('沙箱测试、构建与验证按顺序落账', { commit: head.no, digest: head.digest,
+      testSeq: tested.seq, sandbox: tested.payload.sandbox, buildSeq: built.seq, verifiedSeq: verified.seq, cases: view.test.passed });
 
     await page.locator('.sidebar .trow.sub2').filter({ hasText: '构建' }).click();
     await page.locator('.ptab').filter({ hasText: '质量报告' }).click();
