@@ -1,0 +1,42 @@
+PASS 0 建写路径验收单元 :: {"id":"flowflow2","kind":"pbc","profile":"","proj":"p1","registrySeq":8}
+PASS 1 BA 建任务走真实接口 :: "US-04"
+PASS 1 新项 run=idea 且六步链路齐全 :: "idea"
+PASS 1 刷新后仍在（事实日志而非前端内存）
+PASS 1 刷新前后状态一致且没有多写事实（读的是同一本账） :: {"stSame":true,"beforeFactCount":2,"afterFactCount":2,"before":{"run":"idea","st":"todo"},"after":{"run":"idea","st":"todo"}}
+PASS 2 BA 发起交付被 403 拒绝 :: {"code":403,"body":{"error":"权限不足"},"text":"{\"error\":\"权限不足\"}\n"}
+PASS 2b 建一条只有标题的工作项 :: "US-05"
+PASS 2b 准入不过的发起被 400 拒绝，并点名缺什么、找谁 :: "请求不合法：US-05 入口准入没过\n目标可断言：这条工作项没写验收口径，单元里也没有人写下的验收标准（生成的模板不算）；找 BA 业务；在这条工作项上补一句验收口径：当……则……（或 Given/When/Then），能被真跑一遍的那种\n数据与权限：没说要碰哪些库表 / 字段；找 SA 系统；在这条工作项上补数据范围（如 fee.bill.amount），SA 按它开权限\n责任人：缺 验收人 / 合规背责人；找 验收人找 BA 业务；合规背责人找 SA 系统；在这条工作项上填验收人（acceptBy）与合规背责人（complyBy），写人名或岗位名都行"
+PASS 2b 被拒的发起不落 item.run.started，只留 item.admit.rejected :: ["item.admit.rejected"]
+PASS 2c 被拒的工作项仍在需求池里（说明进过账本） :: "US-05"
+PASS 2c 被拒的工作项页面点名缺什么、找谁、补哪 :: "入口准入没过 · 2026-12-04T17:32:54Z 由 DA 判补输入目标可断言：这条工作项没写验收口径，单元里也没有人写下的验收标准（生成的模板不算）；找 BA 业务；在这条工作项上补一句验收口径：当……则……（或 Given/When/Then），能被真跑一遍的那种数据与权限：没说要碰哪些库表 / 字段；找"
+PASS 2c BA 有「补输入」入口（DA 只读，按钮不给）
+PASS 2c 补的四项落成事实 item.admit.inputs :: ["item.admit.inputs"]
+PASS 2c 硬项补齐后 DA 发起 202（不再被准入挡） :: {"code":202,"body":{"id":"US-05","instance":"flowflow2_US-05"},"text":"{\"id\":\"US-05\",\"instance\":\"flowflow2_US-05\"}\n"}
+PASS 2c 放行带两条 waiver（软项没补，但不挡发起） :: {"st":"admitted","waivers":["范围边界：没拆到 task，涉及哪几个单元、要不要跨系统没落到账上","上下文齐备：没有关联的 AD / 外部契约 / 历史工单"],"by":"DA","at":"2026-12-04T17:32:55Z"}
+PASS 2c 页面黄条列出 waived 的两项 :: " 准入放行，但这两项还没补齐（waiver） 范围边界：没拆到 task，涉及哪几个单元、要不要跨系统没落到账上上下文齐备：没有关联的 AD / 外部契约 / 历史工单放行不等于判过：这些是软项，不挡发起，但会一直挂在账本上，直到补上。"
+PASS 2c 未保存人工 AT 的提交也能完成机器五步 :: "1.0.1"
+PASS 2c 零条人工验收被打 tag 门禁拒绝 :: {"error":"请求不合法：没有验收清单：本单元还没出过 AT，清单随 AT 制品的 AC 进账本，不能打 tag"}
+PASS 2c BA 保存人工验收标准 :: {"artifact":"at","version":"1.0.5"}
+PASS 3 角色切换写入服务端会话 :: "DA"
+PASS 3 DA 发起返回 202（实例号绑定工作项） :: {"code":202,"body":{"id":"US-04","instance":"flowflow2_US-04"},"text":"{\"id\":\"US-04\",\"instance\":\"flowflow2_US-04\"}\n"}
+PASS 3 运行中重复发起被 400 拒绝（Dapr 实例锁） :: {"code":400,"body":{"error":"请求不合法：US-04 已在执行中（run=running）"},"text":"{\"error\":\"请求不合法：US-04 已在执行中（run=running）\"}\n"}
+PASS 3 页面自动显示「待打 tag」（无需手动刷新） :: {"run":"waiting","step":5}
+PASS 3 第六步是人工闸且未执行 :: {"k":"tag","n":"打 tag 进池","d":"验收全过才打得动；tag 是发布编排唯一认的东西","st":"todo","human":true}
+PASS 3 前五步全部完成 :: ["done","done","done","done","done","todo"]
+PASS 4 DA 打 tag 被 403 拒绝 :: {"code":403,"body":{"error":"权限不足"},"text":"{\"error\":\"权限不足\"}\n"}
+PASS 4 越权后账本状态没变（无 tag） :: {}
+PASS 4b 交付后账本里有验收清单，并绑在 HEAD 上 :: {"total":1,"head":"1.0.2","st":["todo"]}
+PASS 4b BA 逐条判定通过 :: [201]
+PASS 5 BA 核实当前提交的测试与摘要并判定通过 :: {"defect":null,"id":"AT-01","pbc":"flowflow2","st":"pass"}
+PASS 5 SA 打 tag 返回 201 :: {"commit":"1.0.2","digest":"sha256:b6a01e95bc7af257ba6f4269e5da33b03154fefb3b77924dc5c33b3d24c09a27","pooled":true,"tag":"v1.0.0","unit":"flowflow2"}
+PASS 5 单元 HEAD 上有 tag（进池） :: {"head":"1.0.2","headTag":"v1.0.0"}
+PASS 5 账本里有 tag.created 与 item.verified :: ["tag.created","item.verified","item.verified"]
+PASS 5b 建一个待作废的单元 :: {"id":"flowflow2x","kind":"pbc","profile":"","proj":"p1","registrySeq":9}
+PASS 5b PA 作废单元返回 200 :: {"id":"flowflow2x","status":"removed"}
+PASS 5b 作废后不再列在单元里 :: {"stillThere":false}
+PASS 5b 账本上留下的是 unit.removed 事实（不是物理删除） :: ["unit.removed","unit.created","unit.created","brd.saved","brd.saved","brd.saved"]
+PASS 5b 作废后的 id 可以重建（单元日志里没有历史作业） :: {"id":"flowflow2x","kind":"pbc","profile":"","proj":"p1","registrySeq":11}
+PASS 6 通知中心出现该单元的 tag 事件 :: [{"id":"fact/flowflow2/sha256:450ea62cb3d8ae7854da19d8edbdb9177f1237b4864e4b88277ecd4f6d3f01a4","at":"2026-12-04T17:33:16Z","type":"tag.created","text":"写路径验收单元 · 打了 tag v1.0.0","unit":"flowflow2"},{"id":"fact/agents/sha256:e14be4cbef563365d7d23979a60586e2ff906d31dd8d3aec9c4b3f3b85e89248","at":"2026-12-04T17:32:45Z","type":"agent.rollout","text":"Agent x-ops 放量到 100%","unit":"agents"}]
+PASS 页面无 JS 异常 :: []
+PASS 除脚本自造的 403/400 外无 HTTP 错误 :: []
+SUMMARY 41/41 passed

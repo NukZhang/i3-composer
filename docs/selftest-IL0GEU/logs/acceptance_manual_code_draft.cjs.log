@@ -1,0 +1,2 @@
+PASS 人工代码草稿记录修改者、基线与文件差异，并让旧证据失效 {"unit":"manual-il0geu6","first":"1.0.1","latest":"1.0.2","by":"DA","base":"1.0.1","changed":["main.go"],"invalidated":{"draft":"1.0.2","tests":true,"builds":true,"preview":true,"reason":"有未提交草稿（code 1.0.2），测试、镜像与预览在提交前都不代表当前代码"}}
+SUMMARY Manual code draft 3/3

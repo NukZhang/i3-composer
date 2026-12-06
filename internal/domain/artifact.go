@@ -79,6 +79,11 @@ type Version struct {
 	Files map[string]string `json:"files,omitempty"`
 	// File 是这一版正文的来源文件名（手动上传才有）。没有它的版本是编辑出来的。
 	File string `json:"file,omitempty"`
+	// Base/Changed 只用于人工修改：基线是保存时读到的版本（提交或上一版草稿），
+	// 差异是相对基线变化过的文件路径（按路径排序）。它们回答「这次改了什么」，
+	// 而不是拿「从哪一版派生」（DF）冒充改动范围（#IL0GEU）。
+	Base    string   `json:"base,omitempty"`
+	Changed []string `json:"changed,omitempty"`
 }
 
 // Tree 是一棵制品树的快照：制品 → 版本号。

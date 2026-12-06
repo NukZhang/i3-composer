@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
 import AgentStudio from '../components/AgentStudio.vue';
 import QualityReport from '../components/QualityReport.vue';
@@ -119,6 +119,54 @@ const pendingFolder = ref(null);
 const canEdit = computed(() => S.acts.includes('build') && S.state?.pbc === S.pbcId);
 const outdated = computed(() => baseCode.value !== (code.value.v || ''));
 const busy = computed(() => saving.value || readingFolder.value);
+// 旧证据失效（#IL0GEU）：服务端按「工作区里有没有未提交草稿」给结论，
+// 页面直接显示这份结论，不自己拿版本号再推一遍。
+const invalidated = computed(() => (S.state?.pbc === S.pbcId && S.state?.invalidated) || null);
+
+// 未保存就离开构建页 / 切页签之前问一句。
+// 不能只在编辑器里写「未保存」——人一旦点走，这段内容就没了，账本里也没有它。
+// 拦下一次真实的「视图切换」即可覆盖点侧栏、点页签和阶段按钮，不必给每个入口挂守卫。
+// 同一次离开只问一次：用户确认后先把 dirty 清掉，后续的路由/视图变化不再重复弹窗。
+const leaving = ref(false);
+function confirmLeave() {
+  if (!dirty.value || !canEdit.value) return true;
+  const ok = window.confirm('代码有未保存的改动。\n\n离开会丢掉这些改动；要保留就先点「保存为草稿」。确定离开吗？');
+  if (ok) dirty.value = false;
+  return ok;
+}
+watch(
+  () => S.view,
+  (next, prev) => {
+    if (prev !== 'build' || next === 'build' || !dirty.value || !canEdit.value) return;
+    if (!leaving.value && !confirmLeave()) {
+      S.view = 'build';
+      return;
+    }
+    leaving.value = false;
+    dirty.value = false;
+  },
+);
+function switchTab(next) {
+  if (next === tab.value) return;
+  if (!leaving.value && dirty.value && canEdit.value) {
+    leaving.value = true;
+    if (!confirmLeave()) {
+      leaving.value = false;
+      return;
+    }
+  }
+  leaving.value = false;
+  S.bpTab = next;
+}
+
+// 浏览器关闭 / 刷新前的原生提示。只能在 setup 顶层注册，卸载时移除。
+function beforeUnload(event) {
+  if (!dirty.value || !canEdit.value) return;
+  event.preventDefault();
+  event.returnValue = '';
+}
+onMounted(() => window.addEventListener('beforeunload', beforeUnload));
+onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload));
 
 function loadSavedSource() {
   files.value = Object.assign(Object.create(null), code.value.files);
@@ -353,20 +401,20 @@ const acMap = computed(() => {
   </PageHeader>
 
   <div class="ptabs">
-    <div class="ptab" :class="{ on: tab === 'backlog' }" @click="S.bpTab = 'backlog'">
+    <div class="ptab" :class="{ on: tab === 'backlog' }" @click="switchTab('backlog')">
       <span v-html="icon('list', 11)" /> Backlog
       <span class="tag t-gray" style="font-size: 9px; margin-left: 7px">{{ items.length }}</span>
     </div>
-    <div v-if="hasSvc" class="ptab" :class="{ on: tab === 'code' }" @click="S.bpTab = 'code'">
+    <div v-if="hasSvc" class="ptab" :class="{ on: tab === 'code' }" @click="switchTab('code')">
       <span v-html="icon('cpu', 11)" /> 源码与流水线
     </div>
-    <div v-if="isAgent" class="ptab" :class="{ on: tab === 'agentdef' }" @click="S.bpTab = 'agentdef'">
+    <div v-if="isAgent" class="ptab" :class="{ on: tab === 'agentdef' }" @click="switchTab('agentdef')">
       <span v-html="icon('robot', 11)" /> Agent 编排
     </div>
-    <div class="ptab" :class="{ on: tab === 'quality' }" @click="S.bpTab = 'quality'">
+    <div class="ptab" :class="{ on: tab === 'quality' }" @click="switchTab('quality')">
       <span v-html="icon('check', 11)" /> 质量报告
     </div>
-    <div v-if="hasSvc" class="ptab" :class="{ on: tab === 'preview' }" @click="S.bpTab = 'preview'">
+    <div v-if="hasSvc" class="ptab" :class="{ on: tab === 'preview' }" @click="switchTab('preview')">
       <span v-html="icon('cloud', 11)" /> 启动预览
     </div>
     <div class="spacer" />
@@ -463,6 +511,18 @@ const acMap = computed(() => {
 
   <!-- 启动预览 -->
   <template v-else-if="tab === 'preview'">
+    <!-- 有未提交草稿时，旧镜像的预览代表不了当前工作区：先说清楚，再给入口。 -->
+    <div v-if="invalidated" class="card" data-testid="source-invalidated">
+      <div class="row wrap" style="gap: 8px; align-items: center">
+        <span class="tag t-warn">旧证据已失效</span>
+        <span class="small" style="flex: 1">{{ invalidated.reason }}</span>
+      </div>
+      <div class="small muted" style="margin-top: 6px; line-height: 1.7">
+        草稿 {{ invalidated.draft }} 还没进提交：<b>测试</b>的通过记录、<b>镜像</b>摘要与 <b>预览</b>进程
+        都对应提交 <span class="mono">{{ head?.no || '—' }}</span>。
+        要重新拿到这三样，先在「源码与流水线」提交，再由 DA 在需求池发起。
+      </div>
+    </div>
     <MaterialRuntime v-if="material" />
     <div v-else class="card empty">通用示例未配置可操作的业务预览。</div>
   </template>
@@ -477,7 +537,19 @@ const acMap = computed(() => {
     </div>
     <div class="ws" :class="{ clean: !dirty }">
       <div class="ws-h"><span v-html="icon(dirty ? 'alert' : 'check')" /> {{ dirty ? '有未保存的代码改动' : '源码与账本一致' }}</div>
-      <div class="small muted">保存为草稿才算一次版本变化；未保存的内容不会进入构建。</div>
+      <div class="small muted">保存为草稿才算一次版本变化；未保存的内容不会进入构建，离开这一页或切换页签前会先确认。</div>
+    </div>
+
+    <!-- 旧证据失效：服务端按「工作区里有没有未提交草稿」给结论，这里照实摆出来。 -->
+    <div v-if="invalidated" class="card" data-testid="source-invalidated">
+      <div class="row wrap" style="gap: 8px; align-items: center">
+        <span class="tag t-warn">旧证据已失效</span>
+        <span class="small" style="flex: 1">{{ invalidated.reason }}</span>
+      </div>
+      <div class="small muted" style="margin-top: 6px; line-height: 1.7">
+        草稿 {{ invalidated.draft }} 还没进提交：<b>测试</b>、<b>镜像</b>与 <b>预览</b>都对应提交
+        <span class="mono">{{ head?.no || '—' }}</span>，要重新拿到三样证据，先提交，再由 DA 在需求池发起。
+      </div>
     </div>
 
     <div v-if="canEdit" class="card">
@@ -605,6 +677,10 @@ const acMap = computed(() => {
         <div class="row" style="padding: 5px 10px; border-top: 1px solid var(--line-1); background: var(--bg-panel); font-size: 10.5px; color: var(--tx-11)">
           <span class="mono">CODE {{ code.v }}</span>
           <span>· 衍生自 {{ (code.df || []).map((d) => d.t.toUpperCase() + ' ' + d.v).join(' · ') || '—' }}</span>
+          <template v-if="code.base">
+            <span>· 人工修改自 {{ code.base }}</span>
+            <span>· {{ (code.changed || []).length }} 个文件有变化</span>
+          </template>
           <span class="spacer" style="flex: 1" /><span>改代码 = 新版本，自测/镜像/部署作废</span>
         </div>
       </div>
