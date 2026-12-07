@@ -1,0 +1,401 @@
+package bff
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"path"
+	"sort"
+	"strings"
+
+	"github.com/zhangkun/i3-composer/internal/scm"
+	"github.com/zhangkun/i3-composer/internal/store"
+)
+
+// 项目现状读取（005）：绑定仓库后先读一遍，回答「这个项目现在是什么样」。
+//
+// 这里只做三件事：读后端、做判断、落事实。判断里凡是「做不到」的都要明说——
+// 非 Go 栈的测试结论固定 unknown 并带原因；树被截断就标 truncated；
+// 不把「没跑」写成「跑过了」，也不把「只读到上限」说成「已全部读取」。
+
+// repoBaselineResponse 是 GET/POST 的响应。
+type repoBaselineResponse struct {
+	ID           string              `json:"id"`
+	Repo         *store.RepoBinding  `json:"repo"`
+	Baseline     *store.RepoBaseline `json:"baseline"`
+	Behind       *bool               `json:"behind"`
+	CheckedAt    string              `json:"checkedAt,omitempty"`
+	CheckedError string              `json:"checkedError,omitempty"`
+}
+
+// projectRepoBinding 取项目当前绑定；项目不存在返回 errNotFound，未绑定返回 nil。
+func (s *Server) projectRepoBinding(ctx context.Context, id string) (*store.RepoBinding, error) {
+	pv, err := s.loadProjects(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range pv.Projects {
+		if p.ID == id {
+			return p.Repo, nil
+		}
+	}
+	return nil, fmt.Errorf("%w：项目 %s 不存在", errNotFound, id)
+}
+
+func (s *Server) repoBaseline(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	if err := Require(c.Role, ActPbc); err != nil {
+		return err
+	}
+	pv, err := s.loadProjects(r.Context())
+	if err != nil {
+		return err
+	}
+	var row *store.ProjectRow
+	for i := range pv.Projects {
+		if pv.Projects[i].ID == r.PathValue("id") {
+			row = &pv.Projects[i]
+		}
+	}
+	if row == nil {
+		return fmt.Errorf("%w：项目 %s 不存在", errNotFound, r.PathValue("id"))
+	}
+	resp := repoBaselineResponse{ID: row.ID, Repo: row.Repo, Baseline: row.Baseline}
+	// 「是否落后」只能现算：结论落账那一刻之后仓库可能又被推了新提交，
+	// 落到事实里会立刻过期。读失败就留 null + 错误原文，不给假值。
+	if row.Repo != nil && row.Baseline != nil && row.Baseline.State == "read" {
+		resp.CheckedAt = nowStamp()
+		behind, err := s.repoBehind(r.Context(), *row.Repo, row.Baseline.Branch, row.Baseline.Head)
+		if err != nil {
+			resp.CheckedError = err.Error()
+		} else {
+			resp.Behind = &behind
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
+	return nil
+}
+
+// refreshProjectRepoBaseline 现读一次仓库并落一条结论（POST 分支）。
+func (s *Server) refreshProjectRepoBaseline(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	if err := Require(c.Role, ActPbc); err != nil {
+		return err
+	}
+	id := r.PathValue("id")
+	binding, err := s.projectRepoBinding(r.Context(), id)
+	if err != nil {
+		return err
+	}
+	if binding == nil {
+		return fmt.Errorf("%w：项目还没有绑定仓库", errBadRequest)
+	}
+	baseline, err := s.readBaseline(r.Context(), id, *binding, c.Role.String())
+	if err != nil {
+		// 读失败不落事实：把「没读到」写成一条结论，下次读页面就会拿它当真相。
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return nil
+	}
+	if _, err := s.Log.Append(r.Context(), projectsLog, store.FactRepoBaseline, c.Role.String(), baseline); err != nil {
+		return err
+	}
+	s.publish(projectsLog, store.FactRepoBaseline, map[string]any{"id": id})
+	writeJSON(w, http.StatusOK, repoBaselineResponse{ID: id, Repo: binding, Baseline: &baseline})
+	return nil
+}
+
+// readBaseline 读仓库并构造一条现状结论（不落账）。
+func (s *Server) readBaseline(ctx context.Context, proj string, binding store.RepoBinding, by string) (store.RepoBaseline, error) {
+	_, baseURL, token, err := s.credentialFor(ctx, binding.CredentialID)
+	if err != nil {
+		return store.RepoBaseline{}, err
+	}
+	ref := scm.Ref{Provider: binding.Provider, BaseURL: baseURL, Repo: binding.Repo, Token: token}
+	base := store.RepoBaseline{
+		Proj: proj, Provider: binding.Provider, Repo: binding.Repo,
+		Branch: binding.Branch, At: nowStamp(), By: by,
+	}
+	// 绑定时写了分支就按它读；没写才问仓库默认分支。不假设 main。
+	branch := strings.TrimSpace(binding.Branch)
+	if branch == "" {
+		b, err := scm.DefaultBranch(ctx, scmHTTPClient, ref)
+		if err != nil {
+			return base, err
+		}
+		branch = b
+	}
+	base.Branch = branch
+	head, err := scm.BranchHeadAt(ctx, scmHTTPClient, ref, branch)
+	if err != nil {
+		return base, err
+	}
+	base.Head = head.Commit
+	if head.Empty {
+		base.State = "empty"
+		base.Reason = "空仓库，首次交付时才写入"
+		return base, nil
+	}
+	base.State = "read"
+	base.Commit = head.Commit
+	tree, err := scm.Tree(ctx, scmHTTPClient, ref, head.Commit)
+	if err != nil {
+		return base, err
+	}
+	base.Tree = &store.BaselineTree{Dirs: tree.Dirs, Files: tree.Files, Sample: tree.Sample, Truncated: tree.Truncated}
+	base.Stack, base.Test = s.baselineStack(ctx, ref, head.Commit, tree)
+	return base, nil
+}
+
+// baselineStack 从树里识别技术栈与测试方式，并对能真跑的栈给出真实测试结论。
+//
+// 只读清单类文件，不把源码拉下来：判断「是什么栈、测试怎么跑」不需要源码，
+// 需要的是 go.mod / package.json / Makefile 这类声明。
+func (s *Server) baselineStack(ctx context.Context, ref scm.Ref, commit string, tree scm.TreeResult) (*store.BaselineStack, *store.BaselineTest) {
+	stack := &store.BaselineStack{Language: "unknown"}
+	test := &store.BaselineTest{Result: "unknown"}
+	fileAt := func(name string) string {
+		var hits []string
+		for _, p := range tree.Paths {
+			if path.Base(p) == name && !strings.Contains(p, "/vendor/") && !strings.Contains(p, "/node_modules/") {
+				hits = append(hits, p)
+			}
+		}
+		if len(hits) == 0 {
+			return ""
+		}
+		// 同名清单取最浅的一处：仓库里 vendor/ 下的 go.mod 不是主模块。
+		sort.Slice(hits, func(i, j int) bool {
+			return strings.Count(hits[i], "/") < strings.Count(hits[j], "/")
+		})
+		return hits[0]
+	}
+	// 模块划分：顶层目录下的直接子目录（最多 20 个），页面据此画「有哪些模块」。
+	for _, d := range tree.Dirs {
+		if strings.Count(strings.Trim(d, "/"), "/") != 1 {
+			continue
+		}
+		stack.Modules = append(stack.Modules, strings.Trim(d, "/"))
+	}
+	sort.Strings(stack.Modules)
+	if len(stack.Modules) > 20 {
+		stack.Modules = stack.Modules[:20]
+	}
+
+	goMod := fileAt("go.mod")
+	if goMod != "" {
+		stack.Language = "Go"
+		stack.Frameworks = goFrameworksFromMod(ctx, ref, commit, goMod)
+		test.Command = "go test ./..."
+		// 只有执行侧真的在（Pipe 非空）才跑；夹具里没有执行侧时如实标 unknown，
+		// 不能因为没有沙箱就编一个 pass。
+		if s.Pipe != nil && goTestSourcePresent(tree.Paths, path.Dir(goMod)) {
+			pass, total, err := s.runRepoGoTest(ctx, ref, commit, tree.Paths, path.Dir(goMod))
+			if err != nil {
+				test.Reason = friendlyTestError(err)
+			} else {
+				test.Result, test.Pass, test.Total, test.Scope = "pass", pass, total, "repository"
+				if pass != total {
+					test.Result = "fail"
+				}
+			}
+		} else {
+			test.Reason = "本轮未在该仓库接执行器或没有 *_test.go，未产出结论"
+		}
+		return stack, test
+	}
+	if pkg := fileAt("package.json"); pkg != "" {
+		stack.Language = "Node"
+		stack.Frameworks = nodeFrameworks(ctx, ref, commit, pkg)
+		if nodeTestScript(ctx, ref, commit, pkg) != "" {
+			test.Command = "npm test"
+		}
+		test.Reason = "本轮未接该栈的执行器"
+		return stack, test
+	}
+	if mk := fileAt("Makefile"); mk != "" {
+		if goTestSourcePresent(tree.Paths, path.Dir(mk)) {
+			stack.Language = "Go"
+			test.Command = "go test ./..."
+			test.Reason = "本轮未在该仓库接执行器，未产出结论"
+			return stack, test
+		}
+		test.Command = "make test"
+		test.Reason = "本轮未接该栈的执行器"
+		return stack, test
+	}
+	test.Reason = "未识别到可执行的测试命令"
+	return stack, test
+}
+
+func goTestSourcePresent(paths []string, dir string) bool {
+	prefix := "."
+	if dir != "" && dir != "." {
+		prefix = dir
+	}
+	for _, p := range paths {
+		if !strings.HasSuffix(p, "_test.go") {
+			continue
+		}
+		if prefix == "." || strings.HasPrefix(p, prefix+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// goFrameworksFromMod 从 go.mod 抽少量关键依赖作技术栈描述。
+func goFrameworksFromMod(ctx context.Context, ref scm.Ref, commit, modPath string) []string {
+	raw, err := scm.File(ctx, scmHTTPClient, ref, commit, modPath)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		fields := strings.Fields(strings.TrimSpace(line))
+		if len(fields) < 2 || fields[0] == "module" || fields[0] == "go" || fields[0] == "require" {
+			continue
+		}
+		dep := fields[0]
+		switch {
+		case strings.HasSuffix(dep, "chi"), strings.HasSuffix(dep, "gin"), strings.HasSuffix(dep, "echo"),
+			strings.HasSuffix(dep, "fiber"):
+			out = append(out, dep)
+		}
+	}
+	if len(out) > 3 {
+		out = out[:3]
+	}
+	return out
+}
+
+func nodeFrameworks(ctx context.Context, ref scm.Ref, commit, pkgPath string) []string {
+	raw, err := scm.File(ctx, scmHTTPClient, ref, commit, pkgPath)
+	if err != nil {
+		return nil
+	}
+	var pkg struct {
+		Dependencies map[string]string `json:"dependencies"`
+	}
+	if err := json.Unmarshal(raw, &pkg); err != nil {
+		return nil
+	}
+	var out []string
+	for name := range pkg.Dependencies {
+		switch name {
+		case "vue", "react", "express", "fastify", "next", "svelte", "vite":
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	if len(out) > 3 {
+		out = out[:3]
+	}
+	return out
+}
+
+func nodeTestScript(ctx context.Context, ref scm.Ref, commit, pkgPath string) string {
+	raw, err := scm.File(ctx, scmHTTPClient, ref, commit, pkgPath)
+	if err != nil {
+		return ""
+	}
+	var pkg struct {
+		Scripts map[string]string `json:"scripts"`
+	}
+	if err := json.Unmarshal(raw, &pkg); err != nil {
+		return ""
+	}
+	return pkg.Scripts["test"]
+}
+
+// runRepoGoTest 用现有 Go 沙箱真跑仓库的测试，返回真实条数。
+//
+// 与单元测试的区别在 runID 前缀：这里记 repo-baseline，避免和交付测试的沙箱认领混在一起。
+func (s *Server) runRepoGoTest(ctx context.Context, ref scm.Ref, commit string, paths []string, dir string) (pass, total int, err error) {
+	files := map[string]string{}
+	// 只拉测试需要的源码：上限之外的文件不拉，如实告诉调用方「测试只覆盖了这些文件」。
+	const pullLimit = 200
+	pulled := 0
+	for _, p := range paths {
+		if strings.Contains(p, "/vendor/") || strings.Contains(p, "/node_modules/") {
+			continue
+		}
+		if dir != "" && dir != "." && !strings.HasPrefix(p, dir+"/") {
+			continue
+		}
+		if !strings.HasSuffix(p, ".go") && path.Base(p) != "go.mod" && path.Base(p) != "go.sum" {
+			continue
+		}
+		if pulled >= pullLimit {
+			return 0, 0, fmt.Errorf("仓库文件超过测试拉取上限 %d，未产出测试结论", pullLimit)
+		}
+		body, err := scm.File(ctx, scmHTTPClient, ref, commit, p)
+		if err != nil {
+			return 0, 0, err
+		}
+		rel := p
+		if dir != "" && dir != "." {
+			rel = strings.TrimPrefix(p, dir+"/")
+		}
+		files[rel] = string(body)
+		pulled++
+	}
+	if _, ok := files["go.mod"]; !ok {
+		return 0, 0, fmt.Errorf("仓库没有可用的 go.mod，未产出测试结论")
+	}
+	res, err := s.Pipe.Test(ctx, "repo-baseline/"+projOf(ref.Repo)+"/"+safeSeg(commit), commit, "pbc", files)
+	if err != nil {
+		return 0, 0, err
+	}
+	return res.Pass, res.Total, nil
+}
+
+func projOf(repo string) string {
+	return strings.NewReplacer("/", "-", "\\", "-", ":", "-").Replace(repo)
+}
+
+func safeSeg(s string) string {
+	if len(s) > 20 {
+		return s[:20]
+	}
+	return s
+}
+
+// friendlyTestError 把沙箱错误收成可读的一句话，不把内部路径漏给页面。
+func friendlyTestError(err error) string {
+	msg := err.Error()
+	if strings.Contains(msg, "未配置") || strings.Contains(msg, "沙箱") {
+		return "测试沙箱未就绪，未产出结论"
+	}
+	if len(msg) > 200 {
+		return "测试未通过：执行器返回了错误"
+	}
+	return "测试未通过：" + msg
+}
+
+// repoBehind 现查绑定分支 head，判断结论是否已落后。
+func (s *Server) repoBehind(ctx context.Context, binding store.RepoBinding, recordedBranch, recordedHead string) (bool, error) {
+	if recordedHead == "" {
+		return false, nil
+	}
+	_, baseURL, token, err := s.credentialFor(ctx, binding.CredentialID)
+	if err != nil {
+		return false, err
+	}
+	ref := scm.Ref{Provider: binding.Provider, BaseURL: baseURL, Repo: binding.Repo, Token: token}
+	// 用现状结论里记下的分支，而不是绑定里那个可能为空的值：
+	// 落后判断比的是「同一分支后来有没有新提交」。
+	branch := strings.TrimSpace(recordedBranch)
+	if branch == "" {
+		branch = strings.TrimSpace(binding.Branch)
+	}
+	if branch == "" {
+		return false, fmt.Errorf("现状结论没有记录分支，无法判断是否落后")
+	}
+	head, err := scm.BranchHeadAt(ctx, scmHTTPClient, ref, branch)
+	if err != nil {
+		return false, err
+	}
+	if head.Empty {
+		return false, nil
+	}
+	return head.Commit != recordedHead, nil
+}

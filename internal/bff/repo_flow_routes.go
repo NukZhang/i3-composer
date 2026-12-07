@@ -14,14 +14,6 @@ import (
 //
 // 权限仍然先判：未登录直接 404，登录了但角色不够直接 403——这与其它接口一致，
 // 不能在「未实现」时把权限检查也省掉，否则真实实现上线时才发现越权路径。
-func (s *Server) repoBaselineNotImplemented(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActPbc); err != nil {
-		return err
-	}
-	writeNotImplemented(w, "项目仓库现状")
-	return nil
-}
-
 func (s *Server) syncProjectIssuesNotImplemented(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	if err := Require(c.Role, ActBacklog); err != nil {
 		return err
