@@ -169,7 +169,8 @@ func (s *Server) baselineStack(ctx context.Context, ref scm.Ref, commit string, 
 		return hits[0]
 	}
 	// 模块划分：顶层目录下的直接子目录（最多 20 个），页面据此画「有哪些模块」。
-	for _, d := range tree.Dirs {
+	// 用 AllDirs 而不是 Dirs：Dirs 只留顶层，取不到二级包名。
+	for _, d := range tree.AllDirs {
 		if strings.Count(strings.Trim(d, "/"), "/") != 1 {
 			continue
 		}
@@ -255,9 +256,13 @@ func goFrameworksFromMod(ctx context.Context, ref scm.Ref, commit, modPath strin
 			continue
 		}
 		dep := fields[0]
+		// 依赖路径带版本段（github.com/go-chi/chi/v5），所以按「路径段」判断，
+		// 不能只比后缀——/v5 结尾时后缀判断永远不中。
+		seg := "/" + dep
 		switch {
-		case strings.HasSuffix(dep, "chi"), strings.HasSuffix(dep, "gin"), strings.HasSuffix(dep, "echo"),
-			strings.HasSuffix(dep, "fiber"):
+		case strings.Contains(seg, "/chi/"), strings.HasSuffix(seg, "/chi"),
+			strings.Contains(seg, "/gin-gonic/"), strings.Contains(seg, "/echo/"),
+			strings.Contains(seg, "/fiber/"):
 			out = append(out, dep)
 		}
 	}

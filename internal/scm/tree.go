@@ -45,6 +45,9 @@ type TreeResult struct {
 	Sample    []string // 前若干条完整路径样本，供核对
 	Truncated bool     // 平台给了上限或我们读到上限
 	Paths     []string // 全部文件路径（供上层识别 go.mod / package.json 等）
+	// AllDirs 是全部目录（不带结尾斜杠），供上层抽「模块」用；
+	// Dirs 只留顶层，那是页面要显示的粒度。
+	AllDirs []string
 }
 
 // DefaultBranch 读仓库元信息里的默认分支。
@@ -180,6 +183,10 @@ func treeGitHub(ctx context.Context, client *http.Client, ref Ref, base, branch 
 			dirs[e.Path+"/"] = true
 		}
 	}
+	allDirs := make([]string, 0, len(dirs))
+	for d := range dirs {
+		allDirs = append(allDirs, d)
+	}
 	// 顶层目录只取第一段：GitHub 的 tree 条目带完整路径，页面要的是「有哪些一级目录」。
 	top := map[string]bool{}
 	for d := range dirs {
@@ -194,11 +201,14 @@ func treeGitHub(ctx context.Context, client *http.Client, ref Ref, base, branch 
 		paths = paths[:TreeFileLimit]
 		truncated = true
 	}
-	return finishTree(paths, top, truncated), nil
+	tr := finishTree(paths, top, truncated)
+	tr.AllDirs = allDirs
+	return tr, nil
 }
 
 func treeGitLab(ctx context.Context, client *http.Client, ref Ref, base, branch string) (TreeResult, error) {
 	paths := make([]string, 0, TreeFileLimit)
+	allDirs := make([]string, 0, 64)
 	top := map[string]bool{}
 	truncated := false
 	for page := 1; ; page++ {
@@ -220,7 +230,8 @@ func treeGitLab(ctx context.Context, client *http.Client, ref Ref, base, branch 
 				paths = append(paths, e.Path)
 				continue
 			}
-			// 目录只记顶层：递归列表里的子目录会重复记成不同的顶层。
+			allDirs = append(allDirs, e.Path+"/")
+			// Dirs 只记顶层：页面显示「有哪些一级目录」，模块判断用 AllDirs。
 			if !strings.Contains(strings.TrimSuffix(e.Path, "/"), "/") {
 				top[e.Path+"/"] = true
 			}
@@ -241,7 +252,9 @@ func treeGitLab(ctx context.Context, client *http.Client, ref Ref, base, branch 
 			break
 		}
 	}
-	return finishTree(paths, top, truncated), nil
+	tr := finishTree(paths, top, truncated)
+	tr.AllDirs = allDirs
+	return tr, nil
 }
 
 // finishTree 统一排序与采样，保证同样的仓库两次读取得到同样的结论。
