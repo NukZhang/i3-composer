@@ -2,11 +2,15 @@ package bff
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/zhangkun/i3-composer/internal/scm"
 	"github.com/zhangkun/i3-composer/internal/store"
@@ -15,7 +19,7 @@ import (
 // Issue 同步（005）：把绑定仓库里的 issue 读成需求池工作项。
 //
 // 两条硬约束：
-//  1. 先读完、全部解析成功，再逐条落账——中途失败不产生半截工作项（FR-009 的同一要求）。
+//  1. 先读完并解析整页，再逐条落账。读取失败留空，落账失败后可按已落来源和预留编号重试。
 //  2. 重复同步同一 issue 且内容未变时，不新建、不多写事实；内容变了才落
 //     item.source 更新来源状态，历史不覆盖。
 
@@ -97,18 +101,7 @@ func (s *Server) syncProjectIssues(w http.ResponseWriter, r *http.Request, c req
 
 	resp := issueSyncResponse{Unit: in.Unit, Read: len(list.Issues), Limit: scm.IssuePageLimit,
 		More: list.More, Items: make([]issueSyncItem, 0, len(list.Issues)), CheckedAt: nowStamp()}
-	v, err := s.load(r, in.Unit)
-	if err != nil {
-		return err
-	}
-	existing := map[string]*store.Item{}
-	for _, it := range v.Items {
-		src := it.Source
-		if src != nil && src.Kind == "issue" && src.Provider == binding.Provider && src.Repo == binding.Repo && src.Number != "" {
-			existing[src.Number] = it
-		}
-	}
-
+	floor := sync.OnceValues(func() (int, error) { return s.historicalItemNumber(r.Context(), in.Unit, uv) })
 	// 旧 OpID 没有仓库维度。同号同 revision 的新仓库不能复用旧事实；仓库路径中的斜杠要留在同一段内。
 	opPrefix := "issues/sync-source/" + url.PathEscape(in.Unit) + "/" + url.PathEscape(binding.Provider) + "/" + url.PathEscape(binding.Repo)
 	stamp := nowStamp()
@@ -123,44 +116,20 @@ func (s *Server) syncProjectIssues(w http.ResponseWriter, r *http.Request, c req
 			Number: issue.Number, Title: issue.Title, URL: issue.URL,
 			Revision: issue.Revision, State: issue.State, Type: typ, TypeFrom: from, ReadAt: stamp,
 		}
-		op := opPrefix + "/" + url.PathEscape(issue.Number) + "/" + url.PathEscape(issue.Revision)
-		if cur := existing[issue.Number]; cur != nil {
-			item.ID, item.Existing = cur.ID, true
-			if cur.Source.Revision == issue.Revision && cur.Source.State == issue.State &&
-				cur.Source.Type == typ && cur.Source.Title == issue.Title {
-				// 同 revision、同状态、同标题：内容没变，不写任何事实。
-				resp.Unchanged++
-				resp.Items = append(resp.Items, item)
-				continue
-			}
-			// 变化只覆盖来源字段：交付历史（run/tag/version）不动（FR-009）。
-			// 状态单独入键，让同 revision 的关闭和重开也各有一条事实。
-			if _, err := s.Log.AppendOp(r.Context(), in.Unit,
-				op+"/source/"+url.PathEscape(issue.State),
-				store.FactItemSource, c.Role.String(), map[string]any{"id": cur.ID, "source": src}); err != nil {
-				return err
-			}
-			resp.Updated++
-			resp.Items = append(resp.Items, item)
-			continue
-		}
-		// 新条目：建工作项时直接带上 source，一次落账。
-		id, err := s.newIssueItemID(r.Context(), in.Unit)
+		op := itemNumberOperation{id: opPrefix + "/" + url.PathEscape(issue.Number), actor: c.Role.String()}
+		id, change, err := s.syncIssue(r.Context(), in.Unit, op, src, floor)
 		if err != nil {
 			return err
 		}
-		item.ID = id
-		payload := map[string]any{
-			"id": id, "t": displayTitle(issue.Title), "pt": 2, "st": "todo",
-			"owner": "BA", "kind": "Story", "pbc": in.Unit, "type": typ, "mode": "fast",
-			"env": "test", "run": "idea", "source": src,
+		item.ID, item.Existing = id, change != store.FactItemCreated
+		switch change {
+		case store.FactItemCreated:
+			resp.Created++
+		case store.FactItemSource:
+			resp.Updated++
+		default:
+			resp.Unchanged++
 		}
-		if _, err := s.Log.AppendOp(r.Context(), in.Unit,
-			op+"/create",
-			store.FactItemCreated, c.Role.String(), payload); err != nil {
-			return err
-		}
-		resp.Created++
 		resp.Items = append(resp.Items, item)
 	}
 	s.publish(in.Unit, store.FactItemSource, map[string]any{"unit": in.Unit,
@@ -179,27 +148,69 @@ func displayTitle(title string) string {
 	return string(rs[:80])
 }
 
-// newIssueItemID 生成工作项编号：US-xx，按当前账本已有的最大编号往后排。
-//
-// 为什么不复用 issue 编号：需求池的编号是 i3 内的稳定标识，页面与账本都按它引用；
-// issue 编号住在来源里（Source.Number），两者各司其职。
-func (s *Server) newIssueItemID(ctx context.Context, unit string) (string, error) {
-	facts, err := s.Log.Load(ctx, unit)
-	if err != nil {
-		return "", err
-	}
-	v, err := store.Project(unit, facts)
-	if err != nil {
-		return "", err
-	}
-	max := 0
-	for id := range v.Items {
-		var n int
-		if _, err := fmt.Sscanf(id, "US-%d", &n); err == nil && n > max {
-			max = n
+// 同一来源的编号预留跨请求和 revision 复用。单元事实的操作键按请求区分，
+// CAS 冲突后从投影重判，才能区分本次确实创建与另一实例已导入。
+func (s *Server) syncIssue(ctx context.Context, unit string, op itemNumberOperation, src *store.ItemSource, floor func() (int, error)) (string, string, error) {
+	attempt := op.id + "/" + url.PathEscape(src.Revision) + "/" + rand.Text()
+	for range itemNumberAttempts {
+		facts, err := s.Log.Load(ctx, unit)
+		if err != nil {
+			return "", "", err
 		}
+		view, err := store.Project(unit, facts)
+		if err != nil {
+			return "", "", err
+		}
+		var current *store.Item
+		for _, item := range view.Items {
+			old := item.Source
+			if old != nil && old.Kind == "issue" && old.Provider == src.Provider && old.Repo == src.Repo && old.Number == src.Number &&
+				(current == nil || item.ID < current.ID) {
+				current = item
+			}
+		}
+		var typ, suffix string
+		var payload any
+		if current != nil {
+			old := current.Source
+			if old.Revision == src.Revision && old.State == src.State && old.Type == src.Type && old.Title == src.Title {
+				return current.ID, "", nil
+			}
+			// 来源关闭或重开只影响出处，交付历史仍由原来的事实重放。
+			typ, suffix = store.FactItemSource, "/source/"+url.PathEscape(src.State)
+			payload = map[string]any{"id": current.ID, "source": src}
+		} else {
+			high, err := floor()
+			if err != nil {
+				return "", "", err
+			}
+			// 保留同步的多位编号能力，否则一页 100 条 Issue 无法全部导入。
+			id, err := s.reserveItemNumber(ctx, op, high, math.MaxInt)
+			if err != nil {
+				return "", "", err
+			}
+			typ, suffix = store.FactItemCreated, "/create"
+			payload = store.Item{
+				ID: id, Title: displayTitle(src.Title), PT: 2, St: "todo", Owner: "BA", Kind: "Story",
+				PBC: unit, Type: src.Type, Mode: "fast", Env: "test", Run: "idea", Source: src,
+			}
+		}
+		fact, err := s.Log.AppendOp(ctx, unit, attempt+suffix, typ, op.actor, payload, store.AppendCondition{AfterSeq: view.Seq})
+		if errors.Is(err, store.ErrSnapshotChanged) {
+			continue
+		}
+		if err != nil {
+			return "", "", err
+		}
+		var saved struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(fact.Payload, &saved); err != nil {
+			return "", "", err
+		}
+		return saved.ID, fact.Type, nil
 	}
-	return fmt.Sprintf("US-%02d", max+1), nil
+	return "", "", store.ErrAppendBusy
 }
 
 // ---------- Backlog Story 的来源 issue（005 / US4） ----------

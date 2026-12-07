@@ -35,6 +35,9 @@ import (
 	"github.com/zhangkun/i3-composer/internal/dapr"
 )
 
+// FactItemNumberReserved 只写在编号账上，在单元工作项落链前锁定编号。
+const FactItemNumberReserved = "item.number.reserved"
+
 // 事实类型。只增不改，命名用「点分名词」。
 const (
 	FactPBCCreated       = "pbc.created"

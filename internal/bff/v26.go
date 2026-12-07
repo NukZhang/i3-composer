@@ -426,7 +426,25 @@ func (s *Server) checkDecide(w http.ResponseWriter, r *http.Request, c reqCtx) e
 	if _, removed := units.Removed[c.PBC]; removed {
 		return fmt.Errorf("%w：单元 %s 已作废", errNotFound, c.PBC)
 	}
-	v, err := s.load(r, c.PBC)
+	ctx := r.Context()
+	facts, err := s.Log.Load(ctx, c.PBC)
+	if err != nil {
+		return err
+	}
+	var op itemNumberOperation
+	if in.ST == domain.CheckFail {
+		op, err = userItemOperation(r, c, "repair", in)
+		if err != nil {
+			return err
+		}
+		if fact, ok := createdItemFact(facts, op.id); ok {
+			if _, err := s.reserveItemNumber(ctx, op, 0, manualItemNumberLimit); err != nil {
+				return err
+			}
+			return s.writeRepairDecision(w, fact, facts)
+		}
+	}
+	v, err := store.Project(c.PBC, facts)
 	if err != nil {
 		return err
 	}
@@ -464,13 +482,16 @@ func (s *Server) checkDecide(w http.ResponseWriter, r *http.Request, c reqCtx) e
 	decision := map[string]any{"id": cur.ID, "st": in.ST, "commit": commit, "at": now, "by": c.Role.String()}
 	typ, payload := store.FactCheckDecided, any(decision)
 	condition := store.AppendCondition{AfterSeq: v.Seq}
-	var bug *domain.Defect
 	if in.ST == domain.CheckFail {
-		id, err := s.nextGlobalItemID(r, c.PBC)
+		floor, err := s.historicalItemNumber(ctx, c.PBC, units)
 		if err != nil {
 			return err
 		}
-		bug = &domain.Defect{
+		id, err := s.reserveItemNumber(ctx, op, floor, manualItemNumberLimit)
+		if err != nil {
+			return err
+		}
+		bug := domain.Defect{
 			ID: domain.NextDefectID(v.Defects), PBC: c.PBC, AC: cur.ID, RepairItem: id,
 			T: in.Title, Sev: in.Sev, Steps: in.Steps, At: now, By: c.Role.String(),
 		}
@@ -489,21 +510,43 @@ func (s *Server) checkDecide(w http.ResponseWriter, r *http.Request, c reqCtx) e
 		}
 	}
 	// 旧提交的判定不能落到新 HEAD。失败判定、缺陷和修复项同时可见。
-	if _, err := s.Log.Append(r.Context(), c.PBC, typ, c.Role.String(), payload, condition); err != nil {
+	fact, err := s.Log.AppendOp(ctx, c.PBC, op.id, typ, c.Role.String(), payload, condition)
+	if err != nil {
 		if errors.Is(err, store.ErrSnapshotChanged) {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "单元账本已更新，请刷新后重新判定"})
 			return nil
 		}
 		return err
 	}
-	if bug != nil {
-		s.publish(c.PBC, "defect.created", map[string]any{
-			"id": bug.ID, "ac": bug.AC, "item": bug.RepairItem, "by": c.Role.String(),
-		})
+	if in.ST == domain.CheckFail {
+		facts, err := s.Log.Load(ctx, c.PBC)
+		if err != nil {
+			return err
+		}
+		return s.writeRepairDecision(w, fact, facts)
 	}
 	s.publish(c.PBC, "check.decided", map[string]any{"id": cur.ID, "st": in.ST})
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"pbc": c.PBC, "id": cur.ID, "st": in.ST, "defect": bug,
+		"pbc": c.PBC, "id": cur.ID, "st": in.ST, "defect": nil,
+	})
+	return nil
+}
+
+func (s *Server) writeRepairDecision(w http.ResponseWriter, fact store.Fact, facts []store.Fact) error {
+	// AppendOp 可能返回另一实例已落的修复项。缺陷编号和回执必须取自该笔关联事实。
+	if fact.Seq < 2 || fact.Seq > len(facts) || facts[fact.Seq-1].Hash != fact.Hash || facts[fact.Seq-2].Type != store.FactDefect {
+		return fmt.Errorf("找不到修复工作项的缺陷事实")
+	}
+	var bug domain.Defect
+	if err := json.Unmarshal(facts[fact.Seq-2].Payload, &bug); err != nil {
+		return err
+	}
+	s.publish(fact.PBC, "defect.created", map[string]any{
+		"id": bug.ID, "ac": bug.AC, "item": bug.RepairItem, "by": fact.Actor,
+	})
+	s.publish(fact.PBC, "check.decided", map[string]any{"id": bug.AC, "st": domain.CheckFail})
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"pbc": fact.PBC, "id": bug.AC, "st": domain.CheckFail, "defect": bug,
 	})
 	return nil
 }
@@ -522,41 +565,6 @@ func inheritRepairInputs(item *store.Item, v *store.View, check domain.Check) {
 		item.Data, item.AcceptBy, item.ComplyBy = source.Data, source.AcceptBy, source.ComplyBy
 		item.Repair.SourceItem = source.ID
 	}
-}
-
-// nextGlobalItemID 在全项目范围内取下一个工作项编号。
-//
-// 需求池是各单元工作项合起来看的，编号必须全局唯一——否则「US-01」在
-// 费用与质检两个单元里各有一个，谁也说不清说的是哪一条。
-func (s *Server) nextGlobalItemID(r *http.Request, current string) (string, error) {
-	uv, err := s.loadUnits(r.Context())
-	if err != nil {
-		return "", err
-	}
-	if _, removed := uv.Removed[current]; removed {
-		return "", fmt.Errorf("%w：单元 %s 已作废", errNotFound, current)
-	}
-	// 作废保留历史工作项。复登后它们会重新出现在需求池，编号不能被其他单元抢用。
-	units := uv.Units
-	for _, u := range uv.Removed {
-		units = append(units, u)
-	}
-	ids := map[string]*store.Item{}
-	for _, u := range units {
-		v, err := s.load(r, u.ID)
-		if err != nil {
-			return "", err
-		}
-		for id, it := range v.Items {
-			ids[id] = it
-		}
-	}
-	if v, err := s.load(r, current); err == nil {
-		for id, it := range v.Items {
-			ids[id] = it
-		}
-	}
-	return nextItemID(ids)
 }
 
 // verifyChat 是验收台里的「你来当那个客户」。

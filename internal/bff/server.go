@@ -310,6 +310,10 @@ func (s *Server) wrap(h handler) http.HandlerFunc {
 		if pbc == "" {
 			pbc = "fee" // 单 PBC 阶段的默认；多 PBC 时由前端显式带
 		}
+		if pbc == itemNumbersLog {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "单元不存在"})
+			return
+		}
 		ctx := reqCtx{Role: role, PBC: pbc, ItemID: r.PathValue("id")}
 		if err := h(w, r, ctx); err != nil {
 			// sidecar 失联不是「服务写错了」，是「现在读不到账本」（#55）：
@@ -333,6 +337,8 @@ func (s *Server) wrap(h handler) http.HandlerFunc {
 				code = http.StatusConflict
 			} else if errors.Is(err, ErrForbidden) {
 				code = http.StatusForbidden
+			} else if errors.Is(err, errItemIdempotencyConflict) {
+				code = http.StatusConflict
 			} else if errors.Is(err, errBadRequest) {
 				code = http.StatusBadRequest
 			} else if errors.Is(err, errNotFound) {
@@ -465,7 +471,7 @@ func (s *Server) load(r *http.Request, pbc string) (*store.View, error) {
 // 它不携带账本内容：订阅者收到后重新 GET 全量投影。
 func (s *Server) NotifyChange(pbc string) {
 	// 公开工作台事件无需知道受限审计账本何时追加。
-	if pbc == agentInvocationsLog || pbc == uploadSecurityLedger {
+	if pbc == agentInvocationsLog || pbc == uploadSecurityLedger || pbc == itemNumbersLog {
 		return
 	}
 	s.publish(pbc, "fact.appended", nil)
@@ -564,45 +570,57 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request, c reqCtx) er
 	// 不是建单的门：需求池允许先记下一句要做什么，再回头补口径。
 	// 但写了就要看得见，所以原样进事实，不在这里悄悄丢掉。
 
-	// 编号在全项目范围内取：需求池是各单元工作项合起来看的，
-	// 各单元各自从 US-01 开始会出现两个 US-01，谁也说不清指哪一条。
 	s.unitRegistryMu.Lock()
 	defer s.unitRegistryMu.Unlock()
-	id, err := s.nextGlobalItemID(r, c.PBC)
-	if err != nil {
-		return err
-	}
 	it := store.Item{
-		ID: id, Title: in.Title, PT: 3, St: "todo", Owner: "—", Kind: "Story",
+		Title: in.Title, PT: 3, St: "todo", Owner: "—", Kind: "Story",
 		PBC:  c.PBC,
 		Type: in.Type, Mode: in.Mode, Env: in.Env, Run: "idea",
 		Accept: in.Accept, Data: in.Data,
 		AcceptBy: strings.TrimSpace(in.AcceptBy), ComplyBy: strings.TrimSpace(in.ComplyBy),
-		By: string(c.Role), At: time.Now().Format("01-02 15:04"),
+		By: string(c.Role),
 	}
-	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemCreated, string(c.Role), it); err != nil {
+	op, err := userItemOperation(r, c, "manual", it)
+	if err != nil {
 		return err
 	}
-	s.publish(c.PBC, "item.created", map[string]any{"id": id, "title": in.Title})
-	writeJSON(w, http.StatusCreated, map[string]any{"id": id})
-	return nil
-}
-
-func nextItemID(items map[string]*store.Item) (string, error) {
-	n := 0
-	for _, it := range items {
-		if it.Kind != "Story" {
-			continue
-		}
-		var k int
-		if _, err := fmt.Sscanf(it.ID, "US-%d", &k); err == nil && k > n {
-			n = k
-		}
+	ctx := r.Context()
+	floor, err := s.historicalItemNumber(ctx, c.PBC, nil)
+	if err != nil {
+		return err
 	}
-	if n >= 99 {
-		return "", fmt.Errorf("%w：US 编号已到上限 99", errBadRequest)
+	it.ID, err = s.reserveItemNumber(ctx, op, floor, manualItemNumberLimit)
+	if err != nil {
+		return err
 	}
-	return fmt.Sprintf("US-%02d", n+1), nil
+	it.At = time.Now().Format("01-02 15:04")
+	for range itemNumberAttempts {
+		facts, err := s.Log.Load(ctx, c.PBC)
+		if err != nil {
+			return err
+		}
+		fact, exists := createdItemFact(facts, op.id)
+		if !exists {
+			fact, err = s.Log.AppendOp(ctx, c.PBC, op.id, store.FactItemCreated, op.actor, it,
+				store.AppendCondition{AfterSeq: len(facts)})
+			if errors.Is(err, store.ErrSnapshotChanged) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+		}
+		var saved store.Item
+		if err := json.Unmarshal(fact.Payload, &saved); err != nil {
+			return err
+		}
+		if !exists {
+			s.publish(c.PBC, "item.created", map[string]any{"id": saved.ID, "title": saved.Title})
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"id": saved.ID})
+		return nil
+	}
+	return store.ErrAppendBusy
 }
 
 func (s *Server) getItem(w http.ResponseWriter, r *http.Request, c reqCtx) error {
