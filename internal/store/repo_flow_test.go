@@ -140,3 +140,44 @@ func TestReviewsFailedAfterOpenedKeepsNumber(t *testing.T) {
 		t.Fatalf("later failed attempt must attach to the current review: %+v", cur)
 	}
 }
+
+// /api/projects 要一次带回现状结论，否则项目页要发两轮请求、时间点还会不一致。
+func TestProjectProjectsCarriesBaseline(t *testing.T) {
+	proj, _ := json.Marshal(map[string]any{"id": "p1", "name": "演示项目", "owner": "PA"})
+	base, _ := json.Marshal(RepoBaseline{
+		Proj: "p1", Provider: "gitlab", Repo: "group/proj", Branch: "main",
+		Commit: "abc123", State: "read", At: "2026-12-07 10:00",
+	})
+	v, err := ProjectProjects([]Fact{
+		{Seq: 1, Type: FactProjectCreated, Payload: proj},
+		{Seq: 2, Type: FactRepoBaseline, Payload: base},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Projects) != 1 || v.Projects[0].Baseline == nil {
+		t.Fatalf("baseline not attached: %+v", v.Projects)
+	}
+	if v.Projects[0].Baseline.Commit != "abc123" {
+		t.Fatalf("wrong baseline: %+v", v.Projects[0].Baseline)
+	}
+}
+
+// 评审事实在单元账本上，这里只做「按项目挂上去」这一步，不跨账本重放。
+func TestAttachReviewsGroupsByProject(t *testing.T) {
+	proj, _ := json.Marshal(map[string]any{"id": "p1", "name": "演示项目"})
+	v, err := ProjectProjects([]Fact{{Seq: 1, Type: FactProjectCreated, Payload: proj}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.AttachReviews(map[string][]UnitReviewRefs{
+		"p1": {{Unit: "fee", Current: &ReviewRef{Unit: "fee", Number: "17", State: "merged", Merged: true}}},
+		"px": {{Unit: "gate", Current: &ReviewRef{Unit: "gate", State: "open"}}},
+	})
+	if len(v.Projects) != 1 || len(v.Projects[0].Reviews) != 1 {
+		t.Fatalf("reviews attached wrong: %+v", v.Projects)
+	}
+	if v.Projects[0].Reviews[0].Current == nil || !v.Projects[0].Reviews[0].Current.Merged {
+		t.Fatalf("merged state lost: %+v", v.Projects[0].Reviews[0])
+	}
+}

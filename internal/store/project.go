@@ -251,6 +251,31 @@ type Item struct {
 	// Admit 是最近一次入口准入的结论。它不参与 run 状态机——
 	// 那是 workflow 的事；这里只回答「进流水线之前判过什么」。
 	Admit *AdmitInfo `json:"admit,omitempty"`
+
+	// Source 是工作项的出处（005）：来自绑定仓库的 issue，还是 i3 内手工创建。
+	//
+	// 老账本没有这个字段时为 nil，页面据此显示「i3 内创建」——不能因为读不到出处
+	// 就把它当成「没有出处的非法数据」。
+	Source *ItemSource `json:"source,omitempty"`
+}
+
+// ItemSource 是一条工作项在仓库里的出处快照。
+//
+// 它回答「这条需求从哪来、读的是哪一版」：Number 与 URL 用于回查，
+// Revision 与 ReadAt 固定「读到哪一刻」，State 随同步更新（关闭/重开）。
+// 它不参与交付状态机——关掉 issue 不能抹掉已经发生的交付历史（FR-009）。
+type ItemSource struct {
+	Kind     string `json:"kind"`               // issue | i3
+	Provider string `json:"provider,omitempty"` // github | gitlab
+	Repo     string `json:"repo,omitempty"`
+	Number   string `json:"number,omitempty"`   // GitHub number / GitLab iid
+	Title    string `json:"title,omitempty"`    // 读取时的原始标题（不截断）
+	URL      string `json:"url,omitempty"`      // 直达链接
+	Revision string `json:"revision,omitempty"` // 读取时的 updated_at
+	State    string `json:"state,omitempty"`    // open | closed
+	Type     string `json:"type,omitempty"`     // feature | defect
+	TypeFrom string `json:"typeFrom,omitempty"` // label | issueType | default
+	ReadAt   string `json:"readAt,omitempty"`
 }
 
 // RepairRef 固定这条修复项来自哪次验收失败。重验只处理仍有效的那次失败。
@@ -608,6 +633,68 @@ func apply(v *View, f Fact) error {
 			it.Steps = StepPlan(it.Env)
 		}
 		v.Items[it.ID] = &it
+
+	case FactItemSource:
+		// 只覆盖来源状态，不动 Run/St/Version/Tag。
+		//
+		// 为什么必须分开写：issue 在 Git 上被关掉，只是「来源关闭」；
+		// 这条工作项已经跑过的交付、打过的 tag、留下的测试结果都还是发生过的事。
+		// 若把整条 Item 重写一遍，关一条 issue 就等于抹掉交付历史（FR-009）。
+		var p struct {
+			ID     string      `json:"id"`
+			Source *ItemSource `json:"source"`
+		}
+		if err := dec(&p); err != nil {
+			return err
+		}
+		it := v.Items[p.ID]
+		if it == nil || p.Source == nil {
+			// 工作项还不存在时不凭空造一条：来源是某条已有工作项的属性。
+			return nil
+		}
+		cur := it.Source
+		if cur == nil {
+			cur = &ItemSource{Kind: p.Source.Kind}
+			if cur.Kind == "" {
+				cur.Kind = "issue"
+			}
+		}
+		// 合并而不是替换：这次同步可能只带了 state 与 revision，编号、链接与类型
+		// 在早先那次同步里已经记过，不能因为这次没带就丢掉。
+		if p.Source.Kind != "" {
+			cur.Kind = p.Source.Kind
+		}
+		if p.Source.Provider != "" {
+			cur.Provider = p.Source.Provider
+		}
+		if p.Source.Repo != "" {
+			cur.Repo = p.Source.Repo
+		}
+		if p.Source.Number != "" {
+			cur.Number = p.Source.Number
+		}
+		if p.Source.Title != "" {
+			cur.Title = p.Source.Title
+		}
+		if p.Source.URL != "" {
+			cur.URL = p.Source.URL
+		}
+		if p.Source.Revision != "" {
+			cur.Revision = p.Source.Revision
+		}
+		if p.Source.State != "" {
+			cur.State = p.Source.State
+		}
+		if p.Source.Type != "" {
+			cur.Type = p.Source.Type
+		}
+		if p.Source.TypeFrom != "" {
+			cur.TypeFrom = p.Source.TypeFrom
+		}
+		if p.Source.ReadAt != "" {
+			cur.ReadAt = p.Source.ReadAt
+		}
+		it.Source = cur
 
 	case FactItemAdmitted:
 		// 准入放行。它不改 run（run 是 workflow 的事），只记「判过什么、哪几项没判全」。
