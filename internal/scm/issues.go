@@ -22,6 +22,21 @@ type Issue struct {
 	Revision string // 保留平台的 updated_at 原值，供同步判断内容是否变化。
 	Labels   []string
 	URL      string
+	TypeRaw  string // 保留 GitLab 的 issue_type，供分类时判断平台类型。
+}
+
+// IssueType 优先采用团队标注的缺陷标签，并保留判定依据供需求同步使用。
+func IssueType(issue Issue) (typ, typeFrom string) {
+	for _, label := range issue.Labels {
+		switch strings.ToLower(strings.TrimSpace(label)) {
+		case "bug", "defect", "bugfix":
+			return "defect", "label"
+		}
+	}
+	if strings.EqualFold(issue.TypeRaw, "incident") {
+		return "defect", "issueType"
+	}
+	return "feature", "default"
 }
 
 // IssueList 的 More 表示平台还有下一页，即使当前页的条目都是 PR。
@@ -89,6 +104,7 @@ func issuesGitLab(ctx context.Context, client *http.Client, ref Ref, u string) (
 		UpdatedAt   string   `json:"updated_at"`
 		Labels      []string `json:"labels"`
 		WebURL      string   `json:"web_url"`
+		IssueType   string   `json:"issue_type"`
 	}
 	headers, err := readIssuePage(ctx, client, ref, u, &rows)
 	if err != nil {
@@ -107,7 +123,7 @@ func issuesGitLab(ctx context.Context, client *http.Client, ref Ref, u string) (
 		}
 		out.Issues = append(out.Issues, Issue{
 			Number: strconv.FormatInt(row.IID, 10), Title: row.Title, Body: row.Description, State: state,
-			Revision: row.UpdatedAt, Labels: row.Labels, URL: row.WebURL,
+			Revision: row.UpdatedAt, Labels: row.Labels, URL: row.WebURL, TypeRaw: row.IssueType,
 		})
 	}
 	return out, nil
