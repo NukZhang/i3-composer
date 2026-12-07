@@ -59,18 +59,51 @@ func httpClient(c *http.Client) *http.Client {
 	return c
 }
 
+const responseBodyLimit = 1 << 20
+
 func (r Ref) do(ctx context.Context, client *http.Client, method, u string, body any, out any) error {
+	resp, err := r.request(ctx, client, method, u, body)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, responseBodyLimit))
+	if out != nil && len(raw) > 0 {
+		return json.Unmarshal(raw, out)
+	}
+	return nil
+}
+
+// GitLab 的下一页页码在 X-Next-Page 响应头里，读取文件原文则需要未经 JSON 解码的响应字节。
+func (r Ref) doRaw(ctx context.Context, client *http.Client, method, u string, body any) ([]byte, http.Header, error) {
+	resp, err := r.request(ctx, client, method, u, body)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer resp.Body.Close()
+	// 仓库文件的比对需要完整内容。多读一个字节用于区分刚好达到上限和被截断。
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, responseBodyLimit+1))
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s %s：读取响应失败：%w", method, u, err)
+	}
+	if len(raw) > responseBodyLimit {
+		return nil, nil, fmt.Errorf("%s %s：响应体超过 1 MiB", method, u)
+	}
+	return raw, resp.Header, nil
+}
+
+func (r Ref) request(ctx context.Context, client *http.Client, method, u string, body any) (*http.Response, error) {
 	var reader io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		reader = bytes.NewReader(raw)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u, reader)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -85,17 +118,14 @@ func (r Ref) do(ctx context.Context, client *http.Client, method, u string, body
 	}
 	resp, err := httpClient(client).Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("%s %s：HTTP %d %s", method, u, resp.StatusCode, bytes.TrimSpace(raw))
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, responseBodyLimit))
+		return nil, fmt.Errorf("%s %s：HTTP %d %s", method, u, resp.StatusCode, bytes.TrimSpace(raw))
 	}
-	if out != nil && len(raw) > 0 {
-		return json.Unmarshal(raw, out)
-	}
-	return nil
+	return resp, nil
 }
 
 // TestRepo 验证仓库可访问且凭据有权限。
