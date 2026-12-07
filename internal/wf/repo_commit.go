@@ -86,19 +86,38 @@ func (a *Activities) autoCommitRepo(ctx context.Context, in StepInput, v *store.
 			return fmt.Errorf("仓库还没有默认分支（空仓库），无法提交")
 		}
 	}
+	// 自动评审开启时，交付提交落到专门的交付分支 i3/<unit>/<commitNo>：
+	// 评审要有可比较的差异，直接提交到绑定分支上就没有 PR/MR 可开。
+	//
+	// 分支命名与 internal/bff/unit_review.go 的 deliveryBranch 必须一致，
+	// 两处对不上评审就会指着一条不存在的分支（下游报 422 No commits between）。
+	target := branch
+	delivery := false
+	if binding.AutoPR {
+		target = "i3/" + in.PBC + "/" + head.No
+		delivery = true
+	}
 	sha, err := scm.Commit(ctx, a.D.RepoClient, scm.CommitRequest{
 		Ref:     ref,
-		Branch:  branch,
+		Branch:  target,
 		Message: message,
 		Files:   prefixFiles(binding.Subdir, files),
+		// 从绑定分支分叉：交付分支是新分支时，平台需要知道它是从哪长的。
+		ForkFrom: branch,
 	})
 	if err != nil {
 		return fmt.Errorf("提交到仓库失败：%w", err)
 	}
 	payload := map[string]any{
 		"id": in.ItemID, "unit": in.PBC, "commit": head.No, "repoCommit": sha,
-		"branch": branch, "provider": binding.Provider, "repo": binding.Repo,
+		"branch": target, "provider": binding.Provider, "repo": binding.Repo,
 		"by": "i3-pipeline", "at": stamp(),
+	}
+	if delivery {
+		// delivery 标记让读回时能区分「这次提交是给评审用的交付分支」，
+		// 而不是又一次普通的绑定分支提交。
+		payload["delivery"] = true
+		payload["base"] = branch
 	}
 	_, err = log.AppendOp(ctx, in.PBC, in.OpID+"/repo/commit", store.FactRepoCommitted, "i3-pipeline", payload)
 	return err
