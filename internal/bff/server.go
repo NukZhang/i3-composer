@@ -162,8 +162,8 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/projects/{id}/repo/baseline", s.wrap(s.repoBaseline))
 	m.HandleFunc("POST /api/projects/{id}/repo/baseline", s.wrap(s.refreshProjectRepoBaseline))
 	m.HandleFunc("POST /api/projects/{id}/issues/sync", s.wrap(s.syncProjectIssuesNotImplemented))
-	m.HandleFunc("GET /api/units/{id}/review", s.wrap(s.unitReviewNotImplemented))
-	m.HandleFunc("POST /api/units/{id}/review", s.wrap(s.unitReviewNotImplemented))
+	m.HandleFunc("GET /api/units/{id}/review", s.wrap(s.unitReview))
+	m.HandleFunc("POST /api/units/{id}/review", s.wrap(s.openUnitReview))
 	// v3.2：单元把 tag 打进「发布编排」池；发布是项目级动作，批次只能整批回滚。
 	m.HandleFunc("POST /api/units/{id}/tag", s.wrap(s.tagUnit))
 	m.HandleFunc("POST /api/units/{id}/material-preview", s.wrap(s.startMaterialPreview))

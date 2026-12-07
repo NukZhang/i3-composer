@@ -22,15 +22,6 @@ func (s *Server) syncProjectIssuesNotImplemented(w http.ResponseWriter, r *http.
 	return nil
 }
 
-func (s *Server) unitReviewNotImplemented(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	// 读评审与发起评审都按「项目负责人」判：评审是交付动作，不是浏览动作。
-	if err := Require(c.Role, ActPbc); err != nil {
-		return err
-	}
-	writeNotImplemented(w, "单元交付评审")
-	return nil
-}
-
 // writeNotImplemented 回 501，并给出可读的下一步。
 //
 // 用 501 而不是 404/500：404 会被当成「路径不存在」，500 会被当成「服务坏了」，
