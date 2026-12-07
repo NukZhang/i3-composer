@@ -198,9 +198,23 @@ func (s *Server) tagUnit(w http.ResponseWriter, r *http.Request, c reqCtx) error
 		return err
 	}
 	s.publish(id, "tag.created", map[string]any{"pbc": id, "tag": tag, "commit": head.No})
-	writeJSON(w, http.StatusCreated, map[string]any{
+	resp := map[string]any{
 		"unit": id, "tag": tag, "commit": head.No, "digest": head.Digest, "pooled": true,
-	})
+	}
+	// 自动提交评审：tag 落账后顺手推成 PR/MR。
+	//
+	// 失败不回滚 tag、也不让打 tag 失败——tag 是已经发生的事实，评审只是它的后续动作；
+	// 失败原因写进响应 reviewError，同时已落一条 project.review.failed（见 openReviewForUnit）。
+	// 只对 PBC 生效：Agent 单元没有代码评审。
+	if binding, err := s.projectRepoForUnit(r.Context(), id); err == nil && binding != nil && binding.AutoPR &&
+		domain.ParseKind(u.Kind) == domain.KindPBC {
+		if rv, err := s.openReviewForUnit(r, c, id, tag); err != nil {
+			resp["reviewError"] = err.Error()
+		} else {
+			resp["review"] = rv
+		}
+	}
+	writeJSON(w, http.StatusCreated, resp)
 	return nil
 }
 

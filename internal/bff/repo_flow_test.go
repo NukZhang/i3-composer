@@ -8,9 +8,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/zhangkun/i3-composer/internal/dapr"
+	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
@@ -307,4 +309,111 @@ func mustProjectWithRepo(t *testing.T, h *harness, cred string) string {
 		t.Fatalf("create project with repo: %+v", got)
 	}
 	return got.ID
+}
+
+// 打 tag 之后自动开评审：成功带回 review；平台失败只写 reviewError，
+// tag 仍然在 —— tag 是已发生的事实，评审失败不能把它撤掉。
+func TestTagUnitOpensReviewWhenAutoPR(t *testing.T) {
+	h := newHarness(t)
+	var failCreate atomic.Bool
+	var createCalls atomic.Int32
+	repo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.EscapedPath() == "/api/v4/projects/group%2Fproj/merge_requests" {
+			if failCreate.Load() {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = w.Write([]byte(`{"message":"No commits between main and i3/svc2/1.0.1"}`))
+				return
+			}
+			createCalls.Add(1)
+			_, _ = w.Write([]byte(`{"iid":17,"web_url":"https://gitlab.example.com/group/proj/-/merge_requests/17","state":"opened"}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer repo.Close()
+
+	old := scmHTTPClient
+	scmHTTPClient = repo.Client()
+	t.Cleanup(func() { scmHTTPClient = old })
+	t.Setenv("I3_SECRET_KEY", base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef")))
+
+	ctx := t.Context()
+	if err := h.st.Ensure(ctx, unitsLog); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"svc", "svc2"} {
+		if _, err := h.st.Append(ctx, unitsLog, store.FactUnitCreated, "PA", map[string]any{
+			"id": id, "name": "服务", "kind": "pbc", "proj": "p1",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := h.st.Append(ctx, projectsLog, store.FactProjectCreated, "PA", map[string]any{
+		"id": "p1", "name": "项目",
+		"repo": map[string]any{"provider": "gitlab", "repo": "group/proj", "branch": "main", "autoPr": true, "credentialId": "gc1"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(ctx, integrationsLog, store.FactGitCredentialAdded, "SA", map[string]any{
+		"id": "gc1", "provider": "gitlab", "mask": "****",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	credStore, err := h.bff.gitCredentialStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := credStore.Save(ctx, "gc1", "gitlab", repo.URL, "glpat"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 两条单元都用仓库里既有的「可打 tag」夹具：六类制品 accepted、提交带 digest、
+	// 测试全过、验收清单全验。区别只在仓库侧开评审成功还是失败。
+	seedTagCandidate(t, h, "svc")
+	seedTagCandidate(t, h, "svc2")
+	for _, id := range []string{"svc", "svc2"} {
+		if _, err := h.st.Append(ctx, id, store.FactCheckDefined, "x-qa", map[string]any{
+			"commit": "1.0.1",
+			"items": []domain.Check{
+				{ID: "AC-1", N: "健康检查可用", ST: domain.CheckPass, Commit: "1.0.1"},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	resp, body := h.do(t, http.MethodPost, "/api/units/svc/tag", nil, RoleSA)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("tag: %d %v", resp.StatusCode, body)
+	}
+	review, _ := body["review"].(map[string]any)
+	if review == nil || review["number"] != "17" {
+		t.Fatalf("auto review should be opened and returned: %v", body)
+	}
+	if createCalls.Load() != 1 {
+		t.Fatalf("review should be created once, got %d", createCalls.Load())
+	}
+
+	// 失败路径：仓库 422 时 tag 仍成功，失败原因带回，账本上多一条 review.failed。
+	failCreate.Store(true)
+	resp, body = h.do(t, http.MethodPost, "/api/units/svc2/tag", nil, RoleSA)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("tag must survive review failure: %d %v", resp.StatusCode, body)
+	}
+	if msg, _ := body["reviewError"].(string); msg == "" {
+		t.Fatalf("failed review should be reported, not hidden: %v", body)
+	}
+	facts, _ := h.st.Load(ctx, "svc2")
+	var tagged, failed bool
+	for _, f := range facts {
+		if f.Type == store.FactTagCreated {
+			tagged = true
+		}
+		if f.Type == store.FactReviewFailed {
+			failed = true
+		}
+	}
+	if !tagged || !failed {
+		t.Fatalf("tag and review failure must both stay on the ledger: tagged=%v failed=%v", tagged, failed)
+	}
 }
