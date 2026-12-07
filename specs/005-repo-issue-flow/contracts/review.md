@@ -1,0 +1,71 @@
+# 契约：交付评审（PR/MR）
+
+`GET /api/units/{id}/review` — 读回本项目该单元最近一次评审的结论（账本）+ 实时状态。
+`POST /api/units/{id}/review` — 手动发起一次评审（打 tag 后由 `AutoPR` 自动调用，这里是显式入口）。
+
+只适用于单 PBC 单元；Agent 单元的定义制品没有可评审的代码差异 → 400「Agent 单元没有代码评审」。
+
+## POST 请求
+
+```jsonc
+{ "tag": "v3.4.0" }
+```
+
+- `tag` 必须是 HEAD 上已存在的 tag；未打 tag → 400「先打 tag 再提评审」。
+- 权限：`ActTag`（SA）。评审是向仓库写入，与打 tag 同一档权限。
+
+## POST 响应 201
+
+```jsonc
+{
+  "unit": "fee", "tag": "v3.4.0", "commit": "1.0.3",
+  "review": { "number": "17", "url": "https://…/merge_requests/17",
+              "head": "i3/fee/1.0.3", "base": "main", "state": "open", "merged": false,
+              "provider": "gitlab", "repo": "group/proj" }
+}
+```
+
+失败（分支保护 / 已存在相同评审 / 无权限）：
+
+```jsonc
+// 502
+{ "error": "发起评审失败：HTTP 409 {\"message\":\"Another open merge request already exists for this source branch\"}" }
+```
+
+此时落 `project.review.failed`，tag 保留。
+
+## GET 响应 200
+
+```jsonc
+{
+  "unit": "fee",
+  "review": null,               // 还没有评审
+  "checkedAt": "2026-12-07 10:20",
+  "checkedError": null
+}
+// 或
+{
+  "unit": "fee",
+  "review": { "number": "17", "state": "merged", "merged": true,
+              "commit": "abc…", "readAt": "2026-12-07 09:00",
+              "checkedAt": "2026-12-07 10:20" },
+  "checkedError": null
+}
+```
+
+- 现场读平台失败时：`review` 保留账本里的最后结论（带 `readAt`），`checkedAt` 为尝试时间，`checkedError` 带平台原文。
+- `state` ∈ `open | merged | closed`。**`closed` 且 `merged=false` 显示「评审未通过」**，不得显示「已交付」。
+- 状态变化时落 `project.review.read`（OpID `review/read/<number>/<state>`），不变化时只回 `checkedAt`。
+
+## 自动路径
+
+`tagUnit` 成功落 `tag.created` 后：
+1. 读项目 `Repo`；没有绑定或 `AutoPR=false` → 直接返回，不写仓库。
+2. `AutoPR=true` → 调 `POST` 同款逻辑（OpID `review/open/<tag>`），结果写进 tag 响应 `review` 字段。
+3. 失败不撤销 tag：`writeJSON` 仍 201，带 `reviewError`，页面同时显示两者（SC 明确「已打 tag / 评审未开成」）。
+
+## 分支与差异
+
+- `AutoPR` 开启时，`autoCommitRepo` 已把提交推到 `i3/<unit>/<commitNo>`；评审 head 就是这个分支。
+- `AutoPR` 关闭时手动发起：若提交已在目标分支且无差异，平台会拒绝——此时返回平台原文，并提示「请先在绑定仓库里建交付分支」。
+- 重复发起同一 tag：先查该 tag 的 `project.review.opened`，已有则直接 GET 读回，不重复开（幂等）。
