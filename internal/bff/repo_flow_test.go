@@ -67,6 +67,9 @@ func (f *fakeGitLab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		body, _ := json.Marshal(f.treePages[page-1])
 		_, _ = w.Write(body)
+	case esc == "/api/v4/projects/group%2Fproj/issues":
+		body, _ := json.Marshal(f.issues)
+		_, _ = w.Write(body)
 	case strings.HasPrefix(esc, "/api/v4/projects/group%2Fproj/repository/files/"):
 		path := strings.TrimSuffix(strings.TrimPrefix(esc, "/api/v4/projects/group%2Fproj/repository/files/"), "/raw")
 		path = strings.ReplaceAll(path, "%2F", "/")
@@ -416,4 +419,134 @@ func TestTagUnitOpensReviewWhenAutoPR(t *testing.T) {
 	if !tagged || !failed {
 		t.Fatalf("tag and review failure must both stay on the ledger: tagged=%v failed=%v", tagged, failed)
 	}
+}
+
+// issue 同步的三条判读：二次同步不重复建、关闭后来源标 closed 且交付历史不动、
+// 与 i3 内手工建的工作项共存。断言落在账本事实与响应计数上，不看 DOM。
+func TestIssueSyncIdempotentClosedAndCoexistsWithManualItems(t *testing.T) {
+	h := newHarness(t)
+	svc := &fakeGitLab{
+		defaultBr: "main",
+		commits:   []string{"head1"},
+		issues: []map[string]any{
+			{"iid": 12, "title": "重复提交不重复入账", "state": "opened",
+				"updated_at": "2026-12-06T10:00:00Z", "labels": []string{"bug"},
+				"web_url": "https://gitlab.example.com/group/proj/-/issues/12"},
+			{"iid": 13, "title": "导出账单", "state": "opened",
+				"updated_at": "2026-12-06T11:00:00Z", "labels": []string{"feature"},
+				"web_url": "https://gitlab.example.com/group/proj/-/issues/13"},
+		},
+	}
+	srv := httptest.NewServer(svc)
+	defer srv.Close()
+	old := scmHTTPClient
+	scmHTTPClient = srv.Client()
+	t.Cleanup(func() { scmHTTPClient = old })
+
+	ctx := t.Context()
+	if err := h.st.Ensure(ctx, unitsLog); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(ctx, unitsLog, store.FactUnitCreated, "PA", map[string]any{
+		"id": "fee", "name": "收费", "kind": "pbc", "proj": "p1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cred := h.addCredential(t, "gitlab", srv.URL, "glpat-test")
+	if _, err := h.st.Append(ctx, projectsLog, store.FactProjectCreated, "PA", map[string]any{
+		"id": "p1", "name": "项目",
+		"repo": map[string]any{"provider": "gitlab", "repo": "group/proj", "credentialId": cred},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 一条 i3 内手工创建的工作项：同步之后两类要共存，各自标明来源。
+	if _, err := h.st.Append(ctx, "fee", store.FactItemCreated, "BA", map[string]any{
+		"id": "US-01", "t": "手工提的需求", "kind": "Story", "pbc": "fee", "type": "feature",
+		"env": "test", "run": "idea",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	sync := func() map[string]any {
+		t.Helper()
+		resp, body := h.do(t, http.MethodPost, "/api/projects/p1/issues/sync", map[string]any{"unit": "fee"}, RoleBA)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("sync: %d %v", resp.StatusCode, body)
+		}
+		return body
+	}
+	resp := sync()
+	if resp["created"] != float64(2) || resp["unchanged"] != float64(0) {
+		t.Fatalf("first sync should create two items: %v", resp)
+	}
+	// 类型：标了 bug 的是缺陷，其余默认功能，并如实标出来源规则。
+	items, _ := resp["items"].([]any)
+	byNumber := map[string]map[string]any{}
+	for _, raw := range items {
+		it := raw.(map[string]any)
+		byNumber[fmt.Sprint(it["number"])] = it
+	}
+	if byNumber["12"]["type"] != "defect" || byNumber["13"]["type"] != "feature" {
+		t.Fatalf("issue types: %v", byNumber)
+	}
+	if byNumber["13"]["typeFrom"] != "default" && byNumber["13"]["typeFrom"] != "label" {
+		t.Fatalf("typeFrom should say how it was decided: %v", byNumber["13"])
+	}
+
+	// 二次同步：内容未变，不新建也不写事实。
+	before, _ := h.st.Load(ctx, "fee")
+	resp = sync()
+	if resp["created"] != float64(0) || resp["unchanged"] != float64(2) {
+		t.Fatalf("second sync must be a no-op: %v", resp)
+	}
+	after, _ := h.st.Load(ctx, "fee")
+	if len(after) != len(before) {
+		t.Fatalf("unchanged sync should not append facts: %d → %d", len(before), len(after))
+	}
+
+	// 关闭一条 issue 并改一个工作项的交付状态，再同步：
+	// 来源标 closed，交付状态不被抹掉（FR-009）。
+	svc.mu.Lock()
+	svc.issues[0]["state"] = "closed"
+	svc.issues[0]["updated_at"] = "2026-12-07T09:00:00Z"
+	svc.mu.Unlock()
+	if _, err := h.st.Append(ctx, "fee", store.FactItemPublished, "x", map[string]any{"id": "US-02"}); err != nil {
+		t.Fatal(err)
+	}
+	resp = sync()
+	if resp["updated"] != float64(1) {
+		t.Fatalf("closing an issue should update its item: %v", resp)
+	}
+	v, err := store.Project("fee", mustRepoFacts(t, h.st, "fee"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var issueItem *store.Item
+	for _, it := range v.Items {
+		if it.Source != nil && it.Source.Number == "12" {
+			issueItem = it
+		}
+	}
+	if issueItem == nil {
+		t.Fatal("issue item missing")
+	}
+	if issueItem.Source.State != "closed" {
+		t.Fatalf("source should be marked closed: %+v", issueItem.Source)
+	}
+	if issueItem.Run != "published" {
+		t.Fatalf("delivery history must survive an issue closing: %+v", issueItem)
+	}
+	// 手工工作项还在，且没有来源。
+	if v.Items["US-01"] == nil || v.Items["US-01"].Source != nil {
+		t.Fatalf("manual item should coexist without a source: %+v", v.Items["US-01"])
+	}
+}
+
+func mustRepoFacts(t *testing.T, st *store.Store, pbc string) []store.Fact {
+	t.Helper()
+	facts, err := st.Load(t.Context(), pbc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return facts
 }

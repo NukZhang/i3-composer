@@ -161,7 +161,7 @@ func (s *Server) Handler() http.Handler {
 	// 005：仓库现状、issue 同步与交付评审。路由先定，handler 在后续任务里替换实现。
 	m.HandleFunc("GET /api/projects/{id}/repo/baseline", s.wrap(s.repoBaseline))
 	m.HandleFunc("POST /api/projects/{id}/repo/baseline", s.wrap(s.refreshProjectRepoBaseline))
-	m.HandleFunc("POST /api/projects/{id}/issues/sync", s.wrap(s.syncProjectIssuesNotImplemented))
+	m.HandleFunc("POST /api/projects/{id}/issues/sync", s.wrap(s.syncProjectIssues))
 	m.HandleFunc("GET /api/units/{id}/review", s.wrap(s.unitReview))
 	m.HandleFunc("POST /api/units/{id}/review", s.wrap(s.openUnitReview))
 	// v3.2：单元把 tag 打进「发布编排」池；发布是项目级动作，批次只能整批回滚。
