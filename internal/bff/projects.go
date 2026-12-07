@@ -207,7 +207,22 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, c reqCtx)
 		}
 	}
 	s.publish("projects", "project.created", map[string]any{"id": created.ID, "name": created.Name})
-	writeJSON(w, http.StatusCreated, map[string]string{"id": created.ID, "name": created.Name})
+	resp := map[string]any{"id": created.ID, "name": created.Name}
+	// 带仓库建项目时顺手读一遍现状：建项目那一刻人最想知道「这个仓库长什么样」。
+	// 读失败不回滚项目——项目已经建成是发生的事；把失败原因原样带回，让人重试读取。
+	if cmd.Repo != nil {
+		if base, err := s.readBaseline(r.Context(), created.ID, *cmd.Repo, c.Role.String()); err != nil {
+			resp["repoBaselineError"] = err.Error()
+		} else {
+			if _, err := s.Log.Append(r.Context(), projectsLog, store.FactRepoBaseline, c.Role.String(), base); err != nil {
+				resp["repoBaselineError"] = err.Error()
+			} else {
+				s.publish(projectsLog, store.FactRepoBaseline, map[string]any{"id": created.ID})
+				resp["repoBaseline"] = base
+			}
+		}
+	}
+	writeJSON(w, http.StatusCreated, resp)
 	return nil
 }
 

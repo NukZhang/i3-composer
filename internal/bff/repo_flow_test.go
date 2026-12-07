@@ -1,0 +1,310 @@
+package bff
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/zhangkun/i3-composer/internal/dapr"
+	"github.com/zhangkun/i3-composer/internal/store"
+)
+
+// 005 的现状读取：用本地假 GitLab 跑通「读仓库 → 落事实 → 读投影」。
+//
+// 为什么用假服务而不是打真平台：这里验的是「i3 怎么读、怎么判、怎么落账」，
+// 与平台可不可达无关；真平台的接线在 playtest 与快速上手文档里单列。
+
+// fakeGitLab 是最小可用的 GitLab 替身：元信息、树分页、文件原文、分支提交。
+type fakeGitLab struct {
+	mu          sync.Mutex
+	defaultBr   string
+	commits     []string // 分支上的提交（最后一个视为 head）；空表示空仓库
+	issues      []map[string]any
+	files       map[string]string
+	treePages   [][](map[string]string) // 每页的条目（path/type）
+	nextPages   []string                // 对应每页的 X-Next-Page；空串表示没有下一页
+	lastAuth    string
+	lastTreeRef string
+}
+
+func (f *fakeGitLab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastAuth = r.Header.Get("PRIVATE-TOKEN")
+	esc := r.URL.EscapedPath()
+	switch {
+	case esc == "/api/v4/projects/group%2Fproj":
+		_, _ = fmt.Fprintf(w, `{"default_branch":%q}`, f.defaultBr)
+	case esc == "/api/v4/projects/group%2Fproj/repository/commits":
+		if len(f.commits) == 0 {
+			// 实测：GitLab 的空仓库在这里回 404，而不是空数组。
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = fmt.Fprintf(w, `[{"id":%q}]`, f.commits[len(f.commits)-1])
+	case esc == "/api/v4/projects/group%2Fproj/repository/tree":
+		if len(f.commits) == 0 {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		page := 1
+		_, _ = fmt.Sscan(r.URL.Query().Get("page"), &page)
+		if page < 1 || page > len(f.treePages) {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		f.lastTreeRef = r.URL.Query().Get("ref")
+		// nextPages 按页序存：下标 0 是第 1 页指向的下一页。
+		if page-1 < len(f.nextPages) && f.nextPages[page-1] != "" {
+			w.Header().Set("X-Next-Page", f.nextPages[page-1])
+		}
+		body, _ := json.Marshal(f.treePages[page-1])
+		_, _ = w.Write(body)
+	case strings.HasPrefix(esc, "/api/v4/projects/group%2Fproj/repository/files/"):
+		path := strings.TrimSuffix(strings.TrimPrefix(esc, "/api/v4/projects/group%2Fproj/repository/files/"), "/raw")
+		path = strings.ReplaceAll(path, "%2F", "/")
+		content, ok := f.files[path]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(content))
+	default:
+		w.WriteHeader(http.StatusNotFound)
+	}
+}
+
+// addCredential 落一条已加密的 Git 凭据，返回它的 id。
+//
+// 走和真实入口一样的 gitcred.Store：测试要验的是「解密后能读到仓库」，
+// 用假 token 结构会绕过这条链路的真实行为。
+func (h *harness) addCredential(t *testing.T, provider, baseURL, token string) string {
+	t.Helper()
+	t.Setenv("I3_SECRET_KEY", base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef")))
+	ctx := t.Context()
+	if err := h.st.Ensure(ctx, integrationsLog); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := h.bff.gitCredentialStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := "cred-1"
+	if _, err := h.st.Append(ctx, integrationsLog, store.FactGitCredentialAdded, "SA", map[string]any{
+		"id": id, "provider": provider, "label": "测试仓库", "masked": "****",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cs.Save(ctx, id, provider, baseURL, token); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func TestRepoBaselineFromFakeGitLab(t *testing.T) {
+	h := newHarness(t)
+	svc := &fakeGitLab{
+		defaultBr: "develop",
+		commits:   []string{"c1", "c2head"},
+		files: map[string]string{
+			"go.mod":               "module demo\n\ngo 1.22\n\nrequire (\n\tgithub.com/go-chi/chi/v5 v5.1.0\n)\n",
+			"cmd/demo/main.go":     "package main\n",
+			"internal/a/a.go":      "package a\n",
+			"internal/a/a_test.go": "package a\n",
+		},
+		// 两页：第 1 页指向第 2 页，第 2 页是最后一页。
+		treePages: [][](map[string]string){
+			{{"path": "cmd", "type": "tree"}, {"path": "internal", "type": "tree"}, {"path": "go.mod", "type": "blob"}},
+			{{"path": "cmd/demo/main.go", "type": "blob"}, {"path": "internal/a/a.go", "type": "blob"}, {"path": "internal/a/a_test.go", "type": "blob"}},
+		},
+		nextPages: []string{"2"},
+	}
+	srv := httptest.NewServer(svc)
+	defer srv.Close()
+	// BFF 的 scm 客户端在测试里指向假服务，生产为 nil。
+	old := scmHTTPClient
+	scmHTTPClient = srv.Client()
+	t.Cleanup(func() { scmHTTPClient = old })
+
+	cred := h.addCredential(t, "gitlab", srv.URL, "glpat-test")
+	got := postTestProject(NewServer(h.st, dapr.New(h.ds.URL), NewSessions([]byte("test-key")), "dapr").Handler(),
+		RolePA, "repo-one", `{"name":"仓库项目","repo":{"provider":"gitlab","repo":"group/proj","credentialId":"`+cred+`"}}`)
+	if got.Code != http.StatusCreated {
+		t.Fatalf("create project: %+v", got)
+	}
+
+	// 决定了分支就要按仓库实际默认分支读，不假设 main。
+	if svc.lastTreeRef != "c2head" {
+		t.Fatalf("tree should be read at the head commit, got ref=%q", svc.lastTreeRef)
+	}
+
+	facts, err := h.st.Load(t.Context(), projectsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var baseline *store.RepoBaseline
+	for _, f := range facts {
+		if f.Type != store.FactRepoBaseline {
+			continue
+		}
+		var b store.RepoBaseline
+		if err := json.Unmarshal(f.Payload, &b); err != nil {
+			t.Fatal(err)
+		}
+		baseline = &b
+	}
+	if baseline == nil {
+		t.Fatal("project.repo.baseline not appended")
+	}
+	if baseline.State != "read" || baseline.Commit != "c2head" || baseline.Branch != "develop" {
+		t.Fatalf("baseline shape: %+v", baseline)
+	}
+	if baseline.Tree == nil || baseline.Tree.Files != 4 || baseline.Tree.Truncated {
+		t.Fatalf("tree: %+v", baseline.Tree)
+	}
+	if baseline.Stack == nil || baseline.Stack.Language != "Go" || len(baseline.Stack.Frameworks) != 1 {
+		t.Fatalf("stack: %+v", baseline.Stack)
+	}
+	// 没有执行侧（Pipe 为 nil）时不得编造 pass。
+	if baseline.Test == nil || baseline.Test.Result != "unknown" || baseline.Test.Reason == "" {
+		t.Fatalf("test conclusion must be unknown with a reason: %+v", baseline.Test)
+	}
+
+	// GET 带回投影，并现查 head：假仓库推进一个提交后应标「落后」。
+	resp, body := h.do(t, http.MethodGet, "/api/projects/"+got.ID+"/repo/baseline", nil, RolePA)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET baseline: %d %v", resp.StatusCode, body)
+	}
+	if behind, ok := body["behind"].(bool); !ok || behind {
+		t.Fatalf("fresh baseline should not be behind: %v", body["behind"])
+	}
+
+	svc.mu.Lock()
+	svc.commits = append(svc.commits, "c3new")
+	svc.mu.Unlock()
+	_, body = h.do(t, http.MethodGet, "/api/projects/"+got.ID+"/repo/baseline", nil, RolePA)
+	if behind, ok := body["behind"].(bool); !ok || !behind {
+		t.Fatalf("baseline should be behind after a new push: %v checked=%v", body["behind"], body["checkedError"])
+	}
+
+	// 重新读取落一条新结论，project 行上的 Baseline 跟着更新。
+	if resp, _ := h.do(t, http.MethodPost, "/api/projects/"+got.ID+"/repo/baseline", nil, RolePA); resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST baseline: %d", resp.StatusCode)
+	}
+	facts, _ = h.st.Load(t.Context(), projectsLog)
+	count := 0
+	for _, f := range facts {
+		if f.Type == store.FactRepoBaseline {
+			count++
+		}
+	}
+	// 历史结论不删：建项目一条 + 手动重读一条。
+	if count != 2 {
+		t.Fatalf("baseline facts should append, got %d", count)
+	}
+}
+
+func TestRepoBaselineEmptyRepository(t *testing.T) {
+	h := newHarness(t)
+	svc := &fakeGitLab{defaultBr: "main"} // commits 为空 = 空仓库
+	srv := httptest.NewServer(svc)
+	defer srv.Close()
+	old := scmHTTPClient
+	scmHTTPClient = srv.Client()
+	t.Cleanup(func() { scmHTTPClient = old })
+
+	cred := h.addCredential(t, "gitlab", srv.URL, "glpat-test")
+	proj := mustProjectWithRepo(t, h, cred)
+	resp, body := h.do(t, http.MethodPost, "/api/projects/"+proj+"/repo/baseline", nil, RolePA)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("empty repo baseline: %d %v", resp.StatusCode, body)
+	}
+	base, _ := body["baseline"].(map[string]any)
+	if base == nil || base["state"] != "empty" {
+		t.Fatalf("empty repo must record state=empty: %v", body)
+	}
+	// 空仓库不写任何提交。
+	if base["commit"] != nil && base["commit"] != "" {
+		t.Fatalf("empty repo must not invent a commit: %v", base["commit"])
+	}
+}
+
+func TestRepoBaselineTruncatedTreeIsNotClaimedComplete(t *testing.T) {
+	h := newHarness(t)
+	svc := &fakeGitLab{
+		defaultBr: "main",
+		commits:   []string{"head1"},
+		// 四页，每页 100 条文件：超过 TreeFileLimit=2000 之前就应停下并标 truncated。
+		treePages: func() [][](map[string]string) {
+			var pages [][](map[string]string)
+			for p := 0; p < 25; p++ {
+				page := make([]map[string]string, 0, 100)
+				for i := 0; i < 100; i++ {
+					page = append(page, map[string]string{
+						"path": fmt.Sprintf("f/%d-%d.go", p, i), "type": "blob",
+					})
+				}
+				pages = append(pages, page)
+			}
+			return pages
+		}(),
+		nextPages: func() []string {
+			var n []string
+			for i := 0; i < 25; i++ {
+				n = append(n, fmt.Sprint(i+2))
+			}
+			return n
+		}(),
+		// 提供一个测试文件，让「读到上限」也能看出是仓库规模问题而不是没识别出栈。
+		files: map[string]string{"go.mod": "module demo\n"},
+	}
+	srv := httptest.NewServer(svc)
+	defer srv.Close()
+	old := scmHTTPClient
+	scmHTTPClient = srv.Client()
+	t.Cleanup(func() { scmHTTPClient = old })
+
+	cred := h.addCredential(t, "gitlab", srv.URL, "glpat-test")
+	svc.mu.Lock()
+	svc.files["f/0-0.go"] = "package f\n"
+	svc.mu.Unlock()
+	proj := mustProjectWithRepo(t, h, cred)
+	resp, body := h.do(t, http.MethodPost, "/api/projects/"+proj+"/repo/baseline", nil, RolePA)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("truncated baseline: %d %v", resp.StatusCode, body)
+	}
+	base, _ := body["baseline"].(map[string]any)
+	tree, _ := base["tree"].(map[string]any)
+	if tree == nil {
+		t.Fatalf("tree missing: %v", base)
+	}
+	if trunc, _ := tree["truncated"].(bool); !trunc {
+		t.Fatalf("tree hitting the limit must be marked truncated: %v", tree)
+	}
+	if files, _ := tree["files"].(float64); int(files) != 2000 {
+		t.Fatalf("files should stop at the limit, got %v", tree["files"])
+	}
+}
+
+// mustProjectWithRepo 建一个已绑定假仓库的项目，返回 id。
+//
+// 用带仓库的创建入口而不是「先建后绑」：两条入口都读一次现状，
+// 这里验的是读取本身，选哪条入口不影响结论。
+func mustProjectWithRepo(t *testing.T, h *harness, cred string) string {
+	t.Helper()
+	body, _ := json.Marshal(map[string]any{
+		"name": "仓库项目",
+		"repo": map[string]any{"provider": "gitlab", "repo": "group/proj", "credentialId": cred},
+	})
+	handler := NewServer(h.st, dapr.New(h.ds.URL), NewSessions([]byte("test-key")), "dapr").Handler()
+	got := postTestProject(handler, RolePA, "proj-"+t.Name(), string(body))
+	if got.Code != http.StatusCreated {
+		t.Fatalf("create project with repo: %+v", got)
+	}
+	return got.ID
+}

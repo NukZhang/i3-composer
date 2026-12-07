@@ -34,11 +34,13 @@ func repoBindingKey(b *store.RepoBinding) string {
 	return strings.Join([]string{b.Provider, b.Repo, b.Branch, b.Subdir, b.CredentialID}, "\x00")
 }
 
+// normalizeBranch 只做去空白：空着就是「还没定」。
+//
+// 为什么不默认 main：仓库的默认分支可能是 master / develop，i3 替它写 main
+// 会让现状读取读错分支，也让首次提交落到一个不存在的分支上。空值时由读取方
+// 问仓库要默认分支（见 repo_baseline.go 的 readBaseline 与 wf 的提交步骤）。
 func normalizeBranch(branch string) string {
-	if b := strings.TrimSpace(branch); b != "" {
-		return b
-	}
-	return "main"
+	return strings.TrimSpace(branch)
 }
 
 // normalizeRepoBinding 校验输入，并确认引用的凭据存在、未吊销且提供方一致。
@@ -148,7 +150,20 @@ func (s *Server) bindProjectRepo(w http.ResponseWriter, r *http.Request, c reqCt
 		return err
 	}
 	s.publish("projects", store.FactProjectRepoBound, map[string]any{"id": id})
-	writeJSON(w, http.StatusOK, map[string]any{"id": id, "repo": binding})
+	resp := map[string]any{"id": id, "repo": binding}
+	// 绑定即读一遍现状：先建项目后绑仓库也要有「现在是什么样」，
+	// 否则用户得自己知道去点「重新读取」。读失败不影响绑定结论，只带回原因。
+	if base, err := s.readBaseline(r.Context(), id, binding, c.Role.String()); err != nil {
+		resp["repoBaselineError"] = err.Error()
+	} else {
+		if _, err := s.Log.Append(r.Context(), projectsLog, store.FactRepoBaseline, c.Role.String(), base); err != nil {
+			resp["repoBaselineError"] = err.Error()
+		} else {
+			s.publish(projectsLog, store.FactRepoBaseline, map[string]any{"id": id})
+			resp["repoBaseline"] = base
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
 	return nil
 }
 
@@ -233,9 +248,27 @@ func (s *Server) commitProjectRepo(w http.ResponseWriter, r *http.Request, c req
 	for path, content := range in.Files {
 		files[joinSubdir(binding.Subdir, path)] = content
 	}
+	branch := normalizeBranch(in.Branch)
+	if branch == "" {
+		branch = binding.Branch
+	}
+	ref := scm.Ref{Provider: binding.Provider, BaseURL: baseURL, Repo: binding.Repo, Token: token}
+	if branch == "" {
+		// 绑定与请求都没有分支：问仓库要默认分支，而不是替它写 main。
+		b, err := scm.DefaultBranch(r.Context(), scmHTTPClient, ref)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return nil
+		}
+		branch = b
+		if branch == "" {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "仓库还没有默认分支（空仓库），无法提交"})
+			return nil
+		}
+	}
 	sha, err := scm.Commit(r.Context(), scmHTTPClient, scm.CommitRequest{
-		Ref:     scm.Ref{Provider: binding.Provider, BaseURL: baseURL, Repo: binding.Repo, Token: token},
-		Branch:  normalizeBranch(in.Branch),
+		Ref:     ref,
+		Branch:  branch,
 		Message: in.Message,
 		Files:   files,
 	})
@@ -243,7 +276,7 @@ func (s *Server) commitProjectRepo(w http.ResponseWriter, r *http.Request, c req
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return nil
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"commit": sha, "branch": normalizeBranch(in.Branch)})
+	writeJSON(w, http.StatusOK, map[string]any{"commit": sha, "branch": branch})
 	return nil
 }
 

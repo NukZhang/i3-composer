@@ -72,9 +72,23 @@ func (a *Activities) autoCommitRepo(ctx context.Context, in StepInput, v *store.
 	if strings.TrimSpace(message) == "" {
 		message = fmt.Sprintf("交付 %s %s", in.PBC, head.No)
 	}
+	// 绑定没写分支时问仓库要默认分支：Activity 里做网络与时钟以外的判断是许可的，
+	// 但默认分支属于仓库的事实，必须现查，不能替它假设 main。
+	branch := strings.TrimSpace(binding.Branch)
+	ref := scm.Ref{Provider: binding.Provider, BaseURL: sec.BaseURL, Repo: binding.Repo, Token: sec.Token}
+	if branch == "" {
+		b, err := scm.DefaultBranch(ctx, a.D.RepoClient, ref)
+		if err != nil {
+			return fmt.Errorf("读取仓库默认分支失败：%w", err)
+		}
+		branch = b
+		if branch == "" {
+			return fmt.Errorf("仓库还没有默认分支（空仓库），无法提交")
+		}
+	}
 	sha, err := scm.Commit(ctx, a.D.RepoClient, scm.CommitRequest{
-		Ref:     scm.Ref{Provider: binding.Provider, BaseURL: sec.BaseURL, Repo: binding.Repo, Token: sec.Token},
-		Branch:  binding.Branch,
+		Ref:     ref,
+		Branch:  branch,
 		Message: message,
 		Files:   prefixFiles(binding.Subdir, files),
 	})
@@ -83,7 +97,7 @@ func (a *Activities) autoCommitRepo(ctx context.Context, in StepInput, v *store.
 	}
 	payload := map[string]any{
 		"id": in.ItemID, "unit": in.PBC, "commit": head.No, "repoCommit": sha,
-		"branch": binding.Branch, "provider": binding.Provider, "repo": binding.Repo,
+		"branch": branch, "provider": binding.Provider, "repo": binding.Repo,
 		"by": "i3-pipeline", "at": stamp(),
 	}
 	_, err = log.AppendOp(ctx, in.PBC, in.OpID+"/repo/commit", store.FactRepoCommitted, "i3-pipeline", payload)
