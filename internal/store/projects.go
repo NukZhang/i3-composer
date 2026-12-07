@@ -62,12 +62,31 @@ type ProjectRow struct {
 	Shared bool           `json:"shared,omitempty"` // 加入别人的项目：原处不动，只出现在你的侧栏
 	BRD    *ProjectBRDRef `json:"brd,omitempty"`
 	Repo   *RepoBinding   `json:"repo,omitempty"`
+	// Baseline 是这个项目最近一条「仓库现状结论」（005）。
+	//
+	// 挂在项目行上是为了让 /api/projects 一次带回，侧栏与项目页不用再各发一次请求；
+	// 但它仍是只读汇总——写入只有 project.repo.baseline 一条事实，页面不做本地推断。
+	Baseline *RepoBaseline `json:"baseline,omitempty"`
+	// Reviews 是该项目的交付评审汇总（005）：按单元分组，供项目页一次带回。
+	//
+	// 评审事实落在单元账本上，这里只是把重放结果并进项目视图；真正的权威在单元账本里。
+	Reviews []UnitReviewRefs `json:"reviews,omitempty"`
 	// 归档：默认列表与侧栏不显示，可恢复；历史事实与制品一条不动（#231）。
 	Archived   bool   `json:"archived,omitempty"`
 	ArchivedAt string `json:"archivedAt,omitempty"`
 	ArchivedBy string `json:"archivedBy,omitempty"`
 	// Seed 标记演示种子写入的项目，一键清理演示数据据此识别。
 	Seed bool `json:"seed,omitempty"`
+}
+
+// UnitReviewRefs 是一个单元的评审结论汇总（005）。
+//
+// 为什么按单元分组：一个单元可能交付多次、评审过多次，项目页要能按单元只看当前那条；
+// 摊平成一个大列表后，页面还得自己分组，两处实现迟早不一致。
+type UnitReviewRefs struct {
+	Unit    string      `json:"unit"`
+	Current *ReviewRef  `json:"current,omitempty"`
+	All     []ReviewRef `json:"all,omitempty"`
 }
 
 // CatalogProject 是「加入已有」里可选的别人的项目。
@@ -244,7 +263,34 @@ func ProjectProjects(facts []Fact) (*ProjectsView, error) {
 			}
 		}
 	}
+	// 现状结论也重放在同一本账上：/api/projects 要一次带回，页面就不必再发一轮请求。
+	// 注意它只读 projects 账本；评审事实在单元账本上，由调用方按单元读完后并入。
+	if baselines, err := RepoBaselines(facts); err != nil {
+		return nil, err
+	} else {
+		for i := range v.Projects {
+			if b := baselines[v.Projects[i].ID]; b != nil {
+				v.Projects[i].Baseline = b
+			}
+		}
+	}
 	return v, nil
+}
+
+// AttachReviews 把按单元重放出的评审结论挂到对应项目行上。
+//
+// 为什么不放在 ProjectProjects 里：评审事实在单元账本上，projects 账本里没有它们，
+// 硬塞进同一个重放函数就要跨账本读——那会让投影依赖「从哪本账取数」，
+// 不再是「同一本账 → 同一份结论」的纯函数。
+func (v *ProjectsView) AttachReviews(byProject map[string][]UnitReviewRefs) {
+	if len(byProject) == 0 {
+		return
+	}
+	for i := range v.Projects {
+		if rows := byProject[v.Projects[i].ID]; len(rows) > 0 {
+			v.Projects[i].Reviews = rows
+		}
+	}
 }
 
 // DefaultProject 是种子项目的 id：老账本里没有 proj 字段的单元/BRD 都归它。
