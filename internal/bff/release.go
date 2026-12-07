@@ -30,6 +30,16 @@ const releasesLog = "releases"
 // 是同一份编排的四个规格档；生产只允许通过批次变更。
 var ReleaseEnvs = []string{"SIT", "UAT", "预发", "生产"}
 
+// factsLog 选「这本账读给谁看」：单元登记、发布编排写在共享账本上，
+// 其余账本（单元的制品、事实）写在实例账本上。放在这里，是因为 sharedLog 也在这里，
+// 两个口挨着写，读哪本账这件事只有一处口径。
+func (s *Server) factsLog(pbc string) *store.Store {
+	if pbc == unitsLog || pbc == releasesLog {
+		return s.sharedLog()
+	}
+	return s.Log
+}
+
 // sharedLog 是服务主账本（空前缀）。发布批次是项目级资产、落在主账本上；
 // 隔离实例（LEDGER_PREFIX 非空）里 s.Log 是隔离账本，读批次也必须读主账本，
 // 否则「刚发的批次查不到」——接口回 201，回滚却 404（#41 自测遇过）。

@@ -854,7 +854,9 @@ func (s *Server) facts(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 		return ErrForbidden
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	facts, err := s.Log.Load(r.Context(), c.PBC)
+	// 单元登记与发布批次落在共享账本上（隔离实例里 s.Log 是本实例账本）。
+	// 读 s.Log 只会得到空表，页面看到「账本没有这条事实」，而事实明明写成功了。
+	facts, err := s.factsLog(c.PBC).Load(r.Context(), c.PBC)
 	if err != nil {
 		return err
 	}

@@ -1,0 +1,80 @@
+PASS 1 单元只有四个阶段（方案/原型/构建/验证） :: ["方案","原型","构建","验证"]
+PASS 1 项目行有「发布编排」图标
+PASS 2 编排链列出项目下全部单元 :: ["fee:pbc","qa:agent","dun:pbc","dunx:agent"]
+PASS 2 就绪 / 阻塞与账本一致（种子 2 就绪 2 阻塞） :: {"ready":2,"blocked":2}
+PASS 2 页面渲染 4 张单元卡 :: 4
+PASS 2 筛选「只 Agent」后选中 2 个单元 :: 2
+PASS 3 SA 发布混合批次返回 201 :: "REL-20261207-01"
+PASS 3 批次锁住两个 tag :: ["交付质检 Agent v1.0.0","催缴策略 v2.0.0"]
+PASS 3 PBC 真部署（有 URL），Agent 产物没有进程（无 URL） :: {"pbc":"http://127.0.0.1:51593"}
+PASS 3 部署地址 /healthz 真的 200 :: 200
+PASS 3 同源核对入口返回批次锁定的单元与版本 :: {"path":"/api/projects/p1/releases/REL-20261207-01/units/dun/health","code":200,"proof":{"batch":"REL-20261207-01","commit":"1.0.1","digest":"sha256:d5007798ee671386bb3cfe07df26e2c20338f081fe0ad015b01323ca82bbb2ad","environment":"SIT","ok":true,"project":"p1","tag":"v2.0.0","unit":"dun"}}
+PASS 3 页面历史批次里出现该批次 :: "REL-20261207-01"
+FAIL 3 发布页提供宿主机可访问的同源核对入口 :: 0
+PASS 4 整批回滚返回 200 :: {"id":"REL-20261207-01","status":"rolledback"}
+PASS 4 回滚后同源核对入口失效 :: {"error":"不存在：该批次的 PBC 进程未运行或已替换"}
+PASS 4 回滚后部署进程真的停了 :: {"http":{"code":0,"err":"fetch failed"},"msAfterRollback":612}
+PASS 4 回滚后单元账本里没有仍算数的部署（旧 success 被撤销） :: ["rolledback http://127.0.0.1:51593 @REL-20261207-01"]
+PASS 4 部署事实能被批次认领（带 batch 号） :: ["REL-20261207-01"]
+PASS 4 编排接口给出批次进程是否在线（回滚后不在线） :: {"live":false,"status":"rolledback"}
+PASS 4 批次回滚后单元行不再是 deployed :: ["dun:rolledback"]
+PASS 4 重复回滚被拒（批次已经回滚过） :: {"error":"请求不合法：批次 REL-20261207-01 已经回滚过"}
+PASS 4.2 灰度放量未开放：mode=gray 被拒绝且点名 :: {"error":"请求不合法：灰度放量还没接，请用全量（mode=full）；按比例分批起进程还没实现"}
+PASS 5 未打 tag 的单元被拦，且点名 :: {"error":"请求不合法：收费缴费 还没打 tag，不能进批次"}
+PASS 5.1 同单元再发一次，新批次 live=true :: {"code":201,"okURL":"http://127.0.0.1:51626","live":true}
+PASS 5.1 两条部署事实分别归两个批次（后一条 success 并带新批次号） :: {"facts":["rolledback@REL-20261207-01","success@REL-20261207-02"],"batch":"REL-20261207-02"}
+PASS 6 验收未全过的单元打不了 tag（点名还差几条） :: {"error":"请求不合法：还差 5 条验收未通过（1/6），不能打 tag"}
+PASS 6 话术 Agent 打不了 tag（评测/验收未过） :: {"error":"请求不合法：还差 1 条验收未通过（4/5），不能打 tag"}
+PASS 7 PA 建单元（只剩 pbc / agent 两种） :: {"id":"v32xreg1","kind":"pbc","profile":"","proj":"p1","registrySeq":8}
+PASS 7 hybrid 被拒（一个单元只有一个 tag） :: {"error":"请求不合法：不再支持 hybrid（PBC + Agent）单元：一个单元只有一个 tag，要一起上就拆成两个单元、在发布编排里放进同一批次"}
+PASS 7 BA 保存人工验收标准 :: {"artifact":"at","version":"1.0.1"}
+PASS 7 BA 建工作项 :: "US-04"
+PASS 7 DA 发起交付 :: "v32xreg1_US-04"
+PASS 7 五步跑完，停在「打 tag」 :: {"run":"waiting","step":5}
+PASS 7 账本有 test.run / build.succeeded，且没有 deploy.succeeded :: ["item.created","item.admitted","item.run.started","item.step.done","item.step.done","item.step.done","test.run","item.step.done","build.succeeded","item.step.done","item.waiting","item.verified"]
+PASS 7 测试是真跑出来的 :: {"by":"x-qa","commit":"1.0.1","failures":null,"id":"US-04","pass":1,"sandbox":"6453786e78a017ba9ac201aabc96f9ddb7eb32d4a89da7a9f1a0fffc7352eb5e","scope":"scaffold","total":1}
+PASS 7 digest 是 sha256 内容摘要 :: "sha256:4b4599c3aa80a7a4b642f5dfcacbbb70101aa87b01f40d669cc78b43cf63268c"
+PASS 7 人工验收待判定时页面禁用打 tag
+PASS 7 人工验收待判定时 SA 不能打 tag :: {"error":"请求不合法：还差 1 条验收未通过（0/1），不能打 tag"}
+PASS 7 交付后账本里有验收清单，且每条都绑定 HEAD 这个提交 :: {"total":1,"head":"1.0.1","commits":["1.0.1"]}
+PASS 7 通用 PBC 仅有脚手架时显示待验原因和验收项，隐藏业务入口和缴费单演示
+PASS 7 离开验收页后不会保留未提交的缺陷表单
+PASS 7 通用 PBC 缺陷表单的复现步骤由 BA 填写
+PASS 7 通用 PBC 缺陷事实只记录 BA 填写的真实复现步骤
+PASS 7 BA 核实当前提交的测试与摘要并判定通过 :: {"defect":null,"id":"AT-01","pbc":"v32xreg1","st":"pass"}
+PASS 7 保存代码草稿后门禁点名版本，旧测试和摘要仍归属原提交 :: {"commit":"1.0.1","draft":"1.0.7","acceptedGate":{"key":"accepted","label":"制品全部 accepted","ok":false,"detail":"待提交草稿：code 1.0.7"},"digestGate":{"key":"digest","label":"镜像与树一致","ok":false,"detail":"草稿待提交并重新测试、构建。已有证据对应提交 1.0.1"}}
+PASS 7 质量报告展示草稿门禁和原提交的测试依据
+PASS 7 SA 验证页禁用草稿状态下的打 tag
+PASS 7 SA 打 tag 被草稿门禁拒绝，未生成门禁或 tag 事实 :: {"savedFact":{"actor":"DA","at":"2026-12-07T13:12:41Z","payload":{"at":"12-07 13:12","base":"1.0.6","by":"DA","changed":["main.go","manual_draft_test.go"],"note":"人工编辑","source":"手动编辑","st":"draft","t":"code","v":"1.0.7"},"seq":39,"type":"artifact.drafted"},"code":400,"error":"请求不合法：闸门未过：制品全部 accepted：待提交草稿：code 1.0.7"}
+PASS 7 重新交付使用人工代码，机器测试与构建证据归属新提交 :: {"rebuildID":"US-06","commit":"1.0.2","code":"1.0.11","test":{"by":"x-qa","commit":"1.0.2","failures":null,"id":"US-06","pass":2,"sandbox":"d156dc28c85918b42b8303b1a93ef2923dc164f2b42aa3eabf88978cba4d9d73","scope":"scaffold","total":2},"build":{"binary":true,"commit":"1.0.2","digest":"sha256:60e8121387620afd7c3e2fbe01a41be82790978e343508b89359996a2ae46ec0","id":"US-06","treeSha":"sha256:bdcd57cd7aff"}}
+PASS 7 新提交还要重新完成人工验收 :: {"error":"请求不合法：还差 1 条验收未通过（0/1），不能打 tag"}
+PASS 7 SA 打 tag 进池 :: {"commit":"1.0.2","digest":"sha256:60e8121387620afd7c3e2fbe01a41be82790978e343508b89359996a2ae46ec0","pooled":true,"tag":"v1.0.0","unit":"v32xreg1"}
+PASS 7 重复打 tag 被拒 :: {"error":"请求不合法：HEAD 1.0.2 已经打过 tag v1.0.0"}
+PASS 7 单元 HEAD 上有 tag :: {"head":"1.0.2","headTag":"v1.0.0"}
+PASS 7 打 tag 后编排里就绪 :: {"ready":true}
+PASS 8 Backlog 有版本下拉
+PASS 8 story / task 分层渲染 :: {"stories":3,"tasks":7}
+PASS 8 工作项在工作项表里、文档默认收起且在后面 :: {"sel":true,"stories":3,"tasks":7,"docCollapsed":true,"order":true}
+PASS 9 平台员工 5 名 / 交付产物 2 个 :: {"workers":5,"products":2}
+PASS 9 页面上没有「质检工程师 / 催缴专员」这类错位命名 :: "Agent 工厂员工是平台自带的执行者；被交付、被评测、被版本化的是他们生产出来的 Agent。两者不混在一个花名册里。平台员工5 名交付的 Agent2 个在"
+PASS 10 项目页只有 PBC / Agent 两组，没有「PBC + Agent」 :: "项目 · 悦府物业 / 收费与工单数字化项目是承接容器：一个项目一份 BRD，BRD 拆成多个交付单元，每个单元各自交付。归属工作空间「悦府物业」。 打开 BRD项目概览5 个单元 · 制品就绪 25/25下一步 打 tag 固化收费缴费 "
+PASS 11 已打 tag 的单元可回放（200） :: "v1.0.0"
+PASS 11 回放停在打 tag 的那次提交 :: {"commit":"1.0.2","tagCommit":"1.0.2"}
+PASS 11 回放带出打 tag 当时的六条闸，旧流程的结构约定为「判不了」 :: [{"key":"closure","label":"引用闭合","ok":true,"detail":"无悬空引用"},{"key":"accepted","label":"制品全部 accepted","ok":true,"detail":"无草稿"},{"key":"digest","label":"镜像与树一致","ok":true,"detail":"sha256:60e8121387620afd7c3e2fbe01a41be82790978e343508b89359996a2ae46ec0"},{"key":"visual","label":"原型还原","ok":true,"detail":"视觉比对未接入：这条判不了，别当成证据","unknown":true},{"key":"spec","label":"符合规格","ok":true,"detail":"判不了：AT 1.0.7 正文里没有 AC 声明","unknown":true},{"key":"structure","label":"结构约定","ok":true,"detail":"此提交没有新版 Go 结构检查证据，判不了","unknown":true}]
+PASS 11 二次保存草稿后，当前闸阻断且原 tag 仍保留当时证据 :: {"current":{"key":"accepted","label":"制品全部 accepted","ok":false,"detail":"待提交草稿：code 1.0.12"},"historic":{"key":"accepted","label":"制品全部 accepted","ok":true,"detail":"无草稿"},"commit":"1.0.2","tag":"v1.0.0"}
+PASS 11 回放保留打 tag 时通过的人工验收 :: [{"id":"AT-01","n":"构建质量","g":"当前提交完成构建","w":"查看质量报告","t":"机器测试全部通过且构建含 SHA-256 摘要","st":"pass","commit":"1.0.2"}]
+PASS 11 回放窗口右端是 tag.created 的 seq :: {"seq":71}
+PASS 11 账本里 gate.evaluated 紧挨着 tag.created :: ["artifact.drafted","tag.created","gate.evaluated","check.decided"]
+PASS 11 不存在的 tag 回放被 400 拒绝并列出可选 :: {"error":"请求不合法：单元 验收单元reg1 没有 tag v9.9.9（可选：v1.0.0）"}
+PASS 11 不存在的单元回放 404 :: {"error":"不存在：单元 nothing-here 不存在"}
+PASS 11 老基线回放 200 且如实说明「当时没记录闸门」 :: {"gates":null,"note":"这个 tag 打的时候没有记录闸门（gate.evaluated 从本轮起才落账）；要看今天的闸请读 /api/state，那算的是现在，不是当时"}
+PASS 11 验证页显示回放 tag 和结构约定的「判不了」 :: {"text":"回放 v1.0.0取自 seq 71 · 2026-12-07T13:12:55Z · 证据 71 条看依据 这一刻 HEAD 是 1.0.2，脚手架检查 2/2； 验收 1/1 通过。 引用闭合 · 通过制品全部 accepted · 通过镜像与树一致 · 通过原型还原 · 判不了符合规格 · 判不了结构约定 · 判不了","chips":["引用闭合 · 通过","制品全部 accepted · 通过","镜像与树一致 · 通过","原型还原 · 判不了","符合规格 · 判不了","结构约定 · 判不了"]}
+PASS 12 PA 登记后侧栏显示该单元 :: 201
+PASS 12 DA 作废返回 403 且注册表无新事实 :: 403
+PASS 12 作废后侧栏消失、详情 404、只追加 PA 的 unit.removed :: {"removed":200,"missing":404,"fact":{"actor":"PA","at":"2026-12-07T13:13:04Z","payload":{"createdSeq":9,"id":"retiredreg1"},"seq":10,"type":"unit.removed"}}
+PASS 12 同 ID 复登后侧栏和详情更新，原登记事实仍在 :: {"registered":201,"read":200,"id":"retiredreg1","audit":[{"actor":"PA","at":"2026-12-07T13:13:05Z","payload":{"agentId":"","kind":"pbc","name":"同 ID 复登验收单元","profile":"","registrySeq":11},"seq":2,"type":"unit.created"},{"actor":"PA","at":"2026-12-07T13:13:03Z","payload":{"agentId":"","kind":"pbc","name":"作废复登验收单元","profile":"","registrySeq":9},"seq":1,"type":"unit.created"}]}
+PASS 12 旧登记的作废请求返回 409，复登不受影响 :: 409
+PASS 页面无 JS 异常 :: []
+PASS 无意外 HTTP 错误（脚本自造的 400 除外） :: []
+SUMMARY 77/78 passed
+SHOTS /Users/nukzhang/projects/i3-composer/docs/selftest-v32/shots
