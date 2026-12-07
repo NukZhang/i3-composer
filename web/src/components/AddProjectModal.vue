@@ -19,6 +19,9 @@ const repoProvider = ref('');
 const repoRepo = ref('');
 const repoBranch = ref('main');
 const repoCred = ref('');
+// 「交付后自动提交评审」（005）：打开后每次打 tag 都把交付提交推到 i3/<unit>/<commit> 交付分支并开 PR/MR。
+// 不开时提交直接落在绑定分支上——那条路径没有可评审的差异，评审区会如实说明。
+const repoAutoPr = ref(false);
 const creds = ref([]);
 const providerCreds = computed(() => creds.value.filter((c) => !c.revoked && c.provider === repoProvider.value));
 
@@ -37,6 +40,7 @@ watch(
       repoRepo.value = '';
       repoBranch.value = 'main';
       repoCred.value = '';
+      repoAutoPr.value = false;
       creds.value = [];
       // 打开弹窗时按需读取可用凭据（仅 PA 有权限，失败就留空）。
       if ((S.acts || []).includes('pbc')) {
@@ -127,6 +131,7 @@ async function submitNew() {
           repo: repoRepo.value.trim(),
           branch: repoBranch.value.trim() || 'main',
           credentialId: repoCred.value,
+          autoPr: repoAutoPr.value,
         };
       }
       const signature = JSON.stringify(draft);
@@ -271,6 +276,11 @@ async function joinW(id) {
                 </select>
               </div>
             </div>
+            <!-- 勾选即在工作流里把提交落到交付分支（i3/<unit>/<commit>），打 tag 后自动开评审。 -->
+            <label class="row" style="gap: 6px; align-items: center; font-size: var(--fz-sm); margin-top: 6px">
+              <input id="repo-auto-pr" v-model="repoAutoPr" type="checkbox" :disabled="busy" data-testid="repo-auto-pr" />
+              交付后自动提交评审（提交落到 i3/&lt;unit&gt;/&lt;commit&gt; 交付分支）
+            </label>
             <div class="msub" v-if="!providerCreds.length" style="color: var(--warn); margin-top: 4px">
               还没有 {{ repoProvider }} 凭据。先到「平台模块 · 配置」里加一把，再回来绑定。
               <button class="btn small" style="margin-left: 6px" @click="goConfig">去配置</button>
