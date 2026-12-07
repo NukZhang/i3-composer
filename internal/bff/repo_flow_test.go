@@ -550,3 +550,79 @@ func mustRepoFacts(t *testing.T, st *store.Store, pbc string) []store.Fact {
 	}
 	return facts
 }
+
+// 隔离实例（LEDGER_PREFIX 非空）里单元登记在共享账本（units 日志不带前缀）上。
+// 打 tag 后的自动评审要按「单元 → 项目」反查仓库绑定，读本实例账本只会读到空单元表，
+// 于是评审整段被静默跳过、响应里连 reviewError 都没有——页面显示「已打 tag」，
+// 仓库里却没有 PR/MR。这条用例钉住该口径：s.Log 带前缀时也必须找到绑定。
+func TestTagUnitOpensReviewInIsolatedLedger(t *testing.T) {
+	h := newHarness(t)
+	// 换成隔离账本：本实例账本带前缀，单元登记仍在共享账本上。
+	h.st = store.New(dapr.New(h.ds.URL), "fake", "iso/")
+	h.st.Notify = h.bff.NotifyChange
+	h.bff.Log = h.st
+	var createCalls atomic.Int32
+	repo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.EscapedPath() == "/api/v4/projects/group%2Fproj/merge_requests" {
+			createCalls.Add(1)
+			_, _ = w.Write([]byte(`{"iid":8,"web_url":"https://gitlab.example.com/group/proj/-/merge_requests/8","state":"opened"}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer repo.Close()
+	oldClient := scmHTTPClient
+	scmHTTPClient = repo.Client()
+	t.Cleanup(func() { scmHTTPClient = oldClient })
+	t.Setenv("I3_SECRET_KEY", base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef")))
+
+	ctx := t.Context()
+	// units 登记走共享账本（不带前缀）——与 createUnit 的写入路径一致。
+	if err := h.st.Ensure(ctx, unitsLog); err != nil {
+		t.Fatal(err)
+	}
+	shared := store.New(dapr.New(h.ds.URL), "fake")
+	if _, err := shared.Append(ctx, unitsLog, store.FactUnitCreated, "PA", map[string]any{
+		"id": "iso", "name": "隔离单元", "kind": "pbc", "proj": "p1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(ctx, projectsLog, store.FactProjectCreated, "PA", map[string]any{
+		"id": "p1", "name": "项目",
+		"repo": map[string]any{"provider": "gitlab", "repo": "group/proj", "branch": "main", "autoPr": true, "credentialId": "gc1"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(ctx, integrationsLog, store.FactGitCredentialAdded, "SA", map[string]any{
+		"id": "gc1", "provider": "gitlab", "mask": "****",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	credStore, err := h.bff.gitCredentialStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := credStore.Save(ctx, "gc1", "gitlab", repo.URL, "glpat"); err != nil {
+		t.Fatal(err)
+	}
+	seedTagCandidate(t, h, "iso")
+	if _, err := h.st.Append(ctx, "iso", store.FactCheckDefined, "x-qa", map[string]any{
+		"commit": "1.0.1",
+		"items": []domain.Check{
+			{ID: "AC-1", N: "健康检查可用", ST: domain.CheckPass, Commit: "1.0.1"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	resp, body := h.do(t, http.MethodPost, "/api/units/iso/tag", nil, RoleSA)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("tag: %d %v", resp.StatusCode, body)
+	}
+	if review, _ := body["review"].(map[string]any); review == nil || review["number"] != "8" {
+		t.Fatalf("隔离账本里也要开评审并把编号带回：%v", body)
+	}
+	if createCalls.Load() != 1 {
+		t.Fatalf("评审应只开一次，实际 %d", createCalls.Load())
+	}
+}
