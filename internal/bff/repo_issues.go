@@ -109,7 +109,9 @@ func (s *Server) syncProjectIssues(w http.ResponseWriter, r *http.Request, c req
 
 	stamp := nowStamp()
 	for _, issue := range list.Issues {
-		typ, from := issueType(issue)
+		// 类型判据在 scm 层（T025）：标签优先、GitLab incident 次之、缺省功能并标出来源。
+		// 两处各判一套，页面与账本迟早给出不同的类型。
+		typ, from := scm.IssueType(issue)
 		item := issueSyncItem{Number: issue.Number, Title: issue.Title,
 			Type: typ, TypeFrom: from, State: issue.State, URL: issue.URL}
 		src := &store.ItemSource{
@@ -181,22 +183,6 @@ func displayTitle(title string) string {
 		return string(rs)
 	}
 	return string(rs[:80])
-}
-
-// issueType 判功能还是缺陷；判不出来时如实标「默认值」。
-//
-// 只认标签，不猜正文：两家平台都能给标签，而 incident 之类的 issue_type
-// 只有 GitLab 有；以标签为唯一条尺，读回来的结论在两个平台上是同一个口径。
-func issueType(issue scm.Issue) (typ, from string) {
-	for _, l := range issue.Labels {
-		switch strings.ToLower(strings.TrimSpace(l)) {
-		case "bug", "defect", "bugfix", "缺陷":
-			return "defect", "label"
-		case "feature", "enhancement":
-			return "feature", "label"
-		}
-	}
-	return "feature", "default"
 }
 
 // newIssueItemID 生成工作项编号：US-xx，按当前账本已有的最大编号往后排。
