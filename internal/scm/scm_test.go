@@ -1,7 +1,9 @@
 package scm
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -129,5 +131,95 @@ func TestCommitValidatesInput(t *testing.T) {
 	}
 	if _, err := Commit(t.Context(), nil, CommitRequest{Files: map[string]string{"a": "b"}, Message: "m"}); err == nil {
 		t.Fatal("empty branch must fail")
+	}
+}
+
+// doRaw 存在的理由：GitLab 的「还有下一页」在响应头里、文件原文是裸字节。
+// 这两条只测 doRaw 自己的约定——鉴权头、请求体编码、非 2xx 带原文、成功返回头与字节。
+//
+// 与上游 !5 实现的对齐点：那边的 doRaw 把超过 1 MiB 当作错误（多读一个字节用于区分
+// 「刚好等于上限」与「被截断」），所以这里也断言「超限即错误」，不假设一定会拿到完整字节。
+func TestDoRawSendsAuthHeadersPerProvider(t *testing.T) {
+	var gotAuth, gotToken, gotBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth, gotToken = r.Header.Get("Authorization"), r.Header.Get("PRIVATE-TOKEN")
+		raw, _ := io.ReadAll(r.Body)
+		gotBody = string(raw)
+		w.Header().Set("X-Next-Page", "2")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+
+	cases := []struct {
+		name string
+		ref  Ref
+	}{
+		{"github", Ref{Provider: "github", Repo: "o/r", Token: "gh-token"}},
+		{"gitlab", Ref{Provider: "gitlab", BaseURL: srv.URL + "/api/v4", Repo: "g/d", Token: "gl-token"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotAuth, gotToken, gotBody = "", "", ""
+			raw, hdr, err := tc.ref.doRaw(t.Context(), srv.Client(), http.MethodPost, srv.URL+"/x", map[string]string{"a": "b"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(raw) != `{"ok":true}` {
+				t.Fatalf("raw=%q", raw)
+			}
+			// 头必须原样交回：树分页靠它判「还有下一页」。
+			if hdr.Get("X-Next-Page") != "2" {
+				t.Fatalf("header lost: %v", hdr)
+			}
+			if gotBody != `{"a":"b"}` {
+				t.Fatalf("body=%q", gotBody)
+			}
+			if tc.name == "github" {
+				if gotAuth != "Bearer gh-token" || gotToken != "" {
+					t.Fatalf("github auth: authorization=%q private-token=%q", gotAuth, gotToken)
+				}
+				return
+			}
+			// GitLab 只认 PRIVATE-TOKEN；两者都发出去会让自建实例按 Bearer 误判。
+			if gotToken != "gl-token" || gotAuth != "" {
+				t.Fatalf("gitlab auth: authorization=%q private-token=%q", gotAuth, gotToken)
+			}
+		})
+	}
+}
+
+func TestDoRawPassesPlatformErrorTextThrough(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = w.Write([]byte(`{"message":"branch protection"} ` + "\n" + ` `))
+	}))
+	defer srv.Close()
+
+	_, _, err := Ref{Provider: "gitlab", BaseURL: srv.URL + "/api/v4", Repo: "g/d", Token: "t"}.
+		doRaw(t.Context(), srv.Client(), http.MethodPost, srv.URL+"/mrs", nil)
+	if err == nil {
+		t.Fatal("422 must be an error")
+	}
+	// 原文要能看到平台说了什么，不能只剩一个状态码；首尾空白被裁掉。
+	if !strings.Contains(err.Error(), "branch protection") || !strings.Contains(err.Error(), "422") {
+		t.Fatalf("err=%q", err.Error())
+	}
+	if strings.Contains(err.Error(), "\n") {
+		t.Fatalf("error text should be trimmed: %q", err.Error())
+	}
+}
+
+// 多读一个字节的边界：上游实现把「超过 1 MiB」判为错误，这里锁住这个约定，
+// 以免后续有人把上限改成「截断返回」，让仓库比对拿到残缺文件还以为读全了。
+func TestDoRawRejectsOversizedResponse(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(bytes.Repeat([]byte("x"), (1<<20)+1))
+	}))
+	defer srv.Close()
+
+	if _, _, err := (Ref{Provider: "github", Repo: "o/r", Token: "t"}).
+		doRaw(t.Context(), srv.Client(), http.MethodGet, srv.URL+"/file", nil); err == nil ||
+		!strings.Contains(err.Error(), "1 MiB") {
+		t.Fatalf("oversized body must fail with limit in message, got %v", err)
 	}
 }
