@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/zhangkun/i3-composer/internal/scm"
@@ -102,11 +103,14 @@ func (s *Server) syncProjectIssues(w http.ResponseWriter, r *http.Request, c req
 	}
 	existing := map[string]*store.Item{}
 	for _, it := range v.Items {
-		if it.Source != nil && it.Source.Kind == "issue" && it.Source.Number != "" {
-			existing[it.Source.Number] = it
+		src := it.Source
+		if src != nil && src.Kind == "issue" && src.Provider == binding.Provider && src.Repo == binding.Repo && src.Number != "" {
+			existing[src.Number] = it
 		}
 	}
 
+	// 旧 OpID 没有仓库维度。同号同 revision 的新仓库不能复用旧事实；仓库路径中的斜杠要留在同一段内。
+	opPrefix := "issues/sync-source/" + url.PathEscape(in.Unit) + "/" + url.PathEscape(binding.Provider) + "/" + url.PathEscape(binding.Repo)
 	stamp := nowStamp()
 	for _, issue := range list.Issues {
 		// 类型判据在 scm 层（T025）：标签优先、GitLab incident 次之、缺省功能并标出来源。
@@ -119,9 +123,10 @@ func (s *Server) syncProjectIssues(w http.ResponseWriter, r *http.Request, c req
 			Number: issue.Number, Title: issue.Title, URL: issue.URL,
 			Revision: issue.Revision, State: issue.State, Type: typ, TypeFrom: from, ReadAt: stamp,
 		}
+		op := opPrefix + "/" + url.PathEscape(issue.Number) + "/" + url.PathEscape(issue.Revision)
 		if cur := existing[issue.Number]; cur != nil {
 			item.ID, item.Existing = cur.ID, true
-			if cur.Source != nil && cur.Source.Revision == issue.Revision && cur.Source.State == issue.State &&
+			if cur.Source.Revision == issue.Revision && cur.Source.State == issue.State &&
 				cur.Source.Type == typ && cur.Source.Title == issue.Title {
 				// 同 revision、同状态、同标题：内容没变，不写任何事实。
 				resp.Unchanged++
@@ -129,8 +134,9 @@ func (s *Server) syncProjectIssues(w http.ResponseWriter, r *http.Request, c req
 				continue
 			}
 			// 变化只覆盖来源字段：交付历史（run/tag/version）不动（FR-009）。
+			// 状态单独入键，让同 revision 的关闭和重开也各有一条事实。
 			if _, err := s.Log.AppendOp(r.Context(), in.Unit,
-				"issues/sync/"+in.Unit+"/"+issue.Number+"/"+revisionKey(issue.Revision, issue.State),
+				op+"/source/"+url.PathEscape(issue.State),
 				store.FactItemSource, c.Role.String(), map[string]any{"id": cur.ID, "source": src}); err != nil {
 				return err
 			}
@@ -150,7 +156,7 @@ func (s *Server) syncProjectIssues(w http.ResponseWriter, r *http.Request, c req
 			"env": "test", "run": "idea", "source": src,
 		}
 		if _, err := s.Log.AppendOp(r.Context(), in.Unit,
-			"issues/sync/"+in.Unit+"/"+issue.Number+"/"+issue.Revision,
+			op+"/create",
 			store.FactItemCreated, c.Role.String(), payload); err != nil {
 			return err
 		}
@@ -161,18 +167,6 @@ func (s *Server) syncProjectIssues(w http.ResponseWriter, r *http.Request, c req
 		"created": resp.Created, "updated": resp.Updated})
 	writeJSON(w, http.StatusOK, resp)
 	return nil
-}
-
-// revisionKey 是「变化事实」的 OpID 段：同一次读取中同一 revision 只落一条。
-//
-// 带上状态的原因：同 revision 但状态变了（关闭→重开）也是一次真变化；
-// 只用 revision 去重会把「重开」当成「没变」。
-func revisionKey(revision, state string) string {
-	r := strings.TrimSpace(revision)
-	if r == "" {
-		r = "unknown"
-	}
-	return r + "/" + strings.TrimSpace(state)
 }
 
 // displayTitle 把 issue 标题裁到工作项标题上限（沿用 80 字），
