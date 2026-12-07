@@ -1,0 +1,45 @@
+PASS SA 为假 GitLab 建凭据 :: {"id":"gc8fb5","provider":"gitlab","baseUrl":"http://127.0.0.1:53833","mask":"glpa****nal1","by":"SA","at":"2026-12-07T12:18:31Z"}
+PASS 绑定已有仓库后建项目即可读出现状 :: {"id":"pf45f","name":"仓库来源 final1-09661","repoBaseline":{"id":"pf45f","provider":"gitlab","repo":"group/demo","branch":"main","commit":"a1","state":"read","at":"12-07 12:18","by":"PA","tree":{"dirs":[],"files":2,"sample":["go.mod","main.go"],"truncated":false},"stack":{"language":"Go"},"test":{"command":"go test ./...","result":"unknown","reason":"本轮未在该仓库接执行器或没有 *_test.go，未产出结论"},"head":"a1","seq":0}}
+PASS 现状记录依据提交、文件数与目录 :: {"dirs":[],"files":2,"sample":["go.mod","main.go"],"truncated":false}
+PASS 现状识别技术栈 :: {"language":"Go"}
+PASS 测试判不了时给 unknown 与原因 :: {"command":"go test ./...","result":"unknown","reason":"本轮未在该仓库接执行器或没有 *_test.go，未产出结论"}
+PASS 现状落成一条 project.repo.baseline 事实
+PASS 外部推送后标明结论落后 :: {"id":"pf45f","repo":{"provider":"gitlab","repo":"group/demo","branch":"main","autoPr":true,"credentialId":"gc8fb5"},"baseline":{"id":"pf45f","provider":"gitlab","repo":"group/demo","branch":"main","commit":"a1","state":"read","at":"12-07 12:18","by":"PA","tree":{"dirs":[],"files":2,"sample":["go.mod","main.go"],"truncated":false},"stack":{"language":"Go"},"test":{"command":"go test ./...","result":"unknown","reason":"本轮未在该仓库接执行器或没有 *_test.go，未产出结论"},"head":"a1","seq":7},"behind":true,"checkedAt":"12-07 12:18"}
+PASS 重新读取后依据新提交 :: {"id":"pf45f","provider":"gitlab","repo":"group/demo","branch":"main","commit":"b2","state":"read","at":"12-07 12:18","by":"PA","tree":{"dirs":[],"files":2,"sample":["go.mod","main.go"],"truncated":false},"stack":{"language":"Go"},"test":{"command":"go test ./...","result":"unknown","reason":"本轮未在该仓库接执行器或没有 *_test.go，未产出结论"},"head":"b2","seq":0}
+PASS 空仓库记 state=empty 且不编造提交 :: {"id":"pe51c","provider":"gitlab","repo":"group/demo","branch":"main","state":"empty","at":"12-07 12:18","by":"PA","reason":"空仓库，首次交付时才写入","seq":0}
+PASS PA 在仓库项目下建交付单元 :: {"id":"rufinal109661","kind":"pbc","profile":"","proj":"pf45f","registrySeq":17}
+PASS 同步读到三条 issue :: {"unit":"rufinal109661","read":3,"limit":100,"more":false,"created":3,"updated":0,"unchanged":0,"skipped":0,"items":[{"id":"US-01","number":"11","title":"支持批量导入","type":"feature","typeFrom":"default","state":"open","url":"http://127.0.0.1:53833/gl/-/issues/11"},{"id":"US-02","number":"12","title":"导入后金额丢失","type":"defect","typeFrom":"label","state":"open","url":"http://127.0.0.1:53833/gl/-/issues/12"},{"id":"US-03","number":"13","title":"导入服务中断","type":"defect","typeFrom":"issueType","state":"open","url":"http://127.0.0.1:53833/gl/-/issues/13"}],"checkedAt":"12-07 12:18"}
+PASS 三条工作项都带来源编号与链接 :: [["US-01",{"kind":"issue","number":"11","url":"http://127.0.0.1:53833/gl/-/issues/11","state":"open"}],["US-02",{"kind":"issue","number":"12","url":"http://127.0.0.1:53833/gl/-/issues/12","state":"open"}],["US-03",{"kind":"issue","number":"13","url":"http://127.0.0.1:53833/gl/-/issues/13","state":"open"}]]
+PASS bug 标签与 incident 都归缺陷，无标签归功能 :: ["US-01:feature","US-02:defect","US-03:defect"]
+PASS 内容未变的二次同步不新增工作项 :: {"unit":"rufinal109661","read":3,"limit":100,"more":false,"created":0,"updated":0,"unchanged":3,"skipped":0,"items":[{"id":"US-01","number":"11","title":"支持批量导入","type":"feature","typeFrom":"default","state":"open","url":"http://127.0.0.1:53833/gl/-/issues/11","existing":true},{"id":"US-02","number":"12","title":"导入后金额丢失","type":"defect","typeFrom":"label","state":"open","url":"http://127.0.0.1:53833/gl/-/issues/12","existing":true},{"id":"US-03","number":"13","title":"导入服务中断","type":"defect","typeFrom":"issueType","state":"open","url":"http://127.0.0.1:53833/gl/-/issues/13","existing":true}],"checkedAt":"12-07 12:18"}
+PASS 二次同步不产生多余 item.created 事实 :: 3
+PASS 关闭后同步只更新一条 :: {"unit":"rufinal109661","read":3,"limit":100,"more":false,"created":0,"updated":1,"unchanged":2,"skipped":0,"items":[{"id":"US-01","number":"11","title":"支持批量导入","type":"feature","typeFrom":"default","state":"open","url":"http://127.0.0.1:53833/gl/-/issues/11","existing":true},{"id":"US-02","number":"12","title":"导入后金额丢失","type":"defect","typeFrom":"label","state":"closed","url":"http://127.0.0.1:53833/gl/-/issues/12","existing":true},{"id":"US-03","number":"13","title":"导入服务中断","type":"defect","typeFrom":"issueType","state":"open","url":"http://127.0.0.1:53833/gl/-/issues/13","existing":true}],"checkedAt":"12-07 12:18"}
+PASS 来源标为已关闭且交付历史不变 :: {"state":"closed","run":"idea"}
+PASS 来源更新落成 item.source 事实
+PASS 项目页挂出仓库卡片
+PASS 卡片显示依据提交 :: "依据提交b2目录 2 个文件 文件样例go.mod · main.go技术栈Go 测试判不了（本轮未在该仓库接执行器或没有 *_test.go，未产出结论） · go test ./..."
+PASS 卡片显示测试判不了的原因 :: "判不了（本轮未在该仓库接执行器或没有 *_test.go，未产出结论） · go test ./..."
+PASS 同步按钮给出结果摘要 :: " 读到 3 条（上限 100）：新建 0 · 更新 0 · 未变 3 · 12-07 12:19"
+PASS 需求池来源列标出已关闭 :: "#12来源已关闭"
+PASS BA 存验收标准并建工作项 :: {"at":201,"task":201}
+PASS DA 发起交付 :: {"id":"US-06","instance":"fresh10_rufinal109661_US-06"}
+PASS 五步跑完停在打 tag :: {"run":"waiting","step":5}
+PASS 交付提交落到 i3/<unit>/<commit> 交付分支 :: {"at":"12-07 12:19","base":"main","branch":"i3/rufinal109661/1.0.1","by":"i3-pipeline","commit":"1.0.1","delivery":true,"id":"US-06","provider":"gitlab","repo":"group/demo","repoCommit":"c1e2e","unit":"rufinal109661"}
+PASS 交付提交是从绑定分支分叉 :: "main"
+PASS 假仓库收到了一次提交 :: ["i3/rufinal109661/1.0.1"]
+PASS BA 判定验收通过 :: {"defect":null,"id":"AT-01","pbc":"rufinal109661","st":"pass"}
+PASS SA 打 tag 成功 :: {"commit":"1.0.1","digest":"sha256:53e250704770ba90ea85cab6fb816bd3012b33a3122d49199847959d90ab0393","pooled":true,"review":{"number":"1","url":"http://127.0.0.1:53833/gl/-/merge_requests/1","state":"open","merged":false,"head":"i3/rufinal109661/1.0.1","base":"main","provider":"gitlab","repo":"group/demo","openedAt":"12-07 12:19"},"tag":"v1.0.0","unit":"rufinal109661"}
+PASS 打 tag 后自动开评审并带回编号 :: {"number":"1","url":"http://127.0.0.1:53833/gl/-/merge_requests/1","state":"open","merged":false,"head":"i3/rufinal109661/1.0.1","base":"main","provider":"gitlab","repo":"group/demo","openedAt":"12-07 12:19"}
+PASS 评审编号与链接落成 project.review.opened :: {"at":"12-07 12:19","base":"main","by":"SA","commit":"1.0.1","head":"i3/rufinal109661/1.0.1","number":"1","provider":"gitlab","repo":"group/demo","tag":"v1.0.0","unit":"rufinal109661","url":"http://127.0.0.1:53833/gl/-/merge_requests/1"}
+PASS 仓库里的 MR 源分支是交付分支、目标分支是绑定分支 :: {"source":"i3/rufinal109661/1.0.1","target":"main"}
+PASS MR 描述列出工作项与测试证据 :: {"title":"交付 rufinal109661 v1.0.0"}
+PASS 读回合并状态并显示「已合并」 :: "已合并"
+PASS 合并状态落成 project.review.read :: {"at":"12-07 12:19","merged":true,"number":"1","state":"merged","unit":"rufinal109661"}
+PASS 评审编号可点开回仓库 :: "http://127.0.0.1:53833/gl/-/merge_requests/1"
+PASS 再建一个单元用于失败路径 :: {"id":"rvfinal109661","kind":"pbc","profile":"","proj":"pf45f","registrySeq":18}
+PASS 评审失败时 tag 仍然成功 :: {"commit":"1.0.1","digest":"sha256:46671a925da8998324d21230611fba15be4a586978dc31b05870b164f299375a","pooled":true,"reviewError":"发起评审：POST http://127.0.0.1:53833/api/v4/projects/group%2Fdemo/merge_requests：HTTP 422 {\"message\":\"No commits between main and i3/rvfinal109661/1.0.1\"}","tag":"v1.0.0","unit":"rvfinal109661"}
+PASS 失败原因原样带回（仓库原文） :: "发起评审：POST http://127.0.0.1:53833/api/v4/projects/group%2Fdemo/merge_requests：HTTP 422 {\"message\":\"No commits between main and i3/rvfinal109661/1.0.1\"}"
+PASS 账本同时有 tag.created 与 project.review.failed :: {"tag":true,"failed":true}
+PASS 失败评审在页面上显示「评审未开成」 :: "评审未开成"
+
+43/43 通过
