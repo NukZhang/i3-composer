@@ -75,6 +75,13 @@ const testRan = computed(() => test.value?.result === 'pass' || test.value?.resu
 async function loadBaseline() {
   const id = S.projId;
   if (!id || props.baseline !== undefined) return;
+  // 现状读取是项目管理动作（ActPbc）：没有权限的角色不发起请求，
+  // 否则页面会把一个 403 当成「仓库读取失败」，看起来像仓库坏了。
+  if (!canPbc.value) {
+    own.value = null;
+    ownError.value = '';
+    return;
+  }
   ownLoading.value = true;
   try {
     const j = await api.repoBaseline(id);
@@ -123,8 +130,9 @@ async function syncIssues() {
 
 async function loadReview() {
   const id = unit.value;
-  if (!id) {
+  if (!id || !canPbc.value) {
     review.value = null;
+    reviewError.value = '';
     return;
   }
   reviewBusy.value = true;
@@ -298,7 +306,7 @@ watch(() => [unit.value, S.tick], loadReview, { immediate: true });
         <button v-if="canTag" type="button" class="btn small" :disabled="reviewBusy || !currentTag" data-testid="review-open-btn" @click="openReview">
           发起评审{{ currentTag ? ' ' + currentTag : '' }}
         </button>
-        <button type="button" class="btn small" :disabled="reviewBusy || !canPbc" data-testid="review-refresh-btn" @click="loadReview">刷新状态</button>
+        <button v-if="canPbc" type="button" class="btn small" :disabled="reviewBusy" data-testid="review-refresh-btn" @click="loadReview">刷新状态</button>
       </div>
       <p v-if="!currentTag && canTag" class="small muted repo-note">还没有 tag：先在构建页打 tag，再发起评审。</p>
 
