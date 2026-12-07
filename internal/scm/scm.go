@@ -32,6 +32,12 @@ type CommitRequest struct {
 	Branch  string
 	Message string
 	Files   map[string]string
+	// ForkFrom 在 Branch 还不存在时指定从哪条分支起头。
+	//
+	// 自动评审把交付推到新分支 i3/<unit>/<commit> 时用它：否则第一次交付会因为
+	// 「分支不存在」失败。GitHub 没有「从 A 推一个新分支」的快捷接口，只能先取
+	// 目标分支头部、以它为父提交建新提交、再创建引用；GitLab 用 start_branch 一次完成。
+	ForkFrom string
 }
 
 func (r Ref) apiBase() (string, error) {
@@ -187,16 +193,28 @@ func commitGitHub(ctx context.Context, client *http.Client, req CommitRequest) (
 	repo := strings.Trim(req.Repo, "/")
 
 	// 1) 当前分支顶端的提交与树。
+	//
+	// 分支还不存在时（第一次交付到 i3/<unit>/<commit>），从 ForkFrom fork：
+	// GitHub 上没有「从 A 分支推一个新分支」的快捷接口，只能先取目标分支的头部提交，
+	// 再以它为父提交建新提交，最后创建引用。这一步不改目标分支本身。
+	start := req.Branch
 	var ref struct {
 		Object struct {
 			SHA string `json:"sha"`
 		} `json:"object"`
 	}
 	if err := req.do(ctx, client, http.MethodGet, base+"/repos/"+repo+"/git/ref/heads/"+url.PathEscape(req.Branch), nil, &ref); err != nil {
-		return "", fmt.Errorf("读取分支 %s：%w", req.Branch, err)
+		if strings.Contains(err.Error(), "HTTP 404") && strings.TrimSpace(req.ForkFrom) != "" {
+			start = req.ForkFrom
+			if err := req.do(ctx, client, http.MethodGet, base+"/repos/"+repo+"/git/ref/heads/"+url.PathEscape(start), nil, &ref); err != nil {
+				return "", fmt.Errorf("读取分支 %s：%w", start, err)
+			}
+		} else {
+			return "", fmt.Errorf("读取分支 %s：%w", req.Branch, err)
+		}
 	}
 	if ref.Object.SHA == "" {
-		return "", fmt.Errorf("分支 %s 没有提交", req.Branch)
+		return "", fmt.Errorf("分支 %s 没有提交", start)
 	}
 	var commit struct {
 		Tree struct {
@@ -244,9 +262,17 @@ func commitGitHub(ctx context.Context, client *http.Client, req CommitRequest) (
 		return "", err
 	}
 
-	// 5) 推进分支。
-	if err := req.do(ctx, client, http.MethodPatch, base+"/repos/"+repo+"/git/refs/heads/"+url.PathEscape(req.Branch),
-		map[string]any{"sha": created.SHA}, nil); err != nil {
+	// 5) 推进分支。新分支用 POST 创建引用，已存在的分支用 PATCH 移动——
+	//    GitHub 对不存在的引用 PATCH 返回 422，对已存在的引用 POST 返回 422。
+	if start == req.Branch {
+		if err := req.do(ctx, client, http.MethodPatch, base+"/repos/"+repo+"/git/refs/heads/"+url.PathEscape(req.Branch),
+			map[string]any{"sha": created.SHA}, nil); err != nil {
+			return "", err
+		}
+		return created.SHA, nil
+	}
+	if err := req.do(ctx, client, http.MethodPost, base+"/repos/"+repo+"/git/refs",
+		map[string]any{"ref": "refs/heads/" + req.Branch, "sha": created.SHA}, nil); err != nil {
 		return "", err
 	}
 	return created.SHA, nil
@@ -263,13 +289,19 @@ func commitGitLab(ctx context.Context, client *http.Client, req CommitRequest) (
 			"action": "update", "file_path": path, "content": req.Files[path],
 		})
 	}
+	body := map[string]any{
+		"branch": req.Branch, "commit_message": req.Message, "actions": actions,
+	}
+	if from := strings.TrimSpace(req.ForkFrom); from != "" {
+		// GitLab 用 start_branch 一次完成「从目标分支开交付分支 + 首次提交」；
+		// 写 start_sha 会在目标分支之后又推进时产生冲突，所以只给分支名。
+		body["start_branch"] = from
+	}
 	var out struct {
 		ID string `json:"id"`
 	}
 	u := base + "/projects/" + url.PathEscape(req.Repo) + "/repository/commits"
-	if err := req.do(ctx, client, http.MethodPost, u, map[string]any{
-		"branch": req.Branch, "commit_message": req.Message, "actions": actions,
-	}, &out); err != nil {
+	if err := req.do(ctx, client, http.MethodPost, u, body, &out); err != nil {
 		return "", err
 	}
 	return out.ID, nil

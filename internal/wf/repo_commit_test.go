@@ -159,3 +159,99 @@ func TestVerifiedSkipsRepoWhenNotBound(t *testing.T) {
 		t.Fatalf("verified without repo = %+v %v", out, err)
 	}
 }
+
+// 自动评审开启时，交付提交必须落在 i3/<unit>/<commit> 这个交付分支上，
+// 并从绑定分支起头——否则评审没有可比较的差异（GitHub 会回 422 No commits between）。
+//
+// 关掉自动评审时仍然提交到绑定分支，行为与改动前一致。
+func TestAutoCommitRepoTargetsDeliveryBranch(t *testing.T) {
+	ds := httptest.NewServer(newFakeState())
+	defer ds.Close()
+	ctx := t.Context()
+	log := store.New(dapr.New(ds.URL), "fake")
+
+	type commitCall struct {
+		branch   string
+		start    string
+		delivery bool
+	}
+	var calls []commitCall
+	repo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.Contains(r.URL.EscapedPath(), "/projects/group%2Fdemo/repository/commits") {
+			var body struct {
+				Branch      string `json:"branch"`
+				StartBranch string `json:"start_branch"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			calls = append(calls, commitCall{branch: body.Branch, start: body.StartBranch})
+			_, _ = w.Write([]byte(`{"id":"sha9"}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer repo.Close()
+
+	if err := log.Ensure(ctx, "units"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.Append(ctx, "units", store.FactUnitCreated, "PA", map[string]any{"id": "svc", "name": "服务", "kind": "pbc", "proj": "p1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.Append(ctx, "projects", store.FactProjectCreated, "PA", map[string]any{
+		"id": "p1", "name": "项目",
+		"repo": map[string]any{"provider": "gitlab", "repo": "group/demo", "branch": "main", "autoPr": true, "credentialId": "gc1"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.Append(ctx, "integrations", store.FactGitCredentialAdded, "SA", map[string]any{
+		"id": "gc1", "provider": "gitlab", "mask": "****",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	key := []byte(strings.Repeat("k", 32))
+	t.Setenv("I3_SECRET_KEY", base64.StdEncoding.EncodeToString(key))
+	if err := gitcred.New(log.Client(), log.StateStore(), key).Save(ctx, "gc1", "gitlab", repo.URL, "glpat"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.Append(ctx, "svc", store.FactArtifactDrafted, "x", domain.Version{
+		T: domain.Code, V: "1.0.1", St: domain.StDraft, Files: map[string]string{"main.go": "package main"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.Append(ctx, "svc", store.FactCommitCreated, "x", store.CommitCreated{Commit: domain.Commit{
+		No: "1.0.1", Tree: domain.Tree{domain.Code: "1.0.1"}, Digest: "sha256:x", Msg: "交付代码",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.Append(ctx, "svc", store.FactTestRun, "x", map[string]any{"id": "US-01", "commit": "1.0.1", "pass": 1, "total": 1}); err != nil {
+		t.Fatal(err)
+	}
+
+	acts := &wf.Activities{D: wf.Deps{Log: log, Exec: stubExec{}, RepoClient: repo.Client()}}
+	in := wf.Input{ItemID: "US-01", PBC: "svc", Title: "服务", Type: "feature", Mode: "fast",
+		Unit: &wf.UnitInfo{ID: "svc", Name: "服务", Kind: "pbc", Proj: "p1"}}
+	if out, err := acts.Verified(ctx, wf.StepInput{Input: in, Step: 5, OpID: "t/5"}); err != nil || !out.OK {
+		t.Fatalf("verified = %+v %v", out, err)
+	}
+	if len(calls) != 1 {
+		t.Fatalf("commit calls = %d, want 1", len(calls))
+	}
+	if calls[0].branch != "i3/svc/1.0.1" {
+		t.Fatalf("AutoPR should commit to the delivery branch, got %q", calls[0].branch)
+	}
+	// GitLab 的 start_branch 让首次交付直接在目标分支上分叉。
+	if calls[0].start != "main" {
+		t.Fatalf("delivery branch should start from the bound branch, got %q", calls[0].start)
+	}
+
+	facts, _ := log.Load(ctx, "svc")
+	var recorded map[string]any
+	for _, f := range facts {
+		if f.Type == store.FactRepoCommitted {
+			_ = json.Unmarshal(f.Payload, &recorded)
+		}
+	}
+	if recorded == nil || recorded["delivery"] != true || recorded["base"] != "main" {
+		t.Fatalf("delivery fact should record the branch and its base: %+v", recorded)
+	}
+}
