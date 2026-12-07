@@ -4,7 +4,8 @@ i3 Composer 把项目 BRD 拆成交付单元。PBC 和 Agent 单元经历方案�
 
 ## 项目地图
 
-- `cmd/i3-composer` 装配服务。`internal/bff` 管 HTTP、会话权限、SSE 和前端托管。工作空间与项目见 `projects.go`，单元、BRD 和门禁见 `v23.go`，项目级发布见 `release.go`。
+- `cmd/i3-composer` 装配服务。`internal/bff` 管 HTTP、会话权限、SSE 和前端托管。工作空间与项目见 `projects.go`，仓库绑定、现状读取、issue 同步与交付评审见 `project_repo.go` / `repo_baseline.go` / `repo_issues.go` / `unit_review.go`，单元、BRD 和门禁见 `v23.go`，项目级发布见 `release.go`。
+- `internal/scm` 是 GitHub / GitLab 的最小客户端：提交、分支与文件（`scm.go`）、树与仓库现状（`tree.go`）、issue 列表与类型判据（`issues.go`）、PR/MR 发起与读回（`reviews.go`）。凭据在 `internal/gitcred`，只在读取时解密。
 - `internal/domain` 管领域规则，`internal/store` 管追加事实和确定性投影，`internal/wf` 管 Dapr Workflow 与 Activities。`components/` 配置 Redis 状态存储与 Pub/Sub。
 - `internal/pipeline` 串联制品生成、真实 Go 编译与测试、内容寻址和进程健康检查。`internal/agentexec` 执行本地 Agent 规则，模型网关在仓库外。
 - `web/src` 使用 Vue 与 Vite，BFF 托管 `web/dist`。执行能力见 [执行说明](docs/EXECUTION.md)，行为验收见 [v3.2 自测](docs/selftest-v32/自测报告.md)。
@@ -15,6 +16,7 @@ i3 Composer 把项目 BRD 拆成交付单元。PBC 和 Agent 单元经历方案�
 - Workflow 保持确定性，网络、时钟和副作用放进 Activity。用 `LEDGER_PREFIX` 隔离账本，用 `WORKFLOW_NAME` 隔离工作流。实例 ID 由前缀、单元与工作项组成，依靠 Dapr 的实例冲突保护避免重复发起。
 - 角色来自服务端会话 Cookie，越权返回 403 且账本留空。Vue 写操作走 API，成功后刷新服务端投影，SSE 通知触发刷新。
 - 单元的机器五步完成后等待打 tag。项目级发布按 tag 创建批次，批次锁定 tag 与 digest，回滚按批次执行。
+- 仓库是需求与交付的一等来源：项目现状依据哪个提交写在事实里，读取仓库只为它判；issue 同步由人在需求池触发，同 revision 不重复建单，关闭只改来源、不改交付历史；AutoPR 时交付提交落到 `i3/<unit>/<commit>` 交付分支，评审失败只落 `project.review.failed`，打 tag 的事实不撤。
 - 缺少比对证据时输出 `Unknown`，页面显示「判不了」。测试条数、digest 和部署 URL 必须有真实执行证据。只有定义制品的 Agent 省略独立进程与部署 URL。
 - 中文注释记录判断依据、取舍与兼容边界。提交和 PR 描述用中文交代改动及理由，提交元数据仅含项目要求项，省略代理署名和工具尾注。
 
