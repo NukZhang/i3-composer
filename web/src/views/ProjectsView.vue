@@ -71,6 +71,9 @@ function runCls(x) {
 function backlogText(x) {
   return phaseOf(x).backlog?.text || '判不了';
 }
+function isIssueWebURL(url) {
+  return /^https?:\/\//i.test(url || '');
+}
 function openItem(x) {
   S.pbcId = x.pbc;
   S.itemId = x.id;
@@ -352,7 +355,7 @@ async function submitTask() {
       <table class="tb">
         <thead>
           <tr>
-            <th style="width: 62px">编号</th><th>内容</th><th style="width: 66px">单元</th>
+            <th style="width: 62px">编号</th><th>内容</th><th>来源</th><th style="width: 66px">单元</th>
             <th style="width: 52px">点数</th><th style="width: 88px">负责方</th>
             <th style="width: 92px">执行状态</th><th>当前执行节点</th><th style="width: 118px">最近更新</th>
           </tr>
@@ -361,6 +364,15 @@ async function submitTask() {
           <tr v-for="x in rows" :key="x.pbc + '/' + x.id" style="cursor: pointer" @click="openItem(x)">
             <td class="mono" :style="{ color: x.kind === 'Story' ? 'var(--purple)' : 'var(--tx-6)' }">{{ x.id }}</td>
             <td>{{ x.t }}<div class="small muted">{{ x.kind }} · {{ ownerName(x.owner) }}</div></td>
+            <td class="small" :data-testid="'pool-source-' + x.id">
+              <template v-if="x.source?.kind === 'issue'">
+                <a v-if="isIssueWebURL(x.source.url)" :href="x.source.url" target="_blank" rel="noopener noreferrer"
+                  style="color: var(--info)" @click.stop>{{ x.source.number ? '#' + x.source.number : '仓库 Issue' }}</a>
+                <span v-else>{{ x.source.number ? '#' + x.source.number : '仓库 Issue' }}</span>
+                <div v-if="x.source.state === 'closed'"><span class="tag t-gray">来源已关闭</span></div>
+              </template>
+              <span v-else class="muted">i3 内创建</span>
+            </td>
             <td class="small muted">{{ x.pbc }}</td>
             <td class="mono">{{ x.pt }}</td>
             <td class="small" :data-testid="'pool-owner-' + x.id">{{ phaseOf(x).responsible }}</td>

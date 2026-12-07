@@ -1145,10 +1145,18 @@ func (s *Server) inbox(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	if err != nil {
 		return err
 	}
+	// 需求池只需要识别出处、回查链接和显示关闭状态，列表只返回这一份摘要。
+	type inboxSource struct {
+		Kind   string `json:"kind"`
+		Number string `json:"number,omitempty"`
+		URL    string `json:"url,omitempty"`
+		State  string `json:"state,omitempty"`
+	}
 	type inboxItem struct {
 		Task
-		Unit string `json:"unit"`
-		Kind string `json:"unitKind"`
+		Unit   string       `json:"unit"`
+		Kind   string       `json:"unitKind"`
+		Source *inboxSource `json:"source,omitempty"`
 		// Status 与详情页头部同一份判据（#161）：需求池每一行直接显示阶段与下一步，
 		// 不再靠点进详情才知道这一项卡在哪。
 		Status *domain.ItemStatus `json:"status,omitempty"`
@@ -1185,7 +1193,11 @@ func (s *Server) inbox(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 			t := toTask(it)
 			t.PBC = u.ID
 			status := itemStatus(ledger, it, c)
-			out = append(out, inboxItem{Task: t, Unit: u.Name, Kind: u.Kind, Status: &status})
+			row := inboxItem{Task: t, Unit: u.Name, Kind: u.Kind, Status: &status}
+			if src := it.Source; src != nil {
+				row.Source = &inboxSource{Kind: src.Kind, Number: src.Number, URL: src.URL, State: src.State}
+			}
+			out = append(out, row)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
