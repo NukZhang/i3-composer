@@ -28,14 +28,15 @@ type issueSyncRequest struct {
 }
 
 type issueSyncItem struct {
-	ID       string `json:"id"`
-	Number   string `json:"number"`
-	Title    string `json:"title"`
-	Type     string `json:"type"`
-	TypeFrom string `json:"typeFrom"`
-	State    string `json:"state"`
-	URL      string `json:"url"`
-	Existing bool   `json:"existing,omitempty"`
+	ID       string  `json:"id"`
+	Number   string  `json:"number"`
+	Title    string  `json:"title"`
+	Type     string  `json:"type"`
+	TypeFrom string  `json:"typeFrom"`
+	State    string  `json:"state"`
+	URL      string  `json:"url"`
+	Reason   *string `json:"reason,omitempty"`
+	Existing bool    `json:"existing,omitempty"`
 }
 
 type issueSyncResponse struct {
@@ -109,12 +110,16 @@ func (s *Server) syncProjectIssues(w http.ResponseWriter, r *http.Request, c req
 		// 类型判据在 scm 层（T025）：标签优先、GitLab incident 次之、缺省功能并标出来源。
 		// 两处各判一套，页面与账本迟早给出不同的类型。
 		typ, from := scm.IssueType(issue)
+		reason := ""
+		if strings.TrimSpace(issue.Body) == "" {
+			reason = "正文缺失"
+		}
 		item := issueSyncItem{Number: issue.Number, Title: issue.Title,
-			Type: typ, TypeFrom: from, State: issue.State, URL: issue.URL}
+			Type: typ, TypeFrom: from, State: issue.State, URL: issue.URL, Reason: &reason}
 		src := &store.ItemSource{
 			Kind: "issue", Provider: binding.Provider, Repo: binding.Repo,
 			Number: issue.Number, Title: issue.Title, URL: issue.URL,
-			Revision: issue.Revision, State: issue.State, Type: typ, TypeFrom: from, ReadAt: stamp,
+			Revision: issue.Revision, State: issue.State, Type: typ, TypeFrom: from, ReadAt: stamp, Reason: &reason,
 		}
 		op := itemNumberOperation{id: opPrefix + "/" + url.PathEscape(issue.Number), actor: c.Role.String()}
 		id, change, err := s.syncIssue(r.Context(), in.Unit, op, src, floor)
@@ -173,7 +178,9 @@ func (s *Server) syncIssue(ctx context.Context, unit string, op itemNumberOperat
 		var payload any
 		if current != nil {
 			old := current.Source
-			if old.Revision == src.Revision && old.State == src.State && old.Type == src.Type && old.Title == src.Title {
+			// 旧快照缺字段时，同一 revision 的首次实读也要补一次判定。
+			sameReason := old.Reason != nil && src.Reason != nil && *old.Reason == *src.Reason
+			if old.Revision == src.Revision && old.State == src.State && old.Type == src.Type && old.Title == src.Title && sameReason {
 				return current.ID, "", nil
 			}
 			// 来源关闭或重开只影响出处，交付历史仍由原来的事实重放。

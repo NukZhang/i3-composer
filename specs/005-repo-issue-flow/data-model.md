@@ -72,6 +72,7 @@ type ItemSource struct {
 	Type     string `json:"type,omitempty"`     // feature | defect
 	TypeFrom string `json:"typeFrom,omitempty"` // label | issueType | default
 	ReadAt   string `json:"readAt,omitempty"`
+	Reason   *string `json:"reason,omitempty"` // nil 为未知，空字符串为已读到非空正文
 }
 ```
 
@@ -126,4 +127,4 @@ type ItemSource struct {
 - issue 标题超过 80 字时截断到 80 并在来源里保留完整标题（`Item.Title` 上限沿用现有 80）。
 - 同一 issue 读成两个工作项：以 `(provider, repo, number)` 唯一确定；若已存在则只更新来源，不新建。
 - 一个工作项多个 issue：目前不支持（`Item.Source` 单值）；合并场景按「拆成多条」处理，写入文档说明。
-- 空正文 issue：照建，`type` 按标签或默认值，`reason` 标「正文缺失」由页面提示。
+- 空或纯空白正文 issue 照建，`type` 按标签或默认值，`reason` 标「正文缺失」。真实同步读到非空正文时写入空字符串清除提示。旧事实省略 `reason` 时保留此前判定，尚无判定时保持未知，直到真实同步补齐。

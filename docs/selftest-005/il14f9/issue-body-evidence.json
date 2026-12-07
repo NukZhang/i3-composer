@@ -1,0 +1,790 @@
+{
+  "unit": "body-7e32e909",
+  "fixtures": {
+    "initial": [
+      {
+        "iid": 11,
+        "title": "空正文 Issue 长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长",
+        "description": "",
+        "labels": [],
+        "state": "opened",
+        "updated_at": "r11",
+        "web_url": "http://127.0.0.1:54303/group/body-fixture/-/issues/11"
+      },
+      {
+        "iid": 12,
+        "title": "仅空白 Issue",
+        "description": " \t\r\n　",
+        "labels": [
+          "bug"
+        ],
+        "state": "opened",
+        "updated_at": "r12",
+        "web_url": "http://127.0.0.1:54303/group/body-fixture/-/issues/12"
+      },
+      {
+        "iid": 13,
+        "title": "非空正文 Issue",
+        "description": "第一行：保存导入记录。\n第二行：保留正文原样。",
+        "labels": [],
+        "state": "opened",
+        "updated_at": "r13",
+        "web_url": "http://127.0.0.1:54303/group/body-fixture/-/issues/13"
+      }
+    ],
+    "revised": [
+      {
+        "iid": 11,
+        "title": "空正文 Issue 长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长",
+        "description": "后补的原始说明。",
+        "labels": [],
+        "state": "opened",
+        "updated_at": "r11",
+        "web_url": "http://127.0.0.1:54303/group/body-fixture/-/issues/11"
+      },
+      {
+        "iid": 12,
+        "title": "仅空白 Issue",
+        "description": " \t\r\n　",
+        "labels": [
+          "bug"
+        ],
+        "state": "opened",
+        "updated_at": "r12",
+        "web_url": "http://127.0.0.1:54303/group/body-fixture/-/issues/12"
+      },
+      {
+        "iid": 13,
+        "title": "非空正文 Issue",
+        "description": " \n　",
+        "labels": [],
+        "state": "opened",
+        "updated_at": "r13",
+        "web_url": "http://127.0.0.1:54303/group/body-fixture/-/issues/13"
+      }
+    ],
+    "legacy": [
+      {
+        "iid": 14,
+        "title": "旧事实空正文 Issue",
+        "description": "",
+        "state": "opened",
+        "updated_at": "r14",
+        "labels": [],
+        "web_url": "http://127.0.0.1:54303/group/body-fixture/-/issues/14"
+      },
+      {
+        "iid": 15,
+        "title": "旧事实非空正文 Issue",
+        "description": "第一行：保存导入记录。\n第二行：保留正文原样。",
+        "state": "opened",
+        "updated_at": "r15",
+        "labels": [],
+        "web_url": "http://127.0.0.1:54303/group/body-fixture/-/issues/15"
+      }
+    ]
+  },
+  "replies": {
+    "concurrentCreate": [
+      {
+        "read": 3,
+        "created": 3,
+        "updated": 0,
+        "unchanged": 0
+      },
+      {
+        "read": 3,
+        "created": 0,
+        "updated": 0,
+        "unchanged": 3
+      }
+    ],
+    "sameRevisionChange": {
+      "read": 3,
+      "created": 0,
+      "updated": 2,
+      "unchanged": 1
+    },
+    "legacyCreate": {
+      "read": 5,
+      "created": 2,
+      "updated": 0,
+      "unchanged": 3
+    },
+    "concurrentUpgrade": [
+      {
+        "read": 5,
+        "created": 0,
+        "updated": 2,
+        "unchanged": 3
+      },
+      {
+        "read": 5,
+        "created": 0,
+        "updated": 0,
+        "unchanged": 5
+      }
+    ],
+    "concurrentRetry": [
+      {
+        "read": 5,
+        "created": 0,
+        "updated": 0,
+        "unchanged": 5
+      },
+      {
+        "read": 5,
+        "created": 0,
+        "updated": 0,
+        "unchanged": 5
+      }
+    ]
+  },
+  "ledgerHeads": {
+    "initial": {
+      "seq": 4,
+      "hash": "sha256:ecbc576c52642c5053b5c23cc3c11b9a5da01bc107abd2f7d667fd0ea2b98268"
+    },
+    "retry": {
+      "seq": 4,
+      "hash": "sha256:ecbc576c52642c5053b5c23cc3c11b9a5da01bc107abd2f7d667fd0ea2b98268"
+    },
+    "updated": {
+      "seq": 6,
+      "hash": "sha256:6ff144b29045627206e258e3480d4afc91bc06f0530eea0041f5fcb2dde89cea"
+    },
+    "updatedRetry": {
+      "seq": 6,
+      "hash": "sha256:6ff144b29045627206e258e3480d4afc91bc06f0530eea0041f5fcb2dde89cea"
+    },
+    "legacy": {
+      "seq": 8,
+      "hash": "sha256:4e2ebd0aff25f4050462390843ca82bbf500b881c408997b4715a2fd801ab2ca"
+    },
+    "upgraded": {
+      "seq": 10,
+      "hash": "sha256:3dd3c75aada2d5bc97e0e5bd71f7fe9bd29a3cbca1cd99fc435770c5fd0a8760"
+    },
+    "upgradeRetry": {
+      "seq": 10,
+      "hash": "sha256:3dd3c75aada2d5bc97e0e5bd71f7fe9bd29a3cbca1cd99fc435770c5fd0a8760"
+    }
+  },
+  "facts": [
+    {
+      "seq": 2,
+      "at": "2026-12-07T15:08:30Z",
+      "pbc": "body-7e32e909",
+      "opId": "issues/sync-source/body-7e32e909/gitlab/group%2Fbody-fixture/11/r11/AH7KMR6MP3YFXLDJFJ36M2OKVU/create",
+      "prev": "sha256:cf7b73cadd0ae7f0de7887409f3abff2ab9ffdf5ed4d271cdfde2f3c29025852",
+      "hash": "sha256:c5e9f2edaabdf250409d93fbce5471029d45896c9d6f68837dd23fb281c0868b",
+      "type": "item.created",
+      "actor": "BA",
+      "payload": {
+        "st": "todo",
+        "mode": "fast",
+        "env": "test",
+        "run": "idea",
+        "source": {
+          "type": "feature",
+          "readAt": "12-07 23:08",
+          "kind": "issue",
+          "provider": "gitlab",
+          "title": "空正文 Issue 长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长",
+          "typeFrom": "default",
+          "reason": "正文缺失",
+          "repo": "group/body-fixture",
+          "number": "11",
+          "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/11",
+          "revision": "r11",
+          "state": "open"
+        },
+        "id": "US-01",
+        "t": "空正文 Issue 长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长",
+        "owner": "BA",
+        "kind": "Story",
+        "pbc": "body-7e32e909",
+        "type": "feature",
+        "step": 0,
+        "pt": 2
+      }
+    },
+    {
+      "opId": "issues/sync-source/body-7e32e909/gitlab/group%2Fbody-fixture/12/r12/ROFKZEQ7LHW4QDRJ6K7SZLDCGG/create",
+      "payload": {
+        "mode": "fast",
+        "source": {
+          "repo": "group/body-fixture",
+          "number": "12",
+          "title": "仅空白 Issue",
+          "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/12",
+          "state": "open",
+          "typeFrom": "label",
+          "readAt": "12-07 23:08",
+          "kind": "issue",
+          "provider": "gitlab",
+          "revision": "r12",
+          "type": "defect",
+          "reason": "正文缺失"
+        },
+        "t": "仅空白 Issue",
+        "pt": 2,
+        "owner": "BA",
+        "kind": "Story",
+        "type": "defect",
+        "env": "test",
+        "run": "idea",
+        "step": 0,
+        "id": "US-02",
+        "st": "todo",
+        "pbc": "body-7e32e909"
+      },
+      "prev": "sha256:c5e9f2edaabdf250409d93fbce5471029d45896c9d6f68837dd23fb281c0868b",
+      "hash": "sha256:e2a384238e8940554698e2df212ec5ce18da3d7d3c82aedbcc9dc2dcfbe4f77e",
+      "seq": 3,
+      "at": "2026-12-07T15:08:30Z",
+      "type": "item.created",
+      "actor": "BA",
+      "pbc": "body-7e32e909"
+    },
+    {
+      "payload": {
+        "st": "todo",
+        "type": "feature",
+        "mode": "fast",
+        "run": "idea",
+        "step": 0,
+        "source": {
+          "reason": "",
+          "repo": "group/body-fixture",
+          "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/13",
+          "revision": "r13",
+          "readAt": "12-07 23:08",
+          "kind": "issue",
+          "provider": "gitlab",
+          "number": "13",
+          "title": "非空正文 Issue",
+          "state": "open",
+          "type": "feature",
+          "typeFrom": "default"
+        },
+        "t": "非空正文 Issue",
+        "pt": 2,
+        "owner": "BA",
+        "kind": "Story",
+        "pbc": "body-7e32e909",
+        "env": "test",
+        "id": "US-03"
+      },
+      "at": "2026-12-07T15:08:30Z",
+      "actor": "BA",
+      "pbc": "body-7e32e909",
+      "prev": "sha256:e2a384238e8940554698e2df212ec5ce18da3d7d3c82aedbcc9dc2dcfbe4f77e",
+      "hash": "sha256:ecbc576c52642c5053b5c23cc3c11b9a5da01bc107abd2f7d667fd0ea2b98268",
+      "seq": 4,
+      "type": "item.created",
+      "opId": "issues/sync-source/body-7e32e909/gitlab/group%2Fbody-fixture/13/r13/WK2USLQCUCIKV77D2FDWTOTNKO/create"
+    },
+    {
+      "payload": {
+        "id": "US-01",
+        "source": {
+          "kind": "issue",
+          "provider": "gitlab",
+          "repo": "group/body-fixture",
+          "title": "空正文 Issue 长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长",
+          "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/11",
+          "state": "open",
+          "type": "feature",
+          "reason": "",
+          "number": "11",
+          "revision": "r11",
+          "typeFrom": "default",
+          "readAt": "12-07 23:08"
+        }
+      },
+      "seq": 5,
+      "opId": "issues/sync-source/body-7e32e909/gitlab/group%2Fbody-fixture/11/r11/K5NAXZXJ3CWQX6QR2ZJ2CVFEYT/source/open",
+      "prev": "sha256:ecbc576c52642c5053b5c23cc3c11b9a5da01bc107abd2f7d667fd0ea2b98268",
+      "hash": "sha256:8978b51aed40d8c714b230906d64cdeada94ebcc8a7df5564ab7f79db5c3c0e0",
+      "at": "2026-12-07T15:08:31Z",
+      "type": "item.source",
+      "actor": "BA",
+      "pbc": "body-7e32e909"
+    },
+    {
+      "pbc": "body-7e32e909",
+      "opId": "issues/sync-source/body-7e32e909/gitlab/group%2Fbody-fixture/13/r13/HLH5EIATM3ZDFQPOMDGZ5KVKOQ/source/open",
+      "prev": "sha256:8978b51aed40d8c714b230906d64cdeada94ebcc8a7df5564ab7f79db5c3c0e0",
+      "at": "2026-12-07T15:08:31Z",
+      "type": "item.source",
+      "payload": {
+        "id": "US-03",
+        "source": {
+          "type": "feature",
+          "title": "非空正文 Issue",
+          "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/13",
+          "state": "open",
+          "typeFrom": "default",
+          "readAt": "12-07 23:08",
+          "reason": "正文缺失",
+          "kind": "issue",
+          "provider": "gitlab",
+          "repo": "group/body-fixture",
+          "number": "13",
+          "revision": "r13"
+        }
+      },
+      "hash": "sha256:6ff144b29045627206e258e3480d4afc91bc06f0530eea0041f5fcb2dde89cea",
+      "seq": 6,
+      "actor": "BA"
+    },
+    {
+      "seq": 7,
+      "type": "item.created",
+      "pbc": "body-7e32e909",
+      "hash": "sha256:b37f2a49e02d92bc0681d24c1055aa2b07131d472246d51e216c985b356e0cc9",
+      "at": "2026-12-07T15:08:32Z",
+      "actor": "BA",
+      "opId": "issues/sync-source/body-7e32e909/gitlab/group%2Fbody-fixture/14/r14/LQ4TTKTFUEY3IWWHMTSOQIAANR/create",
+      "payload": {
+        "pt": 2,
+        "owner": "BA",
+        "kind": "Story",
+        "pbc": "body-7e32e909",
+        "type": "feature",
+        "env": "test",
+        "step": 0,
+        "source": {
+          "repo": "group/body-fixture",
+          "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/14",
+          "revision": "r14",
+          "state": "open",
+          "type": "feature",
+          "typeFrom": "default",
+          "kind": "issue",
+          "provider": "gitlab",
+          "number": "14",
+          "title": "旧事实空正文 Issue",
+          "readAt": "12-07 23:08"
+        },
+        "id": "US-04",
+        "t": "旧事实空正文 Issue",
+        "st": "todo",
+        "mode": "fast",
+        "run": "idea"
+      },
+      "prev": "sha256:6ff144b29045627206e258e3480d4afc91bc06f0530eea0041f5fcb2dde89cea"
+    },
+    {
+      "seq": 8,
+      "type": "item.created",
+      "opId": "issues/sync-source/body-7e32e909/gitlab/group%2Fbody-fixture/15/r15/N3QELBZWCPTP3AFDB7FCBOGDLY/create",
+      "payload": {
+        "id": "US-05",
+        "t": "旧事实非空正文 Issue",
+        "pt": 2,
+        "st": "todo",
+        "owner": "BA",
+        "pbc": "body-7e32e909",
+        "type": "feature",
+        "mode": "fast",
+        "kind": "Story",
+        "env": "test",
+        "run": "idea",
+        "step": 0,
+        "source": {
+          "revision": "r15",
+          "type": "feature",
+          "readAt": "12-07 23:08",
+          "repo": "group/body-fixture",
+          "number": "15",
+          "title": "旧事实非空正文 Issue",
+          "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/15",
+          "state": "open",
+          "typeFrom": "default",
+          "kind": "issue",
+          "provider": "gitlab"
+        }
+      },
+      "at": "2026-12-07T15:08:32Z",
+      "actor": "BA",
+      "pbc": "body-7e32e909",
+      "prev": "sha256:b37f2a49e02d92bc0681d24c1055aa2b07131d472246d51e216c985b356e0cc9",
+      "hash": "sha256:4e2ebd0aff25f4050462390843ca82bbf500b881c408997b4715a2fd801ab2ca"
+    },
+    {
+      "prev": "sha256:4e2ebd0aff25f4050462390843ca82bbf500b881c408997b4715a2fd801ab2ca",
+      "seq": 9,
+      "type": "item.source",
+      "actor": "BA",
+      "pbc": "body-7e32e909",
+      "opId": "issues/sync-source/body-7e32e909/gitlab/group%2Fbody-fixture/14/r14/IW5DMJVQQ4PC5WJ3JDREZKOXGW/source/open",
+      "payload": {
+        "id": "US-04",
+        "source": {
+          "number": "14",
+          "title": "旧事实空正文 Issue",
+          "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/14",
+          "state": "open",
+          "typeFrom": "default",
+          "reason": "正文缺失",
+          "kind": "issue",
+          "provider": "gitlab",
+          "repo": "group/body-fixture",
+          "revision": "r14",
+          "type": "feature",
+          "readAt": "12-07 23:08"
+        }
+      },
+      "hash": "sha256:a540ccc0b20b8c54365b24fa2089908dce3ae8dfb4ab7ae6d869cefe03784760",
+      "at": "2026-12-07T15:08:32Z"
+    },
+    {
+      "actor": "BA",
+      "pbc": "body-7e32e909",
+      "opId": "issues/sync-source/body-7e32e909/gitlab/group%2Fbody-fixture/15/r15/FXNEUWNVG5AQHM6AUA333ZLH4B/source/open",
+      "payload": {
+        "id": "US-05",
+        "source": {
+          "repo": "group/body-fixture",
+          "number": "15",
+          "revision": "r15",
+          "typeFrom": "default",
+          "title": "旧事实非空正文 Issue",
+          "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/15",
+          "state": "open",
+          "type": "feature",
+          "readAt": "12-07 23:08",
+          "reason": "",
+          "kind": "issue",
+          "provider": "gitlab"
+        }
+      },
+      "prev": "sha256:a540ccc0b20b8c54365b24fa2089908dce3ae8dfb4ab7ae6d869cefe03784760",
+      "hash": "sha256:3dd3c75aada2d5bc97e0e5bd71f7fe9bd29a3cbca1cd99fc435770c5fd0a8760",
+      "seq": 10,
+      "at": "2026-12-07T15:08:32Z",
+      "type": "item.source"
+    }
+  ],
+  "displays": {
+    "initial": {
+      "pool": [
+        {
+          "id": "US-01",
+          "source": {
+            "kind": "issue",
+            "number": "11",
+            "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/11",
+            "state": "open",
+            "reason": "正文缺失"
+          }
+        },
+        {
+          "id": "US-02",
+          "source": {
+            "kind": "issue",
+            "number": "12",
+            "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/12",
+            "state": "open",
+            "reason": "正文缺失"
+          }
+        },
+        {
+          "id": "US-03",
+          "source": {
+            "kind": "issue",
+            "number": "13",
+            "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/13",
+            "state": "open",
+            "reason": ""
+          }
+        }
+      ],
+      "items": [
+        {
+          "number": "11",
+          "source": {
+            "kind": "issue",
+            "number": "11",
+            "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/11",
+            "state": "open",
+            "reason": "正文缺失"
+          },
+          "detailMarker": true,
+          "linkURL": "http://127.0.0.1:54303/group/body-fixture/-/issues/11",
+          "detailLinkURL": "http://127.0.0.1:54303/group/body-fixture/-/issues/11"
+        },
+        {
+          "number": "12",
+          "source": {
+            "kind": "issue",
+            "number": "12",
+            "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/12",
+            "state": "open",
+            "reason": "正文缺失"
+          },
+          "detailMarker": true,
+          "linkURL": "http://127.0.0.1:54303/group/body-fixture/-/issues/12",
+          "detailLinkURL": "http://127.0.0.1:54303/group/body-fixture/-/issues/12"
+        },
+        {
+          "number": "13",
+          "source": {
+            "kind": "issue",
+            "number": "13",
+            "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/13",
+            "state": "open",
+            "reason": ""
+          },
+          "detailMarker": false,
+          "linkURL": "http://127.0.0.1:54303/group/body-fixture/-/issues/13",
+          "detailLinkURL": "http://127.0.0.1:54303/group/body-fixture/-/issues/13"
+        }
+      ]
+    },
+    "updated": {
+      "pool": [
+        {
+          "id": "US-01",
+          "source": {
+            "kind": "issue",
+            "number": "11",
+            "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/11",
+            "state": "open",
+            "reason": ""
+          }
+        },
+        {
+          "id": "US-02",
+          "source": {
+            "kind": "issue",
+            "number": "12",
+            "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/12",
+            "state": "open",
+            "reason": "正文缺失"
+          }
+        },
+        {
+          "id": "US-03",
+          "source": {
+            "kind": "issue",
+            "number": "13",
+            "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/13",
+            "state": "open",
+            "reason": "正文缺失"
+          }
+        }
+      ],
+      "items": [
+        {
+          "number": "11",
+          "source": {
+            "kind": "issue",
+            "number": "11",
+            "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/11",
+            "state": "open",
+            "reason": ""
+          },
+          "detailMarker": false,
+          "linkURL": "http://127.0.0.1:54303/group/body-fixture/-/issues/11",
+          "detailLinkURL": "http://127.0.0.1:54303/group/body-fixture/-/issues/11"
+        },
+        {
+          "number": "12",
+          "source": {
+            "kind": "issue",
+            "number": "12",
+            "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/12",
+            "state": "open",
+            "reason": "正文缺失"
+          },
+          "detailMarker": true,
+          "linkURL": "http://127.0.0.1:54303/group/body-fixture/-/issues/12",
+          "detailLinkURL": "http://127.0.0.1:54303/group/body-fixture/-/issues/12"
+        },
+        {
+          "number": "13",
+          "source": {
+            "kind": "issue",
+            "number": "13",
+            "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/13",
+            "state": "open",
+            "reason": "正文缺失"
+          },
+          "detailMarker": true,
+          "linkURL": "http://127.0.0.1:54303/group/body-fixture/-/issues/13",
+          "detailLinkURL": "http://127.0.0.1:54303/group/body-fixture/-/issues/13"
+        }
+      ]
+    },
+    "legacy": {
+      "pool": [
+        {
+          "id": "US-01",
+          "source": {
+            "kind": "issue",
+            "number": "11",
+            "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/11",
+            "state": "open",
+            "reason": ""
+          }
+        },
+        {
+          "id": "US-02",
+          "source": {
+            "kind": "issue",
+            "number": "12",
+            "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/12",
+            "state": "open",
+            "reason": "正文缺失"
+          }
+        },
+        {
+          "id": "US-03",
+          "source": {
+            "kind": "issue",
+            "number": "13",
+            "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/13",
+            "state": "open",
+            "reason": "正文缺失"
+          }
+        },
+        {
+          "id": "US-04",
+          "source": {
+            "kind": "issue",
+            "number": "14",
+            "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/14",
+            "state": "open"
+          }
+        },
+        {
+          "id": "US-05",
+          "source": {
+            "kind": "issue",
+            "number": "15",
+            "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/15",
+            "state": "open"
+          }
+        }
+      ],
+      "items": [
+        {
+          "number": "14",
+          "source": {
+            "kind": "issue",
+            "number": "14",
+            "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/14",
+            "state": "open"
+          },
+          "detailMarker": false,
+          "linkURL": "http://127.0.0.1:54303/group/body-fixture/-/issues/14",
+          "detailLinkURL": "http://127.0.0.1:54303/group/body-fixture/-/issues/14"
+        },
+        {
+          "number": "15",
+          "source": {
+            "kind": "issue",
+            "number": "15",
+            "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/15",
+            "state": "open"
+          },
+          "detailMarker": false,
+          "linkURL": "http://127.0.0.1:54303/group/body-fixture/-/issues/15",
+          "detailLinkURL": "http://127.0.0.1:54303/group/body-fixture/-/issues/15"
+        }
+      ]
+    },
+    "upgraded": {
+      "pool": [
+        {
+          "id": "US-01",
+          "source": {
+            "kind": "issue",
+            "number": "11",
+            "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/11",
+            "state": "open",
+            "reason": ""
+          }
+        },
+        {
+          "id": "US-02",
+          "source": {
+            "kind": "issue",
+            "number": "12",
+            "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/12",
+            "state": "open",
+            "reason": "正文缺失"
+          }
+        },
+        {
+          "id": "US-03",
+          "source": {
+            "kind": "issue",
+            "number": "13",
+            "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/13",
+            "state": "open",
+            "reason": "正文缺失"
+          }
+        },
+        {
+          "id": "US-04",
+          "source": {
+            "kind": "issue",
+            "number": "14",
+            "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/14",
+            "state": "open",
+            "reason": "正文缺失"
+          }
+        },
+        {
+          "id": "US-05",
+          "source": {
+            "kind": "issue",
+            "number": "15",
+            "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/15",
+            "state": "open",
+            "reason": ""
+          }
+        }
+      ],
+      "items": [
+        {
+          "number": "14",
+          "source": {
+            "kind": "issue",
+            "number": "14",
+            "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/14",
+            "state": "open",
+            "reason": "正文缺失"
+          },
+          "detailMarker": true,
+          "linkURL": "http://127.0.0.1:54303/group/body-fixture/-/issues/14",
+          "detailLinkURL": "http://127.0.0.1:54303/group/body-fixture/-/issues/14"
+        },
+        {
+          "number": "15",
+          "source": {
+            "kind": "issue",
+            "number": "15",
+            "url": "http://127.0.0.1:54303/group/body-fixture/-/issues/15",
+            "state": "open",
+            "reason": ""
+          },
+          "detailMarker": false,
+          "linkURL": "http://127.0.0.1:54303/group/body-fixture/-/issues/15",
+          "detailLinkURL": "http://127.0.0.1:54303/group/body-fixture/-/issues/15"
+        }
+      ]
+    }
+  },
+  "upstreamMethods": [
+    "GET"
+  ],
+  "checks": {
+    "total": 143,
+    "passed": 143
+  }
+}

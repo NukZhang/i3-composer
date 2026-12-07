@@ -7,6 +7,7 @@ import { icon } from '../icons.js';
 import { kindCls, kindText, WORKER_NAME } from '../derive.js';
 import ProjectOverview from '../components/ProjectOverview.vue';
 import RepoFlowPanel from '../components/RepoFlowPanel.vue';
+import ItemIssueSource from '../components/ItemIssueSource.vue';
 
 // 项目页：一个项目一份 BRD、多个交付单元。空项目就该看起来是空的——
 // 不塞假数据，否则评审时会把「模板」当成「已经做出来的东西」。
@@ -71,9 +72,6 @@ function runCls(x) {
 }
 function backlogText(x) {
   return phaseOf(x).backlog?.text || '判不了';
-}
-function isIssueWebURL(url) {
-  return /^https?:\/\//i.test(url || '');
 }
 function openItem(x) {
   S.pbcId = x.pbc;
@@ -369,13 +367,7 @@ async function submitTask() {
             <td class="mono" :style="{ color: x.kind === 'Story' ? 'var(--purple)' : 'var(--tx-6)' }">{{ x.id }}</td>
             <td>{{ x.t }}<div class="small muted">{{ x.kind }} · {{ ownerName(x.owner) }}</div></td>
             <td class="small" :data-testid="'pool-source-' + x.id">
-              <template v-if="x.source?.kind === 'issue'">
-                <a v-if="isIssueWebURL(x.source.url)" :href="x.source.url" target="_blank" rel="noopener noreferrer"
-                  style="color: var(--info)" @click.stop>{{ x.source.number ? '#' + x.source.number : '仓库 Issue' }}</a>
-                <span v-else>{{ x.source.number ? '#' + x.source.number : '仓库 Issue' }}</span>
-                <div v-if="x.source.state === 'closed'"><span class="tag t-gray">来源已关闭</span></div>
-              </template>
-              <span v-else class="muted">i3 内创建</span>
+              <ItemIssueSource :source="x.source" />
             </td>
             <td class="small muted">{{ x.pbc }}</td>
             <td class="mono">{{ x.pt }}</td>

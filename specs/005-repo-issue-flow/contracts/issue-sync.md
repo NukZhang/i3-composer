@@ -24,7 +24,7 @@
   "skipped": 2,        // 被过滤掉的（PR、已排除标签等）
   "items": [           // 本轮新建或更新的工作项
     { "id": "US-05", "number": "12", "title": "缴费重复入账", "type": "defect",
-      "typeFrom": "label", "state": "open", "url": "https://gitlab…/issues/12" }
+      "typeFrom": "label", "state": "open", "url": "https://gitlab…/issues/12", "reason": "正文缺失" }
   ],
   "checkedAt": "2026-12-07 10:10"
 }
@@ -32,11 +32,14 @@
 
 `more=true` 时，页面必须显示「本轮读到第 100 条，还有剩余」——不得显示「已全部读取」（FR-010）。
 
+`items[].reason` 表示本轮实读到的正文状态。空或纯空白为「正文缺失」，非空为 `""`。需求池和详情从事实投影的 `source.reason` 读取同一标记，原文通过来源链接回查。旧事实缺字段时表示正文状态未知。
+
 ## 幂等
 
 - 预留编号的操作键为 `issues/sync-source/<unit>/<provider>/<repo>/<number>`，仓库标识和 Issue 编号按路径段转义。同步与手工建单、验收修复共用当前前缀的编号账本。同一来源重试复用预留编号，Issue 同步支持多位编号。
 - 单元事实的操作键在来源键后附加 revision、请求尝试和 `/create` 或 `/source/<state>`。按单元账本序号追加 `FactItemCreated` 或 `FactItemSource`，竞争后重读工作项再决定响应计数。
 - 重复读取相同的来源快照返回 `unchanged`，不追加事实。旧事实按原字段回放，旧操作键保留原值。
+- 即使 revision 相同，首次确认旧快照的正文状态或正文有无发生变化都会追加一次 `item.source`。随后重复读取相同状态返回 `unchanged`。
 
 ## 错误
 

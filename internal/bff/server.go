@@ -456,6 +456,30 @@ func toTask(it *store.Item) Task {
 	}
 }
 
+// 列表和详情复用来源摘要，页面用同一份事实投影判断正文提示。
+type taskWithSource struct {
+	Task
+	Source *itemSourceSummary `json:"source,omitempty"`
+}
+
+type itemSourceSummary struct {
+	Kind   string  `json:"kind"`
+	Number string  `json:"number,omitempty"`
+	URL    string  `json:"url,omitempty"`
+	State  string  `json:"state,omitempty"`
+	Reason *string `json:"reason,omitempty"`
+}
+
+func toTaskWithSource(it *store.Item) taskWithSource {
+	out := taskWithSource{Task: toTask(it)}
+	if src := it.Source; src != nil {
+		out.Source = &itemSourceSummary{
+			Kind: src.Kind, Number: src.Number, URL: src.URL, State: src.State, Reason: src.Reason,
+		}
+	}
+	return out
+}
+
 func (s *Server) load(r *http.Request, pbc string) (*store.View, error) {
 	facts, err := s.Log.Load(r.Context(), pbc)
 	if err != nil {
@@ -659,7 +683,7 @@ func (s *Server) getItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	}
 	ledger.view, ledger.facts = v, fs
 	status := itemStatus(ledger, it, c)
-	out := map[string]any{"item": toTask(it), "facts": facts, "status": status}
+	out := map[string]any{"item": toTaskWithSource(it), "facts": facts, "status": status}
 	if it.Repair != nil {
 		out["repairInputs"] = map[string]any{
 			"accept": it.Accept, "data": it.Data, "acceptBy": it.AcceptBy, "complyBy": it.ComplyBy,
