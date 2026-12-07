@@ -207,3 +207,49 @@ func (s *Server) newIssueItemID(ctx context.Context, unit string) (string, error
 	}
 	return fmt.Sprintf("US-%02d", max+1), nil
 }
+
+// ---------- Backlog Story 的来源 issue（005 / US4） ----------
+//
+// 需求从仓库读进来之后，Backlog 里拆出的 Story 有时与某条 issue 是同一件事。
+// 页面需要能点回去，但不能为此改生成产物：这里是只读匹配，写进草稿会让历史版本的
+// 对照随生成变化漂移，也让「哪一版对应哪条 issue」失去可核对性。
+//
+// 匹配口径是标题逐字相等：模糊匹配会把「超期冻结」与「超期冻结（二期）」拼成一条，
+// 点回去的就不是用户当时说的那条需求。没有同名 issue 时如实是空。
+
+// backlogStoryIssues 为草稿里每条 Story 找同名的来源 issue。
+func (s *Server) backlogStoryIssues(r *http.Request, job store.BacklogGeneration, view *backlogViewDraft) map[string]*backlogStoryIssue {
+	// 没有绑定仓库或读不到单元账本时，结论只能是「没有出处」——不猜。
+	binding, err := s.projectRepoBinding(r.Context(), job.ProjectID)
+	if err != nil || binding == nil || view == nil {
+		return nil
+	}
+	facts, err := s.Log.Load(r.Context(), job.UnitID)
+	if err != nil {
+		return nil
+	}
+	v, err := store.Project(job.UnitID, facts)
+	if err != nil || len(v.Items) == 0 {
+		return nil
+	}
+	byTitle := map[string]*backlogStoryIssue{}
+	for _, it := range v.Items {
+		if it.Source == nil || it.Source.Kind != "issue" || it.Source.Title == "" {
+			continue
+		}
+		byTitle[it.Source.Title] = &backlogStoryIssue{
+			ID: it.ID, Number: it.Source.Number, URL: it.Source.URL,
+			State: it.Source.State, Title: it.Source.Title,
+		}
+	}
+	if len(byTitle) == 0 {
+		return nil
+	}
+	out := make(map[string]*backlogStoryIssue, len(view.Stories))
+	for _, story := range view.Stories {
+		// 没有同名 issue 的 Story 显式给 nil：页面据此说「无出处」，
+		// 而不是把「还没查」与「查过没有」混成同一件事。
+		out[story.ID] = byTitle[story.Title]
+	}
+	return out
+}
