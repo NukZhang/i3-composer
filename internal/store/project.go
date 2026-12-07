@@ -251,6 +251,31 @@ type Item struct {
 	// Admit 是最近一次入口准入的结论。它不参与 run 状态机——
 	// 那是 workflow 的事；这里只回答「进流水线之前判过什么」。
 	Admit *AdmitInfo `json:"admit,omitempty"`
+
+	// Source 是工作项的出处（005）：来自绑定仓库的 issue，还是 i3 内手工创建。
+	//
+	// 老账本没有这个字段时为 nil，页面据此显示「i3 内创建」——不能因为读不到出处
+	// 就把它当成「没有出处的非法数据」。
+	Source *ItemSource `json:"source,omitempty"`
+}
+
+// ItemSource 是一条工作项在仓库里的出处快照。
+//
+// 它回答「这条需求从哪来、读的是哪一版」：Number 与 URL 用于回查，
+// Revision 与 ReadAt 固定「读到哪一刻」，State 随同步更新（关闭/重开）。
+// 它不参与交付状态机——关掉 issue 不能抹掉已经发生的交付历史（FR-009）。
+type ItemSource struct {
+	Kind     string `json:"kind"`               // issue | i3
+	Provider string `json:"provider,omitempty"` // github | gitlab
+	Repo     string `json:"repo,omitempty"`
+	Number   string `json:"number,omitempty"`   // GitHub number / GitLab iid
+	Title    string `json:"title,omitempty"`    // 读取时的原始标题（不截断）
+	URL      string `json:"url,omitempty"`      // 直达链接
+	Revision string `json:"revision,omitempty"` // 读取时的 updated_at
+	State    string `json:"state,omitempty"`    // open | closed
+	Type     string `json:"type,omitempty"`     // feature | defect
+	TypeFrom string `json:"typeFrom,omitempty"` // label | issueType | default
+	ReadAt   string `json:"readAt,omitempty"`
 }
 
 // RepairRef 固定这条修复项来自哪次验收失败。重验只处理仍有效的那次失败。
