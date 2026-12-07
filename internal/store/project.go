@@ -634,6 +634,68 @@ func apply(v *View, f Fact) error {
 		}
 		v.Items[it.ID] = &it
 
+	case FactItemSource:
+		// 只覆盖来源状态，不动 Run/St/Version/Tag。
+		//
+		// 为什么必须分开写：issue 在 Git 上被关掉，只是「来源关闭」；
+		// 这条工作项已经跑过的交付、打过的 tag、留下的测试结果都还是发生过的事。
+		// 若把整条 Item 重写一遍，关一条 issue 就等于抹掉交付历史（FR-009）。
+		var p struct {
+			ID     string      `json:"id"`
+			Source *ItemSource `json:"source"`
+		}
+		if err := dec(&p); err != nil {
+			return err
+		}
+		it := v.Items[p.ID]
+		if it == nil || p.Source == nil {
+			// 工作项还不存在时不凭空造一条：来源是某条已有工作项的属性。
+			return nil
+		}
+		cur := it.Source
+		if cur == nil {
+			cur = &ItemSource{Kind: p.Source.Kind}
+			if cur.Kind == "" {
+				cur.Kind = "issue"
+			}
+		}
+		// 合并而不是替换：这次同步可能只带了 state 与 revision，编号、链接与类型
+		// 在早先那次同步里已经记过，不能因为这次没带就丢掉。
+		if p.Source.Kind != "" {
+			cur.Kind = p.Source.Kind
+		}
+		if p.Source.Provider != "" {
+			cur.Provider = p.Source.Provider
+		}
+		if p.Source.Repo != "" {
+			cur.Repo = p.Source.Repo
+		}
+		if p.Source.Number != "" {
+			cur.Number = p.Source.Number
+		}
+		if p.Source.Title != "" {
+			cur.Title = p.Source.Title
+		}
+		if p.Source.URL != "" {
+			cur.URL = p.Source.URL
+		}
+		if p.Source.Revision != "" {
+			cur.Revision = p.Source.Revision
+		}
+		if p.Source.State != "" {
+			cur.State = p.Source.State
+		}
+		if p.Source.Type != "" {
+			cur.Type = p.Source.Type
+		}
+		if p.Source.TypeFrom != "" {
+			cur.TypeFrom = p.Source.TypeFrom
+		}
+		if p.Source.ReadAt != "" {
+			cur.ReadAt = p.Source.ReadAt
+		}
+		it.Source = cur
+
 	case FactItemAdmitted:
 		// 准入放行。它不改 run（run 是 workflow 的事），只记「判过什么、哪几项没判全」。
 		// waivers 为空 = 五项全过；非空 = 软项没过，页面要挂黄条。
