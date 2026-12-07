@@ -1,0 +1,14 @@
+acceptance_v32
+FAIL 3 发布页提供宿主机可访问的同源核对入口 :: 0
+SUMMARY 77/78 passed
+acceptance_exec
+SUMMARY 41/41 passed
+acceptance_flow
+SUMMARY 41/41 passed
+acceptance_full
+SUMMARY 22/22 passed
+acceptance_v26
+SUMMARY 80/80 passed
+baseline-v32
+FAIL 3 发布页提供宿主机可访问的同源核对入口 :: 0
+SUMMARY 77/78 passed

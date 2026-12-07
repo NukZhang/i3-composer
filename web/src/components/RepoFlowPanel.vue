@@ -98,7 +98,7 @@ async function loadBaseline() {
 }
 
 async function refreshBaseline() {
-  if (reloading.value) return;
+  if (!canPbc.value || reloading.value) return;
   reloading.value = true;
   try {
     const j = await api.refreshRepoBaseline(S.projId);
@@ -209,7 +209,7 @@ watch(() => [unit.value, S.tick], loadReview, { immediate: true });
       <span aria-hidden="true" v-html="icon('git')" />
       <h3>仓库与需求来源</h3>
       <span class="spacer" />
-      <button type="button" class="btn small" :disabled="loading || refreshing || reloading" data-testid="repo-refresh-btn" @click="refreshBaseline">
+      <button v-if="canPbc" type="button" class="btn small" :disabled="loading || refreshing || reloading" data-testid="repo-refresh-btn" @click="refreshBaseline">
         {{ refreshing || reloading ? '重新读取中…' : '重新读取' }}
       </button>
     </div>
@@ -271,7 +271,9 @@ watch(() => [unit.value, S.tick], loadReview, { immediate: true });
       </p>
     </div>
     <p v-else-if="!shownError" class="small muted repo-note" role="status">
-      {{ loading || refreshing || ownLoading ? '正在读取仓库…' : '暂无现状结论。点击「重新读取」获取。' }}
+      <template v-if="!canPbc">当前角色没有现状读取权限。</template>
+      <template v-else-if="loading || refreshing || ownLoading">正在读取仓库…</template>
+      <template v-else>暂无现状结论。点击「重新读取」获取。</template>
     </p>
     <p v-if="shownError" class="small repo-note repo-error" role="alert">读取现状失败。{{ shownError }}</p>
 
