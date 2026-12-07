@@ -14,14 +14,6 @@ import (
 //
 // 权限仍然先判：未登录直接 404，登录了但角色不够直接 403——这与其它接口一致，
 // 不能在「未实现」时把权限检查也省掉，否则真实实现上线时才发现越权路径。
-func (s *Server) syncProjectIssuesNotImplemented(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActBacklog); err != nil {
-		return err
-	}
-	writeNotImplemented(w, "从仓库同步需求")
-	return nil
-}
-
 // writeNotImplemented 回 501，并给出可读的下一步。
 //
 // 用 501 而不是 404/500：404 会被当成「路径不存在」，500 会被当成「服务坏了」，

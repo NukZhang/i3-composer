@@ -313,8 +313,11 @@ func (s *Server) loadReviews(ctx context.Context, id string) (*store.ReviewsView
 }
 
 // projectRepoForUnit 由单元反查所属项目的仓库绑定。
+//
+// 单元登记在共享账本上（units 日志不带 LEDGER_PREFIX 前缀）：隔离实例里读 s.Log
+// 只会得到空的单元表，于是打 tag 后的自动评审整段被跳过、也不报错。
 func (s *Server) projectRepoForUnit(ctx context.Context, unit string) (*store.RepoBinding, error) {
-	facts, err := s.Log.Load(ctx, unitsLog)
+	facts, err := s.sharedLog().Load(ctx, unitsLog)
 	if err != nil {
 		return nil, err
 	}

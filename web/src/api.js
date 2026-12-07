@@ -217,6 +217,20 @@ export const api = {
   testGitCredential: (id) => request('/api/integrations/git-credentials/' + encodeURIComponent(id) + '/test', { method: 'POST' }),
   // v3.3 项目概览（#140）：只读。五类制品状态、当前 Backlog 版本、最近执行、唯一下一步。
   projectOverview: (id) => request('/api/projects/' + encodeURIComponent(id) + '/overview'),
+  // 005：仓库现状、需求同步与交付评审。现状的 GET 是只读，POST 才现读仓库并落账。
+  repoBaseline: (id) => request('/api/projects/' + encodeURIComponent(id) + '/repo/baseline'),
+  refreshRepoBaseline: (id) => request('/api/projects/' + encodeURIComponent(id) + '/repo/baseline', { method: 'POST' }),
+  syncIssues: (id, unit) => request('/api/projects/' + encodeURIComponent(id) + '/issues/sync', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ unit }),
+  }),
+  unitReview: (unit) => request('/api/units/' + encodeURIComponent(unit) + '/review'),
+  openReview: (unit, tag) => request('/api/units/' + encodeURIComponent(unit) + '/review', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tag }),
+  }),
   createWorkspace: (body) => request('/api/workspaces', { method: 'POST', body: JSON.stringify(body) }),
   joinWorkspace: (id) => request('/api/workspaces/join', { method: 'POST', body: JSON.stringify({ id }) }),
   agents: () => request('/api/agents'),
