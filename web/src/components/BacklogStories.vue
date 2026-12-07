@@ -32,6 +32,10 @@ const storyTitle = id => stories.value.find(story => story.id === id)?.title;
 // 「判不了」只用于引用失效（#158）：草稿本身还在，但依据已无法在锁定输入上重新算出。
 const statusLabel = status => status === 'stale' ? '判不了' : status === 'draft' ? '草稿' : (status || '—');
 const acceptance = story => story.acceptanceIds?.join('、') || '未关联';
+// 来源 issue（005）：草稿不写这条对照，读取时按标题逐字匹配，
+// 没有同名 issue 时后端给空值——页面说「无出处」，不说「未查到」。
+const issueOf = story => (props.draft.storyIssues || {})[story.id] || null;
+const issueHref = link => link && /^https?:\/\//i.test(link.url || '') ? link.url : '';
 
 async function selectStory(id) {
   selectedId.value = id;
@@ -78,7 +82,7 @@ onUnmounted(() => sourceRequest?.abort());
       <div class="story-table">
         <table class="tb" aria-label="Story 列表">
           <thead>
-            <tr><th scope="col">编号与标题</th><th scope="col">角色、能力与价值</th><th scope="col">优先级</th><th scope="col">状态</th><th scope="col">验收引用</th></tr>
+            <tr><th scope="col">编号与标题</th><th scope="col">角色、能力与价值</th><th scope="col">优先级</th><th scope="col">状态</th><th scope="col">验收引用</th><th scope="col">来源 issue</th></tr>
           </thead>
           <tbody>
             <tr v-for="story in stories" :key="story.id">
@@ -90,6 +94,16 @@ onUnmounted(() => sourceRequest?.abort());
               <td>{{ story.priority || '未标注' }}</td>
               <td :class="{ 't-warn': story.status === 'stale' }">{{ statusLabel(story.status) }}</td>
               <td>{{ acceptance(story) }}</td>
+              <td class="small" :data-testid="'story-source-' + story.id">
+                <template v-if="issueOf(story)">
+                  <a v-if="issueHref(issueOf(story))" :href="issueHref(issueOf(story))" target="_blank" rel="noopener noreferrer">
+                    #{{ issueOf(story).number || issueOf(story).id }}
+                  </a>
+                  <span v-else>#{{ issueOf(story).number || issueOf(story).id }}</span>
+                  <span v-if="issueOf(story).state === 'closed'" class="tag t-gray" style="margin-left: 4px">来源已关闭</span>
+                </template>
+                <span v-else class="muted">无出处</span>
+              </td>
             </tr>
           </tbody>
         </table>

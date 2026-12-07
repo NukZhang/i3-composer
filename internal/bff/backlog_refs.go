@@ -179,6 +179,20 @@ type backlogViewDraft struct {
 	Rejection         *store.BacklogDraftRejection     `json:"rejection,omitempty"`
 	// Check 是确认前逐项核对的当前结果：编辑过程中就能看到还差什么。
 	Check domain.BacklogConfirmCheck `json:"check"`
+	// StoryIssues 是每条 Story 指回仓库 issue 的出处（005）：按 Story 编号索引。
+	//
+	// 只读、不写生成产物：匹配在读取时按「标题逐字相等」做，有则给链接，没有就明确为空值，
+	// 页面据此显示「无出处」而不是疑似缺失。
+	StoryIssues map[string]*backlogStoryIssue `json:"storyIssues,omitempty"`
+}
+
+// backlogStoryIssue 是一条 Story 的来源 issue 摘要。
+type backlogStoryIssue struct {
+	ID     string `json:"id,omitempty"`     // 需求池里那一项（US-xx）
+	Number string `json:"number,omitempty"` // 仓库 issue 编号
+	URL    string `json:"url,omitempty"`
+	State  string `json:"state,omitempty"`
+	Title  string `json:"title,omitempty"`
 }
 
 func (s *Server) backlogViewDraft(r *http.Request, job store.BacklogGeneration) (*backlogViewDraft, error) {
@@ -197,6 +211,9 @@ func (s *Server) backlogViewDraft(r *http.Request, job store.BacklogGeneration) 
 	if err != nil {
 		return nil, err
 	}
+	// 来源 issue 只在读取时按标题逐字匹配，不写进草稿：生成产物一旦变，
+	// 历史版本的 Story ↔ issue 对照就会跟着漂。
+	view.StoryIssues = s.backlogStoryIssues(r, job, view)
 	view.Revision, view.Saved = job.Revision, job.Revision != 0
 	view.Confirmed, view.ConfirmedAt, view.ConfirmedBy = job.Confirmed != 0, job.ConfirmedAt, job.ConfirmedBy
 	view.ConfirmationSeq = job.Confirmed
@@ -249,7 +266,8 @@ func (s *Server) backlogChecksWithManualReasons(r *http.Request, job store.Backl
 }
 
 func projectBacklogView(sources []domain.BacklogSource, draft *domain.BacklogDraft, answers map[string]domain.BacklogAnswer) (*backlogViewDraft, error) {
-	view := backlogViewDraft{BacklogDraft: *draft, StaleStories: []string{}, StaleTasks: []string{}, Confirmable: true}
+	view := backlogViewDraft{BacklogDraft: *draft, StaleStories: []string{}, StaleTasks: []string{}, Confirmable: true,
+		StoryIssues: map[string]*backlogStoryIssue{}}
 	view.BacklogChecks = view.BacklogChecks.RecoverBacklogManualReasons(sources)
 	current := map[string]map[string]bool{}
 	if plan, err := domain.GenerateBacklogPlan(sources); err == nil {
