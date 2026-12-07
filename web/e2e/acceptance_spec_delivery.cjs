@@ -110,7 +110,8 @@ async function waitForStage(read, round, stage) {
     };
     const save = () => act('保存业务规格', 'save');
     const start = async () => {
-      const { body } = await clickPost(page, button(/^(发起直通|重新发起)$/), `${itemPath}/run${query}`, 202);
+      const trigger = button(/^(发起直通|重新发起)$/).and(page.locator('button:enabled'));
+      const { body } = await clickPost(page, trigger, `${itemPath}/run${query}`, 202);
       assert.ok(body.instance, 'Dapr 没有返回实例编号');
       return body.instance;
     };

@@ -1,0 +1,13 @@
+services:
+  app:
+    environment:
+      BACKLOG_TEST_DOCKER_SOCKET: /run/i3-test-sandbox/docker.sock
+      BACKLOG_TEST_GO_IMAGE: ${I3_SANDBOX_TEST_IMAGE:?先在专用引擎预装工具链镜像}
+      DELIVERY_TEST_NODE_IMAGE: ${I3_SANDBOX_TEST_IMAGE:?先在专用引擎预装工具链镜像}
+    volumes:
+      - sandbox-socket:/run/i3-test-sandbox:ro
+
+volumes:
+  sandbox-socket:
+    external: true
+    name: ${I3_SANDBOX_SOCKET_VOLUME:?指定专用引擎的 socket 卷}

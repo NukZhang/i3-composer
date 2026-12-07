@@ -24,6 +24,7 @@ import (
 
 const (
 	backlogTestImage          = "BACKLOG_TEST_GO_IMAGE"
+	backlogTestDockerSocket   = "BACKLOG_TEST_DOCKER_SOCKET"
 	deliveryNodeTestImage     = "DELIVERY_TEST_NODE_IMAGE"
 	backlogTestOwnerLabel     = "io.i3-composer.backlog-test"
 	backlogTestRunLabel       = "io.i3-composer.backlog-test-run"
@@ -98,18 +99,27 @@ func runDeliveryNodeTestSandbox(ctx context.Context, runID string, files map[str
 	return runDockerTestSandbox(ctx, runID, files, config, stdout, stderr)
 }
 
+func backlogTestSocketEnv() string {
+	// 已接入共用引擎的实例可继续工作。显式指定测试 socket 后，错误也留在测试引擎。
+	if os.Getenv(backlogTestDockerSocket) != "" {
+		return backlogTestDockerSocket
+	}
+	return backlogDockerSocket
+}
+
 func runDockerTestSandbox(ctx context.Context, runID string, files map[string]string, config dockerTestSandboxConfig, stdout, stderr io.Writer) (_ backlogTestExecution, retErr error) {
 	var result backlogTestExecution
 	imageRef := strings.TrimSpace(os.Getenv(config.imageEnv))
 	if imageRef == "" {
 		return result, backlogSandboxFailure("未配置 " + config.imageEnv + "，请指定预装的本地测试工具链镜像")
 	}
-	if os.Getenv(backlogDockerSocket) == "" {
-		return result, backlogSandboxFailure("未配置 BACKLOG_RUN_DOCKER_SOCKET，请指定可信 Docker Engine 的 Unix socket")
+	socketEnv := backlogTestSocketEnv()
+	if os.Getenv(socketEnv) == "" {
+		return result, backlogSandboxFailure("未配置 " + backlogTestDockerSocket + " 或 " + backlogDockerSocket + "，请指定可信 Docker Engine 的 Unix socket")
 	}
-	engine, err := backlogDockerEngineFor()
+	engine, err := backlogDockerEngineForEnv(socketEnv)
 	if err != nil {
-		return result, backlogSandboxFailure("无法使用 BACKLOG_RUN_DOCKER_SOCKET，请核对 Unix socket 配置和访问权限")
+		return result, backlogSandboxFailure("无法使用 " + socketEnv + "，请核对 Unix socket 配置和访问权限")
 	}
 	defer engine.client.CloseIdleConnections()
 	archive, err := backlogTestArchive(files)
@@ -297,7 +307,7 @@ type backlogTestAttachConn interface {
 func attachBacklogTestSandbox(ctx context.Context, engine backlogEngine, container string) (backlogTestAttachConn, *bufio.Reader, func(), error) {
 	transport, ok := engine.client.Transport.(*http.Transport)
 	if !ok || transport.DialContext == nil {
-		return nil, nil, nil, backlogSandboxFailure("无法附加自动测试沙箱，请核对 BACKLOG_RUN_DOCKER_SOCKET")
+		return nil, nil, nil, backlogSandboxFailure("无法附加自动测试沙箱，请核对测试 Docker Engine 的 Unix socket")
 	}
 	conn, err := transport.DialContext(ctx, "tcp", "docker:80")
 	if err != nil {

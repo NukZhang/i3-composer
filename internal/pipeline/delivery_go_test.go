@@ -16,6 +16,7 @@ import (
 
 func TestDeliveryGoTestFailsClosedWithoutSandbox(t *testing.T) {
 	t.Setenv("BACKLOG_TEST_GO_IMAGE", "")
+	t.Setenv(backlogTestDockerSocket, "")
 	t.Setenv("BACKLOG_RUN_DOCKER_SOCKET", "")
 	p := newTestPipeline(t)
 	for _, missing := range []string{"BACKLOG_TEST_GO_IMAGE", "BACKLOG_RUN_DOCKER_SOCKET"} {
