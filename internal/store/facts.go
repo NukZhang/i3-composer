@@ -136,6 +136,17 @@ const (
 	// 交付完成后把代码提交到绑定仓库（#229）：记下仓库提交 SHA 与本账提交号。
 	FactRepoCommitted = "project.repo.committed"
 
+	// 仓库基线记录当时读到了哪次提交，后续读取可以追溯到同一份仓库内容。
+	FactRepoBaseline = "project.repo.baseline"
+	// 工作项来源记录它对应哪个仓库 Issue，以及该来源后来发生了什么变化。
+	FactItemSource = "item.source"
+	// 评审已打开给出外部平台实际创建的 PR/MR 引用，便于继续读取状态。
+	FactReviewOpened = "project.review.opened"
+	// 评审打开失败记录当时的原因，保留重试前的事实。
+	FactReviewFailed = "project.review.failed"
+	// 评审读取记录外部平台最后一次返回的结论，供账本重放时核对。
+	FactReviewRead = "project.review.read"
+
 	// v3.2：单元只做到「可以交付」。机器跑完五步就停，人打 tag 进池；
 	// 上哪个环境、和谁一起上，在项目级「发布编排」里定，单元不再自己发布。
 	FactItemVerified = "item.verified"
