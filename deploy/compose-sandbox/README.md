@@ -10,6 +10,8 @@
 
 应用镜像默认用仓库根目录的 `Dockerfile` 构建。服务器无法访问基础镜像仓库时，可在可信构建机从待发布提交构建原生 `app` 镜像，加上 `org.opencontainers.image.revision`，并按镜像 ID 导入服务器。调用发布脚本时设置 `I3_RELEASE_APP_IMAGE_ID`，脚本会核对镜像上的提交 SHA。
 
+服务器的默认 Docker 网桥不可用时，可用 `I3_RELEASE_GO_TEST_IMAGE_ID` 指定预装的 Go 测试镜像 ID。镜像应包含项目所需的 Go、Python 与模块缓存。发布脚本在断网容器中只读挂载当前提交的源码，再执行 Go 单测和静态检查。
+
 ## 切换和回滚
 
 从合并后的 `main` 取提交，使用下面的输入运行同一提交的 `ci-release.sh`，发布模式省略 `--verify`。

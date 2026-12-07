@@ -108,9 +108,18 @@ if [[ -n ${I3_RELEASE_APP_IMAGE_ID:-} ]]; then
 else
     compose "$stage" "$build_image" -f "$stage/i3-composer/docker-compose.local-build.yml" --progress plain build app
 fi
-compose "$stage" "$build_image" --progress plain --profile test build go-test
-compose "$stage" "$build_image" --profile test run --rm -T --no-deps go-test \
-    sh -ec 'go test -count=1 ./... && go vet ./...'
+if [[ -n ${I3_RELEASE_GO_TEST_IMAGE_ID:-} ]]; then
+    # 服务器默认网桥不可用时，预装镜像提供运行时与模块缓存，测试读取本次提交的源码。
+    [[ $I3_RELEASE_GO_TEST_IMAGE_ID =~ ^sha256:[a-f0-9]{64}$ ]]
+    docker run --rm --pull never --network none --workdir /src \
+        --mount "type=bind,src=$stage/i3-composer,dst=/src,readonly" \
+        --env GOPROXY=off --env GOSUMDB=off --entrypoint /bin/sh "$I3_RELEASE_GO_TEST_IMAGE_ID" \
+        -ec 'go test -count=1 ./... && go vet ./...'
+else
+    compose "$stage" "$build_image" --progress plain --profile test build go-test
+    compose "$stage" "$build_image" --profile test run --rm -T --no-deps go-test \
+        sh -ec 'go test -count=1 ./... && go vet ./...'
+fi
 if $verify; then
     printf 'Pre-merge verification passed for %s\n' "$sha"
     exit 0
