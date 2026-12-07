@@ -1,0 +1,32 @@
+name: i3-composer-test-sandbox
+
+services:
+  engine:
+    image: ${I3_SANDBOX_ENGINE_IMAGE:?指定已核验的 Docker Engine 镜像 ID 或摘要}
+    privileged: true
+    # 私有 cgroup 命名空间在 Docker Desktop 上无法为嵌套容器应用内存限制。
+    cgroup: host
+    network_mode: none
+    init: true
+    restart: unless-stopped
+    volumes:
+      - engine-data:/var/lib/docker
+      - socket:/sandbox
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        if ! grep -q '^i3-sandbox:[^:]*:65532:' /etc/group; then
+          addgroup -g 65532 i3-sandbox
+        fi
+        exec dockerd --host unix:///sandbox/docker.sock --group i3-sandbox \
+          --cgroup-parent=/${COMPOSE_PROJECT_NAME} --storage-driver vfs --bridge none \
+          --iptables=false --ip6tables=false --ip-forward=false --ip-masq=false --userland-proxy=false
+    healthcheck:
+      test: ["CMD", "docker", "--host", "unix:///sandbox/docker.sock", "info", "--format", "{{.ServerVersion}}"]
+      interval: 2s
+      timeout: 5s
+      retries: 25
+
+volumes:
+  engine-data:
+  socket:

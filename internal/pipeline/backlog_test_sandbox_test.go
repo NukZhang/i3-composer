@@ -153,6 +153,7 @@ func TestBacklogTestSandboxOnlyPollsUncertainCreate(t *testing.T) {
 
 func TestBacklogTestSandboxReportsFixedSetupErrors(t *testing.T) {
 	t.Setenv("BACKLOG_TEST_GO_IMAGE", "private.registry.invalid/local-go:fixture")
+	t.Setenv(backlogTestDockerSocket, "")
 	t.Setenv("BACKLOG_RUN_DOCKER_SOCKET", "/private/runner/internal-docker.sock")
 	p := &Pipeline{Store: artifacts.New(t.TempDir())}
 	report, err := p.TestBacklogSource(t.Context(), "bad-socket", backlogTestFixture)
@@ -167,6 +168,41 @@ func TestBacklogTestSandboxReportsFixedSetupErrors(t *testing.T) {
 	if err != nil || !strings.Contains(report.Error, "BACKLOG_TEST_GO_IMAGE") ||
 		strings.Contains(report.Error, "/private/") || strings.Contains(report.Error, "192.0.2.7") {
 		t.Fatalf("expected actionable image error without daemon detail: %q, %v", report.Error, err)
+	}
+}
+
+func TestBacklogTestSandboxUsesDedicatedSocket(t *testing.T) {
+	useBacklogTestDockerSocket(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusTeapot)
+	})
+	preview := os.Getenv(backlogDockerSocket)
+	useBacklogTestDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != backlogDockerAPI+"/images/local-only-go:fixture/json" {
+			t.Errorf("unexpected dedicated socket request: %s %s", r.Method, r.URL.Path)
+		}
+		w.WriteHeader(http.StatusNotFound)
+	})
+	t.Setenv(backlogTestDockerSocket, os.Getenv(backlogDockerSocket))
+	t.Setenv(backlogDockerSocket, preview)
+
+	p := &Pipeline{Store: artifacts.New(t.TempDir())}
+	report, err := p.TestBacklogSource(t.Context(), "dedicated-socket", backlogTestFixture)
+	if err != nil || !strings.Contains(report.Error, "未找到 "+backlogTestImage) {
+		t.Fatalf("expected image lookup on dedicated socket: %q, %v", report.Error, err)
+	}
+	engine, err := backlogDockerEngineFor()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.client.CloseIdleConnections()
+	if err := engine.json(t.Context(), http.MethodGet, "/_ping", nil, nil); !backlogDockerStatus(err, http.StatusTeapot) {
+		t.Fatalf("preview must still use the original socket: %v", err)
+	}
+
+	t.Setenv(backlogTestDockerSocket, filepath.Join(t.TempDir(), "missing.sock"))
+	report, err = p.TestBacklogSource(t.Context(), "missing-dedicated-socket", backlogTestFixture)
+	if err != nil || !strings.Contains(report.Error, backlogTestDockerSocket) {
+		t.Fatalf("invalid dedicated socket must not fall back to preview: %q, %v", report.Error, err)
 	}
 }
 
@@ -301,7 +337,7 @@ func TestBacklogTestSandboxRealDocker(t *testing.T) {
 
 func assertDockerTestSandboxRemoved(t *testing.T, runID string) {
 	t.Helper()
-	engine, err := backlogDockerEngineFor()
+	engine, err := backlogDockerEngineForEnv(backlogTestSocketEnv())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,6 +356,7 @@ func assertDockerTestSandboxRemoved(t *testing.T, runID string) {
 
 func TestBacklogTestSandboxFailsClosedWithoutImageOrSocket(t *testing.T) {
 	t.Setenv("BACKLOG_TEST_GO_IMAGE", "")
+	t.Setenv(backlogTestDockerSocket, "")
 	t.Setenv("BACKLOG_RUN_DOCKER_SOCKET", "")
 	p := &Pipeline{Store: artifacts.New(t.TempDir())}
 	for _, missing := range []string{"BACKLOG_TEST_GO_IMAGE", "BACKLOG_RUN_DOCKER_SOCKET"} {
@@ -349,6 +386,7 @@ func useBacklogTestDockerSocket(t *testing.T, handler http.HandlerFunc) {
 	server.Listener = listener
 	server.Start()
 	t.Cleanup(server.Close)
+	t.Setenv(backlogTestDockerSocket, "")
 	t.Setenv("BACKLOG_RUN_DOCKER_SOCKET", socket)
 	t.Setenv("BACKLOG_TEST_GO_IMAGE", "local-only-go:fixture")
 }

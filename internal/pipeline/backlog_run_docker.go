@@ -170,16 +170,20 @@ func backlogDockerRunFor(ctx context.Context, runKey, env, binaryDigest string) 
 }
 
 func backlogDockerEngineFor() (backlogEngine, error) {
-	socket := os.Getenv(backlogDockerSocket)
+	return backlogDockerEngineForEnv(backlogDockerSocket)
+}
+
+func backlogDockerEngineForEnv(socketEnv string) (backlogEngine, error) {
+	socket := os.Getenv(socketEnv)
 	if !filepath.IsAbs(socket) {
-		return backlogEngine{}, fmt.Errorf("Backlog Docker 需要将 %s 配置为可信 Engine 的 Unix socket 绝对路径", backlogDockerSocket)
+		return backlogEngine{}, fmt.Errorf("Backlog Docker 需要将 %s 配置为可信 Engine 的 Unix socket 绝对路径", socketEnv)
 	}
 	info, err := os.Stat(socket)
 	if err != nil {
-		return backlogEngine{}, fmt.Errorf("访问 %s：%w", backlogDockerSocket, err)
+		return backlogEngine{}, fmt.Errorf("访问 %s：%w", socketEnv, err)
 	}
 	if info.Mode()&os.ModeSocket == 0 {
-		return backlogEngine{}, fmt.Errorf("%s 指定的路径不是 Unix socket", backlogDockerSocket)
+		return backlogEngine{}, fmt.Errorf("%s 指定的路径不是 Unix socket", socketEnv)
 	}
 	dialer := net.Dialer{Timeout: 3 * time.Second}
 	return backlogEngine{client: &http.Client{
