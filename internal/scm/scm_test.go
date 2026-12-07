@@ -125,6 +125,90 @@ func TestTestRepoReportsAccessErrors(t *testing.T) {
 	}
 }
 
+func TestIssuesGitHubFiltersPullRequests(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/repos/o/r/issues" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		// GitHub 共用 Issue 编号和列表，PR 通过 pull_request 字段识别。
+		_, _ = io.WriteString(w, `[
+			{"number":7,"title":"需求一","state":"open"},
+			{"number":8,"title":"交付评审","state":"open","pull_request":{"url":"https://api.github.com/repos/o/r/pulls/8"}},
+			{"number":9,"title":"需求二","state":"closed"}
+		]`)
+	}))
+	defer srv.Close()
+
+	ref := Ref{Provider: "github", BaseURL: srv.URL, Repo: "o/r", Token: "t"}
+	list, err := Issues(t.Context(), srv.Client(), ref, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Issues) != 2 || list.Issues[0].Number != "7" || list.Issues[1].Number != "9" {
+		t.Fatalf("want issues #7 and #9 only, got %+v", list.Issues)
+	}
+}
+
+func TestIssuesGitLabReadsRequestedPage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.EscapedPath() != "/api/v4/projects/group%2Fdemo/issues" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		switch r.URL.Query().Get("page") {
+		case "1":
+			w.Header().Set("X-Next-Page", "2")
+			_, _ = io.WriteString(w, `[{"id":1001,"iid":11,"title":"第一页","state":"opened"}]`)
+		case "2":
+			_, _ = io.WriteString(w, `[{"id":1002,"iid":12,"title":"第二页","state":"closed"}]`)
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer srv.Close()
+
+	ref := Ref{Provider: "gitlab", BaseURL: srv.URL, Repo: "group/demo", Token: "t"}
+	// Issues 每次只读一页，由调用方根据 More 决定是否继续。
+	for _, tc := range []struct {
+		page   int
+		number string
+		more   bool
+	}{
+		{page: 1, number: "11", more: true},
+		{page: 2, number: "12", more: false},
+	} {
+		list, err := Issues(t.Context(), srv.Client(), ref, tc.page)
+		if err != nil {
+			t.Fatalf("page %d: %v", tc.page, err)
+		}
+		if list.More != tc.more || len(list.Issues) != 1 || list.Issues[0].Number != tc.number {
+			t.Fatalf("page %d: want issue #%s and More=%t, got %+v", tc.page, tc.number, tc.more, list)
+		}
+	}
+}
+
+func TestIssueTypeUsesLabelsCaseInsensitivelyAndDefaultsToFeature(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		labels   []string
+		wantType string
+		wantFrom string
+	}{
+		{name: "bug", labels: []string{"BuG"}, wantType: "defect", wantFrom: "label"},
+		{name: "defect", labels: []string{"DEFECT"}, wantType: "defect", wantFrom: "label"},
+		{name: "bugfix", labels: []string{"BugFix"}, wantType: "defect", wantFrom: "label"},
+		{name: "no labels", wantType: "feature", wantFrom: "default"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			typ, from := IssueType(Issue{Labels: tc.labels})
+			if typ != tc.wantType || from != tc.wantFrom {
+				t.Fatalf("IssueType(%v) = (%q, %q), want (%q, %q)", tc.labels, typ, from, tc.wantType, tc.wantFrom)
+			}
+		})
+	}
+}
+
 func TestCommitValidatesInput(t *testing.T) {
 	if _, err := Commit(t.Context(), nil, CommitRequest{Branch: "main", Message: "m"}); err == nil {
 		t.Fatal("empty files must fail")
