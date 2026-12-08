@@ -76,19 +76,22 @@ type backlogTestSandboxImage struct {
 }
 
 type dockerTestSandboxConfig struct {
-	imageEnv string
-	command  string
-	env      []string
+	imageEnv  string
+	socketEnv string
+	command   string
+	env       []string
+}
+
+var backlogGoSandboxEnv = []string{
+	"GOCACHE=/work/cache", "GOMODCACHE=/work/modcache", "GOENV=off", "GOWORK=off",
+	"GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off", "GOVCS=*:off", "CGO_ENABLED=0", "GOMAXPROCS=2",
 }
 
 func runBacklogTestSandbox(ctx context.Context, runID string, files map[string]string, output io.Writer) (backlogTestExecution, error) {
 	if _, ok := files["go.mod"]; !ok {
 		return backlogTestExecution{}, backlogSandboxFailure("Go 源码缺少 go.mod，请重新生成工作区")
 	}
-	config := dockerTestSandboxConfig{imageEnv: backlogTestImage, command: backlogTestSandboxCommand, env: []string{
-		"GOCACHE=/work/cache", "GOMODCACHE=/work/modcache", "GOENV=off", "GOWORK=off",
-		"GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off", "GOVCS=*:off", "CGO_ENABLED=0", "GOMAXPROCS=2",
-	}}
+	config := dockerTestSandboxConfig{imageEnv: backlogTestImage, command: backlogTestSandboxCommand, env: backlogGoSandboxEnv}
 	return runDockerTestSandbox(ctx, runID, files, config, output, output)
 }
 
@@ -107,22 +110,41 @@ func backlogTestSocketEnv() string {
 	return backlogDockerSocket
 }
 
-func runDockerTestSandbox(ctx context.Context, runID string, files map[string]string, config dockerTestSandboxConfig, stdout, stderr io.Writer) (_ backlogTestExecution, retErr error) {
+type sandboxTransfer func(context.Context, string, backlogTestAttachConn, io.Reader) error
+
+func runDockerTestSandbox(ctx context.Context, runID string, files map[string]string, config dockerTestSandboxConfig, stdout, stderr io.Writer) (backlogTestExecution, error) {
+	config.command = backlogTestSandboxSetup + config.command
+	config.socketEnv = backlogTestSocketEnv()
+	return runDockerSandbox(ctx, runID, config, func() (sandboxTransfer, error) {
+		archive, err := backlogTestArchive(files)
+		if err != nil {
+			return nil, err
+		}
+		return func(ctx context.Context, _ string, stream backlogTestAttachConn, reader io.Reader) error {
+			return streamBacklogTestSandbox(ctx, stream, reader, archive, stdout, stderr)
+		}, nil
+	})
+}
+
+func runDockerSandbox(ctx context.Context, runID string, config dockerTestSandboxConfig, prepareTransfer func() (sandboxTransfer, error)) (_ backlogTestExecution, retErr error) {
 	var result backlogTestExecution
 	imageRef := strings.TrimSpace(os.Getenv(config.imageEnv))
 	if imageRef == "" {
 		return result, backlogSandboxFailure("未配置 " + config.imageEnv + "，请指定预装的本地测试工具链镜像")
 	}
-	socketEnv := backlogTestSocketEnv()
+	socketEnv := config.socketEnv
 	if os.Getenv(socketEnv) == "" {
-		return result, backlogSandboxFailure("未配置 " + backlogTestDockerSocket + " 或 " + backlogDockerSocket + "，请指定可信 Docker Engine 的 Unix socket")
+		if socketEnv == backlogDockerSocket {
+			return result, backlogSandboxFailure("未配置 " + backlogTestDockerSocket + " 或 " + backlogDockerSocket + "，请指定可信 Docker Engine 的 Unix socket")
+		}
+		return result, backlogSandboxFailure("未配置 " + socketEnv + "，请指定可信 Docker Engine 的 Unix socket")
 	}
 	engine, err := backlogDockerEngineForEnv(socketEnv)
 	if err != nil {
 		return result, backlogSandboxFailure("无法使用 " + socketEnv + "，请核对 Unix socket 配置和访问权限")
 	}
 	defer engine.client.CloseIdleConnections()
-	archive, err := backlogTestArchive(files)
+	transfer, err := prepareTransfer()
 	if err != nil {
 		return result, err
 	}
@@ -135,7 +157,8 @@ func runDockerTestSandbox(ctx context.Context, runID string, files map[string]st
 		}
 		return result, backlogSandboxFailure("无法核对本地测试工具链镜像，请检查 Docker Engine 与 " + config.imageEnv)
 	}
-	if !backlogSHA256.MatchString(image.ID) || image.OS != "linux" || len(image.Config.Volumes) != 0 {
+	if !backlogSHA256.MatchString(image.ID) || image.OS != "linux" || len(image.Config.Volumes) != 0 ||
+		(backlogSHA256.MatchString(imageRef) && image.ID != imageRef) {
 		return result, backlogSandboxFailure(config.imageEnv + " 必须是可按 ID 锁定且不声明卷的本地 Linux 镜像")
 	}
 	attempt := strings.ToLower(rand.Text())
@@ -175,7 +198,16 @@ func runDockerTestSandbox(ctx context.Context, runID string, files map[string]st
 		return result, backlogSandboxFailure("Docker 无法保证自动测试沙箱限制，请核对资源限制支持")
 	}
 	container := "/containers/" + created.ID
-	if err := streamBacklogTestSandbox(ctx, engine, created.ID, archive, stdout, stderr, &result); err != nil {
+	stream, reader, closeStream, err := attachBacklogTestSandbox(ctx, engine, container)
+	if err != nil {
+		return result, err
+	}
+	defer closeStream()
+	if err := engine.json(ctx, http.MethodPost, container+"/start", nil, nil); err != nil {
+		return result, backlogSandboxFailure("无法启动自动测试沙箱，请核对 Docker Engine 和工具链镜像后重试")
+	}
+	result.startedAt, result.sandbox = time.Now().UTC(), created.ID
+	if err := transfer(ctx, created.ID, stream, reader); err != nil {
 		return result, err
 	}
 	var waited struct {
@@ -251,7 +283,7 @@ func backlogTestContainerConfig(image backlogTestSandboxImage, labels map[string
 	}
 	return map[string]any{
 		"Image": image.ID, "Labels": labels, "User": backlogServiceUser, "WorkingDir": "/", "Hostname": "backlog-test",
-		"Entrypoint": []string{"/bin/sh", "-euc"}, "Cmd": []string{backlogTestSandboxSetup + config.command}, "Env": env,
+		"Entrypoint": []string{"/bin/sh", "-euc"}, "Cmd": []string{config.command}, "Env": env,
 		"OpenStdin": true, "StdinOnce": true, "AttachStdin": true, "AttachStdout": true, "AttachStderr": true,
 		"Healthcheck": map[string]any{"Test": []string{"NONE"}},
 		"HostConfig": map[string]any{
@@ -265,18 +297,7 @@ func backlogTestContainerConfig(image backlogTestSandboxImage, labels map[string
 	}
 }
 
-func streamBacklogTestSandbox(ctx context.Context, engine backlogEngine, id string, archive []byte, stdout, stderr io.Writer, result *backlogTestExecution) error {
-	container := "/containers/" + id
-	stream, reader, closeStream, err := attachBacklogTestSandbox(ctx, engine, container)
-	if err != nil {
-		return err
-	}
-	defer closeStream()
-	if err := engine.json(ctx, http.MethodPost, container+"/start", nil, nil); err != nil {
-		return backlogSandboxFailure("无法启动自动测试沙箱，请核对 Docker Engine 和工具链镜像后重试")
-	}
-	result.startedAt = time.Now().UTC()
-	result.sandbox = id
+func streamBacklogTestSandbox(ctx context.Context, stream backlogTestAttachConn, reader io.Reader, archive []byte, stdout, stderr io.Writer) error {
 	wrote := make(chan error, 1)
 	go func() {
 		_, err := io.Copy(stream, bytes.NewReader(archive))

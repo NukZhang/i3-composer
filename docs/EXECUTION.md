@@ -65,6 +65,12 @@ Backlog 自动 Go 测试由可信的 Linux Docker Engine 运行。启用前将�
 
 常规 Go 测试与 Backlog 自动 Go 测试共用上述镜像和 socket。TypeScript 测试通过 `DELIVERY_TEST_NODE_IMAGE` 使用同一可信 Engine 上预装的镜像，可选仓库 `Dockerfile` 的 `app` 产物。镜像须提供 `/usr/local/bin/node`、`/app/toolchains/node24` 和 `timeout`。Node、TypeScript、类型声明版本和锁文件摘要须匹配批准方案。测试编译和执行在容器内合计最多 100 秒。建议用镜像 ID 或带摘要的引用定位两个镜像。TypeScript 在沙箱中完成测试编译与测试运行，工作流把实际测试容器 ID 写入测试事实。缺少可信 Engine 或预装镜像时，常规交付停止在测试阶段。
 
+### 本机合成 Git 工作区试点
+
+`Pipeline.RunGitWorktreePilot` 接收本机合成 Git bundle、作业 ID 和预期的完整 SHA-1 提交 ID。在专用本机引擎上配置 `BACKLOG_TEST_DOCKER_SOCKET`，并以 `I3_GIT_WORKTREE_PILOT_IMAGE` 指定预装 Linux 镜像的完整 ID。镜像提供 `/bin/sh`、支持 `-c` 字节计数的 `head`、Git 和 `/usr/local/go/bin/go`，且不声明卷。试点使用断网容器和私有临时目录。
+
+流水线回读真实检出 `HEAD` 后，把 `BaseSHA` 和 `WorktreeID` 交给可信控制端。控制端只在本次领取事实确实落账时返回成功，流水线随后放行固定 Go 测试。拒绝或取消会回收该容器。真实容器专项由 `I3_GIT_WORKTREE_PILOT_TEST=1 go test ./internal/pipeline -run '^TestGitWorktreePilotRealDocker$'` 启用，运行测试的机器也需要 Git 来生成临时合成 bundle。
+
 ### TypeScript 执行环境（#91、#98）
 
 发布或构建主机安装 Node.js `v24.22.3`。执行应用使用 PATH 上的 `node`，也可用 `I3_NODE24` 指定可执行文件路径。
