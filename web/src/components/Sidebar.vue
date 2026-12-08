@@ -130,7 +130,7 @@ function grayModule(name) {
         type="button"
         class="sb-add"
         aria-label="新建或加入项目"
-        :title="canAdd ? '新建项目 / 工作空间，或加入已有' : '新建项目 / 工作空间是 PA 的职责；这里仍可加入已有项目'"
+        :title="canAdd ? '新建项目 / 工作空间，或加入已有' : '工作台会话准备中'"
         @click="add"
       ><span aria-hidden="true" v-html="icon('plus', 12)" /></button>
     </div>

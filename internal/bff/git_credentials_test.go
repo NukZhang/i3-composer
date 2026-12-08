@@ -33,10 +33,10 @@ func TestGitCredentialLifecycle(t *testing.T) {
 	setSecretKey(t)
 	handler := NewServer(h.st, dapr.New(h.ds.URL), NewSessions([]byte("test-key")), "dapr").Handler()
 
-	// 非 PA 不能配置。
-	if rec := archiveRequest(t, handler, RoleBA, http.MethodPost, "/api/integrations/git-credentials",
+	// 未签发会话不能管理凭据。
+	if rec := archiveRequest(t, handler, "", http.MethodPost, "/api/integrations/git-credentials",
 		`{"provider":"github","token":"ghp_secret"}`); rec.Code != http.StatusForbidden {
-		t.Fatalf("BA create = %d", rec.Code)
+		t.Fatalf("匿名新增凭据 = %d", rec.Code)
 	}
 
 	// 缺 provider / token 被拒。
@@ -69,13 +69,8 @@ func TestGitCredentialLifecycle(t *testing.T) {
 	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), token) {
 		t.Fatalf("list = %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := archiveRequest(t, handler, RoleBA, http.MethodGet, "/api/integrations/git-credentials", ""); rec.Code != http.StatusForbidden {
-		t.Fatalf("BA list = %d", rec.Code)
-	}
-	// 管理动作只给平台配置（SA）：PA 不能新增。
-	if rec := archiveRequest(t, handler, RolePA, http.MethodPost, "/api/integrations/git-credentials",
-		`{"provider":"github","token":"ghp_x"}`); rec.Code != http.StatusForbidden {
-		t.Fatalf("PA create = %d", rec.Code)
+	if rec := archiveRequest(t, handler, "", http.MethodGet, "/api/integrations/git-credentials", ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("匿名读取凭据 = %d", rec.Code)
 	}
 
 	// 账本事实里不含明文。

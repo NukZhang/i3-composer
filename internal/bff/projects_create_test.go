@@ -43,11 +43,9 @@ func postTestProject(handler http.Handler, role Role, key, body string) projectC
 func TestCreateProjectValidatesNameAndUsesSession(t *testing.T) {
 	h := newHarness(t)
 	handler := NewServer(h.st, dapr.New(h.ds.URL), NewSessions([]byte("test-key")), "dapr").Handler()
-	for _, role := range []Role{"", RoleBA} {
-		got := postTestProject(handler, role, "one", `{"name":"合格项目","role":"PA"}`)
-		if got.Code != http.StatusForbidden {
-			t.Fatalf("role %q: %+v", role, got)
-		}
+	got := postTestProject(handler, "", "one", `{"name":"合格项目","role":"PA"}`)
+	if got.Code != http.StatusForbidden {
+		t.Fatalf("无签名会话：%+v", got)
 	}
 	for _, name := range []string{"", " \t　", strings.Repeat("界", 41)} {
 		body, _ := json.Marshal(map[string]string{"name": name})

@@ -75,7 +75,7 @@ const testRan = computed(() => test.value?.result === 'pass' || test.value?.resu
 async function loadBaseline() {
   const id = S.projId;
   if (!id || props.baseline !== undefined) return;
-  // 现状读取是项目管理动作（ActPbc）：没有权限的角色不发起请求，
+  // 现状读取需要签发工作台会话，
   // 否则页面会把一个 403 当成「仓库读取失败」，看起来像仓库坏了。
   if (!canPbc.value) {
     own.value = null;
@@ -271,7 +271,7 @@ watch(() => [unit.value, S.tick], loadReview, { immediate: true });
       </p>
     </div>
     <p v-else-if="!shownError" class="small muted repo-note" role="status">
-      <template v-if="!canPbc">当前角色没有现状读取权限。</template>
+      <template v-if="!canPbc">工作台会话准备中。</template>
       <template v-else-if="loading || refreshing || ownLoading">正在读取仓库…</template>
       <template v-else>暂无现状结论。点击「重新读取」获取。</template>
     </p>
@@ -291,7 +291,7 @@ watch(() => [unit.value, S.tick], loadReview, { immediate: true });
           <button type="button" class="btn small" :disabled="syncing || !canBacklog" data-testid="repo-sync-btn" @click="syncIssues">
             {{ syncing ? '同步中…' : '同步' }}
           </button>
-          <span v-if="!canBacklog" class="small muted">当前角色没有需求池写权限</span>
+          <span v-if="!canBacklog" class="small muted">工作台会话准备中</span>
         </div>
         <p v-if="syncResult" class="small muted repo-note" data-testid="repo-sync-result">
           读到 {{ syncResult.read }} 条（上限 {{ syncResult.limit }}）：新建 {{ syncResult.created }} · 更新 {{ syncResult.updated }} · 未变 {{ syncResult.unchanged }}<span v-if="syncResult.more"> · 还有剩余，本轮只读到上限</span>

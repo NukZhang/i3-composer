@@ -1,0 +1,34 @@
+{
+  "pinned": {
+    "seq": 6,
+    "by": "BA"
+  },
+  "generated": {
+    "id": "backlog_roles_api_mxejy923_6_33fff81c7429590142350963",
+    "by": "BA",
+    "status": "generated"
+  },
+  "anonymousStatus": 403,
+  "completion": {
+    "taskId": "US-001-T1",
+    "evidence": "对账单 IL1E12",
+    "actor": "BA",
+    "at": "2026-12-08T10:24:26Z",
+    "seq": 13
+  },
+  "fact": {
+    "actor": "BA",
+    "at": "2026-12-08T10:24:26Z",
+    "payload": {
+      "evidence": "对账单 IL1E12",
+      "generationId": "backlog_roles_api_mxejy923_6_33fff81c7429590142350963",
+      "projectId": "p82d3",
+      "registrySeq": 21,
+      "responsibleRole": "DA",
+      "taskId": "US-001-T1",
+      "unitId": "roles-api-mxejy923"
+    },
+    "seq": 13,
+    "type": "backlog.task.completed"
+  }
+}

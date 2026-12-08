@@ -578,7 +578,7 @@ async function testRun(fixture) {
   const detail = runDetail(panel, initial.id);
   const clarification = runStatus(detail, '待补执行契约');
   await clarification.waitFor();
-  await detail.getByText('由 DA 补交执行契约。', { exact: true }).waitFor();
+  await detail.getByRole('button', { name: '提交契约并继续', exact: true }).waitFor();
   assert.equal(await detail.getByRole('link', { name: /打开交互预览/ }).count(), 0);
   pass('PA 确认并启动测试环境，缺少 AD 契约时等待澄清，预览返回 409');
   const pendingComparison = await page.request.get(new URL(runPath + '/comparison', page.url()).href);
@@ -1716,8 +1716,10 @@ async function runtimeRetryRun(fixture) {
   const retryPath = runPath + '/runtime-retry';
   const payload = { previousFinishedSeq: failure.seq };
   const ledgerBeforeDeniedRetry = await Promise.all([facts(), facts('units')]);
-  await role('SA');
-  await request('POST', retryPath, payload, 403);
+  const anonymous = await fetch(new URL(retryPath, page.url()), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  });
+  assert.equal(anonymous.status, 403);
   assert.deepEqual(await Promise.all([facts(), facts('units')]), ledgerBeforeDeniedRetry);
   await role('DA');
   await open();
@@ -1888,9 +1890,12 @@ async function checkRetryRun(fixture) {
     oneRunFact(originalLedger, original.id, 'backlog.run.workspace.generated');
     originalFacts = runFacts(originalLedger, original.id);
     const retryPath = pathFor(original.id) + '/retry';
-    await role('SA');
     const beforeDenied = await ledgers();
-    denied = await request('POST', retryPath, originalPayload, 403);
+    const anonymous = await fetch(new URL(retryPath, page.url()), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(originalPayload),
+    });
+    assert.equal(anonymous.status, 403);
+    denied = await anonymous.json();
     assert.deepEqual(await ledgers(), beforeDenied, '无权重试不得改动单元或登记账本');
     await role('DA');
     const retryResponse = await page.request.post(new URL(retryPath, page.url()).href, { data: originalPayload });
@@ -2229,10 +2234,11 @@ async function backlogResumeRun(fixture) {
   }
 
   assert.equal((await request('GET', runPath)).status, 'queued', '连接恢复不会自动发起执行');
-  await role('SA');
   const beforeDenied = await ledgers();
   const dispatchPath = runPath + '/dispatch';
-  const denied = await request('POST', dispatchPath, undefined, 403);
+  const anonymous = await fetch(new URL(dispatchPath, page.url()), { method: 'POST' });
+  assert.equal(anonymous.status, 403);
+  const denied = await anonymous.json();
   assert.deepEqual(await ledgers(), beforeDenied, '无权调度不得改动单元或登记账本');
   await role('PA');
   await reloadScope();

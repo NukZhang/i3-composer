@@ -24,7 +24,7 @@ type notification struct {
 
 // notifications 从账本挑出人需要知道的变化。重读、重放和多个订阅者共用同一终态回执。
 func (s *Server) notifications(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActView); err != nil {
+	if err := c.require(ActView); err != nil {
 		return err
 	}
 	ctx := r.Context()

@@ -65,7 +65,7 @@ func (scope backlogScope) runs() ([]store.BacklogRun, error) {
 }
 
 func (s *Server) startBacklogRun(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := s.requireSignedRole(r, c.Role, ActBacklogRun); err != nil {
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	var in backlogRunStart
@@ -271,11 +271,7 @@ func (s *Server) checkBacklogDispatch(w http.ResponseWriter, scope backlogScope,
 }
 
 func (s *Server) retryBacklogRunDispatch(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	act := ActBacklogRun
-	if c.Role.Can(ActBuild) {
-		act = ActBuild
-	}
-	if err := s.requireSignedRole(r, c.Role, act); err != nil {
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	var input struct {
@@ -336,7 +332,7 @@ func (s *Server) backlogRunsForRequest(r *http.Request) ([]store.BacklogRun, err
 }
 
 func (s *Server) listBacklogRuns(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActView); err != nil {
+	if err := c.require(ActView); err != nil {
 		return err
 	}
 	scope, err := s.loadBacklogScope(r)
@@ -393,7 +389,7 @@ func pinnedRunDraft(scope backlogScope, run store.BacklogRun) (*domain.BacklogDr
 }
 
 func (s *Server) readBacklogRun(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActView); err != nil {
+	if err := c.require(ActView); err != nil {
 		return err
 	}
 	scope, run, err := s.loadBacklogRun(r)
@@ -478,7 +474,7 @@ func (s *Server) readBacklogRun(w http.ResponseWriter, r *http.Request, c reqCtx
 }
 
 func (s *Server) downloadBacklogWorkspace(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActView); err != nil {
+	if err := c.require(ActView); err != nil {
 		return err
 	}
 	_, run, err := s.loadBacklogRun(r)
@@ -501,7 +497,7 @@ func (s *Server) downloadBacklogWorkspace(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) downloadBacklogTestLog(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := s.requireSignedRole(r, c.Role, ActView); err != nil {
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	_, run, err := s.loadBacklogRun(r)
@@ -525,7 +521,7 @@ func (s *Server) downloadBacklogTestLog(w http.ResponseWriter, r *http.Request, 
 }
 
 func (s *Server) confirmBacklogRunContract(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := s.requireSignedRole(r, c.Role, ActBuild); err != nil {
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	var input struct {
@@ -592,7 +588,7 @@ func (s *Server) confirmBacklogRunContract(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) recordBacklogRunManual(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := s.requireSignedRole(r, c.Role, ActTest); err != nil {
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	var in struct {

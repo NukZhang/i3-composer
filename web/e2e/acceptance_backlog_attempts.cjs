@@ -72,10 +72,13 @@ withBacklog({ name: 'attempts', prd: invalidPRD, at }, async ({
   const retryURL = generationURL(first.id) + '/retry';
   await role('BA');
   const beforeRejected = await facts();
-  await retryButton.waitFor({ state: 'hidden' });
-  await request('POST', retryURL, { role: 'PA' }, 403);
+  await retryButton.waitFor();
+  const denied = await fetch(new URL(retryURL, page.url()), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role: 'PA' }),
+  });
+  assert.equal(denied.status, 403);
   assert.deepEqual(await facts(), beforeRejected);
-  pass('非 PA 无重试入口，直调 API 返回 403 且未写事实');
+  pass('BA 可重试，匿名重试返回 403 且未写事实');
 
   await role('PA');
   await panel.getByTestId('backlog-generation-failure').getByLabel('操作意见', { exact: true }).fill('核对失败的生成记录后重试');

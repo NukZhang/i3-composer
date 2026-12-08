@@ -55,7 +55,7 @@ type issueSyncResponse struct {
 
 // syncProjectIssues 是 POST /api/projects/{id}/issues/sync。
 func (s *Server) syncProjectIssues(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActBacklog); err != nil {
+	if err := c.require(ActBacklog); err != nil {
 		return err
 	}
 	var in issueSyncRequest

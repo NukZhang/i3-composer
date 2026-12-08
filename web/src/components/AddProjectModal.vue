@@ -42,7 +42,7 @@ watch(
       repoCred.value = '';
       repoAutoPr.value = false;
       creds.value = [];
-      // 打开弹窗时按需读取可用凭据（仅 PA 有权限，失败就留空）。
+      // 打开弹窗时按需读取可用凭据。
       if ((S.acts || []).includes('pbc')) {
         api.gitCredentials().then((j) => { creds.value = j.credentials || []; }).catch(() => {});
       }
@@ -202,7 +202,7 @@ async function joinW(id) {
           class="btn small"
           :class="{ primary: S.addTab === 'new' }"
           :disabled="!canCreate"
-          :title="canCreate ? '' : '新建项目 / 工作空间是 PA 的职责'"
+          :title="canCreate ? '' : '工作台会话准备中'"
           @click="tab('new')"
         >
           <span v-html="icon('plus', 11)" /> 新建
@@ -287,11 +287,11 @@ async function joinW(id) {
             </div>
           </template>
           <div class="msub" v-if="!canCreate" style="color: var(--warn); margin-top: 4px">
-            新建项目是 <b>PA</b> 的职责。换成 PA 再建，或到「加入已有」里把你现在需要的项目加进侧栏。
+            工作台会话准备中。
           </div>
           <div class="mfoot">
             <button class="btn" :disabled="busy" @click="close">取消</button>
-            <button class="btn primary" :disabled="busy || !canCreate" :title="canCreate ? '' : '新建项目是 PA 的职责'" @click="submitNew">创建项目</button>
+            <button class="btn primary" :disabled="busy || !canCreate" :title="canCreate ? '' : '工作台会话准备中'" @click="submitNew">创建项目</button>
           </div>
         </template>
 
@@ -306,11 +306,11 @@ async function joinW(id) {
           </div>
           <div class="msub" style="margin-top: 0">工作空间只做归集，不产生制品：BRD 和交付单元永远挂在项目上。</div>
           <div class="msub" v-if="!canCreate" style="color: var(--warn); margin-top: 4px">
-            新建工作空间是 <b>PA</b> 的职责。
+            工作台会话准备中。
           </div>
           <div class="mfoot">
             <button class="btn" @click="close">取消</button>
-            <button class="btn primary" :disabled="busy || !canCreate" :title="canCreate ? '' : '新建工作空间是 PA 的职责'" @click="submitNew">创建工作空间</button>
+            <button class="btn primary" :disabled="busy || !canCreate" :title="canCreate ? '' : '工作台会话准备中'" @click="submitNew">创建工作空间</button>
           </div>
         </template>
       </template>

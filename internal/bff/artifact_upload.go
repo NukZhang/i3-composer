@@ -65,7 +65,7 @@ func (s *Server) uploadArtifact(w http.ResponseWriter, r *http.Request, c reqCtx
 	if !uploadableArtifact(t) {
 		return fmt.Errorf("%w：制品类型只能是 %s 之一", errBadRequest, uploadableList())
 	}
-	if err := s.requireSignedRole(r, c.Role, actFor(t)); err != nil {
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	// 上传必须显式指定单元：回落默认单元等于「把文件传进了另一个单元的账本」（#43）。

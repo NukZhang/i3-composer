@@ -1,0 +1,156 @@
+{
+  "unit": "flow725291",
+  "item": "US-08",
+  "sessionRole": "BA",
+  "tag": {
+    "commit": "1.0.2",
+    "digest": "sha256:3c0c57d9446aa9486d4f3ec552fe5a4668c067841e89a4d045344f36f929fd8a",
+    "pooled": true,
+    "tag": "v1.0.0",
+    "unit": "flow725291"
+  },
+  "test": {
+    "id": "US-08",
+    "commit": "1.0.2",
+    "pass": 1,
+    "total": 1,
+    "scope": "scaffold",
+    "sandbox": "8824581fc2eb98b98b77950a3ab2457e65314de57c5eca27f858caa73d931dc0",
+    "at": "2026-12-08T10:23:44Z",
+    "by": "x-qa"
+  },
+  "checks": [
+    {
+      "id": "AT-01",
+      "commit": "1.0.2"
+    }
+  ],
+  "facts": [
+    {
+      "actor": "BA",
+      "at": "2026-12-08T10:23:45Z",
+      "payload": {
+        "by": "BA",
+        "commit": "1.0.2",
+        "digest": "sha256:3c0c57d9446aa9486d4f3ec552fe5a4668c067841e89a4d045344f36f929fd8a",
+        "tag": "v1.0.0",
+        "treeSha": "sha256:72af931a3c8d"
+      },
+      "seq": 74,
+      "type": "tag.created"
+    },
+    {
+      "actor": "BA",
+      "at": "2026-12-08T10:23:45Z",
+      "payload": {
+        "at": "12-08 10:23",
+        "by": "BA",
+        "commit": "1.0.2",
+        "id": "AT-01",
+        "st": "pass"
+      },
+      "seq": 72,
+      "type": "check.decided"
+    },
+    {
+      "actor": "BA",
+      "at": "2026-12-08T10:23:45Z",
+      "payload": {
+        "at": "12-08 10:23",
+        "by": "BA",
+        "commit": "1.0.2",
+        "id": "AT-01",
+        "st": "pass"
+      },
+      "seq": 71,
+      "type": "check.decided"
+    },
+    {
+      "actor": "BA",
+      "at": "2026-12-08T10:23:30Z",
+      "payload": {
+        "id": "US-08"
+      },
+      "seq": 41,
+      "type": "item.run.started"
+    },
+    {
+      "actor": "BA",
+      "at": "2026-12-08T10:23:14Z",
+      "payload": {
+        "id": "US-09"
+      },
+      "seq": 7,
+      "type": "item.run.started"
+    },
+    {
+      "actor": "BA",
+      "at": "2026-12-08T10:23:14Z",
+      "payload": {
+        "at": "12-08 10:23",
+        "by": "BA",
+        "env": "test",
+        "id": "US-09",
+        "kind": "Story",
+        "mode": "fast",
+        "owner": "—",
+        "pbc": "flow725291",
+        "pt": 3,
+        "run": "idea",
+        "st": "todo",
+        "step": 0,
+        "t": "只写了标题-1796725394365",
+        "type": "feature"
+      },
+      "seq": 3,
+      "type": "item.created"
+    },
+    {
+      "actor": "BA",
+      "at": "2026-12-08T10:23:14Z",
+      "payload": {
+        "accept": [
+          "当业主提交缴费单，则应生成幂等键且重复提交不重复入账"
+        ],
+        "acceptBy": "BA 业务",
+        "at": "12-08 10:23",
+        "by": "BA",
+        "complyBy": "SA 系统",
+        "data": [
+          "fee.bill.amount"
+        ],
+        "env": "test",
+        "id": "US-08",
+        "kind": "Story",
+        "mode": "fast",
+        "owner": "—",
+        "pbc": "flow725291",
+        "pt": 3,
+        "run": "idea",
+        "st": "todo",
+        "step": 0,
+        "t": "写路径验收-1796725394169",
+        "type": "new"
+      },
+      "seq": 2,
+      "type": "item.created"
+    },
+    {
+      "actor": "BA",
+      "at": "2026-12-08T10:23:13Z",
+      "payload": {
+        "agentId": "",
+        "kind": "pbc",
+        "name": "写路径验收单元",
+        "profile": "",
+        "registrySeq": 13
+      },
+      "seq": 1,
+      "type": "unit.created"
+    }
+  ],
+  "denied": {
+    "anonymousRun": 403,
+    "pendingAcceptance": 400
+  }
+}

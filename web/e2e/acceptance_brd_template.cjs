@@ -79,12 +79,11 @@ let passed = 0;
     console.log('PASS 修改过的模板不被清空，预览、追加和撤销均不写账本');
 
     await page.getByRole('button', { name: 'PA', exact: true }).click();
-    await page.getByText('无权编辑 BRD（BA 专属）', { exact: false }).waitFor();
-    assert.equal(await preview.isDisabled(), true);
-    assert.equal(await editor.isEditable(), false);
+    assert.equal(await preview.isEnabled(), true);
+    assert.equal(await editor.isEditable(), true);
     assert.deepEqual(await snapshot(), saved);
     passed++;
-    console.log('PASS 非 BA 角色无法通过模板修改草稿');
+    console.log('PASS PA 同样可以通过模板修改草稿');
   } finally {
     await browser.close();
   }

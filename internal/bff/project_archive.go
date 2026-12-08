@@ -44,7 +44,7 @@ func (s *Server) restoreProject(w http.ResponseWriter, r *http.Request, c reqCtx
 }
 
 func (s *Server) setProjectArchived(w http.ResponseWriter, r *http.Request, c reqCtx, archived bool) error {
-	if err := Require(c.Role, ActPbc); err != nil {
+	if err := c.require(ActPbc); err != nil {
 		return err
 	}
 	id := r.PathValue("id")
@@ -103,7 +103,7 @@ func (s *Server) restoreWorkspace(w http.ResponseWriter, r *http.Request, c reqC
 }
 
 func (s *Server) setWorkspaceArchived(w http.ResponseWriter, r *http.Request, c reqCtx, archived bool) error {
-	if err := Require(c.Role, ActPbc); err != nil {
+	if err := c.require(ActPbc); err != nil {
 		return err
 	}
 	id := r.PathValue("id")
@@ -155,9 +155,9 @@ func (s *Server) setWorkspaceArchived(w http.ResponseWriter, r *http.Request, c 
 // purgeDemo 清理演示数据：归档所有 actor=seed 的项目与工作空间，并作废其下种子单元。
 //
 // 不物理删除账本键；用与手工归档同形的 project.archived / unit.removed 事实表达，
-// 因此可重放、可追溯，也能在必须时恢复。仅 PA 可操作。
+// 因此可重放、可追溯，也能在必须时恢复。
 func (s *Server) purgeDemo(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActPbc); err != nil {
+	if err := c.require(ActPbc); err != nil {
 		return err
 	}
 	ctx := r.Context()

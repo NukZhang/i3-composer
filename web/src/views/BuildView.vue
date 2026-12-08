@@ -520,7 +520,7 @@ const acMap = computed(() => {
       <div class="small muted" style="margin-top: 6px; line-height: 1.7">
         草稿 {{ invalidated.draft }} 还没进提交：<b>测试</b>的通过记录、<b>镜像</b>摘要与 <b>预览</b>进程
         都对应提交 <span class="mono">{{ head?.no || '—' }}</span>。
-        要重新拿到这三样，先在「源码与流水线」提交，再由 DA 在需求池发起。
+        要重新拿到这三样，先在「源码与流水线」提交，再到需求池发起。
       </div>
     </div>
     <MaterialRuntime v-if="material" />
@@ -548,7 +548,7 @@ const acMap = computed(() => {
       </div>
       <div class="small muted" style="margin-top: 6px; line-height: 1.7">
         草稿 {{ invalidated.draft }} 还没进提交：<b>测试</b>、<b>镜像</b>与 <b>预览</b>都对应提交
-        <span class="mono">{{ head?.no || '—' }}</span>，要重新拿到三样证据，先提交，再由 DA 在需求池发起。
+        <span class="mono">{{ head?.no || '—' }}</span>，要重新拿到三样证据，先提交，再到需求池发起。
       </div>
     </div>
 

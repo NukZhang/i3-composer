@@ -182,7 +182,7 @@ function openBug() {
   if (!c) return;
   bugTitle.value = c.n + '：' + String(c.t || '').slice(0, 12);
   bugSev.value = '一般';
-  // Agent 对话有可引用的记录。PBC 由 BA 填写实际操作。
+  // Agent 对话有可引用的记录。PBC 由验收人填写实际操作。
   bugSteps.value = agentUnit.value ? (terminal.value?.repro || '') : '';
   bugOpen.value = true;
 }
@@ -231,7 +231,7 @@ function pushDefect(d) {
   </div>
 
   <div v-if="!can('acceptAT')" class="perm-note">
-    <span v-html="icon('lock', 12)" /> 验收判定是 <b>BA</b> 的职责（acceptAT），当前角色只能看
+    <span v-html="icon('lock', 12)" /> 工作台会话准备中。
   </div>
 
   <div class="row wrap" style="gap: 6px; margin-bottom: 9px; font-size: 11px">
@@ -264,7 +264,7 @@ function pushDefect(d) {
       <strong>test 业务应用</strong>
       <span v-if="testApp.commit" class="small muted">提交 {{ testApp.commit }}</span>
       <a v-if="testApp.url && can('acceptAT')" class="btn small" :href="testApp.url" target="_blank" rel="noopener noreferrer">打开 test 业务页面</a>
-      <span v-else class="small muted">{{ testApp.reason || '请切换到 BA 打开业务页面' }}</span>
+      <span v-else class="small muted">{{ testApp.reason || '请刷新工作台后打开业务页面' }}</span>
       <button v-if="testApp.startUrl && can('acceptAT')" type="button" class="btn small" :disabled="testStarting" @click="startTestApp">
         {{ testStarting ? '正在启动…' : '启动 test 实例' }}
       </button>

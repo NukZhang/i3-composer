@@ -99,7 +99,7 @@ func releaseHealthEndpoint(address string) string {
 
 func (s *Server) releaseUnitHealth(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	w.Header().Set("Cache-Control", "no-store")
-	if err := Require(c.Role, ActView); err != nil {
+	if err := c.require(ActView); err != nil {
 		return err
 	}
 	releases, err := s.loadReleases(r.Context())

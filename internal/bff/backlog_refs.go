@@ -46,14 +46,14 @@ type backlogRefView struct {
 }
 
 func (s *Server) backlogRef(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActView); err != nil {
+	if err := c.require(ActView); err != nil {
 		return err
 	}
 	loc, err := parseBacklogRef(r)
 	if err != nil {
 		return err
 	}
-	if err := Require(c.Role, ActBacklog); err != nil {
+	if err := c.require(ActBacklog); err != nil {
 		return err
 	}
 	scope, err := s.loadBacklogScope(r)
@@ -75,11 +75,6 @@ func (s *Server) backlogRef(w http.ResponseWriter, r *http.Request, c reqCtx) er
 	// 按生成任务锁定时的快照回读原件，即使制品后来换版。
 	sources, err := s.BacklogGenerationSources(r.Context(), s.Log, job.BacklogGenerationRequest)
 	if err != nil {
-		return err
-	}
-	// 读依据属于 Backlog 的业务视角：和生成详情同一口径，不属于 Backlog 的角色
-	// 即使能看单元也拿不到输入原文。
-	if err := Require(c.Role, ActBacklog); err != nil {
 		return err
 	}
 	j := slices.IndexFunc(sources, func(source domain.BacklogSource) bool { return source.Kind == loc.kind })
@@ -224,7 +219,7 @@ func (s *Server) backlogViewDraft(r *http.Request, job store.BacklogGeneration) 
 	view.Check = checkBacklogView(view, answers)
 	if job.Rejection != nil {
 		rejection := *job.Rejection
-		if err := s.requireSignedRole(r, s.Sess.Get(r), ActView); err != nil {
+		if _, signed := s.Sess.read(r); !signed {
 			rejection.Opinion = ""
 		} else {
 			rejection.Opinion = logsafe.Text(rejection.Opinion)
@@ -377,7 +372,7 @@ func refKey(ref domain.BacklogSourceRef) string {
 // backlogDraftRef 是生成任务自己的草稿投影：草稿来自账本里的生成结果，
 // 没有引用状态可判时输出 Unknown（status 保持原值，不回填「可用」）。
 func (s *Server) backlogDraftRef(w http.ResponseWriter, r *http.Request, c reqCtx) (store.BacklogGeneration, *backlogViewDraft, error) {
-	if err := Require(c.Role, ActView); err != nil {
+	if err := c.require(ActView); err != nil {
 		return store.BacklogGeneration{}, nil, err
 	}
 	scope, err := s.loadBacklogScope(r)

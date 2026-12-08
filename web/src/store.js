@@ -305,11 +305,10 @@ export function refresh() {
   inflight = (async () => {
     S.loading = true;
     try {
-      // 「我是谁 / 能干什么」只依赖 /api/inbox 里跟着会话一起回来的 role/acts，跟账本大小无关。
-      // 以前它挂在 loadPbc() 里、排在 loadGlobal()（全量单元/Agent/项目/通知）之后，
-      // 账本一大切角色后按钮要等近 1 秒才解锁——界面已经说「我是 SA」，按钮还按 DA 的状态禁用（#46）。
-      // 所以先单独拉一次权限，再拉全量；loadPbc 之后仍会再拉一次 inbox（顺带刷新需求池），不冲突。
-      await loadInbox();
+      // 先恢复工作台会话，再读取依赖会话的项目和单元投影。
+      const session = await loadInbox();
+      // 浏览器首次进入或签名过期时，用现有入口签发默认角色，演示者可以直接操作。
+      if (!session.signed && !S.roleSigned) await setSessionRole(session.role);
       await loadGlobal();
       await loadPbc();
       S.facts = S.pbcId ? (await api.facts(S.pbcId, 60)).facts || [] : [];

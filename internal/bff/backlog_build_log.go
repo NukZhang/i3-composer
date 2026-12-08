@@ -6,7 +6,7 @@ import (
 )
 
 func (s *Server) downloadBacklogBuildLog(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := s.requireSignedRole(r, c.Role, ActView); err != nil {
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	_, run, err := s.loadBacklogRun(r)

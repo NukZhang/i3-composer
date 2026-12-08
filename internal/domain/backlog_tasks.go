@@ -51,13 +51,17 @@ func (p BacklogTaskPlan) Find(id string) (BacklogTask, bool) {
 	return p.tasks[i], true
 }
 
-// 只有会话能签发的角色可授权，保留原始负责人说明供人核对。
+// 计划上的负责人用于检查分工是否明确。
 func (p BacklogTaskPlan) AssignedRole(task BacklogTask) string {
 	role := strings.ToUpper(strings.TrimSpace(task.Owner))
 	if task.ResponsibleType == BacklogTaskManual && p.isRole(role) {
 		return role
 	}
 	return ""
+}
+
+func (p BacklogTaskPlan) CanRecordCompletion(task BacklogTask, actor string) bool {
+	return p.AssignedRole(task) != "" && p.isRole(actor)
 }
 
 func (p BacklogTaskPlan) Readiness(task BacklogTask, completed func(string) bool) (status string, waiting []string) {

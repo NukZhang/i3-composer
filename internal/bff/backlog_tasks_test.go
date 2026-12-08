@@ -132,7 +132,7 @@ func readBacklogTasks(t *testing.T, h http.Handler, path string, role Role) test
 	return view
 }
 
-func TestBacklogTaskEvidenceRequiresAssignedSignedRoleAndReplaysForExactGeneration(t *testing.T) {
+func TestBacklogTaskEvidenceAllowsAnySignedRoleAndReplaysForExactGeneration(t *testing.T) {
 	s, _, h, _ := prototypeReviewFixture(t)
 	backlogReadyDrafts(t, s.Log)
 	path, _ := taskGenerationFixture(t, s, h, "1.0.2", taskChainPRD, nil)
@@ -160,16 +160,10 @@ func TestBacklogTaskEvidenceRequiresAssignedSignedRoleAndReplaysForExactGenerati
 		t.Fatal(err)
 	}
 
-	for _, role := range []Role{"", RoleBA, RolePA, RoleSA} {
-		backlogRequest(t, h, "POST", first, role, body, 403)
-	}
+	backlogRequest(t, h, "POST", first, "", body, 403)
 	for _, role := range []Role{RolePA, RoleDA} {
 		malformed := prototypeReviewRequest(h, "POST", first, strings.NewReader(`{"evidence":`), "application/json", role, nil)
-		want := 403
-		if role == RoleDA {
-			want = 400
-		}
-		reviewStatus(t, malformed, want)
+		reviewStatus(t, malformed, http.StatusBadRequest)
 	}
 	backlogRequest(t, h, "POST", ba, "", body, 403)
 	backlogRequest(t, h, "POST", agent, RoleDA, body, 403)
@@ -186,7 +180,7 @@ func TestBacklogTaskEvidenceRequiresAssignedSignedRoleAndReplaysForExactGenerati
 	var responses [2]string
 	for i := range statuses {
 		wg.Go(func() {
-			response := prototypeReviewRequest(h, "POST", first, bytes.NewReader(encoded), "application/json", RoleDA, nil)
+			response := prototypeReviewRequest(h, "POST", first, bytes.NewReader(encoded), "application/json", RoleBA, nil)
 			statuses[i], responses[i] = response.Code, response.Body.String()
 		})
 	}
@@ -198,7 +192,7 @@ func TestBacklogTaskEvidenceRequiresAssignedSignedRoleAndReplaysForExactGenerati
 	backlogRequest(t, h, "POST", first, RoleDA, map[string]string{"evidence": "不同证据"}, 409)
 	unlocked := readBacklogTasks(t, h, path, RoleDA)
 	if task := unlocked.Tasks[0]; task.Status != "completed" || task.CanSubmit || task.Completion == nil ||
-		task.Completion.TaskID != task.ID || task.Completion.Actor != "DA" || task.Completion.Evidence != body["evidence"] ||
+		task.Completion.TaskID != task.ID || task.Completion.Actor != "BA" || task.Completion.Evidence != body["evidence"] ||
 		task.Completion.Seq == 0 || task.Completion.At == "" {
 		t.Fatalf("人工证据未按会话落账：%+v", task)
 	}
@@ -217,7 +211,7 @@ func TestBacklogTaskEvidenceRequiresAssignedSignedRoleAndReplaysForExactGenerati
 		t.Fatalf("人工证据应只有一条事实和一个凭据，实际增加 %d / %d", len(unitAfter)-len(unitBefore), len(registryAfter)-len(registryBefore))
 	}
 	fact := unitAfter[len(unitAfter)-1]
-	if fact.Type != "backlog.task.completed" || fact.Actor != "DA" || fact.Seq != unlocked.Tasks[0].Completion.Seq {
+	if fact.Type != "backlog.task.completed" || fact.Actor != "BA" || fact.Seq != unlocked.Tasks[0].Completion.Seq {
 		t.Fatalf("任务投影缺少对应事实：%+v", fact)
 	}
 	backlogRequest(t, h, "POST", ba, RoleBA, map[string]string{"evidence": "人工核对记录"}, 201)

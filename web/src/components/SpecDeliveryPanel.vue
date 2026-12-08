@@ -13,11 +13,10 @@ const props = defineProps({
   canReview: Boolean,
   locked: Boolean,
   failed: Boolean,
-  offerBaSession: Boolean,
   busy: Boolean,
   submitAction: { type: Function, required: true },
 });
-const emit = defineEmits(['activate-ba', 'edit-code']);
+const emit = defineEmits(['edit-code']);
 
 const stages = {
   draft: '草稿', clarification: '待业务澄清', review: '待方案确认', returned: '方案已退回',
@@ -88,10 +87,6 @@ watch([currentVersion, selectedStack], () => { stack.value = selectedStack.value
 let cleanDraft = '';
 let nextField = 0;
 let nextScenario = 0;
-watch(() => props.offerBaSession, (offer) => {
-  if (!offer && submitError.value?.action === 'save' && submitError.value.error.status === 403) submitError.value = null;
-});
-
 function fieldForm(index, field = {}) {
   return {
     index, name: field.name || '', label: field.label || '', kind: field.kind || '',
@@ -125,7 +120,7 @@ function resetDraft() {
   cleanDraft = JSON.stringify(draft.value);
 }
 
-// SSE 重拉同一修订不会覆盖正在填写的答案。修订变化时，保留未保存的输入并要求 BA 确认重载。
+// SSE 重拉同一修订不会覆盖正在填写的答案。修订变化时，保留未保存的输入并要求确认重载。
 watch([currentVersion, () => props.baseSpec && props.base?.commit], () => {
   if (!draft.value || JSON.stringify(draft.value) === cleanDraft) resetDraft();
   if (approvalScopeError.value) submitError.value = null;
@@ -313,12 +308,8 @@ async function submit(action) {
 
     <p v-if="!shown" class="small muted">BA 首次保存业务规格会为此工作项启用规格交付。</p>
     <p v-if="approvedDesign && !approvedSnapshot" class="small muted" role="status">历史账本缺少这版批准设计，无法按提交回看。</p>
-    <div v-if="editable && offerBaSession" class="row wrap small">
-      <span class="muted">首次使用 BA 视角编辑时，请先建立会话。</span>
-      <button type="button" class="btn small" :disabled="busy" @click="emit('activate-ba')">建立 BA 会话</button>
-    </div>
     <p v-if="submitError" class="delivery-error small" role="alert">{{ submitError.error.message }}</p>
-    <p v-if="approvalScopeError" class="small muted">请 BA 在「补输入」中更新数据范围，再确认方案。</p>
+    <p v-if="approvalScopeError" class="small muted">请在「补输入」中更新数据范围，再确认方案。</p>
     <p v-if="pending" class="small muted" role="status">正在提交并刷新…</p>
 
     <div v-if="canDecide || canRevise || canReopen" class="delivery-section da-actions">

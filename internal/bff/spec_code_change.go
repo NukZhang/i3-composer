@@ -102,7 +102,7 @@ func approveSpecCode(v *store.View, next domain.SpecDelivery, in specDeliveryReq
 	return next, nil
 }
 
-func prepareRepairPatch(unit store.Unit, v *store.View, it *store.Item, in specDeliveryRequest) (domain.SpecDelivery, error) {
+func prepareRepairPatch(unit store.Unit, v *store.View, it *store.Item, in specDeliveryRequest, actor string) (domain.SpecDelivery, error) {
 	var next domain.SpecDelivery
 	if domain.ParseKind(unit.Kind) != domain.KindPBC || it.Repair == nil || !it.Repair.PatchRequired ||
 		!v.RepairFailureCurrent(it) || it.Tag != "" || it.Run == "tagged" || it.Run == "published" || it.Run == "verified" ||
@@ -138,7 +138,7 @@ func prepareRepairPatch(unit store.Unit, v *store.View, it *store.Item, in specD
 		next.Stack, next.Execution = previous.Stack, previous.Execution
 	}
 	next.Round, next.Revision, next.Stage = round, revision+1, domain.SpecDraft
-	next.BaseCommit, next.ApprovedBy = base.Commit, RoleDA.String()
+	next.BaseCommit, next.ApprovedBy = base.Commit, actor
 	next.CodeChange = &domain.CodeChange{Mode: domain.CodeRepair, Code: base.Code, Draft: base.Draft}
 	return next, nil
 }

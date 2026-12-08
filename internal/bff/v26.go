@@ -28,7 +28,7 @@ import (
 // agentFlow 保存一张编排。编排进定义，digest 立即变化；
 // 但 BuiltDigest 仍是上一次构建的那份——「改了没构建」在闸门里看得见。
 func (s *Server) agentFlow(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActBuild); err != nil {
+	if err := c.require(ActBuild); err != nil {
 		return err
 	}
 	av, err := s.loadAgents(r.Context())
@@ -70,7 +70,7 @@ func (s *Server) agentFlow(w http.ResponseWriter, r *http.Request, c reqCtx) err
 // 没换 digest 就不是新版本——改节点、改提示词、改工具、换库版本都会换；
 // 什么都没改就返回 changed=false，不制造空版本。
 func (s *Server) agentBuild(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActBuild); err != nil {
+	if err := c.require(ActBuild); err != nil {
 		return err
 	}
 	av, err := s.loadAgents(r.Context())
@@ -115,7 +115,7 @@ func (s *Server) agentBuild(w http.ResponseWriter, r *http.Request, c reqCtx) er
 // 执行器可以提交真实结果（raw/out）；没有执行器时回放定义里存的样例，
 // 并在事实里标注 source=sample——不假装模型真的被调用了。
 func (s *Server) agentTrial(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActBuild); err != nil {
+	if err := c.require(ActBuild); err != nil {
 		return err
 	}
 	av, err := s.loadAgents(r.Context())
@@ -300,7 +300,7 @@ func riskLabel(r string) string {
 //
 // 用例进评测集，digest 随之变化：新用例必须先被评测过，才谈得上发布。
 func (s *Server) agentCase(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActTest); err != nil {
+	if err := c.require(ActTest); err != nil {
 		return err
 	}
 	av, err := s.loadAgents(r.Context())
@@ -350,7 +350,7 @@ func (s *Server) agentCase(w http.ResponseWriter, r *http.Request, c reqCtx) err
 
 // kbDispatch 把知识库问题单派给库的 owner——不是 Agent 的 owner。
 func (s *Server) kbDispatch(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActBrd); err != nil {
+	if err := c.require(ActBrd); err != nil {
 		return err
 	}
 	idx, err := strconv.Atoi(r.PathValue("idx"))
@@ -386,7 +386,7 @@ func (s *Server) kbDispatch(w http.ResponseWriter, r *http.Request, c reqCtx) er
 // checkDecide 记录一条 AC 的判定。不通过时同时提一条 bug：
 // bug 进 backlog（新事实），修完这一条重验，其它条不受影响。
 func (s *Server) checkDecide(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActAcceptAT); err != nil {
+	if err := c.require(ActAcceptAT); err != nil {
 		return err
 	}
 	var in struct {
@@ -572,7 +572,7 @@ func inheritRepairInputs(item *store.Item, v *store.View, check domain.Check) {
 // 回复取自 Agent 的评测用例样例，事实里标 source=sample；真正接执行器时
 // 换成执行结果即可，前端只消费事实。
 func (s *Server) verifyChat(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActAcceptAT); err != nil {
+	if err := c.require(ActAcceptAT); err != nil {
 		return err
 	}
 	var in struct {

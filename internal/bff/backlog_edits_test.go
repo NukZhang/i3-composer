@@ -248,9 +248,9 @@ func TestBacklogConfirmListsIssuesAndStaysUnconfirmed(t *testing.T) {
 		t.Fatal("被拒的修订不该落账")
 	}
 
-	// DA 没有 Backlog 视角：修订与确认都 403，账本留空。
+	// 修订与确认需要签名会话。
 	for _, path := range []string{editPath(job.ID), confirmPath(job.ID)} {
-		forbidden := signedRequest(t, s, http.MethodPost, path, RoleDA, map[string]any{"edit": map[string]any{}})
+		forbidden := signedRequest(t, s, http.MethodPost, path, "", map[string]any{"edit": map[string]any{}})
 		if forbidden.Code != http.StatusForbidden {
 			t.Fatalf("%s 越权应当 403：%d %s", path, forbidden.Code, forbidden.Body)
 		}

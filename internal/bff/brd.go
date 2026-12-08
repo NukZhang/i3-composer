@@ -68,7 +68,7 @@ func (s *Server) requireBRDProject(ctx context.Context, project string) error {
 }
 
 func (s *Server) saveBRD(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := s.requireSignedRole(r, c.Role, ActBrd); err != nil {
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	project := brdProj(r)
@@ -109,7 +109,7 @@ func (s *Server) saveBRD(w http.ResponseWriter, r *http.Request, c reqCtx) error
 }
 
 func (s *Server) uploadBRD(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := s.requireSignedRole(r, c.Role, ActBrd); err != nil {
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	project := r.PathValue("id")
@@ -224,7 +224,7 @@ func (s *Server) findBRDVersion(r *http.Request) (store.BRDVersion, error) {
 }
 
 func (s *Server) confirmBRD(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := s.requireSignedRole(r, c.Role, ActBrd); err != nil {
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	project, version := r.PathValue("id"), r.PathValue("version")

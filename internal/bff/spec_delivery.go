@@ -51,7 +51,7 @@ func (s *Server) getSpecDelivery(w http.ResponseWriter, r *http.Request, c reqCt
 	if err := explicitSpecScope(r); err != nil {
 		return err
 	}
-	if err := Require(c.Role, ActView); err != nil {
+	if err := c.require(ActView); err != nil {
 		return err
 	}
 	unit, err := s.registeredUnit(r.Context(), c.PBC)
@@ -84,16 +84,12 @@ func (s *Server) postSpecDelivery(w http.ResponseWriter, r *http.Request, c reqC
 	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
 		return fmt.Errorf("%w：请求需要一个 JSON 对象", errBadRequest)
 	}
-	var act Act
 	switch in.Action {
-	case "save":
-		act = ActBacklog
-	case "approve", "return", "revise", "reopen", "patch", "stack", "refresh-design":
-		act = ActBuild
+	case "save", "approve", "return", "revise", "reopen", "patch", "stack", "refresh-design":
 	default:
 		return fmt.Errorf("%w：未知规格交付操作 %q", errBadRequest, in.Action)
 	}
-	if err := s.requireSignedRole(r, c.Role, act); err != nil {
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	in.Reason, in.Storage = strings.TrimSpace(in.Reason), strings.TrimSpace(in.Storage)
@@ -155,7 +151,7 @@ func (s *Server) applySpecDecision(ctx context.Context, c reqCtx, in specDeliver
 		out, err := specDeliveryDTO(unit, facts, v, it.ID)
 		return out, false, err
 	}
-	next, err := s.nextSpecDecision(unit, v, it, in)
+	next, err := s.nextSpecDecision(unit, v, it, in, c.Role.String())
 	if err != nil {
 		return out, false, err
 	}
@@ -180,9 +176,9 @@ func (s *Server) applySpecDecision(ctx context.Context, c reqCtx, in specDeliver
 	return out, wake, err
 }
 
-func (s *Server) nextSpecDecision(unit store.Unit, v *store.View, it *store.Item, in specDeliveryRequest) (domain.SpecDelivery, error) {
+func (s *Server) nextSpecDecision(unit store.Unit, v *store.View, it *store.Item, in specDeliveryRequest, actor string) (domain.SpecDelivery, error) {
 	if in.Action == "patch" {
-		return prepareRepairPatch(unit, v, it, in)
+		return prepareRepairPatch(unit, v, it, in, actor)
 	}
 	var next domain.SpecDelivery
 	if it.SpecDelivery == nil {
@@ -224,7 +220,7 @@ func (s *Server) nextSpecDecision(unit store.Unit, v *store.View, it *store.Item
 			if updated.Reason == "" {
 				updated.Reason = in.Reason
 			} else {
-				updated.Reason += "\nBA 说明 " + in.Reason
+				updated.Reason += "\n" + actor + " 说明 " + in.Reason
 			}
 			return updated, nil
 		}
@@ -248,7 +244,7 @@ func (s *Server) nextSpecDecision(unit store.Unit, v *store.View, it *store.Item
 			if !next.Docs.CompleteDesign() {
 				return next, fmt.Errorf("%w：请先补齐本轮设计文档，再确认方案", errSpecConflict)
 			}
-			next.Stage, next.ApprovedBy, next.Reason = domain.SpecApproved, RoleDA.String(), ""
+			next.Stage, next.ApprovedBy, next.Reason = domain.SpecApproved, actor, ""
 			next, err := approveSpecCode(v, next, in)
 			if err == nil && s.SpecCoding && next.Architecture == domain.GoLayeredV1 &&
 				(next.CodeChange == nil || next.CodeChange.Mode == domain.CodeIncrement) {
@@ -291,12 +287,12 @@ func prepareSpecCandidate(state domain.SpecDelivery, it *store.Item) (domain.Spe
 		// 模板可在发起前预览，只有工作流可以打开正式澄清或方案审批。
 		updated.Stage = domain.SpecDraft
 	case state.Stage == domain.SpecReturned && state.Storage != "" && state.Storage != domain.SpecFileStorage:
-		// Prepare 先检查缺少的业务输入。新增业务问题不能解除 DA 的存储阻断。
+		// Prepare 先检查缺少的业务输入。新增业务问题不能解除存储不支持造成的阻断。
 		updated.Stage = domain.SpecReturned
 		if updated.Reason == "" {
 			updated.Reason, _, _ = strings.Cut(state.Reason, "\n")
 			if updated.Reason == "" {
-				updated.Reason = fmt.Sprintf("首版不支持存储 %q，请由 DA 修改存储选择", state.Storage)
+				updated.Reason = fmt.Sprintf("首版不支持存储 %q，请修改存储选择", state.Storage)
 			}
 		}
 	}

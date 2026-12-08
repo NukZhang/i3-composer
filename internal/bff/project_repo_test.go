@@ -78,10 +78,10 @@ func TestProjectRepoBindTestAndCommit(t *testing.T) {
 		t.Fatalf("bound repo missing: %+v", repo)
 	}
 
-	// 非 PA 不能改绑定。
-	if rec := archiveRequest(t, handler, RoleBA, http.MethodPost, "/api/projects/"+created.ID+"/repo",
+	// 绑定需要签名会话。
+	if rec := archiveRequest(t, handler, "", http.MethodPost, "/api/projects/"+created.ID+"/repo",
 		`{"provider":"gitlab","repo":"x/y","credentialId":"`+cred.ID+`"}`); rec.Code != http.StatusForbidden {
-		t.Fatalf("BA bind = %d", rec.Code)
+		t.Fatalf("匿名绑定 = %d", rec.Code)
 	}
 
 	// 连通性测试。

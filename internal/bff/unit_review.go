@@ -49,7 +49,7 @@ type reviewView struct {
 
 // unitReview 读回评审结论：账本 + 现场状态（GET）。
 func (s *Server) unitReview(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActPbc); err != nil {
+	if err := c.require(ActPbc); err != nil {
 		return err
 	}
 	id := r.PathValue("id")
@@ -123,7 +123,7 @@ func (s *Server) unitReview(w http.ResponseWriter, r *http.Request, c reqCtx) er
 // 打 tag 后的自动路径（T040）也调同一个 openReviewForUnit，
 // 这样手动与自动只有一条实现，不会出现「自动开出来的评审和手动的不一样」。
 func (s *Server) openUnitReview(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActTag); err != nil {
+	if err := c.require(ActTag); err != nil {
 		return err
 	}
 	var in struct {

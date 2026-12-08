@@ -210,7 +210,7 @@ function toggleStory(testId, storyId) {
         data-testid="backlog-edits-confirm" @click="confirm">{{ pending === 'confirm' ? '确认中…' : '确认这一版' }}</button>
       <button v-if="canEdit && canReject" type="button" class="btn small" :disabled="!canWrite || !opinion"
         data-testid="backlog-edits-reject" @click="reject">{{ pending === 'reject' ? '拒绝中…' : '拒绝这一版' }}</button>
-      <span v-if="!canEdit" class="small muted">由 BA 或 PA 修订与确认</span>
+      <span v-if="!canEdit" class="small muted">修订与确认需要工作台会话</span>
     </div>
 
     <!-- 确认前的逐项清单：类别固定，每一项说清哪里不对、要改成什么。 -->

@@ -44,7 +44,7 @@ func (s *Server) projectRepoBinding(ctx context.Context, id string) (*store.Repo
 }
 
 func (s *Server) repoBaseline(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActPbc); err != nil {
+	if err := c.require(ActPbc); err != nil {
 		return err
 	}
 	pv, err := s.loadProjects(r.Context())
@@ -78,7 +78,7 @@ func (s *Server) repoBaseline(w http.ResponseWriter, r *http.Request, c reqCtx) 
 
 // refreshProjectRepoBaseline 现读一次仓库并落一条结论（POST 分支）。
 func (s *Server) refreshProjectRepoBaseline(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActPbc); err != nil {
+	if err := c.require(ActPbc); err != nil {
 		return err
 	}
 	id := r.PathValue("id")

@@ -39,7 +39,7 @@ async function start() {
     </div>
     <p v-if="error" role="alert" style="color: var(--err)">{{ error }}</p>
     <p v-else-if="!ready" class="small muted">当前提交完成测试和构建后可启动业务页面。</p>
-    <p v-else-if="!active" class="small muted">请由 BA 启动当前提交的测试实例。测试数据与 SIT 分开保存。</p>
+    <p v-else-if="!active" class="small muted">请启动当前提交的测试实例。测试数据与 SIT 分开保存。</p>
     <template v-if="active">
       <div class="row wrap" style="gap: 8px; margin-bottom: 8px">
         <span class="small muted">测试实例 · 提交 {{ active.commit }} · {{ active.digest.slice(0, 19) }}…</span>

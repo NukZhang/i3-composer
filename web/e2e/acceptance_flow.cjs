@@ -1,10 +1,7 @@
-// 写路径验收（v3.2）：建单元 → 建任务 → 发起（真实 workflow + SSE 自动推进）→
-// 越权被拒 → SA 打 tag 进池。
-//
-// 权限边界不变：发起是 DA 的活，打 tag 是 SA 的活；
-// 越权时账本不能有任何变化（不做乐观更新）。
-//
-// 断言数：37。依赖顺序：在 v32 之后跑；自己带 RUN_TAG 建单元，可与 v26 / plan / exec 任意顺序。
+// 同一个工作台会话完成登记、构建、验收与打 tag，并核对真实工作流和账本事实。
+// 在 v32 之后运行，每轮使用新账本。
+const fs = require('node:fs');
+const path = require('node:path');
 const { chromium } = require('playwright');
 const { requirePubsub } = require('./require_pubsub.cjs');
 const CHROME = '/Users/nukzhang/Library/Caches/ms-playwright/chromium-1217/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
@@ -58,7 +55,7 @@ async function healthPre(BASE) {
   const BASE = process.env.BASE || 'http://127.0.0.1:8080';
   await requirePubsub(BASE);
   const browser = await chromium.launch({ executablePath: CHROME });
-  const ctx = await browser.newContext();
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 960 } });
   const page = await ctx.newPage();
   const pageErrors = [];
   const httpErrors = [];
@@ -76,21 +73,21 @@ async function healthPre(BASE) {
     process.exit(1);
   }
   await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
-  await page.waitForTimeout(1200);
+  const session = await waitFor(async () => {
+    const { body } = await api(page, '/api/inbox');
+    return body?.signed ? body : null;
+  }, 45000, 500);
+  check('0 首次打开自动签发 BA 会话，具备登记、构建、验收与打 tag 操作', session?.role === 'BA'
+    && ['pbc', 'build', 'acceptAT', 'tag'].every((act) => session.acts.includes(act)), session?.acts);
+  if (!session) throw new Error('工作台会话未建立');
 
   // ---- 0. 建一个干净单元（种子单元的验收清单还没全过，打不了 tag）----
-  await page.click('.rolebtn:has-text("PA")');
-  await page.waitForTimeout(500);
   const unit = 'flow' + RUN;
   const cu = await api(page, '/api/units', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id: unit, name: '写路径验收单元', kind: 'pbc', proj: 'p1' }),
   });
   check('0 建写路径验收单元', cu.code === 201, cu.body);
-
-  // 切到 BA
-  await page.click('.rolebtn:has-text("BA")');
-  await page.waitForTimeout(500);
 
   // ---- 1. 建任务（BA / backlog）----
   // 侧栏是「工作空间 → 项目 → 单元」：先点项目行、再点单元行。
@@ -160,19 +157,19 @@ async function healthPre(BASE) {
     { stSame: JSON.stringify(beforeState) === JSON.stringify(afterState), beforeFactCount, afterFactCount,
       before: beforeState && { run: beforeState.run, st: beforeState.st }, after: afterState && { run: afterState.run, st: afterState.st } });
 
-  // ---- 2. BA 发起被 403（build 是 DA 的权限）----
-  const denied = await api(page, `/api/items/${id}/run?pbc=${unit}`, { method: 'POST' });
-  check('2 BA 发起交付被 403 拒绝', denied.code === 403 && /权限不足/.test((denied.body || {}).error), denied);
+  // 直接请求使用独立的访客上下文，浏览器的演示会话始终保留。
+  const runPath = `/api/items/${id}/run?pbc=${unit}`;
+  const denied = await fetch(BASE + runPath, { method: 'POST' });
+  check('2 匿名发起交付被拒，账本无新增事实', denied.status === 403 &&
+    (await api(page, `/api/facts?pbc=${unit}`)).body.facts.length === afterFactCount, denied.status);
 
-  // ---- 2b. 入口准入：只写标题的项，DA 发起被 400 挡在门口，且账本不留 run.started ----
+  // ---- 2b. 入口准入：只写标题的项发起时被 400 挡在门口，且账本不留 run.started ----
   const bare = await api(page, `/api/tasks?pbc=${unit}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ title: '只写了标题-' + Date.now(), type: 'feature', env: 'test', mode: 'fast' }),
   });
   const bareID = bare.body && bare.body.id;
   check('2b 建一条只有标题的工作项', bare.code === 201 && !!bareID, bareID);
-  await page.click('.rolebtn:has-text("DA")');
-  await page.waitForTimeout(400);
   const bareRun = await api(page, `/api/items/${bareID}/run?pbc=${unit}`, { method: 'POST' });
   check('2b 准入不过的发起被 400 拒绝，并点名缺什么、找谁',
     bareRun.code === 400 && /目标可断言/.test((bareRun.body || {}).error) && /数据与权限/.test((bareRun.body || {}).error) && /责任人/.test((bareRun.body || {}).error), bareRun.body && bareRun.body.error);
@@ -183,7 +180,6 @@ async function healthPre(BASE) {
   // ---- 2c. 页面上把「缺什么 / 找谁 / 补哪」摊开，并就地补输入 ----
   // 被拒不是一个 toast 就完事：从下面几条理由里能直接读出要补什么、找谁要。
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.click('.rolebtn:has-text("BA")');
   // 项目页的需求池列的是本项目所有单元的工作项，点项目行就够了。
   await projectRow.click({ timeout: 45000 });
   const bareRow = page.locator('.stage').getByRole('row')
@@ -204,7 +200,7 @@ async function healthPre(BASE) {
 
   const fixButton = inputGate.getByRole('button', { name: '补输入', exact: true });
   const fixBtn = await fixButton.waitFor({ timeout: 45000 }).then(() => true, () => false);
-  check('2c BA 有「补输入」入口（DA 只读，按钮不给）', fixBtn);
+  check('2c 默认会话可在页面补输入', fixBtn);
   if (fixBtn) await fixButton.click();
   await page.fill('.gate .admit-fix textarea', '当业主提交缴费单，则应生成幂等键且重复提交不重复入账');
   const fixInputs = await page.$$('.gate .admit-fix input');
@@ -222,10 +218,8 @@ async function healthPre(BASE) {
   check('2c 补的四项落成事实 item.admit.inputs', !!fixed, fixed && fixed.filter((t) => t === 'item.admit.inputs'));
 
   // 硬项补齐后发起：放行，但两个软项没补 → 账本记 waiver，页面挂黄条
-  await page.click('.rolebtn:has-text("DA")');
-  await page.waitForTimeout(500);
   const nowRun = await api(page, `/api/items/${bareID}/run?pbc=${unit}`, { method: 'POST' });
-  check('2c 硬项补齐后 DA 发起 202（不再被准入挡）', nowRun.code === 202, nowRun);
+  check('2c 硬项补齐后发起 202（不再被准入挡）', nowRun.code === 202, nowRun);
   const admitted = await api(page, `/api/items/${bareID}?pbc=${unit}`);
   const admit = ((admitted.body || {}).item || {}).admit;
   check('2c 放行带两条 waiver（软项没补，但不挡发起）',
@@ -242,26 +236,20 @@ async function healthPre(BASE) {
     return item?.run === 'waiting' && item.step === 5 ? body : null;
   }, 90000, 1000);
   check('2c 未保存人工 AT 的提交也能完成机器五步', !!bareAtGate, bareAtGate?.commits[0]?.no);
-  await page.click('.rolebtn:has-text("SA")');
-  await page.waitForTimeout(600);
   const noChecks = await api(page, `/api/units/${unit}/tag`, { method: 'POST' });
   check('2c 零条人工验收被打 tag 门禁拒绝',
     !!bareAtGate && !(bareAtGate.checks || []).length && noChecks.code === 400 && /没有验收清单/.test(noChecks.body.error),
     noChecks.body);
 
-  await page.click('.rolebtn:has-text("BA")');
-  await page.waitForTimeout(600);
   const at = await api(page, `/api/artifacts?pbc=${unit}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ artifact: 'at', text: '- AT-01 构建质量。Given 当前提交完成构建，When 查看质量报告，Then 机器测试全部通过且构建含 SHA-256 摘要' }),
   });
   check('2c BA 保存人工验收标准', at.code === 201, at.body);
 
-  // ---- 3. 切 DA 发起：真实 workflow 自动推进到「待打 tag」----
-  await page.click('.rolebtn:has-text("DA")');
-  await page.waitForTimeout(600);
+  // ---- 3. 当前会话发起：真实 workflow 自动推进到「待打 tag」----
   const roleNow = (await api(page, `/api/overview?pbc=${unit}`)).body.role;
-  check('3 角色切换写入服务端会话', roleNow === 'DA', roleNow);
+  check('3 刷新后仍使用默认 BA 会话', roleNow === 'BA', roleNow);
   await projectRow.click();
   const deliveryRow = page.locator('.stage').getByRole('row')
     .filter({ has: page.getByRole('cell', { name: id, exact: true }) })
@@ -269,7 +257,7 @@ async function healthPre(BASE) {
   await deliveryRow.getByRole('cell', { name: id, exact: true }).click();
 
   const run = await api(page, `/api/items/${id}/run?pbc=${unit}`, { method: 'POST' });
-  check('3 DA 发起返回 202（实例号绑定工作项）', run.code === 202 && String(run.body.instance || '').endsWith(id), run);
+  check('3 BA 发起返回 202（实例号绑定工作项）', run.code === 202 && String(run.body.instance || '').endsWith(id), run);
 
   // 实例在跑时再发一次：Dapr 实例号是锁，必须被拒。
   const rerun = await api(page, `/api/items/${id}/run?pbc=${unit}`, { method: 'POST' });
@@ -284,12 +272,12 @@ async function healthPre(BASE) {
   check('3 前五步全部完成', atGate?.steps.slice(0, 5).every((step) => step.st === 'done'), atGate?.steps.map((s) => s.st));
 
 
-  // ---- 4. DA 打 tag 被 403：界面不能假装成功 ----
+  // ---- 4. 验收未完成时打 tag 仍被门禁拒绝 ----
   const before = (await api(page, `/api/state?pbc=${unit}`)).body.commits[0];
   const deny = await api(page, `/api/units/${unit}/tag`, { method: 'POST' });
-  check('4 DA 打 tag 被 403 拒绝', deny.code === 403 && /权限不足/.test((deny.body || {}).error), deny);
+  check('4 未完成验收打 tag 返回 400', deny.code === 400 && /验收/.test((deny.body || {}).error), deny);
   const afterDeny = (await api(page, `/api/state?pbc=${unit}`)).body.commits[0];
-  check('4 越权后账本状态没变（无 tag）', !afterDeny.tag && afterDeny.no === before.no, { before: before.tag, after: afterDeny.tag });
+  check('4 门禁拒绝后当前提交仍未打 tag', !afterDeny.tag && afterDeny.no === before.no, { before: before.tag, after: afterDeny.tag });
 
   // ---- 4b. 验收：清单从 AT 进账本，人逐条判定（#70）----
   // 没有清单、没验完、验的是旧提交，`tagUnit` 一律拒绝——201 不能凭空拿到。
@@ -299,8 +287,6 @@ async function healthPre(BASE) {
   check('4b 交付后账本里有验收清单，并绑在 HEAD 上',
     cs.length === 1 && cs[0].id === 'AT-01' && cs[0].st === 'todo' && cs[0].commit === headNo &&
       st1.checkCommit === headNo, { total: cs.length, head: headNo, st: cs.map((c) => c.st) });
-  await page.click('.rolebtn:has-text("BA")');
-  await page.waitForTimeout(500);
   const ds = [];
   for (const c of cs) {
     ds.push((await api(page, `/api/checks/${c.id}/decide?pbc=${unit}`, {
@@ -309,9 +295,7 @@ async function healthPre(BASE) {
   }
   check('4b BA 逐条判定通过', ds.length === cs.length && ds.every((x) => x === 200 || x === 201), ds);
 
-  // ---- 5. SA 打 tag → 进「发布编排」池 ----
-  await page.click('.rolebtn:has-text("BA")');
-  await page.waitForTimeout(600);
+  // ---- 5. BA 打 tag → 进「发布编排」池 ----
   const st = (await api(page, `/api/state?pbc=${unit}`)).body;
   const hasEvidence = st.checkCommit === before.no && st.test?.commit === before.no
     && st.test.total > 0 && st.test.pass === st.test.total && /^sha256:[0-9a-f]{64}$/.test(before.digest);
@@ -320,24 +304,34 @@ async function healthPre(BASE) {
     body: JSON.stringify({ st: 'pass', commit: before.no }),
   });
   check('5 BA 核实当前提交的测试与摘要并判定通过', verdict?.code === 201, verdict?.body);
-  await page.click('.rolebtn:has-text("SA")');
-  await page.waitForTimeout(600);
   const ok = await api(page, `/api/units/${unit}/tag`, { method: 'POST' });
-  check('5 SA 打 tag 返回 201', ok.code === 201 && !!(ok.body && ok.body.tag), ok.body);
+  check('5 BA 打 tag 返回 201', ok.code === 201 && !!(ok.body && ok.body.tag), ok.body);
 
   const unitNow = (((await api(page, '/api/units')).body || {}).units || []).find((u) => u.id === unit);
   check('5 单元 HEAD 上有 tag（进池）',
     !!unitNow && !!ok.body && unitNow.headTag === ok.body.tag, unitNow && { head: unitNow.head, headTag: unitNow.headTag });
 
-  const facts = ((((await api(page, `/api/facts?pbc=${unit}`)).body || {}).facts) || []).map((f) => f.type);
-  check('5 账本里有 tag.created 与 item.verified',
-    facts.includes('tag.created') && facts.includes('item.verified'), facts.filter((t) => t === 'tag.created' || t === 'item.verified'));
+  const { body: trail } = await api(page, `/api/facts?pbc=${unit}`);
+  const humanFacts = trail.facts.filter((f) =>
+    ['unit.created', 'item.created', 'item.run.started', 'check.decided', 'tag.created'].includes(f.type));
+  check('5 登记、建单、发起、验收与打 tag 均以 BA 落账',
+    ['unit.created', 'item.created', 'item.run.started', 'check.decided', 'tag.created']
+      .every((type) => humanFacts.some((f) => f.type === type))
+      && humanFacts.every((f) => f.actor === 'BA'), humanFacts.map(({ seq, type, actor }) => ({ seq, type, actor })));
+  check('5 已完成的人工验收推进工作项', trail.facts.some((f) => f.type === 'item.verified'));
+  if (process.env.SHOTS) {
+    fs.mkdirSync(process.env.SHOTS, { recursive: true });
+    await page.locator('.stage .cr-state').filter({ hasText: /^已打 tag$/ }).waitFor({ timeout: 15000 });
+    await page.screenshot({ path: path.join(process.env.SHOTS, '单会话打tag.png') });
+    fs.writeFileSync(path.join(process.env.SHOTS, 'facts.json'), JSON.stringify({
+      unit, item: id, sessionRole: roleNow, tag: ok.body, test: st.test,
+      checks: cs.map(({ id: checkID, commit }) => ({ id: checkID, commit })),
+      facts: humanFacts, denied: { anonymousRun: denied.status, pendingAcceptance: deny.code },
+    }, null, 2) + '\n');
+  }
 
   // ---- 5b. 作废单元：账本只追加，删掉是一条 unit.removed 事实；id 作废后可重建（#40）----
   // 用另一个 id 走这一条，不动上面那个带 tag 的单元（作废它会挡住后续断言）。
-  // 作废是 PA 的写动作：上一段是 SA 在打 tag，先切回来。
-  await page.click('.rolebtn:has-text("PA")');
-  await page.waitForTimeout(500);
   const gone = unit + 'x';
   const mk = await api(page, '/api/units', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -346,7 +340,7 @@ async function healthPre(BASE) {
   check('5b 建一个待作废的单元', mk.code === 201, mk.body);
   // createdSeq 是 CAS：作废只针对「列表里看到的那一版登记」，登记换过就 409（#40）。
   const rm = await api(page, `/api/units/${gone}?createdSeq=${mk.body?.registrySeq}`, { method: 'DELETE' });
-  check('5b PA 作废单元返回 200', rm.code === 200, rm.body);
+  check('5b BA 作废单元返回 200', rm.code === 200, rm.body);
   const afterRm = (await api(page, '/api/units')).body || {};
   const stillThere = (afterRm.units || []).some((u) => u.id === gone);
   // 作废后的单元不再出现在 /api/units 的单元列表里，单元自己的事实链一条不动。
@@ -363,14 +357,14 @@ async function healthPre(BASE) {
   const notes = ((await api(page, '/api/notifications')).body || {}).notifications || [];
   check('6 通知中心出现该单元的 tag 事件', notes.some((n) => n.type === 'tag.created' && n.unit === unit), notes.slice(0, 2));
 
-  // 注意：本脚本自己用 fetch 制造了 403 / 400（越权与重复发起），
+  // 注意：本脚本主动触发了准入与业务门禁，
   // 浏览器把它们记为资源加载错误；那不是页面的 JS 异常。
   const realErrors = pageErrors.filter((e) => !/Failed to load resource/.test(e));
   check('页面无 JS 异常', realErrors.length === 0, realErrors.slice(0, 3));
   const unexpected = httpErrors.filter(
-    (e) => !e.endsWith('/favicon.ico') && !e.startsWith('403 ') && !/\/api\/items\/US-\d+\/run/.test(e) && !/\/api\/units/.test(e),
+    (e) => !e.endsWith('/favicon.ico') && !/\/api\/items\/US-\d+\/run/.test(e) && !/\/api\/units/.test(e),
   );
-  check('除脚本自造的 403/400 外无 HTTP 错误', unexpected.length === 0, unexpected.slice(0, 5));
+  check('除脚本主动触发的门禁外无 HTTP 错误', unexpected.length === 0, unexpected.slice(0, 5));
 
   await browser.close();
   const failed = results.filter((r) => !r.ok);

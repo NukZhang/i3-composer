@@ -64,7 +64,7 @@ function pass(label) {
       await page.locator('.rolebar .rolebtn.on').and(button).waitFor();
       const session = await request('GET', '/api/inbox');
       assert.equal(session.role, name);
-      assert.equal(session.acts.includes('generateBacklog'), name === 'PA');
+      assert.ok(session.acts.includes('generateBacklog'));
     };
     const openBacklog = async () => {
       await page.locator('.sidebar .trow.sub').filter({ hasText: projectName }).click();
@@ -93,9 +93,9 @@ function pass(label) {
     const payload = (snapshot) => ({ snapshotSeq: snapshot.seq, snapshotHash: snapshot.hash });
 
     await role('BA');
-    await upload('/api/projects/' + project + '/brd/uploads', 'brd.md', 'text/markdown', '# 仓库领料\n追踪库存。');
+    const brd = await upload('/api/projects/' + project + '/brd/uploads', 'brd.md', 'text/markdown', '# 仓库领料\n追踪库存。');
+    await request('POST', '/api/projects/' + project + '/brd/versions/' + brd.v + '/confirm', {});
     await save('at', acceptanceTest);
-    // PRD 归 PA（#143/#178），AT 归 BA。
     await role('PA');
     await save('prd', prd);
     await save('ad', '# 领料设计\n以领料单号登记。');
@@ -140,14 +140,17 @@ function pass(label) {
     const [lockedFacts, lockedRegistry] = await ledgers();
     assert(lockedFacts.some(fact => fact.type === 'backlog.inputs.locked' && fact.seq === locked.seq && fact.actor === 'PA'));
     await role('BA');
-    await panel.getByText('由 PA 生成 Backlog 草稿').waitFor();
-    assert.equal(await generate.count(), 0);
-    const forbidden = await request('POST', generationsPath, { ...payload(locked), role: 'PA' }, 403);
+    await enabledGenerate.waitFor();
+    const rejection = await fetch(new URL(generationsPath, page.url()), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...payload(locked), role: 'PA' }),
+    });
+    assert.equal(rejection.status, 403);
+    const forbidden = await rejection.json();
     assert.deepEqual(await ledgers(), [lockedFacts, lockedRegistry]);
     assert.deepEqual((await request('GET', generationsPath)).generations, []);
-    pass('签名 BA 会话没有生成入口，伪造 PA 请求体返回 403 且账本无变化');
+    pass('BA 有生成入口，匿名请求附带角色仍被拒且账本无变化');
 
-    await role('PA');
     const isGenerationPost = (req) => new URL(req.url()).pathname === generationsPath && req.method() === 'POST';
     // 在第一条浏览器请求发出后立刻重发，覆盖同快照的去重。
     const [uiResponse, replay] = await Promise.all([
@@ -164,7 +167,7 @@ function pass(label) {
     for (const generation of [submitted, replay]) {
       assert.equal(generation.snapshotSeq, locked.seq);
       assert.equal(generation.snapshotHash, locked.hash);
-      assert.equal(generation.by, 'PA');
+      assert.equal(generation.by, 'BA');
     }
     pass('页面提交当前快照，两条生成请求返回同一任务');
 
@@ -215,7 +218,7 @@ function pass(label) {
     const generationFacts = finalFacts.filter(fact => fact.payload?.id === detail.id);
     const reservation = generationFacts.find(fact => fact.type === 'backlog.generation.requested');
     assert(reservation, '账本缺少生成预约事实');
-    assert.equal(reservation.actor, 'PA');
+    assert.equal(reservation.actor, 'BA');
     assert.equal(reservation.payload.snapshotSeq, locked.seq);
     assert.equal(reservation.payload.snapshotHash, locked.hash);
     assert.equal(generationFacts.filter(fact => fact.type === 'backlog.generation.finished').length, 1);

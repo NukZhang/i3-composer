@@ -85,8 +85,8 @@ func TestGitLabReleaseResumesLockedSourceAndRequiresPublicHealth(t *testing.T) {
 	t.Cleanup(api.Close)
 	releasePath := "/api/projects/" + proj + "/orch/release"
 	input := map[string]any{"env": "SIT", "units": []string{unitID}}
-	if resp, body := h.doOn(t, api, http.MethodPost, releasePath, input, RoleBA); resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("BA 发布返回 %d %v", resp.StatusCode, body)
+	if resp, body := h.doOn(t, api, http.MethodPost, releasePath, input, ""); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("匿名发布返回 %d %v", resp.StatusCode, body)
 	}
 	if resp, body := h.doOn(t, api, http.MethodPost, releasePath, input, RoleSA); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("未打 tag 的发布返回 %d %v", resp.StatusCode, body)

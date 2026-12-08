@@ -419,13 +419,22 @@ function assertBoxNear(actual, expected) {
     await post('/api/annotations?pbc=' + unit, 400, badLine);
     const badBox = { importSeq: image.seq, x: 0.8, y: 0.4, w: 0.3, h: 0.1, text: '超出边界的矩形' };
     await post('/api/annotations?pbc=' + unit, 400, badBox);
+    const guest = await browser.newContext({ baseURL: base });
+    try {
+      const noSession = await guest.request.post(deniedPath,
+        form({ name: '匿名.png', mimeType: 'image/png', buffer: png }));
+      assert.equal(noSession.status(), 403);
+      const anonymousBox = await guest.request.post('/api/annotations?pbc=' + unit,
+        { data: { ...badBox, w: 0.1 } });
+      assert.equal(anonymousBox.status(), 403);
+    } finally {
+      await guest.close();
+    }
     await role('DA');
-    await request('POST', deniedPath, 403, form({ name: '越权.png', mimeType: 'image/png', buffer: png }));
-    await post('/api/annotations?pbc=' + unit, 403, { ...badBox, w: 0.1 });
     await showPrototype();
     await iframe.waitFor();
-    assert.equal(await page.getByRole('button', { name: '导入原型', exact: true }).count(), 0);
-    assert.equal(await draw.count(), 0);
+    await page.getByRole('button', { name: '导入原型', exact: true }).waitFor();
+    await draw.waitFor();
     const final = await state();
     const receipts = final.protoImports.filter(({ seq }) => seq > initial.seq);
     assert.deepEqual(new Set(receipts.map(({ seq }) => seq)), new Set([image.seq, jpeg.seq, pdf.seq, html.seq]));

@@ -111,7 +111,7 @@ async function readOriginal(snapshot, pin) {
         :disabled="!data?.ready || loading || saving || !!S.degraded" @click="lock">
         {{ saving ? '锁定中…' : '锁定输入快照' }}
       </button>
-      <span v-else-if="!canLock && !current" class="small muted">由 PA 锁定输入快照</span>
+      <span v-else-if="!canLock && !current" class="small muted">锁定输入快照需要工作台会话</span>
       <span v-else class="tag t-ok">当前输入已锁定</span>
     </div>
     <p v-if="lockError" class="backlog-error" role="alert">{{ lockError }}</p>

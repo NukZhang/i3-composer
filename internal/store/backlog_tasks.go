@@ -14,12 +14,13 @@ const (
 )
 
 type BacklogTaskCompletionRecord struct {
-	ProjectID    string `json:"projectId"`
-	UnitID       string `json:"unitId"`
-	RegistrySeq  int    `json:"registrySeq"`
-	GenerationID string `json:"generationId"`
-	TaskID       string `json:"taskId"`
-	Evidence     string `json:"evidence"`
+	ProjectID       string `json:"projectId"`
+	UnitID          string `json:"unitId"`
+	RegistrySeq     int    `json:"registrySeq"`
+	GenerationID    string `json:"generationId"`
+	TaskID          string `json:"taskId"`
+	Evidence        string `json:"evidence"`
+	ResponsibleRole string `json:"responsibleRole,omitempty"`
 }
 
 type BacklogTaskCompletion struct {
@@ -60,7 +61,13 @@ func ProjectBacklogTaskCompletions(job BacklogGeneration, plan domain.BacklogTas
 			continue
 		}
 		task, unique := plan.Find(record.TaskID)
-		if !unique || fact.Actor == "" || plan.AssignedRole(task) != fact.Actor {
+		if !unique || !plan.CanRecordCompletion(task, fact.Actor) {
+			continue
+		}
+		// 旧记录依靠执行人匹配分工。新记录同时写入分工，保留实际提交人供核对。
+		assigned := plan.AssignedRole(task)
+		if (record.ResponsibleRole == "" && assigned != fact.Actor) ||
+			(record.ResponsibleRole != "" && assigned != record.ResponsibleRole) {
 			continue
 		}
 		// 只认当时已满足依赖的首条证据。后续事实不能倒过来给提前录入的证据补授权。

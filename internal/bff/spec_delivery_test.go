@@ -93,16 +93,14 @@ func pilotWorkflowState(t *testing.T, h *harness, state domain.SpecDelivery) {
 	}
 }
 
-func TestSpecDeliveryRequiresScopedSignedRole(t *testing.T) {
+func TestSpecDeliveryRequiresScopedSignedSession(t *testing.T) {
 	h := newPilot(t)
 	before := len(mustLoad(t, h.st))
 	body := map[string]any{"action": "save", "revision": 0, "spec": pilotSpec()}
-	for _, role := range []Role{"", RoleDA, RolePA, RoleSA} {
-		pilotRequest(t, h, http.MethodPost, pilotPath, body, role, http.StatusForbidden)
-	}
+	pilotRequest(t, h, http.MethodPost, pilotPath, body, "", http.StatusForbidden)
 	pilotRequest(t, h, http.MethodPost, strings.Split(pilotPath, "?")[0], body, RoleBA, http.StatusBadRequest)
 	pilotRequest(t, h, http.MethodPost, strings.ReplaceAll(pilotPath, "fee", "other"), body, RoleBA, http.StatusNotFound)
-	pilotAction(t, h, RoleBA, http.StatusForbidden, "approve", 0, nil)
+	pilotAction(t, h, RoleBA, http.StatusConflict, "approve", 0, nil)
 	if got := len(mustLoad(t, h.st)); got != before {
 		t.Fatalf("被拒的写入追加了 %d 条事实", got-before)
 	}

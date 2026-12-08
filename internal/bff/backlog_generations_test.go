@@ -18,17 +18,15 @@ import (
 
 const backlogGenerationPath = "/api/projects/p1/units/fee/backlog-generations"
 
-func TestBacklogGenerationRequiresCurrentLockedSnapshotAndPA(t *testing.T) {
+func TestBacklogGenerationRequiresCurrentLockedSnapshotAndSignedSession(t *testing.T) {
 	s, _, handler, _ := prototypeReviewFixture(t)
 	before, err := s.Log.Load(t.Context(), "fee")
 	if err != nil {
 		t.Fatal(err)
 	}
 	body := map[string]any{"snapshotSeq": 1, "snapshotHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111", "role": "PA"}
-	for _, role := range []Role{"", RoleBA, RoleDA, RoleSA} {
-		backlogRequest(t, handler, http.MethodPost, backlogGenerationPath, role, body, http.StatusForbidden)
-	}
-	backlogRequest(t, handler, http.MethodPost, backlogGenerationPath, RolePA, body, http.StatusConflict)
+	backlogRequest(t, handler, http.MethodPost, backlogGenerationPath, "", body, http.StatusForbidden)
+	backlogRequest(t, handler, http.MethodPost, backlogGenerationPath, RoleBA, body, http.StatusConflict)
 	after, err := s.Log.Load(t.Context(), "fee")
 	if err != nil || len(after) != len(before) {
 		t.Fatalf("拒绝的生成请求改写了账本：%d -> %d，%v", len(before), len(after), err)

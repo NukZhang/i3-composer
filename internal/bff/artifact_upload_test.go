@@ -169,15 +169,13 @@ func TestUploadRejectsWithNamedReason(t *testing.T) {
 		{"空文件", "/api/artifacts/upload?pbc=fee&artifact=prd", "prd.md", nil, RolePA, 400, "是空的"},
 		{"只有空白", "/api/artifacts/upload?pbc=fee&artifact=prd", "prd.md", []byte(" \n\n"), RolePA, 400, "只有空白"},
 		{"改了扩展名的图片", "/api/artifacts/upload?pbc=fee&artifact=prd", "prd.md", []byte{0x89, 'P', 'N', 'G', '\r', '\n'}, RolePA, 400, "不是 UTF-8 文本"},
-		// AD 归 PA 管：用 PA 上传，才能走到「内容类型不对」这一步而不是先 403。
 		{"改了扩展名的 HTML", "/api/artifacts/upload?pbc=fee&artifact=ad", "ad.md", []byte("<!DOCTYPE html>\n<html lang=\"zh\"></html>\n"), RolePA, 400, "不是可读的 markdown"},
 		{"原型不走这条", "/api/artifacts/upload?pbc=fee&artifact=proto", "p.md", []byte("# x"), RolePA, 400, "只能是"},
 		{"Backlog 不走这条", "/api/artifacts/upload?pbc=fee&artifact=backlog", "b.md", []byte("# x"), RoleBA, 400, "只能是"},
 		{"没指定单元", "/api/artifacts/upload?artifact=prd", "prd.md", []byte("# x"), RolePA, 400, "需要 ?pbc="},
 		{"没登记的单元", "/api/artifacts/upload?pbc=nope&artifact=prd", "prd.md", []byte("# x"), RolePA, 404, "不存在"},
-		{"PRD 不是 DA 的活", "/api/artifacts/upload?pbc=fee&artifact=prd", "prd.md", []byte("# x"), RoleDA, 403, ""},
-		{"PRD 也不是 BA 的活：归 PA 上传和保存", "/api/artifacts/upload?pbc=fee&artifact=prd", "prd.md", []byte("# x"), RoleBA, 403, ""},
-		{"AD 不是 BA 的活", "/api/artifacts/upload?pbc=fee&artifact=ad", "ad.md", []byte("# x"), RoleBA, 403, ""},
+		{"PRD 上传需要签名会话", "/api/artifacts/upload?pbc=fee&artifact=prd", "prd.md", []byte("# x"), "", 403, ""},
+		{"AD 上传需要签名会话", "/api/artifacts/upload?pbc=fee&artifact=ad", "ad.md", []byte("# x"), "", 403, ""},
 	}
 	for _, tc := range cases {
 		resp, out := h.uploadFile(t, tc.path, tc.file, tc.data, tc.role)

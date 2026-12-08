@@ -16,6 +16,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -29,13 +30,11 @@ const (
 	RoleSA Role = "SA"
 )
 
-// Act 是权限动作名。与原型 ROLES[*].acts 保持一致。
+// Act 是工作台 API 和页面共用的操作名。
 type Act string
 
 const (
-	ActBrd Act = "brd"
-	// ActPrd 单独给 PRD：产品要求 PRD 由 PA 上传和保存，不能复用 ActBrd——
-	// ActBrd 同时挂在建项目与 BRD 写操作上，改它会顺带放开那些路径（#143）。
+	ActBrd             Act = "brd"
 	ActPrd             Act = "prd"
 	ActBacklog         Act = "backlog"
 	ActBacklogLock     Act = "lockBacklogInputs"
@@ -57,34 +56,25 @@ const (
 	ActSessionSend           Act = "sendAgentSession"
 )
 
-var roleActs = map[Role][]Act{
-	RoleBA: {ActBrd, ActBacklog, ActAcceptAT, ActView, ActAnswerBacklogConflict, ActBacklogRun, ActSessionRead, ActSessionSend},
-	RolePA: {ActPbc, ActStore, ActAcceptProto, ActPrd, ActBacklogLock, ActBacklogGenerate, ActView, ActAnswerBacklogConflict, ActBacklogRun, ActSessionRead, ActSessionSend},
-	RoleDA: {ActBuild, ActTest, ActDeploy, ActView, ActSessionRead},
-	RoleSA: {ActConfig, ActTag, ActView, ActSessionRead},
+// 签发会话后统一开放工作台操作，角色仍用于待办视角和账本归因。
+var workbenchActs = []Act{
+	ActBrd, ActPrd, ActBacklog, ActBacklogLock, ActBacklogGenerate, ActBacklogRun,
+	ActAnswerBacklogConflict, ActAcceptAT, ActPbc, ActStore, ActAcceptProto,
+	ActBuild, ActTest, ActDeploy, ActConfig, ActTag, ActView, ActSessionRead, ActSessionSend,
 }
 
-// roleNames 是展示名。
+// 访客沿用原默认视角的动作范围，防止缺失或失效的签名取得新的访问权。
+var guestActs = []Act{
+	ActBrd, ActBacklog, ActAcceptAT, ActView, ActAnswerBacklogConflict, ActBacklogRun, ActSessionRead, ActSessionSend,
+}
+
 var roleNames = map[Role]string{
 	RoleBA: "BA 业务", RolePA: "PA 产品", RoleDA: "DA 交付", RoleSA: "SA 系统",
 }
 
-func (r Role) Valid() bool { _, ok := roleActs[r]; return ok }
+func (r Role) Valid() bool { _, ok := roleNames[r]; return ok }
 
-// Can 判定当前角色能否执行某个动作。唯一的权限入口。
-func (r Role) Can(a Act) bool {
-	for _, x := range roleActs[r] {
-		if x == a {
-			return true
-		}
-	}
-	return false
-}
-
-// ---------- 会话 ----------
-
-// Sessions 是签名 cookie 会话。存的是角色，不是身份凭据——
-// 真接入 SSO 时只需把 role 换成 token 解析结果，Can() 一行不动。
+// Sessions 签发带有角色的工作台会话，独立于业务应用和会话入口的服务凭据。
 type Sessions struct {
 	key []byte
 }
@@ -114,28 +104,21 @@ func (s *Sessions) Issue(w http.ResponseWriter, r Role) {
 	})
 }
 
-// Get 读会话角色。没有或签名不符时返回默认 BA（只读视角的起点）。
-func (s *Sessions) Get(req *http.Request) Role {
+// read 保留访客的 BA 显示视角，同时返回签名是否有效。
+func (s *Sessions) read(req *http.Request) (Role, bool) {
 	c, err := req.Cookie(sessionCookie)
 	if err != nil {
-		return RoleBA
+		return RoleBA, false
 	}
 	parts := strings.SplitN(c.Value, ".", 2)
-	if len(parts) != 2 {
-		return RoleBA
-	}
-	if !hmac.Equal([]byte(s.sign(parts[0])), []byte(parts[1])) {
-		return RoleBA
+	if len(parts) != 2 || !hmac.Equal([]byte(s.sign(parts[0])), []byte(parts[1])) {
+		return RoleBA, false
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(parts[0])
-	if err != nil {
-		return RoleBA
+	if err != nil || !Role(raw).Valid() {
+		return RoleBA, false
 	}
-	r := Role(raw)
-	if !r.Valid() {
-		return RoleBA
-	}
-	return r
+	return Role(raw), true
 }
 
 func (s *Sessions) sign(v string) string {
@@ -144,32 +127,27 @@ func (s *Sessions) sign(v string) string {
 	return hex.EncodeToString(m.Sum(nil))
 }
 
-func (s *Sessions) hasSignedRole(req *http.Request, role Role) bool {
-	cookie, err := req.Cookie(sessionCookie)
-	if err != nil {
-		return false
-	}
-	encoded := base64.RawURLEncoding.EncodeToString([]byte(role))
-	return hmac.Equal([]byte(cookie.Value), []byte(encoded+"."+s.sign(encoded)))
-}
-
-// ErrForbidden 是权限不足。handler 统一映射成 403。
+// ErrForbidden 由 handler 统一映射为 403。
 var ErrForbidden = errors.New("权限不足")
 
-// Require 判定角色能否执行动作。不能则返回 ErrForbidden。
-func Require(r Role, a Act) error {
-	if !r.Can(a) {
+func (c reqCtx) acts() []Act {
+	if c.Signed {
+		return workbenchActs
+	}
+	return guestActs
+}
+
+func (c reqCtx) can(act Act) bool { return slices.Contains(c.acts(), act) }
+
+func (c reqCtx) require(act Act) error {
+	if !c.can(act) {
 		return ErrForbidden
 	}
 	return nil
 }
 
-// Sessions.Get 给未登录的浏览请求默认 BA 视角。敏感操作要验证有真实签发的会话。
-func (s *Server) requireSignedRole(r *http.Request, role Role, act Act) error {
-	if err := Require(role, act); err != nil {
-		return err
-	}
-	if !s.Sess.hasSignedRole(r, role) {
+func (c reqCtx) requireSigned() error {
+	if !c.Signed {
 		return ErrForbidden
 	}
 	return nil

@@ -56,7 +56,7 @@ func projectByID(list []store.ProjectRow, id string) (store.ProjectRow, bool) {
 	return store.ProjectRow{}, false
 }
 
-func TestArchiveProjectHidesRestoresAndRejectsNonPA(t *testing.T) {
+func TestArchiveProjectHidesRestoresAndRequiresSession(t *testing.T) {
 	h := newHarness(t)
 	handler := NewServer(h.st, dapr.New(h.ds.URL), NewSessions([]byte("test-key")), "dapr").Handler()
 	created := postTestProject(handler, RolePA, "arch-1", `{"name":"归档验收"}`)
@@ -76,9 +76,9 @@ func TestArchiveProjectHidesRestoresAndRejectsNonPA(t *testing.T) {
 		t.Fatalf("archived project missing from ?archived=1: %+v ok=%v", archived, ok)
 	}
 
-	// 非 PA 不能归档/恢复。
-	if rec := archiveRequest(t, handler, RoleBA, http.MethodPost, "/api/projects/"+id+"/restore", ""); rec.Code != http.StatusForbidden {
-		t.Fatalf("BA restore = %d", rec.Code)
+	// 归档和恢复需要签名会话。
+	if rec := archiveRequest(t, handler, "", http.MethodPost, "/api/projects/"+id+"/restore", ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("匿名恢复 = %d", rec.Code)
 	}
 
 	if rec := archiveRequest(t, handler, RolePA, http.MethodPost, "/api/projects/"+id+"/restore", ""); rec.Code != http.StatusOK {
@@ -155,9 +155,9 @@ func TestPurgeDemoArchivesSeedProjectsAndUnits(t *testing.T) {
 		t.Fatalf("create own: %+v", own)
 	}
 
-	// 非 PA 不能清理。
-	if rec := archiveRequest(t, handler, RoleBA, http.MethodPost, "/api/demo/purge", ""); rec.Code != http.StatusForbidden {
-		t.Fatalf("BA purge = %d", rec.Code)
+	// 清理需要签名会话。
+	if rec := archiveRequest(t, handler, "", http.MethodPost, "/api/demo/purge", ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("匿名清理 = %d", rec.Code)
 	}
 
 	rec := archiveRequest(t, handler, RolePA, http.MethodPost, "/api/demo/purge", "")

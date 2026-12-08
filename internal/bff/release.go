@@ -114,7 +114,7 @@ func checkSummary(cs []domain.Check) store.CheckSummary {
 //  3. 验收清单出自 HEAD 且全验过（没有清单也算没过）；
 //  4. 闸门全过（判不了的不挡，但也不当成通过）。
 func (s *Server) tagUnit(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActTag); err != nil {
+	if err := c.require(ActTag); err != nil {
 		return err
 	}
 	id := r.PathValue("id")
@@ -369,7 +369,7 @@ func (s *Server) orch(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 // 这不是「把单元发出去」，而是「锁住这一批 tag 与 digest，按顺序上环境」：
 // 生成后不可改；失败就整批不落地（已起的进程全部收回）。
 func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActTag); err != nil {
+	if err := c.require(ActTag); err != nil {
 		return err
 	}
 	proj := r.PathValue("id")
@@ -477,7 +477,7 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 			return fmt.Errorf("%w：远端 SIT 当前每批仅支持一个 Go PBC", errBadRequest)
 		}
 		batch := store.ReleaseBatch{Proj: proj, Env: in.Env, Mode: in.Mode, Units: locked, By: string(c.Role), At: stampNow()}
-		if err := s.recordGitLabRelease(r, c.Role, &batch, ""); err != nil {
+		if err := s.recordGitLabRelease(r, c, &batch, ""); err != nil {
 			return err
 		}
 		writeJSON(w, http.StatusAccepted, s.releaseBatchView(r, batch, byID))
@@ -599,7 +599,7 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 
 // rollback 整批回滚。批次是发布单位：只回一半会留下说不清的组合。
 func (s *Server) rollback(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActTag); err != nil {
+	if err := c.require(ActTag); err != nil {
 		return err
 	}
 	proj := r.PathValue("id")
@@ -628,7 +628,7 @@ func (s *Server) rollback(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 			return fmt.Errorf("%w：此远端批次当前无法回滚", errBadRequest)
 		}
 		batch := store.ReleaseBatch{Proj: proj, Env: b.Env, Mode: b.Mode, By: string(c.Role), At: stampNow()}
-		if err := s.recordGitLabRelease(r, c.Role, &batch, b.ID); err != nil {
+		if err := s.recordGitLabRelease(r, c, &batch, b.ID); err != nil {
 			return err
 		}
 		writeJSON(w, http.StatusAccepted, batch)

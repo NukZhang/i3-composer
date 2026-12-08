@@ -33,7 +33,7 @@ func legacyBacklogPreview(run *store.BacklogRun) bool {
 }
 
 func (s *Server) readBacklogPreviewStatus(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActView); err != nil {
+	if err := c.require(ActView); err != nil {
 		return err
 	}
 	scope, run, err := s.loadBacklogRun(r)

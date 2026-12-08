@@ -639,7 +639,7 @@ async function requireSeedLedger() {
   }
   await shot('回放');
 
-  // ---- 12. 作废与复登：PA 管登记，单元自己的事实链始终保留（#40） ----
+  // ---- 12. 作废与复登：不同角色可管理登记，单元自己的事实链始终保留（#40） ----
   const retiredID = 'retired' + RUN;
   const retiredRow = page.locator(`.sidebar [data-unit="${retiredID}"]`);
   const register = (name) => api('/api/units', {
@@ -653,18 +653,17 @@ async function requireSeedLedger() {
   check('12 PA 登记后侧栏显示该单元', original.code === 201 && await retiredRow.count() === 1, original.code);
   const beforeRemoval = await registryFacts();
   const removalPath = '/api/units/' + retiredID + '?createdSeq=' + original.body?.registrySeq;
+  const denied = await fetch(BASE + removalPath, { method: 'DELETE' });
+  check('12 匿名作废返回 403 且注册表无新事实',
+    denied.status === 403 && (await registryFacts())[0].seq === beforeRemoval[0].seq, denied.status);
   await role('DA');
-  const denied = await page.request.delete(BASE + removalPath);
-  check('12 DA 作废返回 403 且注册表无新事实',
-    denied.status() === 403 && (await registryFacts())[0].seq === beforeRemoval[0].seq, denied.status());
-  await role('PA');
   const removed = await api(removalPath, { method: 'DELETE' });
   await retiredRow.waitFor({ state: 'detached', timeout: 6000 }).catch(() => {});
   const missing = await page.request.get(BASE + '/api/state?pbc=' + retiredID);
   const afterRemoval = (await registryFacts())[0];
-  check('12 作废后侧栏消失、详情 404、只追加 PA 的 unit.removed',
+  check('12 DA 作废后侧栏消失、详情 404、只追加 unit.removed',
     removed.code === 200 && await retiredRow.count() === 0 && missing.status() === 404 &&
-    afterRemoval.seq === beforeRemoval[0].seq + 1 && afterRemoval.type === 'unit.removed' && afterRemoval.actor === 'PA',
+    afterRemoval.seq === beforeRemoval[0].seq + 1 && afterRemoval.type === 'unit.removed' && afterRemoval.actor === 'DA',
     { removed: removed.code, missing: missing.status(), fact: afterRemoval });
   await shot('单元作废后');
   const registered = await register('同 ID 复登验收单元');

@@ -58,11 +58,7 @@ func (s *Server) backlogStageRetryPlan(run store.BacklogRun) (plan *store.Backlo
 }
 
 func (s *Server) retryBacklogRunStage(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	act := ActBacklogRun
-	if c.Role.Can(ActBuild) {
-		act = ActBuild
-	}
-	if err := s.requireSignedRole(r, c.Role, act); err != nil {
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	var input struct {

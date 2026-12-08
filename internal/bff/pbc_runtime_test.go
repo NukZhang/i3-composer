@@ -106,7 +106,7 @@ func TestPBCRuntimeUsesExactDeployment(t *testing.T) {
 		t.Fatal("待验提交没有业务入口")
 	}
 	launch(http.MethodGet, testPath, "", http.StatusForbidden)
-	launch(http.MethodGet, testPath, RoleDA, http.StatusForbidden)
+	launch(http.MethodGet, testPath, RoleDA, http.StatusSeeOther)
 	launch(http.MethodGet, strings.Replace(releasePath, "/p1/", "/wrong/", 1), RoleSA, http.StatusNotFound)
 	launch(http.MethodGet, releasePath, "", http.StatusForbidden)
 	launch(http.MethodHead, releasePath, "", http.StatusForbidden)
@@ -270,9 +270,9 @@ func main() {
 		role Role
 		want int
 	}{
-		{start, RoleDA, http.StatusForbidden},
+		{start, "", http.StatusForbidden},
 		{strings.Replace(start, commit, "9.9.9", 1), RoleBA, http.StatusConflict},
-		{start, RoleBA, http.StatusCreated},
+		{start, RoleDA, http.StatusCreated},
 		{start, RoleBA, http.StatusOK},
 	} {
 		resp, body := h.doOn(t, api, http.MethodPost, check.path, nil, check.role)

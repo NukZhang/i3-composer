@@ -14,7 +14,7 @@ const title = computed(() => {
   if (!p) return 'BRD';
   return 'BRD · ' + (ws.value ? ws.value.name + ' / ' : '') + p.name;
 });
-const can = computed(() => (S.acts || []).includes('brd'));
+const can = computed(() => S.roleSigned && S.acts.includes('brd'));
 const selected = ref('');
 const historical = ref(null);
 const historyError = ref('');
@@ -140,7 +140,7 @@ async function upload(event) {
     if (S.projId === project) note.value = '';
     await refreshAfterWrite(project, draft.v);
   } catch (error) {
-    toast(error.status === 403 ? '请点击顶部 BA 角色，再上传 BRD' : error.message, 'err');
+    toast(error.message, 'err');
   } finally {
     writing.value = false;
   }
@@ -148,7 +148,7 @@ async function upload(event) {
 
 async function save() {
   if (!can.value) {
-    toast('只有 BA 能保存 BRD', 'err');
+    toast('工作台会话准备中', 'err');
     return;
   }
   if (!canEdit.value || overLimit.value) return;
@@ -165,7 +165,7 @@ async function save() {
     if (S.projId === project && note.value === savedNote) note.value = '';
     await refreshAfterWrite(project, j.v);
   } catch (e) {
-    toast(e.status === 403 ? '请点击顶部 BA 角色，再保存 BRD' : e.message, 'err');
+    toast(e.message, 'err');
   } finally {
     writing.value = false;
   }
@@ -253,7 +253,7 @@ function undoTemplate() {
   </PageHeader>
 
   <div v-if="!can" class="perm-note">
-    <span v-html="icon('lock', 12)" /> 当前角色 <b>{{ S.roleName || S.role }}</b> 无权编辑 BRD（BA 专属）
+    <span v-html="icon('lock', 12)" /> 工作台会话准备中。
   </div>
 
   <div v-if="!brd" class="card">

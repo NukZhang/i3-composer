@@ -157,7 +157,7 @@ async function submit(send) {
       <button v-if="canGenerate" type="button" class="btn small primary" :disabled="!canSubmit" @click="generate">
         {{ submitting ? '提交中…' : '生成 Backlog 草稿' }}
       </button>
-      <span v-else class="small muted">由 PA 生成 Backlog 草稿</span>
+      <span v-else class="small muted">生成 Backlog 草稿需要工作台会话</span>
     </div>
 
     <p v-if="canGenerate && !snapshot" class="small muted">锁定当前输入快照后可生成草稿。</p>

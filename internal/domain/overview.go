@@ -118,7 +118,7 @@ func ComputeNextStep(hasBRD, confirmedBRD bool, units []UnitOverview, hasRelease
 		return NextStep{Action: "create_brd", Label: "新建 BRD", Why: "项目还没有 BRD——先有 BRD，才有可拆的交付单元"}
 	}
 	if !confirmedBRD {
-		return NextStep{Action: "confirm_brd", Label: "提交确认 BRD", Why: "请由 BA 确认已保存的 BRD，作为交付单元的需求输入"}
+		return NextStep{Action: "confirm_brd", Label: "提交确认 BRD", Why: "请确认已保存的 BRD，作为交付单元的需求输入"}
 	}
 	if len(units) == 0 {
 		return NextStep{Action: "create_unit", Label: "新建交付单元", Why: "有 BRD 但还没有交付单元，先建一个单元承接交付"}

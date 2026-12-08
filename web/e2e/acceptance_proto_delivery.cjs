@@ -137,12 +137,14 @@ button { padding: 10px 18px; color: white; background: #126971; border: none; bo
     await page.locator(history).selectOption(String(second.seq));
     await role('BA');
     await preview.getByRole('heading', { name: '领料流程 · 第二版' }).waitFor();
-    assert.equal(await uploadButton.count(), 0);
-    const unauthorized = await page.request.post(base + deliveryPath + '?pbc=' + unit, {
+    assert.equal(await uploadButton.isEnabled(), true);
+    const guest = await browser.newContext();
+    const unauthorized = await guest.request.post(base + deliveryPath + '?pbc=' + unit, {
       multipart: { file: { name: 'inventory-3.html', mimeType: 'text/html', buffer: firstHTML } },
     });
     assert.equal(unauthorized.status(), 403);
-    pass('BA 可以预览，交付上传入口和服务端写权限均受限');
+    await guest.close();
+    pass('BA 可以预览与上传，直接匿名上传被拒绝');
 
     if (shots) writeFileSync(join(shots, 'facts.json'), JSON.stringify({ project, unit, other, origins: protoImports, facts: protoFacts }, null, 2) + '\n');
     console.log('SUMMARY ' + passed + '/' + passed + ' passed');

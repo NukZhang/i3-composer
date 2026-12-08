@@ -693,7 +693,7 @@ async function saveManual(testId) {
         <button class="btn small primary" type="submit"
           :disabled="writeDisabled || !normalizedOpinion(opinions.contract)">提交契约并继续</button>
       </form>
-      <p v-else-if="run.status === 'clarification' && !runReadOnly" class="small muted">由 DA 补交执行契约。</p>
+      <p v-else-if="run.status === 'clarification' && !runReadOnly" class="small muted">补交执行契约需要工作台会话。</p>
     </section>
     <p v-if="contractError && (run.status === 'clarification' || run.status === 'queued')" class="small t-err" role="alert">{{ contractError }}</p>
     <div v-if="canRetryDispatch" data-testid="backlog-run-dispatch-retry">

@@ -292,7 +292,7 @@ func TestBacklogAnswerRejectsUnknownConflict(t *testing.T) {
 	}{
 		{"CF-00000000", RolePA, "以 PRD 为准", http.StatusNotFound},
 		{job.Draft.Conflicts[0].ID, RolePA, "  ", http.StatusBadRequest},
-		{job.Draft.Conflicts[0].ID, RoleDA, "以 PRD 为准", http.StatusForbidden},
+		{job.Draft.Conflicts[0].ID, "", "以 PRD 为准", http.StatusForbidden},
 	} {
 		got := signedRequest(t, s, http.MethodPost, answerPath(job, c.id), c.role, map[string]string{"text": c.text})
 		if got.Code != c.code {

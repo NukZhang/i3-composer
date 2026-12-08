@@ -327,7 +327,7 @@ func (s *Server) units(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 // createdSeq 是 CAS：作废针对「当时看到的这一版登记」，迟到的请求不能误删同 ID 的后续登记。
 // 已经作废的 id 还可以重建，重建后拿到新的 registrySeq，旧请求自然失效。
 func (s *Server) removeUnit(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActPbc); err != nil {
+	if err := c.require(ActPbc); err != nil {
 		return err
 	}
 	seq, err := strconv.Atoi(r.URL.Query().Get("createdSeq"))
@@ -366,7 +366,7 @@ var unitIDRe = regexp.MustCompile(`^[a-z][a-z0-9-]{1,23}$`)
 
 // createUnit 建一个交付单元。构成一经确定不可改：它在账本里是三条不同的交付物。
 func (s *Server) createUnit(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActPbc); err != nil {
+	if err := c.require(ActPbc); err != nil {
 		return err
 	}
 	var in struct {
@@ -534,9 +534,9 @@ type agentView struct {
 	InvokeEnabled bool               `json:"invokeEnabled"`
 }
 
-func (s *Server) agentDTO(av *store.AgentsView, a *domain.Agent, units []string, role Role) agentView {
+func (s *Server) agentDTO(av *store.AgentsView, a *domain.Agent, units []string, c reqCtx) agentView {
 	return agentView{Agent: a, Gates: domain.AgentGates(a), Units: units,
-		Traffic: av.Traffic[a.ID], Worker: s.workerStatus(a, role), InvokeEnabled: len(s.agentInvokeDigest) != 0 && s.Exec != nil}
+		Traffic: av.Traffic[a.ID], Worker: s.workerStatus(a, c), InvokeEnabled: len(s.agentInvokeDigest) != 0 && s.Exec != nil}
 }
 
 func (s *Server) agents(w http.ResponseWriter, r *http.Request, c reqCtx) error {
@@ -560,7 +560,7 @@ func (s *Server) agents(w http.ResponseWriter, r *http.Request, c reqCtx) error 
 		if a == nil {
 			continue
 		}
-		out = append(out, s.agentDTO(av, a, refs[id], c.Role))
+		out = append(out, s.agentDTO(av, a, refs[id], c))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"agents": out})
 	return nil
@@ -585,14 +585,14 @@ func (s *Server) agent(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 			refs = append(refs, u.ID)
 		}
 	}
-	writeJSON(w, http.StatusOK, s.agentDTO(av, a, refs, c.Role))
+	writeJSON(w, http.StatusOK, s.agentDTO(av, a, refs, c))
 	return nil
 }
 
 // agentEval 接收评测执行器的一次运行结果。
 // 注意：BFF 自己没有评测执行器——没有结果就明确拒绝，不编一个通过率出来。
 func (s *Server) agentEval(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActBuild); err != nil {
+	if err := c.require(ActBuild); err != nil {
 		return err
 	}
 	av, err := s.loadAgents(r.Context())
@@ -645,7 +645,7 @@ func (s *Server) agentEval(w http.ResponseWriter, r *http.Request, c reqCtx) err
 
 // agentBaseline 把某次运行设为对比基线。纯账本操作，不需要外部执行器。
 func (s *Server) agentBaseline(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActTest); err != nil {
+	if err := c.require(ActTest); err != nil {
 		return err
 	}
 	var in struct {
@@ -683,7 +683,7 @@ func (s *Server) agentBaseline(w http.ResponseWriter, r *http.Request, c reqCtx)
 
 // agentPublish 注册新版本：四闸不过就不许发布，和 PBC 打 tag 同一件事。
 func (s *Server) agentPublish(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActTag); err != nil {
+	if err := c.require(ActTag); err != nil {
 		return err
 	}
 	av, err := s.loadAgents(r.Context())
@@ -727,7 +727,7 @@ func (s *Server) agentPublish(w http.ResponseWriter, r *http.Request, c reqCtx) 
 
 // agentRollout 灰度放量：只许 10 → 50 → 100，不能跳档。
 func (s *Server) agentRollout(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActDeploy); err != nil {
+	if err := c.require(ActDeploy); err != nil {
 		return err
 	}
 	var in struct {
@@ -772,7 +772,7 @@ func (s *Server) agentRollout(w http.ResponseWriter, r *http.Request, c reqCtx) 
 
 // agentRollback 撤下当前候选，恢复上一个可执行发布版本。
 func (s *Server) agentRollback(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActDeploy); err != nil {
+	if err := c.require(ActDeploy); err != nil {
 		return err
 	}
 	av, err := s.loadAgents(r.Context())
@@ -806,7 +806,7 @@ func (s *Server) agentRollback(w http.ResponseWriter, r *http.Request, c reqCtx)
 // svcVerify 接收服务侧验收结果。与 eval 一样：BFF 不代跑测试，
 // 结果由测试执行器提交；没有结果就不伪造「全过」。
 func (s *Server) svcVerify(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActTest); err != nil {
+	if err := c.require(ActTest); err != nil {
 		return err
 	}
 	var in domain.SvcVerify
@@ -845,7 +845,7 @@ func (s *Server) svcVerify(w http.ResponseWriter, r *http.Request, c reqCtx) err
 // 不带 limit 仍然回全量（验收脚本核对账本用）。
 func (s *Server) facts(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	if c.PBC == uploadSecurityLedger {
-		if err := s.requireSignedRole(r, c.Role, ActConfig); err != nil {
+		if err := c.requireSigned(); err != nil {
 			return err
 		}
 		w.Header().Set("Cache-Control", "no-store")
@@ -925,8 +925,6 @@ var artKinds = map[domain.Artifact]bool{
 }
 
 func (s *Server) saveDraft(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	// 编辑制品是「产品确认」动作：PA 有 acceptProto/pbc，BA 有 brd/acceptAT。
-	// 统一到 ActPbc（PA 专属）会挡住 BA 写 PRD，所以按制品类型判。
 	var in struct {
 		Artifact string            `json:"artifact"`
 		Text     string            `json:"text"`
@@ -941,13 +939,8 @@ func (s *Server) saveDraft(w http.ResponseWriter, r *http.Request, c reqCtx) err
 	if !artKinds[t] {
 		return fmt.Errorf("%w：未知制品 %q", errBadRequest, in.Artifact)
 	}
-	// 编辑权按制品类型落到真正负责它的角色：
-	//   prd → PA（prd）：PRD 由产品架构师上传和保存，BA 只能读
-	//   at → BA（acceptAT）
-	//   proto / ad → PA（acceptProto / pbc）
-	//   backlog → BA（backlog）
-	//   code → DA（build）——代码是交付物，不是产品文档
-	if err := Require(c.Role, actFor(t)); err != nil {
+	// 访客沿用各制品原有的草稿编辑范围，签发会话后可编辑所有制品。
+	if err := c.require(actFor(t)); err != nil {
 		return err
 	}
 	if err := requireExplicitUnit(r); err != nil {
@@ -1072,7 +1065,7 @@ func workerFor(t domain.Artifact) string {
 // ---------- 批注 ----------
 
 func (s *Server) addAnnotation(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActAcceptProto); err != nil {
+	if err := c.require(ActAcceptProto); err != nil {
 		return err
 	}
 	var body struct {
@@ -1193,8 +1186,8 @@ func (s *Server) inbox(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
-		"role": c.Role, "name": roleNames[c.Role], "acts": roleActs[c.Role], "items": out,
-		"signed": s.Sess.hasSignedRole(r, c.Role),
+		"role": c.Role, "name": roleNames[c.Role], "acts": c.acts(), "items": out,
+		"signed": c.Signed,
 	})
 	return nil
 }

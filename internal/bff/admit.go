@@ -81,7 +81,7 @@ func manualText(versions map[domain.Artifact][]domain.Version, t domain.Artifact
 //
 // 权限挂在 ActBacklog（BA）：这些是需求本身的内容，不是交付动作。
 func (s *Server) admitInputs(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActBacklog); err != nil {
+	if err := c.require(ActBacklog); err != nil {
 		return err
 	}
 	var in struct {
@@ -116,7 +116,7 @@ func (s *Server) admitInputs(w http.ResponseWriter, r *http.Request, c reqCtx) e
 		if err := explicitSpecScope(r); err != nil {
 			return err
 		}
-		if err := s.requireSignedRole(r, c.Role, ActBacklog); err != nil {
+		if err := c.requireSigned(); err != nil {
 			return err
 		}
 		if it.Tag != "" || it.Run == "failed" || it.Run == "tagged" || it.Run == "published" || specCommitTagged(v, state.Commit) {

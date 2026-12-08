@@ -151,6 +151,7 @@ onUnmounted(() => closeStream && closeStream());
         :key="id"
         class="rolebtn"
         :class="{ on: S.role === id }"
+        :disabled="!S.roleSigned"
         @click="setRole(id)"
       >{{ id }}</button>
       <button class="rolebtn x" @click="S.view = 'workers'">

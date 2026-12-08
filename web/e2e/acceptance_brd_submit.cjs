@@ -113,7 +113,7 @@ async function main() {
     await json(submitPath('v0.2'), 200, {});
     await json('/api/projects/' + other + '/brd/versions/v0.2/confirm', 404, {});
     await json('/api/role', 200, { role: 'PA' });
-    await json(submitPath('v0.2'), 403, { role: 'BA' });
+    await json(submitPath('v0.2'), 200, { role: 'BA' });
     const written = await facts();
     assert.deepEqual(written.map(f => [f.type, f.payload.v, f.actor]), [
       ['brd.saved', 'v0.1', 'BA'], ['brd.confirmed', 'v0.1', 'BA'],
@@ -123,7 +123,7 @@ async function main() {
     assert.equal(secondConfirmedInput.sourceSeq, written[3].seq);
     assert.deepEqual(pageErrors, []);
     console.log('PASS 上传与保存保持草稿，只有手动确认推进后续步骤', JSON.stringify(written));
-    console.log('PASS 取消、未保存、历史、重复提交、角色与项目隔离');
+    console.log('PASS 取消、未保存、历史、跨角色重复提交与项目隔离');
     console.log('PASS 下游输入只在再次确认时切换', JSON.stringify([firstConfirmedInput, secondConfirmedInput]));
   } finally {
     await browser.close();

@@ -186,7 +186,7 @@ async function main({
   await role('PA');
   pass('确认后可执行；确认后又改一版，则要新版本再确认');
 
-  // —— 修订挂到不存在的 Story 上被拒、越权被拒，账本都不变。
+  // —— 修订挂到不存在的 Story 上被拒、匿名被拒，账本都不变。
   // 刚启动的工作项仍会追加执行事实，只核对被拒请求可能改变的草稿事实。
   const draftDecisions = async () => (await facts()).filter(({ type, payload }) =>
     ['backlog.generation.edited', 'backlog.generation.confirmed', 'backlog.generation.rejected'].includes(type) &&
@@ -196,14 +196,12 @@ async function main({
     edit: { stories: { 'US-404': { title: '不存在的故事' } } },
   }, 400);
   assert.match(String(unknown.message || unknown.error || ''), /US-404/);
-  await role('DA');
-  await request('POST', generationPrefix + encodeURIComponent(job.id) + '/edits', {
-    edit: { stories: { 'US-002': { title: '越权修改' } } },
-  }, 403);
-  await request('POST', generationPrefix + encodeURIComponent(job.id) + '/confirmation', undefined, 403);
-  await role('PA');
-  assert.deepEqual(await draftDecisions(), beforeRejections, '被拒的修订与越权确认都不该落账');
-  pass('改到不存在的对象与越权写入都被拒，账本不变');
+  const anonymousConfirm = await fetch(new URL(generationPrefix + encodeURIComponent(job.id) + '/confirmation', page.url()), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role: 'BA' }),
+  });
+  assert.equal(anonymousConfirm.status, 403);
+  assert.deepEqual(await draftDecisions(), beforeRejections, '被拒的修订与匿名确认都不该落账');
+  pass('改到不存在的对象与匿名写入都被拒，账本不变');
 
   // —— 历史生成记录只读：只有最近一轮能改能确认，更早的一轮只读。
   //

@@ -24,7 +24,7 @@ func TestDeliveryPrototypeRequiresSelectedPBCHTML(t *testing.T) {
 		role                       Role
 		want                       int
 	}{
-		{"role", "?pbc=fee", "source.html", "<h1>原型</h1>", RoleBA, 403},
+		{"no-session", "?pbc=fee", "source.html", "<h1>原型</h1>", "", 403},
 		{"missing-unit", "", "source.html", "<h1>原型</h1>", RolePA, 400},
 		{"agent-unit", "?pbc=agent-unit", "source.html", "<h1>原型</h1>", RolePA, 400},
 		{"incorrect-extension", "?pbc=fee", "source.zip", "<h1>原型</h1>", RolePA, 400},

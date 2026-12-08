@@ -213,7 +213,7 @@ onUnmounted(() => {
           </p>
         </div>
         <p v-if="errors[task.id]" class="small task-error" role="alert">{{ errors[task.id] }}</p>
-        <form v-if="task.canSubmit && task.responsibleRole === S.role" class="task-form" @submit.prevent="submit(task)">
+        <form v-if="task.canSubmit" class="task-form" @submit.prevent="submit(task)">
           <label :for="'backlog-task-evidence-' + task.id">完成依据</label>
           <textarea :id="'backlog-task-evidence-' + task.id" v-model="inputs[task.id]" rows="2"
             placeholder="可填写文字或 URL" required :disabled="!!submitting || !!S.degraded || !!readError"

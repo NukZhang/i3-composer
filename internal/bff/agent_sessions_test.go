@@ -252,8 +252,8 @@ func TestAgentSessionRequiresTrustedIdentityBeforeWrites(t *testing.T) {
 		{"wrong ingress key", RoleBA, RoleBA, testSessionPrincipal, "pretend gateway"},
 		{"no authenticated subject", RoleBA, RoleBA, "", testSessionIngress},
 		{"self assigned elevated role", RoleBA, RoleDA, testSessionPrincipal, testSessionIngress},
-		{"read only DA", RoleDA, RoleDA, "another", testSessionIngress},
-		{"read only SA", RoleSA, RoleSA, "another", testSessionIngress},
+		{"DA different principal", RoleDA, RoleDA, "another", testSessionIngress},
+		{"SA different principal", RoleSA, RoleSA, "another", testSessionIngress},
 		{"other author", RolePA, RolePA, "another", testSessionIngress},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -268,7 +268,8 @@ func TestAgentSessionRequiresTrustedIdentityBeforeWrites(t *testing.T) {
 	requireSessionResponse(t, out, http.StatusForbidden)
 	requireSessionResponse(t, sessionFixtureRequest(h.bff, http.MethodGet, path, "", RolePA, RolePA, "another", testSessionIngress), 403)
 	for _, role := range []Role{RoleDA, RoleSA} {
-		requireSessionResponse(t, sessionFixtureRequest(h.bff, http.MethodGet, path, "", role, role, "auditor", testSessionIngress), 200)
+		requireSessionResponse(t, sessionFixtureRequest(h.bff, http.MethodGet, path, "", role, role, "another", testSessionIngress), 403)
+		requireSessionResponse(t, sessionFixtureRequest(h.bff, http.MethodGet, path, "", role, role, testSessionPrincipal, testSessionIngress), 200)
 	}
 	facts, err := h.st.Load(t.Context(), store.SessionLedger(id))
 	if err != nil || len(facts) != 1 || calls.Load() != 0 {

@@ -81,7 +81,7 @@ type deliveryMetricsView struct {
 // deliveryMetrics 统计已登记 PBC 的可核对记录。启动时点和终态来自同一次执行的账本，
 // 历史自动结果不会因当前容器退出、输入换版或待人工验证而改写。
 func (s *Server) deliveryMetrics(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActView); err != nil {
+	if err := c.require(ActView); err != nil {
 		return err
 	}
 	ctx := r.Context()
@@ -133,7 +133,7 @@ func (s *Server) deliveryMetrics(w http.ResponseWriter, r *http.Request, c reqCt
 
 // deliveryConfirmationEvidence 回读样本绑定的确认事实，不跟随后来的草稿修订。
 func (s *Server) deliveryConfirmationEvidence(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActView); err != nil {
+	if err := c.require(ActView); err != nil {
 		return err
 	}
 	seq, err := strconv.Atoi(r.PathValue("seq"))

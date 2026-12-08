@@ -161,12 +161,8 @@ func TestItemStatusShowsNodeAndBlockedReason(t *testing.T) {
 	if strings.Join(keys, ",") != "run,backlog" {
 		t.Fatalf("受阻要给出处理动作：%v", keys)
 	}
-	if stuck.Actions[1].Reason == "" {
-		t.Fatalf("DA 没有 Backlog 视角，「回到 Backlog 处理」要说明由 BA/PA 来做：%+v", stuck.Actions)
-	}
-	// DA 没有 Backlog 视角：处理动作要说明由谁来做，而不是藏起来。
-	if ba := readItemStatus(t, handler, "/api/items/US-001?pbc=fee", RoleBA); len(ba.Actions) > 1 && ba.Actions[1].Reason != "" {
-		t.Fatalf("BA 能回到 Backlog，不该带「由 BA 或 PA 处理」：%+v", ba.Actions)
+	if stuck.Actions[1].Reason != "" {
+		t.Fatalf("DA 应可回到 Backlog 处理：%+v", stuck.Actions)
 	}
 }
 

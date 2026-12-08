@@ -95,7 +95,7 @@ func (scope *backlogScope) useRegistration(unit store.Unit) error {
 }
 
 func (s *Server) backlogInputs(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActView); err != nil {
+	if err := c.require(ActView); err != nil {
 		return err
 	}
 	scope, err := s.loadBacklogScope(r)
@@ -127,7 +127,7 @@ func (s *Server) evaluateBacklogInputs(scope backlogScope) (backlogPreflightView
 		row, _ := s.backlogInput(scope, confirmed, pbc, kind)
 		if kind == backlogBRDKind && confirmed == nil && brd.Latest() != nil {
 			row.Version = brd.V
-			row.Status, row.Reason = store.BacklogInputInvalid, "BRD 尚未提交确认，请由 BA 在 BRD 页面提交"
+			row.Status, row.Reason = store.BacklogInputInvalid, "BRD 尚未提交确认，请在 BRD 页面提交"
 		}
 		preflight.Inputs = append(preflight.Inputs, row)
 		pins.Pins = append(pins.Pins, row.BacklogInputPin)
@@ -176,7 +176,7 @@ func (s *Server) backlogGenerationInput(scope backlogScope, job store.BacklogGen
 }
 
 func (s *Server) lockBacklogInputs(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := s.requireSignedRole(r, c.Role, ActBacklogLock); err != nil {
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	var in struct {
@@ -259,7 +259,7 @@ func (s *Server) lockBacklogInputs(w http.ResponseWriter, r *http.Request, c req
 }
 
 func (s *Server) readBacklogSnapshotInput(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActView); err != nil {
+	if err := c.require(ActView); err != nil {
 		return err
 	}
 	kind := r.PathValue("kind")
