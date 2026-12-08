@@ -1,0 +1,37 @@
+go version go1.26.11 darwin/arm64
+v24.22.3
+PASS gofmt -l .
+PASS go vet ./...
+PASS go build ./...
+$ go test -p 2 ./... -count=1
+ok  	github.com/zhangkun/i3-composer/cmd/i3-composer	5.233s
+?   	github.com/zhangkun/i3-composer/cmd/i3-dsh-runner	[no test files]
+ok  	github.com/zhangkun/i3-composer/internal/agentexec	1.690s
+ok  	github.com/zhangkun/i3-composer/internal/artifacts	1.268s
+?   	github.com/zhangkun/i3-composer/internal/backlogui	[no test files]
+ok  	github.com/zhangkun/i3-composer/internal/bff	27.723s
+?   	github.com/zhangkun/i3-composer/internal/builder	[no test files]
+ok  	github.com/zhangkun/i3-composer/internal/codegen	3.693s
+ok  	github.com/zhangkun/i3-composer/internal/codegen/materialinbound	0.730s
+ok  	github.com/zhangkun/i3-composer/internal/dapr	1.308s
+?   	github.com/zhangkun/i3-composer/internal/demo	[no test files]
+ok  	github.com/zhangkun/i3-composer/internal/deployer	2.230s
+ok  	github.com/zhangkun/i3-composer/internal/domain	1.553s
+ok  	github.com/zhangkun/i3-composer/internal/dshrunner	1.868s
+ok  	github.com/zhangkun/i3-composer/internal/gitcred	1.721s
+ok  	github.com/zhangkun/i3-composer/internal/gitlab	4.181s
+ok  	github.com/zhangkun/i3-composer/internal/logsafe	0.391s
+ok  	github.com/zhangkun/i3-composer/internal/pipeline	34.811s
+ok  	github.com/zhangkun/i3-composer/internal/scm	0.704s
+?   	github.com/zhangkun/i3-composer/internal/seed	[no test files]
+ok  	github.com/zhangkun/i3-composer/internal/specgen	21.600s
+ok  	github.com/zhangkun/i3-composer/internal/store	3.465s
+ok  	github.com/zhangkun/i3-composer/internal/wf	8.822s
+$ npm --prefix web ci
+$ npm --prefix web run build
+added 37 packages, and audited 38 packages in 26s
+found 0 vulnerabilities
+vite v6.4.6 building for production...
+✓ 290 modules transformed.
+(!) Some chunks are larger than 500 kB after minification. Consider:
+✓ built in 2.02s
