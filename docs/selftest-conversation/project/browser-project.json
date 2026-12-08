@@ -1,0 +1,15 @@
+{
+  "sessionId": "XYEKLEAXL5IRFIBWULYMS6GWXYRUCRFNNMDV3YFTMV3TEVD2ILKA",
+  "firstId": "a8ac27eb886f3ee4eb5bf634374d222c",
+  "secondId": "bcdbe528c7f8ea371dbcce8dcfd9ed8c",
+  "steerId": "975f8b4e41b1e42bb296bc185436cd9a",
+  "eventCount": 7,
+  "failureId": "7002df44e5ac03dfcb578b8671d2522f",
+  "unauthorizedRead": 403,
+  "unauthorizedWrite": 403,
+  "directRead": 403,
+  "publicFactsRead": 403,
+  "authorizedNoStore": true,
+  "auditorMetadataOnly": true,
+  "deniedRequestsChangedEvents": false
+}

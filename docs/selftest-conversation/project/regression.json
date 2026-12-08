@@ -1,0 +1,40 @@
+{
+  "main": "f856c8c3e31f32ab4cc7d49e9a2bf182ccfec523",
+  "runTag": "4243",
+  "pubsub": {
+    "checked": true,
+    "detail": "sidecar 的 app-port=8080，与本实例一致",
+    "localPort": 8080,
+    "ok": true,
+    "sidecarAddress": "127.0.0.1",
+    "sidecarAppPort": 8080
+  },
+  "suites": [
+    {
+      "name": "acceptance_v32.cjs",
+      "passed": 78,
+      "total": 78
+    },
+    {
+      "name": "acceptance_exec.cjs",
+      "passed": 41,
+      "total": 41
+    },
+    {
+      "name": "acceptance_flow.cjs",
+      "passed": 43,
+      "total": 43
+    },
+    {
+      "name": "acceptance_full.cjs",
+      "passed": 22,
+      "total": 22
+    },
+    {
+      "name": "acceptance_v26.cjs",
+      "passed": 80,
+      "total": 80
+    }
+  ],
+  "total": 264
+}

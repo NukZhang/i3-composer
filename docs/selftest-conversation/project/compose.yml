@@ -1,0 +1,28 @@
+services:
+  redis:
+    image: redis:7-alpine
+    command: [redis-server, --save, '', --appendonly, 'no']
+  placement:
+    image: daprio/placement:1.19.0
+    command: [./placement, --port, '50005']
+  scheduler:
+    image: daprio/scheduler:1.19.0
+    user: '65532:65532'
+    command: [./scheduler, --port, '50006', --etcd-data-dir, /data]
+    tmpfs: [/data]
+  daprd:
+    image: daprio/daprd:1.19.0
+    depends_on: [redis, placement, scheduler]
+    command:
+      - ./daprd
+      - --app-id=iss03-formal-il1byd
+      - --app-port=${ISS02_CLI_APP_PORT:?}
+      - --app-channel-address=host.docker.internal
+      - --dapr-http-port=3500
+      - --dapr-grpc-port=50001
+      - --placement-host-address=placement:50005
+      - --scheduler-host-address=scheduler:50006
+      - --resources-path=/components
+      - --log-level=warn
+    ports: ['127.0.0.1::3500', '127.0.0.1::50001']
+    volumes: ['./components:/components:ro']

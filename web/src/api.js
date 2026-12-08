@@ -71,12 +71,25 @@ const backlogEditURL = (project, unit, generation) =>
 const backlogConfirmURL = (project, unit, generation) =>
   backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(generation) + '/confirmation';
 const postJSON = body => ({ method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) });
+const sessionURL = id => '/api/sessions/' + encodeURIComponent(id);
 const specDeliveryURL = (id, pbc) => '/api/items/' + encodeURIComponent(id) + '/spec-delivery' + q(pbc);
 const prototypeImportURL = (pbc, seq) => '/api/prototype-imports/' + encodeURIComponent(seq) + q(pbc);
 export const MAX_PROTOTYPE_IMPORT_BYTES = 20 * 1024 * 1024;
 
 export const api = {
   health: () => request('/api/health'),
+
+  // 同源请求沿用服务端会话，可信身份由网关注入。
+  createSession: () => request('/api/sessions', postJSON({})),
+  createSessionGoal: (project, requestId) =>
+    request('/api/projects/' + encodeURIComponent(project) + '/goals', postJSON({ requestId })),
+  session: id => request(sessionURL(id), { cache: 'no-store' }),
+  sessionTurns: id => request(sessionURL(id) + '/turns', { cache: 'no-store' }),
+  sendSessionTurn: (id, turn) => request(sessionURL(id) + '/turns', postJSON(turn)),
+  sessionEvents: (id, after, signal) => request(sessionURL(id) + '/events' +
+    (after ? '?' + new URLSearchParams({ after }) : ''), { cache: 'no-store', signal }),
+  sendSessionMessage: (dispatch, message) =>
+    request('/api/dispatches/' + encodeURIComponent(dispatch) + '/messages', postJSON(message)),
 
   // 读
   state: (pbc) => request('/api/state' + q(pbc)),

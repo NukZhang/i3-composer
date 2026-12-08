@@ -1,0 +1,372 @@
+// 测试驱动借用仓库已有的本机模型夹具。被测程序从未改动的正式 cmd/i3-composer 独立构建。
+package agentexec
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/zhangkun/i3-composer/internal/artifacts"
+	"github.com/zhangkun/i3-composer/internal/dapr"
+	"github.com/zhangkun/i3-composer/internal/domain"
+	"github.com/zhangkun/i3-composer/internal/store"
+)
+
+type httpPilotCall struct {
+	Input            fixtureInput
+	ID               string
+	Text             string
+	PromptTokens     int
+	CompletionTokens int
+}
+
+func httpPilotWait(t *testing.T, ttl time.Duration, label string, check func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(ttl)
+	for time.Now().Before(deadline) {
+		if check() {
+			return
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	t.Fatalf("missing %s", label)
+}
+
+func TestIL1BYDFormalBrowser(t *testing.T) {
+	browser, webDir := os.Getenv("I3_IL1BYD_BROWSER"), os.Getenv("I3_IL1BYD_WEB_DIR")
+	if browser == "" || webDir == "" || os.Getenv("I3_IL1BYD_APP") == "" {
+		t.Skip("formal app, built web, browser script and dedicated Dapr must be explicitly supplied")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 170*time.Second)
+	defer cancel()
+	root, err := cliCanonicalPath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"work", "synthetic", "cli", "transcripts", "art", "home"} {
+		if err := os.Mkdir(filepath.Join(root, dir), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put := func(name string, b []byte) string {
+		t.Helper()
+		path := filepath.Join(root, name)
+		if err := os.WriteFile(path, b, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	acl := put("acl.json", []byte(`{"projectId":"iss02-synthetic","authors":["fixture-owner","fixture-other"],"auditors":["fixture-owner"]}`))
+	apiKey := put("no-external-key", []byte("synthetic-local-draft"))
+	model := startFixtureModel(t, ctx, root, os.Getenv("I3_CLI_TEST_LLAMA"), os.Getenv("I3_CLI_TEST_GGUF"))
+	const a = "A later message will give you the main and backup labels. Remember the main label when I tell you."
+	const b = "Recall the message where I gave you a main label and a backup label. Answer with the main label only."
+	const c = "This synthetic turn will be held at a synchronization point."
+	s := "The main label is CEDAR and the backup is BIRCH. Trace ID " + rand.Text() + ". Reply with only the main label."
+	releaseA := make(chan struct{})
+	var mu sync.Mutex
+	var results []httpPilotCall
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		in, err := fixtureInputFrom(r)
+		if err != nil {
+			http.Error(w, "fixture request rejected", http.StatusBadRequest)
+			return
+		}
+		last := in[len(in)-1].Content
+		if last == c {
+			http.Error(w, "controlled synthetic inference error", http.StatusBadRequest)
+			return
+		}
+		if last == a {
+			select {
+			case <-releaseA:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		answer, id, input, output, err := fixtureInfer(r.Context(), model, in)
+		if err != nil {
+			http.Error(w, "local inference failed", http.StatusBadGateway)
+			return
+		}
+		mu.Lock()
+		results = append(results, httpPilotCall{in, id, answer, input, output})
+		mu.Unlock()
+		fixtureSSE(w, id, map[string]any{
+			"type": "message", "id": "msg-" + rand.Text(), "role": "assistant", "status": "completed", "phase": "final_answer",
+			"content": []map[string]any{{"type": "output_text", "text": answer, "annotations": []any{}}},
+		}, input, output)
+	}))
+	t.Cleanup(provider.Close)
+	cfg, err := json.Marshal(struct {
+		ProjectID     string `json:"projectId"`
+		SyntheticData bool   `json:"syntheticData"`
+		CLIPilotConfig
+	}{
+		ProjectID: "iss02-synthetic", SyntheticData: true,
+		CLIPilotConfig: CLIPilotConfig{
+			Enabled: true, UnitID: "iss02-synthetic", BinaryPath: os.Getenv("I3_CLI_TEST_BIN"),
+			Workspace: filepath.Join(root, "synthetic"), StateRoot: filepath.Join(root, "cli"),
+			ResponsesURL: provider.URL + "/v1/responses", Model: "iss04-fixture",
+			ModelRevision: "qwen2_5_0_5b-q4km-9217f5d",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	config := put("adapter.json", cfg)
+	prefix := "iss03-formal-" + rand.Text() + "/"
+	ingress := rand.Text() + rand.Text()
+	application, err := url.Parse("http://127.0.0.1:" + os.Getenv("I3_IL1BYD_APP_PORT"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	daprHTTP, daprGRPC := os.Getenv("I3_IL1BYD_DAPR_HTTP"), os.Getenv("I3_IL1BYD_DAPR_GRPC")
+	st := store.New(dapr.New(daprHTTP), "statestore", prefix)
+	if _, err := st.Append(ctx, "projects", store.FactProjectCreated, "PA", map[string]string{
+		"id": "iss02-synthetic", "name": "local synthetic only",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	start := func() {
+		t.Helper()
+		logPath := filepath.Join(root, "app-"+rand.Text()+".log")
+		log, err := os.Create(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(os.Getenv("I3_IL1BYD_APP"))
+		cmd.Dir = root
+		cmd.Env = []string{
+			"PATH=/usr/bin:/bin", "HOME=" + filepath.Join(root, "home"), "TMPDIR=" + root,
+			"ADDR=:" + application.Port(), "DAPR_HTTP_ENDPOINT=" + daprHTTP, "DAPR_GRPC_ENDPOINT=" + daprGRPC,
+			"LEDGER_PREFIX=" + prefix, "SESSION_KEY=synthetic-fixture-" + ingress, "SEED_DEMO=0",
+			"WEB_DIR=" + webDir, "WORK_DIR=" + filepath.Join(root, "work"), "ARTIFACT_DIR=" + filepath.Join(root, "art"),
+			"I3_SESSION_INGRESS_SHA256=" + strings.TrimPrefix(artifacts.DigestOf([]byte(ingress)), "sha256:"),
+			"I3_SESSION_TRANSCRIPT_DIR=" + filepath.Join(root, "transcripts"), "I3_SESSION_DRAFT_REVISION=synthetic-draft-1",
+			"I3_SESSION_PROJECT_AUTH_FILE=" + acl, "I3_AGENT_API_KEY_FILE=" + apiKey,
+			"I3_AGENT_BASE_URL=" + provider.URL + "/v1", "I3_AGENT_MODEL=iss04-fixture",
+		}
+		cmd.Env = append(cmd.Env, "I3_SESSION_CLI_PILOT_FILE="+config)
+		cmd.Stdout, cmd.Stderr = log, log
+		err = cmd.Start()
+		log.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		var exit error
+		go func() { exit = cmd.Wait(); close(done) }()
+		pid := cmd.Process.Pid
+		stop := sync.OnceFunc(func() {
+			_ = cmd.Process.Signal(syscall.SIGTERM)
+			select {
+			case <-done:
+			case <-time.After(14 * time.Second):
+				_ = cmd.Process.Kill()
+				<-done
+			}
+			if exit != nil {
+				data, _ := os.ReadFile(logPath)
+				t.Errorf("i3 shutdown pid=%d: %v\n%s", pid, exit, data)
+			}
+			t.Logf("actual i3 PID %d exit=%d", pid, cmd.ProcessState.ExitCode())
+		})
+		t.Cleanup(stop)
+		httpPilotWait(t, 30*time.Second, "Dapr and pubsub readiness", func() bool {
+			select {
+			case <-done:
+				data, _ := os.ReadFile(logPath)
+				t.Fatalf("i3 aborted: %v\n%s", exit, data)
+			default:
+			}
+			probe := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: time.Second}
+			res, err := probe.Get(application.String() + "/api/health")
+			if err != nil {
+				return false
+			}
+			defer res.Body.Close()
+			var health struct {
+				OK     bool
+				Pubsub struct{ OK bool }
+			}
+			return res.StatusCode == 200 && json.NewDecoder(res.Body).Decode(&health) == nil && health.OK && health.Pubsub.OK
+		})
+	}
+	proxy := &httputil.ReverseProxy{Rewrite: func(p *httputil.ProxyRequest) {
+		p.SetURL(application)
+		p.Out.Host = p.In.Host
+		for name := range p.Out.Header {
+			if strings.HasPrefix(name, "X-I3-Session-") {
+				p.Out.Header.Del(name)
+			}
+		}
+		p.Out.Header.Del("Authorization")
+		auth := p.In.Header.Get("Authorization")
+		role := "BA"
+		if auth == "Bearer fixture-auditor" {
+			role = "DA"
+			auth = "Bearer fixture-owner"
+		}
+		switch auth {
+		case "Bearer fixture-owner", "Bearer fixture-other", "Bearer unlisted":
+			p.Out.Header.Set("X-I3-Session-Key", ingress)
+			p.Out.Header.Set("X-I3-Session-Role", role)
+			p.Out.Header.Set("X-I3-Session-Principal", strings.TrimPrefix(auth, "Bearer "))
+		}
+	}}
+	gw := httptest.NewServer(proxy)
+	t.Cleanup(gw.Close)
+	start()
+	runBrowserPilot := exec.CommandContext(ctx, "node", browser)
+	runBrowserPilot.Env = append(os.Environ(), "BASE="+gw.URL, "CONVERSATION_AUTH=Bearer fixture-owner",
+		"CONVERSATION_PROJECT=iss02-synthetic", "CONVERSATION_FIRST="+a, "CONVERSATION_QUEUE="+b, "CONVERSATION_STEER="+s,
+		"CONVERSATION_ERROR="+c, "CONVERSATION_OTHER_AUTH=Bearer fixture-other",
+		"CONVERSATION_AUDITOR_AUTH=Bearer fixture-auditor", "CONVERSATION_DIRECT_BFF="+application.String())
+	runBrowserPilot.Stdout, runBrowserPilot.Stderr = os.Stdout, os.Stderr
+	if err := runBrowserPilot.Start(); err != nil {
+		t.Fatal(err)
+	}
+	browserDone := make(chan struct{})
+	var browserErr error
+	go func() { browserErr = runBrowserPilot.Wait(); close(browserDone) }()
+	t.Cleanup(func() { _ = runBrowserPilot.Process.Kill(); <-browserDone })
+	var sessionID, steerID, originalID, queuedID string
+	var ack CLISteerReceipt
+	httpPilotWait(t, 50*time.Second, "browser queues B and native runtime accepts S on A", func() bool {
+		select {
+		case <-browserDone:
+			t.Fatalf("browser exited before original turn ACK: %v", browserErr)
+		default:
+		}
+		index, err := st.Load(ctx, store.SessionPilotIndex)
+		if err != nil || len(index) == 0 {
+			return false
+		}
+		var indexed store.SessionIndexed
+		if err := json.Unmarshal(index[0].Payload, &indexed); err != nil {
+			t.Fatal(err)
+		}
+		sessionID = indexed.SessionID
+		facts, err := st.Load(ctx, store.SessionLedger(sessionID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := store.ProjectSession(sessionID, facts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(v.Steers) != 1 || len(v.Messages) != 2 {
+			return false
+		}
+		steerID, originalID, queuedID = v.Steers[0].MessageID, v.Messages[0].ID, v.Messages[1].ID
+		if v.Active != originalID || v.Messages[1].State != "queued" || v.Steers[0].TurnID != originalID {
+			t.Fatal("browser steer target or queue order contradicted durable state")
+		}
+		err = cliReadJSON(filepath.Join(root, "cli", sessionID, "deliveries", "http-"+steerID+".json"), &ack)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		return ack.State == CLISteerAccepted && ack.ModelResponseID == "" && ack.TurnID == v.Runtime.TurnID
+	})
+	close(releaseA)
+	select {
+	case <-browserDone:
+		if browserErr != nil {
+			t.Fatal(browserErr)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	var consumed CLISteerReceipt
+	if err := cliReadJSON(filepath.Join(root, "cli", sessionID, "deliveries", "http-"+steerID+".json"), &consumed); err != nil {
+		t.Fatal(err)
+	}
+	var proved httpPilotCall
+	mu.Lock()
+	for _, item := range results {
+		if item.ID == consumed.ModelResponseID {
+			proved = item
+		}
+	}
+	mu.Unlock()
+	if consumed.State != CLISteerConsumed || consumed.TurnID != ack.TurnID || consumed.ThreadID != ack.ThreadID ||
+		consumed.Generation != ack.Generation || proved.Input.count(s) != 1 || proved.Input.count(b) != 0 || proved.Text != "CEDAR" {
+		t.Fatal("browser steer was not confirmed in original model request")
+	}
+	facts, err := st.Load(ctx, store.SessionLedger(sessionID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiptBytes, err := json.Marshal(consumed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evidenceDigest := artifacts.DigestOf(receiptBytes)
+	var consumedSeq, finishedA, startedB, failureSeq int
+	for _, fact := range facts {
+		for _, privateText := range []string{a, b, c, s} {
+			if strings.Contains(string(fact.Payload), privateText) {
+				t.Fatal("private transcript appeared in ledger body")
+			}
+		}
+		switch fact.Type {
+		case store.FactSessionSteerConsumed:
+			var p domain.ProjectSessionConsumption
+			if err := json.Unmarshal(fact.Payload, &p); err != nil || p.MessageID != steerID ||
+				p.Runtime.TurnID != ack.TurnID || p.EvidenceDigest != evidenceDigest || p.InputDigest != artifacts.DigestOf([]byte(s)) {
+				t.Fatal("durable steer differs from original model turn")
+			}
+			consumedSeq = fact.Seq
+		case store.FactSessionAppended:
+			var p store.SessionTurn
+			if json.Unmarshal(fact.Payload, &p) == nil && p.ID == originalID {
+				finishedA = fact.Seq
+			}
+		case store.FactSessionTurnStarted:
+			var p store.SessionTurnStarted
+			if json.Unmarshal(fact.Payload, &p) == nil && p.MessageID == queuedID {
+				startedB = fact.Seq
+			}
+		case store.FactSessionTurnFailed:
+			var p store.SessionTurnFailure
+			if json.Unmarshal(fact.Payload, &p) == nil && p.Unknown && p.Code == "SESSION_DRAFT_FAILED" {
+				failureSeq = fact.Seq
+			}
+		}
+	}
+	if consumedSeq == 0 || finishedA == 0 || startedB <= finishedA || failureSeq <= startedB || failureSeq != len(facts) {
+		t.Fatal("missing steer consumption, A completion or B start order")
+	}
+	proof := map[string]any{
+		"sessionId": sessionID, "originalMessageId": originalID, "queuedMessageId": queuedID, "steerMessageId": steerID,
+		"originalModelReply": proved.Text, "steerCopiesInOriginalInference": proved.Input.count(s),
+		"queuedCopiesInOriginalInference": proved.Input.count(b), "steerConsumedSeq": consumedSeq,
+		"originalCompletedSeq": finishedA, "queuedStartedSeq": startedB, "failureSeq": failureSeq,
+		"factCount": len(facts), "formalConfiguration": "I3_SESSION_CLI_PILOT_FILE",
+		"evidenceDigest": evidenceDigest, "promptTokens": proved.PromptTokens, "completionTokens": proved.CompletionTokens,
+		"privateTextInLedger": false,
+	}
+	data, err := json.MarshalIndent(proof, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(os.Getenv("SHOTS"), "browser-facts.json"), append(data, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Log("browser HTTP and original model consumption agree with durable fact sequence")
+}

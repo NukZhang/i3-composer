@@ -1,5 +1,7 @@
 import { createApp } from 'vue';
-import App from './App.vue';
 import './styles/app.css';
 
-createApp(App).mount('#app');
+const entry = /^\/conversation\/?$/.test(window.location.pathname)
+  ? import('./views/ConversationWorkspace.vue')
+  : import('./App.vue');
+entry.then(({ default: App }) => createApp(App).mount('#app'));

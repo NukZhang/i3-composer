@@ -1,0 +1,19 @@
+{
+  "completionTokens": 3,
+  "evidenceDigest": "sha256:5b30129b481f11faff1f60a04bfc51d4fbb8614c5bb5c91e494b9513918487a7",
+  "factCount": 16,
+  "failureSeq": 16,
+  "formalConfiguration": "I3_SESSION_CLI_PILOT_FILE",
+  "originalCompletedSeq": 9,
+  "originalMessageId": "a8ac27eb886f3ee4eb5bf634374d222c",
+  "originalModelReply": "CEDAR",
+  "privateTextInLedger": false,
+  "promptTokens": 363,
+  "queuedCopiesInOriginalInference": 0,
+  "queuedMessageId": "bcdbe528c7f8ea371dbcce8dcfd9ed8c",
+  "queuedStartedSeq": 10,
+  "sessionId": "XYEKLEAXL5IRFIBWULYMS6GWXYRUCRFNNMDV3YFTMV3TEVD2ILKA",
+  "steerConsumedSeq": 8,
+  "steerCopiesInOriginalInference": 1,
+  "steerMessageId": "975f8b4e41b1e42bb296bc185436cd9a"
+}

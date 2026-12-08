@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, onUnmounted, ref, computed, watch } from 'vue';
+import { onMounted, onUnmounted, computed, watch } from 'vue';
 import { S, refresh, connect, setSessionRole, toast } from './store.js';
 import { icon } from './icons.js';
 import SideBar from './components/Sidebar.vue';
@@ -23,6 +23,7 @@ import ConfigView from './views/ConfigView.vue';
 import TraceView from './views/TraceView.vue';
 import AddProjectModal from './components/AddProjectModal.vue';
 import BacklogRunVerification from './views/BacklogRunVerification.vue';
+import ThemeToggle from './components/ThemeToggle.vue';
 
 const VIEWS = {
   home: HomeView,
@@ -45,6 +46,9 @@ const VIEWS = {
 };
 
 const current = computed(() => VIEWS[S.view] || ProjectsView);
+const conversationURL = computed(() => S.projId
+  ? '/conversation?' + new URLSearchParams({ project: S.projId })
+  : '/conversation');
 const backlogParams = ['backlogProject', 'backlogUnit', 'backlogGeneration', 'backlogRun'];
 const params = new URLSearchParams(window.location.search);
 const backlogTarget = backlogParams.some(key => params.has(key)) ? backlogParams.map(key => params.get(key) || '') : null;
@@ -58,18 +62,7 @@ watch(focusedBacklog, (focused, wasFocused) => {
   window.history.replaceState(window.history.state, '', url);
 });
 
-const light = ref(false);
 const ROLE_IDS = ['BA', 'PA', 'DA', 'SA'];
-
-function toggleTheme() {
-  light.value = !light.value;
-  document.body.classList.toggle('light', light.value);
-  try {
-    localStorage.setItem('i3-theme', light.value ? 'light' : 'dark');
-  } catch {
-    /* 隐私模式：忽略 */
-  }
-}
 
 async function setRole(id) {
   try {
@@ -107,12 +100,6 @@ watch(
 
 let closeStream = null;
 onMounted(() => {
-  try {
-    light.value = localStorage.getItem('i3-theme') === 'light';
-  } catch {
-    /* 忽略 */
-  }
-  document.body.classList.toggle('light', light.value);
   // 本地快照必须停用：否则它会掩盖后端真实状态。
   try {
     localStorage.removeItem('i3:snap');
@@ -138,13 +125,11 @@ onUnmounted(() => closeStream && closeStream());
       <button class="mod lock" @click="grayModule('配置')">配置</button>
     </nav>
     <div class="spacer"></div>
+    <a class="btn ghost small conversation-link" :href="conversationURL">打开对话工作台</a>
     <button v-if="!focusedBacklog" class="btn ghost small" @click="S.rpOpen = !S.rpOpen">
       <span>{{ S.rpOpen ? '隐藏右栏' : '显示右栏' }}</span>
     </button>
-    <button class="thbtn" :title="light ? '切换到深色' : '切换到浅色'" @click="toggleTheme">
-      <svg class="i-sun" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4.2" /><path d="M12 2.6v2.2M12 19.2v2.2M2.6 12h2.2M19.2 12h2.2M5.4 5.4l1.6 1.6M17 17l1.6 1.6M18.6 5.4L17 7M7 17l-1.6 1.6" /></svg>
-      <svg class="i-moon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M20.5 14.4A8.6 8.6 0 1 1 9.6 3.5a6.9 6.9 0 0 0 10.9 10.9z" /></svg>
-    </button>
+    <ThemeToggle />
     <div class="rolebar">
       <button
         v-for="id in ROLE_IDS"
@@ -181,3 +166,8 @@ onUnmounted(() => closeStream && closeStream());
     <div v-for="t in S.toasts" :key="t.id" class="tst" :class="t.kind">{{ t.text }}</div>
   </div>
 </template>
+
+<style scoped>
+.conversation-link{ text-decoration:none }
+.conversation-link:hover{ color:var(--tx-0) }
+</style>
