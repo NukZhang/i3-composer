@@ -85,7 +85,10 @@ var liveGenerationStageLabels = map[string]string{
 // live 是只读在跑投影。鉴权沿用仓库既有读取口径：角色来自服务端会话，
 // 并且会话必须是服务端真签出来的；没有会话或签名不符一律 403，账本不留事实。
 func (s *Server) live(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := s.requireSignedRole(r, c.Role, ActView); err != nil {
+	if err := c.requireSigned(); err != nil {
+		return err
+	}
+	if err := c.require(ActView); err != nil {
 		return err
 	}
 	ctx := r.Context()
