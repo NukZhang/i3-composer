@@ -37,6 +37,28 @@ function shortDigest(value) {
           <dt>Git 代码树摘要</dt><dd><code>{{ evidence.artifact.codeTreeSha }}</code></dd>
           <dt>提交包摘要</dt><dd><code :title="evidence.artifact.bundleDigest">{{ shortDigest(evidence.artifact.bundleDigest) }}</code></dd>
         </dl>
+        <!-- ISS-06：改了哪些文件、跑了哪些命令。缺证据时如实写判不了，
+             不拿空表冒充「没有改动」。 -->
+        <dl class="commit-facts" data-testid="commit-command-list">
+          <dt>执行命令</dt>
+          <dd>
+            <span v-if="evidence.artifact.commands?.length" class="commit-commands">
+              <code v-for="command in evidence.artifact.commands" :key="command.stage + ':' + command.command"
+                class="commit-command">{{ command.command }}</code>
+            </span>
+            <span v-else class="muted">判不了：本次提交没有回传命令清单。</span>
+          </dd>
+          <dt>worktree 基线</dt>
+          <dd>
+            <code v-if="evidence.artifact.worktreeBaseSha" :title="evidence.artifact.worktreeBaseSha">{{ shortDigest(evidence.artifact.worktreeBaseSha) }}</code>
+            <span v-else class="muted">判不了：本次提交没有回传 worktree 基线。</span>
+          </dd>
+          <dt>测试结果摘要</dt>
+          <dd>
+            <code v-if="evidence.artifact.testLogDigest" :title="evidence.artifact.testLogDigest">{{ shortDigest(evidence.artifact.testLogDigest) }}</code>
+            <span v-else class="muted">判不了：本次提交没有绑定测试日志。</span>
+          </dd>
+        </dl>
         <div class="commit-table">
           <table class="tb">
             <caption>锁定输入引用</caption>
@@ -97,5 +119,7 @@ function shortDigest(value) {
 .commit-facts dd { margin: 0; }
 .commit-reveal > summary { cursor: pointer; }
 .commit-table { overflow-x: auto; margin: 8px 0; }
+.commit-commands { display: flex; flex-direction: column; gap: 2px; }
+.commit-command { white-space: normal; overflow-wrap: anywhere; }
 .commit-table caption { text-align: start; font-weight: 600; }
 </style>

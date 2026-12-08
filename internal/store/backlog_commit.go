@@ -8,8 +8,10 @@ import (
 	"io/fs"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/zhangkun/i3-composer/internal/artifacts"
+	"github.com/zhangkun/i3-composer/internal/domain"
 )
 
 const FactBacklogRunCommitted = "backlog.run.committed"
@@ -24,6 +26,28 @@ type BacklogCommitArtifact struct {
 	CodeTreeSHA  string              `json:"codeTreeSha"`
 	BundleDigest string              `json:"bundleDigest"`
 	Files        []BacklogCommitFile `json:"files"`
+	// 以下三项是 ISS-06 的证据回传，全部可选：旧账本的提交包里没有它们。
+	//
+	// 允许为空而不是在构造时补默认值：空在这里是「确实没拿到」，
+	// 补一个占位值会把「没回传」伪装成「回传过」，门禁就只能判绿。
+	// 消费方（domain.EvidenceGates）遇到空值一律输出 Unknown。
+	//
+	// Commands 由执行侧从同一轮账本证据（源码检查步骤、测试命令）誊写进来，
+	// 而不是在管线里另造一份命令表。
+	Commands []BacklogCommand `json:"commands,omitempty"`
+	// WorktreeBaseSHA 是作业建 worktree 时的基线提交。ISS-05 落地前没有人写它，
+	// 这里先留字段但不等待它；空值表示本次作业没有在 worktree 中执行。
+	WorktreeBaseSHA string `json:"worktreeBaseSha,omitempty"`
+	// TestLogDigest 与同轮测试报告一致，把「测试结果」绑进提交包，
+	// 避免事后拿另一轮的报告顶替。
+	TestLogDigest string `json:"testLogDigest,omitempty"`
+}
+
+// BacklogCommand 是一条真实执行过的命令。Stage 取执行阶段
+// （check / test / build），Command 是实际调用的命令串。
+type BacklogCommand struct {
+	Stage   string `json:"stage"`
+	Command string `json:"command"`
 }
 
 type BacklogCommitChange struct {
@@ -77,6 +101,24 @@ func NewBacklogRunCommit(run BacklogRun, base BacklogCommitBaseline, artifact Ba
 		!backlogCommitDigest.MatchString(artifact.BundleDigest) || len(artifact.Files) == 0 {
 		return BacklogRunCommit{}, errors.New("提交缺少可核对的 Git 对象或制品版本")
 	}
+	// 命令清单与测试结果只校验「给出来时是否自洽」，不要求必须有：
+	// ISS-06 之前的提交事实里没有这两项，强制要求会让旧账本重放时整条提交被丢弃，
+	// 历史执行就会从「已提交」退回「没有提交证据」。缺证据由门禁判 Unknown，
+	// 而不是在回放时把事实判死。
+	artifact.Commands = slices.Clone(artifact.Commands)
+	for _, command := range artifact.Commands {
+		if strings.TrimSpace(command.Stage) == "" || strings.TrimSpace(command.Command) == "" {
+			return BacklogRunCommit{}, errors.New("命令清单存在空的执行阶段或命令")
+		}
+	}
+	if artifact.TestLogDigest != "" && (!backlogCommitDigest.MatchString(artifact.TestLogDigest) ||
+		artifact.TestLogDigest != run.TestReport.LogDigest) {
+		// 绑进提交的测试结果必须就是本轮已接受的那份报告，不能拿另一轮顶替。
+		return BacklogRunCommit{}, errors.New("提交绑定的测试日志与本轮测试报告不一致")
+	}
+	if artifact.WorktreeBaseSHA != "" && !backlogGitObjectID.MatchString(artifact.WorktreeBaseSHA) {
+		return BacklogRunCommit{}, errors.New("worktree 基线不是合法的 Git 对象 ID")
+	}
 	artifact.Files = slices.Clone(artifact.Files)
 	slices.SortFunc(artifact.Files, func(a, b BacklogCommitFile) int { return cmp.Compare(a.Path, b.Path) })
 	for i, file := range artifact.Files {
@@ -111,6 +153,25 @@ func NewBacklogRunCommit(run BacklogRun, base BacklogCommitBaseline, artifact Ba
 		commit.Changes = backlogCommitChanges(base.Commit, &commit)
 	}
 	return commit, nil
+}
+
+// Evidence 把提交证据里门禁要看的部分投影成 domain 的形状（ISS-06）。
+//
+// 只做搬运，不补默认值：账本里没有的字段投影出来就是空，
+// 由 domain.EvidenceGates 判 Unknown。在这里「补一个能看的数字」
+// 等于把缺证据洗成通过，正是宪法 II 禁止的那一条。
+func (commit BacklogRunCommit) Evidence() domain.CommitEvidence {
+	commands := make([]domain.CommitCommand, 0, len(commit.Artifact.Commands))
+	for _, command := range commit.Artifact.Commands {
+		commands = append(commands, domain.CommitCommand{Stage: command.Stage, Command: command.Command})
+	}
+	return domain.CommitEvidence{
+		Files:           len(commit.Artifact.Files),
+		ChangeStatus:    commit.ChangeStatus,
+		Commands:        commands,
+		WorktreeBaseSHA: commit.Artifact.WorktreeBaseSHA,
+		TestLogDigest:   commit.Artifact.TestLogDigest,
+	}
 }
 
 func (run BacklogRun) commitBaseline() BacklogCommitBaseline {

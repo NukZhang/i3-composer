@@ -100,6 +100,14 @@ type BacklogSourceCheck struct {
 type BacklogSourceReport struct {
 	WorkspaceDigest string               `json:"workspaceDigest"`
 	Steps           []BacklogSourceCheck `json:"steps"`
+	// Commands 是每一步真正执行的命令串（含参数），与 Steps 一一对应地记录，
+	// 但**不参与** Passed 判定：Passed 只看稳定出现的 list/vet/build 三个步骤，
+	// 命令串的长度与措辞变化不该让一条历史检查报告改判。
+	//
+	// ISS-06 要求页面能回答「跑了哪些命令」：只有 list/vet/build 这个短名回答不了
+	// 跑的是什么，工作区摘要也看不出命令行。旧账本没有这一项，解码为空——缺就是缺，
+	// 读取端如实标判不了，不回填一个猜出来的命令（宪法 II）。
+	Commands []BacklogCommand `json:"commands,omitempty"`
 }
 
 func (r BacklogSourceReport) Passed() bool {
@@ -131,20 +139,26 @@ type BacklogTestCase struct {
 }
 
 type BacklogTestReport struct {
-	WorkspaceDigest string            `json:"workspaceDigest"`
-	GenerationID    string            `json:"generationId"`
-	ConfirmationSeq int               `json:"confirmationSeq"`
-	TestCodeDigest  string            `json:"testCodeDigest,omitempty"`
-	ExecutedAt      string            `json:"executedAt,omitempty"`
-	LogDigest       string            `json:"logDigest,omitempty"`
-	LogTruncated    bool              `json:"logTruncated,omitempty"`
-	Error           string            `json:"error,omitempty"`
-	Passed          int               `json:"passed"`
-	Failed          int               `json:"failed"`
-	NotRun          int               `json:"notRun"`
-	Incomplete      int               `json:"incomplete,omitempty"`
-	Manual          int               `json:"manual"`
-	Cases           []BacklogTestCase `json:"cases,omitempty"`
+	WorkspaceDigest string `json:"workspaceDigest"`
+	GenerationID    string `json:"generationId"`
+	ConfirmationSeq int    `json:"confirmationSeq"`
+	TestCodeDigest  string `json:"testCodeDigest,omitempty"`
+	ExecutedAt      string `json:"executedAt,omitempty"`
+	// TestCommand 是这次测试真正执行的命令串（沙箱内）或本机夹具的命令行。
+	//
+	// 为什么要记：ISS-06 要求「跑了哪些命令」可查，而测试阶段恰恰是最需要
+	// 核对的那一步——只看「通过 2 条」回答不了跑的是 go test 还是别的东西。
+	// 旧账本没有这一项，解码为空；缺就是缺，读取端标判不了，不回填（宪法 II）。
+	TestCommand  string            `json:"testCommand,omitempty"`
+	LogDigest    string            `json:"logDigest,omitempty"`
+	LogTruncated bool              `json:"logTruncated,omitempty"`
+	Error        string            `json:"error,omitempty"`
+	Passed       int               `json:"passed"`
+	Failed       int               `json:"failed"`
+	NotRun       int               `json:"notRun"`
+	Incomplete   int               `json:"incomplete,omitempty"`
+	Manual       int               `json:"manual"`
+	Cases        []BacklogTestCase `json:"cases,omitempty"`
 }
 
 func (r BacklogTestReport) Successful() bool {

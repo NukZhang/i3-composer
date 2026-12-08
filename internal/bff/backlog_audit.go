@@ -13,17 +13,20 @@ import (
 )
 
 type backlogRunAudit struct {
-	RunID               string                       `json:"runId"`
-	ProjectID           string                       `json:"projectId"`
-	UnitID              string                       `json:"unitId"`
-	GenerationID        string                       `json:"generationId"`
-	Environment         string                       `json:"environment"`
-	ConfirmationSeq     int                          `json:"confirmationSeq,omitempty"`
-	Snapshot            *store.BacklogSnapshot       `json:"snapshot,omitempty"`
-	Timeline            store.BacklogRunTimeline     `json:"timeline"`
-	SourceChecks        []backlogAuditSourceCheck    `json:"sourceChecks,omitempty"`
-	Tests               *backlogReceiptTests         `json:"tests,omitempty"`
-	Commit              string                       `json:"commit,omitempty"`
+	RunID           string                    `json:"runId"`
+	ProjectID       string                    `json:"projectId"`
+	UnitID          string                    `json:"unitId"`
+	GenerationID    string                    `json:"generationId"`
+	Environment     string                    `json:"environment"`
+	ConfirmationSeq int                       `json:"confirmationSeq,omitempty"`
+	Snapshot        *store.BacklogSnapshot    `json:"snapshot,omitempty"`
+	Timeline        store.BacklogRunTimeline  `json:"timeline"`
+	SourceChecks    []backlogAuditSourceCheck `json:"sourceChecks,omitempty"`
+	Tests           *backlogReceiptTests      `json:"tests,omitempty"`
+	Commit          string                    `json:"commit,omitempty"`
+	// EvidenceGates 是这次作业回传的四类证据各自的闸（ISS-06）。
+	// 没有提交证据时为空：那时候连「判不了」都无从说起，页面显示「尚无证据」。
+	EvidenceGates       []domain.Gate                `json:"evidenceGates,omitempty"`
 	ImageDigest         string                       `json:"imageDigest,omitempty"`
 	Instance            *backlogAuditRuntimeEvidence `json:"instance,omitempty"`
 	HistoricalUnit      bool                         `json:"historicalUnit,omitempty"`
@@ -355,6 +358,9 @@ func projectBacklogRunAudit(scope backlogScope, run *store.BacklogRun) (backlogR
 	}
 	if commit := run.CommitEvidence; commit != nil {
 		audit.Commit = commit.Number
+		// 四类证据各自的结论跟着同一份提交证据走（ISS-06）：审计页要能回答
+		// 「这次交付到底回了哪些证据、哪一条判不了」。
+		audit.EvidenceGates = domain.EvidenceGates(commit.Evidence())
 	}
 	if build := run.BuildEvidence; build != nil {
 		audit.ImageDigest = build.Artifact.ImageDigest

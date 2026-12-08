@@ -249,6 +249,7 @@ func run() error {
 		SaveBacklogWorkspace:       exec.SaveBacklogWorkspace,
 		LoadBacklogWorkspace:       exec.LoadBacklogWorkspace,
 		CheckBacklogSource:         exec.CheckBacklogSource,
+		CheckBacklogSourceEvidence: exec.CheckBacklogSourceReport,
 		TestBacklogSource:          exec.TestBacklogSource,
 		BacklogSources:             srv.BacklogGenerationSources,
 		CheckBacklogRunCurrent:     srv.CheckBacklogRunCurrent,

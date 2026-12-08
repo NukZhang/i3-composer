@@ -24,6 +24,10 @@ type backlogTestExecution struct {
 	startedAt time.Time
 	exitCode  int
 	sandbox   string
+	// command 是这个 runner 真正交给执行环境的命令行。
+	// 容器沙箱记容器里那条固定命令，本机夹具记实际拼出来的 go test 命令：
+	// 两边都只记「跑了什么」，不记壳层包装。
+	command string
 }
 
 type backlogTestRunner func(context.Context, string, map[string]string, io.Writer) (backlogTestExecution, error)
@@ -81,6 +85,8 @@ func (p *Pipeline) testBacklogSource(ctx context.Context, runID string, files ma
 		report.Error = "未收到 Go 测试用例执行事件，请查看执行日志"
 	}
 	report.LogTruncated = output.clipped || errors.Is(err, errBacklogSandboxOutputLimit)
+	// 命令串来自 runner 回填的 execution，不是在这里另拼一份（ISS-06）。
+	report.TestCommand = execution.command
 	digest, _, err := p.Store.PutVerified(output.content.Bytes())
 	if err != nil {
 		return report, fmt.Errorf("保存测试日志：%w", err)

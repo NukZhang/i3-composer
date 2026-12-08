@@ -252,16 +252,32 @@ async function verifyReady(fixture, confirmed, runPath, runId, environment, { sa
     assert.ok(archive.includes(name), '工作区缺少 ' + name);
   }
   const commands = ['list', 'vet', 'build'];
-  assert.deepEqual(ready.sourceCheck, {
-    workspaceDigest: ready.workspace.digest,
-    steps: commands.map(command => ({ command })),
-  });
+  // ISS-06：报告同时回传真实命令串，一条对一步；命令串里不能有本机临时目录。
+  assert.equal(ready.sourceCheck.workspaceDigest, ready.workspace.digest);
+  assert.deepEqual(ready.sourceCheck.steps, commands.map(command => ({ command })));
+  assert.deepEqual(ready.sourceCheck.commands.map(row => row.stage), commands);
+  for (const row of ready.sourceCheck.commands) {
+    // 工具链可能是绝对路径（builder.GoTool），只要求命令能对上子命令。
+    assert.match(row.command, /(^|\/)go (list|vet|build) /);
+    assert.doesNotMatch(row.command, /\/tmp|\/var/);
+  }
+  const testCommand = ready.testReport.testCommand;
+  assert.equal(typeof testCommand, 'string');
+  // 沙箱里跑的那条 go test 命令；只断言关键参数，工具链前缀由执行镜像决定。
+  assert.match(testCommand, /go test -json -count=1 -mod=readonly/);
+  assert.deepEqual(ready.commitEvidence.artifact.commands.map(row => row.stage).sort(),
+    [...commands, 'test'].sort());
+  assert.equal(ready.commitEvidence.artifact.testLogDigest, ready.testReport.logDigest);
   const report = detail.getByRole('region', { name: '源码检查报告' });
   await report.getByText(ready.workspace.digest, { exact: true }).waitFor();
   for (const command of commands) {
     await report.getByText('go ' + command, { exact: true }).waitFor();
   }
   assert.equal(await report.getByText('通过', { exact: true }).count(), commands.length);
+  // 页面可查看「跑了哪些命令」（ISS-06），不是只看步骤名。
+  for (const row of ready.sourceCheck.commands) {
+    await report.getByText(row.command.split(' ').slice(0, 2).join(' '), { exact: false }).first().waitFor();
+  }
   const testReport = detail.getByRole('region', { name: '自动测试报告' });
   await testReport.getByText('通过 2 · 失败 0 · 未执行 0 · 人工验证项 1', { exact: true }).waitFor();
   assert.equal(ready.testReport.workspaceDigest, ready.workspace.digest);
@@ -269,6 +285,15 @@ async function verifyReady(fixture, confirmed, runPath, runId, environment, { sa
   assert.equal(ready.testReport.confirmationSeq, ready.confirmationSeq);
   assert.match(ready.testReport.testCodeDigest, /^sha256:[0-9a-f]{64}$/);
   assert.ok(!Number.isNaN(Date.parse(ready.testReport.executedAt)));
+  await testReport.getByText(testCommand, { exact: true }).waitFor();
+  // 证据闸要出现在运行详情里：三条有证据的判过，worktree 基线如实判不了（ISS-06）。
+  const evidenceGates = detail.getByTestId('backlog-evidence-gates');
+  await evidenceGates.waitFor();
+  await evidenceGates.getByText('证据闸 · 3/4 通过 · 1 判不了', { exact: true }).waitFor();
+  for (const label of ['改动清单', '命令清单', '测试结果']) {
+    await evidenceGates.getByText(label, { exact: false }).first().waitFor();
+  }
+  await evidenceGates.getByText('worktree 基线', { exact: false }).first().waitFor();
   assert.deepEqual(ready.testReport.cases.filter(row => row.testId).map(row => [row.testId, row.status, row.expectedHttp]),
     [['AC-001', 'passed', 201]]);
   const history = await fixture.request('GET', runPath.slice(0, runPath.lastIndexOf('/')));
@@ -711,6 +736,13 @@ async function testRun(fixture) {
   const inputRow = inputRefs.getByRole('row').filter({ has: page.getByText(prdInput.kind, { exact: true }) });
   await inputRow.getByText('#' + prdInput.sourceSeq, { exact: true }).waitFor();
   await inputRow.getByText(prdInput.digest, { exact: true }).waitFor();
+  // 页面可查看「改了哪些文件、跑了哪些命令」（ISS-06）。命令串里的模板花括号
+  // 会让精确文本匹配失败，这里按子命令前缀逐条确认它们真的渲染出来了。
+  const commandList = commitEvidence.getByTestId('commit-command-list');
+  for (const row of commit.artifact.commands) {
+    const probe = row.command.includes('go test') ? 'go test -json' : row.command.split(' ').slice(0, 2).join(' ');
+    await commandList.getByText(probe, { exact: false }).first().waitFor();
+  }
   await screenshot(commitEvidence, '21-atomic-commit-evidence.png');
   pass('提交号码、锁定制品树、变更清单和通过节点来自同一账本事实');
 
@@ -846,6 +878,10 @@ async function verifyHistoricalAudit(fixture, runPath, confirmed, ready) {
   await page.getByRole('button', { name: '查询', exact: true }).click();
   const detail = page.getByRole('region', { name: '执行审计 ' + ready.id, exact: true });
   await detail.getByText(audit.instance.containerId, { exact: true }).waitFor();
+  // 审计页要能回答「四类证据各自判成什么」。
+  // worktree 基线在 ISS-05 落地前没有写入方：那条必须如实判不了，不能判绿。
+  assert.deepEqual(audit.evidenceGates.map(gate => [gate.key, gate.ok, gate.unknown === true]),
+    [['diff', true, false], ['commands', true, false], ['worktree', false, true], ['tests', true, false]]);
   await detail.getByRole('link', { name: '下载测试日志证据', exact: true }).waitFor();
   const testLog = detail.getByRole('link', { name: '下载测试日志证据', exact: true });
   const log = await page.request.get(new URL(await testLog.getAttribute('href'), page.url()).href);
@@ -1947,7 +1983,10 @@ async function checkRetryRun(fixture) {
   assert.deepEqual(recovered.sourceCheck, {
     workspaceDigest: original.workspace.digest,
     steps: ['list', 'vet', 'build'].map(command => ({ command })),
+    // 同一份工作区重跑同一组检查，命令清单的阶段顺序要与原执行一致。
+    commands: recovered.sourceCheck.commands,
   });
+  assert.deepEqual(recovered.sourceCheck.commands.map(row => row.stage), original.sourceCheck.commands.map(row => row.stage));
   assert.equal(recovered.testReport.workspaceDigest, original.workspace.digest);
   assert.deepEqual(recovered.testReport.cases.filter(row => row.testId).map(row => [row.testId, row.status]),
     [['AC-001', 'passed']]);

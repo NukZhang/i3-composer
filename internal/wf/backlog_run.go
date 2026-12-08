@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/dapr/durabletask-go/workflow"
 	"github.com/zhangkun/i3-composer/internal/domain"
@@ -389,6 +390,14 @@ func recordBacklogCommit(ctx context.Context, log *store.Store, in BacklogRunInp
 	if len(issues) > 0 {
 		return "", fmt.Errorf("%w：%w", errBacklogCommitEvidence, issues[0])
 	}
+	// 证据回传（ISS-06）：命令清单、测试结果摘要从本轮账本证据誊写，
+	// worktree 基线目前没有写入方（ISS-05 落地后由作业侧填），保持为空。
+	// 这三项都由 NewBacklogRunCommit 校验它与本轮报告同源，缺一项就留空——
+	// 门禁据此判 Unknown，而不是拿这一轮的空值当「查过了」。
+	artifact.Commands = backlogCommitCommands(run, artifact.Commands)
+	if artifact.TestLogDigest == "" && run.TestReport != nil {
+		artifact.TestLogDigest = run.TestReport.LogDigest
+	}
 	commit, err := store.NewBacklogRunCommit(run, store.LatestBacklogRunCommit(runs, run.RegistrySeq), artifact)
 	if err != nil {
 		return "", fmt.Errorf("%w：%w", errBacklogCommitEvidence, err)
@@ -407,6 +416,45 @@ func recordBacklogCommit(ctx context.Context, log *store.Store, in BacklogRunInp
 		return "", err
 	}
 	return accepted.Artifact.BundleDigest, nil
+}
+
+// backlogCommitCommands 把同一轮已经落账的执行证据誊写成命令清单。
+//
+// 来源只有两处，都不是新造：源码检查报告里的 go 命令（含参数），
+// 以及测试报告记录的那条测试命令。阶段沿用报告里的登记（list / vet / build），
+// 不压成一个笼统的「check」——页面要回答的是「跑了哪些命令」，
+// 把三步都写成 check 等于又退回到只有步骤名。
+// 做去重是因为同一轮里可能重复登记同一条命令，重复会让人误以为跑了两遍。
+func backlogCommitCommands(run store.BacklogRun, existing []store.BacklogCommand) []store.BacklogCommand {
+	out := slices.Clone(existing)
+	seen := make(map[store.BacklogCommand]bool, len(out)+4)
+	for _, command := range out {
+		seen[command] = true
+	}
+	add := func(stage, command string) {
+		if strings.TrimSpace(command) == "" {
+			return
+		}
+		entry := store.BacklogCommand{Stage: stage, Command: command}
+		if seen[entry] {
+			return
+		}
+		seen[entry] = true
+		out = append(out, entry)
+	}
+	if run.SourceCheck != nil {
+		for _, command := range run.SourceCheck.Commands {
+			stage := command.Stage
+			if strings.TrimSpace(stage) == "" {
+				stage = "check"
+			}
+			add(stage, command.Command)
+		}
+	}
+	if run.TestReport != nil {
+		add("test", run.TestReport.TestCommand)
+	}
+	return out
 }
 
 func backlogRunByID(in BacklogRunInput, registry, facts []store.Fact) (store.BacklogRun, error) {
@@ -612,10 +660,15 @@ func (a *Activities) checkBacklogWorkspace(ctx context.Context, log *store.Store
 		return *run.SourceCheck, nil
 	}
 	report := store.BacklogSourceReport{WorkspaceDigest: digest}
-	if a.D.CheckBacklogSource == nil {
-		report.Steps = []store.BacklogSourceCheck{{Command: "list", Error: "源码检查器未接入"}}
-	} else {
+	switch {
+	case a.D.CheckBacklogSourceEvidence != nil:
+		// 带命令清单的路径优先：同一份检查，多做一件事是把命令串一起带回来。
+		steps, evidence := a.D.CheckBacklogSourceEvidence(ctx, run.ID, files)
+		report.Steps, report.Commands = steps, evidence.Commands
+	case a.D.CheckBacklogSource != nil:
 		report.Steps = a.D.CheckBacklogSource(ctx, run.ID, files)
+	default:
+		report.Steps = []store.BacklogSourceCheck{{Command: "list", Error: "源码检查器未接入"}}
 	}
 	if err := ctx.Err(); err != nil {
 		return store.BacklogSourceReport{}, err

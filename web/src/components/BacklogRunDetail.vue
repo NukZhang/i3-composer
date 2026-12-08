@@ -69,6 +69,13 @@ const sourceCommands = [
   { id: 'build', label: '编译' },
 ];
 const sourceChecks = computed(() => new Map((props.run.sourceCheck?.steps ?? []).map(step => [step.command, step])));
+// ISS-06：这一步真正跑了什么命令。旧账本没有命令清单时这里是空的，
+// 页面写明判不了，而不是拿步骤名「go vet」冒充完整命令行。
+const sourceCommandsRun = computed(() => (props.run.sourceCheck?.commands ?? []).map(row => row.command));
+// ISS-06：四类证据各自的闸。空数组表示这一轮还没有提交证据——
+// 那时候不画「判不了」，而是整块不出现，避免拿四条灰条冒充「查过了」。
+const evidenceGates = computed(() => props.run.evidenceGates ?? []);
+const evidencePassed = computed(() => evidenceGates.value.filter(gate => gate.ok && !gate.unknown).length);;
 const lockedPreviewURL = computed(() => props.run.result?.previewReady === true ? api.backlogRunPreviewURL(...target.value) : '');
 const recordedRuntimeHealth = computed(() => {
   const { status, result } = props.run;
@@ -541,6 +548,20 @@ async function saveManual(testId) {
       :links="timelineLinks" :intervention-step="intervention?.step" />
     <BacklogCommitEvidence v-if="run.commitEvidence || run.result?.commit" :id="id + '-commit-evidence'"
       :evidence="run.commitEvidence" />
+    <section v-if="evidenceGates.length" :id="id + '-evidence-gates'" class="run-evidence-gates"
+      data-testid="backlog-evidence-gates" aria-label="证据闸" tabindex="-1">
+      <h6>证据闸 · {{ evidencePassed }}/{{ evidenceGates.length }} 通过<template v-if="evidencePassed !== evidenceGates.length">
+          · {{ evidenceGates.filter(g => g.unknown).length }} 判不了</template></h6>
+      <!-- 判不了的用灰「?」，不画绿勾：缺证据不等于查过了（宪法 II）。 -->
+      <div class="row wrap" style="gap: 6px">
+        <span v-for="gate in evidenceGates" :key="gate.key" class="achip"
+          :style="'border-color:' + (gate.unknown ? 'var(--line-e)' : (gate.ok ? 'var(--line-ok)' : 'var(--line-err)'))">
+          <b :style="{ color: gate.unknown ? 'var(--tx-9)' : (gate.ok ? 'var(--ok)' : 'var(--err)') }">{{ gate.unknown ? '?' : (gate.ok ? '✓' : '✕') }}</b>
+          {{ gate.label }}
+          <span style="color: var(--tx-9); margin-left: 5px">{{ gate.detail }}</span>
+        </span>
+      </div>
+    </section>
     <section v-if="run.buildEvidence" :id="id + '-build-evidence'" class="run-build-evidence" data-testid="backlog-build-evidence"
       aria-label="镜像构建证据" tabindex="-1">
       <h6>镜像构建证据</h6>
@@ -583,6 +604,13 @@ async function saveManual(testId) {
             <span v-else class="t-ok">通过</span>
           </dd>
         </template>
+        <dt>执行命令</dt>
+        <dd data-testid="source-check-commands">
+          <span v-if="sourceCommandsRun.length" class="source-check-commands">
+            <code v-for="command in sourceCommandsRun" :key="command">{{ command }}</code>
+          </span>
+          <span v-else class="muted">判不了：这份检查报告没有回传命令清单。</span>
+        </dd>
       </dl>
     </section>
     <BacklogTestReport v-if="run.testReport" :id="id + '-test-report'" tabindex="-1"
@@ -753,6 +781,8 @@ async function saveManual(testId) {
 
 <style scoped>
 .source-check-error { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0 0; }
+.source-check-commands { display: flex; flex-direction: column; gap: 2px; }
+.source-check-commands code { white-space: normal; overflow-wrap: anywhere; }
 .run-detail { border-inline-start: 2px solid var(--accent); padding-inline-start: 12px; overflow-wrap: anywhere; }
 .run-detail-header { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 9px; }
 .run-detail h6 { margin: 0; font-size: 13px; }
@@ -761,6 +791,8 @@ async function saveManual(testId) {
 .run-facts dt { color: var(--tx-7); }
 .run-facts dd { margin: 0; }
 .run-build-evidence:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.run-evidence-gates:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.run-evidence-gates h6 { margin: 10px 0 4px; font-size: 13px; }
 .run-gwt dd { max-width: 76ch; white-space: pre-wrap; }
 .run-gaps { background: var(--bg-inset); border: 1px solid var(--line-e); border-radius: 6px; padding: 10px; margin: 12px 0; }
 .run-gaps ul { margin: 6px 0; padding-inline-start: 18px; }
