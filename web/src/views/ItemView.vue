@@ -3,6 +3,7 @@ import { computed, onUnmounted, ref, watch } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
 import SpecDeliveryPanel from '../components/SpecDeliveryPanel.vue';
 import ItemStatus from '../components/ItemStatus.vue';
+import ItemIssueSource from '../components/ItemIssueSource.vue';
 import { S, refresh, setSessionRole, toast, unitById } from '../store.js';
 import { api } from '../api.js';
 import { isWaitingForTag } from '../derive.js';
@@ -375,6 +376,9 @@ function factDetail(f) {
         </span>
         <span class="spacer" style="flex: 1" />
         <span class="small muted">{{ item.pbc }} · 作者 {{ item.by }}</span>
+      </div>
+      <div v-if="item.source?.kind === 'issue'" class="small" data-testid="item-issue-source">
+        <ItemIssueSource :source="item.source" />
       </div>
     </div>
 

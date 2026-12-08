@@ -2,6 +2,7 @@ package store
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 )
 
@@ -80,5 +81,31 @@ func TestItemSourceDoesNotCreateItem(t *testing.T) {
 	}
 	if _, ok := v.Items["US-99"]; ok {
 		t.Fatal("item.source must not create an item")
+	}
+}
+
+func TestItemSourceReplaysBodyReason(t *testing.T) {
+	missing, present := "正文缺失", ""
+	tests := []struct {
+		factType string
+		payload  string
+		want     *string
+	}{
+		{FactItemCreated, `{"id":"US-01","source":{"kind":"issue","number":"12","revision":"r1"}}`, nil},
+		{FactItemSource, `{"id":"US-01","source":{"reason":"正文缺失"}}`, &missing},
+		{FactItemSource, `{"id":"US-01","source":{"state":"closed"}}`, &missing},
+		{FactItemSource, `{"id":"US-01","source":{"reason":""}}`, &present},
+	}
+	var facts []Fact
+	for _, step := range tests {
+		facts = append(facts, Fact{Seq: len(facts) + 1, Type: step.factType, Payload: json.RawMessage(step.payload)})
+		v, err := Project("fee", facts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		source := v.Items["US-01"].Source
+		if !reflect.DeepEqual(source.Reason, step.want) || source.Number != "12" || source.Revision != "r1" {
+			t.Fatalf("正文状态重放失败，fact=%s source=%+v", step.payload, source)
+		}
 	}
 }

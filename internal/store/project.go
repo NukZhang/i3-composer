@@ -276,6 +276,8 @@ type ItemSource struct {
 	Type     string `json:"type,omitempty"`     // feature | defect
 	TypeFrom string `json:"typeFrom,omitempty"` // label | issueType | default
 	ReadAt   string `json:"readAt,omitempty"`
+	// nil 表示旧事实未记录正文状态，空字符串表示已读到非空正文。
+	Reason *string `json:"reason,omitempty"`
 }
 
 // RepairRef 固定这条修复项来自哪次验收失败。重验只处理仍有效的那次失败。
@@ -693,6 +695,9 @@ func apply(v *View, f Fact) error {
 		}
 		if p.Source.ReadAt != "" {
 			cur.ReadAt = p.Source.ReadAt
+		}
+		if p.Source.Reason != nil {
+			cur.Reason = p.Source.Reason
 		}
 		it.Source = cur
 

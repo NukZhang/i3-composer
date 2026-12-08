@@ -132,6 +132,7 @@ func TestIssueSyncKeepsSourceIdentityAcrossRepoBindings(t *testing.T) {
 	}
 
 	bind("gitlab", "group/original", gitlab)
+	syncAndCheck("US-01", originalURL, 0, 1, 0)
 	syncAndCheck("US-01", originalURL, 0, 0, 1)
 	originalClosed.Store(true)
 	syncAndCheck("US-01", originalURL, 0, 1, 0)
@@ -142,14 +143,14 @@ func TestIssueSyncKeepsSourceIdentityAcrossRepoBindings(t *testing.T) {
 	syncAndCheck("US-02", replacementURL, 0, 1, 0)
 	bind("github", "group/replacement", github)
 	syncAndCheck("US-03", githubURL, 1, 0, 0)
-	checkLedger(5, "closed", "closed")
+	checkLedger(6, "closed", "closed")
 
 	request(http.MethodDelete, "/api/projects/p1/repo", nil, RolePA, http.StatusOK)
 	request(http.MethodPost, syncPath, input, RoleBA, http.StatusBadRequest)
-	checkLedger(5, "closed", "closed")
+	checkLedger(6, "closed", "closed")
 	bind("gitlab", "group/original", gitlab)
 	originalClosed.Store(false)
 	syncAndCheck("US-01", originalURL, 0, 1, 0)
 	syncAndCheck("US-01", originalURL, 0, 0, 1)
-	checkLedger(6, "open", "closed")
+	checkLedger(7, "open", "closed")
 }
