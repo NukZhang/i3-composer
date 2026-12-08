@@ -73,8 +73,7 @@ func TestReleaseGitReviewChecksLiveEvidence(t *testing.T) {
 
 	for _, tc := range []struct {
 		name, env, kind, state, invalid string
-		strict                          bool
-		role                            Role
+		strict, unsigned                bool
 		status                          int
 		unknown, gitRead                bool
 	}{
@@ -97,7 +96,7 @@ func TestReleaseGitReviewChecksLiveEvidence(t *testing.T) {
 		{name: "merged source differs from tag", invalid: "files", status: 400, gitRead: true},
 		{name: "source no longer available", invalid: "missing-file", status: 400, unknown: true, gitRead: true},
 		{name: "unit changed during the Git read", invalid: "changed", status: 409, gitRead: true},
-		{name: "wrong role cannot read Git or write facts", role: RoleDA, status: 403},
+		{name: "unsigned cannot read Git or write facts", unsigned: true, status: http.StatusForbidden},
 		{name: "SIT defaults relaxed", env: "SIT", invalid: "failed", status: 201},
 		{name: "UAT defaults relaxed", env: "UAT", invalid: "failed", status: 201},
 		{name: "SIT configured strict", env: "SIT", strict: true, invalid: "failed", status: 400, unknown: true},
@@ -124,8 +123,9 @@ func TestReleaseGitReviewChecksLiveEvidence(t *testing.T) {
 				appendReleaseReviewFact(t, h.st, stream, kind, payload)
 			}
 
-			var reads atomic.Int32
+			var requests, reads atomic.Int32
 			repo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
 				switch r.Method + " " + r.URL.EscapedPath() {
 				case "GET " + readPath:
 					reads.Add(1)
@@ -243,12 +243,18 @@ func TestReleaseGitReviewChecksLiveEvidence(t *testing.T) {
 				appendFact(unitsLog, store.FactUnitCreated, current)
 				appendFact(unit, store.FactUnitCreated, map[string]int{"registrySeq": 3})
 			}
-			env, role := tc.env, tc.role
+			env, role := tc.env, RoleSA
 			if env == "" {
 				env = "生产"
 			}
-			if role == "" {
-				role = RoleSA
+			var unitFactCount int
+			if tc.unsigned {
+				role = ""
+				before, err := h.st.Load(t.Context(), unit)
+				if err != nil {
+					t.Fatal(err)
+				}
+				unitFactCount = len(before)
 			}
 			units := []string{unit}
 			if tc.invalid == "mixed" {
@@ -265,8 +271,15 @@ func TestReleaseGitReviewChecksLiveEvidence(t *testing.T) {
 			if resp.StatusCode != tc.status {
 				t.Fatalf("release HTTP %d, want %d", resp.StatusCode, tc.status)
 			}
-			if tc.gitRead != (reads.Load() == 1) {
-				t.Fatalf("Git read count = %d, required %v", reads.Load(), tc.gitRead)
+			var wantReads int32
+			if tc.gitRead {
+				wantReads = 1
+			}
+			if reads.Load() != wantReads {
+				t.Fatalf("Git read count = %d, want %d", reads.Load(), wantReads)
+			}
+			if tc.unsigned && requests.Load() != 0 {
+				t.Fatalf("无签名请求访问了 Git：%d 次", requests.Load())
 			}
 			facts, err := h.st.Load(t.Context(), releasesLog)
 			if err != nil {
@@ -285,6 +298,9 @@ func TestReleaseGitReviewChecksLiveEvidence(t *testing.T) {
 				unitFacts, err := h.st.Load(t.Context(), unit)
 				if err != nil {
 					t.Fatal(err)
+				}
+				if tc.unsigned && len(unitFacts) != unitFactCount {
+					t.Fatalf("无签名请求新增了单元事实：原有 %d 条，现有 %d 条", unitFactCount, len(unitFacts))
 				}
 				for _, fact := range unitFacts {
 					if fact.Type == store.FactDeploySucceeded {
