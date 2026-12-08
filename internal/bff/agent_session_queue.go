@@ -41,6 +41,11 @@ func (s *Server) StartAgentSessionQueue(ctx context.Context) (func(), error) {
 			if err := s.drainAgentSessionQueue(ctx); err != nil && ctx.Err() == nil {
 				slog.Warn("项目会话队列暂不可用", "err", err)
 			}
+			// 到期处置挂在同一轮调度里（ISS-10）：只给到期的 L1 落 decision.expired，
+			// L2 超时仍保持等待。它不写日志、不重试模型，失败只影响这一轮。
+			if err := s.expireAgentSessionDecisions(ctx, time.Now().UTC()); err != nil && ctx.Err() == nil {
+				slog.Warn("拍板到期处置暂不可用", "err", err)
+			}
 			select {
 			case <-ctx.Done():
 				return

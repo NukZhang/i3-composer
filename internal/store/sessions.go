@@ -56,7 +56,10 @@ type SessionView struct {
 	ThreadID    string
 	Runtime     domain.SessionRuntimeBinding
 	Steers      []SessionSteerRecord
-	Events      []SessionEventRecord
+	// Decisions 是拍板（ISS-10）。它与消息、插话共处一条链：结论的 by 只能来自
+	// 服务端会话，所以它与「谁在这个会话里说过什么」是同一种审计对象。
+	Decisions []domain.DecisionRecord
+	Events    []SessionEventRecord
 }
 
 // ProjectSession 只读事实，不必打开制品就能重放会话摘要和轮次索引。
@@ -99,6 +102,11 @@ func ProjectSession(id string, facts []Fact) (SessionView, error) {
 			}
 		case FactSessionRuntimeBound, FactSessionSteerRequested, FactSessionSteerConsumed, FactSessionSteerUnknown:
 			if err := view.projectSessionSteer(f); err != nil {
+				return SessionView{}, err
+			}
+		// 拍板（ISS-10）：分级、证据与结论都只认账本事实，by 取事实的 actor。
+		case FactDecisionRequested, FactDecisionResolved, FactDecisionExpired:
+			if err := view.projectDecision(f); err != nil {
 				return SessionView{}, err
 			}
 		}

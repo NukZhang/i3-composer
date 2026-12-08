@@ -1,0 +1,338 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"time"
+
+	"github.com/zhangkun/i3-composer/internal/domain"
+)
+
+// 本文件是 ISS-10 的拍板事实：decision.requested / decision.resolved / decision.expired。
+//
+// 为什么落在会话账本里，而不是新开一本账：Decision 挂在 SessionBinding 上
+// （DispatchID 由绑定派生），与转录、消息共用同一条哈希链与同一个 CAS 游标。
+// 另开一本账就得再造一套跨账一致性，而拍板的唯一写入者就是会话本身。
+//
+// 事实与投影的分工：
+//   - 写入前判据全部走 domain.DecisionRequest.Validate / AcceptResolve / AcceptExpire，
+//     违规一律在追加之前返回错误，账本里一条不留（与既有越权处理一致）。
+//   - 投影仍再判一次。账本可被外部工具追加，重放必须能识别「不该存在的事实」，
+//     而不是把它读成一个结论（宪法 II：判不了就说判不了，不许猜）。
+//
+// 时间语义：requested/resolved/expired 的时间都取事实自己的 at；
+// 到期需要「现在」，但投影是纯函数、不能用进程时钟，所以到期由服务端显式调用
+// ExpireDecisions(now) 落一条 decision.expired 事实，重放只认这条事实。
+
+const (
+	FactDecisionRequested = "decision.requested"
+	FactDecisionResolved  = "decision.resolved"
+	FactDecisionExpired   = "decision.expired"
+
+	// DecisionClockActor 是到期继续的落账 actor。它不是工作台角色，
+	// 因此永远不会和「人拍板」混淆：账本上一眼能看出这条结论是时钟给的，
+	// 投影里的 AcceptExpire 也据此拒绝把它记成人工结论。
+	DecisionClockActor = "i3-clock"
+)
+
+var (
+	// ErrDecisionInvalid 是请求本身不合法（字段缺失、级别不对、时限越界）。
+	ErrDecisionInvalid = errors.New("拍板请求不合法")
+	// ErrDecisionEvidenceRequired 是「L2 没有证据」：请求在写入前就被拒，不落事实。
+	ErrDecisionEvidenceRequired = errors.New("L2 拍板请求必须带证据")
+	// ErrDecisionScope 是「这条决策不属于当前派发」，同样在写入前拒绝。
+	ErrDecisionScope = errors.New("决策不属于这个派发")
+	// ErrDecisionConflict 是同一 id 被用于不同内容。
+	ErrDecisionConflict = errors.New("同一决策标识已用于其他请求")
+	// ErrDecisionNotFound 表示会话账本里没有这条决策。
+	ErrDecisionNotFound = errors.New("决策不存在")
+	// ErrDecisionClosed 表示这条决策已经不在等待状态。
+	ErrDecisionClosed = errors.New("决策已不在等待状态")
+	// ErrDecisionResolveForbidden 是「这次拍板不合法」：非 L2、非真人角色、结论取值不对或没写理由。
+	ErrDecisionResolveForbidden = errors.New("决策不接受这次拍板")
+	// ErrDecisionExpireForbidden 是「这次到期处置不合法」：L2 超时不得自动继续。
+	ErrDecisionExpireForbidden = errors.New("决策不接受这次到期处置")
+)
+
+type decisionRequestPayload struct {
+	ID             string                    `json:"id"`
+	DispatchID     string                    `json:"dispatchId"`
+	Level          string                    `json:"level"`
+	Question       string                    `json:"question"`
+	Evidence       []domain.DecisionEvidence `json:"evidence,omitempty"`
+	TimeoutMinutes int                       `json:"timeoutMinutes,omitempty"`
+}
+
+type decisionResolvePayload struct {
+	ID         string `json:"id"`
+	Resolution string `json:"resolution"`
+	Reason     string `json:"reason"`
+}
+
+type decisionExpirePayload struct {
+	ID     string `json:"id"`
+	Policy string `json:"policy"`
+}
+
+// FindDecision 在会话投影里按 id 找一条决策。
+func (v *SessionView) FindDecision(id string) *domain.DecisionRecord {
+	for i := range v.Decisions {
+		if v.Decisions[i].ID == id {
+			return &v.Decisions[i]
+		}
+	}
+	return nil
+}
+
+func decisionError(f Fact) error {
+	return fmt.Errorf("决策事实无效，序号 %d", f.Seq)
+}
+
+// projectDecision 把三类决策事实叠到会话投影上。
+//
+// L0 在请求那一刻就是已决：它没有人、没有等待、也不产生待办。
+// 「L0 自动通过但不产生待办」因此不是接口层的过滤，而是投影的天然结果。
+func (v *SessionView) projectDecision(f Fact) error {
+	if v.Session.Binding == nil {
+		return decisionError(f)
+	}
+	switch f.Type {
+	case FactDecisionRequested:
+		var p decisionRequestPayload
+		if err := json.Unmarshal(f.Payload, &p); err != nil || v.FindDecision(p.ID) != nil ||
+			p.DispatchID != v.Session.Binding.DispatchID || f.Actor == "" {
+			return decisionError(f)
+		}
+		req := domain.DecisionRequest{ID: p.ID, Level: p.Level, Question: p.Question,
+			Evidence: p.Evidence, TimeoutMinutes: p.TimeoutMinutes}
+		if err := req.Validate(); err != nil {
+			return decisionError(f)
+		}
+		record := domain.DecisionRecord{
+			Seq: f.Seq, ID: p.ID, DispatchID: p.DispatchID, Level: p.Level, Question: p.Question,
+			Evidence: p.Evidence, State: domain.DecisionWaiting, RequestedAt: f.At,
+			RequestedBy: f.Actor, TimeoutMinutes: p.TimeoutMinutes,
+		}
+		if p.Level == domain.DecisionLevelAuto {
+			record.State, record.Resolution, record.ResolvedAt = domain.DecisionResolved, domain.DecisionResolutionAuto, f.At
+			record.Auto = true
+		}
+		v.Decisions = append(v.Decisions, record)
+		v.appendDecisionEvent(f, record)
+	case FactDecisionResolved:
+		var p decisionResolvePayload
+		if err := json.Unmarshal(f.Payload, &p); err != nil {
+			return decisionError(f)
+		}
+		record := v.FindDecision(p.ID)
+		if record == nil {
+			return decisionError(f)
+		}
+		// by 只能取事实的 actor（服务端会话写入）。这里再判一次，是为了让手写进账本的
+		// 「superagent 拍板」在读的时候就被识别成无效事实，而不是被读成一个通过的结论。
+		if err := record.AcceptResolve(p.Resolution, f.Actor, p.Reason); err != nil {
+			return decisionError(f)
+		}
+		record.State, record.Resolution, record.Reason = domain.DecisionResolved, p.Resolution, p.Reason
+		record.By, record.ResolvedAt = f.Actor, f.At
+		v.appendDecisionEvent(f, *record)
+	case FactDecisionExpired:
+		var p decisionExpirePayload
+		if err := json.Unmarshal(f.Payload, &p); err != nil {
+			return decisionError(f)
+		}
+		record := v.FindDecision(p.ID)
+		if record == nil {
+			return decisionError(f)
+		}
+		if err := record.AcceptExpire(p.Policy, f.Actor); err != nil {
+			return decisionError(f)
+		}
+		record.State, record.Resolution, record.ExpiredPolicy = domain.DecisionExpired, domain.DecisionResolutionContinued, p.Policy
+		record.ResolvedAt, record.Auto = f.At, true
+		v.appendDecisionEvent(f, *record)
+	default:
+		return decisionError(f)
+	}
+	return nil
+}
+
+// appendDecisionEvent 让对话事件流也能看到拍板。事件只带 id、级别与状态，
+// 不带问题与证据正文：正文在决策列表接口里按需读，事件流只说明「时间线上发生了什么」。
+func (v *SessionView) appendDecisionEvent(f Fact, record domain.DecisionRecord) {
+	// 事件状态沿用会话证据词汇（requested / resolved）：等待中记为 requested，
+	// 已决（含 L1 到期继续）记为 resolved。expired 不另造一个事件词——
+	// 事件流回答的是「时间线上发生了什么」，具体结论在决策列表里读。
+	state := "resolved"
+	if record.State == domain.DecisionWaiting {
+		state = "requested"
+	}
+	e := v.event(f, "decision", "")
+	e.Evidence = SessionEvidence{ID: record.ID, Level: record.Level, State: state}
+	v.Events = append(v.Events, e)
+}
+
+// RequestDecision 追加一条拍板请求。
+//
+// 先判后写：domain.Validate 不过（含 L2 无证据）就返回错误，账本不追加。
+// OpID 用 "decision/<id>"：同一次重试（HTTP 重发或 activity 重放）只落一条；
+// 同 id 但内容不同则返回冲突，不静默覆盖。
+func (s *Store) RequestDecision(ctx context.Context, sessionID, actor string, req domain.DecisionRequest) (Fact, error) {
+	if err := req.Validate(); err != nil {
+		if domain.RequiresEvidence(req.Level) && len(req.Evidence) == 0 {
+			return Fact{}, fmt.Errorf("%w：%v", ErrDecisionEvidenceRequired, err)
+		}
+		return Fact{}, fmt.Errorf("%w：%v", ErrDecisionInvalid, err)
+	}
+	if actor == "" {
+		return Fact{}, fmt.Errorf("%w：缺少写入主体", ErrDecisionInvalid)
+	}
+	for ctx.Err() == nil {
+		view, err := s.projectSessionLedger(ctx, sessionID)
+		if err != nil {
+			return Fact{}, err
+		}
+		if view.Session.Binding == nil {
+			return Fact{}, fmt.Errorf("%w：会话未绑定派发", ErrDecisionScope)
+		}
+		if existing := view.FindDecision(req.ID); existing != nil {
+			// 同 id 同内容的重试复用那条事实（HTTP 重发或 activity 重放），不再追加；
+			// 内容不同则冲突，不静默覆盖——同 id 两套问题会让审计对不上人。
+			if !submittedAs(existing, req) {
+				return Fact{}, ErrDecisionConflict
+			}
+		}
+		payload := decisionRequestPayload{
+			ID: req.ID, DispatchID: view.Session.Binding.DispatchID, Level: req.Level,
+			Question: req.Question, Evidence: req.Evidence, TimeoutMinutes: req.TimeoutMinutes,
+		}
+		f, err := s.AppendOp(ctx, SessionLedger(sessionID), "decision/"+req.ID, FactDecisionRequested, actor, payload,
+			AppendCondition{AfterSeq: view.Seq})
+		if err == nil {
+			// AppendOp 对同 OpID 的去重会把「先落链的那条」原样返回。并发两个写入者
+			// 用同一个 id、不同内容时，不做这一次比对就会把别人的问题当成自己的成功回执。
+			var stored decisionRequestPayload
+			if json.Unmarshal(f.Payload, &stored) != nil || !reflect.DeepEqual(stored, payload) {
+				return Fact{}, ErrDecisionConflict
+			}
+			return f, nil
+		}
+		if !errors.Is(err, ErrSnapshotChanged) {
+			return Fact{}, err
+		}
+	}
+	return Fact{}, ctx.Err()
+}
+
+// submittedAs 判「账本里已有的这条决策，是不是同一个请求写下的」。
+// 只在内容完全一致时复用，任何一处不同都按冲突处理。
+func submittedAs(record *domain.DecisionRecord, req domain.DecisionRequest) bool {
+	return record.Level == req.Level && record.Question == req.Question &&
+		record.TimeoutMinutes == req.TimeoutMinutes && sameDecisionEvidence(record.Evidence, req.Evidence)
+}
+
+func sameDecisionEvidence(a, b []domain.DecisionEvidence) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// ResolveDecision 追加一条人工拍板结论。
+//
+// 唯一写入者是 BFF：它把服务端会话里的角色作为 actor 传进来。store 不信任调用者，
+// 再按 AcceptResolve 判一次——非 L2、非真人 actor、结论取值不对或缺理由都拒绝。
+// 这一层判据是「SuperAgent 无 resolve 权限」的最后一道闸：Agent 的 actor 是
+// superagent / i3-pipeline 这类，不在真人角色名单里，写不进来。
+//
+// 「这个会话能不能拍这条决策」由调用方按绑定判（BFF 的 authorizeBoundSession）；
+// 这里只判决策本身的资格。两处判据分开，是因为前者依赖部署配置（哪些主体是作者），
+// 后者是领域规则（谁能被读成拍板人）。
+func (s *Store) ResolveDecision(ctx context.Context, sessionID, decisionID, resolution, actor, reason string) (Fact, error) {
+	for ctx.Err() == nil {
+		view, err := s.projectSessionLedger(ctx, sessionID)
+		if err != nil {
+			return Fact{}, err
+		}
+		record := view.FindDecision(decisionID)
+		if record == nil {
+			return Fact{}, ErrDecisionNotFound
+		}
+		if record.State != domain.DecisionWaiting {
+			return Fact{}, ErrDecisionClosed
+		}
+		if err := record.AcceptResolve(resolution, actor, reason); err != nil {
+			return Fact{}, fmt.Errorf("%w：%v", ErrDecisionResolveForbidden, err)
+		}
+		payload := decisionResolvePayload{ID: decisionID, Resolution: resolution, Reason: reason}
+		f, err := s.AppendOp(ctx, SessionLedger(sessionID), "decision/"+decisionID+"/resolve", FactDecisionResolved, actor, payload,
+			AppendCondition{AfterSeq: view.Seq})
+		if err == nil {
+			// 与请求口同一条理由：AppendOp 的同 OpID 去重会把先落链的那条原样返回。
+			// 「已决」本身就是唯一结论，所以这里只核对内容，不放行任何改判。
+			var stored decisionResolvePayload
+			if json.Unmarshal(f.Payload, &stored) != nil || stored != payload {
+				return Fact{}, ErrDecisionConflict
+			}
+			return f, nil
+		}
+		if !errors.Is(err, ErrSnapshotChanged) {
+			return Fact{}, err
+		}
+	}
+	return Fact{}, ctx.Err()
+}
+
+// ExpireDecisions 给到期的 L1 决策落 decision.expired。
+//
+// 到期由调用方给 now（服务端定时器或测试夹具），投影只认事实，不认进程时钟。
+// L2 即使给了时限也不会在这里产生任何事实：超时保持等待，是本轮最关键的语义。
+// 返回落链的事实条数；一条都不落时返回 0，调用方据此判断「有没有变化」。
+func (s *Store) ExpireDecisions(ctx context.Context, sessionID string, now time.Time) (int, error) {
+	expired := 0
+	for ctx.Err() == nil {
+		view, err := s.projectSessionLedger(ctx, sessionID)
+		if err != nil {
+			return expired, err
+		}
+		var due *domain.DecisionRecord
+		for i := range view.Decisions {
+			if view.Decisions[i].Due(now) {
+				due = &view.Decisions[i]
+				break
+			}
+		}
+		if due == nil {
+			return expired, nil
+		}
+		payload := decisionExpirePayload{ID: due.ID, Policy: domain.DecisionExpiryPolicyAutoContinue}
+		_, err = s.AppendOp(ctx, SessionLedger(sessionID), "decision/"+due.ID+"/expire", FactDecisionExpired, DecisionClockActor, payload,
+			AppendCondition{AfterSeq: view.Seq})
+		if err == nil {
+			expired++
+			continue
+		}
+		if !errors.Is(err, ErrSnapshotChanged) {
+			return expired, err
+		}
+	}
+	return expired, ctx.Err()
+}
+
+// projectSessionLedger 读一次私有会话账本并重放。私有账本不经 BFF 的路由，
+// 所以这里按账本名直接读，仍遵守「读是快照、写靠 AfterSeq」的同一条规矩。
+func (s *Store) projectSessionLedger(ctx context.Context, sessionID string) (SessionView, error) {
+	facts, err := s.Load(ctx, SessionLedger(sessionID))
+	if err != nil {
+		return SessionView{}, err
+	}
+	return ProjectSession(sessionID, facts)
+}
