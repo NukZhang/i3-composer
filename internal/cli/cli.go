@@ -219,7 +219,7 @@ func usage(w io.Writer) {
 
 用法：
   i3 run start  --project P --unit U --generation G [--confirmation-seq N] [--request-id ID]
-  i3 run watch  [--project P] [--interval 2s]
+  i3 run watch  [--project P] [--follow 2s]
   i3 run facts  --unit U [--limit N] [--pbc 账本名]
   i3 run decide --dispatch super-<会话> [--decision D --resolution approved --reason 理由]
 
