@@ -1,0 +1,350 @@
+{
+  "health": {
+    "dapr": {
+      "checked": true,
+      "ok": true
+    },
+    "ok": true,
+    "pubsub": {
+      "checked": true,
+      "detail": "sidecar 的 app-port=8080，与本实例一致",
+      "localPort": 8080,
+      "ok": true,
+      "sidecarAddress": "127.0.0.1",
+      "sidecarAppPort": 8080
+    },
+    "time": "2026-12-08T12:39:19Z"
+  },
+  "initial": {
+    "at": "2026-12-08T12:39:24Z",
+    "jobs": []
+  },
+  "replayedFacts": [
+    {
+      "seq": 28,
+      "at": "2026-12-08T12:39:24Z",
+      "type": "backlog.generation.requested",
+      "actor": "seed",
+      "pbc": "fee",
+      "opId": "guarded-attempt/XRYH4F7PAKH2BZL66HSNT4KEPX",
+      "payload": {
+        "id": "il1byk-generation",
+        "projectId": "p1",
+        "unitId": "fee",
+        "registrySeq": 1,
+        "snapshotSeq": 0,
+        "snapshotHash": "",
+        "workflowVersion": 2
+      },
+      "prev": "sha256:30c68f3c34a8ca072777262c518296f8c2f34c2104bfe3ac9c588789e8a23d99",
+      "hash": "sha256:062db2758778a385725e504b383b8a471019b342655915468a511e9b04828750"
+    },
+    {
+      "seq": 29,
+      "at": "2026-12-08T12:39:24Z",
+      "type": "backlog.generation.progressed",
+      "actor": "seed",
+      "pbc": "fee",
+      "payload": {
+        "id": "il1byk-generation",
+        "stage": "plan"
+      },
+      "prev": "sha256:062db2758778a385725e504b383b8a471019b342655915468a511e9b04828750",
+      "hash": "sha256:14c9d2cefd11c4b578fbdc7a156d2b0e8390fb5fbb5511e2195b6918763b680e"
+    },
+    {
+      "seq": 30,
+      "at": "2026-12-08T12:39:24Z",
+      "type": "backlog.run.requested",
+      "actor": "seed",
+      "pbc": "fee",
+      "opId": "guarded-attempt/IJD72MXOA5EEKQI2O3DEILRULA",
+      "payload": {
+        "id": "il1byk-known",
+        "generationId": "il1byk-generation",
+        "projectId": "p1",
+        "unitId": "fee",
+        "registrySeq": 1,
+        "confirmationSeq": 0,
+        "snapshotSeq": 0,
+        "snapshotHash": "",
+        "inputs": null,
+        "environment": "",
+        "includedStoryIds": null,
+        "excludedStoryIds": null,
+        "automaticTestIds": null,
+        "manualTestIds": null,
+        "contract": {
+          "spec": {
+            "entity": "",
+            "fields": null,
+            "scenarios": null
+          },
+          "stories": null
+        }
+      },
+      "prev": "sha256:14c9d2cefd11c4b578fbdc7a156d2b0e8390fb5fbb5511e2195b6918763b680e",
+      "hash": "sha256:38db86c9ca41920b9a41a0e2149529ab507d7858c54ca55c0a19fd916f3bf9a1"
+    },
+    {
+      "seq": 31,
+      "at": "2026-12-08T12:39:24Z",
+      "type": "backlog.run.started",
+      "actor": "seed",
+      "pbc": "fee",
+      "payload": {
+        "id": "il1byk-known",
+        "executor": "i3-pipeline"
+      },
+      "prev": "sha256:38db86c9ca41920b9a41a0e2149529ab507d7858c54ca55c0a19fd916f3bf9a1",
+      "hash": "sha256:d3b2bae58220091fbc5051ff4e88ffc54198e6ad792e698ae541b3fd5f2c20de"
+    },
+    {
+      "seq": 32,
+      "at": "2026-12-08T12:39:24Z",
+      "type": "backlog.run.requested",
+      "actor": "seed",
+      "pbc": "fee",
+      "opId": "guarded-attempt/YEZX454A5DPYDHEQJ4OV3JCZWI",
+      "payload": {
+        "id": "il1byk-legacy",
+        "generationId": "il1byk-generation",
+        "projectId": "p1",
+        "unitId": "fee",
+        "registrySeq": 1,
+        "confirmationSeq": 0,
+        "snapshotSeq": 0,
+        "snapshotHash": "",
+        "inputs": null,
+        "environment": "",
+        "includedStoryIds": null,
+        "excludedStoryIds": null,
+        "automaticTestIds": null,
+        "manualTestIds": null,
+        "contract": {
+          "spec": {
+            "entity": "",
+            "fields": null,
+            "scenarios": null
+          },
+          "stories": null
+        }
+      },
+      "prev": "sha256:d3b2bae58220091fbc5051ff4e88ffc54198e6ad792e698ae541b3fd5f2c20de",
+      "hash": "sha256:a514c31cf19b632c93ee6c082fd68f38e3f2dca3eb35924b76d1b6535cc41057"
+    },
+    {
+      "seq": 33,
+      "at": "2026-12-08T12:39:24Z",
+      "type": "backlog.run.started",
+      "actor": "seed",
+      "pbc": "fee",
+      "payload": {
+        "id": "il1byk-legacy"
+      },
+      "prev": "sha256:a514c31cf19b632c93ee6c082fd68f38e3f2dca3eb35924b76d1b6535cc41057",
+      "hash": "sha256:ceef6706d07ea3ff0234ad96b3ff92ed2c42583fc56b05ac8ff474d1c3dd21b2"
+    }
+  ],
+  "replayedLive": {
+    "at": "2026-12-08T12:39:34Z",
+    "jobs": [
+      {
+        "kind": "backlog_generation",
+        "projectId": "p1",
+        "projectName": "收费与工单数字化",
+        "unitId": "fee",
+        "unitName": "收费缴费",
+        "id": "il1byk-generation",
+        "status": "queued",
+        "stage": "plan",
+        "stageLabel": "生成 Story 与 Task",
+        "executor": "PA",
+        "executorKnown": true,
+        "startedAt": "2026-12-08T12:39:24Z",
+        "elapsedMs": 10575,
+        "href": "/?backlogGeneration=il1byk-generation&backlogProject=p1&backlogUnit=fee"
+      },
+      {
+        "kind": "backlog_run",
+        "projectId": "p1",
+        "projectName": "收费与工单数字化",
+        "unitId": "fee",
+        "unitName": "收费缴费",
+        "id": "il1byk-known",
+        "status": "running",
+        "stage": "generate",
+        "stageLabel": "生成代码工作区",
+        "executor": "i3-pipeline",
+        "executorKnown": true,
+        "startedAt": "2026-12-08T12:39:24Z",
+        "elapsedMs": 10575,
+        "href": "/?backlogGeneration=il1byk-generation&backlogProject=p1&backlogRun=il1byk-known&backlogUnit=fee"
+      },
+      {
+        "kind": "backlog_run",
+        "projectId": "p1",
+        "projectName": "收费与工单数字化",
+        "unitId": "fee",
+        "unitName": "收费缴费",
+        "id": "il1byk-legacy",
+        "status": "running",
+        "stage": "generate",
+        "stageLabel": "生成代码工作区",
+        "executorKnown": false,
+        "startedAt": "2026-12-08T12:39:24Z",
+        "elapsedMs": 10575,
+        "href": "/?backlogGeneration=il1byk-generation&backlogProject=p1&backlogRun=il1byk-legacy&backlogUnit=fee"
+      }
+    ]
+  },
+  "browserDenial": {
+    "status": 403,
+    "body": {
+      "error": "权限不足"
+    }
+  },
+  "permissions": {
+    "statuses": {
+      "BA": [
+        "il1byk-generation",
+        "il1byk-known",
+        "il1byk-legacy"
+      ],
+      "PA": [
+        "il1byk-generation",
+        "il1byk-known",
+        "il1byk-legacy"
+      ],
+      "DA": [
+        "il1byk-generation",
+        "il1byk-known",
+        "il1byk-legacy"
+      ],
+      "SA": [
+        "il1byk-generation",
+        "il1byk-known",
+        "il1byk-legacy"
+      ],
+      "unsigned": 403,
+      "forged": 403
+    },
+    "heads": [
+      {
+        "seq": 33
+      },
+      {
+        "seq": 10
+      }
+    ],
+    "equalBeforeAfter": true
+  },
+  "terminalFacts": [
+    {
+      "seq": 34,
+      "at": "2026-12-08T12:39:45Z",
+      "type": "backlog.run.finished",
+      "actor": "seed",
+      "pbc": "fee",
+      "payload": {
+        "id": "il1byk-known",
+        "stage": "generate",
+        "error": "隔离历史回放夹具终态",
+        "previewReady": false
+      },
+      "prev": "sha256:ceef6706d07ea3ff0234ad96b3ff92ed2c42583fc56b05ac8ff474d1c3dd21b2",
+      "hash": "sha256:5906fb5f9233333887d7b3e03fbdd1f1117ccf7d40ea056ced2b4817022e1660"
+    },
+    {
+      "seq": 35,
+      "at": "2026-12-08T12:39:45Z",
+      "type": "backlog.run.finished",
+      "actor": "seed",
+      "pbc": "fee",
+      "payload": {
+        "id": "il1byk-legacy",
+        "stage": "generate",
+        "error": "隔离历史回放夹具终态",
+        "previewReady": false
+      },
+      "prev": "sha256:5906fb5f9233333887d7b3e03fbdd1f1117ccf7d40ea056ced2b4817022e1660",
+      "hash": "sha256:4e3057ac56417e652ebb2d64f3cb831baecbe726067fe29c33ca80564678e507"
+    },
+    {
+      "seq": 36,
+      "at": "2026-12-08T12:39:45Z",
+      "type": "backlog.generation.finished",
+      "actor": "seed",
+      "pbc": "fee",
+      "payload": {
+        "id": "il1byk-generation",
+        "error": "隔离历史回放夹具终态"
+      },
+      "prev": "sha256:4e3057ac56417e652ebb2d64f3cb831baecbe726067fe29c33ca80564678e507",
+      "hash": "sha256:db31003e5ac33b3dbc6d6cb4ac9bf90d290429025e7058baf07df254620b5c5b"
+    }
+  ],
+  "terminalLive": {
+    "at": "2026-12-08T12:39:54Z",
+    "jobs": []
+  },
+  "clarification": {
+    "kind": "backlog_run",
+    "projectId": "pfd5e",
+    "projectName": "Backlog live-panel il1byk",
+    "unitId": "live-panel-il1byk",
+    "unitName": "领料验收 PBC",
+    "id": "backlog_run_2b086194790d64060872933c7a3213f6",
+    "status": "clarification",
+    "executorKnown": false,
+    "startedAt": "2026-12-08T12:40:11Z",
+    "elapsedMs": 1226,
+    "waiting": {
+      "code": "contract",
+      "label": "等待补交执行契约"
+    },
+    "href": "/?backlogGeneration=backlog_live_panel_il1byk_6_9024e75bbb1e6bda76befae4&backlogProject=pfd5e&backlogRun=backlog_run_2b086194790d64060872933c7a3213f6&backlogUnit=live-panel-il1byk"
+  },
+  "clarificationFacts": [
+    {
+      "actor": "PA",
+      "at": "2026-12-08T12:40:11Z",
+      "payload": {
+        "automaticTestIds": [
+          "AC-001"
+        ],
+        "confirmationSeq": 13,
+        "environment": "test",
+        "excludedStoryIds": null,
+        "generationId": "backlog_live_panel_il1byk_6_9024e75bbb1e6bda76befae4",
+        "id": "backlog_run_2b086194790d64060872933c7a3213f6",
+        "includedStoryIds": [
+          "US-001"
+        ],
+        "projectId": "pfd5e",
+        "registrySeq": 11,
+        "snapshotHash": "sha256:d790bbe4060ba7f9c5d1a3b77ac7607ca0f376117fcfe737200523a5f704fc44",
+        "snapshotSeq": 6,
+        "taskContractVersion": 1,
+        "unitId": "live-panel-il1byk"
+      },
+      "seq": 14,
+      "type": "backlog.run.requested"
+    }
+  ],
+  "navigation": {
+    "details": "?backlogGeneration=backlog_live_panel_il1byk_6_9024e75bbb1e6bda76befae4&backlogProject=pfd5e&backlogRun=backlog_run_2b086194790d64060872933c7a3213f6&backlogUnit=live-panel-il1byk",
+    "projectId": "pfd5e",
+    "existingConversation": "/conversation?project=p1"
+  },
+  "passed": [
+    "干净账本首页为空，构建页隐藏作业区，既有构建按钮可用",
+    "跨账本轮询回读生成与两条执行，旧事实执行者显示判不了，耗时使用真实响应",
+    "首页入口进入真实单元构建页，构建操作可用，生成及未绑定会话省略无效链接",
+    "真实 403 后隐藏旧作业、显示读取失败，签回 DA 后恢复，构建操作仍可用",
+    "四个签名角色读取相同投影，未签与伪造 403，单元和注册事实逐项不变",
+    "轮询看见真实 BFF 重放终态，构建作业区自动消失",
+    "真实预约等待补交契约，构建按项目及单元选中，查看作业打开同一执行的真实详情",
+    "别的项目和单元看不到本作业，既有项目对话链接按原 URL 打开"
+  ]
+}

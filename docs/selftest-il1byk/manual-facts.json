@@ -1,0 +1,365 @@
+{
+  "ready": {
+    "id": "backlog_run_94be49dcf38307c6dad20856d4581035",
+    "status": "passed",
+    "result": {
+      "id": "backlog_run_94be49dcf38307c6dad20856d4581035",
+      "stage": "ready",
+      "commit": "sha256:54c9e851f78a7a463b10d7fce90d23e8d5e6d41c1d3131d1ef6e6c67e958bf17",
+      "atomicCommit": "sha256:1b05601efcb6d9be6ab09b4254ab0c4e15803e18d779f33e809cf84668e2379d",
+      "builtImage": "sha256:a925704bdffa20436a0e19aa644e082ed53afbdba12b8968564b88edf7e2454f",
+      "binaryDigest": "sha256:c6d9086f6bc89d3cfd1fe171780acda455c059dd7ca71b59ac351239045e5a30",
+      "passedTestIds": [
+        "AC-001"
+      ],
+      "imageDigest": "sha256:a925704bdffa20436a0e19aa644e082ed53afbdba12b8968564b88edf7e2454f",
+      "containerId": "8043d33cfa8eec34005bfc63f5a4a4de5927d832670dcee583f5acba17bf529a",
+      "previewReady": true,
+      "runtimeHealthStatus": 200
+    },
+    "manualTestIds": [
+      "AC-002"
+    ],
+    "previewStatus": "ready"
+  },
+  "activeStages": [
+    {
+      "kind": "backlog_run",
+      "projectId": "pb33a",
+      "projectName": "Backlog live-human il1byk",
+      "unitId": "live-human-il1byk",
+      "unitName": "领料验收 PBC",
+      "id": "backlog_run_94be49dcf38307c6dad20856d4581035",
+      "status": "running",
+      "stage": "generate",
+      "stageLabel": "生成代码工作区",
+      "executor": "i3-pipeline",
+      "executorKnown": true,
+      "startedAt": "2026-12-08T12:42:52Z",
+      "elapsedMs": 737,
+      "href": "/?backlogGeneration=backlog_live_human_il1byk_6_8bf92445411e9bf857acaa13&backlogProject=pb33a&backlogRun=backlog_run_94be49dcf38307c6dad20856d4581035&backlogUnit=live-human-il1byk"
+    },
+    {
+      "kind": "backlog_run",
+      "projectId": "pb33a",
+      "projectName": "Backlog live-human il1byk",
+      "unitId": "live-human-il1byk",
+      "unitName": "领料验收 PBC",
+      "id": "backlog_run_94be49dcf38307c6dad20856d4581035",
+      "status": "running",
+      "stage": "check",
+      "stageLabel": "源码检查",
+      "executor": "i3-pipeline",
+      "executorKnown": true,
+      "startedAt": "2026-12-08T12:42:52Z",
+      "elapsedMs": 1005,
+      "href": "/?backlogGeneration=backlog_live_human_il1byk_6_8bf92445411e9bf857acaa13&backlogProject=pb33a&backlogRun=backlog_run_94be49dcf38307c6dad20856d4581035&backlogUnit=live-human-il1byk"
+    },
+    {
+      "kind": "backlog_run",
+      "projectId": "pb33a",
+      "projectName": "Backlog live-human il1byk",
+      "unitId": "live-human-il1byk",
+      "unitName": "领料验收 PBC",
+      "id": "backlog_run_94be49dcf38307c6dad20856d4581035",
+      "status": "running",
+      "stage": "tests",
+      "stageLabel": "自动测试",
+      "executor": "i3-pipeline",
+      "executorKnown": true,
+      "startedAt": "2026-12-08T12:42:52Z",
+      "elapsedMs": 7817,
+      "href": "/?backlogGeneration=backlog_live_human_il1byk_6_8bf92445411e9bf857acaa13&backlogProject=pb33a&backlogRun=backlog_run_94be49dcf38307c6dad20856d4581035&backlogUnit=live-human-il1byk"
+    },
+    {
+      "kind": "backlog_run",
+      "projectId": "pb33a",
+      "projectName": "Backlog live-human il1byk",
+      "unitId": "live-human-il1byk",
+      "unitName": "领料验收 PBC",
+      "id": "backlog_run_94be49dcf38307c6dad20856d4581035",
+      "status": "running",
+      "stage": "commit",
+      "stageLabel": "提交制品",
+      "executor": "i3-pipeline",
+      "executorKnown": true,
+      "startedAt": "2026-12-08T12:42:52Z",
+      "elapsedMs": 25442,
+      "href": "/?backlogGeneration=backlog_live_human_il1byk_6_8bf92445411e9bf857acaa13&backlogProject=pb33a&backlogRun=backlog_run_94be49dcf38307c6dad20856d4581035&backlogUnit=live-human-il1byk"
+    },
+    {
+      "kind": "backlog_run",
+      "projectId": "pb33a",
+      "projectName": "Backlog live-human il1byk",
+      "unitId": "live-human-il1byk",
+      "unitName": "领料验收 PBC",
+      "id": "backlog_run_94be49dcf38307c6dad20856d4581035",
+      "status": "running",
+      "stage": "build",
+      "stageLabel": "构建服务",
+      "executor": "i3-pipeline",
+      "executorKnown": true,
+      "startedAt": "2026-12-08T12:42:52Z",
+      "elapsedMs": 25744,
+      "href": "/?backlogGeneration=backlog_live_human_il1byk_6_8bf92445411e9bf857acaa13&backlogProject=pb33a&backlogRun=backlog_run_94be49dcf38307c6dad20856d4581035&backlogUnit=live-human-il1byk"
+    },
+    {
+      "kind": "backlog_run",
+      "projectId": "pb33a",
+      "projectName": "Backlog live-human il1byk",
+      "unitId": "live-human-il1byk",
+      "unitName": "领料验收 PBC",
+      "id": "backlog_run_94be49dcf38307c6dad20856d4581035",
+      "status": "running",
+      "stage": "runtime",
+      "stageLabel": "启动与健康检查",
+      "executor": "i3-pipeline",
+      "executorKnown": true,
+      "startedAt": "2026-12-08T12:42:52Z",
+      "elapsedMs": 30362,
+      "href": "/?backlogGeneration=backlog_live_human_il1byk_6_8bf92445411e9bf857acaa13&backlogProject=pb33a&backlogRun=backlog_run_94be49dcf38307c6dad20856d4581035&backlogUnit=live-human-il1byk"
+    }
+  ],
+  "waiting": {
+    "kind": "backlog_run",
+    "projectId": "pb33a",
+    "projectName": "Backlog live-human il1byk",
+    "unitId": "live-human-il1byk",
+    "unitName": "领料验收 PBC",
+    "id": "backlog_run_94be49dcf38307c6dad20856d4581035",
+    "status": "passed",
+    "executor": "i3-pipeline",
+    "executorKnown": true,
+    "startedAt": "2026-12-08T12:42:52Z",
+    "elapsedMs": 30000,
+    "waiting": {
+      "code": "manual",
+      "label": "等待人工验收",
+      "human": true
+    },
+    "href": "/?backlogGeneration=backlog_live_human_il1byk_6_8bf92445411e9bf857acaa13&backlogProject=pb33a&backlogRun=backlog_run_94be49dcf38307c6dad20856d4581035&backlogUnit=live-human-il1byk"
+  },
+  "afterManual": {
+    "at": "2026-12-08T12:43:23Z",
+    "jobs": []
+  },
+  "runFacts": [
+    {
+      "seq": 28,
+      "type": "backlog.run.manual.recorded",
+      "actor": "DA",
+      "at": "2026-12-08T12:43:23Z",
+      "payload": {
+        "evidence": "验收夹具人工核对领料凭证，签字齐全。",
+        "id": "backlog_run_94be49dcf38307c6dad20856d4581035",
+        "passed": true,
+        "testId": "AC-002",
+        "versionGuarded": true
+      }
+    },
+    {
+      "seq": 27,
+      "type": "backlog.run.finished",
+      "actor": "DA",
+      "at": "2026-12-08T12:43:22Z",
+      "payload": {
+        "atomicCommit": "sha256:1b05601efcb6d9be6ab09b4254ab0c4e15803e18d779f33e809cf84668e2379d",
+        "binaryDigest": "sha256:c6d9086f6bc89d3cfd1fe171780acda455c059dd7ca71b59ac351239045e5a30",
+        "builtImage": "sha256:a925704bdffa20436a0e19aa644e082ed53afbdba12b8968564b88edf7e2454f",
+        "commit": "sha256:54c9e851f78a7a463b10d7fce90d23e8d5e6d41c1d3131d1ef6e6c67e958bf17",
+        "containerId": "8043d33cfa8eec34005bfc63f5a4a4de5927d832670dcee583f5acba17bf529a",
+        "id": "backlog_run_94be49dcf38307c6dad20856d4581035",
+        "imageDigest": "sha256:a925704bdffa20436a0e19aa644e082ed53afbdba12b8968564b88edf7e2454f",
+        "passedTestIds": [
+          "AC-001"
+        ],
+        "previewReady": true,
+        "previewTarget": "http://192.168.128.3:8080",
+        "runtimeHealthStatus": 200,
+        "stage": "ready"
+      }
+    },
+    {
+      "seq": 26,
+      "type": "backlog.run.stage.recorded",
+      "actor": "DA",
+      "at": "2026-12-08T12:43:22Z",
+      "payload": {
+        "executor": "i3-pipeline",
+        "id": "backlog_run_94be49dcf38307c6dad20856d4581035",
+        "stage": "runtime",
+        "state": "running",
+        "versionGuarded": true
+      }
+    },
+    {
+      "seq": 25,
+      "type": "backlog.run.image.built",
+      "actor": "DA",
+      "at": "2026-12-08T12:43:22Z",
+      "payload": {
+        "commitNumber": "sha256:1b05601efcb6d9be6ab09b4254ab0c4e15803e18d779f33e809cf84668e2379d",
+        "id": "backlog_run_94be49dcf38307c6dad20856d4581035",
+        "testLogDigest": "sha256:a064821b2ecd8358e9cf0a6d854a9c38f91e5eca6358c09020b2c756fb5f8741",
+        "treeSha": "sha256:1b05601efcb6d9be6ab09b4254ab0c4e15803e18d779f33e809cf84668e2379d",
+        "workspaceDigest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18"
+      }
+    },
+    {
+      "seq": 24,
+      "type": "backlog.run.stage.recorded",
+      "actor": "DA",
+      "at": "2026-12-08T12:43:17Z",
+      "payload": {
+        "executor": "i3-pipeline",
+        "id": "backlog_run_94be49dcf38307c6dad20856d4581035",
+        "stage": "build",
+        "state": "running",
+        "versionGuarded": true
+      }
+    },
+    {
+      "seq": 23,
+      "type": "backlog.run.committed",
+      "actor": "DA",
+      "at": "2026-12-08T12:43:17Z",
+      "payload": {
+        "changeStatus": "initial",
+        "confirmationSeq": 13,
+        "id": "backlog_run_94be49dcf38307c6dad20856d4581035",
+        "number": "sha256:1b05601efcb6d9be6ab09b4254ab0c4e15803e18d779f33e809cf84668e2379d",
+        "snapshotHash": "sha256:713a0928543415c416a0a1cb9fcd8cfab2fa010385af067817d9c69a2b795e94",
+        "snapshotSeq": 6,
+        "treeSha": "sha256:1b05601efcb6d9be6ab09b4254ab0c4e15803e18d779f33e809cf84668e2379d",
+        "versionGuarded": true,
+        "workspaceDigest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18"
+      }
+    },
+    {
+      "seq": 22,
+      "type": "backlog.run.stage.recorded",
+      "actor": "DA",
+      "at": "2026-12-08T12:43:17Z",
+      "payload": {
+        "executor": "i3-pipeline",
+        "id": "backlog_run_94be49dcf38307c6dad20856d4581035",
+        "stage": "commit",
+        "state": "running",
+        "versionGuarded": true
+      }
+    },
+    {
+      "seq": 21,
+      "type": "backlog.run.tests.completed",
+      "actor": "DA",
+      "at": "2026-12-08T12:43:17Z",
+      "payload": {
+        "confirmationSeq": 13,
+        "executedAt": "2026-12-08T12:43:05.187651501Z",
+        "failed": 0,
+        "generationId": "backlog_live_human_il1byk_6_8bf92445411e9bf857acaa13",
+        "id": "backlog_run_94be49dcf38307c6dad20856d4581035",
+        "logDigest": "sha256:a064821b2ecd8358e9cf0a6d854a9c38f91e5eca6358c09020b2c756fb5f8741",
+        "manual": 1,
+        "notRun": 0,
+        "passed": 2,
+        "testCodeDigest": "sha256:95b402d2b43845628b47b2f62d3e01adaea67b836af354dab41a6130cdce51c1",
+        "workspaceDigest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18"
+      }
+    },
+    {
+      "seq": 20,
+      "type": "backlog.run.stage.recorded",
+      "actor": "DA",
+      "at": "2026-12-08T12:42:59Z",
+      "payload": {
+        "executor": "i3-pipeline",
+        "id": "backlog_run_94be49dcf38307c6dad20856d4581035",
+        "stage": "tests",
+        "state": "running"
+      }
+    },
+    {
+      "seq": 19,
+      "type": "backlog.run.source.checked",
+      "actor": "DA",
+      "at": "2026-12-08T12:42:59Z",
+      "payload": {
+        "id": "backlog_run_94be49dcf38307c6dad20856d4581035",
+        "workspaceDigest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18"
+      }
+    },
+    {
+      "seq": 18,
+      "type": "backlog.run.stage.recorded",
+      "actor": "DA",
+      "at": "2026-12-08T12:42:52Z",
+      "payload": {
+        "executor": "i3-pipeline",
+        "id": "backlog_run_94be49dcf38307c6dad20856d4581035",
+        "stage": "check",
+        "state": "running"
+      }
+    },
+    {
+      "seq": 17,
+      "type": "backlog.run.workspace.generated",
+      "actor": "DA",
+      "at": "2026-12-08T12:42:52Z",
+      "payload": {
+        "digest": "sha256:06bbaabd325ae58bc64dee6699c6a7ec0fc7cbd27b738723d7b0a80efbe85e18",
+        "generator": "go-backlog-workspace/v2",
+        "id": "backlog_run_94be49dcf38307c6dad20856d4581035"
+      }
+    },
+    {
+      "seq": 16,
+      "type": "backlog.run.started",
+      "actor": "DA",
+      "at": "2026-12-08T12:42:52Z",
+      "payload": {
+        "executor": "i3-pipeline",
+        "id": "backlog_run_94be49dcf38307c6dad20856d4581035",
+        "versionGuarded": true
+      }
+    },
+    {
+      "seq": 15,
+      "type": "backlog.run.contract.admitted",
+      "actor": "DA",
+      "at": "2026-12-08T12:42:52Z",
+      "payload": {
+        "id": "backlog_run_94be49dcf38307c6dad20856d4581035"
+      }
+    },
+    {
+      "seq": 14,
+      "type": "backlog.run.requested",
+      "actor": "PA",
+      "at": "2026-12-08T12:42:52Z",
+      "payload": {
+        "automaticTestIds": [
+          "AC-001"
+        ],
+        "confirmationSeq": 13,
+        "environment": "test",
+        "excludedStoryIds": null,
+        "generationId": "backlog_live_human_il1byk_6_8bf92445411e9bf857acaa13",
+        "id": "backlog_run_94be49dcf38307c6dad20856d4581035",
+        "includedStoryIds": [
+          "US-001",
+          "US-002"
+        ],
+        "manualTestIds": [
+          "AC-002"
+        ],
+        "projectId": "pb33a",
+        "registrySeq": 8,
+        "snapshotHash": "sha256:713a0928543415c416a0a1cb9fcd8cfab2fa010385af067817d9c69a2b795e94",
+        "snapshotSeq": 6,
+        "taskContractVersion": 1,
+        "unitId": "live-human-il1byk"
+      }
+    }
+  ]
+}

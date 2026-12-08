@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
+import LiveJobsPanel from '../components/LiveJobsPanel.vue';
 import AgentStudio from '../components/AgentStudio.vue';
 import QualityReport from '../components/QualityReport.vue';
 import MaterialRuntime from '../components/MaterialRuntime.vue';
@@ -399,6 +400,8 @@ const acMap = computed(() => {
   >
     <button class="btn small" @click="S.view = 'verify'"><span v-html="icon('check', 12)" /> 去验证</button>
   </PageHeader>
+
+  <LiveJobsPanel unit-only />
 
   <div class="ptabs">
     <div class="ptab" :class="{ on: tab === 'backlog' }" @click="switchTab('backlog')">

@@ -93,6 +93,7 @@ export const api = {
 
   // 读
   state: (pbc) => request('/api/state' + q(pbc)),
+  live: (signal) => request('/api/live', { signal, cache: 'no-store' }),
   backlogInputs: (project, unit) => request(backlogInputsURL(project, unit)),
   lockBacklogInputs: (project, unit, token) =>
     request(backlogInputsURL(project, unit), { method: 'POST', body: JSON.stringify({ token }) }),
