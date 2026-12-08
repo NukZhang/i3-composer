@@ -34,8 +34,8 @@
 
 ## 幂等
 
-- 操作键前缀为 `issues/sync-source/<unit>/<provider>/<repo>/<number>/<revision>`，各字段按路径段转义。`repo` 使用绑定记录里的仓库标识，`number` 使用 GitHub `number` 或 GitLab `iid` 的十进制字符串。
-- 新建在前缀后加 `/create`，追加 `FactItemCreated`。来源变化加 `/source/<state>`，追加 `FactItemSource`，同一 revision 的关闭和重开分别落账。
+- 预留编号的操作键为 `issues/sync-source/<unit>/<provider>/<repo>/<number>`，仓库标识和 Issue 编号按路径段转义。同步与手工建单、验收修复共用当前前缀的编号账本。同一来源重试复用预留编号，Issue 同步支持多位编号。
+- 单元事实的操作键在来源键后附加 revision、请求尝试和 `/create` 或 `/source/<state>`。按单元账本序号追加 `FactItemCreated` 或 `FactItemSource`，竞争后重读工作项再决定响应计数。
 - 重复读取相同的来源快照返回 `unchanged`，不追加事实。旧事实按原字段回放，旧操作键保留原值。
 
 ## 错误
@@ -44,6 +44,7 @@
 |---|---|
 | 400 | 未指定单元 / 单元不属于本项目 / 项目未绑定仓库 |
 | 409 | 凭据已吊销 |
+| 409 | 账本并发写入重试耗尽，可以重新同步 |
 | 502 | 平台不可访问：`{"error":"读取 issue 失败：HTTP 403 …"}`，不产生半截工作项 |
 
 「不产生半截工作项」的实现：先读完一页、全部解析成功后再逐条落账；解析失败直接 502，不先落一半。

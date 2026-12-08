@@ -1,0 +1,447 @@
+{
+  "results": [
+    {
+      "name": "PA 在仓库项目下建交付单元",
+      "ok": true,
+      "detail": {
+        "id": "ruil14f7main4e69537",
+        "kind": "pbc",
+        "profile": "",
+        "proj": "pe66a",
+        "registrySeq": 1
+      }
+    },
+    {
+      "name": "同步读到三条 issue",
+      "ok": true,
+      "detail": {
+        "unit": "ruil14f7main4e69537",
+        "read": 3,
+        "limit": 100,
+        "more": false,
+        "created": 3,
+        "updated": 0,
+        "unchanged": 0,
+        "skipped": 0,
+        "items": [
+          {
+            "id": "US-01",
+            "number": "11",
+            "title": "支持批量导入",
+            "type": "feature",
+            "typeFrom": "default",
+            "state": "open",
+            "url": "http://127.0.0.1:50573/gl/-/issues/11"
+          },
+          {
+            "id": "US-02",
+            "number": "12",
+            "title": "导入后金额丢失",
+            "type": "defect",
+            "typeFrom": "label",
+            "state": "open",
+            "url": "http://127.0.0.1:50573/gl/-/issues/12"
+          },
+          {
+            "id": "US-03",
+            "number": "13",
+            "title": "导入服务中断",
+            "type": "defect",
+            "typeFrom": "issueType",
+            "state": "open",
+            "url": "http://127.0.0.1:50573/gl/-/issues/13"
+          }
+        ],
+        "checkedAt": "12-08 09:24"
+      }
+    },
+    {
+      "name": "三条工作项都带来源编号与链接",
+      "ok": true,
+      "detail": [
+        [
+          "US-01",
+          {
+            "kind": "issue",
+            "number": "11",
+            "url": "http://127.0.0.1:50573/gl/-/issues/11",
+            "state": "open"
+          }
+        ],
+        [
+          "US-02",
+          {
+            "kind": "issue",
+            "number": "12",
+            "url": "http://127.0.0.1:50573/gl/-/issues/12",
+            "state": "open"
+          }
+        ],
+        [
+          "US-03",
+          {
+            "kind": "issue",
+            "number": "13",
+            "url": "http://127.0.0.1:50573/gl/-/issues/13",
+            "state": "open"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "bug 标签与 incident 都归缺陷，无标签归功能",
+      "ok": true,
+      "detail": [
+        "US-01:feature",
+        "US-02:defect",
+        "US-03:defect"
+      ]
+    },
+    {
+      "name": "内容未变的二次同步不新增工作项",
+      "ok": true,
+      "detail": {
+        "unit": "ruil14f7main4e69537",
+        "read": 3,
+        "limit": 100,
+        "more": false,
+        "created": 0,
+        "updated": 0,
+        "unchanged": 3,
+        "skipped": 0,
+        "items": [
+          {
+            "id": "US-01",
+            "number": "11",
+            "title": "支持批量导入",
+            "type": "feature",
+            "typeFrom": "default",
+            "state": "open",
+            "url": "http://127.0.0.1:50573/gl/-/issues/11",
+            "existing": true
+          },
+          {
+            "id": "US-02",
+            "number": "12",
+            "title": "导入后金额丢失",
+            "type": "defect",
+            "typeFrom": "label",
+            "state": "open",
+            "url": "http://127.0.0.1:50573/gl/-/issues/12",
+            "existing": true
+          },
+          {
+            "id": "US-03",
+            "number": "13",
+            "title": "导入服务中断",
+            "type": "defect",
+            "typeFrom": "issueType",
+            "state": "open",
+            "url": "http://127.0.0.1:50573/gl/-/issues/13",
+            "existing": true
+          }
+        ],
+        "checkedAt": "12-08 09:24"
+      }
+    },
+    {
+      "name": "二次同步不产生多余 item.created 事实",
+      "ok": true,
+      "detail": 3
+    },
+    {
+      "name": "关闭后同步只更新一条",
+      "ok": true,
+      "detail": {
+        "unit": "ruil14f7main4e69537",
+        "read": 3,
+        "limit": 100,
+        "more": false,
+        "created": 0,
+        "updated": 1,
+        "unchanged": 2,
+        "skipped": 0,
+        "items": [
+          {
+            "id": "US-01",
+            "number": "11",
+            "title": "支持批量导入",
+            "type": "feature",
+            "typeFrom": "default",
+            "state": "open",
+            "url": "http://127.0.0.1:50573/gl/-/issues/11",
+            "existing": true
+          },
+          {
+            "id": "US-02",
+            "number": "12",
+            "title": "导入后金额丢失",
+            "type": "defect",
+            "typeFrom": "label",
+            "state": "closed",
+            "url": "http://127.0.0.1:50573/gl/-/issues/12",
+            "existing": true
+          },
+          {
+            "id": "US-03",
+            "number": "13",
+            "title": "导入服务中断",
+            "type": "defect",
+            "typeFrom": "issueType",
+            "state": "open",
+            "url": "http://127.0.0.1:50573/gl/-/issues/13",
+            "existing": true
+          }
+        ],
+        "checkedAt": "12-08 09:24"
+      }
+    },
+    {
+      "name": "来源标为已关闭且交付历史不变",
+      "ok": true,
+      "detail": {
+        "state": "closed",
+        "run": "idea"
+      }
+    },
+    {
+      "name": "来源更新落成 item.source 事实",
+      "ok": true
+    },
+    {
+      "name": "项目页挂出仓库卡片",
+      "ok": true
+    },
+    {
+      "name": "卡片显示依据提交",
+      "ok": true,
+      "detail": "依据提交b2目录 2 个文件 文件样例go.mod · main.go技术栈Go 测试判不了（本轮未在该仓库接执行器或没有 *_test.go，未产出结论） · go test ./..."
+    },
+    {
+      "name": "卡片显示测试判不了的原因",
+      "ok": true,
+      "detail": "判不了（本轮未在该仓库接执行器或没有 *_test.go，未产出结论） · go test ./..."
+    },
+    {
+      "name": "同步按钮给出结果摘要",
+      "ok": true,
+      "detail": " 读到 3 条（上限 100）：新建 0 · 更新 0 · 未变 3 · 12-08 09:24"
+    },
+    {
+      "name": "需求池来源列标出已关闭",
+      "ok": true,
+      "detail": "#12来源已关闭"
+    },
+    {
+      "name": "BA 存验收标准并建工作项",
+      "ok": true,
+      "detail": {
+        "at": 201,
+        "task": 201
+      }
+    }
+  ],
+  "facts": [
+    {
+      "actor": "PA",
+      "at": "2026-12-08T01:24:30Z",
+      "payload": {
+        "at": "12-08 09:24",
+        "branch": "main",
+        "by": "PA",
+        "id": "p2c9f",
+        "provider": "gitlab",
+        "reason": "空仓库，首次交付时才写入",
+        "repo": "group/demo",
+        "seq": 0,
+        "state": "empty"
+      },
+      "seq": 7,
+      "type": "project.repo.baseline"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-08T01:24:30Z",
+      "payload": {
+        "id": "p2c9f",
+        "name": "空仓库 il14f7main4e-69537",
+        "owner": "PA",
+        "ws": ""
+      },
+      "seq": 6,
+      "type": "project.created"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-08T01:24:30Z",
+      "payload": {
+        "at": "12-08 09:24",
+        "branch": "main",
+        "by": "PA",
+        "commit": "b2",
+        "head": "b2",
+        "id": "pe66a",
+        "provider": "gitlab",
+        "repo": "group/demo",
+        "seq": 0,
+        "state": "read"
+      },
+      "seq": 5,
+      "type": "project.repo.baseline"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-08T01:24:30Z",
+      "payload": {
+        "at": "12-08 09:24",
+        "branch": "main",
+        "by": "PA",
+        "commit": "a1",
+        "head": "a1",
+        "id": "pe66a",
+        "provider": "gitlab",
+        "repo": "group/demo",
+        "seq": 0,
+        "state": "read"
+      },
+      "seq": 4,
+      "type": "project.repo.baseline"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-08T01:24:30Z",
+      "payload": {
+        "id": "pe66a",
+        "name": "仓库来源 il14f7main4e-69537",
+        "owner": "PA",
+        "ws": ""
+      },
+      "seq": 3,
+      "type": "project.created"
+    },
+    {
+      "actor": "seed",
+      "at": "2026-12-08T01:24:28Z",
+      "payload": {
+        "id": "p1",
+        "name": "收费与工单数字化",
+        "owner": "张昆",
+        "ws": "w1"
+      },
+      "seq": 2,
+      "type": "project.created"
+    },
+    {
+      "actor": "seed",
+      "at": "2026-12-08T01:24:28Z",
+      "payload": {
+        "id": "w1",
+        "name": "悦府物业",
+        "use": "org"
+      },
+      "seq": 1,
+      "type": "workspace.created"
+    }
+  ],
+  "issueFacts": [
+    {
+      "actor": "BA",
+      "at": "2026-12-08T01:24:31Z",
+      "payload": {
+        "accept": [
+          "当导入一条记录，则应生成幂等键且重复提交不重复入库"
+        ],
+        "acceptBy": "BA 业务",
+        "at": "12-08 09:24",
+        "by": "BA",
+        "complyBy": "SA 系统",
+        "data": [
+          "import.record.amount"
+        ],
+        "env": "test",
+        "id": "US-04",
+        "kind": "Story",
+        "mode": "fast",
+        "owner": "—",
+        "pbc": "ruil14f7main4e69537",
+        "pt": 3,
+        "run": "idea",
+        "st": "todo",
+        "step": 0,
+        "t": "仓库来源单元 · 首次交付",
+        "type": "feature"
+      },
+      "seq": 7,
+      "type": "item.created"
+    },
+    {
+      "actor": "BA",
+      "at": "2026-12-08T01:24:31Z",
+      "payload": {
+        "id": "US-02"
+      },
+      "seq": 5,
+      "type": "item.source"
+    },
+    {
+      "actor": "BA",
+      "at": "2026-12-08T01:24:31Z",
+      "payload": {
+        "env": "test",
+        "id": "US-03",
+        "kind": "Story",
+        "mode": "fast",
+        "owner": "BA",
+        "pbc": "ruil14f7main4e69537",
+        "pt": 2,
+        "run": "idea",
+        "st": "todo",
+        "step": 0,
+        "t": "导入服务中断",
+        "type": "defect"
+      },
+      "seq": 4,
+      "type": "item.created"
+    },
+    {
+      "actor": "BA",
+      "at": "2026-12-08T01:24:30Z",
+      "payload": {
+        "env": "test",
+        "id": "US-02",
+        "kind": "Story",
+        "mode": "fast",
+        "owner": "BA",
+        "pbc": "ruil14f7main4e69537",
+        "pt": 2,
+        "run": "idea",
+        "st": "todo",
+        "step": 0,
+        "t": "导入后金额丢失",
+        "type": "defect"
+      },
+      "seq": 3,
+      "type": "item.created"
+    },
+    {
+      "actor": "BA",
+      "at": "2026-12-08T01:24:30Z",
+      "payload": {
+        "env": "test",
+        "id": "US-01",
+        "kind": "Story",
+        "mode": "fast",
+        "owner": "BA",
+        "pbc": "ruil14f7main4e69537",
+        "pt": 2,
+        "run": "idea",
+        "st": "todo",
+        "step": 0,
+        "t": "支持批量导入",
+        "type": "feature"
+      },
+      "seq": 2,
+      "type": "item.created"
+    }
+  ]
+}

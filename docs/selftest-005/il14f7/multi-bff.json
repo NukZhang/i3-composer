@@ -1,0 +1,570 @@
+{
+  "receipts": [
+    {
+      "unit": "issue-a",
+      "http": 200,
+      "number": "US-01",
+      "created": 1
+    },
+    {
+      "unit": "issue-a",
+      "http": 200,
+      "number": "US-01",
+      "unchanged": 1
+    },
+    {
+      "unit": "issue-b",
+      "http": 200,
+      "number": "US-02",
+      "created": 1
+    },
+    {
+      "unit": "issue-b",
+      "http": 200,
+      "number": "US-02",
+      "unchanged": 1
+    },
+    {
+      "unit": "manual-a",
+      "http": 201,
+      "number": "US-03"
+    },
+    {
+      "unit": "manual-b",
+      "http": 201,
+      "number": "US-04"
+    },
+    {
+      "unit": "manual-a",
+      "http": 201,
+      "number": "US-05"
+    },
+    {
+      "unit": "manual-b",
+      "http": 201,
+      "number": "US-06"
+    },
+    {
+      "unit": "manual-a",
+      "http": 201,
+      "number": "US-07"
+    },
+    {
+      "unit": "repair-b",
+      "http": 201,
+      "number": "US-08"
+    },
+    {
+      "unit": "manual-a",
+      "http": 201,
+      "number": "US-09"
+    },
+    {
+      "unit": "manual-b",
+      "http": 201,
+      "number": "US-10"
+    },
+    {
+      "unit": "manual-a",
+      "http": 201,
+      "number": "US-11"
+    },
+    {
+      "unit": "manual-b",
+      "http": 201,
+      "number": "US-12"
+    },
+    {
+      "unit": "repair-a",
+      "http": 201,
+      "number": "US-13"
+    },
+    {
+      "unit": "manual-b",
+      "http": 201,
+      "number": "US-14"
+    },
+    {
+      "unit": "manual-a",
+      "http": 201,
+      "number": "US-15"
+    },
+    {
+      "unit": "manual-b",
+      "http": 201,
+      "number": "US-16"
+    }
+  ],
+  "itemCreated": {
+    "US-01": "issue-a",
+    "US-02": "issue-b",
+    "US-03": "manual-a",
+    "US-04": "manual-b",
+    "US-05": "manual-a",
+    "US-06": "manual-b",
+    "US-07": "manual-a",
+    "US-08": "repair-b",
+    "US-09": "manual-a",
+    "US-10": "manual-b",
+    "US-11": "manual-a",
+    "US-12": "manual-b",
+    "US-13": "repair-a",
+    "US-14": "manual-b",
+    "US-15": "manual-a",
+    "US-16": "manual-b"
+  },
+  "facts": [
+    {
+      "seq": 1,
+      "at": "2026-12-08T01:23:53Z",
+      "type": "item.created",
+      "actor": "BA",
+      "pbc": "manual-a",
+      "opId": "item/manual/53341c0d5697e172481b4ecb77e2e06b0d49ed63627031c4da2a9d7d56f710b3",
+      "payload": {
+        "type": "feature",
+        "mode": "fast",
+        "run": "idea",
+        "at": "12-08 09:23",
+        "id": "US-03",
+        "t": "手工工作项 10",
+        "owner": "—",
+        "kind": "Story",
+        "env": "test",
+        "step": 0,
+        "by": "BA",
+        "pt": 3,
+        "st": "todo",
+        "pbc": "manual-a"
+      },
+      "prev": "",
+      "hash": "sha256:85ff5bd7261d3f6b1ca64b6db3ad9d4860f575da930b05392923a991af7c2bd5"
+    },
+    {
+      "seq": 2,
+      "at": "2026-12-08T01:23:53Z",
+      "type": "item.created",
+      "actor": "BA",
+      "pbc": "manual-a",
+      "opId": "item/manual/50f94ab6b6ef7d21cb37a4ea87a18ee2e74206b93314d1892a3fec6ff2aabd94",
+      "payload": {
+        "owner": "—",
+        "pbc": "manual-a",
+        "mode": "fast",
+        "env": "test",
+        "run": "idea",
+        "at": "12-08 09:23",
+        "pt": 3,
+        "st": "todo",
+        "kind": "Story",
+        "type": "feature",
+        "step": 0,
+        "by": "BA",
+        "id": "US-05",
+        "t": "手工工作项 0"
+      },
+      "prev": "sha256:85ff5bd7261d3f6b1ca64b6db3ad9d4860f575da930b05392923a991af7c2bd5",
+      "hash": "sha256:7344f3a05025675bc22329d3d550838bc516a73a2740c1ca8bd54d5d35a1f08a"
+    },
+    {
+      "seq": 3,
+      "at": "2026-12-08T01:23:53Z",
+      "type": "item.created",
+      "actor": "BA",
+      "pbc": "manual-a",
+      "opId": "item/manual/f4b0208db543b7059c93366ac3cb8f4e88d2c5b3a3611bd57343686fb0112380",
+      "payload": {
+        "kind": "Story",
+        "type": "feature",
+        "mode": "fast",
+        "env": "test",
+        "run": "idea",
+        "step": 0,
+        "id": "US-07",
+        "t": "手工工作项 6",
+        "st": "todo",
+        "pbc": "manual-a",
+        "by": "BA",
+        "at": "12-08 09:23",
+        "pt": 3,
+        "owner": "—"
+      },
+      "prev": "sha256:7344f3a05025675bc22329d3d550838bc516a73a2740c1ca8bd54d5d35a1f08a",
+      "hash": "sha256:efbca79ceccc4133fead76dc9982ac54c93f01991b119993b82e1ca659c43b48"
+    },
+    {
+      "seq": 4,
+      "at": "2026-12-08T01:23:53Z",
+      "type": "item.created",
+      "actor": "BA",
+      "pbc": "manual-a",
+      "opId": "item/manual/1bd1fbbf94a363c0a73f1fdcdf35c34d715e2f9ad0ba73cbb291c6da0edf1ad5",
+      "payload": {
+        "mode": "fast",
+        "env": "test",
+        "run": "idea",
+        "id": "US-09",
+        "t": "手工工作项 4",
+        "owner": "—",
+        "type": "feature",
+        "step": 0,
+        "by": "BA",
+        "at": "12-08 09:23",
+        "pt": 3,
+        "st": "todo",
+        "kind": "Story",
+        "pbc": "manual-a"
+      },
+      "prev": "sha256:efbca79ceccc4133fead76dc9982ac54c93f01991b119993b82e1ca659c43b48",
+      "hash": "sha256:20d40c8c2517768d5e41239a970b909dd45c3c86f8dbf89c7e8ee76881d6e760"
+    },
+    {
+      "seq": 5,
+      "at": "2026-12-08T01:23:53Z",
+      "type": "item.created",
+      "actor": "BA",
+      "pbc": "manual-a",
+      "opId": "item/manual/92ee531e0efec35d3240e1e42b07203e1b1bf42dde8577931a2fbc22acf92c0c",
+      "payload": {
+        "t": "手工工作项 8",
+        "pbc": "manual-a",
+        "mode": "fast",
+        "env": "test",
+        "at": "12-08 09:23",
+        "pt": 3,
+        "st": "todo",
+        "owner": "—",
+        "kind": "Story",
+        "type": "feature",
+        "run": "idea",
+        "step": 0,
+        "by": "BA",
+        "id": "US-11"
+      },
+      "prev": "sha256:20d40c8c2517768d5e41239a970b909dd45c3c86f8dbf89c7e8ee76881d6e760",
+      "hash": "sha256:88955ed6941e53b34c8af17a299590e9ac78d14aa64876be8e860b21e41f9c35"
+    },
+    {
+      "seq": 6,
+      "at": "2026-12-08T01:23:53Z",
+      "type": "item.created",
+      "actor": "BA",
+      "pbc": "manual-a",
+      "opId": "item/manual/31233828ac2756a8a3e4def50279e8775c3098047c623e0368c3cae3bb57565d",
+      "payload": {
+        "type": "feature",
+        "run": "idea",
+        "by": "BA",
+        "st": "todo",
+        "owner": "—",
+        "mode": "fast",
+        "env": "test",
+        "step": 0,
+        "at": "12-08 09:23",
+        "id": "US-15",
+        "t": "手工工作项 2",
+        "pt": 3,
+        "kind": "Story",
+        "pbc": "manual-a"
+      },
+      "prev": "sha256:88955ed6941e53b34c8af17a299590e9ac78d14aa64876be8e860b21e41f9c35",
+      "hash": "sha256:e42444c3553d5be0ca3e77a2adc52e00d55b280bc44becfccd5b718387eb6c7c"
+    },
+    {
+      "seq": 1,
+      "at": "2026-12-08T01:23:53Z",
+      "type": "item.created",
+      "actor": "BA",
+      "pbc": "manual-b",
+      "opId": "item/manual/33df26405a9c7fa338fa322bf4781ae335eb12709813a065624d999babe80700",
+      "payload": {
+        "id": "US-04",
+        "owner": "—",
+        "kind": "Story",
+        "pbc": "manual-b",
+        "type": "feature",
+        "env": "test",
+        "run": "idea",
+        "step": 0,
+        "t": "手工工作项 7",
+        "pt": 3,
+        "st": "todo",
+        "mode": "fast",
+        "by": "BA",
+        "at": "12-08 09:23"
+      },
+      "prev": "",
+      "hash": "sha256:3fcfe65e4c1612ddb1a00f127454b24472b0fdc3dec433211fb268623e377b0a"
+    },
+    {
+      "seq": 2,
+      "at": "2026-12-08T01:23:53Z",
+      "type": "item.created",
+      "actor": "BA",
+      "pbc": "manual-b",
+      "opId": "item/manual/af4d4e8981833a2e32dd532bcc50cbcd45141c5b40f957141498cc5bb9191f1e",
+      "payload": {
+        "mode": "fast",
+        "step": 0,
+        "at": "12-08 09:23",
+        "pt": 3,
+        "st": "todo",
+        "owner": "—",
+        "kind": "Story",
+        "env": "test",
+        "run": "idea",
+        "by": "BA",
+        "id": "US-06",
+        "t": "手工工作项 1",
+        "pbc": "manual-b",
+        "type": "feature"
+      },
+      "prev": "sha256:3fcfe65e4c1612ddb1a00f127454b24472b0fdc3dec433211fb268623e377b0a",
+      "hash": "sha256:aa5c702349f97704920c1435ccd2079ce3f655d4c01c96a0518a736841c9a684"
+    },
+    {
+      "seq": 3,
+      "at": "2026-12-08T01:23:53Z",
+      "type": "item.created",
+      "actor": "BA",
+      "pbc": "manual-b",
+      "opId": "item/manual/02810ed89e9a783e8a28fbcefa97e95735ec6e017ba589d276f2b91d398dab60",
+      "payload": {
+        "pt": 3,
+        "kind": "Story",
+        "pbc": "manual-b",
+        "type": "feature",
+        "run": "idea",
+        "at": "12-08 09:23",
+        "st": "todo",
+        "owner": "—",
+        "mode": "fast",
+        "env": "test",
+        "step": 0,
+        "by": "BA",
+        "id": "US-10",
+        "t": "手工工作项 11"
+      },
+      "prev": "sha256:aa5c702349f97704920c1435ccd2079ce3f655d4c01c96a0518a736841c9a684",
+      "hash": "sha256:2de189fbb45763539b10f8a5b659b8c329b66750b65bdc014f2d40ec3786e89a"
+    },
+    {
+      "seq": 4,
+      "at": "2026-12-08T01:23:53Z",
+      "type": "item.created",
+      "actor": "BA",
+      "pbc": "manual-b",
+      "opId": "item/manual/fbba0fb064d4a07c1641702f14a1fa2fde0781268d9d2123e54c0627da1d725d",
+      "payload": {
+        "pbc": "manual-b",
+        "type": "feature",
+        "mode": "fast",
+        "env": "test",
+        "id": "US-12",
+        "kind": "Story",
+        "run": "idea",
+        "step": 0,
+        "by": "BA",
+        "at": "12-08 09:23",
+        "t": "手工工作项 5",
+        "pt": 3,
+        "st": "todo",
+        "owner": "—"
+      },
+      "prev": "sha256:2de189fbb45763539b10f8a5b659b8c329b66750b65bdc014f2d40ec3786e89a",
+      "hash": "sha256:c2fddfa86e5b2e4f0ed25cc34d423dbfe6718efaaea529a27c5d0589d928c5bb"
+    },
+    {
+      "seq": 5,
+      "at": "2026-12-08T01:23:53Z",
+      "type": "item.created",
+      "actor": "BA",
+      "pbc": "manual-b",
+      "opId": "item/manual/3fc8abb87c5ab7cc16725e262c97998ea6c438a1351282ecf3ffc325fc0cd171",
+      "payload": {
+        "id": "US-14",
+        "st": "todo",
+        "pbc": "manual-b",
+        "type": "feature",
+        "mode": "fast",
+        "at": "12-08 09:23",
+        "t": "手工工作项 3",
+        "pt": 3,
+        "owner": "—",
+        "kind": "Story",
+        "env": "test",
+        "run": "idea",
+        "step": 0,
+        "by": "BA"
+      },
+      "prev": "sha256:c2fddfa86e5b2e4f0ed25cc34d423dbfe6718efaaea529a27c5d0589d928c5bb",
+      "hash": "sha256:4bbc749c9b32d24e0a0a16fde1aaf8a830d5d2133aab4baea7787b11acda2196"
+    },
+    {
+      "seq": 6,
+      "at": "2026-12-08T01:23:53Z",
+      "type": "item.created",
+      "actor": "BA",
+      "pbc": "manual-b",
+      "opId": "item/manual/d7aba2d18da4c29065fba5bf85bb8af4144be66681692e6e39612d37ff5bea22",
+      "payload": {
+        "by": "BA",
+        "at": "12-08 09:23",
+        "id": "US-16",
+        "t": "手工工作项 9",
+        "st": "todo",
+        "owner": "—",
+        "mode": "fast",
+        "env": "test",
+        "run": "idea",
+        "step": 0,
+        "pt": 3,
+        "kind": "Story",
+        "pbc": "manual-b",
+        "type": "feature"
+      },
+      "prev": "sha256:4bbc749c9b32d24e0a0a16fde1aaf8a830d5d2133aab4baea7787b11acda2196",
+      "hash": "sha256:4171fc513dd363cd4433931e8a148655d7087dfe50e351f09d0b411d6f76985b"
+    },
+    {
+      "seq": 1,
+      "at": "2026-12-08T01:23:53Z",
+      "type": "item.created",
+      "actor": "BA",
+      "pbc": "issue-a",
+      "opId": "issues/sync-source/issue-a/gitlab/group%2Ftest/11/2026-12-07T10:00:00Z/PIM7ZYMVZHPTE7LVANKK7QYMQR/create",
+      "payload": {
+        "owner": "BA",
+        "pbc": "issue-a",
+        "mode": "fast",
+        "run": "idea",
+        "step": 0,
+        "id": "US-01",
+        "t": "验证真实 Redis",
+        "kind": "Story",
+        "type": "feature",
+        "env": "test",
+        "source": {
+          "readAt": "12-08 09:23",
+          "kind": "issue",
+          "repo": "group/test",
+          "number": "11",
+          "revision": "2026-12-07T10:00:00Z",
+          "typeFrom": "default",
+          "provider": "gitlab",
+          "title": "验证真实 Redis",
+          "url": "https://example.test/issues/11",
+          "state": "open",
+          "type": "feature"
+        },
+        "pt": 2,
+        "st": "todo"
+      },
+      "prev": "",
+      "hash": "sha256:f4c534347abaaab25dfcbb23923788b0e9f14680bb7ecdf2b9ccd78b1d76eab0"
+    },
+    {
+      "seq": 1,
+      "at": "2026-12-08T01:23:53Z",
+      "type": "item.created",
+      "actor": "BA",
+      "pbc": "issue-b",
+      "opId": "issues/sync-source/issue-b/gitlab/group%2Ftest/11/2026-12-07T10:00:00Z/XNMR5X4FNMYV7ENS26ZCCUZJ7I/create",
+      "payload": {
+        "mode": "fast",
+        "env": "test",
+        "run": "idea",
+        "id": "US-02",
+        "pt": 2,
+        "owner": "BA",
+        "type": "feature",
+        "step": 0,
+        "source": {
+          "kind": "issue",
+          "provider": "gitlab",
+          "repo": "group/test",
+          "number": "11",
+          "title": "验证真实 Redis",
+          "url": "https://example.test/issues/11",
+          "typeFrom": "default",
+          "revision": "2026-12-07T10:00:00Z",
+          "state": "open",
+          "type": "feature",
+          "readAt": "12-08 09:23"
+        },
+        "t": "验证真实 Redis",
+        "st": "todo",
+        "kind": "Story",
+        "pbc": "issue-b"
+      },
+      "prev": "",
+      "hash": "sha256:ddd4760e9498ff88363446153e918c4a95ab6cef3cc89d236bf52dd5b6fb20df"
+    },
+    {
+      "seq": 4,
+      "at": "2026-12-08T01:23:53Z",
+      "type": "item.created",
+      "actor": "BA",
+      "pbc": "repair-a",
+      "opId": "item/repair/1f3ecc8bc1dd7bff6e6a37260ea00baec77bc9dc5992ea10340417a6a8b974e3",
+      "payload": {
+        "at": "12-08 09:23",
+        "id": "US-13",
+        "owner": "—",
+        "pt": 2,
+        "st": "todo",
+        "repair": {
+          "commit": "1.0.1",
+          "decisionSeq": 2,
+          "patchRequired": true,
+          "defect": "BUG-118",
+          "check": "AC-1"
+        },
+        "kind": "Story",
+        "pbc": "repair-a",
+        "type": "defect",
+        "env": "test",
+        "run": "idea",
+        "step": 0,
+        "t": "修复：验收修复",
+        "mode": "fast",
+        "by": "BA"
+      },
+      "prev": "sha256:9a3e76a9ac4991d1ca20837b2b5f3dfd38fba1f43bf9a86c5bee91ab4b489a96",
+      "hash": "sha256:2f78e3094da2340e0bcd76cc8d1fc84833a5df8113ec1b97b652a2348e63e63c"
+    },
+    {
+      "seq": 4,
+      "at": "2026-12-08T01:23:53Z",
+      "type": "item.created",
+      "actor": "BA",
+      "pbc": "repair-b",
+      "opId": "item/repair/0592e66b50aa8691b15fa46f2483ae5bdfcac4ef181c02c17cbb72f85b0ffe43",
+      "payload": {
+        "repair": {
+          "patchRequired": true,
+          "defect": "BUG-118",
+          "check": "AC-1",
+          "commit": "1.0.1",
+          "decisionSeq": 2
+        },
+        "at": "12-08 09:23",
+        "t": "修复：验收修复",
+        "pt": 2,
+        "owner": "—",
+        "mode": "fast",
+        "run": "idea",
+        "kind": "Story",
+        "pbc": "repair-b",
+        "type": "defect",
+        "id": "US-08",
+        "step": 0,
+        "by": "BA",
+        "st": "todo",
+        "env": "test"
+      },
+      "prev": "sha256:d85a960f075c75b53682aa3a9bf38905f17829c2885b97320552c3ca9d7f3df3",
+      "hash": "sha256:11191b7a612481a5b682c7b1cde7fab3db54dd76b4c7b802311f1ba61a1f7bc5"
+    }
+  ]
+}
