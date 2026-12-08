@@ -1,0 +1,546 @@
+[
+  {
+    "name": "unreviewed production via UI",
+    "status": 400,
+    "body": {
+      "error": "单元 v32xil1byp（v1.0.0）的 Git 评审判不了：缺少当前仓库和交付版本的评审记录，请发起 PR/MR 或核对评审绑定",
+      "unit": "v32xil1byp",
+      "gate": {
+        "key": "git-review",
+        "label": "Git 评审",
+        "ok": false,
+        "detail": "缺少当前仓库和交付版本的评审记录，请发起 PR/MR 或核对评审绑定",
+        "unknown": true
+      }
+    },
+    "ledgerHeads": [
+      {
+        "seq": 8,
+        "hash": "sha256:3f5ea2795473838d4538e2ff471d619fc1344e6f4a7caee2235cea0c78ff0339"
+      },
+      {
+        "seq": 72,
+        "hash": "sha256:9b9dcd9e2046d45fea37afa936fecf88394fda8dbbe7212b3a6592137bc6ed2c"
+      }
+    ]
+  },
+  {
+    "name": "unreviewed staging",
+    "status": 400,
+    "body": {
+      "error": "单元 v32xil1byp（v1.0.0）的 Git 评审判不了：缺少当前仓库和交付版本的评审记录，请发起 PR/MR 或核对评审绑定",
+      "unit": "v32xil1byp",
+      "gate": {
+        "key": "git-review",
+        "label": "Git 评审",
+        "ok": false,
+        "detail": "缺少当前仓库和交付版本的评审记录，请发起 PR/MR 或核对评审绑定",
+        "unknown": true
+      }
+    },
+    "ledgerHeads": [
+      {
+        "seq": 8,
+        "hash": "sha256:3f5ea2795473838d4538e2ff471d619fc1344e6f4a7caee2235cea0c78ff0339"
+      },
+      {
+        "seq": 72,
+        "hash": "sha256:9b9dcd9e2046d45fea37afa936fecf88394fda8dbbe7212b3a6592137bc6ed2c"
+      }
+    ]
+  },
+  {
+    "name": "unauthorized despite body role",
+    "status": 403,
+    "body": {
+      "error": "权限不足"
+    },
+    "ledgerHeads": [
+      {
+        "seq": 8,
+        "hash": "sha256:3f5ea2795473838d4538e2ff471d619fc1344e6f4a7caee2235cea0c78ff0339"
+      },
+      {
+        "seq": 72,
+        "hash": "sha256:9b9dcd9e2046d45fea37afa936fecf88394fda8dbbe7212b3a6592137bc6ed2c"
+      }
+    ]
+  },
+  {
+    "name": "review opening failure fact",
+    "fact": {
+      "seq": 73,
+      "type": "project.review.failed",
+      "actor": "SA",
+      "pbc": "v32xil1byp",
+      "payload": {
+        "at": "12-08 16:27",
+        "commit": "1.0.2",
+        "error": "发起评审：POST http://127.0.0.1:54036/api/v4/projects/iss12-fixture%2Fdelivery/merge_requests：HTTP 503 {\"message\":\"Fixture refused review creation\"}",
+        "tag": "v1.0.0",
+        "unit": "v32xil1byp"
+      },
+      "prev": "sha256:9b9dcd9e2046d45fea37afa936fecf88394fda8dbbe7212b3a6592137bc6ed2c",
+      "hash": "sha256:dab0846f8c8d1f8eb80b0967e6823ea9030e11c5c7dcd85c627a864fc15d1fdf",
+      "at": "2026-12-08T08:27:21Z",
+      "opId": "review/open/v1.0.0/failed"
+    }
+  },
+  {
+    "name": "review opening failed",
+    "status": 400,
+    "body": {
+      "error": "单元 v32xil1byp（v1.0.0）的 Git 评审判不了：缺少当前仓库和交付版本的评审记录，请发起 PR/MR 或核对评审绑定",
+      "unit": "v32xil1byp",
+      "gate": {
+        "key": "git-review",
+        "label": "Git 评审",
+        "ok": false,
+        "detail": "缺少当前仓库和交付版本的评审记录，请发起 PR/MR 或核对评审绑定",
+        "unknown": true
+      }
+    },
+    "ledgerHeads": [
+      {
+        "seq": 8,
+        "hash": "sha256:3f5ea2795473838d4538e2ff471d619fc1344e6f4a7caee2235cea0c78ff0339"
+      },
+      {
+        "hash": "sha256:dab0846f8c8d1f8eb80b0967e6823ea9030e11c5c7dcd85c627a864fc15d1fdf",
+        "seq": 73
+      }
+    ]
+  },
+  {
+    "name": "PR/MR open",
+    "status": 400,
+    "body": {
+      "error": "单元 v32xil1byp（v1.0.0）的 Git 评审尚未合并，请在 Git 仓库完成评审",
+      "unit": "v32xil1byp",
+      "gate": {
+        "key": "git-review",
+        "label": "Git 评审",
+        "ok": false,
+        "detail": "尚未合并，请在 Git 仓库完成评审"
+      }
+    },
+    "ledgerHeads": [
+      {
+        "seq": 8,
+        "hash": "sha256:3f5ea2795473838d4538e2ff471d619fc1344e6f4a7caee2235cea0c78ff0339"
+      },
+      {
+        "seq": 74,
+        "hash": "sha256:62db3adc5a87853a6eacb3bc897524c9d3cc2b165d2d085fdbd250ddde0ad778"
+      }
+    ]
+  },
+  {
+    "name": "PR/MR closed without merge",
+    "status": 400,
+    "body": {
+      "error": "单元 v32xil1byp（v1.0.0）的 Git 评审已关闭且未合并，请在 Git 仓库核对",
+      "unit": "v32xil1byp",
+      "gate": {
+        "key": "git-review",
+        "label": "Git 评审",
+        "ok": false,
+        "detail": "已关闭且未合并，请在 Git 仓库核对"
+      }
+    },
+    "ledgerHeads": [
+      {
+        "seq": 8,
+        "hash": "sha256:3f5ea2795473838d4538e2ff471d619fc1344e6f4a7caee2235cea0c78ff0339"
+      },
+      {
+        "seq": 74,
+        "hash": "sha256:62db3adc5a87853a6eacb3bc897524c9d3cc2b165d2d085fdbd250ddde0ad778"
+      }
+    ]
+  },
+  {
+    "name": "live read unavailable even with merged cache",
+    "status": 400,
+    "body": {
+      "error": "单元 v32xil1byp（v1.0.0）的 Git 评审判不了：读回失败，请检查 Git 仓库访问后重试",
+      "unit": "v32xil1byp",
+      "gate": {
+        "key": "git-review",
+        "label": "Git 评审",
+        "ok": false,
+        "detail": "读回失败，请检查 Git 仓库访问后重试",
+        "unknown": true
+      }
+    },
+    "ledgerHeads": [
+      {
+        "seq": 8,
+        "hash": "sha256:3f5ea2795473838d4538e2ff471d619fc1344e6f4a7caee2235cea0c78ff0339"
+      },
+      {
+        "seq": 75,
+        "hash": "sha256:37f6f1d4dc857b85ae5569fa92af40d46232e055d00e9a82183c77ec604dacb6"
+      }
+    ]
+  },
+  {
+    "name": "wrong delivery identity",
+    "status": 400,
+    "body": {
+      "error": "单元 v32xil1byp（v1.0.0）的 Git 评审判不了：读回的仓库、分支或交付标识与当前版本不符",
+      "unit": "v32xil1byp",
+      "gate": {
+        "key": "git-review",
+        "label": "Git 评审",
+        "ok": false,
+        "detail": "读回的仓库、分支或交付标识与当前版本不符",
+        "unknown": true
+      }
+    },
+    "ledgerHeads": [
+      {
+        "seq": 8,
+        "hash": "sha256:3f5ea2795473838d4538e2ff471d619fc1344e6f4a7caee2235cea0c78ff0339"
+      },
+      {
+        "seq": 75,
+        "hash": "sha256:37f6f1d4dc857b85ae5569fa92af40d46232e055d00e9a82183c77ec604dacb6"
+      }
+    ]
+  },
+  {
+    "name": "reviewed source differs from tagged source",
+    "status": 400,
+    "body": {
+      "error": "单元 v32xil1byp（v1.0.0）的 Git 评审源码 main.go 与 tag 锁定的交付不一致",
+      "unit": "v32xil1byp",
+      "gate": {
+        "key": "git-review",
+        "label": "Git 评审",
+        "ok": false,
+        "detail": "源码 main.go 与 tag 锁定的交付不一致"
+      }
+    },
+    "ledgerHeads": [
+      {
+        "seq": 8,
+        "hash": "sha256:3f5ea2795473838d4538e2ff471d619fc1344e6f4a7caee2235cea0c78ff0339"
+      },
+      {
+        "seq": 75,
+        "hash": "sha256:37f6f1d4dc857b85ae5569fa92af40d46232e055d00e9a82183c77ec604dacb6"
+      }
+    ]
+  },
+  {
+    "name": "merged current GitLab fixture review and real local deployment",
+    "status": 201,
+    "body": {
+      "id": "REL-20261208-04",
+      "proj": "p1",
+      "env": "生产",
+      "mode": "full",
+      "by": "SA",
+      "at": "12-08 16:27",
+      "status": "active",
+      "units": [
+        {
+          "id": "v32xil1byp",
+          "name": "验收单元il1byp",
+          "kind": "pbc",
+          "tag": "v1.0.0",
+          "commit": "1.0.2",
+          "digest": "sha256:ec30024e694c550a265da96de8beffffafba0059040f4c976b27be097593086e",
+          "gitReview": {
+            "provider": "gitlab",
+            "repo": "iss12-fixture/delivery",
+            "number": "17",
+            "url": "http://127.0.0.1:54036/iss12-fixture/delivery/-/merge_requests/17",
+            "base": "main",
+            "headSha": "a2d18efd126c8dddb7eb732bcde77603811753fc",
+            "state": "merged",
+            "checkedAt": "2026-12-08T08:27:22Z"
+          },
+          "binary": true,
+          "url": "http://127.0.0.1:54285",
+          "runtimeId": "R4GXUCU5UW55AEIJBLKHNEGHU5",
+          "status": "deployed",
+          "healthUrl": "/api/projects/p1/releases/REL-20261208-04/units/v32xil1byp/health"
+        }
+      ]
+    },
+    "lockedFact": {
+      "seq": 9,
+      "at": "2026-12-08T08:27:22Z",
+      "type": "release.batch.created",
+      "actor": "SA",
+      "pbc": "releases",
+      "payload": {
+        "mode": "full",
+        "units": [
+          {
+            "tag": "v1.0.0",
+            "commit": "1.0.2",
+            "binary": true,
+            "status": "",
+            "id": "v32xil1byp",
+            "name": "验收单元il1byp",
+            "digest": "sha256:ec30024e694c550a265da96de8beffffafba0059040f4c976b27be097593086e",
+            "gitReview": {
+              "headSha": "a2d18efd126c8dddb7eb732bcde77603811753fc",
+              "state": "merged",
+              "checkedAt": "2026-12-08T08:27:22Z",
+              "provider": "gitlab",
+              "repo": "iss12-fixture/delivery",
+              "number": "17",
+              "url": "http://127.0.0.1:54036/iss12-fixture/delivery/-/merge_requests/17",
+              "base": "main"
+            },
+            "kind": "pbc"
+          }
+        ],
+        "by": "SA",
+        "at": "12-08 16:27",
+        "status": "active",
+        "id": "REL-20261208-04",
+        "proj": "p1",
+        "env": "生产"
+      },
+      "prev": "sha256:3f5ea2795473838d4538e2ff471d619fc1344e6f4a7caee2235cea0c78ff0339",
+      "hash": "sha256:cdc3ed1123855602fa3b21f131d2978ab9abbb3fcce9f9aa6f5696072bc117f7"
+    },
+    "progressFact": {
+      "pbc": "releases",
+      "payload": {
+        "at": "12-08 16:27",
+        "id": "REL-20261208-04",
+        "proj": "p1",
+        "runtimeId": "R4GXUCU5UW55AEIJBLKHNEGHU5",
+        "unit": "v32xil1byp",
+        "url": "http://127.0.0.1:54285"
+      },
+      "prev": "sha256:cdc3ed1123855602fa3b21f131d2978ab9abbb3fcce9f9aa6f5696072bc117f7",
+      "hash": "sha256:85f129e6a08097bac5f5086ba467d92280a9e04668f8b583988ef4b9cdc09cd4",
+      "seq": 10,
+      "at": "2026-12-08T08:27:23Z",
+      "type": "release.batch.progress",
+      "actor": "SA"
+    },
+    "health": {
+      "name": "验收单元il1byp",
+      "ok": true,
+      "scope": "scaffold",
+      "unit": "v32xil1byp"
+    },
+    "sourceReads": [
+      {
+        "commit": "a2d18efd126c8dddb7eb732bcde77603811753fc",
+        "file": "README.scaffold.md"
+      },
+      {
+        "commit": "a2d18efd126c8dddb7eb732bcde77603811753fc",
+        "file": "go.mod"
+      },
+      {
+        "commit": "a2d18efd126c8dddb7eb732bcde77603811753fc",
+        "file": "main.go"
+      },
+      {
+        "commit": "a2d18efd126c8dddb7eb732bcde77603811753fc",
+        "file": "main_test.go"
+      },
+      {
+        "commit": "a2d18efd126c8dddb7eb732bcde77603811753fc",
+        "file": "manual_draft_test.go"
+      },
+      {
+        "commit": "a2d18efd126c8dddb7eb732bcde77603811753fc",
+        "file": "README.scaffold.md"
+      },
+      {
+        "commit": "a2d18efd126c8dddb7eb732bcde77603811753fc",
+        "file": "go.mod"
+      },
+      {
+        "commit": "a2d18efd126c8dddb7eb732bcde77603811753fc",
+        "file": "main.go"
+      },
+      {
+        "commit": "a2d18efd126c8dddb7eb732bcde77603811753fc",
+        "file": "main_test.go"
+      },
+      {
+        "commit": "a2d18efd126c8dddb7eb732bcde77603811753fc",
+        "file": "manual_draft_test.go"
+      },
+      {
+        "commit": "828fee09b10270e501818c3b65c943fdb5e57275",
+        "file": "README.scaffold.md"
+      },
+      {
+        "commit": "828fee09b10270e501818c3b65c943fdb5e57275",
+        "file": "go.mod"
+      },
+      {
+        "commit": "828fee09b10270e501818c3b65c943fdb5e57275",
+        "file": "main.go"
+      },
+      {
+        "commit": "a2d18efd126c8dddb7eb732bcde77603811753fc",
+        "file": "README.scaffold.md"
+      },
+      {
+        "commit": "a2d18efd126c8dddb7eb732bcde77603811753fc",
+        "file": "go.mod"
+      },
+      {
+        "commit": "a2d18efd126c8dddb7eb732bcde77603811753fc",
+        "file": "main.go"
+      },
+      {
+        "commit": "a2d18efd126c8dddb7eb732bcde77603811753fc",
+        "file": "main_test.go"
+      },
+      {
+        "commit": "a2d18efd126c8dddb7eb732bcde77603811753fc",
+        "file": "manual_draft_test.go"
+      }
+    ],
+    "legacyBatch": {
+      "type": "release.batch.created",
+      "actor": "SA",
+      "pbc": "releases",
+      "payload": {
+        "id": "REL-20261208-03",
+        "proj": "p1",
+        "env": "UAT",
+        "mode": "full",
+        "units": [
+          {
+            "kind": "pbc",
+            "tag": "v1.0.0",
+            "commit": "1.0.1",
+            "digest": "sha256:fa6def31a6de0ebbcdedeb01e9669ba40d7f7fcce66a38d5a2d4cd9f50daf304",
+            "binary": true,
+            "status": "",
+            "id": "e2e59564",
+            "name": "端到端验收单元"
+          }
+        ],
+        "by": "SA",
+        "at": "12-08 16:19",
+        "status": "active"
+      },
+      "prev": "sha256:cfabf22026c23cece7bc3e9e0cba7775ea83fbaf4e5a944d1f580c617a10b4e1",
+      "hash": "sha256:bae84a1643fc5d31ce99ef7932f4fc220ff6655bd066775569a5e94bd7ef9630",
+      "seq": 7,
+      "at": "2026-12-08T08:19:30Z"
+    }
+  },
+  {
+    "name": "SIT default relaxed",
+    "status": 201,
+    "body": {
+      "id": "REL-20261208-05",
+      "proj": "p1",
+      "env": "SIT",
+      "mode": "full",
+      "by": "SA",
+      "at": "12-08 16:27",
+      "status": "active",
+      "units": [
+        {
+          "id": "v32xil1byp",
+          "name": "验收单元il1byp",
+          "kind": "pbc",
+          "tag": "v1.0.0",
+          "commit": "1.0.2",
+          "digest": "sha256:ec30024e694c550a265da96de8beffffafba0059040f4c976b27be097593086e",
+          "binary": true,
+          "url": "http://127.0.0.1:54313",
+          "runtimeId": "65TKMA5EEIRKH5M4KTEFDBAC7K",
+          "status": "deployed",
+          "healthUrl": "/api/projects/p1/releases/REL-20261208-05/units/v32xil1byp/health",
+          "browserUrl": "/api/projects/p1/releases/REL-20261208-05/units/v32xil1byp/open"
+        }
+      ]
+    }
+  },
+  {
+    "name": "UAT default relaxed",
+    "status": 201,
+    "body": {
+      "id": "REL-20261208-06",
+      "proj": "p1",
+      "env": "UAT",
+      "mode": "full",
+      "by": "SA",
+      "at": "12-08 16:27",
+      "status": "active",
+      "units": [
+        {
+          "id": "v32xil1byp",
+          "name": "验收单元il1byp",
+          "kind": "pbc",
+          "tag": "v1.0.0",
+          "commit": "1.0.2",
+          "digest": "sha256:ec30024e694c550a265da96de8beffffafba0059040f4c976b27be097593086e",
+          "binary": true,
+          "url": "http://127.0.0.1:54331",
+          "runtimeId": "GQQCEZ4L53GD43ANNQKOU2WJPF",
+          "status": "deployed",
+          "healthUrl": "/api/projects/p1/releases/REL-20261208-06/units/v32xil1byp/health"
+        }
+      ]
+    }
+  },
+  {
+    "name": "SIT configured strict",
+    "status": 400,
+    "body": {
+      "error": "单元 v32xil1byp（v1.0.0）的 Git 评审已关闭且未合并，请在 Git 仓库核对",
+      "unit": "v32xil1byp",
+      "gate": {
+        "key": "git-review",
+        "label": "Git 评审",
+        "ok": false,
+        "detail": "已关闭且未合并，请在 Git 仓库核对"
+      }
+    },
+    "ledgerHeads": [
+      {
+        "seq": 14,
+        "hash": "sha256:5fc94d3e5e86af2e246140229a47a84d9e5472edcf7aa032e9af6f2ac8042264"
+      },
+      {
+        "seq": 78,
+        "hash": "sha256:7b6a906a2ee88dd5a51918f6c261d9c473f23cacd40fdb93ae44817eb5f30ef5"
+      }
+    ]
+  },
+  {
+    "name": "UAT configured strict",
+    "status": 400,
+    "body": {
+      "error": "单元 v32xil1byp（v1.0.0）的 Git 评审已关闭且未合并，请在 Git 仓库核对",
+      "unit": "v32xil1byp",
+      "gate": {
+        "key": "git-review",
+        "label": "Git 评审",
+        "ok": false,
+        "detail": "已关闭且未合并，请在 Git 仓库核对"
+      }
+    },
+    "ledgerHeads": [
+      {
+        "seq": 14,
+        "hash": "sha256:5fc94d3e5e86af2e246140229a47a84d9e5472edcf7aa032e9af6f2ac8042264"
+      },
+      {
+        "seq": 78,
+        "hash": "sha256:7b6a906a2ee88dd5a51918f6c261d9c473f23cacd40fdb93ae44817eb5f30ef5"
+      }
+    ]
+  }
+]

@@ -276,11 +276,11 @@ async function requireSeedLedger() {
   });
   check('5 未打 tag 的单元被拦，且点名', relFee.code === 400 && /还没打 tag/.test(relFee.body.error) && /收费缴费/.test(relFee.body.error), relFee.body);
 
-  // #29：同单元再发一次，新批次在线、旧地址已死——账本状态与进程状态分开说。
+  // #29：同单元再发一次，新批次在线、旧地址已死。演示单元没有 Git 评审，第二批走 UAT。
   {
     const rel1 = await api('/api/projects/p1/orch/release', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ env: '预发', mode: 'full', units: [pbcUnit && pbcUnit.id] }),
+      body: JSON.stringify({ env: 'UAT', mode: 'full', units: [pbcUnit && pbcUnit.id] }),
     });
     const okURL = rel1.code === 201 ? ((rel1.body.units || [])[0] || {}).url : '';
     const o2 = ((await api('/api/projects/p1/orch')).body || {});

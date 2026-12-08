@@ -58,6 +58,12 @@
 - `state` ∈ `open | merged | closed`。**`closed` 且 `merged=false` 显示「评审未通过」**，不得显示「已交付」。
 - 状态变化时落 `project.review.read`（OpID `review/read/<number>/<state>`），不变化时只回 `checkedAt`。
 
+## 发布准入
+
+预发和生产创建批次前，实时读取 PR/MR。带代码的单元必须有当前项目和 tag 的评审记录，Git 必须确认已经合并，且 PR/MR 源提交内的交付文件必须与固化的源码逐一相符。当前交付标识覆盖账本前缀、单元、tag、提交号、提交树和构建摘要。仓库读回失败、历史缓存或缺少证据一律无法通过。准入失败返回 400，缺证据时响应包含 `gate.unknown: true`，并且没有发布、部署或评审写入。
+
+通过的评审随 `release.batch.created` 的单元项写入可选的 `gitReview`。SIT/UAT 默认沿用原有准入，设置服务端 `I3_RELEASE_TEST_REQUIRE_GIT_REVIEW=1` 可启用评审门禁。
+
 ## 自动路径
 
 `tagUnit` 成功落 `tag.created` 后：

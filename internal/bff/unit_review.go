@@ -223,8 +223,7 @@ func (s *Server) openReviewForUnit(r *http.Request, c reqCtx, id, tag string, ma
 		return nil, fmt.Errorf("%w：目标分支 %s 与交付分支同名，请在项目绑定中指定目标分支", errBadRequest, base)
 	}
 	// 使用 tag 固定的身份，工作项说明后续更新时也能查回已经提交的评审。
-	marker := fmt.Sprintf("<!-- i3-delivery:%x -->", sha256.Sum256([]byte(strings.Join(
-		[]string{s.Log.Prefix(), id, tag, commit.No, commit.TreeSHA, commit.Digest}, "\x00"))))
+	marker := deliveryReviewMarker(s.Log.Prefix(), id, tag, commit)
 	req := scm.ReviewRequest{
 		Ref: ref, Head: headBranch, Base: base,
 		Title: "交付 " + id + " " + tag, Body: reviewDescription(id, v, tag) + "\n" + marker + "\n",
@@ -324,21 +323,12 @@ func checkPreparedDelivery(ctx context.Context, req scm.ReviewRequest, subdir st
 	if source.Empty || source.Commit == target.Commit {
 		return fmt.Errorf("%w：交付分支不存在或与目标分支指向同一提交。%s", errBadRequest, prepare)
 	}
-	paths := make([]string, 0, len(code.Files))
-	for path := range code.Files {
-		paths = append(paths, path)
+	path, err := compareDeliveryCode(ctx, req.Ref, subdir, source.Commit, code.Files)
+	if err != nil {
+		return fmt.Errorf("无法核对 %s。%s：%w", path, prepare, err)
 	}
-	sort.Strings(paths)
-	// 按提交 SHA 读取，避免分支在校验多个文件期间推进后拼出混合版本。
-	for _, path := range paths {
-		repoPath := joinSubdir(subdir, path)
-		raw, err := scm.File(ctx, scmHTTPClient, req.Ref, source.Commit, repoPath)
-		if err != nil {
-			return fmt.Errorf("无法核对 %s。%s：%w", repoPath, prepare, err)
-		}
-		if string(raw) != code.Files[path] {
-			return fmt.Errorf("%w：交付分支的 %s 与 tag 源码不一致。%s", errBadRequest, repoPath, prepare)
-		}
+	if path != "" {
+		return fmt.Errorf("%w：交付分支的 %s 与 tag 源码不一致。%s", errBadRequest, path, prepare)
 	}
 	latest, err := scm.BranchHeadAt(ctx, scmHTTPClient, req.Ref, req.Head)
 	if err != nil {
@@ -348,6 +338,31 @@ func checkPreparedDelivery(ctx context.Context, req scm.ReviewRequest, subdir st
 		return fmt.Errorf("%w：交付分支 %s 在核对期间已更新，请检查后重试", errBadRequest, req.Head)
 	}
 	return nil
+}
+
+func deliveryReviewMarker(prefix, unit, tag string, commit domain.Commit) string {
+	return fmt.Sprintf("<!-- i3-delivery:%x -->", sha256.Sum256([]byte(strings.Join(
+		[]string{prefix, unit, tag, commit.No, commit.TreeSHA, commit.Digest}, "\x00"))))
+}
+
+func compareDeliveryCode(ctx context.Context, ref scm.Ref, subdir, sha string, files map[string]string) (string, error) {
+	paths := make([]string, 0, len(files))
+	for path := range files {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	// 按提交 SHA 读取，避免分支移动时拼出混合版本。
+	for _, path := range paths {
+		repoPath := joinSubdir(subdir, path)
+		raw, err := scm.File(ctx, scmHTTPClient, ref, sha, repoPath)
+		if err != nil {
+			return repoPath, err
+		}
+		if string(raw) != files[path] {
+			return repoPath, nil
+		}
+	}
+	return "", nil
 }
 
 // reviewDescription 生成 PR/MR 描述：要能让人在仓库里独立看懂这次交付。
