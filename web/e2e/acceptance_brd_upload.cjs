@@ -59,6 +59,7 @@ async function main() {
     await page.locator('#brd-file').setInputFiles({ name: filename, mimeType: 'text/markdown', buffer: original });
     assert.equal((await uploaded).status(), 201);
     await page.getByText('v0.1 · 待提交确认', { exact: true }).waitFor();
+    await page.getByTestId('md-mode-source').click();
     await editor.and(page.locator('textarea:not([readonly]):enabled')).waitFor();
     assert.equal(await editor.inputValue(), editorText);
     assert.equal(await editor.isEditable(), true);

@@ -36,11 +36,11 @@ let total = 0;
           await role.click();
           await page.locator('.rolebtn.on', { hasText: new RegExp('^' + owner + '$') }).waitFor();
         }
-        await page.waitForFunction(() => document.querySelector('.md-edit')?.value.trim(), null, { timeout: 15000 });
+        await page.waitForFunction(() => document.querySelector('.dm-prosemirror')?.textContent.trim(), null, { timeout: 15000 });
         const widths = await page.locator('.dc').evaluate((element) => ({
           shell: element.clientWidth,
-          preview: element.querySelector('.dc-scroll').clientWidth,
-          editor: element.querySelector('.md-edit').clientWidth,
+          preview: element.querySelector('.dm-shell').clientWidth,
+          editor: element.querySelector('.dm-canvas').clientWidth,
         }));
         if (shots) await page.screenshot({ path: join(shots, artifact + '-' + width + '.png') });
         for (const panel of ['preview', 'editor']) {

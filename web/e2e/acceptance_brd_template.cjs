@@ -24,6 +24,7 @@ let passed = 0;
     await page.goto('/', { waitUntil: 'domcontentloaded' });
     await page.locator('.sidebar .trow.sub').filter({ hasText: '收费与工单数字化' }).click();
     await page.getByRole('button', { name: '打开 BRD', exact: true }).click();
+    await page.getByTestId('md-mode-source').click();
     const editor = page.locator('#brd-ed');
     const snapshot = async () => {
       const response = await page.request.get('/api/brd?proj=p1');

@@ -108,7 +108,9 @@ const prdFile = () => [
 
     // ---- 4. 编辑保存：接着上传版本往后编，不覆盖它 ----
     // 上传的那一版此刻是最新版，编辑器本来就是它；先保存一版，它才成为「旧版本」。
+    await page.getByTestId('md-mode-source').click();
     await page.locator('.md-edit').fill(prdFile() + '\n## 5. 验收口径\n每条规则都要能对到编号。\n');
+    await page.getByTestId('md-mode-wysiwyg').click();
     await page.getByRole('button', { name: '保存草稿' }).click();
     // 保存是异步的（POST + 重拉投影）：等版本线真的多了这一版再断言，
     // 不拿「点击已经发生」当成「账本已经落账」。
@@ -138,7 +140,7 @@ const prdFile = () => [
     await page.getByText('阅读 ' + ver.v, { exact: true }).waitFor();
     const body = await page.locator('.dc-body').innerText();
     check('8 点开版本后正文是该版 PRD', body.includes('访客通行 PRD') && body.includes('凭证一次有效'), body.slice(0, 60));
-    check('9 阅读旧版本时编辑区收起（只读）', (await page.locator('.md-edit').count()) === 0);
+    check('9 阅读旧版本时编辑器进入只读态', (await page.locator('.dm-shell').getAttribute('data-readonly')) === 'true');
     check('10 阅读状态记着来源与文件名',
       (await page.locator('.dc-meta').innerText()).includes('手动上传') &&
         (await page.locator('.dc-meta').innerText()).includes(String(ver.file)), await page.locator('.dc-meta').innerText());
@@ -147,8 +149,8 @@ const prdFile = () => [
     const backBtn = page.getByRole('button', { name: new RegExp('回到最新') });
     await backBtn.scrollIntoViewIfNeeded();
     await backBtn.click();
-    await page.locator('.md-edit').first().waitFor();
-    check('11 回到最新后编辑区重新出现', (await page.locator('.md-edit').count()) === 1);
+    await page.locator('.dm-shell[data-readonly="false"]').waitFor();
+    check('11 回到最新后编辑器恢复可编辑态', (await page.locator('.dm-prosemirror').getAttribute('contenteditable')) === 'true');
 
     // 用 DA 打开 PRD 编辑入口，独立的匿名请求仍需签发会话。
     const beforeReject = (await drafted()).length;
@@ -156,7 +158,7 @@ const prdFile = () => [
     check('12 DA 可以上传和保存 PRD 草稿',
       await page.getByRole('button', { name: /上传 \.md/ }).isEnabled() &&
         await page.getByRole('button', { name: '保存草稿' }).isEnabled() &&
-        await page.locator('.md-edit').isEditable());
+        (await page.locator('.dm-prosemirror').getAttribute('contenteditable')) === 'true');
     await shot(page, '03-role-available');
     const form = new FormData();
     form.append('file', new Blob([prdFile()], { type: 'text/markdown' }), 'x.md');

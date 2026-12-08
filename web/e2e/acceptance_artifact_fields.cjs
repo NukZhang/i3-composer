@@ -92,7 +92,9 @@ const atFile = () => [
 
     // 保存草稿和上传同一条权限：PA 能存，新版本接在 AD 版本线之后。
     const adNow = await versionsOf('ad');
+    await page.getByTestId('md-mode-source').click();
     await page.locator('.md-edit').fill(adFile() + '\n\n## 3. 存储\n凭证表加过期时间索引。\n');
+    await page.getByTestId('md-mode-wysiwyg').click();
     await page.getByRole('button', { name: '保存草稿' }).click();
     let adAfter = [];
     for (let i = 0; i < 40; i += 1) {
@@ -141,7 +143,9 @@ const atFile = () => [
     check('6 AT 上传不影响 AD 的版本线', adUnchanged.length === beforeForbid, adUnchanged.map((x) => x.v));
     // 上传那版此刻是最新版，点它会留在编辑态；先存一版草稿把它挤成旧版，
     // 再按版本号点回去，读到的应是上传那版正文（含 AT-01），不是种子占位。
+    await page.getByTestId('md-mode-source').click();
     await page.locator('.md-edit').fill(atFile() + '\n\n- AT-03 Given 凭证过期 When 被扫描 Then 提示已作废\n');
+    await page.getByTestId('md-mode-wysiwyg').click();
     await page.getByRole('button', { name: '保存草稿' }).click();
     for (let i = 0; i < 40; i += 1) {
       if ((await versionsOf('at')).length > beforeAt + 1) break;

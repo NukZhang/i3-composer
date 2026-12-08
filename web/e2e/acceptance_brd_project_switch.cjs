@@ -82,6 +82,7 @@ async function main() {
     }
     async function ready(p) {
       await history(p).waitFor();
+      await page.getByTestId('md-mode-source').click();
       assert.equal(await editor.inputValue(), p.text);
       assert.ok(await editor.isEditable());
     }
