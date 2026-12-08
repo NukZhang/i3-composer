@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
+import DocmostEditor from '../components/DocmostEditor.vue';
 import { S, refresh, toast, currentProject, currentWorkspace } from '../store.js';
 import { api } from '../api.js';
 import { brdAPI } from '../brd-api.js';
@@ -90,8 +91,8 @@ function refreshAfterWrite(project, version) {
 
 onBeforeUnmount(() => historyRequest?.abort());
 
-function onInput(e) {
-  if (canEdit.value) text.value = e.target.value;
+function onEditorUpdate(val) {
+  if (canEdit.value) text.value = val;
 }
 
 function showLatest() {
@@ -295,7 +296,16 @@ function undoTemplate() {
         {{ historyError || '正在加载历史版本…' }}
         <button v-if="historyError" class="btn small" @click="showVersion(selected)">重新加载</button>
       </div>
-      <textarea v-else id="brd-ed" class="md-edit" spellcheck="false" :readonly="!canEdit" :value="visibleText" aria-label="BRD 正文" @input="onInput" />
+      <DocmostEditor
+        v-else
+        :model-value="visibleText"
+        :readonly="!canEdit"
+        editor-id="brd-ed"
+        aria-label="BRD 正文"
+        placeholder="撰写项目 BRD，输入 / 插入标题、表格、任务清单或代码块…"
+        min-height="460px"
+        @update:model-value="onEditorUpdate"
+      />
     </div>
 
     <div class="card">

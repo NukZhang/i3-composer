@@ -48,6 +48,7 @@ async function main() {
     assert.equal((await uploaded).status(), 201);
     const editor = page.locator('#brd-ed');
     await page.waitForFunction(() => document.querySelector('#brd-ed')?.value.includes('第一份待确认需求'));
+    await page.getByTestId('md-mode-source').click();
     await shot('01-uploaded-draft');
     const submit = page.getByRole('button', { name: '提交确认', exact: true });
     await submit.waitFor();

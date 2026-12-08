@@ -1,10 +1,10 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
+import DocmostEditor from '../components/DocmostEditor.vue';
 import { S, refresh, currentUnit, unitKind, currentAgent, toast } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
-import { md2html } from '../md.js';
 import { latest, findVer, drafts, staleList, kindCls, kindText, PLAN_ARTS, ART, nextCommitNo, nextTag } from '../derive.js';
 
 const versions = computed(() => (S.state && S.state.versions) || {});
@@ -63,8 +63,9 @@ watch(
   },
 );
 
-function onInput(e) {
-  text.value = e.target.value;
+function onEditorUpdate(val) {
+  if (reading.value || !canWriteDoc.value) return;
+  text.value = val;
   dirty.value = true;
 }
 
@@ -378,52 +379,46 @@ async function addAnnotationRound() {
         <div class="dc-main">
           <div class="dc-top">
             <div class="dc-crumb"><span v-html="icon('box', 11)" /> <b>{{ unit.name }}</b> <span style="color: var(--tx-13)">/</span> <b>{{ ART[S.editArt].n }}</b></div>
-            <span v-if="reading" class="tag t-gray" style="margin-left: 8px">阅读 {{ reading }}</span>
+            <span class="mono small" style="color: var(--info); margin-left: 4px">{{ S.editArt }}.md</span>
+            <span v-if="reading" class="tag t-gray" style="margin-left: 6px">阅读 {{ reading }}</span>
+            <span class="dc-meta dc-meta-inline">
+              <template v-if="reading && readMeta">
+                <span>{{ readMeta.v }}</span><span>·</span>
+                <span :title="'按角色记录，没有账号级身份'">{{ readMeta.by || '—' }}</span><span>·</span>
+                <span>{{ readMeta.at || '—' }}</span><span>·</span>
+                <span>{{ readMeta.source || '—' }}</span>
+                <template v-if="readMeta.file"><span>·</span><span>{{ readMeta.file }}</span></template>
+              </template>
+              <template v-else-if="latestArt.v">
+                <span>{{ latestArt.v }}</span><span>·</span>
+                <span :title="'按角色记录，没有账号级身份'">{{ latestArt.by || '—' }}</span><span>·</span>
+                <span>{{ latestArt.at || '—' }}</span>
+              </template>
+            </span>
             <span class="spacer" style="flex: 1" />
             <span class="small muted">{{ (reading ? readText : text).length }} 字</span>
-            <span v-if="dirty && !reading" class="tag t-warn" style="margin-left: 8px">未保存</span>
+            <span v-if="dirty && !reading" class="tag t-warn" style="margin-left: 6px">未保存</span>
+            <!-- 旧版本只读：要接着改，回到最新版再编辑，而不是在一个历史版本上漂移。 -->
+            <button v-if="reading" class="btn small" style="margin-left: 6px" @click="backToLatest">回到最新{{ latestArt.v || '' }}</button>
+            <span v-else-if="!canWriteDoc" class="small muted" style="margin-left: 6px">工作台会话准备中</span>
+            <input
+              v-else
+              v-model="note"
+              placeholder="保存说明（可选）"
+              style="width: 190px; margin-left: 8px; padding: 3px 8px; font-size: 11px"
+            />
           </div>
-          <div class="dc-scroll" style="cursor: auto">
-            <div class="dc-paper">
-              <div class="dc-meta">
-                <template v-if="reading && readMeta">
-                  <span>{{ readMeta.v }}</span><span style="color: var(--tx-13)">·</span>
-                  <span :title="'按角色记录，没有账号级身份'">{{ readMeta.by || '—' }}</span><span style="color: var(--tx-13)">·</span>
-                  <span>{{ readMeta.at || '—' }}</span><span style="color: var(--tx-13)">·</span>
-                  <span>{{ readMeta.source || '—' }}</span>
-                  <template v-if="readMeta.file"><span style="color: var(--tx-13)">·</span><span>{{ readMeta.file }}</span></template>
-                </template>
-                <template v-else>
-                  <span>{{ latestArt.v }}</span><span style="color: var(--tx-13)">·</span>
-                  <span :title="'按角色记录，没有账号级身份'">{{ latestArt.by || '—' }}</span><span style="color: var(--tx-13)">·</span>
-                  <span>{{ latestArt.at || '—' }}</span>
-                </template>
-              </div>
-              <div class="dc-body" v-html="md2html(reading ? readText : text)" />
-            </div>
+          <DocmostEditor
+            :model-value="reading ? readText : text"
+            :readonly="!!reading || !canWriteDoc"
+            :aria-label="ART[S.editArt].n + ' 正文'"
+            placeholder="编辑方案文档，输入 / 插入标题、表格、任务清单、代码块或 AC 条目…"
+            min-height="460px"
+            @update:model-value="onEditorUpdate"
+          />
+          <div v-if="!reading && canWriteDoc && S.editArt === 'at'" class="small muted" style="padding: 7px 12px; border-top: 1px solid var(--line-e); background: var(--bg-panel)">
+            每条验收用 AT-01 或 AC-01 编号，并写清 Given（前提）、When（操作）、Then（预期）。可在正文中输入 <code>/ac</code> 快速插入模板；提交后在验证页判定。
           </div>
-          <!-- 旧版本只读：要接着改，回到最新版再编辑，而不是在一个历史版本上漂移。 -->
-          <div v-if="reading" class="ed-bar">
-            <span class="mono small" style="color: var(--info)">{{ S.editArt }}.md · {{ reading }}</span>
-            <span class="spacer" style="flex: 1" />
-            <button class="btn small" @click="backToLatest">回到最新{{ latestArt.v || '' }}</button>
-          </div>
-          <div v-else-if="!canWriteDoc" class="ed-bar">
-            <span class="mono small" style="color: var(--info)">{{ S.editArt }}.md</span>
-            <span class="spacer" style="flex: 1" />
-            <span class="small muted">工作台会话准备中</span>
-          </div>
-          <template v-else>
-            <div class="ed-bar">
-              <span class="mono small" style="color: var(--info)">{{ S.editArt }}.md</span>
-              <span class="spacer" style="flex: 1" />
-              <input v-model="note" placeholder="保存说明（可选）" style="width: 200px; padding: 4px 8px; font-size: 11px" />
-            </div>
-            <textarea class="md-edit" spellcheck="false" :value="text" @input="onInput" />
-            <div v-if="S.editArt === 'at'" class="small muted" style="padding: 7px 8px">
-              每条验收用 AT-01 或 AC-01 编号，并写清 Given（前提）、When（操作）、Then（预期）。提交后在验证页判定。
-            </div>
-          </template>
         </div>
       </div>
       <div class="small muted" style="margin-top: 7px">
@@ -452,3 +447,14 @@ async function addAnnotationRound() {
     </div>
   </template>
 </template>
+
+<style scoped>
+.dc-meta-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 8px;
+  font-size: 10.5px;
+  color: var(--tx-10);
+}
+</style>
