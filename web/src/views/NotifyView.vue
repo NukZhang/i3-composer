@@ -388,6 +388,10 @@ onUnmounted(() => {
 <style scoped>
 .decision-zone { margin-bottom: 11px; }
 .decision-zone h3 { margin: 0; }
+/* 站内通知是「知会你」区里的子块：h4 默认外边距会把两块拉开一段不该有的空隙，
+   这里与 .ch 的 9px 下边距对齐，视觉上仍是同一张卡里的两段。 */
+.notify-subhead { display: flex; align-items: center; gap: 8px; margin: 12px 0 9px; padding-top: 11px; border-top: 1px solid var(--line-e); }
+.notify-subhead h4 { margin: 0; font-size: 12px; font-weight: 600; color: var(--tx-2b); }
 .decision-list { list-style: none; margin: 0; padding: 0; }
 .decision-row { padding: 10px 0; overflow-wrap: anywhere; }
 .decision-row + .decision-row { border-top: 1px solid var(--line-e); }
