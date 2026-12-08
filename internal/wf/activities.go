@@ -18,13 +18,17 @@ import (
 
 // Deps 是 activity 的依赖。activity 是唯一允许产生副作用的地方。
 type Deps struct {
-	Log                        *store.Store
-	GenSpecCode                func(domain.ServiceSpec, string) (map[string]string, error)
-	GenBacklogCode             func(domain.BacklogRunContract) (map[string]string, error)
-	BacklogCodeVersion         string
-	SaveBacklogWorkspace       func(map[string]string) (string, error)
-	LoadBacklogWorkspace       func(string) (map[string]string, error)
-	CheckBacklogSource         func(context.Context, string, map[string]string) []store.BacklogSourceCheck
+	Log                  *store.Store
+	GenSpecCode          func(domain.ServiceSpec, string) (map[string]string, error)
+	GenBacklogCode       func(domain.BacklogRunContract) (map[string]string, error)
+	BacklogCodeVersion   string
+	SaveBacklogWorkspace func(map[string]string) (string, error)
+	LoadBacklogWorkspace func(string) (map[string]string, error)
+	CheckBacklogSource   func(context.Context, string, map[string]string) []store.BacklogSourceCheck
+	// CheckBacklogSourceEvidence 与 CheckBacklogSource 走同一条受控检查，另带回
+	// 实际跑过的命令清单（ISS-06）。未接线的实例回落到 CheckBacklogSource，
+	// 只是命令清单为空——由门禁判 Unknown，不拿假的命令表补位。
+	CheckBacklogSourceEvidence func(context.Context, string, map[string]string) ([]store.BacklogSourceCheck, store.BacklogSourceReport)
 	TestBacklogSource          func(context.Context, string, map[string]string) (store.BacklogTestReport, error)
 	BacklogSources             func(context.Context, *store.Store, store.BacklogGenerationRequest) ([]domain.BacklogSource, error)
 	CheckBacklogRunCurrent     func(context.Context, *store.Store, store.BacklogRun) (store.AppendCondition, error)

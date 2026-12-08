@@ -143,6 +143,121 @@ func CheckCommit(c Commit, versions map[Artifact][]Version, unhandled *int) []Ga
 	}
 }
 
+// CommitEvidence 是一次作业回传的交付证据里，门禁要看的那一部分（ISS-06）。
+//
+// 为什么不塞进 Commit 一起判：Commit 描述的是账本内的制品树，六步流程里
+// 也有一份这样的提交；四类证据（diff、命令清单、worktree 基线、测试结果）
+// 只有真正跑过作业（Backlog 执行）的交付才有。把两条路径混在一起，会让
+// 没跑作业的单元凭空多出四条「判不了」的闸，把原本能打的 tag 挡住。
+//
+// 反过来说，只要这份证据被调用方传进来，缺任何一类都必须输出 Unknown，
+// 不能因为「字段是空的」就当成「查过了没问题」——那正是宪法 II 禁止的形状。
+type CommitEvidence struct {
+	// Files 是提交树里的文件数（diff 清单的载体），ChangeStatus 说明这份清单
+	// 是跟哪个基线比出来的：initial / compared 是算出来的，unknown 是基线上
+	// 只剩提交包摘要、比不了。
+	Files        int
+	ChangeStatus string
+	// Commands 是执行侧真正跑过的命令，按执行阶段归类。
+	Commands []CommitCommand
+	// WorktreeBaseSHA 是作业建 worktree 时的基线提交；ISS-05 落地前没有写入方。
+	WorktreeBaseSHA string
+	// TestLogDigest 是把本轮测试结果绑进提交包的那份日志摘要。
+	TestLogDigest string
+}
+
+// CommitCommand 是一条真实执行过的命令。Stage 取执行阶段（check / test），
+// Command 是执行侧记录的命令串，不是门禁事后补出来的。
+type CommitCommand struct {
+	Stage   string `json:"stage"`
+	Command string `json:"command"`
+}
+
+var evidenceSHA256 = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+var evidenceGitObject = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+
+// EvidenceGates 把四类证据各判成一条闸。
+//
+// 每类证据单独一条，而不是合成一条总分：缺 diff 和缺命令清单的处置不一样，
+// 合成后页面只能显示「证据不足」，人看不出到底缺哪一样、该找谁补。
+//
+// 缺证据的形状是 OK=false + Unknown=true：页面画灰「判不了」，任何拿
+// GatesPass 判「能不能发」的调用方也拿不到通过——缺失不能伪装成通过。
+// 证据在但有毛病（摘要格式不对）则是 OK=false 且 Unknown=false：那是真的不对，
+// 不是判不了，两种要分得开。
+func EvidenceGates(ev CommitEvidence) []Gate {
+	const (
+		keyDiff     = "diff"
+		keyCommands = "commands"
+		keyWorktree = "worktree"
+		keyTests    = "tests"
+	)
+	unknown := func(key, label, why string) Gate {
+		return Gate{Key: key, Label: label, OK: false, Unknown: true, Detail: "判不了：" + why}
+	}
+
+	diff := Gate{Key: keyDiff, Label: "改动清单", OK: false}
+	switch {
+	case ev.Files == 0:
+		diff = unknown(keyDiff, "改动清单", "没有回传提交文件清单，看不出改了哪些文件")
+	case ev.ChangeStatus == "":
+		diff = unknown(keyDiff, "改动清单", "提交没有记录变更对照结果，判不了改了哪些文件")
+	case ev.ChangeStatus == "unknown":
+		// 旧账本只留了提交包摘要，文件列表在，但跟哪个基线比、改了哪些都判不了。
+		diff = unknown(keyDiff, "改动清单", "对比基线只记录了提交包摘要，判不了改了哪些文件")
+	case ev.ChangeStatus == "initial" || ev.ChangeStatus == "compared":
+		diff.OK = true
+		diff.Detail = fmt.Sprintf("%d 个文件（%s）", ev.Files, ev.ChangeStatus)
+	default:
+		// 状态不是这三种之一，说明写进账本的证据本身有问题——判不了，但也说不清是不是通过。
+		diff = unknown(keyDiff, "改动清单", "提交的变更对照状态无法识别："+ev.ChangeStatus)
+	}
+
+	commands := Gate{Key: keyCommands, Label: "命令清单", OK: false}
+	var stages []string
+	bad := false
+	for _, cmd := range ev.Commands {
+		if strings.TrimSpace(cmd.Stage) == "" || strings.TrimSpace(cmd.Command) == "" {
+			bad = true
+			break
+		}
+		stages = append(stages, cmd.Stage)
+	}
+	switch {
+	case len(ev.Commands) == 0:
+		commands = unknown(keyCommands, "命令清单", "作业没有回传执行过的命令，跑过什么无从核对")
+	case bad:
+		commands.Detail = "命令清单存在空白的阶段或命令"
+	default:
+		commands.OK = true
+		commands.Detail = fmt.Sprintf("%d 条命令：%s", len(ev.Commands), strings.Join(stages, " / "))
+	}
+
+	worktree := Gate{Key: keyWorktree, Label: "worktree 基线", OK: false}
+	switch {
+	case ev.WorktreeBaseSHA == "":
+		worktree = unknown(keyWorktree, "worktree 基线", "作业没有回传 worktree 基线提交")
+	case !evidenceGitObject.MatchString(ev.WorktreeBaseSHA):
+		worktree.Detail = "worktree 基线不是合法的 Git 对象 ID：" + ev.WorktreeBaseSHA
+	default:
+		worktree.OK = true
+		worktree.Detail = ev.WorktreeBaseSHA
+	}
+
+	tests := Gate{Key: keyTests, Label: "测试结果", OK: false}
+	switch {
+	case ev.TestLogDigest == "":
+		tests = unknown(keyTests, "测试结果", "提交没有绑定本轮测试日志，测试结果无从核对")
+	case !evidenceSHA256.MatchString(ev.TestLogDigest):
+		tests.Detail = "测试日志摘要格式非法：" + ev.TestLogDigest
+	default:
+		tests.OK = true
+		tests.Detail = ev.TestLogDigest
+	}
+
+	return []Gate{diff, commands, worktree, tests}
+}
+
 // acDecl 是一条 AT 正文里声明的验收标准。
 var (
 	acDeclRe = regexp.MustCompile(`(?m)^###\s*(AC-\d+)\s+(.+)$`)

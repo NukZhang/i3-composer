@@ -147,6 +147,7 @@ func runBacklogTestOnHost(ctx context.Context, runID string, files map[string]st
 	}
 	defer os.RemoveAll(source.temp)
 	command := backlogGoCommand(ctx, source.dir, source.env, "test", "-json", "-count=1", "-mod=readonly", "./...")
+	result.command = backlogGoCommandLine([]string{"test", "-json", "-count=1", "-mod=readonly", "./..."})
 	command.Stdout, command.Stderr = output, output
 	if err := command.Start(); err != nil {
 		return result, err

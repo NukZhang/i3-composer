@@ -203,6 +203,15 @@ function displayTime(value) {
       <template v-if="audit.commit">
         <dt>提交</dt><dd id="audit-commit"><code>{{ audit.commit }}</code></dd>
       </template>
+      <!-- ISS-06：四类证据各自一条结论。判不了的画灰，不画绿。 -->
+      <template v-if="audit.evidenceGates?.length">
+        <dt>证据闸</dt>
+        <dd id="audit-evidence-gates" class="row wrap">
+          <span v-for="gate in audit.evidenceGates" :key="gate.key" class="tag"
+            :class="gate.unknown ? 't-gray' : (gate.ok ? 't-ok' : 't-err')"
+            :title="gate.detail">{{ gate.label }} · {{ gate.unknown ? '判不了' : (gate.ok ? '通过' : '未通过') }}</span>
+        </dd>
+      </template>
       <template v-if="audit.imageDigest">
         <dt>镜像</dt><dd id="audit-image"><code>{{ audit.imageDigest }}</code></dd>
       </template>

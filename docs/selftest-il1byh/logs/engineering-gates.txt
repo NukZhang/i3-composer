@@ -1,0 +1,10 @@
+# gofmt
+# vet
+# build
+OK
+# test
+ok  	github.com/zhangkun/i3-composer/internal/domain	0.873s
+ok  	github.com/zhangkun/i3-composer/internal/store	1.346s
+ok  	github.com/zhangkun/i3-composer/internal/bff	20.590s
+ok  	github.com/zhangkun/i3-composer/internal/wf	4.240s
+ok  	github.com/zhangkun/i3-composer/internal/pipeline	13.832s

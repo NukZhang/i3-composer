@@ -35,7 +35,7 @@ func (p *Pipeline) CheckAndCommitBacklogSource(ctx context.Context, runID string
 		return store.BacklogCommitArtifact{}, err
 	}
 	defer os.RemoveAll(source.temp)
-	if _, err := source.check(ctx, false); err != nil {
+	if _, _, err := source.check(ctx, false); err != nil {
 		return store.BacklogCommitArtifact{}, err
 	}
 
@@ -60,13 +60,24 @@ func (p *Pipeline) CheckAndCommitBacklogSource(ctx context.Context, runID string
 
 // CheckBacklogSource 在独立目录核对依赖、静态规则和编译。任何一步失败后停止检查。
 func (p *Pipeline) CheckBacklogSource(ctx context.Context, runID string, files map[string]string) []store.BacklogSourceCheck {
+	_, report := p.CheckBacklogSourceReport(ctx, runID, files)
+	return report.Steps
+}
+
+// CheckBacklogSourceReport 与 CheckBacklogSource 做同一组检查，另外带回每一步
+// 实际执行的命令串（ISS-06）。拆成两个导出方法而不是改签名：
+// 执行侧已有的接线只看步骤，命令清单是新证据，不该逼着所有调用方一起换形状。
+func (p *Pipeline) CheckBacklogSourceReport(ctx context.Context, runID string, files map[string]string) ([]store.BacklogSourceCheck, store.BacklogSourceReport) {
 	source, err := prepareBacklogSource(runID, files)
 	if err != nil {
-		return []store.BacklogSourceCheck{{Command: "list", Error: logsafe.Text(err.Error())}}
+		// 连源码都没落盘时没有命令跑过，其余照旧只登记失败的 list 步骤。
+		return []store.BacklogSourceCheck{{Command: "list", Error: logsafe.Text(err.Error())}}, store.BacklogSourceReport{}
 	}
 	defer os.RemoveAll(source.temp)
-	steps, _ := source.check(ctx, true)
-	return steps
+	steps, commands, _ := source.check(ctx, true)
+	// 命令清单与步骤一一对应地写进报告：没跑到的步骤没有命令，
+	// Passed 仍只按 list/vet/build 三步判，不被命令串的措辞影响。
+	return steps, store.BacklogSourceReport{Steps: steps, Commands: commands}
 }
 
 // BuildBacklogSource 使用与源码检查相同的受控工具链构建待运行二进制。
@@ -168,31 +179,48 @@ func prepareBacklogSource(runID string, files map[string]string) (localBacklogSo
 	return localBacklogSource{temp: temp, dir: dir, env: env}, nil
 }
 
-func (source localBacklogSource) check(ctx context.Context, compile bool) ([]store.BacklogSourceCheck, error) {
+// check 返回检查步骤与实际执行的命令。
+//
+// 命令清单一条对一步：list 记依赖解析、vet 记静态检查、build 记编译。
+// compileService 内部那条查入口包的 go list 不单列——它属于编译的实现细节，
+// 混进清单会让命令数比步骤多，人反而对不上「这一步到底跑了什么」。
+// 编译命令里的输出目录记成 <临时目录>：并发作业各有自己的 temp，写死了既不可
+// 重放也泄露本机路径。
+func (source localBacklogSource) check(ctx context.Context, compile bool) ([]store.BacklogSourceCheck, []store.BacklogCommand, error) {
 	steps := []store.BacklogSourceCheck{{Command: "list"}}
-	if err := source.checkDependencies(ctx); err != nil {
+	commands := make([]store.BacklogCommand, 0, 3)
+	if err := source.checkDependencies(ctx, func(stage, line string) {
+		commands = append(commands, store.BacklogCommand{Stage: stage, Command: line})
+	}); err != nil {
 		steps[0].Error = logsafe.Text(err.Error())
-		return steps, err
+		return steps, commands, err
 	}
 	step := store.BacklogSourceCheck{Command: "vet"}
 	if _, err := runBacklogSourceCheck(ctx, source.dir, source.env, "vet", "-mod=readonly", "./..."); err != nil {
 		step.Error = logsafe.Text(err.Error())
-		return append(steps, step), err
+		return append(steps, step), commands, err
 	}
+	commands = append(commands, store.BacklogCommand{Stage: "vet", Command: backlogGoCommandLine([]string{"vet", "-mod=readonly", "./..."})})
 	steps = append(steps, step)
 	if !compile {
-		return steps, nil
+		return steps, commands, nil
 	}
 	step = store.BacklogSourceCheck{Command: "build"}
 	_, err := source.compileService(ctx)
 	if err != nil {
 		step.Error = logsafe.Text(err.Error())
+	} else {
+		// 编译命令里的 -o 路径依本轮临时目录而变，登记成占位符，其余参数原样保留。
+		commands = append(commands, store.BacklogCommand{Stage: "build",
+			Command: backlogGoCommandLine([]string{"build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-o", "<本轮临时目录>/service", sourceEntry()})})
 	}
-	return append(steps, step), err
+	return append(steps, step), commands, err
 }
 
+// compileService 只负责编译。命令清单由 check 按「跑过一次」登记一条 build，
+// 这里内部再查一次入口包的 go list 属于编译实现细节，不单列成命令。
 func (source localBacklogSource) compileService(ctx context.Context) (string, error) {
-	entry := "./" + filepath.ToSlash(filepath.Dir(domain.GoServiceEntry))
+	entry := sourceEntry()
 	name, err := runBacklogSourceCheck(ctx, source.dir, source.env, "list", "-mod=readonly", "-f", "{{.Name}}", entry)
 	if err != nil {
 		return "", err
@@ -207,9 +235,14 @@ func (source localBacklogSource) compileService(ctx context.Context) (string, er
 	return binary, nil
 }
 
-func (source localBacklogSource) checkDependencies(ctx context.Context) error {
+// sourceEntry 是服务入口包，编译命令与清单共用同一份写法。
+func sourceEntry() string { return "./" + filepath.ToSlash(filepath.Dir(domain.GoServiceEntry)) }
+
+func (source localBacklogSource) checkDependencies(ctx context.Context, record func(stage, line string)) error {
 	const packageKind = `{{if .Module}}{{if .Module.Main}}main{{else}}external {{.ImportPath}}{{end}}{{end}}`
-	packages, err := runBacklogSourceCheck(ctx, source.dir, source.env, "list", "-mod=readonly", "-deps", "-test", "-f", packageKind, "./...")
+	args := []string{"list", "-mod=readonly", "-deps", "-test", "-f", packageKind, "./..."}
+	record("list", backlogGoCommandLine(args))
+	packages, err := runBacklogSourceCheck(ctx, source.dir, source.env, args...)
 	if err != nil {
 		return err
 	}
@@ -249,6 +282,19 @@ func backlogGoCommand(ctx context.Context, dir string, env []string, args ...str
 	cmd := exec.CommandContext(ctx, goTool, args...)
 	cmd.Dir, cmd.Env = dir, env
 	return cmd
+}
+
+// backlogGoCommandLine 把实际执行的 go 命令拼成可核对的命令串。
+//
+// 与 runBacklogSourceCheck 的取法一致：可执行文件优先用 builder.GoTool，
+// 没配就是 PATH 里的 go。这条串会进账本、进页面，必须和真跑的那一行同源，
+// 不能另写一份「大致长这样」的命令表。
+func backlogGoCommandLine(args []string) string {
+	goTool := builder.GoTool
+	if goTool == "" {
+		goTool = "go"
+	}
+	return strings.Join(append([]string{goTool}, args...), " ")
 }
 
 // Git pack v2 可以顺序保存完整对象，不需要 Git CLI、增量基线或本地分支。

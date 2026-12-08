@@ -80,6 +80,11 @@ type dockerTestSandboxConfig struct {
 	socketEnv string
 	command   string
 	env       []string
+	// evidenceCommand 是不含沙箱准备脚本的那段命令行，用来回传「跑了哪些命令」。
+	// runDockerTestSandbox 在拼接 mkdir 等准备脚本前把它固定下来：
+	// 准备脚本属于执行环境细节，写进证据只会让页面显示一串无关的 shell 片段，
+	// 而真正要核对的「跑了什么」是紧随其后的那条命令。
+	evidenceCommand string
 }
 
 var backlogGoSandboxEnv = []string{
@@ -113,6 +118,8 @@ func backlogTestSocketEnv() string {
 type sandboxTransfer func(context.Context, string, backlogTestAttachConn, io.Reader) error
 
 func runDockerTestSandbox(ctx context.Context, runID string, files map[string]string, config dockerTestSandboxConfig, stdout, stderr io.Writer) (backlogTestExecution, error) {
+	// 证据里只留真正的测试命令，准备脚本在拼接前记下原样。
+	config.evidenceCommand = config.command
 	config.command = backlogTestSandboxSetup + config.command
 	config.socketEnv = backlogTestSocketEnv()
 	return runDockerSandbox(ctx, runID, config, func() (sandboxTransfer, error) {
@@ -206,7 +213,7 @@ func runDockerSandbox(ctx context.Context, runID string, config dockerTestSandbo
 	if err := engine.json(ctx, http.MethodPost, container+"/start", nil, nil); err != nil {
 		return result, backlogSandboxFailure("无法启动自动测试沙箱，请核对 Docker Engine 和工具链镜像后重试")
 	}
-	result.startedAt, result.sandbox = time.Now().UTC(), created.ID
+	result.startedAt, result.sandbox, result.command = time.Now().UTC(), created.ID, config.evidenceCommand
 	if err := transfer(ctx, created.ID, stream, reader); err != nil {
 		return result, err
 	}

@@ -448,10 +448,13 @@ func (s *Server) readBacklogRun(w http.ResponseWriter, r *http.Request, c reqCtx
 	}
 	writeJSON(w, http.StatusOK, struct {
 		backlogRunView
-		Checks               []domain.BacklogTest          `json:"checks"`
-		Timeline             store.BacklogRunTimeline      `json:"timeline"`
-		Recovery             *backlogRunRecovery           `json:"recovery,omitempty"`
-		CommitEvidence       *store.BacklogRunCommit       `json:"commitEvidence,omitempty"`
+		Checks         []domain.BacklogTest     `json:"checks"`
+		Timeline       store.BacklogRunTimeline `json:"timeline"`
+		Recovery       *backlogRunRecovery      `json:"recovery,omitempty"`
+		CommitEvidence *store.BacklogRunCommit  `json:"commitEvidence,omitempty"`
+		// EvidenceGates 是四类证据各自的闸（ISS-06）。空值表示这一轮还没有提交证据，
+		// 页面不能据此判绿：没有证据就没有闸，而不是「四闸已过」。
+		EvidenceGates        []domain.Gate                 `json:"evidenceGates"`
 		BuildEvidence        *store.BacklogRunBuild        `json:"buildEvidence,omitempty"`
 		RuntimeRetryAfterSeq int                           `json:"runtimeRetryAfterSeq,omitempty"`
 		RuntimeRetryFromSeq  int                           `json:"runtimeRetryFromSeq,omitempty"`
@@ -466,11 +469,23 @@ func (s *Server) readBacklogRun(w http.ResponseWriter, r *http.Request, c reqCtx
 	}{
 		backlogRunView: view, Checks: checks, Timeline: timeline, Recovery: recovery,
 		CommitEvidence: view.CommitEvidence, BuildEvidence: view.BuildEvidence,
+		EvidenceGates:        backlogEvidenceGates(view.CommitEvidence),
 		RuntimeRetryAfterSeq: retryAfter, RuntimeRetryFromSeq: run.RuntimeRetryFromSeq, RuntimeRetryPending: retryPending,
 		RuntimeFailures: failures, RetryPlan: stagePlan, RetryAfterSeq: stageRetryAfter, RetryRunID: run.RetryRunID,
 		RetryParentID: run.RetryParentID, RetryStage: run.RetryStage, RetryBlockedReason: retryBlockedReason,
 	})
 	return nil
+}
+
+// backlogEvidenceGates 把提交证据投影成四条闸（ISS-06）。
+//
+// 没有提交事实时返回空切片而不是四条假闸：连证据都没有的时候，
+// 页面该显示「还没有可核对的提交证据」，不该显示四条「判不了」装作查过。
+func backlogEvidenceGates(commit *store.BacklogRunCommit) []domain.Gate {
+	if commit == nil {
+		return nil
+	}
+	return domain.EvidenceGates(commit.Evidence())
 }
 
 func (s *Server) downloadBacklogWorkspace(w http.ResponseWriter, r *http.Request, c reqCtx) error {

@@ -21,6 +21,12 @@ const outcomes = {
       <dt>Backlog</dt><dd>{{ report.generationId }} · 确认 #{{ report.confirmationSeq }}</dd>
       <dt>测试代码版本</dt><dd><code>{{ report.testCodeDigest || '判不了' }}</code></dd>
       <dt>执行时间</dt><dd>{{ report.executedAt || '判不了' }}</dd>
+      <!-- ISS-06：这一轮测试真跑的命令。旧账本没有这一项时写判不了。 -->
+      <dt>执行命令</dt>
+      <dd data-testid="test-report-command">
+        <code v-if="report.testCommand">{{ report.testCommand }}</code>
+        <span v-else class="muted">判不了：这份测试报告没有回传命令。</span>
+      </dd>
     </dl>
     <p class="small">通过 {{ report.passed }} · 失败 {{ report.failed }} · 未执行 {{ report.notRun }} · 人工验证项 {{ report.manual }}</p>
     <p v-if="report.incomplete" class="small t-warn">未完成 {{ report.incomplete }}</p>
@@ -51,6 +57,7 @@ const outcomes = {
 .report-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; font-size: 12px; }
 .report-facts dt { color: var(--tx-9); }
 .report-facts dd { margin: 0; overflow-wrap: anywhere; }
+.report-facts dd code { white-space: normal; overflow-wrap: anywhere; }
 .report-case { margin-top: 6px; font-size: 12px; }
 .report-case summary { cursor: pointer; }
 </style>

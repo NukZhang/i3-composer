@@ -1,0 +1,180 @@
+{
+  "project": "p72bb",
+  "unit": "evidence-smoke6",
+  "facts": [
+    {
+      "actor": "DA",
+      "at": "2026-12-08T15:31:13Z",
+      "payload": {
+        "atomicCommit": "sha256:d655439febdc59d6eb652bbb06922ff1b72d2a7cfd1fefec2d66f39b2645fc31",
+        "commit": "sha256:e917bb78bc9762f9e455e354249bbeb099d011596f52c64e1c4f5c14e2b9b418",
+        "error": "Backlog Docker 需要已编译的 Linux ELF 可执行文件",
+        "id": "il1byh_backlog_run_3268a5f74775cd27cb3b119e4e93a032",
+        "passedTestIds": [
+          "AC-001"
+        ],
+        "previewReady": false,
+        "stage": "build"
+      },
+      "seq": 25,
+      "type": "backlog.run.finished"
+    },
+    {
+      "actor": "DA",
+      "at": "2026-12-08T15:31:13Z",
+      "payload": {
+        "executor": "i3-pipeline",
+        "id": "il1byh_backlog_run_3268a5f74775cd27cb3b119e4e93a032",
+        "stage": "build",
+        "state": "running",
+        "versionGuarded": true
+      },
+      "seq": 24,
+      "type": "backlog.run.stage.recorded"
+    },
+    {
+      "actor": "DA",
+      "at": "2026-12-08T15:31:13Z",
+      "payload": {
+        "changeStatus": "initial",
+        "confirmationSeq": 13,
+        "id": "il1byh_backlog_run_3268a5f74775cd27cb3b119e4e93a032",
+        "number": "sha256:d655439febdc59d6eb652bbb06922ff1b72d2a7cfd1fefec2d66f39b2645fc31",
+        "snapshotHash": "sha256:81e70c1dafaa21d2b10d756283702e8ad018f8ee868736da4bc4191cf05cafe4",
+        "snapshotSeq": 6,
+        "treeSha": "sha256:d655439febdc59d6eb652bbb06922ff1b72d2a7cfd1fefec2d66f39b2645fc31",
+        "versionGuarded": true,
+        "workspaceDigest": "sha256:bb4caa9f03f6fc0af23e9b08b683613d9df70eaf8bb9c22717dbc4d5a9604bc7"
+      },
+      "seq": 23,
+      "type": "backlog.run.committed"
+    },
+    {
+      "actor": "DA",
+      "at": "2026-12-08T15:31:12Z",
+      "payload": {
+        "executor": "i3-pipeline",
+        "id": "il1byh_backlog_run_3268a5f74775cd27cb3b119e4e93a032",
+        "stage": "commit",
+        "state": "running",
+        "versionGuarded": true
+      },
+      "seq": 22,
+      "type": "backlog.run.stage.recorded"
+    },
+    {
+      "actor": "DA",
+      "at": "2026-12-08T15:31:12Z",
+      "payload": {
+        "confirmationSeq": 13,
+        "executedAt": "2026-12-08T15:31:05.562178Z",
+        "failed": 0,
+        "generationId": "backlog_evidence_smoke6_6_ae9a0713ec2c7dffbeac0211",
+        "id": "il1byh_backlog_run_3268a5f74775cd27cb3b119e4e93a032",
+        "logDigest": "sha256:bb2c67378bccf5eb1b3b487f1e4c99ea7c26ba5feb879de7c199c7e2046ea75f",
+        "manual": 1,
+        "notRun": 0,
+        "passed": 2,
+        "testCodeDigest": "sha256:95b402d2b43845628b47b2f62d3e01adaea67b836af354dab41a6130cdce51c1",
+        "testCommand": "exec /usr/local/go/bin/go test -json -count=1 -mod=readonly -p=2 -timeout=90s ./...",
+        "workspaceDigest": "sha256:bb4caa9f03f6fc0af23e9b08b683613d9df70eaf8bb9c22717dbc4d5a9604bc7"
+      },
+      "seq": 21,
+      "type": "backlog.run.tests.completed"
+    },
+    {
+      "actor": "DA",
+      "at": "2026-12-08T15:31:05Z",
+      "payload": {
+        "executor": "i3-pipeline",
+        "id": "il1byh_backlog_run_3268a5f74775cd27cb3b119e4e93a032",
+        "stage": "tests",
+        "state": "running"
+      },
+      "seq": 20,
+      "type": "backlog.run.stage.recorded"
+    },
+    {
+      "actor": "DA",
+      "at": "2026-12-08T15:31:05Z",
+      "payload": {
+        "id": "il1byh_backlog_run_3268a5f74775cd27cb3b119e4e93a032",
+        "workspaceDigest": "sha256:bb4caa9f03f6fc0af23e9b08b683613d9df70eaf8bb9c22717dbc4d5a9604bc7"
+      },
+      "seq": 19,
+      "type": "backlog.run.source.checked"
+    },
+    {
+      "actor": "DA",
+      "at": "2026-12-08T15:31:02Z",
+      "payload": {
+        "executor": "i3-pipeline",
+        "id": "il1byh_backlog_run_3268a5f74775cd27cb3b119e4e93a032",
+        "stage": "check",
+        "state": "running"
+      },
+      "seq": 18,
+      "type": "backlog.run.stage.recorded"
+    },
+    {
+      "actor": "DA",
+      "at": "2026-12-08T15:31:02Z",
+      "payload": {
+        "digest": "sha256:bb4caa9f03f6fc0af23e9b08b683613d9df70eaf8bb9c22717dbc4d5a9604bc7",
+        "generator": "go-backlog-workspace/v2",
+        "id": "il1byh_backlog_run_3268a5f74775cd27cb3b119e4e93a032"
+      },
+      "seq": 17,
+      "type": "backlog.run.workspace.generated"
+    },
+    {
+      "actor": "DA",
+      "at": "2026-12-08T15:31:02Z",
+      "payload": {
+        "executor": "i3-pipeline",
+        "id": "il1byh_backlog_run_3268a5f74775cd27cb3b119e4e93a032",
+        "versionGuarded": true
+      },
+      "seq": 16,
+      "type": "backlog.run.started"
+    },
+    {
+      "actor": "DA",
+      "at": "2026-12-08T15:31:02Z",
+      "payload": {
+        "id": "il1byh_backlog_run_3268a5f74775cd27cb3b119e4e93a032"
+      },
+      "seq": 15,
+      "type": "backlog.run.contract.admitted"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-08T15:31:01Z",
+      "payload": {
+        "automaticTestIds": [
+          "AC-001"
+        ],
+        "confirmationSeq": 13,
+        "environment": "test",
+        "generationId": "backlog_evidence_smoke6_6_ae9a0713ec2c7dffbeac0211",
+        "id": "il1byh_backlog_run_3268a5f74775cd27cb3b119e4e93a032",
+        "includedStoryIds": [
+          "US-001",
+          "US-002"
+        ],
+        "manualTestIds": [
+          "AC-002"
+        ],
+        "projectId": "p72bb",
+        "registrySeq": 89,
+        "snapshotHash": "sha256:81e70c1dafaa21d2b10d756283702e8ad018f8ee868736da4bc4191cf05cafe4",
+        "snapshotSeq": 6,
+        "taskContractVersion": 1,
+        "unitId": "evidence-smoke6"
+      },
+      "seq": 14,
+      "type": "backlog.run.requested"
+    }
+  ],
+  "runId": "il1byh_backlog_run_3268a5f74775cd27cb3b119e4e93a032"
+}
