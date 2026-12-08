@@ -358,7 +358,18 @@ func (s *Server) appendAgentSessionTurn(w http.ResponseWriter, r *http.Request, 
 	if len(history) >= maxSessionTurns || historyBytes >= maxSessionContext {
 		return errTooLarge
 	}
-	reply, err := s.agentSessions.draft.Run(r.Context(), history, input.Text)
+	// 规则区与「用了哪几版」的事实一起构造：注入什么、记账什么必须是同一份集合，
+	// 否则事后按印记回答「当时用的是哪版规则」会与模型实际看到的不一致。
+	// 旧账本里没有绑定的会话（试点之前创建）不属于任何项目，因此没有规则区。
+	projectID := ""
+	if view.Session.Binding != nil {
+		projectID = view.Session.Binding.ProjectID
+	}
+	applied, err := s.projectRulePrompt(r.Context(), projectID)
+	if err != nil {
+		return err
+	}
+	reply, err := s.agentSessions.draft.Run(r.Context(), history, input.Text, applied.Block)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"code": "SESSION_DRAFT_FAILED", "error": "会话草稿执行失败"})
 		return nil
@@ -386,5 +397,8 @@ func (s *Server) appendAgentSessionTurn(w http.ResponseWriter, r *http.Request, 
 	if err := json.Unmarshal(f.Payload, &committed); err != nil {
 		return err
 	}
+	// 规则印记与回复同一轮落账。写在回复之后：回复没提交，就没有「这一轮用了哪版规则」
+	// 可记；写失败也不回滚回复（账本只追加），印记缺失只让事后核对该轮时判不了。
+	s.recordRuleApplied(r.Context(), c.Role.String(), "superagent-turn/"+input.ID, projectID, applied)
 	return s.respondAgentSessionTurn(w, store.SessionTurnRecord{SessionTurn: committed, Seq: f.Seq, At: f.At}, input.Text)
 }

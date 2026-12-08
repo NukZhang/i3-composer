@@ -57,6 +57,14 @@ const (
 	// ActDecide 是「拍板 L2」的独立动作（ISS-10）。它不放进 guestActs：
 	// 未签会话拿不到它，SuperAgent 也没有签名 Cookie，因此没有 resolve 的入口。
 	ActDecide Act = "decideDecision"
+	// ActRulePropose 是「提出规则候选」（ISS-16）。Agent 与人都能提，但它只写 rule.proposed，
+	// 不是生效；访客也能提，因为提案本身不改任何 Agent 的行为。
+	ActRulePropose Act = "proposeRule"
+	// ActRuleActivate / ActRuleRollback 是「人审后生效」与「回滚」（ISS-16）。
+	// 它们只出现在 workbenchActs：未签会话拿不到，Agent 的接入凭据也不参与这两个动作的鉴权，
+	// 所以「Agent 无法写入生效规则」不是靠接口层的 if，而是权限表里根本没有这一项。
+	ActRuleActivate Act = "activateRule"
+	ActRuleRollback Act = "rollbackRule"
 )
 
 // 签发会话后统一开放工作台操作，角色仍用于待办视角和账本归因。
@@ -64,12 +72,14 @@ var workbenchActs = []Act{
 	ActBrd, ActPrd, ActBacklog, ActBacklogLock, ActBacklogGenerate, ActBacklogRun,
 	ActAnswerBacklogConflict, ActAcceptAT, ActPbc, ActStore, ActAcceptProto,
 	ActBuild, ActTest, ActDeploy, ActConfig, ActTag, ActView, ActSessionRead, ActSessionSend,
-	ActDecide,
+	ActDecide, ActRulePropose, ActRuleActivate, ActRuleRollback,
 }
 
 // 访客沿用原默认视角的动作范围，防止缺失或失效的签名取得新的访问权。
+// ActRulePropose 在名单里（提案不是生效），ActRuleActivate / ActRuleRollback 刻意不在。
 var guestActs = []Act{
 	ActBrd, ActBacklog, ActAcceptAT, ActView, ActAnswerBacklogConflict, ActBacklogRun, ActSessionRead, ActSessionSend,
+	ActRulePropose,
 }
 
 var roleNames = map[Role]string{

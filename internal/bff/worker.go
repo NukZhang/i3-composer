@@ -1,6 +1,9 @@
 package bff
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -112,6 +115,19 @@ func (s *Server) workerRun(w http.ResponseWriter, r *http.Request, c reqCtx) err
 	s.activeWorkers[a.ID] = true
 	s.mu.Unlock()
 	s.publish("", "worker.started", map[string]any{"id": a.ID})
+	// 平台员工也按项目注入生效规则（ISS-16）：它们的产出同样受企业规则约束，
+	// 「当时用的是哪版规则」也必须在账本上回答得出来。项目取任务附带的单元所属项目。
+	projectID := ""
+	if in.Unit != "" {
+		projectID = s.projectOfUnit(r.Context(), in.Unit)
+	}
+	applied, err := s.projectRulePrompt(r.Context(), projectID)
+	if err != nil {
+		s.mu.Lock()
+		delete(s.activeWorkers, a.ID)
+		s.mu.Unlock()
+		return err
+	}
 	result, err := func() (agentexec.Completion, error) {
 		defer func() {
 			s.mu.Lock()
@@ -120,6 +136,9 @@ func (s *Server) workerRun(w http.ResponseWriter, r *http.Request, c reqCtx) err
 			s.publish("", "worker.finished", map[string]any{"id": a.ID})
 		}()
 		instruction := "你是" + a.Name + "。\n\n" + job.Instruction + "\n" + workerCommonPrompt
+		if applied.Block != "" {
+			instruction += "\n" + applied.Block
+		}
 		return s.WorkerModel.Complete(r.Context(), instruction, task)
 	}()
 	if err == nil && headDigest != "" {
@@ -134,9 +153,32 @@ func (s *Server) workerRun(w http.ResponseWriter, r *http.Request, c reqCtx) err
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return nil
 	}
+	s.recordRuleApplied(r.Context(), a.ID, "worker/"+a.ID+"/"+taskDigest(task), projectID, applied)
 	slog.Info("平台员工任务完成", "worker", a.ID, "model", result.Model, "requestId", result.RequestID, "tokens", result.Tokens, "ms", result.Ms)
 	writeJSON(w, http.StatusOK, result)
 	return nil
+}
+
+// taskDigest 是规则印记的幂等键：同一岗位、同一份任务重发时只落一条印记。
+// 用摘要而不是轮次号：平台员工没有轮次，任务的正文就是它的身份。
+func taskDigest(task string) string {
+	sum := sha256.Sum256([]byte(task))
+	return hex.EncodeToString(sum[:16])
+}
+
+// projectOfUnit 取单元所属项目。读不到就返回空串（不注入规则），
+// 不让一次规则读取失败挡住员工干活。
+func (s *Server) projectOfUnit(ctx context.Context, unitID string) string {
+	units, err := s.loadUnits(ctx)
+	if err != nil {
+		return ""
+	}
+	for _, u := range units.Units {
+		if u.ID == unitID {
+			return u.Proj
+		}
+	}
+	return ""
 }
 
 func (s *Server) workerEvidence(r *http.Request, workerID, unitID string) (map[string]any, error) {
