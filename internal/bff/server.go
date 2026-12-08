@@ -64,6 +64,7 @@ type Server struct {
 	testRuntimeMu       sync.Mutex
 	prototypeSnapshotMu sync.Mutex
 	releaseMu           sync.Mutex
+	strictTestReleases  bool
 	gitLabSIT           *gitLabSITTarget
 	unitRegistryMu      sync.Mutex
 	activeWorkers       map[string]bool // 本进程内正在处理的模型请求。
@@ -72,7 +73,8 @@ type Server struct {
 func NewServer(log *store.Store, d *dapr.Client, sess *Sessions, comp string) *Server {
 	return &Server{Log: log, Dapr: d, Sess: sess, Comp: comp,
 		Exec: &agentexec.Exec{}, agentInvokeDigest: agentInvokeVerifier(os.Getenv("I3_AGENT_INVOKE_TOKEN_SHA256")),
-		subs: map[chan string]struct{}{}, activeWorkers: map[string]bool{}}
+		strictTestReleases: os.Getenv("I3_RELEASE_TEST_REQUIRE_GIT_REVIEW") == "1",
+		subs:               map[chan string]struct{}{}, activeWorkers: map[string]bool{}}
 }
 
 // wfName 是本实例使用的 workflow 名；没配就用默认名。

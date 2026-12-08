@@ -25,11 +25,24 @@ type ReleaseUnit struct {
 	Tag        string                `json:"tag"`
 	Commit     string                `json:"commit"`
 	Digest     string                `json:"digest"`
+	GitReview  *ReleaseGitReview     `json:"gitReview,omitempty"`
 	Binary     bool                  `json:"binary"`
 	URL        string                `json:"url,omitempty"` // Agent 产物没有进程，就是空
 	BrowserURL string                `json:"browserUrl,omitempty"`
 	RuntimeID  string                `json:"runtimeId,omitempty"`
 	Status     string                `json:"status"` // deployed | activated | rolledback
+}
+
+// ReleaseGitReview 是写批次时从 Git 核对的合并证据。历史批次没有这部分仍可重放。
+type ReleaseGitReview struct {
+	Provider  string `json:"provider"`
+	Repo      string `json:"repo"`
+	Number    string `json:"number"`
+	URL       string `json:"url"`
+	Base      string `json:"base"`
+	HeadSHA   string `json:"headSha"`
+	State     string `json:"state"`
+	CheckedAt string `json:"checkedAt"`
 }
 
 // RemoteRelease 保存可恢复的 GitLab 发布证据。

@@ -420,14 +420,19 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 
 	// 先把整批锁定清单算出来：任何一个没就绪就整批不发，不落地半批。
 	var locked []store.ReleaseUnit
-	var views = map[string]*store.View{}
+	reviewSnapshots := make(map[string]releaseReviewSnapshot)
+	requireGitReview := in.Env == "生产" || in.Env == "预发" || s.strictTestReleases
 	builtBy := map[string]string{}
 	for _, id := range in.Units {
 		u, ok := byID[id]
 		if !ok {
 			return fmt.Errorf("%w：单元 %s 不属于项目 %s", errBadRequest, id, proj)
 		}
-		v, err := s.load(r, id)
+		facts, err := s.Log.Load(r.Context(), id)
+		if err != nil {
+			return err
+		}
+		v, err := store.Project(id, facts)
 		if err != nil {
 			return err
 		}
@@ -448,27 +453,45 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 			ID: u.ID, Name: u.Name, Kind: u.Kind, AgentID: u.AgentID,
 			Tag: h.Tag, Commit: h.No, Digest: h.Digest, Binary: v.Binaries[h.No], Execution: h.Execution,
 		})
-		views[u.ID] = v
-		// 记下 digest 是哪次构建落账的：产物找不到时要能回答「谁算出这个 digest」，
-		// 否则「不在仓库里」只是一句把排查推给人的话（#52）。
-		{
-			facts, err := s.Log.Load(r.Context(), id)
+		// 只有纯定义交付沿用 Agent 的闸；旧记录若包含可执行产物仍须有 Git 证据。
+		if requireGitReview && (domain.ParseKind(u.Kind) != domain.KindAgent || v.Binaries[h.No] || h.Execution != nil) {
+			code, _ := domain.Find(v.Versions, domain.Code, h.Tree[domain.Code])
+			boundary, err := store.BacklogSourceBoundary(u, facts)
 			if err != nil {
 				return err
 			}
-			// 取最后一条产出同一 digest 的构建：账本上多次构建同一个字节是正常的。
-			for _, f := range facts {
-				if f.Type != store.FactBuildSucceeded {
-					continue
-				}
-				var p struct {
-					Commit string `json:"commit"`
-					Digest string `json:"digest"`
-				}
-				if json.Unmarshal(f.Payload, &p) == nil && p.Digest == h.Digest {
-					builtBy[id] = fmt.Sprintf("build.succeeded seq=%d · actor=%s · %s", f.Seq, f.Actor, f.At)
-				}
+			currentFacts := facts[boundary:]
+			if u.ScopeStartSeq > 0 && boundary == 0 {
+				// 历史记录缺少新归属的账本边界，原项目的评审无法为当前项目作证。
+				currentFacts = nil
 			}
+			reviewSnapshots[id] = releaseReviewSnapshot{commit: h, files: code.Files, facts: currentFacts, seq: len(facts)}
+		}
+		// 记下 digest 是哪次构建落账的：产物找不到时要能回答「谁算出这个 digest」，
+		// 否则「不在仓库里」只是一句把排查推给人的话（#52）。
+		// 取最后一条产出同一 digest 的构建：账本上多次构建同一个字节是正常的。
+		for _, f := range facts {
+			if f.Type != store.FactBuildSucceeded {
+				continue
+			}
+			var p struct {
+				Commit string `json:"commit"`
+				Digest string `json:"digest"`
+			}
+			if json.Unmarshal(f.Payload, &p) == nil && p.Digest == h.Digest {
+				builtBy[id] = fmt.Sprintf("build.succeeded seq=%d · actor=%s · %s", f.Seq, f.Actor, f.At)
+			}
+		}
+	}
+
+	if len(reviewSnapshots) > 0 {
+		block, err := s.verifyReleaseGitReviews(r.Context(), proj, uv.Seq, locked, reviewSnapshots)
+		if err != nil {
+			return err
+		}
+		if block != nil {
+			writeJSON(w, http.StatusBadRequest, block)
+			return nil
 		}
 	}
 

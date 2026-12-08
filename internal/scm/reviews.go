@@ -32,12 +32,27 @@ type ReviewRef struct {
 
 // Review 是归一化后的评审状态。
 type Review struct {
-	Number string
-	URL    string
-	State  string // open | merged | closed
-	Merged bool
-	Head   string
-	Base   string
+	Number      string
+	URL         string
+	State       string // open | merged | closed
+	Merged      bool
+	MergeKnown  bool
+	Head        string
+	Base        string
+	HeadSHA     string
+	description string
+	sameRepo    bool
+}
+
+// MatchesDelivery 核对远端本身的源仓库、目标仓库、分支和交付标识。
+func (r Review) MatchesDelivery(head, base, marker string) bool {
+	return r.sameRepo && r.Head == head && r.Base == base && hasDeliveryMarker(r.description, marker)
+}
+
+func hasDeliveryMarker(description, marker string) bool {
+	// 平台可能规范化换行，标识仍须是正文中独立的一行。
+	description = strings.ReplaceAll(description, "\r\n", "\n")
+	return strings.Contains("\n"+description+"\n", "\n"+marker+"\n")
 }
 
 // CreateReview 开一个 PR/MR。
@@ -123,9 +138,7 @@ func FindDeliveryReview(ctx context.Context, client *http.Client, req ReviewRequ
 			if review.Head != req.Head || review.Base != req.Base || (known && !sameRepo) {
 				continue
 			}
-			// 平台可能规范化换行，标识仍须是正文中独立的一行。
-			description = strings.ReplaceAll(description, "\r\n", "\n")
-			if !known || !strings.Contains("\n"+description+"\n", "\n"+marker+"\n") ||
+			if !known || !hasDeliveryMarker(description, marker) ||
 				review.Number == "0" || review.URL == "" || review.State == "unknown" {
 				unknown = true
 				continue
@@ -147,6 +160,7 @@ func FindDeliveryReview(ctx context.Context, client *http.Client, req ReviewRequ
 
 type reviewBranch struct {
 	Ref  string `json:"ref"`
+	SHA  string `json:"sha"`
 	Repo struct {
 		Name string `json:"full_name"`
 	} `json:"repo"`
@@ -160,6 +174,7 @@ type deliveryReviewRow struct {
 	Body          string       `json:"body"`
 	Description   string       `json:"description"`
 	State         string       `json:"state"`
+	Merged        *bool        `json:"merged"`
 	MergedAt      string       `json:"merged_at"`
 	Head          reviewBranch `json:"head"`
 	Base          reviewBranch `json:"base"`
@@ -167,6 +182,11 @@ type deliveryReviewRow struct {
 	TargetBranch  string       `json:"target_branch"`
 	SourceProject int          `json:"source_project_id"`
 	TargetProject int          `json:"target_project_id"`
+	ProjectID     int          `json:"project_id"`
+	SHA           string       `json:"sha"`
+	DiffRefs      struct {
+		HeadSHA string `json:"head_sha"`
+	} `json:"diff_refs"`
 }
 
 func (r deliveryReviewRow) asDelivery(provider, repo string) (review Review, description string, known, sameRepo bool) {
@@ -189,43 +209,45 @@ func GetReview(ctx context.Context, client *http.Client, ref ReviewRef) (Review,
 	if err != nil {
 		return Review{}, err
 	}
+	repo := strings.Trim(ref.Repo, "/")
+	var endpoint string
 	switch ref.Provider {
 	case "github":
-		var out struct {
-			Number  int    `json:"number"`
-			HTMLURL string `json:"html_url"`
-			State   string `json:"state"`
-			Merged  bool   `json:"merged"`
-			Head    struct {
-				Ref string `json:"ref"`
-			} `json:"head"`
-			Base struct {
-				Ref string `json:"ref"`
-			} `json:"base"`
-		}
-		u := base + "/repos/" + strings.Trim(ref.Repo, "/") + "/pulls/" + url.PathEscape(ref.Number)
-		if err := ref.do(ctx, client, http.MethodGet, u, nil, &out); err != nil {
-			return Review{}, fmt.Errorf("读取评审 %s：%w", ref.Number, err)
-		}
-		return Review{Number: fmt.Sprint(out.Number), URL: out.HTMLURL,
-			State: normalizeState(out.State, out.Merged), Merged: out.Merged,
-			Head: out.Head.Ref, Base: out.Base.Ref}, nil
+		endpoint = base + "/repos/" + repo + "/pulls/"
 	case "gitlab":
-		var out struct {
-			IID    int    `json:"iid"`
-			WebURL string `json:"web_url"`
-			State  string `json:"state"`
-		}
-		u := base + "/projects/" + url.PathEscape(ref.Repo) + "/merge_requests/" + url.PathEscape(ref.Number)
-		if err := ref.do(ctx, client, http.MethodGet, u, nil, &out); err != nil {
-			return Review{}, fmt.Errorf("读取评审 %s：%w", ref.Number, err)
-		}
-		// GitLab 没有单独的 merged 字段：state 直接给 merged，并且合并后再关闭仍是 merged。
-		merged := strings.EqualFold(out.State, "merged")
-		return Review{Number: fmt.Sprint(out.IID), URL: out.WebURL,
-			State: normalizeState(out.State, merged), Merged: merged}, nil
+		endpoint = base + "/projects/" + url.PathEscape(repo) + "/merge_requests/"
 	}
-	return Review{}, fmt.Errorf("不支持的提供方 %q", ref.Provider)
+	var out deliveryReviewRow
+	if err := ref.do(ctx, client, http.MethodGet, endpoint+url.PathEscape(ref.Number), nil, &out); err != nil {
+		return Review{}, fmt.Errorf("读取评审 %s：%w", ref.Number, err)
+	}
+	review, description, known, sameRepo := out.asDelivery(ref.Provider, repo)
+	review.description, review.sameRepo = description, known && sameRepo
+	if ref.Provider == "github" {
+		// 单条 PR 读回以 merged 字段为准，缺字段时生产门禁仍需判不了。
+		review.MergeKnown = out.Merged != nil
+		review.Merged = review.MergeKnown && *out.Merged
+		review.State = normalizeState(out.State, review.Merged)
+		review.HeadSHA = out.Head.SHA
+		return review, nil
+	}
+	// GitLab 的 state 是合并结论，diff_refs 绑定评审使用的源提交。
+	review.Merged = strings.EqualFold(out.State, "merged")
+	review.State = normalizeState(out.State, review.Merged)
+	review.MergeKnown = review.State != "unknown"
+	review.sameRepo = review.sameRepo && out.ProjectID == out.TargetProject
+	if id, err := strconv.Atoi(repo); err == nil {
+		review.sameRepo = review.sameRepo && out.TargetProject == id
+	}
+	review.HeadSHA = out.SHA
+	if sha := out.DiffRefs.HeadSHA; sha != "" {
+		if out.SHA == "" || strings.EqualFold(out.SHA, sha) {
+			review.HeadSHA = sha
+		} else {
+			review.HeadSHA = ""
+		}
+	}
+	return review, nil
 }
 
 // normalizeState 把两家的状态词收成三态。

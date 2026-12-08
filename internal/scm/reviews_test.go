@@ -8,6 +8,50 @@ import (
 	"testing"
 )
 
+func TestGitHubReviewDeliveryEvidence(t *testing.T) {
+	const marker = "<!-- i3-delivery:exact -->"
+	const head = "i3/unit/1.0.1"
+	const repo = "owner/repo"
+	sha := strings.Repeat("a", 40)
+	for _, tc := range []struct {
+		name, sourceRepo string
+		merged           *bool
+		match            bool
+	}{
+		{name: "same repo", sourceRepo: repo, merged: new(true), match: true},
+		{name: "fork", sourceRepo: "another/repo", merged: new(true)},
+		{name: "missing merge flag", sourceRepo: repo, match: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/repos/owner/repo/pulls/7" {
+					t.Errorf("意外的 GitHub 请求 %s %s", r.Method, r.URL)
+				}
+				body := map[string]any{"number": 7, "html_url": "https://github.com/owner/repo/pull/7",
+					"body": "交付说明\r\n" + marker + "\r\n", "state": "closed",
+					"head": map[string]any{"ref": head, "sha": sha, "repo": map[string]string{"full_name": tc.sourceRepo}},
+					"base": map[string]any{"ref": "main", "repo": map[string]string{"full_name": repo}},
+				}
+				if tc.merged != nil {
+					body["merged"] = *tc.merged
+				}
+				_ = json.NewEncoder(w).Encode(body)
+			}))
+			defer srv.Close()
+			rv, err := GetReview(t.Context(), srv.Client(), ReviewRef{
+				Ref: Ref{Provider: "github", Repo: repo, BaseURL: srv.URL}, Number: "7",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rv.MatchesDelivery(head, "main", marker) != tc.match || rv.HeadSHA != sha ||
+				rv.MergeKnown != (tc.merged != nil) || rv.Merged != (tc.merged != nil) {
+				t.Fatalf("GitHub 评审证据不符：%+v", rv)
+			}
+		})
+	}
+}
+
 // 评审的两条边界：
 //   - 两家平台的请求形状不同，且失败必须带平台原文（不然人只能猜）；
 //   - GitHub 的 closed 可能是「合并即关闭」，不能一律读成评审未通过。
