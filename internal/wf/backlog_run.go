@@ -178,12 +178,14 @@ func (a *Activities) executeBacklogRun(ctx context.Context, in BacklogRunInput) 
 				BacklogRunExecution: store.BacklogRunExecution{ID: run.ID, Stage: "workflow", Error: err.Error()},
 			})
 		}
+		// backlog.run.started 同时把「生成代码工作区」推到 running，所以执行者也要跟着它落账：
+		// 后面的 stage 事实对已经在跑的节点不再重复登记，补不上这一步的「谁在干」。
+		started := store.BacklogRunStartedRecord{ID: in.ID, Executor: backlogStageExecutor("generate")}
 		if condition.Guard != nil {
-			_, err = log.Append(ctx, in.UnitID, store.FactBacklogRunStarted, "DA",
-				map[string]any{"id": in.ID, "versionGuarded": true}, condition)
+			started.VersionGuarded = true
+			_, err = log.Append(ctx, in.UnitID, store.FactBacklogRunStarted, "DA", started, condition)
 		} else {
-			_, err = log.AppendOp(ctx, in.UnitID, in.ID+"/start", store.FactBacklogRunStarted, "DA",
-				map[string]string{"id": in.ID}, condition)
+			_, err = log.AppendOp(ctx, in.UnitID, in.ID+"/start", store.FactBacklogRunStarted, "DA", started, condition)
 		}
 		if err != nil {
 			return store.BacklogRunExecution{}, err
@@ -343,10 +345,11 @@ func recordBacklogStage(ctx context.Context, log *store.Store, in BacklogRunInpu
 	var fact store.Fact
 	if condition != nil && condition.Guard != nil {
 		payload := store.BacklogRunStageRecord{ID: in.ID, Stage: stage, State: state, Evidence: evidence, VersionGuarded: true,
-			RuntimeAttemptID: in.RuntimeAttemptID}
+			RuntimeAttemptID: in.RuntimeAttemptID, Executor: backlogStageExecutor(stage)}
 		fact, err = log.Append(ctx, in.UnitID, store.FactBacklogRunStage, "DA", payload, *condition)
 	} else {
-		payload := store.BacklogRunStageRecord{ID: in.ID, Stage: stage, State: state, Evidence: evidence}
+		payload := store.BacklogRunStageRecord{ID: in.ID, Stage: stage, State: state, Evidence: evidence,
+			Executor: backlogStageExecutor(stage)}
 		fact, err = log.AppendOp(ctx, in.UnitID, in.ID+"/stage/"+stage+"/"+state, store.FactBacklogRunStage, "DA", payload,
 			store.AppendCondition{AfterSeq: len(facts)})
 	}
@@ -696,6 +699,21 @@ func (a *Activities) testBacklogWorkspace(ctx context.Context, log *store.Store,
 	}
 	return recorded.BacklogTestReport, nil
 }
+
+// backlogExecutor 是 Backlog 自动执行六步的平台执行者名，与 wf 常规五步、
+// spec.delivery 落账用的同一个名字（i3-pipeline），不另造新概念。
+const backlogExecutor = "i3-pipeline"
+
+// backlogStageExecutor 给出这一步实际干活的执行者。
+//
+// 为什么不拿事实的 actor：actor 记的是发起角色（PA/DA），人发起、机器干活。
+// Backlog 自动跑的六步都在工作台执行侧完成：生成器在工作台里生成代码工作区，
+// 检查、测试、提交、构建、启动容器也都是工作台执行侧做的，没有外部 Agent 参与，
+// 所以执行者是平台执行器而不是某个 X 团队成员。
+//
+// 参数保留阶段名：哪一步以后交给外部 Agent（如 x-fe 接生成、x-qa 接验收），
+// 只需在这里按 stage 分流，账本与投影的形状不动。
+func backlogStageExecutor(stage string) string { return backlogExecutor }
 
 func bindBacklogTestReport(report *store.BacklogTestReport, run store.BacklogRun, digest string) {
 	report.WorkspaceDigest, report.GenerationID, report.ConfirmationSeq = digest, run.GenerationID, run.ConfirmationSeq

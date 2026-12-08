@@ -14,6 +14,24 @@ type BacklogRunStageRecord struct {
 	Evidence         string `json:"evidence,omitempty"`
 	VersionGuarded   bool   `json:"versionGuarded,omitempty"`
 	RuntimeAttemptID string `json:"runtimeAttemptId,omitempty"`
+	// Executor 是真正干这一步的执行者（X 团队成员或平台执行器）。
+	//
+	// 为什么不拿事实的 actor：actor 记的是发起角色（PA/DA），人发起、机器干活，
+	// 五角色与六步对不齐就出在这里。旧账本没有这一项，投影保持空值，由读取端
+	// 如实标「判不了」，不回填一个猜的执行者（宪法 II）。
+	Executor string `json:"executor,omitempty"`
+}
+
+// BacklogRunStartedRecord 是 backlog.run.started 的事实正文。
+//
+// 这条事实同时把「生成代码工作区」这一步推到 running，所以它也要带上执行者：
+// 否则 generate 节点的执行者只能从后面 stage 事实里补，而 applyStage 对
+// 已经在跑的节点不重复登记，补不上。旧账本没有 executor 字段，解码为空，投影
+// 保持空值，由读取端如实标「判不了」，不回填一个猜的执行者（宪法 II）。
+type BacklogRunStartedRecord struct {
+	ID             string `json:"id"`
+	VersionGuarded bool   `json:"versionGuarded,omitempty"`
+	Executor       string `json:"executor,omitempty"`
 }
 
 type BacklogRunTimeline struct {
@@ -30,6 +48,10 @@ type BacklogRunTimelineStep struct {
 	FinishedAt string                       `json:"finishedAt,omitempty"`
 	Evidence   []BacklogRunTimelineEvidence `json:"evidence,omitempty"`
 	Error      *BacklogRunTimelineError     `json:"error,omitempty"`
+
+	// Executor 是这一步实际干活的执行者，与 Actor（发起角色）分开：
+	// 旧账本没有这一项时为空，读取端要如实标「判不了」，不能拿 Actor 冒充。
+	Executor string `json:"executor,omitempty"`
 }
 
 type BacklogRunTimelineEvidence struct {
@@ -70,7 +92,7 @@ func (run *BacklogRun) applyStage(fact Fact) error {
 		if run.Status == "queued" && event.Stage == "runtime" && event.State == "running" &&
 			run.BuildEvidence != nil && run.CommitEvidence != nil && run.timelineSteps["runtime"].State == "" {
 			run.Status = "running"
-			run.recordStage(fact, "runtime", "running")
+			run.recordStageExecuted(fact, "runtime", "running", event.Executor)
 		}
 		return nil
 	}
@@ -97,17 +119,17 @@ func (run *BacklogRun) applyStage(fact Fact) error {
 	switch event.State {
 	case "running":
 		if run.timelineSteps[event.Stage].State == "" {
-			run.recordStage(fact, event.Stage, event.State)
+			run.recordStageExecuted(fact, event.Stage, event.State, event.Executor)
 		}
 	case "passed":
 		if run.timelineSteps[event.Stage].State != "running" {
 			return nil
 		}
 		if event.Stage == "recover" {
-			run.recordStage(fact, event.Stage, event.State)
+			run.recordStageExecuted(fact, event.Stage, event.State, event.Executor)
 		}
 		if (event.Stage == "commit" || event.Stage == "build") && event.Evidence != "" {
-			run.recordStage(fact, event.Stage, event.State)
+			run.recordStageExecuted(fact, event.Stage, event.State, event.Executor)
 			step := run.timelineSteps[event.Stage]
 			kind := "commit"
 			if event.Stage == "build" {
@@ -167,11 +189,22 @@ func (run BacklogRun) StageEvidence(stage string) string {
 }
 
 func (run *BacklogRun) recordStage(fact Fact, id, state string) {
+	run.recordStageExecuted(fact, id, state, "")
+}
+
+// recordStageExecuted 记一个节点，并把执行者一起记下。
+//
+// 执行者来自事实本身（stage 事实的 executor 字段），不由投影猜：
+// 一次节点可以由不同执行者接力（例如 CI 接续本机），只认最后一条开始该节点的事实。
+func (run *BacklogRun) recordStageExecuted(fact Fact, id, state, executor string) {
 	if run.timelineSteps == nil {
 		run.timelineSteps = make(map[string]BacklogRunTimelineStep)
 	}
 	step := run.timelineSteps[id]
 	step.ID, step.State, step.Actor = id, state, fact.Actor
+	if executor != "" {
+		step.Executor = executor
+	}
 	if state == "running" {
 		step.StartedAt = fact.At
 	} else {
