@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>i3 对话工作台</title>
+<style>
+:root{
+  --bg:#0c0e12; --card:#121620; --side:#0f1218; --inset:#111620;
+  --line:#222834; --line-e:#1a1f27; --line-g:#262d39;
+  --txt:#e6e9ef; --sub:#8a93a3; --faint:#6d7584;
+  --accent:#f08a5d; --accent-deep2:#e2703f; --accentbg:#1a1310; --accenttx:#f4a97f;
+  --info:#7db8e8; --infobg:#152435; --infoline:#1f3a58;
+  --warn:#eab06a; --warnbg:#2c2213; --warnline:#4a3a1c;
+  --ok:#54d29b; --okbg:#0f261d; --okline:#1d4636;
+  --gray:#1a1e26;
+}
+body.light{
+  --bg:#eef1f5; --card:#ffffff; --side:#f8f9fb; --inset:#f4f6f9;
+  --line:#e5e9f0; --line-e:#eef1f6; --line-g:#e6eaf1;
+  --txt:#11151c; --sub:#6b7482; --faint:#787f8d;
+  --accent:#e2632a; --accent-deep2:#d95b25; --accentbg:#fff1e8; --accenttx:#e2632a;
+  --info:#1f6cb0; --infobg:#ecf4fb; --infoline:#c9def2;
+  --warn:#a0721a; --warnbg:#fdf6e9; --warnline:#ecd9b4;
+  --ok:#12855a; --okbg:#e9f8f1; --okline:#bfe6d3;
+  --gray:#f2f4f8;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:13px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+h3{font-size:13px;font-weight:600;margin:0}
+code{font-family:"SF Mono",Menlo,Consolas,monospace}
+.hd{display:flex;align-items:center;gap:12px;padding:12px 20px;background:var(--card);border-bottom:1px solid var(--line)}
+.logo{background:var(--accent);color:#fff;border-radius:6px;padding:1px 7px;font-size:12px}
+.hd .t{font-weight:600}
+.spacer{flex:1}
+.btn{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border-radius:7px;border:1px solid var(--line-g);background:var(--card);color:var(--txt);font:inherit;font-size:12.5px;cursor:pointer}
+.btn.primary{background:linear-gradient(135deg,var(--accent),var(--accent-deep2));border-color:var(--accent-deep2);color:#fff;font-weight:600}
+.btn.ghost{color:var(--sub)}
+.wrap{display:grid;grid-template-columns:250px 1fr 312px;min-height:calc(100vh - 53px)}
+@media(max-width:1100px){.wrap{grid-template-columns:200px 1fr}.right{display:none}}
+.col{border-right:1px solid var(--line);background:var(--side);padding:14px}
+.right{border-right:0;border-left:1px solid var(--line)}
+.main{padding:16px 20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:11px}
+.ch{display:flex;align-items:center;gap:8px;margin-bottom:9px}
+.small{font-size:11.5px}.muted{color:var(--sub)}.faint{color:var(--faint)}
+.tag{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;padding:1.5px 7px;border-radius:5px;background:var(--gray);color:var(--sub);border:1px solid var(--line-g);white-space:nowrap}
+.tag.t-run{background:var(--infobg);color:var(--info);border-color:var(--infoline)}
+.tag.t-wait{background:var(--warnbg);color:var(--warn);border-color:var(--warnline)}
+.tag.t-ok{background:var(--okbg);color:var(--ok);border-color:var(--okline)}
+.tag.t-sa{background:var(--accentbg);color:var(--accenttx);border-color:var(--accent-deep2)}
+.goal{border:1px solid var(--line);border-radius:10px;padding:9px 11px;margin-bottom:8px;background:var(--card);cursor:pointer}
+.goal.sel{border-color:var(--accent);background:var(--accentbg)}
+.goal .t{font-weight:600;font-size:12px}
+.goal .m{font-size:11px;color:var(--faint);margin-top:2px}
+.kv{border:1px solid var(--line);border-radius:8px;padding:7px 9px;margin-bottom:7px;background:var(--card)}
+.kv .t{font-size:11px}
+.kv .m{font-size:10px;color:var(--faint)}
+.transcript{background:var(--inset);border:1px solid var(--line);border-radius:10px;padding:12px;max-height:400px;overflow:auto}
+.msg{margin-bottom:12px}
+.msg .who{font-size:11px;color:var(--faint);margin-bottom:3px}
+.msg .bd{border-left:2px solid var(--accent);padding-left:9px}
+.msg.human .bd{border-color:var(--info)}
+.disp{border:1px solid var(--accent-deep2);background:var(--accentbg);border-radius:10px;padding:9px 11px;margin-bottom:10px;font-size:12px}
+.disp .m{color:var(--sub);font-size:11px;margin-top:4px}
+.dec{border:1px solid var(--warnline);background:var(--warnbg);border-radius:10px;padding:9px 11px;margin-bottom:10px}
+.dec .q{font-size:12px;margin-bottom:6px}
+.dec .acts{display:flex;gap:6px}
+.dec.resolved{border-color:var(--line);background:var(--gray)}
+.prog{display:flex;align-items:center;gap:8px;color:var(--faint);font-size:11px;margin:12px 0}
+.prog:before,.prog:after{content:"";flex:1;height:1px;background:var(--line)}
+.tool{border:1px solid var(--line);border-radius:8px;padding:7px 10px;background:var(--card);margin-bottom:10px;font-size:12px}
+.tool .r{color:var(--sub);font-size:11px;margin-top:3px}
+.queued{display:inline-block;background:var(--gray);border-radius:5px;font-size:10px;padding:0 5px;color:var(--sub);margin-left:6px}
+.composer{display:flex;gap:8px;margin-top:10px;align-items:flex-end}
+.composer textarea{flex:1;border:1px solid var(--line);border-radius:10px;padding:8px 10px;font:inherit;font-size:12.5px;min-height:56px;resize:vertical;background:var(--inset);color:var(--txt)}
+.composer select{border:1px solid var(--line);border-radius:7px;padding:6px;font:inherit;font-size:11.5px;background:var(--card);color:var(--txt)}
+.worker{border:1px solid var(--line);border-radius:10px;padding:9px 11px;margin-bottom:8px;background:var(--card);cursor:pointer}
+.worker.sel{border-color:var(--info)}
+.worker .top{display:flex;align-items:center;gap:8px}
+.worker .nm{font-weight:600;font-size:12px}
+.worker .m{font-size:11px;color:var(--faint);margin-top:3px}
+.ro{background:var(--inset);border:1px dashed var(--line);border-radius:10px;padding:9px 11px;font-size:11px;color:var(--sub);margin-bottom:10px}
+.ro .l{margin-bottom:6px}
+.ro .w{color:var(--faint);font-size:10px}
+.acts{display:flex;gap:6px}
+.toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:var(--card);border:1px solid var(--line-g);color:var(--txt);padding:7px 15px;border-radius:8px;font-size:12px;opacity:0;transition:opacity .2s;pointer-events:none}
+.toast.on{opacity:1}
+</style>
+</head>
+<body>
+<div class="hd">
+  <span class="logo">i3</span><span class="t">对话工作台</span>
+  <span class="spacer"></span>
+  <button class="btn ghost" onclick="document.body.classList.toggle('light')">切换主题</button>
+  <button class="btn ghost" onclick="toast('返回交付工作台')">返回交付工作台</button>
+</div>
+
+<div class="wrap">
+  <div class="col">
+    <div class="card" style="background:var(--accentbg);border-color:var(--accent-deep2)">
+      <div class="ch"><h3>SuperAgent</h3><span class="spacer"></span><span class="tag t-sa">调度中</span></div>
+      <div class="small muted">claude-sonnet</div>
+      <div class="small faint" style="margin-top:4px">管理 2 个 Worker</div>
+    </div>
+    <div class="ch"><h3>Goal</h3><span class="spacer"></span><button class="btn ghost" onclick="toast('新建 Goal')">新建</button></div>
+    <div class="goal sel"><div class="t">对账差异修复</div><div class="m">2 个 Worker · <span id="goalState">1 条待拍板</span></div></div>
+    <div class="goal" onclick="toast('切换 Goal')"><div class="t">门店运营工作台</div><div class="m">等待原型差异确认</div></div>
+    <div class="kv" style="margin-top:12px"><div class="t" id="mat">尚未生成交付项</div>
+      <div class="acts" style="margin-top:6px" id="matBtn"><button class="btn primary" onclick="materialize()">生成 backlog</button></div></div>
+  </div>
+
+  <div class="main">
+    <div class="card">
+      <div class="ch"><h3>与 SuperAgent 的对话</h3><span class="spacer"></span>
+        <button class="btn ghost" onclick="toast('交付台查看进度与证据')">在交付台查看</button></div>
+      <div class="transcript" id="chat"></div>
+      <div class="composer">
+        <textarea id="input" placeholder="提需求、补约束、改方向"></textarea>
+        <select id="mode"><option value="queue">排队</option><option value="steer">插话</option></select>
+        <button class="btn primary" onclick="send()">发送</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="col right">
+    <div class="ch"><h3>Worker 作业</h3></div>
+    <div id="workers"></div>
+    <div id="insp"></div>
+    <div class="ch" style="margin-top:14px"><h3>git 基线</h3></div>
+    <div class="kv"><div class="t">worktree → 交付分支 → PR/MR</div><div class="m">wt-7f2a · wt-81c4</div></div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const ev=[
+ {k:'text',who:'human',t:'对账差异要修，历史账单不能重算。'},
+ {k:'text',who:'agent',t:'明白。我拆成两个并行作业：对账计算改 decimal、接口返回结构对齐 spec。历史账单保护会写进两边约束。'},
+ {k:'dispatch',t:'已派工 2 个 Worker',m:'编码 A · 对账计算　|　编码 B · 接口结构'},
+ {k:'progress',t:'编码 B 完成构建 · digest sha256:9be3…'},
+ {k:'tool',r:'SuperAgent 汇总：go test ./... 通过 44 / 46 · 2 条需你拍板'},
+ {k:'decision',id:'dec-1',q:'编码 A 提问（由我转达）：2 条失败用例涉及历史账单重算，是否纳入本轮？',opts:['纳入','不纳入']},
+ {k:'text',who:'agent',t:'你拍板后，我会把结论连同迁移保护要求一起带回给编码 A，不需要你去找它。'}
+];
+const workers=[
+ {id:'a',n:'编码 A',scope:'对账计算改 decimal',st:'等待拍板',mins:12,wt:'wt-7f2a',
+  log:[['agent','已改 3 个文件，历史行加了保护。'],['agent','2 条用例失败，涉及历史重算，已请 SuperAgent 转达。'],['tool','go test ./internal/store/... 44/46']]},
+ {id:'b',n:'编码 B',scope:'接口返回结构对齐 spec',st:'进行中',mins:9,wt:'wt-81c4',
+  log:[['agent','response 结构已对齐 spec。'],['tool','go build ./... 通过'],['agent','等编码 A 收敛后一起提交。']]}
+];
+let sel=null;
+function esc(s){return String(s).replace(/</g,'&lt;')}
+function evHtml(e){
+ if(e.k==='text')return `<div class="msg ${e.who==='human'?'human':''}"><div class="who">${e.who==='human'?'你':'SuperAgent'}${e.queued?'<span class="queued">排队中</span>':''}</div><div class="bd">${esc(e.t)}</div></div>`;
+ if(e.k==='dispatch')return `<div class="disp"><b>${esc(e.t)}</b><div class="m">${esc(e.m)}</div></div>`;
+ if(e.k==='progress')return `<div class="prog">${esc(e.t)}</div>`;
+ if(e.k==='tool')return `<div class="tool"><div class="r">${esc(e.r)}</div></div>`;
+ if(e.k==='decision')return e.res?`<div class="dec resolved"><div class="q">${esc(e.q)}</div><div class="small muted">已拍板：${e.res}</div></div>`:
+  `<div class="dec"><div class="q">${esc(e.q)}</div><div class="acts">${e.opts.map(o=>`<button class="btn primary" onclick="resolve('${e.id}','${o}')">${o}</button>`).join('')}</div></div>`;
+ return '';
+}
+function render(){
+ document.getElementById('chat').innerHTML=ev.map(evHtml).join('');
+ document.getElementById('workers').innerHTML=workers.map(w=>`
+  <div class="worker ${sel===w.id?'sel':''}" onclick="sel=sel==='${w.id}'?null:'${w.id}';render()">
+   <div class="top"><span class="nm">${w.n}</span><span class="spacer"></span><span class="tag ${w.st==='等待拍板'?'t-wait':'t-run'}">${w.st}</span></div>
+   <div class="m">${w.scope} · ${w.mins} 分钟 · ${w.wt}</div></div>`).join('');
+ const w=workers.find(x=>x.id===sel);
+ document.getElementById('insp').innerHTML=w?`
+  <div class="ro"><div class="w">只读转录 · ${w.n}</div>
+   ${w.log.map(l=>l[0]==='tool'?`<div class="l"><code>${esc(l[1])}</code></div>`:`<div class="l">${esc(l[1])}</div>`).join('')}</div>
+  <div class="acts" style="margin-bottom:10px"><button class="btn" onclick="adjust('${w.n}')">让 SuperAgent 调整</button></div>`:'';
+ document.getElementById('goalState').textContent=ev.some(e=>e.k==='decision'&&!e.res)?'1 条待拍板':'进行中';
+}
+function resolve(id,c){ev.forEach(e=>{if(e.k==='decision'&&e.id===id)e.res=c});render();toast('已拍板：'+c)}
+function adjust(n){document.getElementById('input').value='请让'+n+'：';document.getElementById('input').focus()}
+function send(){const v=document.getElementById('input').value.trim();if(!v)return;ev.push({k:'text',who:'human',t:v,queued:document.getElementById('mode').value==='queue'});ev.push({k:'text',who:'agent',t:'收到。我来拆给合适的 Worker，并把约束一并带过去。'});document.getElementById('input').value='';render()}
+function materialize(){document.getElementById('mat').textContent='backlog US-022 · 已关联';document.getElementById('matBtn').innerHTML='';toast('已创建 US-022 · 交付工作台立即可见')}
+function toast(t){const e=document.getElementById('toast');e.textContent=t;e.classList.add('on');setTimeout(()=>e.classList.remove('on'),1800)}
+render();
+</script>
+</body>
+</html>
