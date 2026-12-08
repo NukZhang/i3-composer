@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 
@@ -236,22 +237,42 @@ func (s *Server) backlogStoryIssues(r *http.Request, job store.BacklogGeneration
 	if err != nil || binding == nil || view == nil {
 		return nil
 	}
-	facts, err := s.Log.Load(r.Context(), job.UnitID)
-	if err != nil {
+	scope, err := loadBacklogScopeFor(r.Context(), s.Log, job.ProjectID, job.UnitID)
+	if err != nil || (scope.unit.ScopeStartSeq > 0 && scope.sourceBoundary == 0) {
 		return nil
 	}
-	v, err := store.Project(job.UnitID, facts)
+	// 跨项目重登会复用单元账本，只有当前归属登记之后的来源才属于本项目。
+	start := sort.Search(len(scope.unitFacts), func(i int) bool {
+		return scope.unitFacts[i].Seq >= scope.sourceBoundary
+	})
+	v, err := store.Project(scope.unit.ID, scope.unitFacts[start:])
 	if err != nil || len(v.Items) == 0 {
 		return nil
 	}
 	byTitle := map[string]*backlogStoryIssue{}
 	for _, it := range v.Items {
-		if it.Source == nil || it.Source.Kind != "issue" || it.Source.Title == "" {
+		source := it.Source
+		if source == nil || source.Kind != "issue" || source.Title == "" ||
+			source.Provider != binding.Provider || source.Repo != binding.Repo {
 			continue
 		}
-		byTitle[it.Source.Title] = &backlogStoryIssue{
-			ID: it.ID, Number: it.Source.Number, URL: it.Source.URL,
-			State: it.Source.State, Title: it.Source.Title,
+		if current, seen := byTitle[source.Title]; seen {
+			if current == nil {
+				continue
+			}
+			if current.Number != source.Number || current.URL != source.URL {
+				// 标题无法区分不同出处；后续同名记录也不能消除歧义。
+				byTitle[source.Title] = nil
+				continue
+			}
+			// 同一出处的重复工作项取字典序最小的编号，让摘要不受 map 遍历顺序影响。
+			if current.ID <= it.ID {
+				continue
+			}
+		}
+		byTitle[source.Title] = &backlogStoryIssue{
+			ID: it.ID, Number: source.Number, URL: source.URL,
+			State: source.State, Title: source.Title,
 		}
 	}
 	if len(byTitle) == 0 {

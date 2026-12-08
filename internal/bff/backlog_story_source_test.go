@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/zhangkun/i3-composer/internal/domain"
@@ -144,4 +145,106 @@ func TestBacklogStoryWithoutIssueMarksNone(t *testing.T) {
 			t.Fatalf("%s 不该有出处：%+v", id, link)
 		}
 	}
+}
+
+func readFirstBacklogStoryIssue(t *testing.T, handler http.Handler, job store.BacklogGeneration) *backlogStoryIssue {
+	t.Helper()
+	got := backlogRequest(t, handler, http.MethodGet,
+		"/api/projects/"+job.ProjectID+"/units/"+job.UnitID+"/backlog-generations/"+job.ID, RolePA, nil, http.StatusOK)
+	var body struct{ Draft backlogViewDraft }
+	if err := json.Unmarshal(got.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	return body.Draft.StoryIssues[body.Draft.Stories[0].ID]
+}
+
+func recordBacklogStoryIssue(t *testing.T, s *Server, unit, id string, source store.ItemSource) {
+	t.Helper()
+	backlogFact(t, s.Log, unit, store.FactItemCreated, store.Item{
+		ID: id, PBC: unit, Kind: "Story", Title: displayTitle(source.Title), Source: &source,
+	})
+}
+
+func TestBacklogStoryIssuesUseCurrentBinding(t *testing.T) {
+	const title = "导入后金额丢失"
+	s, handler, job, _ := issueBacklogFixture(t, title, title)
+	backlogFact(t, s.Log, projectsLog, store.FactProjectRepoBound, map[string]any{
+		"id": job.ProjectID, "repo": store.RepoBinding{Provider: "gitlab", Repo: "group/replacement"},
+	})
+	if got := readFirstBacklogStoryIssue(t, handler, job); got != nil {
+		t.Fatalf("换绑后不应关联旧仓库里的同名 Issue：%+v", got)
+	}
+	bound := store.ItemSource{Kind: "issue", Provider: "gitlab", Repo: "group/replacement",
+		Title: title, Number: "21", URL: "https://gitlab.example.com/group/replacement/-/issues/21", State: "closed"}
+	otherProvider := bound
+	otherProvider.Provider, otherProvider.URL = "github", "https://github.com/group/replacement/issues/21"
+	recordBacklogStoryIssue(t, s, job.UnitID, "US-02", otherProvider)
+	recordBacklogStoryIssue(t, s, "other", "US-01", bound)
+	if got := readFirstBacklogStoryIssue(t, handler, job); got != nil {
+		t.Fatalf("同名 Issue 属于其他单元或提供方：%+v", got)
+	}
+	recordBacklogStoryIssue(t, s, job.UnitID, "US-03", bound)
+	if got := readFirstBacklogStoryIssue(t, handler, job); got == nil || got.URL != bound.URL || got.State != "closed" || got.ID != "US-03" {
+		t.Fatalf("应返回当前单元和仓库的来源摘要：%+v", got)
+	}
+}
+
+func TestBacklogStoryIssuesResolveOnlyUniqueSource(t *testing.T) {
+	const title = "导入后金额丢失"
+	s, handler, job, issueURL := issueBacklogFixture(t, title, title)
+	source := store.ItemSource{Kind: "issue", Provider: "gitlab", Repo: "group/proj", Title: title, Number: "21", URL: issueURL, State: "open"}
+	recordBacklogStoryIssue(t, s, job.UnitID, "US-02", source)
+	t.Run("same issue keeps stable reference", func(t *testing.T) {
+		for range 8 {
+			if got := readFirstBacklogStoryIssue(t, handler, job); got == nil || got.URL != issueURL || got.ID != "US-01" {
+				t.Fatalf("同一 Issue 的重复来源应返回同一工作项与链接：%+v", got)
+			}
+		}
+	})
+	source.Number, source.URL = "22", "https://gitlab.example.com/group/proj/-/issues/22"
+	recordBacklogStoryIssue(t, s, job.UnitID, "US-03", source)
+	t.Run("distinct issues stay ambiguous", func(t *testing.T) {
+		for range 8 {
+			if got := readFirstBacklogStoryIssue(t, handler, job); got != nil {
+				t.Fatalf("同名的不同 Issue 缺少唯一归因证据：%+v", got)
+			}
+		}
+	})
+}
+
+func TestBacklogStoryIssuesUseRegistrationBoundary(t *testing.T) {
+	const title = "导入后金额丢失"
+	s, _, job, issueURL := issueBacklogFixture(t, title, title)
+	oldProject := job.ProjectID
+	job.ProjectID = "p2"
+	backlogFact(t, s.Log, projectsLog, store.FactProjectCreated,
+		store.ProjectRow{ID: job.ProjectID, Name: "另一个项目", Repo: &store.RepoBinding{Provider: "gitlab", Repo: "group/proj"}})
+	backlogFact(t, s.Log, unitsLog, store.FactUnitRemoved, map[string]string{"id": job.UnitID})
+	reg := backlogFact(t, s.Log, unitsLog, store.FactUnitCreated, store.Unit{ID: job.UnitID, Proj: job.ProjectID, Kind: "pbc"})
+	view := &backlogViewDraft{BacklogDraft: *job.Draft}
+	storyID := view.Stories[0].ID
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	t.Run("missing boundary", func(t *testing.T) {
+		if got := s.backlogStoryIssues(req, job, view)[storyID]; got != nil {
+			t.Fatalf("归属凭据缺失时不应展示旧来源：%+v", got)
+		}
+	})
+	backlogFact(t, s.Log, job.UnitID, store.FactUnitCreated, map[string]any{"name": job.UnitID, "kind": "pbc", "registrySeq": reg.Seq})
+	t.Run("old scope after boundary", func(t *testing.T) {
+		if got := s.backlogStoryIssues(req, job, view)[storyID]; got != nil {
+			t.Fatalf("登记之前的旧项目来源应排除：%+v", got)
+		}
+	})
+	source := store.ItemSource{Kind: "issue", Provider: "gitlab", Repo: "group/proj", Title: title, Number: "21", URL: issueURL}
+	recordBacklogStoryIssue(t, s, job.UnitID, "US-02", source)
+	t.Run("new scope uses its source", func(t *testing.T) {
+		if got := s.backlogStoryIssues(req, job, view)[storyID]; got == nil || got.ID != "US-02" || got.URL != issueURL {
+			t.Fatalf("应返回本次登记后的来源：%+v", got)
+		}
+		oldJob := job
+		oldJob.ProjectID = oldProject
+		if got := s.backlogStoryIssues(req, oldJob, view)[storyID]; got != nil {
+			t.Fatalf("原项目已失去单元归属：%+v", got)
+		}
+	})
 }
