@@ -48,7 +48,7 @@ type UnitOverview struct {
 
 // NextStep 是概览给出的「唯一下一步主操作」。action 是稳定标识，label/why 给人看。
 type NextStep struct {
-	Action string `json:"action"` // create_brd | create_unit | fill_artifacts | start_delivery | tag | release | done
+	Action string `json:"action"` // create_brd | confirm_brd | create_unit | fill_artifacts | start_delivery | tag | release | done
 	Label  string `json:"label"`
 	Why    string `json:"why"`
 	Unit   string `json:"unit,omitempty"` // 涉及具体单元时填其 id
@@ -113,9 +113,12 @@ func pickLatestVersion(versions []Version) (Version, bool) {
 // 空项目先建 BRD；没单元先建单元；有缺项按依赖序点名；制品齐了发起交付；
 // 有 HEAD 未打 tag 先打 tag；都 tag 了进发布编排；全都发布了就是已交付。
 // 同一输入永远同一结论，BFF 不另做判断。
-func ComputeNextStep(hasBRD bool, units []UnitOverview, hasRelease bool) NextStep {
+func ComputeNextStep(hasBRD, confirmedBRD bool, units []UnitOverview, hasRelease bool) NextStep {
 	if !hasBRD {
 		return NextStep{Action: "create_brd", Label: "新建 BRD", Why: "项目还没有 BRD——先有 BRD，才有可拆的交付单元"}
+	}
+	if !confirmedBRD {
+		return NextStep{Action: "confirm_brd", Label: "提交确认 BRD", Why: "请由 BA 确认已保存的 BRD，作为交付单元的需求输入"}
 	}
 	if len(units) == 0 {
 		return NextStep{Action: "create_unit", Label: "新建交付单元", Why: "有 BRD 但还没有交付单元，先建一个单元承接交付"}

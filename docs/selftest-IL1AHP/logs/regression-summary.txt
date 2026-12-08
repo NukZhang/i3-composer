@@ -1,0 +1,17 @@
+acceptance_v32.cjs  SUMMARY 78/78 passed
+acceptance_exec.cjs  SUMMARY 41/41 passed
+acceptance_flow.cjs  SUMMARY 41/41 passed
+acceptance_full.cjs  SUMMARY 22/22 passed
+acceptance_v26.cjs  SUMMARY 80/80 passed
+acceptance_brd_project_switch.cjs  SUMMARY BRD project switch 5/5
+acceptance_brd_template.cjs  SUMMARY 4/4 passed
+acceptance_overview.cjs  SUMMARY 9/9 passed
+
+acceptance_brd_submit.cjs  3 PASS
+acceptance_brd_upload.cjs  SUMMARY 4/4 passed
+
+i3-il1ahp-base containers=0 networks=0
+i3-il1ahp-special containers=0 networks=0
+i3-il1ahp-reg containers=0 networks=0
+i3-il1ahp-browser containers=0 networks=0
+i3-il1ahp-engine containers=0 networks=0

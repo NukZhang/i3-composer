@@ -45,26 +45,62 @@ type UnitsView struct {
 
 // BRDVersion 是项目级 BRD 的一次保存。
 type BRDVersion struct {
-	V        string `json:"v"`
-	At       string `json:"at"`
-	By       string `json:"by"`
-	St       string `json:"st"`
-	Note     string `json:"note"`
-	Text     string `json:"text,omitempty"`
-	File     string `json:"file,omitempty"`
-	Original string `json:"-"`
-	Seq      int    `json:"-"`
+	V            string `json:"v"`
+	At           string `json:"at"`
+	By           string `json:"by"`
+	St           string `json:"st"`
+	Note         string `json:"note"`
+	Text         string `json:"text,omitempty"`
+	File         string `json:"file,omitempty"`
+	ConfirmedBy  string `json:"confirmedBy,omitempty"`
+	ConfirmedAt  string `json:"confirmedAt,omitempty"`
+	Original     string `json:"-"`
+	Seq          int    `json:"-"`
+	ConfirmedSeq int    `json:"-"`
 }
 
 // BRDView 是 BRD 的版本线。Text 只在最新一版上返回，避免每次全量。
 type BRDView struct {
-	V     string       `json:"v"`
-	St    string       `json:"st"`
-	At    string       `json:"at"`
-	By    string       `json:"by"`
-	Text  string       `json:"text"`
-	Vers  []BRDVersion `json:"versions"`
-	Words int          `json:"words"`
+	V                string       `json:"v"`
+	St               string       `json:"st"`
+	At               string       `json:"at"`
+	By               string       `json:"by"`
+	Text             string       `json:"text"`
+	Vers             []BRDVersion `json:"versions"`
+	Words            int          `json:"words"`
+	ConfirmedVersion string       `json:"confirmedVersion,omitempty"`
+}
+
+// BRDConfirmation 引用写入的草稿事实，提交确认只记录决定，不重复保存正文。
+type BRDConfirmation struct {
+	Proj     string `json:"proj"`
+	V        string `json:"v"`
+	DraftSeq int    `json:"draftSeq"`
+}
+
+func (v *BRDView) Latest() *BRDVersion {
+	if len(v.Vers) == 0 {
+		return nil
+	}
+	return &v.Vers[len(v.Vers)-1]
+}
+
+func (v *BRDView) Version(number string) *BRDVersion {
+	for i := len(v.Vers) - 1; i >= 0; i-- {
+		if v.Vers[i].V == number {
+			return &v.Vers[i]
+		}
+	}
+	return nil
+}
+
+func (v *BRDView) Confirmed() *BRDVersion {
+	for i := len(v.Vers) - 1; i >= 0; i-- {
+		if v.Vers[i].St == domain.StAccepted {
+			return &v.Vers[i]
+		}
+	}
+	return nil
 }
 
 // AgentsView 是 agents 日志的投影。
@@ -169,6 +205,22 @@ func ProjectBRD(facts []Fact, proj string) (*BRDView, error) {
 	}
 	v := &BRDView{}
 	for _, f := range facts {
+		if f.Type == FactBRDConfirmed {
+			var p BRDConfirmation
+			if err := json.Unmarshal(f.Payload, &p); err != nil {
+				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
+			}
+			if p.Proj != proj {
+				continue
+			}
+			draft := v.Latest()
+			if draft == nil || draft.V != p.V || draft.Seq != p.DraftSeq || draft.St != domain.StDraft {
+				return nil, fmt.Errorf("重放 %s 失败：确认必须指向当时的最新 BRD 草稿", f)
+			}
+			draft.St, draft.ConfirmedBy, draft.ConfirmedAt, draft.ConfirmedSeq = domain.StAccepted, f.Actor, f.At, f.Seq
+			v.St, v.ConfirmedVersion = domain.StAccepted, draft.V
+			continue
+		}
 		if f.Type != FactBRDSaved {
 			continue
 		}
@@ -189,12 +241,12 @@ func ProjectBRD(facts []Fact, proj string) (*BRDView, error) {
 		}
 		// 新一版草稿落账时，上一版草稿变为 superseded：和制品版本线同一规则。
 		if p.St == "" {
-			p.St = "draft"
+			p.St = domain.StDraft
 		}
-		if p.St == "draft" {
+		if p.St == domain.StDraft {
 			for i := range v.Vers {
-				if v.Vers[i].St == "draft" {
-					v.Vers[i].St = "superseded"
+				if v.Vers[i].St == domain.StDraft {
+					v.Vers[i].St = domain.StSuperseded
 				}
 			}
 		}
@@ -213,6 +265,10 @@ func ProjectBRD(facts []Fact, proj string) (*BRDView, error) {
 			v.Words = len([]rune(p.Text))
 		}
 		v.V, v.St, v.At, v.By = p.V, p.St, p.At, p.By
+		if p.St == domain.StAccepted {
+			// 旧账本在保存事实里直接记录 accepted，沿用原来已经接受的版本。
+			v.ConfirmedVersion = p.V
+		}
 	}
 	return v, nil
 }

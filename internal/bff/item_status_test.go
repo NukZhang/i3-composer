@@ -353,7 +353,7 @@ func TestItemStatusReadsRegistryFromSharedLedger(t *testing.T) {
 	}
 	// 四类单元制品落在隔离账本，BRD 是项目级的、落在主账本（预检正是分别从两本读）。
 	backlogReadyDrafts(t, isolated)
-	backlogBRD(t, log, "", "v0.1", "draft", "# 项目需求\n")
+	backlogBRD(t, log, "", "v0.1", "accepted", "# 项目需求\n")
 	seedItem(t, isolated, store.Item{
 		ID: "US-001", Title: "登记领料逾期", Kind: "Story", PBC: "fee",
 		Type: "feature", Env: "test", Mode: "fast", Run: "idea", By: "BA", Owner: "x-fe",

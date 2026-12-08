@@ -1,0 +1,87 @@
+{
+  "project": "pf1cf",
+  "composeProject": "i3-il1ahp-special",
+  "pubsub": {
+    "checked": true,
+    "detail": "sidecar 的 app-port=8080，与本实例一致",
+    "localPort": 8080,
+    "ok": true,
+    "sidecarAddress": "127.0.0.2",
+    "sidecarAppPort": 8080
+  },
+  "facts": [
+    {
+      "actor": "BA",
+      "at": "2026-12-08T06:52:41Z",
+      "payload": {
+        "at": "12-08 06:52",
+        "by": "BA",
+        "file": "提交验收.md",
+        "note": "上传 Markdown",
+        "proj": "pf1cf",
+        "st": "draft",
+        "v": "v0.1"
+      },
+      "seq": 1,
+      "type": "brd.saved"
+    },
+    {
+      "actor": "BA",
+      "at": "2026-12-08T06:52:41Z",
+      "payload": {
+        "draftSeq": 1,
+        "proj": "pf1cf",
+        "v": "v0.1"
+      },
+      "seq": 2,
+      "type": "brd.confirmed"
+    },
+    {
+      "actor": "BA",
+      "at": "2026-12-08T06:52:41Z",
+      "payload": {
+        "at": "12-08 06:52",
+        "by": "BA",
+        "note": "保存 BRD 草稿",
+        "proj": "pf1cf",
+        "st": "draft",
+        "v": "v0.2"
+      },
+      "seq": 4,
+      "type": "brd.saved"
+    },
+    {
+      "actor": "BA",
+      "at": "2026-12-08T06:52:41Z",
+      "payload": {
+        "draftSeq": 4,
+        "proj": "pf1cf",
+        "v": "v0.2"
+      },
+      "seq": 5,
+      "type": "brd.confirmed"
+    }
+  ],
+  "confirmedInputs": [
+    {
+      "kind": "brd",
+      "version": "v0.1",
+      "digest": "sha256:3519e4bbb1e1c9680813202795b54776ab60ad85c3a065d2aa53142a8e7916bf",
+      "format": "markdown",
+      "sourceSeq": 2,
+      "sourceHash": "sha256:3d4cd55d38b80db9b07de23f2407df03a0be8b36d7e9eeccec592b0f8f8b6652",
+      "status": "ready",
+      "location": "brd"
+    },
+    {
+      "kind": "brd",
+      "version": "v0.2",
+      "digest": "sha256:22dd4b386c44f6590f813ac23baf7a3073f45d21afed85cbc17d522b5919878d",
+      "format": "markdown",
+      "sourceSeq": 5,
+      "sourceHash": "sha256:4a5212cd564c31c5932c6f279acd9e4438c1d85997cafabb996cbe9a847fdbc6",
+      "status": "ready",
+      "location": "brd"
+    }
+  ]
+}
