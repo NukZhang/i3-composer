@@ -1,0 +1,75 @@
+{
+  "item": "US-04",
+  "beforeCreates": 12,
+  "afterCreates": 13,
+  "beforeRun": "待领取",
+  "progress": "待领取",
+  "node": "第 6/6 步 打 tag 进池",
+  "itemFacts": [
+    {
+      "seq": 26,
+      "type": "item.created",
+      "actor": "BA"
+    },
+    {
+      "seq": 29,
+      "type": "item.admitted",
+      "actor": "BA"
+    },
+    {
+      "seq": 30,
+      "type": "item.run.started",
+      "actor": "BA"
+    },
+    {
+      "seq": 36,
+      "type": "item.step.done",
+      "actor": "i3-pipeline"
+    },
+    {
+      "seq": 52,
+      "type": "item.step.done",
+      "actor": "i3-pipeline"
+    },
+    {
+      "seq": 54,
+      "type": "item.step.done",
+      "actor": "i3-pipeline"
+    },
+    {
+      "seq": 55,
+      "type": "test.run",
+      "actor": "x-qa"
+    },
+    {
+      "seq": 56,
+      "type": "item.step.done",
+      "actor": "i3-pipeline"
+    },
+    {
+      "seq": 57,
+      "type": "build.succeeded",
+      "actor": "x-ops"
+    },
+    {
+      "seq": 58,
+      "type": "item.step.done",
+      "actor": "i3-pipeline"
+    },
+    {
+      "seq": 59,
+      "type": "item.waiting",
+      "actor": "i3-pipeline"
+    },
+    {
+      "seq": 60,
+      "type": "item.verified",
+      "actor": "i3-pipeline"
+    }
+  ],
+  "pendingDecisions": [
+    0,
+    1,
+    0
+  ]
+}

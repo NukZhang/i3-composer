@@ -72,6 +72,7 @@ const backlogConfirmURL = (project, unit, generation) =>
   backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(generation) + '/confirmation';
 const postJSON = body => ({ method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) });
 const sessionURL = id => '/api/sessions/' + encodeURIComponent(id);
+const goalsURL = project => '/api/projects/' + encodeURIComponent(project) + '/goals';
 const specDeliveryURL = (id, pbc) => '/api/items/' + encodeURIComponent(id) + '/spec-delivery' + q(pbc);
 const prototypeImportURL = (pbc, seq) => '/api/prototype-imports/' + encodeURIComponent(seq) + q(pbc);
 export const MAX_PROTOTYPE_IMPORT_BYTES = 20 * 1024 * 1024;
@@ -82,7 +83,11 @@ export const api = {
   // 同源请求沿用服务端会话，可信身份由网关注入。
   createSession: () => request('/api/sessions', postJSON({})),
   createSessionGoal: (project, requestId) =>
-    request('/api/projects/' + encodeURIComponent(project) + '/goals', postJSON({ requestId })),
+    request(goalsURL(project), postJSON({ requestId })),
+  projectGoals: (project, session, signal) => request(goalsURL(project) +
+    (session ? '?' + new URLSearchParams({ session }) : ''), { signal, cache: 'no-store' }),
+  materializeGoal: (project, session, inputs) =>
+    request(goalsURL(project) + '/' + encodeURIComponent(session) + '/backlog', postJSON(inputs)),
   session: (id, project) => request(sessionURL(id) + (project ? '?' + new URLSearchParams({ project }) : ''),
     { cache: 'no-store' }),
   sessionTurns: id => request(sessionURL(id) + '/turns', { cache: 'no-store' }),

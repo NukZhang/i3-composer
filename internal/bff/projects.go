@@ -118,13 +118,23 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 			}
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	out := map[string]any{
 		"seq":        pv.Seq,
 		"workspaces": pv.Workspaces,
 		"projects":   projectsOut,
 		"catalog":    pv.Catalog,
 		"unitCount":  count,
-	})
+	}
+	if s.agentSessions != nil && s.agentSessions.project != nil {
+		principal, err := s.authorizeAgentSession(w, r, c, false)
+		project := s.agentSessions.project
+		// 普通项目页面只有在读权限可核实时才请求私有 Goal，避免试点之外的 403。
+		if err == nil && project.allows(principal, c.Role, ActSessionRead) &&
+			slices.ContainsFunc(projectsOut, func(row store.ProjectRow) bool { return row.ID == project.id }) {
+			out["goalProject"] = project.id
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 	return nil
 }
 

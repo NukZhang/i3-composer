@@ -134,6 +134,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/sessions/{id}/turns", s.wrap(s.getAgentSessionTurns))
 	m.HandleFunc("POST /api/sessions/{id}/turns", s.wrap(s.appendAgentSessionTurn))
 	s.registerAgentSessionMessageRoutes(m)
+	s.registerGoalBacklogRoutes(m)
 
 	// v2.3：交付单元 / BRD / Agent / 服务验收 / 批注
 	m.HandleFunc("GET /api/units", s.wrap(s.units))
@@ -583,22 +584,43 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request, c reqCtx) er
 	if err := c.require(ActBacklog); err != nil {
 		return err
 	}
-	var in struct {
-		Title    string   `json:"title"`
-		Type     string   `json:"type"`
-		Env      string   `json:"env"`
-		Mode     string   `json:"mode"`
-		Accept   []string `json:"accept"`
-		Data     []string `json:"data"`
-		AcceptBy string   `json:"acceptBy"`
-		ComplyBy string   `json:"complyBy"`
-	}
+	var in taskCreation
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
 		return fmt.Errorf("%w：%v", errBadRequest, err)
 	}
+	it, err := in.item(c.PBC, c.Role)
+	if err != nil {
+		return err
+	}
+	op, err := userItemOperation(r, c, "manual", it)
+	if err != nil {
+		return err
+	}
+	s.unitRegistryMu.Lock()
+	defer s.unitRegistryMu.Unlock()
+	id, _, err := s.appendTask(r.Context(), store.ItemCreated{Item: it}, op, nil)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"id": id})
+	return nil
+}
+
+type taskCreation struct {
+	Title    string   `json:"title"`
+	Type     string   `json:"type"`
+	Env      string   `json:"env"`
+	Mode     string   `json:"mode"`
+	Accept   []string `json:"accept"`
+	Data     []string `json:"data"`
+	AcceptBy string   `json:"acceptBy"`
+	ComplyBy string   `json:"complyBy"`
+}
+
+func (in taskCreation) item(unit string, role Role) (store.Item, error) {
 	in.Title = strings.TrimSpace(in.Title)
 	if in.Title == "" || len([]rune(in.Title)) > 80 {
-		return fmt.Errorf("%w：标题必填且不超过 80 字", errBadRequest)
+		return store.Item{}, fmt.Errorf("%w：标题必填且不超过 80 字", errBadRequest)
 	}
 	if in.Type == "" {
 		in.Type = "feature"
@@ -613,57 +635,53 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request, c reqCtx) er
 	// 不是建单的门：需求池允许先记下一句要做什么，再回头补口径。
 	// 但写了就要看得见，所以原样进事实，不在这里悄悄丢掉。
 
-	s.unitRegistryMu.Lock()
-	defer s.unitRegistryMu.Unlock()
-	it := store.Item{
+	return store.Item{
 		Title: in.Title, PT: 3, St: "todo", Owner: "—", Kind: "Story",
-		PBC:  c.PBC,
+		PBC:  unit,
 		Type: in.Type, Mode: in.Mode, Env: in.Env, Run: "idea",
 		Accept: in.Accept, Data: in.Data,
 		AcceptBy: strings.TrimSpace(in.AcceptBy), ComplyBy: strings.TrimSpace(in.ComplyBy),
-		By: string(c.Role),
-	}
-	op, err := userItemOperation(r, c, "manual", it)
+		By: string(role),
+	}, nil
+}
+
+// appendTask 共用需求池的编号与 CAS；调用方先完成权限及各入口的写入前置判断。
+func (s *Server) appendTask(ctx context.Context, it store.ItemCreated, op itemNumberOperation, units *store.UnitsView) (string, bool, error) {
+	floor, err := s.historicalItemNumber(ctx, it.PBC, units)
 	if err != nil {
-		return err
-	}
-	ctx := r.Context()
-	floor, err := s.historicalItemNumber(ctx, c.PBC, nil)
-	if err != nil {
-		return err
+		return "", false, err
 	}
 	it.ID, err = s.reserveItemNumber(ctx, op, floor, manualItemNumberLimit)
 	if err != nil {
-		return err
+		return "", false, err
 	}
 	it.At = time.Now().Format("01-02 15:04")
 	for range itemNumberAttempts {
-		facts, err := s.Log.Load(ctx, c.PBC)
+		facts, err := s.Log.Load(ctx, it.PBC)
 		if err != nil {
-			return err
+			return "", false, err
 		}
 		fact, exists := createdItemFact(facts, op.id)
 		if !exists {
-			fact, err = s.Log.AppendOp(ctx, c.PBC, op.id, store.FactItemCreated, op.actor, it,
+			fact, err = s.Log.AppendOp(ctx, it.PBC, op.id, store.FactItemCreated, op.actor, it,
 				store.AppendCondition{AfterSeq: len(facts)})
 			if errors.Is(err, store.ErrSnapshotChanged) {
 				continue
 			}
 			if err != nil {
-				return err
+				return "", false, err
 			}
 		}
 		var saved store.Item
 		if err := json.Unmarshal(fact.Payload, &saved); err != nil {
-			return err
+			return "", false, err
 		}
 		if !exists {
-			s.publish(c.PBC, "item.created", map[string]any{"id": saved.ID, "title": saved.Title})
+			s.publish(it.PBC, "item.created", map[string]any{"id": saved.ID, "title": saved.Title})
 		}
-		writeJSON(w, http.StatusCreated, map[string]any{"id": saved.ID})
-		return nil
+		return saved.ID, !exists, nil
 	}
-	return store.ErrAppendBusy
+	return "", false, store.ErrAppendBusy
 }
 
 func (s *Server) getItem(w http.ResponseWriter, r *http.Request, c reqCtx) error {
@@ -703,6 +721,9 @@ func (s *Server) getItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	ledger.view, ledger.facts = v, fs
 	status := itemStatus(ledger, it, c)
 	out := map[string]any{"item": toTaskWithSource(it), "facts": facts, "status": status}
+	if href := s.goalBacklogBacklink(w, r, c, ledger.units, it); href != "" {
+		out["conversationHref"] = href
+	}
 	if it.Repair != nil {
 		out["repairInputs"] = map[string]any{
 			"accept": it.Accept, "data": it.Data, "acceptBy": it.AcceptBy, "complyBy": it.ComplyBy,

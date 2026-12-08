@@ -42,15 +42,19 @@ func userItemOperation(r *http.Request, c reqCtx, action string, command any) (i
 	if key == "" {
 		return itemNumberOperation{id: "item/" + action + "/" + rand.Text(), actor: c.Role.String()}, nil
 	}
+	// 作用域与命令分开，幂等键重复用于不同内容时必须报告冲突。
+	return scopedItemOperation(action, c.Role, []string{action, c.PBC, c.ItemID, c.Role.String(), hex.EncodeToString([]byte(key))}, command)
+}
+
+func scopedItemOperation(action string, role Role, scope []string, command any) (itemNumberOperation, error) {
 	encoded, err := json.Marshal(command)
 	if err != nil {
 		return itemNumberOperation{}, err
 	}
-	// 作用域与命令分开，幂等键重复用于不同内容时必须报告冲突。
-	scope, _ := json.Marshal([]string{action, c.PBC, c.ItemID, c.Role.String(), hex.EncodeToString([]byte(key))})
+	key, _ := json.Marshal(scope)
 	return itemNumberOperation{
-		id:      fmt.Sprintf("item/%s/%x", action, sha256.Sum256(scope)),
-		actor:   c.Role.String(),
+		id:      fmt.Sprintf("item/%s/%x", action, sha256.Sum256(key)),
+		actor:   role.String(),
 		command: fmt.Sprintf("%x", sha256.Sum256(encoded)),
 	}, nil
 }

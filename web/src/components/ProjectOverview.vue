@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { S } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
+import ProjectGoals from './ProjectGoals.vue';
 
 // 项目概览（US-002 / #140）：重新进入项目时，一眼看清「制品齐不齐、执行到哪、下一步做什么」。
 //
@@ -69,6 +70,7 @@ function artTip(a) {
 </script>
 
 <template>
+  <ProjectGoals />
   <div v-if="err" class="card" style="border-color: var(--err)">
     <div class="small" style="color: var(--err)">读不到项目概览：{{ err }}</div>
   </div>

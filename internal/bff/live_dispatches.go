@@ -49,9 +49,7 @@ func (s *Server) liveDispatchJobs(w http.ResponseWriter, r *http.Request, c reqC
 			return nil, err
 		}
 		for _, dispatch := range dispatches {
-			switch dispatch.State {
-			case domain.DispatchClaimed, domain.DispatchRunning, domain.DispatchWaitingInput:
-			default:
+			if !liveDispatchState(dispatch.State) {
 				continue
 			}
 			unit := units[dispatch.UnitID]
@@ -62,7 +60,7 @@ func (s *Server) liveDispatchJobs(w http.ResponseWriter, r *http.Request, c reqC
 				Kind: liveKindDispatch, ID: dispatch.ID, ProjectID: project.ID, ProjectName: project.Name,
 				UnitID: dispatch.UnitID, UnitName: unit.Name, Status: string(dispatch.State),
 				Stage: dispatch.Stage, Executor: dispatch.AgentID, ExecutorKnown: true,
-				ConversationHref: "/conversation?" + url.Values{"project": {binding.ProjectID}, "session": {view.Session.ID}}.Encode(),
+				ConversationHref: conversationHref(binding.ProjectID, view.Session.ID),
 			}
 			if dispatch.State == domain.DispatchWaitingInput {
 				job.Waiting = &liveWaiting{Code: "input", Label: "等待输入"}
@@ -71,4 +69,12 @@ func (s *Server) liveDispatchJobs(w http.ResponseWriter, r *http.Request, c reqC
 		}
 	}
 	return jobs, nil
+}
+
+func liveDispatchState(state domain.DispatchState) bool {
+	return state == domain.DispatchClaimed || state == domain.DispatchRunning || state == domain.DispatchWaitingInput
+}
+
+func conversationHref(project, session string) string {
+	return "/conversation?" + url.Values{"project": {project}, "session": {session}}.Encode()
 }

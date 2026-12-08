@@ -52,6 +52,7 @@ const conversationURL = computed(() => S.projId
 const backlogParams = ['backlogProject', 'backlogUnit', 'backlogGeneration', 'backlogRun'];
 const params = new URLSearchParams(window.location.search);
 const backlogTarget = backlogParams.some(key => params.has(key)) ? backlogParams.map(key => params.get(key) || '') : null;
+const itemTarget = ['itemProject', 'itemUnit', 'item'].map(key => params.get(key));
 if (backlogTarget) S.view = 'backlog-verification';
 const focusedBacklog = computed(() => S.view === 'backlog-verification' && !!backlogTarget);
 
@@ -99,15 +100,24 @@ watch(
 );
 
 let closeStream = null;
-onMounted(() => {
+onMounted(async () => {
   // 本地快照必须停用：否则它会掩盖后端真实状态。
   try {
     localStorage.removeItem('i3:snap');
   } catch {
     /* 忽略 */
   }
-  refresh();
   closeStream = connect();
+  await refresh();
+  const [projectId, unitId, itemId] = itemTarget;
+  const project = S.projects.find(p => p.id === projectId);
+  if (!backlogTarget && project && itemId && S.units.some(u => u.id === unitId && u.proj === projectId)) {
+    S.projId = projectId;
+    S.wsId = project.ws || '';
+    S.pbcId = unitId;
+    S.itemId = itemId;
+    S.view = 'item';
+  }
 });
 onUnmounted(() => closeStream && closeStream());
 </script>
