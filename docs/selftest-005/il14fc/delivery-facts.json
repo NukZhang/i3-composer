@@ -1,0 +1,379 @@
+{
+  "off": {
+    "atTag": [
+      {
+        "actor": "SA",
+        "at": "2026-12-07T14:18:14Z",
+        "payload": {
+          "by": "SA",
+          "commit": "1.0.1",
+          "digest": "sha256:a8b8150a40efd731a245969dd210130b11f0b405fd660a068498e69abc18fcc2",
+          "tag": "v1.0.0",
+          "treeSha": "sha256:c8439d9f4b89"
+        },
+        "seq": 37,
+        "type": "tag.created"
+      },
+      {
+        "actor": "i3-pipeline",
+        "at": "2026-12-07T14:18:14Z",
+        "payload": {
+          "id": "US-06",
+          "version": "1.0.1"
+        },
+        "seq": 34,
+        "type": "item.verified"
+      },
+      {
+        "actor": "x-ops",
+        "at": "2026-12-07T14:18:13Z",
+        "payload": {
+          "binary": true,
+          "commit": "1.0.1",
+          "digest": "sha256:a8b8150a40efd731a245969dd210130b11f0b405fd660a068498e69abc18fcc2",
+          "id": "US-06",
+          "treeSha": "sha256:c8439d9f4b89"
+        },
+        "seq": 31,
+        "type": "build.succeeded"
+      },
+      {
+        "actor": "x-qa",
+        "at": "2026-12-07T14:18:13Z",
+        "payload": {
+          "by": "x-qa",
+          "commit": "1.0.1",
+          "failures": null,
+          "id": "US-06",
+          "pass": 1,
+          "sandbox": "e8c0e715ed6070b416131e00d4a43d2ec03d5f5b1fdef6959792d72e0921c06e",
+          "scope": "scaffold",
+          "total": 1
+        },
+        "seq": 29,
+        "type": "test.run"
+      }
+    ],
+    "counts": {
+      "commits": 0,
+      "reviews": 0
+    },
+    "afterReview": [
+      {
+        "actor": "SA",
+        "at": "2026-12-07T14:18:14Z",
+        "payload": {
+          "at": "12-07 22:18",
+          "base": "main",
+          "by": "SA",
+          "commit": "1.0.1",
+          "head": "i3/off55538/1.0.1",
+          "number": "2",
+          "provider": "gitlab",
+          "repo": "group/demo",
+          "tag": "v1.0.0",
+          "unit": "off55538",
+          "url": "http://127.0.0.1:56573/gl/-/merge_requests/2"
+        },
+        "seq": 39,
+        "type": "project.review.opened"
+      },
+      {
+        "actor": "SA",
+        "at": "2026-12-07T14:18:14Z",
+        "payload": {
+          "at": "12-07 22:18",
+          "commit": "1.0.1",
+          "error": "发起评审：Post \"http://127.0.0.1:56573/api/v4/projects/group%2Fdemo/merge_requests\": EOF；暂无法核对远端评审：GET http://127.0.0.1:56573/api/v4/projects/group%2Fdemo/merge_requests?page=1&per_page=20&scope=all&source_branch=i3%2Foff55538%2F1.0.1&state=all&target_branch=main：HTTP 503 {\"message\":\"list temporarily unavailable\"}",
+          "tag": "v1.0.0",
+          "unit": "off55538"
+        },
+        "seq": 38,
+        "type": "project.review.failed"
+      },
+      {
+        "actor": "SA",
+        "at": "2026-12-07T14:18:14Z",
+        "payload": {
+          "by": "SA",
+          "commit": "1.0.1",
+          "digest": "sha256:a8b8150a40efd731a245969dd210130b11f0b405fd660a068498e69abc18fcc2",
+          "tag": "v1.0.0",
+          "treeSha": "sha256:c8439d9f4b89"
+        },
+        "seq": 37,
+        "type": "tag.created"
+      },
+      {
+        "actor": "i3-pipeline",
+        "at": "2026-12-07T14:18:14Z",
+        "payload": {
+          "id": "US-06",
+          "version": "1.0.1"
+        },
+        "seq": 34,
+        "type": "item.verified"
+      },
+      {
+        "actor": "x-ops",
+        "at": "2026-12-07T14:18:13Z",
+        "payload": {
+          "binary": true,
+          "commit": "1.0.1",
+          "digest": "sha256:a8b8150a40efd731a245969dd210130b11f0b405fd660a068498e69abc18fcc2",
+          "id": "US-06",
+          "treeSha": "sha256:c8439d9f4b89"
+        },
+        "seq": 31,
+        "type": "build.succeeded"
+      },
+      {
+        "actor": "x-qa",
+        "at": "2026-12-07T14:18:13Z",
+        "payload": {
+          "by": "x-qa",
+          "commit": "1.0.1",
+          "failures": null,
+          "id": "US-06",
+          "pass": 1,
+          "sandbox": "e8c0e715ed6070b416131e00d4a43d2ec03d5f5b1fdef6959792d72e0921c06e",
+          "scope": "scaffold",
+          "total": 1
+        },
+        "seq": 29,
+        "type": "test.run"
+      }
+    ],
+    "review": {
+      "number": "2",
+      "url": "http://127.0.0.1:56573/gl/-/merge_requests/2",
+      "state": "open",
+      "merged": false,
+      "head": "i3/off55538/1.0.1",
+      "base": "main",
+      "provider": "gitlab",
+      "repo": "group/demo",
+      "openedAt": "12-07 22:18"
+    },
+    "remote": {
+      "commits": 0,
+      "reviews": 1,
+      "head": "i3/off55538/1.0.1",
+      "base": "main"
+    }
+  },
+  "legacy": {
+    "atTag": [
+      {
+        "actor": "SA",
+        "at": "2026-12-07T14:18:26Z",
+        "payload": {
+          "by": "SA",
+          "commit": "1.0.1",
+          "digest": "sha256:65201cf5a9cfe68e6b0be1fe0bc12e0761cad911e6bf21e76684c8504376b983",
+          "tag": "v1.0.0",
+          "treeSha": "sha256:c8439d9f4b89"
+        },
+        "seq": 37,
+        "type": "tag.created"
+      },
+      {
+        "actor": "i3-pipeline",
+        "at": "2026-12-07T14:18:26Z",
+        "payload": {
+          "id": "US-07",
+          "version": "1.0.1"
+        },
+        "seq": 34,
+        "type": "item.verified"
+      },
+      {
+        "actor": "x-ops",
+        "at": "2026-12-07T14:18:26Z",
+        "payload": {
+          "binary": true,
+          "commit": "1.0.1",
+          "digest": "sha256:65201cf5a9cfe68e6b0be1fe0bc12e0761cad911e6bf21e76684c8504376b983",
+          "id": "US-07",
+          "treeSha": "sha256:c8439d9f4b89"
+        },
+        "seq": 31,
+        "type": "build.succeeded"
+      },
+      {
+        "actor": "x-qa",
+        "at": "2026-12-07T14:18:25Z",
+        "payload": {
+          "by": "x-qa",
+          "commit": "1.0.1",
+          "failures": null,
+          "id": "US-07",
+          "pass": 1,
+          "sandbox": "bd1e3736b8283981e4dd44ad405a2479f9c91e13c0a800436fcbaceacaa52bf0",
+          "scope": "scaffold",
+          "total": 1
+        },
+        "seq": 29,
+        "type": "test.run"
+      }
+    ],
+    "counts": {
+      "commits": 0,
+      "reviews": 0
+    }
+  },
+  "unbound": {
+    "atTag": [
+      {
+        "actor": "SA",
+        "at": "2026-12-07T14:18:38Z",
+        "payload": {
+          "by": "SA",
+          "commit": "1.0.1",
+          "digest": "sha256:5263abc7b44980f8b6bcef178b1dbab45ee447f7f139f4380903cbb16d119133",
+          "tag": "v1.0.0",
+          "treeSha": "sha256:c8439d9f4b89"
+        },
+        "seq": 37,
+        "type": "tag.created"
+      },
+      {
+        "actor": "i3-pipeline",
+        "at": "2026-12-07T14:18:37Z",
+        "payload": {
+          "id": "US-08",
+          "version": "1.0.1"
+        },
+        "seq": 34,
+        "type": "item.verified"
+      },
+      {
+        "actor": "x-ops",
+        "at": "2026-12-07T14:18:37Z",
+        "payload": {
+          "binary": true,
+          "commit": "1.0.1",
+          "digest": "sha256:5263abc7b44980f8b6bcef178b1dbab45ee447f7f139f4380903cbb16d119133",
+          "id": "US-08",
+          "treeSha": "sha256:c8439d9f4b89"
+        },
+        "seq": 31,
+        "type": "build.succeeded"
+      },
+      {
+        "actor": "x-qa",
+        "at": "2026-12-07T14:18:36Z",
+        "payload": {
+          "by": "x-qa",
+          "commit": "1.0.1",
+          "failures": null,
+          "id": "US-08",
+          "pass": 1,
+          "sandbox": "c98cf48ec63df3bf1684d053687f9cf30317202b7fec3e8a61d09c1f11a566d0",
+          "scope": "scaffold",
+          "total": 1
+        },
+        "seq": 29,
+        "type": "test.run"
+      }
+    ],
+    "counts": {
+      "commits": 0,
+      "reviews": 0
+    }
+  },
+  "enabled": [
+    {
+      "name": "交付提交落到 i3/<unit>/<commit> 交付分支",
+      "ok": true,
+      "detail": {
+        "at": "12-07 22:17",
+        "base": "main",
+        "branch": "i3/rufc1974255538/1.0.1",
+        "by": "i3-pipeline",
+        "commit": "1.0.1",
+        "delivery": true,
+        "id": "US-04",
+        "provider": "gitlab",
+        "repo": "group/demo",
+        "repoCommit": "c1e2e",
+        "unit": "rufc1974255538"
+      }
+    },
+    {
+      "name": "交付提交是从绑定分支分叉",
+      "ok": true,
+      "detail": "main"
+    },
+    {
+      "name": "假仓库收到了一次提交",
+      "ok": true,
+      "detail": [
+        "i3/rufc1974255538/1.0.1"
+      ]
+    },
+    {
+      "name": "打 tag 后自动开评审并带回编号",
+      "ok": true,
+      "detail": {
+        "number": "1",
+        "url": "http://127.0.0.1:56573/gl/-/merge_requests/1",
+        "state": "open",
+        "merged": false,
+        "head": "i3/rufc1974255538/1.0.1",
+        "base": "main",
+        "provider": "gitlab",
+        "repo": "group/demo",
+        "openedAt": "12-07 22:17"
+      }
+    },
+    {
+      "name": "评审编号与链接落成 project.review.opened",
+      "ok": true,
+      "detail": {
+        "at": "12-07 22:17",
+        "base": "main",
+        "by": "SA",
+        "commit": "1.0.1",
+        "head": "i3/rufc1974255538/1.0.1",
+        "number": "1",
+        "provider": "gitlab",
+        "repo": "group/demo",
+        "tag": "v1.0.0",
+        "unit": "rufc1974255538",
+        "url": "http://127.0.0.1:56573/gl/-/merge_requests/1"
+      }
+    },
+    {
+      "name": "合并状态落成 project.review.read",
+      "ok": true,
+      "detail": {
+        "at": "12-07 22:17",
+        "merged": true,
+        "number": "1",
+        "state": "merged",
+        "unit": "rufc1974255538"
+      }
+    },
+    {
+      "name": "评审失败时 tag 仍然成功",
+      "ok": true,
+      "detail": {
+        "commit": "1.0.1",
+        "digest": "sha256:6b22a1655730cbb386a64add2e8142eec98f5ee5b9ef3494ed7054d328c2543b",
+        "pooled": true,
+        "reviewError": "发起评审：POST http://127.0.0.1:56573/api/v4/projects/group%2Fdemo/merge_requests：HTTP 422 {\"message\":\"No commits between main and i3/rvfc1974255538/1.0.1\"}",
+        "tag": "v1.0.0",
+        "unit": "rvfc1974255538"
+      }
+    },
+    {
+      "name": "账本同时有 tag.created 与 project.review.failed",
+      "ok": true,
+      "detail": {
+        "tag": true,
+        "failed": true
+      }
+    }
+  ]
+}

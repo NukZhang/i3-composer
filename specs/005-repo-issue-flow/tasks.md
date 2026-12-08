@@ -102,8 +102,8 @@
 - [ ] T038 [US3] 在 `internal/bff/unit_review.go` 实现 `POST /api/units/{id}/review`：校验 tag 在 HEAD 上、单 PBC 单元、按 `review/open/<tag>` OpID 幂等；成功落 `project.review.opened`，失败落 `project.review.failed`（带原文）并 502
 - [ ] T039 [US3] 在 `internal/bff/unit_review.go` 实现 `GET /api/units/{id}/review`：读投影 + 现查平台；状态变化才落 `project.review.read`（OpID `review/read/<number>/<state>`）；失败保留账本结论并带 `checkedError`
 - [ ] T040 [US3] 在 `internal/bff/release.go` 的 `tagUnit` 成功分支里：读项目 `Repo`，`AutoPR=true` 时调 T038 同款逻辑，结果写进 tag 响应 `review`，失败写 `reviewError` 且不回滚 tag
-- [ ] T041 [US3] 在 `internal/wf/repo_commit.go` 让 `autoCommitRepo` 在 `AutoPR=true` 时提交到 `i3/<unit>/<commitNo>`（分支已存在且头部相同则复用），payload 增 `delivery` 标记；`AutoPR=false` 保持现有行为
-- [ ] T042 [P] [US3] 在 `internal/wf/repo_commit_test.go` 写 `TestAutoCommitRepoTargetsDeliveryBranch`：`AutoPR=true` 提交到交付分支、`AutoPR=false` 提交到绑定分支
+- [ ] T041 [US3] 在 `internal/wf/repo_commit.go` 让 `autoCommitRepo` 在 `AutoPR=true` 时提交到 `i3/<unit>/<commitNo>`，payload 增 `delivery` 标记。按 FR-012，关闭或缺省时继续本地验证，不自动写仓库
+- [ ] T042 [P] [US3] 在 `internal/wf/repo_commit_test.go` 覆盖开启时提交到交付分支、关闭或缺省时只验证不提交
 - [ ] T043 [US3] 在 `internal/bff/repo_flow_test.go` 写 `TestUnitReviewOpenReadMerge`、`TestUnitReviewClosedNotMergedIsRejected`、`TestTagKeepsWhenReviewFails`（分支保护 422）
 - [ ] T044 [P] [US3] 在 `web/src/components/RepoFlowPanel.vue` 加评审区：编号链接、状态标签（open/merged/closed→「评审未通过」）、「发起评审」「刷新状态」；`data-testid="unit-review"`、`"review-state"`
 - [ ] T045 [US3] 在 `web/src/components/AddProjectModal.vue` 加「交付后自动提交评审」勾选，随 `draft.repo.autoPr` 提交；`web/src/api.js` 加 `openReview(unitId, tag)` / `unitReview(unitId)`

@@ -2,6 +2,7 @@ package bff
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -78,6 +79,11 @@ func (s *Server) unitReview(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		writeJSON(w, http.StatusOK, resp)
 		return nil
 	}
+	if binding.Provider != cur.Provider || (cur.Repo != "" && binding.Repo != cur.Repo) {
+		resp.CheckedAt, resp.CheckedError = nowStamp(), "仓库已换绑，保留原评审记录"
+		writeJSON(w, http.StatusOK, resp)
+		return nil
+	}
 	_, baseURL, token, err := s.credentialFor(r.Context(), binding.CredentialID)
 	if err != nil {
 		resp.CheckedAt, resp.CheckedError = nowStamp(), err.Error()
@@ -127,10 +133,9 @@ func (s *Server) openUnitReview(w http.ResponseWriter, r *http.Request, c reqCtx
 		return fmt.Errorf("%w：%v", errBadRequest, err)
 	}
 	id := r.PathValue("id")
-	rv, err := s.openReviewForUnit(r, c, id, strings.TrimSpace(in.Tag))
+	rv, err := s.openReviewForUnit(r, c, id, strings.TrimSpace(in.Tag), true)
 	if err != nil {
-		// 输入类拒绝（没 tag、单元不是 PBC、未开自动评审）是 400，由 wrap 映射；
-		// 只有平台调用失败才是 502——两者给人的动作完全不同：一个改输入，一个去仓库里看原文。
+		// 前置不满足时说明如何准备交付分支；平台错误带原文。
 		if errors.Is(err, errBadRequest) || errors.Is(err, errNotFound) {
 			return err
 		}
@@ -142,7 +147,7 @@ func (s *Server) openUnitReview(w http.ResponseWriter, r *http.Request, c reqCtx
 }
 
 // openReviewForUnit 是发起的唯一路径。返回的 *reviewView 不含账本状态，只含平台结论。
-func (s *Server) openReviewForUnit(r *http.Request, c reqCtx, id, tag string) (*reviewView, error) {
+func (s *Server) openReviewForUnit(r *http.Request, c reqCtx, id, tag string, manual bool) (*reviewView, error) {
 	ctx := r.Context()
 	if tag == "" {
 		return nil, fmt.Errorf("%w：请指定已打好的 tag", errBadRequest)
@@ -177,6 +182,10 @@ func (s *Server) openReviewForUnit(r *http.Request, c reqCtx, id, tag string) (*
 	if binding == nil {
 		return nil, fmt.Errorf("%w：项目还没有绑定仓库", errBadRequest)
 	}
+	if !manual && !binding.AutoPR {
+		// tag 已落账，期间关闭自动评审就按最新绑定停止自动写入。
+		return nil, nil
+	}
 	// 幂等：同一 tag 已经开过就直接读回，不重复开。
 	recs, err := s.loadReviews(ctx, id)
 	if err != nil {
@@ -191,12 +200,8 @@ func (s *Server) openReviewForUnit(r *http.Request, c reqCtx, id, tag string) (*
 			}, nil
 		}
 	}
-	headBranch := deliveryBranch(id, v.Commits[0].No)
-	if !binding.AutoPR {
-		// 没开自动提交时，代码已在绑定分支上，没有可评审的差异；
-		// 此时「评审」不是一个能凭空开出来的东西，如实说明该怎么走。
-		return nil, fmt.Errorf("%w：项目未开启自动提交评审；代码已在 %s 上，没有可评审的差异。先开启自动提交评审，再用交付分支提评审", errBadRequest, baseBranchName(binding))
-	}
+	commit := v.Commits[0]
+	headBranch := deliveryBranch(id, commit.No)
 	_, baseURL, token, err := s.credentialFor(ctx, binding.CredentialID)
 	if err != nil {
 		return nil, err
@@ -214,15 +219,48 @@ func (s *Server) openReviewForUnit(r *http.Request, c reqCtx, id, tag string) (*
 	if base == "" {
 		return nil, fmt.Errorf("%w：仓库还没有默认分支（空仓库），无法发起评审", errBadRequest)
 	}
-	desc := reviewDescription(id, v, tag)
-	rv, err := scm.CreateReview(ctx, scmHTTPClient, scm.ReviewRequest{
+	if headBranch == base {
+		return nil, fmt.Errorf("%w：目标分支 %s 与交付分支同名，请在项目绑定中指定目标分支", errBadRequest, base)
+	}
+	// 使用 tag 固定的身份，工作项说明后续更新时也能查回已经提交的评审。
+	marker := fmt.Sprintf("<!-- i3-delivery:%x -->", sha256.Sum256([]byte(strings.Join(
+		[]string{s.Log.Prefix(), id, tag, commit.No, commit.TreeSHA, commit.Digest}, "\x00"))))
+	req := scm.ReviewRequest{
 		Ref: ref, Head: headBranch, Base: base,
-		Title: "交付 " + id + " " + tag, Body: desc,
-	})
+		Title: "交付 " + id + " " + tag, Body: reviewDescription(id, v, tag) + "\n" + marker + "\n",
+	}
+	rv, err := scm.FindDeliveryReview(ctx, scmHTTPClient, req, marker)
+	if err != nil {
+		return nil, fmt.Errorf("核对远端评审失败：%w", err)
+	}
+	if rv == nil {
+		if manual {
+			if err := checkPreparedDelivery(ctx, req, binding.Subdir, v, tag); err != nil {
+				return nil, err
+			}
+		}
+		created, createErr := scm.CreateReview(ctx, scmHTTPClient, req)
+		if createErr == nil && (created.Number == "0" || created.URL == "" || created.State == "unknown") {
+			createErr = fmt.Errorf("平台未返回可核对的评审编号、链接与状态")
+		}
+		if createErr == nil {
+			rv = &created
+		} else {
+			// 冲突或超时都可能已经在平台开成。只读回确认，不在同一次请求再写。
+			var lookupErr error
+			rv, lookupErr = scm.FindDeliveryReview(ctx, scmHTTPClient, req, marker)
+			if rv == nil {
+				err = createErr
+				if lookupErr != nil {
+					err = fmt.Errorf("%w；暂无法核对远端评审：%v", createErr, lookupErr)
+				}
+			}
+		}
+	}
 	if err != nil {
 		// 失败落一条 failed，带平台原文；tag 不动（tag 是已发生的事实）。
 		payload := map[string]any{
-			"unit": id, "tag": tag, "commit": v.Commits[0].No, "error": err.Error(), "at": nowStamp(),
+			"unit": id, "tag": tag, "commit": commit.No, "error": err.Error(), "at": nowStamp(),
 		}
 		if _, appendErr := s.Log.AppendOp(ctx, id, "review/open/"+tag+"/failed",
 			store.FactReviewFailed, c.Role.String(), payload); appendErr != nil {
@@ -232,14 +270,29 @@ func (s *Server) openReviewForUnit(r *http.Request, c reqCtx, id, tag string) (*
 		return nil, err
 	}
 	payload := map[string]any{
-		"unit": id, "tag": tag, "commit": v.Commits[0].No,
+		"unit": id, "tag": tag, "commit": commit.No,
 		"provider": binding.Provider, "repo": binding.Repo,
 		"number": rv.Number, "url": rv.URL, "head": headBranch, "base": base,
 		"at": nowStamp(), "by": c.Role.String(),
 	}
-	if _, err := s.Log.AppendOp(ctx, id, "review/open/"+tag,
-		store.FactReviewOpened, c.Role.String(), payload); err != nil {
+	fact, err := s.Log.AppendOp(ctx, id, "review/open/"+tag, store.FactReviewOpened, c.Role.String(), payload)
+	if err != nil {
 		return nil, err
+	}
+	var recorded reviewView
+	if err := json.Unmarshal(fact.Payload, &recorded); err != nil {
+		return nil, err
+	}
+	if recorded.Number != rv.Number || recorded.Repo != binding.Repo || recorded.Provider != binding.Provider {
+		return nil, fmt.Errorf("同一 tag 已记录另一条评审，请核对原记录 #%s", recorded.Number)
+	}
+	if rv.State != "open" {
+		if _, err := s.Log.AppendOp(ctx, id, "review/read/"+rv.Number+"/"+rv.State,
+			store.FactReviewRead, c.Role.String(), map[string]any{
+				"unit": id, "number": rv.Number, "state": rv.State, "merged": rv.Merged, "at": nowStamp(),
+			}); err != nil {
+			return nil, err
+		}
 	}
 	s.publish(id, store.FactReviewOpened, map[string]any{"unit": id, "tag": tag, "number": rv.Number})
 	return &reviewView{
@@ -247,6 +300,54 @@ func (s *Server) openReviewForUnit(r *http.Request, c reqCtx, id, tag string) (*
 		Head: headBranch, Base: base, Provider: binding.Provider, Repo: binding.Repo,
 		OpenedAt: nowStamp(),
 	}, nil
+}
+
+func checkPreparedDelivery(ctx context.Context, req scm.ReviewRequest, subdir string, v *store.View, tag string) error {
+	commit := v.Commits[0]
+	code, _ := domain.Find(v.Versions, domain.Code, commit.Tree[domain.Code])
+	prepare := fmt.Sprintf("请从目标分支 %s 准备交付分支 %s，并提交 tag %s 对应的代码版本 %s",
+		req.Base, req.Head, tag, commit.Tree[domain.Code])
+	if len(code.Files) == 0 {
+		return fmt.Errorf("%w：tag %s 缺少可核对的代码制品，请恢复该版本的源码后再发起评审", errBadRequest, tag)
+	}
+	target, err := scm.BranchHeadAt(ctx, scmHTTPClient, req.Ref, req.Base)
+	if err != nil {
+		return fmt.Errorf("读取目标分支 %s 失败：%w", req.Base, err)
+	}
+	if target.Empty {
+		return fmt.Errorf("%w：目标分支 %s 没有可核对的提交，请先准备目标分支", errBadRequest, req.Base)
+	}
+	source, err := scm.BranchHeadAt(ctx, scmHTTPClient, req.Ref, req.Head)
+	if err != nil {
+		return fmt.Errorf("读取交付分支 %s 失败：%w", req.Head, err)
+	}
+	if source.Empty || source.Commit == target.Commit {
+		return fmt.Errorf("%w：交付分支不存在或与目标分支指向同一提交。%s", errBadRequest, prepare)
+	}
+	paths := make([]string, 0, len(code.Files))
+	for path := range code.Files {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	// 按提交 SHA 读取，避免分支在校验多个文件期间推进后拼出混合版本。
+	for _, path := range paths {
+		repoPath := joinSubdir(subdir, path)
+		raw, err := scm.File(ctx, scmHTTPClient, req.Ref, source.Commit, repoPath)
+		if err != nil {
+			return fmt.Errorf("无法核对 %s。%s：%w", repoPath, prepare, err)
+		}
+		if string(raw) != code.Files[path] {
+			return fmt.Errorf("%w：交付分支的 %s 与 tag 源码不一致。%s", errBadRequest, repoPath, prepare)
+		}
+	}
+	latest, err := scm.BranchHeadAt(ctx, scmHTTPClient, req.Ref, req.Head)
+	if err != nil {
+		return fmt.Errorf("复核交付分支 %s 失败：%w", req.Head, err)
+	}
+	if latest.Commit != source.Commit {
+		return fmt.Errorf("%w：交付分支 %s 在核对期间已更新，请检查后重试", errBadRequest, req.Head)
+	}
+	return nil
 }
 
 // reviewDescription 生成 PR/MR 描述：要能让人在仓库里独立看懂这次交付。

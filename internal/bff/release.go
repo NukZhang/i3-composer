@@ -214,13 +214,13 @@ func (s *Server) tagUnit(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	// 自动提交评审：tag 落账后顺手推成 PR/MR。
 	//
 	// 失败不回滚 tag、也不让打 tag 失败——tag 是已经发生的事实，评审只是它的后续动作；
-	// 失败原因写进响应 reviewError，同时已落一条 project.review.failed（见 openReviewForUnit）。
+	// 失败原因写进响应 reviewError；实际尝试开评审失败时另落 project.review.failed。
 	// 只对 PBC 生效：Agent 单元没有代码评审。
 	if binding, err := s.projectRepoForUnit(r.Context(), id); err == nil && binding != nil && binding.AutoPR &&
 		domain.ParseKind(u.Kind) == domain.KindPBC {
-		if rv, err := s.openReviewForUnit(r, c, id, tag); err != nil {
+		if rv, err := s.openReviewForUnit(r, c, id, tag, false); err != nil {
 			resp["reviewError"] = err.Error()
-		} else {
+		} else if rv != nil {
 			resp["review"] = rv
 		}
 	}

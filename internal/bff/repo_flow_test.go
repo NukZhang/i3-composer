@@ -321,6 +321,10 @@ func TestTagUnitOpensReviewWhenAutoPR(t *testing.T) {
 	var failCreate atomic.Bool
 	var createCalls atomic.Int32
 	repo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.EscapedPath() == "/api/v4/projects/group%2Fproj/merge_requests" {
+			_, _ = w.Write([]byte(`[]`))
+			return
+		}
 		if r.Method == http.MethodPost && r.URL.EscapedPath() == "/api/v4/projects/group%2Fproj/merge_requests" {
 			if failCreate.Load() {
 				w.WriteHeader(http.StatusUnprocessableEntity)
@@ -563,6 +567,10 @@ func TestTagUnitOpensReviewInIsolatedLedger(t *testing.T) {
 	h.bff.Log = h.st
 	var createCalls atomic.Int32
 	repo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.EscapedPath() == "/api/v4/projects/group%2Fproj/merge_requests" {
+			_, _ = w.Write([]byte(`[]`))
+			return
+		}
 		if r.Method == http.MethodPost && r.URL.EscapedPath() == "/api/v4/projects/group%2Fproj/merge_requests" {
 			createCalls.Add(1)
 			_, _ = w.Write([]byte(`{"iid":8,"web_url":"https://gitlab.example.com/group/proj/-/merge_requests/8","state":"opened"}`))

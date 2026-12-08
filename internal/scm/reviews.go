@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -82,6 +83,106 @@ func CreateReview(ctx context.Context, client *http.Client, req ReviewRequest) (
 	return Review{}, fmt.Errorf("不支持的提供方 %q", req.Provider)
 }
 
+// FindDeliveryReview 处理重复发起和远端已接单但响应丢失。只认同仓库、同一对分支和同一交付标识。
+func FindDeliveryReview(ctx context.Context, client *http.Client, req ReviewRequest, marker string) (*Review, error) {
+	base, err := req.apiBase()
+	if err != nil {
+		return nil, err
+	}
+	repo := strings.Trim(req.Repo, "/")
+	query := url.Values{"state": {"all"}, "per_page": {"20"}}
+	var endpoint string
+	switch req.Provider {
+	case "github":
+		endpoint = base + "/repos/" + repo + "/pulls"
+		query.Set("head", strings.SplitN(repo, "/", 2)[0]+":"+req.Head)
+		query.Set("base", req.Base)
+	case "gitlab":
+		endpoint = base + "/projects/" + url.PathEscape(repo) + "/merge_requests"
+		query.Set("scope", "all")
+		query.Set("source_branch", req.Head)
+		query.Set("target_branch", req.Base)
+	}
+	var found *Review
+	var unknown bool
+	for page := 1; page <= 10; page++ {
+		query.Set("page", strconv.Itoa(page))
+		raw, headers, err := req.doRaw(ctx, client, http.MethodGet, endpoint+"?"+query.Encode(), nil)
+		if err != nil {
+			return nil, err
+		}
+		var rows []deliveryReviewRow
+		if err := jsonUnmarshal(raw, &rows); err != nil {
+			return nil, err
+		}
+		if rows == nil {
+			return nil, fmt.Errorf("平台未返回可核对的评审列表")
+		}
+		for _, row := range rows {
+			review, description, known, sameRepo := row.asDelivery(req.Provider, repo)
+			if review.Head != req.Head || review.Base != req.Base || (known && !sameRepo) {
+				continue
+			}
+			// 平台可能规范化换行，标识仍须是正文中独立的一行。
+			description = strings.ReplaceAll(description, "\r\n", "\n")
+			if !known || !strings.Contains("\n"+description+"\n", "\n"+marker+"\n") ||
+				review.Number == "0" || review.URL == "" || review.State == "unknown" {
+				unknown = true
+				continue
+			}
+			if found != nil && found.Number != review.Number {
+				return nil, fmt.Errorf("平台返回了多个该交付的评审，需在仓库核对")
+			}
+			found = &review
+		}
+		if headers.Get("X-Next-Page") == "" && !strings.Contains(strings.Join(headers.Values("Link"), ","), `; rel="next"`) {
+			if found == nil && unknown {
+				return nil, fmt.Errorf("分支 %s → %s 已有评审，但缺少可核对的交付证据，请先在仓库确认", req.Head, req.Base)
+			}
+			return found, nil
+		}
+	}
+	return nil, fmt.Errorf("评审列表超出核对上限")
+}
+
+type reviewBranch struct {
+	Ref  string `json:"ref"`
+	Repo struct {
+		Name string `json:"full_name"`
+	} `json:"repo"`
+}
+
+type deliveryReviewRow struct {
+	Number        int          `json:"number"`
+	IID           int          `json:"iid"`
+	HTMLURL       string       `json:"html_url"`
+	WebURL        string       `json:"web_url"`
+	Body          string       `json:"body"`
+	Description   string       `json:"description"`
+	State         string       `json:"state"`
+	MergedAt      string       `json:"merged_at"`
+	Head          reviewBranch `json:"head"`
+	Base          reviewBranch `json:"base"`
+	SourceBranch  string       `json:"source_branch"`
+	TargetBranch  string       `json:"target_branch"`
+	SourceProject int          `json:"source_project_id"`
+	TargetProject int          `json:"target_project_id"`
+}
+
+func (r deliveryReviewRow) asDelivery(provider, repo string) (review Review, description string, known, sameRepo bool) {
+	merged := r.MergedAt != "" || r.State == "merged"
+	review = Review{State: normalizeState(r.State, merged), Merged: merged}
+	if provider == "github" {
+		review.Number, review.URL = strconv.Itoa(r.Number), r.HTMLURL
+		review.Head, review.Base = r.Head.Ref, r.Base.Ref
+		return review, r.Body, r.Head.Repo.Name != "" && r.Base.Repo.Name != "",
+			strings.EqualFold(r.Head.Repo.Name, repo) && strings.EqualFold(r.Base.Repo.Name, repo)
+	}
+	review.Number, review.URL = strconv.Itoa(r.IID), r.WebURL
+	review.Head, review.Base = r.SourceBranch, r.TargetBranch
+	return review, r.Description, r.SourceProject > 0 && r.TargetProject > 0, r.SourceProject == r.TargetProject
+}
+
 // GetReview 读回评审状态。
 func GetReview(ctx context.Context, client *http.Client, ref ReviewRef) (Review, error) {
 	base, err := ref.apiBase()
@@ -136,7 +237,7 @@ func normalizeState(state string, merged bool) string {
 		return "merged"
 	}
 	switch strings.ToLower(strings.TrimSpace(state)) {
-	case "open", "opened":
+	case "open", "opened", "reopened":
 		return "open"
 	case "closed":
 		return "closed"

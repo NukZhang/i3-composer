@@ -11,13 +11,10 @@ import (
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
-// autoCommitRepo 在交付验证通过、写 verified 之前，把这一轮生成的代码提交到
-// 项目绑定的 Git 仓库分支（#229）。
+// autoCommitRepo 为自动评审准备交付分支；关闭时只走账本内的交付（FR-012）。
 //
 // 幂等：以 OpID = <步骤>/repo/commit 落一条 project.repo.committed 事实；重放时
-// 见到它就不再重复提交。没有绑定仓库、没有代码、没有凭据都跳过（不阻断交付）。
-// 但「绑了仓库却提交失败」会返回错误，让人看到并修复——否则页面显示已交付，
-// 远端却什么都没发生。
+// 见到它就不再重复提交。启用了自动评审时，仓库提交失败需由人处理。
 func (a *Activities) autoCommitRepo(ctx context.Context, in StepInput, v *store.View, head domain.Commit) error {
 	if a.D.Exec == nil {
 		// 单测夹具：没有真实执行侧时也没有真实代码，跳过远端提交。
@@ -52,7 +49,8 @@ func (a *Activities) autoCommitRepo(ctx context.Context, in StepInput, v *store.
 			binding = p.Repo
 		}
 	}
-	if binding == nil {
+	// 历史绑定省略 autoPr 时也重放为 false；不用仓库凭据也能完成本地交付。
+	if binding == nil || !binding.AutoPR {
 		return nil
 	}
 	files := codeFiles(v, head)
@@ -91,12 +89,7 @@ func (a *Activities) autoCommitRepo(ctx context.Context, in StepInput, v *store.
 	//
 	// 分支命名与 internal/bff/unit_review.go 的 deliveryBranch 必须一致，
 	// 两处对不上评审就会指着一条不存在的分支（下游报 422 No commits between）。
-	target := branch
-	delivery := false
-	if binding.AutoPR {
-		target = "i3/" + in.PBC + "/" + head.No
-		delivery = true
-	}
+	target := "i3/" + in.PBC + "/" + head.No
 	sha, err := scm.Commit(ctx, a.D.RepoClient, scm.CommitRequest{
 		Ref:     ref,
 		Branch:  target,
@@ -111,13 +104,7 @@ func (a *Activities) autoCommitRepo(ctx context.Context, in StepInput, v *store.
 	payload := map[string]any{
 		"id": in.ItemID, "unit": in.PBC, "commit": head.No, "repoCommit": sha,
 		"branch": target, "provider": binding.Provider, "repo": binding.Repo,
-		"by": "i3-pipeline", "at": stamp(),
-	}
-	if delivery {
-		// delivery 标记让读回时能区分「这次提交是给评审用的交付分支」，
-		// 而不是又一次普通的绑定分支提交。
-		payload["delivery"] = true
-		payload["base"] = branch
+		"by": "i3-pipeline", "at": stamp(), "delivery": true, "base": branch,
 	}
 	_, err = log.AppendOp(ctx, in.PBC, in.OpID+"/repo/commit", store.FactRepoCommitted, "i3-pipeline", payload)
 	return err

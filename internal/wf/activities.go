@@ -190,8 +190,7 @@ func (a *Activities) verifySnapshot(ctx context.Context, in StepInput) (StepResu
 	if item := v.Items[in.ItemID]; item != nil && item.Repair != nil && v.Test.ItemID != item.ID {
 		return StepResult{OK: false, Step: in.Step, Detail: "当前提交缺少本修复项的测试结果"}, nil
 	}
-	// 已验证通过、写 verified 之前，把代码提交到项目绑定的仓库（#229）。
-	// 失败会返回错误让人处理；重放靠 project.repo.committed 的 OpID 去重。
+	// 自动评审需要在打 tag 前有可评审的分支；关闭时仍在本地验证并等待打 tag。
 	if err := a.autoCommitRepo(ctx, in, v, head); err != nil {
 		return StepResult{}, err
 	}

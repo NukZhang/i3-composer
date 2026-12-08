@@ -50,7 +50,7 @@
 
 ## 5. 自动评审时的提交分支策略
 
-**决定**：`AutoPR` 开启时，交付提交推到 `i3/<unit>/<commitNo>`，PR/MR 的 source 是这个分支、target 是绑定分支；关闭时保持现状（直接提交绑定分支）。分支名对同一交付固定，重放不产生重复分支（分支已存在时先读头部提交，相同则复用）。
+**决定**：`AutoPR` 开启时，交付提交推到 `i3/<unit>/<commitNo>`，PR/MR 的 source 是这个分支，target 是绑定分支。关闭（含旧绑定缺省）时遵循 FR-012，仅在账本内完成验证和 tag，操作者在仓库准备相同命名的交付分支后可发起手动评审。历史仓库提交继续保留。
 
 **理由**：GitHub 对「head 与 base 无差异」的 PR 返回 422，GitLab 返回「Another open merge request already exists」或空 diff。既然现在提交直接写目标分支，直接开 PR 在两家平台上都拿不到可评审的变更。改走交付分支后，PR 里有真实 diff，评审状态才有意义。
 

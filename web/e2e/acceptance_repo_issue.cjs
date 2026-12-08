@@ -41,6 +41,10 @@ const gl = {
   nextIid: 1,
   createStatus: 201,
   commitsPosted: [],
+  branches: {},
+  reviewPosts: 0,
+  lostReply: false,
+  listUnavailable: false,
 };
 const ESC = '/api/v4/projects/group%2Fdemo';
 
@@ -65,6 +69,11 @@ function startFakeGitLab() {
     }
     if (raw === ESC) return send(200, { default_branch: gl.defaultBranch });
     if (raw === ESC + '/repository/commits' && req.method === 'GET') {
+      const branch = new URL(req.url, 'http://localhost').searchParams.get('ref_name');
+      if (branch && branch !== gl.defaultBranch) {
+        const sha = gl.branches[branch]?.sha;
+        return sha ? send(200, [{ id: sha }]) : send(404, undefined);
+      }
       if (!gl.commits.length) return send(404, undefined);
       return send(200, [{ id: gl.commits[gl.commits.length - 1] }]);
     }
@@ -74,20 +83,33 @@ function startFakeGitLab() {
     }
     if (raw.startsWith(ESC + '/repository/files/')) {
       const path = decodeURIComponent(raw.slice((ESC + '/repository/files/').length)).replace(/\/raw$/, '');
-      if (!(path in gl.files)) return send(404, undefined);
+      const at = new URL(req.url, 'http://localhost').searchParams.get('ref');
+      const snapshot = Object.values(gl.branches).find((branch) => branch.sha === at);
+      const files = snapshot ? snapshot.files : gl.files;
+      if (!(path in files)) return send(404, undefined);
       res.writeHead(200, { 'Content-Type': 'text/plain' });
-      return res.end(gl.files[path]);
+      return res.end(files[path]);
     }
     if (raw === ESC + '/issues') return send(200, gl.issues);
     if (raw === ESC + '/repository/commits' && req.method === 'POST') {
       return readBody((body) => {
         const sha = 'c' + (gl.commitsPosted.length + 1) + 'e2e';
         gl.commitsPosted.push({ sha, body });
+        gl.branches[body.branch] = {
+          sha, files: Object.fromEntries(body.actions.map((action) => [action.file_path, action.content])),
+        };
         send(201, { id: sha });
       });
     }
+    if (raw === ESC + '/merge_requests' && req.method === 'GET') {
+      if (gl.listUnavailable) return send(503, { message: 'list temporarily unavailable' });
+      const query = new URL(req.url, 'http://localhost').searchParams;
+      return send(200, Object.values(gl.mrs).filter((mr) =>
+        mr.source_branch === query.get('source_branch') && mr.target_branch === query.get('target_branch')));
+    }
     if (raw === ESC + '/merge_requests' && req.method === 'POST') {
       return readBody((body) => {
+        gl.reviewPosts++;
         if (gl.createStatus !== 201) {
           send(gl.createStatus, { message: 'No commits between main and ' + (body.source_branch || '?') });
           return;
@@ -95,9 +117,16 @@ function startFakeGitLab() {
         const iid = gl.nextIid++;
         gl.mrs[iid] = {
           iid, state: 'opened',
+          source_project_id: 7, target_project_id: 7,
           web_url: 'http://127.0.0.1:' + server.address().port + '/gl/-/merge_requests/' + iid,
           ...body,
         };
+        if (gl.lostReply) {
+          gl.lostReply = false;
+          gl.listUnavailable = true;
+          req.socket.destroy();
+          return;
+        }
         send(201, gl.mrs[iid]);
       });
     }
@@ -161,6 +190,7 @@ function startFakeGitLab() {
   };
 
   try {
+    const deliveryEvidence = {};
     // 建凭据（SA），指向脚本自己起的假 GitLab。
     await role('SA');
     const cred = await postJSON('/api/integrations/git-credentials', {
@@ -401,6 +431,127 @@ function startFakeGitLab() {
         && (await page.locator('[data-testid="review-failed"]').textContent()).includes('No commits between'),
       await page.locator('[data-testid="review-state"]').textContent());
     await safeShot('04-review-failed');
+
+    // FR-012：每种绑定状态都真实完成构建、验证和打 tag。仓库请求与账本分别取证。
+    for (const mode of ['off', 'legacy', 'unbound']) {
+      const unitID = mode + UNIQ;
+      const projectName = '交付评审 ' + mode + ' ' + UNIQ;
+      const binding = { provider: 'gitlab', repo: 'group/demo', branch: 'main', credentialId: credId };
+      if (mode === 'off') binding.autoPr = false;
+      await role('PA');
+      const project = await postJSON('/api/projects', {
+        name: projectName, ...(mode === 'unbound' ? {} : { repo: binding }),
+      }, { 'Idempotency-Key': RUN + UNIQ + '-' + mode });
+      assert.equal(project.code, 201, JSON.stringify(project.body));
+      const unit = await postJSON('/api/units', { id: unitID, name: projectName, kind: 'pbc', proj: project.body.id });
+      assert.equal(unit.code, 201, JSON.stringify(unit.body));
+      await role('BA');
+      const at = await postJSON('/api/artifacts?pbc=' + unitID, {
+        artifact: 'at',
+        text: '- AT-01 构建质量。Given 当前提交完成构建，When 查看质量报告，Then 机器测试全部通过且构建含 SHA-256 摘要',
+      });
+      const task = await postJSON('/api/tasks?pbc=' + unitID, {
+        title: '交付评审 ' + mode, type: 'feature', env: 'test', mode: 'fast',
+        accept: ['当导入一条记录，则应生成幂等键且重复提交不重复入库'],
+        data: ['import.record.amount'], acceptBy: 'BA 业务', complyBy: 'SA 系统',
+      });
+      assert.equal(at.code, 201, JSON.stringify(at.body));
+      assert.equal(task.code, 201, JSON.stringify(task.body));
+      const before = { commits: gl.commitsPosted.length, reviews: gl.reviewPosts };
+      await role('DA');
+      const run = await api('/api/items/' + task.body.id + '/run?pbc=' + unitID, { method: 'POST' });
+      assert.equal(run.code, 202, JSON.stringify(run.body));
+      let state, item;
+      const until = Date.now() + 120000;
+      while (Date.now() < until) {
+        state = (await api('/api/state?pbc=' + unitID)).body;
+        item = state?.items?.[task.body.id];
+        if ((item?.run === 'waiting' && item.step === 5) || ['blocked', 'failed'].includes(item?.run)) break;
+        await page.waitForTimeout(1000);
+      }
+      const head = state?.commits?.[0];
+      assert.ok(head, JSON.stringify(item));
+      await role('BA');
+      const decision = await postJSON('/api/checks/AT-01/decide?pbc=' + unitID, { st: 'pass', commit: head.no });
+      assert.equal(decision.code, 201, JSON.stringify(decision.body));
+      await role('SA');
+      const tagged = await api('/api/units/' + unitID + '/tag', { method: 'POST' });
+      const atTag = await facts(unitID);
+      const counts = {
+        commits: gl.commitsPosted.length - before.commits, reviews: gl.reviewPosts - before.reviews,
+      };
+      const evidenceTypes = ['build.succeeded', 'test.run', 'item.verified', 'project.repo.committed', 'tag.created',
+        'project.review.failed', 'project.review.opened'];
+      const result = deliveryEvidence[mode] = { atTag: atTag.filter((f) => evidenceTypes.includes(f.type)), counts };
+      check(mode + ' 构建、验证及 tag 入池',
+        item?.run === 'waiting' && item.step === 5 && /^sha256:/.test(head.digest)
+        && state.test.commit === head.no && state.test.total > 0 && state.test.pass === state.test.total
+        && tagged.code === 201 && tagged.body.pooled && atTag.some((fact) => fact.type === 'tag.created'),
+        { commit: head.no, digest: head.digest, pass: state.test.pass, total: state.test.total, tag: tagged.body.tag });
+      check(mode + ' 验证及打 tag 的仓库写入均为零',
+        counts.commits === 0 && counts.reviews === 0 &&
+        !atTag.some((fact) => fact.type === 'project.repo.committed' || fact.type.startsWith('project.review.')), counts);
+
+      const reviewPath = '/api/units/' + unitID + '/review';
+      const request = { tag: tagged.body.tag };
+      if (mode === 'unbound') {
+        const rejected = await postJSON(reviewPath, request);
+        check('未绑定的手动评审说明前置', rejected.code === 400 && /还没有绑定/.test(rejected.body.error), rejected);
+        continue;
+      }
+      if (mode === 'legacy') continue;
+
+      await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
+      await page.locator('.rolebtn').filter({ hasText: 'SA' }).first().click();
+      await page.locator('.sidebar .sb-ws').first().click().catch(() => {});
+      await page.locator('.sidebar .trow.sub').filter({ hasText: projectName }).first().click();
+      await page.locator('[data-testid="repo-sync-unit"]').selectOption(unitID);
+      const clickReview = async () => {
+        const [reply] = await Promise.all([
+          page.waitForResponse((res) => new URL(res.url()).pathname === reviewPath && res.request().method() === 'POST'),
+          page.locator('[data-testid="review-open-btn"]').click(),
+        ]);
+        return { code: reply.status(), body: await reply.json() };
+      };
+      const source = 'i3/' + unitID + '/' + head.no;
+      const missing = await clickReview();
+      check('未准备分支时按钮提示准确分支及 tag，平台 MR 请求仍为零',
+        missing.code === 400 && missing.body.error.includes(source) && missing.body.error.includes(request.tag)
+        && gl.reviewPosts === before.reviews, missing);
+      await page.waitForFunction(() => [...document.querySelectorAll('.tst')].some((toast) =>
+        toast.textContent.includes('请从目标分支') && Number(getComputedStyle(toast).opacity) > 0.98));
+      await safeShot('05-manual-prepare');
+
+      const code = state.versions.code.find((version) => version.v === head.tree.code);
+      assert.ok(Object.keys(code.files).length > 0);
+      // 模拟操作者在仓库准备好分支。i3 的手动动作只允许创建 MR。
+      await control({ set: { branches: { ...gl.branches, [source]: { sha: 'prepared-' + unitID, files: code.files } }, lostReply: true } });
+      const lost = await clickReview();
+      check('平台已创建 MR 但丢应答且列表暂不可读，返回 502',
+        lost.code === 502 && /暂无法核对/.test(lost.body.error) && gl.reviewPosts - before.reviews === 1, lost);
+      await control({ set: { listUnavailable: false } });
+      const recovered = await clickReview();
+      const again = await clickReview();
+      const after = await facts(unitID);
+      const opened = after.filter((fact) => fact.type === 'project.review.opened');
+      result.afterReview = after.filter((fact) => evidenceTypes.includes(fact.type));
+      result.review = recovered.body.review;
+      result.remote = { commits: gl.commitsPosted.length - before.commits, reviews: gl.reviewPosts - before.reviews,
+        head: gl.mrs[recovered.body.review?.number]?.source_branch, base: gl.mrs[recovered.body.review?.number]?.target_branch };
+      check('同 tag 重试核对远端后补记一条 opened，仓库提交为零，MR 只 POST 一次',
+        recovered.code === 201 && again.code === 201 && result.review?.number === again.body.review?.number
+        && opened.length === 1 && opened[0].payload.number === result.review?.number
+        && result.remote.commits === 0 && result.remote.reviews === 1
+        && result.remote.head === source && result.remote.base === 'main', result.remote);
+      await page.locator('.rolebtn').filter({ hasText: 'PA' }).first().click();
+      const forbidden = await postJSON(reviewPath, request);
+      const afterForbidden = await facts(unitID);
+      check('PA 手动发起 403，评审事实不变', forbidden.code === 403 && afterForbidden.length === after.length);
+      await page.locator('[data-testid="review-refresh-btn"]').click();
+      await page.locator('[data-testid="review-number"]').waitFor();
+      await safeShot('06-manual-review');
+    }
+    writeFileSync(join(SHOTS, 'manual-delivery-facts.json'), JSON.stringify(deliveryEvidence, null, 2));
   } finally {
     // 证据落盘：账本事实与断言清单，报告引用它们而不是截图里的文字。
     writeFileSync(join(SHOTS, 'results-' + RUN + '.json'), JSON.stringify({

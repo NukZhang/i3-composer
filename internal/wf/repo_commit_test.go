@@ -37,7 +37,7 @@ func (stubExec) Deploy(context.Context, string, string, string, string, bool, ..
 	return wf.DeployResult{}, nil
 }
 
-func TestVerifiedAutoCommitsToBoundRepo(t *testing.T) {
+func TestVerifiedSkipsRepoForLegacyBindingWithoutAutoPR(t *testing.T) {
 	ds := httptest.NewServer(newFakeState())
 	defer ds.Close()
 	ctx := t.Context()
@@ -108,8 +108,8 @@ func TestVerifiedAutoCommitsToBoundRepo(t *testing.T) {
 	if err != nil || !out.OK {
 		t.Fatalf("verified = %+v %v", out, err)
 	}
-	if commits.Load() != 1 {
-		t.Fatalf("repo commits = %d, want 1", commits.Load())
+	if commits.Load() != 0 {
+		t.Fatalf("旧绑定未启用 AutoPR，仓库提交数 = %d", commits.Load())
 	}
 	facts, err := log.Load(ctx, "svc")
 	if err != nil {
@@ -121,15 +121,15 @@ func TestVerifiedAutoCommitsToBoundRepo(t *testing.T) {
 			_ = json.Unmarshal(f.Payload, &recorded)
 		}
 	}
-	if recorded == nil || recorded["repoCommit"] != "sha9" || recorded["branch"] != "main" {
-		t.Fatalf("repo committed fact = %+v", recorded)
+	if recorded != nil {
+		t.Fatalf("未写仓库就没有提交事实：%+v", recorded)
 	}
 
 	// 重放：不再重复提交。
 	if _, err := acts.Verified(ctx, step); err != nil {
 		t.Fatal(err)
 	}
-	if commits.Load() != 1 {
+	if commits.Load() != 0 {
 		t.Fatalf("replay should not re-commit, got %d", commits.Load())
 	}
 }
@@ -162,8 +162,6 @@ func TestVerifiedSkipsRepoWhenNotBound(t *testing.T) {
 
 // 自动评审开启时，交付提交必须落在 i3/<unit>/<commit> 这个交付分支上，
 // 并从绑定分支起头——否则评审没有可比较的差异（GitHub 会回 422 No commits between）。
-//
-// 关掉自动评审时仍然提交到绑定分支，行为与改动前一致。
 func TestAutoCommitRepoTargetsDeliveryBranch(t *testing.T) {
 	ds := httptest.NewServer(newFakeState())
 	defer ds.Close()
