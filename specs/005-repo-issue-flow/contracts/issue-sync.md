@@ -34,9 +34,9 @@
 
 ## 幂等
 
-- 新建：`AppendOp(opID="issues/sync/<unit>/<number>/<revision>", FactItemCreated)`。
-- 更新：`AppendOp(opID="issues/sync/<unit>/<number>/<revision>", FactItemSource)`。
-- 同一 revision 重复同步 → `unchanged`，不落事实。
+- 操作键前缀为 `issues/sync-source/<unit>/<provider>/<repo>/<number>/<revision>`，各字段按路径段转义。`repo` 使用绑定记录里的仓库标识，`number` 使用 GitHub `number` 或 GitLab `iid` 的十进制字符串。
+- 新建在前缀后加 `/create`，追加 `FactItemCreated`。来源变化加 `/source/<state>`，追加 `FactItemSource`，同一 revision 的关闭和重开分别落账。
+- 重复读取相同的来源快照返回 `unchanged`，不追加事实。旧事实按原字段回放，旧操作键保留原值。
 
 ## 错误
 
