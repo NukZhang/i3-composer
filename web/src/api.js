@@ -92,6 +92,12 @@ export const api = {
   sendSessionMessage: (dispatch, message) =>
     request('/api/dispatches/' + encodeURIComponent(dispatch) + '/messages', postJSON(message)),
 
+  // 拍板（ISS-10 / ISS-11）。resolve 与列表都带签名会话；列表按分级分成两份待办。
+  decisionTodos: (signal) => request('/api/decisions', { signal, cache: 'no-store' }),
+  resolveDecision: (dispatch, decisionID, body) =>
+    request('/api/dispatches/' + encodeURIComponent(dispatch) + '/decisions/' +
+      encodeURIComponent(decisionID) + '/resolve', postJSON(body)),
+
   // 读
   state: (pbc) => request('/api/state' + q(pbc)),
   live: (project, signal) => request('/api/live' + (project ? '?' + new URLSearchParams({ project }) : ''),
