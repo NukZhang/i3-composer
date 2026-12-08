@@ -252,6 +252,10 @@ func sameDecisionEvidence(a, b []domain.DecisionEvidence) bool {
 // 再按 AcceptResolve 判一次——非 L2、非真人 actor、结论取值不对或缺理由都拒绝。
 // 这一层判据是「SuperAgent 无 resolve 权限」的最后一道闸：Agent 的 actor 是
 // superagent / i3-pipeline 这类，不在真人角色名单里，写不进来。
+//
+// 「这个会话能不能拍这条决策」由调用方按绑定判（BFF 的 authorizeBoundSession）；
+// 这里只判决策本身的资格。两处判据分开，是因为前者依赖部署配置（哪些主体是作者），
+// 后者是领域规则（谁能被读成拍板人）。
 func (s *Store) ResolveDecision(ctx context.Context, sessionID, decisionID, resolution, actor, reason string) (Fact, error) {
 	for ctx.Err() == nil {
 		view, err := s.projectSessionLedger(ctx, sessionID)
@@ -272,6 +276,12 @@ func (s *Store) ResolveDecision(ctx context.Context, sessionID, decisionID, reso
 		f, err := s.AppendOp(ctx, SessionLedger(sessionID), "decision/"+decisionID+"/resolve", FactDecisionResolved, actor, payload,
 			AppendCondition{AfterSeq: view.Seq})
 		if err == nil {
+			// 与请求口同一条理由：AppendOp 的同 OpID 去重会把先落链的那条原样返回。
+			// 「已决」本身就是唯一结论，所以这里只核对内容，不放行任何改判。
+			var stored decisionResolvePayload
+			if json.Unmarshal(f.Payload, &stored) != nil || stored != payload {
+				return Fact{}, ErrDecisionConflict
+			}
 			return f, nil
 		}
 		if !errors.Is(err, ErrSnapshotChanged) {
