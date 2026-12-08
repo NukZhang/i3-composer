@@ -187,15 +187,29 @@ async function requireSeedLedger() {
       proof.body.ok === true && proof.body.unit === pbcUnit.id && proof.body.commit === pbcUnit.commit &&
       proof.body.tag === pbcUnit.tag && proof.body.digest === pbcUnit.digest && proof.body.batch === batch.id,
     { path: pbcUnit?.healthUrl, code: proof.code, proof: proof.body });
-  // 批次是账本外的东西：靠 /api/health 之外的一条「有变化」通知驱动重拉，
-  // 给它几秒，而不是写死 400ms。
+  // 批次先落账，部署进度随后落账。SSE 重拉时可能先看到批次编号，再看到核对入口。
   const seen = await waitFor(
     () => page.evaluate((id) => document.querySelector('.stage').textContent.includes(id), batch.id),
     8000, 400,
   );
   check('3 页面历史批次里出现该批次', !!seen, batch.id);
-  const link = page.locator(`.stage a[href="${verifyPath}"]`);
-  check('3 发布页提供宿主机可访问的同源核对入口', await link.count() === 1, await link.count());
+  const link = page.getByRole('link', { name: '核对 PBC 运行', exact: true })
+    .and(page.locator(`.stage a[href="${verifyPath}"]`));
+  const verifyURL = new URL(verifyPath, BASE).href;
+  let opened;
+  try {
+    // Playwright 等到该链接唯一且可点击，再核对新标签实际请求的地址和状态。
+    const [response, popup] = await Promise.all([
+      ctx.waitForEvent('response', { predicate: (r) => r.url() === verifyURL, timeout: 8000 }),
+      page.waitForEvent('popup', { timeout: 8000 }),
+      link.click({ timeout: 8000 }),
+    ]);
+    opened = { url: response.url(), code: response.status() };
+    await popup.close();
+  } catch (e) {
+    opened = { count: await link.count(), error: e.message };
+  }
+  check('3 发布页提供宿主机可访问的同源核对入口', opened.code === 200, opened);
   await shot('批次发布后');
 
   // ---- 4. 整批回滚：进程真的停了 ----
