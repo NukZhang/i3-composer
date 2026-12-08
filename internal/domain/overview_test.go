@@ -96,15 +96,17 @@ func TestComputeNextStep(t *testing.T) {
 	cases := []struct {
 		name       string
 		hasBRD     bool
+		confirmed  bool
 		units      []UnitOverview
 		hasRelease bool
 		want       string
 	}{
-		{"无 BRD 先建 BRD", false, nil, false, "create_brd"},
-		{"有 BRD 无单元", true, nil, false, "create_unit"},
+		{"无 BRD 先建 BRD", false, false, nil, false, "create_brd"},
+		{"只有草稿", true, false, nil, false, "confirm_brd"},
+		{"已确认 BRD 无单元", true, true, nil, false, "create_unit"},
 	}
 	for _, c := range cases {
-		if got := ComputeNextStep(c.hasBRD, c.units, c.hasRelease); got.Action != c.want {
+		if got := ComputeNextStep(c.hasBRD, c.confirmed, c.units, c.hasRelease); got.Action != c.want {
 			t.Errorf("%s：应 %s，实际 %s", c.name, c.want, got.Action)
 		}
 	}
@@ -118,31 +120,31 @@ func TestComputeNextStep(t *testing.T) {
 		AT:    {{T: AT, V: "1.0.1", St: StAccepted}},
 	})
 	missing.Missing = MissingArtifacts(missing.Artifacts)
-	if got := ComputeNextStep(true, []UnitOverview{missing}, false); got.Action != "fill_artifacts" || got.Unit != "fee" {
+	if got := ComputeNextStep(true, true, []UnitOverview{missing}, false); got.Action != "fill_artifacts" || got.Unit != "fee" {
 		t.Errorf("缺制品应 fill_artifacts@fee，实际 %+v", got)
 	}
 
 	// 制品齐、无 HEAD：发起交付。
 	b := readyUnit()
 	b.Missing = MissingArtifacts(b.Artifacts)
-	if got := ComputeNextStep(true, []UnitOverview{b}, false); got.Action != "start_delivery" || got.Unit != "fee" {
+	if got := ComputeNextStep(true, true, []UnitOverview{b}, false); got.Action != "start_delivery" || got.Unit != "fee" {
 		t.Errorf("齐备无 HEAD 应 start_delivery@fee，实际 %+v", got)
 	}
 
 	// 有 HEAD 无 tag：打 tag。
 	b.Head = "C-3"
-	if got := ComputeNextStep(true, []UnitOverview{b}, false); got.Action != "tag" || got.Unit != "fee" {
+	if got := ComputeNextStep(true, true, []UnitOverview{b}, false); got.Action != "tag" || got.Unit != "fee" {
 		t.Errorf("有 HEAD 无 tag 应 tag@fee，实际 %+v", got)
 	}
 
 	// 已 tag 未发布：发布编排。
 	b.Tag = "v1.0.0"
-	if got := ComputeNextStep(true, []UnitOverview{b}, false); got.Action != "release" {
+	if got := ComputeNextStep(true, true, []UnitOverview{b}, false); got.Action != "release" {
 		t.Errorf("已 tag 未发布应 release，实际 %+v", got)
 	}
 
 	// 已发布：done。
-	if got := ComputeNextStep(true, []UnitOverview{b}, true); got.Action != "done" {
+	if got := ComputeNextStep(true, true, []UnitOverview{b}, true); got.Action != "done" {
 		t.Errorf("已发布应 done，实际 %+v", got)
 	}
 }

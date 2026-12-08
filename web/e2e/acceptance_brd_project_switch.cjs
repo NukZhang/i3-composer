@@ -154,7 +154,7 @@ async function main() {
     const savedResponse = await result;
     assert.equal(savedResponse.status(), 201);
     const { v } = await savedResponse.json();
-    await page.getByText(v + ' · 草稿随提交进入制品树', { exact: true }).waitFor();
+    await page.getByText(v + ' · 待提交确认', { exact: true }).waitFor();
     assert.equal(await editor.inputValue(), edited);
     console.log('PASS 乙尚未返回，丙保存后仍能刷新版本线');
 

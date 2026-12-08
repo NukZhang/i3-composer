@@ -21,6 +21,9 @@ export const brdAPI = {
   version(project, version, signal) {
     return readJSON(versionPath(project, version), { signal });
   },
+  confirm(project, version) {
+    return readJSON(versionPath(project, version) + '/confirm', { method: 'POST' });
+  },
   originalURL(project, version) {
     return versionPath(project, version) + '/original';
   },

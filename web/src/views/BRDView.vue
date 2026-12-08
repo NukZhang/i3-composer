@@ -36,6 +36,7 @@ const suggesting = ref(false);
 const worker = computed(() => S.agents.find((a) => a.id === 'x-ba')?.worker);
 const canSuggest = computed(() => canEdit.value && worker.value?.model && worker.value.canRun && !worker.value.running && !suggesting.value && !!text.value.trim());
 const dirty = computed(() => text.value !== (brd.value?.text || ''));
+const canConfirm = computed(() => canEdit.value && !dirty.value && brd.value?.v && brd.value.st === 'draft');
 const templateOpen = ref(false);
 const insertedTemplate = ref('');
 const templateText = computed(() => [
@@ -170,6 +171,24 @@ async function save() {
   }
 }
 
+async function confirm() {
+  if (!canConfirm.value) return;
+  const { project, v: version } = brd.value;
+  if (!window.confirm('提交确认「' + proj.value.name + '」的 BRD ' + version + '？后续流程将使用此版本。')) return;
+
+  writing.value = true;
+  try {
+    await brdAPI.confirm(project, version);
+    toast('已确认 BRD ' + version, 'ok');
+    await refresh();
+  } catch (e) {
+    toast(e.message, 'err');
+    if (e.status === 409) await refresh();
+  } finally {
+    writing.value = false;
+  }
+}
+
 async function suggest() {
   if (!canSuggest.value) return;
   const projectId = S.projId;
@@ -230,6 +249,7 @@ function undoTemplate() {
       <button class="btn small" :disabled="!canEdit" title=".md / .markdown · UTF-8 · 1 MiB" @click="chooseFile">上传 Markdown</button>
     </template>
     <button class="btn small primary" :disabled="!canEdit || overLimit" @click="save">保存为草稿</button>
+    <button v-if="can" class="btn small primary" :disabled="!canConfirm" :title="dirty ? '请先保存当前编辑内容' : undefined" @click="confirm">提交确认</button>
   </PageHeader>
 
   <div v-if="!can" class="perm-note">
@@ -281,7 +301,8 @@ function undoTemplate() {
     <div class="card">
       <div class="ch">
         <span v-html="icon('git')" /><h3>BRD 版本线（渐进）</h3><span class="spacer" />
-        <span class="small muted">{{ brd.v }} · 草稿随提交进入制品树</span>
+        <span v-if="brd.confirmedVersion" class="small muted" role="status">已确认 {{ brd.confirmedVersion }} · 后续流程使用此版本</span>
+        <span v-else-if="brd.v" class="small muted" role="status">{{ brd.v }} · 待提交确认</span>
       </div>
       <div v-for="v in (brd.versions || []).slice().reverse()" :key="v.v + v.at" class="row" style="padding: 5px 0; border-bottom: 1px solid var(--line-e); font-size: 11.5px">
         <button class="btn small mono" :aria-pressed="(selected || brd.v) === v.v" @click="showVersion(v.v)">{{ v.v }}</button>
@@ -289,6 +310,7 @@ function undoTemplate() {
           {{ v.st === 'draft' ? '草稿' : v.st === 'superseded' ? '已被覆盖' : '已接受' }}
         </span>
         <span class="muted" style="flex: 1">{{ v.note }}<span v-if="v.file"> · {{ v.file }}</span></span>
+        <span v-if="v.confirmedBy" class="small muted">确认 {{ v.confirmedBy }} · {{ v.confirmedAt }}</span>
         <span class="small muted">{{ v.by }} · {{ v.at }}</span>
       </div>
       <div v-if="!(brd.versions || []).length" class="small muted">还没有版本。上传或保存后生成 v0.1 草稿。</div>

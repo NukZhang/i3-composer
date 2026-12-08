@@ -219,7 +219,7 @@ async function submitTask() {
     <div v-if="hasBRD" class="card">
       <div class="ch">
         <span v-html="icon('doc')" /><h3>BRD（项目级制品）</h3><span class="spacer" />
-        <span class="tag t-ok">{{ proj.brd.v }}</span>
+        <span class="tag" :class="brd?.confirmedVersion === proj.brd.v ? 't-ok' : 't-warn'">{{ proj.brd.v }}{{ brd?.confirmedVersion === proj.brd.v ? ' 已确认' : ' 待确认' }}</span>
       </div>
       <div class="small muted">
         {{ proj.brd.file }} · 负责人 {{ proj.owner || '—' }} · 由 BA 渐进编写，X-业务分析工程师可续写
@@ -286,9 +286,8 @@ async function submitTask() {
         交付单元从 BRD 里拆。一个 BRD 可以拆成多个单元，每个单元独立走五阶段、独立打 tag，但它们共用这一份 BRD 和同一个需求池。
       </div>
       <div class="row" style="margin-top: 10px; gap: 6px">
-        <!-- 拆解是 Agent 跑完后落草稿，没有可直接点的接口；以前这里是个亮着却按了没反应的按钮（#24）。
-             改成说明文本，保留「手动新建」这条真正可用的路径。 -->
-        <span class="small muted">有 BRD 后，拆解由 Agent 跑完落草稿</span>
+        <span v-if="brd?.confirmedVersion" class="small muted">拆解需求输入：已确认 BRD {{ brd.confirmedVersion }}</span>
+        <span v-else-if="hasBRD" class="small muted">请由 BA 提交确认 BRD，再按需求拆解</span>
         <button class="btn small" :disabled="!canPbc" @click="startCreate"><span v-html="icon('plus', 11)" /> 手动新建</button>
         <span v-if="!hasBRD" class="small muted">要先有 BRD</span>
       </div>

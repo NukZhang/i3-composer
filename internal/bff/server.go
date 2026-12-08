@@ -139,6 +139,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/projects/{id}/brd/uploads", s.wrap(s.uploadBRD))
 	m.HandleFunc("GET /api/projects/{id}/brd/versions/{version}", s.wrap(s.brdVersion))
 	m.HandleFunc("GET /api/projects/{id}/brd/versions/{version}/original", s.wrap(s.brdOriginal))
+	m.HandleFunc("POST /api/projects/{id}/brd/versions/{version}/confirm", s.wrap(s.confirmBRD))
 	m.HandleFunc("POST /api/workspaces", s.wrap(s.createWorkspace))
 	m.HandleFunc("POST /api/workspaces/join", s.wrap(s.joinWorkspace))
 	// 项目 / 工作空间归档与恢复；演示数据可一键清理（#231）。账本只追加，归档是事实。

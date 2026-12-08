@@ -118,12 +118,17 @@ func (s *Server) evaluateBacklogInputs(scope backlogScope) (backlogPreflightView
 	if err != nil {
 		return preflight, pins, err
 	}
+	confirmed := brd.Confirmed()
 	pbc, err := store.Project(unit.ID, scope.unitFacts)
 	if err != nil {
 		return preflight, pins, err
 	}
 	for _, kind := range backlogInputKinds {
-		row, _ := s.backlogInput(scope, brd, pbc, kind)
+		row, _ := s.backlogInput(scope, confirmed, pbc, kind)
+		if kind == backlogBRDKind && confirmed == nil && brd.Latest() != nil {
+			row.Version = brd.V
+			row.Status, row.Reason = store.BacklogInputInvalid, "BRD 尚未提交确认，请由 BA 在 BRD 页面提交"
+		}
 		preflight.Inputs = append(preflight.Inputs, row)
 		pins.Pins = append(pins.Pins, row.BacklogInputPin)
 		preflight.Ready = preflight.Ready && row.Status == store.BacklogInputReady
@@ -314,18 +319,27 @@ func (s *Server) readBacklogSnapshotInput(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) backlogPinnedSource(scope backlogScope, pin store.BacklogInputPin) (string, error) {
-	var brd *store.BRDView
+	var version *store.BRDVersion
 	var pbc *store.View
 	var err error
 	if pin.Kind == backlogBRDKind {
-		brd, err = store.ProjectBRD(store.UpTo(scope.registryFacts, pin.SourceSeq), scope.unit.Proj)
+		facts := store.UpTo(scope.registryFacts, pin.SourceSeq)
+		brd, projectErr := store.ProjectBRD(facts, scope.unit.Proj)
+		if projectErr != nil {
+			return "", projectErr
+		}
+		version = brd.Confirmed()
+		// 升级前的快照直接锁定保存事实，仍按当时的版本重放原件。
+		if len(facts) > 0 && facts[len(facts)-1].Type == store.FactBRDSaved {
+			version = brd.Latest()
+		}
 	} else {
 		pbc, err = store.ProjectAsOf(scope.unit.ID, scope.unitFacts, pin.SourceSeq)
 	}
 	if err != nil {
 		return "", err
 	}
-	row, content := s.backlogInput(scope, brd, pbc, pin.Kind)
+	row, content := s.backlogInput(scope, version, pbc, pin.Kind)
 	if row.Status != store.BacklogInputReady || row.BacklogInputPin != pin {
 		reason := row.Reason
 		if reason == "" {
@@ -336,7 +350,7 @@ func (s *Server) backlogPinnedSource(scope backlogScope, pin store.BacklogInputP
 	return content, nil
 }
 
-func (s *Server) backlogInput(scope backlogScope, brd *store.BRDView, pbc *store.View, kind string) (store.BacklogInput, string) {
+func (s *Server) backlogInput(scope backlogScope, brd *store.BRDVersion, pbc *store.View, kind string) (store.BacklogInput, string) {
 	row := store.BacklogInput{BacklogInputPin: store.BacklogInputPin{Kind: kind}, Location: "plan"}
 	var source store.Fact
 	var state, content string
@@ -344,11 +358,14 @@ func (s *Server) backlogInput(scope backlogScope, brd *store.BRDView, pbc *store
 	switch kind {
 	case backlogBRDKind:
 		row.Location = "brd"
-		if len(brd.Vers) > 0 {
-			// BRDView.Text 兼容旧页面的空正文回退，预检只认最新保存的版本正文。
-			ver := brd.Vers[len(brd.Vers)-1]
-			source = scope.registryFacts[ver.Seq-1]
-			row.Version, state, content = ver.V, ver.St, ver.Text
+		if brd != nil {
+			// 新快照锁定确认事实。旧的 accepted 保存事实本身就是确认凭据。
+			seq := brd.Seq
+			if brd.ConfirmedSeq > 0 {
+				seq = brd.ConfirmedSeq
+			}
+			source = scope.registryFacts[seq-1]
+			row.Version, state, content = brd.V, brd.St, brd.Text
 		}
 	default:
 		if kind == string(domain.Proto) {

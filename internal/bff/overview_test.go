@@ -76,6 +76,12 @@ func TestProjectOverviewArtifactsMatchLedger(t *testing.T) {
 		t.Fatalf("应带上 BRD 版本，实际 %v", out["brd"])
 	}
 	ns, _ := out["nextStep"].(map[string]any)
+	if ns["action"] != "confirm_brd" {
+		t.Fatalf("BRD 草稿应先提交确认，实际 %v", ns)
+	}
+	h.do(t, http.MethodPost, "/api/projects/p1/brd/versions/v0.1/confirm", nil, RoleBA)
+	_, out = h.do(t, http.MethodGet, "/api/projects/p1/overview", nil, RolePA)
+	ns, _ = out["nextStep"].(map[string]any)
 	if ns["action"] != "create_unit" {
 		t.Errorf("有 BRD 无单元下一步应 create_unit，实际 %v", ns)
 	}
@@ -133,6 +139,7 @@ func TestProjectOverviewMissingArtifacts(t *testing.T) {
 	if resp, out := h.do(t, http.MethodPost, "/api/projects/p1/brd", nil, RoleBA); resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
 		t.Fatalf("建 BRD 应成功，实际 %d %v", resp.StatusCode, out)
 	}
+	h.do(t, http.MethodPost, "/api/projects/p1/brd/versions/v0.1/confirm", nil, RoleBA)
 	seedUnitIn(t, h.st, "fee", "p1")
 	// 只写 PRD 一个 accepted，其余都缺。
 	if _, err := h.st.Append(t.Context(), "fee", store.FactArtifactDrafted, "x-ba", domain.Version{

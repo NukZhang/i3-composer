@@ -68,6 +68,7 @@ const (
 	// 因为它属于「数字员工」而不是某个 PBC。
 	FactUnitCreated     = "unit.created"
 	FactBRDSaved        = "brd.saved"
+	FactBRDConfirmed    = "brd.confirmed"
 	FactSvcVerified     = "svc.verified"
 	FactAgentDefined    = "agent.defined"
 	FactAgentEvalRun    = "agent.eval.run"

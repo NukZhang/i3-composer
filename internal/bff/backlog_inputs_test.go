@@ -100,7 +100,7 @@ func backlogBRD(t *testing.T, log *store.Store, proj, version, state, text strin
 
 func backlogReadyDrafts(t *testing.T, log *store.Store) {
 	t.Helper()
-	backlogBRD(t, log, "", "v0.1", "draft", "# 项目需求\n")
+	backlogBRD(t, log, "", "v0.1", "accepted", "# 项目需求\n")
 	for _, kind := range []domain.Artifact{domain.PRD, domain.AD, domain.AT, domain.Proto} {
 		backlogDraft(t, log, "fee", kind, "1.0.1", "draft", "# "+string(kind)+"\n")
 	}
@@ -123,7 +123,7 @@ func TestBacklogPreflightLatestOnlyAndScope(t *testing.T) {
 		backlogRequest(t, h, "GET", url, RoleBA, nil, 404)
 	}
 	remote := backlogPreflight(t, h, "/api/projects/p2/units/remote/backlog-inputs")
-	remote.check(t, "brd", "ready", "v0.9", artifacts.DigestOf([]byte("# 其他项目")))
+	remote.check(t, "brd", "invalid", "v0.9", "")
 	remote.check(t, "prd", "missing", "", "")
 
 	backlogReadyDrafts(t, s.Log)
@@ -147,7 +147,7 @@ func TestBacklogPreflightLatestOnlyAndScope(t *testing.T) {
 	p.check(t, "prd", "invalid", "1.0.2", artifacts.DigestOf([]byte(" \n")))
 	p.check(t, "ad", "parsing", "1.0.2", "")
 	p.check(t, "at", "unknown", "1.0.2", artifacts.DigestOf([]byte("# 无法判断")))
-	p.check(t, "brd", "invalid", "v0.2", "")
+	p.check(t, "brd", "ready", "v0.1", artifacts.DigestOf([]byte("# 项目需求\n")))
 	block := backlogRequest(t, h, "POST", backlogInputsPath, RolePA, map[string]string{"token": token}, 409)
 	if !strings.Contains(block.Body.String(), "前置检查") || !strings.Contains(block.Body.String(), "parsing") {
 		t.Fatalf("拒绝锁定时应返回最新预检：%s", block.Body.String())
@@ -197,7 +197,7 @@ func TestBacklogSnapshotPinsAndFreshness(t *testing.T) {
 	// 内容相同的新版本事实不算输入变化（执行流水线收敛时会这样重算 AD/AT）；
 	// 只有正文真的变了才算变化。这里 PRD 重存同样正文 ⇒ 不判变化，BRD/原型换了正文 ⇒ 判变化。
 	backlogDraft(t, s.Log, "fee", domain.PRD, "1.0.1", "draft", "# prd\n")
-	backlogBRD(t, s.Log, "p1", "v0.2", "draft", "# 新项目需求\n")
+	backlogBRD(t, s.Log, "p1", "v0.2", "accepted", "# 新项目需求\n")
 	reviewStatus(t, uploadDeliveryPrototype(t, h, "?pbc=fee", "prototype.html", "<h1>新版</h1>", RolePA), 201)
 	backlogRequest(t, h, "POST", backlogInputsPath, RolePA, body, 409)
 	changed := backlogPreflight(t, h, backlogInputsPath)
@@ -226,7 +226,7 @@ func TestBacklogSnapshotPinsAndFreshness(t *testing.T) {
 
 func TestBacklogSnapshotIgnoresContentIdenticalRecompute(t *testing.T) {
 	s, _, h, _ := prototypeReviewFixture(t)
-	backlogBRD(t, s.Log, "", "v0.1", "draft", "# 项目需求\n")
+	backlogBRD(t, s.Log, "", "v0.1", "accepted", "# 项目需求\n")
 	for _, kind := range []domain.Artifact{domain.PRD, domain.AD, domain.AT, domain.Proto} {
 		backlogFact(t, s.Log, "fee", store.FactArtifactDrafted,
 			domain.Version{T: kind, V: "1.0.1", St: "draft", MD: "# " + string(kind) + "\n", Source: domain.SourceManual})
@@ -345,7 +345,7 @@ func TestBacklogSnapshotRejectsInputChangedDuringCommit(t *testing.T) {
 					fake.partialTransaction = partial
 					beforeTransaction = func() {
 						if changedLedger == unitsLog {
-							backlogBRD(t, log, "p1", "v0.2", "draft", "# 并发更新 BRD")
+							backlogBRD(t, log, "p1", "v0.2", "accepted", "# 并发更新 BRD")
 						} else {
 							backlogDraft(t, log, "fee", domain.PRD, "1.0.2", "draft", "# 并发更新 PRD")
 						}
@@ -460,7 +460,7 @@ func TestBacklogSnapshotReconcilesAmbiguousTransaction(t *testing.T) {
 						dropReply = true
 						if committed {
 							fake.ServeHTTP(httptest.NewRecorder(), r)
-							backlogBRD(t, log, "p1", "v0.2", "draft", "# 提交后更新")
+							backlogBRD(t, log, "p1", "v0.2", "accepted", "# 提交后更新")
 						}
 					})
 				}

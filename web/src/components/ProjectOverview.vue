@@ -44,7 +44,7 @@ const brd = computed(() => (view.value && view.value.brd) || null);
 function goNext() {
   const a = ns.value && ns.value.action;
   const unit = ns.value && ns.value.unit;
-  if (a === 'create_brd') { S.view = 'brd'; return; }
+  if (a === 'create_brd' || a === 'confirm_brd') { S.view = 'brd'; return; }
   // 单元先切到该单元，再进对应阶段页。
   if (unit) S.pbcId = unit;
   if (a === 'create_unit') { S.view = 'projects'; return; }

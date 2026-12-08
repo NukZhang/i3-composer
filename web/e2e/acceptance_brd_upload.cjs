@@ -58,7 +58,7 @@ async function main() {
     const uploaded = page.waitForResponse(r => new URL(r.url()).pathname === uploadPath && r.request().method() === 'POST');
     await page.locator('#brd-file').setInputFiles({ name: filename, mimeType: 'text/markdown', buffer: original });
     assert.equal((await uploaded).status(), 201);
-    await page.getByText('v0.1 · 草稿随提交进入制品树', { exact: true }).waitFor();
+    await page.getByText('v0.1 · 待提交确认', { exact: true }).waitFor();
     await editor.and(page.locator('textarea:not([readonly]):enabled')).waitFor();
     assert.equal(await editor.inputValue(), editorText);
     assert.equal(await editor.isEditable(), true);
@@ -77,7 +77,7 @@ async function main() {
     const saved = page.waitForResponse(r => r.url().endsWith(currentPath) && r.request().method() === 'POST');
     await save.click();
     assert.equal((await saved).status(), 201, '1 MiB 的 < 正文必须能越过实际 Dapr 请求限制');
-    await page.getByText('v0.2 · 草稿随提交进入制品树', { exact: true }).waitFor();
+    await page.getByText('v0.2 · 待提交确认', { exact: true }).waitFor();
     const current = await json(currentPath, 200);
     assert.equal(current.text.length, pathological.length);
     assert.ok(current.text === pathological, '从 Dapr 重放的编辑正文必须完整');
@@ -96,7 +96,7 @@ async function main() {
     await editor.fill('# 尚未保存');
     const external = await json(currentPath, 201, { text: '# 外部版本', note: '另一个客户端保存' });
     assert.equal(external.v, 'v0.3');
-    await page.getByText('v0.3 · 草稿随提交进入制品树', { exact: true }).waitFor();
+    await page.getByText('v0.3 · 待提交确认', { exact: true }).waitFor();
     assert.equal(await editor.inputValue(), '# 尚未保存');
     assert.equal((await json(currentPath, 200)).text, '# 外部版本');
     written = await facts();
@@ -119,7 +119,7 @@ async function main() {
     console.log('PASS 历史只读、原件逐字节可取回，并保留未保存的最新草稿');
 
     await save.click();
-    await page.getByText('v0.4 · 草稿随提交进入制品树', { exact: true }).waitFor();
+    await page.getByText('v0.4 · 待提交确认', { exact: true }).waitFor();
     await page.getByText('未保存', { exact: true }).waitFor({ state: 'hidden' });
     assert.equal(await editor.inputValue(), '# 尚未保存');
     assert.equal((await json(currentPath, 200)).text, '# 尚未保存');

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
@@ -216,12 +217,67 @@ func (s *Server) findBRDVersion(r *http.Request) (store.BRDVersion, error) {
 		return store.BRDVersion{}, err
 	}
 	version := r.PathValue("version")
-	for i := len(v.Vers) - 1; i >= 0; i-- {
-		if v.Vers[i].V == version {
-			return v.Vers[i], nil
-		}
+	if found := v.Version(version); found != nil {
+		return *found, nil
 	}
 	return store.BRDVersion{}, fmt.Errorf("%w：BRD 版本 %s 不存在", errNotFound, version)
+}
+
+func (s *Server) confirmBRD(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	if err := s.requireSignedRole(r, c.Role, ActBrd); err != nil {
+		return err
+	}
+	project, version := r.PathValue("id"), r.PathValue("version")
+	if queryProject := r.URL.Query().Get("proj"); queryProject != "" && queryProject != project {
+		return fmt.Errorf("%w：BRD 确认的项目必须与路径一致", errBadRequest)
+	}
+	ctx := r.Context()
+	if project != store.DefaultProject {
+		if err := s.requireBRDProject(ctx, project); err != nil {
+			return err
+		}
+	}
+	log := s.sharedLog()
+	for range 8 {
+		facts, err := log.Load(ctx, unitsLog)
+		if err != nil {
+			return err
+		}
+		brd, err := store.ProjectBRD(facts, project)
+		if err != nil {
+			return err
+		}
+		draft := brd.Version(version)
+		if draft == nil {
+			return fmt.Errorf("%w：BRD 版本 %s 不存在", errNotFound, version)
+		}
+		result := map[string]string{"proj": project, "v": version, "st": domain.StAccepted}
+		if draft.St == domain.StAccepted {
+			// 重试旧确认只返回原结果，不能把较新的确认版本换回去。
+			writeJSON(w, http.StatusOK, result)
+			return nil
+		}
+		if draft != brd.Latest() || draft.St != domain.StDraft {
+			return fmt.Errorf("%w：BRD %s 已不是最新草稿，请刷新后重新选择版本", store.ErrSnapshotChanged, version)
+		}
+		if !validBacklogMarkdown(draft.Text) {
+			return fmt.Errorf("%w：请保存有效的 UTF-8 Markdown 正文再提交确认", errBadRequest)
+		}
+		// 确认与保存复用同一个游标。若有人先保存了新版，重试仍核对用户原来选的版本。
+		_, err = log.Append(ctx, unitsLog, store.FactBRDConfirmed, c.Role.String(),
+			store.BRDConfirmation{Proj: project, V: version, DraftSeq: draft.Seq},
+			store.AppendCondition{AfterSeq: len(facts)})
+		if errors.Is(err, store.ErrSnapshotChanged) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		s.publish(unitsLog, store.FactBRDConfirmed, map[string]any{"proj": project, "v": version})
+		writeJSON(w, http.StatusOK, result)
+		return nil
+	}
+	return store.ErrAppendBusy
 }
 
 type brdDraft struct {

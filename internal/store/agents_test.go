@@ -207,6 +207,9 @@ func TestProjectBRDNewDraftSupersedesOld(t *testing.T) {
 	if v.Vers[0].St != "accepted" {
 		t.Fatalf("已接受的版本不许被改，实际 %q", v.Vers[0].St)
 	}
+	if v.ConfirmedVersion != "v1.0" || v.Confirmed() != &v.Vers[0] {
+		t.Fatalf("旧账本的已接受版本仍是确认输入：%+v", v)
+	}
 	if v.Words != 3 {
 		t.Fatalf("字数统计不对：%d", v.Words)
 	}
