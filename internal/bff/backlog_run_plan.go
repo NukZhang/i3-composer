@@ -39,7 +39,7 @@ type backlogRunPlan struct {
 
 // 预览只读取确认版本。使用 POST 是为了传递完整的显式排除列表，预览本身不留执行事实。
 func (s *Server) previewBacklogRun(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActView); err != nil {
+	if err := c.require(ActView); err != nil {
 		return err
 	}
 	var selection backlogRunSelection

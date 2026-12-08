@@ -45,7 +45,7 @@ func (s *Server) loadBacklogTaskDraft(r *http.Request) (backlogScope, store.Back
 }
 
 func (s *Server) backlogTasks(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActView); err != nil {
+	if err := c.require(ActView); err != nil {
 		return err
 	}
 	scope, job, latest, err := s.loadBacklogTaskDraft(r)
@@ -62,7 +62,6 @@ func (s *Server) backlogTasks(w http.ResponseWriter, r *http.Request, c reqCtx) 
 	if err != nil {
 		return err
 	}
-	signed := s.requireSignedRole(r, c.Role, ActView) == nil
 	tasks := make([]backlogTaskView, 0, len(draft.Tasks))
 	for _, task := range draft.Tasks {
 		status, waiting := plan.Readiness(task, func(id string) bool {
@@ -70,7 +69,7 @@ func (s *Server) backlogTasks(w http.ResponseWriter, r *http.Request, c reqCtx) 
 			return done
 		})
 		row := backlogTaskView{BacklogTask: task, Status: status, WaitingOn: waiting, ResponsibleRole: plan.AssignedRole(task)}
-		row.CanSubmit = latest && signed && status == domain.BacklogTaskReady && row.ResponsibleRole == c.Role.String()
+		row.CanSubmit = latest && c.Signed && status == domain.BacklogTaskReady && row.ResponsibleRole != ""
 		if completed, ok := completions[task.ID]; ok {
 			row.Completion = &completed
 		}
@@ -93,7 +92,7 @@ func (s *Server) backlogTasks(w http.ResponseWriter, r *http.Request, c reqCtx) 
 }
 
 func (s *Server) completeBacklogTask(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := s.requireSignedRole(r, c.Role, ActView); err != nil {
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	var evidence string
@@ -118,11 +117,11 @@ func (s *Server) completeBacklogTask(w http.ResponseWriter, r *http.Request, c r
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "任务编号不唯一，请修正 PRD 并重新生成草稿"})
 			return nil
 		}
-		if plan.AssignedRole(task) != actor {
+		if !plan.CanRecordCompletion(task, actor) {
 			return ErrForbidden
 		}
 		if evidence == "" {
-			// 只在明确由当前会话负责后读取请求体。CAS 重试时沿用已验证的原文。
+			// 校验人工任务后再读请求体，CAS 重试时沿用已验证的原文。
 			evidence, err = readBacklogTaskEvidence(w, r)
 			if err != nil {
 				return err
@@ -155,7 +154,7 @@ func (s *Server) completeBacklogTask(w http.ResponseWriter, r *http.Request, c r
 
 		record := store.BacklogTaskCompletionRecord{
 			ProjectID: job.ProjectID, UnitID: job.UnitID, RegistrySeq: job.RegistrySeq,
-			GenerationID: job.ID, TaskID: task.ID, Evidence: evidence,
+			GenerationID: job.ID, TaskID: task.ID, Evidence: evidence, ResponsibleRole: plan.AssignedRole(task),
 		}
 		// 两边都要保持读取时的游标。只核对单元账本会漏掉同时发生的注销或迁移。
 		fact, err := s.Log.Append(r.Context(), job.UnitID, store.FactBacklogTaskCompleted, actor, record, store.AppendCondition{

@@ -31,11 +31,10 @@ async function main() {
     });
     assert.equal(denied.status(), 403);
     assert.deepEqual(await facts(), before);
-    console.log('PASS 未签发 PA 会话时拒绝创建且没有事实');
+    console.log('PASS 无签名会话时拒绝创建且没有事实');
 
     await page.goto('/', { waitUntil: 'domcontentloaded' });
-    await page.locator('.rolebar').getByRole('button', { name: 'PA', exact: true }).click();
-    await page.locator('.rolebar .rolebtn.on').filter({ hasText: /^PA$/ }).waitFor();
+    await page.locator('.rolebar .rolebtn.on:enabled').filter({ hasText: /^BA$/ }).waitFor();
     await page.locator('.sb-add').click();
     const modal = page.locator('#modal');
     const name = modal.getByLabel('项目名称', { exact: true });

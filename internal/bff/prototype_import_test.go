@@ -113,7 +113,6 @@ func TestPrototypeImportValidation(t *testing.T) {
 		role              Role
 		status            int
 	}{
-		{"role", "?pbc=fee", "review.png", pngData, RoleDA, 403},
 		{"no-session", "?pbc=fee", "review.png", pngData, "", 403},
 		{"explicit-unit", "", "review.png", pngData, RolePA, 400},
 		{"blank-unit", "?pbc=", "review.png", pngData, RolePA, 400},
@@ -265,7 +264,7 @@ func TestPrototypeImportReadOnlyReview(t *testing.T) {
 		role        Role
 		status      int
 	}{
-		{"?pbc=fee", body, RoleBA, 403},
+		{"?pbc=fee", body, "", 403},
 		{"", body, RolePA, 400},
 		{"?pbc=other", body, RolePA, 404},
 		{"?pbc=fee", `{"importSeq":-1,"line":{"x1":1,"y1":0,"x2":0,"y2":0},"text":"线"}`, RolePA, 400},

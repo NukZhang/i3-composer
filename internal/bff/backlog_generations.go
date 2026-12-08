@@ -54,7 +54,7 @@ func (scope backlogScope) generations() ([]store.BacklogGeneration, error) {
 }
 
 func (s *Server) backlogGenerations(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActView); err != nil {
+	if err := c.require(ActView); err != nil {
 		return err
 	}
 	scope, err := s.loadBacklogScope(r)
@@ -76,7 +76,7 @@ func (s *Server) backlogGenerations(w http.ResponseWriter, r *http.Request, c re
 }
 
 func (s *Server) backlogGeneration(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActView); err != nil {
+	if err := c.require(ActView); err != nil {
 		return err
 	}
 	scope, err := s.loadBacklogScope(r)
@@ -140,7 +140,7 @@ type backlogGenerationFailure struct {
 }
 
 func (s *Server) startBacklogGeneration(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := s.requireSignedRole(r, c.Role, ActBacklogGenerate); err != nil {
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	var in struct {
@@ -203,7 +203,7 @@ func (s *Server) startBacklogGeneration(w http.ResponseWriter, r *http.Request, 
 }
 
 func (s *Server) retryBacklogGeneration(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := s.requireSignedRole(r, c.Role, ActBacklogGenerate); err != nil {
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	var in struct {

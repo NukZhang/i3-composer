@@ -17,8 +17,7 @@ import (
 
 // 草稿修订与确认（US-018，issue #160）。
 //
-// 两条写入都要求签名会话：修订与确认都是 Backlog 视角的动作，给 BA 与 PA
-// （ActAnswerBacklogConflict 就是这两个角色共用的 Backlog 业务动作，见 #159）。
+// 修订与确认都用签名会话记录操作者。
 // 确认之后再保存修订，得到的是同一生成记录下的新一版草稿，已确认的第一版留在账本里
 // 供追溯，"只有已确认版本可进入执行" 由 runItem 侧的确认拦截保证。
 
@@ -97,9 +96,7 @@ func writeBacklogDraftActionError(w http.ResponseWriter, err error) error {
 }
 
 func (s *Server) editBacklogGeneration(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	// 写动作一律要求会话与自己报的角色对得上：不签名就没法把越权写成 403，
-	// 账本里还会留下一条「谁改过」说不清的事实。
-	if err := s.requireSignedRole(r, c.Role, ActAnswerBacklogConflict); err != nil {
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	var in backlogEditRequest
@@ -137,7 +134,7 @@ func (s *Server) editBacklogGeneration(w http.ResponseWriter, r *http.Request, c
 }
 
 func (s *Server) confirmBacklogGeneration(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := s.requireSignedRole(r, c.Role, ActAnswerBacklogConflict); err != nil {
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	var in backlogDraftActionInput
@@ -205,7 +202,7 @@ func (s *Server) confirmBacklogGeneration(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) rejectBacklogGeneration(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := s.requireSignedRole(r, c.Role, ActAnswerBacklogConflict); err != nil {
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	var in backlogDraftActionInput

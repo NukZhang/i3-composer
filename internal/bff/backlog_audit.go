@@ -109,7 +109,7 @@ func (s *Server) loadBacklogAuditScope(ctx context.Context, unit store.Unit, reg
 }
 
 func (s *Server) listBacklogAuditRuns(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := s.requireSignedRole(r, c.Role, ActView); err != nil {
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	ctx := r.Context()
@@ -194,7 +194,7 @@ func (s *Server) listBacklogAuditRuns(w http.ResponseWriter, r *http.Request, c 
 }
 
 func (s *Server) readBacklogDraftAudit(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := s.requireSignedRole(r, c.Role, ActView); err != nil {
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	ctx := r.Context()
@@ -234,7 +234,7 @@ func (s *Server) readBacklogDraftAudit(w http.ResponseWriter, r *http.Request, c
 }
 
 func (s *Server) readBacklogRunAudit(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := s.requireSignedRole(r, c.Role, ActView); err != nil {
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	ctx := r.Context()

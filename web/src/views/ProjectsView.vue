@@ -185,7 +185,7 @@ async function submitTask() {
     });
     S.newTask = '';
     admitForm.value = { accept: '', data: '', acceptBy: '', complyBy: '' };
-    toast('已创建 ' + j.id + '；发起交付请切到 DA 点「发起」', 'ok');
+    toast('已创建 ' + j.id + '，可从需求池发起交付', 'ok');
   } catch (e) {
     toast(e.message, 'err');
   }
@@ -222,7 +222,7 @@ async function submitTask() {
         <span class="tag" :class="brd?.confirmedVersion === proj.brd.v ? 't-ok' : 't-warn'">{{ proj.brd.v }}{{ brd?.confirmedVersion === proj.brd.v ? ' 已确认' : ' 待确认' }}</span>
       </div>
       <div class="small muted">
-        {{ proj.brd.file }} · 负责人 {{ proj.owner || '—' }} · 由 BA 渐进编写，X-业务分析工程师可续写
+        {{ proj.brd.file }} · 负责人 {{ proj.owner || '—' }} · X-业务分析工程师可续写
       </div>
       <div class="row" style="margin-top: 9px">
         <button class="btn small" @click="S.view = 'brd'">编辑 / 查看版本线</button>
@@ -287,7 +287,7 @@ async function submitTask() {
       </div>
       <div class="row" style="margin-top: 10px; gap: 6px">
         <span v-if="brd?.confirmedVersion" class="small muted">拆解需求输入：已确认 BRD {{ brd.confirmedVersion }}</span>
-        <span v-else-if="hasBRD" class="small muted">请由 BA 提交确认 BRD，再按需求拆解</span>
+        <span v-else-if="hasBRD" class="small muted">请提交确认 BRD，再按需求拆解</span>
         <button class="btn small" :disabled="!canPbc" @click="startCreate"><span v-html="icon('plus', 11)" /> 手动新建</button>
         <span v-if="!hasBRD" class="small muted">要先有 BRD</span>
       </div>

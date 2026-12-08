@@ -73,7 +73,7 @@ async function answer(conflict) {
           {{ answering === conflict.id ? '保存中…' : '保存答复' }}
         </button>
       </div>
-      <p v-else class="small muted">由 BA 或 PA 裁决后在页面集中答复。</p>
+      <p v-else class="small muted">答复需要工作台会话。</p>
     </article>
 
     <div v-if="closed.length" class="conflict-closed">

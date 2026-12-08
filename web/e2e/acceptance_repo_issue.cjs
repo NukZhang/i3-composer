@@ -544,9 +544,9 @@ function startFakeGitLab() {
         && result.remote.commits === 0 && result.remote.reviews === 1
         && result.remote.head === source && result.remote.base === 'main', result.remote);
       await page.locator('.rolebtn').filter({ hasText: 'PA' }).first().click();
-      const forbidden = await postJSON(reviewPath, request);
-      const afterForbidden = await facts(unitID);
-      check('PA 手动发起 403，评审事实不变', forbidden.code === 403 && afterForbidden.length === after.length);
+      const replay = await postJSON(reviewPath, request);
+      const afterReplay = await facts(unitID);
+      check('PA 可重试手动评审，复用同一条事实', replay.code === 201 && afterReplay.length === after.length);
       await page.locator('[data-testid="review-refresh-btn"]').click();
       await page.locator('[data-testid="review-number"]').waitFor();
       await safeShot('06-manual-review');

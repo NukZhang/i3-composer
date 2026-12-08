@@ -71,13 +71,13 @@ async function run() {
       return (await response.json()).facts.filter((fact) => fact.type === 'project.repo.baseline' && fact.payload.id === project.id);
     };
 
-    assert.ok(!(await role('BA')).acts.includes('pbc'));
+    assert.ok((await role('BA')).acts.includes('pbc'));
     const before = await facts();
-    assert.equal((await page.request.get(BASE + path)).status(), 403);
-    const rejected = await post(path, {});
-    assert.equal(rejected.status(), 403, await rejected.text());
+    assert.equal((await fetch(BASE + path)).status, 403);
+    const rejected = await fetch(BASE + path, { method: 'POST' });
+    assert.equal(rejected.status, 403, await rejected.text());
     assert.deepEqual(await facts(), before);
-    console.log('PASS BA 直发 GET / POST 均返回 403，项目基线事实数 ' + before.length + ' → ' + before.length);
+    console.log('PASS 访客直发 GET / POST 均返回 403，项目基线事实数 ' + before.length + ' → ' + before.length);
 
     const browserRequests = [];
     page.on('request', (request) => {
@@ -89,12 +89,8 @@ async function run() {
     const refresh = panel.getByTestId('repo-refresh-btn');
     await panel.getByTestId('repo-identity').getByText('group/permission').waitFor();
     await page.screenshot({ path: join(SHOTS, 'ba.png') });
-    assert.equal(await refresh.count(), 0, 'BA 看到「重新读取」按钮');
-    await panel.getByText('当前角色没有现状读取权限。').waitFor();
-    assert.deepEqual(browserRequests, []);
-    console.log('PASS BA 能查看仓库绑定，页面没有重新读取按钮，也没有请求现状接口');
-
-    await page.getByRole('button', { name: 'PA', exact: true }).click();
+    assert.ok(await refresh.isEnabled());
+    console.log('PASS BA 可查看仓库绑定和重新读取按钮');
     await panel.getByText('暂无现状结论。点击「重新读取」获取。').waitFor();
     assert.ok(await refresh.isEnabled());
     const [refreshed] = await Promise.all([
@@ -106,17 +102,17 @@ async function run() {
     await panel.getByTestId('repo-baseline').getByText(COMMIT, { exact: true }).waitFor();
     const after = await facts();
     assert.equal(after.length, before.length + 1);
-    assert.equal(after.at(-1).actor, 'PA');
+    assert.equal(after.at(-1).actor, 'BA');
     assert.equal(after.at(-1).payload.commit, COMMIT);
     await panel.locator('[data-testid="repo-refresh-btn"]:enabled').waitFor();
     await page.screenshot({ path: join(SHOTS, 'pa.png') });
-    console.log('PASS PA 点击重新读取返回 200，追加项目基线事实 ' + JSON.stringify(after.at(-1)));
+    console.log('PASS BA 点击重新读取返回 200，追加项目基线事实 ' + JSON.stringify(after.at(-1)));
 
-    await page.getByRole('button', { name: 'BA', exact: true }).click();
-    await panel.getByText('当前角色没有现状读取权限。').waitFor();
-    assert.equal(await refresh.count(), 0);
+    await page.getByRole('button', { name: 'PA', exact: true }).click();
+    await page.locator('.rolebtn.on').filter({ hasText: /^PA$/ }).waitFor();
+    assert.ok(await refresh.isEnabled());
     assert.equal(browserRequests.filter((method) => method === 'POST').length, 1);
-    console.log('PASS 从 PA 切回 BA 后，重新读取入口收起');
+    console.log('PASS 切到 PA 后，重新读取入口仍可使用');
   } finally {
     await browser?.close();
     gitlab.close();

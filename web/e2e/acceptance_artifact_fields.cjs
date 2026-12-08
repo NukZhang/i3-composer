@@ -1,9 +1,9 @@
-// #144 / #145：AD 由 PA、AT 由 BA 单独上传和保存，PRD 由 PA 上传和保存（#143）。
+// AD、AT 和 PRD 的上传与草稿版本线独立记录。
 //
 // 接口本来就按制品收 AD / AT（#143 留下的 artifact 参数），这里验证的是：
 //   - 各自的上传人在账本里是角色，并且 AD/AT 的上传与保存用同一条权限；
 //   - 两个制品各落各自的 artifact.drafted，版本号各算各的；
-//   - 页面只给写方入口，非写方只读，服务端照样 403。
+//   - 签名会话开放编辑入口，匿名上传由服务端拒绝。
 // 断言数：8。依赖顺序：无——自己在 fee 下追加版本，不依赖种子恰好有几版。
 //
 // 注意：角色切换是服务端会话（改的是这个浏览器的 cookie），所以用例串行执行，
@@ -107,24 +107,21 @@ const atFile = () => [
         adAfter.some((x) => x.source === '手动上传'),
       adAfter.map((x) => x.v + '/' + x.source));
 
-    // DA 不是 AD 的写方：没有入口，保存也点不动；直连接口 403 且不落账。
     await page.locator('.rolebtn', { hasText: /^DA$/ }).click();
-    await page.waitForTimeout(300);
     const beforeForbid = (await versionsOf('ad')).length;
-    const denied = await api('/api/artifacts/upload?pbc=' + unit + '&artifact=ad', {
-      method: 'POST',
-      body: (() => { const f = new FormData(); f.append('file', new Blob([adFile()], { type: 'text/markdown' }), 'ad.md'); return f; })(),
+    const form = new FormData();
+    form.append('file', new Blob([adFile()], { type: 'text/markdown' }), 'ad.md');
+    const denied = await fetch(new URL('/api/artifacts/upload?pbc=' + unit + '&artifact=ad', base), {
+      method: 'POST', body: form,
     });
-    check('3 DA 上传 AD 被拒（403）且没落账',
-      denied.code === 403 && (await versionsOf('ad')).length === beforeForbid,
-      { code: denied.code, versions: beforeForbid });
-    check('4 DA 角色下 AD 没有上传入口、保存草稿不可用',
-      (await page.getByRole('button', { name: /上传 \.md/ }).count()) === 0 &&
-        (await page.getByRole('button', { name: '保存草稿' }).isDisabled()),
-      (await page.locator('.dc').innerText()).slice(0, 60));
-    await shot(page, '02-ad-read-only-for-da');
+    check('3 匿名上传 AD 被拒且没落账', denied.status === 403 &&
+      (await versionsOf('ad')).length === beforeForbid, denied.status);
+    check('4 DA 可以上传和保存 AD 草稿',
+      await page.getByRole('button', { name: /上传 \.md/ }).isEnabled() &&
+      await page.getByRole('button', { name: '保存草稿' }).isEnabled());
+    await shot(page, '02-ad-controls-for-da');
 
-    // ---- 2. AT：BA 上传，DA 只读 ----
+    // ---- 2. AT：使用 BA 上传并核对归因 ----
     await page.locator('.rolebtn', { hasText: /^BA$/ }).click();
     await page.locator('.ptabs').getByText('AT', { exact: true }).click();
     await page.getByRole('heading', { name: 'AT · 文档', exact: true }).waitFor();

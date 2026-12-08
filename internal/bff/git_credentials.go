@@ -20,24 +20,6 @@ const integrationsLog = "integrations"
 // gitCredHTTPClient 可在测试里替换，用来打 httptest 假服务。
 var gitCredHTTPClient = &http.Client{Timeout: 10 * time.Second}
 
-// requireGitCredentialAdmin 判定谁能管理平台级 Git 凭据：平台配置（SA，ActConfig）。
-// 新增/轮换/吊销/测试都是平台级配置动作（#235）。
-func requireGitCredentialAdmin(role Role) error {
-	if role.Can(ActConfig) {
-		return nil
-	}
-	return ErrForbidden
-}
-
-// requireGitCredentialRead 允许读凭据列表的角色：平台配置（SA）与管理侧，
-// 以及 PA（建项目 / 绑定仓库时要从中选一把）。只读，不含明文（#235）。
-func requireGitCredentialRead(role Role) error {
-	if role.Can(ActConfig) || role.Can(ActPbc) {
-		return nil
-	}
-	return ErrForbidden
-}
-
 func (s *Server) gitCredentialStore() (*gitcred.Store, error) {
 	key, err := gitcred.KeyFromEnv()
 	if err != nil {
@@ -66,7 +48,7 @@ func replayGitCredentials(facts []store.Fact) map[string]gitcred.Meta {
 }
 
 func (s *Server) gitCredentials(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := requireGitCredentialRead(c.Role); err != nil {
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	facts, err := s.Log.Load(r.Context(), integrationsLog)
@@ -82,7 +64,7 @@ func (s *Server) gitCredentials(w http.ResponseWriter, r *http.Request, c reqCtx
 }
 
 func (s *Server) saveGitCredential(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := requireGitCredentialAdmin(c.Role); err != nil {
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	var in struct {
@@ -147,7 +129,7 @@ func (s *Server) saveGitCredential(w http.ResponseWriter, r *http.Request, c req
 }
 
 func (s *Server) revokeGitCredential(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := requireGitCredentialAdmin(c.Role); err != nil {
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	id := r.PathValue("id")
@@ -175,7 +157,7 @@ func (s *Server) revokeGitCredential(w http.ResponseWriter, r *http.Request, c r
 }
 
 func (s *Server) testGitCredential(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := requireGitCredentialAdmin(c.Role); err != nil {
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	id := r.PathValue("id")

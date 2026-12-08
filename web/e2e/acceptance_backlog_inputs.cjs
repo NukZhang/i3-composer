@@ -84,8 +84,10 @@ let passed = 0;
       multipart: { file: { name: 'brd.md', mimeType: 'text/markdown', buffer: Buffer.from('\uFEFF' + contents.brd) } },
     });
     assert.equal(brdUploaded.status(), 201, await brdUploaded.text());
+    const brd = await brdUploaded.json();
+    const confirmBRD = (version) => request('POST', '/api/projects/' + project + '/brd/versions/' + version + '/confirm', {});
+    await confirmBRD(brd.v);
     await save('at', contents.at);
-    // PRD 归 PA（#143/#178），AT、BRD 归 BA。
     await role('PA');
     await save('prd', contents.prd);
     await save('prd', '无效\u0000正文');
@@ -108,9 +110,11 @@ let passed = 0;
       Object.fromEntries(Object.entries(contents).map(([kind, text]) => [kind, digest(text)])));
 
     await role('BA');
-    await panel.getByText('由 PA 锁定输入快照').waitFor();
-    await request('POST', mainPath, { token: ready.token, role: 'PA' }, 403);
-    await role('PA');
+    const denied = await fetch(new URL(mainPath, page.url()), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: ready.token, role: 'PA' }),
+    });
+    assert.equal(denied.status, 403);
     const [response] = await Promise.all([
       page.waitForResponse(r => new URL(r.url()).pathname === mainPath && r.request().method() === 'POST'),
       lock.click(),
@@ -128,10 +132,11 @@ let passed = 0;
     const firstDetails = panel.locator(`[data-snapshot="${first.seq}"]`);
     await firstDetails.locator('summary').click();
     await screenshot('03-locked.png');
-    pass('PA 从方案页锁定五类最新草稿和真实哈希，BA 无写权');
+    pass('BA 从方案页锁定五类最新草稿和真实哈希，匿名写入被拒');
 
     await role('BA');
-    await request('POST', '/api/brd?proj=' + project, { text: '# 替换后的项目需求' }, 201);
+    const newBRD = await request('POST', '/api/brd?proj=' + project, { text: '# 替换后的项目需求' }, 201);
+    await confirmBRD(newBRD.v);
     await save('at', '# AC-02\nGiven 已登记 When 查询 Then 返回状态。');
     await firstDetails.getByText('输入已变化').waitFor();
     await firstDetails.getByRole('button', { name: '查看 项目 BRD 原文' }).click();
@@ -156,7 +161,7 @@ let passed = 0;
     const lockFacts = ledger.facts.filter(fact => fact.type === 'backlog.inputs.locked');
     assert.equal(lockFacts.length, 1);
     assert.equal(lockFacts[0].seq, first.seq);
-    assert.equal(lockFacts[0].actor, 'PA');
+    assert.equal(lockFacts[0].actor, 'BA');
     assert.equal(lockFacts[0].payload.projectId, project);
     assert.equal(lockFacts[0].payload.unitId, pbc);
     if (shots) {

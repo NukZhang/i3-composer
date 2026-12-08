@@ -150,7 +150,7 @@ type projectCreation struct {
 
 // createProject 新建一个项目。start=brd 时顺带建 0.1 的 BRD 草稿。
 func (s *Server) createProject(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActPbc); err != nil {
+	if err := c.require(ActPbc); err != nil {
 		return err
 	}
 	var in struct {
@@ -276,7 +276,7 @@ func decodeProjectCreation(fact store.Fact) (projectCreation, error) {
 
 // startBRD 给已有项目建 0.1 的 BRD 草稿（正文是空白模板）。
 func (s *Server) startBRD(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActBrd); err != nil {
+	if err := c.require(ActBrd); err != nil {
 		return err
 	}
 	id := r.PathValue("id")
@@ -320,7 +320,7 @@ func brdTemplate(name string) string {
 
 // createWorkspace 新建工作空间。
 func (s *Server) createWorkspace(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActPbc); err != nil {
+	if err := c.require(ActPbc); err != nil {
 		return err
 	}
 	var in struct {
@@ -365,7 +365,7 @@ func (s *Server) createWorkspace(w http.ResponseWriter, r *http.Request, c reqCt
 // 加入不等于复制：项目还在原处、还是原来的人在管，只是出现在你的侧栏。
 // 这里落一条 project.joined（shared=true），原处那条 project.created 不动。
 func (s *Server) joinProject(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActPbc); err != nil {
+	if err := c.require(ActPbc); err != nil {
 		return err
 	}
 	var in struct {
@@ -415,7 +415,7 @@ func (s *Server) joinProject(w http.ResponseWriter, r *http.Request, c reqCtx) e
 
 // joinWorkspace 把一个已有工作空间加进侧栏。
 func (s *Server) joinWorkspace(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActPbc); err != nil {
+	if err := c.require(ActPbc); err != nil {
 		return err
 	}
 	var in struct {

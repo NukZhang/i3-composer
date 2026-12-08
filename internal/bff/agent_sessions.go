@@ -108,9 +108,9 @@ func singleSessionHeader(r *http.Request, name string) string {
 	return ""
 }
 
-func (s *Server) authorizeAgentSession(w http.ResponseWriter, r *http.Request, c reqCtx, act Act) (string, error) {
+func (s *Server) authorizeAgentSession(w http.ResponseWriter, r *http.Request, c reqCtx, write bool) (string, error) {
 	w.Header().Set("Cache-Control", "private, no-store")
-	if s.agentSessions == nil || s.requireSignedRole(r, c.Role, act) != nil {
+	if s.agentSessions == nil || c.requireSigned() != nil {
 		return "", ErrForbidden
 	}
 	principal := singleSessionHeader(r, sessionPrincipalHeader)
@@ -120,7 +120,7 @@ func (s *Server) authorizeAgentSession(w http.ResponseWriter, r *http.Request, c
 		singleSessionHeader(r, sessionRoleHeader) != c.Role.String() || !sessionPrincipal.MatchString(principal) {
 		return "", ErrForbidden
 	}
-	if act == ActSessionSend {
+	if write {
 		if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 			return "", ErrForbidden
 		}
@@ -156,7 +156,7 @@ func decodeAgentSessionBody(w http.ResponseWriter, r *http.Request, dst any) err
 }
 
 func (s *Server) createAgentSession(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	principal, err := s.authorizeAgentSession(w, r, c, ActSessionSend)
+	principal, err := s.authorizeAgentSession(w, r, c, true)
 	if err != nil {
 		return err
 	}
@@ -200,7 +200,7 @@ func (s *Server) readAgentSession(r *http.Request, id string) (store.SessionView
 }
 
 func (s *Server) readableAgentSession(w http.ResponseWriter, r *http.Request, c reqCtx) (store.SessionView, error) {
-	principal, err := s.authorizeAgentSession(w, r, c, ActSessionRead)
+	principal, err := s.authorizeAgentSession(w, r, c, false)
 	if err != nil {
 		return store.SessionView{}, err
 	}
@@ -208,8 +208,8 @@ func (s *Server) readableAgentSession(w http.ResponseWriter, r *http.Request, c 
 	if err != nil {
 		return store.SessionView{}, err
 	}
-	// 试点内的交付和系统角色可以核对转录。其他作者只访问自己的会话。
-	if view.OwnerDigest != principal && c.Role != RoleDA && c.Role != RoleSA {
+	// 入口主体归属是私有转录的访问依据。
+	if view.OwnerDigest != principal {
 		return store.SessionView{}, ErrForbidden
 	}
 	return view, nil
@@ -291,7 +291,7 @@ func (s *Server) respondAgentSessionTurn(w http.ResponseWriter, record store.Ses
 }
 
 func (s *Server) appendAgentSessionTurn(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	principal, err := s.authorizeAgentSession(w, r, c, ActSessionSend)
+	principal, err := s.authorizeAgentSession(w, r, c, true)
 	if err != nil {
 		return err
 	}

@@ -168,7 +168,6 @@ func TestProjectBRDMarkdownRejectsWithoutWritingFacts(t *testing.T) {
 		status                 int
 	}{
 		{"no session", root, "brd.md", "# ok", "", false, 403},
-		{"another role", root, "brd.md", "# ok", RolePA, false, 403},
 		{"invalid session role", root, "brd.md", "# ok", Role("wrong"), false, 403},
 		{"unknown project", "/api/projects/missing/brd", "brd.md", "# ok", RoleBA, false, 404},
 		{"foreign owner field", root, "brd.md", "# ok", RoleBA, true, 400},
@@ -234,7 +233,7 @@ func TestProjectBRDMarkdownUploadAndEditorByteLimit(t *testing.T) {
 		status     int
 	}{
 		{"/api/brd?proj=missing", `{"text":"# wrong project"}`, RoleBA, 404},
-		{path, `{"text":"# wrong role","role":"BA"}`, RoleDA, 403},
+		{path, `{"text":"# unsigned","role":"BA"}`, "", 403},
 		{path, `{"text":"# anonymous"}`, "", 403},
 		{path, `{"text":"# wrong cookie"}`, Role("wrong"), 403},
 		{path, "{\"text\":\"\xff\"}", RoleBA, 400},

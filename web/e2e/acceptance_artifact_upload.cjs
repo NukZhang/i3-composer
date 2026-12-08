@@ -60,7 +60,7 @@ const prdFile = () => [
       return { code: r.status, body: await r.json().catch(() => null) };
     }, [path, init]);
 
-    // 切入收费缴费单元的方案页，并选回 PA（PRD 由 PA 上传和保存，#143）。
+    // 切入收费缴费单元的方案页，用 PA 核对上传归因。
     await page.goto('/', { waitUntil: 'domcontentloaded' });
     await page.locator('.sidebar .trow').filter({ hasText: '收费与工单数字化' }).click();
     await page.locator('.sidebar .trow').filter({ hasText: '收费缴费' }).click();
@@ -150,24 +150,22 @@ const prdFile = () => [
     await page.locator('.md-edit').first().waitFor();
     check('11 回到最新后编辑区重新出现', (await page.locator('.md-edit').count()) === 1);
 
-    // ---- 6. 越权与坏文件：不落事实 ----
+    // 用 DA 打开 PRD 编辑入口，独立的匿名请求仍需签发会话。
     const beforeReject = (await drafted()).length;
     await beRole('DA');
-    // 上传按钮按角色收起（PRD 归 PA）：没入口可点，不给一个点了会报错的按钮。
-    check('12 DA 角色下 PRD 没有上传入口，保存草稿也不可用',
-      (await page.getByRole('button', { name: /上传 \.md/ }).count()) === 0 &&
-        (await page.getByRole('button', { name: '保存草稿' }).isDisabled()) &&
-        (await page.locator('.md-edit').count()) === 0,
-      await page.locator('.dc').innerText().then((t) => t.slice(0, 80)));
-    await shot(page, '03-role-rejected');
-    // 前端只做展示：权限真判在服务端，页面禁用与否都不影响这条断言。
-    const forbidden = await api('/api/artifacts/upload?pbc=' + unit + '&artifact=prd', {
-      method: 'POST',
-      body: (() => { const f = new FormData(); f.append('file', new Blob([prdFile()], { type: 'text/markdown' }), 'x.md'); return f; })(),
+    check('12 DA 可以上传和保存 PRD 草稿',
+      await page.getByRole('button', { name: /上传 \.md/ }).isEnabled() &&
+        await page.getByRole('button', { name: '保存草稿' }).isEnabled() &&
+        await page.locator('.md-edit').isEditable());
+    await shot(page, '03-role-available');
+    const form = new FormData();
+    form.append('file', new Blob([prdFile()], { type: 'text/markdown' }), 'x.md');
+    const forbidden = await fetch(new URL('/api/artifacts/upload?pbc=' + unit + '&artifact=prd', base), {
+      method: 'POST', body: form,
     });
-    check('13 DA 直接打接口也是 403 且没写账本', forbidden.code === 403 && (await drafted()).length === beforeReject, forbidden.body);
+    check('13 匿名上传返回 403 且没写账本', forbidden.status === 403 &&
+      (await drafted()).length === beforeReject, forbidden.status);
 
-    await beRole('PA');
     const badFile = join(shots || '/tmp', 'prd-' + Date.now() + '.docx');
     writeFileSync(badFile, 'not markdown');
     const chooser3 = page.waitForEvent('filechooser');

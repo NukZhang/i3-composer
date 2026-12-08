@@ -118,7 +118,7 @@ func TestRemoveUnitPreservesFactsAndAllowsReregisteringID(t *testing.T) {
 	if err != nil || len(before) < 2 {
 		t.Fatalf("单元历史未准备好：%+v，%v", before, err)
 	}
-	if resp, out := h.do(t, http.MethodDelete, path, nil, RoleDA); resp.StatusCode != http.StatusForbidden {
+	if resp, out := h.do(t, http.MethodDelete, path, nil, ""); resp.StatusCode != http.StatusForbidden {
 		t.Errorf("越权作废应返回 403，实际 %d %v", resp.StatusCode, out)
 	}
 	if facts := registry(); len(facts) != 1 {
@@ -178,9 +178,9 @@ func TestCreateUnitRequiresPbcActAndAgentRef(t *testing.T) {
 	h := newHarness(t)
 	// DA 没有 pbc 权限。
 	resp, _ := h.do(t, http.MethodPost, "/api/units",
-		map[string]any{"id": "x1", "name": "n", "kind": "pbc"}, RoleDA)
+		map[string]any{"id": "x1", "name": "n", "kind": "pbc"}, "")
 	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("DA 建单元应 403，实际 %d", resp.StatusCode)
+		t.Fatalf("匿名建单元应 403，实际 %d", resp.StatusCode)
 	}
 	// agent 单元必须指向真实存在的 Agent。
 	resp, _ = h.do(t, http.MethodPost, "/api/units",
@@ -407,9 +407,9 @@ func TestAgentPublishRefusesBelowThreshold(t *testing.T) {
 	seedAgent(t, h.st, domain.Agent{ID: "x-ok", Name: "ok", Ver: "1.0.0", Model: "m",
 		Prompt: "p", Tools: []string{"t"},
 		Stages: []string{"done", "done", "done", "done", "done"}, Eval: [2]int{10, 10}}, 10, 10)
-	resp, _ = h.do(t, http.MethodPost, "/api/agents/x-ok/publish", nil, RoleDA)
+	resp, _ = h.do(t, http.MethodPost, "/api/agents/x-ok/publish", nil, "")
 	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("DA 发布 Agent 应 403，实际 %d", resp.StatusCode)
+		t.Fatalf("匿名发布 Agent 应 403，实际 %d", resp.StatusCode)
 	}
 	resp, out = h.do(t, http.MethodPost, "/api/agents/x-ok/publish", nil, RoleSA)
 	if resp.StatusCode != http.StatusAccepted {
@@ -466,19 +466,15 @@ func TestAgentEvalRefusesToInventResults(t *testing.T) {
 	}
 }
 
-func TestBRDSaveRequiresBAAndVersionsLine(t *testing.T) {
+func TestBRDSaveVersionsLine(t *testing.T) {
 	h := newHarness(t)
-	resp, _ := h.do(t, http.MethodPost, "/api/brd", map[string]any{"text": "# x"}, RolePA)
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("PA 存 BRD 应 403，实际 %d", resp.StatusCode)
-	}
-	resp, _ = h.do(t, http.MethodPost, "/api/brd", map[string]any{"text": "  "}, RoleBA)
+	resp, _ := h.do(t, http.MethodPost, "/api/brd", map[string]any{"text": "  "}, RoleBA)
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("空 BRD 应 400，实际 %d", resp.StatusCode)
 	}
-	resp, out := h.do(t, http.MethodPost, "/api/brd", map[string]any{"text": "# 业务背景", "note": "初版"}, RoleBA)
+	resp, out := h.do(t, http.MethodPost, "/api/brd", map[string]any{"text": "# 业务背景", "note": "初版"}, RolePA)
 	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("BA 存 BRD 应 201，实际 %d %v", resp.StatusCode, out)
+		t.Fatalf("PA 存 BRD 应 201，实际 %d %v", resp.StatusCode, out)
 	}
 	_, got := h.do(t, http.MethodGet, "/api/brd", nil, RolePA)
 	if got["v"] != out["v"] || got["text"] != "# 业务背景" {
@@ -580,22 +576,19 @@ func TestSaveDraftCreatesNewVersionWithContent(t *testing.T) {
 	h := newHarness(t)
 	registerUnit(t, h.st, "fee") // #43：/api/state 只认登记过的单元
 	seedCommit(t, h.st, "fee")   // v1.0.1 全树 accepted
-	// PA 写 PRD：允许（PRD 由产品架构师上传和保存，#143）。
+	// 使用 BA 保存 PRD，原有版本递增。
 	resp, out := h.do(t, http.MethodPost, "/api/artifacts?pbc=fee",
-		map[string]any{"artifact": "prd", "text": "# 新需求", "note": "补 §4"}, RolePA)
+		map[string]any{"artifact": "prd", "text": "# 新需求", "note": "补 §4"}, RoleBA)
 	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("PA 存 PRD 应 201，实际 %d %v", resp.StatusCode, out)
+		t.Fatalf("BA 存 PRD 应 201，实际 %d %v", resp.StatusCode, out)
 	}
 	if out["version"] != "1.0.2" {
 		t.Fatalf("新草稿应是 1.0.2，实际 %v", out["version"])
 	}
-	// BA / DA 写 PRD：拒绝（PRD 归 PA，BA 只读）。
-	for _, r := range []Role{RoleBA, RoleDA} {
-		resp, _ = h.do(t, http.MethodPost, "/api/artifacts?pbc=fee",
-			map[string]any{"artifact": "prd", "text": "# x"}, r)
-		if resp.StatusCode != http.StatusForbidden {
-			t.Fatalf("%s 存 PRD 应 403，实际 %d", r, resp.StatusCode)
-		}
+	resp, _ = h.do(t, http.MethodPost, "/api/artifacts?pbc=fee",
+		map[string]any{"artifact": "prd", "text": "# x"}, "")
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("匿名存 PRD 应 403，实际 %d", resp.StatusCode)
 	}
 	// 空内容：拒绝。
 	resp, _ = h.do(t, http.MethodPost, "/api/artifacts?pbc=fee",
@@ -644,7 +637,7 @@ func TestCodeDraftReplacesTreeWithVersionCheck(t *testing.T) {
 		v, _ := out["version"].(string)
 		return v
 	}
-	save(RoleBA, "", files, http.StatusForbidden)
+	save("", "", files, http.StatusForbidden)
 	first := save(RoleDA, "", files, http.StatusCreated)
 	edit := map[string]string{"go.mod": files["go.mod"], "cmd/service/main.go": "package main\n"}
 	save(RoleDA, "", edit, http.StatusConflict)

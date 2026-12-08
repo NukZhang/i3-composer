@@ -110,7 +110,7 @@ func TestAcceptanceDecideCreatesDefectAndBacklogItem(t *testing.T) {
 
 	// 通过：只改判定，不提 bug。
 	resp, out := h.do(t, http.MethodPost, "/api/checks/AC-1/decide",
-		map[string]any{"st": "pass"}, RoleBA)
+		map[string]any{"st": "pass"}, RoleDA)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("判定应 201，实际 %d %v", resp.StatusCode, out)
 	}
@@ -170,12 +170,6 @@ func TestAcceptanceDecideCreatesDefectAndBacklogItem(t *testing.T) {
 		t.Fatalf("bug 应进 backlog：%v", items)
 	}
 
-	// 越权：DA 不能替 BA 验收。
-	resp, _ = h.do(t, http.MethodPost, "/api/checks/AC-1/decide",
-		map[string]any{"st": "pass"}, RoleDA)
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("DA 验收应 403，实际 %d", resp.StatusCode)
-	}
 }
 
 func TestRepairAdmitsWithInputsFromCurrentCommit(t *testing.T) {
@@ -271,8 +265,8 @@ func TestRepairAdmitsWithInputsFromCurrentCommit(t *testing.T) {
 	if resp, out := h.do(t, http.MethodPost, "/api/items/US-03/run?pbc=fee", nil, RoleDA); resp.StatusCode != http.StatusConflict {
 		t.Fatalf("其他工作项不能顺带提交未确认的修复草稿：%d %v", resp.StatusCode, out)
 	}
-	patch(draft, 0, RoleBA, http.StatusForbidden)
-	patch(draft, 0, RoleDA, http.StatusOK)
+	patch(draft, 0, "", http.StatusForbidden)
+	patch(draft, 0, RoleBA, http.StatusOK)
 	if resp, out := h.do(t, http.MethodPost, "/api/artifacts?pbc=fee", map[string]any{
 		"artifact": "code", "files": map[string]string{"main.go": "package main\n"},
 	}, RoleDA); resp.StatusCode != http.StatusConflict {

@@ -24,7 +24,7 @@ async function main() {
     };
     const denied = async (scenario) => {
       await link.click();
-      await notice.getByText('请点击右上角的角色按钮，再打开 SIT 业务页面。', { exact: false }).waitFor({ timeout: 5000 });
+      await notice.getByText('请刷新工作台后再打开 SIT 业务页面。', { exact: false }).waitFor({ timeout: 5000 });
       assert.equal(page.context().pages().length, 1, scenario + '不应留下错误标签');
       if (scenario === '首次进入' && process.env.SHOTS) {
         await row.screenshot({ path: require('node:path').join(process.env.SHOTS, 'sit-session-required.png') });
@@ -32,7 +32,7 @@ async function main() {
       console.log('PASS', scenario);
     };
     const allowed = async (role) => {
-      await choose(role);
+      if (role) await choose(role);
       const popupReady = page.waitForEvent('popup');
       await link.click();
       const popup = await popupReady;
@@ -43,16 +43,17 @@ async function main() {
       assert.equal(await popup.evaluate(() => window.opener), null);
       await notice.waitFor({ state: 'hidden' });
       await popup.close();
-      console.log('PASS', role, '打开 SIT 业务页面');
+      console.log('PASS', role || '默认会话', '打开 SIT 业务页面');
     };
 
-    const direct = await page.request.get(await link.getAttribute('href').then((href) => new URL(href, base).href), { maxRedirects: 0 });
-    assert.equal(direct.status(), 403, '无签名会话仍须被服务端拒绝');
-    await denied('首次进入');
+    const direct = await fetch(new URL(await link.getAttribute('href'), base), { redirect: 'manual' });
+    assert.equal(direct.status, 403, '无签名会话仍须被服务端拒绝');
+    await allowed();
     for (const role of ['BA', 'PA', 'DA', 'SA']) await allowed(role);
     await page.context().clearCookies({ name: 'i3_sess' });
     await denied('工作台已打开时会话失效');
-    await allowed('SA');
+    await page.reload();
+    await allowed();
   } finally {
     await browser.close();
   }

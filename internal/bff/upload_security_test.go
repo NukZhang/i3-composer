@@ -51,12 +51,12 @@ func TestRejectedUploadsLeaveOnlyScopedSecurityEvidence(t *testing.T) {
 		}
 	}
 	body, contentType := prototypeMultipart(t, file, []byte(content))
-	resp := prototypeReviewRequest(handler, "POST", cases[0].url, body, contentType, RoleDA, nil)
+	resp := prototypeReviewRequest(handler, "POST", cases[0].url, body, contentType, "", nil)
 	reviewStatus(t, resp, http.StatusForbidden)
 
 	const audit = "/api/facts?pbc=@security-uploads"
-	reviewStatus(t, prototypeReviewRequest(handler, "GET", audit, nil, "", RolePA, nil), http.StatusForbidden)
-	resp = prototypeReviewRequest(handler, "GET", audit, nil, "", RoleSA, nil)
+	reviewStatus(t, prototypeReviewRequest(handler, "GET", audit, nil, "", "", nil), http.StatusForbidden)
+	resp = prototypeReviewRequest(handler, "GET", audit, nil, "", RolePA, nil)
 	reviewStatus(t, resp, http.StatusOK)
 	var got struct {
 		Facts []struct {

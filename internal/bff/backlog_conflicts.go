@@ -66,9 +66,8 @@ func backlogAnswersIn(facts []store.Fact) (map[string]domain.BacklogAnswer, erro
 // 只认这次生成里真实存在的待确认项：编号对不上回 404，而不是在账本里
 // 留一条指向不存在问题的答复——那会让「已答复」在页面上凭空出现。
 func (s *Server) answerBacklogConflict(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	// 答复是 Backlog 视角的业务动作：给 BA 与 PA，不给只有 build/tag 的角色。
-	// 不借用 ActBacklog 本身：它挂在建单等路径上，放宽它会把那些路径一并放开（#143 的教训）。
-	if err := s.requireSignedRole(r, c.Role, ActAnswerBacklogConflict); err != nil {
+	// 答复要记录当前签发会话的角色。
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	var in struct {

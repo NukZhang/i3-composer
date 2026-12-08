@@ -116,9 +116,9 @@ func TestBacklogRefReadsLockedParagraph(t *testing.T) {
 	if again.Stale || again.Text != view.Text {
 		t.Fatalf("换版后仍应按锁定快照读回原文：%+v", again)
 	}
-	// 读依据属于 Backlog 视角：DA、SA 能看单元也读不到输入原文。
+	// 切换审阅视角时仍可读取同一条锁定引用。
 	for _, role := range []Role{RoleDA, RoleSA} {
-		backlogRequest(t, handler, http.MethodGet, backlogRefPath(job, ref), role, nil, http.StatusForbidden)
+		backlogRequest(t, handler, http.MethodGet, backlogRefPath(job, ref), role, nil, http.StatusOK)
 	}
 }
 

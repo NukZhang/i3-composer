@@ -271,6 +271,7 @@ func (s *Server) Handler() http.Handler {
 // 请求上下文。
 type reqCtx struct {
 	Role   Role
+	Signed bool
 	PBC    string
 	ItemID string
 
@@ -312,7 +313,7 @@ type handler func(http.ResponseWriter, *http.Request, reqCtx) error
 // wrap 统一：取角色、取 pbc、错误映射。业务 handler 只管业务。
 func (s *Server) wrap(h handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		role := s.Sess.Get(r)
+		role, signed := s.Sess.read(r)
 		pbc := strings.TrimSpace(r.URL.Query().Get("pbc"))
 		if pbc == "" {
 			pbc = "fee" // 单 PBC 阶段的默认；多 PBC 时由前端显式带
@@ -326,7 +327,7 @@ func (s *Server) wrap(h handler) http.HandlerFunc {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": ErrForbidden.Error()})
 			return
 		}
-		ctx := reqCtx{Role: role, PBC: pbc, ItemID: r.PathValue("id")}
+		ctx := reqCtx{Role: role, Signed: signed, PBC: pbc, ItemID: r.PathValue("id")}
 		if err := h(w, r, ctx); err != nil {
 			// sidecar 失联不是「服务写错了」，是「现在读不到账本」（#55）：
 			// 回 503 + retryable，客户端据此保留上一份投影、稍后自动重试，
@@ -530,7 +531,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 	writeJSON(w, http.StatusOK, map[string]any{
 		"role":  c.Role,
 		"name":  roleNames[c.Role],
-		"acts":  roleActs[c.Role],
+		"acts":  c.acts(),
 		"pbc":   c.PBC,
 		"items": all,
 		"progress": map[string]any{
@@ -573,7 +574,7 @@ func match(tab string, role Role, it *store.Item) bool {
 
 // createTask 建一条 backlog。人或飞书卡片都走这里——同一张表。
 func (s *Server) createTask(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActBacklog); err != nil {
+	if err := c.require(ActBacklog); err != nil {
 		return err
 	}
 	var in struct {
@@ -754,7 +755,7 @@ func factScalars(raw json.RawMessage) map[string]any {
 // 这里最关键的一行是 InstanceID = itemID：Dapr 对同一实例重复 start 返回 409，
 // 这就是「同一 backlog 不许并发跑」的锁，不需要自己实现。
 func (s *Server) runItem(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActBuild); err != nil {
+	if err := c.require(ActBuild); err != nil {
 		return err
 	}
 	s.unitRegistryMu.Lock()
@@ -920,7 +921,7 @@ func (s *Server) setRole(w http.ResponseWriter, r *http.Request, c reqCtx) error
 		return fmt.Errorf("%w：未知角色 %q", errBadRequest, in.Role)
 	}
 	s.Sess.Issue(w, nr)
-	writeJSON(w, http.StatusOK, map[string]any{"role": nr, "name": roleNames[nr], "acts": roleActs[nr], "signed": true})
+	writeJSON(w, http.StatusOK, map[string]any{"role": nr, "name": roleNames[nr], "acts": workbenchActs, "signed": true})
 	return nil
 }
 

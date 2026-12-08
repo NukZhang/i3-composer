@@ -91,11 +91,11 @@ func ResolveBacklogRunContract(draft BacklogDraft, includedStoryIDs []string, lo
 	}
 	for _, test := range automatic {
 		gaps = append(gaps, BacklogRunContractGap{runContractStory(test, stories), test.ID,
-			err.Error() + "；请在锁定 AD 中提供明确执行数据，或由 DA 补交本轮契约"})
+			err.Error() + "；请在锁定 AD 中提供明确执行数据，或补交本轮契约"})
 	}
 	if len(automatic) == 0 {
 		for _, id := range includedStoryIDs {
-			gaps = append(gaps, BacklogRunContractGap{StoryID: id, Detail: err.Error() + "；请由 DA 补齐服务模型与 Story 操作映射"})
+			gaps = append(gaps, BacklogRunContractGap{StoryID: id, Detail: err.Error() + "；请补齐服务模型与 Story 操作映射"})
 		}
 	}
 	return BacklogRunContract{}, gaps

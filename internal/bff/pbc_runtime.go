@@ -192,7 +192,7 @@ func (s *Server) pbcRuntimeInstance(r *http.Request, access pbcRuntimeAccess) (d
 }
 
 func (s *Server) startPBCTest(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := s.requireSignedRole(r, c.Role, ActAcceptAT); err != nil {
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	if _, local := workbenchRuntimePort(r); !local {
@@ -245,7 +245,7 @@ func (s *Server) startPBCTest(w http.ResponseWriter, r *http.Request, c reqCtx) 
 }
 
 func (s *Server) openPBCTest(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := s.requireSignedRole(r, c.Role, ActAcceptAT); err != nil {
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	access := pbcRuntimeAccess{Project: r.PathValue("id"), Unit: r.PathValue("unitID"), Env: "test"}
@@ -260,7 +260,7 @@ func (s *Server) openPBCTest(w http.ResponseWriter, r *http.Request, c reqCtx) e
 }
 
 func (s *Server) openPBCRelease(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := s.requireSignedRole(r, c.Role, ActView); err != nil {
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	access := pbcRuntimeAccess{

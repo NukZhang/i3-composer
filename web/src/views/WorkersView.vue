@@ -138,7 +138,7 @@ const deliveredCount = computed(() => products.value.filter(delivered).length);
     <div class="ch">
       <span v-html="icon('users')" /><h3>平台员工</h3>
       <span class="spacer" />
-      <span class="small muted">按当前角色权限派发任务</span>
+      <span class="small muted">选择员工派发任务</span>
     </div>
     <div v-for="a in workers" :key="a.id" class="row wrap" :data-worker="a.id" style="padding: 8px 0; border-bottom: 1px solid var(--line-e); gap: 9px">
       <span style="font-size: 12.5px; font-weight: 600; color: var(--tx-2); min-width: 120px">{{ a.n }}</span>

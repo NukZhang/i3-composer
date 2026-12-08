@@ -39,7 +39,7 @@ func TestBacklogHumanDispatchRecordsOnlyOneAcceptedRequest(t *testing.T) {
 		body any
 		want int
 	}{
-		{RoleSA, map[string]string{"opinion": "unauthorized"}, http.StatusForbidden},
+		{"", map[string]string{"opinion": "unsigned"}, http.StatusForbidden},
 		{RolePA, map[string]string{"opinion": "   "}, http.StatusBadRequest},
 		{RolePA, map[string]string{"opinion": "missing sequence"}, http.StatusBadRequest},
 		{RolePA, map[string]any{"opinion": "invalid sequence", "expectedSourceSeq": -1}, http.StatusBadRequest},

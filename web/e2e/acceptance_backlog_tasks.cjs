@@ -68,14 +68,18 @@ withBacklog({ name: 'tasks', prd: chainPRD, at }, async ({
   await confirmation.getByText('Task 计划校验通过', { exact: true }).waitFor();
   await engineer.getByText('等待依赖', { exact: true }).waitFor();
   await engineer.getByText(/US-001-T1/).first().waitFor();
-  assert.equal(await save.count(), 0);
+  await save.waitFor();
   await screenshot(tasks, '01-blocked-by-manual-task.png');
   pass('Story 下列出人工、Agent Task 的类型、输出物、角色与依赖，未完成时下游受阻');
 
   const evidence = '核对领料单 L-107 与库存表，数量一致。';
   const beforeDenied = await facts();
-  await request('POST', completionURL, { evidence, role: 'DA' }, 403);
-  await role('DA');
+  const anonymous = await fetch(new URL(completionURL, page.url()), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ evidence, role: 'DA' }),
+  });
+  assert.equal(anonymous.status, 403);
+  await role('BA');
   await request('POST', agentURL, { evidence }, 403);
   await request('POST', completionURL, { evidence: '  ' }, 400);
   assert.deepEqual(await facts(), beforeDenied);
@@ -93,16 +97,16 @@ withBacklog({ name: 'tasks', prd: chainPRD, at }, async ({
   await engineer.getByText('可开始', { exact: true }).waitFor();
   const after = await request('GET', taskURL);
   assert.equal(after.tasks[0].status, 'completed');
-  assert.equal(after.tasks[0].completion.actor, 'DA');
+  assert.equal(after.tasks[0].completion.actor, 'BA');
   assert.equal(after.tasks[0].completion.evidence, evidence);
   assert.equal(after.tasks[1].status, 'ready');
   assert.deepEqual(after.tasks[1].waitingOn || [], []);
   const onLedger = (await facts()).filter((fact) => fact.type === 'backlog.task.completed');
   assert.equal(onLedger.length, 1);
   assert.equal(onLedger[0].seq, after.tasks[0].completion.seq);
-  assert.equal(onLedger[0].actor, 'DA');
+  assert.equal(onLedger[0].actor, 'BA');
   await screenshot(tasks, '02-manual-evidence-unlocks.png');
-  pass('指定 DA 在页面提交依据后下游解锁，同一依据重发保留一条完成事实');
+  pass('BA 为分工给 DA 的人工任务提交依据后下游解锁，同一依据重发保留一条完成事实');
 
   await updatePRD(cyclePRD);
   const cycle = await generateDraft();

@@ -137,7 +137,7 @@ async function openSITEntry(event, path) {
   } catch (e) {
     tab?.close();
     sitEntryErrors.value[path] = e.status === 403
-      ? '请点击右上角的角色按钮，再打开 SIT 业务页面。'
+      ? '请刷新工作台后再打开 SIT 业务页面。'
       : '无法打开 SIT 业务页面，请刷新发布编排后重试。';
   } finally {
     openingEntries.delete(path);

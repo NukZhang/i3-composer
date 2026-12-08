@@ -143,15 +143,12 @@ async function main() {
     })).status, 403);
 
     await page.getByRole('button', { name: 'DA', exact: true }).click();
-    await page.getByText('无权编辑 BRD（BA 专属）', { exact: false }).waitFor();
-    assert.equal(await upload.isVisible(), false);
-    assert.equal(await save.isDisabled(), true);
-    assert.equal((await uploadViaAPI(uploadPath, filename, original)).status(), 403);
-    await json(currentPath, 403, { text: '# policy denied', role: 'BA' });
+    assert.equal(await upload.isEnabled(), true);
+    assert.equal(await save.isEnabled(), true);
     assert.deepEqual(await facts(), written);
     assert.deepEqual(pageErrors, []);
     passed++;
-    console.log('PASS 错误格式、超限、跨项目、匿名和越权请求均未新增事实');
+    console.log('PASS 错误格式、超限、跨项目和匿名请求均未新增事实');
   } finally {
     await browser.close();
   }

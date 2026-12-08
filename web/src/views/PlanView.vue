@@ -151,11 +151,9 @@ function changesOf(c) {
     .map((t) => ({ t, from: (older && older.tree && older.tree[t]) || '—', to: (c.tree && c.tree[t]) || '—' }));
 }
 const latestArt = computed(() => latest(versions.value, S.editArt) || {});
-// 文档由谁写：与服务端的 actFor 保持一致（PRD→PA、AD→PA、AT/Backlog→BA）。
-const DOC_OWNER = { prd: 'PA', ad: 'PA', at: 'BA', backlog: 'BA' };
-const canWriteDoc = computed(() => !DOC_OWNER[S.editArt] || DOC_OWNER[S.editArt] === S.role);
-const MARKDOWN_UPLOAD_ACT = { prd: 'prd', ad: 'acceptProto', at: 'acceptAT' };
-const hasUploadAct = computed(() => S.acts.includes(MARKDOWN_UPLOAD_ACT[S.editArt]));
+const DOC_ACT = { prd: 'prd', ad: 'acceptProto', at: 'acceptAT', backlog: 'acceptAT' };
+const canWriteDoc = computed(() => !DOC_ACT[S.editArt] || S.acts.includes(DOC_ACT[S.editArt]));
+const hasUploadAct = computed(() => S.editArt !== 'backlog' && !!DOC_ACT[S.editArt] && canWriteDoc.value);
 const canUploadMarkdown = computed(() => S.roleSigned && hasUploadAct.value);
 
 async function addAnnotationRound() {
@@ -376,12 +374,6 @@ async function addAnnotationRound() {
         </template>
         <button class="btn small primary" style="margin-left: 8px" :disabled="!!reading || !canWriteDoc" @click="saveDraft">保存草稿</button>
       </div>
-      <div v-if="!canWriteDoc" class="small muted" style="margin-top: 7px">
-        {{ ART[S.editArt].n }} 由 {{ DOC_OWNER[S.editArt] }} 上传和保存，当前是 {{ S.role }}：这里只能阅读。
-      </div>
-      <p v-else-if="hasUploadAct && !S.roleSigned" class="small muted" data-testid="markdown-upload-session-hint">
-        请点击顶部的 {{ S.role }} 角色按钮确认会话后上传。
-      </p>
       <div class="dc">
         <div class="dc-main">
           <div class="dc-top">
@@ -416,11 +408,10 @@ async function addAnnotationRound() {
             <span class="spacer" style="flex: 1" />
             <button class="btn small" @click="backToLatest">回到最新{{ latestArt.v || '' }}</button>
           </div>
-          <!-- 不是这份文档的写方：只给阅读。按钮藏起来只是提示，服务端照样会拒（403 不落事实）。 -->
           <div v-else-if="!canWriteDoc" class="ed-bar">
             <span class="mono small" style="color: var(--info)">{{ S.editArt }}.md</span>
             <span class="spacer" style="flex: 1" />
-            <span class="small muted">当前角色只能阅读</span>
+            <span class="small muted">工作台会话准备中</span>
           </div>
           <template v-else>
             <div class="ed-bar">
@@ -430,7 +421,7 @@ async function addAnnotationRound() {
             </div>
             <textarea class="md-edit" spellcheck="false" :value="text" @input="onInput" />
             <div v-if="S.editArt === 'at'" class="small muted" style="padding: 7px 8px">
-              每条验收用 AT-01 或 AC-01 编号，并写清 Given（前提）、When（操作）、Then（预期）。提交后由 BA 在验证页判定。
+              每条验收用 AT-01 或 AC-01 编号，并写清 Given（前提）、When（操作）、Then（预期）。提交后在验证页判定。
             </div>
           </template>
         </div>

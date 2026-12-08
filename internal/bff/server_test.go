@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -231,25 +232,17 @@ func admittedItem() store.Item {
 	}
 }
 
-func TestRoleCannotCreateTaskWithoutBacklogAct(t *testing.T) {
+func TestEverySignedRoleCanCreateTask(t *testing.T) {
 	h := newHarness(t)
-	// DA 没有 backlog 权限。
-	resp, out := h.do(t, http.MethodPost, "/api/tasks?pbc=fee", map[string]string{"title": "x"}, RoleDA)
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("DA 建任务应 403，实际 %d %v", resp.StatusCode, out)
-	}
-	// SA 也没有。
-	resp, _ = h.do(t, http.MethodPost, "/api/tasks?pbc=fee", map[string]string{"title": "x"}, RoleSA)
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("SA 建任务应 403，实际 %d", resp.StatusCode)
-	}
-	// BA 有。
-	resp, out = h.do(t, http.MethodPost, "/api/tasks?pbc=fee", map[string]string{"title": "业主账单自助查询"}, RoleBA)
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("BA 建任务应 201，实际 %d %v", resp.StatusCode, out)
-	}
-	if out["id"] != "US-01" {
-		t.Fatalf("首个工作项应是 US-01，实际 %v", out["id"])
+	for _, role := range []Role{RoleBA, RolePA, RoleDA, RoleSA} {
+		resp, out := h.do(t, http.MethodPost, "/api/tasks?pbc=fee", map[string]string{"title": "业主账单自助查询"}, role)
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("%s 建任务应 201，实际 %d %v", role, resp.StatusCode, out)
+		}
+		facts := mustLoad(t, h.st)
+		if fact := facts[len(facts)-1]; fact.Type != store.FactItemCreated || fact.Actor != role.String() {
+			t.Fatalf("建任务应记录当前会话角色：%+v", fact)
+		}
 	}
 }
 
@@ -280,15 +273,15 @@ func TestRunItemUsesItemIDAsInstanceLock(t *testing.T) {
 	h := newHarness(t)
 	seedItem(t, h.st, admittedItem())
 
-	// BA 无 build 权限。
-	resp, _ := h.do(t, http.MethodPost, "/api/items/US-01/run?pbc=fee", nil, RoleBA)
+	// 构建需要签名会话。
+	resp, _ := h.do(t, http.MethodPost, "/api/items/US-01/run?pbc=fee", nil, "")
 	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("BA 发起构建应 403，实际 %d", resp.StatusCode)
+		t.Fatalf("匿名发起构建应 403，实际 %d", resp.StatusCode)
 	}
 
-	resp, out := h.do(t, http.MethodPost, "/api/items/US-01/run?pbc=fee", nil, RoleDA)
+	resp, out := h.do(t, http.MethodPost, "/api/items/US-01/run?pbc=fee", nil, RoleBA)
 	if resp.StatusCode != http.StatusAccepted {
-		t.Fatalf("DA 发起构建应 202，实际 %d %v", resp.StatusCode, out)
+		t.Fatalf("BA 发起构建应 202，实际 %d %v", resp.StatusCode, out)
 	}
 	if !strings.Contains(out["instance"].(string), "US-01") {
 		t.Fatalf("实例 ID 必须等于工作项 ID（这是并发锁），实际 %v", out["instance"])
@@ -358,18 +351,12 @@ func TestAdmitInputsThenRun(t *testing.T) {
 	if resp, out := h.do(t, http.MethodPost, "/api/items/US-01/run?pbc=fee", nil, RoleDA); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("先应被准入拒绝，实际 %d %v", resp.StatusCode, out)
 	}
-	// DA 没有 backlog 权限，补输入应 403。
-	if resp, _ := h.do(t, http.MethodPost, "/api/items/US-01/inputs?pbc=fee", map[string]any{
-		"acceptBy": "BA 业务", "complyBy": "SA 系统",
-	}, RoleDA); resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("补输入应仅 BA 可做，实际 %d", resp.StatusCode)
-	}
-	// BA 补三项硬项输入。
+	// 用发起交付的同一个会话补齐三项硬输入。
 	resp, out := h.do(t, http.MethodPost, "/api/items/US-01/inputs?pbc=fee", map[string]any{
 		"accept":   []string{"当业主进入账单页，则应看到应缴金额"},
 		"data":     []string{"fee.bill.amount"},
 		"acceptBy": "BA 业务", "complyBy": "SA 系统",
-	}, RoleBA)
+	}, RoleDA)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("补输入应 200，实际 %d %v", resp.StatusCode, out)
 	}
@@ -428,15 +415,32 @@ func TestOverviewAndTaskFilters(t *testing.T) {
 	}
 }
 
-func TestSetRoleRejectsUnknown(t *testing.T) {
+func TestSetRoleRejectsUnknownAndGrantsSameActions(t *testing.T) {
 	h := newHarness(t)
 	resp, _ := h.do(t, http.MethodPost, "/api/role", map[string]string{"role": "ADMIN"}, "")
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("未知角色应 400，实际 %d", resp.StatusCode)
 	}
-	resp, out := h.do(t, http.MethodPost, "/api/role", map[string]string{"role": "SA"}, "")
-	if resp.StatusCode != http.StatusOK || out["role"] != "SA" {
-		t.Fatalf("切换 SA 应成功，实际 %d %v", resp.StatusCode, out)
+	var acts any
+	for _, role := range []Role{RoleBA, RolePA, RoleDA, RoleSA} {
+		resp, out := h.do(t, http.MethodPost, "/api/role", map[string]string{"role": role.String()}, "")
+		if resp.StatusCode != http.StatusOK || out["role"] != role.String() || out["signed"] != true {
+			t.Fatalf("切换 %s 应签发会话，实际 %d %v", role, resp.StatusCode, out)
+		}
+		if acts == nil {
+			acts = out["acts"]
+		}
+		if !reflect.DeepEqual(acts, out["acts"]) {
+			t.Fatalf("工作台操作范围因角色而异：%s %v", role, out["acts"])
+		}
+	}
+
+	forged := httptest.NewRequest(http.MethodPost, "/api/units", strings.NewReader(`{"role":"SA"}`))
+	forged.AddCookie(&http.Cookie{Name: sessionCookie, Value: "U0E.invalid"})
+	recorder := httptest.NewRecorder()
+	h.bff.Handler().ServeHTTP(recorder, forged)
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("伪造会话获得登记权限：HTTP %d %s", recorder.Code, recorder.Body)
 	}
 }
 

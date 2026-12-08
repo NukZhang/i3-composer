@@ -25,7 +25,7 @@ const mp = [
   ['原型预览 / 还原度对比', 'annotation.added + 原型页', '部分（还原对比未接）', 't-warn'],
   ['测试报告', 'workflow 的 test 步骤', '直接复用', 't-ok'],
   ['通知 / 卡片', '/api/notifications（事实派生）', '已实现', 't-ok'],
-  ['四角色与权限', 'bff.Role.Can()', '已实现', 't-ok'],
+  ['角色视角与签名会话', 'bff.Sessions', '已实现', 't-ok'],
   ['Agent 编排（流程图 → digest）', 'PUT /api/agents/{id}/flow + POST .../build', '已实现', 't-ok'],
   ['知识库依赖与准确度', 'agent.kb + 失败归因 / 问题单', '已实现', 't-ok'],
   ['真人验收台（AC 判定 / 提 bug）', 'POST /api/checks/{id}/decide + defect.created', '已实现', 't-ok'],

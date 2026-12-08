@@ -100,8 +100,8 @@ func TestBacklogRunPinsConfirmationBeforeAskingForContract(t *testing.T) {
 	if retry := signedRequest(t, s, http.MethodPost, retryPath, RoleDA, nil); retry.Code != http.StatusConflict {
 		t.Fatalf("重试入口不得绕过澄清：%d %s", retry.Code, retry.Body)
 	}
-	if retry := signedRequest(t, s, http.MethodPost, retryPath, RoleSA, nil); retry.Code != http.StatusForbidden {
-		t.Fatalf("只允许发起角色或补契约的 DA 重试：%d %s", retry.Code, retry.Body)
+	if retry := signedRequest(t, s, http.MethodPost, retryPath, RoleSA, nil); retry.Code != http.StatusConflict {
+		t.Fatalf("切换角色不得绕过澄清：%d %s", retry.Code, retry.Body)
 	}
 	sameScope := map[string]any{
 		"environment": "dev", "excludedStoryIds": []string{"US-001"},

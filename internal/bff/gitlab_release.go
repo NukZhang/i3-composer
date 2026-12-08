@@ -91,8 +91,8 @@ func (t *gitLabSITTarget) includes(env string, units []store.ReleaseUnit) bool {
 	return false
 }
 
-func (s *Server) recordGitLabRelease(r *http.Request, role Role, batch *store.ReleaseBatch, rollbackID string) error {
-	if err := s.requireSignedRole(r, role, ActTag); err != nil {
+func (s *Server) recordGitLabRelease(r *http.Request, c reqCtx, batch *store.ReleaseBatch, rollbackID string) error {
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	t := s.gitLabSIT

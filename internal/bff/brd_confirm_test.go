@@ -31,9 +31,7 @@ func TestBRDConfirmationPinsLatestSavedVersion(t *testing.T) {
 		t.Fatal("只有 BRD 待确认时仍须阻止锁定快照")
 	}
 	prior := len(brdFacts(t, h))
-	for _, role := range []Role{"", RolePA, RoleDA} {
-		backlogRequest(t, handler, "POST", root+"v0.2/confirm", role, map[string]string{"role": "BA"}, http.StatusForbidden)
-	}
+	backlogRequest(t, handler, "POST", root+"v0.2/confirm", "", map[string]string{"role": "BA"}, http.StatusForbidden)
 	backlogRequest(t, handler, "POST", root+"v0.1/confirm", RoleBA, nil, http.StatusConflict)
 	backlogRequest(t, handler, "POST", root+"v0.2/confirm?proj="+other, RoleBA, nil, http.StatusBadRequest)
 	backlogRequest(t, handler, "POST", "/api/projects/"+other+"/brd/versions/v0.2/confirm", RoleBA, nil, http.StatusNotFound)

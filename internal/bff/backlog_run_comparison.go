@@ -89,7 +89,7 @@ li{margin-bottom:8px}li code{display:block;overflow-wrap:anywhere}
 </main></body></html>`))
 
 func (s *Server) readBacklogRunComparison(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActView); err != nil {
+	if err := c.require(ActView); err != nil {
 		return err
 	}
 	scope, run, err := s.loadBacklogRun(r)

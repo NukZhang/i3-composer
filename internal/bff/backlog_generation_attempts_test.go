@@ -70,9 +70,7 @@ func TestBacklogGenerationRetryReservesOneChildAndKeepsTheRoot(t *testing.T) {
 	backlogRequest(t, handler, http.MethodPost, missing, RolePA, nil, http.StatusNotFound)
 	outside := "/api/projects/p2/units/fee/backlog-generations/" + root.ID + "/retry"
 	backlogRequest(t, handler, http.MethodPost, outside, RolePA, nil, http.StatusNotFound)
-	for _, role := range []Role{"", RoleBA, RoleDA, RoleSA} {
-		backlogRequest(t, handler, http.MethodPost, retryPath, role, map[string]string{"role": "PA"}, http.StatusForbidden)
-	}
+	backlogRequest(t, handler, http.MethodPost, retryPath, "", map[string]string{"role": "PA"}, http.StatusForbidden)
 	backlogRequest(t, handler, http.MethodPost, retryPath, RolePA, nil, http.StatusConflict)
 	factsAfter, err := s.Log.Load(t.Context(), "fee")
 	if err != nil || !reflect.DeepEqual(factsBefore, factsAfter) {

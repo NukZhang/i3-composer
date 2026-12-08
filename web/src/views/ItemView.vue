@@ -4,7 +4,7 @@ import PageHeader from '../components/PageHeader.vue';
 import SpecDeliveryPanel from '../components/SpecDeliveryPanel.vue';
 import ItemStatus from '../components/ItemStatus.vue';
 import ItemIssueSource from '../components/ItemIssueSource.vue';
-import { S, refresh, setSessionRole, toast, unitById } from '../store.js';
+import { S, refresh, toast, unitById } from '../store.js';
 import { api } from '../api.js';
 import { isWaitingForTag } from '../derive.js';
 import { icon } from '../icons.js';
@@ -48,7 +48,7 @@ const facts = computed(() => scopedDetail.value?.facts || []);
 const status = computed(() => scopedDetail.value?.status || inboxItem.value?.status || null);
 const waitingForTag = computed(() => isWaitingForTag(item.value, status.value));
 const canBacklog = computed(() => (S.acts || []).includes('backlog'));
-const canEditSpec = computed(() => canBacklog.value && S.role === 'BA');
+const canEditSpec = computed(() => S.roleSigned && canBacklog.value);
 const canBuild = computed(() => (S.acts || []).includes('build'));
 const hasWorkflow = computed(() => item.value?.kind === 'Story' && !!item.value.steps?.length);
 const deliveryUnit = computed(() => unitById(item.value?.pbc));
@@ -67,8 +67,6 @@ const specDelivery = ref(null);
 const specLoading = ref(false);
 const specError = ref('');
 const specReload = ref(0);
-const baSessionReady = ref(false);
-watch(() => S.role, () => { baSessionReady.value = false; });
 
 watch(
   [itemKey, () => !!item.value, () => S.tick, specReload],
@@ -123,22 +121,7 @@ const specLocked = computed(() => !!item.value?.tag || ['tagged', 'published'].i
 const specFailed = computed(() => !!specCurrent.value && item.value?.run === 'failed');
 const specRunReady = computed(() => !specLoading.value && !specError.value
   && (!repair.value?.patchRequired || (repairCode.value?.current && patchReady.value))
-  && (!specCurrent.value || (S.role === 'DA' && !specFailed.value && !specLocked.value && specCurrent.value.stage === 'draft')));
-
-async function activateBASession() {
-  if (!canEditSpec.value || busy.value) return;
-  busy.value = true;
-  try {
-    await setSessionRole('BA');
-    baSessionReady.value = true;
-    toast('BA 会话已建立', 'ok');
-    await refresh();
-  } catch (e) {
-    toast(e.message, 'err');
-  } finally {
-    busy.value = false;
-  }
-}
+  && (!specCurrent.value || (!specFailed.value && !specLocked.value && specCurrent.value.stage === 'draft')));
 
 async function updateSpecDelivery(body) {
   const { id, pbc } = item.value;
@@ -146,12 +129,10 @@ async function updateSpecDelivery(body) {
   busy.value = true;
   try {
     await api.updateSpecDelivery(id, body, pbc);
-    if (body.action === 'save') baSessionReady.value = true;
     const tick = S.tick;
     await refresh();
     if (key === itemKey.value && tick === S.tick) specReload.value++;
   } catch (e) {
-    if (e.status === 403 && body.action === 'save') baSessionReady.value = false;
     if ((e.httpStatus ?? e.status) === 409 && key === itemKey.value) specReload.value++;
     throw e;
   } finally {
@@ -267,11 +248,9 @@ async function submitFix() {
   busy.value = true;
   try {
     await api.admitInputs(id, body, pbc);
-    if (specCurrent.value && key === itemKey.value) baSessionReady.value = true;
     toast('准入输入已保存', 'ok');
     if (key === itemKey.value) fixing.value = false;
   } catch (e) {
-    if (e.status === 403 && specCurrent.value && key === itemKey.value) baSessionReady.value = false;
     toast(e.message, 'err');
   }
   busy.value = false;
@@ -430,7 +409,7 @@ function factDetail(f) {
       <ul v-if="needsInputs" class="admit-list">
         <li v-for="(r, i) in rejectLines" :key="i">{{ r }}</li>
       </ul>
-      <div v-if="!canBacklog" class="small muted">由 BA 补录准入输入。</div>
+      <div v-if="!canBacklog" class="small muted">补录准入输入需要工作台会话。</div>
       <div v-else-if="!canEditInputs" class="small muted">本轮准入输入已锁定。</div>
       <div v-else-if="specInputsEditable" class="small muted">规格中的字段须纳入声明的数据范围，DA 才能确认方案。</div>
       <div v-if="fixing && canEditInputs" class="admit-fix">
@@ -459,13 +438,11 @@ function factDetail(f) {
       :history="specDelivery.history || []"
       :approved-design="approvedDesign"
       :can-edit="canEditSpec"
-      :can-review="canBuild && S.role === 'DA'"
+      :can-review="canBuild"
       :locked="specLocked"
       :failed="specFailed"
-      :offer-ba-session="!baSessionReady"
       :busy="busy || specLoading || !!specError"
       :submit-action="updateSpecDelivery"
-      @activate-ba="activateBASession"
       @edit-code="openCode"
     />
     <div v-if="specError" class="card row wrap" role="status">
@@ -504,10 +481,10 @@ function factDetail(f) {
       </button>
       <span class="small muted">
         <template v-if="checkPassed">关联验收项已通过，如需继续修复，请重新登记失败。</template>
-        <template v-else-if="!canBuild">当前角色没有 build 权限（DA 专属）</template>
+        <template v-else-if="!canBuild">工作台会话准备中。</template>
         <template v-else-if="specLoading">正在读取规格交付状态。</template>
         <template v-else-if="specError">请先重新读取规格交付状态。</template>
-        <template v-else-if="specEligible && !specCurrent">当前按普通交付流程发起。BA 首次保存业务规格可启用规格交付。</template>
+        <template v-else-if="specEligible && !specCurrent">当前按普通交付流程发起。首次保存业务规格可启用规格交付。</template>
         <template v-else-if="specCurrent?.stage === 'blocked'">开启新轮次后可以重新发起交付。</template>
         <template v-else>生成制品、收敛、提交、测试并构建。机器完成后进入验证。</template>
       </span>
@@ -515,7 +492,7 @@ function factDetail(f) {
 
     <div v-if="hasWorkflow && (item.run === 'verified' || waitingForTag) && deliveryUnit" class="row wrap" style="gap: 8px; margin-bottom: 9px">
       <button class="btn small primary" @click="openVerification">前往验证</button>
-      <span v-if="repair" class="small muted">机器交付已完成，请 BA 重验 {{ repair.check }}。</span>
+      <span v-if="repair" class="small muted">机器交付已完成，请重验 {{ repair.check }}。</span>
       <span v-else class="small muted">在验证页验收并打 tag。打 tag 后可从项目的发布编排发起批次。</span>
     </div>
 

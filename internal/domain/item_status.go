@@ -102,9 +102,9 @@ type ItemStepStatus struct {
 	IsNode bool   `json:"isNode"`
 }
 
-// ItemStatusOptions 是「当前这个人能做什么」的入参：页面上的按钮集合由角色与前置条件共同决定。
+// ItemStatusOptions 是「当前这个人能做什么」的入参：页面上的按钮集合由会话和前置条件共同决定。
 type ItemStatusOptions struct {
-	CanBuild   bool // 有 build 权限（DA）
+	CanBuild   bool // 可以发起构建
 	CanTag     bool // 有验证/打 tag 权限
 	CanBacklog bool
 }
@@ -344,17 +344,17 @@ func itemActionsOf(in ItemStatusInput, phase ItemPhase, opts ItemStatusOptions) 
 		switch {
 		case !canStart:
 			action.Label = "重新发起"
-			action.Reason = "当前角色没有 build 权限（DA 专属）"
+			action.Reason = "发起执行需要工作台会话"
 		case backlogReason != "":
 			action.Label = "重新发起"
 			action.Reason = backlogReason
 		}
 		out = append(out, action)
-		// 受阻时要带「去处理」：Backlog 视角能回去改并确认，其余角色只能找 BA/PA。
+		// 受阻时提供返回 Backlog 的入口。
 		if phase == ItemPhaseStuck || canHandleBacklog {
 			handle := ItemAction{Key: "backlog", Label: "回到 Backlog 处理"}
 			if !opts.CanBacklog {
-				handle.Reason = "由 BA 或 PA 处理"
+				handle.Reason = "处理 Backlog 需要工作台会话"
 			}
 			out = append(out, handle)
 		}
@@ -364,7 +364,7 @@ func itemActionsOf(in ItemStatusInput, phase ItemPhase, opts ItemStatusOptions) 
 		if in.Run == "verified" {
 			tag := ItemAction{Key: "verify", Label: "前往验证并打 tag"}
 			if !opts.CanTag {
-				tag.Reason = "验证与打 tag 由 BA 完成"
+				tag.Reason = "打 tag 需要工作台会话"
 			}
 			out = append(out, tag)
 		}

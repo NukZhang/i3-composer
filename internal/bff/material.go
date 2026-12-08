@@ -28,7 +28,7 @@ func (s *Server) materialUnit(ctx context.Context, id string) error {
 }
 
 func (s *Server) startMaterialPreview(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActAcceptAT); err != nil {
+	if err := c.require(ActAcceptAT); err != nil {
 		return err
 	}
 	id := r.PathValue("id")
@@ -82,7 +82,7 @@ func (s *Server) materialRuntime(w http.ResponseWriter, r *http.Request, c reqCt
 		return fmt.Errorf("%w：业务运行环境", errNotFound)
 	}
 	if r.Method == http.MethodPost {
-		if err := Require(c.Role, ActAcceptAT); err != nil {
+		if err := c.require(ActAcceptAT); err != nil {
 			return err
 		}
 		typ, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))

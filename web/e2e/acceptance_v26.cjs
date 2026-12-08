@@ -138,7 +138,7 @@ function check(name, ok, detail) {
     rolloutRows.some((row) => row.includes('业务调用按会话分流') && row.includes('/invoke')), rolloutRows);
 
   // ---- 2. Agent 单元的构建页 = 编排工作台 ----
-  // 编排与构建是 DA 的活：先切角色（会话由服务端签发，前端改不动权限）。
+  // 检查 DA 视角下的编排和构建。
   await page.click('.rolebtn:has-text("DA")');
   await page.waitForTimeout(800);
   await page.click('.sidebar .trow.sub:has-text("交付质检 Agent")');
@@ -609,7 +609,7 @@ function check(name, ok, detail) {
     { mine: blockedAsm.mine, run: blockedAsm.run, run4b: trialAsm.run, trials: blockedAsm.seen, pinnedToRun4b });
 
   // 对话验收不能拿一轮被拦下的执行拼回复：拒绝，且一条对话事实都不落。
-  // 对话是 BA 的活（验收台），DA 点这个口子会被 403 拦住——先切回 BA。
+  // 用 BA 视角检查对话的账本归因。
   await page.click('.rolebtn:has-text("BA")');
   await page.waitForTimeout(600);
   const chat = await page.evaluate(async (base) => {
@@ -685,35 +685,16 @@ function check(name, ok, detail) {
   check('12 通知副标题不再宣称企微降级，改说「外部 IM 未接、只到站内」（#22）',
     /只到站内|未接/.test(notifySub) && !/降级/.test(notifySub), notifySub.slice(0, 120));
 
-  // #25：DA 打开 Agent 详情，「发布新版本」应是禁用（前端先拦，SA 才亮）。
+  // 发布入口在每个工作台角色视角都可用。
   await page.click('.rolebtn:has-text("DA")');
-  await page.waitForTimeout(500);
   await page.click('.rolebtn.x');
-  await page.waitForTimeout(600);
   await page.locator('.agent-row:has-text("质检 Agent")').click();
-  await page.waitForTimeout(700);
-  const daPublish = await page.evaluate(() => {
-    const b = Array.from(document.querySelectorAll('.ph button')).find((x) => /发布新版本/.test(x.textContent));
-    return b ? { disabled: b.disabled, title: b.getAttribute('title') } : null;
-  });
-  check('12 DA 看「发布新版本」是禁用的（发布是 SA 的职责，#25）',
-    !!daPublish && daPublish.disabled === true, daPublish);
-  check('12 禁用的发布按钮带 title 说明原因（#25）',
-    !!daPublish && /SA/.test(daPublish.title || ''), daPublish);
-
-  // SA 打开同一个 Agent，按钮应是可点的（禁用的是角色，不是功能坏了）。
-  // 切角色后只等 300ms：权限位必须跟着会话立刻更新，不该排在账本全量拉取后面（#46）。
-  await page.click('.rolebtn:has-text("SA")');
-  await page.waitForTimeout(300);
-  // 找不到按钮就再等它出现：null（页面上没有这个按钮）和 disabled=false（权限没解锁）
-  // 是两种故障，混在一个 null 里会把渲染慢当成权限没跟上。
-  await page.locator('.ph button:has-text("发布新版本")').waitFor({ timeout: 1000 }).catch(() => {});
-  const saPublish = await page.evaluate(() => {
-    const b = Array.from(document.querySelectorAll('.ph button')).find((x) => /发布新版本/.test(x.textContent));
-    return b ? { disabled: b.disabled } : null;
-  });
-  check('12 SA 切角色后 300ms 内「发布新版本」即解锁（权限不排在账本全量后面，#25 #46）',
-    !!saPublish && saPublish.disabled === false, saPublish);
+  const publishButton = page.locator('.ph').getByRole('button', { name: '发布新版本' });
+  for (const role of ['DA', 'BA', 'PA', 'SA']) {
+    await page.locator(`.rolebtn:has-text("${role}")`).click();
+    await page.locator(`.rolebtn.on:has-text("${role}")`).waitFor();
+    check(`12 ${role} 可发布 Agent 新版本`, await publishButton.isEnabled());
+  }
 
   // #24：配置页「登记连接器」任何角色都禁用、且带 title —— 功能没接，别递一个没反应的按钮。
   await page.click('.sidebar .trow:has-text("配置")');
@@ -817,65 +798,31 @@ function check(name, ok, detail) {
   check('12 拼错的 /api 路由回 404 + JSON，不再 200 + 首页（#20）',
     api404.code === 404 && /json/.test(api404.ct) && !api404.isHtml, api404);
 
-  // #36：新建项目 / 工作空间是 PA 的职责。BA 打开「＋」弹窗不该看到可点的主操作。
-  // 注意 BA 没有 ActPbc，侧栏也没有单元阶段，这块 DOM 要等 refresh 落定后再点。
-  await page.click('.rolebtn:has-text("BA")');
-  await page.waitForTimeout(1200);
-  await page.click('.sidebar .sb-add');
-  await page.waitForTimeout(600);
-  const baModal = await page.evaluate(() => {
-    const m = document.querySelector('#modal');
-    if (!m) return null;
-    const btns = Array.from(m.querySelectorAll('button')).map((b) => b.textContent.trim() + '|' + b.disabled);
-    const newTab = Array.from(m.querySelectorAll('button')).find((b) => /^\s*新建\s*$/.test(b.textContent));
-    return {
-      btns,
-      newTabDisabled: newTab ? newTab.disabled : null,
-      newTabTitle: newTab ? newTab.getAttribute('title') : null,
-      // 「加入已有」页：能加入已有的项目和空间，且没有任何「创建」按钮
-      joinTab: btns.filter((t) => /^加入\|/.test(t)).length,
-      createBtn: btns.filter((t) => /^创建/.test(t)).length,
-      hint: /PA/.test(m.textContent) && /职责/.test(m.textContent) || /新建项目 \/ 工作空间是 PA 的职责/.test(newTab ? (newTab.getAttribute('title') || '') : ''),
-    };
-  });
-  check('12 BA 打开新建弹窗：默认落在「加入已有」，没有可点的创建按钮（#36）',
-    !!baModal && baModal.newTabDisabled === true && baModal.joinTab >= 1 && baModal.createBtn === 0, baModal);
-  check('12 BA 打开新建弹窗：「新建」写明是 PA 的职责（#36）',
-    !!baModal && /PA/.test(baModal.newTabTitle || '') && baModal.hint, baModal);
-  await page.evaluate(() => { const m = document.querySelector('#modal'); if (m) m.click(); });
-  await page.waitForTimeout(400);
-
-  // PA 打开同一个弹窗：「创建项目」可点（禁用的是角色，不是功能坏了）。
-  await page.click('.rolebtn:has-text("PA")');
-  await page.waitForTimeout(1200);
-  await page.click('.sidebar .sb-add');
-  // PA 有创建权：弹窗应切到「新建」。等按钮真出现再读——
-  // 固定 600ms 时还在「加入已有」页，读到的 createDisabled 是 null（把渲染慢读成功能坏了）。
-  const paBtn = await page.waitForSelector('#modal button:has-text("创建项目")', { timeout: 5000 }).catch(() => null);
-  const paModal = !paBtn ? null : await page.evaluate(() => {
-    const m = document.querySelector('#modal');
-    if (!m) return null;
-    const b = Array.from(m.querySelectorAll('button')).find((x) => /^创建项目$/.test(x.textContent));
-    return { createDisabled: b ? b.disabled : null, hint: /PA/.test(m.textContent) && /职责/.test(m.textContent) };
-  });
-  check('12 PA 打开新建弹窗：「创建项目」可点、无「不是你的活」提示（#36）',
-    !!paModal && paModal.createDisabled === false && paModal.hint === false, paModal);
-  await page.evaluate(() => { const m = document.querySelector('#modal'); if (m) m.click(); });
-  await page.waitForTimeout(300);
+  for (const role of ['BA', 'PA']) {
+    await page.locator(`.rolebtn:has-text("${role}")`).click();
+    await page.locator(`.rolebtn.on:has-text("${role}")`).waitFor();
+    await page.click('.sidebar .sb-add');
+    const create = page.locator('#modal').getByRole('button', { name: '创建项目', exact: true });
+    await create.waitFor();
+    check(`12 ${role} 可新建项目`, await create.isEnabled());
+    await page.locator('#modal').getByRole('button', { name: '取消', exact: true }).click();
+  }
 
   await browser.close();
   } finally {
     // 兜底复原：无论中途是否抛错，都把 qa-agent 编排写回种子原值，
     // 保证下一次跑仍在干净种子上（#32 现象二：不留脏数据）。
     try {
-      await fetch(BASE + '/api/role', {
+      const session = await fetch(BASE + '/api/role', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ role: 'DA' }),
       });
-      await fetch(BASE + '/api/agents/qa-agent/flow', {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      const cookie = session.headers.get('set-cookie')?.split(';', 1)[0];
+      const restored = await fetch(BASE + '/api/agents/qa-agent/flow', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json', ...(cookie && { Cookie: cookie }) },
         body: JSON.stringify({ flow: SEED_QA_FLOW }),
       });
+      if (!restored.ok) throw new Error('HTTP ' + restored.status);
     } catch (e) {
       console.error('复原种子编排失败（不影响断言结果）：', String(e));
     }

@@ -32,12 +32,12 @@ type workerStatus struct {
 	CanRun  bool   `json:"canRun"`
 }
 
-func (s *Server) workerStatus(a *domain.Agent, role Role) *workerStatus {
+func (s *Server) workerStatus(a *domain.Agent, c reqCtx) *workerStatus {
 	job, ok := workerJobs[a.ID]
 	if !ok || a.Product {
 		return nil
 	}
-	status := &workerStatus{CanRun: role.Can(job.Act)}
+	status := &workerStatus{CanRun: c.can(job.Act)}
 	if s.WorkerModel != nil {
 		status.Model = s.WorkerModel.Name()
 	}
@@ -61,7 +61,7 @@ func (s *Server) workerRun(w http.ResponseWriter, r *http.Request, c reqCtx) err
 	if !ok {
 		return fmt.Errorf("%w：平台员工 %s", errNotFound, c.ItemID)
 	}
-	if err := Require(c.Role, job.Act); err != nil {
+	if err := c.require(job.Act); err != nil {
 		return err
 	}
 	if s.WorkerModel == nil {

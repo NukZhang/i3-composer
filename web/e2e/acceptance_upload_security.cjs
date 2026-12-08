@@ -83,36 +83,28 @@ async function main() {
       assert.equal(firstSession.role, 'BA');
       assert.equal(firstSession.signed, false);
 
-      await guest.goto('/', { waitUntil: 'domcontentloaded' });
-      const sidebar = guest.locator('.sidebar');
-      await sidebar.locator(`[data-proj="${projectId}"]`).click();
-      await sidebar.locator(`[data-unit="${unit}"]`).click();
-      await guest.locator('.ptabs').getByText('AT', { exact: true }).click();
-      await guest.getByRole('heading', { name: 'AT · 文档', exact: true }).waitFor();
-      const hint = guest.getByTestId('markdown-upload-session-hint');
-      const uploadButton = guest.getByRole('button', { name: '上传 .md', exact: true });
-      await hint.waitFor();
-      assert.equal(await uploadButton.count(), 0);
-      assert.equal(await guest.getByRole('button', { name: '保存草稿', exact: true }).isEnabled(), true);
-
       const roleResponse = guest.waitForResponse(response =>
         new URL(response.url()).pathname === '/api/role' && response.request().method() === 'POST');
-      await guest.locator('.rolebar .rolebtn.on').and(guest.getByRole('button', { name: 'BA', exact: true })).click();
+      await guest.goto('/', { waitUntil: 'domcontentloaded' });
       const confirmed = await roleResponse;
       assert.equal(confirmed.status(), 200);
       const session = await confirmed.json();
       assert.equal(session.role, 'BA');
       assert.equal(session.signed, true);
-      await uploadButton.waitFor();
-      assert.equal(await uploadButton.isEnabled(), true);
-      await hint.waitFor({ state: 'hidden' });
+      const sidebar = guest.locator('.sidebar');
+      await sidebar.locator(`[data-proj="${projectId}"]`).click();
+      await sidebar.locator(`[data-unit="${unit}"]`).click();
+      await guest.locator('.ptabs').getByText('AT', { exact: true }).click();
+      await guest.getByRole('heading', { name: 'AT · 文档', exact: true }).waitFor();
+      assert.equal(await guest.getByRole('button', { name: '上传 .md', exact: true }).isEnabled(), true);
+      assert.equal(await guest.getByRole('button', { name: '保存草稿', exact: true }).isEnabled(), true);
       const signedInbox = await guest.request.get('/api/inbox');
       assert.equal(signedInbox.status(), 200);
       assert.equal((await signedInbox.json()).signed, true);
     } finally {
       await guest.close();
     }
-    pass('无签名 BA 可保存草稿，点击同一个 BA 角色按钮确认后开放 AT 上传');
+    pass('首次进入自动签发 BA 会话，AT 上传和保存开放');
 
     const unitLedger = '/api/facts?pbc=' + encodeURIComponent(unit);
     const prdUpload = '/api/artifacts/upload?pbc=' + encodeURIComponent(unit) + '&artifact=prd';
@@ -161,7 +153,7 @@ async function main() {
 
     for (const name of ['BA', 'PA', 'DA']) {
       await role(name);
-      assert.equal((await request.get(auditPath)).status(), 403, name);
+      assert.equal((await request.get(auditPath)).status(), 200, name);
     }
     const unsigned = await browser.newContext({ baseURL: base });
     try {
@@ -169,7 +161,7 @@ async function main() {
     } finally {
       await unsigned.close();
     }
-    pass('只有签名 SA 会话可读安全账本，其他角色和无签名会话均拒绝');
+    pass('四个已签名角色可读安全账本，无签名请求被拒');
 
     await role('SA');
     const audit = await request.get(auditPath);

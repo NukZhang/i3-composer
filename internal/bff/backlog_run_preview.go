@@ -58,10 +58,10 @@ var backlogRunPreview = template.Must(backlogui.Template("backlog-preview").Pars
 
 func (s *Server) previewBacklogRunService(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	if r.Method == http.MethodPost {
-		if err := s.requireSignedRole(r, c.Role, ActView); err != nil {
+		if err := c.requireSigned(); err != nil {
 			return err
 		}
-	} else if err := Require(c.Role, ActView); err != nil {
+	} else if err := c.require(ActView); err != nil {
 		return err
 	}
 	scope, run, err := s.loadBacklogRun(r)

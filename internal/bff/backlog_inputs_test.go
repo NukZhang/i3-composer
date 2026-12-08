@@ -164,9 +164,7 @@ func TestBacklogSnapshotPinsAndFreshness(t *testing.T) {
 	p := backlogPreflight(t, h, backlogInputsPath)
 	p.check(t, "proto", "ready", "1.0.2", artifacts.DigestOf([]byte(html)))
 	body := map[string]string{"token": p.Token, "role": "PA"}
-	for _, role := range []Role{"", RoleBA, RoleDA, RoleSA} {
-		backlogRequest(t, h, "POST", backlogInputsPath, role, body, 403)
-	}
+	backlogRequest(t, h, "POST", backlogInputsPath, "", body, 403)
 	if got := backlogPreflight(t, h, backlogInputsPath); len(got.Snapshots) != 0 {
 		t.Fatalf("越权写入：%+v", got.Snapshots)
 	}

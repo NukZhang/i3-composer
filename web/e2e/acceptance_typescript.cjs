@@ -68,9 +68,8 @@ async function screenshot(page, file, locator) {
     const get = async (path) => json(await page.request.get(path), 200);
     const post = async (path, status, data) => json(await page.request.post(path, { data }), status);
     const role = (role) => post('/api/role', 200, { role });
-    await role('PA');
-    await post('/api/units', 201, { id: unit, name: 'Node.js 访客专项 ' + unit, kind: 'pbc', proj: 'p1' });
     await role('BA');
+    await post('/api/units', 201, { id: unit, name: 'Node.js 访客专项 ' + unit, kind: 'pbc', proj: 'p1' });
     const itemInput = {
       title: 'TypeScript 访客登记 ' + unit, type: 'new', env: 'test', mode: 'fast',
       accept: ['当访客提交允许的类型，则返回编号并可按编号查询'],
@@ -82,15 +81,16 @@ async function screenshot(page, file, locator) {
     const read = () => get(specPath);
     const { current: draft } = await post(specPath, 200, { action: 'save', revision: 0, spec });
     assert.equal(draft.stage, 'draft');
-    await role('DA');
     await post(itemPath + '/run' + query, 202);
     const review = await until(read, 'review');
     assert.equal(review.executor, 'go');
 
-    await role('BA');
-    await post(specPath, 403, { action: 'stack', revision: review.revision, stack: 'typescript' });
+    const noSession = await fetch(new URL(specPath, base), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'stack', revision: review.revision, stack: 'typescript' }),
+    });
+    assert.equal(noSession.status, 403);
     assert.equal((await read()).current.revision, review.revision);
-    await role('DA');
     await page.goto('/', { waitUntil: 'domcontentloaded' });
     await page.locator('.sidebar .trow.sub').filter({ hasText: '收费与工单数字化' }).click();
     await page.getByRole('row').filter({ has: page.getByRole('cell', { name: unit, exact: true }) })
@@ -119,7 +119,8 @@ async function screenshot(page, file, locator) {
     await screenshot(page, 'plan', panel.locator('.da-actions'));
     const approved = await clickDecision(approve, 'approve');
     assert.deepEqual(approved.execution, plan);
-    evidence('DA 选择技术栈，越权和过期审批被拒', { unit, id, review: updated.revision, approval: approved.revision, plan });
+    assert.equal(approved.approvedBy, 'BA');
+    evidence('BA 选择技术栈，匿名请求和过期审批被拒', { unit, id, review: updated.revision, approval: approved.revision, plan });
 
     const done = await until(read, 'verified');
     const view = await get(statePath);

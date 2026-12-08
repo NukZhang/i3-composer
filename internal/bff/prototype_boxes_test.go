@@ -30,7 +30,7 @@ func TestPrototypeBoxesReplayByImportAndPage(t *testing.T) {
 	} {
 		post("?pbc=fee", invalid, RolePA, http.StatusBadRequest)
 	}
-	post("?pbc=fee", box+`}`, RoleBA, http.StatusForbidden)
+	post("?pbc=fee", box+`}`, "", http.StatusForbidden)
 	post("?pbc=other", box+`}`, RolePA, http.StatusNotFound)
 
 	response := prototypeReviewRequest(handler, "GET", "/api/state?pbc=fee", nil, "", RoleBA, nil)

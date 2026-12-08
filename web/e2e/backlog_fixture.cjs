@@ -55,17 +55,16 @@ async function withBacklog({ name, prd, at, prototype = '<!doctype html><h1>领�
     const inputs = unitPath + '/backlog-inputs';
     const generations = unitPath + '/backlog-generations';
     const generationURL = (id) => generations + '/' + encodeURIComponent(id);
-    // PRD 归 PA 写（#143 把 prd 拆成独立动作，#178 起 PA 专写 PRD），AT 归 BA，AD 归 PA。
     const updatePRD = async (prd) => {
       await role('PA');
       await request('POST', '/api/artifacts?pbc=' + unit, { artifact: 'prd', text: prd }, 201);
     };
     await updatePRD(prd);
-    // BRD 走项目级草稿（BA 上传 .md）：上传只落草稿，保存才成版本。
-    // 夹具第一版漏了「保存」这一步，五类输入里的 brd 一直是空的，锁输入永远不就绪。
+    // 上传和保存后提交确认，锁定输入才能引用当前 BRD。
     await role('BA');
     await upload('/api/projects/' + project + '/brd/uploads', 'brd.md', 'text/markdown', '# 仓库领料\n追踪库存。');
-    await request('POST', '/api/brd?proj=' + project, { text: '# 仓库领料\n追踪库存。', note: '验收夹具上传 BRD' }, 201);
+    const savedBRD = await request('POST', '/api/brd?proj=' + project, { text: '# 仓库领料\n追踪库存。', note: '验收夹具上传 BRD' }, 201);
+    await request('POST', '/api/projects/' + project + '/brd/versions/' + savedBRD.v + '/confirm', {});
     await request('POST', '/api/artifacts?pbc=' + unit, { artifact: 'at', text: at }, 201);
     await role('PA');
     await request('POST', '/api/artifacts?pbc=' + unit, { artifact: 'ad', text: '# 领料设计\n保留领料单号。' }, 201);

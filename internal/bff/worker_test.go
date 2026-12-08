@@ -92,11 +92,7 @@ func TestWorkerRunCallsModelAndReportsActivity(t *testing.T) {
 	prepareWorkerHarness(t, h, upstream.URL+"/api/plan/v3")
 
 	task := map[string]any{"task": "梳理按日计费规则"}
-	resp, _ := h.do(t, http.MethodPost, "/api/agents/x-ba/work", task, RoleSA)
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("无 BRD 权限应返回 403，实际 %d", resp.StatusCode)
-	}
-	resp, result := h.do(t, http.MethodPost, "/api/agents/x-ba/work", task, RoleBA)
+	resp, result := h.do(t, http.MethodPost, "/api/agents/x-ba/work", task, RoleSA)
 	if resp.StatusCode != http.StatusOK || result["text"] != "## 按日计费规则" || result["model"] != "resolved-model" || result["requestId"] != "req-test" || result["tokens"] != float64(42) {
 		t.Fatalf("应返回本次真实模型调用结果：HTTP %d %v", resp.StatusCode, result)
 	}

@@ -46,7 +46,7 @@ func TestBacklogGenerationAuditDraftDecisions(t *testing.T) {
 	before := len(mustFacts(t, s, job.UnitID))
 	send("/edits", RoleBA, map[string]any{"opinion": "stale", "expectedRevision": 0, "edit": edit}, http.StatusConflict)
 	send("/confirmation", RolePA, map[string]any{"opinion": "stale", "expectedRevision": 0}, http.StatusConflict)
-	send("/rejection", RoleDA, map[string]any{"opinion": "wrong role", "expectedRevision": revised.Revision}, http.StatusForbidden)
+	send("/rejection", "", map[string]any{"opinion": "unsigned", "expectedRevision": revised.Revision}, http.StatusForbidden)
 	send("/rejection", RoleBA, map[string]any{"opinion": " ", "expectedRevision": revised.Revision}, http.StatusBadRequest)
 	badUTF8 := prototypeReviewRequest(s.Handler(), http.MethodPost, detail+"/rejection",
 		strings.NewReader(`{"opinion":"`+"\xff"+`"}`), "application/json", RoleBA, nil)

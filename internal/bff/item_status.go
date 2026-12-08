@@ -388,8 +388,8 @@ func itemStatus(ledger *itemStatusLedger, it *store.Item, c reqCtx) domain.ItemS
 		Tag: it.Tag, Version: it.Version, URL: it.URL,
 		BacklogRevision: revision, BacklogConfirmed: confirmed, Historical: historical,
 	}, domain.ItemStatusOptions{
-		CanBuild:   c.Role.Can(ActBuild),
-		CanTag:     c.Role.Can(ActTag),
-		CanBacklog: c.Role.Can(ActAnswerBacklogConflict),
+		CanBuild:   c.can(ActBuild),
+		CanTag:     c.can(ActTag),
+		CanBacklog: c.can(ActAnswerBacklogConflict),
 	})
 }

@@ -120,7 +120,7 @@ func (s *Server) projectRepo(w http.ResponseWriter, r *http.Request, c reqCtx) e
 }
 
 func (s *Server) bindProjectRepo(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActPbc); err != nil {
+	if err := c.require(ActPbc); err != nil {
 		return err
 	}
 	var in repoInput
@@ -168,7 +168,7 @@ func (s *Server) bindProjectRepo(w http.ResponseWriter, r *http.Request, c reqCt
 }
 
 func (s *Server) unbindProjectRepo(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActPbc); err != nil {
+	if err := c.require(ActPbc); err != nil {
 		return err
 	}
 	id := r.PathValue("id")
@@ -182,7 +182,7 @@ func (s *Server) unbindProjectRepo(w http.ResponseWriter, r *http.Request, c req
 }
 
 func (s *Server) testProjectRepo(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActPbc); err != nil {
+	if err := c.require(ActPbc); err != nil {
 		return err
 	}
 	pv, err := s.loadProjects(r.Context())
@@ -213,7 +213,7 @@ func (s *Server) testProjectRepo(w http.ResponseWriter, r *http.Request, c reqCt
 }
 
 func (s *Server) commitProjectRepo(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	if err := Require(c.Role, ActPbc); err != nil {
+	if err := c.require(ActPbc); err != nil {
 		return err
 	}
 	var in struct {

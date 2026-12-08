@@ -53,7 +53,7 @@ func (s *Server) uploadDeliveryPrototype(w http.ResponseWriter, r *http.Request,
 }
 
 func (s *Server) savePrototypeImport(w http.ResponseWriter, r *http.Request, c reqCtx, delivery bool) error {
-	if err := s.requireSignedRole(r, c.Role, ActAcceptProto); err != nil {
+	if err := c.requireSigned(); err != nil {
 		return err
 	}
 	if err := requireExplicitUnit(r); err != nil {
@@ -376,7 +376,7 @@ func (s *Server) scopedPrototypeImport(r *http.Request, pbc string, seq int) (st
 }
 
 func (s *Server) prototypeImportForRequest(r *http.Request, c reqCtx) (store.PrototypeImport, error) {
-	if err := Require(c.Role, ActView); err != nil {
+	if err := c.require(ActView); err != nil {
 		return store.PrototypeImport{}, err
 	}
 	rawSeq := r.PathValue("seq")

@@ -121,7 +121,7 @@ func TestManualReviewOfPreparedDeliveryRecoversLostResponse(t *testing.T) {
 		}
 		return body
 	}
-	call(RolePA, tag, http.StatusForbidden, "")
+	call("", tag, http.StatusForbidden, "")
 	call(RoleSA, "expired", http.StatusBadRequest, "当前 HEAD")
 	call(RoleSA, tag, http.StatusBadRequest, head)
 	mu.Lock()
