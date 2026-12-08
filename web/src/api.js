@@ -83,7 +83,8 @@ export const api = {
   createSession: () => request('/api/sessions', postJSON({})),
   createSessionGoal: (project, requestId) =>
     request('/api/projects/' + encodeURIComponent(project) + '/goals', postJSON({ requestId })),
-  session: id => request(sessionURL(id), { cache: 'no-store' }),
+  session: (id, project) => request(sessionURL(id) + (project ? '?' + new URLSearchParams({ project }) : ''),
+    { cache: 'no-store' }),
   sessionTurns: id => request(sessionURL(id) + '/turns', { cache: 'no-store' }),
   sendSessionTurn: (id, turn) => request(sessionURL(id) + '/turns', postJSON(turn)),
   sessionEvents: (id, after, signal) => request(sessionURL(id) + '/events' +
@@ -93,7 +94,8 @@ export const api = {
 
   // 读
   state: (pbc) => request('/api/state' + q(pbc)),
-  live: (signal) => request('/api/live', { signal, cache: 'no-store' }),
+  live: (project, signal) => request('/api/live' + (project ? '?' + new URLSearchParams({ project }) : ''),
+    { signal, cache: 'no-store' }),
   backlogInputs: (project, unit) => request(backlogInputsURL(project, unit)),
   lockBacklogInputs: (project, unit, token) =>
     request(backlogInputsURL(project, unit), { method: 'POST', body: JSON.stringify({ token }) }),

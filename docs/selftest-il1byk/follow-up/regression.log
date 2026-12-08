@@ -1,0 +1,270 @@
+PASS 1 单元只有四个阶段（方案/原型/构建/验证） :: ["方案","原型","构建","验证"]
+PASS 1 项目行有「发布编排」图标
+PASS 2 编排链列出项目下全部单元 :: ["fee:pbc","qa:agent","dun:pbc","dunx:agent"]
+PASS 2 就绪 / 阻塞与账本一致（种子 2 就绪 2 阻塞） :: {"ready":2,"blocked":2}
+PASS 2 页面渲染 4 张单元卡 :: 4
+PASS 2 筛选「只 Agent」后选中 2 个单元 :: 2
+PASS 3 SA 发布混合批次返回 201 :: "REL-20261208-01"
+PASS 3 批次锁住两个 tag :: ["交付质检 Agent v1.0.0","催缴策略 v2.0.0"]
+PASS 3 PBC 真部署（有 URL），Agent 产物没有进程（无 URL） :: {"pbc":"http://127.0.0.1:43077"}
+PASS 3 部署地址 /healthz 真的 200 :: 200
+PASS 3 同源核对入口返回批次锁定的单元与版本 :: {"path":"/api/projects/p1/releases/REL-20261208-01/units/dun/health","code":200,"proof":{"batch":"REL-20261208-01","commit":"1.0.1","digest":"sha256:15e35bedab3a46176a74849f9c8510c52fdd9ea38db4cd4ff1199372ac59495e","environment":"SIT","ok":true,"project":"p1","tag":"v2.0.0","unit":"dun"}}
+PASS 3 页面历史批次里出现该批次 :: "REL-20261208-01"
+PASS 3 发布页提供宿主机可访问的同源核对入口 :: {"url":"http://127.0.0.1:8080/api/projects/p1/releases/REL-20261208-01/units/dun/health","code":200}
+PASS 4 整批回滚返回 200 :: {"id":"REL-20261208-01","status":"rolledback"}
+PASS 4 回滚后同源核对入口失效 :: {"error":"不存在：该批次的 PBC 进程未运行或已替换"}
+PASS 4 回滚后部署进程真的停了 :: {"http":{"code":0,"err":"fetch failed"},"msAfterRollback":604}
+PASS 4 回滚后单元账本里没有仍算数的部署（旧 success 被撤销） :: ["rolledback http://127.0.0.1:43077 @REL-20261208-01"]
+PASS 4 部署事实能被批次认领（带 batch 号） :: ["REL-20261208-01"]
+PASS 4 编排接口给出批次进程是否在线（回滚后不在线） :: {"live":false,"status":"rolledback"}
+PASS 4 批次回滚后单元行不再是 deployed :: ["dun:rolledback"]
+PASS 4 重复回滚被拒（批次已经回滚过） :: {"error":"请求不合法：批次 REL-20261208-01 已经回滚过"}
+PASS 4.2 灰度放量未开放：mode=gray 被拒绝且点名 :: {"error":"请求不合法：灰度放量还没接，请用全量（mode=full）；按比例分批起进程还没实现"}
+PASS 5 未打 tag 的单元被拦，且点名 :: {"error":"请求不合法：收费缴费 还没打 tag，不能进批次"}
+PASS 5.1 同单元再发一次，新批次 live=true :: {"code":201,"okURL":"http://127.0.0.1:33957","live":true}
+PASS 5.1 两条部署事实分别归两个批次（后一条 success 并带新批次号） :: {"facts":["rolledback@REL-20261208-01","success@REL-20261208-02"],"batch":"REL-20261208-02"}
+PASS 6 验收未全过的单元打不了 tag（点名还差几条） :: {"error":"请求不合法：还差 5 条验收未通过（1/6），不能打 tag"}
+PASS 6 话术 Agent 打不了 tag（评测/验收未过） :: {"error":"请求不合法：还差 1 条验收未通过（4/5），不能打 tag"}
+PASS 7 PA 建单元（只剩 pbc / agent 两种） :: {"id":"v32xil1byk2","kind":"pbc","profile":"","proj":"p1","registrySeq":8}
+PASS 7 hybrid 被拒（一个单元只有一个 tag） :: {"error":"请求不合法：不再支持 hybrid（PBC + Agent）单元：一个单元只有一个 tag，要一起上就拆成两个单元、在发布编排里放进同一批次"}
+PASS 7 BA 保存人工验收标准 :: {"artifact":"at","version":"1.0.1"}
+PASS 7 BA 建工作项 :: "US-04"
+PASS 7 DA 发起交付 :: "v32xil1byk2_US-04"
+PASS 7 五步跑完，停在「打 tag」 :: {"run":"waiting","step":5}
+PASS 7 账本有 test.run / build.succeeded，且没有 deploy.succeeded :: ["item.created","item.admitted","item.run.started","item.step.done","item.step.done","item.step.done","test.run","item.step.done","build.succeeded","item.step.done","item.waiting","item.verified"]
+PASS 7 测试是真跑出来的 :: {"by":"x-qa","commit":"1.0.1","failures":null,"id":"US-04","pass":1,"sandbox":"6b2984a693442669395e411be26cf2daa7273f2e381ed522e71762306653f64c","scope":"scaffold","total":1}
+PASS 7 digest 是 sha256 内容摘要 :: "sha256:564f54a02c968f191fa8f339fc5b4c13b2a31b0832c3b3e17f8a7537c0b6120e"
+PASS 7 人工验收待判定时页面禁用打 tag
+PASS 7 人工验收待判定时 SA 不能打 tag :: {"error":"请求不合法：还差 1 条验收未通过（0/1），不能打 tag"}
+PASS 7 交付后账本里有验收清单，且每条都绑定 HEAD 这个提交 :: {"total":1,"head":"1.0.1","commits":["1.0.1"]}
+PASS 7 通用 PBC 仅有脚手架时显示待验原因和验收项，隐藏业务入口和缴费单演示
+PASS 7 离开验收页后不会保留未提交的缺陷表单
+PASS 7 通用 PBC 缺陷表单的复现步骤由 BA 填写
+PASS 7 通用 PBC 缺陷事实只记录 BA 填写的真实复现步骤
+PASS 7 BA 核实当前提交的测试与摘要并判定通过 :: {"defect":null,"id":"AT-01","pbc":"v32xil1byk2","st":"pass"}
+PASS 7 保存代码草稿后门禁点名版本，旧测试和摘要仍归属原提交 :: {"commit":"1.0.1","draft":"1.0.7","acceptedGate":{"key":"accepted","label":"制品全部 accepted","ok":false,"detail":"待提交草稿：code 1.0.7"},"digestGate":{"key":"digest","label":"镜像与树一致","ok":false,"detail":"草稿待提交并重新测试、构建。已有证据对应提交 1.0.1"}}
+PASS 7 质量报告展示草稿门禁和原提交的测试依据
+PASS 7 SA 验证页禁用草稿状态下的打 tag
+PASS 7 SA 打 tag 被草稿门禁拒绝，未生成门禁或 tag 事实 :: {"savedFact":{"actor":"DA","at":"2026-12-08T13:39:26Z","payload":{"at":"12-08 13:39","base":"1.0.6","by":"DA","changed":["main.go","manual_draft_test.go"],"note":"人工编辑","source":"手动编辑","st":"draft","t":"code","v":"1.0.7"},"seq":39,"type":"artifact.drafted"},"code":400,"error":"请求不合法：闸门未过：制品全部 accepted：待提交草稿：code 1.0.7"}
+PASS 7 重新交付使用人工代码，机器测试与构建证据归属新提交 :: {"rebuildID":"US-06","commit":"1.0.2","code":"1.0.11","test":{"by":"x-qa","commit":"1.0.2","failures":null,"id":"US-06","pass":2,"sandbox":"7460b17b3cf72a2efe4baf29acfa661fe3dec19c8985508569fe7c293358fe0f","scope":"scaffold","total":2},"build":{"binary":true,"commit":"1.0.2","digest":"sha256:de6e94394938db0d2a43141f3ab462bcd5b0f52ea6e75a68e3f6e19ce9499f0c","id":"US-06","treeSha":"sha256:bdcd57cd7aff"}}
+PASS 7 新提交还要重新完成人工验收 :: {"error":"请求不合法：还差 1 条验收未通过（0/1），不能打 tag"}
+PASS 7 SA 打 tag 进池 :: {"commit":"1.0.2","digest":"sha256:de6e94394938db0d2a43141f3ab462bcd5b0f52ea6e75a68e3f6e19ce9499f0c","pooled":true,"tag":"v1.0.0","unit":"v32xil1byk2"}
+PASS 7 重复打 tag 被拒 :: {"error":"请求不合法：HEAD 1.0.2 已经打过 tag v1.0.0"}
+PASS 7 单元 HEAD 上有 tag :: {"head":"1.0.2","headTag":"v1.0.0"}
+PASS 7 打 tag 后编排里就绪 :: {"ready":true}
+PASS 8 Backlog 有版本下拉
+PASS 8 story / task 分层渲染 :: {"stories":3,"tasks":7}
+PASS 8 工作项在工作项表里、文档默认收起且在后面 :: {"sel":true,"stories":3,"tasks":7,"docCollapsed":true,"order":true}
+PASS 9 平台员工 5 名 / 交付产物 2 个 :: {"workers":5,"products":2}
+PASS 9 页面上没有「质检工程师 / 催缴专员」这类错位命名 :: "Agent 工厂员工是平台自带的执行者；被交付、被评测、被版本化的是他们生产出来的 Agent。两者不混在一个花名册里。平台员工5 名交付的 Agent2 个在"
+PASS 10 项目页只有 PBC / Agent 两组，没有「PBC + Agent」 :: "项目 · 悦府物业 / 收费与工单数字化项目是承接容器：一个项目一份 BRD，BRD 拆成多个交付单元，每个单元各自交付。归属工作空间「悦府物业」。 打开 BRD归档项目项目概览5 个单元 · 制品就绪 25/25下一步 打 tag 固化收"
+PASS 11 已打 tag 的单元可回放（200） :: "v1.0.0"
+PASS 11 回放停在打 tag 的那次提交 :: {"commit":"1.0.2","tagCommit":"1.0.2"}
+PASS 11 回放带出打 tag 当时的六条闸，旧流程的结构约定为「判不了」 :: [{"key":"closure","label":"引用闭合","ok":true,"detail":"无悬空引用"},{"key":"accepted","label":"制品全部 accepted","ok":true,"detail":"无草稿"},{"key":"digest","label":"镜像与树一致","ok":true,"detail":"sha256:de6e94394938db0d2a43141f3ab462bcd5b0f52ea6e75a68e3f6e19ce9499f0c"},{"key":"visual","label":"原型还原","ok":true,"detail":"视觉比对未接入：这条判不了，别当成证据","unknown":true},{"key":"spec","label":"符合规格","ok":true,"detail":"判不了：AT 1.0.7 正文里没有 AC 声明","unknown":true},{"key":"structure","label":"结构约定","ok":true,"detail":"此提交没有新版 Go 结构检查证据，判不了","unknown":true}]
+PASS 11 二次保存草稿后，当前闸阻断且原 tag 仍保留当时证据 :: {"current":{"key":"accepted","label":"制品全部 accepted","ok":false,"detail":"待提交草稿：code 1.0.12"},"historic":{"key":"accepted","label":"制品全部 accepted","ok":true,"detail":"无草稿"},"commit":"1.0.2","tag":"v1.0.0"}
+PASS 11 回放保留打 tag 时通过的人工验收 :: [{"id":"AT-01","n":"构建质量","g":"当前提交完成构建","w":"查看质量报告","t":"机器测试全部通过且构建含 SHA-256 摘要","st":"pass","commit":"1.0.2"}]
+PASS 11 回放窗口右端是 tag.created 的 seq :: {"seq":71}
+PASS 11 账本里 gate.evaluated 紧挨着 tag.created :: ["artifact.drafted","tag.created","gate.evaluated","check.decided"]
+PASS 11 不存在的 tag 回放被 400 拒绝并列出可选 :: {"error":"请求不合法：单元 验收单元il1byk2 没有 tag v9.9.9（可选：v1.0.0）"}
+PASS 11 不存在的单元回放 404 :: {"error":"不存在：单元 nothing-here 不存在"}
+PASS 11 老基线回放 200 且如实说明「当时没记录闸门」 :: {"gates":null,"note":"这个 tag 打的时候没有记录闸门（gate.evaluated 从本轮起才落账）；要看今天的闸请读 /api/state，那算的是现在，不是当时"}
+PASS 11 验证页显示回放 tag 和结构约定的「判不了」 :: {"text":"回放 v1.0.0取自 seq 71 · 2026-12-08T13:39:46Z · 证据 71 条看依据 这一刻 HEAD 是 1.0.2，脚手架检查 2/2； 验收 1/1 通过。 引用闭合 · 通过制品全部 accepted · 通过镜像与树一致 · 通过原型还原 · 判不了符合规格 · 判不了结构约定 · 判不了","chips":["引用闭合 · 通过","制品全部 accepted · 通过","镜像与树一致 · 通过","原型还原 · 判不了","符合规格 · 判不了","结构约定 · 判不了"]}
+PASS 12 PA 登记后侧栏显示该单元 :: 201
+PASS 12 匿名作废返回 403 且注册表无新事实 :: 403
+PASS 12 DA 作废后侧栏消失、详情 404、只追加 unit.removed :: {"removed":200,"missing":404,"fact":{"actor":"DA","at":"2026-12-08T13:39:55Z","payload":{"createdSeq":9,"id":"retiredil1byk2"},"seq":10,"type":"unit.removed"}}
+PASS 12 同 ID 复登后侧栏和详情更新，原登记事实仍在 :: {"registered":201,"read":200,"id":"retiredil1byk2","audit":[{"actor":"DA","at":"2026-12-08T13:39:55Z","payload":{"agentId":"","kind":"pbc","name":"同 ID 复登验收单元","profile":"","registrySeq":11},"seq":2,"type":"unit.created"},{"actor":"PA","at":"2026-12-08T13:39:54Z","payload":{"agentId":"","kind":"pbc","name":"作废复登验收单元","profile":"","registrySeq":9},"seq":1,"type":"unit.created"}]}
+PASS 12 旧登记的作废请求返回 409，复登不受影响 :: 409
+PASS 页面无 JS 异常 :: []
+PASS 无意外 HTTP 错误（脚本自造的 400 除外） :: []
+SUMMARY 78/78 passed
+SHOTS /evidence
+PASS 0 建执行侧验收单元 :: {"id":"execil1byk2","kind":"pbc","profile":"","proj":"p1","registrySeq":12}
+PASS 0 未提交单元的启动预览不显示运行凭据（#72） :: {"unit":"execil1byk2","commit":null,"digest":null,"status":true,"fakeStatus":false,"actions":0,"links":0,"runtimeFacts":0}
+PASS 1 BA 保存人工验收标准 :: {"artifact":"at","version":"1.0.1"}
+PASS 1 建工作项 :: {"id":"US-07"}
+PASS 1 发起交付（真实 Dapr workflow） :: {"id":"US-07","instance":"execil1byk2_US-07"}
+PASS 1 workflow 五步跑完，停在「打 tag」 :: {"run":"waiting","step":5}
+PASS 2 代码制品带可编译的文件 :: ["README.scaffold.md","go.mod","main.go","main_test.go"]
+PASS 2 文档制品带 markdown 正文 :: "# 执行侧验收单元 · 执行侧验收-1796737199365 · 需求草案\n\n"
+PASS 3 账本里有 test.run 事实 :: {"id":"US-07","commit":"1.0.1","pass":1,"total":1,"scope":"scaffold","sandbox":"717aea1f662923969d95b397f4440a9151e97e44b072a6cddeb274d13b22e635","at":"2026-12-08T13:40:13Z","by":"x-qa"}
+PASS 3 测试条数是真跑出来的（总数 = 用例数） :: {"id":"US-07","commit":"1.0.1","pass":1,"total":1,"scope":"scaffold","sandbox":"717aea1f662923969d95b397f4440a9151e97e44b072a6cddeb274d13b22e635","at":"2026-12-08T13:40:13Z","by":"x-qa"}
+PASS 3 测试没有失败项
+PASS 4 构建产物 digest 是 sha256 内容摘要 :: "sha256:0475d8d443606a7dd5e70ba1b87f7bac03aff5d84e405e28e6596b31ad6666ae"
+PASS 5 单元交付不部署：账本里没有 deploy.succeeded :: 0
+PASS 5.1 侧栏点中本次单元（不是同名的上一轮） :: {"expected":"execil1byk2","picked":"execil1byk2"}
+PASS 5 通用 PBC 继续使用 Go（#91）
+PASS 5 质量报告里看得到真证据（测试条数 / digest） :: {"digest":"sha256:0475d8d44360","shown":"sha256:0475d8d44360","hasPass":true,"unit":"execil1byk2"}
+PASS 5 判不了的门禁用问号且不计入通过数（#78、#95） :: {"summary":{"text":"3/6 通过 · 3 判不了","warning":true},"visualMark":"?","specMark":"?","structureMark":"?","unknown":["spec","structure","visual"]}
+PASS 5 已构建单元的启动预览仍以运行凭据为准（#72） :: {"unit":"execil1byk2","commit":"1.0.1","digest":"sha256:0475d8d443606a7dd5e70ba1b87f7bac03aff5d84e405e28e6596b31ad6666ae","status":true,"fakeStatus":false,"actions":0,"links":0,"runtimeFacts":0}
+PASS 5 脚手架检查完成后，工作项列表与详情均显示「待打 tag」（#74） :: {"backlogGateVisible":true,"badge":{"text":"待打 tag","cls":"cr-state waiting"}}
+PASS 5 执行链路标题按账本步骤计数，打 tag 是人工闸（#74） :: {"label":"6 步","rendered":6,"human":["你打 tag 进池人工闸验收全过才打得动；tag 是发布编排唯一认的东西"]}
+PASS 5 已构建工作项引导到验证，工作项结果未显示部署地址 :: {"unit":"execil1byk2","item":"US-07","run":"waiting","step":5}
+PASS 5 前往验证打开当前单元的验收清单和交付物
+PASS 5 方案页的当前提交指向验证页打 tag
+PASS 5 工作台与侧栏使用同一待办计数 :: {"tabs":["我的待办","我发起的"],"badge":"0"}
+PASS 6 种子事实 actor 是 seed（演示数据可识别） :: 19
+PASS 6 真跑出来的事实 actor 不是 seed :: ["i3-pipeline","i3-pipeline","i3-pipeline","x-ops"]
+PASS 7 pubsub 投递地址与本实例端口一致 :: {"checked":true,"detail":"sidecar 的 app-port=8080，与本实例一致","localPort":8080,"ok":true,"sidecarAddress":"127.0.0.1","sidecarAppPort":8080}
+PASS 7 pubsub 收到的事件落了 event.received 事实 :: ["item.changed","item.changed"]
+PASS 7 workflow 每一步都经总线发过事件（不是装饰品） :: {"收到":8,"其中步骤":6}
+PASS 7.2 交付后账本里有验收清单，并绑在 HEAD 上 :: {"total":1,"head":"1.0.1","commits":["1.0.1"]}
+PASS 7.2 BA 逐条判定通过 :: [201]
+PASS 8 BA 核实当前提交的测试与摘要并判定通过 :: {"defect":null,"id":"AT-01","pbc":"execil1byk2","st":"pass"}
+PASS 8 SA 打 tag 进池 :: {"commit":"1.0.1","digest":"sha256:0475d8d443606a7dd5e70ba1b87f7bac03aff5d84e405e28e6596b31ad6666ae","pooled":true,"tag":"v1.0.0","unit":"execil1byk2"}
+PASS 8 工作项同步完成当前提交的打 tag 步骤 :: {"run":"tagged","tag":"v1.0.0","version":"1.0.1"}
+PASS 8 批次发布返回 201 :: "REL-20261208-03"
+PASS 8 批次锁住该单元的 tag 与 digest :: {"tag":"v1.0.0","digest":"sha256:0475d8d443606a7dd5e70ba1b87f7bac03aff5d84e405e28e6596b31ad6666ae"}
+PASS 8 部署事实落在单元账本（deploy.succeeded 带批次号） :: "http://127.0.0.1:37265"
+PASS 8 部署地址能访问且 /healthz 返回 200 :: {"code":200,"body":"{\"name\":\"执行侧验收单元\",\"ok\":true,\"scope\":\"scaffold\",\"unit\":\"execil1byk2\"}\n"}
+PASS 9 整批回滚返回 200 :: {"id":"REL-20261208-03","status":"rolledback"}
+PASS 9 回滚后部署进程真的停了 :: 0
+PASS 页面无 JS 异常 :: []
+SUMMARY 41/41 passed
+PASS 0 首次打开自动签发 BA 会话，具备登记、构建、验收与打 tag 操作 :: ["brd","prd","backlog","lockBacklogInputs","generateBacklog","runBacklog","answerBacklogConflict","acceptAT","pbc","store","acceptProto","build","test","deploy","config","tag","view","readAgentSession","sendAgentSession"]
+PASS 0 建写路径验收单元 :: {"id":"flowil1byk2","kind":"pbc","profile":"","proj":"p1","registrySeq":13}
+PASS 1 BA 建任务走真实接口 :: "US-08"
+PASS 1 新项 run=idea 且六步链路齐全 :: "idea"
+PASS 1 刷新后仍在（事实日志而非前端内存）
+PASS 1 刷新前后状态一致且没有多写事实（读的是同一本账） :: {"stSame":true,"beforeFactCount":2,"afterFactCount":2,"before":{"run":"idea","st":"todo"},"after":{"run":"idea","st":"todo"}}
+PASS 2 匿名发起交付被拒，账本无新增事实 :: 403
+PASS 2b 建一条只有标题的工作项 :: "US-09"
+PASS 2b 准入不过的发起被 400 拒绝，并点名缺什么、找谁 :: "请求不合法：US-09 入口准入没过\n目标可断言：这条工作项没写验收口径，单元里也没有人写下的验收标准（生成的模板不算）；找 BA 业务；在这条工作项上补一句验收口径：当……则……（或 Given/When/Then），能被真跑一遍的那种\n数据与权限：没说要碰哪些库表 / 字段；找 SA 系统；在这条工作项上补数据范围（如 fee.bill.amount），SA 按它开权限\n责任人：缺 验收人 / 合规背责人；找 验收人找 BA 业务；合规背责人找 SA 系统；在这条工作项上填验收人（acceptBy）与合规背责人（complyBy），写人名或岗位名都行"
+PASS 2b 被拒的发起不落 item.run.started，只留 item.admit.rejected :: ["item.admit.rejected"]
+PASS 2c 被拒的工作项仍在需求池里（说明进过账本） :: "US-09"
+PASS 2c 被拒的工作项页面点名缺什么、找谁、补哪 :: "入口准入没过 · 2026-12-08T13:40:19Z 由 BA 判补输入目标可断言：这条工作项没写验收口径，单元里也没有人写下的验收标准（生成的模板不算）；找 BA 业务；在这条工作项上补一句验收口径：当……则……（或 Given/When/Then），能被真跑一遍的那种数据与权限：没说要碰哪些库表 / 字段；找"
+PASS 2c 默认会话可在页面补输入
+PASS 2c 补的四项落成事实 item.admit.inputs :: ["item.admit.inputs"]
+PASS 2c 硬项补齐后发起 202（不再被准入挡） :: {"code":202,"body":{"id":"US-09","instance":"flowil1byk2_US-09"},"text":"{\"id\":\"US-09\",\"instance\":\"flowil1byk2_US-09\"}\n"}
+PASS 2c 放行带两条 waiver（软项没补，但不挡发起） :: {"st":"admitted","waivers":["范围边界：没拆到 task，涉及哪几个单元、要不要跨系统没落到账上","上下文齐备：没有关联的 AD / 外部契约 / 历史工单"],"by":"BA","at":"2026-12-08T13:40:19Z"}
+PASS 2c 页面黄条列出 waived 的两项 :: " 准入放行，但这两项还没补齐（waiver） 范围边界：没拆到 task，涉及哪几个单元、要不要跨系统没落到账上上下文齐备：没有关联的 AD / 外部契约 / 历史工单放行不等于判过：这些是软项，不挡发起，但会一直挂在账本上，直到补上。"
+PASS 2c 未保存人工 AT 的提交也能完成机器五步 :: "1.0.1"
+PASS 2c 零条人工验收被打 tag 门禁拒绝 :: {"error":"请求不合法：没有验收清单：本单元还没出过 AT，清单随 AT 制品的 AC 进账本，不能打 tag"}
+PASS 2c BA 保存人工验收标准 :: {"artifact":"at","version":"1.0.5"}
+PASS 3 刷新后仍使用默认 BA 会话 :: "BA"
+PASS 3 BA 发起返回 202（实例号绑定工作项） :: {"code":202,"body":{"id":"US-08","instance":"flowil1byk2_US-08"},"text":"{\"id\":\"US-08\",\"instance\":\"flowil1byk2_US-08\"}\n"}
+PASS 3 运行中重复发起被 400 拒绝（Dapr 实例锁） :: {"code":400,"body":{"error":"请求不合法：US-08 已在执行中（run=running）"},"text":"{\"error\":\"请求不合法：US-08 已在执行中（run=running）\"}\n"}
+PASS 3 页面自动显示「待打 tag」（无需手动刷新） :: {"run":"waiting","step":5}
+PASS 3 第六步是人工闸且未执行 :: {"k":"tag","n":"打 tag 进池","d":"验收全过才打得动；tag 是发布编排唯一认的东西","st":"todo","human":true}
+PASS 3 前五步全部完成 :: ["done","done","done","done","done","todo"]
+PASS 4 未完成验收打 tag 返回 400 :: {"code":400,"body":{"error":"请求不合法：还差 1 条验收未通过（0/1），不能打 tag"},"text":"{\"error\":\"请求不合法：还差 1 条验收未通过（0/1），不能打 tag\"}\n"}
+PASS 4 门禁拒绝后当前提交仍未打 tag :: {}
+PASS 4b 交付后账本里有验收清单，并绑在 HEAD 上 :: {"total":1,"head":"1.0.2","st":["todo"]}
+PASS 4b BA 逐条判定通过 :: [201]
+PASS 5 BA 核实当前提交的测试与摘要并判定通过 :: {"defect":null,"id":"AT-01","pbc":"flowil1byk2","st":"pass"}
+PASS 5 BA 打 tag 返回 201 :: {"commit":"1.0.2","digest":"sha256:6e176c8a3b6705e015c5c0943cf21090a4ceb79cb8225524428092d2070e099a","pooled":true,"tag":"v1.0.0","unit":"flowil1byk2"}
+PASS 5 单元 HEAD 上有 tag（进池） :: {"head":"1.0.2","headTag":"v1.0.0"}
+PASS 5 登记、建单、发起、验收与打 tag 均以 BA 落账 :: [{"seq":74,"type":"tag.created","actor":"BA"},{"seq":72,"type":"check.decided","actor":"BA"},{"seq":71,"type":"check.decided","actor":"BA"},{"seq":41,"type":"item.run.started","actor":"BA"},{"seq":7,"type":"item.run.started","actor":"BA"},{"seq":3,"type":"item.created","actor":"BA"},{"seq":2,"type":"item.created","actor":"BA"},{"seq":1,"type":"unit.created","actor":"BA"}]
+PASS 5 已完成的人工验收推进工作项
+PASS 5b 建一个待作废的单元 :: {"id":"flowil1byk2x","kind":"pbc","profile":"","proj":"p1","registrySeq":14}
+PASS 5b BA 作废单元返回 200 :: {"id":"flowil1byk2x","status":"removed"}
+PASS 5b 作废后不再列在单元里 :: {"stillThere":false}
+PASS 5b 账本上留下的是 unit.removed 事实（不是物理删除） :: ["unit.removed","unit.created","unit.created","unit.created","unit.created","unit.removed"]
+PASS 5b 作废后的 id 可以重建（单元日志里没有历史作业） :: {"id":"flowil1byk2x","kind":"pbc","profile":"","proj":"p1","registrySeq":16}
+PASS 6 通知中心出现该单元的 tag 事件 :: [{"id":"fact/flowil1byk2/sha256:2445e12211308f6768b49736b15a662946ba0a4e32ef5193fa3db859b4d9d487","at":"2026-12-08T13:40:53Z","type":"tag.created","text":"写路径验收单元 · 打了 tag v1.0.0","unit":"flowil1byk2"},{"id":"fact/execil1byk2/sha256:590c99cff8e244b30f257569864ecdc95c4b9272d89a5e396ab35c3fcca8ba07","at":"2026-12-08T13:40:16Z","type":"deploy.succeeded","text":"执行侧验收单元 · 部署 v1.0.0 成功","unit":"execil1byk2"}]
+PASS 页面无 JS 异常 :: []
+PASS 除脚本主动触发的门禁外无 HTTP 错误 :: []
+SUMMARY 43/43 passed
+PASS 1 pubsub 订阅端在线（声明了主题与路由） :: {"pubsubname":"pubsub","topic":"tag.created","route":"/api/events/tag.created"}
+PASS 2 从零建单元（PBC 构成） :: {"code":201,"body":{"id":"e2e56109","kind":"pbc","profile":"","proj":"p1","registrySeq":17}}
+PASS 3 BA 保存人工验收标准 :: {"artifact":"at","version":"1.0.1"}
+PASS 3 建任务 :: {"id":"US-10"}
+PASS 4 DA 发起交付（真实 Dapr workflow） :: {"code":202,"body":{"id":"US-10","instance":"e2e56109_US-10"}}
+PASS 5 workflow 跑完五步停在「打 tag」 :: {"run":"waiting","step":5}
+PASS 6 代码制品带可编译的文件（go.mod / main.go / main_test.go） :: ["README.scaffold.md","go.mod","main.go","main_test.go"]
+PASS 6 当前提交的 AT 保留人工验收标准正文 :: "- AT-01 构建质量。Given 当前提交完成构建，When 查看质量报告，Then 机器测试全部通过且构建含 SHA-256 摘要"
+PASS 7 账本里有 test.run 事实（真跑过测试） :: ["item.created","item.admitted","item.run.started","item.step.done","item.step.done","item.step.done","test.run","item.step.done","build.succeeded","item.step.done","item.waiting","item.verified"]
+PASS 8 构建产物 digest 存在且是 sha256 内容摘要 :: "sha256:ca13d007985ad66c6425b410cec1f99d03bfc8102f0597d3d9c501545fd41a9b"
+PASS 9 单元交付不部署（部署属于发布批次）
+PASS 9b 交付后账本里有验收清单（每条都绑在 HEAD 上） :: {"total":1,"commits":["1.0.1"]}
+PASS 9b BA 逐条判定通过 :: [201]
+PASS 10 BA 核实当前提交的测试与摘要并判定通过 :: {"defect":null,"id":"AT-01","pbc":"e2e56109","st":"pass"}
+PASS 10 SA 打 tag 进池 :: {"commit":"1.0.1","digest":"sha256:ca13d007985ad66c6425b410cec1f99d03bfc8102f0597d3d9c501545fd41a9b","pooled":true,"tag":"v1.0.0","unit":"e2e56109"}
+PASS 10 批次发布返回 201 :: "REL-20261208-04"
+PASS 10 批次锁住 tag 与 digest :: {"tag":"v1.0.0","digest":"sha256:ca13d007985ad66c6425b410cec1f99d03bfc8102f0597d3d9c501545fd41a9b"}
+PASS 10 部署地址真的能访问，/healthz 返回 200 :: {"code":200,"body":"{\"name\":\"端到端验收单元\",\"ok\":true,\"scope\":\"scaffold\",\"unit\":\"e2e56109\"}\n"}
+PASS 11 pubsub 投递地址与本实例端口一致 :: {"checked":true,"detail":"sidecar 的 app-port=8080，与本实例一致","localPort":8080,"ok":true,"sidecarAddress":"127.0.0.1","sidecarAppPort":8080}
+PASS 11 pubsub 收到的事件落了 event.received 事实 :: ["item.changed","item.changed"]
+PASS 11 事件确实经由总线（收到的条数 ≥ 1） :: 48
+PASS 页面无 JS 异常 :: []
+SUMMARY 22/22 passed
+PASS 1 /api/units 与 /api/agents 都返回 200 JSON（否则下面读到的是空表） :: []
+PASS 1 首屏挂载 Vue :: "i3i3构建工作台 · 编辑 → 提交 → 构建 → 交付蓝图构建运营配置打开对"
+PASS 1 种子单元四个、只有 PBC / Agent 两种构成（ticket 已撤） :: ["fee:pbc:-","qa:agent:qa-agent","dun:pbc:-","dunx:agent:dun-agent","v32xil1byk2:pbc:-","retiredil1byk2:pbc:-","execil1byk2:pbc:-","flowil1byk2:pbc:-","flowil1byk2x:pbc:-","e2e56109:pbc:-"]
+PASS 1 Agent 工厂：5 名平台员工 + 2 个交付产物 :: ["x-fe","x-qa","x-ui","x-ops","x-ba","qa-agent","dun-agent"]
+PASS 1 未发布的 Agent 不显示灰度档位（#30） :: "发布 · 版本线\nv1.2.0\n当前 · 评测 61/64\n注册状态\n未发布\n分流版本、档位和选择结果随调用记到账本。"
+PASS 1 已发布的 Agent 显示账本档位和业务入口状态（#30） :: "已注册 agent/qa-agent · v1.2.0 · 灰度档位 10% （业务入口未启用）"
+PASS 1 技术架构标明 Agent 业务调用按会话分流（#30） :: ["Agent 灰度分流POST /api/agents/{id}/invoke业务调用按会话分流已实现"]
+PASS 2 构建页有 Agent 编排 / 质量报告两个新 tab :: ["Backlog 6","Agent 编排","质量报告"]
+PASS 2 Agent 构建页明确自动生成的是编排定义（#91）
+PASS 2 编排工作台有 7 个节点 + 连线 :: {"li":7,"node":7,"edge":8}
+PASS 2 节点清单可点选（节点配置面板有内容） :: "会话进入开始节点 ID n1输入变量变量类型必填来源sessionIdstring必填调度器orderIdstring必"
+PASS 2 工具权限表多一列「用在哪」 :: ["工具类型审批用在哪","session.read只读不需要接到 读会话","order.read只读不需要接到 读会话","report.write写进工作区待确认接到 回执入库"]
+PASS 2 知识库依赖卡在编排页 :: ["知识库依赖"]
+PASS 2 导出 Dapr Agent 定义（折叠） :: null
+PASS 2 模型节点配置面板显示提示词（可编辑） :: "合规判定模型节点 ID n4模型deepseek-v3 · DSHtemp 0提示词输出变量verdict{risk, hits[]}改这段字就是新版本：dig"
+PASS 3 改编排后 digest 变了 :: {"before":"sha256:687d461c69cf","after":"sha256:92f89346cfbd"}
+PASS 3 改了没构建：digest 闸变红 :: "编排改了但没构建（当前 sha256:92f89346cfbd）"
+PASS 3 构建后版本号前进且 digest 闸转绿 :: {"ver":"1.2.1","gate":true}
+PASS 4b 编排里有 kb 节点可选
+PASS 4 试跑有输出与逐节点耗时链 :: {"chain":7,"out":" 输出 跑通{\n  \"branch\": [\n    \"high\"\n  ],\n  \"output\": {\n    \"acc","run":"ui-mxeqzi1y-hm0j"}
+PASS 4b 本轮试跑能按 runId 找回来（不被别的实例顶掉） :: {"run":"ui-mxeqzi1y-hm0j","mine":true,"trials":[{"runId":"ui-mxeqzi1y-hm0j","trialAt":"12-08 13:41:20"}]}
+PASS 4b 试跑结果带当轮装配（载入清单 + 省略 + 预算） :: {"assemblies":[{"node":"n3","query":"你们这个热玛吉能维持多久？","note":"","loaded":3}],"picked":"n3"}
+PASS 4b 拿到 query 的那一轮有载入，空 query 的那一轮写明「没读到输入」 :: [{"node":"n3","query":"你们这个热玛吉能维持多久？","note":"","loaded":3}]
+PASS 4b 载入项带 doc / ver / score 与四类边界 :: [{"lib":"产品口径字典","doc":"热玛吉","ver":"2026.11.1","score":3,"class":"按需检索"},{"lib":"产品口径字典","doc":"热玛吉疗程包","ver":"2026.11.1","score":2,"class":"按需检索"}]
+PASS 4b 编排里有 kb 节点可选
+PASS 4b 面板渲染的是 kb 节点本身（不是上一个选中的节点） :: {"node":"n3","assembleNode":"n3"}
+PASS 4b kb 节点展开显示载入篇数、省略数与原因 :: "检索口径知识库节点 ID n3引用知识库产品口径字典2026.11.1医美合规规则库2026.10.20历史质检样本2026.11.3topK 5阈值 0.72重排 开出处 必带输出变量chunks[]（带出处与文档版本） 当轮装配  · 载入 3 篇 · 省略 0 篇  查询「你们这个热玛吉能维持多久？」 ；没有省略（命中全部进了上下文）产品口径字典/热玛吉按需检索 ver 2026.11.1 "
+PASS 4 沉淀的用例进评测集 :: {"before":7,"after":8}
+PASS 4b 沉淀的用例钉住当轮装配（失败详情才答得出「没召回还是答歪」） :: {"n":1}
+PASS 5 质量报告有闸表 + 评测台 + 知识库准确度 :: {"m":9}
+PASS 5 知识库准确度有召回/忠实度/引用四格 :: 9
+PASS 5 视觉比对未接入时，这条闸标成判不了（不是假装通过） :: {"key":"visual","label":"原型还原","ok":true,"detail":"视觉比对未接入：这条判不了，别当成证据","unknown":true}
+PASS 5 「符合规格」闸按 AT 的 AC 落点对账（#95） :: {"fee":{"key":"spec","label":"符合规格","ok":true,"detail":"判不了：AT 1.0.1 正文里没有 AC 声明","unknown":true},"dun":{"key":"spec","label":"符合规格","ok":true,"detail":"AT 1.0.1 的 5 条 AC 都有对应用例"}}
+PASS 6 验证页是验收台（AC 清单 + 对话终端） :: ["✓AR-1 承诺疗效要判出来","○AR-2 无风险对话不误判","○AR-3 情绪没接住要标红","○AR-4 判定依据看得懂","○AR-5 引用要指到句子"]
+PASS 6 判定面板有 Given/When/Then :: null
+PASS 6 判定「通过」进账本 :: ["AR-1:pass","AR-2:pass","AR-3:todo","AR-4:todo","AR-5:todo"]
+PASS 6 「不提过」展开 bug 表单（标题预填、步骤自动带入） :: {"open":true,"title":"情绪没接住要标红：判为「风险」，引用 R-","steps":"客户：你们这个热玛吉能维持多久？"}
+PASS 6 bug 落账且 AC 标不通过 :: {"checks":["AR-1:pass","AR-2:pass","AR-3:fail","AR-4:todo","AR-5:todo"],"defects":["BUG-118/AR-3/一般"],"backlog":["US-11:修复：情绪没接住：客户不满时客服直接报价"]}
+PASS 6 bug 进 backlog（成了一条修复项） :: ["US-11:修复：情绪没接住：客户不满时客服直接报价"]
+PASS 7 Agent 原型页是「质检复核」一屏（可点会话 + 判定依据 + 人工动作） :: "原型 1.0.1在这里查看、调整和评审 Agent 的判定与草稿。 回方案页Agent制品原型 1.0.1 · 衍生自 PRD 1.0.1导入原型评审导入原型 "
+PASS 8 催缴策略的原型页保留版本，未导入文件时无示例和框选入口 :: {"hasVersions":true,"hasDemo":false,"canDraw":false}
+PASS 8 催缴策略质量报告是闸表（不再有组合的合并门禁） :: "构建 代码 1.0.1Backlog → 代码 → 镜像。机器自检（闸表 / 还原 / 测试）在这一页的「质量报告」里；人上手验收在「验证」阶段。 去验证 Ba"
+PASS 9 Agent 工厂上半列出 2 个交付产物 :: 2
+PASS 9 质检员详情有五个阶段 tab :: ["✓ 方案","✓ 原型","✓ 构建","✓ 验证","● 发布"]
+PASS 9 Agent 详情构建页是编排摘要 + 节点一览 :: ["会话进入开始","读会话工具","检索口径知识库","合规判定模型","风险分级分支","转人工人工","回执入库结束"]
+PASS 9 有「去编排页」按钮 :: null
+PASS 9 新构建的版本号和既有的 Agent 注册档位分别显示（#30） :: {"rebuiltLine":"v1.2.1\n当前 · 评测 61/64","registered":"已注册 agent/qa-agent · v1.2.0 · 灰度档位 10% （业务入口未启用）"}
+PASS 10 工具闸的说法与编排一致（没有越界就不许红，有就越界点名） :: {"outside":[],"gate":{"key":"agent-tools","label":"工具白名单","ok":true,"detail":"4 个，无越权"}}
+PASS 10 越界编排可以保存（越界不是保存错误，是闸的事） :: {"builtDigest":"sha256:92f89346cfbd","digest":"sha256:3449c212eda6","dirty":true,"id":"qa-agent"}
+PASS 10 名单外的工具让 agent-tools 闸变红（不是「判不了」），并点名工具与节点 :: {"key":"agent-tools","label":"工具白名单","ok":false,"detail":"编排用了名单外的工具：bill.read 在 读会话(n2)"}
+PASS 10 越界时 Detail 不再写「无越权」 :: "编排用了名单外的工具：bill.read 在 读会话(n2)"
+PASS 10 编排页工具权限卡点名越界（写 Agent 的人看得见是哪一步） :: null
+PASS 10 试跑状态是「跑完 · 被拒 N 步」，不再只写「跑通」 :: ["跑完 · 被拒 1 步"]
+PASS 10 被拒的节点在链上单独标出（读会话） :: ["读会话 1ms"]
+PASS 10 试跑结果进账本：tool.blocked 可从 /api/agents/{id} 查回 :: {"nodes":[{"n":"会话进入","blocked":""},{"n":"读会话","blocked":"tool.blocked：工具 bill.read 不在白名单内"},{"n":"检索口径","blocked":""},{"n":"合规判定","blocked":""},{"n":"风险分级","blocked":""},{"n":"回执入库","blocked":""}],"run":"ui-mxeqzvd5-u5f9","mine":true,"trials":["ui-mxeqzvd5-u5f9","ui-mxeqzi1y-hm0j"]}
+PASS 10 没读到输入时装配归因写「没读到输入」而不是「没召回」 :: {"note":"没读到输入：这一轮 kb 节点拿到的 query 是空的，不是知识库没召回","upstreamBlocked":true,"upstreamNote":"tool.blocked：工具 bill.read 不在白名单内","mine":true}
+PASS 10 被白名单拦掉的一轮不进 lastLoadedTrial（最近一次检索仍钉在真召回那轮） :: {"mine":true,"run":"ui-mxeqzvd5-u5f9","run4b":"ui-mxeqzi1y-hm0j","trials":["ui-mxeqzvd5-u5f9","ui-mxeqzi1y-hm0j"],"pinnedToRun4b":true}
+PASS 10 被拒的一轮不出客户回复（400 且说明是白名单拦的） :: {"error":"请求不合法：编排有节点被工具白名单拒绝（读会话），这一轮不能出回复"}
+PASS 10 被拒不落对话事实（账本上没有「客户问过、AI 答过」） :: {"before":0,"after":0}
+PASS 10 编排写回原样后闸回到原状态（这一段不留脏数据） :: {"put":200,"gate":{"key":"agent-tools","label":"工具白名单","ok":true,"detail":"4 个，无越权"},"was":{"key":"agent-tools","label":"工具白名单","ok":true,"detail":"4 个，无越权"}}
+PASS 11 验证页是验收台（不再堆机器自检） :: "验证 3/5 已验 · 通过 2这一步不是看报告，是人自己上手跑一遍：照着清单操作、判过不过，不过就提 bug。机器自检"
+PASS 12 页面标题不再含「v2.3」「三类」（#21） :: "i3 构建工作台 · 交付治理"
+PASS 12 通知副标题不再宣称企微降级，改说「外部 IM 未接、只到站内」（#22） :: "通知中心查看 Backlog 执行回执、受阻、打 tag、部署与 Agent 发布记录。通知只到站内。agent.publishedAgent qa-agent 发布 v1.2.02026-12-08T13:41:14Zdeploy.suc"
+PASS 12 DA 可发布 Agent 新版本
+PASS 12 BA 可发布 Agent 新版本
+PASS 12 PA 可发布 Agent 新版本
+PASS 12 SA 可发布 Agent 新版本
+PASS 12 配置页「登记连接器」禁用且带 title（功能未接，#24） :: {"disabled":true,"title":"连接器登记还没接"}
+PASS 12 项目页不再有「从 BRD 拆解」死按钮（#24） :: ["打开 BRD","归档项目","补齐PRD","编辑 / 查看版本线","新建单元","收费缴费 1.0.1","作废","催缴策略 1.0.1","作废","验收单元il1byk2 1.0.2"]
+PASS 12 计划页没有「提交为 …」这类死按钮（#24） :: ["发起变更","上传 .md","保存草稿","↶","↷","H1","H2","H3","B","I","S","</>"]
+PASS 12 历史 verified 的 Task 保持已完成（#76） :: "已完成"
+PASS 12 历史失败 Task 在 Backlog 显示失败（#76） :: "失败"
+PASS 12 历史失败 Task 详情显示失败且不给重试（#76） :: "失败"
+PASS 12 非执行 Task 没有发起按钮，后端返回不可执行（#76） :: 400
+PASS 12 DA 仍可发起具有执行步骤的 Story（#76）
+PASS 页面无 JS 异常（除脚本自造的对话 400 外） :: []
+PASS 无 HTTP 错误（除脚本自造的对话 400 外） :: []
+PASS 12 拼错的 /api 路由回 404 + JSON，不再 200 + 首页（#20） :: {"code":404,"ct":"application/json; charset=utf-8","isHtml":false,"body":"{\"error\":\"不存在：接口 /api/definitely-not-a-route 没有对应路由\"}\n"}
+PASS 12 BA 可新建项目
+PASS 12 PA 可新建项目
+SUMMARY 80/80 passed

@@ -23,7 +23,7 @@ async function refreshJobs() {
   const read = new AbortController();
   activeRead = read;
   try {
-    const result = await api.live(read.signal);
+    const result = await api.live(S.projId, read.signal);
     if (activeRead !== read) return;
     if (!Array.isArray(result?.jobs)) throw new Error('接口未返回作业列表。');
     projection.value = result;
@@ -37,7 +37,7 @@ async function refreshJobs() {
   }
 }
 
-watch(() => [S.roleSigned, S.role], () => {
+watch(() => [S.roleSigned, S.role, S.projId], () => {
   activeRead?.abort();
   activeRead = null;
   projection.value = null;
@@ -54,7 +54,7 @@ onUnmounted(() => {
   activeRead = null;
 });
 
-const kindName = { backlog_generation: 'Backlog 生成', backlog_run: 'Backlog 执行' };
+const kindName = { backlog_generation: 'Backlog 生成', backlog_run: 'Backlog 执行', dispatch: '协同作业' };
 
 function elapsed(ms) {
   if (!Number.isFinite(ms) || ms < 0) return '判不了';
@@ -91,9 +91,9 @@ function openUnit(job) {
     <div v-else-if="!projection" class="small muted" role="status">正在读取在跑作业…</div>
     <div v-else-if="!jobs.length" class="small muted">当前没有在跑作业。</div>
     <ul v-else class="live-jobs">
-      <li v-for="job in jobs" :key="`${job.projectId}/${job.unitId}/${job.kind}/${job.id}`" class="live-job">
+      <li v-for="job in jobs" :key="`${job.projectId}/${job.unitId}/${job.kind}/${job.id}/${job.conversationHref || ''}`" class="live-job">
         <div class="row wrap small">
-          <strong v-if="!unitOnly">{{ job.unitName || job.unitId }}</strong>
+          <strong v-if="!unitOnly && job.unitId">{{ job.unitName || job.unitId }}</strong>
           <span v-if="!unitOnly && job.projectId" class="muted">{{ job.projectName || job.projectId }}</span>
           <span>{{ kindName[job.kind] || job.kind }}</span>
           <span class="mono muted">{{ job.id }}</span>
@@ -103,6 +103,8 @@ function openUnit(job) {
           <!-- 核验页需要完整的执行定位参数。生成作业从所属单元进入。 -->
           <a v-else-if="job.kind === 'backlog_run' && job.href" class="btn small" :href="job.href"
             :aria-label="`查看作业 · ${job.id}`">查看作业</a>
+          <a v-if="job.conversationHref" class="btn small" :href="job.conversationHref"
+            :aria-label="`在对话台继续 · ${job.id}`">在对话台继续</a>
         </div>
         <div class="row wrap small muted">
           <span>当前阶段 {{ job.stageLabel || job.stage || '判不了' }}</span>

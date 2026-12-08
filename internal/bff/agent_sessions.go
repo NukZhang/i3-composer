@@ -232,6 +232,11 @@ func (s *Server) getAgentSession(w http.ResponseWriter, r *http.Request, c reqCt
 	if err != nil {
 		return err
 	}
+	// 从项目打开时，摘要必须与链接里的项目一致，才能继续读取该会话的事件。
+	if projects, scoped := r.URL.Query()["project"]; scoped &&
+		(len(projects) != 1 || view.Session.Binding == nil || view.Session.Binding.ProjectID != projects[0]) {
+		return ErrForbidden
+	}
 	writeJSON(w, http.StatusOK, view.Session)
 	return nil
 }

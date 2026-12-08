@@ -1,0 +1,287 @@
+{
+  "health": {
+    "dapr": {
+      "checked": true,
+      "ok": true
+    },
+    "ok": true,
+    "pubsub": {
+      "checked": true,
+      "detail": "sidecar 的 app-port=8080，与本实例一致",
+      "localPort": 8080,
+      "ok": true,
+      "sidecarAddress": "127.0.0.1",
+      "sidecarAppPort": 8080
+    },
+    "time": "2026-12-08T13:39:37Z"
+  },
+  "withoutJob": {
+    "coordinator": {
+      "id": "QHTOZESHBQ2IULUATVYSZ5Z3DRVIIRBMJ2HQVPUDB33KHU7I7JPQ",
+      "agentId": "superagent",
+      "draftVersion": "sha256:6ef169a2fbb8e12a4f9a9c5756d8b828129473ce9ed8bf88d8aec90245fd580b",
+      "createdAt": "2026-12-08T13:39:42Z",
+      "lastActiveAt": "2026-12-08T13:39:42Z",
+      "turnCount": 0,
+      "binding": {
+        "projectId": "p1",
+        "goalId": "goal-QHTOZESHBQ2IULUATVYSZ5Z3DRVIIRBMJ2HQVPUDB33KHU7I7JPQ",
+        "dispatchId": "super-QHTOZESHBQ2IULUATVYSZ5Z3DRVIIRBMJ2HQVPUDB33KHU7I7JPQ",
+        "purpose": "coordinator"
+      }
+    },
+    "unrelated": {
+      "id": "Z65ZX47J2G4SQUIBYJGHVWS52V4CHGY3G6DIMGPUTWSDCNNPG67A",
+      "agentId": "superagent",
+      "draftVersion": "sha256:6ef169a2fbb8e12a4f9a9c5756d8b828129473ce9ed8bf88d8aec90245fd580b",
+      "createdAt": "2026-12-08T13:39:42Z",
+      "lastActiveAt": "2026-12-08T13:39:42Z",
+      "turnCount": 0,
+      "binding": {
+        "projectId": "p1",
+        "goalId": "goal-Z65ZX47J2G4SQUIBYJGHVWS52V4CHGY3G6DIMGPUTWSDCNNPG67A",
+        "dispatchId": "super-Z65ZX47J2G4SQUIBYJGHVWS52V4CHGY3G6DIMGPUTWSDCNNPG67A",
+        "purpose": "coordinator"
+      }
+    },
+    "unbound": {
+      "id": "BIZH4ATEOPD2XE3J5P6W2OIWKE",
+      "agentId": "superagent",
+      "draftVersion": "sha256:6ef169a2fbb8e12a4f9a9c5756d8b828129473ce9ed8bf88d8aec90245fd580b",
+      "createdAt": "2026-12-08T13:39:42Z",
+      "lastActiveAt": "2026-12-08T13:39:42Z",
+      "turnCount": 0
+    },
+    "live": {
+      "at": "2026-12-08T13:39:42Z",
+      "jobs": []
+    }
+  },
+  "pilot": {
+    "pilot": {
+      "Prepared": {
+        "WorktreeID": "8334df59ba01fefb03d6e0b6ff90654779c2b5df67d5e66f6f1a212bfd39f340",
+        "BaseSHA": "2363536a001c767eb9d545750c70f8f1ef1fe4c1"
+      },
+      "Released": true,
+      "ExitCode": 0
+    },
+    "goTestOutput": "{\"Time\":\"2026-12-08T13:39:53.065989009Z\",\"Action\":\"start\",\"Package\":\"example.test/il1byk\"}\n{\"Time\":\"2026-12-08T13:39:53.067699009Z\",\"Action\":\"run\",\"Package\":\"example.test/il1byk\",\"Test\":\"TestPilot\"}\n{\"Time\":\"2026-12-08T13:39:53.067722467Z\",\"Action\":\"output\",\"Package\":\"example.test/il1byk\",\"Test\":\"TestPilot\",\"Output\":\"=== RUN   TestPilot\\n\"}\n{\"Time\":\"2026-12-08T13:39:53.067725259Z\",\"Action\":\"output\",\"Package\":\"example.test/il1byk\",\"Test\":\"TestPilot\",\"Output\":\"    pilot_test.go:7: marker=il1byk-live-pilot\\n\"}\n{\"Time\":\"2026-12-08T13:39:53.067728176Z\",\"Action\":\"output\",\"Package\":\"example.test/il1byk\",\"Test\":\"TestPilot\",\"Output\":\"--- PASS: TestPilot (0.00s)\\n\"}\n{\"Time\":\"2026-12-08T13:39:53.067729342Z\",\"Action\":\"pass\",\"Package\":\"example.test/il1byk\",\"Test\":\"TestPilot\",\"Elapsed\":0}\n{\"Time\":\"2026-12-08T13:39:53.067731259Z\",\"Action\":\"output\",\"Package\":\"example.test/il1byk\",\"Output\":\"PASS\\n\"}\n{\"Time\":\"2026-12-08T13:39:53.067752592Z\",\"Action\":\"output\",\"Package\":\"example.test/il1byk\",\"Output\":\"ok  \\texample.test/il1byk\\t0.001s\\n\"}\n{\"Time\":\"2026-12-08T13:39:53.067758426Z\",\"Action\":\"pass\",\"Package\":\"example.test/il1byk\",\"Elapsed\":0.002}\n",
+    "sessionFacts": [
+      {
+        "seq": 1,
+        "at": "2026-12-08T13:39:42Z",
+        "type": "session.created",
+        "actor": "BA",
+        "pbc": "@session/QHTOZESHBQ2IULUATVYSZ5Z3DRVIIRBMJ2HQVPUDB33KHU7I7JPQ",
+        "payload": {
+          "draftVersion": "sha256:6ef169a2fbb8e12a4f9a9c5756d8b828129473ce9ed8bf88d8aec90245fd580b",
+          "ownerDigest": "sha256:61d3082e67b5682468c8c746317673fe555cb98dec0e365fab93b76ecd524a30",
+          "id": "QHTOZESHBQ2IULUATVYSZ5Z3DRVIIRBMJ2HQVPUDB33KHU7I7JPQ",
+          "agentId": "superagent"
+        },
+        "prev": "",
+        "hash": "sha256:78c29b10daf25f297f4c0a6a2d15d9fc665cdc45d18b1586946bae960725639e"
+      },
+      {
+        "seq": 2,
+        "at": "2026-12-08T13:39:42Z",
+        "type": "session.bound",
+        "actor": "BA",
+        "pbc": "@session/QHTOZESHBQ2IULUATVYSZ5Z3DRVIIRBMJ2HQVPUDB33KHU7I7JPQ",
+        "opId": "goal/create",
+        "payload": {
+          "projectId": "p1",
+          "goalId": "goal-QHTOZESHBQ2IULUATVYSZ5Z3DRVIIRBMJ2HQVPUDB33KHU7I7JPQ",
+          "dispatchId": "super-QHTOZESHBQ2IULUATVYSZ5Z3DRVIIRBMJ2HQVPUDB33KHU7I7JPQ",
+          "purpose": "coordinator"
+        },
+        "prev": "sha256:78c29b10daf25f297f4c0a6a2d15d9fc665cdc45d18b1586946bae960725639e",
+        "hash": "sha256:5cbe27f301508a61ddabc3a5694c5a54132fa5611faae41b6a70350b5e61c3d1"
+      }
+    ],
+    "dispatchFacts": [
+      {
+        "seq": 1,
+        "at": "2026-12-08T13:39:43Z",
+        "type": "dispatch.requested",
+        "actor": "super-QHTOZESHBQ2IULUATVYSZ5Z3DRVIIRBMJ2HQVPUDB33KHU7I7JPQ",
+        "pbc": "@dispatch/goal-QHTOZESHBQ2IULUATVYSZ5Z3DRVIIRBMJ2HQVPUDB33KHU7I7JPQ",
+        "opId": "il1byk-pilot-dispatch/request/MN5AIBHE7HGFOBOX2Q54WQYEIJ",
+        "payload": {
+          "stage": "verify",
+          "agentId": "pilot-worker",
+          "sessionId": "il1byk-private-worker-session",
+          "id": "il1byk-pilot-dispatch",
+          "goalId": "goal-QHTOZESHBQ2IULUATVYSZ5Z3DRVIIRBMJ2HQVPUDB33KHU7I7JPQ",
+          "unitId": "fee"
+        },
+        "prev": "",
+        "hash": "sha256:d034fe18645890e5c8f45966f3766abbb696ccb570a8eccfcb9dc6ffc8a76b01"
+      },
+      {
+        "seq": 2,
+        "at": "2026-12-08T13:39:48Z",
+        "type": "dispatch.claimed",
+        "actor": "pilot-worker",
+        "pbc": "@dispatch/goal-QHTOZESHBQ2IULUATVYSZ5Z3DRVIIRBMJ2HQVPUDB33KHU7I7JPQ",
+        "opId": "il1byk-pilot-dispatch/claim/7OQ2PPV6GY24GSNEOZOKGBZPUM",
+        "payload": {
+          "sessionId": "il1byk-private-worker-session",
+          "id": "il1byk-pilot-dispatch",
+          "jobId": "il1byk-pilot-job",
+          "worktree": "8334df59ba01fefb03d6e0b6ff90654779c2b5df67d5e66f6f1a212bfd39f340",
+          "baseSHA": "2363536a001c767eb9d545750c70f8f1ef1fe4c1"
+        },
+        "prev": "sha256:d034fe18645890e5c8f45966f3766abbb696ccb570a8eccfcb9dc6ffc8a76b01",
+        "hash": "sha256:f7d7a14921d003cfc6c914548a38d0f756e3ac7f53e961ec963f70fcf1b830a7"
+      },
+      {
+        "seq": 3,
+        "at": "2026-12-08T13:39:48Z",
+        "type": "dispatch.progressed",
+        "actor": "pilot-worker",
+        "pbc": "@dispatch/goal-QHTOZESHBQ2IULUATVYSZ5Z3DRVIIRBMJ2HQVPUDB33KHU7I7JPQ",
+        "opId": "il1byk-pilot-dispatch/update/begin/A5DMBEQYMMVQMSR4QS6LEP4TQ6",
+        "payload": {
+          "id": "il1byk-pilot-dispatch",
+          "from": "claimed",
+          "claimHash": "sha256:f7d7a14921d003cfc6c914548a38d0f756e3ac7f53e961ec963f70fcf1b830a7",
+          "operationId": "begin",
+          "state": "running"
+        },
+        "prev": "sha256:f7d7a14921d003cfc6c914548a38d0f756e3ac7f53e961ec963f70fcf1b830a7",
+        "hash": "sha256:c30be6c55efec367bf2afc3045e30d3a539b2f2f507b2b2a216399ccfa35f0e3"
+      },
+      {
+        "seq": 4,
+        "at": "2026-12-08T13:39:53Z",
+        "type": "dispatch.progressed",
+        "actor": "pilot-worker",
+        "pbc": "@dispatch/goal-QHTOZESHBQ2IULUATVYSZ5Z3DRVIIRBMJ2HQVPUDB33KHU7I7JPQ",
+        "opId": "il1byk-pilot-dispatch/update/review/HBADGPPGH26XYQO3EDSYC2XEHB",
+        "payload": {
+          "from": "running",
+          "claimHash": "sha256:f7d7a14921d003cfc6c914548a38d0f756e3ac7f53e961ec963f70fcf1b830a7",
+          "operationId": "review",
+          "state": "waiting_input",
+          "id": "il1byk-pilot-dispatch"
+        },
+        "prev": "sha256:c30be6c55efec367bf2afc3045e30d3a539b2f2f507b2b2a216399ccfa35f0e3",
+        "hash": "sha256:5e76d3010a913717f51772f5519ed95fbe9d7604139bb8b045ce37491c6b2838"
+      }
+    ]
+  },
+  "live": {
+    "at": "2026-12-08T13:39:53Z",
+    "jobs": [
+      {
+        "kind": "dispatch",
+        "projectId": "p1",
+        "projectName": "收费与工单数字化",
+        "unitId": "fee",
+        "unitName": "收费缴费",
+        "id": "il1byk-pilot-dispatch",
+        "status": "waiting_input",
+        "stage": "verify",
+        "executor": "pilot-worker",
+        "executorKnown": true,
+        "waiting": {
+          "code": "input",
+          "label": "等待输入"
+        },
+        "conversationHref": "/conversation?project=p1&session=QHTOZESHBQ2IULUATVYSZ5Z3DRVIIRBMJ2HQVPUDB33KHU7I7JPQ"
+      }
+    ]
+  },
+  "opened": "?project=p1&session=QHTOZESHBQ2IULUATVYSZ5Z3DRVIIRBMJ2HQVPUDB33KHU7I7JPQ",
+  "wrongProject": {
+    "id": "p6a17",
+    "live": {
+      "at": "2026-12-08T13:39:54Z",
+      "jobs": []
+    },
+    "sessionStatus": 403
+  },
+  "denied": {
+    "other": {
+      "jobs": [],
+      "session": 403,
+      "events": 403
+    },
+    "auditor": {
+      "jobs": [],
+      "session": 403,
+      "events": 403
+    },
+    "signedOnly": {
+      "jobs": [],
+      "session": 403,
+      "events": 403
+    },
+    "unsigned": 403
+  },
+  "expiredHealth": {
+    "dapr": {
+      "checked": true,
+      "ok": true
+    },
+    "ok": true,
+    "pubsub": {
+      "checked": true,
+      "detail": "sidecar 的 app-port=8080，与本实例一致",
+      "localPort": 8080,
+      "ok": true,
+      "sidecarAddress": "127.0.0.1",
+      "sidecarAppPort": 8080
+    },
+    "time": "2026-12-08T13:39:58Z"
+  },
+  "expiredLive": {
+    "at": "2026-12-08T13:39:58Z",
+    "jobs": []
+  },
+  "readDidNotAppend": {
+    "session": 2,
+    "dispatch": 4
+  },
+  "passed": [
+    "无真实活跃作业时构建页隐藏作业区",
+    "无绑定会话和无作业 Goal 均没有跳转入口",
+    "容器真实领取并执行 Go 测试后的同一作业从构建和首页指向准确协调会话",
+    "跨项目读取无私有作业，错配导航 403 且浏览器不读取事件或转录",
+    "匿名、普通签名、其他作者与审计主体均看不到私有作业链接或事实",
+    "服务端协调会话版本更新后隐藏旧入口，同一会话与作业账本没有增加任何事实",
+    "缺少会话绑定的真实 Backlog 预约仍通过原链接打开同一核验页"
+  ],
+  "backlog": {
+    "href": "/?backlogGeneration=backlog_link_verify_il1byk2_6_7ba2a98a8b9a8f2faeb85011&backlogProject=p8c0a&backlogRun=backlog_run_1a4360511ce9053fe900827bee5fe391&backlogUnit=link-verify-il1byk2",
+    "facts": [
+      {
+        "actor": "PA",
+        "at": "2026-12-08T13:41:44Z",
+        "payload": {
+          "automaticTestIds": [
+            "AC-001"
+          ],
+          "confirmationSeq": 13,
+          "environment": "test",
+          "excludedStoryIds": null,
+          "generationId": "backlog_link_verify_il1byk2_6_7ba2a98a8b9a8f2faeb85011",
+          "id": "backlog_run_1a4360511ce9053fe900827bee5fe391",
+          "includedStoryIds": [
+            "US-001"
+          ],
+          "projectId": "p8c0a",
+          "registrySeq": 15,
+          "snapshotHash": "sha256:3626ab5bddb67a59cf380d5721d42e29c1a9f4b61bc25a4b706300c8ff950e9a",
+          "snapshotSeq": 6,
+          "taskContractVersion": 1,
+          "unitId": "link-verify-il1byk2"
+        },
+        "seq": 14,
+        "type": "backlog.run.requested"
+      }
+    ]
+  }
+}

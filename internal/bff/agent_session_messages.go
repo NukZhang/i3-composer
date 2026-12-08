@@ -89,13 +89,15 @@ func (s *Server) authorizeBoundSession(view store.SessionView, principal string,
 		view.Session.AgentID != agentexec.SuperAgentID || view.OwnerDigest != principal {
 		return ErrForbidden
 	}
-	if act == ActSessionRead && (role == RoleDA || role == RoleSA) && project.auditors[principal] {
-		return nil
-	}
-	if project.canAuthor(principal, role) {
+	if project.allows(principal, role, act) {
 		return nil
 	}
 	return ErrForbidden
+}
+
+func (p *agentSessionProject) allows(principal string, role Role, act Act) bool {
+	return p.canAuthor(principal, role) ||
+		(act == ActSessionRead && (role == RoleDA || role == RoleSA) && p.auditors[principal])
 }
 
 func (p *agentSessionProject) canAuthor(principal string, role Role) bool {

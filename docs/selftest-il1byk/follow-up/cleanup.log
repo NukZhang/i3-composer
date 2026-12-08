@@ -1,0 +1,10 @@
+Compose containers 0
+Compose networks 0
+Local listeners on 18841–18843 0
+Pilot engine worktree containers 0
+Synthetic fixture image absent
+Retained isolated volumes
+i3-il1byk-followup-pilot_artifacts
+i3-il1byk-followup-pilot_redis-data
+i3-il1byk-followup-regression_artifacts
+i3-il1byk-followup-regression_redis-data

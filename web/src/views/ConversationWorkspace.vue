@@ -130,7 +130,7 @@ function syncEvents(summary) {
 
 async function readSession() {
   try {
-    const summary = await api.session(sessionId.value);
+    const summary = await api.session(sessionId.value, projectId.value);
     if (summary?.id !== sessionId.value || summary.agentId !== 'superagent' ||
         (summary.binding && (summary.binding.purpose !== 'coordinator' || !summary.binding.projectId ||
           !summary.binding.goalId || !summary.binding.dispatchId))) {

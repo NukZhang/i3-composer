@@ -2,6 +2,7 @@ package bff
 
 import (
 	"cmp"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"sort"
@@ -40,21 +41,22 @@ type liveWaiting struct {
 // liveJob 是一条在跑作业。字段只给页面判断与跳转所需，不打包整份投影：
 // 运行详情有它自己的接口，这里重复一份就成了两份真相。
 type liveJob struct {
-	Kind          string       `json:"kind"`
-	ProjectID     string       `json:"projectId"`
-	ProjectName   string       `json:"projectName,omitempty"`
-	UnitID        string       `json:"unitId"`
-	UnitName      string       `json:"unitName,omitempty"`
-	ID            string       `json:"id"`
-	Status        string       `json:"status"`
-	Stage         string       `json:"stage,omitempty"`
-	StageLabel    string       `json:"stageLabel,omitempty"`
-	Executor      string       `json:"executor,omitempty"`
-	ExecutorKnown bool         `json:"executorKnown"`
-	StartedAt     string       `json:"startedAt,omitempty"`
-	ElapsedMS     *int64       `json:"elapsedMs,omitempty"`
-	Waiting       *liveWaiting `json:"waiting,omitempty"`
-	Href          string       `json:"href,omitempty"`
+	Kind             string       `json:"kind"`
+	ProjectID        string       `json:"projectId"`
+	ProjectName      string       `json:"projectName,omitempty"`
+	UnitID           string       `json:"unitId"`
+	UnitName         string       `json:"unitName,omitempty"`
+	ID               string       `json:"id"`
+	Status           string       `json:"status"`
+	Stage            string       `json:"stage,omitempty"`
+	StageLabel       string       `json:"stageLabel,omitempty"`
+	Executor         string       `json:"executor,omitempty"`
+	ExecutorKnown    bool         `json:"executorKnown"`
+	StartedAt        string       `json:"startedAt,omitempty"`
+	ElapsedMS        *int64       `json:"elapsedMs,omitempty"`
+	Waiting          *liveWaiting `json:"waiting,omitempty"`
+	Href             string       `json:"href,omitempty"`
+	ConversationHref string       `json:"conversationHref,omitempty"`
 }
 
 type liveView struct {
@@ -153,8 +155,20 @@ func (s *Server) live(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 			return err
 		}
 	}
-	sortLiveJobs(view.Jobs)
 	w.Header().Set("Cache-Control", "no-store")
+	if scope := r.URL.Query()["project"]; len(scope) == 1 {
+		project, known := projects[scope[0]]
+		if known && !project.Archived {
+			jobs, err := s.liveDispatchJobs(w, r, c, project, latest)
+			if err != nil {
+				// 私有账本读失败时，公共 Backlog 核验仍可用。错误只留在服务端。
+				slog.Warn("在跑作业的协调会话暂不可核对", "err", err)
+			} else {
+				view.Jobs = append(view.Jobs, jobs...)
+			}
+		}
+	}
+	sortLiveJobs(view.Jobs)
 	writeJSON(w, http.StatusOK, view)
 	return nil
 }
