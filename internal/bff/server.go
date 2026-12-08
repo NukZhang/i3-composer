@@ -170,6 +170,9 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("DELETE /api/projects/{id}/repo", s.wrap(s.unbindProjectRepo))
 	m.HandleFunc("POST /api/projects/{id}/repo/test", s.wrap(s.testProjectRepo))
 	m.HandleFunc("POST /api/projects/{id}/repo/commit", s.wrap(s.commitProjectRepo))
+	// ISS-16：企业规则库。提案 → 人审（L2 拍板）→ 生效；回滚是另一条事实。
+	// 规则落在项目账本上，变更天然进同一条哈希链。
+	s.registerRuleRoutes(m)
 	// 005：仓库现状、issue 同步与交付评审。路由先定，handler 在后续任务里替换实现。
 	m.HandleFunc("GET /api/projects/{id}/repo/baseline", s.wrap(s.repoBaseline))
 	m.HandleFunc("POST /api/projects/{id}/repo/baseline", s.wrap(s.refreshProjectRepoBaseline))

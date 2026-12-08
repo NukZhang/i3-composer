@@ -51,13 +51,13 @@ func (a *agentSessions) runtimeIsActive(id string, runtime domain.SessionRuntime
 }
 
 func (s *Server) runProjectSessionExecutor(ctx context.Context, view store.SessionView, turnID, executionID string,
-	history []domain.SessionTranscript, input string,
+	history []domain.SessionTranscript, input, rules string,
 ) (string, error) {
 	if s.agentSessions.executor == nil {
-		return s.agentSessions.draft.Run(ctx, history, input)
+		return s.agentSessions.draft.Run(ctx, history, input, rules)
 	}
 	request := domain.ProjectSessionRun{SessionID: view.Session.ID, TurnID: turnID, ThreadID: view.ThreadID,
-		ExecutionID: executionID, History: history, Input: input}
+		ExecutionID: executionID, History: history, Input: input, Rules: rules}
 	// 账本能重放上次绑定，但只有当前进程正在运行的代次可以接受新投递。
 	s.agentSessions.activeExecutions.Store(view.Session.ID, executionID)
 	defer s.agentSessions.activeExecutions.CompareAndDelete(view.Session.ID, executionID)

@@ -134,7 +134,11 @@ func (s *Server) executeAgentSessionTurn(ctx context.Context, view store.Session
 	if bytes >= maxSessionContext || len(history) >= maxSessionTurns {
 		return fail("SESSION_CONTEXT_LIMIT", false)
 	}
-	reply, err := s.runProjectSessionExecutor(ctx, view, message.ID, executionID, history, input)
+	applied, err := s.projectRulePrompt(ctx, view.Session.Binding.ProjectID)
+	if err != nil {
+		return err
+	}
+	reply, err := s.runProjectSessionExecutor(ctx, view, message.ID, executionID, history, input, applied.Block)
 	if err != nil || strings.TrimSpace(reply) == "" {
 		return fail("SESSION_DRAFT_FAILED", true)
 	}
@@ -148,8 +152,13 @@ func (s *Server) executeAgentSessionTurn(ctx context.Context, view store.Session
 	if err != nil {
 		return fail("SESSION_TRANSCRIPT_UNAVAILABLE", true)
 	}
-	return s.finishAgentSessionTurn(ctx, view.Session.ID, message.ID, store.FactSessionAppended,
-		store.SessionTurn{ID: message.ID, Kind: "text", Status: "completed", Ref: ref})
+	if err := s.finishAgentSessionTurn(ctx, view.Session.ID, message.ID, store.FactSessionAppended,
+		store.SessionTurn{ID: message.ID, Kind: "text", Status: "completed", Ref: ref}); err != nil {
+		return err
+	}
+	// 规则印记与回复同一轮落账，见 recordRuleApplied 的取舍说明。
+	s.recordRuleApplied(ctx, agentexec.SuperAgentID, "session-turn/"+message.ID, view.Session.Binding.ProjectID, applied)
+	return nil
 }
 
 func (s *Server) agentSessionHistory(view store.SessionView, input string) ([]domain.SessionTranscript, int, error) {

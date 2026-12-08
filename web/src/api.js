@@ -257,6 +257,15 @@ export const api = {
   joinWorkspace: (id) => request('/api/workspaces/join', { method: 'POST', body: JSON.stringify({ id }) }),
   agents: () => request('/api/agents'),
   agent: (id) => request('/api/agents/' + encodeURIComponent(id)),
+  // ISS-16 经验规则：读经验卡、提候选、人审后生效、回滚。
+  // 写操作成功后由调用方重拉投影——经验卡不持有第二份真相。
+  rules: (project) => request('/api/projects/' + encodeURIComponent(project) + '/rules'),
+  proposeRule: (project, body) =>
+    request('/api/projects/' + encodeURIComponent(project) + '/rules', postJSON(body)),
+  activateRule: (project, id, body) =>
+    request('/api/projects/' + encodeURIComponent(project) + '/rules/' + encodeURIComponent(id) + '/activate', postJSON(body)),
+  rollbackRule: (project, id, body) =>
+    request('/api/projects/' + encodeURIComponent(project) + '/rules/' + encodeURIComponent(id) + '/rollback', postJSON(body)),
   runWorker: (id, body) => request('/api/agents/' + encodeURIComponent(id) + '/work', { method: 'POST', body: JSON.stringify(body) }),
   tasks: (pbc, tab) => request('/api/tasks' + q(pbc) + '&tab=' + encodeURIComponent(tab)),
   item: (id, pbc) => request('/api/items/' + encodeURIComponent(id) + q(pbc)),
