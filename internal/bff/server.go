@@ -45,6 +45,8 @@ type Server struct {
 	Exec *agentexec.Exec
 	// WorkerModel 为平台员工生成任务草稿。未配置时不接受模型任务。
 	WorkerModel *agentexec.ChatModel
+	// 私有转录的入口只在受信接入层配置后启用。
+	agentSessions *agentSessions
 	// Pipe 是执行侧：发布批次时用它真部署、回滚时用它收进程。
 	// 为 nil 时发布编排会明确报错，而不是假装发成功。
 	Pipe       *pipeline.Pipeline
@@ -123,6 +125,10 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/items/{id}/inputs", s.wrap(s.admitInputs))
 	m.HandleFunc("POST /api/role", s.wrap(s.setRole))
 	m.HandleFunc("GET /api/timeline/stream", s.stream)
+	m.HandleFunc("POST /api/sessions", s.wrap(s.createAgentSession))
+	m.HandleFunc("GET /api/sessions/{id}", s.wrap(s.getAgentSession))
+	m.HandleFunc("GET /api/sessions/{id}/turns", s.wrap(s.getAgentSessionTurns))
+	m.HandleFunc("POST /api/sessions/{id}/turns", s.wrap(s.appendAgentSessionTurn))
 
 	// v2.3：交付单元 / BRD / Agent / 服务验收 / 批注
 	m.HandleFunc("GET /api/units", s.wrap(s.units))
@@ -315,6 +321,11 @@ func (s *Server) wrap(h handler) http.HandlerFunc {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "单元不存在"})
 			return
 		}
+		// 通用入口中的 pbc 由请求方提供，不能指向私有会话账。
+		if store.IsSessionLedger(pbc) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": ErrForbidden.Error()})
+			return
+		}
 		ctx := reqCtx{Role: role, PBC: pbc, ItemID: r.PathValue("id")}
 		if err := h(w, r, ctx); err != nil {
 			// sidecar 失联不是「服务写错了」，是「现在读不到账本」（#55）：
@@ -496,7 +507,7 @@ func (s *Server) load(r *http.Request, pbc string) (*store.View, error) {
 // 它不携带账本内容：订阅者收到后重新 GET 全量投影。
 func (s *Server) NotifyChange(pbc string) {
 	// 公开工作台事件无需知道受限审计账本何时追加。
-	if pbc == agentInvocationsLog || pbc == uploadSecurityLedger || pbc == itemNumbersLog {
+	if pbc == agentInvocationsLog || pbc == uploadSecurityLedger || pbc == itemNumbersLog || store.IsSessionLedger(pbc) {
 		return
 	}
 	s.publish(pbc, "fact.appended", nil)

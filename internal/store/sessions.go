@@ -1,0 +1,88 @@
+package store
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/zhangkun/i3-composer/internal/artifacts"
+	"github.com/zhangkun/i3-composer/internal/domain"
+)
+
+const (
+	FactSessionCreated  = "session.created"
+	FactSessionAppended = "session.appended"
+	sessionLedgerPrefix = "@session/"
+)
+
+func SessionLedger(id string) string { return sessionLedgerPrefix + id }
+
+func IsSessionLedger(name string) bool { return strings.HasPrefix(name, sessionLedgerPrefix) }
+
+type SessionCreated struct {
+	ID           string `json:"id"`
+	AgentID      string `json:"agentId"`
+	DraftVersion string `json:"draftVersion"`
+	OwnerDigest  string `json:"ownerDigest"`
+}
+
+type SessionTranscriptRef struct {
+	Digest string `json:"digest"`
+	Bytes  int64  `json:"bytes"`
+}
+
+type SessionTurn struct {
+	ID     string               `json:"turnId"`
+	Kind   string               `json:"kind"`
+	Status string               `json:"status"`
+	Ref    SessionTranscriptRef `json:"ref"`
+}
+
+type SessionTurnRecord struct {
+	SessionTurn
+	Seq int    `json:"seq"`
+	At  string `json:"at"`
+}
+
+type SessionView struct {
+	Session     domain.Session
+	OwnerDigest string
+	Seq         int
+	Turns       []SessionTurnRecord
+}
+
+// ProjectSession 只读事实，不必打开制品就能重放会话摘要和轮次索引。
+func ProjectSession(id string, facts []Fact) (SessionView, error) {
+	var view SessionView
+	turnIDs := make(map[string]bool)
+	for _, f := range facts {
+		view.Seq = f.Seq
+		switch f.Type {
+		case FactSessionCreated:
+			var p SessionCreated
+			if json.Unmarshal(f.Payload, &p) != nil || p.ID != id || p.AgentID == "" ||
+				!artifacts.ValidDigest(p.DraftVersion) || !artifacts.ValidDigest(p.OwnerDigest) ||
+				view.Session.ID != "" || f.Seq != 1 {
+				return SessionView{}, errors.New("会话创建事实无效")
+			}
+			view.OwnerDigest = p.OwnerDigest
+			view.Session = domain.Session{
+				ID: p.ID, AgentID: p.AgentID, DraftVersion: p.DraftVersion,
+				CreatedAt: f.At, LastActiveAt: f.At,
+			}
+		case FactSessionAppended:
+			var p SessionTurn
+			if json.Unmarshal(f.Payload, &p) != nil || view.Session.ID == "" || p.ID == "" ||
+				turnIDs[p.ID] || p.Kind != "text" || p.Status != "completed" ||
+				!artifacts.ValidDigest(p.Ref.Digest) || p.Ref.Bytes <= 0 {
+				return SessionView{}, fmt.Errorf("会话转录引用无效，序号 %d", f.Seq)
+			}
+			turnIDs[p.ID] = true
+			view.Turns = append(view.Turns, SessionTurnRecord{SessionTurn: p, Seq: f.Seq, At: f.At})
+			view.Session.LastActiveAt = f.At
+		}
+	}
+	view.Session.TurnCount = len(view.Turns)
+	return view, nil
+}

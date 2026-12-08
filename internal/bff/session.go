@@ -53,13 +53,15 @@ const (
 	ActConfig                Act = "config"
 	ActTag                   Act = "tag"
 	ActView                  Act = "view"
+	ActSessionRead           Act = "readAgentSession"
+	ActSessionSend           Act = "sendAgentSession"
 )
 
 var roleActs = map[Role][]Act{
-	RoleBA: {ActBrd, ActBacklog, ActAcceptAT, ActView, ActAnswerBacklogConflict, ActBacklogRun},
-	RolePA: {ActPbc, ActStore, ActAcceptProto, ActPrd, ActBacklogLock, ActBacklogGenerate, ActView, ActAnswerBacklogConflict, ActBacklogRun},
-	RoleDA: {ActBuild, ActTest, ActDeploy, ActView},
-	RoleSA: {ActConfig, ActTag, ActView},
+	RoleBA: {ActBrd, ActBacklog, ActAcceptAT, ActView, ActAnswerBacklogConflict, ActBacklogRun, ActSessionRead, ActSessionSend},
+	RolePA: {ActPbc, ActStore, ActAcceptProto, ActPrd, ActBacklogLock, ActBacklogGenerate, ActView, ActAnswerBacklogConflict, ActBacklogRun, ActSessionRead, ActSessionSend},
+	RoleDA: {ActBuild, ActTest, ActDeploy, ActView, ActSessionRead},
+	RoleSA: {ActConfig, ActTag, ActView, ActSessionRead},
 }
 
 // roleNames 是展示名。

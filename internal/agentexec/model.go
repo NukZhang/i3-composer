@@ -57,12 +57,16 @@ type chatMessage struct {
 
 // Complete 仅返回完整的模型产出。上游失败或截断时由调用方展示错误。
 func (m *ChatModel) Complete(ctx context.Context, instruction, task string) (Completion, error) {
+	return m.completeMessages(ctx, []chatMessage{
+		{Role: "system", Content: instruction},
+		{Role: "user", Content: task},
+	})
+}
+
+func (m *ChatModel) completeMessages(ctx context.Context, messages []chatMessage) (Completion, error) {
 	data, err := json.Marshal(map[string]any{
-		"model": m.name,
-		"messages": []chatMessage{
-			{Role: "system", Content: instruction},
-			{Role: "user", Content: task},
-		},
+		"model":      m.name,
+		"messages":   messages,
 		"max_tokens": 4096,
 		"thinking":   map[string]string{"type": "disabled"},
 	})

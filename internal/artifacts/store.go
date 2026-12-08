@@ -15,6 +15,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,7 +23,8 @@ import (
 
 // Store 是产物仓库。
 type Store struct {
-	root string
+	root    string
+	private bool
 }
 
 // New 造一个仓库。root 为空时用环境变量 ARTIFACT_DIR，
@@ -35,6 +37,24 @@ func New(root string) *Store {
 		root = ".i3-artifacts"
 	}
 	return &Store{root: root}
+}
+
+// NewPrivate 使用单独的根目录，避免转录落到构建或发布使用的制品命名空间。
+func NewPrivate(root string) (*Store, error) {
+	if !filepath.IsAbs(root) {
+		return nil, errors.New("私有制品目录必须是绝对路径")
+	}
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return nil, err
+	}
+	st, err := os.Lstat(root)
+	if err != nil {
+		return nil, err
+	}
+	if !st.IsDir() || st.Mode().Perm() != 0o700 {
+		return nil, errors.New("私有制品根必须是真实目录且权限为 0700")
+	}
+	return &Store{root: root, private: true}, nil
 }
 
 // Root 是仓库根目录。
@@ -62,7 +82,11 @@ func (s *Store) put(b []byte, verify bool) (string, int64, error) {
 	d := DigestOf(b)
 	hexPart := strings.TrimPrefix(d, "sha256:")
 	dir := filepath.Join(s.root, "blobs", "sha256")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	dirMode, fileMode := os.FileMode(0o755), os.FileMode(0o644)
+	if s.private {
+		dirMode, fileMode = 0o700, 0o600
+	}
+	if err := os.MkdirAll(dir, dirMode); err != nil {
 		return "", 0, err
 	}
 	path := filepath.Join(dir, hexPart)
@@ -70,7 +94,7 @@ func (s *Store) put(b []byte, verify bool) (string, int64, error) {
 		if !verify {
 			return d, st.Size(), nil
 		}
-		if _, err := s.Get(d); err == nil {
+		if _, err := s.GetSized(d, int64(len(b))); err == nil {
 			return d, st.Size(), nil
 		} else if !errors.Is(err, ErrDigestMismatch) && !errors.Is(err, os.ErrNotExist) {
 			return "", 0, err
@@ -83,7 +107,7 @@ func (s *Store) put(b []byte, verify bool) (string, int64, error) {
 	}
 	defer os.RemoveAll(tmpDir)
 	tmp := filepath.Join(tmpDir, hexPart)
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+	if err := os.WriteFile(tmp, b, fileMode); err != nil {
 		return "", 0, err
 	}
 	if err := os.Rename(tmp, path); err != nil {
@@ -122,15 +146,54 @@ func (s *Store) RequiresIsolatedRuntime(digest string) (bool, error) {
 
 var ErrDigestMismatch = errors.New("产物内容与 digest 不符")
 
+func ValidDigest(digest string) bool {
+	hexPart, ok := strings.CutPrefix(digest, "sha256:")
+	if !ok || len(hexPart) != sha256.Size*2 {
+		return false
+	}
+	_, err := hex.DecodeString(hexPart)
+	return err == nil && hexPart == strings.ToLower(hexPart)
+}
+
 // Get 按 digest 取回产物，并核对内容确实对得上这个 digest。
 func (s *Store) Get(digest string) ([]byte, error) {
+	return s.get(digest, -1)
+}
+
+// GetSized 依据已提交的字节数限制读取量，损坏的制品不能令会话无界读取。
+func (s *Store) GetSized(digest string, size int64) ([]byte, error) {
+	if size < 0 || size == int64(^uint64(0)>>1) {
+		return nil, errors.New("产物字节数非法")
+	}
+	return s.get(digest, size)
+}
+
+func (s *Store) get(digest string, size int64) ([]byte, error) {
+	if s.private && !ValidDigest(digest) {
+		return nil, errors.New("私有制品 digest 格式非法")
+	}
 	hexPart := strings.TrimPrefix(digest, "sha256:")
 	if hexPart == digest || hexPart == "" {
 		return nil, fmt.Errorf("digest 格式非法：%q", digest)
 	}
-	b, err := os.ReadFile(filepath.Join(s.root, "blobs", "sha256", hexPart))
+	path := filepath.Join(s.root, "blobs", "sha256", hexPart)
+	var b []byte
+	var err error
+	if size < 0 {
+		b, err = os.ReadFile(path)
+	} else {
+		var file *os.File
+		file, err = os.Open(path)
+		if err == nil {
+			b, err = io.ReadAll(io.LimitReader(file, size+1))
+			_ = file.Close()
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("产物 %s 不在仓库里：%w", digest, err)
+	}
+	if size >= 0 && int64(len(b)) != size {
+		return nil, fmt.Errorf("%w：字节数与已提交记录不符", ErrDigestMismatch)
 	}
 	if got := DigestOf(b); got != digest {
 		return nil, fmt.Errorf("%w：期望 %s，实际 %s", ErrDigestMismatch, digest, got)

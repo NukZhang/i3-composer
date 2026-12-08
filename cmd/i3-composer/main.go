@@ -133,6 +133,15 @@ func run() error {
 	srv.PrototypeRenderSocket = os.Getenv("PROTOTYPE_RENDER_SOCKET")
 	srv.WebDir = webDir
 	srv.WorkerModel = workerModel
+	if ingressDigest := os.Getenv("I3_SESSION_INGRESS_SHA256"); ingressDigest != "" {
+		if strings.TrimSpace(sessKey) == "" {
+			return fmt.Errorf("启用 Agent 会话须设置持久的 SESSION_KEY")
+		}
+		if err := srv.ConfigureAgentSessions(ingressDigest, os.Getenv("I3_SESSION_TRANSCRIPT_DIR"),
+			os.Getenv("I3_SESSION_DRAFT_REVISION"), artifacts.New(artDir).Root()); err != nil {
+			return fmt.Errorf("配置 Agent 会话：%w", err)
+		}
+	}
 	srv.WfName = wfName
 	srv.LocalPort = bff.PortOfAddr(addr)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
