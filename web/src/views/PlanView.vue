@@ -1,8 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
-import BacklogInputs from '../components/BacklogInputs.vue';
-import BacklogGenerations from '../components/BacklogGenerations.vue';
 import { S, refresh, currentUnit, unitKind, currentAgent, toast } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
@@ -15,15 +13,7 @@ const gates = computed(() => (S.state && S.state.gates) || { all: [] });
 const unit = computed(() => currentUnit() || {});
 const kind = computed(() => unitKind());
 const agent = computed(() => currentAgent());
-const hasBacklogInputs = computed(() => kind.value === 'pbc' && !!unit.value.id && unit.value.proj === S.projId);
-// Backlog 面板的可见性合并两侧意图：读口只要求 view，面板按「有这个视角的动作」放行——
-// BA（backlog / 答复 / 跑批）、PA（锁定输入 / 生成草稿 / 答复 / 跑批）、DA（build / 跑批）。
-// 这样既保留 #158 让 PA 看得到面板的修复，也保留「已确认 Backlog 跑通」给 DA 的入口。
-const canReadBacklog = computed(() => [
-  'backlog', 'lockBacklogInputs', 'generateBacklog', 'answerBacklogConflict', 'runBacklog', 'build',
-].some((act) => S.acts.includes(act)));
-const showBacklogInputs = computed(() => hasBacklogInputs.value && canReadBacklog.value && S.planTab === 'backlog-inputs');
-const editing = computed(() => S.planTab !== 'history' && !showBacklogInputs.value);
+const editing = computed(() => S.planTab !== 'history');
 const ws = computed(() => drafts(versions.value));
 const stale = computed(() => staleList(versions.value));
 const head = computed(() => commits.value[0] || null);
@@ -268,8 +258,6 @@ async function addAnnotationRound() {
       {{ ART[t].n }}
       <span v-if="ws.some((x) => x.t === t)" class="dot" />
     </div>
-    <button v-if="hasBacklogInputs && canReadBacklog" type="button" class="ptab backlog-tab" :class="{ on: showBacklogInputs }"
-      :aria-pressed="showBacklogInputs" @click="S.planTab = 'backlog-inputs'">Backlog</button>
     <div class="ptab" :class="{ on: S.planTab === 'history' }" @click="S.planTab = 'history'">
       <span v-html="icon('git', 11)" /> 提交历史
     </div>
@@ -374,12 +362,6 @@ async function addAnnotationRound() {
     </div>
   </template>
 
-  <BacklogInputs v-else-if="showBacklogInputs" :key="unit.id + '/' + unit.registrySeq" :project-id="unit.proj" :unit-id="unit.id">
-    <template #default="{ snapshot, snapshots }">
-      <BacklogGenerations :project-id="unit.proj" :unit-id="unit.id" :snapshot="snapshot" :snapshots="snapshots" />
-    </template>
-  </BacklogInputs>
-
   <template v-else>
     <div class="card">
       <div class="ch">
@@ -479,7 +461,3 @@ async function addAnnotationRound() {
     </div>
   </template>
 </template>
-
-<style scoped>
-.backlog-tab { background: transparent; border-inline: 0; border-top: 0; }
-</style>
