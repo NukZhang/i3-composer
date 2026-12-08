@@ -226,6 +226,8 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/agents/{id}/rollout", s.wrap(s.agentRollout))
 	m.HandleFunc("POST /api/agents/{id}/invoke", s.wrap(s.agentInvoke))
 	m.HandleFunc("POST /api/agents/{id}/rollback", s.wrap(s.agentRollback))
+	// 影子作业与对照度量（ISS-17）：候选版结果只进 @shadow 账本，放量前读同一份对照。
+	s.registerShadowRoutes(m)
 	m.HandleFunc("POST /api/prototype-imports", s.wrap(s.uploadPrototypeImport))
 	m.HandleFunc("POST /api/prototype-deliveries", s.wrap(s.uploadDeliveryPrototype))
 	m.HandleFunc("GET /api/prototype-imports/{seq}", s.wrap(s.readPrototypeImport))
@@ -329,7 +331,8 @@ func (s *Server) wrap(h handler) http.HandlerFunc {
 		}
 		id := r.PathValue("id")
 		// 通用入口不能用请求方提供的账本名绕过 Agent 私有数据的授权。
-		if store.IsPrivateAgentLedger(pbc) || store.IsPrivateAgentLedger(id) {
+		if store.IsPrivateAgentLedger(pbc) || store.IsPrivateAgentLedger(id) ||
+			store.IsShadowLedger(pbc) || store.IsShadowLedger(id) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": ErrForbidden.Error()})
 			return
 		}
@@ -513,8 +516,9 @@ func (s *Server) load(r *http.Request, pbc string) (*store.View, error) {
 // NotifyChange 由事实日志在每次成功落链后回调，把「某个 PBC 变了」推给 SSE。
 // 它不携带账本内容：订阅者收到后重新 GET 全量投影。
 func (s *Server) NotifyChange(pbc string) {
-	// 公开工作台事件无需知道受限审计账本何时追加。
-	if pbc == agentInvocationsLog || pbc == uploadSecurityLedger || pbc == itemNumbersLog || store.IsPrivateAgentLedger(pbc) {
+	// 公开工作台事件无需知道受限审计账本何时追加；影子账本只服务对照读取。
+	if pbc == agentInvocationsLog || pbc == uploadSecurityLedger || pbc == itemNumbersLog ||
+		store.IsPrivateAgentLedger(pbc) || store.IsShadowLedger(pbc) {
 		return
 	}
 	s.publish(pbc, "fact.appended", nil)

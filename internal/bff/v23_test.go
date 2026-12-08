@@ -430,9 +430,25 @@ func TestAgentRolloutIsStepwise(t *testing.T) {
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("不能跳档，实际 %d", resp.StatusCode)
 	}
-	// 10 → 50 → 100：可以。
+	// 10 → 50 → 100：档位本身允许，但 ISS-17 的对照闸要求候选版指标有改善。
+	// 没有影子样本时判不了，放量被拒——这不是档位规则的失败，是「没数据不放量」。
+	if resp, _ := h.do(t, http.MethodPost, "/api/agents/x-ok/rollout", map[string]any{"pct": 50}, RoleDA); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("没有对照数据时 10→50 应被拒，实际 %d", resp.StatusCode)
+	}
+	for _, run := range []struct{ id, variant, outcome string }{
+		{"base-1", "baseline", "failed"},
+		{"cand-1", "candidate", "passed"},
+	} {
+		if _, err := h.st.RecordShadowRun(t.Context(), store.ShadowRun{
+			ID: run.id, AgentID: a.ID, TaskID: "task-1", Variant: run.variant, Outcome: run.outcome,
+			Evidence:  "artifact:" + run.id,
+			StartedAt: "2026-12-08T10:00:00Z", FinishedAt: "2026-12-08T10:00:01Z",
+		}, "DA"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if resp, _ := h.do(t, http.MethodPost, "/api/agents/x-ok/rollout", map[string]any{"pct": 50}, RoleDA); resp.StatusCode != http.StatusAccepted {
-		t.Fatalf("10→50 应 202，实际 %d", resp.StatusCode)
+		t.Fatalf("有改善的 10→50 应 202，实际 %d", resp.StatusCode)
 	}
 	if resp, _ := h.do(t, http.MethodPost, "/api/agents/x-ok/rollout", map[string]any{"pct": 100}, RoleDA); resp.StatusCode != http.StatusAccepted {
 		t.Fatalf("50→100 应 202，实际 %d", resp.StatusCode)
