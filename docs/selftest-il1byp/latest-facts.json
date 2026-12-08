@@ -1,0 +1,313 @@
+{
+  "scope": "独立本机发布专项。请求、响应与账本事实仅摘录验收所需字段。",
+  "baselineMain": "606c80375e58d7171c4a060d2c141f2ad54e375f",
+  "testedIntegrationTree": "0a414ce4fbcd2c8e275fc1223738e59c2ddf393c",
+  "checksPassed": 19,
+  "browserPosts": [
+    {
+      "path": "/api/projects/p-iss12-test/orch/release",
+      "request": {
+        "env": "生产",
+        "mode": "full",
+        "units": [
+          "iss12clean"
+        ]
+      },
+      "status": 400
+    },
+    {
+      "path": "/api/projects/p-iss12-test/orch/release",
+      "request": {
+        "env": "生产",
+        "mode": "full",
+        "units": [
+          "iss12clean"
+        ]
+      },
+      "status": 201
+    }
+  ],
+  "authenticationRejections": {
+    "gitRequestsDuringChecks": 0,
+    "cases": [
+      {
+        "name": "guest cannot release production despite body role",
+        "status": 403,
+        "unchangedLedgerHeads": {
+          "releases": {
+            "seq": 2,
+            "hash": "sha256:af9ba08f28c1a261a1d846c6030d277eddf9944f7f24269c970963f78f3f9dbf"
+          },
+          "iss12clean": {
+            "seq": 5,
+            "hash": "sha256:125b40fb9a7d3a09f41b0fa7b8d5364d0492a5678d5193923e5972893083cd21"
+          }
+        }
+      },
+      {
+        "name": "invalid signature cannot release SIT despite body role",
+        "status": 403,
+        "unchangedLedgerHeads": {
+          "releases": {
+            "seq": 2,
+            "hash": "sha256:af9ba08f28c1a261a1d846c6030d277eddf9944f7f24269c970963f78f3f9dbf"
+          },
+          "iss12clean": {
+            "seq": 5,
+            "hash": "sha256:125b40fb9a7d3a09f41b0fa7b8d5364d0492a5678d5193923e5972893083cd21"
+          }
+        }
+      }
+    ]
+  },
+  "reviewRejections": [
+    {
+      "name": "signed DA reaches production Git gate",
+      "status": 400,
+      "gate": {
+        "key": "git-review",
+        "ok": false,
+        "detail": "缺少当前仓库和交付版本的评审记录，请发起 PR/MR 或核对评审绑定",
+        "unknown": true
+      },
+      "unchangedLedgerHeads": {
+        "releases": {
+          "seq": 2,
+          "hash": "sha256:af9ba08f28c1a261a1d846c6030d277eddf9944f7f24269c970963f78f3f9dbf"
+        },
+        "iss12clean": {
+          "seq": 5,
+          "hash": "sha256:125b40fb9a7d3a09f41b0fa7b8d5364d0492a5678d5193923e5972893083cd21"
+        }
+      }
+    },
+    {
+      "name": "signed DA reaches staging Git gate",
+      "status": 400,
+      "gate": {
+        "key": "git-review",
+        "ok": false,
+        "detail": "缺少当前仓库和交付版本的评审记录，请发起 PR/MR 或核对评审绑定",
+        "unknown": true
+      },
+      "unchangedLedgerHeads": {
+        "releases": {
+          "seq": 2,
+          "hash": "sha256:af9ba08f28c1a261a1d846c6030d277eddf9944f7f24269c970963f78f3f9dbf"
+        },
+        "iss12clean": {
+          "seq": 5,
+          "hash": "sha256:125b40fb9a7d3a09f41b0fa7b8d5364d0492a5678d5193923e5972893083cd21"
+        }
+      }
+    },
+    {
+      "name": "signed DA production live read unavailable even with merged cache",
+      "status": 400,
+      "gate": {
+        "key": "git-review",
+        "ok": false,
+        "detail": "读回失败，请检查 Git 仓库访问后重试",
+        "unknown": true
+      },
+      "unchangedLedgerHeads": {
+        "releases": {
+          "seq": 2,
+          "hash": "sha256:af9ba08f28c1a261a1d846c6030d277eddf9944f7f24269c970963f78f3f9dbf"
+        },
+        "iss12clean": {
+          "seq": 8,
+          "hash": "sha256:49e971aa72b4986127fe68b4f9bf51aa49d185d2197f394a2c50896138a7e004"
+        }
+      }
+    },
+    {
+      "name": "signed DA staging live read unavailable even with merged cache",
+      "status": 400,
+      "gate": {
+        "key": "git-review",
+        "ok": false,
+        "detail": "读回失败，请检查 Git 仓库访问后重试",
+        "unknown": true
+      },
+      "unchangedLedgerHeads": {
+        "releases": {
+          "seq": 2,
+          "hash": "sha256:af9ba08f28c1a261a1d846c6030d277eddf9944f7f24269c970963f78f3f9dbf"
+        },
+        "iss12clean": {
+          "seq": 8,
+          "hash": "sha256:49e971aa72b4986127fe68b4f9bf51aa49d185d2197f394a2c50896138a7e004"
+        }
+      }
+    },
+    {
+      "name": "wrong delivery identity",
+      "status": 400,
+      "gate": {
+        "key": "git-review",
+        "ok": false,
+        "detail": "读回的仓库、分支或交付标识与当前版本不符",
+        "unknown": true
+      },
+      "unchangedLedgerHeads": {
+        "releases": {
+          "seq": 2,
+          "hash": "sha256:af9ba08f28c1a261a1d846c6030d277eddf9944f7f24269c970963f78f3f9dbf"
+        },
+        "iss12clean": {
+          "seq": 8,
+          "hash": "sha256:49e971aa72b4986127fe68b4f9bf51aa49d185d2197f394a2c50896138a7e004"
+        }
+      }
+    },
+    {
+      "name": "reviewed source differs from tagged source",
+      "status": 400,
+      "gate": {
+        "key": "git-review",
+        "ok": false,
+        "detail": "源码 main.go 与 tag 锁定的交付不一致"
+      },
+      "unchangedLedgerHeads": {
+        "releases": {
+          "seq": 2,
+          "hash": "sha256:af9ba08f28c1a261a1d846c6030d277eddf9944f7f24269c970963f78f3f9dbf"
+        },
+        "iss12clean": {
+          "seq": 8,
+          "hash": "sha256:49e971aa72b4986127fe68b4f9bf51aa49d185d2197f394a2c50896138a7e004"
+        }
+      }
+    }
+  ],
+  "signedDAReleases": [
+    {
+      "name": "merged current GitLab fixture review and real local deployment",
+      "status": 201,
+      "batchFact": {
+        "type": "release.batch.created",
+        "actor": "DA",
+        "seq": 3,
+        "hash": "sha256:11571da8c5a03828d59f9fd5825899d2e5678f297030eee60cf061b0c46ccdbb",
+        "id": "REL-20261208-02",
+        "env": "生产",
+        "unit": {
+          "id": "iss12clean",
+          "tag": "v1.0.0",
+          "commit": "1.0.1",
+          "digest": "sha256:d3c46b014666385e9cb31ed1726b439abcd971e61ead74f6f14941b82a316e24",
+          "gitReview": {
+            "provider": "gitlab",
+            "repo": "iss12-fixture/delivery",
+            "number": "17",
+            "base": "main",
+            "headSha": "ada50aecadad7da477374606c72847c6edf8e7b8",
+            "state": "merged",
+            "checkedAt": "2026-12-08T11:09:09Z"
+          }
+        }
+      },
+      "healthOk": true,
+      "progressFact": {
+        "type": "release.batch.progress",
+        "actor": "DA",
+        "seq": 4,
+        "hash": "sha256:046c41c552cda00e51e01c550a172aa6d485fc24ca24379f84a1773be4b87ac6"
+      }
+    },
+    {
+      "name": "signed DA stages only after merged matching Git review",
+      "status": 201,
+      "batchFact": {
+        "type": "release.batch.created",
+        "actor": "DA",
+        "seq": 5,
+        "hash": "sha256:fac408a4c64e27bd433b9332de169ee90bb24f7d3be577cfc77b1ae97f197f54",
+        "id": "REL-20261208-03",
+        "env": "预发",
+        "unit": {
+          "id": "iss12clean",
+          "tag": "v1.0.0",
+          "commit": "1.0.1",
+          "digest": "sha256:d3c46b014666385e9cb31ed1726b439abcd971e61ead74f6f14941b82a316e24",
+          "gitReview": {
+            "provider": "gitlab",
+            "repo": "iss12-fixture/delivery",
+            "number": "17",
+            "base": "main",
+            "headSha": "ada50aecadad7da477374606c72847c6edf8e7b8",
+            "state": "merged",
+            "checkedAt": "2026-12-08T11:09:10Z"
+          }
+        }
+      },
+      "healthOk": true
+    }
+  ],
+  "legacyBatch": {
+    "type": "release.batch.created",
+    "actor": "DA",
+    "seq": 1,
+    "hash": "sha256:0f419639aa8acf90ad3504b8d8764b7db96c1b5bd2e227312a30818bd9b4fc59",
+    "id": "REL-20261208-01",
+    "env": "SIT",
+    "gitReviewPresent": false
+  },
+  "testEnvironments": {
+    "default": [
+      {
+        "name": "SIT default relaxed",
+        "status": 201,
+        "env": "SIT",
+        "by": "BA"
+      },
+      {
+        "name": "UAT default relaxed",
+        "status": 201,
+        "env": "UAT",
+        "by": "BA"
+      }
+    ],
+    "strict": [
+      {
+        "name": "SIT configured strict",
+        "status": 400,
+        "gate": {
+          "key": "git-review",
+          "ok": false,
+          "detail": "已关闭且未合并，请在 Git 仓库核对"
+        },
+        "unchangedLedgerHeads": {
+          "releases": {
+            "seq": 10,
+            "hash": "sha256:8a14deda77299c783fc9922c0c75ca090646d99d20e768feee6eab1e94a4a784"
+          },
+          "iss12clean": {
+            "seq": 12,
+            "hash": "sha256:6b850e5bec2b80161dd391ba9fedca5858e93712e3897ad70d5b8e156fac8200"
+          }
+        }
+      },
+      {
+        "name": "UAT configured strict",
+        "status": 400,
+        "gate": {
+          "key": "git-review",
+          "ok": false,
+          "detail": "已关闭且未合并，请在 Git 仓库核对"
+        },
+        "unchangedLedgerHeads": {
+          "releases": {
+            "seq": 10,
+            "hash": "sha256:8a14deda77299c783fc9922c0c75ca090646d99d20e768feee6eab1e94a4a784"
+          },
+          "iss12clean": {
+            "seq": 12,
+            "hash": "sha256:6b850e5bec2b80161dd391ba9fedca5858e93712e3897ad70d5b8e156fac8200"
+          }
+        }
+      }
+    ]
+  }
+}
