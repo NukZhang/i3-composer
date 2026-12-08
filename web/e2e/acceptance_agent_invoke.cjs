@@ -109,6 +109,27 @@ async function responseJSON(response, status) {
     await role('SA');
     await post(root + '/publish', undefined, 202);
     await role('DA');
+    // ISS-17 放量闸：候选版相对现行版没有改善（或没有数据）时不许扩量。
+    await post(root + '/rollout', { pct: 50 }, 400);
+    const shadow = (id, variant, outcome) => ({
+      id, taskId: run + '-task', variant, outcome,
+      evidence: outcome === 'passed' ? 'artifact:' + id : undefined,
+      startedAt: '2026-12-08T10:00:00Z', finishedAt: '2026-12-08T10:00:01Z',
+    });
+    await post(root + '/shadow-runs', shadow(run + '-base-1', 'baseline', 'failed'), 201);
+    await post(root + '/shadow-runs', shadow(run + '-cand-1', 'candidate', 'passed'), 201);
+    const comparison = await get(root + '/shadow-comparison');
+    assert.equal(comparison.verdict.verdict, 'improved');
+    assert.equal(comparison.baseline.firstPass.passed, 0);
+    assert.equal(comparison.candidate.firstPass.passed, 1);
+    assert.equal(comparison.baseline.rework.count, 0);
+    assert.equal(comparison.baseline.unknown.count, 0);
+    assert.equal(comparison.baseline.interventions.count, 0);
+    assert.ok(comparison.baseline.duration.averageMs > 0);
+    evidence('五项指标并排可读，无改善时放量被拒、有改善后放行', {
+      verdict: comparison.verdict.verdict, baseline: comparison.baseline.firstPass,
+      candidate: comparison.candidate.firstPass, duration: comparison.baseline.duration.averageMs,
+    });
     await post(root + '/rollout', { pct: 50 }, 202);
     const expandedLow = await expect(low, 'canary', '旧版审核岗');
     const expandedMid = await expect(middle, 'canary', '旧版审核岗');
@@ -157,6 +178,11 @@ async function responseJSON(response, status) {
       await post(qa + '/publish', undefined, 202);
     }
     await role('DA');
+    // 同一个放量闸对 qa-agent 同样生效：先落一组有改善的影子对照，再按档扩量。
+    if ((await get(qa)).traffic.percent < 100) {
+      await post(qa + '/shadow-runs', { ...shadow(run + '-qa-base-1', 'baseline', 'failed'), taskId: run + '-qa-task' }, 201);
+      await post(qa + '/shadow-runs', { ...shadow(run + '-qa-cand-1', 'candidate', 'passed'), taskId: run + '-qa-task' }, 201);
+    }
     for (const pct of [50, 100]) {
       if ((await get(qa)).traffic.percent < pct) {
         await post(qa + '/rollout', { pct }, 202);

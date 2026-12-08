@@ -760,6 +760,11 @@ func (s *Server) agentRollout(w http.ResponseWriter, r *http.Request, c reqCtx) 
 	if a.Rollout == 0 && in.Pct != 10 {
 		return fmt.Errorf("%w：首发只能从 10%% 开始", errBadRequest)
 	}
+	// ISS-17 放量闸：候选版五项指标相对现行版没有改善就不许扩量。
+	// 判据与对照页同源（domain.CompareShadow），没有数据时按 Unknown 拒绝。
+	if err := s.shadowRolloutGate(r.Context(), a.ID, in.Pct); err != nil {
+		return err
+	}
 	if _, err := s.Log.Append(r.Context(), agentsLog, store.FactAgentRollout, c.Role.String(), map[string]any{
 		"agentId": a.ID, "pct": in.Pct, "publishSeq": traffic.Candidate.PublishSeq,
 	}, store.AppendCondition{AfterSeq: av.Seq}); err != nil {

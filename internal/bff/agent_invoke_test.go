@@ -123,6 +123,23 @@ func TestAgentInvokePublishedRollout(t *testing.T) {
 		t.Fatalf("首发回滚后仍可调用：%v", retired)
 	}
 	control("/publish", RoleSA, nil, http.StatusAccepted)
+	// ISS-17 放量闸：没有影子对照数据时扩量被拒（判不了不是可以放）。
+	if response, body := h.do(t, http.MethodPost, root+"/rollout", map[string]int{"pct": 50}, RoleDA); response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("没有对照数据时放量应被拒：%d %v", response.StatusCode, body)
+	}
+	// 落一份「候选版明显更好」的影子对照，放量闸据此放行。
+	for _, run := range []struct{ id, variant, outcome string }{
+		{"base-1", "baseline", "failed"},
+		{"cand-1", "candidate", "passed"},
+	} {
+		if _, err := h.st.RecordShadowRun(t.Context(), store.ShadowRun{
+			ID: run.id, AgentID: agentID, TaskID: "task-1", Variant: run.variant, Outcome: run.outcome,
+			Evidence:  "artifact:" + run.id,
+			StartedAt: "2026-12-08T10:00:00Z", FinishedAt: "2026-12-08T10:00:01Z",
+		}, "DA"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	control("/rollout", RoleDA, map[string]int{"pct": 50}, http.StatusAccepted)
 	control("/publish", RoleSA, nil, http.StatusAccepted)
 	assertRoute(low, 200, "canary", "旧版")
