@@ -1,0 +1,112 @@
+[
+  {
+    "seq": 1,
+    "at": "2026-12-08T08:31:10Z",
+    "type": "session.created",
+    "actor": "BA",
+    "pbc": "@session/JMVP2ME6L42EVJJWANSJETJFLI",
+    "payload": {
+      "id": "JMVP2ME6L42EVJJWANSJETJFLI",
+      "agentId": "superagent",
+      "draftVersion": "sha256:bf5c41bb4770484259b26962020ee9eaf926a812b8ed2759ebacba3392015cbc",
+      "ownerDigest": "sha256:dde7ad1ce4c8f8f787819c6831967eec3edb9700272119807f62fbe5d9fecfb5"
+    },
+    "prev": "",
+    "hash": "sha256:6976d390b541b668807775da6b21bd2490cfce41c170a3aba6b3485196604804"
+  },
+  {
+    "type": "session.appended",
+    "actor": "BA",
+    "pbc": "@session/JMVP2ME6L42EVJJWANSJETJFLI",
+    "payload": {
+      "turnId": "first",
+      "kind": "text",
+      "status": "completed",
+      "ref": {
+        "bytes": 93,
+        "digest": "sha256:4becf040dc1db2ef52b8340b814da31f2e1e2a768fa388c5e6b065846ab8aa3e"
+      }
+    },
+    "seq": 2,
+    "at": "2026-12-08T08:31:10Z",
+    "opId": "turn/first",
+    "prev": "sha256:6976d390b541b668807775da6b21bd2490cfce41c170a3aba6b3485196604804",
+    "hash": "sha256:db1f90ead4e0c3d29f285b08c6882396701f8e531636cfdc3c11d6fbbd7e0673"
+  },
+  {
+    "seq": 3,
+    "actor": "BA",
+    "pbc": "@session/JMVP2ME6L42EVJJWANSJETJFLI",
+    "payload": {
+      "turnId": "second",
+      "kind": "text",
+      "status": "completed",
+      "ref": {
+        "digest": "sha256:ee3f86f72a0aaf17efe75627131af37afdec130b4d20e4c324f6e9540fe893ce",
+        "bytes": 115
+      }
+    },
+    "prev": "sha256:db1f90ead4e0c3d29f285b08c6882396701f8e531636cfdc3c11d6fbbd7e0673",
+    "at": "2026-12-08T08:31:13Z",
+    "type": "session.appended",
+    "opId": "turn/second",
+    "hash": "sha256:9657a7b47cbb26497bb7ab23c902483c78d229bf259e2473ee85bc356c6d3ebc"
+  },
+  {
+    "hash": "sha256:d6b4f0030f07592b1db13e124bba118c50c12997e3b6a9582653e194c615ae61",
+    "seq": 4,
+    "actor": "BA",
+    "opId": "turn/race-1",
+    "payload": {
+      "kind": "text",
+      "status": "completed",
+      "ref": {
+        "digest": "sha256:45b11664fda1a5493bbd5b56bca703702aad45bff5f0ac42d72df425692ceed2",
+        "bytes": 54
+      },
+      "turnId": "race-1"
+    },
+    "prev": "sha256:9657a7b47cbb26497bb7ab23c902483c78d229bf259e2473ee85bc356c6d3ebc",
+    "at": "2026-12-08T08:31:14Z",
+    "type": "session.appended",
+    "pbc": "@session/JMVP2ME6L42EVJJWANSJETJFLI"
+  },
+  {
+    "type": "session.appended",
+    "pbc": "@session/JMVP2ME6L42EVJJWANSJETJFLI",
+    "prev": "sha256:d6b4f0030f07592b1db13e124bba118c50c12997e3b6a9582653e194c615ae61",
+    "actor": "BA",
+    "opId": "turn/race-same",
+    "payload": {
+      "turnId": "race-same",
+      "kind": "text",
+      "status": "completed",
+      "ref": {
+        "digest": "sha256:d19ad521392d0b93444f8695b45c96ee53b4f02f7bdf809334fe883ba83593fa",
+        "bytes": 57
+      }
+    },
+    "hash": "sha256:ba3c02cd8454be1a748d0bb40f6ec5f0bc0b7721048a2e76d737e1b833ecf8eb",
+    "seq": 5,
+    "at": "2026-12-08T08:31:14Z"
+  },
+  {
+    "at": "2026-12-08T08:31:18Z",
+    "type": "session.appended",
+    "pbc": "@session/JMVP2ME6L42EVJJWANSJETJFLI",
+    "opId": "turn/interrupted",
+    "seq": 6,
+    "actor": "BA",
+    "payload": {
+      "status": "completed",
+      "ref": {
+        "digest": "sha256:9405ff675d1565c6a36faa508067a1a81b0b36ca590dc5e7fc5e034e96b0c722",
+        "bytes": 73
+      },
+      "turnId": "interrupted",
+      "kind": "text"
+    },
+    "prev": "sha256:ba3c02cd8454be1a748d0bb40f6ec5f0bc0b7721048a2e76d737e1b833ecf8eb",
+    "hash": "sha256:ac04e6ea07bb4cd99dc6b7cc0c2f7525b1ab39edcaf2314bbfebbd85a2d0d3ea"
+  }
+]

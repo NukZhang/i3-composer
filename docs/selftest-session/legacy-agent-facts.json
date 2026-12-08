@@ -1,0 +1,58 @@
+[
+  {
+    "seq": 25,
+    "at": "2026-12-08T08:35:47Z",
+    "type": "agent.trial.run",
+    "actor": "DA",
+    "agentId": "qa-agent",
+    "source": "executor"
+  },
+  {
+    "seq": 24,
+    "at": "2026-12-08T08:35:47Z",
+    "type": "context.assembled",
+    "actor": "DA",
+    "agentId": "qa-agent",
+    "source": null
+  },
+  {
+    "seq": 21,
+    "at": "2026-12-08T08:35:29Z",
+    "type": "agent.trial.run",
+    "actor": "DA",
+    "agentId": "qa-agent",
+    "source": "executor"
+  },
+  {
+    "seq": 20,
+    "at": "2026-12-08T08:35:29Z",
+    "type": "context.assembled",
+    "actor": "DA",
+    "agentId": "qa-agent",
+    "source": null
+  },
+  {
+    "seq": 17,
+    "at": "2026-12-08T08:35:23Z",
+    "type": "agent.published",
+    "actor": "SA",
+    "agentId": "qa-agent",
+    "source": null
+  },
+  {
+    "seq": 16,
+    "at": "2026-12-08T08:32:17Z",
+    "type": "agent.rollout",
+    "actor": "seed",
+    "agentId": "x-ops",
+    "source": null
+  },
+  {
+    "seq": 15,
+    "at": "2026-12-08T08:32:17Z",
+    "type": "agent.published",
+    "actor": "seed",
+    "agentId": "x-ops",
+    "source": null
+  }
+]
