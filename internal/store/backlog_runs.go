@@ -393,9 +393,15 @@ func (run *BacklogRun) apply(fact Fact) error {
 		}
 	case FactBacklogRunStarted:
 		if run.Status == "queued" && run.RuntimeAttemptID == "" {
+			// 执行者是「谁在干」，与 actor（发起角色）分开记：旧账本没有这一项，
+			// 解出来为空，节点继续保持空值标「判不了」。
+			var started BacklogRunStartedRecord
+			if err := json.Unmarshal(fact.Payload, &started); err != nil {
+				return err
+			}
 			run.Status, run.StartedAt = "running", fact.At
 			if !run.StagePassed("generate") {
-				run.recordStage(fact, "generate", "running")
+				run.recordStageExecuted(fact, "generate", "running", started.Executor)
 			}
 		}
 	case FactBacklogRunStage:

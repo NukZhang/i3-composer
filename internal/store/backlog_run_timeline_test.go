@@ -129,6 +129,73 @@ func TestBacklogRunTimelineRetainsAcceptedWorkspaceAfterHistoricalReadFailure(t 
 	}
 }
 
+func TestBacklogRunTimelineRecordsExecutorSeparatelyFromActor(t *testing.T) {
+	facts := []Fact{
+		factOf(t, 1, FactBacklogRunRequested, BacklogRunReservation{
+			BacklogRunRequest: BacklogRunRequest{ID: "run", ProjectID: "p1", UnitID: "fee", GenerationID: "g", ConfirmationSeq: 9},
+			Contract:          &domain.BacklogRunContract{},
+		}),
+		factOf(t, 2, FactBacklogRunStarted, BacklogRunStartedRecord{ID: "run", Executor: "i3-pipeline"}),
+		factOf(t, 3, FactBacklogRunWorkspace, BacklogRunWorkspaceRecord{
+			ID: "run", BacklogRunWorkspace: BacklogRunWorkspace{Digest: "workspace", Generator: "Go rules"},
+		}),
+		factOf(t, 4, FactBacklogRunStage, BacklogRunStageRecord{
+			ID: "run", Stage: "check", State: "running", Executor: "i3-pipeline",
+		}),
+	}
+	facts[1].Actor, facts[1].At = "DA", "2026-12-03T00:00:01Z"
+	facts[2].Actor, facts[2].At = "DA", "2026-12-03T00:00:02Z"
+	facts[3].Actor, facts[3].At = "DA", "2026-12-03T00:00:03Z"
+
+	runs, err := ProjectBacklogRuns("p1", "fee", "fee", nil, facts)
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("执行重放失败：%+v, %v", runs, err)
+	}
+	timeline := runs[0].Timeline()
+	generate, check := timeline.Steps[1], timeline.Steps[2]
+	// 这一条就是这次改动要回答的问题：谁在干（executor）与谁发起（actor）分开记。
+	// generate 的执行者只能来自 backlog.run.started——后面没有别的 stage 事实会补它。
+	if generate.Executor != "i3-pipeline" || check.Executor != "i3-pipeline" {
+		t.Fatalf("节点应带上事实里的执行者：%+v", timeline)
+	}
+	if generate.Actor != "DA" || check.Actor != "DA" {
+		t.Fatalf("发起角色仍要如实保留：%+v", timeline)
+	}
+	if timeline.CurrentStep != "check" || check.State != "running" || generate.State != "passed" {
+		t.Fatalf("执行者不能改变节点状态：%+v", timeline)
+	}
+}
+
+func TestBacklogRunTimelineLeavesLegacyExecutorEmpty(t *testing.T) {
+	// 旧账本的 stage 事实与 run.started 都没有 executor 字段：投影保持空值，
+	// 读取端才标得出「判不了」，不能拿 actor（DA）冒充执行者（宪法 II）。
+	facts := []Fact{
+		factOf(t, 1, FactBacklogRunRequested, BacklogRunReservation{
+			BacklogRunRequest: BacklogRunRequest{ID: "run", ProjectID: "p1", UnitID: "fee", GenerationID: "g", ConfirmationSeq: 9},
+			Contract:          &domain.BacklogRunContract{},
+		}),
+		factOf(t, 2, FactBacklogRunStarted, map[string]string{"id": "run"}),
+		factOf(t, 3, FactBacklogRunWorkspace, BacklogRunWorkspaceRecord{
+			ID: "run", BacklogRunWorkspace: BacklogRunWorkspace{Digest: "workspace", Generator: "Go rules"},
+		}),
+		factOf(t, 4, FactBacklogRunStage, BacklogRunStageRecord{ID: "run", Stage: "check", State: "running"}),
+	}
+	facts[1].Actor, facts[2].Actor, facts[3].Actor = "DA", "DA", "DA"
+	facts[2].At, facts[3].At = "2026-12-03T00:00:02Z", "2026-12-03T00:00:03Z"
+	runs, err := ProjectBacklogRuns("p1", "fee", "fee", nil, facts)
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("旧账本重放失败：%+v, %v", runs, err)
+	}
+	timeline := runs[0].Timeline()
+	generate, check := timeline.Steps[1], timeline.Steps[2]
+	if generate.Executor != "" || check.Executor != "" {
+		t.Fatalf("旧账本没有执行者，不能回填：%+v", timeline)
+	}
+	if generate.Actor != "DA" || check.Actor != "DA" || check.State != "running" {
+		t.Fatalf("旧账本的发起角色与状态不受影响：%+v", timeline)
+	}
+}
+
 func TestBacklogVersionCheckpointNeedsBothLedgerProofs(t *testing.T) {
 	request := BacklogRunReservation{BacklogRunRequest: BacklogRunRequest{ID: "run", ProjectID: "p", UnitID: "u"},
 		Contract: &domain.BacklogRunContract{}}
