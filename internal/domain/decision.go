@@ -1,0 +1,267 @@
+package domain
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// 本文件是 ISS-10 的拍板（Decision）实体：分级、状态与「这一次结论算不算数」的判据。
+//
+// 为什么单独一个实体、而不是复用会话消息或待确认项：拍板要回答两个问题——
+// 「这一步该不该停下等人」与「谁决定、依据是什么」。前者按分级判定，后者必须落到
+// 一条可审计的事实上（落链的 by 只能来自服务端会话，Agent 不能代填）。
+// 取消拍板会让 Unknown 被当成通过或失败，两者都是撒谎；没有分级又会变成每步都要人批。
+//
+// 分级依据（不对应流程图，对应「错了能不能撤回」与「有没有客观判据」）：
+//   - L0 自动：有客观判据（编译、测试、digest、引用闭合）。不问人，结果直接入账，
+//     所以它出生即「已决」，从不产生待办，也不等人。
+//   - L1 告知：可逆且影响面小（生成草稿、影子 run、建 worktree）。先做，事后进通知；
+//     等的人不挡住任何动作。到期按 policy 自动继续，结论如实记成「继续」，不记成「通过」。
+//   - L2 拍板：不可逆或判不了（打 tag、上生产、口径取舍、视觉差异、提权）。停下等人，
+//     默认拒绝，超时不自动同意。
+//
+// 本实体只负责如实记账与重放；某个动作属于哪一级由发起方在事实里写明，审计可回看。
+// 不在投影时按动作名二次猜测级别：猜测会让旧账本在新规则下改判（宪法 II）。
+
+// 拍板级别。字符串取值与既有会话证据的 level 字段一致（L0/L1/L2），便于同屏归并。
+const (
+	DecisionLevelAuto    = "L0" // 自动：有客观判据，不问人
+	DecisionLevelInform  = "L1" // 告知：可逆，先做，事后通知
+	DecisionLevelApprove = "L2" // 拍板：不可逆 / 判不了 / 越权
+)
+
+// 决策状态。
+const (
+	DecisionWaiting  = "waiting"  // 等人拍板；L1 是「等人知会」，不阻塞
+	DecisionResolved = "resolved" // 已有结论（L0 的结论在请求时就写下）
+	DecisionExpired  = "expired"  // 仅 L1：到期自动继续，结论是「继续」而不是「通过」
+)
+
+// 结论取值。
+const (
+	// DecisionResolutionAuto 只用于 L0：由客观判据得出的自动结论，没有人参与。
+	DecisionResolutionAuto = "auto"
+	// DecisionResolutionContinued 只用于 L1 到期：动作继续，但它不是一次拍板。
+	DecisionResolutionContinued = "continued"
+	DecisionApproved            = "approved"
+	DecisionRejected            = "rejected"
+)
+
+// DecisionExpiryPolicyAutoContinue 是 L1 到期唯一允许的处置：继续。
+// 为什么只有这一种：到期「自动拒绝」再改判，等于把一次没人负责的决定伪装成有人负责；
+// 到期「自动同意」如果用在 L2，那就是替人拍板。两者都不在账本里被接受。
+const DecisionExpiryPolicyAutoContinue = "auto_continue"
+
+// 证据种类。与交付链既有的事实来源对齐：制品、diff、运行、检查、评审、工具调用。
+var decisionEvidenceKinds = map[string]bool{
+	"artifact": true, "diff": true, "run": true, "check": true, "review": true, "tool": true,
+}
+
+var decisionIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$`)
+var decisionEvidenceKey = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$`)
+
+// maxDecisionQuestion / maxDecisionEvidence 防止一次提问把账本撑大：证据是引用，不是正文。
+const (
+	maxDecisionQuestion      = 2000
+	maxDecisionEvidence      = 16
+	maxDecisionTimeoutMinute = 1440
+)
+
+// DecisionEvidence 是一条证据引用。只存种类、标识与内容摘要：
+// 正文留在产物仓库或 Git 那边，账本不重复存一份，避免两处真相。
+type DecisionEvidence struct {
+	Kind   string `json:"kind"`
+	ID     string `json:"id"`
+	Digest string `json:"digest"`
+}
+
+// Valid 的判据比「有没有填」更严：标识要能被查回，摘要要是合法 sha256。
+// 为什么必须带 digest：没有内容摘要的「证据」只是一句引用，事后无法核对是不是同一次执行。
+func (e DecisionEvidence) Valid() bool {
+	if !decisionEvidenceKinds[e.Kind] || !decisionEvidenceKey.MatchString(e.ID) {
+		return false
+	}
+	hexPart, ok := strings.CutPrefix(e.Digest, "sha256:")
+	if !ok || len(hexPart) != sha256.Size*2 {
+		return false
+	}
+	_, err := hex.DecodeString(hexPart)
+	return err == nil && hexPart == strings.ToLower(hexPart)
+}
+
+// DecisionRequest 是一次拍板请求（写入账本前先过这里）。
+//
+// DispatchID 不在这里：它由会话绑定派生，调用方不能自带一个别的 dispatch 号来「借道」拍板。
+// By 也不在这里：结论的执行者只能是服务端会话，请求方写不出这一项。
+type DecisionRequest struct {
+	ID             string             `json:"id"`
+	Level          string             `json:"level"`
+	Question       string             `json:"question"`
+	Evidence       []DecisionEvidence `json:"evidence,omitempty"`
+	TimeoutMinutes int                `json:"timeoutMinutes,omitempty"`
+}
+
+// ValidLevel 判级别是否在三级之内。
+func ValidLevel(level string) bool {
+	return level == DecisionLevelAuto || level == DecisionLevelInform || level == DecisionLevelApprove
+}
+
+// RequiresEvidence 只有 L2 强制带证据。
+//
+// 为什么 L0 不强制：L0 的判据本身就是客观事实（编译、测试结果），再要求一份「证据引用」
+// 只是仪式。为什么 L1 不强制：它可逆、事后通知里给链接即可。
+// 为什么 L2 强制：防止 Agent 把判断成本转嫁给人——没有差异、影响面与可选项，
+// 人只能凭感觉批，批完也无法复核（宪法 II：缺证据就是判不了，不能靠猜）。
+func RequiresEvidence(level string) bool { return level == DecisionLevelApprove }
+
+// AutoContinues 只有 L1 允许「到期自动继续」。
+// L2 是默认拒绝：没人批就不动，超时不得自动同意，也不得先自动拒绝再改判。
+func AutoContinues(level string) bool { return level == DecisionLevelInform }
+
+// BlocksWork 表示这一级在等待时是否必须挡住后续动作（只有 L2 挡）。
+func BlocksWork(level string) bool { return level == DecisionLevelApprove }
+
+// HumanDecisionActor 判一个账本 actor 是不是真人角色。
+//
+// 角色字符串沿用账本既有的 actor 口径（BA/PA/DA/SA）。Agent 的 actor 是 superagent、
+// i3-pipeline 这类，不在名单里：Agent 写下的 decision.resolved 一律不得被读成已决。
+// 这里不引用 bff.Role：domain 被防腐层消费，不能反向依赖它。
+func HumanDecisionActor(actor string) bool {
+	switch actor {
+	case "BA", "PA", "DA", "SA":
+		return true
+	}
+	return false
+}
+
+// Validate 是「请求发不出去」的唯一判据来源，服务端写账前必过这里。
+//
+// 拒绝一律发生在追加事实之前：越权与缺证据都不落事实（宪法 II：拒绝要说得清，且不留痕迹）。
+func (r DecisionRequest) Validate() error {
+	if !decisionIDPattern.MatchString(r.ID) {
+		return errors.New("决策标识需为 1 到 128 字节的字母数字标识")
+	}
+	if !ValidLevel(r.Level) {
+		return fmt.Errorf("决策级别只能是 L0 / L1 / L2，收到 %q", r.Level)
+	}
+	question := strings.TrimSpace(r.Question)
+	if question == "" {
+		return errors.New("拍板请求必须写清要定的事")
+	}
+	if len([]rune(question)) > maxDecisionQuestion {
+		return fmt.Errorf("拍板问题超过 %d 字，请先归纳", maxDecisionQuestion)
+	}
+	if len(r.Evidence) > maxDecisionEvidence {
+		return fmt.Errorf("证据条目超过 %d 条，请先归纳", maxDecisionEvidence)
+	}
+	for _, e := range r.Evidence {
+		if !e.Valid() {
+			return fmt.Errorf("证据 %q 缺少可核对的种类、标识或内容摘要", e.ID)
+		}
+	}
+	if RequiresEvidence(r.Level) && len(r.Evidence) == 0 {
+		return errors.New("L2 拍板必须带证据：没有差异、影响面或可选项的提问不允许发出")
+	}
+	if r.TimeoutMinutes < 0 || r.TimeoutMinutes > maxDecisionTimeoutMinute {
+		return fmt.Errorf("时限需在 0 到 %d 分钟之间", maxDecisionTimeoutMinute)
+	}
+	return nil
+}
+
+// DecisionRecord 是账本重放出来的一条决策。字段全部来自事实：
+//   - By 取事实的 actor（服务端会话写入），请求体里没有这一项，客户端无法代填；
+//   - 时间取事实自己的 at，不用进程时钟，重放结果与读取时刻无关。
+type DecisionRecord struct {
+	Seq            int                `json:"seq"`
+	ID             string             `json:"id"`
+	DispatchID     string             `json:"dispatchId"`
+	Level          string             `json:"level"`
+	Question       string             `json:"question"`
+	Evidence       []DecisionEvidence `json:"evidence,omitempty"`
+	State          string             `json:"state"`
+	RequestedAt    string             `json:"requestedAt"`
+	RequestedBy    string             `json:"requestedBy"`
+	TimeoutMinutes int                `json:"timeoutMinutes,omitempty"`
+	Resolution     string             `json:"resolution,omitempty"`
+	Reason         string             `json:"reason,omitempty"`
+	By             string             `json:"by,omitempty"`
+	ResolvedAt     string             `json:"resolvedAt,omitempty"`
+	ExpiredPolicy  string             `json:"expiredPolicy,omitempty"`
+	// Auto 为真表示这条结论不是人下的（L0 的自动结论或 L1 的到期继续）。
+	Auto bool `json:"auto,omitempty"`
+}
+
+// Blocking 表示这条决策正在挡住后续动作，应该出现在「等你拍板」里。
+func (d DecisionRecord) Blocking() bool {
+	return d.Level == DecisionLevelApprove && d.State == DecisionWaiting
+}
+
+// Informing 表示这条决策属于「知会你」：不挡动作，等的人只是需要看到。
+func (d DecisionRecord) Informing() bool {
+	return d.Level == DecisionLevelInform && d.State == DecisionWaiting
+}
+
+// AcceptResolve 判一条人工结论能不能落到这条决策上。
+//
+// 三条硬规则在这里一处收口，BFF 与投影共用，避免「接口放过、重放才炸」的两套真相：
+//   - 只有 L2 能被人拍板；L0 出生即已决，L1 只能到期继续，都不接受人工结论；
+//   - 人只能是四种工作台角色，SuperAgent / i3-pipeline 这类 Agent actor 一律拒绝；
+//   - 结论只能是 approved / rejected，且必须写明理由（谁决定、为什么，事后要能复核）。
+func (d DecisionRecord) AcceptResolve(resolution, actor, reason string) error {
+	if d.Level != DecisionLevelApprove {
+		return fmt.Errorf("%s 决策不接受人工拍板：L0 出生即已决，L1 只允许到期继续", d.Level)
+	}
+	if !HumanDecisionActor(actor) {
+		return fmt.Errorf("拍板只能由服务端会话里的真人角色落账，%q 不是工作台角色", actor)
+	}
+	if resolution != DecisionApproved && resolution != DecisionRejected {
+		return fmt.Errorf("结论只能是 approved / rejected，收到 %q", resolution)
+	}
+	if d.State != DecisionWaiting {
+		return errors.New("只有等待中的 L2 才能被拍板")
+	}
+	if strings.TrimSpace(reason) == "" {
+		return errors.New("拍板必须写明理由")
+	}
+	return nil
+}
+
+// AcceptExpire 判一条到期处置能不能落到这条决策上。
+//
+// 只接受 L1 + auto_continue，且落账的必须不是人（时钟驱动的平台动作）。
+// L2 到期在这里直接被拒：超时保持等待，是本轮最关键的语义。
+func (d DecisionRecord) AcceptExpire(policy, actor string) error {
+	if d.Level != DecisionLevelInform {
+		return fmt.Errorf("%s 决策不能到期自动继续：L2 超时必须保持等待", d.Level)
+	}
+	if policy != DecisionExpiryPolicyAutoContinue {
+		return fmt.Errorf("到期处置只能是 %s，收到 %q", DecisionExpiryPolicyAutoContinue, policy)
+	}
+	if HumanDecisionActor(actor) {
+		return errors.New("到期继续不是人的拍板，不能以工作台角色落账")
+	}
+	if d.State != DecisionWaiting {
+		return errors.New("只有等待中的 L1 才能到期继续")
+	}
+	return nil
+}
+
+// Due 判这条决策是否已经到期、且按分级允许自动继续。
+//
+// 关键语义：L2 永远返回 false——即使请求方给了时限，时限对 L2 只作提醒，
+// 不产生任何自动结论。超时后它仍是 waiting，直到有人拍板；「先自动拒绝再改判」也不允许。
+func (d DecisionRecord) Due(now time.Time) bool {
+	if d.State != DecisionWaiting || !AutoContinues(d.Level) || d.TimeoutMinutes <= 0 {
+		return false
+	}
+	at, err := time.Parse(time.RFC3339, d.RequestedAt)
+	if err != nil {
+		return false
+	}
+	return !now.Before(at.Add(time.Duration(d.TimeoutMinutes) * time.Minute))
+}

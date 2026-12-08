@@ -54,6 +54,9 @@ const (
 	ActView                  Act = "view"
 	ActSessionRead           Act = "readAgentSession"
 	ActSessionSend           Act = "sendAgentSession"
+	// ActDecide 是「拍板 L2」的独立动作（ISS-10）。它不放进 guestActs：
+	// 未签会话拿不到它，SuperAgent 也没有签名 Cookie，因此没有 resolve 的入口。
+	ActDecide Act = "decideDecision"
 )
 
 // 签发会话后统一开放工作台操作，角色仍用于待办视角和账本归因。
@@ -61,6 +64,7 @@ var workbenchActs = []Act{
 	ActBrd, ActPrd, ActBacklog, ActBacklogLock, ActBacklogGenerate, ActBacklogRun,
 	ActAnswerBacklogConflict, ActAcceptAT, ActPbc, ActStore, ActAcceptProto,
 	ActBuild, ActTest, ActDeploy, ActConfig, ActTag, ActView, ActSessionRead, ActSessionSend,
+	ActDecide,
 }
 
 // 访客沿用原默认视角的动作范围，防止缺失或失效的签名取得新的访问权。

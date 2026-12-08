@@ -81,6 +81,8 @@ func (s *Server) registerAgentSessionMessageRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/projects/{id}/goals", s.wrap(s.createAgentSessionGoal))
 	m.HandleFunc("POST /api/dispatches/{id}/messages", s.wrap(s.postAgentSessionMessage))
 	m.HandleFunc("GET /api/sessions/{id}/events", s.wrap(s.getAgentSessionEvents))
+	// 拍板（ISS-10）：发起、落人工结论、读列表。
+	s.registerDecisionRoutes(m)
 }
 
 func (s *Server) authorizeBoundSession(view store.SessionView, principal string, role Role, act Act) error {
