@@ -61,6 +61,8 @@ func (s *Server) registerDecisionRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/dispatches/{id}/decisions", s.wrap(s.requestAgentSessionDecision))
 	m.HandleFunc("POST /api/dispatches/{id}/decisions/{decisionID}/resolve", s.wrap(s.resolveAgentSessionDecision))
 	m.HandleFunc("GET /api/dispatches/{id}/decisions", s.wrap(s.listAgentSessionDecisions))
+	// 通知页的「等你拍板 / 知会你」（ISS-11）：按会话索引把各派发的待办合并成一份。
+	m.HandleFunc("GET /api/decisions", s.wrap(s.listDecisionTodos))
 }
 
 // decisionDispatch 从「super-<sessionId>」解析派发对应的会话。
