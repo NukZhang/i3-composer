@@ -57,6 +57,18 @@ Goal 与协调 Dispatch 的绑定从同一私有账本重放。私有索引只�
 
 事件 `text` 只给会话作者展示输入与草稿回复，审核角色只能读状态。`progress` 表示账本已领取对应轮次。`error` 记录可核对的运行失败或 `Unknown`。`tool`、`artifact`、`decision` 只认内部已核验的结构化证据摘要，当前草稿试点没有相应生产者。Worker 正文与原始转录留在私有边界内，试点没有实际 Worker 作业可汇总。项目会话的 `/turns` 读请求返回 `403`，已授权作者的写请求返回 `409 SESSION_USE_MESSAGES`。原有无绑定的 ISS-01 试点会话仍走原入口。正文缺损或摘要不符返回 `503` 与 `unknown: true`，不推进事件游标。
 
+### 从 Goal 建需求
+
+会话作者在「交付需求」里选择所属单元，填写标题、验收口径、数据范围、验收人和合规背责人，再确认建单。聊天和新建 Goal 可以先用于澄清。建单只将用户提交的业务字段写入需求池，执行仍从既有工作项入口发起并重新准入。
+
+| 请求 | 契约 |
+| --- | --- |
+| `GET /api/projects/{id}/goals` | 只返回已获准读取的本人 Goal。可用 `session` 查询一个会话。活跃作业来自 Dispatch 投影，待拍板数来自等待中的 L2 Decision。交付进度和需求链接来自当前已登记单元的工作项。 |
+| `POST /api/projects/{id}/goals/{sessionID}/backlog` | 传 `unitId`、已绑定的 `dispatchId`、`title`、`accept`、`data`、`acceptBy`、`complyBy`。创建后返回 `201` 和需求编号。每个 Goal 只建一条需求，同参重试复用编号，改参返回 `409`。硬项不通过返回 `422` 和补充指引。 |
+| `GET /api/items/{id}?pbc={unit}` | 授权主体可从详情中的 `conversationHref` 返回协调会话。公开需求池和事实摘要沿用现有字段。 |
+
+可信网关对上述入口和 `GET /api/projects` 继续执行身份头剥离和注入。项目列表只为可读取 Goal 的会话返回 `goalProject`，供页面启动私有查询。会话关联随 `item.created` 原子落账，通过已有会话绑定定位 Goal 和协调 Dispatch。转录仍由原私有接口读取。
+
 ### 本机合成 CLI 与同轮插话
 
 缺省使用草稿。获准的本机合成试点可在正式 `i3-composer` 进程设置 `I3_SESSION_CLI_PILOT_FILE`，项目须与 `I3_SESSION_PROJECT_AUTH_FILE` 一致，单元由部署方固定。工作区只放合成资料，原生会话状态放在单独的应用用户私有目录。两者均与网站、通用工作区、制品和会话转录隔离。运行时仅支持非 root 的 macOS arm64、固定摘要的 Codex App Server `0.173.0` 和 IPv4 回环推理。启用配置无效时应用启动失败。 [运行时版本与校验](../internal/agentexec/testdata/cli_pilot/README.md)

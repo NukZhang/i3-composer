@@ -18,9 +18,9 @@ const scopedDetail = computed(() => detail.value?.item?.id === S.itemId && detai
 const item = computed(() => inboxItem.value && (scopedDetail.value?.item || inboxItem.value));
 
 watch(
-  [itemKey, () => S.tick],
-  async ([key], [previousKey], onCleanup) => {
-    if (key !== previousKey) {
+  [itemKey, () => S.role, () => S.tick],
+  async ([key, role], [previousKey, previousRole], onCleanup) => {
+    if (key !== previousKey || role !== previousRole) {
       detail.value = null;
       err.value = '';
     }
@@ -359,6 +359,7 @@ function factDetail(f) {
       <div v-if="item.source?.kind === 'issue'" class="small" data-testid="item-issue-source">
         <ItemIssueSource :source="item.source" />
       </div>
+      <a v-if="scopedDetail?.conversationHref" class="btn small" :href="scopedDetail.conversationHref">在对话台继续</a>
     </div>
 
     <ItemStatus v-if="status" :status="status" />

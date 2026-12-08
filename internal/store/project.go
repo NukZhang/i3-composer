@@ -237,6 +237,7 @@ type Item struct {
 	At           string               `json:"at,omitempty"`
 	Repair       *RepairRef           `json:"repair,omitempty"`
 	SpecDelivery *domain.SpecDelivery `json:"-"`
+	Conversation *ItemConversation    `json:"-"`
 
 	// 准入输入：建单时由人写下的目标断言、数据范围与责任人。
 	//
@@ -624,10 +625,12 @@ func apply(v *View, f Fact) error {
 		}
 
 	case FactItemCreated:
-		var it Item
-		if err := dec(&it); err != nil {
+		var created ItemCreated
+		if err := dec(&created); err != nil {
 			return err
 		}
+		it := created.Item
+		it.Conversation = created.ConversationLink
 		if it.ID == "" {
 			return fmt.Errorf("item 事缺少 id")
 		}

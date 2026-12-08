@@ -8,6 +8,7 @@
 //   3. 回滚只能整批——只回一半会留下说不清的组合。
 import { computed, ref, watch } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
+import ProjectGoals from '../components/ProjectGoals.vue';
 import { S, currentProject, toast, refresh } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
@@ -171,6 +172,7 @@ async function rollback(b) {
     <span class="tag t-info" style="font-size: 9px">{{ currentProject() ? currentProject().name : '—' }}</span>
   </PageHeader>
 
+  <ProjectGoals />
   <div v-if="!data" class="card"><div class="empty">正在读取编排…</div></div>
 
   <template v-else>

@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { api } from '../api.js';
 import ConversationContext from '../components/ConversationContext.vue';
 import ConversationEvents from '../components/ConversationEvents.vue';
+import GoalBacklog from '../components/GoalBacklog.vue';
 import ThemeToggle from '../components/ThemeToggle.vue';
 
 defineProps({
@@ -321,6 +322,8 @@ onUnmounted(() => {
           <p v-else-if="projectId" class="muted small">项目 <code>{{ projectId }}</code> 尚未打开 Goal 会话。</p>
           <p v-else class="muted small">从交付台打开项目工作台可新建 Goal。</p>
         </section>
+        <GoalBacklog v-if="binding" :key="session.id" :project="binding.projectId" :session-id="session.id"
+          :dispatch-id="binding.dispatchId" />
       </aside>
 
       <main id="conversation" class="workspace-main">

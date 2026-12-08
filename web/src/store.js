@@ -58,6 +58,7 @@ export const S = reactive({
   showArchived: false, // 侧栏是否连已归档项目一起列出（#231）
   catalog: { projects: [], spaces: [] },
   projUnits: {},    // 项目 id → 单元数
+  goalProject: '',  // 可信身份可读取 Goal 的试点项目
   brd: null,        // /api/brd?proj=
   brdError: '',
   agents: [],       // /api/agents
@@ -125,6 +126,7 @@ function nowHM() {
 let roleRevision = 0;
 
 function applySession(session) {
+  if (S.role !== session.role || !session.signed) S.goalProject = '';
   S.role = session.role;
   S.roleName = session.name;
   S.roleSigned = session.signed === true;
@@ -207,7 +209,7 @@ watch(() => S.projId, () => {
 let nextProjectRead = 0;
 let appliedProjectRead = 0;
 
-function applyProjectList(pj, read) {
+function applyProjectList(pj, read, revision) {
   // 创建成功后会独立重拉项目；更早的全量同步可能稍后才结束。
   if (read < appliedProjectRead) return;
   appliedProjectRead = read;
@@ -215,11 +217,13 @@ function applyProjectList(pj, read) {
   S.workspaces = pj.workspaces || [];
   S.catalog = pj.catalog || { projects: [], spaces: [] };
   S.projUnits = pj.unitCount || {};
+  if (revision === roleRevision) S.goalProject = pj.goalProject || '';
 }
 
 export async function refreshProjectsAfterWrite() {
   const read = ++nextProjectRead;
-  applyProjectList(await api.projects(), read);
+  const revision = roleRevision;
+  applyProjectList(await api.projects(), read, revision);
 }
 
 // createdUnitId：刚登记的单元。下一次全量刷新时把选中落到它所属的项目上。
@@ -232,6 +236,7 @@ let createdUnitId = '';
 
 async function loadGlobal() {
   const projectRead = ++nextProjectRead;
+  const revision = roleRevision;
   const [units, agents, pj, notifications] = await Promise.all([
     api.units(),
     api.agents(),
@@ -241,7 +246,7 @@ async function loadGlobal() {
   S.units = units.units || [];
   S.removedUnits = units.removed || [];
   S.agents = agents.agents || [];
-  applyProjectList(pj, projectRead);
+  applyProjectList(pj, projectRead, revision);
   S.notifications = notifications.notifications || [];
 
   // 当前单元刚登记时补上：侧栏的项目行要「有单元才列出来」，而选中项目时它还没有单元。
