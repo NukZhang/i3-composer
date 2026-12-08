@@ -1,0 +1,39 @@
+main 957e92084a30b3c157fdd4a95a443e9fc6c8a8e1
+tested candidate ec03e77978f4f4bdd2e85254962454159dfc7ec5
+candidate tree fd13a0c23e7b1fb8455038c9a11bb8ca43ccb659
+local-only worktree fixture 7eea1a7385ac620d7de88fd2b4d1ef776ffc08af
+go vet ./... PASS
+go test -count=1 ./... PASS
+go test -race ./internal/store ./internal/bff -run TestDispatch -count=1 PASS
+npm --prefix web ci PASS
+npm --prefix web run build PASS
+acceptance_v32 PASS
+SUMMARY 78/78 passed
+acceptance_exec PASS
+SUMMARY 41/41 passed
+acceptance_flow PASS
+SUMMARY 43/43 passed
+acceptance_full PASS
+SUMMARY 22/22 passed
+acceptance_v26 PASS
+SUMMARY 80/80 passed
+--- PASS: TestDispatchClaimExactlyOneAcquisition (0.38s)
+--- PASS: TestDispatchClaimRejectedWithoutFacts (0.01s)
+--- PASS: TestDispatchClaimFencedOnLedgerWriteFailure (0.01s)
+--- PASS: TestDispatchParallelWaitAndRetry (1.09s)
+--- PASS: TestDispatchCompletionRequiresAcquiredReceipt (0.03s)
+ok  	github.com/zhangkun/i3-composer/internal/store	2.179s
+--- PASS: TestDispatchFactsStayPrivate (0.22s)
+--- PASS: TestLiveRequiresSignedSessionAndLeavesLedgerUntouched (0.13s)
+--- PASS: TestLiveProjectsRunningJobWithExecutorAndWaiting (0.13s)
+--- PASS: TestLiveMarksLegacyExecutorUnknown (0.09s)
+--- PASS: TestLiveWaitingOnManualVerification (0.00s)
+--- PASS: TestLiveWaitingOnContract (0.00s)
+ok  	github.com/zhangkun/i3-composer/internal/bff	1.217s
+ok  	github.com/zhangkun/i3-composer/internal/store	4.481s
+ISS-08 smoke PASS anonymous live 403, signed home empty, build panel hidden, private facts and trace 403
+    iss09_join_test.go:108: run=il1byl-joint-RKEOEK7TKASMUIWAV5FWOUII2X git=7fd782641945c1a0deaaea59cc7762e9b3ef1bc9 worktree=bef0431db3cd204bf1eacec001ada376cb285ef9b793ef5513b776d524e0ce5e released=false cleanup=confirmed
+    iss09_join_test.go:108: run=il1byl-joint-C356I37EQJ27B45EUHHYOJI5IU git=7fd782641945c1a0deaaea59cc7762e9b3ef1bc9 worktree=c9a511c0b1f7f79163c25fa4f056799af540b385c949c5b458fde3e30ee8589a released=true cleanup=confirmed
+    iss09_join_test.go:126: run=il1byl-joint-SXSAMOSNOTZFBD3KIENPEPZADR released=false cleanup=confirmed reason="store: 无权操作此 Goal 的 Dispatch"
+    iss09_join_test.go:126: run=il1byl-joint-WTGIDGIJO77T7VJVUSL2VVTEIT released=false cleanup=confirmed reason="dapr: sidecar 失联"
+--- PASS: TestISS09AndISS05RealClaim (25.62s)

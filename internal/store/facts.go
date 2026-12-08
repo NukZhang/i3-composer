@@ -309,6 +309,9 @@ type AppendCondition struct {
 	AfterSeq int
 	Before   []PendingFact
 	Guard    *AppendGuard
+
+	// 调用方已重放整本账并单独处理重试。成功回执必须来自本次游标推进。
+	requireNew bool
 }
 
 // AppendGuard 将另一条账本参与的判断也绑定到读取时的序号。
@@ -400,6 +403,9 @@ func (s *Store) append(ctx context.Context, pbc, opID, typ, actor string, payloa
 		if errors.Is(err, errNoLog) {
 			// 日志还没建：建一次再重试同一个 seq。建日志本身是幂等的。
 			if e := s.Ensure(ctx, pbc); e != nil {
+				if condition != nil && condition.requireNew {
+					return Fact{}, e
+				}
 				if backoff(ctx, attempt) != nil {
 					return Fact{}, e
 				}
@@ -411,6 +417,10 @@ func (s *Store) append(ctx context.Context, pbc, opID, typ, actor string, payloa
 			return Fact{}, err
 		}
 		if !errors.Is(err, dapr.ErrConflict) {
+			if condition != nil && condition.requireNew {
+				// 领取授权不能来自一次响应不明的写入。后续请求只可读回旧回执。
+				return Fact{}, err
+			}
 			// 连不上 sidecar 是可恢复的：进程可能比 sidecar 早起来（启动顺序不归我们管），
 			// 以前这里直接失败，调用方于是带着空账本继续跑，验收对着空库跑完才发现。
 			if dapr.Unreachable(err) {
@@ -461,7 +471,7 @@ func (s *Store) appendOnce(ctx context.Context, pbc, opID, typ, actor string, pa
 		}
 	}
 	// 幂等：同一 OpID 已经落过，直接返回那条事实。
-	if opID != "" && h.Seq > 0 {
+	if opID != "" && h.Seq > 0 && (condition == nil || !condition.requireNew) {
 		done, err := s.findOp(ctx, pbc, h, opID)
 		if err != nil {
 			return Fact{}, err
@@ -472,6 +482,11 @@ func (s *Store) appendOnce(ctx context.Context, pbc, opID, typ, actor string, pa
 	}
 	if condition != nil && h.Seq != condition.AfterSeq {
 		return Fact{}, ErrSnapshotChanged
+	}
+	if condition != nil && condition.requireNew {
+		// 同参竞争的序号、秒级时间和 payload 可以相同。Redis 会拒绝重复写入同一个事实键，
+		// 因此给本次候选事实单独编号，只由游标 CAS 选出赢家。
+		opID += "/" + rand.Text()
 	}
 
 	var guard *AppendGuard

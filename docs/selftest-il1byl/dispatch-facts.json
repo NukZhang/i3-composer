@@ -1,0 +1,216 @@
+{
+  "ledgerPrefix": "il1byl-M6NEBVDD5CG527IFIELLLHHPWI/",
+  "gitBaseSHA": "fda34c722b330f117cfb5fb655c576923716908f",
+  "facts": [
+    {
+      "seq": 1,
+      "at": "2026-12-08T13:01:52Z",
+      "type": "dispatch.requested",
+      "actor": "super-ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
+      "pbc": "@dispatch/goal-ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
+      "opId": "build/request/XKQ345TU5L4MUYHSNAULXGFT2G",
+      "payload": {
+        "id": "build",
+        "goalId": "goal-ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
+        "stage": "build",
+        "agentId": "x-dev",
+        "sessionId": "session-build"
+      },
+      "prev": "",
+      "hash": "sha256:bafeb8d7331d57349a747954738a637b5e329f804ffb3da9ceaf1d99644b4e8a"
+    },
+    {
+      "seq": 2,
+      "at": "2026-12-08T13:01:52Z",
+      "type": "dispatch.requested",
+      "actor": "super-ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
+      "pbc": "@dispatch/goal-ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
+      "opId": "verify/request/2D2CPXDKZLLIEDMRNGBA2M4BVF",
+      "payload": {
+        "id": "verify",
+        "goalId": "goal-ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
+        "stage": "build",
+        "agentId": "x-dev",
+        "sessionId": "session-verify"
+      },
+      "prev": "sha256:bafeb8d7331d57349a747954738a637b5e329f804ffb3da9ceaf1d99644b4e8a",
+      "hash": "sha256:f7d6a072c827bfb30073ef962f3986d22c4cffaa06cfd0bd089b370959ad8ac0"
+    },
+    {
+      "seq": 3,
+      "at": "2026-12-08T13:01:52Z",
+      "type": "dispatch.claimed",
+      "actor": "x-dev",
+      "pbc": "@dispatch/goal-ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
+      "opId": "build/claim/WROCXJ2SJLWSOMRGUAFUKMP57G",
+      "payload": {
+        "jobId": "build-job",
+        "worktree": "workspace-build-job",
+        "baseSHA": "fda34c722b330f117cfb5fb655c576923716908f",
+        "sessionId": "session-build",
+        "id": "build"
+      },
+      "prev": "sha256:f7d6a072c827bfb30073ef962f3986d22c4cffaa06cfd0bd089b370959ad8ac0",
+      "hash": "sha256:fbc0ea480dac5f494adedbedb947d939e6a6362acc37447e03a560ad4099aba5"
+    },
+    {
+      "seq": 4,
+      "at": "2026-12-08T13:01:52Z",
+      "type": "dispatch.progressed",
+      "actor": "x-dev",
+      "pbc": "@dispatch/goal-ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
+      "opId": "build/update/start/WIBUFPYN6F5DRGTVIRKV7WWUX4",
+      "payload": {
+        "operationId": "start",
+        "state": "running",
+        "id": "build",
+        "from": "claimed",
+        "claimHash": "sha256:fbc0ea480dac5f494adedbedb947d939e6a6362acc37447e03a560ad4099aba5"
+      },
+      "prev": "sha256:fbc0ea480dac5f494adedbedb947d939e6a6362acc37447e03a560ad4099aba5",
+      "hash": "sha256:481367aed95fba0e9c1bb1b2f519b584ca21935d837d92abe9436a3e10739c20"
+    },
+    {
+      "seq": 5,
+      "at": "2026-12-08T13:01:52Z",
+      "type": "dispatch.claimed",
+      "actor": "x-dev",
+      "pbc": "@dispatch/goal-ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
+      "opId": "verify/claim/26CBRVCZOSCLDEYXLQBK3XKJUJ",
+      "payload": {
+        "worktree": "workspace-verify-job",
+        "baseSHA": "fda34c722b330f117cfb5fb655c576923716908f",
+        "sessionId": "session-verify",
+        "id": "verify",
+        "jobId": "verify-job"
+      },
+      "prev": "sha256:481367aed95fba0e9c1bb1b2f519b584ca21935d837d92abe9436a3e10739c20",
+      "hash": "sha256:ffe9d1d91bd4e8ed142e7bfb18e29e12ea9bc6514d3ce9d72f58b3eab439bd33"
+    },
+    {
+      "seq": 6,
+      "at": "2026-12-08T13:01:52Z",
+      "type": "dispatch.progressed",
+      "actor": "x-dev",
+      "pbc": "@dispatch/goal-ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
+      "opId": "verify/update/start/NVF4CJM6VNQ2WS6RZEFYLWBPTP",
+      "payload": {
+        "operationId": "start",
+        "state": "running",
+        "id": "verify",
+        "from": "claimed",
+        "claimHash": "sha256:ffe9d1d91bd4e8ed142e7bfb18e29e12ea9bc6514d3ce9d72f58b3eab439bd33"
+      },
+      "prev": "sha256:ffe9d1d91bd4e8ed142e7bfb18e29e12ea9bc6514d3ce9d72f58b3eab439bd33",
+      "hash": "sha256:7d4a17b10bd37265051c5d290aee93be2f27f5b8ce0507a00dae1ad0123b61c1"
+    },
+    {
+      "seq": 7,
+      "at": "2026-12-08T13:01:52Z",
+      "type": "dispatch.progressed",
+      "actor": "x-dev",
+      "pbc": "@dispatch/goal-ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
+      "opId": "build/update/wait/7VRG3PY7Q4KZKPTHSLDBWMJBIS",
+      "payload": {
+        "operationId": "wait",
+        "state": "waiting_input",
+        "id": "build",
+        "from": "running",
+        "claimHash": "sha256:fbc0ea480dac5f494adedbedb947d939e6a6362acc37447e03a560ad4099aba5"
+      },
+      "prev": "sha256:7d4a17b10bd37265051c5d290aee93be2f27f5b8ce0507a00dae1ad0123b61c1",
+      "hash": "sha256:e00e07ebe315d4e4bd1923ec84f6d9d0e11532e721984abe76015b680d5db7d6"
+    },
+    {
+      "seq": 8,
+      "at": "2026-12-08T13:01:52Z",
+      "type": "dispatch.completed",
+      "actor": "x-dev",
+      "pbc": "@dispatch/goal-ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
+      "opId": "verify/update/finish/FVNEJ2MTFZD6UPLUE7RAK634RV",
+      "payload": {
+        "state": "succeeded",
+        "artifacts": [
+          "verify-synthetic-report"
+        ],
+        "id": "verify",
+        "from": "running",
+        "claimHash": "sha256:ffe9d1d91bd4e8ed142e7bfb18e29e12ea9bc6514d3ce9d72f58b3eab439bd33",
+        "operationId": "finish"
+      },
+      "prev": "sha256:e00e07ebe315d4e4bd1923ec84f6d9d0e11532e721984abe76015b680d5db7d6",
+      "hash": "sha256:dcd3f2a4b78fbcaf96233e1ff561df403e66a55c9483e36364cfb845fdfce711"
+    },
+    {
+      "seq": 9,
+      "at": "2026-12-08T13:01:52Z",
+      "type": "dispatch.progressed",
+      "actor": "x-dev",
+      "pbc": "@dispatch/goal-ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
+      "opId": "build/update/resume/P2M3AZ3JLYEGNV7YCCFI4GC3OO",
+      "payload": {
+        "operationId": "resume",
+        "state": "running",
+        "id": "build",
+        "from": "waiting_input",
+        "claimHash": "sha256:fbc0ea480dac5f494adedbedb947d939e6a6362acc37447e03a560ad4099aba5"
+      },
+      "prev": "sha256:dcd3f2a4b78fbcaf96233e1ff561df403e66a55c9483e36364cfb845fdfce711",
+      "hash": "sha256:b1400eeecca2e89735fdb596275a26d047b72a2399d6ea0b87fbfe53df091985"
+    },
+    {
+      "seq": 10,
+      "at": "2026-12-08T13:01:52Z",
+      "type": "dispatch.failed",
+      "actor": "x-dev",
+      "pbc": "@dispatch/goal-ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
+      "opId": "build/update/finish/PDNNXFQZZVZPU2OWXOB5CHIMZJ",
+      "payload": {
+        "from": "running",
+        "claimHash": "sha256:fbc0ea480dac5f494adedbedb947d939e6a6362acc37447e03a560ad4099aba5",
+        "operationId": "finish",
+        "state": "failed",
+        "note": "synthetic failure",
+        "retryable": true,
+        "id": "build"
+      },
+      "prev": "sha256:b1400eeecca2e89735fdb596275a26d047b72a2399d6ea0b87fbfe53df091985",
+      "hash": "sha256:8e34e2d06ba75fb39087d0bf2fd7d66fdcae6ab314d368aac8f2a86399528bc1"
+    },
+    {
+      "seq": 11,
+      "at": "2026-12-08T13:01:52Z",
+      "type": "dispatch.requested",
+      "actor": "super-ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
+      "pbc": "@dispatch/goal-ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
+      "opId": "build-retry/request/XX2ZRZSCNMMEL7K4CTQHWNTCN7",
+      "payload": {
+        "id": "build-retry",
+        "goalId": "goal-ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
+        "stage": "build",
+        "agentId": "x-dev",
+        "sessionId": "session-build-retry",
+        "attemptOf": "build"
+      },
+      "prev": "sha256:8e34e2d06ba75fb39087d0bf2fd7d66fdcae6ab314d368aac8f2a86399528bc1",
+      "hash": "sha256:f0c24d043b5f6c3d9ba40edf1ff8ce88165a17831fce1122d59ae6bae25c03f3"
+    },
+    {
+      "seq": 12,
+      "at": "2026-12-08T13:01:52Z",
+      "type": "dispatch.claimed",
+      "actor": "x-dev",
+      "pbc": "@dispatch/goal-ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
+      "opId": "build-retry/claim/W7M4RCSPPTBC5HTL27556BONBY",
+      "payload": {
+        "baseSHA": "fda34c722b330f117cfb5fb655c576923716908f",
+        "sessionId": "session-build-retry",
+        "id": "build-retry",
+        "jobId": "retry-job",
+        "worktree": "workspace-retry-job"
+      },
+      "prev": "sha256:f0c24d043b5f6c3d9ba40edf1ff8ce88165a17831fce1122d59ae6bae25c03f3",
+      "hash": "sha256:dee0aa8030b7ed1578eb754709b7e161bfa57130c68e015ea83b28b8cfc085ab"
+    }
+  ]
+}

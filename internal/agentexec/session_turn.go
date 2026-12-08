@@ -10,7 +10,7 @@ import (
 	"github.com/zhangkun/i3-composer/internal/domain"
 )
 
-const SuperAgentID = "superagent"
+const SuperAgentID = domain.SuperAgentID
 
 const sessionInstruction = "你是 i3 Composer 的 SuperAgent。结合本会话中已经确认的上下文回答当前问题。你只提供草稿和澄清问题。"
 

@@ -1,0 +1,6 @@
+Restored local Git test image tag removed.
+Compose project i3-il1byl-pr-ec03e77. Containers=0 networks=0 sandbox_containers=0 port_18957=free port_18959=free.
+Retained test volume i3-il1byl-pr-ec03e77_artifacts.
+Retained test volume i3-il1byl-pr-ec03e77_engine-data.
+Retained test volume i3-il1byl-pr-ec03e77_redis-data.
+Retained test volume i3-il1byl-pr-ec03e77_socket.

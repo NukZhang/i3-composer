@@ -1,0 +1,7 @@
+=== RUN   TestISS09AndISS05RealClaim
+    iss09_join_test.go:108: run=il1byl-joint-63WU63YVQCTMQCES2IOE4HPWTP git=33aaaf505cbb03c88d1d47a3732bc3b9682ebb38 worktree=16ac298bd5d75aee694af299ddbc3d4e2b0079767fa79d86c014225d2440c052 released=false cleanup=confirmed
+    iss09_join_test.go:108: run=il1byl-joint-K6UW2ADPMVTOUOXW4FZTCTWZXS git=33aaaf505cbb03c88d1d47a3732bc3b9682ebb38 worktree=9a266ab5ae1bc4409205ffb0d40401ea546bbbc5d5d534c57bdab3a6ae8ab13b released=true cleanup=confirmed
+    iss09_join_test.go:126: run=il1byl-joint-E2L3DJEVIYTN4WK4H55CC74MX5 released=false cleanup=confirmed reason="store: 无权操作此 Goal 的 Dispatch"
+    iss09_join_test.go:126: run=il1byl-joint-I33W6V4Y362OANVGEVARSF5QAN released=false cleanup=confirmed reason="dapr: sidecar 失联"
+--- PASS: TestISS09AndISS05RealClaim (38.45s)
+PASS

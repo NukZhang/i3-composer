@@ -1,5 +1,7 @@
 package domain
 
+const SuperAgentID = "superagent"
+
 // Session 锚定同一个对话执行者与执行版本。转录引用由会话账本重放。
 type Session struct {
 	ID           string          `json:"id"`

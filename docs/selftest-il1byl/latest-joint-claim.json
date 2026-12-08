@@ -1,0 +1,40 @@
+{
+  "facts": [
+    {
+      "seq": 1,
+      "at": "2026-12-08T13:16:13Z",
+      "type": "dispatch.requested",
+      "actor": "super-GASVA65WMMZZNWAHU2IFKJMQ6Y",
+      "pbc": "@dispatch/goal-GASVA65WMMZZNWAHU2IFKJMQ6Y",
+      "opId": "joint-dispatch/request/KQCXAN5GN7MYCH7WD7HBY4QCBJ",
+      "payload": {
+        "stage": "verify",
+        "agentId": "x-qa",
+        "sessionId": "worker-session",
+        "id": "joint-dispatch",
+        "goalId": "goal-GASVA65WMMZZNWAHU2IFKJMQ6Y"
+      },
+      "prev": "",
+      "hash": "sha256:e75a3c8914210ee4245225c8b84605bb54b41a27ac608caf4dbfa6bbec7df3f9"
+    },
+    {
+      "seq": 2,
+      "at": "2026-12-08T13:16:21Z",
+      "type": "dispatch.claimed",
+      "actor": "x-qa",
+      "pbc": "@dispatch/goal-GASVA65WMMZZNWAHU2IFKJMQ6Y",
+      "opId": "joint-dispatch/claim/XCX7VOOFC6ZALLH4VUFBXC3M7L",
+      "payload": {
+        "id": "joint-dispatch",
+        "jobId": "il1byl-joint-C356I37EQJ27B45EUHHYOJI5IU",
+        "worktree": "c9a511c0b1f7f79163c25fa4f056799af540b385c949c5b458fde3e30ee8589a",
+        "baseSHA": "7fd782641945c1a0deaaea59cc7762e9b3ef1bc9",
+        "sessionId": "worker-session"
+      },
+      "prev": "sha256:e75a3c8914210ee4245225c8b84605bb54b41a27ac608caf4dbfa6bbec7df3f9",
+      "hash": "sha256:f8640ef06a409cad597226bdb061a55f6a27b2a040107b46d83df7a572ac616d"
+    }
+  ],
+  "gitBaseSHA": "7fd782641945c1a0deaaea59cc7762e9b3ef1bc9",
+  "ledgerPrefix": "il1byl-joint-4L2WKIGQXI3DHBQHFJ5GFHO35H/"
+}

@@ -327,12 +327,13 @@ func (s *Server) wrap(h handler) http.HandlerFunc {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "单元不存在"})
 			return
 		}
-		// 通用入口中的 pbc 由请求方提供，不能指向私有会话账。
-		if store.IsSessionLedger(pbc) {
+		id := r.PathValue("id")
+		// 通用入口不能用请求方提供的账本名绕过 Agent 私有数据的授权。
+		if store.IsPrivateAgentLedger(pbc) || store.IsPrivateAgentLedger(id) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": ErrForbidden.Error()})
 			return
 		}
-		ctx := reqCtx{Role: role, Signed: signed, PBC: pbc, ItemID: r.PathValue("id")}
+		ctx := reqCtx{Role: role, Signed: signed, PBC: pbc, ItemID: id}
 		if err := h(w, r, ctx); err != nil {
 			// sidecar 失联不是「服务写错了」，是「现在读不到账本」（#55）：
 			// 回 503 + retryable，客户端据此保留上一份投影、稍后自动重试，
@@ -513,7 +514,7 @@ func (s *Server) load(r *http.Request, pbc string) (*store.View, error) {
 // 它不携带账本内容：订阅者收到后重新 GET 全量投影。
 func (s *Server) NotifyChange(pbc string) {
 	// 公开工作台事件无需知道受限审计账本何时追加。
-	if pbc == agentInvocationsLog || pbc == uploadSecurityLedger || pbc == itemNumbersLog || store.IsSessionLedger(pbc) {
+	if pbc == agentInvocationsLog || pbc == uploadSecurityLedger || pbc == itemNumbersLog || store.IsPrivateAgentLedger(pbc) {
 		return
 	}
 	s.publish(pbc, "fact.appended", nil)

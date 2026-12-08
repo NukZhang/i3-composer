@@ -1,0 +1,537 @@
+{
+  "unit": "v32xil1byl-pgrzro-r3",
+  "tag": "v1.0.0",
+  "commit": "1.0.2",
+  "seq": 71,
+  "at": "2026-12-08T13:05:13Z",
+  "tags": [
+    "v1.0.0"
+  ],
+  "commits": [
+    {
+      "no": "1.0.2",
+      "tree": {
+        "ad": "1.0.6",
+        "at": "1.0.7",
+        "backlog": "1.0.7",
+        "code": "1.0.11",
+        "prd": "1.0.2",
+        "proto": "1.0.4"
+      },
+      "by": "fast",
+      "at": "12-08 13:04",
+      "msg": "prd 1.0.2 · proto 1.0.4 · ad 1.0.6 · at 1.0.7 · backlog 1.0.7 · code 1.0.11",
+      "type": "feature",
+      "digest": "sha256:fc56c3a8d2f6b23e755f54104c0d945ba496747802c8aa42b6983e506f2569d5",
+      "treeSha": "sha256:bdcd57cd7aff",
+      "tag": "v1.0.0"
+    },
+    {
+      "no": "1.0.1",
+      "tree": {
+        "ad": "1.0.3",
+        "at": "1.0.4",
+        "backlog": "1.0.4",
+        "code": "1.0.6",
+        "prd": "1.0.1",
+        "proto": "1.0.2"
+      },
+      "by": "fast",
+      "at": "12-08 13:04",
+      "msg": "prd 1.0.1 · proto 1.0.2 · ad 1.0.3 · at 1.0.4 · backlog 1.0.4 · code 1.0.6",
+      "type": "new",
+      "digest": "sha256:94035d78f48850fbf74ecffc20c60dc1cafab0b83480150805c6ab70d429d344",
+      "treeSha": "sha256:c8439d9f4b89"
+    }
+  ],
+  "gates": [
+    {
+      "key": "closure",
+      "label": "引用闭合",
+      "ok": true,
+      "detail": "无悬空引用"
+    },
+    {
+      "key": "accepted",
+      "label": "制品全部 accepted",
+      "ok": true,
+      "detail": "无草稿"
+    },
+    {
+      "key": "digest",
+      "label": "镜像与树一致",
+      "ok": true,
+      "detail": "sha256:fc56c3a8d2f6b23e755f54104c0d945ba496747802c8aa42b6983e506f2569d5"
+    },
+    {
+      "key": "visual",
+      "label": "原型还原",
+      "ok": true,
+      "detail": "视觉比对未接入：这条判不了，别当成证据",
+      "unknown": true
+    },
+    {
+      "key": "spec",
+      "label": "符合规格",
+      "ok": true,
+      "detail": "判不了：AT 1.0.7 正文里没有 AC 声明",
+      "unknown": true
+    },
+    {
+      "key": "structure",
+      "label": "结构约定",
+      "ok": true,
+      "detail": "此提交没有新版 Go 结构检查证据，判不了",
+      "unknown": true
+    }
+  ],
+  "checks": [
+    {
+      "id": "AT-01",
+      "n": "构建质量",
+      "g": "当前提交完成构建",
+      "w": "查看质量报告",
+      "t": "机器测试全部通过且构建含 SHA-256 摘要",
+      "st": "pass",
+      "commit": "1.0.2"
+    }
+  ],
+  "test": {
+    "id": "US-06",
+    "commit": "1.0.2",
+    "pass": 2,
+    "total": 2,
+    "scope": "scaffold",
+    "sandbox": "32224ac86cb2be2c6f8107c2ca67dbb143248a9c8d2353d6f10cc318abe8e5da",
+    "at": "2026-12-08T13:05:10Z",
+    "by": "x-qa"
+  },
+  "facts": [
+    {
+      "seq": 1,
+      "at": "2026-12-08T13:04:14Z",
+      "type": "unit.created",
+      "actor": "PA"
+    },
+    {
+      "seq": 2,
+      "at": "2026-12-08T13:04:14Z",
+      "type": "artifact.drafted",
+      "actor": "BA"
+    },
+    {
+      "seq": 3,
+      "at": "2026-12-08T13:04:14Z",
+      "type": "item.created",
+      "actor": "BA"
+    },
+    {
+      "seq": 4,
+      "at": "2026-12-08T13:04:14Z",
+      "type": "item.admitted",
+      "actor": "DA"
+    },
+    {
+      "seq": 5,
+      "at": "2026-12-08T13:04:14Z",
+      "type": "item.run.started",
+      "actor": "DA"
+    },
+    {
+      "seq": 6,
+      "at": "2026-12-08T13:04:14Z",
+      "type": "artifact.drafted",
+      "actor": "x-ba"
+    },
+    {
+      "seq": 7,
+      "at": "2026-12-08T13:04:14Z",
+      "type": "artifact.drafted",
+      "actor": "x-ui"
+    },
+    {
+      "seq": 8,
+      "at": "2026-12-08T13:04:14Z",
+      "type": "artifact.drafted",
+      "actor": "x-fe"
+    },
+    {
+      "seq": 9,
+      "at": "2026-12-08T13:04:14Z",
+      "type": "artifact.drafted",
+      "actor": "x-ba"
+    },
+    {
+      "seq": 10,
+      "at": "2026-12-08T13:04:14Z",
+      "type": "artifact.drafted",
+      "actor": "x-fe"
+    },
+    {
+      "seq": 11,
+      "at": "2026-12-08T13:04:14Z",
+      "type": "item.step.done",
+      "actor": "i3-pipeline"
+    },
+    {
+      "seq": 12,
+      "at": "2026-12-08T13:04:15Z",
+      "type": "artifact.drafted",
+      "actor": "x-ui"
+    },
+    {
+      "seq": 13,
+      "at": "2026-12-08T13:04:15Z",
+      "type": "artifact.drafted",
+      "actor": "x-fe"
+    },
+    {
+      "seq": 14,
+      "at": "2026-12-08T13:04:15Z",
+      "type": "artifact.drafted",
+      "actor": "x-qa"
+    },
+    {
+      "seq": 15,
+      "at": "2026-12-08T13:04:15Z",
+      "type": "artifact.drafted",
+      "actor": "x-fe"
+    },
+    {
+      "seq": 16,
+      "at": "2026-12-08T13:04:15Z",
+      "type": "artifact.drafted",
+      "actor": "x-fe"
+    },
+    {
+      "seq": 17,
+      "at": "2026-12-08T13:04:15Z",
+      "type": "artifact.drafted",
+      "actor": "x-qa"
+    },
+    {
+      "seq": 18,
+      "at": "2026-12-08T13:04:15Z",
+      "type": "artifact.drafted",
+      "actor": "x-ba"
+    },
+    {
+      "seq": 19,
+      "at": "2026-12-08T13:04:15Z",
+      "type": "artifact.drafted",
+      "actor": "x-fe"
+    },
+    {
+      "seq": 20,
+      "at": "2026-12-08T13:04:15Z",
+      "type": "artifact.drafted",
+      "actor": "x-qa"
+    },
+    {
+      "seq": 21,
+      "at": "2026-12-08T13:04:15Z",
+      "type": "artifact.drafted",
+      "actor": "x-ba"
+    },
+    {
+      "seq": 22,
+      "at": "2026-12-08T13:04:15Z",
+      "type": "artifact.drafted",
+      "actor": "x-fe"
+    },
+    {
+      "seq": 23,
+      "at": "2026-12-08T13:04:15Z",
+      "type": "artifact.drafted",
+      "actor": "x-ba"
+    },
+    {
+      "seq": 24,
+      "at": "2026-12-08T13:04:15Z",
+      "type": "artifact.drafted",
+      "actor": "x-fe"
+    },
+    {
+      "seq": 25,
+      "at": "2026-12-08T13:04:15Z",
+      "type": "artifact.drafted",
+      "actor": "x-fe"
+    },
+    {
+      "seq": 26,
+      "at": "2026-12-08T13:04:15Z",
+      "type": "item.step.done",
+      "actor": "i3-pipeline"
+    },
+    {
+      "seq": 27,
+      "at": "2026-12-08T13:04:15Z",
+      "type": "commit.created",
+      "actor": "i3-pipeline"
+    },
+    {
+      "seq": 28,
+      "at": "2026-12-08T13:04:15Z",
+      "type": "item.step.done",
+      "actor": "i3-pipeline"
+    },
+    {
+      "seq": 29,
+      "at": "2026-12-08T13:04:45Z",
+      "type": "test.run",
+      "actor": "x-qa"
+    },
+    {
+      "seq": 30,
+      "at": "2026-12-08T13:04:45Z",
+      "type": "item.step.done",
+      "actor": "i3-pipeline"
+    },
+    {
+      "seq": 31,
+      "at": "2026-12-08T13:04:46Z",
+      "type": "build.succeeded",
+      "actor": "x-ops"
+    },
+    {
+      "seq": 32,
+      "at": "2026-12-08T13:04:46Z",
+      "type": "item.step.done",
+      "actor": "i3-pipeline"
+    },
+    {
+      "seq": 33,
+      "at": "2026-12-08T13:04:46Z",
+      "type": "item.waiting",
+      "actor": "i3-pipeline"
+    },
+    {
+      "seq": 34,
+      "at": "2026-12-08T13:04:46Z",
+      "type": "item.verified",
+      "actor": "i3-pipeline"
+    },
+    {
+      "seq": 35,
+      "at": "2026-12-08T13:04:50Z",
+      "type": "check.decided",
+      "actor": "BA"
+    },
+    {
+      "seq": 36,
+      "at": "2026-12-08T13:04:50Z",
+      "type": "defect.created",
+      "actor": "BA"
+    },
+    {
+      "seq": 37,
+      "at": "2026-12-08T13:04:50Z",
+      "type": "item.created",
+      "actor": "BA"
+    },
+    {
+      "seq": 38,
+      "at": "2026-12-08T13:04:50Z",
+      "type": "check.decided",
+      "actor": "BA"
+    },
+    {
+      "seq": 39,
+      "at": "2026-12-08T13:04:51Z",
+      "type": "artifact.drafted",
+      "actor": "DA"
+    },
+    {
+      "seq": 40,
+      "at": "2026-12-08T13:04:52Z",
+      "type": "item.created",
+      "actor": "BA"
+    },
+    {
+      "seq": 41,
+      "at": "2026-12-08T13:04:52Z",
+      "type": "item.admitted",
+      "actor": "DA"
+    },
+    {
+      "seq": 42,
+      "at": "2026-12-08T13:04:52Z",
+      "type": "item.run.started",
+      "actor": "DA"
+    },
+    {
+      "seq": 43,
+      "at": "2026-12-08T13:04:52Z",
+      "type": "artifact.drafted",
+      "actor": "x-ba"
+    },
+    {
+      "seq": 44,
+      "at": "2026-12-08T13:04:52Z",
+      "type": "artifact.drafted",
+      "actor": "x-ui"
+    },
+    {
+      "seq": 45,
+      "at": "2026-12-08T13:04:52Z",
+      "type": "artifact.drafted",
+      "actor": "x-fe"
+    },
+    {
+      "seq": 46,
+      "at": "2026-12-08T13:04:52Z",
+      "type": "item.step.done",
+      "actor": "i3-pipeline"
+    },
+    {
+      "seq": 47,
+      "at": "2026-12-08T13:04:52Z",
+      "type": "artifact.drafted",
+      "actor": "x-ui"
+    },
+    {
+      "seq": 48,
+      "at": "2026-12-08T13:04:52Z",
+      "type": "artifact.drafted",
+      "actor": "x-fe"
+    },
+    {
+      "seq": 49,
+      "at": "2026-12-08T13:04:52Z",
+      "type": "artifact.drafted",
+      "actor": "x-qa"
+    },
+    {
+      "seq": 50,
+      "at": "2026-12-08T13:04:52Z",
+      "type": "artifact.drafted",
+      "actor": "x-fe"
+    },
+    {
+      "seq": 51,
+      "at": "2026-12-08T13:04:52Z",
+      "type": "artifact.drafted",
+      "actor": "x-qa"
+    },
+    {
+      "seq": 52,
+      "at": "2026-12-08T13:04:52Z",
+      "type": "artifact.drafted",
+      "actor": "x-ba"
+    },
+    {
+      "seq": 53,
+      "at": "2026-12-08T13:04:52Z",
+      "type": "artifact.drafted",
+      "actor": "x-fe"
+    },
+    {
+      "seq": 54,
+      "at": "2026-12-08T13:04:52Z",
+      "type": "artifact.drafted",
+      "actor": "x-qa"
+    },
+    {
+      "seq": 55,
+      "at": "2026-12-08T13:04:52Z",
+      "type": "artifact.drafted",
+      "actor": "x-ba"
+    },
+    {
+      "seq": 56,
+      "at": "2026-12-08T13:04:52Z",
+      "type": "artifact.drafted",
+      "actor": "x-fe"
+    },
+    {
+      "seq": 57,
+      "at": "2026-12-08T13:04:53Z",
+      "type": "artifact.drafted",
+      "actor": "x-ba"
+    },
+    {
+      "seq": 58,
+      "at": "2026-12-08T13:04:53Z",
+      "type": "artifact.drafted",
+      "actor": "x-fe"
+    },
+    {
+      "seq": 59,
+      "at": "2026-12-08T13:04:53Z",
+      "type": "artifact.drafted",
+      "actor": "x-fe"
+    },
+    {
+      "seq": 60,
+      "at": "2026-12-08T13:04:53Z",
+      "type": "item.step.done",
+      "actor": "i3-pipeline"
+    },
+    {
+      "seq": 61,
+      "at": "2026-12-08T13:04:53Z",
+      "type": "commit.created",
+      "actor": "i3-pipeline"
+    },
+    {
+      "seq": 62,
+      "at": "2026-12-08T13:04:53Z",
+      "type": "item.step.done",
+      "actor": "i3-pipeline"
+    },
+    {
+      "seq": 63,
+      "at": "2026-12-08T13:05:10Z",
+      "type": "test.run",
+      "actor": "x-qa"
+    },
+    {
+      "seq": 64,
+      "at": "2026-12-08T13:05:10Z",
+      "type": "item.step.done",
+      "actor": "i3-pipeline"
+    },
+    {
+      "seq": 65,
+      "at": "2026-12-08T13:05:11Z",
+      "type": "build.succeeded",
+      "actor": "x-ops"
+    },
+    {
+      "seq": 66,
+      "at": "2026-12-08T13:05:11Z",
+      "type": "item.step.done",
+      "actor": "i3-pipeline"
+    },
+    {
+      "seq": 67,
+      "at": "2026-12-08T13:05:11Z",
+      "type": "item.waiting",
+      "actor": "i3-pipeline"
+    },
+    {
+      "seq": 68,
+      "at": "2026-12-08T13:05:11Z",
+      "type": "item.verified",
+      "actor": "i3-pipeline"
+    },
+    {
+      "seq": 69,
+      "at": "2026-12-08T13:05:12Z",
+      "type": "check.decided",
+      "actor": "BA"
+    },
+    {
+      "seq": 70,
+      "at": "2026-12-08T13:05:13Z",
+      "type": "gate.evaluated",
+      "actor": "SA"
+    },
+    {
+      "seq": 71,
+      "at": "2026-12-08T13:05:13Z",
+      "type": "tag.created",
+      "actor": "SA"
+    }
+  ]
+}
