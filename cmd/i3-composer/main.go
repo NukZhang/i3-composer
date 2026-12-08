@@ -142,6 +142,17 @@ func run() error {
 			return fmt.Errorf("配置 Agent 会话：%w", err)
 		}
 	}
+	if path := os.Getenv("I3_SESSION_PROJECT_AUTH_FILE"); path != "" {
+		if err := srv.ConfigureAgentSessionProject(path); err != nil {
+			return fmt.Errorf("配置项目会话：%w", err)
+		}
+	}
+	if path := os.Getenv("I3_SESSION_CLI_PILOT_FILE"); path != "" {
+		if err := configureProjectSessionCLI(srv, path, webDir, artifacts.New(artDir).Root(),
+			os.Getenv("I3_SESSION_TRANSCRIPT_DIR"), workDir); err != nil {
+			return fmt.Errorf("配置项目会话执行器：%w", err)
+		}
+	}
 	srv.WfName = wfName
 	srv.LocalPort = bff.PortOfAddr(addr)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -354,6 +365,11 @@ func run() error {
 	// 每一次事实落链（包括 workflow activity 写的）都通知 SSE：前端收到后重拉全量投影。
 	// 这样「页面自动推进」不依赖某个 handler 是否记得调 publish。
 	log.Notify = srv.NotifyChange
+	waitSessionQueue, err := srv.StartAgentSessionQueue(ctx)
+	if err != nil {
+		return err
+	}
+	defer waitSessionQueue()
 	go srv.RunGitLabSIT(ctx)
 	<-ctx.Done()
 	slog.Info("收尾中…")

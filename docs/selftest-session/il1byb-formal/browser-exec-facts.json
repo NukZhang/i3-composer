@@ -1,0 +1,28 @@
+{
+  "facts": [
+    {
+      "seq": 29,
+      "type": "test.run",
+      "payload": {
+        "id": "US-07",
+        "commit": "1.0.1",
+        "pass": 1,
+        "total": 1,
+        "digest": null,
+        "sandbox": "ac62c0b13f4f14ee79fce7cb348bb6d37cccc97c7562d81f47448598599b6c42"
+      }
+    },
+    {
+      "seq": 31,
+      "type": "build.succeeded",
+      "payload": {
+        "id": "US-07",
+        "commit": "1.0.1",
+        "pass": null,
+        "total": null,
+        "digest": "sha256:a5a4787c4a3c27ae62463ed1231cef8c5f1cdc96501624ff2870b52a237c4e9e",
+        "sandbox": null
+      }
+    }
+  ]
+}

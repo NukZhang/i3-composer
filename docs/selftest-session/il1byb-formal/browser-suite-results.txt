@@ -1,0 +1,5 @@
+acceptance_v32 SUMMARY 78/78 passed
+acceptance_exec SUMMARY 41/41 passed
+acceptance_flow SUMMARY 43/43 passed
+acceptance_full SUMMARY 22/22 passed
+acceptance_v26 SUMMARY 80/80 passed

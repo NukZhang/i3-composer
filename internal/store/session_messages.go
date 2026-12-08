@@ -1,0 +1,187 @@
+package store
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+
+	"github.com/zhangkun/i3-composer/internal/artifacts"
+	"github.com/zhangkun/i3-composer/internal/domain"
+)
+
+var sessionEvidenceKey = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$`)
+
+const (
+	SessionPilotIndex           = "@session/pilot-index"
+	FactSessionIndexed          = "session.indexed"
+	FactSessionBound            = "session.bound"
+	FactSessionMessagePosted    = "message.posted"
+	FactSessionTurnStarted      = "session.turn.started"
+	FactSessionTurnFailed       = "session.turn.failed"
+	FactSessionEvidenceRecorded = "session.evidence.recorded"
+)
+
+type SessionIndexed struct {
+	SessionID string `json:"sessionId"`
+}
+
+type SessionMessage struct {
+	ID   string               `json:"messageId"`
+	Mode string               `json:"mode"`
+	Ref  SessionTranscriptRef `json:"ref"`
+}
+
+type SessionMessageRecord struct {
+	SessionMessage
+	State string
+}
+
+type SessionTurnFailure struct {
+	MessageID string `json:"messageId"`
+	Code      string `json:"code"`
+	Unknown   bool   `json:"unknown,omitempty"`
+}
+
+type SessionTurnStarted struct {
+	MessageID   string `json:"messageId"`
+	ExecutionID string `json:"executionId,omitempty"`
+}
+
+// SessionEvidence 由服务端可信生产者在校验来源后落链。试点草稿没有这些生产者。
+type SessionEvidence struct {
+	Kind   string `json:"kind"`
+	ID     string `json:"id"`
+	State  string `json:"state,omitempty"`
+	Name   string `json:"name,omitempty"`
+	Digest string `json:"digest,omitempty"`
+	Level  string `json:"level,omitempty"`
+}
+
+type SessionEventRecord struct {
+	Seq       int
+	At        string
+	Kind      string
+	MessageID string
+	TurnID    string
+	State     string
+	Speaker   string
+	Code      string
+	Unknown   bool
+	Ref       SessionTranscriptRef
+	Evidence  SessionEvidence
+}
+
+func (v *SessionView) FindMessage(id string) *SessionMessageRecord {
+	for i := range v.Messages {
+		if v.Messages[i].ID == id {
+			return &v.Messages[i]
+		}
+	}
+	return nil
+}
+
+func sessionMessageError(f Fact) error {
+	return fmt.Errorf("会话消息事实无效，序号 %d", f.Seq)
+}
+
+func (v *SessionView) event(f Fact, kind, messageID string) SessionEventRecord {
+	v.Session.LastActiveAt = f.At
+	return SessionEventRecord{Seq: f.Seq, At: f.At, Kind: kind, MessageID: messageID}
+}
+
+func (v *SessionView) projectSessionMessage(f Fact) error {
+	if f.Type == FactSessionBound {
+		var binding domain.SessionBinding
+		if err := json.Unmarshal(f.Payload, &binding); err != nil || f.Seq != 2 || v.Session.ID == "" ||
+			binding.ProjectID == "" || binding != domain.CoordinatorSessionBinding(binding.ProjectID, v.Session.ID) {
+			return sessionMessageError(f)
+		}
+		v.Session.Binding = &binding
+		return nil
+	}
+	if v.Session.Binding == nil {
+		return sessionMessageError(f)
+	}
+	switch f.Type {
+	case FactSessionMessagePosted:
+		var message SessionMessage
+		if err := json.Unmarshal(f.Payload, &message); err != nil || message.ID == "" || message.Mode != "queue" ||
+			v.FindMessage(message.ID) != nil || v.FindSteer(message.ID) != nil || !artifacts.ValidDigest(message.Ref.Digest) || message.Ref.Bytes <= 0 ||
+			(f.Actor != "BA" && f.Actor != "PA") {
+			return sessionMessageError(f)
+		}
+		v.Messages = append(v.Messages, SessionMessageRecord{SessionMessage: message, State: "queued"})
+		e := v.event(f, "text", message.ID)
+		e.State, e.Speaker, e.Ref = "queued", "human", message.Ref
+		v.Events = append(v.Events, e)
+	case FactSessionTurnStarted:
+		var started SessionTurnStarted
+		if err := json.Unmarshal(f.Payload, &started); err != nil || v.Active != "" ||
+			(started.ExecutionID != "" && !sessionEvidenceKey.MatchString(started.ExecutionID)) {
+			return sessionMessageError(f)
+		}
+		for i := range v.Messages {
+			if message := &v.Messages[i]; message.State == "queued" {
+				if message.ID != started.MessageID {
+					return sessionMessageError(f)
+				}
+				message.State, v.Active = "running", message.ID
+				v.ExecutionID = started.ExecutionID
+				e := v.event(f, "progress", message.ID)
+				e.State = "claimed"
+				v.Events = append(v.Events, e)
+				return nil
+			}
+		}
+		return sessionMessageError(f)
+	case FactSessionTurnFailed:
+		var failed SessionTurnFailure
+		if err := json.Unmarshal(f.Payload, &failed); err != nil || !sessionEvidenceKey.MatchString(failed.Code) {
+			return sessionMessageError(f)
+		}
+		return v.finishSessionMessage(f, failed.MessageID, SessionTranscriptRef{}, failed.Code, failed.Unknown)
+	case FactSessionEvidenceRecorded:
+		var evidence SessionEvidence
+		if err := json.Unmarshal(f.Payload, &evidence); err != nil || !sessionEvidenceKey.MatchString(evidence.ID) || !evidence.valid() {
+			return sessionMessageError(f)
+		}
+		e := v.event(f, evidence.Kind, "")
+		e.Evidence = evidence
+		v.Events = append(v.Events, e)
+	}
+	return nil
+}
+
+func (v *SessionView) finishSessionMessage(f Fact, id string, ref SessionTranscriptRef, code string, unknown bool) error {
+	if id == "" || v.Active != id {
+		return sessionMessageError(f)
+	}
+	v.Active = ""
+	v.ExecutionID = ""
+	v.Runtime = domain.SessionRuntimeBinding{}
+	message := v.FindMessage(id)
+	if code != "" {
+		message.State = "failed"
+		e := v.event(f, "error", id)
+		e.Code, e.Unknown = code, unknown
+		v.Events = append(v.Events, e)
+		return nil
+	}
+	message.State = "completed"
+	e := v.event(f, "text", id)
+	e.State, e.Speaker, e.Ref = "completed", "superagent", ref
+	v.Events = append(v.Events, e)
+	return nil
+}
+
+func (e SessionEvidence) valid() bool {
+	switch e.Kind {
+	case "tool":
+		return sessionEvidenceKey.MatchString(e.Name) && (e.State == "completed" || e.State == "failed")
+	case "artifact":
+		return sessionEvidenceKey.MatchString(e.Name) && artifacts.ValidDigest(e.Digest)
+	case "decision":
+		return (e.Level == "L0" || e.Level == "L1" || e.Level == "L2") && (e.State == "requested" || e.State == "resolved")
+	}
+	return false
+}

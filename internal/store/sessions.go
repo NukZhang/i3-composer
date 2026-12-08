@@ -50,6 +50,13 @@ type SessionView struct {
 	OwnerDigest string
 	Seq         int
 	Turns       []SessionTurnRecord
+	Messages    []SessionMessageRecord
+	Active      string
+	ExecutionID string
+	ThreadID    string
+	Runtime     domain.SessionRuntimeBinding
+	Steers      []SessionSteerRecord
+	Events      []SessionEventRecord
 }
 
 // ProjectSession 只读事实，不必打开制品就能重放会话摘要和轮次索引。
@@ -79,8 +86,21 @@ func ProjectSession(id string, facts []Fact) (SessionView, error) {
 				return SessionView{}, fmt.Errorf("会话转录引用无效，序号 %d", f.Seq)
 			}
 			turnIDs[p.ID] = true
+			if view.Session.Binding != nil {
+				if err := view.finishSessionMessage(f, p.ID, p.Ref, "", false); err != nil {
+					return SessionView{}, err
+				}
+			}
 			view.Turns = append(view.Turns, SessionTurnRecord{SessionTurn: p, Seq: f.Seq, At: f.At})
 			view.Session.LastActiveAt = f.At
+		case FactSessionBound, FactSessionMessagePosted, FactSessionTurnStarted, FactSessionTurnFailed, FactSessionEvidenceRecorded:
+			if err := view.projectSessionMessage(f); err != nil {
+				return SessionView{}, err
+			}
+		case FactSessionRuntimeBound, FactSessionSteerRequested, FactSessionSteerConsumed, FactSessionSteerUnknown:
+			if err := view.projectSessionSteer(f); err != nil {
+				return SessionView{}, err
+			}
 		}
 	}
 	view.Session.TurnCount = len(view.Turns)

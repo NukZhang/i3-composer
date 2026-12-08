@@ -1,0 +1,751 @@
+{
+  "upstream": "426238bfe773a1dadf1cf04d271de016a70c9cee",
+  "retainedSlice": "9b1e6222af774d3143c98ec4d77d2f4aed2530e2",
+  "firstIntegrationBinarySHA256": "474cd344d29a6131383e9068a070bf1738af92b9aaa0f9ea5a7a417474feed93",
+  "integrationBinarySHA256": "9a8395d6f60c969266c2c5740bcb3cf5e30b5212c6b0b6695bc716ee58292a42",
+  "upstreamBinarySHA256": "4b79c10c1fa02af012947c333220d28ff9e3ea1d7b02ac5849f69141cc90ba15",
+  "stateTests": {
+    "select": "^(TestAgentSession|TestSessionEventEvidence)",
+    "pass": [
+      "--- PASS: TestAgentSessionPilotQueueAndEvents (1.13s)",
+      "--- PASS: TestAgentSessionPilotRejectsBeforeWritesAndKeepsLegacy (0.14s)",
+      "--- PASS: TestAgentSessionPilotRestartsWithoutReplayingInterruptedTurn (1.18s)",
+      "--- PASS: TestSessionEventEvidenceExposesOnlyTypedSummary (0.00s)",
+      "--- PASS: TestAgentSessionPilotSteerRequiresMatchingConsumption (2.77s)",
+      "--- PASS: TestAgentSessionPilotRestartDoesNotRedeliverSavedSteerIntent (0.67s)",
+      "--- PASS: TestAgentSessionRestoresHistoryAndHidesTranscript (0.05s)",
+      "--- PASS: TestAgentSessionRequiresTrustedIdentityBeforeWrites (0.05s)",
+      "--- PASS: TestAgentSessionConcurrentWritersAndOldRetry (2.08s)"
+    ],
+    "assertions": [
+      "持久队列 HTTP=202, 插话 HTTP=501, 执行器调用=2, 游标事件=6, 事实=[session.created session.bound message.posted session.turn.started message.posted session.appended session.turn.started session.appended], 公开通知=0",
+      "拒绝请求未推进索引或会话序号，制品、模型调用与通知均为零，原有会话可续轮，审核角色仅见元数据",
+      "执行器重装配后 A=SESSION_TURN_INTERRUPTED(unknown=true), B=session.appended, 非重复调用总数=2",
+      "接缝夹具 exact，投递次数=1，结果事实=session.steer.consumed，队列条数=1",
+      "接缝夹具 receipt_only，投递次数=1，结果事实=session.steer.unknown，队列条数=1",
+      "接缝夹具 other_turn，投递次数=1，结果事实=session.steer.unknown，队列条数=1",
+      "接缝夹具 other_execution，投递次数=1，结果事实=session.steer.unknown，队列条数=1",
+      "重启重试：已保存的插话意图仍为 Unknown，再投递和转排队次数均为零"
+    ],
+    "goResult": [
+      "ok  \tgithub.com/zhangkun/i3-composer/internal/bff\t20.676s"
+    ]
+  },
+  "engineering": {
+    "goParallelFailure": [
+      "--- FAIL: TestFilesBuildsServiceFromChangedRules (24.64s)"
+    ],
+    "goPackagesSerial": [
+      "ok  \tgithub.com/zhangkun/i3-composer/cmd/i3-composer\t4.626s",
+      "ok  \tgithub.com/zhangkun/i3-composer/internal/agentexec\t0.428s",
+      "ok  \tgithub.com/zhangkun/i3-composer/internal/artifacts\t0.406s",
+      "ok  \tgithub.com/zhangkun/i3-composer/internal/bff\t23.840s",
+      "ok  \tgithub.com/zhangkun/i3-composer/internal/codegen\t3.220s",
+      "ok  \tgithub.com/zhangkun/i3-composer/internal/codegen/materialinbound\t0.444s",
+      "ok  \tgithub.com/zhangkun/i3-composer/internal/dapr\t1.057s",
+      "ok  \tgithub.com/zhangkun/i3-composer/internal/deployer\t0.674s",
+      "ok  \tgithub.com/zhangkun/i3-composer/internal/domain\t0.479s",
+      "ok  \tgithub.com/zhangkun/i3-composer/internal/dshrunner\t0.618s",
+      "ok  \tgithub.com/zhangkun/i3-composer/internal/gitcred\t0.478s",
+      "ok  \tgithub.com/zhangkun/i3-composer/internal/gitlab\t0.543s",
+      "ok  \tgithub.com/zhangkun/i3-composer/internal/logsafe\t0.643s",
+      "ok  \tgithub.com/zhangkun/i3-composer/internal/pipeline\t17.179s",
+      "ok  \tgithub.com/zhangkun/i3-composer/internal/scm\t0.459s",
+      "ok  \tgithub.com/zhangkun/i3-composer/internal/specgen\t8.460s",
+      "ok  \tgithub.com/zhangkun/i3-composer/internal/store\t0.871s",
+      "ok  \tgithub.com/zhangkun/i3-composer/internal/wf\t4.656s"
+    ],
+    "vite": [
+      "✓ built in 1.69s"
+    ]
+  },
+  "browser": {
+    "integration": [
+      {
+        "suite": "v32",
+        "exit": 0,
+        "pass": 78,
+        "fail": []
+      },
+      {
+        "suite": "exec",
+        "exit": 2,
+        "pass": 11,
+        "fail": [
+          "FAIL 1 workflow 五步跑完，停在「打 tag」 :: {\"run\":\"blocked\",\"step\":3,\"blocked\":\"测试未通过：无法确认自动测试沙箱已回收，请联系运维核对本次测试容器\"}",
+          "FAIL 3 账本里有 test.run 事实",
+          "FAIL 3 测试条数是真跑出来的（总数 = 用例数）",
+          "FAIL 3 测试没有失败项",
+          "FAIL 4 构建产物 digest 是 sha256 内容摘要",
+          "FAIL 5 质量报告里看得到真证据（测试条数 / digest） :: {\"digest\":\"undefined\",\"shown\":\"\",\"hasPass\":true,\"unit\":\"exec26120802\"}",
+          "FAIL 5 判不了的门禁用问号且不计入通过数（#78、#95） :: {\"summary\":{\"text\":\"2/6 通过 · 3 判不了\",\"warning\":true},\"visualMark\":\"?\",\"specMark\":\"?\",\"structureMark\":\"?\",\"unknown\":[\"spec\",\"structure\",\"visual\"]}",
+          "FAIL 5 已构建单元的启动预览仍以运行凭据为准（#72） :: {\"unit\":\"exec26120802\",\"commit\":\"1.0.1\",\"digest\":null,\"status\":true,\"fakeStatus\":false,\"actions\":0,\"links\":0,\"runtimeFacts\":0}",
+          "FAIL 5 脚手架检查完成后，工作项列表与详情均显示「待打 tag」（#74） :: {\"backlogGateVisible\":false,\"badge\":{\"text\":\"受阻\",\"cls\":\"cr-state blocked\"}}"
+        ]
+      },
+      {
+        "suite": "flow",
+        "exit": 0,
+        "pass": 43,
+        "fail": []
+      },
+      {
+        "suite": "full",
+        "exit": 0,
+        "pass": 22,
+        "fail": []
+      },
+      {
+        "suite": "v26",
+        "exit": 0,
+        "pass": 80,
+        "fail": []
+      }
+    ],
+    "mainControl": [
+      {
+        "suite": "v32",
+        "exit": 0,
+        "pass": 78,
+        "fail": []
+      },
+      {
+        "suite": "exec",
+        "exit": 0,
+        "pass": 41,
+        "fail": []
+      },
+      {
+        "suite": "flow",
+        "exit": 0,
+        "pass": 43,
+        "fail": []
+      },
+      {
+        "suite": "full",
+        "exit": 0,
+        "pass": 22,
+        "fail": []
+      },
+      {
+        "suite": "v26",
+        "exit": 0,
+        "pass": 80,
+        "fail": []
+      }
+    ],
+    "finalIntegration": [
+      {
+        "suite": "v32",
+        "exit": 0,
+        "pass": 78,
+        "fail": []
+      },
+      {
+        "suite": "exec",
+        "exit": 0,
+        "pass": 41,
+        "fail": []
+      },
+      {
+        "suite": "flow",
+        "exit": 0,
+        "pass": 43,
+        "fail": []
+      },
+      {
+        "suite": "full",
+        "exit": 0,
+        "pass": 22,
+        "fail": []
+      },
+      {
+        "suite": "v26",
+        "exit": 0,
+        "pass": 80,
+        "fail": []
+      }
+    ],
+    "integrationHealth": {
+      "ok": true,
+      "pubsub": {
+        "checked": true,
+        "detail": "sidecar 的 app-port=8080，与本实例一致",
+        "localPort": 8080,
+        "ok": true,
+        "sidecarAddress": "app",
+        "sidecarAppPort": 8080
+      }
+    },
+    "controlHealth": {
+      "ok": true,
+      "pubsub": {
+        "checked": true,
+        "detail": "sidecar 的 app-port=8080，与本实例一致",
+        "localPort": 8080,
+        "ok": true,
+        "sidecarAddress": "app",
+        "sidecarAppPort": 8080
+      }
+    },
+    "finalIntegrationHealth": {
+      "ok": true,
+      "pubsub": {
+        "checked": true,
+        "detail": "sidecar 的 app-port=8080，与本实例一致",
+        "localPort": 8080,
+        "ok": true,
+        "sidecarAddress": "app",
+        "sidecarAppPort": 8080
+      }
+    },
+    "v32": {
+      "run": "26120802",
+      "batch": {
+        "id": "REL-20261208-01",
+        "proj": "p1",
+        "env": "SIT",
+        "mode": "full",
+        "by": "SA",
+        "at": "12-08 10:42",
+        "status": "active",
+        "units": [
+          {
+            "id": "qa",
+            "name": "交付质检 Agent",
+            "kind": "agent",
+            "agentId": "qa-agent",
+            "tag": "v1.0.0",
+            "commit": "1.0.1",
+            "digest": "sha256:bdbd7f0ea50958307ab7f0a92bcb9759694e56cecce947bc74e434e8299f0892",
+            "binary": false,
+            "status": "activated"
+          },
+          {
+            "id": "dun",
+            "name": "催缴策略",
+            "kind": "pbc",
+            "tag": "v2.0.0",
+            "commit": "1.0.1",
+            "digest": "sha256:15e35bedab3a46176a74849f9c8510c52fdd9ea38db4cd4ff1199372ac59495e",
+            "binary": true,
+            "url": "http://127.0.0.1:32951",
+            "runtimeId": "LFZR2LNB6RNCPRGFNI7EQ2BN53",
+            "status": "deployed",
+            "healthUrl": "/api/projects/p1/releases/REL-20261208-01/units/dun/health",
+            "browserUrl": "/api/projects/p1/releases/REL-20261208-01/units/dun/open"
+          }
+        ]
+      },
+      "facts": [
+        {
+          "seq": 11,
+          "type": "tag.created",
+          "actor": "seed",
+          "payload": {
+            "commit": "1.0.1",
+            "digest": "sha256:15e35bedab3a46176a74849f9c8510c52fdd9ea38db4cd4ff1199372ac59495e",
+            "tag": "v2.0.0"
+          }
+        },
+        {
+          "seq": 21,
+          "type": "deploy.succeeded",
+          "actor": "SA",
+          "payload": {
+            "at": "12-08 10:42",
+            "batch": "REL-20261208-01",
+            "by": "SA",
+            "commit": "1.0.1",
+            "env": "SIT",
+            "id": "release",
+            "status": "success",
+            "tag": "v2.0.0",
+            "url": "http://127.0.0.1:32951"
+          }
+        },
+        {
+          "seq": 22,
+          "type": "deploy.rolledback",
+          "actor": "SA",
+          "payload": {
+            "at": "12-08 10:42",
+            "batch": "REL-20261208-01",
+            "reason": "整批回滚：验收回滚",
+            "url": "http://127.0.0.1:32951"
+          }
+        },
+        {
+          "seq": 24,
+          "type": "deploy.succeeded",
+          "actor": "SA",
+          "payload": {
+            "at": "12-08 10:42",
+            "batch": "REL-20261208-02",
+            "by": "SA",
+            "commit": "1.0.1",
+            "env": "预发",
+            "id": "release",
+            "status": "success",
+            "tag": "v2.0.0",
+            "url": "http://127.0.0.1:33029"
+          }
+        }
+      ]
+    },
+    "execBlocked": [
+      {
+        "seq": 29,
+        "type": "item.blocked",
+        "actor": "i3-pipeline",
+        "payload": {
+          "by": "i3-pipeline",
+          "id": "US-07",
+          "reason": "测试未通过：无法确认自动测试沙箱已回收，请联系运维核对本次测试容器"
+        }
+      }
+    ],
+    "flow": {
+      "sessionRole": "BA",
+      "unit": "flow26120802",
+      "tag": {
+        "commit": "1.0.2",
+        "digest": "sha256:7e1e8dca6d94d4f0688835ca1862d9743f4b7317e38c26fb36f6f2beef640d84",
+        "pooled": true,
+        "tag": "v1.0.0",
+        "unit": "flow26120802"
+      },
+      "test": {
+        "id": "US-08",
+        "commit": "1.0.2",
+        "pass": 1,
+        "total": 1,
+        "scope": "scaffold",
+        "sandbox": "fca178b0d5d159bfdc8f13c7705be99fdc8ee39e754c7f649c44d5cede444966",
+        "at": "2026-12-08T10:46:31Z",
+        "by": "x-qa"
+      },
+      "facts": [
+        {
+          "actor": "BA",
+          "at": "2026-12-08T10:46:32Z",
+          "payload": {
+            "by": "BA",
+            "commit": "1.0.2",
+            "digest": "sha256:7e1e8dca6d94d4f0688835ca1862d9743f4b7317e38c26fb36f6f2beef640d84",
+            "tag": "v1.0.0",
+            "treeSha": "sha256:72af931a3c8d"
+          },
+          "seq": 74,
+          "type": "tag.created"
+        },
+        {
+          "actor": "BA",
+          "at": "2026-12-08T10:46:32Z",
+          "payload": {
+            "at": "12-08 10:46",
+            "by": "BA",
+            "commit": "1.0.2",
+            "id": "AT-01",
+            "st": "pass"
+          },
+          "seq": 72,
+          "type": "check.decided"
+        },
+        {
+          "actor": "BA",
+          "at": "2026-12-08T10:46:32Z",
+          "payload": {
+            "at": "12-08 10:46",
+            "by": "BA",
+            "commit": "1.0.2",
+            "id": "AT-01",
+            "st": "pass"
+          },
+          "seq": 71,
+          "type": "check.decided"
+        },
+        {
+          "actor": "BA",
+          "at": "2026-12-08T10:45:50Z",
+          "payload": {
+            "id": "US-08"
+          },
+          "seq": 41,
+          "type": "item.run.started"
+        },
+        {
+          "actor": "BA",
+          "at": "2026-12-08T10:45:07Z",
+          "payload": {
+            "id": "US-09"
+          },
+          "seq": 7,
+          "type": "item.run.started"
+        },
+        {
+          "actor": "BA",
+          "at": "2026-12-08T10:45:06Z",
+          "payload": {
+            "at": "12-08 10:45",
+            "by": "BA",
+            "env": "test",
+            "id": "US-09",
+            "kind": "Story",
+            "mode": "fast",
+            "owner": "—",
+            "pbc": "flow26120802",
+            "pt": 3,
+            "run": "idea",
+            "st": "todo",
+            "step": 0,
+            "t": "只写了标题-1796726706884",
+            "type": "feature"
+          },
+          "seq": 3,
+          "type": "item.created"
+        },
+        {
+          "actor": "BA",
+          "at": "2026-12-08T10:45:06Z",
+          "payload": {
+            "accept": [
+              "当业主提交缴费单，则应生成幂等键且重复提交不重复入账"
+            ],
+            "acceptBy": "BA 业务",
+            "at": "12-08 10:45",
+            "by": "BA",
+            "complyBy": "SA 系统",
+            "data": [
+              "fee.bill.amount"
+            ],
+            "env": "test",
+            "id": "US-08",
+            "kind": "Story",
+            "mode": "fast",
+            "owner": "—",
+            "pbc": "flow26120802",
+            "pt": 3,
+            "run": "idea",
+            "st": "todo",
+            "step": 0,
+            "t": "写路径验收-1796726706466",
+            "type": "new"
+          },
+          "seq": 2,
+          "type": "item.created"
+        },
+        {
+          "actor": "BA",
+          "at": "2026-12-08T10:45:05Z",
+          "payload": {
+            "agentId": "",
+            "kind": "pbc",
+            "name": "写路径验收单元",
+            "profile": "",
+            "registrySeq": 13
+          },
+          "seq": 1,
+          "type": "unit.created"
+        }
+      ]
+    },
+    "finalRelease": {
+      "run": "26120804",
+      "batch": {
+        "id": "REL-20261208-01",
+        "proj": "p1",
+        "env": "SIT",
+        "mode": "full",
+        "by": "SA",
+        "at": "12-08 10:57",
+        "status": "active",
+        "units": [
+          {
+            "id": "qa",
+            "name": "交付质检 Agent",
+            "kind": "agent",
+            "agentId": "qa-agent",
+            "tag": "v1.0.0",
+            "commit": "1.0.1",
+            "digest": "sha256:bdbd7f0ea50958307ab7f0a92bcb9759694e56cecce947bc74e434e8299f0892",
+            "binary": false,
+            "status": "activated"
+          },
+          {
+            "id": "dun",
+            "name": "催缴策略",
+            "kind": "pbc",
+            "tag": "v2.0.0",
+            "commit": "1.0.1",
+            "digest": "sha256:15e35bedab3a46176a74849f9c8510c52fdd9ea38db4cd4ff1199372ac59495e",
+            "binary": true,
+            "url": "http://127.0.0.1:43933",
+            "runtimeId": "CBCCP3KU3P3JN75DSAKJRBG4VI",
+            "status": "deployed",
+            "healthUrl": "/api/projects/p1/releases/REL-20261208-01/units/dun/health",
+            "browserUrl": "/api/projects/p1/releases/REL-20261208-01/units/dun/open"
+          }
+        ]
+      },
+      "facts": [
+        {
+          "seq": 11,
+          "type": "tag.created",
+          "actor": "seed",
+          "payload": {
+            "commit": "1.0.1",
+            "digest": "sha256:15e35bedab3a46176a74849f9c8510c52fdd9ea38db4cd4ff1199372ac59495e",
+            "tag": "v2.0.0"
+          }
+        },
+        {
+          "seq": 21,
+          "type": "deploy.succeeded",
+          "actor": "SA",
+          "payload": {
+            "at": "12-08 10:57",
+            "batch": "REL-20261208-01",
+            "by": "SA",
+            "commit": "1.0.1",
+            "env": "SIT",
+            "id": "release",
+            "status": "success",
+            "tag": "v2.0.0",
+            "url": "http://127.0.0.1:43933"
+          }
+        },
+        {
+          "seq": 22,
+          "type": "deploy.rolledback",
+          "actor": "SA",
+          "payload": {
+            "at": "12-08 10:57",
+            "batch": "REL-20261208-01",
+            "reason": "整批回滚：验收回滚",
+            "url": "http://127.0.0.1:43933"
+          }
+        },
+        {
+          "seq": 24,
+          "type": "deploy.succeeded",
+          "actor": "SA",
+          "payload": {
+            "at": "12-08 10:57",
+            "batch": "REL-20261208-02",
+            "by": "SA",
+            "commit": "1.0.1",
+            "env": "预发",
+            "id": "release",
+            "status": "success",
+            "tag": "v2.0.0",
+            "url": "http://127.0.0.1:33107"
+          }
+        }
+      ]
+    },
+    "finalExecFacts": [
+      {
+        "seq": 29,
+        "type": "test.run",
+        "actor": "x-qa",
+        "payload": {
+          "by": "x-qa",
+          "commit": "1.0.1",
+          "failures": null,
+          "id": "US-07",
+          "pass": 1,
+          "sandbox": "518e54ada73f3291e69caedaa2812705a23797f31fff3f11572c31f3df96c29c",
+          "scope": "scaffold",
+          "total": 1
+        }
+      },
+      {
+        "seq": 31,
+        "type": "build.succeeded",
+        "actor": "x-ops",
+        "payload": {
+          "binary": true,
+          "commit": "1.0.1",
+          "digest": "sha256:9fba7dec89c925967edc8316df2be518375321d78bcbc04196a2b9b659807f8b",
+          "id": "US-07",
+          "treeSha": "sha256:c8439d9f4b89"
+        }
+      }
+    ],
+    "finalFlow": {
+      "sessionRole": "BA",
+      "unit": "flow26120804",
+      "tag": {
+        "commit": "1.0.2",
+        "digest": "sha256:994b5ee9016498fa2e0ee0f34bc11c9c0adb06780d593ad8e3be9668abb2e5ed",
+        "pooled": true,
+        "tag": "v1.0.0",
+        "unit": "flow26120804"
+      },
+      "test": {
+        "id": "US-08",
+        "commit": "1.0.2",
+        "pass": 1,
+        "total": 1,
+        "scope": "scaffold",
+        "sandbox": "20de73bdac65f016619782e08f0c510fc3659b4bc8c9ff74a9b8d66fbfb014b2",
+        "at": "2026-12-08T11:02:15Z",
+        "by": "x-qa"
+      },
+      "facts": [
+        {
+          "actor": "BA",
+          "at": "2026-12-08T11:02:17Z",
+          "payload": {
+            "by": "BA",
+            "commit": "1.0.2",
+            "digest": "sha256:994b5ee9016498fa2e0ee0f34bc11c9c0adb06780d593ad8e3be9668abb2e5ed",
+            "tag": "v1.0.0",
+            "treeSha": "sha256:72af931a3c8d"
+          },
+          "seq": 74,
+          "type": "tag.created"
+        },
+        {
+          "actor": "BA",
+          "at": "2026-12-08T11:02:17Z",
+          "payload": {
+            "at": "12-08 11:02",
+            "by": "BA",
+            "commit": "1.0.2",
+            "id": "AT-01",
+            "st": "pass"
+          },
+          "seq": 72,
+          "type": "check.decided"
+        },
+        {
+          "actor": "BA",
+          "at": "2026-12-08T11:02:17Z",
+          "payload": {
+            "at": "12-08 11:02",
+            "by": "BA",
+            "commit": "1.0.2",
+            "id": "AT-01",
+            "st": "pass"
+          },
+          "seq": 71,
+          "type": "check.decided"
+        },
+        {
+          "actor": "BA",
+          "at": "2026-12-08T11:01:04Z",
+          "payload": {
+            "id": "US-08"
+          },
+          "seq": 41,
+          "type": "item.run.started"
+        },
+        {
+          "actor": "BA",
+          "at": "2026-12-08T11:00:09Z",
+          "payload": {
+            "id": "US-09"
+          },
+          "seq": 7,
+          "type": "item.run.started"
+        },
+        {
+          "actor": "BA",
+          "at": "2026-12-08T11:00:09Z",
+          "payload": {
+            "at": "12-08 11:00",
+            "by": "BA",
+            "env": "test",
+            "id": "US-09",
+            "kind": "Story",
+            "mode": "fast",
+            "owner": "—",
+            "pbc": "flow26120804",
+            "pt": 3,
+            "run": "idea",
+            "st": "todo",
+            "step": 0,
+            "t": "只写了标题-1796727609432",
+            "type": "feature"
+          },
+          "seq": 3,
+          "type": "item.created"
+        },
+        {
+          "actor": "BA",
+          "at": "2026-12-08T11:00:09Z",
+          "payload": {
+            "accept": [
+              "当业主提交缴费单，则应生成幂等键且重复提交不重复入账"
+            ],
+            "acceptBy": "BA 业务",
+            "at": "12-08 11:00",
+            "by": "BA",
+            "complyBy": "SA 系统",
+            "data": [
+              "fee.bill.amount"
+            ],
+            "env": "test",
+            "id": "US-08",
+            "kind": "Story",
+            "mode": "fast",
+            "owner": "—",
+            "pbc": "flow26120804",
+            "pt": 3,
+            "run": "idea",
+            "st": "todo",
+            "step": 0,
+            "t": "写路径验收-1796727609058",
+            "type": "new"
+          },
+          "seq": 2,
+          "type": "item.created"
+        },
+        {
+          "actor": "BA",
+          "at": "2026-12-08T11:00:08Z",
+          "payload": {
+            "agentId": "",
+            "kind": "pbc",
+            "name": "写路径验收单元",
+            "profile": "",
+            "registrySeq": 13
+          },
+          "seq": 1,
+          "type": "unit.created"
+        }
+      ]
+    },
+    "mainControlExecFacts": [
+      {
+        "seq": 29,
+        "type": "test.run",
+        "actor": "x-qa",
+        "payload": {
+          "by": "x-qa",
+          "commit": "1.0.1",
+          "failures": null,
+          "id": "US-07",
+          "pass": 1,
+          "sandbox": "916a3a2037910622aaf69bf59499f67e2c9cc59a32dcdb13e8aa4f5d5b55fd23",
+          "scope": "scaffold",
+          "total": 1
+        }
+      },
+      {
+        "seq": 31,
+        "type": "build.succeeded",
+        "actor": "x-ops",
+        "payload": {
+          "binary": true,
+          "commit": "1.0.1",
+          "digest": "sha256:58dedb906ed2dd9104d49df87f890b86f41753de2c22e6c9136a3dafed5cc394",
+          "id": "US-07",
+          "treeSha": "sha256:c8439d9f4b89"
+        }
+      }
+    ]
+  }
+}

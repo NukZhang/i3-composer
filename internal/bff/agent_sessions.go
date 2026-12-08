@@ -1,6 +1,7 @@
 package bff
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/zhangkun/i3-composer/internal/agentexec"
 	"github.com/zhangkun/i3-composer/internal/artifacts"
@@ -39,9 +41,12 @@ var (
 )
 
 type agentSessions struct {
-	ingressDigest []byte
-	transcripts   *artifacts.Store
-	draft         *agentexec.SessionDraft
+	ingressDigest    []byte
+	transcripts      *artifacts.Store
+	draft            *agentexec.SessionDraft
+	project          *agentSessionProject
+	executor         ProjectSessionExecutor
+	activeExecutions sync.Map // sessionID 到本进程正在执行的代次
 }
 
 // ConfigureAgentSessions 只在部署方已接入可信身份网关后调用。可切换的角色 Cookie
@@ -188,15 +193,19 @@ func (s *Server) readAgentSession(r *http.Request, id string) (store.SessionView
 	if !sessionIDPattern.MatchString(id) {
 		return store.SessionView{}, errNotFound
 	}
-	facts, err := s.Log.Load(r.Context(), store.SessionLedger(id))
-	if err != nil {
-		return store.SessionView{}, err
-	}
-	view, err := store.ProjectSession(id, facts)
+	view, err := s.loadAgentSession(r.Context(), id)
 	if err == nil && view.Session.ID == "" {
 		err = errNotFound
 	}
 	return view, err
+}
+
+func (s *Server) loadAgentSession(ctx context.Context, id string) (store.SessionView, error) {
+	facts, err := s.Log.Load(ctx, store.SessionLedger(id))
+	if err != nil {
+		return store.SessionView{}, err
+	}
+	return store.ProjectSession(id, facts)
 }
 
 func (s *Server) readableAgentSession(w http.ResponseWriter, r *http.Request, c reqCtx) (store.SessionView, error) {
@@ -211,6 +220,9 @@ func (s *Server) readableAgentSession(w http.ResponseWriter, r *http.Request, c 
 	// 入口主体归属是私有转录的访问依据。
 	if view.OwnerDigest != principal {
 		return store.SessionView{}, ErrForbidden
+	}
+	if view.Session.Binding != nil {
+		return view, s.authorizeBoundSession(view, principal, c.Role, ActSessionRead)
 	}
 	return view, nil
 }
@@ -253,6 +265,9 @@ func (s *Server) getAgentSessionTurns(w http.ResponseWriter, r *http.Request, c 
 	view, err := s.readableAgentSession(w, r, c)
 	if err != nil {
 		return err
+	}
+	if view.Session.Binding != nil {
+		return ErrForbidden
 	}
 	turns := make([]agentSessionTurnResponse, 0, len(view.Turns))
 	for _, record := range view.Turns {
@@ -302,6 +317,13 @@ func (s *Server) appendAgentSessionTurn(w http.ResponseWriter, r *http.Request, 
 	if view.OwnerDigest != principal || view.Session.AgentID != agentexec.SuperAgentID {
 		return ErrForbidden
 	}
+	if view.Session.Binding != nil {
+		if err := s.authorizeBoundSession(view, principal, c.Role, ActSessionSend); err != nil {
+			return err
+		}
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "SESSION_USE_MESSAGES", "error": "项目会话使用消息入口"})
+		return nil
+	}
 	var input struct {
 		ID   string `json:"turnId"`
 		Text string `json:"input"`
@@ -323,16 +345,10 @@ func (s *Server) appendAgentSessionTurn(w http.ResponseWriter, r *http.Request, 
 		return nil
 	}
 
-	history := make([]domain.SessionTranscript, 0, len(view.Turns))
-	historyBytes := len(input.Text)
-	for _, record := range view.Turns {
-		turn, err := s.sessionTranscript(record.Ref)
-		if err != nil {
-			sessionEvidenceUnavailable(w)
-			return nil
-		}
-		historyBytes += len(turn.Input) + len(turn.Reply)
-		history = append(history, turn)
+	history, historyBytes, err := s.agentSessionHistory(view, input.Text)
+	if err != nil {
+		sessionEvidenceUnavailable(w)
+		return nil
 	}
 	if len(history) >= maxSessionTurns || historyBytes >= maxSessionContext {
 		return errTooLarge
@@ -348,18 +364,12 @@ func (s *Server) appendAgentSessionTurn(w http.ResponseWriter, r *http.Request, 
 	if len(reply) > maxSessionReply || historyBytes+len(reply) > maxSessionContext {
 		return errTooLarge
 	}
-	transcript := domain.SessionTranscript{Version: 1, Input: input.Text, Reply: reply}
-	body, err := json.Marshal(transcript)
-	if err != nil {
-		return err
-	}
-	digest, size, err := s.agentSessions.transcripts.PutVerified(body)
+	ref, err := s.putAgentSessionTranscript(input.Text, reply)
 	if err != nil {
 		sessionEvidenceUnavailable(w)
 		return nil
 	}
-	p := store.SessionTurn{ID: input.ID, Kind: "text", Status: "completed",
-		Ref: store.SessionTranscriptRef{Digest: digest, Bytes: size}}
+	p := store.SessionTurn{ID: input.ID, Kind: "text", Status: "completed", Ref: ref}
 	// 定序只由读到的 head 决定。输家不得用旧历史重新执行或把草稿当成已提交回复。
 	f, err := s.Log.AppendOp(r.Context(), store.SessionLedger(c.ItemID), "turn/"+input.ID, store.FactSessionAppended,
 		c.Role.String(), p, store.AppendCondition{AfterSeq: view.Seq})

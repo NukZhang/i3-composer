@@ -1,0 +1,99 @@
+{
+  "ack": {
+    "messageId": "http-s",
+    "threadId": "01a2556f-7391-78a2-b225-305db968b312",
+    "turnId": "01a2556f-73b4-7fb1-a97c-87b86f074304",
+    "generation": "G2T4HLWCETTY4TKNNOSDEEA7CN",
+    "inputSha256": "1620e6afaa0d408b81f2961a82f0d30d6b71ab57a4e669ab27de50ef69b99300",
+    "state": "accepted"
+  },
+  "authorization": {
+    "deniedMessageRequests": 10,
+    "newFacts": 0,
+    "newPrivateBlobs": 0,
+    "otherOwnerRead": 403,
+    "unlistedCreate": 403
+  },
+  "consumed": {
+    "messageId": "http-s",
+    "threadId": "01a2556f-7391-78a2-b225-305db968b312",
+    "turnId": "01a2556f-73b4-7fb1-a97c-87b86f074304",
+    "generation": "G2T4HLWCETTY4TKNNOSDEEA7CN",
+    "inputSha256": "1620e6afaa0d408b81f2961a82f0d30d6b71ab57a4e669ab27de50ef69b99300",
+    "state": "consumed",
+    "userItemId": "01a2556f-7702-7490-b8fe-d68b104c068c",
+    "modelResponseId": "chatcmpl-Z6qRhjgovqP2CsA6Ts3cNUHsJHIuBlMs"
+  },
+  "cursor": {
+    "afterRestart": "djEvQzU1RllIVElaUDdGT1JCQldQRlhZS1pURktOUDNSMlhMWEpPNlVPVFpZSVpMWklJSTZCUS8yMg",
+    "beforeRestart": "djEvQzU1RllIVElaUDdGT1JCQldQRlhZS1pURktOUDNSMlhMWEpPNlVPVFpZSVpMWklJSTZCUS8xMg",
+    "firstPage": "djEvQzU1RllIVElaUDdGT1JCQldQRlhZS1pURktOUDNSMlhMWEpPNlVPVFpZSVpMWklJSTZCUS8z"
+  },
+  "dispatchId": "super-C55FYHTIZP7FORBBWPFXYKZTFKNP3R2XLXJO6UOTZYIZLZIII6BQ",
+  "draftSteer": {
+    "newFacts": 0,
+    "status": 501
+  },
+  "evidenceDigest": "sha256:361d03b493ab0eca9b333c202910765b0e45db919d7a342b3faaca8da187f01f",
+  "goalId": "goal-C55FYHTIZP7FORBBWPFXYKZTFKNP3R2XLXJO6UOTZYIZLZIII6BQ",
+  "i3ExitedPIDs": [
+    21399,
+    21460,
+    21484
+  ],
+  "ledger": {
+    "consumeSeq": 8,
+    "digestChecked": true,
+    "headHash": "sha256:83aeb16075ca470a2c9b978a9f8ef61db9271d0b205aa2b2adca4878c86b5ba2",
+    "headSeq": 22,
+    "turnAFinalSeq": 9,
+    "turnBStartedSeq": 10
+  },
+  "legacyDraft": {
+    "facts": 2,
+    "localModelResponseID": "chatcmpl-uJHk9nGpQwIjLlvpXExL4Lm8U6yiJO5j",
+    "modelCalls": 1,
+    "newCLIState": false,
+    "otherOwnerRead": 403,
+    "retryStatus": 200,
+    "submitStatus": 200
+  },
+  "proofModel": {
+    "exactSteerOccurrences": 1,
+    "inputTokenCount": 354,
+    "matchedResponseId": "chatcmpl-Z6qRhjgovqP2CsA6Ts3cNUHsJHIuBlMs",
+    "output": "CEDAR",
+    "outputTokenCount": 3,
+    "queueBOccurrences": 0
+  },
+  "roundInputCounts": {
+    "a": 1,
+    "b": 1,
+    "c": 1,
+    "d": 1
+  },
+  "runtimeA": {
+    "threadId": "01a2556f-7391-78a2-b225-305db968b312",
+    "turnId": "01a2556f-73b4-7fb1-a97c-87b86f074304",
+    "executionId": "5T6UOSR5VTWYEVXC7UPEBMTAIV"
+  },
+  "runtimeB": {
+    "threadId": "01a2556f-7391-78a2-b225-305db968b312",
+    "turnId": "01a2556f-78f4-78f3-8c7e-4e9cbb4a5dc2",
+    "executionId": "F72DRP7WXDEPR4JZCANCCTQINO"
+  },
+  "sessionId": "C55FYHTIZP7FORBBWPFXYKZTFKNP3R2XLXJO6UOTZYIZLZIII6BQ",
+  "unknown": {
+    "httpStatus": 503,
+    "modelOccurrences": 0,
+    "nativeAccepted": {
+      "messageId": "http-u",
+      "threadId": "01a2556f-7391-78a2-b225-305db968b312",
+      "turnId": "01a2556f-7b40-7121-8cb9-a8fa129658c4",
+      "generation": "6YOZSVRJXQDSTZ55B3IDZ7PGXR",
+      "inputSha256": "7c87fba1181f0fbfca19ffc1c9febe33a9b7a8147c3a779a9259ee6247ac7fe3",
+      "state": "accepted"
+    },
+    "queueRetryStatus": 409
+  }
+}

@@ -129,6 +129,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/sessions/{id}", s.wrap(s.getAgentSession))
 	m.HandleFunc("GET /api/sessions/{id}/turns", s.wrap(s.getAgentSessionTurns))
 	m.HandleFunc("POST /api/sessions/{id}/turns", s.wrap(s.appendAgentSessionTurn))
+	s.registerAgentSessionMessageRoutes(m)
 
 	// v2.3：交付单元 / BRD / Agent / 服务验收 / 批注
 	m.HandleFunc("GET /api/units", s.wrap(s.units))

@@ -4,7 +4,7 @@ Session 记录一个固定版本 SuperAgent 的连续草稿轮次。每轮提交
 
 ## 部署边界
 
-缺省关闭。仅在外层身份网关已完成联调、确认会话路由都执行身份验证之后配置以下各项。首版使用单实例或经验证的共享卷。适用范围为一个可信试点，项目和派工级授权由后续接入提供。
+缺省关闭。仅在外层身份网关已完成联调、确认会话路由都执行身份验证之后配置以下各项。独立私有会话继续使用草稿。下文的单项目试点另校验项目和协调 Dispatch。
 
 | 配置 | 要求 |
 | --- | --- |
@@ -16,7 +16,7 @@ Session 记录一个固定版本 SuperAgent 的连续草稿轮次。每轮提交
 
 网关先剥离客户端传入的 `X-I3-Session-Key`、`X-I3-Session-Principal`、`X-I3-Session-Role`，再按已认证且授权的主体重新注入。接入层使用受保护的服务间通道，凭据仅传给 BFF。主体使用网关生成的稳定、非个人资料标识（最多 128 字节，字母、数字、冒号、下划线和连字符）。角色来自网关的权限映射，须与应用签名 Cookie 完全一致。网关转发原始 Host 以便同源检查。业务 Agent 的 Bearer 凭据独立处理。
 
-BA 和 PA 可创建和续写自己的 SuperAgent 会话。DA 和 SA 在可信试点内有审核读取权限。授权失败返回 403，写入前核对角色与主体。专用读接口禁止缓存。通用事实接口和公开 SSE 过滤私有会话账本。
+具有有效签名会话和可信网关主体的调用者可创建 SuperAgent 会话。只有会话所有者能读取和续写自己的会话。网关角色须匹配签名角色，写入另校验同源。授权失败返回 403。专用读接口禁止缓存。通用事实接口和公开 SSE 过滤私有会话账本。
 
 ## 接口
 
@@ -32,3 +32,52 @@ BA 和 PA 可创建和续写自己的 SuperAgent 会话。DA 和 SA 在可信试
 同一轮次 ID 和不同输入返回 409。并发提交冲突后先读取会话再重试。草稿版本变更后仍可读取已提交转录，继续对话需新建会话。应用重启前已经提交的轮次可恢复，执行中断且尚无已提交引用时由调用方显式重试。缺失或损坏的正文返回 503 和 `unknown: true`。每会话最多 128 轮，单条输入 16 KiB，单条回复 32 KiB，累计正文 128 KiB。超限返回 413，历史不会静默截断。
 
 外置制品与账本分别写入。制品完整后才发布引用，和同一读入快照对应的 CAS 获胜轮次提供结果。进程中断或 CAS 失利可能留下孤立制品。启用试点时保留私有卷以便按事实校验，不在进行中的试点自动清理孤立制品。
+
+## 单项目 Goal 会话试点
+
+在原有可信网关配置之外设置 `I3_SESSION_PROJECT_AUTH_FILE` 指向部署方管理的文件。网关对项目建 Goal、Dispatch 消息、Session 摘要和事件路由执行相同的剥离与注入。示例主体为网关颁发的稳定标识。
+
+```json
+{
+  "projectId": "project-id",
+  "authors": ["subject:author"],
+  "auditors": ["subject:author"]
+}
+```
+
+项目须先真实登记。BA/PA 在 `authors` 内可创建及访问自己拥有的项目会话。同一所有者以 DA/SA 身份访问时，须在 `auditors` 内，且只可读事件元数据。任何角色都只能读本人拥有的会话。受信网关、签名 Cookie、角色一致和写入同源检查继续生效。授权文件仅在启动时读取。归档暂停新会话与排队消费，已有历史按试点权限读取。试点使用一个应用实例和支持排他锁的私有卷，重启复用同卷和账本前缀。缺省不启动项目会话与调度器。
+
+| 请求 | 契约 |
+| --- | --- |
+| `POST /api/projects/{id}/goals` | 传稳定 `requestId`。创建返回 `201` 和 Session 摘要，绑定字段含 `projectId/goalId/dispatchId/purpose`。同一作者以同一 ID 重试返回已有绑定和 `200`。 |
+| `POST /api/dispatches/{id}/messages` | 传 `messageId`、`text` 和可选 `mode`。缺省 `queue`，输入持久化后返回 `202` 和 `state: queued` 回执。重复 ID 与原输入一致时复用回执，输入变更返回 `409`。`steer` 在草稿执行器返回 `501 SESSION_STEER_UNAVAILABLE`，在途轮次和队列均不变。 |
+| `GET /api/sessions/{id}/events` | 返回 Session 和 Dispatch 标识、活动轮次、发送能力及事件。`after` 接受本会话上一次 `nextCursor`，`limit` 缺省 50、上限 100。按提交顺序续读，末页保留游标。跨会话或无效游标返回 `400`。 |
+
+Goal 与协调 Dispatch 的绑定从同一私有账本重放。私有索引只供后台发现会话，绑定提交后才可寻址。队列按事实顺序，每次只领取一条消息。领取时冻结已提交历史，后来入队的消息等本轮终结后才开始下一轮。应用中断后，未完成的领取记为 `Unknown`，未领取的输入可继续执行。独立卷上的多个实例不属于试点部署。单会话最多受理 128 条消息，输入与已提交历史仍受 ISS-01 的字节上限约束。
+
+事件 `text` 只给会话作者展示输入与草稿回复，审核角色只能读状态。`progress` 表示账本已领取对应轮次。`error` 记录可核对的运行失败或 `Unknown`。`tool`、`artifact`、`decision` 只认内部已核验的结构化证据摘要，当前草稿试点没有相应生产者。Worker 正文与原始转录留在私有边界内，试点没有实际 Worker 作业可汇总。项目会话的 `/turns` 读请求返回 `403`，已授权作者的写请求返回 `409 SESSION_USE_MESSAGES`。原有无绑定的 ISS-01 试点会话仍走原入口。正文缺损或摘要不符返回 `503` 与 `unknown: true`，不推进事件游标。
+
+### 本机合成 CLI 与同轮插话
+
+缺省使用草稿。获准的本机合成试点可在正式 `i3-composer` 进程设置 `I3_SESSION_CLI_PILOT_FILE`，项目须与 `I3_SESSION_PROJECT_AUTH_FILE` 一致，单元由部署方固定。工作区只放合成资料，原生会话状态放在单独的应用用户私有目录。两者均与网站、通用工作区、制品和会话转录隔离。运行时仅支持非 root 的 macOS arm64、固定摘要的 Codex App Server `0.173.0` 和 IPv4 回环推理。启用配置无效时应用启动失败。 [运行时版本与校验](../internal/agentexec/testdata/cli_pilot/README.md)
+
+```json
+{
+  "enabled": true,
+  "syntheticData": true,
+  "projectId": "synthetic-project",
+  "unitId": "synthetic-unit",
+  "binaryPath": "/absolute/path/to/pinned-codex",
+  "workspace": "/absolute/path/to/synthetic-workspace",
+  "stateRoot": "/absolute/path/to/private-cli-state",
+  "responsesURL": "http://127.0.0.1:19090/v1/responses",
+  "model": "synthetic-model",
+  "modelRevision": "fixed-model-revision"
+}
+```
+
+`syntheticData` 记录部署方对范围的确认。该设置仅可用于获准的合成项目和单元。CLI 装配只用于新建的项目会话，原有无项目绑定的会话仍走草稿。已有会话保留创建时的执行器版本，切换执行器后需要新建会话才能使用新版本。重启沿用原 CLI 状态目录、转录卷、项目配置和账本前缀。
+
+执行器先把原生线程、原生轮次和应用领取轮次时分配的代次写入账本。当前进程实际运行该绑定时，事件接口才显示插话能力。同一 `clientUserMessageId` 的两次 RPC 都可能进入推理。原轮 ACK 后进程退出时，已受理的消息也可能无法查证。
+
+`mode=steer` 须传事件接口提供的 `expectedTurnId`。BFF 以 CAS 保存操作标识、目标绑定与私有输入引用后才投递。重复 HTTP 请求仅回读同一操作的状态。适配器核对原生进程代次、原轮用户项和同轮实际模型消费，BFF 核对原绑定、同一消息、输入及证据摘要后提交成功事实并返回 `200`。过期或尚未绑定的轮次返回 `409`。仅有 ACK、证据不匹配或投递结果无法确认时返回 `503` 和 `unknown: true`。断线、重启及同 ID 重试均保持单次投递。原生回执及模型标识留在私有状态卷，事件只发布已获授权的摘要字段。
