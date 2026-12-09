@@ -65,6 +65,7 @@ export const S = reactive({
   agents: [],       // /api/agents
   facts: [],        // /api/facts
   notifications: [],// /api/notifications
+  itemDecisions: [],// /api/item-decisions：各活跃单元工作项待处理决策（#IL1P9Q）
   inbox: [],        // /api/inbox
 
   // 纯展示态（不进账本）
@@ -103,6 +104,7 @@ const RUNTIME_KIND = {
   'item.published': 'PUB',
   'publish.decided': 'CONF',
   'item.blocked': 'CONF',
+  'item.note': 'ACTOR',
   'tag.created': 'PUB',
   'deploy.succeeded': 'BIND',
   'annotation.added': 'PUB',
@@ -256,13 +258,15 @@ let createdUnitId = '';
 async function loadGlobal() {
   const projectRead = ++nextProjectRead;
   const revision = roleRevision;
-  const [units, agents, pj, notifications] = await Promise.all([
+  const [units, agents, pj, notifications, itemDecs] = await Promise.all([
     api.units(),
     api.agents(),
     api.projects(),
     api.notifications(),
+    api.itemDecisions().catch(() => ({ items: [] })),
   ]);
   S.units = units.units || [];
+  S.itemDecisions = (itemDecs && itemDecs.items) || [];
   S.removedUnits = units.removed || [];
   S.agents = agents.agents || [];
   applyProjectList(pj, projectRead, revision);

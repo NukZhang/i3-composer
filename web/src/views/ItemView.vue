@@ -4,6 +4,7 @@ import PageHeader from '../components/PageHeader.vue';
 import SpecDeliveryPanel from '../components/SpecDeliveryPanel.vue';
 import ItemStatus from '../components/ItemStatus.vue';
 import ItemIssueSource from '../components/ItemIssueSource.vue';
+import ItemAssistDrawer from '../components/ItemAssistDrawer.vue';
 import { S, refresh, toast, unitById } from '../store.js';
 import { api } from '../api.js';
 import { isWaitingForTag } from '../derive.js';
@@ -46,6 +47,12 @@ const facts = computed(() => scopedDetail.value?.facts || []);
 // 执行状态整份来自服务端（#161）：阶段、当前节点、负责方、最近更新与可执行动作。
 // 收件箱里也带同一份结论，详情读不到时用它兜底，不让这一块空着。
 const status = computed(() => scopedDetail.value?.status || inboxItem.value?.status || null);
+const guidance = computed(() => scopedDetail.value?.guidance || null);
+const notes = computed(() => scopedDetail.value?.notes || []);
+const pendingDecision = computed(() => guidance.value?.pendingDecision || null);
+const guidancePendingAdmit = computed(() => pendingDecision.value?.kind === 'admit');
+const assistOpen = ref(false);
+const specSectionEl = ref(null);
 const waitingForTag = computed(() => isWaitingForTag(item.value, status.value));
 const canBacklog = computed(() => (S.acts || []).includes('backlog'));
 const canEditSpec = computed(() => S.roleSigned && canBacklog.value);
@@ -182,6 +189,7 @@ const fix = ref({ accept: '', data: '', acceptBy: '', complyBy: '' });
 let originalFix = {};
 const admitInputs = computed(() => {
   if (repairInputs.value) return repairInputs.value;
+  if (guidance.value?.currentInputs) return guidance.value.currentInputs;
   const inputs = {};
   // 普通项详情的事实摘要与投影使用相同的非空覆盖规则。
   for (const { type, payload } of facts.value) {
@@ -192,22 +200,64 @@ const admitInputs = computed(() => {
   }
   return inputs;
 });
-const inputSummaryLimited = computed(() => !repairInputs.value
+const inputSummaryLimited = computed(() => !repairInputs.value && !guidance.value?.currentInputs
   && (admitInputs.value.accept?.length === 20 || admitInputs.value.data?.length === 20));
+const displayRejectLines = computed(() => {
+  if (rejectLines.value.length) return rejectLines.value;
+  return pendingDecision.value?.kind === 'admit' ? (pendingDecision.value.reasons || []) : [];
+});
+const suggestedData = computed(() => guidance.value?.suggestions?.data || []);
+const selectedDataSet = computed(() => new Set(
+  fix.value.data.split(/[\n,，、;；]/).map((s) => s.trim()).filter(Boolean),
+));
+
+function fillFixFromProjection(useSuggestions = false) {
+  const inputs = admitInputs.value || {};
+  const sug = guidance.value?.suggestions || {};
+  const curData = inputs.data || [];
+  const nextData = curData.length ? curData : (useSuggestions && sug.data?.length ? sug.data : []);
+  fix.value = {
+    accept: (inputs.accept || []).join('\n'),
+    data: nextData.join(', '),
+    acceptBy: inputs.acceptBy || (useSuggestions ? (sug.acceptBy || '') : ''),
+    complyBy: inputs.complyBy || (useSuggestions ? (sug.complyBy || '') : ''),
+  };
+  originalFix = {
+    accept: (inputs.accept || []).join('\n'),
+    data: curData.join(', '),
+    acceptBy: inputs.acceptBy || '',
+    complyBy: inputs.complyBy || '',
+  };
+}
+
+function toggleSuggestedData(token) {
+  const list = fix.value.data.split(/[\n,，、;；]/).map((s) => s.trim()).filter(Boolean);
+  const idx = list.indexOf(token);
+  if (idx >= 0) list.splice(idx, 1);
+  else list.push(token);
+  fix.value.data = list.join(', ');
+}
+
+let autoOpenedItemKey = '';
 watch([itemKey, specInputsEditable], ([key, editable], [previousKey]) => {
-  if (key !== previousKey || !editable) fixing.value = false;
+  if (key !== previousKey) {
+    fixing.value = false;
+    autoOpenedItemKey = '';
+  } else if (!editable && !needsInputs.value && !guidancePendingAdmit.value) {
+    fixing.value = false;
+  }
+});
+watch([itemKey, guidancePendingAdmit, needsInputs, canEditInputs], ([key, pendingAdmit, needs, editable]) => {
+  if (!editable || (!pendingAdmit && !needs)) return;
+  if (autoOpenedItemKey === key) return;
+  autoOpenedItemKey = key;
+  fillFixFromProjection(true);
+  fixing.value = true;
 });
 
 function toggleFix() {
   if (!fixing.value) {
-    const inputs = admitInputs.value;
-    fix.value = {
-      accept: (inputs?.accept || []).join('\n'),
-      data: (inputs?.data || []).join(', '),
-      acceptBy: inputs?.acceptBy || '',
-      complyBy: inputs?.complyBy || '',
-    };
-    originalFix = { ...fix.value };
+    fillFixFromProjection(guidancePendingAdmit.value || needsInputs.value);
   }
   fixing.value = !fixing.value;
 }
@@ -254,6 +304,83 @@ async function submitFix() {
     toast(e.message, 'err');
   }
   busy.value = false;
+  await refresh();
+}
+
+async function confirmAdmitAndRun(fromQuick = false) {
+  if (busy.value || !canStart.value || !canEditInputs.value) return;
+  if (fromQuick && !fixing.value) fillFixFromProjection(true);
+  const accept = fix.value.accept.split('\n').map((s) => s.trim()).filter(Boolean);
+  const data = fix.value.data.split(/[\n,，、;；]/).map((s) => s.trim()).filter(Boolean);
+  const acceptBy = fix.value.acceptBy.trim();
+  const complyBy = fix.value.complyBy.trim();
+  const { id, pbc } = item.value;
+  const key = itemKey.value;
+  busy.value = true;
+  try {
+    const j = await api.itemAssist(id, {
+      action: 'admit_and_run',
+      accept,
+      data,
+      acceptBy,
+      complyBy,
+      text: fromQuick ? '按建议值确认准入并立即发起执行' : '确认准入信息并立即发起执行',
+    }, pbc);
+    toast(id + ' 已确认准入并发起执行（实例 ' + j.instance + '）', 'ok');
+    if (key === itemKey.value) fixing.value = false;
+  } catch (e) {
+    toast(e.message, 'err');
+    if (key === itemKey.value && !fixing.value) {
+      fillFixFromProjection(true);
+      fixing.value = true;
+    }
+  }
+  busy.value = false;
+  await refresh();
+}
+
+function scrollToSpec() {
+  specSectionEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function onPipelineStageClick(stage) {
+  if (stage.key === 'admit' && canEditInputs.value) {
+    if (!fixing.value) fillFixFromProjection(true);
+    fixing.value = true;
+    return;
+  }
+  if (['specify', 'clarify', 'plan'].includes(stage.key)) {
+    scrollToSpec();
+    return;
+  }
+  if (stage.key === 'tag' && waitingForTag.value) {
+    openVerification();
+  }
+}
+
+function onDecisionAction(key) {
+  if (key === 'admit_and_run') {
+    confirmAdmitAndRun(false);
+    return;
+  }
+  if (key === 'open_spec') {
+    scrollToSpec();
+    return;
+  }
+  if (key === 'open_assist') {
+    assistOpen.value = true;
+    return;
+  }
+  if (key === 'verify') {
+    openVerification();
+    return;
+  }
+  if (key === 'run') {
+    run();
+  }
+}
+
+async function onAssistUpdated() {
   await refresh();
 }
 
@@ -305,6 +432,7 @@ function factText(f) {
   return {
     'item.created': '工作项创建',
     'item.updated': '工作项更新',
+    'item.note': '协作对话',
     'item.admitted': '入口准入放行',
     'item.admit.rejected': '入口准入拒绝',
     'item.admit.inputs': '补准入输入',
@@ -357,13 +485,24 @@ function factDetail(f) {
     :title="item ? item.id + ' · ' + item.t : '工作项'"
     :sub="item ? item.kind + ' · 类型 ' + item.type + ' · 模式 ' + (item.mode === 'fast' ? '直通' : '介入') : '未选择'"
   >
+    <button
+      v-if="item"
+      type="button"
+      class="btn small"
+      :class="{ primary: assistOpen }"
+      data-testid="toggle-item-assist"
+      @click="assistOpen = !assistOpen"
+    >
+      协作对话<span v-if="notes.length" class="tag t-gray" style="margin-left: 4px; font-size: 9px">{{ notes.length }}</span>
+    </button>
     <button class="btn small" @click="S.view = 'projects'"><span v-html="icon('list', 12)" /> 回到需求池</button>
   </PageHeader>
 
   <div v-if="err" class="card" style="border-color: var(--line-err)"><div class="small" style="color: var(--err)">{{ err }}</div></div>
   <div v-else-if="!item" class="card"><div class="empty">这个工作项不在账本里（可能属于另一个交付单元）。</div></div>
 
-  <template v-else>
+  <div v-else class="item-layout" :class="{ 'with-assist': assistOpen }">
+    <div class="item-main">
     <div class="card" style="padding: 11px 13px">
       <div class="row">
         <span :class="runCls(item.run)">{{ runText(item.run) }}</span>
@@ -380,6 +519,69 @@ function factDetail(f) {
         <ItemIssueSource :source="item.source" />
       </div>
       <a v-if="scopedDetail?.conversationHref" class="btn small" :href="scopedDetail.conversationHref">在对话台继续</a>
+    </div>
+
+    <!-- Spec Kit / 交付阶段进度轨道（#IL1P9Q）：全部来自服务端真实投影，点击可定位对应区。 -->
+    <div v-if="guidance?.pipeline?.length && hasWorkflow" class="card guidance-rail-card" data-testid="item-guidance-pipeline">
+      <div class="ch" style="margin-bottom: 8px">
+        <h3>交付阶段进度</h3>
+        <span class="spacer" style="flex: 1" />
+        <div v-if="guidance.docs?.length" class="row wrap" style="gap: 5px">
+          <span
+            v-for="doc in guidance.docs"
+            :key="doc.key"
+            class="tag"
+            :class="doc.ready ? 't-ok' : 't-gray'"
+            style="font-size: 10px"
+            :title="doc.ready ? doc.label + ' ' + doc.version : doc.label + ' 暂无版本'"
+          >{{ doc.key.toUpperCase() }} {{ doc.ready ? doc.version : '待建' }}</span>
+        </div>
+      </div>
+      <div class="guidance-rail">
+        <button
+          v-for="st in guidance.pipeline"
+          :key="st.key"
+          type="button"
+          class="guidance-stage"
+          :class="st.status"
+          :data-stage="st.key"
+          @click="onPipelineStageClick(st)"
+        >
+          <span class="gs-top">
+            <span>STEP {{ st.index }}</span>
+            <span>{{ st.status === 'done' ? '✓' : st.status === 'waiting' ? '●' : st.status === 'running' ? '⋯' : st.status === 'blocked' ? '!' : '' }}</span>
+          </span>
+          <span class="gs-name">{{ st.label }}</span>
+          <span class="gs-sum">{{ st.summary }}</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 非准入类待你决策引导卡（Clarify / Plan / Tag / 受阻介入），一眼明确当前该做什么。 -->
+    <div
+      v-if="pendingDecision && pendingDecision.kind !== 'admit'"
+      class="card decision-banner"
+      data-testid="item-pending-decision"
+    >
+      <div class="row wrap" style="gap: 8px; align-items: center; margin-bottom: 6px">
+        <span class="tag t-warn">待你决策 · {{ pendingDecision.stage }}</span>
+        <b>{{ pendingDecision.title }}</b>
+      </div>
+      <div class="small muted" style="margin-bottom: 8px">{{ pendingDecision.summary }}</div>
+      <ul v-if="pendingDecision.questions?.length" class="admit-list" style="margin-bottom: 8px">
+        <li v-for="q in pendingDecision.questions" :key="q.key">{{ q.prompt }}</li>
+      </ul>
+      <div class="row wrap" style="gap: 8px">
+        <button
+          v-for="act in pendingDecision.actions || []"
+          :key="act.key"
+          type="button"
+          class="btn small"
+          :class="{ primary: act.primary }"
+          :disabled="busy"
+          @click="onDecisionAction(act.key)"
+        >{{ act.label }}</button>
+      </div>
     </div>
 
     <ItemStatus v-if="status" :status="status" :busy="busy" :can-run="canStart" @action="onStatusAction" />
@@ -418,38 +620,63 @@ function factDetail(f) {
     </div>
 
     <!-- 规格评审另查每个业务字段是否在数据范围内，补录入口要在评审前就可用。 -->
-    <div v-if="needsInputs || (canEditInputs && specInputsEditable)" class="gate" style="flex-direction: column; align-items: stretch; gap: 8px">
+    <div v-if="needsInputs || guidancePendingAdmit || (canEditInputs && specInputsEditable)" class="gate" style="flex-direction: column; align-items: stretch; gap: 8px">
       <div class="row" style="gap: 8px; align-items: center">
         <span v-html="icon('lock')" />
         <b v-if="needsInputs && repair">发起修复前需补准入输入</b>
         <b v-else-if="needsInputs">入口准入没过 · {{ admit.at }} 由 {{ admit.by }} 判</b>
+        <b v-else-if="guidancePendingAdmit">{{ pendingDecision.title }}</b>
         <b v-else>准入输入</b>
         <span class="spacer" style="flex: 1" />
         <button v-if="canEditInputs" class="btn small" :disabled="busy || !scopedDetail" @click="toggleFix">{{ fixing ? '收起补录' : '补输入' }}</button>
       </div>
-      <ul v-if="needsInputs" class="admit-list">
-        <li v-for="(r, i) in rejectLines" :key="i">{{ r }}</li>
+      <div v-if="guidancePendingAdmit && pendingDecision?.summary" class="small muted">{{ pendingDecision.summary }}</div>
+      <ul v-if="displayRejectLines.length" class="admit-list">
+        <li v-for="(r, i) in displayRejectLines" :key="i">{{ r }}</li>
       </ul>
       <div v-if="!canBacklog" class="small muted">补录准入输入需要工作台会话。</div>
       <div v-else-if="!canEditInputs" class="small muted">本轮准入输入已锁定。</div>
       <div v-else-if="specInputsEditable" class="small muted">规格中的字段须纳入声明的数据范围，DA 才能确认方案。</div>
       <div v-if="fixing && canEditInputs" class="admit-fix">
-        <div v-if="!specInputsEditable" class="small muted">按「补哪」的顺序逐项补，发起时会重新判。</div>
+        <div v-if="!specInputsEditable" class="small muted">核对下方预填值后，点击「确认并立即发起执行」将一次落账并启动交付；也可仅点击「补进账本」保存。</div>
         <div v-if="inputSummaryLimited" class="small muted">账本摘要每项最多显示 20 条。修改范围或口径时，请填写要保留的完整列表。</div>
         <label>验收口径（每行一条，写成「当……则……」）
           <textarea v-model="fix.accept" rows="2" placeholder="当业主提交缴费单，则应生成幂等键且重复提交不重复入账" /></label>
+        <div v-if="suggestedData.length" class="suggest-box">
+          <div class="small muted" style="margin-bottom: 4px">从当前工作项与单元文档识别的候选数据范围（点击即可勾选加入）：</div>
+          <div class="row wrap" style="gap: 5px">
+            <button
+              v-for="tb in suggestedData"
+              :key="tb"
+              type="button"
+              class="btn small suggest-chip"
+              :class="{ on: selectedDataSet.has(tb) }"
+              @click="toggleSuggestedData(tb)"
+            >{{ selectedDataSet.has(tb) ? '✓ ' : '+ ' }}{{ tb }}</button>
+          </div>
+        </div>
         <label>数据范围（库表 / 字段，逗号或换行分隔）
           <input v-model="fix.data" placeholder="fee.bill.amount, fee.bill.due_date" /></label>
         <div class="row" style="gap: 8px">
           <label style="flex: 1">验收人<input v-model="fix.acceptBy" placeholder="BA 业务" /></label>
           <label style="flex: 1">合规背责人<input v-model="fix.complyBy" placeholder="SA 系统" /></label>
         </div>
-        <div class="row" style="gap: 6px">
-          <button class="btn primary small" :disabled="busy" @click="submitFix">补进账本</button>
+        <div class="row wrap" style="gap: 6px">
+          <button
+            v-if="hasWorkflow && canStart && ['idea', 'blocked', 'failed'].includes(item.run) && !specCurrent"
+            type="button"
+            class="btn primary small"
+            data-testid="confirm-admit-and-run"
+            :disabled="busy"
+            @click="confirmAdmitAndRun(false)"
+          >确认并立即发起执行</button>
+          <button class="btn small" :class="{ primary: !(hasWorkflow && canStart && ['idea', 'blocked', 'failed'].includes(item.run) && !specCurrent) }" :disabled="busy" @click="submitFix">补进账本</button>
+          <button type="button" class="btn small ghost" @click="assistOpen = true">在协作抽屉沟通</button>
         </div>
       </div>
     </div>
 
+    <div ref="specSectionEl">
     <SpecDeliveryPanel
       v-if="specEligible && !repairCode"
       :key="itemKey"
@@ -466,6 +693,7 @@ function factDetail(f) {
       :submit-action="updateSpecDelivery"
       @edit-code="openCode"
     />
+    </div>
     <div v-if="specError" class="card row wrap" role="status">
       <span class="small">规格交付读取失败：{{ specError }}</span>
       <button type="button" class="btn small" :disabled="specLoading" @click="specReload++">重试</button>
@@ -549,5 +777,82 @@ function factDetail(f) {
         <span v-if="f.actor === 'seed'" class="tag t-gray" style="font-size: 8px">演示数据</span>
       </div>
     </div>
-  </template>
+    </div>
+
+    <ItemAssistDrawer
+      v-if="assistOpen"
+      :item-id="item.id"
+      :pbc="item.pbc"
+      :notes="notes"
+      :guidance="guidance"
+      :conversation-href="scopedDetail?.conversationHref || ''"
+      :can-write="canBacklog"
+      :can-run="canStart"
+      :busy="busy"
+      @close="assistOpen = false"
+      @updated="onAssistUpdated"
+      @quick-admit-run="confirmAdmitAndRun(true)"
+      @open-spec="scrollToSpec"
+      @verify="openVerification"
+      @run="run"
+    />
+  </div>
 </template>
+
+<style scoped>
+.item-layout { display: block; }
+.item-layout.with-assist {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 12px;
+  align-items: start;
+}
+@media (max-width: 1080px) {
+  .item-layout.with-assist { grid-template-columns: 1fr; }
+}
+.item-main { min-width: 0; }
+.guidance-rail-card { padding: 11px 13px; }
+.guidance-rail {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+@media (max-width: 860px) {
+  .guidance-rail { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+.guidance-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+  padding: 7px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line-c);
+  background: var(--bg-el);
+  color: var(--tx-0);
+  cursor: pointer;
+}
+.guidance-stage.done { border-color: var(--line-ok); background: var(--bg-ok-soft, var(--bg-el)); }
+.guidance-stage.waiting { border-color: var(--line-warn); background: var(--bg-warn-soft, var(--bg-el)); }
+.guidance-stage.running { border-color: var(--line-info, var(--info)); background: var(--bg-info-soft, var(--bg-el)); }
+.guidance-stage.blocked { border-color: var(--line-err); background: var(--bg-err-soft, var(--bg-el)); }
+.gs-top {
+  display: flex;
+  justify-content: space-between;
+  font-size: 9.5px;
+  color: var(--tx-9);
+}
+.gs-name { font-size: 11.5px; font-weight: 600; }
+.gs-sum { font-size: 10.5px; color: var(--tx-8); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.decision-banner {
+  border-color: var(--accent);
+  padding: 12px 14px;
+}
+.suggest-box { margin: 4px 0 6px; }
+.suggest-chip { font-family: var(--mono, monospace); font-size: 11px; }
+.suggest-chip.on {
+  border-color: var(--accent);
+  color: var(--accent-tx);
+  background: var(--bg-sel);
+}
+</style>

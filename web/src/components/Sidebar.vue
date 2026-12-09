@@ -15,7 +15,7 @@ function badgeColor(k) {
   return k === 'agent' ? 'var(--purple)' : k === 'hybrid' ? 'var(--accent)' : 'var(--tx-9)';
 }
 
-const unread = computed(() => S.notifications.length);
+const unread = computed(() => S.notifications.length + (S.itemDecisions || []).length);
 // v3.2：单元只剩四个阶段。发布被提到项目级——「发布编排」不是第五个阶段，
 // 它是对整批单元做的动作，入口挂在项目行上。
 const STAGES = [

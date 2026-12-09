@@ -119,11 +119,13 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/live", s.wrap(s.live))
 	m.HandleFunc("GET /api/overview", s.wrap(s.overview))
 	m.HandleFunc("GET /api/inbox", s.wrap(s.inbox))
+	m.HandleFunc("GET /api/item-decisions", s.wrap(s.listItemDecisions))
 	m.HandleFunc("GET /api/notifications", s.wrap(s.notifications))
 	m.HandleFunc("GET /api/tasks", s.wrap(s.tasks))
 	m.HandleFunc("POST /api/tasks", s.wrap(s.createTask))
 	m.HandleFunc("GET /api/items/{id}", s.wrap(s.getItem))
 	m.HandleFunc("POST /api/items/{id}/run", s.wrap(s.runItem))
+	m.HandleFunc("POST /api/items/{id}/assist", s.wrap(s.assistItem))
 	m.HandleFunc("GET /api/items/{id}/spec-delivery", s.wrap(s.getSpecDelivery))
 	m.HandleFunc("POST /api/items/{id}/spec-delivery", s.wrap(s.postSpecDelivery))
 	// 准入被拒后补输入：补的是验收口径 / 数据范围 / 责任人，发起时重判。
@@ -742,7 +744,18 @@ func (s *Server) getItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	}
 	ledger.view, ledger.facts = v, fs
 	status := itemStatus(ledger, it, c)
-	out := map[string]any{"item": toTaskWithSource(it), "facts": facts, "status": status}
+	guidance := s.buildItemGuidance(r, ledger, it, status)
+	notes := it.Notes
+	if notes == nil {
+		notes = []store.ItemNote{}
+	}
+	out := map[string]any{
+		"item":     toTaskWithSource(it),
+		"facts":    facts,
+		"status":   status,
+		"guidance": guidance,
+		"notes":    notes,
+	}
 	if href := s.goalBacklogBacklink(w, r, c, ledger.units, it); href != "" {
 		out["conversationHref"] = href
 	}
@@ -804,6 +817,10 @@ func factScalars(raw json.RawMessage) map[string]any {
 // 这里最关键的一行是 InstanceID = itemID：Dapr 对同一实例重复 start 返回 409，
 // 这就是「同一 backlog 不许并发跑」的锁，不需要自己实现。
 func (s *Server) runItem(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	return s.runItemWithHook(w, r, c, nil)
+}
+
+func (s *Server) runItemWithHook(w http.ResponseWriter, r *http.Request, c reqCtx, onStarted func(inst string)) error {
 	if err := c.require(ActBuild); err != nil {
 		return err
 	}
@@ -950,6 +967,9 @@ func (s *Server) runItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	}
 	if !started {
 		return fmt.Errorf("%w：工作项 %s 未取得启动凭据", wf.ErrOrdinaryStartConflict, it.ID)
+	}
+	if onStarted != nil {
+		onStarted(inst)
 	}
 	s.publish(c.PBC, "item.admitted", map[string]any{"id": it.ID, "waivers": len(adm.Waivers)})
 	s.publish(c.PBC, "item.run.started", map[string]any{"id": it.ID})
