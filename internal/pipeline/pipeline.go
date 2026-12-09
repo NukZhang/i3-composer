@@ -136,7 +136,14 @@ func (p *Pipeline) Code(_ context.Context, in wf.GenerationInput) (map[string]st
 	}
 	// 当单元 AD 明确声明 Java / Spring Boot 且当前容器已就绪 JDK 21 + Maven + Vue 3 工具链时，
 	// 生成真实的 Vue 3 + Java Spring Boot 3 全栈代码，不再退回 Go 脚手架（#IL1PPO）。
+	// 若单元已上传 HTML 交互原型，从内容寻址仓库原样读入以实现 100% 原型还原（#IL1Q8V）。
 	if codegen.IsJavaVueStack(spec.ADText) && JavaVueToolchainReady() {
+		if in.ProtoDigest != "" && p.Store != nil {
+			if raw, err := p.Store.Get(in.ProtoDigest); err == nil && len(raw) > 0 {
+				spec.ProtoHTML = string(raw)
+				spec.ProtoFileName = in.ProtoFileName
+			}
+		}
 		out := map[string]string{}
 		for _, f := range codegen.JavaVueFiles(spec) {
 			out[f.Path] = f.Content

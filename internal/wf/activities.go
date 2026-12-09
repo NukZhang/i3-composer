@@ -480,6 +480,30 @@ func generationInput(unit UnitInfo, in Input, v *store.View) GenerationInput {
 		if vs := v.Versions[domain.AD]; len(vs) > 0 {
 			input.ADText = vs[len(vs)-1].MD
 		}
+		// 读取单元最新已上传的 HTML 原型引用（只传内容寻址 digest，避免大体积 HTML 膨胀工作流状态）。
+		var protoSeq int
+		if ps := v.Versions[domain.Proto]; len(ps) > 0 {
+			protoSeq = ps[len(ps)-1].PrototypeImportSeq
+		}
+		if protoSeq > 0 {
+			for _, imp := range v.ProtoImports {
+				if imp.Seq == protoSeq && imp.MediaType == "text/html" && imp.Digest != "" {
+					input.ProtoDigest = imp.Digest
+					input.ProtoFileName = imp.FileName
+					break
+				}
+			}
+		}
+		if input.ProtoDigest == "" {
+			for i := len(v.ProtoImports) - 1; i >= 0; i-- {
+				imp := v.ProtoImports[i]
+				if imp.MediaType == "text/html" && imp.Digest != "" {
+					input.ProtoDigest = imp.Digest
+					input.ProtoFileName = imp.FileName
+					break
+				}
+			}
+		}
 	}
 	return input
 }

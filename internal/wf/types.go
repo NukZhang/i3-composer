@@ -28,11 +28,13 @@ type UnitInfo struct {
 
 // GenerationInput 是生成制品时从工作项账本读取的业务输入。
 type GenerationInput struct {
-	Unit   UnitInfo
-	Title  string
-	Change string
-	Accept []string
-	ADText string
+	Unit          UnitInfo
+	Title         string
+	Change        string
+	Accept        []string
+	ADText        string
+	ProtoDigest   string
+	ProtoFileName string
 }
 
 // Input 是一个工作项进入 workflow 时的全部输入。
