@@ -782,12 +782,13 @@ const acMap = computed(() => {
       <template v-if="isJavaVue">
         <div class="small" style="line-height: 1.75">
           按 AD 架构声明产出 <b>Vue 3 (Vite + TypeScript) + Java Spring Boot 3 (JDK 21 / Maven)</b> 前后端一体化工程：
-          包含 <code>HealthController</code>、<code>InvestController</code>、4 条 JUnit 5 MockMvc 测试与 <code>frontend/src/App.vue</code>。
-          流水线在容器内真实执行离线 <code>vite build</code>、<code>mvn -o test</code> 与 <code>mvn -o package</code>（将前端静态产物内嵌至 Spring Boot Fat JAR，并按 <code>java -jar</code> 启动预览）。
+          包含 <code>HealthController</code>、<code>InvestController</code>、<code>RuntimeStateController</code> 与 7 条 JUnit 5 MockMvc 测试；
+          若单元已上传交互原型，<code>frontend/index.html</code> 会 <b>100% 原样还原原型视觉与交互</b> 并实时接通 Spring Boot 3 后端持久化。
+          流水线在容器内真实执行离线 <code>vite build</code>、<code>mvn -o test</code> 与 <code>mvn -o package</code>（将前端产物内嵌至 Spring Boot Fat JAR，并按 <code>java -jar</code> 启动预览）。
         </div>
         <div class="row wrap" style="gap: 5px; margin-top: 8px">
           <span class="tag t-ok" style="font-size: 9px">后端：Java 21 · Spring Boot 3.3.5</span>
-          <span class="tag t-ok" style="font-size: 9px">前端：Vue 3 · Vite 离线构建</span>
+          <span class="tag t-ok" style="font-size: 9px">前端：Vue 3 · 100% 原型还原</span>
           <span class="tag t-ok" style="font-size: 9px">测试：JUnit 5 MockMvc 离线真跑</span>
           <span class="tag t-gray" style="font-size: 9px">业务明细可继续通过编辑器或 AI Spec Kit 迭代完善</span>
         </div>
