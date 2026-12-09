@@ -674,16 +674,14 @@ function check(name, ok, detail) {
   check('12 页面标题不再含「v2.3」「三类」（#21）',
     !/v2\.3/.test(title) && !/三类/.test(title) && /工作台/.test(title), title);
 
-  // 通知中心副标题：全仓没有企微发送实现，不该写「企微失败降级站内」。
+  // 站内通知的渠道说明跟随该分区，独立于通知中心对三类通知的介绍。
   await page.click('.sidebar .trow:has-text("通知中心")');
-  await page.waitForTimeout(400);
-  const notifySub = await page.evaluate(() => {
-    const h = document.querySelector('.stage') || document.body;
-    const m = (h.textContent || '').match(/待确认[^\n]*账本事实[^\n]*/);
-    return m ? m[0].trim() : (h.textContent || '').slice(0, 200);
-  });
-  check('12 通知副标题不再宣称企微降级，改说「外部 IM 未接、只到站内」（#22）',
-    /只到站内|未接/.test(notifySub) && !/降级/.test(notifySub), notifySub.slice(0, 120));
+  const notifyHeading = page.getByRole('heading', { name: '站内通知', exact: true });
+  const notifySection = page.locator('.stage .notify-subhead').filter({ has: notifyHeading });
+  await notifySection.waitFor();
+  const notice = await notifySection.innerText();
+  check('12 站内通知明确只到站内、外部 IM 未接（#22）',
+    /只到站内/.test(notice) && /外部 IM 未接/.test(notice) && !/降级/.test(notice), notice);
 
   // 发布入口在每个工作台角色视角都可用。
   await page.click('.rolebtn:has-text("DA")');

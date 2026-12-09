@@ -198,24 +198,26 @@ async function healthPre(BASE) {
     /目标可断言/.test(gateText) && /找 BA 业务/.test(gateText) && /补一句验收口径/.test(gateText)
       && /数据与权限/.test(gateText) && /责任人/.test(gateText), gateText.slice(0, 160));
 
-  const fixButton = inputGate.getByRole('button', { name: '补输入', exact: true });
-  const fixBtn = await fixButton.waitFor({ timeout: 45000 }).then(() => true, () => false);
-  check('2c 默认会话可在页面补输入', fixBtn);
-  if (fixBtn) await fixButton.click();
-  await page.fill('.gate .admit-fix textarea', '当业主提交缴费单，则应生成幂等键且重复提交不重复入账');
-  const fixInputs = await page.$$('.gate .admit-fix input');
-  await fixInputs[0].fill('fee.bill.amount');
-  await fixInputs[1].fill('BA 业务');
-  await fixInputs[2].fill('SA 系统');
-  await page.evaluate(() => {
-    const b = Array.from(document.querySelectorAll('.admit-fix button')).find((x) => x.textContent.includes('补进账本'));
-    if (b) b.click();
-  });
+  // 准入被拒后自动展开补录。等到表单可用，避免点到随后变成「收起补录」的按钮。
+  const form = inputGate.locator('.admit-fix');
+  const accept = form.getByRole('textbox', { name: /^验收口径/ });
+  await accept.waitFor({ timeout: 45000 });
+  check('2c 默认会话自动展开补录表单', await accept.isEditable());
+  const criterion = '当业主提交缴费单，则应生成幂等键且重复提交不重复入账';
+  await accept.fill(criterion);
+  await form.getByRole('textbox', { name: /^数据范围/ }).fill('fee.bill.amount');
+  await form.getByRole('textbox', { name: '验收人', exact: true }).fill('BA 业务');
+  await form.getByRole('textbox', { name: '合规背责人', exact: true }).fill('SA 系统');
+  await form.getByRole('button', { name: '补进账本', exact: true }).click();
   const fixed = await waitFor(async () => {
-    const f = ((((await api(page, `/api/facts?pbc=${unit}`)).body || {}).facts) || []).map((x) => x.type);
-    return f.includes('item.admit.inputs') ? f : null;
+    const { body } = await api(page, `/api/facts?pbc=${unit}`);
+    return body?.facts?.find(({ type, payload }) => type === 'item.admit.inputs' && payload?.id === bareID);
   }, 8000, 500);
-  check('2c 补的四项落成事实 item.admit.inputs', !!fixed, fixed && fixed.filter((t) => t === 'item.admit.inputs'));
+  const inputs = fixed?.payload;
+  check('2c 补的四项落成事实 item.admit.inputs',
+    inputs?.accept?.length === 1 && inputs.accept[0] === criterion
+      && inputs.data?.length === 1 && inputs.data[0] === 'fee.bill.amount'
+      && inputs.acceptBy === 'BA 业务' && inputs.complyBy === 'SA 系统', inputs);
 
   // 硬项补齐后发起：放行，但两个软项没补 → 账本记 waiver，页面挂黄条
   const nowRun = await api(page, `/api/items/${bareID}/run?pbc=${unit}`, { method: 'POST' });
