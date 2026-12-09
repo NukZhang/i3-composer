@@ -214,8 +214,8 @@ async function joinW(id) {
 
       <template v-if="S.addTab === 'new'">
         <div class="field">
-          <label>建什么</label>
-          <div class="row" style="gap: 6px">
+          <div id="add-project-kind-label" style="font-size: 11px; color: var(--tx-7); margin-bottom: 4px">建什么</div>
+          <div class="row" role="group" aria-labelledby="add-project-kind-label" style="gap: 6px">
             <button class="btn small" :class="{ primary: S.addKind === 'proj' }" @click="kind('proj')">项目</button>
             <button class="btn small" :class="{ primary: S.addKind === 'ws' }" @click="kind('ws')">工作空间</button>
           </div>
@@ -237,22 +237,22 @@ async function joinW(id) {
             <div v-if="nameError" id="project-name-error" class="small" role="alert" style="color: var(--err); margin-top: 4px">{{ nameError }}</div>
           </div>
           <div class="field">
-            <label>归入工作空间</label>
-            <select v-model="ws" :disabled="busy">
+            <label for="project-ws">归入工作空间</label>
+            <select id="project-ws" v-model="ws" :disabled="busy">
               <option value="">不归入（独立项目）</option>
               <option v-for="w in wsOptions" :key="w.id" :value="w.id">{{ w.name }}</option>
             </select>
           </div>
           <div class="field">
-            <label>起步方式</label>
-            <select v-model="start" :disabled="busy">
+            <label for="project-start">起步方式</label>
+            <select id="project-start" v-model="start" :disabled="busy">
               <option value="blank">空白项目（先建，BRD 后面写）</option>
               <option value="brd">先写 BRD（建完直接打开编辑器）</option>
             </select>
           </div>
           <div class="field">
-            <label>绑定 Git 仓库（可选）</label>
-            <select v-model="repoProvider" :disabled="busy">
+            <label for="repo-provider">绑定 Git 仓库（可选）</label>
+            <select id="repo-provider" v-model="repoProvider" :disabled="busy">
               <option value="">不绑定</option>
               <option value="github">GitHub</option>
               <option value="gitlab">GitLab</option>
@@ -260,17 +260,17 @@ async function joinW(id) {
           </div>
           <template v-if="repoProvider">
             <div class="field">
-              <label>仓库（owner/repo 或 GitLab 项目路径）</label>
-              <input v-model="repoRepo" :disabled="busy" placeholder="例如：acme/orders 或 group/orders" />
+              <label for="repo-repo">仓库（owner/repo 或 GitLab 项目路径）</label>
+              <input id="repo-repo" v-model="repoRepo" :disabled="busy" placeholder="例如：acme/orders 或 group/orders" />
             </div>
             <div class="row" style="gap: 8px">
               <div class="field" style="flex: 1">
-                <label>默认分支</label>
-                <input v-model="repoBranch" :disabled="busy" placeholder="main" />
+                <label for="repo-branch">默认分支</label>
+                <input id="repo-branch" v-model="repoBranch" :disabled="busy" placeholder="main" />
               </div>
               <div class="field" style="flex: 1">
-                <label>访问凭据</label>
-                <select v-model="repoCred" :disabled="busy">
+                <label for="repo-cred">访问凭据</label>
+                <select id="repo-cred" v-model="repoCred" :disabled="busy">
                   <option value="">选择凭据</option>
                   <option v-for="c in providerCreds" :key="c.id" :value="c.id">{{ c.mask }}</option>
                 </select>
@@ -296,10 +296,13 @@ async function joinW(id) {
         </template>
 
         <template v-else>
-          <div class="field"><label>工作空间名称</label><input v-model="name" placeholder="例如：星河湾" @keyup.enter="submitNew" /></div>
           <div class="field">
-            <label>用途</label>
-            <select v-model="use">
+            <label for="workspace-name">工作空间名称</label>
+            <input id="workspace-name" v-model="name" placeholder="例如：星河湾" @keyup.enter="submitNew" />
+          </div>
+          <div class="field">
+            <label for="workspace-use">用途</label>
+            <select id="workspace-use" v-model="use">
               <option value="org">按客户 / 园区归集</option>
               <option value="team">按团队归集</option>
             </select>
