@@ -24,15 +24,17 @@ import (
 // 开评审失败只另落一条 failed，页面同时显示「已打 tag / 评审未开成」。
 
 type reviewResponse struct {
-	Unit         string      `json:"unit"`
-	Tag          string      `json:"tag,omitempty"`
-	Commit       string      `json:"commit,omitempty"`
-	Review       *reviewView `json:"review"`
-	CheckedAt    string      `json:"checkedAt,omitempty"`
-	CheckedError string      `json:"checkedError,omitempty"`
+	Unit         string             `json:"unit"`
+	Tag          string             `json:"tag,omitempty"`
+	Commit       string             `json:"commit,omitempty"`
+	Review       *reviewView        `json:"review"`
+	Preparation  *reviewPreparation `json:"preparation,omitempty"`
+	CheckedAt    string             `json:"checkedAt,omitempty"`
+	CheckedError string             `json:"checkedError,omitempty"`
 }
 
 type reviewView struct {
+	Tag      string `json:"tag,omitempty"`
 	Number   string `json:"number,omitempty"`
 	URL      string `json:"url,omitempty"`
 	State    string `json:"state,omitempty"`
@@ -47,27 +49,59 @@ type reviewView struct {
 	FailedAt string `json:"failedAt,omitempty"`
 }
 
+type reviewPreparation struct {
+	State       string `json:"state"`
+	Head        string `json:"head"`
+	Base        string `json:"base,omitempty"`
+	Subdir      string `json:"subdir,omitempty"`
+	CodeVersion string `json:"codeVersion,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+}
+
 // unitReview 读回评审结论：账本 + 现场状态（GET）。
 func (s *Server) unitReview(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	if err := c.require(ActPbc); err != nil {
 		return err
 	}
 	id := r.PathValue("id")
-	recs, err := s.loadReviews(r.Context(), id)
+	ctx := r.Context()
+	facts, err := s.Log.Load(ctx, id)
 	if err != nil {
 		return err
 	}
+	recs, err := store.ProjectReviews(id, facts)
+	if err != nil {
+		return err
+	}
+	v, err := store.Project(id, facts)
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Cache-Control", "no-store")
 	resp := reviewResponse{Unit: id}
 	cur := recs.CurrentReview()
+	if len(v.Commits) > 0 && v.Commits[0].Tag != "" {
+		commit := v.Commits[0]
+		resp.Tag, resp.Commit = commit.Tag, commit.No
+		if recorded := recordedReviewForTag(recs, commit.Tag); recorded != nil {
+			if cur == nil || cur.Tag != commit.Tag {
+				cur = recorded
+			}
+		} else {
+			resp.Preparation, err = s.readReviewPreparation(ctx, id, v)
+			if err != nil {
+				return err
+			}
+		}
+	}
 	if cur != nil {
 		resp.Review = &reviewView{
-			Number: cur.Number, URL: cur.URL, State: cur.State, Merged: cur.Merged,
+			Tag: cur.Tag, Number: cur.Number, URL: cur.URL, State: cur.State, Merged: cur.Merged,
 			Head: cur.Head, Base: cur.Base, Provider: cur.Provider, Repo: cur.Repo,
 			OpenedAt: cur.OpenedAt, ReadAt: cur.ReadAt, Failed: cur.Failed, FailedAt: cur.FailedAt,
 		}
 	}
 	if resp.Review == nil || resp.Review.Number == "" || resp.Review.Provider == "" {
-		// 没有评审、或只有「想开但没开成」：如实返回，不去平台现查。
 		writeJSON(w, http.StatusOK, resp)
 		return nil
 	}
@@ -118,6 +152,50 @@ func (s *Server) unitReview(w http.ResponseWriter, r *http.Request, c reqCtx) er
 	return nil
 }
 
+func (s *Server) readReviewPreparation(ctx context.Context, id string, v *store.View) (*reviewPreparation, error) {
+	unit, err := s.registeredUnit(ctx, id)
+	if errors.Is(err, errNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if domain.ParseKind(unit.Kind) != domain.KindPBC {
+		return nil, nil
+	}
+	binding, err := s.projectRepoForProject(ctx, unit.Proj)
+	if err != nil || binding == nil || binding.AutoPR {
+		return nil, err
+	}
+	commit := v.Commits[0]
+	req, err := s.deliveryReviewTarget(ctx, binding, id, commit.No)
+	prep := &reviewPreparation{
+		Head: req.Head, Base: req.Base, Subdir: binding.Subdir, CodeVersion: commit.Tree[domain.Code],
+	}
+	if err == nil {
+		// 丢应答后，原评审可能已存在，即使交付分支已在合并后删除。
+		existing, lookupErr := findDeliveryReview(ctx, req, deliveryReviewMarker(s.Log.Prefix(), id, commit.Tag, commit))
+		switch {
+		case lookupErr != nil:
+			err = lookupErr
+		case existing != nil:
+			prep.State = "existing"
+		default:
+			code, _ := domain.Find(v.Versions, domain.Code, prep.CodeVersion)
+			err = checkPreparedDelivery(ctx, req, binding.Subdir, code, commit.Tag)
+		}
+	}
+	switch {
+	case errors.Is(err, errBadRequest):
+		prep.State, prep.Reason = "blocked", strings.TrimPrefix(err.Error(), errBadRequest.Error()+"：")
+	case err != nil:
+		prep.State, prep.Reason = "unknown", err.Error()
+	case prep.State == "":
+		prep.State = "ready"
+	}
+	return prep, nil
+}
+
 // openUnitReview 手动发起评审（POST）。
 //
 // 打 tag 后的自动路径（T040）也调同一个 openReviewForUnit，
@@ -152,18 +230,9 @@ func (s *Server) openReviewForUnit(r *http.Request, c reqCtx, id, tag string, ma
 	if tag == "" {
 		return nil, fmt.Errorf("%w：请指定已打好的 tag", errBadRequest)
 	}
-	uv, err := s.loadUnits(ctx)
+	unit, err := s.registeredUnit(ctx, id)
 	if err != nil {
 		return nil, err
-	}
-	var unit *store.Unit
-	for i := range uv.Units {
-		if uv.Units[i].ID == id {
-			unit = &uv.Units[i]
-		}
-	}
-	if unit == nil {
-		return nil, fmt.Errorf("%w：单元 %s 不存在", errNotFound, id)
 	}
 	if domain.ParseKind(unit.Kind) != domain.KindPBC {
 		return nil, fmt.Errorf("%w：Agent 单元没有代码评审", errBadRequest)
@@ -175,7 +244,7 @@ func (s *Server) openReviewForUnit(r *http.Request, c reqCtx, id, tag string, ma
 	if len(v.Commits) == 0 || v.Commits[0].Tag != tag {
 		return nil, fmt.Errorf("%w：tag %s 不在当前 HEAD 上，先打 tag 再提评审", errBadRequest, tag)
 	}
-	binding, err := s.projectRepoForUnit(ctx, id)
+	binding, err := s.projectRepoForProject(ctx, unit.Proj)
 	if err != nil {
 		return nil, err
 	}
@@ -191,51 +260,34 @@ func (s *Server) openReviewForUnit(r *http.Request, c reqCtx, id, tag string, ma
 	if err != nil {
 		return nil, err
 	}
-	for i := range recs.Refs {
-		if recs.Refs[i].Tag == tag && recs.Refs[i].Number != "" {
-			return &reviewView{
-				Number: recs.Refs[i].Number, URL: recs.Refs[i].URL, State: recs.Refs[i].State,
-				Merged: recs.Refs[i].Merged, Head: recs.Refs[i].Head, Base: recs.Refs[i].Base,
-				Provider: recs.Refs[i].Provider, Repo: recs.Refs[i].Repo, OpenedAt: recs.Refs[i].OpenedAt,
-			}, nil
-		}
+	if recorded := recordedReviewForTag(recs, tag); recorded != nil {
+		return &reviewView{
+			Number: recorded.Number, URL: recorded.URL, State: recorded.State, Merged: recorded.Merged,
+			Head: recorded.Head, Base: recorded.Base, Provider: recorded.Provider, Repo: recorded.Repo, OpenedAt: recorded.OpenedAt,
+		}, nil
 	}
 	commit := v.Commits[0]
-	headBranch := deliveryBranch(id, commit.No)
-	_, baseURL, token, err := s.credentialFor(ctx, binding.CredentialID)
+	req, err := s.deliveryReviewTarget(ctx, binding, id, commit.No)
 	if err != nil {
 		return nil, err
 	}
-	ref := scm.Ref{Provider: binding.Provider, BaseURL: baseURL, Repo: binding.Repo, Token: token}
-	base := baseBranchName(binding)
-	if base == "" {
-		// 绑定没写分支：问仓库要默认分支，不替它假设 main。
-		b, err := scm.DefaultBranch(ctx, scmHTTPClient, ref)
-		if err != nil {
-			return nil, err
-		}
-		base = b
-	}
-	if base == "" {
-		return nil, fmt.Errorf("%w：仓库还没有默认分支（空仓库），无法发起评审", errBadRequest)
-	}
-	if headBranch == base {
-		return nil, fmt.Errorf("%w：目标分支 %s 与交付分支同名，请在项目绑定中指定目标分支", errBadRequest, base)
-	}
 	// 使用 tag 固定的身份，工作项说明后续更新时也能查回已经提交的评审。
 	marker := deliveryReviewMarker(s.Log.Prefix(), id, tag, commit)
-	req := scm.ReviewRequest{
-		Ref: ref, Head: headBranch, Base: base,
-		Title: "交付 " + id + " " + tag, Body: reviewDescription(id, v, tag) + "\n" + marker + "\n",
-	}
-	rv, err := scm.FindDeliveryReview(ctx, scmHTTPClient, req, marker)
+	req.Title = "交付 " + id + " " + tag
+	req.Body = reviewDescription(id, v, tag) + "\n" + marker + "\n"
+	rv, err := findDeliveryReview(ctx, req, marker)
 	if err != nil {
-		return nil, fmt.Errorf("核对远端评审失败：%w", err)
+		return nil, err
 	}
 	if rv == nil {
 		if manual {
-			if err := checkPreparedDelivery(ctx, req, binding.Subdir, v, tag); err != nil {
-				return nil, err
+			code, _ := domain.Find(v.Versions, domain.Code, commit.Tree[domain.Code])
+			if err := checkPreparedDelivery(ctx, req, binding.Subdir, code, tag); err != nil {
+				if len(code.Files) == 0 {
+					return nil, err
+				}
+				return nil, fmt.Errorf("%w。请从目标分支 %s 准备交付分支 %s，并提交 tag %s 对应的代码版本 %s",
+					err, req.Base, req.Head, tag, code.V)
 			}
 		}
 		created, createErr := scm.CreateReview(ctx, scmHTTPClient, req)
@@ -271,7 +323,7 @@ func (s *Server) openReviewForUnit(r *http.Request, c reqCtx, id, tag string, ma
 	payload := map[string]any{
 		"unit": id, "tag": tag, "commit": commit.No,
 		"provider": binding.Provider, "repo": binding.Repo,
-		"number": rv.Number, "url": rv.URL, "head": headBranch, "base": base,
+		"number": rv.Number, "url": rv.URL, "head": req.Head, "base": req.Base,
 		"at": nowStamp(), "by": c.Role.String(),
 	}
 	fact, err := s.Log.AppendOp(ctx, id, "review/open/"+tag, store.FactReviewOpened, c.Role.String(), payload)
@@ -296,16 +348,52 @@ func (s *Server) openReviewForUnit(r *http.Request, c reqCtx, id, tag string, ma
 	s.publish(id, store.FactReviewOpened, map[string]any{"unit": id, "tag": tag, "number": rv.Number})
 	return &reviewView{
 		Number: rv.Number, URL: rv.URL, State: rv.State, Merged: rv.Merged,
-		Head: headBranch, Base: base, Provider: binding.Provider, Repo: binding.Repo,
+		Head: req.Head, Base: req.Base, Provider: binding.Provider, Repo: binding.Repo,
 		OpenedAt: nowStamp(),
 	}, nil
 }
 
-func checkPreparedDelivery(ctx context.Context, req scm.ReviewRequest, subdir string, v *store.View, tag string) error {
-	commit := v.Commits[0]
-	code, _ := domain.Find(v.Versions, domain.Code, commit.Tree[domain.Code])
-	prepare := fmt.Sprintf("请从目标分支 %s 准备交付分支 %s，并提交 tag %s 对应的代码版本 %s",
-		req.Base, req.Head, tag, commit.Tree[domain.Code])
+func recordedReviewForTag(recs *store.ReviewsView, tag string) *store.ReviewRef {
+	for i := range recs.Refs {
+		if recs.Refs[i].Tag == tag && recs.Refs[i].Number != "" {
+			return &recs.Refs[i]
+		}
+	}
+	return nil
+}
+
+func (s *Server) deliveryReviewTarget(ctx context.Context, binding *store.RepoBinding, unit, commit string) (scm.ReviewRequest, error) {
+	req := scm.ReviewRequest{Head: deliveryBranch(unit, commit), Base: baseBranchName(binding)}
+	_, baseURL, token, err := s.credentialFor(ctx, binding.CredentialID)
+	if err != nil {
+		return req, err
+	}
+	req.Ref = scm.Ref{Provider: binding.Provider, BaseURL: baseURL, Repo: binding.Repo, Token: token}
+	if req.Base == "" {
+		// 老绑定可能没写分支，仓库的默认分支也可能不是 main。
+		req.Base, err = scm.DefaultBranch(ctx, scmHTTPClient, req.Ref)
+		if err != nil {
+			return req, err
+		}
+	}
+	if req.Base == "" {
+		return req, fmt.Errorf("%w：仓库还没有默认分支（空仓库），无法发起评审", errBadRequest)
+	}
+	if req.Head == req.Base {
+		return req, fmt.Errorf("%w：目标分支 %s 与交付分支同名，请在项目绑定中指定目标分支", errBadRequest, req.Base)
+	}
+	return req, nil
+}
+
+func findDeliveryReview(ctx context.Context, req scm.ReviewRequest, marker string) (*scm.Review, error) {
+	rv, err := scm.FindDeliveryReview(ctx, scmHTTPClient, req, marker)
+	if err != nil {
+		return nil, fmt.Errorf("核对远端评审失败：%w", err)
+	}
+	return rv, nil
+}
+
+func checkPreparedDelivery(ctx context.Context, req scm.ReviewRequest, subdir string, code domain.Version, tag string) error {
 	if len(code.Files) == 0 {
 		return fmt.Errorf("%w：tag %s 缺少可核对的代码制品，请恢复该版本的源码后再发起评审", errBadRequest, tag)
 	}
@@ -320,15 +408,18 @@ func checkPreparedDelivery(ctx context.Context, req scm.ReviewRequest, subdir st
 	if err != nil {
 		return fmt.Errorf("读取交付分支 %s 失败：%w", req.Head, err)
 	}
-	if source.Empty || source.Commit == target.Commit {
-		return fmt.Errorf("%w：交付分支不存在或与目标分支指向同一提交。%s", errBadRequest, prepare)
+	if source.Empty {
+		return fmt.Errorf("%w：交付分支不存在", errBadRequest)
+	}
+	if source.Commit == target.Commit {
+		return fmt.Errorf("%w：交付分支与目标分支指向同一提交", errBadRequest)
 	}
 	path, err := compareDeliveryCode(ctx, req.Ref, subdir, source.Commit, code.Files)
 	if err != nil {
-		return fmt.Errorf("无法核对 %s。%s：%w", path, prepare, err)
+		return fmt.Errorf("无法核对 %s：%w", path, err)
 	}
 	if path != "" {
-		return fmt.Errorf("%w：交付分支的 %s 与 tag 源码不一致。%s", errBadRequest, path, prepare)
+		return fmt.Errorf("%w：交付分支的 %s 与 tag 源码不一致", errBadRequest, path)
 	}
 	latest, err := scm.BranchHeadAt(ctx, scmHTTPClient, req.Ref, req.Head)
 	if err != nil {
@@ -447,6 +538,10 @@ func (s *Server) projectRepoForUnit(ctx context.Context, unit string) (*store.Re
 			proj = u.Proj
 		}
 	}
+	return s.projectRepoForProject(ctx, proj)
+}
+
+func (s *Server) projectRepoForProject(ctx context.Context, proj string) (*store.RepoBinding, error) {
 	if proj == "" {
 		return nil, nil
 	}

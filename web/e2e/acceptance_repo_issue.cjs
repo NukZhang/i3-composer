@@ -46,6 +46,7 @@ const gl = {
   metadataUnavailable: false,
   lostReply: false,
   listUnavailable: false,
+  commitsUnavailable: false,
 };
 const ESC = '/api/v4/projects/group%2Fdemo';
 
@@ -81,6 +82,7 @@ function startFakeGitLab() {
       return sha ? send(200, { commit: { id: sha } }) : send(404, { message: 'Branch Not Found' });
     }
     if (raw === ESC + '/repository/commits' && req.method === 'GET') {
+      if (gl.commitsUnavailable) return req.socket.destroy();
       const branch = new URL(req.url, 'http://localhost').searchParams.get('ref_name');
       if (branch && branch !== gl.defaultBranch) {
         const sha = gl.branches[branch]?.sha;
@@ -449,6 +451,9 @@ function startFakeGitLab() {
     check('账本同时有 tag.created 与 project.review.failed',
       !!(await last(uid2, 'tag.created')) && !!(await last(uid2, 'project.review.failed')),
       { tag: !!(await last(uid2, 'tag.created')), failed: !!(await last(uid2, 'project.review.failed')) });
+    const autoStatus = await api('/api/units/' + uid2 + '/review');
+    check('AutoPR 失败继续显示原有评审状态，无手动准备提示',
+      autoStatus.body?.review?.failed && !autoStatus.body.preparation, autoStatus.body);
 
     await control({ set: { createStatus: 201 } });
     // 评审读取是 ActPbc（PA）：页面按会话权限决定是否能刷新。
@@ -519,9 +524,10 @@ function startFakeGitLab() {
       const result = deliveryEvidence[mode] = { atTag: atTag.filter((f) => evidenceTypes.includes(f.type)), counts };
       check(mode + ' 构建、验证及 tag 入池',
         item?.run === 'waiting' && item.step === 5 && /^sha256:/.test(head.digest)
-        && state.test.commit === head.no && state.test.total > 0 && state.test.pass === state.test.total
+        && state.test?.commit === head.no && state.test.total > 0 && state.test.pass === state.test.total
         && tagged.code === 201 && tagged.body.pooled && atTag.some((fact) => fact.type === 'tag.created'),
-        { commit: head.no, digest: head.digest, pass: state.test.pass, total: state.test.total, tag: tagged.body.tag });
+        { commit: head.no, digest: head.digest, pass: state.test?.pass, total: state.test?.total,
+          tag: tagged.body.tag, error: tagged.body.error, run: item?.run });
       check(mode + ' 验证及打 tag 的仓库写入均为零',
         counts.commits === 0 && counts.reviews === 0 &&
         !atTag.some((fact) => fact.type === 'project.repo.committed' || fact.type.startsWith('project.review.')), counts);
@@ -533,39 +539,115 @@ function startFakeGitLab() {
         check('未绑定的手动评审说明前置', rejected.code === 400 && /还没有绑定/.test(rejected.body.error), rejected);
         continue;
       }
-      if (mode === 'legacy') continue;
+      const source = 'i3/' + unitID + '/' + head.no;
+      const missingStatus = await api(reviewPath);
+      result.missing = missingStatus.body;
+      check(mode + ' 缺少交付分支时只读状态给出准备依据',
+        missingStatus.code === 200 && missingStatus.body.tag === request.tag && missingStatus.body.commit === head.no &&
+        missingStatus.body.preparation?.state === 'blocked' && /交付分支不存在/.test(missingStatus.body.preparation.reason) &&
+        missingStatus.body.preparation.head === source && missingStatus.body.preparation.base === 'main' &&
+        missingStatus.body.preparation.codeVersion === head.tree.code, missingStatus.body);
+      if (mode === 'legacy') {
+        const code = state.versions.code.find((version) => version.v === head.tree.code);
+        await control({ set: { branches: { ...gl.branches, [source]: { sha: 'prepared-' + unitID, files: code.files } } } });
+        const preparedStatus = await api(reviewPath);
+        const opened = await postJSON(reviewPath, request);
+        const records = await facts(unitID);
+        result.preparation = { ready: preparedStatus.body.preparation };
+        result.review = opened.body.review;
+        result.afterReview = records.filter((f) => evidenceTypes.includes(f.type));
+        result.remote = { commits: gl.commitsPosted.length - before.commits, reviews: gl.reviewPosts - before.reviews };
+        check('旧绑定人工准备正确分支后可直接发起评审并记录',
+          preparedStatus.body.preparation?.state === 'ready' && opened.code === 201 &&
+          result.review?.head === source && result.review?.base === 'main' &&
+          records.filter((fact) => fact.type === 'project.review.opened').length === 1 &&
+          result.remote.commits === 0 && result.remote.reviews === 1, result.remote);
+        continue;
+      }
 
       await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
       await page.locator('.rolebtn').filter({ hasText: 'SA' }).first().click();
       await page.locator('.sidebar .sb-ws').first().click().catch(() => {});
       await page.locator('.sidebar .trow.sub').filter({ hasText: projectName }).first().click();
       await page.locator('[data-testid="repo-sync-unit"]').selectOption(unitID);
+      const prep = page.getByTestId('review-preparation');
+      const openButton = page.getByTestId('review-open-btn');
+      const refreshStatus = async (label) => {
+        const [reply] = await Promise.all([
+          page.waitForResponse((res) => new URL(res.url()).pathname === reviewPath && res.request().method() === 'GET'),
+          page.getByTestId('review-refresh-btn').click(),
+        ]);
+        await prep.getByText(label, { exact: true }).waitFor();
+        return (await reply.json()).preparation;
+      };
       const clickReview = async () => {
         const [reply] = await Promise.all([
           page.waitForResponse((res) => new URL(res.url()).pathname === reviewPath && res.request().method() === 'POST'),
-          page.locator('[data-testid="review-open-btn"]').click(),
+          openButton.click(),
         ]);
         return { code: reply.status(), body: await reply.json() };
       };
-      const source = 'i3/' + unitID + '/' + head.no;
-      const missing = await clickReview();
-      check('未准备分支时按钮提示准确分支及 tag，平台 MR 请求仍为零',
-        missing.code === 400 && missing.body.error.includes(source) && missing.body.error.includes(request.tag)
-        && gl.reviewPosts === before.reviews, missing);
-      await page.waitForFunction(() => [...document.querySelectorAll('.tst')].some((toast) =>
-        toast.textContent.includes('请从目标分支') && Number(getComputedStyle(toast).opacity) > 0.98));
+      await prep.getByText('交付分支待准备', { exact: true }).waitFor();
+      const missingText = await prep.textContent();
+      const sourceURL = await prep.getByRole('link', { name: '查看源码版本（JSON）' }).getAttribute('href');
+      const sourceState = await api(sourceURL);
+      const code = sourceState.body?.versions?.code?.find((version) => version.v === head.tree.code);
+      check('未准备分支时禁用按钮，卡片含分支、tag、推送后刷新方式和实际源码版本入口',
+        await openButton.isDisabled() && missingText.includes(source) && missingText.includes(request.tag) &&
+        missingText.includes('刷新状态') && Object.keys(code?.files || {}).length > 0 &&
+        gl.reviewPosts === before.reviews, { source, tag: request.tag, sourceURL });
+      await prep.scrollIntoViewIfNeeded();
       await safeShot('05-manual-prepare');
 
-      const code = state.versions.code.find((version) => version.v === head.tree.code);
-      assert.ok(Object.keys(code.files).length > 0);
+      const deliver = async (sha, files) => control({ set: { branches: { ...gl.branches, [source]: { sha, files } } } });
+      await deliver(gl.commits.at(-1), code.files);
+      const same = await refreshStatus('交付分支待准备');
+      check('交付分支与目标分支同头时仍不可发起',
+        same?.state === 'blocked' && /同一提交/.test(same.reason) && await openButton.isDisabled(), same);
+      const path = Object.keys(code.files).sort()[0];
+      await deliver('wrong-' + unitID, { ...code.files, [path]: 'wrong source' });
+      const wrong = await refreshStatus('交付分支待准备');
+      check('交付分支的源文件版本错误时给出具体路径',
+        wrong?.state === 'blocked' && wrong.reason.includes(path) && await openButton.isDisabled(), wrong);
+      await control({ set: { commitsUnavailable: true } });
+      const unavailable = await refreshStatus('判不了交付分支状态');
+      await page.waitForFunction(() => {
+        const open = document.querySelector('[data-testid="review-open-btn"]');
+        const refresh = document.querySelector('[data-testid="review-refresh-btn"]');
+        return open?.disabled === true && refresh?.disabled === false;
+      });
+      check('读取分支时断开连接，显示判不了且仍可刷新',
+        unavailable?.state === 'unknown', unavailable);
+      await safeShot('05b-manual-unknown');
+      await control({ set: { commitsUnavailable: false } });
       // 模拟操作者在仓库准备好分支。i3 的手动动作只允许创建 MR。
-      await control({ set: { branches: { ...gl.branches, [source]: { sha: 'prepared-' + unitID, files: code.files } }, lostReply: true } });
+      await deliver('prepared-' + unitID, code.files);
+      const ready = await refreshStatus('交付分支已就绪');
+      check('人工推送正确源码后恢复按钮，状态读取没有远端或账本写入',
+        ready?.state === 'ready' && await openButton.isEnabled() &&
+        (await facts(unitID)).length === atTag.length &&
+        gl.commitsPosted.length === before.commits && gl.reviewPosts === before.reviews, ready);
+      result.preparation = { same, wrong, unavailable, ready };
+      await safeShot('05c-manual-ready');
+
+      const rejected = await postJSON(reviewPath, { tag: 'wrong-tag' });
+      assert.equal(rejected.code, 400);
+      await control({ set: { lostReply: true } });
       const lost = await clickReview();
       check('平台已创建 MR 但丢应答且列表暂不可读，返回 502',
         lost.code === 502 && /暂无法核对/.test(lost.body.error) && gl.reviewPosts - before.reviews === 1, lost);
-      await control({ set: { listUnavailable: false } });
+      const branches = { ...gl.branches };
+      delete branches[source];
+      await control({ set: { listUnavailable: false, branches } });
+      const existing = await refreshStatus('平台已有本次交付的评审');
+      check('即使源分支已删除，也能发现平台既有评审且等待人工登记',
+        existing?.state === 'existing' && /登记已有评审/.test(await openButton.textContent()) &&
+        !(await facts(unitID)).some((fact) => fact.type === 'project.review.opened'), existing);
+      result.preparation.existing = existing;
       const recovered = await clickReview();
-      const again = await clickReview();
+      await page.getByTestId('review-number').waitFor();
+      check('已登记本次交付后显示评审编号', await openButton.count() === 0);
+      const again = await postJSON(reviewPath, request);
       const after = await facts(unitID);
       const opened = after.filter((fact) => fact.type === 'project.review.opened');
       result.afterReview = after.filter((fact) => evidenceTypes.includes(fact.type));

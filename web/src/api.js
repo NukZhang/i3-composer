@@ -44,6 +44,7 @@ async function request(path, opts) {
 }
 
 const q = (pbc) => (pbc ? '?pbc=' + encodeURIComponent(pbc) : '');
+const stateURL = pbc => '/api/state' + q(pbc);
 const backlogUnitURL = (project, unit) =>
   '/api/projects/' + encodeURIComponent(project) + '/units/' + encodeURIComponent(unit);
 const backlogInputsURL = (project, unit) => backlogUnitURL(project, unit) + '/backlog-inputs';
@@ -106,7 +107,8 @@ export const api = {
       encodeURIComponent(decisionID) + '/resolve', postJSON(body)),
 
   // 读
-  state: (pbc) => request('/api/state' + q(pbc)),
+  state: (pbc) => request(stateURL(pbc)),
+  stateURL,
   live: (project, signal) => request('/api/live' + (project ? '?' + new URLSearchParams({ project }) : ''),
     { signal, cache: 'no-store' }),
   backlogInputs: (project, unit) => request(backlogInputsURL(project, unit)),
@@ -254,7 +256,7 @@ export const api = {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ unit }),
   }),
-  unitReview: (unit) => request('/api/units/' + encodeURIComponent(unit) + '/review'),
+  unitReview: (unit, signal) => request('/api/units/' + encodeURIComponent(unit) + '/review', { signal, cache: 'no-store' }),
   openReview: (unit, tag) => request('/api/units/' + encodeURIComponent(unit) + '/review', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

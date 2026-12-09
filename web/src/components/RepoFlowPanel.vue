@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { icon } from '../icons.js';
 import { S, refresh, toast } from '../store.js';
 import { api } from '../api.js';
@@ -39,11 +39,11 @@ const unit = ref('');
 const syncResult = ref(null);
 const syncing = ref(false);
 
-const review = ref(null);
-const reviewCheckedAt = ref('');
-const reviewCheckedError = ref('');
+const reviewStatus = ref(null);
 const reviewError = ref('');
-const reviewBusy = ref(false);
+const reviewLoading = ref(false);
+const reviewOpening = ref(false);
+let reviewRead;
 
 const PBC_UNITS = computed(() => (S.units || []).filter((u) => u.proj === S.projId && (u.kind || 'pbc') === 'pbc'));
 const currentUnit = computed(() => PBC_UNITS.value.find((u) => u.id === unit.value) || null);
@@ -51,6 +51,17 @@ const currentTag = computed(() => (currentUnit.value && currentUnit.value.headTa
 const canTag = computed(() => (S.acts || []).includes('tag'));
 const canBacklog = computed(() => (S.acts || []).includes('backlog'));
 const canPbc = computed(() => (S.acts || []).includes('pbc'));
+const review = computed(() => reviewStatus.value?.unit === unit.value ? reviewStatus.value.review : null);
+const preparation = computed(() => reviewStatus.value?.unit === unit.value &&
+  reviewStatus.value.tag === currentTag.value && reviewStatus.value.commit === currentUnit.value?.head
+  ? reviewStatus.value.preparation : null);
+const currentReviewRecorded = computed(() => !!review.value?.number && review.value.tag === currentTag.value);
+const reviewBusy = computed(() => reviewLoading.value || reviewOpening.value);
+const canOpenReview = computed(() => !!currentTag.value && !reviewBusy.value && !currentReviewRecorded.value &&
+  (props.repo?.autoPr || ['ready', 'existing'].includes(preparation.value?.state)));
+const preparationText = {
+  blocked: '交付分支待准备', unknown: '判不了交付分支状态', ready: '交付分支已就绪', existing: '平台已有本次交付的评审',
+};
 
 const shownBaseline = computed(() => (props.baseline !== undefined ? props.baseline : own.value));
 const shownBehind = computed(() => (props.baseline !== undefined ? props.behind : ownBehind.value));
@@ -129,45 +140,45 @@ async function syncIssues() {
 }
 
 async function loadReview() {
+  reviewRead?.abort();
   const id = unit.value;
-  if (!id || !canPbc.value) {
-    review.value = null;
-    reviewError.value = '';
+  reviewError.value = '';
+  if (!id || !canPbc.value || !props.repo) {
+    reviewStatus.value = null;
+    reviewLoading.value = false;
     return;
   }
-  reviewBusy.value = true;
+  const read = new AbortController();
+  reviewRead = read;
+  reviewLoading.value = true;
   try {
-    const j = await api.unitReview(id);
-    if (id !== unit.value) return; // 切单元时旧请求可能晚到
-    review.value = j.review || null;
-    reviewCheckedAt.value = j.checkedAt || '';
-    reviewCheckedError.value = j.checkedError || '';
-    reviewError.value = '';
+    const status = await api.unitReview(id, read.signal);
+    if (!read.signal.aborted) reviewStatus.value = status;
   } catch (e) {
-    if (id === unit.value) reviewError.value = e.message;
+    if (!read.signal.aborted) {
+      // 上次读到的评审编号仍可用，分支核对结论则需要重新确认。
+      reviewStatus.value = review.value ? { ...reviewStatus.value, preparation: null } : null;
+      reviewError.value = e.message;
+    }
   } finally {
-    reviewBusy.value = false;
+    if (!read.signal.aborted) reviewLoading.value = false;
   }
 }
 
 async function openReview() {
+  if (!canOpenReview.value) return;
   const id = unit.value;
-  if (!id || !currentTag.value) {
-    toast('先在「构建」页打 tag，再提评审', 'err');
-    return;
-  }
-  reviewBusy.value = true;
+  const tag = currentTag.value;
+  reviewOpening.value = true;
   try {
-    await api.openReview(id, currentTag.value);
-    toast('已发起评审 ' + currentTag.value, 'ok');
-    await loadReview();
+    await api.openReview(id, tag);
+    toast('已记录评审 ' + tag, 'ok');
     emit('refresh');
   } catch (e) {
-    // 平台失败会带回仓库原文；页面只如实提示，不去猜该改什么。
     toast(e.message, 'err');
-    await loadReview();
   } finally {
-    reviewBusy.value = false;
+    if (id === unit.value) await loadReview();
+    reviewOpening.value = false;
   }
 }
 
@@ -200,7 +211,10 @@ watch(() => [S.projId, S.tick], () => {
   loadBaseline();
   pickUnit();
 }, { immediate: true });
-watch(() => [unit.value, S.tick], loadReview, { immediate: true });
+watch([unit, currentTag, canPbc, () => S.tick,
+  () => props.repo?.repo, () => props.repo?.provider, () => props.repo?.branch,
+  () => props.repo?.subdir, () => props.repo?.credentialId, () => props.repo?.autoPr], loadReview, { immediate: true });
+onBeforeUnmount(() => reviewRead?.abort());
 </script>
 
 <template>
@@ -308,12 +322,28 @@ watch(() => [unit.value, S.tick], loadReview, { immediate: true });
     <div v-if="unit" class="unit-review" data-testid="unit-review">
       <div class="ch repo-heading">
         <span aria-hidden="true" v-html="icon('git')" /><h4>交付评审</h4><span class="spacer" />
-        <button v-if="canTag" type="button" class="btn small" :disabled="reviewBusy || !currentTag" data-testid="review-open-btn" @click="openReview">
-          发起评审{{ currentTag ? ' ' + currentTag : '' }}
+        <button v-if="canTag && !currentReviewRecorded" type="button" class="btn small" :disabled="!canOpenReview" data-testid="review-open-btn" @click="openReview">
+          {{ preparation?.state === 'existing' ? '登记已有评审' : '发起评审' }}{{ currentTag ? ' ' + currentTag : '' }}
         </button>
         <button v-if="canPbc" type="button" class="btn small" :disabled="reviewBusy" data-testid="review-refresh-btn" @click="loadReview">刷新状态</button>
       </div>
       <p v-if="!currentTag && canTag" class="small muted repo-note">还没有 tag：先在构建页打 tag，再发起评审。</p>
+      <div v-if="preparation" class="small repo-note review-preparation" data-testid="review-preparation" role="status">
+        <strong>{{ preparationText[preparation.state] }}</strong>
+        <span v-if="preparation.reason"> · {{ preparation.reason }}</span>
+        <p v-if="preparation.state === 'blocked' && preparation.base && preparation.base !== preparation.head && preparation.codeVersion">
+          自动评审已关闭。请在绑定仓库从 <code>{{ preparation.base }}</code> 创建或更新 <code>{{ preparation.head }}</code>，
+          将 tag <code>{{ currentTag }}</code> 锁定的源码放到
+          <code v-if="preparation.subdir">{{ preparation.subdir }}/</code><template v-else>仓库根目录</template>，
+          保留文件的相对路径。提交并推送该分支后，点击「刷新状态」。
+          <a :href="api.stateURL(unit)" target="_blank" rel="noopener noreferrer">查看源码版本（JSON）</a>
+          中的 <code>versions.code</code>，取版本 <code>{{ preparation.codeVersion }}</code> 的 <code>files</code>。
+        </p>
+        <p v-else-if="preparation.state === 'unknown'">请稍后点击「刷新状态」。</p>
+        <p v-else-if="preparation.state === 'ready'">
+          <code>{{ preparation.head }}</code> → <code>{{ preparation.base }}</code>
+        </p>
+      </div>
 
       <div v-if="review" class="small repo-note">
         <span class="tag" :class="stateCls(review)" data-testid="review-state">{{ stateText(review) }}</span>
@@ -321,18 +351,19 @@ watch(() => [unit.value, S.tick], loadReview, { immediate: true });
           {{ review.number ? '#' + review.number : '评审' }}
         </a>
         <span v-else-if="review.number" class="mono" style="margin-left: 8px">#{{ review.number }}</span>
+        <span v-if="review.number && review.tag && review.tag !== currentTag" class="muted"> · {{ review.tag }} 的评审</span>
         <div v-if="review.failed && !review.number" class="repo-error" data-testid="review-failed">评审未开成：{{ review.failed }}</div>
         <div class="small muted" style="margin-top: 4px">
           <template v-if="review.head"><span class="mono">{{ review.head }}</span> → <span class="mono">{{ review.base || '默认分支' }}</span></template>
           <span v-if="review.merged" class="muted"> · 已合并</span>
-          <span v-if="review.checkedAt || reviewCheckedAt" class="muted"> · 核对于 {{ reviewCheckedAt || review.checkedAt }}</span>
+          <span v-if="reviewStatus.checkedAt" class="muted"> · 核对于 {{ reviewStatus.checkedAt }}</span>
         </div>
       </div>
-      <p v-else-if="!reviewError" class="small muted repo-note" role="status">
+      <p v-else-if="!reviewError && !preparation" class="small muted repo-note" role="status">
         {{ reviewBusy ? '正在读取评审…' : '这个单元还没有评审记录。' }}
       </p>
       <p v-if="reviewError" class="small repo-note repo-error" role="alert">读取评审失败。{{ reviewError }}</p>
-      <p v-if="reviewCheckedError" class="small repo-note repo-warn" role="status">判不了平台上的最新状态。{{ reviewCheckedError }}</p>
+      <p v-if="review && reviewStatus.checkedError" class="small repo-note repo-warn" role="status">判不了平台上的最新状态。{{ reviewStatus.checkedError }}</p>
     </div>
   </section>
 </template>
@@ -342,6 +373,8 @@ watch(() => [unit.value, S.tick], loadReview, { immediate: true });
 .repo-heading { flex-wrap: wrap; }
 .repo-heading button { flex: none; }
 .repo-note { margin: 0; }
+.review-preparation { margin-bottom: 8px; }
+.review-preparation p { margin: 4px 0 0; }
 .repo-baseline, .repo-error { margin-top: 8px; }
 .repo-baseline > .repo-note:not(:first-child) { margin-top: 6px; }
 .repo-sync, .unit-review { margin-top: 12px; border-top: 1px solid var(--line-e); padding-top: 10px; }

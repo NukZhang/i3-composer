@@ -1,6 +1,6 @@
 # 契约：交付评审（PR/MR）
 
-`GET /api/units/{id}/review` — 读回本项目该单元最近一次评审的结论（账本）+ 实时状态。
+`GET /api/units/{id}/review` — 读回评审记录及平台状态。关闭 AutoPR 时也可核对当前 tag 的手动评审准备状态。
 `POST /api/units/{id}/review` — 手动发起一次评审（打 tag 后由 `AutoPR` 自动调用，这里是显式入口）。
 
 只适用于单 PBC 单元；Agent 单元的定义制品没有可评审的代码差异 → 400「Agent 单元没有代码评审」。
@@ -57,6 +57,9 @@
 - 现场读平台失败时：`review` 保留账本里的最后结论（带 `readAt`），`checkedAt` 为尝试时间，`checkedError` 带平台原文。
 - `state` ∈ `open | merged | closed`。**`closed` 且 `merged=false` 显示「评审未通过」**，不得显示「已交付」。
 - 状态变化时落 `project.review.read`（OpID `review/read/<number>/<state>`），不变化时只回 `checkedAt`。
+- 当前 HEAD 已打 tag 时，响应顶层的 `tag`、`commit` 识别本次交付，`review.tag` 识别已有评审所属的交付。
+- 关闭 AutoPR（含旧绑定缺省）且当前 tag 尚无评审记录时，`preparation` 带回预期源分支 `head`、已解析的目标分支 `base`、源码版本 `codeVersion` 及绑定的 `subdir`。状态为 `blocked`（附原因）、`unknown`（判不了，附原因）、`ready`（源码和分支核对通过），或 `existing`（平台已存在匹配本次交付的评审，可通过原手动入口登记）。
+- 准备状态检查沿用 GET 的 `ActPbc` 权限，仅读平台并返回现场结论。手动 POST 仍会查找已有评审，必要时重新核对分支和源码后创建评审。
 
 ## 发布准入
 

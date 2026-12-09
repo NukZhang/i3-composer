@@ -18,22 +18,28 @@ func TestManualReviewOfPreparedDeliveryRecoversLostResponse(t *testing.T) {
 	h := newHarness(t)
 	t.Setenv("I3_SECRET_KEY", base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef")))
 	const prefix = "/api/v4/projects/group%2Fdemo"
+	const base = "release"
 	const head = "i3/svc/1.0.1"
 	const tag = "v1.0.0"
 	const code = "package demo\n"
 	var mu sync.Mutex
 	var prepared, wrongCode, lostReply bool
-	var creates int
+	var creates, reads int
 	var opened, unrelated map[string]any
 	repo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		fakeReply := func(value any) { _ = json.NewEncoder(w).Encode(value) }
+		if r.Method == http.MethodGet {
+			reads++
+		}
 		switch r.Method + " " + r.URL.EscapedPath() {
+		case "GET " + prefix:
+			fakeReply(map[string]string{"default_branch": base})
 		case "GET " + prefix + "/repository/commits":
 			branch := r.URL.Query().Get("ref_name")
 			switch {
-			case branch == "main":
+			case branch == base:
 				fakeReply([]map[string]string{{"id": "base-sha"}})
 			case branch == head && prepared:
 				fakeReply([]map[string]string{{"id": "source-sha"}})
@@ -63,6 +69,8 @@ func TestManualReviewOfPreparedDeliveryRecoversLostResponse(t *testing.T) {
 				rows = append(rows, unrelated)
 			}
 			fakeReply(rows)
+		case "GET " + prefix + "/merge_requests/17":
+			fakeReply(opened)
 		case "POST " + prefix + "/merge_requests":
 			creates++
 			opened = map[string]any{"iid": 17, "web_url": "https://gitlab.example.test/group/demo/-/merge_requests/17",
@@ -70,7 +78,7 @@ func TestManualReviewOfPreparedDeliveryRecoversLostResponse(t *testing.T) {
 			_ = json.NewDecoder(r.Body).Decode(&opened)
 			unrelated = map[string]any{"iid": 18, "web_url": "https://gitlab.example.test/group/demo/-/merge_requests/18",
 				"state": "opened", "project_id": 7, "source_project_id": 8, "target_project_id": 7,
-				"source_branch": head, "target_branch": "main", "description": opened["description"]}
+				"source_branch": head, "target_branch": base, "description": opened["description"]}
 			lostReply = true
 			w.WriteHeader(http.StatusGatewayTimeout)
 			_, _ = w.Write([]byte("平台已经接单，响应丢失"))
@@ -93,7 +101,7 @@ func TestManualReviewOfPreparedDeliveryRecoversLostResponse(t *testing.T) {
 	appendFact(unitsLog, store.FactUnitCreated, store.Unit{ID: "svc", Name: "服务", Kind: "pbc", Proj: "p1"})
 	appendFact(projectsLog, store.FactProjectCreated, map[string]any{
 		"id": "p1", "name": "关闭自动评审",
-		"repo": map[string]any{"provider": "gitlab", "repo": "group/demo", "branch": "main", "subdir": "app", "autoPr": false, "credentialId": "gc1"},
+		"repo": map[string]any{"provider": "gitlab", "repo": "group/demo", "subdir": "app", "credentialId": "gc1"},
 	})
 	appendFact(integrationsLog, store.FactGitCredentialAdded, map[string]any{"id": "gc1", "provider": "gitlab", "mask": "****"})
 	creds, err := h.bff.gitCredentialStore()
@@ -121,27 +129,54 @@ func TestManualReviewOfPreparedDeliveryRecoversLostResponse(t *testing.T) {
 		}
 		return body
 	}
+	status := func(state, reason string) {
+		t.Helper()
+		resp, body := h.do(t, http.MethodGet, "/api/units/svc/review", nil, RoleSA)
+		prep, _ := body["preparation"].(map[string]any)
+		if resp.StatusCode != http.StatusOK || body["tag"] != tag || body["commit"] != "1.0.1" ||
+			prep["state"] != state || prep["head"] != head || prep["base"] != base || prep["subdir"] != "app" ||
+			prep["codeVersion"] != "1.0.1" || (reason != "" && !strings.Contains(fmt.Sprint(prep["reason"]), reason)) {
+			t.Fatalf("review status = %d %v, want %s %q", resp.StatusCode, body, state, reason)
+		}
+	}
+	unauthorized, _ := h.do(t, http.MethodGet, "/api/units/svc/review", nil, "")
+	mu.Lock()
+	readCount := reads
+	mu.Unlock()
+	if unauthorized.StatusCode != http.StatusForbidden || readCount != 0 {
+		t.Fatalf("unsigned review GET = %d, provider reads = %d", unauthorized.StatusCode, readCount)
+	}
 	call("", tag, http.StatusForbidden, "")
 	call(RoleSA, "expired", http.StatusBadRequest, "当前 HEAD")
+	status("blocked", "不存在")
 	call(RoleSA, tag, http.StatusBadRequest, head)
 	mu.Lock()
 	prepared, wrongCode = true, true
 	mu.Unlock()
+	status("blocked", "app/main.go")
 	call(RoleSA, tag, http.StatusBadRequest, "main.go")
 	mu.Lock()
 	wrongCode = false
 	mu.Unlock()
+	status("ready", "")
 	call(RoleSA, tag, http.StatusBadGateway, "响应丢失")
+	status("unknown", "HTTP 503")
 	call(RoleSA, tag, http.StatusBadGateway, "核对")
 	mu.Lock()
-	lostReply = false
+	lostReply, prepared = false, false
 	mu.Unlock()
+	status("existing", "")
 	for range 2 {
 		body := call(RoleSA, tag, http.StatusCreated, "")
 		got, _ := body["review"].(map[string]any)
-		if got["number"] != "17" || got["head"] != head || got["base"] != "main" {
+		if got["number"] != "17" || got["head"] != head || got["base"] != base {
 			t.Fatalf("wrong review: %v", body)
 		}
+	}
+	_, recorded := h.do(t, http.MethodGet, "/api/units/svc/review", nil, RoleSA)
+	rv, _ := recorded["review"].(map[string]any)
+	if recorded["preparation"] != nil || rv["tag"] != tag || rv["number"] != "17" {
+		t.Fatalf("review status after recording = %v", recorded)
 	}
 	mu.Lock()
 	if creates != 1 {
