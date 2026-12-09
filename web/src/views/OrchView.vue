@@ -23,6 +23,8 @@ const busy = ref(false);
 const sitEntryErrors = ref({});
 const openingEntries = new Set();
 const can = (a) => (S.acts || []).includes(a);
+// 兼容旧编排接口把空单元集合返回为 null。
+const units = computed(() => data.value?.units ?? []);
 
 function kindText(k) {
   return k === 'agent' ? 'Agent' : 'PBC';
@@ -36,7 +38,7 @@ async function load() {
   try {
     data.value = await api.orch(S.projId);
     const o = {};
-    for (const u of data.value.units) o[u.id] = true; // 默认全选
+    for (const u of units.value) o[u.id] = true; // 默认全选
     sel.value = o;
     if (data.value.envs && data.value.envs.length && !data.value.envs.includes(env.value)) env.value = data.value.envs[0];
   } catch (e) {
@@ -52,7 +54,6 @@ watch(
   { immediate: true },
 );
 
-const units = computed(() => (data.value && data.value.units) || []);
 const filtered = computed(() =>
   filter.value === 'all' ? units.value : units.value.filter((u) => u.kind === filter.value),
 );

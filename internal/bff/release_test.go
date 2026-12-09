@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -14,6 +15,26 @@ import (
 	"github.com/zhangkun/i3-composer/internal/store"
 	"github.com/zhangkun/i3-composer/internal/wf"
 )
+
+func TestOrchReturnsEmptyArraysForNewProject(t *testing.T) {
+	h := newHarness(t)
+	created, project := h.do(t, http.MethodPost, "/api/projects", map[string]string{"name": "空项目"}, RolePA)
+	if created.StatusCode != http.StatusCreated {
+		t.Fatalf("创建项目：%d %v", created.StatusCode, project)
+	}
+	proj := project["id"].(string)
+	resp, got := h.do(t, http.MethodGet, "/api/projects/"+proj+"/orch", nil, RolePA)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("读取编排：%d %v", resp.StatusCode, got)
+	}
+	want := map[string]any{
+		"proj": proj, "units": []any{}, "batches": []any{}, "live": []any{},
+		"envs": []any{"SIT", "UAT", "预发", "生产"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("空项目编排 = %#v，期望 %#v", got, want)
+	}
+}
 
 // 账本说「这个提交构建过、digest 是 X」，仓库里却没有 X 的字节——
 // 比如换 ARTIFACT_DIR 后重启（#52）。发布必须失败，且错误里要能看出

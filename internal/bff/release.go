@@ -271,7 +271,8 @@ func (s *Server) orch(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	if err != nil {
 		return err
 	}
-	out := orchView{Proj: proj, Envs: ReleaseEnvs}
+	// 空项目也返回数组，调用方可以直接遍历编排集合。
+	out := orchView{Proj: proj, Units: []orchUnit{}, Batches: []releaseBatchView{}, Envs: ReleaseEnvs}
 	byID := map[string]store.Unit{}
 	for _, u := range uv.Units {
 		if u.Proj != proj {
