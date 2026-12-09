@@ -231,7 +231,24 @@ func TestItemAssistAISpecKitLoop(t *testing.T) {
 	if chatHTTP.StatusCode != http.StatusOK {
 		t.Fatalf("AI 对话失败：%d %v", chatHTTP.StatusCode, chatRaw)
 	}
-	if calls != 3 {
-		t.Fatalf("应真实调用模型 3 次，实际 %d 次", calls)
+	// 4. AI Code Review (ai_review)
+	reviewHTTP, reviewRaw := h.do(t, http.MethodPost, "/api/items/US-02/assist?pbc=pbc-ai", map[string]any{
+		"action": "ai_review",
+	}, RoleBA)
+	if reviewHTTP.StatusCode != http.StatusOK || reviewRaw["reviewGenerated"] != true {
+		t.Fatalf("AI 代码评审失败：%d %v", reviewHTTP.StatusCode, reviewRaw)
+	}
+	if calls != 4 {
+		t.Fatalf("应真实调用模型 4 次（specify + plan + chat + review），实际 %d 次", calls)
+	}
+}
+
+func TestSummarizePrototypeHTML(t *testing.T) {
+	raw := []byte(`<!doctype html><html><head><title>智慧国资监管平台 · 原型</title><style>:root{--color-primary:#2481F2;--bg:#F5F6F7;}</style></head><body><button data-act="inv-save" data-route="/ent/invest?tab=fill">FG-01</button></body></html>`)
+	got := summarizePrototypeHTML(raw)
+	for _, want := range []string{"智慧国资监管平台", "--color-primary:#2481F2", "FG-01", "/ent/invest?tab=fill", "inv-save"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("原型摘要缺少 %q，实际：\n%s", want, got)
+		}
 	}
 }

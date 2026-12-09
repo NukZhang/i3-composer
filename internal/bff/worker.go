@@ -182,7 +182,7 @@ func (s *Server) projectOfUnit(ctx context.Context, unitID string) string {
 }
 
 func (s *Server) workerEvidence(r *http.Request, workerID, unitID string) (map[string]any, error) {
-	if workerID != "x-qa" && workerID != "x-ops" {
+	if workerID != "x-qa" && workerID != "x-ops" && workerID != "x-fe" && workerID != "x-ui" {
 		return nil, fmt.Errorf("%w：该岗位不使用单元账本证据", errBadRequest)
 	}
 	units, err := s.loadUnits(r.Context())
@@ -197,10 +197,27 @@ func (s *Server) workerEvidence(r *http.Request, workerID, unitID string) (map[s
 		if err != nil {
 			return nil, err
 		}
-		evidence := map[string]any{"unit": unit.ID, "test": v.Test}
+		evidence := map[string]any{"unit": unit.ID, "unitName": unit.Name, "test": v.Test}
 		if len(v.Commits) > 0 {
 			head := v.Commits[0]
 			evidence["head"] = map[string]string{"commit": head.No, "digest": head.Digest, "tag": head.Tag}
+		}
+		if vs := v.Versions[domain.AD]; len(vs) > 0 && strings.TrimSpace(vs[len(vs)-1].MD) != "" {
+			adMD := vs[len(vs)-1].MD
+			stack := "Go / 通用服务"
+			if domain.DetectADStackNotice(adMD, true) != nil {
+				stack = "Vue 3 + Java Spring Boot 3"
+			}
+			evidence["adStack"] = map[string]string{"version": vs[len(vs)-1].V, "stack": stack}
+		}
+		if protoMeta, protoVer := latestUploadedHTMLProto(v); protoMeta != nil {
+			evidence["prototype"] = map[string]any{
+				"version":   protoVer,
+				"fileName":  protoMeta.FileName,
+				"mediaType": protoMeta.MediaType,
+				"size":      protoMeta.Size,
+				"restored":  true,
+			}
 		}
 		if workerID == "x-ops" && len(v.Deploys) > 0 {
 			d := v.Deploys[len(v.Deploys)-1]

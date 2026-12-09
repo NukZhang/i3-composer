@@ -32,11 +32,85 @@ import (
 const maxItemNoteBytes = 8 << 10
 
 var (
-	inlineDataRe   = regexp.MustCompile(`(?m)^\s*[-*•]?\s*数据范围\s*[:：]\s*(.+?)\s*$`)
-	inlineAcceptBy = regexp.MustCompile(`(?m)^\s*[-*•]?\s*验收人\s*[:：]\s*(.+?)\s*$`)
-	inlineComplyBy = regexp.MustCompile(`(?m)^\s*[-*•]?\s*合规(?:背责)?人\s*[:：]\s*(.+?)\s*$`)
-	clarifyItemRe  = regexp.MustCompile(`^\s*(?:[-*•]|\d+[\.、\)）])\s*(.+?)\s*$`)
+	inlineDataRe    = regexp.MustCompile(`(?m)^\s*[-*•]?\s*数据范围\s*[:：]\s*(.+?)\s*$`)
+	inlineAcceptBy  = regexp.MustCompile(`(?m)^\s*[-*•]?\s*验收人\s*[:：]\s*(.+?)\s*$`)
+	inlineComplyBy  = regexp.MustCompile(`(?m)^\s*[-*•]?\s*合规(?:背责)?人\s*[:：]\s*(.+?)\s*$`)
+	clarifyItemRe   = regexp.MustCompile(`^\s*(?:[-*•]|\d+[\.、\)）])\s*(.+?)\s*$`)
+	protoTitleRe    = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
+	protoTokenRe    = regexp.MustCompile(`(--(?:color-primary|bg|surface|ink)[^:;]*:[^;}\n]+)`)
+	protoRouteRe    = regexp.MustCompile(`(?:data-route|route)\s*[:=]\s*['"](/[^'"]+)['"]`)
+	protoActRe      = regexp.MustCompile(`data-act=["']([a-zA-Z0-9_-]+)["']`)
+	protoLedgerCode = regexp.MustCompile(`\b(FG-0[1-7]|Z0[1-3])\b`)
 )
+
+// latestUploadedHTMLProto 查找单元最新已上传的 HTML 交互原型元信息及对应版本号。
+func latestUploadedHTMLProto(v *store.View) (*store.PrototypeImport, string) {
+	if v == nil {
+		return nil, ""
+	}
+	if ps := v.Versions[domain.Proto]; len(ps) > 0 {
+		last := ps[len(ps)-1]
+		if last.PrototypeImportSeq > 0 {
+			for i := range v.ProtoImports {
+				imp := &v.ProtoImports[i]
+				if imp.Seq == last.PrototypeImportSeq && imp.MediaType == "text/html" && imp.Digest != "" {
+					return imp, last.V
+				}
+			}
+		}
+	}
+	for i := len(v.ProtoImports) - 1; i >= 0; i-- {
+		imp := &v.ProtoImports[i]
+		if imp.MediaType == "text/html" && imp.Digest != "" {
+			return imp, imp.DeliveryVersion
+		}
+	}
+	return nil, ""
+}
+
+// summarizePrototypeHTML 从已上传 HTML 交互原型中提炼紧凑的结构清单（标题、主色 token、路由、交互动作、表单编号），
+// 既让大模型准确掌握原型全貌以 100% 还原，又避免把百 KB 原始 HTML 直接塞进上下文。
+func summarizePrototypeHTML(raw []byte) string {
+	text := string(raw)
+	var parts []string
+	if m := protoTitleRe.FindStringSubmatch(text); len(m) == 2 {
+		if title := strings.TrimSpace(m[1]); title != "" {
+			parts = append(parts, "页面标题："+title)
+		}
+	}
+	collectUnique := func(matches [][]string, limit int) []string {
+		var out []string
+		seen := map[string]bool{}
+		for _, m := range matches {
+			if len(m) < 2 {
+				continue
+			}
+			val := strings.TrimSpace(m[1])
+			if val == "" || seen[val] {
+				continue
+			}
+			seen[val] = true
+			out = append(out, val)
+			if len(out) >= limit {
+				break
+			}
+		}
+		return out
+	}
+	if tokens := collectUnique(protoTokenRe.FindAllStringSubmatch(text, -1), 6); len(tokens) > 0 {
+		parts = append(parts, "核心设计 Token："+strings.Join(tokens, "；"))
+	}
+	if codes := collectUnique(protoLedgerCode.FindAllStringSubmatch(text, -1), 12); len(codes) > 0 {
+		parts = append(parts, "业务表单/报表编号："+strings.Join(codes, "、"))
+	}
+	if routes := collectUnique(protoRouteRe.FindAllStringSubmatch(text, -1), 16); len(routes) > 0 {
+		parts = append(parts, "主要页面路由："+strings.Join(routes, "、"))
+	}
+	if acts := collectUnique(protoActRe.FindAllStringSubmatch(text, -1), 24); len(acts) > 0 {
+		parts = append(parts, "关键交互钩子（data-act）："+strings.Join(acts, "、"))
+	}
+	return strings.Join(parts, "\n")
+}
 
 func isItemWaitingForTag(it *store.Item, status domain.ItemStatus) bool {
 	if it == nil || it.Kind != "Story" || it.Tag != "" || status.ReadOnly {
@@ -406,7 +480,26 @@ func (s *Server) buildItemPromptContext(ledger *itemStatusLedger, it *store.Item
 	}
 	// 单元 AD（严格保留技术栈与架构约束）
 	if vs := v.Versions[domain.AD]; len(vs) > 0 && strings.TrimSpace(vs[len(vs)-1].MD) != "" {
-		b.WriteString("\n【单元 AD 架构设计（" + vs[len(vs)-1].V + "）】\n" + truncateRunes(vs[len(vs)-1].MD, 3000) + "\n")
+		b.WriteString("\n【单元 AD 架构设计（" + vs[len(vs)-1].V + "）】\n" + truncateRunes(vs[len(vs)-1].MD, 2800) + "\n")
+	}
+	// 单元已上传交互原型（100% 视觉与交互还原基线）
+	if protoMeta, protoVer := latestUploadedHTMLProto(v); protoMeta != nil {
+		fmt.Fprintf(&b, "\n【单元已上传交互原型（100%% 还原基线 · 版本 %s）】\n文件名：%s（%s，%d 字节）\n",
+			protoVer, protoMeta.FileName, protoMeta.MediaType, protoMeta.Size)
+		if s.Pipe != nil && s.Pipe.Store != nil {
+			if raw, err := s.Pipe.Store.Get(protoMeta.Digest); err == nil && len(raw) > 0 {
+				if summary := summarizePrototypeHTML(raw); summary != "" {
+					b.WriteString(summary + "\n")
+				}
+			}
+		}
+	}
+	// 单元 PRD 与 AT 验收标准摘要
+	if vs := v.Versions[domain.PRD]; len(vs) > 0 && strings.TrimSpace(vs[len(vs)-1].MD) != "" {
+		b.WriteString("\n【单元 PRD 产品说明（" + vs[len(vs)-1].V + "）】\n" + truncateRunes(vs[len(vs)-1].MD, 1200) + "\n")
+	}
+	if vs := v.Versions[domain.AT]; len(vs) > 0 && strings.TrimSpace(vs[len(vs)-1].MD) != "" {
+		b.WriteString("\n【单元 AT 验收标准（" + vs[len(vs)-1].V + "）】\n" + truncateRunes(vs[len(vs)-1].MD, 1500) + "\n")
 	}
 	// 历史协作对话（最近 8 条）
 	if len(it.Notes) > 0 {
@@ -457,29 +550,139 @@ func parseClarifyQuestions(md string) []string {
 }
 
 const (
-	aiSpecifyInstruction = `你是 i3 交付工作台的 Spec Kit 规格分析师。请严格基于提供的项目 BRD、单元 AD 架构设计、当前 Story 与子任务，用简体中文输出一份结构清晰、可落地的 Markdown 业务规格（spec.md）：
+	aiSpecifyInstruction = `你是 i3 交付工作台的 Spec Kit 规格分析师。请严格基于提供的项目 BRD、单元 AD 架构设计、已上传交互原型基线、PRD/AT、当前 User Story 与子任务，用简体中文输出一份结构清晰、可落地的 Markdown 业务规格（spec.md）：
 1. 必须包含四个二级标题：
-   - ## 1. 业务目标与范围
-   - ## 2. 验收场景（Given / When / Then）
-   - ## 3. 数据模型与架构约束（严格遵循 AD 文档声明的技术栈，不得擅自替换语言或框架）
+   - ## 1. 业务目标、原型入口与范围（明确本 Story 在已上传交互原型中的页面路由、按钮/表单入口与可见交互，严禁脱离原型另起炉灶）
+   - ## 2. 验收场景（Given / When / Then，覆盖主路径、异常校验拦截以及 F5 刷新后从后端恢复持久化状态）
+   - ## 3. 100% 原型还原与 AD 架构约束（明确如何原样保留上传原型的 CSS token/布局/双端导航，并严格遵循 AD 声明的技术栈与数据模型，不得擅自替换语言或框架）
    - ## 4. 待澄清问题
 2. 在「## 4. 待澄清问题」下，必须用有序列表（1. 2. 3.）提出 2~3 个最关键、文档里尚未写死的业务或技术决策问题，每个问题附带推荐方案，方便用户直接拍板。
-3. 禁止编造文档里不存在的接口地址或测试通过数字。整体控制在 900 字以内。`
+3. 禁止编造文档里不存在的接口地址或测试通过数字。整体控制在 1000 字以内。`
 
-	aiPlanInstruction = `你是 i3 交付工作台的 Spec Kit 架构与任务规划师。请结合 BRD、AD 架构设计、已生成的 spec.md 以及用户刚刚给出的澄清回答，用简体中文输出精炼可执行的 Markdown 方案（plan.md + tasks.md）：
-1. 严格遵循 AD 架构声明的技术栈（例如 AD 写了 Vue 3 + Java Spring Boot + 达梦 DM8，就必须按该技术栈给出目录结构、接口契约、数据表迁移与测试方案）。
+	aiPlanInstruction = `你是 i3 交付工作台的 Spec Kit 架构与交付规划师。请结合 BRD、AD 架构设计、已上传交互原型基线、已生成的 spec.md 以及用户澄清回答，用简体中文输出一份可直接指导自动编码、测试、代码评审与部署的 Markdown 方案（plan.md + tasks.md）：
+1. 严格遵循两条铁律：
+   - **100% 原型还原**：若单元已上传 HTML 原型，前端必须原样保留原型的视觉样式、双端导航与交互细节，只做后端接口与持久化桥接，严禁退化为简陋占位页面；
+   - **严格遵循 AD 架构栈**：如 AD 声明 Vue 3 + Java Spring Boot 3 + DM8/H2，必须按该技术栈规划后端 Controller/Service/Repository、前端构建、离线依赖与部署契约（ADDR、listen=、/healthz、/api/v1/meta）。
 2. 包含四个二级标题：
    - ## 1. 澄清决议采纳
-   - ## 2. 技术实现方案（遵循 AD 架构）
-   - ## 3. 数据模型与接口契约
-   - ## 4. 实施任务与验证清单（对齐现有子任务）
-3. 控制在 1000 字以内，不编造已运行的测试结果。`
+   - ## 2. 原型 100% 还原与技术实现方案（遵循 AD 架构）
+   - ## 3. 数据模型、业务校验与 REST 接口契约
+   - ## 4. 实施任务、自动测试、代码评审与部署验收清单（对齐子任务，写清离线单测/MockMvc 覆盖点、代码评审检查项、AT 验收打 tag 与 SIT 上线核验步骤）
+3. 控制在 1200 字以内，不编造已运行的测试结果。`
 
-	aiChatInstruction = `你是 i3 交付工作台的交付协作助理。请基于项目 BRD、AD 架构、当前工作项状态与近期协作记录，用简洁务实的简体中文直接回答用户的问题或确认用户补充的约束。
-- 严格遵循 AD 文档声明的技术栈与约束；
+	aiReviewInstruction = `你是 i3 交付工作台的 Spec Kit 自动代码评审专家（Code Reviewer）。请严格基于单元 AD 架构、已上传交互原型基线、spec.md / plan.md、当前提交的源码文件清单与代码摘录、以及账本中的真实测试与构建证据，用简体中文输出一份客观、有据可查的代码评审报告（review.md）：
+1. 必须包含五个二级标题：
+   - ## 1. 评审结论（第一行必须明确标出「结论：通过（可进入 AT 验收打 tag 与 SIT 部署）」或「结论：需修改」，并给出一句话核心依据）
+   - ## 2. 原型 100% 还原与 User Story 落点核查（核对是否 100% 保留了上传原型的样式/交互而非占位表单，以及 Story 核心业务与持久化是否已实现）
+   - ## 3. AD 架构栈与代码质量（核查技术栈一致性、离线依赖合规、输入校验/幂等/并发边界、部署端口 ADDR 与 /healthz 契约）
+   - ## 4. 自动测试与构建门禁证据（只引用账本中真实的通过数/总数、测试沙箱与 digest，缺证据写「判不了」，禁止编造数字）
+   - ## 5. 改进建议与 SIT 部署核验清单（区分阻塞项与可选优化，给出上线后核验 F5 刷新持久化与接口联调的具体步骤）
+2. 保持精炼务实，控制在 950 字以内。`
+
+	aiChatInstruction = `你是 i3 交付工作台的 Spec Kit 交付协作助理。请基于项目 BRD、AD 架构、已上传交互原型基线、当前工作项状态与近期协作记录，用简洁务实的简体中文直接回答用户的问题或确认用户补充的约束。
+- 严格遵守「100% 还原上传原型」与「遵循 AD 文档技术栈」两条铁律；
+- 引导用户按 Spec Kit（Specify → Clarify → Plan → Implement/Test → AI 代码评审 → 验收打 tag → SIT 部署）推进；
 - 如果文档或账本缺少证据，直接说明缺什么、需要用户确认什么，不要编造；
-- 控制在 300 字以内。`
+- 控制在 320 字以内。`
 )
+
+func (s *Server) buildItemCodeReviewContext(ledger *itemStatusLedger, it *store.Item) string {
+	var b strings.Builder
+	b.WriteString(s.buildItemPromptContext(ledger, it))
+	v := ledger.view
+	b.WriteString("\n【当前单元代码与执行证据】\n")
+	if len(v.Commits) > 0 {
+		h := v.Commits[0]
+		fmt.Fprintf(&b, "最新提交 HEAD：%s；构建产物摘要：%s；tag：%s\n", h.No, h.Digest, h.Tag)
+	} else {
+		b.WriteString("最新提交 HEAD：暂无提交\n")
+	}
+	if v.Test != nil {
+		fmt.Fprintf(&b, "真实测试证据：commit=%s，通过=%d/%d，沙箱=%s，范围=%s\n",
+			v.Test.Commit, v.Test.Pass, v.Test.Total, v.Test.Sandbox, v.Test.Scope)
+	} else {
+		b.WriteString("真实测试证据：暂无\n")
+	}
+	if vs := v.Versions[domain.Code]; len(vs) > 0 {
+		latestCode := vs[len(vs)-1]
+		paths := slices.Sorted(maps.Keys(latestCode.Files))
+		fmt.Fprintf(&b, "代码版本：%s（来源：%s，共 %d 个文件）\n文件清单：%s\n",
+			latestCode.V, latestCode.Source, len(paths), strings.Join(paths, "、"))
+		// 精选关键文件内容摘录用于真实代码评审（避免超大 HTML 撑爆 token）
+		excerptBudget := 4200
+		priority := []string{
+			"backend/pom.xml",
+			"backend/src/main/java/com/gzw/supervision/SupervisionApplication.java",
+			"backend/src/main/java/com/gzw/supervision/HealthController.java",
+			"backend/src/main/java/com/gzw/supervision/invest/InvestController.java",
+			"backend/src/main/java/com/gzw/supervision/runtime/RuntimeStateController.java",
+			"backend/src/test/java/com/gzw/supervision/SupervisionApplicationTest.java",
+			"frontend/src/App.vue",
+			"frontend/index.html",
+			"main.go",
+			"main_test.go",
+		}
+		included := map[string]bool{}
+		appendExcerpt := func(p string, maxRunes int) {
+			content, ok := latestCode.Files[p]
+			if !ok || strings.TrimSpace(content) == "" || excerptBudget <= 0 {
+				return
+			}
+			included[p] = true
+			if p == "frontend/index.html" && len(content) > 4000 {
+				summary := summarizePrototypeHTML([]byte(content))
+				hasBridge := strings.Contains(content, "api/v1/runtime/state")
+				hasVueMount := strings.Contains(content, `id="i3-vue-bridge"`)
+				fmt.Fprintf(&b, "\n--- 文件摘要：%s（%d 字节，后端持久化桥接=%t，Vue3挂载=%t）---\n%s\n",
+					p, len(content), hasBridge, hasVueMount, summary)
+				return
+			}
+			if maxRunes > excerptBudget {
+				maxRunes = excerptBudget
+			}
+			snip := truncateRunes(content, maxRunes)
+			fmt.Fprintf(&b, "\n--- 代码摘录：%s ---\n%s\n", p, snip)
+			excerptBudget -= len([]rune(snip))
+		}
+		for _, p := range priority {
+			appendExcerpt(p, 900)
+		}
+		for _, p := range paths {
+			if !included[p] && excerptBudget > 300 {
+				appendExcerpt(p, 500)
+			}
+		}
+	} else {
+		b.WriteString("代码版本：暂无已生成代码\n")
+	}
+	return b.String()
+}
+
+func (s *Server) runAIReview(r *http.Request, c reqCtx, ledger *itemStatusLedger, it *store.Item) (int, error) {
+	if s.WorkerModel == nil {
+		return http.StatusServiceUnavailable, fmt.Errorf("尚未配置大模型（需设置 I3_AGENT_API_KEY_FILE），无法执行 AI 代码评审")
+	}
+	prompt := s.buildItemCodeReviewContext(ledger, it)
+	comp, err := s.WorkerModel.Complete(r.Context(), aiReviewInstruction, prompt)
+	if err != nil {
+		return http.StatusBadGateway, fmt.Errorf("调用模型执行代码评审失败：%v", err)
+	}
+	if err := s.appendItemNote(r.Context(), c.PBC, "ai:"+comp.Model, store.ItemNote{
+		ID:        c.ItemID,
+		Kind:      "ai",
+		Action:    "ai_review",
+		Stage:     "review",
+		Text:      comp.Text,
+		Model:     comp.Model,
+		Tokens:    comp.Tokens,
+		Ms:        comp.Ms,
+		RequestID: comp.RequestID,
+		By:        comp.Model,
+	}); err != nil {
+		return http.StatusInternalServerError, err
+	}
+	return http.StatusOK, nil
+}
 
 func (s *Server) runAIPlan(r *http.Request, c reqCtx, ledger *itemStatusLedger, it *store.Item) (int, error) {
 	if s.WorkerModel == nil {
@@ -731,6 +934,39 @@ func (s *Server) assistItem(w http.ResponseWriter, r *http.Request, c reqCtx) er
 			return err
 		}
 		return s.writeAssistSnapshot(w, r, c, map[string]any{"planGenerated": true})
+
+	case "ai_review":
+		if err := c.require(ActBacklog); err != nil {
+			return err
+		}
+		ledger, err := s.loadItemStatusLedger(r, c.PBC)
+		if err != nil {
+			return err
+		}
+		it := ledger.view.Items[c.ItemID]
+		if it == nil {
+			return fmt.Errorf("%w：%s", errNotFound, c.ItemID)
+		}
+		if text != "" {
+			if err := s.appendItemNote(r.Context(), c.PBC, c.Role.String(), store.ItemNote{
+				ID: c.ItemID, Kind: "user", Mode: mode, Action: "ai_review", Stage: "review", Text: text, By: c.Role.String(),
+			}); err != nil {
+				return err
+			}
+			ledger, err = s.loadItemStatusLedger(r, c.PBC)
+			if err != nil {
+				return err
+			}
+			it = ledger.view.Items[c.ItemID]
+		}
+		if code, err := s.runAIReview(r, c, ledger, it); err != nil {
+			if code == http.StatusServiceUnavailable || code == http.StatusBadGateway {
+				writeJSON(w, code, map[string]string{"error": err.Error()})
+				return nil
+			}
+			return err
+		}
+		return s.writeAssistSnapshot(w, r, c, map[string]any{"reviewGenerated": true})
 
 	case "note":
 		if err := c.require(ActBacklog); err != nil {
