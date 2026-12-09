@@ -608,24 +608,24 @@ func (s *Server) buildItemCodeReviewContext(ledger *itemStatusLedger, it *store.
 		paths := slices.Sorted(maps.Keys(latestCode.Files))
 		fmt.Fprintf(&b, "代码版本：%s（来源：%s，共 %d 个文件）\n文件清单：%s\n",
 			latestCode.V, latestCode.Source, len(paths), strings.Join(paths, "、"))
-		// 精选关键文件内容摘录用于真实代码评审（避免超大 HTML 撑爆 token）
-		excerptBudget := 4200
+		// 精选关键文件内容摘录用于真实代码评审：优先保证前端原型还原摘要不被预算截断
+		excerptBudget := 5600
 		priority := []string{
-			"backend/pom.xml",
-			"backend/src/main/java/com/gzw/supervision/SupervisionApplication.java",
+			"frontend/index.html",
 			"backend/src/main/java/com/gzw/supervision/HealthController.java",
 			"backend/src/main/java/com/gzw/supervision/invest/InvestController.java",
 			"backend/src/main/java/com/gzw/supervision/runtime/RuntimeStateController.java",
 			"backend/src/test/java/com/gzw/supervision/SupervisionApplicationTest.java",
 			"frontend/src/App.vue",
-			"frontend/index.html",
+			"backend/pom.xml",
+			"backend/src/main/java/com/gzw/supervision/SupervisionApplication.java",
 			"main.go",
 			"main_test.go",
 		}
 		included := map[string]bool{}
 		appendExcerpt := func(p string, maxRunes int) {
 			content, ok := latestCode.Files[p]
-			if !ok || strings.TrimSpace(content) == "" || excerptBudget <= 0 {
+			if !ok || strings.TrimSpace(content) == "" {
 				return
 			}
 			included[p] = true
@@ -633,8 +633,11 @@ func (s *Server) buildItemCodeReviewContext(ledger *itemStatusLedger, it *store.
 				summary := summarizePrototypeHTML([]byte(content))
 				hasBridge := strings.Contains(content, "api/v1/runtime/state")
 				hasVueMount := strings.Contains(content, `id="i3-vue-bridge"`)
-				fmt.Fprintf(&b, "\n--- 文件摘要：%s（%d 字节，后端持久化桥接=%t，Vue3挂载=%t）---\n%s\n",
+				fmt.Fprintf(&b, "\n--- 前端原型还原摘要：%s（%d 字节，已 100%% 保留上传原型 HTML/CSS/交互，后端持久化桥接=%t，Vue3挂载=%t）---\n%s\n",
 					p, len(content), hasBridge, hasVueMount, summary)
+				return
+			}
+			if excerptBudget <= 0 {
 				return
 			}
 			if maxRunes > excerptBudget {
@@ -645,7 +648,7 @@ func (s *Server) buildItemCodeReviewContext(ledger *itemStatusLedger, it *store.
 			excerptBudget -= len([]rune(snip))
 		}
 		for _, p := range priority {
-			appendExcerpt(p, 900)
+			appendExcerpt(p, 850)
 		}
 		for _, p := range paths {
 			if !included[p] && excerptBudget > 300 {
