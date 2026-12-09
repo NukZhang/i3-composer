@@ -11,15 +11,18 @@ import (
 //
 // 纯函数解析不依赖账本状态，便于导入前预览、提交时后端复验与单测覆盖。
 type ParsedBacklogItem struct {
-	ID     string   `json:"id"`
-	Kind   string   `json:"kind"` // Story | Task
-	Parent string   `json:"parent,omitempty"`
-	Title  string   `json:"title"`
-	PT     int      `json:"pt"`
-	Owner  string   `json:"owner,omitempty"`
-	Done   bool     `json:"done,omitempty"`
-	Accept []string `json:"accept,omitempty"`
-	Line   int      `json:"line"`
+	ID       string   `json:"id"`
+	Kind     string   `json:"kind"` // Story | Task
+	Parent   string   `json:"parent,omitempty"`
+	Title    string   `json:"title"`
+	PT       int      `json:"pt"`
+	Owner    string   `json:"owner,omitempty"`
+	Done     bool     `json:"done,omitempty"`
+	Accept   []string `json:"accept,omitempty"`
+	Data     []string `json:"data,omitempty"`
+	AcceptBy string   `json:"acceptBy,omitempty"`
+	ComplyBy string   `json:"complyBy,omitempty"`
+	Line     int      `json:"line"`
 }
 
 // BacklogImportReport 是解析一份 backlog.md 得到的完整结果与校验诊断。
@@ -42,6 +45,9 @@ var (
 	reTrailingOwner  = regexp.MustCompile(`@([A-Za-z0-9_-]{1,32})\s*$`)
 	reTrailingPoints = regexp.MustCompile(`(?i)\[(\d+)\s*(?:pt|点)?\]\s*$`)
 	reAcceptLine     = regexp.MustCompile(`^[-*]?\s*验收口径[：:]\s*(.+)$`)
+	reDataLine       = regexp.MustCompile(`^[-*]?\s*数据范围[：:]\s*(.+)$`)
+	reAcceptByLine   = regexp.MustCompile(`^[-*]?\s*验收人[：:]\s*(.+)$`)
+	reComplyByLine   = regexp.MustCompile(`^[-*]?\s*合规(?:背责)?人[：:]\s*(.+)$`)
 )
 
 // ParseBacklogMarkdown 按标准约定解析本地 backlog.md。
@@ -144,6 +150,22 @@ func ParseBacklogMarkdown(md string) BacklogImportReport {
 				}
 				continue
 			}
+			if dm := reDataLine.FindStringSubmatch(line); dm != nil {
+				report.Items[currentStoryIdx].Data = append(report.Items[currentStoryIdx].Data, splitDataScope(dm[1])...)
+				continue
+			}
+			if ab := reAcceptByLine.FindStringSubmatch(line); ab != nil {
+				if who := strings.TrimSpace(ab[1]); who != "" {
+					report.Items[currentStoryIdx].AcceptBy = who
+				}
+				continue
+			}
+			if cb := reComplyByLine.FindStringSubmatch(line); cb != nil {
+				if who := strings.TrimSpace(cb[1]); who != "" {
+					report.Items[currentStoryIdx].ComplyBy = who
+				}
+				continue
+			}
 		}
 
 		if tm := reTaskLine.FindStringSubmatch(line); tm != nil {
@@ -231,4 +253,17 @@ func trimTitleRunes(s string, max int) string {
 		return string(r)
 	}
 	return string(r[:max])
+}
+
+func splitDataScope(raw string) []string {
+	parts := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == '，' || r == '、' || r == ';' || r == '；'
+	})
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if t := strings.TrimSpace(p); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
 }

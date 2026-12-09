@@ -34,10 +34,13 @@ func (s *Server) importBacklogMarkdown(w http.ResponseWriter, r *http.Request, c
 	}
 
 	var in struct {
-		File           string `json:"file"`
-		Text           string `json:"text"`
-		Note           string `json:"note"`
-		SyncProjection *bool  `json:"syncProjection"`
+		File            string   `json:"file"`
+		Text            string   `json:"text"`
+		Note            string   `json:"note"`
+		SyncProjection  *bool    `json:"syncProjection"`
+		DefaultData     []string `json:"defaultData"`
+		DefaultAcceptBy string   `json:"defaultAcceptBy"`
+		DefaultComplyBy string   `json:"defaultComplyBy"`
 	}
 	// JSON 载荷留出 64 KiB 给文件名、备注与转义开销，正文仍严格限制在 1 MiB 内。
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, artifactFormLimit)).Decode(&in); err != nil {
@@ -93,9 +96,26 @@ func (s *Server) importBacklogMarkdown(w http.ResponseWriter, r *http.Request, c
 	})
 
 	syncProjection := in.SyncProjection == nil || *in.SyncProjection
+	defaultData := cleanTextList(in.DefaultData)
+	defaultAcceptBy := strings.TrimSpace(in.DefaultAcceptBy)
+	defaultComplyBy := strings.TrimSpace(in.DefaultComplyBy)
+
 	var added, updated, kept, unchanged int
 	if syncProjection && len(report.Items) > 0 {
 		for _, parsed := range report.Items {
+			// Story 未在正文里单列数据范围/责任人时，沿用本次导入表单提供的默认值，
+			// 避免导入完所有 Story 后还要逐条手动补录才能发起构建。
+			if parsed.Kind == "Story" {
+				if len(parsed.Data) == 0 && len(defaultData) > 0 {
+					parsed.Data = defaultData
+				}
+				if parsed.AcceptBy == "" && defaultAcceptBy != "" {
+					parsed.AcceptBy = defaultAcceptBy
+				}
+				if parsed.ComplyBy == "" && defaultComplyBy != "" {
+					parsed.ComplyBy = defaultComplyBy
+				}
+			}
 			prev := v.Items[parsed.ID]
 			if prev == nil {
 				st := "todo"
@@ -103,21 +123,24 @@ func (s *Server) importBacklogMarkdown(w http.ResponseWriter, r *http.Request, c
 					st = "done"
 				}
 				item := store.Item{
-					ID:     parsed.ID,
-					Title:  parsed.Title,
-					PT:     parsed.PT,
-					St:     st,
-					Owner:  parsed.Owner,
-					Kind:   parsed.Kind,
-					PBC:    c.PBC,
-					Parent: parsed.Parent,
-					Type:   "feature",
-					Mode:   "fast",
-					Env:    "test",
-					Run:    "idea",
-					Accept: parsed.Accept,
-					By:     by,
-					At:     stamp,
+					ID:       parsed.ID,
+					Title:    parsed.Title,
+					PT:       parsed.PT,
+					St:       st,
+					Owner:    parsed.Owner,
+					Kind:     parsed.Kind,
+					PBC:      c.PBC,
+					Parent:   parsed.Parent,
+					Type:     "feature",
+					Mode:     "fast",
+					Env:      "test",
+					Run:      "idea",
+					Accept:   parsed.Accept,
+					Data:     parsed.Data,
+					AcceptBy: parsed.AcceptBy,
+					ComplyBy: parsed.ComplyBy,
+					By:       by,
+					At:       stamp,
 				}
 				if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemCreated, by, store.ItemCreated{Item: item}); err != nil {
 					return err
@@ -140,12 +163,15 @@ func (s *Server) importBacklogMarkdown(w http.ResponseWriter, r *http.Request, c
 			owner := parsed.Owner
 			parent := parsed.Parent
 			patch := store.ItemUpdated{
-				ID:     parsed.ID,
-				Title:  parsed.Title,
-				PT:     &pt,
-				Owner:  &owner,
-				Parent: &parent,
-				Accept: parsed.Accept,
+				ID:       parsed.ID,
+				Title:    parsed.Title,
+				PT:       &pt,
+				Owner:    &owner,
+				Parent:   &parent,
+				Accept:   parsed.Accept,
+				Data:     parsed.Data,
+				AcceptBy: parsed.AcceptBy,
+				ComplyBy: parsed.ComplyBy,
 			}
 			if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemUpdated, by, patch); err != nil {
 				return err
@@ -206,5 +232,24 @@ func backlogItemChanged(prev *store.Item, next domain.ParsedBacklogItem) bool {
 	if len(next.Accept) > 0 && !slices.Equal(prev.Accept, next.Accept) {
 		return true
 	}
+	if len(next.Data) > 0 && !slices.Equal(prev.Data, next.Data) {
+		return true
+	}
+	if next.AcceptBy != "" && prev.AcceptBy != next.AcceptBy {
+		return true
+	}
+	if next.ComplyBy != "" && prev.ComplyBy != next.ComplyBy {
+		return true
+	}
 	return false
+}
+
+func cleanTextList(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		if t := strings.TrimSpace(s); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
 }

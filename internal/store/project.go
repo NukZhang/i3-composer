@@ -199,12 +199,15 @@ type PrototypeDeliveryDraft struct {
 // ItemUpdated 是增量更新未开始工作项元信息的事实载荷。
 // 仅在工作项仍处于 todo/idea 时生效，避免导入新 backlog.md 覆盖正在执行或已完成的历史。
 type ItemUpdated struct {
-	ID     string   `json:"id"`
-	Title  string   `json:"t,omitempty"`
-	PT     *int     `json:"pt,omitempty"`
-	Owner  *string  `json:"owner,omitempty"`
-	Parent *string  `json:"parent,omitempty"`
-	Accept []string `json:"accept,omitempty"`
+	ID       string   `json:"id"`
+	Title    string   `json:"t,omitempty"`
+	PT       *int     `json:"pt,omitempty"`
+	Owner    *string  `json:"owner,omitempty"`
+	Parent   *string  `json:"parent,omitempty"`
+	Accept   []string `json:"accept,omitempty"`
+	Data     []string `json:"data,omitempty"`
+	AcceptBy string   `json:"acceptBy,omitempty"`
+	ComplyBy string   `json:"complyBy,omitempty"`
 }
 
 // Step 是执行链路的一步。
@@ -674,6 +677,15 @@ func apply(v *View, f Fact) error {
 		}
 		if len(p.Accept) > 0 {
 			it.Accept = p.Accept
+		}
+		if len(p.Data) > 0 {
+			it.Data = p.Data
+		}
+		if p.AcceptBy != "" {
+			it.AcceptBy = p.AcceptBy
+		}
+		if p.ComplyBy != "" {
+			it.ComplyBy = p.ComplyBy
 		}
 
 	case FactItemSource:

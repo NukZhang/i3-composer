@@ -185,7 +185,7 @@ const admitInputs = computed(() => {
   const inputs = {};
   // 普通项详情的事实摘要与投影使用相同的非空覆盖规则。
   for (const { type, payload } of facts.value) {
-    if (!['item.created', 'item.admit.inputs'].includes(type) || payload?.id !== item.value?.id) continue;
+    if (!['item.created', 'item.updated', 'item.admit.inputs'].includes(type) || payload?.id !== item.value?.id) continue;
     for (const key of ['accept', 'data', 'acceptBy', 'complyBy']) {
       if (payload[key]?.length) inputs[key] = payload[key];
     }
@@ -266,6 +266,25 @@ function openVerification() {
   S.view = 'verify';
 }
 
+function onStatusAction(key) {
+  if (key === 'run') {
+    run();
+    return;
+  }
+  if (key === 'backlog') {
+    S.bpTab = 'backlog';
+    S.view = 'build';
+    return;
+  }
+  if (key === 'verify') {
+    openVerification();
+    return;
+  }
+  if (key === 'release') {
+    S.view = 'orch';
+  }
+}
+
 function runText(run) {
   if (waitingForTag.value) return '待打 tag';
   if (run === 'verified' && item.value.kind !== 'Story') return '已完成';
@@ -285,6 +304,7 @@ function stepMark(st) {
 function factText(f) {
   return {
     'item.created': '工作项创建',
+    'item.updated': '工作项更新',
     'item.admitted': '入口准入放行',
     'item.admit.rejected': '入口准入拒绝',
     'item.admit.inputs': '补准入输入',
@@ -362,7 +382,7 @@ function factDetail(f) {
       <a v-if="scopedDetail?.conversationHref" class="btn small" :href="scopedDetail.conversationHref">在对话台继续</a>
     </div>
 
-    <ItemStatus v-if="status" :status="status" />
+    <ItemStatus v-if="status" :status="status" :busy="busy" :can-run="canStart" @action="onStatusAction" />
 
     <div v-if="repair" class="card">
       <div class="ch"><h3>缺陷 {{ repair.defect }} · 验收项 {{ repair.check }}</h3></div>
