@@ -1,0 +1,68 @@
+// 只读回本机合成验收的两本账，勿用于业务数据导出。
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"time"
+
+	"github.com/zhangkun/i3-composer/internal/dapr"
+	"github.com/zhangkun/i3-composer/internal/store"
+)
+
+func main() {
+	if len(os.Args) != 5 {
+		panic("expected Dapr URL, ledger prefix, unit ID and run ID")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	ledger := store.New(dapr.New(os.Args[1]), "statestore", os.Args[2])
+	facts, err := ledger.Load(ctx, os.Args[3])
+	if err != nil {
+		panic(err)
+	}
+	var result struct {
+		Facts    []store.Fact `json:"facts"`
+		Dispatch []store.Fact `json:"dispatch,omitempty"`
+	}
+	for _, fact := range facts {
+		switch fact.Type {
+		case store.FactBacklogRunWorkspace, store.FactBacklogSourceCheck, store.FactBacklogTestReport, store.FactBacklogRunCommitted:
+			var payload struct {
+				ID       string `json:"id"`
+				Worktree *struct {
+					Ledger string `json:"dispatchLedger"`
+					Seq    int    `json:"claimSeq"`
+					Hash   string `json:"claimHash"`
+				} `json:"worktree"`
+			}
+			if err := json.Unmarshal(fact.Payload, &payload); err != nil {
+				panic(err)
+			}
+			if payload.ID != os.Args[4] {
+				continue
+			}
+			result.Facts = append(result.Facts, fact)
+			if payload.Worktree != nil {
+				result.Dispatch, err = ledger.Load(ctx, payload.Worktree.Ledger)
+				if err != nil {
+					panic(err)
+				}
+				seq := payload.Worktree.Seq
+				if seq < 1 || seq > len(result.Dispatch) || result.Dispatch[seq-1].Type != store.FactDispatchClaimed ||
+					result.Dispatch[seq-1].Hash != payload.Worktree.Hash {
+					panic("private Dispatch claim does not match the Backlog test fact")
+				}
+			}
+		}
+	}
+	if len(result.Facts) == 0 {
+		panic("no Backlog evidence facts")
+	}
+	out := json.NewEncoder(os.Stdout)
+	out.SetIndent("", "  ")
+	if err := out.Encode(result); err != nil {
+		panic(err)
+	}
+}

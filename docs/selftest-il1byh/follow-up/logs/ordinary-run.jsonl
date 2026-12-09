@@ -1,0 +1,21 @@
+{"Time":"2026-12-08T17:13:17.783922089Z","Action":"start","Package":"i3/specservice/cmd/service"}
+{"Time":"2026-12-08T17:13:17.783990589Z","Action":"output","Package":"i3/specservice/cmd/service","Output":"?   \ti3/specservice/cmd/service\t[no test files]\n"}
+{"Time":"2026-12-08T17:13:17.783994339Z","Action":"skip","Package":"i3/specservice/cmd/service","Elapsed":0}
+{"Time":"2026-12-08T17:13:17.784002589Z","Action":"start","Package":"i3/specservice/internal/domain"}
+{"Time":"2026-12-08T17:13:17.784005006Z","Action":"output","Package":"i3/specservice/internal/domain","Output":"?   \ti3/specservice/internal/domain\t[no test files]\n"}
+{"Time":"2026-12-08T17:13:17.784006006Z","Action":"skip","Package":"i3/specservice/internal/domain","Elapsed":0}
+{"Time":"2026-12-08T17:13:17.784009214Z","Action":"start","Package":"i3/specservice/internal/filestore"}
+{"Time":"2026-12-08T17:13:17.784010297Z","Action":"output","Package":"i3/specservice/internal/filestore","Output":"?   \ti3/specservice/internal/filestore\t[no test files]\n"}
+{"Time":"2026-12-08T17:13:17.784011214Z","Action":"skip","Package":"i3/specservice/internal/filestore","Elapsed":0}
+{"Time":"2026-12-08T17:13:18.567355631Z","Action":"start","Package":"i3/specservice/internal/httpapi"}
+{"Time":"2026-12-08T17:13:18.569923964Z","Action":"run","Package":"i3/specservice/internal/httpapi","Test":"TestHealthEndpoint"}
+{"Time":"2026-12-08T17:13:18.569990839Z","Action":"output","Package":"i3/specservice/internal/httpapi","Test":"TestHealthEndpoint","Output":"=== RUN   TestHealthEndpoint\n"}
+{"Time":"2026-12-08T17:13:18.570000923Z","Action":"output","Package":"i3/specservice/internal/httpapi","Test":"TestHealthEndpoint","Output":"--- PASS: TestHealthEndpoint (0.00s)\n"}
+{"Time":"2026-12-08T17:13:18.570004048Z","Action":"pass","Package":"i3/specservice/internal/httpapi","Test":"TestHealthEndpoint","Elapsed":0}
+{"Time":"2026-12-08T17:13:18.570008173Z","Action":"run","Package":"i3/specservice/internal/httpapi","Test":"TestAC001"}
+{"Time":"2026-12-08T17:13:18.570009339Z","Action":"output","Package":"i3/specservice/internal/httpapi","Test":"TestAC001","Output":"=== RUN   TestAC001\n"}
+{"Time":"2026-12-08T17:13:18.570307339Z","Action":"output","Package":"i3/specservice/internal/httpapi","Test":"TestAC001","Output":"--- PASS: TestAC001 (0.00s)\n"}
+{"Time":"2026-12-08T17:13:18.570313548Z","Action":"pass","Package":"i3/specservice/internal/httpapi","Test":"TestAC001","Elapsed":0}
+{"Time":"2026-12-08T17:13:18.570315464Z","Action":"output","Package":"i3/specservice/internal/httpapi","Output":"PASS\n"}
+{"Time":"2026-12-08T17:13:18.573315089Z","Action":"output","Package":"i3/specservice/internal/httpapi","Output":"ok  \ti3/specservice/internal/httpapi\t0.004s\n"}
+{"Time":"2026-12-08T17:13:18.573341423Z","Action":"pass","Package":"i3/specservice/internal/httpapi","Elapsed":0.006}

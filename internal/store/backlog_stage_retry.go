@@ -147,13 +147,18 @@ func (run BacklogRun) stageRetryChild(fact Fact, retry BacklogRunRetryRecord, pl
 			check := *run.SourceCheck
 			check.Steps = slices.Clone(check.Steps)
 			child.SourceCheck = &check
+			child.checkInherited = true
 		case "tests":
 			report := *run.TestReport
 			report.Cases = slices.Clone(report.Cases)
 			child.TestReport = &report
+			child.testsInherited = true
 		case "commit":
 			// 保留原事实的执行号、父树和序号，子执行只引用原提交。
 			commit := *run.CommitEvidence
+			// 子执行可引用原提交继续构建，原作业的命令和工作区不能算成子执行证据。
+			commit.Artifact.Commands = nil
+			commit.Artifact.WorktreeBaseSHA = ""
 			commit.Inputs = slices.Clone(commit.Inputs)
 			commit.Artifact.Files = slices.Clone(commit.Artifact.Files)
 			commit.Changes = slices.Clone(commit.Changes)

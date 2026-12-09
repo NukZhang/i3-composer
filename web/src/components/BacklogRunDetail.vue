@@ -71,7 +71,7 @@ const sourceCommands = [
 const sourceChecks = computed(() => new Map((props.run.sourceCheck?.steps ?? []).map(step => [step.command, step])));
 // ISS-06：这一步真正跑了什么命令。旧账本没有命令清单时这里是空的，
 // 页面写明判不了，而不是拿步骤名「go vet」冒充完整命令行。
-const sourceCommandsRun = computed(() => (props.run.sourceCheck?.commands ?? []).map(row => row.command));
+const sourceCommandsRun = computed(() => props.run.sourceCheck?.commands ?? []);
 // ISS-06：四类证据各自的闸。空数组表示这一轮还没有提交证据——
 // 那时候不画「判不了」，而是整块不出现，避免拿四条灰条冒充「查过了」。
 const evidenceGates = computed(() => props.run.evidenceGates ?? []);
@@ -607,7 +607,9 @@ async function saveManual(testId) {
         <dt>执行命令</dt>
         <dd data-testid="source-check-commands">
           <span v-if="sourceCommandsRun.length" class="source-check-commands">
-            <code v-for="command in sourceCommandsRun" :key="command">{{ command }}</code>
+            <code v-for="(row, index) in sourceCommandsRun" :key="index">
+              {{ row.command }}<span v-if="row.outcome === 'failed'" class="t-err"> · 执行失败</span>
+            </code>
           </span>
           <span v-else class="muted">判不了：这份检查报告没有回传命令清单。</span>
         </dd>

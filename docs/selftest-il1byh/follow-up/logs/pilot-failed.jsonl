@@ -1,0 +1,22 @@
+{"Time":"2026-12-08T17:13:36.534392459Z","Action":"start","Package":"i3/specservice/cmd/service"}
+{"Time":"2026-12-08T17:13:36.5345225Z","Action":"output","Package":"i3/specservice/cmd/service","Output":"?   \ti3/specservice/cmd/service\t[no test files]\n"}
+{"Time":"2026-12-08T17:13:36.534527625Z","Action":"skip","Package":"i3/specservice/cmd/service","Elapsed":0}
+{"Time":"2026-12-08T17:13:36.534546125Z","Action":"start","Package":"i3/specservice/internal/domain"}
+{"Time":"2026-12-08T17:13:36.534549334Z","Action":"output","Package":"i3/specservice/internal/domain","Output":"?   \ti3/specservice/internal/domain\t[no test files]\n"}
+{"Time":"2026-12-08T17:13:36.53455075Z","Action":"skip","Package":"i3/specservice/internal/domain","Elapsed":0}
+{"Time":"2026-12-08T17:13:36.534553875Z","Action":"start","Package":"i3/specservice/internal/filestore"}
+{"Time":"2026-12-08T17:13:36.534555792Z","Action":"output","Package":"i3/specservice/internal/filestore","Output":"?   \ti3/specservice/internal/filestore\t[no test files]\n"}
+{"Time":"2026-12-08T17:13:36.534558667Z","Action":"skip","Package":"i3/specservice/internal/filestore","Elapsed":0}
+{"Time":"2026-12-08T17:13:37.374835917Z","Action":"start","Package":"i3/specservice/internal/httpapi"}
+{"Time":"2026-12-08T17:13:37.376359334Z","Action":"run","Package":"i3/specservice/internal/httpapi","Test":"TestHealthEndpoint"}
+{"Time":"2026-12-08T17:13:37.376371751Z","Action":"output","Package":"i3/specservice/internal/httpapi","Test":"TestHealthEndpoint","Output":"=== RUN   TestHealthEndpoint\n"}
+{"Time":"2026-12-08T17:13:37.376448626Z","Action":"output","Package":"i3/specservice/internal/httpapi","Test":"TestHealthEndpoint","Output":"--- PASS: TestHealthEndpoint (0.00s)\n"}
+{"Time":"2026-12-08T17:13:37.376452667Z","Action":"pass","Package":"i3/specservice/internal/httpapi","Test":"TestHealthEndpoint","Elapsed":0}
+{"Time":"2026-12-08T17:13:37.376455459Z","Action":"run","Package":"i3/specservice/internal/httpapi","Test":"TestAC001"}
+{"Time":"2026-12-08T17:13:37.376456917Z","Action":"output","Package":"i3/specservice/internal/httpapi","Test":"TestAC001","Output":"=== RUN   TestAC001\n"}
+{"Time":"2026-12-08T17:13:37.382604251Z","Action":"output","Package":"i3/specservice/internal/httpapi","Test":"TestAC001","Output":"    scenarios_test.go:21: POST /records 返回 400，预期 201：{\"error\":\"请求体必须是一个字段对象\"}\n"}
+{"Time":"2026-12-08T17:13:37.382665667Z","Action":"output","Package":"i3/specservice/internal/httpapi","Test":"TestAC001","Output":"--- FAIL: TestAC001 (0.01s)\n"}
+{"Time":"2026-12-08T17:13:37.382668167Z","Action":"fail","Package":"i3/specservice/internal/httpapi","Test":"TestAC001","Elapsed":0.01}
+{"Time":"2026-12-08T17:13:37.382684959Z","Action":"output","Package":"i3/specservice/internal/httpapi","Output":"FAIL\n"}
+{"Time":"2026-12-08T17:13:37.383772251Z","Action":"output","Package":"i3/specservice/internal/httpapi","Output":"FAIL\ti3/specservice/internal/httpapi\t0.009s\n"}
+{"Time":"2026-12-08T17:13:37.383784584Z","Action":"fail","Package":"i3/specservice/internal/httpapi","Elapsed":0.009}

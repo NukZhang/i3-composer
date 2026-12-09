@@ -1,0 +1,10 @@
+{
+  "anonymous": 200,
+  "anonymous/audit": 403,
+  "anonymous/test-log": 403,
+  "anonymous/workspace": 200,
+  "otherProject": 404,
+  "otherProject/audit": 404,
+  "otherProject/test-log": 404,
+  "otherProject/workspace": 404
+}

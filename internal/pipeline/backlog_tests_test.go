@@ -90,6 +90,24 @@ func TestBacklogTestReportRequiresCaseEvidenceForExecutedAt(t *testing.T) {
 	}
 }
 
+func TestBacklogTestCommandKeepsKnownExitWhenSandboxFails(t *testing.T) {
+	pipe := &Pipeline{Store: artifacts.New(t.TempDir())}
+	for _, command := range []string{backlogTestSandboxCommand, ""} {
+		runner := func(_ context.Context, _ string, _ map[string]string, output io.Writer) (backlogTestExecution, error) {
+			_, _ = io.WriteString(output, `{"Action":"start","Package":"service"}`+"\n")
+			return backlogTestExecution{startedAt: time.Now(), command: command}, errBacklogSandboxCleanup
+		}
+		report, err := pipe.testBacklogSource(t.Context(), "fixture", backlogTestFixture, runner)
+		want := ""
+		if command != "" {
+			want = "passed"
+		}
+		if err != nil || report.Error == "" || report.TestCommand != backlogTestSandboxCommand || report.TestCommandOutcome != want {
+			t.Fatalf("沙箱出错应保留已知命令，不猜测缺失的退出结果：%+v, %v", report, err)
+		}
+	}
+}
+
 func TestBacklogTestSourceScrubsStoredLogAndCaseDiagnostic(t *testing.T) {
 	p := &Pipeline{Store: artifacts.New(t.TempDir())}
 	const email = "fixture@example.invalid"

@@ -1,0 +1,42 @@
+// 此文件仅复制到临时验收二进制中，不进入服务装配。
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base32"
+	"strings"
+
+	"github.com/zhangkun/i3-composer/internal/artifacts"
+	"github.com/zhangkun/i3-composer/internal/domain"
+	"github.com/zhangkun/i3-composer/internal/pipeline"
+	"github.com/zhangkun/i3-composer/internal/store"
+)
+
+func localWorktreeTest(pipe *pipeline.Pipeline) func(context.Context, *store.Store, store.BacklogRun, map[string]string) (store.BacklogTestReport, *store.BacklogWorktreeReceipt, error) {
+	return func(ctx context.Context, log *store.Store, run store.BacklogRun, files map[string]string) (store.BacklogTestReport, *store.BacklogWorktreeReceipt, error) {
+		if !strings.HasPrefix(run.UnitID, "iss06-pilot-") {
+			report, err := pipe.TestBacklogSource(ctx, run.ID, files)
+			return report, nil, err
+		}
+		sum := sha256.Sum256([]byte(run.ProjectID))
+		session := base32.StdEncoding.EncodeToString(sum[:])[:32]
+		binding := domain.CoordinatorSessionBinding(run.ProjectID, session)
+		owner := artifacts.DigestOf([]byte("本机合成协调主体"))
+		created := store.SessionCreated{ID: session, AgentID: domain.SuperAgentID, OwnerDigest: owner,
+			DraftVersion: artifacts.DigestOf([]byte("本机合成会话"))}
+		if _, err := log.AppendOp(ctx, store.SessionLedger(session), "fixture/goal", store.FactSessionBound, "BA", binding,
+			store.AppendCondition{AfterSeq: 0, Before: []store.PendingFact{{Type: store.FactSessionCreated, Payload: created}}}); err != nil {
+			return store.BacklogTestReport{}, nil, err
+		}
+		scope := store.DispatchScope{ProjectID: run.ProjectID, GoalID: binding.GoalID, CoordinatorDispatchID: binding.DispatchID,
+			CoordinatorSessionID: session, OwnerDigest: owner}
+		id := "verify-" + run.ID
+		if _, err := log.RequestDispatch(ctx, scope, domain.DispatchRequest{
+			ID: id, UnitID: run.UnitID, GoalID: scope.GoalID, Stage: "verify", AgentID: "x-qa", SessionID: "session-" + run.ID,
+		}); err != nil {
+			return store.BacklogTestReport{}, nil, err
+		}
+		return pipe.TestBacklogSourceInGitWorktree(ctx, log, run, files, scope, id)
+	}
+}

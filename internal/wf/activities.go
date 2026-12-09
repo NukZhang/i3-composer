@@ -30,6 +30,8 @@ type Deps struct {
 	// 只是命令清单为空——由门禁判 Unknown，不拿假的命令表补位。
 	CheckBacklogSourceEvidence func(context.Context, string, map[string]string) ([]store.BacklogSourceCheck, store.BacklogSourceReport)
 	TestBacklogSource          func(context.Context, string, map[string]string) (store.BacklogTestReport, error)
+	// 仅供已授权的本机合成试点接线。生产装配继续走普通测试沙箱。
+	TestBacklogWorktree        func(context.Context, *store.Store, store.BacklogRun, map[string]string) (store.BacklogTestReport, *store.BacklogWorktreeReceipt, error)
 	BacklogSources             func(context.Context, *store.Store, store.BacklogGenerationRequest) ([]domain.BacklogSource, error)
 	CheckBacklogRunCurrent     func(context.Context, *store.Store, store.BacklogRun) (store.AppendCondition, error)
 	CheckAndCommitBacklog      func(context.Context, string, map[string]string) (store.BacklogCommitArtifact, error)

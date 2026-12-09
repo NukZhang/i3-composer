@@ -160,7 +160,7 @@ type CommitEvidence struct {
 	ChangeStatus string
 	// Commands 是执行侧真正跑过的命令，按执行阶段归类。
 	Commands []CommitCommand
-	// WorktreeBaseSHA 是作业建 worktree 时的基线提交；ISS-05 落地前没有写入方。
+	// WorktreeBaseSHA 由执行证据的生产方核验同一作业归属后提供。
 	WorktreeBaseSHA string
 	// TestLogDigest 是把本轮测试结果绑进提交包的那份日志摘要。
 	TestLogDigest string

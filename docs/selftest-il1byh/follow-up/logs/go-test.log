@@ -1,0 +1,27 @@
+?   	github.com/zhangkun/i3-composer/cmd/i3	[no test files]
+ok  	github.com/zhangkun/i3-composer/cmd/i3-composer	5.342s
+?   	github.com/zhangkun/i3-composer/cmd/i3-dsh-runner	[no test files]
+ok  	github.com/zhangkun/i3-composer/internal/agentexec	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/artifacts	(cached)
+?   	github.com/zhangkun/i3-composer/internal/backlogui	[no test files]
+ok  	github.com/zhangkun/i3-composer/internal/bff	21.463s
+?   	github.com/zhangkun/i3-composer/internal/builder	[no test files]
+?   	github.com/zhangkun/i3-composer/internal/cli	[no test files]
+ok  	github.com/zhangkun/i3-composer/internal/codegen	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/codegen/materialinbound	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/dapr	(cached)
+?   	github.com/zhangkun/i3-composer/internal/demo	[no test files]
+ok  	github.com/zhangkun/i3-composer/internal/deployer	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/domain	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/dshrunner	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/gitcred	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/gitlab	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/logsafe	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/pipeline	13.315s
+ok  	github.com/zhangkun/i3-composer/internal/scm	(cached)
+?   	github.com/zhangkun/i3-composer/internal/seed	[no test files]
+ok  	github.com/zhangkun/i3-composer/internal/specgen	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/store	(cached)
+ok  	github.com/zhangkun/i3-composer/internal/wf	5.217s
+
+exit=0

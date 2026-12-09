@@ -37,9 +37,9 @@ const (
 	backlogTestSandboxMemory  = 768 << 20
 	// Go 在 TMPDIR 下运行测试二进制，显式覆盖 Docker tmpfs 默认的 noexec。
 	backlogTestSandboxTmpfs = "rw,nosuid,nodev,exec,size=536870912,mode=0700,uid=65532,gid=65532"
-	backlogTestSandboxSetup = `mkdir -p /work/source /work/home /work/tmp /work/cache /work/modcache
-tar -xf - -C /work/source
-cd /work/source
+	backlogTestSandboxSetup = `mkdir -p /work/source /work/home /work/tmp /work/cache /work/modcache &&
+tar -xf - -C /work/source &&
+cd /work/source || exit 125
 `
 	backlogTestSandboxCommand = "exec /usr/local/go/bin/go test -json -count=1 -mod=readonly -p=2 -timeout=90s ./..."
 )
@@ -213,7 +213,7 @@ func runDockerSandbox(ctx context.Context, runID string, config dockerTestSandbo
 	if err := engine.json(ctx, http.MethodPost, container+"/start", nil, nil); err != nil {
 		return result, backlogSandboxFailure("无法启动自动测试沙箱，请核对 Docker Engine 和工具链镜像后重试")
 	}
-	result.startedAt, result.sandbox, result.command = time.Now().UTC(), created.ID, config.evidenceCommand
+	result.startedAt, result.sandbox = time.Now().UTC(), created.ID
 	if err := transfer(ctx, created.ID, stream, reader); err != nil {
 		return result, err
 	}
@@ -228,6 +228,10 @@ func runDockerSandbox(ctx context.Context, runID string, config dockerTestSandbo
 		return result, backlogSandboxFailure("Docker 未返回有效的自动测试沙箱退出状态，请核对 Docker Engine 后重试")
 	}
 	result.exitCode = *waited.StatusCode
+	// 只有 Go 的常规退出码足以佐证执行。准备失败、无法 exec 和容器被杀不能证明 Go 已启动。
+	if result.exitCode <= 2 {
+		result.command = config.evidenceCommand
+	}
 	return result, nil
 }
 

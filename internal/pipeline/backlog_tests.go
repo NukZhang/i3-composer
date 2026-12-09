@@ -87,6 +87,15 @@ func (p *Pipeline) testBacklogSource(ctx context.Context, runID string, files ma
 	report.LogTruncated = output.clipped || errors.Is(err, errBacklogSandboxOutputLimit)
 	// 命令串来自 runner 回填的 execution，不是在这里另拼一份（ISS-06）。
 	report.TestCommand = execution.command
+	if execution.command != "" {
+		report.TestCommandOutcome = "passed"
+		if execution.exitCode != 0 {
+			report.TestCommandOutcome = "failed"
+		}
+	} else if output.goStarted {
+		// Go 事件可证明命令已启动，但无法代替丢失的退出回执。
+		report.TestCommand = backlogTestSandboxCommand
+	}
 	digest, _, err := p.Store.PutVerified(output.content.Bytes())
 	if err != nil {
 		return report, fmt.Errorf("保存测试日志：%w", err)
@@ -103,6 +112,7 @@ type backlogTestLog struct {
 	redactor        logsafe.Redactor
 	clipped         bool
 	eventLost       bool
+	goStarted       bool
 	line            int
 	consumed        int
 	pending         []byte
@@ -208,12 +218,16 @@ func (log *backlogTestLog) readEvent(data []byte, raw, scrubbed string, line int
 		Test    string
 		Output  string
 	}
-	if json.Unmarshal(data, &event) != nil || event.Package == "" || event.Test == "" {
+	if json.Unmarshal(data, &event) != nil || event.Package == "" {
 		return
 	}
 	switch event.Action {
-	case "run", "pause", "cont", "pass", "bench", "fail", "output", "skip":
+	case "start", "run", "pause", "cont", "pass", "bench", "fail", "output", "skip":
 	default:
+		return
+	}
+	log.goStarted = true
+	if event.Test == "" {
 		return
 	}
 	key := [2]string{event.Package, event.Test}

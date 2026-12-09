@@ -1,0 +1,15 @@
+=== RUN   TestGitWorktreePilotRealDocker
+=== RUN   TestGitWorktreePilotRealDocker/parallel_releases_and_ownership
+    git_worktree_pilot_test.go:75: A 已独立回收，B 仍在运行，A={WorktreeID:ecb108009fcb2438e37e90fd739017382a129808b418fce0e6fe585100900a22 BaseSHA:9668c5b1c3687f764509abc0553fcb921b674c38} B={WorktreeID:c2b7b7df9231a96061886e677f526a8d4c52c17476f57856f402c9d5c5e266e9 BaseSHA:3cbb873d62573b9fed32451f49f97521518016e4}
+    git_worktree_pilot_test.go:85: 实际测试重叠，A=2026-12-08 17:16:11.224464044 +0000 UTC–2026-12-08 17:16:17.23208313 +0000 UTC B=2026-12-08 17:16:11.237626128 +0000 UTC–2026-12-08 17:16:39.275270127 +0000 UTC
+=== RUN   TestGitWorktreePilotRealDocker/rejected_and_cancelled_jobs_stay_unrun
+    git_worktree_pilot_test.go:108: 拒绝和取消各自独立回收，均无测试输出
+=== RUN   TestGitWorktreePilotRealDocker/bad_bundle_and_mismatched_SHA_never_reach_authorization
+=== RUN   TestGitWorktreePilotRealDocker/failed_execution_is_recycled_while_the_other_job_waits
+    git_worktree_pilot_test.go:143: 测试实际失败并独立回收，exit=1，SHA=ffc59eda57b632644c7d9dc922e60410cd80bb75，对端仍可独立取消
+--- PASS: TestGitWorktreePilotRealDocker (79.87s)
+    --- PASS: TestGitWorktreePilotRealDocker/parallel_releases_and_ownership (43.93s)
+    --- PASS: TestGitWorktreePilotRealDocker/rejected_and_cancelled_jobs_stay_unrun (12.46s)
+    --- PASS: TestGitWorktreePilotRealDocker/bad_bundle_and_mismatched_SHA_never_reach_authorization (10.35s)
+    --- PASS: TestGitWorktreePilotRealDocker/failed_execution_is_recycled_while_the_other_job_waits (13.06s)
+PASS

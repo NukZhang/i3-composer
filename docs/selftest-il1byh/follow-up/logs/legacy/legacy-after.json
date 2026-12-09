@@ -1,0 +1,903 @@
+{
+  "detail": {
+    "id": "il1byh_legacy_probe_backlog_run_5bce3946b542441ff3065e23cb8dc07a",
+    "generationId": "backlog_legacy_write_fuold_7_4fb8cddf9ee3d63305866e37",
+    "projectId": "pc9a8",
+    "unitId": "legacy-write-fuold",
+    "registrySeq": 1,
+    "confirmationSeq": 14,
+    "snapshotSeq": 7,
+    "snapshotHash": "sha256:ee0a2c4af9b24d575f585f4c521c762817cd0715ffe847a6246ae1698f0510b5",
+    "inputs": [
+      {
+        "kind": "brd",
+        "version": "v0.2",
+        "digest": "sha256:1a88680a0d1506cdc7a0cb0d2ec57b88013955d8e39fe08e06564e8cfa8f484a",
+        "format": "markdown",
+        "sourceSeq": 4,
+        "sourceHash": "sha256:fb15aa2eefd70987a2d8a90a092d96c1b979a13e1ef0d8e26ff5c2b6160e47a1"
+      },
+      {
+        "kind": "prd",
+        "version": "1.0.1",
+        "digest": "sha256:81b28da790c0ed6fd7926f4a942a18c5be8c4980d59050fec9df1b4b248ae10e",
+        "format": "markdown",
+        "sourceSeq": 2,
+        "sourceHash": "sha256:fb39cc3ab6b65281b66bbee2ed25d97cb8f3f37c6f91c5f9a6e3bcb69513312b"
+      },
+      {
+        "kind": "ad",
+        "version": "1.0.2",
+        "digest": "sha256:eae908ab70d3bd7e81ef214614c765d0baf49a3324e9d9c6fd01e735e84a2219",
+        "format": "markdown",
+        "sourceSeq": 6,
+        "sourceHash": "sha256:f56c185156eb8d248baa73929a8116b065ed7e67467d523ed61d5ba6c17b48e8"
+      },
+      {
+        "kind": "at",
+        "version": "1.0.1",
+        "digest": "sha256:666cd3642682f9e5358d9cc6aad6331ee2e67fef3d1da253fc84521beca8aead",
+        "format": "markdown",
+        "sourceSeq": 3,
+        "sourceHash": "sha256:c3e5d46c5fa9fbcf9c38265eddb8ca4f566c0f67025664369d59b302422ffd29"
+      },
+      {
+        "kind": "proto",
+        "version": "1.0.1",
+        "digest": "sha256:342fc8cb468eeacfb2638703148c9fb466c184ba565987cdf9aead8f821a253b",
+        "format": "html",
+        "sourceSeq": 5,
+        "sourceHash": "sha256:69519472d33197c4c6d311bc13bdc85bd0bf72a1761001ab39e52ab10e49bedd"
+      }
+    ],
+    "environment": "test",
+    "includedStoryIds": [
+      "US-001"
+    ],
+    "excludedStoryIds": [],
+    "automaticTestIds": [
+      "AC-001"
+    ],
+    "manualTestIds": [],
+    "taskContract": {
+      "type": "code-execution",
+      "goal": "在选定的非生产环境跑通已确认的 Backlog 范围",
+      "successCriteria": [
+        "将本轮全部 Story 纳入同一个工程",
+        "通过静态检查、依赖解析、编译和本轮全部自动测试",
+        "生成提交和镜像，在目标环境启动，并通过健康及预览检查"
+      ],
+      "riskLevel": "medium",
+      "executionStrategy": "isolated-nonproduction"
+    },
+    "taskContractVersion": 1,
+    "status": "failed",
+    "by": "PA",
+    "at": "2026-12-08T17:10:16Z",
+    "workspace": {
+      "digest": "sha256:3f03318d8e5da0c5d23c4b4aa070f037838d8184cffdbdae0afc7f62fccffb66",
+      "generator": "go-backlog-workspace/v2"
+    },
+    "sourceCheck": {
+      "workspaceDigest": "sha256:3f03318d8e5da0c5d23c4b4aa070f037838d8184cffdbdae0afc7f62fccffb66",
+      "steps": [
+        {
+          "command": "list"
+        },
+        {
+          "command": "vet"
+        },
+        {
+          "command": "build"
+        }
+      ],
+      "commands": [
+        {
+          "stage": "list",
+          "command": "go list -mod=readonly -deps -test -f {{if .Module}}{{if .Module.Main}}main{{else}}external {{.ImportPath}}{{end}}{{end}} ./..."
+        },
+        {
+          "stage": "vet",
+          "command": "go vet -mod=readonly ./..."
+        },
+        {
+          "stage": "build",
+          "command": "go build -mod=readonly -trimpath -buildvcs=false -o <本轮临时目录>/service ./cmd/service"
+        }
+      ]
+    },
+    "testReport": {
+      "workspaceDigest": "sha256:3f03318d8e5da0c5d23c4b4aa070f037838d8184cffdbdae0afc7f62fccffb66",
+      "generationId": "backlog_legacy_write_fuold_7_4fb8cddf9ee3d63305866e37",
+      "confirmationSeq": 14,
+      "testCodeDigest": "sha256:95b402d2b43845628b47b2f62d3e01adaea67b836af354dab41a6130cdce51c1",
+      "executedAt": "2026-12-08T17:10:26.021379051Z",
+      "testCommand": "exec /usr/local/go/bin/go test -json -count=1 -mod=readonly -p=2 -timeout=90s ./...",
+      "logDigest": "sha256:bce198baf3820a55ff20f36feecf323f951783eb4087a6011ae20bc58510d4f4",
+      "passed": 2,
+      "failed": 0,
+      "notRun": 0,
+      "manual": 0,
+      "cases": [
+        {
+          "package": "i3/specservice/internal/httpapi",
+          "name": "TestHealthEndpoint",
+          "status": "passed",
+          "logLine": 11
+        },
+        {
+          "package": "i3/specservice/internal/httpapi",
+          "name": "TestAC001",
+          "testId": "AC-001",
+          "status": "passed",
+          "expectedHttp": 201,
+          "logLine": 15
+        }
+      ]
+    },
+    "result": {
+      "id": "il1byh_legacy_probe_backlog_run_5bce3946b542441ff3065e23cb8dc07a",
+      "stage": "build",
+      "error": "Backlog Docker 需要将 BACKLOG_RUN_DOCKER_SOCKET 配置为可信 Engine 的 Unix socket 绝对路径",
+      "commit": "sha256:f6bf68618914e5b8fc3cd5190ddadc4935b2cc9a8ec0c7065b2ce9df79e2a922",
+      "atomicCommit": "sha256:43e8db760048c0d8d2ecdf9e66dae9e9c3f5dface04ac6ff07a70be32b51c8bd",
+      "passedTestIds": [
+        "AC-001"
+      ],
+      "previewReady": false
+    },
+    "manual": {},
+    "dispatchSourceSeq": 15,
+    "validity": {
+      "status": "current"
+    },
+    "checks": [
+      {
+        "id": "AC-001",
+        "title": "登记成功",
+        "given": "仓库已有有效领料单",
+        "when": "仓管员登记领料",
+        "then": "系统保存领料记录",
+        "storyIds": [
+          "US-001"
+        ],
+        "sources": [
+          {
+            "kind": "at",
+            "version": "1.0.1",
+            "digest": "sha256:666cd3642682f9e5358d9cc6aad6331ee2e67fef3d1da253fc84521beca8aead",
+            "sourceSeq": 3,
+            "startLine": 1,
+            "endLine": 5
+          }
+        ]
+      }
+    ],
+    "timeline": {
+      "currentStep": "build",
+      "steps": [
+        {
+          "id": "request",
+          "state": "passed",
+          "actor": "PA",
+          "startedAt": "2026-12-08T17:10:16Z",
+          "finishedAt": "2026-12-08T17:10:16Z",
+          "evidence": [
+            {
+              "kind": "inputs"
+            }
+          ]
+        },
+        {
+          "id": "generate",
+          "state": "passed",
+          "actor": "DA",
+          "agent": "go-backlog-workspace/v2",
+          "startedAt": "2026-12-08T17:10:17Z",
+          "finishedAt": "2026-12-08T17:10:17Z",
+          "evidence": [
+            {
+              "kind": "workspace",
+              "value": "sha256:3f03318d8e5da0c5d23c4b4aa070f037838d8184cffdbdae0afc7f62fccffb66"
+            }
+          ],
+          "executor": "i3-pipeline"
+        },
+        {
+          "id": "check",
+          "state": "passed",
+          "actor": "DA",
+          "startedAt": "2026-12-08T17:10:17Z",
+          "finishedAt": "2026-12-08T17:10:22Z",
+          "evidence": [
+            {
+              "kind": "source-check"
+            }
+          ],
+          "executor": "i3-pipeline"
+        },
+        {
+          "id": "tests",
+          "state": "passed",
+          "actor": "DA",
+          "startedAt": "2026-12-08T17:10:22Z",
+          "finishedAt": "2026-12-08T17:10:35Z",
+          "evidence": [
+            {
+              "kind": "test-report"
+            },
+            {
+              "kind": "test-log",
+              "value": "sha256:bce198baf3820a55ff20f36feecf323f951783eb4087a6011ae20bc58510d4f4"
+            }
+          ],
+          "executor": "i3-pipeline"
+        },
+        {
+          "id": "commit",
+          "state": "passed",
+          "actor": "DA",
+          "startedAt": "2026-12-08T17:10:35Z",
+          "finishedAt": "2026-12-08T17:10:35Z",
+          "evidence": [
+            {
+              "kind": "commit",
+              "value": "sha256:f6bf68618914e5b8fc3cd5190ddadc4935b2cc9a8ec0c7065b2ce9df79e2a922"
+            }
+          ],
+          "executor": "i3-pipeline"
+        },
+        {
+          "id": "build",
+          "state": "failed",
+          "actor": "DA",
+          "startedAt": "2026-12-08T17:10:35Z",
+          "finishedAt": "2026-12-08T17:10:36Z",
+          "error": {
+            "code": "BUILD_FAILED",
+            "summary": "Backlog Docker 需要将 BACKLOG_RUN_DOCKER_SOCKET 配置为可信 Engine 的 Unix socket 绝对路径"
+          },
+          "executor": "i3-pipeline"
+        },
+        {
+          "id": "runtime",
+          "state": "waiting"
+        }
+      ]
+    },
+    "commitEvidence": {
+      "id": "il1byh_legacy_probe_backlog_run_5bce3946b542441ff3065e23cb8dc07a",
+      "versionGuarded": true,
+      "number": "sha256:43e8db760048c0d8d2ecdf9e66dae9e9c3f5dface04ac6ff07a70be32b51c8bd",
+      "treeSha": "sha256:43e8db760048c0d8d2ecdf9e66dae9e9c3f5dface04ac6ff07a70be32b51c8bd",
+      "workspaceDigest": "sha256:3f03318d8e5da0c5d23c4b4aa070f037838d8184cffdbdae0afc7f62fccffb66",
+      "snapshotSeq": 7,
+      "snapshotHash": "sha256:ee0a2c4af9b24d575f585f4c521c762817cd0715ffe847a6246ae1698f0510b5",
+      "confirmationSeq": 14,
+      "inputs": [
+        {
+          "kind": "ad",
+          "version": "1.0.2",
+          "digest": "sha256:eae908ab70d3bd7e81ef214614c765d0baf49a3324e9d9c6fd01e735e84a2219",
+          "format": "markdown",
+          "sourceSeq": 6,
+          "sourceHash": "sha256:f56c185156eb8d248baa73929a8116b065ed7e67467d523ed61d5ba6c17b48e8"
+        },
+        {
+          "kind": "at",
+          "version": "1.0.1",
+          "digest": "sha256:666cd3642682f9e5358d9cc6aad6331ee2e67fef3d1da253fc84521beca8aead",
+          "format": "markdown",
+          "sourceSeq": 3,
+          "sourceHash": "sha256:c3e5d46c5fa9fbcf9c38265eddb8ca4f566c0f67025664369d59b302422ffd29"
+        },
+        {
+          "kind": "brd",
+          "version": "v0.2",
+          "digest": "sha256:1a88680a0d1506cdc7a0cb0d2ec57b88013955d8e39fe08e06564e8cfa8f484a",
+          "format": "markdown",
+          "sourceSeq": 4,
+          "sourceHash": "sha256:fb15aa2eefd70987a2d8a90a092d96c1b979a13e1ef0d8e26ff5c2b6160e47a1"
+        },
+        {
+          "kind": "prd",
+          "version": "1.0.1",
+          "digest": "sha256:81b28da790c0ed6fd7926f4a942a18c5be8c4980d59050fec9df1b4b248ae10e",
+          "format": "markdown",
+          "sourceSeq": 2,
+          "sourceHash": "sha256:fb39cc3ab6b65281b66bbee2ed25d97cb8f3f37c6f91c5f9a6e3bcb69513312b"
+        },
+        {
+          "kind": "proto",
+          "version": "1.0.1",
+          "digest": "sha256:342fc8cb468eeacfb2638703148c9fb466c184ba565987cdf9aead8f821a253b",
+          "format": "html",
+          "sourceSeq": 5,
+          "sourceHash": "sha256:69519472d33197c4c6d311bc13bdc85bd0bf72a1761001ab39e52ab10e49bedd"
+        }
+      ],
+      "artifact": {
+        "commitId": "8a22c0c5a5205769a7784169ad496b83b90a4306",
+        "codeTreeSha": "33c01aeafe8faa363881b7e9cc8092ad22f62c79",
+        "bundleDigest": "sha256:f6bf68618914e5b8fc3cd5190ddadc4935b2cc9a8ec0c7065b2ce9df79e2a922",
+        "files": [
+          {
+            "path": "Dockerfile",
+            "digest": "sha256:e8bab8dca77e47a592374b393a1478361e75caf5b2526787cf59c1ec73371c5e"
+          },
+          {
+            "path": "README.md",
+            "digest": "sha256:fe3797100831c07aaae253e5b67aa39ab188b7191dbf1f663c2c906799df38e1"
+          },
+          {
+            "path": "api/openapi.yaml",
+            "digest": "sha256:e7d152ef16a175b5aacc5af96e0ce068443c62d92fb12a43431b4c55cbf40c57"
+          },
+          {
+            "path": "cmd/service/backlog_preview.go",
+            "digest": "sha256:92cb6a6e4971840967b551a36f66af27fa10b32aa692d1b7bbfc7241d91bf3d5"
+          },
+          {
+            "path": "cmd/service/main.go",
+            "digest": "sha256:02d89e4c3c2e0660de57399ebb5adc9660f3386986d2f3dd3429159cc4e8061c"
+          },
+          {
+            "path": "go.mod",
+            "digest": "sha256:8b8e5ce21b2a9f9e51ed17220797283c81b25949b71a11069c50148ddfe2d4fa"
+          },
+          {
+            "path": "internal/domain/schema.go",
+            "digest": "sha256:59959af53fbb7ea2019f67f9c5c07fbcd01ff262e145f168ed84801f66fec8a7"
+          },
+          {
+            "path": "internal/domain/service.go",
+            "digest": "sha256:5401ddb8e792850d7e1c62a53a5a1653d595171c31b447ecb433691f57572ee4"
+          },
+          {
+            "path": "internal/filestore/repository.go",
+            "digest": "sha256:d0d8ac84d5cd36e14a27087f876b43d23961063512dacab498256d45ccc2b293"
+          },
+          {
+            "path": "internal/filestore/store.go",
+            "digest": "sha256:d7e5367c113e9f166b3a2398578a9248a9b166ee47d6dc9097fc1c018bcc55d1"
+          },
+          {
+            "path": "internal/httpapi/handler.go",
+            "digest": "sha256:443a34ad55eed761fd92dce0d0f947ddb6bdcbba89c9d942e83b820c3c347cc6"
+          },
+          {
+            "path": "internal/httpapi/health_test.go",
+            "digest": "sha256:36232a1f3d55a95d32d819bbd57f90af378315e51110a8cf28d2bb545fd2031b"
+          },
+          {
+            "path": "internal/httpapi/scenarios_test.go",
+            "digest": "sha256:f16f0a5fba07829b0811981283076d94bf0d7a410fb76f0a8566559076a53e04"
+          }
+        ],
+        "commands": [
+          {
+            "stage": "list",
+            "command": "go list -mod=readonly -deps -test -f {{if .Module}}{{if .Module.Main}}main{{else}}external {{.ImportPath}}{{end}}{{end}} ./..."
+          },
+          {
+            "stage": "vet",
+            "command": "go vet -mod=readonly ./..."
+          },
+          {
+            "stage": "build",
+            "command": "go build -mod=readonly -trimpath -buildvcs=false -o <本轮临时目录>/service ./cmd/service"
+          },
+          {
+            "stage": "test",
+            "command": "exec /usr/local/go/bin/go test -json -count=1 -mod=readonly -p=2 -timeout=90s ./..."
+          }
+        ],
+        "testLogDigest": "sha256:bce198baf3820a55ff20f36feecf323f951783eb4087a6011ae20bc58510d4f4"
+      },
+      "changeStatus": "initial",
+      "changes": [
+        {
+          "kind": "file",
+          "name": "Dockerfile",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "README.md",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "api/openapi.yaml",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "cmd/service/backlog_preview.go",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "cmd/service/main.go",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "go.mod",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "internal/domain/schema.go",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "internal/domain/service.go",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "internal/filestore/repository.go",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "internal/filestore/store.go",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "internal/httpapi/handler.go",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "internal/httpapi/health_test.go",
+          "change": "added"
+        },
+        {
+          "kind": "file",
+          "name": "internal/httpapi/scenarios_test.go",
+          "change": "added"
+        },
+        {
+          "kind": "input",
+          "name": "ad",
+          "change": "added"
+        },
+        {
+          "kind": "input",
+          "name": "at",
+          "change": "added"
+        },
+        {
+          "kind": "input",
+          "name": "brd",
+          "change": "added"
+        },
+        {
+          "kind": "input",
+          "name": "prd",
+          "change": "added"
+        },
+        {
+          "kind": "input",
+          "name": "proto",
+          "change": "added"
+        }
+      ]
+    },
+    "evidenceGates": [
+      {
+        "key": "diff",
+        "label": "改动清单",
+        "ok": true,
+        "detail": "13 个文件（initial）"
+      },
+      {
+        "key": "commands",
+        "label": "命令清单",
+        "ok": true,
+        "detail": "4 条命令：list / vet / build / test"
+      },
+      {
+        "key": "worktree",
+        "label": "worktree 基线",
+        "ok": false,
+        "detail": "判不了：作业没有回传 worktree 基线提交",
+        "unknown": true
+      },
+      {
+        "key": "tests",
+        "label": "测试结果",
+        "ok": true,
+        "detail": "sha256:bce198baf3820a55ff20f36feecf323f951783eb4087a6011ae20bc58510d4f4"
+      }
+    ],
+    "retryPlan": {
+      "stage": "build",
+      "retained": [
+        "generate",
+        "check",
+        "tests",
+        "commit"
+      ]
+    },
+    "retryAfterSeq": 25
+  },
+  "audit": {
+    "runId": "il1byh_legacy_probe_backlog_run_5bce3946b542441ff3065e23cb8dc07a",
+    "projectId": "pc9a8",
+    "unitId": "legacy-write-fuold",
+    "generationId": "backlog_legacy_write_fuold_7_4fb8cddf9ee3d63305866e37",
+    "environment": "test",
+    "confirmationSeq": 14,
+    "snapshot": {
+      "projectId": "pc9a8",
+      "unitId": "legacy-write-fuold",
+      "registrySeq": 1,
+      "pins": [
+        {
+          "kind": "brd",
+          "version": "v0.2",
+          "digest": "sha256:1a88680a0d1506cdc7a0cb0d2ec57b88013955d8e39fe08e06564e8cfa8f484a",
+          "format": "markdown",
+          "sourceSeq": 4,
+          "sourceHash": "sha256:fb15aa2eefd70987a2d8a90a092d96c1b979a13e1ef0d8e26ff5c2b6160e47a1"
+        },
+        {
+          "kind": "prd",
+          "version": "1.0.1",
+          "digest": "sha256:81b28da790c0ed6fd7926f4a942a18c5be8c4980d59050fec9df1b4b248ae10e",
+          "format": "markdown",
+          "sourceSeq": 2,
+          "sourceHash": "sha256:fb39cc3ab6b65281b66bbee2ed25d97cb8f3f37c6f91c5f9a6e3bcb69513312b"
+        },
+        {
+          "kind": "ad",
+          "version": "1.0.2",
+          "digest": "sha256:eae908ab70d3bd7e81ef214614c765d0baf49a3324e9d9c6fd01e735e84a2219",
+          "format": "markdown",
+          "sourceSeq": 6,
+          "sourceHash": "sha256:f56c185156eb8d248baa73929a8116b065ed7e67467d523ed61d5ba6c17b48e8"
+        },
+        {
+          "kind": "at",
+          "version": "1.0.1",
+          "digest": "sha256:666cd3642682f9e5358d9cc6aad6331ee2e67fef3d1da253fc84521beca8aead",
+          "format": "markdown",
+          "sourceSeq": 3,
+          "sourceHash": "sha256:c3e5d46c5fa9fbcf9c38265eddb8ca4f566c0f67025664369d59b302422ffd29"
+        },
+        {
+          "kind": "proto",
+          "version": "1.0.1",
+          "digest": "sha256:342fc8cb468eeacfb2638703148c9fb466c184ba565987cdf9aead8f821a253b",
+          "format": "html",
+          "sourceSeq": 5,
+          "sourceHash": "sha256:69519472d33197c4c6d311bc13bdc85bd0bf72a1761001ab39e52ab10e49bedd"
+        }
+      ],
+      "seq": 7,
+      "by": "PA",
+      "at": "2026-12-08T17:10:16Z",
+      "hash": "sha256:ee0a2c4af9b24d575f585f4c521c762817cd0715ffe847a6246ae1698f0510b5"
+    },
+    "timeline": {
+      "currentStep": "build",
+      "steps": [
+        {
+          "id": "request",
+          "state": "passed",
+          "actor": "PA",
+          "startedAt": "2026-12-08T17:10:16Z",
+          "finishedAt": "2026-12-08T17:10:16Z",
+          "evidence": [
+            {
+              "kind": "inputs"
+            }
+          ]
+        },
+        {
+          "id": "generate",
+          "state": "passed",
+          "actor": "DA",
+          "agent": "go-backlog-workspace/v2",
+          "startedAt": "2026-12-08T17:10:17Z",
+          "finishedAt": "2026-12-08T17:10:17Z",
+          "evidence": [
+            {
+              "kind": "workspace",
+              "value": "sha256:3f03318d8e5da0c5d23c4b4aa070f037838d8184cffdbdae0afc7f62fccffb66"
+            }
+          ],
+          "executor": "i3-pipeline"
+        },
+        {
+          "id": "check",
+          "state": "passed",
+          "actor": "DA",
+          "startedAt": "2026-12-08T17:10:17Z",
+          "finishedAt": "2026-12-08T17:10:22Z",
+          "evidence": [
+            {
+              "kind": "source-check"
+            }
+          ],
+          "executor": "i3-pipeline"
+        },
+        {
+          "id": "tests",
+          "state": "passed",
+          "actor": "DA",
+          "startedAt": "2026-12-08T17:10:22Z",
+          "finishedAt": "2026-12-08T17:10:35Z",
+          "evidence": [
+            {
+              "kind": "test-report"
+            },
+            {
+              "kind": "test-log",
+              "value": "sha256:bce198baf3820a55ff20f36feecf323f951783eb4087a6011ae20bc58510d4f4"
+            }
+          ],
+          "executor": "i3-pipeline"
+        },
+        {
+          "id": "commit",
+          "state": "passed",
+          "actor": "DA",
+          "startedAt": "2026-12-08T17:10:35Z",
+          "finishedAt": "2026-12-08T17:10:35Z",
+          "evidence": [
+            {
+              "kind": "commit",
+              "value": "sha256:43e8db760048c0d8d2ecdf9e66dae9e9c3f5dface04ac6ff07a70be32b51c8bd"
+            }
+          ],
+          "executor": "i3-pipeline"
+        },
+        {
+          "id": "build",
+          "state": "failed",
+          "actor": "DA",
+          "startedAt": "2026-12-08T17:10:35Z",
+          "finishedAt": "2026-12-08T17:10:36Z",
+          "error": {
+            "code": "BUILD_FAILED",
+            "summary": "此节点未通过"
+          },
+          "executor": "i3-pipeline"
+        },
+        {
+          "id": "runtime",
+          "state": "waiting"
+        }
+      ]
+    },
+    "sourceChecks": [
+      {
+        "command": "list",
+        "passed": true
+      },
+      {
+        "command": "vet",
+        "passed": true
+      },
+      {
+        "command": "build",
+        "passed": true
+      }
+    ],
+    "tests": {
+      "passed": 2,
+      "failed": 0,
+      "notRun": 0,
+      "incomplete": 0
+    },
+    "commit": "sha256:43e8db760048c0d8d2ecdf9e66dae9e9c3f5dface04ac6ff07a70be32b51c8bd",
+    "evidenceGates": [
+      {
+        "key": "diff",
+        "label": "改动清单",
+        "ok": true,
+        "detail": "13 个文件（initial）"
+      },
+      {
+        "key": "commands",
+        "label": "命令清单",
+        "ok": true,
+        "detail": "4 条命令：list / vet / build / test"
+      },
+      {
+        "key": "worktree",
+        "label": "worktree 基线",
+        "ok": false,
+        "detail": "判不了：作业没有回传 worktree 基线提交",
+        "unknown": true
+      },
+      {
+        "key": "tests",
+        "label": "测试结果",
+        "ok": true,
+        "detail": "sha256:bce198baf3820a55ff20f36feecf323f951783eb4087a6011ae20bc58510d4f4"
+      }
+    ],
+    "actions": [
+      {
+        "seq": 14,
+        "at": "2026-12-08T17:10:16Z",
+        "role": "PA",
+        "kind": "draft.confirmed",
+        "opinion": "核对 ISS-06 证据联验夹具",
+        "before": "#13",
+        "after": "#13",
+        "subject": "backlog_legacy_write_fuold_7_4fb8cddf9ee3d63305866e37"
+      }
+    ],
+    "productionStatus": "unknown"
+  },
+  "unitFacts": [
+    {
+      "actor": "DA",
+      "at": "2026-12-08T17:10:36Z",
+      "payload": {
+        "atomicCommit": "sha256:43e8db760048c0d8d2ecdf9e66dae9e9c3f5dface04ac6ff07a70be32b51c8bd",
+        "commit": "sha256:f6bf68618914e5b8fc3cd5190ddadc4935b2cc9a8ec0c7065b2ce9df79e2a922",
+        "error": "Backlog Docker 需要将 BACKLOG_RUN_DOCKER_SOCKET 配置为可信 Engine 的 Unix socket 绝对路径",
+        "id": "il1byh_legacy_probe_backlog_run_5bce3946b542441ff3065e23cb8dc07a",
+        "passedTestIds": [
+          "AC-001"
+        ],
+        "previewReady": false,
+        "stage": "build"
+      },
+      "seq": 25,
+      "type": "backlog.run.finished"
+    },
+    {
+      "actor": "DA",
+      "at": "2026-12-08T17:10:35Z",
+      "payload": {
+        "executor": "i3-pipeline",
+        "id": "il1byh_legacy_probe_backlog_run_5bce3946b542441ff3065e23cb8dc07a",
+        "stage": "build",
+        "state": "running",
+        "versionGuarded": true
+      },
+      "seq": 24,
+      "type": "backlog.run.stage.recorded"
+    },
+    {
+      "actor": "DA",
+      "at": "2026-12-08T17:10:35Z",
+      "payload": {
+        "changeStatus": "initial",
+        "confirmationSeq": 14,
+        "id": "il1byh_legacy_probe_backlog_run_5bce3946b542441ff3065e23cb8dc07a",
+        "number": "sha256:43e8db760048c0d8d2ecdf9e66dae9e9c3f5dface04ac6ff07a70be32b51c8bd",
+        "snapshotHash": "sha256:ee0a2c4af9b24d575f585f4c521c762817cd0715ffe847a6246ae1698f0510b5",
+        "snapshotSeq": 7,
+        "treeSha": "sha256:43e8db760048c0d8d2ecdf9e66dae9e9c3f5dface04ac6ff07a70be32b51c8bd",
+        "versionGuarded": true,
+        "workspaceDigest": "sha256:3f03318d8e5da0c5d23c4b4aa070f037838d8184cffdbdae0afc7f62fccffb66"
+      },
+      "seq": 23,
+      "type": "backlog.run.committed"
+    },
+    {
+      "actor": "DA",
+      "at": "2026-12-08T17:10:35Z",
+      "payload": {
+        "executor": "i3-pipeline",
+        "id": "il1byh_legacy_probe_backlog_run_5bce3946b542441ff3065e23cb8dc07a",
+        "stage": "commit",
+        "state": "running",
+        "versionGuarded": true
+      },
+      "seq": 22,
+      "type": "backlog.run.stage.recorded"
+    },
+    {
+      "actor": "DA",
+      "at": "2026-12-08T17:10:35Z",
+      "payload": {
+        "confirmationSeq": 14,
+        "executedAt": "2026-12-08T17:10:26.021379051Z",
+        "failed": 0,
+        "generationId": "backlog_legacy_write_fuold_7_4fb8cddf9ee3d63305866e37",
+        "id": "il1byh_legacy_probe_backlog_run_5bce3946b542441ff3065e23cb8dc07a",
+        "logDigest": "sha256:bce198baf3820a55ff20f36feecf323f951783eb4087a6011ae20bc58510d4f4",
+        "manual": 0,
+        "notRun": 0,
+        "passed": 2,
+        "testCodeDigest": "sha256:95b402d2b43845628b47b2f62d3e01adaea67b836af354dab41a6130cdce51c1",
+        "testCommand": "exec /usr/local/go/bin/go test -json -count=1 -mod=readonly -p=2 -timeout=90s ./...",
+        "workspaceDigest": "sha256:3f03318d8e5da0c5d23c4b4aa070f037838d8184cffdbdae0afc7f62fccffb66"
+      },
+      "seq": 21,
+      "type": "backlog.run.tests.completed"
+    },
+    {
+      "actor": "DA",
+      "at": "2026-12-08T17:10:22Z",
+      "payload": {
+        "executor": "i3-pipeline",
+        "id": "il1byh_legacy_probe_backlog_run_5bce3946b542441ff3065e23cb8dc07a",
+        "stage": "tests",
+        "state": "running"
+      },
+      "seq": 20,
+      "type": "backlog.run.stage.recorded"
+    },
+    {
+      "actor": "DA",
+      "at": "2026-12-08T17:10:22Z",
+      "payload": {
+        "id": "il1byh_legacy_probe_backlog_run_5bce3946b542441ff3065e23cb8dc07a",
+        "workspaceDigest": "sha256:3f03318d8e5da0c5d23c4b4aa070f037838d8184cffdbdae0afc7f62fccffb66"
+      },
+      "seq": 19,
+      "type": "backlog.run.source.checked"
+    },
+    {
+      "actor": "DA",
+      "at": "2026-12-08T17:10:17Z",
+      "payload": {
+        "executor": "i3-pipeline",
+        "id": "il1byh_legacy_probe_backlog_run_5bce3946b542441ff3065e23cb8dc07a",
+        "stage": "check",
+        "state": "running"
+      },
+      "seq": 18,
+      "type": "backlog.run.stage.recorded"
+    },
+    {
+      "actor": "DA",
+      "at": "2026-12-08T17:10:17Z",
+      "payload": {
+        "digest": "sha256:3f03318d8e5da0c5d23c4b4aa070f037838d8184cffdbdae0afc7f62fccffb66",
+        "generator": "go-backlog-workspace/v2",
+        "id": "il1byh_legacy_probe_backlog_run_5bce3946b542441ff3065e23cb8dc07a"
+      },
+      "seq": 17,
+      "type": "backlog.run.workspace.generated"
+    },
+    {
+      "actor": "DA",
+      "at": "2026-12-08T17:10:17Z",
+      "payload": {
+        "executor": "i3-pipeline",
+        "id": "il1byh_legacy_probe_backlog_run_5bce3946b542441ff3065e23cb8dc07a",
+        "versionGuarded": true
+      },
+      "seq": 16,
+      "type": "backlog.run.started"
+    },
+    {
+      "actor": "PA",
+      "at": "2026-12-08T17:10:16Z",
+      "payload": {
+        "automaticTestIds": [
+          "AC-001"
+        ],
+        "confirmationSeq": 14,
+        "environment": "test",
+        "generationId": "backlog_legacy_write_fuold_7_4fb8cddf9ee3d63305866e37",
+        "id": "il1byh_legacy_probe_backlog_run_5bce3946b542441ff3065e23cb8dc07a",
+        "includedStoryIds": [
+          "US-001"
+        ],
+        "projectId": "pc9a8",
+        "registrySeq": 1,
+        "snapshotHash": "sha256:ee0a2c4af9b24d575f585f4c521c762817cd0715ffe847a6246ae1698f0510b5",
+        "snapshotSeq": 7,
+        "taskContractVersion": 1,
+        "unitId": "legacy-write-fuold"
+      },
+      "seq": 15,
+      "type": "backlog.run.requested"
+    }
+  ]
+}

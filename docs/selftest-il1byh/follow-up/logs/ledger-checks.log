@@ -1,0 +1,39 @@
+=== RUN   TestBacklogCommitRejectsMissingTestsAndReferences
+--- PASS: TestBacklogCommitRejectsMissingTestsAndReferences (0.00s)
+=== RUN   TestBacklogCommitRejectsInconsistentEvidence
+=== RUN   TestBacklogCommitRejectsInconsistentEvidence/测试日志格式非法
+=== RUN   TestBacklogCommitRejectsInconsistentEvidence/worktree_基线非对象
+=== RUN   TestBacklogCommitRejectsInconsistentEvidence/worktree_来源缺失
+=== RUN   TestBacklogCommitRejectsInconsistentEvidence/命令缺阶段
+=== RUN   TestBacklogCommitRejectsInconsistentEvidence/命令缺正文
+=== RUN   TestBacklogCommitRejectsInconsistentEvidence/命令异源
+=== RUN   TestBacklogCommitRejectsInconsistentEvidence/测试日志来自别的轮
+--- PASS: TestBacklogCommitRejectsInconsistentEvidence (0.00s)
+    --- PASS: TestBacklogCommitRejectsInconsistentEvidence/测试日志格式非法 (0.00s)
+    --- PASS: TestBacklogCommitRejectsInconsistentEvidence/worktree_基线非对象 (0.00s)
+    --- PASS: TestBacklogCommitRejectsInconsistentEvidence/worktree_来源缺失 (0.00s)
+    --- PASS: TestBacklogCommitRejectsInconsistentEvidence/命令缺阶段 (0.00s)
+    --- PASS: TestBacklogCommitRejectsInconsistentEvidence/命令缺正文 (0.00s)
+    --- PASS: TestBacklogCommitRejectsInconsistentEvidence/命令异源 (0.00s)
+    --- PASS: TestBacklogCommitRejectsInconsistentEvidence/测试日志来自别的轮 (0.00s)
+=== RUN   TestBacklogReplayKeepsOldCommitWithoutTrustingMismatchedEvidence
+--- PASS: TestBacklogReplayKeepsOldCommitWithoutTrustingMismatchedEvidence (0.00s)
+=== RUN   TestBacklogWorktreeClaimBindsProjectUnitJobAndAttempt
+=== RUN   TestBacklogWorktreeClaimBindsProjectUnitJobAndAttempt/project
+=== RUN   TestBacklogWorktreeClaimBindsProjectUnitJobAndAttempt/unit
+=== RUN   TestBacklogWorktreeClaimBindsProjectUnitJobAndAttempt/job
+=== RUN   TestBacklogWorktreeClaimBindsProjectUnitJobAndAttempt/retry
+--- PASS: TestBacklogWorktreeClaimBindsProjectUnitJobAndAttempt (0.16s)
+    --- PASS: TestBacklogWorktreeClaimBindsProjectUnitJobAndAttempt/project (0.00s)
+    --- PASS: TestBacklogWorktreeClaimBindsProjectUnitJobAndAttempt/unit (0.00s)
+    --- PASS: TestBacklogWorktreeClaimBindsProjectUnitJobAndAttempt/job (0.00s)
+    --- PASS: TestBacklogWorktreeClaimBindsProjectUnitJobAndAttempt/retry (0.00s)
+PASS
+ok  	github.com/zhangkun/i3-composer/internal/store	0.624s
+=== RUN   TestBacklogHistoricalEvidenceRequiresSessionAndRedactsOnRead
+2026/12/09 01:07:39 WARN bff path=/api/projects/p1/units/fee/backlog-generations/g/runs/run/test-log role=BA err=权限不足
+--- PASS: TestBacklogHistoricalEvidenceRequiresSessionAndRedactsOnRead (0.01s)
+=== RUN   TestDispatchFactsStayPrivate
+--- PASS: TestDispatchFactsStayPrivate (0.04s)
+PASS
+ok  	github.com/zhangkun/i3-composer/internal/bff	0.589s

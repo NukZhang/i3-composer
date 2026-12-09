@@ -1,0 +1,1 @@
+{"dapr":{"checked":true,"ok":true},"ok":true,"pubsub":{"checked":true,"detail":"sidecar 的 app-port=8080，与本实例一致","localPort":8080,"ok":true,"sidecarAddress":"127.0.0.1","sidecarAppPort":8080},"time":"2026-12-08T17:15:03Z"}

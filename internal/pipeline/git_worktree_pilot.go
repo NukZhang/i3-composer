@@ -31,9 +31,10 @@ type PreparedGitWorktree struct {
 }
 
 type GitWorktreePilotResult struct {
-	Prepared PreparedGitWorktree
-	Released bool // 已向容器写入放行指令，即使此后的传输、执行确认或回收失败。
-	ExitCode int  // 仅在 error 为 nil 时表示 Docker 确认的退出状态。
+	Prepared  PreparedGitWorktree
+	Released  bool // 已向容器写入放行指令，即使此后的传输、执行确认或回收失败。
+	ExitCode  int  // 仅在 error 为 nil 时表示 Docker 确认的退出状态。
+	execution backlogTestExecution
 }
 
 // RunGitWorktreePilot 在本机专用测试引擎上执行合成 Go 作业。可信调用方在 authorize
@@ -59,13 +60,17 @@ func (p *Pipeline) RunGitWorktreePilot(ctx context.Context, runID string, input 
 		"GIT_WORKTREE_BASE="+input.BaseSHA)
 	config := dockerTestSandboxConfig{
 		imageEnv: gitWorktreePilotImage, socketEnv: backlogTestDockerSocket, env: env,
-		command: fmt.Sprintf(gitWorktreePilotSetup, len(input.Bundle)) + backlogTestSandboxCommand + "\n",
+		command:         fmt.Sprintf(gitWorktreePilotSetup, len(input.Bundle)) + backlogTestSandboxCommand + "\n",
+		evidenceCommand: backlogTestSandboxCommand,
 	}
 	execution, err := runDockerSandbox(ctx, runID, config, func() (sandboxTransfer, error) {
 		return func(ctx context.Context, id string, stream backlogTestAttachConn, reader io.Reader) error {
 			return streamGitWorktreePilot(ctx, id, input, authorize, output, &result, stream, reader)
 		}, nil
 	})
+	if result.Released {
+		result.execution = execution
+	}
 	if err != nil {
 		return result, errors.Join(err, ctx.Err())
 	}
@@ -87,9 +92,8 @@ head -c %d > /work/source.bundle
   actual=$(git rev-parse --verify 'HEAD^{commit}')
 } </dev/null >/dev/null 2>&1
 printf '%%s\n' "$actual"
-IFS= read -r permit
-test "$permit" = release
-exec </dev/null
+IFS= read -r permit && test "$permit" = release || exit 125
+exec </dev/null || exit 125
 `
 
 func streamGitWorktreePilot(ctx context.Context, id string, input GitWorktreePilotInput,

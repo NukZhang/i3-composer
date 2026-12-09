@@ -24,7 +24,9 @@ const outcomes = {
       <!-- ISS-06：这一轮测试真跑的命令。旧账本没有这一项时写判不了。 -->
       <dt>执行命令</dt>
       <dd data-testid="test-report-command">
-        <code v-if="report.testCommand">{{ report.testCommand }}</code>
+        <template v-if="report.testCommand">
+          <code>{{ report.testCommand }}</code><span v-if="report.testCommandOutcome === 'failed'" class="t-err"> · 执行失败</span>
+        </template>
         <span v-else class="muted">判不了：这份测试报告没有回传命令。</span>
       </dd>
     </dl>

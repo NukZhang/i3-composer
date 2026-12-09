@@ -100,13 +100,7 @@ type BacklogSourceCheck struct {
 type BacklogSourceReport struct {
 	WorkspaceDigest string               `json:"workspaceDigest"`
 	Steps           []BacklogSourceCheck `json:"steps"`
-	// Commands 是每一步真正执行的命令串（含参数），与 Steps 一一对应地记录，
-	// 但**不参与** Passed 判定：Passed 只看稳定出现的 list/vet/build 三个步骤，
-	// 命令串的长度与措辞变化不该让一条历史检查报告改判。
-	//
-	// ISS-06 要求页面能回答「跑了哪些命令」：只有 list/vet/build 这个短名回答不了
-	// 跑的是什么，工作区摘要也看不出命令行。旧账本没有这一项，解码为空——缺就是缺，
-	// 读取端如实标判不了，不回填一个猜出来的命令（宪法 II）。
+	// 一个步骤可以启动多条命令。源码检查通过仍由步骤结论决定，旧事实的空清单保持为空。
 	Commands []BacklogCommand `json:"commands,omitempty"`
 }
 
@@ -149,16 +143,17 @@ type BacklogTestReport struct {
 	// 为什么要记：ISS-06 要求「跑了哪些命令」可查，而测试阶段恰恰是最需要
 	// 核对的那一步——只看「通过 2 条」回答不了跑的是 go test 还是别的东西。
 	// 旧账本没有这一项，解码为空；缺就是缺，读取端标判不了，不回填（宪法 II）。
-	TestCommand  string            `json:"testCommand,omitempty"`
-	LogDigest    string            `json:"logDigest,omitempty"`
-	LogTruncated bool              `json:"logTruncated,omitempty"`
-	Error        string            `json:"error,omitempty"`
-	Passed       int               `json:"passed"`
-	Failed       int               `json:"failed"`
-	NotRun       int               `json:"notRun"`
-	Incomplete   int               `json:"incomplete,omitempty"`
-	Manual       int               `json:"manual"`
-	Cases        []BacklogTestCase `json:"cases,omitempty"`
+	TestCommand        string            `json:"testCommand,omitempty"`
+	TestCommandOutcome string            `json:"testCommandOutcome,omitempty"`
+	LogDigest          string            `json:"logDigest,omitempty"`
+	LogTruncated       bool              `json:"logTruncated,omitempty"`
+	Error              string            `json:"error,omitempty"`
+	Passed             int               `json:"passed"`
+	Failed             int               `json:"failed"`
+	NotRun             int               `json:"notRun"`
+	Incomplete         int               `json:"incomplete,omitempty"`
+	Manual             int               `json:"manual"`
+	Cases              []BacklogTestCase `json:"cases,omitempty"`
 }
 
 func (r BacklogTestReport) Successful() bool {
@@ -169,6 +164,7 @@ func (r BacklogTestReport) Successful() bool {
 type BacklogTestReportRecord struct {
 	ID string `json:"id"`
 	BacklogTestReport
+	Worktree *backlogWorktreeEvidence `json:"worktree,omitempty"`
 }
 
 type BacklogRun struct {
@@ -204,6 +200,9 @@ type BacklogRun struct {
 	finishedBy                string
 	finishedWithPreviewTarget bool
 	timelineSteps             map[string]BacklogRunTimelineStep
+	worktreeEvidence          *backlogWorktreeEvidence
+	checkInherited            bool
+	testsInherited            bool
 }
 
 type BacklogRunContractRecord struct {
@@ -362,10 +361,20 @@ func (run *BacklogRun) applyCommit(fact Fact, base BacklogCommitBaseline) error 
 	if err := json.Unmarshal(fact.Payload, &recorded); err != nil {
 		return err
 	}
-	expected, err := NewBacklogRunCommit(*run, base, recorded.Artifact)
+	if recorded.EvidenceVersion != 0 && recorded.EvidenceVersion != backlogCommitEvidenceVersion {
+		return nil
+	}
+	expected, err := newBacklogRunCommit(*run, base, recorded.Artifact, recorded.EvidenceVersion)
 	expected.VersionGuarded = recorded.VersionGuarded
 	if err != nil || !reflect.DeepEqual(recorded, expected) {
 		return nil
+	}
+	if recorded.EvidenceVersion == 0 {
+		// 旧提交仍保留树、测试与序号。未经领取的 SHA 或与报告不一致的命令不进入投影。
+		recorded.Artifact.WorktreeBaseSHA = ""
+		if !slices.Equal(recorded.Artifact.Commands, run.commitCommands(true)) {
+			recorded.Artifact.Commands = nil
+		}
 	}
 	run.CommitEvidence, run.CommitSeq = &recorded, fact.Seq
 	run.recordStage(fact, "commit", "passed")
@@ -460,6 +469,9 @@ func (run *BacklogRun) apply(fact Fact) error {
 		}
 		if event.WorkspaceDigest == run.Workspace.Digest && event.GenerationID == run.GenerationID && event.ConfirmationSeq == run.ConfirmationSeq {
 			run.TestReport = &event.BacklogTestReport
+			if event.Worktree != nil && event.Worktree.matches(*run) {
+				run.worktreeEvidence = event.Worktree
+			}
 			state := "failed"
 			if run.backlogTestsPassed() {
 				state = "passed"

@@ -1,0 +1,109 @@
+ Container i3-il1byh-follow-up-reg-daprd-1 Stopping
+ Container i3-il1byh-follow-up-reg-daprd-1 Stopped
+ Container i3-il1byh-follow-up-reg-daprd-1 Removing
+ Container i3-il1byh-follow-up-reg-daprd-1 Removed
+ Container i3-il1byh-follow-up-reg-app-1 Stopping
+ Container i3-il1byh-follow-up-reg-placement-1 Stopping
+ Container i3-il1byh-follow-up-reg-scheduler-1 Stopping
+ Container i3-il1byh-follow-up-reg-redis-1 Stopping
+ Container i3-il1byh-follow-up-reg-placement-1 Stopped
+ Container i3-il1byh-follow-up-reg-placement-1 Removing
+ Container i3-il1byh-follow-up-reg-placement-1 Removed
+ Container i3-il1byh-follow-up-reg-app-1 Stopped
+ Container i3-il1byh-follow-up-reg-app-1 Removing
+ Container i3-il1byh-follow-up-reg-scheduler-1 Stopped
+ Container i3-il1byh-follow-up-reg-scheduler-1 Removing
+ Container i3-il1byh-follow-up-reg-redis-1 Stopped
+ Container i3-il1byh-follow-up-reg-redis-1 Removing
+ Container i3-il1byh-follow-up-reg-app-1 Removed
+ Container i3-il1byh-follow-up-reg-scheduler-1 Removed
+ Container i3-il1byh-follow-up-reg-redis-1 Removed
+ Network i3-il1byh-follow-up-reg_default Removing
+ Network i3-il1byh-follow-up-reg_default Removed
+ Container i3-il1byh-follow-up-pilot-daprd-1 Stopping
+ Container i3-il1byh-follow-up-pilot-daprd-1 Stopped
+ Container i3-il1byh-follow-up-pilot-daprd-1 Removing
+ Container i3-il1byh-follow-up-pilot-daprd-1 Removed
+ Container i3-il1byh-follow-up-pilot-redis-1 Stopping
+ Container i3-il1byh-follow-up-pilot-app-1 Stopping
+ Container i3-il1byh-follow-up-pilot-scheduler-1 Stopping
+ Container i3-il1byh-follow-up-pilot-placement-1 Stopping
+ Container i3-il1byh-follow-up-pilot-placement-1 Stopped
+ Container i3-il1byh-follow-up-pilot-placement-1 Removing
+ Container i3-il1byh-follow-up-pilot-placement-1 Removed
+ Container i3-il1byh-follow-up-pilot-redis-1 Stopped
+ Container i3-il1byh-follow-up-pilot-redis-1 Removing
+ Container i3-il1byh-follow-up-pilot-app-1 Stopped
+ Container i3-il1byh-follow-up-pilot-app-1 Removing
+ Container i3-il1byh-follow-up-pilot-scheduler-1 Stopped
+ Container i3-il1byh-follow-up-pilot-scheduler-1 Removing
+ Container i3-il1byh-follow-up-pilot-app-1 Removed
+ Container i3-il1byh-follow-up-pilot-redis-1 Removed
+ Container i3-il1byh-follow-up-pilot-scheduler-1 Removed
+ Network i3-il1byh-follow-up-pilot_default Removing
+ Network i3-il1byh-follow-up-pilot_default Removed
+ Container i3-il1byh-follow-up-legacy-daprd-1 Stopping
+ Container i3-il1byh-follow-up-legacy-daprd-1 Stopped
+ Container i3-il1byh-follow-up-legacy-daprd-1 Removing
+ Container i3-il1byh-follow-up-legacy-daprd-1 Removed
+ Container i3-il1byh-follow-up-legacy-app-1 Stopping
+ Container i3-il1byh-follow-up-legacy-scheduler-1 Stopping
+ Container i3-il1byh-follow-up-legacy-placement-1 Stopping
+ Container i3-il1byh-follow-up-legacy-redis-1 Stopping
+ Container i3-il1byh-follow-up-legacy-placement-1 Stopped
+ Container i3-il1byh-follow-up-legacy-placement-1 Removing
+ Container i3-il1byh-follow-up-legacy-placement-1 Removed
+ Container i3-il1byh-follow-up-legacy-app-1 Stopped
+ Container i3-il1byh-follow-up-legacy-app-1 Removing
+ Container i3-il1byh-follow-up-legacy-scheduler-1 Stopped
+ Container i3-il1byh-follow-up-legacy-scheduler-1 Removing
+ Container i3-il1byh-follow-up-legacy-redis-1 Stopped
+ Container i3-il1byh-follow-up-legacy-redis-1 Removing
+ Container i3-il1byh-follow-up-legacy-app-1 Removed
+ Container i3-il1byh-follow-up-legacy-scheduler-1 Removed
+ Container i3-il1byh-follow-up-legacy-redis-1 Removed
+ Network i3-il1byh-follow-up-legacy_default Removing
+ Network i3-il1byh-follow-up-legacy_default Removed
+ Container i3-il1byh-follow-up-reg-final-daprd-1 Stopping
+ Container i3-il1byh-follow-up-reg-final-daprd-1 Stopped
+ Container i3-il1byh-follow-up-reg-final-daprd-1 Removing
+ Container i3-il1byh-follow-up-reg-final-daprd-1 Removed
+ Container i3-il1byh-follow-up-reg-final-redis-1 Stopping
+ Container i3-il1byh-follow-up-reg-final-placement-1 Stopping
+ Container i3-il1byh-follow-up-reg-final-app-1 Stopping
+ Container i3-il1byh-follow-up-reg-final-scheduler-1 Stopping
+ Container i3-il1byh-follow-up-reg-final-placement-1 Stopped
+ Container i3-il1byh-follow-up-reg-final-placement-1 Removing
+ Container i3-il1byh-follow-up-reg-final-placement-1 Removed
+ Container i3-il1byh-follow-up-reg-final-scheduler-1 Stopped
+ Container i3-il1byh-follow-up-reg-final-scheduler-1 Removing
+ Container i3-il1byh-follow-up-reg-final-app-1 Stopped
+ Container i3-il1byh-follow-up-reg-final-app-1 Removing
+ Container i3-il1byh-follow-up-reg-final-redis-1 Stopped
+ Container i3-il1byh-follow-up-reg-final-redis-1 Removing
+ Container i3-il1byh-follow-up-reg-final-scheduler-1 Removed
+ Container i3-il1byh-follow-up-reg-final-redis-1 Removed
+ Container i3-il1byh-follow-up-reg-final-app-1 Removed
+ Network i3-il1byh-follow-up-reg-final_default Removing
+ Network i3-il1byh-follow-up-reg-final_default Removed
+Sandbox containers remaining: 0
+ Container i3-il1byh-follow-up-engine-engine-1 Stopping
+ Container i3-il1byh-follow-up-engine-engine-1 Stopped
+ Container i3-il1byh-follow-up-engine-engine-1 Removing
+ Container i3-il1byh-follow-up-engine-engine-1 Removed
+ Volume i3-il1byh-follow-up-engine_socket Removing
+ Volume i3-il1byh-follow-up-engine_engine-data Removing
+ Volume i3-il1byh-follow-up-engine_engine-data Removed
+ Volume i3-il1byh-follow-up-engine_socket Removed
+Untagged: i3-composer:il1byh-follow-up-git
+Deleted: sha256:1c6a9b6ad8cf15330b690bf806f609d9edef04b328cecfaf6e26125839b081ab
+Verification ports released: {19146: 61, 19147: 61, 19156: 61, 19157: 61, 19166: 61, 19167: 61}
+i3-il1byh-follow-up-legacy_artifacts
+i3-il1byh-follow-up-legacy_redis
+i3-il1byh-follow-up-pilot_artifacts
+i3-il1byh-follow-up-pilot_redis
+i3-il1byh-follow-up-reg-final_artifacts
+i3-il1byh-follow-up-reg-final_redis
+i3-il1byh-follow-up-reg_artifacts
+i3-il1byh-follow-up-reg_redis
+Verification containers remaining: 0

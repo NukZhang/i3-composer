@@ -1,0 +1,6 @@
+=== RUN   TestBacklogSourceEvidenceDistinguishesFailuresAndSkippedCommands
+--- PASS: TestBacklogSourceEvidenceDistinguishesFailuresAndSkippedCommands (0.10s)
+=== RUN   TestBacklogTestCommandKeepsKnownExitWhenSandboxFails
+--- PASS: TestBacklogTestCommandKeepsKnownExitWhenSandboxFails (0.00s)
+PASS
+ok  	github.com/zhangkun/i3-composer/internal/pipeline	0.519s

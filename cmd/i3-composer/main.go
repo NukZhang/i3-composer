@@ -253,7 +253,7 @@ func run() error {
 		TestBacklogSource:          exec.TestBacklogSource,
 		BacklogSources:             srv.BacklogGenerationSources,
 		CheckBacklogRunCurrent:     srv.CheckBacklogRunCurrent,
-		CheckAndCommitBacklog:      exec.CheckAndCommitBacklogSource,
+		CheckAndCommitBacklog:      exec.CommitCheckedBacklogSource,
 		BuildBacklogSource:         exec.BuildBacklogSource,
 		BuildBacklogCommittedImage: exec.BuildBacklogCommittedImage,
 		StartBacklogCommittedImage: func(ctx context.Context, id, env string, artifact store.BacklogBuildArtifact) (wf.BacklogRunImage, error) {
