@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,12 +12,15 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/zhangkun/i3-composer/internal/gitcred"
 )
 
 // Git 仓库访问（#229）。
 //
 // 支持 GitHub 与 GitLab：项目可绑定一个仓库，把一组代码文件提交到指定分支，
-// 或先验证仓库可访问、凭据有权限。凭据由 internal/gitcred 解密后传入，这里不落盘。
+// 或先验证仓库可访问、凭据有权限。Gitee 只读取明确公开的仓库。
+// 凭据由 internal/gitcred 解密后传入，这里不落盘。
 
 // Ref 是一次仓库访问需要的上下文。
 type Ref struct {
@@ -53,6 +57,8 @@ func (r Ref) apiBase() (string, error) {
 			return "", fmt.Errorf("GitLab 需要填写实例地址")
 		}
 		return base + "/api/v4", nil
+	case gitcred.GiteeProvider:
+		return gitcred.APIBase(r.Provider, base)
 	default:
 		return "", fmt.Errorf("不支持的提供方 %q", r.Provider)
 	}
@@ -75,6 +81,16 @@ type httpStatusError struct {
 func (e *httpStatusError) Error() string { return e.message }
 
 func (r Ref) do(ctx context.Context, client *http.Client, method, u string, body any, out any) error {
+	if r.Provider == gitcred.GiteeProvider {
+		raw, _, err := r.doRaw(ctx, client, method, u, body)
+		if err != nil || out == nil {
+			return err
+		}
+		if err := jsonUnmarshal(raw, out); err != nil {
+			return errors.New("Gitee 响应格式无法核对")
+		}
+		return nil
+	}
 	resp, err := r.request(ctx, client, method, u, body)
 	if err != nil {
 		return err
@@ -89,23 +105,44 @@ func (r Ref) do(ctx context.Context, client *http.Client, method, u string, body
 
 // GitLab 的下一页页码在 X-Next-Page 响应头里，读取文件原文则需要未经 JSON 解码的响应字节。
 func (r Ref) doRaw(ctx context.Context, client *http.Client, method, u string, body any) ([]byte, http.Header, error) {
+	return r.doRawLimit(ctx, client, method, u, body, responseBodyLimit)
+}
+
+func (r Ref) doRawLimit(ctx context.Context, client *http.Client, method, u string, body any, limit int64) ([]byte, http.Header, error) {
 	resp, err := r.request(ctx, client, method, u, body)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer resp.Body.Close()
 	// 仓库文件的比对需要完整内容。多读一个字节用于区分刚好达到上限和被截断。
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, responseBodyLimit+1))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
+		if r.Provider == gitcred.GiteeProvider {
+			return nil, nil, fmt.Errorf("Gitee 响应读取失败")
+		}
 		return nil, nil, fmt.Errorf("%s %s：读取响应失败：%w", method, u, err)
 	}
-	if len(raw) > responseBodyLimit {
-		return nil, nil, fmt.Errorf("%s %s：响应体超过 1 MiB", method, u)
+	if int64(len(raw)) > limit {
+		return nil, nil, fmt.Errorf("%s %s：响应体超过 %d MiB", method, u, limit>>20)
 	}
 	return raw, resp.Header, nil
 }
 
 func (r Ref) request(ctx context.Context, client *http.Client, method, u string, body any) (*http.Response, error) {
+	if r.Provider == gitcred.GiteeProvider {
+		if method != http.MethodGet || body != nil {
+			return nil, gitcred.ErrGiteeReadOnly
+		}
+		resp, err := gitcred.GiteeGET(ctx, client, u, r.Token)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
+			return nil, &httpStatusError{resp.StatusCode, fmt.Sprintf("Gitee 仓库读取失败（HTTP %d）", resp.StatusCode)}
+		}
+		return resp, nil
+	}
 	var reader io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -143,6 +180,10 @@ func (r Ref) request(ctx context.Context, client *http.Client, method, u string,
 
 // TestRepo 验证仓库可访问且凭据有权限。
 func TestRepo(ctx context.Context, client *http.Client, ref Ref) error {
+	if ref.Provider == gitcred.GiteeProvider {
+		_, _, err := RepositoryBranchHead(ctx, client, ref, "")
+		return err
+	}
 	u, err := ref.repositoryURL()
 	if err != nil {
 		return err
@@ -159,11 +200,21 @@ func (r Ref) repositoryURL() (string, error) {
 	if r.Provider == "github" {
 		return base + "/repos/" + strings.Trim(r.Repo, "/"), nil
 	}
+	if r.Provider == gitcred.GiteeProvider {
+		repo, err := NormalizeGiteeRepository(r.Repo)
+		if err != nil {
+			return "", err
+		}
+		return base + "/repos/" + escapePath(repo), nil
+	}
 	return base + "/projects/" + url.PathEscape(r.Repo), nil
 }
 
 // Commit 把文件提交到分支，返回新提交的 SHA。
 func Commit(ctx context.Context, client *http.Client, req CommitRequest) (string, error) {
+	if req.Provider == gitcred.GiteeProvider {
+		return "", gitcred.ErrGiteeReadOnly
+	}
 	if len(req.Files) == 0 {
 		return "", fmt.Errorf("没有要提交的文件")
 	}

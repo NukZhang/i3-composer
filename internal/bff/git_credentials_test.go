@@ -135,34 +135,41 @@ func TestGitCredentialWithoutKeyRefusesToSave(t *testing.T) {
 }
 
 func TestGitCredentialTestConnection(t *testing.T) {
-	h := newHarness(t)
-	setSecretKey(t)
-	handler := NewServer(h.st, dapr.New(h.ds.URL), NewSessions([]byte("test-key")), "dapr").Handler()
+	for _, tc := range []struct{ provider, path, header, token string }{
+		{"github", "/user", "Authorization", "Bearer rotated"},
+		{"gitlab", "/api/v4/user", "Private-Token", "rotated"},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			h := newHarness(t)
+			setSecretKey(t)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get(tc.header) != tc.token || r.URL.Path != tc.path {
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer srv.Close()
+			old := gitCredHTTPClient
+			gitCredHTTPClient = srv.Client()
+			defer func() { gitCredHTTPClient = old }()
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer good" || r.URL.Path != "/user" {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-	old := gitCredHTTPClient
-	gitCredHTTPClient = srv.Client()
-	defer func() { gitCredHTTPClient = old }()
-
-	rec := archiveRequest(t, handler, RoleSA, http.MethodPost, "/api/integrations/git-credentials",
-		`{"provider":"github","baseUrl":"`+srv.URL+`","token":"good"}`)
-	var created credentialResponse
-	_ = json.Unmarshal(rec.Body.Bytes(), &created)
-
-	rec = archiveRequest(t, handler, RoleSA, http.MethodPost, "/api/integrations/git-credentials/"+created.ID+"/test", "")
-	var tested credentialResponse
-	_ = json.Unmarshal(rec.Body.Bytes(), &tested)
-	if !tested.OK {
-		t.Fatalf("connection should succeed: %d %s", rec.Code, rec.Body.String())
-	}
-	if !strings.Contains(rec.Body.String(), `"ok":true`) {
-		t.Fatalf("body = %s", rec.Body.String())
+			handler := h.bff.Handler()
+			const route = "/api/integrations/git-credentials"
+			input := `"provider":"` + tc.provider + `","baseUrl":"` + srv.URL + `"`
+			rec := archiveRequest(t, handler, RoleSA, http.MethodPost, route, `{`+input+`,"token":"initial"}`)
+			var created credentialResponse
+			if rec.Code != 201 || json.Unmarshal(rec.Body.Bytes(), &created) != nil || created.ID == "" {
+				t.Fatalf("create = %d %s", rec.Code, rec.Body.String())
+			}
+			rec = archiveRequest(t, handler, RoleSA, http.MethodPost, route, `{"id":"`+created.ID+`",`+input+`,"token":"rotated"}`)
+			if rec.Code != 200 {
+				t.Fatalf("rotate = %d %s", rec.Code, rec.Body.String())
+			}
+			rec = archiveRequest(t, handler, RoleSA, http.MethodPost, route+"/"+created.ID+"/test", "")
+			if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"ok":true`) {
+				t.Fatalf("connection should succeed: %d %s", rec.Code, rec.Body.String())
+			}
+		})
 	}
 }

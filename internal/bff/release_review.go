@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/zhangkun/i3-composer/internal/domain"
+	"github.com/zhangkun/i3-composer/internal/gitcred"
 	"github.com/zhangkun/i3-composer/internal/scm"
 	"github.com/zhangkun/i3-composer/internal/store"
 )
@@ -44,7 +45,9 @@ func (s *Server) verifyReleaseGitReviews(ctx context.Context, proj string, units
 	defer cancel()
 	var ref scm.Ref
 	var base string
-	if binding != nil {
+	if binding != nil && binding.Provider == gitcred.GiteeProvider {
+		ref.Provider = binding.Provider
+	} else if binding != nil {
 		meta, baseURL, token, err := s.credentialFor(ctx, binding.CredentialID)
 		if err == nil && meta.Provider == binding.Provider {
 			ref = scm.Ref{Provider: binding.Provider, BaseURL: baseURL, Repo: binding.Repo, Token: token}
@@ -112,6 +115,10 @@ func verifyReleaseGitReview(ctx context.Context, ref scm.Ref, base, subdir, pref
 	gate := domain.Gate{Key: "git-review", Label: "Git 评审", Unknown: true}
 	if !snapshot.pinsTag(unit.Tag) {
 		gate.Detail = "缺少 tag 固化的提交树或构建摘要，请对当前交付重新打 tag 并评审"
+		return nil, gate
+	}
+	if ref.Provider == gitcred.GiteeProvider {
+		gate.Detail = "Gitee 交付评审尚未接入"
 		return nil, gate
 	}
 	if ref.Repo == "" || base == "" {

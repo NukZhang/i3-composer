@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/zhangkun/i3-composer/internal/gitcred"
 )
 
 // 交付评审（005）：一次交付推成一个 PR/MR，之后读回评审与合并状态。
@@ -60,6 +62,9 @@ func hasDeliveryMarker(description, marker string) bool {
 // 失败必须带平台原文：分支保护、已存在相同评审、无权限都是「人要去仓库里解决的问题」，
 // 抹成一句「发起失败」等于让人猜（FR-015）。
 func CreateReview(ctx context.Context, client *http.Client, req ReviewRequest) (Review, error) {
+	if req.Provider == gitcred.GiteeProvider {
+		return Review{}, gitcred.ErrGiteeReadOnly
+	}
 	base, err := req.apiBase()
 	if err != nil {
 		return Review{}, err
@@ -100,6 +105,9 @@ func CreateReview(ctx context.Context, client *http.Client, req ReviewRequest) (
 
 // FindDeliveryReview 处理重复发起和远端已接单但响应丢失。只认同仓库、同一对分支和同一交付标识。
 func FindDeliveryReview(ctx context.Context, client *http.Client, req ReviewRequest, marker string) (*Review, error) {
+	if req.Provider == gitcred.GiteeProvider {
+		return nil, gitcred.ErrGiteeReadOnly
+	}
 	base, err := req.apiBase()
 	if err != nil {
 		return nil, err
@@ -205,6 +213,9 @@ func (r deliveryReviewRow) asDelivery(provider, repo string) (review Review, des
 
 // GetReview 读回评审状态。
 func GetReview(ctx context.Context, client *http.Client, ref ReviewRef) (Review, error) {
+	if ref.Provider == gitcred.GiteeProvider {
+		return Review{}, gitcred.ErrGiteeReadOnly
+	}
 	base, err := ref.apiBase()
 	if err != nil {
 		return Review{}, err

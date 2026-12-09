@@ -24,6 +24,12 @@ const repoCred = ref('');
 const repoAutoPr = ref(false);
 const creds = ref([]);
 const providerCreds = computed(() => creds.value.filter((c) => !c.revoked && c.provider === repoProvider.value));
+const repoReadOnly = computed(() => repoProvider.value === 'gitee');
+
+watch(repoReadOnly, (readOnly) => {
+  repoCred.value = '';
+  repoBranch.value = readOnly ? '' : 'main';
+});
 
 watch(
   () => S.addOpen,
@@ -129,9 +135,9 @@ async function submitNew() {
         draft.repo = {
           provider: repoProvider.value,
           repo: repoRepo.value.trim(),
-          branch: repoBranch.value.trim() || 'main',
+          branch: repoBranch.value.trim() || (repoReadOnly.value ? '' : 'main'),
           credentialId: repoCred.value,
-          autoPr: repoAutoPr.value,
+          autoPr: !repoReadOnly.value && repoAutoPr.value,
         };
       }
       const signature = JSON.stringify(draft);
@@ -256,17 +262,18 @@ async function joinW(id) {
               <option value="">不绑定</option>
               <option value="github">GitHub</option>
               <option value="gitlab">GitLab</option>
+              <option value="gitee">Gitee</option>
             </select>
           </div>
           <template v-if="repoProvider">
             <div class="field">
-              <label for="repo-repo">仓库（owner/repo 或 GitLab 项目路径）</label>
-              <input id="repo-repo" v-model="repoRepo" :disabled="busy" placeholder="例如：acme/orders 或 group/orders" />
+              <label for="repo-repo">{{ repoReadOnly ? 'Gitee 公开仓库' : '仓库（owner/repo 或 GitLab 项目路径）' }}</label>
+              <input id="repo-repo" v-model="repoRepo" :disabled="busy" :placeholder="repoReadOnly ? 'https://gitee.com/acme/orders.git' : '例如：acme/orders 或 group/orders'" />
             </div>
             <div class="row" style="gap: 8px">
               <div class="field" style="flex: 1">
                 <label for="repo-branch">默认分支</label>
-                <input id="repo-branch" v-model="repoBranch" :disabled="busy" placeholder="main" />
+                <input id="repo-branch" v-model="repoBranch" :disabled="busy" :placeholder="repoReadOnly ? '留空使用仓库默认分支' : 'main'" />
               </div>
               <div class="field" style="flex: 1">
                 <label for="repo-cred">访问凭据</label>
@@ -277,7 +284,8 @@ async function joinW(id) {
               </div>
             </div>
             <!-- 勾选即在工作流里把提交落到交付分支（i3/<unit>/<commit>），打 tag 后自动开评审。 -->
-            <label class="row" style="gap: 6px; align-items: center; font-size: var(--fz-sm); margin-top: 6px">
+            <p v-if="repoReadOnly" class="small muted">仅静态读取公开仓库。需求同步、提交与评审尚未接入。</p>
+            <label v-else class="row" style="gap: 6px; align-items: center; font-size: var(--fz-sm); margin-top: 6px">
               <input id="repo-auto-pr" v-model="repoAutoPr" type="checkbox" :disabled="busy" data-testid="repo-auto-pr" />
               交付后自动提交评审（提交落到 i3/&lt;unit&gt;/&lt;commit&gt; 交付分支）
             </label>

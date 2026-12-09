@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/zhangkun/i3-composer/internal/gitcred"
 	"github.com/zhangkun/i3-composer/internal/scm"
 	"github.com/zhangkun/i3-composer/internal/store"
 )
@@ -123,9 +124,12 @@ type repoBaselineSource struct {
 
 // 先验证仓库与分支，再落绑定事实。用同一个 head 继续读取现状，避免二次解析分支。
 func (s *Server) loadRepoBaselineSource(ctx context.Context, binding store.RepoBinding) (repoBaselineSource, error) {
-	_, baseURL, token, err := s.credentialFor(ctx, binding.CredentialID)
+	meta, baseURL, token, err := s.credentialFor(ctx, binding.CredentialID)
 	if err != nil {
 		return repoBaselineSource{}, fmt.Errorf("%w：%w", errRepoBaselineSource, err)
+	}
+	if (binding.Provider == gitcred.GiteeProvider || meta.Provider == gitcred.GiteeProvider) && meta.Provider != binding.Provider {
+		return repoBaselineSource{}, fmt.Errorf("%w：凭据提供方与仓库绑定不一致", errRepoBaselineSource)
 	}
 	ref := scm.Ref{Provider: binding.Provider, BaseURL: baseURL, Repo: binding.Repo, Token: token}
 	branch, head, err := scm.RepositoryBranchHead(ctx, scmHTTPClient, ref, binding.Branch)
@@ -145,16 +149,26 @@ func (s *Server) readBaseline(ctx context.Context, proj string, source repoBasel
 	if head.Empty {
 		base.State = "empty"
 		base.Reason = "空仓库，首次交付时才写入"
-		return base, nil
+		if ref.Provider == gitcred.GiteeProvider {
+			base.Reason = "Gitee 公开空仓库"
+		}
+	} else {
+		base.State = "read"
+		base.Commit = head.Commit
+		tree, err := scm.Tree(ctx, scmHTTPClient, ref, head.Commit)
+		if err != nil {
+			return base, err
+		}
+		base.Tree = &store.BaselineTree{Dirs: tree.Dirs, Files: tree.Files, Sample: tree.Sample, Truncated: tree.Truncated}
+		base.Stack, base.Test, err = s.baselineStack(ctx, ref, head.Commit, tree)
+		if err != nil {
+			return base, err
+		}
 	}
-	base.State = "read"
-	base.Commit = head.Commit
-	tree, err := scm.Tree(ctx, scmHTTPClient, ref, head.Commit)
-	if err != nil {
-		return base, err
+	if ref.Provider == gitcred.GiteeProvider {
+		// 认证读取期间仓库可能转私有，记录事实前用最新的公开身份复核。
+		return base, scm.VerifyGiteePublicRepository(ctx, scmHTTPClient, ref)
 	}
-	base.Tree = &store.BaselineTree{Dirs: tree.Dirs, Files: tree.Files, Sample: tree.Sample, Truncated: tree.Truncated}
-	base.Stack, base.Test = s.baselineStack(ctx, ref, head.Commit, tree)
 	return base, nil
 }
 
@@ -162,7 +176,8 @@ func (s *Server) readBaseline(ctx context.Context, proj string, source repoBasel
 //
 // 只读清单类文件，不把源码拉下来：判断「是什么栈、测试怎么跑」不需要源码，
 // 需要的是 go.mod / package.json / Makefile 这类声明。
-func (s *Server) baselineStack(ctx context.Context, ref scm.Ref, commit string, tree scm.TreeResult) (*store.BaselineStack, *store.BaselineTest) {
+func (s *Server) baselineStack(ctx context.Context, ref scm.Ref, commit string, tree scm.TreeResult) (*store.BaselineStack, *store.BaselineTest, error) {
+	gitee := ref.Provider == gitcred.GiteeProvider
 	stack := &store.BaselineStack{Language: "unknown"}
 	test := &store.BaselineTest{Result: "unknown"}
 	fileAt := func(name string) string {
@@ -197,8 +212,16 @@ func (s *Server) baselineStack(ctx context.Context, ref scm.Ref, commit string, 
 	goMod := fileAt("go.mod")
 	if goMod != "" {
 		stack.Language = "Go"
-		stack.Frameworks = goFrameworksFromMod(ctx, ref, commit, goMod)
+		frameworks, err := goFrameworksFromMod(ctx, ref, commit, goMod)
+		if err != nil && gitee {
+			return nil, nil, err
+		}
+		stack.Frameworks = frameworks
 		test.Command = "go test ./..."
+		if gitee {
+			test.Reason = "Gitee 仓库只做静态读取，本轮无测试执行结论"
+			return stack, test, nil
+		}
 		// 只有执行侧真的在（Pipe 非空）才跑；夹具里没有执行侧时如实标 unknown，
 		// 不能因为没有沙箱就编一个 pass。
 		if s.Pipe != nil && goTestSourcePresent(tree.Paths, path.Dir(goMod)) {
@@ -214,30 +237,38 @@ func (s *Server) baselineStack(ctx context.Context, ref scm.Ref, commit string, 
 		} else {
 			test.Reason = "本轮未在该仓库接执行器或没有 *_test.go，未产出结论"
 		}
-		return stack, test
+		return stack, test, nil
 	}
 	if pkg := fileAt("package.json"); pkg != "" {
 		stack.Language = "Node"
-		stack.Frameworks = nodeFrameworks(ctx, ref, commit, pkg)
-		if nodeTestScript(ctx, ref, commit, pkg) != "" {
+		frameworks, err := nodeFrameworks(ctx, ref, commit, pkg)
+		if err != nil && gitee {
+			return nil, nil, err
+		}
+		stack.Frameworks = frameworks
+		script, err := nodeTestScript(ctx, ref, commit, pkg)
+		if err != nil && gitee {
+			return nil, nil, err
+		}
+		if script != "" {
 			test.Command = "npm test"
 		}
 		test.Reason = "本轮未接该栈的执行器"
-		return stack, test
+		return stack, test, nil
 	}
 	if mk := fileAt("Makefile"); mk != "" {
 		if goTestSourcePresent(tree.Paths, path.Dir(mk)) {
 			stack.Language = "Go"
 			test.Command = "go test ./..."
 			test.Reason = "本轮未在该仓库接执行器，未产出结论"
-			return stack, test
+			return stack, test, nil
 		}
 		test.Command = "make test"
 		test.Reason = "本轮未接该栈的执行器"
-		return stack, test
+		return stack, test, nil
 	}
 	test.Reason = "未识别到可执行的测试命令"
-	return stack, test
+	return stack, test, nil
 }
 
 func goTestSourcePresent(paths []string, dir string) bool {
@@ -257,10 +288,10 @@ func goTestSourcePresent(paths []string, dir string) bool {
 }
 
 // goFrameworksFromMod 从 go.mod 抽少量关键依赖作技术栈描述。
-func goFrameworksFromMod(ctx context.Context, ref scm.Ref, commit, modPath string) []string {
+func goFrameworksFromMod(ctx context.Context, ref scm.Ref, commit, modPath string) ([]string, error) {
 	raw, err := scm.File(ctx, scmHTTPClient, ref, commit, modPath)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var out []string
 	for _, line := range strings.Split(string(raw), "\n") {
@@ -282,19 +313,19 @@ func goFrameworksFromMod(ctx context.Context, ref scm.Ref, commit, modPath strin
 	if len(out) > 3 {
 		out = out[:3]
 	}
-	return out
+	return out, nil
 }
 
-func nodeFrameworks(ctx context.Context, ref scm.Ref, commit, pkgPath string) []string {
+func nodeFrameworks(ctx context.Context, ref scm.Ref, commit, pkgPath string) ([]string, error) {
 	raw, err := scm.File(ctx, scmHTTPClient, ref, commit, pkgPath)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var pkg struct {
 		Dependencies map[string]string `json:"dependencies"`
 	}
 	if err := json.Unmarshal(raw, &pkg); err != nil {
-		return nil
+		return nil, errors.New("package.json 格式无法核对")
 	}
 	var out []string
 	for name := range pkg.Dependencies {
@@ -307,21 +338,21 @@ func nodeFrameworks(ctx context.Context, ref scm.Ref, commit, pkgPath string) []
 	if len(out) > 3 {
 		out = out[:3]
 	}
-	return out
+	return out, nil
 }
 
-func nodeTestScript(ctx context.Context, ref scm.Ref, commit, pkgPath string) string {
+func nodeTestScript(ctx context.Context, ref scm.Ref, commit, pkgPath string) (string, error) {
 	raw, err := scm.File(ctx, scmHTTPClient, ref, commit, pkgPath)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	var pkg struct {
 		Scripts map[string]string `json:"scripts"`
 	}
 	if err := json.Unmarshal(raw, &pkg); err != nil {
-		return ""
+		return "", errors.New("package.json 格式无法核对")
 	}
-	return pkg.Scripts["test"]
+	return pkg.Scripts["test"], nil
 }
 
 // runRepoGoTest 用现有 Go 沙箱真跑仓库的测试，返回真实条数。

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/zhangkun/i3-composer/internal/domain"
+	"github.com/zhangkun/i3-composer/internal/gitcred"
 	"github.com/zhangkun/i3-composer/internal/scm"
 	"github.com/zhangkun/i3-composer/internal/store"
 )
@@ -118,6 +119,11 @@ func (s *Server) unitReview(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		writeJSON(w, http.StatusOK, resp)
 		return nil
 	}
+	if binding.Provider == gitcred.GiteeProvider {
+		resp.CheckedError = "Gitee 交付评审尚未接入"
+		writeJSON(w, http.StatusOK, resp)
+		return nil
+	}
 	_, baseURL, token, err := s.credentialFor(r.Context(), binding.CredentialID)
 	if err != nil {
 		resp.CheckedAt, resp.CheckedError = nowStamp(), err.Error()
@@ -164,7 +170,7 @@ func (s *Server) readReviewPreparation(ctx context.Context, id string, v *store.
 		return nil, nil
 	}
 	binding, err := s.projectRepoForProject(ctx, unit.Proj)
-	if err != nil || binding == nil || binding.AutoPR {
+	if err != nil || binding == nil || binding.AutoPR || binding.Provider == gitcred.GiteeProvider {
 		return nil, err
 	}
 	commit := v.Commits[0]
@@ -254,6 +260,9 @@ func (s *Server) openReviewForUnit(r *http.Request, c reqCtx, id, tag string, ma
 	if !manual && !binding.AutoPR {
 		// tag 已落账，期间关闭自动评审就按最新绑定停止自动写入。
 		return nil, nil
+	}
+	if binding.Provider == gitcred.GiteeProvider {
+		return nil, fmt.Errorf("%w：%w", errBadRequest, gitcred.ErrGiteeReadOnly)
 	}
 	// 幂等：同一 tag 已经开过就直接读回，不重复开。
 	recs, err := s.loadReviews(ctx, id)

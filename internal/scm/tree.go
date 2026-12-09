@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+
+	"github.com/zhangkun/i3-composer/internal/gitcred"
 )
 
 // 仓库现状读取（005）：默认分支、分支 head、树与文件原文。
@@ -72,6 +74,10 @@ func DefaultBranch(ctx context.Context, client *http.Client, ref Ref) (string, e
 type repositoryMetadata struct {
 	DefaultBranch string `json:"default_branch"`
 	EmptyRepo     *bool  `json:"empty_repo"`
+	FullName      string `json:"full_name"`
+	Public        bool   `json:"public"`
+	Private       bool   `json:"private"`
+	Internal      bool   `json:"internal"`
 }
 
 func readRepositoryMetadata(ctx context.Context, client *http.Client, ref Ref, u string) (repositoryMetadata, error) {
@@ -81,6 +87,15 @@ func readRepositoryMetadata(ctx context.Context, client *http.Client, ref Ref, u
 	}
 	if meta == nil {
 		return repositoryMetadata{}, fmt.Errorf("仓库元信息缺失")
+	}
+	if ref.Provider == gitcred.GiteeProvider {
+		repo, err := NormalizeGiteeRepository(ref.Repo)
+		if err != nil {
+			return repositoryMetadata{}, err
+		}
+		if !meta.Public || meta.Private || meta.Internal || !strings.EqualFold(meta.FullName, repo) {
+			return repositoryMetadata{}, fmt.Errorf("Gitee 未返回当前仓库明确公开的证据")
+		}
 	}
 	return *meta, nil
 }
@@ -116,7 +131,7 @@ func RepositoryBranchHead(ctx context.Context, client *http.Client, ref Ref, bra
 		}
 		branchErr = fmt.Errorf("读取分支 %s 的 head：%w", branch, err)
 		// GitHub 的引用接口也会在空仓库返回 409。两种响应都要再查整个仓库。
-		if !isNotFound(err) && !(ref.Provider == "github" && hasHTTPStatus(err, http.StatusConflict)) {
+		if !isNotFound(err) && !((ref.Provider == "github" || ref.Provider == gitcred.GiteeProvider) && hasHTTPStatus(err, http.StatusConflict)) {
 			return branch, BranchHead{}, branchErr
 		}
 	}
@@ -132,6 +147,11 @@ func RepositoryBranchHead(ctx context.Context, client *http.Client, ref Ref, bra
 		return branch, BranchHead{}, fmt.Errorf("%w；缺少仓库分支列表", branchErr)
 	}
 	if len(branches) == 0 {
+		if ref.Provider == gitcred.GiteeProvider {
+			if err := confirmGiteeEmpty(ctx, client, ref, u); err != nil {
+				return branch, BranchHead{}, fmt.Errorf("%v；%w", branchErr, err)
+			}
+		}
 		return branch, BranchHead{Empty: true}, nil
 	}
 	return branch, BranchHead{}, branchErr
@@ -140,6 +160,9 @@ func RepositoryBranchHead(ctx context.Context, client *http.Client, ref Ref, bra
 func readRepositoryBranchCommit(ctx context.Context, client *http.Client, ref Ref, u, branchesURL, branch string) (string, error) {
 	if ref.Provider == "github" {
 		return gitHubBranchCommit(ctx, client, ref, u, branch)
+	}
+	if ref.Provider == gitcred.GiteeProvider {
+		return giteeBranchCommit(ctx, client, ref, branchesURL, branch)
 	}
 	// GitLab 的提交列表也接受 tag 和提交范围。绑定只允许实际存在的分支。
 	var out struct {
@@ -219,22 +242,30 @@ func Tree(ctx context.Context, client *http.Client, ref Ref, branch string) (Tre
 		return treeGitHub(ctx, client, ref, base, branch)
 	case "gitlab":
 		return treeGitLab(ctx, client, ref, base, branch)
+	case gitcred.GiteeProvider:
+		return giteeTree(ctx, client, ref, branch)
 	}
 	return TreeResult{}, fmt.Errorf("不支持的提供方 %q", ref.Provider)
 }
 
 func treeGitHub(ctx context.Context, client *http.Client, ref Ref, base, branch string) (TreeResult, error) {
 	u := base + "/repos/" + strings.Trim(ref.Repo, "/") + "/git/trees/" + url.PathEscape(branch) + "?recursive=1"
-	var out struct {
-		Tree []struct {
-			Path string `json:"path"`
-			Type string `json:"type"` // blob | tree
-		} `json:"tree"`
-		Truncated bool `json:"truncated"`
-	}
+	var out recursiveTree
 	if err := ref.do(ctx, client, http.MethodGet, u, nil, &out); err != nil {
 		return TreeResult{}, fmt.Errorf("读取仓库树：%w", err)
 	}
+	return summarizeRecursiveTree(out), nil
+}
+
+type recursiveTree struct {
+	Tree []struct {
+		Path string `json:"path"`
+		Type string `json:"type"` // blob | tree | commit
+	} `json:"tree"`
+	Truncated *bool `json:"truncated"`
+}
+
+func summarizeRecursiveTree(out recursiveTree) TreeResult {
 	paths := make([]string, 0, len(out.Tree))
 	dirs := map[string]bool{}
 	for _, e := range out.Tree {
@@ -258,14 +289,14 @@ func treeGitHub(ctx context.Context, client *http.Client, ref Ref, base, branch 
 			top[d] = true
 		}
 	}
-	truncated := out.Truncated
+	truncated := out.Truncated != nil && *out.Truncated
 	if len(paths) > TreeFileLimit {
 		paths = paths[:TreeFileLimit]
 		truncated = true
 	}
 	tr := finishTree(paths, top, truncated)
 	tr.AllDirs = allDirs
-	return tr, nil
+	return tr
 }
 
 func treeGitLab(ctx context.Context, client *http.Client, ref Ref, base, branch string) (TreeResult, error) {
@@ -381,6 +412,8 @@ func File(ctx context.Context, client *http.Client, ref Ref, commit, path string
 			return nil, fmt.Errorf("读取文件 %s：%w", path, err)
 		}
 		return raw, nil
+	case gitcred.GiteeProvider:
+		return giteeFile(ctx, client, ref, commit, path)
 	default:
 		return nil, fmt.Errorf("不支持的提供方 %q", ref.Provider)
 	}

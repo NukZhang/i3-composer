@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/zhangkun/i3-composer/internal/gitcred"
 )
 
 // IssuePageLimit 是一轮同步的读取上限，让调用方自己决定何时取下一页。
@@ -47,6 +49,9 @@ type IssueList struct {
 
 // Issues 从绑定的仓库读取一页开放和关闭的 Issue，页码从 1 开始。
 func Issues(ctx context.Context, client *http.Client, ref Ref, page int) (IssueList, error) {
+	if ref.Provider == gitcred.GiteeProvider {
+		return IssueList{}, gitcred.ErrGiteeReadOnly
+	}
 	base, err := ref.apiBase()
 	if err != nil {
 		return IssueList{}, err

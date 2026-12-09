@@ -51,13 +51,14 @@ const currentTag = computed(() => (currentUnit.value && currentUnit.value.headTa
 const canTag = computed(() => (S.acts || []).includes('tag'));
 const canBacklog = computed(() => (S.acts || []).includes('backlog'));
 const canPbc = computed(() => (S.acts || []).includes('pbc'));
+const repoReadOnly = computed(() => props.repo?.provider === 'gitee');
 const review = computed(() => reviewStatus.value?.unit === unit.value ? reviewStatus.value.review : null);
 const preparation = computed(() => reviewStatus.value?.unit === unit.value &&
   reviewStatus.value.tag === currentTag.value && reviewStatus.value.commit === currentUnit.value?.head
   ? reviewStatus.value.preparation : null);
 const currentReviewRecorded = computed(() => !!review.value?.number && review.value.tag === currentTag.value);
 const reviewBusy = computed(() => reviewLoading.value || reviewOpening.value);
-const canOpenReview = computed(() => !!currentTag.value && !reviewBusy.value && !currentReviewRecorded.value &&
+const canOpenReview = computed(() => !repoReadOnly.value && !!currentTag.value && !reviewBusy.value && !currentReviewRecorded.value &&
   (props.repo?.autoPr || ['ready', 'existing'].includes(preparation.value?.state)));
 const preparationText = {
   blocked: '交付分支待准备', unknown: '判不了交付分支状态', ready: '交付分支已就绪', existing: '平台已有本次交付的评审',
@@ -124,7 +125,7 @@ async function refreshBaseline() {
 }
 
 async function syncIssues() {
-  if (syncing.value || !unit.value) return;
+  if (repoReadOnly.value || syncing.value || !unit.value) return;
   syncing.value = true;
   try {
     const j = await api.syncIssues(S.projId, unit.value);
@@ -230,8 +231,9 @@ onBeforeUnmount(() => reviewRead?.abort());
 
     <p class="small muted repo-note" data-testid="repo-identity">
       {{ repo.provider }} · <span class="mono">{{ repo.repo }}</span> · <span class="mono">{{ branch }}</span>
-      <span v-if="repo.autoPr" class="tag t-info" style="margin-left: 6px">交付后自动提交评审</span>
+      <span v-if="!repoReadOnly && repo.autoPr" class="tag t-info" style="margin-left: 6px">交付后自动提交评审</span>
     </p>
+    <p v-if="repoReadOnly" class="small muted repo-note">仅静态读取公开仓库。需求同步、提交与评审尚未接入。</p>
 
     <div v-if="currentBaseline" class="repo-baseline small" data-testid="repo-baseline">
       <p v-if="currentBaseline.state === 'empty'" class="repo-note">
@@ -295,7 +297,7 @@ onBeforeUnmount(() => reviewRead?.abort());
     <p v-if="shownError" class="small repo-note repo-error" role="alert">读取现状失败。{{ shownError }}</p>
 
     <!-- 从仓库同步需求（US2）：读一页 issue 建/并工作项，重复同步不重复建单。 -->
-    <div v-if="repo" class="repo-sync" data-testid="repo-sync">
+    <div v-if="!repoReadOnly" class="repo-sync" data-testid="repo-sync">
       <div class="ch repo-heading">
         <span aria-hidden="true" v-html="icon('list')" /><h4>从仓库同步需求</h4><span class="spacer" />
       </div>
@@ -319,16 +321,16 @@ onBeforeUnmount(() => reviewRead?.abort());
     </div>
 
     <!-- 交付评审（US3）：编号链接 + 状态；关了没合就是「未通过」，开失败如实说「未开成」。 -->
-    <div v-if="unit" class="unit-review" data-testid="unit-review">
+    <div v-if="unit && (!repoReadOnly || review)" class="unit-review" data-testid="unit-review">
       <div class="ch repo-heading">
         <span aria-hidden="true" v-html="icon('git')" /><h4>交付评审</h4><span class="spacer" />
-        <button v-if="canTag && !currentReviewRecorded" type="button" class="btn small" :disabled="!canOpenReview" data-testid="review-open-btn" @click="openReview">
+        <button v-if="!repoReadOnly && canTag && !currentReviewRecorded" type="button" class="btn small" :disabled="!canOpenReview" data-testid="review-open-btn" @click="openReview">
           {{ preparation?.state === 'existing' ? '登记已有评审' : '发起评审' }}{{ currentTag ? ' ' + currentTag : '' }}
         </button>
-        <button v-if="canPbc" type="button" class="btn small" :disabled="reviewBusy" data-testid="review-refresh-btn" @click="loadReview">刷新状态</button>
+        <button v-if="!repoReadOnly && canPbc" type="button" class="btn small" :disabled="reviewBusy" data-testid="review-refresh-btn" @click="loadReview">刷新状态</button>
       </div>
-      <p v-if="!currentTag && canTag" class="small muted repo-note">还没有 tag：先在构建页打 tag，再发起评审。</p>
-      <div v-if="preparation" class="small repo-note review-preparation" data-testid="review-preparation" role="status">
+      <p v-if="!repoReadOnly && !currentTag && canTag" class="small muted repo-note">还没有 tag：先在构建页打 tag，再发起评审。</p>
+      <div v-if="!repoReadOnly && preparation" class="small repo-note review-preparation" data-testid="review-preparation" role="status">
         <strong>{{ preparationText[preparation.state] }}</strong>
         <span v-if="preparation.reason"> · {{ preparation.reason }}</span>
         <p v-if="preparation.state === 'blocked' && preparation.base && preparation.base !== preparation.head && preparation.codeVersion">

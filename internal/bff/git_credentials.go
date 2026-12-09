@@ -1,6 +1,8 @@
 package bff
 
 import (
+	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,13 +31,22 @@ func (s *Server) gitCredentialStore() (*gitcred.Store, error) {
 }
 
 // replayGitCredentials 把元数据事实还原成「id → 最新状态」。
-func replayGitCredentials(facts []store.Fact) map[string]gitcred.Meta {
-	out := map[string]gitcred.Meta{}
+type gitCredentialRecord struct {
+	gitcred.Meta
+	Revision string `json:"revision,omitempty"`
+}
+
+func replayGitCredentials(facts []store.Fact) map[string]gitCredentialRecord {
+	out := map[string]gitCredentialRecord{}
 	for _, f := range facts {
 		switch f.Type {
 		case store.FactGitCredentialAdded, store.FactGitCredentialRotated, store.FactGitCredentialRevoked:
-			var m gitcred.Meta
+			var m gitCredentialRecord
 			if err := json.Unmarshal(f.Payload, &m); err != nil || m.ID == "" {
+				continue
+			}
+			// 旧版可能已把迟到的轮换写在吊销之后，重放也必须保持终态。
+			if prior := out[m.ID]; prior.Provider == gitcred.GiteeProvider && prior.Revoked {
 				continue
 			}
 			if f.Type == store.FactGitCredentialRevoked {
@@ -57,7 +68,7 @@ func (s *Server) gitCredentials(w http.ResponseWriter, r *http.Request, c reqCtx
 	}
 	list := make([]gitcred.Meta, 0)
 	for _, m := range replayGitCredentials(facts) {
-		list = append(list, m)
+		list = append(list, m.Meta)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"credentials": list})
 	return nil
@@ -110,21 +121,36 @@ func (s *Server) saveGitCredential(w http.ResponseWriter, r *http.Request, c req
 		if old.Revoked {
 			return fmt.Errorf("%w：凭据 %s 已吊销，不能轮换", errBadRequest, id)
 		}
+		// 已绑定的 ID 仍会被旧项目引用，跨提供方轮换可能把新令牌交给旧平台。
+		if (old.Provider == gitcred.GiteeProvider || provider == gitcred.GiteeProvider) && old.Provider != provider {
+			return fmt.Errorf("%w：Gitee 凭据不能跨提供方轮换，请新增凭据", errBadRequest)
+		}
 		typ = store.FactGitCredentialRotated
 		status = http.StatusOK
 	} else {
 		id = newID("gc")
 	}
-	if err := cs.Save(r.Context(), id, provider, baseURL, token); err != nil {
+	meta := gitCredentialRecord{Meta: gitcred.Meta{ID: id, Provider: provider, BaseURL: baseURL, Mask: gitcred.Mask(token),
+		By: c.Role.String(), At: time.Now().UTC().Format(time.RFC3339)}}
+	var condition []store.AppendCondition
+	if provider == gitcred.GiteeProvider {
+		meta.Revision = rand.Text()
+		err = cs.StageGitee(r.Context(), id, token, meta.Revision)
+		if typ == store.FactGitCredentialRotated {
+			// 轮换只对校验过的账本生效。并发吊销落账后，迟到的轮换不能生效。
+			condition = append(condition, store.AppendCondition{AfterSeq: len(facts)})
+		}
+	} else {
+		err = cs.Save(r.Context(), id, provider, baseURL, token)
+	}
+	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
 		return nil
 	}
-	meta := gitcred.Meta{ID: id, Provider: provider, BaseURL: baseURL, Mask: gitcred.Mask(token),
-		By: c.Role.String(), At: time.Now().UTC().Format(time.RFC3339)}
-	if _, err := s.Log.Append(r.Context(), integrationsLog, typ, c.Role.String(), meta); err != nil {
+	if _, err := s.Log.Append(r.Context(), integrationsLog, typ, c.Role.String(), meta, condition...); err != nil {
 		return err
 	}
-	writeJSON(w, status, meta)
+	writeJSON(w, status, meta.Meta)
 	return nil
 }
 
@@ -143,7 +169,7 @@ func (s *Server) revokeGitCredential(w http.ResponseWriter, r *http.Request, c r
 		return fmt.Errorf("%w：凭据 %s 不存在", errNotFound, id)
 	}
 	if meta.Revoked {
-		writeJSON(w, http.StatusOK, meta)
+		writeJSON(w, http.StatusOK, meta.Meta)
 		return nil
 	}
 	meta.Revoked = true
@@ -152,7 +178,7 @@ func (s *Server) revokeGitCredential(w http.ResponseWriter, r *http.Request, c r
 	if _, err := s.Log.Append(r.Context(), integrationsLog, store.FactGitCredentialRevoked, c.Role.String(), meta); err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, meta)
+	writeJSON(w, http.StatusOK, meta.Meta)
 	return nil
 }
 
@@ -178,7 +204,7 @@ func (s *Server) testGitCredential(w http.ResponseWriter, r *http.Request, c req
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
 		return nil
 	}
-	sec, err := cs.Load(r.Context(), id)
+	sec, err := cs.LoadRevision(r.Context(), id, meta.Revision)
 	if errors.Is(err, gitcred.ErrNotFound) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "凭据密文不存在，请重新配置"})
 		return nil
@@ -186,10 +212,39 @@ func (s *Server) testGitCredential(w http.ResponseWriter, r *http.Request, c req
 	if err != nil {
 		return err
 	}
+	if err := s.verifyGitCredentialRead(r.Context(), meta, sec.Provider, sec.Revision); err != nil {
+		if errors.Is(err, errBadRequest) {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+			return nil
+		}
+		return err
+	}
 	if err := gitcred.TestConnection(r.Context(), gitCredHTTPClient, sec.Provider, sec.BaseURL, sec.Token); err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
 		return nil
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	return nil
+}
+
+func (s *Server) verifyGitCredentialRead(ctx context.Context, meta gitCredentialRecord, provider, revision string) error {
+	if meta.Provider != gitcred.GiteeProvider && provider != gitcred.GiteeProvider {
+		return nil
+	}
+	if provider != meta.Provider {
+		return fmt.Errorf("%w：凭据提供方与密文记录不一致", errBadRequest)
+	}
+	// 读取密文期间也可能发生吊销。旧凭据两侧都没有修订标识，兼容首次轮换前的读取。
+	facts, err := s.Log.Load(ctx, integrationsLog)
+	if err != nil {
+		return err
+	}
+	current := replayGitCredentials(facts)[meta.ID]
+	if current.Revoked {
+		return fmt.Errorf("%w：凭据已吊销", errBadRequest)
+	}
+	if current.Provider != provider || current.Revision != revision {
+		return fmt.Errorf("%w：凭据修订未获账本确认，请重试轮换", errBadRequest)
+	}
 	return nil
 }

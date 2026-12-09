@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/zhangkun/i3-composer/internal/gitcred"
 	"github.com/zhangkun/i3-composer/internal/scm"
 	"github.com/zhangkun/i3-composer/internal/store"
 )
@@ -73,6 +74,9 @@ func (s *Server) syncProjectIssues(w http.ResponseWriter, r *http.Request, c req
 	}
 	if binding == nil {
 		return fmt.Errorf("%w：项目还没有绑定仓库", errBadRequest)
+	}
+	if binding.Provider == gitcred.GiteeProvider {
+		return fmt.Errorf("%w：Gitee 需求同步未接入", errBadRequest)
 	}
 	// 单元必须属于本项目且未作废：issue 落到别人项目的单元上，需求池会串。
 	uv, err := s.loadUnits(r.Context())

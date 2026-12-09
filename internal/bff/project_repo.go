@@ -50,6 +50,15 @@ func (s *Server) normalizeRepoBinding(ctx context.Context, in repoInput) (store.
 		return store.RepoBinding{}, fmt.Errorf("%w：%v", errBadRequest, err)
 	}
 	repo := strings.Trim(strings.TrimSpace(in.Repo), "/")
+	if provider == gitcred.GiteeProvider {
+		if in.AutoPR {
+			return store.RepoBinding{}, fmt.Errorf("%w：%w", errBadRequest, gitcred.ErrGiteeReadOnly)
+		}
+		repo, err = scm.NormalizeGiteeRepository(in.Repo)
+		if err != nil {
+			return store.RepoBinding{}, fmt.Errorf("%w：%w", errBadRequest, err)
+		}
+	}
 	if repo == "" {
 		return store.RepoBinding{}, fmt.Errorf("%w：请填写仓库地址（如 owner/repo 或 GitLab 项目路径）", errBadRequest)
 	}
@@ -91,17 +100,20 @@ func (s *Server) credentialFor(ctx context.Context, id string) (gitcred.Meta, st
 		return gitcred.Meta{}, "", "", fmt.Errorf("%w：凭据 %s 不存在", errNotFound, id)
 	}
 	if meta.Revoked {
-		return meta, "", "", fmt.Errorf("%w：凭据 %s 已吊销", errBadRequest, id)
+		return meta.Meta, "", "", fmt.Errorf("%w：凭据 %s 已吊销", errBadRequest, id)
 	}
 	cs, err := s.gitCredentialStore()
 	if err != nil {
-		return meta, "", "", err
+		return meta.Meta, "", "", err
 	}
-	sec, err := cs.Load(ctx, id)
+	sec, err := cs.LoadRevision(ctx, id, meta.Revision)
 	if err != nil {
-		return meta, "", "", err
+		return meta.Meta, "", "", err
 	}
-	return meta, sec.BaseURL, sec.Token, nil
+	if err := s.verifyGitCredentialRead(ctx, meta, sec.Provider, sec.Revision); err != nil {
+		return meta.Meta, "", "", err
+	}
+	return meta.Meta, sec.BaseURL, sec.Token, nil
 }
 
 func (s *Server) projectRepo(w http.ResponseWriter, r *http.Request, c reqCtx) error {
@@ -203,6 +215,14 @@ func (s *Server) testProjectRepo(w http.ResponseWriter, r *http.Request, c reqCt
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "项目还没有绑定仓库"})
 		return nil
 	}
+	if binding.Provider == gitcred.GiteeProvider {
+		if _, err := s.loadRepoBaselineSource(r.Context(), *binding); err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+			return nil
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return nil
+	}
 	_, baseURL, token, err := s.credentialFor(r.Context(), binding.CredentialID)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
@@ -243,6 +263,9 @@ func (s *Server) commitProjectRepo(w http.ResponseWriter, r *http.Request, c req
 	}
 	if binding == nil {
 		return fmt.Errorf("%w：项目还没有绑定仓库", errBadRequest)
+	}
+	if binding.Provider == gitcred.GiteeProvider {
+		return fmt.Errorf("%w：%w", errBadRequest, gitcred.ErrGiteeReadOnly)
 	}
 	_, baseURL, token, err := s.credentialFor(r.Context(), binding.CredentialID)
 	if err != nil {

@@ -53,6 +53,9 @@ func (a *Activities) autoCommitRepo(ctx context.Context, in StepInput, v *store.
 	if binding == nil || !binding.AutoPR {
 		return nil
 	}
+	if binding.Provider == gitcred.GiteeProvider {
+		return gitcred.ErrGiteeReadOnly
+	}
 	files := codeFiles(v, head)
 	if len(files) == 0 {
 		return nil

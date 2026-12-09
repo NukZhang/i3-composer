@@ -1,0 +1,134 @@
+[
+  {
+    "env": "生产",
+    "platformCalls": 0,
+    "releaseFactCount": 0,
+    "response": {
+      "error": "单元 gitee-api（v1.0.0）的 Git 评审判不了：Gitee 交付评审尚未接入",
+      "gate": {
+        "detail": "Gitee 交付评审尚未接入",
+        "key": "git-review",
+        "label": "Git 评审",
+        "ok": false,
+        "unknown": true
+      },
+      "unit": "gitee-api"
+    },
+    "status": 400,
+    "strictTestRelease": false,
+    "tagFact": {
+      "seq": 2,
+      "at": "2026-12-09T11:19:22Z",
+      "type": "tag.created",
+      "actor": "fixture",
+      "pbc": "gitee-api",
+      "payload": {
+        "commit": "1.0.1",
+        "digest": "sha256:synthetic-gitee-gate",
+        "tag": "v1.0.0",
+        "treeSha": "sha256:47eecdb8adea"
+      },
+      "prev": "sha256:3de1c50c1ec1b37533387312d0ce97bc1a0c895a3890b306f6fde4568ee368a2",
+      "hash": "sha256:9b87661fb932788c6d232d8a3b4acb0e4844541e32d0f6b5d2ffb8e9062147a7"
+    }
+  },
+  {
+    "env": "预发",
+    "platformCalls": 0,
+    "releaseFactCount": 0,
+    "response": {
+      "error": "单元 gitee-api（v1.0.0）的 Git 评审判不了：Gitee 交付评审尚未接入",
+      "gate": {
+        "detail": "Gitee 交付评审尚未接入",
+        "key": "git-review",
+        "label": "Git 评审",
+        "ok": false,
+        "unknown": true
+      },
+      "unit": "gitee-api"
+    },
+    "status": 400,
+    "strictTestRelease": false,
+    "tagFact": {
+      "seq": 2,
+      "at": "2026-12-09T11:19:25Z",
+      "type": "tag.created",
+      "actor": "fixture",
+      "pbc": "gitee-api",
+      "payload": {
+        "commit": "1.0.1",
+        "digest": "sha256:synthetic-gitee-gate",
+        "tag": "v1.0.0",
+        "treeSha": "sha256:47eecdb8adea"
+      },
+      "prev": "sha256:687b51a98d49b407e6e7cfdcba22bc4ca2b9296ef8c2a864caa4053def23f837",
+      "hash": "sha256:8cfff125042b18095f3555259e4282bb908d0a9ab919a8f5787b2d833f2b48e5"
+    }
+  },
+  {
+    "env": "SIT",
+    "platformCalls": 0,
+    "releaseFactCount": 0,
+    "response": {
+      "error": "单元 gitee-api（v1.0.0）的 Git 评审判不了：Gitee 交付评审尚未接入",
+      "gate": {
+        "detail": "Gitee 交付评审尚未接入",
+        "key": "git-review",
+        "label": "Git 评审",
+        "ok": false,
+        "unknown": true
+      },
+      "unit": "gitee-api"
+    },
+    "status": 400,
+    "strictTestRelease": true,
+    "tagFact": {
+      "seq": 2,
+      "at": "2026-12-09T11:19:25Z",
+      "type": "tag.created",
+      "actor": "fixture",
+      "pbc": "gitee-api",
+      "payload": {
+        "commit": "1.0.1",
+        "digest": "sha256:synthetic-gitee-gate",
+        "tag": "v1.0.0",
+        "treeSha": "sha256:47eecdb8adea"
+      },
+      "prev": "sha256:687b51a98d49b407e6e7cfdcba22bc4ca2b9296ef8c2a864caa4053def23f837",
+      "hash": "sha256:8cfff125042b18095f3555259e4282bb908d0a9ab919a8f5787b2d833f2b48e5"
+    }
+  },
+  {
+    "env": "UAT",
+    "platformCalls": 0,
+    "releaseFactCount": 0,
+    "response": {
+      "error": "单元 gitee-api（v1.0.0）的 Git 评审判不了：Gitee 交付评审尚未接入",
+      "gate": {
+        "detail": "Gitee 交付评审尚未接入",
+        "key": "git-review",
+        "label": "Git 评审",
+        "ok": false,
+        "unknown": true
+      },
+      "unit": "gitee-api"
+    },
+    "status": 400,
+    "strictTestRelease": true,
+    "tagFact": {
+      "seq": 2,
+      "at": "2026-12-09T11:19:25Z",
+      "type": "tag.created",
+      "actor": "fixture",
+      "pbc": "gitee-api",
+      "payload": {
+        "commit": "1.0.1",
+        "digest": "sha256:synthetic-gitee-gate",
+        "tag": "v1.0.0",
+        "treeSha": "sha256:47eecdb8adea"
+      },
+      "prev": "sha256:687b51a98d49b407e6e7cfdcba22bc4ca2b9296ef8c2a864caa4053def23f837",
+      "hash": "sha256:8cfff125042b18095f3555259e4282bb908d0a9ab919a8f5787b2d833f2b48e5"
+    }
+  }
+]

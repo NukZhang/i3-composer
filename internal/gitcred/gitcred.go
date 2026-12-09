@@ -51,6 +51,7 @@ type secret struct {
 	Provider string `json:"provider"`
 	BaseURL  string `json:"baseUrl,omitempty"`
 	Token    string `json:"token"` // AES-GCM 密文的 base64
+	Revision string `json:"revision,omitempty"`
 }
 
 // Store 负责凭据密文的加密与持久化。
@@ -84,29 +85,65 @@ func KeyFromEnv() ([]byte, error) {
 
 func credentialKey(id string) string { return "gitcred-" + id }
 
+func credentialRevisionKey(id, revision string) string {
+	return credentialKey(id) + ":" + revision
+}
+
 // Save 加密并写入凭据密文；同 id 写入即轮换。
 func (s *Store) Save(ctx context.Context, id, provider, baseURL, token string) error {
-	if len(s.Key) != 32 {
-		return ErrNoKey
-	}
-	enc, err := encrypt(s.Key, []byte(token))
+	enc, err := s.encryptToken(token)
 	if err != nil {
 		return err
 	}
+	key := credentialKey(id)
 	rec := secret{Provider: provider, BaseURL: baseURL, Token: enc}
 	// SetState 用 first-write 并发：轮换时 key 已存在，必须带上看过的 etag 做 CAS，
 	// 否则会被当成「并发首写」直接拒绝（etag conflict）。
-	_, etag, err := s.Client.GetState(ctx, s.StateStore, credentialKey(id))
+	_, etag, err := s.Client.GetState(ctx, s.StateStore, key)
 	if err != nil {
 		return err
 	}
-	_, err = s.Client.SetState(ctx, s.StateStore, credentialKey(id), rec, etag)
+	_, err = s.Client.SetState(ctx, s.StateStore, key, rec, etag)
 	return err
+}
+
+// StageGitee 只写新修订的密文。账本 CAS 成功后，读者才会选择该修订。
+func (s *Store) StageGitee(ctx context.Context, id, token, revision string) error {
+	enc, err := s.encryptToken(token)
+	if err != nil {
+		return err
+	}
+	rec := secret{Provider: GiteeProvider, Token: enc, Revision: revision}
+	_, err = s.Client.SetState(ctx, s.StateStore, credentialRevisionKey(id, revision), rec, "0")
+	return err
+}
+
+func (s *Store) encryptToken(token string) (string, error) {
+	if len(s.Key) != 32 {
+		return "", ErrNoKey
+	}
+	return encrypt(s.Key, []byte(token))
 }
 
 // Load 读取并解密凭据；不存在时返回 ErrNotFound。
 func (s *Store) Load(ctx context.Context, id string) (secret, error) {
-	raw, _, err := s.Client.GetState(ctx, s.StateStore, credentialKey(id))
+	return s.load(ctx, credentialKey(id), "")
+}
+
+// LoadRevision 按账本选定的版本读取。旧版的带修订密文仍可能存放在原键上。
+func (s *Store) LoadRevision(ctx context.Context, id, revision string) (secret, error) {
+	if revision == "" {
+		return s.Load(ctx, id)
+	}
+	rec, err := s.load(ctx, credentialRevisionKey(id, revision), revision)
+	if errors.Is(err, ErrNotFound) {
+		return s.load(ctx, credentialKey(id), revision)
+	}
+	return rec, err
+}
+
+func (s *Store) load(ctx context.Context, key, revision string) (secret, error) {
+	raw, _, err := s.Client.GetState(ctx, s.StateStore, key)
 	if err != nil {
 		return secret{}, err
 	}
@@ -116,6 +153,9 @@ func (s *Store) Load(ctx context.Context, id string) (secret, error) {
 	var rec secret
 	if err := json.Unmarshal(raw, &rec); err != nil {
 		return secret{}, fmt.Errorf("读取凭据失败：%w", err)
+	}
+	if revision != "" && rec.Revision != revision {
+		return secret{}, ErrNotFound
 	}
 	token, err := decrypt(s.Key, rec.Token)
 	if err != nil {
@@ -169,8 +209,10 @@ func NormalizeProvider(p string) (string, error) {
 		return "github", nil
 	case "gitlab":
 		return "gitlab", nil
+	case GiteeProvider:
+		return GiteeProvider, nil
 	default:
-		return "", errors.New("提供方只能是 github 或 gitlab")
+		return "", errors.New("提供方只能是 github、gitlab 或 gitee")
 	}
 }
 
@@ -190,8 +232,13 @@ func APIBase(provider, baseURL string) (string, error) {
 			return "", errors.New("GitLab 需要填写实例地址（如 https://gitlab.example.com）")
 		}
 		return base + "/api/v4", nil
+	case GiteeProvider:
+		if base != "" {
+			return "", errors.New("Gitee 使用固定的官方 API 地址，请留空实例地址")
+		}
+		return GiteeAPIBase, nil
 	default:
-		return "", errors.New("提供方只能是 github 或 gitlab")
+		return "", errors.New("提供方只能是 github、gitlab 或 gitee")
 	}
 }
 
@@ -210,6 +257,9 @@ func TestConnection(ctx context.Context, client *http.Client, provider, baseURL,
 	base, err := APIBase(provider, baseURL)
 	if err != nil {
 		return err
+	}
+	if provider == GiteeProvider {
+		return testGiteeConnection(ctx, client, base, token)
 	}
 	if client == nil {
 		client = &http.Client{Timeout: 10 * time.Second}
@@ -242,4 +292,24 @@ func TestConnection(ctx context.Context, client *http.Client, provider, baseURL,
 	default:
 		return fmt.Errorf("测试失败（HTTP %d）：%s", resp.StatusCode, bytes.TrimSpace(body))
 	}
+}
+
+func testGiteeConnection(ctx context.Context, client *http.Client, base, token string) error {
+	resp, err := GiteeGET(ctx, client, base+"/user", token)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("Gitee 凭据检查失败（HTTP %d）", resp.StatusCode)
+	}
+	var user struct {
+		ID int64 `json:"id"`
+	}
+	const maxUserResponse = 16 << 10
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxUserResponse+1))
+	if err != nil || len(raw) > maxUserResponse || json.Unmarshal(raw, &user) != nil || user.ID <= 0 {
+		return errors.New("Gitee 未返回可核验的授权用户")
+	}
+	return nil
 }
