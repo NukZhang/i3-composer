@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/zhangkun/i3-composer/internal/domain"
 )
@@ -210,6 +211,20 @@ type ItemUpdated struct {
 	ComplyBy string   `json:"complyBy,omitempty"`
 }
 
+// ItemNote 是工作项协作对话与补充约束的事实载荷（#IL1P9Q）。
+// 人在协作抽屉里发的插话/排队消息以及系统的客观引导回复都经 Store.Append 落账，
+// 刷新或切换页面不会丢失上下文。
+type ItemNote struct {
+	ID     string `json:"id"`
+	Seq    int    `json:"seq,omitempty"`
+	Kind   string `json:"kind"`           // user | system
+	Mode   string `json:"mode,omitempty"` // steer | queue
+	Text   string `json:"text"`
+	Action string `json:"action,omitempty"`
+	By     string `json:"by,omitempty"`
+	At     string `json:"at,omitempty"`
+}
+
 // Step 是执行链路的一步。
 type Step struct {
 	K     string `json:"k"`
@@ -260,8 +275,9 @@ type Item struct {
 	// 而准入的门槛还在，工作项会变成永远进不去也说不清缺什么的孤儿。
 	Accept   []string `json:"accept,omitempty"`   // 验收口径，Given/When/Then
 	Data     []string `json:"data,omitempty"`     // 要碰的库表 / 字段
-	AcceptBy string   `json:"acceptBy,omitempty"` // 验收人
-	ComplyBy string   `json:"complyBy,omitempty"` // 合规背责人
+	AcceptBy string     `json:"acceptBy,omitempty"` // 验收人
+	ComplyBy string     `json:"complyBy,omitempty"` // 合规背责人
+	Notes    []ItemNote `json:"notes,omitempty"`    // 协作对话与补充约束（#IL1P9Q）
 
 	// Admit 是最近一次入口准入的结论。它不参与 run 状态机——
 	// 那是 workflow 的事；这里只回答「进流水线之前判过什么」。
@@ -816,6 +832,27 @@ func apply(v *View, f Fact) error {
 			}
 			if p.ComplyBy != "" {
 				it.ComplyBy = p.ComplyBy
+			}
+		}
+
+	case FactItemNote:
+		var p ItemNote
+		if err := dec(&p); err != nil {
+			return err
+		}
+		if it := v.Items[p.ID]; it != nil && strings.TrimSpace(p.Text) != "" {
+			if p.Kind == "" {
+				p.Kind = "user"
+			}
+			if p.By == "" {
+				p.By = f.Actor
+			}
+			p.At = f.At
+			p.Seq = f.Seq
+			it.Notes = append(it.Notes, p)
+			// 仅保留最近 100 条在投影视图中，避免长会话撑大状态响应；完整记录仍在账本事实流。
+			if len(it.Notes) > 100 {
+				it.Notes = it.Notes[len(it.Notes)-100:]
 			}
 		}
 

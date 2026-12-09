@@ -79,6 +79,41 @@ function backlogBadge(item) {
 const items = computed(() => S.inbox.filter((x) => x.pbc === S.pbcId)
   .map((item) => ({ ...item, badge: backlogBadge(item) })));
 
+// 前置文档就绪状态与当前单元待决策索引（#IL1P9Q）：均来自实时服务端投影。
+const docReadiness = computed(() => {
+  const proj = S.projects.find((p) => p.id === S.projId) || null;
+  const brdV = (S.brd?.project === S.projId && S.brd?.v) || proj?.brd?.v || '';
+  const latestV = (k) => {
+    const arr = versions.value?.[k] || [];
+    return arr.length ? arr[arr.length - 1].v : '';
+  };
+  return [
+    { key: 'brd', label: 'BRD', version: brdV, ready: !!brdV, view: 'brd' },
+    { key: 'ad', label: 'AD 架构', version: latestV('ad'), ready: !!latestV('ad'), view: 'plan', art: 'ad' },
+    { key: 'prd', label: 'PRD', version: latestV('prd'), ready: !!latestV('prd'), view: 'plan', art: 'prd' },
+    { key: 'at', label: 'AT 验收', version: latestV('at'), ready: !!latestV('at'), view: 'plan', art: 'at' },
+    { key: 'backlog', label: 'Backlog', version: latestV('backlog'), ready: !!latestV('backlog'), view: 'build' },
+  ];
+});
+const pendingDecisionByItem = computed(() => {
+  const map = Object.create(null);
+  for (const row of S.itemDecisions || []) {
+    if (row.pbc === S.pbcId && row.itemId) map[row.itemId] = row;
+  }
+  return map;
+});
+function openDocTarget(doc) {
+  if (doc.view === 'brd') {
+    S.view = 'brd';
+    return;
+  }
+  if (doc.view === 'plan') {
+    if (doc.art) S.editArt = doc.art;
+    S.planTab = 'edit';
+    S.view = 'plan';
+  }
+}
+
 // v3.2：Backlog 页的顺序是「工作项 → 文档」。
 // 打开 Backlog 的人想看的是「这版要干哪些活」，不是先读一遍需求文档；
 // 文档是给它做注脚的，默认收起，点开才渲染。
@@ -508,6 +543,23 @@ const acMap = computed(() => {
         </button>
       </div>
       <div class="small muted">文档里是 story 拆分口径、点数与待确认项；可直接导入本地 <code>backlog.md</code>，系统解析预览后再落草稿与工作项。</div>
+      <div class="row wrap doc-ready-strip" style="margin-top: 8px; gap: 6px" data-testid="backlog-doc-readiness">
+        <span class="small muted">前置文档：</span>
+        <button
+          v-for="doc in docReadiness"
+          :key="doc.key"
+          type="button"
+          class="btn small"
+          style="padding: 2px 8px; font-size: 11px"
+          :title="doc.ready ? doc.label + ' ' + doc.version + ' 已就绪' : '点击去补充 ' + doc.label"
+          @click="openDocTarget(doc)"
+        >
+          <span>{{ doc.label }}</span>
+          <span class="tag" :class="doc.ready ? 't-ok' : 't-gray'" style="margin-left: 4px; font-size: 9.5px">
+            {{ doc.ready ? doc.version : '待建' }}
+          </span>
+        </button>
+      </div>
     </div>
 
     <div v-if="isHist" class="card">
@@ -546,8 +598,22 @@ const acMap = computed(() => {
               <td class="small bk-title">{{ s.t }}</td>
               <td class="small muted">{{ s.pt || '' }}</td>
               <td class="small">{{ ownerText(s.owner) }}</td>
-              <td><span class="tag" :class="s.badge.tone" style="font-size: 9px">{{ s.badge.text }}</span></td>
-              <td><button class="btn small" @click="S.pbcId = s.pbc; S.itemId = s.id; S.view = 'item'">查看</button></td>
+              <td>
+                <span class="tag" :class="s.badge.tone" style="font-size: 9px">{{ s.badge.text }}</span>
+                <span
+                  v-if="pendingDecisionByItem[s.id]"
+                  class="tag t-warn"
+                  style="font-size: 9px; margin-left: 4px"
+                  :title="pendingDecisionByItem[s.id].decision?.title"
+                >{{ pendingDecisionByItem[s.id].decision?.stage || '待决策' }}</span>
+              </td>
+              <td>
+                <button
+                  class="btn small"
+                  :class="{ primary: !!pendingDecisionByItem[s.id] }"
+                  @click="S.pbcId = s.pbc; S.itemId = s.id; S.view = 'item'"
+                >查看</button>
+              </td>
             </tr>
             <tr v-for="x in tasksOf(s.id)" :key="x.id" class="bk-task">
               <td class="mono small">{{ x.id }}</td>

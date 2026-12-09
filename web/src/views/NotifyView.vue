@@ -4,7 +4,7 @@ import DecisionActions from '../components/DecisionActions.vue';
 import PageHeader from '../components/PageHeader.vue';
 import { api } from '../api.js';
 import { decisionChanges, decisionResolutionError } from '../decision.js';
-import { S, toast, unitById } from '../store.js';
+import { S, refresh, toast, unitById } from '../store.js';
 
 // 通知中心（ISS-11 / 界面微调清单 A-5）：从「站内通知」改成两区待办。
 //
@@ -89,6 +89,39 @@ const signedOut = computed(() => !S.roleSigned);
 
 const waiting = computed(() => (todos.value?.waiting) || []);
 const informing = computed(() => (todos.value?.informing) || []);
+const itemDecisions = computed(() => S.itemDecisions || []);
+const quickBusy = ref('');
+
+function openItemDecision(row, targetView = 'item') {
+  if (row.projectId) S.projId = row.projectId;
+  if (row.pbc) S.pbcId = row.pbc;
+  if (row.itemId) S.itemId = row.itemId;
+  S.view = targetView;
+}
+
+async function quickConfirmItemDecision(row) {
+  const key = row.pbc + '/' + row.itemId;
+  if (quickBusy.value || !row.canQuickRun) return;
+  quickBusy.value = key;
+  try {
+    const data = row.currentInputs?.data?.length ? row.currentInputs.data : (row.suggestions?.data || []);
+    const acceptBy = row.currentInputs?.acceptBy || row.suggestions?.acceptBy || 'BA 业务';
+    const complyBy = row.currentInputs?.complyBy || row.suggestions?.complyBy || 'SA 系统';
+    const j = await api.itemAssist(row.itemId, {
+      action: 'admit_and_run',
+      data,
+      acceptBy,
+      complyBy,
+      text: '在通知中心按建议值确认准入并立即发起执行',
+    }, row.pbc);
+    toast(row.itemId + ' 已确认准入并启动执行（实例 ' + j.instance + '）', 'ok');
+    await refresh();
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    quickBusy.value = '';
+  }
+}
 
 function todoKey(todo) {
   return String(todo.sessionId) + '/' + String(todo.id);
@@ -200,7 +233,62 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <PageHeader title="通知中心" sub="分成「等你拍板」与「知会你」：挡住动作的 L2 在这里拍板，拍完即从列表消失；L1 与站内通知只告知、不阻塞。外部 IM 未接，通知只到站内。" />
+  <PageHeader title="通知中心" sub="分成「工作项待处理决策」「会话等你拍板」与「知会你」：工作项准入/澄清/方案/打 tag 与会话 L2 在这里集中处理，完成后自动从列表消失。" />
+
+  <section class="card decision-zone" aria-labelledby="item-decision-heading" data-testid="item-decision-waiting">
+    <div class="ch">
+      <h3 id="item-decision-heading">工作项待处理决策</h3>
+      <span v-if="itemDecisions.length" class="tag t-accent">{{ itemDecisions.length }}</span>
+      <span class="spacer" />
+      <button type="button" class="btn ghost small" :disabled="!!quickBusy" @click="refresh">刷新</button>
+    </div>
+    <p v-if="!itemDecisions.length" class="empty">当前没有阻塞在准入、澄清、方案拍板或待打 tag 的工作项。</p>
+    <ul v-else class="decision-list" aria-label="工作项待处理决策">
+      <li
+        v-for="row in itemDecisions"
+        :key="row.pbc + '/' + row.itemId"
+        class="decision-row"
+        :data-item-decision="row.itemId"
+      >
+        <header class="row wrap">
+          <span class="tag t-warn">{{ row.decision.level }} · {{ row.decision.stage }}</span>
+          <strong class="decision-question">{{ row.itemId }} · {{ row.itemTitle }}</strong>
+          <span class="spacer" />
+          <span v-if="row.updatedAt" class="small muted">{{ row.updatedAt }}</span>
+        </header>
+        <div class="row wrap small muted decision-meta">
+          <span>项目 {{ row.projectName || row.projectId }}</span>
+          <span>单元 {{ row.unitName || row.pbc }}</span>
+          <span>{{ row.decision.title }}</span>
+        </div>
+        <div class="small muted" style="margin-top: 4px">{{ row.decision.summary }}</div>
+        <div v-if="row.decision.kind === 'admit' && row.suggestions?.data?.length" class="small muted" style="margin-top: 4px">
+          建议数据范围：<code>{{ row.suggestions.data.join(', ') }}</code> · 验收 {{ row.suggestions.acceptBy }} · 合规 {{ row.suggestions.complyBy }}
+        </div>
+        <div class="row wrap decision-actions" style="margin-top: 8px; gap: 6px">
+          <button
+            v-if="row.canQuickRun"
+            type="button"
+            class="btn small primary"
+            :disabled="quickBusy === row.pbc + '/' + row.itemId"
+            @click="quickConfirmItemDecision(row)"
+          >{{ quickBusy === row.pbc + '/' + row.itemId ? '正在发起…' : '按建议值确认并立即发起' }}</button>
+          <button
+            v-if="row.decision.kind === 'tag'"
+            type="button"
+            class="btn small primary"
+            @click="openItemDecision(row, 'verify')"
+          >去验证页验收打 tag</button>
+          <button
+            type="button"
+            class="btn small"
+            :class="{ primary: !row.canQuickRun && row.decision.kind !== 'tag' }"
+            @click="openItemDecision(row, 'item')"
+          >打开工作项处理</button>
+        </div>
+      </li>
+    </ul>
+  </section>
 
   <section class="card decision-zone" aria-labelledby="decision-waiting-heading" data-testid="decision-waiting">
     <div class="ch">

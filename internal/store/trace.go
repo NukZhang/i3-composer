@@ -77,6 +77,7 @@ var traceKinds = map[string]string{
 	FactTestRun:          "test",
 	FactItemCreated:      "item",
 	FactItemUpdated:      "item",
+	FactItemNote:         "item",
 	FactItemRunStarted:   "run",
 	FactItemStepDone:     "step",
 	FactItemVerified:     "verified",
@@ -405,6 +406,19 @@ func makeStation(f Fact, line, kind string) (station, error) {
 		s.title = "更新工作项 " + p.ID
 		if p.Title != "" {
 			s.title += " · " + p.Title
+		}
+		s.ref = itemKey(p.ID)
+
+	case FactItemNote:
+		var p ItemNote
+		if err := dec(&p); err != nil {
+			return s, fmt.Errorf("重放 %s 失败：%w", f, err)
+		}
+		s.item = p.ID
+		if p.Kind == "system" {
+			s.title = "协作引导 " + p.ID
+		} else {
+			s.title = "协作补充 " + p.ID
 		}
 		s.ref = itemKey(p.ID)
 

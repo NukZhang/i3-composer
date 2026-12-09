@@ -53,6 +53,8 @@ const (
 	// FactItemUpdated 用于从本地 backlog.md 增量更新尚未开始执行的工作项元信息，
 	// 只改标题、点数、负责人、父级与验收口径，绝不覆盖 Run/St/Version/Tag 等交付状态。
 	FactItemUpdated      = "item.updated"
+	// FactItemNote 记录工作项的协作对话与补充约束（人机同账、按序追加、可重放）。
+	FactItemNote         = "item.note"
 	FactSpecDelivery     = "item.spec-delivery"
 	FactItemRunStarted   = "item.run.started"
 	FactItemStepDone     = "item.step.done"
