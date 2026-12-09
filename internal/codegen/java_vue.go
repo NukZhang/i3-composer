@@ -394,8 +394,8 @@ const err = ref('');
 
 async function loadAll() {
   const [m, l] = await Promise.all([
-    fetch('/api/v1/meta').then((r) => r.json()),
-    fetch('/api/v1/invest/forms').then((r) => r.json()),
+    fetch('api/v1/meta').then((r) => r.json()),
+    fetch('api/v1/invest/forms').then((r) => r.json()),
   ]);
   meta.value = m;
   forms.value = l.items || [];
@@ -403,7 +403,7 @@ async function loadAll() {
 
 async function submitForm() {
   err.value = '';
-  const resp = await fetch('/api/v1/invest/forms', {
+  const resp = await fetch('api/v1/invest/forms', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({

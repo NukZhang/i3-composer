@@ -36,3 +36,34 @@ func TestDeliveryChecksFromATRejectsScaffoldEvenWithCompleteCriteria(t *testing.
 		t.Fatal("保留标识的模板占位即使含完整条目也不能用于验收")
 	}
 }
+
+func TestChecksFromATMarkdownTable(t *testing.T) {
+	md := `# 智慧国资监管平台验收文档（AT）
+
+## 4.1 认证与登录
+| 用例编号 | 优先级 | 测试场景 | 前置条件 | 操作步骤 | 预期结果与验证断言 |
+| --- | --- | --- | --- | --- | --- |
+| **AT-AUTH-01** | P0 | Mock SSO 登录 | 未登录访问 /login | 1. 点击登录<br/>2. 选择账号 | 跳转对应门户 |
+| **AT-INV-01** | P0 | 六张投资表填报 | 已登录填报端 | 切换 FG-01~FG-07 并提交 | 字段校验通过并落库 |
+
+## 4.2 非功能基线
+| 用例编号 | 优先级 | 测试场景 | 验证方法 | 预期结果与验证断言 |
+| --- | --- | --- | --- | --- |
+| **AT-NFR-01** | P0 | Excel 上传安全拦截 | 上传超大文件 | 返回 400 并拦截 |
+`
+	checks := ChecksFromAT(md)
+	if len(checks) != 3 {
+		t.Fatalf("应解析出 3 条表格验收用例，实际=%d: %+v", len(checks), checks)
+	}
+	if checks[0].ID != "AT-AUTH-01" || checks[0].N != "Mock SSO 登录" || checks[0].G != "未登录访问 /login" || checks[0].T != "跳转对应门户" {
+		t.Errorf("6 列表格用例解析错误: %+v", checks[0])
+	}
+	if checks[2].ID != "AT-NFR-01" || checks[2].G == "" || checks[2].W != "上传超大文件" {
+		t.Errorf("5 列非功能表格用例解析错误: %+v", checks[2])
+	}
+	// 表格出现重复编号时整份返回空，防止半份清单误过门禁
+	dup := md + "| **AT-AUTH-01** | P0 | 重复 | 无 | 执行 | 拦截 |\n"
+	if got := ChecksFromAT(dup); len(got) != 0 {
+		t.Errorf("表格存在重复编号时应拒绝: %+v", got)
+	}
+}

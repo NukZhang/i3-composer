@@ -14,6 +14,9 @@ const ScaffoldNotice = "模板占位，非本单元口径"
 var (
 	checkHeader = regexp.MustCompile(`^(?:(?:#{1,6}|[-*+])[ \t]+)?((?:AT|AC)-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)(?:[ \t：:]+|$)(.*)$`)
 	checkParts  = regexp.MustCompile(`(?i)^(.*?)\bGiven\b[ :：]*(.*?)\bWhen\b[ :：]*(.*?)\bThen\b[ :：]*(.*)$`)
+	checkIDOnly = regexp.MustCompile(`^((?:AT|AC)-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)$`)
+	tableSep    = regexp.MustCompile(`^\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$`)
+	htmlBR      = regexp.MustCompile(`(?i)<br\s*/?>`)
 	scaffoldAT  = regexp.MustCompile(`(?m)^[ \t]*>[ \t]*` + ScaffoldNotice)
 )
 
@@ -26,13 +29,15 @@ func DeliveryChecksFromAT(md string) []Check {
 	return ChecksFromAT(md)
 }
 
-// ChecksFromAT 读取带编号的 Given/When/Then。任何一条缺项或重复时整份待补，
-// 避免把部分清单误当成完整验收；围栏中的示例不参与。
+// ChecksFromAT 读取带编号的 Given/When/Then 段落，或标准 Markdown 验收用例表格
+// （如「| 用例编号 | 优先级 | 测试场景 | 前置条件 | 操作步骤 | 预期结果 |」）。
+// 任何一条缺项或重复时整份待补，避免把部分清单误当成完整验收；围栏中的示例不参与。
 func ChecksFromAT(md string) []Check {
 	var checks []Check
 	var id string
 	var lines []string
 	seen := map[string]bool{}
+	sawHeader := false
 	finish := func() bool {
 		if id == "" {
 			return true
@@ -76,6 +81,7 @@ func ChecksFromAT(md string) []Check {
 			if !finish() {
 				return nil
 			}
+			sawHeader = true
 			id = header[1]
 			lines = append(lines, header[2])
 		} else if id != "" {
@@ -90,6 +96,123 @@ func ChecksFromAT(md string) []Check {
 	}
 	if !finish() {
 		return nil
+	}
+	if len(checks) > 0 || sawHeader {
+		return checks
+	}
+	return checksFromATTable(md)
+}
+
+// checksFromATTable 从 Markdown 表格解析 AT/AC 验收用例。
+// 通过表头列名动态定位编号/场景/前置条件/操作步骤/预期结果，兼容 5 列与 6 列标准回归用例表。
+func checksFromATTable(md string) []Check {
+	type cols struct {
+		id, name, given, when, then int
+	}
+	parseRow := func(line string) []string {
+		s := strings.TrimSpace(line)
+		if !strings.HasPrefix(s, "|") || !strings.HasSuffix(s, "|") {
+			return nil
+		}
+		s = strings.TrimPrefix(s, "|")
+		s = strings.TrimSuffix(s, "|")
+		parts := strings.Split(s, "|")
+		for i := range parts {
+			p := htmlBR.ReplaceAllString(parts[i], "；")
+			p = strings.TrimSpace(p)
+			p = strings.Trim(p, "*`")
+			parts[i] = strings.TrimSpace(p)
+		}
+		return parts
+	}
+	detectCols := func(headers []string) (cols, bool) {
+		c := cols{id: -1, name: -1, given: -1, when: -1, then: -1}
+		for i, h := range headers {
+			lh := strings.ToLower(h)
+			switch {
+			case c.id < 0 && (strings.Contains(h, "编号") || lh == "id" || strings.Contains(lh, "case id")):
+				c.id = i
+			case c.name < 0 && (strings.Contains(h, "场景") || strings.Contains(h, "名称") || strings.Contains(h, "标题") || strings.Contains(lh, "name") || strings.Contains(lh, "title")):
+				c.name = i
+			case c.given < 0 && (strings.Contains(h, "前置") || strings.Contains(h, "前提") || strings.Contains(lh, "given")):
+				c.given = i
+			case c.when < 0 && (strings.Contains(h, "步骤") || strings.Contains(h, "操作") || strings.Contains(h, "方法") || strings.Contains(lh, "when") || strings.Contains(lh, "step")):
+				c.when = i
+			case c.then < 0 && (strings.Contains(h, "预期") || strings.Contains(h, "断言") || strings.Contains(h, "结果") || strings.Contains(lh, "then") || strings.Contains(lh, "expect")):
+				c.then = i
+			}
+		}
+		return c, c.id >= 0 && c.when >= 0 && c.then >= 0
+	}
+
+	rawLines := strings.Split(md, "\n")
+	var checks []Check
+	seen := map[string]bool{}
+	fence := ""
+	var cur *cols
+
+	for i := 0; i < len(rawLines); i++ {
+		line := strings.TrimSpace(rawLines[i])
+		if fence != "" {
+			if strings.HasPrefix(line, fence) {
+				fence = ""
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") {
+			fence = line[:3]
+			cur = nil
+			continue
+		}
+		if !strings.HasPrefix(line, "|") {
+			cur = nil
+			continue
+		}
+		if cur == nil {
+			if i+1 < len(rawLines) && tableSep.MatchString(strings.TrimSpace(rawLines[i+1])) {
+				if headers := parseRow(line); headers != nil {
+					if c, ok := detectCols(headers); ok {
+						cur = &c
+						i++ // 跳过分隔行
+					}
+				}
+			}
+			continue
+		}
+		cells := parseRow(line)
+		if len(cells) == 0 {
+			cur = nil
+			continue
+		}
+		get := func(idx int) string {
+			if idx < 0 || idx >= len(cells) {
+				return ""
+			}
+			return cells[idx]
+		}
+		idMatch := checkIDOnly.FindStringSubmatch(get(cur.id))
+		if idMatch == nil {
+			continue
+		}
+		id := idMatch[1]
+		if seen[id] {
+			return nil
+		}
+		w := get(cur.when)
+		t := get(cur.then)
+		if w == "" || t == "" {
+			return nil
+		}
+		g := get(cur.given)
+		if g == "" {
+			g = "满足测试环境与账号基线"
+		}
+		name := get(cur.name)
+		if name == "" {
+			name = id
+		}
+		checks = append(checks, Check{ID: id, N: name, G: g, W: w, T: t, ST: CheckTodo})
+		seen[id] = true
 	}
 	return checks
 }
