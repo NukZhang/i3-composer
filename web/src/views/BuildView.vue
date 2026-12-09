@@ -495,10 +495,14 @@ const acList = computed(() => {
   return { src: 'code', v: '', rows: [], stale: false };
 });
 
-// AC 在代码里的落点：测试文件里按「// TestXxx：AC-n」的注释对齐。
+// AC 在代码里的落点：测试文件里按「// TestXxx：AC-n」的注释对齐（支持 Go 与 Java JUnit 5 测试文件）。
 // 没有对应用例就如实显示「没找到」——那说明这条 AC 没被验。
+const isJavaVue = computed(() => !!curFiles.value['backend/pom.xml']);
+const acTestFile = computed(() => isJavaVue.value
+  ? 'backend/src/test/java/com/gzw/supervision/SupervisionApplicationTest.java'
+  : 'main_test.go');
 const acMap = computed(() => {
-  const tests = curFiles.value['main_test.go'] || '';
+  const tests = curFiles.value[acTestFile.value] || '';
   const decls = [...tests.matchAll(/\/\/\s*(\w+)：\s*(AC-\d+)/g)].map((m) => ({ fn: m[1], ac: m[2] }));
   const rows = acList.value.rows.length
     ? acList.value.rows
@@ -767,27 +771,41 @@ const acMap = computed(() => {
       </div>
     </div>
 
-    <!-- 生成说明（#96）：先把「这是什么生成的、边界在哪」摆出来，
-         再让人看文件。不这样的话，第一眼就是三个 Go 文件，人会以为
-         这是按自己的工作项定制的实现。 -->
+    <!-- 生成说明：如实展示当前源码的真实技术栈与生成器能力边界。 -->
     <div v-if="code.v && !approvedDesign && code.source !== '手动编辑'" class="card gennote">
       <div class="ch">
         <span v-html="icon('cpu', 11)" /><h3>这一版代码是怎么来的</h3>
         <span class="spacer" />
-        <span class="tag t-warn" style="font-size: 9px">生成器能力有限</span>
+        <span v-if="isJavaVue" class="tag t-ok" style="font-size: 9px">Vue 3 + Java Spring Boot 3</span>
+        <span v-else class="tag t-warn" style="font-size: 9px">生成器能力有限</span>
       </div>
-      <div class="small" style="line-height: 1.75">
-        当前生成器产出的是 <b>Go 单文件骨架</b>：记录结构、进程内存储、健康检查，以及列表 / 统计 / 生成三个接口；
-        资源名与字段按工作项标题选（例如标题里的「缴费单」→ <code>invoices</code>、「工单」→ <code>tickets</code>），
-        认不出来就用通用记录。它<b>不是</b>按本单元的规格实现的代码——
-        使用规格交付的 Story 可在工作项里审阅规格、设计和任务。
-      </div>
-      <div class="row wrap" style="gap: 5px; margin-top: 8px">
-        <span class="tag t-gray" style="font-size: 9px">语言：只有 Go（#91）</span>
-        <span class="tag t-gray" style="font-size: 9px">模板：单一骨架，无增量（#92 / #94）</span>
-        <span class="tag t-gray" style="font-size: 9px">口径：不写死业务费率与种子数据（#93）</span>
-        <span class="tag t-gray" style="font-size: 9px">质量闸：未覆盖「按规格实现」（#95）</span>
-      </div>
+      <template v-if="isJavaVue">
+        <div class="small" style="line-height: 1.75">
+          按 AD 架构声明产出 <b>Vue 3 (Vite + TypeScript) + Java Spring Boot 3 (JDK 21 / Maven)</b> 前后端一体化工程：
+          包含 <code>HealthController</code>、<code>InvestController</code>、4 条 JUnit 5 MockMvc 测试与 <code>frontend/src/App.vue</code>。
+          流水线在容器内真实执行离线 <code>vite build</code>、<code>mvn -o test</code> 与 <code>mvn -o package</code>（将前端静态产物内嵌至 Spring Boot Fat JAR，并按 <code>java -jar</code> 启动预览）。
+        </div>
+        <div class="row wrap" style="gap: 5px; margin-top: 8px">
+          <span class="tag t-ok" style="font-size: 9px">后端：Java 21 · Spring Boot 3.3.5</span>
+          <span class="tag t-ok" style="font-size: 9px">前端：Vue 3 · Vite 离线构建</span>
+          <span class="tag t-ok" style="font-size: 9px">测试：JUnit 5 MockMvc 离线真跑</span>
+          <span class="tag t-gray" style="font-size: 9px">业务明细可继续通过编辑器或 AI Spec Kit 迭代完善</span>
+        </div>
+      </template>
+      <template v-else>
+        <div class="small" style="line-height: 1.75">
+          当前生成器产出的是 <b>Go 单文件骨架</b>：记录结构、进程内存储、健康检查，以及列表 / 统计 / 生成三个接口；
+          资源名与字段按工作项标题选（例如标题里的「缴费单」→ <code>invoices</code>、「工单」→ <code>tickets</code>），
+          认不出来就用通用记录。它<b>不是</b>按本单元的规格实现的代码——
+          使用规格交付的 Story 可在工作项里审阅规格、设计和任务。
+        </div>
+        <div class="row wrap" style="gap: 5px; margin-top: 8px">
+          <span class="tag t-gray" style="font-size: 9px">语言：只有 Go（#91）</span>
+          <span class="tag t-gray" style="font-size: 9px">模板：单一骨架，无增量（#92 / #94）</span>
+          <span class="tag t-gray" style="font-size: 9px">口径：不写死业务费率与种子数据（#93）</span>
+          <span class="tag t-gray" style="font-size: 9px">质量闸：未覆盖「按规格实现」（#95）</span>
+        </div>
+      </template>
     </div>
 
     <!-- 规格交付的验收落点由批准设计和验证页的场景追踪提供。旧骨架继续按测试注释匹配。 -->
@@ -801,7 +819,7 @@ const acMap = computed(() => {
         <div v-for="a in acMap" :key="a.id" class="acmap-row">
           <span class="mono small" :class="a.fn ? 'ok' : 'miss'">{{ a.id }}</span>
           <span class="small" style="flex: 1">{{ a.n || '—' }}</span>
-          <button v-if="a.fn" class="btn small" @click="path = 'main_test.go'">
+          <button v-if="a.fn" class="btn small" @click="path = acTestFile">
             <span class="mono" style="font-size: 10px">{{ a.fn }}</span>
           </button>
           <span v-else class="tag t-warn" style="font-size: 9px">代码里没有对应用例</span>
