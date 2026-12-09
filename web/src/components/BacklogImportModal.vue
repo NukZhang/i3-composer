@@ -8,6 +8,7 @@ import {
   backlogTemplate,
   downloadBacklogTemplate,
   parseBacklogMarkdown,
+  splitDataScopeList,
 } from '../backlog-md.js';
 
 const props = defineProps({
@@ -26,6 +27,9 @@ const fileInput = ref(null);
 const fileName = ref('backlog.md');
 const text = ref('');
 const note = ref('');
+const defaultData = ref('');
+const defaultAcceptBy = ref('BA 业务');
+const defaultComplyBy = ref('SA 系统');
 const syncProjection = ref(true);
 const dragging = ref(false);
 const submitting = ref(false);
@@ -111,6 +115,9 @@ async function submit() {
       text: text.value,
       note: note.value.trim(),
       syncProjection: syncProjection.value,
+      defaultData: splitDataScopeList(defaultData.value),
+      defaultAcceptBy: defaultAcceptBy.value.trim(),
+      defaultComplyBy: defaultComplyBy.value.trim(),
     });
     const s = res.summary || {};
     const detail = res.syncProjection
@@ -238,6 +245,26 @@ async function submit() {
                 在左侧选择文件或粘贴 backlog.md 后，这里实时展示解析结果与增量对照。
               </div>
             </div>
+          </div>
+        </div>
+
+        <div v-if="syncProjection" class="bk-imp-defaults">
+          <div class="small muted" style="margin-bottom: 6px">
+            默认准入补齐（仅对 backlog.md 中未单独写明数据范围 / 责任人的 Story 生效，便于导入后直接发起构建）
+          </div>
+          <div class="row wrap" style="gap: 8px">
+            <label class="bk-imp-field" style="flex: 1.5">
+              <span>默认数据范围（库表/字段，逗号分隔）</span>
+              <input v-model="defaultData" placeholder="例如：fg_01_invest, fg_02_version" />
+            </label>
+            <label class="bk-imp-field" style="flex: 0.8">
+              <span>默认验收人</span>
+              <input v-model="defaultAcceptBy" placeholder="BA 业务" />
+            </label>
+            <label class="bk-imp-field" style="flex: 0.8">
+              <span>默认合规背责人</span>
+              <input v-model="defaultComplyBy" placeholder="SA 系统" />
+            </label>
           </div>
         </div>
       </div>
@@ -406,5 +433,27 @@ async function submit() {
   color: var(--tx-0);
   font-size: 11.5px;
   width: 220px;
+}
+.bk-imp-defaults {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--line-c);
+  border-radius: 9px;
+  background: var(--bg-inset);
+}
+.bk-imp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--tx-7);
+}
+.bk-imp-field input {
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line-h);
+  background: var(--bg-editor);
+  color: var(--tx-0);
+  font-size: 11.5px;
 }
 </style>

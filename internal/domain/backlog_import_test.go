@@ -10,6 +10,9 @@ func TestParseBacklogMarkdownStandard(t *testing.T) {
 
 ## US-01 国企资产台账总览 [5pt] @x-fe
 - 验收口径：当监管人员按集团筛选资产时，则应返回汇总指标与穿透明细。
+- 数据范围：fg_01_invest, fg_02_version
+- 验收人：BA 业务
+- 合规背责人：SA 系统
 - [ ] T-011 资产总览统计接口 [3pt] @x-fe
 - [x] T-012 股权穿透树组件 [2pt] @x-ui
 
@@ -29,7 +32,9 @@ func TestParseBacklogMarkdownStandard(t *testing.T) {
 	if len(rep.Items) != 4 {
 		t.Fatalf("工作项条数=%d，期望 4", len(rep.Items))
 	}
-	if rep.Items[0].ID != "US-01" || rep.Items[0].Owner != "x-fe" || len(rep.Items[0].Accept) != 1 {
+	if rep.Items[0].ID != "US-01" || rep.Items[0].Owner != "x-fe" || len(rep.Items[0].Accept) != 1 ||
+		len(rep.Items[0].Data) != 2 || rep.Items[0].Data[0] != "fg_01_invest" ||
+		rep.Items[0].AcceptBy != "BA 业务" || rep.Items[0].ComplyBy != "SA 系统" {
 		t.Fatalf("Story 解析错误：%+v", rep.Items[0])
 	}
 	if rep.Items[1].Parent != "US-01" || rep.Items[1].Done {

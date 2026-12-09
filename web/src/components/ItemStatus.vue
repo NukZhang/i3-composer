@@ -8,7 +8,10 @@ import { computed } from 'vue';
 // 需求池那一列与这里读的是同一个结论，两边说法不一致就说明服务端投影出了问题，该修投影而不是改显示。
 const props = defineProps({
   status: { type: Object, required: true },
+  busy: { type: Boolean, default: false },
+  canRun: { type: Boolean, default: true },
 });
+const emit = defineEmits(['action']);
 
 const phaseCls = computed(() => {
   switch (props.status.phase) {
@@ -22,6 +25,8 @@ const unknown = computed(() => props.status.unknown || []);
 
 // 动作的 reason 非空表示「现在不能点」或「由谁来做」，这里如实显示，不藏按钮。
 function actionDisabled(action) {
+  if (props.busy) return true;
+  if (action.key === 'run' && !props.canRun) return true;
   return !!(action.reason && !action.key.startsWith('readonly'));
 }
 </script>
@@ -47,8 +52,14 @@ function actionDisabled(action) {
 
     <div v-if="status.actions?.length" class="row wrap status-actions">
       <template v-for="action in status.actions" :key="action.key">
-        <button type="button" class="btn small" :disabled="actionDisabled(action)"
-          :data-testid="'item-action-' + action.key">{{ action.label }}</button>
+        <button
+          type="button"
+          class="btn small"
+          :class="{ primary: action.key === 'run' && !actionDisabled(action) }"
+          :disabled="actionDisabled(action)"
+          :data-testid="'item-action-' + action.key"
+          @click="emit('action', action.key)"
+        >{{ action.label }}</button>
         <span v-if="action.reason" class="small muted" :data-testid="'item-action-reason-' + action.key">{{ action.reason }}</span>
       </template>
     </div>

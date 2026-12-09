@@ -29,9 +29,12 @@ func TestImportBacklogMarkdownAndIncrementalReplay(t *testing.T) {
 - [ ] T-101 确认数据脱敏分级清单 [2pt] @BA
 `
 	resp, out := h.do(t, http.MethodPost, "/api/backlog/import?pbc=gov", map[string]any{
-		"file": "智慧监管平台-backlog.md",
-		"text": v1MD,
-		"note": "导入初版 backlog.md",
+		"file":            "智慧监管平台-backlog.md",
+		"text":            v1MD,
+		"note":            "导入初版 backlog.md",
+		"defaultData":     []string{"fg_01_invest", "fg_02_version"},
+		"defaultAcceptBy": "BA 业务",
+		"defaultComplyBy": "SA 系统",
 	}, RoleBA)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("首次导入状态码=%d，期望 201，返回=%v", resp.StatusCode, out)
@@ -87,8 +90,9 @@ func TestImportBacklogMarkdownAndIncrementalReplay(t *testing.T) {
 	if len(bkVers) != 2 || bkVers[0].St != domain.StSuperseded || bkVers[1].V != "1.0.2" || bkVers[1].St != domain.StDraft {
 		t.Fatalf("Backlog 版本线状态不符：%+v", bkVers)
 	}
-	if us01 := view.Items["US-01"]; us01 == nil || us01.Title != "国企资产台账总览" || us01.Run != "running" || us01.PT != 5 {
-		t.Fatalf("已执行中的 US-01 不应被覆盖：%+v", us01)
+	if us01 := view.Items["US-01"]; us01 == nil || us01.Title != "国企资产台账总览" || us01.Run != "running" || us01.PT != 5 ||
+		len(us01.Data) != 2 || us01.AcceptBy != "BA 业务" || us01.ComplyBy != "SA 系统" {
+		t.Fatalf("已执行中的 US-01 应保留原值及导入默认准入字段：%+v", us01)
 	}
 	if t011 := view.Items["T-011"]; t011 == nil || t011.Title != "资产总览统计接口（支持按行业汇总）" || t011.PT != 4 {
 		t.Fatalf("未开始的 T-011 应被更新：%+v", t011)

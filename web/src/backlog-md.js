@@ -11,6 +11,16 @@ const RE_TASK = /^[-*]\s*(?:\[([ xX])\]\s*)?((?:T|TASK)-[A-Za-z0-9_-]{1,28})\s+(
 const RE_OWNER = /@([A-Za-z0-9_-]{1,32})\s*$/;
 const RE_POINTS = /\[(\d+)\s*(?:pt|点)?\]\s*$/i;
 const RE_ACCEPT = /^[-*]?\s*验收口径[：:]\s*(.+)$/;
+const RE_DATA = /^[-*]?\s*数据范围[：:]\s*(.+)$/;
+const RE_ACCEPT_BY = /^[-*]?\s*验收人[：:]\s*(.+)$/;
+const RE_COMPLY_BY = /^[-*]?\s*合规(?:背责)?人[：:]\s*(.+)$/;
+
+export function splitDataScopeList(raw) {
+  return String(raw || '')
+    .split(/[\n,，、;；]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
 
 function splitMeta(raw) {
   let rest = String(raw || '').trim();
@@ -104,7 +114,10 @@ export function parseBacklogMarkdown(md, existingItems = []) {
         }
         seen.set(id, lineNo);
         if (!pt) warnings.push(`第 ${lineNo} 行：Story ${id} 未标注估算点数（如 [5pt]）`);
-        const story = { id, kind: 'Story', parent: '', title, pt, owner, done: false, accept: [], line: lineNo };
+        const story = {
+          id, kind: 'Story', parent: '', title, pt, owner, done: false,
+          accept: [], data: [], acceptBy: '', complyBy: '', line: lineNo,
+        };
         items.push(story);
         currentStory = story;
         return;
@@ -128,6 +141,23 @@ export function parseBacklogMarkdown(md, existingItems = []) {
       if (am) {
         const text = am[1].trim();
         if (text) currentStory.accept.push(text);
+        return;
+      }
+      const dm = line.match(RE_DATA);
+      if (dm) {
+        currentStory.data.push(...splitDataScopeList(dm[1]));
+        return;
+      }
+      const ab = line.match(RE_ACCEPT_BY);
+      if (ab) {
+        const who = ab[1].trim();
+        if (who) currentStory.acceptBy = who;
+        return;
+      }
+      const cb = line.match(RE_COMPLY_BY);
+      if (cb) {
+        const who = cb[1].trim();
+        if (who) currentStory.complyBy = who;
         return;
       }
     }
@@ -156,6 +186,9 @@ export function parseBacklogMarkdown(md, existingItems = []) {
         owner,
         done,
         accept: [],
+        data: [],
+        acceptBy: '',
+        complyBy: '',
         line: lineNo,
       });
     }
@@ -226,11 +259,15 @@ export function backlogTemplate(unitName) {
 
 ## US-01 核心业务列表与查询 [5pt] @x-fe
 - 验收口径：当用户按条件筛选列表时，则应返回准确结果且分页一致。
+- 数据范围：biz_item.id, biz_item.status
+- 验收人：BA 业务
+- 合规背责人：SA 系统
 - [ ] T-011 列表查询接口与聚合逻辑 [3pt] @x-fe
 - [ ] T-012 列表页与筛选栏交互 [2pt] @x-ui
 
 ## US-02 业务流转与状态留痕 [5pt] @x-fe
 - 验收口径：当用户提交状态变更时，则应幂等落账并记录操作人与时间。
+- 数据范围：biz_item.status, biz_audit.log
 - [ ] T-021 状态流转接口与幂等校验 [3pt] @x-fe
 - [ ] T-022 回归测试用例 [2pt] @x-qa
 
