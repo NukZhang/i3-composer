@@ -95,7 +95,6 @@ func JavaVueFiles(s Spec) []File {
 
 	appYML := `server:
   address: 127.0.0.1
-  port: 8080
 
 spring:
   application:
@@ -110,8 +109,6 @@ management:
 
 	appJava := `package com.gzw.supervision;
 
-import java.util.HashMap;
-import java.util.Map;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.web.context.WebServerInitializedEvent;
@@ -133,14 +130,14 @@ public class SupervisionApplication {
         port = Integer.parseInt(addr.trim());
       }
     }
-    Map<String, Object> props = new HashMap<>();
-    props.put("server.address", host);
-    props.put("server.port", port);
-    app.setDefaultProperties(props);
+    // System properties 优先级高于 application.yml，确保部署器通过 ADDR 分配的随机端口始终生效。
+    System.setProperty("server.address", host);
+    System.setProperty("server.port", String.valueOf(port));
 
     final String listenHost = host;
     app.addListeners((ApplicationListener<WebServerInitializedEvent>) event -> {
       System.err.println("listen=" + listenHost + ":" + event.getWebServer().getPort());
+      System.err.flush();
     });
     app.run(args);
   }
