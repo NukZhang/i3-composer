@@ -66,6 +66,32 @@ func TestPBCTagRejectsMissingAcceptance(t *testing.T) {
 	}
 }
 
+func TestPBCTagAfterLegacyCheckDefinition(t *testing.T) {
+	h := newHarness(t)
+	seedTagCandidate(t, h, "fee")
+	const head = "1.0.1"
+	const tagURL = "/api/units/fee/tag"
+	if _, err := h.st.Append(t.Context(), "fee", store.FactCheckDefined, "i3-pipeline", map[string]any{
+		"commit": head,
+		"items":  []domain.Check{{ID: "AT-01", ST: domain.CheckTodo}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if resp, out := h.do(t, http.MethodGet, "/api/state?pbc=fee", nil, RoleBA); resp.StatusCode != 200 || out["checkCommit"] != head {
+		t.Fatalf("验证页应读到清单绑定的旧提交：%d %v", resp.StatusCode, out["checkCommit"])
+	}
+	if resp, out := h.do(t, http.MethodPost, tagURL, nil, RoleSA); resp.StatusCode != 400 || !strings.Contains(fmt.Sprint(out["error"]), "还差 1 条") {
+		t.Fatalf("补落待验清单仍应阻止打 tag：%d %v", resp.StatusCode, out)
+	}
+	if resp, out := h.do(t, http.MethodPost, "/api/checks/AT-01/decide?pbc=fee",
+		map[string]string{"commit": head, "st": "pass"}, RoleBA); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("应允许判定绑定同一旧提交的清单：%d %v", resp.StatusCode, out)
+	}
+	if resp, out := h.do(t, http.MethodPost, tagURL, nil, RoleSA); resp.StatusCode != http.StatusCreated || out["commit"] != head {
+		t.Fatalf("验收通过后只能固化本次提交：%d %v", resp.StatusCode, out)
+	}
+}
+
 func TestPBCStructureGateDistinguishesLegacyFromDraft(t *testing.T) {
 	h := newHarness(t)
 	taggedUnit(t, h, "fee")

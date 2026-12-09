@@ -8,10 +8,23 @@ import (
 // TestScopeScaffold 表示测试的证据范围仅限技术脚手架。
 const TestScopeScaffold = "scaffold"
 
+// ScaffoldNotice 也写入生成制品，用于识别旧账本中的模板占位。
+const ScaffoldNotice = "模板占位，非本单元口径"
+
 var (
 	checkHeader = regexp.MustCompile(`^(?:(?:#{1,6}|[-*+])[ \t]+)?((?:AT|AC)-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)(?:[ \t：:]+|$)(.*)$`)
 	checkParts  = regexp.MustCompile(`(?i)^(.*?)\bGiven\b[ :：]*(.*?)\bWhen\b[ :：]*(.*?)\bThen\b[ :：]*(.*)$`)
+	scaffoldAT  = regexp.MustCompile(`(?m)^[ \t]*>[ \t]*` + ScaffoldNotice)
 )
+
+// DeliveryChecksFromAT 要求 AT 正文具备有效条目。脚手架可以提供格式完整的草案，
+// 保留占位标识的正文即使另存或上传，也尚不能作为本次交付的验收标准。
+func DeliveryChecksFromAT(md string) []Check {
+	if scaffoldAT.MatchString(md) {
+		return nil
+	}
+	return ChecksFromAT(md)
+}
 
 // ChecksFromAT 读取带编号的 Given/When/Then。任何一条缺项或重复时整份待补，
 // 避免把部分清单误当成完整验收；围栏中的示例不参与。

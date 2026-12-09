@@ -131,6 +131,87 @@ func TestDeliveryKeepsManualPlanAndCreatesPendingChecks(t *testing.T) {
 	}
 }
 
+func TestDeliveryKeepsUploadedATAndCreatesPendingChecks(t *testing.T) {
+	ds := httptest.NewServer(newFakeState())
+	defer ds.Close()
+	ctx := t.Context()
+	log := store.New(dapr.New(ds.URL), "fake")
+	pipe, err := pipeline.New(log, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const unit = "visitor"
+	uploaded := domain.Version{
+		T: domain.AT, V: "1.0.1", St: domain.StDraft, Source: domain.SourceManualUpload, File: "visitor.md",
+		MD: "### AT-01 一次性凭证\n- Given：访客持有有效凭证\n- When：访客再次出示已使用的凭证\n- Then：系统拒绝通行",
+		DF: domain.DeriveRefs(domain.AT, func(domain.Artifact) string { return "" }),
+	}
+	if _, err := log.Append(ctx, unit, store.FactArtifactDrafted, "BA", uploaded); err != nil {
+		t.Fatal(err)
+	}
+	acts := &wf.Activities{D: wf.Deps{Log: log, Exec: pipe}}
+	in := wf.Input{ItemID: "US-01", PBC: unit, Title: "访客通行", Type: "feature", Mode: "fast"}
+	deliver := func(round string) {
+		t.Helper()
+		for i, run := range []func(context.Context, wf.StepInput) (wf.StepResult, error){acts.GenArtifacts, acts.Converge, acts.Commit} {
+			out, err := run(ctx, wf.StepInput{Input: in, Step: i, OpID: fmt.Sprintf("%s/%d", round, i)})
+			if err != nil || !out.OK {
+				t.Fatalf("%s 步骤 %d 失败：%+v %v", round, i, out, err)
+			}
+		}
+	}
+	project := func() *store.View {
+		t.Helper()
+		facts, err := log.Load(ctx, unit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		view, err := store.Project(unit, facts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	assertUpload := func(view *store.View, previousVersion string) {
+		t.Helper()
+		head := view.Commits[0]
+		got, _ := domain.Find(view.Versions, domain.AT, head.Tree[domain.AT])
+		if got.Source != uploaded.Source || got.MD != uploaded.MD || got.File != uploaded.File || got.St != domain.StAccepted || got.V == previousVersion {
+			t.Errorf("收敛提交应保留上传的 AT 正文、来源和文件名并推进版本，实际 %+v", got)
+		}
+		want := domain.Check{ID: "AT-01", N: "一次性凭证", G: "访客持有有效凭证", W: "访客再次出示已使用的凭证",
+			T: "系统拒绝通行", ST: domain.CheckTodo, Commit: head.No}
+		if view.CheckCommit != head.No || len(view.Checks) != 1 || view.Checks[0] != want {
+			t.Fatalf("提交应从上传的 AT 生成绑定 HEAD 的待验项，实际 %q %+v", view.CheckCommit, view.Checks)
+		}
+	}
+
+	deliver("upload")
+	view := project()
+	assertUpload(view, uploaded.V)
+	head := view.Commits[0]
+	if _, err := log.Append(ctx, unit, store.FactCheckDecided, "BA",
+		map[string]string{"id": "AT-01", "st": domain.CheckPass, "commit": head.No}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := acts.Commit(ctx, wf.StepInput{Input: in, Step: 2, OpID: "upload/2"})
+	if err != nil || !out.OK {
+		t.Fatalf("重试提交失败：%+v %v", out, err)
+	}
+	retried := project()
+	if retried.Seq != view.Seq+1 || len(retried.Checks) != 1 ||
+		retried.Checks[0].ST != domain.CheckPass || domain.CheckBlock(retried.Checks, head.No) != "" {
+		t.Fatalf("重试不得增加提交或抹掉已落账的验收结论：%+v", retried.Checks)
+	}
+
+	deliver("redeliver")
+	newView := project()
+	assertUpload(newView, head.Tree[domain.AT])
+	if newView.CheckCommit == head.No || domain.CheckBlock(newView.Checks, newView.Commits[0].No) == "" {
+		t.Fatal("新提交必须重验，才能通过清单门禁")
+	}
+}
+
 // fakeState 是一个内存版的 Dapr state store：只实现事实日志用到的读写。
 type fakeState struct {
 	mu    sync.Mutex
@@ -393,6 +474,7 @@ func TestDeliveryKeepsVisitorCriteriaSeparateFromScaffoldChecks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	pipe.Store = artifacts.New(t.TempDir())
 	const unit = "bvn1"
 	const title = "当访客预约到访则应生成一次性通行凭证"
 	const criterion = "当访客预约到访，则应生成一次性通行凭证并在过期后失效"
@@ -404,7 +486,7 @@ func TestDeliveryKeepsVisitorCriteriaSeparateFromScaffoldChecks(t *testing.T) {
 	}
 	acts := &wf.Activities{D: wf.Deps{Log: log, Exec: deliveryFixtureExecutor(t, pipe)}}
 	for i, step := range []func(context.Context, wf.StepInput) (wf.StepResult, error){
-		acts.GenArtifacts, acts.Converge, acts.Commit, acts.Test,
+		acts.GenArtifacts, acts.Converge, acts.Commit, acts.Test, acts.Build, acts.Verified,
 	} {
 		result, err := step(ctx, wf.StepInput{Input: in, Step: i, OpID: fmt.Sprintf("visitor/%d", i)})
 		if err != nil || !result.OK {
@@ -448,8 +530,8 @@ func TestDeliveryKeepsVisitorCriteriaSeparateFromScaffoldChecks(t *testing.T) {
 			}
 		}
 	}
-	if len(view.Checks) != 0 {
-		t.Errorf("机器生成的 AT 不能成为已确认的人工清单：%+v", view.Checks)
+	if len(view.Checks) != 0 || domain.CheckBlock(view.Checks, head.No) == "" {
+		t.Errorf("模板占位不能成为验收清单或满足打 tag 门禁：%+v", view.Checks)
 	}
 	var evidence map[string]any
 	for _, fact := range facts {
@@ -462,6 +544,47 @@ func TestDeliveryKeepsVisitorCriteriaSeparateFromScaffoldChecks(t *testing.T) {
 	if evidence["id"] != in.ItemID || evidence["commit"] != head.No ||
 		evidence["scope"] != "scaffold" || evidence["pass"] != float64(1) || evidence["total"] != float64(1) {
 		t.Errorf("机器测试应只记本提交的脚手架检查：%+v", evidence)
+	}
+}
+
+func TestDeliveryCommitsChecksFromGeneratedMaterialAT(t *testing.T) {
+	ds := httptest.NewServer(newFakeState())
+	defer ds.Close()
+	ctx := t.Context()
+	log := store.New(dapr.New(ds.URL), "fake")
+	pipe, err := pipeline.New(log, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const unit = "material"
+	acts := &wf.Activities{D: wf.Deps{Log: log, Exec: pipe}}
+	in := wf.Input{ItemID: "US-01", PBC: unit, Title: "材料入库", Type: "new", Mode: "fast",
+		Unit: &wf.UnitInfo{ID: unit, Kind: "pbc", Profile: domain.ProfileMaterialInbound}}
+	for i, step := range []func(context.Context, wf.StepInput) (wf.StepResult, error){acts.GenArtifacts, acts.Converge, acts.Commit} {
+		result, err := step(ctx, wf.StepInput{Input: in, Step: i, OpID: fmt.Sprintf("material/%d", i)})
+		if err != nil || !result.OK {
+			t.Fatalf("第 %d 步失败：%+v, %v", i, result, err)
+		}
+	}
+	facts, err := log.Load(ctx, unit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := store.Project(unit, facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := view.Commits[0]
+	at, _ := domain.Find(view.Versions, domain.AT, head.Tree[domain.AT])
+	parsed := domain.ChecksFromAT(at.MD)
+	if len(parsed) != 5 || view.CheckCommit != head.No || len(view.Checks) != len(parsed) {
+		t.Fatalf("生成的材料入库 AT 应在提交时固化五条验收，实际 %+v", view.Checks)
+	}
+	for i, want := range parsed {
+		want.Commit = head.No
+		if view.Checks[i] != want {
+			t.Errorf("清单应对应提交中的 AT 条目：实际 %+v，预期 %+v", view.Checks[i], want)
+		}
 	}
 }
 

@@ -101,7 +101,7 @@ func (s *Server) uploadArtifact(w http.ResponseWriter, r *http.Request, c reqCtx
 	}
 	ver := domain.Version{
 		T: t, V: nv, At: nowStamp(), By: by,
-		Source: "手动上传", DF: domain.DeriveRefs(t, latest), St: domain.StDraft,
+		Source: domain.SourceManualUpload, DF: domain.DeriveRefs(t, latest), St: domain.StDraft,
 		MD: text, Note: note, File: name,
 	}
 	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactArtifactDrafted, by, ver); err != nil {

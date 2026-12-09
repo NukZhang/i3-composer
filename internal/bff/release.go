@@ -169,9 +169,7 @@ func (s *Server) tagUnit(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	}
 	// 4. 验收清单是 HEAD 这一版的，并且全验过。
 	//
-	// 「没有清单」不等于「不用验收」：清单随 AT 制品里的 AC 进账本
-	// （见 pipeline.Doc），一条都没有说明这个单元还没出过 AT——
-	// 机器测试过了也不代表人验过（#70）。
+	// 模板占位或缺少验收条目的提交也可能通过机器测试，仍需检查真人验收。
 	if block := domain.CheckBlock(v.Checks, head.No); block != "" {
 		return fmt.Errorf("%w：%s，不能打 tag", errBadRequest, block)
 	}

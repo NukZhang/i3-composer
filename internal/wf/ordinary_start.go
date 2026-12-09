@@ -140,7 +140,7 @@ func CheckOrdinarySpecRun(v *store.View, it *store.Item) error {
 			changed[artifact] = changed[artifact] || changed[ref.T]
 		}
 		if (artifact == domain.AT || artifact == domain.Code) && changed[artifact] &&
-			ver.Source != domain.SourceManual && !keepSpecContent(v, it.Type, ver) {
+			!keepManualContent(ver) && !keepSpecContent(v, it.Type, ver) {
 			return fmt.Errorf("%w：普通交付会覆盖规格制品 %s，请先确认后续维护方式", ErrOrdinaryStartConflict, artifact)
 		}
 	}

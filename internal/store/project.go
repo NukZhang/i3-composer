@@ -1149,6 +1149,11 @@ func apply(v *View, f Fact) error {
 			}
 		}
 		v.Checks = out
+		if fresh {
+			// 旧提交可以在验证阶段补落整份清单。验证页和判定接口
+			// 都需要读到这条事实锁定的提交号。
+			v.CheckCommit = p.Commit
+		}
 
 	case FactCheckDecided:
 		var p struct {

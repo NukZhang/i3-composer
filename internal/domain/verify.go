@@ -37,7 +37,7 @@ const (
 // CheckBlock 说明验收清单凭什么挡住打 tag。返回空串表示放行。
 //
 // 清单必须「有、是这一版的、全验过」三件齐了才算数：
-//   - 没有清单：新拆出来的单元还没出过 AT，机器测试过了也不代表人验过；
+//   - 没有清单：当前提交缺少有效验收项，机器测试过了也不代表人验过；
 //   - 出自别的提交：清单跟着旧版本走，验的不是这一版；
 //   - 还有 todo / fail：没验完或验不过。
 //
@@ -45,7 +45,7 @@ const (
 // 一条看不懂的记录当成通过。
 func CheckBlock(list []Check, head string) string {
 	if len(list) == 0 {
-		return "没有验收清单：本单元还没出过 AT，清单随 AT 制品的 AC 进账本"
+		return "没有验收清单：当前提交没有可用的验收项"
 	}
 	var todo, fail int
 	for _, c := range list {

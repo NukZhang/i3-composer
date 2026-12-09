@@ -9,8 +9,6 @@ import (
 	"github.com/zhangkun/i3-composer/internal/domain"
 )
 
-const scaffoldNotice = "模板占位，非本单元口径"
-
 // ScaffoldHealthTest 区分执行过的脚手架健康检查和人工补充的业务测试。
 const ScaffoldHealthTest = "TestScaffoldHealthz"
 
@@ -65,14 +63,14 @@ func splitCondition(line string) (condition, outcome string, ok bool) {
 
 func (s Spec) scaffoldHeader(kind string) string {
 	return fmt.Sprintf("# %s · %s · %s\n\n> %s。业务实现和测试待补。\n\n",
-		s.UnitName, s.Title, kind, scaffoldNotice)
+		s.UnitName, s.Title, kind, domain.ScaffoldNotice)
 }
 
 func (s Spec) scaffoldDocs() map[domain.Artifact]string {
 	criteria, unparsed := s.scaffoldCriteria()
 	var at, backlog strings.Builder
 	at.WriteString(s.scaffoldHeader("验收草案"))
-	at.WriteString("以下按工作项的验收输入整理，供 BA 确认。只有人工 AT 会进入验收清单。\n\n")
+	at.WriteString("以下按工作项的验收输入整理。请在「方案 → AT」改写为本单元的验收标准并移除占位标识，或上传有效的 AT .md 文件，再发起交付。\n\n")
 	backlog.WriteString(s.scaffoldHeader("Backlog"))
 	fmt.Fprintf(&backlog, "## Story\n\n- [ ] US-%s %s\n\n## Task\n\n", s.UnitID, s.Title)
 	for _, a := range criteria {

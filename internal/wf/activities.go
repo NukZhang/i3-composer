@@ -218,9 +218,17 @@ func (a *Activities) verifySnapshot(ctx context.Context, in StepInput) (StepResu
 			return StepResult{}, err
 		}
 	} else {
-		// 规格场景已随提交绑定。其余交付继续在验证时定义清单（#70）。
-		if err := a.defineChecks(ctx, in, a.unitOf(ctx, in.Input), head.No); err != nil {
-			return StepResult{}, err
+		before := []store.PendingFact{{Type: store.FactItemWaiting, Payload: map[string]any{"id": in.ItemID}}}
+		unit := a.unitOf(ctx, in.Input)
+		if domain.ParseKind(unit.Kind) == domain.KindAgent {
+			if err := a.defineChecks(ctx, in, unit, head.No); err != nil {
+				return StepResult{}, err
+			}
+		} else if checks := legacyHeadChecks(v, head); len(checks) > 0 {
+			// 兼容在升级前提交、升级后才验证的单元。清单与验证完成
+			// 共用一次 CAS，避免并发提交或人工判定后补入旧清单。
+			before = append(before, store.PendingFact{Type: store.FactCheckDefined,
+				Payload: map[string]any{"commit": head.No, "items": checks}})
 		}
 		// 到发布闸了、等人打 tag：这一步以前只在旧流程里跑，五步收口后漏掉了，
 		// 账上没有这条事实，投影只能拿测试结果猜「等打 tag」（#161）。
@@ -230,7 +238,7 @@ func (a *Activities) verifySnapshot(ctx context.Context, in StepInput) (StepResu
 		if _, err := a.logOf(in.Input).AppendOp(ctx, in.PBC, in.OpID+"/verified",
 			store.FactItemVerified, "i3-pipeline", p, store.AppendCondition{
 				AfterSeq: v.Seq,
-				Before:   []store.PendingFact{{Type: store.FactItemWaiting, Payload: map[string]any{"id": in.ItemID}}},
+				Before:   before,
 			}); err != nil {
 			return StepResult{}, err
 		}
@@ -253,6 +261,20 @@ func (a *Activities) verifySnapshot(ctx context.Context, in StepInput) (StepResu
 	})
 	return StepResult{OK: true, Step: in.Step, CommitNo: head.No,
 		Detail: "已可交付 · " + head.No + "（待打 tag）"}, nil
+}
+
+func legacyHeadChecks(v *store.View, head domain.Commit) []domain.Check {
+	if head.Tag != "" || (v.CheckCommit == head.No && len(v.Checks) > 0) {
+		return nil
+	}
+	if _, isSpec := v.SpecCommits[head.No]; isSpec {
+		return nil
+	}
+	at, ok := domain.Find(v.Versions, domain.AT, head.Tree[domain.AT])
+	if !ok || at.V == "" || at.Source == domain.SourceSpecGenerated {
+		return nil
+	}
+	return domain.DeliveryChecksFromAT(at.MD)
 }
 
 // Blocked 记录「卡住了」。它不是错误：流程正常停在等人或等修复，
@@ -457,9 +479,10 @@ func generationInput(unit UnitInfo, in Input, item *store.Item) GenerationInput 
 	return input
 }
 
-// 人工方案由负责角色编辑。流水线收敛时只重接这些制品的引用。
+// 人工方案由负责角色维护。AT 文件上传也是人工维护，流水线只重接其引用。
 func manualPlan(v domain.Version) bool {
-	return v.Source == domain.SourceManual && (v.T == domain.PRD || v.T == domain.AD || v.T == domain.AT)
+	return (v.Source == domain.SourceManual && (v.T == domain.PRD || v.T == domain.AD || v.T == domain.AT)) ||
+		(v.T == domain.AT && v.Source == domain.SourceManualUpload)
 }
 
 // 人工代码提交后仍由人维护，生成器只更新引用，避免脚手架覆盖已有实现。
@@ -580,6 +603,7 @@ func (a *Activities) Converge(ctx context.Context, in StepInput) (StepResult, er
 				keepSpecContent(v, in.Type, prev) {
 				ver.MD, ver.Files, ver.By, ver.Source = prev.MD, prev.Files, prev.By, prev.Source
 				ver.PrototypeImportSeq = prev.PrototypeImportSeq
+				ver.File = prev.File
 				ver.Note = "保留人工制品内容，按上游最新版本更新引用"
 			} else if a.D.Exec != nil {
 				if s.T == domain.Code {
@@ -611,7 +635,7 @@ func (a *Activities) Converge(ctx context.Context, in StepInput) (StepResult, er
 	return StepResult{OK: false, Step: in.Step, Detail: "8 轮后仍有制品过期，依赖配置可能有环"}, nil
 }
 
-// defineChecks 把这一版 AT 里的 AC 落成待验清单，绑定到 HEAD。
+// defineChecks 维护定义型 Agent 的既有清单入口，绑定到 HEAD。
 //
 // 落点选在「五步跑完」而不是生成/提交：只有到这里 HEAD 才是这一轮最终的那一版，
 // 清单绑错了提交，tag 闸就会一直说「清单是旧提交的」。
@@ -745,16 +769,20 @@ func (a *Activities) Commit(ctx context.Context, in StepInput) (StepResult, erro
 		}
 	} else if domain.ParseKind(a.unitOf(ctx, in.Input).Kind) != domain.KindAgent {
 		at, _ := domain.Find(v.Versions, domain.AT, tree[domain.AT])
-		if manualPlan(at) {
-			payload.Checks = domain.ChecksFromAT(at.MD)
-		} else if sameCommittedSpecAcceptance(v, at) {
+		switch {
+		case sameCommittedSpecAcceptance(v, at):
 			payload.Checks = append([]domain.Check(nil), v.Checks...)
 			for i := range payload.Checks {
 				c := &payload.Checks[i]
 				c.Commit, c.ST, c.RetestItem = "", domain.CheckTodo, ""
 			}
-		} else if item := v.Items[in.ItemID]; item != nil {
-			payload.Checks = legacyRepairChecks(v, item.Repair)
+		case at.Source != domain.SourceSpecGenerated:
+			payload.Checks = domain.DeliveryChecksFromAT(at.MD)
+		}
+		if len(payload.Checks) == 0 && !manualPlan(at) {
+			if item := v.Items[in.ItemID]; item != nil {
+				payload.Checks = legacyRepairChecks(v, item.Repair)
+			}
 		}
 	}
 	if _, err := a.logOf(in.Input).AppendOp(ctx, pbc, in.OpID+"/commit",

@@ -26,3 +26,13 @@ func TestChecksFromAT(t *testing.T) {
 		}
 	}
 }
+
+func TestDeliveryChecksFromATRejectsScaffoldEvenWithCompleteCriteria(t *testing.T) {
+	const valid = "### AT-01 余量不足\n- Given: 余量为零\n- When: 提交单据\n- Then: 拒绝请求\n"
+	if len(DeliveryChecksFromAT(valid)) != 1 {
+		t.Fatal("完整条目应该进入交付清单")
+	}
+	if len(DeliveryChecksFromAT("# 验收草案\n\n> "+ScaffoldNotice+"。业务实现和测试待补。\n\n"+valid)) != 0 {
+		t.Fatal("保留标识的模板占位即使含完整条目也不能用于验收")
+	}
+}

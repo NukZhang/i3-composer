@@ -151,6 +151,11 @@ function sel(i) {
   S.vIdx = i;
   bugOpen.value = false;
 }
+function openAT() {
+  S.editArt = 'at';
+  S.planTab = 'edit';
+  S.view = 'plan';
+}
 function openRepair(id) {
   S.itemId = id;
   S.view = 'item';
@@ -279,7 +284,12 @@ function pushDefect(d) {
   </div>
 
   <div v-if="!checks.length" class="card">
-    <div class="empty">这个单元还没有验收清单。清单随 AT 制品里的验收标准（AC-1..AC-5）进账本——没有清单就不能打 tag。</div>
+    <div v-if="agentUnit" class="empty">这个 Agent 单元还没有验收清单。</div>
+    <div v-else class="empty">
+      <p>当前提交没有可用的验收清单。使用 AT 模板时，请改写为本单元的验收标准并移除占位标识。</p>
+      <p>在「方案 → AT」保存草稿或上传 .md 文件。每条用 AT-01 或 AC-01 等编号，并写清 Given、When、Then。重新发起交付后，回到这里逐项验收，通过后即可打 tag。</p>
+      <button class="btn small" type="button" @click="openAT">打开 AT 方案</button>
+    </div>
   </div>
 
   <template v-else>

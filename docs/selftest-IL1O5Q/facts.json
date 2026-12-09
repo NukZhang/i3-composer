@@ -1,0 +1,68 @@
+{
+  "scaffold": {
+    "commit": "1.0.1",
+    "at": "1.0.4",
+    "checks": 0,
+    "tagStatus": 400
+  },
+  "upload": {
+    "seq": 36,
+    "at": "1.0.5",
+    "file": "visitor-at.md",
+    "source": "手动上传"
+  },
+  "delivery": {
+    "seq": 60,
+    "commit": "1.0.2",
+    "at": "1.0.8",
+    "check": "AT-01",
+    "status": "todo",
+    "tagStatus": 400
+  },
+  "decision": {
+    "seq": 68,
+    "check": "AT-01",
+    "status": "pass"
+  },
+  "tag": {
+    "seq": 70,
+    "commit": "1.0.2",
+    "name": "v1.0.0",
+    "status": 201
+  },
+  "unit": "at-check-il1o5qproof",
+  "recordedEvidence": {
+    "placeholderCommit": {
+      "seq": 28,
+      "checkCount": 0
+    },
+    "retainedAT": {
+      "seq": 53,
+      "bodySHA256": "af98f68b94b15c619770e9f2f19c7a4c550fa660b413726b992dd05394170fff"
+    },
+    "commit": {
+      "seq": 60,
+      "treeSHA": "sha256:8a3e62540bce",
+      "checks": [
+        {
+          "t": "系统拒绝通行",
+          "st": "todo",
+          "id": "AT-01",
+          "n": "一次性凭证",
+          "g": "访客持有已使用的凭证",
+          "w": "访客再次出示凭证"
+        }
+      ]
+    },
+    "tagGate": {
+      "seq": 69,
+      "commit": "1.0.2",
+      "checks": {
+        "total": 1,
+        "pass": 1,
+        "fail": 0,
+        "todo": 0
+      }
+    }
+  }
+}
