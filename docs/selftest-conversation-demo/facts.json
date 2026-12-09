@@ -1,0 +1,15 @@
+{
+  "actor": "BA",
+  "factTypes": [
+    "session.created",
+    "session.bound",
+    "message.posted",
+    "session.turn.started",
+    "session.appended"
+  ],
+  "ledgerContainsTranscriptText": false,
+  "privateMessageDigestVerified": true,
+  "privateTranscriptDigestVerified": true,
+  "projectSeedCount": 1,
+  "sessionAndOwnerVerified": true
+}

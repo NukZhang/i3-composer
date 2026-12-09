@@ -1,0 +1,13 @@
+{
+  "repeatedUpSamePassword": true,
+  "stopRetainedVolumes": 6,
+  "stopReleasedLoopbackPort": true,
+  "restoredFactsMatch": true,
+  "cleanRepeated": true,
+  "remaining": {
+    "containers": 0,
+    "networks": 0,
+    "volumes": 0
+  },
+  "loopbackPortClosed": true
+}

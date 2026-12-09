@@ -1,0 +1,17 @@
+[
+  {
+    "internal": true,
+    "subnet": "10.245.197.16/28",
+    "members": 2
+  },
+  {
+    "internal": true,
+    "subnet": "10.245.197.0/28",
+    "members": 5
+  },
+  {
+    "internal": false,
+    "subnet": "10.245.197.32/28",
+    "members": 1
+  }
+]

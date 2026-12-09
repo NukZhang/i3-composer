@@ -1,0 +1,25 @@
+{
+  "role": "BA",
+  "project": "il1o7n-demo",
+  "goalCreated": 201,
+  "messageAccepted": 202,
+  "sameSessionAndDispatch": true,
+  "persistedTurns": 1,
+  "privateEvents": 200,
+  "responseMarkedSynthetic": true,
+  "draftVersion": "sha256:0eb3e2099078848e32f48c6aa55cf3a0ff877afbe4522e89aae8a1c60b8051b5",
+  "draftVersionMatchesUI": true,
+  "publicTimeline": {
+    "connectedBeforeGoal": true,
+    "heartbeatAfterReply": true,
+    "privateEvents": 0
+  },
+  "anonymous": 401,
+  "missingSignedCookie": 403,
+  "wrongProject": 403,
+  "wrongRole": 403,
+  "crossOrigin": 403,
+  "clientIdentityHeadersDiscarded": true,
+  "genericFacts": 403,
+  "externalBrowserOrigins": 0
+}

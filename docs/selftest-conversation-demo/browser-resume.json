@@ -1,0 +1,17 @@
+{
+  "role": "BA",
+  "project": "il1o7n-demo",
+  "restored": true,
+  "sameSessionAndDispatch": true,
+  "persistedTurns": 1,
+  "privateEvents": 200,
+  "responseMarkedSynthetic": true,
+  "anonymous": 401,
+  "missingSignedCookie": 403,
+  "wrongProject": 403,
+  "wrongRole": 403,
+  "crossOrigin": 403,
+  "clientIdentityHeadersDiscarded": true,
+  "genericFacts": 403,
+  "externalBrowserOrigins": 0
+}

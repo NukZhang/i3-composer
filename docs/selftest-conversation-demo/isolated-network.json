@@ -1,0 +1,265 @@
+{
+  "platform": "macOS Docker Desktop Engine 29.8.2 / LinuxKit",
+  "nativeLinux": "unverified",
+  "bridges": [
+    {
+      "name": "private",
+      "internal": true,
+      "ipv6": false,
+      "ipv4Mode": "isolated",
+      "ipv6Mode": "isolated",
+      "bridge": "br-4baba7f2d027",
+      "members": [
+        "app-1",
+        "daprd-1",
+        "placement-1",
+        "redis-1",
+        "scheduler-1"
+      ]
+    },
+    {
+      "name": "application",
+      "internal": true,
+      "ipv6": false,
+      "ipv4Mode": "isolated",
+      "ipv6Mode": "isolated",
+      "bridge": "br-2462c6c61d5d",
+      "members": [
+        "app-1",
+        "gateway-1"
+      ]
+    },
+    {
+      "name": "ingress",
+      "internal": false,
+      "ipv6": false,
+      "ipv4Mode": null,
+      "ipv6Mode": null,
+      "bridge": "br-26c4e6485774",
+      "members": [
+        "gateway-1"
+      ]
+    }
+  ],
+  "services": [
+    {
+      "service": "app",
+      "ports": [],
+      "networks": [
+        "application",
+        "private"
+      ]
+    },
+    {
+      "service": "daprd",
+      "ports": [],
+      "networks": [
+        "private"
+      ]
+    },
+    {
+      "service": "gateway",
+      "ports": [
+        {
+          "ip": "127.0.0.1",
+          "port": "18797"
+        }
+      ],
+      "networks": [
+        "application",
+        "ingress"
+      ]
+    },
+    {
+      "service": "model",
+      "ports": [],
+      "networks": []
+    },
+    {
+      "service": "placement",
+      "ports": [],
+      "networks": [
+        "private"
+      ]
+    },
+    {
+      "service": "project",
+      "ports": [],
+      "networks": [
+        "private"
+      ]
+    },
+    {
+      "service": "redis",
+      "ports": [],
+      "networks": [
+        "private"
+      ]
+    },
+    {
+      "service": "scheduler",
+      "ports": [],
+      "networks": [
+        "private"
+      ]
+    },
+    {
+      "service": "volumes",
+      "ports": [],
+      "networks": [
+        "none"
+      ]
+    }
+  ],
+  "vm": {
+    "scope": "Desktop Engine LinuxKit VM host namespace",
+    "bridges": {
+      "private": {
+        "bridge": "br-4baba7f2d027",
+        "ipv4": false,
+        "globalIPv6": false,
+        "linkLocalIPv6": true
+      },
+      "application": {
+        "bridge": "br-2462c6c61d5d",
+        "ipv4": false,
+        "globalIPv6": false,
+        "linkLocalIPv6": true
+      }
+    },
+    "endpoints": [
+      {
+        "service": "app",
+        "network": "application",
+        "ip": "10.245.197.17",
+        "port": 8080,
+        "tcpHandshake": true,
+        "routeInterface": "eth0",
+        "http": null
+      },
+      {
+        "service": "app",
+        "network": "private",
+        "ip": "10.245.197.5",
+        "port": 8080,
+        "tcpHandshake": true,
+        "routeInterface": "eth0",
+        "http": null
+      },
+      {
+        "service": "daprd",
+        "network": "private",
+        "ip": "10.245.197.4",
+        "port": 3500,
+        "tcpHandshake": true,
+        "routeInterface": "eth0"
+      },
+      {
+        "service": "placement",
+        "network": "private",
+        "ip": "10.245.197.1",
+        "port": 50005,
+        "tcpHandshake": true,
+        "routeInterface": "eth0"
+      },
+      {
+        "service": "redis",
+        "network": "private",
+        "ip": "10.245.197.2",
+        "port": 6379,
+        "tcpHandshake": true,
+        "routeInterface": "eth0"
+      },
+      {
+        "service": "scheduler",
+        "network": "private",
+        "ip": "10.245.197.3",
+        "port": 50006,
+        "tcpHandshake": true,
+        "routeInterface": "eth0"
+      }
+    ]
+  },
+  "hostHTTP": [
+    {
+      "ip": "10.245.197.17",
+      "interface": "utun24",
+      "http": "000"
+    },
+    {
+      "ip": "10.245.197.5",
+      "interface": "utun24",
+      "http": "000"
+    }
+  ],
+  "backendIPv6": [
+    {
+      "service": "app",
+      "ipv6BeyondLoopback": 0
+    },
+    {
+      "service": "daprd",
+      "ipv6BeyondLoopback": 0
+    },
+    {
+      "service": "placement",
+      "ipv6BeyondLoopback": 0
+    },
+    {
+      "service": "redis",
+      "ipv6BeyondLoopback": 0
+    },
+    {
+      "service": "scheduler",
+      "ipv6BeyondLoopback": 0
+    }
+  ],
+  "hostTcpAfterCleanup": {
+    "scope": "macOS Desktop host",
+    "bridges": {},
+    "endpoints": [
+      {
+        "service": "app",
+        "network": "application",
+        "ip": "10.245.197.17",
+        "port": 8080,
+        "reachable": true
+      },
+      {
+        "service": "app",
+        "network": "private",
+        "ip": "10.245.197.5",
+        "port": 8080,
+        "reachable": true
+      },
+      {
+        "service": "daprd",
+        "network": "private",
+        "ip": "10.245.197.4",
+        "port": 3500,
+        "reachable": true
+      },
+      {
+        "service": "placement",
+        "network": "private",
+        "ip": "10.245.197.2",
+        "port": 50005,
+        "reachable": true
+      },
+      {
+        "service": "redis",
+        "network": "private",
+        "ip": "10.245.197.1",
+        "port": 6379,
+        "reachable": true
+      },
+      {
+        "service": "scheduler",
+        "network": "private",
+        "ip": "10.245.197.3",
+        "port": 50006,
+        "reachable": true
+      }
+    ]
+  }
+}

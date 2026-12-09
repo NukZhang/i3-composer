@@ -1,0 +1,17 @@
+{
+  "actor": "BA",
+  "draftVersion": "sha256:0eb3e2099078848e32f48c6aa55cf3a0ff877afbe4522e89aae8a1c60b8051b5",
+  "draftVersionMatchesBrowser": true,
+  "factTypes": [
+    "session.created",
+    "session.bound",
+    "message.posted",
+    "session.turn.started",
+    "session.appended"
+  ],
+  "ledgerContainsTranscriptText": false,
+  "privateMessageDigestVerified": true,
+  "privateTranscriptDigestVerified": true,
+  "projectSeedCount": 1,
+  "sessionAndOwnerVerified": true
+}

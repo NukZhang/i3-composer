@@ -1,0 +1,114 @@
+name: i3-il1o7n-conversation-demo
+
+services:
+  volumes:
+    image: i3-il1o7n-conversation-demo-tool:local
+    pull_policy: never
+    command: [prepare]
+    network_mode: none
+    volumes:
+      - app-secrets:/vol/app-secrets
+      - gateway-secrets:/vol/gateway-secrets
+      - transcripts:/vol/transcripts
+      - artifacts:/vol/artifacts
+      - scheduler-data:/vol/scheduler
+  redis:
+    extends: {file: ../feishu-pilot/compose.yml, service: redis}
+  placement:
+    extends: {file: ../feishu-pilot/compose.yml, service: placement}
+  scheduler:
+    extends: {file: ../feishu-pilot/compose.yml, service: scheduler}
+  daprd:
+    extends: {file: ../feishu-pilot/compose.yml, service: daprd}
+    command:
+      - ./daprd
+      - --app-id=i3-il1o7n-conversation-demo
+      - --app-port=8080
+      - --app-channel-address=app
+      - --dapr-http-port=3500
+      - --dapr-grpc-port=50001
+      - --placement-host-address=placement:50005
+      - --scheduler-host-address=scheduler:50006
+      - --resources-path=/components
+      - --log-level=warn
+  app:
+    extends: {file: ../feishu-pilot/compose.yml, service: app}
+    environment:
+      LEDGER_PREFIX: il1o7n-conversation-demo/
+      WORKFLOW_NAME: delivery_il1o7n_conversation_demo
+    volumes:
+      - app-secrets:/run/i3-secrets:ro
+  project:
+    image: i3-il1o7n-conversation-demo-tool:local
+    pull_policy: never
+    user: "65532:65532"
+    command: [seed]
+    depends_on:
+      app: {condition: service_healthy}
+    networks: [private]
+  model:
+    image: ${PILOT_APP_IMAGE:?}
+    pull_policy: never
+    user: "65532:65532"
+    entrypoint: ["node", "/fixture/model.cjs"]
+    network_mode: "service:app"
+    read_only: true
+    volumes:
+      - ../feishu-pilot/smoke/model.cjs:/fixture/model.cjs:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8081/').then(r=>{if(r.status!==404)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 2s
+      retries: 10
+  gateway:
+    image: i3-il1o7n-conversation-demo-tool:local
+    pull_policy: never
+    user: "65532:65532"
+    command: [gateway]
+    depends_on:
+      project: {condition: service_completed_successfully}
+      model: {condition: service_healthy}
+    networks: [application, ingress]
+    ports: ["127.0.0.1:18797:18797"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - gateway-secrets:/run/demo-gateway:ro
+
+networks:
+  # 小网段供单机试点使用，避免为两个内网各占一个 Docker 默认大网段。
+  # 隔离网关模式避免给后端网桥分配子网的宿主网关地址。
+  private:
+    driver: bridge
+    internal: true
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+      com.docker.network.bridge.gateway_mode_ipv6: isolated
+    ipam:
+      config: [{subnet: 10.245.197.0/28}]
+  application:
+    driver: bridge
+    internal: true
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+      com.docker.network.bridge.gateway_mode_ipv6: isolated
+    ipam:
+      config: [{subnet: 10.245.197.16/28}]
+  # Docker Desktop 不会从纯 internal 网络发布端口。只有网关加入这个桥。
+  ingress:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+    ipam:
+      config: [{subnet: 10.245.197.32/28}]
+
+volumes:
+  app-secrets: {}
+  gateway-secrets: {}
+  redis-data: {}
+  scheduler-data: {}
+  transcripts: {}
+  artifacts: {}

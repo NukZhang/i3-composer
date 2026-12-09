@@ -1,0 +1,70 @@
+[
+  {
+    "service": "app",
+    "ports": [],
+    "networks": [
+      "application",
+      "private"
+    ]
+  },
+  {
+    "service": "daprd",
+    "ports": [],
+    "networks": [
+      "private"
+    ]
+  },
+  {
+    "service": "gateway",
+    "ports": [
+      {
+        "ip": "127.0.0.1",
+        "port": "18797"
+      }
+    ],
+    "networks": [
+      "application",
+      "ingress"
+    ]
+  },
+  {
+    "service": "model",
+    "ports": [],
+    "networks": []
+  },
+  {
+    "service": "placement",
+    "ports": [],
+    "networks": [
+      "private"
+    ]
+  },
+  {
+    "service": "project",
+    "ports": [],
+    "networks": [
+      "private"
+    ]
+  },
+  {
+    "service": "redis",
+    "ports": [],
+    "networks": [
+      "private"
+    ]
+  },
+  {
+    "service": "scheduler",
+    "ports": [],
+    "networks": [
+      "private"
+    ]
+  },
+  {
+    "service": "volumes",
+    "ports": [],
+    "networks": [
+      "none"
+    ]
+  }
+]
