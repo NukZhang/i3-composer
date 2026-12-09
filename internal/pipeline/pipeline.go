@@ -89,6 +89,7 @@ func specOf(in wf.GenerationInput) codegen.Spec {
 		Title:    in.Title,
 		Change:   in.Change,
 		Accept:   in.Accept,
+		ADText:   in.ADText,
 		At:       stamp(),
 	}
 }
@@ -132,6 +133,15 @@ func (p *Pipeline) Code(_ context.Context, in wf.GenerationInput) (map[string]st
 	spec := specOf(in)
 	if spec.Kind == "agent" {
 		return agentFiles(spec), nil
+	}
+	// 当单元 AD 明确声明 Java / Spring Boot 且当前容器已就绪 JDK 21 + Maven + Vue 3 工具链时，
+	// 生成真实的 Vue 3 + Java Spring Boot 3 全栈代码，不再退回 Go 脚手架（#IL1PPO）。
+	if codegen.IsJavaVueStack(spec.ADText) && JavaVueToolchainReady() {
+		out := map[string]string{}
+		for _, f := range codegen.JavaVueFiles(spec) {
+			out[f.Path] = f.Content
+		}
+		return out, nil
 	}
 	out := map[string]string{}
 	for _, f := range codegen.Files(spec) {
@@ -187,6 +197,9 @@ func (p *Pipeline) Test(ctx context.Context, pbc, commit string, kind domain.Uni
 			return out, fmt.Errorf("Agent 定义校验失败：%s", strings.Join(failures, "、"))
 		}
 		return out, nil
+	}
+	if IsJavaVueFiles(files) {
+		return p.testJavaVue(ctx, files)
 	}
 	return testDeliveryGo(ctx, pbc+"\x00"+commit, files, runBacklogTestSandbox)
 }
@@ -303,6 +316,9 @@ func (p *Pipeline) Build(ctx context.Context, pbc, commit string, kind domain.Un
 		return wf.BuildOut{}, fmt.Errorf("制品里没有可构建的文件")
 	}
 	if kind != domain.KindAgent {
+		if IsJavaVueFiles(files) {
+			return p.buildJavaVue(ctx, pbc, commit, files)
+		}
 		if _, ok := files["go.mod"]; !ok {
 			return wf.BuildOut{}, fmt.Errorf("服务制品缺少 go.mod，Go 执行方案需要模块声明")
 		}
@@ -382,6 +398,10 @@ func (p *Pipeline) Deploy(ctx context.Context, pbc, env, commit, digest string, 
 	bin, err := p.Store.Get(digest)
 	if err != nil {
 		return wf.DeployResult{}, err
+	}
+	// Spring Boot 打包产物是可执行 JAR（ZIP 魔数 PK\x03\x04），走 java -jar 进程部署。
+	if isZipMagic(bin) {
+		return p.deployJavaJar(ctx, pbc, env, commit, digest, bin)
 	}
 	path, err := p.binPath(pbc, env, commit, digest)
 	if err != nil {

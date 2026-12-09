@@ -27,12 +27,21 @@ func TestExtractDataScopeSuggestions(t *testing.T) {
 }
 
 func TestDetectADStackNotice(t *testing.T) {
-	notice := DetectADStackNotice("前端采用 Vue 3 + TypeScript，后端采用 Java Spring Boot 3.2 与达梦 DM8。")
+	ad := "前端采用 Vue 3 + TypeScript，后端采用 Java Spring Boot 3.2 与达梦 DM8。"
+	notice := DetectADStackNotice(ad, false)
 	if notice == nil || !notice.Mismatch {
-		t.Fatalf("Vue 3 + Java Spring Boot 应标记执行器栈不匹配，实际 %+v", notice)
+		t.Fatalf("未安装工具链时 Vue 3 + Java Spring Boot 应标记不匹配，实际 %+v", notice)
 	}
 	if !strings.Contains(notice.Message, "Java Spring Boot") || !strings.Contains(notice.Message, "Vue 3") {
 		t.Fatalf("提示文案应明确指出 AD 声明技术栈：%s", notice.Message)
+	}
+
+	ready := DetectADStackNotice(ad, true)
+	if ready == nil || ready.Mismatch {
+		t.Fatalf("容器已安装 JDK 21 + Vue 3 工具链时应标记就绪（mismatch=false），实际 %+v", ready)
+	}
+	if !strings.Contains(ready.Message, "JDK 21") {
+		t.Fatalf("就绪提示应说明已就绪 JDK 21 + Vue 3：%s", ready.Message)
 	}
 }
 

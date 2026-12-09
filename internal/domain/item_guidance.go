@@ -114,9 +114,10 @@ type ItemGuidanceInput struct {
 	BuildDigest        string
 	DeployURL          string
 	CanConfirmAdmit    bool
-	ModelConfigured    bool
-	ModelName          string
-	AISpecReady        bool
+	ModelConfigured       bool
+	ModelName             string
+	JavaVueToolchainReady bool
+	AISpecReady           bool
 	AIClarifyQuestions []string
 	AIClarifyAnswered  bool
 	AIPlanReady        bool
@@ -206,8 +207,8 @@ func extractIdentifiersInto(text string, add func(string)) {
 	}
 }
 
-// DetectADStackNotice 从单元 AD 正文识别架构声明的技术栈，并与当前内置编译沙箱执行器做诚实比对。
-func DetectADStackNotice(adText string) *ItemStackNotice {
+// DetectADStackNotice 从单元 AD 正文识别架构声明的技术栈，并与当前容器实际安装的工具链做诚实比对。
+func DetectADStackNotice(adText string, javaVueReady bool) *ItemStackNotice {
 	lower := strings.ToLower(strings.TrimSpace(adText))
 	if lower == "" {
 		return nil
@@ -227,12 +228,12 @@ func DetectADStackNotice(adText string) *ItemStackNotice {
 	}
 
 	if strings.Contains(lower, "vue 3") || strings.Contains(lower, "vue3") {
-		add("Vue 3", true)
+		add("Vue 3", !javaVueReady)
 	}
 	if strings.Contains(lower, "spring boot") || strings.Contains(lower, "springboot") {
-		add("Java Spring Boot", true)
+		add("Java Spring Boot", !javaVueReady)
 	} else if regexp.MustCompile(`\bjava\b`).MatchString(lower) {
-		add("Java", true)
+		add("Java", !javaVueReady)
 	}
 	if strings.Contains(lower, "python") || strings.Contains(lower, "fastapi") || strings.Contains(lower, "django") {
 		add("Python", true)
@@ -246,16 +247,26 @@ func DetectADStackNotice(adText string) *ItemStackNotice {
 	if len(declared) == 0 {
 		return nil
 	}
+	supported := []string{"Go", "TypeScript (Node.js 24)"}
+	if javaVueReady {
+		supported = append(supported, "Java Spring Boot (JDK 21)", "Vue 3 (Vite)")
+	}
 	notice := &ItemStackNotice{
 		Declared:  declared,
-		Supported: []string{"Go", "TypeScript (Node.js 24)"},
+		Supported: supported,
 		Mismatch:  len(unsupported) > 0,
 	}
 	if notice.Mismatch {
 		notice.Message = fmt.Sprintf(
-			"AD 架构声明了 %s；AI 规格与方案会严格遵循 AD 技术栈产出，但当前内置自动构建沙箱仅支持 Go 与 TypeScript (Node.js 24) 执行器，普通直通默认产出 Go 脚手架代码（尚未内置 %s 编译链）。",
+			"AD 架构声明了 %s；AI 规格与方案会严格遵循 AD 技术栈产出，但当前内置自动构建沙箱仅支持 %s，普通直通默认产出 Go 脚手架代码（尚未内置 %s 编译链）。",
 			strings.Join(declared, " + "),
+			strings.Join(supported, " / "),
 			strings.Join(unsupported, " / "),
+		)
+	} else if javaVueReady {
+		notice.Message = fmt.Sprintf(
+			"AD 架构声明了 %s；当前容器已就绪 JDK 21 + Maven + Vue 3 离线工具链，发起执行将自动生成、编译测试并打包 Vue 3 + Java Spring Boot 3 项目。",
+			strings.Join(declared, " + "),
 		)
 	}
 	return notice
@@ -282,7 +293,7 @@ func BuildItemGuidance(in ItemGuidanceInput) ItemGuidance {
 		PendingDecision: decision,
 		Suggestions:     suggestions,
 		CurrentInputs:   current,
-		StackNotice:     DetectADStackNotice(in.ADText),
+		StackNotice:     DetectADStackNotice(in.ADText, in.JavaVueToolchainReady),
 		ModelConfigured: in.ModelConfigured,
 		ModelName:       in.ModelName,
 	}

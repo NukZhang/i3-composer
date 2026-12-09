@@ -37,6 +37,10 @@ image_id=$("${engine[@]}" image inspect --format '{{.Id}}' "$image" </dev/null)
         test "$(node --version)" = v24.22.3
         test "$(node /app/toolchains/node24/node_modules/typescript/bin/tsc --version)" = "Version 5.9.3"
         test -r /app/toolchains/node24/package-lock.json
+        test -r /app/toolchains/vue3/node_modules/vite/package.json
+        java -version
+        mvn --version
+        test -d /app/toolchains/m2/org/springframework/boot
         command -v tar
         command -v timeout
     ' </dev/null >&2

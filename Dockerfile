@@ -45,30 +45,52 @@ RUN apk add --no-cache chromium \
 ENV CHROMIUM_PATH=/usr/bin/chromium
 
 FROM node:24.22.3-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5 AS app
+ARG APK_MIRROR=https://mirrors.aliyun.com/alpine
 WORKDIR /app
+# 预装 JDK 21 与 Maven，使容器原生支持 AD 声明的 Java Spring Boot 3 + Vue 3 项目构建与真跑测试（#IL1PPO）。
+RUN sed -i "s|https://dl-cdn.alpinelinux.org/alpine|${APK_MIRROR}|" /etc/apk/repositories \
+    && apk add --no-cache openjdk21 maven
+ENV JAVA_HOME=/usr/lib/jvm/java-21-openjdk \
+    MAVEN_OPTS="-Xmx384m"
 COPY --from=go-build /usr/local/go /usr/local/go
-COPY --from=go-build /out/i3-composer /usr/local/bin/i3-composer
-COPY --from=web-build /src/web/dist ./web/dist
 # 构建上下文可能以 0600 导出清单。运行用户要读取锁文件，npm 安装的依赖也要可读、可执行。
 COPY --chmod=0644 toolchains/node24/package.json toolchains/node24/package-lock.json ./toolchains/node24/
 RUN umask 022 && node --version | grep -qx v24.22.3 \
     && npm --prefix toolchains/node24 ci --ignore-scripts --no-audit --no-fund
-ENV I3_NODE_TOOLCHAIN=/app/toolchains/node24
+# 离线预装 Vue 3 + Vite 工具链，支持无外网沙箱执行 vite build。
+COPY --chmod=0644 toolchains/vue3/package.json ./toolchains/vue3/
+RUN umask 022 && npm --prefix toolchains/vue3 install --no-audit --no-fund
+# 离线预热 Spring Boot 3.3.5 + JUnit 5 + H2 Maven 本地仓库，去除 _remote.repositories 确保 -o 离线模式稳定命中。
+COPY toolchains/java21 /tmp/java21-warmup
+RUN umask 022 && mkdir -p /app/toolchains/m2 \
+    && mvn -B -f /tmp/java21-warmup/pom.xml -s /tmp/java21-warmup/settings.xml -Dmaven.repo.local=/app/toolchains/m2 package \
+    && find /app/toolchains/m2 -name '_remote.repositories' -delete \
+    && rm -rf /tmp/java21-warmup
+COPY --from=go-build /out/i3-composer /usr/local/bin/i3-composer
+COPY --from=web-build /src/web/dist ./web/dist
+ENV I3_NODE_TOOLCHAIN=/app/toolchains/node24 \
+    I3_VUE_TOOLCHAIN=/app/toolchains/vue3 \
+    I3_JAVA_M2=/app/toolchains/m2
 # COPY 创建的父目录也可能继承 0644，运行用户需要目录的遍历权限。
-RUN chmod 0755 /app/toolchains /app/toolchains/node24 \
+RUN chmod -R a+rX /app/toolchains \
     && mkdir -p /app/.i3-artifacts \
     && chown 65532:65532 /app/.i3-artifacts
-ENV PATH=/usr/local/go/bin:$PATH \
+ENV PATH=/usr/lib/jvm/java-21-openjdk/bin:/usr/local/go/bin:$PATH \
     GOCACHE=/tmp/i3-go-cache \
     GOTOOLCHAIN=local \
     ARTIFACT_DIR=/app/.i3-artifacts
 USER 65532:65532
-# 用实际运行用户检查锁文件及编译器，避免只在 root 构建阶段通过。
+# 用实际运行用户检查 Go / Node / Vue 3 / JDK 21 / Maven 离线工具链，避免只在 root 构建阶段通过。
 RUN test -r "$I3_NODE_TOOLCHAIN/package.json" \
     && test -r "$I3_NODE_TOOLCHAIN/package-lock.json" \
     && test -r "$I3_NODE_TOOLCHAIN/node_modules/@types/node/package.json" \
     && test -x "$I3_NODE_TOOLCHAIN/node_modules/typescript/bin/tsc" \
-    && node "$I3_NODE_TOOLCHAIN/node_modules/typescript/bin/tsc" --version
+    && node "$I3_NODE_TOOLCHAIN/node_modules/typescript/bin/tsc" --version \
+    && test -r "$I3_VUE_TOOLCHAIN/node_modules/vue/package.json" \
+    && test -r "$I3_VUE_TOOLCHAIN/node_modules/vite/package.json" \
+    && java -version \
+    && mvn --version \
+    && test -d "$I3_JAVA_M2/org/springframework/boot"
 CMD ["sh", "-ec", "until wget -q -T 2 -O /dev/null http://127.0.0.1:3500/v1.0/healthz/outbound; do sleep 1; done; exec i3-composer"]
 
 FROM go-build AS dsh-bin

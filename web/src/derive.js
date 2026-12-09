@@ -60,6 +60,7 @@ export function pbcTestSource(head, test, versions, material, commits = []) {
     return sharesExample ? '测试来源判不了' : '当前提交的业务测试';
   }
   if (code?.source === '规格生成') return '规格业务测试';
+  if (test.sandbox === 'jdk21-maven-offline' && code?.files?.['backend/pom.xml']) return 'Java Spring Boot 3 (JUnit 5) + Vue 3 离线测试';
   if (material && generated) return '材料入库业务测试';
   if (head.by === 'seed' && code?.source === '生成') return '通用示例测试';
   return '测试来源判不了';

@@ -412,7 +412,7 @@ func (a *Activities) GenArtifacts(ctx context.Context, in StepInput) (StepResult
 	for _, t := range domain.Order {
 		have[t] = latest(t) != ""
 	}
-	input := generationInput(a.unitOf(ctx, in.Input), in.Input, v.Items[in.ItemID])
+	input := generationInput(a.unitOf(ctx, in.Input), in.Input, v)
 
 	n := 0
 	seq := v.Seq
@@ -471,10 +471,15 @@ func (a *Activities) GenArtifacts(ctx context.Context, in StepInput) (StepResult
 	return a.done(ctx, in, StepResult{OK: true, Step: in.Step, Detail: fmt.Sprintf("%d 个制品草稿", n)})
 }
 
-func generationInput(unit UnitInfo, in Input, item *store.Item) GenerationInput {
+func generationInput(unit UnitInfo, in Input, v *store.View) GenerationInput {
 	input := GenerationInput{Unit: unit, Title: in.Title, Change: in.Type}
-	if item != nil {
-		input.Accept = item.Accept
+	if v != nil {
+		if item := v.Items[in.ItemID]; item != nil {
+			input.Accept = item.Accept
+		}
+		if vs := v.Versions[domain.AD]; len(vs) > 0 {
+			input.ADText = vs[len(vs)-1].MD
+		}
 	}
 	return input
 }
@@ -580,7 +585,7 @@ func (a *Activities) Converge(ctx context.Context, in StepInput) (StepResult, er
 		if v.HasUnconfirmedRepairDraft() {
 			return StepResult{Step: in.Step, Detail: "待确认的修复代码草稿须从修复工作项交付"}, nil
 		}
-		input := generationInput(unit, in.Input, v.Items[in.ItemID])
+		input := generationInput(unit, in.Input, v)
 		stale := domain.Stale(v.Versions)
 		if len(stale) == 0 {
 			return a.done(ctx, in, StepResult{OK: true, Step: in.Step, Detail: "工作区已收敛"})

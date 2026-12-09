@@ -648,8 +648,13 @@ function factDetail(f) {
           <span class="gs-sum">{{ st.summary }}</span>
         </button>
       </div>
-      <div v-if="guidance.stackNotice?.mismatch" class="small stack-notice" data-testid="ad-stack-notice">
-        <b>架构栈说明：</b>{{ guidance.stackNotice.message }}
+      <div
+        v-if="guidance.stackNotice?.message"
+        class="small stack-notice"
+        :class="{ ready: !guidance.stackNotice.mismatch }"
+        data-testid="ad-stack-notice"
+      >
+        <b>{{ guidance.stackNotice.mismatch ? '架构栈说明：' : '架构栈已就绪：' }}</b>{{ guidance.stackNotice.message }}
       </div>
     </div>
 
@@ -1023,6 +1028,10 @@ function factDetail(f) {
   border: 1px solid var(--line-warn);
   background: var(--bg-warn-soft, var(--bg-el));
   color: var(--tx-1);
+}
+.stack-notice.ready {
+  border-color: var(--line-ok);
+  background: var(--bg-ok-soft, var(--bg-el));
 }
 .clarify-box textarea {
   width: 100%;
