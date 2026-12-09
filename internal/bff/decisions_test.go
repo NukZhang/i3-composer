@@ -3,6 +3,8 @@ package bff
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -59,6 +61,151 @@ func decisionList(t *testing.T, s *Server, goal domain.Session) map[string]any {
 		rows[d.ID] = d
 	}
 	return rows
+}
+
+func TestDecisionEndpointsUseBoundSessionPermissions(t *testing.T) {
+	s, _, goal := decisionFixture(t)
+	otherProject := "synthetic-other-project"
+	if _, err := s.Log.Append(t.Context(), projectsLog, store.FactProjectCreated, "PA", map[string]string{
+		"id": otherProject, "name": "合成其他项目",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	other := goal
+	other.ID = strings.Repeat("B", 26)
+	binding := domain.CoordinatorSessionBinding(otherProject, other.ID)
+	other.Binding = &binding
+	created := store.SessionCreated{ID: other.ID, AgentID: goal.AgentID, DraftVersion: goal.DraftVersion,
+		OwnerDigest: artifacts.DigestOf([]byte(testSessionPrincipal))}
+	if _, err := s.Log.Append(t.Context(), store.SessionLedger(other.ID), store.FactSessionBound, "PA", binding,
+		store.AppendCondition{AfterSeq: 0, Before: []store.PendingFact{{Type: store.FactSessionCreated, Payload: created}}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, session := range []domain.Session{goal, other} {
+		if _, err := s.Log.RequestDecision(t.Context(), session.ID, "PA", domain.DecisionRequest{
+			ID: "D-ACL", Level: domain.DecisionLevelApprove, Question: "合成待拍板事项", Evidence: decisionEvidenceFixture("synthetic-evidence"),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, tt := range []struct {
+		name      string
+		session   domain.Session
+		cookie    Role
+		gateway   Role
+		principal string
+		key       string
+	}{
+		{"签名缺失", goal, "", RoleBA, testSessionPrincipal, testSessionIngress},
+		{"仅签名会话", goal, RoleBA, RoleBA, testSessionPrincipal, ""},
+		{"网关角色不符", goal, RoleBA, RolePA, testSessionPrincipal, testSessionIngress},
+		{"未列入项目授权", goal, RolePA, RolePA, "synthetic-outsider", testSessionIngress},
+		{"他人拥有的会话", goal, RoleBA, RoleBA, "author-2", testSessionIngress},
+		{"他人的审计会话", goal, RoleDA, RoleDA, "auditor", testSessionIngress},
+		{"同一主体的其他项目", other, RolePA, RolePA, testSessionPrincipal, testSessionIngress},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			before := decisionFacts(t, s, tt.session.ID)
+			defer func() {
+				if !reflect.DeepEqual(before, decisionFacts(t, s, tt.session.ID)) {
+					t.Error("读取或被拒的结论改写了事实")
+				}
+			}()
+			listed := sessionFixtureRequest(s, http.MethodGet, decisionPath(tt.session, ""), "", tt.cookie, tt.gateway, tt.principal, tt.key)
+			requireSessionResponse(t, listed, http.StatusForbidden)
+			if strings.TrimSpace(listed.Body.String()) != `{"error":"权限不足"}` {
+				t.Fatal("拒绝响应只应包含通用权限错误")
+			}
+			resolved := sessionFixtureRequest(s, http.MethodPost, decisionPath(tt.session, "/D-ACL/resolve"),
+				`{"resolution":"approved","reason":"合成验收"}`, tt.cookie, tt.gateway, tt.principal, tt.key)
+			requireSessionResponse(t, resolved, http.StatusForbidden)
+			if strings.TrimSpace(resolved.Body.String()) != `{"error":"权限不足"}` {
+				t.Fatal("拒绝响应只应包含通用权限错误")
+			}
+		})
+	}
+}
+
+func TestDecisionAuthorizedRolesAndConcurrentResolution(t *testing.T) {
+	s, _, goal := decisionFixture(t)
+	const body = `{"resolution":"approved","reason":"合成验收"}`
+	resolve := func(id string, role Role) *httptest.ResponseRecorder {
+		input := `{"resolution":"approved","reason":"合成验收 ` + role.String() + `"}`
+		return sessionFixtureRequest(s, http.MethodPost, decisionPath(goal, "/"+id+"/resolve"), input,
+			role, role, testSessionPrincipal, testSessionIngress)
+	}
+	request := func(id string) {
+		t.Helper()
+		if _, err := s.Log.RequestDecision(t.Context(), goal.ID, "PA", domain.DecisionRequest{
+			ID: id, Level: domain.DecisionLevelApprove, Question: "合成待拍板事项", Evidence: decisionEvidenceFixture(id),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, role := range []Role{RoleBA, RolePA, RoleDA, RoleSA} {
+		id := "D-" + role.String()
+		request(id)
+		listed := sessionFixtureRequest(s, http.MethodGet, decisionPath(goal, ""), "", role, role, testSessionPrincipal, testSessionIngress)
+		requireSessionResponse(t, listed, http.StatusOK)
+		if listed.Header().Get("Cache-Control") != "private, no-store" || !strings.Contains(listed.Body.String(), decisionEvidenceFixture(id)[0].Digest) {
+			t.Fatalf("%s 应能读取不可缓存的证据引用", role)
+		}
+		reply := resolve(id, role)
+		requireSessionResponse(t, reply, http.StatusOK)
+		var out struct {
+			Decision decisionView `json:"decision"`
+		}
+		if err := json.Unmarshal(reply.Body.Bytes(), &out); err != nil || out.Decision.By != role.String() {
+			t.Fatalf("%s 的结论归因错误：%s", role, reply.Body)
+		}
+		facts := decisionFacts(t, s, goal.ID)
+		if last := facts[len(facts)-1]; last.Type != store.FactDecisionResolved || last.Actor != role.String() {
+			t.Fatalf("%s 的账本归因错误：%+v", role, last)
+		}
+	}
+
+	const concurrentID = "D-concurrent"
+	request(concurrentID)
+	before := decisionFacts(t, s, goal.ID)
+	crossSite := httptest.NewRequest(http.MethodPost, decisionPath(goal, "/"+concurrentID+"/resolve"), strings.NewReader(body))
+	crossSite.Header.Set("Content-Type", "application/json")
+	crossSite.Header.Set("Origin", "https://synthetic-other.invalid")
+	crossSite.Header.Set(sessionKeyHeader, testSessionIngress)
+	crossSite.Header.Set(sessionPrincipalHeader, testSessionPrincipal)
+	crossSite.Header.Set(sessionRoleHeader, RoleSA.String())
+	cookie := httptest.NewRecorder()
+	s.Sess.Issue(cookie, RoleSA)
+	crossSite.AddCookie(cookie.Result().Cookies()[0])
+	reply := httptest.NewRecorder()
+	s.Handler().ServeHTTP(reply, crossSite)
+	requireSessionResponse(t, reply, http.StatusForbidden)
+	if !reflect.DeepEqual(before, decisionFacts(t, s, goal.ID)) {
+		t.Fatal("跨站请求改写了事实")
+	}
+
+	start, results := make(chan struct{}), make(chan int, 2)
+	// 理由不同的并发提交不能复用同一条成功回执。
+	for _, role := range []Role{RolePA, RoleSA} {
+		go func() {
+			<-start
+			results <- resolve(concurrentID, role).Code
+		}()
+	}
+	close(start)
+	statuses := map[int]int{}
+	statuses[<-results]++
+	statuses[<-results]++
+	if statuses[http.StatusOK] != 1 || statuses[http.StatusConflict] != 1 {
+		t.Fatalf("并发拍板预期一次提交与一次冲突：%v", statuses)
+	}
+	facts := decisionFacts(t, s, goal.ID)
+	if len(facts) != len(before)+1 || !reflect.DeepEqual(facts[:len(before)], before) {
+		t.Fatal("并发拍板应完整保留历史并只追加一条事实")
+	}
+	if last := facts[len(facts)-1]; last.Type != store.FactDecisionResolved || last.Prev != before[len(before)-1].Hash {
+		t.Fatalf("结论未接入原有哈希链：%+v", last)
+	}
 }
 
 // TestDecisionL2WithoutEvidenceIsNotWritten 核对「无证据的拍板请求发不出」：

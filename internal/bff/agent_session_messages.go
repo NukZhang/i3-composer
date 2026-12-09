@@ -98,8 +98,9 @@ func (s *Server) authorizeBoundSession(view store.SessionView, principal string,
 }
 
 func (p *agentSessionProject) allows(principal string, role Role, act Act) bool {
+	// DA/SA 沿用项目审计名单。Decision 结论单独开放，消息和私有转录仍按原权限处理。
 	return p.canAuthor(principal, role) ||
-		(act == ActSessionRead && (role == RoleDA || role == RoleSA) && p.auditors[principal])
+		((act == ActSessionRead || act == ActDecide) && (role == RoleDA || role == RoleSA) && p.auditors[principal])
 }
 
 func (p *agentSessionProject) canAuthor(principal string, role Role) bool {

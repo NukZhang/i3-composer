@@ -17,12 +17,9 @@ import (
 //
 //  1. L2 必须带证据：没有证据的请求在追加事实之前就被拒（422），账本一条不留。
 //     这不是礼仪问题——没有差异、影响面与可选项，人只能凭感觉批，批完也无法复核。
-//  2. by 只取服务端会话。请求体里即使带了 by 也一律拒绝（400），响应的 by 永远来自
-//     HMAC 签名的角色 Cookie；Agent 与请求体都写不出这一项。
-//  3. SuperAgent 无 resolve 权限。resolve 只认工作台签名会话（ActDecide 只在
-//     workbenchActs 里，guestActs 没有它）；Agent 的接入凭据（X-I3-Session-Key）
-//     不参与 resolve 鉴权，就算带着它也只会得到 403。store 再按 actor 判一次，
-//     连未来某条绕过 BFF 的路径也写不进「superagent 拍板」。
+//  2. by 只取服务端会话。请求体代填 by 会被拒（403），响应的 by 来自签名 Cookie。
+//  3. 私有决策沿用项目会话的主体权限。发起仍须作者授权，拍板对四种已获准角色开放。
+//     拍板另需 ActDecide，store 仍校验人工 actor，保证旧事实按原有规则重放。
 //
 // 级别判定依据（为什么不按动作名二次猜）：动作属于哪一级由发起方写进事实，
 // 审计可回看；投影按事实里的 level 走。按动作名猜会让旧账本在新规则下改判（宪法 II）。
@@ -65,41 +62,52 @@ func (s *Server) registerDecisionRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/decisions", s.wrap(s.listDecisionTodos))
 }
 
-// decisionDispatch 从「super-<sessionId>」解析派发对应的会话。
-// 与消息口同一条约定：派发号由会话绑定派生，客户端不能自带一个别的派发号来借道。
-func decisionDispatch(id string) (string, bool) {
-	sessionID, ok := strings.CutPrefix(id, "super-")
-	return sessionID, ok
-}
-
 func writeDecisionProblem(w http.ResponseWriter, status int, code, message string) {
 	writeSessionProblem(w, status, code, message)
 }
 
-func (s *Server) requestAgentSessionDecision(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	// 发起请求可以由会话作者（人）发起，也可以经由受信网关的 Agent 发起；两种入口
-	// 都要求签名会话 + 接入凭据，但 actor 一律取签名 Cookie 的角色，不取请求体。
-	// superagent 这个会话所有者发起 L2 请求是合法的：SuperAgent 不能拍板，
-	// 但可以把「这里需要人拍板」的事实摆出来（ISS-10 的验收针对的是 resolve）。
-	principal, err := s.authorizeAgentSession(w, r, c, true)
+func decisionDispatch(id string) (string, bool) {
+	return strings.CutPrefix(id, "super-")
+}
+
+func (s *Server) authorizedDecisionSession(w http.ResponseWriter, r *http.Request, c reqCtx, act Act) (store.SessionView, error) {
+	principal, err := s.authorizeAgentSession(w, r, c, act != ActSessionRead)
 	if err != nil {
-		return err
+		return store.SessionView{}, err
 	}
-	project := s.agentSessions.project
-	if project == nil || !project.canAuthor(principal, c.Role) {
-		return ErrForbidden
+	if err := c.require(act); err != nil {
+		return store.SessionView{}, err
+	}
+	if project := s.agentSessions.project; project == nil || !project.allows(principal, c.Role, act) {
+		return store.SessionView{}, ErrForbidden
 	}
 	sessionID, coordinator := decisionDispatch(c.ItemID)
 	if !coordinator {
-		return ErrForbidden
+		return store.SessionView{}, ErrForbidden
 	}
 	view, err := s.readAgentSession(r, sessionID)
+	if errors.Is(err, errNotFound) {
+		return store.SessionView{}, ErrForbidden
+	}
+	if err != nil {
+		return store.SessionView{}, err
+	}
+	// 先核对项目和所有者，未获授权的调用者无法从响应判断派发是否存在。
+	if err := s.authorizeBoundSession(view, principal, c.Role, act); err != nil {
+		return store.SessionView{}, err
+	}
+	if view.Session.Binding.DispatchID != c.ItemID {
+		return store.SessionView{}, ErrForbidden
+	}
+	return view, nil
+}
+
+func (s *Server) requestAgentSessionDecision(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	view, err := s.authorizedDecisionSession(w, r, c, ActSessionSend)
 	if err != nil {
 		return err
 	}
-	if err := s.authorizeBoundSession(view, principal, c.Role, ActSessionSend); err != nil {
-		return err
-	}
+	sessionID := view.Session.ID
 	var in agentSessionDecisionInput
 	if err := decodeAgentSessionBody(w, r, &in); err != nil {
 		return err
@@ -140,24 +148,11 @@ func (s *Server) requestAgentSessionDecision(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) resolveAgentSessionDecision(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	// 只有工作台签名会话能拍板：签名 Cookie 是人的凭证，Agent 的接入凭据不是。
-	if err := c.requireSigned(); err != nil {
-		return err
-	}
-	if err := c.require(ActDecide); err != nil {
-		return err
-	}
-	sessionID, coordinator := decisionDispatch(c.ItemID)
-	if !coordinator {
-		return ErrForbidden
-	}
-	view, err := s.readAgentSession(r, sessionID)
+	view, err := s.authorizedDecisionSession(w, r, c, ActDecide)
 	if err != nil {
 		return err
 	}
-	if view.Session.Binding == nil || view.Session.Binding.DispatchID != c.ItemID {
-		return errNotFound
-	}
+	sessionID := view.Session.ID
 	_, active, err := s.sessionProjectStatus(r.Context(), view.Session.Binding.ProjectID)
 	if err != nil {
 		return err
@@ -174,11 +169,6 @@ func (s *Server) resolveAgentSessionDecision(w http.ResponseWriter, r *http.Requ
 		// 代填拍板人是身份冒认，不是参数错误：按越权处理，且不落任何事实。
 		writeDecisionProblem(w, http.StatusForbidden, "DECISION_BY_FROM_SESSION", "拍板人只能取服务端会话，请求体不得指定 by")
 		return nil
-	}
-	if c.Role != RoleBA && c.Role != RolePA && c.Role != RoleDA && c.Role != RoleSA {
-		// 角色来自签名 Cookie，非法值在 Sessions.read 里就被挡掉了；这里再判一次，
-		// 是为了让「resolve 只认四种工作台角色」与 domain.HumanDecisionActor 一一对应。
-		return ErrForbidden
 	}
 	decisionID := r.PathValue("decisionID")
 	_, err = s.Log.ResolveDecision(r.Context(), sessionID, decisionID, in.Resolution, c.Role.String(), in.Reason)
@@ -200,23 +190,9 @@ func (s *Server) resolveAgentSessionDecision(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) listAgentSessionDecisions(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	// 读决策需要签名会话；写结论另有 ActDecide，读列表沿用只读的 ActView。
-	if err := c.requireSigned(); err != nil {
-		return err
-	}
-	if err := c.require(ActView); err != nil {
-		return err
-	}
-	sessionID, coordinator := decisionDispatch(c.ItemID)
-	if !coordinator {
-		return ErrForbidden
-	}
-	view, err := s.readAgentSession(r, sessionID)
+	view, err := s.authorizedDecisionSession(w, r, c, ActSessionRead)
 	if err != nil {
 		return err
-	}
-	if view.Session.Binding == nil || view.Session.Binding.DispatchID != c.ItemID {
-		return errNotFound
 	}
 	decisions := make([]decisionView, 0, len(view.Decisions))
 	for _, record := range view.Decisions {

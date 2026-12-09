@@ -145,11 +145,7 @@ func TestCLIFactsIsReadOnly(t *testing.T) {
 	}
 }
 
-// TestCLIDecidePermissionMatchesPage 核对「权限与页面一致」：同一份决策，
-// 访客会话拍板被 403 且账本不变；服务端现签的 SA 会话拍板成功，账本 actor 是 SA。
-//
-// 这正是页面的处境：页面的写操作带着 HMAC 签名的 i3_sess，访客没有。
-// CLI 只是把同一个 Cookie 带上，不额外获得任何动作（ActDecide 只在 workbenchActs 里）。
+// TestCLIDecidePermissionMatchesPage 用相同接口核对直接连接与可信网关两条路径。
 func TestCLIDecidePermissionMatchesPage(t *testing.T) {
 	s, _, goal := decisionFixture(t)
 	base := cliServer(t, s)
@@ -161,23 +157,32 @@ func TestCLIDecidePermissionMatchesPage(t *testing.T) {
 		RolePA, RolePA, testSessionPrincipal, testSessionIngress)
 	requireSessionResponse(t, reply, http.StatusCreated)
 	before := decisionFacts(t, s, goal.ID)
-	resolveArgs := func(auth ...string) []string {
+	resolveArgs := func(base string, auth ...string) []string {
 		args := append([]string{"decide", "--base", base}, auth...)
 		return append(args, "--dispatch", dispatch, "--decision", "D-CLI",
 			"--resolution", "approved", "--reason", "CLI 核对影响面")
 	}
 
-	// 访客（不带 Cookie、不带角色）：与页面未登录时一样被拒，且不留事实。
-	code, _, stderr := runCLI(t, resolveArgs()...)
-	if code != 1 || !strings.Contains(stderr, "403") {
-		t.Fatalf("访客拍板应 403：exit=%d stderr=%s", code, stderr)
+	for _, auth := range [][]string{nil, {"--role", "PA"}} {
+		code, _, stderr := runCLI(t, resolveArgs(base, auth...)...)
+		if code != 1 || !strings.Contains(stderr, "403") {
+			t.Fatalf("缺少可信主体时拍板应 403：exit=%d stderr=%s", code, stderr)
+		}
 	}
 	if got := decisionFacts(t, s, goal.ID); len(got) != len(before) {
 		t.Fatalf("越权拍板落进了账本：%d → %d", len(before), len(got))
 	}
 
-	// 签名会话（服务端现签的 SA）：与页面点「通过」同一条路径。
-	code, stdout, stderr := runCLI(t, resolveArgs("--role", "SA")...)
+	// 合成网关在转发时注入受信身份，命令行仍只使用原有的会话参数。
+	handler := s.Handler()
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set(sessionKeyHeader, testSessionIngress)
+		r.Header.Set(sessionPrincipalHeader, testSessionPrincipal)
+		r.Header.Set(sessionRoleHeader, RoleSA.String())
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(gateway.Close)
+	code, stdout, stderr := runCLI(t, resolveArgs(gateway.URL, "--role", "SA")...)
 	if code != 0 {
 		t.Fatalf("签名会话拍板应成功：exit=%d stderr=%s", code, stderr)
 	}
@@ -186,7 +191,7 @@ func TestCLIDecidePermissionMatchesPage(t *testing.T) {
 	}
 	facts := decisionFacts(t, s, goal.ID)
 	last := facts[len(facts)-1]
-	if last.Type != store.FactDecisionResolved || last.Actor != "SA" {
+	if len(facts) != len(before)+1 || last.Type != store.FactDecisionResolved || last.Actor != "SA" {
 		t.Fatalf("账本里的拍板人不是签名会话：%+v", last)
 	}
 	var payload struct {

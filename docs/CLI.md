@@ -35,10 +35,6 @@ go build -o /tmp/i3 ./cmd/i3
 
 ## 权限一致的证据
 
-`internal/bff/cli_test.go` 用真实 Handler 起服务，比较两条路径：
+`i3 run decide` 的 `--base` 指向[可信身份网关](AGENT-SESSIONS.md#部署边界)。网关验证调用者并向服务端注入受信主体。角色签名、项目授权和会话归属都匹配时，BA、PA、DA、SA 均可提交本人会话的结论。
 
-- 访客（无 Cookie、无角色）`run decide` → 服务端 403，账本在请求前后条数相同；
-- 服务端现签的 `SA` 会话 → 200，账本新增一条 `decision.resolved`，actor 为 `SA`。
-
-这与页面点「通过」走的是同一个 `resolveAgentSessionDecision`：`ActDecide` 只在
-`workbenchActs` 里，访客拿不到。
+`internal/bff/cli_test.go` 使用真实 Handler 验证 CLI 与网页走同一授权入口。访客和绕开网关的签名会话收到 403，账本保持原样。可信网关认证的合成 `SA` 所有者收到 200，账本只追加一条 actor 为 `SA` 的 `decision.resolved`。
