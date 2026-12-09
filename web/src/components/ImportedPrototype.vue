@@ -20,6 +20,12 @@ const selected = computed(() => history.value.find((item) => item.seq === reques
   || history.value.find((item) => item.seq === lastSeq.value)
   || history.value.find((item) => item.seq === props.preferredSeq) || history.value[0]);
 const ANNOTATION_CHANNEL = 'i3-prototype-annotations';
+const NATIVE_VIEWPORT_PRESETS = [
+  { id: 'desktop-1280', label: '桌面 1280px', width: 1280, fit: false },
+  { id: 'fit-1280', label: '缩放适配 1280px', width: 1280, fit: true },
+  { id: 'desktop-1440', label: '宽屏 1440px', width: 1440, fit: false },
+  { id: 'auto', label: '跟随容器', width: 0, fit: false },
+];
 const anchorPath = /^(?:[0-9]{1,6}(?:\/[0-9]{1,6})*)?$/;
 const routeEncoder = new TextEncoder();
 const fileInput = ref(null);
@@ -27,9 +33,45 @@ const deliveryInput = ref(null);
 const overlay = ref(null);
 const note = ref(null);
 const nativeFrame = ref(null);
+const nativeViewport = ref(null);
+const nativeViewportPreset = ref('desktop-1280');
+const nativeViewportSize = reactive({ width: 0, height: 0 });
+const nativeFullscreen = ref(false);
 const nativeRoute = ref(null);
 const previewReady = ref(false);
 const interactive = computed(() => selected.value?.mediaType === 'text/html');
+// 工作台三栏中间区域较窄，默认以 1280px 桌面视口 1:1 渲染（可横向滚动或一键全屏），
+// 避免桌面原型误触发窄屏/移动端断点；也可切到“缩放适配”整屏查看。
+const nativePreset = computed(() =>
+  NATIVE_VIEWPORT_PRESETS.find((preset) => preset.id === nativeViewportPreset.value) || NATIVE_VIEWPORT_PRESETS[0]);
+const nativeTargetWidth = computed(() => nativePreset.value.width);
+const nativeScale = computed(() => {
+  const { width: target, fit } = nativePreset.value;
+  const actual = nativeViewportSize.width;
+  if (!fit || !target || !actual || actual >= target) return 1;
+  return actual / target;
+});
+const nativeScaleLabel = computed(() => {
+  if (!nativeViewportSize.width) return '';
+  const target = nativeTargetWidth.value;
+  const width = Math.round(target && target > nativeViewportSize.width ? target : nativeViewportSize.width);
+  return width + 'px · ' + Math.round(nativeScale.value * 100) + '%';
+});
+const nativeFrameStyle = computed(() => {
+  const target = nativeTargetWidth.value;
+  const scale = nativeScale.value;
+  if (scale < 1 && nativeViewportSize.height) {
+    return {
+      width: target + 'px',
+      height: (nativeViewportSize.height / scale) + 'px',
+      transform: 'scale(' + scale + ')',
+    };
+  }
+  if (target) {
+    return { minWidth: target + 'px' };
+  }
+  return undefined;
+});
 const openEvidence = ref(null);
 const locationStatus = ref('');
 const readyToDraw = computed(() => interactive.value ? nativeRoute.value !== null : previewReady.value);
@@ -61,11 +103,42 @@ let locationSequence = 0;
 let locationRequest = null;
 let locationTimeout;
 const lifetime = new AbortController();
-onMounted(() => window.addEventListener('message', receiveNativeMessage));
+onMounted(() => {
+  window.addEventListener('message', receiveNativeMessage);
+  window.addEventListener('keydown', handleGlobalKeydown);
+});
 onBeforeUnmount(() => {
   window.removeEventListener('message', receiveNativeMessage);
+  window.removeEventListener('keydown', handleGlobalKeydown);
   lifetime.abort();
   clearLocation();
+});
+
+function handleGlobalKeydown(event) {
+  if (event.key !== 'Escape' || !nativeFullscreen.value || drawing.value || nativeReview.box) return;
+  event.preventDefault();
+  nativeFullscreen.value = false;
+}
+
+watch(nativeViewport, (el, _, onCleanup) => {
+  if (!el) {
+    nativeViewportSize.width = 0;
+    nativeViewportSize.height = 0;
+    return;
+  }
+  const update = () => {
+    nativeViewportSize.width = el.clientWidth;
+    nativeViewportSize.height = el.clientHeight;
+  };
+  update();
+  if (typeof ResizeObserver === 'undefined') return;
+  const observer = new ResizeObserver(update);
+  observer.observe(el);
+  onCleanup(() => observer.disconnect());
+}, { flush: 'post' });
+
+watch(interactive, (ok) => {
+  if (!ok) nativeFullscreen.value = false;
 });
 
 function stopDrawing() {
@@ -176,11 +249,12 @@ function finishLocation(id, found, offsetY) {
   locationRequest.found = true;
   locationStatus.value = '已定位批注';
 
-  // 矮视口可能只显示 iframe 的一部分，按框的位置滚动工作台。
+  if (nativeFullscreen.value) return;
+  // 矮视口可能只显示 iframe 的一部分，按缩放后的视觉位置滚动工作台。
   const stage = frame.closest('.stage');
   const viewport = stage?.getBoundingClientRect();
   if (!viewport) return;
-  const y = frame.getBoundingClientRect().top + frame.clientTop + offsetY;
+  const y = frame.getBoundingClientRect().top + (frame.clientTop + offsetY) * nativeScale.value;
   if (y < viewport.top + 12 || y > viewport.bottom - 12) {
     stage.scrollBy({ top: y - (viewport.top + viewport.bottom) / 2, behavior: 'instant' });
   }
@@ -478,18 +552,73 @@ async function save() {
             </option>
           </select>
         </label>
+        <div v-if="interactive" class="native-preview-controls">
+          <label class="import-viewport small muted">
+            预览视口
+            <select data-testid="prototype-native-viewport" v-model="nativeViewportPreset">
+              <option v-for="preset in NATIVE_VIEWPORT_PRESETS" :key="preset.id" :value="preset.id">
+                {{ preset.label }}
+              </option>
+            </select>
+          </label>
+          <span v-if="nativeScaleLabel" class="tag native-scale-tag" data-testid="prototype-native-scale">{{ nativeScaleLabel }}</span>
+          <button type="button" class="btn small" data-testid="prototype-native-fullscreen" @click="nativeFullscreen = true">
+            全屏预览
+          </button>
+        </div>
       </div>
       <div class="small muted import-meta">
         <span>导入者 {{ selected.by === 'PA' ? 'PA 产品' : selected.by }}</span>
         <span>导入时间 {{ selected.at }}</span>
         <span v-if="selected.mediaType === 'application/pdf'">PDF 首页</span>
       </div>
-      <p v-if="drawing" id="prototype-import-draw-help" class="small muted import-message">
+      <p v-if="drawing && !nativeFullscreen" id="prototype-import-draw-help" class="small muted import-message">
         拖出矩形，或用方向键移动光标并按 Enter 依次确认两个对角。按 Esc 取消。
       </p>
-      <iframe v-if="interactive" :key="selected.seq" ref="nativeFrame" :title="selected.fileName + ' 的交互预览'"
-        :src="api.nativePrototypeURL(unit, selected.seq)" class="native-preview" data-testid="prototype-native-frame"
-        sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer" />
+      <div v-if="interactive" class="native-preview-shell" :class="{ 'is-fullscreen': nativeFullscreen }">
+        <div v-if="nativeFullscreen" class="native-fullscreen-bar">
+          <strong class="native-fullscreen-title">{{ selected.fileName }}</strong>
+          <span class="tag">交互预览</span>
+          <span v-if="nativeScaleLabel" class="tag">{{ nativeScaleLabel }}</span>
+          <span class="spacer" />
+          <label class="native-fullscreen-viewport small muted">
+            视口
+            <select v-model="nativeViewportPreset" aria-label="全屏预览视口">
+              <option v-for="preset in NATIVE_VIEWPORT_PRESETS" :key="preset.id" :value="preset.id">
+                {{ preset.label }}
+              </option>
+            </select>
+          </label>
+          <button v-if="canWrite" type="button" class="btn small" :class="{ primary: drawing }"
+            :disabled="!readyToDraw || saving" :aria-pressed="drawing" @click="toggleDrawing">
+            {{ drawing ? '框选中…（点此退出）' : '框选批注' }}
+          </button>
+          <button type="button" class="btn small" data-testid="prototype-native-exit-fullscreen" @click="nativeFullscreen = false">
+            退出全屏
+          </button>
+        </div>
+        <p v-if="nativeFullscreen && drawing" id="prototype-import-draw-help" class="small muted import-message">
+          拖出矩形，或用方向键移动光标并按 Enter 依次确认两个对角。按 Esc 取消。
+        </p>
+        <div ref="nativeViewport" class="native-preview-viewport" :class="{ 'is-scaled': nativeScale < 1 }"
+          data-testid="prototype-native-viewport-box">
+          <iframe :key="selected.seq" ref="nativeFrame" :title="selected.fileName + ' 的交互预览'"
+            :src="api.nativePrototypeURL(unit, selected.seq)" :style="nativeFrameStyle"
+            class="native-preview" data-testid="prototype-native-frame"
+            sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer" />
+        </div>
+        <form v-if="canWrite && nativeReview.box && !drawing" class="import-form" @submit.prevent="save">
+          <div class="field">
+            <label for="prototype-import-note">批注意见</label>
+            <textarea id="prototype-import-note" ref="note" v-model="nativeReview.text" required :disabled="saving" />
+          </div>
+          <p v-if="nativeReview.error" role="alert" class="import-error import-message">{{ nativeReview.error }}</p>
+          <div class="row">
+            <button type="submit" class="btn primary small" :disabled="saving || !nativeReview.text.trim()">提交批注</button>
+            <button type="button" class="btn small" :disabled="saving" @click="cancelDrawing">取消</button>
+          </div>
+        </form>
+      </div>
       <template v-else>
         <PrototypeImportPreview :key="selected.seq" :unit="unit" :artifact="selected" @status="updatePreviewStatus"
           v-slot="{ top, bottom }">
@@ -523,19 +652,18 @@ async function save() {
             <path v-if="cursor" :d="'M ' + cursor.x + ' 0 V 1 M 0 ' + cursor.y + ' H 1'" vector-effect="non-scaling-stroke" />
           </svg>
         </PrototypeImportPreview>
+        <form v-if="canWrite && snapshotReview.box && !drawing" class="import-form" @submit.prevent="save">
+          <div class="field">
+            <label for="prototype-import-note">批注意见</label>
+            <textarea id="prototype-import-note" ref="note" v-model="snapshotReview.text" required :disabled="saving" />
+          </div>
+          <p v-if="snapshotReview.error" role="alert" class="import-error import-message">{{ snapshotReview.error }}</p>
+          <div class="row">
+            <button type="submit" class="btn primary small" :disabled="saving || !snapshotReview.text.trim()">提交批注</button>
+            <button type="button" class="btn small" :disabled="saving" @click="cancelDrawing">取消</button>
+          </div>
+        </form>
       </template>
-
-      <form v-if="canWrite && review.box && !drawing" class="import-form" @submit.prevent="save">
-        <div class="field">
-          <label for="prototype-import-note">批注意见</label>
-          <textarea id="prototype-import-note" ref="note" v-model="review.text" required :disabled="saving" />
-        </div>
-        <p v-if="review.error" role="alert" class="import-error import-message">{{ review.error }}</p>
-        <div class="row">
-          <button type="submit" class="btn primary small" :disabled="saving || !review.text.trim()">提交批注</button>
-          <button type="button" class="btn small" :disabled="saving" @click="cancelDrawing">取消</button>
-        </div>
-      </form>
 
       <section aria-labelledby="prototype-review-notes" class="review-notes">
         <h3 id="prototype-review-notes">评审批注（{{ importAnnotations.length }}）</h3>
@@ -577,18 +705,69 @@ async function save() {
 
 <style scoped>
 .imported-prototype { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; }
-.native-preview {
+.native-preview-shell { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; min-width: 0; }
+.native-preview-shell.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px 14px;
+  background: var(--bg-0);
+}
+.native-fullscreen-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--line-c);
+  border-radius: 8px;
+  background: var(--bg-card);
+}
+.native-fullscreen-title { font-size: 13px; font-weight: 600; color: var(--tx-1); }
+.native-fullscreen-viewport { display: inline-flex; align-items: center; gap: 6px; }
+.native-fullscreen-viewport select { width: auto; }
+.native-preview-viewport {
+  position: relative;
   width: 100%;
   height: clamp(520px, 72vh, 880px);
-  scroll-margin-block-start: 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
   border: 1px solid var(--line-g);
   border-radius: 8px;
   background: #fff;
 }
+.native-preview-viewport.is-scaled {
+  overflow: hidden;
+}
+.native-preview-shell.is-fullscreen .native-preview-viewport {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
+.native-preview {
+  display: block;
+  width: 100%;
+  height: 100%;
+  scroll-margin-block-start: 8px;
+  border: 0;
+  background: #fff;
+  transform-origin: top left;
+}
+.native-preview-viewport.is-scaled .native-preview {
+  position: absolute;
+  inset: 0;
+}
 .import-toolbar { flex-wrap: wrap; margin: 0; }
-.import-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
+.import-controls { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 8px 14px; }
 .import-history { width: min(100%, 340px); }
-.import-history select { display: block; margin-top: 3px; }
+.import-history select, .import-viewport select { display: block; margin-top: 3px; }
+.native-preview-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
+.import-viewport { width: 152px; }
+.native-scale-tag { margin-bottom: 3px; font-variant-numeric: tabular-nums; }
+.native-preview-controls .btn { margin-bottom: 1px; }
 .import-meta { display: flex; flex-wrap: wrap; gap: 2px 14px; }
 .import-message { margin: 0; }
 .import-error { color: var(--err-3); }
@@ -605,7 +784,9 @@ async function save() {
 .import-overlay .draft-box { stroke-dasharray: 5 3; }
 .import-overlay path { stroke: #8b36e4; stroke-width: 1; stroke-dasharray: 3 3; }
 .import-overlay:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.import-history select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.import-history select:focus-visible,
+.import-viewport select:focus-visible,
+.native-fullscreen-viewport select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .import-form { max-width: 560px; }
 .review-notes { border-top: 1px solid var(--line-e); padding-top: 9px; }
 .review-notes h3 { margin: 0 0 6px; }
