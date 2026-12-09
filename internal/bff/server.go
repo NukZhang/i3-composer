@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	path "path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -608,7 +609,18 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request, c reqCtx) er
 	}
 	s.unitRegistryMu.Lock()
 	defer s.unitRegistryMu.Unlock()
-	id, _, err := s.appendTask(r.Context(), store.ItemCreated{Item: it}, op, nil)
+	units, err := s.loadUnits(r.Context())
+	if err != nil {
+		return err
+	}
+	// 旧调用省略 pbc 时仍可写入已登记的 fee。单元账本里的历史事实不足以证明单元仍有效。
+	if !slices.ContainsFunc(units.Units, func(unit store.Unit) bool { return unit.ID == c.PBC }) {
+		if strings.TrimSpace(r.URL.Query().Get("pbc")) == "" {
+			return fmt.Errorf("%w：请选择交付单元（需要 ?pbc=<单元 id>）", errBadRequest)
+		}
+		return fmt.Errorf("%w：单元 %s 不存在", errNotFound, c.PBC)
+	}
+	id, _, err := s.appendTask(r.Context(), store.ItemCreated{Item: it}, op, units)
 	if err != nil {
 		return err
 	}

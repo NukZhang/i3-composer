@@ -88,6 +88,7 @@ func TestItemNumberResumesAfterUnitAppendFailure(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			first, second := itemNumberServers(t, failFirstItemCreate())
+			registerUnit(t, first.st.Shared(), "other")
 			seedNewCommit(t, first.st, "repair", "1.0.1", domain.Check{ID: "AC-1", ST: "todo"})
 			const key = "recover-request"
 			status, out, err := requestItemNumber(first.srv.URL, tc.path, key, tc.body)

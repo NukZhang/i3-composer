@@ -234,6 +234,7 @@ func admittedItem() store.Item {
 
 func TestEverySignedRoleCanCreateTask(t *testing.T) {
 	h := newHarness(t)
+	registerUnit(t, h.st, "fee")
 	for _, role := range []Role{RoleBA, RolePA, RoleDA, RoleSA} {
 		resp, out := h.do(t, http.MethodPost, "/api/tasks?pbc=fee", map[string]string{"title": "业主账单自助查询"}, role)
 		if resp.StatusCode != http.StatusCreated {
@@ -244,6 +245,59 @@ func TestEverySignedRoleCanCreateTask(t *testing.T) {
 			t.Fatalf("建任务应记录当前会话角色：%+v", fact)
 		}
 	}
+}
+
+func TestCreateTaskRequiresExistingUnit(t *testing.T) {
+	h := newHarness(t)
+	registerUnit(t, h.st, "delivery")
+	body := map[string]string{"title": "登记新工作项"}
+
+	checkCreated := func(path, unit, id string) {
+		t.Helper()
+		resp, out := h.do(t, http.MethodPost, path, body, RoleBA)
+		if resp.StatusCode != http.StatusCreated || out["id"] != id {
+			t.Fatalf("%s 应返回 201 和 %s，实际 %d %v", path, id, resp.StatusCode, out)
+		}
+		facts := mustRepoFacts(t, h.st, unit)
+		view, err := store.Project(unit, facts)
+		if err != nil || view.Items[id] == nil || view.Items[id].PBC != unit {
+			t.Fatalf("工作项 %s 应落在单元 %s，实际 %+v %v", id, unit, facts, err)
+		}
+	}
+	checkCreated("/api/tasks?pbc=delivery", "delivery", "US-01")
+
+	for _, tc := range []struct {
+		path string
+		want int
+		hint string
+	}{
+		{"/api/tasks", http.StatusBadRequest, "?pbc="},
+		{"/api/tasks?pbc=%20", http.StatusBadRequest, "?pbc="},
+		{"/api/tasks?pbc=fee", http.StatusNotFound, "fee"},
+		{"/api/tasks?pbc=unknown", http.StatusNotFound, "unknown"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			logs := []string{"fee", "unknown", "delivery", unitsLog, itemNumbersLog}
+			before := make(map[string][]store.Fact, len(logs))
+			for _, log := range logs {
+				before[log] = mustRepoFacts(t, h.st, log)
+			}
+			resp, out := h.do(t, http.MethodPost, tc.path, body, RoleBA)
+			message, _ := out["error"].(string)
+			if resp.StatusCode != tc.want || !strings.Contains(message, tc.hint) {
+				t.Errorf("应返回 %d 和提示 %q，实际 %d %v", tc.want, tc.hint, resp.StatusCode, out)
+			}
+			for _, log := range logs {
+				if after := mustRepoFacts(t, h.st, log); !reflect.DeepEqual(after, before[log]) {
+					t.Errorf("拒绝建单后账本 %s 发生变化，事实数 %d → %d", log, len(before[log]), len(after))
+				}
+			}
+		})
+	}
+
+	checkCreated("/api/tasks?pbc=delivery", "delivery", "US-02")
+	registerUnit(t, h.st, "fee")
+	checkCreated("/api/tasks", "fee", "US-03")
 }
 
 func TestRetiredItemAnswerHasNoSideEffects(t *testing.T) {
@@ -446,6 +500,7 @@ func TestSetRoleRejectsUnknownAndGrantsSameActions(t *testing.T) {
 
 func TestCreateTaskValidatesTitle(t *testing.T) {
 	h := newHarness(t)
+	registerUnit(t, h.st, "fee")
 	resp, _ := h.do(t, http.MethodPost, "/api/tasks?pbc=fee", map[string]string{"title": "   "}, RoleBA)
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("空标题应 400，实际 %d", resp.StatusCode)
