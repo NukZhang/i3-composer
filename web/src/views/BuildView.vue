@@ -5,12 +5,14 @@ import LiveJobsPanel from '../components/LiveJobsPanel.vue';
 import AgentStudio from '../components/AgentStudio.vue';
 import QualityReport from '../components/QualityReport.vue';
 import MaterialRuntime from '../components/MaterialRuntime.vue';
+import BacklogImportModal from '../components/BacklogImportModal.vue';
 import { S, unitKind, currentAgent, currentUnit, toast, refresh, pushRuntime } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
 import { latest, kindCls, kindText, ART, WORKER_NAME, pbcTestSource, isWaitingForTag } from '../derive.js';
 import { md2html } from '../md.js';
 import { MAX_SOURCE_DRAFT_BYTES, readSourceFolder, validSourcePath } from '../sourceFiles.js';
+import { MAX_BACKLOG_IMPORT_BYTES, downloadBacklogTemplate } from '../backlog-md.js';
 
 const versions = computed(() => (S.state && S.state.versions) || {});
 const kind = computed(() => unitKind());
@@ -97,6 +99,63 @@ const bkCur = computed(() => bkVers.value.find((v) => v.v === bkV.value) || bkVe
 const isHist = computed(() => !!bkV.value && bkV.value !== bkLatest.value);
 const bkDoc = computed(() => (bkCur.value && (bkCur.value.md || bkCur.value.note)) || '（Backlog 文档随提交进树）');
 const bkLines = computed(() => (bkCur.value && bkCur.value.md ? String(bkCur.value.md).split('\n').length : 0));
+const bkNextVersion = computed(() => {
+  const m = String(bkLatest.value || '').match(/^(\d+)\.(\d+)\.(\d+)$/);
+  return m ? `${m[1]}.${m[2]}.${Number(m[3]) + 1}` : '1.0.1';
+});
+
+// 本地 backlog.md 快捷导入（#IL1GZT）：支持顶部入口、空态拖拽与重新导入新版本。
+const importOpen = ref(false);
+const importFile = ref('');
+const importText = ref('');
+const quickFileInput = ref(null);
+const dropActive = ref(false);
+const canImportBacklog = computed(() => (S.acts || []).includes('backlog'));
+
+function openBacklogImport(file = '', text = '') {
+  importFile.value = file;
+  importText.value = text;
+  importOpen.value = true;
+}
+
+function pickQuickBacklogFile() {
+  if (!quickFileInput.value) return;
+  quickFileInput.value.value = '';
+  quickFileInput.value.click();
+}
+
+function readQuickBacklogFile(file) {
+  if (!file) return;
+  if (!/\.(md|markdown)$/i.test(file.name)) {
+    toast('只支持导入 .md / .markdown 格式的文件', 'err');
+    return;
+  }
+  if (file.size > MAX_BACKLOG_IMPORT_BYTES) {
+    toast('backlog.md 文件不能超过 1 MiB', 'err');
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => openBacklogImport(file.name, String(reader.result || ''));
+  reader.onerror = () => toast('读取本地文件失败，请重试', 'err');
+  reader.readAsText(file, 'utf-8');
+}
+
+function onQuickBacklogFile(e) {
+  const file = e.target.files && e.target.files[0];
+  readQuickBacklogFile(file);
+}
+
+function onBacklogDrop(e) {
+  e.preventDefault();
+  dropActive.value = false;
+  const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if (file) readQuickBacklogFile(file);
+}
+
+function downloadTemplateFile() {
+  downloadBacklogTemplate(currentUnit()?.name || S.pbcId);
+  toast('已下载标准 backlog-template.md 模板', 'ok');
+}
 
 // story 与 task 分层：story 行加深加粗，task 用 └ 挂在下面；
 // 没挂 story 上的人负责任务（补 BRD、拆 PBC、登记接口）单独一段。
@@ -426,17 +485,29 @@ const acMap = computed(() => {
 
   <!-- Backlog（v3.2）：版本下拉 → 工作项 → 文档收在最后 -->
   <template v-if="tab === 'backlog'">
-    <div class="ws clean">
+    <input ref="quickFileInput" type="file" accept=".md,.markdown,text/markdown" hidden @change="onQuickBacklogFile" />
+    <div class="ws" :class="{ clean: !bkCur || bkCur.st !== 'draft' }">
       <div class="ws-h">
         <span v-html="icon('list')" /> Backlog
         <select v-model="bkV" class="bug-sev" style="font-size: 10.5px; margin-left: 7px; min-width: 92px">
-          <option v-for="v in bkVers" :key="v.v" :value="v.v">{{ v.v }}{{ v.v === bkLatest ? '（当前）' : '' }}</option>
+          <option v-if="!bkVers.length" value="">还没有 Backlog 版本</option>
+          <option v-for="v in bkVers" :key="v.v" :value="v.v">{{ v.v }}{{ v.v === bkLatest ? '（当前）' : '' }}{{ v.st === 'draft' ? ' · 草稿' : '' }}</option>
         </select>
         <span v-if="isHist" class="tag t-gray" style="font-size: 9px">历史版本</span>
+        <span v-else-if="bkCur && bkCur.st === 'draft'" class="tag t-warn" style="font-size: 9px">草稿 · 随下次交付提交进树</span>
         <span class="spacer" style="flex: 1" />
-        <span class="small muted">{{ bkCur ? bkCur.by + ' · ' + bkCur.at : '还没有 Backlog 版本' }}</span>
+        <span class="small muted">{{ bkCur ? (bkCur.file ? bkCur.file + ' · ' : '') + bkCur.by + ' · ' + bkCur.at : '还没有 Backlog 版本' }}</span>
+        <button type="button" class="btn small" @click="downloadTemplateFile">下载模板</button>
+        <button
+          type="button"
+          class="btn small primary"
+          :title="canImportBacklog ? '导入本地 backlog.md 并预览解析工作项' : '当前角色只读预览，无 Backlog 写入权限'"
+          @click="openBacklogImport()"
+        >
+          <span v-html="icon('plus', 11)" /> 导入 backlog.md
+        </button>
       </div>
-      <div class="small muted">文档里是 story 拆分口径、点数与待确认项；要改就去展开，要干活就看下面那张表。</div>
+      <div class="small muted">文档里是 story 拆分口径、点数与待确认项；可直接导入本地 <code>backlog.md</code>，系统解析预览后再落草稿与工作项。</div>
     </div>
 
     <div v-if="isHist" class="card">
@@ -449,10 +520,26 @@ const acMap = computed(() => {
         <span class="spacer" />
         <span class="small muted">{{ stories.length }} story · {{ items.length - stories.length }} task · 执行中 {{ doingCount }} 条</span>
       </div>
-      <table class="tb backlog-tb">
+      <div
+        v-if="!items.length"
+        class="bk-empty-drop"
+        :class="{ drag: dropActive }"
+        @dragover.prevent="dropActive = true"
+        @dragleave="dropActive = false"
+        @drop="onBacklogDrop"
+        @click="openBacklogImport()"
+      >
+        <div class="bk-empty-title">这个单元还没有工作项 · 拖入本地 backlog.md 或点击快速导入</div>
+        <div class="small muted" style="margin-bottom: 10px">支持标准 Markdown（US-xx Story / T-xxx Task / 点数 / 负责人 / 验收口径），导入前可预览校验与增量对照。</div>
+        <div class="row wrap" style="justify-content: center; gap: 8px" @click.stop>
+          <button type="button" class="btn small primary" @click="pickQuickBacklogFile">选择本地 backlog.md</button>
+          <button type="button" class="btn small" @click="downloadTemplateFile">下载标准模板</button>
+          <button type="button" class="btn small ghost" @click="S.view = 'projects'">去项目页需求池提一条</button>
+        </div>
+      </div>
+      <table v-else class="tb backlog-tb">
         <thead><tr><th style="width: 62px">编号</th><th>工作项</th><th style="width: 46px">点</th><th style="width: 110px">负责</th><th style="width: 66px">状态</th><th style="width: 56px" /></tr></thead>
         <tbody>
-          <tr v-if="!items.length"><td colspan="6" class="small muted" style="padding: 14px">这个单元还没有工作项，去项目页需求池提一条。</td></tr>
           <template v-for="s in stories" :key="s.id">
             <tr class="bk-story">
               <td class="mono small">{{ s.id }}</td>
@@ -490,13 +577,25 @@ const acMap = computed(() => {
       <div class="ch">
         <span v-html="icon('doc')" /><h3>Backlog 文档</h3>
         <span class="spacer" />
-        <span class="mono small" style="color: var(--info)">{{ bkV || '—' }}.md</span>
+        <span class="mono small" style="color: var(--info)">{{ bkCur?.file || (bkV ? bkV + '.md' : '—.md') }}</span>
         <span class="small muted">{{ bkLines }} 行 · 随提交进树</span>
-        <button class="btn small" style="margin-left: 8px" @click="showDoc = !showDoc">{{ showDoc ? '收起' : '展开全文' }}</button>
+        <button type="button" class="btn small" style="margin-left: 8px" @click="openBacklogImport()">导入新版本</button>
+        <button class="btn small" style="margin-left: 4px" :disabled="!bkCur" @click="showDoc = !showDoc">{{ showDoc ? '收起' : '展开全文' }}</button>
       </div>
-      <div v-if="showDoc" class="pv" style="max-height: 380px; overflow: auto; border: 1px solid var(--line-1); border-radius: 8px; padding: 12px 18px" v-html="md2html(bkDoc)" />
-      <div v-else class="small muted">文档默认收起：展开看 story 拆分口径、点数与待确认项；工作项是它的执行投影。</div>
+      <div v-if="showDoc && bkCur" class="pv" style="max-height: 380px; overflow: auto; border: 1px solid var(--line-1); border-radius: 8px; padding: 12px 18px" v-html="md2html(bkDoc)" />
+      <div v-else class="small muted">{{ bkCur ? '文档默认收起：展开看 story 拆分口径、点数与待确认项；工作项是它的执行投影。' : '尚未导入 Backlog 文档。点击上方「导入 backlog.md」即可上传本地 Markdown。' }}</div>
     </div>
+
+    <BacklogImportModal
+      :open="importOpen"
+      :unit-id="S.pbcId"
+      :unit-name="currentUnit()?.name || S.pbcId"
+      :next-version="bkNextVersion"
+      :existing-items="items"
+      :initial-file="importFile"
+      :initial-text="importText"
+      @close="importOpen = false"
+    />
   </template>
 
   <!-- Agent 编排工作台 -->
@@ -702,6 +801,9 @@ const acMap = computed(() => {
 </template>
 
 <style scoped>
+.bk-empty-drop{border:1.5px dashed var(--line-hover);border-radius:10px;padding:22px 16px;text-align:center;background:var(--bg-inset);cursor:pointer;transition:.15s}
+.bk-empty-drop:hover,.bk-empty-drop.drag{border-color:var(--accent);background:var(--bg-accent-soft)}
+.bk-empty-title{font-size:13px;font-weight:600;color:var(--tx-1);margin-bottom:4px}
 .source-actions,.source-form{gap:8px}
 .source-form{margin-top:8px}
 .source-message{margin:8px 0 0}

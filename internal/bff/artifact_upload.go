@@ -52,6 +52,8 @@ func artifactAction(t domain.Artifact) string {
 		return "AD"
 	case domain.AT:
 		return "AT"
+	case domain.Backlog:
+		return "Backlog"
 	}
 	return string(t)
 }
