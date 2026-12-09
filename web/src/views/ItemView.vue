@@ -59,6 +59,7 @@ const clarifyReply = ref('');
 const aiDocTab = ref('spec');
 const latestAISpec = computed(() => notes.value.findLast((n) => n.kind === 'ai' && n.action === 'ai_specify') || null);
 const latestAIPlan = computed(() => notes.value.findLast((n) => n.kind === 'ai' && n.action === 'ai_plan') || null);
+const latestAIReview = computed(() => notes.value.findLast((n) => n.kind === 'ai' && n.action === 'ai_review') || null);
 const waitingForTag = computed(() => isWaitingForTag(item.value, status.value));
 const canBacklog = computed(() => (S.acts || []).includes('backlog'));
 const canEditSpec = computed(() => S.roleSigned && canBacklog.value);
@@ -453,6 +454,22 @@ async function runAIPlan() {
   }
 }
 
+async function runAIReview() {
+  if (aiBusy.value || !canBacklog.value || !item.value) return;
+  aiBusy.value = true;
+  const { id, pbc } = item.value;
+  try {
+    await api.itemAssist(id, { action: 'ai_review' }, pbc);
+    aiDocTab.value = 'review';
+    toast('AI 已完成 Spec Kit 代码评审（review.md）', 'ok');
+    await refresh();
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    aiBusy.value = false;
+  }
+}
+
 async function onAssistUpdated() {
   await refresh();
 }
@@ -619,6 +636,14 @@ function factDetail(f) {
           :disabled="aiBusy || busy"
           @click="runAIPlan"
         >{{ aiBusy ? 'AI 推演中…' : 'AI 生成方案' }}</button>
+        <button
+          v-if="guidance.modelConfigured && canBacklog"
+          type="button"
+          class="btn small"
+          data-testid="btn-ai-review"
+          :disabled="aiBusy || busy"
+          @click="runAIReview"
+        >{{ aiBusy ? 'AI 评审中…' : (latestAIReview ? '重新 AI 代码评审' : 'AI 代码评审') }}</button>
         <div v-if="guidance.docs?.length" class="row wrap" style="gap: 5px">
           <span
             v-for="doc in guidance.docs"
@@ -709,8 +734,8 @@ function factDetail(f) {
       </div>
     </div>
 
-    <!-- AI 产出的 Spec Kit 文档（spec.md / plan.md）真实展示区 -->
-    <div v-if="latestAISpec || latestAIPlan" class="card ai-docs-card" data-testid="item-ai-speckit-docs">
+    <!-- AI 产出的 Spec Kit 文档（spec.md / plan.md / review.md）真实展示区 -->
+    <div v-if="latestAISpec || latestAIPlan || latestAIReview" class="card ai-docs-card" data-testid="item-ai-speckit-docs">
       <div class="ch" style="margin-bottom: 8px; gap: 6px">
         <h3>AI Spec Kit 文档</h3>
         <button
@@ -727,12 +752,22 @@ function factDetail(f) {
           :class="{ primary: aiDocTab === 'plan' }"
           @click="aiDocTab = 'plan'"
         >plan.md & tasks.md</button>
+        <button
+          v-if="latestAIReview"
+          type="button"
+          class="btn small"
+          :class="{ primary: aiDocTab === 'review' }"
+          @click="aiDocTab = 'review'"
+        >review.md</button>
         <span class="spacer" style="flex: 1" />
         <span v-if="aiDocTab === 'spec' && latestAISpec" class="small muted">
           模型 {{ latestAISpec.model }} · {{ latestAISpec.tokens }} tok · {{ (latestAISpec.ms / 1000).toFixed(1) }}s
         </span>
         <span v-else-if="aiDocTab === 'plan' && latestAIPlan" class="small muted">
           模型 {{ latestAIPlan.model }} · {{ latestAIPlan.tokens }} tok · {{ (latestAIPlan.ms / 1000).toFixed(1) }}s
+        </span>
+        <span v-else-if="aiDocTab === 'review' && latestAIReview" class="small muted">
+          模型 {{ latestAIReview.model }} · {{ latestAIReview.tokens }} tok · {{ (latestAIReview.ms / 1000).toFixed(1) }}s
         </span>
       </div>
       <div
@@ -744,6 +779,11 @@ function factDetail(f) {
         v-else-if="aiDocTab === 'plan' && latestAIPlan"
         class="pv ai-doc-body"
         v-html="md2html(latestAIPlan.text)"
+      />
+      <div
+        v-else-if="aiDocTab === 'review' && latestAIReview"
+        class="pv ai-doc-body"
+        v-html="md2html(latestAIReview.text)"
       />
     </div>
 

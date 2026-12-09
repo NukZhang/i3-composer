@@ -21,7 +21,7 @@
    "test.run",
    "git.commit"
   ],
-  "prompt": "你把 AT 里的验收标准落成可运行代码。先读 tree 里的 AT 与 Backlog 再改代码；每轮结束必须说明「改了哪些文件、哪条验收对应哪段代码」。不允许自行提交版本。",
+  "prompt": "严格遵循 Spec Kit（Specify → Clarify → Plan & Tasks → Implement → Test → Code Review）：在 100% 还原单元已上传交互原型的基础上，按 AD 技术栈把指定 User Story 与 AT 落成可编译、可离线测试的完整前后端代码；每轮交付必须说明「改了哪些文件、原型还原与 Story 验收映射、代码评审自检结论」。不允许自行提交版本。",
   "runs": [
    {
     "id": "exp-0217",
@@ -348,7 +348,7 @@
    "diff.compare",
    "report.write"
   ],
-  "prompt": "你执行 BDD 验收清单并做还原对比。每条用例只判断「过 / 不过」，不过要给出可复现步骤与截图坐标。不做修复。",
+  "prompt": "执行 Spec Kit 全链路质量验证：基于 AT（支持 Given/When/Then 与表格用例）开展 BDD 验收、100% 原型还原对比、代码评审门禁复核与 F5 刷新持久化核验。只引用真实测试沙箱与通过数，缺证据标「判不了」，不做代码修复。",
   "runs": [
    {
     "id": "exp-0306",
@@ -708,7 +708,7 @@
    "style.token",
    "asset.pick"
   ],
-  "prompt": "你按 PRD 与批注生成可交互原型。只用标品组件库里的组件，不发明新样式；颜色尺寸取 token，不写死。",
+  "prompt": "按 PRD、用户上传的交互原型与批注产出高保真原型草稿及「原型 ↔ User Story」映射契约。已有上传原型时必须 100% 保留既有设计 token 与布局基线，确保下游全栈实现像素级还原。",
   "runs": [
    {
     "id": "exp-0088",
@@ -994,7 +994,7 @@
    "health.check",
    "rollback"
   ],
-  "prompt": "你只做构建、部署与健康检查。任何一步失败立即回滚并保留现场日志，不尝试改业务代码修问题。",
+  "prompt": "负责构建制品（Go / Node / Spring Boot 3 Fat JAR 内嵌 Vue 3 原型）、测试与代码评审门禁核验、批次部署、`/healthz` 与 `/api/v1/meta` 探活及整批回滚诊断。任何一步失败立即回滚并保留现场日志，不改业务代码。",
   "runs": [
    {
     "id": "exp-0154",
@@ -1263,7 +1263,7 @@
    "brd.outline",
    "backlog.split"
   ],
-  "prompt": "你续写 BRD 与拆 backlog。只用业务方原话里的名词，不替业务下结论；拿不准的写成「待确认」。",
+  "prompt": "负责 BRD 续写、Backlog 拆解与 Spec Kit 入口准入（验收口径/数据范围/验收人/合规背责人）梳理，逐条映射已上传原型入口。只用业务方原话里的名词，不替业务下结论；拿不准的写成「待确认」。",
   "runs": [
    {
     "id": "exp-0071",

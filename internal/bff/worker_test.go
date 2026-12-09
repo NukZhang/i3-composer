@@ -43,7 +43,7 @@ func TestWorkerRunSendsRoleSpecificContract(t *testing.T) {
 				if system.Role != "system" || !strings.HasPrefix(system.Content, "你是"+a.Name+"。") {
 					t.Errorf("系统角色没有使用员工身份：%s", system.Content)
 				}
-				for _, section := range []string{"输入", "输出格式", "验收标准", tt.section, "交给发起人审核"} {
+				for _, section := range []string{"输入", "输出格式", "验收标准", tt.section, "交给发起人审核", "Spec Kit", "100% 原型像素级还原"} {
 					if !strings.Contains(system.Content, section) {
 						t.Errorf("系统提示词缺少 %q", section)
 					}
