@@ -1,0 +1,325 @@
+package pipeline
+
+import (
+	"bytes"
+	"context"
+	"encoding/xml"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/zhangkun/i3-composer/internal/builder"
+	"github.com/zhangkun/i3-composer/internal/wf"
+)
+
+// 本文件实现 AD 架构声明为 Vue 3 + Java Spring Boot 3 时的真实离线测试、构建与进程部署（#IL1PPO）。
+// 所有测试条数来自 Surefire XML 真实报告，所有 digest 来自 Spring Boot 可执行 JAR 真实字节。
+
+func javaM2Dir() string {
+	if v := strings.TrimSpace(os.Getenv("I3_JAVA_M2")); v != "" {
+		return v
+	}
+	return "/app/toolchains/m2"
+}
+
+func vueToolchainDir() string {
+	if v := strings.TrimSpace(os.Getenv("I3_VUE_TOOLCHAIN")); v != "" {
+		return v
+	}
+	return "/app/toolchains/vue3"
+}
+
+// JavaVueToolchainReady 检查当前运行容器是否已就绪 JDK 21 + Maven 离线仓库 + Vue 3 / Vite 工具链。
+func JavaVueToolchainReady() bool {
+	if _, err := exec.LookPath("java"); err != nil {
+		return false
+	}
+	if _, err := exec.LookPath("mvn"); err != nil {
+		return false
+	}
+	if info, err := os.Stat(filepath.Join(javaM2Dir(), "org", "springframework", "boot")); err != nil || !info.IsDir() {
+		return false
+	}
+	if _, err := os.Stat(filepath.Join(vueToolchainDir(), "node_modules", "vite", "package.json")); err != nil {
+		return false
+	}
+	return true
+}
+
+// IsJavaVueFiles 判断代码树是否为 Java Spring Boot（可选含 Vue 3 前端）工程。
+func IsJavaVueFiles(files map[string]string) bool {
+	return strings.TrimSpace(files["backend/pom.xml"]) != ""
+}
+
+func isZipMagic(data []byte) bool {
+	return len(data) >= 4 && data[0] == 'P' && data[1] == 'K' && data[2] == 0x03 && data[3] == 0x04
+}
+
+func buildVueFrontend(ctx context.Context, rootDir string) (string, error) {
+	frontDir := filepath.Join(rootDir, "frontend")
+	if _, err := os.Stat(filepath.Join(frontDir, "package.json")); err != nil {
+		return "", nil
+	}
+	tcDir, err := filepath.Abs(vueToolchainDir())
+	if err != nil {
+		return "", err
+	}
+	viteBin := filepath.Join(tcDir, "node_modules", "vite", "bin", "vite.js")
+	if _, err := os.Stat(viteBin); err != nil {
+		return "", fmt.Errorf("未找到 Vue 3 / Vite 离线工具链（%s）：%w", viteBin, err)
+	}
+	linkPath := filepath.Join(frontDir, "node_modules")
+	_ = os.Remove(linkPath)
+	if err := os.Symlink(filepath.Join(tcDir, "node_modules"), linkPath); err != nil {
+		return "", fmt.Errorf("挂载 Vue 3 node_modules 失败：%w", err)
+	}
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		return "", fmt.Errorf("未找到 node 运行时：%w", err)
+	}
+	cmd := exec.CommandContext(ctx, nodeBin, viteBin, "build")
+	cmd.Dir = frontDir
+	cmd.Env = append(nodeEnv(), "HOME=/tmp")
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("Vue 3 前端构建失败（vite build）：%s", trimTail(out.String(), 2000))
+	}
+	return filepath.Join(frontDir, "dist"), nil
+}
+
+func copyDirRecursive(src, dst string) error {
+	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if info.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		in, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer in.Close()
+		out, err := os.Create(target)
+		if err != nil {
+			return err
+		}
+		defer out.Close()
+		_, err = io.Copy(out, in)
+		return err
+	})
+}
+
+func runMaven(ctx context.Context, backendDir string, args ...string) (string, error) {
+	mvnBin, err := exec.LookPath("mvn")
+	if err != nil {
+		return "", fmt.Errorf("容器未安装 Maven：%w", err)
+	}
+	m2 := javaM2Dir()
+	fullArgs := append([]string{"-o", "-B", "-Dmaven.repo.local=" + m2}, args...)
+	cmd := exec.CommandContext(ctx, mvnBin, fullArgs...)
+	cmd.Dir = backendDir
+	cmd.Env = append(os.Environ(), "HOME=/tmp", "MAVEN_OPTS=-Xmx384m")
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	err = cmd.Run()
+	return out.String(), err
+}
+
+type surefireTestSuite struct {
+	Cases []surefireTestCase `xml:"testcase"`
+}
+
+type surefireTestCase struct {
+	ClassName string          `xml:"classname,attr"`
+	Name      string          `xml:"name,attr"`
+	Failure   *surefireDetail `xml:"failure"`
+	Error     *surefireDetail `xml:"error"`
+	Skipped   *surefireDetail `xml:"skipped"`
+}
+
+type surefireDetail struct {
+	Message string `xml:"message,attr"`
+	Body    string `xml:",chardata"`
+}
+
+func parseSurefireReports(reportsDir string) (passed, failures []string, err error) {
+	matches, err := filepath.Glob(filepath.Join(reportsDir, "TEST-*.xml"))
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, file := range matches {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return nil, nil, err
+		}
+		var suite surefireTestSuite
+		if err := xml.Unmarshal(data, &suite); err != nil {
+			return nil, nil, fmt.Errorf("解析 Surefire 报告 %s 失败：%w", filepath.Base(file), err)
+		}
+		for _, tc := range suite.Cases {
+			if tc.Skipped != nil {
+				continue
+			}
+			name := strings.TrimSuffix(tc.Name, "()")
+			if tc.Failure != nil || tc.Error != nil {
+				failures = append(failures, name)
+			} else {
+				passed = append(passed, name)
+			}
+		}
+	}
+	return passed, failures, nil
+}
+
+func (p *Pipeline) testJavaVue(ctx context.Context, files map[string]string) (wf.TestOut, error) {
+	dir, err := os.MkdirTemp(p.Work, "java-vue-test-*")
+	if err != nil {
+		return wf.TestOut{}, err
+	}
+	defer os.RemoveAll(dir)
+
+	if err := builder.Materialize(dir, toFiles(files)); err != nil {
+		return wf.TestOut{}, err
+	}
+	if _, err := buildVueFrontend(ctx, dir); err != nil {
+		return wf.TestOut{}, err
+	}
+
+	backendDir := filepath.Join(dir, "backend")
+	output, runErr := runMaven(ctx, backendDir, "test")
+	passed, failures, parseErr := parseSurefireReports(filepath.Join(backendDir, "target", "surefire-reports"))
+	out := wf.TestOut{
+		Pass:     len(passed),
+		Total:    len(passed) + len(failures),
+		Passed:   passed,
+		Failures: failures,
+		Output:   trimTail(output, 4000),
+		Sandbox:  "jdk21-maven-offline",
+	}
+	if parseErr != nil {
+		return out, parseErr
+	}
+	if runErr != nil {
+		return out, fmt.Errorf("mvn test 失败：%s", trimTail(output, 2000))
+	}
+	if out.Total == 0 || out.Pass != out.Total {
+		return out, fmt.Errorf("mvn test 未产出全部通过的有效用例（%d/%d）", out.Pass, out.Total)
+	}
+	return out, nil
+}
+
+func (p *Pipeline) buildJavaVue(ctx context.Context, pbc, commit string, files map[string]string) (wf.BuildOut, error) {
+	dir, err := p.workspace(pbc, commit)
+	if err != nil {
+		return wf.BuildOut{}, err
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return wf.BuildOut{}, err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return wf.BuildOut{}, err
+	}
+	if err := builder.Materialize(dir, toFiles(files)); err != nil {
+		return wf.BuildOut{}, err
+	}
+
+	backendDir := filepath.Join(dir, "backend")
+	if distDir, err := buildVueFrontend(ctx, dir); err != nil {
+		return wf.BuildOut{}, err
+	} else if distDir != "" {
+		staticDir := filepath.Join(backendDir, "src", "main", "resources", "static")
+		if err := copyDirRecursive(distDir, staticDir); err != nil {
+			return wf.BuildOut{}, fmt.Errorf("合并 Vue 3 静态产物到 Spring Boot 失败：%w", err)
+		}
+	}
+
+	output, err := runMaven(ctx, backendDir, "package", "-DskipTests")
+	if err != nil {
+		return wf.BuildOut{}, fmt.Errorf("mvn package 失败：%s", trimTail(output, 2000))
+	}
+	jars, err := filepath.Glob(filepath.Join(backendDir, "target", "*.jar"))
+	if err != nil {
+		return wf.BuildOut{}, err
+	}
+	var jarPath string
+	for _, j := range jars {
+		if !strings.HasSuffix(j, ".jar.original") {
+			jarPath = j
+			break
+		}
+	}
+	if jarPath == "" {
+		return wf.BuildOut{}, fmt.Errorf("mvn package 完成但未找到可执行 JAR 产物")
+	}
+	raw, err := os.ReadFile(jarPath)
+	if err != nil {
+		return wf.BuildOut{}, err
+	}
+	d, size, err := p.Store.Put(raw)
+	if err != nil {
+		return wf.BuildOut{}, err
+	}
+	return wf.BuildOut{
+		Digest: d,
+		Size:   size,
+		Binary: true,
+		Detail: fmt.Sprintf("mvn package (Vue 3 + Spring Boot 3) · %d 字节 · JDK 21", size),
+	}, nil
+}
+
+func (p *Pipeline) deployJavaJar(ctx context.Context, pbc, env, commit, digest string, jarBytes []byte) (wf.DeployResult, error) {
+	javaBin, err := exec.LookPath("java")
+	if err != nil {
+		return wf.DeployResult{}, fmt.Errorf("容器未安装 java 运行时：%w", err)
+	}
+	basePath, err := p.binPath(pbc, env, commit, digest)
+	if err != nil {
+		return wf.DeployResult{}, err
+	}
+	jarPath := strings.TrimSuffix(basePath, ".bin") + ".jar"
+	tmp, err := os.CreateTemp(filepath.Dir(jarPath), ".app-*.jar.tmp")
+	if err != nil {
+		return wf.DeployResult{}, err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(jarBytes); err != nil {
+		_ = tmp.Close()
+		return wf.DeployResult{}, err
+	}
+	if err := tmp.Close(); err != nil {
+		return wf.DeployResult{}, err
+	}
+	if err := os.Rename(tmp.Name(), jarPath); err != nil {
+		return wf.DeployResult{}, err
+	}
+	cmd := exec.Command(javaBin, "-Xmx256m", "-jar", jarPath)
+	cmd.Env = append(os.Environ(), "HOME=/tmp")
+	inst, err := p.Dep.DeployCommand(ctx, pbc, env, commit, digest, cmd, nil)
+	if err != nil {
+		return wf.DeployResult{}, err
+	}
+	return wf.DeployResult{RuntimeID: inst.RuntimeID, URL: inst.URL, PID: inst.PID, Health: inst.Health}, nil
+}
+
+func trimTail(s string, max int) string {
+	s = strings.TrimSpace(s)
+	if len(s) <= max {
+		return s
+	}
+	return "…" + strings.ToValidUTF8(s[len(s)-max:], "…")
+}

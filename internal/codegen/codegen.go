@@ -31,6 +31,7 @@ type Spec struct {
 	Profile     string   // 业务 PBC 的制品类型，空表示无领域模板
 	DemoBilling bool     // 保留显式演示数据的缴费模板
 	Accept      []string // 账本中由业务人员填写的工作项口径
+	ADText      string   // 单元最新 AD 架构正文，用于按架构声明选择技术栈
 	Title       string   // 工作项标题
 	Change      string   // new | feature | defect | backlog | doc
 	At          string   // 时间戳

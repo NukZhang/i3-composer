@@ -32,6 +32,7 @@ type GenerationInput struct {
 	Title  string
 	Change string
 	Accept []string
+	ADText string
 }
 
 // Input 是一个工作项进入 workflow 时的全部输入。

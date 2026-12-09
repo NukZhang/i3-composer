@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/zhangkun/i3-composer/internal/domain"
+	"github.com/zhangkun/i3-composer/internal/pipeline"
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
@@ -195,9 +196,10 @@ func (s *Server) buildItemGuidance(r *http.Request, ledger *itemStatusLedger, it
 		BuildDigest:        buildDigest,
 		DeployURL:          deployURL,
 		CanConfirmAdmit:    true,
-		ModelConfigured:    modelConfigured,
-		ModelName:          modelName,
-		AISpecReady:        aiSpecReady,
+		ModelConfigured:       modelConfigured,
+		ModelName:             modelName,
+		JavaVueToolchainReady: pipeline.JavaVueToolchainReady(),
+		AISpecReady:           aiSpecReady,
 		AIClarifyQuestions: aiClarifyQs,
 		AIClarifyAnswered:  aiClarifyAnswered,
 		AIPlanReady:        aiPlanReady,
