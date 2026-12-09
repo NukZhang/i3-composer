@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { api } from '../api.js';
 import ConversationContext from '../components/ConversationContext.vue';
+import ConversationDecisions from '../components/ConversationDecisions.vue';
 import ConversationEvents from '../components/ConversationEvents.vue';
 import GoalBacklog from '../components/GoalBacklog.vue';
 import ThemeToggle from '../components/ThemeToggle.vue';
@@ -20,6 +21,7 @@ const events = ref([]);
 const capabilities = ref({ sendModes: [] });
 const activeTurnId = ref('');
 const transcript = ref(null);
+const decisionPanel = ref(null);
 const composer = ref(null);
 const draft = ref('');
 const pendingTurn = ref(null);
@@ -167,6 +169,7 @@ async function refreshSession() {
   action.value = 'read';
   try {
     await readSession();
+    await decisionPanel.value?.refresh();
   } finally {
     action.value = '';
   }
@@ -337,6 +340,8 @@ onUnmounted(() => {
             </button>
           </div>
 
+          <ConversationDecisions v-if="binding" :key="session.id" ref="decisionPanel"
+            :dispatch-id="binding.dispatchId" />
           <div ref="transcript" class="conversation-transcript" role="region" aria-label="SuperAgent 转录" tabindex="0">
             <p v-if="readError" class="workspace-error" role="alert">{{ readError }}</p>
             <div v-else-if="action === 'read' && !session" class="workspace-empty muted" role="status">正在读取会话…</div>

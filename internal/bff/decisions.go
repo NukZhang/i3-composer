@@ -70,40 +70,40 @@ func decisionDispatch(id string) (string, bool) {
 	return strings.CutPrefix(id, "super-")
 }
 
-func (s *Server) authorizedDecisionSession(w http.ResponseWriter, r *http.Request, c reqCtx, act Act) (store.SessionView, error) {
+func (s *Server) authorizedDecisionSession(w http.ResponseWriter, r *http.Request, c reqCtx, act Act) (store.SessionView, string, error) {
 	principal, err := s.authorizeAgentSession(w, r, c, act != ActSessionRead)
 	if err != nil {
-		return store.SessionView{}, err
+		return store.SessionView{}, "", err
 	}
 	if err := c.require(act); err != nil {
-		return store.SessionView{}, err
+		return store.SessionView{}, "", err
 	}
 	if project := s.agentSessions.project; project == nil || !project.allows(principal, c.Role, act) {
-		return store.SessionView{}, ErrForbidden
+		return store.SessionView{}, "", ErrForbidden
 	}
 	sessionID, coordinator := decisionDispatch(c.ItemID)
 	if !coordinator {
-		return store.SessionView{}, ErrForbidden
+		return store.SessionView{}, "", ErrForbidden
 	}
 	view, err := s.readAgentSession(r, sessionID)
 	if errors.Is(err, errNotFound) {
-		return store.SessionView{}, ErrForbidden
+		return store.SessionView{}, "", ErrForbidden
 	}
 	if err != nil {
-		return store.SessionView{}, err
+		return store.SessionView{}, "", err
 	}
 	// 先核对项目和所有者，未获授权的调用者无法从响应判断派发是否存在。
 	if err := s.authorizeBoundSession(view, principal, c.Role, act); err != nil {
-		return store.SessionView{}, err
+		return store.SessionView{}, "", err
 	}
 	if view.Session.Binding.DispatchID != c.ItemID {
-		return store.SessionView{}, ErrForbidden
+		return store.SessionView{}, "", ErrForbidden
 	}
-	return view, nil
+	return view, principal, nil
 }
 
 func (s *Server) requestAgentSessionDecision(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	view, err := s.authorizedDecisionSession(w, r, c, ActSessionSend)
+	view, _, err := s.authorizedDecisionSession(w, r, c, ActSessionSend)
 	if err != nil {
 		return err
 	}
@@ -148,7 +148,7 @@ func (s *Server) requestAgentSessionDecision(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) resolveAgentSessionDecision(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	view, err := s.authorizedDecisionSession(w, r, c, ActDecide)
+	view, _, err := s.authorizedDecisionSession(w, r, c, ActDecide)
 	if err != nil {
 		return err
 	}
@@ -190,9 +190,19 @@ func (s *Server) resolveAgentSessionDecision(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) listAgentSessionDecisions(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	view, err := s.authorizedDecisionSession(w, r, c, ActSessionRead)
+	view, principal, err := s.authorizedDecisionSession(w, r, c, ActSessionRead)
 	if err != nil {
 		return err
+	}
+	// 拍板能力独立于消息发送能力。读时给页面动作提示，写入仍须重新校验权限和项目状态。
+	canResolve := c.can(ActDecide) && s.authorizeBoundSession(view, principal, c.Role, ActDecide) == nil
+	inactive := false
+	if canResolve {
+		_, active, err := s.sessionProjectStatus(r.Context(), view.Session.Binding.ProjectID)
+		if err != nil {
+			return err
+		}
+		inactive = !active
 	}
 	decisions := make([]decisionView, 0, len(view.Decisions))
 	for _, record := range view.Decisions {
@@ -200,6 +210,7 @@ func (s *Server) listAgentSessionDecisions(w http.ResponseWriter, r *http.Reques
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"dispatchId": view.Session.Binding.DispatchID, "decisions": decisions,
+		"canResolve": canResolve && !inactive, "projectInactive": inactive,
 	})
 	return nil
 }

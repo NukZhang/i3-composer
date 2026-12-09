@@ -151,6 +151,12 @@ func TestDecisionAuthorizedRolesAndConcurrentResolution(t *testing.T) {
 		if listed.Header().Get("Cache-Control") != "private, no-store" || !strings.Contains(listed.Body.String(), decisionEvidenceFixture(id)[0].Digest) {
 			t.Fatalf("%s 应能读取不可缓存的证据引用", role)
 		}
+		var projection struct {
+			CanResolve bool `json:"canResolve"`
+		}
+		if err := json.Unmarshal(listed.Body.Bytes(), &projection); err != nil || !projection.CanResolve {
+			t.Fatalf("%s 应能在本人会话拍板：%s", role, listed.Body)
+		}
 		reply := resolve(id, role)
 		requireSessionResponse(t, reply, http.StatusOK)
 		var out struct {

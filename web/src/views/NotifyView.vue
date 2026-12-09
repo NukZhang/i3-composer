@@ -1,7 +1,9 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import DecisionActions from '../components/DecisionActions.vue';
 import PageHeader from '../components/PageHeader.vue';
 import { api } from '../api.js';
+import { decisionChanges, decisionResolutionError } from '../decision.js';
 import { S, toast, unitById } from '../store.js';
 
 // 通知中心（ISS-11 / 界面微调清单 A-5）：从「站内通知」改成两区待办。
@@ -15,7 +17,7 @@ import { S, toast, unitById } from '../store.js';
 //     不需要页面记得删掉哪一条。
 //
 //  2. 「另一处拍板也同步消失」（对话工作台、将来的飞书）：SSE 是按账本推的，
-//     会话账本是私有账本、不推公共时间线，所以这里靠「页面可见时按后端数据重读」。
+//     会话账本是私有账本、不推公共时间线；本机页签只交换重读信号，可见期间也定时重读。
 //     重读而不是本地 splice 的原因是：本地删除只能证明页面相信了什么，
 //     重读能证明账本里真的没有这条等待了（宪法 II：不拿页面状态当第二份真相）。
 //     页签从后台切回来时同样重读，避免带着上一屏的旧待办让人重复拍板。
@@ -92,10 +94,6 @@ function todoKey(todo) {
   return String(todo.sessionId) + '/' + String(todo.id);
 }
 
-function reasonOf(todo) {
-  return reasons[todoKey(todo)] || '';
-}
-
 function shortDigest(value) {
   const text = String(value || '');
   return text.length > 20 ? text.slice(0, 16) + '…' : text;
@@ -145,22 +143,18 @@ async function readTodos() {
 //
 // 不做本地乐观删除：另一处（对话工作台、飞书）拍板时这里不会收到 SSE，
 // 只有重读能让两份视图落在同一条事实上。失败也重读一次，确认账本确实没变。
-async function decide(todo, resolution) {
-  if (!canDecide.value || resolving.value) return;
-  const reason = reasonOf(todo).trim();
-  if (!reason) return;
+async function decide(todo, resolution, reason) {
+  if (!canDecide.value || resolving.value || todo.projectArchived) return;
   const key = todoKey(todo);
   resolving.value = key;
   resolveError.value = '';
   try {
     await api.resolveDecision(todo.dispatchId, todo.id, { resolution, reason });
     reasons[key] = '';
+    decisionChanges?.postMessage(null);
     toast(resolution === 'approved' ? '已拍板：批准' : '已拍板：驳回', 'ok');
   } catch (e) {
-    if (e.status === 403) resolveError.value = '拍板被拒绝：当前身份没有拍板权限，账本没有变化。';
-    else if (e.status === 404) resolveError.value = '这条拍板已不存在，可能已在别处拍过。';
-    else if (e.status === 409) resolveError.value = '这条拍板已不在等待状态，可能已在别处拍过。' + (e.message || '');
-    else resolveError.value = '拍板未完成。' + (e.message || '');
+    resolveError.value = decisionResolutionError(e);
   } finally {
     // 无论成功还是失败都按后端重读：成功时该项消失，失败时确认仍停在原地。
     await readTodos();
@@ -189,6 +183,7 @@ function onVisibility() {
 
 onMounted(() => {
   readTodos();
+  decisionChanges?.addEventListener('message', readTodos);
   // 私有会话账本不推公共时间线，可见期间按固定节奏重读，使另一处拍板也能落到这里。
   poll = setInterval(() => {
     if (document.visibilityState === 'visible') readTodos();
@@ -197,6 +192,7 @@ onMounted(() => {
 });
 onUnmounted(() => {
   clearInterval(poll);
+  decisionChanges?.removeEventListener('message', readTodos);
   document.removeEventListener('visibilitychange', onVisibility);
   activeRead?.abort();
   activeRead = null;
@@ -249,21 +245,11 @@ onUnmounted(() => {
           <a v-if="localHref(todo.conversationHref)" class="btn tiny ghost" :href="localHref(todo.conversationHref)"
             :aria-label="`到对话工作台核对证据并处理 ${todo.id}`">到对话台核对证据</a>
         </div>
-        <div class="row wrap decision-actions">
-          <label class="small decision-reason-label" :for="'reason-' + todoKey(todo)">拍板理由（必填）</label>
-          <input :id="'reason-' + todoKey(todo)" v-model="reasons[todoKey(todo)]" class="decision-reason"
-            type="text" maxlength="200" autocomplete="off" placeholder="为什么批准或驳回，事后要能复核"
-            :disabled="!canDecide || !!resolving" @keydown.enter.prevent="decide(todo, 'approved')" />
-          <button type="button" class="btn small primary"
-            :disabled="!canDecide || !!resolving || !reasonOf(todo).trim() || todo.projectArchived"
-            @click="decide(todo, 'approved')">批准</button>
-          <button type="button" class="btn small danger"
-            :disabled="!canDecide || !!resolving || !reasonOf(todo).trim() || todo.projectArchived"
-            @click="decide(todo, 'rejected')">驳回</button>
-          <span v-if="resolving === todoKey(todo)" class="small muted" role="status">正在落账…</span>
-          <span v-else-if="!canDecide && !signedOut" class="small muted">当前身份没有拍板动作，只能查看。</span>
+        <DecisionActions v-model="reasons[todoKey(todo)]" :disabled="!canDecide || !!resolving || todo.projectArchived"
+          :submitting="resolving === todoKey(todo)" @resolve="(resolution, reason) => decide(todo, resolution, reason)">
+          <span v-if="!canDecide && !signedOut" class="small muted">当前身份没有拍板动作，只能查看。</span>
           <span v-else-if="todo.projectArchived" class="small muted">项目已归档，恢复后才能拍板。</span>
-        </div>
+        </DecisionActions>
       </li>
     </ul>
     <p v-if="resolveError" class="small t-err" role="alert">{{ resolveError }}</p>
@@ -401,8 +387,6 @@ onUnmounted(() => {
 .decision-evidence-item { display: inline-flex; align-items: center; gap: 4px; }
 .decision-evidence-item a { text-decoration: none; }
 .decision-actions { margin-top: 8px; gap: 6px; }
-.decision-reason-label { color: var(--tx-7); white-space: nowrap; }
-.decision-reason { flex: 1 1 220px; min-width: 160px; padding: 5px 9px; font-size: 12px; }
 .decision-zone :is(a, button, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .notification-list { list-style: none; margin-top: 0; padding: 0; }
