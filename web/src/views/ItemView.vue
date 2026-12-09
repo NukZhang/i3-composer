@@ -9,6 +9,7 @@ import { S, refresh, toast, unitById } from '../store.js';
 import { api } from '../api.js';
 import { isWaitingForTag } from '../derive.js';
 import { icon } from '../icons.js';
+import { md2html } from '../md.js';
 
 const inboxItem = computed(() => S.inbox.find((x) => x.pbc === S.pbcId && x.id === S.itemId) || null);
 const itemKey = computed(() => JSON.stringify([S.pbcId, S.itemId]));
@@ -53,6 +54,11 @@ const pendingDecision = computed(() => guidance.value?.pendingDecision || null);
 const guidancePendingAdmit = computed(() => pendingDecision.value?.kind === 'admit');
 const assistOpen = ref(false);
 const specSectionEl = ref(null);
+const aiBusy = ref(false);
+const clarifyReply = ref('');
+const aiDocTab = ref('spec');
+const latestAISpec = computed(() => notes.value.findLast((n) => n.kind === 'ai' && n.action === 'ai_specify') || null);
+const latestAIPlan = computed(() => notes.value.findLast((n) => n.kind === 'ai' && n.action === 'ai_plan') || null);
 const waitingForTag = computed(() => isWaitingForTag(item.value, status.value));
 const canBacklog = computed(() => (S.acts || []).includes('backlog'));
 const canEditSpec = computed(() => S.roleSigned && canBacklog.value);
@@ -363,6 +369,14 @@ function onDecisionAction(key) {
     confirmAdmitAndRun(false);
     return;
   }
+  if (key === 'ai_specify') {
+    runAISpecify();
+    return;
+  }
+  if (key === 'ai_plan') {
+    runAIPlan();
+    return;
+  }
   if (key === 'open_spec') {
     scrollToSpec();
     return;
@@ -377,6 +391,65 @@ function onDecisionAction(key) {
   }
   if (key === 'run') {
     run();
+  }
+}
+
+async function runAISpecify() {
+  if (aiBusy.value || !canBacklog.value || !item.value) return;
+  aiBusy.value = true;
+  const { id, pbc } = item.value;
+  try {
+    const res = await api.itemAssist(id, { action: 'ai_specify' }, pbc);
+    aiDocTab.value = 'spec';
+    const qCount = res?.questions?.length || 0;
+    toast(`AI（${res.model}）已生成 spec.md${qCount ? ` 并提出 ${qCount} 个待澄清问题` : ''}`, 'ok');
+    await refresh();
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    aiBusy.value = false;
+  }
+}
+
+async function submitClarifyAnswer(autoPlan = true) {
+  const answer = clarifyReply.value.trim();
+  if (!answer || aiBusy.value || !canBacklog.value || !item.value) return;
+  aiBusy.value = true;
+  const { id, pbc } = item.value;
+  try {
+    const res = await api.itemAssist(id, {
+      action: 'clarify_answer',
+      text: answer,
+      autoPlan,
+    }, pbc);
+    clarifyReply.value = '';
+    if (res?.planGenerated) {
+      aiDocTab.value = 'plan';
+      toast('澄清决定已落账，AI 已生成方案与任务（plan.md）', 'ok');
+    } else {
+      toast('澄清决定已落账', 'ok');
+    }
+    await refresh();
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    aiBusy.value = false;
+  }
+}
+
+async function runAIPlan() {
+  if (aiBusy.value || !canBacklog.value || !item.value) return;
+  aiBusy.value = true;
+  const { id, pbc } = item.value;
+  try {
+    await api.itemAssist(id, { action: 'ai_plan' }, pbc);
+    aiDocTab.value = 'plan';
+    toast('AI 已结合澄清与 AD 架构生成 plan.md 与任务清单', 'ok');
+    await refresh();
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    aiBusy.value = false;
   }
 }
 
@@ -521,11 +594,31 @@ function factDetail(f) {
       <a v-if="scopedDetail?.conversationHref" class="btn small" :href="scopedDetail.conversationHref">在对话台继续</a>
     </div>
 
-    <!-- Spec Kit / 交付阶段进度轨道（#IL1P9Q）：全部来自服务端真实投影，点击可定位对应区。 -->
+    <!-- Spec Kit / 交付阶段进度轨道（#IL1P9Q / #IL1PGB）：全部来自服务端真实投影，支持真实 AI 规格与方案推演。 -->
     <div v-if="guidance?.pipeline?.length && hasWorkflow" class="card guidance-rail-card" data-testid="item-guidance-pipeline">
-      <div class="ch" style="margin-bottom: 8px">
+      <div class="ch" style="margin-bottom: 8px; gap: 6px; flex-wrap: wrap">
         <h3>交付阶段进度</h3>
+        <span class="tag" :class="guidance.modelConfigured ? 't-ok' : 't-gray'" style="font-size: 10px">
+          {{ guidance.modelConfigured ? 'AI · ' + guidance.modelName : '未配置模型' }}
+        </span>
         <span class="spacer" style="flex: 1" />
+        <button
+          v-if="guidance.modelConfigured && canBacklog"
+          type="button"
+          class="btn small"
+          :class="{ primary: !latestAISpec }"
+          data-testid="btn-ai-specify"
+          :disabled="aiBusy || busy"
+          @click="runAISpecify"
+        >{{ aiBusy ? 'AI 推演中…' : (latestAISpec ? '重新 AI 推演规格' : 'AI 生成 Spec 与澄清') }}</button>
+        <button
+          v-if="guidance.modelConfigured && canBacklog && latestAISpec"
+          type="button"
+          class="btn small"
+          data-testid="btn-ai-plan"
+          :disabled="aiBusy || busy"
+          @click="runAIPlan"
+        >{{ aiBusy ? 'AI 推演中…' : 'AI 生成方案' }}</button>
         <div v-if="guidance.docs?.length" class="row wrap" style="gap: 5px">
           <span
             v-for="doc in guidance.docs"
@@ -555,9 +648,12 @@ function factDetail(f) {
           <span class="gs-sum">{{ st.summary }}</span>
         </button>
       </div>
+      <div v-if="guidance.stackNotice?.mismatch" class="small stack-notice" data-testid="ad-stack-notice">
+        <b>架构栈说明：</b>{{ guidance.stackNotice.message }}
+      </div>
     </div>
 
-    <!-- 非准入类待你决策引导卡（Clarify / Plan / Tag / 受阻介入），一眼明确当前该做什么。 -->
+    <!-- 非准入类待你决策引导卡（AI Clarify / Plan / Tag / 受阻介入），一眼明确当前该做什么。 -->
     <div
       v-if="pendingDecision && pendingDecision.kind !== 'admit'"
       class="card decision-banner"
@@ -569,19 +665,81 @@ function factDetail(f) {
       </div>
       <div class="small muted" style="margin-bottom: 8px">{{ pendingDecision.summary }}</div>
       <ul v-if="pendingDecision.questions?.length" class="admit-list" style="margin-bottom: 8px">
-        <li v-for="q in pendingDecision.questions" :key="q.key">{{ q.prompt }}</li>
+        <li v-for="q in pendingDecision.questions" :key="q.key"><b>{{ q.key }}：</b>{{ q.prompt }}</li>
       </ul>
-      <div class="row wrap" style="gap: 8px">
+      <div v-if="pendingDecision.kind === 'ai_clarify' && canBacklog" class="clarify-box">
+        <textarea
+          v-model="clarifyReply"
+          rows="3"
+          :disabled="aiBusy"
+          placeholder="逐条回复你的业务拍板意见（例如：1. 按推荐方案执行；2. 首版固定阈值，二期再做可配置）…"
+        />
+        <div class="row wrap" style="gap: 8px; margin-top: 6px">
+          <button
+            type="button"
+            class="btn small primary"
+            data-testid="submit-clarify-and-plan"
+            :disabled="aiBusy || !clarifyReply.trim()"
+            @click="submitClarifyAnswer(true)"
+          >{{ aiBusy ? 'AI 正在结合澄清生成方案…' : '提交澄清回答并让 AI 生成方案' }}</button>
+          <button
+            type="button"
+            class="btn small"
+            :disabled="aiBusy || !clarifyReply.trim()"
+            @click="submitClarifyAnswer(false)"
+          >仅保存澄清回答</button>
+          <button type="button" class="btn small ghost" @click="assistOpen = true">在协作抽屉细聊</button>
+        </div>
+      </div>
+      <div v-else class="row wrap" style="gap: 8px">
         <button
           v-for="act in pendingDecision.actions || []"
           :key="act.key"
           type="button"
           class="btn small"
           :class="{ primary: act.primary }"
-          :disabled="busy"
+          :disabled="busy || aiBusy"
           @click="onDecisionAction(act.key)"
         >{{ act.label }}</button>
       </div>
+    </div>
+
+    <!-- AI 产出的 Spec Kit 文档（spec.md / plan.md）真实展示区 -->
+    <div v-if="latestAISpec || latestAIPlan" class="card ai-docs-card" data-testid="item-ai-speckit-docs">
+      <div class="ch" style="margin-bottom: 8px; gap: 6px">
+        <h3>AI Spec Kit 文档</h3>
+        <button
+          v-if="latestAISpec"
+          type="button"
+          class="btn small"
+          :class="{ primary: aiDocTab === 'spec' }"
+          @click="aiDocTab = 'spec'"
+        >spec.md</button>
+        <button
+          v-if="latestAIPlan"
+          type="button"
+          class="btn small"
+          :class="{ primary: aiDocTab === 'plan' }"
+          @click="aiDocTab = 'plan'"
+        >plan.md & tasks.md</button>
+        <span class="spacer" style="flex: 1" />
+        <span v-if="aiDocTab === 'spec' && latestAISpec" class="small muted">
+          模型 {{ latestAISpec.model }} · {{ latestAISpec.tokens }} tok · {{ (latestAISpec.ms / 1000).toFixed(1) }}s
+        </span>
+        <span v-else-if="aiDocTab === 'plan' && latestAIPlan" class="small muted">
+          模型 {{ latestAIPlan.model }} · {{ latestAIPlan.tokens }} tok · {{ (latestAIPlan.ms / 1000).toFixed(1) }}s
+        </span>
+      </div>
+      <div
+        v-if="aiDocTab === 'spec' && latestAISpec"
+        class="pv ai-doc-body"
+        v-html="md2html(latestAISpec.text)"
+      />
+      <div
+        v-else-if="aiDocTab === 'plan' && latestAIPlan"
+        class="pv ai-doc-body"
+        v-html="md2html(latestAIPlan.text)"
+      />
     </div>
 
     <ItemStatus v-if="status" :status="status" :busy="busy" :can-run="canStart" @action="onStatusAction" />
@@ -789,9 +947,12 @@ function factDetail(f) {
       :can-write="canBacklog"
       :can-run="canStart"
       :busy="busy"
+      :ai-busy="aiBusy"
       @close="assistOpen = false"
       @updated="onAssistUpdated"
       @quick-admit-run="confirmAdmitAndRun(true)"
+      @ai-specify="runAISpecify"
+      @ai-plan="runAIPlan"
       @open-spec="scrollToSpec"
       @verify="openVerification"
       @run="run"
@@ -854,5 +1015,33 @@ function factDetail(f) {
   border-color: var(--accent);
   color: var(--accent-tx);
   background: var(--bg-sel);
+}
+.stack-notice {
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line-warn);
+  background: var(--bg-warn-soft, var(--bg-el));
+  color: var(--tx-1);
+}
+.clarify-box textarea {
+  width: 100%;
+  resize: vertical;
+  border: 1px solid var(--line-c);
+  border-radius: 8px;
+  background: var(--bg-el);
+  color: var(--tx-0);
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 12px;
+}
+.ai-docs-card { padding: 12px 14px; }
+.ai-doc-body {
+  max-height: 360px;
+  overflow: auto;
+  border: 1px solid var(--line-e);
+  border-radius: 8px;
+  padding: 10px 14px;
+  background: var(--bg-el);
 }
 </style>

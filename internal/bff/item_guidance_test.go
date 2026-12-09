@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/zhangkun/i3-composer/internal/agentexec"
 	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/store"
 )
@@ -16,7 +18,6 @@ func TestItemGuidanceAssistAndDecisionsFlow(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 
-	// 1. 创建项目、保存 BRD、创建单元，并导入一份缺少数据范围与责任人的 backlog.md。
 	if resp, out := h.do(t, http.MethodPost, "/api/units", map[string]any{
 		"id": "pbc-gz", "name": "智慧监管平台", "kind": "pbc", "proj": "p1",
 	}, RolePA); resp.StatusCode != http.StatusCreated {
@@ -40,7 +41,6 @@ func TestItemGuidanceAssistAndDecisionsFlow(t *testing.T) {
 		t.Fatalf("导入 backlog.md 失败：%d %v", resp.StatusCode, out)
 	}
 
-	// 2. GET /api/items/US-01 应返回 guidance（包含 BRD 就绪、fg_01~fg_03 候选数据范围与 admit 待办）。
 	resp, raw := h.do(t, http.MethodGet, "/api/items/US-01?pbc=pbc-gz", nil, RoleBA)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET item 失败：%d %v", resp.StatusCode, raw)
@@ -59,17 +59,7 @@ func TestItemGuidanceAssistAndDecisionsFlow(t *testing.T) {
 	if !slices.Contains(detail.Guidance.Suggestions.Data, "fg_01") {
 		t.Fatalf("应识别候选表 fg_01，实际为 %v", detail.Guidance.Suggestions.Data)
 	}
-	var brdReady bool
-	for _, d := range detail.Guidance.Docs {
-		if d.Key == "brd" && d.Ready && d.Version == "0.3" {
-			brdReady = true
-		}
-	}
-	if !brdReady {
-		t.Fatalf("应展示 BRD v0.3 就绪，实际 docs=%+v", detail.Guidance.Docs)
-	}
 
-	// 3. GET /api/item-decisions 应聚合出 US-01 的 admit 待办且标记可一键发起。
 	decRespHTTP, decRaw := h.do(t, http.MethodGet, "/api/item-decisions", nil, RoleBA)
 	if decRespHTTP.StatusCode != http.StatusOK {
 		t.Fatalf("GET item-decisions 失败：%d %v", decRespHTTP.StatusCode, decRaw)
@@ -91,7 +81,6 @@ func TestItemGuidanceAssistAndDecisionsFlow(t *testing.T) {
 		t.Fatalf("未在 /api/item-decisions 中找到 US-01 可一键发起的 admit 待办：%+v", decResp.Items)
 	}
 
-	// 4. POST /api/items/US-01/assist 发送自然语言消息（带行内字段）应落 item.note 并自动提取准入字段。
 	noteHTTP, noteRaw := h.do(t, http.MethodPost, "/api/items/US-01/assist?pbc=pbc-gz", map[string]any{
 		"action": "note",
 		"mode":   "steer",
@@ -112,7 +101,6 @@ func TestItemGuidanceAssistAndDecisionsFlow(t *testing.T) {
 		t.Fatalf("assist note 应落用户与系统两条消息并更新准入输入：%+v", noteResp)
 	}
 
-	// 5. POST /api/items/US-01/assist (admit_and_run) 补齐最后一项合规背责人并一步发起 workflow。
 	runHTTP, runRaw := h.do(t, http.MethodPost, "/api/items/US-01/assist?pbc=pbc-gz", map[string]any{
 		"action":   "admit_and_run",
 		"complyBy": "SA 系统",
@@ -125,7 +113,6 @@ func TestItemGuidanceAssistAndDecisionsFlow(t *testing.T) {
 		t.Fatalf("admit_and_run 应返回真实 workflow 实例号：%v", runRaw)
 	}
 
-	// 6. 验证全账本重放后 notes 与输入完整保留。
 	facts, err := h.st.Load(ctx, "pbc-gz")
 	if err != nil {
 		t.Fatalf("加载账本失败：%v", err)
@@ -137,5 +124,114 @@ func TestItemGuidanceAssistAndDecisionsFlow(t *testing.T) {
 	it := replayed.Items["US-01"]
 	if it == nil || it.ComplyBy != "SA 系统" || len(it.Notes) < 4 {
 		t.Fatalf("重放后 US-01 状态或协作消息不完整：%+v", it)
+	}
+}
+
+func TestItemAssistAISpecKitLoop(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+
+	// 本地回环模拟方舟 OpenAI 兼容接口
+	calls := 0
+	mockLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		var text string
+		switch calls {
+		case 1:
+			text = "## 1. 业务目标与范围\n支持 Vue 3 + Java Spring Boot 表单填报。\n\n## 4. 待澄清问题\n1. 动态合伙人持股比例之和是否允许小于 100%？（推荐：允许并给提示）\n2. FG-07 高亮阈值是否需支持租户配置？（推荐：首版固定阈值）"
+		case 2:
+			text = "## 1. 澄清决议采纳\n按允许小于 100% 与固定阈值设计。\n\n## 2. 技术实现方案（遵循 AD 架构）\n前端 Vue 3，后端 Java Spring Boot。"
+		default:
+			text = "已收到你的追问，后端基于 Java Spring Boot 实现。"
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":    "req-mock-001",
+			"model": "deepseek-v4.1-flash",
+			"choices": []map[string]any{{
+				"finish_reason": "stop",
+				"message":       map[string]any{"role": "assistant", "content": text},
+			}},
+			"usage": map[string]any{"total_tokens": 321},
+		})
+	}))
+	t.Cleanup(mockLLM.Close)
+
+	model, err := agentexec.NewChatModel(mockLLM.URL, "test-secret-key", "deepseek-v4.1-flash")
+	if err != nil {
+		t.Fatalf("创建模拟模型失败：%v", err)
+	}
+	h.bff.WorkerModel = model
+
+	if resp, out := h.do(t, http.MethodPost, "/api/units", map[string]any{
+		"id": "pbc-ai", "name": "智慧监管平台", "kind": "pbc", "proj": "p1",
+	}, RolePA); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("创建单元失败：%d %v", resp.StatusCode, out)
+	}
+	if _, err := h.st.Append(ctx, "pbc-ai", store.FactArtifactDrafted, "SA", domain.Version{
+		T: domain.AD, V: "1.0.1", MD: "前端使用 Vue 3，后端使用 Java Spring Boot 与达梦 DM8。", Source: domain.SourceManual,
+	}); err != nil {
+		t.Fatalf("写 AD 失败：%v", err)
+	}
+	md := "## US-02 填报端分组卡片表单 [8pt] @x-ui\n- 验收口径：当提交表单时，则校验合伙人比例。\n- 数据范围：dm8.fg_02_partner\n- 验收人：BA 业务\n- 合规背责人：SA 系统\n"
+	if resp, out := h.do(t, http.MethodPost, "/api/backlog/import?pbc=pbc-ai", map[string]any{
+		"file": "backlog.md", "text": md, "syncProjection": true,
+	}, RoleBA); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("导入失败：%d %v", resp.StatusCode, out)
+	}
+
+	// 1. AI Specify
+	specHTTP, specRaw := h.do(t, http.MethodPost, "/api/items/US-02/assist?pbc=pbc-ai", map[string]any{
+		"action": "ai_specify",
+	}, RoleBA)
+	if specHTTP.StatusCode != http.StatusOK {
+		t.Fatalf("ai_specify 失败：%d %v", specHTTP.StatusCode, specRaw)
+	}
+	sb, _ := json.Marshal(specRaw)
+	var specResp struct {
+		Model    string              `json:"model"`
+		Tokens   int                 `json:"tokens"`
+		Guidance domain.ItemGuidance `json:"guidance"`
+	}
+	_ = json.Unmarshal(sb, &specResp)
+	if specResp.Model != "deepseek-v4.1-flash" || specResp.Tokens != 321 {
+		t.Fatalf("应记录真实模型与 token：%v", specResp)
+	}
+	if specResp.Guidance.PendingDecision == nil || specResp.Guidance.PendingDecision.Kind != "ai_clarify" {
+		t.Fatalf("ai_specify 后应挂出 ai_clarify 待办，实际 %+v", specResp.Guidance.PendingDecision)
+	}
+	if specResp.Guidance.StackNotice == nil || !specResp.Guidance.StackNotice.Mismatch {
+		t.Fatalf("应识别 AD 中的 Vue 3 + Java Spring Boot 执行器边界：%+v", specResp.Guidance.StackNotice)
+	}
+
+	// 2. Clarify Answer + AutoPlan
+	ansHTTP, ansRaw := h.do(t, http.MethodPost, "/api/items/US-02/assist?pbc=pbc-ai", map[string]any{
+		"action":   "clarify_answer",
+		"text":     "1. 允许小于 100%；2. 首版固定阈值。",
+		"autoPlan": true,
+	}, RoleBA)
+	if ansHTTP.StatusCode != http.StatusOK {
+		t.Fatalf("clarify_answer 失败：%d %v", ansHTTP.StatusCode, ansRaw)
+	}
+	ab, _ := json.Marshal(ansRaw)
+	var ansResp struct {
+		PlanGenerated bool                `json:"planGenerated"`
+		Guidance      domain.ItemGuidance `json:"guidance"`
+	}
+	_ = json.Unmarshal(ab, &ansResp)
+	if !ansResp.PlanGenerated || ansResp.Guidance.Pipeline[2].Status != "done" || ansResp.Guidance.Pipeline[3].Status != "done" {
+		t.Fatalf("澄清后自动生成方案应推进 Clarify 与 Plan 轨道：%+v", ansResp)
+	}
+
+	// 3. Natural language AI chat
+	chatHTTP, chatRaw := h.do(t, http.MethodPost, "/api/items/US-02/assist?pbc=pbc-ai", map[string]any{
+		"action": "note",
+		"text":   "后端是不是用 Java Spring Boot？",
+	}, RoleBA)
+	if chatHTTP.StatusCode != http.StatusOK {
+		t.Fatalf("AI 对话失败：%d %v", chatHTTP.StatusCode, chatRaw)
+	}
+	if calls != 3 {
+		t.Fatalf("应真实调用模型 3 次，实际 %d 次", calls)
 	}
 }

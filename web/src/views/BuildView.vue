@@ -102,6 +102,30 @@ const pendingDecisionByItem = computed(() => {
   }
   return map;
 });
+
+// Story 单一开工就绪标签（#IL1PGB）：避免「待领」和「准入预检」叠在一起，一眼看出能不能直接开干。
+function storyReadiness(s) {
+  const pending = pendingDecisionByItem.value[s.id]?.decision;
+  if (s.tag || s.run === 'tagged') return { text: '已打 tag', tone: 't-ok', title: '已打 tag 进发布池' };
+  if (s.run === 'published') return { text: '已发布', tone: 't-ok', title: '已发布' };
+  if (isWaitingForTag(s) || pending?.kind === 'tag') {
+    return { text: '待打 tag', tone: 't-warn', title: pending?.summary || '机器步骤已完成，等待验收打 tag' };
+  }
+  if (s.run === 'running') return { text: '执行中', tone: 't-info', title: '流水线正在执行中' };
+  if (s.run === 'blocked') return { text: '受阻', tone: 't-err', title: s.blocked || '执行受阻' };
+  if (s.run === 'failed') return { text: '失败', tone: 't-err', title: s.failed || '上一轮执行失败' };
+  if (pending?.kind === 'admit') {
+    const detail = (pending.reasons || []).join('\n') || pending.summary || '缺少准入信息，点查看一键补齐即可开干';
+    return { text: '缺准入', tone: 't-warn', title: detail };
+  }
+  if (pending?.kind === 'ai_clarify' || pending?.kind === 'clarification') {
+    return { text: '待澄清', tone: 't-warn', title: pending.title || '有业务问题等你澄清' };
+  }
+  if (pending?.kind === 'ai_plan_ready' || pending?.kind === 'plan_review' || pending?.kind === 'plan_revise') {
+    return { text: '待拍板', tone: 't-warn', title: pending.title || '等待确认方案' };
+  }
+  return { text: '可开干', tone: 't-ok', title: '准入条件已满足，点查看即可发起执行或 AI Spec Kit 推演' };
+}
 function openDocTarget(doc) {
   if (doc.view === 'brd') {
     S.view = 'brd';
@@ -590,7 +614,7 @@ const acMap = computed(() => {
         </div>
       </div>
       <table v-else class="tb backlog-tb">
-        <thead><tr><th style="width: 62px">编号</th><th>工作项</th><th style="width: 46px">点</th><th style="width: 110px">负责</th><th style="width: 66px">状态</th><th style="width: 56px" /></tr></thead>
+        <thead><tr><th style="width: 62px">编号</th><th>工作项</th><th style="width: 46px">点</th><th style="width: 110px">负责</th><th style="width: 96px">开工状态</th><th style="width: 64px" /></tr></thead>
         <tbody>
           <template v-for="s in stories" :key="s.id">
             <tr class="bk-story">
@@ -599,13 +623,12 @@ const acMap = computed(() => {
               <td class="small muted">{{ s.pt || '' }}</td>
               <td class="small">{{ ownerText(s.owner) }}</td>
               <td>
-                <span class="tag" :class="s.badge.tone" style="font-size: 9px">{{ s.badge.text }}</span>
                 <span
-                  v-if="pendingDecisionByItem[s.id]"
-                  class="tag t-warn"
-                  style="font-size: 9px; margin-left: 4px"
-                  :title="pendingDecisionByItem[s.id].decision?.title"
-                >{{ pendingDecisionByItem[s.id].decision?.stage || '待决策' }}</span>
+                  class="tag"
+                  :class="storyReadiness(s).tone"
+                  style="font-size: 10px"
+                  :title="storyReadiness(s).title"
+                >{{ storyReadiness(s).text }}</span>
               </td>
               <td>
                 <button

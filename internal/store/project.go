@@ -211,18 +211,24 @@ type ItemUpdated struct {
 	ComplyBy string   `json:"complyBy,omitempty"`
 }
 
-// ItemNote 是工作项协作对话与补充约束的事实载荷（#IL1P9Q）。
-// 人在协作抽屉里发的插话/排队消息以及系统的客观引导回复都经 Store.Append 落账，
-// 刷新或切换页面不会丢失上下文。
+// ItemNote 是工作项协作对话与补充约束的事实载荷（#IL1P9Q / #IL1PGB）。
+// 人在协作抽屉里发的插话/排队消息以及系统的客观引导或真实 AI 回复都经 Store.Append 落账，
+// 刷新或切换页面不会丢失上下文。模型字段只在真实调用模型成功后写入，绝不伪造。
 type ItemNote struct {
-	ID     string `json:"id"`
-	Seq    int    `json:"seq,omitempty"`
-	Kind   string `json:"kind"`           // user | system
-	Mode   string `json:"mode,omitempty"` // steer | queue
-	Text   string `json:"text"`
-	Action string `json:"action,omitempty"`
-	By     string `json:"by,omitempty"`
-	At     string `json:"at,omitempty"`
+	ID        string   `json:"id"`
+	Seq       int      `json:"seq,omitempty"`
+	Kind      string   `json:"kind"`           // user | system | ai
+	Mode      string   `json:"mode,omitempty"` // steer | queue
+	Text      string   `json:"text"`
+	Action    string   `json:"action,omitempty"`    // note | admit_and_run | ai_specify | clarify_answer | ai_plan | run_started
+	Stage     string   `json:"stage,omitempty"`     // specify | clarify | plan
+	Questions []string `json:"questions,omitempty"` // AI 提出的待澄清业务问题
+	Model     string   `json:"model,omitempty"`     // 真实调用的模型名称
+	Tokens    int      `json:"tokens,omitempty"`    // 真实 token 消耗
+	Ms        int64    `json:"ms,omitempty"`        // 真实耗时（毫秒）
+	RequestID string   `json:"requestId,omitempty"` // 上游请求 ID
+	By        string   `json:"by,omitempty"`
+	At        string   `json:"at,omitempty"`
 }
 
 // Step 是执行链路的一步。

@@ -15,21 +15,66 @@ import (
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
-// 本文件实现工作项引导式预检、协作对话落账与工作项待办决策聚合（#IL1P9Q）。
+// 本文件实现工作项引导式预检、真实大模型（s.WorkerModel）驱动的 Spec Kit 交互、
+// 协作对话落账与工作项待办决策聚合（#IL1P9Q / #IL1PGB）。
 //
-// 所有判断与建议都严格来自账本中的真实文档、工作项与执行事实：
-//   - GET /api/items/{id} 附带 guidance 与 notes，前端据此展示 6 阶段进度、候选预填与置顶决策卡；
-//   - POST /api/items/{id}/assist 支持「确认准入并立即发起（admit_and_run）」与「协作对话补充（note）」，
-//     所有消息与输入变更经 Store.Append 落链并推 SSE；
-//   - GET /api/item-decisions 只读聚合各活跃单元的待处理工作项决策，供通知中心与侧栏红点实时展示。
+// 所有判断、建议与 AI 产出均严格留痕在账本事实中：
+//   - GET /api/items/{id} 附带 guidance（含 docs、pipeline、pendingDecision、suggestions、stackNotice、modelConfigured）与 notes；
+//   - POST /api/items/{id}/assist 支持：
+//     * admit_and_run：单步补齐准入输入并复用 runItem 启动真实 Dapr Workflow；
+//     * ai_specify：调用 s.WorkerModel 基于 BRD/AD/Backlog 生成 spec.md 与业务澄清问题；
+//     * clarify_answer：记录用户澄清回答，可选立即自动调用 ai_plan 生成方案与任务；
+//     * ai_plan：调用 s.WorkerModel 结合澄清回答与 AD 架构声明生成 plan.md / tasks.md；
+//     * note：记录插话/排队协作消息，自动提取行内准入字段，配置模型时调用真实 AI 回复。
+//   - GET /api/item-decisions 只读聚合各活跃单元需要人处理的工作项决策。
 
-const maxItemNoteBytes = 4 << 10
+const maxItemNoteBytes = 8 << 10
 
 var (
 	inlineDataRe   = regexp.MustCompile(`(?m)^\s*[-*•]?\s*数据范围\s*[:：]\s*(.+?)\s*$`)
 	inlineAcceptBy = regexp.MustCompile(`(?m)^\s*[-*•]?\s*验收人\s*[:：]\s*(.+?)\s*$`)
 	inlineComplyBy = regexp.MustCompile(`(?m)^\s*[-*•]?\s*合规(?:背责)?人\s*[:：]\s*(.+?)\s*$`)
+	clarifyItemRe  = regexp.MustCompile(`^\s*(?:[-*•]|\d+[\.、\)）])\s*(.+?)\s*$`)
 )
+
+func isItemWaitingForTag(it *store.Item, status domain.ItemStatus) bool {
+	if it == nil || it.Kind != "Story" || it.Tag != "" || status.ReadOnly {
+		return false
+	}
+	if it.Run == "verified" {
+		return true
+	}
+	if it.Run != "waiting" || len(it.Steps) == 0 || it.Step != len(it.Steps)-1 {
+		return false
+	}
+	gate := it.Steps[it.Step]
+	if gate.K != "tag" || !gate.Human || gate.St != "todo" {
+		return false
+	}
+	for i := 0; i < it.Step; i++ {
+		if it.Steps[i].St != "done" {
+			return false
+		}
+	}
+	return true
+}
+
+func aiSpecStateFromNotes(notes []store.ItemNote) (specReady bool, clarifyQs []string, clarifyAnswered bool, planReady bool) {
+	for _, n := range notes {
+		switch {
+		case n.Kind == "ai" && n.Action == "ai_specify":
+			specReady = true
+			clarifyQs = slices.Clone(n.Questions)
+			clarifyAnswered = false
+			planReady = false
+		case n.Kind == "user" && n.Action == "clarify_answer" && specReady:
+			clarifyAnswered = true
+		case n.Kind == "ai" && n.Action == "ai_plan" && specReady:
+			planReady = true
+		}
+	}
+	return specReady, clarifyQs, clarifyAnswered, planReady
+}
 
 func (s *Server) buildItemGuidance(r *http.Request, ledger *itemStatusLedger, it *store.Item, status domain.ItemStatus) domain.ItemGuidance {
 	v := ledger.view
@@ -96,7 +141,6 @@ func (s *Server) buildItemGuidance(r *http.Request, ledger *itemStatusLedger, it
 		}
 	}
 
-	// 同单元其他工作项已声明的数据范围，按编号排序以保持确定性。
 	var siblingData []string
 	for _, id := range slices.Sorted(maps.Keys(v.Items)) {
 		other := v.Items[id]
@@ -115,41 +159,52 @@ func (s *Server) buildItemGuidance(r *http.Request, ledger *itemStatusLedger, it
 	}
 
 	testPass, testTotal, testScope, buildDigest, deployURL := itemExecutionEvidence(it.ID, ledger.facts)
-	waitingForTag := it.Kind == "Story" && it.Tag == "" && (it.Run == "verified" || status.Node == "打 tag 进池")
+	waitingForTag := isItemWaitingForTag(it, status)
+	aiSpecReady, aiClarifyQs, aiClarifyAnswered, aiPlanReady := aiSpecStateFromNotes(it.Notes)
+	modelConfigured := s.WorkerModel != nil
+	modelName := ""
+	if s.WorkerModel != nil {
+		modelName = s.WorkerModel.Name()
+	}
 
 	return domain.BuildItemGuidance(domain.ItemGuidanceInput{
-		ID:              it.ID,
-		Title:           it.Title,
-		Kind:            it.Kind,
-		Run:             it.Run,
-		Tag:             it.Tag,
-		Blocked:         it.Blocked,
-		Failed:          it.Failed,
-		HasWorkflow:     it.Kind == "Story" && len(it.Steps) > 0,
-		WaitingForTag:   waitingForTag,
-		Step:            it.Step,
-		StepsTotal:      len(it.Steps),
-		Accept:          it.Accept,
-		Data:            it.Data,
-		AcceptBy:        it.AcceptBy,
-		ComplyBy:        it.ComplyBy,
-		Admit:           adm,
-		Spec:            it.SpecDelivery,
-		Docs:            docs,
-		ADText:          adText,
-		BacklogText:     backlogText,
-		SiblingData:     siblingData,
-		TestPass:        testPass,
-		TestTotal:       testTotal,
-		TestScope:       testScope,
-		BuildDigest:     buildDigest,
-		DeployURL:       deployURL,
-		CanConfirmAdmit: true,
+		ID:                 it.ID,
+		Title:              it.Title,
+		Kind:               it.Kind,
+		Run:                it.Run,
+		Tag:                it.Tag,
+		Blocked:            it.Blocked,
+		Failed:             it.Failed,
+		HasWorkflow:        it.Kind == "Story" && len(it.Steps) > 0,
+		WaitingForTag:      waitingForTag,
+		Step:               it.Step,
+		StepsTotal:         len(it.Steps),
+		Accept:             it.Accept,
+		Data:               it.Data,
+		AcceptBy:           it.AcceptBy,
+		ComplyBy:           it.ComplyBy,
+		Admit:              adm,
+		Spec:               it.SpecDelivery,
+		Docs:               docs,
+		ADText:             adText,
+		BacklogText:        backlogText,
+		SiblingData:        siblingData,
+		TestPass:           testPass,
+		TestTotal:          testTotal,
+		TestScope:          testScope,
+		BuildDigest:        buildDigest,
+		DeployURL:          deployURL,
+		CanConfirmAdmit:    true,
+		ModelConfigured:    modelConfigured,
+		ModelName:          modelName,
+		AISpecReady:        aiSpecReady,
+		AIClarifyQuestions: aiClarifyQs,
+		AIClarifyAnswered:  aiClarifyAnswered,
+		AIPlanReady:        aiPlanReady,
 	})
 }
 
 func itemExecutionEvidence(itemID string, facts []store.Fact) (pass, total int, scope, digest, deployURL string) {
-	// 只取最近一轮规格重开/补丁之后的事实，保持与前端 roundFacts 口径一致。
 	start := 0
 	for i, f := range facts {
 		if f.Type == store.FactSpecDelivery && factItemID(f.Payload) == itemID {
@@ -194,7 +249,6 @@ func itemExecutionEvidence(itemID string, facts []store.Fact) (pass, total int, 
 	return pass, total, scope, digest, deployURL
 }
 
-// applyItemInputs 是 POST /api/items/{id}/inputs 与 assist(admit_and_run/note) 共用的落账实现。
 func (s *Server) applyItemInputs(r *http.Request, c reqCtx, accept, data []string, acceptBy, complyBy string) (bool, error) {
 	accept, data = cleanInputs(accept), cleanInputs(data)
 	acceptBy = strings.TrimSpace(acceptBy)
@@ -276,7 +330,7 @@ func (s *Server) appendItemNote(ctx context.Context, pbc, actor string, note sto
 	if _, err := s.Log.Append(ctx, pbc, store.FactItemNote, actor, note); err != nil {
 		return err
 	}
-	s.publish(pbc, "item.note", map[string]any{"id": note.ID, "kind": note.Kind})
+	s.publish(pbc, "item.note", map[string]any{"id": note.ID, "kind": note.Kind, "action": note.Action})
 	return nil
 }
 
@@ -296,12 +350,195 @@ func parseInlineAssistInputs(text string) (data []string, acceptBy, complyBy str
 	return data, acceptBy, complyBy
 }
 
-// assistItem 是 POST /api/items/{id}/assist：工作项协作对话与「确认准入并立即发起」统一入口。
+func truncateRunes(s string, max int) string {
+	s = strings.TrimSpace(s)
+	rs := []rune(s)
+	if len(rs) <= max {
+		return s
+	}
+	return string(rs[:max]) + "\n…（正文过长已截断）"
+}
+
+func (s *Server) buildItemPromptContext(ledger *itemStatusLedger, it *store.Item) string {
+	v := ledger.view
+	var projID string
+	if ledger.units != nil {
+		for _, u := range ledger.units.Units {
+			if u.ID == it.PBC {
+				projID = u.Proj
+				break
+			}
+		}
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "【当前工作项】\n编号：%s\n标题：%s\n类型：%s / %s\n当前运行状态：%s（第 %d/%d 步）\n",
+		it.ID, it.Title, it.Kind, it.Type, it.Run, it.Step, len(it.Steps))
+	if len(it.Accept) > 0 {
+		b.WriteString("验收口径：\n")
+		for _, a := range it.Accept {
+			b.WriteString("- " + a + "\n")
+		}
+	}
+	if len(it.Data) > 0 {
+		b.WriteString("已声明数据范围：" + strings.Join(it.Data, ", ") + "\n")
+	}
+	if it.AcceptBy != "" || it.ComplyBy != "" {
+		fmt.Fprintf(&b, "验收人：%s；合规背责人：%s\n", it.AcceptBy, it.ComplyBy)
+	}
+	// 子任务
+	var tasks []string
+	for _, id := range slices.Sorted(maps.Keys(v.Items)) {
+		child := v.Items[id]
+		if child != nil && child.Parent == it.ID {
+			tasks = append(tasks, fmt.Sprintf("- %s %s（%dpt，负责 %s）", child.ID, child.Title, child.PT, child.Owner))
+		}
+	}
+	if len(tasks) > 0 {
+		b.WriteString("\n【关联子任务】\n" + strings.Join(tasks, "\n") + "\n")
+	}
+	// 项目 BRD
+	if projID != "" && len(ledger.registry) > 0 {
+		if brd, err := store.ProjectBRD(ledger.registry, projID); err == nil && brd != nil && strings.TrimSpace(brd.Text) != "" {
+			b.WriteString("\n【项目 BRD（" + brd.V + "）】\n" + truncateRunes(brd.Text, 3000) + "\n")
+		}
+	}
+	// 单元 AD（严格保留技术栈与架构约束）
+	if vs := v.Versions[domain.AD]; len(vs) > 0 && strings.TrimSpace(vs[len(vs)-1].MD) != "" {
+		b.WriteString("\n【单元 AD 架构设计（" + vs[len(vs)-1].V + "）】\n" + truncateRunes(vs[len(vs)-1].MD, 3000) + "\n")
+	}
+	// 历史协作对话（最近 8 条）
+	if len(it.Notes) > 0 {
+		start := 0
+		if len(it.Notes) > 8 {
+			start = len(it.Notes) - 8
+		}
+		b.WriteString("\n【近期协作与澄清记录】\n")
+		for _, n := range it.Notes[start:] {
+			fmt.Fprintf(&b, "[%s/%s] %s\n", n.Kind, n.Action, truncateRunes(n.Text, 600))
+		}
+	}
+	return b.String()
+}
+
+// parseClarifyQuestions 从 AI 生成的 spec.md 中提取「待澄清问题」章节下的问题清单（最多 5 条）。
+func parseClarifyQuestions(md string) []string {
+	lines := strings.Split(md, "\n")
+	inSection := false
+	var out []string
+	for _, raw := range lines {
+		line := strings.TrimSpace(raw)
+		if strings.HasPrefix(line, "#") {
+			lower := strings.ToLower(line)
+			if strings.Contains(line, "待澄清") || strings.Contains(line, "澄清问题") || strings.Contains(lower, "clarif") {
+				inSection = true
+				continue
+			}
+			if inSection {
+				break
+			}
+			continue
+		}
+		if !inSection || line == "" {
+			continue
+		}
+		if m := clarifyItemRe.FindStringSubmatch(line); len(m) == 2 {
+			q := strings.TrimSpace(m[1])
+			if q != "" && !strings.EqualFold(q, "无") && q != "暂无" {
+				out = append(out, q)
+				if len(out) >= 5 {
+					break
+				}
+			}
+		}
+	}
+	return out
+}
+
+const (
+	aiSpecifyInstruction = `你是 i3 交付工作台的 Spec Kit 规格分析师。请严格基于提供的项目 BRD、单元 AD 架构设计、当前 Story 与子任务，用简体中文输出一份结构清晰、可落地的 Markdown 业务规格（spec.md）：
+1. 必须包含四个二级标题：
+   - ## 1. 业务目标与范围
+   - ## 2. 验收场景（Given / When / Then）
+   - ## 3. 数据模型与架构约束（严格遵循 AD 文档声明的技术栈，不得擅自替换语言或框架）
+   - ## 4. 待澄清问题
+2. 在「## 4. 待澄清问题」下，必须用有序列表（1. 2. 3.）提出 2~3 个最关键、文档里尚未写死的业务或技术决策问题，每个问题附带推荐方案，方便用户直接拍板。
+3. 禁止编造文档里不存在的接口地址或测试通过数字。整体控制在 900 字以内。`
+
+	aiPlanInstruction = `你是 i3 交付工作台的 Spec Kit 架构与任务规划师。请结合 BRD、AD 架构设计、已生成的 spec.md 以及用户刚刚给出的澄清回答，用简体中文输出精炼可执行的 Markdown 方案（plan.md + tasks.md）：
+1. 严格遵循 AD 架构声明的技术栈（例如 AD 写了 Vue 3 + Java Spring Boot + 达梦 DM8，就必须按该技术栈给出目录结构、接口契约、数据表迁移与测试方案）。
+2. 包含四个二级标题：
+   - ## 1. 澄清决议采纳
+   - ## 2. 技术实现方案（遵循 AD 架构）
+   - ## 3. 数据模型与接口契约
+   - ## 4. 实施任务与验证清单（对齐现有子任务）
+3. 控制在 1000 字以内，不编造已运行的测试结果。`
+
+	aiChatInstruction = `你是 i3 交付工作台的交付协作助理。请基于项目 BRD、AD 架构、当前工作项状态与近期协作记录，用简洁务实的简体中文直接回答用户的问题或确认用户补充的约束。
+- 严格遵循 AD 文档声明的技术栈与约束；
+- 如果文档或账本缺少证据，直接说明缺什么、需要用户确认什么，不要编造；
+- 控制在 300 字以内。`
+)
+
+func (s *Server) runAIPlan(r *http.Request, c reqCtx, ledger *itemStatusLedger, it *store.Item) (int, error) {
+	if s.WorkerModel == nil {
+		return http.StatusServiceUnavailable, fmt.Errorf("尚未配置大模型（需设置 I3_AGENT_API_KEY_FILE），无法执行 AI 方案规划")
+	}
+	prompt := s.buildItemPromptContext(ledger, it)
+	comp, err := s.WorkerModel.Complete(r.Context(), aiPlanInstruction, prompt)
+	if err != nil {
+		return http.StatusBadGateway, fmt.Errorf("调用模型生成方案失败：%v", err)
+	}
+	if err := s.appendItemNote(r.Context(), c.PBC, "ai:"+comp.Model, store.ItemNote{
+		ID:        c.ItemID,
+		Kind:      "ai",
+		Action:    "ai_plan",
+		Stage:     "plan",
+		Text:      comp.Text,
+		Model:     comp.Model,
+		Tokens:    comp.Tokens,
+		Ms:        comp.Ms,
+		RequestID: comp.RequestID,
+		By:        comp.Model,
+	}); err != nil {
+		return http.StatusInternalServerError, err
+	}
+	return http.StatusOK, nil
+}
+
+func (s *Server) writeAssistSnapshot(w http.ResponseWriter, r *http.Request, c reqCtx, extra map[string]any) error {
+	ledger, err := s.loadItemStatusLedger(r, c.PBC)
+	if err != nil {
+		return err
+	}
+	it := ledger.view.Items[c.ItemID]
+	if it == nil {
+		return fmt.Errorf("%w：%s", errNotFound, c.ItemID)
+	}
+	status := itemStatus(ledger, it, c)
+	guidance := s.buildItemGuidance(r, ledger, it, status)
+	notes := it.Notes
+	if notes == nil {
+		notes = []store.ItemNote{}
+	}
+	out := map[string]any{
+		"id":       c.ItemID,
+		"notes":    notes,
+		"guidance": guidance,
+	}
+	for k, val := range extra {
+		out[k] = val
+	}
+	writeJSON(w, http.StatusOK, out)
+	return nil
+}
+
+// assistItem 是 POST /api/items/{id}/assist：工作项协作对话、AI Spec Kit 推演与「确认准入并立即发起」统一入口。
 func (s *Server) assistItem(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	var in struct {
-		Action   string   `json:"action"` // note | admit_and_run
+		Action   string   `json:"action"` // note | admit_and_run | ai_specify | clarify_answer | ai_plan
 		Mode     string   `json:"mode"`   // steer | queue
 		Text     string   `json:"text"`
+		AutoPlan bool     `json:"autoPlan"`
 		Accept   []string `json:"accept"`
 		Data     []string `json:"data"`
 		AcceptBy string   `json:"acceptBy"`
@@ -320,7 +557,7 @@ func (s *Server) assistItem(w http.ResponseWriter, r *http.Request, c reqCtx) er
 	}
 	text := strings.TrimSpace(in.Text)
 	if len(text) > maxItemNoteBytes {
-		return fmt.Errorf("%w：协作消息不能超过 4 KiB", errBadRequest)
+		return fmt.Errorf("%w：协作消息不能超过 8 KiB", errBadRequest)
 	}
 
 	switch action {
@@ -347,17 +584,151 @@ func (s *Server) assistItem(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		}); err != nil {
 			return err
 		}
-		// 复用 runItem 的同一套准入校验、工作流冲突保护与启动落账，确保零状态漂移。
-		if err := s.runItemWithHook(w, r, c, func(inst string) {
+		return s.runItemWithHook(w, r, c, func(inst string) {
 			_ = s.appendItemNote(r.Context(), c.PBC, "system", store.ItemNote{
 				ID: c.ItemID, Kind: "system", Action: "run_started",
 				Text: fmt.Sprintf("已确认准入并启动执行（实例 %s），正在按链路推进。", inst),
 				By:   "system",
 			})
+		})
+
+	case "ai_specify":
+		if err := c.require(ActBacklog); err != nil {
+			return err
+		}
+		if s.WorkerModel == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+				"error": "尚未配置大模型（需设置 I3_AGENT_API_KEY_FILE），无法执行 AI 规格推演",
+			})
+			return nil
+		}
+		ledger, err := s.loadItemStatusLedger(r, c.PBC)
+		if err != nil {
+			return err
+		}
+		it := ledger.view.Items[c.ItemID]
+		if it == nil {
+			return fmt.Errorf("%w：%s", errNotFound, c.ItemID)
+		}
+		triggerText := text
+		if triggerText == "" {
+			triggerText = "请基于 BRD、AD 架构和本 Story 生成 Spec Kit 业务规格（spec.md）并提出待澄清问题。"
+		}
+		if err := s.appendItemNote(r.Context(), c.PBC, c.Role.String(), store.ItemNote{
+			ID: c.ItemID, Kind: "user", Mode: mode, Action: "ai_specify", Stage: "specify", Text: triggerText, By: c.Role.String(),
 		}); err != nil {
 			return err
 		}
-		return nil
+		prompt := s.buildItemPromptContext(ledger, it)
+		if text != "" {
+			prompt += "\n【用户额外要求】\n" + text
+		}
+		comp, err := s.WorkerModel.Complete(r.Context(), aiSpecifyInstruction, prompt)
+		if err != nil {
+			_ = s.appendItemNote(r.Context(), c.PBC, "system", store.ItemNote{
+				ID: c.ItemID, Kind: "system", Action: "ai_error",
+				Text: fmt.Sprintf("调用模型 %s 生成规格失败：%v", s.WorkerModel.Name(), err),
+				By:   "system",
+			})
+			writeJSON(w, http.StatusBadGateway, map[string]string{
+				"error": fmt.Sprintf("调用模型生成规格失败：%v", err),
+			})
+			return nil
+		}
+		qs := parseClarifyQuestions(comp.Text)
+		if err := s.appendItemNote(r.Context(), c.PBC, "ai:"+comp.Model, store.ItemNote{
+			ID:        c.ItemID,
+			Kind:      "ai",
+			Action:    "ai_specify",
+			Stage:     "specify",
+			Text:      comp.Text,
+			Questions: qs,
+			Model:     comp.Model,
+			Tokens:    comp.Tokens,
+			Ms:        comp.Ms,
+			RequestID: comp.RequestID,
+			By:        comp.Model,
+		}); err != nil {
+			return err
+		}
+		return s.writeAssistSnapshot(w, r, c, map[string]any{
+			"model":     comp.Model,
+			"tokens":    comp.Tokens,
+			"ms":        comp.Ms,
+			"questions": qs,
+		})
+
+	case "clarify_answer":
+		if err := c.require(ActBacklog); err != nil {
+			return err
+		}
+		if text == "" {
+			return fmt.Errorf("%w：请填写你的澄清回答", errBadRequest)
+		}
+		v, err := s.load(r, c.PBC)
+		if err != nil {
+			return err
+		}
+		if v.Items[c.ItemID] == nil {
+			return fmt.Errorf("%w：%s", errNotFound, c.ItemID)
+		}
+		if err := s.appendItemNote(r.Context(), c.PBC, c.Role.String(), store.ItemNote{
+			ID: c.ItemID, Kind: "user", Mode: mode, Action: "clarify_answer", Stage: "clarify", Text: text, By: c.Role.String(),
+		}); err != nil {
+			return err
+		}
+		planGenerated := false
+		if in.AutoPlan && s.WorkerModel != nil {
+			ledger, err := s.loadItemStatusLedger(r, c.PBC)
+			if err != nil {
+				return err
+			}
+			if it := ledger.view.Items[c.ItemID]; it != nil {
+				if _, err := s.runAIPlan(r, c, ledger, it); err != nil {
+					_ = s.appendItemNote(r.Context(), c.PBC, "system", store.ItemNote{
+						ID: c.ItemID, Kind: "system", Action: "ai_error",
+						Text: fmt.Sprintf("澄清回答已落账，但自动调用模型生成方案失败：%v（可稍后重试「AI 生成方案与任务」）", err),
+						By:   "system",
+					})
+				} else {
+					planGenerated = true
+				}
+			}
+		}
+		return s.writeAssistSnapshot(w, r, c, map[string]any{"planGenerated": planGenerated})
+
+	case "ai_plan":
+		if err := c.require(ActBacklog); err != nil {
+			return err
+		}
+		ledger, err := s.loadItemStatusLedger(r, c.PBC)
+		if err != nil {
+			return err
+		}
+		it := ledger.view.Items[c.ItemID]
+		if it == nil {
+			return fmt.Errorf("%w：%s", errNotFound, c.ItemID)
+		}
+		if text != "" {
+			if err := s.appendItemNote(r.Context(), c.PBC, c.Role.String(), store.ItemNote{
+				ID: c.ItemID, Kind: "user", Mode: mode, Action: "ai_plan", Stage: "plan", Text: text, By: c.Role.String(),
+			}); err != nil {
+				return err
+			}
+			ledger, err = s.loadItemStatusLedger(r, c.PBC)
+			if err != nil {
+				return err
+			}
+			it = ledger.view.Items[c.ItemID]
+		}
+		if code, err := s.runAIPlan(r, c, ledger, it); err != nil {
+			if code == http.StatusServiceUnavailable || code == http.StatusBadGateway {
+				writeJSON(w, code, map[string]string{"error": err.Error()})
+				return nil
+			}
+			return err
+		}
+		return s.writeAssistSnapshot(w, r, c, map[string]any{"planGenerated": true})
 
 	case "note":
 		if err := c.require(ActBacklog); err != nil {
@@ -379,7 +750,6 @@ func (s *Server) assistItem(w http.ResponseWriter, r *http.Request, c reqCtx) er
 			return err
 		}
 
-		// 若用户在消息里明确写出了「数据范围：/验收人：/合规背责人：」，同步写入准入输入。
 		parsedData, parsedAcceptBy, parsedComplyBy := parseInlineAssistInputs(text)
 		inputsUpdated := false
 		if len(parsedData) > 0 || parsedAcceptBy != "" || parsedComplyBy != "" {
@@ -396,28 +766,42 @@ func (s *Server) assistItem(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		status := itemStatus(ledger, it, c)
 		guidance := s.buildItemGuidance(r, ledger, it, status)
 
-		reply := buildAssistReply(it, guidance, inputsUpdated)
-		if err := s.appendItemNote(r.Context(), c.PBC, "system", store.ItemNote{
-			ID: c.ItemID, Kind: "system", Action: "reply", Text: reply, By: "system",
-		}); err != nil {
-			return err
+		if s.WorkerModel != nil {
+			prompt := s.buildItemPromptContext(ledger, it) + "\n【用户最新发言】\n" + text
+			if inputsUpdated {
+				prompt += "\n（系统已从该消息提取并保存了准入字段到账本。）"
+			}
+			comp, aiErr := s.WorkerModel.Complete(r.Context(), aiChatInstruction, prompt)
+			if aiErr == nil {
+				if err := s.appendItemNote(r.Context(), c.PBC, "ai:"+comp.Model, store.ItemNote{
+					ID:        c.ItemID,
+					Kind:      "ai",
+					Action:    "reply",
+					Text:      comp.Text,
+					Model:     comp.Model,
+					Tokens:    comp.Tokens,
+					Ms:        comp.Ms,
+					RequestID: comp.RequestID,
+					By:        comp.Model,
+				}); err != nil {
+					return err
+				}
+			} else {
+				_ = s.appendItemNote(r.Context(), c.PBC, "system", store.ItemNote{
+					ID: c.ItemID, Kind: "system", Action: "reply",
+					Text: fmt.Sprintf("消息已记录到账本，但调用模型 %s 失败（%v）。%s", s.WorkerModel.Name(), aiErr, buildAssistReply(it, guidance, inputsUpdated)),
+					By:   "system",
+				})
+			}
+		} else {
+			reply := buildAssistReply(it, guidance, inputsUpdated) + "（当前未配置大模型，以上为确定性规则引导。）"
+			if err := s.appendItemNote(r.Context(), c.PBC, "system", store.ItemNote{
+				ID: c.ItemID, Kind: "system", Action: "reply", Text: reply, By: "system",
+			}); err != nil {
+				return err
+			}
 		}
-		// 重新加载最新 notes 返回给前端。
-		v2, err := s.load(r, c.PBC)
-		if err != nil {
-			return err
-		}
-		var notes []store.ItemNote
-		if updatedItem := v2.Items[c.ItemID]; updatedItem != nil {
-			notes = updatedItem.Notes
-		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"id":            c.ItemID,
-			"inputsUpdated": inputsUpdated,
-			"notes":         notes,
-			"guidance":      guidance,
-		})
-		return nil
+		return s.writeAssistSnapshot(w, r, c, map[string]any{"inputsUpdated": inputsUpdated})
 
 	default:
 		return fmt.Errorf("%w：未知协作动作 %q", errBadRequest, action)
@@ -434,24 +818,28 @@ func buildAssistReply(it *store.Item, guidance domain.ItemGuidance, inputsUpdate
 	if d := guidance.PendingDecision; d != nil {
 		switch d.Kind {
 		case "admit":
-			parts = append(parts, fmt.Sprintf("当前仍处于「准入预检」：%s。你可以在左侧卡片确认预填值后点击「确认并立即发起执行」，或在这里按「数据范围：表名 / 验收人：姓名 / 合规背责人：姓名」补充。", d.Title))
+			parts = append(parts, fmt.Sprintf("当前仍处于「准入预检」：%s。", d.Title))
+		case "ai_clarify":
+			parts = append(parts, fmt.Sprintf("当前处于「AI Clarify 澄清」：%s。", d.Title))
+		case "ai_plan_ready":
+			parts = append(parts, "业务澄清已记录，可点击「AI 生成方案与任务」继续。")
 		case "clarification":
-			parts = append(parts, fmt.Sprintf("当前暂停在「Clarify 澄清」（%d 项待澄清），请到左侧业务规格区补齐并保存后自动续跑。", len(d.Questions)))
+			parts = append(parts, fmt.Sprintf("当前暂停在「Clarify 澄清」（%d 项待澄清）。", len(d.Questions)))
 		case "plan_review":
-			parts = append(parts, "当前暂停在「Plan & Tasks 方案确认」，审阅完 spec.md/plan.md 后点击确认即可自动开始编码与测试。")
+			parts = append(parts, "当前暂停在「Plan & Tasks 方案确认」。")
 		case "plan_revise":
-			parts = append(parts, "方案已退回，请在左侧选择存储或调整业务规格后重出方案。")
+			parts = append(parts, "方案已退回，请调整后重出方案。")
 		case "tag":
-			parts = append(parts, "机器步骤已跑完，可前往「验证」页确认验收并打 tag 进入项目发布池。")
+			parts = append(parts, "机器步骤已跑完，可前往「验证」页确认验收并打 tag 进发布池。")
 		case "intervene":
-			parts = append(parts, "上一轮执行受阻或失败，排查原因后可点击「重新发起执行」。")
+			parts = append(parts, "上一轮执行受阻或失败，排查后可重新发起。")
 		}
 	} else if it.Run == "running" {
-		parts = append(parts, "当前工作项正在执行中，补充说明已留痕，可继续观察实时步骤与测试结果。")
+		parts = append(parts, "当前工作项正在执行中，补充说明已留痕。")
 	} else if it.Tag != "" || it.Run == "tagged" || it.Run == "published" {
 		parts = append(parts, fmt.Sprintf("该工作项已打 tag（%s），后续变更请新建工作项。", it.Tag))
 	} else {
-		parts = append(parts, "当前准入条件已满足，可以直接点击「发起执行」启动交付流水线。")
+		parts = append(parts, "当前准入条件已满足，可以直接发起执行或使用 AI 生成 Spec 规格。")
 	}
 	return strings.Join(parts, "")
 }
@@ -470,8 +858,6 @@ type itemDecisionTodo struct {
 	UpdatedAt     string                      `json:"updatedAt,omitempty"`
 }
 
-// listItemDecisions 是 GET /api/item-decisions：只读聚合各活跃单元需要人处理的工作项决策。
-// 它直接投影自各单元账本，不依赖外部会话网关试点，因此在默认工作台与本地 Docker 部署中即开即用。
 func (s *Server) listItemDecisions(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	if err := c.require(ActView); err != nil {
 		return err
@@ -518,7 +904,6 @@ func (s *Server) listItemDecisions(w http.ResponseWriter, r *http.Request, c req
 				continue
 			}
 			d := *guidance.PendingDecision
-			// 判断能否在通知中心按建议值一键确认并发起：仅当只缺 data/owner 且目标口径已过，且有候选数据范围时允许。
 			canQuickRun := false
 			if d.Kind == "admit" {
 				missingTarget := false
