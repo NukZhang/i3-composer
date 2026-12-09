@@ -196,6 +196,17 @@ type PrototypeDeliveryDraft struct {
 	Original *PrototypeImport `json:"prototypeOriginal,omitempty"`
 }
 
+// ItemUpdated 是增量更新未开始工作项元信息的事实载荷。
+// 仅在工作项仍处于 todo/idea 时生效，避免导入新 backlog.md 覆盖正在执行或已完成的历史。
+type ItemUpdated struct {
+	ID     string   `json:"id"`
+	Title  string   `json:"t,omitempty"`
+	PT     *int     `json:"pt,omitempty"`
+	Owner  *string  `json:"owner,omitempty"`
+	Parent *string  `json:"parent,omitempty"`
+	Accept []string `json:"accept,omitempty"`
+}
+
 // Step 是执行链路的一步。
 type Step struct {
 	K     string `json:"k"`
@@ -638,6 +649,32 @@ func apply(v *View, f Fact) error {
 			it.Steps = StepPlan(it.Env)
 		}
 		v.Items[it.ID] = &it
+
+	case FactItemUpdated:
+		var p ItemUpdated
+		if err := dec(&p); err != nil {
+			return err
+		}
+		it := v.Items[p.ID]
+		// 已进入执行或已完成的工作项拒绝被覆盖，保留原有交付状态与历史。
+		if it == nil || it.St != "todo" || (it.Run != "" && it.Run != "idea") {
+			return nil
+		}
+		if p.Title != "" {
+			it.Title = p.Title
+		}
+		if p.PT != nil {
+			it.PT = *p.PT
+		}
+		if p.Owner != nil {
+			it.Owner = *p.Owner
+		}
+		if p.Parent != nil {
+			it.Parent = *p.Parent
+		}
+		if len(p.Accept) > 0 {
+			it.Accept = p.Accept
+		}
 
 	case FactItemSource:
 		// 只覆盖来源状态，不动 Run/St/Version/Tag。

@@ -401,6 +401,9 @@ export const api = {
   addAnnotation: (body, pbc) => request('/api/annotations' + q(pbc), { method: 'POST', body: JSON.stringify(body) }),
   saveDraft: (pbc, body) =>
     request('/api/artifacts' + q(pbc), { method: 'POST', body: JSON.stringify(body) }),
+  // 本地 backlog.md 快捷导入（#IL1GZT）：落成 Backlog 草稿版本，可选同步工作项投影。
+  importBacklog: (pbc, body) =>
+    request('/api/backlog/import' + q(pbc), postJSON(body)),
 
   // v3.3：制品文件上传（#143 PRD / #144 AD / #145 AT）。
   // 与保存草稿同一条事实，所以成功后同样只需重拉：版本线自己会多出一版。

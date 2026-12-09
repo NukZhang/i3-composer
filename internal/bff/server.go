@@ -242,6 +242,7 @@ func (s *Server) Handler() http.Handler {
 	// 制品文件上传（#143 / #144 / #145）：PRD / AD / AT 的 .md 原件落成新版本；
 	// 版本列表按 ?v= 单独取正文，上传后「点任意版本」才看得到那一版。
 	m.HandleFunc("POST /api/artifacts/upload", s.wrap(s.uploadArtifact))
+	m.HandleFunc("POST /api/backlog/import", s.wrap(s.importBacklogMarkdown))
 	m.HandleFunc("GET /api/artifacts/versions", s.wrap(s.artifactVersions))
 	m.HandleFunc("GET /api/facts", s.wrap(s.facts))
 	// v2.6：Agent 编排、构建、试跑、沉淀用例；知识库问题单
