@@ -1,0 +1,22 @@
+services:
+  model-fixture:
+    image: ${PILOT_APP_IMAGE:?}
+    pull_policy: never
+    entrypoint: ["node", "/fixture/model.cjs"]
+    network_mode: "service:app"
+    volumes:
+      - ./smoke/model.cjs:/fixture/model.cjs:ro
+  app:
+    volumes:
+      - smoke-i3-secrets:/run/i3-secrets:ro
+  bridge:
+    volumes:
+      - smoke-bridge-secrets:/run/pilot-secrets:ro
+  proxy:
+    volumes:
+      - smoke-proxy-secrets:/run/proxy-secrets:ro
+
+volumes:
+  smoke-i3-secrets: {}
+  smoke-bridge-secrets: {}
+  smoke-proxy-secrets: {}

@@ -1,0 +1,1 @@
+{"decisionActor": "BA", "factTypes": {"decision.requested": 1, "decision.resolved": 1, "message.posted": 1, "session.appended": 1, "session.bound": 1, "session.created": 1, "session.turn.started": 1}}

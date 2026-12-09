@@ -1,0 +1,163 @@
+name: i3-il1byt-pilot
+
+services:
+  volumes:
+    image: ${PILOT_REDIS_IMAGE:?需要固定 Redis 镜像}
+    pull_policy: never
+    network_mode: none
+    user: "0:0"
+    command:
+      - sh
+      - -ec
+      - |
+        for volume in /vol/transcripts /vol/artifacts /vol/scheduler /vol/bridge; do
+          chmod 0700 "$$volume"
+          chown 65532:65532 "$$volume"
+        done
+    volumes:
+      - transcripts:/vol/transcripts
+      - artifacts:/vol/artifacts
+      - scheduler-data:/vol/scheduler
+      - bridge-data:/vol/bridge
+  redis:
+    image: ${PILOT_REDIS_IMAGE:?需要固定 Redis 镜像}
+    pull_policy: never
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    restart: unless-stopped
+    networks: [private]
+    volumes: [redis-data:/data]
+  placement:
+    image: ${PILOT_PLACEMENT_IMAGE:?需要固定 placement 镜像}
+    pull_policy: never
+    command: ["./placement", "--port", "50005"]
+    restart: unless-stopped
+    networks: [private]
+  scheduler:
+    image: ${PILOT_SCHEDULER_IMAGE:?需要固定 scheduler 镜像}
+    pull_policy: never
+    user: "65532:65532"
+    depends_on:
+      volumes:
+        condition: service_completed_successfully
+    command: ["./scheduler", "--port", "50006", "--etcd-data-dir", "/data"]
+    restart: unless-stopped
+    networks: [private]
+    volumes: [scheduler-data:/data]
+  daprd:
+    image: ${PILOT_DAPRD_IMAGE:?需要固定 daprd 镜像}
+    pull_policy: never
+    depends_on: [redis, placement, scheduler]
+    command:
+      - ./daprd
+      - --app-id=i3-il1byt-pilot
+      - --app-port=8080
+      - --app-channel-address=app
+      - --dapr-http-port=3500
+      - --dapr-grpc-port=50001
+      - --placement-host-address=placement:50005
+      - --scheduler-host-address=scheduler:50006
+      - --resources-path=/components
+      - --log-level=warn
+    restart: unless-stopped
+    networks: [private]
+    volumes:
+      - ./components.yml:/components/state-and-pubsub.yaml:ro
+      - ../../components/subscription.yaml:/components/subscription.yaml:ro
+  app:
+    image: ${PILOT_APP_IMAGE:?需要固定 i3 镜像}
+    pull_policy: never
+    user: "65532:65532"
+    depends_on:
+      volumes:
+        condition: service_completed_successfully
+      daprd:
+        condition: service_started
+    entrypoint: ["/bin/sh", "/etc/feishu-pilot/start.sh"]
+    environment:
+      ADDR: ":8080"
+      DAPR_HTTP_ENDPOINT: http://daprd:3500
+      DAPR_GRPC_ENDPOINT: daprd:50001
+      LEDGER_PREFIX: il1byt-managed-pilot/
+      WORKFLOW_NAME: delivery_il1byt_managed_pilot
+      REQUIRE_PUBSUB: "1"
+      SEED_DEMO: "0"
+      WEB_DIR: /app/web/dist
+      ARTIFACT_DIR: /var/lib/feishu-pilot/artifacts
+      I3_SESSION_TRANSCRIPT_DIR: /var/lib/feishu-pilot/transcripts
+      I3_SESSION_DRAFT_REVISION: ${PILOT_DRAFT_REVISION:?需要已批准的模型版本}
+      I3_SESSION_PROJECT_AUTH_FILE: /run/i3-secrets/project.json
+      I3_AGENT_API_KEY_FILE: /run/i3-secrets/model-key
+      I3_AGENT_BASE_URL: ${PILOT_MODEL_URL:?需要获批的私有模型入口}
+      I3_AGENT_MODEL: ${PILOT_MODEL:?需要获批的模型}
+    restart: unless-stopped
+    networks: [private, application]
+    volumes:
+      - ./start-app.sh:/etc/feishu-pilot/start.sh:ro
+      - ${PILOT_I3_SECRETS_DIR:?需要试点 BFF 私有凭据目录}:/run/i3-secrets:ro
+      - transcripts:/var/lib/feishu-pilot/transcripts
+      - artifacts:/var/lib/feishu-pilot/artifacts
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/api/health').then(r=>r.json()).then(x=>{if(!x.ok||!x.dapr.ok||!x.pubsub.checked||!x.pubsub.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  bridge:
+    profiles: [feishu]
+    image: ${PILOT_BRIDGE_IMAGE:?需要固定飞书网关镜像}
+    pull_policy: never
+    user: "65532:65532"
+    depends_on:
+      proxy:
+        condition: service_healthy
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [bridge-private, egress]
+    tmpfs:
+      - /run/pilot:rw,noexec,nosuid,nodev,size=1m,uid=65532,gid=65532,mode=0700
+    volumes:
+      - ${PILOT_BRIDGE_SECRETS_DIR:?需要试点网关私有授权目录}:/run/pilot-secrets:ro
+      - bridge-data:/var/lib/feishu-pilot
+    healthcheck:
+      test: ["CMD", "/bridge", "health"]
+      interval: 10s
+      timeout: 2s
+      retries: 3
+  proxy:
+    profiles: [feishu]
+    image: ${PILOT_BRIDGE_IMAGE:?需要固定飞书网关镜像}
+    pull_policy: never
+    user: "65532:65532"
+    command: ["proxy"]
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [application, bridge-private]
+    volumes:
+      - ${PILOT_PROXY_SECRETS_DIR:?需要仅由代理读取的 BFF 授权目录}:/run/proxy-secrets:ro
+    healthcheck:
+      test: ["CMD", "/bridge", "proxy-health"]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+
+networks:
+  private:
+    internal: true
+  application:
+    internal: true
+  bridge-private:
+    internal: true
+  egress: {}
+
+volumes:
+  redis-data: {}
+  scheduler-data: {}
+  transcripts: {}
+  artifacts: {}
+  bridge-data: {}
