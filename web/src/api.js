@@ -107,7 +107,7 @@ export const api = {
       encodeURIComponent(decisionID) + '/resolve', postJSON(body)),
 
   // 读
-  state: (pbc) => request(stateURL(pbc)),
+  state: (pbc, signal) => request(stateURL(pbc), { signal }),
   stateURL,
   live: (project, signal) => request('/api/live' + (project ? '?' + new URLSearchParams({ project }) : ''),
     { signal, cache: 'no-store' }),

@@ -51,6 +51,7 @@ export const S = reactive({
 
   // 投影（全部来自 /api/*，不持有第二份真相）
   state: null,      // /api/state
+  stateStatus: 'loading',
   units: [],        // /api/units
   removedUnits: [], // /api/units.removed：作废过的单元（账本只追加，作废是一条事实，#40）
   projects: [],     // /api/projects → projects（含已归档，flagged archived）
@@ -148,24 +149,42 @@ async function loadInbox() {
   return inbox;
 }
 
+let pbcRead = null;
+
+watch(() => S.pbcId, () => {
+  // 切走又切回时单元号可能相同。取消旧读取，让串行刷新可以继续读取新的选择。
+  pbcRead?.abort();
+  S.state = null;
+  S.stateStatus = 'loading';
+  S.selCommit = '';
+}, { flush: 'sync' });
+
 // 单个 PBC 的投影 + 单元列表 + 通知，按需拉。
 async function loadPbc() {
   // 需求池是跨单元同表：/api/inbox 一直在，空项目也照样能拉。
   const ib = await loadInbox();
   S.inbox = ib.items || [];
-  // 空项目没有交付单元：不拉 /api/state（那需要一个 pbc），状态置空。
-  if (!S.pbcId) {
-    S.state = null;
-    S.selCommit = '';
-    return;
-  }
   const pbc = S.pbcId;
-  const st = await api.state(pbc);
-  // 切单元时旧请求可能晚到，投影只能交给它对应的页面。
-  if (pbc !== S.pbcId) return;
-  S.state = st;
-  if (!S.selCommit || !(st.commits || []).some((c) => c.no === S.selCommit)) {
-    S.selCommit = st.commits && st.commits.length ? st.commits[0].no : '';
+  if (!pbc) return;
+  const read = new AbortController();
+  pbcRead = read;
+  // 同一单元的后台刷新沿用最近一次成功投影；读取失败后，验证页要等新的证据。
+  if (S.stateStatus === 'error') S.stateStatus = 'loading';
+  try {
+    const st = await api.state(pbc, read.signal);
+    if (read.signal.aborted) return;
+    if (st?.pbc !== pbc) throw new Error('返回的单元状态与请求不符');
+    S.state = st;
+    S.stateStatus = 'ready';
+    if (!S.selCommit || !(st.commits || []).some((c) => c.no === S.selCommit)) {
+      S.selCommit = st.commits?.[0]?.no || '';
+    }
+  } catch (error) {
+    if (read.signal.aborted) return;
+    S.stateStatus = 'error';
+    throw error;
+  } finally {
+    pbcRead = null;
   }
 }
 
@@ -322,6 +341,8 @@ export function refresh() {
       // 恢复正常的这一刻把黄条撤掉：降级状态只活在失联期间。
       S.degraded = '';
     } catch (e) {
+      // 前置读取失败也会使当前单元拿不到首份投影。
+      if (S.stateStatus === 'loading') S.stateStatus = 'error';
       // 拉不到就保留上一份投影；同一条错误只提示一次（SSE 断线时不会刷屏）。
       // 可重试的（sidecar 失联）挂黄条、自动重连，不弹错误——那不是用户做错了什么（#55）。
       if (e.retryable) {

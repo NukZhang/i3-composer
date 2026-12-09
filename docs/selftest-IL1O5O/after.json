@@ -1,0 +1,735 @@
+{
+  "results": [
+    {
+      "label": "01-initial-loading",
+      "ok": true
+    },
+    {
+      "label": "02-real-checklist-and-head",
+      "ok": true
+    },
+    {
+      "label": "03-switch-loading",
+      "ok": true
+    },
+    {
+      "label": "04-read-failure",
+      "ok": true
+    },
+    {
+      "label": "05-recovered-existing-tag",
+      "ok": true
+    },
+    {
+      "label": "06-latest-unit-before-old-response",
+      "ok": true
+    },
+    {
+      "label": "07-confirmed-empty-and-tag-gate",
+      "ok": true
+    },
+    {
+      "label": "08-revisit-loading",
+      "ok": true
+    },
+    {
+      "label": "09-repeat-refresh-keeps-current-evidence",
+      "ok": true
+    },
+    {
+      "label": "10-failed-refresh-with-previous-evidence",
+      "ok": true
+    },
+    {
+      "label": "11-late-tag-replay-keeps-current-unit",
+      "ok": true
+    },
+    {
+      "label": "12-facts-and-dom",
+      "ok": true
+    }
+  ],
+  "evidence": {
+    "state": [
+      {
+        "pbc": "fee",
+        "seq": 27,
+        "head": "1.0.1",
+        "checks": [
+          "AC-1",
+          "AC-2",
+          "AC-3",
+          "AC-4",
+          "AC-5",
+          "AC-6"
+        ]
+      },
+      {
+        "pbc": "dun",
+        "seq": 21,
+        "head": "1.0.1",
+        "tag": "v2.0.0",
+        "checks": [
+          "DR-1",
+          "DR-2",
+          "DR-3",
+          "DR-4",
+          "DR-5",
+          "DR-6"
+        ]
+      },
+      {
+        "pbc": "qa",
+        "seq": 19,
+        "head": "1.0.1",
+        "tag": "v1.0.0",
+        "checks": [
+          "AR-1",
+          "AR-2",
+          "AR-3",
+          "AR-4",
+          "AR-5"
+        ]
+      },
+      {
+        "pbc": "verify-empty-final",
+        "seq": 1,
+        "checks": []
+      }
+    ],
+    "01-initial-loading": {
+      "heading": "验证",
+      "checklist": "PBC\n收费缴费",
+      "empty": false,
+      "noCommit": false,
+      "disabled": true,
+      "reading": true,
+      "failed": false,
+      "reason": true,
+      "feeCheck": false,
+      "dunTag": false
+    },
+    "03-switch-loading": {
+      "heading": "验证",
+      "checklist": "PBC\n催缴策略",
+      "empty": false,
+      "noCommit": false,
+      "disabled": true,
+      "reading": true,
+      "failed": false,
+      "reason": true,
+      "feeCheck": false,
+      "dunTag": false
+    },
+    "04-read-failure": {
+      "heading": "验证",
+      "checklist": "PBC\n催缴策略",
+      "empty": false,
+      "noCommit": false,
+      "disabled": true,
+      "reading": false,
+      "failed": true,
+      "reason": true,
+      "feeCheck": false,
+      "dunTag": false
+    },
+    "08-revisit-loading": {
+      "heading": "验证",
+      "checklist": "PBC\n收费缴费",
+      "empty": false,
+      "noCommit": false,
+      "disabled": true,
+      "reading": true,
+      "failed": false,
+      "reason": true,
+      "feeCheck": false,
+      "dunTag": false
+    },
+    "10-failed-refresh-with-previous-evidence": {
+      "heading": "验证",
+      "checklist": "PBC\n收费缴费",
+      "empty": false,
+      "noCommit": false,
+      "disabled": true,
+      "reading": false,
+      "failed": true,
+      "reason": true,
+      "feeCheck": false,
+      "dunTag": false
+    },
+    "facts": [
+      {
+        "pbc": "fee",
+        "before": [
+          {
+            "seq": 27,
+            "type": "item.run.failed"
+          },
+          {
+            "seq": 26,
+            "type": "item.run.failed"
+          },
+          {
+            "seq": 25,
+            "type": "defect.created"
+          },
+          {
+            "seq": 24,
+            "type": "defect.created"
+          },
+          {
+            "seq": 23,
+            "type": "check.defined"
+          },
+          {
+            "seq": 22,
+            "type": "item.created"
+          },
+          {
+            "seq": 21,
+            "type": "item.created"
+          },
+          {
+            "seq": 20,
+            "type": "item.created"
+          },
+          {
+            "seq": 19,
+            "type": "item.created"
+          },
+          {
+            "seq": 18,
+            "type": "item.created"
+          },
+          {
+            "seq": 17,
+            "type": "item.created"
+          },
+          {
+            "seq": 16,
+            "type": "item.created"
+          },
+          {
+            "seq": 15,
+            "type": "item.created"
+          },
+          {
+            "seq": 14,
+            "type": "item.created"
+          },
+          {
+            "seq": 13,
+            "type": "item.created"
+          },
+          {
+            "seq": 12,
+            "type": "item.created"
+          },
+          {
+            "seq": 11,
+            "type": "item.created"
+          },
+          {
+            "seq": 10,
+            "type": "test.run"
+          },
+          {
+            "seq": 9,
+            "type": "build.succeeded"
+          },
+          {
+            "seq": 8,
+            "type": "commit.created"
+          },
+          {
+            "seq": 7,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 6,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 5,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 4,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 3,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 2,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 1,
+            "type": "pbc.created"
+          }
+        ],
+        "after": [
+          {
+            "seq": 27,
+            "type": "item.run.failed"
+          },
+          {
+            "seq": 26,
+            "type": "item.run.failed"
+          },
+          {
+            "seq": 25,
+            "type": "defect.created"
+          },
+          {
+            "seq": 24,
+            "type": "defect.created"
+          },
+          {
+            "seq": 23,
+            "type": "check.defined"
+          },
+          {
+            "seq": 22,
+            "type": "item.created"
+          },
+          {
+            "seq": 21,
+            "type": "item.created"
+          },
+          {
+            "seq": 20,
+            "type": "item.created"
+          },
+          {
+            "seq": 19,
+            "type": "item.created"
+          },
+          {
+            "seq": 18,
+            "type": "item.created"
+          },
+          {
+            "seq": 17,
+            "type": "item.created"
+          },
+          {
+            "seq": 16,
+            "type": "item.created"
+          },
+          {
+            "seq": 15,
+            "type": "item.created"
+          },
+          {
+            "seq": 14,
+            "type": "item.created"
+          },
+          {
+            "seq": 13,
+            "type": "item.created"
+          },
+          {
+            "seq": 12,
+            "type": "item.created"
+          },
+          {
+            "seq": 11,
+            "type": "item.created"
+          },
+          {
+            "seq": 10,
+            "type": "test.run"
+          },
+          {
+            "seq": 9,
+            "type": "build.succeeded"
+          },
+          {
+            "seq": 8,
+            "type": "commit.created"
+          },
+          {
+            "seq": 7,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 6,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 5,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 4,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 3,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 2,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 1,
+            "type": "pbc.created"
+          }
+        ]
+      },
+      {
+        "pbc": "dun",
+        "before": [
+          {
+            "seq": 21,
+            "type": "item.run.failed"
+          },
+          {
+            "seq": 20,
+            "type": "defect.created"
+          },
+          {
+            "seq": 19,
+            "type": "check.defined"
+          },
+          {
+            "seq": 18,
+            "type": "item.created"
+          },
+          {
+            "seq": 17,
+            "type": "item.created"
+          },
+          {
+            "seq": 16,
+            "type": "item.created"
+          },
+          {
+            "seq": 15,
+            "type": "item.created"
+          },
+          {
+            "seq": 14,
+            "type": "item.created"
+          },
+          {
+            "seq": 13,
+            "type": "item.created"
+          },
+          {
+            "seq": 12,
+            "type": "svc.verified"
+          },
+          {
+            "seq": 11,
+            "type": "tag.created"
+          },
+          {
+            "seq": 10,
+            "type": "test.run"
+          },
+          {
+            "seq": 9,
+            "type": "build.succeeded"
+          },
+          {
+            "seq": 8,
+            "type": "commit.created"
+          },
+          {
+            "seq": 7,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 6,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 5,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 4,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 3,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 2,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 1,
+            "type": "pbc.created"
+          }
+        ],
+        "after": [
+          {
+            "seq": 21,
+            "type": "item.run.failed"
+          },
+          {
+            "seq": 20,
+            "type": "defect.created"
+          },
+          {
+            "seq": 19,
+            "type": "check.defined"
+          },
+          {
+            "seq": 18,
+            "type": "item.created"
+          },
+          {
+            "seq": 17,
+            "type": "item.created"
+          },
+          {
+            "seq": 16,
+            "type": "item.created"
+          },
+          {
+            "seq": 15,
+            "type": "item.created"
+          },
+          {
+            "seq": 14,
+            "type": "item.created"
+          },
+          {
+            "seq": 13,
+            "type": "item.created"
+          },
+          {
+            "seq": 12,
+            "type": "svc.verified"
+          },
+          {
+            "seq": 11,
+            "type": "tag.created"
+          },
+          {
+            "seq": 10,
+            "type": "test.run"
+          },
+          {
+            "seq": 9,
+            "type": "build.succeeded"
+          },
+          {
+            "seq": 8,
+            "type": "commit.created"
+          },
+          {
+            "seq": 7,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 6,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 5,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 4,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 3,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 2,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 1,
+            "type": "pbc.created"
+          }
+        ]
+      },
+      {
+        "pbc": "qa",
+        "before": [
+          {
+            "seq": 19,
+            "type": "item.run.failed"
+          },
+          {
+            "seq": 18,
+            "type": "check.defined"
+          },
+          {
+            "seq": 17,
+            "type": "item.created"
+          },
+          {
+            "seq": 16,
+            "type": "item.created"
+          },
+          {
+            "seq": 15,
+            "type": "item.created"
+          },
+          {
+            "seq": 14,
+            "type": "item.created"
+          },
+          {
+            "seq": 13,
+            "type": "item.created"
+          },
+          {
+            "seq": 12,
+            "type": "item.created"
+          },
+          {
+            "seq": 11,
+            "type": "tag.created"
+          },
+          {
+            "seq": 10,
+            "type": "test.run"
+          },
+          {
+            "seq": 9,
+            "type": "build.succeeded"
+          },
+          {
+            "seq": 8,
+            "type": "commit.created"
+          },
+          {
+            "seq": 7,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 6,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 5,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 4,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 3,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 2,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 1,
+            "type": "pbc.created"
+          }
+        ],
+        "after": [
+          {
+            "seq": 19,
+            "type": "item.run.failed"
+          },
+          {
+            "seq": 18,
+            "type": "check.defined"
+          },
+          {
+            "seq": 17,
+            "type": "item.created"
+          },
+          {
+            "seq": 16,
+            "type": "item.created"
+          },
+          {
+            "seq": 15,
+            "type": "item.created"
+          },
+          {
+            "seq": 14,
+            "type": "item.created"
+          },
+          {
+            "seq": 13,
+            "type": "item.created"
+          },
+          {
+            "seq": 12,
+            "type": "item.created"
+          },
+          {
+            "seq": 11,
+            "type": "tag.created"
+          },
+          {
+            "seq": 10,
+            "type": "test.run"
+          },
+          {
+            "seq": 9,
+            "type": "build.succeeded"
+          },
+          {
+            "seq": 8,
+            "type": "commit.created"
+          },
+          {
+            "seq": 7,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 6,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 5,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 4,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 3,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 2,
+            "type": "artifact.drafted"
+          },
+          {
+            "seq": 1,
+            "type": "pbc.created"
+          }
+        ]
+      },
+      {
+        "pbc": "verify-empty-final",
+        "before": [
+          {
+            "seq": 1,
+            "type": "unit.created"
+          }
+        ],
+        "after": [
+          {
+            "seq": 1,
+            "type": "unit.created"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -19,7 +19,8 @@ const unit = computed(() => currentUnit() || {});
 const material = computed(() => unit.value.profile === 'material-inbound');
 const agentUnit = computed(() => kind.value === 'agent');
 const agent = computed(() => currentAgent());
-const state = computed(() => S.state?.pbc === S.pbcId ? S.state : null);
+const state = computed(() => S.stateStatus === 'ready' && S.state?.pbc === S.pbcId ? S.state : null);
+const stateFailed = computed(() => S.stateStatus === 'error');
 const defects = computed(() => state.value?.defects || []);
 const chats = computed(() => state.value?.chats || []);
 const can = (a) => (S.acts || []).includes(a);
@@ -79,6 +80,7 @@ const staleAccept = computed(() => {
   return checks.value.filter((c) => c.st === 'pass' && c.commit !== h).length;
 });
 const tagReason = computed(() => {
+  if (!state.value) return stateFailed.value ? '判不了 · 读取单元失败' : '判不了 · 正在读取单元';
   if (!head.value) return '还没有提交';
   const structure = state.value?.gates?.all?.find((gate) => gate.key === 'structure');
   if (structure && !structure.ok) return structure.label + '：' + structure.detail;
@@ -107,6 +109,7 @@ async function startTestApp() {
 }
 
 async function doTag() {
+  if (!canTag.value || !can('tag')) return;
   try {
     const j = await api.tagUnit(S.pbcId);
     toast('已打 tag ' + j.tag + ' · 进「发布编排」池', 'ok');
@@ -114,7 +117,6 @@ async function doTag() {
     toast(e.message, 'err');
   }
   await refresh();
-  await loadReplay(unitTag.value);
 }
 
 // 回放：这个 tag 打下去的那一刻，账本是什么样、闸依据是什么。
@@ -124,20 +126,22 @@ async function doTag() {
 const replay = ref(null);
 const replayErr = ref('');
 const replayOpen = ref(false);
-async function loadReplay(tag) {
-  replay.value = null;
-  replayErr.value = '';
-  if (!tag) return;
-  try {
-    replay.value = await api.replay(S.pbcId, tag);
-  } catch (e) {
-    replayErr.value = e.message;
-  }
-}
 watch(
-  () => [S.pbcId, unitTag.value],
-  ([id, t]) => {
-    if (id && t) loadReplay(t);
+  [() => S.pbcId, unitTag],
+  async ([id, tag], _, onCleanup) => {
+    replay.value = null;
+    replayErr.value = '';
+    replayOpen.value = false;
+    if (!id || !tag) return;
+    let current = true;
+    // 不同单元可以有同名 tag，迟到的回放必须留在原来的读取里。
+    onCleanup(() => { current = false; });
+    try {
+      const snapshot = await api.replay(id, tag);
+      if (current) replay.value = snapshot;
+    } catch (e) {
+      if (current) replayErr.value = e.message;
+    }
   },
   { immediate: true },
 );
@@ -223,7 +227,7 @@ function pushDefect(d) {
 
 <template>
   <PageHeader
-    :title="'验证 <span class=&quot;small&quot; style=&quot;color:var(--ok)&quot;>' + done + '/' + checks.length + ' 已验 · 通过 ' + passN + '</span>'"
+    :title="state ? '验证 <span class=&quot;small&quot; style=&quot;color:var(--ok)&quot;>' + done + '/' + checks.length + ' 已验 · 通过 ' + passN + '</span>' : '验证'"
     sub="这一步不是看报告，是人自己上手跑一遍：照着清单操作、判过不过，不过就提 bug。机器自检在构建页的「质量报告」里。"
   >
     <button class="btn small" @click="S.view = 'build'"><span v-html="icon('check', 12)" /> 看机器自检</button>
@@ -231,7 +235,7 @@ function pushDefect(d) {
 
   <div class="unitbar">
     <span class="tag" :class="kindCls(kind)" style="font-size: 9px">{{ kindText(kind) }}</span>
-    <span class="muted">{{ unit.name || '' }} · 验收清单 {{ checks.length }} 条</span>
+    <span class="muted">{{ unit.name || '' }}<template v-if="state"> · 验收清单 {{ checks.length }} 条</template></span>
     <span v-if="checks.length && checks[0].commit" class="small muted">· 出自提交 {{ checks[0].commit }}</span>
   </div>
 
@@ -244,7 +248,7 @@ function pushDefect(d) {
     <span class="small muted">以 {{ S.roleName || S.role }} 身份验收</span>
   </div>
 
-  <MaterialRuntime v-if="material" />
+  <MaterialRuntime v-if="state && material" />
   <template v-else-if="specHead">
     <section class="card" aria-label="规格追踪">
       <div class="row wrap" style="gap: 8px">
@@ -283,7 +287,12 @@ function pushDefect(d) {
     当前提交仅通过脚手架检查，业务未验证。
   </div>
 
-  <div v-if="!checks.length" class="card">
+  <div v-if="!state" class="card">
+    <div v-if="stateFailed" class="empty" role="alert">读取单元失败，判不了。</div>
+    <div v-else class="empty" role="status">正在读取单元…</div>
+  </div>
+
+  <div v-else-if="!checks.length" class="card">
     <div v-if="agentUnit" class="empty">这个 Agent 单元还没有验收清单。</div>
     <div v-else class="empty">
       <p>当前提交没有可用的验收清单。使用 AT 模板时，请改写为本单元的验收标准并移除占位标识。</p>
@@ -408,7 +417,7 @@ function pushDefect(d) {
 
       <!-- 回放：打在 tag.created 那一刻的账本上。读的是当时落账的闸，
            不是按今天的账本重算一遍——那算的是现在，不是当时。 -->
-      <div v-if="replay" class="replay-box">
+      <div v-if="unitTag && replay" class="replay-box">
         <div class="row" style="align-items: center; gap: 8px">
           <span class="tag t-info" style="font-size: 9px">回放 {{ replay.tag }}</span>
           <span class="small muted">取自 seq {{ replay.seq }} · {{ replay.at }} · 证据 {{ replay.facts.length }} 条</span>
