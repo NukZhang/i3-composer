@@ -154,6 +154,21 @@ ARTIFACT_DIR=/tmp/i3-artifacts \
 > - 默认托管当前目录下的 `web/dist`。从其他目录启动时，把 `WEB_DIR` 指向已构建的前端目录；缺少 `index.html` 会直接报出绝对路径并退出。
 > - 本地 Compose 的 daprd 固定投递到 8080。验收时设置 `REQUIRE_PUBSUB=1`，投递端口与 `ADDR` 不匹配或无法核对时拒绝启动；未开启时仍在日志和 `/api/health` 报告接线异常。
 
+### 对话工作台本地试点
+
+默认演示可以打开 `/conversation`，私有会话按设计关闭。从交付工作台选中项目后打开对话工作台，点击「新建 Goal」会提示通过已接入的试点访问。`POST /api/projects/{id}/goals` 和 `POST /api/sessions` 按设计返回 `403 {"error":"权限不足"}`。演示数据和工作台角色切换只提供演示与角色归因。要在已接入的本地试点操作，从受信任的同源网关打开工作台，使用网关认证并获准的身份进入已登记的试点项目。
+
+试点启用前核对以下配置。缺少受信身份、签名会话或项目授权时，相关写入返回 `403`。启用时若私有目录、草稿版本、模型或授权文件配置无效，应用可能在启动阶段报错，先查启动日志。
+
+| 配置 | 试点要求 |
+| --- | --- |
+| `SESSION_KEY`、`I3_SESSION_INGRESS_SHA256` | 应用使用稳定的 Cookie 签名密钥，并配置高熵网关凭据的 SHA-256 摘要。凭据原值由受信网关保管。网关剥离客户端身份头，对受保护的 `/api/` 路由在认证、授权后重新设置会话身份。应用核对签名、角色和写入同源。 |
+| `I3_SESSION_TRANSCRIPT_DIR` | 应用用户持有的私有持久目录，使用绝对路径和 `0700` 权限。与 `WEB_DIR`、`ARTIFACT_DIR` 互不包含。 |
+| `I3_SESSION_PROJECT_AUTH_FILE` | 部署方为一个已登记项目配置稳定主体。`authors` 中的 BA/PA 可创建 Goal、访问和续写本人会话。DA/SA 须以同一会话所有者身份列入 `auditors`，会话事件只提供元数据。 |
+| `I3_SESSION_DRAFT_REVISION`、`I3_AGENT_API_KEY_FILE`、`I3_AGENT_BASE_URL`、`I3_AGENT_MODEL` | 固定草稿执行版本，显式配置试点模型地址、模型名和私有密钥文件。本机合成验收使用隔离模型夹具。 |
+
+运行现有隔离烟测，核对真实 BFF 的授权拒绝、Goal、回复、浏览器和账本。完成可信网页接线后，可在同一项目用合成数据验证「新建 Goal → 发消息等回复 → 确认需求并建单 → 在对话台继续」。[本机隔离验证](docs/AGENT-SESSIONS.md#本机隔离验证) · [会话接线与项目授权](docs/AGENT-SESSIONS.md#部署边界)
+
 前端单独开发：
 
 ```bash
@@ -235,6 +250,7 @@ docs/                     白皮书、执行说明、前端接线、自测报告
 | [白皮书](docs/whitepaper.md) | 为什么做、怎么建模、架构、边界与路线图 |
 | [执行链说明](docs/EXECUTION.md) | 哪些是真的、哪些没接、怎么核对 |
 | [前端接线](docs/SPEC-frontend-wiring.md) / [FRONTEND](docs/FRONTEND.md) | 前后端契约与排障 |
+| [SuperAgent 会话试点](docs/AGENT-SESSIONS.md) | 受信网关、单项目授权与本机隔离验证 |
 | [v3.2 自测报告](docs/selftest-v32/自测报告.md) | 按提交记录的验收结果、历史截图、问题清单 |
 | [规格](specs/001-v32-core-chain/spec.md) | v3.2 的需求、方案与任务 |
 
