@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -13,7 +14,7 @@ import (
 //   - GitHub 的树可能被平台截断（truncated=true），不得声称读全；
 //   - GitLab 的下一页在响应头 X-Next-Page 里，不读头就只能读到第一页。
 //
-// 空仓库另有一条：分支不存在时 404 归一成 Empty，而不是让绑定失败。
+// BranchHeadAt 保留分支 404 的旧约定。仓库绑定用独立的证据判定。
 
 func base64Body(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
 
@@ -144,6 +145,82 @@ func TestBranchHeadReadsCommit(t *testing.T) {
 	gl, err := BranchHeadAt(t.Context(), srv.Client(), Ref{Provider: "gitlab", BaseURL: srv.URL, Repo: "g/d", Token: "t"}, "main")
 	if err != nil || gl.Commit != "def456" || gl.Empty {
 		t.Fatalf("gitlab head: %+v %v", gl, err)
+	}
+}
+
+func TestRepositoryBranchHead(t *testing.T) {
+	for _, provider := range []string{"github", "gitlab"} {
+		t.Run(provider, func(t *testing.T) {
+			metadataURL := "/repos/group/repo"
+			branchURL := metadataURL + "/git/ref/heads/"
+			branchesURL := metadataURL + "/branches"
+			headBody := `{"object":{"sha":"head1"}}`
+			if provider == "gitlab" {
+				metadataURL = "/api/v4/projects/group%2Frepo"
+				branchesURL = metadataURL + "/repository/branches"
+				branchURL = branchesURL + "/"
+				headBody = `{"commit":{"id":"head1"}}`
+			}
+			const metadata = `{"default_branch":"develop"}`
+			const empty = `{"default_branch":null,"empty_repo":true}`
+			cases := []struct {
+				name, branch, resolved     string
+				metadata, branchBody, list string
+				branchStatus, listStatus   int
+				want                       BranchHead
+				wantError                  string
+			}{
+				{name: "default", resolved: "develop", metadata: metadata, branchStatus: 200, branchBody: headBody, want: BranchHead{Commit: "head1"}},
+				{name: "explicit", branch: "feature/sub", resolved: "feature/sub", metadata: metadata, branchStatus: 200, branchBody: headBody, want: BranchHead{Commit: "head1"}},
+				{name: "missing explicit", branch: "typo", resolved: "typo", metadata: metadata, branchStatus: 404, listStatus: 200, list: `[{"name":"develop"}]`, wantError: "HTTP 404"},
+				{name: "empty explicit", branch: "main", resolved: "main", metadata: empty, branchStatus: 404, listStatus: 200, list: `[]`, want: BranchHead{Empty: true}},
+				{name: "empty without default", metadata: empty, listStatus: 200, list: `[]`, want: BranchHead{Empty: true}},
+				{name: "code hidden", branch: "main", resolved: "main", metadata: empty, branchStatus: 404, listStatus: 404, wantError: "核实仓库是否为空"},
+				{name: "code forbidden", branch: "main", resolved: "main", metadata: empty, branchStatus: 403, branchBody: "HTTP 404", wantError: "HTTP 403"},
+				{name: "missing commit", resolved: "develop", metadata: metadata, branchStatus: 200, branchBody: `{}`, wantError: "缺少提交"},
+				{name: "missing branch list", metadata: empty, listStatus: 200, list: `null`, wantError: "缺少仓库分支列表"},
+			}
+			if provider == "github" {
+				cases[3].name = "empty explicit with conflict"
+				cases[3].branchStatus = http.StatusConflict
+			}
+			for _, tc := range cases {
+				t.Run(tc.name, func(t *testing.T) {
+					srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						switch r.URL.EscapedPath() {
+						case metadataURL:
+							_, _ = w.Write([]byte(tc.metadata))
+						case branchURL + url.PathEscape(tc.resolved):
+							if tc.branchStatus == 0 {
+								t.Error("unexpected branch lookup")
+								http.NotFound(w, r)
+								return
+							}
+							w.WriteHeader(tc.branchStatus)
+							_, _ = w.Write([]byte(tc.branchBody))
+						case branchesURL:
+							if tc.listStatus == 0 || r.URL.RawQuery != "per_page=1" {
+								t.Errorf("unexpected list query %s", r.URL.RawQuery)
+								http.NotFound(w, r)
+								return
+							}
+							w.WriteHeader(tc.listStatus)
+							_, _ = w.Write([]byte(tc.list))
+						default:
+							t.Errorf("unexpected path %s", r.URL.EscapedPath())
+							http.NotFound(w, r)
+						}
+					}))
+					defer srv.Close()
+					ref := Ref{Provider: provider, BaseURL: srv.URL, Repo: "group/repo", Token: "local-fixture"}
+					branch, head, err := RepositoryBranchHead(t.Context(), srv.Client(), ref, tc.branch)
+					if branch != tc.resolved || head != tc.want || (err == nil) != (tc.wantError == "") ||
+						(err != nil && !strings.Contains(err.Error(), tc.wantError)) {
+						t.Fatalf("head = %q %+v, error = %v", branch, head, err)
+					}
+				})
+			}
+		})
 	}
 }
 

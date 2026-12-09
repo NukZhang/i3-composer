@@ -366,6 +366,8 @@ func (s *Server) wrap(h handler) http.HandlerFunc {
 				code = http.StatusForbidden
 			} else if errors.Is(err, errItemIdempotencyConflict) {
 				code = http.StatusConflict
+			} else if errors.Is(err, errRepoBaselineSource) {
+				code = http.StatusBadGateway
 			} else if errors.Is(err, errBadRequest) {
 				code = http.StatusBadRequest
 			} else if errors.Is(err, errNotFound) {

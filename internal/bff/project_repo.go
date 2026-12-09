@@ -145,6 +145,10 @@ func (s *Server) bindProjectRepo(w http.ResponseWriter, r *http.Request, c reqCt
 	if !found {
 		return fmt.Errorf("%w：项目 %s 不存在", errNotFound, id)
 	}
+	source, err := s.loadRepoBaselineSource(r.Context(), binding)
+	if err != nil {
+		return err
+	}
 	if _, err := s.Log.Append(r.Context(), projectsLog, store.FactProjectRepoBound, c.Role.String(),
 		map[string]any{"id": id, "repo": binding}); err != nil {
 		return err
@@ -152,8 +156,8 @@ func (s *Server) bindProjectRepo(w http.ResponseWriter, r *http.Request, c reqCt
 	s.publish("projects", store.FactProjectRepoBound, map[string]any{"id": id})
 	resp := map[string]any{"id": id, "repo": binding}
 	// 绑定即读一遍现状：先建项目后绑仓库也要有「现在是什么样」，
-	// 否则用户得自己知道去点「重新读取」。读失败不影响绑定结论，只带回原因。
-	if base, err := s.readBaseline(r.Context(), id, binding, c.Role.String()); err != nil {
+	// 否则用户得自己知道去点「重新读取」。已验证 head 后的现状读取失败，只带回原因。
+	if base, err := s.readBaseline(r.Context(), id, source, c.Role.String()); err != nil {
 		resp["repoBaselineError"] = err.Error()
 	} else {
 		if _, err := s.Log.Append(r.Context(), projectsLog, store.FactRepoBaseline, c.Role.String(), base); err != nil {

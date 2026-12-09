@@ -23,11 +23,13 @@ async function run() {
   const gitlab = http.createServer((req, res) => {
     const route = req.url.split('?')[0];
     res.setHeader('Content-Type', 'application/json');
-    if (route === REPO + '/repository/commits') {
-      res.statusCode = available ? 200 : 503;
-      res.end(JSON.stringify(available ? [{ id: COMMIT }] : { message: '临时仓库暂不可用' }));
+    if (route === REPO) {
+      res.end(JSON.stringify({ default_branch: 'main', empty_repo: false }));
+    } else if (route === REPO + '/repository/branches/main') {
+      res.end(JSON.stringify({ commit: { id: COMMIT } }));
     } else if (route === REPO + '/repository/tree') {
-      res.end(JSON.stringify([{ path: 'README.md', type: 'blob' }]));
+      res.statusCode = available ? 200 : 503;
+      res.end(JSON.stringify(available ? [{ path: 'README.md', type: 'blob' }] : { message: '临时仓库暂不可用' }));
     } else {
       res.statusCode = 404;
       res.end('{}');

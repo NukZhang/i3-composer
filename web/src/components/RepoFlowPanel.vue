@@ -270,6 +270,9 @@ watch(() => [unit.value, S.tick], loadReview, { immediate: true });
         判不了结论是否落后。{{ shownCheckedError }}
       </p>
     </div>
+    <p v-else-if="shownCheckedError" class="small repo-note repo-warn" role="status">
+      判不了仓库现状。{{ shownCheckedError }}
+    </p>
     <p v-else-if="!shownError" class="small muted repo-note" role="status">
       <template v-if="!canPbc">工作台会话准备中。</template>
       <template v-else-if="loading || refreshing || ownLoading">正在读取仓库…</template>

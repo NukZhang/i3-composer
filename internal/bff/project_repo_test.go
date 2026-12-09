@@ -23,8 +23,12 @@ func TestProjectRepoBindTestAndCommit(t *testing.T) {
 			return
 		}
 		switch {
-		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/projects/group/proj"):
-			_, _ = w.Write([]byte(`{"id":1,"path_with_namespace":"group/proj"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v4/projects/group/proj":
+			_, _ = w.Write([]byte(`{"id":1,"path_with_namespace":"group/proj","default_branch":"main"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v4/projects/group/proj/repository/branches/main":
+			_, _ = w.Write([]byte(`{"commit":{"id":"initial-sha"}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v4/projects/group/proj/repository/tree":
+			_, _ = w.Write([]byte(`[{"path":"README.md","type":"blob"}]`))
 		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/projects/group/proj/repository/commits"):
 			var body struct {
 				Actions []struct {

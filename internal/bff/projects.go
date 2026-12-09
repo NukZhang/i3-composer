@@ -201,7 +201,16 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, c reqCtx)
 		}
 		cmd.Repo = &binding
 	}
-	created, err := s.appendProject(r.Context(), opID, cmd)
+	var source repoBaselineSource
+	loadSource := func() error {
+		if cmd.Repo == nil {
+			return nil
+		}
+		var err error
+		source, err = s.loadRepoBaselineSource(r.Context(), *cmd.Repo)
+		return err
+	}
+	created, err := s.appendProject(r.Context(), opID, cmd, loadSource)
 	if err != nil {
 		return err
 	}
@@ -221,7 +230,14 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, c reqCtx)
 	// 带仓库建项目时顺手读一遍现状：建项目那一刻人最想知道「这个仓库长什么样」。
 	// 读失败不回滚项目——项目已经建成是发生的事；把失败原因原样带回，让人重试读取。
 	if cmd.Repo != nil {
-		if base, err := s.readBaseline(r.Context(), created.ID, *cmd.Repo, c.Role.String()); err != nil {
+		var err error
+		if source.ref.Provider == "" {
+			// 重试命中已登记项目时无需再次验证绑定，仍给调用者一次读取结论的机会。
+			err = loadSource()
+		}
+		if err != nil {
+			resp["repoBaselineError"] = err.Error()
+		} else if base, err := s.readBaseline(r.Context(), created.ID, source, c.Role.String()); err != nil {
 			resp["repoBaselineError"] = err.Error()
 		} else {
 			if _, err := s.Log.Append(r.Context(), projectsLog, store.FactRepoBaseline, c.Role.String(), base); err != nil {
@@ -236,7 +252,7 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, c reqCtx)
 	return nil
 }
 
-func (s *Server) appendProject(ctx context.Context, opID string, cmd projectCreation) (projectCreation, error) {
+func (s *Server) appendProject(ctx context.Context, opID string, cmd projectCreation, verifyRepo func() error) (projectCreation, error) {
 	base := newID("p")
 	for range 8 {
 		facts, err := s.Log.Load(ctx, projectsLog)
@@ -256,6 +272,12 @@ func (s *Server) appendProject(ctx context.Context, opID string, cmd projectCrea
 		}
 		if cmd.Ws != "" && !slices.ContainsFunc(pv.Workspaces, func(w store.Workspace) bool { return w.ID == cmd.Ws }) {
 			return projectCreation{}, fmt.Errorf("%w：工作空间 %s 不存在", errBadRequest, cmd.Ws)
+		}
+		if verifyRepo != nil {
+			if err := verifyRepo(); err != nil {
+				return projectCreation{}, err
+			}
+			verifyRepo = nil // CAS 重试复用已核验的 head。
 		}
 		used := make(map[string]bool, len(pv.Projects))
 		for _, project := range pv.Projects {

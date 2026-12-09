@@ -30,6 +30,21 @@ func TestIssueSyncKeepsSourceIdentityAcrossRepoBindings(t *testing.T) {
 		var title, link string
 		var closed bool
 		switch r.URL.Path {
+		case "/api/v4/projects/group/original", "/api/v4/projects/group/replacement", "/repos/group/replacement":
+			_, _ = w.Write([]byte(`{"default_branch":"main"}`))
+			return
+		case "/api/v4/projects/group/original/repository/branches/main", "/api/v4/projects/group/replacement/repository/branches/main":
+			_, _ = w.Write([]byte(`{"commit":{"id":"synthetic-head"}}`))
+			return
+		case "/repos/group/replacement/git/ref/heads/main":
+			_, _ = w.Write([]byte(`{"object":{"sha":"synthetic-head"}}`))
+			return
+		case "/api/v4/projects/group/original/repository/tree", "/api/v4/projects/group/replacement/repository/tree":
+			_, _ = w.Write([]byte(`[]`))
+			return
+		case "/repos/group/replacement/git/trees/synthetic-head":
+			_, _ = w.Write([]byte(`{"tree":[]}`))
+			return
 		case "/api/v4/projects/group/original/issues":
 			title, link, closed = "原仓库", originalURL, originalClosed.Load()
 		case "/api/v4/projects/group/replacement/issues":

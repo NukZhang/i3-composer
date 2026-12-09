@@ -3,6 +3,7 @@ package bff
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"path"
@@ -28,6 +29,8 @@ type repoBaselineResponse struct {
 	CheckedAt    string              `json:"checkedAt,omitempty"`
 	CheckedError string              `json:"checkedError,omitempty"`
 }
+
+var errRepoBaselineSource = errors.New("无法验证仓库与分支")
 
 // projectRepoBinding 取项目当前绑定；项目不存在返回 errNotFound，未绑定返回 nil。
 func (s *Server) projectRepoBinding(ctx context.Context, id string) (*store.RepoBinding, error) {
@@ -63,11 +66,16 @@ func (s *Server) repoBaseline(w http.ResponseWriter, r *http.Request, c reqCtx) 
 	resp := repoBaselineResponse{ID: row.ID, Repo: row.Repo, Baseline: row.Baseline}
 	// 「是否落后」只能现算：结论落账那一刻之后仓库可能又被推了新提交，
 	// 落到事实里会立刻过期。读失败就留 null + 错误原文，不给假值。
-	if row.Repo != nil && row.Baseline != nil && row.Baseline.State == "read" {
+	if row.Repo != nil && row.Baseline != nil &&
+		(row.Baseline.State == "read" || row.Baseline.State == "empty") {
 		resp.CheckedAt = nowStamp()
-		behind, err := s.repoBehind(r.Context(), *row.Repo, row.Baseline.Branch, row.Baseline.Head)
+		behind, err := s.repoBehind(r.Context(), *row.Repo, *row.Baseline)
 		if err != nil {
 			resp.CheckedError = err.Error()
+			// 旧版把分支 404 也落成空仓库。没有现查证据时，不展示旧的空仓库结论。
+			if row.Baseline.State == "empty" {
+				resp.Baseline = nil
+			}
 		} else {
 			resp.Behind = &behind
 		}
@@ -89,7 +97,11 @@ func (s *Server) refreshProjectRepoBaseline(w http.ResponseWriter, r *http.Reque
 	if binding == nil {
 		return fmt.Errorf("%w：项目还没有绑定仓库", errBadRequest)
 	}
-	baseline, err := s.readBaseline(r.Context(), id, *binding, c.Role.String())
+	source, err := s.loadRepoBaselineSource(r.Context(), *binding)
+	if err != nil {
+		return err
+	}
+	baseline, err := s.readBaseline(r.Context(), id, source, c.Role.String())
 	if err != nil {
 		// 读失败不落事实：把「没读到」写成一条结论，下次读页面就会拿它当真相。
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
@@ -103,32 +115,33 @@ func (s *Server) refreshProjectRepoBaseline(w http.ResponseWriter, r *http.Reque
 	return nil
 }
 
-// readBaseline 读仓库并构造一条现状结论（不落账）。
-func (s *Server) readBaseline(ctx context.Context, proj string, binding store.RepoBinding, by string) (store.RepoBaseline, error) {
+type repoBaselineSource struct {
+	ref    scm.Ref
+	branch string
+	head   scm.BranchHead
+}
+
+// 先验证仓库与分支，再落绑定事实。用同一个 head 继续读取现状，避免二次解析分支。
+func (s *Server) loadRepoBaselineSource(ctx context.Context, binding store.RepoBinding) (repoBaselineSource, error) {
 	_, baseURL, token, err := s.credentialFor(ctx, binding.CredentialID)
 	if err != nil {
-		return store.RepoBaseline{}, err
+		return repoBaselineSource{}, fmt.Errorf("%w：%w", errRepoBaselineSource, err)
 	}
 	ref := scm.Ref{Provider: binding.Provider, BaseURL: baseURL, Repo: binding.Repo, Token: token}
-	base := store.RepoBaseline{
-		Proj: proj, Provider: binding.Provider, Repo: binding.Repo,
-		Branch: binding.Branch, At: nowStamp(), By: by,
-	}
-	// 绑定时写了分支就按它读；没写才问仓库默认分支。不假设 main。
-	branch := strings.TrimSpace(binding.Branch)
-	if branch == "" {
-		b, err := scm.DefaultBranch(ctx, scmHTTPClient, ref)
-		if err != nil {
-			return base, err
-		}
-		branch = b
-	}
-	base.Branch = branch
-	head, err := scm.BranchHeadAt(ctx, scmHTTPClient, ref, branch)
+	branch, head, err := scm.RepositoryBranchHead(ctx, scmHTTPClient, ref, binding.Branch)
 	if err != nil {
-		return base, err
+		return repoBaselineSource{}, fmt.Errorf("%w：%w", errRepoBaselineSource, err)
 	}
-	base.Head = head.Commit
+	return repoBaselineSource{ref: ref, branch: branch, head: head}, nil
+}
+
+// readBaseline 根据已验证的 head 构造一条现状结论（不落账）。
+func (s *Server) readBaseline(ctx context.Context, proj string, source repoBaselineSource, by string) (store.RepoBaseline, error) {
+	ref, head := source.ref, source.head
+	base := store.RepoBaseline{
+		Proj: proj, Provider: ref.Provider, Repo: ref.Repo,
+		Branch: source.branch, At: nowStamp(), By: by, Head: head.Commit,
+	}
 	if head.Empty {
 		base.State = "empty"
 		base.Reason = "空仓库，首次交付时才写入"
@@ -377,30 +390,22 @@ func friendlyTestError(err error) string {
 }
 
 // repoBehind 现查绑定分支 head，判断结论是否已落后。
-func (s *Server) repoBehind(ctx context.Context, binding store.RepoBinding, recordedBranch, recordedHead string) (bool, error) {
-	if recordedHead == "" {
-		return false, nil
+func (s *Server) repoBehind(ctx context.Context, binding store.RepoBinding, baseline store.RepoBaseline) (bool, error) {
+	if baseline.Repo != binding.Repo || baseline.Provider != binding.Provider ||
+		(binding.Branch != "" && binding.Branch != baseline.Branch) {
+		return false, fmt.Errorf("现状结论对应的仓库或分支已变更")
 	}
-	_, baseURL, token, err := s.credentialFor(ctx, binding.CredentialID)
-	if err != nil {
-		return false, err
-	}
-	ref := scm.Ref{Provider: binding.Provider, BaseURL: baseURL, Repo: binding.Repo, Token: token}
 	// 用现状结论里记下的分支，而不是绑定里那个可能为空的值：
 	// 落后判断比的是「同一分支后来有没有新提交」。
-	branch := strings.TrimSpace(recordedBranch)
-	if branch == "" {
-		branch = strings.TrimSpace(binding.Branch)
+	if baseline.Branch != "" {
+		binding.Branch = baseline.Branch
 	}
-	if branch == "" {
-		return false, fmt.Errorf("现状结论没有记录分支，无法判断是否落后")
-	}
-	head, err := scm.BranchHeadAt(ctx, scmHTTPClient, ref, branch)
+	source, err := s.loadRepoBaselineSource(ctx, binding)
 	if err != nil {
 		return false, err
 	}
-	if head.Empty {
-		return false, nil
+	if baseline.State == "read" && (source.head.Empty || baseline.Head == "") {
+		return false, fmt.Errorf("缺少可比较的分支提交")
 	}
-	return head.Commit != recordedHead, nil
+	return source.head.Commit != baseline.Head, nil
 }

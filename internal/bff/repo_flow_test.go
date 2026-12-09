@@ -41,7 +41,19 @@ func (f *fakeGitLab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	esc := r.URL.EscapedPath()
 	switch {
 	case esc == "/api/v4/projects/group%2Fproj":
-		_, _ = fmt.Fprintf(w, `{"default_branch":%q}`, f.defaultBr)
+		_, _ = fmt.Fprintf(w, `{"default_branch":%q,"empty_repo":%t}`, f.defaultBr, len(f.commits) == 0)
+	case esc == "/api/v4/projects/group%2Fproj/repository/branches":
+		if len(f.commits) == 0 {
+			_, _ = w.Write([]byte(`[]`))
+			return
+		}
+		_, _ = fmt.Fprintf(w, `[{"name":%q}]`, f.defaultBr)
+	case strings.HasPrefix(esc, "/api/v4/projects/group%2Fproj/repository/branches/"):
+		if len(f.commits) == 0 || esc != "/api/v4/projects/group%2Fproj/repository/branches/"+f.defaultBr {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"commit":{"id":%q}}`, f.commits[len(f.commits)-1])
 	case esc == "/api/v4/projects/group%2Fproj/repository/commits":
 		if len(f.commits) == 0 {
 			// 实测：GitLab 的空仓库在这里回 404，而不是空数组。
@@ -236,6 +248,158 @@ func TestRepoBaselineEmptyRepository(t *testing.T) {
 	// 空仓库不写任何提交。
 	if base["commit"] != nil && base["commit"] != "" {
 		t.Fatalf("empty repo must not invent a commit: %v", base["commit"])
+	}
+}
+
+func TestRepoBindingRequiresRepositoryEvidence(t *testing.T) {
+	for _, provider := range []string{"github", "gitlab"} {
+		for _, code := range []int{http.StatusNotFound, http.StatusForbidden, http.StatusUnauthorized} {
+			t.Run(fmt.Sprintf("%s/%d", provider, code), func(t *testing.T) {
+				h := newHarness(t)
+				repo := "group/inaccessible"
+				metadataPath := "/repos/" + repo
+				if provider == "gitlab" {
+					metadataPath = "/api/v4/projects/group%2Finaccessible"
+				}
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.EscapedPath() != metadataPath {
+						http.Error(w, "missing ref", http.StatusNotFound)
+						return
+					}
+					http.Error(w, "repository unavailable", code)
+				}))
+				defer srv.Close()
+				cred := h.addCredential(t, provider, srv.URL, "synthetic-token")
+				_, project := h.do(t, http.MethodPost, "/api/projects", map[string]any{"name": "待绑定项目"}, RolePA)
+				root := "/api/projects/" + project["id"].(string) + "/repo"
+				binding := repoInput{Provider: provider, Repo: repo, Branch: "main", CredentialID: cred}
+				resp, body := h.do(t, http.MethodPost, root, binding, RolePA)
+				if resp.StatusCode != http.StatusBadGateway || !strings.Contains(fmt.Sprint(body["error"]), fmt.Sprintf("HTTP %d repository unavailable", code)) {
+					t.Fatalf("bind = %d %v", resp.StatusCode, body)
+				}
+				if _, got := h.do(t, http.MethodGet, root, nil, RolePA); got["repo"] != nil {
+					t.Fatalf("failed bind changed the project: %v", got)
+				}
+				resp, body = h.do(t, http.MethodPost, "/api/projects", map[string]any{"name": "新建时绑定", "repo": binding}, RolePA)
+				if resp.StatusCode != http.StatusBadGateway || !strings.Contains(fmt.Sprint(body["error"]), fmt.Sprintf("HTTP %d repository unavailable", code)) {
+					t.Fatalf("create with repo = %d %v", resp.StatusCode, body)
+				}
+				facts, err := h.st.Load(t.Context(), projectsLog)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, fact := range facts {
+					if fact.Type == store.FactProjectRepoBound || fact.Type == store.FactRepoBaseline ||
+						fact.Type == store.FactProjectCreated && strings.Contains(string(fact.Payload), "新建时绑定") {
+						t.Fatalf("unexpected fact after refused binding: %s %s", fact.Type, fact.Payload)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestRepoBaselineReadbackChecksCurrentEvidence(t *testing.T) {
+	for _, provider := range []string{"github", "gitlab"} {
+		t.Run(provider, func(t *testing.T) {
+			h := newHarness(t)
+			var mode atomic.Int32
+			var metadata, branch, branches, tree string
+			if provider == "github" {
+				metadata = "/repos/group/repo"
+				branches = metadata + "/branches"
+				branch = metadata + "/git/ref/heads/main"
+				tree = metadata + "/git/trees/head1"
+			} else {
+				metadata = "/api/v4/projects/group%2Frepo"
+				branches = metadata + "/repository/branches"
+				branch = branches + "/main"
+				tree = metadata + "/repository/tree"
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				stage := mode.Load()
+				switch r.URL.EscapedPath() {
+				case metadata:
+					if stage == 1 {
+						http.Error(w, "repository unavailable", http.StatusNotFound)
+						return
+					}
+					_, _ = fmt.Fprintf(w, `{"default_branch":"main","empty_repo":%t}`, stage == 0)
+				case branches:
+					if stage == 0 {
+						_, _ = w.Write([]byte(`[]`))
+						return
+					}
+					_, _ = w.Write([]byte(`[{"name":"other"}]`))
+				case branch:
+					if stage != 2 {
+						http.Error(w, "branch unavailable", http.StatusNotFound)
+						return
+					}
+					if provider == "github" {
+						_, _ = w.Write([]byte(`{"object":{"sha":"head1"}}`))
+					} else {
+						_, _ = w.Write([]byte(`{"commit":{"id":"head1"}}`))
+					}
+				case tree:
+					if provider == "github" {
+						_, _ = w.Write([]byte(`{"tree":[]}`))
+					} else {
+						_, _ = w.Write([]byte(`[]`))
+					}
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			cred := h.addCredential(t, provider, srv.URL, "local-fixture")
+			_, project := h.do(t, http.MethodPost, "/api/projects", map[string]any{"name": "仓库读回"}, RolePA)
+			root := "/api/projects/" + project["id"].(string) + "/repo"
+			binding := repoInput{Provider: provider, Repo: "group/repo", Branch: "main", CredentialID: cred}
+			resp, body := h.do(t, http.MethodPost, root, binding, RolePA)
+			if base, _ := body["repoBaseline"].(map[string]any); resp.StatusCode != http.StatusOK || base["state"] != "empty" {
+				t.Fatalf("bind empty repo = %d %v", resp.StatusCode, body)
+			}
+			path := root + "/baseline"
+			if _, got := h.do(t, http.MethodGet, path, nil, RolePA); got["behind"] != false {
+				t.Fatalf("confirmed empty repo = %v", got)
+			}
+			mode.Store(1)
+			if _, got := h.do(t, http.MethodGet, path, nil, RolePA); got["baseline"] != nil || got["behind"] != nil ||
+				!strings.Contains(fmt.Sprint(got["checkedError"]), "HTTP 404 repository unavailable") {
+				t.Fatalf("unverified empty baseline = %v", got)
+			}
+			mode.Store(2)
+			if _, got := h.do(t, http.MethodGet, path, nil, RolePA); got["behind"] != true {
+				t.Fatalf("first push = %v", got)
+			}
+			resp, body = h.do(t, http.MethodPost, path, nil, RolePA)
+			if base, _ := body["baseline"].(map[string]any); resp.StatusCode != http.StatusOK || base["state"] != "read" || base["commit"] != "head1" {
+				t.Fatalf("refresh after first push = %d %v", resp.StatusCode, body)
+			}
+			mode.Store(3)
+			if _, got := h.do(t, http.MethodGet, path, nil, RolePA); got["behind"] != nil ||
+				!strings.Contains(fmt.Sprint(got["checkedError"]), "HTTP 404 branch unavailable") {
+				t.Fatalf("readback without branch = %v", got)
+			}
+			resp, body = h.do(t, http.MethodPost, path, nil, RolePA)
+			if resp.StatusCode != http.StatusBadGateway || !strings.Contains(fmt.Sprint(body["error"]), "HTTP 404 branch unavailable") {
+				t.Fatalf("refresh without branch = %d %v", resp.StatusCode, body)
+			}
+			facts, err := h.st.Load(t.Context(), projectsLog)
+			if err != nil {
+				t.Fatal(err)
+			}
+			count := 0
+			for _, fact := range facts {
+				if fact.Type == store.FactRepoBaseline {
+					count++
+				}
+			}
+			if count != 2 {
+				t.Fatalf("only verified reads should append baselines, got %d", count)
+			}
+		})
 	}
 }
 

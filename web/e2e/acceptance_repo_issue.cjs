@@ -29,7 +29,7 @@ function check(name, ok, detail) {
   console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail === undefined ? '' : ' :: ' + JSON.stringify(detail)));
 }
 
-// 假 GitLab：只实现 005 用到的六个路由，数据由场景控制。
+// 假 GitLab：只实现验收使用的路由，数据由场景控制。
 // 用 %2F 保留项目路径的转义形态——`URL.pathname` 会把 %2F 解成 /，路由匹配必须用原始串。
 const gl = {
   defaultBranch: 'main',
@@ -43,6 +43,7 @@ const gl = {
   commitsPosted: [],
   branches: {},
   reviewPosts: 0,
+  metadataUnavailable: false,
   lostReply: false,
   listUnavailable: false,
 };
@@ -67,7 +68,18 @@ function startFakeGitLab() {
         send(200, { ok: true });
       });
     }
-    if (raw === ESC) return send(200, { default_branch: gl.defaultBranch });
+    if (raw === ESC) {
+      if (gl.metadataUnavailable) return send(404, { message: 'Project Not Found' });
+      return send(200, { default_branch: gl.defaultBranch, empty_repo: !gl.commits.length });
+    }
+    if (raw === ESC + '/repository/branches') {
+      return send(200, gl.commits.length ? [{ name: gl.defaultBranch }] : []);
+    }
+    if (raw.startsWith(ESC + '/repository/branches/') && req.method === 'GET') {
+      const branch = decodeURIComponent(raw.slice((ESC + '/repository/branches/').length));
+      const sha = branch === gl.defaultBranch ? gl.commits.at(-1) : gl.branches[branch]?.sha;
+      return sha ? send(200, { commit: { id: sha } }) : send(404, { message: 'Branch Not Found' });
+    }
     if (raw === ESC + '/repository/commits' && req.method === 'GET') {
       const branch = new URL(req.url, 'http://localhost').searchParams.get('ref_name');
       if (branch && branch !== gl.defaultBranch) {
@@ -231,6 +243,28 @@ function startFakeGitLab() {
     const emptyBase = emptyProj.body && emptyProj.body.repoBaseline;
     check('空仓库记 state=empty 且不编造提交', emptyBase && emptyBase.state === 'empty' && !emptyBase.commit, emptyBase);
     await control({ set: { commits: ['a1', 'b2'] } });
+
+    const rebind = (repo, branch) => postJSON('/api/projects/' + pid + '/repo', {
+      provider: 'gitlab', repo, branch, autoPr: true, credentialId: credId,
+    });
+    const missingRepo = await rebind('group/missing', 'main');
+    check('不存在的仓库返回元信息错误', missingRepo.code === 502 && /读取仓库元信息.*HTTP 404/.test(missingRepo.body.error));
+    const missingBranch = await rebind('group/demo', 'missing');
+    check('非空仓库不存在的显式分支返回分支错误', missingBranch.code === 502 && /分支 missing.*HTTP 404/.test(missingBranch.body.error));
+    const afterRefusedBind = await api('/api/projects/' + pid + '/repo/baseline');
+    check('拒绝绑定后保留已有仓库和现状', afterRefusedBind.body.repo.repo === 'group/demo' && afterRefusedBind.body.baseline.commit === 'b2');
+    await control({ set: { metadataUnavailable: true } });
+    const unverifiable = await api('/api/projects/' + emptyProj.body.id + '/repo/baseline');
+    check('已绑仓库失去访问时，旧空仓库结论不可用',
+      unverifiable.code === 200 && unverifiable.body.baseline === null && unverifiable.body.behind === null
+        && /HTTP 404/.test(unverifiable.body.checkedError));
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.locator(`.sidebar [data-proj="${emptyProj.body.id}"]`).click();
+    const unavailablePanel = page.getByTestId('repo-flow-panel');
+    await unavailablePanel.getByText('判不了仓库现状。', { exact: false }).waitFor();
+    check('页面如实展示判不了，并隐藏未能核实的空仓库结论', await unavailablePanel.getByTestId('repo-baseline').count() === 0);
+    await safeShot('00-repo-baseline-unavailable');
+    await control({ set: { metadataUnavailable: false } });
 
     // ---- 场景 2/3/4（T033）：issue 就是需求池 ----
     await role('PA');

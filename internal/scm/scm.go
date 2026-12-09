@@ -67,6 +67,13 @@ func httpClient(c *http.Client) *http.Client {
 
 const responseBodyLimit = 1 << 20
 
+type httpStatusError struct {
+	status  int
+	message string
+}
+
+func (e *httpStatusError) Error() string { return e.message }
+
 func (r Ref) do(ctx context.Context, client *http.Client, method, u string, body any, out any) error {
 	resp, err := r.request(ctx, client, method, u, body)
 	if err != nil {
@@ -129,29 +136,30 @@ func (r Ref) request(ctx context.Context, client *http.Client, method, u string,
 	if resp.StatusCode >= 300 {
 		defer resp.Body.Close()
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, responseBodyLimit))
-		return nil, fmt.Errorf("%s %s：HTTP %d %s", method, u, resp.StatusCode, bytes.TrimSpace(raw))
+		return nil, &httpStatusError{resp.StatusCode, fmt.Sprintf("%s %s：HTTP %d %s", method, u, resp.StatusCode, bytes.TrimSpace(raw))}
 	}
 	return resp, nil
 }
 
 // TestRepo 验证仓库可访问且凭据有权限。
 func TestRepo(ctx context.Context, client *http.Client, ref Ref) error {
-	base, err := ref.apiBase()
+	u, err := ref.repositoryURL()
 	if err != nil {
 		return err
 	}
-	var u string
-	switch ref.Provider {
-	case "github":
-		u = base + "/repos/" + strings.Trim(ref.Repo, "/")
-	case "gitlab":
-		u = base + "/projects/" + url.PathEscape(ref.Repo)
-	}
 	var out map[string]any
-	if err := ref.do(ctx, client, http.MethodGet, u, nil, &out); err != nil {
-		return err
+	return ref.do(ctx, client, http.MethodGet, u, nil, &out)
+}
+
+func (r Ref) repositoryURL() (string, error) {
+	base, err := r.apiBase()
+	if err != nil {
+		return "", err
 	}
-	return nil
+	if r.Provider == "github" {
+		return base + "/repos/" + strings.Trim(r.Repo, "/"), nil
+	}
+	return base + "/projects/" + url.PathEscape(r.Repo), nil
 }
 
 // Commit 把文件提交到分支，返回新提交的 SHA。

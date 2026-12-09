@@ -32,10 +32,10 @@ const (
 	gitlabTreePageSize = 100
 )
 
-// BranchHead 是分支的当前提交，以及分支是否还没有任何提交（空仓库）。
+// BranchHead 是分支的当前提交。Empty 的范围由查询接口约定。
 type BranchHead struct {
-	Commit string // 分支 head 的提交 SHA；空仓库时为空
-	Empty  bool   // 分支尚不存在（空仓库）
+	Commit string
+	Empty  bool
 }
 
 // TreeResult 是一次树读取的结果。
@@ -55,46 +55,120 @@ type TreeResult struct {
 // 为什么必须读而不是假设 main：GitLab 上的老仓库常用 master 或 develop，
 // 按 i3 的假设去读会直接 404，而人会以为「这个仓库坏了」。
 func DefaultBranch(ctx context.Context, client *http.Client, ref Ref) (string, error) {
-	base, err := ref.apiBase()
+	u, err := ref.repositoryURL()
 	if err != nil {
 		return "", err
 	}
-	switch ref.Provider {
-	case "github":
-		var out struct {
-			DefaultBranch string `json:"default_branch"`
-		}
-		if err := ref.do(ctx, client, http.MethodGet, base+"/repos/"+strings.Trim(ref.Repo, "/"), nil, &out); err != nil {
-			return "", fmt.Errorf("读取仓库元信息：%w", err)
-		}
-		if out.DefaultBranch == "" {
-			return "", fmt.Errorf("仓库没有默认分支")
-		}
-		return out.DefaultBranch, nil
-	case "gitlab":
-		var out struct {
-			DefaultBranch string `json:"default_branch"`
-		}
-		if err := ref.do(ctx, client, http.MethodGet, base+"/projects/"+url.PathEscape(ref.Repo), nil, &out); err != nil {
-			return "", fmt.Errorf("读取仓库元信息：%w", err)
-		}
-		if out.DefaultBranch == "" {
-			// GitLab 的空仓库就是没有 default_branch：如实说空，交给上层记 state=empty。
-			return "", nil
-		}
-		return out.DefaultBranch, nil
+	meta, err := readRepositoryMetadata(ctx, client, ref, u)
+	if err != nil {
+		return "", err
 	}
-	return "", fmt.Errorf("不支持的提供方 %q", ref.Provider)
+	if ref.Provider == "github" && meta.DefaultBranch == "" {
+		return "", fmt.Errorf("仓库没有默认分支")
+	}
+	return meta.DefaultBranch, nil
 }
 
-// BranchHeadAt 读分支 head 的提交。
-//
-// 空仓库的两种形状都归一成 Empty：
-//   - GitHub：git/ref/heads/<branch> 404。
-//   - GitLab：repository/commits?ref_name=<branch> 返回 404（不是空数组——实测如此）。
-//
-// 把 404 当成错误会让空仓库永远绑不上；但也不能把所有 404 都当空，
-// 只在这两条「读分支提交」的路径上这么做，其他 404 仍然是错误。
+type repositoryMetadata struct {
+	DefaultBranch string `json:"default_branch"`
+	EmptyRepo     *bool  `json:"empty_repo"`
+}
+
+func readRepositoryMetadata(ctx context.Context, client *http.Client, ref Ref, u string) (repositoryMetadata, error) {
+	var meta *repositoryMetadata
+	if err := ref.do(ctx, client, http.MethodGet, u, nil, &meta); err != nil {
+		return repositoryMetadata{}, fmt.Errorf("读取仓库元信息：%w", err)
+	}
+	if meta == nil {
+		return repositoryMetadata{}, fmt.Errorf("仓库元信息缺失")
+	}
+	return *meta, nil
+}
+
+// RepositoryBranchHead 供绑定与现状读取使用。Empty 需要整个仓库为空的证据，
+// 因为单条分支的 404 也可能是凭据权限不足，或分支名写错。
+func RepositoryBranchHead(ctx context.Context, client *http.Client, ref Ref, branch string) (string, BranchHead, error) {
+	u, err := ref.repositoryURL()
+	if err != nil {
+		return "", BranchHead{}, err
+	}
+	meta, err := readRepositoryMetadata(ctx, client, ref, u)
+	if err != nil {
+		return "", BranchHead{}, err
+	}
+	if branch = strings.TrimSpace(branch); branch == "" {
+		branch = meta.DefaultBranch
+	}
+	branchesURL := u + "/branches"
+	if ref.Provider == "gitlab" {
+		branchesURL = u + "/repository/branches"
+	}
+	var branchErr error
+	if branch == "" {
+		branchErr = fmt.Errorf("仓库没有默认分支")
+	} else {
+		commit, err := readRepositoryBranchCommit(ctx, client, ref, u, branchesURL, branch)
+		if err == nil {
+			if strings.TrimSpace(commit) == "" {
+				return branch, BranchHead{}, fmt.Errorf("分支 %s 的 head 响应缺少提交", branch)
+			}
+			return branch, BranchHead{Commit: commit}, nil
+		}
+		branchErr = fmt.Errorf("读取分支 %s 的 head：%w", branch, err)
+		// GitHub 的引用接口也会在空仓库返回 409。两种响应都要再查整个仓库。
+		if !isNotFound(err) && !(ref.Provider == "github" && hasHTTPStatus(err, http.StatusConflict)) {
+			return branch, BranchHead{}, branchErr
+		}
+	}
+	if ref.Provider == "gitlab" && meta.EmptyRepo != nil && !*meta.EmptyRepo {
+		return branch, BranchHead{}, branchErr
+	}
+	// 查询第一页即可确认是否存在分支。此接口要求代码读取权限，项目元信息 200 不能替代它。
+	var branches []struct{ Name string }
+	if err := ref.do(ctx, client, http.MethodGet, branchesURL+"?per_page=1", nil, &branches); err != nil {
+		return branch, BranchHead{}, fmt.Errorf("%v；核实仓库是否为空：%w", branchErr, err)
+	}
+	if branches == nil {
+		return branch, BranchHead{}, fmt.Errorf("%w；缺少仓库分支列表", branchErr)
+	}
+	if len(branches) == 0 {
+		return branch, BranchHead{Empty: true}, nil
+	}
+	return branch, BranchHead{}, branchErr
+}
+
+func readRepositoryBranchCommit(ctx context.Context, client *http.Client, ref Ref, u, branchesURL, branch string) (string, error) {
+	if ref.Provider == "github" {
+		return gitHubBranchCommit(ctx, client, ref, u, branch)
+	}
+	// GitLab 的提交列表也接受 tag 和提交范围。绑定只允许实际存在的分支。
+	var out struct {
+		Commit struct {
+			ID string `json:"id"`
+		} `json:"commit"`
+	}
+	err := ref.do(ctx, client, http.MethodGet, branchesURL+"/"+url.PathEscape(branch), nil, &out)
+	return out.Commit.ID, err
+}
+
+func gitHubBranchCommit(ctx context.Context, client *http.Client, ref Ref, u, branch string) (string, error) {
+	raw, _, err := ref.doRaw(ctx, client, http.MethodGet, u+"/git/ref/heads/"+url.PathEscape(branch), nil)
+	if err != nil {
+		return "", err
+	}
+	var out struct {
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	if err := jsonUnmarshal(raw, &out); err != nil {
+		return "", fmt.Errorf("解析分支 head：%w", err)
+	}
+	return out.Object.SHA, nil
+}
+
+// BranchHeadAt 保留交付评审的查询约定：分支 404 表示该分支没有可用的 head。
+// 这个约定不能用于判定整个仓库为空，绑定和现状读取用 RepositoryBranchHead。
 func BranchHeadAt(ctx context.Context, client *http.Client, ref Ref, branch string) (BranchHead, error) {
 	base, err := ref.apiBase()
 	if err != nil {
@@ -105,26 +179,14 @@ func BranchHeadAt(ctx context.Context, client *http.Client, ref Ref, branch stri
 	}
 	switch ref.Provider {
 	case "github":
-		raw, _, err := ref.doRaw(ctx, client, http.MethodGet,
-			base+"/repos/"+strings.Trim(ref.Repo, "/")+"/git/ref/heads/"+url.PathEscape(branch), nil)
+		commit, err := gitHubBranchCommit(ctx, client, ref, base+"/repos/"+strings.Trim(ref.Repo, "/"), branch)
 		if err != nil {
 			if isNotFound(err) {
 				return BranchHead{Empty: true}, nil
 			}
 			return BranchHead{}, fmt.Errorf("读取分支 %s 的 head：%w", branch, err)
 		}
-		var out struct {
-			Object struct {
-				SHA string `json:"sha"`
-			} `json:"object"`
-		}
-		if err := jsonUnmarshal(raw, &out); err != nil {
-			return BranchHead{}, fmt.Errorf("解析分支 head：%w", err)
-		}
-		if out.Object.SHA == "" {
-			return BranchHead{Empty: true}, nil
-		}
-		return BranchHead{Commit: out.Object.SHA}, nil
+		return BranchHead{Commit: commit, Empty: commit == ""}, nil
 	case "gitlab":
 		var out []struct {
 			ID string `json:"id"`
