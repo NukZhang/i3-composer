@@ -32,21 +32,28 @@ func vueToolchainDir() string {
 	return "/app/toolchains/vue3"
 }
 
-// JavaVueToolchainReady 检查当前运行容器是否已就绪 JDK 21 + Maven 离线仓库 + Vue 3 / Vite 工具链。
-func JavaVueToolchainReady() bool {
+// JavaVueToolchainMissing 返回当前运行环境缺失的 Java Spring Boot / Vue 3 离线工具链项。
+// 空切片表示已完整就绪；非空时调用方必须显式报错，不得静默降级为 Go 脚手架覆盖已有代码。
+func JavaVueToolchainMissing() []string {
+	var missing []string
 	if _, err := exec.LookPath("java"); err != nil {
-		return false
+		missing = append(missing, "JDK 21 (java)")
 	}
 	if _, err := exec.LookPath("mvn"); err != nil {
-		return false
+		missing = append(missing, "Maven (mvn)")
 	}
 	if info, err := os.Stat(filepath.Join(javaM2Dir(), "org", "springframework", "boot")); err != nil || !info.IsDir() {
-		return false
+		missing = append(missing, "Maven 离线仓库 ("+javaM2Dir()+")")
 	}
 	if _, err := os.Stat(filepath.Join(vueToolchainDir(), "node_modules", "vite", "package.json")); err != nil {
-		return false
+		missing = append(missing, "Vue 3 / Vite 离线工具链 ("+vueToolchainDir()+")")
 	}
-	return true
+	return missing
+}
+
+// JavaVueToolchainReady 检查当前运行容器是否已就绪 JDK 21 + Maven 离线仓库 + Vue 3 / Vite 工具链。
+func JavaVueToolchainReady() bool {
+	return len(JavaVueToolchainMissing()) == 0
 }
 
 // IsJavaVueFiles 判断代码树是否为 Java Spring Boot（可选含 Vue 3 前端）工程。

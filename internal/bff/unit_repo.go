@@ -408,9 +408,10 @@ func (s *Server) syncUnitRepoInternal(ctx context.Context, unitID, actor, messag
 			Repo:     repoBinding.Repo,
 			Token:    s.defaultGitLab.Token,
 		},
-		Branch:  branch,
-		Message: message,
-		Files:   files,
+		Branch:     branch,
+		Message:    message,
+		Files:      files,
+		ReplaceAll: true,
 	})
 	if err != nil {
 		return unitRepoSyncResult{}, fmt.Errorf("同步到默认 GitLab 仓库失败：%w", err)

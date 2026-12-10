@@ -163,3 +163,84 @@ func TestLoadDefaultGitLabFromEnv(t *testing.T) {
 		t.Fatalf("unexpected config: %+v", cfg)
 	}
 }
+
+func TestCommitGitLabReplaceAllDeletesStaleFilesOnly(t *testing.T) {
+	type commitAction struct {
+		Action   string `json:"action"`
+		FilePath string `json:"file_path"`
+	}
+	var gotActions []commitAction
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/repository/tree"):
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"path": "README.md", "type": "blob"},
+				{"path": "README.scaffold.md", "type": "blob"},
+				{"path": "go.mod", "type": "blob"},
+				{"path": "main.go", "type": "blob"},
+				{"path": "main_test.go", "type": "blob"},
+				{"path": ".gitlab-ci.yml", "type": "blob"},
+			})
+		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/repository/commits"):
+			var req struct {
+				Actions []commitAction `json:"actions"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Fatal(err)
+			}
+			gotActions = req.Actions
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "sha-clean-1"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	// 1) ReplaceAll=true：应删除已不在本次 Files 里的旧 Go 脚手架文件，但保留 .gitlab-ci.yml
+	sha, err := Commit(t.Context(), srv.Client(), CommitRequest{
+		Ref: Ref{Provider: "gitlab", BaseURL: srv.URL, Repo: "i3-products/demo", Token: "tok"},
+		Branch: "main",
+		Message: "清理历史残留脚手架文件",
+		Files: map[string]string{
+			"README.md":       "# Java + Vue 3",
+			"backend/pom.xml": "<project/>",
+		},
+		ReplaceAll: true,
+	})
+	if err != nil || sha != "sha-clean-1" {
+		t.Fatalf("ReplaceAll commit failed: sha=%q err=%v", sha, err)
+	}
+	byPath := map[string]string{}
+	for _, a := range gotActions {
+		byPath[a.FilePath] = a.Action
+	}
+	for _, stale := range []string{"README.scaffold.md", "go.mod", "main.go", "main_test.go"} {
+		if byPath[stale] != "delete" {
+			t.Fatalf("残留文件 %s 应产生 delete 动作，实际 %q（全部：%v）", stale, byPath[stale], byPath)
+		}
+	}
+	if byPath["README.md"] != "update" || byPath["backend/pom.xml"] != "create" {
+		t.Fatalf("正常文件应为 update/create，实际：%v", byPath)
+	}
+	if _, touched := byPath[".gitlab-ci.yml"]; touched {
+		t.Fatalf(".gitlab-ci.yml 应受保护不被误删，实际：%v", byPath)
+	}
+
+	// 2) ReplaceAll=false（默认）：绝不删除远端已有文件
+	gotActions = nil
+	if _, err := Commit(t.Context(), srv.Client(), CommitRequest{
+		Ref:     Ref{Provider: "gitlab", BaseURL: srv.URL, Repo: "i3-products/demo", Token: "tok"},
+		Branch:  "main",
+		Message: "普通增量提交",
+		Files:   map[string]string{"README.md": "# only update"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range gotActions {
+		if a.Action == "delete" {
+			t.Fatalf("ReplaceAll=false 不应触发 delete 动作：%v", gotActions)
+		}
+	}
+}
