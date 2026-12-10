@@ -127,6 +127,18 @@ func classifyUnitRepoFile(p string) unitRepoFileMeta {
 		if strings.HasPrefix(p, "prototype/") {
 			return unitRepoFileMeta{Kind: "prototype", Target: "proto", Label: "交互原型"}
 		}
+		if strings.HasPrefix(p, "specs/") {
+			parts := strings.Split(strings.TrimPrefix(p, "specs/"), "/")
+			if len(parts) >= 2 && parts[0] != "" {
+				itemID := parts[0]
+				return unitRepoFileMeta{
+					Kind:   "spec",
+					Target: "item/" + itemID,
+					Label:  "Spec · " + itemID,
+				}
+			}
+			return unitRepoFileMeta{Kind: "spec", Label: "Spec 过程文档"}
+		}
 		return unitRepoFileMeta{Kind: "doc", Label: "工程文档"}
 	}
 }
@@ -231,7 +243,7 @@ func (s *Server) loadUnitRepoBundle(ctx context.Context, unitID string) (unitRep
 	}, nil
 }
 
-// unitRepoFiles 返回交付单元的非源码工程文件（docs/*、prototype/*、自动 README.md）及跳转元信息。
+// unitRepoFiles 返回交付单元的非源码工程文件（docs/*、prototype/*、specs/*、自动 README.md）及跳转元信息。
 // 前端将其与 code.Files 合并后，目录树与同步到 GitLab 的仓库结构逐文件一致。
 func (s *Server) unitRepoFiles(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	if err := c.require(ActView); err != nil {

@@ -7,10 +7,13 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/zhangkun/i3-composer/internal/agentexec"
 	"github.com/zhangkun/i3-composer/internal/domain"
+	"github.com/zhangkun/i3-composer/internal/scm"
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
@@ -294,5 +297,363 @@ func TestCodeReviewContextIncludesADThreeTierAndMigrationFiles(t *testing.T) {
 		if !strings.Contains(aiReviewInstruction, rule) {
 			t.Fatalf("aiReviewInstruction 应包含评审核查要点 %s", rule)
 		}
+	}
+}
+
+func TestItemAssistTriggersAsyncDefaultGitLabSpecSync(t *testing.T) {
+	var (
+		mu             sync.Mutex
+		createdRepo    bool
+		filesByRepo    = map[string]map[string]string{}
+		commitMessages []string
+	)
+	gl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Header.Get("PRIVATE-TOKEN") != "gl-spec-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		esc := r.URL.EscapedPath()
+		switch {
+		case r.Method == http.MethodGet && esc == "/api/v4/groups/i3-products":
+			_, _ = w.Write([]byte(`{"id":7,"full_path":"i3-products"}`))
+		case r.Method == http.MethodGet && esc == "/api/v4/projects/i3-products%2Fpbc-sync":
+			if !createdRepo {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_, _ = w.Write([]byte(`{"id":202,"name":"监管服务 - pbc-sync","path":"pbc-sync","path_with_namespace":"i3-products/pbc-sync","web_url":"http://gitlab.local/i3-products/pbc-sync","default_branch":"main"}`))
+		case r.Method == http.MethodPost && esc == "/api/v4/projects":
+			createdRepo = true
+			filesByRepo["i3-products/pbc-sync"] = map[string]string{"README.md": "init"}
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":202,"name":"监管服务 - pbc-sync","path":"pbc-sync","path_with_namespace":"i3-products/pbc-sync","web_url":"http://gitlab.local/i3-products/pbc-sync","default_branch":"main"}`))
+		case r.Method == http.MethodGet && esc == "/api/v4/projects/i3-products%2Fpbc-sync/repository/tree":
+			entries := make([]map[string]string, 0)
+			for p := range filesByRepo["i3-products/pbc-sync"] {
+				entries = append(entries, map[string]string{"path": p, "type": "blob"})
+			}
+			_ = json.NewEncoder(w).Encode(entries)
+		case r.Method == http.MethodPost && esc == "/api/v4/projects/i3-products%2Fpbc-sync/repository/commits":
+			var body struct {
+				CommitMessage string `json:"commit_message"`
+				Actions       []struct {
+					Action  string `json:"action"`
+					Path    string `json:"file_path"`
+					Content string `json:"content"`
+				} `json:"actions"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			repoFiles := filesByRepo["i3-products/pbc-sync"]
+			if repoFiles == nil {
+				repoFiles = map[string]string{}
+				filesByRepo["i3-products/pbc-sync"] = repoFiles
+			}
+			for _, a := range body.Actions {
+				repoFiles[a.Path] = a.Content
+			}
+			commitMessages = append(commitMessages, body.CommitMessage)
+			_, _ = w.Write([]byte(`{"id":"sha-spec-sync"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer gl.Close()
+
+	llmCalls := 0
+	mockLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		llmCalls++
+		var text string
+		switch llmCalls {
+		case 1:
+			text = "## 1. 业务目标\n支持投资六表填报。\n\n## 4. 待澄清问题\n1. 是否允许合伙人持股比例小于 100%？"
+		case 2:
+			text = "## 1. 澄清决议采纳\n按允许小于 100% 实现三层 JDBC 落库。"
+		default:
+			text = "## 1. 评审结论\n结论：通过（可进入 AT 验收打 tag 与 SIT 部署）"
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":    "req-sync-001",
+			"model": "deepseek-v4.1-flash",
+			"choices": []map[string]any{{
+				"finish_reason": "stop",
+				"message":       map[string]any{"role": "assistant", "content": text},
+			}},
+			"usage": map[string]any{"total_tokens": 256},
+		})
+	}))
+	defer mockLLM.Close()
+
+	origClient := scmHTTPClient
+	scmHTTPClient = gl.Client()
+	t.Cleanup(func() { scmHTTPClient = origClient })
+
+	type syncEvent struct {
+		pbc, itemID, action string
+		synced              bool
+		err                 error
+	}
+	doneCh := make(chan syncEvent, 8)
+	origHook := onDefaultGitLabSpecSyncDone
+	onDefaultGitLabSpecSyncDone = func(pbc, itemID, action string, synced bool, err error) {
+		doneCh <- syncEvent{pbc: pbc, itemID: itemID, action: action, synced: synced, err: err}
+	}
+	t.Cleanup(func() { onDefaultGitLabSpecSyncDone = origHook })
+
+	waitSync := func(wantAction string) {
+		t.Helper()
+		select {
+		case ev := <-doneCh:
+			if ev.action != wantAction || !ev.synced || ev.err != nil {
+				t.Fatalf("unexpected async spec sync event for %s: %+v", wantAction, ev)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for async spec sync (%s)", wantAction)
+		}
+	}
+
+	h := newHarness(t)
+	model, err := agentexec.NewChatModel(mockLLM.URL, "test-secret-key", "deepseek-v4.1-flash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.bff.WorkerModel = model
+	h.bff.SetDefaultGitLab(&scm.DefaultGitLab{
+		BaseURL:    gl.URL,
+		Group:      "i3-products",
+		Token:      "gl-spec-token",
+		Branch:     "main",
+		Visibility: "private",
+	})
+
+	if _, err := h.st.Append(t.Context(), projectsLog, store.FactProjectCreated, "PA", map[string]any{
+		"id": "p-sync", "name": "自动同步项目",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if resp, out := h.do(t, http.MethodPost, "/api/units", map[string]any{
+		"id": "pbc-sync", "name": "监管服务", "kind": "pbc", "proj": "p-sync",
+	}, RolePA); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("createUnit failed: %d %+v", resp.StatusCode, out)
+	}
+	md := "## US-02 填报端分组卡片表单 [8pt] @BA\n- 验收口径：提交表单时校验合伙人比例。\n"
+	if resp, out := h.do(t, http.MethodPost, "/api/backlog/import?pbc=pbc-sync", map[string]any{
+		"file": "backlog.md", "text": md, "syncProjection": true,
+	}, RoleBA); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("import backlog failed: %d %+v", resp.StatusCode, out)
+	}
+
+	// 1) ai_specify -> 自动异步推送 spec.md / clarify.md / audit.md
+	if resp, out := h.do(t, http.MethodPost, "/api/items/US-02/assist?pbc=pbc-sync", map[string]any{
+		"action": "ai_specify",
+	}, RoleBA); resp.StatusCode != http.StatusOK {
+		t.Fatalf("ai_specify failed: %d %+v", resp.StatusCode, out)
+	}
+	waitSync("ai_specify")
+
+	// 2) clarify_answer -> 自动异步推送更新后的 clarify.md / audit.md
+	if resp, out := h.do(t, http.MethodPost, "/api/items/US-02/assist?pbc=pbc-sync", map[string]any{
+		"action": "clarify_answer",
+		"text":   "允许小于 100% 并给提示。",
+	}, RoleBA); resp.StatusCode != http.StatusOK {
+		t.Fatalf("clarify_answer failed: %d %+v", resp.StatusCode, out)
+	}
+	waitSync("clarify_answer")
+
+	// 3) ai_plan -> 自动异步推送 plan.md
+	if resp, out := h.do(t, http.MethodPost, "/api/items/US-02/assist?pbc=pbc-sync", map[string]any{
+		"action": "ai_plan",
+	}, RoleBA); resp.StatusCode != http.StatusOK {
+		t.Fatalf("ai_plan failed: %d %+v", resp.StatusCode, out)
+	}
+	waitSync("ai_plan")
+
+	// 4) ai_review -> 自动异步推送 review.md
+	if resp, out := h.do(t, http.MethodPost, "/api/items/US-02/assist?pbc=pbc-sync", map[string]any{
+		"action": "ai_review",
+	}, RoleBA); resp.StatusCode != http.StatusOK {
+		t.Fatalf("ai_review failed: %d %+v", resp.StatusCode, out)
+	}
+	waitSync("ai_review")
+
+	mu.Lock()
+	gotFiles := filesByRepo["i3-products/pbc-sync"]
+	gotMsgs := slices.Clone(commitMessages)
+	mu.Unlock()
+
+	for _, want := range []string{
+		"README.md",
+		"specs/US-02/spec.md",
+		"specs/US-02/clarify.md",
+		"specs/US-02/plan.md",
+		"specs/US-02/review.md",
+		"specs/US-02/audit.md",
+	} {
+		if gotFiles[want] == "" {
+			t.Fatalf("expected %q synced to default GitLab, got keys=%v", want, gotFiles)
+		}
+	}
+	for _, wantMsg := range []string{
+		"同步工作项 US-02 Spec 过程文档（ai_specify）",
+		"同步工作项 US-02 Spec 过程文档（clarify_answer）",
+		"同步工作项 US-02 Spec 过程文档（ai_plan）",
+		"同步工作项 US-02 Spec 过程文档（ai_review）",
+	} {
+		if !slices.Contains(gotMsgs, wantMsg) {
+			t.Fatalf("missing expected commit message %q in %v", wantMsg, gotMsgs)
+		}
+	}
+}
+
+func TestItemAssistSpecSyncNonBlockingOnFailureAndSkipsExternalRepo(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		glHits   int
+		failMode = true
+	)
+	gl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		glHits++
+		shouldFail := failMode
+		mu.Unlock()
+		if shouldFail {
+			time.Sleep(80 * time.Millisecond)
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"message":"gitlab down"}`))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer gl.Close()
+
+	mockLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":    "req-nb-001",
+			"model": "deepseek-v4.1-flash",
+			"choices": []map[string]any{{
+				"finish_reason": "stop",
+				"message":       map[string]any{"role": "assistant", "content": "## 1. 业务目标\n测试非阻塞同步。\n\n## 4. 待澄清问题\n1. 是否需要审批？"},
+			}},
+			"usage": map[string]any{"total_tokens": 99},
+		})
+	}))
+	defer mockLLM.Close()
+
+	origClient := scmHTTPClient
+	scmHTTPClient = gl.Client()
+	t.Cleanup(func() { scmHTTPClient = origClient })
+
+	type syncEvent struct {
+		synced bool
+		err    error
+	}
+	doneCh := make(chan syncEvent, 4)
+	origHook := onDefaultGitLabSpecSyncDone
+	onDefaultGitLabSpecSyncDone = func(pbc, itemID, action string, synced bool, err error) {
+		doneCh <- syncEvent{synced: synced, err: err}
+	}
+	t.Cleanup(func() { onDefaultGitLabSpecSyncDone = origHook })
+
+	h := newHarness(t)
+	model, err := agentexec.NewChatModel(mockLLM.URL, "test-secret-key", "deepseek-v4.1-flash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.bff.WorkerModel = model
+	h.bff.SetDefaultGitLab(&scm.DefaultGitLab{
+		BaseURL:    gl.URL,
+		Group:      "i3-products",
+		Token:      "gl-spec-token",
+		Branch:     "main",
+		Visibility: "private",
+	})
+
+	// A) 默认托管 GitLab 返回 500 时，ai_specify 主接口仍成功返回 200，失败仅在后台异步吞掉记录日志。
+	if _, err := h.st.Append(t.Context(), projectsLog, store.FactProjectCreated, "PA", map[string]any{
+		"id": "p-fail", "name": "容错项目",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), unitsLog, store.FactUnitCreated, "PA", store.Unit{
+		ID: "pbc-fail", Name: "容错单元", Kind: "pbc", Proj: "p-fail",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if resp, out := h.do(t, http.MethodPost, "/api/backlog/import?pbc=pbc-fail", map[string]any{
+		"file": "backlog.md", "text": "## US-01 容错测试 [3pt] @BA\n", "syncProjection": true,
+	}, RoleBA); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("import failed: %d %+v", resp.StatusCode, out)
+	}
+
+	resp, out := h.do(t, http.MethodPost, "/api/items/US-01/assist?pbc=pbc-fail", map[string]any{
+		"action": "ai_specify",
+	}, RoleBA)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("ai_specify must not fail when async GitLab sync fails: %d %+v", resp.StatusCode, out)
+	}
+	select {
+	case ev := <-doneCh:
+		if ev.synced || ev.err == nil {
+			t.Fatalf("expected async sync failure recorded cleanly, got %+v", ev)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for failed async sync goroutine")
+	}
+
+	// B) 项目已绑定外部仓库时，即使配置了 defaultGitLab 也不应触发默认 GitLab 同步。
+	mu.Lock()
+	glHits = 0
+	mu.Unlock()
+
+	if _, err := h.st.Append(t.Context(), projectsLog, store.FactProjectCreated, "PA", map[string]any{
+		"id": "p-ext", "name": "外仓项目",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), projectsLog, store.FactProjectRepoBound, "PA", map[string]any{
+		"id": "p-ext",
+		"repo": store.RepoBinding{
+			Provider:     "github",
+			Repo:         "acme/external-repo",
+			Branch:       "main",
+			CredentialID: "cred-1",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), unitsLog, store.FactUnitCreated, "PA", store.Unit{
+		ID: "pbc-ext", Name: "外仓单元", Kind: "pbc", Proj: "p-ext",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if resp, out := h.do(t, http.MethodPost, "/api/backlog/import?pbc=pbc-ext", map[string]any{
+		"file": "backlog.md", "text": "## US-09 外仓跳过测试 [3pt] @BA\n", "syncProjection": true,
+	}, RoleBA); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("import failed: %d %+v", resp.StatusCode, out)
+	}
+
+	resp, out = h.do(t, http.MethodPost, "/api/items/US-09/assist?pbc=pbc-ext", map[string]any{
+		"action": "ai_specify",
+	}, RoleBA)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("ai_specify on external-repo project failed: %d %+v", resp.StatusCode, out)
+	}
+	select {
+	case ev := <-doneCh:
+		if ev.synced || ev.err != nil {
+			t.Fatalf("expected async sync skipped cleanly for external-repo project, got %+v", ev)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for skipped async sync goroutine")
+	}
+
+	mu.Lock()
+	hits := glHits
+	mu.Unlock()
+	if hits != 0 {
+		t.Fatalf("expected 0 requests to default GitLab when external project repo is bound, got %d", hits)
 	}
 }
