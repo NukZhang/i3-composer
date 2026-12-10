@@ -423,7 +423,7 @@ func (s *Server) triggerDefaultGitLabSpecSync(pbc, itemID, actor, action string)
 			}
 		}()
 
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 
 		unit, err := s.registeredUnit(ctx, pbc)
