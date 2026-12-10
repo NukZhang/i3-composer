@@ -979,3 +979,159 @@ func TestItemSpecMultiStageInteractiveQAAndAdvancement(t *testing.T) {
 		t.Fatalf("0 澄清问题时应直接挂出 ai_plan_ready 引导进入 STEP 3，实际 %+v", g2.PendingDecision)
 	}
 }
+
+// TestAIReviewToDevReworkClosedLoop 回归「AI 代码评审需修改 → 拦截验收 → 交回研发整改 → 重跑交付 → AI 复审 → 评审通过放行打 tag」完整闭环（#IL1Y69）。
+func TestAIReviewToDevReworkClosedLoop(t *testing.T) {
+	var (
+		mu          sync.Mutex
+		reviewRound int
+	)
+	mockLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		reviewRound++
+		round := reviewRound
+		mu.Unlock()
+		reply := "## 1. 评审结论\n结论：需修改。当前提交仅为 Go 脚手架，未实现业务接口与数据库迁移。\n## 2. 改进建议\n补齐 Controller/Service/Repository 与 SQL 迁移脚本。"
+		if round >= 2 {
+			reply = "## 1. 评审结论\n结论：通过（可进入 AT 验收打 tag 与 SIT 部署）。已补齐 Spring Boot 3 三层架构与 9/9 真库测试。\n## 2. 核查结果\n全部通过。"
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":    fmt.Sprintf("chatcmpl-loop-%d", round),
+			"model": "deepseek-v4.1-flash",
+			"choices": []map[string]any{{
+				"finish_reason": "stop",
+				"message":       map[string]any{"role": "assistant", "content": reply},
+			}},
+			"usage": map[string]any{"total_tokens": 210},
+		})
+	}))
+	defer mockLLM.Close()
+
+	h := newHarness(t)
+	model, err := agentexec.NewChatModel(mockLLM.URL, "test-key", "deepseek-v4.1-flash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.bff.WorkerModel = model
+	if _, err := h.st.Append(t.Context(), projectsLog, store.FactProjectCreated, "PA", map[string]any{
+		"id": "p-loop", "name": "评审整改闭环测试项目",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), unitsLog, store.FactUnitCreated, "PA", store.Unit{
+		ID: "pbc-loop", Name: "闭环单元", Kind: "pbc", Proj: "p-loop",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := h.st.Append(t.Context(), "pbc-loop", store.FactItemCreated, "BA", store.Item{
+		ID: "US-10", Kind: "Story", Title: "异常预警与超时催办看板", PBC: "pbc-loop",
+		Accept:   []string{"当点击催办时，则应落库并幂等返回"},
+		Data:     []string{"invest_urge_log"},
+		AcceptBy: "BA", ComplyBy: "SA",
+		Steps: []store.Step{
+			{K: "gen", N: "生成制品"}, {K: "conv", N: "收敛过期"}, {K: "commit", N: "原子提交"},
+			{K: "test", N: "测试"}, {K: "build", N: "构建产物"}, {K: "tag", N: "打 tag 进池", Human: true},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 首轮机器步骤完成进入 waiting
+	if _, err := h.st.Append(t.Context(), "pbc-loop", store.FactItemRunStarted, "BA", map[string]any{"id": "US-10"}); err != nil {
+		t.Fatal(err)
+	}
+	for step := 0; step < 5; step++ {
+		if _, err := h.st.Append(t.Context(), "pbc-loop", store.FactItemStepDone, "i3-pipeline", map[string]any{
+			"id": "US-10", "step": step, "at": "12-10 18:10",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := h.st.Append(t.Context(), "pbc-loop", store.FactItemWaiting, "i3-pipeline", map[string]any{"id": "US-10"}); err != nil {
+		t.Fatal(err)
+	}
+
+	parseG := func(raw map[string]any) domain.ItemGuidance {
+		b, _ := json.Marshal(raw["guidance"])
+		var g domain.ItemGuidance
+		if err := json.Unmarshal(b, &g); err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+
+	// 1) 首轮 AI 代码评审输出「结论：需修改」→ 拦截 STEP 5，挂出 review_rework
+	resp, raw := h.do(t, http.MethodPost, "/api/items/US-10/assist?pbc=pbc-loop", map[string]any{"action": "ai_review"}, RoleBA)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("first ai_review failed: %d %+v", resp.StatusCode, raw)
+	}
+	g := parseG(raw)
+	if g.ReviewVerdict != "changes_requested" || g.ReviewStale {
+		t.Fatalf("expected changes_requested & fresh, got verdict=%q stale=%v", g.ReviewVerdict, g.ReviewStale)
+	}
+	if g.PendingDecision == nil || g.PendingDecision.Kind != "review_rework" {
+		t.Fatalf("expected review_rework decision blocking STEP 5, got %+v", g.PendingDecision)
+	}
+	if g.Pipeline[4].Status != "blocked" || g.Pipeline[5].Status != "pending" {
+		t.Fatalf("expected STEP4=blocked STEP5=pending, got STEP4=%+v STEP5=%+v", g.Pipeline[4], g.Pipeline[5])
+	}
+
+	// 2) 点击「交回研发整改」→ 状态落 blocked，解锁 Spec，挂出 rework_pending，reworkCount=1
+	rwResp, rwRaw := h.do(t, http.MethodPost, "/api/items/US-10/assist?pbc=pbc-loop", map[string]any{
+		"action": "review_rework",
+		"text":   "请按 AD 补齐 Spring Boot 3 三层架构与催办持久化表",
+	}, RoleBA)
+	if rwResp.StatusCode != http.StatusOK {
+		t.Fatalf("review_rework failed: %d %+v", rwResp.StatusCode, rwRaw)
+	}
+	g = parseG(rwRaw)
+	if g.ReworkCount != 1 || g.SpecLocked {
+		t.Fatalf("expected reworkCount=1 & specLocked=false after handback, got reworkCount=%d locked=%v", g.ReworkCount, g.SpecLocked)
+	}
+	if g.PendingDecision == nil || g.PendingDecision.Kind != "rework_pending" {
+		t.Fatalf("expected rework_pending decision, got %+v", g.PendingDecision)
+	}
+
+	// 3) 模拟研发修改后重新跑完一轮机器交付 → 旧 review 标为 stale，挂出 review_recheck 要求 AI 复审
+	if _, err := h.st.Append(t.Context(), "pbc-loop", store.FactItemRunStarted, "DA", map[string]any{"id": "US-10"}); err != nil {
+		t.Fatal(err)
+	}
+	for step := 0; step < 5; step++ {
+		if _, err := h.st.Append(t.Context(), "pbc-loop", store.FactItemStepDone, "i3-pipeline", map[string]any{
+			"id": "US-10", "step": step, "at": "12-10 18:20",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := h.st.Append(t.Context(), "pbc-loop", store.FactItemWaiting, "i3-pipeline", map[string]any{"id": "US-10"}); err != nil {
+		t.Fatal(err)
+	}
+	getResp, getRaw := h.do(t, http.MethodGet, "/api/items/US-10?pbc=pbc-loop", nil, RoleBA)
+	if getResp.StatusCode != http.StatusOK {
+		t.Fatalf("get after rerun failed: %d", getResp.StatusCode)
+	}
+	g = parseG(getRaw)
+	if !g.ReviewStale || g.PendingDecision == nil || g.PendingDecision.Kind != "review_recheck" {
+		t.Fatalf("expected stale review & review_recheck decision after rework rerun, got stale=%v decision=%+v", g.ReviewStale, g.PendingDecision)
+	}
+	if g.Pipeline[4].Status != "waiting" || g.Pipeline[5].Status != "pending" {
+		t.Fatalf("expected STEP4=waiting STEP5=pending before recheck, got STEP4=%+v STEP5=%+v", g.Pipeline[4], g.Pipeline[5])
+	}
+
+	// 4) 第 2 轮 AI 代码复审输出「结论：通过」→ 正式放行至 STEP 5（Kind=tag）
+	rev2Resp, rev2Raw := h.do(t, http.MethodPost, "/api/items/US-10/assist?pbc=pbc-loop", map[string]any{"action": "ai_review"}, RoleBA)
+	if rev2Resp.StatusCode != http.StatusOK {
+		t.Fatalf("second ai_review failed: %d %+v", rev2Resp.StatusCode, rev2Raw)
+	}
+	g = parseG(rev2Raw)
+	if g.ReviewVerdict != "pass" || g.ReviewStale {
+		t.Fatalf("expected pass & fresh after recheck, got verdict=%q stale=%v", g.ReviewVerdict, g.ReviewStale)
+	}
+	if g.PendingDecision == nil || g.PendingDecision.Kind != "tag" {
+		t.Fatalf("expected tag decision after review pass, got %+v", g.PendingDecision)
+	}
+	if g.Pipeline[4].Status != "done" || g.Pipeline[5].Status != "waiting" {
+		t.Fatalf("expected STEP4=done STEP5=waiting after review pass, got STEP4=%+v STEP5=%+v", g.Pipeline[4], g.Pipeline[5])
+	}
+}

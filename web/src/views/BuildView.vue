@@ -211,6 +211,15 @@ function storyReadiness(s) {
   const pending = pendingDecisionByItem.value[s.id]?.decision;
   if (s.tag || s.run === 'tagged') return { text: '已打 tag', tone: 't-ok', title: '已打 tag 进发布池' };
   if (s.run === 'published') return { text: '已发布', tone: 't-ok', title: '已发布' };
+  if (pending?.kind === 'review_rework') {
+    return { text: '评审需修改', tone: 't-err', title: pending.summary || 'AI 代码评审未通过，请交回研发整改' };
+  }
+  if (pending?.kind === 'rework_pending') {
+    return { text: '待研发整改', tone: 't-warn', title: pending.summary || '已交回研发整改，修改源码后重新发起交付' };
+  }
+  if (pending?.kind === 'review_recheck') {
+    return { text: '待 AI 复审', tone: 't-warn', title: pending.summary || '整改重跑已完成，请执行 AI 代码复审' };
+  }
   if (isWaitingForTag(s) || pending?.kind === 'tag') {
     return { text: '待打 tag', tone: 't-warn', title: pending?.summary || '机器步骤已完成，等待验收打 tag' };
   }
