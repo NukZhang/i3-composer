@@ -20,11 +20,16 @@ export function md2html(src) {
   while (i < lines.length) {
     const l = lines[i];
     if (/^```/.test(l)) {
+      const lang = l.slice(3).trim().split(/\s+/)[0].toLowerCase();
       const buf = [];
       i++;
       while (i < lines.length && !/^```/.test(lines[i])) buf.push(esc(lines[i++]));
       i++;
-      out.push('<pre><code>' + buf.join('\n') + '</code></pre>');
+      if (lang === 'mermaid') {
+        out.push('<div class="md-mermaid" data-mermaid-block="pending"><pre class="md-mermaid-src"><code>' + buf.join('\n') + '</code></pre></div>');
+      } else {
+        out.push('<pre><code>' + buf.join('\n') + '</code></pre>');
+      }
       continue;
     }
     if (/^\s*$/.test(l)) { i++; continue; }
