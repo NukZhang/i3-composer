@@ -43,7 +43,7 @@ const aiReworkCodingInstruction = `你是 i3 交付工作台的 AI 研发工程�
 ===END_FILE===
 3. 严禁修改 backend/pom.xml 引入离线仓库不存在的第三方依赖；仅使用现有依赖（spring-boot-starter-web、spring-boot-starter-jdbc、spring-boot-starter-validation、h2、spring-boot-starter-test、junit-jupiter）。
 4. 严格遵循 AD 架构：Controller → Service → Repository 三层分离；统一使用 NamedParameterJdbcTemplate + MapSqlParameterSource（查单值用 queryForObject(sql, params, Long.class/Integer.class)，查列表用 query(sql, params, rowMapper)，写库用 update(sql, params)，勿错用 JdbcTemplate.query 重载）与 TransactionTemplate 操作真实数据库，严禁内存 List/Map 或 /tmp 文件伪持久化。
-5. 新增表结构时，必须在 backend/src/main/resources/db/migration/common/V001__init_schema.sql 末尾追加幂等建表 DDL，同时也可在新建 Repository 的 @PostConstruct 中执行 CREATE TABLE IF NOT EXISTS（切勿破坏 SchemaMigrationRunner.java）；SQL 必须兼容 H2 Oracle 模式与达梦 DM8：主键用 VARCHAR(64) PRIMARY KEY（UUID），时间字段用 VARCHAR(64) 或 TIMESTAMP，数值用 BIGINT / DECIMAL(20, 2)，大文本用 CLOB，严禁使用 AUTO_INCREMENT / SERIAL / RETURNING / ON DUPLICATE KEY / ENGINE=InnoDB / COMMENT '...'。
+5. 新增表结构时，必须在新建 Repository 的 @PostConstruct 中幂等执行 CREATE TABLE IF NOT EXISTS（并可同步新增 backend/src/main/resources/db/migration/common/V002__story.sql 记录迁移脚本，切勿删改 V001__init_schema.sql 中既有表或破坏 SchemaMigrationRunner.java）；查询既有表（如 inv_record、sys_enterprise、sys_audit_log）时必须严格使用下方 V001__init_schema.sql 中的真实列名；新增表 SQL 必须兼容 H2 Oracle 模式与达梦 DM8：主键用 VARCHAR(64) PRIMARY KEY（UUID），时间字段用 VARCHAR(64) 或 TIMESTAMP，数值用 BIGINT / DECIMAL(20, 2)，大文本用 CLOB，严禁使用 AUTO_INCREMENT / SERIAL / RETURNING / ON DUPLICATE KEY / ENGINE=InnoDB / COMMENT '...'。
 6. Spring Boot 3.3 + JDK 21 必须使用 jakarta.* 包（如 jakarta.annotation.PostConstruct、jakarta.validation.*），严禁使用已废弃的 javax.annotation / javax.validation。
 7. 严禁修改或破坏既有类（InvestController / InvestService / InvestRepository / InvestException / RuntimeStateController / HealthController / SchemaMigrationRunner）的构造与方法签名，也严禁重写覆盖已上传的 frontend/index.html 交互原型；本 Story 新增接口请新建独立的 Controller / Service / Repository 类与独立的 JUnit 5 MockMvc 测试类。测试类必须使用与 SupervisionApplicationTest 一致的内存库配置（@SpringBootTest(properties = {"spring.datasource.url=jdbc:h2:mem:supervision_story_test;MODE=Oracle;DATABASE_TO_UPPER=false;DB_CLOSE_DELAY=-1"}) + @AutoConfigureMockMvc），避免多个测试上下文争抢 /tmp 文件库锁；抛出 HTTP 业务异常统一使用 org.springframework.web.server.ResponseStatusException(HttpStatus.XXX, "...")，覆盖查询、写入、持久化重查与幂等/异常校验，保证 mvn -o test 全部通过。
 8. 保持代码精炼高内聚（一般只输出 4~6 个核心增量文件，单文件尽量控制在 120 行以内，不写冗余样板注释），确保在单次输出内完整闭合所有 ===END_FILE===。`
@@ -103,15 +103,55 @@ func applyAIReworkPatches(baseFiles, workingFiles, patches map[string]string) (m
 			}
 		}
 		if p == v001Path {
-			if orig, ok := baseFiles[v001Path]; ok && strings.Contains(orig, "sys_enterprise") && !strings.Contains(content, "sys_enterprise") {
-				// AI 只输出了增量建表 DDL，自动拼接到完整基线 V001__init_schema.sql 末尾，避免破坏核心表结构。
-				content = strings.TrimRight(orig, "\r\n") + "\n\n-- AI 研发增量建表 DDL\n" + strings.TrimSpace(content) + "\n"
+			if orig, ok := baseFiles[v001Path]; ok && strings.TrimSpace(orig) != "" {
+				// 始终完整保留基线 V001__init_schema.sql（防止 AI 基于截断片段覆盖丢失 sys_user / inv_record 等核心表），
+				// 仅把 AI 新增的 DDL 语句追加到末尾。
+				content = mergeBaselineSQL(orig, content)
 			}
 		}
 		candidate[p] = content
 		applied = append(applied, p)
 	}
 	return candidate, applied
+}
+
+var sqlCreateTargetRe = regexp.MustCompile(`(?i)\bCREATE\s+(?:TABLE|INDEX)\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z0-9_]+)`)
+
+func mergeBaselineSQL(baseSQL, aiSQL string) string {
+	existing := map[string]bool{}
+	for _, m := range sqlCreateTargetRe.FindAllStringSubmatch(baseSQL, -1) {
+		existing[strings.ToLower(m[1])] = true
+	}
+	var extras []string
+	for _, rawStmt := range strings.Split(aiSQL, ";") {
+		stmt := strings.TrimSpace(rawStmt)
+		if stmt == "" {
+			continue
+		}
+		// 跳过纯注释片段
+		hasCode := false
+		for _, ln := range strings.Split(stmt, "\n") {
+			t := strings.TrimSpace(ln)
+			if t != "" && !strings.HasPrefix(t, "--") {
+				hasCode = true
+				break
+			}
+		}
+		if !hasCode {
+			continue
+		}
+		if m := sqlCreateTargetRe.FindStringSubmatch(stmt); len(m) >= 2 {
+			if existing[strings.ToLower(m[1])] {
+				continue
+			}
+			existing[strings.ToLower(m[1])] = true
+		}
+		extras = append(extras, stmt+";")
+	}
+	if len(extras) == 0 {
+		return baseSQL
+	}
+	return strings.TrimRight(baseSQL, "\r\n") + "\n\n-- AI 研发增量建表 DDL\n" + strings.Join(extras, "\n\n") + "\n"
 }
 
 func (s *Server) reworkKey(pbc, itemID string) string { return pbc + ":" + itemID }
@@ -365,7 +405,12 @@ func (s *Server) buildAIReworkCodingPrompt(ledger *itemStatusLedger, it *store.I
 		}
 	}
 	for _, p := range priority {
-		writeFile(p, 1400)
+		capRunes := 1400
+		if strings.HasSuffix(p, "V001__init_schema.sql") {
+			// 必须把完整核心表结构（含 inv_record / sys_user / sys_enterprise 全列名）完整喂给 AI，避免猜测列名写错 SQL。
+			capRunes = 3400
+		}
+		writeFile(p, capRunes)
 	}
 	for _, p := range paths {
 		if budget <= 400 {

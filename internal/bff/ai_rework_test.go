@@ -38,12 +38,12 @@ func TestApplyAIReworkPatchesPreservesBaseline(t *testing.T) {
 	base := map[string]string{
 		"backend/pom.xml":     "<project>orig</project>",
 		"frontend/index.html": "<html>proto</html>",
-		v001:                  "CREATE TABLE IF NOT EXISTS sys_enterprise (id VARCHAR(64) PRIMARY KEY, code VARCHAR(64));\n",
+		v001:                  "CREATE TABLE IF NOT EXISTS sys_enterprise (id VARCHAR(64) PRIMARY KEY, code VARCHAR(64));\nCREATE TABLE IF NOT EXISTS sys_user (id VARCHAR(64) PRIMARY KEY);\n",
 	}
 	patches := map[string]string{
 		"backend/pom.xml":     "<project>bad</project>",
 		"frontend/index.html": "<html>clobbered</html>",
-		v001:                  "CREATE TABLE IF NOT EXISTS invest_urge_log (id VARCHAR(64) PRIMARY KEY);\n",
+		v001:                  "CREATE TABLE IF NOT EXISTS sys_enterprise (id VARCHAR(64) PRIMARY KEY);\nCREATE TABLE IF NOT EXISTS invest_urge_log (id VARCHAR(64) PRIMARY KEY);\n",
 		"backend/src/main/java/com/gzw/supervision/invest/UrgeController.java": "class UrgeController {}",
 	}
 	got, applied := applyAIReworkPatches(base, base, patches)
@@ -53,8 +53,8 @@ func TestApplyAIReworkPatchesPreservesBaseline(t *testing.T) {
 	if got["frontend/index.html"] != base["frontend/index.html"] {
 		t.Fatalf("frontend/index.html should be protected, got %q", got["frontend/index.html"])
 	}
-	if !strings.Contains(got[v001], "sys_enterprise") || !strings.Contains(got[v001], "invest_urge_log") {
-		t.Fatalf("V001__init_schema.sql should merge baseline and incremental DDL, got:\n%s", got[v001])
+	if !strings.Contains(got[v001], "code VARCHAR(64)") || !strings.Contains(got[v001], "sys_user") || !strings.Contains(got[v001], "invest_urge_log") {
+		t.Fatalf("V001__init_schema.sql should preserve all baseline tables and append incremental DDL, got:\n%s", got[v001])
 	}
 	if len(applied) != 2 {
 		t.Fatalf("expected 2 applied paths (v001 + UrgeController), got %v", applied)
