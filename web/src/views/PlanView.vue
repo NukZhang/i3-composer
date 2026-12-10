@@ -412,8 +412,9 @@ async function addAnnotationRound() {
             :model-value="reading ? readText : text"
             :readonly="!!reading || !canWriteDoc"
             :aria-label="ART[S.editArt].n + ' 正文'"
-            placeholder="编辑方案文档，输入 / 插入标题、表格、任务清单、代码块或 AC 条目…"
+            placeholder="编辑方案文档，输入 / 插入标题、表格、任务清单、代码块、流程图或 AC 条目…"
             min-height="460px"
+            max-height="clamp(460px, calc(100vh - 300px), 74vh)"
             @update:model-value="onEditorUpdate"
           />
           <div v-if="!reading && canWriteDoc && S.editArt === 'at'" class="small muted" style="padding: 7px 12px; border-top: 1px solid var(--line-e); background: var(--bg-panel)">

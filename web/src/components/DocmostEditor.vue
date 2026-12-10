@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { Editor, EditorContent } from '@tiptap/vue-3';
+import { Editor, EditorContent, VueNodeViewRenderer } from '@tiptap/vue-3';
 import { BubbleMenu } from '@tiptap/vue-3/menus';
 import StarterKit from '@tiptap/starter-kit';
 import { Markdown } from '@tiptap/markdown';
@@ -9,7 +9,14 @@ import { TaskList, TaskItem } from '@tiptap/extension-list';
 import { Placeholder } from '@tiptap/extensions';
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight';
 import { common, createLowlight } from 'lowlight';
+import MermaidCodeBlock from './MermaidCodeBlock.vue';
 import { SLASH_GROUPS, filterSlashCommands } from './slashCommands.js';
+
+const MermaidAwareCodeBlock = CodeBlockLowlight.extend({
+  addNodeView() {
+    return VueNodeViewRenderer(MermaidCodeBlock);
+  },
+});
 
 const props = defineProps({
   modelValue: { type: String, default: '' },
@@ -18,6 +25,7 @@ const props = defineProps({
   ariaLabel: { type: String, default: 'Markdown 正文' },
   placeholder: { type: String, default: '开始写作，或输入 / 插入标题、表格、任务清单、代码块…' },
   minHeight: { type: String, default: '420px' },
+  maxHeight: { type: String, default: '' },
   showOutline: { type: Boolean, default: true },
 });
 
@@ -27,6 +35,7 @@ const lowlight = createLowlight(common);
 
 const CODE_LANGS = [
   { value: '', label: '纯文本' },
+  { value: 'mermaid', label: 'Mermaid 流程图' },
   { value: 'go', label: 'Go' },
   { value: 'javascript', label: 'JavaScript' },
   { value: 'typescript', label: 'TypeScript' },
@@ -258,7 +267,15 @@ function jumpToHeading(item) {
   try {
     const domInfo = ed.view.domAtPos(item.pos + 1);
     const el = domInfo.node?.nodeType === 1 ? domInfo.node : domInfo.node?.parentElement;
-    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const scroller = canvasRef.value;
+    if (el && scroller && scroller.scrollHeight > scroller.clientHeight + 2) {
+      const elRect = el.getBoundingClientRect();
+      const scRect = scroller.getBoundingClientRect();
+      const targetTop = Math.max(0, scroller.scrollTop + (elRect.top - scRect.top) - 24);
+      scroller.scrollTo({ top: targetTop, behavior: 'smooth' });
+    } else {
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
     if (!props.readonly) {
       ed.chain().focus().setTextSelection(item.pos + 1).run();
     }
@@ -328,7 +345,7 @@ onMounted(() => {
           HTMLAttributes: { rel: 'noopener noreferrer', target: '_blank' },
         },
       }),
-      CodeBlockLowlight.configure({
+      MermaidAwareCodeBlock.configure({
         lowlight,
         defaultLanguage: null,
       }),
@@ -552,8 +569,12 @@ onBeforeUnmount(() => {
       <span class="small muted">按 Ctrl/Cmd + Enter 跳出代码块</span>
     </div>
 
-    <!-- 主内容区（含可选右侧大纲） -->
-    <div class="dm-body" :style="{ minHeight: minHeight }">
+    <!-- 主内容区（含可选右侧大纲；配置 maxHeight 时内部独立滚动，不带动外层窗口） -->
+    <div
+      class="dm-body"
+      :class="{ 'is-scrollable': !!maxHeight }"
+      :style="maxHeight ? { minHeight: minHeight, height: maxHeight, maxHeight: maxHeight } : { minHeight: minHeight }"
+    >
       <div v-show="mode === 'wysiwyg'" ref="canvasRef" class="dm-canvas" @scroll="closeSlash">
         <div class="dm-paper">
           <BubbleMenu
@@ -790,12 +811,22 @@ onBeforeUnmount(() => {
   position: relative;
 }
 
+.dm-body.is-scrollable {
+  overflow: hidden;
+}
+
 .dm-canvas {
   flex: 1;
   min-width: 0;
   overflow: auto;
+  overscroll-behavior: contain;
   padding: 22px 16px 36px;
   background: var(--bg-scr);
+}
+
+.dm-body.is-scrollable .dm-canvas {
+  height: 100%;
+  overflow-y: auto;
 }
 
 .dm-paper {
@@ -809,6 +840,13 @@ onBeforeUnmount(() => {
   min-height: 420px;
   border: 0;
   resize: vertical;
+  overscroll-behavior: contain;
+}
+
+.dm-body.is-scrollable .dm-source {
+  height: 100%;
+  overflow-y: auto;
+  resize: none;
 }
 
 .dm-outline {
@@ -818,7 +856,13 @@ onBeforeUnmount(() => {
   background: var(--bg-side);
   padding: 12px 8px;
   overflow: auto;
+  overscroll-behavior: contain;
   max-height: 640px;
+}
+
+.dm-body.is-scrollable .dm-outline {
+  height: 100%;
+  max-height: none;
 }
 
 .dm-outline-h {

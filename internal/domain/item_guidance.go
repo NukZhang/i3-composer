@@ -75,52 +75,77 @@ type ItemStackNotice struct {
 
 // ItemGuidance 是 GET /api/items/{id} 附带的完整引导与阶段视图。
 type ItemGuidance struct {
-	Docs            []ItemDocStatus      `json:"docs"`
-	Pipeline        []ItemGuidanceStage  `json:"pipeline"`
-	PendingDecision *ItemPendingDecision `json:"pendingDecision,omitempty"`
-	Suggestions     ItemAdmitSuggestions `json:"suggestions"`
-	CurrentInputs   ItemCurrentInputs    `json:"currentInputs"`
-	StackNotice     *ItemStackNotice     `json:"stackNotice,omitempty"`
-	ModelConfigured bool                 `json:"modelConfigured"`
-	ModelName       string               `json:"modelName,omitempty"`
+	Docs             []ItemDocStatus      `json:"docs"`
+	Pipeline         []ItemGuidanceStage  `json:"pipeline"`
+	PendingDecision  *ItemPendingDecision `json:"pendingDecision,omitempty"`
+	Suggestions      ItemAdmitSuggestions `json:"suggestions"`
+	CurrentInputs    ItemCurrentInputs    `json:"currentInputs"`
+	StackNotice      *ItemStackNotice     `json:"stackNotice,omitempty"`
+	ModelConfigured  bool                 `json:"modelConfigured"`
+	ModelName        string               `json:"modelName,omitempty"`
+	SpecLocked       bool                 `json:"specLocked"`
+	SpecLockedReason string               `json:"specLockedReason,omitempty"`
+	ReviewLocked     bool                 `json:"reviewLocked"`
 }
 
 // ItemGuidanceInput 是计算工作项引导视图所需的全部事实输入。
 type ItemGuidanceInput struct {
-	ID                 string
-	Title              string
-	Kind               string
-	Run                string
-	Tag                string
-	Blocked            string
-	Failed             string
-	HasWorkflow        bool
-	WaitingForTag      bool
-	Step               int
-	StepsTotal         int
-	Accept             []string
-	Data               []string
-	AcceptBy           string
-	ComplyBy           string
-	Admit              AdmitResult
-	Spec               *SpecDelivery
-	Docs               []ItemDocStatus
-	ADText             string
-	BacklogText        string
-	SiblingData        []string
-	TestPass           int
-	TestTotal          int
-	TestScope          string
-	BuildDigest        string
-	DeployURL          string
-	CanConfirmAdmit    bool
+	ID                    string
+	Title                 string
+	Kind                  string
+	Run                   string
+	Tag                   string
+	ReadOnly              bool
+	Blocked               string
+	Failed                string
+	HasWorkflow           bool
+	WaitingForTag         bool
+	Step                  int
+	StepsTotal            int
+	Accept                []string
+	Data                  []string
+	AcceptBy              string
+	ComplyBy              string
+	Admit                 AdmitResult
+	Spec                  *SpecDelivery
+	Docs                  []ItemDocStatus
+	ADText                string
+	BacklogText           string
+	SiblingData           []string
+	TestPass              int
+	TestTotal             int
+	TestScope             string
+	BuildDigest           string
+	DeployURL             string
+	CanConfirmAdmit       bool
 	ModelConfigured       bool
 	ModelName             string
 	JavaVueToolchainReady bool
 	AISpecReady           bool
-	AIClarifyQuestions []string
-	AIClarifyAnswered  bool
-	AIPlanReady        bool
+	AIClarifyQuestions    []string
+	AIClarifyAnswered     bool
+	AIPlanReady           bool
+}
+
+// ComputeSpecLock 判断工作项的 Spec Kit 规格/澄清/方案与代码评审是否已进入只读锁定态。
+// 业务不变量：
+//   - 执行中、已完成机器交付待打 tag（waiting/verified）、已打 tag/已发布或历史只读的工作项，
+//     spec.md / 澄清 / plan.md 一律锁定只读，避免覆盖或污染已交付基线；
+//   - 代码评审（review.md）允许在待打 tag 阶段运行，一旦打 tag/发布或处于执行中则锁定只读。
+func ComputeSpecLock(run, tag string, waitingForTag, readOnly bool) (specLocked bool, reason string, reviewLocked bool) {
+	if readOnly {
+		return true, "该工作项处于历史只读状态，Spec 规格与方案已锁定，仅支持查看", true
+	}
+	if tag != "" || run == "tagged" || run == "published" {
+		return true, "该工作项已打 tag/已发布，Spec 规格与方案已锁定只读；如需变更请新建工作项", true
+	}
+	if waitingForTag || run == "waiting" || run == "verified" {
+		return true, "该工作项已完成机器交付并进入待验收/打 tag 阶段，Spec 规格与方案已锁定只读，仅支持查看", false
+	}
+	if run == "running" {
+		return true, "该工作项正在执行交付流水线，执行期间 Spec 规格与方案已锁定，仅支持查看", true
+	}
+	return false, "", false
 }
 
 var (
@@ -287,15 +312,19 @@ func BuildItemGuidance(in ItemGuidanceInput) ItemGuidance {
 	}
 	decision := buildPendingDecision(in, suggestions)
 	pipeline := buildGuidancePipeline(in, decision)
+	specLocked, specLockedReason, reviewLocked := ComputeSpecLock(in.Run, in.Tag, in.WaitingForTag, in.ReadOnly)
 	return ItemGuidance{
-		Docs:            docs,
-		Pipeline:        pipeline,
-		PendingDecision: decision,
-		Suggestions:     suggestions,
-		CurrentInputs:   current,
-		StackNotice:     DetectADStackNotice(in.ADText, in.JavaVueToolchainReady),
-		ModelConfigured: in.ModelConfigured,
-		ModelName:       in.ModelName,
+		Docs:             docs,
+		Pipeline:         pipeline,
+		PendingDecision:  decision,
+		Suggestions:      suggestions,
+		CurrentInputs:    current,
+		StackNotice:      DetectADStackNotice(in.ADText, in.JavaVueToolchainReady),
+		ModelConfigured:  in.ModelConfigured,
+		ModelName:        in.ModelName,
+		SpecLocked:       specLocked,
+		SpecLockedReason: specLockedReason,
+		ReviewLocked:     reviewLocked,
 	}
 }
 
@@ -413,8 +442,10 @@ func buildPendingDecision(in ItemGuidanceInput, suggestions ItemAdmitSuggestions
 		}
 	}
 
-	// 3. AI Spec Kit 已生成规格并提出业务澄清问题，等待用户回答后生成方案
-	if len(in.AIClarifyQuestions) > 0 && !in.AIClarifyAnswered && in.Run != "running" {
+	specLocked, _, _ := ComputeSpecLock(in.Run, in.Tag, in.WaitingForTag, in.ReadOnly)
+
+	// 3. AI Spec Kit 已生成规格并提出业务澄清问题，等待用户回答后生成方案（仅未锁定时挂待办）
+	if !specLocked && len(in.AIClarifyQuestions) > 0 && !in.AIClarifyAnswered {
 		qs := make([]SpecQuestion, 0, len(in.AIClarifyQuestions))
 		for i, q := range in.AIClarifyQuestions {
 			qs = append(qs, SpecQuestion{Key: fmt.Sprintf("Q%d", i+1), Prompt: q})
@@ -432,14 +463,20 @@ func buildPendingDecision(in ItemGuidanceInput, suggestions ItemAdmitSuggestions
 		}
 	}
 
-	// 4. 用户已完成 AI Clarify 回答，但尚未生成 AI Plan
-	if in.AIClarifyAnswered && !in.AIPlanReady && in.Run != "running" {
+	// 4. 用户已完成 AI Clarify 回答（或 spec.md 未提出阻塞澄清问题），尚未生成 AI Plan
+	if !specLocked && !in.AIPlanReady && (in.AIClarifyAnswered || (in.AISpecReady && len(in.AIClarifyQuestions) == 0)) {
+		title := "业务澄清已落账，可让 AI 生成技术方案与任务拆解"
+		summary := "点击下方按钮将调用模型结合你的澄清决议与 AD 架构文档产出 plan.md / tasks.md。"
+		if !in.AIClarifyAnswered {
+			title = "spec.md 已就绪且无待澄清阻塞，可让 AI 生成技术方案与任务拆解"
+			summary = "点击下方按钮将调用模型结合 spec.md 与 AD 架构文档产出 plan.md / tasks.md。"
+		}
 		return &ItemPendingDecision{
 			Kind:    "ai_plan_ready",
 			Level:   "L2",
 			Stage:   "Plan & Tasks",
-			Title:   "业务澄清已落账，可让 AI 生成技术方案与任务拆解",
-			Summary: "点击下方按钮将调用模型结合你的澄清决议与 AD 架构文档产出 plan.md / tasks.md。",
+			Title:   title,
+			Summary: summary,
 			Actions: []ItemDecisionAction{
 				{Key: "ai_plan", Label: "AI 生成方案与任务", Primary: true},
 				{Key: "open_assist", Label: "在协作抽屉补充要求"},
@@ -539,6 +576,8 @@ func buildGuidancePipeline(in ItemGuidanceInput, decision *ItemPendingDecision) 
 		clarifySt, clarifySum = "done", "澄清已完成"
 	case tagged || in.WaitingForTag || (running && in.Step > 1):
 		clarifySt, clarifySum = "done", "口径无阻塞"
+	case in.AISpecReady && len(in.AIClarifyQuestions) == 0:
+		clarifySt, clarifySum = "done", "无待澄清项"
 	}
 
 	// 阶段 3：Plan & Tasks

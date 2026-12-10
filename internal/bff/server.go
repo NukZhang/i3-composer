@@ -68,10 +68,12 @@ type Server struct {
 	testRuntimeMu       sync.Mutex
 	prototypeSnapshotMu sync.Mutex
 	releaseMu           sync.Mutex
+	sshSITMu            sync.Mutex
 	strictTestReleases  bool
 	gitLabSIT           *gitLabSITTarget
 	giteeWrite          *giteeWriteTarget
 	defaultGitLab       *scm.DefaultGitLab
+	sshSIT              *sshSITTarget
 	unitRegistryMu      sync.Mutex
 	activeWorkers       map[string]bool // 本进程内正在处理的模型请求。
 }
@@ -549,7 +551,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 	}
 	all := make([]Task, 0, len(v.Items))
 	for _, it := range v.Items {
-		all = append(all, toTask(it))
+		all = append(all, toTask(effectiveTaskItem(v, it)))
 	}
 	head := ""
 	if len(v.Commits) > 0 {
@@ -580,8 +582,9 @@ func (s *Server) tasks(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	}
 	out := make([]Task, 0, len(v.Items))
 	for _, it := range v.Items {
-		if match(tab, c.Role, it) {
-			out = append(out, toTask(it))
+		eff := effectiveTaskItem(v, it)
+		if match(tab, c.Role, eff) {
+			out = append(out, toTask(eff))
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"tab": tab, "items": out})
@@ -757,7 +760,7 @@ func (s *Server) getItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 		notes = []store.ItemNote{}
 	}
 	out := map[string]any{
-		"item":     toTaskWithSource(it),
+		"item":     toTaskWithSource(effectiveTaskItem(v, it)),
 		"facts":    facts,
 		"status":   status,
 		"guidance": guidance,

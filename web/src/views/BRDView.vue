@@ -302,8 +302,9 @@ function undoTemplate() {
         :readonly="!canEdit"
         editor-id="brd-ed"
         aria-label="BRD 正文"
-        placeholder="撰写项目 BRD，输入 / 插入标题、表格、任务清单或代码块…"
+        placeholder="撰写项目 BRD，输入 / 插入标题、表格、任务清单、代码块或流程图…"
         min-height="460px"
+        max-height="clamp(460px, calc(100vh - 300px), 74vh)"
         @update:model-value="onEditorUpdate"
       />
     </div>

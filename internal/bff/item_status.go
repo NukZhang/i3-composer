@@ -373,19 +373,80 @@ func stepTitles(steps []store.Step) []string {
 	return out
 }
 
+// effectiveTaskItem 将未独立启动的子 Task 视图状态与其所属父 Story 同步：
+// 交付工作流按 Story 发起并推进，父 Story 进入执行中、待打 tag、已打 tag、受阻或失败后，
+// 挂在其下的子 Task 不应继续停留在「待领」；底层账本投影保持原样以兼容重放与 Backlog 增量导入。
+func effectiveTaskItem(v *store.View, it *store.Item) *store.Item {
+	if v == nil || it == nil || it.Kind == "Story" || it.Parent == "" {
+		return it
+	}
+	if it.St != "todo" || (it.Run != "" && it.Run != "idea") {
+		return it
+	}
+	parent := v.Items[it.Parent]
+	if parent == nil {
+		return it
+	}
+	cp := *it
+	switch parent.Run {
+	case "running", "paused":
+		cp.Run = parent.Run
+		cp.St = "doing"
+		cp.Step = parent.Step
+		cp.Steps = parent.Steps
+		return &cp
+	case "waiting", "verified":
+		// 打 tag 属于父 Story；父 Story 机器步骤已跑完进入待打 tag 时，子 Task 同步为已完成（verified）。
+		cp.Run = "verified"
+		cp.St = "done"
+		cp.Version = parent.Version
+		cp.Step = parent.Step
+		cp.Steps = parent.Steps
+		return &cp
+	case "tagged", "published":
+		cp.Run = parent.Run
+		cp.St = "done"
+		cp.Tag = parent.Tag
+		cp.Version = parent.Version
+		cp.URL = parent.URL
+		cp.Step = parent.Step
+		cp.Steps = parent.Steps
+		return &cp
+	case "blocked", "failed":
+		cp.Run = parent.Run
+		cp.St = parent.St
+		cp.Blocked = parent.Blocked
+		cp.BlockedBy = parent.BlockedBy
+		cp.Failed = parent.Failed
+		cp.FailedStatus = parent.FailedStatus
+		cp.Step = parent.Step
+		cp.Steps = parent.Steps
+		return &cp
+	default:
+		return it
+	}
+}
+
 // itemStatus 拼出一个工作项的输入并判成结论。
 func itemStatus(ledger *itemStatusLedger, it *store.Item, c reqCtx) domain.ItemStatus {
-	pbc := it.PBC
+	eff := effectiveTaskItem(ledger.view, it)
+	pbc := eff.PBC
 	if pbc == "" {
 		pbc = c.PBC
 	}
-	revision, confirmed, historical := backlogStatusFor(ledger, pbc, it.ID, ledger.registry)
+	updatedAt := ledger.updated[eff.ID]
+	if eff != it {
+		if parentAt := ledger.updated[eff.Parent]; parentAt != "" {
+			updatedAt = parentAt
+		}
+	}
+	revision, confirmed, historical := backlogStatusFor(ledger, pbc, eff.ID, ledger.registry)
 	return domain.ItemStatusOf(domain.ItemStatusInput{
-		ID: it.ID, Kind: it.Kind, Run: it.Run, St: it.St, Step: it.Step,
-		Steps: stepTitles(it.Steps), Owner: it.Owner, At: it.At,
-		UpdatedAt: ledger.updated[it.ID],
-		Blocked:   it.Blocked, BlockedBy: it.BlockedBy, Failed: it.Failed,
-		Tag: it.Tag, Version: it.Version, URL: it.URL,
+		ID: eff.ID, Kind: eff.Kind, Run: eff.Run, St: eff.St, Step: eff.Step,
+		Steps: stepTitles(eff.Steps), Owner: eff.Owner, At: eff.At,
+		UpdatedAt: updatedAt,
+		Blocked:   eff.Blocked, BlockedBy: eff.BlockedBy, Failed: eff.Failed,
+		Tag: eff.Tag, Version: eff.Version, URL: eff.URL,
 		BacklogRevision: revision, BacklogConfirmed: confirmed, Historical: historical,
 	}, domain.ItemStatusOptions{
 		CanBuild:   c.can(ActBuild),

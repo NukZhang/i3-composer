@@ -136,6 +136,9 @@ func run() error {
 	if err := srv.ConfigureDefaultGitLab(); err != nil {
 		return err
 	}
+	if err := srv.ConfigureSSHSIT(); err != nil {
+		return err
+	}
 	srv.PrototypeRenderSocket = os.Getenv("PROTOTYPE_RENDER_SOCKET")
 	srv.WebDir = webDir
 	srv.WorkerModel = workerModel

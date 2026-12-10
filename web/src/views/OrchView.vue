@@ -66,13 +66,14 @@ const selected = computed(() => units.value.filter((u) => sel.value[u.id]));
 const selectedReady = computed(() => selected.value.filter((u) => u.ready).length);
 const blocked = computed(() => selected.value.filter((u) => !u.ready));
 const unselected = computed(() => units.value.filter((u) => !sel.value[u.id]));
-const gitLabSelection = computed(() => env.value === 'SIT' && selected.value.some((u) => u.sitBackend === 'gitlab'));
+const gitLabSelection = computed(() => env.value === 'SIT' && selected.value.some((u) => u.sitBackend === 'gitlab' || u.sitBackend === 'ssh'));
 const remoteMixed = computed(() => gitLabSelection.value && selected.value.length > 1);
 const canRelease = computed(() => selected.value.length > 0 && blocked.value.length === 0 && !remoteMixed.value);
 
 // 批次状态：账本里是什么就是什么；failed / superseded 不再被画成绿色「已上线」。
 function batchText(b) {
   // active 只代表「账本上是这一批在上」，不代表进程还活着——是否在线由 live 标签单独说（#29）。
+  if (b.status === 'pending' && b.remote?.provider === 'ssh') return '远端 SIT 部署中';
   if (b.status === 'pending' && b.remote?.verificationPending) return '等待核对 SIT';
   if (b.status === 'pending') return b.remote?.pipelineId ? 'GitLab 发布中' : b.remote?.commitSha ? '等待 GitLab 流水线' : '等待同步源码';
   return ({ active: '已发布', rolledback: '已回滚', failed: '发布失败', superseded: '已替换' })[b.status] || b.status;
@@ -83,6 +84,7 @@ function batchCls(b) {
 // 只有 active 且没回滚的批次还能「整批回滚」；失败批次已收过进程，不需要再回滚。
 function canRollback(b) {
   if (!b.remote) return b.status === 'active' || b.status === 'failed';
+  if (b.remote.provider === 'ssh') return b.status === 'active';
   return b.status === 'active' && data.value.batches.some((prior) => prior.status === 'superseded' &&
     prior.remote && prior.units[0]?.id === b.units[0]?.id);
 }
@@ -147,7 +149,11 @@ async function openSITEntry(event, path) {
 }
 
 async function rollback(b) {
-  const prompt = b.remote ? '恢复到上一个成功的 SIT 版本？' : '整批回滚 ' + b.id + '？批次是发布单位，不能只回一半。';
+  const hasPrevRemote = b.remote && (data.value?.batches || []).some((prior) =>
+    prior.status === 'superseded' && prior.remote && prior.units[0]?.id === b.units[0]?.id);
+  const prompt = b.remote
+    ? (hasPrevRemote ? '恢复到上一个成功的远端 SIT 版本？' : '回滚并停止当前远端 SIT 容器？')
+    : '整批回滚 ' + b.id + '？批次是发布单位，不能只回一半。';
   if (!window.confirm(prompt)) return;
   busy.value = true;
   try {
@@ -207,6 +213,7 @@ async function rollback(b) {
             </div>
             <div class="small muted mono" style="margin-top: 2px">{{ u.head || '—' }}</div>
             <div v-if="u.sitBackend === 'gitlab' && env === 'SIT'" class="small muted">GitLab SIT</div>
+            <div v-else-if="u.sitBackend === 'ssh' && env === 'SIT'" class="small" style="color: var(--ok)">远端 SIT 服务器</div>
             <div class="row" style="gap: 5px; margin-top: 6px">
               <button class="btn small" @click.stop="S.pbcId = u.id; S.view = 'verify'">去看看</button>
             </div>
@@ -263,7 +270,7 @@ async function rollback(b) {
           <span v-html="icon('cloud', 12)" /> 发布本批次（{{ selected.length }} 个单元）
         </button>
         <div v-if="!selected.length" class="small muted" style="margin-top: 6px">一个单元都没勾。</div>
-        <div v-else-if="remoteMixed" class="small" style="margin-top: 6px; color: var(--err)">GitLab SIT 每批只支持一个 PBC。</div>
+        <div v-else-if="remoteMixed" class="small" style="margin-top: 6px; color: var(--err)">远端 SIT 每批只支持一个可执行 PBC。</div>
         <div v-else-if="blocked.length" class="small" style="margin-top: 6px; color: var(--err)">
           有 {{ blocked.length }} 个单元未就绪，整批不发——不会被「顺手带上」。
         </div>
@@ -286,7 +293,8 @@ async function rollback(b) {
           <template v-for="(u, idx) in b.units" :key="u.id">
             {{ idx ? '；' : '' }}{{ u.name }} {{ u.tag }}
             <template v-if="b.remote">
-              · GitLab SIT · 提交 {{ u.commit }}
+              {{ b.remote.provider === 'ssh' ? '· 远端 SIT' : '· GitLab SIT' }} · 提交 {{ u.commit }}
+              <span v-if="b.remote.provider === 'ssh' && b.remote.publicUrl" class="mono muted"> · {{ b.remote.publicUrl }}</span>
               <span v-if="b.remote.commitSha" class="mono muted" :title="b.remote.commitSha"> · {{ b.remote.commitSha.slice(0, 12) }}</span>
               <span v-if="b.remote.imageDigest" class="mono muted" :title="b.remote.imageDigest"> · 镜像 {{ b.remote.imageDigest.slice(0, 19) }}…</span>
               <template v-if="b.remote.pipelineUrl">
@@ -309,6 +317,7 @@ async function rollback(b) {
               <span v-else-if="u.browserReason" class="muted"> · {{ u.browserReason }}</span>
             </template>
             <span v-else-if="u.browserReason" class="muted"> · {{ u.browserReason }}</span>
+            <template v-else-if="u.binary || b.status === 'failed'"> · 未上线</template>
             <template v-else> · 定义</template>
           </template>
         </span>

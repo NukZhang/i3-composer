@@ -1,0 +1,16 @@
+# SIT 远端接收器配置示例（保存到 /etc/i3-sit/apps.conf，权限 0600，属主 root）
+# path 模式：支持多应用并存，每个交付单元独立容器 + 独立数据目录，
+# 统一由 Nginx 网关监听 18082 并按 /app/<unit>/ 路由，根路径 / 提供已部署应用导航。
+ROUTING_MODE=path
+GATEWAY_NAME=i3-sit-gateway
+GATEWAY_IMAGE=mirror.ccs.tencentyun.com/library/nginx:alpine
+DOCKER_NETWORK=i3-sit-apps
+PUBLISH_PORT=18082
+BIND_IP=0.0.0.0
+PUBLIC_URL=http://58.87.67.254:18082
+STATE_DIR=/var/lib/i3-sit/apps
+JRE_IMAGE=i3-sit-jre21:local
+ALLOWED_UNITS=*
+CONTAINER_PORT=8080
+HEALTH_TIMEOUT=45
+JAVA_XMX=384m
