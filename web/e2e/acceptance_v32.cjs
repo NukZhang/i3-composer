@@ -395,7 +395,7 @@ async function requireSeedLedger() {
       && await testApp.getByRole('link', { name: '打开 test 业务页面' }).count() === 0
       && await verifyStage.locator('.ac-chip').filter({ hasText: 'AT-01' }).isVisible()
       && await verifyStage.getByRole('button', { name: '批量生成缴费单' }).count() === 0);
-  const openBug = verifyStage.getByRole('button', { name: '不提过' });
+  const openBug = verifyStage.getByRole('button', { name: '不通过' });
   await openBug.click();
   const stepsField = verifyStage.locator('.bug-steps');
   await stepsField.fill('尚未提交的操作记录');

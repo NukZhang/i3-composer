@@ -374,14 +374,14 @@ function check(name, ok, detail) {
   // 不通过 → 提 bug → bug 进 backlog
   await page.click('.ac-chip:has-text("AR-3")');
   await page.waitForTimeout(400);
-  await page.click('button:has-text("不提过")');
+  await page.click('button:has-text("不通过")');
   await page.waitForTimeout(500);
   const bugForm = await page.evaluate(() => ({
     open: !!document.querySelector('.bug-steps'),
     title: (document.querySelector('.bug-title') || {}).value || '',
     steps: (document.querySelector('.bug-steps') || {}).value || '',
   }));
-  check('6 「不提过」展开 bug 表单（标题预填、步骤自动带入）',
+  check('6 「不通过」展开 bug 表单（标题预填、步骤自动带入）',
     bugForm.open && bugForm.title.length > 3 && bugForm.steps.length > 0, bugForm);
   await page.fill('.bug-title', '情绪没接住：客户不满时客服直接报价');
   // 缺陷和修复项同一次提交落链，等待服务端响应后再读取投影。
