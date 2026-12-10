@@ -251,9 +251,10 @@ async function healthPre(BASE) {
     await page.screenshot({ path: join(process.env.SHOTS, 'issue75-work-item.png') });
   }
   if (await verify.isVisible()) await verify.click();
+  const deliveryControls = stage.getByRole('region', { name: '验收与交付总控' });
   check('5 前往验证打开当前单元的验收清单和交付物',
     await stage.locator('.ac-chip').filter({ hasText: 'AT-01' }).isVisible()
-      && await stage.getByRole('heading', { name: '交付物', exact: true }).isVisible()
+      && await deliveryControls.getByRole('button', { name: '打 tag 固化交付物' }).isVisible()
       && await page.locator('.sidebar .trow.on[data-unit]').getAttribute('data-unit') === unit);
   await page.locator('.sidebar .trow.sub2').filter({ hasText: '方案' }).click();
   await stage.locator('.ptab').filter({ hasText: '提交历史' }).click();

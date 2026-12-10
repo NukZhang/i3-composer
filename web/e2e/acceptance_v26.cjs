@@ -361,10 +361,13 @@ function check(name, ok, detail) {
   check('6 判定面板有 Given/When/Then', /Given/.test(bench.text) && /When/.test(bench.text) && /Then/.test(bench.text), null);
 
   // 判定一条通过 → 落事实
-  await page.click('.ac-chip:has-text("AR-2")');
-  await page.waitForTimeout(400);
-  await page.click('button:has-text("通过")');
-  await page.waitForTimeout(1200);
+  await page.getByTestId('verify-check-list').getByRole('button')
+    .filter({ has: page.getByText('AR-2', { exact: true }) }).click();
+  await Promise.all([
+    page.waitForResponse((response) =>
+      new URL(response.url()).pathname === '/api/checks/AR-2/decide' && response.request().method() === 'POST'),
+    page.getByTestId('verify-btn-pass').click(),
+  ]);
   const decided = await page.evaluate(async (base) => {
     const st = await fetch(base + '/api/state?pbc=qa').then((r) => r.json());
     return (st.checks || []).map((c) => c.id + ':' + c.st);
@@ -372,10 +375,10 @@ function check(name, ok, detail) {
   check('6 判定「通过」进账本', decided.includes('AR-2:pass'), decided);
 
   // 不通过 → 提 bug → bug 进 backlog
-  await page.click('.ac-chip:has-text("AR-3")');
-  await page.waitForTimeout(400);
-  await page.click('button:has-text("不通过")');
-  await page.waitForTimeout(500);
+  // 通过后页面会刷新清单并推进选中项，等 AR-3 的详情出现再打开缺陷表单。
+  const ar3 = page.getByTestId('verify-detail-card')
+    .filter({ has: page.getByText('AR-3', { exact: true }) });
+  await ar3.getByTestId('verify-btn-fail').click();
   const bugForm = await page.evaluate(() => ({
     open: !!document.querySelector('.bug-steps'),
     title: (document.querySelector('.bug-title') || {}).value || '',
