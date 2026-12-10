@@ -33,6 +33,34 @@ func TestParseAIFilePatches(t *testing.T) {
 	}
 }
 
+func TestApplyAIReworkPatchesPreservesBaseline(t *testing.T) {
+	const v001 = "backend/src/main/resources/db/migration/common/V001__init_schema.sql"
+	base := map[string]string{
+		"backend/pom.xml":     "<project>orig</project>",
+		"frontend/index.html": "<html>proto</html>",
+		v001:                  "CREATE TABLE IF NOT EXISTS sys_enterprise (id VARCHAR(64) PRIMARY KEY, code VARCHAR(64));\n",
+	}
+	patches := map[string]string{
+		"backend/pom.xml":     "<project>bad</project>",
+		"frontend/index.html": "<html>clobbered</html>",
+		v001:                  "CREATE TABLE IF NOT EXISTS invest_urge_log (id VARCHAR(64) PRIMARY KEY);\n",
+		"backend/src/main/java/com/gzw/supervision/invest/UrgeController.java": "class UrgeController {}",
+	}
+	got, applied := applyAIReworkPatches(base, base, patches)
+	if got["backend/pom.xml"] != base["backend/pom.xml"] {
+		t.Fatalf("pom.xml should be protected, got %q", got["backend/pom.xml"])
+	}
+	if got["frontend/index.html"] != base["frontend/index.html"] {
+		t.Fatalf("frontend/index.html should be protected, got %q", got["frontend/index.html"])
+	}
+	if !strings.Contains(got[v001], "sys_enterprise") || !strings.Contains(got[v001], "invest_urge_log") {
+		t.Fatalf("V001__init_schema.sql should merge baseline and incremental DDL, got:\n%s", got[v001])
+	}
+	if len(applied) != 2 {
+		t.Fatalf("expected 2 applied paths (v001 + UrgeController), got %v", applied)
+	}
+}
+
 // TestAutonomousAIReworkMultiRoundUntilPass 回归完整自治闭环（#IL1Y9D）：
 // 触发一次 ai_rework 后：
 //   - 第 1 轮 AI 改代码落草稿（SourceAIRework）→ 自动启动交付流水线 → 自动 AI 复审仍提示「需修改」；

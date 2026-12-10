@@ -85,6 +85,35 @@ func parseAIFilePatches(raw string) (map[string]string, error) {
 	return out, nil
 }
 
+func applyAIReworkPatches(baseFiles, workingFiles, patches map[string]string) (map[string]string, []string) {
+	const v001Path = "backend/src/main/resources/db/migration/common/V001__init_schema.sql"
+	protectedExact := map[string]bool{
+		"backend/pom.xml": true,
+		"frontend/index.html": true,
+		"backend/src/main/java/com/gzw/supervision/common/SchemaMigrationRunner.java": true,
+	}
+	candidate := make(map[string]string, len(workingFiles)+len(patches))
+	maps.Copy(candidate, workingFiles)
+	var applied []string
+	for p, content := range patches {
+		if protectedExact[p] {
+			if orig, ok := baseFiles[p]; ok && strings.TrimSpace(orig) != "" {
+				candidate[p] = orig
+				continue
+			}
+		}
+		if p == v001Path {
+			if orig, ok := baseFiles[v001Path]; ok && strings.Contains(orig, "sys_enterprise") && !strings.Contains(content, "sys_enterprise") {
+				// AI 只输出了增量建表 DDL，自动拼接到完整基线 V001__init_schema.sql 末尾，避免破坏核心表结构。
+				content = strings.TrimRight(orig, "\r\n") + "\n\n-- AI 研发增量建表 DDL\n" + strings.TrimSpace(content) + "\n"
+			}
+		}
+		candidate[p] = content
+		applied = append(applied, p)
+	}
+	return candidate, applied
+}
+
 func (s *Server) reworkKey(pbc, itemID string) string { return pbc + ":" + itemID }
 
 func (s *Server) getReworkState(pbc, itemID string) (bool, string) {
@@ -561,10 +590,8 @@ func (s *Server) runAutonomousAIReworkLoop(pbc, itemID, actor, userInstructions 
 				lastTestErr = fmt.Sprintf("模型输出格式解析失败：%v", err)
 				continue
 			}
-			candidate := make(map[string]string, len(workingFiles)+len(patches))
-			maps.Copy(candidate, workingFiles)
-			for p, content := range patches {
-				candidate[p] = content
+			candidate, applied := applyAIReworkPatches(baseFiles, workingFiles, patches)
+			for _, p := range applied {
 				allChangedSet[p] = true
 			}
 			changedPaths = slices.Sorted(maps.Keys(allChangedSet))
