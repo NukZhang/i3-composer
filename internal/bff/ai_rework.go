@@ -45,7 +45,8 @@ const aiReworkCodingInstruction = `你是 i3 交付工作台的 AI 研发工程�
 4. 严格遵循 AD 架构：Controller → Service → Repository 三层分离；使用 NamedParameterJdbcTemplate + TransactionTemplate 操作真实数据库，严禁内存 List/Map 或 /tmp 文件伪持久化。
 5. 新增表结构时，必须在 backend/src/main/resources/db/migration/common/ 下新增迁移脚本（或追加到 V001__init_schema.sql）并同步在 SchemaMigrationRunner.java 中幂等执行，SQL 必须兼容 H2 Oracle 模式与达梦 DM8（使用 VARCHAR、BIGINT、DECIMAL(18,2)、TIMESTAMP、CLOB，禁用 MySQL/PG 专属语法如 SERIAL / RETURNING / ON DUPLICATE KEY / IF NOT EXISTS 在非标准位置）。
 6. 严禁破坏已有的 /healthz、/api/v1/meta、/api/v1/invest/*、/api/v1/runtime/state 接口与既有测试用例，也严禁重写覆盖已上传的 frontend/index.html 交互原型。
-7. 必须为本 Story 补充真实 JUnit 5 MockMvc 集成测试（覆盖查询、写入、持久化重查与幂等/异常校验），保证 mvn -o test 全部通过。`
+7. 必须为本 Story 补充真实 JUnit 5 MockMvc 集成测试（覆盖查询、写入、持久化重查与幂等/异常校验），保证 mvn -o test 全部通过。
+8. 保持代码精炼高内聚（一般只输出 4~6 个核心增量文件，单文件尽量控制在 120 行以内，不写冗余样板注释），确保在单次输出内完整闭合所有 ===END_FILE===。`
 
 var (
 	reworkFileBlockRe = regexp.MustCompile(`(?s)===FILE:\s*([^\r\n=]+?)\s*===\r?\n(.*?)\r?\n===END_FILE===`)
@@ -478,7 +479,7 @@ func (s *Server) runAutonomousAIReworkLoop(pbc, itemID, actor, userInstructions 
 				s.setReworkStage(pbc, itemID, fmt.Sprintf("第 %d 轮：AI 正在根据真实编译/测试报错自动修复（第 %d/%d 次）…", round, trial, maxCodeSelfHealTrials))
 			}
 			prompt := s.buildAIReworkCodingPrompt(ledger, it, baseFiles, userInstructions, lastTestErr)
-			comp, err := s.WorkerModel.Complete(ctx, aiReworkCodingInstruction, prompt)
+			comp, err := s.WorkerModel.CompleteWithMaxTokens(ctx, aiReworkCodingInstruction, prompt, 12288)
 			if err != nil {
 				lastTestErr = fmt.Sprintf("调用模型生成整改代码失败：%v", err)
 				continue

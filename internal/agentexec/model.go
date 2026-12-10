@@ -33,7 +33,7 @@ func NewChatModel(baseURL, key, name string) (*ChatModel, error) {
 	u.Path = strings.TrimRight(u.Path, "/") + "/chat/completions"
 	return &ChatModel{endpoint: u.String(), key: strings.TrimSpace(key), name: strings.TrimSpace(name),
 		client: &http.Client{
-			Timeout: 90 * time.Second,
+			Timeout: 150 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
@@ -57,17 +57,29 @@ type chatMessage struct {
 
 // Complete 仅返回完整的模型产出。上游失败或截断时由调用方展示错误。
 func (m *ChatModel) Complete(ctx context.Context, instruction, task string) (Completion, error) {
-	return m.completeMessages(ctx, []chatMessage{
+	return m.CompleteWithMaxTokens(ctx, instruction, task, 4096)
+}
+
+// CompleteWithMaxTokens 允许代码生成等多文件输出场景显式扩大 max_tokens 预算，避免输出被截断。
+func (m *ChatModel) CompleteWithMaxTokens(ctx context.Context, instruction, task string, maxTokens int) (Completion, error) {
+	if maxTokens <= 0 {
+		maxTokens = 4096
+	}
+	return m.completeMessagesWithLimit(ctx, []chatMessage{
 		{Role: "system", Content: instruction},
 		{Role: "user", Content: task},
-	})
+	}, maxTokens)
 }
 
 func (m *ChatModel) completeMessages(ctx context.Context, messages []chatMessage) (Completion, error) {
+	return m.completeMessagesWithLimit(ctx, messages, 4096)
+}
+
+func (m *ChatModel) completeMessagesWithLimit(ctx context.Context, messages []chatMessage, maxTokens int) (Completion, error) {
 	data, err := json.Marshal(map[string]any{
 		"model":      m.name,
 		"messages":   messages,
-		"max_tokens": 4096,
+		"max_tokens": maxTokens,
 		"thinking":   map[string]string{"type": "disabled"},
 	})
 	if err != nil {
