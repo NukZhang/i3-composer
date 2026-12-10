@@ -1,9 +1,13 @@
 <script setup>
-// VerifyView —— 真人验收台（原型 v2.5 / v2.6）。
+// VerifyView —— 真人验收台（紧凑主从分栏版 #IL1QYX）。
 //
 // 这一步不是看报告，是人自己上手跑一遍：照着清单操作、判过不过，
-// 不过就提 bug。机器自检（四闸 / 评测台 / 知识库准确度）已经挪到
-// 构建页的「质量报告」——那是构建结果的查看，不算验收。
+// 不过就提 bug。机器自检（四闸 / 评测台 / 知识库准确度）在构建页「质量报告」。
+//
+// 布局原则：
+//   1. 顶部「交付总控栏」固定汇总进度、HEAD/tag 状态与高频主按钮（打开 test 页面 / 打 tag / 去发布编排）；
+//   2. 中部「左目录 + 右详情」主从分栏：左栏定高内部滚动并支持状态/模块前缀/关键字筛选，不再把 50+ 条用例铺成整屏标签墙；
+//   3. 底部「本轮提的 bug」0 条时收成一行状态条，有缺陷时自动展开。
 import { computed, ref, watch } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
 import AcceptTerminal from '../components/AcceptTerminal.vue';
@@ -34,6 +38,56 @@ const checks = computed(() => {
   return state.value?.checks || [];
 });
 
+// 左栏筛选：状态 + 模块前缀（如 AT-AUTH / AT-INV）+ 搜索词
+const statusFilter = ref('all'); // all | todo | pass | fail
+const groupFilter = ref('all');
+const searchQuery = ref('');
+const defectsOpen = ref(false);
+
+function groupPrefixOf(id) {
+  const m = String(id || '').match(/^((?:AT|AC)-[A-Za-z]+)-/);
+  return m ? m[1] : '其他';
+}
+
+const checkGroups = computed(() => {
+  const counts = new Map();
+  for (const c of checks.value) {
+    const g = groupPrefixOf(c.id);
+    counts.set(g, (counts.get(g) || 0) + 1);
+  }
+  if (counts.size <= 1) return [];
+  return [...counts.entries()].map(([name, count]) => ({ name, count }));
+});
+
+const statusCounts = computed(() => {
+  let todo = 0;
+  let pass = 0;
+  let fail = 0;
+  for (const c of checks.value) {
+    if (c.st === 'pass') pass++;
+    else if (c.st === 'fail') fail++;
+    else todo++;
+  }
+  return { all: checks.value.length, todo, pass, fail };
+});
+
+const filteredChecks = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase();
+  return checks.value
+    .map((c, origIdx) => ({ c, origIdx }))
+    .filter(({ c }) => {
+      if (statusFilter.value === 'todo' && c.st !== 'todo') return false;
+      if (statusFilter.value === 'pass' && c.st !== 'pass') return false;
+      if (statusFilter.value === 'fail' && c.st !== 'fail') return false;
+      if (groupFilter.value !== 'all' && groupPrefixOf(c.id) !== groupFilter.value) return false;
+      if (q) {
+        const hay = `${c.id} ${c.n} ${c.g || ''} ${c.w || ''} ${c.t || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+});
+
 const idx = computed(() => {
   if (S.retestCheck?.pbc === S.pbcId) {
     const requested = checks.value.findIndex((c) => c.id === S.retestCheck.id);
@@ -47,16 +101,25 @@ const repairing = computed(() => Object.values(state.value?.items || {}).some(
 ));
 const done = computed(() => checks.value.filter((c) => c.st !== 'todo').length);
 const passN = computed(() => checks.value.filter((c) => c.st === 'pass').length);
+const progressPct = computed(() => checks.value.length ? Math.round((passN.value / checks.value.length) * 100) : 0);
 
 const terminal = ref(null);
 const bugOpen = ref(false);
 const bugTitle = ref('');
 const bugSev = ref('一般');
 const bugSteps = ref('');
-// 刷新可以切换当前单元或验收清单，旧表单不能提交给新对象。
-watch([() => S.pbcId, checkCommit], () => { bugOpen.value = false; });
+// 刷新可以切换当前单元或验收清单，旧表单与筛选不能带到新对象。
+watch([() => S.pbcId, checkCommit], () => {
+  bugOpen.value = false;
+  statusFilter.value = 'all';
+  groupFilter.value = 'all';
+  searchQuery.value = '';
+});
+watch(() => defects.value.length, (n) => {
+  if (n > 0) defectsOpen.value = true;
+}, { immediate: true });
 
-// v3.2：打 tag 挪到验证页末尾。tag 是发布编排唯一认的东西——
+// v3.2：打 tag 是验证页的收口。tag 是发布编排唯一认的东西——
 // 没有 tag 的单元不会出现在批次里，也不会被「顺手带上」。
 const unitTag = computed(() => (head.value && head.value.tag) || '');
 const testsOK = computed(() => {
@@ -72,8 +135,6 @@ const gatesOK = computed(() => {
   return gs.length > 0 && gs.every((g) => g.ok || g.unknown);
 });
 const remainAccept = computed(() => checks.value.filter((c) => c.st !== 'pass').length);
-// 清单是「这一版」的吗：改完代码重新提交后，旧清单不该继续算数（#70）。
-// 后端 CheckBlock 用的是同一条判据，页面先说清楚，别让人点了才吃 400。
 const staleAccept = computed(() => {
   const h = head.value && head.value.no;
   if (!h) return 0;
@@ -120,9 +181,6 @@ async function doTag() {
 }
 
 // 回放：这个 tag 打下去的那一刻，账本是什么样、闸依据是什么。
-//
-// 它只读 /replay，并且允许失败：老账本没有 gate.evaluated 时接口照样 200，
-// 只是 gatesNote 说明「当时没记录闸门」。失败就说失败，不拿今天的闸顶上。
 const replay = ref(null);
 const replayErr = ref('');
 const replayOpen = ref(false);
@@ -134,7 +192,6 @@ watch(
     replayOpen.value = false;
     if (!id || !tag) return;
     let current = true;
-    // 不同单元可以有同名 tag，迟到的回放必须留在原来的读取里。
     onCleanup(() => { current = false; });
     try {
       const snapshot = await api.replay(id, tag);
@@ -154,6 +211,23 @@ function sel(i) {
   S.retestCheck = null;
   S.vIdx = i;
   bugOpen.value = false;
+}
+function jumpPrev() {
+  if (idx.value > 0) sel(idx.value - 1);
+}
+function jumpNext() {
+  if (idx.value + 1 < checks.value.length) sel(idx.value + 1);
+}
+function jumpNextTodo() {
+  const list = checks.value;
+  if (!list.length) return;
+  for (let offset = 1; offset <= list.length; offset++) {
+    const next = (idx.value + offset) % list.length;
+    if (list[next].st !== 'pass') {
+      sel(next);
+      return;
+    }
+  }
 }
 function openAT() {
   S.editArt = 'at';
@@ -177,13 +251,24 @@ function stText(st) {
 async function pass() {
   const c = cur.value;
   if (!c) return;
+  const curIndex = idx.value;
   try {
     await api.checkDecide(c.id, { st: 'pass', commit: checkCommit.value }, S.pbcId);
     toast(c.id + ' 判定：通过', 'ok');
+    await refresh();
+    // 若还有未通过条目，自动切到下一条待验项，减少来回翻找。
+    const list = checks.value;
+    for (let offset = 1; offset < list.length; offset++) {
+      const next = (curIndex + offset) % list.length;
+      if (list[next].st !== 'pass') {
+        sel(next);
+        break;
+      }
+    }
   } catch (e) {
     toast(e.message, 'err');
+    await refresh();
   }
-  await refresh();
 }
 
 function openBug() {
@@ -191,7 +276,6 @@ function openBug() {
   if (!c) return;
   bugTitle.value = c.n + '：' + String(c.t || '').slice(0, 12);
   bugSev.value = '一般';
-  // Agent 对话有可引用的记录。PBC 由验收人填写实际操作。
   bugSteps.value = agentUnit.value ? (terminal.value?.repro || '') : '';
   bugOpen.value = true;
 }
@@ -211,6 +295,7 @@ async function submitBug() {
       S.pbcId,
     );
     bugOpen.value = false;
+    defectsOpen.value = true;
     toast('已提 bug：' + t, 'ok');
     if (j.defect) pushDefect(j.defect);
   } catch (e) {
@@ -220,7 +305,6 @@ async function submitBug() {
 }
 
 function pushDefect(d) {
-  // 通知后端已经落账，这里只是让右侧列表立刻有反馈；刷新后以投影为准。
   if (d) toast('bug 已进 backlog，由 X 领活修', 'ok');
 }
 </script>
@@ -228,25 +312,94 @@ function pushDefect(d) {
 <template>
   <PageHeader
     :title="state ? '验证 <span class=&quot;small&quot; style=&quot;color:var(--ok)&quot;>' + done + '/' + checks.length + ' 已验 · 通过 ' + passN + '</span>' : '验证'"
-    sub="这一步不是看报告，是人自己上手跑一遍：照着清单操作、判过不过，不过就提 bug。机器自检在构建页的「质量报告」里。"
+    sub="照着验收清单逐项核对，通过后直接打 tag 进发布编排；不通过就提 bug 进 backlog。"
   >
     <button class="btn small" @click="S.view = 'build'"><span v-html="icon('check', 12)" /> 看机器自检</button>
   </PageHeader>
-
-  <div class="unitbar">
-    <span class="tag" :class="kindCls(kind)" style="font-size: 9px">{{ kindText(kind) }}</span>
-    <span class="muted">{{ unit.name || '' }}<template v-if="state"> · 验收清单 {{ checks.length }} 条</template></span>
-    <span v-if="checks.length && checks[0].commit" class="small muted">· 出自提交 {{ checks[0].commit }}</span>
-  </div>
 
   <div v-if="!can('acceptAT')" class="perm-note">
     <span v-html="icon('lock', 12)" /> 工作台会话准备中。
   </div>
 
-  <div class="row wrap" style="gap: 6px; margin-bottom: 9px; font-size: 11px">
-    <span v-if="material || agentUnit || specHead || testApp" class="tag t-info" style="font-size: 9px">验收环境 test</span>
-    <span class="small muted">以 {{ S.roleName || S.role }} 身份验收</span>
-  </div>
+  <!-- 顶部「交付与验收总控栏」（#IL1QYX）：把打 tag / 去发布编排 / 打开 test 业务页面统一提顶，进页一眼可见。 -->
+  <section class="card verify-action-bar" data-testid="verify-action-bar" aria-label="验收与交付总控">
+    <div class="vbar-main">
+      <div class="vbar-meta">
+        <span class="tag" :class="kindCls(kind)" style="font-size: 9px">{{ kindText(kind) }}</span>
+        <strong style="font-size: 13px">{{ unit.name || S.pbcId }}</strong>
+        <span v-if="head" class="mono small muted">HEAD {{ head.no }}</span>
+        <span v-if="checks.length" class="vbar-prog">
+          <span class="vbar-prog-track"><span class="vbar-prog-fill" :style="{ width: progressPct + '%' }" /></span>
+          <span class="small" style="font-weight: 600; color: var(--ok)">{{ passN }}/{{ checks.length }}</span>
+        </span>
+        <span v-if="unitTag" class="tag t-ok" style="font-size: 9.5px">{{ unitTag }} 已交付</span>
+        <span v-else-if="tagReason" class="tag t-warn" style="font-size: 9.5px">{{ tagReason }}</span>
+        <span v-else class="tag t-ok" style="font-size: 9.5px">验收全过，可以打 tag</span>
+        <span v-if="material || agentUnit || specHead || testApp" class="tag t-info" style="font-size: 9px">test · {{ S.roleName || S.role }}</span>
+      </div>
+
+      <div class="vbar-actions">
+        <a
+          v-if="testApp?.url && can('acceptAT')"
+          class="btn small"
+          :href="testApp.url"
+          target="_blank"
+          rel="noopener noreferrer"
+        >打开 test 业务页面</a>
+        <button
+          v-else-if="testApp?.startUrl && can('acceptAT')"
+          type="button"
+          class="btn small"
+          :disabled="testStarting"
+          @click="startTestApp"
+        >{{ testStarting ? '正在启动…' : '启动 test 实例' }}</button>
+        <button
+          v-if="checks.length && remainAccept > 0"
+          type="button"
+          class="btn small"
+          @click="jumpNextTodo"
+        >下一条待验 ({{ remainAccept }})</button>
+        <button
+          v-if="unitTag"
+          type="button"
+          class="btn small primary"
+          @click="S.view = 'orch'"
+        ><span v-html="icon('layers', 11)" /> 去发布编排</button>
+        <button
+          v-else
+          type="button"
+          class="btn small primary"
+          :disabled="!canTag || !can('tag')"
+          @click="doTag"
+        ><span v-html="icon('tag', 11)" /> 打 tag 固化交付物</button>
+      </div>
+    </div>
+
+    <!-- 紧凑回放条：保留 .replay-box 与「看依据」交互，默认只占极紧凑一行，不抢首屏空间。 -->
+    <div v-if="unitTag && replay" class="replay-box vbar-replay">
+      <div class="row wrap" style="align-items: center; gap: 6px">
+        <span class="tag t-info" style="font-size: 9px">回放 {{ replay.tag }}</span>
+        <span class="small muted">HEAD {{ replay.commit }} · {{ replay.test?.scope === 'scaffold' ? '脚手架' : '测试' }} {{ replay.test ? (replay.test.pass + '/' + replay.test.total) : '无记录' }} · 验收 {{ replay.checks.length ? (replay.checks.filter((c) => c.st === 'pass').length + '/' + replay.checks.length) : '无' }}</span>
+        <span v-if="replay.gatesNote" class="small" style="color: var(--warn)">{{ replay.gatesNote }}</span>
+        <span v-else class="replay-gates vbar-replay-gates">
+          <span v-for="g in replay.gates" :key="g.key" class="tag" :class="g.ok && !g.unknown ? 't-ok' : g.unknown ? 't-gray' : 't-err'" style="font-size: 9px">
+            {{ g.label }} · {{ gateText(g) }}
+          </span>
+        </span>
+        <span class="spacer" style="flex: 1" />
+        <button type="button" class="btn small" @click="replayOpen = !replayOpen">
+          {{ replayOpen ? '收起依据' : '看依据' }}
+        </button>
+      </div>
+      <div v-if="replayOpen" class="replay-facts" style="margin-top: 6px">
+        <div v-for="f in replay.facts" :key="f.seq" class="replay-fact">
+          <span class="mono small muted">#{{ f.seq }}</span>
+          <span class="tag t-gray" style="font-size: 9px">{{ f.type }}</span>
+          <span class="small muted">{{ f.actor }} · {{ f.at }}</span>
+        </div>
+      </div>
+    </div>
+  </section>
 
   <MaterialRuntime v-if="state && material" />
   <template v-else-if="specHead">
@@ -268,22 +421,11 @@ function pushDefect(d) {
     <SpecRuntime v-else-if="can('acceptAT') && !specHead.blocked" :key="S.pbcId + '/' + specHead.commit"
       :unit="S.pbcId" :commit="specHead.commit" />
   </template>
-  <section v-else-if="testApp" class="card" aria-label="test 业务应用">
-    <div class="row wrap" style="gap: 8px">
-      <strong>test 业务应用</strong>
-      <span v-if="testApp.commit" class="small muted">提交 {{ testApp.commit }}</span>
-      <a v-if="testApp.url && can('acceptAT')" class="btn small" :href="testApp.url" target="_blank" rel="noopener noreferrer">打开 test 业务页面</a>
-      <span v-else class="small muted">{{ testApp.reason || '请刷新工作台后打开业务页面' }}</span>
-      <button v-if="testApp.startUrl && can('acceptAT')" type="button" class="btn small" :disabled="testStarting" @click="startTestApp">
-        {{ testStarting ? '正在启动…' : '启动 test 实例' }}
-      </button>
-    </div>
-  </section>
-  <div v-else-if="!agentUnit && checks.length" class="card small muted">
-    当前单元未接入可操作的业务制品。请按验收清单核对实际操作和结果。
+  <div v-else-if="testApp && !testApp.url && !testApp.startUrl" class="card small muted" style="padding: 8px 12px">
+    {{ testApp.reason || '请刷新工作台后打开 test 业务页面' }}
   </div>
 
-  <div v-if="scaffold" class="card small muted">
+  <div v-if="scaffold" class="card small muted" style="padding: 8px 12px">
     当前提交仅通过脚手架检查，业务未验证。
   </div>
 
@@ -296,153 +438,194 @@ function pushDefect(d) {
     <div v-if="agentUnit" class="empty">这个 Agent 单元还没有验收清单。</div>
     <div v-else class="empty">
       <p>当前提交没有可用的验收清单。使用 AT 模板时，请改写为本单元的验收标准并移除占位标识。</p>
-      <p>在「方案 → AT」保存草稿或上传 .md 文件。每条用 AT-01 或 AC-01 等编号，并写清 Given、When、Then。重新发起交付后，回到这里逐项验收，通过后即可打 tag。</p>
+      <p>在「方案 → AT」保存草稿或上传 .md 文件。每条用 AT-01 或 AC-01 等编号，并写清 Given、When、Then（或标准 Markdown 用例表格）。重新发起交付后，回到这里逐项验收，通过后即可打 tag。</p>
       <button class="btn small" type="button" @click="openAT">打开 AT 方案</button>
     </div>
   </div>
 
+  <!-- 中部「左定高目录 + 右详情判定」主从分栏：一屏内同时看到目录筛选与当前用例「通过 / 不通过」操作。 -->
   <template v-else>
-    <div class="card" style="margin-bottom: 9px">
-      <div class="ac-bar">
-        <button
-          v-for="(c, i) in checks"
-          :key="c.id"
-          class="ac-chip"
-          :class="[markCls(c.st), { on: i === idx }]"
-          @click="sel(i)"
-        >
-          <span class="m">{{ markText(c.st) }}</span>{{ c.id }} {{ c.n }}
-          <span v-if="c.retestItem" class="tag t-warn">待重验</span>
-        </button>
-      </div>
-    </div>
-
-    <div :style="{ display: 'grid', gridTemplateColumns: agentUnit ? '1fr 234px' : '1fr', gap: '9px', alignItems: 'start' }">
-      <AcceptTerminal v-if="agentUnit" ref="terminal" :unit="S.pbcId" :agent="agent" :chats="chats" />
-
-      <div class="card" style="margin: 0">
-        <div class="ch" style="padding: 8px 10px">
-          <h3 style="font-size: 12px">{{ cur.id }}</h3>
-          <span class="spacer" />
-          <span class="tag" :class="cur.retestItem ? 't-warn' : cur.st === 'pass' ? 't-ok' : cur.st === 'fail' ? 't-err' : 't-gray'" style="font-size: 9px">{{ cur.retestItem ? '待重验' : stText(cur.st) }}</span>
-        </div>
-        <div style="padding: 0 10px 10px">
-          <div style="font-size: 11.5px; font-weight: 600; color: var(--tx-2); margin-bottom: 7px">{{ cur.n }}</div>
-          <p v-if="cur.retestItem" class="small">修复项 {{ cur.retestItem }} 已完成机器交付。请按本条验收口径重新判定。</p>
-          <p v-if="repairing" class="small muted">修复正在执行，机器交付完成后即可重验。</p>
-          <div class="tree-box" style="margin: 0; font-size: 10.5px">
-            <div class="tree-line"><span class="k" style="width: 34px">Given</span><span class="v">{{ cur.g }}</span></div>
-            <div class="tree-line"><span class="k" style="width: 34px">When</span><span class="v">{{ cur.w }}</span></div>
-            <div class="tree-line"><span class="k" style="width: 34px">Then</span><span class="v">{{ cur.t }}</span></div>
+    <div class="verify-workspace" :class="{ 'is-agent': agentUnit }" data-testid="verify-workspace">
+      <aside class="card verify-list-pane" aria-label="验收清单目录">
+        <div class="vlist-head">
+          <div class="vlist-tabs">
+            <button type="button" class="vtab" :class="{ on: statusFilter === 'all' }" @click="statusFilter = 'all'">全部 {{ statusCounts.all }}</button>
+            <button type="button" class="vtab" :class="{ on: statusFilter === 'todo' }" @click="statusFilter = 'todo'">待验 {{ statusCounts.todo }}</button>
+            <button type="button" class="vtab" :class="{ on: statusFilter === 'pass' }" @click="statusFilter = 'pass'">通过 {{ statusCounts.pass }}</button>
+            <button v-if="statusCounts.fail > 0 || statusFilter === 'fail'" type="button" class="vtab fail" :class="{ on: statusFilter === 'fail' }" @click="statusFilter = 'fail'">失败 {{ statusCounts.fail }}</button>
           </div>
-          <div class="row" style="gap: 5px; margin-top: 9px">
-            <button class="btn small primary" style="flex: 1" :disabled="!can('acceptAT') || repairing" @click="pass">
-              <span v-html="icon('check', 11)" /> 通过
-            </button>
-            <button class="btn small" style="flex: 1; color: var(--err)" :disabled="!can('acceptAT')" @click="openBug">
-              <span v-html="icon('alert', 11)" /> 不提过
-            </button>
-          </div>
-          <div v-if="!agentUnit" class="small muted" style="margin-top: 7px; line-height: 1.6">
-            不通过时请填写实际操作、结果及相关编号。
-          </div>
-
-          <div v-if="bugOpen" style="margin-top: 9px; padding-top: 9px; border-top: 1px dashed var(--line-i)">
-            <div class="small muted" style="margin-bottom: 4px">bug 标题</div>
-            <input v-model="bugTitle" class="bug-title" style="font-size: 11px; margin-bottom: 6px; width: 100%" />
-            <div class="small muted" style="margin-bottom: 4px">严重级</div>
-            <select v-model="bugSev" class="bug-sev" style="font-size: 11px; margin-bottom: 8px; width: 100%">
-              <option>阻塞</option><option>严重</option><option>一般</option><option>建议</option>
+          <div v-if="checks.length > 6" class="vlist-filters">
+            <select v-if="checkGroups.length" v-model="groupFilter" class="bug-sev vlist-select" aria-label="按模块筛选">
+              <option value="all">全部模块 ({{ checks.length }})</option>
+              <option v-for="g in checkGroups" :key="g.name" :value="g.name">{{ g.name }} ({{ g.count }})</option>
             </select>
-            <div class="small muted" style="margin-bottom: 4px">{{ agentUnit ? '复现步骤（自动带入对话）' : '复现步骤' }}</div>
-            <textarea v-model="bugSteps" class="bug-steps" style="font-size: 10.5px; height: 56px; width: 100%; margin-bottom: 8px" />
-            <div class="row" style="gap: 5px">
-              <button class="btn small primary" style="flex: 1" @click="submitBug">提交</button>
-              <button class="btn small" @click="bugOpen = false">取消</button>
+            <input
+              v-model="searchQuery"
+              type="search"
+              class="vlist-search"
+              placeholder="搜编号或场景…"
+              aria-label="搜索验收项"
+            />
+          </div>
+        </div>
+
+        <div class="vlist-scroll ac-bar" data-testid="verify-check-list">
+          <div v-if="!filteredChecks.length" class="small muted" style="padding: 16px 10px; text-align: center">
+            当前筛选条件下没有验收项
+          </div>
+          <button
+            v-for="row in filteredChecks"
+            :key="row.c.id"
+            type="button"
+            class="ac-chip vlist-row"
+            :class="[markCls(row.c.st), { on: row.origIdx === idx }]"
+            :title="row.c.id + ' ' + row.c.n"
+            @click="sel(row.origIdx)"
+          >
+            <span class="m">{{ markText(row.c.st) }}</span>
+            <span class="mono vlist-id">{{ row.c.id }}</span>
+            <span class="vlist-name">{{ row.c.n }}</span>
+            <span v-if="row.c.retestItem" class="tag t-warn" style="font-size: 9px; margin-left: auto">待重验</span>
+          </button>
+        </div>
+      </aside>
+
+      <div class="verify-detail-col">
+        <AcceptTerminal v-if="agentUnit" ref="terminal" :unit="S.pbcId" :agent="agent" :chats="chats" style="margin-bottom: 9px" />
+
+        <div v-if="cur" class="card verify-detail-card" data-testid="verify-detail-card">
+          <div class="ch" style="padding: 10px 14px; gap: 8px">
+            <span class="mono" style="font-size: 13px; font-weight: 700">{{ cur.id }}</span>
+            <span class="tag" :class="cur.retestItem ? 't-warn' : cur.st === 'pass' ? 't-ok' : cur.st === 'fail' ? 't-err' : 't-gray'" style="font-size: 9.5px">
+              {{ cur.retestItem ? '待重验' : stText(cur.st) }}
+            </span>
+            <span class="small muted">{{ idx + 1 }} / {{ checks.length }}</span>
+            <span class="spacer" />
+            <button type="button" class="btn small" :disabled="idx <= 0" @click="jumpPrev">← 上一条</button>
+            <button type="button" class="btn small" :disabled="idx + 1 >= checks.length" @click="jumpNext">下一条 →</button>
+          </div>
+
+          <div style="padding: 4px 14px 14px">
+            <div style="font-size: 14px; font-weight: 600; color: var(--tx-1); margin-bottom: 10px; line-height: 1.5">{{ cur.n }}</div>
+            <p v-if="cur.retestItem" class="small" style="margin-bottom: 8px">修复项 {{ cur.retestItem }} 已完成机器交付。请按本条验收口径重新判定。</p>
+            <p v-if="repairing" class="small muted" style="margin-bottom: 8px">修复正在执行，机器交付完成后即可重验。</p>
+
+            <div class="tree-box vdetail-gwt">
+              <div class="tree-line"><span class="k" style="width: 44px">Given</span><span class="v">{{ cur.g }}</span></div>
+              <div class="tree-line"><span class="k" style="width: 44px">When</span><span class="v">{{ cur.w }}</span></div>
+              <div class="tree-line"><span class="k" style="width: 44px">Then</span><span class="v">{{ cur.t }}</span></div>
+            </div>
+
+            <div class="row wrap" style="gap: 8px; margin-top: 12px; align-items: center">
+              <button
+                type="button"
+                class="btn primary vdetail-act-btn"
+                data-testid="verify-btn-pass"
+                :disabled="!can('acceptAT') || repairing"
+                @click="pass"
+              >
+                <span v-html="icon('check', 12)" /> {{ remainAccept > 1 && cur.st !== 'pass' ? '通过并看下一条' : '通过' }}
+              </button>
+              <button
+                type="button"
+                class="btn vdetail-act-btn"
+                style="color: var(--err)"
+                data-testid="verify-btn-fail"
+                :disabled="!can('acceptAT')"
+                @click="openBug"
+              >
+                <span v-html="icon('alert', 12)" /> 不通过
+              </button>
+              <span v-if="!agentUnit" class="small muted" style="margin-left: auto">不通过时请填写实际操作与结果，将自动进入 backlog 修复</span>
+            </div>
+
+            <div v-if="bugOpen" style="margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line-i)">
+              <div class="small muted" style="margin-bottom: 4px">bug 标题</div>
+              <input v-model="bugTitle" class="bug-title" style="font-size: 11.5px; margin-bottom: 6px; width: 100%" />
+              <div class="small muted" style="margin-bottom: 4px">严重级</div>
+              <select v-model="bugSev" class="bug-sev" style="font-size: 11.5px; margin-bottom: 8px; width: 100%">
+                <option>阻塞</option><option>严重</option><option>一般</option><option>建议</option>
+              </select>
+              <div class="small muted" style="margin-bottom: 4px">{{ agentUnit ? '复现步骤（自动带入对话）' : '复现步骤' }}</div>
+              <textarea v-model="bugSteps" class="bug-steps" style="font-size: 11px; height: 64px; width: 100%; margin-bottom: 8px" />
+              <div class="row" style="gap: 6px">
+                <button type="button" class="btn small primary" style="min-width: 96px" @click="submitBug">提交</button>
+                <button type="button" class="btn small" @click="bugOpen = false">取消</button>
+              </div>
             </div>
           </div>
         </div>
       </div>
     </div>
 
-    <div class="card">
-      <div class="ch"><span v-html="icon('alert')" /><h3>本轮提的 bug</h3><span class="spacer" />
-        <span class="small muted">{{ defects.length }} 条 · 会进 backlog 由 X 修</span>
-      </div>
-      <div v-if="!defects.length" class="small muted">暂无缺陷。</div>
-      <div
-        v-for="d in defects"
-        :key="d.id"
-        class="row"
-        style="padding: 6px 0; border-bottom: 1px solid var(--line-e); gap: 8px; align-items: flex-start"
-      >
-        <span class="mono small" style="color: var(--err)">{{ d.id }}</span>
-        <span class="small" style="flex: 1">{{ d.t }}</span>
-        <span class="small muted mono">{{ d.ac }}</span>
-        <span class="tag" :class="d.sev === '阻塞' ? 't-err' : d.sev === '严重' ? 't-warn' : 't-gray'" style="font-size: 9px">{{ d.sev }}</span>
-        <button v-if="d.repairItem" class="btn small" @click="openRepair(d.repairItem)">修复项 {{ d.repairItem }}</button>
-      </div>
-      <div class="small muted" style="margin-top: 8px">
-        {{ kind === 'agent' ? '缺陷进入 backlog。修复后可以重新判定这条验收。' : '缺陷进入 backlog。修复并创建新提交后，BA 按新提交的清单重新验收。' }}
-      </div>
-    </div>
-
-
-  </template>
-
-    <!-- v3.2：打 tag 是验证页的收口。打完进「发布编排」池，上环境在那边定。 -->
-    <div class="card">
-      <div class="ch">
-        <span v-html="icon('tag')" /><h3>交付物</h3>
+    <!-- 本轮缺陷区：0 条时收成一行紧凑状态条，有缺陷时自动展开。 -->
+    <div class="card verify-defects-card" data-testid="verify-defects">
+      <div class="ch" style="margin-bottom: 0; cursor: pointer" @click="defectsOpen = !defectsOpen">
+        <span v-html="icon('alert')" />
+        <h3>本轮提的 bug</h3>
+        <span class="tag" :class="defects.length ? 't-err' : 't-gray'" style="font-size: 9.5px">{{ defects.length }} 条</span>
+        <span class="small muted">会进 backlog 由 X 领活修复</span>
         <span class="spacer" />
-        <span class="small muted">{{ head ? ('HEAD ' + head.no + (head.digest ? ' · ' + head.digest.slice(0, 21) + '…' : '')) : '—' }}</span>
+        <button type="button" class="btn small ghost" @click.stop="defectsOpen = !defectsOpen">
+          {{ defectsOpen ? '收起' : '展开' }}
+        </button>
       </div>
-      <div v-if="unitTag" class="row" style="gap: 8px; align-items: center">
-        <span class="tag t-ok" style="font-size: 9px">{{ unitTag }} 已交付</span>
-        <span class="small muted">已进「发布编排」池；上哪个环境、和谁一起上，在项目级定。</span>
-        <span class="spacer" style="flex: 1" />
-        <button class="btn small" @click="S.view = 'orch'"><span v-html="icon('layers', 11)" /> 去发布编排</button>
-      </div>
-      <template v-else>
-        <div class="row" style="gap: 8px; align-items: center">
-          <span v-if="tagReason" class="tag t-warn" style="font-size: 9px">{{ tagReason }}</span>
-          <span v-else class="tag t-ok" style="font-size: 9px">验收全过，可以打 tag</span>
-          <span class="spacer" style="flex: 1" />
-          <button class="btn small primary" :disabled="!canTag || !can('tag')" @click="doTag">
-            <span v-html="icon('tag', 11)" /> 打 tag 固化交付物
-          </button>
-        </div>
-        <div class="small muted" style="margin-top: 6px">tag 是发布编排唯一认的东西：没有 tag 的单元不会进批次。</div>
-      </template>
-
-      <!-- 回放：打在 tag.created 那一刻的账本上。读的是当时落账的闸，
-           不是按今天的账本重算一遍——那算的是现在，不是当时。 -->
-      <div v-if="unitTag && replay" class="replay-box">
-        <div class="row" style="align-items: center; gap: 8px">
-          <span class="tag t-info" style="font-size: 9px">回放 {{ replay.tag }}</span>
-          <span class="small muted">取自 seq {{ replay.seq }} · {{ replay.at }} · 证据 {{ replay.facts.length }} 条</span>
-          <span class="spacer" style="flex: 1" />
-          <button class="btn small" @click="replayOpen = !replayOpen">
-            {{ replayOpen ? '收起依据' : '看依据' }}
-          </button>
-        </div>
-        <div class="small muted" style="margin-top: 5px">
-          这一刻 HEAD 是 {{ replay.commit }}，{{ replay.test?.scope === 'scaffold' ? '脚手架检查' : '测试' }} {{ replay.test ? (replay.test.pass + '/' + replay.test.total) : '没有记录' }}；
-          验收 {{ replay.checks.length ? (replay.checks.filter((c) => c.st === 'pass').length + '/' + replay.checks.length + ' 通过') : '无清单' }}。
-        </div>
-        <div v-if="replay.gatesNote" class="small" style="margin-top: 6px; color: var(--warn)">{{ replay.gatesNote }}</div>
-        <div v-else class="replay-gates">
-          <span v-for="g in replay.gates" :key="g.key" class="tag" :class="g.ok && !g.unknown ? 't-ok' : g.unknown ? 't-gray' : 't-err'" style="font-size: 9px">
-            {{ g.label }} · {{ gateText(g) }}
-          </span>
-        </div>
-        <div v-if="replayOpen" class="replay-facts">
-          <div v-for="f in replay.facts" :key="f.seq" class="replay-fact">
-            <span class="mono small muted">#{{ f.seq }}</span>
-            <span class="tag t-gray" style="font-size: 9px">{{ f.type }}</span>
-            <span class="small muted">{{ f.actor }} · {{ f.at }}</span>
-          </div>
+      <div v-if="defectsOpen" style="margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line-e)">
+        <div v-if="!defects.length" class="small muted">暂无缺陷。</div>
+        <div
+          v-for="d in defects"
+          :key="d.id"
+          class="row"
+          style="padding: 6px 0; border-bottom: 1px solid var(--line-e); gap: 8px; align-items: flex-start"
+        >
+          <span class="mono small" style="color: var(--err)">{{ d.id }}</span>
+          <span class="small" style="flex: 1">{{ d.t }}</span>
+          <span class="small muted mono">{{ d.ac }}</span>
+          <span class="tag" :class="d.sev === '阻塞' ? 't-err' : d.sev === '严重' ? 't-warn' : 't-gray'" style="font-size: 9px">{{ d.sev }}</span>
+          <button v-if="d.repairItem" type="button" class="btn small" @click="openRepair(d.repairItem)">修复项 {{ d.repairItem }}</button>
         </div>
       </div>
     </div>
+  </template>
 </template>
+
+<style scoped>
+.verify-action-bar { padding: 10px 14px; margin-bottom: 10px; }
+.vbar-main { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.vbar-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; min-width: 0; }
+.vbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.vbar-prog { display: inline-flex; align-items: center; gap: 6px; }
+.vbar-prog-track { width: 64px; height: 6px; border-radius: 999px; background: var(--line-e); overflow: hidden; display: inline-block; }
+.vbar-prog-fill { display: block; height: 100%; background: var(--ok); transition: width .2s ease; }
+.vbar-replay { margin-top: 8px; padding-top: 8px; }
+.vbar-replay-gates { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-top: 0; }
+
+.verify-workspace { display: grid; grid-template-columns: 330px minmax(0, 1fr); gap: 10px; align-items: start; margin-bottom: 10px; }
+@media (max-width: 960px) {
+  .verify-workspace { grid-template-columns: 1fr; }
+}
+.verify-list-pane { padding: 0; margin: 0; overflow: hidden; display: flex; flex-direction: column; }
+.vlist-head { padding: 8px 10px; border-bottom: 1px solid var(--line-e); background: var(--bg-panel); display: flex; flex-direction: column; gap: 6px; }
+.vlist-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+.vtab { font-size: 10.5px; padding: 3px 7px; border-radius: 6px; border: 1px solid var(--line-e); background: var(--bg-el); color: var(--tx-6); cursor: pointer; }
+.vtab:hover { border-color: var(--line-hover); color: var(--tx-2); }
+.vtab.on { border-color: var(--accent); background: var(--bg-accent-soft); color: var(--tx-1); font-weight: 600; }
+.vtab.fail.on { border-color: var(--err); color: var(--err); }
+.vlist-filters { display: flex; gap: 6px; }
+.vlist-select { font-size: 11px; padding: 4px 6px; min-width: 116px; max-width: 140px; }
+.vlist-search { flex: 1; min-width: 0; font-size: 11px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line-f); background: var(--bg-el); color: var(--tx-1); }
+
+.vlist-scroll { display: flex; flex-direction: column; flex-wrap: nowrap; gap: 3px; padding: 6px; max-height: 410px; overflow-y: auto; }
+.vlist-row { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; padding: 6px 8px; border-radius: 6px; white-space: nowrap; flex-shrink: 0; }
+.vlist-id { font-size: 10.5px; font-weight: 600; flex-shrink: 0; color: var(--tx-2); }
+.vlist-name { font-size: 11px; color: var(--tx-6); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.vlist-row.on .vlist-name { color: var(--tx-1); font-weight: 500; }
+
+.verify-detail-col { min-width: 0; }
+.verify-detail-card { margin: 0; }
+.vdetail-gwt { margin: 0; font-size: 12px; line-height: 1.7; padding: 10px 12px; }
+.vdetail-gwt .tree-line { padding: 3px 0; }
+.vdetail-act-btn { min-width: 126px; justify-content: center; }
+
+.verify-defects-card { padding: 9px 14px; margin-bottom: 0; }
+</style>
