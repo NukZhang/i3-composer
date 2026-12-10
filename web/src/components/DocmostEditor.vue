@@ -812,6 +812,10 @@ onBeforeUnmount(() => {
 }
 
 .dm-body.is-scrollable {
+  /* 配置 maxHeight 时必须用 flex: 0 0 auto 保持高度为确定值，否则 flex: 1 (flex-basis: 0%)
+     会让子容器 height: 100% 退化为内容高度并被 overflow: hidden 裁切、导致无法滚动（#IL1Y90）。 */
+  flex: 0 0 auto;
+  align-items: stretch;
   overflow: hidden;
 }
 
@@ -819,13 +823,14 @@ onBeforeUnmount(() => {
   flex: 1;
   min-width: 0;
   overflow: auto;
-  overscroll-behavior: contain;
   padding: 22px 16px 36px;
   background: var(--bg-scr);
 }
 
 .dm-body.is-scrollable .dm-canvas {
   height: 100%;
+  max-height: 100%;
+  min-height: 0;
   overflow-y: auto;
 }
 
@@ -840,11 +845,12 @@ onBeforeUnmount(() => {
   min-height: 420px;
   border: 0;
   resize: vertical;
-  overscroll-behavior: contain;
 }
 
 .dm-body.is-scrollable .dm-source {
   height: 100%;
+  max-height: 100%;
+  min-height: 0;
   overflow-y: auto;
   resize: none;
 }
@@ -856,13 +862,14 @@ onBeforeUnmount(() => {
   background: var(--bg-side);
   padding: 12px 8px;
   overflow: auto;
-  overscroll-behavior: contain;
   max-height: 640px;
 }
 
 .dm-body.is-scrollable .dm-outline {
   height: 100%;
-  max-height: none;
+  max-height: 100%;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .dm-outline-h {
