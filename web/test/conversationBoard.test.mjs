@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   BOARD_COLUMNS, boardColumn, cardState, badgesOf, groupColumns, itemChecks, itemTest,
-  admitNote, itemTag, executorOf, relativeTime, factLabel, factDetail,
+  admitMissing, admitNote, itemTag, executorOf, relativeTime, factLabel, factDetail,
 } from '../src/conversationBoard.js';
 
 const state = {
@@ -84,7 +84,11 @@ test('badgesOf：tag > 验收数 > 测试数，最多 3 个', () => {
   const rejectedItem = { id: 'US-13', version: 'C1', admit: { st: 'rejected', reasons: ['目标可断言：验收口径里有 1 条不可判定'] } };
   const rejected = badgesOf(rejectedItem, { ...state, checks: [] });
   const admitBadge = rejected.find((badge) => badge.text.startsWith('准入未过'));
-  assert.equal(admitBadge.text, '准入未过');
+  // 结论后面带检查名（原型里是「准入未过 · 缺数据范围」的写法），理由正文仍不切断。
+  assert.equal(admitBadge.text, '准入未过 · 缺目标可断言');
+  assert.equal(admitBadge.full, '目标可断言：验收口径里有 1 条不可判定');
+  assert.deepEqual(admitMissing({ reasons: ['数据与权限：没说要碰哪些库表', '责任人：缺验收人'] }),
+    ['数据与权限', '责任人']);
   assert.equal(admitNote(rejectedItem), '目标可断言：验收口径里有 1 条不可判定');
   assert.equal(admitNote({ admit: { st: 'admitted', waivers: ['视觉比对未接入'] } }), '放行豁免：视觉比对未接入');
   assert.equal(admitNote({}), '');

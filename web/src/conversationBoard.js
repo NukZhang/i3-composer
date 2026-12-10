@@ -130,9 +130,12 @@ export function badgesOf(item, state) {
   if (!out.length || out.length < 3) {
     const admit = item.admit;
     if (admit && admit.st === 'rejected') {
-      // 标签只留结论；拒绝理由完整放在卡片正文里换行显示（见 admitNote），
-      // 不能像以前那样把一整段理由切在 22 个字——理由断了就判不了。
-      out.push(badge('准入未过', 'err', (admit.reasons || []).join('；')));
+      // 标签写结论 + 缺哪几项（理由的检查名，如「数据与权限」），不切理由正文；
+      // 完整理由放在卡片正文里换行显示（见 admitNote），理由断了就判不了。
+      const missing = admitMissing(admit);
+      // 原型写法是「准入未过 · 缺数据范围」：结论后面点出缺哪几项，理由正文留给卡片正文。
+      out.push(badge('准入未过' + (missing.length ? ' · 缺' + missing.join('、') : ''), 'err',
+        (admit.reasons || []).join('；')));
     } else if (admit && admit.st === 'admitted' && (admit.waivers || []).length) {
       out.push(badge('准入放行 · ' + admit.waivers.length + ' 项豁免', 'warn', admit.waivers.join('；')));
     }
@@ -287,6 +290,16 @@ export function stepStateTone(state) {
     case 'blocked': case 'stopped': return 'err';
     default: return 'gray';
   }
+}
+
+// admitMissing 从拒绝理由里取出检查名（冒号前的短标签，如「数据与权限」）。
+// 理由正文常常是一整段，直接塞进标签就被迫截断；检查名本身短且可枚举，适合放在结论后面。
+export function admitMissing(admit) {
+  const reasons = (admit && admit.reasons) || [];
+  const labels = reasons
+    .map((reason) => String(reason || '').split(/[：:]/)[0].trim())
+    .filter((label) => label && label.length <= 12);
+  return Array.from(new Set(labels));
 }
 
 // admitNote 给出卡片正文里的准入说明：拒绝理由原样返回，由卡片样式自然换行。

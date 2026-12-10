@@ -612,8 +612,12 @@ const gateSummary = computed(() => {
 });
 const stepRows = computed(() => {
   if (detail.status?.steps?.length) {
+    // status.steps 是状态投影，只带状态不带落账时间；时间在原始 steps 的同一序位上，
+    // 按 index 对准后补回，否则六步右侧全空——那正是要拿来核对节奏的证据。
+    const raw = detail.item?.steps || [];
     return detail.status.steps.map((step) => ({
-      index: step.index, title: step.title, state: step.state, at: step.at, isNode: step.isNode,
+      index: step.index, title: step.title, state: step.state,
+      at: step.at || raw[step.index]?.at || '', isNode: step.isNode,
     }));
   }
   if (detail.item?.steps?.length) {
@@ -1038,15 +1042,15 @@ onUnmounted(() => {
                   :class="['tone-' + stepStateTone(step.state), { node: step.isNode }]">
                   <span class="step-dot" aria-hidden="true">{{ branchOf(step) }}</span>
                   <span class="step-title">{{ step.title }}</span>
-                  <span class="step-at muted">{{ step.at || '' }}</span>
+                  <span class="step-at">{{ step.at ? relativeTime(step.at) : '' }}</span>
                 </div>
-                <p v-if="gateSummary" class="small muted plan-gates">{{ gateSummary }}</p>
+                <p v-if="gateSummary" class="small plan-gates">{{ gateSummary }}</p>
                 <div v-if="gateRows.length" class="gate-chips">
                   <span v-for="gate in gateRows" :key="gate.key" class="tag"
                     :class="gate.unknown ? 't-warn' : gate.ok ? 't-ok' : 't-err'"
                     :title="gate.detail">{{ gate.label }}{{ gate.unknown ? ' · 判不了' : gate.ok ? '' : ' · 未过' }}</span>
                 </div>
-                <p v-if="detailCommits.length" class="small muted plan-gates">
+                <p v-if="detailCommits.length" class="small plan-gates">
                   HEAD {{ detailCommits[0].no }}<span v-if="detailCommits[0].digest"> · {{ detailCommits[0].digest.slice(0, 19) }}…</span>
                 </p>
               </div>
@@ -1066,9 +1070,9 @@ onUnmounted(() => {
                   :data-decision="decision.id">
                   <span class="step-dot warn" aria-hidden="true" />
                   <span class="step-title">{{ decision.question }}</span>
-                  <span class="step-at muted">{{ decision.level }} · 待拍板</span>
+                  <span class="step-at">{{ decision.level }} · 待拍板</span>
                 </div>
-                <p class="small muted plan-gates">拍板在「对话」区完成，结论按 ISS-10 落账。</p>
+                <p class="small plan-gates">拍板在「对话」区完成，结论按 ISS-10 落账。</p>
               </div>
             </section>
 
@@ -1100,7 +1104,12 @@ onUnmounted(() => {
 .workspace-topbar h1{ margin:0; font:inherit }
 .workspace-topbar a,.workspace-jumps a{ text-decoration:none }
 .view-toggle{ display:flex; gap:2px; padding:2px; border:1px solid var(--line-a); border-radius:8px; background:var(--bg-chip) }
-.view-toggle .btn{ border:0; background:transparent }
+.view-toggle .btn{ border:1px solid transparent; background:transparent }
+/* 选中态不能用全局 .btn.primary：它的渐变底被这里的 transparent 覆盖后只剩深棕字，
+   深色 1.06:1、浅色 1.11:1（截图里「看板」几乎看不见）。改用 accent-soft 底 + accent-tx2 字，
+   与看板里的分段按钮同一套写法，深 8.1:1 / 浅 4.6:1。 */
+.conversation-workspace .view-toggle .btn.primary{ background:var(--bg-accent-soft2); border-color:var(--line-accent);
+  color:var(--accent-tx2); font-weight:600 }
 
 /* 四栏骨架：图标栏 48 / 导航 200 / 看板或对话 / 详情 360 */
 .wb-shell{ flex:1; min-height:0; display:grid; grid-template-columns:48px 200px minmax(0,1fr) 360px }
@@ -1110,44 +1119,47 @@ onUnmounted(() => {
   align-items:center; gap:3px; padding:10px 0; min-height:0; overflow:auto }
 .wb-rail-item{ position:relative; width:40px; height:46px; display:flex; flex-direction:column; align-items:center;
   justify-content:center; gap:3px; border:1px solid transparent; border-radius:8px; background:transparent;
-  /* 9px 小字在侧栏上最易糊：--tx-7 在浅色下只有 4.4:1，改用 --tx-6 后两套主题都 ≥5.5:1。 */
-  color:var(--tx-6); font-size:9px; line-height:1.2; text-decoration:none; cursor:pointer }
+  /* 9px 小字在侧栏上最易糊：--tx-7/--tx-6 在浅色下只有 4.4–5.7:1，改用 --tx-5 后深 7.8 / 浅 7.4。 */
+  color:var(--tx-5); font-size:9px; line-height:1.2; text-decoration:none; cursor:pointer }
 .wb-rail-item:hover{ color:var(--tx-2); background:var(--bg-hover2) }
 .wb-rail-item.on{ background:var(--bg-card); border-color:var(--line-c); color:var(--tx-0) }
-.wb-rail-item:disabled{ color:var(--tx-10); cursor:not-allowed }
+.wb-rail-item:disabled{ color:var(--tx-5); cursor:not-allowed; opacity:.8 }
 .wb-rail-label{ white-space:nowrap }
+/* 未读徽标上的 9px 数字：深色用页面底色墨（5.4:1），浅色下 --bg-0 是浅灰不可读，
+   改用 --tx-1 深墨（4.5:1）。两处都是既有 token。 */
+body.light .wb-dot{ color:var(--tx-1) }
 .wb-dot{ position:absolute; top:3px; right:5px; min-width:13px; height:13px; border-radius:999px;
-  background:var(--accent-deep); color:var(--bg-top); font-size:9px; display:flex; align-items:center; justify-content:center; padding:0 3px }
+  background:var(--accent-deep); color:var(--bg-0); font-size:9px; display:flex; align-items:center; justify-content:center; padding:0 3px }
 
 .wb-nav{ grid-column:2; background:var(--bg-panel); border-right:1px solid var(--line-1); padding:10px 8px;
   display:flex; flex-direction:column; gap:2px; min-height:0; overflow:auto }
-.wb-group{ display:flex; align-items:center; gap:6px; padding:10px 8px 4px; font-size:10.5px; color:var(--tx-10) }
+.wb-group{ display:flex; align-items:center; gap:6px; padding:10px 8px 4px; font-size:10.5px; color:var(--tx-6) }
 .wb-line{ flex:1; height:1px; background:var(--line-c) }
-.wb-archived{ border:0; background:transparent; color:var(--tx-8); font-size:10.5px; padding:0 4px; cursor:pointer;
+.wb-archived{ border:0; background:transparent; color:var(--tx-5); font-size:10.5px; padding:0 4px; cursor:pointer;
   border-radius:4px; font-variant-numeric:tabular-nums }
 .wb-archived:hover:not(:disabled){ background:var(--bg-el); color:var(--tx-2) }
-.wb-archived:disabled{ color:var(--tx-13); cursor:not-allowed }
+.wb-archived:disabled{ color:var(--tx-5); opacity:.8; cursor:not-allowed }
 .wb-archived[aria-pressed="true"]{ background:var(--bg-sel); color:var(--accent-tx) }
 .wb-row{ display:flex; align-items:center; gap:8px; width:100%; min-height:30px; padding:0 8px; border:1px solid transparent;
   border-radius:6px; background:transparent; color:var(--tx-5); font-size:12.5px; text-align:start; cursor:pointer;
   text-decoration:none }
 .wb-row:hover{ background:var(--bg-hover3); color:var(--tx-2) }
-.wb-row.on{ background:var(--bg-sel); color:var(--accent-tx) }
-.wb-count{ margin-left:auto; font-size:10.5px; color:var(--tx-11); font-variant-numeric:tabular-nums }
+.wb-row.on{ background:var(--bg-sel); color:var(--accent-tx2) }
+.wb-count{ margin-left:auto; font-size:10.5px; color:var(--tx-5); font-variant-numeric:tabular-nums }
 .wb-row.on .wb-count{ color:var(--tx-6) }
 .wb-proj-row{ display:flex; align-items:center }
 .wb-proj{ display:flex; align-items:center; gap:7px; width:100%; min-height:30px; padding:0 8px; border:1px solid transparent;
   border-radius:6px; background:transparent; color:var(--tx-5); font-size:12px; cursor:pointer; text-align:start }
 .wb-proj:hover{ background:var(--bg-hover3); color:var(--tx-2) }
-.wb-proj-row.on .wb-proj{ background:var(--bg-sel); color:var(--accent-tx) }
+.wb-proj-row.on .wb-proj{ background:var(--bg-sel); color:var(--accent-tx2) }
 .wb-swatch{ width:7px; height:7px; border-radius:2px; background:var(--info); flex:0 0 auto }
 .wb-proj-name{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-.wb-archived-tag{ font-size:9.5px; color:var(--tx-9); border:1px solid var(--line-g); border-radius:4px; padding:0 4px }
-.wb-chev{ margin-left:4px; color:var(--tx-10); display:inline-flex; transition:transform .15s }
+.wb-archived-tag{ font-size:9.5px; color:var(--tx-5); border:1px solid var(--line-g); border-radius:4px; padding:0 4px }
+.wb-chev{ margin-left:4px; color:var(--tx-6); display:inline-flex; transition:transform .15s }
 .wb-chev.open{ transform:rotate(90deg) }
 .wb-unit-row{ padding-left:20px; font-size:11.5px }
 .wb-unit-name{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-.wb-hint{ padding:4px 10px; font-size:11px; color:var(--tx-11) }
+.wb-hint{ padding:4px 10px; font-size:11px; color:var(--tx-5) }
 .wb-hint-sub{ padding-left:20px }
 .wb-link{ color:var(--tx-5) }
 
@@ -1157,9 +1169,9 @@ onUnmounted(() => {
 .board{ flex:1; min-height:0; display:flex; flex-direction:column; background:var(--bg-0) }
 .board-head{ display:flex; align-items:center; gap:10px; padding:12px 14px 10px; flex-wrap:wrap }
 .board-head h2{ margin:0; font-size:14px; font-weight:650; color:var(--tx-1) }
-.board-count{ white-space:nowrap }
+.board-count{ white-space:nowrap; color:var(--tx-5) }
 .board-seg{ display:flex; border:1px solid var(--line-h); border-radius:999px; overflow:hidden; background:var(--bg-card) }
-.seg-btn{ border:0; background:transparent; height:24px; padding:0 10px; font-size:11px; color:var(--tx-8); cursor:pointer }
+.seg-btn{ border:0; background:transparent; height:24px; padding:0 10px; font-size:11px; color:var(--tx-5); cursor:pointer }
 .seg-btn:hover{ color:var(--tx-2) }
 .seg-btn.on{ background:var(--bg-accent-soft2); color:var(--accent-tx2); font-weight:600 }
 .board-error{ margin:0 14px 8px; padding:8px 10px; border-radius:7px; background:var(--bg-err-soft); border:1px solid var(--line-err); color:var(--err); font-size:11.5px }
@@ -1186,28 +1198,34 @@ onUnmounted(() => {
 .board-card:focus-visible{ outline:2px solid var(--accent); outline-offset:1px }
 .card-top{ display:flex; align-items:center; gap:6px; font-size:10.5px; color:var(--tx-8); min-width:0 }
 .card-id{ color:var(--tx-5); font-size:11px }
-.card-kind{ font-size:9.5px; color:var(--tx-10); border:1px solid var(--line-e); border-radius:4px; padding:0 4px }
+.card-kind{ font-size:9.5px; color:var(--tx-5); border:1px solid var(--line-e); border-radius:4px; padding:0 4px }
 .card-state{ margin-left:auto; display:inline-flex; align-items:center; gap:4px; font-size:10px; white-space:nowrap; color:var(--tx-8) }
 .state-dot{ width:6px; height:6px; border-radius:50%; background:currentColor }
-.card-state.tone-ok{ color:var(--ok) }
-.card-state.tone-warn{ color:var(--warn) }
-.card-state.tone-err{ color:var(--err) }
-.card-state.tone-info{ color:var(--info) }
-.card-state.tone-gray{ color:var(--tx-9) }
+.card-state.tone-ok{ color:var(--ok-tx) }
+.card-state.tone-warn{ color:var(--warn-2) }
+.card-state.tone-err{ color:var(--err-2) }
+.card-state.tone-info{ color:var(--info-2) }
+.card-state.tone-gray{ color:var(--tx-6) }
 .card-title{ margin:6px 0 8px; font-size:12.5px; font-weight:600; line-height:1.4; color:var(--tx-1); overflow-wrap:anywhere }
-.card-foot{ display:flex; align-items:center; gap:6px; font-size:10.5px; color:var(--tx-7); min-width:0 }
+.card-foot{ display:flex; align-items:center; gap:6px; font-size:10.5px; color:var(--tx-5); min-width:0 }
 .card-avatar{ width:17px; height:17px; border-radius:50%; background:var(--bg-avatar); border:1px solid var(--line-avatar);
   color:var(--tx-3); display:flex; align-items:center; justify-content:center; font-size:9px; font-weight:600; flex:0 0 auto }
 .card-exec{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-.card-time{ margin-left:auto; color:var(--tx-11); white-space:nowrap }
+.card-time{ margin-left:auto; color:var(--tx-5); white-space:nowrap }
 .card-badges{ display:flex; flex-wrap:wrap; gap:4px; margin-top:7px; min-width:0 }
 /* 准入理由常常一整句：标签在卡片里最多占两行并正常换行，超出两行的仍在 title 上给全文，
    不能像以前那样用省略号把「准入未过 · …」切成半句——理由断了就判不了。 */
 .card-badges .tag{ font-size:9.5px; padding:1px 6px; display:inline-block; max-width:100%;
   white-space:normal; overflow-wrap:anywhere; vertical-align:middle; line-height:1.35 }
 /* 准入理由整段放正文里换行显示，标签只写结论；两套主题都用弱化但可读的 --tx-7。 */
-.card-note{ margin:6px 0 0; font-size:10px; line-height:1.4; color:var(--tx-7);
-  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow:hidden;
+/* 卡片胶囊是判断依据：浅色 soft 底上 --ok/--warn/--err 只有 4.0–4.3:1，改用各自的
+   -tx / -2 深档（≥4.5）；深色下这些档位更亮，不会变糊。 */
+.card-badges .tag.t-ok{ color:var(--ok-tx) }
+.card-badges .tag.t-warn{ color:var(--warn-2) }
+.card-badges .tag.t-err{ color:var(--err-2) }
+.card-badges .tag.t-gray{ color:var(--tx-5) }
+.card-note{ margin:6px 0 0; font-size:10px; line-height:1.4; color:var(--tx-6);
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; line-clamp:3; overflow:hidden;
   overflow-wrap:anywhere }
 
 /* 右侧详情 */
@@ -1216,25 +1234,26 @@ onUnmounted(() => {
 .detail-empty{ padding:24px 6px; display:grid; gap:5px; text-align:center }
 .detail-empty p{ margin:0 }
 .detail-meta{ display:flex; align-items:center; gap:5px; flex-wrap:wrap }
-.detail-time{ margin-left:auto; color:var(--tx-11) }
+.detail-time{ margin-left:auto; color:var(--tx-5) }
 .detail-title{ margin:7px 0 9px; font-size:15px; line-height:1.3; font-weight:650; color:var(--tx-1); overflow-wrap:anywhere }
 .detail-pills{ display:flex; flex-wrap:wrap; gap:5px; margin-bottom:11px }
 .pill{ display:inline-flex; align-items:center; gap:4px; min-height:22px; padding:0 8px; border-radius:999px;
-  border:1px solid var(--line-g); background:var(--bg-card); color:var(--tx-6); font-size:10.5px; white-space:nowrap }
-.pill.t-ok{ background:var(--bg-ok-soft3); color:var(--ok); border-color:var(--line-ok3) }
-.pill.t-warn{ background:var(--bg-warn-soft); color:var(--warn); border-color:var(--line-warn2) }
+  border:1px solid var(--line-g); background:var(--bg-card); color:var(--tx-5); font-size:11px; white-space:nowrap }
+.pill.t-ok{ background:var(--bg-ok-soft3); color:var(--ok-tx); border-color:var(--line-ok3) }
+.pill.t-warn{ background:var(--bg-warn-soft); color:var(--warn-2); border-color:var(--line-warn2) }
 .pill.t-err{ background:var(--bg-err-soft3); color:var(--err); border-color:var(--line-err3) }
 .pill.t-info{ background:var(--bg-info-soft); color:var(--info); border-color:var(--line-info) }
 .pill.t-accent{ background:var(--bg-accent-soft2); color:var(--accent-tx2); border-color:var(--line-accent) }
-.pill.t-gray{ background:var(--bg-gray); color:var(--tx-8); border-color:var(--line-g) }
+.pill.t-gray{ background:var(--bg-gray); color:var(--tx-5); border-color:var(--line-g) }
 .detail-body{ margin-bottom:12px; line-height:1.6; color:var(--tx-4); overflow-wrap:anywhere }
+.detail-body .muted{ color:var(--tx-5) }
 .detail-body p{ margin:0 0 3px }
 .detail-body b{ color:var(--tx-2); font-weight:600 }
-.detail-reason{ color:var(--warn) }
+.detail-reason{ color:var(--warn-2) }
 .detail-sec{ margin-bottom:14px }
 .sec-head{ display:flex; align-items:center; gap:6px; margin-bottom:7px }
 .sec-head h4{ margin:0; font-size:11.5px; font-weight:600; color:var(--tx-2b) }
-.sec-head .small{ margin-left:auto; color:var(--tx-10) }
+.sec-head .small{ margin-left:auto; color:var(--tx-5) }
 .detail-feed{ display:flex; flex-direction:column; gap:7px; max-height:220px; overflow:auto; padding-right:2px }
 .feed-row{ display:flex; gap:7px; align-items:flex-start; font-size:11px; color:var(--tx-5) }
 .feed-avatar{ flex:0 0 auto; width:17px; height:17px; border-radius:50%; background:var(--bg-avatar);
@@ -1242,7 +1261,7 @@ onUnmounted(() => {
 .feed-main{ flex:1; min-width:0; line-height:1.5; overflow-wrap:anywhere }
 .feed-main b{ color:var(--tx-2); font-weight:600 }
 .feed-detail{ margin-left:3px }
-.feed-time{ flex:0 0 auto; font-size:10px; color:var(--tx-11); white-space:nowrap }
+.feed-time{ flex:0 0 auto; font-size:10px; color:var(--tx-5); white-space:nowrap }
 
 .detail-plan{ border:1px solid var(--line-c); border-radius:9px; background:var(--bg-card); padding:9px 11px }
 .plan-head{ display:flex; align-items:center; justify-content:space-between; gap:8px; color:var(--tx-6); margin-bottom:5px }
@@ -1250,16 +1269,22 @@ onUnmounted(() => {
 .plan-step:first-of-type{ border-top:0 }
 .step-dot{ width:12px; height:12px; border-radius:50%; border:1px solid var(--line-g); background:var(--bg-card);
   display:flex; align-items:center; justify-content:center; font-size:9px; color:var(--tx-9); flex:0 0 auto }
-.plan-step.tone-ok .step-dot{ background:var(--bg-ok-soft3); border-color:var(--line-ok3); color:var(--ok) }
+.plan-step.tone-ok .step-dot{ background:var(--bg-ok-soft3); border-color:var(--line-ok3); color:var(--ok-tx);
+  font-weight:700; font-size:10px }
 .plan-step.tone-info .step-dot{ background:var(--bg-info-soft); border-color:var(--line-info); color:var(--info) }
 .plan-step.tone-err .step-dot{ background:var(--bg-err-soft3); border-color:var(--line-err3); color:var(--err) }
 .plan-step.node{ color:var(--tx-2) }
-.plan-step.node .step-dot{ border-color:var(--accent); color:var(--accent) }
+.plan-step.node .step-dot{ border-color:var(--accent); color:var(--accent-tx2) }
 .step-title{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-.step-at{ margin-left:auto; font-size:10px; white-space:nowrap }
-.plan-gates{ margin:6px 0 0; font-size:10.5px; color:var(--tx-10) }
+.step-at{ margin-left:auto; font-size:10px; color:var(--tx-5); white-space:nowrap }
+.plan-gates{ margin:6px 0 0; font-size:10.5px; color:var(--tx-5) }
 .gate-chips{ display:flex; flex-wrap:wrap; gap:4px; margin-top:6px }
-.gate-chips .tag{ font-size:9.5px }
+.gate-chips .tag{ font-size:10px }
+/* 9.5px 的门禁胶囊是判断依据：浅色下 --ok/--err/--warn 在 soft 底上只有 4.0–4.3:1，
+   改用各自的 -tx / -2 深色档（≥4.5），深色随之更清楚。 */
+.gate-chips .tag.t-ok{ color:var(--ok-tx) }
+.gate-chips .tag.t-warn{ color:var(--warn-2) }
+.gate-chips .tag.t-err{ color:var(--err-2) }
 .step-dot.warn{ border-color:var(--warn); background:var(--bg-warn-soft) }
 .decision-row .step-title{ white-space:normal; color:var(--tx-3) }
 
