@@ -76,8 +76,10 @@ type Server struct {
 	sshSIT              *sshSITTarget
 	unitRegistryMu      sync.Mutex
 	activeWorkers       map[string]bool   // 本进程内正在处理的模型请求。
-	reworkMu            sync.Mutex        // 保护 aiReworkStages
-	aiReworkStages      map[string]string // key=pbc+":"+itemID，记录 AI 自动整改闭环当前阶段。
+	reworkMu            sync.Mutex                      // 保护 aiReworkStages
+	aiReworkStages      map[string]string               // key=pbc+":"+itemID，记录 AI 自动整改闭环当前阶段。
+	checkReviewMu       sync.Mutex                      // 保护 checkReviewStatus
+	checkReviewStatus   map[string]*checkAIReviewStatus // key=pbc，记录验证页 AI 协助预审实时进度。
 }
 
 func NewServer(log *store.Store, d *dapr.Client, sess *Sessions, comp string) *Server {
@@ -85,7 +87,7 @@ func NewServer(log *store.Store, d *dapr.Client, sess *Sessions, comp string) *S
 		Exec: &agentexec.Exec{}, agentInvokeDigest: agentInvokeVerifier(os.Getenv("I3_AGENT_INVOKE_TOKEN_SHA256")),
 		strictTestReleases: os.Getenv("I3_RELEASE_TEST_REQUIRE_GIT_REVIEW") == "1",
 		subs:               map[chan string]struct{}{}, activeWorkers: map[string]bool{},
-		aiReworkStages: map[string]string{}}
+		aiReworkStages: map[string]string{}, checkReviewStatus: map[string]*checkAIReviewStatus{}}
 }
 
 // wfName 是本实例使用的 workflow 名；没配就用默认名。
@@ -266,7 +268,9 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/agents/{id}/trial", s.wrap(s.agentTrial))
 	m.HandleFunc("POST /api/agents/{id}/cases", s.wrap(s.agentCase))
 	m.HandleFunc("POST /api/agents/{id}/kb/{idx}/dispatch", s.wrap(s.kbDispatch))
-	// v2.5：真人验收台
+	// v2.5：真人验收台；#IL1ZDQ 新增 AI 协助预审与批量采纳
+	m.HandleFunc("POST /api/checks/ai-review", s.wrap(s.checkAIReview))
+	m.HandleFunc("POST /api/checks/batch-decide", s.wrap(s.checkBatchDecide))
 	m.HandleFunc("POST /api/checks/{id}/decide", s.wrap(s.checkDecide))
 	m.HandleFunc("POST /api/units/{id}/chat", s.wrap(s.verifyChat))
 	// v2.6：pubsub 收发。/dapr/subscribe 是 sidecar 问订阅的地方；

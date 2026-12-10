@@ -130,6 +130,8 @@ type stateView struct {
 	// Invalidated 说明工作区里的未提交草稿让 HEAD 的哪些证据失效（#IL0GEU）。
 	// 没有草稿时不出现：此时旧证据仍然对得上 HEAD，不该被当成失效。
 	Invalidated *invalidatedEvidence `json:"invalidated,omitempty"`
+	// CheckAIReviewStatus 反映验证页 AI 协助预审的后台进度（#IL1ZDQ）。
+	CheckAIReviewStatus *checkAIReviewStatus `json:"checkAiReviewStatus,omitempty"`
 }
 
 // invalidatedEvidence 是「旧证据不再代表当前工作区」的一份结论。
@@ -146,6 +148,12 @@ type invalidatedEvidence struct {
 func (s *Server) stateWithAgent(ctx context.Context, v *store.View) (stateView, error) {
 	sv := stateView{View: v}
 	sv.SpecHead = projectSpecHead(v)
+	sv.CheckAIReviewStatus = s.getCheckAIReviewStatus(v.PBC)
+	// 新提交产生后若 AI 预审仍停在旧提交，不向页面暴露过期的预审结果。
+	if len(v.Commits) > 0 && v.CheckCommit != "" && v.CheckAIReviewCommit != v.CheckCommit {
+		v.CheckAIReviews = nil
+		v.CheckAIReviewCommit = ""
+	}
 	// 经 pub/sub 收到的事件：附在视图上，页面能看见「事件真的回来了」。
 	sv.Events = s.eventsFor(ctx, v.PBC)
 	// 单元构成以 units 日志（注册表）为准：PBC 自己的日志可能早于 v2.3，

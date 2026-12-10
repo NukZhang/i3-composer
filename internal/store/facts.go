@@ -100,9 +100,10 @@ const (
 
 	// v2.5/v2.6：真人验收台。清单、判定、bug 与验收对话全部进账本，
 	// 因为「验过了」本身就是一条事实，不能只活在前端内存里。
-	FactCheckDefined = "check.defined"
-	FactCheckDecided = "check.decided"
-	FactDefect       = "defect.created"
+	FactCheckDefined    = "check.defined"
+	FactCheckDecided    = "check.decided"
+	FactCheckAIReviewed = "check.ai.reviewed"
+	FactDefect          = "defect.created"
 	// FactDefectFixed 是「某缺陷由某次提交修复」的关系事实（#137）。
 	//
 	// 独立成一条事实、而不是往 commit.created 里塞 fixes：旧账本无需改写，

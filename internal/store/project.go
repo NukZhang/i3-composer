@@ -39,13 +39,15 @@ type View struct {
 	// Events 是通过 pub/sub 收到的事件：收发闭环的证据。
 	Events []EventRecord `json:"events,omitempty"`
 
-	// v2.5/v2.6：真人验收台的清单、判定、bug 与对话。
-	Checks         []domain.Check `json:"checks,omitempty"`
-	CheckCommit    string         `json:"checkCommit,omitempty"`
-	commitChecks   []domain.Check
-	checkDecisions map[string]checkDecision
-	Defects        []domain.Defect `json:"defects,omitempty"`
-	Chats          []VerifyChat    `json:"chats,omitempty"`
+	// v2.5/v2.6：真人验收台的清单、判定、bug 与对话；#IL1ZDQ 新增 AI 协助预审记录（按 HEAD 提交绑定）。
+	Checks              []domain.Check                  `json:"checks,omitempty"`
+	CheckCommit         string                          `json:"checkCommit,omitempty"`
+	CheckAIReviews      map[string]domain.CheckAIReview `json:"checkAiReviews,omitempty"`
+	CheckAIReviewCommit string                          `json:"checkAiReviewCommit,omitempty"`
+	commitChecks        []domain.Check
+	checkDecisions      map[string]checkDecision
+	Defects             []domain.Defect `json:"defects,omitempty"`
+	Chats               []VerifyChat    `json:"chats,omitempty"`
 
 	// GateEvals 是历次打 tag 时算出的那组闸。它是「当时」的证据，
 	// 不是按今天的账本重算的结果——重算给的永远是现在。
@@ -53,6 +55,16 @@ type View struct {
 
 	// LastRepoSync 是最近一次写入远端 Git 仓库（含默认托管 GitLab）的真实回执。
 	LastRepoSync *RepoSyncRecord `json:"lastRepoSync,omitempty"`
+}
+
+// CheckAIReviewBatch 是单批 AI 协助预审 AT 清单的账本事实载体（#IL1ZDQ）。
+type CheckAIReviewBatch struct {
+	Commit  string                 `json:"commit"`
+	Model   string                 `json:"model,omitempty"`
+	At      string                 `json:"at,omitempty"`
+	By      string                 `json:"by,omitempty"`
+	Scope   string                 `json:"scope,omitempty"`
+	Reviews []domain.CheckAIReview `json:"reviews"`
 }
 
 // RepoSyncRecord 记录一次真实的远端 Git 提交回执，供界面展示与核对。
@@ -1244,6 +1256,32 @@ func apply(v *View, f Fact) error {
 			decision.lastFailure = f.Seq
 		}
 		v.checkDecisions[p.ID] = decision
+
+	case FactCheckAIReviewed:
+		var p CheckAIReviewBatch
+		if err := dec(&p); err != nil {
+			return err
+		}
+		if p.Commit != "" && len(v.Commits) > 0 && v.Commits[0].No != p.Commit {
+			break // 旧提交的 AI 预审不污染新 HEAD。
+		}
+		if v.CheckAIReviews == nil || v.CheckAIReviewCommit != p.Commit {
+			v.CheckAIReviews = make(map[string]domain.CheckAIReview, len(p.Reviews))
+			v.CheckAIReviewCommit = p.Commit
+		}
+		for _, rev := range p.Reviews {
+			if strings.TrimSpace(rev.ID) == "" {
+				continue
+			}
+			rev.Verdict = domain.NormalizeCheckAIVerdict(rev.Verdict)
+			if rev.Model == "" {
+				rev.Model = p.Model
+			}
+			if rev.At == "" {
+				rev.At = p.At
+			}
+			v.CheckAIReviews[rev.ID] = rev
+		}
 
 	case FactDefect:
 		var d domain.Defect

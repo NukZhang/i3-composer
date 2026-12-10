@@ -32,7 +32,38 @@ const (
 	CheckPass = "pass"
 	CheckFail = "fail"
 	CheckTodo = "todo"
+
+	// AI 协助预审三态结论（#IL1ZDQ）：
+	// 缺少足够代码/测试/运行证据时必须输出 CheckAIVerdictUnknown（页面显示「判不了」），
+	// 严禁无依据默认判通过；最终打 tag 仍归人把关。
+	CheckAIVerdictPass    = "pass"
+	CheckAIVerdictFail    = "fail"
+	CheckAIVerdictUnknown = "unknown"
 )
+
+// CheckAIReview 是 AI 对单条 AT 验收项的协助预审建议及真实依据。
+type CheckAIReview struct {
+	ID       string `json:"id"`
+	Verdict  string `json:"verdict"`            // pass | fail | unknown
+	Reason   string `json:"reason"`             // 简明预审结论
+	Evidence string `json:"evidence,omitempty"` // 命中的代码文件、接口、单测名或缺失点
+	BugTitle string `json:"bugTitle,omitempty"` // fail 时自动预填的 Bug 标题
+	BugSteps string `json:"bugSteps,omitempty"` // fail 时自动预填的复现/缺失说明
+	Model    string `json:"model,omitempty"`
+	At       string `json:"at,omitempty"`
+}
+
+// NormalizeCheckAIVerdict 把模型输出归一化到严格三态；任何无法识别的值统一回落 unknown（判不了）。
+func NormalizeCheckAIVerdict(raw string) string {
+	switch raw {
+	case CheckAIVerdictPass, "PASS", "通过", "建议通过":
+		return CheckAIVerdictPass
+	case CheckAIVerdictFail, "FAIL", "不通过", "建议不通过":
+		return CheckAIVerdictFail
+	default:
+		return CheckAIVerdictUnknown
+	}
+}
 
 // CheckBlock 说明验收清单凭什么挡住打 tag。返回空串表示放行。
 //
