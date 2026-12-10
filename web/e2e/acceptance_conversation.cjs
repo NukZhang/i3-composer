@@ -101,6 +101,9 @@ async function productionRoute(browser) {
     await page.goto(base);
     await page.getByRole('link', { name: '打开对话工作台' }).click();
     assert.equal(new URL(page.url()).pathname, '/conversation');
+    // 工作台默认落在看板；对话本体仍是同一个路由，由视图切换（或 ?view=chat）进入。
+    await page.locator('.board-cols').waitFor();
+    await page.getByRole('group', { name: '工作台视图' }).getByRole('button', { name: '对话' }).click();
     await page.getByRole('heading', { name: '与 SuperAgent 的对话' }).waitFor();
     assert.equal(await page.locator('.mods, .sidebar, .rpane, textarea').count(), 0);
     for (const text of ['Worker 作业尚未接入。', '当前会话未关联 Git 基线。']) {
@@ -121,7 +124,7 @@ async function productionRoute(browser) {
     assert.equal((await legacy.json()).error, '平台员工尚未配置模型');
     pass('独立入口、返回、双主题刷新与旧 Agent 工厂导航');
 
-    await page.goto(`${base}/conversation`);
+    await page.goto(`${base}/conversation?view=chat`);
     const refused = page.waitForResponse(r => new URL(r.url()).pathname === '/api/sessions');
     await page.getByRole('button', { name: '新建会话' }).click();
     assert.equal((await refused).status(), 403);

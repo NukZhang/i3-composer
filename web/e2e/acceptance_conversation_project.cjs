@@ -39,6 +39,8 @@ const {
     const expectedLink = '/conversation?' + new URLSearchParams({ project: CONVERSATION_PROJECT });
     await page.locator(`a[href="${expectedLink}"]`).click();
     assert.equal(new URL(page.url()).searchParams.get('project'), CONVERSATION_PROJECT);
+    // 入口默认落在看板；Project 会话入口要显式切到「对话」视图才能新建 Goal。
+    await page.getByRole('group', { name: '工作台视图' }).getByRole('button', { name: '对话' }).click();
     const goalPath = '/api/projects/' + encodeURIComponent(CONVERSATION_PROJECT) + '/goals';
     const creation = page.waitForResponse(r => new URL(r.url()).pathname === goalPath);
     await page.getByRole('button', { name: '新建 Goal' }).click();
