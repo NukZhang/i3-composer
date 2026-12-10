@@ -2,12 +2,49 @@ package dapr
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 )
+
+func TestCreateStateAcknowledgesCASWithoutReadingETag(t *testing.T) {
+	created := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1.0/state/statestore" {
+			t.Error("只需写入 CAS 成功，不需要重新 GET 取 ETag")
+			w.WriteHeader(http.StatusGatewayTimeout)
+			return
+		}
+		var items []struct {
+			Key     string
+			ETag    string
+			Options map[string]string
+		}
+		if err := json.NewDecoder(r.Body).Decode(&items); err != nil || len(items) != 1 ||
+			items[0].Key != "fixture" || items[0].ETag != "0" || items[0].Options["concurrency"] != ConcurrencyFirstWrite {
+			t.Error("只有尚未创建的写入标记才能成功")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if created {
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+		created = true
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	client := New(server.URL)
+	if err := client.CreateState(t.Context(), "statestore", "fixture", "value"); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.CreateState(t.Context(), "statestore", "fixture", "value"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("重复领取写入权 = %v", err)
+	}
+}
 
 // Unreachable 只认「连不上 / 暂时不可用」；业务错误（etag 冲突、参数错）不能被它吞成重试。
 func TestUnreachableOnlyForTransportAndTransient(t *testing.T) {

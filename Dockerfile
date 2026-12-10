@@ -49,7 +49,7 @@ ARG APK_MIRROR=https://mirrors.aliyun.com/alpine
 WORKDIR /app
 # 预装 JDK 21 与 Maven，使容器原生支持 AD 声明的 Java Spring Boot 3 + Vue 3 项目构建与真跑测试（#IL1PPO）。
 RUN sed -i "s|https://dl-cdn.alpinelinux.org/alpine|${APK_MIRROR}|" /etc/apk/repositories \
-    && apk add --no-cache openjdk21 maven
+    && apk add --no-cache openjdk21 maven git
 ENV JAVA_HOME=/usr/lib/jvm/java-21-openjdk \
     MAVEN_OPTS="-Xmx384m"
 COPY --from=go-build /usr/local/go /usr/local/go

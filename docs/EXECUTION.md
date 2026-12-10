@@ -65,6 +65,18 @@ Backlog 自动 Go 测试由可信的 Linux Docker Engine 运行。启用前将�
 
 常规 Go 测试与 Backlog 自动 Go 测试共用上述镜像和 socket。TypeScript 测试通过 `DELIVERY_TEST_NODE_IMAGE` 使用同一可信 Engine 上预装的镜像，可选仓库 `Dockerfile` 的 `app` 产物。镜像须提供 `/usr/local/bin/node`、`/app/toolchains/node24` 和 `timeout`。Node、TypeScript、类型声明版本和锁文件摘要须匹配批准方案。测试编译和执行在容器内合计最多 100 秒。建议用镜像 ID 或带摘要的引用定位两个镜像。TypeScript 在沙箱中完成测试编译与测试运行，工作流把实际测试容器 ID 写入测试事实。缺少可信 Engine 或预装镜像时，常规交付停止在测试阶段。
 
+### Gitee 任务分支提交（IL1QXP）
+
+部署端在 `I3_GITEE_WRITE_TARGET` 指定单个授权目标。例如 `{"project":"p-example","repo":"team/example","repoId":42,"branch":"i3/unit/1.0.1","credentialId":"gc-example"}`。项目必须绑定同一个公开仓库和凭据，仓库要保留独立的默认分支。普通的公开仓库绑定继续提供静态读取。
+
+已签工作台会话调用现有的 `POST /api/projects/{id}/repo/commit`，明确传入授权的 `branch`、提交说明、文件和 `Idempotency-Key` 请求头。首次提交用项目记录的当前基线作父提交，要求目标引用尚不存在。更新已有任务分支时，将该任务分支绑定并读取为项目基线，使用新幂等键从记录的精确 SHA 发起新操作。此入口是显式人工操作，AutoPR 关闭时交付流水线继续零仓库写入。Git 命令在私有临时裸仓库中运行，应用镜像提供 Git HTTPS 客户端。
+
+绑定凭据须同时能通过固定 Gitee OpenAPI 的账号、公开仓库及提交读取和同一仓库的 Git HTTPS 写授权。Git 隔离宿主机凭据助手和 Git 配置，并在写入前进行 dry-run。出现 403 时核对凭据授权和分支保护。出现 409 时核对远端分支和记录的基线。Git 发送前用 Dapr ETag 领取一次写入权。领取后若结果不确定，使用原键和原参数只回读候选 SHA，分支被删除或退回原基线时仍会提示结果不确定。需要重新提交时，先等待旧请求结束，核对 Gitee 任务分支和相关提交，确认旧写入已经停止且未生效，再读取基线并使用新键发起新操作。不同意图各有对应的提交 SHA。只有仓库身份、分支头、提交及父 SHA 完成回读才登记 `project.repo.committed`。
+
+应用返回 502 时不携带候选 SHA。确认旧写入已经停止且确需人工核对时，由部署管理员在相应环境的 Dapr 状态存储中只读查询执行标记。状态键由原样账本前缀、`gitee/repo/commit/` 和幂等操作摘要拼接。摘要为对 Go `json.Marshal` 编码的四元素数组 `[项目 ID, 仓库数字 ID, 任务分支, 去除两端空白的原幂等键]` 计算的 SHA-256 十六进制值。用标记中的 `candidate` 和 `baseSha` 核对固定 Gitee 仓库的目标分支、候选提交和唯一父提交。证据仍无法闭合时，保留原键和结果不确定状态。
+
+Git 的原子校验覆盖单个目标引用。部署期间管理员应保留仓库数字 ID、路径和独立的默认分支，并禁止将任务分支设为默认分支。仓库重命名、同名重建和调整默认分支应安排在任务提交停用后。开通前核对 Gitee 仓库数字 ID、API 与 Git HEAD 返回的默认分支，并通过 Gitee 分支保护限制默认分支的写入主体。应用在推送前和回读时重新核对仓库及默认分支。Gitee 的引用更新和管理配置属于独立操作。
+
 ### 本机合成 Git 工作区试点
 
 `Pipeline.RunGitWorktreePilot` 接收本机合成 Git bundle、作业 ID 和预期的完整 SHA-1 提交 ID。在专用本机引擎上配置 `BACKLOG_TEST_DOCKER_SOCKET`，并以 `I3_GIT_WORKTREE_PILOT_IMAGE` 指定预装 Linux 镜像的完整 ID。镜像提供 `/bin/sh`、支持 `-c` 字节计数的 `head`、Git 和 `/usr/local/go/bin/go`，且不声明卷。试点使用断网容器和私有临时目录。

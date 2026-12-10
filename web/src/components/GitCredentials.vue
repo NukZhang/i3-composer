@@ -107,6 +107,6 @@ watch(can, load, { immediate: true });
       </div>
       <button class="btn small primary" :disabled="saving" @click="save">{{ saving ? '保存中…' : '保存凭据' }}</button>
     </div>
-    <div class="small muted" style="margin-top: 6px">{{ gitee ? '令牌仅发送给 Gitee.com 官方 API，用于检查连接和静态读取已确认公开的仓库。' : 'GitLab 需填实例地址。GitHub 默认 api.github.com。' }} 服务端未配置 <code>I3_SECRET_KEY</code> 时拒绝保存。</div>
+    <div class="small muted" style="margin-top: 6px">{{ gitee ? '令牌用于 Gitee.com 官方 API 的连接检查和公开仓库读取。部署端授权任务分支写入时，同一令牌还用于该仓库的 Gitee Git HTTPS。' : 'GitLab 需填实例地址。GitHub 默认 api.github.com。' }} 服务端未配置 <code>I3_SECRET_KEY</code> 时拒绝保存。</div>
   </div>
 </template>

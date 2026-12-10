@@ -265,7 +265,7 @@ func (s *Server) commitProjectRepo(w http.ResponseWriter, r *http.Request, c req
 		return fmt.Errorf("%w：项目还没有绑定仓库", errBadRequest)
 	}
 	if binding.Provider == gitcred.GiteeProvider {
-		return fmt.Errorf("%w：%w", errBadRequest, gitcred.ErrGiteeReadOnly)
+		return s.commitGiteeProjectRepo(w, r, c, *binding, in.Branch, in.Message, in.Files)
 	}
 	_, baseURL, token, err := s.credentialFor(r.Context(), binding.CredentialID)
 	if err != nil {

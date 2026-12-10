@@ -72,6 +72,7 @@ func DefaultBranch(ctx context.Context, client *http.Client, ref Ref) (string, e
 }
 
 type repositoryMetadata struct {
+	ID            int64  `json:"id"`
 	DefaultBranch string `json:"default_branch"`
 	EmptyRepo     *bool  `json:"empty_repo"`
 	FullName      string `json:"full_name"`

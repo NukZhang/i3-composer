@@ -130,6 +130,9 @@ func run() error {
 	if err := srv.ConfigureGitLabSIT(); err != nil {
 		return err
 	}
+	if err := srv.ConfigureGiteeWrite(os.Getenv("I3_GITEE_WRITE_TARGET")); err != nil {
+		return err
+	}
 	srv.PrototypeRenderSocket = os.Getenv("PROTOTYPE_RENDER_SOCKET")
 	srv.WebDir = webDir
 	srv.WorkerModel = workerModel

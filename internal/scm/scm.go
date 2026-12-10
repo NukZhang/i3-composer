@@ -19,7 +19,7 @@ import (
 // Git 仓库访问（#229）。
 //
 // 支持 GitHub 与 GitLab：项目可绑定一个仓库，把一组代码文件提交到指定分支，
-// 或先验证仓库可访问、凭据有权限。Gitee 只读取明确公开的仓库。
+// 或先验证仓库可访问、凭据有权限。Gitee 提交由明确授权的任务入口传入锁定的基线。
 // 凭据由 internal/gitcred 解密后传入，这里不落盘。
 
 // Ref 是一次仓库访问需要的上下文。
@@ -42,6 +42,15 @@ type CommitRequest struct {
 	// 「分支不存在」失败。GitHub 没有「从 A 推一个新分支」的快捷接口，只能先取
 	// 目标分支头部、以它为父提交建新提交、再创建引用；GitLab 用 start_branch 一次完成。
 	ForkFrom string
+
+	// Gitee 使用绑定时确认的仓库身份，以及写入前落链的父提交和日期。
+	GiteeRepoID int64
+	BaseSHA     string
+	CommitDate  string
+	OperationID string
+	VerifiedSHA string
+	AttemptSHA  string
+	ClaimPush   func(context.Context, string) error
 }
 
 func (r Ref) apiBase() (string, error) {
@@ -212,7 +221,7 @@ func (r Ref) repositoryURL() (string, error) {
 
 // Commit 把文件提交到分支，返回新提交的 SHA。
 func Commit(ctx context.Context, client *http.Client, req CommitRequest) (string, error) {
-	if req.Provider == gitcred.GiteeProvider {
+	if req.Provider == gitcred.GiteeProvider && req.GiteeRepoID == 0 {
 		return "", gitcred.ErrGiteeReadOnly
 	}
 	if len(req.Files) == 0 {
@@ -229,6 +238,8 @@ func Commit(ctx context.Context, client *http.Client, req CommitRequest) (string
 		return commitGitHub(ctx, client, req)
 	case "gitlab":
 		return commitGitLab(ctx, client, req)
+	case gitcred.GiteeProvider:
+		return commitGitee(ctx, client, req)
 	default:
 		return "", fmt.Errorf("不支持的提供方 %q", req.Provider)
 	}

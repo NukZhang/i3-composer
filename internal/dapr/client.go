@@ -139,6 +139,20 @@ const ConcurrencyFirstWrite = "first-write"
 // SetState 写一个键。etag 非空时启用 first-write：不匹配返回 ErrConflict。
 // 返回写入后的新 etag（供调用方继续 CAS）。
 func (c *Client) SetState(ctx context.Context, store, key string, value any, etag string) (string, error) {
+	if err := c.putState(ctx, store, key, value, etag); err != nil {
+		return "", err
+	}
+	// Dapr 在写入响应里不回 etag，读回一次拿到新 etag。
+	_, newETag, err := c.GetState(ctx, store, key)
+	return newETag, err
+}
+
+// CreateState 使用初始 ETag 0 领取单键写入权。调用方无需继续更新 ETag，也不依赖写后 GET。
+func (c *Client) CreateState(ctx context.Context, store, key string, value any) error {
+	return c.putState(ctx, store, key, value, "0")
+}
+
+func (c *Client) putState(ctx context.Context, store, key string, value any, etag string) error {
 	item := map[string]any{
 		"key":   key,
 		"value": value,
@@ -152,32 +166,27 @@ func (c *Client) SetState(ctx context.Context, store, key string, value any, eta
 	}
 	body, err := json.Marshal([]any{item})
 	if err != nil {
-		return "", err
+		return err
 	}
 	u := fmt.Sprintf("%s/v1.0/state/%s", c.base, url.PathEscape(store))
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
 	if err != nil {
-		return "", err
+		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer resp.Body.Close()
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode == http.StatusConflict {
-		return "", ErrConflict
+		return ErrConflict
 	}
 	if resp.StatusCode >= 300 {
-		return "", fmt.Errorf("dapr set state %s/%s: %d %s", store, key, resp.StatusCode, respBody)
+		return fmt.Errorf("dapr set state %s/%s: %d %s", store, key, resp.StatusCode, respBody)
 	}
-	// Dapr 在写入响应里不回 etag，读回一次拿到新 etag。
-	_, newETag, err := c.GetState(ctx, store, key)
-	if err != nil {
-		return "", err
-	}
-	return newETag, nil
+	return nil
 }
 
 // Publish 发一条事件。失败不阻断主流程，由调用方决定是否忽略。

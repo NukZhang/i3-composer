@@ -69,6 +69,7 @@ type Server struct {
 	releaseMu           sync.Mutex
 	strictTestReleases  bool
 	gitLabSIT           *gitLabSITTarget
+	giteeWrite          *giteeWriteTarget
 	unitRegistryMu      sync.Mutex
 	activeWorkers       map[string]bool // 本进程内正在处理的模型请求。
 }

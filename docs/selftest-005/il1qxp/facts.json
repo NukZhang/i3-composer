@@ -1,0 +1,87 @@
+{
+  "checks": [
+    {
+      "check": "核对授权目标",
+      "repo": "tombegin/i3-composer-gitee-acceptance",
+      "repoId": 52063615,
+      "default": "master",
+      "base": "45071498b019885a01f0bec32f8bd423f6b5d62c",
+      "task": "i3/il1qxp-acceptance/8e7de47862"
+    },
+    {
+      "check": "访客及默认分支拒绝",
+      "status": 403,
+      "newFacts": 0
+    },
+    {
+      "check": "应用创建与客户端超时重试",
+      "commit": "b46c491becf826e5c30e790612677849d60b2945",
+      "parent": "45071498b019885a01f0bec32f8bd423f6b5d62c",
+      "retry": "b46c491becf826e5c30e790612677849d60b2945",
+      "facts": 1
+    },
+    {
+      "check": "新键沿用旧基线时拒绝",
+      "status": 409,
+      "newFacts": 0,
+      "existing": "b46c491becf826e5c30e790612677849d60b2945"
+    },
+    {
+      "check": "应用复用任务分支",
+      "commit": "8bd599ae37d962fbc9555aadb9a87470a0b252d5",
+      "parent": "b46c491becf826e5c30e790612677849d60b2945"
+    },
+    {
+      "check": "外部推进后拒绝陈旧基线",
+      "expected": "8bd599ae37d962fbc9555aadb9a87470a0b252d5",
+      "remote": "c0cdcbc946175148e360f9a1da9634845ff2f1d3",
+      "status": 409,
+      "newFacts": 0
+    },
+    {
+      "check": "Gitee 认证拒绝",
+      "status": 403,
+      "newFacts": 0,
+      "confirmedFacts": 2
+    },
+    {
+      "check": "已清理专用分支",
+      "branch": "i3/il1qxp-acceptance/8e7de47862",
+      "defaultHead": "45071498b019885a01f0bec32f8bd423f6b5d62c"
+    }
+  ],
+  "facts": [
+    {
+      "seq": 3,
+      "at": "2026-12-10T01:34:01Z",
+      "actor": "SA",
+      "type": "project.repo.committed",
+      "payload": {
+        "id": "pe154",
+        "provider": "gitee",
+        "repo": "tombegin/i3-composer-gitee-acceptance",
+        "repoId": 52063615,
+        "branch": "i3/il1qxp-acceptance/8e7de47862",
+        "base": "master",
+        "baseSha": "45071498b019885a01f0bec32f8bd423f6b5d62c",
+        "repoCommit": "b46c491becf826e5c30e790612677849d60b2945"
+      }
+    },
+    {
+      "seq": 6,
+      "at": "2026-12-10T01:34:19Z",
+      "actor": "SA",
+      "type": "project.repo.committed",
+      "payload": {
+        "id": "pe154",
+        "provider": "gitee",
+        "repo": "tombegin/i3-composer-gitee-acceptance",
+        "repoId": 52063615,
+        "branch": "i3/il1qxp-acceptance/8e7de47862",
+        "base": "i3/il1qxp-acceptance/8e7de47862",
+        "baseSha": "b46c491becf826e5c30e790612677849d60b2945",
+        "repoCommit": "8bd599ae37d962fbc9555aadb9a87470a0b252d5"
+      }
+    }
+  ]
+}
