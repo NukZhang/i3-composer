@@ -738,7 +738,7 @@ function check(name, ok, detail) {
       it.pbc === 'fee' && it.id === 'T-012' ? { ...it, run: 'failed', st: 'done' } : it);
     await route.fulfill({ response, json });
   });
-  await taskPage.request.post(BASE + '/api/role', { data: { role: 'DA' } });
+  const daRole = await taskPage.request.post(BASE + '/api/role', { data: { role: 'DA' } });
   await taskPage.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
   const showBacklog = async () => {
     await taskPage.locator('.sidebar [data-unit="fee"]').click();
@@ -752,7 +752,8 @@ function check(name, ok, detail) {
     if ((await row.getAttribute('aria-expanded')) !== 'true') await row.click();
   };
   const openTask = (id) => taskRow(id).getByRole('button', { name: '查看' }).click();
-  const actions = taskPage.getByRole('button', { name: /发起直通|重新发起/ });
+  const taskStage = taskPage.locator('.stage');
+  const actions = taskPage.getByRole('button', { name: /发起直通|重新发起|补齐准入并执行|确认并立即发起执行/ });
 
   await showBacklog();
   check('12 Backlog 默认收起 User Story 子任务（#IL1TDV）',
@@ -771,18 +772,43 @@ function check(name, ok, detail) {
 
   await showBacklog();
   await expandStory('US-02');
+  const noTaskDetailsButton = await taskRow('T-022').getByRole('button', { name: '查看' }).count() === 0;
   const deniedRun = await taskPage.request.post(BASE + '/api/items/T-022/run?pbc=fee');
+  // 普通子 Task 在 Backlog 隐藏查看按钮，仍可从父 Story 的任务表核对只读详情。
+  await openTask('US-02');
+  await taskStage.getByTestId('step-tab-plan').click();
+  await taskStage.getByTestId('item-subtasks').getByRole('cell', { name: 'T-022', exact: true }).click();
+  const nonExecutable = taskStage.getByRole('heading', { name: '这类项不跑代码链路' });
+  await nonExecutable.waitFor();
   check('12 普通子 Task 不展示查看按钮，后端返回不可执行（#76/#IL1TDV）',
-    await taskRow('T-022').getByRole('button', { name: '查看' }).count() === 0 &&
+    noTaskDetailsButton && await nonExecutable.isVisible() && await actions.count() === 0 &&
     deniedRun.status() === 400 &&
     (await deniedRun.json()).error.includes('不是可执行的工作项'), deniedRun.status());
 
+  await showBacklog();
+  const storyURL = BASE + '/api/items/US-02?pbc=fee';
+  const storyBefore = await (await taskPage.request.get(storyURL)).json();
   await openTask('US-02');
-  await taskPage.waitForFunction(() => Array.from(document.querySelectorAll('.stage button'))
-    .some((button) => button.textContent.trim() === '发起直通' && !button.disabled),
-  null, { timeout: 20000 }).catch(() => {});
+  // 顶部主操作在准入表单已展开时会提交，检查入口只从阶段标签打开。
+  const admitTab = taskStage.getByTestId('step-tab-admit');
+  await admitTab.click();
+  const admitPanel = taskStage.getByTestId('item-step-panel');
+  await admitPanel.getByRole('button', { name: /^(补输入|收起补录)$/ }).waitFor();
+  const openInputs = admitPanel.getByRole('button', { name: '补输入', exact: true });
+  if (await openInputs.isVisible()) await openInputs.click();
+  const confirmRun = admitPanel.getByTestId('confirm-admit-and-run');
+  await confirmRun.and(taskPage.locator('button:enabled')).waitFor();
+  const admitSelected = await admitTab.getAttribute('aria-selected');
+  const canConfirm = await confirmRun.isEnabled();
+  const storyAfter = await (await taskPage.request.get(storyURL)).json();
+  const factsUnchanged = storyAfter.item.run === 'idea' && isDeepStrictEqual(storyBefore.facts, storyAfter.facts);
   check('12 DA 仍可发起具有执行步骤的 Story（#76）',
-    await taskPage.getByRole('button', { name: '发起直通' }).isEnabled());
+    daRole.ok() && admitSelected === 'true' && canConfirm && factsUnchanged,
+    { item: 'US-02', roleStatus: daRole.status(), admitSelected, canConfirm, factsUnchanged });
+  if (process.env.SHOTS && canConfirm) {
+    fs.mkdirSync(process.env.SHOTS, { recursive: true });
+    await taskPage.screenshot({ path: path.join(process.env.SHOTS, 'issue76-story-admit.png') });
+  }
   await taskContext.close();
 
   // 先结清「全run无异常」：到这里为止浏览器只该有第 10 段那条自造的对话 400。

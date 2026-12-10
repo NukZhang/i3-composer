@@ -230,32 +230,48 @@ async function healthPre(BASE) {
   const badge = await page.locator('.stage .cr-state').evaluate((el) => ({
     text: el.textContent.trim(), cls: el.className,
   }));
-  const chain = page.locator('.card').filter({ has: page.getByRole('heading', { name: '执行链路', exact: true }) });
-  const label = await chain.locator('.ch .muted').innerText();
+  await stage.getByTestId('step-tab-implement').click();
+  const stepPanel = stage.getByTestId('item-step-panel');
+  const chain = stepPanel.getByTestId('item-exec-steps');
+  await chain.waitFor();
+  const label = await stepPanel.getByText(/^\d+ 步$/).allTextContents();
   const rendered = await chain.locator('.tl-item').count();
   const human = await chain.locator('.tl-item').filter({ hasText: '人工闸' }).allTextContents();
   check('5 脚手架检查完成后，工作项列表与详情均显示「待打 tag」（#74）',
     item.run === 'waiting' && backlogGateVisible && badge.text === '待打 tag' && badge.cls.split(' ').includes('waiting'), { backlogGateVisible, badge });
   check('5 执行链路标题按账本步骤计数，打 tag 是人工闸（#74）',
-    rendered === item.steps.length && rendered === 6 && label === `${rendered} 步` &&
+    rendered === item.steps.length && rendered === 6 && label.length === 1 && label[0] === `${rendered} 步` &&
     human.length === 1 && human[0].includes('打 tag'), { label, rendered, human });
-  const verify = stage.getByRole('button', { name: '前往验证', exact: true });
-  const workItemResults = stage.locator('.card').filter({ has: page.getByRole('heading', { name: '这一轮真跑出来的结论' }) });
-  await workItemResults.waitFor();
-  check('5 已构建工作项引导到验证，工作项结果未显示部署地址',
-    await verify.isVisible() && await workItemResults.getByText('部署地址', { exact: true }).count() === 0
-      && await stage.getByRole('button', { name: /退回修改|发布生产/ }).count() === 0,
-    { unit, item: id, run: item.run, step: item.step });
+  const workItemResults = stepPanel.getByTestId('item-exec-evidence');
+  await workItemResults.locator('.achip').first().waitFor();
+  const testCount = `${st.test?.pass}/${st.test?.total}`;
+  const evidenceText = await workItemResults.innerText();
+  const testShown = await workItemResults.getByText(testCount, { exact: true }).isVisible();
+  const digestShown = await workItemResults.getByTitle(String(digest), { exact: true })
+    .getByText(`${shortDigest}…`, { exact: true }).isVisible();
+  const deployAddresses = await workItemResults.getByText('部署地址').count();
+  const releaseActions = stage.getByRole('button', { name: /退回修改|发布生产/ });
+  const implementActions = await releaseActions.count();
   if (process.env.SHOTS) {
     mkdirSync(process.env.SHOTS, { recursive: true });
     await page.screenshot({ path: join(process.env.SHOTS, 'issue75-work-item.png') });
   }
-  if (await verify.isVisible()) await verify.click();
+  await stage.getByTestId('step-tab-tag').click();
+  const verify = stepPanel.getByTestId('step-tag-verify-btn');
+  const verifyVisible = await verify.isVisible();
+  const tagActions = await releaseActions.count();
+  check('5 工作项显示真实测试与构建证据，引导到验证且无部署地址或发布动作',
+    testShown && digestShown && verifyVisible && deployAddresses === 0 && implementActions === 0 && tagActions === 0,
+    { unit, item: id, run: item.run, step: item.step, testCount, digest, evidenceText, deployAddresses, implementActions, tagActions });
+  if (verifyVisible) await verify.click();
   const deliveryControls = stage.getByRole('region', { name: '验收与交付总控' });
-  check('5 前往验证打开当前单元的验收清单和交付物',
-    await stage.locator('.ac-chip').filter({ hasText: 'AT-01' }).isVisible()
-      && await deliveryControls.getByRole('button', { name: '打 tag 固化交付物' }).isVisible()
-      && await page.locator('.sidebar .trow.on[data-unit]').getAttribute('data-unit') === unit);
+  const verificationReady = await stage.locator('.ac-chip').filter({ hasText: 'AT-01' }).isVisible()
+    && await deliveryControls.getByRole('button', { name: '打 tag 固化交付物' }).isVisible()
+    && await page.locator('.sidebar .trow.on[data-unit]').getAttribute('data-unit') === unit;
+  check('5 前往验证打开当前单元的验收清单和交付物', verificationReady);
+  if (process.env.SHOTS && verificationReady) {
+    await page.screenshot({ path: join(process.env.SHOTS, 'issue75-unit-verification.png') });
+  }
   await page.locator('.sidebar .trow.sub2').filter({ hasText: '方案' }).click();
   await stage.locator('.ptab').filter({ hasText: '提交历史' }).click();
   check('5 方案页的当前提交指向验证页打 tag',
