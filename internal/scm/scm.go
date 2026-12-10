@@ -75,7 +75,8 @@ func (r Ref) apiBase() (string, error) {
 
 func httpClient(c *http.Client) *http.Client {
 	if c == nil {
-		return &http.Client{Timeout: 15 * time.Second}
+		// 单元工程+原型+specs 批量提交时文件较多（40+ 文件含交互原型），15s 易在远端 GitLab 写对象期间超时。
+		return &http.Client{Timeout: 60 * time.Second}
 	}
 	return c
 }
