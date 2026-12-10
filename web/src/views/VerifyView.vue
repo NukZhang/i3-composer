@@ -8,7 +8,7 @@
 //   1. 顶部「交付总控栏」固定汇总进度、HEAD/tag 状态与高频主按钮（打开 test 页面 / 打 tag / 去发布编排）；
 //   2. 中部「左目录 + 右详情」主从分栏：左栏定高内部滚动并支持状态/模块前缀/关键字筛选，不再把 50+ 条用例铺成整屏标签墙；
 //   3. 底部「本轮提的 bug」0 条时收成一行状态条，有缺陷时自动展开。
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
 import AcceptTerminal from '../components/AcceptTerminal.vue';
 import MaterialRuntime from '../components/MaterialRuntime.vue';
@@ -38,11 +38,77 @@ const checks = computed(() => {
   return state.value?.checks || [];
 });
 
-// 左栏筛选：状态 + 模块前缀（如 AT-AUTH / AT-INV）+ 搜索词
+// 左栏筛选：状态 + AI 预审结论 + 模块前缀（如 AT-AUTH / AT-INV）+ 搜索词
 const statusFilter = ref('all'); // all | todo | pass | fail
+const aiFilter = ref('all'); // all | pass | fail | unknown | attention
 const groupFilter = ref('all');
 const searchQuery = ref('');
 const defectsOpen = ref(false);
+
+// AI 协助预审状态与结果（按 HEAD 提交绑定，#IL1ZDQ）
+const aiReviews = computed(() => {
+  if (!state.value) return {};
+  if (kind.value !== 'agent' && head.value && state.value.checkAiReviewCommit !== head.value.no) return {};
+  return state.value.checkAiReviews || {};
+});
+const aiStatus = computed(() => state.value?.checkAiReviewStatus || null);
+const aiRunning = computed(() => !!aiStatus.value?.running);
+const aiStarting = ref(false);
+const batchBusy = ref(false);
+let aiPollTimer = null;
+
+function stopAIPoll() {
+  if (aiPollTimer) {
+    clearInterval(aiPollTimer);
+    aiPollTimer = null;
+  }
+}
+function ensureAIPoll() {
+  if (aiPollTimer) return;
+  aiPollTimer = setInterval(() => {
+    refresh();
+  }, 2500);
+}
+watch(aiRunning, (running, prev) => {
+  if (running) {
+    ensureAIPoll();
+  } else {
+    stopAIPoll();
+    if (prev && aiStatus.value && !aiStatus.value.error) {
+      toast(aiStatus.value.stage || 'AI 协助预审已完成', 'ok');
+    }
+  }
+}, { immediate: true });
+onBeforeUnmount(stopAIPoll);
+
+function aiOf(id) {
+  return aiReviews.value?.[id] || null;
+}
+
+const aiCounts = computed(() => {
+  let total = 0;
+  let pass = 0;
+  let fail = 0;
+  let unknown = 0;
+  for (const c of checks.value) {
+    const r = aiOf(c.id);
+    if (!r) continue;
+    total++;
+    if (r.verdict === 'pass') pass++;
+    else if (r.verdict === 'fail') fail++;
+    else unknown++;
+  }
+  return { total, pass, fail, unknown, attention: fail + unknown };
+});
+
+// 当前筛选范围内，AI 建议通过且尚未判定通过的条目（可一键批量采纳）
+const batchPassCandidates = computed(() => checks.value.filter((c) => {
+  if (groupFilter.value !== 'all' && groupPrefixOf(c.id) !== groupFilter.value) return false;
+  if (c.st === 'pass') return false;
+  return aiOf(c.id)?.verdict === 'pass';
+}));
+
+const curAI = computed(() => (cur.value ? aiOf(cur.value.id) : null));
 
 function groupPrefixOf(id) {
   const m = String(id || '').match(/^((?:AT|AC)-[A-Za-z]+)-/);
@@ -79,6 +145,14 @@ const filteredChecks = computed(() => {
       if (statusFilter.value === 'todo' && c.st !== 'todo') return false;
       if (statusFilter.value === 'pass' && c.st !== 'pass') return false;
       if (statusFilter.value === 'fail' && c.st !== 'fail') return false;
+      if (aiFilter.value !== 'all') {
+        const rv = aiOf(c.id)?.verdict || '';
+        if (aiFilter.value === 'attention') {
+          if (rv !== 'fail' && rv !== 'unknown') return false;
+        } else if (rv !== aiFilter.value) {
+          return false;
+        }
+      }
       if (groupFilter.value !== 'all' && groupPrefixOf(c.id) !== groupFilter.value) return false;
       if (q) {
         const hay = `${c.id} ${c.n} ${c.g || ''} ${c.w || ''} ${c.t || ''}`.toLowerCase();
@@ -112,6 +186,7 @@ const bugSteps = ref('');
 watch([() => S.pbcId, checkCommit], () => {
   bugOpen.value = false;
   statusFilter.value = 'all';
+  aiFilter.value = 'all';
   groupFilter.value = 'all';
   searchQuery.value = '';
 });
@@ -271,12 +346,92 @@ async function pass() {
   }
 }
 
+function aiBadgeText(v) {
+  if (v === 'pass') return 'AI过';
+  if (v === 'fail') return 'AI不过';
+  if (v === 'unknown') return '判不了';
+  return '';
+}
+function aiLabel(v) {
+  if (v === 'pass') return 'AI 建议通过';
+  if (v === 'fail') return 'AI 建议不通过';
+  return 'AI 判不了（需人工核对）';
+}
+function aiTagCls(v) {
+  if (v === 'pass') return 't-ok';
+  if (v === 'fail') return 't-err';
+  return 't-gray';
+}
+
+async function startAIReview() {
+  if (!can('acceptAT') || aiRunning.value || aiStarting.value || !checks.value.length) return;
+  aiStarting.value = true;
+  try {
+    const res = await api.checkAIReview(
+      { commit: checkCommit.value, group: groupFilter.value, onlyTodo: true },
+      S.pbcId,
+    );
+    toast(
+      res.started
+        ? `已启动 AI 协助预审（${res.status?.total || checks.value.length} 条），完成后自动汇总`
+        : 'AI 协助预审已在后台执行中',
+      'ok',
+    );
+    ensureAIPoll();
+    await refresh();
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    aiStarting.value = false;
+  }
+}
+
+async function batchAcceptAIPass() {
+  const ids = batchPassCandidates.value.map((c) => c.id);
+  if (!ids.length || batchBusy.value || !can('acceptAT')) return;
+  batchBusy.value = true;
+  try {
+    const res = await api.checkBatchDecide(
+      { commit: checkCommit.value, ids, st: 'pass', source: 'ai_assist' },
+      S.pbcId,
+    );
+    const n = (res.passed || []).length;
+    toast(`已一键采纳 ${n} 条 AI 建议通过的验收项`, 'ok');
+    await refresh();
+    // 采纳完成后自动跳到下一条未通过（通常是 AI 标红或判不了）的条目，方便聚焦复核。
+    const list = checks.value;
+    const nextIdx = list.findIndex((c) => c.st !== 'pass');
+    if (nextIdx >= 0) sel(nextIdx);
+  } catch (e) {
+    toast(e.message, 'err');
+    await refresh();
+  } finally {
+    batchBusy.value = false;
+  }
+}
+
+function jumpNextAIAttention() {
+  aiFilter.value = 'attention';
+  statusFilter.value = 'all';
+  const first = checks.value.findIndex((c) => {
+    const v = aiOf(c.id)?.verdict;
+    return c.st !== 'pass' && (v === 'fail' || v === 'unknown');
+  });
+  if (first >= 0) sel(first);
+}
+
 function openBug() {
   const c = cur.value;
   if (!c) return;
-  bugTitle.value = c.n + '：' + String(c.t || '').slice(0, 12);
+  const ai = curAI.value;
+  if (ai && ai.verdict === 'fail' && ai.bugTitle) {
+    bugTitle.value = ai.bugTitle;
+    bugSteps.value = [ai.bugSteps, ai.evidence ? `AI 核查证据：${ai.evidence}` : ''].filter(Boolean).join('\n');
+  } else {
+    bugTitle.value = c.n + '：' + String(c.t || '').slice(0, 12);
+    bugSteps.value = agentUnit.value ? (terminal.value?.repro || '') : (ai?.reason ? `AI 预审提示：${ai.reason}` : '');
+  }
   bugSev.value = '一般';
-  bugSteps.value = agentUnit.value ? (terminal.value?.repro || '') : '';
   bugOpen.value = true;
 }
 
@@ -354,6 +509,16 @@ function pushDefect(d) {
           @click="startTestApp"
         >{{ testStarting ? '正在启动…' : '启动 test 实例' }}</button>
         <button
+          v-if="checks.length && can('acceptAT')"
+          type="button"
+          class="btn small"
+          data-testid="verify-btn-ai-review"
+          :disabled="aiRunning || aiStarting"
+          @click="startAIReview"
+        >
+          {{ aiRunning ? `AI 预审中 ${aiStatus?.done || 0}/${aiStatus?.total || checks.length}…` : aiStarting ? '启动 AI 预审…' : (aiCounts.total ? '重新 AI 预审' : 'AI 协助预审') }}
+        </button>
+        <button
           v-if="checks.length && remainAccept > 0"
           type="button"
           class="btn small"
@@ -372,6 +537,45 @@ function pushDefect(d) {
           :disabled="!canTag || !can('tag')"
           @click="doTag"
         ><span v-html="icon('tag', 11)" /> 打 tag 固化交付物</button>
+      </div>
+    </div>
+
+    <!-- AI 协助预审进度与一键批量采纳条（#IL1ZDQ）：仅在运行中或已有预审结论时显示 -->
+    <div v-if="checks.length && (aiRunning || aiCounts.total > 0)" class="vbar-ai" :class="{ 'is-running': aiRunning }" data-testid="verify-ai-bar">
+      <div class="vbar-ai-left">
+        <span class="tag" :class="aiRunning ? 't-info' : 't-ok'" style="font-size: 9.5px">
+          {{ aiRunning ? `AI 预审中 ${aiStatus?.done || 0}/${aiStatus?.total || checks.length}` : `AI 已预审 ${aiCounts.total}/${checks.length}` }}
+        </span>
+        <span v-if="aiRunning" class="small muted">{{ aiStatus?.stage || '正在基于代码与单测证据逐项核验…' }}</span>
+        <template v-else>
+          <button type="button" class="vtab-mini ok" :class="{ on: aiFilter === 'pass' }" @click="aiFilter = aiFilter === 'pass' ? 'all' : 'pass'">
+            建议通过 {{ aiCounts.pass }}
+          </button>
+          <button type="button" class="vtab-mini fail" :class="{ on: aiFilter === 'fail' }" @click="aiFilter = aiFilter === 'fail' ? 'all' : 'fail'">
+            建议不通过 {{ aiCounts.fail }}
+          </button>
+          <button type="button" class="vtab-mini" :class="{ on: aiFilter === 'unknown' }" @click="aiFilter = aiFilter === 'unknown' ? 'all' : 'unknown'">
+            判不了 {{ aiCounts.unknown }}
+          </button>
+          <button v-if="aiFilter !== 'all'" type="button" class="vtab-mini" @click="aiFilter = 'all'">重置筛选</button>
+        </template>
+      </div>
+      <div class="vbar-ai-right">
+        <button
+          v-if="!aiRunning && aiCounts.attention > 0"
+          type="button"
+          class="btn small"
+          data-testid="verify-btn-ai-attention"
+          @click="jumpNextAIAttention"
+        >复核异常/判不了 ({{ aiCounts.attention }})</button>
+        <button
+          v-if="batchPassCandidates.length > 0 && can('acceptAT')"
+          type="button"
+          class="btn small primary"
+          data-testid="verify-btn-batch-accept"
+          :disabled="batchBusy || aiRunning"
+          @click="batchAcceptAIPass"
+        >{{ batchBusy ? '采纳落账中…' : (groupFilter === 'all' ? `一键采纳 AI 建议通过 (${batchPassCandidates.length})` : `采纳 ${groupFilter} AI 通过 (${batchPassCandidates.length})`) }}</button>
       </div>
     </div>
 
@@ -485,6 +689,12 @@ function pushDefect(d) {
             <span class="m">{{ markText(row.c.st) }}</span>
             <span class="mono vlist-id">{{ row.c.id }}</span>
             <span class="vlist-name">{{ row.c.n }}</span>
+            <span
+              v-if="aiOf(row.c.id) && row.c.st !== 'pass'"
+              class="tag vlist-ai-tag"
+              :class="aiTagCls(aiOf(row.c.id).verdict)"
+              :title="aiOf(row.c.id).reason"
+            >{{ aiBadgeText(aiOf(row.c.id).verdict) }}</span>
             <span v-if="row.c.retestItem" class="tag t-warn" style="font-size: 9px; margin-left: auto">待重验</span>
           </button>
         </div>
@@ -514,6 +724,18 @@ function pushDefect(d) {
               <div class="tree-line"><span class="k" style="width: 44px">Given</span><span class="v">{{ cur.g }}</span></div>
               <div class="tree-line"><span class="k" style="width: 44px">When</span><span class="v">{{ cur.w }}</span></div>
               <div class="tree-line"><span class="k" style="width: 44px">Then</span><span class="v">{{ cur.t }}</span></div>
+            </div>
+
+            <!-- AI 协助预审依据卡片（#IL1ZDQ） -->
+            <div v-if="curAI" class="vdetail-ai-box" :class="'ai-' + curAI.verdict" data-testid="verify-ai-detail">
+              <div class="row wrap" style="gap: 6px; align-items: center; margin-bottom: 4px">
+                <span class="tag" :class="aiTagCls(curAI.verdict)" style="font-size: 9.5px">{{ aiLabel(curAI.verdict) }}</span>
+                <span class="small" style="color: var(--tx-1); font-weight: 500">{{ curAI.reason }}</span>
+                <span v-if="curAI.model || curAI.at" class="small muted" style="margin-left: auto">{{ [curAI.model, curAI.at].filter(Boolean).join(' · ') }}</span>
+              </div>
+              <div v-if="curAI.evidence" class="small muted mono" style="line-height: 1.5; word-break: break-all">
+                依据：{{ curAI.evidence }}
+              </div>
             </div>
 
             <div class="row wrap" style="gap: 8px; margin-top: 12px; align-items: center">
@@ -599,6 +821,18 @@ function pushDefect(d) {
 .vbar-prog-fill { display: block; height: 100%; background: var(--ok); transition: width .2s ease; }
 .vbar-replay { margin-top: 8px; padding-top: 8px; }
 .vbar-replay-gates { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-top: 0; }
+.vbar-ai { margin-top: 8px; padding: 7px 10px; border-radius: 7px; border: 1px solid var(--line-e); background: var(--bg-panel); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.vbar-ai.is-running { border-color: color-mix(in srgb, var(--info) 45%, var(--line-e)); background: color-mix(in srgb, var(--info) 6%, var(--bg-panel)); }
+.vbar-ai-left, .vbar-ai-right { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.vtab-mini { font-size: 10.5px; padding: 2px 7px; border-radius: 5px; border: 1px solid var(--line-e); background: var(--bg-el); color: var(--tx-6); cursor: pointer; }
+.vtab-mini:hover { border-color: var(--line-hover); color: var(--tx-1); }
+.vtab-mini.on { border-color: var(--accent); background: var(--bg-accent-soft); color: var(--tx-1); font-weight: 600; }
+.vtab-mini.ok.on { border-color: var(--ok); color: var(--ok); }
+.vtab-mini.fail.on { border-color: var(--err); color: var(--err); }
+.vlist-ai-tag { font-size: 9px; flex-shrink: 0; padding: 1px 5px; }
+.vdetail-ai-box { margin-top: 10px; padding: 8px 11px; border-radius: 7px; border: 1px solid var(--line-e); background: var(--bg-panel); }
+.vdetail-ai-box.ai-pass { border-color: color-mix(in srgb, var(--ok) 40%, var(--line-e)); background: color-mix(in srgb, var(--ok) 5%, var(--bg-panel)); }
+.vdetail-ai-box.ai-fail { border-color: color-mix(in srgb, var(--err) 40%, var(--line-e)); background: color-mix(in srgb, var(--err) 5%, var(--bg-panel)); }
 
 .verify-workspace { display: grid; grid-template-columns: 330px minmax(0, 1fr); gap: 10px; align-items: start; margin-bottom: 10px; }
 @media (max-width: 960px) {

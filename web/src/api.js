@@ -391,12 +391,16 @@ export const api = {
   kbDispatch: (id, idx) =>
     request('/api/agents/' + encodeURIComponent(id) + '/kb/' + idx + '/dispatch', { method: 'POST' }),
 
-  // v2.5：真人验收台
+  // v2.5：真人验收台；#IL1ZDQ 新增 AI 协助预审与一键批量采纳
   checkDecide: (id, body, pbc) =>
     request('/api/checks/' + encodeURIComponent(id) + '/decide' + q(pbc), {
       method: 'POST',
       body: JSON.stringify(body || {}),
     }),
+  checkAIReview: (body, pbc) =>
+    request('/api/checks/ai-review' + q(pbc), postJSON(body || {})),
+  checkBatchDecide: (body, pbc) =>
+    request('/api/checks/batch-decide' + q(pbc), postJSON(body || {})),
   verifyChat: (unit, text) =>
     request('/api/units/' + encodeURIComponent(unit) + '/chat', {
       method: 'POST',
