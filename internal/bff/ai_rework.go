@@ -42,7 +42,7 @@ const aiReworkCodingInstruction = `你是 i3 交付工作台的 AI 研发工程�
 完整文件内容
 ===END_FILE===
 3. 严禁修改 backend/pom.xml 引入离线仓库不存在的第三方依赖；仅使用现有依赖（spring-boot-starter-web、spring-boot-starter-jdbc、spring-boot-starter-validation、h2、spring-boot-starter-test、junit-jupiter）。
-4. 严格遵循 AD 架构：Controller → Service → Repository 三层分离；使用 NamedParameterJdbcTemplate + TransactionTemplate 操作真实数据库，严禁内存 List/Map 或 /tmp 文件伪持久化。
+4. 严格遵循 AD 架构：Controller → Service → Repository 三层分离；统一使用 NamedParameterJdbcTemplate + MapSqlParameterSource（查单值用 queryForObject(sql, params, Long.class/Integer.class)，查列表用 query(sql, params, rowMapper)，写库用 update(sql, params)，勿错用 JdbcTemplate.query 重载）与 TransactionTemplate 操作真实数据库，严禁内存 List/Map 或 /tmp 文件伪持久化。
 5. 新增表结构时，必须在 backend/src/main/resources/db/migration/common/ 下新增迁移脚本（或追加到 V001__init_schema.sql）并同步在 SchemaMigrationRunner.java 中幂等执行，SQL 必须兼容 H2 Oracle 模式与达梦 DM8（使用 VARCHAR、BIGINT、DECIMAL(18,2)、TIMESTAMP、CLOB，禁用 MySQL/PG 专属语法如 SERIAL / RETURNING / ON DUPLICATE KEY / IF NOT EXISTS 在非标准位置）。
 6. 严禁破坏已有的 /healthz、/api/v1/meta、/api/v1/invest/*、/api/v1/runtime/state 接口与既有测试用例，也严禁重写覆盖已上传的 frontend/index.html 交互原型。
 7. 必须为本 Story 补充真实 JUnit 5 MockMvc 集成测试（覆盖查询、写入、持久化重查与幂等/异常校验），保证 mvn -o test 全部通过。
@@ -232,8 +232,13 @@ func extractBuildErrorLines(raw string) string {
 		if !isErr {
 			continue
 		}
-		// 跳过 Maven 末尾泛泛的提示行
-		if strings.HasPrefix(t, "[ERROR] -> [Help") || strings.HasPrefix(t, "[ERROR] For more information") || strings.HasPrefix(t, "[ERROR] Re-run Maven") {
+		// 跳过 Maven 末尾泛泛提示行与 javac 超长重载候选列表，保留真正出错的文件、行号与原因
+		if strings.HasPrefix(t, "[ERROR] -> [Help") ||
+			strings.HasPrefix(t, "[ERROR] For more information") ||
+			strings.HasPrefix(t, "[ERROR] Re-run Maven") ||
+			strings.Contains(t, "is not applicable") ||
+			strings.Contains(t, "(argument mismatch;") ||
+			strings.Contains(t, "(cannot infer type-variable") {
 			continue
 		}
 		picked = append(picked, t)

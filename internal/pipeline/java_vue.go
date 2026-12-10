@@ -208,7 +208,7 @@ func (p *Pipeline) testJavaVue(ctx context.Context, files map[string]string) (wf
 		Total:    len(passed) + len(failures),
 		Passed:   passed,
 		Failures: failures,
-		Output:   trimTail(output, 4000),
+		Output:   trimTail(output, 8000),
 		Sandbox:  "jdk21-maven-offline",
 	}
 	if parseErr != nil {
