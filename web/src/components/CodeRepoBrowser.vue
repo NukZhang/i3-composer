@@ -1,7 +1,8 @@
 <script setup>
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, nextTick, reactive, ref, watch } from 'vue';
 import { icon } from '../icons.js';
 import { buildVisibleTreeRows, detectFileMeta, formatFileSize, highlightSource } from '../codeHighlight.js';
+import { md2html } from '../md.js';
 import { toast } from '../store.js';
 
 const props = defineProps({
@@ -32,11 +33,14 @@ const activeLine = ref(0);
 const editorEl = ref(null);
 const copiedPath = ref(false);
 const copiedCode = ref(false);
+const showSource = ref(false);
 
 const treeData = computed(() => buildVisibleTreeRows(props.files, expandedDirs, searchQuery.value));
 const readOnlySet = computed(() => new Set(props.readOnlyPaths || []));
 const isReadOnlyDoc = computed(() => !!props.selectedDocMeta || readOnlySet.value.has(props.selectedPath));
 const fileMeta = computed(() => detectFileMeta(props.selectedPath));
+const isMarkdown = computed(() => fileMeta.value.id === 'markdown');
+const showPreview = computed(() => isMarkdown.value && !showSource.value);
 const fileBaseName = computed(() => String(props.selectedPath || '').split('/').pop() || '');
 const breadcrumbs = computed(() => String(props.selectedPath || '').split('/').filter(Boolean));
 const lineCount = computed(() => Math.max(1, String(props.content ?? '').split('\n').length));
@@ -55,6 +59,7 @@ const allExpanded = computed(() => {
 
 watch(() => props.selectedPath, (p) => {
   activeLine.value = 0;
+  showSource.value = false;
   // 切换文件时自动展开其祖先目录，保持当前文件始终在目录树中可见。
   const parts = String(p || '').split('/').filter(Boolean);
   let cur = '';
@@ -73,9 +78,13 @@ function toggleAllDirs() {
   for (const d of treeData.value.dirPaths) expandedDirs[d] = next;
 }
 
-function focusEditor() {
-  if (isReadOnlyDoc.value || !editorEl.value) return;
-  editorEl.value.focus();
+async function focusEditor() {
+  if (isReadOnlyDoc.value) return;
+  if (showPreview.value) {
+    showSource.value = true;
+    await nextTick();
+  }
+  editorEl.value?.focus();
 }
 
 function onTextareaInput(event) {
@@ -291,6 +300,10 @@ const pipelineSteps = computed(() => {
           <span class="gl-blob-name mono" :title="selectedPath">{{ fileBaseName }}</span>
           <span class="gl-blob-meta">{{ byteSize }} · {{ lineCount }} 行</span>
           <div class="gl-blob-actions">
+            <div v-if="isMarkdown" class="gl-view-switch" role="group" aria-label="Markdown 显示方式">
+              <button type="button" class="gl-action-btn" :aria-pressed="showPreview" @click="showSource = false">预览</button>
+              <button type="button" class="gl-action-btn" :aria-pressed="showSource" @click="showSource = true">源码</button>
+            </div>
             <button type="button" class="gl-action-btn" :title="copiedCode ? '已复制' : '复制全文'" @click="copyText(content, 'code')">
               <span v-html="icon(copiedCode ? 'check' : 'copy', 12)" /> {{ copiedCode ? '已复制' : '复制' }}
             </button>
@@ -307,7 +320,15 @@ const pipelineSteps = computed(() => {
           </div>
         </div>
 
-        <div class="gl-code-scroll">
+        <article
+          v-if="showPreview"
+          :key="selectedPath"
+          class="pv gl-markdown"
+          aria-label="Markdown 预览"
+          tabindex="0"
+          v-html="md2html(content)"
+        />
+        <div v-else class="gl-code-scroll">
           <div class="gl-code-grid" :style="{ minHeight: Math.max(460, lineCount * 20 + 24) + 'px' }">
             <div class="gl-gutter" aria-hidden="true">
               <div
@@ -797,6 +818,28 @@ const pipelineSteps = computed(() => {
   flex-wrap: wrap;
   gap: 5px;
   flex-shrink: 0;
+  max-width: 100%;
+}
+
+.gl-view-switch {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--bg-inset);
+}
+
+.gl-view-switch .gl-action-btn {
+  height: 22px;
+  border-color: transparent;
+  background: transparent;
+}
+
+.gl-view-switch .gl-action-btn[aria-pressed="true"] {
+  border-color: var(--line-b);
+  background: var(--bg-card);
+  color: var(--tx-0);
+  font-weight: 650;
 }
 
 .gl-action-btn {
@@ -827,6 +870,24 @@ const pipelineSteps = computed(() => {
 .gl-action-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+.gl-markdown {
+  min-height: 0;
+  max-height: 560px;
+  border-left: 0;
+  overflow-wrap: anywhere;
+}
+
+.gl-markdown:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: -2px;
+}
+
+.gl-markdown :deep(table) {
+  display: block;
+  overflow-x: auto;
+  overflow-wrap: normal;
 }
 
 /* 行号 + 语法高亮 + 透明叠加编辑层（严格对齐 20px 行高） */
