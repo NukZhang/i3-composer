@@ -45,7 +45,7 @@ const aiReworkCodingInstruction = `你是 i3 交付工作台的 AI 研发工程�
 4. 严格遵循 AD 架构：Controller → Service → Repository 三层分离；统一使用 NamedParameterJdbcTemplate + MapSqlParameterSource（查单值用 queryForObject(sql, params, Long.class/Integer.class)，查列表用 query(sql, params, rowMapper)，写库用 update(sql, params)，勿错用 JdbcTemplate.query 重载）与 TransactionTemplate 操作真实数据库，严禁内存 List/Map 或 /tmp 文件伪持久化。
 5. 新增表结构时，必须在 backend/src/main/resources/db/migration/common/V001__init_schema.sql 末尾追加幂等建表 DDL（或在新建 Repository 的 @PostConstruct 中幂等执行，切勿破坏 SchemaMigrationRunner.java）；SQL 必须兼容 H2 Oracle 模式与达梦 DM8（使用 VARCHAR、BIGINT、DECIMAL(18,2)、TIMESTAMP、CLOB，禁用 SERIAL / RETURNING / ON DUPLICATE KEY）。
 6. Spring Boot 3.3 + JDK 21 必须使用 jakarta.* 包（如 jakarta.annotation.PostConstruct、jakarta.validation.*），严禁使用已废弃的 javax.annotation / javax.validation。
-7. 严禁修改或破坏既有类（InvestController / InvestService / InvestRepository / InvestException / RuntimeStateController / HealthController / SchemaMigrationRunner）的构造与方法签名，也严禁重写覆盖已上传的 frontend/index.html 交互原型；本 Story 新增接口请新建独立的 Controller / Service / Repository 类与独立的 JUnit 5 MockMvc 测试类（覆盖查询、写入、持久化重查与幂等/异常校验），保证 mvn -o test 全部通过。
+7. 严禁修改或破坏既有类（InvestController / InvestService / InvestRepository / InvestException / RuntimeStateController / HealthController / SchemaMigrationRunner）的构造与方法签名，也严禁重写覆盖已上传的 frontend/index.html 交互原型；本 Story 新增接口请新建独立的 Controller / Service / Repository 类与独立的 JUnit 5 MockMvc 测试类（使用 @SpringBootTest + @AutoConfigureMockMvc，抛出 HTTP 业务异常统一使用 org.springframework.web.server.ResponseStatusException(HttpStatus.XXX, "...")，覆盖查询、写入、持久化重查与幂等/异常校验），保证 mvn -o test 全部通过。
 8. 保持代码精炼高内聚（一般只输出 4~6 个核心增量文件，单文件尽量控制在 120 行以内，不写冗余样板注释），确保在单次输出内完整闭合所有 ===END_FILE===。`
 
 var (
@@ -215,16 +215,20 @@ func (s *Server) prepareReworkBaseFiles(v *store.View, unit store.Unit, it *stor
 // 让 AI 自愈修复和前端日志第一时间看到真正报错的文件、行号与原因，而不被 [INFO] 噪声淹没。
 func extractBuildErrorLines(raw string) string {
 	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
+	var causedBy []string
 	var picked []string
 	for i, ln := range lines {
 		t := strings.TrimSpace(ln)
 		if t == "" {
 			continue
 		}
+		if strings.Contains(t, "Caused by:") {
+			causedBy = append(causedBy, t)
+			continue
+		}
 		isErr := strings.HasPrefix(t, "[ERROR]") ||
 			strings.Contains(t, "COMPILATION ERROR") ||
 			strings.Contains(t, "FAILURES") ||
-			strings.Contains(t, "Caused by:") ||
 			strings.Contains(t, "AssertionError") ||
 			strings.Contains(t, "cannot find symbol") ||
 			strings.Contains(t, "error:") ||
@@ -232,17 +236,17 @@ func extractBuildErrorLines(raw string) string {
 		if !isErr {
 			continue
 		}
-		// 跳过 Maven 末尾泛泛提示行与 javac 超长重载候选列表，保留真正出错的文件、行号与原因
+		// 跳过 Maven 末尾泛泛提示行、ApplicationContext 重复跳过提示与 javac 超长重载候选列表
 		if strings.HasPrefix(t, "[ERROR] -> [Help") ||
 			strings.HasPrefix(t, "[ERROR] For more information") ||
 			strings.HasPrefix(t, "[ERROR] Re-run Maven") ||
+			strings.Contains(t, "ApplicationContext failure threshold") ||
 			strings.Contains(t, "is not applicable") ||
 			strings.Contains(t, "(argument mismatch;") ||
 			strings.Contains(t, "(cannot infer type-variable") {
 			continue
 		}
 		picked = append(picked, t)
-		// 对 javac 报错顺带保留紧跟的 2 行上下文（符号/位置）
 		if strings.Contains(t, ".java:[") && i+1 < len(lines) {
 			for k := 1; k <= 2 && i+k < len(lines); k++ {
 				nxt := strings.TrimSpace(lines[i+k])
@@ -252,8 +256,9 @@ func extractBuildErrorLines(raw string) string {
 			}
 		}
 	}
-	if len(picked) > 0 {
-		return truncateRunes(strings.Join(picked, "\n"), 2200)
+	if len(causedBy) > 0 || len(picked) > 0 {
+		combined := append(causedBy, picked...)
+		return truncateRunes(strings.Join(combined, "\n"), 2200)
 	}
 	return truncateRunes(raw, 1800)
 }
