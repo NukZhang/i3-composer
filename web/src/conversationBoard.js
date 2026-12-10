@@ -130,12 +130,10 @@ export function badgesOf(item, state) {
   if (!out.length || out.length < 3) {
     const admit = item.admit;
     if (admit && admit.st === 'rejected') {
-      // 标签写结论 + 缺哪几项（理由的检查名，如「数据与权限」），不切理由正文；
-      // 完整理由放在卡片正文里换行显示（见 admitNote），理由断了就判不了。
-      const missing = admitMissing(admit);
-      // 原型写法是「准入未过 · 缺数据范围」：结论后面点出缺哪几项，理由正文留给卡片正文。
-      out.push(badge('准入未过' + (missing.length ? ' · 缺' + missing.join('、') : ''), 'err',
-        (admit.reasons || []).join('；')));
+      // 卡片只写项数：「准入未过 · 3 项」。三段理由属判断依据，放详情里逐条展开；
+      // 卡片上既切不出半句，也不塞三条全文。full 仍留全文供 title 悬停查看。
+      const n = (admit.reasons || []).filter(Boolean).length;
+      out.push(badge('准入未过' + (n ? ' · ' + n + ' 项' : ''), 'err', (admit.reasons || []).join('；')));
     } else if (admit && admit.st === 'admitted' && (admit.waivers || []).length) {
       out.push(badge('准入放行 · ' + admit.waivers.length + ' 项豁免', 'warn', admit.waivers.join('；')));
     }
@@ -292,25 +290,17 @@ export function stepStateTone(state) {
   }
 }
 
-// admitMissing 从拒绝理由里取出检查名（冒号前的短标签，如「数据与权限」）。
-// 理由正文常常是一整段，直接塞进标签就被迫截断；检查名本身短且可枚举，适合放在结论后面。
-export function admitMissing(admit) {
-  const reasons = (admit && admit.reasons) || [];
-  const labels = reasons
-    .map((reason) => String(reason || '').split(/[：:]/)[0].trim())
-    .filter((label) => label && label.length <= 12);
-  return Array.from(new Set(labels));
+// admitReasons 给右侧详情用：拒绝理由逐条原样返回，由详情面板换行全文显示。
+// 卡片只用 badgesOf 里的「准入未过 · N 项」，不重复塞理由正文。
+export function admitReasons(item) {
+  const admit = item && item.admit;
+  if (!admit || admit.st !== 'rejected') return [];
+  return (admit.reasons || []).filter(Boolean);
 }
 
-// admitNote 给出卡片正文里的准入说明：拒绝理由原样返回，由卡片样式自然换行。
-// 与 badgesOf 里的「准入未过」标签分工：标签说结论，这里说为什么。
-export function admitNote(item) {
+// admitWaivers 给详情用：准入放行时列出豁免项。
+export function admitWaivers(item) {
   const admit = item && item.admit;
-  if (!admit) return '';
-  if (admit.st === 'rejected') {
-    const reasons = (admit.reasons || []).filter(Boolean);
-    return reasons.length ? reasons.join('；') : '准入未过，但账本里没有记录理由。';
-  }
-  if (admit.st === 'admitted' && (admit.waivers || []).length) return '放行豁免：' + admit.waivers.join('；');
-  return '';
+  if (!admit || admit.st !== 'admitted') return [];
+  return (admit.waivers || []).filter(Boolean);
 }

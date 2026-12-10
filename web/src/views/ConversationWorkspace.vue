@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, useId } from 'vue';
 import { api } from '../api.js';
 import {
-  admitNote, avatarOf, badgesOf, boardColumn, cardState, executorOf,
+  admitReasons, admitWaivers, avatarOf, badgesOf, boardColumn, cardState, executorOf,
   factDetail, factLabel, groupColumns, itemTag, roleLabel, relativeTime, stepStateTone,
 } from '../conversationBoard.js';
 import ConversationContext from '../components/ConversationContext.vue';
@@ -415,10 +415,6 @@ function cardTime(item) {
   return relativeTime(itemAt(item));
 }
 
-function admitNoteOf(item) {
-  return admitNote(item);
-}
-
 function isSelected(item) {
   return selectedKey.value === item.pbc + '/' + item.id;
 }
@@ -631,6 +627,9 @@ const stepRows = computed(() => {
   return [];
 });
 const detailBadges = computed(() => (detail.item ? badgesOf(detail.item, board.states[detail.item.pbc]) : []));
+// 详情用完整理由：卡片只写项数，这里逐条展开，且不截断（推导在 conversationBoard.js）。
+const detailAdmitReasons = computed(() => (detail.item ? admitReasons(detail.item) : []));
+const detailAdmitWaivers = computed(() => (detail.item ? admitWaivers(detail.item) : []));
 const detailTest = computed(() => {
   if (!detail.item) return null;
   const state = board.states[detail.item.pbc];
@@ -769,7 +768,7 @@ onUnmounted(() => {
             <button type="button" class="wb-proj" :aria-expanded="expandedProjects[project.id] === true"
               :data-proj="project.id" @click="selectProject(project.id)">
               <span class="wb-swatch" aria-hidden="true"></span>
-              <span class="wb-proj-name">{{ project.name }}</span>
+              <span class="wb-proj-name" :title="project.name">{{ project.name }}</span>
               <span v-if="project.archived" class="wb-archived-tag">已归档</span>
               <span class="wb-count">{{ unitsOfProject(project.id).length }}</span>
               <span class="wb-chev" :class="{ open: expandedProjects[project.id] === true }" aria-hidden="true"
@@ -856,8 +855,6 @@ onUnmounted(() => {
                       {{ badge.text }}
                     </span>
                   </div>
-                  <!-- 准入理由放在正文里自然换行：标签只留「准入未过」，理由不能被省略号切掉。 -->
-                  <p v-if="admitNoteOf(item)" class="card-note" :title="admitNoteOf(item)">{{ admitNoteOf(item) }}</p>
                 </li>
               </ul>
             </section>
@@ -1008,6 +1005,16 @@ onUnmounted(() => {
               <p v-if="detailTest?.scope === 'scaffold'" class="muted">
                 测试证据范围仅限技术脚手架（{{ detailTest.pass }}/{{ detailTest.total }}），不代表业务验收。
               </p>
+              <!-- 卡片只写「准入未过 · N 项」；完整理由在详情里逐条换行，便于核对「缺什么 / 找谁 / 补哪」。 -->
+              <div v-if="detailAdmitReasons.length" class="detail-admit" role="list" aria-label="准入拒绝理由">
+                <p class="detail-admit-head"><b>准入未过</b> · {{ detailAdmitReasons.length }} 项</p>
+                <p v-for="(reason, i) in detailAdmitReasons" :key="i" role="listitem" class="detail-admit-row">
+                  <span class="mono">{{ i + 1 }}</span>{{ reason }}
+                </p>
+              </div>
+              <p v-else-if="detailAdmitWaivers.length" class="detail-admit-waivers">
+                放行豁免：{{ detailAdmitWaivers.join('；') }}
+              </p>
             </div>
 
             <section class="detail-sec" aria-labelledby="detail-facts-title">
@@ -1123,7 +1130,7 @@ onUnmounted(() => {
   color:var(--tx-5); font-size:9px; line-height:1.2; text-decoration:none; cursor:pointer }
 .wb-rail-item:hover{ color:var(--tx-2); background:var(--bg-hover2) }
 .wb-rail-item.on{ background:var(--bg-card); border-color:var(--line-c); color:var(--tx-0) }
-.wb-rail-item:disabled{ color:var(--tx-5); cursor:not-allowed; opacity:.8 }
+.wb-rail-item:disabled{ color:var(--tx-4); cursor:not-allowed; opacity:.8 }
 .wb-rail-label{ white-space:nowrap }
 /* 未读徽标上的 9px 数字：深色用页面底色墨（5.4:1），浅色下 --bg-0 是浅灰不可读，
    改用 --tx-1 深墨（4.5:1）。两处都是既有 token。 */
@@ -1138,7 +1145,7 @@ body.light .wb-dot{ color:var(--tx-1) }
 .wb-archived{ border:0; background:transparent; color:var(--tx-5); font-size:10.5px; padding:0 4px; cursor:pointer;
   border-radius:4px; font-variant-numeric:tabular-nums }
 .wb-archived:hover:not(:disabled){ background:var(--bg-el); color:var(--tx-2) }
-.wb-archived:disabled{ color:var(--tx-5); opacity:.8; cursor:not-allowed }
+.wb-archived:disabled{ color:var(--tx-4); opacity:.8; cursor:not-allowed }
 .wb-archived[aria-pressed="true"]{ background:var(--bg-sel); color:var(--accent-tx) }
 .wb-row{ display:flex; align-items:center; gap:8px; width:100%; min-height:30px; padding:0 8px; border:1px solid transparent;
   border-radius:6px; background:transparent; color:var(--tx-5); font-size:12.5px; text-align:start; cursor:pointer;
@@ -1196,10 +1203,10 @@ body.light .wb-dot{ color:var(--tx-1) }
 .board-card:hover{ border-color:var(--line-hover) }
 .board-card.sel{ border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--line-accent) }
 .board-card:focus-visible{ outline:2px solid var(--accent); outline-offset:1px }
-.card-top{ display:flex; align-items:center; gap:6px; font-size:10.5px; color:var(--tx-8); min-width:0 }
+.card-top{ display:flex; align-items:center; gap:6px; font-size:10.5px; color:var(--tx-6); min-width:0 }
 .card-id{ color:var(--tx-5); font-size:11px }
 .card-kind{ font-size:9.5px; color:var(--tx-5); border:1px solid var(--line-e); border-radius:4px; padding:0 4px }
-.card-state{ margin-left:auto; display:inline-flex; align-items:center; gap:4px; font-size:10px; white-space:nowrap; color:var(--tx-8) }
+.card-state{ margin-left:auto; display:inline-flex; align-items:center; gap:4px; font-size:10px; white-space:nowrap; color:var(--tx-6) }
 .state-dot{ width:6px; height:6px; border-radius:50%; background:currentColor }
 .card-state.tone-ok{ color:var(--ok-tx) }
 .card-state.tone-warn{ color:var(--warn-2) }
@@ -1224,9 +1231,6 @@ body.light .wb-dot{ color:var(--tx-1) }
 .card-badges .tag.t-warn{ color:var(--warn-2) }
 .card-badges .tag.t-err{ color:var(--err-2) }
 .card-badges .tag.t-gray{ color:var(--tx-5) }
-.card-note{ margin:6px 0 0; font-size:10px; line-height:1.4; color:var(--tx-6);
-  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; line-clamp:3; overflow:hidden;
-  overflow-wrap:anywhere }
 
 /* 右侧详情 */
 .wb-detail{ grid-column:4; min-width:0; min-height:0; overflow:auto; background:var(--bg-panel);
@@ -1247,7 +1251,15 @@ body.light .wb-dot{ color:var(--tx-1) }
 .pill.t-gray{ background:var(--bg-gray); color:var(--tx-5); border-color:var(--line-g) }
 .detail-body{ margin-bottom:12px; line-height:1.6; color:var(--tx-4); overflow-wrap:anywhere }
 .detail-body .muted{ color:var(--tx-5) }
-.detail-body p{ margin:0 0 3px }
+.detail-body p{ margin:0 0 3px; padding-right:12px }
+/* 详情栏 360 宽、左右各 16 内边距，行内文字仍贴到右缘：再给正文 12px 呼吸位。 */
+.wb-detail .detail-body{ padding-right:12px }
+.detail-admit{ margin-top:7px; padding:7px 9px; border:1px solid var(--line-err3); border-radius:7px;
+  background:var(--bg-err-soft3) }
+.detail-admit-head{ margin:0 0 4px; color:var(--err-2); font-weight:600 }
+.detail-admit-row{ margin:0 0 3px; color:var(--tx-4); line-height:1.55; overflow-wrap:anywhere }
+.detail-admit-row .mono{ margin-right:5px; color:var(--tx-6) }
+.detail-admit-waivers{ margin-top:7px; color:var(--warn-2); overflow-wrap:anywhere }
 .detail-body b{ color:var(--tx-2); font-weight:600 }
 .detail-reason{ color:var(--warn-2) }
 .detail-sec{ margin-bottom:14px }
@@ -1268,7 +1280,7 @@ body.light .wb-dot{ color:var(--tx-1) }
 .plan-step{ display:flex; align-items:center; gap:8px; padding:6px 0; border-top:1px solid var(--line-e); color:var(--tx-6) }
 .plan-step:first-of-type{ border-top:0 }
 .step-dot{ width:12px; height:12px; border-radius:50%; border:1px solid var(--line-g); background:var(--bg-card);
-  display:flex; align-items:center; justify-content:center; font-size:9px; color:var(--tx-9); flex:0 0 auto }
+  display:flex; align-items:center; justify-content:center; font-size:9px; color:var(--tx-6); flex:0 0 auto }
 .plan-step.tone-ok .step-dot{ background:var(--bg-ok-soft3); border-color:var(--line-ok3); color:var(--ok-tx);
   font-weight:700; font-size:10px }
 .plan-step.tone-info .step-dot{ background:var(--bg-info-soft); border-color:var(--line-info); color:var(--info) }
@@ -1293,7 +1305,7 @@ body.light .wb-dot{ color:var(--tx-1) }
 .detail-comment textarea{ width:100%; background:var(--bg-editor); border:1px solid var(--line-h); border-radius:7px;
   color:var(--tx-2); font:inherit; font-size:12px; padding:7px 9px; resize:vertical; outline:none }
 .detail-comment textarea:focus{ border-color:var(--accent) }
-.detail-comment textarea:disabled{ color:var(--tx-9); background:var(--bg-skip) }
+.detail-comment textarea:disabled{ color:var(--tx-6); background:var(--bg-skip) }
 .comment-foot{ gap:8px }
 
 /* 对话态：沿用原有三栏布局，只把外层放进主区域 */

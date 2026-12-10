@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   BOARD_COLUMNS, boardColumn, cardState, badgesOf, groupColumns, itemChecks, itemTest,
-  admitMissing, admitNote, itemTag, executorOf, relativeTime, factLabel, factDetail,
+  admitReasons, admitWaivers, itemTag, executorOf, relativeTime, factLabel, factDetail,
 } from '../src/conversationBoard.js';
 
 const state = {
@@ -79,19 +79,21 @@ test('badgesOf：tag > 验收数 > 测试数，最多 3 个', () => {
   const scaffold = badgesOf({ id: 'US-13', version: 'C2' },
     { commits: [], checks: [], test: { ...state.test, scope: 'scaffold' } });
   assert.equal(scaffold[0].text, '测试 9/9 · 脚手架');
-  // 准入结论与理由分工：标签只写「准入未过」，理由整段交给卡片正文（admitNote），
-  // 两边都不能出现被切成半句的文字。
-  const rejectedItem = { id: 'US-13', version: 'C1', admit: { st: 'rejected', reasons: ['目标可断言：验收口径里有 1 条不可判定'] } };
+  // 卡片只写项数，理由正文交给详情（admitReasons）：两边都不能出现被切成半句的文字。
+  const rejectedItem = { id: 'US-13', version: 'C1', admit: { st: 'rejected', reasons: [
+    '目标可断言：验收口径里有 1 条不可判定',
+    '数据与权限：没说要碰哪些库表',
+    '责任人：缺验收人 / 合规背责人',
+  ] } };
   const rejected = badgesOf(rejectedItem, { ...state, checks: [] });
   const admitBadge = rejected.find((badge) => badge.text.startsWith('准入未过'));
-  // 结论后面带检查名（原型里是「准入未过 · 缺数据范围」的写法），理由正文仍不切断。
-  assert.equal(admitBadge.text, '准入未过 · 缺目标可断言');
-  assert.equal(admitBadge.full, '目标可断言：验收口径里有 1 条不可判定');
-  assert.deepEqual(admitMissing({ reasons: ['数据与权限：没说要碰哪些库表', '责任人：缺验收人'] }),
-    ['数据与权限', '责任人']);
-  assert.equal(admitNote(rejectedItem), '目标可断言：验收口径里有 1 条不可判定');
-  assert.equal(admitNote({ admit: { st: 'admitted', waivers: ['视觉比对未接入'] } }), '放行豁免：视觉比对未接入');
-  assert.equal(admitNote({}), '');
+  assert.equal(admitBadge.text, '准入未过 · 3 项');
+  assert.equal(admitBadge.full, rejectedItem.admit.reasons.join('；'));
+  assert.equal(admitReasons(rejectedItem).length, 3);
+  assert.equal(admitReasons(rejectedItem)[1], '数据与权限：没说要碰哪些库表');
+  assert.deepEqual(admitReasons({ admit: { st: 'admitted', waivers: ['视觉比对未接入'] } }), []);
+  assert.deepEqual(admitWaivers({ admit: { st: 'admitted', waivers: ['视觉比对未接入'] } }), ['视觉比对未接入']);
+  assert.deepEqual(admitReasons({}), []);
 });
 
 test('executorOf：负责人优先，没有负责人退到最近 actor', () => {
