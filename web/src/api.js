@@ -265,8 +265,9 @@ export const api = {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ tag }),
   }),
-  // 交付单元级默认 GitLab 仓库状态与一键同步（#IL1RJC）。
+  // 交付单元级默认 GitLab 仓库状态、工程文件只读视图与一键同步（#IL1RJC / #IL1SA1）。
   unitRepo: (unit) => request('/api/units/' + encodeURIComponent(unit) + '/repo', { cache: 'no-store' }),
+  unitRepoFiles: (unit) => request('/api/units/' + encodeURIComponent(unit) + '/repo/files', { cache: 'no-store' }),
   syncUnitRepo: (unit, message) => request('/api/units/' + encodeURIComponent(unit) + '/repo/sync', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

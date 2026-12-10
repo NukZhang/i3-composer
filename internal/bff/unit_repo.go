@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"path"
 	"strings"
 
 	"github.com/zhangkun/i3-composer/internal/domain"
@@ -102,6 +103,162 @@ func (s *Server) unitRepo(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 	return nil
 }
 
+type unitRepoFileMeta struct {
+	Kind   string `json:"kind"`
+	Target string `json:"target,omitempty"`
+	Label  string `json:"label,omitempty"`
+}
+
+func classifyUnitRepoFile(p string) unitRepoFileMeta {
+	switch p {
+	case "README.md":
+		return unitRepoFileMeta{Kind: "readme", Label: "工程索引"}
+	case "docs/brd.md":
+		return unitRepoFileMeta{Kind: "doc", Target: "brd", Label: "项目 BRD"}
+	case "docs/prd.md":
+		return unitRepoFileMeta{Kind: "doc", Target: "plan/prd", Label: "需求规格 PRD"}
+	case "docs/ad.md":
+		return unitRepoFileMeta{Kind: "doc", Target: "plan/ad", Label: "架构设计 AD"}
+	case "docs/at.md":
+		return unitRepoFileMeta{Kind: "doc", Target: "plan/at", Label: "验收测试 AT"}
+	case "docs/backlog.md":
+		return unitRepoFileMeta{Kind: "doc", Target: "build/backlog", Label: "需求池 Backlog"}
+	default:
+		if strings.HasPrefix(p, "prototype/") {
+			return unitRepoFileMeta{Kind: "prototype", Target: "proto", Label: "交互原型"}
+		}
+		return unitRepoFileMeta{Kind: "doc", Label: "工程文档"}
+	}
+}
+
+func normalizeRepoFilePath(raw string) string {
+	p := strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/"))
+	p = strings.TrimLeft(p, "/")
+	if p == "" {
+		return ""
+	}
+	clean := path.Clean(p)
+	if clean == "." || clean == "/" || strings.HasPrefix(clean, "../") || clean == ".." {
+		return ""
+	}
+	return clean
+}
+
+type unitRepoBundle struct {
+	unit        store.Unit
+	projectName string
+	projectRepo *store.RepoBinding
+	view        *store.View
+	allFiles    map[string]string
+	codePaths   map[string]struct{}
+}
+
+// loadUnitRepoBundle 按与 GitLab 同步完全一致的口径汇总交付单元的工程文档、原型与源码文件。
+func (s *Server) loadUnitRepoBundle(ctx context.Context, unitID string) (unitRepoBundle, error) {
+	unit, err := s.registeredUnit(ctx, unitID)
+	if err != nil {
+		return unitRepoBundle{}, err
+	}
+	pv, err := s.loadProjects(ctx)
+	if err != nil {
+		return unitRepoBundle{}, err
+	}
+	var (
+		projectName string
+		projectRepo *store.RepoBinding
+	)
+	for _, p := range pv.Projects {
+		if p.ID == unit.Proj {
+			projectName = p.Name
+			projectRepo = p.Repo
+			break
+		}
+	}
+	unitFacts, err := s.sharedLog().Load(ctx, unitsLog)
+	if err != nil {
+		return unitRepoBundle{}, err
+	}
+	var brd *store.BRDView
+	if unit.Proj != "" {
+		brd, _ = store.ProjectBRD(unitFacts, unit.Proj)
+	}
+	pbcFacts, err := s.Log.Load(ctx, unitID)
+	if err != nil {
+		return unitRepoBundle{}, err
+	}
+	v, err := store.Project(unitID, pbcFacts)
+	if err != nil {
+		return unitRepoBundle{}, err
+	}
+
+	allFiles := store.BuildUnitRepoFiles(store.UnitRepoBundleInput{
+		ProjectName:   projectName,
+		Unit:          unit,
+		BRD:           brd,
+		View:          v,
+		ReadPrototype: s.ReadPrototypeBytes,
+	})
+
+	// 与 store.BuildUnitRepoFiles 保持同一源码选择规则，供 /repo/files 剔除源码文件，
+	// 避免大体积源码重复传输，同时保留未在源码中自定义的自动生成 README.md。
+	var codeFiles map[string]string
+	if v != nil {
+		if len(v.Versions[domain.Code]) > 0 {
+			codeFiles = v.Versions[domain.Code][len(v.Versions[domain.Code])-1].Files
+		}
+		if len(codeFiles) == 0 && len(v.Commits) > 0 {
+			if cv := v.Commits[0].Tree[domain.Code]; cv != "" {
+				if ver, ok := domain.Find(v.Versions, domain.Code, cv); ok {
+					codeFiles = ver.Files
+				}
+			}
+		}
+	}
+	codePaths := make(map[string]struct{}, len(codeFiles))
+	for rawPath := range codeFiles {
+		if clean := normalizeRepoFilePath(rawPath); clean != "" {
+			codePaths[clean] = struct{}{}
+		}
+	}
+
+	return unitRepoBundle{
+		unit:        unit,
+		projectName: projectName,
+		projectRepo: projectRepo,
+		view:        v,
+		allFiles:    allFiles,
+		codePaths:   codePaths,
+	}, nil
+}
+
+// unitRepoFiles 返回交付单元的非源码工程文件（docs/*、prototype/*、自动 README.md）及跳转元信息。
+// 前端将其与 code.Files 合并后，目录树与同步到 GitLab 的仓库结构逐文件一致。
+func (s *Server) unitRepoFiles(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	if err := c.require(ActView); err != nil {
+		return err
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	bundle, err := s.loadUnitRepoBundle(r.Context(), id)
+	if err != nil {
+		return err
+	}
+	repoFiles := make(map[string]string, len(bundle.allFiles))
+	fileMeta := make(map[string]unitRepoFileMeta, len(bundle.allFiles))
+	for p, content := range bundle.allFiles {
+		if _, isCode := bundle.codePaths[p]; isCode {
+			continue
+		}
+		repoFiles[p] = content
+		fileMeta[p] = classifyUnitRepoFile(p)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"unit":      id,
+		"repoFiles": repoFiles,
+		"fileMeta":  fileMeta,
+	})
+	return nil
+}
+
 // syncUnitRepo 将单个交付单元的工程文档、交互原型与全部源码同步到对应 Git 仓库。
 // 若项目未绑定外部仓库且实例启用了默认托管 GitLab，则按「一个交付单元一个仓库」自动建仓并绑定。
 func (s *Server) syncUnitRepo(w http.ResponseWriter, r *http.Request, c reqCtx) error {
@@ -128,49 +285,15 @@ func (s *Server) syncUnitRepo(w http.ResponseWriter, r *http.Request, c reqCtx) 
 }
 
 func (s *Server) syncUnitRepoInternal(ctx context.Context, unitID, actor, message string) (unitRepoSyncResult, error) {
-	unit, err := s.registeredUnit(ctx, unitID)
+	bundle, err := s.loadUnitRepoBundle(ctx, unitID)
 	if err != nil {
 		return unitRepoSyncResult{}, err
 	}
-	pv, err := s.loadProjects(ctx)
-	if err != nil {
-		return unitRepoSyncResult{}, err
-	}
-	var (
-		projectName string
-		projectRepo *store.RepoBinding
-	)
-	for _, p := range pv.Projects {
-		if p.ID == unit.Proj {
-			projectName = p.Name
-			projectRepo = p.Repo
-			break
-		}
-	}
-	unitFacts, err := s.sharedLog().Load(ctx, unitsLog)
-	if err != nil {
-		return unitRepoSyncResult{}, err
-	}
-	var brd *store.BRDView
-	if unit.Proj != "" {
-		brd, _ = store.ProjectBRD(unitFacts, unit.Proj)
-	}
-	pbcFacts, err := s.Log.Load(ctx, unitID)
-	if err != nil {
-		return unitRepoSyncResult{}, err
-	}
-	v, err := store.Project(unitID, pbcFacts)
-	if err != nil {
-		return unitRepoSyncResult{}, err
-	}
-
-	files := store.BuildUnitRepoFiles(store.UnitRepoBundleInput{
-		ProjectName:   projectName,
-		Unit:          unit,
-		BRD:           brd,
-		View:          v,
-		ReadPrototype: s.ReadPrototypeBytes,
-	})
+	unit := bundle.unit
+	projectName := bundle.projectName
+	projectRepo := bundle.projectRepo
+	v := bundle.view
+	files := bundle.allFiles
 	if len(files) == 0 {
 		return unitRepoSyncResult{}, fmt.Errorf("%w：当前单元没有可同步的工程文件或源码", errBadRequest)
 	}

@@ -30,9 +30,12 @@ const builds = computed(() => reportState.value?.builds || {});
 const head = computed(() => reportState.value?.commits?.[0] || null);
 const approvedDesign = computed(() => head.value?.tree?.code === code.value.v ? reportState.value?.specHead : null);
 
-// 交付单元独立 GitLab 仓库托管与同步（#IL1RJC）。
+// 交付单元独立 GitLab 仓库托管、同步与工程文档只读文件树（#IL1RJC / #IL1SA1）。
 const unitRepoInfo = ref(null);
 const syncingRepo = ref(false);
+const repoDocFiles = ref(Object.create(null));
+const repoDocMeta = ref(Object.create(null));
+let repoFilesReqSeq = 0;
 
 async function loadUnitRepo() {
   const id = S.pbcId;
@@ -44,7 +47,34 @@ async function loadUnitRepo() {
   }
 }
 
-watch(() => [S.pbcId, S.tick], () => { loadUnitRepo(); }, { immediate: true });
+async function loadUnitRepoFiles() {
+  const id = S.pbcId;
+  const reqSeq = ++repoFilesReqSeq;
+  if (!id) {
+    repoDocFiles.value = Object.create(null);
+    repoDocMeta.value = Object.create(null);
+    return;
+  }
+  try {
+    const res = await api.unitRepoFiles(id);
+    if (reqSeq !== repoFilesReqSeq || S.pbcId !== id) return;
+    repoDocFiles.value = Object.assign(Object.create(null), res?.repoFiles || {});
+    repoDocMeta.value = Object.assign(Object.create(null), res?.fileMeta || {});
+    // 若单元尚无源码文件且当前未选中路径，则默认定位到第一份工程文件（README.md / docs/*）。
+    if (!path.value && allBrowserFiles.value.length) {
+      path.value = fileList.value[0] || allBrowserFiles.value[0];
+    }
+  } catch {
+    if (reqSeq !== repoFilesReqSeq || S.pbcId !== id) return;
+    repoDocFiles.value = Object.create(null);
+    repoDocMeta.value = Object.create(null);
+  }
+}
+
+watch(() => [S.pbcId, S.tick], () => {
+  loadUnitRepo();
+  loadUnitRepoFiles();
+}, { immediate: true });
 
 const effectiveRepoLink = computed(() => {
   const r = unitRepoInfo.value?.repo;
@@ -82,7 +112,7 @@ async function syncUnitToRepo() {
       'ok',
     );
     await refresh();
-    await loadUnitRepo();
+    await Promise.all([loadUnitRepo(), loadUnitRepoFiles()]);
   } catch (e) {
     toast('同步到 GitLab 失败：' + e.message, 'err');
   } finally {
@@ -285,9 +315,30 @@ const looseTasks = computed(() => items.value.filter((x) => x.kind !== 'Story' &
 const doingCount = computed(() => items.value.filter((x) => x.badge === runningBadge).length);
 
 // 代码编辑器：草稿内容从投影里取；改动只有「保存为草稿」才会落账。
+// 关键不变量：files 与 savedFiles 严格只存放代码制品文件，绝不混入只读工程文档（repoDocFiles）。
+function cloneFileMap(src) {
+  const out = Object.create(null);
+  if (!src) return out;
+  for (const k of Object.keys(src)) out[k] = String(src[k] ?? '');
+  return out;
+}
+
+function fileMapsEqual(a, b) {
+  const ka = Object.keys(a || {});
+  const kb = Object.keys(b || {});
+  if (ka.length !== kb.length) return false;
+  for (const k of ka) {
+    if (!Object.hasOwn(b, k) || a[k] !== b[k]) return false;
+  }
+  return true;
+}
+
 const files = ref(Object.create(null));
+const savedFiles = ref(Object.create(null));
 const path = ref('');
-const dirty = ref(false);
+const userPickedPath = ref(false);
+// dirty 由草稿与已保存源码快照真实逐文件比对得出，避免初始化或浏览只读文档时误报「有未保存改动」。
+const dirty = computed(() => !fileMapsEqual(files.value, savedFiles.value));
 const editUnit = ref('');
 const baseCode = ref('');
 const saving = ref(false);
@@ -306,12 +357,12 @@ const invalidated = computed(() => (S.state?.pbc === S.pbcId && S.state?.invalid
 // 未保存就离开构建页 / 切页签之前问一句。
 // 不能只在编辑器里写「未保存」——人一旦点走，这段内容就没了，账本里也没有它。
 // 拦下一次真实的「视图切换」即可覆盖点侧栏、点页签和阶段按钮，不必给每个入口挂守卫。
-// 同一次离开只问一次：用户确认后先把 dirty 清掉，后续的路由/视图变化不再重复弹窗。
+// 同一次离开只问一次：用户确认后先把草稿恢复为账本快照，后续的路由/视图变化不再重复弹窗。
 const leaving = ref(false);
 function confirmLeave() {
   if (!dirty.value || !canEdit.value) return true;
   const ok = window.confirm('代码有未保存的改动。\n\n离开会丢掉这些改动；要保留就先点「保存为草稿」。确定离开吗？');
-  if (ok) dirty.value = false;
+  if (ok) loadSavedSource();
   return ok;
 }
 watch(
@@ -323,7 +374,7 @@ watch(
       return;
     }
     leaving.value = false;
-    dirty.value = false;
+    loadSavedSource();
   },
 );
 function switchTab(next) {
@@ -348,22 +399,93 @@ function beforeUnload(event) {
 onMounted(() => window.addEventListener('beforeunload', beforeUnload));
 onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload));
 
+const fileList = computed(() => Object.keys(files.value).sort());
+const repoDocOnlyPaths = computed(() => Object.keys(repoDocFiles.value).filter((p) => !Object.hasOwn(files.value, p)).sort());
+const allBrowserFiles = computed(() => [...fileList.value, ...repoDocOnlyPaths.value].sort());
+const isSelectedRepoDoc = computed(() => !!path.value && !Object.hasOwn(files.value, path.value) && Object.hasOwn(repoDocFiles.value, path.value));
+const current = computed(() => (Object.hasOwn(files.value, path.value) ? files.value[path.value] : (repoDocFiles.value[path.value] || '')));
+
+function fallbackRepoDocMeta(p) {
+  if (p === 'README.md') return { kind: 'readme', target: '', label: '工程索引' };
+  if (p === 'docs/brd.md') return { kind: 'doc', target: 'brd', label: '项目 BRD' };
+  if (p === 'docs/prd.md') return { kind: 'doc', target: 'plan/prd', label: '需求规格 PRD' };
+  if (p === 'docs/ad.md') return { kind: 'doc', target: 'plan/ad', label: '架构设计 AD' };
+  if (p === 'docs/at.md') return { kind: 'doc', target: 'plan/at', label: '验收测试 AT' };
+  if (p === 'docs/backlog.md') return { kind: 'doc', target: 'build/backlog', label: '需求池 Backlog' };
+  if (p.startsWith('prototype/')) return { kind: 'prototype', target: 'proto', label: '交互原型' };
+  return { kind: 'doc', target: '', label: '工程文档' };
+}
+
+function repoDocActionTitle(target, label) {
+  if (target === 'brd') return '前往项目 BRD 页面编辑';
+  if (target?.startsWith('plan/')) return `前往方案页编辑 ${label || target.slice(5).toUpperCase()}`;
+  if (target === 'build/backlog') return '切换到 Backlog 页签管理需求池';
+  if (target === 'proto') return '前往交互原型页面编辑或上传';
+  return '';
+}
+
+const selectedDocMeta = computed(() => {
+  if (!isSelectedRepoDoc.value) return null;
+  const raw = repoDocMeta.value[path.value] || fallbackRepoDocMeta(path.value);
+  return {
+    ...raw,
+    actionTitle: repoDocActionTitle(raw.target, raw.label),
+  };
+});
+
+function openRepoDocEditor(meta) {
+  const target = meta?.target || '';
+  if (!target) return;
+  if (target === 'brd') {
+    S.view = 'brd';
+    return;
+  }
+  if (target.startsWith('plan/')) {
+    S.editArt = target.slice('plan/'.length);
+    S.planTab = 'edit';
+    S.view = 'plan';
+    return;
+  }
+  if (target === 'build/backlog') {
+    switchTab('backlog');
+    return;
+  }
+  if (target === 'proto') {
+    S.view = 'proto';
+  }
+}
+
+function selectBrowserPath(nextPath) {
+  userPickedPath.value = true;
+  path.value = nextPath;
+}
+
 function loadSavedSource() {
-  files.value = Object.assign(Object.create(null), code.value.files);
-  if (!Object.hasOwn(files.value, path.value)) path.value = Object.keys(files.value).sort()[0] || '';
+  const saved = cloneFileMap(code.value.files);
+  files.value = cloneFileMap(saved);
+  savedFiles.value = saved;
+  const codePaths = Object.keys(files.value).sort();
+  if (!userPickedPath.value && codePaths.length && !Object.hasOwn(files.value, path.value)) {
+    // 首次进入有源码的单元时优先定位到首个源码文件，避免 /repo/files 先返回导致落到只读文档。
+    path.value = codePaths[0];
+  } else if (!Object.hasOwn(files.value, path.value) && !Object.hasOwn(repoDocFiles.value, path.value)) {
+    path.value = codePaths[0] || repoDocOnlyPaths.value[0] || '';
+  }
   baseCode.value = code.value.v || '';
-  dirty.value = false;
   pendingFolder.value = null;
 }
 
 watch(
-  () => [S.pbcId, code.value.v],
+  () => [S.pbcId, code.value.v, code.value.files],
   ([unit]) => {
     if (editUnit.value !== unit) {
       editUnit.value = unit;
       adding.value = false;
       newFilePath.value = '';
       path.value = '';
+      userPickedPath.value = false;
+      repoDocFiles.value = Object.create(null);
+      repoDocMeta.value = Object.create(null);
       loadSavedSource();
     } else if (!dirty.value && !saving.value) {
       loadSavedSource();
@@ -371,9 +493,6 @@ watch(
   },
   { immediate: true },
 );
-
-const fileList = computed(() => Object.keys(files.value).sort());
-const current = computed(() => files.value[path.value] || '');
 
 function addSourceFile() {
   const name = newFilePath.value.trim();
@@ -387,21 +506,19 @@ function addSourceFile() {
   }
   files.value[name] = '';
   path.value = name;
-  dirty.value = true;
   adding.value = false;
   newFilePath.value = '';
 }
 
 function removeSourceFile() {
+  if (!Object.hasOwn(files.value, path.value)) return;
   delete files.value[path.value];
-  path.value = fileList.value[0] || '';
-  dirty.value = true;
+  path.value = fileList.value[0] || repoDocOnlyPaths.value[0] || '';
 }
 
 function stageFolder(tree) {
-  files.value = tree;
-  path.value = Object.hasOwn(tree, 'main.go') ? 'main.go' : fileList.value[0];
-  dirty.value = true;
+  files.value = cloneFileMap(tree);
+  path.value = Object.hasOwn(files.value, 'main.go') ? 'main.go' : fileList.value[0];
   pendingFolder.value = null;
 }
 
@@ -428,14 +545,17 @@ async function importFolder(event) {
 }
 
 function onCodeInput(e) {
-  files.value[path.value] = e.target.value;
-  dirty.value = true;
+  if (isSelectedRepoDoc.value || !canEdit.value || busy.value || outdated.value || pendingFolder.value) return;
+  if (!Object.hasOwn(files.value, path.value)) return;
+  const next = e.target.value;
+  if (files.value[path.value] === next) return;
+  files.value[path.value] = next;
 }
 
 async function saveCode() {
   if (!canEdit.value || !dirty.value || busy.value || outdated.value || !fileList.value.length) return;
   const unit = S.pbcId;
-  const draft = { artifact: 'code', files: files.value, fromCode: baseCode.value, note: '人工维护源码文件树' };
+  const draft = { artifact: 'code', files: cloneFileMap(files.value), fromCode: baseCode.value, note: '人工维护源码文件树' };
   if (new TextEncoder().encode(JSON.stringify(draft)).byteLength > MAX_SOURCE_DRAFT_BYTES) {
     toast('代码草稿超过 2 MiB，请减少文件后再保存', 'err');
     return;
@@ -448,7 +568,7 @@ async function saveCode() {
     // 正文仍由账本回读。若回读延迟，保留当前编辑区并等 SSE 更新版本。
     if (S.pbcId === unit) {
       baseCode.value = j.version;
-      dirty.value = false;
+      savedFiles.value = cloneFileMap(files.value);
     }
     await refresh();
     if (S.pbcId === unit && code.value.v && code.value.v !== draft.fromCode) loadSavedSource();
@@ -597,7 +717,7 @@ const acMap = computed(() => {
         ? '两条线各建各的：服务走代码与镜像，Agent 走编排与 digest。Agent 那部分在「Agent 编排」tab 里画。'
         : 'Backlog → 代码 → 镜像。机器自检（闸表 / 还原 / 测试）在这一页的「质量报告」里；人上手验收在「验证」阶段。'"
   >
-    <div class="row wrap" style="gap: 6px; align-items: center; justify-content: flex-end">
+    <div class="row wrap build-header-actions" style="gap: 6px; align-items: center; justify-content: flex-end">
       <a
         v-if="effectiveRepoLink"
         :href="effectiveRepoLink.url"
@@ -843,23 +963,26 @@ const acMap = computed(() => {
       </div>
     </div>
 
-    <!-- 顶部极简源码工具栏：合并状态指示与新增/导入/保存操作为紧凑一行 -->
+    <!-- 顶部极简源码工具栏：左摘要 + 右操作组在 1280px 下自然折行不截断 -->
     <div class="card code-toolbar" :class="{ dirty }" data-testid="code-toolbar">
-      <div class="row wrap" style="gap: 8px; align-items: center">
-        <span class="tag" :class="dirty ? 't-warn' : 't-ok'" style="font-size: 10px">
-          <span v-html="icon(dirty ? 'alert' : 'check', 10)" /> {{ dirty ? '有未保存改动' : '源码与账本一致' }}
-        </span>
-        <span class="mono small" style="font-weight: 600">CODE {{ code.v || '待保存' }}</span>
-        <span class="small muted">{{ fileList.length }} 个文件 · {{ code.source || '手动编辑' }}</span>
-        <span v-if="isJavaVue" class="tag t-ok" style="font-size: 9.5px">Vue 3 + Java Spring Boot 3</span>
-        <span class="spacer" style="flex: 1" />
-        <template v-if="canEdit">
+      <div class="code-toolbar-row">
+        <div class="code-toolbar-meta">
+          <span class="tag" :class="dirty ? 't-warn' : 't-ok'" style="font-size: 10px">
+            <span v-html="icon(dirty ? 'alert' : 'check', 10)" /> {{ dirty ? '有未保存改动' : '源码与账本一致' }}
+          </span>
+          <span class="mono small" style="font-weight: 600">CODE {{ code.v || '待保存' }}</span>
+          <span class="small muted">
+            {{ fileList.length }} 个源码文件<template v-if="repoDocOnlyPaths.length"> · {{ repoDocOnlyPaths.length }} 份工程文档</template> · {{ code.source || '手动编辑' }}
+          </span>
+          <span v-if="isJavaVue" class="tag t-ok" style="font-size: 9.5px">Vue 3 + Java Spring Boot 3</span>
+        </div>
+        <div v-if="canEdit" class="code-toolbar-actions">
           <button type="button" class="btn small" :disabled="busy || outdated || !!pendingFolder" @click="adding = !adding">新增文件</button>
           <button type="button" class="btn small" :disabled="busy || outdated || !!pendingFolder" @click="folderInput?.click()">{{ readingFolder ? '正在读取目录…' : '导入源码目录' }}</button>
           <input ref="folderInput" type="file" webkitdirectory hidden data-testid="code-source-folder" @change="importFolder" />
           <button v-if="dirty" type="button" class="btn small" :disabled="busy" @click="loadSavedSource">放弃未保存改动</button>
           <button type="button" class="btn small primary" :disabled="!dirty || !fileList.length || busy || outdated || !!pendingFolder" @click="saveCode">保存为草稿</button>
-        </template>
+        </div>
       </div>
       <p v-if="outdated && dirty" class="small source-message" role="status">账本上的代码版本已变化。可先复制未保存的内容，再点「放弃未保存改动」载入最新版本。</p>
       <p v-else-if="canEdit && !fileList.length" class="small muted source-message">新增文件，或选择包含 {{ isJavaVue ? 'pom.xml / package.json' : head?.execution ? 'package.json' : 'go.mod' }} 的源码目录（UTF-8 文本，上限 2 MiB）。</p>
@@ -875,11 +998,13 @@ const acMap = computed(() => {
       </div>
     </div>
 
-    <!-- 主角：GitLab 风格目录树 + 语法高亮源码浏览器（#IL1S30） -->
-    <div v-if="!fileList.length" class="card"><div class="empty">代码制品还没有文件内容。</div></div>
+    <!-- 主角：GitLab 风格目录树 + 语法高亮源码浏览器（#IL1S30 / #IL1SA1 与 GitLab 仓库 100% 逐文件对齐） -->
+    <div v-if="!allBrowserFiles.length" class="card"><div class="empty">代码制品还没有文件内容。</div></div>
     <CodeRepoBrowser
       v-else
-      :files="fileList"
+      :files="allBrowserFiles"
+      :read-only-paths="repoDocOnlyPaths"
+      :selected-doc-meta="selectedDocMeta"
       :selected-path="path"
       :content="current"
       :code-version="code.v || ''"
@@ -894,9 +1019,10 @@ const acMap = computed(() => {
       :test-result="test"
       :code-state="code.st || ''"
       :unit-repo="unitRepoInfo"
-      @select="path = $event"
+      @select="selectBrowserPath"
       @input="onCodeInput"
       @remove="removeSourceFile"
+      @open-doc="openRepoDocEditor"
     />
 
     <!-- 辅助信息折叠条：全部放在源码下方，默认各占紧凑一行，按需展开 -->
@@ -992,7 +1118,7 @@ const acMap = computed(() => {
             <div v-for="a in acMap" :key="a.id" class="acmap-row">
               <span class="mono small" :class="a.fn ? 'ok' : 'miss'">{{ a.id }}</span>
               <span class="small" style="flex: 1">{{ a.n || '—' }}</span>
-              <button v-if="a.fn" type="button" class="btn small" @click="path = acTestFile">
+              <button v-if="a.fn" type="button" class="btn small" @click="selectBrowserPath(acTestFile)">
                 <span class="mono" style="font-size: 10px">{{ a.fn }}</span>
               </button>
               <span v-else class="tag t-warn" style="font-size: 9px">代码里没有对应用例</span>
@@ -1014,8 +1140,12 @@ const acMap = computed(() => {
 .bk-empty-drop{border:1.5px dashed var(--line-hover);border-radius:10px;padding:22px 16px;text-align:center;background:var(--bg-inset);cursor:pointer;transition:.15s}
 .bk-empty-drop:hover,.bk-empty-drop.drag{border-color:var(--accent);background:var(--bg-accent-soft)}
 .bk-empty-title{font-size:13px;font-weight:600;color:var(--tx-1);margin-bottom:4px}
+.build-header-actions{max-width:100%;flex-shrink:0}
 .code-toolbar{padding:8px 12px;margin-bottom:8px}
 .code-toolbar.dirty{border-color:color-mix(in srgb, var(--warn) 55%, var(--line-c))}
+.code-toolbar-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 10px}
+.code-toolbar-meta{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;min-width:0}
+.code-toolbar-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-left:auto;max-width:100%}
 .source-actions,.source-form{gap:8px}
 .source-form{margin-top:8px}
 .source-message{margin:6px 0 0}

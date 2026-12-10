@@ -186,8 +186,9 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/projects/{id}/issues/sync", s.wrap(s.syncProjectIssues))
 	m.HandleFunc("GET /api/units/{id}/review", s.wrap(s.unitReview))
 	m.HandleFunc("POST /api/units/{id}/review", s.wrap(s.openUnitReview))
-	// 交付单元级默认 GitLab 仓库状态与工程文件+源码同步（#IL1RJC）。
+	// 交付单元级默认 GitLab 仓库状态、工程文件只读视图与工程文件+源码同步（#IL1RJC / #IL1SA1）。
 	m.HandleFunc("GET /api/units/{id}/repo", s.wrap(s.unitRepo))
+	m.HandleFunc("GET /api/units/{id}/repo/files", s.wrap(s.unitRepoFiles))
 	m.HandleFunc("POST /api/units/{id}/repo/sync", s.wrap(s.syncUnitRepo))
 	// v3.2：单元把 tag 打进「发布编排」池；发布是项目级动作，批次只能整批回滚。
 	m.HandleFunc("POST /api/units/{id}/tag", s.wrap(s.tagUnit))
