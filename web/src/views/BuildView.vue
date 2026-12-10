@@ -211,6 +211,9 @@ function storyReadiness(s) {
   const pending = pendingDecisionByItem.value[s.id]?.decision;
   if (s.tag || s.run === 'tagged') return { text: '已打 tag', tone: 't-ok', title: '已打 tag 进发布池' };
   if (s.run === 'published') return { text: '已发布', tone: 't-ok', title: '已发布' };
+  if (pending?.kind === 'rework_running') {
+    return { text: 'AI 整改中', tone: 't-info', title: pending.summary || 'AI 研发正在自动修改代码并重新复审' };
+  }
   if (pending?.kind === 'review_rework') {
     return { text: '评审需修改', tone: 't-err', title: pending.summary || 'AI 代码评审未通过，请交回研发整改' };
   }

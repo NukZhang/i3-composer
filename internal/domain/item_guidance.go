@@ -91,6 +91,8 @@ type ItemGuidance struct {
 	ReviewStale      bool                 `json:"reviewStale,omitempty"`
 	ReworkCount      int                  `json:"reworkCount,omitempty"`
 	ReworkReason     string               `json:"reworkReason,omitempty"`
+	ReworkRunning    bool                 `json:"reworkRunning,omitempty"`
+	ReworkStage      string               `json:"reworkStage,omitempty"`
 }
 
 // ItemGuidanceInput 是计算工作项引导视图所需的全部事实输入。
@@ -135,6 +137,8 @@ type ItemGuidanceInput struct {
 	ReviewStale           bool
 	ReworkCount           int
 	ReworkReason          string
+	ReworkRunning         bool
+	ReworkStage           string
 }
 
 // ParseAIReviewVerdict 从 review.md 的「评审结论」小节确定性解析评审结果（#IL1Y69）。
@@ -422,6 +426,8 @@ func BuildItemGuidance(in ItemGuidanceInput) ItemGuidance {
 		ReviewStale:      in.ReviewStale,
 		ReworkCount:      in.ReworkCount,
 		ReworkReason:     in.ReworkReason,
+		ReworkRunning:    in.ReworkRunning,
+		ReworkStage:      in.ReworkStage,
 	}
 }
 
@@ -453,6 +459,21 @@ func buildPendingDecision(in ItemGuidanceInput, suggestions ItemAdmitSuggestions
 	}
 	if in.Tag != "" || in.Run == "tagged" || in.Run == "published" {
 		return nil
+	}
+
+	// 0. AI 研发自动整改闭环正在后台运行（改代码 → 离线编译测试 → 重跑交付 → 自动 AI 复审）
+	if in.ReworkRunning {
+		stage := strings.TrimSpace(in.ReworkStage)
+		if stage == "" {
+			stage = "AI 研发正在按评审意见自动修改代码、编译测试并准备复审，直到评审通过再放行下一阶段。"
+		}
+		return &ItemPendingDecision{
+			Kind:    "rework_running",
+			Level:   "L1",
+			Stage:   "Implement 测试",
+			Title:   "AI 研发正在自动整改并复审（评审通过前不放行验收）",
+			Summary: stage,
+		}
 	}
 
 	// 1. 规格交付中的待澄清 / 待方案确认 / 已退回
@@ -514,12 +535,12 @@ func buildPendingDecision(in ItemGuidanceInput, suggestions ItemAdmitSuggestions
 				Kind:    "review_rework",
 				Level:   "L2",
 				Stage:   "Implement 测试",
-				Title:   "AI 代码评审未通过（需修改），请交回研发整改后再进入验收",
+				Title:   "AI 代码评审未通过（需修改），请交回 AI 研发自动整改直至评审通过",
 				Summary: summary,
 				Actions: []ItemDecisionAction{
-					{Key: "review_rework", Label: "交回研发整改", Primary: true},
-					{Key: "review_rework_and_run", Label: "交回研发并重跑交付"},
-					{Key: "open_code", Label: "去源码页修改"},
+					{Key: "ai_rework", Label: "交回 AI 研发自动整改并复审", Primary: true},
+					{Key: "review_rework", Label: "仅打回待人工修改"},
+					{Key: "open_code", Label: "查看源码"},
 				},
 			}
 		}
@@ -656,12 +677,12 @@ func buildPendingDecision(in ItemGuidanceInput, suggestions ItemAdmitSuggestions
 			Kind:    "rework_pending",
 			Level:   "L2",
 			Stage:   "Implement 测试",
-			Title:   fmt.Sprintf("已交回研发整改（第 %d 轮），修复代码后请重新发起交付", in.ReworkCount),
+			Title:   fmt.Sprintf("已交回研发整改（第 %d 轮），可由 AI 研发自动改代码并重新复审", in.ReworkCount),
 			Summary: reason,
 			Actions: []ItemDecisionAction{
-				{Key: "open_code", Label: "去源码页修改代码", Primary: true},
-				{Key: "run", Label: "整改完成，重新发起交付"},
-				{Key: "open_assist", Label: "在协作抽屉同步整改进度"},
+				{Key: "ai_rework", Label: "立即让 AI 研发自动整改并复审", Primary: true},
+				{Key: "open_code", Label: "去源码页人工修改"},
+				{Key: "run", Label: "手动重跑交付"},
 			},
 		}
 	}
@@ -756,10 +777,19 @@ func buildGuidancePipeline(in ItemGuidanceInput, decision *ItemPendingDecision) 
 	// 阶段 4：Implement & Test
 	implSt, implSum := "pending", "等待执行"
 	switch {
+	case in.ReworkRunning:
+		sum := strings.TrimSpace(in.ReworkStage)
+		if sum == "" {
+			sum = "AI 研发自动整改复审中…"
+		}
+		if rs := []rune(sum); len(rs) > 22 {
+			sum = string(rs[:22]) + "…"
+		}
+		implSt, implSum = "running", sum
 	case in.WaitingForTag && in.ReviewVerdict == "changes_requested" && !in.ReviewStale:
 		implSt, implSum = "blocked", "AI 评审需修改 · 需交回研发"
 	case in.Run == "blocked" && in.ReworkCount > 0:
-		implSt, implSum = "blocked", fmt.Sprintf("第 %d 轮整改中 · 待研发修复", in.ReworkCount)
+		implSt, implSum = "blocked", fmt.Sprintf("第 %d 轮整改中 · 待 AI/研发修复", in.ReworkCount)
 	case in.WaitingForTag && in.ReviewStale && in.ReworkCount > 0:
 		implSt, implSum = "waiting", fmt.Sprintf("第 %d 轮重跑完成 · 待 AI 复审", in.ReworkCount)
 	case tagged || in.WaitingForTag || (in.Spec != nil && in.Spec.Stage == SpecVerified):
@@ -789,7 +819,7 @@ func buildGuidancePipeline(in ItemGuidanceInput, decision *ItemPendingDecision) 
 			label = "已打 " + in.Tag
 		}
 		tagSt, tagSum = "done", label
-	case decision != nil && (decision.Kind == "review_rework" || decision.Kind == "rework_pending" || decision.Kind == "review_recheck"):
+	case in.ReworkRunning || (decision != nil && (decision.Kind == "review_rework" || decision.Kind == "rework_pending" || decision.Kind == "review_recheck" || decision.Kind == "rework_running")):
 		tagSt, tagSum = "pending", "待评审通过后放行"
 	case in.WaitingForTag:
 		tagSt, tagSum = "waiting", "等你验收打 tag"

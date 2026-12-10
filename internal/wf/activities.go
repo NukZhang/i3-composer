@@ -519,9 +519,11 @@ func manualPlan(v domain.Version) bool {
 		(v.T == domain.AT && v.Source == domain.SourceManualUpload)
 }
 
-// 人工代码提交后仍由人维护，生成器只更新引用，避免脚手架覆盖已有实现。
+// 人工编辑或 AI 研发整改产出的代码草稿由对应流程维护，生成器只更新引用，避免静态脚手架覆盖已有实现（#IL1Y9D）。
 func keepManualContent(v domain.Version) bool {
-	return manualPlan(v) || (v.Source == domain.SourceManual && (v.St == domain.StDraft || v.T == domain.Code))
+	return manualPlan(v) ||
+		((v.Source == domain.SourceManual || v.Source == domain.SourceAIRework) &&
+			(v.St == domain.StDraft || v.T == domain.Code))
 }
 
 // 上传内容由常规交付保留，规格流程仍按已批准的规格生成。

@@ -290,6 +290,7 @@ func (s *Server) buildItemGuidance(r *http.Request, ledger *itemStatusLedger, it
 	waitingForTag := isItemWaitingForTag(it, status)
 	aiSpecReady, aiClarifyQs, aiClarifyAnswered, aiPlanReady := aiSpecStateFromNotes(it.Notes)
 	reviewVerdict, reviewSummary, reviewStale, reworkCount, reworkReason := reviewLoopStateFromFacts(it.ID, ledger.facts, it.Notes)
+	reworkRunning, reworkStage := s.getReworkState(it.PBC, it.ID)
 	modelConfigured := s.WorkerModel != nil
 	modelName := ""
 	if s.WorkerModel != nil {
@@ -337,6 +338,8 @@ func (s *Server) buildItemGuidance(r *http.Request, ledger *itemStatusLedger, it
 		ReviewStale:           reviewStale,
 		ReworkCount:           reworkCount,
 		ReworkReason:          reworkReason,
+		ReworkRunning:         reworkRunning,
+		ReworkStage:           reworkStage,
 	})
 }
 
@@ -777,8 +780,8 @@ func (s *Server) buildItemCodeReviewContext(ledger *itemStatusLedger, it *store.
 		paths := slices.Sorted(maps.Keys(latestCode.Files))
 		fmt.Fprintf(&b, "代码版本：%s（来源：%s，共 %d 个文件）\n文件清单：%s\n",
 			latestCode.V, latestCode.Source, len(paths), strings.Join(paths, "、"))
-		// 精选关键文件内容摘录用于真实代码评审：优先保证前端原型还原摘要、数据源/SQL 迁移与三层架构核心类不被预算截断
-		excerptBudget := 8400
+		// 精选关键文件内容摘录用于真实代码评审：优先保证前端原型还原摘要、数据源/SQL 迁移、三层架构与 AI 新增业务类不被预算截断
+		excerptBudget := 11500
 		priority := []string{
 			"frontend/index.html",
 			"backend/src/main/resources/application.yml",
@@ -822,6 +825,12 @@ func (s *Server) buildItemCodeReviewContext(ledger *itemStatusLedger, it *store.
 			snip := truncateRunes(content, maxRunes)
 			fmt.Fprintf(&b, "\n--- 代码摘录：%s ---\n%s\n", p, snip)
 			excerptBudget -= len([]rune(snip))
+		}
+		// 优先纳入新增的业务类、迁移脚本和测试类（如 V002__*.sql、*Urge*.java、*Alert*.java 等），避免评审看不到本 Story 新写的代码
+		for _, p := range paths {
+			if !slices.Contains(priority, p) && (strings.HasSuffix(p, ".sql") || strings.HasSuffix(p, ".java") || strings.HasSuffix(p, ".ts") || strings.HasSuffix(p, ".vue")) {
+				appendExcerpt(p, 1100)
+			}
 		}
 		for _, p := range priority {
 			appendExcerpt(p, 850)
@@ -1173,6 +1182,71 @@ func (s *Server) assistItem(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		s.triggerDefaultGitLabSpecSync(c.PBC, c.ItemID, c.Role.String(), "ai_review")
 		return s.writeAssistSnapshot(w, r, c, map[string]any{"reviewGenerated": true})
 
+	case "ai_rework":
+		if err := c.require(ActBacklog); err != nil {
+			return err
+		}
+		if err := c.require(ActBuild); err != nil {
+			return err
+		}
+		if s.WorkerModel == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+				"error": "尚未配置大模型（需设置 I3_AGENT_API_KEY_FILE），无法启动 AI 研发自动整改",
+			})
+			return nil
+		}
+		ledger, err := s.loadItemStatusLedger(r, c.PBC)
+		if err != nil {
+			return err
+		}
+		it := ledger.view.Items[c.ItemID]
+		if it == nil {
+			return fmt.Errorf("%w：%s", errNotFound, c.ItemID)
+		}
+		status := itemStatus(ledger, it, c)
+		if _, _, reviewLocked := domain.ComputeSpecLock(it.Run, it.Tag, isItemWaitingForTag(it, status), status.ReadOnly); reviewLocked {
+			return fmt.Errorf("%w：该工作项已打 tag/已发布或正在执行中，暂不可启动 AI 自动整改", errBadRequest)
+		}
+		if !s.tryBeginRework(c.PBC, c.ItemID, "AI 研发已接单，正在准备按评审意见自动修改代码…") {
+			return fmt.Errorf("%w：该工作项已在执行 AI 自动整改闭环，请稍候查看进度", errBadRequest)
+		}
+		_, latestReviewSummary, _, prevReworkCount, _ := reviewLoopStateFromFacts(it.ID, ledger.facts, it.Notes)
+		round := prevReworkCount + 1
+		reworkReason := text
+		switch {
+		case reworkReason != "" && latestReviewSummary != "":
+			reworkReason = fmt.Sprintf("第 %d 轮交回 AI 研发自动整改：%s（评审摘要：%s）", round, reworkReason, latestReviewSummary)
+		case reworkReason != "":
+			reworkReason = fmt.Sprintf("第 %d 轮交回 AI 研发自动整改：%s", round, reworkReason)
+		case latestReviewSummary != "":
+			reworkReason = fmt.Sprintf("第 %d 轮交回 AI 研发自动整改：%s", round, latestReviewSummary)
+		default:
+			reworkReason = fmt.Sprintf("第 %d 轮交回 AI 研发按评审意见自动整改并复审", round)
+		}
+		if it.Run != "blocked" {
+			if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemBlocked, c.Role.String(), map[string]any{
+				"id":     c.ItemID,
+				"reason": reworkReason,
+				"by":     c.Role.String(),
+			}); err != nil {
+				s.clearReworkState(c.PBC, c.ItemID)
+				return err
+			}
+		}
+		if err := s.appendItemNote(r.Context(), c.PBC, c.Role.String(), store.ItemNote{
+			ID: c.ItemID, Kind: "user", Mode: mode, Action: "review_rework", Stage: "implement",
+			Text: reworkReason, By: c.Role.String(),
+		}); err != nil {
+			s.clearReworkState(c.PBC, c.ItemID)
+			return err
+		}
+		s.publish(c.PBC, "item.blocked", map[string]any{"id": c.ItemID, "reason": reworkReason})
+		go s.runAutonomousAIReworkLoop(c.PBC, c.ItemID, c.Role.String(), text)
+		return s.writeAssistSnapshot(w, r, c, map[string]any{
+			"aiReworkStarted": true,
+			"reworkRound":     round,
+		})
+
 	case "review_rework":
 		if err := c.require(ActBacklog); err != nil {
 			return err
@@ -1360,6 +1434,8 @@ func buildAssistReply(it *store.Item, guidance domain.ItemGuidance, inputsUpdate
 			parts = append(parts, "当前暂停在「Plan & Tasks 方案确认」。")
 		case "plan_revise":
 			parts = append(parts, "方案已退回，请调整后重出方案。")
+		case "rework_running":
+			parts = append(parts, "AI 研发正在自动修改代码、编译测试并等待复审通过。")
 		case "review_rework":
 			parts = append(parts, "AI 代码评审结论为「需修改」，请先交回研发整改并重跑复审，暂不进入验收打 tag。")
 		case "rework_pending":

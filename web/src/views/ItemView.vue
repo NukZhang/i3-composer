@@ -363,12 +363,38 @@ const reviewSummary = computed(() => guidance.value?.reviewSummary || '');
 const reviewStale = computed(() => !!guidance.value?.reviewStale);
 const reworkCount = computed(() => guidance.value?.reworkCount || 0);
 const reworkReason = computed(() => guidance.value?.reworkReason || '');
+const reworkRunning = computed(() => !!guidance.value?.reworkRunning);
+const reworkStage = computed(() => guidance.value?.reworkStage || '');
+const reworkLogs = computed(() => notes.value
+  .filter((n) => ['review_rework', 'ai_rework_progress', 'ai_rework_patched', 'ai_rework_passed', 'ai_rework_error', 'ai_rework_limit'].includes(n.action))
+  .slice(-6));
 const reviewNeedsRework = computed(() => (
-  (waitingForTag.value || item.value?.run === 'verified')
+  !reworkRunning.value
+  && (waitingForTag.value || item.value?.run === 'verified')
   && reviewVerdict.value === 'changes_requested'
   && !reviewStale.value
 ));
 const reworkNote = ref('');
+
+let reworkPollTimer = null;
+watch(reworkRunning, (running) => {
+  if (reworkPollTimer) {
+    clearInterval(reworkPollTimer);
+    reworkPollTimer = null;
+  }
+  if (running) {
+    reworkPollTimer = setInterval(() => {
+      if (!busy.value && !aiBusy.value) refresh();
+    }, 3000);
+  }
+}, { immediate: true });
+
+onUnmounted(() => {
+  if (reworkPollTimer) {
+    clearInterval(reworkPollTimer);
+    reworkPollTimer = null;
+  }
+});
 
 function stageArtifactTag(stageKey) {
   switch (stageKey) {
@@ -390,6 +416,7 @@ function stageArtifactTag(stageKey) {
       if (subTasks.value.length) return { text: `${subTasks.value.length} 任务`, cls: 't-gray' };
       return null;
     case 'implement':
+      if (reworkRunning.value) return { text: 'AI 整改中', cls: 't-info' };
       if (reviewNeedsRework.value) return { text: '需修改', cls: 't-err' };
       if (pendingDecision.value?.kind === 'rework_pending') return { text: `第${reworkCount.value}轮整改`, cls: 't-warn' };
       if (pendingDecision.value?.kind === 'review_recheck') return { text: '待复审', cls: 't-warn' };
@@ -399,7 +426,7 @@ function stageArtifactTag(stageKey) {
       return null;
     case 'tag':
       if (item.value?.tag) return { text: item.value.tag, cls: 't-ok' };
-      if (reviewNeedsRework.value || ['rework_pending', 'review_recheck'].includes(pendingDecision.value?.kind)) {
+      if (reworkRunning.value || reviewNeedsRework.value || ['rework_pending', 'review_recheck', 'rework_running'].includes(pendingDecision.value?.kind)) {
         return { text: '待评审放行', cls: 't-gray' };
       }
       if (waitingForTag.value) return { text: '待打 tag', cls: 't-warn' };
@@ -417,7 +444,7 @@ function computeDefaultStep() {
   if (pd?.kind === 'ai_clarify' || pd?.kind === 'clarification') return 'clarify';
   if (needsInputs.value || guidancePendingAdmit.value || pd?.kind === 'admit') return 'admit';
   if (pd?.kind === 'ai_plan_ready' || pd?.kind === 'plan_review' || pd?.kind === 'plan_revise') return 'plan';
-  if (['review_rework', 'rework_pending', 'review_recheck'].includes(pd?.kind)) return 'implement';
+  if (['review_rework', 'rework_pending', 'review_recheck', 'rework_running'].includes(pd?.kind) || reworkRunning.value) return 'implement';
   if (latestAIReview.value || ['running', 'blocked', 'failed'].includes(item.value?.run)) return 'implement';
   if (waitingForTag.value || item.value?.run === 'verified' || item.value?.tag || ['tagged', 'published'].includes(item.value?.run)) return 'tag';
   if (latestAIPlan.value) return 'plan';
@@ -698,6 +725,28 @@ async function runAIReview() {
   }
 }
 
+async function startAIRework() {
+  if (aiBusy.value || busy.value || reworkRunning.value || !canBacklog.value || !canBuild.value || reviewLocked.value || !item.value) return;
+  aiBusy.value = true;
+  const { id, pbc } = item.value;
+  const key = itemKey.value;
+  try {
+    await api.itemAssist(
+      id,
+      { action: 'ai_rework', text: reworkNote.value.trim() },
+      pbc,
+    );
+    reworkNote.value = '';
+    if (key === itemKey.value) selectStep('implement');
+    toast('已交回 AI 研发自动改代码、编译测试并自动复审（直到评审通过）', 'ok');
+    await refresh();
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    aiBusy.value = false;
+  }
+}
+
 async function handBackForRework(autoRun = false) {
   if (aiBusy.value || busy.value || !canBacklog.value || reviewLocked.value || !item.value) return;
   if (autoRun && !canBuild.value) {
@@ -752,10 +801,19 @@ function openVerification() {
 const primaryAction = computed(() => {
   if (!hasWorkflow.value || !item.value) return null;
   const pd = pendingDecision.value;
+  if (reworkRunning.value || pd?.kind === 'rework_running') {
+    return { key: 'rework_running', label: 'AI 研发自动整改中…', disabled: true };
+  }
   if (pd?.kind === 'review_rework' && canBacklog.value) {
+    if (guidance.value?.modelConfigured && canBuild.value) {
+      return { key: 'ai_rework', label: aiBusy.value ? '启动 AI 整改中…' : '交回 AI 研发自动整改', disabled: aiBusy.value || busy.value };
+    }
     return { key: 'review_rework', label: aiBusy.value ? '交回处理中…' : '交回研发整改', disabled: aiBusy.value || busy.value };
   }
   if (pd?.kind === 'rework_pending') {
+    if (guidance.value?.modelConfigured && canBacklog.value && canBuild.value) {
+      return { key: 'ai_rework', label: aiBusy.value ? '启动 AI 整改中…' : '让 AI 研发自动整改并复审', disabled: aiBusy.value || busy.value };
+    }
     return { key: 'run', label: '整改完成，重新发起', disabled: !canStart.value || busy.value };
   }
   if (pd?.kind === 'review_recheck' && guidance.value?.modelConfigured && canBacklog.value) {
@@ -789,6 +847,10 @@ const primaryAction = computed(() => {
 function onPrimaryAction() {
   const act = primaryAction.value;
   if (!act || act.disabled) return;
+  if (act.key === 'ai_rework') {
+    startAIRework();
+    return;
+  }
   if (act.key === 'review_rework') {
     handBackForRework(false);
     return;
@@ -1677,9 +1739,29 @@ function factDetail(f) {
               失败用例：{{ testResult.failures.join('、') }}
             </div>
 
-            <!-- 评审整改闭环门禁条（#IL1Y69）：AI 评审需修改时拦截前进，形成「打回研发 -> 修改/重跑 -> AI 复审 -> 放行打 tag」闭环 -->
+            <!-- 评审整改闭环门禁条（#IL1Y69 / #IL1Y9D）：AI 评审需修改时拦截前进，支持 AI 研发自主改代码→编译测试→重跑交付→自动复审直至评审通过 -->
             <div
-              v-if="reviewNeedsRework"
+              v-if="reworkRunning"
+              class="inline-callout info rework-callout"
+              data-testid="rework-running-banner"
+              style="margin-top: 8px"
+            >
+              <div class="rework-head">
+                <div>
+                  <div class="rework-title info">AI 研发正在自动改代码、真跑测试并自动复审（评审通过前不放行 STEP 5）</div>
+                  <div class="small muted" style="margin-top: 2px">{{ reworkStage || '正在后台执行 AI 代码整改与离线编译测试…' }}</div>
+                </div>
+                <span class="tag t-info" style="font-size: 10px">自主闭环执行中…</span>
+              </div>
+              <div v-if="reworkLogs.length" class="rework-log-list">
+                <div v-for="(lg, idx) in reworkLogs" :key="idx" class="rework-log-item">
+                  <span class="mono muted">{{ lg.at || '' }}</span>
+                  <span>{{ lg.text }}</span>
+                </div>
+              </div>
+            </div>
+            <div
+              v-else-if="reviewNeedsRework"
               class="inline-callout err rework-callout"
               data-testid="review-rework-banner"
               style="margin-top: 8px"
@@ -1691,22 +1773,22 @@ function factDetail(f) {
                 </div>
                 <div class="row wrap" style="gap: 6px; flex-shrink: 0">
                   <button
-                    v-if="canBacklog"
+                    v-if="guidance?.modelConfigured && canBacklog && canBuild"
                     type="button"
                     class="btn small primary"
+                    data-testid="btn-ai-rework"
+                    :disabled="aiBusy || busy"
+                    @click="startAIRework"
+                  >{{ aiBusy ? '启动 AI 整改中…' : '交回 AI 研发自动整改并复审' }}</button>
+                  <button
+                    v-if="canBacklog"
+                    type="button"
+                    class="btn small"
                     data-testid="btn-review-rework"
                     :disabled="aiBusy || busy"
                     @click="handBackForRework(false)"
-                  >{{ aiBusy ? '处理中…' : '交回研发整改' }}</button>
-                  <button
-                    v-if="canBacklog && canBuild"
-                    type="button"
-                    class="btn small"
-                    data-testid="btn-review-rework-run"
-                    :disabled="aiBusy || busy"
-                    @click="handBackForRework(true)"
-                  >交回研发并重跑交付</button>
-                  <button type="button" class="btn small" @click="openCode">去源码页修改</button>
+                  >仅打回待人工修改</button>
+                  <button type="button" class="btn small" @click="openCode">查看源码</button>
                 </div>
               </div>
               <div v-if="canBacklog" class="rework-input-row">
@@ -1715,30 +1797,55 @@ function factDetail(f) {
                   type="text"
                   class="rework-input"
                   data-testid="input-review-rework-note"
-                  placeholder="补充给研发的整改重点（选填，默认自动附带上方 AI 评审结论）"
+                  placeholder="补充给 AI 研发的整改重点（选填，点击「交回 AI 研发自动整改并复审」将自动改代码、编译测试并复审直至通过）"
                 />
               </div>
             </div>
             <div
               v-else-if="pendingDecision?.kind === 'rework_pending'"
-              class="inline-callout warn"
+              class="inline-callout warn rework-callout"
               data-testid="rework-pending-banner"
               style="margin-top: 8px"
             >
-              <span>
-                <b>已交回研发整改（第 {{ reworkCount }} 轮）</b>：{{ reworkReason || item.blocked || '请修改代码并保存草稿后重新发起交付执行。' }}
-              </span>
-              <div class="row wrap" style="gap: 6px; flex-shrink: 0">
-                <button type="button" class="btn small primary" @click="openCode">去源码页修改代码</button>
-                <button
-                  v-if="canStart"
-                  type="button"
-                  class="btn small"
-                  data-testid="btn-rework-rerun"
-                  :disabled="busy"
-                  @click="run"
-                >整改完成，重新发起交付</button>
-                <button type="button" class="btn small" @click="assistOpen = true">协作抽屉同步</button>
+              <div class="rework-head">
+                <div>
+                  <div><b>已交回研发整改（第 {{ reworkCount }} 轮）</b></div>
+                  <div class="small muted" style="margin-top: 2px">{{ reworkReason || item.blocked || '等待 AI 研发自动修改代码并重跑复审。' }}</div>
+                </div>
+                <div class="row wrap" style="gap: 6px; flex-shrink: 0">
+                  <button
+                    v-if="guidance?.modelConfigured && canBacklog && canBuild"
+                    type="button"
+                    class="btn small primary"
+                    data-testid="btn-ai-rework-resume"
+                    :disabled="aiBusy || busy"
+                    @click="startAIRework"
+                  >{{ aiBusy ? '启动 AI 整改中…' : '立即让 AI 研发自动整改并复审' }}</button>
+                  <button type="button" class="btn small" @click="openCode">去源码页人工修改</button>
+                  <button
+                    v-if="canStart"
+                    type="button"
+                    class="btn small"
+                    data-testid="btn-rework-rerun"
+                    :disabled="busy"
+                    @click="run"
+                  >手动重跑交付</button>
+                </div>
+              </div>
+              <div v-if="canBacklog" class="rework-input-row">
+                <input
+                  v-model="reworkNote"
+                  type="text"
+                  class="rework-input"
+                  data-testid="input-review-rework-note"
+                  placeholder="可补充整改要求（选填），点击右侧按钮由 AI 自动修改代码并循环复审直到通过"
+                />
+              </div>
+              <div v-if="reworkLogs.length" class="rework-log-list">
+                <div v-for="(lg, idx) in reworkLogs" :key="idx" class="rework-log-item">
+                  <span class="mono muted">{{ lg.at || '' }}</span>
+                  <span>{{ lg.text }}</span>
+                </div>
               </div>
             </div>
             <div
@@ -2310,6 +2417,10 @@ function factDetail(f) {
   border-color: var(--line-err);
   background: var(--bg-err-soft);
 }
+.inline-callout.info {
+  border-color: var(--line-info, var(--info));
+  background: var(--bg-info-soft);
+}
 .rework-callout {
   flex-direction: column;
   align-items: stretch;
@@ -2326,6 +2437,23 @@ function factDetail(f) {
   font-size: 12.5px;
   font-weight: 700;
   color: var(--err);
+}
+.rework-title.info {
+  color: var(--info);
+}
+.rework-log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--line-c);
+  font-size: 11px;
+  color: var(--tx-4);
+}
+.rework-log-item {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
 }
 .rework-input-row {
   display: flex;
