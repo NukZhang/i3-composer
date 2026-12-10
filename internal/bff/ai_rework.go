@@ -22,7 +22,7 @@ import (
 
 const (
 	maxAutoReworkRounds   = 3
-	maxCodeSelfHealTrials = 2
+	maxCodeSelfHealTrials = 3
 	maxAIReworkFileBytes  = 256 << 10
 )
 
@@ -211,6 +211,48 @@ func (s *Server) prepareReworkBaseFiles(v *store.View, unit store.Unit, it *stor
 	return files, upgradedStack
 }
 
+// extractBuildErrorLines 从冗长的 mvn/vite/go 输出中精准提取 [ERROR]/FAIL/Exception/Caused by 行，
+// 让 AI 自愈修复和前端日志第一时间看到真正报错的文件、行号与原因，而不被 [INFO] 噪声淹没。
+func extractBuildErrorLines(raw string) string {
+	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
+	var picked []string
+	for i, ln := range lines {
+		t := strings.TrimSpace(ln)
+		if t == "" {
+			continue
+		}
+		isErr := strings.HasPrefix(t, "[ERROR]") ||
+			strings.Contains(t, "COMPILATION ERROR") ||
+			strings.Contains(t, "FAILURES") ||
+			strings.Contains(t, "Caused by:") ||
+			strings.Contains(t, "AssertionError") ||
+			strings.Contains(t, "cannot find symbol") ||
+			strings.Contains(t, "error:") ||
+			strings.Contains(t, "FAIL\t")
+		if !isErr {
+			continue
+		}
+		// 跳过 Maven 末尾泛泛的提示行
+		if strings.HasPrefix(t, "[ERROR] -> [Help") || strings.HasPrefix(t, "[ERROR] For more information") || strings.HasPrefix(t, "[ERROR] Re-run Maven") {
+			continue
+		}
+		picked = append(picked, t)
+		// 对 javac 报错顺带保留紧跟的 2 行上下文（符号/位置）
+		if strings.Contains(t, ".java:[") && i+1 < len(lines) {
+			for k := 1; k <= 2 && i+k < len(lines); k++ {
+				nxt := strings.TrimSpace(lines[i+k])
+				if nxt != "" && !strings.HasPrefix(nxt, "[INFO]") && !strings.HasPrefix(nxt, "[ERROR]") {
+					picked = append(picked, "  "+nxt)
+				}
+			}
+		}
+	}
+	if len(picked) > 0 {
+		return truncateRunes(strings.Join(picked, "\n"), 2200)
+	}
+	return truncateRunes(raw, 1800)
+}
+
 func (s *Server) buildAIReworkCodingPrompt(ledger *itemStatusLedger, it *store.Item, baseFiles map[string]string, userInstructions, prevTestErr string) string {
 	var b strings.Builder
 	b.WriteString(s.buildItemPromptContext(ledger, it))
@@ -239,7 +281,7 @@ func (s *Server) buildAIReworkCodingPrompt(ledger *itemStatusLedger, it *store.I
 	b.WriteString("\n【当前工程代码基线】\n")
 	fmt.Fprintf(&b, "文件总数：%d\n文件清单：%s\n", len(paths), strings.Join(paths, "、"))
 
-	budget := 11000
+	budget := 13000
 	priority := []string{
 		"backend/pom.xml",
 		"backend/src/main/resources/application.yml",
@@ -268,6 +310,14 @@ func (s *Server) buildAIReworkCodingPrompt(ledger *itemStatusLedger, it *store.I
 		snip := truncateRunes(content, capRunes)
 		fmt.Fprintf(&b, "\n--- 现有文件：%s ---\n%s\n", p, snip)
 		budget -= len([]rune(snip))
+	}
+	// 自愈重试时优先把本轮新增/修改的业务与测试文件完整喂给模型，便于对照 [ERROR] 行号定点修复。
+	if strings.TrimSpace(prevTestErr) != "" {
+		for _, p := range paths {
+			if !slices.Contains(priority, p) && (strings.HasSuffix(p, ".java") || strings.HasSuffix(p, ".sql") || strings.HasSuffix(p, ".go")) {
+				writeFile(p, 2000)
+			}
+		}
 	}
 	for _, p := range priority {
 		writeFile(p, 1400)
@@ -465,7 +515,7 @@ func (s *Server) runAutonomousAIReworkLoop(pbc, itemID, actor, userInstructions 
 			})
 		}
 
-		// 1) AI 研发生成代码补丁 + 真实离线编译测试自愈（最多 2 次尝试）
+		// 1) AI 研发生成代码补丁 + 真实离线编译测试自愈（最多 3 次尝试；失败时保留上次补丁文件并回传精准 [ERROR] 行供 AI 定点修复）
 		var (
 			acceptedFiles map[string]string
 			changedPaths  []string
@@ -474,11 +524,15 @@ func (s *Server) runAutonomousAIReworkLoop(pbc, itemID, actor, userInstructions 
 			patchModel    string
 			patchTokens   int
 		)
+		workingFiles := make(map[string]string, len(baseFiles))
+		maps.Copy(workingFiles, baseFiles)
+		allChangedSet := map[string]bool{}
+
 		for trial := 1; trial <= maxCodeSelfHealTrials; trial++ {
 			if trial > 1 {
 				s.setReworkStage(pbc, itemID, fmt.Sprintf("第 %d 轮：AI 正在根据真实编译/测试报错自动修复（第 %d/%d 次）…", round, trial, maxCodeSelfHealTrials))
 			}
-			prompt := s.buildAIReworkCodingPrompt(ledger, it, baseFiles, userInstructions, lastTestErr)
+			prompt := s.buildAIReworkCodingPrompt(ledger, it, workingFiles, userInstructions, lastTestErr)
 			comp, err := s.WorkerModel.CompleteWithMaxTokens(ctx, aiReworkCodingInstruction, prompt, 12288)
 			if err != nil {
 				lastTestErr = fmt.Sprintf("调用模型生成整改代码失败：%v", err)
@@ -491,27 +545,32 @@ func (s *Server) runAutonomousAIReworkLoop(pbc, itemID, actor, userInstructions 
 				lastTestErr = fmt.Sprintf("模型输出格式解析失败：%v", err)
 				continue
 			}
-			candidate := make(map[string]string, len(baseFiles)+len(patches))
-			maps.Copy(candidate, baseFiles)
-			changedPaths = changedPaths[:0]
+			candidate := make(map[string]string, len(workingFiles)+len(patches))
+			maps.Copy(candidate, workingFiles)
 			for p, content := range patches {
 				candidate[p] = content
-				changedPaths = append(changedPaths, p)
+				allChangedSet[p] = true
 			}
-			slices.Sort(changedPaths)
+			changedPaths = slices.Sorted(maps.Keys(allChangedSet))
 
 			if s.Pipe != nil {
 				s.setReworkStage(pbc, itemID, fmt.Sprintf("第 %d 轮：AI 已改 %d 个文件，正在沙箱真跑编译与单测…", round, len(changedPaths)))
 				testOut, testErr := s.Pipe.Test(ctx, pbc, fmt.Sprintf("ai-rework-r%d-t%d", round, trial), domain.ParseKind(unit.Kind), candidate)
 				if testErr != nil {
-					lastTestErr = testErr.Error()
+					// 保留本轮已写出的文件到 workingFiles，下一轮让 AI 直接看报错行定点修复！
+					workingFiles = candidate
+					rawErr := testOut.Output
+					if strings.TrimSpace(rawErr) == "" {
+						rawErr = testErr.Error()
+					}
+					lastTestErr = extractBuildErrorLines(rawErr)
 					if len(testOut.Failures) > 0 {
 						lastTestErr += "\n失败用例：" + strings.Join(testOut.Failures, "；")
 					}
 					_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
 						ID: itemID, Kind: "system", Action: "ai_rework_progress", Stage: "implement",
-						Text: fmt.Sprintf("第 %d 轮自测尝试 %d/%d 未通过（改动 %s），报错：%s",
-							round, trial, maxCodeSelfHealTrials, strings.Join(changedPaths, "、"), truncateRunes(lastTestErr, 360)),
+						Text: fmt.Sprintf("第 %d 轮自测尝试 %d/%d 未通过（改动 %d 个文件），核心报错：%s",
+							round, trial, maxCodeSelfHealTrials, len(changedPaths), truncateRunes(lastTestErr, 420)),
 						By: "system",
 					})
 					continue
