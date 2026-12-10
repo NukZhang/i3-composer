@@ -186,6 +186,79 @@ func parseSurefireReports(reportsDir string) (passed, failures []string, err err
 	return passed, failures, nil
 }
 
+// extractRootCauses 从完整的 Maven 输出与 Surefire XML 报告中提取去重后的根因（Caused by / 失败断言 / 异常消息），
+// 防止 10+ 个用例连环报错时末尾截断把第 1 个用例的真正启动根因切掉。
+func extractSurefireDiagnostics(reportsDir, fullOutput string) string {
+	seen := map[string]bool{}
+	var lines []string
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" || len(lines) >= 16 {
+			return
+		}
+		if strings.Contains(s, "ApplicationContext failure threshold") {
+			return
+		}
+		if len(s) > 360 {
+			s = s[:360] + "…"
+		}
+		if !seen[s] {
+			seen[s] = true
+			lines = append(lines, s)
+		}
+	}
+
+	if matches, err := filepath.Glob(filepath.Join(reportsDir, "TEST-*.xml")); err == nil {
+		for _, file := range matches {
+			data, err := os.ReadFile(file)
+			if err != nil {
+				continue
+			}
+			var suite surefireTestSuite
+			if xml.Unmarshal(data, &suite) != nil {
+				continue
+			}
+			for _, tc := range suite.Cases {
+				detail := tc.Failure
+				if detail == nil {
+					detail = tc.Error
+				}
+				if detail == nil {
+					continue
+				}
+				name := strings.TrimSuffix(tc.Name, "()")
+				if msg := strings.TrimSpace(detail.Message); msg != "" && !strings.Contains(msg, "ApplicationContext failure threshold") {
+					add(fmt.Sprintf("[ERROR] %s: %s", name, msg))
+				}
+				for _, rawLine := range strings.Split(detail.Body, "\n") {
+					t := strings.TrimSpace(rawLine)
+					if strings.HasPrefix(t, "Caused by:") ||
+						strings.Contains(t, "AssertionError") ||
+						strings.Contains(t, "JdbcSQL") ||
+						strings.Contains(t, "BadSqlGrammarException") ||
+						strings.Contains(t, "BeanCreationException") ||
+						strings.Contains(t, "NoSuchBeanDefinitionException") ||
+						strings.Contains(t, "Status expected:") ||
+						strings.Contains(t, "JSON path") {
+						add(t)
+					}
+				}
+			}
+		}
+	}
+
+	for _, rawLine := range strings.Split(fullOutput, "\n") {
+		t := strings.TrimSpace(rawLine)
+		if strings.HasPrefix(t, "Caused by:") {
+			add(t)
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return "=== Surefire / Root Cause ===\n" + strings.Join(lines, "\n") + "\n"
+}
+
 func (p *Pipeline) testJavaVue(ctx context.Context, files map[string]string) (wf.TestOut, error) {
 	dir, err := os.MkdirTemp(p.Work, "java-vue-test-*")
 	if err != nil {
@@ -202,20 +275,27 @@ func (p *Pipeline) testJavaVue(ctx context.Context, files map[string]string) (wf
 
 	backendDir := filepath.Join(dir, "backend")
 	output, runErr := runMaven(ctx, backendDir, "test")
-	passed, failures, parseErr := parseSurefireReports(filepath.Join(backendDir, "target", "surefire-reports"))
+	reportsDir := filepath.Join(backendDir, "target", "surefire-reports")
+	passed, failures, parseErr := parseSurefireReports(reportsDir)
+	combinedOut := trimTail(output, 8000)
+	if runErr != nil || len(failures) > 0 {
+		if diag := extractSurefireDiagnostics(reportsDir, output); diag != "" {
+			combinedOut = diag + "\n" + trimTail(output, 6000)
+		}
+	}
 	out := wf.TestOut{
 		Pass:     len(passed),
 		Total:    len(passed) + len(failures),
 		Passed:   passed,
 		Failures: failures,
-		Output:   trimTail(output, 8000),
+		Output:   combinedOut,
 		Sandbox:  "jdk21-maven-offline",
 	}
 	if parseErr != nil {
 		return out, parseErr
 	}
 	if runErr != nil {
-		return out, fmt.Errorf("mvn test 失败：%s", trimTail(output, 2000))
+		return out, fmt.Errorf("mvn test 失败：%s", trimTail(combinedOut, 2000))
 	}
 	if out.Total == 0 || out.Pass != out.Total {
 		return out, fmt.Errorf("mvn test 未产出全部通过的有效用例（%d/%d）", out.Pass, out.Total)

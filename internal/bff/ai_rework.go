@@ -22,7 +22,7 @@ import (
 
 const (
 	maxAutoReworkRounds   = 3
-	maxCodeSelfHealTrials = 3
+	maxCodeSelfHealTrials = 4
 	maxAIReworkFileBytes  = 256 << 10
 )
 
@@ -43,9 +43,9 @@ const aiReworkCodingInstruction = `你是 i3 交付工作台的 AI 研发工程�
 ===END_FILE===
 3. 严禁修改 backend/pom.xml 引入离线仓库不存在的第三方依赖；仅使用现有依赖（spring-boot-starter-web、spring-boot-starter-jdbc、spring-boot-starter-validation、h2、spring-boot-starter-test、junit-jupiter）。
 4. 严格遵循 AD 架构：Controller → Service → Repository 三层分离；统一使用 NamedParameterJdbcTemplate + MapSqlParameterSource（查单值用 queryForObject(sql, params, Long.class/Integer.class)，查列表用 query(sql, params, rowMapper)，写库用 update(sql, params)，勿错用 JdbcTemplate.query 重载）与 TransactionTemplate 操作真实数据库，严禁内存 List/Map 或 /tmp 文件伪持久化。
-5. 新增表结构时，必须在 backend/src/main/resources/db/migration/common/V001__init_schema.sql 末尾追加幂等建表 DDL（或在新建 Repository 的 @PostConstruct 中幂等执行，切勿破坏 SchemaMigrationRunner.java）；SQL 必须兼容 H2 Oracle 模式与达梦 DM8（使用 VARCHAR、BIGINT、DECIMAL(18,2)、TIMESTAMP、CLOB，禁用 SERIAL / RETURNING / ON DUPLICATE KEY）。
+5. 新增表结构时，必须在 backend/src/main/resources/db/migration/common/V001__init_schema.sql 末尾追加幂等建表 DDL，同时也可在新建 Repository 的 @PostConstruct 中执行 CREATE TABLE IF NOT EXISTS（切勿破坏 SchemaMigrationRunner.java）；SQL 必须兼容 H2 Oracle 模式与达梦 DM8：主键用 VARCHAR(64) PRIMARY KEY（UUID），时间字段用 VARCHAR(64) 或 TIMESTAMP，数值用 BIGINT / DECIMAL(20, 2)，大文本用 CLOB，严禁使用 AUTO_INCREMENT / SERIAL / RETURNING / ON DUPLICATE KEY / ENGINE=InnoDB / COMMENT '...'。
 6. Spring Boot 3.3 + JDK 21 必须使用 jakarta.* 包（如 jakarta.annotation.PostConstruct、jakarta.validation.*），严禁使用已废弃的 javax.annotation / javax.validation。
-7. 严禁修改或破坏既有类（InvestController / InvestService / InvestRepository / InvestException / RuntimeStateController / HealthController / SchemaMigrationRunner）的构造与方法签名，也严禁重写覆盖已上传的 frontend/index.html 交互原型；本 Story 新增接口请新建独立的 Controller / Service / Repository 类与独立的 JUnit 5 MockMvc 测试类（使用 @SpringBootTest + @AutoConfigureMockMvc，抛出 HTTP 业务异常统一使用 org.springframework.web.server.ResponseStatusException(HttpStatus.XXX, "...")，覆盖查询、写入、持久化重查与幂等/异常校验），保证 mvn -o test 全部通过。
+7. 严禁修改或破坏既有类（InvestController / InvestService / InvestRepository / InvestException / RuntimeStateController / HealthController / SchemaMigrationRunner）的构造与方法签名，也严禁重写覆盖已上传的 frontend/index.html 交互原型；本 Story 新增接口请新建独立的 Controller / Service / Repository 类与独立的 JUnit 5 MockMvc 测试类。测试类必须使用与 SupervisionApplicationTest 一致的内存库配置（@SpringBootTest(properties = {"spring.datasource.url=jdbc:h2:mem:supervision_story_test;MODE=Oracle;DATABASE_TO_UPPER=false;DB_CLOSE_DELAY=-1"}) + @AutoConfigureMockMvc），避免多个测试上下文争抢 /tmp 文件库锁；抛出 HTTP 业务异常统一使用 org.springframework.web.server.ResponseStatusException(HttpStatus.XXX, "...")，覆盖查询、写入、持久化重查与幂等/异常校验，保证 mvn -o test 全部通过。
 8. 保持代码精炼高内聚（一般只输出 4~6 个核心增量文件，单文件尽量控制在 120 行以内，不写冗余样板注释），确保在单次输出内完整闭合所有 ===END_FILE===。`
 
 var (
@@ -222,7 +222,12 @@ func extractBuildErrorLines(raw string) string {
 		if t == "" {
 			continue
 		}
-		if strings.Contains(t, "Caused by:") {
+		if strings.Contains(t, "Caused by:") ||
+			strings.Contains(t, "JdbcSQL") ||
+			strings.Contains(t, "BadSqlGrammarException") ||
+			strings.Contains(t, "BeanCreationException") ||
+			strings.Contains(t, "Status expected:") ||
+			strings.Contains(t, "JSON path") {
 			causedBy = append(causedBy, t)
 			continue
 		}
