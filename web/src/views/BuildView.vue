@@ -413,6 +413,12 @@ function fallbackRepoDocMeta(p) {
   if (p === 'docs/at.md') return { kind: 'doc', target: 'plan/at', label: '验收测试 AT' };
   if (p === 'docs/backlog.md') return { kind: 'doc', target: 'build/backlog', label: '需求池 Backlog' };
   if (p.startsWith('prototype/')) return { kind: 'prototype', target: 'proto', label: '交互原型' };
+  if (p.startsWith('specs/')) {
+    const segs = p.split('/');
+    if (segs.length >= 2 && segs[1]) {
+      return { kind: 'spec', target: 'item/' + segs[1], label: `工作项 ${segs[1]} 规格` };
+    }
+  }
   return { kind: 'doc', target: '', label: '工程文档' };
 }
 
@@ -421,6 +427,7 @@ function repoDocActionTitle(target, label) {
   if (target?.startsWith('plan/')) return `前往方案页编辑 ${label || target.slice(5).toUpperCase()}`;
   if (target === 'build/backlog') return '切换到 Backlog 页签管理需求池';
   if (target === 'proto') return '前往交互原型页面编辑或上传';
+  if (target?.startsWith('item/')) return `前往工作项 ${target.slice('item/'.length)} 详情页查看 Spec 与过程数据`;
   return '';
 }
 
@@ -452,6 +459,13 @@ function openRepoDocEditor(meta) {
   }
   if (target === 'proto') {
     S.view = 'proto';
+    return;
+  }
+  if (target.startsWith('item/')) {
+    const itemId = target.slice('item/'.length).trim();
+    if (!itemId) return;
+    S.itemId = itemId;
+    S.view = 'item';
   }
 }
 
