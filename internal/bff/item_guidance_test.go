@@ -252,3 +252,47 @@ func TestSummarizePrototypeHTML(t *testing.T) {
 		}
 	}
 }
+
+func TestCodeReviewContextIncludesADThreeTierAndMigrationFiles(t *testing.T) {
+	h := newHarness(t)
+	it := &store.Item{ID: "US-05", PBC: "pbc-gz", Title: "投资全生命周期流转", Kind: "Story"}
+	ledger := &itemStatusLedger{
+		view: &store.View{
+			Items: map[string]*store.Item{"US-05": it},
+			Versions: map[domain.Artifact][]domain.Version{
+				domain.Code: {{
+					T:      domain.Code,
+					V:      "1.0.3",
+					Source: domain.SourceManual,
+					Files: map[string]string{
+						"backend/src/main/resources/application.yml":                                 "spring:\n  datasource:\n    url: jdbc:h2:file:/tmp/db",
+						"backend/src/main/resources/db/migration/common/V001__init_schema.sql":       "CREATE TABLE IF NOT EXISTS inv_record (id VARCHAR(64) PRIMARY KEY);",
+						"backend/src/main/java/com/gzw/supervision/common/SchemaMigrationRunner.java": "public class SchemaMigrationRunner {}",
+						"backend/src/main/java/com/gzw/supervision/invest/InvestRepository.java":      "public class InvestRepository {}",
+						"backend/src/main/java/com/gzw/supervision/invest/InvestService.java":         "public class InvestService {}",
+						"backend/src/main/java/com/gzw/supervision/invest/InvestController.java":      "public class InvestController {}",
+						"backend/src/main/java/com/gzw/supervision/runtime/RuntimeStateRepository.java": "public class RuntimeStateRepository {}",
+					},
+				}},
+			},
+		},
+	}
+
+	ctxText := h.bff.buildItemCodeReviewContext(ledger, it)
+	for _, want := range []string{
+		"backend/src/main/resources/db/migration/common/V001__init_schema.sql",
+		"backend/src/main/java/com/gzw/supervision/common/SchemaMigrationRunner.java",
+		"backend/src/main/java/com/gzw/supervision/invest/InvestRepository.java",
+		"backend/src/main/java/com/gzw/supervision/invest/InvestService.java",
+		"backend/src/main/java/com/gzw/supervision/runtime/RuntimeStateRepository.java",
+	} {
+		if !strings.Contains(ctxText, "--- 代码摘录："+want+" ---") {
+			t.Fatalf("代码评审上下文应优先摘录 %s，实际输出：\n%s", want, ctxText)
+		}
+	}
+	for _, rule := range []string{"Controller → Service → Repository", "V001__init_schema.sql", "TransactionTemplate", "opt_version", "/tmp/*.json"} {
+		if !strings.Contains(aiReviewInstruction, rule) {
+			t.Fatalf("aiReviewInstruction 应包含评审核查要点 %s", rule)
+		}
+	}
+}

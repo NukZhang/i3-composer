@@ -562,21 +562,21 @@ const (
 	aiPlanInstruction = `你是 i3 交付工作台的 Spec Kit 架构与交付规划师。请结合 BRD、AD 架构设计、已上传交互原型基线、已生成的 spec.md 以及用户澄清回答，用简体中文输出一份可直接指导自动编码、测试、代码评审与部署的 Markdown 方案（plan.md + tasks.md）：
 1. 严格遵循两条铁律：
    - **100% 原型还原**：若单元已上传 HTML 原型，前端必须原样保留原型的视觉样式、双端导航与交互细节，只做后端接口与持久化桥接，严禁退化为简陋占位页面；
-   - **严格遵循 AD 架构栈**：如 AD 声明 Vue 3 + Java Spring Boot 3 + DM8/H2，必须按该技术栈规划后端 Controller/Service/Repository、前端构建、离线依赖与部署契约（ADDR、listen=、/healthz、/api/v1/meta）。
+   - **严格遵循 AD 架构栈与真实数据库落库**：如 AD 声明 Vue 3 + Java Spring Boot 3 + DM8/H2，必须按 ` + "`Controller → Service → Repository`" + ` 三层规划真实 JDBC（` + "`NamedParameterJdbcTemplate`" + `/` + "`TransactionTemplate`" + `）与幂等 SQL 迁移脚本（` + "`db/migration/common/V001__init_schema.sql`" + `）、乐观锁（` + "`opt_version`" + ` 冲突返回 409）、` + "`BigDecimal`" + ` 字符串序列化、离线依赖与部署契约（ADDR、listen=、/healthz 含 ` + "`SELECT 1`" + ` DB 探针、/api/v1/meta），**严禁**使用内存 List/Map 或 /tmp/*.json 临时文件替代数据库。
 2. 包含四个二级标题：
    - ## 1. 澄清决议采纳
-   - ## 2. 原型 100% 还原与技术实现方案（遵循 AD 架构）
-   - ## 3. 数据模型、业务校验与 REST 接口契约
-   - ## 4. 实施任务、自动测试、代码评审与部署验收清单（对齐子任务，写清离线单测/MockMvc 覆盖点、代码评审检查项、AT 验收打 tag 与 SIT 上线核验步骤）
+   - ## 2. 原型 100% 还原与技术实现方案（遵循 AD 三层架构与真实 JDBC/SQL 落库）
+   - ## 3. 数据模型、SQL 迁移、事务/乐观锁与 REST 接口契约
+   - ## 4. 实施任务、自动测试、代码评审与部署验收清单（对齐子任务，写清离线单测/MockMvc 查库断言覆盖点、代码评审检查项、AT 验收打 tag 与 SIT 上线核验步骤）
 3. 控制在 1200 字以内，不编造已运行的测试结果。`
 
 	aiReviewInstruction = `你是 i3 交付工作台的 Spec Kit 自动代码评审专家（Code Reviewer）。请严格基于单元 AD 架构、已上传交互原型基线、spec.md / plan.md、当前提交的源码文件清单与代码摘录、以及账本中的真实测试与构建证据，用简体中文输出一份客观、有据可查的代码评审报告（review.md）：
 1. 必须包含五个二级标题：
    - ## 1. 评审结论（第一行必须明确标出「结论：通过（可进入 AT 验收打 tag 与 SIT 部署）」或「结论：需修改」，并给出一句话核心依据）
-   - ## 2. 原型 100% 还原与 User Story 落点核查（核对是否 100% 保留了上传原型的样式/交互而非占位表单，以及 Story 核心业务与持久化是否已实现）
-   - ## 3. AD 架构栈与代码质量（核查技术栈一致性、离线依赖合规、输入校验/幂等/并发边界、部署端口 ADDR 与 /healthz 契约）
+   - ## 2. 原型 100% 还原与 User Story 落点核查（核对是否 100% 保留了上传原型的样式/交互而非占位表单，以及 Story 核心业务与真实数据库持久化是否已实现）
+   - ## 3. AD 架构栈、数据源与三层代码质量（必须逐项核查：Controller → Service → Repository 三层分离；真实 spring.datasource 配置与 DM8/H2 兼容；V001__init_schema.sql 迁移脚本与幂等登记；TransactionTemplate 事务原子性与 opt_version 乐观锁 409 冲突保护；输入校验与幂等键；是否彻底杜绝内存 List/Map 或 /tmp/*.json 伪持久化；部署端口 ADDR 与 /healthz DB 探针契约）
    - ## 4. 自动测试与构建门禁证据（只引用账本中真实的通过数/总数、测试沙箱与 digest，缺证据写「判不了」，禁止编造数字）
-   - ## 5. 改进建议与 SIT 部署核验清单（区分阻塞项与可选优化，给出上线后核验 F5 刷新持久化与接口联调的具体步骤）
+   - ## 5. 改进建议与 SIT 部署核验清单（区分阻塞项与可选优化，给出上线后核验 F5 刷新数据库持久化与接口联调的具体步骤）
 2. 保持精炼务实，控制在 950 字以内。`
 
 	aiChatInstruction = `你是 i3 交付工作台的 Spec Kit 交付协作助理。请基于项目 BRD、AD 架构、已上传交互原型基线、当前工作项状态与近期协作记录，用简洁务实的简体中文直接回答用户的问题或确认用户补充的约束。
@@ -608,16 +608,23 @@ func (s *Server) buildItemCodeReviewContext(ledger *itemStatusLedger, it *store.
 		paths := slices.Sorted(maps.Keys(latestCode.Files))
 		fmt.Fprintf(&b, "代码版本：%s（来源：%s，共 %d 个文件）\n文件清单：%s\n",
 			latestCode.V, latestCode.Source, len(paths), strings.Join(paths, "、"))
-		// 精选关键文件内容摘录用于真实代码评审：优先保证前端原型还原摘要不被预算截断
-		excerptBudget := 5600
+		// 精选关键文件内容摘录用于真实代码评审：优先保证前端原型还原摘要、数据源/SQL 迁移与三层架构核心类不被预算截断
+		excerptBudget := 8400
 		priority := []string{
 			"frontend/index.html",
-			"backend/src/main/java/com/gzw/supervision/HealthController.java",
+			"backend/src/main/resources/application.yml",
+			"backend/src/main/resources/db/migration/common/V001__init_schema.sql",
+			"backend/src/main/java/com/gzw/supervision/common/SchemaMigrationRunner.java",
+			"backend/src/main/java/com/gzw/supervision/common/DecimalJsonConfig.java",
+			"backend/src/main/java/com/gzw/supervision/invest/InvestRepository.java",
+			"backend/src/main/java/com/gzw/supervision/invest/InvestService.java",
 			"backend/src/main/java/com/gzw/supervision/invest/InvestController.java",
+			"backend/src/main/java/com/gzw/supervision/runtime/RuntimeStateRepository.java",
 			"backend/src/main/java/com/gzw/supervision/runtime/RuntimeStateController.java",
+			"backend/src/main/java/com/gzw/supervision/HealthController.java",
 			"backend/src/test/java/com/gzw/supervision/SupervisionApplicationTest.java",
-			"frontend/src/App.vue",
 			"backend/pom.xml",
+			"frontend/src/App.vue",
 			"backend/src/main/java/com/gzw/supervision/SupervisionApplication.java",
 			"main.go",
 			"main_test.go",
