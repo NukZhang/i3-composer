@@ -658,7 +658,9 @@ function factActor(fact) {
   return roleLabel(fact.actor) || fact.actor || '—';
 }
 function branchOf(step) {
-  return step.state === 'done' ? '✓' : step.state === 'doing' ? '•' : '';
+  // 进行中不再用「•」：它和全站分隔符「·」撞形，还和完成的「✓」凑不成一对。
+  // 空心圆在 CSS 里画（.plan-step.tone-info .step-dot::before），这里只留给完成态。
+  return step.state === 'done' ? '✓' : '';
 }
 
 function selectProject(id) {
@@ -1124,19 +1126,22 @@ onUnmounted(() => {
 
 .wb-rail{ grid-column:1; background:var(--bg-side); border-right:1px solid var(--line-1); display:flex; flex-direction:column;
   align-items:center; gap:3px; padding:10px 0; min-height:0; overflow:auto }
-.wb-rail-item{ position:relative; width:40px; height:46px; display:flex; flex-direction:column; align-items:center;
+.wb-rail-item{ position:relative; width:40px; height:46px; padding:0; display:flex; flex-direction:column; align-items:center;
   justify-content:center; gap:3px; border:1px solid transparent; border-radius:8px; background:transparent;
-  /* 9px 小字在侧栏上最易糊：--tx-7/--tx-6 在浅色下只有 4.4–5.7:1，改用 --tx-5 后深 7.8 / 浅 7.4。 */
-  color:var(--tx-5); font-size:9px; line-height:1.2; text-decoration:none; cursor:pointer }
+  /* 字号抬到系统下限 10px：9px 在侧栏上最易糊。--tx-7/--tx-6 在浅色下只有 4.4–5.7:1，
+     仍用 --tx-5（深 7.8 / 浅 7.4）。按钮默认的 1px 6px 内距会把 40px 压到 26px、三个汉字
+     （30px）被截；归零内距后 40px 装得下，仍超过时按 title 截断，不许溢出。 */
+  color:var(--tx-5); font-size:10px; line-height:1.2; text-decoration:none; cursor:pointer }
 .wb-rail-item:hover{ color:var(--tx-2); background:var(--bg-hover2) }
 .wb-rail-item.on{ background:var(--bg-card); border-color:var(--line-c); color:var(--tx-0) }
 .wb-rail-item:disabled{ color:var(--tx-4); cursor:not-allowed; opacity:.8 }
-.wb-rail-label{ white-space:nowrap }
-/* 未读徽标上的 9px 数字：深色用页面底色墨（5.4:1），浅色下 --bg-0 是浅灰不可读，
+.wb-rail-label{ white-space:nowrap; max-width:100%; overflow:hidden; text-overflow:ellipsis }
+/* 未读徽标上的数字同样抬到 10px：深色用页面底色墨（5.4:1），浅色下 --bg-0 是浅灰不可读，
    改用 --tx-1 深墨（4.5:1）。两处都是既有 token。 */
 body.light .wb-dot{ color:var(--tx-1) }
 .wb-dot{ position:absolute; top:3px; right:5px; min-width:13px; height:13px; border-radius:999px;
-  background:var(--accent-deep); color:var(--bg-0); font-size:9px; display:flex; align-items:center; justify-content:center; padding:0 3px }
+  background:var(--accent-deep); color:var(--bg-0); font-size:10px; line-height:1;
+  display:flex; align-items:center; justify-content:center; padding:0 3px }
 
 .wb-nav{ grid-column:2; background:var(--bg-panel); border-right:1px solid var(--line-1); padding:10px 8px;
   display:flex; flex-direction:column; gap:2px; min-height:0; overflow:auto }
@@ -1161,7 +1166,7 @@ body.light .wb-dot{ color:var(--tx-1) }
 .wb-proj-row.on .wb-proj{ background:var(--bg-sel); color:var(--accent-tx2) }
 .wb-swatch{ width:7px; height:7px; border-radius:2px; background:var(--info); flex:0 0 auto }
 .wb-proj-name{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-.wb-archived-tag{ font-size:9.5px; color:var(--tx-5); border:1px solid var(--line-g); border-radius:4px; padding:0 4px }
+.wb-archived-tag{ font-size:10px; color:var(--tx-5); border:1px solid var(--line-g); border-radius:4px; padding:0 4px }
 .wb-chev{ margin-left:4px; color:var(--tx-6); display:inline-flex; transition:transform .15s }
 .wb-chev.open{ transform:rotate(90deg) }
 .wb-unit-row{ padding-left:20px; font-size:11.5px }
@@ -1198,14 +1203,17 @@ body.light .wb-dot{ color:var(--tx-1) }
 .col-empty{ padding:10px 6px; margin:0 }
 .col-list{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:7px }
 
-.board-card{ background:var(--bg-card); border:1px solid var(--line-c); border-radius:10px; padding:9px 10px;
+/* 卡片内边距收到 8/8、胶囊内距 1px 4px、胶囊间距 3px：字号抬到 10.5px 后单个胶囊变宽
+   8–10px，窄列（1200 视口卡片内容宽约 100px）会把「第 1/6 步 生成制品」挤到第二行，
+   卡高就会比改前多 12–18px。省下的这 6px 横向空间刚好够它留在同一行。 */
+.board-card{ background:var(--bg-card); border:1px solid var(--line-c); border-radius:10px; padding:8px;
   cursor:pointer; outline:none }
 .board-card:hover{ border-color:var(--line-hover) }
 .board-card.sel{ border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--line-accent) }
 .board-card:focus-visible{ outline:2px solid var(--accent); outline-offset:1px }
 .card-top{ display:flex; align-items:center; gap:6px; font-size:10.5px; color:var(--tx-6); min-width:0 }
 .card-id{ color:var(--tx-5); font-size:11px }
-.card-kind{ font-size:9.5px; color:var(--tx-5); border:1px solid var(--line-e); border-radius:4px; padding:0 4px }
+.card-kind{ font-size:10px; color:var(--tx-5); border:1px solid var(--line-e); border-radius:4px; padding:0 4px; line-height:1.4 }
 .card-state{ margin-left:auto; display:inline-flex; align-items:center; gap:4px; font-size:10px; white-space:nowrap; color:var(--tx-6) }
 .state-dot{ width:6px; height:6px; border-radius:50%; background:currentColor }
 .card-state.tone-ok{ color:var(--ok-tx) }
@@ -1213,17 +1221,20 @@ body.light .wb-dot{ color:var(--tx-1) }
 .card-state.tone-err{ color:var(--err-2) }
 .card-state.tone-info{ color:var(--info-2) }
 .card-state.tone-gray{ color:var(--tx-6) }
-.card-title{ margin:6px 0 8px; font-size:12.5px; font-weight:600; line-height:1.4; color:var(--tx-1); overflow-wrap:anywhere }
+.card-title{ margin:5px 0 7px; font-size:12.5px; font-weight:600; line-height:1.4; color:var(--tx-1); overflow-wrap:anywhere }
 .card-foot{ display:flex; align-items:center; gap:6px; font-size:10.5px; color:var(--tx-5); min-width:0 }
 .card-avatar{ width:17px; height:17px; border-radius:50%; background:var(--bg-avatar); border:1px solid var(--line-avatar);
-  color:var(--tx-3); display:flex; align-items:center; justify-content:center; font-size:9px; font-weight:600; flex:0 0 auto }
+  color:var(--tx-3); display:flex; align-items:center; justify-content:center; font-size:10px; font-weight:600; flex:0 0 auto }
 .card-exec{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .card-time{ margin-left:auto; color:var(--tx-5); white-space:nowrap }
-.card-badges{ display:flex; flex-wrap:wrap; gap:4px; margin-top:7px; min-width:0 }
+.card-badges{ display:flex; flex-wrap:wrap; gap:4px 3px; margin-top:6px; min-width:0 }
 /* 准入理由常常一整句：标签在卡片里最多占两行并正常换行，超出两行的仍在 title 上给全文，
-   不能像以前那样用省略号把「准入未过 · …」切成半句——理由断了就判不了。 */
-.card-badges .tag{ font-size:9.5px; padding:1px 6px; display:inline-block; max-width:100%;
-  white-space:normal; overflow-wrap:anywhere; vertical-align:middle; line-height:1.35 }
+   不能像以前那样用省略号把「准入未过 · …」切成半句——理由断了就判不了。
+   字号对齐系统 `.tag` 的 10.5px，不再自成一档 9.5px。
+   line-height 用 14px 整而不是 1.35：10.5 × 1.35 = 14.175 会把小数带进盒高（实测胶囊 18.17px），
+   整数行高让单行恒为 18px（14 + 2 内距 + 2 边），逐卡高度是整数、不多出零头。 */
+.card-badges .tag{ font-size:10.5px; padding:1px 4px; display:inline-block; max-width:100%;
+  white-space:normal; overflow-wrap:anywhere; vertical-align:middle; line-height:14px }
 /* 准入理由整段放正文里换行显示，标签只写结论；两套主题都用弱化但可读的 --tx-7。 */
 /* 卡片胶囊是判断依据：浅色 soft 底上 --ok/--warn/--err 只有 4.0–4.3:1，改用各自的
    -tx / -2 深档（≥4.5）；深色下这些档位更亮，不会变糊。 */
@@ -1269,7 +1280,7 @@ body.light .wb-dot{ color:var(--tx-1) }
 .detail-feed{ display:flex; flex-direction:column; gap:7px; max-height:220px; overflow:auto; padding-right:2px }
 .feed-row{ display:flex; gap:7px; align-items:flex-start; font-size:11px; color:var(--tx-5) }
 .feed-avatar{ flex:0 0 auto; width:17px; height:17px; border-radius:50%; background:var(--bg-avatar);
-  border:1px solid var(--line-avatar); color:var(--tx-3); display:flex; align-items:center; justify-content:center; font-size:9px; font-weight:600 }
+  border:1px solid var(--line-avatar); color:var(--tx-3); display:flex; align-items:center; justify-content:center; font-size:10px; font-weight:600 }
 .feed-main{ flex:1; min-width:0; line-height:1.5; overflow-wrap:anywhere }
 .feed-main b{ color:var(--tx-2); font-weight:600 }
 .feed-detail{ margin-left:3px }
@@ -1279,11 +1290,17 @@ body.light .wb-dot{ color:var(--tx-1) }
 .plan-head{ display:flex; align-items:center; justify-content:space-between; gap:8px; color:var(--tx-6); margin-bottom:5px }
 .plan-step{ display:flex; align-items:center; gap:8px; padding:6px 0; border-top:1px solid var(--line-e); color:var(--tx-6) }
 .plan-step:first-of-type{ border-top:0 }
+/* 行高归 1：圆点只有 12px，继承 `.small` 的 15.5px 行高会把 ✓ 顶出圆外 0.8px（实测墨迹上沿 -0.8），
+   在截图里就像标记破了圈。 */
 .step-dot{ width:12px; height:12px; border-radius:50%; border:1px solid var(--line-g); background:var(--bg-card);
-  display:flex; align-items:center; justify-content:center; font-size:9px; color:var(--tx-6); flex:0 0 auto }
+  display:flex; align-items:center; justify-content:center; font-size:10px; line-height:1; color:var(--tx-6); flex:0 0 auto }
 .plan-step.tone-ok .step-dot{ background:var(--bg-ok-soft3); border-color:var(--line-ok3); color:var(--ok-tx);
   font-weight:700; font-size:10px }
 .plan-step.tone-info .step-dot{ background:var(--bg-info-soft); border-color:var(--line-info); color:var(--info) }
+/* 进行中：空心圆由 CSS 画（6px 直径、1px 边框），不再写字形——「•」与全站分隔符「·」撞形，
+   和完成的「✓」也不成对。完成态仍是 ✓，失败态仍是 err 色调的实心点。 */
+.plan-step.tone-info .step-dot::before{ content:''; width:6px; height:6px; border-radius:50%;
+  border:1px solid currentColor; background:transparent }
 .plan-step.tone-err .step-dot{ background:var(--bg-err-soft3); border-color:var(--line-err3); color:var(--err) }
 .plan-step.node{ color:var(--tx-2) }
 .plan-step.node .step-dot{ border-color:var(--accent); color:var(--accent-tx2) }
