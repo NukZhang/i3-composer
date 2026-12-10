@@ -2,7 +2,9 @@ package store
 
 import (
 	"fmt"
+	"maps"
 	"path"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -18,11 +20,11 @@ type UnitRepoBundleInput struct {
 	ReadPrototype func(meta PrototypeImport) ([]byte, error)
 }
 
-// BuildUnitRepoFiles 将交付单元的工程文档（BRD/PRD/AD/AT/Backlog/原型）与全部源码
-// 统一整理为可直接提交到 GitLab 独立仓库的文件集合：
+// BuildUnitRepoFiles 将交付单元的工程文档（BRD/PRD/AD/AT/Backlog/原型）、工作项 Spec Kit
+// 过程文档与执行审计（specs/<item-id>/）以及全部源码统一整理为可直接提交到 GitLab 独立仓库的文件集合：
 //   - 业务源码保留原相对路径放在仓库根目录，克隆后即可直接构建运行；
-//   - 工程文档放在 docs/，交互原型放在 prototype/；
-//   - 若源码本身未提供 README.md，则生成一份包含项目/单元/版本索引的 README.md。
+//   - 工程文档放在 docs/，交互原型放在 prototype/，工作项过程文档与审计快照放在 specs/<item-id>/；
+//   - 若源码本身未提供 README.md，则生成一份包含项目/单元/文档与 Spec 索引的 README.md。
 func BuildUnitRepoFiles(in UnitRepoBundleInput) map[string]string {
 	files := map[string]string{}
 	v := in.View
@@ -107,9 +109,13 @@ func BuildUnitRepoFiles(in UnitRepoBundleInput) map[string]string {
 		docSummary = append(docSummary, protoNotes...)
 	}
 
-	// 4) 若源码中没有 README.md，则生成单元工程索引说明，保证空单元首次同步也有有意义的提交内容。
+	// 4) 工作项 Spec Kit 过程文档与执行审计落入 specs/<item-id>/ 目录。
+	// 仅对存在协作/AI 笔记或已发起过执行的工作项生成，避免给从未启动的待办 Task 制造空目录。
+	specSummary := appendItemSpecFiles(files, in)
+
+	// 5) 若源码中没有 README.md，则生成单元工程索引说明，保证空单元首次同步也有有意义的提交内容。
 	if _, exists := files["README.md"]; !exists {
-		files["README.md"] = buildUnitReadme(in, codeVersion, len(codeFiles), docSummary)
+		files["README.md"] = buildUnitReadme(in, codeVersion, len(codeFiles), docSummary, specSummary)
 	}
 	return files
 }
@@ -168,14 +174,14 @@ func sanitizeRepoPath(raw string) string {
 	return clean
 }
 
-func buildUnitReadme(in UnitRepoBundleInput, codeVersion string, codeCount int, docSummary []string) string {
+func buildUnitReadme(in UnitRepoBundleInput, codeVersion string, codeCount int, docSummary, specSummary []string) string {
 	var b strings.Builder
 	title := strings.TrimSpace(in.Unit.Name)
 	if title == "" {
 		title = in.Unit.ID
 	}
 	fmt.Fprintf(&b, "# %s\n\n", title)
-	b.WriteString("本仓库由 **i3 Composer** 自动托管，按「一个交付单元一个仓库」统一沉淀工程文档、交互原型与业务源码。\n\n")
+	b.WriteString("本仓库由 **i3 Composer** 自动托管，按「一个交付单元一个仓库」统一沉淀工程文档、交互原型、Spec 过程审计与业务源码。\n\n")
 	b.WriteString("## 单元信息\n\n")
 	if strings.TrimSpace(in.ProjectName) != "" {
 		fmt.Fprintf(&b, "- **所属项目**：%s（`%s`）\n", in.ProjectName, in.Unit.Proj)
@@ -203,5 +209,582 @@ func buildUnitReadme(in UnitRepoBundleInput, codeVersion string, codeCount int, 
 			b.WriteString(line + "\n")
 		}
 	}
+	if len(specSummary) > 0 {
+		b.WriteString("\n## Spec 过程与审计目录（`specs/`）\n\n")
+		for _, line := range specSummary {
+			b.WriteString(line + "\n")
+		}
+	}
 	return b.String()
+}
+
+// shouldExportItemSpec 判断工作项是否应落入 specs/<id>/ 目录：
+// 只要存在协作/AI 笔记，或者已经发起/跑过执行（Run 非空且不是 idea），就纳入过程与审计沉淀。
+func shouldExportItemSpec(it *Item) bool {
+	if it == nil {
+		return false
+	}
+	if len(it.Notes) > 0 {
+		return true
+	}
+	run := strings.TrimSpace(it.Run)
+	return run != "" && run != "idea"
+}
+
+// sanitizeSpecItemDir 将工作项 ID 规整为安全的单层目录名，杜绝路径穿越或斜杠嵌套。
+func sanitizeSpecItemDir(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	s = strings.ReplaceAll(s, "\\", "-")
+	s = strings.ReplaceAll(s, "/", "-")
+	s = strings.ReplaceAll(s, "..", "-")
+	s = strings.Trim(s, ".- ")
+	if s == "" {
+		return ""
+	}
+	if sanitizeRepoPath("specs/"+s+"/audit.md") != "specs/"+s+"/audit.md" {
+		return ""
+	}
+	return s
+}
+
+func appendItemSpecFiles(files map[string]string, in UnitRepoBundleInput) []string {
+	v := in.View
+	if v == nil || len(v.Items) == 0 {
+		return nil
+	}
+	summary := make([]string, 0)
+	for _, itemID := range slices.Sorted(maps.Keys(v.Items)) {
+		it := v.Items[itemID]
+		if !shouldExportItemSpec(it) {
+			continue
+		}
+		safeID := sanitizeSpecItemDir(it.ID)
+		if safeID == "" {
+			safeID = sanitizeSpecItemDir(itemID)
+		}
+		if safeID == "" {
+			continue
+		}
+		dir := "specs/" + safeID
+		generated := make([]string, 0, 5)
+
+		if specNote, ok := latestAINoteByAction(it.Notes, "ai_specify"); ok {
+			files[dir+"/spec.md"] = buildItemAINoteMarkdown("Spec 业务规格", it, specNote)
+			generated = append(generated, "`spec.md`")
+		}
+		if hasItemClarifyNotes(it.Notes) {
+			files[dir+"/clarify.md"] = buildItemClarifyMarkdown(it)
+			generated = append(generated, "`clarify.md`")
+		}
+		if planNote, ok := latestAINoteByAction(it.Notes, "ai_plan"); ok {
+			files[dir+"/plan.md"] = buildItemAINoteMarkdown("Plan 实施方案与任务", it, planNote)
+			generated = append(generated, "`plan.md`")
+		}
+		if reviewNote, ok := latestAINoteByAction(it.Notes, "ai_review"); ok {
+			files[dir+"/review.md"] = buildItemAINoteMarkdown("AI 代码评审报告", it, reviewNote)
+			generated = append(generated, "`review.md`")
+		}
+
+		// 对所有符合条件的工作项始终生成可审计的执行快照。
+		files[dir+"/audit.md"] = buildItemAuditMarkdown(in, it)
+		generated = append(generated, "`audit.md`")
+
+		label := strings.TrimSpace(it.ID)
+		if label == "" {
+			label = itemID
+		}
+		if title := strings.TrimSpace(it.Title); title != "" {
+			label = label + " " + title
+		}
+		summary = append(summary, fmt.Sprintf("- `%s/`（%s：%s）", dir, label, strings.Join(generated, "、")))
+	}
+	return summary
+}
+
+func latestAINoteByAction(notes []ItemNote, action string) (ItemNote, bool) {
+	for i := len(notes) - 1; i >= 0; i-- {
+		n := notes[i]
+		if n.Kind == "ai" && n.Action == action && strings.TrimSpace(n.Text) != "" {
+			return n, true
+		}
+	}
+	return ItemNote{}, false
+}
+
+func hasItemClarifyNotes(notes []ItemNote) bool {
+	for _, n := range notes {
+		if n.Action == "clarify_answer" || (n.Kind == "user" && n.Stage == "clarify") || len(n.Questions) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func buildItemAINoteMarkdown(heading string, it *Item, n ItemNote) string {
+	var b strings.Builder
+	title := strings.TrimSpace(it.Title)
+	if title != "" {
+		fmt.Fprintf(&b, "# %s · %s %s\n\n", heading, it.ID, title)
+	} else {
+		fmt.Fprintf(&b, "# %s · %s\n\n", heading, it.ID)
+	}
+	fmt.Fprintf(&b, "- **工作项 ID**：`%s`\n", it.ID)
+	if title != "" {
+		fmt.Fprintf(&b, "- **工作项标题**：%s\n", title)
+	}
+	if strings.TrimSpace(n.Model) != "" {
+		fmt.Fprintf(&b, "- **生成模型**：`%s`\n", strings.TrimSpace(n.Model))
+	}
+	if n.Tokens > 0 {
+		fmt.Fprintf(&b, "- **Token 消耗**：%d\n", n.Tokens)
+	}
+	if n.Ms > 0 {
+		fmt.Fprintf(&b, "- **耗时**：%d ms\n", n.Ms)
+	}
+	if strings.TrimSpace(n.At) != "" {
+		fmt.Fprintf(&b, "- **时间**：%s\n", strings.TrimSpace(n.At))
+	}
+	if strings.TrimSpace(n.By) != "" {
+		fmt.Fprintf(&b, "- **操作人**：%s\n", strings.TrimSpace(n.By))
+	}
+	if strings.TrimSpace(n.RequestID) != "" {
+		fmt.Fprintf(&b, "- **请求 ID**：`%s`\n", strings.TrimSpace(n.RequestID))
+	}
+	b.WriteString("\n---\n\n")
+	b.WriteString(strings.TrimSpace(n.Text))
+	b.WriteString("\n")
+	return b.String()
+}
+
+func buildItemClarifyMarkdown(it *Item) string {
+	var b strings.Builder
+	title := strings.TrimSpace(it.Title)
+	if title != "" {
+		fmt.Fprintf(&b, "# Clarify 澄清记录 · %s %s\n\n", it.ID, title)
+	} else {
+		fmt.Fprintf(&b, "# Clarify 澄清记录 · %s\n\n", it.ID)
+	}
+	fmt.Fprintf(&b, "- **工作项 ID**：`%s`\n", it.ID)
+	if title != "" {
+		fmt.Fprintf(&b, "- **工作项标题**：%s\n", title)
+	}
+
+	b.WriteString("\n## 待澄清问题清单\n\n")
+	var qNotes []ItemNote
+	for _, n := range it.Notes {
+		if len(n.Questions) > 0 {
+			qNotes = append(qNotes, n)
+		}
+	}
+	if len(qNotes) == 0 {
+		b.WriteString("未在账本中记录结构化待澄清问题清单。\n")
+	} else {
+		for roundIdx, n := range qNotes {
+			if len(qNotes) > 1 {
+				meta := make([]string, 0, 2)
+				if strings.TrimSpace(n.At) != "" {
+					meta = append(meta, strings.TrimSpace(n.At))
+				}
+				if strings.TrimSpace(n.Model) != "" {
+					meta = append(meta, "`"+strings.TrimSpace(n.Model)+"`")
+				}
+				if len(meta) > 0 {
+					fmt.Fprintf(&b, "### 第 %d 轮（%s）\n\n", roundIdx+1, strings.Join(meta, " · "))
+				} else {
+					fmt.Fprintf(&b, "### 第 %d 轮\n\n", roundIdx+1)
+				}
+			}
+			for qi, q := range n.Questions {
+				q = strings.TrimSpace(q)
+				if q != "" {
+					fmt.Fprintf(&b, "%d. %s\n", qi+1, q)
+				}
+			}
+			if roundIdx < len(qNotes)-1 {
+				b.WriteString("\n")
+			}
+		}
+	}
+
+	b.WriteString("\n## 人工决策与答复时间线\n\n")
+	var answers []ItemNote
+	for _, n := range it.Notes {
+		if n.Action == "clarify_answer" || (n.Kind == "user" && n.Stage == "clarify") {
+			answers = append(answers, n)
+		}
+	}
+	if len(answers) == 0 {
+		b.WriteString("暂无人工澄清答复。\n")
+	} else {
+		for idx, n := range answers {
+			at := strings.TrimSpace(n.At)
+			if at == "" {
+				at = "时间未记录"
+			}
+			by := strings.TrimSpace(n.By)
+			if by == "" {
+				by = n.Kind
+			}
+			act := strings.TrimSpace(n.Action)
+			if act == "" {
+				act = "clarify"
+			}
+			fmt.Fprintf(&b, "### %d. [%s] %s（`%s`）\n\n", idx+1, at, by, act)
+			b.WriteString(strings.TrimSpace(n.Text) + "\n")
+			if idx < len(answers)-1 {
+				b.WriteString("\n")
+			}
+		}
+	}
+	return b.String()
+}
+
+func buildItemAuditMarkdown(in UnitRepoBundleInput, it *Item) string {
+	var b strings.Builder
+	v := in.View
+	title := strings.TrimSpace(it.Title)
+	if title != "" {
+		fmt.Fprintf(&b, "# 执行与审计快照 · %s %s\n\n", it.ID, title)
+	} else {
+		fmt.Fprintf(&b, "# 执行与审计快照 · %s\n\n", it.ID)
+	}
+
+	// 1. 基本信息
+	b.WriteString("## 1. 工作项基本信息\n\n")
+	fmt.Fprintf(&b, "- **工作项 ID**：`%s`\n", it.ID)
+	if title != "" {
+		fmt.Fprintf(&b, "- **标题**：%s\n", title)
+	}
+	kindDesc := strings.TrimSpace(it.Kind)
+	if strings.TrimSpace(it.Type) != "" {
+		if kindDesc != "" {
+			kindDesc += " / " + strings.TrimSpace(it.Type)
+		} else {
+			kindDesc = strings.TrimSpace(it.Type)
+		}
+	}
+	if kindDesc != "" {
+		fmt.Fprintf(&b, "- **类型**：%s\n", kindDesc)
+	}
+	if strings.TrimSpace(it.Parent) != "" {
+		fmt.Fprintf(&b, "- **所属 Story**：`%s`\n", strings.TrimSpace(it.Parent))
+	}
+	unitID := strings.TrimSpace(it.PBC)
+	if unitID == "" {
+		unitID = strings.TrimSpace(in.Unit.ID)
+	}
+	unitName := strings.TrimSpace(in.Unit.Name)
+	if unitName != "" && unitID != "" {
+		fmt.Fprintf(&b, "- **所属单元**：%s（`%s`）\n", unitName, unitID)
+	} else if unitID != "" {
+		fmt.Fprintf(&b, "- **所属单元**：`%s`\n", unitID)
+	}
+	fmt.Fprintf(&b, "- **状态**：需求 `%s` / 执行 `%s`\n", nonEmptyOrDash(it.St), nonEmptyOrDash(it.Run))
+	fmt.Fprintf(&b, "- **负责角色**：%s\n", nonEmptyOrDash(it.Owner))
+	if strings.TrimSpace(it.By) != "" {
+		fmt.Fprintf(&b, "- **最近操作人**：%s\n", strings.TrimSpace(it.By))
+	}
+	if strings.TrimSpace(it.At) != "" {
+		fmt.Fprintf(&b, "- **最近更新时间**：%s\n", strings.TrimSpace(it.At))
+	}
+	if strings.TrimSpace(it.Version) != "" {
+		fmt.Fprintf(&b, "- **关联提交**：`%s`\n", strings.TrimSpace(it.Version))
+	} else {
+		b.WriteString("- **关联提交**：暂无\n")
+	}
+	if strings.TrimSpace(it.Tag) != "" {
+		fmt.Fprintf(&b, "- **已打 Tag**：`%s`\n", strings.TrimSpace(it.Tag))
+	} else {
+		b.WriteString("- **已打 Tag**：暂无\n")
+	}
+	if strings.TrimSpace(it.Blocked) != "" {
+		if strings.TrimSpace(it.BlockedBy) != "" {
+			fmt.Fprintf(&b, "- **阻塞原因**：%s（阻塞方：%s）\n", strings.TrimSpace(it.Blocked), strings.TrimSpace(it.BlockedBy))
+		} else {
+			fmt.Fprintf(&b, "- **阻塞原因**：%s\n", strings.TrimSpace(it.Blocked))
+		}
+	}
+	if strings.TrimSpace(it.Failed) != "" {
+		if strings.TrimSpace(it.FailedStatus) != "" {
+			fmt.Fprintf(&b, "- **失败原因**：%s（状态：`%s`）\n", strings.TrimSpace(it.Failed), strings.TrimSpace(it.FailedStatus))
+		} else {
+			fmt.Fprintf(&b, "- **失败原因**：%s\n", strings.TrimSpace(it.Failed))
+		}
+	}
+
+	// 2. 准入记录与补录输入
+	hasInputs := len(it.Accept) > 0 || len(it.Data) > 0 || strings.TrimSpace(it.AcceptBy) != "" || strings.TrimSpace(it.ComplyBy) != ""
+	if it.Admit != nil || hasInputs {
+		b.WriteString("\n## 2. 准入记录与补录输入\n\n")
+		if it.Admit != nil {
+			meta := make([]string, 0, 2)
+			if strings.TrimSpace(it.Admit.By) != "" {
+				meta = append(meta, "判定人="+strings.TrimSpace(it.Admit.By))
+			}
+			if strings.TrimSpace(it.Admit.At) != "" {
+				meta = append(meta, "时间="+strings.TrimSpace(it.Admit.At))
+			}
+			if len(meta) > 0 {
+				fmt.Fprintf(&b, "- **准入结论**：`%s`（%s）\n", nonEmptyOrDash(it.Admit.St), strings.Join(meta, "，"))
+			} else {
+				fmt.Fprintf(&b, "- **准入结论**：`%s`\n", nonEmptyOrDash(it.Admit.St))
+			}
+			for _, w := range it.Admit.Waivers {
+				if strings.TrimSpace(w) != "" {
+					fmt.Fprintf(&b, "  - 放行说明：%s\n", strings.TrimSpace(w))
+				}
+			}
+			for _, r := range it.Admit.Reasons {
+				if strings.TrimSpace(r) != "" {
+					fmt.Fprintf(&b, "  - 未通过原因：%s\n", strings.TrimSpace(r))
+				}
+			}
+		}
+		if len(it.Accept) > 0 {
+			b.WriteString("- **验收口径**：\n")
+			for _, a := range it.Accept {
+				if strings.TrimSpace(a) != "" {
+					fmt.Fprintf(&b, "  - %s\n", strings.TrimSpace(a))
+				}
+			}
+		}
+		if len(it.Data) > 0 {
+			fmt.Fprintf(&b, "- **数据范围**：%s\n", strings.Join(it.Data, "、"))
+		}
+		if strings.TrimSpace(it.AcceptBy) != "" {
+			fmt.Fprintf(&b, "- **验收人**：%s\n", strings.TrimSpace(it.AcceptBy))
+		}
+		if strings.TrimSpace(it.ComplyBy) != "" {
+			fmt.Fprintf(&b, "- **合规背责人**：%s\n", strings.TrimSpace(it.ComplyBy))
+		}
+	} else {
+		b.WriteString("\n## 2. 准入记录与补录输入\n\n暂无准入判定与补录输入记录。\n")
+	}
+
+	// 3. 6 步执行链路
+	b.WriteString("\n## 3. 执行链路\n\n")
+	if len(it.Steps) > 0 {
+		b.WriteString("| 序号 | 步骤名称 | 标识 | 状态 | 时间 | 说明 |\n")
+		b.WriteString("| --- | --- | --- | --- | --- | --- |\n")
+		for idx, st := range it.Steps {
+			name := mdTableCell(st.N)
+			if st.Human {
+				name += "（人工闸）"
+			}
+			fmt.Fprintf(&b, "| %d | %s | `%s` | `%s` | %s | %s |\n",
+				idx+1,
+				name,
+				mdTableCell(st.K),
+				mdTableCell(nonEmptyOrDash(st.St)),
+				mdTableCell(nonEmptyOrDash(st.At)),
+				mdTableCell(nonEmptyOrDash(st.D)),
+			)
+		}
+	} else {
+		b.WriteString("尚未初始化执行链路步骤。\n")
+	}
+
+	// 4. 真实测试、构建与部署证据（严格按工作项/提交归属，缺证据不编造）
+	b.WriteString("\n## 4. 真实测试、构建与部署证据\n\n")
+	if matchedTest := matchItemTestEvidence(v, it); matchedTest != nil {
+		parts := []string{fmt.Sprintf("通过 **%d/%d**", matchedTest.Pass, matchedTest.Total)}
+		if strings.TrimSpace(matchedTest.Commit) != "" {
+			parts = append(parts, fmt.Sprintf("提交 `%s`", strings.TrimSpace(matchedTest.Commit)))
+		}
+		if strings.TrimSpace(matchedTest.Sandbox) != "" {
+			parts = append(parts, fmt.Sprintf("沙箱 `%s`", strings.TrimSpace(matchedTest.Sandbox)))
+		}
+		if strings.TrimSpace(matchedTest.Scope) != "" {
+			parts = append(parts, fmt.Sprintf("范围 %s", strings.TrimSpace(matchedTest.Scope)))
+		}
+		if strings.TrimSpace(matchedTest.At) != "" {
+			parts = append(parts, fmt.Sprintf("时间 %s", strings.TrimSpace(matchedTest.At)))
+		}
+		if strings.TrimSpace(matchedTest.By) != "" {
+			parts = append(parts, fmt.Sprintf("执行人 %s", strings.TrimSpace(matchedTest.By)))
+		}
+		fmt.Fprintf(&b, "- **真实测试结果**：%s\n", strings.Join(parts, "，"))
+		for _, fail := range matchedTest.Failures {
+			if strings.TrimSpace(fail) != "" {
+				fmt.Fprintf(&b, "  - 失败项：%s\n", strings.TrimSpace(fail))
+			}
+		}
+	} else {
+		b.WriteString("- **真实测试结果**：暂无与本工作项或当前提交匹配的测试证据（判不了）\n")
+	}
+
+	if digest := matchItemBuildDigest(v, it); digest != "" {
+		fmt.Fprintf(&b, "- **构建产物 Digest**：`%s`（提交 `%s`）\n", digest, strings.TrimSpace(it.Version))
+	} else {
+		b.WriteString("- **构建产物 Digest**：暂无\n")
+	}
+
+	matchedDeploys := matchItemDeploys(v, it)
+	if strings.TrimSpace(it.URL) == "" && len(matchedDeploys) == 0 {
+		b.WriteString("- **部署 URL**：暂无\n")
+	} else {
+		if strings.TrimSpace(it.URL) != "" {
+			fmt.Fprintf(&b, "- **部署 URL**：%s\n", strings.TrimSpace(it.URL))
+		}
+		for _, d := range matchedDeploys {
+			meta := make([]string, 0, 5)
+			if strings.TrimSpace(d.Env) != "" {
+				meta = append(meta, "环境 `"+strings.TrimSpace(d.Env)+"`")
+			}
+			if strings.TrimSpace(d.Status) != "" {
+				meta = append(meta, "状态 `"+strings.TrimSpace(d.Status)+"`")
+			}
+			if strings.TrimSpace(d.Tag) != "" {
+				meta = append(meta, "Tag `"+strings.TrimSpace(d.Tag)+"`")
+			}
+			if strings.TrimSpace(d.Commit) != "" {
+				meta = append(meta, "提交 `"+strings.TrimSpace(d.Commit)+"`")
+			}
+			if strings.TrimSpace(d.At) != "" {
+				meta = append(meta, "时间 "+strings.TrimSpace(d.At))
+			}
+			urlText := strings.TrimSpace(d.URL)
+			if urlText == "" {
+				urlText = "无独立 URL"
+			}
+			if len(meta) > 0 {
+				fmt.Fprintf(&b, "- **部署记录**：%s（%s）\n", urlText, strings.Join(meta, "，"))
+			} else {
+				fmt.Fprintf(&b, "- **部署记录**：%s\n", urlText)
+			}
+		}
+	}
+
+	// 5. 全部协作与 AI 交互记录摘要时间线
+	b.WriteString("\n## 5. 协作与 AI 交互记录时间线\n\n")
+	if len(it.Notes) > 0 {
+		b.WriteString("| 序号 | 时间 | 角色 / 来源 | 动作 | 模型 / Tokens | 内容摘要 |\n")
+		b.WriteString("| --- | --- | --- | --- | --- | --- |\n")
+		for idx, n := range it.Notes {
+			actor := strings.TrimSpace(n.By)
+			kind := strings.TrimSpace(n.Kind)
+			roleLabel := kind
+			if actor != "" && actor != kind {
+				if kind != "" {
+					roleLabel = kind + " / " + actor
+				} else {
+					roleLabel = actor
+				}
+			}
+			act := strings.TrimSpace(n.Action)
+			if strings.TrimSpace(n.Stage) != "" {
+				if act != "" {
+					act += " (" + strings.TrimSpace(n.Stage) + ")"
+				} else {
+					act = strings.TrimSpace(n.Stage)
+				}
+			}
+			modelInfo := formatNoteModelMeta(n)
+			fmt.Fprintf(&b, "| %d | %s | %s | %s | %s | %s |\n",
+				idx+1,
+				mdTableCell(nonEmptyOrDash(n.At)),
+				mdTableCell(nonEmptyOrDash(roleLabel)),
+				mdTableCell(nonEmptyOrDash(act)),
+				mdTableCell(modelInfo),
+				mdTableCell(summarizeNoteExcerpt(n.Text, 80)),
+			)
+		}
+	} else {
+		b.WriteString("暂无协作或 AI 交互记录。\n")
+	}
+	return b.String()
+}
+
+func matchItemTestEvidence(v *View, it *Item) *TestResult {
+	if v == nil || v.Test == nil || it == nil {
+		return nil
+	}
+	if v.Test.ItemID != "" && v.Test.ItemID == it.ID {
+		return v.Test
+	}
+	if it.Version != "" && v.Test.Commit == it.Version {
+		return v.Test
+	}
+	return nil
+}
+
+func matchItemBuildDigest(v *View, it *Item) string {
+	if v == nil || it == nil || strings.TrimSpace(it.Version) == "" {
+		return ""
+	}
+	ver := strings.TrimSpace(it.Version)
+	if digest := strings.TrimSpace(v.Builds[ver]); digest != "" {
+		return digest
+	}
+	for _, c := range v.Commits {
+		if c.No == ver && strings.TrimSpace(c.Digest) != "" {
+			return strings.TrimSpace(c.Digest)
+		}
+	}
+	return ""
+}
+
+func matchItemDeploys(v *View, it *Item) []Deploy {
+	if v == nil || it == nil || len(v.Deploys) == 0 {
+		return nil
+	}
+	var out []Deploy
+	for _, d := range v.Deploys {
+		if (d.ID != "" && d.ID == it.ID) ||
+			(it.Tag != "" && d.Tag == it.Tag) ||
+			(it.Version != "" && d.Commit == it.Version) {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func formatNoteModelMeta(n ItemNote) string {
+	parts := make([]string, 0, 3)
+	if strings.TrimSpace(n.Model) != "" {
+		parts = append(parts, "`"+strings.TrimSpace(n.Model)+"`")
+	}
+	if n.Tokens > 0 {
+		parts = append(parts, fmt.Sprintf("%d tokens", n.Tokens))
+	}
+	if n.Ms > 0 {
+		parts = append(parts, fmt.Sprintf("%dms", n.Ms))
+	}
+	if len(parts) == 0 {
+		return "-"
+	}
+	return strings.Join(parts, " / ")
+}
+
+func summarizeNoteExcerpt(text string, maxRunes int) string {
+	for _, rawLine := range strings.Split(text, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		rs := []rune(line)
+		if len(rs) > maxRunes {
+			return string(rs[:maxRunes]) + "…"
+		}
+		return line
+	}
+	return "-"
+}
+
+func nonEmptyOrDash(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+func mdTableCell(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	s = strings.ReplaceAll(s, "|", "\\|")
+	return strings.TrimSpace(s)
 }

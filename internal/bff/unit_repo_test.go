@@ -290,3 +290,90 @@ func TestUnitRepoFilesReturnsEngineeringDocsWithoutSource(t *testing.T) {
 		t.Fatalf("expected 404 for missing unit, got %d", resp404.StatusCode)
 	}
 }
+
+func TestUnitRepoFilesIncludesItemSpecsAndMeta(t *testing.T) {
+	h := newHarness(t)
+
+	if _, err := h.st.Append(t.Context(), projectsLog, store.FactProjectCreated, "PA", map[string]any{
+		"id": "p-spec", "name": "国资监管平台",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), unitsLog, store.FactUnitCreated, "PA", store.Unit{
+		ID: "spec-svc", Name: "监管填报服务", Kind: "pbc", Proj: "p-spec",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	md := strings.Join([]string{
+		"# 监管填报服务 · Backlog",
+		"## US-01 投资六表元数据建模 [8pt] @BA",
+		"- 验收口径：当初始化表结构时，则幂等建表。",
+		"- [ ] T-011 尚未启动子任务 [2pt] @DA",
+	}, "\n")
+	if resp, out := h.do(t, http.MethodPost, "/api/backlog/import?pbc=spec-svc", map[string]any{
+		"file": "backlog.md", "text": md, "syncProjection": true,
+	}, RoleBA); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("导入 backlog 失败：%d %+v", resp.StatusCode, out)
+	}
+
+	notes := []store.ItemNote{
+		{
+			ID: "US-01", Kind: "ai", Action: "ai_specify", Stage: "specify",
+			Text: "## 1. 业务目标\n支持投资六表建模。", Questions: []string{"是否允许持股比例小于 100%？"},
+			Model: "deepseek-v4.1-flash", Tokens: 210, Ms: 890, By: "deepseek-v4.1-flash",
+		},
+		{
+			ID: "US-01", Kind: "user", Action: "clarify_answer", Stage: "clarify",
+			Text: "允许小于 100% 并给出提醒。", By: "BA",
+		},
+		{
+			ID: "US-01", Kind: "ai", Action: "ai_plan", Stage: "plan",
+			Text: "## 1. 技术方案\nSpring Boot 3 + JDBC 落库。",
+			Model: "deepseek-v4.1-flash", Tokens: 330, Ms: 1120, By: "deepseek-v4.1-flash",
+		},
+		{
+			ID: "US-01", Kind: "ai", Action: "ai_review", Stage: "review",
+			Text: "## 1. 评审结论\n结论：通过。",
+			Model: "deepseek-v4.1-flash", Tokens: 280, Ms: 940, By: "deepseek-v4.1-flash",
+		},
+	}
+	for _, n := range notes {
+		if _, err := h.st.Append(t.Context(), "spec-svc", store.FactItemNote, n.By, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	resp, out := h.do(t, http.MethodGet, "/api/units/spec-svc/repo/files", nil, RoleBA)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/units/spec-svc/repo/files = %d %+v", resp.StatusCode, out)
+	}
+	repoFiles, _ := out["repoFiles"].(map[string]any)
+	fileMeta, _ := out["fileMeta"].(map[string]any)
+	if repoFiles == nil || fileMeta == nil {
+		t.Fatalf("missing repoFiles or fileMeta: %+v", out)
+	}
+
+	for _, p := range []string{
+		"specs/US-01/spec.md",
+		"specs/US-01/clarify.md",
+		"specs/US-01/plan.md",
+		"specs/US-01/review.md",
+		"specs/US-01/audit.md",
+	} {
+		content, _ := repoFiles[p].(string)
+		if content == "" {
+			t.Fatalf("expected non-empty repoFiles[%q]", p)
+		}
+		meta, _ := fileMeta[p].(map[string]any)
+		if meta == nil || meta["kind"] != "spec" || meta["target"] != "item/US-01" || meta["label"] != "Spec · US-01" {
+			t.Fatalf("unexpected fileMeta[%q] = %+v", p, meta)
+		}
+	}
+	if _, exists := repoFiles["specs/T-011/audit.md"]; exists {
+		t.Fatal("untouched task T-011 must not appear in repoFiles")
+	}
+	readme, _ := repoFiles["README.md"].(string)
+	if !strings.Contains(readme, "`specs/US-01/`") {
+		t.Fatalf("README.md should index specs/US-01/, got:\n%s", readme)
+	}
+}

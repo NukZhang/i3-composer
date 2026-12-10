@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/http"
 	"regexp"
@@ -397,6 +398,60 @@ func (s *Server) applyItemInputs(r *http.Request, c reqCtx, accept, data []strin
 	}
 	s.publish(c.PBC, "item.admit.inputs", map[string]any{"id": c.ItemID})
 	return true, nil
+}
+
+// onDefaultGitLabSpecSyncDone 仅供单测等待异步 Spec 同步完成，生产环境恒为 nil。
+var onDefaultGitLabSpecSyncDone func(pbc, itemID, action string, synced bool, err error)
+
+// triggerDefaultGitLabSpecSync 在 Spec Kit 过程文档落账后异步将 specs/<item-id>/ 同步到默认托管 GitLab。
+// 仅在实例启用默认托管 GitLab 且项目未绑定外部仓库时触发；异步执行并限制 20 秒超时，
+// 失败仅记录告警日志，绝不阻塞或影响工作项主接口返回。
+func (s *Server) triggerDefaultGitLabSpecSync(pbc, itemID, actor, action string) {
+	if s == nil || s.defaultGitLab == nil || strings.TrimSpace(pbc) == "" {
+		return
+	}
+	hook := onDefaultGitLabSpecSyncDone
+	msg := fmt.Sprintf("同步工作项 %s Spec 过程文档（%s）", itemID, action)
+	go func() {
+		var (
+			synced  bool
+			syncErr error
+		)
+		defer func() {
+			if hook != nil {
+				hook(pbc, itemID, action, synced, syncErr)
+			}
+		}()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+
+		unit, err := s.registeredUnit(ctx, pbc)
+		if err != nil {
+			syncErr = err
+			slog.Warn("自动同步 Spec 过程文档跳过：读取交付单元失败",
+				"unit", pbc, "item", itemID, "action", action, "err", err)
+			return
+		}
+		projectRepo, err := s.projectRepoForProject(ctx, unit.Proj)
+		if err != nil {
+			syncErr = err
+			slog.Warn("自动同步 Spec 过程文档跳过：读取项目仓库绑定失败",
+				"unit", pbc, "item", itemID, "action", action, "err", err)
+			return
+		}
+		if projectRepo != nil {
+			// 项目已绑定外部仓库时，不自动向默认托管 GitLab 或外部仓库推送，由显式交付同步流程负责。
+			return
+		}
+		if _, err := s.syncUnitRepoInternal(ctx, pbc, actor, msg); err != nil {
+			syncErr = err
+			slog.Warn("自动同步 Spec 过程文档到默认托管 GitLab 失败（不影响主业务，可稍后手动重试）",
+				"unit", pbc, "item", itemID, "action", action, "err", err)
+			return
+		}
+		synced = true
+	}()
 }
 
 func (s *Server) appendItemNote(ctx context.Context, pbc, actor string, note store.ItemNote) error {
@@ -866,6 +921,7 @@ func (s *Server) assistItem(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		}); err != nil {
 			return err
 		}
+		s.triggerDefaultGitLabSpecSync(c.PBC, c.ItemID, c.Role.String(), "ai_specify")
 		return s.writeAssistSnapshot(w, r, c, map[string]any{
 			"model":     comp.Model,
 			"tokens":    comp.Tokens,
@@ -910,6 +966,11 @@ func (s *Server) assistItem(w http.ResponseWriter, r *http.Request, c reqCtx) er
 				}
 			}
 		}
+		syncAction := "clarify_answer"
+		if planGenerated {
+			syncAction = "clarify_answer+ai_plan"
+		}
+		s.triggerDefaultGitLabSpecSync(c.PBC, c.ItemID, c.Role.String(), syncAction)
 		return s.writeAssistSnapshot(w, r, c, map[string]any{"planGenerated": planGenerated})
 
 	case "ai_plan":
@@ -943,6 +1004,7 @@ func (s *Server) assistItem(w http.ResponseWriter, r *http.Request, c reqCtx) er
 			}
 			return err
 		}
+		s.triggerDefaultGitLabSpecSync(c.PBC, c.ItemID, c.Role.String(), "ai_plan")
 		return s.writeAssistSnapshot(w, r, c, map[string]any{"planGenerated": true})
 
 	case "ai_review":
@@ -976,6 +1038,7 @@ func (s *Server) assistItem(w http.ResponseWriter, r *http.Request, c reqCtx) er
 			}
 			return err
 		}
+		s.triggerDefaultGitLabSpecSync(c.PBC, c.ItemID, c.Role.String(), "ai_review")
 		return s.writeAssistSnapshot(w, r, c, map[string]any{"reviewGenerated": true})
 
 	case "note":
