@@ -511,7 +511,7 @@ function pushDefect(d) {
         <button
           v-if="checks.length && can('acceptAT')"
           type="button"
-          class="btn small"
+          class="btn small vbar-ai-btn"
           data-testid="verify-btn-ai-review"
           :disabled="aiRunning || aiStarting"
           @click="startAIReview"
@@ -690,7 +690,7 @@ function pushDefect(d) {
             <span class="mono vlist-id">{{ row.c.id }}</span>
             <span class="vlist-name">{{ row.c.n }}</span>
             <span
-              v-if="aiOf(row.c.id) && row.c.st !== 'pass'"
+              v-if="aiOf(row.c.id)"
               class="tag vlist-ai-tag"
               :class="aiTagCls(aiOf(row.c.id).verdict)"
               :title="aiOf(row.c.id).reason"
@@ -821,6 +821,8 @@ function pushDefect(d) {
 .vbar-prog-fill { display: block; height: 100%; background: var(--ok); transition: width .2s ease; }
 .vbar-replay { margin-top: 8px; padding-top: 8px; }
 .vbar-replay-gates { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-top: 0; }
+.vbar-ai-btn { border-color: color-mix(in srgb, var(--info) 45%, var(--line-h)); color: var(--info); background: color-mix(in srgb, var(--info) 8%, var(--bg-el)); font-weight: 500; }
+.vbar-ai-btn:hover { color: var(--info); background: color-mix(in srgb, var(--info) 16%, var(--bg-el)); border-color: var(--info); }
 .vbar-ai { margin-top: 8px; padding: 7px 10px; border-radius: 7px; border: 1px solid var(--line-e); background: var(--bg-panel); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .vbar-ai.is-running { border-color: color-mix(in srgb, var(--info) 45%, var(--line-e)); background: color-mix(in srgb, var(--info) 6%, var(--bg-panel)); }
 .vbar-ai-left, .vbar-ai-right { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
