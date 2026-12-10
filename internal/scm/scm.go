@@ -353,19 +353,40 @@ func commitGitLab(ctx context.Context, client *http.Client, req CommitRequest) (
 	if err != nil {
 		return "", err
 	}
+	// GitLab Commits API 要求对不存在的文件使用 action=create、已存在的使用 action=update；
+	// 并且仅当目标分支尚不存在时才可传 start_branch，否则 GitLab 会报「Branch already exists」。
+	existing, branchExists, err := gitlabBranchFileSet(ctx, client, req.Ref, req.Branch)
+	if err != nil {
+		return "", err
+	}
+	startBranch := ""
+	if !branchExists {
+		if from := strings.TrimSpace(req.ForkFrom); from != "" {
+			baseFiles, _, err := gitlabBranchFileSet(ctx, client, req.Ref, from)
+			if err != nil {
+				return "", err
+			}
+			existing = baseFiles
+			startBranch = from
+		}
+	}
 	actions := make([]map[string]any, 0, len(req.Files))
 	for _, path := range sortedPaths(req.Files) {
+		action := "create"
+		if existing[path] {
+			action = "update"
+		}
 		actions = append(actions, map[string]any{
-			"action": "update", "file_path": path, "content": req.Files[path],
+			"action": action, "file_path": path, "content": req.Files[path],
 		})
 	}
 	body := map[string]any{
 		"branch": req.Branch, "commit_message": req.Message, "actions": actions,
 	}
-	if from := strings.TrimSpace(req.ForkFrom); from != "" {
+	if startBranch != "" {
 		// GitLab 用 start_branch 一次完成「从目标分支开交付分支 + 首次提交」；
 		// 写 start_sha 会在目标分支之后又推进时产生冲突，所以只给分支名。
-		body["start_branch"] = from
+		body["start_branch"] = startBranch
 	}
 	var out struct {
 		ID string `json:"id"`

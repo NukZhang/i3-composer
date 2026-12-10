@@ -22,6 +22,7 @@ import (
 	"github.com/zhangkun/i3-composer/internal/dapr"
 	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/pipeline"
+	"github.com/zhangkun/i3-composer/internal/scm"
 	"github.com/zhangkun/i3-composer/internal/store"
 	"github.com/zhangkun/i3-composer/internal/wf"
 )
@@ -70,6 +71,7 @@ type Server struct {
 	strictTestReleases  bool
 	gitLabSIT           *gitLabSITTarget
 	giteeWrite          *giteeWriteTarget
+	defaultGitLab       *scm.DefaultGitLab
 	unitRegistryMu      sync.Mutex
 	activeWorkers       map[string]bool // 本进程内正在处理的模型请求。
 }
@@ -184,6 +186,9 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/projects/{id}/issues/sync", s.wrap(s.syncProjectIssues))
 	m.HandleFunc("GET /api/units/{id}/review", s.wrap(s.unitReview))
 	m.HandleFunc("POST /api/units/{id}/review", s.wrap(s.openUnitReview))
+	// 交付单元级默认 GitLab 仓库状态与工程文件+源码同步（#IL1RJC）。
+	m.HandleFunc("GET /api/units/{id}/repo", s.wrap(s.unitRepo))
+	m.HandleFunc("POST /api/units/{id}/repo/sync", s.wrap(s.syncUnitRepo))
 	// v3.2：单元把 tag 打进「发布编排」池；发布是项目级动作，批次只能整批回滚。
 	m.HandleFunc("POST /api/units/{id}/tag", s.wrap(s.tagUnit))
 	m.HandleFunc("POST /api/units/{id}/material-preview", s.wrap(s.startMaterialPreview))

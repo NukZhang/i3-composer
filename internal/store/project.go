@@ -50,6 +50,23 @@ type View struct {
 	// GateEvals 是历次打 tag 时算出的那组闸。它是「当时」的证据，
 	// 不是按今天的账本重算的结果——重算给的永远是现在。
 	GateEvals []GateEvaluation `json:"gateEvals,omitempty"`
+
+	// LastRepoSync 是最近一次写入远端 Git 仓库（含默认托管 GitLab）的真实回执。
+	LastRepoSync *RepoSyncRecord `json:"lastRepoSync,omitempty"`
+}
+
+// RepoSyncRecord 记录一次真实的远端 Git 提交回执，供界面展示与核对。
+type RepoSyncRecord struct {
+	Provider   string `json:"provider,omitempty"`
+	Repo       string `json:"repo,omitempty"`
+	WebURL     string `json:"webUrl,omitempty"`
+	Branch     string `json:"branch,omitempty"`
+	Commit     string `json:"commit,omitempty"`
+	RepoCommit string `json:"repoCommit,omitempty"`
+	FilesCount int    `json:"filesCount,omitempty"`
+	Managed    bool   `json:"managed,omitempty"`
+	By         string `json:"by,omitempty"`
+	At         string `json:"at,omitempty"`
 }
 
 type commitTag struct {
@@ -1244,6 +1261,22 @@ func apply(v *View, f Fact) error {
 			return err
 		}
 		v.Chats = append(v.Chats, p)
+
+	case FactRepoCommitted:
+		var p RepoSyncRecord
+		if err := dec(&p); err != nil {
+			return err
+		}
+		if p.RepoCommit != "" || p.Repo != "" {
+			if p.At == "" {
+				p.At = f.At
+			}
+			if p.By == "" {
+				p.By = f.Actor
+			}
+			rec := p
+			v.LastRepoSync = &rec
+		}
 	}
 	return nil
 }

@@ -133,6 +133,9 @@ func run() error {
 	if err := srv.ConfigureGiteeWrite(os.Getenv("I3_GITEE_WRITE_TARGET")); err != nil {
 		return err
 	}
+	if err := srv.ConfigureDefaultGitLab(); err != nil {
+		return err
+	}
 	srv.PrototypeRenderSocket = os.Getenv("PROTOTYPE_RENDER_SOCKET")
 	srv.WebDir = webDir
 	srv.WorkerModel = workerModel
@@ -281,10 +284,12 @@ func run() error {
 			}
 			return checkBacklogPreview(ctx, id, env, digest, result)
 		},
-		Coding: coding,
-		Pub:    publisher{dc: dc, pubsub: pubsub},
-		Exec:   exec,
-		LogFor: logFor,
+		Coding:        coding,
+		Pub:           publisher{dc: dc, pubsub: pubsub},
+		Exec:          exec,
+		DefaultGitLab: srv.DefaultGitLab(),
+		ReadPrototype: srv.ReadPrototypeBytes,
+		LogFor:        logFor,
 	}}
 	if err := wf.RegisterAs(registry, acts, wfName); err != nil {
 		return fmt.Errorf("注册 workflow 失败：%w", err)

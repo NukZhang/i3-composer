@@ -265,6 +265,13 @@ export const api = {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ tag }),
   }),
+  // 交付单元级默认 GitLab 仓库状态与一键同步（#IL1RJC）。
+  unitRepo: (unit) => request('/api/units/' + encodeURIComponent(unit) + '/repo', { cache: 'no-store' }),
+  syncUnitRepo: (unit, message) => request('/api/units/' + encodeURIComponent(unit) + '/repo/sync', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: message || '' }),
+  }),
   createWorkspace: (body) => request('/api/workspaces', { method: 'POST', body: JSON.stringify(body) }),
   joinWorkspace: (id) => request('/api/workspaces/join', { method: 'POST', body: JSON.stringify({ id }) }),
   agents: () => request('/api/agents'),
