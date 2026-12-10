@@ -6,6 +6,7 @@ import AgentStudio from '../components/AgentStudio.vue';
 import QualityReport from '../components/QualityReport.vue';
 import MaterialRuntime from '../components/MaterialRuntime.vue';
 import BacklogImportModal from '../components/BacklogImportModal.vue';
+import CodeRepoBrowser from '../components/CodeRepoBrowser.vue';
 import { S, unitKind, currentAgent, currentUnit, toast, refresh, pushRuntime } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
@@ -596,17 +597,19 @@ const acMap = computed(() => {
         ? '两条线各建各的：服务走代码与镜像，Agent 走编排与 digest。Agent 那部分在「Agent 编排」tab 里画。'
         : 'Backlog → 代码 → 镜像。机器自检（闸表 / 还原 / 测试）在这一页的「质量报告」里；人上手验收在「验证」阶段。'"
   >
-    <div class="row wrap" style="gap: 6px; align-items: center">
+    <div class="row wrap" style="gap: 6px; align-items: center; justify-content: flex-end">
       <a
         v-if="effectiveRepoLink"
         :href="effectiveRepoLink.url"
         target="_blank"
         rel="noopener"
-        class="btn small"
+        class="btn small gitlab-repo-pill"
         data-testid="unit-gitlab-link"
         :title="repoSyncHint"
       >
-        <span v-html="icon('git', 12)" /> {{ effectiveRepoLink.label }} ↗
+        <span v-html="icon('git', 12)" />
+        <span class="gitlab-repo-label">{{ effectiveRepoLink.label }}</span>
+        <span>↗</span>
       </a>
       <button
         v-if="showRepoSyncAction"
@@ -872,52 +875,29 @@ const acMap = computed(() => {
       </div>
     </div>
 
-    <!-- 主角：源码编辑器 IDE（紧贴工具栏，首屏 0 滚动直接查看与编辑代码） -->
+    <!-- 主角：GitLab 风格目录树 + 语法高亮源码浏览器（#IL1S30） -->
     <div v-if="!fileList.length" class="card"><div class="empty">代码制品还没有文件内容。</div></div>
-    <div v-else class="bwrap code-ide" data-testid="code-ide">
-      <div class="ftree">
-        <div class="ftree-h"><span v-html="icon('box', 11)" /> 文件 <span class="muted">({{ fileList.length }})</span></div>
-        <div class="source-file-list">
-          <button v-for="p in fileList" :key="p" type="button" class="fitem" :class="{ on: p === path }" :title="p" @click="path = p">
-            <span class="fitem-ico" v-html="icon('doc', 11)" />
-            <span class="fitem-meta">
-              <span class="fname">{{ fileBaseName(p) }}</span>
-              <span v-if="fileDirHint(p)" class="fdir mono">{{ fileDirHint(p) }}</span>
-            </span>
-          </button>
-        </div>
-        <div class="ftree-f"><span class="mono">{{ code.v || '待保存' }}</span><span class="small muted">{{ code.source || '手动编辑' }}</span></div>
-      </div>
-      <div class="codepane">
-        <div class="ed-bar">
-          <span class="mono small" style="color: var(--info); word-break: break-all">{{ path }}</span>
-          <span class="spacer" style="flex: 1" />
-          <span class="small muted">{{ current.split('\n').length }} 行</span>
-          <span v-if="dirty" class="tag t-warn" style="margin-left: 8px">未保存</span>
-          <button v-if="canEdit" type="button" class="btn small" :disabled="busy || outdated || !!pendingFolder" @click="removeSourceFile">删除此文件</button>
-        </div>
-        <textarea aria-label="源码内容" spellcheck="false" wrap="off" :value="current" :readonly="!canEdit || busy || outdated || !!pendingFolder" @input="onCodeInput" />
-        <div class="row wrap" style="padding: 5px 10px; border-top: 1px solid var(--line-1); background: var(--bg-panel); font-size: 10.5px; color: var(--tx-11); gap: 6px">
-          <span class="mono">CODE {{ code.v }}</span>
-          <span>· 衍生自 {{ (code.df || []).map((d) => d.t.toUpperCase() + ' ' + d.v).join(' · ') || '—' }}</span>
-          <template v-if="code.base">
-            <span>· 人工修改自 {{ code.base }}</span>
-            <span>· {{ (code.changed || []).length }} 个文件有变化</span>
-          </template>
-          <span class="spacer" style="flex: 1" /><span>改代码 = 新版本，自测/镜像/部署作废</span>
-        </div>
-      </div>
-      <div class="pipe-col">
-        <div class="step" :class="{ done: !!code.v }"><div class="step-n">① 源码准备</div><div class="step-s">{{ code.source || '待保存' }}</div></div>
-        <div class="step" :class="code.st === 'draft' ? 'doing' : (head?.tree?.code === code.v ? 'done' : '')"><div class="step-n">② 提交</div><div class="step-s">{{ head?.tree?.code === code.v ? '已落提交 ' + head.no : '版本变化原子落地' }}</div></div>
-        <div class="step" :class="test && head && test.commit === head.no && test.pass === test.total ? 'done' : ''"><div class="step-n">③ 自测</div><div class="step-s">{{ test && head && test.commit === head.no ? test.pass + '/' + test.total + ' 通过' : '单测 + BDD，在质量报告' }}</div></div>
-        <div class="step" :class="head?.digest ? 'done' : ''"><div class="step-n">④ 构建镜像</div><div class="step-s">{{ head?.digest ? head.digest.slice(0, 16) + '…' : '产出 digest 写回提交' }}</div></div>
-        <div class="step" :class="head?.tag ? 'done' : ''"><div class="step-n">⑤ 验收与发布</div><div class="step-s">{{ head?.tag ? '已打 tag ' + head.tag : '验证通过后打 tag 部署' }}</div></div>
-        <div class="small muted" style="margin-top: 8px; line-height: 1.6">
-          流水线由 Dapr workflow 推进，这里展示实时投影。
-        </div>
-      </div>
-    </div>
+    <CodeRepoBrowser
+      v-else
+      :files="fileList"
+      :selected-path="path"
+      :content="current"
+      :code-version="code.v || ''"
+      :code-source="code.source || ''"
+      :derived-from="code.df || []"
+      :manual-base="code.base || ''"
+      :changed-count="(code.changed || []).length"
+      :dirty="dirty"
+      :can-edit="canEdit"
+      :disabled="busy || outdated || !!pendingFolder"
+      :head-commit="head"
+      :test-result="test"
+      :code-state="code.st || ''"
+      :unit-repo="unitRepoInfo"
+      @select="path = $event"
+      @input="onCodeInput"
+      @remove="removeSourceFile"
+    />
 
     <!-- 辅助信息折叠条：全部放在源码下方，默认各占紧凑一行，按需展开 -->
     <div class="code-meta-strips">
