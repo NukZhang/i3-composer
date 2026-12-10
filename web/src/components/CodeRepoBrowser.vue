@@ -1,8 +1,9 @@
 <script setup>
-import { computed, nextTick, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { icon } from '../icons.js';
 import { buildVisibleTreeRows, detectFileMeta, formatFileSize, highlightSource } from '../codeHighlight.js';
 import { md2html } from '../md.js';
+import { renderMermaidBlocks } from '../mermaidRender.js';
 import { toast } from '../store.js';
 
 const props = defineProps({
@@ -31,9 +32,14 @@ const searchQuery = ref('');
 const expandedDirs = reactive({});
 const activeLine = ref(0);
 const editorEl = ref(null);
+const markdownEl = ref(null);
 const copiedPath = ref(false);
 const copiedCode = ref(false);
 const showSource = ref(false);
+const isLightTheme = ref(typeof document !== 'undefined' && document.body.classList.contains('light'));
+
+let themeObserver = null;
+let mermaidRenderSeq = 0;
 
 const treeData = computed(() => buildVisibleTreeRows(props.files, expandedDirs, searchQuery.value));
 const readOnlySet = computed(() => new Set(props.readOnlyPaths || []));
@@ -41,6 +47,7 @@ const isReadOnlyDoc = computed(() => !!props.selectedDocMeta || readOnlySet.valu
 const fileMeta = computed(() => detectFileMeta(props.selectedPath));
 const isMarkdown = computed(() => fileMeta.value.id === 'markdown');
 const showPreview = computed(() => isMarkdown.value && !showSource.value);
+const markdownHtml = computed(() => (showPreview.value ? md2html(props.content) : ''));
 const fileBaseName = computed(() => String(props.selectedPath || '').split('/').pop() || '');
 const breadcrumbs = computed(() => String(props.selectedPath || '').split('/').filter(Boolean));
 const lineCount = computed(() => Math.max(1, String(props.content ?? '').split('\n').length));
@@ -68,6 +75,36 @@ watch(() => props.selectedPath, (p) => {
     expandedDirs[cur] = true;
   }
 }, { immediate: true });
+
+onMounted(() => {
+  if (typeof document === 'undefined') return;
+  isLightTheme.value = document.body.classList.contains('light');
+  themeObserver = new MutationObserver(() => {
+    isLightTheme.value = document.body.classList.contains('light');
+  });
+  themeObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+});
+
+onBeforeUnmount(() => {
+  mermaidRenderSeq += 1;
+  themeObserver?.disconnect();
+  themeObserver = null;
+});
+
+watch(
+  [showPreview, () => props.selectedPath, markdownHtml, isLightTheme],
+  async ([previewOn]) => {
+    const seq = ++mermaidRenderSeq;
+    if (!previewOn) return;
+    await nextTick();
+    if (seq !== mermaidRenderSeq || !markdownEl.value) return;
+    await renderMermaidBlocks(markdownEl.value, {
+      theme: isLightTheme.value ? 'light' : 'dark',
+      isStale: () => seq !== mermaidRenderSeq,
+    });
+  },
+  { immediate: true, flush: 'post' },
+);
 
 function toggleDir(dirPath) {
   expandedDirs[dirPath] = expandedDirs[dirPath] === false;
@@ -323,10 +360,11 @@ const pipelineSteps = computed(() => {
         <article
           v-if="showPreview"
           :key="selectedPath"
+          ref="markdownEl"
           class="pv gl-markdown"
           aria-label="Markdown 预览"
           tabindex="0"
-          v-html="md2html(content)"
+          v-html="markdownHtml"
         />
         <div v-else class="gl-code-scroll">
           <div class="gl-code-grid" :style="{ minHeight: Math.max(460, lineCount * 20 + 24) + 'px' }">
@@ -888,6 +926,90 @@ const pipelineSteps = computed(() => {
   display: block;
   overflow-x: auto;
   overflow-wrap: normal;
+}
+
+.gl-markdown :deep(.md-mermaid) {
+  margin: 12px 0;
+  border: 1px solid var(--line-b);
+  border-radius: 10px;
+  background: var(--bg-card);
+  overflow: hidden;
+  max-width: 100%;
+}
+
+.gl-markdown :deep(.md-mermaid-head) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--line-e);
+  font-size: 11px;
+  color: var(--tx-11);
+}
+
+.gl-markdown :deep(.md-mermaid-head.error) {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 8%, var(--bg-panel));
+}
+
+.gl-markdown :deep(.md-mermaid-label) {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gl-markdown :deep(.md-mermaid-actions) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.gl-markdown :deep(.md-mermaid-btn) {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid var(--line-b);
+  background: var(--bg-card);
+  color: var(--tx-2);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.gl-markdown :deep(.md-mermaid-btn:hover) {
+  border-color: var(--line-hover);
+  color: var(--tx-0);
+}
+
+.gl-markdown :deep(.md-mermaid-canvas) {
+  padding: 14px 12px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+  text-align: center;
+}
+
+.gl-markdown :deep(.md-mermaid-canvas.fit svg) {
+  display: block;
+  margin: 0 auto;
+  max-width: 100%;
+  height: auto;
+}
+
+.gl-markdown :deep(.md-mermaid-canvas.natural svg) {
+  display: block;
+  margin: 0 auto;
+  max-width: none;
+  height: auto;
+}
+
+.gl-markdown :deep(.md-mermaid .md-mermaid-src) {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
 }
 
 /* 行号 + 语法高亮 + 透明叠加编辑层（严格对齐 20px 行高） */

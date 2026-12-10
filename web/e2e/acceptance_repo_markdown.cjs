@@ -19,6 +19,12 @@ const doc = [
   '- **服务层**校验订单',
   '- 数据层保存订单',
   '',
+  '```mermaid',
+  'flowchart LR',
+  '    Browser["浏览器"] -->|"同源 API"| Spring["Spring Boot 3"]',
+  '    Spring -->|"JDBC"| DB["达梦 DM8"]',
+  '```',
+  '',
   '```go',
   'func main() {}',
   '```',
@@ -89,6 +95,14 @@ const goSource = 'package main\n\nfunc main() {}\n';
 
     await file('ad.md').click();
     await preview.getByRole('heading', { name: '工程架构', exact: true }).waitFor({ timeout: 5000 });
+    const mermaidBlock = preview.locator('.md-mermaid[data-mermaid-block="rendered"]').first();
+    await mermaidBlock.locator('svg').waitFor({ timeout: 10000 });
+    assert.equal(await mermaidBlock.getAttribute('data-mermaid-theme'), 'light');
+    assert.ok((await mermaidBlock.locator('svg').boundingBox()).width > 80, 'Mermaid 流程图应渲染为可见 SVG');
+    await mermaidBlock.getByRole('button', { name: '源码', exact: true }).click();
+    assert.ok((await mermaidBlock.locator('.md-mermaid-src code').textContent()).includes('flowchart LR'));
+    await mermaidBlock.getByRole('button', { name: '图表', exact: true }).click();
+    await mermaidBlock.locator('svg').waitFor({ timeout: 5000 });
     assert.equal(await previewMode.getAttribute('aria-pressed'), 'true');
     assert.ok(await repo.getByTestId('repo-doc-readonly-badge').isVisible());
     const table = preview.getByRole('table');
@@ -103,6 +117,7 @@ const goSource = 'package main\n\nfunc main() {}\n';
     await shot('01-engineering-doc-light.png', repo);
 
     await page.getByRole('button', { name: '切换到深色' }).click();
+    await page.waitForFunction(() => document.querySelector('.md-mermaid')?.getAttribute('data-mermaid-theme') === 'dark', null, { timeout: 10000 });
     await page.getByRole('button', { name: '隐藏右栏' }).click();
     await page.setViewportSize({ width: 690, height: 960 });
     assert.notEqual(await preview.evaluate((el) => getComputedStyle(el).backgroundColor), lightBackground);
