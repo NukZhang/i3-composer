@@ -51,6 +51,7 @@ const SourceManual = "手动编辑"
 const SourceManualUpload = "手动上传"
 const SourceSpecGenerated = "规格生成"
 const SourceDSHGenerated = "DSH · 规格生成"
+const SourceAIRework = "AI 研发整改"
 
 // Ref 是一条「衍生自」引用：本制品这一版是基于上游哪个版本生成的。
 type Ref struct {

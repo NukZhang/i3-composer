@@ -1,0 +1,664 @@
+package bff
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/zhangkun/i3-composer/internal/codegen"
+	"github.com/zhangkun/i3-composer/internal/dapr"
+	"github.com/zhangkun/i3-composer/internal/domain"
+	"github.com/zhangkun/i3-composer/internal/pipeline"
+	"github.com/zhangkun/i3-composer/internal/store"
+	"github.com/zhangkun/i3-composer/internal/wf"
+)
+
+const (
+	maxAutoReworkRounds   = 3
+	maxCodeSelfHealTrials = 2
+	maxAIReworkFileBytes  = 256 << 10
+)
+
+// 单测可覆盖的轮询间隔与回调钩子；生产环境保持默认。
+var (
+	aiReworkPollInterval = 2 * time.Second
+	aiReworkWaitTimeout  = 4 * time.Minute
+	onAIReworkDone       func(pbc, itemID, finalVerdict string, rounds int, err error)
+)
+
+const aiReworkCodingInstruction = `你是 i3 交付工作台的 AI 研发工程师（X-全栈工程师）。现在 AI 代码评审指出了当前提交的阻塞问题（review.md），请你严格依据单元 AD 架构、spec.md、plan.md、review.md 评审意见与用户补充要求，直接输出可编译、可通过真实单测的完整代码文件补丁。
+
+必须严格遵守以下硬性工程纪律：
+1. 只输出需要「新增或修改」的完整文件，严禁使用省略号（...）或局部 diff 片段；未改动的文件无需输出。
+2. 每个文件必须使用且仅使用如下定界格式（不要在定界符外写多余解释）：
+===FILE: 相对/文件/路径===
+完整文件内容
+===END_FILE===
+3. 严禁修改 backend/pom.xml 引入离线仓库不存在的第三方依赖；仅使用现有依赖（spring-boot-starter-web、spring-boot-starter-jdbc、spring-boot-starter-validation、h2、spring-boot-starter-test、junit-jupiter）。
+4. 严格遵循 AD 架构：Controller → Service → Repository 三层分离；使用 NamedParameterJdbcTemplate + TransactionTemplate 操作真实数据库，严禁内存 List/Map 或 /tmp 文件伪持久化。
+5. 新增表结构时，必须在 backend/src/main/resources/db/migration/common/ 下新增迁移脚本（或追加到 V001__init_schema.sql）并同步在 SchemaMigrationRunner.java 中幂等执行，SQL 必须兼容 H2 Oracle 模式与达梦 DM8（使用 VARCHAR、BIGINT、DECIMAL(18,2)、TIMESTAMP、CLOB，禁用 MySQL/PG 专属语法如 SERIAL / RETURNING / ON DUPLICATE KEY / IF NOT EXISTS 在非标准位置）。
+6. 严禁破坏已有的 /healthz、/api/v1/meta、/api/v1/invest/*、/api/v1/runtime/state 接口与既有测试用例，也严禁重写覆盖已上传的 frontend/index.html 交互原型。
+7. 必须为本 Story 补充真实 JUnit 5 MockMvc 集成测试（覆盖查询、写入、持久化重查与幂等/异常校验），保证 mvn -o test 全部通过。`
+
+var (
+	reworkFileBlockRe = regexp.MustCompile(`(?s)===FILE:\s*([^\r\n=]+?)\s*===\r?\n(.*?)\r?\n===END_FILE===`)
+	reworkFenceStart  = regexp.MustCompile("(?s)^```[a-zA-Z0-9_+-]*\\r?\\n")
+	reworkFenceEnd    = regexp.MustCompile("(?s)\\r?\\n```\\s*$")
+)
+
+func parseAIFilePatches(raw string) (map[string]string, error) {
+	matches := reworkFileBlockRe.FindAllStringSubmatch(raw, -1)
+	if len(matches) == 0 {
+		return nil, fmt.Errorf("模型未按 ===FILE: path=== 格式返回有效代码补丁")
+	}
+	out := make(map[string]string, len(matches))
+	for _, m := range matches {
+		p := strings.TrimSpace(strings.Trim(m[1], "`\"' "))
+		p = strings.ReplaceAll(p, "\\", "/")
+		p = strings.TrimPrefix(p, "./")
+		clean := path.Clean(p)
+		if clean == "" || clean == "." || strings.HasPrefix(clean, "/") || strings.HasPrefix(clean, "..") || strings.Contains(clean, "/../") || strings.HasPrefix(clean, ".git/") {
+			return nil, fmt.Errorf("拒绝非法文件路径 %q", p)
+		}
+		content := m[2]
+		content = reworkFenceStart.ReplaceAllString(content, "")
+		content = reworkFenceEnd.ReplaceAllString(content, "")
+		if len(content) > maxAIReworkFileBytes {
+			return nil, fmt.Errorf("文件 %s 体积超过 256 KiB 上限", clean)
+		}
+		if strings.TrimSpace(content) == "" {
+			continue
+		}
+		out[clean] = content
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("解析到的代码补丁为空")
+	}
+	return out, nil
+}
+
+func (s *Server) reworkKey(pbc, itemID string) string { return pbc + ":" + itemID }
+
+func (s *Server) getReworkState(pbc, itemID string) (bool, string) {
+	s.reworkMu.Lock()
+	defer s.reworkMu.Unlock()
+	stage, ok := s.aiReworkStages[s.reworkKey(pbc, itemID)]
+	return ok, stage
+}
+
+func (s *Server) tryBeginRework(pbc, itemID, stage string) bool {
+	s.reworkMu.Lock()
+	defer s.reworkMu.Unlock()
+	if s.aiReworkStages == nil {
+		s.aiReworkStages = map[string]string{}
+	}
+	k := s.reworkKey(pbc, itemID)
+	if _, exists := s.aiReworkStages[k]; exists {
+		return false
+	}
+	s.aiReworkStages[k] = stage
+	return true
+}
+
+func (s *Server) setReworkStage(pbc, itemID, stage string) {
+	s.reworkMu.Lock()
+	if s.aiReworkStages != nil {
+		s.aiReworkStages[s.reworkKey(pbc, itemID)] = stage
+	}
+	s.reworkMu.Unlock()
+	s.publish(pbc, "item.changed", map[string]any{"id": itemID, "stage": stage})
+}
+
+func (s *Server) clearReworkState(pbc, itemID string) {
+	s.reworkMu.Lock()
+	delete(s.aiReworkStages, s.reworkKey(pbc, itemID))
+	s.reworkMu.Unlock()
+	s.publish(pbc, "item.changed", map[string]any{"id": itemID})
+}
+
+func (s *Server) loadItemLedgerCtx(ctx context.Context, pbc string) (*itemStatusLedger, error) {
+	facts, err := s.Log.Load(ctx, pbc)
+	if err != nil {
+		return nil, err
+	}
+	v, err := store.Project(pbc, facts)
+	if err != nil {
+		return nil, err
+	}
+	var reg []store.Fact
+	var units *store.UnitsView
+	if rf, _, err := s.registryFacts(ctx, unitsLog); err == nil {
+		reg = rf
+		units, _ = store.ProjectUnits(rf)
+	}
+	return &itemStatusLedger{
+		view:     v,
+		facts:    facts,
+		registry: reg,
+		units:    units,
+		updated:  map[string]string{},
+	}, nil
+}
+
+func (s *Server) prepareReworkBaseFiles(v *store.View, unit store.Unit, it *store.Item) (files map[string]string, upgradedStack bool) {
+	files = map[string]string{}
+	if vs := v.Versions[domain.Code]; len(vs) > 0 {
+		maps.Copy(files, vs[len(vs)-1].Files)
+	}
+	var adText string
+	if vs := v.Versions[domain.AD]; len(vs) > 0 {
+		adText = vs[len(vs)-1].MD
+	}
+	// 若 AD 声明 Vue 3 + Java Spring Boot 3 且容器工具链就绪，而当前代码停留在 Go 脚手架或为空，
+	// 先对齐到真实的 Vue 3 + Java Spring Boot 3（含 100% 上传原型）基线，再由 AI 增量实现 Story 业务。
+	if codegen.IsJavaVueStack(adText) && pipeline.JavaVueToolchainReady() && !pipeline.IsJavaVueFiles(files) {
+		spec := codegen.Spec{
+			UnitID:   unit.ID,
+			UnitName: unit.Name,
+			Kind:     unit.Kind,
+			Profile:  unit.Profile,
+			Title:    it.Title,
+			Change:   it.Type,
+			Accept:   it.Accept,
+			ADText:   adText,
+			At:       time.Now().Format("01-02 15:04"),
+		}
+		if spec.UnitName == "" {
+			spec.UnitName = unit.ID
+		}
+		// 读取单元最新上传的 HTML 原型以保持 100% 原型还原。
+		if s.Pipe != nil && s.Pipe.Store != nil {
+			var protoDigest, protoName string
+			if ps := v.Versions[domain.Proto]; len(ps) > 0 {
+				seq := ps[len(ps)-1].PrototypeImportSeq
+				for _, imp := range v.ProtoImports {
+					if imp.Seq == seq && imp.MediaType == "text/html" && imp.Digest != "" {
+						protoDigest, protoName = imp.Digest, imp.FileName
+						break
+					}
+				}
+			}
+			if protoDigest == "" {
+				for i := len(v.ProtoImports) - 1; i >= 0; i-- {
+					imp := v.ProtoImports[i]
+					if imp.MediaType == "text/html" && imp.Digest != "" {
+						protoDigest, protoName = imp.Digest, imp.FileName
+						break
+					}
+				}
+			}
+			if protoDigest != "" {
+				if raw, err := s.Pipe.Store.Get(protoDigest); err == nil && len(raw) > 0 {
+					spec.ProtoHTML = string(raw)
+					spec.ProtoFileName = protoName
+				}
+			}
+		}
+		files = map[string]string{}
+		for _, f := range codegen.JavaVueFiles(spec) {
+			files[f.Path] = f.Content
+		}
+		upgradedStack = true
+	}
+	return files, upgradedStack
+}
+
+func (s *Server) buildAIReworkCodingPrompt(ledger *itemStatusLedger, it *store.Item, baseFiles map[string]string, userInstructions, prevTestErr string) string {
+	var b strings.Builder
+	b.WriteString(s.buildItemPromptContext(ledger, it))
+	// 附带最新一份 review.md 全文（截断至 2600 字以内）
+	for i := len(it.Notes) - 1; i >= 0; i-- {
+		n := it.Notes[i]
+		if n.Kind == "ai" && n.Action == "ai_review" && strings.TrimSpace(n.Text) != "" {
+			b.WriteString("\n【必须逐项修复的 AI 代码评审报告（review.md）】\n")
+			b.WriteString(truncateRunes(n.Text, 2600))
+			b.WriteString("\n")
+			break
+		}
+	}
+	if strings.TrimSpace(userInstructions) != "" {
+		b.WriteString("\n【用户/评审人额外整改要求】\n")
+		b.WriteString(truncateRunes(userInstructions, 600))
+		b.WriteString("\n")
+	}
+	if strings.TrimSpace(prevTestErr) != "" {
+		b.WriteString("\n【上一轮真实编译/测试报错（请务必彻底修复）】\n")
+		b.WriteString(truncateRunes(prevTestErr, 2400))
+		b.WriteString("\n")
+	}
+
+	paths := slices.Sorted(maps.Keys(baseFiles))
+	b.WriteString("\n【当前工程代码基线】\n")
+	fmt.Fprintf(&b, "文件总数：%d\n文件清单：%s\n", len(paths), strings.Join(paths, "、"))
+
+	budget := 11000
+	priority := []string{
+		"backend/pom.xml",
+		"backend/src/main/resources/application.yml",
+		"backend/src/main/resources/db/migration/common/V001__init_schema.sql",
+		"backend/src/main/java/com/gzw/supervision/common/SchemaMigrationRunner.java",
+		"backend/src/main/java/com/gzw/supervision/invest/InvestRepository.java",
+		"backend/src/main/java/com/gzw/supervision/invest/InvestService.java",
+		"backend/src/main/java/com/gzw/supervision/invest/InvestController.java",
+		"backend/src/test/java/com/gzw/supervision/SupervisionApplicationTest.java",
+		"main.go",
+		"main_test.go",
+	}
+	included := map[string]bool{}
+	writeFile := func(p string, capRunes int) {
+		if included[p] || p == "frontend/index.html" {
+			return
+		}
+		content, ok := baseFiles[p]
+		if !ok || strings.TrimSpace(content) == "" || budget <= 0 {
+			return
+		}
+		included[p] = true
+		if capRunes > budget {
+			capRunes = budget
+		}
+		snip := truncateRunes(content, capRunes)
+		fmt.Fprintf(&b, "\n--- 现有文件：%s ---\n%s\n", p, snip)
+		budget -= len([]rune(snip))
+	}
+	for _, p := range priority {
+		writeFile(p, 1400)
+	}
+	for _, p := range paths {
+		if budget <= 400 {
+			break
+		}
+		if strings.HasSuffix(p, ".java") || strings.HasSuffix(p, ".sql") || strings.HasSuffix(p, ".go") {
+			writeFile(p, 1100)
+		}
+	}
+	return b.String()
+}
+
+func (s *Server) startOrdinaryItemDelivery(ctx context.Context, pbc, itemID, actor string) (string, error) {
+	s.unitRegistryMu.Lock()
+	defer s.unitRegistryMu.Unlock()
+
+	reg, _, err := s.registryFacts(ctx, unitsLog)
+	if err != nil {
+		return "", err
+	}
+	units, err := store.ProjectUnits(reg)
+	if err != nil {
+		return "", err
+	}
+	if _, removed := units.Removed[pbc]; removed {
+		return "", fmt.Errorf("单元 %s 已作废", pbc)
+	}
+	facts, err := s.Log.Load(ctx, pbc)
+	if err != nil {
+		return "", err
+	}
+	v, err := store.Project(pbc, facts)
+	if err != nil {
+		return "", err
+	}
+	it := v.Items[itemID]
+	if it == nil {
+		return "", fmt.Errorf("工作项 %s 不存在", itemID)
+	}
+	in := wf.Input{
+		ItemID: it.ID, PBC: it.PBC, Title: it.Title, Type: it.Type, Env: it.Env, Mode: it.Mode,
+		Ledger: s.Log.Prefix(), Unit: &wf.UnitInfo{ID: it.PBC, Name: it.PBC, Kind: string(domain.KindPBC)},
+	}
+	for _, u := range units.Units {
+		if u.ID == in.PBC {
+			in.Unit = &wf.UnitInfo{ID: u.ID, Name: u.Name, Kind: u.Kind, AgentID: u.AgentID, Profile: u.Profile}
+			break
+		}
+	}
+	inst := s.instanceID(pbc + "_" + it.ID)
+	claim := &wf.OrdinaryStart{
+		OpID:     fmt.Sprintf("%s/ordinary/%d", inst, v.Seq+1),
+		By:       actor,
+		AfterSeq: v.Seq,
+	}
+	in.OrdinaryStart = claim
+	in.RepairStart = &wf.RepairStart{OpID: claim.OpID, By: claim.By}
+
+	if err := s.Dapr.StartWorkflow(ctx, s.Comp, s.wfName(), inst, in); err != nil {
+		if errors.Is(err, dapr.ErrConflict) {
+			return "", fmt.Errorf("%s 已有一个未结束的交付实例", itemID)
+		}
+		return "", err
+	}
+	started, err := wf.RecordOrdinaryStart(ctx, s.Log, v, in)
+	if err != nil {
+		return "", err
+	}
+	if !started {
+		return "", fmt.Errorf("工作项 %s 未取得启动凭据", itemID)
+	}
+	s.publish(pbc, "item.run.started", map[string]any{"id": itemID})
+	return inst, nil
+}
+
+func (s *Server) waitForItemDeliveryDone(ctx context.Context, pbc, itemID string) (*store.Item, error) {
+	deadline := time.Now().Add(aiReworkWaitTimeout)
+	for {
+		facts, err := s.Log.Load(ctx, pbc)
+		if err != nil {
+			return nil, err
+		}
+		v, err := store.Project(pbc, facts)
+		if err != nil {
+			return nil, err
+		}
+		it := v.Items[itemID]
+		if it == nil {
+			return nil, fmt.Errorf("工作项 %s 不存在", itemID)
+		}
+		if it.Run != "running" {
+			return it, nil
+		}
+		if time.Now().After(deadline) {
+			return it, fmt.Errorf("等待交付流水线完成超时")
+		}
+		select {
+		case <-ctx.Done():
+			return it, ctx.Err()
+		case <-time.After(aiReworkPollInterval):
+		}
+	}
+}
+
+func (s *Server) runAIReviewCtx(ctx context.Context, pbc, itemID string) (verdict, summary string, err error) {
+	if s.WorkerModel == nil {
+		return "", "", fmt.Errorf("尚未配置大模型")
+	}
+	ledger, err := s.loadItemLedgerCtx(ctx, pbc)
+	if err != nil {
+		return "", "", err
+	}
+	it := ledger.view.Items[itemID]
+	if it == nil {
+		return "", "", fmt.Errorf("工作项 %s 不存在", itemID)
+	}
+	prompt := s.buildItemCodeReviewContext(ledger, it)
+	comp, err := s.WorkerModel.Complete(ctx, aiReviewInstruction, prompt)
+	if err != nil {
+		return "", "", err
+	}
+	if err := s.appendItemNote(ctx, pbc, "ai:"+comp.Model, store.ItemNote{
+		ID:        itemID,
+		Kind:      "ai",
+		Action:    "ai_review",
+		Stage:     "review",
+		Text:      comp.Text,
+		Model:     comp.Model,
+		Tokens:    comp.Tokens,
+		Ms:        comp.Ms,
+		RequestID: comp.RequestID,
+		By:        comp.Model,
+	}); err != nil {
+		return "", "", err
+	}
+	verdict, summary = domain.ParseAIReviewVerdict(comp.Text)
+	return verdict, summary, nil
+}
+
+// runAutonomousAIReworkLoop 在后台执行「AI 改代码 → 真跑编译测试自愈 → 落草稿 → 跑交付流水线 → 自动 AI 复审」闭环，
+// 最多自动迭代 maxAutoReworkRounds 轮，直到 AI 代码评审结论为「通过」才放行至 STEP 5（#IL1Y9D）。
+func (s *Server) runAutonomousAIReworkLoop(pbc, itemID, actor, userInstructions string) {
+	var (
+		finalVerdict string
+		roundsDone   int
+		finalErr     error
+	)
+	defer func() {
+		s.clearReworkState(pbc, itemID)
+		if hook := onAIReworkDone; hook != nil {
+			hook(pbc, itemID, finalVerdict, roundsDone, finalErr)
+		}
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+
+	for round := 1; round <= maxAutoReworkRounds; round++ {
+		roundsDone = round
+		s.setReworkStage(pbc, itemID, fmt.Sprintf("第 %d/%d 轮：AI 研发正在阅读评审报告并修改代码…", round, maxAutoReworkRounds))
+
+		ledger, err := s.loadItemLedgerCtx(ctx, pbc)
+		if err != nil {
+			finalErr = err
+			_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
+				ID: itemID, Kind: "system", Action: "ai_rework_error", Stage: "implement",
+				Text: fmt.Sprintf("AI 自动整改第 %d 轮读取账本失败：%v", round, err), By: "system",
+			})
+			return
+		}
+		it := ledger.view.Items[itemID]
+		if it == nil {
+			finalErr = fmt.Errorf("工作项 %s 不存在", itemID)
+			return
+		}
+		unit := store.Unit{ID: pbc, Name: pbc, Kind: string(domain.KindPBC)}
+		if ledger.units != nil {
+			for _, u := range ledger.units.Units {
+				if u.ID == pbc {
+					unit = u
+					break
+				}
+			}
+		}
+
+		baseFiles, upgradedStack := s.prepareReworkBaseFiles(ledger.view, unit, it)
+		if upgradedStack {
+			_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
+				ID: itemID, Kind: "system", Action: "ai_rework_progress", Stage: "implement",
+				Text: fmt.Sprintf("第 %d 轮：检测到原提交偏离 AD 架构，AI 研发已自动对齐至 Vue 3 + Java Spring Boot 3 基线（含 100%% 原型还原），正在按评审意见实现业务代码…", round),
+				By:   "system",
+			})
+		}
+
+		// 1) AI 研发生成代码补丁 + 真实离线编译测试自愈（最多 2 次尝试）
+		var (
+			acceptedFiles map[string]string
+			changedPaths  []string
+			lastTestErr   string
+			preTestOut    wf.TestOut
+			patchModel    string
+			patchTokens   int
+		)
+		for trial := 1; trial <= maxCodeSelfHealTrials; trial++ {
+			if trial > 1 {
+				s.setReworkStage(pbc, itemID, fmt.Sprintf("第 %d 轮：AI 正在根据真实编译/测试报错自动修复（第 %d/%d 次）…", round, trial, maxCodeSelfHealTrials))
+			}
+			prompt := s.buildAIReworkCodingPrompt(ledger, it, baseFiles, userInstructions, lastTestErr)
+			comp, err := s.WorkerModel.Complete(ctx, aiReworkCodingInstruction, prompt)
+			if err != nil {
+				lastTestErr = fmt.Sprintf("调用模型生成整改代码失败：%v", err)
+				continue
+			}
+			patchModel = comp.Model
+			patchTokens += comp.Tokens
+			patches, err := parseAIFilePatches(comp.Text)
+			if err != nil {
+				lastTestErr = fmt.Sprintf("模型输出格式解析失败：%v", err)
+				continue
+			}
+			candidate := make(map[string]string, len(baseFiles)+len(patches))
+			maps.Copy(candidate, baseFiles)
+			changedPaths = changedPaths[:0]
+			for p, content := range patches {
+				candidate[p] = content
+				changedPaths = append(changedPaths, p)
+			}
+			slices.Sort(changedPaths)
+
+			if s.Pipe != nil {
+				s.setReworkStage(pbc, itemID, fmt.Sprintf("第 %d 轮：AI 已改 %d 个文件，正在沙箱真跑编译与单测…", round, len(changedPaths)))
+				testOut, testErr := s.Pipe.Test(ctx, pbc, fmt.Sprintf("ai-rework-r%d-t%d", round, trial), domain.ParseKind(unit.Kind), candidate)
+				if testErr != nil {
+					lastTestErr = testErr.Error()
+					if len(testOut.Failures) > 0 {
+						lastTestErr += "\n失败用例：" + strings.Join(testOut.Failures, "；")
+					}
+					_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
+						ID: itemID, Kind: "system", Action: "ai_rework_progress", Stage: "implement",
+						Text: fmt.Sprintf("第 %d 轮自测尝试 %d/%d 未通过（改动 %s），报错：%s",
+							round, trial, maxCodeSelfHealTrials, strings.Join(changedPaths, "、"), truncateRunes(lastTestErr, 360)),
+						By: "system",
+					})
+					continue
+				}
+				preTestOut = testOut
+			}
+			acceptedFiles = candidate
+			break
+		}
+
+		// 若本轮 AI 补丁未过编译，但刚从错误 Go 脚手架切回已通过自测的 AD Java+Vue 基线，先落基线保证至少修复技术栈偏离。
+		if acceptedFiles == nil && upgradedStack && s.Pipe != nil {
+			if baseOut, baseErr := s.Pipe.Test(ctx, pbc, fmt.Sprintf("ai-rework-base-r%d", round), domain.ParseKind(unit.Kind), baseFiles); baseErr == nil {
+				acceptedFiles = baseFiles
+				preTestOut = baseOut
+				changedPaths = slices.Sorted(maps.Keys(baseFiles))
+				_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
+					ID: itemID, Kind: "system", Action: "ai_rework_progress", Stage: "implement",
+					Text: fmt.Sprintf("AI 增量补丁编译未通过（%s），已先落账通过 %d/%d 真库测试的 AD Vue 3 + Java Spring Boot 3 完整基线并进入复审。",
+						truncateRunes(lastTestErr, 200), baseOut.Pass, baseOut.Total),
+					By: "system",
+				})
+			}
+		}
+
+		if acceptedFiles == nil {
+			finalErr = fmt.Errorf("AI 研发自动整改未通过编译测试：%s", truncateRunes(lastTestErr, 300))
+			_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
+				ID: itemID, Kind: "system", Action: "ai_rework_error", Stage: "implement",
+				Text: fmt.Sprintf("第 %d 轮 AI 研发尝试 %d 次均未通过编译/测试，已保留现场并停在 STEP 4（最后报错：%s）。可补充说明后再次点击「AI 研发自动整改并复审」。",
+					round, maxCodeSelfHealTrials, truncateRunes(lastTestErr, 400)),
+				By: "system",
+			})
+			return
+		}
+
+		// 2) 将 AI 整改后的真实源码落账为新草稿（SourceAIRework 不会被流水线脚手架覆盖）
+		nextV, err := domain.NextVersion(domain.Latest(ledger.view.Versions, domain.Code))
+		if err != nil {
+			finalErr = err
+			return
+		}
+		latestFn := func(t domain.Artifact) string { return domain.Latest(ledger.view.Versions, t) }
+		codeVer := domain.Version{
+			T:      domain.Code,
+			V:      nextV,
+			At:     time.Now().Format("01-02 15:04"),
+			By:     "x-fe",
+			Source: domain.SourceAIRework,
+			DF:     domain.DeriveRefs(domain.Code, latestFn),
+			St:     domain.StDraft,
+			Note:   fmt.Sprintf("AI 研发第 %d 轮按 %s 评审意见自动整改（%d 个文件）", round, itemID, len(changedPaths)),
+			Files:  acceptedFiles,
+		}
+		if _, err := s.Log.Append(ctx, pbc, store.FactArtifactDrafted, "ai:"+patchModel, codeVer); err != nil {
+			finalErr = err
+			return
+		}
+		testNote := ""
+		if preTestOut.Total > 0 {
+			testNote = fmt.Sprintf("，沙箱预检测试 %d/%d 通过", preTestOut.Pass, preTestOut.Total)
+		}
+		_ = s.appendItemNote(ctx, pbc, "ai:"+patchModel, store.ItemNote{
+			ID: itemID, Kind: "system", Action: "ai_rework_patched", Stage: "implement",
+			Text: fmt.Sprintf("第 %d 轮 AI 研发已完成代码整改并落草稿 CODE %s（涉及 %d 个文件：%s%s），正在自动发起交付构建与测试…",
+				round, nextV, len(changedPaths), truncateRunes(strings.Join(changedPaths, "、"), 220), testNote),
+			Model: patchModel, Tokens: patchTokens, By: "x-fe",
+		})
+		s.publish(pbc, "artifact.drafted", map[string]any{"t": domain.Code, "v": nextV})
+
+		// 3) 自动重新发起真实交付流水线（提交 → 测试 → 构建 Fat JAR + digest → GitLab 同步）
+		s.setReworkStage(pbc, itemID, fmt.Sprintf("第 %d 轮：已落码 CODE %s，交付流水线构建测试中…", round, nextV))
+		inst, err := s.startOrdinaryItemDelivery(ctx, pbc, itemID, actor)
+		if err != nil {
+			finalErr = err
+			_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
+				ID: itemID, Kind: "system", Action: "ai_rework_error", Stage: "implement",
+				Text: fmt.Sprintf("第 %d 轮代码草稿 CODE %s 已落账，但自动启动交付流水线失败：%v", round, nextV, err),
+				By:   "system",
+			})
+			return
+		}
+		slog.Info("AI 研发自动整改已启动交付流水线", "unit", pbc, "item", itemID, "round", round, "code", nextV, "instance", inst)
+
+		// 4) 等待交付流水线跑完
+		finishedItem, err := s.waitForItemDeliveryDone(ctx, pbc, itemID)
+		if err != nil {
+			finalErr = err
+			_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
+				ID: itemID, Kind: "system", Action: "ai_rework_error", Stage: "implement",
+				Text: fmt.Sprintf("第 %d 轮等待交付流水线结果失败：%v", round, err), By: "system",
+			})
+			return
+		}
+		if finishedItem.Run != "waiting" && finishedItem.Run != "verified" {
+			finalErr = fmt.Errorf("交付流水线未通过（run=%s, blocked=%s, failed=%s）", finishedItem.Run, finishedItem.Blocked, finishedItem.Failed)
+			_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
+				ID: itemID, Kind: "system", Action: "ai_rework_error", Stage: "implement",
+				Text: fmt.Sprintf("第 %d 轮交付流水线受阻/失败（%s），将自动停止并停留在 STEP 4。", round, strings.TrimSpace(finishedItem.Blocked+finishedItem.Failed)),
+				By:   "system",
+			})
+			return
+		}
+
+		// 5) 交付流水线跑完后自动发起新一轮 AI 代码复审
+		s.setReworkStage(pbc, itemID, fmt.Sprintf("第 %d 轮交付完成，正在自动执行 AI 代码复审…", round))
+		verdict, summary, err := s.runAIReviewCtx(ctx, pbc, itemID)
+		if err != nil {
+			finalErr = err
+			_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
+				ID: itemID, Kind: "system", Action: "ai_rework_error", Stage: "review",
+				Text: fmt.Sprintf("第 %d 轮交付已完成，但自动 AI 代码复审失败：%v（可点击「立即 AI 代码复审」重试）", round, err),
+				By:   "system",
+			})
+			return
+		}
+		finalVerdict = verdict
+		s.triggerDefaultGitLabSpecSync(pbc, itemID, actor, fmt.Sprintf("ai_rework_r%d", round))
+
+		if verdict == "pass" {
+			_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
+				ID: itemID, Kind: "system", Action: "ai_rework_passed", Stage: "review",
+				Text: fmt.Sprintf("闭环通过！第 %d 轮 AI 研发自动整改与复审均已通过（%s），已放行至 STEP 5，请确认验收并打 tag。", round, summary),
+				By:   "system",
+			})
+			return
+		}
+
+		// 评审仍有问题：若未达上限，自动进入下一轮整改直到评审通过！
+		if round < maxAutoReworkRounds {
+			_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
+				ID: itemID, Kind: "system", Action: "review_rework", Stage: "implement",
+				Text: fmt.Sprintf("第 %d 轮 AI 复审仍提示需修改（%s），系统自动进入第 %d/%d 轮 AI 研发整改…", round, summary, round+1, maxAutoReworkRounds),
+				By:   "system",
+			})
+			// 落 item.blocked 以便下一轮启动新交付并记录审计轨迹
+			_, _ = s.Log.Append(ctx, pbc, store.FactItemBlocked, "ai-reviewer", map[string]any{
+				"id":     itemID,
+				"reason": fmt.Sprintf("第 %d 轮 AI 复审仍需修改，自动进入第 %d 轮整改：%s", round, round+1, summary),
+				"by":     "ai-reviewer",
+			})
+			continue
+		}
+
+		_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
+			ID: itemID, Kind: "system", Action: "ai_rework_limit", Stage: "review",
+			Text: fmt.Sprintf("已完成 %d 轮 AI 自动整改与复审，最新评审仍有待完善项（%s），已停在 STEP 4 拦截验收；可补充要求后继续触发 AI 整改。", maxAutoReworkRounds, summary),
+			By:   "system",
+		})
+	}
+}
