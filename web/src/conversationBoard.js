@@ -37,6 +37,19 @@ export function boardColumn(item) {
   return item.version ? 'review' : 'todo';
 }
 
+// groupColumns 是看板唯一的分列入口：列头计数与列内卡片都取同一个 cards 数组，
+// 页面不再另算一份数量。调用方只负责过滤（项目 / 单元 / 跑动筛选）与提供排序键。
+export function groupColumns(items, at = () => '') {
+  const rows = Array.isArray(items) ? items : [];
+  return BOARD_COLUMNS.map((column) => ({
+    ...column,
+    cards: rows
+      .filter((item) => boardColumn(item) === column.key)
+      .slice()
+      .sort((left, right) => String(at(right)).localeCompare(String(at(left)))),
+  }));
+}
+
 // cardState 是卡片右上角那句状态。它不复用 status.phaseText：
 // 「待领取」在投影里同时覆盖 idea 与 waiting（机器跑完、等打 tag），
 // 卡片上必须分开说，否则看板第一列和第三列会写成同一个词。
@@ -87,14 +100,11 @@ export function itemTag(item, state) {
 
 // badgesOf 给出卡片底部 1–3 个状态标签。顺序即优先级：
 // tag > 验收数 > 测试数 > HEAD > 准入 > 当前节点。
-// 标签只留一句短话，完整理由放在 full 上，由卡片挂到 title——准入拒绝的理由
-// 常常是一整段，直接塞进卡片会把四列宽撑坏。
-const BADGE_TEXT_MAX = 22;
-
-function shortBadge(text, tone, full) {
+// 文字不在这里截断：准入拒绝的理由常常是一整段，卡片样式会把它换行并限在两行内；
+// 提前切掉半句会让「准入未过 · …」变成判不了的碎片。full 仅供 title 显示全文。
+function badge(text, tone, full) {
   const trimmed = String(text || '').trim();
-  if (trimmed.length <= BADGE_TEXT_MAX) return { text: trimmed, tone, full: full || '' };
-  return { text: trimmed.slice(0, BADGE_TEXT_MAX) + '…', tone, full: full || trimmed };
+  return { text: trimmed, tone, full: full || '' };
 }
 
 export function badgesOf(item, state) {
@@ -120,14 +130,15 @@ export function badgesOf(item, state) {
   if (!out.length || out.length < 3) {
     const admit = item.admit;
     if (admit && admit.st === 'rejected') {
-      const reasons = admit.reasons || [];
-      out.push(shortBadge('准入未过' + (reasons.length ? ' · ' + reasons[0] : ''), 'err', reasons.join('；')));
+      // 标签只留结论；拒绝理由完整放在卡片正文里换行显示（见 admitNote），
+      // 不能像以前那样把一整段理由切在 22 个字——理由断了就判不了。
+      out.push(badge('准入未过', 'err', (admit.reasons || []).join('；')));
     } else if (admit && admit.st === 'admitted' && (admit.waivers || []).length) {
-      out.push(shortBadge('准入放行 · ' + admit.waivers.length + ' 项豁免', 'warn', admit.waivers.join('；')));
+      out.push(badge('准入放行 · ' + admit.waivers.length + ' 项豁免', 'warn', admit.waivers.join('；')));
     }
   }
   if (item.run === 'running' && item.status && item.status.node) {
-    out.push(shortBadge(item.status.node, 'info'));
+    out.push(badge(item.status.node, 'info'));
   }
   return out.slice(0, 3);
 }
@@ -276,4 +287,17 @@ export function stepStateTone(state) {
     case 'blocked': case 'stopped': return 'err';
     default: return 'gray';
   }
+}
+
+// admitNote 给出卡片正文里的准入说明：拒绝理由原样返回，由卡片样式自然换行。
+// 与 badgesOf 里的「准入未过」标签分工：标签说结论，这里说为什么。
+export function admitNote(item) {
+  const admit = item && item.admit;
+  if (!admit) return '';
+  if (admit.st === 'rejected') {
+    const reasons = (admit.reasons || []).filter(Boolean);
+    return reasons.length ? reasons.join('；') : '准入未过，但账本里没有记录理由。';
+  }
+  if (admit.st === 'admitted' && (admit.waivers || []).length) return '放行豁免：' + admit.waivers.join('；');
+  return '';
 }

@@ -2,8 +2,8 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, useId } from 'vue';
 import { api } from '../api.js';
 import {
-  BOARD_COLUMNS, avatarOf, badgesOf, boardColumn, cardState, executorOf,
-  factDetail, factLabel, itemTag, roleLabel, relativeTime, stepStateTone,
+  admitNote, avatarOf, badgesOf, boardColumn, cardState, executorOf,
+  factDetail, factLabel, groupColumns, itemTag, roleLabel, relativeTime, stepStateTone,
 } from '../conversationBoard.js';
 import ConversationContext from '../components/ConversationContext.vue';
 import ConversationDecisions from '../components/ConversationDecisions.vue';
@@ -303,6 +303,7 @@ const expandedProjects = reactive({});
 const selectedKey = ref('');
 const detail = reactive({
   loading: false,
+  pending: '',      // 正在读取的工作项编号：换卡时详情栏据此显示明确的加载态
   error: '',
   item: null,
   facts: [],
@@ -387,13 +388,9 @@ function itemAt(item) {
   return (item.status && item.status.updatedAt) || item.at || '';
 }
 
-const columns = computed(() => BOARD_COLUMNS.map((column) => ({
-  ...column,
-  items: filteredItems.value
-    .filter((item) => boardColumn(item) === column.key)
-    .slice()
-    .sort((left, right) => String(itemAt(right)).localeCompare(String(itemAt(left)))),
-})));
+// 列头计数与列内卡片共用 groupColumns 返回的同一个 cards 数组，
+// 不在模板里另算一份：两处一旦各自过滤，就会出现截图里「列头 1、实际 2 张」的错位。
+const columns = computed(() => groupColumns(filteredItems.value, itemAt));
 
 function stateOf(item) {
   return (item && board.states[item.pbc]) || null;
@@ -418,12 +415,27 @@ function cardTime(item) {
   return relativeTime(itemAt(item));
 }
 
+function admitNoteOf(item) {
+  return admitNote(item);
+}
+
 function isSelected(item) {
   return selectedKey.value === item.pbc + '/' + item.id;
 }
 
 function select(item) {
   selectedKey.value = item.pbc + '/' + item.id;
+  // 换卡时先把上一项的详情清空：否则新标题下会挂着旧事实，直到新读返回；
+  // 清空后由 detail.loading / pending 给出明确的「正在读取」态，而不是一块空白。
+  detail.item = null;
+  detail.status = null;
+  detail.facts = [];
+  detail.conversationHref = '';
+  detail.error = '';
+  detail.dispatch = '';
+  detail.decisions = [];
+  detail.decisionsError = '';
+  detail.commentState = '';
   loadDetail(item);
 }
 
@@ -446,7 +458,9 @@ async function loadBoard({ silent = false } = {}) {
     board.loading = false;
     await loadStates(read);
     // 看板刷新时详情跟着刷新：右侧那一栏读的是同一轮投影，不能比卡片旧。
-    if (selectedKey.value) {
+    // 但详情正在读时不能另起一次：新读会让在途请求作废（read !== detailRead），
+    // 那一栏就会在慢单元上长时间停在空态，看起来像「选中了却没内容」。
+    if (selectedKey.value && !detail.loading) {
       const current = board.items.find((item) => item.pbc + '/' + item.id === selectedKey.value);
       if (current) await loadDetail(current, { silent: true });
       else selectedKey.value = '';
@@ -480,7 +494,10 @@ async function loadStates(read) {
 
 async function loadDetail(item, { silent = false } = {}) {
   const read = ++detailRead;
-  if (!silent) detail.loading = true;
+  // 读的是同一项时保留已渲染的内容做静默刷新；换项或首次读取则显示加载态。
+  detail.loading = true;
+  detail.pending = item.id || '';
+  if (!silent && detail.item && (detail.item.id !== item.id || detail.item.pbc !== item.pbc)) detail.item = null;
   detail.error = '';
   detail.commentError = '';
   faceKey(item);
@@ -806,13 +823,13 @@ onUnmounted(() => {
               <div class="col-head">
                 <span class="col-key" aria-hidden="true"></span>
                 <h2 :id="'board-col-' + column.key">{{ column.title }}</h2>
-                <span class="col-count">{{ column.items.length }}</span>
+                <span class="col-count" :data-count="column.cards.length">{{ column.cards.length }}</span>
               </div>
-              <p v-if="!column.items.length" class="col-empty small muted">
+              <p v-if="!column.cards.length" class="col-empty small muted">
                 {{ board.loaded ? '这一列暂时没有工作项。' : '正在读取…' }}
               </p>
               <ul class="col-list" role="listbox" :aria-label="column.title + '的工作项'">
-                <li v-for="item in column.items" :key="item.pbc + '/' + item.id" role="option"
+                <li v-for="item in column.cards" :key="item.pbc + '/' + item.id" role="option"
                   :aria-selected="isSelected(item)" tabindex="0" class="board-card"
                   :class="{ sel: isSelected(item) }" :data-item="item.id" :data-unit="item.pbc"
                   @click="select(item)" @keydown.enter.prevent="select(item)" @keydown.space.prevent="select(item)">
@@ -835,6 +852,8 @@ onUnmounted(() => {
                       {{ badge.text }}
                     </span>
                   </div>
+                  <!-- 准入理由放在正文里自然换行：标签只留「准入未过」，理由不能被省略号切掉。 -->
+                  <p v-if="admitNoteOf(item)" class="card-note" :title="admitNoteOf(item)">{{ admitNoteOf(item) }}</p>
                 </li>
               </ul>
             </section>
@@ -952,7 +971,9 @@ onUnmounted(() => {
         </div>
         <template v-else>
           <p v-if="detail.error" class="workspace-error" role="alert">{{ detail.error }}</p>
-          <div v-else-if="detail.loading && !detail.item" class="detail-empty" role="status">正在读取工作项…</div>
+          <div v-else-if="detail.loading && !detail.item" class="detail-empty" role="status">
+            正在读取 {{ detail.pending || '工作项' }} 的账本…
+          </div>
           <template v-else-if="detail.item">
             <div class="detail-meta small muted">
               <strong>{{ detail.item.id }}</strong>
@@ -980,8 +1001,8 @@ onUnmounted(() => {
               <p class="muted">最近更新 {{ detail.status?.updatedAt || '判不了' }} · 当前节点 {{ detail.status?.node || '判不了' }}</p>
               <p v-if="detail.status?.reason" class="detail-reason">{{ detail.status.reason }}</p>
               <p v-if="detail.status?.backlog?.text" class="muted">{{ detail.status.backlog.text }}</p>
-              <p v-if="detail.test?.scope === 'scaffold'" class="muted">
-                测试证据范围仅限技术脚手架（{{ detail.test.pass }}/{{ detail.test.total }}），不代表业务验收。
+              <p v-if="detailTest?.scope === 'scaffold'" class="muted">
+                测试证据范围仅限技术脚手架（{{ detailTest.pass }}/{{ detailTest.total }}），不代表业务验收。
               </p>
             </div>
 
@@ -1089,10 +1110,11 @@ onUnmounted(() => {
   align-items:center; gap:3px; padding:10px 0; min-height:0; overflow:auto }
 .wb-rail-item{ position:relative; width:40px; height:46px; display:flex; flex-direction:column; align-items:center;
   justify-content:center; gap:3px; border:1px solid transparent; border-radius:8px; background:transparent;
-  color:var(--tx-7); font-size:9px; line-height:1.2; text-decoration:none; cursor:pointer }
+  /* 9px 小字在侧栏上最易糊：--tx-7 在浅色下只有 4.4:1，改用 --tx-6 后两套主题都 ≥5.5:1。 */
+  color:var(--tx-6); font-size:9px; line-height:1.2; text-decoration:none; cursor:pointer }
 .wb-rail-item:hover{ color:var(--tx-2); background:var(--bg-hover2) }
 .wb-rail-item.on{ background:var(--bg-card); border-color:var(--line-c); color:var(--tx-0) }
-.wb-rail-item:disabled{ color:var(--tx-13); cursor:not-allowed }
+.wb-rail-item:disabled{ color:var(--tx-10); cursor:not-allowed }
 .wb-rail-label{ white-space:nowrap }
 .wb-dot{ position:absolute; top:3px; right:5px; min-width:13px; height:13px; border-radius:999px;
   background:var(--accent-deep); color:var(--bg-top); font-size:9px; display:flex; align-items:center; justify-content:center; padding:0 3px }
@@ -1152,7 +1174,8 @@ onUnmounted(() => {
 .board-col.tone-run .col-key{ background:var(--info) }
 .board-col.tone-review .col-key{ background:var(--purple) }
 .board-col.tone-tagged .col-key{ background:var(--ok) }
-.col-count{ margin-left:auto; font-size:10.5px; color:var(--tx-11); font-variant-numeric:tabular-nums }
+.col-count{ margin-left:auto; font-size:10.5px; font-weight:600; color:var(--tx-6);
+  font-variant-numeric:tabular-nums }
 .col-empty{ padding:10px 6px; margin:0 }
 .col-list{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:7px }
 
@@ -1178,10 +1201,14 @@ onUnmounted(() => {
 .card-exec{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .card-time{ margin-left:auto; color:var(--tx-11); white-space:nowrap }
 .card-badges{ display:flex; flex-wrap:wrap; gap:4px; margin-top:7px; min-width:0 }
-/* 准入理由可能很长：卡片宽度固定，标签必须在本行内截断（完整理由留在 title 上），
-   否则 nowrap 的 .tag 会越出卡片压进列间隙。 */
+/* 准入理由常常一整句：标签在卡片里最多占两行并正常换行，超出两行的仍在 title 上给全文，
+   不能像以前那样用省略号把「准入未过 · …」切成半句——理由断了就判不了。 */
 .card-badges .tag{ font-size:9.5px; padding:1px 6px; display:inline-block; max-width:100%;
-  overflow:hidden; text-overflow:ellipsis; vertical-align:middle }
+  white-space:normal; overflow-wrap:anywhere; vertical-align:middle; line-height:1.35 }
+/* 准入理由整段放正文里换行显示，标签只写结论；两套主题都用弱化但可读的 --tx-7。 */
+.card-note{ margin:6px 0 0; font-size:10px; line-height:1.4; color:var(--tx-7);
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow:hidden;
+  overflow-wrap:anywhere }
 
 /* 右侧详情 */
 .wb-detail{ grid-column:4; min-width:0; min-height:0; overflow:auto; background:var(--bg-panel);

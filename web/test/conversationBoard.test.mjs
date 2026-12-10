@@ -4,8 +4,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  BOARD_COLUMNS, boardColumn, cardState, badgesOf, itemChecks, itemTest,
-  itemTag, executorOf, relativeTime, factLabel, factDetail,
+  BOARD_COLUMNS, boardColumn, cardState, badgesOf, groupColumns, itemChecks, itemTest,
+  admitNote, itemTag, executorOf, relativeTime, factLabel, factDetail,
 } from '../src/conversationBoard.js';
 
 const state = {
@@ -79,11 +79,15 @@ test('badgesOf：tag > 验收数 > 测试数，最多 3 个', () => {
   const scaffold = badgesOf({ id: 'US-13', version: 'C2' },
     { commits: [], checks: [], test: { ...state.test, scope: 'scaffold' } });
   assert.equal(scaffold[0].text, '测试 9/9 · 脚手架');
-  // 准入拒绝理由很长时截断显示，完整理由放在 full 上供 title 使用。
-  const rejected = badgesOf({ id: 'US-13', version: 'C1', admit: { st: 'rejected', reasons: ['目标可断言：验收口径里有 1 条不可判定'] } }, { ...state, checks: [] });
+  // 准入结论与理由分工：标签只写「准入未过」，理由整段交给卡片正文（admitNote），
+  // 两边都不能出现被切成半句的文字。
+  const rejectedItem = { id: 'US-13', version: 'C1', admit: { st: 'rejected', reasons: ['目标可断言：验收口径里有 1 条不可判定'] } };
+  const rejected = badgesOf(rejectedItem, { ...state, checks: [] });
   const admitBadge = rejected.find((badge) => badge.text.startsWith('准入未过'));
-  assert.ok(admitBadge.text.length <= 23);
-  assert.match(admitBadge.full, /目标可断言/);
+  assert.equal(admitBadge.text, '准入未过');
+  assert.equal(admitNote(rejectedItem), '目标可断言：验收口径里有 1 条不可判定');
+  assert.equal(admitNote({ admit: { st: 'admitted', waivers: ['视觉比对未接入'] } }), '放行豁免：视觉比对未接入');
+  assert.equal(admitNote({}), '');
 });
 
 test('executorOf：负责人优先，没有负责人退到最近 actor', () => {
@@ -107,4 +111,23 @@ test('factLabel / factDetail 只显示事实里已有的值', () => {
   assert.equal(factDetail({ type: 'tag.created', payload: { tag: 'v1.0.2', commit: 'C2' } }), 'v1.0.2 · C2');
   assert.equal(factDetail({ type: 'test.run', payload: { pass: 9, total: 9, scope: 'scaffold' } }), '9/9（脚手架）');
   assert.equal(factDetail({ type: 'item.created', payload: {} }), '');
+});
+
+test('groupColumns：列头计数直接取该列 cards 数组，四列之和等于输入', () => {
+  const items = [
+    { id: 'US-1', pbc: 'u', t: '甲', run: 'idea', at: '12-01 09:00' },
+    { id: 'US-2', pbc: 'u', t: '乙', run: 'running', at: '12-02 09:00' },
+    { id: 'US-3', pbc: 'u', t: '丙', run: 'waiting', version: '1.0.1', at: '12-03 09:00' },
+    { id: 'US-4', pbc: 'u', t: '丁', run: 'tagged', tag: 'v1', at: '12-04 09:00' },
+  ];
+  const columns = groupColumns(items, (item) => item.at);
+  assert.deepEqual(columns.map((column) => column.cards.length), [1, 1, 1, 1]);
+  assert.equal(columns.reduce((sum, column) => sum + column.cards.length, 0), items.length);
+  // 排序键倒序：同列里新的排前面。
+  const two = groupColumns([
+    { id: 'A', run: 'idea', at: '12-01 09:00' },
+    { id: 'B', run: 'idea', at: '12-05 09:00' },
+  ], (item) => item.at)[0];
+  assert.deepEqual(two.cards.map((item) => item.id), ['B', 'A']);
+  assert.deepEqual(groupColumns(null), BOARD_COLUMNS.map((column) => ({ ...column, cards: [] })));
 });
