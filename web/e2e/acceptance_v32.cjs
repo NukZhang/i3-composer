@@ -531,10 +531,10 @@ async function requireSeedLedger() {
   await page.waitForTimeout(600);
   await page.evaluate(() => { const t = Array.from(document.querySelectorAll('.ptab')).find((x) => x.textContent.includes('Backlog')); if (t) t.click(); });
   await page.waitForTimeout(800);
-  const bk = await page.evaluate(() => ({
+  const bkInitial = await page.evaluate(() => ({
     sel: !!document.querySelector('.ws select'),
     stories: document.querySelectorAll('.backlog-tb .bk-story').length,
-    tasks: document.querySelectorAll('.backlog-tb .bk-task').length,
+    tasksCollapsed: document.querySelectorAll('.backlog-tb .bk-task').length,
     docCollapsed: document.body.textContent.includes('文档默认收起'),
     order: (() => {
       const tb = document.querySelector('.backlog-tb');
@@ -542,9 +542,14 @@ async function requireSeedLedger() {
       return tb && doc.indexOf('工作项') < doc.indexOf('Backlog 文档');
     })(),
   }));
-  check('8 Backlog 有版本下拉', bk.sel);
-  check('8 story / task 分层渲染', bk.stories >= 3 && bk.tasks >= 3, { stories: bk.stories, tasks: bk.tasks });
-  check('8 工作项在工作项表里、文档默认收起且在后面', bk.docCollapsed && bk.order, bk);
+  await page.locator('[data-testid="toggle-all-stories"]').click();
+  await page.waitForTimeout(300);
+  const expandedTasks = await page.locator('.backlog-tb .bk-task').count();
+  check('8 Backlog 有版本下拉', bkInitial.sel);
+  check('8 story 默认收起、展开后分层渲染 task',
+    bkInitial.stories >= 3 && bkInitial.tasksCollapsed === 0 && expandedTasks >= 3,
+    { stories: bkInitial.stories, tasksCollapsed: bkInitial.tasksCollapsed, expandedTasks });
+  check('8 工作项在工作项表里、文档默认收起且在后面', bkInitial.docCollapsed && bkInitial.order, bkInitial);
   await shot('Backlog');
 
   // ---- 9. Agent 工厂：平台员工与交付产物分开 ----

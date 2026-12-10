@@ -747,12 +747,21 @@ function check(name, ok, detail) {
   };
   const taskRow = (id) => taskPage.locator('.backlog-tb').getByRole('row')
     .filter({ has: taskPage.getByRole('cell', { name: id, exact: true }) });
+  const expandStory = async (id) => {
+    const row = taskRow(id);
+    if ((await row.getAttribute('aria-expanded')) !== 'true') await row.click();
+  };
   const openTask = (id) => taskRow(id).getByRole('button', { name: '查看' }).click();
   const actions = taskPage.getByRole('button', { name: /发起直通|重新发起/ });
 
   await showBacklog();
+  check('12 Backlog 默认收起 User Story 子任务（#IL1TDV）',
+    await taskPage.locator('.backlog-tb .bk-task').count() === 0);
+  await expandStory('US-01');
   const completeTask = await taskRow('T-011').locator('.tag').innerText();
-  check('12 历史 verified 的 Task 保持已完成（#76）', completeTask === '已完成', completeTask);
+  check('12 历史 verified 的 Task 保持已完成且无冗余查看按钮（#76/#IL1TDV）',
+    completeTask === '已完成' && await taskRow('T-011').getByRole('button', { name: '查看' }).count() === 0,
+    completeTask);
   const failedBacklog = await taskRow('T-012').locator('.tag').innerText();
   check('12 历史失败 Task 在 Backlog 显示失败（#76）', failedBacklog === '失败', failedBacklog);
   await openTask('T-012');
@@ -761,14 +770,13 @@ function check(name, ok, detail) {
     failedDetail === '失败' && await actions.count() === 0, failedDetail);
 
   await showBacklog();
-  await openTask('T-022');
+  await expandStory('US-02');
   const deniedRun = await taskPage.request.post(BASE + '/api/items/T-022/run?pbc=fee');
-  check('12 非执行 Task 没有发起按钮，后端返回不可执行（#76）',
-    await taskPage.getByRole('heading', { name: '这类项不跑代码链路' }).isVisible() &&
-    await actions.count() === 0 && deniedRun.status() === 400 &&
+  check('12 普通子 Task 不展示查看按钮，后端返回不可执行（#76/#IL1TDV）',
+    await taskRow('T-022').getByRole('button', { name: '查看' }).count() === 0 &&
+    deniedRun.status() === 400 &&
     (await deniedRun.json()).error.includes('不是可执行的工作项'), deniedRun.status());
 
-  await showBacklog();
   await openTask('US-02');
   await taskPage.waitForFunction(() => Array.from(document.querySelectorAll('.stage button'))
     .some((button) => button.textContent.trim() === '发起直通' && !button.disabled),

@@ -307,12 +307,56 @@ function downloadTemplateFile() {
   toast('已下载标准 backlog-template.md 模板', 'ok');
 }
 
-// story 与 task 分层：story 行加深加粗，task 用 └ 挂在下面；
+// story 与 task 分层：默认收起各 User Story 下的子任务，点行展开当前 Story；
 // 没挂 story 上的人负责任务（补 BRD、拆 PBC、登记接口）单独一段。
 const stories = computed(() => items.value.filter((x) => x.kind === 'Story'));
 const tasksOf = (sid) => items.value.filter((x) => x.kind !== 'Story' && x.parent === sid);
 const looseTasks = computed(() => items.value.filter((x) => x.kind !== 'Story' && !x.parent));
 const doingCount = computed(() => items.value.filter((x) => x.badge === runningBadge).length);
+
+const expandedStories = ref(Object.create(null));
+watch(
+  () => S.pbcId,
+  () => {
+    expandedStories.value = Object.create(null);
+  },
+);
+function isStoryExpanded(sid) {
+  return !!expandedStories.value[sid];
+}
+function toggleStory(sid) {
+  if (!tasksOf(sid).length) return;
+  expandedStories.value = {
+    ...expandedStories.value,
+    [sid]: !expandedStories.value[sid],
+  };
+}
+const hasExpandableStories = computed(() => stories.value.some((s) => tasksOf(s.id).length > 0));
+const allStoriesExpanded = computed(() => (
+  hasExpandableStories.value
+  && stories.value.filter((s) => tasksOf(s.id).length > 0).every((s) => !!expandedStories.value[s.id])
+));
+function toggleAllStories() {
+  if (allStoriesExpanded.value) {
+    expandedStories.value = Object.create(null);
+    return;
+  }
+  const next = Object.create(null);
+  for (const s of stories.value) {
+    if (tasksOf(s.id).length) next[s.id] = true;
+  }
+  expandedStories.value = next;
+}
+// 普通子 Task 在账本里只落标题、点数与状态，点进详情页只有「这类项不跑代码链路」占位，没有明细；
+// 仅当存在失败/受阻原因、正文说明、外部 issue 来源或待决策项时才保留「查看」入口。
+function taskHasDetail(x) {
+  return x.run === 'failed'
+    || !!x.blocked
+    || !!x.failed
+    || !!(x.body && String(x.body).trim())
+    || !!x.source
+    || !!pendingDecisionByItem.value[x.id];
+}
 
 // 代码编辑器：草稿内容从投影里取；改动只有「保存为草稿」才会落账。
 // 关键不变量：files 与 savedFiles 严格只存放代码制品文件，绝不混入只读工程文档（repoDocFiles）。
@@ -837,6 +881,14 @@ const acMap = computed(() => {
         <span v-html="icon('list')" /><h3>工作项</h3>
         <span class="spacer" />
         <span class="small muted">{{ stories.length }} story · {{ items.length - stories.length }} task · 执行中 {{ doingCount }} 条</span>
+        <button
+          v-if="hasExpandableStories"
+          type="button"
+          class="btn small ghost"
+          data-testid="toggle-all-stories"
+          style="margin-left: 8px"
+          @click="toggleAllStories"
+        >{{ allStoriesExpanded ? '收起全部' : '展开全部' }}</button>
       </div>
       <div
         v-if="!items.length"
@@ -859,9 +911,25 @@ const acMap = computed(() => {
         <thead><tr><th style="width: 62px">编号</th><th>工作项</th><th style="width: 46px">点</th><th style="width: 110px">负责</th><th style="width: 96px">开工状态</th><th style="width: 64px" /></tr></thead>
         <tbody>
           <template v-for="s in stories" :key="s.id">
-            <tr class="bk-story">
+            <tr
+              class="bk-story"
+              :class="{ expandable: tasksOf(s.id).length > 0, expanded: isStoryExpanded(s.id) }"
+              :aria-expanded="tasksOf(s.id).length > 0 ? isStoryExpanded(s.id) : undefined"
+              @click="toggleStory(s.id)"
+            >
               <td class="mono small">{{ s.id }}</td>
-              <td class="small bk-title">{{ s.t }}</td>
+              <td class="small bk-title">
+                <span class="bk-story-title">
+                  <span
+                    v-if="tasksOf(s.id).length"
+                    class="bk-chevron"
+                    :class="{ open: isStoryExpanded(s.id) }"
+                    aria-hidden="true"
+                  >▸</span>
+                  <span>{{ s.t }}</span>
+                  <span v-if="tasksOf(s.id).length" class="bk-sub-cnt">{{ tasksOf(s.id).length }} 个子任务</span>
+                </span>
+              </td>
               <td class="small muted">{{ s.pt || '' }}</td>
               <td class="small">{{ ownerText(s.owner) }}</td>
               <td>
@@ -876,18 +944,26 @@ const acMap = computed(() => {
                 <button
                   class="btn small"
                   :class="{ primary: !!pendingDecisionByItem[s.id] }"
-                  @click="S.pbcId = s.pbc; S.itemId = s.id; S.view = 'item'"
+                  @click.stop="S.pbcId = s.pbc; S.itemId = s.id; S.view = 'item'"
                 >查看</button>
               </td>
             </tr>
-            <tr v-for="x in tasksOf(s.id)" :key="x.id" class="bk-task">
-              <td class="mono small">{{ x.id }}</td>
-              <td class="small bk-title"><span class="bk-branch">└</span>{{ x.t }}</td>
-              <td class="small muted">{{ x.pt || '' }}</td>
-              <td class="small">{{ ownerText(x.owner) }}</td>
-              <td><span class="tag" :class="x.badge.tone" style="font-size: 9px">{{ x.badge.text }}</span></td>
-              <td><button class="btn small" @click="S.pbcId = x.pbc; S.itemId = x.id; S.view = 'item'">查看</button></td>
-            </tr>
+            <template v-if="isStoryExpanded(s.id)">
+              <tr v-for="x in tasksOf(s.id)" :key="x.id" class="bk-task">
+                <td class="mono small">{{ x.id }}</td>
+                <td class="small bk-title"><span class="bk-branch">└</span>{{ x.t }}</td>
+                <td class="small muted">{{ x.pt || '' }}</td>
+                <td class="small">{{ ownerText(x.owner) }}</td>
+                <td><span class="tag" :class="x.badge.tone" style="font-size: 9px">{{ x.badge.text }}</span></td>
+                <td>
+                  <button
+                    v-if="taskHasDetail(x)"
+                    class="btn small"
+                    @click="S.pbcId = x.pbc; S.itemId = x.id; S.view = 'item'"
+                  >查看</button>
+                </td>
+              </tr>
+            </template>
           </template>
           <tr v-if="looseTasks.length" class="bk-orphan">
             <td colspan="6" class="small">人负责的任务 · 不挂在 story 下</td>
@@ -1154,6 +1230,12 @@ const acMap = computed(() => {
 .bk-empty-drop{border:1.5px dashed var(--line-hover);border-radius:10px;padding:22px 16px;text-align:center;background:var(--bg-inset);cursor:pointer;transition:.15s}
 .bk-empty-drop:hover,.bk-empty-drop.drag{border-color:var(--accent);background:var(--bg-accent-soft)}
 .bk-empty-title{font-size:13px;font-weight:600;color:var(--tx-1);margin-bottom:4px}
+.backlog-tb tr.bk-story.expandable{cursor:pointer;transition:background .12s ease}
+.backlog-tb tr.bk-story.expandable:hover td{background:var(--bg-hover3)}
+.bk-story-title{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.bk-chevron{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;font-size:11px;color:var(--tx-11);transition:transform .15s ease;flex-shrink:0}
+.bk-chevron.open{transform:rotate(90deg);color:var(--accent-tx)}
+.bk-sub-cnt{font-size:10px;font-weight:400;color:var(--tx-11);background:var(--bg-inset);border:1px solid var(--line-e);border-radius:999px;padding:0 6px;line-height:17px;white-space:nowrap}
 .build-header-actions{max-width:100%;flex-shrink:0}
 .code-toolbar{padding:8px 12px;margin-bottom:8px}
 .code-toolbar.dirty{border-color:color-mix(in srgb, var(--warn) 55%, var(--line-c))}
