@@ -42,6 +42,10 @@ type CommitRequest struct {
 	// 「分支不存在」失败。GitHub 没有「从 A 推一个新分支」的快捷接口，只能先取
 	// 目标分支头部、以它为父提交建新提交、再创建引用；GitLab 用 start_branch 一次完成。
 	ForkFrom string
+	// ReplaceAll 为 true 时（仅用于 i3 托管的一单元一仓镜像同步），
+	// 自动清理远端分支上已不在本次 Files 集合中的历史残留文件（保留 .gitlab-ci.yml 等仓库根配置），
+	// 避免历史版本删除或切换技术栈后的旧文件（如脚手架 go.mod/main.go）一直残留在仓库中。
+	ReplaceAll bool
 
 	// Gitee 使用绑定时确认的仓库身份，以及写入前落链的父提交和日期。
 	GiteeRepoID int64
@@ -381,6 +385,20 @@ func commitGitLab(ctx context.Context, client *http.Client, req CommitRequest) (
 			"action": action, "file_path": path, "content": req.Files[path],
 		})
 	}
+	if req.ReplaceAll {
+		stale := make([]string, 0)
+		for path := range existing {
+			if _, keep := req.Files[path]; !keep && !isProtectedRepoConfig(path) {
+				stale = append(stale, path)
+			}
+		}
+		sort.Strings(stale)
+		for _, path := range stale {
+			actions = append(actions, map[string]any{
+				"action": "delete", "file_path": path,
+			})
+		}
+	}
 	body := map[string]any{
 		"branch": req.Branch, "commit_message": req.Message, "actions": actions,
 	}
@@ -397,4 +415,14 @@ func commitGitLab(ctx context.Context, client *http.Client, req CommitRequest) (
 		return "", err
 	}
 	return out.ID, nil
+}
+
+// isProtectedRepoConfig 保护仓库根目录的 CI/Git 配置文件，托管镜像清理历史残留文件时不误删它们。
+func isProtectedRepoConfig(p string) bool {
+	switch strings.TrimPrefix(strings.TrimSpace(p), "/") {
+	case ".gitlab-ci.yml", ".gitignore", ".gitattributes":
+		return true
+	default:
+		return false
+	}
 }
