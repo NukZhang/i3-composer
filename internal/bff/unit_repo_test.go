@@ -8,7 +8,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/zhangkun/i3-composer/internal/artifacts"
 	"github.com/zhangkun/i3-composer/internal/domain"
+	"github.com/zhangkun/i3-composer/internal/pipeline"
 	"github.com/zhangkun/i3-composer/internal/scm"
 	"github.com/zhangkun/i3-composer/internal/store"
 )
@@ -148,5 +150,143 @@ func TestUnitDefaultGitLabProvisionOnCreateAndManualSync(t *testing.T) {
 	}
 	if lastSync, _ := info["lastSync"].(map[string]any); lastSync == nil || lastSync["repo"] != "i3-products/order-svc" {
 		t.Fatalf("expected lastSync in GET /api/units/order-svc/repo, got %+v", info)
+	}
+}
+
+func TestUnitRepoFilesReturnsEngineeringDocsWithoutSource(t *testing.T) {
+	h := newHarness(t)
+	blobStore := artifacts.New(t.TempDir())
+	h.bff.Pipe = &pipeline.Pipeline{Store: blobStore}
+
+	// 1) 创建项目、项目 BRD 与交付单元。
+	if _, err := h.st.Append(t.Context(), projectsLog, store.FactProjectCreated, "PA", map[string]any{
+		"id": "p-docs", "name": "投资监管平台",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), unitsLog, store.FactBRDSaved, "BA", map[string]any{
+		"proj": "p-docs", "v": "1.0.1", "text": "# 投资监管平台 BRD\n\n业务目标与边界。", "at": "12-10 10:00",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), unitsLog, store.FactUnitCreated, "PA", store.Unit{
+		ID: "invest-svc", Name: "投资监测服务", Kind: "pbc", Proj: "p-docs",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2) 写入 PRD/AD/AT/Backlog/Proto 文档、上传 HTML 原型原件，以及业务源码文件。
+	for _, draft := range []domain.Version{
+		{T: domain.PRD, V: "1.0.1", St: domain.StDraft, MD: "# 投资监测 PRD"},
+		{T: domain.AD, V: "1.0.1", St: domain.StDraft, MD: "# 投资监测 AD 架构"},
+		{T: domain.AT, V: "1.0.1", St: domain.StDraft, MD: "# 投资监测 AT 验收"},
+		{T: domain.Backlog, V: "1.0.1", St: domain.StDraft, MD: "# 投资监测 Backlog"},
+		{T: domain.Proto, V: "1.0.1", St: domain.StDraft, MD: "# 投资监测原型说明"},
+	} {
+		if _, err := h.st.Append(t.Context(), "invest-svc", store.FactArtifactDrafted, "BA", draft); err != nil {
+			t.Fatal(err)
+		}
+	}
+	protoHTML := []byte("<!doctype html><html><body><h1>投资监管看板</h1></body></html>")
+	protoDigest, protoSize, err := blobStore.Put(protoHTML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), "invest-svc", store.FactPrototypeImported, "PA", store.PrototypeImport{
+		ProjectID: "p-docs",
+		FileName:  "prototype.html",
+		MediaType: "text/html",
+		Size:      protoSize,
+		Digest:    protoDigest,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), "invest-svc", store.FactArtifactDrafted, "DA", domain.Version{
+		T: domain.Code, V: "1.0.1", St: domain.StDraft,
+		Files: map[string]string{
+			"backend/pom.xml":     "<project/>",
+			"frontend/index.html": "<h1>App</h1>",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3) GET /api/units/{id}/repo/files 返回 README.md、docs/*、prototype/* 且不含源码文件。
+	resp, out := h.do(t, http.MethodGet, "/api/units/invest-svc/repo/files", nil, RoleBA)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/units/invest-svc/repo/files = %d %+v", resp.StatusCode, out)
+	}
+	if out["unit"] != "invest-svc" {
+		t.Fatalf("unexpected unit: %+v", out["unit"])
+	}
+	repoFiles, _ := out["repoFiles"].(map[string]any)
+	if repoFiles == nil {
+		t.Fatalf("missing repoFiles in response: %+v", out)
+	}
+	wantDocs := map[string]string{
+		"README.md":                "投资监测服务",
+		"docs/brd.md":              "投资监管平台 BRD",
+		"docs/prd.md":              "投资监测 PRD",
+		"docs/ad.md":               "投资监测 AD 架构",
+		"docs/at.md":               "投资监测 AT 验收",
+		"docs/backlog.md":          "投资监测 Backlog",
+		"prototype/proto.md":       "投资监测原型说明",
+		"prototype/prototype.html": "投资监管看板",
+	}
+	for p, substr := range wantDocs {
+		got, _ := repoFiles[p].(string)
+		if !strings.Contains(got, substr) {
+			t.Fatalf("repoFiles[%q] = %q, want substring %q", p, got, substr)
+		}
+	}
+	for _, codePath := range []string{"backend/pom.xml", "frontend/index.html"} {
+		if _, exists := repoFiles[codePath]; exists {
+			t.Fatalf("repoFiles should not duplicate source file %q", codePath)
+		}
+	}
+
+	fileMeta, _ := out["fileMeta"].(map[string]any)
+	wantTargets := map[string]string{
+		"docs/brd.md":              "brd",
+		"docs/prd.md":              "plan/prd",
+		"docs/ad.md":               "plan/ad",
+		"docs/at.md":               "plan/at",
+		"docs/backlog.md":          "build/backlog",
+		"prototype/prototype.html": "proto",
+	}
+	for p, wantTarget := range wantTargets {
+		meta, _ := fileMeta[p].(map[string]any)
+		if meta == nil || meta["target"] != wantTarget {
+			t.Fatalf("fileMeta[%q] = %+v, want target %q", p, meta, wantTarget)
+		}
+	}
+
+	// 4) 若源码已自定义 README.md，则 /repo/files 不再重复返回 README.md，避免覆盖源码编辑态。
+	if _, err := h.st.Append(t.Context(), "invest-svc", store.FactArtifactDrafted, "DA", domain.Version{
+		T: domain.Code, V: "1.0.2", St: domain.StDraft,
+		Files: map[string]string{
+			"README.md":           "# 自定义源码 README",
+			"backend/pom.xml":     "<project/>",
+			"frontend/index.html": "<h1>App</h1>",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resp, out2 := h.do(t, http.MethodGet, "/api/units/invest-svc/repo/files", nil, RoleBA)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/units/invest-svc/repo/files (custom README) = %d %+v", resp.StatusCode, out2)
+	}
+	repoFiles2, _ := out2["repoFiles"].(map[string]any)
+	if _, exists := repoFiles2["README.md"]; exists {
+		t.Fatalf("expected README.md omitted from repoFiles when present in code.Files, got %+v", repoFiles2["README.md"])
+	}
+	if _, exists := repoFiles2["docs/ad.md"]; !exists {
+		t.Fatalf("expected docs/ad.md still present in repoFiles")
+	}
+
+	// 5) 不存在的单元应返回 404。
+	resp404, _ := h.do(t, http.MethodGet, "/api/units/missing-unit/repo/files", nil, RoleBA)
+	if resp404.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 for missing unit, got %d", resp404.StatusCode)
 	}
 }

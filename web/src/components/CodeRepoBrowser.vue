@@ -6,6 +6,8 @@ import { toast } from '../store.js';
 
 const props = defineProps({
   files: { type: Array, default: () => [] },
+  readOnlyPaths: { type: Array, default: () => [] },
+  selectedDocMeta: { type: Object, default: null },
   selectedPath: { type: String, default: '' },
   content: { type: String, default: '' },
   codeVersion: { type: String, default: '' },
@@ -22,7 +24,7 @@ const props = defineProps({
   unitRepo: { type: Object, default: null },
 });
 
-const emit = defineEmits(['select', 'input', 'remove']);
+const emit = defineEmits(['select', 'input', 'remove', 'open-doc']);
 
 const searchQuery = ref('');
 const expandedDirs = reactive({});
@@ -32,6 +34,8 @@ const copiedPath = ref(false);
 const copiedCode = ref(false);
 
 const treeData = computed(() => buildVisibleTreeRows(props.files, expandedDirs, searchQuery.value));
+const readOnlySet = computed(() => new Set(props.readOnlyPaths || []));
+const isReadOnlyDoc = computed(() => !!props.selectedDocMeta || readOnlySet.value.has(props.selectedPath));
 const fileMeta = computed(() => detectFileMeta(props.selectedPath));
 const fileBaseName = computed(() => String(props.selectedPath || '').split('/').pop() || '');
 const breadcrumbs = computed(() => String(props.selectedPath || '').split('/').filter(Boolean));
@@ -70,8 +74,13 @@ function toggleAllDirs() {
 }
 
 function focusEditor() {
-  if (!editorEl.value) return;
+  if (isReadOnlyDoc.value || !editorEl.value) return;
   editorEl.value.focus();
+}
+
+function onTextareaInput(event) {
+  if (isReadOnlyDoc.value || !props.canEdit || props.disabled) return;
+  emit('input', event);
 }
 
 async function copyText(text, kind) {
@@ -84,7 +93,7 @@ async function copyText(text, kind) {
       copiedCode.value = true;
       setTimeout(() => { copiedCode.value = false; }, 1400);
     }
-    toast(kind === 'path' ? '已复制文件路径' : '已复制文件全部源码', 'ok');
+    toast(kind === 'path' ? '已复制文件路径' : (isReadOnlyDoc.value ? '已复制工程文档全文' : '已复制文件全部源码'), 'ok');
   } catch {
     toast('复制失败，请手动选中复制', 'warn');
   }
@@ -180,20 +189,21 @@ const pipelineSteps = computed(() => {
             v-else
             type="button"
             class="gl-tree-row gl-tree-file"
-            :class="{ on: row.path === selectedPath }"
+            :class="{ on: row.path === selectedPath, readonly: readOnlySet.has(row.path) }"
             :style="{ paddingLeft: (22 + row.depth * 14) + 'px' }"
-            :title="row.path"
+            :title="readOnlySet.has(row.path) ? row.path + '（工程文档 · 只读）' : row.path"
             @click="emit('select', row.path)"
           >
             <span class="gl-file-badge" :class="'ft-' + row.meta.tone">{{ row.meta.badge }}</span>
             <span class="gl-row-name">{{ row.name }}</span>
+            <span v-if="readOnlySet.has(row.path)" class="gl-ro-tag">只读</span>
           </button>
         </template>
       </div>
 
       <div class="gl-side-foot">
         <span class="mono">CODE {{ codeVersion || '待保存' }}</span>
-        <span class="muted">{{ codeSource || '手动编辑' }}</span>
+        <span class="muted">{{ readOnlyPaths.length ? '含 ' + readOnlyPaths.length + ' 份文档' : (codeSource || '手动编辑') }}</span>
       </div>
     </aside>
 
@@ -219,8 +229,22 @@ const pipelineSteps = computed(() => {
         >
           <span v-html="icon(copiedPath ? 'check' : 'copy', 12)" />
         </button>
-        <span class="spacer" style="flex: 1" />
-        <button v-if="canEdit" type="button" class="btn small" :disabled="disabled" @click="focusEditor">编辑源码</button>
+        <div class="gl-breadcrumb-actions">
+          <template v-if="isReadOnlyDoc">
+            <span class="tag t-info gl-ro-badge" data-testid="repo-doc-readonly-badge">工程文档 · 只读</span>
+            <button
+              v-if="selectedDocMeta?.target"
+              type="button"
+              class="btn small primary"
+              data-testid="repo-doc-jump-edit"
+              :title="selectedDocMeta.actionTitle || '去对应页面编辑'"
+              @click="emit('open-doc', selectedDocMeta)"
+            >
+              去对应页面编辑 →
+            </button>
+          </template>
+          <button v-else-if="canEdit" type="button" class="btn small" :disabled="disabled" @click="focusEditor">编辑源码</button>
+        </div>
       </div>
 
       <!-- 紧凑提交摘要 + 5 步横向流水线状态条（替代原右侧窄栏，完整释放代码宽度） -->
@@ -231,12 +255,18 @@ const pipelineSteps = computed(() => {
             <div class="gl-commit-title">
               <span>{{ fileBaseName }}</span>
               <span class="gl-lang-pill">{{ fileMeta.label }}</span>
-              <span v-if="dirty" class="tag t-warn" style="font-size: 10px">未保存改动</span>
+              <span v-if="isReadOnlyDoc" class="tag t-info" style="font-size: 10px">{{ selectedDocMeta?.label ? selectedDocMeta.label + ' · 只读' : '工程文档 · 只读' }}</span>
+              <span v-else-if="dirty" class="tag t-warn" style="font-size: 10px">未保存改动</span>
             </div>
             <div class="gl-commit-sub">
-              <span>CODE <b class="mono">{{ codeVersion || '草稿' }}</b></span>
-              <span v-if="derivedFrom.length">· 衍生自 {{ derivedFrom.map((d) => d.t.toUpperCase() + ' ' + d.v).join(' · ') }}</span>
-              <span v-if="manualBase">· 改自 {{ manualBase }}（{{ changedCount }} 文件变更）</span>
+              <template v-if="isReadOnlyDoc">
+                <span>与 GitLab 仓库同源 · 不进入代码草稿版本</span>
+              </template>
+              <template v-else>
+                <span>CODE <b class="mono">{{ codeVersion || '草稿' }}</b></span>
+                <span v-if="derivedFrom.length">· 衍生自 {{ derivedFrom.map((d) => d.t.toUpperCase() + ' ' + d.v).join(' · ') }}</span>
+                <span v-if="manualBase">· 改自 {{ manualBase }}（{{ changedCount }} 文件变更）</span>
+              </template>
               <a v-if="repoSyncSha && repoWebUrl" :href="repoWebUrl" target="_blank" rel="noopener" class="gl-sha-pill mono" title="在 GitLab 查看已同步提交">
                 GitLab {{ repoSyncSha.slice(0, 8) }} ↗
               </a>
@@ -256,16 +286,15 @@ const pipelineSteps = computed(() => {
       <div class="gl-blob-card" data-testid="code-blob-card">
         <div class="gl-blob-head">
           <span class="gl-file-badge" :class="'ft-' + fileMeta.tone">{{ fileMeta.badge }}</span>
-          <span class="gl-blob-name mono">{{ fileBaseName }}</span>
+          <span class="gl-blob-name mono" :title="selectedPath">{{ fileBaseName }}</span>
           <span class="gl-blob-meta">{{ byteSize }} · {{ lineCount }} 行</span>
-          <span class="spacer" style="flex: 1" />
           <div class="gl-blob-actions">
             <button type="button" class="gl-action-btn" :title="copiedCode ? '已复制' : '复制全文'" @click="copyText(content, 'code')">
               <span v-html="icon(copiedCode ? 'check' : 'copy', 12)" /> {{ copiedCode ? '已复制' : '复制' }}
             </button>
             <button type="button" class="gl-action-btn" title="下载当前文件" @click="downloadFile">下载</button>
             <button
-              v-if="canEdit"
+              v-if="canEdit && !isReadOnlyDoc"
               type="button"
               class="gl-action-btn danger"
               :disabled="disabled"
@@ -300,12 +329,13 @@ const pipelineSteps = computed(() => {
               <textarea
                 ref="editorEl"
                 class="gl-textarea"
+                :class="{ readonly: isReadOnlyDoc || !canEdit || disabled }"
                 aria-label="源码内容"
                 spellcheck="false"
                 wrap="off"
                 :value="content"
-                :readonly="!canEdit || disabled"
-                @input="emit('input', $event)"
+                :readonly="isReadOnlyDoc || !canEdit || disabled"
+                @input="onTextareaInput"
               />
             </div>
           </div>
@@ -318,7 +348,7 @@ const pipelineSteps = computed(() => {
 <style scoped>
 .gl-browser {
   display: grid;
-  grid-template-columns: 252px minmax(0, 1fr);
+  grid-template-columns: clamp(208px, 24%, 252px) minmax(0, 1fr);
   gap: 12px;
   align-items: stretch;
   min-height: 620px;
@@ -464,6 +494,23 @@ const pipelineSteps = computed(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
+}
+
+.gl-ro-tag {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 9px;
+  line-height: 1.4;
+  padding: 0 4px;
+  border-radius: 3px;
+  border: 1px solid var(--line-b);
+  color: var(--tx-8);
+  background: var(--bg-panel);
+}
+
+.gl-ro-badge {
+  font-size: 10.5px;
 }
 
 .gl-side-foot {
@@ -526,12 +573,21 @@ const pipelineSteps = computed(() => {
 .gl-breadcrumb-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
   flex-wrap: wrap;
   padding: 6px 10px;
   background: var(--bg-card);
   border: 1px solid var(--line-a);
   border-radius: 9px;
+}
+
+.gl-breadcrumb-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
 }
 
 .gl-branch-pill {
@@ -612,7 +668,8 @@ const pipelineSteps = computed(() => {
 .gl-commit-title {
   display: flex;
   align-items: center;
-  gap: 7px;
+  flex-wrap: wrap;
+  gap: 6px 7px;
   font-size: 14px;
   font-weight: 650;
   color: var(--tx-0);
@@ -707,7 +764,8 @@ const pipelineSteps = computed(() => {
 .gl-blob-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   padding: 8px 12px;
   background: var(--bg-panel);
   border-bottom: 1px solid var(--line-a);
@@ -717,17 +775,26 @@ const pipelineSteps = computed(() => {
   font-size: 12.5px;
   font-weight: 650;
   color: var(--tx-0);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
 }
 
 .gl-blob-meta {
   font-size: 11.5px;
   color: var(--tx-8);
+  white-space: nowrap;
 }
 
 .gl-blob-actions {
+  margin-left: auto;
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 5px;
+  flex-shrink: 0;
 }
 
 .gl-action-btn {
@@ -864,6 +931,10 @@ const pipelineSteps = computed(() => {
   color: transparent;
   -webkit-text-fill-color: transparent;
   caret-color: var(--tx-0);
+}
+
+.gl-textarea.readonly {
+  caret-color: transparent;
 }
 
 .gl-textarea::selection {
