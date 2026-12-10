@@ -28,9 +28,17 @@ func TestJavaVueFilesContainsBackendAndFrontend(t *testing.T) {
 	}
 	for _, want := range []string{
 		"backend/pom.xml",
+		"backend/src/main/resources/application.yml",
+		"backend/src/main/resources/db/migration/common/V001__init_schema.sql",
 		"backend/src/main/java/com/gzw/supervision/SupervisionApplication.java",
 		"backend/src/main/java/com/gzw/supervision/HealthController.java",
+		"backend/src/main/java/com/gzw/supervision/common/SchemaMigrationRunner.java",
+		"backend/src/main/java/com/gzw/supervision/common/DecimalJsonConfig.java",
+		"backend/src/main/java/com/gzw/supervision/invest/InvestException.java",
+		"backend/src/main/java/com/gzw/supervision/invest/InvestRepository.java",
+		"backend/src/main/java/com/gzw/supervision/invest/InvestService.java",
 		"backend/src/main/java/com/gzw/supervision/invest/InvestController.java",
+		"backend/src/main/java/com/gzw/supervision/runtime/RuntimeStateRepository.java",
 		"backend/src/main/java/com/gzw/supervision/runtime/RuntimeStateController.java",
 		"backend/src/test/java/com/gzw/supervision/SupervisionApplicationTest.java",
 		"frontend/package.json",
@@ -41,11 +49,91 @@ func TestJavaVueFilesContainsBackendAndFrontend(t *testing.T) {
 			t.Fatalf("缺少必要文件 %s", want)
 		}
 	}
-	if !strings.Contains(byPath["backend/pom.xml"], "spring-boot-starter-web") {
-		t.Fatal("pom.xml 应包含 spring-boot-starter-web")
+
+	pom := byPath["backend/pom.xml"]
+	for _, dep := range []string{
+		"spring-boot-starter-web",
+		"spring-boot-starter-jdbc",
+		"spring-boot-starter-validation",
+		"spring-boot-starter-actuator",
+		"com.h2database",
+		"spring-boot-starter-test",
+	} {
+		if !strings.Contains(pom, dep) {
+			t.Fatalf("backend/pom.xml 应包含依赖 %s", dep)
+		}
 	}
+
+	yml := byPath["backend/src/main/resources/application.yml"]
+	for _, token := range []string{"DM_JDBC_URL", "DM_DRIVER_CLASS_NAME", "MODE=Oracle", "DATABASE_TO_UPPER=false", "i3-supervision-db-pbc-supervision"} {
+		if !strings.Contains(yml, token) {
+			t.Fatalf("application.yml 缺少数据源配置要素 %s", token)
+		}
+	}
+
+	sql := byPath["backend/src/main/resources/db/migration/common/V001__init_schema.sql"]
+	for _, table := range []string{
+		"sys_schema_migration",
+		"sys_enterprise",
+		"sys_user",
+		"sys_user_session",
+		"sys_audit_log",
+		"fin_submission",
+		"inv_record",
+		"inv_record_version",
+		"sys_runtime_snapshot",
+	} {
+		if !strings.Contains(sql, "CREATE TABLE IF NOT EXISTS "+table) {
+			t.Fatalf("V001__init_schema.sql 缺少核心表 %s", table)
+		}
+	}
+
 	if !strings.Contains(byPath["backend/src/main/java/com/gzw/supervision/SupervisionApplication.java"], `System.err.println("listen="`) {
 		t.Fatal("SupervisionApplication 应按 deployer 契约输出 listen= 地址")
+	}
+	if !strings.Contains(byPath["backend/src/main/java/com/gzw/supervision/HealthController.java"], `SELECT 1`) {
+		t.Fatal("HealthController 应包含 SELECT 1 数据库连通性探针")
+	}
+	if !strings.Contains(byPath["backend/src/main/java/com/gzw/supervision/invest/InvestRepository.java"], "opt_version = opt_version + 1") {
+		t.Fatal("InvestRepository 必须实现基于 opt_version 的乐观锁条件更新 SQL")
+	}
+	if !strings.Contains(byPath["backend/src/main/java/com/gzw/supervision/invest/InvestService.java"], "TransactionTemplate") {
+		t.Fatal("InvestService 必须使用 TransactionTemplate 管理写事务")
+	}
+	if !strings.Contains(byPath["backend/src/main/java/com/gzw/supervision/invest/InvestController.java"], `/invest/FG-03/records/{id}/transfer`) {
+		t.Fatal("InvestController 应暴露 AD 1.0.3 标准 FG-03 转入接口")
+	}
+
+	// 严格核查已彻底移除内存集合与临时文件伪持久化
+	for _, path := range []string{
+		"backend/src/main/java/com/gzw/supervision/invest/InvestController.java",
+		"backend/src/main/java/com/gzw/supervision/invest/InvestService.java",
+		"backend/src/main/java/com/gzw/supervision/invest/InvestRepository.java",
+		"backend/src/main/java/com/gzw/supervision/runtime/RuntimeStateController.java",
+		"backend/src/main/java/com/gzw/supervision/runtime/RuntimeStateRepository.java",
+	} {
+		src := byPath[path]
+		for _, forbidden := range []string{"CopyOnWriteArrayList", "ConcurrentHashMap", "i3-supervision-state-", "Files.writeString"} {
+			if strings.Contains(src, forbidden) {
+				t.Fatalf("%s 不得包含伪持久化代码 %s", path, forbidden)
+			}
+		}
+	}
+
+	testSrc := byPath["backend/src/test/java/com/gzw/supervision/SupervisionApplicationTest.java"]
+	for _, check := range []string{
+		"jdbc:h2:mem:supervision_test",
+		"JdbcTemplate",
+		"sys_schema_migration",
+		"Idempotency-Key",
+		"isConflict()",
+		"/api/v1/invest/FG-03/records/",
+		"sys_runtime_snapshot",
+		"/export",
+	} {
+		if !strings.Contains(testSrc, check) {
+			t.Fatalf("SupervisionApplicationTest 缺少关键真实数据库测试覆盖：%s", check)
+		}
 	}
 }
 
