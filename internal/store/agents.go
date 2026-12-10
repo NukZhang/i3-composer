@@ -18,6 +18,18 @@ import (
 //
 // 两条线都遵守同一套规则：只追加、可重放、投影是纯函数。
 
+// UnitRepoBinding 是交付单元级的 Git 仓库绑定（一个交付单元一个仓库）。
+// 当项目未绑定外部 Git 仓库时，默认托管在服务端配置的 GitLab 群组下（Managed=true）。
+type UnitRepoBinding struct {
+	Provider     string `json:"provider"`
+	BaseURL      string `json:"baseUrl,omitempty"`
+	Repo         string `json:"repo"`
+	WebURL       string `json:"webUrl,omitempty"`
+	Branch       string `json:"branch,omitempty"`
+	Managed      bool   `json:"managed,omitempty"`
+	CredentialID string `json:"credentialId,omitempty"`
+}
+
 // Unit 是一个交付单元的登记信息。进度（head/tags）由各自的 PBC 日志给出。
 type Unit struct {
 	ID             string `json:"id"`
@@ -30,6 +42,8 @@ type Unit struct {
 	// Proj 是所属项目（v2.7 起交付单元挂在项目下，不再是全局列表）。
 	// 老账本里没有这个字段的单元归入 DefaultProject。
 	Proj string `json:"proj,omitempty"`
+	// Repo 是该交付单元独立绑定的 Git 仓库（例如默认托管在 GitLab i3-products 群组下）。
+	Repo *UnitRepoBinding `json:"repo,omitempty"`
 	// RegistrySeq 绑定作废请求与这一版登记，避免延迟写入误伤重登后的单元。
 	RegistrySeq   int  `json:"registrySeq,omitempty"`
 	Reregistered  bool `json:"-"`
@@ -145,6 +159,10 @@ func projectUnits(facts []Fact, recordRegistration func(Unit)) (*UnitsView, erro
 					if v.Units[i].ID == u.ID {
 						u.Reregistered = v.Units[i].Reregistered
 						u.withPriorScope(v.Units[i])
+						if u.Repo == nil && v.Units[i].Repo != nil {
+							repoCopy := *v.Units[i].Repo
+							u.Repo = &repoCopy
+						}
 						v.Units[i] = u
 						if recordRegistration != nil {
 							recordRegistration(u)
@@ -179,6 +197,25 @@ func projectUnits(facts []Fact, recordRegistration func(Unit)) (*UnitsView, erro
 					v.Removed[p.ID] = v.Units[i]
 					v.Units = append(v.Units[:i], v.Units[i+1:]...)
 					delete(seen, p.ID)
+					break
+				}
+			}
+
+		case FactUnitRepoBound:
+			var p struct {
+				ID   string           `json:"id"`
+				Repo *UnitRepoBinding `json:"repo"`
+			}
+			if err := json.Unmarshal(f.Payload, &p); err != nil {
+				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
+			}
+			if p.ID == "" || p.Repo == nil {
+				continue
+			}
+			for i := range v.Units {
+				if v.Units[i].ID == p.ID {
+					repoCopy := *p.Repo
+					v.Units[i].Repo = &repoCopy
 					break
 				}
 			}

@@ -11,10 +11,11 @@ import (
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
-// autoCommitRepo 为自动评审准备交付分支；关闭时只走账本内的交付（FR-012）。
+// autoCommitRepo 负责在验证通过后同步代码到远端仓库：
+//   - 若所属项目显式绑定了外部 Git 仓库：沿用既有语义，仅在 AutoPR=true 时推交付分支 i3/<unit>/<commit>（FR-012）；
+//   - 若所属项目未绑定外部仓库且实例启用了默认托管 GitLab（一个交付单元一个仓库）：自动建仓并把工程文档、原型与全部源码统一推送到默认分支。
 //
-// 幂等：以 OpID = <步骤>/repo/commit 落一条 project.repo.committed 事实；重放时
-// 见到它就不再重复提交。启用了自动评审时，仓库提交失败需由人处理。
+// 幂等：以 OpID = <步骤>/repo/commit 落一条 project.repo.committed 事实；重放时见到它就不再重复提交。
 func (a *Activities) autoCommitRepo(ctx context.Context, in StepInput, v *store.View, head domain.Commit) error {
 	if a.D.Exec == nil {
 		// 单测夹具：没有真实执行侧时也没有真实代码，跳过远端提交。
@@ -32,25 +33,36 @@ func (a *Activities) autoCommitRepo(ctx context.Context, in StepInput, v *store.
 	if err != nil {
 		return err
 	}
-	if proj == "" {
-		return nil
-	}
-	projects, err := log.Load(ctx, "projects")
-	if err != nil {
-		return err
-	}
-	pv, err := store.ProjectProjects(projects)
-	if err != nil {
-		return err
-	}
-	var binding *store.RepoBinding
-	for _, p := range pv.Projects {
-		if p.ID == proj {
-			binding = p.Repo
+	var (
+		binding     *store.RepoBinding
+		projectName string
+	)
+	if proj != "" {
+		projects, err := log.Load(ctx, "projects")
+		if err != nil {
+			return err
+		}
+		pv, err := store.ProjectProjects(projects)
+		if err != nil {
+			return err
+		}
+		for _, p := range pv.Projects {
+			if p.ID == proj {
+				binding = p.Repo
+				projectName = p.Name
+				break
+			}
 		}
 	}
+	if binding == nil {
+		// 项目未绑定外部仓库时，若启用了默认托管 GitLab，按「一个交付单元一个仓库」自动托管并同步。
+		if a.D.DefaultGitLab == nil {
+			return nil
+		}
+		return a.autoSyncDefaultGitLab(ctx, log, in, v, head, proj, projectName)
+	}
 	// 历史绑定省略 autoPr 时也重放为 false；不用仓库凭据也能完成本地交付。
-	if binding == nil || !binding.AutoPR {
+	if !binding.AutoPR {
 		return nil
 	}
 	if binding.Provider == gitcred.GiteeProvider {
@@ -108,6 +120,123 @@ func (a *Activities) autoCommitRepo(ctx context.Context, in StepInput, v *store.
 		"id": in.ItemID, "unit": in.PBC, "commit": head.No, "repoCommit": sha,
 		"branch": target, "provider": binding.Provider, "repo": binding.Repo,
 		"by": "i3-pipeline", "at": stamp(), "delivery": true, "base": branch,
+	}
+	_, err = log.AppendOp(ctx, in.PBC, in.OpID+"/repo/commit", store.FactRepoCommitted, "i3-pipeline", payload)
+	return err
+}
+
+// autoSyncDefaultGitLab 在未配置外部 Git 仓库时，将交付单元的工程文档、原型与源码
+// 统一同步到默认托管 GitLab 群组下该单元的独立仓库。
+func (a *Activities) autoSyncDefaultGitLab(
+	ctx context.Context,
+	log *store.Store,
+	in StepInput,
+	v *store.View,
+	head domain.Commit,
+	proj, projectName string,
+) error {
+	cfg := a.D.DefaultGitLab
+	reg := log
+	if reg.Prefix() != "" {
+		reg = reg.Shared()
+	}
+	unitFacts, err := reg.Load(ctx, "units")
+	if err != nil {
+		return err
+	}
+	uv, err := store.ProjectUnits(unitFacts)
+	if err != nil {
+		return err
+	}
+	unit := store.Unit{ID: in.PBC, Name: v.Name, Kind: v.Kind, Proj: proj}
+	for _, u := range uv.Units {
+		if u.ID == in.PBC {
+			unit = u
+			break
+		}
+	}
+	if unit.Proj == "" {
+		unit.Proj = proj
+	}
+	var brd *store.BRDView
+	if unit.Proj != "" {
+		brd, _ = store.ProjectBRD(unitFacts, unit.Proj)
+	}
+
+	var repoBinding store.UnitRepoBinding
+	if unit.Repo != nil && unit.Repo.Provider == "gitlab" && unit.Repo.Repo != "" {
+		repoBinding = *unit.Repo
+	} else {
+		glProj, err := scm.EnsureGitLabProject(ctx, a.D.RepoClient, scm.GitLabProjectRequest{
+			BaseURL:       cfg.BaseURL,
+			Token:         cfg.Token,
+			GroupPath:     cfg.Group,
+			Slug:          scm.GitLabRepoSlug(unit.ID),
+			Name:          scm.GitLabProjectDisplayName(unit.Name, unit.ID),
+			Description:   fmt.Sprintf("i3 Composer 交付单元仓库（项目：%s / 单元：%s）", projectName, unit.Name),
+			Visibility:    cfg.Visibility,
+			DefaultBranch: cfg.Branch,
+		})
+		if err != nil {
+			return fmt.Errorf("准备默认 GitLab 仓库失败：%w", err)
+		}
+		branch := glProj.DefaultBranch
+		if branch == "" {
+			branch = cfg.Branch
+		}
+		repoBinding = store.UnitRepoBinding{
+			Provider: "gitlab",
+			BaseURL:  cfg.BaseURL,
+			Repo:     glProj.PathWithNamespace,
+			WebURL:   glProj.WebURL,
+			Branch:   branch,
+			Managed:  true,
+		}
+		_, _ = reg.AppendOp(ctx, "units", "unit/repo/default/"+unit.ID+"/"+repoBinding.Repo,
+			store.FactUnitRepoBound, "i3-pipeline", map[string]any{"id": unit.ID, "repo": repoBinding})
+	}
+
+	files := store.BuildUnitRepoFiles(store.UnitRepoBundleInput{
+		ProjectName:   projectName,
+		Unit:          unit,
+		BRD:           brd,
+		View:          v,
+		ReadPrototype: a.D.ReadPrototype,
+	})
+	if len(files) == 0 {
+		return nil
+	}
+	branch := strings.TrimSpace(repoBinding.Branch)
+	if branch == "" {
+		branch = cfg.Branch
+	}
+	baseURL := strings.TrimSpace(repoBinding.BaseURL)
+	if baseURL == "" {
+		baseURL = cfg.BaseURL
+	}
+	message := strings.TrimSpace(head.Msg)
+	if message == "" {
+		message = fmt.Sprintf("同步交付单元 %s（%s）工程文件与源码", unit.Name, head.No)
+	}
+	sha, err := scm.Commit(ctx, a.D.RepoClient, scm.CommitRequest{
+		Ref: scm.Ref{
+			Provider: "gitlab",
+			BaseURL:  baseURL,
+			Repo:     repoBinding.Repo,
+			Token:    cfg.Token,
+		},
+		Branch:  branch,
+		Message: message,
+		Files:   files,
+	})
+	if err != nil {
+		return fmt.Errorf("同步到默认 GitLab 仓库失败：%w", err)
+	}
+	payload := map[string]any{
+		"id": in.ItemID, "unit": in.PBC, "commit": head.No, "repoCommit": sha,
+		"branch": branch, "provider": "gitlab", "repo": repoBinding.Repo,
+		"webUrl": repoBinding.WebURL, "filesCount": len(files), "managed": true,
+		"by": "i3-pipeline", "at": stamp(),
 	}
 	_, err = log.AppendOp(ctx, in.PBC, in.OpID+"/repo/commit", store.FactRepoCommitted, "i3-pipeline", payload)
 	return err

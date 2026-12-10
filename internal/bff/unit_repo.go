@@ -1,0 +1,393 @@
+package bff
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strings"
+
+	"github.com/zhangkun/i3-composer/internal/domain"
+	"github.com/zhangkun/i3-composer/internal/gitcred"
+	"github.com/zhangkun/i3-composer/internal/scm"
+	"github.com/zhangkun/i3-composer/internal/store"
+)
+
+// ConfigureDefaultGitLab 从环境变量读取未绑定外部仓库时的默认托管 GitLab 群组配置。
+func (s *Server) ConfigureDefaultGitLab() error {
+	cfg, err := scm.LoadDefaultGitLabFromEnv()
+	if err != nil {
+		return err
+	}
+	s.defaultGitLab = cfg
+	return nil
+}
+
+// SetDefaultGitLab 显式注入默认托管 GitLab 配置（供测试和装配使用）。
+func (s *Server) SetDefaultGitLab(cfg *scm.DefaultGitLab) {
+	s.defaultGitLab = cfg
+}
+
+// DefaultGitLab 返回当前实例的默认托管 GitLab 配置（只读）。
+func (s *Server) DefaultGitLab() *scm.DefaultGitLab {
+	return s.defaultGitLab
+}
+
+// ReadPrototypeBytes 从原件制品库读取上传的原型原件字节。
+func (s *Server) ReadPrototypeBytes(meta store.PrototypeImport) ([]byte, error) {
+	if s == nil || s.Pipe == nil || s.Pipe.Store == nil || strings.TrimSpace(meta.Digest) == "" {
+		return nil, errors.New("原件制品库不可用")
+	}
+	return s.Pipe.Store.Get(meta.Digest)
+}
+
+type unitRepoSyncResult struct {
+	OK         bool                   `json:"ok"`
+	Created    bool                   `json:"created,omitempty"`
+	Managed    bool                   `json:"managed,omitempty"`
+	Repo       *store.UnitRepoBinding `json:"repo,omitempty"`
+	Branch     string                 `json:"branch,omitempty"`
+	Commit     string                 `json:"commit,omitempty"`
+	RepoCommit string                 `json:"repoCommit,omitempty"`
+	WebURL     string                 `json:"webUrl,omitempty"`
+	FilesCount int                    `json:"filesCount,omitempty"`
+	Message    string                 `json:"message,omitempty"`
+}
+
+// unitRepo 返回单个交付单元的仓库托管状态、默认 GitLab 群组摘要及最近同步回执。
+func (s *Server) unitRepo(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	if err := c.require(ActView); err != nil {
+		return err
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	unit, err := s.registeredUnit(r.Context(), id)
+	if err != nil {
+		return err
+	}
+	projectRepo, err := s.projectRepoForProject(r.Context(), unit.Proj)
+	if err != nil {
+		return err
+	}
+	var lastSync *store.RepoSyncRecord
+	if facts, err := s.Log.Load(r.Context(), id); err == nil {
+		if v, err := store.Project(id, facts); err == nil {
+			if v.LastRepoSync != nil {
+				cp := *v.LastRepoSync
+				if cp.Managed && s.defaultGitLab != nil && cp.Repo != "" {
+					cp.WebURL = strings.TrimRight(s.defaultGitLab.BaseURL, "/") + "/" + strings.TrimLeft(cp.Repo, "/")
+				}
+				lastSync = &cp
+			}
+		}
+	}
+	var unitRepoBinding *store.UnitRepoBinding
+	if unit.Repo != nil {
+		cp := *unit.Repo
+		if cp.Managed && s.defaultGitLab != nil && cp.Repo != "" {
+			cp.BaseURL = s.defaultGitLab.BaseURL
+			cp.WebURL = strings.TrimRight(s.defaultGitLab.BaseURL, "/") + "/" + strings.TrimLeft(cp.Repo, "/")
+		}
+		unitRepoBinding = &cp
+	}
+	resp := map[string]any{
+		"unit":          id,
+		"repo":          unitRepoBinding,
+		"projectRepo":   projectRepo,
+		"defaultGitLab": s.defaultGitLab.PublicSummary(),
+		"lastSync":      lastSync,
+	}
+	writeJSON(w, http.StatusOK, resp)
+	return nil
+}
+
+// syncUnitRepo 将单个交付单元的工程文档、交互原型与全部源码同步到对应 Git 仓库。
+// 若项目未绑定外部仓库且实例启用了默认托管 GitLab，则按「一个交付单元一个仓库」自动建仓并绑定。
+func (s *Server) syncUnitRepo(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	if err := c.require(ActPbc); err != nil {
+		return err
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	var in struct {
+		Message string `json:"message"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in)
+	}
+	res, err := s.syncUnitRepoInternal(r.Context(), id, c.Role.String(), strings.TrimSpace(in.Message))
+	if err != nil {
+		if errors.Is(err, errBadRequest) || errors.Is(err, errNotFound) {
+			return err
+		}
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return nil
+	}
+	writeJSON(w, http.StatusOK, res)
+	return nil
+}
+
+func (s *Server) syncUnitRepoInternal(ctx context.Context, unitID, actor, message string) (unitRepoSyncResult, error) {
+	unit, err := s.registeredUnit(ctx, unitID)
+	if err != nil {
+		return unitRepoSyncResult{}, err
+	}
+	pv, err := s.loadProjects(ctx)
+	if err != nil {
+		return unitRepoSyncResult{}, err
+	}
+	var (
+		projectName string
+		projectRepo *store.RepoBinding
+	)
+	for _, p := range pv.Projects {
+		if p.ID == unit.Proj {
+			projectName = p.Name
+			projectRepo = p.Repo
+			break
+		}
+	}
+	unitFacts, err := s.sharedLog().Load(ctx, unitsLog)
+	if err != nil {
+		return unitRepoSyncResult{}, err
+	}
+	var brd *store.BRDView
+	if unit.Proj != "" {
+		brd, _ = store.ProjectBRD(unitFacts, unit.Proj)
+	}
+	pbcFacts, err := s.Log.Load(ctx, unitID)
+	if err != nil {
+		return unitRepoSyncResult{}, err
+	}
+	v, err := store.Project(unitID, pbcFacts)
+	if err != nil {
+		return unitRepoSyncResult{}, err
+	}
+
+	files := store.BuildUnitRepoFiles(store.UnitRepoBundleInput{
+		ProjectName:   projectName,
+		Unit:          unit,
+		BRD:           brd,
+		View:          v,
+		ReadPrototype: s.ReadPrototypeBytes,
+	})
+	if len(files) == 0 {
+		return unitRepoSyncResult{}, fmt.Errorf("%w：当前单元没有可同步的工程文件或源码", errBadRequest)
+	}
+
+	commitNo := ""
+	if len(v.Commits) > 0 {
+		commitNo = v.Commits[0].No
+	}
+	if message == "" {
+		if commitNo != "" {
+			message = fmt.Sprintf("同步交付单元 %s（%s）工程文件与源码", unit.Name, commitNo)
+		} else {
+			message = fmt.Sprintf("同步交付单元 %s 工程文件与源码", unit.Name)
+		}
+	}
+
+	// 1) 若所属项目显式绑定了外部 GitHub/GitLab 仓库，优先同步到项目绑定的仓库。
+	if projectRepo != nil {
+		if projectRepo.Provider == gitcred.GiteeProvider {
+			return unitRepoSyncResult{}, fmt.Errorf("%w：%w", errBadRequest, gitcred.ErrGiteeReadOnly)
+		}
+		_, baseURL, token, err := s.credentialFor(ctx, projectRepo.CredentialID)
+		if err != nil {
+			return unitRepoSyncResult{}, err
+		}
+		ref := scm.Ref{
+			Provider: projectRepo.Provider,
+			BaseURL:  baseURL,
+			Repo:     projectRepo.Repo,
+			Token:    token,
+		}
+		branch := strings.TrimSpace(projectRepo.Branch)
+		if branch == "" {
+			b, err := scm.DefaultBranch(ctx, scmHTTPClient, ref)
+			if err != nil {
+				return unitRepoSyncResult{}, err
+			}
+			branch = b
+		}
+		if branch == "" {
+			return unitRepoSyncResult{}, errors.New("仓库还没有默认分支，无法同步")
+		}
+		prefixed := make(map[string]string, len(files))
+		for p, content := range files {
+			prefixed[joinSubdir(projectRepo.Subdir, p)] = content
+		}
+		sha, err := scm.Commit(ctx, scmHTTPClient, scm.CommitRequest{
+			Ref:     ref,
+			Branch:  branch,
+			Message: message,
+			Files:   prefixed,
+		})
+		if err != nil {
+			return unitRepoSyncResult{}, err
+		}
+		webURL := repoWebURL(projectRepo.Provider, baseURL, projectRepo.Repo)
+		payload := map[string]any{
+			"unit": unitID, "commit": commitNo, "repoCommit": sha,
+			"branch": branch, "provider": projectRepo.Provider, "repo": projectRepo.Repo,
+			"webUrl": webURL, "filesCount": len(prefixed), "managed": false,
+			"by": actor, "at": nowStamp(),
+		}
+		if _, err := s.Log.Append(ctx, unitID, store.FactRepoCommitted, actor, payload); err != nil {
+			return unitRepoSyncResult{}, err
+		}
+		s.publish(unitID, store.FactRepoCommitted, map[string]any{"unit": unitID, "repoCommit": sha})
+		return unitRepoSyncResult{
+			OK:         true,
+			Managed:    false,
+			Repo:       &store.UnitRepoBinding{Provider: projectRepo.Provider, BaseURL: baseURL, Repo: projectRepo.Repo, WebURL: webURL, Branch: branch},
+			Branch:     branch,
+			Commit:     commitNo,
+			RepoCommit: sha,
+			WebURL:     webURL,
+			FilesCount: len(prefixed),
+			Message:    message,
+		}, nil
+	}
+
+	// 2) 项目未绑定外部仓库：按「一个交付单元一个仓库」自动托管到默认 GitLab 群组。
+	if s.defaultGitLab == nil {
+		return unitRepoSyncResult{}, fmt.Errorf("%w：当前项目未绑定外部仓库，且服务端未配置默认托管 GitLab（I3_DEFAULT_GITLAB_URL / I3_DEFAULT_GITLAB_GROUP）", errBadRequest)
+	}
+	repoBinding, created, err := s.ensureUnitDefaultGitLabRepo(ctx, unit, projectName, actor)
+	if err != nil {
+		return unitRepoSyncResult{}, err
+	}
+	branch := strings.TrimSpace(repoBinding.Branch)
+	if branch == "" {
+		branch = s.defaultGitLab.Branch
+	}
+	baseURL := strings.TrimSpace(repoBinding.BaseURL)
+	if baseURL == "" {
+		baseURL = s.defaultGitLab.BaseURL
+	}
+	sha, err := scm.Commit(ctx, scmHTTPClient, scm.CommitRequest{
+		Ref: scm.Ref{
+			Provider: "gitlab",
+			BaseURL:  baseURL,
+			Repo:     repoBinding.Repo,
+			Token:    s.defaultGitLab.Token,
+		},
+		Branch:  branch,
+		Message: message,
+		Files:   files,
+	})
+	if err != nil {
+		return unitRepoSyncResult{}, fmt.Errorf("同步到默认 GitLab 仓库失败：%w", err)
+	}
+	payload := map[string]any{
+		"unit": unitID, "commit": commitNo, "repoCommit": sha,
+		"branch": branch, "provider": "gitlab", "repo": repoBinding.Repo,
+		"webUrl": repoBinding.WebURL, "filesCount": len(files), "managed": true,
+		"by": actor, "at": nowStamp(),
+	}
+	if _, err := s.Log.Append(ctx, unitID, store.FactRepoCommitted, actor, payload); err != nil {
+		return unitRepoSyncResult{}, err
+	}
+	s.publish(unitID, store.FactRepoCommitted, map[string]any{"unit": unitID, "repoCommit": sha, "repo": repoBinding.Repo})
+	return unitRepoSyncResult{
+		OK:         true,
+		Created:    created,
+		Managed:    true,
+		Repo:       &repoBinding,
+		Branch:     branch,
+		Commit:     commitNo,
+		RepoCommit: sha,
+		WebURL:     repoBinding.WebURL,
+		FilesCount: len(files),
+		Message:    message,
+	}, nil
+}
+
+// ensureUnitDefaultGitLabRepo 为未绑定仓库的交付单元在默认 GitLab 群组下幂等建仓并落账。
+func (s *Server) ensureUnitDefaultGitLabRepo(ctx context.Context, unit store.Unit, projectName, actor string) (store.UnitRepoBinding, bool, error) {
+	if unit.Repo != nil && unit.Repo.Provider == "gitlab" && strings.TrimSpace(unit.Repo.Repo) != "" {
+		binding := *unit.Repo
+		if binding.BaseURL == "" || binding.Managed {
+			binding.BaseURL = s.defaultGitLab.BaseURL
+		}
+		binding.WebURL = strings.TrimRight(binding.BaseURL, "/") + "/" + strings.TrimLeft(binding.Repo, "/")
+		if binding.Branch == "" {
+			binding.Branch = s.defaultGitLab.Branch
+		}
+		return binding, false, nil
+	}
+	cfg := s.defaultGitLab
+	desc := fmt.Sprintf("i3 Composer 交付单元仓库（单元：%s / %s）", unit.Name, unit.ID)
+	if strings.TrimSpace(projectName) != "" {
+		desc = fmt.Sprintf("i3 Composer 交付单元仓库（项目：%s / 单元：%s / %s）", projectName, unit.Name, unit.ID)
+	}
+	glProj, err := scm.EnsureGitLabProject(ctx, scmHTTPClient, scm.GitLabProjectRequest{
+		BaseURL:       cfg.BaseURL,
+		Token:         cfg.Token,
+		GroupPath:     cfg.Group,
+		Slug:          scm.GitLabRepoSlug(unit.ID),
+		Name:          scm.GitLabProjectDisplayName(unit.Name, unit.ID),
+		Description:   desc,
+		Visibility:    cfg.Visibility,
+		DefaultBranch: cfg.Branch,
+	})
+	if err != nil {
+		return store.UnitRepoBinding{}, false, err
+	}
+	branch := glProj.DefaultBranch
+	if branch == "" {
+		branch = cfg.Branch
+	}
+	binding := store.UnitRepoBinding{
+		Provider: "gitlab",
+		BaseURL:  cfg.BaseURL,
+		Repo:     glProj.PathWithNamespace,
+		WebURL:   glProj.WebURL,
+		Branch:   branch,
+		Managed:  true,
+	}
+	if _, err := s.sharedLog().AppendOp(ctx, unitsLog, "unit/repo/default/"+unit.ID+"/"+binding.Repo,
+		store.FactUnitRepoBound, actor, map[string]any{"id": unit.ID, "repo": binding}); err != nil {
+		return store.UnitRepoBinding{}, false, err
+	}
+	s.publish(unit.ID, store.FactUnitRepoBound, map[string]any{"id": unit.ID, "repo": binding.Repo, "webUrl": binding.WebURL})
+	return binding, glProj.Created, nil
+}
+
+// provisionUnitDefaultGitLab 在新建 PBC 单元后尽力完成默认 GitLab 建仓与首次同步；失败不阻断单元创建。
+func (s *Server) provisionUnitDefaultGitLab(ctx context.Context, unit store.Unit, actor string) (*unitRepoSyncResult, error) {
+	if s.defaultGitLab == nil || domain.ParseKind(unit.Kind) != domain.KindPBC {
+		return nil, nil
+	}
+	if projectRepo, err := s.projectRepoForProject(ctx, unit.Proj); err == nil && projectRepo != nil {
+		return nil, nil
+	}
+	res, err := s.syncUnitRepoInternal(ctx, unit.ID, actor, fmt.Sprintf("初始化交付单元 %s 工程仓库", unit.Name))
+	if err != nil {
+		slog.Warn("新建单元默认托管 GitLab 建仓/初始化失败（可稍后在界面重试同步）", "unit", unit.ID, "err", err)
+		return nil, err
+	}
+	return &res, nil
+}
+
+func repoWebURL(provider, baseURL, repo string) string {
+	repo = strings.Trim(strings.TrimSpace(repo), "/")
+	if repo == "" {
+		return ""
+	}
+	switch provider {
+	case "github":
+		return "https://github.com/" + repo
+	case "gitlab":
+		base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+		if base == "" {
+			return ""
+		}
+		return base + "/" + repo
+	case gitcred.GiteeProvider:
+		return "https://gitee.com/" + repo
+	default:
+		return ""
+	}
+}

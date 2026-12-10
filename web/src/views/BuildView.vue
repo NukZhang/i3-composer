@@ -29,6 +29,66 @@ const builds = computed(() => reportState.value?.builds || {});
 const head = computed(() => reportState.value?.commits?.[0] || null);
 const approvedDesign = computed(() => head.value?.tree?.code === code.value.v ? reportState.value?.specHead : null);
 
+// 交付单元独立 GitLab 仓库托管与同步（#IL1RJC）。
+const unitRepoInfo = ref(null);
+const syncingRepo = ref(false);
+
+async function loadUnitRepo() {
+  const id = S.pbcId;
+  if (!id) { unitRepoInfo.value = null; return; }
+  try {
+    unitRepoInfo.value = await api.unitRepo(id);
+  } catch {
+    unitRepoInfo.value = null;
+  }
+}
+
+watch(() => [S.pbcId, S.tick], () => { loadUnitRepo(); }, { immediate: true });
+
+const effectiveRepoLink = computed(() => {
+  const r = unitRepoInfo.value?.repo;
+  if (r?.webUrl) return { url: r.webUrl, label: r.repo || 'GitLab', managed: !!r.managed };
+  const ls = unitRepoInfo.value?.lastSync;
+  if (ls?.webUrl) return { url: ls.webUrl, label: ls.repo || 'GitLab', managed: !!ls.managed };
+  return null;
+});
+
+const repoSyncHint = computed(() => {
+  const ls = unitRepoInfo.value?.lastSync;
+  if (ls?.repoCommit) {
+    return `最近已同步到 ${ls.repo} (${ls.branch || 'main'}) · 提交 ${ls.repoCommit.slice(0, 8)} · ${ls.filesCount || 0} 个文件 · ${ls.at || ''}`;
+  }
+  const dg = unitRepoInfo.value?.defaultGitLab;
+  if (dg?.enabled) {
+    return `未绑定外部仓库时默认托管到 ${dg.baseUrl}/${dg.group}（一个交付单元一个仓库），统一同步工程文档、原型与全部源码`;
+  }
+  return '同步当前单元的工程文档、原型与源码到仓库';
+});
+
+const showRepoSyncAction = computed(() =>
+  !!unitRepoInfo.value && (!!unitRepoInfo.value.repo || !!unitRepoInfo.value.projectRepo || !!unitRepoInfo.value.defaultGitLab?.enabled));
+
+async function syncUnitToRepo() {
+  const id = S.pbcId;
+  if (!id || syncingRepo.value) return;
+  syncingRepo.value = true;
+  try {
+    const res = await api.syncUnitRepo(id);
+    const shortSha = (res.repoCommit || '').slice(0, 8);
+    toast(
+      (res.created ? '已自动在 GitLab 建仓并同步：' : '已同步到 GitLab：') +
+      `${res.repo?.repo || ''}（${res.filesCount || 0} 个文件 · ${shortSha}）`,
+      'ok',
+    );
+    await refresh();
+    await loadUnitRepo();
+  } catch (e) {
+    toast('同步到 GitLab 失败：' + e.message, 'err');
+  } finally {
+    syncingRepo.value = false;
+  }
+}
+
 function openApprovedDesign() {
   const link = approvedDesign.value;
   if (!link) return;
@@ -536,7 +596,32 @@ const acMap = computed(() => {
         ? '两条线各建各的：服务走代码与镜像，Agent 走编排与 digest。Agent 那部分在「Agent 编排」tab 里画。'
         : 'Backlog → 代码 → 镜像。机器自检（闸表 / 还原 / 测试）在这一页的「质量报告」里；人上手验收在「验证」阶段。'"
   >
-    <button class="btn small" @click="S.view = 'verify'"><span v-html="icon('check', 12)" /> 去验证</button>
+    <div class="row wrap" style="gap: 6px; align-items: center">
+      <a
+        v-if="effectiveRepoLink"
+        :href="effectiveRepoLink.url"
+        target="_blank"
+        rel="noopener"
+        class="btn small"
+        data-testid="unit-gitlab-link"
+        :title="repoSyncHint"
+      >
+        <span v-html="icon('git', 12)" /> {{ effectiveRepoLink.label }} ↗
+      </a>
+      <button
+        v-if="showRepoSyncAction"
+        type="button"
+        class="btn small"
+        :class="{ primary: !effectiveRepoLink }"
+        :disabled="syncingRepo"
+        data-testid="unit-gitlab-sync"
+        :title="repoSyncHint"
+        @click="syncUnitToRepo"
+      >
+        {{ syncingRepo ? '同步中…' : (effectiveRepoLink ? '同步到 GitLab' : '托管到 GitLab') }}
+      </button>
+      <button class="btn small" @click="S.view = 'verify'"><span v-html="icon('check', 12)" /> 去验证</button>
+    </div>
   </PageHeader>
 
   <LiveJobsPanel unit-only />

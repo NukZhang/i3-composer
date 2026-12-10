@@ -221,6 +221,13 @@ func (s *Server) tagUnit(w http.ResponseWriter, r *http.Request, c reqCtx) error
 		} else if rv != nil {
 			resp["review"] = rv
 		}
+	} else if err == nil && binding == nil && s.defaultGitLab != nil && domain.ParseKind(u.Kind) == domain.KindPBC {
+		// 未绑定外部项目仓库时，打 tag 同步把最新工程文件与源码落到单元默认 GitLab 仓库（失败不回滚 tag）。
+		if syncRes, syncErr := s.syncUnitRepoInternal(r.Context(), id, c.Role.String(), fmt.Sprintf("交付打 tag %s（%s）", tag, head.No)); syncErr != nil {
+			resp["repoSyncError"] = syncErr.Error()
+		} else {
+			resp["repoSync"] = syncRes
+		}
 	}
 	writeJSON(w, http.StatusCreated, resp)
 	return nil

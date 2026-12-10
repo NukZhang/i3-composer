@@ -13,6 +13,7 @@ import (
 	"github.com/zhangkun/i3-composer/internal/dapr"
 	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/gitcred"
+	"github.com/zhangkun/i3-composer/internal/scm"
 	"github.com/zhangkun/i3-composer/internal/store"
 	"github.com/zhangkun/i3-composer/internal/wf"
 )
@@ -251,5 +252,86 @@ func TestAutoCommitRepoTargetsDeliveryBranch(t *testing.T) {
 	}
 	if recorded == nil || recorded["delivery"] != true || recorded["base"] != "main" {
 		t.Fatalf("delivery fact should record the branch and its base: %+v", recorded)
+	}
+}
+
+func TestVerifiedAutoSyncsUnitToDefaultGitLab(t *testing.T) {
+	ds := httptest.NewServer(newFakeState())
+	defer ds.Close()
+	ctx := t.Context()
+	log := store.New(dapr.New(ds.URL), "fake")
+
+	var created bool
+	committed := map[string]string{}
+	gl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("PRIVATE-TOKEN") != "gl-default" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		esc := r.URL.EscapedPath()
+		switch {
+		case r.Method == http.MethodGet && esc == "/api/v4/groups/i3-products":
+			_, _ = w.Write([]byte(`{"id":7,"full_path":"i3-products"}`))
+		case r.Method == http.MethodGet && esc == "/api/v4/projects/i3-products%2Fsvc":
+			if !created {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_, _ = w.Write([]byte(`{"id":77,"path":"svc","path_with_namespace":"i3-products/svc","web_url":"http://gl/i3-products/svc","default_branch":"main"}`))
+		case r.Method == http.MethodPost && esc == "/api/v4/projects":
+			created = true
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":77,"path":"svc","path_with_namespace":"i3-products/svc","web_url":"http://gl/i3-products/svc","default_branch":"main"}`))
+		case r.Method == http.MethodGet && esc == "/api/v4/projects/i3-products%2Fsvc/repository/tree":
+			_, _ = w.Write([]byte(`[{"path":"README.md","type":"blob"}]`))
+		case r.Method == http.MethodPost && esc == "/api/v4/projects/i3-products%2Fsvc/repository/commits":
+			var body struct {
+				Actions []struct {
+					Action  string `json:"action"`
+					Path    string `json:"file_path"`
+					Content string `json:"content"`
+				} `json:"actions"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			for _, a := range body.Actions {
+				committed[a.Path] = a.Action
+			}
+			_, _ = w.Write([]byte(`{"id":"sha-default-1"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer gl.Close()
+
+	_ = log.Ensure(ctx, "units")
+	_, _ = log.Append(ctx, "projects", store.FactProjectCreated, "PA", map[string]any{"id": "p1", "name": "本地项目"})
+	_, _ = log.Append(ctx, "units", store.FactUnitCreated, "PA", map[string]any{"id": "svc", "name": "核心服务", "kind": "pbc", "proj": "p1"})
+	_, _ = log.Append(ctx, "svc", store.FactArtifactDrafted, "x", domain.Version{T: domain.PRD, V: "1.0.1", MD: "# PRD"})
+	_, _ = log.Append(ctx, "svc", store.FactArtifactDrafted, "x", domain.Version{
+		T: domain.Code, V: "1.0.1", Files: map[string]string{"main.go": "package main"},
+	})
+	_, _ = log.Append(ctx, "svc", store.FactCommitCreated, "x", store.CommitCreated{Commit: domain.Commit{
+		No: "1.0.1", Tree: domain.Tree{domain.PRD: "1.0.1", domain.Code: "1.0.1"}, Digest: "sha256:x", Msg: "完成构建",
+	}})
+	_, _ = log.Append(ctx, "svc", store.FactTestRun, "x", map[string]any{"id": "US-01", "commit": "1.0.1", "pass": 1, "total": 1})
+
+	acts := &wf.Activities{D: wf.Deps{
+		Log:        log,
+		Exec:       stubExec{},
+		RepoClient: gl.Client(),
+		DefaultGitLab: &scm.DefaultGitLab{
+			BaseURL: gl.URL, Group: "i3-products", Token: "gl-default", Branch: "main", Visibility: "private",
+		},
+	}}
+	in := wf.Input{ItemID: "US-01", PBC: "svc", Title: "核心服务", Type: "feature", Mode: "fast",
+		Unit: &wf.UnitInfo{ID: "svc", Name: "核心服务", Kind: "pbc", Proj: "p1"}}
+	if out, err := acts.Verified(ctx, wf.StepInput{Input: in, Step: 5, OpID: "t/5"}); err != nil || !out.OK {
+		t.Fatalf("verified = %+v %v", out, err)
+	}
+	if !created {
+		t.Fatal("expected default GitLab repo to be created")
+	}
+	if committed["README.md"] != "update" || committed["docs/prd.md"] != "create" || committed["main.go"] != "create" {
+		t.Fatalf("unexpected commit actions: %+v", committed)
 	}
 }

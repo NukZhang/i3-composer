@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/zhangkun/i3-composer/internal/domain"
+	"github.com/zhangkun/i3-composer/internal/scm"
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
@@ -47,6 +48,10 @@ type Deps struct {
 	Exec Executor
 	// RepoClient 是提交到远端 Git 仓库时用的 HTTP 客户端（测试可注入假仓库）。
 	RepoClient *http.Client
+	// DefaultGitLab 是项目未绑定外部仓库时，交付单元默认自动托管的目标 GitLab 群组。
+	DefaultGitLab *scm.DefaultGitLab
+	// ReadPrototype 读取上传的原型原件字节，便于随工程文档与源码一起同步进单元 GitLab 仓库。
+	ReadPrototype func(store.PrototypeImport) ([]byte, error)
 	// LogFor 给出一本账的日志。账本前缀跟着工作项走，
 	// 所以 activity 必须按输入里的前缀选账本，而不是用进程自己那本。
 	//

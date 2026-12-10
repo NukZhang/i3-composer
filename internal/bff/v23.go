@@ -519,7 +519,14 @@ func (s *Server) createUnit(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		slog.Warn("单元登记已落账，单元轨迹未记录登记", "unit", in.ID, "registrySeq", record.Seq, "err", err)
 	}
 	s.publish(in.ID, "unit.created", map[string]any{"id": in.ID})
-	writeJSON(w, http.StatusCreated, map[string]any{"id": in.ID, "kind": k.String(), "proj": in.Proj, "profile": in.Profile, "registrySeq": record.Seq})
+	resp := map[string]any{"id": in.ID, "kind": k.String(), "proj": in.Proj, "profile": in.Profile, "registrySeq": record.Seq}
+	if syncRes, repoErr := s.provisionUnitDefaultGitLab(r.Context(), unit, c.Role.String()); repoErr != nil {
+		resp["repoError"] = repoErr.Error()
+	} else if syncRes != nil {
+		resp["repo"] = syncRes.Repo
+		resp["repoSync"] = syncRes
+	}
+	writeJSON(w, http.StatusCreated, resp)
 	return nil
 }
 
