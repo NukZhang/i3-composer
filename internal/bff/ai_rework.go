@@ -45,7 +45,7 @@ const aiReworkCodingInstruction = `你是 i3 交付工作台的 AI 研发工程�
 4. 严格遵循 AD 架构：Controller → Service → Repository 三层分离；统一使用 NamedParameterJdbcTemplate + MapSqlParameterSource（查单值用 queryForObject(sql, params, Long.class/Integer.class)，查列表用 query(sql, params, rowMapper)，写库用 update(sql, params)，勿错用 JdbcTemplate.query 重载）与 TransactionTemplate 操作真实数据库，严禁内存 List/Map 或 /tmp 文件伪持久化。
 5. 新增表结构时，必须在新建 Repository 的 @PostConstruct 中幂等执行 CREATE TABLE IF NOT EXISTS（并可同步新增 backend/src/main/resources/db/migration/common/V002__story.sql 记录迁移脚本，切勿删改 V001__init_schema.sql 中既有表或破坏 SchemaMigrationRunner.java）；查询既有表（如 inv_record、sys_enterprise、sys_audit_log）时必须严格使用下方 V001__init_schema.sql 中的真实列名；新增表 SQL 必须兼容 H2 Oracle 模式与达梦 DM8：主键用 VARCHAR(64) PRIMARY KEY（UUID），时间字段用 VARCHAR(64) 或 TIMESTAMP，数值用 BIGINT / DECIMAL(20, 2)，大文本用 CLOB，严禁使用 AUTO_INCREMENT / SERIAL / RETURNING / ON DUPLICATE KEY / ENGINE=InnoDB / COMMENT '...'。
 6. Spring Boot 3.3 + JDK 21 必须使用 jakarta.* 包（如 jakarta.annotation.PostConstruct、jakarta.validation.*），严禁使用已废弃的 javax.annotation / javax.validation。
-7. 严禁修改或破坏既有类（InvestController / InvestService / InvestRepository / InvestException / RuntimeStateController / HealthController / SchemaMigrationRunner）的构造与方法签名，也严禁重写覆盖已上传的 frontend/index.html 交互原型；本 Story 新增接口请新建独立的 Controller / Service / Repository 类与独立的 JUnit 5 MockMvc 测试类。测试类必须使用与 SupervisionApplicationTest 一致的内存库配置（@SpringBootTest(properties = {"spring.datasource.url=jdbc:h2:mem:supervision_story_test;MODE=Oracle;DATABASE_TO_UPPER=false;DB_CLOSE_DELAY=-1"}) + @AutoConfigureMockMvc），避免多个测试上下文争抢 /tmp 文件库锁；抛出 HTTP 业务异常统一使用 org.springframework.web.server.ResponseStatusException(HttpStatus.XXX, "...")，覆盖查询、写入、持久化重查与幂等/异常校验，保证 mvn -o test 全部通过。
+7. 严禁修改或破坏既有类（InvestController / InvestService / InvestRepository / InvestException / RuntimeStateController / HealthController / SchemaMigrationRunner）的构造与方法签名，也严禁重写覆盖已上传的 frontend/index.html 交互原型；本 Story 新增接口请新建独立的 Controller / Service / Repository 类与独立的 JUnit 5 MockMvc 测试类。注意：InvestException 仅由 InvestController 内部 @ExceptionHandler 捕获，新建 Controller/Service 中严禁抛出 InvestException，所有 400/404/409 业务异常必须统一抛出 new org.springframework.web.server.ResponseStatusException(HttpStatus.XXX, "...")！测试类必须使用与 SupervisionApplicationTest 一致的内存库配置（@SpringBootTest(properties = {"spring.datasource.url=jdbc:h2:mem:supervision_story_test;MODE=Oracle;DATABASE_TO_UPPER=false;DB_CLOSE_DELAY=-1"}) + @AutoConfigureMockMvc），覆盖查询、写入、持久化重查与幂等/异常校验，保证 mvn -o test 全部通过。
 8. 保持代码精炼高内聚（一般只输出 4~6 个核心增量文件，单文件尽量控制在 120 行以内，不写冗余样板注释），确保在单次输出内完整闭合所有 ===END_FILE===。`
 
 var (
@@ -365,11 +365,11 @@ func (s *Server) buildAIReworkCodingPrompt(ledger *itemStatusLedger, it *store.I
 	b.WriteString("\n【当前工程代码基线】\n")
 	fmt.Fprintf(&b, "文件总数：%d\n文件清单：%s\n", len(paths), strings.Join(paths, "、"))
 
-	budget := 13000
+	budget := 22000
 	priority := []string{
+		"backend/src/main/resources/db/migration/common/V001__init_schema.sql",
 		"backend/pom.xml",
 		"backend/src/main/resources/application.yml",
-		"backend/src/main/resources/db/migration/common/V001__init_schema.sql",
 		"backend/src/main/java/com/gzw/supervision/common/SchemaMigrationRunner.java",
 		"backend/src/main/java/com/gzw/supervision/invest/InvestRepository.java",
 		"backend/src/main/java/com/gzw/supervision/invest/InvestService.java",
@@ -396,21 +396,18 @@ func (s *Server) buildAIReworkCodingPrompt(ledger *itemStatusLedger, it *store.I
 		fmt.Fprintf(&b, "\n--- 现有文件：%s ---\n%s\n", p, snip)
 		budget -= len([]rune(snip))
 	}
+	// 始终最先完整注入 V001__init_schema.sql，确保首轮与自愈重试都能看到真实表名和列名。
+	writeFile("backend/src/main/resources/db/migration/common/V001__init_schema.sql", 3600)
 	// 自愈重试时优先把本轮新增/修改的业务与测试文件完整喂给模型，便于对照 [ERROR] 行号定点修复。
 	if strings.TrimSpace(prevTestErr) != "" {
 		for _, p := range paths {
 			if !slices.Contains(priority, p) && (strings.HasSuffix(p, ".java") || strings.HasSuffix(p, ".sql") || strings.HasSuffix(p, ".go")) {
-				writeFile(p, 2000)
+				writeFile(p, 2400)
 			}
 		}
 	}
 	for _, p := range priority {
-		capRunes := 1400
-		if strings.HasSuffix(p, "V001__init_schema.sql") {
-			// 必须把完整核心表结构（含 inv_record / sys_user / sys_enterprise 全列名）完整喂给 AI，避免猜测列名写错 SQL。
-			capRunes = 3400
-		}
-		writeFile(p, capRunes)
+		writeFile(p, 1500)
 	}
 	for _, p := range paths {
 		if budget <= 400 {
