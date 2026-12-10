@@ -231,7 +231,9 @@ const pipelineSteps = computed(() => {
         </button>
         <div class="gl-breadcrumb-actions">
           <template v-if="isReadOnlyDoc">
-            <span class="tag t-info gl-ro-badge" data-testid="repo-doc-readonly-badge">工程文档 · 只读</span>
+            <span class="tag t-info gl-ro-badge" data-testid="repo-doc-readonly-badge">
+              {{ selectedDocMeta?.kind === 'spec' ? 'Spec 产物 · 只读' : '工程文档 · 只读' }}
+            </span>
             <button
               v-if="selectedDocMeta?.target"
               type="button"
@@ -240,7 +242,7 @@ const pipelineSteps = computed(() => {
               :title="selectedDocMeta.actionTitle || '去对应页面编辑'"
               @click="emit('open-doc', selectedDocMeta)"
             >
-              去对应页面编辑 →
+              {{ selectedDocMeta.target.startsWith('item/') ? '去工作项详情 →' : '去对应页面编辑 →' }}
             </button>
           </template>
           <button v-else-if="canEdit" type="button" class="btn small" :disabled="disabled" @click="focusEditor">编辑源码</button>

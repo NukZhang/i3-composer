@@ -2,12 +2,11 @@
 import { computed, onUnmounted, ref, watch } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
 import SpecDeliveryPanel from '../components/SpecDeliveryPanel.vue';
-import ItemStatus from '../components/ItemStatus.vue';
 import ItemIssueSource from '../components/ItemIssueSource.vue';
 import ItemAssistDrawer from '../components/ItemAssistDrawer.vue';
 import { S, refresh, toast, unitById } from '../store.js';
 import { api } from '../api.js';
-import { isWaitingForTag } from '../derive.js';
+import { WORKER_NAME, isWaitingForTag } from '../derive.js';
 import { icon } from '../icons.js';
 import { md2html } from '../md.js';
 
@@ -15,7 +14,7 @@ const inboxItem = computed(() => S.inbox.find((x) => x.pbc === S.pbcId && x.id =
 const itemKey = computed(() => JSON.stringify([S.pbcId, S.itemId]));
 const detail = ref(null);
 const err = ref('');
-const scopedDetail = computed(() => detail.value?.item?.id === S.itemId && detail.value?.item?.pbc === S.pbcId ? detail.value : null);
+const scopedDetail = computed(() => (detail.value?.item?.id === S.itemId && detail.value?.item?.pbc === S.pbcId ? detail.value : null));
 // 详情会对账 workflow 终态，收件箱可能仍显示对账前的运行状态。
 const item = computed(() => inboxItem.value && (scopedDetail.value?.item || inboxItem.value));
 
@@ -44,9 +43,42 @@ watch(
   { immediate: true },
 );
 
+// 读取交付单元的 GitLab 仓库绑定信息，用于直达 specs/<itemId> 与 audit.md。
+const unitRepoInfo = ref(null);
+watch(
+  [() => item.value?.pbc, () => S.tick],
+  async ([pbc], [prevPbc], onCleanup) => {
+    if (pbc !== prevPbc) unitRepoInfo.value = null;
+    if (!pbc) return;
+    let active = true;
+    onCleanup(() => { active = false; });
+    try {
+      const res = await api.unitRepo(pbc);
+      if (active) unitRepoInfo.value = res;
+    } catch {
+      if (active) unitRepoInfo.value = null;
+    }
+  },
+  { immediate: true },
+);
+
+const repoWebUrl = computed(() => unitRepoInfo.value?.repo?.webUrl || unitRepoInfo.value?.lastSync?.webUrl || '');
+const repoBranch = computed(() => unitRepoInfo.value?.repo?.branch || unitRepoInfo.value?.lastSync?.branch || 'main');
+const gitlabSpecsUrl = computed(() => {
+  if (!repoWebUrl.value || !item.value?.id) return '';
+  return `${repoWebUrl.value.replace(/\/+$/, '')}/-/tree/${encodeURIComponent(repoBranch.value)}/specs/${encodeURIComponent(item.value.id)}`;
+});
+const gitlabAuditUrl = computed(() => {
+  if (!repoWebUrl.value || !item.value?.id) return '';
+  return `${repoWebUrl.value.replace(/\/+$/, '')}/-/blob/${encodeURIComponent(repoBranch.value)}/specs/${encodeURIComponent(item.value.id)}/audit.md`;
+});
+
 const facts = computed(() => scopedDetail.value?.facts || []);
+const latestFact = computed(() => (facts.value.length ? facts.value[facts.value.length - 1] : null));
+const factsOpen = ref(false);
+watch(itemKey, () => { factsOpen.value = false; });
+
 // 执行状态整份来自服务端（#161）：阶段、当前节点、负责方、最近更新与可执行动作。
-// 收件箱里也带同一份结论，详情读不到时用它兜底，不让这一块空着。
 const status = computed(() => scopedDetail.value?.status || inboxItem.value?.status || null);
 const guidance = computed(() => scopedDetail.value?.guidance || null);
 const notes = computed(() => scopedDetail.value?.notes || []);
@@ -56,10 +88,12 @@ const assistOpen = ref(false);
 const specSectionEl = ref(null);
 const aiBusy = ref(false);
 const clarifyReply = ref('');
-const aiDocTab = ref('spec');
 const latestAISpec = computed(() => notes.value.findLast((n) => n.kind === 'ai' && n.action === 'ai_specify') || null);
 const latestAIPlan = computed(() => notes.value.findLast((n) => n.kind === 'ai' && n.action === 'ai_plan') || null);
 const latestAIReview = computed(() => notes.value.findLast((n) => n.kind === 'ai' && n.action === 'ai_review') || null);
+const clarifyAnswers = computed(() => notes.value.filter((n) => n.action === 'clarify_answer'));
+const clarifyHistory = computed(() => notes.value.filter((n) =>
+  n.action === 'clarify_answer' || (n.kind === 'ai' && n.action === 'ai_specify' && n.questions?.length)));
 const waitingForTag = computed(() => isWaitingForTag(item.value, status.value));
 const canBacklog = computed(() => (S.acts || []).includes('backlog'));
 const canEditSpec = computed(() => S.roleSigned && canBacklog.value);
@@ -69,12 +103,20 @@ const deliveryUnit = computed(() => unitById(item.value?.pbc));
 const repair = computed(() => item.value?.repair || null);
 const repairInputs = computed(() => scopedDetail.value?.repairInputs);
 
+// 当前 Story 下属子任务列表（来自收件箱实时投影）。
+const subTasks = computed(() => {
+  if (!item.value || item.value.kind !== 'Story') return [];
+  return S.inbox.filter((x) => x.pbc === item.value.pbc && x.kind !== 'Story' && x.parent === item.value.id);
+});
+
 // 重开后旧事实仍可查，但执行结论要从新轮次开始取。
 const roundFacts = computed(() => facts.value.slice(facts.value.findLastIndex((f) =>
   f.type === 'item.spec-delivery' && ['reopen', 'patch'].includes(f.payload?.action)) + 1));
 const testResult = computed(() => roundFacts.value.findLast((f) => f.type === 'test.run')?.payload);
 const buildDigest = computed(() => roundFacts.value.findLast((f) => f.type === 'build.succeeded')?.payload?.digest);
 const deployURL = computed(() => roundFacts.value.findLast((f) => f.type === 'deploy.succeeded')?.payload?.url);
+const latestCommitNo = computed(() => roundFacts.value.findLast((f) => f.type === 'commit.created')?.payload?.no
+  || (S.state?.pbc === item.value?.pbc ? S.state?.commits?.[0]?.no : '') || '');
 
 const busy = ref(false);
 const specDelivery = ref(null);
@@ -115,8 +157,8 @@ watch(
   { immediate: true },
 );
 
-const approvedDesign = computed(() => S.itemApprovedDesign?.pbc === S.pbcId && S.itemApprovedDesign.itemId === S.itemId
-  ? S.itemApprovedDesign : null);
+const approvedDesign = computed(() => (S.itemApprovedDesign?.pbc === S.pbcId && S.itemApprovedDesign.itemId === S.itemId
+  ? S.itemApprovedDesign : null));
 onUnmounted(() => { S.itemApprovedDesign = null; });
 
 const specEligible = computed(() => specDelivery.value?.eligible === true);
@@ -126,11 +168,11 @@ const codeBase = computed(() => specDelivery.value?.base || {});
 const patchReady = computed(() => {
   const state = specCurrent.value;
   const base = codeBase.value;
-  return state?.stage === 'draft' && state.baseCommit === base.commit &&
-    state.codeChange?.code === base.code && state.codeChange?.draft === base.draft;
+  return state?.stage === 'draft' && state.baseCommit === base.commit
+    && state.codeChange?.code === base.code && state.codeChange?.draft === base.draft;
 });
-const canConfirmPatch = computed(() => !!repairCode.value?.current && canBuild.value && !!codeBase.value.manual &&
-  ['idea', 'blocked', 'failed'].includes(item.value?.run) && !patchReady.value);
+const canConfirmPatch = computed(() => !!repairCode.value?.current && canBuild.value && !!codeBase.value.manual
+  && ['idea', 'blocked', 'failed'].includes(item.value?.run) && !patchReady.value);
 const specLocked = computed(() => !!item.value?.tag || ['tagged', 'published'].includes(item.value?.run));
 const specFailed = computed(() => !!specCurrent.value && item.value?.run === 'failed');
 const specRunReady = computed(() => !specLoading.value && !specError.value
@@ -175,13 +217,11 @@ async function confirmPatch() {
 
 // 入口准入的结论挂在工作项上（admit 字段，来自 item.admitted / item.admit.rejected）。
 const admit = computed(() => (item.value && item.value.admit) || null);
-// 被拒的原因：一人一行。它是后端 err 原文的一部分，这里只负责把三行摊开显示，
-// 不改写措辞——「缺什么 / 找谁 / 补哪」是后端给的，前端不发明。
 const rejectLines = computed(() => {
   if (!repair.value) return admit.value?.reasons || [];
   return (repairInputs.value?.reasons || []).map((r) => `${r.n}：${r.missing}；找 ${r.ask}；${r.fix}`);
 });
-const needsInputs = computed(() => repair.value ? rejectLines.value.length > 0 : admit.value?.st === 'rejected');
+const needsInputs = computed(() => (repair.value ? rejectLines.value.length > 0 : admit.value?.st === 'rejected'));
 const specInputsEditable = computed(() => !!specCurrent.value && !specLocked.value && !specFailed.value
   && ['draft', 'clarification', 'review', 'returned'].includes(specCurrent.value.stage));
 const canEditInputs = computed(() => canBacklog.value && (!specCurrent.value || (canEditSpec.value && specInputsEditable.value)));
@@ -198,7 +238,6 @@ const admitInputs = computed(() => {
   if (repairInputs.value) return repairInputs.value;
   if (guidance.value?.currentInputs) return guidance.value.currentInputs;
   const inputs = {};
-  // 普通项详情的事实摘要与投影使用相同的非空覆盖规则。
   for (const { type, payload } of facts.value) {
     if (!['item.created', 'item.updated', 'item.admit.inputs'].includes(type) || payload?.id !== item.value?.id) continue;
     for (const key of ['accept', 'data', 'acceptBy', 'complyBy']) {
@@ -217,6 +256,154 @@ const suggestedData = computed(() => guidance.value?.suggestions?.data || []);
 const selectedDataSet = computed(() => new Set(
   fix.value.data.split(/[\n,，、;；]/).map((s) => s.trim()).filter(Boolean),
 ));
+
+// STEP 0 准入 5 项核查表：全部据实投影自服务端 admit / guidance / currentInputs，不伪造通过。
+const admitChecklist = computed(() => {
+  const missingKeys = new Set(guidance.value?.suggestions?.missingKeys || []);
+  const reasonsText = displayRejectLines.value.join('\n');
+  const inputs = admitInputs.value || {};
+  const admitted = admit.value?.st === 'admitted' || guidance.value?.pipeline?.[0]?.status === 'done';
+  const backlogDoc = (guidance.value?.docs || []).find((d) => d.key === 'backlog');
+
+  const targetFail = missingKeys.has('target') || reasonsText.includes('目标可断言');
+  const dataFail = missingKeys.has('data') || reasonsText.includes('数据与权限');
+  const ownerFail = missingKeys.has('owner') || reasonsText.includes('责任人');
+  const scopeWaived = waivers.value.some((w) => w.includes('范围边界'));
+  const ctxWaived = waivers.value.some((w) => w.includes('上下文齐备'));
+
+  return [
+    {
+      key: 'target',
+      label: '目标可断言',
+      hard: true,
+      state: targetFail ? 'fail' : ((inputs.accept?.length || admitted) ? 'pass' : 'pending'),
+      detail: targetFail
+        ? '缺少可断言验收口径'
+        : (inputs.accept?.length ? `已填 ${inputs.accept.length} 条口径` : (admitted ? '采用单元人工 AT/PRD' : '待核查')),
+    },
+    {
+      key: 'data',
+      label: '数据与权限',
+      hard: true,
+      state: dataFail ? 'fail' : ((inputs.data?.length || admitted) ? 'pass' : 'pending'),
+      detail: dataFail
+        ? '缺少声明的库表/字段'
+        : (inputs.data?.length ? inputs.data.slice(0, 3).join(', ') + (inputs.data.length > 3 ? ` 等 ${inputs.data.length} 项` : '') : (admitted ? '已放行' : '待核查')),
+    },
+    {
+      key: 'owner',
+      label: '责任人',
+      hard: true,
+      state: ownerFail ? 'fail' : (((inputs.acceptBy && inputs.complyBy) || admitted) ? 'pass' : 'pending'),
+      detail: ownerFail
+        ? '需指定验收人与合规背责人'
+        : ((inputs.acceptBy || inputs.complyBy) ? `${inputs.acceptBy || '—'} / ${inputs.complyBy || '—'}` : (admitted ? '已指定' : '待核查')),
+    },
+    {
+      key: 'scope',
+      label: '范围边界',
+      hard: false,
+      state: scopeWaived ? 'warn' : (subTasks.value.length ? 'pass' : (admitted ? 'pass' : 'unknown')),
+      detail: scopeWaived
+        ? '未拆任务（waiver）'
+        : (subTasks.value.length ? `已拆 ${subTasks.value.length} 条子任务` : (admitted ? '软项已通过' : '判不了')),
+    },
+    {
+      key: 'context',
+      label: '上下文齐备',
+      hard: false,
+      state: ctxWaived ? 'warn' : (backlogDoc?.ready ? 'pass' : (admitted ? 'pass' : 'unknown')),
+      detail: ctxWaived
+        ? '缺少 Backlog（waiver）'
+        : (backlogDoc?.ready ? `Backlog ${backlogDoc.version}` : (admitted ? '软项已通过' : '待建 Backlog')),
+    },
+  ];
+});
+
+// 紧凑架构栈标签：把原来的多行大提示框压缩为带 title 悬浮详情的 1 枚胶囊。
+const stackChipLabel = computed(() => {
+  const sn = guidance.value?.stackNotice;
+  if (!sn?.message) return '';
+  const names = (sn.declared || []).join(' + ');
+  if (sn.mismatch) return names ? `${names} · 沙箱差异` : '架构栈差异';
+  return names ? `${names} 就绪` : '架构栈就绪';
+});
+
+// 阶段 Tab 导航（STEP 0 ~ STEP 5）：交互切换并自动定位最有价值的阶段。
+const fallbackPipeline = [
+  { key: 'admit', index: 0, label: '准入预检', status: 'pending', summary: '待预检' },
+  { key: 'specify', index: 1, label: 'Specify 规格', status: 'pending', summary: '待生成' },
+  { key: 'clarify', index: 2, label: 'Clarify 澄清', status: 'pending', summary: '按需触发' },
+  { key: 'plan', index: 3, label: 'Plan & Tasks', status: 'pending', summary: '待方案' },
+  { key: 'implement', index: 4, label: 'Implement 测试', status: 'pending', summary: '待执行' },
+  { key: 'tag', index: 5, label: 'Verify & Tag', status: 'pending', summary: '交付闸' },
+];
+const pipelineStages = computed(() => (guidance.value?.pipeline?.length ? guidance.value.pipeline : fallbackPipeline));
+
+function stageArtifactTag(stageKey) {
+  switch (stageKey) {
+    case 'admit':
+      if (needsInputs.value || guidancePendingAdmit.value) return { text: '待补', cls: 't-warn' };
+      return null;
+    case 'specify':
+      if (latestAISpec.value || specCurrent.value?.docs?.spec) return { text: 'spec.md', cls: 't-ok' };
+      return null;
+    case 'clarify':
+      if (pendingDecision.value?.kind === 'ai_clarify' || pendingDecision.value?.kind === 'clarification') {
+        const cnt = pendingDecision.value.questions?.length || 0;
+        return { text: cnt ? `${cnt} 题待答` : '待澄清', cls: 't-warn' };
+      }
+      if (clarifyAnswers.value.length) return { text: `已答 ${clarifyAnswers.value.length}`, cls: 't-ok' };
+      return null;
+    case 'plan':
+      if (latestAIPlan.value || specCurrent.value?.docs?.plan) return { text: 'plan.md', cls: 't-ok' };
+      if (subTasks.value.length) return { text: `${subTasks.value.length} 任务`, cls: 't-gray' };
+      return null;
+    case 'implement':
+      if (latestAIReview.value) return { text: 'review.md', cls: 't-ok' };
+      if (testResult.value) return { text: `${testResult.value.pass}/${testResult.value.total}`, cls: testResult.value.pass === testResult.value.total ? 't-ok' : 't-err' };
+      return null;
+    case 'tag':
+      if (item.value?.tag) return { text: item.value.tag, cls: 't-ok' };
+      if (waitingForTag.value) return { text: '待打 tag', cls: 't-warn' };
+      return null;
+    default:
+      return null;
+  }
+}
+
+const activeStep = ref('implement');
+let userPickedStepForKey = '';
+
+function computeDefaultStep() {
+  const pd = pendingDecision.value;
+  if (pd?.kind === 'ai_clarify' || pd?.kind === 'clarification') return 'clarify';
+  if (needsInputs.value || guidancePendingAdmit.value || pd?.kind === 'admit') return 'admit';
+  if (pd?.kind === 'ai_plan_ready' || pd?.kind === 'plan_review' || pd?.kind === 'plan_revise') return 'plan';
+  if (latestAIReview.value || ['running', 'blocked', 'failed'].includes(item.value?.run)) return 'implement';
+  if (waitingForTag.value || item.value?.run === 'verified' || item.value?.tag || ['tagged', 'published'].includes(item.value?.run)) return 'tag';
+  if (latestAIPlan.value) return 'plan';
+  if (latestAISpec.value) return 'specify';
+  return 'specify';
+}
+
+watch(
+  [itemKey, () => scopedDetail.value?.item?.id, () => pendingDecision.value?.kind, needsInputs, waitingForTag, () => !!latestAIReview.value],
+  ([key], [prevKey]) => {
+    if (key !== prevKey) {
+      userPickedStepForKey = '';
+    }
+    if (userPickedStepForKey !== key) {
+      activeStep.value = computeDefaultStep();
+    }
+  },
+  { immediate: true },
+);
+
+function selectStep(stepKey) {
+  userPickedStepForKey = itemKey.value;
+  activeStep.value = stepKey;
+}
 
 function fillFixFromProjection(useSuggestions = false) {
   const inputs = admitInputs.value || {};
@@ -277,12 +464,17 @@ async function run() {
   try {
     const j = await api.runItem(id, pbc);
     toast(id + ' 已发起（实例 ' + j.instance + '）', 'ok');
-    if (key === itemKey.value) fixing.value = false;
+    if (key === itemKey.value) {
+      fixing.value = false;
+      selectStep('implement');
+    }
   } catch (e) {
     toast(e.message, 'err');
-    // 被准入挡下时，直接把「补哪」的表单摊出来，不让用户猜怎么补。
-    // 待确认项挡住的不摊表单：那是 Backlog 里的口径裁决，不是这条工作项缺输入（#159）。
-    if (key === itemKey.value && e.status === 400 && /准入/.test(e.message) && !/待确认项/.test(e.message) && !fixing.value) toggleFix();
+    // 被准入挡下时，直接切到 STEP 0 并把补录表单摊出来。
+    if (key === itemKey.value && e.status === 400 && /准入/.test(e.message) && !/待确认项/.test(e.message)) {
+      selectStep('admit');
+      if (!fixing.value) toggleFix();
+    }
   }
   busy.value = false;
   await refresh();
@@ -334,12 +526,18 @@ async function confirmAdmitAndRun(fromQuick = false) {
       text: fromQuick ? '按建议值确认准入并立即发起执行' : '确认准入信息并立即发起执行',
     }, pbc);
     toast(id + ' 已确认准入并发起执行（实例 ' + j.instance + '）', 'ok');
-    if (key === itemKey.value) fixing.value = false;
+    if (key === itemKey.value) {
+      fixing.value = false;
+      selectStep('implement');
+    }
   } catch (e) {
     toast(e.message, 'err');
-    if (key === itemKey.value && !fixing.value) {
-      fillFixFromProjection(true);
-      fixing.value = true;
+    if (key === itemKey.value) {
+      selectStep('admit');
+      if (!fixing.value) {
+        fillFixFromProjection(true);
+        fixing.value = true;
+      }
     }
   }
   busy.value = false;
@@ -350,48 +548,36 @@ function scrollToSpec() {
   specSectionEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
-function onPipelineStageClick(stage) {
-  if (stage.key === 'admit' && canEditInputs.value) {
-    if (!fixing.value) fillFixFromProjection(true);
-    fixing.value = true;
+function openDoc(doc) {
+  if (!doc) return;
+  const unit = deliveryUnit.value;
+  if (unit) {
+    S.projId = unit.proj;
+    S.pbcId = unit.id;
+  }
+  if (doc.key === 'brd') {
+    S.view = 'brd';
     return;
   }
-  if (['specify', 'clarify', 'plan'].includes(stage.key)) {
-    scrollToSpec();
+  if (['ad', 'prd', 'at'].includes(doc.key)) {
+    S.editArt = doc.key;
+    S.planTab = 'edit';
+    S.view = 'plan';
     return;
   }
-  if (stage.key === 'tag' && waitingForTag.value) {
-    openVerification();
+  if (doc.key === 'backlog') {
+    S.bpTab = 'backlog';
+    S.view = 'build';
   }
 }
 
-function onDecisionAction(key) {
-  if (key === 'admit_and_run') {
-    confirmAdmitAndRun(false);
-    return;
-  }
-  if (key === 'ai_specify') {
-    runAISpecify();
-    return;
-  }
-  if (key === 'ai_plan') {
-    runAIPlan();
-    return;
-  }
-  if (key === 'open_spec') {
-    scrollToSpec();
-    return;
-  }
-  if (key === 'open_assist') {
-    assistOpen.value = true;
-    return;
-  }
-  if (key === 'verify') {
-    openVerification();
-    return;
-  }
-  if (key === 'run') {
-    run();
+async function copyMarkdown(text, label = 'Markdown') {
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(`已复制 ${label}`, 'ok');
+  } catch {
+    toast('复制失败，请手动选中复制', 'warn');
   }
 }
 
@@ -399,11 +585,12 @@ async function runAISpecify() {
   if (aiBusy.value || !canBacklog.value || !item.value) return;
   aiBusy.value = true;
   const { id, pbc } = item.value;
+  const key = itemKey.value;
   try {
     const res = await api.itemAssist(id, { action: 'ai_specify' }, pbc);
-    aiDocTab.value = 'spec';
+    if (key === itemKey.value) selectStep('specify');
     const qCount = res?.questions?.length || 0;
-    toast(`AI（${res.model}）已生成 spec.md${qCount ? ` 并提出 ${qCount} 个待澄清问题` : ''}`, 'ok');
+    toast(`AI（${res.model}）已生成 spec.md${qCount ? `，并提出 ${qCount} 个待澄清问题` : ''}`, 'ok');
     await refresh();
   } catch (e) {
     toast(e.message, 'err');
@@ -417,6 +604,7 @@ async function submitClarifyAnswer(autoPlan = true) {
   if (!answer || aiBusy.value || !canBacklog.value || !item.value) return;
   aiBusy.value = true;
   const { id, pbc } = item.value;
+  const key = itemKey.value;
   try {
     const res = await api.itemAssist(id, {
       action: 'clarify_answer',
@@ -425,7 +613,7 @@ async function submitClarifyAnswer(autoPlan = true) {
     }, pbc);
     clarifyReply.value = '';
     if (res?.planGenerated) {
-      aiDocTab.value = 'plan';
+      if (key === itemKey.value) selectStep('plan');
       toast('澄清决定已落账，AI 已生成方案与任务（plan.md）', 'ok');
     } else {
       toast('澄清决定已落账', 'ok');
@@ -442,9 +630,10 @@ async function runAIPlan() {
   if (aiBusy.value || !canBacklog.value || !item.value) return;
   aiBusy.value = true;
   const { id, pbc } = item.value;
+  const key = itemKey.value;
   try {
     await api.itemAssist(id, { action: 'ai_plan' }, pbc);
-    aiDocTab.value = 'plan';
+    if (key === itemKey.value) selectStep('plan');
     toast('AI 已结合澄清与 AD 架构生成 plan.md 与任务清单', 'ok');
     await refresh();
   } catch (e) {
@@ -458,9 +647,10 @@ async function runAIReview() {
   if (aiBusy.value || !canBacklog.value || !item.value) return;
   aiBusy.value = true;
   const { id, pbc } = item.value;
+  const key = itemKey.value;
   try {
     await api.itemAssist(id, { action: 'ai_review' }, pbc);
-    aiDocTab.value = 'review';
+    if (key === itemKey.value) selectStep('implement');
     toast('AI 已完成 Spec Kit 代码评审（review.md）', 'ok');
     await refresh();
   } catch (e) {
@@ -483,52 +673,136 @@ function openVerification() {
   S.view = 'verify';
 }
 
-function onStatusAction(key) {
-  if (key === 'run') {
-    run();
-    return;
+// 顶部总控条唯一主决策按钮：根据当前待决项与执行态动态给出，避免多处重复按钮。
+const primaryAction = computed(() => {
+  if (!hasWorkflow.value || !item.value) return null;
+  const pd = pendingDecision.value;
+  if (pd?.kind === 'tag' || ((waitingForTag.value || item.value.run === 'verified') && deliveryUnit.value)) {
+    return { key: 'verify', label: '去验证页验收并打 tag', disabled: busy.value };
   }
-  if (key === 'backlog') {
-    S.bpTab = 'backlog';
-    S.view = 'build';
-    return;
+  if (pd?.kind === 'ai_clarify') {
+    return { key: 'focus_clarify', label: '去回答澄清问题', disabled: aiBusy.value };
   }
-  if (key === 'verify') {
+  if (pd?.kind === 'ai_plan_ready' && guidance.value?.modelConfigured && canBacklog.value) {
+    return { key: 'ai_plan', label: aiBusy.value ? 'AI 生成中…' : 'AI 生成方案与任务', disabled: aiBusy.value || busy.value };
+  }
+  if (pd && ['clarification', 'plan_review', 'plan_revise'].includes(pd.kind)) {
+    return { key: 'open_spec', label: pd.actions?.[0]?.label || '查看规格交付', disabled: busy.value };
+  }
+  if (!specFailed.value && ['idea', 'blocked', 'failed'].includes(item.value.run)) {
+    if (pd?.kind === 'admit' && canEditInputs.value && !specCurrent.value && !repair.value) {
+      return { key: 'focus_admit', label: '补齐准入并执行', disabled: busy.value };
+    }
+    return {
+      key: 'run',
+      label: item.value.run === 'idea' ? '发起直通' : '重新发起',
+      disabled: !canStart.value || busy.value,
+    };
+  }
+  return null;
+});
+
+function onPrimaryAction() {
+  const act = primaryAction.value;
+  if (!act || act.disabled) return;
+  if (act.key === 'verify') {
     openVerification();
     return;
   }
-  if (key === 'release') {
-    S.view = 'orch';
+  if (act.key === 'focus_clarify') {
+    selectStep('clarify');
+    return;
+  }
+  if (act.key === 'ai_plan') {
+    runAIPlan();
+    return;
+  }
+  if (act.key === 'open_spec') {
+    scrollToSpec();
+    return;
+  }
+  if (act.key === 'focus_admit') {
+    if (activeStep.value === 'admit' && fixing.value && canStart.value) {
+      confirmAdmitAndRun(false);
+      return;
+    }
+    selectStep('admit');
+    if (!fixing.value) {
+      fillFixFromProjection(true);
+      fixing.value = true;
+    }
+    return;
+  }
+  if (act.key === 'run') {
+    run();
   }
 }
 
-function runText(run) {
+function openSubTask(task) {
+  if (!task) return;
+  S.pbcId = task.pbc;
+  S.itemId = task.id;
+  S.view = 'item';
+}
+
+function ownerText(o) {
+  return WORKER_NAME[o] || o || '待派';
+}
+
+function subTaskBadge(x) {
+  if (x.run === 'verified' || x.st === 'done') return { text: '已完成', cls: 't-ok' };
+  if (x.run === 'failed') return { text: '失败', cls: 't-err' };
+  if (x.run === 'running' || x.st === 'doing') return { text: '执行中', cls: 't-info' };
+  return { text: '待领', cls: 't-gray' };
+}
+
+function runText(runVal) {
   if (waitingForTag.value) return '待打 tag';
-  if (run === 'verified' && item.value.kind !== 'Story') return '已完成';
-  return { idea: '未发起', draft: '未发起', running: '执行中', waiting: '历史待发布', verified: '待打 tag', tagged: '已打 tag', paused: '已介入', blocked: '受阻', failed: '失败', published: '已发布' }[run] || run || '—';
+  if (runVal === 'verified' && item.value.kind !== 'Story') return '已完成';
+  return {
+    idea: '待领',
+    draft: '待领',
+    running: '执行中',
+    waiting: '历史待发布',
+    verified: '待打 tag',
+    tagged: '已打 tag',
+    paused: '已介入',
+    blocked: '受阻',
+    failed: '失败',
+    published: '已发布',
+  }[runVal] || runVal || '—';
 }
-function runCls(run) {
+
+function runCls(runVal) {
   if (waitingForTag.value) return 'cr-state waiting';
-  return 'cr-state ' + (['published', 'running', 'verified', 'tagged', 'paused', 'blocked', 'failed'].includes(run) ? run : 'draft');
+  return 'cr-state ' + (['published', 'running', 'verified', 'tagged', 'paused', 'blocked', 'failed'].includes(runVal) ? runVal : 'draft');
 }
+
 function stepCls(st) {
-  return st === 'done' ? 'done' : st === 'doing' ? 'doing' : st === 'blocked' ? 'blocked' : st.human ? 'human' : '';
+  return st.st === 'done' ? 'done' : st.st === 'doing' ? 'doing' : st.st === 'blocked' ? 'blocked' : st.human ? 'human' : '';
 }
+
 function stepMark(st) {
-  return st === 'done' ? '✓' : st === 'doing' ? '·' : st === 'blocked' ? '!' : st.human ? '你' : '';
+  return st.st === 'done' ? '✓' : st.st === 'doing' ? '⋯' : st.st === 'blocked' ? '!' : st.human ? '人' : '○';
 }
-// 事实类型 → 人可以读懂的一句话。它只是给事实加注释，不新增任何状态。
+
+function formatMs(ms) {
+  if (!ms) return '';
+  return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`;
+}
+
+// 事实类型 → 人可以读懂的一句话。
 function factText(f) {
   return {
     'item.created': '工作项创建',
     'item.updated': '工作项更新',
-    'item.note': '协作对话',
+    'item.note': '协作对话 / Spec 产出',
     'item.admitted': '入口准入放行',
     'item.admit.rejected': '入口准入拒绝',
     'item.admit.inputs': '补准入输入',
     'item.run.started': '发起交付（workflow 已启动）',
     'item.step.done': '一步完成',
-    'item.waiting': '历史发布流程等待记录',
+    'item.waiting': '等待打 tag 门禁',
     'publish.decided': '人的发布决定',
     'item.published': '已发布（打 tag）',
     'item.blocked': '受阻',
@@ -547,13 +821,12 @@ function factText(f) {
   }[f.type] || f.type;
 }
 
-// factDetail 从事实 payload 里取出结论。账本不只记「发生过什么」，
-// 还要能就地核对「到底发生了什么」——测试几条过、digest 是哪个、部署在哪。
 function factDetail(f) {
   const p = f.payload || {};
   switch (f.type) {
     case 'test.run':
-      return `${p.pass}/${p.total} ${p.scope === 'scaffold' ? '脚手架检查通过，业务未验证' : '通过'}` + (p.failures && p.failures.length ? `（${p.failures.join('、')}）` : '');
+      return `${p.pass}/${p.total} ${p.scope === 'scaffold' ? '脚手架检查通过，业务未验证' : '通过'}`
+        + (p.failures && p.failures.length ? `（${p.failures.join('、')}）` : '');
     case 'build.succeeded':
       return p.digest ? String(p.digest).slice(0, 19) + '…' : '';
     case 'deploy.succeeded':
@@ -564,6 +837,8 @@ function factDetail(f) {
       return p.approve ? '同意发布' : '不同意发布';
     case 'item.waiting':
       return p.reason || '';
+    case 'item.note':
+      return p.action ? `${p.action}${p.model ? ' · ' + p.model : ''}` : '';
     default:
       return '';
   }
@@ -588,398 +863,738 @@ function factDetail(f) {
     <button class="btn small" @click="S.view = 'projects'"><span v-html="icon('list', 12)" /> 回到需求池</button>
   </PageHeader>
 
-  <div v-if="err" class="card" style="border-color: var(--line-err)"><div class="small" style="color: var(--err)">{{ err }}</div></div>
-  <div v-else-if="!item" class="card"><div class="empty">这个工作项不在账本里（可能属于另一个交付单元）。</div></div>
+  <div v-if="err" class="card" style="border-color: var(--line-err)">
+    <div class="small" style="color: var(--err)">{{ err }}</div>
+  </div>
+  <div v-else-if="!item" class="card">
+    <div class="empty">这个工作项不在账本里（可能属于另一个交付单元）。</div>
+  </div>
 
   <div v-else class="item-layout" :class="{ 'with-assist': assistOpen }">
     <div class="item-main">
-    <div class="card" style="padding: 11px 13px">
-      <div class="row">
-        <span :class="runCls(item.run)">{{ runText(item.run) }}</span>
-        <span class="small muted">
-          <template v-if="item.run === 'published'">已发布 {{ item.version || '' }}{{ item.tag ? ' · tag ' + item.tag : '' }}</template>
-          <template v-else-if="item.run === 'blocked'">卡在 {{ ((item.steps || [])[item.step] || {}).n || '' }}：{{ item.blocked || '' }}</template>
-          <template v-else-if="item.run === 'failed'">{{ roundFacts.findLast((f) => f.type === 'item.run.failed')?.payload?.reason }}</template>
-          <template v-else-if="hasWorkflow && item.run === 'running'">正在跑，可以随时介入</template>
-        </span>
-        <span class="spacer" style="flex: 1" />
-        <span class="small muted">{{ item.pbc }} · 作者 {{ item.by }}</span>
-      </div>
-      <div v-if="item.source?.kind === 'issue'" class="small" data-testid="item-issue-source">
-        <ItemIssueSource :source="item.source" />
-      </div>
-      <a v-if="scopedDetail?.conversationHref" class="btn small" :href="scopedDetail.conversationHref">在对话台继续</a>
-    </div>
+      <!-- 区域 1：顶部紧凑总控条（状态 + 单元/作者 + 前置文档/模型/架构栈胶囊 + 唯一主操作与快捷动作） -->
+      <div class="card item-control-bar" data-testid="item-control-bar">
+        <div class="icb-top">
+          <div class="icb-identity">
+            <span :class="runCls(item.run)">{{ runText(item.run) }}</span>
+            <span class="small muted">{{ item.pbc }} · 作者 {{ item.by }}</span>
+            <span v-if="item.run === 'published'" class="small muted">
+              · 已发布 {{ item.version || '' }}{{ item.tag ? ' · tag ' + item.tag : '' }}
+            </span>
+            <span v-else-if="item.run === 'tagged' && item.tag" class="small muted">· tag {{ item.tag }}</span>
+            <span v-else-if="item.run === 'blocked'" class="small" style="color: var(--err)">
+              · 卡在 {{ ((item.steps || [])[item.step] || {}).n || '' }}：{{ item.blocked || '' }}
+            </span>
+            <span v-else-if="item.run === 'failed'" class="small" style="color: var(--err)">
+              · {{ roundFacts.findLast((f) => f.type === 'item.run.failed')?.payload?.reason || '本轮执行失败' }}
+            </span>
+            <span v-else-if="hasWorkflow && item.run === 'running'" class="small muted">
+              · 正在执行{{ status?.node ? '（' + status.node + '）' : '' }}
+            </span>
+            <span v-if="item.source?.kind === 'issue'" class="small" data-testid="item-issue-source">
+              <ItemIssueSource :source="item.source" />
+            </span>
+          </div>
 
-    <!-- Spec Kit / 交付阶段进度轨道（#IL1P9Q / #IL1PGB）：全部来自服务端真实投影，支持真实 AI 规格与方案推演。 -->
-    <div v-if="guidance?.pipeline?.length && hasWorkflow" class="card guidance-rail-card" data-testid="item-guidance-pipeline">
-      <div class="ch" style="margin-bottom: 8px; gap: 6px; flex-wrap: wrap">
-        <h3>交付阶段进度</h3>
-        <span class="tag" :class="guidance.modelConfigured ? 't-ok' : 't-gray'" style="font-size: 10px">
-          {{ guidance.modelConfigured ? 'AI · ' + guidance.modelName : '未配置模型' }}
-        </span>
-        <span class="spacer" style="flex: 1" />
-        <button
-          v-if="guidance.modelConfigured && canBacklog"
-          type="button"
-          class="btn small"
-          :class="{ primary: !latestAISpec }"
-          data-testid="btn-ai-specify"
-          :disabled="aiBusy || busy"
-          @click="runAISpecify"
-        >{{ aiBusy ? 'AI 推演中…' : (latestAISpec ? '重新 AI 推演规格' : 'AI 生成 Spec 与澄清') }}</button>
-        <button
-          v-if="guidance.modelConfigured && canBacklog && latestAISpec"
-          type="button"
-          class="btn small"
-          data-testid="btn-ai-plan"
-          :disabled="aiBusy || busy"
-          @click="runAIPlan"
-        >{{ aiBusy ? 'AI 推演中…' : 'AI 生成方案' }}</button>
-        <button
-          v-if="guidance.modelConfigured && canBacklog"
-          type="button"
-          class="btn small"
-          data-testid="btn-ai-review"
-          :disabled="aiBusy || busy"
-          @click="runAIReview"
-        >{{ aiBusy ? 'AI 评审中…' : (latestAIReview ? '重新 AI 代码评审' : 'AI 代码评审') }}</button>
-        <div v-if="guidance.docs?.length" class="row wrap" style="gap: 5px">
-          <span
-            v-for="doc in guidance.docs"
-            :key="doc.key"
-            class="tag"
-            :class="doc.ready ? 't-ok' : 't-gray'"
-            style="font-size: 10px"
-            :title="doc.ready ? doc.label + ' ' + doc.version : doc.label + ' 暂无版本'"
-          >{{ doc.key.toUpperCase() }} {{ doc.ready ? doc.version : '待建' }}</span>
-        </div>
-      </div>
-      <div class="guidance-rail">
-        <button
-          v-for="st in guidance.pipeline"
-          :key="st.key"
-          type="button"
-          class="guidance-stage"
-          :class="st.status"
-          :data-stage="st.key"
-          @click="onPipelineStageClick(st)"
-        >
-          <span class="gs-top">
-            <span>STEP {{ st.index }}</span>
-            <span>{{ st.status === 'done' ? '✓' : st.status === 'waiting' ? '●' : st.status === 'running' ? '⋯' : st.status === 'blocked' ? '!' : '' }}</span>
-          </span>
-          <span class="gs-name">{{ st.label }}</span>
-          <span class="gs-sum">{{ st.summary }}</span>
-        </button>
-      </div>
-      <div
-        v-if="guidance.stackNotice?.message"
-        class="small stack-notice"
-        :class="{ ready: !guidance.stackNotice.mismatch }"
-        data-testid="ad-stack-notice"
-      >
-        <b>{{ guidance.stackNotice.mismatch ? '架构栈说明：' : '架构栈已就绪：' }}</b>{{ guidance.stackNotice.message }}
-      </div>
-    </div>
-
-    <!-- 非准入类待你决策引导卡（AI Clarify / Plan / Tag / 受阻介入），一眼明确当前该做什么。 -->
-    <div
-      v-if="pendingDecision && pendingDecision.kind !== 'admit'"
-      class="card decision-banner"
-      data-testid="item-pending-decision"
-    >
-      <div class="row wrap" style="gap: 8px; align-items: center; margin-bottom: 6px">
-        <span class="tag t-warn">待你决策 · {{ pendingDecision.stage }}</span>
-        <b>{{ pendingDecision.title }}</b>
-      </div>
-      <div class="small muted" style="margin-bottom: 8px">{{ pendingDecision.summary }}</div>
-      <ul v-if="pendingDecision.questions?.length" class="admit-list" style="margin-bottom: 8px">
-        <li v-for="q in pendingDecision.questions" :key="q.key"><b>{{ q.key }}：</b>{{ q.prompt }}</li>
-      </ul>
-      <div v-if="pendingDecision.kind === 'ai_clarify' && canBacklog" class="clarify-box">
-        <textarea
-          v-model="clarifyReply"
-          rows="3"
-          :disabled="aiBusy"
-          placeholder="逐条回复你的业务拍板意见（例如：1. 按推荐方案执行；2. 首版固定阈值，二期再做可配置）…"
-        />
-        <div class="row wrap" style="gap: 8px; margin-top: 6px">
-          <button
-            type="button"
-            class="btn small primary"
-            data-testid="submit-clarify-and-plan"
-            :disabled="aiBusy || !clarifyReply.trim()"
-            @click="submitClarifyAnswer(true)"
-          >{{ aiBusy ? 'AI 正在结合澄清生成方案…' : '提交澄清回答并让 AI 生成方案' }}</button>
-          <button
-            type="button"
-            class="btn small"
-            :disabled="aiBusy || !clarifyReply.trim()"
-            @click="submitClarifyAnswer(false)"
-          >仅保存澄清回答</button>
-          <button type="button" class="btn small ghost" @click="assistOpen = true">在协作抽屉细聊</button>
-        </div>
-      </div>
-      <div v-else class="row wrap" style="gap: 8px">
-        <button
-          v-for="act in pendingDecision.actions || []"
-          :key="act.key"
-          type="button"
-          class="btn small"
-          :class="{ primary: act.primary }"
-          :disabled="busy || aiBusy"
-          @click="onDecisionAction(act.key)"
-        >{{ act.label }}</button>
-      </div>
-    </div>
-
-    <!-- AI 产出的 Spec Kit 文档（spec.md / plan.md / review.md）真实展示区 -->
-    <div v-if="latestAISpec || latestAIPlan || latestAIReview" class="card ai-docs-card" data-testid="item-ai-speckit-docs">
-      <div class="ch" style="margin-bottom: 8px; gap: 6px">
-        <h3>AI Spec Kit 文档</h3>
-        <button
-          v-if="latestAISpec"
-          type="button"
-          class="btn small"
-          :class="{ primary: aiDocTab === 'spec' }"
-          @click="aiDocTab = 'spec'"
-        >spec.md</button>
-        <button
-          v-if="latestAIPlan"
-          type="button"
-          class="btn small"
-          :class="{ primary: aiDocTab === 'plan' }"
-          @click="aiDocTab = 'plan'"
-        >plan.md & tasks.md</button>
-        <button
-          v-if="latestAIReview"
-          type="button"
-          class="btn small"
-          :class="{ primary: aiDocTab === 'review' }"
-          @click="aiDocTab = 'review'"
-        >review.md</button>
-        <span class="spacer" style="flex: 1" />
-        <span v-if="aiDocTab === 'spec' && latestAISpec" class="small muted">
-          模型 {{ latestAISpec.model }} · {{ latestAISpec.tokens }} tok · {{ (latestAISpec.ms / 1000).toFixed(1) }}s
-        </span>
-        <span v-else-if="aiDocTab === 'plan' && latestAIPlan" class="small muted">
-          模型 {{ latestAIPlan.model }} · {{ latestAIPlan.tokens }} tok · {{ (latestAIPlan.ms / 1000).toFixed(1) }}s
-        </span>
-        <span v-else-if="aiDocTab === 'review' && latestAIReview" class="small muted">
-          模型 {{ latestAIReview.model }} · {{ latestAIReview.tokens }} tok · {{ (latestAIReview.ms / 1000).toFixed(1) }}s
-        </span>
-      </div>
-      <div
-        v-if="aiDocTab === 'spec' && latestAISpec"
-        class="pv ai-doc-body"
-        v-html="md2html(latestAISpec.text)"
-      />
-      <div
-        v-else-if="aiDocTab === 'plan' && latestAIPlan"
-        class="pv ai-doc-body"
-        v-html="md2html(latestAIPlan.text)"
-      />
-      <div
-        v-else-if="aiDocTab === 'review' && latestAIReview"
-        class="pv ai-doc-body"
-        v-html="md2html(latestAIReview.text)"
-      />
-    </div>
-
-    <ItemStatus v-if="status" :status="status" :busy="busy" :can-run="canStart" @action="onStatusAction" />
-
-    <div v-if="repair" class="card">
-      <div class="ch"><h3>缺陷 {{ repair.defect }} · 验收项 {{ repair.check }}</h3></div>
-      <div v-for="accept in repairInputs?.accept || []" :key="accept" class="small">{{ accept }}</div>
-      <div v-if="repair.sourceItem" class="small muted">准入数据和责任人来源于工作项 {{ repair.sourceItem }}。</div>
-      <template v-if="repairCode">
-        <p class="small muted">失败提交 {{ repairCode.failureCommit }} · 失败判定 #{{ repairCode.decisionSeq }}</p>
-        <p class="small">复现步骤 {{ repairCode.steps || '未记录' }}</p>
-        <p class="small">实现位置 <code>{{ repairCode.implementation || '判不了' }}</code>
-          <template v-if="repairCode.test"> · 场景测试 <code>{{ repairCode.test }}</code></template>
-        </p>
-        <p class="small muted">当前基线 {{ codeBase.commit }} · 代码 {{ codeBase.code }} · 草稿 {{ codeBase.draft || '无' }}</p>
-        <p v-if="specCurrent?.codeChange" class="small muted">本轮确认的补丁 {{ specCurrent.codeChange.draft }}
-          <template v-if="specCurrent.codeChange.paths?.length"> · {{ specCurrent.codeChange.paths.join('、') }}</template>
-        </p>
-        <div v-if="canBuild && repairCode.current && ['idea', 'blocked', 'failed'].includes(item.run)" class="row wrap">
-          <button type="button" class="btn small" :disabled="busy" @click="openCode">打开代码编辑器</button>
-          <button type="button" class="btn small primary" :disabled="busy || !canConfirmPatch" @click="confirmPatch">确认修复补丁</button>
-        </div>
-        <p v-if="!patchReady && item.run === 'idea'" class="small muted">DA 保存代码草稿并确认补丁后可发起修复。</p>
-      </template>
-    </div>
-
-    <!-- 入口准入：放行了但软项没补 → 黄条（别把自己卡死，也别假装五项全判过） -->
-    <div v-if="admit && admit.st === 'admitted' && waivers.length" class="ws warn" style="margin-bottom: 11px">
-      <div class="ws-h">
-        <span v-html="icon('alert')" /> 准入放行，但这两项还没补齐（waiver）
-      </div>
-      <ul class="admit-list">
-        <li v-for="(w, i) in waivers" :key="i">{{ w }}</li>
-      </ul>
-      <div class="small muted">放行不等于判过：这些是软项，不挡发起，但会一直挂在账本上，直到补上。</div>
-    </div>
-
-    <!-- 规格评审另查每个业务字段是否在数据范围内，补录入口要在评审前就可用。 -->
-    <div v-if="needsInputs || guidancePendingAdmit || (canEditInputs && specInputsEditable)" class="gate" style="flex-direction: column; align-items: stretch; gap: 8px">
-      <div class="row" style="gap: 8px; align-items: center">
-        <span v-html="icon('lock')" />
-        <b v-if="needsInputs && repair">发起修复前需补准入输入</b>
-        <b v-else-if="needsInputs">入口准入没过 · {{ admit.at }} 由 {{ admit.by }} 判</b>
-        <b v-else-if="guidancePendingAdmit">{{ pendingDecision.title }}</b>
-        <b v-else>准入输入</b>
-        <span class="spacer" style="flex: 1" />
-        <button v-if="canEditInputs" class="btn small" :disabled="busy || !scopedDetail" @click="toggleFix">{{ fixing ? '收起补录' : '补输入' }}</button>
-      </div>
-      <div v-if="guidancePendingAdmit && pendingDecision?.summary" class="small muted">{{ pendingDecision.summary }}</div>
-      <ul v-if="displayRejectLines.length" class="admit-list">
-        <li v-for="(r, i) in displayRejectLines" :key="i">{{ r }}</li>
-      </ul>
-      <div v-if="!canBacklog" class="small muted">补录准入输入需要工作台会话。</div>
-      <div v-else-if="!canEditInputs" class="small muted">本轮准入输入已锁定。</div>
-      <div v-else-if="specInputsEditable" class="small muted">规格中的字段须纳入声明的数据范围，DA 才能确认方案。</div>
-      <div v-if="fixing && canEditInputs" class="admit-fix">
-        <div v-if="!specInputsEditable" class="small muted">核对下方预填值后，点击「确认并立即发起执行」将一次落账并启动交付；也可仅点击「补进账本」保存。</div>
-        <div v-if="inputSummaryLimited" class="small muted">账本摘要每项最多显示 20 条。修改范围或口径时，请填写要保留的完整列表。</div>
-        <label>验收口径（每行一条，写成「当……则……」）
-          <textarea v-model="fix.accept" rows="2" placeholder="当业主提交缴费单，则应生成幂等键且重复提交不重复入账" /></label>
-        <div v-if="suggestedData.length" class="suggest-box">
-          <div class="small muted" style="margin-bottom: 4px">从当前工作项与单元文档识别的候选数据范围（点击即可勾选加入）：</div>
-          <div class="row wrap" style="gap: 5px">
+          <div class="icb-actions">
             <button
-              v-for="tb in suggestedData"
-              :key="tb"
+              v-if="primaryAction"
               type="button"
-              class="btn small suggest-chip"
-              :class="{ on: selectedDataSet.has(tb) }"
-              @click="toggleSuggestedData(tb)"
-            >{{ selectedDataSet.has(tb) ? '✓ ' : '+ ' }}{{ tb }}</button>
+              class="btn small primary"
+              data-testid="item-primary-action"
+              :disabled="primaryAction.disabled"
+              @click="onPrimaryAction"
+            >
+              <span v-if="primaryAction.key === 'run'" v-html="icon('play', 11)" />
+              {{ primaryAction.label }}
+            </button>
+            <button
+              v-if="hasWorkflow && guidance?.modelConfigured && canBacklog"
+              type="button"
+              class="btn small"
+              data-testid="btn-ai-specify"
+              :disabled="aiBusy || busy"
+              @click="runAISpecify"
+            >{{ aiBusy ? 'AI 推演中…' : (latestAISpec ? '重生成 Spec' : 'AI 生成 Spec') }}</button>
+            <button
+              v-if="hasWorkflow && guidance?.modelConfigured && canBacklog"
+              type="button"
+              class="btn small"
+              data-testid="btn-ai-review"
+              :disabled="aiBusy || busy"
+              @click="runAIReview"
+            >{{ aiBusy ? 'AI 评审中…' : 'AI 代码评审' }}</button>
+            <button
+              type="button"
+              class="btn small"
+              :class="{ ok: assistOpen }"
+              @click="assistOpen = !assistOpen"
+            >协作抽屉<template v-if="notes.length"> ({{ notes.length }})</template></button>
+            <a
+              v-if="gitlabSpecsUrl"
+              :href="gitlabSpecsUrl"
+              target="_blank"
+              rel="noopener"
+              class="btn small gitlab-pill"
+              data-testid="item-gitlab-specs-link"
+              :title="`在 GitLab 查看本工作项 specs/${item.id} 过程产物`"
+            >
+              <span v-html="icon('git', 11)" />
+              <span>GitLab specs/{{ item.id }} ↗</span>
+            </a>
+            <a v-if="scopedDetail?.conversationHref" class="btn small ghost" :href="scopedDetail.conversationHref">对话台</a>
           </div>
         </div>
-        <label>数据范围（库表 / 字段，逗号或换行分隔）
-          <input v-model="fix.data" placeholder="fee.bill.amount, fee.bill.due_date" /></label>
-        <div class="row" style="gap: 8px">
-          <label style="flex: 1">验收人<input v-model="fix.acceptBy" placeholder="BA 业务" /></label>
-          <label style="flex: 1">合规背责人<input v-model="fix.complyBy" placeholder="SA 系统" /></label>
+
+        <div class="icb-meta">
+          <div v-if="guidance?.docs?.length" class="icb-docs" aria-label="前置上下文文档">
+            <button
+              v-for="doc in guidance.docs"
+              :key="doc.key"
+              type="button"
+              class="doc-pill"
+              :class="doc.ready ? 'ready' : 'missing'"
+              :title="doc.ready ? `${doc.label} ${doc.version}（点击查看/编辑）` : `${doc.label} 待建（点击补充）`"
+              @click="openDoc(doc)"
+            >
+              <span class="doc-pill-k">{{ doc.key.toUpperCase() }}</span>
+              <span class="doc-pill-v">{{ doc.ready ? doc.version : '待建' }}</span>
+            </button>
+          </div>
+          <span class="spacer" />
+          <div class="icb-badges">
+            <span
+              v-if="guidance"
+              class="tag"
+              :class="guidance.modelConfigured ? 't-ok' : 't-gray'"
+              style="font-size: 10px"
+            >{{ guidance.modelConfigured ? 'AI · ' + guidance.modelName : '未配置模型' }}</span>
+            <span
+              v-if="guidance?.stackNotice?.message"
+              class="tag stack-pill"
+              :class="guidance.stackNotice.mismatch ? 't-warn' : 't-ok'"
+              :title="guidance.stackNotice.message"
+              data-testid="ad-stack-notice"
+            >{{ stackChipLabel }}</span>
+            <span v-if="status?.readOnly" class="tag t-warn" style="font-size: 10px">历史只读</span>
+          </div>
         </div>
-        <div class="row wrap" style="gap: 6px">
+      </div>
+
+      <!-- 软项放行 waiver 黄条（仅存在 waiver 时出现） -->
+      <div v-if="admit && admit.st === 'admitted' && waivers.length" class="ws warn compact-waiver">
+        <div class="ws-h">
+          <span v-html="icon('alert')" /> 准入放行，以下软项未补齐（waiver）
+        </div>
+        <ul class="admit-list">
+          <li v-for="(w, i) in waivers" :key="i">{{ w }}</li>
+        </ul>
+      </div>
+
+      <!-- 缺陷修复上下文卡片（仅缺陷修复项出现） -->
+      <div v-if="repair" class="card compact-card">
+        <div class="ch"><h3>缺陷 {{ repair.defect }} · 验收项 {{ repair.check }}</h3></div>
+        <div v-for="accept in repairInputs?.accept || []" :key="accept" class="small">{{ accept }}</div>
+        <div v-if="repair.sourceItem" class="small muted">准入数据和责任人来源于工作项 {{ repair.sourceItem }}。</div>
+        <template v-if="repairCode">
+          <p class="small muted">失败提交 {{ repairCode.failureCommit }} · 失败判定 #{{ repairCode.decisionSeq }}</p>
+          <p class="small">复现步骤 {{ repairCode.steps || '未记录' }}</p>
+          <p class="small">实现位置 <code>{{ repairCode.implementation || '判不了' }}</code>
+            <template v-if="repairCode.test"> · 场景测试 <code>{{ repairCode.test }}</code></template>
+          </p>
+          <p class="small muted">当前基线 {{ codeBase.commit }} · 代码 {{ codeBase.code }} · 草稿 {{ codeBase.draft || '无' }}</p>
+          <p v-if="specCurrent?.codeChange" class="small muted">本轮确认的补丁 {{ specCurrent.codeChange.draft }}
+            <template v-if="specCurrent.codeChange.paths?.length"> · {{ specCurrent.codeChange.paths.join('、') }}</template>
+          </p>
+          <div v-if="canBuild && repairCode.current && ['idea', 'blocked', 'failed'].includes(item.run)" class="row wrap" style="gap: 6px; margin-top: 6px">
+            <button type="button" class="btn small" :disabled="busy" @click="openCode">打开代码编辑器</button>
+            <button type="button" class="btn small primary" :disabled="busy || !canConfirmPatch" @click="confirmPatch">确认修复补丁</button>
+          </div>
+          <p v-if="!patchReady && item.run === 'idea'" class="small muted">DA 保存代码草稿并确认补丁后可发起修复。</p>
+        </template>
+      </div>
+
+      <!-- 非代码执行类 Task 提示 -->
+      <div v-if="!hasWorkflow" class="card compact-card">
+        <div class="ch"><span v-html="icon('doc')" /><h3>这类项不跑代码链路</h3></div>
+        <div class="small muted">它推进的是制品或配置，不是软件交付。</div>
+      </div>
+
+      <!-- 区域 2：可点击 STEP 0 ~ STEP 5 阶段导航 + 统一阶段详情面板 -->
+      <div v-else class="card step-workbench" data-testid="item-guidance-pipeline">
+        <div class="step-tablist" role="tablist" aria-label="交付阶段导航">
           <button
-            v-if="hasWorkflow && canStart && ['idea', 'blocked', 'failed'].includes(item.run) && !specCurrent"
+            v-for="st in pipelineStages"
+            :key="st.key"
             type="button"
-            class="btn primary small"
-            data-testid="confirm-admit-and-run"
-            :disabled="busy"
-            @click="confirmAdmitAndRun(false)"
-          >确认并立即发起执行</button>
-          <button class="btn small" :class="{ primary: !(hasWorkflow && canStart && ['idea', 'blocked', 'failed'].includes(item.run) && !specCurrent) }" :disabled="busy" @click="submitFix">补进账本</button>
-          <button type="button" class="btn small ghost" @click="assistOpen = true">在协作抽屉沟通</button>
+            role="tab"
+            :aria-selected="activeStep === st.key"
+            :data-stage="st.key"
+            :data-testid="'step-tab-' + st.key"
+            class="step-tab"
+            :class="[st.status, { active: activeStep === st.key }]"
+            @click="selectStep(st.key)"
+          >
+            <span class="st-top">
+              <span class="st-idx">STEP {{ st.index }}</span>
+              <span class="st-mark">{{ st.status === 'done' ? '✓' : st.status === 'waiting' ? '●' : st.status === 'running' ? '⋯' : st.status === 'blocked' ? '!' : '○' }}</span>
+            </span>
+            <span class="st-name">{{ st.label }}</span>
+            <span class="st-foot">
+              <span class="st-sum" :title="st.summary">{{ st.summary }}</span>
+              <span
+                v-if="stageArtifactTag(st.key)"
+                class="tag st-artifact"
+                :class="stageArtifactTag(st.key).cls"
+              >{{ stageArtifactTag(st.key).text }}</span>
+            </span>
+          </button>
+        </div>
+
+        <div class="step-panel" role="tabpanel" data-testid="item-step-panel">
+          <!-- STEP 0 · 准入预检 -->
+          <template v-if="activeStep === 'admit'">
+            <div class="sp-head">
+              <h4>STEP 0 · 准入预检（5 项核查）</h4>
+              <span
+                class="tag"
+                :class="needsInputs || guidancePendingAdmit ? 't-warn' : (admit?.st === 'admitted' || pipelineStages[0]?.status === 'done' ? 't-ok' : 't-gray')"
+                style="font-size: 10px"
+              >{{ needsInputs || guidancePendingAdmit ? '待补齐硬项' : (admit?.st === 'admitted' || pipelineStages[0]?.status === 'done' ? '准入已通过' : '待核查') }}</span>
+              <span class="spacer" />
+              <button
+                v-if="canEditInputs && !needsInputs && !guidancePendingAdmit"
+                type="button"
+                class="btn small"
+                :disabled="busy || !scopedDetail"
+                @click="toggleFix"
+              >{{ fixing ? '收起表单' : '编辑准入输入' }}</button>
+            </div>
+
+            <div class="admit-checks-grid" data-testid="admit-checklist">
+              <div v-for="chk in admitChecklist" :key="chk.key" class="admit-chk" :class="chk.state">
+                <div class="ac-top">
+                  <span class="ac-ico">{{ chk.state === 'pass' ? '✓' : chk.state === 'fail' ? '✕' : chk.state === 'warn' ? '!' : '?' }}</span>
+                  <b>{{ chk.label }}</b>
+                  <span class="tag t-gray" style="font-size: 8.5px">{{ chk.hard ? '硬' : '软' }}</span>
+                </div>
+                <div class="ac-detail" :title="chk.detail">{{ chk.detail }}</div>
+              </div>
+            </div>
+
+            <div
+              v-if="needsInputs || guidancePendingAdmit || fixing || (canEditInputs && specInputsEditable)"
+              class="gate"
+              style="flex-direction: column; align-items: stretch; gap: 8px; margin-top: 10px"
+            >
+              <div class="row" style="gap: 8px; align-items: center">
+                <span v-html="icon('lock')" />
+                <b v-if="needsInputs && repair">发起修复前需补准入输入</b>
+                <b v-else-if="needsInputs">入口准入没过 · {{ admit.at }} 由 {{ admit.by }} 判</b>
+                <b v-else-if="guidancePendingAdmit">{{ pendingDecision.title }}</b>
+                <b v-else>准入输入</b>
+                <span class="spacer" style="flex: 1" />
+                <button v-if="canEditInputs" class="btn small" :disabled="busy || !scopedDetail" @click="toggleFix">
+                  {{ fixing ? '收起补录' : '补输入' }}
+                </button>
+              </div>
+              <div v-if="guidancePendingAdmit && pendingDecision?.summary" class="small muted">{{ pendingDecision.summary }}</div>
+              <ul v-if="displayRejectLines.length" class="admit-list">
+                <li v-for="(r, i) in displayRejectLines" :key="i">{{ r }}</li>
+              </ul>
+              <div v-if="!canBacklog" class="small muted">补录准入输入需要工作台会话。</div>
+              <div v-else-if="!canEditInputs" class="small muted">本轮准入输入已锁定。</div>
+              <div v-else-if="specInputsEditable" class="small muted">规格中的字段须纳入声明的数据范围，DA 才能确认方案。</div>
+
+              <div v-if="fixing && canEditInputs" class="admit-fix">
+                <div v-if="!specInputsEditable" class="small muted">
+                  核对下方预填值后，点击「确认并立即发起执行」将一次落账并启动交付；也可仅点击「补进账本」保存并重判。
+                </div>
+                <div v-if="inputSummaryLimited" class="small muted">账本摘要每项最多显示 20 条。修改范围或口径时，请填写要保留的完整列表。</div>
+                <label>验收口径（每行一条，写成「当……则……」）
+                  <textarea v-model="fix.accept" rows="2" placeholder="当业主提交缴费单，则应生成幂等键且重复提交不重复入账" />
+                </label>
+                <div v-if="suggestedData.length" class="suggest-box">
+                  <div class="small muted" style="margin-bottom: 4px">从当前工作项与单元文档识别的候选数据范围（点击即可勾选加入）：</div>
+                  <div class="row wrap" style="gap: 5px">
+                    <button
+                      v-for="tb in suggestedData"
+                      :key="tb"
+                      type="button"
+                      class="btn small suggest-chip"
+                      :class="{ on: selectedDataSet.has(tb) }"
+                      @click="toggleSuggestedData(tb)"
+                    >{{ selectedDataSet.has(tb) ? '✓ ' : '+ ' }}{{ tb }}</button>
+                  </div>
+                </div>
+                <label>数据范围（库表 / 字段，逗号或换行分隔）
+                  <input v-model="fix.data" placeholder="fee.bill.amount, fee.bill.due_date" />
+                </label>
+                <div class="row" style="gap: 8px">
+                  <label style="flex: 1">验收人<input v-model="fix.acceptBy" placeholder="BA 业务" /></label>
+                  <label style="flex: 1">合规背责人<input v-model="fix.complyBy" placeholder="SA 系统" /></label>
+                </div>
+                <div class="row wrap" style="gap: 6px">
+                  <button
+                    v-if="hasWorkflow && canStart && ['idea', 'blocked', 'failed'].includes(item.run) && !specCurrent"
+                    type="button"
+                    class="btn primary small"
+                    data-testid="confirm-admit-and-run"
+                    :disabled="busy"
+                    @click="confirmAdmitAndRun(false)"
+                  >确认并立即发起执行</button>
+                  <button
+                    class="btn small"
+                    :class="{ primary: !(hasWorkflow && canStart && ['idea', 'blocked', 'failed'].includes(item.run) && !specCurrent) }"
+                    :disabled="busy"
+                    @click="submitFix"
+                  >补进账本</button>
+                  <button type="button" class="btn small ghost" @click="assistOpen = true">在协作抽屉沟通</button>
+                </div>
+              </div>
+            </div>
+
+            <div v-else-if="admitInputs.accept?.length || admitInputs.data?.length" class="admit-summary-box">
+              <div v-if="admitInputs.accept?.length" class="small">
+                <b>验收口径：</b>{{ admitInputs.accept.join('；') }}
+              </div>
+              <div v-if="admitInputs.data?.length" class="small muted">
+                <b>数据范围：</b><code>{{ admitInputs.data.join(', ') }}</code>
+                <template v-if="admitInputs.acceptBy || admitInputs.complyBy">
+                  · 验收人 {{ admitInputs.acceptBy || '—' }} · 合规背责人 {{ admitInputs.complyBy || '—' }}
+                </template>
+              </div>
+            </div>
+          </template>
+
+          <!-- STEP 1 · Specify 规格 -->
+          <template v-else-if="activeStep === 'specify'">
+            <template v-if="latestAISpec">
+              <div class="sp-head">
+                <h4>STEP 1 · spec.md（AI 规格文档）</h4>
+                <span class="small muted">
+                  {{ latestAISpec.model }} · {{ latestAISpec.tokens }} tok · {{ formatMs(latestAISpec.ms) }}<template v-if="latestAISpec.at"> · {{ latestAISpec.at }}</template>
+                </span>
+                <span class="spacer" />
+                <button type="button" class="btn small" @click="copyMarkdown(latestAISpec.text, 'spec.md')">复制 Markdown</button>
+                <button
+                  v-if="guidance?.modelConfigured && canBacklog"
+                  type="button"
+                  class="btn small"
+                  :disabled="aiBusy || busy"
+                  @click="runAISpecify"
+                >{{ aiBusy ? 'AI 生成中…' : '重新生成 spec.md' }}</button>
+              </div>
+              <div
+                v-if="pendingDecision?.kind === 'ai_clarify'"
+                class="inline-callout warn"
+              >
+                <span>AI 提出了 <b>{{ pendingDecision.questions?.length || 0 }}</b> 个待澄清问题，回答后即可自动生成方案。</span>
+                <button type="button" class="btn small primary" @click="selectStep('clarify')">前往 STEP 2 回答澄清 →</button>
+              </div>
+              <div class="pv step-md-body" data-testid="item-ai-speckit-docs" v-html="md2html(latestAISpec.text)" />
+            </template>
+
+            <template v-else-if="specCurrent?.docs?.spec">
+              <div class="sp-head">
+                <h4>STEP 1 · spec.md（结构化规格）</h4>
+                <span class="spacer" />
+                <button type="button" class="btn small" @click="copyMarkdown(specCurrent.docs.spec, 'spec.md')">复制 Markdown</button>
+              </div>
+              <div class="pv step-md-body" v-html="md2html(specCurrent.docs.spec)" />
+            </template>
+
+            <div v-else class="sp-empty">
+              <div class="sp-empty-title">尚未生成工作项级 spec.md</div>
+              <div class="small muted">
+                当前采用单元级 <b>PRD / AD / Backlog</b> 口径推进交付。你可以让 AI 结合 BRD、AD 架构与本工作项上下文，立即产出可审阅的 <code>spec.md</code> 与业务澄清问题。
+              </div>
+              <div class="row wrap" style="gap: 8px; margin-top: 10px">
+                <button
+                  v-if="guidance?.modelConfigured && canBacklog"
+                  type="button"
+                  class="btn small primary"
+                  :disabled="aiBusy || busy"
+                  @click="runAISpecify"
+                >{{ aiBusy ? 'AI 正在生成 spec.md…' : '立即用 AI 生成 spec.md' }}</button>
+                <span v-else class="tag t-gray">当前未配置大模型，暂不可自动生成 spec.md</span>
+                <button type="button" class="btn small" @click="openDoc({ key: 'prd' })">查看单元 PRD</button>
+                <button type="button" class="btn small" @click="openDoc({ key: 'ad' })">查看单元 AD</button>
+              </div>
+            </div>
+          </template>
+
+          <!-- STEP 2 · Clarify 澄清 -->
+          <template v-else-if="activeStep === 'clarify'">
+            <div class="sp-head">
+              <h4>STEP 2 · Clarify 业务澄清</h4>
+              <span
+                class="tag"
+                :class="pendingDecision?.kind === 'ai_clarify' || pendingDecision?.kind === 'clarification' ? 't-warn' : 't-ok'"
+                style="font-size: 10px"
+              >{{ pendingDecision?.kind === 'ai_clarify' || pendingDecision?.kind === 'clarification' ? '待你拍板' : '口径无阻塞' }}</span>
+              <span class="spacer" />
+              <button type="button" class="btn small" @click="assistOpen = true">在协作抽屉补充说明</button>
+            </div>
+
+            <div
+              v-if="pendingDecision?.kind === 'ai_clarify'"
+              class="clarify-active-box"
+              data-testid="item-pending-decision"
+            >
+              <div class="small" style="font-weight: 600; margin-bottom: 4px">{{ pendingDecision.title }}</div>
+              <div class="small muted" style="margin-bottom: 8px">{{ pendingDecision.summary }}</div>
+              <ul v-if="pendingDecision.questions?.length" class="admit-list" style="margin-bottom: 8px">
+                <li v-for="q in pendingDecision.questions" :key="q.key"><b>{{ q.key }}：</b>{{ q.prompt }}</li>
+              </ul>
+              <div v-if="canBacklog" class="clarify-box">
+                <textarea
+                  v-model="clarifyReply"
+                  rows="3"
+                  :disabled="aiBusy"
+                  placeholder="逐条回复你的业务拍板意见（例如：1. 按推荐方案执行；2. 首版固定阈值，二期再做可配置）…"
+                />
+                <div class="row wrap" style="gap: 8px; margin-top: 6px">
+                  <button
+                    type="button"
+                    class="btn small primary"
+                    data-testid="submit-clarify-and-plan"
+                    :disabled="aiBusy || !clarifyReply.trim()"
+                    @click="submitClarifyAnswer(true)"
+                  >{{ aiBusy ? 'AI 正在结合澄清生成方案…' : '提交澄清回答并让 AI 生成方案' }}</button>
+                  <button
+                    type="button"
+                    class="btn small"
+                    :disabled="aiBusy || !clarifyReply.trim()"
+                    @click="submitClarifyAnswer(false)"
+                  >仅保存澄清回答</button>
+                </div>
+              </div>
+            </div>
+
+            <div v-else-if="pendingDecision?.kind === 'clarification'" class="clarify-active-box" data-testid="item-pending-decision">
+              <div class="small" style="font-weight: 600; margin-bottom: 4px">{{ pendingDecision.title }}</div>
+              <div class="small muted" style="margin-bottom: 8px">{{ pendingDecision.summary }}</div>
+              <ul v-if="pendingDecision.questions?.length" class="admit-list" style="margin-bottom: 8px">
+                <li v-for="q in pendingDecision.questions" :key="q.key"><b>{{ q.key }}：</b>{{ q.prompt }}</li>
+              </ul>
+              <button type="button" class="btn small primary" @click="scrollToSpec">去规格交付面板补齐澄清项</button>
+            </div>
+
+            <div v-else class="inline-callout ok">
+              <span>当前业务口径无澄清阻塞{{ clarifyAnswers.length ? `，已记录 ${clarifyAnswers.length} 条澄清决策` : '' }}。</span>
+              <button
+                v-if="!latestAISpec && guidance?.modelConfigured && canBacklog"
+                type="button"
+                class="btn small"
+                :disabled="aiBusy || busy"
+                @click="runAISpecify"
+              >用 AI 检查并生成 Spec</button>
+            </div>
+
+            <div v-if="clarifyHistory.length" class="clarify-timeline">
+              <div class="small muted" style="margin-bottom: 6px; font-weight: 600">历史澄清记录（{{ clarifyHistory.length }} 条）</div>
+              <div v-for="(n, idx) in clarifyHistory" :key="(n.seq || idx) + '-' + n.action" class="clarify-entry" :class="n.kind">
+                <div class="ce-head">
+                  <span class="tag" :class="n.action === 'clarify_answer' ? 't-ok' : 't-info'" style="font-size: 9px">
+                    {{ n.action === 'clarify_answer' ? '业务拍板' : 'AI 提问' }}
+                  </span>
+                  <span class="small muted">{{ n.by || n.model || '系统' }} · {{ n.at || '' }}</span>
+                </div>
+                <ul v-if="n.action === 'ai_specify' && n.questions?.length" class="admit-list" style="margin-top: 4px">
+                  <li v-for="(q, qi) in n.questions" :key="qi"><b>Q{{ qi + 1 }}：</b>{{ q }}</li>
+                </ul>
+                <div v-else class="small" style="white-space: pre-wrap; margin-top: 4px">{{ n.text }}</div>
+              </div>
+            </div>
+          </template>
+
+          <!-- STEP 3 · Plan & Tasks -->
+          <template v-else-if="activeStep === 'plan'">
+            <template v-if="latestAIPlan">
+              <div class="sp-head">
+                <h4>STEP 3 · plan.md & tasks.md</h4>
+                <span class="small muted">
+                  {{ latestAIPlan.model }} · {{ latestAIPlan.tokens }} tok · {{ formatMs(latestAIPlan.ms) }}<template v-if="latestAIPlan.at"> · {{ latestAIPlan.at }}</template>
+                </span>
+                <span class="spacer" />
+                <button type="button" class="btn small" @click="copyMarkdown(latestAIPlan.text, 'plan.md')">复制 Markdown</button>
+                <button
+                  v-if="guidance?.modelConfigured && canBacklog"
+                  type="button"
+                  class="btn small"
+                  data-testid="btn-ai-plan"
+                  :disabled="aiBusy || busy"
+                  @click="runAIPlan"
+                >{{ aiBusy ? 'AI 推演中…' : '重新生成方案与任务' }}</button>
+              </div>
+              <div class="pv step-md-body" v-html="md2html(latestAIPlan.text)" />
+            </template>
+
+            <template v-else-if="specCurrent?.docs?.plan">
+              <div class="sp-head">
+                <h4>STEP 3 · plan.md（结构化方案）</h4>
+                <span class="spacer" />
+                <button type="button" class="btn small" @click="copyMarkdown(specCurrent.docs.plan, 'plan.md')">复制 Markdown</button>
+              </div>
+              <div class="pv step-md-body" v-html="md2html(specCurrent.docs.plan)" />
+            </template>
+
+            <div v-else class="sp-empty">
+              <div class="sp-empty-title">尚未生成技术方案与实施任务（plan.md）</div>
+              <div class="small muted">
+                AI 可结合本工作项规格、业务澄清决议与 AD 架构声明，产出接口契约、数据模型与可执行的任务清单。
+              </div>
+              <div class="row wrap" style="gap: 8px; margin-top: 10px">
+                <button
+                  v-if="guidance?.modelConfigured && canBacklog"
+                  type="button"
+                  class="btn small primary"
+                  data-testid="btn-ai-plan"
+                  :disabled="aiBusy || busy"
+                  @click="runAIPlan"
+                >{{ aiBusy ? 'AI 正在生成方案与任务…' : '立即用 AI 生成方案与任务' }}</button>
+                <span v-else class="tag t-gray">当前未配置大模型，暂不可自动生成 plan.md</span>
+              </div>
+            </div>
+
+            <!-- Story 下属子任务紧凑表格 -->
+            <div v-if="subTasks.length" class="subtasks-block" data-testid="item-subtasks">
+              <div class="sp-head" style="margin-top: 12px">
+                <h4>下属子任务（{{ subTasks.length }} 条）</h4>
+              </div>
+              <table class="tb subtasks-tb">
+                <thead>
+                  <tr>
+                    <th style="width: 72px">编号</th>
+                    <th>任务标题</th>
+                    <th style="width: 48px">点数</th>
+                    <th style="width: 104px">负责人</th>
+                    <th style="width: 76px">状态</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="t in subTasks" :key="t.id" class="subtask-row" @click="openSubTask(t)">
+                    <td class="mono small">{{ t.id }}</td>
+                    <td class="small">{{ t.t }}</td>
+                    <td class="small muted">{{ t.pt || '—' }}</td>
+                    <td class="small">{{ ownerText(t.owner) }}</td>
+                    <td><span class="tag" :class="subTaskBadge(t).cls" style="font-size: 9.5px">{{ subTaskBadge(t).text }}</span></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </template>
+
+          <!-- STEP 4 · Implement 测试与评审（四合一紧凑视图：横向 6 格进度 + 真实执行证据一行 + review.md） -->
+          <template v-else-if="activeStep === 'implement'">
+            <div class="sp-head">
+              <h4>STEP 4 · 执行链路与测试评审</h4>
+              <span class="small muted">{{ item.steps.length }} 步</span>
+              <template v-if="status">
+                <span class="tag" :class="status.phase === 'done' ? 't-ok' : status.phase === 'doing' ? 't-info' : status.phase === 'stuck' ? 't-err' : 't-gray'" style="font-size: 9.5px">
+                  {{ status.phaseText }}
+                </span>
+                <span class="small muted">{{ status.node }} · 负责方 {{ status.responsible }} · 更新 {{ status.updatedAt }}</span>
+              </template>
+            </div>
+            <div v-if="status?.reason" class="small" style="color: var(--err); margin-bottom: 8px">{{ status.reason }}</div>
+
+            <!-- 紧凑横向 6 格执行进度条 -->
+            <div class="exec-steps-grid" data-testid="item-exec-steps">
+              <div
+                v-for="(st, i) in item.steps || []"
+                :key="i"
+                class="exec-cell tl-item"
+                :class="stepCls(st)"
+                :title="st.d || st.n"
+              >
+                <div class="ec-top">
+                  <span class="ec-dot">{{ stepMark(st) }}</span>
+                  <span class="ec-name">{{ st.n }}</span>
+                  <span v-if="st.human" class="tag t-warn" style="font-size: 8.5px">人工闸</span>
+                </div>
+                <div class="ec-desc">{{ st.d || (st.st === 'done' ? '已完成' : '等待推进') }}</div>
+                <div v-if="st.at" class="ec-time mono">{{ st.at }}</div>
+              </div>
+            </div>
+
+            <!-- 真实执行证据一行摘要条 -->
+            <div class="evidence-strip" data-testid="item-exec-evidence">
+              <span class="small muted" style="font-weight: 600">执行证据：</span>
+              <template v-if="testResult || buildDigest || deployURL">
+                <span
+                  v-if="testResult"
+                  class="achip"
+                  :style="'border-color:' + (testResult.pass === testResult.total ? 'var(--line-ok)' : 'var(--line-err)')"
+                >
+                  <b :style="{ color: testResult.pass === testResult.total ? 'var(--ok)' : 'var(--err)' }">{{ testResult.pass }}/{{ testResult.total }}</b>
+                  {{ testResult.scope === 'scaffold' ? '脚手架检查通过（业务未验证）' : '测试通过' }}
+                </span>
+                <span v-if="buildDigest" class="achip" :title="buildDigest">
+                  <b>{{ buildDigest.slice(0, 19) }}…</b> 构建摘要
+                </span>
+                <span v-if="deployURL" class="achip">
+                  <b style="color: var(--info)">{{ deployURL }}</b> 部署地址
+                </span>
+              </template>
+              <span v-else class="small muted">尚未产生真实测试或镜像构建证据，发起执行后将在此如实记录。</span>
+            </div>
+            <div v-if="testResult?.failures?.length" class="small" style="color: var(--err); margin-top: 4px">
+              失败用例：{{ testResult.failures.join('、') }}
+            </div>
+
+            <!-- AI 代码评审报告（review.md） -->
+            <div class="review-block">
+              <template v-if="latestAIReview">
+                <div class="sp-head" style="margin-top: 10px">
+                  <h4>review.md · AI 代码评审报告</h4>
+                  <span class="small muted">
+                    {{ latestAIReview.model }} · {{ latestAIReview.tokens }} tok · {{ formatMs(latestAIReview.ms) }}<template v-if="latestAIReview.at"> · {{ latestAIReview.at }}</template>
+                  </span>
+                  <span class="spacer" />
+                  <button type="button" class="btn small" @click="copyMarkdown(latestAIReview.text, 'review.md')">复制 Markdown</button>
+                  <button
+                    v-if="guidance?.modelConfigured && canBacklog"
+                    type="button"
+                    class="btn small"
+                    data-testid="btn-ai-review-panel"
+                    :disabled="aiBusy || busy"
+                    @click="runAIReview"
+                  >{{ aiBusy ? 'AI 评审中…' : '重新 AI 代码评审' }}</button>
+                </div>
+                <div class="pv step-md-body" v-html="md2html(latestAIReview.text)" />
+              </template>
+              <div v-else class="inline-callout neutral" style="margin-top: 10px">
+                <span>尚未生成 AI 代码评审报告（<code>review.md</code>）。可对照 Spec 与源码自动检视缺陷与边界风险。</span>
+                <button
+                  v-if="guidance?.modelConfigured && canBacklog"
+                  type="button"
+                  class="btn small primary"
+                  data-testid="btn-ai-review-panel"
+                  :disabled="aiBusy || busy"
+                  @click="runAIReview"
+                >{{ aiBusy ? 'AI 评审中…' : 'AI 代码评审' }}</button>
+              </div>
+            </div>
+          </template>
+
+          <!-- STEP 5 · Verify & Tag -->
+          <template v-else-if="activeStep === 'tag'">
+            <div class="sp-head">
+              <h4>STEP 5 · Verify & Tag 验收交付闸</h4>
+              <span
+                class="tag"
+                :class="item.tag || item.run === 'tagged' || item.run === 'published' ? 't-ok' : (waitingForTag || item.run === 'verified' ? 't-warn' : 't-gray')"
+                style="font-size: 10px"
+              >
+                {{ item.tag ? '已打 ' + item.tag : (item.run === 'published' ? '已发布' : (waitingForTag || item.run === 'verified' ? '等待验收打 tag' : '待机器执行完成')) }}
+              </span>
+            </div>
+
+            <div class="verify-summary-box">
+              <div class="small" style="margin-bottom: 8px">
+                <template v-if="item.tag || item.run === 'tagged' || item.run === 'published'">
+                  本工作项已通过验收并固化版本 <b>{{ item.tag || item.version }}</b>，可前往项目发布编排纳入批次发布。
+                </template>
+                <template v-else-if="waitingForTag || item.run === 'verified'">
+                  <template v-if="repair">机器修复已完成，请前往验证页重验 <b>{{ repair.check }}</b> 并确认打 tag。</template>
+                  <template v-else>机器五步（生成、收敛、提交、测试、构建）已全部完成，请前往验证页验收并打 tag 进发布池。</template>
+                </template>
+                <template v-else>
+                  完成机器五步构建与测试后，将解锁验证页人工验收与打 tag 固化动作。
+                </template>
+              </div>
+
+              <div class="row wrap" style="gap: 6px; margin-bottom: 10px">
+                <span v-if="latestCommitNo" class="achip"><b>{{ latestCommitNo }}</b> 当前提交</span>
+                <span v-if="item.tag" class="achip" style="border-color: var(--line-ok)"><b style="color: var(--ok)">{{ item.tag }}</b> 固化 Tag</span>
+                <span v-if="testResult" class="achip" :style="'border-color:' + (testResult.pass === testResult.total ? 'var(--line-ok)' : 'var(--line-err)')">
+                  <b :style="{ color: testResult.pass === testResult.total ? 'var(--ok)' : 'var(--err)' }">{{ testResult.pass }}/{{ testResult.total }}</b>
+                  {{ testResult.scope === 'scaffold' ? '脚手架通过' : '测试通过' }}
+                </span>
+                <span v-if="buildDigest" class="achip" :title="buildDigest"><b>{{ buildDigest.slice(0, 19) }}…</b> 镜像摘要</span>
+                <span v-if="deployURL" class="achip"><b style="color: var(--info)">{{ deployURL }}</b> 预览地址</span>
+              </div>
+
+              <div class="row wrap" style="gap: 8px">
+                <button
+                  v-if="deliveryUnit"
+                  type="button"
+                  class="btn small"
+                  :class="{ primary: waitingForTag || item.run === 'verified' }"
+                  data-testid="step-tag-verify-btn"
+                  @click="openVerification"
+                >{{ waitingForTag || item.run === 'verified' ? '去验证页验收并打 tag' : '前往验证页' }}</button>
+                <button type="button" class="btn small" @click="assistOpen = true">在协作抽屉记录验收意见</button>
+                <a
+                  v-if="gitlabAuditUrl"
+                  :href="gitlabAuditUrl"
+                  target="_blank"
+                  rel="noopener"
+                  class="btn small gitlab-pill"
+                  data-testid="item-gitlab-audit-link"
+                >查看 GitLab specs/{{ item.id }}/audit.md ↗</a>
+              </div>
+            </div>
+          </template>
         </div>
       </div>
-    </div>
 
-    <div ref="specSectionEl">
-    <SpecDeliveryPanel
-      v-if="specEligible && !repairCode"
-      :key="itemKey"
-      :current="specCurrent"
-      :base="codeBase"
-      :base-spec="specDelivery.baseSpec"
-      :history="specDelivery.history || []"
-      :approved-design="approvedDesign"
-      :can-edit="canEditSpec"
-      :can-review="canBuild"
-      :locked="specLocked"
-      :failed="specFailed"
-      :busy="busy || specLoading || !!specError"
-      :submit-action="updateSpecDelivery"
-      @edit-code="openCode"
-    />
-    </div>
-    <div v-if="specError" class="card row wrap" role="status">
-      <span class="small">规格交付读取失败：{{ specError }}</span>
-      <button type="button" class="btn small" :disabled="specLoading" @click="specReload++">重试</button>
-    </div>
-
-    <div v-if="!hasWorkflow" class="card">
-      <div class="ch"><span v-html="icon('doc')" /><h3>这类项不跑代码链路</h3></div>
-      <div class="small muted">它推进的是制品或配置，不是软件交付。</div>
-    </div>
-
-    <div v-else class="card">
-      <div class="ch">
-        <span v-html="icon('git')" /><h3>执行链路</h3><span class="spacer" />
-        <span class="small muted">{{ item.steps.length }} 步</span>
+      <!-- 结构化规格交付面板（仅支持 Go 分层规格交付的工作项显示，常规项不占空间） -->
+      <div v-if="specEligible && !repairCode" ref="specSectionEl">
+        <SpecDeliveryPanel
+          :key="itemKey"
+          :current="specCurrent"
+          :base="codeBase"
+          :base-spec="specDelivery.baseSpec"
+          :history="specDelivery.history || []"
+          :approved-design="approvedDesign"
+          :can-edit="canEditSpec"
+          :can-review="canBuild"
+          :locked="specLocked"
+          :failed="specFailed"
+          :busy="busy || specLoading || !!specError"
+          :submit-action="updateSpecDelivery"
+          @edit-code="openCode"
+        />
       </div>
-      <div class="tl">
-        <div v-for="(st, i) in item.steps || []" :key="i" class="tl-item" :class="stepCls(st)">
-          <div class="tl-dot">{{ stepMark(st) }}</div>
-          <div class="tl-h">
-            <b>{{ st.n }}</b>
-            <span v-if="st.human" class="tag t-warn" style="font-size: 9px">人工闸</span>
-            <span v-if="st.st === 'done' && st.at" class="small muted">{{ st.at }}</span>
-            <span class="spacer" style="flex: 1" />
+      <div v-if="specError" class="card row wrap" role="status">
+        <span class="small">规格交付读取失败：{{ specError }}</span>
+        <button type="button" class="btn small" :disabled="specLoading" @click="specReload++">重试</button>
+      </div>
+
+      <!-- 区域 3：底部折叠式「工作项审计事实流（N 条）」，默认紧凑一行，展开后全量审计 -->
+      <div class="card facts-accordion" data-testid="item-facts-accordion">
+        <div class="ch facts-head" @click="factsOpen = !factsOpen">
+          <span v-html="icon('layers', 12)" />
+          <h3>这条工作项的账本事实</h3>
+          <span class="small muted">{{ facts.length }} 条</span>
+          <span v-if="!factsOpen && latestFact" class="facts-preview small muted">
+            · 最新 #{{ latestFact.seq }} {{ factText(latestFact) }}<template v-if="factDetail(latestFact)">（{{ factDetail(latestFact) }}）</template> · {{ latestFact.actor }} · {{ latestFact.at }}
+          </span>
+          <span class="spacer" />
+          <button
+            type="button"
+            class="btn small ghost"
+            data-testid="toggle-item-facts"
+            @click.stop="factsOpen = !factsOpen"
+          >{{ factsOpen ? '收起事实流' : '展开事实流' }}</button>
+        </div>
+
+        <div v-if="factsOpen" class="facts-body">
+          <div v-if="!facts.length" class="small muted">账本里还没有与它相关的事实。</div>
+          <div v-for="f in facts" :key="f.seq" class="row fact-row">
+            <span class="mono small" style="color: var(--tx-11); width: 42px; flex-shrink: 0">#{{ f.seq }}</span>
+            <span class="tag t-gray" style="font-size: 9px; flex-shrink: 0">{{ f.type }}</span>
+            <span class="muted" style="flex: 1; min-width: 0">
+              {{ factText(f) }}<span v-if="factDetail(f)" class="mono small" style="color: var(--tx-11); margin-left: 6px">{{ factDetail(f) }}</span>
+            </span>
+            <span class="small muted" style="flex-shrink: 0">{{ f.actor }} · {{ f.at }}</span>
+            <span v-if="f.actor === 'seed'" class="tag t-gray" style="font-size: 8px; flex-shrink: 0">演示数据</span>
           </div>
-          <div class="tl-d">{{ st.d }}</div>
         </div>
       </div>
-    </div>
-
-    <!-- failed 与 blocked 一样给出口：失败是可看见、可重来的一次事件，不是永久损伤（#53） -->
-    <div v-if="hasWorkflow && !specFailed && ['idea', 'blocked', 'failed'].includes(item.run)" class="row" style="margin-bottom: 11px; gap: 6px; flex-wrap: wrap">
-      <button class="btn primary" :disabled="!canStart || busy" @click="run">
-        <span v-html="icon('play', 12)" /> {{ item.run === 'idea' ? '发起直通' : '重新发起' }}
-      </button>
-      <span class="small muted">
-        <template v-if="checkPassed">关联验收项已通过，如需继续修复，请重新登记失败。</template>
-        <template v-else-if="!canBuild">工作台会话准备中。</template>
-        <template v-else-if="specLoading">正在读取规格交付状态。</template>
-        <template v-else-if="specError">请先重新读取规格交付状态。</template>
-        <template v-else-if="specEligible && !specCurrent">当前按普通交付流程发起。首次保存业务规格可启用规格交付。</template>
-        <template v-else-if="specCurrent?.stage === 'blocked'">开启新轮次后可以重新发起交付。</template>
-        <template v-else>生成制品、收敛、提交、测试并构建。机器完成后进入验证。</template>
-      </span>
-    </div>
-
-    <div v-if="hasWorkflow && (item.run === 'verified' || waitingForTag) && deliveryUnit" class="row wrap" style="gap: 8px; margin-bottom: 9px">
-      <button class="btn small primary" @click="openVerification">前往验证</button>
-      <span v-if="repair" class="small muted">机器交付已完成，请重验 {{ repair.check }}。</span>
-      <span v-else class="small muted">在验证页验收并打 tag。打 tag 后可从项目的发布编排发起批次。</span>
-    </div>
-
-    <div v-if="item.run === 'published'" class="ws clean" style="margin-top: 4px">
-      <div class="ws-h"><span v-html="icon('check')" /> 历史发布记录 · {{ item.version || '' }}<span v-if="item.url" style="color: var(--info)"> · {{ item.url }}</span></div>
-    </div>
-
-    <div v-if="testResult || buildDigest || deployURL" class="card">
-      <div class="ch"><span v-html="icon('check')" /><h3>这一轮真跑出来的结论</h3><span class="spacer" />
-        <span class="small muted">测试条数来自 go test，摘要是编译产物的 sha256</span>
-      </div>
-      <div class="row wrap" style="gap: 6px">
-        <span v-if="testResult" class="achip" :style="'border-color:' + (testResult.pass === testResult.total ? 'var(--line-ok)' : 'var(--line-err)')">
-          <b :style="{ color: testResult.pass === testResult.total ? 'var(--ok)' : 'var(--err)' }">{{ testResult.pass }}/{{ testResult.total }}</b>
-          {{ testResult.scope === 'scaffold' ? '脚手架检查通过，业务未验证' : '测试通过' }}
-        </span>
-        <span v-if="buildDigest" class="achip"><b>{{ buildDigest.slice(0, 19) }}…</b> 构建产物摘要</span>
-        <span v-if="deployURL" class="achip"><b style="color: var(--info)">{{ deployURL }}</b> 部署地址</span>
-      </div>
-      <div v-if="testResult && testResult.failures && testResult.failures.length" class="small" style="color: var(--err); margin-top: 7px">
-        失败用例：{{ testResult.failures.join('、') }}
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="ch"><span v-html="icon('layers')" /><h3>这条工作项的账本事实</h3><span class="spacer" /><span class="small muted">{{ facts.length }} 条</span></div>
-      <div v-if="!facts.length" class="small muted">账本里还没有与它相关的事实。</div>
-      <div v-for="f in facts" :key="f.seq" class="row" style="padding: 5px 0; border-bottom: 1px solid var(--line-e); font-size: 11.5px">
-        <span class="mono small" style="color: var(--tx-11); width: 42px">#{{ f.seq }}</span>
-        <span class="tag t-gray" style="font-size: 9px">{{ f.type }}</span>
-        <span class="muted" style="flex: 1">{{ factText(f) }}<span v-if="factDetail(f)" class="mono small" style="color: var(--tx-11); margin-left: 6px">{{ factDetail(f) }}</span></span>
-        <span class="small muted">{{ f.actor }} · {{ f.at }}</span>
-        <span v-if="f.actor === 'seed'" class="tag t-gray" style="font-size: 8px">演示数据</span>
-      </div>
-    </div>
     </div>
 
     <ItemAssistDrawer
@@ -1016,43 +1631,178 @@ function factDetail(f) {
 @media (max-width: 1080px) {
   .item-layout.with-assist { grid-template-columns: 1fr; }
 }
-.item-main { min-width: 0; }
-.guidance-rail-card { padding: 11px 13px; }
-.guidance-rail {
+.item-main { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.item-main > .card { margin-bottom: 0; }
+.compact-card { padding: 11px 13px; }
+
+/* 区域 1：顶部紧凑总控条 */
+.item-control-bar { padding: 10px 13px; }
+.icb-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+.icb-identity {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+}
+.icb-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+.icb-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-e);
+}
+.icb-docs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.doc-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line-c);
+  background: var(--bg-el);
+  color: var(--tx-2);
+  font-size: 10.5px;
+  cursor: pointer;
+  transition: .14s;
+}
+.doc-pill:hover { border-color: var(--accent); color: var(--accent-tx); }
+.doc-pill.ready { border-color: var(--line-ok); background: var(--bg-ok-soft); }
+.doc-pill-k { font-weight: 600; }
+.doc-pill-v { color: var(--tx-8); font-size: 10px; }
+.doc-pill.ready .doc-pill-v { color: var(--ok-tx); }
+.icb-badges { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.stack-pill { font-size: 10px; cursor: help; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gitlab-pill { text-decoration: none; }
+.compact-waiver { margin: 0; }
+
+/* 区域 2：可点击 STEP 0 ~ STEP 5 Tab 导航 + 统一详情面板 */
+.step-workbench { padding: 11px 13px; }
+.step-tablist {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 6px;
 }
-@media (max-width: 860px) {
-  .guidance-rail { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 960px) {
+  .step-tablist { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
-.guidance-stage {
+@media (max-width: 560px) {
+  .step-tablist { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.step-tab {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   text-align: left;
-  padding: 7px 8px;
+  padding: 8px 9px;
   border-radius: 8px;
   border: 1px solid var(--line-c);
+  border-bottom: 2.5px solid transparent;
   background: var(--bg-el);
   color: var(--tx-0);
   cursor: pointer;
+  transition: border-color .15s, background-color .15s, transform .12s, box-shadow .15s;
 }
-.guidance-stage.done { border-color: var(--line-ok); background: var(--bg-ok-soft, var(--bg-el)); }
-.guidance-stage.waiting { border-color: var(--line-warn); background: var(--bg-warn-soft, var(--bg-el)); }
-.guidance-stage.running { border-color: var(--line-info, var(--info)); background: var(--bg-info-soft, var(--bg-el)); }
-.guidance-stage.blocked { border-color: var(--line-err); background: var(--bg-err-soft, var(--bg-el)); }
-.gs-top {
+.step-tab:hover {
+  border-color: var(--line-hover);
+  background: var(--bg-hover);
+}
+.step-tab.done { border-color: var(--line-ok); background: var(--bg-ok-soft); }
+.step-tab.waiting { border-color: var(--line-warn); background: var(--bg-warn-soft); }
+.step-tab.running { border-color: var(--line-info, var(--info)); background: var(--bg-info-soft); }
+.step-tab.blocked { border-color: var(--line-err); background: var(--bg-err-soft); }
+.step-tab.active {
+  border-color: var(--accent);
+  border-bottom-color: var(--accent);
+  background: var(--bg-sel);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.st-top {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   font-size: 9.5px;
   color: var(--tx-9);
 }
-.gs-name { font-size: 11.5px; font-weight: 600; }
-.gs-sum { font-size: 10.5px; color: var(--tx-8); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.decision-banner {
-  border-color: var(--accent);
-  padding: 12px 14px;
+.step-tab.active .st-idx { color: var(--accent-tx); font-weight: 700; }
+.st-mark { font-weight: 700; }
+.step-tab.done .st-mark { color: var(--ok); }
+.step-tab.waiting .st-mark { color: var(--warn); }
+.step-tab.running .st-mark { color: var(--info); }
+.step-tab.blocked .st-mark { color: var(--err); }
+.st-name { font-size: 11.5px; font-weight: 600; color: var(--tx-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-foot { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-width: 0; }
+.st-sum { font-size: 10px; color: var(--tx-8); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+.st-artifact { font-size: 8.5px; padding: 0 4px; line-height: 15px; flex-shrink: 0; }
+
+.step-panel {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-e);
+}
+.sp-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin-bottom: 8px;
+}
+.sp-head h4 { margin: 0; font-size: 12.5px; font-weight: 600; color: var(--tx-1); }
+
+/* STEP 0 准入 5 项核查 */
+.admit-checks-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+@media (max-width: 960px) {
+  .admit-checks-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.admit-chk {
+  padding: 7px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line-c);
+  background: var(--bg-inset);
+}
+.admit-chk.pass { border-color: var(--line-ok); background: var(--bg-ok-soft); }
+.admit-chk.fail { border-color: var(--line-err); background: var(--bg-err-soft); }
+.admit-chk.warn { border-color: var(--line-warn); background: var(--bg-warn-soft); }
+.ac-top { display: flex; align-items: center; gap: 4px; font-size: 11px; margin-bottom: 3px; }
+.ac-ico { font-weight: 700; width: 12px; text-align: center; }
+.admit-chk.pass .ac-ico { color: var(--ok); }
+.admit-chk.fail .ac-ico { color: var(--err); }
+.admit-chk.warn .ac-ico { color: var(--warn); }
+.ac-detail { font-size: 10.5px; color: var(--tx-8); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.admit-summary-box {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line-e);
+  background: var(--bg-inset);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 .suggest-box { margin: 4px 0 6px; }
 .suggest-chip { font-family: var(--mono, monospace); font-size: 11px; }
@@ -1061,36 +1811,155 @@ function factDetail(f) {
   color: var(--accent-tx);
   background: var(--bg-sel);
 }
-.stack-notice {
-  margin-top: 8px;
-  padding: 7px 10px;
-  border-radius: 7px;
-  border: 1px solid var(--line-warn);
-  background: var(--bg-warn-soft, var(--bg-el));
-  color: var(--tx-1);
-}
-.stack-notice.ready {
-  border-color: var(--line-ok);
-  background: var(--bg-ok-soft, var(--bg-el));
-}
-.clarify-box textarea {
-  width: 100%;
-  resize: vertical;
-  border: 1px solid var(--line-c);
-  border-radius: 8px;
-  background: var(--bg-el);
-  color: var(--tx-0);
-  padding: 8px 10px;
-  font: inherit;
-  font-size: 12px;
-}
-.ai-docs-card { padding: 12px 14px; }
-.ai-doc-body {
+
+/* STEP 1 / 3 / 4 Markdown 渲染区 */
+.step-md-body {
   max-height: 360px;
   overflow: auto;
   border: 1px solid var(--line-e);
   border-radius: 8px;
   padding: 10px 14px;
-  background: var(--bg-el);
+  background: var(--bg-panel);
 }
+.sp-empty {
+  padding: 14px 16px;
+  border-radius: 8px;
+  border: 1px dashed var(--line-c);
+  background: var(--bg-inset);
+}
+.sp-empty-title { font-size: 12.5px; font-weight: 600; color: var(--tx-1); margin-bottom: 4px; }
+
+/* STEP 2 澄清 */
+.inline-callout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line-c);
+  background: var(--bg-inset);
+  font-size: 12px;
+  margin-bottom: 8px;
+}
+.inline-callout.ok { border-color: var(--line-ok); background: var(--bg-ok-soft); }
+.inline-callout.warn { border-color: var(--line-warn); background: var(--bg-warn-soft); }
+.clarify-active-box {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--accent);
+  background: var(--bg-inset);
+  margin-bottom: 10px;
+}
+.clarify-box textarea {
+  width: 100%;
+  resize: vertical;
+  border: 1px solid var(--line-c);
+  border-radius: 7px;
+  background: var(--bg-editor);
+  color: var(--tx-0);
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 12px;
+}
+.clarify-timeline { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.clarify-entry {
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line-e);
+  background: var(--bg-inset);
+}
+.ce-head { display: flex; align-items: center; gap: 6px; }
+
+/* STEP 3 子任务表 */
+.subtasks-tb { margin-top: 4px; }
+.subtask-row { cursor: pointer; }
+.subtask-row:hover { background: var(--bg-hover3); }
+
+/* STEP 4 横向 6 格执行链路 + 证据条 */
+.exec-steps-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+@media (max-width: 960px) {
+  .exec-steps-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .exec-steps-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.exec-cell,
+.exec-cell.tl-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line-c);
+  background: var(--bg-inset);
+  min-width: 0;
+}
+.exec-cell.done { border-color: var(--line-ok); background: var(--bg-ok-soft); }
+.exec-cell.doing { border-color: var(--line-info, var(--info)); background: var(--bg-info-soft); }
+.exec-cell.blocked { border-color: var(--line-err); background: var(--bg-err-soft); }
+.exec-cell.human { border-color: var(--line-warn); background: var(--bg-warn-soft); }
+.ec-top { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.ec-dot { font-size: 11px; font-weight: 700; width: 13px; text-align: center; flex-shrink: 0; color: var(--tx-9); }
+.exec-cell.done .ec-dot { color: var(--ok); }
+.exec-cell.doing .ec-dot { color: var(--info); }
+.exec-cell.blocked .ec-dot { color: var(--err); }
+.exec-cell.human .ec-dot { color: var(--warn); }
+.ec-name { font-size: 11px; font-weight: 600; color: var(--tx-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.ec-desc { font-size: 10px; color: var(--tx-8); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ec-time { font-size: 9.5px; color: var(--tx-11); }
+
+.evidence-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line-e);
+  background: var(--bg-inset);
+}
+
+/* STEP 5 验收打 tag */
+.verify-summary-box {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line-e);
+  background: var(--bg-inset);
+}
+
+/* 区域 3：折叠式审计事实流 */
+.facts-accordion { padding: 9px 13px; }
+.facts-head {
+  margin-bottom: 0;
+  cursor: pointer;
+  gap: 6px;
+  align-items: center;
+}
+.facts-preview {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 55%;
+}
+.facts-body {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-e);
+  max-height: 320px;
+  overflow: auto;
+}
+.fact-row {
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line-e);
+  font-size: 11.5px;
+  gap: 6px;
+}
+.fact-row:last-child { border-bottom: 0; }
 </style>
