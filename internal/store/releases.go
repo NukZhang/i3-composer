@@ -45,9 +45,10 @@ type ReleaseGitReview struct {
 	CheckedAt string `json:"checkedAt"`
 }
 
-// RemoteRelease 保存可恢复的 GitLab 发布证据。
+// RemoteRelease 保存可恢复的远端 SIT 发布证据（支持 GitLab CI 与直连 SSH 两种通道）。
 type RemoteRelease struct {
-	ProjectID           int64  `json:"projectId"`
+	Provider            string `json:"provider,omitempty"` // "" / "gitlab" = GitLab SIT；"ssh" = 直连 SSH Docker SIT
+	ProjectID           int64  `json:"projectId,omitempty"`
 	Ref                 string `json:"ref"`
 	PublicURL           string `json:"publicUrl"`
 	CommitSHA           string `json:"commitSha,omitempty"`
@@ -210,8 +211,18 @@ func (v *ReleasesView) applyRemoteRelease(update RemoteReleaseUpdate) {
 	for i := range v.Batches {
 		batch := &v.Batches[i]
 		remote := batch.Remote
-		if batch.Proj != update.Proj || batch.ID != update.ID || remote == nil ||
-			batch.Status != "pending" || len(batch.Units) != 1 {
+		if batch.Proj != update.Proj || batch.ID != update.ID || remote == nil || len(batch.Units) != 1 {
+			continue
+		}
+		// 首发直连 SSH SIT 批次没有上一可恢复镜像时，允许由 active 直接显式回滚并停止远端容器。
+		if update.Phase == "rolledback" {
+			if batch.Status == "active" && remote.Provider == "ssh" {
+				batch.Status = "rolledback"
+				batch.Units[0].Status = "rolledback"
+			}
+			return
+		}
+		if batch.Status != "pending" {
 			continue
 		}
 		switch update.Phase {

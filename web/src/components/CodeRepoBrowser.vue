@@ -49,7 +49,10 @@ const isMarkdown = computed(() => fileMeta.value.id === 'markdown');
 const showPreview = computed(() => isMarkdown.value && !showSource.value);
 const markdownHtml = computed(() => (showPreview.value ? md2html(props.content) : ''));
 const fileBaseName = computed(() => String(props.selectedPath || '').split('/').pop() || '');
-const breadcrumbs = computed(() => String(props.selectedPath || '').split('/').filter(Boolean));
+const fileDirPath = computed(() => {
+  const parts = String(props.selectedPath || '').split('/').filter(Boolean);
+  return parts.length > 1 ? parts.slice(0, -1).join('/') + '/' : '';
+});
 const lineCount = computed(() => Math.max(1, String(props.content ?? '').split('\n').length));
 const byteSize = computed(() => formatFileSize(props.content));
 const highlightedHtml = computed(() => {
@@ -253,35 +256,44 @@ const pipelineSteps = computed(() => {
       </div>
     </aside>
 
-    <!-- 右侧：GitLab 风格面包屑 + 摘要条 + 语法高亮代码卡片 -->
+    <!-- 右侧：一体化紧凑头部（路径 + 元信息 + 操作 + 流水线）+ 最大化源码展示区 -->
     <section class="gl-main">
-      <!-- 面包屑栏 -->
-      <div class="gl-breadcrumb-bar">
-        <span class="gl-branch-pill mono" :title="'当前代码版本 ' + (codeVersion || '草稿')">
-          <span v-html="icon('git', 11)" />
-          {{ repoBranch }}
-        </span>
-        <nav class="gl-crumbs mono" aria-label="文件路径">
-          <template v-for="(seg, idx) in breadcrumbs" :key="idx">
-            <span v-if="idx > 0" class="gl-crumb-sep">/</span>
-            <span :class="{ current: idx === breadcrumbs.length - 1 }">{{ seg }}</span>
-          </template>
-        </nav>
-        <button
-          type="button"
-          class="gl-icon-btn"
-          :title="copiedPath ? '已复制路径' : '复制文件路径'"
-          @click="copyText(selectedPath, 'path')"
-        >
-          <span v-html="icon(copiedPath ? 'check' : 'copy', 12)" />
-        </button>
-        <div class="gl-breadcrumb-actions">
-          <template v-if="isReadOnlyDoc">
-            <span class="tag t-info gl-ro-badge" data-testid="repo-doc-readonly-badge">
-              {{ selectedDocMeta?.kind === 'spec' ? 'Spec 产物 · 只读' : '工程文档 · 只读' }}
+      <!-- GitLab 代码卡片（将原三层独立顶栏合并为 2 行紧凑页头，释放垂直空间给源码） -->
+      <div class="gl-blob-card" data-testid="code-blob-card">
+        <!-- 第 1 行：单行紧凑路径（目录自动省略，文件名始终完整）+ 元信息 + 全部文件操作 -->
+        <div class="gl-blob-head">
+          <div class="gl-head-left">
+            <span class="gl-branch-pill mono" :title="'分支 ' + repoBranch + ' · CODE ' + (codeVersion || '草稿')">
+              <span v-html="icon('git', 11)" />
+              {{ repoBranch }}
             </span>
+            <span class="gl-file-badge" :class="'ft-' + fileMeta.tone" :title="fileMeta.label">{{ fileMeta.badge }}</span>
+            <nav class="gl-path-inline mono" aria-label="文件路径" :title="selectedPath">
+              <span v-if="fileDirPath" class="gl-path-dir">{{ fileDirPath }}</span>
+              <span class="gl-path-file">{{ fileBaseName }}</span>
+            </nav>
             <button
-              v-if="selectedDocMeta?.target"
+              type="button"
+              class="gl-icon-btn"
+              :title="copiedPath ? '已复制路径' : '复制文件路径：' + selectedPath"
+              @click="copyText(selectedPath, 'path')"
+            >
+              <span v-html="icon(copiedPath ? 'check' : 'copy', 12)" />
+            </button>
+            <span class="gl-blob-meta">{{ byteSize }} · {{ lineCount }} 行</span>
+            <span v-if="isReadOnlyDoc" class="tag t-info gl-ro-badge" data-testid="repo-doc-readonly-badge">
+              {{ selectedDocMeta?.kind === 'spec' ? 'Spec · 只读' : '文档 · 只读' }}
+            </span>
+            <span v-else-if="dirty" class="tag t-warn gl-ro-badge">未保存</span>
+          </div>
+
+          <div class="gl-blob-actions">
+            <div v-if="isMarkdown" class="gl-view-switch" role="group" aria-label="Markdown 显示方式">
+              <button type="button" class="gl-action-btn" :aria-pressed="showPreview" @click="showSource = false">预览</button>
+              <button type="button" class="gl-action-btn" :aria-pressed="showSource" @click="showSource = true">源码</button>
+            </div>
+            <button
+              v-if="isReadOnlyDoc && selectedDocMeta?.target"
               type="button"
               class="btn small primary"
               data-testid="repo-doc-jump-edit"
@@ -290,57 +302,7 @@ const pipelineSteps = computed(() => {
             >
               {{ selectedDocMeta.target.startsWith('item/') ? '去工作项详情 →' : '去对应页面编辑 →' }}
             </button>
-          </template>
-          <button v-else-if="canEdit" type="button" class="btn small" :disabled="disabled" @click="focusEditor">编辑源码</button>
-        </div>
-      </div>
-
-      <!-- 紧凑提交摘要 + 5 步横向流水线状态条（替代原右侧窄栏，完整释放代码宽度） -->
-      <div class="gl-commit-bar">
-        <div class="gl-commit-info">
-          <span class="gl-file-badge lg" :class="'ft-' + fileMeta.tone">{{ fileMeta.badge }}</span>
-          <div class="gl-commit-text">
-            <div class="gl-commit-title">
-              <span>{{ fileBaseName }}</span>
-              <span class="gl-lang-pill">{{ fileMeta.label }}</span>
-              <span v-if="isReadOnlyDoc" class="tag t-info" style="font-size: 10px">{{ selectedDocMeta?.label ? selectedDocMeta.label + ' · 只读' : '工程文档 · 只读' }}</span>
-              <span v-else-if="dirty" class="tag t-warn" style="font-size: 10px">未保存改动</span>
-            </div>
-            <div class="gl-commit-sub">
-              <template v-if="isReadOnlyDoc">
-                <span>与 GitLab 仓库同源 · 不进入代码草稿版本</span>
-              </template>
-              <template v-else>
-                <span>CODE <b class="mono">{{ codeVersion || '草稿' }}</b></span>
-                <span v-if="derivedFrom.length">· 衍生自 {{ derivedFrom.map((d) => d.t.toUpperCase() + ' ' + d.v).join(' · ') }}</span>
-                <span v-if="manualBase">· 改自 {{ manualBase }}（{{ changedCount }} 文件变更）</span>
-              </template>
-              <a v-if="repoSyncSha && repoWebUrl" :href="repoWebUrl" target="_blank" rel="noopener" class="gl-sha-pill mono" title="在 GitLab 查看已同步提交">
-                GitLab {{ repoSyncSha.slice(0, 8) }} ↗
-              </a>
-            </div>
-          </div>
-        </div>
-        <div class="gl-pipe-strip" title="Dapr workflow 实时流水线投影">
-          <span v-for="s in pipelineSteps" :key="s.n" class="gl-pipe-pill" :class="s.state" :title="s.label + '：' + s.detail">
-            <span class="gl-pipe-dot">{{ s.state === 'done' ? '✓' : s.n }}</span>
-            <span>{{ s.label }}</span>
-            <span class="gl-pipe-det mono">{{ s.detail }}</span>
-          </span>
-        </div>
-      </div>
-
-      <!-- GitLab 代码卡片 -->
-      <div class="gl-blob-card" data-testid="code-blob-card">
-        <div class="gl-blob-head">
-          <span class="gl-file-badge" :class="'ft-' + fileMeta.tone">{{ fileMeta.badge }}</span>
-          <span class="gl-blob-name mono" :title="selectedPath">{{ fileBaseName }}</span>
-          <span class="gl-blob-meta">{{ byteSize }} · {{ lineCount }} 行</span>
-          <div class="gl-blob-actions">
-            <div v-if="isMarkdown" class="gl-view-switch" role="group" aria-label="Markdown 显示方式">
-              <button type="button" class="gl-action-btn" :aria-pressed="showPreview" @click="showSource = false">预览</button>
-              <button type="button" class="gl-action-btn" :aria-pressed="showSource" @click="showSource = true">源码</button>
-            </div>
+            <button v-else-if="!isReadOnlyDoc && canEdit" type="button" class="gl-action-btn" :disabled="disabled" @click="focusEditor">编辑源码</button>
             <button type="button" class="gl-action-btn" :title="copiedCode ? '已复制' : '复制全文'" @click="copyText(content, 'code')">
               <span v-html="icon(copiedCode ? 'check' : 'copy', 12)" /> {{ copiedCode ? '已复制' : '复制' }}
             </button>
@@ -354,6 +316,32 @@ const pipelineSteps = computed(() => {
             >
               删除此文件
             </button>
+          </div>
+        </div>
+
+        <!-- 第 2 行：单行极简溯源/GitLab + 横向 5 步流水线状态条 -->
+        <div class="gl-blob-subbar">
+          <div class="gl-sub-left" :title="isReadOnlyDoc ? '与 GitLab 仓库同源 · 不进入代码草稿版本' : (derivedFrom.length ? '衍生自 ' + derivedFrom.map((d) => d.t.toUpperCase() + ' ' + d.v).join(' · ') : 'CODE ' + (codeVersion || '草稿'))">
+            <span v-if="isReadOnlyDoc" class="gl-sub-text">
+              {{ selectedDocMeta?.label ? selectedDocMeta.label + ' · ' : '' }}与 GitLab 同源 · 只读
+            </span>
+            <span v-else-if="derivedFrom.length" class="gl-sub-text">
+              衍生自 {{ derivedFrom.map((d) => d.t.toUpperCase() + ' ' + d.v).join(' · ') }}
+            </span>
+            <span v-else-if="manualBase" class="gl-sub-text">
+              改自 {{ manualBase }}（{{ changedCount }} 文件）
+            </span>
+            <span v-else class="gl-sub-text">CODE <b class="mono">{{ codeVersion || '草稿' }}</b></span>
+            <a v-if="repoSyncSha && repoWebUrl" :href="repoWebUrl" target="_blank" rel="noopener" class="gl-sha-pill mono" title="在 GitLab 查看已同步提交">
+              GitLab {{ repoSyncSha.slice(0, 7) }} ↗
+            </a>
+          </div>
+          <div class="gl-pipe-strip" title="Dapr workflow 实时流水线投影">
+            <span v-for="s in pipelineSteps" :key="s.n" class="gl-pipe-pill" :class="s.state" :title="s.label + '：' + s.detail">
+              <span class="gl-pipe-dot">{{ s.state === 'done' ? '✓' : s.n }}</span>
+              <span>{{ s.label }}</span>
+              <span class="gl-pipe-det mono">{{ s.detail }}</span>
+            </span>
           </div>
         </div>
 
@@ -409,10 +397,10 @@ const pipelineSteps = computed(() => {
 <style scoped>
 .gl-browser {
   display: grid;
-  grid-template-columns: clamp(208px, 24%, 252px) minmax(0, 1fr);
-  gap: 12px;
+  grid-template-columns: clamp(208px, 23%, 248px) minmax(0, 1fr);
+  gap: 10px;
   align-items: stretch;
-  min-height: 620px;
+  min-height: 600px;
 }
 
 /* 左侧 GitLab 目录树 */
@@ -423,7 +411,7 @@ const pipelineSteps = computed(() => {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  max-height: 700px;
+  height: clamp(560px, calc(100vh - 200px), 840px);
   overflow: hidden;
 }
 
@@ -623,77 +611,65 @@ const pipelineSteps = computed(() => {
 .ft-sh { background: rgba(34, 197, 94, 0.16); color: #15803d; }
 .ft-plain { background: var(--bg-inset); color: var(--tx-7); }
 
-/* 右侧主区域 */
+/* 右侧主区域（与左侧目录树同高，空间全部交给源码展示） */
 .gl-main {
   display: flex;
   flex-direction: column;
-  gap: 8px;
   min-width: 0;
-}
-
-.gl-breadcrumb-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px 8px;
-  flex-wrap: wrap;
-  padding: 6px 10px;
-  background: var(--bg-card);
-  border: 1px solid var(--line-a);
-  border-radius: 9px;
-}
-
-.gl-breadcrumb-actions {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  flex-shrink: 0;
+  height: clamp(560px, calc(100vh - 200px), 840px);
 }
 
 .gl-branch-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 9px;
-  border-radius: 6px;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 5px;
   border: 1px solid var(--line-b);
-  background: var(--bg-panel);
-  font-size: 11.5px;
+  background: var(--bg-card);
+  font-size: 11px;
   font-weight: 600;
   color: var(--tx-1);
+  flex-shrink: 0;
 }
 
-.gl-crumbs {
+.gl-path-inline {
   display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-  font-size: 12px;
-  color: var(--tx-7);
   min-width: 0;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
 }
 
-.gl-crumbs .current {
+.gl-path-dir {
+  color: var(--tx-8);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.gl-path-file {
   color: var(--tx-0);
   font-weight: 650;
-}
-
-.gl-crumb-sep {
-  color: var(--tx-10);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .gl-icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--tx-7);
   cursor: pointer;
+  flex-shrink: 0;
 }
 
 .gl-icon-btn:hover {
@@ -702,69 +678,19 @@ const pipelineSteps = computed(() => {
   color: var(--tx-1);
 }
 
-/* 提交摘要 + 横向 5 步流水线状态条 */
-.gl-commit-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 9px 12px;
-  background: var(--bg-card);
-  border: 1px solid var(--line-a);
-  border-radius: 9px;
-}
-
-.gl-commit-info {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.gl-commit-text {
-  min-width: 0;
-}
-
-.gl-commit-title {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 7px;
-  font-size: 14px;
-  font-weight: 650;
-  color: var(--tx-0);
-}
-
-.gl-lang-pill {
-  font-size: 10px;
-  font-weight: 600;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: var(--bg-inset);
-  color: var(--tx-7);
-}
-
-.gl-commit-sub {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 2px;
-  font-size: 11.5px;
-  color: var(--tx-8);
-}
-
 .gl-sha-pill {
   display: inline-flex;
   align-items: center;
-  padding: 1px 7px;
-  border-radius: 5px;
+  padding: 0 5px;
+  border-radius: 4px;
   border: 1px solid var(--line-b);
-  background: var(--bg-panel);
+  background: var(--bg-card);
   color: var(--info);
-  font-size: 11px;
+  font-size: 10px;
+  line-height: 17px;
   text-decoration: none;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .gl-sha-pill:hover {
@@ -774,20 +700,23 @@ const pipelineSteps = computed(() => {
 .gl-pipe-strip {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
+  flex-wrap: nowrap;
+  gap: 4px;
+  flex-shrink: 0;
 }
 
 .gl-pipe-pill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 8px;
+  gap: 3px;
+  padding: 1px 6px;
   border-radius: 999px;
   border: 1px solid var(--line-b);
-  background: var(--bg-panel);
-  font-size: 11px;
+  background: var(--bg-card);
+  font-size: 10px;
+  line-height: 16px;
   color: var(--tx-7);
+  white-space: nowrap;
 }
 
 .gl-pipe-pill.done {
@@ -804,16 +733,18 @@ const pipelineSteps = computed(() => {
 
 .gl-pipe-dot {
   font-weight: 700;
-  font-size: 10px;
+  font-size: 9.5px;
 }
 
 .gl-pipe-det {
   opacity: 0.85;
-  font-size: 10px;
+  font-size: 9.5px;
 }
 
 /* GitLab 代码内容卡片 */
 .gl-blob-card {
+  flex: 1;
+  min-height: 0;
   background: var(--bg-editor);
   border: 1px solid var(--line-a);
   border-radius: 10px;
@@ -825,38 +756,77 @@ const pipelineSteps = computed(() => {
 .gl-blob-head {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 8px;
-  padding: 8px 12px;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 8px;
+  padding: 5px 10px;
   background: var(--bg-panel);
-  border-bottom: 1px solid var(--line-a);
+  border-bottom: 1px solid var(--line-e);
+  flex-shrink: 0;
+  min-width: 0;
 }
 
-.gl-blob-name {
-  font-size: 12.5px;
-  font-weight: 650;
-  color: var(--tx-0);
+.gl-head-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 5px;
   min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.gl-blob-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 8px;
+  padding: 3px 10px;
+  background: var(--bg-card);
+  border-bottom: 1px solid var(--line-a);
+  font-size: 10.5px;
+  color: var(--tx-8);
+  flex-shrink: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.gl-blob-subbar::-webkit-scrollbar {
+  display: none;
+}
+
+.gl-sub-left {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+  flex-shrink: 1;
+  overflow: hidden;
+}
+
+.gl-sub-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 100%;
+  min-width: 0;
 }
 
 .gl-blob-meta {
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--tx-8);
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .gl-blob-actions {
   margin-left: auto;
   display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
+  flex-wrap: nowrap;
+  gap: 4px;
   flex-shrink: 0;
-  max-width: 100%;
 }
 
 .gl-view-switch {
@@ -884,8 +854,8 @@ const pipelineSteps = computed(() => {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 26px;
-  padding: 0 9px;
+  height: 25px;
+  padding: 0 8px;
   border-radius: 6px;
   border: 1px solid var(--line-b);
   background: var(--bg-card);
@@ -911,8 +881,9 @@ const pipelineSteps = computed(() => {
 }
 
 .gl-markdown {
+  flex: 1;
   min-height: 0;
-  max-height: 560px;
+  overflow: auto;
   border-left: 0;
   overflow-wrap: anywhere;
 }
@@ -1014,8 +985,9 @@ const pipelineSteps = computed(() => {
 
 /* 行号 + 语法高亮 + 透明叠加编辑层（严格对齐 20px 行高） */
 .gl-code-scroll {
+  flex: 1;
+  min-height: 0;
   overflow: auto;
-  max-height: 560px;
   background: var(--bg-editor);
 }
 
@@ -1132,7 +1104,11 @@ const pipelineSteps = computed(() => {
     grid-template-columns: 1fr;
   }
   .gl-sidebar {
+    height: auto;
     max-height: 260px;
+  }
+  .gl-main {
+    height: 560px;
   }
 }
 </style>

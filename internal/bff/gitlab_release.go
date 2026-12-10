@@ -75,7 +75,7 @@ func releaseOriginOK(address *url.URL) bool {
 }
 
 func (t *gitLabSITTarget) matches(batch store.ReleaseBatch) bool {
-	return t != nil && batch.Remote != nil && len(batch.Units) == 1 &&
+	return t != nil && batch.Remote != nil && (batch.Remote.Provider == "" || batch.Remote.Provider == "gitlab") && len(batch.Units) == 1 &&
 		batch.Units[0].ID == t.unit && batch.Remote.ProjectID == t.projectID && batch.Remote.PublicURL == t.publicURL
 }
 

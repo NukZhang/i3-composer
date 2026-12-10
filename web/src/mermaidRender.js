@@ -1,10 +1,19 @@
-// Mermaid 异步渲染器：按需动态加载 mermaid，把 md2html 产出的 .md-mermaid 块渲染为安全 SVG。
-// 安全边界：始终开启 securityLevel='strict' 与 suppressErrorRendering=true，
-// 渲染失败时自动回退到转义后的源码代码块，绝不注入脚本或污染 document.body。
+// Mermaid 统一异步渲染器：供 DocmostEditor（MermaidCodeBlock）与源码预览（CodeRepoBrowser）共用。
+// 按需动态加载 mermaid，串行执行 initialize + render 防止并发踩全局主题状态，
+// 始终开启 securityLevel='strict' 与 suppressErrorRendering=true，渲染失败安全回退源码。
+
+const MERMAID_HEADER_RE = /^\s*(?:%%\{[\s\S]*?\}%%\s*)?(?:flowchart|graph|sequenceDiagram|classDiagram|stateDiagram(?:-v2)?|erDiagram|gantt|pie|journey|gitGraph|mindmap|timeline|quadrantChart|xychart-beta)\b/i;
 
 let mermaidLoader = null;
 let renderQueue = Promise.resolve();
 let diagramIdSeq = 0;
+
+export function isMermaidCode(language, code) {
+  const lang = String(language || '').trim().toLowerCase();
+  if (lang === 'mermaid') return true;
+  if (lang && lang !== 'text' && lang !== 'plaintext' && lang !== 'plain') return false;
+  return MERMAID_HEADER_RE.test(String(code || ''));
+}
 
 function loadMermaid() {
   if (!mermaidLoader) {
@@ -30,7 +39,14 @@ function detectDiagramLabel(source) {
   return 'Mermaid 图表';
 }
 
-function renderOneSvg(source, theme) {
+/**
+ * 将单段 Mermaid 源码渲染为安全 SVG 字符串。
+ * 供 TipTap NodeView（MermaidCodeBlock.vue）及批量 Markdown 预览共用。
+ */
+export function renderMermaidSVG(code, isLight = true) {
+  const src = String(code || '').trim();
+  if (!src) return Promise.resolve('');
+  const theme = isLight ? 'default' : 'dark';
   const task = renderQueue.then(async () => {
     const mermaid = await loadMermaid();
     const id = `i3-mmd-${++diagramIdSeq}`;
@@ -38,14 +54,14 @@ function renderOneSvg(source, theme) {
       startOnLoad: false,
       securityLevel: 'strict',
       suppressErrorRendering: true,
-      theme: theme === 'dark' ? 'dark' : 'default',
-      flowchart: { htmlLabels: true, useMaxWidth: true },
+      theme,
+      flowchart: { htmlLabels: true, useMaxWidth: true, curve: 'basis' },
       sequence: { useMaxWidth: true },
       er: { useMaxWidth: true },
-      fontFamily: 'inherit',
+      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
     });
     try {
-      const result = await mermaid.render(id, source);
+      const result = await mermaid.render(id, src);
       return result?.svg || '';
     } finally {
       // Mermaid 渲染失败或完成时可能在 body 遗留临时节点，统一清理。
@@ -169,6 +185,7 @@ export async function renderMermaidBlocks(container, options = {}) {
   if (!blocks.length) return;
 
   const theme = options.theme === 'dark' ? 'dark' : 'light';
+  const isLight = theme !== 'dark';
   const isStale = typeof options.isStale === 'function' ? options.isStale : () => false;
 
   for (const block of blocks) {
@@ -180,7 +197,7 @@ export async function renderMermaidBlocks(container, options = {}) {
       continue;
     }
     try {
-      const svg = await renderOneSvg(source, theme);
+      const svg = await renderMermaidSVG(source, isLight);
       if (isStale() || !container.contains(block)) return;
       if (!svg) throw new Error('empty svg output');
       buildDiagramCard(block, source, svg);

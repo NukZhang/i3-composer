@@ -244,40 +244,41 @@ func (s *Server) buildItemGuidance(r *http.Request, ledger *itemStatusLedger, it
 	}
 
 	return domain.BuildItemGuidance(domain.ItemGuidanceInput{
-		ID:                 it.ID,
-		Title:              it.Title,
-		Kind:               it.Kind,
-		Run:                it.Run,
-		Tag:                it.Tag,
-		Blocked:            it.Blocked,
-		Failed:             it.Failed,
-		HasWorkflow:        it.Kind == "Story" && len(it.Steps) > 0,
-		WaitingForTag:      waitingForTag,
-		Step:               it.Step,
-		StepsTotal:         len(it.Steps),
-		Accept:             it.Accept,
-		Data:               it.Data,
-		AcceptBy:           it.AcceptBy,
-		ComplyBy:           it.ComplyBy,
-		Admit:              adm,
-		Spec:               it.SpecDelivery,
-		Docs:               docs,
-		ADText:             adText,
-		BacklogText:        backlogText,
-		SiblingData:        siblingData,
-		TestPass:           testPass,
-		TestTotal:          testTotal,
-		TestScope:          testScope,
-		BuildDigest:        buildDigest,
-		DeployURL:          deployURL,
-		CanConfirmAdmit:    true,
+		ID:                    it.ID,
+		Title:                 it.Title,
+		Kind:                  it.Kind,
+		Run:                   it.Run,
+		Tag:                   it.Tag,
+		ReadOnly:              status.ReadOnly,
+		Blocked:               it.Blocked,
+		Failed:                it.Failed,
+		HasWorkflow:           it.Kind == "Story" && len(it.Steps) > 0,
+		WaitingForTag:         waitingForTag,
+		Step:                  it.Step,
+		StepsTotal:            len(it.Steps),
+		Accept:                it.Accept,
+		Data:                  it.Data,
+		AcceptBy:              it.AcceptBy,
+		ComplyBy:              it.ComplyBy,
+		Admit:                 adm,
+		Spec:                  it.SpecDelivery,
+		Docs:                  docs,
+		ADText:                adText,
+		BacklogText:           backlogText,
+		SiblingData:           siblingData,
+		TestPass:              testPass,
+		TestTotal:             testTotal,
+		TestScope:             testScope,
+		BuildDigest:           buildDigest,
+		DeployURL:             deployURL,
+		CanConfirmAdmit:       true,
 		ModelConfigured:       modelConfigured,
 		ModelName:             modelName,
 		JavaVueToolchainReady: pipeline.JavaVueToolchainReady(),
 		AISpecReady:           aiSpecReady,
-		AIClarifyQuestions: aiClarifyQs,
-		AIClarifyAnswered:  aiClarifyAnswered,
-		AIPlanReady:        aiPlanReady,
+		AIClarifyQuestions:    aiClarifyQs,
+		AIClarifyAnswered:     aiClarifyAnswered,
+		AIPlanReady:           aiPlanReady,
 	})
 }
 
@@ -392,6 +393,10 @@ func (s *Server) applyItemInputs(r *http.Request, c reqCtx, accept, data []strin
 			return false, nil
 		}
 	} else {
+		// 非结构化规格交付项进入执行中或已完成/待打 tag/已打 tag 后，同样锁定准入输入不可再改。
+		if it.Tag != "" || it.Run == "running" || it.Run == "waiting" || it.Run == "verified" || it.Run == "tagged" || it.Run == "published" {
+			return false, fmt.Errorf("%w：工作项已进入执行或已交付阶段，准入输入已锁定，仅支持查看", errBadRequest)
+		}
 		if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemInputs, c.Role.String(), payload, condition); err != nil {
 			return false, err
 		}
@@ -556,15 +561,64 @@ func (s *Server) buildItemPromptContext(ledger *itemStatusLedger, it *store.Item
 	if vs := v.Versions[domain.AT]; len(vs) > 0 && strings.TrimSpace(vs[len(vs)-1].MD) != "" {
 		b.WriteString("\n【单元 AT 验收标准（" + vs[len(vs)-1].V + "）】\n" + truncateRunes(vs[len(vs)-1].MD, 1500) + "\n")
 	}
-	// 历史协作对话（最近 8 条）
+	// 显式注入最新的 spec.md、待澄清问题、澄清拍板记录与 plan.md，
+	// 避免多轮问答后把关键规格文档挤出窗口，或因 600 字截断丢失第 4 节待澄清问题。
 	if len(it.Notes) > 0 {
-		start := 0
-		if len(it.Notes) > 8 {
-			start = len(it.Notes) - 8
+		lastSpecIdx := -1
+		var lastSpec *store.ItemNote
+		var lastPlan *store.ItemNote
+		for i := range it.Notes {
+			n := &it.Notes[i]
+			if n.Kind == "ai" && n.Action == "ai_specify" {
+				lastSpecIdx = i
+				lastSpec = n
+			}
+			if n.Kind == "ai" && n.Action == "ai_plan" {
+				lastPlan = n
+			}
 		}
-		b.WriteString("\n【近期协作与澄清记录】\n")
-		for _, n := range it.Notes[start:] {
-			fmt.Fprintf(&b, "[%s/%s] %s\n", n.Kind, n.Action, truncateRunes(n.Text, 600))
+		if lastSpec != nil {
+			b.WriteString("\n【当前 spec.md】\n" + truncateRunes(lastSpec.Text, 2400) + "\n")
+			if len(lastSpec.Questions) > 0 {
+				b.WriteString("【待澄清问题清单】\n")
+				for i, q := range lastSpec.Questions {
+					fmt.Fprintf(&b, "Q%d: %s\n", i+1, q)
+				}
+			}
+		}
+		var clarifyAnswers []string
+		for i := max(lastSpecIdx+1, 0); i < len(it.Notes); i++ {
+			n := it.Notes[i]
+			if n.Kind == "user" && n.Action == "clarify_answer" {
+				clarifyAnswers = append(clarifyAnswers, truncateRunes(n.Text, 1200))
+			}
+		}
+		if len(clarifyAnswers) > 0 {
+			b.WriteString("\n【用户正式澄清拍板】\n" + strings.Join(clarifyAnswers, "\n---\n") + "\n")
+		}
+		if lastPlan != nil {
+			b.WriteString("\n【当前 plan.md】\n" + truncateRunes(lastPlan.Text, 2200) + "\n")
+		}
+
+		// 近期协作问答（排除上面已完整注入的大文档，保留最近 8 条对话，供多轮追问与修订参考）
+		var chatNotes []store.ItemNote
+		for _, n := range it.Notes {
+			if n.Kind == "ai" && (n.Action == "ai_specify" || n.Action == "ai_plan" || n.Action == "ai_review") {
+				continue
+			}
+			if n.Kind == "user" && n.Action == "clarify_answer" {
+				continue
+			}
+			chatNotes = append(chatNotes, n)
+		}
+		if len(chatNotes) > 8 {
+			chatNotes = chatNotes[len(chatNotes)-8:]
+		}
+		if len(chatNotes) > 0 {
+			b.WriteString("\n【近期协作对话记录】\n")
+			for _, n := range chatNotes {
+				fmt.Fprintf(&b, "[%s/%s] %s\n", n.Kind, n.Action, truncateRunes(n.Text, 600))
+			}
 		}
 	}
 	return b.String()
@@ -577,7 +631,9 @@ func parseClarifyQuestions(md string) []string {
 	var out []string
 	for _, raw := range lines {
 		line := strings.TrimSpace(raw)
-		if strings.HasPrefix(line, "#") {
+		isHeading := strings.HasPrefix(line, "#") ||
+			(strings.HasPrefix(line, "**") && strings.HasSuffix(line, "**") && len(line) <= 60)
+		if isHeading {
 			lower := strings.ToLower(line)
 			if strings.Contains(line, "待澄清") || strings.Contains(line, "澄清问题") || strings.Contains(lower, "clarif") {
 				inSection = true
@@ -866,12 +922,6 @@ func (s *Server) assistItem(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		if err := c.require(ActBacklog); err != nil {
 			return err
 		}
-		if s.WorkerModel == nil {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{
-				"error": "尚未配置大模型（需设置 I3_AGENT_API_KEY_FILE），无法执行 AI 规格推演",
-			})
-			return nil
-		}
 		ledger, err := s.loadItemStatusLedger(r, c.PBC)
 		if err != nil {
 			return err
@@ -879,6 +929,16 @@ func (s *Server) assistItem(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		it := ledger.view.Items[c.ItemID]
 		if it == nil {
 			return fmt.Errorf("%w：%s", errNotFound, c.ItemID)
+		}
+		status := itemStatus(ledger, it, c)
+		if specLocked, reason, _ := domain.ComputeSpecLock(it.Run, it.Tag, isItemWaitingForTag(it, status), status.ReadOnly); specLocked {
+			return fmt.Errorf("%w：%s", errBadRequest, reason)
+		}
+		if s.WorkerModel == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+				"error": "尚未配置大模型（需设置 I3_AGENT_API_KEY_FILE），无法执行 AI 规格推演",
+			})
+			return nil
 		}
 		triggerText := text
 		if triggerText == "" {
@@ -936,12 +996,17 @@ func (s *Server) assistItem(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		if text == "" {
 			return fmt.Errorf("%w：请填写你的澄清回答", errBadRequest)
 		}
-		v, err := s.load(r, c.PBC)
+		ledger, err := s.loadItemStatusLedger(r, c.PBC)
 		if err != nil {
 			return err
 		}
-		if v.Items[c.ItemID] == nil {
+		it := ledger.view.Items[c.ItemID]
+		if it == nil {
 			return fmt.Errorf("%w：%s", errNotFound, c.ItemID)
+		}
+		status := itemStatus(ledger, it, c)
+		if specLocked, reason, _ := domain.ComputeSpecLock(it.Run, it.Tag, isItemWaitingForTag(it, status), status.ReadOnly); specLocked {
+			return fmt.Errorf("%w：%s", errBadRequest, reason)
 		}
 		if err := s.appendItemNote(r.Context(), c.PBC, c.Role.String(), store.ItemNote{
 			ID: c.ItemID, Kind: "user", Mode: mode, Action: "clarify_answer", Stage: "clarify", Text: text, By: c.Role.String(),
@@ -985,6 +1050,10 @@ func (s *Server) assistItem(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		if it == nil {
 			return fmt.Errorf("%w：%s", errNotFound, c.ItemID)
 		}
+		status := itemStatus(ledger, it, c)
+		if specLocked, reason, _ := domain.ComputeSpecLock(it.Run, it.Tag, isItemWaitingForTag(it, status), status.ReadOnly); specLocked {
+			return fmt.Errorf("%w：%s", errBadRequest, reason)
+		}
 		if text != "" {
 			if err := s.appendItemNote(r.Context(), c.PBC, c.Role.String(), store.ItemNote{
 				ID: c.ItemID, Kind: "user", Mode: mode, Action: "ai_plan", Stage: "plan", Text: text, By: c.Role.String(),
@@ -1019,6 +1088,10 @@ func (s *Server) assistItem(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		if it == nil {
 			return fmt.Errorf("%w：%s", errNotFound, c.ItemID)
 		}
+		status := itemStatus(ledger, it, c)
+		if _, _, reviewLocked := domain.ComputeSpecLock(it.Run, it.Tag, isItemWaitingForTag(it, status), status.ReadOnly); reviewLocked {
+			return fmt.Errorf("%w：该工作项已打 tag/已发布或正在执行中，暂不可重新运行 AI 代码评审", errBadRequest)
+		}
 		if text != "" {
 			if err := s.appendItemNote(r.Context(), c.PBC, c.Role.String(), store.ItemNote{
 				ID: c.ItemID, Kind: "user", Mode: mode, Action: "ai_review", Stage: "review", Text: text, By: c.Role.String(),
@@ -1048,24 +1121,31 @@ func (s *Server) assistItem(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		if text == "" {
 			return fmt.Errorf("%w：请输入要补充或沟通的内容", errBadRequest)
 		}
-		v, err := s.load(r, c.PBC)
+		ledgerBefore, err := s.loadItemStatusLedger(r, c.PBC)
 		if err != nil {
 			return err
 		}
-		if v.Items[c.ItemID] == nil {
+		itBefore := ledgerBefore.view.Items[c.ItemID]
+		if itBefore == nil {
 			return fmt.Errorf("%w：%s", errNotFound, c.ItemID)
 		}
+		statusBefore := itemStatus(ledgerBefore, itBefore, c)
+		specLockedBefore, _, _ := domain.ComputeSpecLock(itBefore.Run, itBefore.Tag, isItemWaitingForTag(itBefore, statusBefore), statusBefore.ReadOnly)
+
 		if err := s.appendItemNote(r.Context(), c.PBC, c.Role.String(), store.ItemNote{
 			ID: c.ItemID, Kind: "user", Mode: mode, Action: "note", Text: text, By: c.Role.String(),
 		}); err != nil {
 			return err
 		}
 
-		parsedData, parsedAcceptBy, parsedComplyBy := parseInlineAssistInputs(text)
 		inputsUpdated := false
-		if len(parsedData) > 0 || parsedAcceptBy != "" || parsedComplyBy != "" {
-			if updated, err := s.applyItemInputs(r, c, nil, parsedData, parsedAcceptBy, parsedComplyBy); err == nil {
-				inputsUpdated = updated
+		// 仅未锁定的工作项才允许通过行内格式自动提取并回写准入字段；已锁定的工作项只保留纯问答与验收留痕。
+		if !specLockedBefore {
+			parsedData, parsedAcceptBy, parsedComplyBy := parseInlineAssistInputs(text)
+			if len(parsedData) > 0 || parsedAcceptBy != "" || parsedComplyBy != "" {
+				if updated, err := s.applyItemInputs(r, c, nil, parsedData, parsedAcceptBy, parsedComplyBy); err == nil {
+					inputsUpdated = updated
+				}
 			}
 		}
 
@@ -1078,7 +1158,14 @@ func (s *Server) assistItem(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		guidance := s.buildItemGuidance(r, ledger, it, status)
 
 		if s.WorkerModel != nil {
-			prompt := s.buildItemPromptContext(ledger, it) + "\n【用户最新发言】\n" + text
+			prompt := s.buildItemPromptContext(ledger, it)
+			if guidance.PendingDecision != nil {
+				prompt += fmt.Sprintf("\n【当前卡点阶段】%s：%s（%s）\n",
+					guidance.PendingDecision.Stage, guidance.PendingDecision.Title, guidance.PendingDecision.Summary)
+			} else if guidance.SpecLocked {
+				prompt += "\n【当前状态提示】" + guidance.SpecLockedReason + "（仅解答疑问或记录验收意见，不要引导用户修改已锁定的 Spec。）\n"
+			}
+			prompt += "\n【用户最新发言】\n" + text
 			if inputsUpdated {
 				prompt += "\n（系统已从该消息提取并保存了准入字段到账本。）"
 			}

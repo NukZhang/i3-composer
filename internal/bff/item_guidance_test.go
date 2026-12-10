@@ -3,6 +3,7 @@ package bff
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -655,5 +656,326 @@ func TestItemAssistSpecSyncNonBlockingOnFailureAndSkipsExternalRepo(t *testing.T
 	mu.Unlock()
 	if hits != 0 {
 		t.Fatalf("expected 0 requests to default GitLab when external project repo is bound, got %d", hits)
+	}
+}
+
+// TestItemSpecReadOnlyLockForCompletedAndTagged 验证：
+//   - 当 Story 已完成机器五步进入待打 tag（waiting）时：spec.md / clarify_answer / ai_plan / inputs 均被锁定返回 400，
+//     ai_review 仍允许执行，协作抽屉 note 可记录验收问答但绝不修改准入字段；
+//   - 当 Story 已打 tag（tagged）时：连 ai_review 也一并锁定返回 400，只允许只读查阅与问答留痕。
+func TestItemSpecReadOnlyLockForCompletedAndTagged(t *testing.T) {
+	mockLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":    "chatcmpl-lock-test",
+			"model": "deepseek-v4.1-flash",
+			"choices": []map[string]any{{
+				"finish_reason": "stop",
+				"message":       map[string]any{"role": "assistant", "content": "## 1. 评审结论\n结论：通过（可进入 AT 验收打 tag 与 SIT 部署）"},
+			}},
+			"usage": map[string]any{"total_tokens": 88},
+		})
+	}))
+	defer mockLLM.Close()
+
+	h := newHarness(t)
+	model, err := agentexec.NewChatModel(mockLLM.URL, "test-key", "deepseek-v4.1-flash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.bff.WorkerModel = model
+
+	if _, err := h.st.Append(t.Context(), projectsLog, store.FactProjectCreated, "PA", map[string]any{
+		"id": "p-lock", "name": "只读锁定测试项目",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), unitsLog, store.FactUnitCreated, "PA", store.Unit{
+		ID: "pbc-lock", Name: "锁定单元", Kind: "pbc", Proj: "p-lock",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if resp, out := h.do(t, http.MethodPost, "/api/backlog/import?pbc=pbc-lock", map[string]any{
+		"file": "backlog.md", "text": "## US-01 待打tag锁定测试 [3pt] @BA\n", "syncProjection": true,
+	}, RoleBA); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("import failed: %d %+v", resp.StatusCode, out)
+	}
+
+	// 将 US-01 推进至机器五步全部完成、等待人工打 tag 状态（run=waiting, step=5）。
+	if _, err := h.st.Append(t.Context(), "pbc-lock", store.FactItemRunStarted, "DA", map[string]any{
+		"id": "US-01", "instance": "inst-lock-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		if _, err := h.st.Append(t.Context(), "pbc-lock", store.FactItemStepDone, "DA", map[string]any{
+			"id": "US-01", "step": i,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := h.st.Append(t.Context(), "pbc-lock", store.FactItemWaiting, "DA", map[string]any{
+		"id": "US-01", "step": 5, "reason": "机器五步已完成，等待验收打 tag",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1) GET /api/items/US-01 应报告 specLocked=true、reviewLocked=false。
+	getHTTP, getRaw := h.do(t, http.MethodGet, "/api/items/US-01?pbc=pbc-lock", nil, RoleBA)
+	if getHTTP.StatusCode != http.StatusOK {
+		t.Fatalf("get item failed: %d %+v", getHTTP.StatusCode, getRaw)
+	}
+	var detail struct {
+		Guidance domain.ItemGuidance `json:"guidance"`
+	}
+	b, _ := json.Marshal(getRaw)
+	if err := json.Unmarshal(b, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if !detail.Guidance.SpecLocked || detail.Guidance.SpecLockedReason == "" {
+		t.Fatalf("waiting Story 应锁定 Spec 只读，实际 %+v", detail.Guidance)
+	}
+	if detail.Guidance.ReviewLocked {
+		t.Fatalf("waiting Story 尚未打 tag，应允许 AI 代码评审，实际 reviewLocked=true")
+	}
+
+	// 2) waiting 状态下：ai_specify / clarify_answer / ai_plan / /inputs 一律返回 400。
+	for _, tc := range []struct {
+		name string
+		path string
+		body map[string]any
+	}{
+		{"ai_specify", "/api/items/US-01/assist?pbc=pbc-lock", map[string]any{"action": "ai_specify"}},
+		{"clarify_answer", "/api/items/US-01/assist?pbc=pbc-lock", map[string]any{"action": "clarify_answer", "text": "1. 按方案A"}},
+		{"ai_plan", "/api/items/US-01/assist?pbc=pbc-lock", map[string]any{"action": "ai_plan"}},
+		{"admit_inputs", "/api/items/US-01/inputs?pbc=pbc-lock", map[string]any{"data": []string{"t.x"}}},
+	} {
+		resp, out := h.do(t, http.MethodPost, tc.path, tc.body, RoleBA)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("waiting 状态下 %s 应返回 400 锁定错误，实际 %d %+v", tc.name, resp.StatusCode, out)
+		}
+	}
+
+	// 3) waiting 状态下：ai_review 仍允许；note 允许验收问答且不篡改准入字段。
+	revResp, revOut := h.do(t, http.MethodPost, "/api/items/US-01/assist?pbc=pbc-lock", map[string]any{
+		"action": "ai_review",
+	}, RoleBA)
+	if revResp.StatusCode != http.StatusOK {
+		t.Fatalf("waiting 状态下 ai_review 应成功，实际 %d %+v", revResp.StatusCode, revOut)
+	}
+	noteResp, noteOut := h.do(t, http.MethodPost, "/api/items/US-01/assist?pbc=pbc-lock", map[string]any{
+		"action": "note",
+		"text":   "数据范围：should.not.mutate\n请问当前验收还需要关注什么？",
+	}, RoleBA)
+	if noteResp.StatusCode != http.StatusOK {
+		t.Fatalf("waiting 状态下 note 问答应成功，实际 %d %+v", noteResp.StatusCode, noteOut)
+	}
+	if updated, _ := noteOut["inputsUpdated"].(bool); updated {
+		t.Fatalf("已锁定工作项发送 note 时绝不应修改准入字段，实际 inputsUpdated=true")
+	}
+
+	// 4) 打 tag 后：SpecLocked=true 且 ReviewLocked=true，连 ai_review 也返回 400。
+	if _, err := h.st.Append(t.Context(), "pbc-lock", store.FactItemPublished, "PA", map[string]any{
+		"id": "US-01", "tag": "v1.0.0", "version": "1.0.0",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	getHTTP2, getRaw2 := h.do(t, http.MethodGet, "/api/items/US-01?pbc=pbc-lock", nil, RoleBA)
+	if getHTTP2.StatusCode != http.StatusOK {
+		t.Fatalf("get tagged item failed: %d", getHTTP2.StatusCode)
+	}
+	b2, _ := json.Marshal(getRaw2)
+	detail = struct {
+		Guidance domain.ItemGuidance `json:"guidance"`
+	}{}
+	if err := json.Unmarshal(b2, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if !detail.Guidance.SpecLocked || !detail.Guidance.ReviewLocked {
+		t.Fatalf("tagged Story 应同时锁定 Spec 与 Review，实际 %+v", detail.Guidance)
+	}
+	revResp2, revOut2 := h.do(t, http.MethodPost, "/api/items/US-01/assist?pbc=pbc-lock", map[string]any{
+		"action": "ai_review",
+	}, RoleBA)
+	if revResp2.StatusCode != http.StatusBadRequest {
+		t.Fatalf("tagged 状态下 ai_review 应返回 400，实际 %d %+v", revResp2.StatusCode, revOut2)
+	}
+}
+
+// TestItemSpecMultiStageInteractiveQAAndAdvancement 回归完整 Spec Kit 多阶段交互：
+//  1. STEP 1 生成超长 spec.md（>1000字，末尾含待澄清问题）→ 挂出 ai_clarify；
+//  2. STEP 2 用户在协作抽屉连续 5 轮追问细节 → 确认 prompt 始终携带完整 spec.md 与 Q1/Q2（不被截断或挤出），且 ai_clarify 状态不被破坏；
+//  3. STEP 2 仅保存澄清回答（autoPlan=false）→ 状态平滑进入 ai_plan_ready；
+//  4. STEP 3 生成 plan.md → prompt 同时携带 spec.md、澄清拍板与最新讨论；
+//  5. 另测 0 澄清问题 spec.md 路径 → STEP 2 自动标记 done（无待澄清项）并直接挂出 ai_plan_ready。
+func TestItemSpecMultiStageInteractiveQAAndAdvancement(t *testing.T) {
+	var (
+		mu          sync.Mutex
+		lastPrompts []string
+		callMode    string
+	)
+	longPadding := strings.Repeat("架构约束与页面交互细节说明。", 70) // >900 字符，确保第 4 节在 600 字符之后
+	specWithQs := "## 1. 业务目标\n" + longPadding + "\n\n## 4. 待澄清问题\n1. 唯一索引是否按企业+基金编码+有效状态联合约束？推荐：联合约束。\n2. 附件上限是否固定为 20MB？推荐：首版固定 20MB。\n"
+	specNoQs := "## 1. 业务目标\n需求清晰明确。\n\n## 4. 待澄清问题\n无\n"
+
+	mockLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		sys, usr := "", ""
+		for _, m := range req.Messages {
+			if m.Role == "system" {
+				sys = m.Content
+			} else if m.Role == "user" {
+				usr = m.Content
+			}
+		}
+		mu.Lock()
+		lastPrompts = append(lastPrompts, usr)
+		mode := callMode
+		mu.Unlock()
+
+		reply := "收到你的追问，关于唯一索引与 20MB 附件上限，推荐按方案执行。"
+		switch {
+		case strings.Contains(sys, "规格分析师"):
+			if mode == "no_qs" {
+				reply = specNoQs
+			} else {
+				reply = specWithQs
+			}
+		case strings.Contains(sys, "架构与交付规划师"):
+			reply = "## 1. 澄清决议采纳\n已按联合唯一索引与 20MB 固定上限规划。\n## 2. 技术实现方案\nController → Service → Repository。"
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":    "chatcmpl-qa-reg",
+			"model": "deepseek-v4.1-flash",
+			"choices": []map[string]any{{
+				"finish_reason": "stop",
+				"message":       map[string]any{"role": "assistant", "content": reply},
+			}},
+			"usage": map[string]any{"total_tokens": 120},
+		})
+	}))
+	defer mockLLM.Close()
+
+	h := newHarness(t)
+	model, err := agentexec.NewChatModel(mockLLM.URL, "test-key", "deepseek-v4.1-flash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.bff.WorkerModel = model
+
+	if _, err := h.st.Append(t.Context(), projectsLog, store.FactProjectCreated, "PA", map[string]any{
+		"id": "p-qa", "name": "多阶段交互回归项目",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), unitsLog, store.FactUnitCreated, "PA", store.Unit{
+		ID: "pbc-qa", Name: "回归单元", Kind: "pbc", Proj: "p-qa",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if resp, out := h.do(t, http.MethodPost, "/api/backlog/import?pbc=pbc-qa", map[string]any{
+		"file": "backlog.md",
+		"text": "## US-01 多轮澄清回归 [5pt] @BA\n\n## US-02 无澄清问题回归 [3pt] @BA\n",
+		"syncProjection": true,
+	}, RoleBA); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("import failed: %d %+v", resp.StatusCode, out)
+	}
+
+	// 1) STEP 1 生成带 2 题待澄清的长 spec.md
+	specResp, specRaw := h.do(t, http.MethodPost, "/api/items/US-01/assist?pbc=pbc-qa", map[string]any{
+		"action": "ai_specify",
+	}, RoleBA)
+	if specResp.StatusCode != http.StatusOK {
+		t.Fatalf("ai_specify failed: %d %+v", specResp.StatusCode, specRaw)
+	}
+	parseGuidance := func(raw map[string]any) domain.ItemGuidance {
+		b, _ := json.Marshal(raw["guidance"])
+		var g domain.ItemGuidance
+		if err := json.Unmarshal(b, &g); err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	g := parseGuidance(specRaw)
+	if g.PendingDecision == nil || g.PendingDecision.Kind != "ai_clarify" || len(g.PendingDecision.Questions) != 2 {
+		t.Fatalf("expected ai_clarify with 2 questions, got %+v", g.PendingDecision)
+	}
+
+	// 2) 在协作抽屉连续追问 5 轮（共写入 10 条 note），验证上下文不丢失且 ai_clarify 状态不被覆盖
+	for i := 1; i <= 5; i++ {
+		chatResp, chatRaw := h.do(t, http.MethodPost, "/api/items/US-01/assist?pbc=pbc-qa", map[string]any{
+			"action": "note",
+			"text":   fmt.Sprintf("第 %d 轮追问：第 2 题的 20MB 附件上限是否影响历史导入？", i),
+		}, RoleBA)
+		if chatResp.StatusCode != http.StatusOK {
+			t.Fatalf("drawer note #%d failed: %d %+v", i, chatResp.StatusCode, chatRaw)
+		}
+		g = parseGuidance(chatRaw)
+		if g.PendingDecision == nil || g.PendingDecision.Kind != "ai_clarify" {
+			t.Fatalf("多轮追问后第 %d 轮 ai_clarify 状态不应丢失，实际 %+v", i, g.PendingDecision)
+		}
+	}
+	mu.Lock()
+	fifthChatPrompt := lastPrompts[len(lastPrompts)-1]
+	mu.Unlock()
+	if !strings.Contains(fifthChatPrompt, "Q2: 附件上限是否固定为 20MB") || !strings.Contains(fifthChatPrompt, "当前卡点阶段") {
+		t.Fatalf("第 5 轮追问的 prompt 应完整包含 Q2 待澄清问题与当前卡点阶段，实际：\n%s", fifthChatPrompt)
+	}
+
+	// 3) 仅保存澄清回答（autoPlan=false）→ 应推进至 ai_plan_ready
+	ansResp, ansRaw := h.do(t, http.MethodPost, "/api/items/US-01/assist?pbc=pbc-qa", map[string]any{
+		"action":   "clarify_answer",
+		"text":     "1. 按联合唯一索引执行；2. 首版固定 20MB 上限。",
+		"autoPlan": false,
+	}, RoleBA)
+	if ansResp.StatusCode != http.StatusOK {
+		t.Fatalf("clarify_answer failed: %d %+v", ansResp.StatusCode, ansRaw)
+	}
+	g = parseGuidance(ansRaw)
+	if g.PendingDecision == nil || g.PendingDecision.Kind != "ai_plan_ready" {
+		t.Fatalf("仅保存澄清回答后应进入 ai_plan_ready，实际 %+v", g.PendingDecision)
+	}
+
+	// 4) 触发 STEP 3 ai_plan → prompt 应同时保留 spec.md 与用户正式澄清拍板
+	planResp, planRaw := h.do(t, http.MethodPost, "/api/items/US-01/assist?pbc=pbc-qa", map[string]any{
+		"action": "ai_plan",
+	}, RoleBA)
+	if planResp.StatusCode != http.StatusOK {
+		t.Fatalf("ai_plan failed: %d %+v", planResp.StatusCode, planRaw)
+	}
+	mu.Lock()
+	planPrompt := lastPrompts[len(lastPrompts)-1]
+	mu.Unlock()
+	if !strings.Contains(planPrompt, "【当前 spec.md】") || !strings.Contains(planPrompt, "【用户正式澄清拍板】") || !strings.Contains(planPrompt, "首版固定 20MB 上限") {
+		t.Fatalf("ai_plan prompt 应完整保留 spec.md 与澄清拍板，实际：\n%s", planPrompt)
+	}
+	g = parseGuidance(planRaw)
+	if len(g.Pipeline) < 4 || g.Pipeline[3].Status != "done" {
+		t.Fatalf("ai_plan 完成后 STEP 3 应为 done，实际 %+v", g.Pipeline)
+	}
+
+	// 5) 0 澄清问题 spec.md 路径（US-02）：STEP 2 自动标记 done（无待澄清项），直接进入 ai_plan_ready
+	mu.Lock()
+	callMode = "no_qs"
+	mu.Unlock()
+	spec2Resp, spec2Raw := h.do(t, http.MethodPost, "/api/items/US-02/assist?pbc=pbc-qa", map[string]any{
+		"action": "ai_specify",
+	}, RoleBA)
+	if spec2Resp.StatusCode != http.StatusOK {
+		t.Fatalf("US-02 ai_specify failed: %d %+v", spec2Resp.StatusCode, spec2Raw)
+	}
+	g2 := parseGuidance(spec2Raw)
+	if len(g2.Pipeline) < 3 || g2.Pipeline[2].Status != "done" || g2.Pipeline[2].Summary != "无待澄清项" {
+		t.Fatalf("0 澄清问题时 STEP 2 应为 done/无待澄清项，实际 %+v", g2.Pipeline)
+	}
+	if g2.PendingDecision == nil || g2.PendingDecision.Kind != "ai_plan_ready" {
+		t.Fatalf("0 澄清问题时应直接挂出 ai_plan_ready 引导进入 STEP 3，实际 %+v", g2.PendingDecision)
 	}
 }

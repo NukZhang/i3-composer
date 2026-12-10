@@ -94,6 +94,9 @@ func TestJavaVueFilesContainsBackendAndFrontend(t *testing.T) {
 	if !strings.Contains(byPath["backend/src/main/java/com/gzw/supervision/HealthController.java"], `SELECT 1`) {
 		t.Fatal("HealthController 应包含 SELECT 1 数据库连通性探针")
 	}
+	if !strings.Contains(byPath["backend/src/main/java/com/gzw/supervision/HealthController.java"], `System.getenv("COMMIT")`) {
+		t.Fatal("HealthController 应透出 COMMIT 环境变量供远端 SIT 核对版本")
+	}
 	if !strings.Contains(byPath["backend/src/main/java/com/gzw/supervision/invest/InvestRepository.java"], "opt_version = opt_version + 1") {
 		t.Fatal("InvestRepository 必须实现基于 opt_version 的乐观锁条件更新 SQL")
 	}

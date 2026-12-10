@@ -560,3 +560,40 @@ func TestItemStatusTreatsConfirmedEditionAsCurrent(t *testing.T) {
 		t.Fatalf("重复确认不该把这一项判成历史版本：%+v", second)
 	}
 }
+
+func TestEffectiveTaskItemSyncsParentStoryStatus(t *testing.T) {
+	view := &store.View{
+		Items: map[string]*store.Item{
+			"US-01": {ID: "US-01", Kind: "Story", St: "done", Run: "waiting", Version: "1.0.2"},
+			"US-02": {ID: "US-02", Kind: "Story", St: "done", Run: "tagged", Tag: "v1.0.1", Version: "1.0.3"},
+			"US-03": {ID: "US-03", Kind: "Story", St: "doing", Run: "running", Step: 2},
+			"US-04": {ID: "US-04", Kind: "Story", St: "doing", Run: "blocked", Blocked: "缺少字段口径"},
+			"US-05": {ID: "US-05", Kind: "Story", St: "todo", Run: "idea"},
+			"T-011": {ID: "T-011", Kind: "Task", Parent: "US-01", St: "todo", Run: "idea"},
+			"T-021": {ID: "T-021", Kind: "Task", Parent: "US-02", St: "todo", Run: "idea"},
+			"T-031": {ID: "T-031", Kind: "Task", Parent: "US-03", St: "todo", Run: "idea"},
+			"T-041": {ID: "T-041", Kind: "Task", Parent: "US-04", St: "todo", Run: "idea"},
+			"T-051": {ID: "T-051", Kind: "Task", Parent: "US-05", St: "todo", Run: "idea"},
+			"T-101": {ID: "T-101", Kind: "Task", Parent: "", St: "todo", Run: "idea"},
+		},
+	}
+
+	if got := effectiveTaskItem(view, view.Items["T-011"]); got.Run != "verified" || got.St != "done" || got.Version != "1.0.2" {
+		t.Fatalf("父 Story 待打 tag 时子 Task 应同步为已完成：%+v", got)
+	}
+	if got := effectiveTaskItem(view, view.Items["T-021"]); got.Run != "tagged" || got.St != "done" || got.Tag != "v1.0.1" {
+		t.Fatalf("父 Story 已打 tag 时子 Task 应同步为已打 tag：%+v", got)
+	}
+	if got := effectiveTaskItem(view, view.Items["T-031"]); got.Run != "running" || got.St != "doing" || got.Step != 2 {
+		t.Fatalf("父 Story 执行中时子 Task 应同步为执行中：%+v", got)
+	}
+	if got := effectiveTaskItem(view, view.Items["T-041"]); got.Run != "blocked" || got.Blocked != "缺少字段口径" {
+		t.Fatalf("父 Story 受阻时子 Task 应同步为受阻：%+v", got)
+	}
+	if got := effectiveTaskItem(view, view.Items["T-051"]); got.Run != "idea" || got.St != "todo" {
+		t.Fatalf("父 Story 未启动时子 Task 应保持待领：%+v", got)
+	}
+	if got := effectiveTaskItem(view, view.Items["T-101"]); got.Run != "idea" || got.St != "todo" {
+		t.Fatalf("无父 Story 的独立 Task 不应被改写：%+v", got)
+	}
+}

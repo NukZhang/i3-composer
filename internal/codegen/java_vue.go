@@ -485,6 +485,14 @@ public class HealthController {
       res.put("dbError", dbError);
     }
     res.put("unit", %s);
+    String commit = System.getenv("COMMIT");
+    if (commit != null && !commit.isBlank()) {
+      res.put("commit", commit.trim());
+    }
+    String env = System.getenv("ENV");
+    if (env != null && !env.isBlank()) {
+      res.put("env", env.trim());
+    }
     res.put("stack", "Vue 3 + Java Spring Boot 3");
     res.put("prototypeRestored", %t);
     return dbOk

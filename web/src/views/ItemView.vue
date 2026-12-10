@@ -174,6 +174,23 @@ const patchReady = computed(() => {
 const canConfirmPatch = computed(() => !!repairCode.value?.current && canBuild.value && !!codeBase.value.manual
   && ['idea', 'blocked', 'failed'].includes(item.value?.run) && !patchReady.value);
 const specLocked = computed(() => !!item.value?.tag || ['tagged', 'published'].includes(item.value?.run));
+// AI Spec Kit 只读锁定态以服务端 guidance.specLocked 为权威，缺省时按运行态兜底：
+// 一旦进入执行中、已完成待打 tag（waiting/verified）、已打 tag/已发布或历史只读，spec/澄清/plan 一律只读。
+const aiSpecLocked = computed(() => {
+  if (typeof guidance.value?.specLocked === 'boolean') return guidance.value.specLocked;
+  return !!item.value?.tag || !!status.value?.readOnly
+    || waitingForTag.value
+    || ['running', 'waiting', 'verified', 'tagged', 'published'].includes(item.value?.run);
+});
+const specLockReason = computed(() => guidance.value?.specLockedReason
+  || (item.value?.run === 'running'
+    ? '该工作项正在执行交付流水线，执行期间 Spec 规格与方案已锁定，仅支持查看'
+    : '该工作项已完成交付阶段，Spec 规格与方案已锁定只读，仅支持查看'));
+const reviewLocked = computed(() => {
+  if (typeof guidance.value?.reviewLocked === 'boolean') return guidance.value.reviewLocked;
+  return !!item.value?.tag || !!status.value?.readOnly
+    || ['running', 'tagged', 'published'].includes(item.value?.run);
+});
 const specFailed = computed(() => !!specCurrent.value && item.value?.run === 'failed');
 const specRunReady = computed(() => !specLoading.value && !specError.value
   && (!repair.value?.patchRequired || (repairCode.value?.current && patchReady.value))
@@ -224,7 +241,8 @@ const rejectLines = computed(() => {
 const needsInputs = computed(() => (repair.value ? rejectLines.value.length > 0 : admit.value?.st === 'rejected'));
 const specInputsEditable = computed(() => !!specCurrent.value && !specLocked.value && !specFailed.value
   && ['draft', 'clarification', 'review', 'returned'].includes(specCurrent.value.stage));
-const canEditInputs = computed(() => canBacklog.value && (!specCurrent.value || (canEditSpec.value && specInputsEditable.value)));
+const canEditInputs = computed(() => canBacklog.value && !aiSpecLocked.value
+  && (!specCurrent.value || (canEditSpec.value && specInputsEditable.value)));
 const checkPassed = computed(() => repair.value && S.state?.pbc === item.value?.pbc
   && S.state.checks?.some((check) => check.id === repair.value.check && check.st === 'pass'));
 const canStart = computed(() => canBuild.value && specRunReady.value && (!repair.value || (repairInputs.value && !needsInputs.value && !checkPassed.value)));
@@ -582,7 +600,7 @@ async function copyMarkdown(text, label = 'Markdown') {
 }
 
 async function runAISpecify() {
-  if (aiBusy.value || !canBacklog.value || !item.value) return;
+  if (aiBusy.value || !canBacklog.value || aiSpecLocked.value || !item.value) return;
   aiBusy.value = true;
   const { id, pbc } = item.value;
   const key = itemKey.value;
@@ -601,7 +619,7 @@ async function runAISpecify() {
 
 async function submitClarifyAnswer(autoPlan = true) {
   const answer = clarifyReply.value.trim();
-  if (!answer || aiBusy.value || !canBacklog.value || !item.value) return;
+  if (!answer || aiBusy.value || !canBacklog.value || aiSpecLocked.value || !item.value) return;
   aiBusy.value = true;
   const { id, pbc } = item.value;
   const key = itemKey.value;
@@ -616,7 +634,7 @@ async function submitClarifyAnswer(autoPlan = true) {
       if (key === itemKey.value) selectStep('plan');
       toast('澄清决定已落账，AI 已生成方案与任务（plan.md）', 'ok');
     } else {
-      toast('澄清决定已落账', 'ok');
+      toast('澄清决定已落账，可继续点击「AI 生成方案与任务」推进', 'ok');
     }
     await refresh();
   } catch (e) {
@@ -627,7 +645,7 @@ async function submitClarifyAnswer(autoPlan = true) {
 }
 
 async function runAIPlan() {
-  if (aiBusy.value || !canBacklog.value || !item.value) return;
+  if (aiBusy.value || !canBacklog.value || aiSpecLocked.value || !item.value) return;
   aiBusy.value = true;
   const { id, pbc } = item.value;
   const key = itemKey.value;
@@ -644,7 +662,7 @@ async function runAIPlan() {
 }
 
 async function runAIReview() {
-  if (aiBusy.value || !canBacklog.value || !item.value) return;
+  if (aiBusy.value || !canBacklog.value || reviewLocked.value || !item.value) return;
   aiBusy.value = true;
   const { id, pbc } = item.value;
   const key = itemKey.value;
@@ -657,6 +675,12 @@ async function runAIReview() {
     toast(e.message, 'err');
   } finally {
     aiBusy.value = false;
+  }
+}
+
+function onDrawerClarifySubmitted(res) {
+  if (res?.planGenerated) {
+    selectStep('plan');
   }
 }
 
@@ -909,7 +933,7 @@ function factDetail(f) {
               {{ primaryAction.label }}
             </button>
             <button
-              v-if="hasWorkflow && guidance?.modelConfigured && canBacklog"
+              v-if="hasWorkflow && guidance?.modelConfigured && canBacklog && !aiSpecLocked"
               type="button"
               class="btn small"
               data-testid="btn-ai-specify"
@@ -917,7 +941,7 @@ function factDetail(f) {
               @click="runAISpecify"
             >{{ aiBusy ? 'AI 推演中…' : (latestAISpec ? '重生成 Spec' : 'AI 生成 Spec') }}</button>
             <button
-              v-if="hasWorkflow && guidance?.modelConfigured && canBacklog"
+              v-if="hasWorkflow && guidance?.modelConfigured && canBacklog && !reviewLocked"
               type="button"
               class="btn small"
               data-testid="btn-ai-review"
@@ -977,6 +1001,13 @@ function factDetail(f) {
               data-testid="ad-stack-notice"
             >{{ stackChipLabel }}</span>
             <span v-if="status?.readOnly" class="tag t-warn" style="font-size: 10px">历史只读</span>
+            <span
+              v-else-if="aiSpecLocked"
+              class="tag t-gray"
+              style="font-size: 10px"
+              data-testid="spec-locked-badge"
+              :title="specLockReason"
+            >Spec 已锁定 · 只读</span>
           </div>
         </div>
       </div>
@@ -1061,7 +1092,14 @@ function factDetail(f) {
                 :class="needsInputs || guidancePendingAdmit ? 't-warn' : (admit?.st === 'admitted' || pipelineStages[0]?.status === 'done' ? 't-ok' : 't-gray')"
                 style="font-size: 10px"
               >{{ needsInputs || guidancePendingAdmit ? '待补齐硬项' : (admit?.st === 'admitted' || pipelineStages[0]?.status === 'done' ? '准入已通过' : '待核查') }}</span>
+              <span v-if="aiSpecLocked" class="tag t-gray" style="font-size: 10px">已锁定 · 只读</span>
               <span class="spacer" />
+              <button
+                type="button"
+                class="btn small ghost"
+                data-testid="step-admit-assist-btn"
+                @click="assistOpen = true"
+              >协作抽屉讨论</button>
               <button
                 v-if="canEditInputs && !needsInputs && !guidancePendingAdmit"
                 type="button"
@@ -1165,6 +1203,15 @@ function factDetail(f) {
                 </template>
               </div>
             </div>
+
+            <div
+              v-if="!aiSpecLocked && !needsInputs && !guidancePendingAdmit && (admit?.st === 'admitted' || pipelineStages[0]?.status === 'done') && !latestAISpec"
+              class="inline-callout ok"
+              style="margin-top: 8px"
+            >
+              <span>准入预检已通过，可前往 STEP 1 生成业务规格（<code>spec.md</code>）并梳理澄清问题。</span>
+              <button type="button" class="btn small primary" @click="selectStep('specify')">前往 STEP 1 生成 Spec →</button>
+            </div>
           </template>
 
           <!-- STEP 1 · Specify 规格 -->
@@ -1172,25 +1219,51 @@ function factDetail(f) {
             <template v-if="latestAISpec">
               <div class="sp-head">
                 <h4>STEP 1 · spec.md（AI 规格文档）</h4>
+                <span v-if="aiSpecLocked" class="tag t-gray" style="font-size: 10px" data-testid="spec-readonly-tag">已锁定 · 只读</span>
                 <span class="small muted">
                   {{ latestAISpec.model }} · {{ latestAISpec.tokens }} tok · {{ formatMs(latestAISpec.ms) }}<template v-if="latestAISpec.at"> · {{ latestAISpec.at }}</template>
                 </span>
                 <span class="spacer" />
                 <button type="button" class="btn small" @click="copyMarkdown(latestAISpec.text, 'spec.md')">复制 Markdown</button>
                 <button
-                  v-if="guidance?.modelConfigured && canBacklog"
+                  v-if="!aiSpecLocked"
                   type="button"
                   class="btn small"
+                  data-testid="step-specify-assist-btn"
+                  @click="assistOpen = true"
+                >有疑问？协作讨论</button>
+                <button
+                  v-if="!aiSpecLocked && guidance?.modelConfigured && canBacklog"
+                  type="button"
+                  class="btn small"
+                  data-testid="step-specify-regen-btn"
                   :disabled="aiBusy || busy"
                   @click="runAISpecify"
                 >{{ aiBusy ? 'AI 生成中…' : '重新生成 spec.md' }}</button>
               </div>
               <div
-                v-if="pendingDecision?.kind === 'ai_clarify'"
+                v-if="aiSpecLocked"
+                class="inline-callout neutral"
+                data-testid="spec-readonly-banner"
+              >
+                <span>{{ specLockReason }}</span>
+              </div>
+              <div
+                v-else-if="pendingDecision?.kind === 'ai_clarify'"
                 class="inline-callout warn"
               >
-                <span>AI 提出了 <b>{{ pendingDecision.questions?.length || 0 }}</b> 个待澄清问题，回答后即可自动生成方案。</span>
-                <button type="button" class="btn small primary" @click="selectStep('clarify')">前往 STEP 2 回答澄清 →</button>
+                <span>AI 提出了 <b>{{ pendingDecision.questions?.length || 0 }}</b> 个待澄清问题，回答后即可自动生成方案；有疑问可先在协作抽屉追问 AI。</span>
+                <div class="row wrap" style="gap: 6px">
+                  <button type="button" class="btn small" @click="assistOpen = true">先在协作抽屉追问</button>
+                  <button type="button" class="btn small primary" data-testid="goto-step-clarify-btn" @click="selectStep('clarify')">前往 STEP 2 回答澄清 →</button>
+                </div>
+              </div>
+              <div
+                v-else-if="!latestAIPlan"
+                class="inline-callout ok"
+              >
+                <span><code>spec.md</code> 已就绪且无待澄清阻塞，可继续推进技术方案与任务拆解。</span>
+                <button type="button" class="btn small primary" @click="selectStep('plan')">前往 STEP 3 生成方案与任务 →</button>
               </div>
               <div class="pv step-md-body" data-testid="item-ai-speckit-docs" v-html="md2html(latestAISpec.text)" />
             </template>
@@ -1198,6 +1271,7 @@ function factDetail(f) {
             <template v-else-if="specCurrent?.docs?.spec">
               <div class="sp-head">
                 <h4>STEP 1 · spec.md（结构化规格）</h4>
+                <span v-if="aiSpecLocked" class="tag t-gray" style="font-size: 10px" data-testid="spec-readonly-tag">已锁定 · 只读</span>
                 <span class="spacer" />
                 <button type="button" class="btn small" @click="copyMarkdown(specCurrent.docs.spec, 'spec.md')">复制 Markdown</button>
               </div>
@@ -1205,19 +1279,28 @@ function factDetail(f) {
             </template>
 
             <div v-else class="sp-empty">
-              <div class="sp-empty-title">尚未生成工作项级 spec.md</div>
+              <div class="sp-empty-title">
+                {{ aiSpecLocked ? '交付前未生成独立 spec.md（规格已锁定 · 只读）' : '尚未生成工作项级 spec.md' }}
+              </div>
               <div class="small muted">
-                当前采用单元级 <b>PRD / AD / Backlog</b> 口径推进交付。你可以让 AI 结合 BRD、AD 架构与本工作项上下文，立即产出可审阅的 <code>spec.md</code> 与业务澄清问题。
+                <template v-if="aiSpecLocked">
+                  {{ specLockReason }}。本工作项已按单元级 <b>PRD / AD / Backlog</b> 口径推进交付，当前仅支持查阅历史文档。
+                </template>
+                <template v-else>
+                  当前采用单元级 <b>PRD / AD / Backlog</b> 口径推进交付。你可以让 AI 结合 BRD、AD 架构与本工作项上下文，立即产出可审阅的 <code>spec.md</code> 与业务澄清问题。
+                </template>
               </div>
               <div class="row wrap" style="gap: 8px; margin-top: 10px">
                 <button
-                  v-if="guidance?.modelConfigured && canBacklog"
+                  v-if="!aiSpecLocked && guidance?.modelConfigured && canBacklog"
                   type="button"
                   class="btn small primary"
+                  data-testid="step-specify-gen-btn"
                   :disabled="aiBusy || busy"
                   @click="runAISpecify"
                 >{{ aiBusy ? 'AI 正在生成 spec.md…' : '立即用 AI 生成 spec.md' }}</button>
-                <span v-else class="tag t-gray">当前未配置大模型，暂不可自动生成 spec.md</span>
+                <span v-else-if="!aiSpecLocked" class="tag t-gray">当前未配置大模型，暂不可自动生成 spec.md</span>
+                <button v-if="!aiSpecLocked" type="button" class="btn small" @click="assistOpen = true">有疑问？先在协作抽屉讨论</button>
                 <button type="button" class="btn small" @click="openDoc({ key: 'prd' })">查看单元 PRD</button>
                 <button type="button" class="btn small" @click="openDoc({ key: 'ad' })">查看单元 AD</button>
               </div>
@@ -1230,15 +1313,18 @@ function factDetail(f) {
               <h4>STEP 2 · Clarify 业务澄清</h4>
               <span
                 class="tag"
-                :class="pendingDecision?.kind === 'ai_clarify' || pendingDecision?.kind === 'clarification' ? 't-warn' : 't-ok'"
+                :class="!aiSpecLocked && (pendingDecision?.kind === 'ai_clarify' || pendingDecision?.kind === 'clarification') ? 't-warn' : 't-ok'"
                 style="font-size: 10px"
-              >{{ pendingDecision?.kind === 'ai_clarify' || pendingDecision?.kind === 'clarification' ? '待你拍板' : '口径无阻塞' }}</span>
+              >{{ !aiSpecLocked && (pendingDecision?.kind === 'ai_clarify' || pendingDecision?.kind === 'clarification') ? '待你拍板' : '口径无阻塞' }}</span>
+              <span v-if="aiSpecLocked" class="tag t-gray" style="font-size: 10px" data-testid="clarify-readonly-tag">已锁定 · 只读</span>
               <span class="spacer" />
-              <button type="button" class="btn small" @click="assistOpen = true">在协作抽屉补充说明</button>
+              <button type="button" class="btn small" @click="assistOpen = true">
+                {{ aiSpecLocked ? '在协作抽屉查阅/讨论' : '对问题有疑问？协作抽屉追问 AI' }}
+              </button>
             </div>
 
             <div
-              v-if="pendingDecision?.kind === 'ai_clarify'"
+              v-if="!aiSpecLocked && pendingDecision?.kind === 'ai_clarify'"
               class="clarify-active-box"
               data-testid="item-pending-decision"
             >
@@ -1251,6 +1337,7 @@ function factDetail(f) {
                 <textarea
                   v-model="clarifyReply"
                   rows="3"
+                  data-testid="clarify-reply-input"
                   :disabled="aiBusy"
                   placeholder="逐条回复你的业务拍板意见（例如：1. 按推荐方案执行；2. 首版固定阈值，二期再做可配置）…"
                 />
@@ -1265,14 +1352,21 @@ function factDetail(f) {
                   <button
                     type="button"
                     class="btn small"
+                    data-testid="submit-clarify-only"
                     :disabled="aiBusy || !clarifyReply.trim()"
                     @click="submitClarifyAnswer(false)"
                   >仅保存澄清回答</button>
+                  <button
+                    type="button"
+                    class="btn small ghost"
+                    data-testid="clarify-ask-drawer-btn"
+                    @click="assistOpen = true"
+                  >先在协作抽屉追问 AI</button>
                 </div>
               </div>
             </div>
 
-            <div v-else-if="pendingDecision?.kind === 'clarification'" class="clarify-active-box" data-testid="item-pending-decision">
+            <div v-else-if="!aiSpecLocked && pendingDecision?.kind === 'clarification'" class="clarify-active-box" data-testid="item-pending-decision">
               <div class="small" style="font-weight: 600; margin-bottom: 4px">{{ pendingDecision.title }}</div>
               <div class="small muted" style="margin-bottom: 8px">{{ pendingDecision.summary }}</div>
               <ul v-if="pendingDecision.questions?.length" class="admit-list" style="margin-bottom: 8px">
@@ -1281,15 +1375,42 @@ function factDetail(f) {
               <button type="button" class="btn small primary" @click="scrollToSpec">去规格交付面板补齐澄清项</button>
             </div>
 
+            <div v-else-if="aiSpecLocked" class="inline-callout neutral" data-testid="clarify-readonly-banner">
+              <span>{{ specLockReason }}。下方仅展示历史澄清留痕。</span>
+            </div>
+
+            <div v-else-if="pendingDecision?.kind === 'ai_plan_ready'" class="inline-callout ok">
+              <span>{{ pendingDecision.title }}。</span>
+              <div class="row wrap" style="gap: 6px">
+                <button
+                  v-if="guidance?.modelConfigured && canBacklog"
+                  type="button"
+                  class="btn small primary"
+                  data-testid="clarify-next-ai-plan"
+                  :disabled="aiBusy || busy"
+                  @click="runAIPlan"
+                >{{ aiBusy ? 'AI 生成中…' : '立即用 AI 生成方案与任务' }}</button>
+                <button type="button" class="btn small" @click="selectStep('plan')">前往 STEP 3 查看 →</button>
+              </div>
+            </div>
+
             <div v-else class="inline-callout ok">
               <span>当前业务口径无澄清阻塞{{ clarifyAnswers.length ? `，已记录 ${clarifyAnswers.length} 条澄清决策` : '' }}。</span>
-              <button
-                v-if="!latestAISpec && guidance?.modelConfigured && canBacklog"
-                type="button"
-                class="btn small"
-                :disabled="aiBusy || busy"
-                @click="runAISpecify"
-              >用 AI 检查并生成 Spec</button>
+              <div class="row wrap" style="gap: 6px">
+                <button
+                  v-if="!latestAISpec && guidance?.modelConfigured && canBacklog"
+                  type="button"
+                  class="btn small"
+                  :disabled="aiBusy || busy"
+                  @click="runAISpecify"
+                >用 AI 检查并生成 Spec</button>
+                <button
+                  v-else-if="latestAISpec"
+                  type="button"
+                  class="btn small"
+                  @click="selectStep('plan')"
+                >前往 STEP 3 方案与任务 →</button>
+              </div>
             </div>
 
             <div v-if="clarifyHistory.length" class="clarify-timeline">
@@ -1314,13 +1435,21 @@ function factDetail(f) {
             <template v-if="latestAIPlan">
               <div class="sp-head">
                 <h4>STEP 3 · plan.md & tasks.md</h4>
+                <span v-if="aiSpecLocked" class="tag t-gray" style="font-size: 10px" data-testid="plan-readonly-tag">已锁定 · 只读</span>
                 <span class="small muted">
                   {{ latestAIPlan.model }} · {{ latestAIPlan.tokens }} tok · {{ formatMs(latestAIPlan.ms) }}<template v-if="latestAIPlan.at"> · {{ latestAIPlan.at }}</template>
                 </span>
                 <span class="spacer" />
                 <button type="button" class="btn small" @click="copyMarkdown(latestAIPlan.text, 'plan.md')">复制 Markdown</button>
                 <button
-                  v-if="guidance?.modelConfigured && canBacklog"
+                  v-if="!aiSpecLocked"
+                  type="button"
+                  class="btn small"
+                  data-testid="step-plan-assist-btn"
+                  @click="assistOpen = true"
+                >有疑问？协作讨论</button>
+                <button
+                  v-if="!aiSpecLocked && guidance?.modelConfigured && canBacklog"
                   type="button"
                   class="btn small"
                   data-testid="btn-ai-plan"
@@ -1328,12 +1457,40 @@ function factDetail(f) {
                   @click="runAIPlan"
                 >{{ aiBusy ? 'AI 推演中…' : '重新生成方案与任务' }}</button>
               </div>
+              <div
+                v-if="aiSpecLocked"
+                class="inline-callout neutral"
+                data-testid="plan-readonly-banner"
+              >
+                <span>{{ specLockReason }}</span>
+              </div>
+              <div
+                v-else-if="needsInputs || guidancePendingAdmit"
+                class="inline-callout warn"
+              >
+                <span>技术方案已生成，发起交付执行前还需补齐 STEP 0 准入确认项。</span>
+                <button type="button" class="btn small primary" @click="selectStep('admit')">前往 STEP 0 补齐并启动 →</button>
+              </div>
+              <div
+                v-else-if="canStart && ['idea', 'blocked', 'failed'].includes(item.run)"
+                class="inline-callout ok"
+              >
+                <span>技术方案与任务已就绪；如需调整可在协作抽屉补充后重生成，确认无误即可启动交付流水线。</span>
+                <button
+                  type="button"
+                  class="btn small primary"
+                  data-testid="step-plan-run-btn"
+                  :disabled="busy"
+                  @click="run"
+                >确认方案并发起执行 →</button>
+              </div>
               <div class="pv step-md-body" v-html="md2html(latestAIPlan.text)" />
             </template>
 
             <template v-else-if="specCurrent?.docs?.plan">
               <div class="sp-head">
                 <h4>STEP 3 · plan.md（结构化方案）</h4>
+                <span v-if="aiSpecLocked" class="tag t-gray" style="font-size: 10px" data-testid="plan-readonly-tag">已锁定 · 只读</span>
                 <span class="spacer" />
                 <button type="button" class="btn small" @click="copyMarkdown(specCurrent.docs.plan, 'plan.md')">复制 Markdown</button>
               </div>
@@ -1341,11 +1498,18 @@ function factDetail(f) {
             </template>
 
             <div v-else class="sp-empty">
-              <div class="sp-empty-title">尚未生成技术方案与实施任务（plan.md）</div>
-              <div class="small muted">
-                AI 可结合本工作项规格、业务澄清决议与 AD 架构声明，产出接口契约、数据模型与可执行的任务清单。
+              <div class="sp-empty-title">
+                {{ aiSpecLocked ? '交付前未生成独立 plan.md（方案已锁定 · 只读）' : '尚未生成技术方案与实施任务（plan.md）' }}
               </div>
-              <div class="row wrap" style="gap: 8px; margin-top: 10px">
+              <div class="small muted">
+                <template v-if="aiSpecLocked">
+                  {{ specLockReason }}。本工作项已按单元方案推进交付，下方可继续查看关联子任务清单。
+                </template>
+                <template v-else>
+                  AI 可结合本工作项规格、业务澄清决议与 AD 架构声明，产出接口契约、数据模型与可执行的任务清单。
+                </template>
+              </div>
+              <div v-if="!aiSpecLocked" class="row wrap" style="gap: 8px; margin-top: 10px">
                 <button
                   v-if="guidance?.modelConfigured && canBacklog"
                   type="button"
@@ -1355,6 +1519,7 @@ function factDetail(f) {
                   @click="runAIPlan"
                 >{{ aiBusy ? 'AI 正在生成方案与任务…' : '立即用 AI 生成方案与任务' }}</button>
                 <span v-else class="tag t-gray">当前未配置大模型，暂不可自动生成 plan.md</span>
+                <button type="button" class="btn small" @click="assistOpen = true">有疑问？协作抽屉讨论</button>
               </div>
             </div>
 
@@ -1444,18 +1609,39 @@ function factDetail(f) {
               失败用例：{{ testResult.failures.join('、') }}
             </div>
 
+            <div
+              v-if="item.run === 'blocked' || item.run === 'failed'"
+              class="inline-callout warn"
+              style="margin-top: 8px"
+            >
+              <span>本轮执行受阻或失败，可先在协作抽屉排查分析或补充约束，处理后重新发起执行。</span>
+              <div class="row wrap" style="gap: 6px">
+                <button type="button" class="btn small" @click="assistOpen = true">在协作抽屉排查分析</button>
+                <button v-if="canStart" type="button" class="btn small primary" :disabled="busy" @click="run">重新发起执行</button>
+              </div>
+            </div>
+            <div
+              v-else-if="waitingForTag || item.run === 'verified'"
+              class="inline-callout ok"
+              style="margin-top: 8px"
+            >
+              <span>机器步骤已完成，可先核对代码评审报告，确认后前往 STEP 5 验收并打 tag。</span>
+              <button type="button" class="btn small primary" @click="selectStep('tag')">前往 STEP 5 验收打 tag →</button>
+            </div>
+
             <!-- AI 代码评审报告（review.md） -->
             <div class="review-block">
               <template v-if="latestAIReview">
                 <div class="sp-head" style="margin-top: 10px">
                   <h4>review.md · AI 代码评审报告</h4>
+                  <span v-if="reviewLocked" class="tag t-gray" style="font-size: 10px" data-testid="review-readonly-tag">评审已锁定 · 只读</span>
                   <span class="small muted">
                     {{ latestAIReview.model }} · {{ latestAIReview.tokens }} tok · {{ formatMs(latestAIReview.ms) }}<template v-if="latestAIReview.at"> · {{ latestAIReview.at }}</template>
                   </span>
                   <span class="spacer" />
                   <button type="button" class="btn small" @click="copyMarkdown(latestAIReview.text, 'review.md')">复制 Markdown</button>
                   <button
-                    v-if="guidance?.modelConfigured && canBacklog"
+                    v-if="!reviewLocked && guidance?.modelConfigured && canBacklog"
                     type="button"
                     class="btn small"
                     data-testid="btn-ai-review-panel"
@@ -1466,9 +1652,11 @@ function factDetail(f) {
                 <div class="pv step-md-body" v-html="md2html(latestAIReview.text)" />
               </template>
               <div v-else class="inline-callout neutral" style="margin-top: 10px">
-                <span>尚未生成 AI 代码评审报告（<code>review.md</code>）。可对照 Spec 与源码自动检视缺陷与边界风险。</span>
+                <span>
+                  {{ reviewLocked ? '本工作项已锁定只读，未生成 AI 代码评审报告（review.md）。' : '尚未生成 AI 代码评审报告（review.md）。可对照 Spec 与源码自动检视缺陷与边界风险。' }}
+                </span>
                 <button
-                  v-if="guidance?.modelConfigured && canBacklog"
+                  v-if="!reviewLocked && guidance?.modelConfigured && canBacklog"
                   type="button"
                   class="btn small primary"
                   data-testid="btn-ai-review-panel"
@@ -1608,11 +1796,15 @@ function factDetail(f) {
       :can-run="canStart"
       :busy="busy"
       :ai-busy="aiBusy"
+      :spec-locked="aiSpecLocked"
+      :spec-locked-reason="specLockReason"
       @close="assistOpen = false"
       @updated="onAssistUpdated"
       @quick-admit-run="confirmAdmitAndRun(true)"
       @ai-specify="runAISpecify"
       @ai-plan="runAIPlan"
+      @focus-clarify="selectStep('clarify')"
+      @clarify-submitted="onDrawerClarifySubmitted"
       @open-spec="scrollToSpec"
       @verify="openVerification"
       @run="run"

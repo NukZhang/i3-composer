@@ -161,10 +161,22 @@ const taskBadges = {
 };
 
 function backlogBadge(item) {
-  // 历史 Task 的 verified 只是任务完成状态，打 tag 属于交付 Story。
-  if (item.kind !== 'Story' && item.run === 'verified') return taskBadges.done;
-  if (isWaitingForTag(item)) return { text: '待打 tag', tone: 't-warn' };
-  return workflowBadges[item.run] || taskBadges[item.st] || taskBadges.todo;
+  const fromParent = item.kind !== 'Story' && item.parent ? `随 ${item.parent} ` : '';
+  // 历史 Task 的 verified 或随父 Story 进入待打 tag 的子 Task 均视为已完成，打 tag 属于交付 Story。
+  if (item.kind !== 'Story' && item.run === 'verified') {
+    return { ...taskBadges.done, title: fromParent ? `${fromParent}完成机器交付，等待 Story 打 tag` : '已完成' };
+  }
+  if (item.kind !== 'Story' && (item.run === 'tagged' || item.run === 'published')) {
+    const base = workflowBadges[item.run];
+    return { ...base, title: `${fromParent}${base.text}${item.tag ? ' ' + item.tag : ''}` };
+  }
+  if (isWaitingForTag(item)) return { text: '待打 tag', tone: 't-warn', title: '机器步骤已完成，等待验收打 tag' };
+  if (workflowBadges[item.run]) {
+    const base = workflowBadges[item.run];
+    return { ...base, title: item.blocked || item.failed || `${fromParent}${base.text}` };
+  }
+  const base = taskBadges[item.st] || taskBadges.todo;
+  return { ...base, title: base.text };
 }
 
 const items = computed(() => S.inbox.filter((x) => x.pbc === S.pbcId)
@@ -312,7 +324,7 @@ function downloadTemplateFile() {
 const stories = computed(() => items.value.filter((x) => x.kind === 'Story'));
 const tasksOf = (sid) => items.value.filter((x) => x.kind !== 'Story' && x.parent === sid);
 const looseTasks = computed(() => items.value.filter((x) => x.kind !== 'Story' && !x.parent));
-const doingCount = computed(() => items.value.filter((x) => x.badge === runningBadge).length);
+const doingCount = computed(() => items.value.filter((x) => x.badge.text === '执行中').length);
 
 const expandedStories = ref(Object.create(null));
 watch(
@@ -954,7 +966,7 @@ const acMap = computed(() => {
                 <td class="small bk-title"><span class="bk-branch">└</span>{{ x.t }}</td>
                 <td class="small muted">{{ x.pt || '' }}</td>
                 <td class="small">{{ ownerText(x.owner) }}</td>
-                <td><span class="tag" :class="x.badge.tone" style="font-size: 9px">{{ x.badge.text }}</span></td>
+                <td><span class="tag" :class="x.badge.tone" style="font-size: 9px" :title="x.badge.title">{{ x.badge.text }}</span></td>
                 <td>
                   <button
                     v-if="taskHasDetail(x)"

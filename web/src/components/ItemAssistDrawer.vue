@@ -17,9 +17,11 @@ const props = defineProps({
   canRun: { type: Boolean, default: true },
   busy: { type: Boolean, default: false },
   aiBusy: { type: Boolean, default: false },
+  specLocked: { type: Boolean, default: false },
+  specLockedReason: { type: String, default: '' },
 });
 
-const emit = defineEmits(['close', 'updated', 'quick-admit-run', 'ai-specify', 'ai-plan', 'open-spec', 'verify', 'run']);
+const emit = defineEmits(['close', 'updated', 'quick-admit-run', 'ai-specify', 'ai-plan', 'open-spec', 'verify', 'run', 'focus-clarify', 'clarify-submitted']);
 
 const text = ref('');
 const mode = ref('steer');
@@ -31,7 +33,7 @@ const modelConfigured = computed(() => !!props.guidance?.modelConfigured);
 const modelName = computed(() => props.guidance?.modelName || '');
 
 const canQuickAdmit = computed(() => {
-  if (!props.canRun || pending.value?.kind !== 'admit') return false;
+  if (props.specLocked || !props.canRun || pending.value?.kind !== 'admit') return false;
   const missing = props.guidance?.suggestions?.missingKeys || [];
   if (missing.some((k) => k === 'target' || k.startsWith('backlog:') || k.startsWith('conflict:'))) {
     return false;
@@ -40,6 +42,7 @@ const canQuickAdmit = computed(() => {
     || (props.guidance?.suggestions?.data?.length || 0) > 0;
   return hasData;
 });
+const canClarifyFromDrawer = computed(() => !props.specLocked && props.canWrite && pending.value?.kind === 'ai_clarify');
 
 watch(() => props.notes.length, async () => {
   await nextTick();
@@ -82,6 +85,28 @@ async function send() {
   }
 }
 
+async function submitAsClarify() {
+  const content = text.value.trim();
+  if (!content || sending.value || props.aiBusy || !canClarifyFromDrawer.value) return;
+  sending.value = true;
+  try {
+    const res = await api.itemAssist(props.itemId, {
+      action: 'clarify_answer',
+      mode: mode.value,
+      text: content,
+      autoPlan: true,
+    }, props.pbc);
+    text.value = '';
+    toast(res?.planGenerated ? '澄清拍板已落账，AI 已生成方案与任务（plan.md）' : '澄清拍板已落账', 'ok');
+    emit('clarify-submitted', res);
+    emit('updated', res);
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    sending.value = false;
+  }
+}
+
 function onKeydown(e) {
   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
     e.preventDefault();
@@ -106,12 +131,16 @@ function onKeydown(e) {
       <div class="assist-bubble system">
         <div class="assist-meta">
           <span>{{ modelConfigured ? 'AI 协作助理（' + modelName + '）' : '系统规则引导' }}</span>
+          <span v-if="specLocked" class="tag t-gray assist-mode-tag" data-testid="drawer-spec-locked-note">Spec 只读</span>
         </div>
-        <div v-if="pending">
+        <div v-if="specLocked">
+          {{ specLockedReason || '当前工作项 Spec 已锁定只读，此对话仅用于查阅问答与记录验收意见，不会修改已锁定的规格与方案。' }}
+        </div>
+        <div v-else-if="pending">
           <b>{{ pending.stage }}</b>：{{ pending.title }}。{{ pending.summary }}
         </div>
         <div v-else>
-          在这里可以直接和 AI 讨论需求与架构（已自动携带 BRD、AD 与本 Story 上下文），或点击下方按钮让 AI 生成 Spec 规格、提出澄清问题并产出方案。
+          在这里可以直接和 AI 讨论需求与架构（已自动携带 BRD、AD、spec.md 与本 Story 上下文），有疑问随时追问，确认后即可按阶段推进。
         </div>
       </div>
 
@@ -141,16 +170,28 @@ function onKeydown(e) {
 
     <div class="assist-quick row wrap">
       <button
-        v-if="modelConfigured && canWrite"
+        v-if="modelConfigured && canWrite && !specLocked"
         type="button"
-        class="btn small primary"
+        class="btn small"
+        :class="{ primary: pending?.kind !== 'ai_plan_ready' && pending?.kind !== 'ai_clarify' }"
+        data-testid="drawer-ai-specify"
         :disabled="busy || sending || aiBusy"
         @click="emit('ai-specify')"
       >AI 生成 Spec 与澄清</button>
       <button
-        v-if="modelConfigured && canWrite"
+        v-if="canClarifyFromDrawer"
+        type="button"
+        class="btn small primary"
+        data-testid="drawer-focus-clarify"
+        :disabled="busy || sending || aiBusy"
+        @click="emit('focus-clarify')"
+      >定位到 STEP 2 澄清表单</button>
+      <button
+        v-if="modelConfigured && canWrite && !specLocked"
         type="button"
         class="btn small"
+        :class="{ primary: pending?.kind === 'ai_plan_ready' }"
+        data-testid="drawer-ai-plan"
         :disabled="busy || sending || aiBusy"
         @click="emit('ai-plan')"
       >AI 生成方案与任务</button>
@@ -162,7 +203,7 @@ function onKeydown(e) {
         @click="emit('quick-admit-run')"
       >按建议值确认并发起</button>
       <button
-        v-if="pending?.kind === 'admit' && canWrite"
+        v-if="!specLocked && pending?.kind === 'admit' && canWrite"
         type="button"
         class="btn small"
         :disabled="sending || aiBusy"
@@ -193,13 +234,18 @@ function onKeydown(e) {
       <textarea
         v-model="text"
         rows="3"
+        data-testid="drawer-composer-input"
         :disabled="!canWrite || sending || aiBusy"
-        :placeholder="modelConfigured
-          ? '直接向 ' + modelName + ' 提问、回答澄清或补充约束（也支持行内写「数据范围：…」自动落账）…'
-          : '输入补充约束，或写「数据范围：表1, 表2」「验收人：BA 业务」「合规背责人：SA 系统」自动落账…'"
+        :placeholder="specLocked
+          ? '输入疑问、查阅说明或验收意见（不会修改已锁定的 Spec）…'
+          : canClarifyFromDrawer
+            ? '有疑问可点「发送」先向 AI 追问细节；若已确定拍板结论，可直接点「作为澄清拍板提交」自动生成方案…'
+            : modelConfigured
+              ? '直接向 ' + modelName + ' 提问或补充约束（也支持行内写「数据范围：…」自动落账）…'
+              : '输入补充约束，或写「数据范围：表1, 表2」「验收人：BA 业务」「合规背责人：SA 系统」自动落账…'"
         @keydown="onKeydown"
       />
-      <div class="row" style="gap: 8px; align-items: center">
+      <div class="row wrap" style="gap: 6px; align-items: center">
         <select v-model="mode" class="bug-sev" style="font-size: 11px" :disabled="!canWrite || sending || aiBusy">
           <option value="steer">插话（立即记录）</option>
           <option value="queue">排队（下轮生效）</option>
@@ -207,11 +253,21 @@ function onKeydown(e) {
         <span class="small muted">⌘/Ctrl+Enter</span>
         <span class="spacer" style="flex: 1" />
         <button
+          v-if="canClarifyFromDrawer"
           type="button"
           class="btn small primary"
+          data-testid="drawer-submit-clarify"
+          :disabled="!canWrite || sending || aiBusy || !text.trim()"
+          @click="submitAsClarify"
+        >{{ sending ? '提交中…' : '作为澄清拍板提交' }}</button>
+        <button
+          type="button"
+          class="btn small"
+          :class="{ primary: !canClarifyFromDrawer }"
+          data-testid="drawer-send-btn"
           :disabled="!canWrite || sending || aiBusy || !text.trim()"
           @click="send"
-        >{{ sending ? 'AI 回复中…' : '发送' }}</button>
+        >{{ sending ? 'AI 回复中…' : (canClarifyFromDrawer ? '发送追问' : '发送') }}</button>
       </div>
     </div>
   </aside>

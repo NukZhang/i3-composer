@@ -87,6 +87,20 @@ export const SLASH_COMMANDS = [
     run: (editor) => editor.chain().focus().toggleCodeBlock().run(),
   },
   {
+    id: 'mermaid',
+    group: '列表与结构',
+    badge: '◇',
+    title: '流程图（Mermaid）',
+    desc: '插入可实时渲染的 Mermaid 流程图/时序图/架构图',
+    keywords: ['mermaid', 'flow', 'flowchart', 'diagram', 'graph', '流程', '流程图', '架构图', '时序图'],
+    run: (editor) =>
+      editor
+        .chain()
+        .focus()
+        .insertContent('```mermaid\nflowchart LR\n  A["开始"] --> B["处理"] --> C["结束"]\n```\n', { contentType: 'markdown' })
+        .run(),
+  },
+  {
     id: 'quote',
     group: '列表与结构',
     badge: '❝',

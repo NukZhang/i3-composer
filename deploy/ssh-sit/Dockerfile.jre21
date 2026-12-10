@@ -1,0 +1,7 @@
+FROM mirror.ccs.tencentyun.com/library/alpine:3.22
+ARG APK_MIRROR=https://mirrors.aliyun.com/alpine
+RUN sed -i "s|https://dl-cdn.alpinelinux.org/alpine|${APK_MIRROR}|" /etc/apk/repositories \
+    && apk add --no-cache openjdk21-jre-headless tzdata \
+    && mkdir -p /app /data
+ENV TZ=Asia/Shanghai
+WORKDIR /app

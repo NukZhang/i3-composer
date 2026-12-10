@@ -30,7 +30,13 @@ func (s *Server) releaseBatchView(r *http.Request, batch store.ReleaseBatch, uni
 	for _, unit := range batch.Units {
 		entry := releaseUnitView{ReleaseUnit: unit}
 		if batch.Remote != nil {
-			if s.gitLabSIT.matches(batch) && batch.Status == "active" && remoteSITHealthy(r.Context(), batch.Remote.PublicURL, unit.ID, unit.Commit) {
+			if batch.Remote.Provider == "ssh" {
+				if s.sshSIT.matches(batch) && batch.Status == "active" && sshSITHealthy(r.Context(), s.sshSIT.probeURLForBatch(batch), unit.ID, unit.Commit) {
+					entry.BrowserURL = batch.Remote.PublicURL
+				} else if batch.Status == "active" {
+					entry.BrowserReason = "远端 SIT 地址未通过本批提交的健康检查"
+				}
+			} else if s.gitLabSIT.matches(batch) && batch.Status == "active" && remoteSITHealthy(r.Context(), batch.Remote.PublicURL, unit.ID, unit.Commit) {
 				entry.BrowserURL = batch.Remote.PublicURL
 			} else if batch.Status == "active" {
 				entry.BrowserReason = "远端地址未通过本批提交的健康检查"

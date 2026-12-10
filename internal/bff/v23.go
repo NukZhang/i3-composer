@@ -1189,7 +1189,7 @@ func (s *Server) inbox(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 			return err
 		}
 		for _, it := range v.Items {
-			t := toTaskWithSource(it)
+			t := toTaskWithSource(effectiveTaskItem(v, it))
 			t.PBC = u.ID
 			status := itemStatus(ledger, it, c)
 			out = append(out, inboxItem{taskWithSource: t, Unit: u.Name, Kind: u.Kind, Status: &status})

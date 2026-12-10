@@ -291,6 +291,8 @@ func (s *Server) orch(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 		ou := orchUnit{Unit: u}
 		if s.gitLabSIT != nil && s.gitLabSIT.unit == u.ID {
 			ou.SITBackend = "gitlab"
+		} else if s.sshSIT != nil && u.Kind == "pbc" && s.sshSIT.matchesUnit(u.ID) {
+			ou.SITBackend = "ssh"
 		}
 		if len(v.Commits) > 0 {
 			h := v.Commits[0]
@@ -512,6 +514,14 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 		writeJSON(w, http.StatusAccepted, s.releaseBatchView(r, batch, byID))
 		return nil
 	}
+	if s.sshSIT.includes(in.Env, locked) {
+		view, err := s.executeSSHSITRelease(r, c, proj, in.Env, in.Mode, locked, builtBy, byID)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, http.StatusCreated, view)
+		return nil
+	}
 	if s.Pipe == nil {
 		return fmt.Errorf("执行侧未接入，无法发布")
 	}
@@ -653,6 +663,24 @@ func (s *Server) rollback(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 		return fmt.Errorf("%w：批次 %s 不存在", errNotFound, in.ID)
 	}
 	if b.Remote != nil {
+		if b.Remote.Provider == "ssh" {
+			uv, err := s.loadUnits(r.Context())
+			if err != nil {
+				return err
+			}
+			byID := map[string]store.Unit{}
+			for _, u := range uv.Units {
+				if u.Proj == proj {
+					byID[u.ID] = u
+				}
+			}
+			res, err := s.executeSSHSITRollback(r, c, proj, *b, in.Note, byID)
+			if err != nil {
+				return err
+			}
+			writeJSON(w, http.StatusOK, res)
+			return nil
+		}
 		if !s.gitLabSIT.matches(*b) || b.Status != "active" {
 			return fmt.Errorf("%w：此远端批次当前无法回滚", errBadRequest)
 		}
