@@ -431,6 +431,22 @@ const diffPaths = computed(() => {
   return out;
 });
 const diffOpen = ref(false);
+const genNoteOpen = ref(false);
+const acMapOpen = ref(false);
+function fileBaseName(p) {
+  const s = String(p || '');
+  const i = s.lastIndexOf('/');
+  return i >= 0 ? s.slice(i + 1) : s;
+}
+function fileDirHint(p) {
+  const s = String(p || '');
+  const i = s.lastIndexOf('/');
+  if (i <= 0) return '';
+  const dir = s.slice(0, i);
+  const segs = dir.split('/');
+  if (segs.length <= 3) return dir;
+  return segs[0] + '/…/' + segs.slice(-2).join('/');
+}
 function lineDiff(a, b) {
   const oldText = a ?? '';
   const newText = b ?? '';
@@ -722,43 +738,43 @@ const acMap = computed(() => {
     <div v-else class="card empty">通用示例未配置可操作的业务预览。</div>
   </template>
 
-  <!-- 源码与流水线 -->
+  <!-- 源码与流水线（Code-First 布局 #IL1R18：顶部 1 行工具栏 → 首屏直达源码 IDE → 辅助信息折叠收在下方） -->
   <template v-else>
-    <div v-if="approvedDesign" class="card row wrap" style="gap: 8px">
+    <div v-if="approvedDesign" class="card row wrap" style="gap: 8px; padding: 8px 12px; margin-bottom: 8px">
       <strong>已保存源码的批准设计</strong>
       <span class="small muted">{{ approvedDesign.itemId }} · 第 {{ approvedDesign.round }} 轮 · 修订 {{ approvedDesign.revision }} · 提交 {{ approvedDesign.commit }}</span>
       <span v-if="approvedDesign.coding?.session" class="tag t-info">DSH · {{ approvedDesign.coding.model }}</span>
       <button type="button" class="btn small" @click="openApprovedDesign">查看批准设计</button>
     </div>
-    <div class="ws" :class="{ clean: !dirty }">
-      <div class="ws-h"><span v-html="icon(dirty ? 'alert' : 'check')" /> {{ dirty ? '有未保存的代码改动' : '源码与账本一致' }}</div>
-      <div class="small muted">保存为草稿才算一次版本变化；未保存的内容不会进入构建，离开这一页或切换页签前会先确认。</div>
-    </div>
 
     <!-- 旧证据失效：服务端按「工作区里有没有未提交草稿」给结论，这里照实摆出来。 -->
-    <div v-if="invalidated" class="card" data-testid="source-invalidated">
+    <div v-if="invalidated" class="card" style="padding: 8px 12px; margin-bottom: 8px" data-testid="source-invalidated">
       <div class="row wrap" style="gap: 8px; align-items: center">
         <span class="tag t-warn">旧证据已失效</span>
-        <span class="small" style="flex: 1">{{ invalidated.reason }}</span>
-      </div>
-      <div class="small muted" style="margin-top: 6px; line-height: 1.7">
-        草稿 {{ invalidated.draft }} 还没进提交：<b>测试</b>、<b>镜像</b>与 <b>预览</b>都对应提交
-        <span class="mono">{{ head?.no || '—' }}</span>，要重新拿到三样证据，先提交，再到需求池发起。
+        <span class="small" style="flex: 1">{{ invalidated.reason }}（草稿 {{ invalidated.draft }} 尚未进入提交 <span class="mono">{{ head?.no || '—' }}</span>）</span>
       </div>
     </div>
 
-    <div v-if="canEdit" class="card">
-      <div class="row wrap source-actions">
-        <button type="button" class="btn small" :disabled="busy || outdated || !!pendingFolder" @click="adding = !adding">新增文件</button>
-        <button type="button" class="btn small" :disabled="busy || outdated || !!pendingFolder" @click="folderInput?.click()">{{ readingFolder ? '正在读取目录…' : '导入源码目录' }}</button>
-        <input ref="folderInput" type="file" webkitdirectory hidden data-testid="code-source-folder" @change="importFolder" />
-        <span class="spacer" />
-        <button v-if="dirty" type="button" class="btn small" :disabled="busy" @click="loadSavedSource">放弃未保存改动</button>
-        <button type="button" class="btn small primary" :disabled="!dirty || !fileList.length || busy || outdated || !!pendingFolder" @click="saveCode">保存为草稿</button>
+    <!-- 顶部极简源码工具栏：合并状态指示与新增/导入/保存操作为紧凑一行 -->
+    <div class="card code-toolbar" :class="{ dirty }" data-testid="code-toolbar">
+      <div class="row wrap" style="gap: 8px; align-items: center">
+        <span class="tag" :class="dirty ? 't-warn' : 't-ok'" style="font-size: 10px">
+          <span v-html="icon(dirty ? 'alert' : 'check', 10)" /> {{ dirty ? '有未保存改动' : '源码与账本一致' }}
+        </span>
+        <span class="mono small" style="font-weight: 600">CODE {{ code.v || '待保存' }}</span>
+        <span class="small muted">{{ fileList.length }} 个文件 · {{ code.source || '手动编辑' }}</span>
+        <span v-if="isJavaVue" class="tag t-ok" style="font-size: 9.5px">Vue 3 + Java Spring Boot 3</span>
+        <span class="spacer" style="flex: 1" />
+        <template v-if="canEdit">
+          <button type="button" class="btn small" :disabled="busy || outdated || !!pendingFolder" @click="adding = !adding">新增文件</button>
+          <button type="button" class="btn small" :disabled="busy || outdated || !!pendingFolder" @click="folderInput?.click()">{{ readingFolder ? '正在读取目录…' : '导入源码目录' }}</button>
+          <input ref="folderInput" type="file" webkitdirectory hidden data-testid="code-source-folder" @change="importFolder" />
+          <button v-if="dirty" type="button" class="btn small" :disabled="busy" @click="loadSavedSource">放弃未保存改动</button>
+          <button type="button" class="btn small primary" :disabled="!dirty || !fileList.length || busy || outdated || !!pendingFolder" @click="saveCode">保存为草稿</button>
+        </template>
       </div>
       <p v-if="outdated && dirty" class="small source-message" role="status">账本上的代码版本已变化。可先复制未保存的内容，再点「放弃未保存改动」载入最新版本。</p>
-      <p v-else-if="!fileList.length" class="small muted source-message">新增文件，或选择包含 {{ head?.execution ? 'package.json' : 'go.mod' }} 的源码目录。目录导入支持 UTF-8 文本，保存上限为 2 MiB。</p>
-      <p v-else-if="!pendingFolder" class="small muted source-message">导入目录会保留相对路径，保存后才会生成新版本。</p>
+      <p v-else-if="canEdit && !fileList.length" class="small muted source-message">新增文件，或选择包含 {{ isJavaVue ? 'pom.xml / package.json' : head?.execution ? 'package.json' : 'go.mod' }} 的源码目录（UTF-8 文本，上限 2 MiB）。</p>
       <form v-if="adding" class="row wrap source-form" @submit.prevent="addSourceFile">
         <label for="new-source-path" class="small">文件路径</label>
         <input id="new-source-path" v-model="newFilePath" placeholder="internal/service.go" required />
@@ -771,120 +787,32 @@ const acMap = computed(() => {
       </div>
     </div>
 
-    <!-- 生成说明：如实展示当前源码的真实技术栈与生成器能力边界。 -->
-    <div v-if="code.v && !approvedDesign && code.source !== '手动编辑'" class="card gennote">
-      <div class="ch">
-        <span v-html="icon('cpu', 11)" /><h3>这一版代码是怎么来的</h3>
-        <span class="spacer" />
-        <span v-if="isJavaVue" class="tag t-ok" style="font-size: 9px">Vue 3 + Java Spring Boot 3</span>
-        <span v-else class="tag t-warn" style="font-size: 9px">生成器能力有限</span>
-      </div>
-      <template v-if="isJavaVue">
-        <div class="small" style="line-height: 1.75">
-          按 AD 架构声明产出 <b>Vue 3 (Vite + TypeScript) + Java Spring Boot 3 (JDK 21 / Maven)</b> 前后端一体化工程：
-          包含 <code>HealthController</code>、<code>InvestController</code>、<code>RuntimeStateController</code> 与 7 条 JUnit 5 MockMvc 测试；
-          若单元已上传交互原型，<code>frontend/index.html</code> 会 <b>100% 原样还原原型视觉与交互</b> 并实时接通 Spring Boot 3 后端持久化。
-          流水线在容器内真实执行离线 <code>vite build</code>、<code>mvn -o test</code> 与 <code>mvn -o package</code>（将前端产物内嵌至 Spring Boot Fat JAR，并按 <code>java -jar</code> 启动预览）。
-        </div>
-        <div class="row wrap" style="gap: 5px; margin-top: 8px">
-          <span class="tag t-ok" style="font-size: 9px">后端：Java 21 · Spring Boot 3.3.5</span>
-          <span class="tag t-ok" style="font-size: 9px">前端：Vue 3 · 100% 原型还原</span>
-          <span class="tag t-ok" style="font-size: 9px">测试：JUnit 5 MockMvc 离线真跑</span>
-          <span class="tag t-gray" style="font-size: 9px">业务明细可继续通过编辑器或 AI Spec Kit 迭代完善</span>
-        </div>
-      </template>
-      <template v-else>
-        <div class="small" style="line-height: 1.75">
-          当前生成器产出的是 <b>Go 单文件骨架</b>：记录结构、进程内存储、健康检查，以及列表 / 统计 / 生成三个接口；
-          资源名与字段按工作项标题选（例如标题里的「缴费单」→ <code>invoices</code>、「工单」→ <code>tickets</code>），
-          认不出来就用通用记录。它<b>不是</b>按本单元的规格实现的代码——
-          使用规格交付的 Story 可在工作项里审阅规格、设计和任务。
-        </div>
-        <div class="row wrap" style="gap: 5px; margin-top: 8px">
-          <span class="tag t-gray" style="font-size: 9px">语言：只有 Go（#91）</span>
-          <span class="tag t-gray" style="font-size: 9px">模板：单一骨架，无增量（#92 / #94）</span>
-          <span class="tag t-gray" style="font-size: 9px">口径：不写死业务费率与种子数据（#93）</span>
-          <span class="tag t-gray" style="font-size: 9px">质量闸：未覆盖「按规格实现」（#95）</span>
-        </div>
-      </template>
-    </div>
-
-    <!-- 规格交付的验收落点由批准设计和验证页的场景追踪提供。旧骨架继续按测试注释匹配。 -->
-    <div v-if="!approvedDesign && acMap.length" class="card">
-      <div class="ch">
-        <span v-html="icon('check', 11)" /><h3>验收落点</h3>
-        <span class="spacer" />
-        <span class="small muted">{{ acMap.filter((a) => a.fn).length }}/{{ acMap.length }} 条有对应用例</span>
-      </div>
-      <div class="acmap">
-        <div v-for="a in acMap" :key="a.id" class="acmap-row">
-          <span class="mono small" :class="a.fn ? 'ok' : 'miss'">{{ a.id }}</span>
-          <span class="small" style="flex: 1">{{ a.n || '—' }}</span>
-          <button v-if="a.fn" class="btn small" @click="path = acTestFile">
-            <span class="mono" style="font-size: 10px">{{ a.fn }}</span>
-          </button>
-          <span v-else class="tag t-warn" style="font-size: 9px">代码里没有对应用例</span>
-        </div>
-      </div>
-      <div class="small muted" style="margin-top: 7px">
-        清单取自这一版代码依存的 <code>AT {{ acList.v || '—' }}</code>，落点按测试文件里的
-        <code>// TestXxx：AC-n</code> 注释对齐——验的是文件内容，不是验收页的文案。
-        <template v-if="acList.src === 'checks'">（没找到那一版 AT，退回验收清单，编号可能对不上，慎读。）</template>
-        <template v-if="acList.src === 'code'">（没有清单，只列代码里真的断言了的 AC。）</template>
-      </div>
-    </div>
-
-    <!-- 本次 vs 上一版：用账本里已有的版本历史算，不新增事实。 -->
-    <div v-if="prevVer" class="card">
-      <div class="ch">
-        <span v-html="icon('layers', 11)" /><h3>本次生成改了什么</h3>
-        <span class="spacer" />
-        <span class="small muted">{{ code.v }} vs {{ prevVer.v }} · {{ diffPaths.length }} 个文件有变化</span>
-        <button class="btn small" style="margin-left: 8px" @click="diffOpen = !diffOpen">
-          {{ diffOpen ? '收起 diff' : '看 diff' }}
-        </button>
-      </div>
-      <div v-if="!diffPaths.length" class="small muted">这一版与上一版逐字节相同（重新生成不会改内容：生成是确定性的）。</div>
-      <template v-else>
-        <div class="row wrap" style="gap: 5px">
-          <span v-for="d in diffs" :key="d.path" class="tag t-gray mono" style="font-size: 9px">
-            {{ d.path }}
-            <template v-if="d.lines"><span style="color: var(--ok)">+{{ d.added }}</span> <span style="color: var(--err)">-{{ d.removed }}</span></template>
-            <span v-else>文件差异过大</span>
-          </span>
-        </div>
-        <div v-if="diffOpen" class="diffbox">
-          <template v-for="d in diffs" :key="'b' + d.path">
-            <div class="diff-h mono">{{ d.path }}</div>
-            <div v-if="!d.lines" class="diff-l">文件差异过大，当前内容可在文件树查看。</div>
-            <div v-for="(l, i) in d.lines" :key="i" class="diff-l" :class="l.t === '+' ? 'add' : l.t === '-' ? 'del' : ''">
-              <span class="sign">{{ l.t }}</span><span class="code">{{ l.s || ' ' }}</span>
-            </div>
-          </template>
-        </div>
-      </template>
-    </div>
+    <!-- 主角：源码编辑器 IDE（紧贴工具栏，首屏 0 滚动直接查看与编辑代码） -->
     <div v-if="!fileList.length" class="card"><div class="empty">代码制品还没有文件内容。</div></div>
-    <div v-else class="bwrap">
+    <div v-else class="bwrap code-ide" data-testid="code-ide">
       <div class="ftree">
-        <div class="ftree-h"><span v-html="icon('box', 11)" /> 文件</div>
+        <div class="ftree-h"><span v-html="icon('box', 11)" /> 文件 <span class="muted">({{ fileList.length }})</span></div>
         <div class="source-file-list">
           <button v-for="p in fileList" :key="p" type="button" class="fitem" :class="{ on: p === path }" :title="p" @click="path = p">
-            <span v-html="icon('doc', 11)" /><span class="fname">{{ p }}</span>
+            <span class="fitem-ico" v-html="icon('doc', 11)" />
+            <span class="fitem-meta">
+              <span class="fname">{{ fileBaseName(p) }}</span>
+              <span v-if="fileDirHint(p)" class="fdir mono">{{ fileDirHint(p) }}</span>
+            </span>
           </button>
         </div>
         <div class="ftree-f"><span class="mono">{{ code.v || '待保存' }}</span><span class="small muted">{{ code.source || '手动编辑' }}</span></div>
       </div>
       <div class="codepane">
         <div class="ed-bar">
-          <span class="mono small" style="color: var(--info)">{{ path }}</span>
+          <span class="mono small" style="color: var(--info); word-break: break-all">{{ path }}</span>
           <span class="spacer" style="flex: 1" />
           <span class="small muted">{{ current.split('\n').length }} 行</span>
           <span v-if="dirty" class="tag t-warn" style="margin-left: 8px">未保存</span>
           <button v-if="canEdit" type="button" class="btn small" :disabled="busy || outdated || !!pendingFolder" @click="removeSourceFile">删除此文件</button>
         </div>
-        <textarea aria-label="源码内容" spellcheck="false" :value="current" :readonly="!canEdit || busy || outdated || !!pendingFolder" @input="onCodeInput" />
-        <div class="row" style="padding: 5px 10px; border-top: 1px solid var(--line-1); background: var(--bg-panel); font-size: 10.5px; color: var(--tx-11)">
+        <textarea aria-label="源码内容" spellcheck="false" wrap="off" :value="current" :readonly="!canEdit || busy || outdated || !!pendingFolder" @input="onCodeInput" />
+        <div class="row wrap" style="padding: 5px 10px; border-top: 1px solid var(--line-1); background: var(--bg-panel); font-size: 10.5px; color: var(--tx-11); gap: 6px">
           <span class="mono">CODE {{ code.v }}</span>
           <span>· 衍生自 {{ (code.df || []).map((d) => d.t.toUpperCase() + ' ' + d.v).join(' · ') || '—' }}</span>
           <template v-if="code.base">
@@ -896,12 +824,121 @@ const acMap = computed(() => {
       </div>
       <div class="pipe-col">
         <div class="step" :class="{ done: !!code.v }"><div class="step-n">① 源码准备</div><div class="step-s">{{ code.source || '待保存' }}</div></div>
-        <div class="step" :class="code.st === 'draft' ? 'doing' : ''"><div class="step-n">② 提交</div><div class="step-s">版本变化原子落地</div></div>
-        <div class="step"><div class="step-n">③ 自测</div><div class="step-s">单测 + BDD 验收，在质量报告</div></div>
-        <div class="step"><div class="step-n">④ 构建镜像</div><div class="step-s">产出 digest 写回提交</div></div>
-        <div class="step"><div class="step-n">⑤ 部署交付</div><div class="step-s">部署到环境</div></div>
-        <div class="small muted" style="margin-top: 8px; line-height: 1.7">
-          流水线的推进由 Dapr workflow 完成（DA 在需求池点「发起」），这里只展示当前投影——页面不自己跑流水线。
+        <div class="step" :class="code.st === 'draft' ? 'doing' : (head?.tree?.code === code.v ? 'done' : '')"><div class="step-n">② 提交</div><div class="step-s">{{ head?.tree?.code === code.v ? '已落提交 ' + head.no : '版本变化原子落地' }}</div></div>
+        <div class="step" :class="test && head && test.commit === head.no && test.pass === test.total ? 'done' : ''"><div class="step-n">③ 自测</div><div class="step-s">{{ test && head && test.commit === head.no ? test.pass + '/' + test.total + ' 通过' : '单测 + BDD，在质量报告' }}</div></div>
+        <div class="step" :class="head?.digest ? 'done' : ''"><div class="step-n">④ 构建镜像</div><div class="step-s">{{ head?.digest ? head.digest.slice(0, 16) + '…' : '产出 digest 写回提交' }}</div></div>
+        <div class="step" :class="head?.tag ? 'done' : ''"><div class="step-n">⑤ 验收与发布</div><div class="step-s">{{ head?.tag ? '已打 tag ' + head.tag : '验证通过后打 tag 部署' }}</div></div>
+        <div class="small muted" style="margin-top: 8px; line-height: 1.6">
+          流水线由 Dapr workflow 推进，这里展示实时投影。
+        </div>
+      </div>
+    </div>
+
+    <!-- 辅助信息折叠条：全部放在源码下方，默认各占紧凑一行，按需展开 -->
+    <div class="code-meta-strips">
+      <!-- 本次 vs 上一版 diff -->
+      <div v-if="prevVer" class="card code-strip" data-testid="code-diff-strip">
+        <div class="ch" style="margin-bottom: 0; cursor: pointer" @click="diffOpen = !diffOpen">
+          <span v-html="icon('layers', 11)" /><h3>本次生成改了什么</h3>
+          <span class="small muted">{{ code.v }} vs {{ prevVer.v }} · {{ diffPaths.length }} 个文件有变化</span>
+          <span class="spacer" />
+          <button type="button" class="btn small" @click.stop="diffOpen = !diffOpen">
+            {{ diffOpen ? '收起 diff' : '看 diff' }}
+          </button>
+        </div>
+        <template v-if="diffOpen">
+          <div v-if="!diffPaths.length" class="small muted" style="margin-top: 8px">这一版与上一版逐字节相同（重新生成不会改内容：生成是确定性的）。</div>
+          <template v-else>
+            <div class="row wrap" style="gap: 5px; margin-top: 8px">
+              <span v-for="d in diffs" :key="d.path" class="tag t-gray mono" style="font-size: 9px">
+                {{ d.path }}
+                <template v-if="d.lines"><span style="color: var(--ok)">+{{ d.added }}</span> <span style="color: var(--err)">-{{ d.removed }}</span></template>
+                <span v-else>文件差异过大</span>
+              </span>
+            </div>
+            <div class="diffbox">
+              <template v-for="d in diffs" :key="'b' + d.path">
+                <div class="diff-h mono">{{ d.path }}</div>
+                <div v-if="!d.lines" class="diff-l">文件差异过大，当前内容可在文件树查看。</div>
+                <div v-for="(l, i) in d.lines" :key="i" class="diff-l" :class="l.t === '+' ? 'add' : l.t === '-' ? 'del' : ''">
+                  <span class="sign">{{ l.t }}</span><span class="code">{{ l.s || ' ' }}</span>
+                </div>
+              </template>
+            </div>
+          </template>
+        </template>
+      </div>
+
+      <!-- 生成说明 -->
+      <div v-if="code.v && !approvedDesign && code.source !== '手动编辑'" class="card code-strip gennote" data-testid="code-gennote-strip">
+        <div class="ch" style="margin-bottom: 0; cursor: pointer" @click="genNoteOpen = !genNoteOpen">
+          <span v-html="icon('cpu', 11)" /><h3>这一版代码是怎么来的</h3>
+          <span v-if="isJavaVue" class="tag t-ok" style="font-size: 9.5px">Vue 3 + Java Spring Boot 3</span>
+          <span v-else class="tag t-warn" style="font-size: 9.5px">生成器能力有限</span>
+          <span class="spacer" />
+          <button type="button" class="btn small ghost" @click.stop="genNoteOpen = !genNoteOpen">
+            {{ genNoteOpen ? '收起说明' : '展开说明' }}
+          </button>
+        </div>
+        <div v-if="genNoteOpen" style="margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line-e)">
+          <template v-if="isJavaVue">
+            <div class="small" style="line-height: 1.75">
+              按 AD 架构声明产出 <b>Vue 3 (Vite + TypeScript) + Java Spring Boot 3 (JDK 21 / Maven)</b> 前后端一体化工程：
+              包含 <code>HealthController</code>、<code>InvestController</code>、<code>RuntimeStateController</code> 与 7 条 JUnit 5 MockMvc 测试；
+              若单元已上传交互原型，<code>frontend/index.html</code> 会 <b>100% 原样还原原型视觉与交互</b> 并实时接通 Spring Boot 3 后端持久化。
+              流水线在容器内真实执行离线 <code>vite build</code>、<code>mvn -o test</code> 与 <code>mvn -o package</code>（将前端产物内嵌至 Spring Boot Fat JAR，并按 <code>java -jar</code> 启动预览）。
+            </div>
+            <div class="row wrap" style="gap: 5px; margin-top: 8px">
+              <span class="tag t-ok" style="font-size: 9px">后端：Java 21 · Spring Boot 3.3.5</span>
+              <span class="tag t-ok" style="font-size: 9px">前端：Vue 3 · 100% 原型还原</span>
+              <span class="tag t-ok" style="font-size: 9px">测试：JUnit 5 MockMvc 离线真跑</span>
+              <span class="tag t-gray" style="font-size: 9px">业务明细可继续通过编辑器或 AI Spec Kit 迭代完善</span>
+            </div>
+          </template>
+          <template v-else>
+            <div class="small" style="line-height: 1.75">
+              当前生成器产出的是 <b>Go 单文件骨架</b>：记录结构、进程内存储、健康检查，以及列表 / 统计 / 生成三个接口；
+              资源名与字段按工作项标题选（例如标题里的「缴费单」→ <code>invoices</code>、「工单」→ <code>tickets</code>），
+              认不出来就用通用记录。它<b>不是</b>按本单元的规格实现的代码——
+              使用规格交付的 Story 可在工作项里审阅规格、设计和任务。
+            </div>
+            <div class="row wrap" style="gap: 5px; margin-top: 8px">
+              <span class="tag t-gray" style="font-size: 9px">语言：只有 Go（#91）</span>
+              <span class="tag t-gray" style="font-size: 9px">模板：单一骨架，无增量（#92 / #94）</span>
+              <span class="tag t-gray" style="font-size: 9px">口径：不写死业务费率与种子数据（#93）</span>
+              <span class="tag t-gray" style="font-size: 9px">质量闸：未覆盖「按规格实现」（#95）</span>
+            </div>
+          </template>
+        </div>
+      </div>
+
+      <!-- 验收落点：默认折叠为一行进度条，展开后在定高 260px 内滚动 -->
+      <div v-if="!approvedDesign && acMap.length" class="card code-strip" data-testid="code-acmap-strip">
+        <div class="ch" style="margin-bottom: 0; cursor: pointer" @click="acMapOpen = !acMapOpen">
+          <span v-html="icon('check', 11)" /><h3>验收落点</h3>
+          <span class="small muted">{{ acMap.filter((a) => a.fn).length }}/{{ acMap.length }} 条有对应用例</span>
+          <span class="spacer" />
+          <button type="button" class="btn small ghost" @click.stop="acMapOpen = !acMapOpen">
+            {{ acMapOpen ? '收起列表' : '展开列表' }}
+          </button>
+        </div>
+        <div v-if="acMapOpen" style="margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line-e)">
+          <div class="acmap acmap-scroll">
+            <div v-for="a in acMap" :key="a.id" class="acmap-row">
+              <span class="mono small" :class="a.fn ? 'ok' : 'miss'">{{ a.id }}</span>
+              <span class="small" style="flex: 1">{{ a.n || '—' }}</span>
+              <button v-if="a.fn" type="button" class="btn small" @click="path = acTestFile">
+                <span class="mono" style="font-size: 10px">{{ a.fn }}</span>
+              </button>
+              <span v-else class="tag t-warn" style="font-size: 9px">代码里没有对应用例</span>
+            </div>
+          </div>
+          <div class="small muted" style="margin-top: 7px">
+            清单取自这一版代码依存的 <code>AT {{ acList.v || '—' }}</code>，落点按测试文件里的
+            <code>// TestXxx：AC-n</code> 注释对齐——验的是文件内容，不是验收页的文案。
+            <template v-if="acList.src === 'checks'">（没找到那一版 AT，退回验收清单，编号可能对不上，慎读。）</template>
+            <template v-if="acList.src === 'code'">（没有清单，只列代码里真的断言了的 AC。）</template>
+          </div>
         </div>
       </div>
     </div>
@@ -912,17 +949,34 @@ const acMap = computed(() => {
 .bk-empty-drop{border:1.5px dashed var(--line-hover);border-radius:10px;padding:22px 16px;text-align:center;background:var(--bg-inset);cursor:pointer;transition:.15s}
 .bk-empty-drop:hover,.bk-empty-drop.drag{border-color:var(--accent);background:var(--bg-accent-soft)}
 .bk-empty-title{font-size:13px;font-weight:600;color:var(--tx-1);margin-bottom:4px}
+.code-toolbar{padding:8px 12px;margin-bottom:8px}
+.code-toolbar.dirty{border-color:color-mix(in srgb, var(--warn) 55%, var(--line-c))}
 .source-actions,.source-form{gap:8px}
 .source-form{margin-top:8px}
-.source-message{margin:8px 0 0}
-.source-file-list{min-height:0;overflow:auto}
-.source-file-list .fitem{width:100%;font-family:inherit;text-align:left;background:none;border:0;border-left:2px solid transparent}
+.source-message{margin:6px 0 0}
+
+/* Code-First IDE 主视图：加宽文件树展示清晰文件名与路径，代码区横向滚动不乱折行 */
+.bwrap.code-ide{grid-template-columns:236px minmax(0, 1fr) 216px;height:clamp(460px, calc(100vh - 285px), 680px);min-height:460px;margin-bottom:10px}
+@media (max-width: 1080px){
+  .bwrap.code-ide{grid-template-columns:210px minmax(0, 1fr);height:520px}
+  .bwrap.code-ide .pipe-col{display:none}
+}
+.source-file-list{min-height:0;overflow:auto;flex:1;padding:4px 0}
+.source-file-list .fitem{width:100%;font-family:inherit;text-align:left;background:none;border:0;border-left:2px solid transparent;align-items:flex-start;padding:6px 10px;gap:7px}
 .source-file-list .fitem:hover{background:var(--bg-hover3)}
 .source-file-list .fitem.on{background:var(--bg-accent-soft);border-left-color:var(--accent)}
-/* #96：生成说明 / AC 落点 / diff 三块的样式。跟页面既有卡片同口径，
-   只用已有的色变量，不引入新主题。 */
+.fitem-ico{flex-shrink:0;margin-top:2px;opacity:.75}
+.fitem-meta{display:flex;flex-direction:column;min-width:0;flex:1;gap:1px}
+.fitem-meta .fname{font-size:11.5px;font-weight:600;color:var(--tx-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fitem.on .fitem-meta .fname{color:var(--accent-tx)}
+.fitem-meta .fdir{font-size:9.5px;color:var(--tx-11);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bwrap.code-ide .codepane textarea{white-space:pre;overflow-x:auto;line-height:1.65}
+
+.code-meta-strips{display:flex;flex-direction:column;gap:8px}
+.code-strip{padding:9px 12px;margin:0}
 .gennote .small code { font-family: var(--mono, ui-monospace); font-size: 10.5px; padding: 0 3px; background: var(--bg-panel); border-radius: 3px; }
 .acmap { display: flex; flex-direction: column; gap: 4px; }
+.acmap-scroll { max-height: 260px; overflow-y: auto; padding-right: 4px; }
 .acmap-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line-e); }
 .acmap-row:last-child { border-bottom: 0; }
 .acmap-row .ok { color: var(--ok); }
