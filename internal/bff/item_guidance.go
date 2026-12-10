@@ -747,9 +747,10 @@ const (
    - ## 1. 评审结论（第一行必须明确标出「结论：通过（可进入 AT 验收打 tag 与 SIT 部署）」或「结论：需修改」，并给出一句话核心依据）
    - ## 2. 原型 100% 还原与 User Story 落点核查（核对是否 100% 保留了上传原型的样式/交互而非占位表单，以及 Story 核心业务与真实数据库持久化是否已实现）
    - ## 3. AD 架构栈、数据源与三层代码质量（必须逐项核查：Controller → Service → Repository 三层分离；真实 spring.datasource 配置与 DM8/H2 兼容；V001__init_schema.sql 迁移脚本与幂等登记；TransactionTemplate 事务原子性与 opt_version 乐观锁 409 冲突保护；输入校验与幂等键；是否彻底杜绝内存 List/Map 或 /tmp/*.json 伪持久化；部署端口 ADDR 与 /healthz DB 探针契约）
-   - ## 4. 自动测试与构建门禁证据（只引用账本中真实的通过数/总数、测试沙箱与 digest，缺证据写「判不了」，禁止编造数字）
+   - ## 4. 自动测试与构建门禁证据（只引用账本中真实的通过数/总数、测试沙箱与 digest，缺证据写「判不了」，禁止编造数字；注意：最新提交号 HEAD 与代码制品号 CODE 是各自独立递增的版本号，只要最新提交 HEAD 锁定的代码版本等于受审 CODE 版本且测试 commit 等于 HEAD，即证据链一致）
    - ## 5. 改进建议与 SIT 部署核验清单（区分阻塞项与可选优化，给出上线后核验 F5 刷新数据库持久化与接口联调的具体步骤）
-2. 保持精炼务实，控制在 950 字以内。`
+2. 评审尺度务实客观：离线自动验收沙箱默认以 H2（MODE=Oracle）运行真库单测，并通过 DM_JDBC_URL / DM_DRIVER_CLASS_NAME 环境变量切换生产达梦 DM8，且 SupervisionApplication 通过 ADDR 环境变量动态绑定监听端口；只要代码已按 AD 落实上述契约、实现当前 User Story 的核心接口/表结构与真实 JDBC MockMvc 单测且全部通过，即满足技术栈与数据源门禁，不要把「离线沙箱未直连物理 DM8 实例」或「未附手工联调截图」当作阻塞退回项（归入第 5 节 SIT 部署核验清单）。
+3. 保持精炼务实，控制在 950 字以内。`
 
 	aiChatInstruction = `你是 i3 交付工作台的 Spec Kit 交付协作助理。请基于项目 BRD、AD 架构、已上传交互原型基线、当前工作项状态与近期协作记录，用简洁务实的简体中文直接回答用户的问题或确认用户补充的约束。
 - 严格遵守「100% 还原上传原型」与「遵循 AD 文档技术栈」两条铁律；
@@ -765,7 +766,8 @@ func (s *Server) buildItemCodeReviewContext(ledger *itemStatusLedger, it *store.
 	b.WriteString("\n【当前单元代码与执行证据】\n")
 	if len(v.Commits) > 0 {
 		h := v.Commits[0]
-		fmt.Fprintf(&b, "最新提交 HEAD：%s；构建产物摘要：%s；tag：%s\n", h.No, h.Digest, h.Tag)
+		fmt.Fprintf(&b, "最新提交 HEAD：%s（该提交锁定的代码制品版本=CODE %s）；构建产物摘要：%s；tag：%s\n",
+			h.No, h.Tree[domain.Code], h.Digest, h.Tag)
 	} else {
 		b.WriteString("最新提交 HEAD：暂无提交\n")
 	}
@@ -780,10 +782,12 @@ func (s *Server) buildItemCodeReviewContext(ledger *itemStatusLedger, it *store.
 		paths := slices.Sorted(maps.Keys(latestCode.Files))
 		fmt.Fprintf(&b, "代码版本：%s（来源：%s，共 %d 个文件）\n文件清单：%s\n",
 			latestCode.V, latestCode.Source, len(paths), strings.Join(paths, "、"))
-		// 精选关键文件内容摘录用于真实代码评审：优先保证前端原型还原摘要、数据源/SQL 迁移、三层架构与 AI 新增业务类不被预算截断
-		excerptBudget := 11500
+		// 精选关键文件内容摘录用于真实代码评审：优先保证前端原型还原摘要、App.vue、SupervisionApplication、数据源/SQL 迁移、三层架构与 AI 新增业务类不被预算截断
+		excerptBudget := 15000
 		priority := []string{
 			"frontend/index.html",
+			"frontend/src/App.vue",
+			"backend/src/main/java/com/gzw/supervision/SupervisionApplication.java",
 			"backend/src/main/resources/application.yml",
 			"backend/src/main/resources/db/migration/common/V001__init_schema.sql",
 			"backend/src/main/java/com/gzw/supervision/common/SchemaMigrationRunner.java",
@@ -796,8 +800,6 @@ func (s *Server) buildItemCodeReviewContext(ledger *itemStatusLedger, it *store.
 			"backend/src/main/java/com/gzw/supervision/HealthController.java",
 			"backend/src/test/java/com/gzw/supervision/SupervisionApplicationTest.java",
 			"backend/pom.xml",
-			"frontend/src/App.vue",
-			"backend/src/main/java/com/gzw/supervision/SupervisionApplication.java",
 			"main.go",
 			"main_test.go",
 		}
