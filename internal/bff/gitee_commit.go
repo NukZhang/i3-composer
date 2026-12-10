@@ -22,6 +22,7 @@ type giteeWriteTarget struct {
 	RepoID       int64  `json:"repoId"`
 	Branch       string `json:"branch"`
 	CredentialID string `json:"credentialId"`
+	ReviewBase   string `json:"reviewBase"`
 	commit       func(context.Context, *http.Client, scm.CommitRequest) (string, error)
 }
 
@@ -34,6 +35,9 @@ func (s *Server) ConfigureGiteeWrite(raw string) error {
 	if json.Unmarshal([]byte(raw), &target) != nil || target.Project == "" || target.CredentialID == "" ||
 		target.RepoID <= 0 || !scm.GiteeTaskBranch(target.Branch) {
 		return errors.New("I3_GITEE_WRITE_TARGET 需要项目、仓库 ID、凭据引用和明确的 i3 任务分支")
+	}
+	if target.ReviewBase != "" && (!scm.GiteeReviewBase(target.ReviewBase) || target.ReviewBase == target.Branch) {
+		return errors.New("I3_GITEE_WRITE_TARGET 的 reviewBase 必须是区别于任务分支的有效目标分支")
 	}
 	repo, err := scm.NormalizeGiteeRepository(target.Repo)
 	if err != nil {

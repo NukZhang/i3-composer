@@ -284,7 +284,7 @@ async function joinW(id) {
               </div>
             </div>
             <!-- 勾选即在工作流里把提交落到交付分支（i3/<unit>/<commit>），打 tag 后自动开评审。 -->
-            <p v-if="repoReadOnly" class="small muted">仅静态读取公开仓库。需求同步、提交与评审尚未接入。</p>
+            <p v-if="repoReadOnly" class="small muted">Gitee 支持公开仓库读取。任务分支提交和手动评审由部署端授权。</p>
             <label v-else class="row" style="gap: 6px; align-items: center; font-size: var(--fz-sm); margin-top: 6px">
               <input id="repo-auto-pr" v-model="repoAutoPr" type="checkbox" :disabled="busy" data-testid="repo-auto-pr" />
               交付后自动提交评审（提交落到 i3/&lt;unit&gt;/&lt;commit&gt; 交付分支）

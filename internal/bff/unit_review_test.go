@@ -23,8 +23,8 @@ func TestManualReviewOfPreparedDeliveryRecoversLostResponse(t *testing.T) {
 	const tag = "v1.0.0"
 	const code = "package demo\n"
 	var mu sync.Mutex
-	var prepared, wrongCode, lostReply bool
-	var creates, reads int
+	var prepared, wrongCode, lostReply, denied bool
+	var creates, reads, lookups int
 	var opened, unrelated map[string]any
 	repo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
@@ -57,6 +57,7 @@ func TestManualReviewOfPreparedDeliveryRecoversLostResponse(t *testing.T) {
 			}
 			_, _ = w.Write([]byte(code))
 		case "GET " + prefix + "/merge_requests":
+			lookups++
 			if lostReply {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
@@ -73,6 +74,11 @@ func TestManualReviewOfPreparedDeliveryRecoversLostResponse(t *testing.T) {
 			fakeReply(opened)
 		case "POST " + prefix + "/merge_requests":
 			creates++
+			if denied {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte("fixture permission denied"))
+				return
+			}
 			opened = map[string]any{"iid": 17, "web_url": "https://gitlab.example.test/group/demo/-/merge_requests/17",
 				"state": "opened", "project_id": 7, "source_project_id": 7, "target_project_id": 7}
 			_ = json.NewDecoder(r.Body).Decode(&opened)
@@ -159,6 +165,22 @@ func TestManualReviewOfPreparedDeliveryRecoversLostResponse(t *testing.T) {
 	wrongCode = false
 	mu.Unlock()
 	status("ready", "")
+	mu.Lock()
+	denied = true
+	lookupsBefore := lookups
+	mu.Unlock()
+	call(RoleSA, tag, http.StatusBadGateway, "permission denied")
+	beforeRetry, err := h.st.Load(ctx, "svc")
+	if err != nil || len(beforeRetry) != 5 || beforeRetry[4].Type != store.FactReviewFailed {
+		t.Fatalf("GitLab permission rejection should preserve the failed fact: %v %v", beforeRetry, err)
+	}
+	mu.Lock()
+	lookupsAfter := lookups
+	denied = false
+	mu.Unlock()
+	if lookupsAfter != lookupsBefore+2 {
+		t.Fatalf("GitLab should look up the MR before and after the failed POST, got %d lookups", lookupsAfter-lookupsBefore)
+	}
 	call(RoleSA, tag, http.StatusBadGateway, "响应丢失")
 	status("unknown", "HTTP 503")
 	call(RoleSA, tag, http.StatusBadGateway, "核对")
@@ -179,8 +201,8 @@ func TestManualReviewOfPreparedDeliveryRecoversLostResponse(t *testing.T) {
 		t.Fatalf("review status after recording = %v", recorded)
 	}
 	mu.Lock()
-	if creates != 1 {
-		t.Errorf("GitLab MR POST count = %d, want 1", creates)
+	if creates != 2 {
+		t.Errorf("GitLab MR POST count = %d, want 2", creates)
 	}
 	mu.Unlock()
 	facts, err := h.st.Load(ctx, "svc")

@@ -1,0 +1,74 @@
+{
+  "repo": "tombegin/i3-composer-gitee-acceptance",
+  "repoId": 52063615,
+  "unit": "il1qxr-1210023757-e9920a",
+  "source": "i3/il1qxr-1210023757-e9920a/1.0.1",
+  "target": "acceptance/il1qxr-1210023757-e9920a-base",
+  "checks": {
+    "builtDigest": "sha256:ebe0f373cf4dad976c60d941252a730632b434801d837e261ac341235cc3f19d",
+    "initialCommit": "76f9faf4f003d8fb6dcd72ffd2484fb2ec66ff92",
+    "preparation": {
+      "status": 200,
+      "state": "ready"
+    },
+    "create": {
+      "status": 403,
+      "review": {
+        "number": null,
+        "url": null,
+        "head": null,
+        "base": null,
+        "headSha": null,
+        "state": null,
+        "merged": null
+      },
+      "explicitPostDenied": true
+    },
+    "unitFacts": [
+      {
+        "actor": "seed",
+        "at": "2026-12-10T02:38:07Z",
+        "payload": {
+          "commit": "1.0.1",
+          "digest": "sha256:ebe0f373cf4dad976c60d941252a730632b434801d837e261ac341235cc3f19d",
+          "tag": "v1.0.0",
+          "treeSha": "sha256:47eecdb8adea"
+        },
+        "seq": 5,
+        "type": "tag.created"
+      }
+    ],
+    "lastSourceReceipts": [
+      {
+        "actor": "SA",
+        "at": "2026-12-10T02:38:12Z",
+        "payload": {
+          "base": "acceptance/il1qxr-1210023757-e9920a-base",
+          "baseSha": "45071498b019885a01f0bec32f8bd423f6b5d62c",
+          "branch": "i3/il1qxr-1210023757-e9920a/1.0.1",
+          "id": "p2600",
+          "provider": "gitee",
+          "repo": "tombegin/i3-composer-gitee-acceptance",
+          "repoCommit": "76f9faf4f003d8fb6dcd72ffd2484fb2ec66ff92",
+          "repoId": 52063615,
+          "requestDigest": "0836bc2ad9d653e40c5ac1e640fd571b7d1995055ba3c0d11182198780a9eea3"
+        },
+        "seq": 4,
+        "type": "project.repo.committed"
+      }
+    ]
+  },
+  "before": {
+    "defaultSHA": "45071498b019885a01f0bec32f8bd423f6b5d62c",
+    "openPRs": [],
+    "tempRefs": []
+  },
+  "project": "p2600",
+  "after": {
+    "defaultSHA": "45071498b019885a01f0bec32f8bd423f6b5d62c",
+    "openPRs": [],
+    "tempRefs": [],
+    "closedPRs": []
+  },
+  "error": "Dedicated credential received HTTP 403 on the application creation path"
+}

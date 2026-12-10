@@ -77,6 +77,20 @@ Backlog 自动 Go 测试由可信的 Linux Docker Engine 运行。启用前将�
 
 Git 的原子校验覆盖单个目标引用。部署期间管理员应保留仓库数字 ID、路径和独立的默认分支，并禁止将任务分支设为默认分支。仓库重命名、同名重建和调整默认分支应安排在任务提交停用后。开通前核对 Gitee 仓库数字 ID、API 与 Git HEAD 返回的默认分支，并通过 Gitee 分支保护限制默认分支的写入主体。应用在推送前和回读时重新核对仓库及默认分支。Gitee 的引用更新和管理配置属于独立操作。
 
+### Gitee 手动交付评审（IL1QXR）
+
+在同一份 `I3_GITEE_WRITE_TARGET` 中增加 `"reviewBase":"main"` 可为该项目、公开仓库数字 ID、绑定凭据及任务分支授权手动 PR。省略 `reviewBase` 时只保留任务分支提交能力。绑定分支可以留空，或填写获授权的目标分支或任务分支。PR 目标始终取部署配置。交付源分支须为该单元与提交对应的 `i3/<unit>/<commit>`，并保持仓库默认分支独立。
+
+工作台会话可通过项目页「交付评审」操作，沿用 `POST /api/units/{id}/review` 并提交当前 tag。先确认任务分支已有 `project.repo.committed` SHA 回执，回执来自目标分支或接续同一任务分支上已经回读的提交。评审比较 tag 固定的源码与这个 SHA，并回读 PR 详情。创建传入 `close_related_issue=false` 和 `prune_source_branch=false`。开放 PR 的 `mergeable` 缺失时显示「可合并性判不了」。回读及严格发布使用当前活动项目绑定下的最新有效提交回执。已合并 PR 与回执匹配时可从固定 SHA 读取源码，源分支可正常清理。
+
+同一项目、单元和 tag 同时只有一个请求能取得创建权。丢失应答后重试会重新查询 PR，查不到时返回 502。平台明确拒绝创建 POST 时，收到 401/403 的请求可用 CAS 转换自己的标记。恢复权限后，相同交付先查回，仍无 PR 时才可领取新一次发送。Gitee 授权拒绝不新增评审事实。409 表示分支、PR 或绑定与交付证据冲突。Gitee 创建端点只接受分支名，无法以 SHA 为写入条件。
+
+状态键为账本前缀、`gitee/repo/review/` 和 Go `json.Marshal` 编码的数组 `[项目 ID, 单元 ID, tag]` 的 SHA-256 十六进制值。若明确拒绝后重试仍得到 502，部署管理员可只读核对 Dapr 标记的 `owner`、`intent` 和 `denied`，并按仓库、源分支、目标分支和交付标识核对 PR。只有当前标记以 `denied: true` 记录相同意图时才允许恢复发送。标记仍为进行中、缺少所有者或 CAS 转换未生效时保持只读回查。
+
+每个已登记的 tag 固定对应同一个 PR。任务分支产生新 SHA 回执后，旧 PR 的评审事实供历史查阅，旧 tag 的评审不再为当前来源作证。通过新的 i3 交付提交和 tag 继续，并让部署端显式授权相应的新任务分支。
+
+验收路径和已验证的授权边界见 [本地验收报告](selftest-005/il1qxr/verification.md)。 [Gitee 官方 API 契约](https://gitee.com/api/v5/doc_json)
+
 ### 本机合成 Git 工作区试点
 
 `Pipeline.RunGitWorktreePilot` 接收本机合成 Git bundle、作业 ID 和预期的完整 SHA-1 提交 ID。在专用本机引擎上配置 `BACKLOG_TEST_DOCKER_SOCKET`，并以 `I3_GIT_WORKTREE_PILOT_IMAGE` 指定预装 Linux 镜像的完整 ID。镜像提供 `/bin/sh`、支持 `-c` 字节计数的 `head`、Git 和 `/usr/local/go/bin/go`，且不声明卷。试点使用断网容器和私有临时目录。

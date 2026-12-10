@@ -64,7 +64,7 @@ func TestGiteeReleaseGateAtOriginalEndpoint(t *testing.T) {
 			gate, _ := body["gate"].(map[string]any)
 			message, _ := body["error"].(string)
 			if res.StatusCode != http.StatusBadRequest || gate["key"] != "git-review" || gate["unknown"] != true || gate["ok"] != false ||
-				!strings.Contains(message, "判不了：Gitee 交付评审尚未接入") {
+				!strings.Contains(message, "判不了：Gitee 交付评审缺少当前项目、仓库与分支的授权") {
 				t.Fatalf("Gitee 严格发布的门禁结论 = %d %v", res.StatusCode, body)
 			}
 			if evidenceDir != "" && tc.env == "生产" {

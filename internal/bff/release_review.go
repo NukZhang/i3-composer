@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/zhangkun/i3-composer/internal/domain"
@@ -45,9 +46,7 @@ func (s *Server) verifyReleaseGitReviews(ctx context.Context, proj string, units
 	defer cancel()
 	var ref scm.Ref
 	var base string
-	if binding != nil && binding.Provider == gitcred.GiteeProvider {
-		ref.Provider = binding.Provider
-	} else if binding != nil {
+	if binding != nil && binding.Provider != gitcred.GiteeProvider {
 		meta, baseURL, token, err := s.credentialFor(ctx, binding.CredentialID)
 		if err == nil && meta.Provider == binding.Provider {
 			ref = scm.Ref{Provider: binding.Provider, BaseURL: baseURL, Repo: binding.Repo, Token: token}
@@ -72,7 +71,25 @@ func (s *Server) verifyReleaseGitReviews(ctx context.Context, proj string, units
 		if binding != nil {
 			subdir = binding.Subdir
 		}
-		evidence, gate := verifyReleaseGitReview(gitCtx, ref, base, subdir, s.Log.Prefix(), *unit, snapshot, reviews.Refs)
+		reviewRef, reviewBase, giteeRepoID, giteeSource := ref, base, int64(0), ""
+		if binding != nil && binding.Provider == gitcred.GiteeProvider {
+			reviewRef.Provider = binding.Provider
+			head := deliveryBranch(unit.ID, unit.Commit)
+			if s.giteeWrite.authorizesReview(proj, head, *binding) {
+				// 和发起、刷新共用活动项目和当前绑定的账本校验。
+				facts, _, _, stateErr := s.giteeCommitProjectState(gitCtx, proj, *binding)
+				if stateErr == nil {
+					if len(facts) != projects.Seq {
+						return nil, store.ErrSnapshotChanged
+					}
+					if req, err := s.giteeReviewRequest(gitCtx, proj, head, *binding); err == nil {
+						reviewRef, reviewBase, giteeRepoID = req.Ref, req.Base, req.GiteeRepoID
+						giteeSource = s.giteeWrite.reviewSource(facts, *binding)
+					}
+				}
+			}
+		}
+		evidence, gate := verifyReleaseGitReview(gitCtx, reviewRef, reviewBase, subdir, s.Log.Prefix(), proj, giteeRepoID, giteeSource, *unit, snapshot, reviews.Refs)
 		if !gate.OK {
 			detail := gate.Detail
 			if gate.Unknown {
@@ -111,14 +128,14 @@ func checkReleaseSnapshot(ctx context.Context, log *store.Store, stream string, 
 	return nil
 }
 
-func verifyReleaseGitReview(ctx context.Context, ref scm.Ref, base, subdir, prefix string, unit store.ReleaseUnit, snapshot releaseReviewSnapshot, reviews []store.ReviewRef) (*store.ReleaseGitReview, domain.Gate) {
+func verifyReleaseGitReview(ctx context.Context, ref scm.Ref, base, subdir, prefix, project string, giteeRepoID int64, giteeSource string, unit store.ReleaseUnit, snapshot releaseReviewSnapshot, reviews []store.ReviewRef) (*store.ReleaseGitReview, domain.Gate) {
 	gate := domain.Gate{Key: "git-review", Label: "Git 评审", Unknown: true}
 	if !snapshot.pinsTag(unit.Tag) {
 		gate.Detail = "缺少 tag 固化的提交树或构建摘要，请对当前交付重新打 tag 并评审"
 		return nil, gate
 	}
-	if ref.Provider == gitcred.GiteeProvider {
-		gate.Detail = "Gitee 交付评审尚未接入"
+	if ref.Provider == gitcred.GiteeProvider && giteeRepoID == 0 {
+		gate.Detail = "Gitee 交付评审缺少当前项目、仓库与分支的授权"
 		return nil, gate
 	}
 	if ref.Repo == "" || base == "" {
@@ -143,13 +160,19 @@ func verifyReleaseGitReview(ctx context.Context, ref scm.Ref, base, subdir, pref
 		gate.Detail = "缺少当前仓库和交付版本的评审记录，请发起 PR/MR 或核对评审绑定"
 		return nil, gate
 	}
-	rv, err := scm.GetReview(ctx, scmHTTPClient, scm.ReviewRef{Ref: ref, Number: recorded.Number})
+	if giteeRepoID != 0 && (recorded.Project != project || recorded.RepoID != giteeRepoID ||
+		!fullGitSHA.MatchString(giteeSource) || !strings.EqualFold(recorded.HeadSHA, giteeSource)) {
+		gate.Detail = "Gitee 评审与当前项目绑定下的源提交回执不符"
+		return nil, gate
+	}
+	rv, err := scm.GetReview(ctx, scmHTTPClient, scm.ReviewRef{Ref: ref, Number: recorded.Number, GiteeRepoID: giteeRepoID})
 	if err != nil {
 		gate.Detail = "读回失败，请检查 Git 仓库访问后重试"
 		return nil, gate
 	}
 	marker := deliveryReviewMarker(prefix, unit.ID, unit.Tag, snapshot.commit)
-	if rv.Number != recorded.Number || rv.URL != recorded.URL || !rv.MatchesDelivery(head, base, marker) {
+	if rv.Number != recorded.Number || rv.URL != recorded.URL || !rv.MatchesDelivery(head, base, marker) ||
+		(giteeRepoID != 0 && !strings.EqualFold(rv.HeadSHA, recorded.HeadSHA)) {
 		gate.Detail = "读回的仓库、分支或交付标识与当前版本不符"
 		return nil, gate
 	}

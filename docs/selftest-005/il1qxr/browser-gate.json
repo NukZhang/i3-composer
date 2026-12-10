@@ -1,0 +1,101 @@
+{
+  "baseline": {
+    "commit": "420932b6d1ced6188a9fb867093241a89a505cb4",
+    "tree": "8a75e4f411b94a9be3a133ff517e5d7e87ec39f4",
+    "port": 18262,
+    "seedUnits": [
+      "dun",
+      "dunx",
+      "fee",
+      "qa"
+    ],
+    "seedReleaseBatches": 0,
+    "pubsubOK": true
+  },
+  "candidate": {
+    "testedCommit": "d8041602ad9ae9e6a4acc08ea89b9f6cf6902050",
+    "testedTree": "4b7bd31ecbb2e72cf0378dfcbfe58fecfffbef4a",
+    "port": 18263,
+    "seedUnits": [
+      "dun",
+      "dunx",
+      "fee",
+      "qa"
+    ],
+    "seedReleaseBatches": 0,
+    "pubsubOK": true
+  },
+  "toolchain": {
+    "go": "1.26.1",
+    "node": "24.22.3",
+    "typescript": "5.9.3"
+  },
+  "suites": [
+    {
+      "name": "v32",
+      "baseline": {
+        "exitCode": 0,
+        "passed": 78,
+        "total": 78
+      },
+      "candidate": {
+        "exitCode": 0,
+        "passed": 78,
+        "total": 78
+      }
+    },
+    {
+      "name": "exec",
+      "baseline": {
+        "exitCode": 0,
+        "passed": 41,
+        "total": 41
+      },
+      "candidate": {
+        "exitCode": 0,
+        "passed": 41,
+        "total": 41
+      }
+    },
+    {
+      "name": "flow",
+      "baseline": {
+        "exitCode": 0,
+        "passed": 43,
+        "total": 43
+      },
+      "candidate": {
+        "exitCode": 0,
+        "passed": 43,
+        "total": 43
+      }
+    },
+    {
+      "name": "full",
+      "baseline": {
+        "exitCode": 0,
+        "passed": 22,
+        "total": 22
+      },
+      "candidate": {
+        "exitCode": 0,
+        "passed": 22,
+        "total": 22
+      }
+    },
+    {
+      "name": "v26",
+      "baseline": {
+        "exitCode": 0,
+        "passed": 80,
+        "total": 80
+      },
+      "candidate": {
+        "exitCode": 0,
+        "passed": 80,
+        "total": 80
+      }
+    }
+  ],
+  "behaviorGatePassed": true
+}

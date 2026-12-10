@@ -20,12 +20,16 @@ type ReviewRef struct {
 	URL      string `json:"url,omitempty"`
 	Head     string `json:"head,omitempty"`
 	Base     string `json:"base,omitempty"`
-	// State 的取值：open | merged | closed。没读过时是 opened 时的 open；
+	Project  string `json:"project,omitempty"`
+	RepoID   int64  `json:"repoId,omitempty"`
+	HeadSHA  string `json:"headSha,omitempty"`
+	// State 的取值：open | merged | closed | unknown。旧评审没读过时是 opened 时的 open；
 	// 读了之后按平台给的结论覆盖。closed 且未合并不得改判为已交付（FR-014）。
-	State    string `json:"state,omitempty"`
-	Merged   bool   `json:"merged"`
-	ReadAt   string `json:"readAt,omitempty"`
-	OpenedAt string `json:"openedAt,omitempty"`
+	State     string `json:"state,omitempty"`
+	Merged    bool   `json:"merged"`
+	Mergeable *bool  `json:"mergeable,omitempty"`
+	ReadAt    string `json:"readAt,omitempty"`
+	OpenedAt  string `json:"openedAt,omitempty"`
 	// Failed 是最近一次「想开但没开成」的原因（带平台原文）。
 	// 与 State 分开：开都没开成时没法谈 open/closed。
 	Failed   string `json:"failed,omitempty"`
@@ -44,31 +48,47 @@ type ReviewsView struct {
 // failed 不清除已有 opened——「上次开成了、这次想重开失败」和「从来没开成」是两件事。
 func ProjectReviews(unit string, facts []Fact) (*ReviewsView, error) {
 	v := &ReviewsView{Seq: len(facts)}
-	byNumber := map[string]*ReviewRef{}
-	order := make([]string, 0, 1)
-	get := func(number string) *ReviewRef {
-		if r, ok := byNumber[number]; ok {
+	type reviewKey struct {
+		number, project, tag string
+		repoID               int64
+	}
+	byKey := map[reviewKey]*ReviewRef{}
+	order := make([]reviewKey, 0, 1)
+	get := func(number, project, tag string, repoID int64) *ReviewRef {
+		key := reviewKey{number: number}
+		// 平台 PR 编号只在仓库内唯一。Gitee 新事实带作用域，旧评审继续按旧键重放。
+		if repoID != 0 {
+			key = reviewKey{number: number, project: project, tag: tag, repoID: repoID}
+		}
+		if r, ok := byKey[key]; ok {
 			return r
 		}
 		r := &ReviewRef{Unit: unit, Number: number}
-		byNumber[number] = r
-		order = append(order, number)
+		byKey[key] = r
+		order = append(order, key)
 		return r
 	}
 	for _, f := range facts {
 		switch f.Type {
 		case FactReviewOpened:
 			var p struct {
-				Unit     string `json:"unit"`
-				Tag      string `json:"tag"`
-				Commit   string `json:"commit"`
-				Provider string `json:"provider"`
-				Repo     string `json:"repo"`
-				Number   string `json:"number"`
-				URL      string `json:"url"`
-				Head     string `json:"head"`
-				Base     string `json:"base"`
-				At       string `json:"at"`
+				Unit      string `json:"unit"`
+				Tag       string `json:"tag"`
+				Commit    string `json:"commit"`
+				Provider  string `json:"provider"`
+				Repo      string `json:"repo"`
+				Number    string `json:"number"`
+				URL       string `json:"url"`
+				Head      string `json:"head"`
+				Base      string `json:"base"`
+				Project   string `json:"project"`
+				RepoID    int64  `json:"repoId"`
+				HeadSHA   string `json:"headSha"`
+				State     string `json:"state"`
+				Merged    bool   `json:"merged"`
+				Mergeable *bool  `json:"mergeable"`
+				ReadAt    string `json:"readAt"`
+				At        string `json:"at"`
 			}
 			if err := json.Unmarshal(f.Payload, &p); err != nil {
 				return nil, err
@@ -76,10 +96,13 @@ func ProjectReviews(unit string, facts []Fact) (*ReviewsView, error) {
 			if p.Number == "" {
 				continue
 			}
-			r := get(p.Number)
+			r := get(p.Number, p.Project, p.Tag, p.RepoID)
 			r.Tag, r.Commit, r.Provider, r.Repo = p.Tag, p.Commit, p.Provider, p.Repo
 			r.URL, r.Head, r.Base, r.OpenedAt = p.URL, p.Head, p.Base, p.At
-			if r.State == "" {
+			r.Project, r.RepoID, r.HeadSHA = p.Project, p.RepoID, p.HeadSHA
+			if p.State != "" {
+				r.State, r.Merged, r.Mergeable, r.ReadAt = p.State, p.Merged, p.Mergeable, p.ReadAt
+			} else if r.State == "" {
 				r.State = "open"
 			}
 			r.Failed, r.FailedAt = "", ""
@@ -94,7 +117,7 @@ func ProjectReviews(unit string, facts []Fact) (*ReviewsView, error) {
 			if err := json.Unmarshal(f.Payload, &p); err != nil {
 				return nil, err
 			}
-			r := get("")
+			r := get("", "", "", 0)
 			// 没有编号的失败按「单元级结论」记：它属于还没开成的那次尝试。
 			if r.Tag == "" {
 				r.Tag, r.Commit = p.Tag, p.Commit
@@ -102,11 +125,15 @@ func ProjectReviews(unit string, facts []Fact) (*ReviewsView, error) {
 			r.Failed, r.FailedAt = p.Error, p.At
 		case FactReviewRead:
 			var p struct {
-				Unit   string `json:"unit"`
-				Number string `json:"number"`
-				State  string `json:"state"`
-				Merged bool   `json:"merged"`
-				At     string `json:"at"`
+				Unit      string `json:"unit"`
+				Number    string `json:"number"`
+				Project   string `json:"project"`
+				Tag       string `json:"tag"`
+				RepoID    int64  `json:"repoId"`
+				State     string `json:"state"`
+				Merged    bool   `json:"merged"`
+				Mergeable *bool  `json:"mergeable"`
+				At        string `json:"at"`
 			}
 			if err := json.Unmarshal(f.Payload, &p); err != nil {
 				return nil, err
@@ -114,13 +141,14 @@ func ProjectReviews(unit string, facts []Fact) (*ReviewsView, error) {
 			if p.Number == "" {
 				continue
 			}
-			r := get(p.Number)
+			r := get(p.Number, p.Project, p.Tag, p.RepoID)
 			r.State, r.Merged, r.ReadAt = p.State, p.Merged, p.At
+			r.Mergeable = p.Mergeable
 			r.Failed, r.FailedAt = "", ""
 		}
 	}
 	for _, n := range order {
-		v.Refs = append(v.Refs, *byNumber[n])
+		v.Refs = append(v.Refs, *byKey[n])
 	}
 	return v, nil
 }

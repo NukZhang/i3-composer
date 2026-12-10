@@ -1,0 +1,426 @@
+{
+  "checks": [
+    {
+      "platformSHA": "1111111111111111111111111111111111111111",
+      "platformState": "open",
+      "readback": {
+        "checkedAt": "12-10 11:03",
+        "commit": "1.0.1",
+        "review": {
+          "base": "main",
+          "head": "i3/gitee-app/1.0.1",
+          "headSha": "1111111111111111111111111111111111111111",
+          "merged": false,
+          "number": "8",
+          "openedAt": "12-10 11:03",
+          "provider": "gitee",
+          "readAt": "12-10 11:03",
+          "repo": "team/repo",
+          "state": "open",
+          "tag": "v1.0.0",
+          "url": "https://gitee.com/team/repo/pulls/8"
+        },
+        "tag": "v1.0.0",
+        "unit": "gitee-app"
+      },
+      "releaseEvidence": null,
+      "releaseGate": {
+        "error": "单元 gitee-app（v1.0.0）的 Git 评审尚未合并，请在 Git 仓库完成评审",
+        "unit": "gitee-app",
+        "gate": {
+          "key": "git-review",
+          "label": "Git 评审",
+          "ok": false,
+          "detail": "尚未合并，请在 Git 仓库完成评审"
+        }
+      }
+    },
+    {
+      "platformSHA": "1111111111111111111111111111111111111111",
+      "platformState": "closed",
+      "readback": {
+        "checkedAt": "12-10 11:03",
+        "commit": "1.0.1",
+        "review": {
+          "base": "main",
+          "head": "i3/gitee-app/1.0.1",
+          "headSha": "1111111111111111111111111111111111111111",
+          "mergeable": false,
+          "merged": false,
+          "number": "8",
+          "openedAt": "12-10 11:03",
+          "provider": "gitee",
+          "readAt": "12-10 11:03",
+          "repo": "team/repo",
+          "state": "closed",
+          "tag": "v1.0.0",
+          "url": "https://gitee.com/team/repo/pulls/8"
+        },
+        "tag": "v1.0.0",
+        "unit": "gitee-app"
+      },
+      "releaseEvidence": null,
+      "releaseGate": {
+        "error": "单元 gitee-app（v1.0.0）的 Git 评审已关闭且未合并，请在 Git 仓库核对",
+        "unit": "gitee-app",
+        "gate": {
+          "key": "git-review",
+          "label": "Git 评审",
+          "ok": false,
+          "detail": "已关闭且未合并，请在 Git 仓库核对"
+        }
+      }
+    },
+    {
+      "platformSHA": "1111111111111111111111111111111111111111",
+      "platformState": "open",
+      "readback": {
+        "checkedAt": "12-10 11:03",
+        "commit": "1.0.1",
+        "review": {
+          "base": "main",
+          "head": "i3/gitee-app/1.0.1",
+          "headSha": "1111111111111111111111111111111111111111",
+          "mergeable": true,
+          "merged": false,
+          "number": "8",
+          "openedAt": "12-10 11:03",
+          "provider": "gitee",
+          "readAt": "12-10 11:03",
+          "repo": "team/repo",
+          "state": "open",
+          "tag": "v1.0.0",
+          "url": "https://gitee.com/team/repo/pulls/8"
+        },
+        "tag": "v1.0.0",
+        "unit": "gitee-app"
+      },
+      "releaseEvidence": null,
+      "releaseGate": {
+        "error": "单元 gitee-app（v1.0.0）的 Git 评审尚未合并，请在 Git 仓库完成评审",
+        "unit": "gitee-app",
+        "gate": {
+          "key": "git-review",
+          "label": "Git 评审",
+          "ok": false,
+          "detail": "尚未合并，请在 Git 仓库完成评审"
+        }
+      }
+    },
+    {
+      "platformSHA": "1111111111111111111111111111111111111111",
+      "platformState": "closed",
+      "readback": {
+        "checkedAt": "12-10 11:03",
+        "commit": "1.0.1",
+        "review": {
+          "base": "main",
+          "head": "i3/gitee-app/1.0.1",
+          "headSha": "1111111111111111111111111111111111111111",
+          "mergeable": false,
+          "merged": false,
+          "number": "8",
+          "openedAt": "12-10 11:03",
+          "provider": "gitee",
+          "readAt": "12-10 11:03",
+          "repo": "team/repo",
+          "state": "closed",
+          "tag": "v1.0.0",
+          "url": "https://gitee.com/team/repo/pulls/8"
+        },
+        "tag": "v1.0.0",
+        "unit": "gitee-app"
+      },
+      "releaseEvidence": null,
+      "releaseGate": {
+        "error": "单元 gitee-app（v1.0.0）的 Git 评审已关闭且未合并，请在 Git 仓库核对",
+        "unit": "gitee-app",
+        "gate": {
+          "key": "git-review",
+          "label": "Git 评审",
+          "ok": false,
+          "detail": "已关闭且未合并，请在 Git 仓库核对"
+        }
+      }
+    },
+    {
+      "platformSHA": "1111111111111111111111111111111111111111",
+      "platformState": "merged",
+      "readback": {
+        "checkedAt": "12-10 11:03",
+        "commit": "1.0.1",
+        "review": {
+          "base": "main",
+          "head": "i3/gitee-app/1.0.1",
+          "headSha": "1111111111111111111111111111111111111111",
+          "mergeable": true,
+          "merged": true,
+          "number": "8",
+          "openedAt": "12-10 11:03",
+          "provider": "gitee",
+          "readAt": "12-10 11:03",
+          "repo": "team/repo",
+          "state": "merged",
+          "tag": "v1.0.0",
+          "url": "https://gitee.com/team/repo/pulls/8"
+        },
+        "tag": "v1.0.0",
+        "unit": "gitee-app"
+      },
+      "releaseEvidence": {
+        "provider": "gitee",
+        "repo": "team/repo",
+        "number": "8",
+        "url": "https://gitee.com/team/repo/pulls/8",
+        "base": "main",
+        "headSha": "1111111111111111111111111111111111111111",
+        "state": "merged",
+        "checkedAt": "2026-12-10T03:03:08Z"
+      },
+      "releaseGate": null
+    },
+    {
+      "platformSHA": "3333333333333333333333333333333333333333",
+      "platformState": "merged",
+      "readback": {
+        "checkedAt": "12-10 11:03",
+        "checkedError": "Gitee PR 或源分支与已回读的交付提交不符，请在仓库核对",
+        "commit": "1.0.1",
+        "review": {
+          "base": "main",
+          "head": "i3/gitee-app/1.0.1",
+          "headSha": "1111111111111111111111111111111111111111",
+          "merged": false,
+          "number": "8",
+          "openedAt": "12-10 11:03",
+          "provider": "gitee",
+          "readAt": "12-10 11:03",
+          "repo": "team/repo",
+          "state": "unknown",
+          "tag": "v1.0.0",
+          "url": "https://gitee.com/team/repo/pulls/8"
+        },
+        "tag": "v1.0.0",
+        "unit": "gitee-app"
+      },
+      "releaseEvidence": null,
+      "releaseGate": {
+        "error": "单元 gitee-app（v1.0.0）的 Git 评审判不了：读回的仓库、分支或交付标识与当前版本不符",
+        "unit": "gitee-app",
+        "gate": {
+          "key": "git-review",
+          "label": "Git 评审",
+          "ok": false,
+          "detail": "读回的仓库、分支或交付标识与当前版本不符",
+          "unknown": true
+        }
+      }
+    },
+    {
+      "platformSHA": "1111111111111111111111111111111111111111",
+      "platformState": "locked",
+      "readback": {
+        "checkedAt": "12-10 11:03",
+        "commit": "1.0.1",
+        "review": {
+          "base": "main",
+          "head": "i3/gitee-app/1.0.1",
+          "headSha": "1111111111111111111111111111111111111111",
+          "merged": false,
+          "number": "8",
+          "openedAt": "12-10 11:03",
+          "provider": "gitee",
+          "readAt": "12-10 11:03",
+          "repo": "team/repo",
+          "state": "unknown",
+          "tag": "v1.0.0",
+          "url": "https://gitee.com/team/repo/pulls/8"
+        },
+        "tag": "v1.0.0",
+        "unit": "gitee-app"
+      },
+      "releaseEvidence": null,
+      "releaseGate": {
+        "error": "单元 gitee-app（v1.0.0）的 Git 评审判不了：缺少可确认的 Git 合并结论",
+        "unit": "gitee-app",
+        "gate": {
+          "key": "git-review",
+          "label": "Git 评审",
+          "ok": false,
+          "detail": "缺少可确认的 Git 合并结论",
+          "unknown": true
+        }
+      }
+    }
+  ],
+  "facts": [
+    {
+      "seq": 3,
+      "at": "2026-12-10T03:03:08Z",
+      "type": "tag.created",
+      "actor": "PA",
+      "pbc": "gitee-app",
+      "payload": {
+        "commit": "1.0.1",
+        "digest": "sha256:fixture",
+        "tag": "v1.0.0",
+        "treeSha": "sha256:47eecdb8adea"
+      },
+      "prev": "sha256:9be9613ac1a5652be14caa212fc2d9514cc50a86b85eb9519e2633d8ec65f298",
+      "hash": "sha256:9b02bc07f5e9b011b477e6fe121baf322bbe2f465d3a2c1d0362138aae322656"
+    },
+    {
+      "seq": 4,
+      "at": "2026-12-10T03:03:08Z",
+      "type": "project.review.opened",
+      "actor": "SA",
+      "pbc": "gitee-app",
+      "opId": "review/open/v1.0.0",
+      "payload": {
+        "unit": "gitee-app",
+        "tag": "v1.0.0",
+        "commit": "1.0.1",
+        "provider": "gitee",
+        "repo": "team/repo",
+        "number": "8",
+        "url": "https://gitee.com/team/repo/pulls/8",
+        "head": "i3/gitee-app/1.0.1",
+        "base": "main",
+        "project": "gitee-fixture",
+        "repoId": 42,
+        "headSha": "1111111111111111111111111111111111111111",
+        "state": "open",
+        "merged": false,
+        "readAt": "12-10 11:03",
+        "at": "12-10 11:03",
+        "observation": "5HAWEYFU26BV73BCKJG6Y2B4YE"
+      },
+      "prev": "sha256:9b02bc07f5e9b011b477e6fe121baf322bbe2f465d3a2c1d0362138aae322656",
+      "hash": "sha256:db4c77996ef12b3d76fe1e8c8c73e529c5e235c5616090fcbddd04c28865615a"
+    },
+    {
+      "seq": 5,
+      "at": "2026-12-10T03:03:08Z",
+      "type": "project.review.read",
+      "actor": "SA",
+      "pbc": "gitee-app",
+      "payload": {
+        "at": "12-10 11:03",
+        "mergeable": false,
+        "merged": false,
+        "number": "8",
+        "project": "gitee-fixture",
+        "repoId": 42,
+        "state": "closed",
+        "tag": "v1.0.0",
+        "unit": "gitee-app"
+      },
+      "prev": "sha256:db4c77996ef12b3d76fe1e8c8c73e529c5e235c5616090fcbddd04c28865615a",
+      "hash": "sha256:2385ab2443e2159936c251bba26a763592427b312a93077781d72ce1939b4019"
+    },
+    {
+      "seq": 6,
+      "at": "2026-12-10T03:03:08Z",
+      "type": "project.review.read",
+      "actor": "SA",
+      "pbc": "gitee-app",
+      "payload": {
+        "at": "12-10 11:03",
+        "mergeable": true,
+        "merged": false,
+        "number": "8",
+        "project": "gitee-fixture",
+        "repoId": 42,
+        "state": "open",
+        "tag": "v1.0.0",
+        "unit": "gitee-app"
+      },
+      "prev": "sha256:2385ab2443e2159936c251bba26a763592427b312a93077781d72ce1939b4019",
+      "hash": "sha256:774af1ee51e6abfabbef5917fb0f6f584fc78d125699fcf81736085fbfe4e47c"
+    },
+    {
+      "seq": 7,
+      "at": "2026-12-10T03:03:08Z",
+      "type": "project.review.read",
+      "actor": "SA",
+      "pbc": "gitee-app",
+      "payload": {
+        "at": "12-10 11:03",
+        "mergeable": false,
+        "merged": false,
+        "number": "8",
+        "project": "gitee-fixture",
+        "repoId": 42,
+        "state": "closed",
+        "tag": "v1.0.0",
+        "unit": "gitee-app"
+      },
+      "prev": "sha256:774af1ee51e6abfabbef5917fb0f6f584fc78d125699fcf81736085fbfe4e47c",
+      "hash": "sha256:57b65eefdd988d84ecb556fca512003cdcf5152abd1a9918d839a4cdcd2b28ee"
+    },
+    {
+      "seq": 8,
+      "at": "2026-12-10T03:03:08Z",
+      "type": "project.review.read",
+      "actor": "SA",
+      "pbc": "gitee-app",
+      "payload": {
+        "at": "12-10 11:03",
+        "mergeable": true,
+        "merged": true,
+        "number": "8",
+        "project": "gitee-fixture",
+        "repoId": 42,
+        "state": "merged",
+        "tag": "v1.0.0",
+        "unit": "gitee-app"
+      },
+      "prev": "sha256:57b65eefdd988d84ecb556fca512003cdcf5152abd1a9918d839a4cdcd2b28ee",
+      "hash": "sha256:9b3200f08ff640155cf01c52f344b5a082b14c842a65116a29d136a00112bb06"
+    },
+    {
+      "seq": 9,
+      "at": "2026-12-10T03:03:08Z",
+      "type": "project.review.read",
+      "actor": "SA",
+      "pbc": "gitee-app",
+      "payload": {
+        "at": "12-10 11:03",
+        "mergeable": null,
+        "merged": false,
+        "number": "8",
+        "project": "gitee-fixture",
+        "repoId": 42,
+        "state": "unknown",
+        "tag": "v1.0.0",
+        "unit": "gitee-app"
+      },
+      "prev": "sha256:9b3200f08ff640155cf01c52f344b5a082b14c842a65116a29d136a00112bb06",
+      "hash": "sha256:deaa3effb5e43e32235179ea58c5deb27537e42c3c9e5b25468628e0a182d5f7"
+    }
+  ],
+  "remotePOSTs": 1,
+  "sourceReceipts": [
+    {
+      "seq": 2,
+      "at": "2026-12-10T03:03:08Z",
+      "type": "project.repo.committed",
+      "actor": "SA",
+      "pbc": "projects",
+      "opId": "gitee/repo/commit/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "payload": {
+        "base": "main",
+        "baseSha": "2222222222222222222222222222222222222222",
+        "branch": "i3/gitee-app/1.0.1",
+        "id": "gitee-fixture",
+        "provider": "gitee",
+        "repo": "team/repo",
+        "repoCommit": "1111111111111111111111111111111111111111",
+        "repoId": 42,
+        "requestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "prev": "sha256:d4f5a1758656460bef98766b37b3c1733436199876eefb74c9d9a21a9de11d58",
+      "hash": "sha256:df568366d6ce65424efea9f8103a12142f341be3c1dec782b8b5a5ea0e83c8ca"
+    }
+  ]
+}

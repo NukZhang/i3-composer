@@ -1,0 +1,93 @@
+{
+  "checks": null,
+  "facts": [
+    {
+      "seq": 3,
+      "at": "2026-12-10T03:03:09Z",
+      "type": "tag.created",
+      "actor": "PA",
+      "pbc": "gitee-app",
+      "payload": {
+        "commit": "1.0.1",
+        "digest": "sha256:fixture",
+        "tag": "v1.0.0",
+        "treeSha": "sha256:47eecdb8adea"
+      },
+      "prev": "sha256:6ccb2e6402271df0e3680a65b91e64b9b3fab32b8d5707c4d8b1cb347cdd2e5e",
+      "hash": "sha256:c2bb2807abb511693cf6c77da43f4f2313a07594322345910edc680572ba91e8"
+    },
+    {
+      "seq": 4,
+      "at": "2026-12-10T03:03:12Z",
+      "type": "project.review.opened",
+      "actor": "SA",
+      "pbc": "gitee-app",
+      "opId": "review/open/v1.0.0",
+      "payload": {
+        "unit": "gitee-app",
+        "tag": "v1.0.0",
+        "commit": "1.0.1",
+        "provider": "gitee",
+        "repo": "team/repo",
+        "number": "8",
+        "url": "https://gitee.com/team/repo/pulls/8",
+        "head": "i3/gitee-app/1.0.1",
+        "base": "main",
+        "project": "gitee-fixture",
+        "repoId": 42,
+        "headSha": "1111111111111111111111111111111111111111",
+        "state": "open",
+        "merged": false,
+        "readAt": "12-10 11:03",
+        "at": "12-10 11:03",
+        "observation": "MHGB3OYYIX4DZDU7BWEMYE3SPQ"
+      },
+      "prev": "sha256:c2bb2807abb511693cf6c77da43f4f2313a07594322345910edc680572ba91e8",
+      "hash": "sha256:96c2e0ca6b09a5975183f372ea1d98cc3bb2b014f988d7b4dceb94ba522e87e9"
+    },
+    {
+      "seq": 5,
+      "at": "2026-12-10T03:03:12Z",
+      "type": "project.review.read",
+      "actor": "SA",
+      "pbc": "gitee-app",
+      "payload": {
+        "at": "12-10 11:03",
+        "mergeable": null,
+        "merged": true,
+        "number": "8",
+        "project": "gitee-fixture",
+        "repoId": 42,
+        "state": "merged",
+        "tag": "v1.0.0",
+        "unit": "gitee-app"
+      },
+      "prev": "sha256:96c2e0ca6b09a5975183f372ea1d98cc3bb2b014f988d7b4dceb94ba522e87e9",
+      "hash": "sha256:a743e9503d3a4f27045b8e6bda1382ffa5281275654610c2adadd0c968f7e199"
+    }
+  ],
+  "remotePOSTs": 1,
+  "sourceReceipts": [
+    {
+      "seq": 2,
+      "at": "2026-12-10T03:03:09Z",
+      "type": "project.repo.committed",
+      "actor": "SA",
+      "pbc": "projects",
+      "opId": "gitee/repo/commit/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "payload": {
+        "base": "main",
+        "baseSha": "2222222222222222222222222222222222222222",
+        "branch": "i3/gitee-app/1.0.1",
+        "id": "gitee-fixture",
+        "provider": "gitee",
+        "repo": "team/repo",
+        "repoCommit": "1111111111111111111111111111111111111111",
+        "repoId": 42,
+        "requestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "prev": "sha256:f3ccaaa4c180148119c6e0736b3d9561779020da6d2040c54b42330c029961d3",
+      "hash": "sha256:306db4fb8d9fb5b77581b114ad90dda7e36985cf30ddc126c38150c9f5032b43"
+    }
+  ]
+}

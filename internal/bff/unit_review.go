@@ -35,19 +35,21 @@ type reviewResponse struct {
 }
 
 type reviewView struct {
-	Tag      string `json:"tag,omitempty"`
-	Number   string `json:"number,omitempty"`
-	URL      string `json:"url,omitempty"`
-	State    string `json:"state,omitempty"`
-	Merged   bool   `json:"merged"`
-	Head     string `json:"head,omitempty"`
-	Base     string `json:"base,omitempty"`
-	Provider string `json:"provider,omitempty"`
-	Repo     string `json:"repo,omitempty"`
-	OpenedAt string `json:"openedAt,omitempty"`
-	ReadAt   string `json:"readAt,omitempty"`
-	Failed   string `json:"failed,omitempty"`
-	FailedAt string `json:"failedAt,omitempty"`
+	Tag       string `json:"tag,omitempty"`
+	Number    string `json:"number,omitempty"`
+	URL       string `json:"url,omitempty"`
+	State     string `json:"state,omitempty"`
+	Merged    bool   `json:"merged"`
+	Head      string `json:"head,omitempty"`
+	Base      string `json:"base,omitempty"`
+	HeadSHA   string `json:"headSha,omitempty"`
+	Mergeable *bool  `json:"mergeable,omitempty"`
+	Provider  string `json:"provider,omitempty"`
+	Repo      string `json:"repo,omitempty"`
+	OpenedAt  string `json:"openedAt,omitempty"`
+	ReadAt    string `json:"readAt,omitempty"`
+	Failed    string `json:"failed,omitempty"`
+	FailedAt  string `json:"failedAt,omitempty"`
 }
 
 type reviewPreparation struct {
@@ -99,10 +101,16 @@ func (s *Server) unitReview(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		resp.Review = &reviewView{
 			Tag: cur.Tag, Number: cur.Number, URL: cur.URL, State: cur.State, Merged: cur.Merged,
 			Head: cur.Head, Base: cur.Base, Provider: cur.Provider, Repo: cur.Repo,
+			HeadSHA: cur.HeadSHA, Mergeable: cur.Mergeable,
 			OpenedAt: cur.OpenedAt, ReadAt: cur.ReadAt, Failed: cur.Failed, FailedAt: cur.FailedAt,
 		}
 	}
 	if resp.Review == nil || resp.Review.Number == "" || resp.Review.Provider == "" {
+		writeJSON(w, http.StatusOK, resp)
+		return nil
+	}
+	if cur.Provider == gitcred.GiteeProvider {
+		s.refreshGiteeReview(ctx, c, id, v, cur, &resp)
 		writeJSON(w, http.StatusOK, resp)
 		return nil
 	}
@@ -116,11 +124,6 @@ func (s *Server) unitReview(w http.ResponseWriter, r *http.Request, c reqCtx) er
 	}
 	if binding.Provider != cur.Provider || (cur.Repo != "" && binding.Repo != cur.Repo) {
 		resp.CheckedAt, resp.CheckedError = nowStamp(), "仓库已换绑，保留原评审记录"
-		writeJSON(w, http.StatusOK, resp)
-		return nil
-	}
-	if binding.Provider == gitcred.GiteeProvider {
-		resp.CheckedError = "Gitee 交付评审尚未接入"
 		writeJSON(w, http.StatusOK, resp)
 		return nil
 	}
@@ -170,8 +173,11 @@ func (s *Server) readReviewPreparation(ctx context.Context, id string, v *store.
 		return nil, nil
 	}
 	binding, err := s.projectRepoForProject(ctx, unit.Proj)
-	if err != nil || binding == nil || binding.AutoPR || binding.Provider == gitcred.GiteeProvider {
+	if err != nil || binding == nil || binding.AutoPR {
 		return nil, err
+	}
+	if binding.Provider == gitcred.GiteeProvider {
+		return s.readGiteeReviewPreparation(ctx, unit, *binding, v)
 	}
 	commit := v.Commits[0]
 	req, err := s.deliveryReviewTarget(ctx, binding, id, commit.No)
@@ -220,7 +226,15 @@ func (s *Server) openUnitReview(w http.ResponseWriter, r *http.Request, c reqCtx
 	rv, err := s.openReviewForUnit(r, c, id, strings.TrimSpace(in.Tag), true)
 	if err != nil {
 		// 前置不满足时说明如何准备交付分支；平台错误带原文。
-		if errors.Is(err, errBadRequest) || errors.Is(err, errNotFound) {
+		if errors.Is(err, scm.ErrGiteeReviewPermission) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
+			return nil
+		}
+		if errors.Is(err, scm.ErrGiteeReviewConflict) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			return nil
+		}
+		if errors.Is(err, errBadRequest) || errors.Is(err, errNotFound) || errors.Is(err, ErrForbidden) || errors.Is(err, store.ErrSnapshotChanged) {
 			return err
 		}
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
@@ -262,7 +276,13 @@ func (s *Server) openReviewForUnit(r *http.Request, c reqCtx, id, tag string, ma
 		return nil, nil
 	}
 	if binding.Provider == gitcred.GiteeProvider {
-		return nil, fmt.Errorf("%w：%w", errBadRequest, gitcred.ErrGiteeReadOnly)
+		if !manual || s.giteeWrite == nil {
+			return nil, fmt.Errorf("%w：%w", errBadRequest, gitcred.ErrGiteeReadOnly)
+		}
+		if err := c.requireSigned(); err != nil {
+			return nil, err
+		}
+		return s.openGiteeReview(ctx, c, unit, *binding, v)
 	}
 	// 幂等：同一 tag 已经开过就直接读回，不重复开。
 	recs, err := s.loadReviews(ctx, id)
@@ -318,16 +338,7 @@ func (s *Server) openReviewForUnit(r *http.Request, c reqCtx, id, tag string, ma
 		}
 	}
 	if err != nil {
-		// 失败落一条 failed，带平台原文；tag 不动（tag 是已发生的事实）。
-		payload := map[string]any{
-			"unit": id, "tag": tag, "commit": commit.No, "error": err.Error(), "at": nowStamp(),
-		}
-		if _, appendErr := s.Log.AppendOp(ctx, id, "review/open/"+tag+"/failed",
-			store.FactReviewFailed, c.Role.String(), payload); appendErr != nil {
-			return nil, appendErr
-		}
-		s.publish(id, store.FactReviewFailed, map[string]any{"unit": id, "tag": tag})
-		return nil, err
+		return nil, s.recordReviewFailure(ctx, c, id, commit, err)
 	}
 	payload := map[string]any{
 		"unit": id, "tag": tag, "commit": commit.No,
@@ -360,6 +371,16 @@ func (s *Server) openReviewForUnit(r *http.Request, c reqCtx, id, tag string, ma
 		Head: req.Head, Base: req.Base, Provider: binding.Provider, Repo: binding.Repo,
 		OpenedAt: nowStamp(),
 	}, nil
+}
+
+func (s *Server) recordReviewFailure(ctx context.Context, c reqCtx, id string, commit domain.Commit, cause error, condition ...store.AppendCondition) error {
+	// 这是已通过授权的尝试结果。tag 是已发生的事实，失败另记。
+	payload := map[string]any{"unit": id, "tag": commit.Tag, "commit": commit.No, "error": cause.Error(), "at": nowStamp()}
+	if _, err := s.Log.AppendOp(ctx, id, "review/open/"+commit.Tag+"/failed", store.FactReviewFailed, c.Role.String(), payload, condition...); err != nil {
+		return err
+	}
+	s.publish(id, store.FactReviewFailed, map[string]any{"unit": id, "tag": commit.Tag})
+	return cause
 }
 
 func recordedReviewForTag(recs *store.ReviewsView, tag string) *store.ReviewRef {

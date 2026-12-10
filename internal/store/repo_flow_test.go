@@ -113,6 +113,26 @@ func TestReviewsClosedUnmergedStaysClosed(t *testing.T) {
 	}
 }
 
+func TestGiteeReviewReadKeepsLegacyReviewWithSameNumber(t *testing.T) {
+	facts := []Fact{
+		{Type: FactReviewOpened, Payload: json.RawMessage(`{"provider":"gitlab","repo":"group/service","number":"8","tag":"v1"}`)},
+		{Type: FactReviewRead, Payload: json.RawMessage(`{"number":"8","state":"merged","merged":true}`)},
+		{Type: FactReviewOpened, Payload: json.RawMessage(`{"provider":"gitee","repo":"group/service","repoId":42,"project":"demo","number":"8","tag":"v2","headSha":"fixed","state":"open"}`)},
+		{Type: FactReviewRead, Payload: json.RawMessage(`{"repoId":42,"project":"demo","number":"8","tag":"v2","state":"closed","mergeable":false}`)},
+	}
+	v, err := ProjectReviews("service", facts)
+	if err != nil || len(v.Refs) != 2 {
+		t.Fatalf("review replay = %+v, %v", v, err)
+	}
+	if old := v.Refs[0]; old.Provider != "gitlab" || old.State != "merged" || !old.Merged {
+		t.Fatalf("legacy review changed: %+v", old)
+	}
+	if cur := v.CurrentReview(); cur == nil || cur.Provider != "gitee" || cur.State != "closed" || cur.Merged ||
+		cur.Mergeable == nil || *cur.Mergeable || cur.HeadSHA != "fixed" {
+		t.Fatalf("wrong Gitee review: %+v", cur)
+	}
+}
+
 // 已有评审之后再重开失败：当前结论仍是那条评审，但失败原因要带出来。
 // 只看编号会让人以为重开成功，只看失败又丢了已有链接。
 func TestReviewsFailedAfterOpenedKeepsNumber(t *testing.T) {

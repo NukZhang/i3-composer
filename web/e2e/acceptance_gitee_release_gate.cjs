@@ -26,7 +26,7 @@ const { chromium } = require('playwright');
     const body = await response.json();
     assert.equal(body.gate.key, 'git-review');
     assert.equal(body.gate.unknown, true);
-    await page.getByText(/判不了：Gitee 交付评审尚未接入/).waitFor();
+    await page.getByText(/判不了：Gitee 交付评审缺少当前项目、仓库与分支的授权/).waitFor();
     await stage.getByText('还没有发布过批次。', { exact: true }).waitFor();
     await page.screenshot({ path: join(process.env.SHOTS, 'gitee-production-blocked.png'), animations: 'disabled' });
   } finally {

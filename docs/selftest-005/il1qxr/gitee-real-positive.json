@@ -1,0 +1,173 @@
+{
+  "repo": "tombegin/i3-composer-gitee-acceptance",
+  "repoId": 52063615,
+  "unit": "il1qxr-1210024720-815ba3",
+  "source": "i3/il1qxr-1210024720-815ba3/1.0.1",
+  "target": "acceptance/il1qxr-1210024720-815ba3-base",
+  "checks": {
+    "builtDigest": "sha256:967b7f684c6250501ac123dd8221cefc088fa13665c497090fd593fb9492ca3c",
+    "initialCommit": "7d52e13a30c58834c8d3bbaa291133d1abae5311",
+    "preparation": {
+      "status": 200,
+      "state": "ready"
+    },
+    "create": {
+      "status": 201,
+      "review": {
+        "number": "1",
+        "url": "https://gitee.com/tombegin/i3-composer-gitee-acceptance/pulls/1",
+        "head": "i3/il1qxr-1210024720-815ba3/1.0.1",
+        "base": "acceptance/il1qxr-1210024720-815ba3-base",
+        "headSha": "7d52e13a30c58834c8d3bbaa291133d1abae5311",
+        "state": "open",
+        "merged": false
+      }
+    },
+    "closeRelatedIssue": 0,
+    "retry": {
+      "status": 201,
+      "review": {
+        "number": "1",
+        "url": "https://gitee.com/tombegin/i3-composer-gitee-acceptance/pulls/1",
+        "head": "i3/il1qxr-1210024720-815ba3/1.0.1",
+        "base": "acceptance/il1qxr-1210024720-815ba3-base",
+        "headSha": "7d52e13a30c58834c8d3bbaa291133d1abae5311",
+        "state": "open",
+        "merged": false
+      }
+    },
+    "closedReadback": {
+      "status": 200,
+      "review": {
+        "number": "1",
+        "url": "https://gitee.com/tombegin/i3-composer-gitee-acceptance/pulls/1",
+        "head": "i3/il1qxr-1210024720-815ba3/1.0.1",
+        "base": "acceptance/il1qxr-1210024720-815ba3-base",
+        "headSha": "7d52e13a30c58834c8d3bbaa291133d1abae5311",
+        "state": "closed",
+        "merged": false
+      }
+    },
+    "advancedCommit": "e1ebdbbcd7c37a46b0e154ac215fa8a9132a10b1",
+    "staleReadback": {
+      "status": 200,
+      "review": {
+        "number": "1",
+        "url": "https://gitee.com/tombegin/i3-composer-gitee-acceptance/pulls/1",
+        "head": "i3/il1qxr-1210024720-815ba3/1.0.1",
+        "base": "acceptance/il1qxr-1210024720-815ba3-base",
+        "headSha": "7d52e13a30c58834c8d3bbaa291133d1abae5311",
+        "state": "unknown",
+        "merged": false
+      }
+    },
+    "conflict": 409,
+    "unitFacts": [
+      {
+        "actor": "SA",
+        "at": "2026-12-10T02:48:07Z",
+        "payload": {
+          "at": "12-10 10:48",
+          "mergeable": true,
+          "merged": false,
+          "number": "1",
+          "project": "p3090",
+          "repoId": 52063615,
+          "state": "closed",
+          "tag": "v1.0.0",
+          "unit": "il1qxr-1210024720-815ba3"
+        },
+        "seq": 7,
+        "type": "project.review.read"
+      },
+      {
+        "actor": "SA",
+        "at": "2026-12-10T02:48:04Z",
+        "payload": {
+          "at": "12-10 10:48",
+          "base": "acceptance/il1qxr-1210024720-815ba3-base",
+          "commit": "1.0.1",
+          "head": "i3/il1qxr-1210024720-815ba3/1.0.1",
+          "headSha": "7d52e13a30c58834c8d3bbaa291133d1abae5311",
+          "mergeable": true,
+          "merged": false,
+          "number": "1",
+          "observation": "3CV6QEB5VK7S73UDD4FEU6FBUZ",
+          "project": "p3090",
+          "provider": "gitee",
+          "readAt": "12-10 10:48",
+          "repo": "tombegin/i3-composer-gitee-acceptance",
+          "repoId": 52063615,
+          "state": "open",
+          "tag": "v1.0.0",
+          "unit": "il1qxr-1210024720-815ba3",
+          "url": "https://gitee.com/tombegin/i3-composer-gitee-acceptance/pulls/1"
+        },
+        "seq": 6,
+        "type": "project.review.opened"
+      },
+      {
+        "actor": "seed",
+        "at": "2026-12-10T02:47:30Z",
+        "payload": {
+          "commit": "1.0.1",
+          "digest": "sha256:967b7f684c6250501ac123dd8221cefc088fa13665c497090fd593fb9492ca3c",
+          "tag": "v1.0.0",
+          "treeSha": "sha256:47eecdb8adea"
+        },
+        "seq": 5,
+        "type": "tag.created"
+      }
+    ],
+    "lastSourceReceipts": [
+      {
+        "actor": "SA",
+        "at": "2026-12-10T02:48:26Z",
+        "payload": {
+          "base": "i3/il1qxr-1210024720-815ba3/1.0.1",
+          "baseSha": "7d52e13a30c58834c8d3bbaa291133d1abae5311",
+          "branch": "i3/il1qxr-1210024720-815ba3/1.0.1",
+          "id": "p3090",
+          "provider": "gitee",
+          "repo": "tombegin/i3-composer-gitee-acceptance",
+          "repoCommit": "e1ebdbbcd7c37a46b0e154ac215fa8a9132a10b1",
+          "repoId": 52063615,
+          "requestDigest": "87e1c1760350c81b1a31f13feebdadb924a7a5d1f829a7c2e747a608c59ff23a"
+        },
+        "seq": 7,
+        "type": "project.repo.committed"
+      },
+      {
+        "actor": "SA",
+        "at": "2026-12-10T02:47:37Z",
+        "payload": {
+          "base": "acceptance/il1qxr-1210024720-815ba3-base",
+          "baseSha": "45071498b019885a01f0bec32f8bd423f6b5d62c",
+          "branch": "i3/il1qxr-1210024720-815ba3/1.0.1",
+          "id": "p3090",
+          "provider": "gitee",
+          "repo": "tombegin/i3-composer-gitee-acceptance",
+          "repoCommit": "7d52e13a30c58834c8d3bbaa291133d1abae5311",
+          "repoId": 52063615,
+          "requestDigest": "fcea539c8562f83c8f9178f9967ea73bf8bf4180ad5cc88d308faf429247eda2"
+        },
+        "seq": 4,
+        "type": "project.repo.committed"
+      }
+    ]
+  },
+  "before": {
+    "defaultSHA": "45071498b019885a01f0bec32f8bd423f6b5d62c",
+    "openPRs": [],
+    "tempRefs": []
+  },
+  "project": "p3090",
+  "after": {
+    "defaultSHA": "45071498b019885a01f0bec32f8bd423f6b5d62c",
+    "openPRs": [],
+    "tempRefs": [],
+    "closedPRs": [
+      1
+    ]
+  }
+}

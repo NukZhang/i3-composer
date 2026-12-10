@@ -13,23 +13,27 @@ import (
 
 // 交付评审（005）：一次交付推成一个 PR/MR，之后读回评审与合并状态。
 //
-// 归一化的 Review 只有三态：open / merged / closed。
+// 归一化的 Review 带 open / merged / closed，缺少证据时为 unknown。
 // 「closed 但 merged=false」就是「评审未通过」，这一层不替它下结论——那是页面的措辞；
 // 这里只如实给出两个字段（状态与是否合并），让上层能分开表达「关了」与「合了」。
 
 // ReviewRequest 是一次开评审需要的全部输入。
 type ReviewRequest struct {
 	Ref
-	Head  string // 源分支
-	Base  string // 目标分支
-	Title string
-	Body  string
+	Head             string // 源分支
+	Base             string // 目标分支
+	Title            string
+	Body             string
+	GiteeRepoID      int64
+	HeadSHA          string
+	ClaimGiteeReview func(context.Context) error
 }
 
 // ReviewRef 定位一个已存在的评审。
 type ReviewRef struct {
 	Ref
-	Number string
+	Number      string
+	GiteeRepoID int64
 }
 
 // Review 是归一化后的评审状态。
@@ -42,6 +46,7 @@ type Review struct {
 	Head        string
 	Base        string
 	HeadSHA     string
+	Mergeable   *bool
 	description string
 	sameRepo    bool
 }
@@ -57,13 +62,16 @@ func hasDeliveryMarker(description, marker string) bool {
 	return strings.Contains("\n"+description+"\n", "\n"+marker+"\n")
 }
 
-// CreateReview 开一个 PR/MR。
+// CreateReview 开一个 PR/MR。Gitee 只返回待详情回读的编号。
 //
 // 失败必须带平台原文：分支保护、已存在相同评审、无权限都是「人要去仓库里解决的问题」，
 // 抹成一句「发起失败」等于让人猜（FR-015）。
 func CreateReview(ctx context.Context, client *http.Client, req ReviewRequest) (Review, error) {
 	if req.Provider == gitcred.GiteeProvider {
-		return Review{}, gitcred.ErrGiteeReadOnly
+		if req.GiteeRepoID == 0 {
+			return Review{}, gitcred.ErrGiteeReadOnly
+		}
+		return createGiteeReview(ctx, client, req)
 	}
 	base, err := req.apiBase()
 	if err != nil {
@@ -106,7 +114,10 @@ func CreateReview(ctx context.Context, client *http.Client, req ReviewRequest) (
 // FindDeliveryReview 处理重复发起和远端已接单但响应丢失。只认同仓库、同一对分支和同一交付标识。
 func FindDeliveryReview(ctx context.Context, client *http.Client, req ReviewRequest, marker string) (*Review, error) {
 	if req.Provider == gitcred.GiteeProvider {
-		return nil, gitcred.ErrGiteeReadOnly
+		if req.GiteeRepoID == 0 {
+			return nil, gitcred.ErrGiteeReadOnly
+		}
+		return findGiteeReview(ctx, client, req, marker)
 	}
 	base, err := req.apiBase()
 	if err != nil {
@@ -170,6 +181,7 @@ type reviewBranch struct {
 	Ref  string `json:"ref"`
 	SHA  string `json:"sha"`
 	Repo struct {
+		ID   int64  `json:"id"`
 		Name string `json:"full_name"`
 	} `json:"repo"`
 }
@@ -214,7 +226,10 @@ func (r deliveryReviewRow) asDelivery(provider, repo string) (review Review, des
 // GetReview 读回评审状态。
 func GetReview(ctx context.Context, client *http.Client, ref ReviewRef) (Review, error) {
 	if ref.Provider == gitcred.GiteeProvider {
-		return Review{}, gitcred.ErrGiteeReadOnly
+		if ref.GiteeRepoID == 0 {
+			return Review{}, gitcred.ErrGiteeReadOnly
+		}
+		return getGiteeReview(ctx, client, ref)
 	}
 	base, err := ref.apiBase()
 	if err != nil {
