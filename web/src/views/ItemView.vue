@@ -358,6 +358,18 @@ const fallbackPipeline = [
 ];
 const pipelineStages = computed(() => (guidance.value?.pipeline?.length ? guidance.value.pipeline : fallbackPipeline));
 
+const reviewVerdict = computed(() => guidance.value?.reviewVerdict || '');
+const reviewSummary = computed(() => guidance.value?.reviewSummary || '');
+const reviewStale = computed(() => !!guidance.value?.reviewStale);
+const reworkCount = computed(() => guidance.value?.reworkCount || 0);
+const reworkReason = computed(() => guidance.value?.reworkReason || '');
+const reviewNeedsRework = computed(() => (
+  (waitingForTag.value || item.value?.run === 'verified')
+  && reviewVerdict.value === 'changes_requested'
+  && !reviewStale.value
+));
+const reworkNote = ref('');
+
 function stageArtifactTag(stageKey) {
   switch (stageKey) {
     case 'admit':
@@ -378,11 +390,18 @@ function stageArtifactTag(stageKey) {
       if (subTasks.value.length) return { text: `${subTasks.value.length} 任务`, cls: 't-gray' };
       return null;
     case 'implement':
-      if (latestAIReview.value) return { text: 'review.md', cls: 't-ok' };
+      if (reviewNeedsRework.value) return { text: '需修改', cls: 't-err' };
+      if (pendingDecision.value?.kind === 'rework_pending') return { text: `第${reworkCount.value}轮整改`, cls: 't-warn' };
+      if (pendingDecision.value?.kind === 'review_recheck') return { text: '待复审', cls: 't-warn' };
+      if (latestAIReview.value && reviewVerdict.value === 'pass' && !reviewStale.value) return { text: '评审通过', cls: 't-ok' };
+      if (latestAIReview.value) return { text: 'review.md', cls: 't-gray' };
       if (testResult.value) return { text: `${testResult.value.pass}/${testResult.value.total}`, cls: testResult.value.pass === testResult.value.total ? 't-ok' : 't-err' };
       return null;
     case 'tag':
       if (item.value?.tag) return { text: item.value.tag, cls: 't-ok' };
+      if (reviewNeedsRework.value || ['rework_pending', 'review_recheck'].includes(pendingDecision.value?.kind)) {
+        return { text: '待评审放行', cls: 't-gray' };
+      }
       if (waitingForTag.value) return { text: '待打 tag', cls: 't-warn' };
       return null;
     default:
@@ -398,6 +417,7 @@ function computeDefaultStep() {
   if (pd?.kind === 'ai_clarify' || pd?.kind === 'clarification') return 'clarify';
   if (needsInputs.value || guidancePendingAdmit.value || pd?.kind === 'admit') return 'admit';
   if (pd?.kind === 'ai_plan_ready' || pd?.kind === 'plan_review' || pd?.kind === 'plan_revise') return 'plan';
+  if (['review_rework', 'rework_pending', 'review_recheck'].includes(pd?.kind)) return 'implement';
   if (latestAIReview.value || ['running', 'blocked', 'failed'].includes(item.value?.run)) return 'implement';
   if (waitingForTag.value || item.value?.run === 'verified' || item.value?.tag || ['tagged', 'published'].includes(item.value?.run)) return 'tag';
   if (latestAIPlan.value) return 'plan';
@@ -678,6 +698,37 @@ async function runAIReview() {
   }
 }
 
+async function handBackForRework(autoRun = false) {
+  if (aiBusy.value || busy.value || !canBacklog.value || reviewLocked.value || !item.value) return;
+  if (autoRun && !canBuild.value) {
+    toast('当前角色无权发起交付重跑，将仅交回研发整改', 'warn');
+    autoRun = false;
+  }
+  aiBusy.value = true;
+  const { id, pbc } = item.value;
+  const key = itemKey.value;
+  try {
+    const res = await api.itemAssist(
+      id,
+      { action: 'review_rework', text: reworkNote.value.trim(), autoRun },
+      pbc,
+    );
+    reworkNote.value = '';
+    if (key === itemKey.value) selectStep('implement');
+    if (autoRun) {
+      toast('已交回研发整改并启动新一轮交付执行，完成后请复审', 'ok');
+    } else {
+      const round = res?.reworkRound || (reworkCount.value + 1);
+      toast(`已交回研发整改（第 ${round} 轮），请修改源码后重新发起交付`, 'ok');
+    }
+    await refresh();
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    aiBusy.value = false;
+  }
+}
+
 function onDrawerClarifySubmitted(res) {
   if (res?.planGenerated) {
     selectStep('plan');
@@ -701,7 +752,16 @@ function openVerification() {
 const primaryAction = computed(() => {
   if (!hasWorkflow.value || !item.value) return null;
   const pd = pendingDecision.value;
-  if (pd?.kind === 'tag' || ((waitingForTag.value || item.value.run === 'verified') && deliveryUnit.value)) {
+  if (pd?.kind === 'review_rework' && canBacklog.value) {
+    return { key: 'review_rework', label: aiBusy.value ? '交回处理中…' : '交回研发整改', disabled: aiBusy.value || busy.value };
+  }
+  if (pd?.kind === 'rework_pending') {
+    return { key: 'run', label: '整改完成，重新发起', disabled: !canStart.value || busy.value };
+  }
+  if (pd?.kind === 'review_recheck' && guidance.value?.modelConfigured && canBacklog.value) {
+    return { key: 'ai_review', label: aiBusy.value ? 'AI 复审中…' : '立即 AI 代码复审', disabled: aiBusy.value || busy.value };
+  }
+  if (pd?.kind === 'tag' || ((waitingForTag.value || item.value.run === 'verified') && !reviewNeedsRework.value && deliveryUnit.value)) {
     return { key: 'verify', label: '去验证页验收并打 tag', disabled: busy.value };
   }
   if (pd?.kind === 'ai_clarify') {
@@ -729,6 +789,14 @@ const primaryAction = computed(() => {
 function onPrimaryAction() {
   const act = primaryAction.value;
   if (!act || act.disabled) return;
+  if (act.key === 'review_rework') {
+    handBackForRework(false);
+    return;
+  }
+  if (act.key === 'ai_review') {
+    runAIReview();
+    return;
+  }
   if (act.key === 'verify') {
     openVerification();
     return;
@@ -1609,8 +1677,91 @@ function factDetail(f) {
               失败用例：{{ testResult.failures.join('、') }}
             </div>
 
+            <!-- 评审整改闭环门禁条（#IL1Y69）：AI 评审需修改时拦截前进，形成「打回研发 -> 修改/重跑 -> AI 复审 -> 放行打 tag」闭环 -->
             <div
-              v-if="item.run === 'blocked' || item.run === 'failed'"
+              v-if="reviewNeedsRework"
+              class="inline-callout err rework-callout"
+              data-testid="review-rework-banner"
+              style="margin-top: 8px"
+            >
+              <div class="rework-head">
+                <div>
+                  <div class="rework-title">AI 代码评审结论为「需修改」· 暂不放行 STEP 5 验收打 tag</div>
+                  <div v-if="reviewSummary" class="small muted" style="margin-top: 2px">{{ reviewSummary }}</div>
+                </div>
+                <div class="row wrap" style="gap: 6px; flex-shrink: 0">
+                  <button
+                    v-if="canBacklog"
+                    type="button"
+                    class="btn small primary"
+                    data-testid="btn-review-rework"
+                    :disabled="aiBusy || busy"
+                    @click="handBackForRework(false)"
+                  >{{ aiBusy ? '处理中…' : '交回研发整改' }}</button>
+                  <button
+                    v-if="canBacklog && canBuild"
+                    type="button"
+                    class="btn small"
+                    data-testid="btn-review-rework-run"
+                    :disabled="aiBusy || busy"
+                    @click="handBackForRework(true)"
+                  >交回研发并重跑交付</button>
+                  <button type="button" class="btn small" @click="openCode">去源码页修改</button>
+                </div>
+              </div>
+              <div v-if="canBacklog" class="rework-input-row">
+                <input
+                  v-model="reworkNote"
+                  type="text"
+                  class="rework-input"
+                  data-testid="input-review-rework-note"
+                  placeholder="补充给研发的整改重点（选填，默认自动附带上方 AI 评审结论）"
+                />
+              </div>
+            </div>
+            <div
+              v-else-if="pendingDecision?.kind === 'rework_pending'"
+              class="inline-callout warn"
+              data-testid="rework-pending-banner"
+              style="margin-top: 8px"
+            >
+              <span>
+                <b>已交回研发整改（第 {{ reworkCount }} 轮）</b>：{{ reworkReason || item.blocked || '请修改代码并保存草稿后重新发起交付执行。' }}
+              </span>
+              <div class="row wrap" style="gap: 6px; flex-shrink: 0">
+                <button type="button" class="btn small primary" @click="openCode">去源码页修改代码</button>
+                <button
+                  v-if="canStart"
+                  type="button"
+                  class="btn small"
+                  data-testid="btn-rework-rerun"
+                  :disabled="busy"
+                  @click="run"
+                >整改完成，重新发起交付</button>
+                <button type="button" class="btn small" @click="assistOpen = true">协作抽屉同步</button>
+              </div>
+            </div>
+            <div
+              v-else-if="pendingDecision?.kind === 'review_recheck'"
+              class="inline-callout warn"
+              data-testid="review-recheck-banner"
+              style="margin-top: 8px"
+            >
+              <span>第 {{ reworkCount }} 轮整改交付已完成，请运行 AI 代码复审确认上述问题已关闭。</span>
+              <div class="row wrap" style="gap: 6px; flex-shrink: 0">
+                <button
+                  v-if="!reviewLocked && guidance?.modelConfigured && canBacklog"
+                  type="button"
+                  class="btn small primary"
+                  data-testid="btn-review-recheck"
+                  :disabled="aiBusy || busy"
+                  @click="runAIReview"
+                >{{ aiBusy ? 'AI 复审中…' : '立即 AI 代码复审' }}</button>
+                <button type="button" class="btn small" @click="selectStep('tag')">前往 STEP 5 验收打 tag →</button>
+              </div>
+            </div>
+            <div
+              v-else-if="item.run === 'blocked' || item.run === 'failed'"
               class="inline-callout warn"
               style="margin-top: 8px"
             >
@@ -1625,8 +1776,19 @@ function factDetail(f) {
               class="inline-callout ok"
               style="margin-top: 8px"
             >
-              <span>机器步骤已完成，可先核对代码评审报告，确认后前往 STEP 5 验收并打 tag。</span>
-              <button type="button" class="btn small primary" @click="selectStep('tag')">前往 STEP 5 验收打 tag →</button>
+              <span>
+                {{ reviewVerdict === 'pass' ? '机器步骤与 AI 代码评审均已通过，可前往 STEP 5 验收并打 tag。' : '机器步骤已完成，建议先核对 AI 代码评审报告，确认无误后前往 STEP 5 验收并打 tag。' }}
+              </span>
+              <div class="row wrap" style="gap: 6px; flex-shrink: 0">
+                <button
+                  v-if="!latestAIReview && !reviewLocked && guidance?.modelConfigured && canBacklog"
+                  type="button"
+                  class="btn small"
+                  :disabled="aiBusy || busy"
+                  @click="runAIReview"
+                >{{ aiBusy ? 'AI 评审中…' : '先跑 AI 代码评审' }}</button>
+                <button type="button" class="btn small primary" @click="selectStep('tag')">前往 STEP 5 验收打 tag →</button>
+              </div>
             </div>
 
             <!-- AI 代码评审报告（review.md） -->
@@ -1634,6 +1796,24 @@ function factDetail(f) {
               <template v-if="latestAIReview">
                 <div class="sp-head" style="margin-top: 10px">
                   <h4>review.md · AI 代码评审报告</h4>
+                  <span
+                    v-if="reviewStale"
+                    class="tag t-warn"
+                    style="font-size: 10px"
+                    data-testid="review-verdict-tag"
+                  >上一轮评审 · 待重新复审</span>
+                  <span
+                    v-else-if="reviewVerdict === 'changes_requested'"
+                    class="tag t-err"
+                    style="font-size: 10px"
+                    data-testid="review-verdict-tag"
+                  >结论：需修改</span>
+                  <span
+                    v-else-if="reviewVerdict === 'pass'"
+                    class="tag t-ok"
+                    style="font-size: 10px"
+                    data-testid="review-verdict-tag"
+                  >结论：通过</span>
                   <span v-if="reviewLocked" class="tag t-gray" style="font-size: 10px" data-testid="review-readonly-tag">评审已锁定 · 只读</span>
                   <span class="small muted">
                     {{ latestAIReview.model }} · {{ latestAIReview.tokens }} tok · {{ formatMs(latestAIReview.ms) }}<template v-if="latestAIReview.at"> · {{ latestAIReview.at }}</template>
@@ -1681,6 +1861,14 @@ function factDetail(f) {
             </div>
 
             <div class="verify-summary-box">
+              <div
+                v-if="reviewNeedsRework"
+                class="inline-callout err"
+                style="margin-bottom: 10px"
+              >
+                <span>当前 AI 代码评审结论为「需修改」（{{ reviewSummary || '存在未解决的阻塞项' }}），请先返回 STEP 4 交回研发整改并复审通过后再打 tag。</span>
+                <button type="button" class="btn small primary" @click="selectStep('implement')">返回 STEP 4 交回研发整改</button>
+              </div>
               <div class="small" style="margin-bottom: 8px">
                 <template v-if="item.tag || item.run === 'tagged' || item.run === 'published'">
                   本工作项已通过验收并固化版本 <b>{{ item.tag || item.version }}</b>，可前往项目发布编排纳入批次发布。
@@ -2116,6 +2304,48 @@ function factDetail(f) {
   border-radius: 7px;
   border: 1px solid var(--line-e);
   background: var(--bg-inset);
+}
+
+.inline-callout.err {
+  border-color: var(--line-err);
+  background: var(--bg-err-soft);
+}
+.rework-callout {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.rework-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.rework-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--err);
+}
+.rework-input-row {
+  display: flex;
+  gap: 6px;
+}
+.rework-input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line-c);
+  background: var(--bg-editor);
+  color: var(--tx-0);
+  font: inherit;
+  font-size: 12px;
+}
+.rework-input:focus {
+  outline: none;
+  border-color: var(--accent);
 }
 
 /* STEP 5 验收打 tag */

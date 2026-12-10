@@ -960,8 +960,9 @@ func (s *Server) runItemWithHook(w http.ResponseWriter, r *http.Request, c reqCt
 	claim := &wf.OrdinaryStart{OpID: fmt.Sprintf("%s/ordinary/%d", inst, v.Seq+1), By: c.Role.String(),
 		Waivers: adm.Waivers, AfterSeq: v.Seq}
 	in.OrdinaryStart = claim
-	if it.Repair != nil {
-		// 修复的历史调度继续使用 RepairStart.OpID。新修复与普通交付共用一次账本占位。
+	if it.Repair != nil || it.Version != "" || it.Blocked != "" || it.Failed != "" {
+		// 修复或整改重跑必须使用本轮独立的 claim.OpID 作为步骤幂等前缀，
+		// 避免命中首轮交付的 <inst>/0..5 幂等键导致重跑跳过真实生成/测试/构建（#IL1Y69）。
 		in.RepairStart = &wf.RepairStart{OpID: claim.OpID, By: claim.By, Waivers: claim.Waivers}
 	}
 	err = s.Dapr.StartWorkflow(r.Context(), s.Comp, s.wfName(), inst, in)

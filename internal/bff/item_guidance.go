@@ -152,6 +152,58 @@ func aiSpecStateFromNotes(notes []store.ItemNote) (specReady bool, clarifyQs []s
 	return specReady, clarifyQs, clarifyAnswered, planReady
 }
 
+func reviewLoopStateFromFacts(itemID string, facts []store.Fact, notes []store.ItemNote) (verdict, summary string, stale bool, reworkCount int, reworkReason string) {
+	var latestRunSeq, latestReviewSeq, latestReworkSeq int
+	var latestReviewText, latestReworkText string
+	for _, f := range facts {
+		if factItemID(f.Payload) != itemID {
+			continue
+		}
+		switch f.Type {
+		case store.FactItemRunStarted:
+			latestRunSeq = f.Seq
+		case store.FactItemNote:
+			var n store.ItemNote
+			if json.Unmarshal(f.Payload, &n) != nil {
+				continue
+			}
+			switch {
+			case n.Kind == "ai" && n.Action == "ai_review":
+				latestReviewSeq = f.Seq
+				latestReviewText = n.Text
+			case n.Action == "review_rework":
+				reworkCount++
+				latestReworkSeq = f.Seq
+				latestReworkText = n.Text
+			}
+		}
+	}
+	// 兜底：若测试夹具未通过 FactItemNote 注入，则从投影后的 it.Notes 读取。
+	if latestReviewSeq == 0 && reworkCount == 0 {
+		for _, n := range notes {
+			switch {
+			case n.Kind == "ai" && n.Action == "ai_review":
+				latestReviewText = n.Text
+			case n.Action == "review_rework":
+				reworkCount++
+				latestReworkText = n.Text
+			}
+		}
+	}
+	if strings.TrimSpace(latestReviewText) != "" {
+		if latestRunSeq > 0 && latestReviewSeq > 0 && latestRunSeq > latestReviewSeq {
+			// 新一轮交付执行发生在旧评审之后，旧评审结论已过期，需重新 AI 复审。
+			stale = true
+		} else {
+			verdict, summary = domain.ParseAIReviewVerdict(latestReviewText)
+		}
+	}
+	if reworkCount > 0 && latestReworkSeq >= latestRunSeq {
+		reworkReason = truncateRunes(latestReworkText, 180)
+	}
+	return verdict, summary, stale, reworkCount, reworkReason
+}
+
 func (s *Server) buildItemGuidance(r *http.Request, ledger *itemStatusLedger, it *store.Item, status domain.ItemStatus) domain.ItemGuidance {
 	v := ledger.view
 	var projID string
@@ -237,6 +289,7 @@ func (s *Server) buildItemGuidance(r *http.Request, ledger *itemStatusLedger, it
 	testPass, testTotal, testScope, buildDigest, deployURL := itemExecutionEvidence(it.ID, ledger.facts)
 	waitingForTag := isItemWaitingForTag(it, status)
 	aiSpecReady, aiClarifyQs, aiClarifyAnswered, aiPlanReady := aiSpecStateFromNotes(it.Notes)
+	reviewVerdict, reviewSummary, reviewStale, reworkCount, reworkReason := reviewLoopStateFromFacts(it.ID, ledger.facts, it.Notes)
 	modelConfigured := s.WorkerModel != nil
 	modelName := ""
 	if s.WorkerModel != nil {
@@ -279,6 +332,11 @@ func (s *Server) buildItemGuidance(r *http.Request, ledger *itemStatusLedger, it
 		AIClarifyQuestions:    aiClarifyQs,
 		AIClarifyAnswered:     aiClarifyAnswered,
 		AIPlanReady:           aiPlanReady,
+		ReviewVerdict:         reviewVerdict,
+		ReviewSummary:         reviewSummary,
+		ReviewStale:           reviewStale,
+		ReworkCount:           reworkCount,
+		ReworkReason:          reworkReason,
 	})
 }
 
@@ -861,10 +919,11 @@ func (s *Server) writeAssistSnapshot(w http.ResponseWriter, r *http.Request, c r
 // assistItem 是 POST /api/items/{id}/assist：工作项协作对话、AI Spec Kit 推演与「确认准入并立即发起」统一入口。
 func (s *Server) assistItem(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	var in struct {
-		Action   string   `json:"action"` // note | admit_and_run | ai_specify | clarify_answer | ai_plan
+		Action   string   `json:"action"` // note | admit_and_run | ai_specify | clarify_answer | ai_plan | ai_review | review_rework
 		Mode     string   `json:"mode"`   // steer | queue
 		Text     string   `json:"text"`
 		AutoPlan bool     `json:"autoPlan"`
+		AutoRun  bool     `json:"autoRun"`
 		Accept   []string `json:"accept"`
 		Data     []string `json:"data"`
 		AcceptBy string   `json:"acceptBy"`
@@ -1114,6 +1173,80 @@ func (s *Server) assistItem(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		s.triggerDefaultGitLabSpecSync(c.PBC, c.ItemID, c.Role.String(), "ai_review")
 		return s.writeAssistSnapshot(w, r, c, map[string]any{"reviewGenerated": true})
 
+	case "review_rework":
+		if err := c.require(ActBacklog); err != nil {
+			return err
+		}
+		if in.AutoRun {
+			if err := c.require(ActBuild); err != nil {
+				return err
+			}
+		}
+		ledger, err := s.loadItemStatusLedger(r, c.PBC)
+		if err != nil {
+			return err
+		}
+		it := ledger.view.Items[c.ItemID]
+		if it == nil {
+			return fmt.Errorf("%w：%s", errNotFound, c.ItemID)
+		}
+		status := itemStatus(ledger, it, c)
+		if _, _, reviewLocked := domain.ComputeSpecLock(it.Run, it.Tag, isItemWaitingForTag(it, status), status.ReadOnly); reviewLocked {
+			return fmt.Errorf("%w：该工作项已打 tag/已发布或正在执行中，无法交回研发整改", errBadRequest)
+		}
+		_, latestReviewSummary, _, prevReworkCount, _ := reviewLoopStateFromFacts(it.ID, ledger.facts, it.Notes)
+		round := prevReworkCount + 1
+		reworkReason := text
+		switch {
+		case reworkReason != "" && latestReviewSummary != "":
+			reworkReason = fmt.Sprintf("第 %d 轮评审打回整改：%s（评审摘要：%s）", round, reworkReason, latestReviewSummary)
+		case reworkReason != "":
+			reworkReason = fmt.Sprintf("第 %d 轮评审打回整改：%s", round, reworkReason)
+		case latestReviewSummary != "":
+			reworkReason = fmt.Sprintf("第 %d 轮评审打回整改：%s", round, latestReviewSummary)
+		default:
+			reworkReason = fmt.Sprintf("第 %d 轮 AI 代码评审需修改，已交回研发整改并待复审", round)
+		}
+		// 1) 落 item.blocked 事实：将状态从待打 tag（waiting/verified）显式退回至研发整改态（blocked），
+		//    解除只读锁定并同步 Backlog 与子 Task 状态，保证账本重放与审计链路完整。
+		if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemBlocked, c.Role.String(), map[string]any{
+			"id":     c.ItemID,
+			"reason": reworkReason,
+			"by":     c.Role.String(),
+		}); err != nil {
+			return err
+		}
+		// 2) 落 review_rework 协作记录，供研发对照整改清单修复并随 audit.md 同步到 GitLab。
+		if err := s.appendItemNote(r.Context(), c.PBC, c.Role.String(), store.ItemNote{
+			ID:     c.ItemID,
+			Kind:   "user",
+			Mode:   mode,
+			Action: "review_rework",
+			Stage:  "implement",
+			Text:   reworkReason,
+			By:     c.Role.String(),
+		}); err != nil {
+			return err
+		}
+		s.publish(c.PBC, "item.blocked", map[string]any{"id": c.ItemID, "reason": reworkReason})
+		s.triggerDefaultGitLabSpecSync(c.PBC, c.ItemID, c.Role.String(), "review_rework")
+		if in.AutoRun {
+			return s.runItemWithHook(w, r, c, func(inst string) {
+				_ = s.appendItemNote(r.Context(), c.PBC, "system", store.ItemNote{
+					ID:     c.ItemID,
+					Kind:   "system",
+					Action: "run_started",
+					Stage:  "implement",
+					Text:   fmt.Sprintf("已交回研发整改（第 %d 轮）并启动新一轮交付执行（实例 %s），完成后请运行 AI 代码复审。", round, inst),
+					By:     "system",
+				})
+			})
+		}
+		return s.writeAssistSnapshot(w, r, c, map[string]any{
+			"handedBack":  true,
+			"reworkRound": round,
+		})
+
 	case "note":
 		if err := c.require(ActBacklog); err != nil {
 			return err
@@ -1227,6 +1360,12 @@ func buildAssistReply(it *store.Item, guidance domain.ItemGuidance, inputsUpdate
 			parts = append(parts, "当前暂停在「Plan & Tasks 方案确认」。")
 		case "plan_revise":
 			parts = append(parts, "方案已退回，请调整后重出方案。")
+		case "review_rework":
+			parts = append(parts, "AI 代码评审结论为「需修改」，请先交回研发整改并重跑复审，暂不进入验收打 tag。")
+		case "rework_pending":
+			parts = append(parts, "已交回研发整改，请修改源码保存草稿后重新发起交付执行。")
+		case "review_recheck":
+			parts = append(parts, "整改重跑已完成，请点击「立即 AI 代码复审」验证问题已关闭。")
 		case "tag":
 			parts = append(parts, "机器步骤已跑完，可前往「验证」页确认验收并打 tag 进发布池。")
 		case "intervene":

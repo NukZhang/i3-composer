@@ -38,7 +38,7 @@ type ItemDecisionAction struct {
 
 // ItemPendingDecision 是当前真正阻塞推进、需要人拍板或确认的一项待办。
 type ItemPendingDecision struct {
-	Kind      string               `json:"kind"` // admit | ai_clarify | ai_plan_ready | clarification | plan_review | plan_revise | intervene | tag
+	Kind      string               `json:"kind"` // admit | ai_clarify | ai_plan_ready | clarification | plan_review | plan_revise | review_rework | rework_pending | review_recheck | intervene | tag
 	Level     string               `json:"level"`
 	Stage     string               `json:"stage"`
 	Title     string               `json:"title"`
@@ -86,6 +86,11 @@ type ItemGuidance struct {
 	SpecLocked       bool                 `json:"specLocked"`
 	SpecLockedReason string               `json:"specLockedReason,omitempty"`
 	ReviewLocked     bool                 `json:"reviewLocked"`
+	ReviewVerdict    string               `json:"reviewVerdict,omitempty"` // "" | pass | changes_requested | unknown
+	ReviewSummary    string               `json:"reviewSummary,omitempty"`
+	ReviewStale      bool                 `json:"reviewStale,omitempty"`
+	ReworkCount      int                  `json:"reworkCount,omitempty"`
+	ReworkReason     string               `json:"reworkReason,omitempty"`
 }
 
 // ItemGuidanceInput 是计算工作项引导视图所需的全部事实输入。
@@ -125,6 +130,93 @@ type ItemGuidanceInput struct {
 	AIClarifyQuestions    []string
 	AIClarifyAnswered     bool
 	AIPlanReady           bool
+	ReviewVerdict         string
+	ReviewSummary         string
+	ReviewStale           bool
+	ReworkCount           int
+	ReworkReason          string
+}
+
+// ParseAIReviewVerdict 从 review.md 的「评审结论」小节确定性解析评审结果（#IL1Y69）。
+// 仅依据正文明确出现的结论词判别：无法确认时返回 unknown，绝不臆造「通过」。
+func ParseAIReviewVerdict(reviewText string) (verdict string, summary string) {
+	raw := strings.TrimSpace(reviewText)
+	if raw == "" {
+		return "", ""
+	}
+	lines := strings.Split(raw, "\n")
+	// 优先截取「1. 评审结论」到下一个二级标题之间的正文；若模型未按标准标题分段，则取前 15 行非空文本。
+	var section []string
+	inConclusion := false
+	for _, ln := range lines {
+		t := strings.TrimSpace(ln)
+		if t == "" {
+			continue
+		}
+		if strings.HasPrefix(t, "## ") || strings.HasPrefix(t, "### ") {
+			if inConclusion {
+				break
+			}
+			if strings.Contains(t, "评审结论") || strings.Contains(t, "结论") {
+				inConclusion = true
+				continue
+			}
+		}
+		if inConclusion {
+			section = append(section, t)
+		}
+	}
+	if len(section) == 0 {
+		for _, ln := range lines {
+			t := strings.TrimSpace(ln)
+			if t == "" || strings.HasPrefix(t, "#") {
+				continue
+			}
+			section = append(section, t)
+			if len(section) >= 12 {
+				break
+			}
+		}
+	}
+
+	cleanLine := func(s string) string {
+		s = strings.TrimLeft(strings.TrimSpace(s), "-*•> ")
+		s = strings.ReplaceAll(s, "**", "")
+		s = strings.ReplaceAll(s, "`", "")
+		return strings.TrimSpace(s)
+	}
+	cleaned := make([]string, 0, len(section))
+	for _, ln := range section {
+		if c := cleanLine(ln); c != "" {
+			cleaned = append(cleaned, c)
+		}
+	}
+	joined := strings.Join(cleaned, " ")
+	if len(cleaned) > 0 {
+		summary = cleaned[0]
+		if len([]rune(summary)) < 24 && len(cleaned) > 1 {
+			summary = summary + " " + cleaned[1]
+		}
+		rs := []rune(summary)
+		if len(rs) > 140 {
+			summary = string(rs[:140]) + "…"
+		}
+	}
+
+	// 优先识别明确的阻塞/需修改判定，避免「未通过」「不通过」被「通过」子串误判。
+	changesSignals := []string{"需修改", "不通过", "未通过", "打回", "拒绝", "阻断", "严重不符", "存在阻塞"}
+	for _, sig := range changesSignals {
+		if strings.Contains(joined, sig) {
+			return "changes_requested", summary
+		}
+	}
+	passSignals := []string{"结论：通过", "结论: 通过", "结论:通过", "评审通过", "可进入 AT 验收", "准予通过"}
+	for _, sig := range passSignals {
+		if strings.Contains(joined, sig) {
+			return "pass", summary
+		}
+	}
+	return "unknown", summary
 }
 
 // ComputeSpecLock 判断工作项的 Spec Kit 规格/澄清/方案与代码评审是否已进入只读锁定态。
@@ -325,6 +417,11 @@ func BuildItemGuidance(in ItemGuidanceInput) ItemGuidance {
 		SpecLocked:       specLocked,
 		SpecLockedReason: specLockedReason,
 		ReviewLocked:     reviewLocked,
+		ReviewVerdict:    in.ReviewVerdict,
+		ReviewSummary:    in.ReviewSummary,
+		ReviewStale:      in.ReviewStale,
+		ReworkCount:      in.ReworkCount,
+		ReworkReason:     in.ReworkReason,
 	}
 }
 
@@ -405,8 +502,42 @@ func buildPendingDecision(in ItemGuidanceInput, suggestions ItemAdmitSuggestions
 		}
 	}
 
-	// 2. 机器步骤完成，等待人验收并打 tag 进发布池
+	// 2. 机器步骤完成后的评审门禁与验收打 tag 闭环（#IL1Y69）
 	if in.WaitingForTag {
+		// 2a. 本轮 AI 代码评审明确指出「需修改」：拦截前进，要求交回研发整改后再推进验收。
+		if in.ReviewVerdict == "changes_requested" && !in.ReviewStale {
+			summary := strings.TrimSpace(in.ReviewSummary)
+			if summary == "" {
+				summary = "AI 代码评审报告指出存在需修改的阻塞项，请先交回研发整改并重新执行测试评审。"
+			}
+			return &ItemPendingDecision{
+				Kind:    "review_rework",
+				Level:   "L2",
+				Stage:   "Implement 测试",
+				Title:   "AI 代码评审未通过（需修改），请交回研发整改后再进入验收",
+				Summary: summary,
+				Actions: []ItemDecisionAction{
+					{Key: "review_rework", Label: "交回研发整改", Primary: true},
+					{Key: "review_rework_and_run", Label: "交回研发并重跑交付"},
+					{Key: "open_code", Label: "去源码页修改"},
+				},
+			}
+		}
+		// 2b. 整改重跑已完成，但上一轮 review.md 已过期：提示执行新一轮 AI 代码复审形成闭环。
+		if in.ReviewStale && in.ReworkCount > 0 {
+			return &ItemPendingDecision{
+				Kind:    "review_recheck",
+				Level:   "L2",
+				Stage:   "Implement 测试",
+				Title:   fmt.Sprintf("第 %d 轮整改交付已完成，请运行 AI 代码复审验证问题是否关闭", in.ReworkCount),
+				Summary: "新一轮代码提交与机器测试证据已产出；点击复审确认评审问题关闭后再放行至 STEP 5 验收打 tag。",
+				Actions: []ItemDecisionAction{
+					{Key: "ai_review", Label: "立即 AI 代码复审", Primary: true},
+					{Key: "verify", Label: "跳过复审，前往验收打 tag"},
+				},
+			}
+		}
+
 		evidence := make([]string, 0, 3)
 		if in.TestTotal > 0 {
 			scope := "通过"
@@ -429,11 +560,15 @@ func buildPendingDecision(in ItemGuidanceInput, suggestions ItemAdmitSuggestions
 		if len(evidence) > 0 {
 			summary = "真实执行证据：" + strings.Join(evidence, " · ")
 		}
+		title := "机器验证已完成，等待确认验收并打 tag 进发布池"
+		if in.ReviewVerdict == "pass" && !in.ReviewStale {
+			title = "机器验证与 AI 代码评审均已通过，等待确认验收并打 tag 进发布池"
+		}
 		return &ItemPendingDecision{
 			Kind:    "tag",
 			Level:   "L2",
 			Stage:   "Verify & Tag",
-			Title:   "机器验证已完成，等待确认验收并打 tag 进发布池",
+			Title:   title,
 			Summary: summary,
 			Actions: []ItemDecisionAction{
 				{Key: "verify", Label: "去验证页验收并打 tag", Primary: true},
@@ -508,7 +643,28 @@ func buildPendingDecision(in ItemGuidanceInput, suggestions ItemAdmitSuggestions
 		}
 	}
 
-	// 6. 准入已通过但本轮运行受阻或失败
+	// 6. 已由代码评审交回研发整改（#IL1Y69），或本轮运行受阻/失败
+	if in.Run == "blocked" && in.ReworkCount > 0 {
+		reason := strings.TrimSpace(in.ReworkReason)
+		if reason == "" {
+			reason = strings.TrimSpace(in.Blocked)
+		}
+		if reason == "" {
+			reason = "已根据 AI 代码评审意见交回研发整改，修改源码保存草稿后请重新发起交付执行。"
+		}
+		return &ItemPendingDecision{
+			Kind:    "rework_pending",
+			Level:   "L2",
+			Stage:   "Implement 测试",
+			Title:   fmt.Sprintf("已交回研发整改（第 %d 轮），修复代码后请重新发起交付", in.ReworkCount),
+			Summary: reason,
+			Actions: []ItemDecisionAction{
+				{Key: "open_code", Label: "去源码页修改代码", Primary: true},
+				{Key: "run", Label: "整改完成，重新发起交付"},
+				{Key: "open_assist", Label: "在协作抽屉同步整改进度"},
+			},
+		}
+	}
 	if in.Run == "blocked" || in.Run == "failed" {
 		reason := strings.TrimSpace(in.Failed)
 		if in.Run == "blocked" && strings.TrimSpace(in.Blocked) != "" {
@@ -600,8 +756,16 @@ func buildGuidancePipeline(in ItemGuidanceInput, decision *ItemPendingDecision) 
 	// 阶段 4：Implement & Test
 	implSt, implSum := "pending", "等待执行"
 	switch {
+	case in.WaitingForTag && in.ReviewVerdict == "changes_requested" && !in.ReviewStale:
+		implSt, implSum = "blocked", "AI 评审需修改 · 需交回研发"
+	case in.Run == "blocked" && in.ReworkCount > 0:
+		implSt, implSum = "blocked", fmt.Sprintf("第 %d 轮整改中 · 待研发修复", in.ReworkCount)
+	case in.WaitingForTag && in.ReviewStale && in.ReworkCount > 0:
+		implSt, implSum = "waiting", fmt.Sprintf("第 %d 轮重跑完成 · 待 AI 复审", in.ReworkCount)
 	case tagged || in.WaitingForTag || (in.Spec != nil && in.Spec.Stage == SpecVerified):
-		if in.TestTotal > 0 {
+		if in.WaitingForTag && in.ReviewVerdict == "pass" && !in.ReviewStale {
+			implSt, implSum = "done", "测试与 AI 评审通过"
+		} else if in.TestTotal > 0 {
 			if in.TestScope == "scaffold" {
 				implSt, implSum = "done", fmt.Sprintf("脚手架 %d/%d 通过", in.TestPass, in.TestTotal)
 			} else {
@@ -625,6 +789,8 @@ func buildGuidancePipeline(in ItemGuidanceInput, decision *ItemPendingDecision) 
 			label = "已打 " + in.Tag
 		}
 		tagSt, tagSum = "done", label
+	case decision != nil && (decision.Kind == "review_rework" || decision.Kind == "rework_pending" || decision.Kind == "review_recheck"):
+		tagSt, tagSum = "pending", "待评审通过后放行"
 	case in.WaitingForTag:
 		tagSt, tagSum = "waiting", "等你验收打 tag"
 	}
