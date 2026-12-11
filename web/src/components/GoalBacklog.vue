@@ -54,7 +54,10 @@ async function submit() {
   } catch (error) {
     writeError.value = error.message;
     reasons.value = error.body?.reasons || [];
-    if (!closed && error.httpStatus === 409) await refresh();
+    if (!closed && (error.status === 409 || error.httpStatus === 409)) {
+      await refresh();
+      if (goal.value?.item) editing.value = false;
+    }
   } finally {
     saving.value = false;
   }

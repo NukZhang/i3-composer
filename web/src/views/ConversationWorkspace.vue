@@ -3,8 +3,12 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, useId } from
 import { api } from '../api.js';
 import {
   admitReasons, admitWaivers, avatarOf, badgesOf, boardColumn, cardState, executorOf,
-  factDetail, factLabel, groupColumns, itemTag, navSummary, roleLabel, relativeTime, stepStateTone,
+  factDetail, factLabel, groupColumns, itemTag, navSummary, roleLabel, stepStateTone,
 } from '../conversationBoard.js';
+import {
+  createNativeSession, detectServerStampTimezone, formatLocalTime, formatRelativeTime,
+  listSessions,
+} from '../sessionClient.js';
 import ConversationContext from '../components/ConversationContext.vue';
 import ConversationDecisions from '../components/ConversationDecisions.vue';
 import ConversationEvents from '../components/ConversationEvents.vue';
@@ -17,14 +21,59 @@ defineProps({
   gitBaseline: String,
 });
 
-const params = new URLSearchParams(window.location.search);
-// 两态共用 /conversation：默认看板，带 ?session= 直接进对话并打开该会话。
-// 用 URL 记住视图，刷新与分享都能回到同一个地方（原型 A 的「图标栏点对话」也走这里）。
-const view = ref(params.get('view') === 'chat' || params.get('session') ? 'chat' : 'board');
-const sessionId = ref(params.get('session') || '');
-const projectId = ref(params.get('project') || '');
+const ROLE_IDS = ['BA', 'PA', 'DA', 'SA'];
 
-// ---------- 对话态（保持原有能力，逻辑未改） ----------
+const params = new URLSearchParams(window.location.search);
+const rawViewParam = (params.get('view') || '').toLowerCase();
+const initialSessionParam = params.get('session') || '';
+const initialProjectParam = params.get('project') || '';
+const initialUnitParam = params.get('unit') || '';
+const initialItemParam = params.get('item') || '';
+const initialItemUnitParam = params.get('itemUnit') || '';
+const initialGroupParam = params.get('group') || '';
+const initialRunParam = params.get('run') || '';
+
+// 两态共用 /conversation：明确指定 ?view=chat 或带 ?session=（且未强制 view=kanban/board）直接进入对话视图，
+// 其余进入看板并严格按 URL 的 project / unit / group / item 恢复筛选与详情选中态。
+const view = ref(
+  rawViewParam === 'chat'
+    ? 'chat'
+    : (rawViewParam === 'kanban' || rawViewParam === 'board')
+      ? 'board'
+      : initialSessionParam
+        ? 'chat'
+        : 'board',
+);
+const sessionId = ref(initialSessionParam);
+const activeProjectId = ref(initialProjectParam);
+const activeUnitId = ref(initialUnitParam);
+// 从看板切入 Super Agent 协作时记录关联的工作项上下文，发送消息自动携带 pageContext。
+const collabContext = ref(
+  initialItemParam
+    ? {
+        projectId: initialProjectParam,
+        unitId: initialUnitParam || initialItemUnitParam,
+        itemId: initialItemParam,
+        title: '',
+      }
+    : null,
+);
+const pendingRestoreItem = ref(
+  initialItemParam
+    ? { id: initialItemParam, unit: initialItemUnitParam || initialUnitParam }
+    : null,
+);
+
+// ---------- 历史会话列表（#IL26FD GET /api/sessions） ----------
+const sessionList = ref([]);
+const sessionListLoading = ref(false);
+const sessionListError = ref('');
+const roleSwitching = ref(false);
+const contextRefreshTick = ref(0);
+let sessionListSeq = 0;
+let sessionListAbort = null;
+
+// ---------- 对话态 ----------
 const session = ref(null);
 const turns = ref([]);
 const events = ref([]);
@@ -44,6 +93,7 @@ const steerTarget = ref('');
 let cursor = '';
 let eventRead;
 let poll;
+let stopSSE = null;
 let goalRequestId;
 const pageLifetime = new AbortController();
 
@@ -141,9 +191,10 @@ function syncEvents(summary) {
   return request.promise;
 }
 
-async function readSession() {
+async function readSession(scopedProject = '') {
+  if (!sessionId.value) return;
   try {
-    const summary = await api.session(sessionId.value, projectId.value);
+    const summary = await api.session(sessionId.value, scopedProject);
     if (summary?.id !== sessionId.value || summary.agentId !== 'superagent' ||
         (summary.binding && (summary.binding.purpose !== 'coordinator' || !summary.binding.projectId ||
           !summary.binding.goalId || !summary.binding.dispatchId))) {
@@ -151,7 +202,11 @@ async function readSession() {
     }
     session.value = summary;
     if (summary.binding) {
-      projectId.value = summary.binding.projectId;
+      if (summary.binding.projectId && activeProjectId.value !== summary.binding.projectId) {
+        activeProjectId.value = summary.binding.projectId;
+        expandedProjects[summary.binding.projectId] = true;
+      }
+      syncWorkspaceURL();
       await syncEvents(summary);
       return;
     }
@@ -174,8 +229,54 @@ async function readSession() {
   }
 }
 
+async function loadSessions({ autoSelect = false } = {}) {
+  const seq = ++sessionListSeq;
+  sessionListAbort?.abort();
+  const controller = new AbortController();
+  sessionListAbort = controller;
+  sessionListLoading.value = true;
+  sessionListError.value = '';
+  try {
+    const res = await listSessions({ project: activeProjectId.value, limit: 30 }, controller.signal);
+    if (seq !== sessionListSeq || controller.signal.aborted) return;
+    sessionList.value = Array.isArray(res?.sessions) ? res.sessions : [];
+    if (autoSelect && !sessionId.value && sessionList.value.length > 0) {
+      await openSession(sessionList.value[0]);
+    }
+  } catch (error) {
+    if (seq !== sessionListSeq || controller.signal.aborted) return;
+    sessionList.value = [];
+    sessionListError.value = describeError(error, '读取历史会话');
+  } finally {
+    if (seq === sessionListSeq) sessionListLoading.value = false;
+  }
+}
+
+async function openSession(item) {
+  if (!item?.id) return;
+  if (sessionId.value === item.id && session.value && !readError.value) {
+    syncWorkspaceURL();
+    return;
+  }
+  sessionId.value = item.id;
+  if (item.projectId && activeProjectId.value !== item.projectId) {
+    activeProjectId.value = item.projectId;
+    expandedProjects[item.projectId] = true;
+  }
+  session.value = null;
+  turns.value = [];
+  clearEventView();
+  readError.value = '';
+  writeError.value = '';
+  writeBlocked.value = false;
+  pendingTurn.value = null;
+  syncWorkspaceURL();
+  await refreshSession();
+  contextRefreshTick.value++;
+}
+
 async function refreshSession() {
-  if (action.value) return;
+  if (!sessionId.value || action.value) return;
   action.value = 'read';
   try {
     await readSession();
@@ -191,26 +292,28 @@ async function createSession() {
   action.value = 'create';
   const currentId = sessionId.value;
   writeError.value = '';
-  const project = projectId.value;
+  const project = activeProjectId.value;
   try {
     const created = project
       ? await api.createSessionGoal(project, goalRequestId ||= newRequestId())
-      : await api.createSession();
+      : await createNativeSession({ requestId: goalRequestId ||= newRequestId() });
     if (!created?.id || (project && (created.binding?.projectId !== project || !created.binding.dispatchId))) {
       throw new Error('Invalid session creation response');
     }
     goalRequestId = '';
     sessionId.value = created.id;
-    syncURL({ session: created.id, view: 'chat' });
     session.value = null;
     turns.value = [];
     clearEventView();
     writeBlocked.value = false;
+    syncWorkspaceURL();
     await readSession();
+    loadSessions();
+    contextRefreshTick.value++;
   } catch (error) {
     if (error.status && error.status < 500) goalRequestId = '';
     writeError.value = project && error.status === 404 ? '项目或项目会话入口当前不可用。' :
-      describeError(error, project ? '新建 Goal' : '新建会话');
+      describeError(error, project ? '新建项目会话' : '新建会话');
   } finally {
     action.value = '';
   }
@@ -220,15 +323,38 @@ async function createSession() {
   }
 }
 
+function buildPageContext() {
+  if (!collabContext.value?.itemId && !activeUnitId.value && !activeProjectId.value) return undefined;
+  const ctx = {
+    view: collabContext.value?.itemId ? 'item' : 'conversation',
+    url: window.location.pathname + window.location.search,
+  };
+  if (activeProjectId.value) ctx.projectId = activeProjectId.value;
+  const unit = collabContext.value?.unitId || activeUnitId.value;
+  if (unit) ctx.unitId = unit;
+  if (collabContext.value?.itemId) ctx.itemId = collabContext.value.itemId;
+  return ctx;
+}
+
 async function sendTurn() {
   if (!canSend.value) return;
   const summary = session.value;
   const bound = summary.binding;
   const input = draft.value.trim();
+  const pageContext = buildPageContext();
   const turn = pendingTurn.value || (bound
-    ? { messageId: newRequestId(), text: input, mode: mode.value,
-        ...(mode.value === 'steer' ? { expectedTurnId: steerTarget.value } : {}) }
-    : { turnId: newRequestId(), input });
+    ? {
+        messageId: newRequestId(),
+        text: input,
+        mode: mode.value,
+        ...(mode.value === 'steer' ? { expectedTurnId: steerTarget.value } : {}),
+        ...(pageContext ? { pageContext } : {}),
+      }
+    : {
+        turnId: newRequestId(),
+        input,
+        ...(pageContext ? { pageContext } : {}),
+      });
   action.value = 'send';
   writeError.value = '';
   try {
@@ -262,10 +388,31 @@ async function sendTurn() {
   try {
     if (bound && session.value) await syncEvents(summary);
     else if (!bound && (!writeError.value || pendingTurn.value)) await readSession();
+    loadSessions();
   } finally {
     action.value = '';
   }
   await scrollToLatest();
+}
+
+function handleEventNavigate(target) {
+  if (!target || typeof target !== 'object') return;
+  const qs = new URLSearchParams();
+  if (target.view) qs.set('view', target.view);
+  const proj = target.projectId || activeProjectId.value;
+  if (proj) qs.set('project', proj);
+  const unit = target.unitId || activeUnitId.value;
+  if (unit) qs.set('unit', unit);
+  if (target.itemId) qs.set('item', target.itemId);
+  if (target.artifact) qs.set('artifact', target.artifact);
+  if (sessionId.value) qs.set('session', sessionId.value);
+  qs.set('agent', 'open');
+  window.location.href = '/?' + qs.toString();
+}
+
+function clearCollabContext() {
+  collabContext.value = null;
+  syncWorkspaceURL();
 }
 
 async function suggestAdjustment(workerName) {
@@ -294,13 +441,24 @@ const board = reactive({
   role: '',
   roleName: '',
   signed: false,
+  acts: [],
   states: {},       // pbc → /api/state 投影
   stateErrors: {},  // pbc → 读不到的原因
 });
-const filter = ref({ kind: 'all' });
-const runFilter = ref('all');
+const filter = ref(
+  initialUnitParam
+    ? { kind: 'unit', unit: initialUnitParam }
+    : initialProjectParam
+      ? { kind: 'project', project: initialProjectParam }
+      : initialGroupParam === 'active'
+        ? { kind: 'active' }
+        : initialGroupParam === 'inbox'
+          ? { kind: 'inbox' }
+          : { kind: 'all' },
+);
+const runFilter = ref(['running', 'mine'].includes(initialRunParam) ? initialRunParam : 'all');
 const archivedOpen = ref(false);
-const expandedProjects = reactive({});
+const expandedProjects = reactive(initialProjectParam ? { [initialProjectParam]: true } : {});
 const selectedKey = ref('');
 const detail = reactive({
   loading: false,
@@ -333,14 +491,117 @@ function syncURL(patch) {
   window.history.replaceState(window.history.state, '', url);
 }
 
+// 统一把当前视图、项目/单元/分组筛选、选中卡片与会话 ID 同步到 URL Query，确保 F5 刷新完整保留状态。
+function syncWorkspaceURL() {
+  if (view.value === 'chat') {
+    syncURL({
+      view: 'chat',
+      project: activeProjectId.value || '',
+      unit: activeUnitId.value || '',
+      session: sessionId.value || '',
+      item: collabContext.value?.itemId || '',
+      itemUnit: '',
+      group: '',
+      run: '',
+    });
+    return;
+  }
+  const current = filter.value;
+  let projParam = '';
+  let unitParam = '';
+  let groupParam = '';
+  if (current.kind === 'unit') {
+    unitParam = current.unit || '';
+    projParam = unitById.value.get(unitParam)?.proj || activeProjectId.value || '';
+  } else if (current.kind === 'project') {
+    projParam = current.project || '';
+  } else if (current.kind === 'active' || current.kind === 'inbox') {
+    groupParam = current.kind;
+  }
+  let itemParam = '';
+  let itemUnitParam = '';
+  if (selectedKey.value) {
+    const slash = selectedKey.value.indexOf('/');
+    if (slash > 0) {
+      const pbc = selectedKey.value.slice(0, slash);
+      itemParam = selectedKey.value.slice(slash + 1);
+      if (pbc !== unitParam) itemUnitParam = pbc;
+    }
+  }
+  syncURL({
+    view: 'kanban',
+    project: projParam,
+    unit: unitParam,
+    group: groupParam,
+    run: runFilter.value !== 'all' ? runFilter.value : '',
+    item: itemParam,
+    itemUnit: itemUnitParam,
+    session: '',
+  });
+}
+
+// 顶栏「返回交付工作台」链接保留当前项目上下文。
+const workbenchHomeHref = computed(() => (
+  activeProjectId.value
+    ? '/?' + new URLSearchParams({ project: activeProjectId.value }).toString()
+    : '/'
+));
+
+// 左侧图标栏高亮严格互斥：收件箱 / 工作 / 对话 三选一。
+const activeRail = computed(() => {
+  if (view.value === 'chat') return 'chat';
+  if (filter.value.kind === 'inbox') return 'inbox';
+  return 'work';
+});
+
 function setView(next) {
   if (view.value === next) return;
   view.value = next;
-  syncURL({ view: next });
+  syncWorkspaceURL();
   // 左栏在两种视图下都显示，切到对话时也要有导航投影；看板自会连单元投影一起读。
-  if (next === 'chat' && !board.navLoaded) loadNav();
-  if (next === 'chat' && sessionId.value && !session.value) refreshSession();
-  if (next === 'board' && !board.loaded) loadBoard();
+  if (next === 'chat') {
+    if (!board.navLoaded) loadNav();
+    loadSessions({ autoSelect: !sessionId.value });
+    if (sessionId.value && !session.value) refreshSession();
+  } else if (next === 'board' && !board.loaded) {
+    loadBoard();
+  }
+}
+
+function openInbox() {
+  view.value = 'board';
+  filter.value = { kind: 'inbox' };
+  activeProjectId.value = '';
+  activeUnitId.value = '';
+  syncWorkspaceURL();
+  if (!board.loaded) loadBoard();
+}
+
+function openWorkBoard() {
+  view.value = 'board';
+  if (filter.value.kind === 'inbox') {
+    filter.value = { kind: 'all' };
+  }
+  syncWorkspaceURL();
+  if (!board.loaded) loadBoard();
+}
+
+function setGroupFilter(kind) {
+  filter.value = { kind };
+  activeProjectId.value = '';
+  activeUnitId.value = '';
+  if (view.value === 'chat') {
+    syncWorkspaceURL();
+    loadSessions();
+    contextRefreshTick.value++;
+  } else {
+    syncWorkspaceURL();
+  }
+}
+
+function setRunFilter(next) {
+  runFilter.value = next;
+  syncWorkspaceURL();
 }
 
 const unitById = computed(() => new Map(board.units.map(unit => [unit.id, unit])));
@@ -353,6 +614,25 @@ function projectOf(item) {
   const unit = unitOf(item);
   return unit ? projectById.value.get(unit.proj) || null : null;
 }
+
+const boardTitle = computed(() => {
+  const current = filter.value;
+  if (current.kind === 'unit') {
+    const u = unitById.value.get(current.unit);
+    return u ? `${u.name} · 单元看板` : '单元看板';
+  }
+  if (current.kind === 'project') {
+    const p = projectById.value.get(current.project);
+    return p ? `${p.name} · 项目看板` : '项目看板';
+  }
+  if (current.kind === 'active') return '我的智能体在做';
+  if (current.kind === 'inbox') return '收件箱 · 待我处理';
+  return '全部任务';
+});
+
+const activeProjectName = computed(() => (
+  activeProjectId.value ? (projectById.value.get(activeProjectId.value)?.name || activeProjectId.value) : ''
+));
 
 // 这三个都是计数（number），不是数组：模板里直接插值，判空用 > 0。
 // 名字带 Count 就是为了别让人再按 .length 用——number.length 是 undefined，
@@ -376,13 +656,14 @@ function needsMe(item) {
 const nav = computed(() => navSummary(board.projects, board.items, board.units, archivedOpen.value));
 const visibleProjects = computed(() => nav.value.projects);
 const archivedCount = computed(() => nav.value.archivedCount);
-function unitsOfProject(projectId) {
-  return nav.value.unitsOf(projectId);
+function unitsOfProject(pid) {
+  return nav.value.unitsOf(pid);
 }
 
 const filteredItems = computed(() => {
   let rows = board.items;
   const current = filter.value;
+  if (current.kind === 'inbox') rows = rows.filter(needsMe);
   if (current.kind === 'active') rows = rows.filter((item) => ['run', 'review'].includes(boardColumn(item)));
   if (current.kind === 'project') rows = rows.filter((item) => (unitOf(item) || {}).proj === current.project);
   if (current.kind === 'unit') rows = rows.filter((item) => item.pbc === current.unit);
@@ -419,7 +700,11 @@ function tagTone(tone) {
 }
 
 function cardTime(item) {
-  return relativeTime(itemAt(item));
+  return formatRelativeTime(itemAt(item));
+}
+
+function cardTimeTitle(item) {
+  return formatLocalTime(itemAt(item));
 }
 
 function isSelected(item) {
@@ -428,6 +713,7 @@ function isSelected(item) {
 
 function select(item) {
   selectedKey.value = item.pbc + '/' + item.id;
+  syncWorkspaceURL();
   // 换卡时先把上一项的详情清空：否则新标题下会挂着旧事实，直到新读返回；
   // 清空后由 detail.loading / pending 给出明确的「正在读取」态，而不是一块空白。
   detail.item = null;
@@ -442,21 +728,108 @@ function select(item) {
   loadDetail(item);
 }
 
+// 直达 /conversation（未先访问 /）时自动检查并签发默认角色 Cookie，与 store.js 保持一致。
+async function ensureSignedRole() {
+  try {
+    const inbox = await api.inbox();
+    board.role = inbox.role || 'BA';
+    board.roleName = inbox.name || roleLabel(board.role);
+    board.signed = inbox.signed === true;
+    board.acts = inbox.acts || [];
+    if (!inbox.signed) {
+      const issued = await api.setRole(inbox.role || 'BA');
+      board.role = issued.role || 'BA';
+      board.roleName = issued.name || roleLabel(board.role);
+      board.signed = issued.signed === true;
+      board.acts = issued.acts || [];
+    }
+  } catch (error) {
+    board.error = '初始化角色会话失败：' + (error.message || '未知错误');
+  }
+}
+
+async function switchRole(nextRole) {
+  if (roleSwitching.value || nextRole === board.role) return;
+  roleSwitching.value = true;
+  try {
+    const issued = await api.setRole(nextRole);
+    board.role = issued.role || nextRole;
+    board.roleName = issued.name || roleLabel(board.role);
+    board.signed = issued.signed === true;
+    board.acts = issued.acts || [];
+    writeBlocked.value = false;
+    readError.value = '';
+    writeError.value = '';
+    contextRefreshTick.value++;
+    if (view.value === 'board') {
+      await loadBoard({ silent: true });
+    } else {
+      await Promise.all([
+        loadNav(),
+        loadSessions(),
+        sessionId.value ? refreshSession() : Promise.resolve(),
+      ]);
+    }
+  } catch (error) {
+    board.error = '切换角色失败：' + (error.message || '未知错误');
+  } finally {
+    roleSwitching.value = false;
+  }
+}
+
+function restoreSelectionFromURL() {
+  if (activeUnitId.value) {
+    const u = unitById.value.get(activeUnitId.value);
+    if (u?.proj) {
+      if (!activeProjectId.value) activeProjectId.value = u.proj;
+      expandedProjects[u.proj] = true;
+    }
+  } else if (activeProjectId.value) {
+    expandedProjects[activeProjectId.value] = true;
+  }
+  const target = pendingRestoreItem.value;
+  if (!target) return;
+  pendingRestoreItem.value = null;
+  const matched = board.items.find((item) => (
+    (target.unit ? item.pbc === target.unit : true) && item.id === target.id
+  )) || board.items.find((item) => item.id === target.id);
+  if (matched) {
+    if (collabContext.value && !collabContext.value.title) {
+      collabContext.value = {
+        ...collabContext.value,
+        projectId: projectOf(matched)?.id || activeProjectId.value,
+        unitId: matched.pbc,
+        itemId: matched.id,
+        title: matched.t || '',
+      };
+    }
+    if (view.value === 'board') {
+      selectedKey.value = matched.pbc + '/' + matched.id;
+      loadDetail(matched);
+    }
+  }
+}
+
 // 对话视图的左栏与看板共用同一份导航投影：只读 /api/inbox + /api/units + /api/projects，
 // 不碰每单元的 /api/state（那是看板卡片才要的验收/测试投影），也不进 8 秒轮询——
-// 对话视图靠 1 秒会话轮询，导航读一次就够，切回看板时仍由 loadBoard 补齐单元投影。
+// 对话视图靠 SSE + 1 秒会话轮询，导航读一次就够，切回看板时仍由 loadBoard 补齐单元投影。
 async function fillNav(read) {
   const [inbox, units, projects] = await Promise.all([api.inbox(), api.units(), api.projects()]);
   // 有更新的读在跑时，这次的结果已经过时，不能再往页面上写。
   if (read !== boardRead) return false;
   board.items = inbox.items || [];
+  detectServerStampTimezone(
+    board.items.map((item) => ({ iso: item.status?.updatedAt, short: item.at })),
+  );
   board.role = inbox.role || '';
   board.roleName = inbox.name || '';
   board.signed = inbox.signed === true;
+  board.acts = inbox.acts || [];
   board.units = units.units || [];
   board.projects = projects.projects || [];
   board.error = '';
   board.navLoaded = true;
+  restoreSelectionFromURL();
   return true;
 }
 
@@ -488,7 +861,10 @@ async function loadBoard({ silent = false } = {}) {
     if (selectedKey.value && !detail.loading) {
       const current = board.items.find((item) => item.pbc + '/' + item.id === selectedKey.value);
       if (current) await loadDetail(current, { silent: true });
-      else selectedKey.value = '';
+      else {
+        selectedKey.value = '';
+        syncWorkspaceURL();
+      }
     }
   } catch (error) {
     if (read !== boardRead) return;
@@ -534,6 +910,10 @@ async function loadDetail(item, { silent = false } = {}) {
     detail.status = result.status || null;
     // 账本事实按先后落链；详情栏看的是「最近发生了什么」，新的排在上面。
     detail.facts = result.facts.slice().reverse();
+    detectServerStampTimezone([
+      { iso: result.status?.updatedAt, short: result.item?.at },
+      ...result.facts.map((f) => ({ iso: f.at, short: f.payload?.at })),
+    ]);
     detail.conversationHref = result.conversationHref || '';
     await loadDecisions(result.conversationHref, read);
   } catch (error) {
@@ -594,6 +974,66 @@ const cardStateOf = (item) => cardState(item);
 const executor = (item) => executorOf(item);
 const tagOf = (item) => itemTag(item, stateOf(item));
 
+const detailWorkbenchHref = computed(() => {
+  if (!detail.item) return '/';
+  const qs = new URLSearchParams({ view: 'item' });
+  const proj = projectOf(detail.item)?.id || activeProjectId.value;
+  if (proj) qs.set('project', proj);
+  if (detail.item.pbc) qs.set('unit', detail.item.pbc);
+  if (detail.item.id) qs.set('item', detail.item.id);
+  return '/?' + qs.toString();
+});
+
+async function collaborateInChat(item) {
+  if (!item) return;
+  const projId = projectOf(item)?.id || activeProjectId.value;
+  const unitId = item.pbc || activeUnitId.value;
+  const itemId = item.id || '';
+  if (projId) {
+    activeProjectId.value = projId;
+    expandedProjects[projId] = true;
+  }
+  if (unitId) activeUnitId.value = unitId;
+  collabContext.value = {
+    projectId: projId,
+    unitId,
+    itemId,
+    title: item.t || '',
+  };
+  view.value = 'chat';
+  let linkedSessionId = '';
+  if (detail.conversationHref) {
+    try {
+      const u = new URL(detail.conversationHref, window.location.href);
+      linkedSessionId = u.searchParams.get('session') || '';
+    } catch {
+      linkedSessionId = '';
+    }
+  }
+  if (linkedSessionId) {
+    sessionId.value = linkedSessionId;
+    session.value = null;
+    turns.value = [];
+    clearEventView();
+  } else if (session.value?.binding?.projectId && projId && session.value.binding.projectId !== projId) {
+    sessionId.value = '';
+    session.value = null;
+    turns.value = [];
+    clearEventView();
+  }
+  syncWorkspaceURL();
+  if (!board.navLoaded) await loadNav();
+  if (sessionId.value) {
+    await Promise.all([refreshSession(), loadSessions()]);
+  } else {
+    await loadSessions({ autoSelect: true });
+    if (!sessionId.value) await createSession();
+  }
+  contextRefreshTick.value++;
+  await nextTick();
+  composer.value?.focus();
+}
+
 const canComment = computed(() => !!detail.dispatch && !detail.commentBusy && !!detail.comment.trim());
 
 async function sendComment() {
@@ -635,23 +1075,66 @@ const gateSummary = computed(() => {
   if (failed) parts.push(`${failed} 未过`);
   return parts.join(' · ');
 });
-const stepRows = computed(() => {
-  if (detail.status?.steps?.length) {
-    // status.steps 是状态投影，只带状态不带落账时间；时间在原始 steps 的同一序位上，
-    // 按 index 对准后补回，否则六步右侧全空——那正是要拿来核对节奏的证据。
-    const raw = detail.item?.steps || [];
-    return detail.status.steps.map((step) => ({
-      index: step.index, title: step.title, state: step.state,
-      at: step.at || raw[step.index]?.at || '', isNode: step.isNode,
-    }));
+
+// 从事实流提取每一步 item.step.done 的权威 RFC3339 时间戳，避免无时区短戳引起时区偏差。
+const stepFactAtByIndex = computed(() => {
+  const map = new Map();
+  // detail.facts 已按新→旧倒序，首次命中即为该步最新落账时间。
+  for (const fact of detail.facts) {
+    if (fact?.type !== 'item.step.done') continue;
+    const idx = fact.payload?.step;
+    if (typeof idx === 'number' && !map.has(idx) && fact.at) {
+      map.set(idx, fact.at);
+    }
   }
-  if (detail.item?.steps?.length) {
-    return detail.item.steps.map((step, index) => ({
-      index, title: step.n,
-      // 投影里的每步状态只有 done / todo；进行中要看 item.step 的指向。
+  return map;
+});
+
+const stepRows = computed(() => {
+  const raw = detail.item?.steps || [];
+  const realTag = detail.item ? tagOf(detail.item) : '';
+  // 未实际打 tag（tag 为空或处于待打 tag / verified 态）时，Step 6「打 tag 进池」绝不能渲染为已完成绿勾 ✓。
+  const awaitingTag = !realTag || ['waiting', 'verified'].includes(detail.item?.run);
+  const normalizeStep = (step, total) => {
+    const rawStep = raw[step.index];
+    const isTagStep = rawStep?.k === 'tag'
+      || /打\s*tag/i.test(step.title || '')
+      || (total >= 6 && step.index === total - 1);
+    let state = step.state;
+    let statusHint = '';
+    if (isTagStep && awaitingTag) {
+      if (state === 'done' || state === 'doing' || ['waiting', 'verified'].includes(detail.item?.run)) {
+        state = 'waiting';
+        statusHint = '待打 tag';
+      }
+    }
+    const factAt = stepFactAtByIndex.value.get(step.index) || '';
+    return {
+      ...step,
+      state,
+      statusHint,
+      at: isTagStep && awaitingTag ? '' : (step.at || factAt || rawStep?.at || ''),
+    };
+  };
+
+  if (detail.status?.steps?.length) {
+    const list = detail.status.steps;
+    return list.map((step) => normalizeStep({
+      index: step.index,
+      title: step.title,
+      state: step.state,
+      at: step.at || '',
+      isNode: step.isNode,
+    }, list.length));
+  }
+  if (raw.length) {
+    return raw.map((step, index) => normalizeStep({
+      index,
+      title: step.n,
       state: step.st === 'done' ? 'done' : detail.item.step === index ? 'doing' : 'todo',
-      at: step.at, isNode: false,
-    }));
+      at: '',
+      isNode: false,
+    }, raw.length));
   }
   return [];
 });
@@ -681,44 +1164,130 @@ const projectLabel = computed(() => {
 });
 
 function factTime(fact) {
-  return relativeTime(fact.at, Date.now());
+  return formatRelativeTime(fact.at);
+}
+function factTimeTitle(fact) {
+  return formatLocalTime(fact.at);
 }
 function factActor(fact) {
   return roleLabel(fact.actor) || fact.actor || '—';
 }
+function stepTone(step) {
+  if (step.state === 'waiting') return 'warn';
+  return stepStateTone(step.state);
+}
 function branchOf(step) {
-  // 进行中不再用「•」：它和全站分隔符「·」撞形，还和完成的「✓」凑不成一对。
-  // 空心圆在 CSS 里画（.plan-step.tone-info .step-dot::before），这里只留给完成态。
+  // 进行中与待打 tag 均由 CSS 绘制状态圆点，只有真正完成（done）才显示 ✓。
   return step.state === 'done' ? '✓' : '';
 }
 
+function sessionStatusInfo(item) {
+  if (item.running || item.status === 'running') return { label: '运行中', cls: 't-info' };
+  if (item.status === 'failed') return { label: '失败', cls: 't-err' };
+  if (item.status === 'cancelled') return { label: '已取消', cls: 't-gray' };
+  return null;
+}
+
 function selectProject(id) {
+  const sameProject = activeProjectId.value === id;
+  activeProjectId.value = id;
+  activeUnitId.value = '';
   filter.value = { kind: 'project', project: id };
-  expandedProjects[id] = !expandedProjects[id];
+  if (view.value === 'chat') {
+    expandedProjects[id] = sameProject ? !expandedProjects[id] : true;
+    // 切换项目后清理上一项目的会话绑定，立即同步 URL 并重拉新项目的历史会话列表。
+    if (!sameProject || (session.value?.binding?.projectId && session.value.binding.projectId !== id)) {
+      sessionId.value = '';
+      session.value = null;
+      turns.value = [];
+      clearEventView();
+      readError.value = '';
+      writeError.value = '';
+      writeBlocked.value = false;
+      pendingTurn.value = null;
+      if (collabContext.value?.projectId && collabContext.value.projectId !== id) {
+        collabContext.value = null;
+      }
+    }
+    syncWorkspaceURL();
+    loadSessions({ autoSelect: !sessionId.value });
+    contextRefreshTick.value++;
+  } else {
+    expandedProjects[id] = !expandedProjects[id];
+    syncWorkspaceURL();
+  }
 }
+
 function selectUnit(unitId) {
+  const unit = unitById.value.get(unitId);
+  const proj = unit?.proj || activeProjectId.value;
+  const projectChanged = Boolean(proj && activeProjectId.value && proj !== activeProjectId.value);
+  activeUnitId.value = unitId;
+  if (proj) {
+    activeProjectId.value = proj;
+    expandedProjects[proj] = true;
+  }
   filter.value = { kind: 'unit', unit: unitId };
+  if (view.value === 'chat') {
+    if (projectChanged || (session.value?.binding?.projectId && proj && session.value.binding.projectId !== proj)) {
+      sessionId.value = '';
+      session.value = null;
+      turns.value = [];
+      clearEventView();
+      readError.value = '';
+      writeError.value = '';
+      writeBlocked.value = false;
+      pendingTurn.value = null;
+    }
+    syncWorkspaceURL();
+    loadSessions({ autoSelect: !sessionId.value });
+    contextRefreshTick.value++;
+  } else {
+    syncWorkspaceURL();
+  }
 }
+
 function toggleArchived() {
   archivedOpen.value = !archivedOpen.value;
 }
 
-onMounted(() => {
+onMounted(async () => {
   document.title = 'i3 对话工作台';
-  // 左栏两种视图都显示：看板整块读（含单元投影），对话只读导航三份投影。
-  // 早先对话视图只调 refreshSession()，board.projects / items / units 一直是空数组，
-  // 左栏就退化成「还没有可见项目。」、计数全 0——项目其实在账本里。
-  if (view.value === 'board') loadBoard();
-  else {
-    loadNav();
-    if (sessionId.value) refreshSession();
+  // 首次直达 /conversation 时先确保已签发 i3_sess 角色 Cookie，再请求会话与看板投影。
+  await ensureSignedRole();
+  if (view.value === 'board') {
+    loadBoard();
+  } else {
+    await loadNav();
+    if (sessionId.value) {
+      await Promise.all([refreshSession(), loadSessions()]);
+    } else {
+      await loadSessions({ autoSelect: true });
+    }
   }
+  contextRefreshTick.value++;
+
+  // 订阅 SSE 事件流：会话状态、工作项或项目变化时即时刷新，减少轮询延迟。
+  if (typeof EventSource !== 'undefined') {
+    try {
+      stopSSE = api.stream('units', () => {
+        if (view.value === 'chat') {
+          if (binding.value && session.value && action.value !== 'create') syncEvents(session.value);
+          loadSessions();
+        } else if (!board.loading && !detail.loading) {
+          loadBoard({ silent: true });
+        }
+      });
+    } catch {
+      stopSSE = null;
+    }
+  }
+
   // 私有事件沿专用游标读取，公开时间线不应透露会话活动。
   poll = setInterval(() => {
-    if (view.value === 'chat' && binding.value && action.value !== 'create') syncEvents(session.value);
-  }, 1000);
-  // 看板跟随账本变化：没有会话事件流可用时按固定节奏重读同一份投影，
-  // 间隔放宽到 8 秒，避免把每个单元的全量投影每秒重算一遍。
+    if (view.value === 'chat' && binding.value && session.value && action.value !== 'create') syncEvents(session.value);
+  }, 1500);
+  // 看板跟随账本变化：按固定节奏兜底重读投影。
   boardTimer = setInterval(() => {
     if (view.value === 'board' && !board.loading && !detail.loading) loadBoard({ silent: true });
   }, 8000);
@@ -726,6 +1295,8 @@ onMounted(() => {
 onUnmounted(() => {
   clearInterval(poll);
   clearInterval(boardTimer);
+  sessionListAbort?.abort();
+  if (stopSSE) stopSSE();
   pageLifetime.abort();
 });
 </script>
@@ -744,32 +1315,48 @@ onUnmounted(() => {
         <button type="button" class="btn small" :class="{ primary: view === 'chat' }"
           :aria-pressed="view === 'chat'" @click="setView('chat')">对话</button>
       </div>
+      <div class="rolebar workspace-rolebar" role="group" aria-label="当前工作台角色">
+        <button
+          v-for="id in ROLE_IDS"
+          :key="id"
+          type="button"
+          class="rolebtn"
+          :class="{ on: board.role === id }"
+          :aria-pressed="board.role === id"
+          :disabled="roleSwitching"
+          :title="'切换为 ' + roleLabel(id)"
+          @click="switchRole(id)"
+        >{{ id }}</button>
+      </div>
+      <span class="role-badge small" :title="'当前身份：' + (board.roleName || roleLabel(board.role) || 'BA')">
+        {{ board.roleName || roleLabel(board.role) || 'BA' }}
+      </span>
       <ThemeToggle />
-      <a class="btn ghost small" href="/">返回交付工作台</a>
+      <a class="btn ghost small" :href="workbenchHomeHref">返回交付工作台</a>
     </header>
 
     <div class="wb-shell" :class="{ 'is-chat': view === 'chat' }">
-      <!-- 图标栏：工作台级导航 -->
+      <!-- 图标栏：工作台级导航（收件箱 / 工作 / 对话 高亮严格互斥） -->
       <aside class="wb-rail" aria-label="工作台导航">
-        <button type="button" class="wb-rail-item" :class="{ on: view === 'board' }"
-          :aria-pressed="view === 'board'" title="收件箱 · 待你处理的工作项"
-          @click="setView('board')">
+        <button type="button" class="wb-rail-item" :class="{ on: activeRail === 'inbox' }"
+          :aria-pressed="activeRail === 'inbox'" title="收件箱 · 待你处理的工作项"
+          @click="openInbox">
           <span class="wb-ic" aria-hidden="true" v-html="icon('inbox', 16)" />
           <span class="wb-rail-label">收件箱</span>
           <span v-if="awaitingCount > 0" class="wb-dot">{{ awaitingCount }}</span>
         </button>
-        <button type="button" class="wb-rail-item" :class="{ on: view === 'board' }"
-          :aria-pressed="view === 'board'" title="工作 · 交付阶段看板"
-          @click="setView('board')">
+        <button type="button" class="wb-rail-item" :class="{ on: activeRail === 'work' }"
+          :aria-pressed="activeRail === 'work'" title="工作 · 交付阶段看板"
+          @click="openWorkBoard">
           <span class="wb-ic" aria-hidden="true" v-html="icon('board', 16)" />
           <span class="wb-rail-label">工作</span>
         </button>
-        <a class="wb-rail-item" href="/" title="团队 · 在交付工作台查看 Agent 工厂">
+        <a class="wb-rail-item" href="/?view=dashboard" title="团队 · 前往交付工作台总览">
           <span class="wb-ic" aria-hidden="true" v-html="icon('users', 16)" />
           <span class="wb-rail-label">团队</span>
         </a>
-        <button type="button" class="wb-rail-item" :class="{ on: view === 'chat' }"
-          :aria-pressed="view === 'chat'" title="对话 · 与 SuperAgent 的会话"
+        <button type="button" class="wb-rail-item" :class="{ on: activeRail === 'chat' }"
+          :aria-pressed="activeRail === 'chat'" title="对话 · 与 SuperAgent 的会话"
           aria-label="对话 · 与 SuperAgent 的会话" @click="setView('chat')">
           <span class="wb-ic" aria-hidden="true" v-html="icon('chat', 16)" />
           <span class="wb-rail-label">对话</span>
@@ -784,12 +1371,12 @@ onUnmounted(() => {
       <!-- 导航：分组 + 计数，条目沿用现有投影 -->
       <nav class="wb-nav" aria-label="工作台分类">
         <div class="wb-group">我的工作</div>
-        <button type="button" class="wb-row" :class="{ on: filter.kind === 'active' }"
-          :aria-pressed="filter.kind === 'active'" @click="filter = { kind: 'active' }">
+        <button type="button" class="wb-row" :class="{ on: view === 'board' && filter.kind === 'active' }"
+          :aria-pressed="view === 'board' && filter.kind === 'active'" @click="setGroupFilter('active')">
           <span>我的智能体在做</span><span class="wb-count">{{ activeCount }}</span>
         </button>
-        <button type="button" class="wb-row" :class="{ on: filter.kind === 'all' }"
-          :aria-pressed="filter.kind === 'all'" @click="filter = { kind: 'all' }">
+        <button type="button" class="wb-row" :class="{ on: view === 'board' && filter.kind === 'all' }"
+          :aria-pressed="view === 'board' && filter.kind === 'all'" @click="setGroupFilter('all')">
           <span>全部任务</span><span class="wb-count">{{ board.items.length }}</span>
         </button>
 
@@ -801,7 +1388,7 @@ onUnmounted(() => {
         </div>
         <div v-if="!visibleProjects.length" class="wb-hint">还没有可见项目。</div>
         <template v-for="project in visibleProjects" :key="project.id">
-          <div class="wb-proj-row" :class="{ on: filter.kind === 'project' && filter.project === project.id }">
+          <div class="wb-proj-row" :class="{ on: view === 'chat' ? (activeProjectId === project.id && !activeUnitId) : (filter.kind === 'project' && filter.project === project.id) }">
             <button type="button" class="wb-proj" :aria-expanded="expandedProjects[project.id] === true"
               :data-proj="project.id" @click="selectProject(project.id)">
               <span class="wb-swatch" aria-hidden="true"></span>
@@ -814,8 +1401,8 @@ onUnmounted(() => {
           </div>
           <template v-if="expandedProjects[project.id] === true">
             <button v-for="unit in unitsOfProject(project.id)" :key="unit.id" type="button"
-              class="wb-row wb-unit-row" :class="{ on: filter.kind === 'unit' && filter.unit === unit.id }"
-              :aria-pressed="filter.kind === 'unit' && filter.unit === unit.id" :data-unit="unit.id"
+              class="wb-row wb-unit-row" :class="{ on: view === 'chat' ? activeUnitId === unit.id : (filter.kind === 'unit' && filter.unit === unit.id) }"
+              :aria-pressed="view === 'chat' ? activeUnitId === unit.id : (filter.kind === 'unit' && filter.unit === unit.id)" :data-unit="unit.id"
               @click="selectUnit(unit.id)">
               <span class="wb-unit-name">{{ unit.name }}</span>
               <span class="wb-count mono">{{ unit.head || '—' }}</span>
@@ -825,27 +1412,27 @@ onUnmounted(() => {
         </template>
 
         <div class="wb-group">团队<span class="wb-line" aria-hidden="true"></span></div>
-        <a class="wb-row wb-link" href="/" title="Agent 工厂在交付工作台">Agent 工厂</a>
-        <a class="wb-row wb-link" href="/" title="规则库（经验规则）在交付工作台的 Agent 工厂">规则库</a>
-        <a class="wb-row wb-link" href="/" title="交付指标在交付工作台">交付指标</a>
+        <a class="wb-row wb-link" href="/?view=agents" title="前往交付工作台 Agent 工厂">Agent 工厂</a>
+        <a class="wb-row wb-link" href="/?view=rules" title="前往交付工作台规则库">规则库</a>
+        <a class="wb-row wb-link" href="/?view=metrics" title="前往交付工作台交付指标">交付指标</a>
       </nav>
 
       <main class="wb-main">
         <!-- 看板 -->
         <section v-if="view === 'board'" class="board" aria-label="交付阶段看板">
           <div class="board-head">
-            <h2>{{ filter.kind === 'unit' ? '单元看板' : filter.kind === 'project' ? '项目看板' : '我的智能体在做' }}</h2>
+            <h2>{{ boardTitle }}</h2>
             <span class="board-count small muted">
               {{ filteredItems.length }} 个工作项 · {{ pooledUnits }} 个单元在池
             </span>
             <div class="spacer"></div>
             <div class="board-seg" role="group" aria-label="筛选工作项">
               <button type="button" class="seg-btn" :aria-pressed="runFilter === 'all'"
-                :class="{ on: runFilter === 'all' }" @click="runFilter = 'all'">全部</button>
+                :class="{ on: runFilter === 'all' }" @click="setRunFilter('all')">全部</button>
               <button type="button" class="seg-btn" :aria-pressed="runFilter === 'running'"
-                :class="{ on: runFilter === 'running' }" @click="runFilter = 'running'">正在跑</button>
+                :class="{ on: runFilter === 'running' }" @click="setRunFilter('running')">正在跑</button>
               <button type="button" class="seg-btn" :aria-pressed="runFilter === 'mine'"
-                :class="{ on: runFilter === 'mine' }" @click="runFilter = 'mine'">等我</button>
+                :class="{ on: runFilter === 'mine' }" @click="setRunFilter('mine')">等我</button>
             </div>
             <button type="button" class="btn ghost small" :disabled="board.loading" @click="loadBoard()">
               {{ board.loading ? '正在读取…' : '刷新' }}
@@ -884,7 +1471,7 @@ onUnmounted(() => {
                   <div class="card-foot">
                     <span class="card-avatar" aria-hidden="true">{{ avatarOf(executor(item)) }}</span>
                     <span class="card-exec">{{ executor(item) }}</span>
-                    <span class="card-time">{{ cardTime(item) }}</span>
+                    <span class="card-time" :title="cardTimeTitle(item)">{{ cardTime(item) }}</span>
                   </div>
                   <div v-if="cardBadges(item).length" class="card-badges">
                     <span v-for="badge in cardBadges(item)" :key="badge.text" class="tag" :class="tagTone(badge.tone)"
@@ -906,7 +1493,55 @@ onUnmounted(() => {
             <a class="btn ghost small" href="#conversation-context">Worker 与证据</a>
           </nav>
           <div class="workspace-columns">
-            <aside id="goals" class="workspace-rail goal-rail" aria-label="SuperAgent 与 Goal">
+            <aside id="goals" class="workspace-rail goal-rail" aria-label="历史会话与 Goal">
+              <section class="card session-list-card" aria-label="历史会话列表">
+                <div class="ch">
+                  <h3>历史会话</h3>
+                  <span class="tag t-gray">{{ sessionList.length }}</span>
+                  <div class="spacer"></div>
+                  <button type="button" class="btn tiny primary" :disabled="!!action || !!pendingTurn" @click="createSession">
+                    + 新建
+                  </button>
+                </div>
+                <p v-if="activeProjectName" class="small muted session-scope">
+                  当前项目：<b>{{ activeProjectName }}</b>
+                  <template v-if="activeUnitId"> · {{ unitById.get(activeUnitId)?.name || activeUnitId }}</template>
+                </p>
+                <p v-else class="small muted session-scope">全部可见会话（点左侧项目可按项目筛选）</p>
+                <p v-if="sessionListError" class="small t-err" role="alert">{{ sessionListError }}</p>
+                <p v-else-if="sessionListLoading && !sessionList.length" class="small muted">正在加载会话列表…</p>
+                <p v-else-if="!sessionList.length" class="small muted">暂无历史会话，点上方「+ 新建」开始对话。</p>
+                <ul v-else class="session-list" role="listbox" aria-label="历史会话">
+                  <li v-for="item in sessionList" :key="item.id">
+                    <button
+                      type="button"
+                      class="session-item"
+                      :class="{ on: item.id === sessionId }"
+                      :aria-selected="item.id === sessionId"
+                      :data-session="item.id"
+                      @click="openSession(item)"
+                    >
+                      <div class="session-item-top">
+                        <span class="session-item-title">{{ item.title || '新对话' }}</span>
+                        <span v-if="sessionStatusInfo(item)" class="tag" :class="sessionStatusInfo(item).cls">
+                          {{ sessionStatusInfo(item).label }}
+                        </span>
+                        <span v-if="item.pendingDecisions > 0" class="tag t-warn">
+                          待拍板 {{ item.pendingDecisions }}
+                        </span>
+                      </div>
+                      <p v-if="item.lastMessage" class="session-item-summary small muted">{{ item.lastMessage }}</p>
+                      <div class="session-item-meta small muted">
+                        <span>{{ roleLabel(item.role) || item.role || '—' }}</span>
+                        <span v-if="item.projectId && !activeProjectId">· {{ projectById.get(item.projectId)?.name || item.projectId }}</span>
+                        <span class="session-item-time" :title="formatLocalTime(item.updatedAt || item.createdAt)">
+                          {{ formatRelativeTime(item.updatedAt || item.createdAt) }}
+                        </span>
+                      </div>
+                    </button>
+                  </li>
+                </ul>
+              </section>
               <section class="card agent-card">
                 <div class="ch">
                   <h3>SuperAgent</h3>
@@ -925,8 +1560,8 @@ onUnmounted(() => {
                   <dt>Goal</dt><dd><code :title="binding.goalId">{{ binding.goalId }}</code></dd>
                   <dt>协调 Dispatch</dt><dd><code :title="binding.dispatchId">{{ binding.dispatchId }}</code></dd>
                 </dl>
-                <p v-else-if="projectId" class="muted small">项目 <code>{{ projectId }}</code> 尚未打开 Goal 会话。</p>
-                <p v-else class="muted small">从交付台打开项目工作台可新建 Goal。</p>
+                <p v-else-if="activeProjectId" class="muted small">项目 <code>{{ activeProjectId }}</code> 尚未打开 Goal 会话。</p>
+                <p v-else class="muted small">选择左侧项目后点「新建项目会话」可绑定项目 Goal。</p>
               </section>
               <GoalBacklog v-if="binding" :key="session.id" :project="binding.projectId" :session-id="session.id"
                 :dispatch-id="binding.dispatchId" />
@@ -936,10 +1571,12 @@ onUnmounted(() => {
               <section class="card conversation-card" aria-labelledby="conversation-title">
                 <div class="ch wrap conversation-heading">
                   <h2 id="conversation-title">与 SuperAgent 的对话</h2>
+                  <span v-if="activeProjectName" class="tag t-gray">{{ activeProjectName }}</span>
+                  <span v-if="activeUnitId" class="tag t-info">{{ unitById.get(activeUnitId)?.name || activeUnitId }}</span>
                   <div class="spacer"></div>
                   <button v-if="sessionId" type="button" class="btn ghost small" :disabled="!!action" @click="refreshSession">刷新会话</button>
                   <button type="button" class="btn small" :class="{ primary: !session }" :disabled="!!action || !!pendingTurn" @click="createSession">
-                    {{ action === 'create' ? '正在新建…' : projectId ? '新建 Goal' : '新建会话' }}
+                    {{ action === 'create' ? '正在新建…' : activeProjectId ? '新建项目会话' : '新建会话' }}
                   </button>
                 </div>
 
@@ -948,7 +1585,7 @@ onUnmounted(() => {
                 <div ref="transcript" class="conversation-transcript" role="region" aria-label="SuperAgent 转录" tabindex="0">
                   <p v-if="readError" class="workspace-error" role="alert">{{ readError }}</p>
                   <div v-else-if="action === 'read' && !session" class="workspace-empty muted" role="status">正在读取会话…</div>
-                  <ConversationEvents v-else-if="binding && events.length" :events="events" />
+                  <ConversationEvents v-else-if="binding && events.length" :events="events" @navigate="handleEventNavigate" />
                   <ol v-else-if="turns.length" class="conversation-turns">
                     <li v-for="turn in turns" :key="turn.turnId" class="conversation-turn">
                       <div class="message message-human">
@@ -963,7 +1600,7 @@ onUnmounted(() => {
                   </ol>
                   <div v-else class="workspace-empty">
                     <strong>{{ session ? '会话尚无消息' : '尚未打开会话' }}</strong>
-                    <p class="muted">{{ session ? '可以提出需求，或补充交付约束。' : '新建以开始，或打开已有会话的链接。' }}</p>
+                    <p class="muted">{{ session ? '可以提出需求，或补充交付约束。' : '新建以开始，或在左侧历史会话列表中选择一条。' }}</p>
                   </div>
                 </div>
 
@@ -972,10 +1609,19 @@ onUnmounted(() => {
                   <span role="status">发送结果待确认。{{ pendingTurn.messageId ? '查证沿用原消息和发送方式。' : '重试会使用同一轮次和原始消息。' }}</span>
                   <button v-if="pendingTurn.messageId" class="btn ghost small" type="button" :disabled="!!action" @click="clearPending">结束查证</button>
                 </div>
+                <div v-if="collabContext?.itemId" class="collab-context-chip small" data-testid="collab-context-chip">
+                  <span>协作上下文：</span>
+                  <code class="mono">{{ collabContext.unitId }}</code>
+                  <span>·</span>
+                  <strong>{{ collabContext.itemId }}</strong>
+                  <span v-if="collabContext.title" class="collab-context-title">{{ collabContext.title }}</span>
+                  <button type="button" class="collab-context-close" aria-label="移除工作项上下文" @click="clearCollabContext">×</button>
+                </div>
                 <form v-if="session && !readError && (!binding || canCompose)" class="workspace-composer" @submit.prevent="sendTurn">
                   <label class="small" for="superagent-input">发给 SuperAgent</label>
                   <textarea id="superagent-input" ref="composer" v-model="draft" rows="3" autocomplete="off"
-                    placeholder="提需求、补约束、改方向" :readonly="!!pendingTurn || !!action || writeBlocked" />
+                    :placeholder="collabContext?.itemId ? `围绕 ${collabContext.itemId} 提需求、补约束或推进交付…` : '提需求、补约束、改方向'"
+                    :readonly="!!pendingTurn || !!action || writeBlocked" />
                   <div v-if="binding" class="row wrap message-modes" role="group" aria-label="发送方式">
                     <button class="btn small" type="button" :aria-pressed="mode === 'queue'"
                       :disabled="!!action || !!pendingTurn || !canQueue" @click="chooseMode('queue')">排队</button>
@@ -995,7 +1641,17 @@ onUnmounted(() => {
             </main>
 
             <aside id="conversation-context" class="workspace-rail context-rail" aria-label="Worker 作业与证据">
-              <ConversationContext :workers="workers" :git-baseline="gitBaseline" :can-adjust="canAdjust" @adjust="suggestAdjustment" />
+              <ConversationContext
+                :workers="workers"
+                :git-baseline="gitBaseline"
+                :can-adjust="canAdjust"
+                :project-id="activeProjectId"
+                :unit-id="activeUnitId"
+                :item-id="collabContext?.itemId || ''"
+                :session-id="sessionId"
+                :refresh-tick="contextRefreshTick"
+                @adjust="suggestAdjustment"
+              />
             </aside>
           </div>
         </template>
@@ -1017,7 +1673,9 @@ onUnmounted(() => {
               <strong>{{ detail.item.id }}</strong>
               <span>· {{ detail.item.kind }}</span>
               <span v-if="detail.item.by">· 作者 {{ roleLabel(detail.item.by) || detail.item.by }}</span>
-              <span class="detail-time">{{ relativeTime(detail.status?.updatedAt || detail.item.at) }}</span>
+              <span class="detail-time" :title="formatLocalTime(detail.status?.updatedAt || detail.item.at)">
+                {{ formatRelativeTime(detail.status?.updatedAt || detail.item.at) }}
+              </span>
             </div>
             <h3 class="detail-title">{{ detail.item.t }}</h3>
 
@@ -1030,13 +1688,19 @@ onUnmounted(() => {
               <span class="pill">{{ unitLabel }}<template v-if="projectLabel"> · {{ projectLabel }}</template></span>
             </div>
 
+            <div class="detail-actions">
+              <a class="btn small" :href="detailWorkbenchHref" data-testid="detail-open-workbench">在交付工作台打开 ↗</a>
+              <button type="button" class="btn small primary" data-testid="detail-collab-superagent"
+                @click="collaborateInChat(detail.item)">在 Super Agent 中协作</button>
+            </div>
+
             <div class="detail-body small">
               <p v-if="detail.item.accept?.length"><b>验收口径：</b>{{ detail.item.accept.join('；') }}</p>
               <p v-if="detail.item.data?.length"><b>数据范围：</b>{{ detail.item.data.join('、') }}</p>
               <p v-if="detail.item.acceptBy || detail.item.complyBy" class="muted">
                 验收人 {{ detail.item.acceptBy || '未指派' }} · 合规背责人 {{ detail.item.complyBy || '未指派' }}
               </p>
-              <p class="muted">最近更新 {{ detail.status?.updatedAt || '判不了' }} · 当前节点 {{ detail.status?.node || '判不了' }}</p>
+              <p class="muted">最近更新 {{ formatLocalTime(detail.status?.updatedAt) }} · 当前节点 {{ detail.status?.node || '判不了' }}</p>
               <p v-if="detail.status?.reason" class="detail-reason">{{ detail.status.reason }}</p>
               <p v-if="detail.status?.backlog?.text" class="muted">{{ detail.status.backlog.text }}</p>
               <p v-if="detailTest?.scope === 'scaffold'" class="muted">
@@ -1067,7 +1731,7 @@ onUnmounted(() => {
                     <b>{{ factActor(fact) }}</b> {{ factLabel(fact.type) }}
                     <span v-if="factDetail(fact)" class="feed-detail muted">{{ factDetail(fact) }}</span>
                   </div>
-                  <span class="feed-time">{{ factTime(fact) }}</span>
+                  <span class="feed-time" :title="factTimeTitle(fact)">{{ factTime(fact) }}</span>
                 </div>
               </div>
             </section>
@@ -1083,10 +1747,13 @@ onUnmounted(() => {
                   <span class="muted">{{ tagOf(detail.item) ? 'tag ' + tagOf(detail.item) : '未打 tag' }}</span>
                 </div>
                 <div v-for="step in stepRows" :key="step.index" class="plan-step small"
-                  :class="['tone-' + stepStateTone(step.state), { node: step.isNode }]">
+                  :class="['tone-' + stepTone(step), { node: step.isNode }]">
                   <span class="step-dot" aria-hidden="true">{{ branchOf(step) }}</span>
                   <span class="step-title">{{ step.title }}</span>
-                  <span class="step-at">{{ step.at ? relativeTime(step.at) : '' }}</span>
+                  <span class="step-at" :class="{ 't-warn': !!step.statusHint }"
+                    :title="step.at ? formatLocalTime(step.at) : ''">
+                    {{ step.statusHint || (step.at ? formatRelativeTime(step.at) : '') }}
+                  </span>
                 </div>
                 <p v-if="gateSummary" class="small plan-gates">{{ gateSummary }}</p>
                 <div v-if="gateRows.length" class="gate-chips">
@@ -1154,6 +1821,10 @@ onUnmounted(() => {
    与看板里的分段按钮同一套写法，深 8.1:1 / 浅 4.6:1。 */
 .conversation-workspace .view-toggle .btn.primary{ background:var(--bg-accent-soft2); border-color:var(--line-accent);
   color:var(--accent-tx2); font-weight:600 }
+.workspace-rolebar{ gap:3px; padding:2px }
+.workspace-rolebar .rolebtn{ padding:4px 8px; font-size:11px }
+.role-badge{ padding:3px 8px; border-radius:999px; border:1px solid var(--line-c); background:var(--bg-chip);
+  color:var(--tx-3); white-space:nowrap }
 
 /* 四栏骨架：图标栏 48 / 导航 200 / 看板或对话 / 详情 360 */
 .wb-shell{ flex:1; min-height:0; display:grid; grid-template-columns:48px 200px minmax(0,1fr) 360px }
@@ -1286,7 +1957,9 @@ body.light .wb-dot{ color:var(--tx-1) }
 .detail-meta{ display:flex; align-items:center; gap:5px; flex-wrap:wrap }
 .detail-time{ margin-left:auto; color:var(--tx-5) }
 .detail-title{ margin:7px 0 9px; font-size:15px; line-height:1.3; font-weight:650; color:var(--tx-1); overflow-wrap:anywhere }
-.detail-pills{ display:flex; flex-wrap:wrap; gap:5px; margin-bottom:11px }
+.detail-pills{ display:flex; flex-wrap:wrap; gap:5px; margin-bottom:10px }
+.detail-actions{ display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px }
+.detail-actions a{ text-decoration:none }
 .pill{ display:inline-flex; align-items:center; gap:4px; min-height:22px; padding:0 8px; border-radius:999px;
   border:1px solid var(--line-g); background:var(--bg-card); color:var(--tx-5); font-size:11px; white-space:nowrap }
 .pill.t-ok{ background:var(--bg-ok-soft3); color:var(--ok-tx); border-color:var(--line-ok3) }
@@ -1336,6 +2009,10 @@ body.light .wb-dot{ color:var(--tx-1) }
    和完成的「✓」也不成对。完成态仍是 ✓，失败态仍是 err 色调的实心点。 */
 .plan-step.tone-info .step-dot::before{ content:''; width:6px; height:6px; border-radius:50%;
   border:1px solid currentColor; background:transparent }
+/* 待打 tag 等人工确认态：琥珀色空心圆，绝不混用绿色完成勾 ✓。 */
+.plan-step.tone-warn .step-dot{ background:var(--bg-warn-soft); border-color:var(--line-warn2); color:var(--warn-2) }
+.plan-step.tone-warn .step-dot::before{ content:''; width:6px; height:6px; border-radius:50%;
+  border:1.5px solid currentColor; background:transparent }
 .plan-step.tone-err .step-dot{ background:var(--bg-err-soft3); border-color:var(--line-err3); color:var(--err-2) }
 .plan-step.node{ color:var(--tx-2) }
 .plan-step.node .step-dot{ border-color:var(--accent); color:var(--accent-tx2) }
@@ -1362,11 +2039,31 @@ body.light .wb-dot{ color:var(--tx-1) }
 
 /* 对话态：沿用原有三栏布局，只把外层放进主区域 */
 .workspace-jumps{ display:none }
-.workspace-columns{ flex:1; min-height:0; display:grid; grid-template-columns:232px minmax(0,1fr) 284px }
+.workspace-columns{ flex:1; min-height:0; display:grid; grid-template-columns:256px minmax(0,1fr) 292px }
 .workspace-rail,.workspace-main{ min-width:0; overflow:auto; padding:14px }
 .workspace-rail{ background:var(--bg-side) }
 .goal-rail{ border-right:1px solid var(--line-1) }
 .context-rail{ border-left:1px solid var(--line-1) }
+.session-list-card .session-scope{ margin-bottom:8px; line-height:1.45 }
+.session-list-card .session-scope b{ color:var(--tx-2) }
+.session-list{ list-style:none; margin:0; padding:0; display:grid; gap:6px; max-height:320px; overflow:auto }
+.session-item{ width:100%; text-align:left; padding:7px 8px; border-radius:7px; border:1px solid var(--line-e);
+  background:var(--bg-inset); color:var(--tx-3); cursor:pointer; display:grid; gap:4px; transition:border-color .15s, background .15s }
+.session-item:hover{ border-color:var(--line-hover); background:var(--bg-hover3) }
+.session-item.on{ border-color:var(--line-accent); background:var(--bg-sel); color:var(--tx-0) }
+.session-item-top{ display:flex; align-items:center; gap:5px; min-width:0; flex-wrap:wrap }
+.session-item-title{ font-size:12px; font-weight:600; color:var(--tx-1); overflow:hidden; text-overflow:ellipsis;
+  white-space:nowrap; flex:1; min-width:0 }
+.session-item-summary{ margin:0; font-size:11px; line-height:1.4; display:-webkit-box; -webkit-line-clamp:2;
+  -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere }
+.session-item-meta{ display:flex; align-items:center; gap:5px; font-size:10.5px; min-width:0 }
+.session-item-time{ margin-left:auto; white-space:nowrap }
+.collab-context-chip{ display:flex; align-items:center; gap:5px; flex-wrap:wrap; padding:6px 9px; border-radius:7px;
+  border:1px solid var(--line-accent); background:var(--bg-accent-soft); color:var(--tx-2) }
+.collab-context-title{ color:var(--tx-5); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:260px }
+.collab-context-close{ margin-left:auto; border:0; background:transparent; color:var(--tx-5); cursor:pointer;
+  font-size:14px; line-height:1; padding:0 4px }
+.collab-context-close:hover{ color:var(--tx-0) }
 .agent-card{ background:var(--bg-accent-soft); border-color:var(--line-accent) }
 .workspace-rail p,.workspace-empty p{ margin:0 }
 .agent-card code{ display:block; margin-top:4px; overflow-wrap:anywhere }

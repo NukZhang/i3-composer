@@ -1,7 +1,6 @@
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { api } from '../api.js';
-import { toast } from '../store.js';
 import { md2html } from '../md.js';
 
 // 工作项右侧协作对话抽屉（#IL1P9Q / #IL1PGB）。
@@ -27,6 +26,44 @@ const text = ref('');
 const mode = ref('steer');
 const sending = ref(false);
 const listEl = ref(null);
+// 抽屉内独立提示槽：避免全局底部悬浮 #toast 遮挡模式下拉框与发送按钮。
+const drawerNotice = ref(null);
+let noticeTimer = null;
+
+function clearNotice() {
+  if (noticeTimer) {
+    clearTimeout(noticeTimer);
+    noticeTimer = null;
+  }
+  drawerNotice.value = null;
+}
+
+function showNotice(message, kind = 'ok') {
+  clearNotice();
+  drawerNotice.value = { text: message, kind };
+  noticeTimer = setTimeout(() => {
+    drawerNotice.value = null;
+    noticeTimer = null;
+  }, 3200);
+}
+
+async function scrollToBottom(smooth = true) {
+  await nextTick();
+  const scrollNow = () => {
+    const el = listEl.value;
+    if (!el) return;
+    if (typeof el.scrollTo === 'function') {
+      el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+    } else {
+      el.scrollTop = el.scrollHeight;
+    }
+  };
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(scrollNow);
+  } else {
+    scrollNow();
+  }
+}
 
 const pending = computed(() => props.guidance?.pendingDecision || null);
 const modelConfigured = computed(() => !!props.guidance?.modelConfigured);
@@ -44,9 +81,22 @@ const canQuickAdmit = computed(() => {
 });
 const canClarifyFromDrawer = computed(() => !props.specLocked && props.canWrite && pending.value?.kind === 'ai_clarify');
 
-watch(() => props.notes.length, async () => {
-  await nextTick();
-  if (listEl.value) listEl.value.scrollTop = listEl.value.scrollHeight;
+watch(
+  () => {
+    const last = props.notes[props.notes.length - 1];
+    return [props.notes.length, last?.seq || '', last?.text || '', sending.value, props.aiBusy];
+  },
+  () => {
+    scrollToBottom(true);
+  },
+);
+
+onMounted(() => {
+  scrollToBottom(false);
+});
+
+onUnmounted(() => {
+  clearNotice();
 });
 
 function formatMs(ms) {
@@ -69,6 +119,7 @@ async function send() {
   const content = text.value.trim();
   if (!content || sending.value || props.aiBusy || !props.canWrite) return;
   sending.value = true;
+  scrollToBottom(true);
   try {
     const res = await api.itemAssist(props.itemId, {
       action: 'note',
@@ -76,10 +127,11 @@ async function send() {
       text: content,
     }, props.pbc);
     text.value = '';
-    toast(res?.inputsUpdated ? '已记录并自动提取准入字段到账本' : '已发送到协作账本', 'ok');
+    showNotice(res?.inputsUpdated ? '已记录并自动提取准入字段到账本' : '已发送到协作账本', 'ok');
     emit('updated', res);
+    await scrollToBottom(true);
   } catch (e) {
-    toast(e.message, 'err');
+    showNotice(e.message || '发送失败，请重试', 'err');
   } finally {
     sending.value = false;
   }
@@ -89,6 +141,7 @@ async function submitAsClarify() {
   const content = text.value.trim();
   if (!content || sending.value || props.aiBusy || !canClarifyFromDrawer.value) return;
   sending.value = true;
+  scrollToBottom(true);
   try {
     const res = await api.itemAssist(props.itemId, {
       action: 'clarify_answer',
@@ -97,11 +150,12 @@ async function submitAsClarify() {
       autoPlan: true,
     }, props.pbc);
     text.value = '';
-    toast(res?.planGenerated ? '澄清拍板已落账，AI 已生成方案与任务（plan.md）' : '澄清拍板已落账', 'ok');
+    showNotice(res?.planGenerated ? '澄清拍板已落账，AI 已生成方案与任务（plan.md）' : '澄清拍板已落账', 'ok');
     emit('clarify-submitted', res);
     emit('updated', res);
+    await scrollToBottom(true);
   } catch (e) {
-    toast(e.message, 'err');
+    showNotice(e.message || '澄清拍板提交失败', 'err');
   } finally {
     sending.value = false;
   }
@@ -125,6 +179,18 @@ function onKeydown(e) {
       <span class="spacer" style="flex: 1" />
       <a v-if="conversationHref" class="btn small ghost" :href="conversationHref">全屏对话台</a>
       <button type="button" class="btn small ghost" @click="emit('close')">收起</button>
+    </div>
+
+    <div
+      v-if="drawerNotice"
+      class="assist-notice"
+      :class="drawerNotice.kind"
+      :role="drawerNotice.kind === 'err' ? 'alert' : 'status'"
+      aria-live="polite"
+      data-testid="drawer-notice"
+    >
+      <span class="assist-notice-text">{{ drawerNotice.text }}</span>
+      <button type="button" class="assist-notice-close" aria-label="关闭提示" @click="clearNotice">×</button>
     </div>
 
     <div ref="listEl" class="assist-body">
@@ -285,6 +351,53 @@ function onKeydown(e) {
   top: 12px;
 }
 .assist-head { margin-bottom: 0; gap: 6px; }
+.assist-notice {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line-c);
+  background: var(--bg-el);
+  color: var(--tx-2);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.assist-notice.ok {
+  border-color: var(--line-ok);
+  background: var(--bg-ok-soft);
+  color: var(--ok-tx2);
+}
+.assist-notice.warn {
+  border-color: var(--line-warn);
+  background: var(--bg-warn-soft);
+  color: var(--warn-2);
+}
+.assist-notice.err {
+  border-color: var(--line-err2);
+  background: var(--bg-err-soft);
+  color: var(--err-3);
+}
+.assist-notice-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.assist-notice-close {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0 3px;
+  font-size: 14px;
+  line-height: 1;
+  opacity: 0.8;
+}
+.assist-notice-close:hover {
+  opacity: 1;
+}
 .assist-body {
   flex: 1;
   overflow: auto;
