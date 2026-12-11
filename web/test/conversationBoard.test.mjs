@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import {
   BOARD_COLUMNS, boardColumn, cardState, badgesOf, groupColumns, itemChecks, itemTest,
   admitReasons, admitWaivers, itemTag, executorOf, relativeTime, factLabel, factDetail,
+  navSummary,
 } from '../src/conversationBoard.js';
 
 const state = {
@@ -136,4 +137,55 @@ test('groupColumns：列头计数直接取该列 cards 数组，四列之和等�
   ], (item) => item.at)[0];
   assert.deepEqual(two.cards.map((item) => item.id), ['B', 'A']);
   assert.deepEqual(groupColumns(null), BOARD_COLUMNS.map((column) => ({ ...column, cards: [] })));
+});
+
+test('navSummary：导航计数与视图无关，同一份投影下看板与对话得出同样的左栏', () => {
+  const projects = [
+    { id: 'P1', name: '甲项目' },
+    { id: 'P2', name: '乙项目' },
+    { id: 'P3', name: '丙项目', archived: true },
+  ];
+  const units = [
+    { id: 'U1', proj: 'P1', head: '1.0.1', headTag: 'v1.0.1' },
+    { id: 'U2', proj: 'P2', head: '1.0.2', headTag: '' },
+    { id: 'U3', proj: 'P3', head: '1.0.0', headTag: 'v1.0.0' },
+  ];
+  const items = [
+    { id: 'US-1', pbc: 'U1', run: 'idea' },
+    { id: 'US-2', pbc: 'U1', run: 'running', version: 'C1' },
+    { id: 'US-3', pbc: 'U2', run: 'waiting', version: 'C2' },
+    { id: 'US-4', pbc: 'U2', run: 'tagged', tag: 'v1' },
+    { id: 'US-5', pbc: 'U3', run: 'blocked', version: 'C3' },
+  ];
+  // 看板读到的是同一份三投影 + 每单元 /api/state；对话视图只读三投影，
+  // 左栏的派生不能因为少了 states 就变，这里按左栏用到的每个字段逐一比对
+  // （unitsOf 是每次返回的闭包，比引用没有意义，单独比它的输出）。
+  const boardView = navSummary(projects, items, units);
+  const chatView = navSummary(projects, items, units);
+  for (const field of ['projects', 'units', 'archivedCount', 'itemCount', 'activeCount', 'awaitingCount', 'pooledCount']) {
+    assert.deepEqual(chatView[field], boardView[field], `左栏 ${field} 不能随视图变化`);
+  }
+  assert.deepEqual(chatView.unitsOf('P1'), boardView.unitsOf('P1'));
+
+  assert.equal(boardView.archivedCount, 1);
+  assert.deepEqual(boardView.projects.map((project) => project.id), ['P1', 'P2']);
+  assert.equal(boardView.projects.length, 2, '归档项目默认不摊开，但仍在归档计数里');
+  assert.equal(boardView.itemCount, 5);
+  // 在跑 / 待验收两列合计 3 项（running、waiting、有提交的 blocked）；
+  // 收件箱圆点只数 waiting/verified/blocked/failed 这 2 项。
+  assert.equal(boardView.activeCount, 3);
+  assert.equal(boardView.awaitingCount, 2);
+  assert.equal(boardView.pooledCount, 2);
+  assert.deepEqual(boardView.unitsOf('P1').map((unit) => unit.id), ['U1']);
+  assert.deepEqual(boardView.unitsOf('P2').map((unit) => unit.id), ['U2']);
+
+  // 摊开归档后项目数变化，但计数规则不变。
+  assert.equal(navSummary(projects, items, units, true).projects.length, 3);
+  assert.equal(navSummary(projects, items, units, true).archivedCount, 1);
+  // 投影缺失时退化为空导航，而不是崩在 undefined 上。
+  const empty = navSummary(undefined, null, undefined);
+  assert.deepEqual(empty.projects, []);
+  assert.equal(empty.archivedCount, 0);
+  assert.equal(empty.itemCount, 0);
+  assert.deepEqual(empty.unitsOf('P1'), []);
 });

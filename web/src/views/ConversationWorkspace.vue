@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, useId } from
 import { api } from '../api.js';
 import {
   admitReasons, admitWaivers, avatarOf, badgesOf, boardColumn, cardState, executorOf,
-  factDetail, factLabel, groupColumns, itemTag, roleLabel, relativeTime, stepStateTone,
+  factDetail, factLabel, groupColumns, itemTag, navSummary, roleLabel, relativeTime, stepStateTone,
 } from '../conversationBoard.js';
 import ConversationContext from '../components/ConversationContext.vue';
 import ConversationDecisions from '../components/ConversationDecisions.vue';
@@ -284,7 +284,8 @@ async function suggestAdjustment(workerName) {
 // 不新增接口，也不把后端没有的结论在前端算出来（推导规则见 conversationBoard.js）。
 
 const board = reactive({
-  loaded: false,
+  loaded: false,      // 含每单元投影的完整看板已读回
+  navLoaded: false,   // 导航三份投影已读回（对话视图只读这一层）
   loading: false,
   error: '',
   items: [],
@@ -336,6 +337,8 @@ function setView(next) {
   if (view.value === next) return;
   view.value = next;
   syncURL({ view: next });
+  // 左栏在两种视图下都显示，切到对话时也要有导航投影；看板自会连单元投影一起读。
+  if (next === 'chat' && !board.navLoaded) loadNav();
   if (next === 'chat' && sessionId.value && !session.value) refreshSession();
   if (next === 'board' && !board.loaded) loadBoard();
 }
@@ -351,10 +354,9 @@ function projectOf(item) {
   return unit ? projectById.value.get(unit.proj) || null : null;
 }
 
-const activeItems = computed(() => board.items.filter((item) => ['run', 'review'].includes(boardColumn(item))));
-const awaitingItems = computed(() => board.items.filter((item) =>
-  ['waiting', 'verified', 'blocked', 'failed'].includes(item.run)));
-const pooledUnits = computed(() => board.units.filter((unit) => unit.headTag).length);
+const activeItems = computed(() => nav.value.activeCount);
+const awaitingItems = computed(() => nav.value.awaitingCount);
+const pooledUnits = computed(() => nav.value.pooledCount);
 
 function needsMe(item) {
   if (['blocked', 'failed'].includes(item.run)) return true;
@@ -366,11 +368,13 @@ function needsMe(item) {
   return false;
 }
 
-const visibleProjects = computed(() => board.projects.filter((project) =>
-  archivedOpen.value ? true : !project.archived));
-const archivedCount = computed(() => board.projects.filter((project) => project.archived).length);
+// 左栏导航的派生只读 projects / units / items 三份投影（navSummary），
+// 不读 board.states：对话视图不拉每单元投影，左栏也必须和看板一模一样。
+const nav = computed(() => navSummary(board.projects, board.items, board.units, archivedOpen.value));
+const visibleProjects = computed(() => nav.value.projects);
+const archivedCount = computed(() => nav.value.archivedCount);
 function unitsOfProject(projectId) {
-  return board.units.filter((unit) => unit.proj === projectId);
+  return nav.value.unitsOf(projectId);
 }
 
 const filteredItems = computed(() => {
@@ -435,24 +439,46 @@ function select(item) {
   loadDetail(item);
 }
 
+// 对话视图的左栏与看板共用同一份导航投影：只读 /api/inbox + /api/units + /api/projects，
+// 不碰每单元的 /api/state（那是看板卡片才要的验收/测试投影），也不进 8 秒轮询——
+// 对话视图靠 1 秒会话轮询，导航读一次就够，切回看板时仍由 loadBoard 补齐单元投影。
+async function fillNav(read) {
+  const [inbox, units, projects] = await Promise.all([api.inbox(), api.units(), api.projects()]);
+  // 有更新的读在跑时，这次的结果已经过时，不能再往页面上写。
+  if (read !== boardRead) return false;
+  board.items = inbox.items || [];
+  board.role = inbox.role || '';
+  board.roleName = inbox.name || '';
+  board.signed = inbox.signed === true;
+  board.units = units.units || [];
+  board.projects = projects.projects || [];
+  board.error = '';
+  board.navLoaded = true;
+  return true;
+}
+
+async function loadNav() {
+  const read = ++boardRead;
+  try {
+    await fillNav(read);
+  } catch (error) {
+    if (read !== boardRead) return;
+    board.error = error.status === 403 ? '当前身份读不到需求池。'
+      : '读取导航失败：' + (error.message || '未知错误');
+  }
+}
+
 async function loadBoard({ silent = false } = {}) {
   const read = ++boardRead;
   if (!silent) board.loading = true;
   try {
-    const [inbox, units, projects] = await Promise.all([api.inbox(), api.units(), api.projects()]);
-    if (read !== boardRead) return;
-    board.items = inbox.items || [];
-    board.role = inbox.role || '';
-    board.roleName = inbox.name || '';
-    board.signed = inbox.signed === true;
-    board.units = units.units || [];
-    board.projects = projects.projects || [];
-    board.error = '';
-    board.loaded = true;
+    if (!await fillNav(read)) return;
     // 卡片在需求池读回后就能画出来；单元投影（验收清单、测试、tag）可能要几秒，
     // 不能让它把按钮一直钉在「正在读取…」上，卡片先用工作项自身的状态显示。
     board.loading = false;
     await loadStates(read);
+    if (read !== boardRead) return;
+    board.loaded = true;
     // 看板刷新时详情跟着刷新：右侧那一栏读的是同一轮投影，不能比卡片旧。
     // 但详情正在读时不能另起一次：新读会让在途请求作废（read !== detailRead），
     // 那一栏就会在慢单元上长时间停在空态，看起来像「选中了却没内容」。
@@ -676,8 +702,14 @@ function toggleArchived() {
 
 onMounted(() => {
   document.title = 'i3 对话工作台';
+  // 左栏两种视图都显示：看板整块读（含单元投影），对话只读导航三份投影。
+  // 早先对话视图只调 refreshSession()，board.projects / items / units 一直是空数组，
+  // 左栏就退化成「还没有可见项目。」、计数全 0——项目其实在账本里。
   if (view.value === 'board') loadBoard();
-  else if (sessionId.value) refreshSession();
+  else {
+    loadNav();
+    if (sessionId.value) refreshSession();
+  }
   // 私有事件沿专用游标读取，公开时间线不应透露会话活动。
   poll = setInterval(() => {
     if (view.value === 'chat' && binding.value && action.value !== 'create') syncEvents(session.value);

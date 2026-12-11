@@ -50,6 +50,27 @@ export function groupColumns(items, at = () => '') {
   }));
 }
 
+// navSummary 是左侧导航唯一的派生入口：项目列表、项目计数、归档数、工作项计数
+// 都只读 /api/projects、/api/units、/api/inbox 三份投影，与 board.states（每单元投影）
+// 无关。看板与对话两种视图共用它，因为左栏本来就一直显示——它不该跟着视图变。
+// archivedVisible 只决定是否把已归档项目摊开，归档数始终全量统计。
+export function navSummary(projects, items, units, archivedVisible = false) {
+  const projectRows = Array.isArray(projects) ? projects : [];
+  const itemRows = Array.isArray(items) ? items : [];
+  const unitRows = Array.isArray(units) ? units : [];
+  return {
+    projects: projectRows.filter((project) => archivedVisible || !project.archived),
+    units: unitRows,
+    archivedCount: projectRows.filter((project) => project.archived).length,
+    itemCount: itemRows.length,
+    activeCount: itemRows.filter((item) => ['run', 'review'].includes(boardColumn(item))).length,
+    awaitingCount: itemRows.filter((item) =>
+      ['waiting', 'verified', 'blocked', 'failed'].includes(item.run)).length,
+    pooledCount: unitRows.filter((unit) => unit.headTag).length,
+    unitsOf: (projectId) => unitRows.filter((unit) => unit.proj === projectId),
+  };
+}
+
 // cardState 是卡片右上角那句状态。它不复用 status.phaseText：
 // 「待领取」在投影里同时覆盖 idea 与 waiting（机器跑完、等打 tag），
 // 卡片上必须分开说，否则看板第一列和第三列会写成同一个词。
