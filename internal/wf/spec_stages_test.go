@@ -188,24 +188,29 @@ func TestFastDeliverySpecStagesWithModelAndIdempotency(t *testing.T) {
 		t.Fatalf("幂等重放不应重复调用模型：spec=%d plan=%d", runner.specCalls.Load(), runner.planCalls.Load())
 	}
 
-	// 接着执行机器 5 步 + SpecReview + Verified
-	machine := []func(context.Context, wf.StepInput) (wf.StepResult, error){
-		acts.GenArtifacts, acts.Converge, acts.Commit, acts.Test, acts.Build,
+	// 接着按新链路顺序执行：前 4 步（生成/收敛/提交/测试）→ 第 5/7 步 SpecReview → 第 6/7 步 Build → 第 7/7 步 Verified
+	preReview := []func(context.Context, wf.StepInput) (wf.StepResult, error){
+		acts.GenArtifacts, acts.Converge, acts.Commit, acts.Test,
 	}
-	for i, fn := range machine {
+	for i, fn := range preReview {
 		res, err := fn(ctx, wf.StepInput{Input: in, Step: i, OpID: fmt.Sprintf("run1/%d", i)})
 		if err != nil || !res.OK {
 			t.Fatalf("机器步骤 %d 失败：res=%+v err=%v", i, res, err)
 		}
 	}
-	revRes, err := acts.SpecReview(ctx, wf.StepInput{Input: in, Step: 5, OpID: "run1/spec/review"})
+	revRes, err := acts.SpecReview(ctx, wf.StepInput{Input: in, Step: 4, OpID: "run1/spec/review"})
 	if err != nil || !revRes.OK {
 		t.Fatalf("SpecReview 失败：res=%+v err=%v", revRes, err)
 	}
 	// 幂等重放 SpecReview
-	_, _ = acts.SpecReview(ctx, wf.StepInput{Input: in, Step: 5, OpID: "run1/spec/review"})
+	_, _ = acts.SpecReview(ctx, wf.StepInput{Input: in, Step: 4, OpID: "run1/spec/review"})
 	if runner.reviewCalls.Load() != 1 {
 		t.Fatalf("SpecReview 幂等重放不应重复调用模型：%d", runner.reviewCalls.Load())
+	}
+
+	buildRes, err := acts.Build(ctx, wf.StepInput{Input: in, Step: 5, OpID: "run1/4"})
+	if err != nil || !buildRes.OK {
+		t.Fatalf("Build 失败：res=%+v err=%v", buildRes, err)
 	}
 
 	verRes, err := acts.Verified(ctx, wf.StepInput{Input: in, Step: 6, OpID: "run1/5"})
@@ -225,8 +230,8 @@ func TestFastDeliverySpecStagesWithModelAndIdempotency(t *testing.T) {
 	if it == nil || len(it.Notes) != 4 {
 		t.Fatalf("应落盘 4 条 Spec Kit 阶段事实，实际 %d 条：%+v", len(it.Notes), it.Notes)
 	}
-	if len(it.Steps) != 7 || it.Steps[5].K != "review" || it.Steps[5].St != "done" || it.Step != 6 {
-		t.Fatalf("SpecReview 通过后应推进 7 步链路（review=done, step=6），实际 step=%d steps=%+v", it.Step, it.Steps)
+	if len(it.Steps) != 7 || it.Steps[4].K != "review" || it.Steps[4].St != "done" || it.Steps[5].K != "build" || it.Steps[5].St != "done" || it.Step != 6 {
+		t.Fatalf("SpecReview 通过后应推进 7 步链路（review=done, build=done, step=6），实际 step=%d steps=%+v", it.Step, it.Steps)
 	}
 	wantActions := []string{"ai_specify", "clarify_auto_resolved", "ai_plan", "ai_review"}
 	for i, want := range wantActions {
@@ -281,15 +286,15 @@ func TestSpecStagesReusesManualSpecAndFallbackWithoutModel(t *testing.T) {
 	if res, err := acts.SpecPlan(ctx, wf.StepInput{Input: in, Step: 0, OpID: "fb/spec/plan"}); err != nil || !res.OK {
 		t.Fatalf("SpecPlan 降级失败：%+v %v", res, err)
 	}
-	// 模型失败 → SpecReview 落系统告警且返回 OK=true，绝不阻断收口
-	if res, err := acts.SpecReview(ctx, wf.StepInput{Input: in, Step: 5, OpID: "fb/spec/review"}); err != nil || !res.OK {
+	// 模型失败 → SpecReview 落系统告警且返回 OK=true，放行进入第 6/7 步构建产物
+	if res, err := acts.SpecReview(ctx, wf.StepInput{Input: in, Step: 4, OpID: "fb/spec/review"}); err != nil || !res.OK {
 		t.Fatalf("SpecReview 失败不应阻断：%+v %v", res, err)
 	}
 
 	facts, _ = log.Load(ctx, in.PBC)
 	v, _ := store.Project(in.PBC, facts)
 	it := v.Items["US-05"]
-	if len(it.Steps) != 7 || it.Steps[5].K != "review" || it.Steps[5].St != "skipped" {
+	if len(it.Steps) != 7 || it.Steps[4].K != "review" || it.Steps[4].St != "skipped" {
 		t.Fatalf("SpecReview 失败降级时 review 步应记为 skipped，实际 %+v", it.Steps)
 	}
 	if len(it.Notes) != 4 {

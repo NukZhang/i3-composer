@@ -10,14 +10,16 @@ import (
 // RetryPolicy 是 activity 重试策略的别名，避免每个调用点都 import durabletask。
 type RetryPolicy = workflow.RetryPolicy
 
-// Delivery 是一条 backlog 的交付编排：生成制品 → 收敛 → 提交 → 测试 → 构建 →
-// 【机器到这里收手】。打 tag 与发布都不在 workflow 里：
+// Delivery 是一条 backlog 的交付编排：生成制品 → 收敛 → 提交 → 测试 → AI 代码评审 → 构建产物 →
+// 【机器到这里收手】。打 tag 与发布都不在 workflow 里（#IL28MS）：
 //
+//   - AI 代码评审执行在测试通过后、构建产物前；评审打回（changes_requested）时提前 Fail-Fast 拦截，
+//     直接跳过无效 Build 构建产物，标记受阻等待整改复审；
 //   - 打 tag 是人在验证页的显式动作，BFF 会重新校验闸门后落账；
 //   - 上哪个环境、和谁一起上，在项目级「发布编排」里定。
 //
 // 这个函数必须纯粹：所有 IO 都在 activity 里。v3.2 起它没有需要等人工的地方，
-// 所以也不会挂起——六步跑完就结束，进程随时可以死。
+// 所以也不会挂起——跑完就结束，进程随时可以死。
 func Delivery(ctx *workflow.WorkflowContext) (any, error) {
 	var in Input
 	if err := ctx.GetInput(&in); err != nil {
@@ -30,18 +32,24 @@ func Delivery(ctx *workflow.WorkflowContext) (any, error) {
 		opBase = in.RepairStart.OpID
 	}
 	op := func(step int) string { return fmt.Sprintf("%s/%d", opBase, step) }
-	recordBlocked := func(step int, reason string) error {
+	recordBlockedBy := func(step int, reason, by string) error {
+		if by == "" {
+			by = "i3-pipeline"
+		}
 		b := BlockInput{StepInput: StepInput{Input: in, Step: step, OpID: op(step) + "/blocked"},
-			Reason: reason, By: "i3-pipeline"}
+			Reason: reason, By: by}
 		if in.RepairStart != nil {
 			return ctx.CallActivity(ActBlocked, workflow.WithActivityInput(b), workflow.WithActivityRetryPolicy(retry)).Await(nil)
 		}
 		// 普通交付沿用历史调度；早期启动的实例没有修复凭据。
 		return ctx.CallActivity(ActBlocked, workflow.WithActivityInput(b)).Await(nil)
 	}
+	recordBlocked := func(step int, reason string) error {
+		return recordBlockedBy(step, reason, "i3-pipeline")
+	}
 
 	// 直通交付开启 RunSpecStages 时，先按序落盘 Specify / Clarify / Plan 真实阶段产出，
-	// 再进入机器五步；历史旧实例 RunSpecStages=false，严格保持原有确定性重放序列（#IL2326）。
+	// 再进入测试前四步与第 5/7 步 AI 代码评审；历史旧实例 RunSpecStages=false，严格保持原有确定性重放序列（#IL2326 / #IL28MS）。
 	if in.RunSpecStages {
 		specSteps := []struct {
 			name string
@@ -66,9 +74,9 @@ func Delivery(ctx *workflow.WorkflowContext) (any, error) {
 		}
 	}
 
-	steps := []string{ActGenArtifacts, ActConverge, ActCommit, ActTest, ActBuild}
-
-	for i, name := range steps {
+	// 第 1~4/7 步：生成制品 → 收敛过期 → 原子提交 → 测试。
+	preReviewSteps := []string{ActGenArtifacts, ActConverge, ActCommit, ActTest}
+	for i, name := range preReviewSteps {
 		in2 := StepInput{Input: in, Step: i, OpID: op(i)}
 		var res StepResult
 		t := ctx.CallActivity(name, workflow.WithActivityInput(in2), workflow.WithActivityRetryPolicy(retry))
@@ -90,14 +98,51 @@ func Delivery(ctx *workflow.WorkflowContext) (any, error) {
 		}
 	}
 
-	// 构建完成后、收口前执行第 6/7 步「AI 代码评审」：模型不可用或超时仅落系统告警 note 并记为 skipped，绝不阻断 ActVerified（#IL2326 / #IL289Z）。
+	// 第 5/7 步：测试完成后、构建产物前执行「AI 代码评审」（#IL28MS）：
+	//   - 若评审返回 changes_requested（rres.OK == false），Fail-Fast 提前拦截：
+	//     标记工作项受阻待整改，直接跳过第 6/7 步 Build（避免无效产物/镜像构建开销）并干净结束本轮流水线；
+	//   - 若评审返回 pass / needs_verification / skipped（如无模型配置或异常降级），继续推进至第 6/7 步构建产物。
 	if in.RunSpecStages {
-		rv := StepInput{Input: in, Step: 5, OpID: opBase + "/spec/review"}
+		const stepReview = 4
+		rv := StepInput{Input: in, Step: stepReview, OpID: opBase + "/spec/review"}
 		var rres StepResult
-		_ = ctx.CallActivity(ActSpecReview, workflow.WithActivityInput(rv)).Await(&rres)
+		if err := ctx.CallActivity(ActSpecReview, workflow.WithActivityInput(rv)).Await(&rres); err == nil && !rres.OK {
+			reason := rres.Detail
+			if reason == "" {
+				reason = "AI 代码评审未通过（需修改），已拦截构建产物，待整改修复"
+			}
+			if err := recordBlockedBy(stepReview, reason, "ai-reviewer"); err != nil && in.RepairStart != nil {
+				return nil, fmt.Errorf("AI 代码评审受阻，记录账本失败：%w", err)
+			}
+			return map[string]any{"ok": false, "step": stepReview, "reason": reason, "reviewBlocked": true}, nil
+		}
 	}
 
-	// 收口：写「可以交付了」这条事实，工作项停在第 7/7 步「打 tag 进池」。
+	// 第 6/7 步：构建产物（产出 digest 写回提交）。
+	// OpID 沿用 op(4) 以保持旧实例（RunSpecStages=false）的确定性重放幂等键兼容；
+	// 新实例（RunSpecStages=true）传入 Step=5 对齐 7 步链路下标，且 Build 落账带语义键 k="build"。
+	buildStep := 4
+	if in.RunSpecStages {
+		buildStep = 5
+	}
+	buildIn := StepInput{Input: in, Step: buildStep, OpID: op(4)}
+	var bres StepResult
+	if err := ctx.CallActivity(ActBuild, workflow.WithActivityInput(buildIn), workflow.WithActivityRetryPolicy(retry)).Await(&bres); err != nil {
+		if in.RepairStart != nil {
+			if recordErr := recordBlocked(buildStep, fmt.Sprintf("修复步骤 %d 执行失败，可重新发起", buildStep+1)); recordErr != nil {
+				return nil, fmt.Errorf("步骤 %d（%s）失败，且未能记录受阻：%v：%w", buildStep+1, ActBuild, recordErr, err)
+			}
+		}
+		return nil, fmt.Errorf("步骤 %d（%s）执行失败：%w", buildStep+1, ActBuild, err)
+	}
+	if !bres.OK {
+		if err := recordBlocked(buildStep, bres.Detail); err != nil && in.RepairStart != nil {
+			return nil, fmt.Errorf("步骤 %d 受阻，记录账本失败：%w", buildStep+1, err)
+		}
+		return map[string]any{"ok": false, "step": buildStep, "reason": bres.Detail}, nil
+	}
+
+	// 第 7/7 步收口：写「可以交付了」这条事实，工作项停在「打 tag 进池」。
 	// OpID 沿用 op(5) 以兼容已发起历史实例的幂等重放。
 	const stepVerify = 6
 	v := StepInput{Input: in, Step: stepVerify, OpID: op(5)}

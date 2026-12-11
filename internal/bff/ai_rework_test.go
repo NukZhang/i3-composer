@@ -1558,3 +1558,192 @@ func TestAIReworkStepHintWhenReadOnlyTooLongOrNearLimit(t *testing.T) {
 		t.Fatalf("测试通过后不应再附带 hint：err=%v out=%s", err, out25)
 	}
 }
+
+// TestAutonomousAIReworkReusesDeliverySpecReviewAndHandlesFailFastBlock 验证 #IL28MS 下：
+//  1. 第 1 轮交付内置 SpecReview 拦截构建并标 run=blocked 时，AI 整改闭环直接复用该次最新评审结论，
+//     不重复调 runAIReviewCtx，也不误判为 ai_rework_error，自动进入第 2 轮整改；
+//  2. 第 2 轮交付内置 SpecReview 返回 pass 并完成 Build 进入 waiting 时，闭环直接复用该 pass 结论收敛，
+//     全程零重复调用复审 LLM。
+func TestAutonomousAIReworkReusesDeliverySpecReviewAndHandlesFailFastBlock(t *testing.T) {
+	prevPoll := aiReworkPollInterval
+	prevHook := onAIReworkDone
+	aiReworkPollInterval = 10 * time.Millisecond
+	t.Cleanup(func() {
+		aiReworkPollInterval = prevPoll
+		onAIReworkDone = prevHook
+	})
+
+	var (
+		mu              sync.Mutex
+		codingRound     int
+		extraReviewCall int
+	)
+	mockLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		sys := ""
+		for _, m := range req.Messages {
+			if m.Role == "system" {
+				sys = m.Content
+			}
+		}
+		var reply string
+		mu.Lock()
+		if strings.Contains(sys, "自动代码评审专家") {
+			extraReviewCall++
+			reply = "## 1. 评审结论\n结论：通过。"
+		} else {
+			codingRound++
+			reply = fmt.Sprintf("===FILE: main.go===\npackage main\nfunc round() int { return %d }\n===END_FILE===", codingRound)
+		}
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":    "chatcmpl-dedup",
+			"model": "deepseek-v4.1-flash",
+			"choices": []map[string]any{{
+				"finish_reason": "stop",
+				"message":       map[string]any{"role": "assistant", "content": reply},
+			}},
+			"usage": map[string]any{"total_tokens": 120},
+		})
+	}))
+	defer mockLLM.Close()
+
+	h := newHarness(t)
+	model, err := agentexec.NewChatModel(mockLLM.URL, "test-key", "deepseek-v4.1-flash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.bff.WorkerModel = model
+
+	const pbc, itemID = "pbc-dedup", "US-66"
+	if _, err := h.st.Append(t.Context(), projectsLog, store.FactProjectCreated, "PA", map[string]any{"id": "p-dedup", "name": "复审复用测试"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), unitsLog, store.FactUnitCreated, "PA", store.Unit{ID: pbc, Name: "复审复用单元", Kind: "pbc", Proj: "p-dedup"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), pbc, store.FactItemCreated, "BA", store.Item{
+		ID: itemID, Kind: "Story", Title: "评审拦截与复用", PBC: pbc,
+		Accept: []string{"支持幂等校验"}, Data: []string{"item_log"}, AcceptBy: "BA", ComplyBy: "SA",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), pbc, store.FactArtifactDrafted, "x-fe", domain.Version{
+		T: domain.Code, V: "1.0.1", At: "12-11 18:00", By: "x-fe", Source: "生成", St: domain.StDraft,
+		Files: map[string]string{"main.go": "package main\nfunc round() int { return 0 }\n"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), pbc, store.FactItemBlocked, "ai-reviewer", map[string]any{
+		"id": itemID, "reason": "初始评审拦截构建：需补充幂等判断", "by": "ai-reviewer",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 模拟带内置 SpecReview 的交付流水线：
+	// 第 1 次 running：跑完 test → 内置 SpecReview 返回 changes_requested → Fail-Fast 拦截构建并落 blocked；
+	// 第 2 次 running：跑完 test → 内置 SpecReview 返回 pass → 跑完 build → 落 waiting。
+	stopSim := make(chan struct{})
+	go func() {
+		lastSeq := 0
+		simRound := 0
+		for {
+			select {
+			case <-stopSim:
+				return
+			case <-time.After(15 * time.Millisecond):
+				facts, err := h.st.Load(context.Background(), pbc)
+				if err != nil {
+					continue
+				}
+				v, err := store.Project(pbc, facts)
+				if err != nil || v.Seq == lastSeq {
+					continue
+				}
+				lastSeq = v.Seq
+				if it := v.Items[itemID]; it != nil && it.Run == "running" {
+					simRound++
+					for i, k := range []string{"artifacts", "converge", "commit", "test"} {
+						_, _ = h.st.Append(context.Background(), pbc, store.FactItemStepDone, "i3-pipeline", map[string]any{
+							"id": itemID, "step": i, "k": k, "at": "12-11 18:10",
+						})
+					}
+					if simRound == 1 {
+						_, _ = h.st.Append(context.Background(), pbc, store.FactItemNote, "ai:deepseek-v4.1-flash", store.ItemNote{
+							ID: itemID, Kind: "ai", Action: "ai_review", Stage: "review", Model: "deepseek-v4.1-flash",
+							Text: "## 1. 评审结论\n结论：需修改。仍缺边界检查。\n<!-- i3-review-json {\"verdict\":\"changes_requested\",\"summary\":\"仍缺边界检查\"} -->",
+						})
+						_, _ = h.st.Append(context.Background(), pbc, store.FactItemStepDone, "i3-pipeline", map[string]any{
+							"id": itemID, "step": 4, "k": "review", "st": "blocked", "at": "12-11 18:11",
+						})
+						_, _ = h.st.Append(context.Background(), pbc, store.FactItemBlocked, "ai-reviewer", map[string]any{
+							"id": itemID, "reason": "AI 代码评审未通过（需修改），已拦截构建产物：仍缺边界检查", "by": "ai-reviewer",
+						})
+					} else {
+						_, _ = h.st.Append(context.Background(), pbc, store.FactItemNote, "ai:deepseek-v4.1-flash", store.ItemNote{
+							ID: itemID, Kind: "ai", Action: "ai_review", Stage: "review", Model: "deepseek-v4.1-flash",
+							Text: "## 1. 评审结论\n结论：通过（可进入构建产物与 AT 验收打 tag）。\n<!-- i3-review-json {\"verdict\":\"pass\",\"summary\":\"第2轮整改复审通过\"} -->",
+						})
+						_, _ = h.st.Append(context.Background(), pbc, store.FactItemStepDone, "i3-pipeline", map[string]any{
+							"id": itemID, "step": 4, "k": "review", "st": "done", "at": "12-11 18:12",
+						})
+						_, _ = h.st.Append(context.Background(), pbc, store.FactItemStepDone, "i3-pipeline", map[string]any{
+							"id": itemID, "step": 5, "k": "build", "at": "12-11 18:13",
+						})
+						_, _ = h.st.Append(context.Background(), pbc, store.FactItemWaiting, "i3-pipeline", map[string]any{
+							"id": itemID,
+						})
+					}
+				}
+			}
+		}
+	}()
+	defer close(stopSim)
+
+	doneCh := make(chan struct {
+		verdict string
+		rounds  int
+		err     error
+	}, 1)
+	onAIReworkDone = func(_, _, finalVerdict string, rounds int, err error) {
+		doneCh <- struct {
+			verdict string
+			rounds  int
+			err     error
+		}{finalVerdict, rounds, err}
+	}
+
+	resp, _ := h.do(t, http.MethodPost, "/api/items/"+itemID+"/assist?pbc="+pbc, map[string]any{
+		"action": "ai_rework",
+	}, RoleBA)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("ai_rework failed: %d", resp.StatusCode)
+	}
+
+	select {
+	case res := <-doneCh:
+		if res.err != nil || res.verdict != "pass" || res.rounds != 2 {
+			t.Fatalf("期望 2 轮闭环通过且复用内置评审，实际 verdict=%q rounds=%d err=%v", res.verdict, res.rounds, res.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("等待自治整改闭环超时")
+	}
+
+	mu.Lock()
+	gotExtra := extraReviewCall
+	gotCoding := codingRound
+	mu.Unlock()
+	if gotExtra != 0 {
+		t.Fatalf("交付流水线已产出最新 SpecReview 时不应重复调用 runAIReviewCtx，实际额外调用 %d 次", gotExtra)
+	}
+	if gotCoding != 2 {
+		t.Fatalf("应完成 2 轮代码整改，实际 %d 轮", gotCoding)
+	}
+}

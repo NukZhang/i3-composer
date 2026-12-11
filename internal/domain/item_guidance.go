@@ -710,7 +710,7 @@ func buildPendingDecision(in ItemGuidanceInput, suggestions ItemAdmitSuggestions
 		}
 	}
 
-	// 0b. AI 代码评审正在后台运行（工作流第 6/7 步自动评审或手动重新评审）
+	// 0b. AI 代码评审正在后台运行（工作流第 5/7 步自动评审或手动重新评审）
 	if in.ReviewRunning {
 		stage := strings.TrimSpace(in.ReviewStage)
 		if stage == "" {
@@ -890,7 +890,37 @@ func buildPendingDecision(in ItemGuidanceInput, suggestions ItemAdmitSuggestions
 		}
 	}
 
-	// 5. 尚未开始（或失败/受阻）且入口准入未通过：引导补齐后一次点击即可直接发起
+	// 5. 已由代码评审拦截构建或交回研发整改（#IL1Y69 / #IL28MS）：优先于准入检查展示整改主动作，避免已跑过测试/评审的阻塞项被误判为待准入
+	if in.Run == "blocked" && (in.ReworkCount > 0 || (in.ReviewVerdict == "changes_requested" && !in.ReviewStale)) {
+		reason := strings.TrimSpace(in.ReviewSummary)
+		if reason == "" {
+			reason = strings.TrimSpace(in.ReworkReason)
+		}
+		if reason == "" {
+			reason = strings.TrimSpace(in.Blocked)
+		}
+		if reason == "" {
+			reason = "AI 代码评审发现阻塞缺陷，已拦截构建产物等待整改修复，点击下方按钮可由 AI 研发自动改代码并重新复审。"
+		}
+		title := "AI 代码评审未通过，已拦截构建，待整改修复"
+		if in.ReworkCount > 0 {
+			title = fmt.Sprintf("已交回研发整改（第 %d 轮），可由 AI 研发自动改代码并重新复审", in.ReworkCount)
+		}
+		return &ItemPendingDecision{
+			Kind:    "rework_pending",
+			Level:   "L2",
+			Stage:   "Implement 测试",
+			Title:   title,
+			Summary: reason,
+			Actions: []ItemDecisionAction{
+				{Key: "ai_rework", Label: "立即让 AI 研发自动整改并复审", Primary: true},
+				{Key: "open_code", Label: "去源码页人工修改"},
+				{Key: "run", Label: "手动重跑交付"},
+			},
+		}
+	}
+
+	// 6. 尚未开始（或失败/受阻）且入口准入未通过：引导补齐后一次点击即可直接发起
 	if (in.Run == "" || in.Run == "idea" || in.Run == "failed" || in.Run == "blocked") && !in.Admit.Pass {
 		reasons := make([]string, 0, len(in.Admit.Reasons))
 		for _, r := range in.Admit.Reasons {
@@ -914,28 +944,7 @@ func buildPendingDecision(in ItemGuidanceInput, suggestions ItemAdmitSuggestions
 		}
 	}
 
-	// 6. 已由代码评审交回研发整改（#IL1Y69），或本轮运行受阻/失败
-	if in.Run == "blocked" && in.ReworkCount > 0 {
-		reason := strings.TrimSpace(in.ReworkReason)
-		if reason == "" {
-			reason = strings.TrimSpace(in.Blocked)
-		}
-		if reason == "" {
-			reason = "已根据 AI 代码评审意见交回研发整改，修改源码保存草稿后请重新发起交付执行。"
-		}
-		return &ItemPendingDecision{
-			Kind:    "rework_pending",
-			Level:   "L2",
-			Stage:   "Implement 测试",
-			Title:   fmt.Sprintf("已交回研发整改（第 %d 轮），可由 AI 研发自动改代码并重新复审", in.ReworkCount),
-			Summary: reason,
-			Actions: []ItemDecisionAction{
-				{Key: "ai_rework", Label: "立即让 AI 研发自动整改并复审", Primary: true},
-				{Key: "open_code", Label: "去源码页人工修改"},
-				{Key: "run", Label: "手动重跑交付"},
-			},
-		}
-	}
+	// 7. 本轮运行受阻或失败
 	if in.Run == "blocked" || in.Run == "failed" {
 		reason := strings.TrimSpace(in.Failed)
 		if in.Run == "blocked" && strings.TrimSpace(in.Blocked) != "" {
@@ -1067,6 +1076,8 @@ func buildGuidancePipeline(in ItemGuidanceInput, decision *ItemPendingDecision) 
 		implSt, implSum = "running", sum
 	case in.WaitingForTag && in.ReviewVerdict == "changes_requested" && !in.ReviewStale:
 		implSt, implSum = "blocked", "AI 评审需修改 · 需交回研发"
+	case in.Run == "blocked" && in.ReviewVerdict == "changes_requested" && !in.ReviewStale:
+		implSt, implSum = "blocked", "AI 评审未通过 · 已拦截构建"
 	case in.Run == "blocked" && in.ReworkCount > 0:
 		implSt, implSum = "blocked", fmt.Sprintf("第 %d 轮整改中 · 待 AI/研发修复", in.ReworkCount)
 	case in.WaitingForTag && in.ReviewStale && in.ReworkCount > 0:

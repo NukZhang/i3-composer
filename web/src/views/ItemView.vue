@@ -368,7 +368,14 @@ const reviewBusy = ref(false);
 const reviewRunning = computed(() => !!(scopedDetail.value?.reviewRunning || guidance.value?.reviewRunning));
 const reviewStage = computed(() => scopedDetail.value?.reviewStage || guidance.value?.reviewStage || '');
 const reviewStep = computed(() => (item.value?.steps || []).find((st) => st.k === 'review') || null);
+const buildStep = computed(() => (item.value?.steps || []).find((st) => st.k === 'build') || null);
 const reviewStepDoing = computed(() => reviewRunning.value || reviewBusy.value || reviewStep.value?.st === 'doing');
+const reviewBlockedBeforeBuild = computed(() => (
+  !reworkRunning.value
+  && !reviewStepDoing.value
+  && (reviewStep.value?.st === 'blocked' || reviewStep.value?.st === 'warn')
+  && buildStep.value?.st === 'todo'
+));
 const isItemRunning = computed(() => item.value?.run === 'running' || item.value?.st === 'running');
 const showReviewLoadingCard = computed(() => reviewStepDoing.value || (!latestAIReview.value && isItemRunning.value));
 const reworkCount = computed(() => guidance.value?.reworkCount || 0);
@@ -455,8 +462,9 @@ function stageArtifactTag(stageKey) {
     case 'implement':
       if (reworkRunning.value) return { text: 'AI 整改中', cls: 't-info' };
       if (reviewStepDoing.value) return { text: 'AI 评审中', cls: 't-info' };
+      if (reviewBlockedBeforeBuild.value) return { text: '评审拦截构建', cls: 't-err' };
       if (reviewNeedsRework.value) return { text: '需修改', cls: 't-err' };
-      if (pendingDecision.value?.kind === 'rework_pending') return { text: `第${reworkCount.value}轮整改`, cls: 't-warn' };
+      if (pendingDecision.value?.kind === 'rework_pending') return { text: reworkCount.value > 0 ? `第${reworkCount.value}轮整改` : '评审拦截', cls: 't-warn' };
       if (pendingDecision.value?.kind === 'review_recheck') return { text: '待复审', cls: 't-warn' };
       if (latestAIReview.value && reviewVerdict.value === 'pass' && !reviewStale.value) return { text: '评审通过', cls: 't-ok' };
       if (latestAIReview.value) return { text: 'review.md', cls: 't-gray' };
@@ -1028,8 +1036,13 @@ function stepDesc(st) {
   const state = effectiveStepState(st);
   if (st?.k === 'review') {
     if (state === 'doing') return reviewStage.value || '正在查证源码、架构与单测证据…';
-    if (state === 'blocked' || state === 'warn') return reviewSummary.value || '评审结论需修改，待整改复审';
+    if (state === 'blocked' || state === 'warn') {
+      return reviewSummary.value || (reviewBlockedBeforeBuild.value ? 'AI 代码评审未通过，已拦截构建，待整改修复' : '评审结论需修改，待整改复审');
+    }
     if (state === 'skipped') return '未生成 review.md';
+  }
+  if (st?.k === 'build' && state === 'todo' && reviewBlockedBeforeBuild.value) {
+    return 'AI 代码评审未通过已拦截构建，待整改修复后执行';
   }
   return st?.d || (state === 'done' ? '已完成' : '等待推进');
 }
@@ -1913,7 +1926,7 @@ function openItemSuperAgent() {
             </div>
             <div v-if="status?.reason" class="small" style="color:var(--err-2); margin-bottom: 8px">{{ status.reason }}</div>
 
-            <!-- 紧凑横向 7 格执行进度条（#IL289Z 含第 6/7 步 AI 代码评审） -->
+            <!-- 紧凑横向 7 格执行进度条（#IL28MS：第 5/7 步 AI 代码评审 → 第 6/7 步 构建产物 → 第 7/7 步 打 tag 进池） -->
             <div
               class="exec-steps-grid"
               :style="{ '--exec-cols': Math.min(Math.max((item.steps || []).length, 1), 7) }"
@@ -2048,8 +2061,10 @@ function openItemSuperAgent() {
             >
               <div class="rework-head">
                 <div>
-                  <div><b>已交回研发整改（第 {{ reworkCount }} 轮）</b></div>
-                  <div class="small muted" style="margin-top: 2px">{{ reworkReason || item.blocked || '等待 AI 研发自动修改代码并重跑复审。' }}</div>
+                  <div v-if="reviewBlockedBeforeBuild"><b>AI 代码评审未通过，已拦截构建，待整改修复</b></div>
+                  <div v-else-if="reworkCount > 0"><b>已交回研发整改（第 {{ reworkCount }} 轮）</b></div>
+                  <div v-else><b>AI 代码评审未通过，待整改修复</b></div>
+                  <div class="small muted" style="margin-top: 2px">{{ reworkReason || reviewSummary || item.blocked || '等待 AI 研发自动修改代码并重跑复审。' }}</div>
                 </div>
                 <div class="row wrap" style="gap: 6px; flex-shrink: 0">
                   <button
@@ -2227,12 +2242,13 @@ function openItemSuperAgent() {
 
             <div class="verify-summary-box" :class="'step5-phase-' + step5Gate.phase" data-testid="step5-verify-box">
               <div
-                v-if="reviewNeedsRework"
+                v-if="reviewNeedsRework || reviewBlockedBeforeBuild"
                 class="inline-callout err"
                 style="margin-bottom: 10px"
               >
-                <span>当前 AI 代码评审结论为「需修改」（{{ reviewSummary || '存在未解决的阻塞项' }}），请先返回 STEP 4 交回研发整改并复审通过后再打 tag。</span>
-                <button type="button" class="btn small primary step5-cta-primary" @click="selectStep('implement')">返回 STEP 4 交回研发整改</button>
+                <span v-if="reviewBlockedBeforeBuild">AI 代码评审未通过，已拦截构建（{{ reviewSummary || '存在未解决的阻塞项' }}），请先返回 STEP 4 让 AI 研发自动整改并复审通过，待构建产物完成后再打 tag。</span>
+                <span v-else>当前 AI 代码评审结论为「需修改」（{{ reviewSummary || '存在未解决的阻塞项' }}），请先返回 STEP 4 交回研发整改并复审通过后再打 tag。</span>
+                <button type="button" class="btn small primary step5-cta-primary" @click="selectStep('implement')">返回 STEP 4 整改复审</button>
               </div>
               <div class="step5-summary-copy">
                 <template v-if="step5Gate.phase === 'tagged'">
@@ -2240,10 +2256,13 @@ function openItemSuperAgent() {
                 </template>
                 <template v-else-if="step5Gate.phase === 'ready'">
                   <template v-if="repair">机器修复已完成，请前往验证页重验 <b>{{ repair.check }}</b> 并确认打 tag。</template>
-                  <template v-else>机器五步（生成、收敛、提交、测试、构建）已全部完成，请前往验证页验收并打 tag 进发布池。</template>
+                  <template v-else>自动化链路（生成、收敛、提交、测试、AI 代码评审、构建）已全部完成，请前往验证页验收并打 tag 进发布池。</template>
+                </template>
+                <template v-else-if="reviewBlockedBeforeBuild">
+                  AI 代码评审未通过，已拦截构建，待整改修复并复审通过后继续构建产物与打 tag。
                 </template>
                 <template v-else>
-                  完成机器五步构建与测试后，将解锁验证页人工验收与打 tag 固化动作。
+                  完成测试、AI 代码评审与构建产物后，将解锁验证页人工验收与打 tag 固化动作。
                 </template>
               </div>
 

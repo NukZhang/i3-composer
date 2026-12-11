@@ -2,6 +2,7 @@ package bff
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -786,6 +787,7 @@ func (s *Server) startOrdinaryItemDelivery(ctx context.Context, pbc, itemID, act
 	in := wf.Input{
 		ItemID: it.ID, PBC: it.PBC, Title: it.Title, Type: it.Type, Env: it.Env, Mode: it.Mode,
 		Ledger: s.Log.Prefix(), Unit: &wf.UnitInfo{ID: it.PBC, Name: it.PBC, Kind: string(domain.KindPBC)},
+		RunSpecStages: it.Repair == nil,
 	}
 	for _, u := range units.Units {
 		if u.ID == in.PBC {
@@ -1055,8 +1057,8 @@ func (s *Server) runAutonomousAIReworkLoop(pbc, itemID, actor, userInstructions 
 		})
 		s.publish(pbc, "artifact.drafted", map[string]any{"t": domain.Code, "v": nextV})
 
-		// 3) 自动重新发起真实交付流水线（提交 → 测试 → 构建 Fat JAR + digest → GitLab 同步）
-		s.setReworkStage(pbc, itemID, fmt.Sprintf("第 %d 轮：已落码 CODE %s，交付流水线构建测试中…", round, nextV))
+		// 3) 自动重新发起真实交付流水线（提交 → 测试 → AI 代码评审 → 构建产物 + digest → GitLab 同步）
+		s.setReworkStage(pbc, itemID, fmt.Sprintf("第 %d 轮：已落码 CODE %s，交付流水线测试与 AI 评审中…", round, nextV))
 		inst, err := s.startOrdinaryItemDelivery(ctx, pbc, itemID, actor)
 		if err != nil {
 			finalErr = err
@@ -1069,7 +1071,7 @@ func (s *Server) runAutonomousAIReworkLoop(pbc, itemID, actor, userInstructions 
 		}
 		slog.Info("AI 研发自动整改已启动交付流水线", "unit", pbc, "item", itemID, "round", round, "code", nextV, "instance", inst)
 
-		// 4) 等待交付流水线跑完
+		// 4) 等待交付流水线跑完（#IL28MS：流水线已在测试后、构建前内置 AI 代码评审门禁）
 		finishedItem, err := s.waitForItemDeliveryDone(ctx, pbc, itemID)
 		if err != nil {
 			finalErr = err
@@ -1079,7 +1081,20 @@ func (s *Server) runAutonomousAIReworkLoop(pbc, itemID, actor, userInstructions 
 			})
 			return
 		}
-		if finishedItem.Run != "waiting" && finishedItem.Run != "verified" {
+		// 核查本轮交付是否已产出最新 SpecReview 结论，避免重复跑两次 AI 代码评审，
+		// 并在评审 Fail-Fast 拦截构建（run=blocked）时直接承接结论进入下一轮自动整改（#IL28MS）。
+		var (
+			verdict        string
+			summary        string
+			hasFreshReview bool
+			alreadyBlocked bool
+		)
+		if postFacts, lerr := s.Log.Load(ctx, pbc); lerr == nil {
+			verdict, summary, hasFreshReview = freshReviewAfterLatestRun(itemID, postFacts)
+		}
+		if finishedItem.Run == "blocked" && hasFreshReview && verdict == "changes_requested" {
+			alreadyBlocked = true
+		} else if finishedItem.Run != "waiting" && finishedItem.Run != "verified" {
 			finalErr = fmt.Errorf("交付流水线未通过（run=%s, blocked=%s, failed=%s）", finishedItem.Run, finishedItem.Blocked, finishedItem.Failed)
 			_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
 				ID: itemID, Kind: "system", Action: "ai_rework_error", Stage: "implement",
@@ -1089,17 +1104,19 @@ func (s *Server) runAutonomousAIReworkLoop(pbc, itemID, actor, userInstructions 
 			return
 		}
 
-		// 5) 交付流水线跑完后自动发起新一轮 AI 代码复审
-		s.setReworkStage(pbc, itemID, fmt.Sprintf("第 %d 轮交付完成，正在自动执行 AI 代码复审…", round))
-		verdict, summary, err := s.runAIReviewCtx(ctx, pbc, itemID)
-		if err != nil {
-			finalErr = err
-			_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
-				ID: itemID, Kind: "system", Action: "ai_rework_error", Stage: "review",
-				Text: fmt.Sprintf("第 %d 轮交付已完成，但自动 AI 代码复审失败：%v（可点击「立即 AI 代码复审」重试）", round, err),
-				By:   "system",
-			})
-			return
+		// 5) 复用交付流水线刚产出的最新 AI 评审结论；若本轮流水线未执行评审（或被跳过），再补调 runAIReviewCtx
+		if !hasFreshReview {
+			s.setReworkStage(pbc, itemID, fmt.Sprintf("第 %d 轮交付完成，正在自动执行 AI 代码复审…", round))
+			verdict, summary, err = s.runAIReviewCtx(ctx, pbc, itemID)
+			if err != nil {
+				finalErr = err
+				_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
+					ID: itemID, Kind: "system", Action: "ai_rework_error", Stage: "review",
+					Text: fmt.Sprintf("第 %d 轮交付已完成，但自动 AI 代码复审失败：%v（可点击「立即 AI 代码复审」重试）", round, err),
+					By:   "system",
+				})
+				return
+			}
 		}
 		finalVerdict = verdict
 		s.triggerDefaultGitLabSpecSync(pbc, itemID, actor, fmt.Sprintf("ai_rework_r%d", round))
@@ -1137,12 +1154,14 @@ func (s *Server) runAutonomousAIReworkLoop(pbc, itemID, actor, userInstructions 
 				Text: fmt.Sprintf("第 %d 轮 AI 复审仍提示需修改（%s），系统自动进入第 %d/%d 轮 AI 研发整改…", round, summary, round+1, maxAutoReworkRounds),
 				By:   "system",
 			})
-			// 落 item.blocked 以便下一轮启动新交付并记录审计轨迹
-			_, _ = s.Log.Append(ctx, pbc, store.FactItemBlocked, "ai-reviewer", map[string]any{
-				"id":     itemID,
-				"reason": fmt.Sprintf("第 %d 轮 AI 复审仍需修改，自动进入第 %d 轮整改：%s", round, round+1, summary),
-				"by":     "ai-reviewer",
-			})
+			// 若交付流水线尚未将工作项标为 blocked（如非内置评审的补审路径），补落 item.blocked 以便下一轮启动新交付并记录审计轨迹
+			if !alreadyBlocked {
+				_, _ = s.Log.Append(ctx, pbc, store.FactItemBlocked, "ai-reviewer", map[string]any{
+					"id":     itemID,
+					"reason": fmt.Sprintf("第 %d 轮 AI 复审仍需修改，自动进入第 %d 轮整改：%s", round, round+1, summary),
+					"by":     "ai-reviewer",
+				})
+			}
 			continue
 		}
 
@@ -1152,4 +1171,28 @@ func (s *Server) runAutonomousAIReworkLoop(pbc, itemID, actor, userInstructions 
 			By:   "system",
 		})
 	}
+}
+
+// freshReviewAfterLatestRun 检查最近一次 item.run.started 之后是否已产出该工作项的 ai_review 结论（#IL28MS）。
+// 命中时直接复用交付流水线内置 SpecReview 产出的 verdict/summary，避免 AI 整改闭环重复调用两次评审模型。
+func freshReviewAfterLatestRun(itemID string, facts []store.Fact) (verdict, summary string, ok bool) {
+	for i := len(facts) - 1; i >= 0; i-- {
+		f := facts[i]
+		switch f.Type {
+		case store.FactItemRunStarted:
+			var p struct {
+				ID string `json:"id"`
+			}
+			if json.Unmarshal(f.Payload, &p) == nil && p.ID == itemID {
+				return "", "", false
+			}
+		case store.FactItemNote:
+			var n store.ItemNote
+			if json.Unmarshal(f.Payload, &n) == nil && n.ID == itemID && n.Action == "ai_review" && strings.TrimSpace(n.Text) != "" {
+				v, s := domain.ParseAIReviewVerdict(n.Text)
+				return v, s, true
+			}
+		}
+	}
+	return "", "", false
 }

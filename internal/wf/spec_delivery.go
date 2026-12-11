@@ -257,7 +257,7 @@ func (a *Activities) generateSpecArtifacts(ctx context.Context, in StepInput, v 
 		batch = append(batch, store.PendingFact{Type: store.FactArtifactDrafted, Payload: ver})
 	}
 	batch = append(batch, store.PendingFact{Type: store.FactItemStepDone,
-		Payload: map[string]any{"id": in.ItemID, "step": in.Step, "at": stamp()}})
+		Payload: map[string]any{"id": in.ItemID, "step": in.Step, "k": "artifacts", "at": stamp()}})
 	state := *prior
 	state.Tree, state.Revision, state.Coding = tree, state.Revision+1, coding
 	if prior.CodeChange != nil {

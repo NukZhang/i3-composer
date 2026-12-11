@@ -1862,3 +1862,57 @@ func TestBuildRepoSymbolOutlineAndTailWindowFallback(t *testing.T) {
 		t.Fatalf("降级模式 extractRelevantCodeExcerpt 应越过前段泛词命中尾部 renderEmpty，实际：\n%s", excerpt)
 	}
 }
+
+func TestReviewPromptAndContextCalibratedBeforeBuild(t *testing.T) {
+	// 1) 三种技术栈评审提示词均须明确告知当前位于「测试之后、构建产物之前」，严禁因尚无构建产物 digest 判需修改或判不了。
+	for _, stack := range []string{unitStackGo, unitStackJavaVue, unitStackTypeScript} {
+		inst := aiReviewInstructionFor(stack)
+		for _, want := range []string{"测试之后、构建产物之前", "严禁", "digest"} {
+			if !strings.Contains(inst, want) {
+				t.Fatalf("技术栈 %s 评审提示词缺少 %q", stack, want)
+			}
+		}
+	}
+
+	// 2) buildItemCodeReviewContext 在当前 commit 尚未执行 Build（Digest == ""）时，应显式说明流程顺序，防止误判。
+	s := &Server{}
+	ledger := &itemStatusLedger{
+		view: &store.View{
+			PBC: "u-prebuild",
+			Commits: []domain.Commit{{
+				No:     "1.0.1",
+				Tree:   map[domain.Artifact]string{domain.Code: "1.0.1"},
+				Digest: "", // 第 5/7 步评审时尚未执行第 6/7 步构建产物
+			}},
+			Test: &store.TestResult{
+				Commit: "1.0.1", Pass: 8, Total: 8, Sandbox: "go-test", Scope: "business",
+			},
+			Versions: map[domain.Artifact][]domain.Version{
+				domain.Code: {{T: domain.Code, V: "1.0.1", St: domain.StAccepted, Files: map[string]string{"main.go": "package main\nfunc main(){}\n"}}},
+			},
+		},
+	}
+	it := &store.Item{ID: "US-08", Kind: "Story", Title: "构建前评审证据校准", PBC: "u-prebuild"}
+	ctxText := s.buildItemCodeReviewContext(ledger, it)
+	for _, want := range []string{
+		"测试之后、构建产物之前",
+		"尚未执行构建产物",
+		"严禁因此判需修改或判不了",
+		"通过=8/8",
+	} {
+		if !strings.Contains(ctxText, want) {
+			t.Fatalf("buildItemCodeReviewContext 缺少 %q，实际：\n%s", want, ctxText)
+		}
+	}
+
+	// 3) get_test_evidence 工具回包同步携带 pipelineStage 与 stageNote。
+	evJSON, err := reviewGetTestEvidence(ledger.view.Test)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"after_test_before_build", "测试之后、构建产物之前", "严禁因此判需修改或判不了"} {
+		if !strings.Contains(evJSON, want) {
+			t.Fatalf("reviewGetTestEvidence 缺少 %q，实际：%s", want, evJSON)
+		}
+	}
+}

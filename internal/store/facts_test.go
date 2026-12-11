@@ -716,9 +716,12 @@ func TestScaffoldVerifiedWaitsForTag(t *testing.T) {
 	if it.Run != "waiting" || it.Step != last || last != 6 {
 		t.Fatalf("脚手架五步跑完应等打 tag（run=waiting、step=6），实际 run=%s st=%s step=%d steps=%d", it.Run, it.St, it.Step, len(it.Steps))
 	}
-	// 无 review 报告的历史脚手架项，review 步平滑推导为 skipped。
-	if it.Steps[5].K != "review" || it.Steps[5].St != "skipped" {
-		t.Fatalf("无评审报告时 review 步应为 skipped：%+v", it.Steps[5])
+	// 无 review 报告的历史脚手架项，review 步（下标 4）平滑推导为 skipped，build 步（下标 5）保持 done。
+	if it.Steps[4].K != "review" || it.Steps[4].St != "skipped" {
+		t.Fatalf("无评审报告时 review 步应为 skipped：%+v", it.Steps[4])
+	}
+	if it.Steps[5].K != "build" || it.Steps[5].St != "done" {
+		t.Fatalf("历史 step=4 构建完成事实应映射到 build=done：%+v", it.Steps[5])
 	}
 	// 打标签本身还没做：最后一步（tag）不能是 done，否则页面上会显示打完 tag 了。
 	if it.Steps[last].St == "done" {

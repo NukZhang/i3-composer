@@ -2,6 +2,7 @@ package wf
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -273,41 +274,80 @@ func (a *Activities) SpecPlan(ctx context.Context, in StepInput) (StepResult, er
 	return StepResult{OK: true, Step: in.Step, Detail: "plan.md 已生成"}, nil
 }
 
-// SpecReview 执行构建后、Verified 前的第 6/7 步「AI 代码评审」（#IL2326 / #IL289Z）：
-//   - 进入本活动前，Build 的 item.step.done(step=4) 已将链路推进至第 6/7 步 review(doing)；
-//   - 仅在配置了 SpecKitRunner 时执行模型查证；根据评审结论落 item.step.done(k="review", st="done"|"blocked"|"skipped")；
-//   - 超时或模型不可用时落系统说明 note 并记为 skipped，推进至第 7/7 步「打 tag 进池」，绝不阻断 ActVerified 收口。
+// SpecReview 执行测试后、构建产物前的第 5/7 步「AI 代码评审」（#IL2326 / #IL289Z / #IL28MS）：
+//   - 进入本活动前，Test 的 item.step.done(step=3, k="test") 已将链路推进至第 5/7 步 review(doing)；
+//   - 仅在配置了 SpecKitRunner 时执行模型查证；根据评审结论落 item.step.done(step=4, k="review", st="done"|"blocked"|"skipped")；
+//   - 若结论为 changes_requested（存在确凿阻塞缺陷），将 review 步记为 blocked 并返回 OK=false，
+//     由 Delivery Fail-Fast 拦截并跳过后续 Build（不浪费产物/镜像构建开销），等待整改复审；
+//   - 若模型不可用、超时或结论为 pass / needs_verification，记为 skipped / done 并返回 OK=true，立即推进至第 6/7 步 Build。
 func (a *Activities) SpecReview(ctx context.Context, in StepInput) (StepResult, error) {
 	log := a.logOf(in.Input)
+	step := in.Step
+	if step <= 0 {
+		step = 4
+	}
+	reviewBlockDetail := func(summary string) string {
+		s := strings.TrimSpace(summary)
+		if s == "" {
+			return "AI 代码评审未通过（需修改），已拦截构建产物，待整改修复"
+		}
+		return "AI 代码评审未通过（需修改），已拦截构建产物：" + s
+	}
 	recordReviewStep := func(st string) {
-		p := map[string]any{"id": in.ItemID, "step": 5, "k": "review", "st": st, "at": stamp()}
+		p := map[string]any{"id": in.ItemID, "step": step, "k": "review", "st": st, "at": stamp()}
 		_, _ = log.AppendOp(ctx, in.PBC, in.OpID+"/done", store.FactItemStepDone, "i3-pipeline", p)
 		a.publish(ctx, TopicItemChanged, map[string]any{
-			"pbc": in.PBC, "item": in.ItemID, "kind": "step", "step": 5, "k": "review", "st": st,
+			"pbc": in.PBC, "item": in.ItemID, "kind": "step", "step": step, "k": "review", "st": st,
 		})
 	}
 	if a.D.SpecKit == nil {
 		recordReviewStep("skipped")
-		return StepResult{OK: true, Step: in.Step, Detail: "未配置 AI 评审执行器，跳过"}, nil
+		return StepResult{OK: true, Step: step, Detail: "未配置 AI 评审执行器，跳过并继续构建产物"}, nil
 	}
 	facts, err := log.Load(ctx, in.PBC)
 	if err != nil {
-		return StepResult{OK: true, Step: in.Step, Detail: "读取账本失败，跳过可选 AI 评审"}, nil
+		return StepResult{OK: true, Step: step, Detail: "读取账本失败，跳过可选 AI 评审"}, nil
 	}
 	if store.HasOp(facts, in.OpID) {
+		// 幂等重放：严格按已落账的那条评审事实还原返回结论（避免 changes_requested 重放时误放行 Build）。
+		for i := len(facts) - 1; i >= 0; i-- {
+			if facts[i].OpID != in.OpID || facts[i].Type != store.FactItemNote {
+				continue
+			}
+			var recorded store.ItemNote
+			if json.Unmarshal(facts[i].Payload, &recorded) == nil {
+				if recorded.Action == "ai_review_skipped" {
+					if !store.HasOp(facts, in.OpID+"/done") {
+						recordReviewStep("skipped")
+					}
+					return StepResult{OK: true, Step: step, Detail: "AI 评审已跳过（幂等）"}, nil
+				}
+				if recorded.Action == "ai_review" {
+					verdict, summary := domain.ParseAIReviewVerdict(recorded.Text)
+					if verdict == "changes_requested" {
+						if !store.HasOp(facts, in.OpID+"/done") {
+							recordReviewStep("blocked")
+						}
+						return StepResult{OK: false, Step: step, Detail: reviewBlockDetail(summary)}, nil
+					}
+				}
+			}
+			break
+		}
 		if !store.HasOp(facts, in.OpID+"/done") {
 			recordReviewStep("done")
 		}
-		return StepResult{OK: true, Step: in.Step, Detail: "AI 评审已落账（幂等跳过）"}, nil
+		return StepResult{OK: true, Step: step, Detail: "AI 评审已落账（幂等跳过）"}, nil
 	}
 	v, err := store.Project(in.PBC, facts)
 	if err != nil || v.Items[in.ItemID] == nil {
-		return StepResult{OK: true, Step: in.Step, Detail: "跳过可选 AI 评审"}, nil
+		return StepResult{OK: true, Step: step, Detail: "跳过可选 AI 评审"}, nil
 	}
 
-	// 进入 AI 评审阶段立即广播变更，通知前端刷新为第 6/7 步「AI 代码评审」进行中。
+	// 进入 AI 评审阶段立即广播变更，通知前端刷新为第 5/7 步「AI 代码评审」进行中（st: "doing"）。
 	a.publish(ctx, TopicItemChanged, map[string]any{
-		"pbc": in.PBC, "item": in.ItemID, "kind": "spec", "stage": "review", "action": "ai_review_started",
+		"pbc": in.PBC, "item": in.ItemID, "kind": "step", "stage": "review",
+		"step": step, "k": "review", "st": "doing", "action": "ai_review_started",
 	})
 
 	rctx, cancel := context.WithTimeout(ctx, SpecKitReviewTimeout)
@@ -324,28 +364,34 @@ func (a *Activities) SpecReview(ctx context.Context, in StepInput) (StepResult, 
 			Kind:   "system",
 			Action: "ai_review_skipped",
 			Stage:  "review",
-			Text:   fmt.Sprintf("直通自动 AI 代码评审未执行（%s），已按非阻断策略继续推进至待打 tag，可在 STEP 4 手动触发 AI 代码评审。", reason),
+			Text:   fmt.Sprintf("直通自动 AI 代码评审未执行（%s），已按非阻断策略继续推进至构建产物与待打 tag，可在 STEP 4 手动触发 AI 代码评审。", reason),
 			By:     "i3-pipeline",
 		}
 		_, _ = log.AppendOp(ctx, in.PBC, in.OpID, store.FactItemNote, "i3-pipeline", warnNote)
 		recordReviewStep("skipped")
-		return StepResult{OK: true, Step: in.Step, Detail: "AI 评审已跳过（不阻断收口）"}, nil
+		return StepResult{OK: true, Step: step, Detail: "AI 评审已跳过，继续构建产物"}, nil
 	}
 
 	note := buildSpecStageNote(in.ItemID, "ai_review", "review", out)
 	if _, err := log.AppendOp(ctx, in.PBC, in.OpID, store.FactItemNote, specStageActor(note), note); err != nil {
 		recordReviewStep("skipped")
-		return StepResult{OK: true, Step: in.Step, Detail: "AI 评审落账异常（不阻断收口）"}, nil
+		return StepResult{OK: true, Step: step, Detail: "AI 评审落账异常，继续构建产物"}, nil
 	}
-	reviewStepSt := "done"
-	if verdict, _ := domain.ParseAIReviewVerdict(out.Text); verdict == "changes_requested" {
-		reviewStepSt = "blocked"
+	verdict, summary := domain.ParseAIReviewVerdict(out.Text)
+	if verdict == "changes_requested" {
+		recordReviewStep("blocked")
+		a.publish(ctx, TopicItemChanged, map[string]any{
+			"pbc": in.PBC, "item": in.ItemID, "kind": "spec", "stage": "review",
+			"step": step, "k": "review", "st": "blocked", "action": "ai_review", "verdict": verdict,
+		})
+		return StepResult{OK: false, Step: step, Detail: reviewBlockDetail(summary)}, nil
 	}
-	recordReviewStep(reviewStepSt)
+	recordReviewStep("done")
 	a.publish(ctx, TopicItemChanged, map[string]any{
-		"pbc": in.PBC, "item": in.ItemID, "kind": "spec", "stage": "review", "action": "ai_review",
+		"pbc": in.PBC, "item": in.ItemID, "kind": "spec", "stage": "review",
+		"step": step, "k": "review", "st": "done", "action": "ai_review", "verdict": verdict,
 	})
-	return StepResult{OK: true, Step: in.Step, Detail: "AI 代码评审报告已生成"}, nil
+	return StepResult{OK: true, Step: step, Detail: "AI 代码评审已通过，进入构建产物"}, nil
 }
 
 func hasExistingSpecNote(notes []store.ItemNote, action string) bool {

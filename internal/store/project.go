@@ -60,7 +60,7 @@ type View struct {
 	// LastRepoSync 是最近一次写入远端 Git 仓库（含默认托管 GitLab）的真实回执。
 	LastRepoSync *RepoSyncRecord `json:"lastRepoSync,omitempty"`
 
-	// 内部重放追踪：用于平滑兼容历史 6 步账本与推导第 6/7 步「AI 代码评审」状态，不序列化。
+	// 内部重放追踪：用于平滑兼容历史 6 步与上一版 7 步账本，并推导第 5/7 步「AI 代码评审」与第 6/7 步「构建产物」状态，不序列化。
 	legacySixStep map[string]bool
 	itemReview    map[string]*itemReviewTrack
 }
@@ -411,10 +411,11 @@ type AdmitInfo struct {
 	At      string   `json:"at,omitempty"`
 }
 
-// StepPlan 是交付链路的固定七步（#IL289Z 将「AI 代码评审」正式纳入 build 与 tag 之间）。
+// StepPlan 是交付链路的固定七步（#IL28MS 按方案 B 调整为 测试 → AI 代码评审 → 构建产物 → 打 tag 进池）。
 //
-// v3.2 起单元只做到「可以交付」：机器跑完前五步并执行第 6 步「AI 代码评审」后停在第 7 步「打 tag」，
-// 打 tag 进「发布编排」池；上哪个环境、和谁一起上，在项目级定。
+// v3.2 起单元只做到「可以交付」：机器跑完前四步后执行第 5 步「AI 代码评审」，
+// 评审通过或跳过后再执行第 6 步「构建产物」并停在第 7 步「打 tag」，
+// 打 tag 进「发布编排」池；评审打回时提前拦截并跳过无效构建产物。
 // 部署不再是单元的一步——它属于发布批次。
 func StepPlan(env string) []Step {
 	return []Step{
@@ -422,14 +423,14 @@ func StepPlan(env string) []Step {
 		{K: "converge", N: "收敛过期", D: "按依赖顺序重算，直到工作区干净", St: "todo"},
 		{K: "commit", N: "原子提交", D: "整棵树落一个版本号，全落或全不落", St: "todo"},
 		{K: "test", N: "测试", D: "单元测试 + 验收用例，全过才放行", St: "todo"},
-		{K: "build", N: "构建产物", D: "产出 digest 写回提交", St: "todo"},
-		{K: "review", N: "AI 代码评审", D: "查证源码、架构与单测证据并产出 review.md", St: "todo"},
+		{K: "review", N: "AI 代码评审", D: "测试通过后查证源码、架构与单测证据并产出 review.md", St: "todo"},
+		{K: "build", N: "构建产物", D: "评审通过后产出 digest 写回提交", St: "todo"},
 		{K: "tag", N: "打 tag 进池", D: "验收全过才打得动；tag 是发布编排唯一认的东西", St: "todo", Human: true},
 	}
 }
 
 func reviewStepTemplate() Step {
-	return Step{K: "review", N: "AI 代码评审", D: "查证源码、架构与单测证据并产出 review.md", St: "todo"}
+	return Step{K: "review", N: "AI 代码评审", D: "测试通过后查证源码、架构与单测证据并产出 review.md", St: "todo"}
 }
 
 func stepIndexByKey(steps []Step, key string) int {
@@ -441,24 +442,49 @@ func stepIndexByKey(steps []Step, key string) int {
 	return -1
 }
 
-// ensureReviewStep 将历史 6 步账本（无 review 步）平滑升级为 7 步，确保 build 与 tag 之间插入 review 步且原 tag 状态与下标不错位。
+// ensureReviewStep 将历史 6 步账本（无 review 步）与上一版 7 步账本（#IL289Z：build 在 review 前）
+// 统一平滑升级为新 7 步顺序（test=3 → review=4 → build=5 → tag=6），保留各步原有状态与时间且 tag 不错位。
+// 返回 true 表示原账本为历史 6 步。
 func ensureReviewStep(it *Item) bool {
-	if it == nil || len(it.Steps) == 0 || stepIndexByKey(it.Steps, "review") >= 0 {
+	if it == nil || len(it.Steps) == 0 {
 		return false
 	}
+	reviewIdx := stepIndexByKey(it.Steps, "review")
+	buildIdx := stepIndexByKey(it.Steps, "build")
 	tagIdx := stepIndexByKey(it.Steps, "tag")
-	if tagIdx < 0 {
-		return false
+	if reviewIdx < 0 {
+		insertAt := buildIdx
+		if insertAt < 0 {
+			insertAt = tagIdx
+		}
+		if insertAt < 0 {
+			return false
+		}
+		upgraded := make([]Step, 0, len(it.Steps)+1)
+		upgraded = append(upgraded, it.Steps[:insertAt]...)
+		upgraded = append(upgraded, reviewStepTemplate())
+		upgraded = append(upgraded, it.Steps[insertAt:]...)
+		it.Steps = upgraded
+		if it.Step >= insertAt {
+			it.Step++
+		}
+		return true
 	}
-	upgraded := make([]Step, 0, len(it.Steps)+1)
-	upgraded = append(upgraded, it.Steps[:tagIdx]...)
-	upgraded = append(upgraded, reviewStepTemplate())
-	upgraded = append(upgraded, it.Steps[tagIdx:]...)
-	it.Steps = upgraded
-	if it.Step >= tagIdx {
-		it.Step++
+	if buildIdx >= 0 && buildIdx < reviewIdx {
+		rev := it.Steps[reviewIdx]
+		reordered := make([]Step, 0, len(it.Steps))
+		for i, st := range it.Steps {
+			if i == reviewIdx {
+				continue
+			}
+			if i == buildIdx {
+				reordered = append(reordered, rev)
+			}
+			reordered = append(reordered, st)
+		}
+		it.Steps = reordered
 	}
-	return true
+	return false
 }
 
 // Project 是真的是纯函数：同样的事实序列，必然得到同样的 View。
@@ -1004,9 +1030,17 @@ func apply(v *View, f Fact) error {
 				if found := stepIndexByKey(it.Steps, p.K); found >= 0 {
 					idx = found
 				}
-			} else if v.legacySixStep[it.ID] && idx >= 5 {
-				// 历史 6 步账本不含 review 步，无 key 的 step>=5 指向原 tag 步（现下标 +1）。
-				idx++
+			} else {
+				// 历史 6 步与上一版 7 步（#IL289Z）账本的 build 步均为无 key 的 step=4；
+				// 新版流水线为每步写入语义键 k，因此无 key 的 step=4 统一映射到 build 步，
+				// 历史 6 步无 key 的 step>=5 映射到原 tag 步（现下标 +1）（#IL28MS）。
+				if idx == 4 {
+					if buildIdx := stepIndexByKey(it.Steps, "build"); buildIdx >= 0 {
+						idx = buildIdx
+					}
+				} else if v.legacySixStep[it.ID] && idx >= 5 {
+					idx++
+				}
 			}
 			if idx >= 0 && idx < len(it.Steps) {
 				st := p.St
@@ -1015,8 +1049,10 @@ func apply(v *View, f Fact) error {
 				}
 				it.Steps[idx].St = st
 				it.Steps[idx].At = p.At
-				if idx+1 > it.Step {
+				if st != "blocked" && idx+1 > it.Step {
 					it.Step = idx + 1
+				} else if st == "blocked" && it.Step < idx {
+					it.Step = idx
 				}
 				if it.Steps[idx].K == "review" {
 					v.reviewTrack(it.ID).explicitReviewSeq = f.Seq
@@ -1053,10 +1089,12 @@ func apply(v *View, f Fact) error {
 		}
 		if it := v.Items[p.ID]; it != nil && it.Run != "tagged" && it.Run != "published" {
 			it.Run = "waiting"
-			// 历史 6 步账本在 build(step=4) 后直接落 item.waiting（无 review 步完成事实）；
-			// 升级为 7 步后，waiting 态当前步骤应对齐至人工闸 tag（下标 n-1），避免卡在 review 步。
-			if last := len(it.Steps) - 1; last > 0 && it.Steps[last].K == "tag" && it.Step == last-1 && it.Steps[last-1].K == "review" {
-				it.Step = last
+			// 历史 6 步/旧 7 步账本在 build 完成后落 item.waiting；
+			// 若 build 已完成而当前步骤仍未对齐至人工闸 tag（下标 n-1），推进至 tag。
+			if last := len(it.Steps) - 1; last > 0 && it.Steps[last].K == "tag" && it.Step < last {
+				if buildIdx := stepIndexByKey(it.Steps, "build"); buildIdx >= 0 && it.Steps[buildIdx].St == "done" {
+					it.Step = last
+				}
 			}
 		}
 
@@ -1461,10 +1499,11 @@ func (v *View) reviewTrack(itemID string) *itemReviewTrack {
 	return tr
 }
 
-// reconcileItemReviewSteps 在全量重放完成后平滑推导第 6/7 步「AI 代码评审」的状态：
-//   - 运行中且 build 已落账（step == reviewIdx）：置为 doing，避免误跳至「打 tag 进池」；
+// reconcileItemReviewSteps 在全量重放完成后平滑推导第 5/7 步「AI 代码评审」与第 6/7 步「构建产物」的状态（#IL28MS）：
+//   - 运行中且 test 已落账（step == reviewIdx）：将 review 置为 doing；
+//   - 运行中且 review 已通过/跳过（step == buildIdx）：将 build 置为 doing；
 //   - 已有当前轮（或历史项）AI 评审报告：按真实评审结论置为 done / blocked 并回填实际时间；
-//   - 已交付/待打 tag/已打 tag/已发布但无评审报告：置为 skipped，保持历史已打 tag 项零错位。
+//   - 已构建/待打 tag/已打 tag/已发布但无评审报告的历史项：将 review 置为 skipped，保持零错位。
 func (v *View) reconcileItemReviewSteps() {
 	for _, it := range v.Items {
 		if it == nil || len(it.Steps) == 0 {
@@ -1474,6 +1513,7 @@ func (v *View) reconcileItemReviewSteps() {
 		if reviewIdx < 0 {
 			continue
 		}
+		buildIdx := stepIndexByKey(it.Steps, "build")
 		tr := v.itemReview[it.ID]
 		var lastRunSeq, reviewSeq, skippedSeq, explicitSeq int
 		var reviewText, reviewAt, skippedAt string
@@ -1501,6 +1541,12 @@ func (v *View) reconcileItemReviewSteps() {
 		if it.Run == "running" {
 			if it.Step == reviewIdx && it.Steps[reviewIdx].St == "todo" {
 				it.Steps[reviewIdx].St = "doing"
+			} else if buildIdx >= 0 && it.Step == buildIdx && it.Steps[buildIdx].St == "todo" {
+				it.Steps[buildIdx].St = "doing"
+			} else if buildIdx >= 0 && it.Steps[buildIdx].St == "done" && it.Steps[reviewIdx].St == "todo" {
+				// 兼容上一版 7 步（build 在 review 前）在途运行中项：build 已完成等待 review。
+				it.Steps[reviewIdx].St = "doing"
+				it.Step = reviewIdx
 			}
 			continue
 		}
@@ -1519,8 +1565,9 @@ func (v *View) reconcileItemReviewSteps() {
 			continue
 		}
 
+		buildDone := buildIdx >= 0 && it.Steps[buildIdx].St == "done"
 		pastReview := it.Run == "waiting" || it.Run == "verified" || it.Run == "tagged" || it.Run == "published" ||
-			it.Step > reviewIdx || (skippedSeq > 0 && skippedSeq > lastRunSeq)
+			buildDone || it.Step > reviewIdx || (skippedSeq > 0 && skippedSeq > lastRunSeq)
 		if pastReview && (it.Steps[reviewIdx].St == "todo" || it.Steps[reviewIdx].St == "doing") {
 			it.Steps[reviewIdx].St = "skipped"
 			if it.Steps[reviewIdx].At == "" && skippedSeq > lastRunSeq && skippedAt != "" {

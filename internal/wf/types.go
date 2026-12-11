@@ -57,8 +57,8 @@ type Input struct {
 	RepairStart   *RepairStart   `json:"repairStart,omitempty"`
 	SpecStart     *SpecStart     `json:"specStart,omitempty"`
 	OrdinaryStart *OrdinaryStart `json:"ordinaryStart,omitempty"`
-	// RunSpecStages 指示普通直通交付在机器 5 步前严格执行 Specify / Clarify / Plan 阶段，
-	// 并在构建后执行可选 AI 代码评审（#IL2326）。旧工作流实例该字段恒为 false，保证 Dapr 历史重放兼容。
+	// RunSpecStages 指示普通直通交付在执行链路前严格执行 Specify / Clarify / Plan 阶段，
+	// 并在测试后、构建产物前执行第 5/7 步 AI 代码评审门禁（#IL2326 / #IL28MS）。旧工作流实例该字段恒为 false，保证 Dapr 历史重放兼容。
 	RunSpecStages bool `json:"runSpecStages,omitempty"`
 }
 

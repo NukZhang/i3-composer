@@ -45,14 +45,14 @@ func TestGetItemExposesLiveReviewStageAndDoingStep(t *testing.T) {
 	if _, err := h.st.Append(ctx, pbc, store.FactItemRunStarted, "DA", map[string]any{"id": itemID}); err != nil {
 		t.Fatal(err)
 	}
-	for step := 0; step < 5; step++ {
+	for i, key := range []string{"artifacts", "converge", "commit", "test"} {
 		if _, err := h.st.Append(ctx, pbc, store.FactItemStepDone, "i3-pipeline", map[string]any{
-			"id": itemID, "step": step, "at": "12-11 21:00",
+			"id": itemID, "step": i, "k": key, "at": "12-11 21:00",
 		}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// 验证运行中刚完成 build 尚未收口时，GET /api/items/{id} 状态节点显示「第 6/7 步 AI 代码评审」。
+	// 验证运行中刚完成 test 尚未进入 build 时，GET /api/items/{id} 状态节点显示「第 5/7 步 AI 代码评审」。
 	respRun, rawRun := h.do(t, http.MethodGet, "/api/items/"+itemID+"?pbc="+pbc, nil, RoleBA)
 	if respRun.StatusCode != http.StatusOK {
 		t.Fatalf("GET running item = %d %+v", respRun.StatusCode, rawRun)
@@ -60,11 +60,16 @@ func TestGetItemExposesLiveReviewStageAndDoingStep(t *testing.T) {
 	var runStatus domain.ItemStatus
 	sb, _ := json.Marshal(rawRun["status"])
 	_ = json.Unmarshal(sb, &runStatus)
-	if !strings.Contains(runStatus.Node, "第 6/7 步 AI 代码评审") {
-		t.Fatalf("build 后运行中节点应显示第 6/7 步 AI 代码评审，实际 %q", runStatus.Node)
+	if !strings.Contains(runStatus.Node, "第 5/7 步 AI 代码评审") {
+		t.Fatalf("test 后运行中节点应显示第 5/7 步 AI 代码评审，实际 %q", runStatus.Node)
 	}
 
-	// 进入 waiting（历史未生成 review 报告态）。
+	// 完成 build 后进入 waiting（历史未生成 review 报告态）。
+	if _, err := h.st.Append(ctx, pbc, store.FactItemStepDone, "i3-pipeline", map[string]any{
+		"id": itemID, "step": 5, "k": "build", "at": "12-11 21:01",
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := h.st.Append(ctx, pbc, store.FactItemWaiting, "i3-pipeline", map[string]any{"id": itemID}); err != nil {
 		t.Fatal(err)
 	}
@@ -174,14 +179,14 @@ func TestGetItemExposesLiveReviewStageAndDoingStep(t *testing.T) {
 	var midTask taskWithSource
 	tb, _ := json.Marshal(rawMid["item"])
 	_ = json.Unmarshal(tb, &midTask)
-	if len(midTask.Steps) != 7 || midTask.Steps[5].K != "review" || midTask.Steps[5].St != "doing" {
-		t.Fatalf("评审运行中 item.steps[5](review) 应强制标为 doing，实际 %+v", midTask.Steps)
+	if len(midTask.Steps) != 7 || midTask.Steps[4].K != "review" || midTask.Steps[4].St != "doing" {
+		t.Fatalf("评审运行中 item.steps[4](review) 应强制标为 doing，实际 %+v", midTask.Steps)
 	}
 	var midStatus domain.ItemStatus
 	msb, _ := json.Marshal(rawMid["status"])
 	_ = json.Unmarshal(msb, &midStatus)
-	if len(midStatus.Steps) != 7 || midStatus.Steps[5].State != "doing" {
-		t.Fatalf("评审运行中 status.steps[5] 应为 doing，实际 %+v", midStatus.Steps)
+	if len(midStatus.Steps) != 7 || midStatus.Steps[4].State != "doing" {
+		t.Fatalf("评审运行中 status.steps[4] 应为 doing，实际 %+v", midStatus.Steps)
 	}
 
 	// 放行评审完成并等待请求退出。
@@ -209,7 +214,7 @@ func TestGetItemExposesLiveReviewStageAndDoingStep(t *testing.T) {
 	var afterTask taskWithSource
 	atb, _ := json.Marshal(rawAfter["item"])
 	_ = json.Unmarshal(atb, &afterTask)
-	if len(afterTask.Steps) != 7 || afterTask.Steps[5].St != "done" {
+	if len(afterTask.Steps) != 7 || afterTask.Steps[4].St != "done" {
 		t.Fatalf("评审通过后 review 步应变为 done，实际 %+v", afterTask.Steps)
 	}
 	var afterGuidance domain.ItemGuidance

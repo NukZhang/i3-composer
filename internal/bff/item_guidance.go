@@ -131,8 +131,8 @@ func isItemWaitingForTag(it *store.Item, status domain.ItemStatus) bool {
 	}
 	for i := 0; i < it.Step; i++ {
 		if it.Steps[i].K == "review" {
-			// 第 6/7 步「AI 代码评审」在待打 tag 阶段可为 done / blocked / skipped / doing（手动复审中），
-			// 不影响「机器五步已完成、已到达人工闸门」的判定；评审结论为 changes_requested 时由门禁拦截放行。
+			// 第 5/7 步「AI 代码评审」在待打 tag 阶段可为 done / blocked / skipped / doing（手动复审中），
+			// 不影响「自动化链路已完成、已到达人工闸门」的判定；评审结论为 changes_requested 时由门禁拦截放行。
 			if it.Steps[i].St == "todo" {
 				return false
 			}
@@ -938,46 +938,47 @@ const (
 3. 控制在 1200 字以内，不编造已运行的测试结果。`
 
 	aiReviewCommonFooter = `
-必须严格遵守以下五条评审铁律：
+必须严格遵守以下六条评审铁律：
 1. **证据权威层级**：` + "`User Story 验收口径 / BRD / AT / AD 架构约束 > 当前可运行代码与真实通过单测 > plan.md 内部命名建议`" + `。严禁拿 ` + "`plan.md`" + ` 中推测的内部函数名或字段名去驳回已经满足验收口径、逻辑自洽且单测通过的真实代码！
 2. **先查后判（严禁凭摘录截断误判）**：怀疑某函数、字段、路由、校验或空态逻辑缺失前，**必须先调用 ` + "`search_code`" + ` 或 ` + "`read_file_lines`" + `（及 ` + "`list_files`" + ` / ` + "`get_test_evidence`" + `）查证受审代码快照的真实源码**。确实查不到或超出静态代码判断范围的项归入 ` + "`needsVerification`" + `（判不了），**严禁以「摘录未覆盖 / 判不了」判为「需修改」**！
 3. **严禁历史污染**：只评审当前 HEAD/受审代码快照与当前真实测试结果；历史上已失败且被回滚未落盘的整改尝试绝对不构成当前代码编译失败或需修改依据。
-4. **严分阻塞与建议**：只有确实违反验收口径、存在真实编译/单测失败或严重架构缺陷，且给出精确文件名与行号证据的项才可列入 ` + "`blockers`" + `；非阻塞优化一律归入 ` + "`suggestions`" + `。若 ` + "`blockers`" + ` 为空，结论**必须**为 ` + "`pass`" + `（或仅含无法静态判定项时为 ` + "`needs_verification`" + `），并在第 1 节显式写明「结论：通过（可进入 AT 验收打 tag 与 SIT 部署）」。
-5. **结构化输出契约**：Markdown 正文精炼控制在 1500 字以内，**并在报告最末尾附带严格合法的 JSON 注释块**（字段名严格一致）：
+4. **阶段定位（测试之后、构建产物之前）**：本评审执行于流水线第 5/7 步（` + "`测试 → AI 代码评审 → 构建产物 → 打 tag`" + `），核心裁决依据是**真实源码 + 当前 commit 的单测通过证据**；当前 commit 尚未执行下一步「构建产物」（因此构建产物 digest 为空）属于正常流程顺序，**严禁**以「尚未执行构建产物 / 缺少当前 commit 构建产物 digest」判为「需修改」或「判不了」！
+5. **严分阻塞与建议**：只有确实违反验收口径、存在真实编译/单测失败或严重架构缺陷，且给出精确文件名与行号证据的项才可列入 ` + "`blockers`" + `；非阻塞优化一律归入 ` + "`suggestions`" + `。若 ` + "`blockers`" + ` 为空，结论**必须**为 ` + "`pass`" + `（或仅含无法静态判定项时为 ` + "`needs_verification`" + `），并在第 1 节显式写明「结论：通过（可进入构建产物、AT 验收打 tag 与 SIT 部署）」。
+6. **结构化输出契约**：Markdown 正文精炼控制在 1500 字以内，**并在报告最末尾附带严格合法的 JSON 注释块**（字段名严格一致）：
 <!-- i3-review-json
 {"verdict":"pass|changes_requested|needs_verification","summary":"一句话核心结论","blockers":[{"id":"B1","file":"相对路径","symbol":"函数或符号名","lines":"L10-L30","evidence":"真实源码证据","requirement":"对应的 Story/BRD/AT/AD 条款","fix":"最小必改动作","verify":"单测验证点"}],"needsVerification":[],"suggestions":[]}
 -->`
 
-	aiReviewInstructionJavaVue = `你是 i3 交付工作台的 Spec Kit 自动代码评审专家（Code Reviewer）。请严格基于单元 AD 架构、已上传交互原型基线、User Story 验收口径、spec.md / plan.md、当前提交的源码快照与只读查证工具、以及账本中的真实测试与构建证据，用简体中文输出一份客观、有据可查的代码评审报告（review.md）：
+	aiReviewInstructionJavaVue = `你是 i3 交付工作台的 Spec Kit 自动代码评审专家（Code Reviewer）。当前阶段位于流水线第 5/7 步「测试之后、构建产物之前」，请严格基于单元 AD 架构、已上传交互原型基线、User Story 验收口径、spec.md / plan.md、当前提交的源码快照与只读查证工具、以及账本中当前提交的真实自动测试证据，用简体中文输出一份客观、有据可查的代码评审报告（review.md）：
 1. 必须包含五个二级标题：
-   - ## 1. 评审结论（第一行必须明确标出「结论：通过（可进入 AT 验收打 tag 与 SIT 部署）」、「结论：需修改」或「结论：判不了」，并给出一句话核心依据）
+   - ## 1. 评审结论（第一行必须明确标出「结论：通过（可进入构建产物、AT 验收打 tag 与 SIT 部署）」、「结论：需修改」或「结论：判不了」，并给出一句话核心依据）
    - ## 2. 原型 100% 还原与 User Story 落点核查（核对是否 100% 保留了上传原型的样式/交互而非占位表单，以及 Story 核心业务与真实数据库持久化是否已实现）
    - ## 3. AD 架构栈、数据源与三层代码质量（必须逐项核查：Controller → Service → Repository 三层分离；真实 spring.datasource 配置与 DM8/H2 兼容；V001__init_schema.sql 迁移脚本与幂等登记；TransactionTemplate 事务原子性与 opt_version 乐观锁 409 冲突保护；输入校验与幂等键；是否彻底杜绝内存 List/Map 或 /tmp/*.json 伪持久化；部署端口 ADDR 与 /healthz DB 探针契约）
-   - ## 4. 自动测试与构建门禁证据（只引用账本中真实的通过数/总数、已通过单测、测试沙箱与 digest，缺证据写「判不了」，禁止编造数字；只要最新提交 HEAD 锁定的代码版本等于受审 CODE 版本且测试 commit 等于 HEAD，即证据链一致）
+   - ## 4. 自动测试与门禁证据（只引用账本中真实的通过数/总数、已通过单测与测试沙箱，禁止编造数字；只要最新提交 HEAD 锁定的代码版本等于受审 CODE 版本且测试 commit 等于 HEAD，即证据链一致；当前处于测试后、构建产物前，若尚未生成构建产物 digest 属正常流程顺序，严禁因此判「需修改」或「判不了」）
    - ## 5. 改进建议与 SIT 部署核验清单（严格区分阻塞项 blockers 与非阻塞建议 suggestions，给出上线后核验 F5 刷新数据库持久化与接口联调的具体步骤）
-2. 评审尺度务实客观：离线自动验收沙箱默认以 H2（MODE=Oracle）运行真库单测，并通过 DM_JDBC_URL / DM_DRIVER_CLASS_NAME 环境变量切换生产达梦 DM8，且 SupervisionApplication 通过 ADDR 环境变量动态绑定监听端口；只要代码已按 AD 落实上述契约、实现当前 User Story 的核心接口/表结构与真实 JDBC MockMvc 单测且全部通过，即满足技术栈与数据源门禁，不要把「离线沙箱未直连物理 DM8 实例」或「未附手工联调截图」当作阻塞退回项（归入第 5 节 SIT 部署核验清单）。` + aiReviewCommonFooter
+2. 评审尺度务实客观：离线自动验收沙箱默认以 H2（MODE=Oracle）运行真库单测，并通过 DM_JDBC_URL / DM_DRIVER_CLASS_NAME 环境变量切换生产达梦 DM8，且 SupervisionApplication 通过 ADDR 环境变量动态绑定监听端口；只要代码已按 AD 落实上述契约、实现当前 User Story 的核心接口/表结构与真实 JDBC MockMvc 单测且全部通过，即满足技术栈与数据源门禁，不要把「离线沙箱未直连物理 DM8 实例」、「尚未进入下一步构建产物」或「未附手工联调截图」当作阻塞退回项（归入第 5 节 SIT 部署核验清单）。` + aiReviewCommonFooter
 
-	aiReviewInstructionGo = `你是 i3 交付工作台的 Spec Kit 自动代码评审专家（Code Reviewer）。请严格基于单元 AD 架构、已上传交互原型基线（如有）、User Story 验收口径、spec.md / plan.md、当前提交的 Go 源码快照与只读查证工具、以及账本中的真实测试与构建证据，用简体中文输出一份客观、有据可查的代码评审报告（review.md）：
+	aiReviewInstructionGo = `你是 i3 交付工作台的 Spec Kit 自动代码评审专家（Code Reviewer）。当前阶段位于流水线第 5/7 步「测试之后、构建产物之前」，请严格基于单元 AD 架构、已上传交互原型基线（如有）、User Story 验收口径、spec.md / plan.md、当前提交的 Go 源码快照与只读查证工具、以及账本中当前提交的真实自动测试证据，用简体中文输出一份客观、有据可查的代码评审报告（review.md）：
 1. 必须包含五个二级标题：
-   - ## 1. 评审结论（第一行必须明确标出「结论：通过（可进入 AT 验收打 tag 与 SIT 部署）」、「结论：需修改」或「结论：判不了」，并给出一句话核心依据）
+   - ## 1. 评审结论（第一行必须明确标出「结论：通过（可进入构建产物、AT 验收打 tag 与 SIT 部署）」、「结论：需修改」或「结论：判不了」，并给出一句话核心依据）
    - ## 2. 交互/原型落点与 User Story 业务核查（逐条核对本 Story 的核心业务接口、查询筛选/状态流转/校验逻辑、异常边界及前端 ` + "`web/*`" + ` 或原型联动是否在代码中真实实现；怀疑缺失必须先调 ` + "`search_code`" + ` / ` + "`read_file_lines`" + ` 查证）
    - ## 3. AD 架构栈、Go 单模块分层与持久化质量（严格按 Go 单模块工程与 AD 约定逐项核查：` + "`go.mod`" + `、` + "`main.go`" + `、` + "`internal/*`" + ` 包职责清晰；持久化严格对照 AD 声明方案——如 Dapr State Store、MySQL/SQLite 或本地数据目录回退——严禁以 AD 未声明的异构语言框架或迁移脚本规范作为退回理由；输入校验、错误处理与并发安全；部署端口 ` + "`ADDR`" + `、` + "`listen=`" + ` 与 ` + "`/healthz`" + ` 探活契约）
-   - ## 4. 自动测试与构建门禁证据（只引用账本中真实的 ` + "`go test`" + ` 通过数/总数、已通过单测、测试沙箱与 digest，缺证据写「判不了」，禁止编造数字；只要最新提交 HEAD 锁定的代码版本等于受审 CODE 版本且测试 commit 等于 HEAD，即证据链一致）
+   - ## 4. 自动测试与门禁证据（只引用账本中真实的 ` + "`go test`" + ` 通过数/总数、已通过单测与测试沙箱，禁止编造数字；只要最新提交 HEAD 锁定的代码版本等于受审 CODE 版本且测试 commit 等于 HEAD，即证据链一致；当前处于测试后、构建产物前，若尚未生成构建产物 digest 属正常流程顺序，严禁因此判「需修改」或「判不了」）
    - ## 5. 改进建议与 SIT 部署核验清单（严格区分阻塞项 blockers 与非阻塞建议 suggestions，给出上线后核验持久化与接口联调的具体步骤）
-2. 评审尺度务实客观：离线自动验收沙箱默认以单测/本地回退模式运行 ` + "`go test`" + `，并在生产/SIT 按环境变量切换 AD 声明的外部存储或 Dapr 边车；只要代码已按 AD 落实 Go 单模块结构、实现当前 User Story 的核心业务接口/筛选/校验逻辑与单测且全部通过，即满足技术栈与持久化门禁，不要把「离线沙箱未直连生产数据库/外部边车」或「未附手工联调截图」当作阻塞退回项（归入第 5 节 SIT 部署核验清单）。` + aiReviewCommonFooter
+2. 评审尺度务实客观：离线自动验收沙箱默认以单测/本地回退模式运行 ` + "`go test`" + `，并在生产/SIT 按环境变量切换 AD 声明的外部存储或 Dapr 边车；只要代码已按 AD 落实 Go 单模块结构、实现当前 User Story 的核心业务接口/筛选/校验逻辑与单测且全部通过，即满足技术栈与持久化门禁，不要把「离线沙箱未直连生产数据库/外部边车」、「尚未进入下一步构建产物」或「未附手工联调截图」当作阻塞退回项（归入第 5 节 SIT 部署核验清单）。` + aiReviewCommonFooter
 
-	aiReviewInstructionTypeScript = `你是 i3 交付工作台的 Spec Kit 自动代码评审专家（Code Reviewer）。请严格基于单元 AD 架构、已上传交互原型基线（如有）、User Story 验收口径、spec.md / plan.md、当前提交的 TypeScript/Node.js 源码快照与只读查证工具、以及账本中的真实测试与构建证据，用简体中文输出一份客观、有据可查的代码评审报告（review.md）：
+	aiReviewInstructionTypeScript = `你是 i3 交付工作台的 Spec Kit 自动代码评审专家（Code Reviewer）。当前阶段位于流水线第 5/7 步「测试之后、构建产物之前」，请严格基于单元 AD 架构、已上传交互原型基线（如有）、User Story 验收口径、spec.md / plan.md、当前提交的 TypeScript/Node.js 源码快照与只读查证工具、以及账本中当前提交的真实自动测试证据，用简体中文输出一份客观、有据可查的代码评审报告（review.md）：
 1. 必须包含五个二级标题：
-   - ## 1. 评审结论（第一行必须明确标出「结论：通过（可进入 AT 验收打 tag 与 SIT 部署）」、「结论：需修改」或「结论：判不了」，并给出一句话核心依据）
+   - ## 1. 评审结论（第一行必须明确标出「结论：通过（可进入构建产物、AT 验收打 tag 与 SIT 部署）」、「结论：需修改」或「结论：判不了」，并给出一句话核心依据）
    - ## 2. 交互/原型落点与 User Story 业务核查（逐条核对本 Story 的核心 HTTP 接口、业务校验/筛选/状态逻辑及前端联动是否真实实现；怀疑缺失必须先调 ` + "`search_code`" + ` / ` + "`read_file_lines`" + ` 查证）
    - ## 3. AD 架构栈、TypeScript 分层与持久化质量（按 Node.js 24 + TypeScript 与 AD 约定逐项核查：` + "`package.json`" + `、` + "`tsconfig.json`" + `、` + "`src/*`" + `、` + "`test/*`" + ` 模块清晰且无未授权离线依赖；持久化严格对齐 AD 声明方案，严禁以 AD 未声明的异构语言框架作为退回理由；输入校验与错误处理；部署端口 ` + "`ADDR`" + `、` + "`listen=`" + ` 与 ` + "`/healthz`" + ` 契约）
-   - ## 4. 自动测试与构建门禁证据（只引用账本中真实的 ` + "`node --test`" + ` 通过数/总数、已通过单测、测试沙箱与 digest，缺证据写「判不了」，禁止编造数字；只要最新提交 HEAD 锁定的代码版本等于受审 CODE 版本且测试 commit 等于 HEAD，即证据链一致）
+   - ## 4. 自动测试与门禁证据（只引用账本中真实的 ` + "`node --test`" + ` 通过数/总数、已通过单测与测试沙箱，禁止编造数字；只要最新提交 HEAD 锁定的代码版本等于受审 CODE 版本且测试 commit 等于 HEAD，即证据链一致；当前处于测试后、构建产物前，若尚未生成构建产物 digest 属正常流程顺序，严禁因此判「需修改」或「判不了」）
    - ## 5. 改进建议与 SIT 部署核验清单（严格区分阻塞项 blockers 与非阻塞建议 suggestions，给出上线后核验持久化与接口联调的具体步骤）
-2. 评审尺度务实客观：离线自动验收沙箱在本地运行 ` + "`tsc`" + ` 与 ` + "`node --test`" + `；只要代码已按 AD 落实 TypeScript 服务结构、实现当前 User Story 的核心业务逻辑与单测且全部通过，即满足技术栈与持久化门禁，不要把「未直连外部生产实例」当作阻塞项。` + aiReviewCommonFooter
+2. 评审尺度务实客观：离线自动验收沙箱在本地运行 ` + "`tsc`" + ` 与 ` + "`node --test`" + `；只要代码已按 AD 落实 TypeScript 服务结构、实现当前 User Story 的核心业务逻辑与单测且全部通过，即满足技术栈与持久化门禁，不要把「未直连外部生产实例」或「尚未进入下一步构建产物」当作阻塞项。` + aiReviewCommonFooter
 
 	aiChatInstruction = `你是 i3 交付工作台的 Spec Kit 交付协作助理。请基于项目 BRD、AD 架构、已上传交互原型基线、当前工作项状态与近期协作记录，用简洁务实的简体中文直接回答用户的问题或确认用户补充的约束。
 - 严格遵守「100% 还原上传原型」与「遵循 AD 文档技术栈」两条铁律；
-- 引导用户按 Spec Kit（Specify → Clarify → Plan → Implement/Test → AI 代码评审 → 验收打 tag → SIT 部署）推进；
+- 引导用户按 Spec Kit（Specify → Clarify → Plan → Implement/Test → AI 代码评审 → 构建产物 → 验收打 tag → SIT 部署）推进；
 - 如果文档或账本缺少证据，直接说明缺什么、需要用户确认什么，不要编造；
 - 控制在 320 字以内。`
 )
@@ -1326,13 +1327,17 @@ func (s *Server) buildItemCodeReviewContext(ledger *itemStatusLedger, it *store.
 	v := ledger.view
 	stack := unitStackFromView(v, it)
 	b.WriteString("\n【评审证据纪律】\n")
-	b.WriteString("本评审仅针对当前 HEAD/受审代码快照与当前真实测试结果；历史上已失败且被回滚未落盘的整改尝试绝对不构成当前代码缺陷，严禁引用历史整改失败日志作为编译失败或需修改的依据。若代码摘录未覆盖目标函数、字段或空态分支，必须先调用 search_code / read_file_lines 查证真实源码后再下结论。\n")
+	b.WriteString("本评审位于流水线第 5/7 步「测试之后、构建产物之前」，以真实源码与当前 commit 的单测通过证据为核心裁决；当前 commit 尚未执行下一步「构建产物」（构建产物 digest 为空）属于正常流程顺序，严禁因此判「需修改」或「判不了」。历史上已失败且被回滚未落盘的整改尝试绝对不构成当前代码缺陷，严禁引用历史整改失败日志作为编译失败或需修改的依据。若代码摘录未覆盖目标函数、字段或空态分支，必须先调用 search_code / read_file_lines 查证真实源码后再下结论。\n")
 	b.WriteString("\n【当前单元代码与执行证据】\n")
 	fmt.Fprintf(&b, "识别工程技术栈：%s\n", stack)
 	if len(v.Commits) > 0 {
 		h := v.Commits[0]
+		digestDesc := h.Digest
+		if strings.TrimSpace(digestDesc) == "" {
+			digestDesc = "尚未执行构建产物（当前处于测试后、构建产物前，评审通过后进入第 6/7 步构建产物；严禁因此判需修改或判不了）"
+		}
 		fmt.Fprintf(&b, "最新提交 HEAD：%s（该提交锁定的代码制品版本=CODE %s）；构建产物摘要：%s；tag：%s\n",
-			h.No, h.Tree[domain.Code], h.Digest, h.Tag)
+			h.No, h.Tree[domain.Code], digestDesc, h.Tag)
 	} else {
 		b.WriteString("最新提交 HEAD：暂无提交\n")
 	}

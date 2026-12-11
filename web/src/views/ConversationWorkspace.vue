@@ -1090,8 +1090,11 @@ const stepFactAtByIndex = computed(() => {
   for (const fact of detail.facts) {
     if (fact?.type !== 'item.step.done' || !fact.at) continue;
     const key = fact.payload?.k;
-    if (typeof key === 'string' && key && !map.has('k:' + key)) {
-      map.set('k:' + key, fact.at);
+    if (typeof key === 'string' && key) {
+      if (!map.has('k:' + key)) {
+        map.set('k:' + key, fact.at);
+      }
+      continue;
     }
     const idx = fact.payload?.step;
     if (typeof idx === 'number' && !map.has(idx)) {
@@ -1105,6 +1108,11 @@ const stepRows = computed(() => {
   const raw = detail.item?.steps || [];
   const realTag = detail.item ? tagOf(detail.item) : '';
   const reviewActive = !!(detail.reviewRunning || detail.guidance?.reviewRunning);
+  const reviewRaw = raw.find((s) => s?.k === 'review');
+  const buildRaw = raw.find((s) => s?.k === 'build');
+  const reviewBlockedBuild = !reviewActive
+    && (reviewRaw?.st === 'blocked' || reviewRaw?.st === 'warn')
+    && buildRaw?.st === 'todo';
   // 未实际打 tag（tag 为空或处于待打 tag / verified 态）时，最后一步「打 tag 进池」绝不能渲染为已完成绿勾 ✓。
   const awaitingTag = !realTag || ['waiting', 'verified'].includes(detail.item?.run);
   const normalizeStep = (step, total) => {
@@ -1114,6 +1122,8 @@ const stepRows = computed(() => {
       || (total >= 6 && step.index === total - 1);
     const isReviewStep = rawStep?.k === 'review'
       || /代码评审/i.test(step.title || '');
+    const isBuildStep = rawStep?.k === 'build'
+      || /构建/.test(step.title || '');
     let state = step.state;
     let statusHint = '';
     let hintClass = '';
@@ -1124,7 +1134,7 @@ const stepRows = computed(() => {
         hintClass = 't-info';
       } else if (rawStep?.st === 'blocked' || rawStep?.st === 'warn' || state === 'blocked') {
         state = 'blocked';
-        statusHint = '需修改';
+        statusHint = reviewBlockedBuild ? '需修改 · 已拦截构建' : '需修改';
         hintClass = 't-err';
       } else if (rawStep?.st === 'skipped' || state === 'skipped') {
         state = 'skipped';
@@ -1134,6 +1144,10 @@ const stepRows = computed(() => {
         state = 'done';
       }
     }
+    if (isBuildStep && state === 'todo' && reviewBlockedBuild) {
+      statusHint = '评审拦截';
+      hintClass = 't-warn';
+    }
     if (isTagStep && awaitingTag) {
       if (state === 'done' || state === 'doing' || ['waiting', 'verified'].includes(detail.item?.run)) {
         state = 'waiting';
@@ -1142,7 +1156,8 @@ const stepRows = computed(() => {
       }
     }
     const factAt = (rawStep?.k && stepFactAtByIndex.value.get('k:' + rawStep.k))
-      || (!isReviewStep ? stepFactAtByIndex.value.get(step.index) : '')
+      || (isBuildStep ? (stepFactAtByIndex.value.get(step.index) || stepFactAtByIndex.value.get(4)) : '')
+      || (!isReviewStep && !isBuildStep ? stepFactAtByIndex.value.get(step.index) : '')
       || '';
     const hideAt = (isTagStep && awaitingTag) || (isReviewStep && (state === 'doing' || state === 'skipped'));
     return {

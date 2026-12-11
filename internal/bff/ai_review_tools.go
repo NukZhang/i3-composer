@@ -248,7 +248,7 @@ func reviewToolDefs() []agentexec.ToolDef {
 		},
 		{
 			Name:        "get_test_evidence",
-			Description: "获取当前提交的真实自动测试证据（commit、通过数/总数、沙箱、已通过单测函数清单与失败用例列表）。",
+			Description: "获取当前提交的真实自动测试证据（commit、通过数/总数、沙箱、已通过单测函数清单与失败用例列表）。当前处于第 5/7 步（测试后、构建产物前），评审核心依据为真实源码与当前提交单测证据。",
 			Parameters:  obj(map[string]any{}),
 		},
 	}
@@ -368,11 +368,14 @@ func reviewReadFileLines(files map[string]string, filePath string, startLine, en
 }
 
 func reviewGetTestEvidence(testView *store.TestResult) (string, error) {
+	const stageNote = "当前处于流水线第 5/7 步（测试之后、构建产物之前），评审以真实源码与当前提交单测通过证据为准；当前提交尚未执行下一步构建产物（digest 为空）属正常流程顺序，严禁因此判需修改或判不了"
 	if testView == nil {
 		b, err := json.Marshal(map[string]any{
-			"ok":      true,
-			"hasTest": false,
-			"note":    "账本暂无真实自动测试记录，缺少测试证据处请标「判不了」",
+			"ok":            true,
+			"hasTest":       false,
+			"pipelineStage": "after_test_before_build",
+			"stageNote":     stageNote,
+			"note":          "账本暂无真实自动测试记录，缺少测试证据处请标「判不了」",
 		})
 		return string(b), err
 	}
@@ -385,6 +388,8 @@ func reviewGetTestEvidence(testView *store.TestResult) (string, error) {
 	b, err := json.Marshal(map[string]any{
 		"ok":              true,
 		"hasTest":         true,
+		"pipelineStage":   "after_test_before_build",
+		"stageNote":       stageNote,
 		"commit":          testView.Commit,
 		"pass":            testView.Pass,
 		"total":           testView.Total,

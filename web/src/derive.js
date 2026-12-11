@@ -24,7 +24,7 @@ export function findVer(versions, t, v) {
 }
 
 // 等人工闸的当前 Story 带有完整机器步骤。历史状态或缺少步骤时不推断。
-// 第 6/7 步「AI 代码评审」为 done / blocked / skipped / doing 时仍属于已达待打 tag 闸门。
+// 第 5/7 步「AI 代码评审」为 done / blocked / skipped / doing 时仍属于已达待打 tag 闸门（前提是后续第 6/7 步构建产物也已完成）。
 export function isWaitingForTag(item, status = item?.status) {
   if (item?.kind !== 'Story' || item.run !== 'waiting' || status?.readOnly || item.tag) return false;
   const steps = item.steps || [];

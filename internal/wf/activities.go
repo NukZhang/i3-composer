@@ -119,8 +119,11 @@ type StepInput struct {
 // 以前只有测试、构建、部署这几步发事件，前面几步静悄悄地过去了，
 // 总线看起来像装饰品。现在每一步都过总线，BFF 的订阅端收回来落事实，
 // 页面上的推进也就有一条公开的、可被别人订阅的事件流。
-func (a *Activities) done(ctx context.Context, in StepInput, res StepResult) (StepResult, error) {
+func (a *Activities) done(ctx context.Context, in StepInput, key string, res StepResult) (StepResult, error) {
 	p := map[string]any{"id": in.ItemID, "step": in.Step, "at": stamp()}
+	if key != "" {
+		p["k"] = key
+	}
 	log := a.logOf(in.Input)
 	var cond []store.AppendCondition
 	if in.SpecStart != nil {
@@ -144,10 +147,14 @@ func (a *Activities) done(ctx context.Context, in StepInput, res StepResult) (St
 		store.FactItemStepDone, "i3-pipeline", p, cond...); err != nil {
 		return res, err
 	}
-	a.publish(ctx, TopicItemChanged, map[string]any{
+	ev := map[string]any{
 		"pbc": in.PBC, "item": in.ItemID, "kind": "step",
 		"step": in.Step, "ok": true, "detail": res.Detail,
-	})
+	}
+	if key != "" {
+		ev["k"] = key
+	}
+	a.publish(ctx, TopicItemChanged, ev)
 	return res, nil
 }
 
@@ -476,7 +483,7 @@ func (a *Activities) GenArtifacts(ctx context.Context, in StepInput) (StepResult
 		seq = fact.Seq
 		n++
 	}
-	return a.done(ctx, in, StepResult{OK: true, Step: in.Step, Detail: fmt.Sprintf("%d 个制品草稿", n)})
+	return a.done(ctx, in, "artifacts", StepResult{OK: true, Step: in.Step, Detail: fmt.Sprintf("%d 个制品草稿", n)})
 }
 
 func generationInput(unit UnitInfo, in Input, v *store.View) GenerationInput {
@@ -616,7 +623,7 @@ func (a *Activities) Converge(ctx context.Context, in StepInput) (StepResult, er
 				(!isRepairPatch(state) && len(domain.Stale(v.Versions)) > 0) {
 				return StepResult{Step: in.Step, Detail: "规格制品生成后工作区发生变化，请检查并重开"}, nil
 			}
-			return a.done(ctx, in, StepResult{OK: true, Step: in.Step, Detail: "规格制品的引用已收敛"})
+			return a.done(ctx, in, "converge", StepResult{OK: true, Step: in.Step, Detail: "规格制品的引用已收敛"})
 		}
 		if v.HasUnconfirmedRepairDraft() {
 			return StepResult{Step: in.Step, Detail: "待确认的修复代码草稿须从修复工作项交付"}, nil
@@ -624,7 +631,7 @@ func (a *Activities) Converge(ctx context.Context, in StepInput) (StepResult, er
 		input := generationInput(unit, in.Input, v)
 		stale := domain.Stale(v.Versions)
 		if len(stale) == 0 {
-			return a.done(ctx, in, StepResult{OK: true, Step: in.Step, Detail: "工作区已收敛"})
+			return a.done(ctx, in, "converge", StepResult{OK: true, Step: in.Step, Detail: "工作区已收敛"})
 		}
 		latest := func(t domain.Artifact) string { return domain.Latest(v.Versions, t) }
 		seq := v.Seq
@@ -742,7 +749,7 @@ func (a *Activities) Commit(ctx context.Context, in StepInput) (StepResult, erro
 		spec = activeSpec(v, in)
 		if store.HasOp(facts, in.OpID+"/commit") && specHeadMatches(v, in, spec) {
 			no := v.Commits[0].No
-			return a.done(ctx, in, StepResult{OK: true, Step: in.Step, CommitNo: no, Detail: "已提交 " + no})
+			return a.done(ctx, in, "commit", StepResult{OK: true, Step: in.Step, CommitNo: no, Detail: "已提交 " + no})
 		}
 		if spec == nil || !specBaseMatches(v, spec) || !maps.Equal(spec.Tree, specWorkingTree(v, spec)) {
 			return StepResult{Step: in.Step, Detail: "规格批准后的代码基线或制品发生变化"}, nil
@@ -765,7 +772,7 @@ func (a *Activities) Commit(ctx context.Context, in StepInput) (StepResult, erro
 		if spec != nil {
 			return StepResult{Step: in.Step, Detail: "本轮没有可提交的规格草稿"}, nil
 		}
-		return a.done(ctx, in, StepResult{OK: true, Step: in.Step, Detail: "工作区无变更，沿用 HEAD"})
+		return a.done(ctx, in, "commit", StepResult{OK: true, Step: in.Step, Detail: "工作区无变更，沿用 HEAD"})
 	}
 
 	tree := specWorkingTree(v, spec)
@@ -830,7 +837,7 @@ func (a *Activities) Commit(ctx context.Context, in StepInput) (StepResult, erro
 		store.FactCommitCreated, "i3-pipeline", payload, store.AppendCondition{AfterSeq: v.Seq}); err != nil {
 		return StepResult{}, err
 	}
-	return a.done(ctx, in, StepResult{OK: true, Step: in.Step, CommitNo: no, Detail: "已提交 " + no})
+	return a.done(ctx, in, "commit", StepResult{OK: true, Step: in.Step, CommitNo: no, Detail: "已提交 " + no})
 }
 
 // 历史清单已由事实定义。后续修复只沿用当前提交的同一份清单，
@@ -888,7 +895,7 @@ func (a *Activities) Test(ctx context.Context, in StepInput) (StepResult, error)
 		// 没有执行侧（单测夹具）：退回确定性计数，但如实说明。
 		unit := 6 + len(head.Tree)
 		ui := countUI(head.Tree)
-		return a.done(ctx, in, StepResult{OK: true, Step: in.Step, Pass: unit + ui, Total: unit + ui,
+		return a.done(ctx, in, "test", StepResult{OK: true, Step: in.Step, Pass: unit + ui, Total: unit + ui,
 			Detail: fmt.Sprintf("单元 %d + UI 还原 %d 全过（未接执行侧）", unit, ui)})
 	}
 	unit, err := a.loadUnit(ctx, in.Input)
@@ -954,7 +961,7 @@ func (a *Activities) Test(ctx context.Context, in StepInput) (StepResult, error)
 	if res.Scope == domain.TestScopeScaffold {
 		detail += " · 脚手架检查，业务未验证"
 	}
-	return a.done(ctx, in, StepResult{OK: true, Step: in.Step, Pass: res.Pass, Total: res.Total, Detail: detail})
+	return a.done(ctx, in, "test", StepResult{OK: true, Step: in.Step, Pass: res.Pass, Total: res.Total, Detail: detail})
 }
 
 // codeFiles 取一个提交里代码制品的文件。
@@ -1037,7 +1044,7 @@ func (a *Activities) Build(ctx context.Context, in StepInput) (StepResult, error
 		"pbc": in.PBC, "item": in.ItemID, "kind": "build",
 		"commit": head.No, "digest": digest,
 	})
-	return a.done(ctx, in, StepResult{OK: true, Step: in.Step, Detail: digest + " · " + detail})
+	return a.done(ctx, in, "build", StepResult{OK: true, Step: in.Step, Detail: digest + " · " + detail})
 }
 
 // Deploy 部署到目标环境（非生产）。
@@ -1070,7 +1077,7 @@ func (a *Activities) Deploy(ctx context.Context, in StepInput) (StepResult, erro
 			return StepResult{OK: false, Step: in.Step, Detail: "部署失败：" + err.Error()}, nil
 		}
 		if out.Skipped {
-			return a.done(ctx, in, StepResult{OK: true, Step: in.Step, Detail: out.Detail})
+			return a.done(ctx, in, "deploy", StepResult{OK: true, Step: in.Step, Detail: out.Detail})
 		}
 		d := store.Deploy{ID: in.ItemID, Tag: "", Commit: head.No, URL: out.URL, Env: in.Env, At: stamp(), By: "x-ops", Status: "success", RuntimeID: out.RuntimeID}
 		if _, err := a.logOf(in.Input).AppendOp(ctx, in.PBC, in.OpID+"/deploy",
@@ -1081,7 +1088,7 @@ func (a *Activities) Deploy(ctx context.Context, in StepInput) (StepResult, erro
 			"pbc": in.PBC, "item": in.ItemID, "kind": "deploy",
 			"env": in.Env, "url": out.URL, "health": out.Health,
 		})
-		return a.done(ctx, in, StepResult{OK: true, Step: in.Step, URL: out.URL,
+		return a.done(ctx, in, "deploy", StepResult{OK: true, Step: in.Step, URL: out.URL,
 			Detail: "已部署 " + in.Env + " · 健康检查 " + out.Health})
 	}
 	// 无执行侧：退回旧行为（单测夹具）。
@@ -1091,7 +1098,7 @@ func (a *Activities) Deploy(ctx context.Context, in StepInput) (StepResult, erro
 		store.FactDeploySucceeded, "x-ops", d); err != nil {
 		return StepResult{}, err
 	}
-	return a.done(ctx, in, StepResult{OK: true, Step: in.Step, URL: u, Detail: "已部署 " + in.Env})
+	return a.done(ctx, in, "deploy", StepResult{OK: true, Step: in.Step, URL: u, Detail: "已部署 " + in.Env})
 }
 
 // Publish 为升级前的工作流保留，恢复后写入前要核对当时可见的交付证据。
@@ -1214,7 +1221,7 @@ func (a *Activities) finishPublish(ctx context.Context, in StepInput, v *store.V
 		_ = a.D.Pub.Publish(ctx, TopicTagCreated,
 			map[string]any{"pbc": in.PBC, "tag": tag, "commit": commit})
 	}
-	return a.done(ctx, in, StepResult{OK: true, Step: in.Step, Tag: tag, CommitNo: commit, Detail: "已打 tag " + tag})
+	return a.done(ctx, in, "tag", StepResult{OK: true, Step: in.Step, Tag: tag, CommitNo: commit, Detail: "已打 tag " + tag})
 }
 
 // ---------- 纯辅助 ----------

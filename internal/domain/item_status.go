@@ -30,7 +30,7 @@ const (
 // ItemStepPlan 是交付链路的固定七步（与 store.StepPlan 同名同序，这里只取标题）。
 // 领域层要知道「一步叫什么」，是为了在受阻时点名卡在哪一步；
 // 步骤数量与顺序的变化仍以 store 的 StepPlan 为准，两边不一致时以投影给的步骤为准。
-var stepTitles = []string{"生成制品", "收敛", "提交", "测试", "构建", "AI 代码评审", "打 tag"}
+var stepTitles = []string{"生成制品", "收敛", "提交", "测试", "AI 代码评审", "构建", "打 tag"}
 
 // ItemStatusInput 是投影里与执行状态相关的字段。
 //
@@ -333,7 +333,7 @@ func itemDoneReason(in ItemStatusInput) string {
 	case "tagged":
 		return "已打 tag，等发布编排"
 	case "verified":
-		return "机器五步已完成，等打 tag"
+		return "自动化链路已完成，等打 tag"
 	}
 	return ""
 }

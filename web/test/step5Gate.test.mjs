@@ -2,7 +2,7 @@
 // 运行：node --test web/test/step5Gate.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { deriveStep5Gate } from '../src/derive.js';
+import { deriveStep5Gate, isWaitingForTag } from '../src/derive.js';
 
 test('已打 tag / 已发布态：前往验证页升级为主色 CTA，项目存在时旁置发布编排次级高亮', () => {
   const tagged = deriveStep5Gate({
@@ -71,4 +71,47 @@ test('未进入 STEP 5 / 等待态：提供返回 STEP 4 弱高亮引导，前�
   assert.equal(pending.verifyLabel, '前往验证页');
   assert.equal(pending.verifyTone, 'aux');
   assert.equal(pending.showOrch, false);
+});
+
+test('isWaitingForTag 对齐 7 步新顺序（review=4, build=5, tag=6）并拦截评审打回跳过构建态', () => {
+  const passedItem = {
+    id: 'US-20',
+    kind: 'Story',
+    run: 'waiting',
+    step: 6,
+    steps: [
+      { k: 'artifacts', st: 'done' },
+      { k: 'converge', st: 'done' },
+      { k: 'commit', st: 'done' },
+      { k: 'test', st: 'done' },
+      { k: 'review', st: 'done' },
+      { k: 'build', st: 'done' },
+      { k: 'tag', st: 'todo', human: true },
+    ],
+  };
+  assert.equal(isWaitingForTag(passedItem), true);
+
+  const legacySkippedItem = {
+    ...passedItem,
+    steps: passedItem.steps.map((s) => (s.k === 'review' ? { ...s, st: 'skipped' } : s)),
+  };
+  assert.equal(isWaitingForTag(legacySkippedItem), true);
+
+  // Fail-Fast 评审打回跳过构建：run=blocked, review=blocked, build=todo，绝不能判为 waitingForTag。
+  const failFastBlockedItem = {
+    id: 'US-21',
+    kind: 'Story',
+    run: 'blocked',
+    step: 4,
+    steps: [
+      { k: 'artifacts', st: 'done' },
+      { k: 'converge', st: 'done' },
+      { k: 'commit', st: 'done' },
+      { k: 'test', st: 'done' },
+      { k: 'review', st: 'blocked' },
+      { k: 'build', st: 'todo' },
+      { k: 'tag', st: 'todo', human: true },
+    ],
+  };
+  assert.equal(isWaitingForTag(failFastBlockedItem), false);
 });
