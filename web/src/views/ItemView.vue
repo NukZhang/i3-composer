@@ -6,7 +6,7 @@ import ItemIssueSource from '../components/ItemIssueSource.vue';
 import ItemAssistDrawer from '../components/ItemAssistDrawer.vue';
 import { S, refresh, toast, unitById, openSuperAgent, buildConversationURL } from '../store.js';
 import { api } from '../api.js';
-import { WORKER_NAME, isWaitingForTag } from '../derive.js';
+import { WORKER_NAME, isWaitingForTag, deriveStep5Gate } from '../derive.js';
 import { icon } from '../icons.js';
 import { md2html } from '../md.js';
 import { formatLocalTime } from '../sessionClient.js';
@@ -836,6 +836,31 @@ function openVerification() {
   S.pbcId = unit.id;
   S.retestCheck = repair.value ? { pbc: unit.id, id: repair.value.check } : null;
   S.view = 'verify';
+}
+
+function openReleaseOrch() {
+  const unit = deliveryUnit.value;
+  const projId = unit?.proj || S.projId;
+  if (!projId) return;
+  S.projId = projId;
+  const proj = S.projects.find((p) => p.id === projId);
+  if (proj) S.wsId = proj.ws || '';
+  if (unit) S.pbcId = unit.id;
+  S.view = 'orch';
+}
+
+const step5Gate = computed(() => deriveStep5Gate({
+  item: item.value,
+  waitingForTag: waitingForTag.value,
+  reviewNeedsRework: reviewNeedsRework.value,
+  hasUnit: Boolean(deliveryUnit.value),
+  hasProject: Boolean(deliveryUnit.value?.proj || S.projId),
+}));
+
+function step5BtnClasses(tone) {
+  if (tone === 'primary') return ['primary', 'step5-cta-primary'];
+  if (tone === 'secondary') return ['step5-cta-secondary'];
+  return ['step5-aux-btn'];
 }
 
 // 顶部总控条唯一主决策按钮：根据当前待决项与执行态动态给出，避免多处重复按钮。
@@ -2200,20 +2225,20 @@ function openItemSuperAgent() {
               </span>
             </div>
 
-            <div class="verify-summary-box">
+            <div class="verify-summary-box" :class="'step5-phase-' + step5Gate.phase" data-testid="step5-verify-box">
               <div
                 v-if="reviewNeedsRework"
                 class="inline-callout err"
                 style="margin-bottom: 10px"
               >
                 <span>当前 AI 代码评审结论为「需修改」（{{ reviewSummary || '存在未解决的阻塞项' }}），请先返回 STEP 4 交回研发整改并复审通过后再打 tag。</span>
-                <button type="button" class="btn small primary" @click="selectStep('implement')">返回 STEP 4 交回研发整改</button>
+                <button type="button" class="btn small primary step5-cta-primary" @click="selectStep('implement')">返回 STEP 4 交回研发整改</button>
               </div>
-              <div class="small" style="margin-bottom: 8px">
-                <template v-if="item.tag || item.run === 'tagged' || item.run === 'published'">
+              <div class="step5-summary-copy">
+                <template v-if="step5Gate.phase === 'tagged'">
                   本工作项已通过验收并固化版本 <b>{{ item.tag || item.version }}</b>，可前往项目发布编排纳入批次发布。
                 </template>
-                <template v-else-if="waitingForTag || item.run === 'verified'">
+                <template v-else-if="step5Gate.phase === 'ready'">
                   <template v-if="repair">机器修复已完成，请前往验证页重验 <b>{{ repair.check }}</b> 并确认打 tag。</template>
                   <template v-else>机器五步（生成、收敛、提交、测试、构建）已全部完成，请前往验证页验收并打 tag 进发布池。</template>
                 </template>
@@ -2233,22 +2258,38 @@ function openItemSuperAgent() {
                 <span v-if="deployURL" class="achip"><b style="color: var(--info)">{{ deployURL }}</b> 预览地址</span>
               </div>
 
-              <div class="row wrap" style="gap: 8px">
+              <div class="step5-actions" data-testid="step5-actions">
+                <button
+                  v-if="step5Gate.showBackToImplement"
+                  type="button"
+                  class="btn small"
+                  :class="step5BtnClasses(step5Gate.backToImplementTone)"
+                  data-testid="step-tag-back-implement-btn"
+                  @click="selectStep('implement')"
+                >{{ step5Gate.backToImplementLabel }}</button>
                 <button
                   v-if="deliveryUnit"
                   type="button"
                   class="btn small"
-                  :class="{ primary: waitingForTag || item.run === 'verified' }"
+                  :class="step5BtnClasses(step5Gate.verifyTone)"
                   data-testid="step-tag-verify-btn"
                   @click="openVerification"
-                >{{ waitingForTag || item.run === 'verified' ? '去验证页验收并打 tag' : '前往验证页' }}</button>
-                <button type="button" class="btn small" @click="assistOpen = true">在协作抽屉记录验收意见</button>
+                >{{ step5Gate.verifyLabel }}</button>
+                <button
+                  v-if="step5Gate.showOrch"
+                  type="button"
+                  class="btn small"
+                  :class="step5BtnClasses(step5Gate.orchTone)"
+                  data-testid="step-tag-orch-btn"
+                  @click="openReleaseOrch"
+                >{{ step5Gate.orchLabel }}</button>
+                <button type="button" class="btn small step5-aux-btn" @click="assistOpen = true">在协作抽屉记录验收意见</button>
                 <a
                   v-if="gitlabAuditUrl"
                   :href="gitlabAuditUrl"
                   target="_blank"
                   rel="noopener"
-                  class="btn small gitlab-pill"
+                  class="btn small gitlab-pill step5-aux-btn"
                   data-testid="item-gitlab-audit-link"
                 >查看 GitLab specs/{{ item.id }}/audit.md ↗</a>
               </div>
@@ -2796,12 +2837,86 @@ function openItemSuperAgent() {
   border-color: var(--accent);
 }
 
-/* STEP 5 验收打 tag */
+/* STEP 5 验收打 tag（#IL28FD：主/次/辅三级视觉层级，兼顾亮色与暗色主题对比度） */
 .verify-summary-box {
-  padding: 10px 12px;
+  padding: 12px 14px;
   border-radius: 8px;
   border: 1px solid var(--line-e);
   background: var(--bg-inset);
+}
+.step5-summary-copy {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--tx-2);
+  margin-bottom: 10px;
+}
+.step5-summary-copy b {
+  color: var(--tx-1);
+}
+.step5-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+.step5-cta-primary {
+  padding: 5px 13px;
+  font-weight: 650;
+  color: #1a1207;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--accent-deep) 24%, transparent);
+  transition: filter .15s, border-color .15s, box-shadow .15s, transform .12s;
+}
+.step5-cta-primary:hover:not(:disabled) {
+  color: #1a1207;
+  filter: brightness(1.06);
+  border-color: var(--accent-deep);
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--accent-deep) 30%, transparent);
+  transform: translateY(-0.5px);
+}
+.step5-cta-primary:active:not(:disabled) {
+  transform: translateY(0);
+  filter: brightness(0.98);
+}
+.step5-cta-primary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.step5-cta-secondary {
+  padding: 5px 12px;
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line-accent));
+  background: var(--bg-accent-soft);
+  color: var(--accent-tx2);
+  font-weight: 600;
+  transition: background-color .15s, border-color .15s, color .15s, box-shadow .15s, transform .12s;
+}
+.step5-cta-secondary:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--bg-accent-soft2);
+  color: var(--accent-tx3);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 18%, transparent);
+  transform: translateY(-0.5px);
+}
+.step5-cta-secondary:active:not(:disabled) {
+  transform: translateY(0);
+}
+.step5-cta-secondary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.step5-aux-btn {
+  background: var(--bg-el);
+  border-color: var(--line-c);
+  color: var(--tx-6);
+}
+.step5-aux-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--line-hover);
+  color: var(--tx-1);
+}
+.step5-aux-btn:focus-visible {
+  outline: 2px solid var(--line-hover);
+  outline-offset: 2px;
 }
 
 /* 区域 3：折叠式审计事实流 */

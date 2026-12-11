@@ -251,3 +251,57 @@ export function evBase(a) {
   if (!a || !a.runs || !a.runs.length) return null;
   return a.runs.find((r) => r.base) || a.runs[1] || a.runs[0];
 }
+
+// STEP 5（Verify & Tag 验收交付闸）状态与按钮视觉层级派生（#IL28FD）：
+//   - tagged：已固化版本 / 已发布 -> 「前往验证页 →」升级为品牌主色 CTA，旁置「前往项目发布编排 →」品牌弱色描边次级高亮；
+//   - ready：等待验收打 tag -> 「前往验证页验收并打 tag →」保持品牌主色 CTA（AI 评审需修改时主焦点让位给返回 STEP 4 整改，避免双主按钮冲突）；
+//   - pending：尚未进入 STEP 5 -> 提供清晰的「返回 STEP 4 查看执行与评审进度」弱高亮引导，其余按钮保持低干扰辅助层级。
+export function deriveStep5Gate({
+  item,
+  waitingForTag = false,
+  reviewNeedsRework = false,
+  hasUnit = false,
+  hasProject = false,
+} = {}) {
+  const tagged = Boolean(item?.tag || item?.run === 'tagged' || item?.run === 'published');
+  const ready = !tagged && Boolean(waitingForTag || item?.run === 'verified');
+  const phase = tagged ? 'tagged' : (ready ? 'ready' : 'pending');
+
+  if (phase === 'tagged') {
+    return {
+      phase,
+      verifyLabel: '前往验证页 →',
+      verifyTone: hasUnit ? 'primary' : 'none',
+      showOrch: Boolean(hasProject),
+      orchLabel: '前往项目发布编排 →',
+      orchTone: 'secondary',
+      showBackToImplement: false,
+      backToImplementLabel: '',
+      backToImplementTone: 'none',
+    };
+  }
+  if (phase === 'ready') {
+    return {
+      phase,
+      verifyLabel: '前往验证页验收并打 tag →',
+      verifyTone: hasUnit ? (reviewNeedsRework ? 'secondary' : 'primary') : 'none',
+      showOrch: false,
+      orchLabel: '',
+      orchTone: 'none',
+      showBackToImplement: false,
+      backToImplementLabel: '',
+      backToImplementTone: 'none',
+    };
+  }
+  return {
+    phase,
+    verifyLabel: '前往验证页',
+    verifyTone: hasUnit ? 'aux' : 'none',
+    showOrch: false,
+    orchLabel: '',
+    orchTone: 'none',
+    showBackToImplement: true,
+    backToImplementLabel: '返回 STEP 4 查看执行与评审进度',
+    backToImplementTone: 'secondary',
+  };
+}
