@@ -42,6 +42,8 @@ function unitName(id) {
   />
 
   <section class="home-note">
+    <!-- 可展开的提示交给行首箭头：小锁在 12px 下只是个方块，又和行尾箭头隔着一整行空档，
+         读起来不像能点。箭头紧挨标签，收起指右、展开指下。 -->
     <button
       type="button"
       class="home-note-sum"
@@ -49,9 +51,8 @@ function unitName(id) {
       aria-controls="home-note-body"
       @click="noteOpen = !noteOpen"
     >
-      <span v-html="icon('lock', 12)" aria-hidden="true" />
-      <span>权限与演示数据说明</span>
       <span class="home-note-chev" :class="{ open: noteOpen }" v-html="icon('chev', 12)" aria-hidden="true" />
+      <span>权限与演示数据说明</span>
     </button>
     <div v-show="noteOpen" id="home-note-body" class="home-note-body">
       <div class="perm-note">
@@ -114,11 +115,12 @@ function unitName(id) {
 /* 说明区以前是两段常驻 12px 灰字，占了全页最大的一块连续文字，压过真正的待办与进度。
    现在收成一行摘要 + 展开按钮：默认收起，原文一字不删。 */
 .home-note{border:1px dashed var(--line-i);border-radius:8px;background:var(--bg-note);margin-bottom:11px}
-.home-note-sum{display:flex;align-items:center;gap:7px;width:100%;padding:6px 11px;border:0;background:transparent;
+.home-note-sum{display:flex;align-items:center;gap:6px;width:100%;padding:6px 11px;border:0;background:transparent;
   color:var(--tx-6);font-size:11.5px;text-align:left;cursor:pointer;border-radius:8px}
 .home-note-sum:hover{color:var(--tx-3);background:var(--bg-hover3)}
 .home-note-sum:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-.home-note-chev{margin-left:auto;display:flex;align-items:center;transform:rotate(-90deg);transition:transform .15s}
+/* 箭头就在标签左侧，收起指右、展开指下；它属于按钮本身的可点区域。 */
+.home-note-chev{display:flex;align-items:center;flex:0 0 auto;transition:transform .15s}
 .home-note-chev.open{transform:rotate(90deg)}
 .home-note-body{padding:0 11px 1px}
 /* 展开后权限清单很长，按词换行、不横向溢出；单条 perm-note 自己去掉下边距，由容器统一留白。 */

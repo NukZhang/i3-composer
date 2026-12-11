@@ -182,8 +182,10 @@ onUnmounted(() => closeStream && closeStream());
 .conversation-link{ text-decoration:none }
 /* 主行动按钮的悬停交给 .btn.primary 自己的提亮：这里再改字色会把橙底压成白字。 */
 .conversation-link:hover{ filter:brightness(1.08) }
-/* 浅色主题的 .btn.primary 是白字。全局 accent 渐变（#e2632a 起）对白字只有 3.4:1，
-   这里只压深这个入口自己的底，把白字抬到 ≥5:1；不改全局 token（对比度那条线另在收）。 */
+/* 浅色主题的 .btn.primary 是白字。全局 accent 渐变（--accent 起）对白字只有 3.4:1，
+   这里只压深这个入口自己的底，把白字抬到 ≥5:1；不改全局 token（对比度那条线另在收）。
+   两个 stop 与边框只取既有 token（--accent-tx2 / --accent-tx3），浅色下对白字分别约
+   5.0:1 / 7.3:1；写死十六进制会在下次调主题时变成孤儿值。 */
 body.light .conversation-link{
-  background:linear-gradient(135deg,#b8501c,#a84416);border-color:#a84416}
+  background:linear-gradient(135deg,var(--accent-tx2),var(--accent-tx3));border-color:var(--accent-tx3)}
 </style>
