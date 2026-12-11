@@ -79,8 +79,10 @@ body.light{
   --purple:#6b45c4; --purple-2:#6b45c4; --teal:#0d7a7a;
   --mask:rgba(15,20,30,.35); --shadow-1:rgba(15,23,35,.16); --shadow-2:rgba(15,23,35,.12);
 }
-/* 浅色下橙色底改白字，避免深棕字发脏 */
-body.light .btn.primary,body.light .mod.active,body.light .rolebtn.on,body.light .rolebtn.x.on{color:#fff}
+/* 橙色底（.btn.primary / .mod.active / .rolebtn.on / .brand .logo）深浅两套统一用深墨字
+   #1a1207：浅色 5.34~4.52:1、深色 7.50~5.21:1，都过 4.5；不再在浅色下强制白字。
+   紫色底（.rolebtn.x.on，--purple-2）在浅色下只有 #6b45c4，深墨仅 2.79:1，单独保留白字。 */
+body.light .rolebtn.x.on{color:#fff}
 /* 主题切换按钮 */
 .thbtn{width:28px;height:28px;border-radius:50%;border:1px solid var(--line-h);background:var(--bg-btn);color:var(--tx-6);display:flex;align-items:center;justify-content:center;cursor:pointer;flex:0 0 auto}
 .thbtn:hover{color:var(--accent);border-color:var(--accent)}
@@ -99,7 +101,7 @@ code,.mono{font-family:"SF Mono",Menlo,Consolas,monospace}
 /* topbar */
 .topbar{height:52px;display:flex;align-items:center;gap:16px;padding:0 14px;background:var(--bg-top);border-bottom:1px solid var(--line-0);position:relative;z-index:30}
 .brand{display:flex;align-items:center;gap:9px;font-weight:700;font-size:15px}
-.brand .logo{width:24px;height:24px;border-radius:7px;background:linear-gradient(135deg,var(--accent),var(--accent-deep));display:flex;align-items:center;justify-content:center;font-size:12px;color:#fff;font-weight:800}
+.brand .logo{width:24px;height:24px;border-radius:7px;background:linear-gradient(135deg,var(--accent),var(--accent-deep));display:flex;align-items:center;justify-content:center;font-size:12px;color:#1a1207;font-weight:800}
 .brand small{font-weight:500;font-size:11.5px;color:var(--tx-9);margin-left:6px}
 .mods{display:flex;align-items:center;gap:2px;background:var(--bg-chip);padding:3px;border-radius:9px;border:1px solid var(--line-a)}
 .mod{display:flex;align-items:center;gap:6px;padding:6px 12px;border-radius:7px;border:0;background:transparent;color:var(--tx-6b);font-size:12.5px;cursor:pointer}
