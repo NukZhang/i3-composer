@@ -64,6 +64,9 @@ type decisionRequestPayload struct {
 	Question       string                    `json:"question"`
 	Evidence       []domain.DecisionEvidence `json:"evidence,omitempty"`
 	TimeoutMinutes int                       `json:"timeoutMinutes,omitempty"`
+	ActionKind     string                    `json:"actionKind,omitempty"`
+	ActionPayload  json.RawMessage           `json:"actionPayload,omitempty"`
+	Meta           map[string]any            `json:"meta,omitempty"`
 }
 
 type decisionResolvePayload struct {
@@ -107,7 +110,8 @@ func (v *SessionView) projectDecision(f Fact) error {
 			return decisionError(f)
 		}
 		req := domain.DecisionRequest{ID: p.ID, Level: p.Level, Question: p.Question,
-			Evidence: p.Evidence, TimeoutMinutes: p.TimeoutMinutes}
+			Evidence: p.Evidence, TimeoutMinutes: p.TimeoutMinutes,
+			ActionKind: p.ActionKind, ActionPayload: p.ActionPayload, Meta: p.Meta}
 		if err := req.Validate(); err != nil {
 			return decisionError(f)
 		}
@@ -115,6 +119,7 @@ func (v *SessionView) projectDecision(f Fact) error {
 			Seq: f.Seq, ID: p.ID, DispatchID: p.DispatchID, Level: p.Level, Question: p.Question,
 			Evidence: p.Evidence, State: domain.DecisionWaiting, RequestedAt: f.At,
 			RequestedBy: f.Actor, TimeoutMinutes: p.TimeoutMinutes,
+			ActionKind: p.ActionKind, ActionPayload: p.ActionPayload, Meta: p.Meta,
 		}
 		if p.Level == domain.DecisionLevelAuto {
 			record.State, record.Resolution, record.ResolvedAt = domain.DecisionResolved, domain.DecisionResolutionAuto, f.At
@@ -208,6 +213,7 @@ func (s *Store) RequestDecision(ctx context.Context, sessionID, actor string, re
 		payload := decisionRequestPayload{
 			ID: req.ID, DispatchID: view.Session.Binding.DispatchID, Level: req.Level,
 			Question: req.Question, Evidence: req.Evidence, TimeoutMinutes: req.TimeoutMinutes,
+			ActionKind: req.ActionKind, ActionPayload: req.ActionPayload, Meta: req.Meta,
 		}
 		f, err := s.AppendOp(ctx, SessionLedger(sessionID), "decision/"+req.ID, FactDecisionRequested, actor, payload,
 			AppendCondition{AfterSeq: view.Seq})
@@ -231,7 +237,9 @@ func (s *Store) RequestDecision(ctx context.Context, sessionID, actor string, re
 // 只在内容完全一致时复用，任何一处不同都按冲突处理。
 func submittedAs(record *domain.DecisionRecord, req domain.DecisionRequest) bool {
 	return record.Level == req.Level && record.Question == req.Question &&
-		record.TimeoutMinutes == req.TimeoutMinutes && sameDecisionEvidence(record.Evidence, req.Evidence)
+		record.TimeoutMinutes == req.TimeoutMinutes && sameDecisionEvidence(record.Evidence, req.Evidence) &&
+		record.ActionKind == req.ActionKind && string(record.ActionPayload) == string(req.ActionPayload) &&
+		reflect.DeepEqual(record.Meta, req.Meta)
 }
 
 func sameDecisionEvidence(a, b []domain.DecisionEvidence) bool {

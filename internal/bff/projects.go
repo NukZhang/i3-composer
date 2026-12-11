@@ -125,13 +125,26 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 		"catalog":    pv.Catalog,
 		"unitCount":  count,
 	}
-	if s.agentSessions != nil && s.agentSessions.project != nil {
-		principal, err := s.authorizeAgentSession(w, r, c, false)
-		project := s.agentSessions.project
-		// 普通项目页面只有在读权限可核实时才请求私有 Goal，避免试点之外的 403。
-		if err == nil && project.allows(principal, c.Role, ActSessionRead) &&
-			slices.ContainsFunc(projectsOut, func(row store.ProjectRow) bool { return row.ID == project.id }) {
-			out["goalProject"] = project.id
+	if s.agentSessions != nil {
+		if s.agentSessions.native {
+			if _, err := s.authorizeAgentSession(w, r, c, false); err == nil {
+				out["nativeSessions"] = true
+				goalProjects := make([]string, 0, len(projectsOut))
+				for _, row := range projectsOut {
+					if !row.Archived {
+						goalProjects = append(goalProjects, row.ID)
+					}
+				}
+				out["goalProjects"] = goalProjects
+			}
+		} else if s.agentSessions.project != nil {
+			principal, err := s.authorizeAgentSession(w, r, c, false)
+			project := s.agentSessions.project
+			// 普通项目页面只有在读权限可核实时才请求私有 Goal，避免试点之外的 403。
+			if err == nil && project.allows(principal, c.Role, ActSessionRead) &&
+				slices.ContainsFunc(projectsOut, func(row store.ProjectRow) bool { return row.ID == project.id }) {
+				out["goalProject"] = project.id
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, out)

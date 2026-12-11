@@ -65,9 +65,10 @@ func (v *SessionView) projectSessionSteer(f Fact) error {
 		var i SessionSteerIntent
 		if json.Unmarshal(f.Payload, &i) != nil || i.MessageID == "" || i.TurnID == "" || i.TurnID != v.Active ||
 			i.Runtime.TurnID == "" || i.Runtime != v.Runtime || v.FindSteer(i.MessageID) != nil || v.FindMessage(i.MessageID) != nil ||
-			!artifacts.ValidDigest(i.Ref.Digest) || i.Ref.Bytes <= 0 || (f.Actor != "BA" && f.Actor != "PA") {
+			!artifacts.ValidDigest(i.Ref.Digest) || i.Ref.Bytes <= 0 || !domain.HumanDecisionActor(f.Actor) {
 			return sessionMessageError(f)
 		}
+		v.LastActor = f.Actor
 		v.Steers = append(v.Steers, SessionSteerRecord{SessionSteerIntent: i, State: "pending"})
 	case FactSessionSteerConsumed:
 		var e domain.ProjectSessionConsumption

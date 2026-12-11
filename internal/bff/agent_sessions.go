@@ -5,16 +5,21 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base32"
 	"encoding/json"
 	"errors"
 	"io"
 	"mime"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/zhangkun/i3-composer/internal/agentexec"
 	"github.com/zhangkun/i3-composer/internal/artifacts"
@@ -26,10 +31,13 @@ const (
 	sessionKeyHeader       = "X-I3-Session-Key"
 	sessionPrincipalHeader = "X-I3-Session-Principal"
 	sessionRoleHeader      = "X-I3-Session-Role"
+	nativeSessionPrincipal = "workbench"
+	defaultDraftRevision   = "super-agent-v1"
 	maxSessionInput        = 16 << 10
 	maxSessionReply        = 32 << 10
 	maxSessionContext      = 128 << 10
 	maxSessionTurns        = 128
+	maxSessionListLimit    = 200
 )
 
 var (
@@ -40,13 +48,97 @@ var (
 	errSessionTurnID   = errors.New("同一轮次标识已用于其他输入")
 )
 
+type activeSessionRun struct {
+	turnID    string
+	cancel    context.CancelFunc
+	cancelled atomic.Bool
+}
+
 type agentSessions struct {
+	native           bool
 	ingressDigest    []byte
 	transcripts      *artifacts.Store
 	draft            *agentexec.SessionDraft
 	project          *agentSessionProject
 	executor         ProjectSessionExecutor
 	activeExecutions sync.Map // sessionID 到本进程正在执行的代次
+
+	runMu          sync.Mutex
+	inFlight       map[string]bool
+	runningCancels map[string]*activeSessionRun
+	wakeCh         chan struct{}
+}
+
+func (a *agentSessions) initRuntime() {
+	a.inFlight = map[string]bool{}
+	a.runningCancels = map[string]*activeSessionRun{}
+	a.wakeCh = make(chan struct{}, 1)
+}
+
+func (a *agentSessions) wake() {
+	if a == nil || a.wakeCh == nil {
+		return
+	}
+	select {
+	case a.wakeCh <- struct{}{}:
+	default:
+	}
+}
+
+func (a *agentSessions) tryMarkInFlight(id string) bool {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
+	if a.inFlight[id] {
+		return false
+	}
+	a.inFlight[id] = true
+	return true
+}
+
+func (a *agentSessions) unmarkInFlight(id string) {
+	a.runMu.Lock()
+	delete(a.inFlight, id)
+	a.runMu.Unlock()
+}
+
+func (a *agentSessions) isInFlight(id string) bool {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
+	return a.inFlight[id]
+}
+
+func (a *agentSessions) registerRun(id, turnID string, cancel context.CancelFunc) *activeSessionRun {
+	run := &activeSessionRun{turnID: turnID, cancel: cancel}
+	a.runMu.Lock()
+	a.runningCancels[id] = run
+	a.runMu.Unlock()
+	return run
+}
+
+func (a *agentSessions) unregisterRun(id string, run *activeSessionRun) {
+	a.runMu.Lock()
+	if a.runningCancels[id] == run {
+		delete(a.runningCancels, id)
+	}
+	a.runMu.Unlock()
+}
+
+func (a *agentSessions) cancelRun(id string) bool {
+	a.runMu.Lock()
+	run := a.runningCancels[id]
+	a.runMu.Unlock()
+	if run == nil {
+		return false
+	}
+	run.cancelled.Store(true)
+	run.cancel()
+	return true
+}
+
+func (a *agentSessions) isRunning(id string) bool {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
+	return a.inFlight[id] || a.runningCancels[id] != nil
 }
 
 // ConfigureAgentSessions 只在部署方已接入可信身份网关后调用。可切换的角色 Cookie
@@ -74,8 +166,95 @@ func (s *Server) ConfigureAgentSessions(ingressDigest, root, revision, artifacts
 	if err := sessionRootIsPrivate(root, s.WebDir, artifactsRoot); err != nil {
 		return err
 	}
-	s.agentSessions = &agentSessions{ingressDigest: verifier, transcripts: blobs, draft: draft}
+	as := &agentSessions{ingressDigest: verifier, transcripts: blobs, draft: draft}
+	as.initRuntime()
+	s.agentSessions = as
 	return nil
+}
+
+// ConfigureNativeAgentSessions 启用原生工作台 Super Agent 会话模式（#IL26FD）：
+// 不依赖外部可信网关请求头与单项目白名单文件，复用工作台既有签名 Cookie，
+// 开放多项目与 BA/PA/DA/SA 四角色对话、会话列表、取消执行及 SSE 实时通知。
+func (s *Server) ConfigureNativeAgentSessions(root, revision, artifactsRoot string) error {
+	if strings.TrimSpace(revision) == "" {
+		revision = defaultDraftRevision
+	}
+	draft, err := agentexec.NewSessionDraft(s.WorkerModel, revision)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(root) == "" {
+		return errors.New("会话转录目录不能为空")
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return err
+	}
+	if err := sessionRootIsPrivate(absRoot, s.WebDir, artifactsRoot); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(absRoot, 0o700); err != nil {
+		return err
+	}
+	blobs, err := artifacts.NewPrivate(absRoot)
+	if err != nil {
+		return err
+	}
+	if err := sessionRootIsPrivate(absRoot, s.WebDir, artifactsRoot); err != nil {
+		return err
+	}
+	as := &agentSessions{native: true, transcripts: blobs, draft: draft}
+	as.initRuntime()
+	s.agentSessions = as
+	return nil
+}
+
+// notifyNativeSession 仅在原生工作台模式下向既有 SSE 通道广播会话状态变更（仅传元数据、不传正文），
+// 确保外部可信网关模式下公开 SSE 零泄露既有行为完全不变。
+func (s *Server) notifyNativeSession(sessionID, projectID, typ string, extra map[string]any) {
+	if s.agentSessions == nil || !s.agentSessions.native {
+		return
+	}
+	payload := map[string]any{"sessionId": sessionID}
+	if projectID != "" {
+		payload["projectId"] = projectID
+	}
+	for k, v := range extra {
+		payload[k] = v
+	}
+	s.publish("sessions", typ, payload)
+}
+
+// RecordSessionEvidence 为服务端可信生产者（含 P0-2 工具执行器）落链工具/制品证据并在原生模式触发 SSE。
+func (s *Server) RecordSessionEvidence(ctx context.Context, sessionID, actor string, evidence store.SessionEvidence) (store.Fact, error) {
+	if actor == "" {
+		actor = agentexec.SuperAgentID
+	}
+	for ctx.Err() == nil {
+		view, err := s.loadAgentSession(ctx, sessionID)
+		if err != nil {
+			return store.Fact{}, err
+		}
+		if view.Session.ID == "" {
+			return store.Fact{}, errNotFound
+		}
+		f, err := s.Log.Append(ctx, store.SessionLedger(sessionID), store.FactSessionEvidenceRecorded, actor, evidence,
+			store.AppendCondition{AfterSeq: view.Seq})
+		if err == nil {
+			projectID := ""
+			if view.Session.Binding != nil {
+				projectID = view.Session.Binding.ProjectID
+			}
+			s.notifyNativeSession(sessionID, projectID, store.FactSessionEvidenceRecorded, map[string]any{
+				"kind": evidence.Kind, "evidenceId": evidence.ID, "state": evidence.State,
+			})
+			return f, nil
+		}
+		if !errors.Is(err, store.ErrSnapshotChanged) {
+			return store.Fact{}, err
+		}
+	}
+	return store.Fact{}, ctx.Err()
 }
 
 func sessionRootIsPrivate(root string, publicRoots ...string) error {
@@ -118,12 +297,20 @@ func (s *Server) authorizeAgentSession(w http.ResponseWriter, r *http.Request, c
 	if s.agentSessions == nil || c.requireSigned() != nil {
 		return "", ErrForbidden
 	}
-	principal := singleSessionHeader(r, sessionPrincipalHeader)
-	credential := singleSessionHeader(r, sessionKeyHeader)
-	key := sha256.Sum256([]byte(credential))
-	if len(credential) < 32 || subtle.ConstantTimeCompare(key[:], s.agentSessions.ingressDigest) != 1 ||
-		singleSessionHeader(r, sessionRoleHeader) != c.Role.String() || !sessionPrincipal.MatchString(principal) {
-		return "", ErrForbidden
+	var principal string
+	if s.agentSessions.native {
+		if !c.Role.Valid() {
+			return "", ErrForbidden
+		}
+		principal = nativeSessionPrincipal
+	} else {
+		principal = singleSessionHeader(r, sessionPrincipalHeader)
+		credential := singleSessionHeader(r, sessionKeyHeader)
+		key := sha256.Sum256([]byte(credential))
+		if len(credential) < 32 || subtle.ConstantTimeCompare(key[:], s.agentSessions.ingressDigest) != 1 ||
+			singleSessionHeader(r, sessionRoleHeader) != c.Role.String() || !sessionPrincipal.MatchString(principal) {
+			return "", ErrForbidden
+		}
 	}
 	if write {
 		if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
@@ -137,6 +324,29 @@ func (s *Server) authorizeAgentSession(w http.ResponseWriter, r *http.Request, c
 		}
 	}
 	return artifacts.DigestOf([]byte(principal)), nil
+}
+
+func sanitizePageContext(in *domain.SessionPageContext) (*domain.SessionPageContext, error) {
+	if in == nil {
+		return nil, nil
+	}
+	out := &domain.SessionPageContext{
+		View:      strings.TrimSpace(in.View),
+		ProjectID: strings.TrimSpace(in.ProjectID),
+		UnitID:    strings.TrimSpace(in.UnitID),
+		ItemID:    strings.TrimSpace(in.ItemID),
+		Artifact:  strings.TrimSpace(in.Artifact),
+		URL:       strings.TrimSpace(in.URL),
+	}
+	if len(out.View) > 256 || len(out.ProjectID) > 256 || len(out.UnitID) > 256 ||
+		len(out.ItemID) > 256 || len(out.Artifact) > 256 || len(out.URL) > 1024 {
+		return nil, errBadRequest
+	}
+	if out.View == "" && out.ProjectID == "" && out.UnitID == "" &&
+		out.ItemID == "" && out.Artifact == "" && out.URL == "" {
+		return nil, nil
+	}
+	return out, nil
 }
 
 func decodeAgentSessionBody(w http.ResponseWriter, r *http.Request, dst any) error {
@@ -165,18 +375,84 @@ func (s *Server) createAgentSession(w http.ResponseWriter, r *http.Request, c re
 	if err != nil {
 		return err
 	}
-	var body *struct{}
+	if !s.agentSessions.native {
+		var body *struct{}
+		if err := decodeAgentSessionBody(w, r, &body); err != nil {
+			return err
+		}
+		if body == nil {
+			return errBadRequest
+		}
+		p := store.SessionCreated{
+			ID: rand.Text(), AgentID: agentexec.SuperAgentID,
+			DraftVersion: s.agentSessions.draft.Version(), OwnerDigest: principal,
+		}
+		f, err := s.Log.Append(r.Context(), store.SessionLedger(p.ID), store.FactSessionCreated, c.Role.String(), p,
+			store.AppendCondition{AfterSeq: 0})
+		if err != nil {
+			return err
+		}
+		view, err := store.ProjectSession(p.ID, []store.Fact{f})
+		if err != nil {
+			return err
+		}
+		writeJSON(w, http.StatusCreated, view.Session)
+		return nil
+	}
+
+	var body *struct {
+		ProjectID string `json:"projectId,omitempty"`
+		Title     string `json:"title,omitempty"`
+		RequestID string `json:"requestId,omitempty"`
+	}
 	if err := decodeAgentSessionBody(w, r, &body); err != nil {
 		return err
 	}
 	if body == nil {
 		return errBadRequest
 	}
-	p := store.SessionCreated{
-		ID: rand.Text(), AgentID: agentexec.SuperAgentID,
-		DraftVersion: s.agentSessions.draft.Version(), OwnerDigest: principal,
+	projectID := strings.TrimSpace(body.ProjectID)
+	title := strings.TrimSpace(body.Title)
+	requestID := strings.TrimSpace(body.RequestID)
+	if len([]rune(title)) > 120 {
+		return errBadRequest
 	}
-	f, err := s.Log.Append(r.Context(), store.SessionLedger(p.ID), store.FactSessionCreated, c.Role.String(), p,
+	if requestID != "" && !turnIDPattern.MatchString(requestID) {
+		return errBadRequest
+	}
+	ctx := r.Context()
+	if projectID != "" {
+		return s.createBoundProjectSession(w, r, c, principal, projectID, requestID, title)
+	}
+	id := rand.Text()
+	if requestID != "" {
+		key, err := json.Marshal([]string{"session-native/v1", principal, requestID})
+		if err != nil {
+			return err
+		}
+		digest := sha256.Sum256(key)
+		id = base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(digest[:])
+		facts, err := s.Log.Load(ctx, store.SessionLedger(id))
+		if err != nil {
+			return err
+		}
+		if len(facts) != 0 {
+			view, err := store.ProjectSession(id, facts)
+			if err != nil {
+				return err
+			}
+			writeJSON(w, http.StatusOK, view.Session)
+			return nil
+		}
+	}
+	if err := s.indexAgentSession(ctx, id); err != nil {
+		return err
+	}
+	p := store.SessionCreated{
+		ID: id, AgentID: agentexec.SuperAgentID,
+		DraftVersion: s.agentSessions.projectVersion(), OwnerDigest: principal, Title: title,
+	}
+	f, err := s.Log.AppendOp(ctx, store.SessionLedger(p.ID), "session/create", store.FactSessionCreated, c.Role.String(), p,
 		store.AppendCondition{AfterSeq: 0})
 	if err != nil {
 		return err
@@ -185,6 +461,7 @@ func (s *Server) createAgentSession(w http.ResponseWriter, r *http.Request, c re
 	if err != nil {
 		return err
 	}
+	s.notifyNativeSession(p.ID, "", store.FactSessionCreated, map[string]any{"actor": c.Role.String()})
 	writeJSON(w, http.StatusCreated, view.Session)
 	return nil
 }
@@ -217,9 +494,11 @@ func (s *Server) readableAgentSession(w http.ResponseWriter, r *http.Request, c 
 	if err != nil {
 		return store.SessionView{}, err
 	}
-	// 入口主体归属是私有转录的访问依据。
-	if view.OwnerDigest != principal {
-		return store.SessionView{}, ErrForbidden
+	if !s.agentSessions.native {
+		// 入口主体归属是私有转录的访问依据。
+		if view.OwnerDigest != principal {
+			return store.SessionView{}, ErrForbidden
+		}
 	}
 	if view.Session.Binding != nil {
 		return view, s.authorizeBoundSession(view, principal, c.Role, ActSessionRead)
@@ -271,7 +550,7 @@ func (s *Server) getAgentSessionTurns(w http.ResponseWriter, r *http.Request, c 
 	if err != nil {
 		return err
 	}
-	if view.Session.Binding != nil {
+	if !s.agentSessions.native && view.Session.Binding != nil {
 		return ErrForbidden
 	}
 	turns := make([]agentSessionTurnResponse, 0, len(view.Turns))
@@ -319,7 +598,7 @@ func (s *Server) appendAgentSessionTurn(w http.ResponseWriter, r *http.Request, 
 	if err != nil {
 		return err
 	}
-	if view.OwnerDigest != principal || view.Session.AgentID != agentexec.SuperAgentID {
+	if (!s.agentSessions.native && view.OwnerDigest != principal) || view.Session.AgentID != agentexec.SuperAgentID {
 		return ErrForbidden
 	}
 	if view.Session.Binding != nil {
@@ -330,11 +609,19 @@ func (s *Server) appendAgentSessionTurn(w http.ResponseWriter, r *http.Request, 
 		return nil
 	}
 	var input struct {
-		ID   string `json:"turnId"`
-		Text string `json:"input"`
+		ID          string                     `json:"turnId"`
+		Text        string                     `json:"input"`
+		PageContext *domain.SessionPageContext `json:"pageContext,omitempty"`
 	}
 	if err := decodeAgentSessionBody(w, r, &input); err != nil {
 		return err
+	}
+	pageCtx, err := sanitizePageContext(input.PageContext)
+	if err != nil {
+		return err
+	}
+	if !s.agentSessions.native && pageCtx != nil {
+		return errBadRequest
 	}
 	if !turnIDPattern.MatchString(input.ID) || strings.TrimSpace(input.Text) == "" {
 		return errBadRequest
@@ -345,7 +632,7 @@ func (s *Server) appendAgentSessionTurn(w http.ResponseWriter, r *http.Request, 
 	if record := findAgentSessionTurn(view, input.ID); record != nil {
 		return s.respondAgentSessionTurn(w, *record, input.Text)
 	}
-	if view.Session.DraftVersion != s.agentSessions.draft.Version() {
+	if !s.agentSessions.native && view.Session.DraftVersion != s.agentSessions.draft.Version() {
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "SESSION_DRAFT_CHANGED", "error": "会话绑定的草稿版本不可用"})
 		return nil
 	}
@@ -369,7 +656,22 @@ func (s *Server) appendAgentSessionTurn(w http.ResponseWriter, r *http.Request, 
 	if err != nil {
 		return err
 	}
-	reply, err := s.agentSessions.draft.Run(r.Context(), history, input.Text, applied.Block)
+	runCtx, cancel := context.WithCancel(r.Context())
+	activeRun := s.agentSessions.registerRun(c.ItemID, input.ID, cancel)
+	defer func() {
+		s.agentSessions.unregisterRun(c.ItemID, activeRun)
+		cancel()
+	}()
+	s.notifyNativeSession(c.ItemID, projectID, store.FactSessionTurnStarted, map[string]any{"turnId": input.ID})
+	reply, err := s.agentSessions.draft.RunTurn(runCtx, domain.TurnRequest{
+		SessionID: c.ItemID, ProjectID: projectID, Role: c.Role.String(),
+		TurnID: input.ID, History: history, Input: input.Text, PageContext: pageCtx, Rules: applied.Block,
+	})
+	if activeRun.cancelled.Load() {
+		s.notifyNativeSession(c.ItemID, projectID, "session.turn.cancelled", map[string]any{"turnId": input.ID})
+		writeSessionProblem(w, http.StatusConflict, "SESSION_TURN_CANCELLED", "会话轮次已取消")
+		return nil
+	}
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"code": "SESSION_DRAFT_FAILED", "error": "会话草稿执行失败"})
 		return nil
@@ -380,12 +682,16 @@ func (s *Server) appendAgentSessionTurn(w http.ResponseWriter, r *http.Request, 
 	if len(reply) > maxSessionReply || historyBytes+len(reply) > maxSessionContext {
 		return errTooLarge
 	}
-	ref, err := s.putAgentSessionTranscript(input.Text, reply)
+	var modelName, rev string
+	if s.agentSessions.native {
+		modelName, rev = s.agentSessions.draft.ModelName(), s.agentSessions.draft.Revision()
+	}
+	ref, err := s.putAgentSessionTranscriptMeta(input.Text, reply, modelName, rev, pageCtx)
 	if err != nil {
 		sessionEvidenceUnavailable(w)
 		return nil
 	}
-	p := store.SessionTurn{ID: input.ID, Kind: "text", Status: "completed", Ref: ref}
+	p := store.SessionTurn{ID: input.ID, Kind: "text", Status: "completed", Ref: ref, Model: modelName, Revision: rev}
 	// 定序只由读到的 head 决定。输家不得用旧历史重新执行或把草稿当成已提交回复。
 	f, err := s.Log.AppendOp(r.Context(), store.SessionLedger(c.ItemID), "turn/"+input.ID, store.FactSessionAppended,
 		c.Role.String(), p, store.AppendCondition{AfterSeq: view.Seq})
@@ -400,5 +706,244 @@ func (s *Server) appendAgentSessionTurn(w http.ResponseWriter, r *http.Request, 
 	// 规则印记与回复同一轮落账。写在回复之后：回复没提交，就没有「这一轮用了哪版规则」
 	// 可记；写失败也不回滚回复（账本只追加），印记缺失只让事后核对该轮时判不了。
 	s.recordRuleApplied(r.Context(), c.Role.String(), "superagent-turn/"+input.ID, projectID, applied)
+	s.notifyNativeSession(c.ItemID, projectID, "session.turn.completed", map[string]any{"turnId": input.ID})
 	return s.respondAgentSessionTurn(w, store.SessionTurnRecord{SessionTurn: committed, Seq: f.Seq, At: f.At}, input.Text)
+}
+
+type sessionListItem struct {
+	ID               string `json:"id"`
+	ProjectID        string `json:"projectId,omitempty"`
+	Title            string `json:"title"`
+	GoalID           string `json:"goalId,omitempty"`
+	DispatchID       string `json:"dispatchId,omitempty"`
+	Status           string `json:"status"`
+	CreatedBy        string `json:"createdBy"`
+	Role             string `json:"role"`
+	CreatedAt        string `json:"createdAt"`
+	UpdatedAt        string `json:"updatedAt"`
+	LastMessage      string `json:"lastMessage,omitempty"`
+	MessageCount     int    `json:"messageCount"`
+	TurnCount        int    `json:"turnCount"`
+	PendingDecisions int    `json:"pendingDecisions"`
+	Running          bool   `json:"running"`
+	DraftVersion     string `json:"draftVersion,omitempty"`
+	ConversationHref string `json:"conversationHref"`
+}
+
+func (s *Server) listAgentSessions(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	principal, err := s.authorizeAgentSession(w, r, c, false)
+	if err != nil {
+		return err
+	}
+	query := r.URL.Query()
+	projectFilter := strings.TrimSpace(query.Get("project"))
+	limit := 50
+	if raw := strings.TrimSpace(query.Get("limit")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 || parsed > maxSessionListLimit {
+			return errBadRequest
+		}
+		limit = parsed
+	}
+	ctx := r.Context()
+	facts, err := s.Log.Load(ctx, store.SessionPilotIndex)
+	if err != nil {
+		return err
+	}
+	ids, err := indexedAgentSessionIDs(facts)
+	if err != nil {
+		return err
+	}
+	showText := s.agentSessions.native || c.Role == RoleBA || c.Role == RolePA
+	items := make([]sessionListItem, 0, len(ids))
+	for _, id := range ids {
+		view, err := s.loadAgentSession(ctx, id)
+		if err != nil || view.Session.ID == "" {
+			continue
+		}
+		if !s.agentSessions.native {
+			if view.OwnerDigest != principal {
+				continue
+			}
+			if view.Session.Binding != nil && s.authorizeBoundSession(view, principal, c.Role, ActSessionRead) != nil {
+				continue
+			}
+		}
+		projectID, goalID, dispatchID := "", "", ""
+		if view.Session.Binding != nil {
+			projectID = view.Session.Binding.ProjectID
+			goalID = view.Session.Binding.GoalID
+			dispatchID = view.Session.Binding.DispatchID
+		}
+		if projectFilter != "" && projectID != projectFilter {
+			continue
+		}
+		items = append(items, s.buildSessionListItem(view, projectID, goalID, dispatchID, showText))
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].UpdatedAt != items[j].UpdatedAt {
+			return items[i].UpdatedAt > items[j].UpdatedAt
+		}
+		if items[i].CreatedAt != items[j].CreatedAt {
+			return items[i].CreatedAt > items[j].CreatedAt
+		}
+		return items[i].ID < items[j].ID
+	})
+	if len(items) > limit {
+		items = items[:limit]
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": items})
+	return nil
+}
+
+func (s *Server) buildSessionListItem(view store.SessionView, projectID, goalID, dispatchID string, showText bool) sessionListItem {
+	running := view.Active != "" || s.agentSessions.isRunning(view.Session.ID)
+	status := "idle"
+	if running {
+		status = "running"
+	} else if len(view.Messages) > 0 {
+		last := view.Messages[len(view.Messages)-1]
+		if last.State == "failed" {
+			if last.Code == "SESSION_TURN_CANCELLED" {
+				status = "cancelled"
+			} else {
+				status = "failed"
+			}
+		}
+	}
+	pendingDecisions := 0
+	for _, d := range view.Decisions {
+		if d.Blocking() {
+			pendingDecisions++
+		}
+	}
+	msgCount := 0
+	for _, ev := range view.Events {
+		if ev.Kind == "text" {
+			msgCount++
+		}
+	}
+	if msgCount == 0 && len(view.Turns) > 0 {
+		msgCount = 2 * len(view.Turns)
+	}
+	title := strings.TrimSpace(view.Session.Title)
+	lastMessage := ""
+	if showText {
+		if title == "" {
+			if len(view.Messages) > 0 {
+				if text, err := s.sessionMessageText(view.Messages[0].Ref); err == nil {
+					title = compactSessionSummary(text, 48)
+				}
+			} else if len(view.Turns) > 0 {
+				if turn, err := s.sessionTranscript(view.Turns[0].Ref); err == nil {
+					title = compactSessionSummary(turn.Input, 48)
+				}
+			}
+		}
+		for i := len(view.Events) - 1; i >= 0; i-- {
+			ev := view.Events[i]
+			if ev.Kind != "text" {
+				continue
+			}
+			if ev.Speaker == "superagent" {
+				if turn, err := s.sessionTranscript(ev.Ref); err == nil {
+					lastMessage = compactSessionSummary(turn.Reply, 120)
+					break
+				}
+			} else if ev.Speaker == "human" {
+				if text, err := s.sessionMessageText(ev.Ref); err == nil {
+					lastMessage = compactSessionSummary(text, 120)
+					break
+				}
+			}
+		}
+		if lastMessage == "" && len(view.Turns) > 0 {
+			if turn, err := s.sessionTranscript(view.Turns[len(view.Turns)-1].Ref); err == nil {
+				lastMessage = compactSessionSummary(turn.Reply, 120)
+			}
+		}
+	}
+	if title == "" {
+		if goalID != "" {
+			title = goalID
+		} else {
+			title = "新对话"
+		}
+	}
+	role := view.LastActor
+	if role == "" {
+		role = view.CreatedBy
+	}
+	href := "/conversation?" + url.Values{"session": {view.Session.ID}, "view": {"chat"}}.Encode()
+	if projectID != "" {
+		href = conversationHref(projectID, view.Session.ID)
+	}
+	return sessionListItem{
+		ID:               view.Session.ID,
+		ProjectID:        projectID,
+		Title:            title,
+		GoalID:           goalID,
+		DispatchID:       dispatchID,
+		Status:           status,
+		CreatedBy:        view.CreatedBy,
+		Role:             role,
+		CreatedAt:        view.Session.CreatedAt,
+		UpdatedAt:        view.Session.LastActiveAt,
+		LastMessage:      lastMessage,
+		MessageCount:     msgCount,
+		TurnCount:        view.Session.TurnCount,
+		PendingDecisions: pendingDecisions,
+		Running:          running,
+		DraftVersion:     view.Session.DraftVersion,
+		ConversationHref: href,
+	}
+}
+
+func compactSessionSummary(text string, maxRunes int) string {
+	s := strings.Join(strings.Fields(strings.TrimSpace(text)), " ")
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	return string(runes[:maxRunes]) + "…"
+}
+
+func (s *Server) cancelAgentSession(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	principal, err := s.authorizeAgentSession(w, r, c, true)
+	if err != nil {
+		return err
+	}
+	view, err := s.readAgentSession(r, c.ItemID)
+	if err != nil {
+		return err
+	}
+	if !s.agentSessions.native {
+		if view.OwnerDigest != principal || view.Session.AgentID != agentexec.SuperAgentID {
+			return ErrForbidden
+		}
+		if view.Session.Binding != nil {
+			if err := s.authorizeBoundSession(view, principal, c.Role, ActSessionSend); err != nil {
+				return err
+			}
+		}
+	} else if view.Session.Binding != nil {
+		if err := s.authorizeBoundSession(view, principal, c.Role, ActSessionSend); err != nil {
+			return err
+		}
+	}
+	cancelled := s.agentSessions.cancelRun(view.Session.ID)
+	if !cancelled && view.Active != "" && !s.agentSessions.isInFlight(view.Session.ID) {
+		// 进程内无在途协程但账本仍停在活动轮次（例如队列尚未接管）：直接落取消状态解锁会话。
+		if err := s.finishAgentSessionTurn(r.Context(), view.Session.ID, view.Active, store.FactSessionTurnFailed,
+			store.SessionTurnFailure{MessageID: view.Active, Code: "SESSION_TURN_CANCELLED", Unknown: false}); err == nil {
+			cancelled = true
+			projectID := ""
+			if view.Session.Binding != nil {
+				projectID = view.Session.Binding.ProjectID
+			}
+			s.notifyNativeSession(view.Session.ID, projectID, "session.turn.cancelled", map[string]any{"turnId": view.Active})
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "cancelled": cancelled})
+	return nil
 }

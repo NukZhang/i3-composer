@@ -142,25 +142,8 @@ func run() error {
 	srv.PrototypeRenderSocket = os.Getenv("PROTOTYPE_RENDER_SOCKET")
 	srv.WebDir = webDir
 	srv.WorkerModel = workerModel
-	if ingressDigest := os.Getenv("I3_SESSION_INGRESS_SHA256"); ingressDigest != "" {
-		if strings.TrimSpace(sessKey) == "" {
-			return fmt.Errorf("启用 Agent 会话须设置持久的 SESSION_KEY")
-		}
-		if err := srv.ConfigureAgentSessions(ingressDigest, os.Getenv("I3_SESSION_TRANSCRIPT_DIR"),
-			os.Getenv("I3_SESSION_DRAFT_REVISION"), artifacts.New(artDir).Root()); err != nil {
-			return fmt.Errorf("配置 Agent 会话：%w", err)
-		}
-	}
-	if path := os.Getenv("I3_SESSION_PROJECT_AUTH_FILE"); path != "" {
-		if err := srv.ConfigureAgentSessionProject(path); err != nil {
-			return fmt.Errorf("配置项目会话：%w", err)
-		}
-	}
-	if path := os.Getenv("I3_SESSION_CLI_PILOT_FILE"); path != "" {
-		if err := configureProjectSessionCLI(srv, path, webDir, artifacts.New(artDir).Root(),
-			os.Getenv("I3_SESSION_TRANSCRIPT_DIR"), workDir); err != nil {
-			return fmt.Errorf("配置项目会话执行器：%w", err)
-		}
+	if err := configureAgentSessionsFromEnv(srv, sessKey, webDir, artDir, workDir); err != nil {
+		return err
 	}
 	srv.WfName = wfName
 	srv.LocalPort = bff.PortOfAddr(addr)
@@ -396,6 +379,49 @@ func run() error {
 	// 监听失败（例如端口被占）也是启动失败：以前这里返回 nil、进程退出码 0，
 	// 脚本看见「正常退出」就以为服务起过了（#60 自测时遇过）。
 	return listenErr
+}
+
+func configureAgentSessionsFromEnv(srv *bff.Server, sessKey, webDir, artDir, workDir string) error {
+	artRoot := artifacts.New(artDir).Root()
+	if ingressDigest := os.Getenv("I3_SESSION_INGRESS_SHA256"); ingressDigest != "" {
+		if strings.TrimSpace(sessKey) == "" {
+			return fmt.Errorf("启用 Agent 会话须设置持久的 SESSION_KEY")
+		}
+		if err := srv.ConfigureAgentSessions(ingressDigest, os.Getenv("I3_SESSION_TRANSCRIPT_DIR"),
+			os.Getenv("I3_SESSION_DRAFT_REVISION"), artRoot); err != nil {
+			return fmt.Errorf("配置 Agent 会话：%w", err)
+		}
+	} else if srv.WorkerModel != nil {
+		// 原生工作台模式（#IL26FD）：未配置外部受信网关时，只要存在模型配置即开箱启用 Super Agent 会话。
+		transcriptDir := env("I3_SESSION_TRANSCRIPT_DIR", "")
+		if transcriptDir == "" {
+			baseDir := workDir
+			if baseDir == "" {
+				baseDir = filepath.Join(os.TempDir(), "i3-composer")
+			}
+			var err error
+			transcriptDir, err = filepath.Abs(filepath.Join(baseDir, "sessions"))
+			if err != nil {
+				return fmt.Errorf("解析默认会话转录目录：%w", err)
+			}
+		}
+		revision := env("I3_SESSION_DRAFT_REVISION", "super-agent-v1")
+		if err := srv.ConfigureNativeAgentSessions(transcriptDir, revision, artRoot); err != nil {
+			return fmt.Errorf("配置原生 Agent 会话：%w", err)
+		}
+	}
+	if path := os.Getenv("I3_SESSION_PROJECT_AUTH_FILE"); path != "" {
+		if err := srv.ConfigureAgentSessionProject(path); err != nil {
+			return fmt.Errorf("配置项目会话：%w", err)
+		}
+	}
+	if path := os.Getenv("I3_SESSION_CLI_PILOT_FILE"); path != "" {
+		if err := configureProjectSessionCLI(srv, path, webDir, artRoot,
+			os.Getenv("I3_SESSION_TRANSCRIPT_DIR"), workDir); err != nil {
+			return fmt.Errorf("配置项目会话执行器：%w", err)
+		}
+	}
+	return nil
 }
 
 func loadWorkerModel() (*agentexec.ChatModel, error) {

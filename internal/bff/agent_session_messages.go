@@ -2,6 +2,7 @@ package bff
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base32"
 	"encoding/base64"
@@ -26,10 +27,11 @@ type agentSessionProject struct {
 }
 
 type agentSessionMessageInput struct {
-	ID             string `json:"messageId"`
-	Mode           string `json:"mode"`
-	Text           string `json:"text"`
-	ExpectedTurnID string `json:"expectedTurnId"`
+	ID             string                     `json:"messageId"`
+	Mode           string                     `json:"mode"`
+	Text           string                     `json:"text"`
+	ExpectedTurnID string                     `json:"expectedTurnId"`
+	PageContext    *domain.SessionPageContext `json:"pageContext,omitempty"`
 }
 
 // ConfigureAgentSessionProject 加载可信试点的服务端授权。项目列表和加入记录不授予对话权限。
@@ -78,6 +80,9 @@ func (s *Server) ConfigureAgentSessionProject(path string) error {
 }
 
 func (s *Server) registerAgentSessionMessageRoutes(m *http.ServeMux) {
+	m.HandleFunc("GET /api/sessions", s.wrap(s.listAgentSessions))
+	m.HandleFunc("POST /api/sessions/{id}/messages", s.wrap(s.postAgentSessionDirectMessage))
+	m.HandleFunc("POST /api/sessions/{id}/cancel", s.wrap(s.cancelAgentSession))
 	m.HandleFunc("POST /api/projects/{id}/goals", s.wrap(s.createAgentSessionGoal))
 	m.HandleFunc("POST /api/dispatches/{id}/messages", s.wrap(s.postAgentSessionMessage))
 	m.HandleFunc("GET /api/sessions/{id}/events", s.wrap(s.getAgentSessionEvents))
@@ -86,9 +91,17 @@ func (s *Server) registerAgentSessionMessageRoutes(m *http.ServeMux) {
 }
 
 func (s *Server) authorizeBoundSession(view store.SessionView, principal string, role Role, act Act) error {
+	if s.agentSessions == nil || view.Session.Binding == nil || view.Session.AgentID != agentexec.SuperAgentID {
+		return ErrForbidden
+	}
+	if s.agentSessions.native {
+		if role.Valid() {
+			return nil
+		}
+		return ErrForbidden
+	}
 	project := s.agentSessions.project
-	if project == nil || view.Session.Binding == nil || view.Session.Binding.ProjectID != project.id ||
-		view.Session.AgentID != agentexec.SuperAgentID || view.OwnerDigest != principal {
+	if project == nil || view.Session.Binding.ProjectID != project.id || view.OwnerDigest != principal {
 		return ErrForbidden
 	}
 	if project.allows(principal, role, act) {
@@ -125,28 +138,59 @@ func (s *Server) createAgentSessionGoal(w http.ResponseWriter, r *http.Request, 
 	if err != nil {
 		return err
 	}
-	project := s.agentSessions.project
-	if project == nil || c.ItemID != project.id || !project.canAuthor(principal, c.Role) {
-		return ErrForbidden
+	if !s.agentSessions.native {
+		project := s.agentSessions.project
+		if project == nil || c.ItemID != project.id || !project.canAuthor(principal, c.Role) {
+			return ErrForbidden
+		}
+		var in struct {
+			RequestID string `json:"requestId"`
+		}
+		if err := decodeAgentSessionBody(w, r, &in); err != nil {
+			return err
+		}
+		if !turnIDPattern.MatchString(in.RequestID) {
+			return errBadRequest
+		}
+		return s.createBoundProjectSession(w, r, c, principal, project.id, in.RequestID, "")
 	}
 	var in struct {
-		RequestID string `json:"requestId"`
+		RequestID string `json:"requestId,omitempty"`
+		Title     string `json:"title,omitempty"`
 	}
 	if err := decodeAgentSessionBody(w, r, &in); err != nil {
 		return err
 	}
-	if !turnIDPattern.MatchString(in.RequestID) {
+	in.RequestID = strings.TrimSpace(in.RequestID)
+	in.Title = strings.TrimSpace(in.Title)
+	if len([]rune(in.Title)) > 120 {
 		return errBadRequest
 	}
+	if in.RequestID != "" && !turnIDPattern.MatchString(in.RequestID) {
+		return errBadRequest
+	}
+	if in.RequestID == "" {
+		in.RequestID = rand.Text()
+	}
+	return s.createBoundProjectSession(w, r, c, principal, c.ItemID, in.RequestID, in.Title)
+}
+
+func (s *Server) createBoundProjectSession(w http.ResponseWriter, r *http.Request, c reqCtx, principal, projectID, requestID, title string) error {
+	if strings.TrimSpace(projectID) == "" || strings.TrimSpace(projectID) != projectID {
+		return errBadRequest
+	}
+	if requestID == "" {
+		requestID = rand.Text()
+	}
 	// 同一位作者重试创建时可重新找到同一个私有账本，无需写入另一条绑定索引。
-	key, err := json.Marshal([]string{"session-goal/v1", project.id, principal, in.RequestID})
+	key, err := json.Marshal([]string{"session-goal/v1", projectID, principal, requestID})
 	if err != nil {
 		return err
 	}
 	digest := sha256.Sum256(key)
 	id := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(digest[:])
 	ctx := r.Context()
-	binding := domain.CoordinatorSessionBinding(project.id, id)
+	binding := domain.CoordinatorSessionBinding(projectID, id)
 	facts, err := s.Log.Load(ctx, store.SessionLedger(id))
 	if err != nil {
 		return err
@@ -154,7 +198,7 @@ func (s *Server) createAgentSessionGoal(w http.ResponseWriter, r *http.Request, 
 	if len(facts) != 0 {
 		return s.writeAgentSessionGoal(w, id, facts, principal, c.Role, http.StatusOK)
 	}
-	exists, active, err := s.sessionProjectStatus(ctx, project.id)
+	exists, active, err := s.sessionProjectStatus(ctx, projectID)
 	if err != nil {
 		return err
 	}
@@ -169,7 +213,7 @@ func (s *Server) createAgentSessionGoal(w http.ResponseWriter, r *http.Request, 
 		return err
 	}
 	created := store.SessionCreated{ID: id, AgentID: agentexec.SuperAgentID,
-		DraftVersion: s.agentSessions.projectVersion(), OwnerDigest: principal}
+		DraftVersion: s.agentSessions.projectVersion(), OwnerDigest: principal, Title: title}
 	_, err = s.Log.AppendOp(ctx, store.SessionLedger(id), "goal/create", store.FactSessionBound, c.Role.String(), binding,
 		store.AppendCondition{AfterSeq: 0, Before: []store.PendingFact{{Type: store.FactSessionCreated, Payload: created}}})
 	if err != nil && !errors.Is(err, store.ErrSnapshotChanged) {
@@ -179,6 +223,9 @@ func (s *Server) createAgentSessionGoal(w http.ResponseWriter, r *http.Request, 
 	if err != nil {
 		return err
 	}
+	s.notifyNativeSession(id, projectID, store.FactSessionCreated, map[string]any{
+		"actor": c.Role.String(), "goalId": binding.GoalID,
+	})
 	return s.writeAgentSessionGoal(w, id, facts, principal, c.Role, http.StatusCreated)
 }
 
@@ -242,26 +289,58 @@ func (s *Server) postAgentSessionMessage(w http.ResponseWriter, r *http.Request,
 	if err != nil {
 		return err
 	}
-	if project := s.agentSessions.project; project == nil || !project.canAuthor(principal, c.Role) {
-		return ErrForbidden
+	if !s.agentSessions.native {
+		if project := s.agentSessions.project; project == nil || !project.canAuthor(principal, c.Role) {
+			return ErrForbidden
+		}
 	}
 	id, coordinator := strings.CutPrefix(c.ItemID, "super-")
 	if !coordinator {
 		return ErrForbidden
 	}
+	return s.enqueueAgentSessionMessage(w, r, c, principal, id)
+}
+
+func (s *Server) postAgentSessionDirectMessage(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	principal, err := s.authorizeAgentSession(w, r, c, true)
+	if err != nil {
+		return err
+	}
+	if !s.agentSessions.native {
+		if project := s.agentSessions.project; project == nil || !project.canAuthor(principal, c.Role) {
+			return ErrForbidden
+		}
+	}
+	return s.enqueueAgentSessionMessage(w, r, c, principal, c.ItemID)
+}
+
+func (s *Server) enqueueAgentSessionMessage(w http.ResponseWriter, r *http.Request, c reqCtx, principal, id string) error {
 	view, err := s.readAgentSession(r, id)
 	if err != nil {
 		return err
 	}
-	if err := s.authorizeBoundSession(view, principal, c.Role, ActSessionSend); err != nil {
-		return err
+	if view.Session.Binding != nil {
+		if err := s.authorizeBoundSession(view, principal, c.Role, ActSessionSend); err != nil {
+			return err
+		}
+	} else {
+		if !s.agentSessions.native || view.Session.AgentID != agentexec.SuperAgentID {
+			return ErrForbidden
+		}
 	}
 	var in agentSessionMessageInput
 	if err := decodeAgentSessionBody(w, r, &in); err != nil {
 		return err
 	}
+	pageCtx, err := sanitizePageContext(in.PageContext)
+	if err != nil {
+		return err
+	}
 	if in.Mode == "" {
 		in.Mode = "queue"
+	}
+	if s.agentSessions.native && in.ID == "" {
+		in.ID = rand.Text()
 	}
 	if !turnIDPattern.MatchString(in.ID) || strings.TrimSpace(in.Text) == "" ||
 		(in.Mode != "queue" && in.Mode != "steer") || (in.Mode == "queue" && in.ExpectedTurnID != "") ||
@@ -274,6 +353,10 @@ func (s *Server) postAgentSessionMessage(w http.ResponseWriter, r *http.Request,
 	ctx := r.Context()
 	ref := store.SessionTranscriptRef{Digest: artifacts.DigestOf([]byte(in.Text)), Bytes: int64(len(in.Text))}
 	if in.Mode == "steer" {
+		if view.Session.Binding == nil {
+			writeSessionProblem(w, http.StatusNotImplemented, "SESSION_STEER_UNAVAILABLE", "当前执行器不支持同轮插话")
+			return nil
+		}
 		return s.postAgentSessionSteer(w, r, c.Role, view, in, ref)
 	}
 	if view.FindSteer(in.ID) != nil {
@@ -284,26 +367,30 @@ func (s *Server) postAgentSessionMessage(w http.ResponseWriter, r *http.Request,
 		s.writeSessionMessageReceipt(w, view, *existing, ref)
 		return nil
 	}
-	if view.Session.DraftVersion != s.agentSessions.projectVersion() {
+	if !s.agentSessions.native && view.Session.DraftVersion != s.agentSessions.projectVersion() {
 		writeSessionProblem(w, http.StatusConflict, "SESSION_DRAFT_CHANGED", "会话绑定的草稿版本不可用")
 		return nil
 	}
 	if len(view.Messages)+len(view.Steers) >= maxSessionTurns {
 		return errTooLarge
 	}
-	_, active, err := s.sessionProjectStatus(ctx, view.Session.Binding.ProjectID)
-	if err != nil {
-		return err
-	}
-	if !active {
-		writeSessionProblem(w, http.StatusConflict, "SESSION_PROJECT_INACTIVE", "项目暂不可用")
-		return nil
+	projectID := ""
+	if view.Session.Binding != nil {
+		projectID = view.Session.Binding.ProjectID
+		_, active, err := s.sessionProjectStatus(ctx, projectID)
+		if err != nil {
+			return err
+		}
+		if !active {
+			writeSessionProblem(w, http.StatusConflict, "SESSION_PROJECT_INACTIVE", "项目暂不可用")
+			return nil
+		}
 	}
 	if _, _, err := s.agentSessions.transcripts.PutVerified([]byte(in.Text)); err != nil {
 		sessionEvidenceUnavailable(w)
 		return nil
 	}
-	message := store.SessionMessage{ID: in.ID, Mode: "queue", Ref: ref}
+	message := store.SessionMessage{ID: in.ID, Mode: "queue", Ref: ref, PageContext: pageCtx}
 	for {
 		_, err := s.Log.AppendOp(ctx, store.SessionLedger(id), "message/"+in.ID, store.FactSessionMessagePosted, c.Role.String(), message,
 			store.AppendCondition{AfterSeq: view.Seq})
@@ -315,6 +402,10 @@ func (s *Server) postAgentSessionMessage(w http.ResponseWriter, r *http.Request,
 			return err
 		}
 		if existing := view.FindMessage(in.ID); existing != nil {
+			s.agentSessions.wake()
+			s.notifyNativeSession(id, projectID, store.FactSessionMessagePosted, map[string]any{
+				"messageId": in.ID, "actor": c.Role.String(),
+			})
 			s.writeSessionMessageReceipt(w, view, *existing, ref)
 			return nil
 		}
@@ -337,19 +428,24 @@ func (s *Server) writeSessionMessageReceipt(w http.ResponseWriter, view store.Se
 		sessionEvidenceUnavailable(w)
 		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]string{
-		"messageId": message.ID, "mode": message.Mode, "state": "queued", "sessionId": view.Session.ID, "dispatchId": view.Session.Binding.DispatchID,
-	})
+	receipt := map[string]string{
+		"messageId": message.ID, "mode": message.Mode, "state": "queued", "sessionId": view.Session.ID,
+	}
+	if view.Session.Binding != nil {
+		receipt["dispatchId"] = view.Session.Binding.DispatchID
+	}
+	writeJSON(w, http.StatusAccepted, receipt)
 }
 
 type sessionEventPageRow struct {
-	ID        string            `json:"id"`
-	Type      string            `json:"type"`
-	At        string            `json:"at"`
-	MessageID string            `json:"messageId,omitempty"`
-	TurnID    string            `json:"turnId,omitempty"`
-	Data      map[string]string `json:"data"`
-	Unknown   bool              `json:"unknown,omitempty"`
+	ID        string                  `json:"id"`
+	Type      string                  `json:"type"`
+	At        string                  `json:"at"`
+	MessageID string                  `json:"messageId,omitempty"`
+	TurnID    string                  `json:"turnId,omitempty"`
+	Data      map[string]string       `json:"data"`
+	NavTarget *store.SessionNavTarget `json:"navTarget,omitempty"`
+	Unknown   bool                    `json:"unknown,omitempty"`
 }
 
 func sessionEventCursor(id string, seq int) string {
@@ -380,7 +476,7 @@ func (s *Server) getAgentSessionEvents(w http.ResponseWriter, r *http.Request, c
 	if err != nil {
 		return err
 	}
-	if view.Session.Binding == nil {
+	if !s.agentSessions.native && view.Session.Binding == nil {
 		return errNotFound
 	}
 	query := r.URL.Query()
@@ -395,7 +491,7 @@ func (s *Server) getAgentSessionEvents(w http.ResponseWriter, r *http.Request, c
 			return errBadRequest
 		}
 	}
-	showText := c.Role == RoleBA || c.Role == RolePA
+	showText := s.agentSessions.native || c.Role == RoleBA || c.Role == RolePA
 	rows := make([]sessionEventPageRow, 0, limit)
 	hasMore := false
 	for _, event := range view.Events {
@@ -419,10 +515,14 @@ func (s *Server) getAgentSessionEvents(w http.ResponseWriter, r *http.Request, c
 	}
 	modes := []string{}
 	capabilities := map[string]any{"sendModes": modes}
-	if showText && len(view.Messages)+len(view.Steers) < maxSessionTurns && view.Session.DraftVersion == s.agentSessions.projectVersion() {
-		_, active, err := s.sessionProjectStatus(r.Context(), view.Session.Binding.ProjectID)
-		if err != nil {
-			return err
+	versionOK := s.agentSessions.native || view.Session.DraftVersion == s.agentSessions.projectVersion()
+	if showText && len(view.Messages)+len(view.Steers) < maxSessionTurns && versionOK {
+		active := true
+		if view.Session.Binding != nil {
+			_, active, err = s.sessionProjectStatus(r.Context(), view.Session.Binding.ProjectID)
+			if err != nil {
+				return err
+			}
 		}
 		if active {
 			modes = append(modes, "queue")
@@ -435,8 +535,12 @@ func (s *Server) getAgentSessionEvents(w http.ResponseWriter, r *http.Request, c
 	if _, ok := s.agentSessions.executor.(ProjectSessionSteerer); !ok {
 		capabilities["steerUnavailable"] = "SESSION_STEER_UNAVAILABLE"
 	}
+	dispatchID := ""
+	if view.Session.Binding != nil {
+		dispatchID = view.Session.Binding.DispatchID
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"sessionId": view.Session.ID, "dispatchId": view.Session.Binding.DispatchID, "activeTurnId": view.Active,
+		"sessionId": view.Session.ID, "dispatchId": dispatchID, "activeTurnId": view.Active,
 		"capabilities": capabilities,
 		"events":       rows, "nextCursor": sessionEventCursor(view.Session.ID, after), "hasMore": hasMore,
 	})
@@ -468,6 +572,12 @@ func (s *Server) sessionEventRow(id string, event store.SessionEventRecord, show
 				return row, err
 			}
 			row.Data["text"] = turn.Reply
+			if turn.Model != "" {
+				row.Data["model"] = turn.Model
+			}
+			if turn.Revision != "" {
+				row.Data["revision"] = turn.Revision
+			}
 		}
 	case "progress":
 		row.Data["state"] = event.State
@@ -475,10 +585,22 @@ func (s *Server) sessionEventRow(id string, event store.SessionEventRecord, show
 		row.Data["code"] = event.Code
 	case "tool":
 		row.Data["evidenceId"], row.Data["name"], row.Data["state"] = event.Evidence.ID, event.Evidence.Name, event.Evidence.State
+		if event.Evidence.Summary != "" {
+			row.Data["summary"] = event.Evidence.Summary
+		}
+		row.NavTarget = event.Evidence.NavTarget
 	case "artifact":
 		row.Data["artifactId"], row.Data["kind"], row.Data["digest"] = event.Evidence.ID, event.Evidence.Name, event.Evidence.Digest
+		if event.Evidence.Summary != "" {
+			row.Data["summary"] = event.Evidence.Summary
+		}
+		row.NavTarget = event.Evidence.NavTarget
 	case "decision":
 		row.Data["decisionId"], row.Data["level"], row.Data["state"] = event.Evidence.ID, event.Evidence.Level, event.Evidence.State
+		if event.Evidence.Summary != "" {
+			row.Data["summary"] = event.Evidence.Summary
+		}
+		row.NavTarget = event.Evidence.NavTarget
 	default:
 		return row, errors.New("未知的会话事件类型")
 	}

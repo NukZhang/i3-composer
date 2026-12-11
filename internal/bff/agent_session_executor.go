@@ -35,8 +35,20 @@ func (s *Server) ConfigureAgentSessionExecutor(projectID string, executor Projec
 	return nil
 }
 
+// ConfigureNativeSessionExecutor 允许下游（P0-2）在原生模式下挂载具备 Tool Calling 能力的 Super Agent 执行器。
+func (s *Server) ConfigureNativeSessionExecutor(executor ProjectSessionExecutor) error {
+	if s.agentSessions == nil || !s.agentSessions.native {
+		return errors.New("挂载原生执行器需要先启用原生会话模式")
+	}
+	if executor == nil {
+		return errors.New("原生会话执行器不能为空")
+	}
+	s.agentSessions.executor = executor
+	return nil
+}
+
 func (a *agentSessions) projectVersion() string {
-	if a.executor != nil {
+	if a.executor != nil && artifacts.ValidDigest(a.executor.Version()) {
 		return a.executor.Version()
 	}
 	return a.draft.Version()
@@ -50,14 +62,30 @@ func (a *agentSessions) runtimeIsActive(id string, runtime domain.SessionRuntime
 	return ok && executionID == runtime.ExecutionID
 }
 
-func (s *Server) runProjectSessionExecutor(ctx context.Context, view store.SessionView, turnID, executionID string,
+func (s *Server) runProjectSessionExecutor(ctx context.Context, view store.SessionView, message store.SessionMessageRecord, executionID string,
 	history []domain.SessionTranscript, input, rules string,
 ) (string, error) {
-	if s.agentSessions.executor == nil {
-		return s.agentSessions.draft.Run(ctx, history, input, rules)
+	projectID := ""
+	if view.Session.Binding != nil {
+		projectID = view.Session.Binding.ProjectID
+	} else if message.PageContext != nil {
+		projectID = message.PageContext.ProjectID
 	}
-	request := domain.ProjectSessionRun{SessionID: view.Session.ID, TurnID: turnID, ThreadID: view.ThreadID,
-		ExecutionID: executionID, History: history, Input: input, Rules: rules}
+	request := domain.TurnRequest{
+		SessionID:   view.Session.ID,
+		ProjectID:   projectID,
+		Role:        message.Actor,
+		TurnID:      message.ID,
+		ThreadID:    view.ThreadID,
+		ExecutionID: executionID,
+		History:     history,
+		Input:       input,
+		PageContext: message.PageContext,
+		Rules:       rules,
+	}
+	if s.agentSessions.executor == nil {
+		return s.agentSessions.draft.RunTurn(ctx, request)
+	}
 	// 账本能重放上次绑定，但只有当前进程正在运行的代次可以接受新投递。
 	s.agentSessions.activeExecutions.Store(view.Session.ID, executionID)
 	defer s.agentSessions.activeExecutions.CompareAndDelete(view.Session.ID, executionID)
@@ -65,7 +93,7 @@ func (s *Server) runProjectSessionExecutor(ctx context.Context, view store.Sessi
 		if runtime.ExecutionID != executionID {
 			return errors.New("执行器返回的轮次代次不匹配")
 		}
-		return s.bindAgentSessionRuntime(ctx, view.Session.ID, store.SessionRuntimeBound{TurnID: turnID, Runtime: runtime})
+		return s.bindAgentSessionRuntime(ctx, view.Session.ID, store.SessionRuntimeBound{TurnID: message.ID, Runtime: runtime})
 	})
 }
 

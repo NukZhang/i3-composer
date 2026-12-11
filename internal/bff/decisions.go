@@ -2,6 +2,7 @@ package bff
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -31,6 +32,9 @@ type agentSessionDecisionInput struct {
 	// Evidence 是引用而非正文：种类、标识、内容摘要。正文留在产物仓库或 Git。
 	Evidence       []domain.DecisionEvidence `json:"evidence"`
 	TimeoutMinutes int                       `json:"timeoutMinutes"`
+	ActionKind     string                    `json:"actionKind,omitempty"`
+	ActionPayload  json.RawMessage           `json:"actionPayload,omitempty"`
+	Meta           map[string]any            `json:"meta,omitempty"`
 	// By 只用于识别「客户端想代填拍板人」。非空即拒；空值等价于没传。
 	By string `json:"by"`
 }
@@ -78,8 +82,10 @@ func (s *Server) authorizedDecisionSession(w http.ResponseWriter, r *http.Reques
 	if err := c.require(act); err != nil {
 		return store.SessionView{}, "", err
 	}
-	if project := s.agentSessions.project; project == nil || !project.allows(principal, c.Role, act) {
-		return store.SessionView{}, "", ErrForbidden
+	if !s.agentSessions.native {
+		if project := s.agentSessions.project; project == nil || !project.allows(principal, c.Role, act) {
+			return store.SessionView{}, "", ErrForbidden
+		}
 	}
 	sessionID, coordinator := decisionDispatch(c.ItemID)
 	if !coordinator {
@@ -128,6 +134,7 @@ func (s *Server) requestAgentSessionDecision(w http.ResponseWriter, r *http.Requ
 	req := domain.DecisionRequest{
 		ID: in.ID, Level: in.Level, Question: in.Question,
 		Evidence: in.Evidence, TimeoutMinutes: in.TimeoutMinutes,
+		ActionKind: in.ActionKind, ActionPayload: in.ActionPayload, Meta: in.Meta,
 	}
 	_, err = s.Log.RequestDecision(r.Context(), sessionID, c.Role.String(), req)
 	if err != nil {
@@ -141,6 +148,9 @@ func (s *Server) requestAgentSessionDecision(w http.ResponseWriter, r *http.Requ
 	if record == nil {
 		return errNotFound
 	}
+	s.notifyNativeSession(sessionID, view.Session.Binding.ProjectID, store.FactDecisionRequested, map[string]any{
+		"decisionId": record.ID, "level": record.Level, "state": record.State,
+	})
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"dispatchId": view.Session.Binding.DispatchID, "decision": toDecisionView(*record),
 	})
@@ -183,6 +193,9 @@ func (s *Server) resolveAgentSessionDecision(w http.ResponseWriter, r *http.Requ
 	if record == nil {
 		return errNotFound
 	}
+	s.notifyNativeSession(sessionID, view.Session.Binding.ProjectID, store.FactDecisionResolved, map[string]any{
+		"decisionId": record.ID, "resolution": record.Resolution, "by": record.By,
+	})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"dispatchId": view.Session.Binding.DispatchID, "decision": toDecisionView(*record),
 	})
@@ -248,7 +261,7 @@ func writeDecisionStoreError(w http.ResponseWriter, err error) error {
 // 到期处置与它共用同一份「哪些会话是活的」判断，少一处会漂移的状态。
 // L2 即使写了时限也永远不会在这里产生事实——超时保持等待，由 store.ExpireDecisions 保证。
 func (s *Server) expireAgentSessionDecisions(ctx context.Context, now time.Time) error {
-	if s.agentSessions == nil || s.agentSessions.project == nil {
+	if s.agentSessions == nil || (!s.agentSessions.native && s.agentSessions.project == nil) {
 		return nil
 	}
 	facts, err := s.Log.Load(ctx, store.SessionPilotIndex)
@@ -264,7 +277,10 @@ func (s *Server) expireAgentSessionDecisions(ctx context.Context, now time.Time)
 			return ctx.Err()
 		}
 		// 单条失败不拖垮其它会话：这里只做到期处置，错过的下一轮会再试一次。
-		_, _ = s.Log.ExpireDecisions(ctx, id, now)
+		expired, _ := s.Log.ExpireDecisions(ctx, id, now)
+		if expired > 0 && s.agentSessions.native {
+			s.notifyNativeSession(id, "", store.FactDecisionExpired, map[string]any{"count": expired})
+		}
 	}
 	return nil
 }

@@ -11,8 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhangkun/i3-composer/internal/agentexec"
 	"github.com/zhangkun/i3-composer/internal/bff"
 	"github.com/zhangkun/i3-composer/internal/dapr"
+	"github.com/zhangkun/i3-composer/internal/store"
 )
 
 func writeWebIndex(t *testing.T, dir string) {
@@ -116,5 +118,68 @@ func TestRunRequiresPubsubAtStartup(t *testing.T) {
 				t.Fatalf("应在 workflow 和种子前退出并说明原因，实际 %v", err)
 			}
 		})
+	}
+}
+
+func TestConfigureAgentSessionsFromEnvNativeAutoEnable(t *testing.T) {
+	// 零试点环境变量时，只要配置了 WorkerModel 即自动启用原生 Super Agent 会话。
+	for _, k := range []string{
+		"I3_SESSION_INGRESS_SHA256", "I3_SESSION_TRANSCRIPT_DIR",
+		"I3_SESSION_DRAFT_REVISION", "I3_SESSION_PROJECT_AUTH_FILE", "I3_SESSION_CLI_PILOT_FILE",
+	} {
+		t.Setenv(k, "")
+	}
+	base := t.TempDir()
+	webDir := filepath.Join(base, "web")
+	writeWebIndex(t, webDir)
+	artDir := filepath.Join(base, "artifacts")
+	workDir := filepath.Join(base, "work")
+
+	fakeModelSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"id":"req-1","model":"demo","choices":[{"finish_reason":"stop","message":{"content":"hello"}}]}`)
+	}))
+	defer fakeModelSrv.Close()
+	model, err := agentexec.NewChatModel(fakeModelSrv.URL, "k", "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 伪 Dapr state store 足够支撑 /api/sessions 测试。
+	kv := map[string]string{}
+	fakeDapr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1.0/state/") {
+			key := strings.TrimPrefix(r.URL.Path, "/v1.0/state/statestore/")
+			val, ok := kv[key]
+			if !ok {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			w.Header().Set("ETag", "1")
+			fmt.Fprint(w, val)
+			return
+		}
+		if r.Method == http.MethodPost && r.URL.Path == "/v1.0/state/statestore" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer fakeDapr.Close()
+
+	dc := dapr.New(fakeDapr.URL)
+	srv := bff.NewServer(store.New(dc, "statestore", ""), dc, bff.NewSessions(nil), "dapr")
+	srv.WebDir = webDir
+	srv.WorkerModel = model
+	if err := configureAgentSessionsFromEnv(srv, "", webDir, artDir, workDir); err != nil {
+		t.Fatalf("零试点环境变量应自动启用原生模式，实际报错：%v", err)
+	}
+	expectedDir := filepath.Join(workDir, "sessions")
+	if info, err := os.Stat(expectedDir); err != nil || !info.IsDir() {
+		t.Fatalf("默认转录目录 %s 应已自动创建：%v", expectedDir, err)
+	}
+
+	// 验证外部受信网关模式校验仍保持不变：配了 I3_SESSION_INGRESS_SHA256 但缺 SESSION_KEY 时拒绝启动。
+	t.Setenv("I3_SESSION_INGRESS_SHA256", strings.Repeat("a", 64))
+	if err := configureAgentSessionsFromEnv(srv, "", webDir, artDir, workDir); err == nil || !strings.Contains(err.Error(), "SESSION_KEY") {
+		t.Fatalf("网关模式缺 SESSION_KEY 应拒绝启动，实际 %v", err)
 	}
 }

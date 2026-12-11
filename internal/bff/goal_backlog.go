@@ -20,9 +20,16 @@ func (s *Server) materializeGoalBacklog(w http.ResponseWriter, r *http.Request, 
 	if err != nil {
 		return err
 	}
-	project := s.agentSessions.project
-	if project == nil || project.id != c.ItemID || !project.canAuthor(principal, c.Role) || c.require(ActBacklog) != nil {
+	if c.require(ActBacklog) != nil {
 		return ErrForbidden
+	}
+	projectID := c.ItemID
+	if !s.agentSessions.native {
+		project := s.agentSessions.project
+		if project == nil || project.id != c.ItemID || !project.canAuthor(principal, c.Role) {
+			return ErrForbidden
+		}
+		projectID = project.id
 	}
 	view, err := s.readAgentSession(r, r.PathValue("sessionID"))
 	if errors.Is(err, errNotFound) {
@@ -33,6 +40,9 @@ func (s *Server) materializeGoalBacklog(w http.ResponseWriter, r *http.Request, 
 	}
 	if err := s.authorizeBoundSession(view, principal, c.Role, ActSessionSend); err != nil {
 		return err
+	}
+	if view.Session.Binding.ProjectID != projectID {
+		return ErrForbidden
 	}
 	var in struct {
 		taskCreation
@@ -54,7 +64,7 @@ func (s *Server) materializeGoalBacklog(w http.ResponseWriter, r *http.Request, 
 	if err != nil {
 		return err
 	}
-	unit := goalUnit(units, project.id, in.UnitID)
+	unit := goalUnit(units, projectID, in.UnitID)
 	if unit == nil {
 		return ErrForbidden
 	}
@@ -76,7 +86,7 @@ func (s *Server) materializeGoalBacklog(w http.ResponseWriter, r *http.Request, 
 	if err != nil {
 		return err
 	}
-	if !active || view.Session.DraftVersion != s.agentSessions.projectVersion() {
+	if !active || (!s.agentSessions.native && view.Session.DraftVersion != s.agentSessions.projectVersion()) {
 		writeSessionProblem(w, http.StatusConflict, "GOAL_BACKLOG_INACTIVE", "项目或会话暂不可用于建单")
 		return nil
 	}
@@ -132,12 +142,16 @@ func (s *Server) projectGoals(w http.ResponseWriter, r *http.Request, c reqCtx) 
 	if err != nil {
 		return err
 	}
-	project := s.agentSessions.project
-	if project == nil || project.id != c.ItemID || !project.allows(principal, c.Role, ActSessionRead) {
-		return ErrForbidden
+	projectID := c.ItemID
+	if !s.agentSessions.native {
+		project := s.agentSessions.project
+		if project == nil || project.id != c.ItemID || !project.allows(principal, c.Role, ActSessionRead) {
+			return ErrForbidden
+		}
+		projectID = project.id
 	}
 	ctx := r.Context()
-	exists, active, err := s.sessionProjectStatus(ctx, project.id)
+	exists, active, err := s.sessionProjectStatus(ctx, projectID)
 	if err != nil {
 		return err
 	}
@@ -160,6 +174,9 @@ func (s *Server) projectGoals(w http.ResponseWriter, r *http.Request, c reqCtx) 
 		if err := s.authorizeBoundSession(view, principal, c.Role, ActSessionRead); err != nil {
 			return err
 		}
+		if view.Session.Binding.ProjectID != projectID {
+			return ErrForbidden
+		}
 		sessions = append(sessions, view)
 	} else {
 		facts, err := s.Log.Load(ctx, store.SessionPilotIndex)
@@ -177,14 +194,16 @@ func (s *Server) projectGoals(w http.ResponseWriter, r *http.Request, c reqCtx) 
 				writeSessionProblem(w, http.StatusServiceUnavailable, "GOALS_UNAVAILABLE", "暂时读不到项目 Goal")
 				return nil
 			}
-			if s.authorizeBoundSession(view, principal, c.Role, ActSessionRead) == nil {
+			if s.authorizeBoundSession(view, principal, c.Role, ActSessionRead) == nil &&
+				view.Session.Binding != nil && view.Session.Binding.ProjectID == projectID {
 				sessions = append(sessions, view)
 			}
 		}
 	}
 
-	canMaterialize := active && project.canAuthor(principal, c.Role) && c.can(ActBacklog)
-	if filtered {
+	canAuthor := s.agentSessions.native || (s.agentSessions.project != nil && s.agentSessions.project.canAuthor(principal, c.Role))
+	canMaterialize := active && canAuthor && c.can(ActBacklog)
+	if filtered && !s.agentSessions.native {
 		canMaterialize = canMaterialize && sessions[0].Session.DraftVersion == s.agentSessions.projectVersion()
 	}
 	units := []goalBacklogUnit{}
@@ -198,7 +217,7 @@ func (s *Server) projectGoals(w http.ResponseWriter, r *http.Request, c reqCtx) 
 		for _, view := range sessions {
 			wanted[view.Session.ID] = true
 		}
-		items, err := s.goalBacklogItems(r, registry, project.id, wanted)
+		items, err := s.goalBacklogItems(r, registry, projectID, wanted)
 		if err != nil {
 			return err
 		}
@@ -206,14 +225,14 @@ func (s *Server) projectGoals(w http.ResponseWriter, r *http.Request, c reqCtx) 
 			binding := view.Session.Binding
 			dispatches, err := s.Log.Dispatches(ctx, store.DispatchScope{
 				ProjectID: binding.ProjectID, GoalID: binding.GoalID, CoordinatorDispatchID: binding.DispatchID,
-				CoordinatorSessionID: view.Session.ID, OwnerDigest: principal,
+				CoordinatorSessionID: view.Session.ID, OwnerDigest: view.OwnerDigest,
 			})
 			if err != nil {
 				return err
 			}
 			row := goalBacklogRow{ID: binding.GoalID, ConversationHref: conversationHref(binding.ProjectID, view.Session.ID), Item: items[view.Session.ID]}
 			for _, d := range dispatches {
-				if liveDispatchState(d.State) && (d.UnitID == "" || goalUnit(registry, project.id, d.UnitID) != nil) {
+				if liveDispatchState(d.State) && (d.UnitID == "" || goalUnit(registry, projectID, d.UnitID) != nil) {
 					row.ActiveDispatches++
 				}
 			}
@@ -226,7 +245,7 @@ func (s *Server) projectGoals(w http.ResponseWriter, r *http.Request, c reqCtx) 
 		}
 		if filtered && canMaterialize && rows[0].Item == nil {
 			for _, unit := range registry.Units {
-				if unit.Proj == project.id {
+				if unit.Proj == projectID {
 					units = append(units, goalBacklogUnit{ID: unit.ID, Name: unit.Name})
 				}
 			}
@@ -278,19 +297,30 @@ func goalItemInUnit(it *store.Item, unit *store.Unit) bool {
 }
 
 func (s *Server) goalBacklogBacklink(w http.ResponseWriter, r *http.Request, c reqCtx, units *store.UnitsView, it *store.Item) string {
-	if s.agentSessions == nil || s.agentSessions.project == nil {
+	if s.agentSessions == nil || (!s.agentSessions.native && s.agentSessions.project == nil) {
+		return ""
+	}
+	if it == nil || it.Conversation == nil {
 		return ""
 	}
 	// 缓存策略对试点部署的普通与关联详情一致，未授权时两者走同一个公开投影。
 	principal, err := s.authorizeAgentSession(w, r, c, false)
-	project := s.agentSessions.project
-	if err != nil || !project.allows(principal, c.Role, ActSessionRead) ||
-		!goalItemInUnit(it, goalUnit(units, project.id, c.PBC)) {
+	if err != nil {
+		return ""
+	}
+	projectID := it.Conversation.ProjectID
+	if !s.agentSessions.native {
+		project := s.agentSessions.project
+		if !project.allows(principal, c.Role, ActSessionRead) || projectID != project.id {
+			return ""
+		}
+	}
+	if !goalItemInUnit(it, goalUnit(units, projectID, c.PBC)) {
 		return ""
 	}
 	view, err := s.readAgentSession(r, it.Conversation.SessionID)
 	if err != nil || s.authorizeBoundSession(view, principal, c.Role, ActSessionRead) != nil {
 		return ""
 	}
-	return conversationHref(project.id, view.Session.ID)
+	return conversationHref(projectID, view.Session.ID)
 }

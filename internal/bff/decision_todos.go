@@ -76,7 +76,7 @@ func (s *Server) listDecisionTodos(w http.ResponseWriter, r *http.Request, c req
 		Reading: decisionReadingRead,
 		Waiting: []decisionTodo{}, Informing: []decisionTodo{},
 	}
-	if s.agentSessions == nil || s.agentSessions.project == nil {
+	if s.agentSessions == nil || (!s.agentSessions.native && s.agentSessions.project == nil) {
 		view.Reading, view.Reason = decisionReadingUnavailable,
 			"项目会话试点未启用：本部署没有会话账本，也就没有待拍板。"
 		w.Header().Set("Cache-Control", "private, no-store")

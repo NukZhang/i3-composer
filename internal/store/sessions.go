@@ -25,6 +25,7 @@ type SessionCreated struct {
 	AgentID      string `json:"agentId"`
 	DraftVersion string `json:"draftVersion"`
 	OwnerDigest  string `json:"ownerDigest"`
+	Title        string `json:"title,omitempty"`
 }
 
 type SessionTranscriptRef struct {
@@ -33,10 +34,12 @@ type SessionTranscriptRef struct {
 }
 
 type SessionTurn struct {
-	ID     string               `json:"turnId"`
-	Kind   string               `json:"kind"`
-	Status string               `json:"status"`
-	Ref    SessionTranscriptRef `json:"ref"`
+	ID       string               `json:"turnId"`
+	Kind     string               `json:"kind"`
+	Status   string               `json:"status"`
+	Ref      SessionTranscriptRef `json:"ref"`
+	Model    string               `json:"model,omitempty"`
+	Revision string               `json:"revision,omitempty"`
 }
 
 type SessionTurnRecord struct {
@@ -48,6 +51,8 @@ type SessionTurnRecord struct {
 type SessionView struct {
 	Session     domain.Session
 	OwnerDigest string
+	CreatedBy   string
+	LastActor   string
 	Seq         int
 	Turns       []SessionTurnRecord
 	Messages    []SessionMessageRecord
@@ -77,8 +82,10 @@ func ProjectSession(id string, facts []Fact) (SessionView, error) {
 				return SessionView{}, errors.New("会话创建事实无效")
 			}
 			view.OwnerDigest = p.OwnerDigest
+			view.CreatedBy = f.Actor
+			view.LastActor = f.Actor
 			view.Session = domain.Session{
-				ID: p.ID, AgentID: p.AgentID, DraftVersion: p.DraftVersion,
+				ID: p.ID, AgentID: p.AgentID, DraftVersion: p.DraftVersion, Title: p.Title,
 				CreatedAt: f.At, LastActiveAt: f.At,
 			}
 		case FactSessionAppended:
@@ -89,10 +96,13 @@ func ProjectSession(id string, facts []Fact) (SessionView, error) {
 				return SessionView{}, fmt.Errorf("会话转录引用无效，序号 %d", f.Seq)
 			}
 			turnIDs[p.ID] = true
-			if view.Session.Binding != nil {
+			if view.Active != "" || view.Session.Binding != nil {
 				if err := view.finishSessionMessage(f, p.ID, p.Ref, "", false); err != nil {
 					return SessionView{}, err
 				}
+			}
+			if domain.HumanDecisionActor(f.Actor) {
+				view.LastActor = f.Actor
 			}
 			view.Turns = append(view.Turns, SessionTurnRecord{SessionTurn: p, Seq: f.Seq, At: f.At})
 			view.Session.LastActiveAt = f.At

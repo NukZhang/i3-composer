@@ -3,6 +3,7 @@ package domain
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -104,6 +105,10 @@ type DecisionRequest struct {
 	Question       string             `json:"question"`
 	Evidence       []DecisionEvidence `json:"evidence,omitempty"`
 	TimeoutMinutes int                `json:"timeoutMinutes,omitempty"`
+	// ActionKind / ActionPayload / Meta 为 P0-2 拍板通过后的自动动作执行预留结构化契约，缺省省略以兼容旧账本。
+	ActionKind    string          `json:"actionKind,omitempty"`
+	ActionPayload json.RawMessage `json:"actionPayload,omitempty"`
+	Meta          map[string]any  `json:"meta,omitempty"`
 }
 
 // ValidLevel 判级别是否在三级之内。
@@ -193,7 +198,10 @@ type DecisionRecord struct {
 	ResolvedAt     string             `json:"resolvedAt,omitempty"`
 	ExpiredPolicy  string             `json:"expiredPolicy,omitempty"`
 	// Auto 为真表示这条结论不是人下的（L0 的自动结论或 L1 的到期继续）。
-	Auto bool `json:"auto,omitempty"`
+	Auto          bool            `json:"auto,omitempty"`
+	ActionKind    string          `json:"actionKind,omitempty"`
+	ActionPayload json.RawMessage `json:"actionPayload,omitempty"`
+	Meta          map[string]any  `json:"meta,omitempty"`
 }
 
 // Blocking 表示这条决策正在挡住后续动作，应该出现在「等你拍板」里。

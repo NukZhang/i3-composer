@@ -12,11 +12,17 @@ const liveKindDispatch = "dispatch"
 
 func (s *Server) liveDispatchJobs(w http.ResponseWriter, r *http.Request, c reqCtx,
 	project store.ProjectRow, units map[string]store.Unit) ([]liveJob, error) {
-	if s.agentSessions == nil || s.agentSessions.project == nil || s.agentSessions.project.id != project.ID {
+	if s.agentSessions == nil {
+		return nil, nil
+	}
+	if !s.agentSessions.native && (s.agentSessions.project == nil || s.agentSessions.project.id != project.ID) {
 		return nil, nil
 	}
 	principal, err := s.authorizeAgentSession(w, r, c, false)
-	if err != nil || !s.agentSessions.project.allows(principal, c.Role, ActSessionRead) {
+	if err != nil {
+		return nil, nil
+	}
+	if !s.agentSessions.native && !s.agentSessions.project.allows(principal, c.Role, ActSessionRead) {
 		return nil, nil
 	}
 	ctx := r.Context()
@@ -36,13 +42,14 @@ func (s *Server) liveDispatchJobs(w http.ResponseWriter, r *http.Request, c reqC
 		}
 		// 索引只提供定位。绑定、主体和角色沿用会话读取，继续操作还要求会话版本有效。
 		if s.authorizeBoundSession(view, principal, c.Role, ActSessionRead) != nil ||
-			view.Session.DraftVersion != s.agentSessions.projectVersion() {
+			view.Session.Binding == nil || view.Session.Binding.ProjectID != project.ID ||
+			(!s.agentSessions.native && view.Session.DraftVersion != s.agentSessions.projectVersion()) {
 			continue
 		}
 		binding := view.Session.Binding
 		scope := store.DispatchScope{
 			ProjectID: binding.ProjectID, GoalID: binding.GoalID, CoordinatorDispatchID: binding.DispatchID,
-			CoordinatorSessionID: view.Session.ID, OwnerDigest: principal,
+			CoordinatorSessionID: view.Session.ID, OwnerDigest: view.OwnerDigest,
 		}
 		dispatches, err := s.Log.Dispatches(ctx, scope)
 		if err != nil {

@@ -26,14 +26,17 @@ type SessionIndexed struct {
 }
 
 type SessionMessage struct {
-	ID   string               `json:"messageId"`
-	Mode string               `json:"mode"`
-	Ref  SessionTranscriptRef `json:"ref"`
+	ID          string                     `json:"messageId"`
+	Mode        string                     `json:"mode"`
+	Ref         SessionTranscriptRef       `json:"ref"`
+	PageContext *domain.SessionPageContext `json:"pageContext,omitempty"`
 }
 
 type SessionMessageRecord struct {
 	SessionMessage
+	Actor string
 	State string
+	Code  string
 }
 
 type SessionTurnFailure struct {
@@ -47,14 +50,26 @@ type SessionTurnStarted struct {
 	ExecutionID string `json:"executionId,omitempty"`
 }
 
-// SessionEvidence 由服务端可信生产者在校验来源后落链。试点草稿没有这些生产者。
+// SessionNavTarget 为证据与工具卡片预留前端页面跳转定位契约（对话 → 页面协作）。
+type SessionNavTarget struct {
+	View      string `json:"view,omitempty"`
+	ProjectID string `json:"projectId,omitempty"`
+	UnitID    string `json:"unitId,omitempty"`
+	ItemID    string `json:"itemId,omitempty"`
+	Artifact  string `json:"artifact,omitempty"`
+	Href      string `json:"href,omitempty"`
+}
+
+// SessionEvidence 由服务端可信生产者在校验来源后落链。
 type SessionEvidence struct {
-	Kind   string `json:"kind"`
-	ID     string `json:"id"`
-	State  string `json:"state,omitempty"`
-	Name   string `json:"name,omitempty"`
-	Digest string `json:"digest,omitempty"`
-	Level  string `json:"level,omitempty"`
+	Kind      string            `json:"kind"`
+	ID        string            `json:"id"`
+	State     string            `json:"state,omitempty"`
+	Name      string            `json:"name,omitempty"`
+	Digest    string            `json:"digest,omitempty"`
+	Level     string            `json:"level,omitempty"`
+	Summary   string            `json:"summary,omitempty"`
+	NavTarget *SessionNavTarget `json:"navTarget,omitempty"`
 }
 
 type SessionEventRecord struct {
@@ -99,7 +114,7 @@ func (v *SessionView) projectSessionMessage(f Fact) error {
 		v.Session.Binding = &binding
 		return nil
 	}
-	if v.Session.Binding == nil {
+	if v.Session.ID == "" {
 		return sessionMessageError(f)
 	}
 	switch f.Type {
@@ -107,10 +122,11 @@ func (v *SessionView) projectSessionMessage(f Fact) error {
 		var message SessionMessage
 		if err := json.Unmarshal(f.Payload, &message); err != nil || message.ID == "" || message.Mode != "queue" ||
 			v.FindMessage(message.ID) != nil || v.FindSteer(message.ID) != nil || !artifacts.ValidDigest(message.Ref.Digest) || message.Ref.Bytes <= 0 ||
-			(f.Actor != "BA" && f.Actor != "PA") {
+			!domain.HumanDecisionActor(f.Actor) {
 			return sessionMessageError(f)
 		}
-		v.Messages = append(v.Messages, SessionMessageRecord{SessionMessage: message, State: "queued"})
+		v.LastActor = f.Actor
+		v.Messages = append(v.Messages, SessionMessageRecord{SessionMessage: message, Actor: f.Actor, State: "queued"})
 		e := v.event(f, "text", message.ID)
 		e.State, e.Speaker, e.Ref = "queued", "human", message.Ref
 		v.Events = append(v.Events, e)
@@ -160,8 +176,12 @@ func (v *SessionView) finishSessionMessage(f Fact, id string, ref SessionTranscr
 	v.ExecutionID = ""
 	v.Runtime = domain.SessionRuntimeBinding{}
 	message := v.FindMessage(id)
+	if message == nil {
+		return sessionMessageError(f)
+	}
 	if code != "" {
 		message.State = "failed"
+		message.Code = code
 		e := v.event(f, "error", id)
 		e.Code, e.Unknown = code, unknown
 		v.Events = append(v.Events, e)
