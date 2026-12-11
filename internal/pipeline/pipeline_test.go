@@ -1,10 +1,14 @@
 package pipeline
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"maps"
 	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -311,5 +315,79 @@ func TestIsolatedBuildCannotRunInComposer(t *testing.T) {
 	_, err = p.Deploy(t.Context(), "material", "test", "1.0.1", digest, true)
 	if err == nil || !strings.Contains(err.Error(), "需要独立运行环境") {
 		t.Fatalf("应在接触本机部署器之前拒绝隔离制品：%v", err)
+	}
+}
+
+func TestBuildGoForTargetPreservesNativeBinary(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("环境里没有 go，跳过")
+	}
+	ctx := context.Background()
+	p := newTestPipeline(t)
+
+	files := map[string]string{
+		"go.mod":  "module example.com/crossunit\n\ngo 1.22\n",
+		"main.go": "package main\nfunc main() {}\n",
+	}
+
+	// 1. 先按宿主机原生架构走常规构建，记录本地 app.bin 与产物仓库字节。
+	nativeOut, err := p.Build(ctx, "fee", "1.0.1", domain.KindPBC, files)
+	if err != nil {
+		t.Fatalf("原生构建失败：%v", err)
+	}
+	nativeBinPath := filepath.Join(p.Work, "fee", "1.0.1", "app.bin")
+	nativeBinBefore, err := os.ReadFile(nativeBinPath)
+	if err != nil {
+		t.Fatalf("读取原生 app.bin 失败：%v", err)
+	}
+
+	// 2. 跨架构编译 linux/amd64，即使宿主机是 arm64 也必须产出 e_machine=0x003e 的静态 ELF。
+	amd64Bin, amd64Digest, err := p.BuildGoForTarget(ctx, "fee", "1.0.1", files, "linux", "amd64")
+	if err != nil {
+		t.Fatalf("BuildGoForTarget(linux/amd64) 失败：%v", err)
+	}
+	if len(amd64Bin) < 20 || amd64Bin[0] != 0x7f || amd64Bin[1] != 'E' || amd64Bin[2] != 'L' || amd64Bin[3] != 'F' {
+		t.Fatalf("linux/amd64 产物不是合法 ELF")
+	}
+	if amd64Bin[4] != 2 || amd64Bin[5] != 1 {
+		t.Fatalf("期望 64 位小端 ELF，实际 class=%d data=%d", amd64Bin[4], amd64Bin[5])
+	}
+	if got := binary.LittleEndian.Uint16(amd64Bin[18:20]); got != 0x003e {
+		t.Fatalf("期望 linux/amd64 e_machine=0x003e，实际 0x%04x", got)
+	}
+	if want := artifacts.DigestOf(amd64Bin); amd64Digest != want {
+		t.Fatalf("digest 不一致：got %s want %s", amd64Digest, want)
+	}
+
+	// 3. 验证隔离目录已产出，且原生 app.bin 与产物仓库均未被覆盖或改动。
+	if _, err := os.Stat(filepath.Join(p.Work, "fee", "1.0.1", "linux-amd64", "app.bin")); err != nil {
+		t.Fatalf("期望独立子目录保留 linux-amd64/app.bin：%v", err)
+	}
+	nativeBinAfter, err := os.ReadFile(nativeBinPath)
+	if err != nil {
+		t.Fatalf("重读原生 app.bin 失败：%v", err)
+	}
+	if !bytes.Equal(nativeBinBefore, nativeBinAfter) {
+		t.Fatal("BuildGoForTarget 不得覆盖或修改原生 app.bin")
+	}
+	storedNative, err := p.Store.Get(nativeOut.Digest)
+	if err != nil || !bytes.Equal(storedNative, nativeBinBefore) {
+		t.Fatalf("原生 digest 在产物仓库中的字节不应受影响：%v", err)
+	}
+
+	// 4. 验证新版 cmd/service 子包布局也能正确交叉编译到 linux/arm64。
+	svcFiles := map[string]string{
+		"go.mod":              "module example.com/crosssvc\n\ngo 1.22\n",
+		domain.GoServiceEntry: "package main\nfunc main() {}\n",
+	}
+	arm64Bin, arm64Digest, err := p.BuildGoForTarget(ctx, "fee-svc", "1.0.2", svcFiles, "linux", "arm64")
+	if err != nil {
+		t.Fatalf("BuildGoForTarget(cmd/service, linux/arm64) 失败：%v", err)
+	}
+	if got := binary.LittleEndian.Uint16(arm64Bin[18:20]); got != 0x00b7 {
+		t.Fatalf("期望 linux/arm64 e_machine=0x00b7，实际 0x%04x", got)
+	}
+	if arm64Digest != artifacts.DigestOf(arm64Bin) {
+		t.Fatalf("arm64 digest 不一致")
 	}
 }

@@ -3,6 +3,7 @@ package bff
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zhangkun/i3-composer/internal/artifacts"
 	"github.com/zhangkun/i3-composer/internal/deployer"
 	"github.com/zhangkun/i3-composer/internal/store"
 )
@@ -22,13 +24,14 @@ import (
 // 相比 GitLab SIT 链路，它直接将 i3 产物仓库中已锁定 digest 的真实构建产物（Spring Boot JAR 或 Go 二进制）
 // 流式传输到远端受限 Docker 接收器完成原子切换、健康核对与原镜像回滚。
 type sshSITTarget struct {
-	env         string
-	allUnits    bool
-	units       map[string]bool
-	publicURL   string
-	probeURL    string
-	pathRouting bool
-	client      deployer.SSHSITClient
+	env          string
+	allUnits     bool
+	units        map[string]bool
+	publicURL    string
+	probeURL     string
+	pathRouting  bool
+	TargetGoArch string
+	client       deployer.SSHSITClient
 }
 
 // ConfigureSSHSIT 从环境变量初始化直连 SSH 的远端 SIT 目标。未配置 I3_SSH_SIT_HOST 时保持关闭。
@@ -54,6 +57,14 @@ func (s *Server) ConfigureSSHSIT() error {
 	if routing != "" && routing != "single" && routing != "path" {
 		return errors.New("I3_SSH_SIT_ROUTING 仅支持 single 或 path")
 	}
+	// 远端 SIT 目标主机架构默认为 amd64；本地宿主机为 arm64 或 macOS 时据此判断是否需要按锁定源码交叉编译。
+	targetGoArch := strings.ToLower(strings.TrimSpace(os.Getenv("I3_SSH_SIT_GOARCH")))
+	if targetGoArch == "" {
+		targetGoArch = "amd64"
+	}
+	if targetGoArch != "amd64" && targetGoArch != "arm64" {
+		return errors.New("I3_SSH_SIT_GOARCH 仅支持 amd64 或 arm64")
+	}
 	client, err := deployer.NewSSHSITClient(deployer.SSHSITConfig{
 		Host:           host,
 		User:           os.Getenv("I3_SSH_SIT_USER"),
@@ -71,12 +82,13 @@ func (s *Server) ConfigureSSHSIT() error {
 	}
 	rawUnits := strings.TrimSpace(os.Getenv("I3_SSH_SIT_UNITS"))
 	t := &sshSITTarget{
-		env:         envName,
-		publicURL:   pubClean,
-		probeURL:    probeClean,
-		pathRouting: routing == "path",
-		client:      client,
-		units:       map[string]bool{},
+		env:          envName,
+		publicURL:    pubClean,
+		probeURL:     probeClean,
+		pathRouting:  routing == "path",
+		TargetGoArch: targetGoArch,
+		client:       client,
+		units:        map[string]bool{},
 	}
 	if rawUnits == "" || rawUnits == "*" {
 		t.allUnits = true
@@ -92,6 +104,55 @@ func (s *Server) ConfigureSSHSIT() error {
 	}
 	s.sshSIT = t
 	return nil
+}
+
+func (t *sshSITTarget) targetGoArch() string {
+	if t == nil {
+		return "amd64"
+	}
+	if arch := strings.ToLower(strings.TrimSpace(t.TargetGoArch)); arch != "" {
+		return arch
+	}
+	return "amd64"
+}
+
+// elfGoArch 读取文件前 20 字节 ELF 头并识别目标 GOARCH（仅支持 64 位小端 ELF）。
+func elfGoArch(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	var hdr [20]byte
+	n, err := io.ReadFull(f, hdr[:])
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return "", err
+	}
+	return elfGoArchBytes(hdr[:n])
+}
+
+// elfGoArchBytes 解析 64 位小端 ELF 头部的 e_machine 字段（偏移 18..19），
+// 映射 EM_X86_64 (0x003e) -> "amd64"、EM_AARCH64 (0x00b7) -> "arm64"。
+// 非 ELF 文件（如 ZIP/JAR 或 macOS Mach-O）返回错误，调用方据此判断是否需要交叉编译。
+func elfGoArchBytes(b []byte) (string, error) {
+	if len(b) < 20 {
+		return "", errors.New("产物字节长度不足，不是合法的 64 位小端 ELF 头")
+	}
+	if b[0] != 0x7f || b[1] != 'E' || b[2] != 'L' || b[3] != 'F' {
+		return "", errors.New("产物不是 ELF 可执行文件")
+	}
+	// EI_CLASS=2 (ELFCLASS64), EI_DATA=1 (ELFDATA2LSB)
+	if b[4] != 2 || b[5] != 1 {
+		return "", fmt.Errorf("不支持的 ELF 类别或字节序（class=%d data=%d），仅支持 64 位小端 ELF", b[4], b[5])
+	}
+	switch machine := binary.LittleEndian.Uint16(b[18:20]); machine {
+	case 0x003e:
+		return "amd64", nil
+	case 0x00b7:
+		return "arm64", nil
+	default:
+		return "", fmt.Errorf("不支持的 ELF 架构 e_machine=0x%04x", machine)
+	}
 }
 
 func (t *sshSITTarget) unitPublicURL(unitID string) string {
@@ -191,6 +252,39 @@ func (s *Server) executeSSHSITRelease(r *http.Request, c reqCtx, proj, env, mode
 	}
 	t := s.sshSIT
 
+	// 默认直接传输产物仓库中锁定的原生产物；若为 Go 二进制且其 ELF 架构与远端 Linux SIT 不一致
+	// （例如本地在 arm64 容器或 macOS 上构建，而远端 SIT 为 linux/amd64），则按该 tag 锁定的提交源码
+	// 交叉编译一次目标架构静态二进制发往远端。账本批次仍锁定原 tag 的 unit.Digest，保留血缘不变；
+	// 远端 receive-app.sh 用本次传输的 deployDigest 校验字节完整性并生成目标架构镜像（回滚直接复用镜像摘要）。
+	deployPayload := payload
+	deployDigest := unit.Digest
+	if kind == "go" {
+		targetArch := t.targetGoArch()
+		localArch, archErr := elfGoArchBytes(payload)
+		if archErr != nil || localArch != targetArch {
+			files, err := s.lockedGoSource(ctx, unit)
+			if err != nil {
+				return releaseBatchView{}, fmt.Errorf("%w：跨架构发布 Go 产物（目标 linux/%s）读取锁定提交源码失败：%v", errBadRequest, targetArch, err)
+			}
+			crossBin, crossDigest, err := s.Pipe.BuildGoForTarget(ctx, unit.ID, unit.Commit, files, "linux", targetArch)
+			if err != nil {
+				return releaseBatchView{}, fmt.Errorf("%w：跨架构编译目标 linux/%s Go 二进制失败：%v", errBadRequest, targetArch, err)
+			}
+			gotArch, err := elfGoArchBytes(crossBin)
+			if err != nil || gotArch != targetArch {
+				return releaseBatchView{}, fmt.Errorf("%w：跨架构编译产物 ELF 架构校验失败（期望 %s，实际 %q：%v）", errBadRequest, targetArch, gotArch, err)
+			}
+			if artifacts.DigestOf(crossBin) != crossDigest {
+				return releaseBatchView{}, fmt.Errorf("%w：跨架构编译产物摘要校验不一致", errBadRequest)
+			}
+			slog.Info("远端 SIT 触发 Go 跨架构交叉编译",
+				"unit", unit.ID, "commit", unit.Commit, "localArch", localArch,
+				"targetArch", targetArch, "localDigest", unit.Digest, "deployDigest", crossDigest)
+			deployPayload = crossBin
+			deployDigest = crossDigest
+		}
+	}
+
 	// 先落 pending 批次，保证远端部署任何一步失败都有可追溯记录。
 	batch := store.ReleaseBatch{
 		Proj:   proj,
@@ -243,10 +337,10 @@ func (s *Server) executeSSHSITRelease(r *http.Request, c reqCtx, proj, env, mode
 		Unit:   unit.ID,
 		Name:   unit.Name,
 		Commit: unit.Commit,
-		Digest: unit.Digest,
+		Digest: deployDigest,
 		Kind:   kind,
 		Env:    env,
-	}, payload)
+	}, deployPayload)
 	if err != nil {
 		return fail("部署 " + unit.Name + "（" + unit.Commit + "）到远端 SIT 失败：" + err.Error())
 	}

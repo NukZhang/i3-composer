@@ -340,11 +340,7 @@ func (p *Pipeline) Build(ctx context.Context, pbc, commit string, kind domain.Un
 		if err := builder.Materialize(dir, toFiles(files)); err != nil {
 			return wf.BuildOut{}, err
 		}
-		target := "."
-		// 保留旧模块的根入口。新版方案只生成 cmd/service，后续普通提交也能复用这份代码。
-		if files[domain.GoServiceEntry] != "" && !domain.HasRootGoSource(files) {
-			target = "./cmd/service"
-		}
+		target := goBuildTarget(files)
 		res, err := builder.BuildPackage(ctx, dir, target)
 		if err != nil {
 			return wf.BuildOut{}, err
@@ -382,6 +378,61 @@ func (p *Pipeline) Build(ctx context.Context, pbc, commit string, kind domain.Un
 	}
 	return wf.BuildOut{Digest: d, Size: size, Binary: false,
 		Detail: fmt.Sprintf("内容摘要（%d 个文件，无独立进程）", len(paths))}, nil
+}
+
+// goBuildTarget 统一决定 Go 交付单元的编译入口，保证本地构建与跨架构构建口径一致。
+// 保留旧模块的根入口；新版方案只生成 cmd/service 时走子包入口。
+func goBuildTarget(files map[string]string) string {
+	if files[domain.GoServiceEntry] != "" && !domain.HasRootGoSource(files) {
+		return "./cmd/service"
+	}
+	return "."
+}
+
+// BuildGoForTarget 在独立的目标平台子目录下交叉编译静态 Go 二进制（CGO_ENABLED=0），
+// 绝不覆盖提交工作区根目录下的本地原生 app.bin，也不改写产物仓库中锁定的原生 digest。
+// 仅供远端 SSH SIT 遇到跨架构 Go 产物时按锁定提交重建目标平台可执行文件。
+func (p *Pipeline) BuildGoForTarget(ctx context.Context, pbc, commit string, files map[string]string, goos, goarch string) ([]byte, string, error) {
+	if len(files) == 0 {
+		return nil, "", fmt.Errorf("制品里没有可构建的文件")
+	}
+	if strings.TrimSpace(files["go.mod"]) == "" {
+		return nil, "", fmt.Errorf("服务制品缺少 go.mod，Go 执行方案需要模块声明")
+	}
+	goos = strings.TrimSpace(goos)
+	goarch = strings.TrimSpace(goarch)
+	if goos == "" || goarch == "" {
+		return nil, "", fmt.Errorf("跨架构构建必须指定目标 GOOS 与 GOARCH")
+	}
+	base, err := p.workspace(pbc, commit)
+	if err != nil {
+		return nil, "", err
+	}
+	// 落盘到 <work>/<pbc>/<commit>/<goos>-<goarch> 独立子目录，避免覆盖本地原生 app.bin，
+	// 并在写入前清空该目标子目录以防同提交重试残留旧文件。
+	dir := filepath.Join(base, safeName(goos)+"-"+safeName(goarch))
+	if err := os.RemoveAll(dir); err != nil {
+		return nil, "", err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, "", err
+	}
+	if err := builder.Materialize(dir, toFiles(files)); err != nil {
+		return nil, "", err
+	}
+	res, err := builder.BuildPackageForTarget(ctx, dir, goBuildTarget(files), goos, goarch)
+	if err != nil {
+		return nil, "", err
+	}
+	bin, err := os.ReadFile(res.Binary)
+	if err != nil {
+		return nil, "", err
+	}
+	digest := artifacts.DigestOf(bin)
+	if digest != res.Digest {
+		return nil, "", fmt.Errorf("跨架构构建产物摘要不一致：构建返回 %s，复算 %s", res.Digest, digest)
+	}
+	return bin, digest, nil
 }
 
 // Deploy 真部署：把产物跑起来，等它健康。

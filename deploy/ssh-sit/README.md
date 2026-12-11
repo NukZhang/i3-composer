@@ -52,6 +52,7 @@ i3-sit-app ALL=(root) NOPASSWD: /usr/local/sbin/i3-sit-receive-app /etc/i3-sit/a
 | `I3_SSH_SIT_PROBE_URL` | `http://172.21.16.194:18082`（可选） | 控制端探活地址，同机容器无公网回环时配置私网地址 |
 | `I3_SSH_SIT_ROUTING` | `path`（推荐）或 `single` | `path` 为多应用 `/app/<unit>/` 自动路由模式 |
 | `I3_SSH_SIT_UNITS` | `*` 或逗号分隔单元 ID | 允许直连 SIT 发布的 PBC 单元 |
+| `I3_SSH_SIT_GOARCH` | `amd64`（默认）或 `arm64` | 远端 SIT 主机 Go 目标架构；本地产物架构不一致时按锁定提交自动交叉编译 |
 
 ## 4. 本地模拟验证
 

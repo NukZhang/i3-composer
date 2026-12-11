@@ -81,9 +81,16 @@ func Build(ctx context.Context, dir string) (Result, error) {
 
 // BuildPackage 保留模块根目录作为命令目录，确保子包入口沿用同一个模块和产物位置。
 func BuildPackage(ctx context.Context, dir, target string) (Result, error) {
+	return BuildPackageForTarget(ctx, dir, target, "", "")
+}
+
+// BuildPackageForTarget 按指定的 GOOS/GOARCH 编译模块；留空时保持宿主机原生架构。
+// 本地构建与预览默认走原生架构，仅在跨架构推送远端 Linux SIT 容器时显式指定目标平台，
+// 避免污染本地原生二进制产物与摘要锁定链路。
+func BuildPackageForTarget(ctx context.Context, dir, target, goos, goarch string) (Result, error) {
 	cmd := exec.CommandContext(ctx, goBin(), "build", "-trimpath", "-o", "app.bin", target)
 	cmd.Dir = dir
-	cmd.Env = buildEnv()
+	cmd.Env = buildEnvForTarget(goos, goarch)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return Result{}, fmt.Errorf("go build 失败：%s", strings.TrimSpace(string(out)))
@@ -214,6 +221,34 @@ func buildEnv() []string {
 		"GOWORK=off",
 		"CGO_ENABLED=0",
 	)
+	return env
+}
+
+// buildEnvForTarget 在基础离线静态编译环境上按需覆写 GOOS/GOARCH，
+// 过滤宿主机同名变量以避免不同平台环境下重复键行为差异。
+func buildEnvForTarget(goos, goarch string) []string {
+	goos = strings.TrimSpace(goos)
+	goarch = strings.TrimSpace(goarch)
+	base := buildEnv()
+	if goos == "" && goarch == "" {
+		return base
+	}
+	env := make([]string, 0, len(base)+2)
+	for _, kv := range base {
+		if goos != "" && strings.HasPrefix(kv, "GOOS=") {
+			continue
+		}
+		if goarch != "" && strings.HasPrefix(kv, "GOARCH=") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	if goos != "" {
+		env = append(env, "GOOS="+goos)
+	}
+	if goarch != "" {
+		env = append(env, "GOARCH="+goarch)
+	}
 	return env
 }
 
