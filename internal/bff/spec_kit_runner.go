@@ -97,8 +97,9 @@ func (r bffSpecKitRunner) GeneratePlan(ctx context.Context, pbc, itemID string, 
 	if it == nil {
 		return wf.SpecKitOutput{}, fmt.Errorf("找不到工作项 %s", itemID)
 	}
+	stack := unitStackFromView(ledger.view, it)
 	prompt := r.s.buildItemPromptContext(ledger, it)
-	comp, err := r.s.WorkerModel.Complete(ctx, aiPlanInstruction, prompt)
+	comp, err := r.s.WorkerModel.Complete(ctx, aiPlanInstructionFor(stack), prompt)
 	if err != nil {
 		return wf.SpecKitOutput{}, err
 	}
@@ -124,8 +125,9 @@ func (r bffSpecKitRunner) GenerateReview(ctx context.Context, pbc, itemID string
 	if it == nil {
 		return wf.SpecKitOutput{}, fmt.Errorf("找不到工作项 %s", itemID)
 	}
+	stack := unitStackFromView(ledger.view, it)
 	prompt := r.s.buildItemCodeReviewContext(ledger, it)
-	comp, err := r.s.WorkerModel.Complete(ctx, aiReviewInstruction, prompt)
+	comp, err := r.s.WorkerModel.Complete(ctx, aiReviewInstructionFor(stack), prompt)
 	if err != nil {
 		return wf.SpecKitOutput{}, err
 	}

@@ -22,7 +22,7 @@ const (
 	verifyAIConcurrency  = 3
 	verifyAITimeout      = 4 * time.Minute
 	verifyAIMaxTokens    = 4096
-	verifyAIEvidenceCaps = 18000
+	verifyAIEvidenceCaps = 24000
 )
 
 // 单测可注入的完成回调钩子，生产环境为 nil。
@@ -437,7 +437,7 @@ func buildVerifyAIEvidencePack(v *store.View, commit string) string {
 		budget -= len([]rune(snip))
 	}
 
-	// 优先纳入原型摘要、App.vue、SQL 表结构、业务 Controller/Service/Repository 与测试类。
+	// 优先纳入原型摘要、App.vue、SQL 表结构、业务 Controller/Service/Repository、Go/TS 核心业务代码与测试类（#IL254H）。
 	writeExcerpt("frontend/index.html", 1800)
 	writeExcerpt("frontend/src/App.vue", 1400)
 	for _, p := range paths {
@@ -447,17 +447,33 @@ func buildVerifyAIEvidencePack(v *store.View, commit string) string {
 	}
 	for _, p := range paths {
 		if strings.HasSuffix(p, "Controller.java") || strings.HasSuffix(p, "Service.java") || strings.HasSuffix(p, "Repository.java") {
-			writeExcerpt(p, 1100)
+			writeExcerpt(p, 1400)
+		}
+	}
+	writeExcerpt("go.mod", 600)
+	writeExcerpt("main.go", 2200)
+	for _, p := range paths {
+		if strings.HasPrefix(p, "internal/") && strings.HasSuffix(p, ".go") && !strings.HasSuffix(p, "_test.go") {
+			writeExcerpt(p, 2600)
 		}
 	}
 	for _, p := range paths {
-		if strings.HasSuffix(p, "Test.java") || strings.HasSuffix(p, "_test.go") {
-			writeExcerpt(p, 1100)
+		if strings.HasPrefix(p, "src/") && (strings.HasSuffix(p, ".ts") || strings.HasSuffix(p, ".js")) && !strings.HasSuffix(p, ".test.ts") {
+			writeExcerpt(p, 2400)
+		}
+	}
+	writeExcerpt("web/app.js", 2000)
+	for _, p := range paths {
+		if strings.HasSuffix(p, "Test.java") || strings.HasSuffix(p, "_test.go") || strings.HasSuffix(p, ".test.ts") {
+			writeExcerpt(p, 1500)
 		}
 	}
 	for _, p := range paths {
-		if strings.HasSuffix(p, ".java") || strings.HasSuffix(p, ".go") || strings.HasSuffix(p, ".ts") || strings.HasSuffix(p, ".vue") || strings.HasSuffix(p, ".yml") {
-			writeExcerpt(p, 700)
+		if isReviewNoiseFile(p) {
+			continue
+		}
+		if strings.HasSuffix(p, ".java") || strings.HasSuffix(p, ".go") || strings.HasSuffix(p, ".ts") || strings.HasSuffix(p, ".js") || strings.HasSuffix(p, ".vue") || strings.HasSuffix(p, ".yml") {
+			writeExcerpt(p, 1200)
 		}
 	}
 	return b.String()

@@ -295,9 +295,260 @@ func TestCodeReviewContextIncludesADThreeTierAndMigrationFiles(t *testing.T) {
 		}
 	}
 	for _, rule := range []string{"Controller → Service → Repository", "V001__init_schema.sql", "TransactionTemplate", "opt_version", "/tmp/*.json"} {
-		if !strings.Contains(aiReviewInstruction, rule) {
-			t.Fatalf("aiReviewInstruction 应包含评审核查要点 %s", rule)
+		if !strings.Contains(aiReviewInstructionFor(unitStackJavaVue), rule) {
+			t.Fatalf("Java+Vue aiReviewInstructionFor 应包含评审核查要点 %s", rule)
 		}
+	}
+}
+
+func TestDetectUnitStack(t *testing.T) {
+	nodePlan := domain.NodeExecutionPlan()
+	tests := []struct {
+		name     string
+		ad       string
+		files    map[string]string
+		execPlan *domain.ExecutionPlan
+		want     string
+	}{
+		{
+			name:  "Go单模块含go.mod且AD无Java",
+			ad:    "# AD\n后端采用 Go 1.24 单模块 + Dapr State Store + 本地文件回退，前端原生 HTML/JS。",
+			files: map[string]string{"go.mod": "module pbc02-project-review\n\ngo 1.24\n", "main.go": "package main"},
+			want:  unitStackGo,
+		},
+		{
+			name:  "AD声明SpringBoot但代码仍为Go脚手架仍判java_vue",
+			ad:    "# AD\n前端 Vue 3，后端 Java 21 + Spring Boot 3.3 + 达梦 DM8。",
+			files: map[string]string{"go.mod": "module demo\n", "main.go": "package main"},
+			want:  unitStackJavaVue,
+		},
+		{
+			name:  "代码含backend/pom.xml判java_vue",
+			ad:    "",
+			files: map[string]string{"backend/pom.xml": "<project/>"},
+			want:  unitStackJavaVue,
+		},
+		{
+			name:  "代码含根目录pom.xml判java_vue",
+			ad:    "",
+			files: map[string]string{"pom.xml": "<project/>"},
+			want:  unitStackJavaVue,
+		},
+		{
+			name:     "带NodeExecutionPlan判typescript",
+			ad:       "",
+			files:    map[string]string{"package.json": `{"type":"module"}`},
+			execPlan: &nodePlan,
+			want:     unitStackTypeScript,
+		},
+		{
+			name:  "代码含tsconfig.json判typescript",
+			ad:    "",
+			files: map[string]string{"tsconfig.json": `{}`, "src/main.ts": "console.log(1)"},
+			want:  unitStackTypeScript,
+		},
+		{
+			name: "无代码时按AD关键词判typescript",
+			ad:   "本单元采用 Node.js 24 + TypeScript 实现轻量 REST API。",
+			want: unitStackTypeScript,
+		},
+		{
+			name: "无代码且无显式AD声明默认go",
+			ad:   "# AD\n单模块 HTTP 服务，持久化走 Dapr State Store。",
+			want: unitStackGo,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := detectUnitStack(tt.ad, tt.files, tt.execPlan); got != tt.want {
+				t.Fatalf("detectUnitStack() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestMultiStackAIPlanAndReviewInstructions(t *testing.T) {
+	forbiddenForNonJava := []string{
+		"Spring Boot",
+		"Controller → Service → Repository",
+		"spring.datasource",
+		"V001__init_schema.sql",
+		"TransactionTemplate",
+		"opt_version",
+		"DM8",
+		"JdbcTemplate",
+		"MockMvc",
+		"SupervisionApplication",
+	}
+	for _, stack := range []string{unitStackGo, unitStackTypeScript} {
+		planInst := aiPlanInstructionFor(stack)
+		reviewInst := aiReviewInstructionFor(stack)
+		for _, bad := range forbiddenForNonJava {
+			if strings.Contains(planInst, bad) {
+				t.Fatalf("%s 的 aiPlanInstructionFor 不得包含 Java/Spring 硬编码 %q", stack, bad)
+			}
+			if strings.Contains(reviewInst, bad) {
+				t.Fatalf("%s 的 aiReviewInstructionFor 不得包含 Java/Spring 硬编码 %q", stack, bad)
+			}
+		}
+		if !strings.Contains(reviewInst, "自动代码评审专家") {
+			t.Fatalf("%s 的 aiReviewInstructionFor 应保留评审专家角色标识", stack)
+		}
+	}
+	for _, want := range []string{"go.mod", "internal/*", "go test"} {
+		if !strings.Contains(aiReviewInstructionFor(unitStackGo), want) {
+			t.Fatalf("Go aiReviewInstructionFor 缺少 %q", want)
+		}
+	}
+	for _, want := range []string{"tsconfig.json", "src/*", "node --test"} {
+		if !strings.Contains(aiReviewInstructionFor(unitStackTypeScript), want) {
+			t.Fatalf("TypeScript aiReviewInstructionFor 缺少 %q", want)
+		}
+	}
+
+	// 端到端核对：对 Go 单模块单元调用 ai_plan / ai_review 与 SpecKitRunner 时，实际发给模型的 system prompt 为 Go 规范。
+	var captured []string
+	mockLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		for _, m := range req.Messages {
+			if m.Role == "system" {
+				captured = append(captured, m.Content)
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "chatcmpl-go-stack", "model": "deepseek-v4.1-flash",
+			"choices": []map[string]any{{
+				"finish_reason": "stop",
+				"message":       map[string]any{"role": "assistant", "content": "## 1. 评审结论\n结论：通过（可进入 AT 验收打 tag 与 SIT 部署）。"},
+			}},
+			"usage": map[string]any{"total_tokens": 90},
+		})
+	}))
+	defer mockLLM.Close()
+
+	h := newHarness(t)
+	model, err := agentexec.NewChatModel(mockLLM.URL, "test-key", "deepseek-v4.1-flash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.bff.WorkerModel = model
+	if _, err := h.st.Append(t.Context(), projectsLog, store.FactProjectCreated, "PA", map[string]any{
+		"id": "p-go", "name": "项目评审系统",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), unitsLog, store.FactUnitCreated, "PA", store.Unit{
+		ID: "pbc02-project-review", Name: "项目评审服务", Kind: "pbc", Proj: "p-go",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), "pbc02-project-review", store.FactArtifactDrafted, "SA", domain.Version{
+		T: domain.AD, V: "1.0.0", Source: domain.SourceManual, St: domain.StDraft,
+		MD: "# AD\n本单元为 Go 1.24 单模块 HTTP 服务，持久化使用 Dapr State Store 与本地目录回退。",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), "pbc02-project-review", store.FactArtifactDrafted, "x-fe", domain.Version{
+		T: domain.Code, V: "1.0.1", Source: domain.SourceManual, St: domain.StDraft,
+		Files: map[string]string{
+			"go.mod":                    "module pbc02-project-review\n\ngo 1.24\n",
+			"main.go":                   "package main\nfunc main() {}\n",
+			"internal/server/server.go": "package server\nfunc HandleReviewFilter() {}\n",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), "pbc02-project-review", store.FactItemCreated, "BA", store.Item{
+		ID: "US-07", Kind: "Story", Title: "评审列表支持三态筛选", PBC: "pbc02-project-review",
+		Accept: []string{"按 pending/approved/rejected 三态筛选项目评审记录"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := h.bff.SpecKitRunner()
+	if _, err := runner.GeneratePlan(t.Context(), "pbc02-project-review", "US-07", nil); err != nil {
+		t.Fatalf("SpecKitRunner.GeneratePlan failed: %v", err)
+	}
+	if _, err := runner.GenerateReview(t.Context(), "pbc02-project-review", "US-07", nil); err != nil {
+		t.Fatalf("SpecKitRunner.GenerateReview failed: %v", err)
+	}
+	if len(captured) != 2 {
+		t.Fatalf("expected 2 LLM calls, got %d", len(captured))
+	}
+	for i, sys := range captured {
+		for _, bad := range forbiddenForNonJava {
+			if strings.Contains(sys, bad) {
+				t.Fatalf("第 %d 次模型调用的 system prompt 不应出现 %q", i+1, bad)
+			}
+		}
+	}
+}
+
+func TestCodeReviewContextIncludesLongGoBusinessFiles(t *testing.T) {
+	h := newHarness(t)
+	it := &store.Item{
+		ID:     "US-07",
+		PBC:    "pbc02-project-review",
+		Title:  "评审看板支持三态筛选",
+		Kind:   "Story",
+		Accept: []string{"支持按待审/通过/驳回三态参数 reviewStatus 筛选列表"},
+	}
+	// 构造超过 4000 runes 的 server.go 与 store.go，把 US-07 三态筛选逻辑放在文件后半段，
+	// 回归验证不会再像旧实现那样被 500 runes 兜底截断。
+	padBlock := strings.Repeat("// filler helper comment for routing and middleware setup\nfunc noopHelper() {}\n", 55)
+	serverGo := "package server\n\nimport \"net/http\"\n\n" + padBlock +
+		"\n// US-07 三态筛选处理器\nfunc (s *Server) handleListProjectReviews(w http.ResponseWriter, r *http.Request) {\n\tstatus := r.URL.Query().Get(\"reviewStatus\")\n\t// pending | approved | rejected\n\t_ = s.store.ListByReviewStatus(status)\n}\n"
+	storeGo := "package store\n\n" + padBlock +
+		"\n// ListByReviewStatus 支持三态筛选查询\nfunc (st *Store) ListByReviewStatus(reviewStatus string) []string {\n\tif reviewStatus == \"all\" || reviewStatus == \"\" {\n\t\treturn nil\n\t}\n\treturn []string{reviewStatus}\n}\n"
+
+	ledger := &itemStatusLedger{
+		view: &store.View{
+			Items: map[string]*store.Item{"US-07": it},
+			Versions: map[domain.Artifact][]domain.Version{
+				domain.AD: {{
+					T: domain.AD, V: "1.0.0", MD: "# AD\nGo 1.24 单模块服务，Dapr State Store + 本地文件回退。",
+				}},
+				domain.Code: {{
+					T: domain.Code, V: "1.0.5", Source: domain.SourceManual,
+					Files: map[string]string{
+						"go.mod":                    "module pbc02-project-review\n\ngo 1.24\n",
+						"go.sum":                    strings.Repeat("example.com/pkg v1.0.0 h1:abc=\n", 120),
+						"main.go":                   "package main\nfunc main() { /* listen= */ }\n",
+						"internal/server/server.go": serverGo,
+						"internal/store/store.go":   storeGo,
+						"web/app.js":                "export function bindReviewStatusFilter() { return 'reviewStatus'; }\n",
+						"main_test.go":              "package main\nimport \"testing\"\nfunc TestReviewStatusThreeState(t *testing.T) {}\n",
+					},
+				}},
+			},
+		},
+	}
+
+	ctxText := h.bff.buildItemCodeReviewContext(ledger, it)
+	for _, want := range []string{
+		"识别工程技术栈：go",
+		"--- 代码摘录：go.mod ---",
+		"--- 代码摘录：main.go ---",
+		"--- 代码摘录：internal/server/server.go ---",
+		"--- 代码摘录：internal/store/store.go ---",
+		"--- 代码摘录：web/app.js ---",
+		"handleListProjectReviews",
+		"ListByReviewStatus",
+		"bindReviewStatusFilter",
+	} {
+		if !strings.Contains(ctxText, want) {
+			t.Fatalf("Go 代码评审上下文缺少 %q，实际输出：\n%s", want, ctxText)
+		}
+	}
+	if strings.Contains(ctxText, "--- 代码摘录：go.sum ---") {
+		t.Fatalf("代码评审上下文应跳过锁文件 go.sum，避免挤占源码预算")
 	}
 }
 

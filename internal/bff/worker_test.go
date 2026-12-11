@@ -177,3 +177,40 @@ func prepareWorkerHarness(t *testing.T, h *harness, url string) {
 	}
 	h.bff.WorkerModel = model
 }
+
+func TestWorkerEvidenceReportsAccurateADStack(t *testing.T) {
+	tests := []struct {
+		unitID string
+		adMD   string
+		want   string
+	}{
+		{"u-go", "# AD\n采用 Go 1.24 单模块服务与 Dapr State Store。", "Go / 通用服务"},
+		{"u-ts", "# AD\n采用 Node.js 24 + TypeScript 服务。", "TypeScript / Node.js 24"},
+		{"u-java", "# AD\n前端 Vue 3，后端 Java 21 + Spring Boot 3.3。", "Vue 3 + Java Spring Boot 3"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.unitID, func(t *testing.T) {
+			h := newHarness(t)
+			ctx := t.Context()
+			if _, err := h.st.Append(ctx, unitsLog, store.FactUnitCreated, "PA", store.Unit{
+				ID: tt.unitID, Name: tt.unitID, Kind: "pbc",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.st.Append(ctx, tt.unitID, store.FactArtifactDrafted, "SA", domain.Version{
+				T: domain.AD, V: "1.0.0", Source: domain.SourceManual, St: domain.StDraft, MD: tt.adMD,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/api/agents/x-fe/work", nil)
+			ev, err := h.bff.workerEvidence(req, "x-fe", tt.unitID)
+			if err != nil {
+				t.Fatalf("workerEvidence failed: %v", err)
+			}
+			adStack, _ := ev["adStack"].(map[string]string)
+			if adStack["stack"] != tt.want {
+				t.Fatalf("adStack.stack = %q, want %q", adStack["stack"], tt.want)
+			}
+		})
+	}
+}

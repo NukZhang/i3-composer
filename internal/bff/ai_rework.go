@@ -33,7 +33,8 @@ var (
 	onAIReworkDone       func(pbc, itemID, finalVerdict string, rounds int, err error)
 )
 
-const aiReworkCodingInstruction = `你是 i3 交付工作台的 AI 研发工程师（X-全栈工程师）。现在 AI 代码评审指出了当前提交的阻塞问题（review.md），请你严格依据单元 AD 架构、spec.md、plan.md、review.md 评审意见与用户补充要求，直接输出可编译、可通过真实单测的完整代码文件补丁。
+const (
+	aiReworkCodingInstructionJavaVue = `你是 i3 交付工作台的 AI 研发工程师（X-全栈工程师）。现在 AI 代码评审指出了当前提交的阻塞问题（review.md），请你严格依据单元 AD 架构、spec.md、plan.md、review.md 评审意见与用户补充要求，直接输出可编译、可通过真实单测的完整代码文件补丁。
 
 必须严格遵守以下硬性工程纪律：
 1. 只输出需要「新增或修改」的完整文件，严禁使用省略号（...）或局部 diff 片段；未改动的文件无需输出。
@@ -47,6 +48,46 @@ const aiReworkCodingInstruction = `你是 i3 交付工作台的 AI 研发工程�
 6. Spring Boot 3.3 + JDK 21 必须使用 jakarta.* 包（如 jakarta.annotation.PostConstruct、jakarta.validation.*），严禁使用已废弃的 javax.annotation / javax.validation。
 7. 严禁修改或破坏既有类（InvestController / InvestService / InvestRepository / InvestException / RuntimeStateController / HealthController / SchemaMigrationRunner）的构造与方法签名，也严禁重写覆盖已上传的 frontend/index.html 交互原型；本 Story 新增接口请新建独立的 Controller / Service / Repository 类与独立的 JUnit 5 MockMvc 测试类。注意：InvestException 仅由 InvestController 内部 @ExceptionHandler 捕获，新建 Controller/Service 中严禁抛出 InvestException，所有 400/404/409 业务异常必须统一抛出 new org.springframework.web.server.ResponseStatusException(HttpStatus.XXX, "...")！测试类必须使用与 SupervisionApplicationTest 一致的内存库配置（@SpringBootTest(properties = {"spring.datasource.url=jdbc:h2:mem:supervision_story_test;MODE=Oracle;DATABASE_TO_UPPER=false;DB_CLOSE_DELAY=-1"}) + @AutoConfigureMockMvc），覆盖查询、写入、持久化重查与幂等/异常校验，保证 mvn -o test 全部通过。
 8. 保持代码精炼高内聚（一般只输出 4~6 个核心增量文件，单文件尽量控制在 120 行以内，不写冗余样板注释），确保在单次输出内完整闭合所有 ===END_FILE===。`
+
+	aiReworkCodingInstructionGo = `你是 i3 交付工作台的 AI 研发工程师（X-全栈工程师）。现在 AI 代码评审指出了当前 Go 单模块提交的阻塞问题（review.md），请你严格依据单元 AD 架构、spec.md、plan.md、review.md 评审意见与用户补充要求，直接输出可编译、可通过真实 go test 的完整代码文件补丁。
+
+必须严格遵守以下硬性工程纪律：
+1. 只输出需要「新增或修改」的完整文件，严禁使用省略号（...）或局部 diff 片段；未改动的文件无需输出。
+2. 每个文件必须使用且仅使用如下定界格式（不要在定界符外写多余解释）：
+===FILE: 相对/文件/路径===
+完整文件内容
+===END_FILE===
+3. 严禁修改 go.mod 引入离线环境不可达的新第三方依赖；请使用 Go 标准库与 go.mod 中已有依赖完成实现。
+4. 严格遵循 AD 架构与现有 Go 单模块工程组织（main.go、internal/*、web/*），保持既有公开类型、路由与存储接口向后兼容；持久化严格沿用 AD 声明的实现（如 Dapr State Store / MySQL / SQLite / 本地数据目录回退），严禁更换实现语言或强加 AD 未声明的异构框架。
+5. 聚焦本 Story 与 review.md 指出的阻塞项，补全 HTTP 路由、查询筛选/校验规则、持久化读写与前端交互（如涉及 web/*），并同步补充或更新 *_test.go 单元测试（覆盖主路径、筛选条件、持久化重查与异常边界），确保 go test ./... 全部通过。
+6. 保持部署契约完整：监听地址服从 ADDR 环境变量、启动向 stderr 输出 listen=<host>:<port>、保留 GET /healthz 探活接口。
+7. 保持代码精炼高内聚，确保在单次输出内完整闭合所有 ===END_FILE===。`
+
+	aiReworkCodingInstructionTypeScript = `你是 i3 交付工作台的 AI 研发工程师（X-全栈工程师）。现在 AI 代码评审指出了当前 Node.js 24 + TypeScript 提交的阻塞问题（review.md），请你严格依据单元 AD 架构、spec.md、plan.md、review.md 评审意见与用户补充要求，直接输出可通过 tsc 编译与 node --test 的完整代码文件补丁。
+
+必须严格遵守以下硬性工程纪律：
+1. 只输出需要「新增或修改」的完整文件，严禁使用省略号（...）或局部 diff 片段；未改动的文件无需输出。
+2. 每个文件必须使用且仅使用如下定界格式（不要在定界符外写多余解释）：
+===FILE: 相对/文件/路径===
+完整文件内容
+===END_FILE===
+3. 严禁修改 package.json 或 tsconfig.json 引入离线工具链中不存在的新依赖；请使用 Node.js 24 内置模块与现有已配置依赖。
+4. 严格遵循 AD 架构与 src/* 分层结构、AD 声明的持久化方案以及部署契约（ADDR、listen=、GET /healthz）。
+5. 补齐或更新 test/*.test.ts（使用 node:test），覆盖核心业务接口、筛选/校验规则与异常路径，确保 tsc 与 node --test 全部通过。
+6. 保持代码精炼高内聚，确保在单次输出内完整闭合所有 ===END_FILE===。`
+)
+
+// aiReworkCodingInstructionFor 按单元实际技术栈返回对应的 AI 自动整改编码指令（#IL254H）。
+func aiReworkCodingInstructionFor(stack string) string {
+	switch stack {
+	case unitStackJavaVue:
+		return aiReworkCodingInstructionJavaVue
+	case unitStackTypeScript:
+		return aiReworkCodingInstructionTypeScript
+	default:
+		return aiReworkCodingInstructionGo
+	}
+}
 
 var (
 	reworkFileBlockRe = regexp.MustCompile(`(?s)===FILE:\s*([^\r\n=]+?)\s*===\r?\n(.*?)\r?\n===END_FILE===`)
@@ -86,11 +127,26 @@ func parseAIFilePatches(raw string) (map[string]string, error) {
 }
 
 func applyAIReworkPatches(baseFiles, workingFiles, patches map[string]string) (map[string]string, []string) {
+	return applyAIReworkPatchesForStack(detectUnitStack("", baseFiles, nil), baseFiles, workingFiles, patches)
+}
+
+// applyAIReworkPatchesForStack 按技术栈合并 AI 补丁并保护构建清单/基线文件（#IL254H）：
+//   - java_vue：保护 backend/pom.xml、frontend/index.html、SchemaMigrationRunner.java，并增量合并 V001__init_schema.sql；
+//   - go：保护 go.mod，避免引入离线不可达依赖；
+//   - typescript：保护 package.json 与 tsconfig.json。
+func applyAIReworkPatchesForStack(stack string, baseFiles, workingFiles, patches map[string]string) (map[string]string, []string) {
 	const v001Path = "backend/src/main/resources/db/migration/common/V001__init_schema.sql"
-	protectedExact := map[string]bool{
-		"backend/pom.xml": true,
-		"frontend/index.html": true,
-		"backend/src/main/java/com/gzw/supervision/common/SchemaMigrationRunner.java": true,
+	protectedExact := map[string]bool{}
+	switch stack {
+	case unitStackJavaVue:
+		protectedExact["backend/pom.xml"] = true
+		protectedExact["frontend/index.html"] = true
+		protectedExact["backend/src/main/java/com/gzw/supervision/common/SchemaMigrationRunner.java"] = true
+	case unitStackTypeScript:
+		protectedExact["package.json"] = true
+		protectedExact["tsconfig.json"] = true
+	default: // unitStackGo
+		protectedExact["go.mod"] = true
 	}
 	candidate := make(map[string]string, len(workingFiles)+len(patches))
 	maps.Copy(candidate, workingFiles)
@@ -102,7 +158,7 @@ func applyAIReworkPatches(baseFiles, workingFiles, patches map[string]string) (m
 				continue
 			}
 		}
-		if p == v001Path {
+		if stack == unitStackJavaVue && p == v001Path {
 			if orig, ok := baseFiles[v001Path]; ok && strings.TrimSpace(orig) != "" {
 				// 始终完整保留基线 V001__init_schema.sql（防止 AI 基于截断片段覆盖丢失 sys_user / inv_record 等核心表），
 				// 仅把 AI 新增的 DDL 语句追加到末尾。
@@ -361,27 +417,22 @@ func (s *Server) buildAIReworkCodingPrompt(ledger *itemStatusLedger, it *store.I
 		b.WriteString("\n")
 	}
 
+	var adText string
+	if ledger != nil && ledger.view != nil {
+		if vs := ledger.view.Versions[domain.AD]; len(vs) > 0 {
+			adText = vs[len(vs)-1].MD
+		}
+	}
+	stack := detectUnitStack(adText, baseFiles, itemExecutionPlan(ledger.view, it))
 	paths := slices.Sorted(maps.Keys(baseFiles))
 	b.WriteString("\n【当前工程代码基线】\n")
-	fmt.Fprintf(&b, "文件总数：%d\n文件清单：%s\n", len(paths), strings.Join(paths, "、"))
+	fmt.Fprintf(&b, "识别工程技术栈：%s\n文件总数：%d\n文件清单：%s\n", stack, len(paths), strings.Join(paths, "、"))
 
-	budget := 22000
-	priority := []string{
-		"backend/src/main/resources/db/migration/common/V001__init_schema.sql",
-		"backend/pom.xml",
-		"backend/src/main/resources/application.yml",
-		"backend/src/main/java/com/gzw/supervision/common/SchemaMigrationRunner.java",
-		"backend/src/main/java/com/gzw/supervision/invest/InvestRepository.java",
-		"backend/src/main/java/com/gzw/supervision/invest/InvestService.java",
-		"backend/src/main/java/com/gzw/supervision/invest/InvestController.java",
-		"backend/src/main/java/com/gzw/supervision/invest/InvestException.java",
-		"backend/src/test/java/com/gzw/supervision/SupervisionApplicationTest.java",
-		"main.go",
-		"main_test.go",
-	}
+	budget := 26000
+	keywords := collectCodeContextKeywords(it)
 	included := map[string]bool{}
 	writeFile := func(p string, capRunes int) {
-		if included[p] || p == "frontend/index.html" {
+		if included[p] || p == "frontend/index.html" || isReviewNoiseFile(p) {
 			return
 		}
 		content, ok := baseFiles[p]
@@ -392,29 +443,92 @@ func (s *Server) buildAIReworkCodingPrompt(ledger *itemStatusLedger, it *store.I
 		if capRunes > budget {
 			capRunes = budget
 		}
-		snip := truncateRunes(content, capRunes)
+		snip := extractRelevantCodeExcerpt(content, keywords, capRunes)
 		fmt.Fprintf(&b, "\n--- 现有文件：%s ---\n%s\n", p, snip)
 		budget -= len([]rune(snip))
 	}
-	// 始终最先完整注入 V001__init_schema.sql，确保首轮与自愈重试都能看到真实表名和列名。
-	writeFile("backend/src/main/resources/db/migration/common/V001__init_schema.sql", 3600)
-	// 自愈重试时优先把本轮新增/修改的业务与测试文件完整喂给模型，便于对照 [ERROR] 行号定点修复。
-	if strings.TrimSpace(prevTestErr) != "" {
+
+	switch stack {
+	case unitStackJavaVue:
+		priority := []string{
+			"backend/src/main/resources/db/migration/common/V001__init_schema.sql",
+			"backend/pom.xml",
+			"backend/src/main/resources/application.yml",
+			"backend/src/main/java/com/gzw/supervision/common/SchemaMigrationRunner.java",
+			"backend/src/main/java/com/gzw/supervision/invest/InvestRepository.java",
+			"backend/src/main/java/com/gzw/supervision/invest/InvestService.java",
+			"backend/src/main/java/com/gzw/supervision/invest/InvestController.java",
+			"backend/src/main/java/com/gzw/supervision/invest/InvestException.java",
+			"backend/src/test/java/com/gzw/supervision/SupervisionApplicationTest.java",
+		}
+		// 始终最先完整注入 V001__init_schema.sql，确保首轮与自愈重试都能看到真实表名和列名。
+		writeFile("backend/src/main/resources/db/migration/common/V001__init_schema.sql", 3600)
+		// 自愈重试时优先把本轮新增/修改的业务与测试文件完整喂给模型，便于对照 [ERROR] 行号定点修复。
+		if strings.TrimSpace(prevTestErr) != "" {
+			for _, p := range paths {
+				if !slices.Contains(priority, p) && (strings.HasSuffix(p, ".java") || strings.HasSuffix(p, ".sql") || strings.HasSuffix(p, ".ts") || strings.HasSuffix(p, ".vue")) {
+					writeFile(p, 2600)
+				}
+			}
+		}
+		for _, p := range priority {
+			writeFile(p, 1600)
+		}
 		for _, p := range paths {
-			if !slices.Contains(priority, p) && (strings.HasSuffix(p, ".java") || strings.HasSuffix(p, ".sql") || strings.HasSuffix(p, ".go")) {
+			if budget <= 400 {
+				break
+			}
+			if strings.HasSuffix(p, ".java") || strings.HasSuffix(p, ".sql") || strings.HasSuffix(p, ".ts") || strings.HasSuffix(p, ".vue") {
+				writeFile(p, 1400)
+			}
+		}
+
+	case unitStackTypeScript:
+		writeFile("package.json", 800)
+		writeFile("tsconfig.json", 600)
+		for _, p := range paths {
+			if strings.HasPrefix(p, "src/") && (strings.HasSuffix(p, ".ts") || strings.HasSuffix(p, ".js")) && !strings.HasSuffix(p, ".test.ts") {
+				writeFile(p, 3200)
+			}
+		}
+		for _, p := range paths {
+			if strings.HasSuffix(p, ".test.ts") || strings.HasPrefix(p, "test/") {
 				writeFile(p, 2400)
 			}
 		}
-	}
-	for _, p := range priority {
-		writeFile(p, 1500)
-	}
-	for _, p := range paths {
-		if budget <= 400 {
-			break
+		for _, p := range paths {
+			if budget <= 400 {
+				break
+			}
+			if strings.HasSuffix(p, ".ts") || strings.HasSuffix(p, ".js") || strings.HasSuffix(p, ".vue") {
+				writeFile(p, 1800)
+			}
 		}
-		if strings.HasSuffix(p, ".java") || strings.HasSuffix(p, ".sql") || strings.HasSuffix(p, ".go") {
-			writeFile(p, 1100)
+
+	default: // unitStackGo
+		writeFile("go.mod", 600)
+		writeFile("main.go", 2800)
+		for _, p := range paths {
+			if strings.HasPrefix(p, "internal/") && strings.HasSuffix(p, ".go") && !strings.HasSuffix(p, "_test.go") {
+				writeFile(p, 3200)
+			}
+		}
+		for _, p := range paths {
+			if strings.HasSuffix(p, ".go") && !strings.HasSuffix(p, "_test.go") {
+				writeFile(p, 2800)
+			}
+		}
+		writeFile("web/app.js", 2400)
+		for _, p := range paths {
+			if strings.HasPrefix(p, "web/") && (strings.HasSuffix(p, ".js") || strings.HasSuffix(p, ".ts") || strings.HasSuffix(p, ".html")) {
+				writeFile(p, 2000)
+			}
+		}
+		writeFile("main_test.go", 2200)
+		for _, p := range paths {
+			if strings.HasSuffix(p, "_test.go") {
+				writeFile(p, 2200)
+			}
 		}
 	}
 	return b.String()
@@ -524,8 +638,9 @@ func (s *Server) runAIReviewCtx(ctx context.Context, pbc, itemID string) (verdic
 	if it == nil {
 		return "", "", fmt.Errorf("工作项 %s 不存在", itemID)
 	}
+	stack := unitStackFromView(ledger.view, it)
 	prompt := s.buildItemCodeReviewContext(ledger, it)
-	comp, err := s.WorkerModel.Complete(ctx, aiReviewInstruction, prompt)
+	comp, err := s.WorkerModel.Complete(ctx, aiReviewInstructionFor(stack), prompt)
 	if err != nil {
 		return "", "", err
 	}
@@ -594,6 +709,11 @@ func (s *Server) runAutonomousAIReworkLoop(pbc, itemID, actor, userInstructions 
 		}
 
 		baseFiles, upgradedStack := s.prepareReworkBaseFiles(ledger.view, unit, it)
+		var adText string
+		if vs := ledger.view.Versions[domain.AD]; len(vs) > 0 {
+			adText = vs[len(vs)-1].MD
+		}
+		stack := detectUnitStack(adText, baseFiles, itemExecutionPlan(ledger.view, it))
 		if upgradedStack {
 			_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
 				ID: itemID, Kind: "system", Action: "ai_rework_progress", Stage: "implement",
@@ -620,7 +740,7 @@ func (s *Server) runAutonomousAIReworkLoop(pbc, itemID, actor, userInstructions 
 				s.setReworkStage(pbc, itemID, fmt.Sprintf("第 %d 轮：AI 正在根据真实编译/测试报错自动修复（第 %d/%d 次）…", round, trial, maxCodeSelfHealTrials))
 			}
 			prompt := s.buildAIReworkCodingPrompt(ledger, it, workingFiles, userInstructions, lastTestErr)
-			comp, err := s.WorkerModel.CompleteWithMaxTokens(ctx, aiReworkCodingInstruction, prompt, 12288)
+			comp, err := s.WorkerModel.CompleteWithMaxTokens(ctx, aiReworkCodingInstructionFor(stack), prompt, 12288)
 			if err != nil {
 				lastTestErr = fmt.Sprintf("调用模型生成整改代码失败：%v", err)
 				continue
@@ -632,7 +752,7 @@ func (s *Server) runAutonomousAIReworkLoop(pbc, itemID, actor, userInstructions 
 				lastTestErr = fmt.Sprintf("模型输出格式解析失败：%v", err)
 				continue
 			}
-			candidate, applied := applyAIReworkPatches(baseFiles, workingFiles, patches)
+			candidate, applied := applyAIReworkPatchesForStack(stack, baseFiles, workingFiles, patches)
 			for _, p := range applied {
 				allChangedSet[p] = true
 			}

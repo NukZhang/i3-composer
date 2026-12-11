@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/zhangkun/i3-composer/internal/agentexec"
+	"github.com/zhangkun/i3-composer/internal/codegen"
 	"github.com/zhangkun/i3-composer/internal/domain"
 )
 
@@ -205,8 +206,10 @@ func (s *Server) workerEvidence(r *http.Request, workerID, unitID string) (map[s
 		if vs := v.Versions[domain.AD]; len(vs) > 0 && strings.TrimSpace(vs[len(vs)-1].MD) != "" {
 			adMD := vs[len(vs)-1].MD
 			stack := "Go / 通用服务"
-			if domain.DetectADStackNotice(adMD, true) != nil {
+			if codegen.IsJavaVueStack(adMD) {
 				stack = "Vue 3 + Java Spring Boot 3"
+			} else if detectUnitStack(adMD, nil, nil) == unitStackTypeScript {
+				stack = "TypeScript / Node.js 24"
 			}
 			evidence["adStack"] = map[string]string{"version": vs[len(vs)-1].V, "stack": stack}
 		}

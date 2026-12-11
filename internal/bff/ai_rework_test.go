@@ -268,6 +268,7 @@ func TestAutonomousAIReworkMultiRoundUntilPass(t *testing.T) {
 }
 
 func TestAIReworkInstructionDeclaresPrewarmedDriversAndDaprStateStore(t *testing.T) {
+	javaInst := aiReworkCodingInstructionFor(unitStackJavaVue)
 	for _, token := range []string{
 		"/app/toolchains/m2",
 		"mysql-connector-j",
@@ -277,8 +278,105 @@ func TestAIReworkInstructionDeclaresPrewarmedDriversAndDaprStateStore(t *testing
 		"Dapr State Store HTTP API",
 		"/v1.0/state/",
 	} {
-		if !strings.Contains(aiReworkCodingInstruction, token) {
-			t.Fatalf("aiReworkCodingInstruction 缺少预期声明 %q", token)
+		if !strings.Contains(javaInst, token) {
+			t.Fatalf("Java+Vue aiReworkCodingInstructionFor 缺少预期声明 %q", token)
 		}
+	}
+
+	goInst := aiReworkCodingInstructionFor(unitStackGo)
+	tsInst := aiReworkCodingInstructionFor(unitStackTypeScript)
+	for _, bad := range []string{"Spring Boot", "backend/pom.xml", "V001__init_schema.sql", "TransactionTemplate", "InvestController", "DM8"} {
+		if strings.Contains(goInst, bad) {
+			t.Fatalf("Go aiReworkCodingInstructionFor 不得包含 %q", bad)
+		}
+		if strings.Contains(tsInst, bad) {
+			t.Fatalf("TypeScript aiReworkCodingInstructionFor 不得包含 %q", bad)
+		}
+	}
+	for _, want := range []string{"go.mod", "internal/*", "go test"} {
+		if !strings.Contains(goInst, want) {
+			t.Fatalf("Go aiReworkCodingInstructionFor 缺少 %q", want)
+		}
+	}
+	for _, want := range []string{"package.json", "tsconfig.json", "node --test"} {
+		if !strings.Contains(tsInst, want) {
+			t.Fatalf("TypeScript aiReworkCodingInstructionFor 缺少 %q", want)
+		}
+	}
+}
+
+func TestApplyAIReworkPatchesForStackGoAndTS(t *testing.T) {
+	goBase := map[string]string{
+		"go.mod":                    "module pbc02-project-review\n\ngo 1.24\n",
+		"internal/server/server.go": "package server\n",
+	}
+	goPatches := map[string]string{
+		"go.mod":                    "module tampered\nrequire evil.example/x v1.0.0\n",
+		"internal/server/server.go": "package server\nfunc Filter() {}\n",
+	}
+	goGot, goApplied := applyAIReworkPatchesForStack(unitStackGo, goBase, goBase, goPatches)
+	if goGot["go.mod"] != goBase["go.mod"] {
+		t.Fatalf("Go 栈应保护 go.mod，实际：%q", goGot["go.mod"])
+	}
+	if !strings.Contains(goGot["internal/server/server.go"], "func Filter()") || len(goApplied) != 1 {
+		t.Fatalf("Go 业务文件补丁应生效，got=%v applied=%v", goGot, goApplied)
+	}
+
+	tsBase := map[string]string{
+		"package.json":  `{"type":"module"}`,
+		"tsconfig.json": `{"compilerOptions":{}}`,
+		"src/main.ts":   "export const ok = true;\n",
+	}
+	tsPatches := map[string]string{
+		"package.json":  `{"dependencies":{"left-pad":"1.0.0"}}`,
+		"tsconfig.json": `{"bad":true}`,
+		"src/main.ts":   "export const ok = 2;\n",
+	}
+	tsGot, tsApplied := applyAIReworkPatchesForStack(unitStackTypeScript, tsBase, tsBase, tsPatches)
+	if tsGot["package.json"] != tsBase["package.json"] || tsGot["tsconfig.json"] != tsBase["tsconfig.json"] {
+		t.Fatalf("TypeScript 栈应保护 package.json 与 tsconfig.json，实际：%v", tsGot)
+	}
+	if !strings.Contains(tsGot["src/main.ts"], "ok = 2") || len(tsApplied) != 1 {
+		t.Fatalf("TypeScript 业务补丁应生效，got=%v applied=%v", tsGot, tsApplied)
+	}
+}
+
+func TestBuildAIReworkCodingPromptGoIncludesLongInternalFiles(t *testing.T) {
+	h := newHarness(t)
+	it := &store.Item{
+		ID: "US-07", PBC: "pbc02-project-review", Title: "评审列表三态筛选", Kind: "Story",
+		Accept: []string{"按 reviewStatus 参数筛选 pending/approved/rejected"},
+	}
+	pad := strings.Repeat("// filler\nfunc padFn() {}\n", 180)
+	baseFiles := map[string]string{
+		"go.mod":                    "module pbc02-project-review\n\ngo 1.24\n",
+		"go.sum":                    strings.Repeat("x v1.0.0 h1:abc=\n", 80),
+		"main.go":                   "package main\nfunc main() {}\n",
+		"internal/server/server.go": "package server\n" + pad + "\nfunc filterReviewStatus() string { return \"reviewStatus\" }\n",
+		"internal/store/store.go":   "package store\n" + pad + "\nfunc queryByReviewStatus() string { return \"pending\" }\n",
+	}
+	ledger := &itemStatusLedger{
+		view: &store.View{
+			Items: map[string]*store.Item{"US-07": it},
+			Versions: map[domain.Artifact][]domain.Version{
+				domain.AD: {{T: domain.AD, V: "1.0.0", MD: "# AD\nGo 1.24 单模块服务 + Dapr State Store"}},
+			},
+		},
+	}
+	prompt := h.bff.buildAIReworkCodingPrompt(ledger, it, baseFiles, "", "")
+	for _, want := range []string{
+		"识别工程技术栈：go",
+		"--- 现有文件：go.mod ---",
+		"--- 现有文件：internal/server/server.go ---",
+		"--- 现有文件：internal/store/store.go ---",
+		"filterReviewStatus",
+		"queryByReviewStatus",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("Go 自动整改提示词缺少 %q", want)
+		}
+	}
+	if strings.Contains(prompt, "--- 现有文件：go.sum ---") {
+		t.Fatalf("Go 自动整改提示词应跳过锁文件 go.sum")
 	}
 }

@@ -371,13 +371,17 @@ func DetectADStackNotice(adText string, javaVueReady bool) *ItemStackNotice {
 		}
 	}
 
+	hasJavaVue := false
 	if strings.Contains(lower, "vue 3") || strings.Contains(lower, "vue3") {
 		add("Vue 3", !javaVueReady)
+		hasJavaVue = true
 	}
 	if strings.Contains(lower, "spring boot") || strings.Contains(lower, "springboot") {
 		add("Java Spring Boot", !javaVueReady)
+		hasJavaVue = true
 	} else if regexp.MustCompile(`\bjava\b`).MatchString(lower) {
 		add("Java", !javaVueReady)
+		hasJavaVue = true
 	}
 	if strings.Contains(lower, "python") || strings.Contains(lower, "fastapi") || strings.Contains(lower, "django") {
 		add("Python", true)
@@ -407,9 +411,19 @@ func DetectADStackNotice(adText string, javaVueReady bool) *ItemStackNotice {
 			strings.Join(supported, " / "),
 			strings.Join(unsupported, " / "),
 		)
-	} else if javaVueReady {
+	} else if hasJavaVue && javaVueReady {
 		notice.Message = fmt.Sprintf(
 			"AD 架构声明了 %s；当前容器已就绪 JDK 21 + Maven + Vue 3 离线工具链，发起执行将自动生成、编译测试并打包 Vue 3 + Java Spring Boot 3 项目。",
+			strings.Join(declared, " + "),
+		)
+	} else if containsString(declared, "Go") {
+		notice.Message = fmt.Sprintf(
+			"AD 架构声明了 %s；当前容器已就绪 Go 离线构建与测试工具链，发起执行将按 Go 单模块工程编译、测试并打包。",
+			strings.Join(declared, " + "),
+		)
+	} else if containsString(declared, "TypeScript / Node.js") {
+		notice.Message = fmt.Sprintf(
+			"AD 架构声明了 %s；当前容器已就绪 Node.js 24 + TypeScript 离线工具链，发起执行将按 TypeScript 工程编译、测试并打包。",
 			strings.Join(declared, " + "),
 		)
 	}

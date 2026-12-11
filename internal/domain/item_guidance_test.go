@@ -43,6 +43,30 @@ func TestDetectADStackNotice(t *testing.T) {
 	if !strings.Contains(ready.Message, "JDK 21") {
 		t.Fatalf("就绪提示应说明已就绪 JDK 21 + Vue 3：%s", ready.Message)
 	}
+
+	// Go 单模块 AD：即便容器已就绪 Java+Vue 工具链，也不得误报为 Vue 3 + Java Spring Boot 3（#IL254H）。
+	goNotice := DetectADStackNotice("后端采用 Go 1.24 单模块服务与 Dapr State Store。", true)
+	if goNotice == nil || goNotice.Mismatch {
+		t.Fatalf("Go AD 应标记就绪（mismatch=false），实际 %+v", goNotice)
+	}
+	if strings.Contains(goNotice.Message, "Spring Boot") || strings.Contains(goNotice.Message, "JDK 21") || strings.Contains(goNotice.Message, "Vue 3") {
+		t.Fatalf("Go AD 就绪提示不得误报 Java+Vue3 工具链：%s", goNotice.Message)
+	}
+	if !strings.Contains(goNotice.Message, "Go") {
+		t.Fatalf("Go AD 就绪提示应说明 Go 工具链就绪：%s", goNotice.Message)
+	}
+
+	// TypeScript AD：不得误报为 Java+Vue3。
+	tsNotice := DetectADStackNotice("服务基于 Node.js 24 与 TypeScript 实现。", true)
+	if tsNotice == nil || tsNotice.Mismatch {
+		t.Fatalf("TypeScript AD 应标记就绪（mismatch=false），实际 %+v", tsNotice)
+	}
+	if strings.Contains(tsNotice.Message, "Spring Boot") || strings.Contains(tsNotice.Message, "JDK 21") {
+		t.Fatalf("TypeScript AD 就绪提示不得误报 Java 工具链：%s", tsNotice.Message)
+	}
+	if !strings.Contains(tsNotice.Message, "TypeScript") {
+		t.Fatalf("TypeScript AD 就绪提示应说明 TypeScript 工具链就绪：%s", tsNotice.Message)
+	}
 }
 
 func TestBuildItemGuidanceAIClarifyAndWaitingForTag(t *testing.T) {

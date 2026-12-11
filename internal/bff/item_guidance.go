@@ -7,11 +7,13 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/zhangkun/i3-composer/internal/codegen"
 	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/pipeline"
 	"github.com/zhangkun/i3-composer/internal/store"
@@ -753,6 +755,101 @@ func parseClarifyQuestions(md string) []string {
 }
 
 const (
+	unitStackGo         = "go"
+	unitStackJavaVue    = "java_vue"
+	unitStackTypeScript = "typescript"
+)
+
+var (
+	adGoStackRe       = regexp.MustCompile(`(?i)\bgolang\b|\bgo\s+1\.\d|go\s*单模块|go\s*服务`)
+	codeASCIIKeywordRe = regexp.MustCompile(`[A-Za-z][A-Za-z0-9_/-]{2,40}`)
+)
+
+// detectUnitStack 综合单元 AD 架构声明、现有代码树清单与执行方案判定单元实际技术栈（#IL254H）。
+// 判定优先级：
+//  1. AD 明确声明 Java / Spring Boot 时优先返回 "java_vue"，保证评审与自动整改仍能识别并拦截“AD 要 Java 但提交仅为 Go 脚手架”的偏离；
+//  2. 否则优先依据代码树实际工程清单（backend/pom.xml、pom.xml、go.mod、tsconfig.json、package.json）与 ExecutionPlan 判定；
+//  3. 无代码树时再按 AD 关键词区分 Go / TypeScript，未显式声明时默认 "go"。
+func detectUnitStack(adText string, files map[string]string, execPlan *domain.ExecutionPlan) string {
+	if codegen.IsJavaVueStack(adText) {
+		return unitStackJavaVue
+	}
+	if len(files) > 0 {
+		if pipeline.IsJavaVueFiles(files) || strings.TrimSpace(files["pom.xml"]) != "" {
+			return unitStackJavaVue
+		}
+		if strings.TrimSpace(files["go.mod"]) != "" {
+			return unitStackGo
+		}
+		if execPlan != nil || strings.TrimSpace(files["tsconfig.json"]) != "" || strings.TrimSpace(files["package.json"]) != "" {
+			return unitStackTypeScript
+		}
+		hasJava, hasGo, hasTS := false, false, false
+		for p := range files {
+			switch {
+			case strings.HasSuffix(p, ".java"):
+				hasJava = true
+			case strings.HasSuffix(p, ".go"):
+				hasGo = true
+			case strings.HasSuffix(p, ".ts"):
+				hasTS = true
+			}
+		}
+		switch {
+		case hasJava && !hasGo:
+			return unitStackJavaVue
+		case hasGo:
+			return unitStackGo
+		case hasTS:
+			return unitStackTypeScript
+		}
+	}
+	if execPlan != nil {
+		return unitStackTypeScript
+	}
+	lower := strings.ToLower(strings.TrimSpace(adText))
+	if lower != "" {
+		if adGoStackRe.MatchString(lower) {
+			return unitStackGo
+		}
+		if strings.Contains(lower, "typescript") || strings.Contains(lower, "node.js") ||
+			strings.Contains(lower, "nodejs") || strings.Contains(lower, "node 24") || strings.Contains(lower, "node24") {
+			return unitStackTypeScript
+		}
+	}
+	return unitStackGo
+}
+
+func itemExecutionPlan(v *store.View, it *store.Item) *domain.ExecutionPlan {
+	if it != nil && it.SpecDelivery != nil && it.SpecDelivery.Execution != nil {
+		return it.SpecDelivery.Execution
+	}
+	if v != nil {
+		if v.Test != nil && v.Test.Execution != nil {
+			return v.Test.Execution
+		}
+		if len(v.Commits) > 0 && v.Commits[0].Execution != nil {
+			return v.Commits[0].Execution
+		}
+	}
+	return nil
+}
+
+func unitStackFromView(v *store.View, it *store.Item) string {
+	var adText string
+	var files map[string]string
+	if v != nil {
+		if vs := v.Versions[domain.AD]; len(vs) > 0 {
+			adText = vs[len(vs)-1].MD
+		}
+		if vs := v.Versions[domain.Code]; len(vs) > 0 {
+			files = vs[len(vs)-1].Files
+		}
+	}
+	return detectUnitStack(adText, files, itemExecutionPlan(v, it))
+}
+
+const (
 	aiSpecifyInstruction = `你是 i3 交付工作台的 Spec Kit 规格分析师。请严格基于提供的项目 BRD、单元 AD 架构设计、已上传交互原型基线、PRD/AT、当前 User Story 与子任务，用简体中文输出一份结构清晰、可落地的 Markdown 业务规格（spec.md）：
 1. 必须包含四个二级标题：
    - ## 1. 业务目标、原型入口与范围（明确本 Story 在已上传交互原型中的页面路由、按钮/表单入口与可见交互，严禁脱离原型另起炉灶）
@@ -762,7 +859,7 @@ const (
 2. 在「## 4. 待澄清问题」下，必须用有序列表（1. 2. 3.）提出 2~3 个最关键、文档里尚未写死的业务或技术决策问题，每个问题附带推荐方案，方便用户直接拍板。
 3. 禁止编造文档里不存在的接口地址或测试通过数字。整体控制在 1000 字以内。`
 
-	aiPlanInstruction = `你是 i3 交付工作台的 Spec Kit 架构与交付规划师。请结合 BRD、AD 架构设计、已上传交互原型基线、已生成的 spec.md 以及用户澄清回答，用简体中文输出一份可直接指导自动编码、测试、代码评审与部署的 Markdown 方案（plan.md + tasks.md）：
+	aiPlanInstructionJavaVue = `你是 i3 交付工作台的 Spec Kit 架构与交付规划师。请结合 BRD、AD 架构设计、已上传交互原型基线、已生成的 spec.md 以及用户澄清回答，用简体中文输出一份可直接指导自动编码、测试、代码评审与部署的 Markdown 方案（plan.md + tasks.md）：
 1. 严格遵循两条铁律：
    - **100% 原型还原**：若单元已上传 HTML 原型，前端必须原样保留原型的视觉样式、双端导航与交互细节，只做后端接口与持久化桥接，严禁退化为简陋占位页面；
    - **严格遵循 AD 架构栈与真实数据库落库**：如 AD 声明 Vue 3 + Java Spring Boot 3 + DM8/H2，必须按 ` + "`Controller → Service → Repository`" + ` 三层规划真实 JDBC（` + "`NamedParameterJdbcTemplate`" + `/` + "`TransactionTemplate`" + `）与幂等 SQL 迁移脚本（` + "`db/migration/common/V001__init_schema.sql`" + `）、乐观锁（` + "`opt_version`" + ` 冲突返回 409）、` + "`BigDecimal`" + ` 字符串序列化、离线依赖与部署契约（ADDR、listen=、/healthz 含 ` + "`SELECT 1`" + ` DB 探针、/api/v1/meta），**严禁**使用内存 List/Map 或 /tmp/*.json 临时文件替代数据库。
@@ -773,7 +870,29 @@ const (
    - ## 4. 实施任务、自动测试、代码评审与部署验收清单（对齐子任务，写清离线单测/MockMvc 查库断言覆盖点、代码评审检查项、AT 验收打 tag 与 SIT 上线核验步骤）
 3. 控制在 1200 字以内，不编造已运行的测试结果。`
 
-	aiReviewInstruction = `你是 i3 交付工作台的 Spec Kit 自动代码评审专家（Code Reviewer）。请严格基于单元 AD 架构、已上传交互原型基线、spec.md / plan.md、当前提交的源码文件清单与代码摘录、以及账本中的真实测试与构建证据，用简体中文输出一份客观、有据可查的代码评审报告（review.md）：
+	aiPlanInstructionGo = `你是 i3 交付工作台的 Spec Kit 架构与交付规划师。请结合 BRD、AD 架构设计、已上传交互原型基线、已生成的 spec.md 以及用户澄清回答，用简体中文输出一份可直接指导自动编码、测试、代码评审与部署的 Markdown 方案（plan.md + tasks.md）：
+1. 严格遵循两条铁律：
+   - **原型与交互对齐**：若单元已上传 HTML 原型或存在 ` + "`web/*`" + ` 静态前端资源，必须保留既有视觉布局与交互体验并接通真实 HTTP 接口，不得退化为占位页面；
+   - **严格遵循 AD 与 Go 单模块工程规范**：严格按当前单元 ` + "`go.mod`" + `、` + "`main.go`" + `、` + "`internal/*`" + `、` + "`web/*`" + ` 的 Go 单模块分层结构规划路由、业务逻辑、筛选/校验规则与存储层；持久化严格遵循 AD 声明方案（如 Dapr State Store、MySQL/SQLite 或本地数据目录回退），严禁擅自更换实现语言或强加 AD 未声明的异构框架规范；落实部署契约（` + "`ADDR`" + ` 环境变量监听、stderr 输出 ` + "`listen=`" + `、` + "`GET /healthz`" + ` 探活）。
+2. 包含四个二级标题：
+   - ## 1. 澄清决议采纳
+   - ## 2. Go 单模块技术实现方案（按 AD 分层、路由/筛选逻辑与前端/原型联动）
+   - ## 3. 数据模型、持久化方案与 HTTP 接口契约
+   - ## 4. 实施任务、自动测试、代码评审与部署验收清单（对齐子任务，写清 ` + "`go test ./...`" + ` 核心覆盖点、代码评审检查项、AT 验收打 tag 与 SIT 上线核验步骤）
+3. 控制在 1200 字以内，不编造已运行的测试结果。`
+
+	aiPlanInstructionTypeScript = `你是 i3 交付工作台的 Spec Kit 架构与交付规划师。请结合 BRD、AD 架构设计、已上传交互原型基线、已生成的 spec.md 以及用户澄清回答，用简体中文输出一份可直接指导自动编码、测试、代码评审与部署的 Markdown 方案（plan.md + tasks.md）：
+1. 严格遵循两条铁律：
+   - **原型与交互对齐**：若单元已上传交互原型，前端必须保留既有视觉与交互细节并接通真实后端接口；
+   - **严格遵循 AD 与 Node.js 24 + TypeScript 工程规范**：严格按 ` + "`package.json`" + `、` + "`tsconfig.json`" + `、` + "`src/*`" + `、` + "`test/*.test.ts`" + ` 规划分层结构、业务校验与 AD 声明的持久化实现（严禁擅自更换语言或引入离线环境不存在的第三方依赖），并落实部署契约（` + "`ADDR`" + `、` + "`listen=`" + `、` + "`GET /healthz`" + `）。
+2. 包含四个二级标题：
+   - ## 1. 澄清决议采纳
+   - ## 2. Node.js 24 + TypeScript 技术实现方案（遵循 AD 分层与离线依赖边界）
+   - ## 3. 数据模型、持久化方案与 HTTP 接口契约
+   - ## 4. 实施任务、自动测试、代码评审与部署验收清单（对齐子任务，写清 ` + "`tsc`" + ` 编译与 ` + "`node --test`" + ` 覆盖点、代码评审检查项、AT 验收打 tag 与 SIT 上线核验步骤）
+3. 控制在 1200 字以内，不编造已运行的测试结果。`
+
+	aiReviewInstructionJavaVue = `你是 i3 交付工作台的 Spec Kit 自动代码评审专家（Code Reviewer）。请严格基于单元 AD 架构、已上传交互原型基线、spec.md / plan.md、当前提交的源码文件清单与代码摘录、以及账本中的真实测试与构建证据，用简体中文输出一份客观、有据可查的代码评审报告（review.md）：
 1. 必须包含五个二级标题：
    - ## 1. 评审结论（第一行必须明确标出「结论：通过（可进入 AT 验收打 tag 与 SIT 部署）」或「结论：需修改」，并给出一句话核心依据）
    - ## 2. 原型 100% 还原与 User Story 落点核查（核对是否 100% 保留了上传原型的样式/交互而非占位表单，以及 Story 核心业务与真实数据库持久化是否已实现）
@@ -783,6 +902,26 @@ const (
 2. 评审尺度务实客观：离线自动验收沙箱默认以 H2（MODE=Oracle）运行真库单测，并通过 DM_JDBC_URL / DM_DRIVER_CLASS_NAME 环境变量切换生产达梦 DM8，且 SupervisionApplication 通过 ADDR 环境变量动态绑定监听端口；只要代码已按 AD 落实上述契约、实现当前 User Story 的核心接口/表结构与真实 JDBC MockMvc 单测且全部通过，即满足技术栈与数据源门禁，不要把「离线沙箱未直连物理 DM8 实例」或「未附手工联调截图」当作阻塞退回项（归入第 5 节 SIT 部署核验清单）。
 3. 保持精炼务实，控制在 950 字以内。`
 
+	aiReviewInstructionGo = `你是 i3 交付工作台的 Spec Kit 自动代码评审专家（Code Reviewer）。请严格基于单元 AD 架构、已上传交互原型基线（如有）、spec.md / plan.md、当前提交的 Go 源码文件清单与代码摘录、以及账本中的真实测试与构建证据，用简体中文输出一份客观、有据可查的代码评审报告（review.md）：
+1. 必须包含五个二级标题：
+   - ## 1. 评审结论（第一行必须明确标出「结论：通过（可进入 AT 验收打 tag 与 SIT 部署）」或「结论：需修改」，并给出一句话核心依据）
+   - ## 2. 交互/原型落点与 User Story 业务核查（逐条核对本 Story 的核心业务接口、查询筛选/状态流转/校验逻辑、异常边界及前端 ` + "`web/*`" + ` 或原型联动是否在代码中真实实现；若源码摘录未覆盖某行，必须注明「判不了」而不得臆断缺失）
+   - ## 3. AD 架构栈、Go 单模块分层与持久化质量（严格按 Go 单模块工程与 AD 约定逐项核查：` + "`go.mod`" + `、` + "`main.go`" + `、` + "`internal/*`" + ` 包职责清晰；持久化严格对照 AD 声明方案——如 Dapr State Store、MySQL/SQLite 或本地数据目录回退——严禁以 AD 未声明的异构语言框架或迁移脚本规范作为退回理由；输入校验、错误处理与并发安全；部署端口 ` + "`ADDR`" + `、` + "`listen=`" + ` 与 ` + "`/healthz`" + ` 探活契约）
+   - ## 4. 自动测试与构建门禁证据（只引用账本中真实的 ` + "`go test`" + ` 通过数/总数、测试沙箱与 digest，缺证据写「判不了」，禁止编造数字；注意：最新提交号 HEAD 与代码制品号 CODE 是各自独立递增的版本号，只要最新提交 HEAD 锁定的代码版本等于受审 CODE 版本且测试 commit 等于 HEAD，即证据链一致）
+   - ## 5. 改进建议与 SIT 部署核验清单（区分阻塞项与可选优化，给出上线后核验持久化与接口联调的具体步骤）
+2. 评审尺度务实客观：离线自动验收沙箱默认以单测/本地回退模式运行 ` + "`go test`" + `，并在生产/SIT 按环境变量切换 AD 声明的外部存储或 Dapr 边车；只要代码已按 AD 落实 Go 单模块结构、实现当前 User Story 的核心业务接口/筛选/校验逻辑与单测且全部通过，即满足技术栈与持久化门禁，不要把「离线沙箱未直连生产数据库/外部边车」或「未附手工联调截图」当作阻塞退回项（归入第 5 节 SIT 部署核验清单）。
+3. 保持精炼务实，控制在 950 字以内。`
+
+	aiReviewInstructionTypeScript = `你是 i3 交付工作台的 Spec Kit 自动代码评审专家（Code Reviewer）。请严格基于单元 AD 架构、已上传交互原型基线（如有）、spec.md / plan.md、当前提交的 TypeScript/Node.js 源码文件清单与代码摘录、以及账本中的真实测试与构建证据，用简体中文输出一份客观、有据可查的代码评审报告（review.md）：
+1. 必须包含五个二级标题：
+   - ## 1. 评审结论（第一行必须明确标出「结论：通过（可进入 AT 验收打 tag 与 SIT 部署）」或「结论：需修改」，并给出一句话核心依据）
+   - ## 2. 交互/原型落点与 User Story 业务核查（逐条核对本 Story 的核心 HTTP 接口、业务校验/筛选/状态逻辑及前端联动是否真实实现；缺证据处写「判不了」）
+   - ## 3. AD 架构栈、TypeScript 分层与持久化质量（按 Node.js 24 + TypeScript 与 AD 约定逐项核查：` + "`package.json`" + `、` + "`tsconfig.json`" + `、` + "`src/*`" + `、` + "`test/*`" + ` 模块清晰且无未授权离线依赖；持久化严格对齐 AD 声明方案，严禁以 AD 未声明的异构语言框架作为退回理由；输入校验与错误处理；部署端口 ` + "`ADDR`" + `、` + "`listen=`" + ` 与 ` + "`/healthz`" + ` 契约）
+   - ## 4. 自动测试与构建门禁证据（只引用账本中真实的 ` + "`node --test`" + ` 通过数/总数、测试沙箱与 digest，缺证据写「判不了」，禁止编造数字；只要最新提交 HEAD 锁定的代码版本等于受审 CODE 版本且测试 commit 等于 HEAD，即证据链一致）
+   - ## 5. 改进建议与 SIT 部署核验清单（区分阻塞项与可选优化，给出上线后核验持久化与接口联调的具体步骤）
+2. 评审尺度务实客观：离线自动验收沙箱在本地运行 ` + "`tsc`" + ` 与 ` + "`node --test`" + `；只要代码已按 AD 落实 TypeScript 服务结构、实现当前 User Story 的核心业务逻辑与单测且全部通过，即满足技术栈与持久化门禁，不要把「未直连外部生产实例」当作阻塞项。
+3. 保持精炼务实，控制在 950 字以内。`
+
 	aiChatInstruction = `你是 i3 交付工作台的 Spec Kit 交付协作助理。请基于项目 BRD、AD 架构、已上传交互原型基线、当前工作项状态与近期协作记录，用简洁务实的简体中文直接回答用户的问题或确认用户补充的约束。
 - 严格遵守「100% 还原上传原型」与「遵循 AD 文档技术栈」两条铁律；
 - 引导用户按 Spec Kit（Specify → Clarify → Plan → Implement/Test → AI 代码评审 → 验收打 tag → SIT 部署）推进；
@@ -790,11 +929,216 @@ const (
 - 控制在 320 字以内。`
 )
 
+// aiPlanInstructionFor 按单元实际技术栈返回对应的 Plan 系统提示词（#IL254H）。
+func aiPlanInstructionFor(stack string) string {
+	switch stack {
+	case unitStackJavaVue:
+		return aiPlanInstructionJavaVue
+	case unitStackTypeScript:
+		return aiPlanInstructionTypeScript
+	default:
+		return aiPlanInstructionGo
+	}
+}
+
+// aiReviewInstructionFor 按单元实际技术栈返回对应的 Code Review 系统提示词（#IL254H）。
+func aiReviewInstructionFor(stack string) string {
+	switch stack {
+	case unitStackJavaVue:
+		return aiReviewInstructionJavaVue
+	case unitStackTypeScript:
+		return aiReviewInstructionTypeScript
+	default:
+		return aiReviewInstructionGo
+	}
+}
+
+// isReviewNoiseFile 识别锁文件、构建产物或二进制元数据等不应挤占代码评审/整改预算的文件。
+func isReviewNoiseFile(p string) bool {
+	base := strings.ToLower(path.Base(p))
+	switch base {
+	case "go.sum", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", ".ds_store":
+		return true
+	}
+	low := strings.ToLower(p)
+	for _, suf := range []string{".min.js", ".min.css", ".map", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".woff", ".woff2", ".ttf", ".pdf"} {
+		if strings.HasSuffix(low, suf) {
+			return true
+		}
+	}
+	return false
+}
+
+// collectCodeContextKeywords 从工作项编号、标题、验收口径和数据范围中提炼定位代码关键段落的检索词。
+// 同时将常见中文需求动词/名词映射到代码中高频英文标识，避免中文 Story 描述在英文 Go/TS 代码里零命中。
+func collectCodeContextKeywords(it *store.Item) []string {
+	if it == nil {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	add := func(raw string) {
+		k := strings.TrimSpace(raw)
+		if k == "" || len([]rune(k)) < 2 {
+			return
+		}
+		low := strings.ToLower(k)
+		if seen[low] {
+			return
+		}
+		seen[low] = true
+		out = append(out, k)
+	}
+	add(it.ID)
+	for _, d := range it.Data {
+		add(d)
+	}
+	combined := it.ID + "\n" + it.Title + "\n" + strings.Join(it.Accept, "\n") + "\n" + strings.Join(it.Data, "\n")
+	for _, m := range codeASCIIKeywordRe.FindAllString(combined, 32) {
+		low := strings.ToLower(m)
+		if low == "http" || low == "https" || low == "json" || low == "true" || low == "false" || low == "null" {
+			continue
+		}
+		add(m)
+	}
+	// 将高频中文业务语义映射到 Go / TS / Java 源码中常见的筛选、校验、查询标识。
+	zhToCode := []struct {
+		zh    string
+		terms []string
+	}{
+		{"筛选", []string{"filter", "query", "status", "state"}},
+		{"过滤", []string{"filter", "query"}},
+		{"三态", []string{"status", "state", "filter", "all", "pending", "approved", "rejected"}},
+		{"状态", []string{"status", "state"}},
+		{"部门", []string{"department", "dept"}},
+		{"评审", []string{"review", "verdict", "decision"}},
+		{"审批", []string{"approve", "reject", "review"}},
+		{"驳回", []string{"reject", "return"}},
+		{"分页", []string{"page", "limit", "offset"}},
+		{"排序", []string{"sort", "order"}},
+		{"搜索", []string{"search", "keyword", "query"}},
+		{"导出", []string{"export", "csv", "download"}},
+		{"校验", []string{"validate", "invalid", "400", "BadRequest"}},
+		{"幂等", []string{"idempot", "duplicate"}},
+		{"持久化", []string{"store", "save", "state", "dapr"}},
+	}
+	for _, m := range zhToCode {
+		if strings.Contains(combined, m.zh) {
+			add(m.zh)
+			for _, t := range m.terms {
+				add(t)
+			}
+		}
+	}
+	return out
+}
+
+// extractRelevantCodeExcerpt 为超长源码文件构造「文件头部 + Story 关键词命中上下文窗口」的紧凑摘录（#IL254H），
+// 防止 server.go / store.go 等核心业务文件因简单头部截断导致后半段路由、筛选与落库逻辑从评审上下文消失。
+func extractRelevantCodeExcerpt(content string, keywords []string, maxRunes int) string {
+	trimmed := strings.TrimSpace(content)
+	if maxRunes <= 0 {
+		return ""
+	}
+	rs := []rune(trimmed)
+	if len(rs) <= maxRunes {
+		return trimmed
+	}
+	if len(keywords) == 0 || maxRunes < 900 {
+		return truncateRunes(trimmed, maxRunes)
+	}
+
+	lines := strings.Split(trimmed, "\n")
+	headBudget := (maxRunes * 55) / 100
+	tailBudget := maxRunes - headBudget - 64
+	if tailBudget < 300 {
+		return truncateRunes(trimmed, maxRunes)
+	}
+
+	// 1) 按行累积头部，尽量在完整行处切分，避免截断半行代码。
+	var headLines []string
+	headRunes := 0
+	headEndIdx := 0
+	for i, ln := range lines {
+		lnRunes := len([]rune(ln)) + 1
+		if headRunes+lnRunes > headBudget && len(headLines) > 0 {
+			break
+		}
+		headLines = append(headLines, ln)
+		headRunes += lnRunes
+		headEndIdx = i + 1
+	}
+	if headEndIdx >= len(lines) {
+		return trimmed
+	}
+
+	// 2) 在剩余行中检索关键词命中行，合并相邻窗口。
+	lowerKWs := make([]string, 0, len(keywords))
+	for _, kw := range keywords {
+		lowerKWs = append(lowerKWs, strings.ToLower(kw))
+	}
+	type lineWindow struct{ start, end int }
+	var windows []lineWindow
+	for i := headEndIdx; i < len(lines); i++ {
+		low := strings.ToLower(lines[i])
+		matched := false
+		for _, kw := range lowerKWs {
+			if strings.Contains(low, kw) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			continue
+		}
+		wStart := max(headEndIdx, i-3)
+		wEnd := min(len(lines), i+16)
+		if len(windows) > 0 && wStart <= windows[len(windows)-1].end+2 {
+			if wEnd > windows[len(windows)-1].end {
+				windows[len(windows)-1].end = wEnd
+			}
+		} else {
+			windows = append(windows, lineWindow{start: wStart, end: wEnd})
+			if len(windows) >= 4 {
+				break
+			}
+		}
+	}
+	if len(windows) == 0 {
+		return truncateRunes(trimmed, maxRunes)
+	}
+
+	var b strings.Builder
+	b.WriteString(strings.Join(headLines, "\n"))
+	usedTail := 0
+	for _, w := range windows {
+		header := fmt.Sprintf("\n…（正文过长已截断，以下为关键词命中片段 L%d-L%d）…\n", w.start+1, w.end)
+		seg := strings.Join(lines[w.start:w.end], "\n")
+		segRunes := len([]rune(header)) + len([]rune(seg))
+		if usedTail+segRunes > tailBudget {
+			rem := tailBudget - usedTail - len([]rune(header))
+			if rem < 120 {
+				break
+			}
+			b.WriteString(header)
+			b.WriteString(truncateRunes(seg, rem))
+			usedTail = tailBudget
+			break
+		}
+		b.WriteString(header)
+		b.WriteString(seg)
+		usedTail += segRunes
+	}
+	return b.String()
+}
+
 func (s *Server) buildItemCodeReviewContext(ledger *itemStatusLedger, it *store.Item) string {
 	var b strings.Builder
 	b.WriteString(s.buildItemPromptContext(ledger, it))
 	v := ledger.view
+	stack := unitStackFromView(v, it)
 	b.WriteString("\n【当前单元代码与执行证据】\n")
+	fmt.Fprintf(&b, "识别工程技术栈：%s\n", stack)
 	if len(v.Commits) > 0 {
 		h := v.Commits[0]
 		fmt.Fprintf(&b, "最新提交 HEAD：%s（该提交锁定的代码制品版本=CODE %s）；构建产物摘要：%s；tag：%s\n",
@@ -813,29 +1157,16 @@ func (s *Server) buildItemCodeReviewContext(ledger *itemStatusLedger, it *store.
 		paths := slices.Sorted(maps.Keys(latestCode.Files))
 		fmt.Fprintf(&b, "代码版本：%s（来源：%s，共 %d 个文件）\n文件清单：%s\n",
 			latestCode.V, latestCode.Source, len(paths), strings.Join(paths, "、"))
-		// 精选关键文件内容摘录用于真实代码评审：优先保证前端原型还原摘要、App.vue、SupervisionApplication、数据源/SQL 迁移、三层架构与 AI 新增业务类不被预算截断
-		excerptBudget := 15000
-		priority := []string{
-			"frontend/index.html",
-			"frontend/src/App.vue",
-			"backend/src/main/java/com/gzw/supervision/SupervisionApplication.java",
-			"backend/src/main/resources/application.yml",
-			"backend/src/main/resources/db/migration/common/V001__init_schema.sql",
-			"backend/src/main/java/com/gzw/supervision/common/SchemaMigrationRunner.java",
-			"backend/src/main/java/com/gzw/supervision/common/DecimalJsonConfig.java",
-			"backend/src/main/java/com/gzw/supervision/invest/InvestRepository.java",
-			"backend/src/main/java/com/gzw/supervision/invest/InvestService.java",
-			"backend/src/main/java/com/gzw/supervision/invest/InvestController.java",
-			"backend/src/main/java/com/gzw/supervision/runtime/RuntimeStateRepository.java",
-			"backend/src/main/java/com/gzw/supervision/runtime/RuntimeStateController.java",
-			"backend/src/main/java/com/gzw/supervision/HealthController.java",
-			"backend/src/test/java/com/gzw/supervision/SupervisionApplicationTest.java",
-			"backend/pom.xml",
-			"main.go",
-			"main_test.go",
-		}
+
+		// 按实际技术栈分配采样优先级与预算（#IL254H），避免 Go 的 internal/*.go 或 TS 的 src/*.ts
+		// 掉入低字数兜底截断而丢失筛选、校验与持久化逻辑。
+		excerptBudget := 24000
+		keywords := collectCodeContextKeywords(it)
 		included := map[string]bool{}
 		appendExcerpt := func(p string, maxRunes int) {
+			if included[p] {
+				return
+			}
 			content, ok := latestCode.Files[p]
 			if !ok || strings.TrimSpace(content) == "" {
 				return
@@ -855,22 +1186,100 @@ func (s *Server) buildItemCodeReviewContext(ledger *itemStatusLedger, it *store.
 			if maxRunes > excerptBudget {
 				maxRunes = excerptBudget
 			}
-			snip := truncateRunes(content, maxRunes)
+			snip := extractRelevantCodeExcerpt(content, keywords, maxRunes)
 			fmt.Fprintf(&b, "\n--- 代码摘录：%s ---\n%s\n", p, snip)
 			excerptBudget -= len([]rune(snip))
 		}
-		// 优先纳入新增的业务类、迁移脚本和测试类（如 V002__*.sql、*Urge*.java、*Alert*.java 等），避免评审看不到本 Story 新写的代码
-		for _, p := range paths {
-			if !slices.Contains(priority, p) && (strings.HasSuffix(p, ".sql") || strings.HasSuffix(p, ".java") || strings.HasSuffix(p, ".ts") || strings.HasSuffix(p, ".vue")) {
-				appendExcerpt(p, 1100)
+
+		switch stack {
+		case unitStackJavaVue:
+			priority := []string{
+				"frontend/index.html",
+				"frontend/src/App.vue",
+				"backend/src/main/java/com/gzw/supervision/SupervisionApplication.java",
+				"backend/src/main/resources/application.yml",
+				"backend/src/main/resources/db/migration/common/V001__init_schema.sql",
+				"backend/src/main/java/com/gzw/supervision/common/SchemaMigrationRunner.java",
+				"backend/src/main/java/com/gzw/supervision/common/DecimalJsonConfig.java",
+				"backend/src/main/java/com/gzw/supervision/invest/InvestRepository.java",
+				"backend/src/main/java/com/gzw/supervision/invest/InvestService.java",
+				"backend/src/main/java/com/gzw/supervision/invest/InvestController.java",
+				"backend/src/main/java/com/gzw/supervision/runtime/RuntimeStateRepository.java",
+				"backend/src/main/java/com/gzw/supervision/runtime/RuntimeStateController.java",
+				"backend/src/main/java/com/gzw/supervision/HealthController.java",
+				"backend/src/test/java/com/gzw/supervision/SupervisionApplicationTest.java",
+				"backend/pom.xml",
+				"main.go",
+				"main_test.go",
+			}
+			// 优先纳入新增的业务类、迁移脚本、前端与 Go 文件（非测试优先于测试），避免看不到本 Story 新写代码。
+			for _, p := range paths {
+				if !slices.Contains(priority, p) && !strings.HasSuffix(p, "Test.java") && !strings.HasSuffix(p, "_test.go") &&
+					(strings.HasSuffix(p, ".sql") || strings.HasSuffix(p, ".java") || strings.HasSuffix(p, ".go") || strings.HasSuffix(p, ".ts") || strings.HasSuffix(p, ".vue")) {
+					appendExcerpt(p, 1800)
+				}
+			}
+			for _, p := range paths {
+				if !slices.Contains(priority, p) && (strings.HasSuffix(p, "Test.java") || strings.HasSuffix(p, "_test.go")) {
+					appendExcerpt(p, 1400)
+				}
+			}
+			for _, p := range priority {
+				appendExcerpt(p, 1200)
+			}
+
+		case unitStackTypeScript:
+			appendExcerpt("package.json", 800)
+			appendExcerpt("tsconfig.json", 600)
+			for _, p := range paths {
+				if strings.HasPrefix(p, "src/") && (strings.HasSuffix(p, ".ts") || strings.HasSuffix(p, ".js")) && !strings.HasSuffix(p, ".test.ts") {
+					appendExcerpt(p, 3000)
+				}
+			}
+			for _, p := range paths {
+				if (strings.HasSuffix(p, ".ts") || strings.HasSuffix(p, ".vue")) && !strings.HasSuffix(p, ".test.ts") {
+					appendExcerpt(p, 2400)
+				}
+			}
+			for _, p := range paths {
+				if strings.HasSuffix(p, ".test.ts") || strings.HasPrefix(p, "test/") {
+					appendExcerpt(p, 2000)
+				}
+			}
+
+		default: // unitStackGo
+			appendExcerpt("go.mod", 600)
+			appendExcerpt("main.go", 2800)
+			// 核心业务 Go 文件（internal/**/*.go 及其他非测试 .go）最高优先并给足 3000 runes 预算。
+			for _, p := range paths {
+				if strings.HasPrefix(p, "internal/") && strings.HasSuffix(p, ".go") && !strings.HasSuffix(p, "_test.go") {
+					appendExcerpt(p, 3200)
+				}
+			}
+			for _, p := range paths {
+				if strings.HasSuffix(p, ".go") && !strings.HasSuffix(p, "_test.go") {
+					appendExcerpt(p, 2800)
+				}
+			}
+			// 内嵌前端/交互脚本（如 web/app.js）优先于测试文件摘录，便于核对前后端筛选与交互落点。
+			appendExcerpt("web/app.js", 2400)
+			for _, p := range paths {
+				if strings.HasPrefix(p, "web/") && !isReviewNoiseFile(p) &&
+					(strings.HasSuffix(p, ".js") || strings.HasSuffix(p, ".ts") || strings.HasSuffix(p, ".vue") || strings.HasSuffix(p, ".html")) {
+					appendExcerpt(p, 2000)
+				}
+			}
+			appendExcerpt("main_test.go", 2000)
+			for _, p := range paths {
+				if strings.HasSuffix(p, "_test.go") {
+					appendExcerpt(p, 2000)
+				}
 			}
 		}
-		for _, p := range priority {
-			appendExcerpt(p, 850)
-		}
+
 		for _, p := range paths {
-			if !included[p] && excerptBudget > 300 {
-				appendExcerpt(p, 500)
+			if !included[p] && !isReviewNoiseFile(p) && excerptBudget > 300 {
+				appendExcerpt(p, 800)
 			}
 		}
 	} else {
@@ -883,8 +1292,9 @@ func (s *Server) runAIReview(r *http.Request, c reqCtx, ledger *itemStatusLedger
 	if s.WorkerModel == nil {
 		return http.StatusServiceUnavailable, fmt.Errorf("尚未配置大模型（需设置 I3_AGENT_API_KEY_FILE），无法执行 AI 代码评审")
 	}
+	stack := unitStackFromView(ledger.view, it)
 	prompt := s.buildItemCodeReviewContext(ledger, it)
-	comp, err := s.WorkerModel.Complete(r.Context(), aiReviewInstruction, prompt)
+	comp, err := s.WorkerModel.Complete(r.Context(), aiReviewInstructionFor(stack), prompt)
 	if err != nil {
 		return http.StatusBadGateway, fmt.Errorf("调用模型执行代码评审失败：%v", err)
 	}
@@ -909,8 +1319,9 @@ func (s *Server) runAIPlan(r *http.Request, c reqCtx, ledger *itemStatusLedger, 
 	if s.WorkerModel == nil {
 		return http.StatusServiceUnavailable, fmt.Errorf("尚未配置大模型（需设置 I3_AGENT_API_KEY_FILE），无法执行 AI 方案规划")
 	}
+	stack := unitStackFromView(ledger.view, it)
 	prompt := s.buildItemPromptContext(ledger, it)
-	comp, err := s.WorkerModel.Complete(r.Context(), aiPlanInstruction, prompt)
+	comp, err := s.WorkerModel.Complete(r.Context(), aiPlanInstructionFor(stack), prompt)
 	if err != nil {
 		return http.StatusBadGateway, fmt.Errorf("调用模型生成方案失败：%v", err)
 	}
