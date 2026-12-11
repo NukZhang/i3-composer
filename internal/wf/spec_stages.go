@@ -273,24 +273,42 @@ func (a *Activities) SpecPlan(ctx context.Context, in StepInput) (StepResult, er
 	return StepResult{OK: true, Step: in.Step, Detail: "plan.md 已生成"}, nil
 }
 
-// SpecReview 执行构建后、Verified 前的可选 AI 代码评审（#IL2326）：
-// 仅在配置了 SpecKitRunner 时执行；超时或模型不可用时落一条系统说明 note 并返回 OK=true，绝不阻断 ActVerified 收口。
+// SpecReview 执行构建后、Verified 前的第 6/7 步「AI 代码评审」（#IL2326 / #IL289Z）：
+//   - 进入本活动前，Build 的 item.step.done(step=4) 已将链路推进至第 6/7 步 review(doing)；
+//   - 仅在配置了 SpecKitRunner 时执行模型查证；根据评审结论落 item.step.done(k="review", st="done"|"blocked"|"skipped")；
+//   - 超时或模型不可用时落系统说明 note 并记为 skipped，推进至第 7/7 步「打 tag 进池」，绝不阻断 ActVerified 收口。
 func (a *Activities) SpecReview(ctx context.Context, in StepInput) (StepResult, error) {
+	log := a.logOf(in.Input)
+	recordReviewStep := func(st string) {
+		p := map[string]any{"id": in.ItemID, "step": 5, "k": "review", "st": st, "at": stamp()}
+		_, _ = log.AppendOp(ctx, in.PBC, in.OpID+"/done", store.FactItemStepDone, "i3-pipeline", p)
+		a.publish(ctx, TopicItemChanged, map[string]any{
+			"pbc": in.PBC, "item": in.ItemID, "kind": "step", "step": 5, "k": "review", "st": st,
+		})
+	}
 	if a.D.SpecKit == nil {
+		recordReviewStep("skipped")
 		return StepResult{OK: true, Step: in.Step, Detail: "未配置 AI 评审执行器，跳过"}, nil
 	}
-	log := a.logOf(in.Input)
 	facts, err := log.Load(ctx, in.PBC)
 	if err != nil {
 		return StepResult{OK: true, Step: in.Step, Detail: "读取账本失败，跳过可选 AI 评审"}, nil
 	}
 	if store.HasOp(facts, in.OpID) {
+		if !store.HasOp(facts, in.OpID+"/done") {
+			recordReviewStep("done")
+		}
 		return StepResult{OK: true, Step: in.Step, Detail: "AI 评审已落账（幂等跳过）"}, nil
 	}
 	v, err := store.Project(in.PBC, facts)
 	if err != nil || v.Items[in.ItemID] == nil {
 		return StepResult{OK: true, Step: in.Step, Detail: "跳过可选 AI 评审"}, nil
 	}
+
+	// 进入 AI 评审阶段立即广播变更，通知前端刷新为第 6/7 步「AI 代码评审」进行中。
+	a.publish(ctx, TopicItemChanged, map[string]any{
+		"pbc": in.PBC, "item": in.ItemID, "kind": "spec", "stage": "review", "action": "ai_review_started",
+	})
 
 	rctx, cancel := context.WithTimeout(ctx, SpecKitReviewTimeout)
 	out, runErr := a.D.SpecKit.GenerateReview(rctx, in.PBC, in.ItemID, v)
@@ -310,13 +328,20 @@ func (a *Activities) SpecReview(ctx context.Context, in StepInput) (StepResult, 
 			By:     "i3-pipeline",
 		}
 		_, _ = log.AppendOp(ctx, in.PBC, in.OpID, store.FactItemNote, "i3-pipeline", warnNote)
+		recordReviewStep("skipped")
 		return StepResult{OK: true, Step: in.Step, Detail: "AI 评审已跳过（不阻断收口）"}, nil
 	}
 
 	note := buildSpecStageNote(in.ItemID, "ai_review", "review", out)
 	if _, err := log.AppendOp(ctx, in.PBC, in.OpID, store.FactItemNote, specStageActor(note), note); err != nil {
+		recordReviewStep("skipped")
 		return StepResult{OK: true, Step: in.Step, Detail: "AI 评审落账异常（不阻断收口）"}, nil
 	}
+	reviewStepSt := "done"
+	if verdict, _ := domain.ParseAIReviewVerdict(out.Text); verdict == "changes_requested" {
+		reviewStepSt = "blocked"
+	}
+	recordReviewStep(reviewStepSt)
 	a.publish(ctx, TopicItemChanged, map[string]any{
 		"pbc": in.PBC, "item": in.ItemID, "kind": "spec", "stage": "review", "action": "ai_review",
 	})

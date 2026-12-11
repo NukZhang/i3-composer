@@ -442,8 +442,80 @@ func reviewShouldFallbackPlainCompletion(err error) bool {
 	return strings.Contains(msg, "HTTP 400") || strings.Contains(msg, "HTTP 422") || strings.Contains(msg, "HTTP 501")
 }
 
-// runAIReviewWithTools 执行查证式 AI 代码评审（#IL281F）：
+func (s *Server) reviewStageKey(pbc, itemID string) string { return pbc + "/" + itemID }
+
+func (s *Server) getReviewState(pbc, itemID string) (bool, string) {
+	if s == nil {
+		return false, ""
+	}
+	s.reviewMu.Lock()
+	defer s.reviewMu.Unlock()
+	stage, ok := s.aiReviewStages[s.reviewStageKey(pbc, itemID)]
+	return ok, stage
+}
+
+func (s *Server) setReviewStage(pbc, itemID, stage string) {
+	if s == nil {
+		return
+	}
+	s.reviewMu.Lock()
+	if s.aiReviewStages == nil {
+		s.aiReviewStages = map[string]string{}
+	}
+	s.aiReviewStages[s.reviewStageKey(pbc, itemID)] = stage
+	s.reviewMu.Unlock()
+	s.NotifyChange(pbc)
+}
+
+func (s *Server) clearReviewStage(pbc, itemID string) {
+	if s == nil {
+		return
+	}
+	s.reviewMu.Lock()
+	delete(s.aiReviewStages, s.reviewStageKey(pbc, itemID))
+	s.reviewMu.Unlock()
+	s.NotifyChange(pbc)
+}
+
+// applyLiveReviewState 在内存检测到 AI 代码评审正在运行时，将投影步骤中 k=="review" 步强制置为 doing，
+// 确保工作流自动评审与页面手动「重新 AI 代码评审」期间链路卡片与状态视图实时亮起（#IL289Z）。
+func (s *Server) applyLiveReviewState(pbc string, it *store.Item) *store.Item {
+	if s == nil || it == nil || len(it.Steps) == 0 {
+		return it
+	}
+	targetPBC := pbc
+	if targetPBC == "" {
+		targetPBC = it.PBC
+	}
+	targetID := it.ID
+	if it.Kind != "Story" && it.Parent != "" {
+		targetID = it.Parent
+	}
+	running, _ := s.getReviewState(targetPBC, targetID)
+	if !running {
+		return it
+	}
+	cp := *it
+	cp.Steps = slices.Clone(it.Steps)
+	for i := range cp.Steps {
+		if cp.Steps[i].K == "review" {
+			cp.Steps[i].St = "doing"
+			break
+		}
+	}
+	return &cp
+}
+
+func formatReviewStepStage(step int, toolNames []string) string {
+	if len(toolNames) > 0 {
+		return fmt.Sprintf("AI 代码评审第 %d 步：正在查证源码（%s）…", step, strings.Join(toolNames, " / "))
+	}
+	return fmt.Sprintf("AI 代码评审第 %d 步：正在整理评审结论与证据…", step)
+}
+
+// runAIReviewWithTools 执行查证式 AI 代码评审（#IL281F / #IL289Z）：
 //   - 通过 RunToolLoopDetailed 赋予评审模型 4 个纯内存只读工具，按需检索并精读源码行，消除长文件截断盲区；
+//   - 支持可选 onStep 回调，实时对外推送每一轮工具调用进度；
 //   - 上游网关不支持 tools 时平滑回退单次 CompleteWithMaxTokens，保持 100% 兼容。
 func runAIReviewWithTools(
 	ctx context.Context,
@@ -451,11 +523,16 @@ func runAIReviewWithTools(
 	stack, systemPrompt, userPrompt string,
 	files map[string]string,
 	testView *store.TestResult,
+	onStep ...func(step int, toolNames []string),
 ) (agentexec.ToolLoopResult, error) {
 	if model == nil {
 		return agentexec.ToolLoopResult{}, errors.New("尚未配置大模型")
 	}
 	_ = stack
+	var stepHook func(int, []string)
+	if len(onStep) > 0 {
+		stepHook = onStep[0]
+	}
 	if len(files) == 0 {
 		comp, err := model.CompleteWithMaxTokens(ctx, systemPrompt, userPrompt, reviewToolMaxTokens)
 		if err != nil {
@@ -477,6 +554,7 @@ func runAIReviewWithTools(
 		Tools:        reviewToolDefs(),
 		MaxSteps:     reviewToolMaxSteps,
 		MaxTokens:    reviewToolMaxTokens,
+		OnStep:       stepHook,
 		Handler: func(_ context.Context, call agentexec.ToolCall) (string, error) {
 			return reviewDispatchTool(files, testView, call)
 		},

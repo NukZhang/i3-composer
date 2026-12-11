@@ -364,11 +364,27 @@ func taskIDs(tasks []domain.BacklogTask) []string {
 	return out
 }
 
-// stepTitles 取每一步的短标题。投影里的 Steps 来自 StepPlan，标题为空时用固定六步兜底。
+// stepTitles 取每一步的短标题。投影里的 Steps 来自 StepPlan，标题为空时用固定七步兜底。
 func stepTitles(steps []store.Step) []string {
 	out := make([]string, 0, len(steps))
 	for _, step := range steps {
 		out = append(out, step.N)
+	}
+	return out
+}
+
+func stepStates(steps []store.Step) []string {
+	out := make([]string, 0, len(steps))
+	for _, step := range steps {
+		out = append(out, step.St)
+	}
+	return out
+}
+
+func stepAts(steps []store.Step) []string {
+	out := make([]string, 0, len(steps))
+	for _, step := range steps {
+		out = append(out, step.At)
 	}
 	return out
 }
@@ -443,7 +459,8 @@ func itemStatus(ledger *itemStatusLedger, it *store.Item, c reqCtx) domain.ItemS
 	revision, confirmed, historical := backlogStatusFor(ledger, pbc, eff.ID, ledger.registry)
 	return domain.ItemStatusOf(domain.ItemStatusInput{
 		ID: eff.ID, Kind: eff.Kind, Run: eff.Run, St: eff.St, Step: eff.Step,
-		Steps: stepTitles(eff.Steps), Owner: eff.Owner, At: eff.At,
+		Steps: stepTitles(eff.Steps), StepStates: stepStates(eff.Steps), StepAts: stepAts(eff.Steps),
+		Owner: eff.Owner, At: eff.At,
 		UpdatedAt: updatedAt,
 		Blocked:   eff.Blocked, BlockedBy: eff.BlockedBy, Failed: eff.Failed,
 		Tag: eff.Tag, Version: eff.Version, URL: eff.URL,

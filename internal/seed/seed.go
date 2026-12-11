@@ -772,10 +772,16 @@ func seedItems(ctx context.Context, log *store.Store, pbc string, items []store.
 		for i := range it.Steps {
 			switch it.Run {
 			case "published":
-				it.Steps[i].St = "done"
-				it.Steps[i].At = "11-22 15:18"
+				if it.Steps[i].K == "review" {
+					it.Steps[i].St = "skipped"
+				} else {
+					it.Steps[i].St = "done"
+					it.Steps[i].At = "11-22 15:18"
+				}
 			case "waiting":
-				if i < 6 {
+				if it.Steps[i].K == "review" {
+					it.Steps[i].St = "skipped"
+				} else if it.Steps[i].K != "tag" {
 					it.Steps[i].St = "done"
 					it.Steps[i].At = "11-22 15:18"
 				}

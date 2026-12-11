@@ -24,12 +24,13 @@ export function findVer(versions, t, v) {
 }
 
 // 等人工闸的当前 Story 带有完整机器步骤。历史状态或缺少步骤时不推断。
+// 第 6/7 步「AI 代码评审」为 done / blocked / skipped / doing 时仍属于已达待打 tag 闸门。
 export function isWaitingForTag(item, status = item?.status) {
   if (item?.kind !== 'Story' || item.run !== 'waiting' || status?.readOnly || item.tag) return false;
   const steps = item.steps || [];
   const gate = steps[item.step];
   return item.step === steps.length - 1 && gate?.k === 'tag' && gate.human === true && gate.st === 'todo'
-    && steps.slice(0, item.step).every(step => step.st === 'done');
+    && steps.slice(0, item.step).every(step => (step.k === 'review' ? step.st !== 'todo' : step.st === 'done'));
 }
 
 // 质量报告的来源要同时对得上当前提交及其测试事实。

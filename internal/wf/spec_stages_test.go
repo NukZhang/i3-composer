@@ -198,17 +198,17 @@ func TestFastDeliverySpecStagesWithModelAndIdempotency(t *testing.T) {
 			t.Fatalf("机器步骤 %d 失败：res=%+v err=%v", i, res, err)
 		}
 	}
-	revRes, err := acts.SpecReview(ctx, wf.StepInput{Input: in, Step: 4, OpID: "run1/spec/review"})
+	revRes, err := acts.SpecReview(ctx, wf.StepInput{Input: in, Step: 5, OpID: "run1/spec/review"})
 	if err != nil || !revRes.OK {
 		t.Fatalf("SpecReview 失败：res=%+v err=%v", revRes, err)
 	}
 	// 幂等重放 SpecReview
-	_, _ = acts.SpecReview(ctx, wf.StepInput{Input: in, Step: 4, OpID: "run1/spec/review"})
+	_, _ = acts.SpecReview(ctx, wf.StepInput{Input: in, Step: 5, OpID: "run1/spec/review"})
 	if runner.reviewCalls.Load() != 1 {
 		t.Fatalf("SpecReview 幂等重放不应重复调用模型：%d", runner.reviewCalls.Load())
 	}
 
-	verRes, err := acts.Verified(ctx, wf.StepInput{Input: in, Step: 5, OpID: "run1/5"})
+	verRes, err := acts.Verified(ctx, wf.StepInput{Input: in, Step: 6, OpID: "run1/5"})
 	if err != nil || !verRes.OK {
 		t.Fatalf("Verified 失败：res=%+v err=%v", verRes, err)
 	}
@@ -224,6 +224,9 @@ func TestFastDeliverySpecStagesWithModelAndIdempotency(t *testing.T) {
 	it := v.Items["US-05"]
 	if it == nil || len(it.Notes) != 4 {
 		t.Fatalf("应落盘 4 条 Spec Kit 阶段事实，实际 %d 条：%+v", len(it.Notes), it.Notes)
+	}
+	if len(it.Steps) != 7 || it.Steps[5].K != "review" || it.Steps[5].St != "done" || it.Step != 6 {
+		t.Fatalf("SpecReview 通过后应推进 7 步链路（review=done, step=6），实际 step=%d steps=%+v", it.Step, it.Steps)
 	}
 	wantActions := []string{"ai_specify", "clarify_auto_resolved", "ai_plan", "ai_review"}
 	for i, want := range wantActions {
@@ -279,13 +282,16 @@ func TestSpecStagesReusesManualSpecAndFallbackWithoutModel(t *testing.T) {
 		t.Fatalf("SpecPlan 降级失败：%+v %v", res, err)
 	}
 	// 模型失败 → SpecReview 落系统告警且返回 OK=true，绝不阻断收口
-	if res, err := acts.SpecReview(ctx, wf.StepInput{Input: in, Step: 4, OpID: "fb/spec/review"}); err != nil || !res.OK {
+	if res, err := acts.SpecReview(ctx, wf.StepInput{Input: in, Step: 5, OpID: "fb/spec/review"}); err != nil || !res.OK {
 		t.Fatalf("SpecReview 失败不应阻断：%+v %v", res, err)
 	}
 
 	facts, _ = log.Load(ctx, in.PBC)
 	v, _ := store.Project(in.PBC, facts)
 	it := v.Items["US-05"]
+	if len(it.Steps) != 7 || it.Steps[5].K != "review" || it.Steps[5].St != "skipped" {
+		t.Fatalf("SpecReview 失败降级时 review 步应记为 skipped，实际 %+v", it.Steps)
+	}
 	if len(it.Notes) != 4 {
 		t.Fatalf("期望 4 条 note（复用 spec + clarify_check + 降级 plan + review_skipped），实际 %d：%+v", len(it.Notes), it.Notes)
 	}

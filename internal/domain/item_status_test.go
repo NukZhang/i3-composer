@@ -173,3 +173,32 @@ func TestItemStatusOfWithoutBacklog(t *testing.T) {
 		t.Fatalf("没有 Backlog 生成记录时不该拿「未确认」拦：%+v", got.Actions)
 	}
 }
+
+func TestItemStatusOfSevenStepReviewStates(t *testing.T) {
+	running := ItemStatusOf(ItemStatusInput{
+		ID: "US-10", Kind: "Story", Run: "running", St: "doing", Step: 5,
+		StepStates: []string{"done", "done", "done", "done", "done", "doing", "todo"},
+		Owner:      "x-fe", UpdatedAt: "12-11 21:00",
+	}, ItemStatusOptions{CanBuild: true})
+	if len(running.Steps) != 7 || running.Node != "第 6/7 步 AI 代码评审" || running.Steps[5].State != "doing" {
+		t.Fatalf("build 后运行中应停在第 6/7 步 AI 代码评审(doing)：node=%q steps=%+v", running.Node, running.Steps)
+	}
+
+	skipped := ItemStatusOf(ItemStatusInput{
+		ID: "US-11", Kind: "Story", Run: "tagged", St: "done", Step: 6,
+		StepStates: []string{"done", "done", "done", "done", "done", "skipped", "done"},
+		Owner:      "x-fe", UpdatedAt: "12-11 21:00", Tag: "v1.0.1",
+	}, ItemStatusOptions{CanTag: true})
+	if skipped.Steps[5].State != "skipped" || skipped.Steps[6].State != "done" {
+		t.Fatalf("历史无评审已打 tag 项应保留 review=skipped 与 tag=done：%+v", skipped.Steps)
+	}
+
+	blocked := ItemStatusOf(ItemStatusInput{
+		ID: "US-12", Kind: "Story", Run: "waiting", St: "done", Step: 6,
+		StepStates: []string{"done", "done", "done", "done", "done", "blocked", "todo"},
+		Owner:      "x-fe", UpdatedAt: "12-11 21:00",
+	}, ItemStatusOptions{CanTag: true})
+	if blocked.Steps[5].State != "blocked" || blocked.Steps[6].State != "todo" {
+		t.Fatalf("评审需修改项应透传 review=blocked 且 tag=todo：%+v", blocked.Steps)
+	}
+}

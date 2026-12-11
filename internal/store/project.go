@@ -59,6 +59,20 @@ type View struct {
 
 	// LastRepoSync 是最近一次写入远端 Git 仓库（含默认托管 GitLab）的真实回执。
 	LastRepoSync *RepoSyncRecord `json:"lastRepoSync,omitempty"`
+
+	// 内部重放追踪：用于平滑兼容历史 6 步账本与推导第 6/7 步「AI 代码评审」状态，不序列化。
+	legacySixStep map[string]bool
+	itemReview    map[string]*itemReviewTrack
+}
+
+type itemReviewTrack struct {
+	lastRunSeq        int
+	reviewSeq         int
+	reviewText        string
+	reviewAt          string
+	skippedSeq        int
+	skippedAt         string
+	explicitReviewSeq int
 }
 
 // CheckAIReviewBatch 是单批 AI 协助预审 AT 清单的账本事实载体（#IL1ZDQ）。
@@ -397,9 +411,9 @@ type AdmitInfo struct {
 	At      string   `json:"at,omitempty"`
 }
 
-// StepPlan 是交付链路的固定六步。
+// StepPlan 是交付链路的固定七步（#IL289Z 将「AI 代码评审」正式纳入 build 与 tag 之间）。
 //
-// v3.2 起单元只做到「可以交付」：机器跑完前五步就停在「打 tag」，
+// v3.2 起单元只做到「可以交付」：机器跑完前五步并执行第 6 步「AI 代码评审」后停在第 7 步「打 tag」，
 // 打 tag 进「发布编排」池；上哪个环境、和谁一起上，在项目级定。
 // 部署不再是单元的一步——它属于发布批次。
 func StepPlan(env string) []Step {
@@ -409,8 +423,42 @@ func StepPlan(env string) []Step {
 		{K: "commit", N: "原子提交", D: "整棵树落一个版本号，全落或全不落", St: "todo"},
 		{K: "test", N: "测试", D: "单元测试 + 验收用例，全过才放行", St: "todo"},
 		{K: "build", N: "构建产物", D: "产出 digest 写回提交", St: "todo"},
+		{K: "review", N: "AI 代码评审", D: "查证源码、架构与单测证据并产出 review.md", St: "todo"},
 		{K: "tag", N: "打 tag 进池", D: "验收全过才打得动；tag 是发布编排唯一认的东西", St: "todo", Human: true},
 	}
+}
+
+func reviewStepTemplate() Step {
+	return Step{K: "review", N: "AI 代码评审", D: "查证源码、架构与单测证据并产出 review.md", St: "todo"}
+}
+
+func stepIndexByKey(steps []Step, key string) int {
+	for i, st := range steps {
+		if st.K == key {
+			return i
+		}
+	}
+	return -1
+}
+
+// ensureReviewStep 将历史 6 步账本（无 review 步）平滑升级为 7 步，确保 build 与 tag 之间插入 review 步且原 tag 状态与下标不错位。
+func ensureReviewStep(it *Item) bool {
+	if it == nil || len(it.Steps) == 0 || stepIndexByKey(it.Steps, "review") >= 0 {
+		return false
+	}
+	tagIdx := stepIndexByKey(it.Steps, "tag")
+	if tagIdx < 0 {
+		return false
+	}
+	upgraded := make([]Step, 0, len(it.Steps)+1)
+	upgraded = append(upgraded, it.Steps[:tagIdx]...)
+	upgraded = append(upgraded, reviewStepTemplate())
+	upgraded = append(upgraded, it.Steps[tagIdx:]...)
+	it.Steps = upgraded
+	if it.Step >= tagIdx {
+		it.Step++
+	}
+	return true
 }
 
 // Project 是真的是纯函数：同样的事实序列，必然得到同样的 View。
@@ -429,6 +477,8 @@ func Project(pbc string, facts []Fact) (*View, error) {
 		TestsByItem:    map[string]*TestResult{},
 		checkDecisions: map[string]checkDecision{},
 		ProtoImports:   []PrototypeImport{},
+		legacySixStep:  map[string]bool{},
+		itemReview:     map[string]*itemReviewTrack{},
 	}
 	for _, f := range facts {
 		if err := apply(v, f); err != nil {
@@ -439,6 +489,7 @@ func Project(pbc string, facts []Fact) (*View, error) {
 		v.Checks = v.commitChecks
 		v.CheckCommit = v.Commits[0].No
 	}
+	v.reconcileItemReviewSteps()
 	return v, nil
 }
 
@@ -692,6 +743,8 @@ func apply(v *View, f Fact) error {
 				it.Run, it.St, it.Step, it.Version, it.Tag = "idea", "todo", 0, "", ""
 				it.Blocked, it.BlockedBy, it.Failed, it.FailedStatus = "", "", "", ""
 				it.Steps = StepPlan(it.Env)
+				delete(v.legacySixStep, it.ID)
+				v.reviewTrack(it.ID).lastRunSeq = f.Seq
 			}
 		}
 
@@ -707,6 +760,8 @@ func apply(v *View, f Fact) error {
 		}
 		if it.Steps == nil && it.Kind == "Story" {
 			it.Steps = StepPlan(it.Env)
+		} else if ensureReviewStep(&it) {
+			v.legacySixStep[it.ID] = true
 		}
 		v.Items[it.ID] = &it
 
@@ -895,6 +950,16 @@ func apply(v *View, f Fact) error {
 			if len(it.Notes) > 100 {
 				it.Notes = it.Notes[len(it.Notes)-100:]
 			}
+			if p.Kind == "ai" && p.Action == "ai_review" {
+				tr := v.reviewTrack(it.ID)
+				tr.reviewSeq = f.Seq
+				tr.reviewText = p.Text
+				tr.reviewAt = f.At
+			} else if p.Action == "ai_review_skipped" {
+				tr := v.reviewTrack(it.ID)
+				tr.skippedSeq = f.Seq
+				tr.skippedAt = f.At
+			}
 		}
 
 	case FactItemRunStarted:
@@ -907,7 +972,8 @@ func apply(v *View, f Fact) error {
 		if it := v.Items[p.ID]; it != nil {
 			// 发起 = 开新一轮，不是「从上次断点续跑」：步骤状态、上一轮的发布结果
 			// （tag / version / url）和阻塞原因全部清空。
-			// 否则会出现 step=0 但六步仍标 done、或 run=running 却挂着旧 tag 的矛盾投影。
+			// 否则会出现 step=0 但步骤仍标 done、或 run=running 却挂着旧 tag 的矛盾投影。
+			ensureReviewStep(it)
 			it.Run = "running"
 			it.St = "doing"
 			it.Step = 0
@@ -918,21 +984,44 @@ func apply(v *View, f Fact) error {
 				it.Steps[i].St = "todo"
 				it.Steps[i].At = ""
 			}
+			v.reviewTrack(it.ID).lastRunSeq = f.Seq
 		}
 
 	case FactItemStepDone:
 		var p struct {
 			ID   string `json:"id"`
 			Step int    `json:"step"`
+			K    string `json:"k,omitempty"`
+			St   string `json:"st,omitempty"`
 			At   string `json:"at"`
 		}
 		if err := dec(&p); err != nil {
 			return err
 		}
-		if it := v.Items[p.ID]; it != nil && p.Step >= 0 && p.Step < len(it.Steps) {
-			it.Steps[p.Step].St = "done"
-			it.Steps[p.Step].At = p.At
-			it.Step = p.Step + 1
+		if it := v.Items[p.ID]; it != nil && len(it.Steps) > 0 {
+			idx := p.Step
+			if p.K != "" {
+				if found := stepIndexByKey(it.Steps, p.K); found >= 0 {
+					idx = found
+				}
+			} else if v.legacySixStep[it.ID] && idx >= 5 {
+				// 历史 6 步账本不含 review 步，无 key 的 step>=5 指向原 tag 步（现下标 +1）。
+				idx++
+			}
+			if idx >= 0 && idx < len(it.Steps) {
+				st := p.St
+				if st == "" {
+					st = "done"
+				}
+				it.Steps[idx].St = st
+				it.Steps[idx].At = p.At
+				if idx+1 > it.Step {
+					it.Step = idx + 1
+				}
+				if it.Steps[idx].K == "review" {
+					v.reviewTrack(it.ID).explicitReviewSeq = f.Seq
+				}
+			}
 		}
 
 	case FactItemRunFailed:
@@ -964,6 +1053,11 @@ func apply(v *View, f Fact) error {
 		}
 		if it := v.Items[p.ID]; it != nil && it.Run != "tagged" && it.Run != "published" {
 			it.Run = "waiting"
+			// 历史 6 步账本在 build(step=4) 后直接落 item.waiting（无 review 步完成事实）；
+			// 升级为 7 步后，waiting 态当前步骤应对齐至人工闸 tag（下标 n-1），避免卡在 review 步。
+			if last := len(it.Steps) - 1; last > 0 && it.Steps[last].K == "tag" && it.Step == last-1 && it.Steps[last-1].K == "review" {
+				it.Step = last
+			}
 		}
 
 	case FactItemPublished:
@@ -1038,6 +1132,10 @@ func apply(v *View, f Fact) error {
 				// 测试之后落账的步骤一律记成做完，当前步骤推到打 tag（下标 n-1）为止，
 				// 别推过它——推过头页面就把「已完成」写出来，而它其实在等人打 tag。
 				for i := 4; i < last; i++ {
+					if it.Steps[i].K == "review" {
+						// AI 代码评审步不由脚手架测试强行标为 done，留给后续平滑推导决定 done / blocked / skipped。
+						continue
+					}
 					it.Steps[i].St = "done"
 					it.Steps[i].At = v.Test.At
 				}
@@ -1348,6 +1446,87 @@ func (v *View) linkItemTag(it *Item) {
 	if last := len(it.Steps) - 1; last >= 0 && it.Steps[last].K == "tag" {
 		it.Steps[last].St = "done"
 		it.Steps[last].At = tag.at
+	}
+}
+
+func (v *View) reviewTrack(itemID string) *itemReviewTrack {
+	if v.itemReview == nil {
+		v.itemReview = map[string]*itemReviewTrack{}
+	}
+	tr := v.itemReview[itemID]
+	if tr == nil {
+		tr = &itemReviewTrack{}
+		v.itemReview[itemID] = tr
+	}
+	return tr
+}
+
+// reconcileItemReviewSteps 在全量重放完成后平滑推导第 6/7 步「AI 代码评审」的状态：
+//   - 运行中且 build 已落账（step == reviewIdx）：置为 doing，避免误跳至「打 tag 进池」；
+//   - 已有当前轮（或历史项）AI 评审报告：按真实评审结论置为 done / blocked 并回填实际时间；
+//   - 已交付/待打 tag/已打 tag/已发布但无评审报告：置为 skipped，保持历史已打 tag 项零错位。
+func (v *View) reconcileItemReviewSteps() {
+	for _, it := range v.Items {
+		if it == nil || len(it.Steps) == 0 {
+			continue
+		}
+		reviewIdx := stepIndexByKey(it.Steps, "review")
+		if reviewIdx < 0 {
+			continue
+		}
+		tr := v.itemReview[it.ID]
+		var lastRunSeq, reviewSeq, skippedSeq, explicitSeq int
+		var reviewText, reviewAt, skippedAt string
+		if tr != nil {
+			lastRunSeq = tr.lastRunSeq
+			reviewSeq = tr.reviewSeq
+			reviewText = tr.reviewText
+			reviewAt = tr.reviewAt
+			skippedSeq = tr.skippedSeq
+			skippedAt = tr.skippedAt
+			explicitSeq = tr.explicitReviewSeq
+		}
+		if reviewSeq == 0 && len(it.Notes) > 0 {
+			for i := len(it.Notes) - 1; i >= 0; i-- {
+				n := it.Notes[i]
+				if n.Kind == "ai" && n.Action == "ai_review" && strings.TrimSpace(n.Text) != "" {
+					reviewText = n.Text
+					reviewAt = n.At
+					reviewSeq = 1
+					break
+				}
+			}
+		}
+
+		if it.Run == "running" {
+			if it.Step == reviewIdx && it.Steps[reviewIdx].St == "todo" {
+				it.Steps[reviewIdx].St = "doing"
+			}
+			continue
+		}
+
+		hasFreshReview := reviewSeq > 0 && strings.TrimSpace(reviewText) != "" && (lastRunSeq == 0 || reviewSeq > lastRunSeq)
+		if hasFreshReview && reviewSeq >= explicitSeq {
+			verdict, _ := domain.ParseAIReviewVerdict(reviewText)
+			if verdict == "changes_requested" {
+				it.Steps[reviewIdx].St = "blocked"
+			} else {
+				it.Steps[reviewIdx].St = "done"
+			}
+			if reviewAt != "" && (it.Steps[reviewIdx].At == "" || reviewSeq > explicitSeq) {
+				it.Steps[reviewIdx].At = reviewAt
+			}
+			continue
+		}
+
+		pastReview := it.Run == "waiting" || it.Run == "verified" || it.Run == "tagged" || it.Run == "published" ||
+			it.Step > reviewIdx || (skippedSeq > 0 && skippedSeq > lastRunSeq)
+		if pastReview && (it.Steps[reviewIdx].St == "todo" || it.Steps[reviewIdx].St == "doing") {
+			it.Steps[reviewIdx].St = "skipped"
+			if it.Steps[reviewIdx].At == "" && skippedSeq > lastRunSeq && skippedAt != "" {
+				it.Steps[reviewIdx].At = skippedAt
+			}
+		}
 	}
 }
 

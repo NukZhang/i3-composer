@@ -78,6 +78,8 @@ type Server struct {
 	activeWorkers       map[string]bool   // 本进程内正在处理的模型请求。
 	reworkMu            sync.Mutex                      // 保护 aiReworkStages
 	aiReworkStages      map[string]string               // key=pbc+":"+itemID，记录 AI 自动整改闭环当前阶段。
+	reviewMu            sync.Mutex                      // 保护 aiReviewStages
+	aiReviewStages      map[string]string               // key=pbc+"/"+itemID，记录 AI 代码评审实时阶段（#IL289Z）。
 	checkReviewMu       sync.Mutex                      // 保护 checkReviewStatus
 	checkReviewStatus   map[string]*checkAIReviewStatus // key=pbc，记录验证页 AI 协助预审实时进度。
 }
@@ -87,7 +89,7 @@ func NewServer(log *store.Store, d *dapr.Client, sess *Sessions, comp string) *S
 		Exec: &agentexec.Exec{}, agentInvokeDigest: agentInvokeVerifier(os.Getenv("I3_AGENT_INVOKE_TOKEN_SHA256")),
 		strictTestReleases: os.Getenv("I3_RELEASE_TEST_REQUIRE_GIT_REVIEW") == "1",
 		subs:               map[chan string]struct{}{}, activeWorkers: map[string]bool{},
-		aiReworkStages: map[string]string{}, checkReviewStatus: map[string]*checkAIReviewStatus{}}
+		aiReworkStages: map[string]string{}, aiReviewStages: map[string]string{}, checkReviewStatus: map[string]*checkAIReviewStatus{}}
 }
 
 // wfName 是本实例使用的 workflow 名；没配就用默认名。
@@ -761,18 +763,22 @@ func (s *Server) getItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 		return err
 	}
 	ledger.view, ledger.facts = v, fs
-	status := itemStatus(ledger, it, c)
-	guidance := s.buildItemGuidance(r, ledger, it, status)
+	reviewRunning, reviewStage := s.getReviewState(c.PBC, it.ID)
+	eff := s.applyLiveReviewState(c.PBC, effectiveTaskItem(v, it))
+	status := itemStatus(ledger, eff, c)
+	guidance := s.buildItemGuidance(r, ledger, eff, status)
 	notes := it.Notes
 	if notes == nil {
 		notes = []store.ItemNote{}
 	}
 	out := map[string]any{
-		"item":     toTaskWithSource(effectiveTaskItem(v, it)),
-		"facts":    facts,
-		"status":   status,
-		"guidance": guidance,
-		"notes":    notes,
+		"item":          toTaskWithSource(eff),
+		"facts":         facts,
+		"status":        status,
+		"guidance":      guidance,
+		"notes":         notes,
+		"reviewRunning": reviewRunning,
+		"reviewStage":   reviewStage,
 	}
 	if href := s.goalBacklogBacklink(w, r, c, ledger.units, it); href != "" {
 		out["conversationHref"] = href

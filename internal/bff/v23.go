@@ -1197,9 +1197,10 @@ func (s *Server) inbox(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 			return err
 		}
 		for _, it := range v.Items {
-			t := toTaskWithSource(effectiveTaskItem(v, it))
+			eff := s.applyLiveReviewState(u.ID, effectiveTaskItem(v, it))
+			t := toTaskWithSource(eff)
 			t.PBC = u.ID
-			status := itemStatus(ledger, it, c)
+			status := itemStatus(ledger, eff, c)
 			out = append(out, inboxItem{taskWithSource: t, Unit: u.Name, Kind: u.Kind, Status: &status})
 		}
 	}

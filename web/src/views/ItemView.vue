@@ -9,6 +9,7 @@ import { api } from '../api.js';
 import { WORKER_NAME, isWaitingForTag } from '../derive.js';
 import { icon } from '../icons.js';
 import { md2html } from '../md.js';
+import { formatLocalTime } from '../sessionClient.js';
 
 const inboxItem = computed(() => S.inbox.find((x) => x.pbc === S.pbcId && x.id === S.itemId) || null);
 const itemKey = computed(() => JSON.stringify([S.pbcId, S.itemId]));
@@ -363,6 +364,13 @@ const pipelineStages = computed(() => (guidance.value?.pipeline?.length ? guidan
 const reviewVerdict = computed(() => guidance.value?.reviewVerdict || '');
 const reviewSummary = computed(() => guidance.value?.reviewSummary || '');
 const reviewStale = computed(() => !!guidance.value?.reviewStale);
+const reviewBusy = ref(false);
+const reviewRunning = computed(() => !!(scopedDetail.value?.reviewRunning || guidance.value?.reviewRunning));
+const reviewStage = computed(() => scopedDetail.value?.reviewStage || guidance.value?.reviewStage || '');
+const reviewStep = computed(() => (item.value?.steps || []).find((st) => st.k === 'review') || null);
+const reviewStepDoing = computed(() => reviewRunning.value || reviewBusy.value || reviewStep.value?.st === 'doing');
+const isItemRunning = computed(() => item.value?.run === 'running' || item.value?.st === 'running');
+const showReviewLoadingCard = computed(() => reviewStepDoing.value || (!latestAIReview.value && isItemRunning.value));
 const reworkCount = computed(() => guidance.value?.reworkCount || 0);
 const reworkReason = computed(() => guidance.value?.reworkReason || '');
 const reworkRunning = computed(() => !!guidance.value?.reworkRunning);
@@ -372,6 +380,7 @@ const reworkLogs = computed(() => notes.value
   .slice(-6));
 const reviewNeedsRework = computed(() => (
   !reworkRunning.value
+  && !reviewStepDoing.value
   && (waitingForTag.value || item.value?.run === 'verified')
   && reviewVerdict.value === 'changes_requested'
   && !reviewStale.value
@@ -391,10 +400,27 @@ watch(reworkRunning, (running) => {
   }
 }, { immediate: true });
 
+let reviewPollTimer = null;
+watch(reviewRunning, (running) => {
+  if (reviewPollTimer) {
+    clearInterval(reviewPollTimer);
+    reviewPollTimer = null;
+  }
+  if (running) {
+    reviewPollTimer = setInterval(() => {
+      if (!busy.value) refresh();
+    }, 2500);
+  }
+}, { immediate: true });
+
 onUnmounted(() => {
   if (reworkPollTimer) {
     clearInterval(reworkPollTimer);
     reworkPollTimer = null;
+  }
+  if (reviewPollTimer) {
+    clearInterval(reviewPollTimer);
+    reviewPollTimer = null;
   }
 });
 
@@ -428,6 +454,7 @@ function stageArtifactTag(stageKey) {
       return null;
     case 'implement':
       if (reworkRunning.value) return { text: 'AI 整改中', cls: 't-info' };
+      if (reviewStepDoing.value) return { text: 'AI 评审中', cls: 't-info' };
       if (reviewNeedsRework.value) return { text: '需修改', cls: 't-err' };
       if (pendingDecision.value?.kind === 'rework_pending') return { text: `第${reworkCount.value}轮整改`, cls: 't-warn' };
       if (pendingDecision.value?.kind === 'review_recheck') return { text: '待复审', cls: 't-warn' };
@@ -455,7 +482,7 @@ function computeDefaultStep() {
   if (pd?.kind === 'ai_clarify' || pd?.kind === 'clarification') return 'clarify';
   if (needsInputs.value || guidancePendingAdmit.value || pd?.kind === 'admit') return 'admit';
   if (pd?.kind === 'ai_plan_ready' || pd?.kind === 'plan_review' || pd?.kind === 'plan_revise') return 'plan';
-  if (['review_rework', 'rework_pending', 'review_recheck', 'rework_running'].includes(pd?.kind) || reworkRunning.value) return 'implement';
+  if (['review_rework', 'rework_pending', 'review_recheck', 'rework_running', 'review_running'].includes(pd?.kind) || reworkRunning.value || reviewStepDoing.value) return 'implement';
   if (latestAIReview.value || ['running', 'blocked', 'failed'].includes(item.value?.run)) return 'implement';
   if (waitingForTag.value || item.value?.run === 'verified' || item.value?.tag || ['tagged', 'published'].includes(item.value?.run)) return 'tag';
   if (latestAIPlan.value) return 'plan';
@@ -720,10 +747,12 @@ async function runAIPlan() {
 }
 
 async function runAIReview() {
-  if (aiBusy.value || !canBacklog.value || reviewLocked.value || !item.value) return;
+  if (aiBusy.value || reviewBusy.value || reviewRunning.value || !canBacklog.value || reviewLocked.value || !item.value) return;
   aiBusy.value = true;
+  reviewBusy.value = true;
   const { id, pbc } = item.value;
   const key = itemKey.value;
+  if (key === itemKey.value) selectStep('implement');
   try {
     await api.itemAssist(id, { action: 'ai_review' }, pbc);
     if (key === itemKey.value) selectStep('implement');
@@ -732,6 +761,7 @@ async function runAIReview() {
   } catch (e) {
     toast(e.message, 'err');
   } finally {
+    reviewBusy.value = false;
     aiBusy.value = false;
   }
 }
@@ -814,6 +844,9 @@ const primaryAction = computed(() => {
   const pd = pendingDecision.value;
   if (reworkRunning.value || pd?.kind === 'rework_running') {
     return { key: 'rework_running', label: 'AI 研发自动整改中…', disabled: true };
+  }
+  if (reviewStepDoing.value || pd?.kind === 'review_running') {
+    return { key: 'review_running', label: 'AI 代码评审中…', disabled: true };
   }
   if (pd?.kind === 'review_rework' && canBacklog.value) {
     if (guidance.value?.modelConfigured && canBuild.value) {
@@ -943,12 +976,43 @@ function runCls(runVal) {
   return 'cr-state ' + (['published', 'running', 'verified', 'tagged', 'paused', 'blocked', 'failed'].includes(runVal) ? runVal : 'draft');
 }
 
+function effectiveStepState(st) {
+  if (st?.k === 'review' && (reviewRunning.value || reviewBusy.value)) return 'doing';
+  return st?.st || 'todo';
+}
+
 function stepCls(st) {
-  return st.st === 'done' ? 'done' : st.st === 'doing' ? 'doing' : st.st === 'blocked' ? 'blocked' : st.human ? 'human' : '';
+  const state = effectiveStepState(st);
+  if (state === 'done') return 'done';
+  if (state === 'doing') return 'doing';
+  if (state === 'blocked' || state === 'warn') return 'blocked';
+  if (state === 'skipped') return 'skipped';
+  return st?.human ? 'human' : '';
 }
 
 function stepMark(st) {
-  return st.st === 'done' ? '✓' : st.st === 'doing' ? '⋯' : st.st === 'blocked' ? '!' : st.human ? '人' : '○';
+  const state = effectiveStepState(st);
+  if (state === 'done') return '✓';
+  if (state === 'doing') return '⋯';
+  if (state === 'blocked' || state === 'warn') return '!';
+  if (state === 'skipped') return '–';
+  return st?.human ? '人' : '○';
+}
+
+function stepDesc(st) {
+  const state = effectiveStepState(st);
+  if (st?.k === 'review') {
+    if (state === 'doing') return reviewStage.value || '正在查证源码、架构与单测证据…';
+    if (state === 'blocked' || state === 'warn') return reviewSummary.value || '评审结论需修改，待整改复审';
+    if (state === 'skipped') return '未生成 review.md';
+  }
+  return st?.d || (state === 'done' ? '已完成' : '等待推进');
+}
+
+function stepTimeText(st) {
+  const state = effectiveStepState(st);
+  if (state === 'doing' || state === 'skipped' || !st?.at) return '';
+  return formatLocalTime(st.at);
 }
 
 function clarifyEntryBadge(n) {
@@ -1140,9 +1204,9 @@ function openItemSuperAgent() {
               type="button"
               class="btn small"
               data-testid="btn-ai-review"
-              :disabled="aiBusy || busy"
+              :disabled="aiBusy || busy || reviewStepDoing"
               @click="runAIReview"
-            >{{ aiBusy ? 'AI 评审中…' : 'AI 代码评审' }}</button>
+            >{{ (aiBusy || reviewStepDoing) ? 'AI 评审中…' : 'AI 代码评审' }}</button>
             <button
               type="button"
               class="btn small"
@@ -1824,22 +1888,43 @@ function openItemSuperAgent() {
             </div>
             <div v-if="status?.reason" class="small" style="color:var(--err-2); margin-bottom: 8px">{{ status.reason }}</div>
 
-            <!-- 紧凑横向 6 格执行进度条 -->
-            <div class="exec-steps-grid" data-testid="item-exec-steps">
+            <!-- 紧凑横向 7 格执行进度条（#IL289Z 含第 6/7 步 AI 代码评审） -->
+            <div
+              class="exec-steps-grid"
+              :style="{ '--exec-cols': Math.min(Math.max((item.steps || []).length, 1), 7) }"
+              data-testid="item-exec-steps"
+            >
               <div
                 v-for="(st, i) in item.steps || []"
-                :key="i"
+                :key="st.k || i"
                 class="exec-cell tl-item"
                 :class="stepCls(st)"
-                :title="st.d || st.n"
+                :data-step-key="st.k || ''"
+                :data-step-state="effectiveStepState(st)"
+                :title="stepDesc(st) || st.n"
               >
                 <div class="ec-top">
                   <span class="ec-dot">{{ stepMark(st) }}</span>
                   <span class="ec-name">{{ st.n }}</span>
                   <span v-if="st.human" class="tag t-warn" style="font-size: 8.5px">人工闸</span>
+                  <span
+                    v-else-if="st.k === 'review' && effectiveStepState(st) === 'doing'"
+                    class="tag t-info"
+                    style="font-size: 8.5px"
+                  >评审中</span>
+                  <span
+                    v-else-if="st.k === 'review' && (effectiveStepState(st) === 'blocked' || effectiveStepState(st) === 'warn')"
+                    class="tag t-err"
+                    style="font-size: 8.5px"
+                  >需修改</span>
+                  <span
+                    v-else-if="st.k === 'review' && effectiveStepState(st) === 'skipped'"
+                    class="tag t-gray"
+                    style="font-size: 8.5px"
+                  >未生成</span>
                 </div>
-                <div class="ec-desc">{{ st.d || (st.st === 'done' ? '已完成' : '等待推进') }}</div>
-                <div v-if="st.at" class="ec-time mono">{{ st.at }}</div>
+                <div class="ec-desc" :class="{ 'ec-desc-live': effectiveStepState(st) === 'doing' }">{{ stepDesc(st) }}</div>
+                <div v-if="stepTimeText(st)" class="ec-time mono">{{ stepTimeText(st) }}</div>
               </div>
             </div>
 
@@ -2029,6 +2114,25 @@ function openItemSuperAgent() {
 
             <!-- AI 代码评审报告（review.md） -->
             <div class="review-block">
+              <div
+                v-if="showReviewLoadingCard"
+                class="review-loading-card"
+                data-testid="review-running-card"
+                style="margin-top: 10px"
+              >
+                <div class="rlc-head">
+                  <span class="rlc-spinner" aria-hidden="true" />
+                  <div class="rlc-copy">
+                    <div class="rlc-title">✨ 正在执行 AI 代码评审（review.md 生成中…）</div>
+                    <div class="rlc-sub">
+                      {{ reviewStage || '正在自动查证源码、架构与单测证据，完成后将自动刷新展示报告，请稍候…' }}
+                    </div>
+                  </div>
+                  <span class="tag t-info rlc-badge" style="font-size: 10px">
+                    <span class="rlc-pulse-dot" aria-hidden="true" /> 实时评审中
+                  </span>
+                </div>
+              </div>
               <template v-if="latestAIReview">
                 <div class="sp-head" style="margin-top: 10px">
                   <h4>review.md · AI 代码评审报告</h4>
@@ -2050,7 +2154,7 @@ function openItemSuperAgent() {
                     style="font-size: 10px"
                     data-testid="review-verdict-tag"
                   >结论：通过</span>
-                  <span v-if="reviewLocked" class="tag t-gray" style="font-size: 10px" data-testid="review-readonly-tag">评审已锁定 · 只读</span>
+                  <span v-if="reviewLocked && !isItemRunning" class="tag t-gray" style="font-size: 10px" data-testid="review-readonly-tag">评审已锁定 · 只读</span>
                   <span class="small muted">
                     {{ latestAIReview.model }} · {{ latestAIReview.tokens }} tok · {{ formatMs(latestAIReview.ms) }}<template v-if="latestAIReview.at"> · {{ latestAIReview.at }}</template>
                   </span>
@@ -2061,24 +2165,24 @@ function openItemSuperAgent() {
                     type="button"
                     class="btn small"
                     data-testid="btn-ai-review-panel"
-                    :disabled="aiBusy || busy"
+                    :disabled="aiBusy || busy || reviewStepDoing"
                     @click="runAIReview"
-                  >{{ aiBusy ? 'AI 评审中…' : '重新 AI 代码评审' }}</button>
+                  >{{ (aiBusy || reviewStepDoing) ? 'AI 评审中…' : '重新 AI 代码评审' }}</button>
                 </div>
                 <div class="pv step-md-body" v-html="md2html(latestAIReview.text)" />
               </template>
-              <div v-else class="inline-callout neutral" style="margin-top: 10px">
+              <div v-else-if="!showReviewLoadingCard" class="inline-callout neutral" style="margin-top: 10px">
                 <span>
-                  {{ reviewLocked ? '本工作项已锁定只读，未生成 AI 代码评审报告（review.md）。' : '尚未生成 AI 代码评审报告（review.md）。可对照 Spec 与源码自动检视缺陷与边界风险。' }}
+                  {{ reviewLocked ? '历史交付项未生成 review.md。' : '尚未生成 AI 代码评审报告（review.md）。可对照 Spec 与源码自动检视缺陷与边界风险。' }}
                 </span>
                 <button
                   v-if="!reviewLocked && guidance?.modelConfigured && canBacklog"
                   type="button"
                   class="btn small primary"
                   data-testid="btn-ai-review-panel"
-                  :disabled="aiBusy || busy"
+                  :disabled="aiBusy || busy || reviewStepDoing"
                   @click="runAIReview"
-                >{{ aiBusy ? 'AI 评审中…' : 'AI 代码评审' }}</button>
+                >{{ (aiBusy || reviewStepDoing) ? 'AI 评审中…' : '立即执行 AI 代码评审' }}</button>
               </div>
             </div>
           </template>
@@ -2495,17 +2599,24 @@ function openItemSuperAgent() {
 .subtask-row { cursor: pointer; }
 .subtask-row:hover { background: var(--bg-hover3); }
 
-/* STEP 4 横向 6 格执行链路 + 证据条 */
+/* STEP 4 横向 7 格执行链路 + 证据条 + AI 评审动态加载卡（#IL289Z） */
 .exec-steps-grid {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--exec-cols, 7), minmax(0, 1fr));
   gap: 6px;
 }
-@media (max-width: 960px) {
-  .exec-steps-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 1180px) {
+  .exec-steps-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
-@media (max-width: 560px) {
+@media (max-width: 760px) {
   .exec-steps-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@keyframes reviewPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.42; transform: scale(0.84); }
+}
+@keyframes reviewSpin {
+  to { transform: rotate(360deg); }
 }
 .exec-cell,
 .exec-cell.tl-item {
@@ -2519,18 +2630,96 @@ function openItemSuperAgent() {
   min-width: 0;
 }
 .exec-cell.done { border-color: var(--line-ok); background: var(--bg-ok-soft); }
-.exec-cell.doing { border-color: var(--line-info, var(--info)); background: var(--bg-info-soft); }
+.exec-cell.doing {
+  border-color: var(--line-info, var(--info));
+  background: var(--bg-info-soft);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--info) 30%, transparent);
+}
 .exec-cell.blocked { border-color: var(--line-err); background: var(--bg-err-soft); }
+.exec-cell.skipped {
+  border-style: dashed;
+  border-color: var(--line-c);
+  background: var(--bg-el);
+  opacity: 0.88;
+}
 .exec-cell.human { border-color: var(--line-warn); background: var(--bg-warn-soft); }
 .ec-top { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .ec-dot { font-size: 11px; font-weight: 700; width: 13px; text-align: center; flex-shrink: 0; color: var(--tx-9); }
 .exec-cell.done .ec-dot { color:var(--ok-tx); }
-.exec-cell.doing .ec-dot { color: var(--info); }
+.exec-cell.doing .ec-dot { color: var(--info); animation: reviewPulse 1.4s ease-in-out infinite; }
 .exec-cell.blocked .ec-dot { color:var(--err-2); }
+.exec-cell.skipped .ec-dot { color: var(--tx-9); }
 .exec-cell.human .ec-dot { color:var(--warn-2); }
 .ec-name { font-size: 11px; font-weight: 600; color: var(--tx-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-.ec-desc { font-size: 10px; color: var(--tx-8); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ec-desc {
+  font-size: 10px;
+  color: var(--tx-8);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ec-desc.ec-desc-live {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  color: var(--info);
+  line-height: 1.35;
+}
 .ec-time { font-size: 9.5px; color: var(--tx-11); }
+
+.review-loading-card {
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--line-info, var(--info));
+  background: var(--bg-info-soft);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--info) 20%, transparent);
+}
+.rlc-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.rlc-spinner {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--info) 28%, transparent);
+  border-top-color: var(--info);
+  flex-shrink: 0;
+  animation: reviewSpin 0.9s linear infinite;
+}
+.rlc-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.rlc-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--info);
+}
+.rlc-sub {
+  font-size: 11.5px;
+  color: var(--tx-4);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.rlc-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.rlc-pulse-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: reviewPulse 1.3s ease-in-out infinite;
+}
 
 .evidence-strip {
   display: flex;

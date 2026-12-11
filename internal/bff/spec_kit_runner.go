@@ -125,13 +125,17 @@ func (r bffSpecKitRunner) GenerateReview(ctx context.Context, pbc, itemID string
 	if it == nil {
 		return wf.SpecKitOutput{}, fmt.Errorf("找不到工作项 %s", itemID)
 	}
+	r.s.setReviewStage(pbc, itemID, "正在启动 AI 代码评审，准备源码符号大纲与测试证据…")
+	defer r.s.clearReviewStage(pbc, itemID)
 	stack := unitStackFromView(ledger.view, it)
 	prompt := r.s.buildItemCodeReviewContext(ledger, it)
 	var files map[string]string
 	if codeVer, _, ok := reviewResolveCodeSnapshot(ledger.view); ok {
 		files = codeVer.Files
 	}
-	res, err := runAIReviewWithTools(ctx, r.s.WorkerModel, stack, aiReviewInstructionFor(stack), prompt, files, ledger.view.Test)
+	res, err := runAIReviewWithTools(ctx, r.s.WorkerModel, stack, aiReviewInstructionFor(stack), prompt, files, ledger.view.Test, func(step int, tools []string) {
+		r.s.setReviewStage(pbc, itemID, formatReviewStepStage(step, tools))
+	})
 	if err != nil {
 		return wf.SpecKitOutput{}, err
 	}

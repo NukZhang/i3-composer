@@ -860,27 +860,35 @@ func (s *Server) runAIReviewCtx(ctx context.Context, pbc, itemID string) (verdic
 	if it == nil {
 		return "", "", fmt.Errorf("工作项 %s 不存在", itemID)
 	}
+	s.setReviewStage(pbc, itemID, "正在启动 AI 代码评审，准备源码符号大纲与测试证据…")
+	defer s.clearReviewStage(pbc, itemID)
 	stack := unitStackFromView(ledger.view, it)
 	prompt := s.buildItemCodeReviewContext(ledger, it)
-	comp, err := s.WorkerModel.Complete(ctx, aiReviewInstructionFor(stack), prompt)
+	var files map[string]string
+	if codeVer, _, ok := reviewResolveCodeSnapshot(ledger.view); ok {
+		files = codeVer.Files
+	}
+	res, err := runAIReviewWithTools(ctx, s.WorkerModel, stack, aiReviewInstructionFor(stack), prompt, files, ledger.view.Test, func(step int, tools []string) {
+		s.setReviewStage(pbc, itemID, formatReviewStepStage(step, tools))
+	})
 	if err != nil {
 		return "", "", err
 	}
-	if err := s.appendItemNote(ctx, pbc, "ai:"+comp.Model, store.ItemNote{
+	if err := s.appendItemNote(ctx, pbc, "ai:"+res.Model, store.ItemNote{
 		ID:        itemID,
 		Kind:      "ai",
 		Action:    "ai_review",
 		Stage:     "review",
-		Text:      comp.Text,
-		Model:     comp.Model,
-		Tokens:    comp.Tokens,
-		Ms:        comp.Ms,
-		RequestID: comp.RequestID,
-		By:        comp.Model,
+		Text:      res.Text,
+		Model:     res.Model,
+		Tokens:    res.Tokens,
+		Ms:        res.Ms,
+		RequestID: res.RequestID,
+		By:        res.Model,
 	}); err != nil {
 		return "", "", err
 	}
-	verdict, summary = domain.ParseAIReviewVerdict(comp.Text)
+	verdict, summary = domain.ParseAIReviewVerdict(res.Text)
 	return verdict, summary, nil
 }
 

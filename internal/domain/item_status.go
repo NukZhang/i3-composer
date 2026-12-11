@@ -27,23 +27,25 @@ const (
 	ItemPhaseDone  ItemPhase = "done"  // 已完成：可以交付或已交付
 )
 
-// ItemStepPlan 是交付链路的固定六步（与 store.StepPlan 同名同序，这里只取标题）。
+// ItemStepPlan 是交付链路的固定七步（与 store.StepPlan 同名同序，这里只取标题）。
 // 领域层要知道「一步叫什么」，是为了在受阻时点名卡在哪一步；
 // 步骤数量与顺序的变化仍以 store 的 StepPlan 为准，两边不一致时以投影给的步骤为准。
-var stepTitles = []string{"生成制品", "收敛", "提交", "测试", "构建", "打 tag"}
+var stepTitles = []string{"生成制品", "收敛", "提交", "测试", "构建", "AI 代码评审", "打 tag"}
 
 // ItemStatusInput 是投影里与执行状态相关的字段。
 //
 // 单独抽一个入参而不是直接吃 store.Item：domain 不导入 store，
 // 这里也不该为了一个状态口径把整条投影依赖反转过来。
 type ItemStatusInput struct {
-	ID        string
-	Kind      string // Story | Task
-	Run       string // idea | draft | running | waiting | verified | paused | blocked | failed | published | tagged
-	St        string // todo | doing | done
-	Step      int
-	Steps     []string // 每步的短标题；空则用固定六步
-	Owner     string   // 负责方（Agent 或人）
+	ID         string
+	Kind       string // Story | Task
+	Run        string // idea | draft | running | waiting | verified | paused | blocked | failed | published | tagged
+	St         string // todo | doing | done
+	Step       int
+	Steps      []string // 每步的短标题；空则用固定七步
+	StepStates []string // 每步真实状态（done | doing | blocked | skipped | todo）；可选，用于透传 review 步真实态
+	StepAts    []string // 每步完成时间；可选
+	Owner      string   // 负责方（Agent 或人）
 	At        string   // 投影里最后一条相关事实的时间
 	UpdatedAt string   // 最近一次状态相关事实的时间（调用方从事实流里取）
 	Blocked   string   // 受阻原因
@@ -232,7 +234,19 @@ func buildItemSteps(in ItemStatusInput) []ItemStepStatus {
 		if in.Run == "running" && i < in.Step {
 			state = "done"
 		}
-		out = append(out, ItemStepStatus{Index: i, Title: title, State: state})
+		// 尊重投影给出的明确步骤状态（如 AI 代码评审的 doing / blocked / skipped），
+		// 避免把未生成的历史 review 步误标为 done，或覆盖手动重新评审时的 doing 态（#IL289Z）。
+		if i < len(in.StepStates) {
+			switch in.StepStates[i] {
+			case "doing", "blocked", "skipped":
+				state = in.StepStates[i]
+			}
+		}
+		at := ""
+		if i < len(in.StepAts) {
+			at = in.StepAts[i]
+		}
+		out = append(out, ItemStepStatus{Index: i, Title: title, State: state, At: at})
 	}
 	if in.Run == "running" && in.Step >= 0 && in.Step < len(out) {
 		out[in.Step].State = "doing"

@@ -107,6 +107,8 @@ type ItemGuidance struct {
 	ReviewVerdict    string               `json:"reviewVerdict,omitempty"` // "" | pass | changes_requested | unknown
 	ReviewSummary    string               `json:"reviewSummary,omitempty"`
 	ReviewStale      bool                 `json:"reviewStale,omitempty"`
+	ReviewRunning    bool                 `json:"reviewRunning,omitempty"`
+	ReviewStage      string               `json:"reviewStage,omitempty"`
 	ReworkCount      int                  `json:"reworkCount,omitempty"`
 	ReworkReason     string               `json:"reworkReason,omitempty"`
 	ReworkRunning    bool                 `json:"reworkRunning,omitempty"`
@@ -158,6 +160,8 @@ type ItemGuidanceInput struct {
 	ReviewVerdict         string
 	ReviewSummary         string
 	ReviewStale           bool
+	ReviewRunning         bool
+	ReviewStage           string
 	ReworkCount           int
 	ReworkReason          string
 	ReworkRunning         bool
@@ -651,6 +655,8 @@ func BuildItemGuidance(in ItemGuidanceInput) ItemGuidance {
 		ReviewVerdict:    in.ReviewVerdict,
 		ReviewSummary:    in.ReviewSummary,
 		ReviewStale:      in.ReviewStale,
+		ReviewRunning:    in.ReviewRunning,
+		ReviewStage:      in.ReviewStage,
 		ReworkCount:      in.ReworkCount,
 		ReworkReason:     in.ReworkReason,
 		ReworkRunning:    in.ReworkRunning,
@@ -700,6 +706,21 @@ func buildPendingDecision(in ItemGuidanceInput, suggestions ItemAdmitSuggestions
 			Level:   "L1",
 			Stage:   "Implement 测试",
 			Title:   "AI 研发正在自动整改并复审（评审通过前不放行验收）",
+			Summary: stage,
+		}
+	}
+
+	// 0b. AI 代码评审正在后台运行（工作流第 6/7 步自动评审或手动重新评审）
+	if in.ReviewRunning {
+		stage := strings.TrimSpace(in.ReviewStage)
+		if stage == "" {
+			stage = "正在自动查证源码、架构与单测证据并生成 review.md，完成后将自动刷新展示报告。"
+		}
+		return &ItemPendingDecision{
+			Kind:    "review_running",
+			Level:   "L1",
+			Stage:   "Implement 测试",
+			Title:   "正在执行 AI 代码评审（review.md 生成中…）",
 			Summary: stage,
 		}
 	}
@@ -1035,6 +1056,15 @@ func buildGuidancePipeline(in ItemGuidanceInput, decision *ItemPendingDecision) 
 			sum = string(rs[:22]) + "…"
 		}
 		implSt, implSum = "running", sum
+	case in.ReviewRunning:
+		sum := strings.TrimSpace(in.ReviewStage)
+		if sum == "" {
+			sum = "AI 代码评审中…"
+		}
+		if rs := []rune(sum); len(rs) > 22 {
+			sum = string(rs[:22]) + "…"
+		}
+		implSt, implSum = "running", sum
 	case in.WaitingForTag && in.ReviewVerdict == "changes_requested" && !in.ReviewStale:
 		implSt, implSum = "blocked", "AI 评审需修改 · 需交回研发"
 	case in.Run == "blocked" && in.ReworkCount > 0:
@@ -1068,7 +1098,7 @@ func buildGuidancePipeline(in ItemGuidanceInput, decision *ItemPendingDecision) 
 			label = "已打 " + in.Tag
 		}
 		tagSt, tagSum = "done", label
-	case in.ReworkRunning || (decision != nil && (decision.Kind == "review_rework" || decision.Kind == "rework_pending" || decision.Kind == "review_recheck" || decision.Kind == "rework_running")):
+	case in.ReworkRunning || in.ReviewRunning || (decision != nil && (decision.Kind == "review_rework" || decision.Kind == "rework_pending" || decision.Kind == "review_recheck" || decision.Kind == "rework_running" || decision.Kind == "review_running")):
 		tagSt, tagSum = "pending", "待评审通过后放行"
 	case in.WaitingForTag:
 		tagSt, tagSum = "waiting", "等你验收打 tag"

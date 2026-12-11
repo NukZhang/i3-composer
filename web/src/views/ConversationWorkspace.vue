@@ -912,6 +912,9 @@ async function loadDetail(item, { silent = false } = {}) {
     if (!result?.item || !Array.isArray(result.facts)) throw new Error('Invalid item detail');
     detail.item = result.item;
     detail.status = result.status || null;
+    detail.guidance = result.guidance || null;
+    detail.reviewRunning = !!(result.reviewRunning || result.guidance?.reviewRunning);
+    detail.reviewStage = result.reviewStage || result.guidance?.reviewStage || '';
     // 账本事实按先后落链；详情栏看的是「最近发生了什么」，新的排在上面。
     detail.facts = result.facts.slice().reverse();
     detectServerStampTimezone([
@@ -1085,9 +1088,13 @@ const stepFactAtByIndex = computed(() => {
   const map = new Map();
   // detail.facts 已按新→旧倒序，首次命中即为该步最新落账时间。
   for (const fact of detail.facts) {
-    if (fact?.type !== 'item.step.done') continue;
+    if (fact?.type !== 'item.step.done' || !fact.at) continue;
+    const key = fact.payload?.k;
+    if (typeof key === 'string' && key && !map.has('k:' + key)) {
+      map.set('k:' + key, fact.at);
+    }
     const idx = fact.payload?.step;
-    if (typeof idx === 'number' && !map.has(idx) && fact.at) {
+    if (typeof idx === 'number' && !map.has(idx)) {
       map.set(idx, fact.at);
     }
   }
@@ -1097,27 +1104,54 @@ const stepFactAtByIndex = computed(() => {
 const stepRows = computed(() => {
   const raw = detail.item?.steps || [];
   const realTag = detail.item ? tagOf(detail.item) : '';
-  // 未实际打 tag（tag 为空或处于待打 tag / verified 态）时，Step 6「打 tag 进池」绝不能渲染为已完成绿勾 ✓。
+  const reviewActive = !!(detail.reviewRunning || detail.guidance?.reviewRunning);
+  // 未实际打 tag（tag 为空或处于待打 tag / verified 态）时，最后一步「打 tag 进池」绝不能渲染为已完成绿勾 ✓。
   const awaitingTag = !realTag || ['waiting', 'verified'].includes(detail.item?.run);
   const normalizeStep = (step, total) => {
     const rawStep = raw[step.index];
     const isTagStep = rawStep?.k === 'tag'
       || /打\s*tag/i.test(step.title || '')
       || (total >= 6 && step.index === total - 1);
+    const isReviewStep = rawStep?.k === 'review'
+      || /代码评审/i.test(step.title || '');
     let state = step.state;
     let statusHint = '';
+    let hintClass = '';
+    if (isReviewStep) {
+      if (reviewActive || rawStep?.st === 'doing' || state === 'doing') {
+        state = 'doing';
+        statusHint = '评审中';
+        hintClass = 't-info';
+      } else if (rawStep?.st === 'blocked' || rawStep?.st === 'warn' || state === 'blocked') {
+        state = 'blocked';
+        statusHint = '需修改';
+        hintClass = 't-err';
+      } else if (rawStep?.st === 'skipped' || state === 'skipped') {
+        state = 'skipped';
+        statusHint = '未生成';
+        hintClass = 'muted';
+      } else if (rawStep?.st === 'done' || state === 'done') {
+        state = 'done';
+      }
+    }
     if (isTagStep && awaitingTag) {
       if (state === 'done' || state === 'doing' || ['waiting', 'verified'].includes(detail.item?.run)) {
         state = 'waiting';
         statusHint = '待打 tag';
+        hintClass = 't-warn';
       }
     }
-    const factAt = stepFactAtByIndex.value.get(step.index) || '';
+    const factAt = (rawStep?.k && stepFactAtByIndex.value.get('k:' + rawStep.k))
+      || (!isReviewStep ? stepFactAtByIndex.value.get(step.index) : '')
+      || '';
+    const hideAt = (isTagStep && awaitingTag) || (isReviewStep && (state === 'doing' || state === 'skipped'));
     return {
       ...step,
       state,
       statusHint,
-      at: isTagStep && awaitingTag ? '' : (step.at || factAt || rawStep?.at || ''),
+      hintClass,
+      hintTitle: isReviewStep && state === 'doing' && detail.reviewStage ? detail.reviewStage : '',
+      at: hideAt ? '' : (step.at || factAt || rawStep?.at || ''),
     };
   };
 
@@ -1135,8 +1169,12 @@ const stepRows = computed(() => {
     return raw.map((step, index) => normalizeStep({
       index,
       title: step.n,
-      state: step.st === 'done' ? 'done' : detail.item.step === index ? 'doing' : 'todo',
-      at: '',
+      state: step.st === 'done' ? 'done'
+        : step.st === 'doing' ? 'doing'
+          : step.st === 'blocked' ? 'blocked'
+            : step.st === 'skipped' ? 'skipped'
+              : detail.item.step === index ? 'doing' : 'todo',
+      at: step.at || '',
       isNode: false,
     }, raw.length));
   }
@@ -1178,11 +1216,15 @@ function factActor(fact) {
 }
 function stepTone(step) {
   if (step.state === 'waiting') return 'warn';
+  if (step.state === 'skipped') return 'gray';
   return stepStateTone(step.state);
 }
 function branchOf(step) {
-  // 进行中与待打 tag 均由 CSS 绘制状态圆点，只有真正完成（done）才显示 ✓。
-  return step.state === 'done' ? '✓' : '';
+  // 进行中与待打 tag 均由 CSS 绘制状态圆点，完成显示 ✓，需修改显示 !，未生成显示 –。
+  if (step.state === 'done') return '✓';
+  if (step.state === 'blocked') return '!';
+  if (step.state === 'skipped') return '–';
+  return '';
 }
 
 function sessionStatusInfo(item) {
@@ -1665,7 +1707,7 @@ onUnmounted(() => {
       <aside v-if="view === 'board'" class="wb-detail" aria-label="工作项详情">
         <div v-if="!selectedKey" class="detail-empty">
           <strong>选中一张卡片</strong>
-          <p class="small muted">右侧会显示这一项的事实流、六步执行链路与待拍板；底部可以直接给关联的 SuperAgent 会话留言。</p>
+          <p class="small muted">右侧会显示这一项的事实流、七步执行链路与待拍板；底部可以直接给关联的 SuperAgent 会话留言。</p>
         </div>
         <template v-else>
           <p v-if="detail.error" class="workspace-error" role="alert">{{ detail.error }}</p>
@@ -1751,11 +1793,12 @@ onUnmounted(() => {
                   <span class="muted">{{ tagOf(detail.item) ? 'tag ' + tagOf(detail.item) : '未打 tag' }}</span>
                 </div>
                 <div v-for="step in stepRows" :key="step.index" class="plan-step small"
-                  :class="['tone-' + stepTone(step), { node: step.isNode }]">
+                  :class="['tone-' + stepTone(step), { node: step.isNode }]"
+                  :title="step.hintTitle || ''">
                   <span class="step-dot" aria-hidden="true">{{ branchOf(step) }}</span>
                   <span class="step-title">{{ step.title }}</span>
-                  <span class="step-at" :class="{ 't-warn': !!step.statusHint }"
-                    :title="step.at ? formatLocalTime(step.at) : ''">
+                  <span class="step-at" :class="step.hintClass || (step.statusHint ? 't-warn' : '')"
+                    :title="step.hintTitle || (step.at ? formatLocalTime(step.at) : '')">
                     {{ step.statusHint || (step.at ? formatRelativeTime(step.at) : '') }}
                   </span>
                 </div>

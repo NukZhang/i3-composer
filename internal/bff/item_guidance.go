@@ -130,6 +130,14 @@ func isItemWaitingForTag(it *store.Item, status domain.ItemStatus) bool {
 		return false
 	}
 	for i := 0; i < it.Step; i++ {
+		if it.Steps[i].K == "review" {
+			// 第 6/7 步「AI 代码评审」在待打 tag 阶段可为 done / blocked / skipped / doing（手动复审中），
+			// 不影响「机器五步已完成、已到达人工闸门」的判定；评审结论为 changes_requested 时由门禁拦截放行。
+			if it.Steps[i].St == "todo" {
+				return false
+			}
+			continue
+		}
 		if it.Steps[i].St != "done" {
 			return false
 		}
@@ -317,7 +325,12 @@ func (s *Server) buildItemGuidance(r *http.Request, ledger *itemStatusLedger, it
 	waitingForTag := isItemWaitingForTag(it, status)
 	specState := aiSpecStateFromNotes(it.Notes)
 	reviewVerdict, reviewSummary, reviewStale, reworkCount, reworkReason := reviewLoopStateFromFacts(it.ID, ledger.facts, it.Notes)
-	reworkRunning, reworkStage := s.getReworkState(it.PBC, it.ID)
+	pbcKey := it.PBC
+	if pbcKey == "" && v != nil {
+		pbcKey = v.PBC
+	}
+	reworkRunning, reworkStage := s.getReworkState(pbcKey, it.ID)
+	reviewRunning, reviewStage := s.getReviewState(pbcKey, it.ID)
 	stageEvidence := s.buildHistoricalStageEvidence(r, ledger, it, specState.specReady, specState.hasClarifyRecord(), specState.planReady)
 	modelConfigured := s.WorkerModel != nil
 	modelName := ""
@@ -368,6 +381,8 @@ func (s *Server) buildItemGuidance(r *http.Request, ledger *itemStatusLedger, it
 		ReviewVerdict:         reviewVerdict,
 		ReviewSummary:         reviewSummary,
 		ReviewStale:           reviewStale,
+		ReviewRunning:         reviewRunning,
+		ReviewStage:           reviewStage,
 		ReworkCount:           reworkCount,
 		ReworkReason:          reworkReason,
 		ReworkRunning:         reworkRunning,
@@ -1482,13 +1497,17 @@ func (s *Server) runAIReview(r *http.Request, c reqCtx, ledger *itemStatusLedger
 	if s.WorkerModel == nil {
 		return http.StatusServiceUnavailable, fmt.Errorf("尚未配置大模型（需设置 I3_AGENT_API_KEY_FILE），无法执行 AI 代码评审")
 	}
+	s.setReviewStage(c.PBC, c.ItemID, "正在启动 AI 代码评审，准备源码符号大纲与测试证据…")
+	defer s.clearReviewStage(c.PBC, c.ItemID)
 	stack := unitStackFromView(ledger.view, it)
 	prompt := s.buildItemCodeReviewContext(ledger, it)
 	var files map[string]string
 	if codeVer, _, ok := reviewResolveCodeSnapshot(ledger.view); ok {
 		files = codeVer.Files
 	}
-	res, err := runAIReviewWithTools(r.Context(), s.WorkerModel, stack, aiReviewInstructionFor(stack), prompt, files, ledger.view.Test)
+	res, err := runAIReviewWithTools(r.Context(), s.WorkerModel, stack, aiReviewInstructionFor(stack), prompt, files, ledger.view.Test, func(step int, tools []string) {
+		s.setReviewStage(c.PBC, c.ItemID, formatReviewStepStage(step, tools))
+	})
 	if err != nil {
 		return http.StatusBadGateway, fmt.Errorf("调用模型执行代码评审失败：%v", err)
 	}
@@ -1545,16 +1564,20 @@ func (s *Server) writeAssistSnapshot(w http.ResponseWriter, r *http.Request, c r
 	if it == nil {
 		return fmt.Errorf("%w：%s", errNotFound, c.ItemID)
 	}
-	status := itemStatus(ledger, it, c)
-	guidance := s.buildItemGuidance(r, ledger, it, status)
+	eff := s.applyLiveReviewState(c.PBC, effectiveTaskItem(ledger.view, it))
+	reviewRunning, reviewStage := s.getReviewState(c.PBC, c.ItemID)
+	status := itemStatus(ledger, eff, c)
+	guidance := s.buildItemGuidance(r, ledger, eff, status)
 	notes := it.Notes
 	if notes == nil {
 		notes = []store.ItemNote{}
 	}
 	out := map[string]any{
-		"id":       c.ItemID,
-		"notes":    notes,
-		"guidance": guidance,
+		"id":            c.ItemID,
+		"notes":         notes,
+		"guidance":      guidance,
+		"reviewRunning": reviewRunning,
+		"reviewStage":   reviewStage,
 	}
 	for k, val := range extra {
 		out[k] = val

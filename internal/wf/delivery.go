@@ -90,16 +90,17 @@ func Delivery(ctx *workflow.WorkflowContext) (any, error) {
 		}
 	}
 
-	// 构建完成后、收口前执行可选 AI 代码评审：模型不可用或超时仅落系统告警 note，绝不阻断 ActVerified（#IL2326）。
+	// 构建完成后、收口前执行第 6/7 步「AI 代码评审」：模型不可用或超时仅落系统告警 note 并记为 skipped，绝不阻断 ActVerified（#IL2326 / #IL289Z）。
 	if in.RunSpecStages {
-		rv := StepInput{Input: in, Step: 4, OpID: opBase + "/spec/review"}
+		rv := StepInput{Input: in, Step: 5, OpID: opBase + "/spec/review"}
 		var rres StepResult
 		_ = ctx.CallActivity(ActSpecReview, workflow.WithActivityInput(rv)).Await(&rres)
 	}
 
-	// 收口：写「可以交付了」这条事实，工作项停在「打 tag」。
-	const stepVerify = 5
-	v := StepInput{Input: in, Step: stepVerify, OpID: op(stepVerify)}
+	// 收口：写「可以交付了」这条事实，工作项停在第 7/7 步「打 tag 进池」。
+	// OpID 沿用 op(5) 以兼容已发起历史实例的幂等重放。
+	const stepVerify = 6
+	v := StepInput{Input: in, Step: stepVerify, OpID: op(5)}
 	var vr StepResult
 	if err := ctx.CallActivity(ActVerified, workflow.WithActivityInput(v)).Await(&vr); err != nil {
 		if in.RepairStart != nil {

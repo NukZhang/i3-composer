@@ -710,14 +710,19 @@ func TestScaffoldVerifiedWaitsForTag(t *testing.T) {
 	}
 	it := v.Items[item]
 	// run 是 waiting：它跑完了，在等人打 tag，不能一直显示执行中。
-	// 当前步骤停在打 tag 那一步（下标 5）：构建那一步的完成事实晚于 item.verified 落账，
-	// 也只能把 Step 推到 n-1，不能再往上推成「已完成」。
-	if it.Run != "waiting" || it.Step != 5 {
-		t.Fatalf("脚手架五步跑完应等打 tag（run=waiting、step=5），实际 run=%s st=%s step=%d", it.Run, it.St, it.Step)
+	// 当前步骤停在打 tag 那一步（最后一步，7 步链表下标 6）：构建那一步的完成事实晚于 item.verified 落账，
+	// 也只能把 Step 保持在 n-1，不能回退或再往上推成「已完成」。
+	last := len(it.Steps) - 1
+	if it.Run != "waiting" || it.Step != last || last != 6 {
+		t.Fatalf("脚手架五步跑完应等打 tag（run=waiting、step=6），实际 run=%s st=%s step=%d steps=%d", it.Run, it.St, it.Step, len(it.Steps))
 	}
-	// 打标签本身还没做：第五步（下标 5）不能是 done，否则页面上会显示打完 tag 了。
-	if it.Steps[5].St == "done" {
-		t.Fatalf("还没打 tag，最后一步不应标完成：%+v", it.Steps[5])
+	// 无 review 报告的历史脚手架项，review 步平滑推导为 skipped。
+	if it.Steps[5].K != "review" || it.Steps[5].St != "skipped" {
+		t.Fatalf("无评审报告时 review 步应为 skipped：%+v", it.Steps[5])
+	}
+	// 打标签本身还没做：最后一步（tag）不能是 done，否则页面上会显示打完 tag 了。
+	if it.Steps[last].St == "done" {
+		t.Fatalf("还没打 tag，最后一步不应标完成：%+v", it.Steps[last])
 	}
 }
 
@@ -752,7 +757,7 @@ func TestScaffoldWaitingTagsOnlyMatchingCommit(t *testing.T) {
 		t.Fatalf("未打本次提交的 tag，工作项应绑定原提交并继续等待：%+v", got)
 	}
 	appendFact(FactTagCreated, map[string]string{"tag": "v1.0.1", "commit": version})
-	if got := project(); got.Run != "tagged" || got.Tag != "v1.0.1" || got.Steps[5].St != "done" {
+	if got := project(); got.Run != "tagged" || got.Tag != "v1.0.1" || got.Steps[len(got.Steps)-1].St != "done" {
 		t.Fatalf("打 tag 应完成本次工作项的人工闸：%+v", got)
 	}
 
@@ -764,7 +769,7 @@ func TestScaffoldWaitingTagsOnlyMatchingCommit(t *testing.T) {
 	tagFact.Hash = hashFact(*tagFact)
 	appendFact(FactItemWaiting, itemRef)
 	appendFact(FactItemVerified, map[string]string{"id": item, "version": version})
-	if got := project(); got.Run != "tagged" || got.Tag != "v1.0.1" || got.Steps[5].St != "done" || got.Steps[5].At != tagTime {
+	if got := project(); got.Run != "tagged" || got.Tag != "v1.0.1" || got.Steps[len(got.Steps)-1].St != "done" || got.Steps[len(got.Steps)-1].At != tagTime {
 		t.Fatalf("人工闸先落账时也应关联实际的 tag 与时间：%+v", got)
 	}
 	appendFact(FactItemWaiting, itemRef)
