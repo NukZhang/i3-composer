@@ -1351,3 +1351,210 @@ func TestAIReworkWorkspaceToolsAndRollbackGuards(t *testing.T) {
 		t.Fatal("revert_file 应删除本轮新建文件")
 	}
 }
+
+func TestAIReworkPreloadsBlockerCodeWindowsInInitialPrompt(t *testing.T) {
+	var jsLines []string
+	for i := 1; i <= 400; i++ {
+		switch i {
+		case 196:
+			jsLines = append(jsLines, "function loadReviews() { // target-196")
+		case 226:
+			jsLines = append(jsLines, "  return renderEmpty(state.items, state.libraryTotal); // target-226")
+		case 281:
+			jsLines = append(jsLines, "function renderEmpty(items, libraryTotal) { // target-281")
+		case 285:
+			jsLines = append(jsLines, "  if (items.length === 0) { return 'empty'; }")
+		case 292:
+			jsLines = append(jsLines, "} // target-292")
+		default:
+			jsLines = append(jsLines, fmt.Sprintf("// app line %03d", i))
+		}
+	}
+	appJS := strings.Join(jsLines, "\n") + "\n"
+
+	h := newHarness(t)
+	it := &store.Item{
+		ID: "US-09", PBC: "pbc-us09", Title: "列表空态区分全库为空与筛选无结果", Kind: "Story",
+		Notes: []store.ItemNote{{
+			Kind: "ai", Action: "ai_review",
+			Text: "结论：需修改\n<!-- i3-review-json {\"verdict\":\"changes_requested\",\"summary\":\"web/app.js 空态分支缺失\",\"blockers\":[{\"id\":\"B1\",\"file\":\"web/app.js\",\"symbol\":\"loadReviews\",\"lines\":\"L196-L226\",\"fix\":\"传入 libraryTotal\"},{\"id\":\"B2\",\"file\":\"web/app.js\",\"symbol\":\"renderEmpty\",\"lines\":\"L281-L292\",\"fix\":\"区分全库为空与筛选无结果\"}]} -->",
+		}},
+	}
+	ledger := &itemStatusLedger{
+		view: &store.View{
+			Items: map[string]*store.Item{"US-09": it},
+			Versions: map[domain.Artifact][]domain.Version{
+				domain.AD: {{T: domain.AD, V: "1.0.0", MD: "# AD\nGo 1.24 + web/app.js"}},
+			},
+		},
+	}
+	base := map[string]string{
+		"go.mod":     "module pbc-us09\n\ngo 1.24\n",
+		"main.go":    "package main\nfunc main() {}\n",
+		"web/app.js": appJS,
+	}
+	ws := reworkNewWorkspace(h.bff, "pbc-us09", "US-09", domain.KindPBC, unitStackGo, 1, base, nil)
+	prompt := h.bff.reworkBuildToolUserPrompt(ledger, it, ws, "")
+
+	for _, want := range []string{
+		"【当前工作区文件索引",
+		"- web/app.js (400 行)",
+		"【已预加载的阻塞项目标源码（可直接据此调用 edit_file）】",
+		"L0136: // app line 136",
+		"L0196: function loadReviews() { // target-196",
+		"L0226:   return renderEmpty(state.items, state.libraryTotal); // target-226",
+		"L0281: function renderEmpty(items, libraryTotal) { // target-281",
+		"L0292: } // target-292",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("初始整改提示词缺少预加载内容 %q，实际输出：\n%s", want, prompt)
+		}
+	}
+	// 重叠窗口（L136-L286 与 L221-L352）合并后，L0226 不应重复出现。
+	if strings.Count(prompt, "L0226: ") != 1 {
+		t.Fatalf("重叠行窗应合并去重，但 L0226 出现 %d 次", strings.Count(prompt, "L0226: "))
+	}
+	if reworkToolMaxSteps != 32 || reworkMaxReadLines != 400 {
+		t.Fatalf("期望 MaxSteps=32、MaxReadLines=400，实际 %d / %d", reworkToolMaxSteps, reworkMaxReadLines)
+	}
+	sys := reworkToolSystemInstruction(unitStackGo)
+	if !strings.Contains(sys, "最多用 2~4 步补充读文件") || !strings.Contains(sys, "并行发出多个") {
+		t.Fatalf("系统提示词缺少快读速改与并行工具引导：%s", sys)
+	}
+}
+
+func TestAIReworkPatchSeparatorSevenEqualsWithJSTripleEquals(t *testing.T) {
+	origJS := `function renderEmpty(items, libraryTotal) {
+  if (items.length === 0) {
+    return '<div>暂无数据</div>';
+  }
+  if (
+    libraryTotal
+    ===
+    0
+  ) {
+    return '<div>空库</div>';
+  }
+  return '';
+}
+`
+	baseFiles := map[string]string{
+		"go.mod":     "module pbc-js\n\ngo 1.24\n",
+		"web/app.js": origJS,
+	}
+
+	// 1) 首选 7 个等号 ======= 分隔符：SEARCH 块内既含 `items.length === 0` 又含独立行 `===`，均不得误切！
+	patchSeven := `===PATCH: web/app.js===
+<<<SEARCH
+  if (items.length === 0) {
+    return '<div>暂无数据</div>';
+  }
+  if (
+    libraryTotal
+    ===
+    0
+  ) {
+    return '<div>空库</div>';
+  }
+=======
+  if (libraryTotal === 0) {
+    return '<div>全库为空</div>';
+  }
+  if (items.length === 0) {
+    return '<div>筛选无结果</div>';
+  }
+>>>REPLACE
+===END_PATCH===
+`
+	parsed, err := reworkParseDualPatches(patchSeven)
+	if err != nil {
+		t.Fatalf("含 JS === 与 7 等号分隔符的 PATCH 解析失败：%v", err)
+	}
+	applied, paths, err := reworkApplyPatchBlocks(unitStackGo, baseFiles, baseFiles, parsed)
+	if err != nil {
+		t.Fatalf("应用 7 等号 PATCH 失败：%v", err)
+	}
+	if len(paths) != 1 || paths[0] != "web/app.js" {
+		t.Fatalf("期望修改 web/app.js，实际 %v", paths)
+	}
+	if !strings.Contains(applied["web/app.js"], "全库为空") || !strings.Contains(applied["web/app.js"], "筛选无结果") {
+		t.Fatalf("替换后 web/app.js 内容不符合预期：\n%s", applied["web/app.js"])
+	}
+
+	// 2) 兼容旧格式独立行 === 分隔符：块内含行内 `items.length === 0` 同样不得误切！
+	patchLegacy := `===PATCH: web/app.js===
+<<<SEARCH
+  if (items.length === 0) {
+    return '<div>暂无数据</div>';
+  }
+===
+  if (items.length === 0) {
+    return '<div>筛选无结果</div>';
+  }
+>>>REPLACE
+===END_PATCH===
+`
+	parsedLegacy, err := reworkParseDualPatches(patchLegacy)
+	if err != nil {
+		t.Fatalf("含行内 JS === 的旧格式 PATCH 解析失败：%v", err)
+	}
+	appliedLegacy, _, err := reworkApplyPatchBlocks(unitStackGo, baseFiles, baseFiles, parsedLegacy)
+	if err != nil {
+		t.Fatalf("应用旧格式 PATCH 失败：%v", err)
+	}
+	if !strings.Contains(appliedLegacy["web/app.js"], "筛选无结果") {
+		t.Fatalf("旧格式 PATCH 未生效：\n%s", appliedLegacy["web/app.js"])
+	}
+}
+
+func TestAIReworkStepHintWhenReadOnlyTooLongOrNearLimit(t *testing.T) {
+	prevTestHook := reworkPipeTestHook
+	t.Cleanup(func() { reworkPipeTestHook = prevTestHook })
+	reworkPipeTestHook = func(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string, execPlan *domain.ExecutionPlan) (wf.TestOut, error) {
+		return wf.TestOut{Pass: 1, Total: 1}, nil
+	}
+
+	base := map[string]string{
+		"go.mod":     "module pbc-hint\n\ngo 1.24\n",
+		"web/app.js": "function renderEmpty() {\n  return 'old';\n}\n",
+	}
+	ws := reworkNewWorkspace(nil, "pbc-hint", "US-09", domain.KindPBC, unitStackGo, 1, base, nil)
+
+	// 第 5 步尚未达到提醒阈值：无 hint
+	ws.currentStep = 5
+	out5, err := ws.dispatchTool(t.Context(), agentexec.ToolCall{Name: "read_file_lines", Arguments: `{"path":"web/app.js","start_line":1,"end_line":10}`})
+	if err != nil || strings.Contains(out5, `"hint"`) {
+		t.Fatalf("第 5 步不应附带 hint：err=%v out=%s", err, out5)
+	}
+
+	// 第 6 步且仍未修改任何文件：必须附带只读空转提醒 hint
+	ws.currentStep = 6
+	out6, err := ws.dispatchTool(t.Context(), agentexec.ToolCall{Name: "read_file_lines", Arguments: `{"path":"web/app.js","start_line":1,"end_line":10}`})
+	if err != nil || !strings.Contains(out6, "尚未修改任何文件，请立即调用 edit_file 修复 blocker") {
+		t.Fatalf("第 6 步未编辑时应附带步数提醒 hint：err=%v out=%s", err, out6)
+	}
+
+	// 执行一次 edit_file 后不再出现只读提醒
+	ws.currentStep = 7
+	out7, err := ws.dispatchTool(t.Context(), agentexec.ToolCall{
+		Name:      "edit_file",
+		Arguments: `{"path":"web/app.js","old_string":"return 'old';","new_string":"return 'new';"}`,
+	})
+	if err != nil || strings.Contains(out7, `"hint"`) {
+		t.Fatalf("已修改文件后第 7 步不应出现 hint：err=%v out=%s", err, out7)
+	}
+
+	// 第 24 步仍未通过测试：提示尽快调用 run_tests
+	ws.currentStep = 24
+	out24, err := ws.dispatchTool(t.Context(), agentexec.ToolCall{Name: "read_file_lines", Arguments: `{"path":"web/app.js","start_line":1,"end_line":10}`})
+	if err != nil || !strings.Contains(out24, "剩余步数不多，请尽快调用 run_tests 验证当前修改") {
+		t.Fatalf("第 24 步未测通过时应附带 run_tests 提醒 hint：err=%v out=%s", err, out24)
+	}
+
+	// 调用 run_tests 绿灯后，第 25 步不再提醒
+	ws.currentStep = 25
+	out25, err := ws.dispatchTool(t.Context(), agentexec.ToolCall{Name: "run_tests", Arguments: `{}`})
+	if err != nil || strings.Contains(out25, `"hint"`) {
+		t.Fatalf("测试通过后不应再附带 hint：err=%v out=%s", err, out25)
+	}
+}

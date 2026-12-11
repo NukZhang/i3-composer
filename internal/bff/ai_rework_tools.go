@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/zhangkun/i3-composer/internal/agentexec"
@@ -22,12 +24,19 @@ import (
 // 所有新增类型、变量与函数统一以 rework 为前缀，避免与包内并行模块命名冲突。
 
 const (
-	reworkToolMaxSteps       = 14
-	reworkToolMaxTokens      = 8192
-	reworkMaxReadLines       = 250
-	reworkMaxSearchMatches   = 40
-	reworkSearchLineMaxRunes = 240
+	reworkToolMaxSteps           = 32
+	reworkToolMaxTokens          = 8192
+	reworkMaxReadLines           = 400
+	reworkMaxSearchMatches       = 40
+	reworkSearchLineMaxRunes     = 240
+	reworkPreloadExpandLines     = 60
+	reworkPreloadMaxLinesPerFile = 260
+	reworkPreloadMaxRunes        = 18000
+	reworkStepHintReadOnlyAt     = 6
+	reworkStepHintRunTestsAt     = 24
 )
+
+var reworkBlockerLineRangeRe = regexp.MustCompile(`(?i)L?(\d+)(?:\s*[-–~]\s*L?(\d+))?`)
 
 // reworkPipeTestHook 仅供单测替换沙箱测试执行器；生产环境恒为 nil，直接调用 s.Pipe.Test。
 var reworkPipeTestHook func(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string, execPlan *domain.ExecutionPlan) (wf.TestOut, error)
@@ -62,6 +71,7 @@ type reworkWorkspace struct {
 	workingFiles       map[string]string
 	touchedFiles       map[string]bool
 	protectedFiles     map[string]bool
+	currentStep        int
 	testRuns           int
 	lastTestPassed     bool
 	dirtySinceLastTest bool
@@ -147,11 +157,11 @@ func reworkToolDefs() []agentexec.ToolDef {
 		},
 		{
 			Name:        "read_file_lines",
-			Description: "按行号区间读取目标文件源码（带 L0001: 行号前缀，单次上限 250 行）。修改任何文件前请先调用本工具确认真实代码行。",
+			Description: "按行号区间读取目标文件源码（带 L0001: 行号前缀，单次上限 400 行）。阻塞项附近代码已预加载，仅在需要补充上下文时调用本工具。",
 			Parameters: obj(map[string]any{
 				"path":       strProp("文件相对路径"),
 				"start_line": intProp("起始行号（1-based，默认 1）"),
-				"end_line":   intProp("结束行号（含，单次最多读取 250 行）"),
+				"end_line":   intProp("结束行号（含，单次最多读取 400 行）"),
 			}, "path"),
 		},
 		{
@@ -186,11 +196,33 @@ func reworkToolDefs() []agentexec.ToolDef {
 	}
 }
 
+func (ws *reworkWorkspace) attachStepHint(rawJSON string) string {
+	var hint string
+	switch {
+	case ws.currentStep >= reworkStepHintReadOnlyAt && len(ws.touchedFiles) == 0:
+		hint = "你已执行多步只读操作且尚未修改任何文件，请立即调用 edit_file 修复 blocker，避免耗尽步数"
+	case ws.currentStep >= reworkStepHintRunTestsAt && !ws.lastTestPassed:
+		hint = "剩余步数不多，请尽快调用 run_tests 验证当前修改"
+	default:
+		return rawJSON
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(rawJSON), &payload); err != nil || payload == nil {
+		return rawJSON
+	}
+	payload["hint"] = hint
+	return reworkMarshalJSON(payload)
+}
+
 func (ws *reworkWorkspace) dispatchTool(ctx context.Context, call agentexec.ToolCall) (string, error) {
 	args := strings.TrimSpace(call.Arguments)
 	if args == "" {
 		args = "{}"
 	}
+	var (
+		out string
+		err error
+	)
 	switch call.Name {
 	case "list_files":
 		var in struct {
@@ -199,7 +231,7 @@ func (ws *reworkWorkspace) dispatchTool(ctx context.Context, call agentexec.Tool
 		if err := json.Unmarshal([]byte(args), &in); err != nil {
 			return "", fmt.Errorf("解析 list_files 参数失败：%v", err)
 		}
-		return ws.toolListFiles(in.Prefix), nil
+		out = ws.toolListFiles(in.Prefix)
 
 	case "search_code":
 		var in struct {
@@ -209,7 +241,7 @@ func (ws *reworkWorkspace) dispatchTool(ctx context.Context, call agentexec.Tool
 		if err := json.Unmarshal([]byte(args), &in); err != nil {
 			return "", fmt.Errorf("解析 search_code 参数失败：%v", err)
 		}
-		return ws.toolSearchCode(in.Query, in.PathPrefix)
+		out, err = ws.toolSearchCode(in.Query, in.PathPrefix)
 
 	case "read_file_lines":
 		var in struct {
@@ -220,7 +252,7 @@ func (ws *reworkWorkspace) dispatchTool(ctx context.Context, call agentexec.Tool
 		if err := json.Unmarshal([]byte(args), &in); err != nil {
 			return "", fmt.Errorf("解析 read_file_lines 参数失败：%v", err)
 		}
-		return ws.toolReadFileLines(in.Path, in.StartLine, in.EndLine)
+		out, err = ws.toolReadFileLines(in.Path, in.StartLine, in.EndLine)
 
 	case "edit_file":
 		var in struct {
@@ -231,7 +263,7 @@ func (ws *reworkWorkspace) dispatchTool(ctx context.Context, call agentexec.Tool
 		if err := json.Unmarshal([]byte(args), &in); err != nil {
 			return "", fmt.Errorf("解析 edit_file 参数失败：%v", err)
 		}
-		return ws.toolEditFile(in.Path, in.OldString, in.NewString)
+		out, err = ws.toolEditFile(in.Path, in.OldString, in.NewString)
 
 	case "write_file":
 		var in struct {
@@ -241,7 +273,7 @@ func (ws *reworkWorkspace) dispatchTool(ctx context.Context, call agentexec.Tool
 		if err := json.Unmarshal([]byte(args), &in); err != nil {
 			return "", fmt.Errorf("解析 write_file 参数失败：%v", err)
 		}
-		return ws.toolWriteFile(in.Path, in.Content)
+		out, err = ws.toolWriteFile(in.Path, in.Content)
 
 	case "revert_file":
 		var in struct {
@@ -250,14 +282,18 @@ func (ws *reworkWorkspace) dispatchTool(ctx context.Context, call agentexec.Tool
 		if err := json.Unmarshal([]byte(args), &in); err != nil {
 			return "", fmt.Errorf("解析 revert_file 参数失败：%v", err)
 		}
-		return ws.toolRevertFile(in.Path)
+		out, err = ws.toolRevertFile(in.Path)
 
 	case "run_tests":
-		return ws.toolRunTests(ctx)
+		out, err = ws.toolRunTests(ctx)
 
 	default:
 		return "", fmt.Errorf("未知工具 %q", call.Name)
 	}
+	if err != nil {
+		return "", err
+	}
+	return ws.attachStepHint(out), nil
 }
 
 func (ws *reworkWorkspace) toolListFiles(prefix string) string {
@@ -595,28 +631,176 @@ func reworkToolSystemInstruction(stack string) string {
 - 同步补充或更新 *_test.go 单元测试覆盖修复点与异常边界，确保 go test ./... 全部绿灯。`
 	}
 
-	return `你是 i3 交付工作台的 AI 研发自愈工程师（Tool Calling 局部精准编辑模式）。你拥有直接操作隔离内存工作区的受控工具，请严格按四步闭环修复 AI 代码评审指出的阻塞缺陷：
+	return `你是 i3 交付工作台的 AI 研发自愈工程师（Tool Calling 局部精准编辑模式）。你拥有直接操作隔离内存工作区的受控工具，请严格按四步闭环高效修复 AI 代码评审指出的阻塞缺陷：
 
 必须严格遵守以下执行纪律：
-1. **① 先定位再动手**：严格依据下方评审阻塞项，先用 read_file_lines / search_code / list_files 查看目标文件与上下文真实代码行，严禁凭猜测盲改；只聚焦阻塞项，忽略非阻塞建议与无关文件。
+1. **① 快读速改（严禁长时间只读空转）**：阻塞项涉及的目标代码行与完整工作区文件清单已预加载在下方【已预加载的阻塞项目标源码】，**最多用 2~4 步补充读文件，随后必须立即调用 edit_file 逐项修复所有 blocker**，严禁连续只读不改耗尽步数；支持单步并行发出多个 read_file_lines 或 edit_file 调用；只聚焦阻塞项，忽略非阻塞建议与无关文件。
 2. **② 局部精准编辑（禁止整文件重写）**：修改已有代码文件时**必须使用 edit_file** 做最小范围的精确唯一替换；仅在新建文件或覆写极小新文件时使用 write_file（大文件覆写若行数骤降超过 40% 会被防缩水护栏拦截）。
-3. **③ 真跑测试并自愈**：每次完成编辑后**必须调用 run_tests** 在真实沙箱编译并运行全部测试；若 ok=false，请严格依据 errorLines 中的精确 file:line:col 编译器报错与断言失败行立即调用 read_file_lines + edit_file 定点修复，若某文件改坏可随时调用 revert_file 安全回滚。
+3. **③ 改完立即真测自愈**：每次完成编辑后**必须立即调用 run_tests** 在真实沙箱编译并运行全部测试；若 ok=false，请严格依据 errorLines 中的精确 file:line:col 编译器报错与断言失败行立即调用 edit_file 定点修复，若某文件改坏可随时调用 revert_file 安全回滚。
 4. **④ 绿灯后才结束**：严禁在未调用 run_tests 或 run_tests 返回 ok=false 时口头声称「已修复/测试通过」；只有当 run_tests 返回 ok=true 后才结束工具调用，并用简洁中文总结改动的文件与验证结果。
 
 ` + stackRules
 }
 
+type reworkLineSpan struct {
+	start int
+	end   int
+}
+
+// reworkParseBlockerLineSpans 解析评审 blocker.Lines 字段中的单行（L123 / 123）或行区间（L281-L292 / 196-226）。
+func reworkParseBlockerLineSpans(raw string) []reworkLineSpan {
+	matches := reworkBlockerLineRangeRe.FindAllStringSubmatch(raw, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	spans := make([]reworkLineSpan, 0, len(matches))
+	for _, m := range matches {
+		s, err1 := strconv.Atoi(m[1])
+		if err1 != nil || s <= 0 {
+			continue
+		}
+		e := s
+		if m[2] != "" {
+			if parsedEnd, err2 := strconv.Atoi(m[2]); err2 == nil && parsedEnd > 0 {
+				e = parsedEnd
+			}
+		}
+		if e < s {
+			s, e = e, s
+		}
+		spans = append(spans, reworkLineSpan{start: s, end: e})
+	}
+	return spans
+}
+
+// reworkBuildPreloadedBlockerCode 根据结构化评审 blockers 自动预加载目标文件行号前后各 60 行源码窗口，
+// 合并重叠区间并受单文件 260 行与总计 18000 runes 预算约束，避免 Agent 浪费前期步数反复只读（#IL286Z）。
+func reworkBuildPreloadedBlockerCode(reviewText string, workingFiles map[string]string) string {
+	st := domain.ParseAIReviewStructured(reviewText)
+	if len(st.Blockers) == 0 || len(workingFiles) == 0 {
+		return ""
+	}
+	var fileOrder []string
+	spansByFile := map[string][]reworkLineSpan{}
+	for _, bk := range st.Blockers {
+		clean, err := reworkCleanPath(bk.File)
+		if err != nil {
+			continue
+		}
+		content, ok := workingFiles[clean]
+		if !ok || strings.TrimSpace(content) == "" {
+			continue
+		}
+		total := reworkCountLines(content)
+		if total == 0 {
+			continue
+		}
+		rawSpans := reworkParseBlockerLineSpans(bk.Lines)
+		if len(rawSpans) == 0 && strings.TrimSpace(bk.Symbol) != "" {
+			// 未标行号时尝试按符号名反查首次出现行，避免预加载落空。
+			if locs := reworkFindNearbyLines(content, bk.Symbol, 2); len(locs) > 0 {
+				for _, ln := range locs {
+					rawSpans = append(rawSpans, reworkLineSpan{start: ln, end: ln})
+				}
+			}
+		}
+		if len(rawSpans) == 0 {
+			rawSpans = []reworkLineSpan{{start: 1, end: min(total, 120)}}
+		}
+		if _, exists := spansByFile[clean]; !exists {
+			fileOrder = append(fileOrder, clean)
+		}
+		for _, sp := range rawSpans {
+			s := max(1, sp.start-reworkPreloadExpandLines)
+			e := min(total, sp.end+reworkPreloadExpandLines)
+			if s <= e {
+				spansByFile[clean] = append(spansByFile[clean], reworkLineSpan{start: s, end: e})
+			}
+		}
+	}
+	if len(fileOrder) == 0 {
+		return ""
+	}
+
+	var b strings.Builder
+	b.WriteString("\n【已预加载的阻塞项目标源码（可直接据此调用 edit_file）】\n")
+	budget := reworkPreloadMaxRunes
+	writtenAny := false
+	for _, p := range fileOrder {
+		if budget <= 200 {
+			break
+		}
+		lines := reworkSplitLines(workingFiles[p])
+		total := len(lines)
+		if total == 0 {
+			continue
+		}
+		spans := spansByFile[p]
+		slices.SortFunc(spans, func(a, b reworkLineSpan) int {
+			if a.start != b.start {
+				return a.start - b.start
+			}
+			return a.end - b.end
+		})
+		merged := make([]reworkLineSpan, 0, len(spans))
+		for _, sp := range spans {
+			if len(merged) == 0 || sp.start > merged[len(merged)-1].end+1 {
+				merged = append(merged, sp)
+			} else if sp.end > merged[len(merged)-1].end {
+				merged[len(merged)-1].end = sp.end
+			}
+		}
+
+		// 单文件预加载上限 260 行。
+		fileLineBudget := reworkPreloadMaxLinesPerFile
+		var fileSection strings.Builder
+		for _, sp := range merged {
+			if fileLineBudget <= 0 || budget <= 120 {
+				break
+			}
+			end := sp.end
+			if end-sp.start+1 > fileLineBudget {
+				end = sp.start + fileLineBudget - 1
+			}
+			header := fmt.Sprintf("--- %s（共 %d 行，预加载 L%d-L%d）---\n", p, total, sp.start, end)
+			var chunk strings.Builder
+			chunk.WriteString(header)
+			for ln := sp.start; ln <= end; ln++ {
+				fmt.Fprintf(&chunk, "L%04d: %s\n", ln, lines[ln-1])
+			}
+			seg := chunk.String()
+			segRunes := len([]rune(seg))
+			if segRunes > budget {
+				seg = truncateRunes(seg, budget) + "\n"
+				segRunes = budget
+			}
+			fileSection.WriteString(seg)
+			budget -= segRunes
+			fileLineBudget -= (end - sp.start + 1)
+		}
+		if fileSection.Len() > 0 {
+			b.WriteString(fileSection.String())
+			writtenAny = true
+		}
+	}
+	if !writtenAny {
+		return ""
+	}
+	return b.String()
+}
+
 func (s *Server) reworkBuildToolUserPrompt(ledger *itemStatusLedger, it *store.Item, ws *reworkWorkspace, userInstructions string) string {
 	var b strings.Builder
 	b.WriteString(s.buildItemPromptContext(ledger, it))
-	b.WriteString(reworkFormatReviewBlockers(reworkLatestAIReviewText(it), false))
+	reviewText := reworkLatestAIReviewText(it)
+	b.WriteString(reworkFormatReviewBlockers(reviewText, false))
 	if strings.TrimSpace(userInstructions) != "" {
 		b.WriteString("\n【用户/评审人额外整改要求】\n")
 		b.WriteString(truncateRunes(userInstructions, 600))
 		b.WriteString("\n")
 	}
 	paths := slices.Sorted(maps.Keys(ws.workingFiles))
-	b.WriteString("\n【当前工作区文件索引】\n")
+	b.WriteString("\n【当前工作区文件索引（完整路径与行数，无需先调 list_files）】\n")
 	fmt.Fprintf(&b, "识别工程技术栈：%s\n文件总数：%d\n", ws.stack, len(paths))
 	for _, p := range paths {
 		if isReviewNoiseFile(p) {
@@ -628,7 +812,10 @@ func (s *Server) reworkBuildToolUserPrompt(ledger *itemStatusLedger, it *store.I
 		}
 		fmt.Fprintf(&b, "- %s (%d 行)%s\n", p, reworkCountLines(ws.workingFiles[p]), tag)
 	}
-	b.WriteString("\n请立即开始：① 用 read_file_lines / search_code 定位阻塞点 → ② 用 edit_file 局部精准修改 → ③ 调用 run_tests 直到 ok=true。\n")
+	if preloaded := reworkBuildPreloadedBlockerCode(reviewText, ws.workingFiles); preloaded != "" {
+		b.WriteString(preloaded)
+	}
+	b.WriteString("\n请立即开始：① 对照上方已预加载的目标源码（最多补充 2~4 步 read_file_lines）→ ② 立即调用 edit_file 逐项修复 blocker → ③ 调用 run_tests 直到 ok=true。\n")
 	return b.String()
 }
 
@@ -671,6 +858,7 @@ func (s *Server) reworkRunAgentRound(
 		MaxSteps:     reworkToolMaxSteps,
 		MaxTokens:    reworkToolMaxTokens,
 		OnStep: func(step int, toolNames []string) {
+			ws.currentStep = step
 			s.setReworkStage(unit.ID, it.ID, fmt.Sprintf("第 %d/%d 轮：AI 研发 Agent 第 %d 步（%s）…",
 				round, maxAutoReworkRounds, step, strings.Join(toolNames, ", ")))
 		},

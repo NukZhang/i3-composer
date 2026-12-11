@@ -177,29 +177,29 @@ func reworkFormatLineNums(nums []int) string {
 	return strings.Join(parts, "、")
 }
 
-// reworkParsePatchBlocks 解析 ===PATCH: path=== 区块中的 1..N 个 <<<SEARCH / === / >>>REPLACE 局部替换块。
+// reworkParsePatchBlocks 解析 ===PATCH: path=== 区块中的 1..N 个 <<<SEARCH / ======= / >>>REPLACE 局部替换块（#IL286Z）。
+// 优先按独立整行 "======="（7 个等号，永不与 JS === 冲突）切分；仅当块内不存在独立行 "=======" 时兼容独立行 "==="。
 func reworkParsePatchBlocks(raw string) (map[string][]reworkSearchReplace, error) {
 	norm := strings.ReplaceAll(raw, "\r\n", "\n")
 	lines := strings.Split(norm, "\n")
 
 	out := map[string][]reworkSearchReplace{}
 	var (
-		inPatch    bool
-		curPath    string
-		curHunks   []reworkSearchReplace
-		state      int // 0=idle 1=in_search 2=in_replace
-		searchBuf  []string
-		replaceBuf []string
+		inPatch  bool
+		curPath  string
+		curHunks []reworkSearchReplace
+		inHunk   bool
+		hunkBuf  []string
 	)
 	flushPatch := func() error {
 		if !inPatch {
 			return nil
 		}
-		if state != 0 {
-			return fmt.Errorf("局部补丁 %s 中的 <<<SEARCH / === / >>>REPLACE 块未正确闭合", curPath)
+		if inHunk {
+			return fmt.Errorf("局部补丁 %s 中的 <<<SEARCH / ======= / >>>REPLACE 块未正确闭合", curPath)
 		}
 		if len(curHunks) == 0 {
-			return fmt.Errorf("局部补丁 %s 未包含有效的 <<<SEARCH / === / >>>REPLACE 替换块", curPath)
+			return fmt.Errorf("局部补丁 %s 未包含有效的 <<<SEARCH / ======= / >>>REPLACE 替换块", curPath)
 		}
 		out[curPath] = append(out[curPath], curHunks...)
 		inPatch = false
@@ -208,9 +208,38 @@ func reworkParsePatchBlocks(raw string) (map[string][]reworkSearchReplace, error
 		return nil
 	}
 
+	splitHunk := func(buf []string) (string, string, error) {
+		sepIdx := -1
+		// 1) 首选严格匹配独立整行 "======="（7 个等号）。
+		for i, ln := range buf {
+			if strings.TrimSpace(ln) == "=======" {
+				sepIdx = i
+				break
+			}
+		}
+		// 2) 仅当块内不存在独立行 "=======" 时兼容旧格式独立整行 "==="，避免误切 JS 的 items.length === 0。
+		if sepIdx < 0 {
+			for i, ln := range buf {
+				if strings.TrimSpace(ln) == "===" {
+					sepIdx = i
+					break
+				}
+			}
+		}
+		if sepIdx < 0 {
+			return "", "", fmt.Errorf("局部补丁 %s 中的 <<<SEARCH / ======= / >>>REPLACE 块缺少独立分隔行 =======", curPath)
+		}
+		searchText := strings.Join(buf[:sepIdx], "\n")
+		replaceText := strings.Join(buf[sepIdx+1:], "\n")
+		if strings.TrimSpace(searchText) == "" {
+			return "", "", fmt.Errorf("局部补丁 %s 存在空的 <<<SEARCH 匹配段", curPath)
+		}
+		return searchText, replaceText, nil
+	}
+
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		if m := reworkPatchHeaderRe.FindStringSubmatch(trimmed); len(m) == 2 && state == 0 {
+		if m := reworkPatchHeaderRe.FindStringSubmatch(trimmed); len(m) == 2 && !inHunk {
 			if err := flushPatch(); err != nil {
 				return nil, err
 			}
@@ -226,42 +255,32 @@ func reworkParsePatchBlocks(raw string) (map[string][]reworkSearchReplace, error
 		if !inPatch {
 			continue
 		}
-		if state == 0 && (trimmed == "===END_PATCH===" || reworkFileHeaderRe.MatchString(trimmed)) {
+		if !inHunk && (trimmed == "===END_PATCH===" || reworkFileHeaderRe.MatchString(trimmed)) {
 			if err := flushPatch(); err != nil {
 				return nil, err
 			}
 			continue
 		}
-		switch state {
-		case 0:
+		if !inHunk {
 			if trimmed == "<<<SEARCH" {
-				state = 1
-				searchBuf = nil
-				replaceBuf = nil
+				inHunk = true
+				hunkBuf = nil
 			}
-		case 1:
-			if trimmed == "===" {
-				state = 2
-			} else {
-				searchBuf = append(searchBuf, line)
+			continue
+		}
+		if trimmed == ">>>REPLACE" {
+			searchText, replaceText, err := splitHunk(hunkBuf)
+			if err != nil {
+				return nil, err
 			}
-		case 2:
-			if trimmed == ">>>REPLACE" {
-				searchText := strings.Join(searchBuf, "\n")
-				replaceText := strings.Join(replaceBuf, "\n")
-				if strings.TrimSpace(searchText) == "" {
-					return nil, fmt.Errorf("局部补丁 %s 存在空的 <<<SEARCH 匹配段", curPath)
-				}
-				curHunks = append(curHunks, reworkSearchReplace{
-					Search:  searchText,
-					Replace: replaceText,
-				})
-				state = 0
-				searchBuf = nil
-				replaceBuf = nil
-			} else {
-				replaceBuf = append(replaceBuf, line)
-			}
+			curHunks = append(curHunks, reworkSearchReplace{
+				Search:  searchText,
+				Replace: replaceText,
+			})
+			inHunk = false
+			hunkBuf = nil
+		} else {
+			hunkBuf = append(hunkBuf, line)
 		}
 	}
 	if err := flushPatch(); err != nil {
