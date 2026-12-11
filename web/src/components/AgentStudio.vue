@@ -381,7 +381,7 @@ const curAssembly = computed(() => {
               </div>
               <!-- 一篇没载入时按服务端算出的 note 归因，别写死「没召回」：
                    query 为空是「没读到输入」，读了没命中才是「没召回」，两种修法不同。 -->
-              <div v-else class="small" style="color: var(--warn); margin-top: 4px">
+              <div v-else class="small" style="color:var(--warn-2); margin-top: 4px">
                 {{ curAssembly.note || '这一轮一篇都没载入' }}
               </div>
               <div class="small muted" style="margin-top: 4px">
@@ -478,7 +478,7 @@ const curAssembly = computed(() => {
                 <span :class="{ 'is-blocked': n.blocked && n.blocked.length }">{{ n.n }} <b>{{ msText(n.ms) }}</b></span><i v-if="i < trialNodes.length - 1">→</i>
               </template>
             </div>
-            <div v-if="trialBlocked.length" class="small" style="margin-top: 6px; color: var(--err)">
+            <div v-if="trialBlocked.length" class="small" style="margin-top: 6px; color:var(--err-2)">
               工具白名单拒了 {{ trialBlocked.length }} 步（这些工具没有真的被调用，只是流程继续往下走了）：
               <template v-for="(n, i) in trialBlocked" :key="'b' + n.id">
                 <span>{{ n.n }}：{{ (n.blocked || []).join('；') }}</span><i v-if="i < trialBlocked.length - 1"> · </i>
@@ -529,7 +529,7 @@ const curAssembly = computed(() => {
       <div class="ch"><span v-html="icon('lock')" /><h3>工具权限</h3><span class="spacer" />
         <span class="small muted">白名单之外一律拒绝，不做「灵活处理」</span>
       </div>
-      <div v-if="outside.length" class="small" style="margin: 0 0 8px; padding: 7px 9px; border-radius: 7px; background: var(--bg-err-soft3); border: 1px solid var(--line-err3); color: var(--err); line-height: 1.7">
+      <div v-if="outside.length" class="small" style="margin: 0 0 8px; padding: 7px 9px; border-radius: 7px; background: var(--bg-err-soft3); border: 1px solid var(--line-err3); color:var(--err-2); line-height: 1.7">
         编排用了名单外的工具：<template v-for="(o, i) in outside" :key="o.tool"><b>{{ o.tool }}</b> 在 {{ o.nodes.join(' / ') }}<i v-if="i < outside.length - 1">；</i></template>
         ——试跑会拒这些节点，这条闸也红。
       </div>
@@ -542,7 +542,7 @@ const curAssembly = computed(() => {
             <td><span class="tag" :class="approvalCls(u.tool)" style="font-size: 9px">{{ approvalText(u.tool) }}</span></td>
             <td class="small muted">
               <span v-if="u.wired">接到 {{ u.nodes.join(' / ') }}</span>
-              <span v-else style="color: var(--warn)">白名单给了，流程里没接线</span>
+              <span v-else style="color:var(--warn-2)">白名单给了，流程里没接线</span>
             </td>
           </tr>
         </tbody>

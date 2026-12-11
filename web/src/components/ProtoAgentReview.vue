@@ -89,7 +89,7 @@ function lvCls(l) {
           <div class="row" style="gap: 7px; margin-top: 11px">
             <button class="btn small primary">接受判定</button>
             <button class="btn small">推翻并标注</button>
-            <button class="btn small" style="color: var(--err)">转人工复核</button>
+            <button class="btn small" style="color:var(--err-2)">转人工复核</button>
             <span class="small muted" style="margin-left: auto; align-self: center">Agent 只判不罚，处罚由人决定</span>
           </div>
         </div>

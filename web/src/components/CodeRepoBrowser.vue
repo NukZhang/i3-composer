@@ -722,13 +722,13 @@ const pipelineSteps = computed(() => {
 .gl-pipe-pill.done {
   border-color: var(--line-ok);
   background: var(--bg-ok-soft);
-  color: var(--ok);
+  color:var(--ok-tx);
 }
 
 .gl-pipe-pill.doing {
   border-color: var(--line-warn);
   background: var(--bg-warn-soft);
-  color: var(--warn);
+  color:var(--warn-2);
 }
 
 .gl-pipe-dot {
@@ -872,7 +872,7 @@ const pipelineSteps = computed(() => {
 
 .gl-action-btn.danger:hover:not(:disabled) {
   border-color: var(--line-err);
-  color: var(--err);
+  color:var(--err-2);
 }
 
 .gl-action-btn:disabled {
@@ -921,7 +921,7 @@ const pipelineSteps = computed(() => {
 }
 
 .gl-markdown :deep(.md-mermaid-head.error) {
-  color: var(--warn);
+  color:var(--warn-2);
   background: color-mix(in srgb, var(--warn) 8%, var(--bg-panel));
 }
 

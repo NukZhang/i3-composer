@@ -103,7 +103,7 @@ onUnmounted(() => { /* 无需清理：监听随组件销毁 */ });
   </div>
 
   <div v-if="!S.pbcId" class="small muted" style="padding: 8px">还没有交付单元。</div>
-  <div v-else-if="err" class="small" style="padding: 8px; color: var(--err)">读不到轨迹：{{ err }}</div>
+  <div v-else-if="err" class="small" style="padding: 8px; color:var(--err-2)">读不到轨迹：{{ err }}</div>
   <div v-else-if="!stations.length" class="small muted" style="padding: 8px">
     这个单元的账本里还没有可画成站点的动作（发起、提交、测试、验收、缺陷、发布……）。
   </div>

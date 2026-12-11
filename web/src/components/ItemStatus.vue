@@ -80,15 +80,15 @@ function actionDisabled(action) {
 <style scoped>
 .item-status { padding: 11px 13px; }
 .status-head { gap: 10px; align-items: center; margin-top: 4px; }
-.status-reason { color: var(--err); margin: 4px 0; overflow-wrap: anywhere; }
+.status-reason { color:var(--err-2); margin: 4px 0; overflow-wrap: anywhere; }
 .status-actions { gap: 8px; align-items: center; margin: 6px 0; }
 .status-steps { list-style: none; margin: 8px 0 0; padding: 0; }
 .status-step { display: flex; gap: 8px; align-items: center; padding: 3px 0; font-size: 12px; color: var(--tx-9); }
 .status-step .dot { width: 14px; text-align: center; color: var(--tx-11); }
-.status-step.done { color: var(--ok); }
+.status-step.done { color:var(--ok-tx); }
 .status-step.doing { color: var(--info); }
-.status-step.blocked { color: var(--err); }
-.status-step.stopped { color: var(--warn); }
+.status-step.blocked { color:var(--err-2); }
+.status-step.stopped { color:var(--warn-2); }
 .status-step.node { font-weight: 600; }
 .step-node { font-size: 9px; }
 </style>

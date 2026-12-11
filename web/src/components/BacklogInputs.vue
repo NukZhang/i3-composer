@@ -193,7 +193,7 @@ async function readOriginal(snapshot, pin) {
 .backlog-digest { overflow-wrap: anywhere; }
 .backlog-link { white-space: nowrap; }
 .backlog-reason { margin-top: 4px; }
-.backlog-error { color: var(--err); margin: 8px 0; }
+.backlog-error { color:var(--err-2); margin: 8px 0; }
 .backlog-history { margin-top: 16px; }
 .backlog-history h4 { margin: 0 0 6px; font-size: 12px; }
 .backlog-history details { border-top: 1px solid var(--line-e); padding: 6px 0; }

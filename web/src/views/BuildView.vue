@@ -792,7 +792,7 @@ const acMap = computed(() => {
 
 <template>
   <PageHeader
-    :title="'构建 <span class=&quot;mono&quot; style=&quot;color:var(--ok);font-size:13px&quot;>代码 ' + (code.v || '—') + '</span>'"
+    :title="'构建 <span class=&quot;mono&quot; style=&quot;color:var(--ok-tx);font-size:13px&quot;>代码 ' + (code.v || '—') + '</span>'"
     :sub="kind === 'agent'
       ? '给 Agent 开发员工用的编排页：画流程、配节点、调提示词、试跑一条；产物是一份编排 + digest，机器评测在「质量报告」。'
       : kind === 'hybrid'
@@ -1157,7 +1157,7 @@ const acMap = computed(() => {
             <div class="row wrap" style="gap: 5px; margin-top: 8px">
               <span v-for="d in diffs" :key="d.path" class="tag t-gray mono" style="font-size: 9px">
                 {{ d.path }}
-                <template v-if="d.lines"><span style="color: var(--ok)">+{{ d.added }}</span> <span style="color: var(--err)">-{{ d.removed }}</span></template>
+                <template v-if="d.lines"><span style="color:var(--ok-tx)">+{{ d.added }}</span> <span style="color:var(--err-2)">-{{ d.removed }}</span></template>
                 <span v-else>文件差异过大</span>
               </span>
             </div>
@@ -1258,7 +1258,7 @@ const acMap = computed(() => {
 .backlog-tb tr.bk-story.expandable:hover td{background:var(--bg-hover3)}
 .bk-story-title{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
 .bk-chevron{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;font-size:11px;color:var(--tx-11);transition:transform .15s ease;flex-shrink:0}
-.bk-chevron.open{transform:rotate(90deg);color:var(--accent-tx)}
+.bk-chevron.open{transform:rotate(90deg);color:var(--accent-tx2)}
 .bk-sub-cnt{font-size:10px;font-weight:400;color:var(--tx-11);background:var(--bg-inset);border:1px solid var(--line-e);border-radius:999px;padding:0 6px;line-height:17px;white-space:nowrap}
 .build-header-actions{max-width:100%;flex-shrink:0}
 .code-toolbar{padding:8px 12px;margin-bottom:8px}
@@ -1283,7 +1283,7 @@ const acMap = computed(() => {
 .fitem-ico{flex-shrink:0;margin-top:2px;opacity:.75}
 .fitem-meta{display:flex;flex-direction:column;min-width:0;flex:1;gap:1px}
 .fitem-meta .fname{font-size:11.5px;font-weight:600;color:var(--tx-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.fitem.on .fitem-meta .fname{color:var(--accent-tx)}
+.fitem.on .fitem-meta .fname{color:var(--accent-tx2)}
 .fitem-meta .fdir{font-size:9.5px;color:var(--tx-11);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bwrap.code-ide .codepane textarea{white-space:pre;overflow-x:auto;line-height:1.65}
 
@@ -1294,14 +1294,14 @@ const acMap = computed(() => {
 .acmap-scroll { max-height: 260px; overflow-y: auto; padding-right: 4px; }
 .acmap-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line-e); }
 .acmap-row:last-child { border-bottom: 0; }
-.acmap-row .ok { color: var(--ok); }
-.acmap-row .miss { color: var(--warn); }
+.acmap-row .ok { color:var(--ok-tx); }
+.acmap-row .miss { color:var(--warn-2); }
 .diffbox { margin-top: 8px; border: 1px solid var(--line-e); border-radius: 6px; overflow: auto; max-height: 320px; background: var(--bg-panel); }
 .diff-h { position: sticky; top: 0; padding: 4px 8px; background: var(--bg-panel); border-bottom: 1px solid var(--line-e); font-size: 10px; color: var(--tx-11); }
 .diff-l { display: flex; gap: 8px; padding: 1px 8px; font-family: var(--mono, ui-monospace); font-size: 10.5px; white-space: pre; }
 .diff-l .sign { width: 8px; color: var(--tx-11); }
 .diff-l.add { background: color-mix(in srgb, var(--ok) 12%, transparent); }
-.diff-l.add .sign { color: var(--ok); }
+.diff-l.add .sign { color:var(--ok-tx); }
 .diff-l.del { background: color-mix(in srgb, var(--err) 10%, transparent); }
-.diff-l.del .sign { color: var(--err); }
+.diff-l.del .sign { color:var(--err-2); }
 </style>

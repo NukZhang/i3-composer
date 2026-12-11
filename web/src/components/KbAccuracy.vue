@@ -65,9 +65,9 @@ async function dispatch(idx) {
       <div class="card tight" style="margin: 0; background: var(--bg-panel)">
         <div class="small muted">失败归因 · {{ failTotal }} 条不过</div>
         <div style="font-size: 13px; line-height: 2; margin-top: 3px">
-          <span style="color: var(--warn)">检索没召回</span> <b>{{ kb.attr.notFound }}</b> 条
+          <span style="color:var(--warn-2)">检索没召回</span> <b>{{ kb.attr.notFound }}</b> 条
           <span class="small muted">（补文档 / 调 topK）</span><br />
-          <span style="color: var(--err)">检索到了但答歪</span> <b>{{ kb.attr.wrongGen }}</b> 条
+          <span style="color:var(--err-2)">检索到了但答歪</span> <b>{{ kb.attr.wrongGen }}</b> 条
           <span class="small muted">（改提示词 / 加约束）</span>
         </div>
       </div>

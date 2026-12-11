@@ -48,7 +48,7 @@ const stale = computed(() => staleList(versions.value).find((x) => x.t === 'prot
         <span class="tag" :class="kindCls(kind)" style="font-size: 9px">{{ kindText(kind) }}</span>
         <span class="muted">制品原型 {{ proto.v || '—' }} · 衍生自 {{ (proto.df || []).map((d) => d.t.toUpperCase() + ' ' + d.v).join(' · ') || '—' }}</span>
         <span class="spacer" style="flex: 1" />
-        <span v-if="stale" class="muted" style="color: var(--err)">上游已变，待重算</span>
+        <span v-if="stale" class="muted" style="color:var(--err-2)">上游已变，待重算</span>
       </div>
     </template>
   </ImportedPrototype>

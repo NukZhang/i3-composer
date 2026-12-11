@@ -107,7 +107,7 @@ onUnmounted(() => sourceRequest?.abort());
 <style scoped>
 .backlog-tests { margin-top: 12px; }
 .backlog-tests h5 { margin: 0; padding: 6px 0; color: var(--tx-7); font-size: 12px; }
-.tests-pending { color: var(--err); }
+.tests-pending { color:var(--err-2); }
 .test-entry { border-top: 1px solid var(--line-e); padding: 8px 0 10px; overflow-wrap: anywhere; }
 .test-entry h6 { margin: 0; font-size: 13px; }
 .test-entry h6 code { margin-inline-end: 6px; }
@@ -119,7 +119,7 @@ onUnmounted(() => sourceRequest?.abort());
 .source-open { text-align: start; white-space: normal; overflow-wrap: anywhere; }
 .source-open[aria-expanded="true"] { border-color: var(--accent); }
 .source-refs pre { max-height: 14rem; overflow: auto; margin: 4px 0 0; padding: 6px; white-space: pre-wrap; background: var(--bg-panel); color: var(--tx-1); font-size: 12px; }
-.test-error { color: var(--err); }
+.test-error { color:var(--err-2); }
 .manual-reason { margin: 2px 0 4px; }
 .draft-gaps code { margin-inline-end: 6px; }
 </style>

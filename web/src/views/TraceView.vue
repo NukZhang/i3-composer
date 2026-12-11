@@ -123,12 +123,12 @@ const anyTruncated = computed(() => !!(view.value && view.value.truncated));
       <span class="small muted">{{ stations.length }} 个站点 · {{ lines.length }} 条线路 · {{ edges.length }} 条关系</span>
     </div>
 
-    <div v-if="err" class="small" style="color: var(--err)">读不到轨迹：{{ err }}</div>
+    <div v-if="err" class="small" style="color:var(--err-2)">读不到轨迹：{{ err }}</div>
     <div v-else-if="!stations.length && !loading" class="empty">
       这个项目的账本里还没有可画成站点的动作。发起一轮交付、打 tag 或发布批次之后再来。
     </div>
     <template v-else>
-      <div v-if="anyTruncated" class="small" style="color: var(--warn); margin-bottom: 8px">
+      <div v-if="anyTruncated" class="small" style="color:var(--warn-2); margin-bottom: 8px">
         站点较多，只显示最近 {{ stations.length }} 个（投影截断，非全量）。
       </div>
 

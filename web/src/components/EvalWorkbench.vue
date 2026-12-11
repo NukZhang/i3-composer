@@ -44,7 +44,7 @@ function toggleRow(i) {
       </div>
       <div class="ev-m">
         <div class="ev-k">总成本</div>
-        <div class="ev-v" style="color: var(--warn)">{{ (cur && cur.cost) || '—' }}</div>
+        <div class="ev-v" style="color:var(--warn-2)">{{ (cur && cur.cost) || '—' }}</div>
         <div class="ev-s">本轮累计</div>
       </div>
       <div class="ev-m">
@@ -107,7 +107,7 @@ function toggleRow(i) {
             <template v-for="(c, i) in agent.cases" :key="i">
               <tr class="ev-row" :class="{ bad: !c.ok }" @click="toggleRow(i)">
                 <template v-if="S.evView === 'compact'">
-                  <td class="small"><span v-if="!c.ok" style="color: var(--err)">✕ </span>{{ c.v }}</td>
+                  <td class="small"><span v-if="!c.ok" style="color:var(--err-2)">✕ </span>{{ c.v }}</td>
                   <td><span class="ev-score" :style="'color:' + scoreColor(c.score) + ';background:' + scoreBg(c.score)">{{ c.score.toFixed(2) }}</span></td>
                   <td class="mono small muted">{{ c.ms }}</td><td class="mono small muted">{{ c.tok }}</td>
                 </template>
@@ -143,7 +143,7 @@ function toggleRow(i) {
                           <span class="k" style="width: 104px">{{ asm.node }} · {{ asm.loaded.length }} 篇</span>
                           <span class="v">
                             省略 {{ asm.omitted.count }} 篇
-                            <span v-if="asm.omitted.count" style="color: var(--warn)">（{{ asm.omitted.reason }}）</span>
+                            <span v-if="asm.omitted.count" style="color:var(--warn-2)">（{{ asm.omitted.reason }}）</span>
                             <span style="color: var(--tx-12)"> · 预算 {{ (asm.budget.used * 100).toFixed(1) }}%</span>
                           </span>
                         </div>
@@ -153,7 +153,7 @@ function toggleRow(i) {
                         </div>
                         <div v-if="!asm.loaded.length" class="tree-line">
                           <span class="k" style="width: 104px" />
-                          <span class="v small" style="color: var(--warn)">一篇都没载入（没召回）</span>
+                          <span class="v small" style="color:var(--warn-2)">一篇都没载入（没召回）</span>
                         </div>
                       </div>
                     </template>

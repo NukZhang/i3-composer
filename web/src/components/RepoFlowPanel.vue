@@ -399,6 +399,6 @@ onBeforeUnmount(() => reviewRead?.abort());
 }
 .repo-details dt { color: var(--tx-7); }
 .repo-details dd { margin: 0; }
-.repo-warn { color: var(--warn); }
-.repo-error { color: var(--err); }
+.repo-warn { color:var(--warn-2); }
+.repo-error { color:var(--err-2); }
 </style>

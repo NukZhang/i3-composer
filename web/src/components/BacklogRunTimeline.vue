@@ -117,7 +117,7 @@ function shortValue(value) {
 .timeline-steps > li[aria-current="step"] { border-color: var(--accent); background: var(--bg-sel); }
 .timeline-step-heading, .timeline-meta { gap: 3px 8px; }
 .timeline-meta, .timeline-evidence, .timeline-error { margin-top: 3px; }
-.timeline-error { margin-bottom: 0; color: var(--err); }
+.timeline-error { margin-bottom: 0; color:var(--err-2); }
 .timeline-evidence { gap: 4px 8px; }
 .timeline-evidence a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 </style>

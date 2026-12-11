@@ -47,7 +47,7 @@ const scaffold = computed(() => props.test?.scope === 'scaffold');
         </span>
         <span v-if="digest" class="achip"><b>{{ digest.slice(0, 19) }}…</b> 构建产物摘要</span>
         <span v-if="test.failures && test.failures.length" class="achip" style="border-color: var(--line-err)">
-          <b style="color: var(--err)">{{ test.failures.join('、') }}</b> 失败用例
+          <b style="color:var(--err-2)">{{ test.failures.join('、') }}</b> 失败用例
         </span>
       </div>
       <div v-if="scaffold" class="small muted" style="margin-top: 8px; line-height: 1.7">

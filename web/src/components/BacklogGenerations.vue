@@ -286,7 +286,7 @@ async function submit(send) {
 .generation-table { overflow-x: auto; }
 .generation-id { max-width: 100%; text-align: start; white-space: normal; overflow-wrap: anywhere; }
 .generation-id[aria-pressed="true"] { border-color: var(--accent); }
-.generation-error { color: var(--err); }
+.generation-error { color:var(--err-2); }
 .attempt-number { display: block; margin-top: 4px; }
 .generation-step { margin-top: 12px; overflow-wrap: anywhere; }
 .snapshot-hash { display: block; min-width: 14ch; overflow-wrap: anywhere; }

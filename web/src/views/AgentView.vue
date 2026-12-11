@@ -124,7 +124,7 @@ function stageColor(s) {
               <td class="mono small" style="color: var(--info)">{{ u.tool }}</td>
               <td class="small muted">
                 <span v-if="u.wired">接到 {{ u.nodes.join(' / ') }}</span>
-                <span v-else style="color: var(--warn)">白名单给了，流程里没接线</span>
+                <span v-else style="color:var(--warn-2)">白名单给了，流程里没接线</span>
               </td>
             </tr>
           </tbody>

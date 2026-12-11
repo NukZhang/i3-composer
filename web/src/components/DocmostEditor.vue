@@ -728,7 +728,7 @@ onBeforeUnmount(() => {
 .dm-tbtn.on {
   background: var(--bg-accent-soft2);
   border-color: var(--line-accent);
-  color: var(--accent-tx);
+  color:var(--accent-tx2);
 }
 
 .dm-tbtn:disabled {
@@ -787,7 +787,7 @@ onBeforeUnmount(() => {
 }
 
 .dm-sbtn.danger {
-  color: var(--err);
+  color:var(--err-2);
   border-color: var(--line-err);
 }
 
@@ -964,7 +964,7 @@ onBeforeUnmount(() => {
 
 .dm-bbtn.on {
   background: var(--bg-accent-soft2);
-  color: var(--accent-tx);
+  color:var(--accent-tx2);
 }
 
 .dm-bsep {
@@ -1033,7 +1033,7 @@ onBeforeUnmount(() => {
   border-radius: 6px;
   border: 1px solid var(--line-b);
   background: var(--bg-panel);
-  color: var(--accent-tx);
+  color:var(--accent-tx2);
   font-size: 11px;
   font-weight: 650;
   display: flex;
@@ -1278,12 +1278,12 @@ onBeforeUnmount(() => {
 .dm-content :deep(.hljs-string),
 .dm-content :deep(.hljs-attr) { color: var(--ok-code); }
 .dm-content :deep(.hljs-number),
-.dm-content :deep(.hljs-literal) { color: var(--warn); }
+.dm-content :deep(.hljs-literal) { color:var(--warn-2); }
 .dm-content :deep(.hljs-title),
 .dm-content :deep(.hljs-function),
 .dm-content :deep(.hljs-section) { color: var(--info); }
 .dm-content :deep(.hljs-built_in),
-.dm-content :deep(.hljs-type) { color: var(--accent-tx); }
+.dm-content :deep(.hljs-type) { color:var(--accent-tx2); }
 .dm-content :deep(.hljs-variable),
-.dm-content :deep(.hljs-name) { color: var(--err); }
+.dm-content :deep(.hljs-name) { color:var(--err-2); }
 </style>

@@ -213,7 +213,7 @@ async function rollback(b) {
             </div>
             <div class="small muted mono" style="margin-top: 2px">{{ u.head || '—' }}</div>
             <div v-if="u.sitBackend === 'gitlab' && env === 'SIT'" class="small muted">GitLab SIT</div>
-            <div v-else-if="u.sitBackend === 'ssh' && env === 'SIT'" class="small" style="color: var(--ok)">远端 SIT 服务器</div>
+            <div v-else-if="u.sitBackend === 'ssh' && env === 'SIT'" class="small" style="color:var(--ok-tx)">远端 SIT 服务器</div>
             <div class="row" style="gap: 5px; margin-top: 6px">
               <button class="btn small" @click.stop="S.pbcId = u.id; S.view = 'verify'">去看看</button>
             </div>
@@ -270,8 +270,8 @@ async function rollback(b) {
           <span v-html="icon('cloud', 12)" /> 发布本批次（{{ selected.length }} 个单元）
         </button>
         <div v-if="!selected.length" class="small muted" style="margin-top: 6px">一个单元都没勾。</div>
-        <div v-else-if="remoteMixed" class="small" style="margin-top: 6px; color: var(--err)">远端 SIT 每批只支持一个可执行 PBC。</div>
-        <div v-else-if="blocked.length" class="small" style="margin-top: 6px; color: var(--err)">
+        <div v-else-if="remoteMixed" class="small" style="margin-top: 6px; color:var(--err-2)">远端 SIT 每批只支持一个可执行 PBC。</div>
+        <div v-else-if="blocked.length" class="small" style="margin-top: 6px; color:var(--err-2)">
           有 {{ blocked.length }} 个单元未就绪，整批不发——不会被「顺手带上」。
         </div>
         <div v-if="unselected.length" class="small muted" style="margin-top: 6px">
@@ -312,7 +312,7 @@ async function rollback(b) {
               <span v-else class="muted">批次核对入口不可用</span>
               <template v-if="u.browserUrl && b.status === 'active'">
                 · <a :href="u.browserUrl" target="_blank" rel="noopener noreferrer" @click="openSITEntry($event, u.browserUrl)">打开 SIT 业务页面</a>
-                <span v-if="sitEntryErrors[u.browserUrl]" class="small" style="display: block; color: var(--err)" role="alert">{{ sitEntryErrors[u.browserUrl] }}</span>
+                <span v-if="sitEntryErrors[u.browserUrl]" class="small" style="display: block; color:var(--err-2)" role="alert">{{ sitEntryErrors[u.browserUrl] }}</span>
               </template>
               <span v-else-if="u.browserReason" class="muted"> · {{ u.browserReason }}</span>
             </template>
@@ -324,7 +324,7 @@ async function rollback(b) {
         <!-- 状态只说账本里的结论；进程在不在由 live 单独说（#29：以前旧批次明明已经死了还写「已上线」） -->
         <span class="tag" :class="batchCls(b)" style="font-size: 9px">{{ batchText(b) }}</span>
         <span v-if="b.status === 'active' && hasURL(b)" class="tag" :class="liveOf(b) ? 't-ok' : 't-err'" style="font-size: 9px">{{ liveOf(b) ? '进程在线' : '进程不在' }}</span>
-        <span v-if="b.reason" class="small" style="color: var(--err); flex: 1 0 100%">{{ b.reason }}</span>
+        <span v-if="b.reason" class="small" style="color:var(--err-2); flex: 1 0 100%">{{ b.reason }}</span>
         <span class="small muted">{{ b.by }} · {{ b.at }}</span>
         <button class="btn small" v-if="canRollback(b) && can('tag')" :disabled="busy" @click="rollback(b)">整批回滚</button>
       </div>
