@@ -12,9 +12,10 @@ const TestScopeScaffold = "scaffold"
 const ScaffoldNotice = "模板占位，非本单元口径"
 
 var (
-	checkHeader = regexp.MustCompile(`^(?:(?:#{1,6}|[-*+])[ \t]+)?((?:AT|AC)-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)(?:[ \t：:]+|$)(.*)$`)
+	// 兼容 AT-/AC-/TC- 三类标准验收/测试用例前缀（参见 #IL20DL）。
+	checkHeader = regexp.MustCompile(`^(?:(?:#{1,6}|[-*+])[ \t]+)?((?:AT|AC|TC)-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)(?:[ \t：:]+|$)(.*)$`)
 	checkParts  = regexp.MustCompile(`(?i)^(.*?)\bGiven\b[ :：]*(.*?)\bWhen\b[ :：]*(.*?)\bThen\b[ :：]*(.*)$`)
-	checkIDOnly = regexp.MustCompile(`^((?:AT|AC)-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)$`)
+	checkIDOnly = regexp.MustCompile(`^((?:AT|AC|TC)-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)$`)
 	tableSep    = regexp.MustCompile(`^\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$`)
 	htmlBR      = regexp.MustCompile(`(?i)<br\s*/?>`)
 	scaffoldAT  = regexp.MustCompile(`(?m)^[ \t]*>[ \t]*` + ScaffoldNotice)
@@ -103,8 +104,8 @@ func ChecksFromAT(md string) []Check {
 	return checksFromATTable(md)
 }
 
-// checksFromATTable 从 Markdown 表格解析 AT/AC 验收用例。
-// 通过表头列名动态定位编号/场景/前置条件/操作步骤/预期结果，兼容 5 列与 6 列标准回归用例表。
+// checksFromATTable 从 Markdown 表格解析 AT/AC/TC 验收用例。
+// 通过表头列名动态定位编号/场景/前置条件/操作步骤/预期结果，兼容 5 列、6 列及含类型/优先级/覆盖 AC 的多列标准测试用例表。
 func checksFromATTable(md string) []Check {
 	type cols struct {
 		id, name, given, when, then int
@@ -130,7 +131,8 @@ func checksFromATTable(md string) []Check {
 		for i, h := range headers {
 			lh := strings.ToLower(h)
 			switch {
-			case c.id < 0 && (strings.Contains(h, "编号") || lh == "id" || strings.Contains(lh, "case id")):
+			// 兼容「用例编号」「用例 ID」「用例ID」「TC ID」「Case ID」「ID」等常见表头，避免误匹配无关 ID 列。
+			case c.id < 0 && (strings.Contains(h, "编号") || lh == "id" || strings.Contains(lh, "case id") || strings.Contains(lh, "tc id") || strings.Contains(lh, "tc-id") || (strings.Contains(h, "用例") && strings.Contains(lh, "id"))):
 				c.id = i
 			case c.name < 0 && (strings.Contains(h, "场景") || strings.Contains(h, "名称") || strings.Contains(h, "标题") || strings.Contains(lh, "name") || strings.Contains(lh, "title")):
 				c.name = i

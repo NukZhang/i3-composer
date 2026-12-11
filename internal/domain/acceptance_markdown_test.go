@@ -67,3 +67,103 @@ func TestChecksFromATMarkdownTable(t *testing.T) {
 		t.Errorf("表格存在重复编号时应拒绝: %+v", got)
 	}
 }
+
+func TestChecksFromATTCPrefixTable(t *testing.T) {
+	md := `# pbc02-project-review 验收测试文档（AT）
+
+## 1. 评审创建与流转
+| 用例 ID | 标题 | 类型 | 优先级 | 覆盖 AC | 前置条件 | 步骤 | 预期结果 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| TC-P2-01-01 | 发起项目级交付评审 | 功能 | P0 | AC-01 | 项目已绑定仓库且存在已打 tag 单元 | 1. 进入评审页<br/>2. 点击发起评审 | 创建评审记录并返回 PR 链接 |
+| **TC-P2-02-01** | 评审通过后状态流转 | 功能 | P0 | AC-02 | 评审处于待审核 | 审核人点击通过 | 状态更新为已通过并落事实 |
+| TC-P2-03-01 | 评审驳回保留历史标签 | 异常 | P1 | AC-03 | 评审处于待审核 | 审核人填写意见并驳回 | 落 project.review.failed，原 tag 不撤销 |
+| TC-P2-04-02 | 仓库凭据失效提示 | 异常 | P1 | AC-04 | 仓库访问令牌已过期 | 触发评审同步 | 返回明确鉴权错误而非静默成功 |
+| ` + "`TC-P2-05-04`" + ` | 交付分支命名规范校验 | 边界 | P0 | AC-05 | 开启 AutoPR | 执行交付提交 | 生成 i3/<unit>/<commit> 分支 |
+
+` + "```markdown" + `
+| 用例 ID | 标题 | 类型 | 优先级 | 覆盖 AC | 前置条件 | 步骤 | 预期结果 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| TC-P2-99-99 | 代码围栏示例 | 示例 | P2 | AC-99 | 示例前提 | 示例步骤 | 示例结果 |
+` + "```" + `
+`
+	checks := ChecksFromAT(md)
+	if len(checks) != 5 {
+		t.Fatalf("应解析出 5 条 TC 表格验收用例（忽略围栏示例），实际=%d: %+v", len(checks), checks)
+	}
+	wantIDs := []string{"TC-P2-01-01", "TC-P2-02-01", "TC-P2-03-01", "TC-P2-04-02", "TC-P2-05-04"}
+	for i, wantID := range wantIDs {
+		if checks[i].ID != wantID {
+			t.Errorf("第 %d 条用例编号错误: got %q, want %q", i, checks[i].ID, wantID)
+		}
+		if checks[i].ST != CheckTodo {
+			t.Errorf("第 %d 条用例初始状态应为 todo: %+v", i, checks[i])
+		}
+	}
+	if checks[0] != (Check{
+		ID: "TC-P2-01-01",
+		N:  "发起项目级交付评审",
+		G:  "项目已绑定仓库且存在已打 tag 单元",
+		W:  "1. 进入评审页；2. 点击发起评审",
+		T:  "创建评审记录并返回 PR 链接",
+		ST: CheckTodo,
+	}) {
+		t.Errorf("TC-P2-01-01 字段解析错误: %+v", checks[0])
+	}
+	if checks[4].ID != "TC-P2-05-04" || checks[4].N != "交付分支命名规范校验" || checks[4].W != "执行交付提交" || checks[4].T != "生成 i3/<unit>/<commit> 分支" {
+		t.Errorf("TC-P2-05-04 字段解析错误: %+v", checks[4])
+	}
+
+	// 重复 TC- 编号应整份拒绝
+	dupTable := md + "\n| 用例 ID | 标题 | 步骤 | 预期结果 |\n| --- | --- | --- | --- |\n| TC-P2-01-01 | 重复用例 | 执行 | 结果 |\n"
+	if got := ChecksFromAT(dupTable); len(got) != 0 {
+		t.Errorf("表格存在重复 TC 编号时应拒绝: %+v", got)
+	}
+
+	// 表格中缺步骤或预期结果时应整份拒绝
+	missingThenTable := "| 用例 ID | 标题 | 前置条件 | 步骤 | 预期结果 |\n| --- | --- | --- | --- | --- |\n| TC-P2-01-01 | 缺预期 | 已登录 | 点击提交 |  |\n"
+	if got := ChecksFromAT(missingThenTable); len(got) != 0 {
+		t.Errorf("表格用例缺少预期结果时应拒绝: %+v", got)
+	}
+
+	// 携带脚手架占位标识的 TC 表格仍应被 DeliveryChecksFromAT 拦截
+	scaffolded := "# 验收草案\n\n> " + ScaffoldNotice + "。业务实现和测试待补。\n\n" + md
+	if got := DeliveryChecksFromAT(scaffolded); len(got) != 0 {
+		t.Errorf("保留脚手架占位的 TC 表格不能进入交付验收清单: %+v", got)
+	}
+	if got := DeliveryChecksFromAT(md); len(got) != 5 {
+		t.Errorf("正式 TC 表格应通过 DeliveryChecksFromAT，实际=%d", len(got))
+	}
+}
+
+func TestChecksFromATTCPrefixParagraph(t *testing.T) {
+	md := "# 交付评审验收\n\n" +
+		"- TC-01 发起评审。Given 单元已打 tag，When 提交评审请求，Then 生成评审单。\n\n" +
+		"### TC-02 驳回处理\n- Given: 评审单处于待审核\n- When: 审核人提交驳回意见\n- Then: 记录失败事实且保留原 tag\n\n" +
+		"```md\n- TC-03 围栏示例 Given X When Y Then Z\n```\n"
+
+	checks := ChecksFromAT(md)
+	if len(checks) != 2 {
+		t.Fatalf("应解析出 2 条 TC 段落验收用例，实际=%d: %+v", len(checks), checks)
+	}
+	if checks[0] != (Check{ID: "TC-01", N: "发起评审", G: "单元已打 tag", W: "提交评审请求", T: "生成评审单", ST: CheckTodo}) {
+		t.Errorf("行内 TC-01 解析错误: %+v", checks[0])
+	}
+	if checks[1] != (Check{ID: "TC-02", N: "驳回处理", G: "评审单处于待审核", W: "审核人提交驳回意见", T: "记录失败事实且保留原 tag", ST: CheckTodo}) {
+		t.Errorf("分段 TC-02 解析错误: %+v", checks[1])
+	}
+
+	// 重复 TC-01 与缺 When/Then 均应整份拒绝
+	for _, invalid := range []string{
+		md + "\n- TC-01 重复编号 Given A When B Then C",
+		md + "\n### TC-04 缺少断言\n- Given: 已有数据\n- When: 执行操作\n",
+	} {
+		if got := ChecksFromAT(invalid); len(got) != 0 {
+			t.Errorf("无效 TC 段落清单应拒绝: %+v", got)
+		}
+	}
+
+	// 脚手架占位标识同样拦截 TC 段落格式
+	if got := DeliveryChecksFromAT("# 验收草案\n\n> " + ScaffoldNotice + "\n\n" + md); len(got) != 0 {
+		t.Errorf("保留脚手架占位的 TC 段落应拒绝: %+v", got)
+	}
+}
