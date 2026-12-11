@@ -181,7 +181,11 @@ function buildStandaloneWorkbenchURL(target) {
       /* 忽略非法 href */
     }
   }
-  if (target.view) query.set('view', target.view);
+  const rawView = String(target.view || '').trim().toLowerCase();
+  const effectiveView = target.itemId && (!rawView || ['item', 'build', 'unit', 'backlog'].includes(rawView))
+    ? 'item'
+    : (target.view || '');
+  if (effectiveView) query.set('view', effectiveView);
   const proj = target.projectId || props.projectId || currentParams.get('project') || '';
   if (proj) query.set('project', proj);
   if (target.unitId) query.set('unit', target.unitId);

@@ -641,9 +641,14 @@ export function navigateWorkbench(rawTarget, options = {}) {
   }
 
   // 5. 视图切换（含别名与智能默认）
+  // 携带 itemId 且视图为空或泛指 build/unit/backlog/item 时，统一落到工作项详情页（#IL275V），
+  // 避免未显式切到非工作项视图（如 verify/orch/brd）时误停在构建或单元页。
   const normalized = normalizeViewParam(rawView);
+  const loweredRawView = rawView.toLowerCase();
   let targetView = normalized.view;
-  if (!targetView) {
+  if (itemId && (!loweredRawView || ['item', 'build', 'unit', 'backlog'].includes(loweredRawView))) {
+    targetView = 'item';
+  } else if (!targetView) {
     if (itemId) targetView = 'item';
     else if (artifact === 'brd') targetView = 'brd';
     else if (artifact && VALID_ARTIFACTS.has(artifact)) targetView = 'plan';

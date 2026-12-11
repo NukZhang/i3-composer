@@ -413,3 +413,103 @@ func TestSuperAgentToolErrorGracefulHandling(t *testing.T) {
 		t.Fatalf("工具失败未记录错误证据或未优雅回复：%s", evRes.Body.String())
 	}
 }
+
+func TestSuperAgentGetUnitStateIncludesHeadAndTags(t *testing.T) {
+	model := newScriptedToolModel(t, func(int32, openAIWireReq) string { return "" })
+	s, _, _ := newNativeSessionHarness(t, model)
+	seedUnitAndItem(t, s, "p3a3d", "pbc02-project-review", "项目评审服务")
+
+	// 追加多条提交（按时间顺序 1.0.5 -> 1.0.6 -> 1.0.7）与单元级 Tag（v1.0.0..v1.0.2），
+	// 模拟真实工作台 HEAD 未打 tag 但历史提交已有多个已发布 Tag 的常见状态。
+	commits := []struct {
+		no  string
+		tag string
+	}{
+		{no: "1.0.5", tag: "v1.0.0"},
+		{no: "1.0.6", tag: "v1.0.1"},
+		{no: "1.0.7", tag: ""},
+	}
+	for _, c := range commits {
+		if _, err := s.Log.Append(t.Context(), "pbc02-project-review", store.FactCommitCreated, "DA", domain.Commit{
+			No: c.no,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if c.tag != "" {
+			if _, err := s.Log.Append(t.Context(), "pbc02-project-review", store.FactTagCreated, "SA", map[string]any{
+				"commit": c.no, "tag": c.tag,
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := s.Log.Append(t.Context(), "pbc02-project-review", store.FactTagCreated, "SA", map[string]any{
+		"commit": "1.0.6", "tag": "v1.0.2",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	outcome, err := s.toolGetUnitState(t.Context(), RoleBA, `{"unitId":"pbc02-project-review"}`)
+	if err != nil {
+		t.Fatalf("toolGetUnitState failed: %v", err)
+	}
+	raw, err := json.Marshal(outcome.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload struct {
+		UnitID      string   `json:"unitId"`
+		Head        string   `json:"head"`
+		HeadTag     string   `json:"headTag"`
+		LatestTag   string   `json:"latestTag"`
+		Tags        []string `json:"tags"`
+		CommitCount int      `json:"commitCount"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Head != "1.0.7" {
+		t.Fatalf("get_unit_state 应返回最新 HEAD 1.0.7，实际 %q (raw=%s)", payload.Head, string(raw))
+	}
+	if payload.LatestTag != "v1.0.2" {
+		t.Fatalf("get_unit_state 应返回 latestTag=v1.0.2，实际 %q (raw=%s)", payload.LatestTag, string(raw))
+	}
+	if len(payload.Tags) != 3 || payload.Tags[0] != "v1.0.0" || payload.Tags[1] != "v1.0.1" || payload.Tags[2] != "v1.0.2" {
+		t.Fatalf("get_unit_state 应返回完整单元级 tags，实际 %v", payload.Tags)
+	}
+	if payload.CommitCount != 3 {
+		t.Fatalf("get_unit_state commitCount 应为 3，实际 %d", payload.CommitCount)
+	}
+}
+
+func TestSuperAgentNavigateWorkbenchNormalizesItemView(t *testing.T) {
+	model := newScriptedToolModel(t, func(int32, openAIWireReq) string { return "" })
+	s, _, _ := newNativeSessionHarness(t, model)
+	seedUnitAndItem(t, s, "p1", "fee", "收费计费")
+
+	cases := []struct {
+		name     string
+		args     string
+		wantView string
+	}{
+		{name: "build+itemId->item", args: `{"view":"build","unitId":"fee","itemId":"US-01"}`, wantView: "item"},
+		{name: "unit+itemId->item", args: `{"view":"unit","unitId":"fee","itemId":"US-01"}`, wantView: "item"},
+		{name: "backlog+itemId->item", args: `{"view":"backlog","unitId":"fee","itemId":"US-01"}`, wantView: "item"},
+		{name: "empty+itemId->item", args: `{"view":"","unitId":"fee","itemId":"US-01"}`, wantView: "item"},
+		{name: "explicit verify preserved", args: `{"view":"verify","unitId":"fee","itemId":"US-01"}`, wantView: "verify"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := s.toolNavigateWorkbench(t.Context(), tc.args)
+			if err != nil {
+				t.Fatalf("toolNavigateWorkbench failed: %v", err)
+			}
+			if out.NavTarget == nil || out.NavTarget.View != tc.wantView {
+				t.Fatalf("got navTarget=%+v, want view=%q", out.NavTarget, tc.wantView)
+			}
+			if out.NavTarget.ProjectID != "p1" || out.NavTarget.ItemID != "US-01" {
+				t.Fatalf("navTarget 应补全 projectId 并保留 itemId：%+v", out.NavTarget)
+			}
+		})
+	}
+}

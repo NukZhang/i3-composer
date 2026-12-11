@@ -7,7 +7,7 @@ import {
 } from '../conversationBoard.js';
 import {
   createNativeSession, detectServerStampTimezone, formatLocalTime, formatRelativeTime,
-  listSessions,
+  listSessions, plainSnippet,
 } from '../sessionClient.js';
 import ConversationContext from '../components/ConversationContext.vue';
 import ConversationDecisions from '../components/ConversationDecisions.vue';
@@ -398,7 +398,11 @@ async function sendTurn() {
 function handleEventNavigate(target) {
   if (!target || typeof target !== 'object') return;
   const qs = new URLSearchParams();
-  if (target.view) qs.set('view', target.view);
+  const rawView = String(target.view || '').trim().toLowerCase();
+  const effectiveView = target.itemId && (!rawView || ['item', 'build', 'unit', 'backlog'].includes(rawView))
+    ? 'item'
+    : (target.view || '');
+  if (effectiveView) qs.set('view', effectiveView);
   const proj = target.projectId || activeProjectId.value;
   if (proj) qs.set('project', proj);
   const unit = target.unitId || activeUnitId.value;
@@ -1530,7 +1534,7 @@ onUnmounted(() => {
                           待拍板 {{ item.pendingDecisions }}
                         </span>
                       </div>
-                      <p v-if="item.lastMessage" class="session-item-summary small muted">{{ item.lastMessage }}</p>
+                      <p v-if="plainSnippet(item.lastMessage)" class="session-item-summary small muted">{{ plainSnippet(item.lastMessage) }}</p>
                       <div class="session-item-meta small muted">
                         <span>{{ roleLabel(item.role) || item.role || '—' }}</span>
                         <span v-if="item.projectId && !activeProjectId">· {{ projectById.get(item.projectId)?.name || item.projectId }}</span>

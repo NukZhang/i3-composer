@@ -134,7 +134,7 @@ func superAgentToolDefs() []agentexec.ToolDef {
 		},
 		{
 			Name:        "get_unit_state",
-			Description: "查询指定交付单元当前版本、制品版本、测试通过数、门禁状态、最新 Tag、验收清单与 Backlog 工作项概览。",
+			Description: "查询指定交付单元当前 HEAD 提交版本号、已发布 Tag 列表（tags/latestTag）、制品版本、测试通过数、门禁状态、验收清单与 Backlog 工作项概览。",
 			Parameters:  obj(map[string]any{"unitId": str("交付单元 ID，例如 fee")}, "unitId"),
 		},
 		{
@@ -214,9 +214,9 @@ func superAgentToolDefs() []agentexec.ToolDef {
 		},
 		{
 			Name:        "navigate_workbench",
-			Description: "在对话中生成一条工作台导航卡片，引导前端或用户直接跳转到指定页面、单元、工作项或制品。",
+			Description: "在对话中生成一条工作台导航卡片，引导前端或用户直接跳转到指定页面、单元、工作项或制品。打开单个工作项详情页时请使用 view=\"item\" 并传入 itemId。",
 			Parameters: obj(map[string]any{
-				"view":      str("目标视图：home / projects / brd / plan / proto / build / verify / orch / item / workers / notify / trace"),
+				"view":      str("目标视图：home / projects / brd / plan / proto / build / verify / orch / item / workers / notify / trace（打开单个工作项时填 item）"),
 				"projectId": str("可选项目 ID"),
 				"unitId":    str("可选交付单元 ID"),
 				"itemId":    str("可选工作项 ID"),
@@ -466,11 +466,13 @@ func (s *Server) toolListProjects(ctx context.Context) (superAgentToolOutcome, e
 		return superAgentToolOutcome{}, err
 	}
 	type unitBrief struct {
-		ID      string `json:"id"`
-		Name    string `json:"name"`
-		Kind    string `json:"kind"`
-		Head    string `json:"head,omitempty"`
-		HeadTag string `json:"headTag,omitempty"`
+		ID        string   `json:"id"`
+		Name      string   `json:"name"`
+		Kind      string   `json:"kind"`
+		Head      string   `json:"head,omitempty"`
+		HeadTag   string   `json:"headTag,omitempty"`
+		LatestTag string   `json:"latestTag,omitempty"`
+		Tags      []string `json:"tags,omitempty"`
 	}
 	type projectBrief struct {
 		ID    string      `json:"id"`
@@ -487,6 +489,12 @@ func (s *Server) toolListProjects(ctx context.Context) (superAgentToolOutcome, e
 				if len(v.Commits) > 0 {
 					ub.Head = v.Commits[0].No
 					ub.HeadTag = v.Commits[0].Tag
+				}
+				if len(v.Tags) > 0 {
+					ub.Tags = append([]string(nil), v.Tags...)
+					ub.LatestTag = v.Tags[len(v.Tags)-1]
+				} else if ub.HeadTag != "" {
+					ub.LatestTag = ub.HeadTag
 				}
 			}
 		}
@@ -565,8 +573,18 @@ func (s *Server) toolGetProjectOverview(ctx context.Context, role Role, raw stri
 					entry["head"] = v.Commits[0].No
 					entry["headTag"] = v.Commits[0].Tag
 				}
+				tags := append([]string(nil), v.Tags...)
+				if tags == nil {
+					tags = []string{}
+				}
+				entry["tags"] = tags
+				if len(tags) > 0 {
+					entry["latestTag"] = tags[len(tags)-1]
+				} else if len(v.Commits) > 0 && v.Commits[0].Tag != "" {
+					entry["latestTag"] = v.Commits[0].Tag
+				}
 				entry["itemCount"] = len(v.Items)
-				entry["tagCount"] = len(v.Tags)
+				entry["tagCount"] = len(tags)
 				if v.Test != nil {
 					entry["test"] = map[string]any{"pass": v.Test.Pass, "total": v.Test.Total, "commit": v.Test.Commit}
 				}
@@ -619,7 +637,38 @@ func (s *Server) toolGetUnitState(ctx context.Context, role Role, raw string) (s
 	if err := json.Unmarshal(body, &st); err != nil {
 		return superAgentToolOutcome{}, err
 	}
-	// 精简输出：保留版本号、测试、门禁、Tag、工作项列表摘要，避免把超大制品正文塞进上下文。
+	// 精简输出：保留 HEAD 版本号、单元级 Tag、制品版本、测试、门禁、工作项列表摘要，避免把超大制品正文塞进上下文。
+	// 注意：/api/state 的投影把提交按新→旧放在 commits[0] 而非顶层 head 字段，此处与工作台顶栏统一口径提取。
+	var head, headTag string
+	var commitCount int
+	if commits, ok := st["commits"].([]any); ok {
+		commitCount = len(commits)
+		if len(commits) > 0 {
+			if first, ok := commits[0].(map[string]any); ok {
+				head, _ = first["no"].(string)
+				headTag, _ = first["tag"].(string)
+			}
+		}
+	}
+	if head == "" {
+		head, _ = st["head"].(string)
+	}
+	tags := make([]string, 0)
+	if rawTags, ok := st["tags"].([]any); ok {
+		for _, rawTag := range rawTags {
+			if tag, ok := rawTag.(string); ok {
+				if trimmed := strings.TrimSpace(tag); trimmed != "" {
+					tags = append(tags, trimmed)
+				}
+			}
+		}
+	}
+	latestTag := ""
+	if len(tags) > 0 {
+		latestTag = tags[len(tags)-1]
+	} else if headTag != "" {
+		latestTag = headTag
+	}
 	artVersions := map[string]string{}
 	if versions, ok := st["versions"].(map[string]any); ok {
 		for k, v := range versions {
@@ -637,11 +686,14 @@ func (s *Server) toolGetUnitState(ctx context.Context, role Role, raw string) (s
 		"unitName":         u.Name,
 		"projectId":        u.Proj,
 		"kind":             u.Kind,
-		"head":             st["head"],
+		"head":             head,
+		"headTag":          headTag,
+		"latestTag":        latestTag,
+		"tags":             tags,
+		"commitCount":      commitCount,
 		"artifactVersions": artVersions,
 		"test":             st["test"],
 		"gates":            st["gates"],
-		"tags":             st["tags"],
 		"checks":           st["checks"],
 		"items":            st["items"],
 	}
@@ -1263,14 +1315,21 @@ func (s *Server) toolNavigateWorkbench(ctx context.Context, raw string) (superAg
 		return superAgentToolOutcome{}, err
 	}
 	args.View = strings.TrimSpace(args.View)
-	if args.View == "" {
-		return superAgentToolOutcome{}, errors.New("view 不能为空")
-	}
 	args.ProjectID = strings.TrimSpace(args.ProjectID)
 	args.UnitID = strings.TrimSpace(args.UnitID)
 	args.ItemID = strings.TrimSpace(args.ItemID)
 	args.Artifact = strings.TrimSpace(args.Artifact)
 	args.Label = strings.TrimSpace(args.Label)
+	// 当导航目标携带 itemId 且视图为空或泛指单元/构建/Backlog 时，归一化到工作项详情页（#IL275V）。
+	if args.ItemID != "" {
+		switch strings.ToLower(args.View) {
+		case "", "build", "unit", "backlog", "item":
+			args.View = "item"
+		}
+	}
+	if args.View == "" {
+		return superAgentToolOutcome{}, errors.New("view 不能为空")
+	}
 	if args.ProjectID == "" && args.UnitID != "" {
 		if u, found, err := s.lookupUnitProject(ctx, args.UnitID); err == nil && found {
 			args.ProjectID = u.Proj

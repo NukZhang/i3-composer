@@ -91,13 +91,18 @@ function grayModule(name) {
   toast(name + '模块：规划中（本演示只做「构建」）', 'warn');
 }
 
+function collapseRightPaneIfNeeded() {
+  // 中等宽度屏幕（含 1440px）下展开 Super Agent 抽屉时自动收起辅助右栏，
+  // 无论由顶栏按钮、协作入口还是 ?agent=open 深链/F5 刷新触发，都避免四栏同时展开挤压主内容区（#IL275V）。
+  if (S.rpOpen && typeof window !== 'undefined' && window.innerWidth < 1560) {
+    S.rpOpen = false;
+  }
+}
+
 function toggleSuperAgent() {
   const next = !S.agentDrawerOpen;
   S.agentDrawerOpen = next;
-  // 中等宽度屏幕下展开 Super Agent 抽屉时自动收起辅助右栏，为左侧工作台留足阅读空间。
-  if (next && S.rpOpen && typeof window !== 'undefined' && window.innerWidth < 1560) {
-    S.rpOpen = false;
-  }
+  if (next) collapseRightPaneIfNeeded();
 }
 
 function handleGlobalKeydown(ev) {
@@ -128,8 +133,10 @@ function applyRouteFromParams(params) {
   if (sessionId) {
     S.agentSessionId = sessionId;
     S.agentDrawerOpen = true;
+    collapseRightPaneIfNeeded();
   } else if (agentParam === 'open' || agentParam === '1' || agentParam === 'true') {
     S.agentDrawerOpen = true;
+    collapseRightPaneIfNeeded();
   }
 }
 
@@ -220,6 +227,14 @@ watch(
     S.agentDrawerOpen,
   ],
   syncBrowserURL,
+);
+
+watch(
+  () => S.agentDrawerOpen,
+  (open) => {
+    if (open) collapseRightPaneIfNeeded();
+  },
+  { immediate: true },
 );
 
 watch(() => [S.sessionTick, S.projId, S.roleSigned], () => {

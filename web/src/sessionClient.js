@@ -198,3 +198,22 @@ export function formatRelativeTime(at, now = Date.now()) {
   if (delta < 7 * 24 * 3600 * 1000) return `${Math.floor(delta / 86400000)} 天前`;
   return formatLocalTime(text, now);
 }
+
+// 剥离历史会话摘要中的常见 Markdown 标记与换行，供左栏单/双行预览干净展示（#IL275V）。
+// 同时处理后端截断产生的未闭合 ** / __ / ` 标记，保留标识符内的单个下划线（如 get_unit_state）。
+export function plainSnippet(text) {
+  const raw = String(text || '');
+  if (!raw.trim()) return '';
+  return raw
+    .replace(/```[a-zA-Z0-9_-]*\s*/g, ' ')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^\s*\|?[\s:-]+\|[\s|:-]*$/gm, ' ')
+    .replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+)/gm, '')
+    .replace(/(\*\*|__|~~|`)/g, '')
+    .replace(/\*([^*\n]+)\*/g, '$1')
+    .replace(/\|/g, ' ')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
