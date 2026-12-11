@@ -286,13 +286,13 @@ func prepareSpecCandidate(state domain.SpecDelivery, it *store.Item) (domain.Spe
 	case state.Stage == domain.SpecDraft:
 		// 模板可在发起前预览，只有工作流可以打开正式澄清或方案审批。
 		updated.Stage = domain.SpecDraft
-	case state.Stage == domain.SpecReturned && state.Storage != "" && state.Storage != domain.SpecFileStorage:
+	case state.Stage == domain.SpecReturned && state.Storage != "" && !domain.IsSupportedSpecStorage(state.Storage):
 		// Prepare 先检查缺少的业务输入。新增业务问题不能解除存储不支持造成的阻断。
 		updated.Stage = domain.SpecReturned
 		if updated.Reason == "" {
 			updated.Reason, _, _ = strings.Cut(state.Reason, "\n")
 			if updated.Reason == "" {
-				updated.Reason = fmt.Sprintf("首版不支持存储 %q，请修改存储选择", state.Storage)
+				updated.Reason = fmt.Sprintf("不支持存储 %q，请修改存储选择", state.Storage)
 			}
 		}
 	}

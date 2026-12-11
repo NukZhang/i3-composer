@@ -15,9 +15,10 @@ const (
 	GoLayeredV1    = "go-layered-v1"
 	GoSpecModule   = "i3/specservice"
 	GoServiceEntry = "cmd/service/main.go"
-	goDomainPkg    = GoSpecModule + "/internal/domain"
-	goHTTPPkg      = GoSpecModule + "/internal/httpapi"
-	goStoragePkg   = GoSpecModule + "/internal/filestore"
+	goDomainPkg      = GoSpecModule + "/internal/domain"
+	goHTTPPkg        = GoSpecModule + "/internal/httpapi"
+	goStoragePkg     = GoSpecModule + "/internal/filestore"
+	goDaprStoragePkg = GoSpecModule + "/internal/daprstore"
 )
 
 // StructureCheck 与提交一起落账，重放不需要读取文件或重新运行新版规则。
@@ -80,6 +81,7 @@ func declaresSpecModule(source string) bool {
 func checkGoLayer(files map[string]string, dir, layer string, result *StructureCheck) {
 	imports := make(map[string]bool)
 	allowed := layerDependencies(layer)
+	optional := optionalLayerDependencies(layer)
 	var hasPackage, main, wired, model, repository, constructor, adapter bool
 	var registers, looksUp bool
 	for _, name := range slices.Sorted(maps.Keys(files)) {
@@ -104,7 +106,7 @@ func checkGoLayer(files map[string]string, dir, layer string, result *StructureC
 			case layer == "domain" && (dependency == "net/http" || strings.HasPrefix(dependency, "net/http/")):
 				result.Failures = append(result.Failures, name+" 的领域层依赖 HTTP 包 "+dependency)
 			case (dependency == GoSpecModule || strings.HasPrefix(dependency, GoSpecModule+"/")) &&
-				!slices.Contains(allowed, dependency):
+				!slices.Contains(allowed, dependency) && !slices.Contains(optional, dependency):
 				result.Failures = append(result.Failures, name+" 越层依赖 "+dependency)
 			}
 		}
@@ -174,18 +176,21 @@ func checkGoLayer(files map[string]string, dir, layer string, result *StructureC
 }
 
 // 核对组合根的接线，只有导入文件适配器不足以证明启动的 HTTP 服务会使用它。
+// 同时兼容新版入口按 Dapr 环境变量分支选择 daprstore 或 filestore 的赋值写法。
 func wiresFileRepository(body *ast.BlockStmt, aliases map[string]string) bool {
 	repositories := make(map[string]bool)
-	for _, stmt := range body.List {
-		assign, ok := stmt.(*ast.AssignStmt)
-		if !ok || assign.Tok != token.DEFINE || len(assign.Lhs) != 2 || len(assign.Rhs) != 1 ||
+	ast.Inspect(body, func(n ast.Node) bool {
+		assign, ok := n.(*ast.AssignStmt)
+		if !ok || (assign.Tok != token.DEFINE && assign.Tok != token.ASSIGN) ||
+			len(assign.Lhs) != 2 || len(assign.Rhs) != 1 ||
 			packageCall(assign.Rhs[0], aliases[goStoragePkg], "Open") == nil {
-			continue
+			return true
 		}
 		if store, ok := assign.Lhs[0].(*ast.Ident); ok && store.Name != "_" {
 			repositories[store.Name] = true
 		}
-	}
+		return true
+	})
 	var wired bool
 	ast.Inspect(body, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
@@ -254,6 +259,15 @@ func layerDependencies(layer string) []string {
 	default:
 		return nil
 	}
+}
+
+// optionalLayerDependencies 列出向后兼容的可选层内依赖：
+// 组合根 main 可选接入 daprstore，不强制历史提交或离线回退实现必须导入。
+func optionalLayerDependencies(layer string) []string {
+	if layer == "main" {
+		return []string{goDaprStoragePkg}
+	}
+	return nil
 }
 
 func hasRepositoryMethods(expr ast.Expr) bool {

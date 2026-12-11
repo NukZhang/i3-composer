@@ -213,25 +213,25 @@ func TestSpecDeliveryReturnAndReviseKeepsUnsupportedStorageBlocked(t *testing.T)
 	pilotAction(t, h, RoleDA, http.StatusBadRequest, "return", 2, nil)
 	pilotAction(t, h, RoleDA, http.StatusOK, "return", 2, map[string]any{"reason": "补充存储约束"})
 	pilotAction(t, h, RoleDA, http.StatusConflict, "approve", 2, nil)
-	out := pilotAction(t, h, RoleDA, http.StatusOK, "revise", 3, map[string]any{"storage": "redis"})
-	if out.Current == nil || out.Current.Stage != domain.SpecReturned || out.Current.Storage != "redis" || out.Current.Reason == "" {
+	out := pilotAction(t, h, RoleDA, http.StatusOK, "revise", 3, map[string]any{"storage": "oracle"})
+	if out.Current == nil || out.Current.Stage != domain.SpecReturned || out.Current.Storage != "oracle" || out.Current.Reason == "" {
 		t.Fatalf("不支持的存储没有保持退回状态: %+v", out.Current)
 	}
 	blockReason := out.Current.Reason
 	spec := pilotSpec()
 	spec.Scenarios[0].Then = ""
 	out = pilotAction(t, h, RoleBA, http.StatusOK, "save", 4, map[string]any{"spec": spec})
-	if out.Current == nil || out.Current.Stage != domain.SpecReturned || out.Current.Storage != "redis" ||
+	if out.Current == nil || out.Current.Stage != domain.SpecReturned || out.Current.Storage != "oracle" ||
 		out.Current.Reason != blockReason || len(out.Current.Questions) == 0 {
 		t.Fatalf("BA 保存应更新业务问题并保留技术阻断: %+v", out.Current)
 	}
 	pilotAction(t, h, RoleDA, http.StatusConflict, "approve", 5, nil)
-	out = pilotAction(t, h, RoleDA, http.StatusOK, "revise", 5, map[string]any{"storage": "file"})
-	if out.Current == nil || out.Current.Stage != domain.SpecClarification || out.Current.Storage != "file" {
-		t.Fatalf("DA 修改存储后应回到业务澄清: %+v", out.Current)
+	out = pilotAction(t, h, RoleDA, http.StatusOK, "revise", 5, map[string]any{"storage": "mysql"})
+	if out.Current == nil || out.Current.Stage != domain.SpecClarification || out.Current.Storage != "mysql" {
+		t.Fatalf("DA 修改为已支持存储 mysql 后应回到业务澄清: %+v", out.Current)
 	}
 	out = pilotAction(t, h, RoleBA, http.StatusOK, "save", 6, map[string]any{"spec": pilotSpec()})
-	if out.Current == nil || out.Current.Stage != domain.SpecReview || len(out.History) != 6 || out.History[4].Reason != "补充存储约束" {
+	if out.Current == nil || out.Current.Stage != domain.SpecReview || out.Current.Storage != "mysql" || len(out.History) != 6 || out.History[4].Reason != "补充存储约束" {
 		t.Fatalf("完成澄清后应重新待审并保留原退回理由: %+v", out)
 	}
 }

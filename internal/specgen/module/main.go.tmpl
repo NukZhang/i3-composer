@@ -7,13 +7,23 @@ import (
 	"os"
 	"time"
 
+	"i3/specservice/internal/daprstore"
 	"i3/specservice/internal/domain"
 	"i3/specservice/internal/filestore"
 	"i3/specservice/internal/httpapi"
 )
 
 func main() {
-	store, err := filestore.Open(os.Getenv("I3_SPEC_DATA_DIR"))
+	var (
+		store domain.Repository
+		err   error
+	)
+	// 检测到 Dapr Sidecar 时走 Dapr State Store HTTP API；本地测试与无 Sidecar 环境无缝回退文件存储。
+	if daprstore.Enabled() {
+		store, err = daprstore.OpenFromEnv()
+	} else {
+		store, err = filestore.Open(os.Getenv("I3_SPEC_DATA_DIR"))
+	}
 	if err != nil {
 		log.Fatal(err)
 	}

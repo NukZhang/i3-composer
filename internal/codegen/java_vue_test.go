@@ -58,16 +58,30 @@ func TestJavaVueFilesContainsBackendAndFrontend(t *testing.T) {
 		"spring-boot-starter-actuator",
 		"com.h2database",
 		"spring-boot-starter-test",
+		"mysql-connector-j",
+		"org.postgresql:postgresql",
+		"sqlite-jdbc",
+		"spring-boot-starter-data-redis",
+		"http://127.0.0.1:3500/v1.0/state/statestore",
 	} {
 		if !strings.Contains(pom, dep) {
-			t.Fatalf("backend/pom.xml 应包含依赖 %s", dep)
+			t.Fatalf("backend/pom.xml 应包含依赖或离线预热说明 %s", dep)
 		}
 	}
 
 	yml := byPath["backend/src/main/resources/application.yml"]
-	for _, token := range []string{"DM_JDBC_URL", "DM_DRIVER_CLASS_NAME", "MODE=Oracle", "DATABASE_TO_UPPER=false", "i3-supervision-db-pbc-supervision"} {
+	for _, token := range []string{
+		"DM_JDBC_URL",
+		"DM_DRIVER_CLASS_NAME",
+		"MODE=Oracle",
+		"DATABASE_TO_UPPER=false",
+		"i3-supervision-db-pbc-supervision",
+		"DAPR_HTTP_ENDPOINT",
+		"DAPR_STATE_STORE",
+		"http://127.0.0.1:3500/v1.0/state/statestore",
+	} {
 		if !strings.Contains(yml, token) {
-			t.Fatalf("application.yml 缺少数据源配置要素 %s", token)
+			t.Fatalf("application.yml 缺少数据源或 Dapr 配置要素 %s", token)
 		}
 	}
 

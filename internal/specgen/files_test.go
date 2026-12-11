@@ -45,6 +45,8 @@ func TestFilesBuildsServiceFromChangedRules(t *testing.T) {
 	}
 
 	t.Setenv("I3_SPEC_DATA_DIR", "")
+	t.Setenv("DAPR_HTTP_PORT", "")
+	t.Setenv("DAPR_HTTP_ENDPOINT", "")
 	startupCtx, cancelStartup := context.WithTimeout(ctx, 5*time.Second)
 	defer cancelStartup()
 	cmd := exec.CommandContext(startupCtx, firstBuild.Binary)
@@ -131,6 +133,9 @@ func TestGoStructureChecksDependencyAndRepositoryBoundaries(t *testing.T) {
 		}},
 		{"领域依赖存储适配器", "越层依赖 i3/specservice/internal/filestore", func(m map[string]string) {
 			m["internal/domain/leak.go"] = "package domain\nimport _ \"i3/specservice/internal/filestore\"\n"
+		}},
+		{"领域依赖 Dapr 适配器", "越层依赖 i3/specservice/internal/daprstore", func(m map[string]string) {
+			m["internal/domain/leak.go"] = "package domain\nimport _ \"i3/specservice/internal/daprstore\"\n"
 		}},
 		{"以注释伪造接口断言", "缺少 Store 对领域 Repository 的编译期实现断言", func(m map[string]string) {
 			m["internal/filestore/repository.go"] = "package filestore\n// var _ domain.Repository = (*Store)(nil)\n"

@@ -1,0 +1,306 @@
+package daprstore
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"i3/specservice/internal/domain"
+)
+
+const (
+	idBytes          = 16
+	defaultStoreName = "statestore"
+	indexKey         = "records:index"
+	recordKeyPrefix  = "record:"
+)
+
+var _ domain.Repository = (*Store)(nil)
+
+// Store 通过 Dapr State Store HTTP API（/v1.0/state/{store}）持久化业务记录。
+// 仅使用 Go 标准库 net/http，零第三方依赖，可在 MySQL / PostgreSQL / Redis / SQLite 间无代码切换。
+type Store struct {
+	endpoint  string
+	storeName string
+	client    *http.Client
+	mu        sync.Mutex
+}
+
+type stateItem struct {
+	Key   string `json:"key"`
+	Value any    `json:"value"`
+}
+
+// Enabled 判断当前进程是否处于 Dapr Sidecar 环境（设置了 DAPR_HTTP_ENDPOINT 或 DAPR_HTTP_PORT）。
+func Enabled() bool {
+	return strings.TrimSpace(os.Getenv("DAPR_HTTP_ENDPOINT")) != "" ||
+		strings.TrimSpace(os.Getenv("DAPR_HTTP_PORT")) != ""
+}
+
+// OpenFromEnv 从标准 Dapr 环境变量创建状态存储适配器：
+//   - DAPR_HTTP_ENDPOINT（优先）或 DAPR_HTTP_PORT（拼接 http://127.0.0.1:<port>）
+//   - DAPR_STATE_STORE（默认 statestore）
+func OpenFromEnv() (*Store, error) {
+	endpoint := strings.TrimSpace(os.Getenv("DAPR_HTTP_ENDPOINT"))
+	if endpoint == "" {
+		port := strings.TrimSpace(os.Getenv("DAPR_HTTP_PORT"))
+		if port == "" {
+			return nil, errors.New("必须配置 DAPR_HTTP_ENDPOINT 或 DAPR_HTTP_PORT")
+		}
+		endpoint = "http://127.0.0.1:" + port
+	}
+	storeName := strings.TrimSpace(os.Getenv("DAPR_STATE_STORE"))
+	if storeName == "" {
+		storeName = defaultStoreName
+	}
+	return Open(endpoint, storeName)
+}
+
+// Open 使用显式指定的 Dapr HTTP 地址和状态存储组件名初始化适配器。
+func Open(endpoint, storeName string) (*Store, error) {
+	endpoint = strings.TrimRight(strings.TrimSpace(endpoint), "/")
+	if endpoint == "" {
+		return nil, errors.New("必须配置 Dapr HTTP 地址")
+	}
+	if _, err := url.ParseRequestURI(endpoint); err != nil {
+		return nil, fmt.Errorf("无效的 Dapr HTTP 地址 %q: %w", endpoint, err)
+	}
+	storeName = strings.TrimSpace(storeName)
+	if storeName == "" {
+		storeName = defaultStoreName
+	}
+	return &Store{
+		endpoint:  endpoint,
+		storeName: storeName,
+		client:    &http.Client{Timeout: 5 * time.Second},
+	}, nil
+}
+
+func (s *Store) Create(fields map[string]string) (domain.Record, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var raw [idBytes]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return domain.Record{}, err
+	}
+	id := hex.EncodeToString(raw[:])
+	record := domain.Record{ID: id, Fields: cloneFields(fields)}
+	ids, err := s.readIndex()
+	if err != nil {
+		return domain.Record{}, err
+	}
+	if !slices.Contains(ids, id) {
+		ids = append(ids, id)
+	}
+	if err := s.saveItems([]stateItem{
+		{Key: recordKey(id), Value: record},
+		{Key: indexKey, Value: ids},
+	}); err != nil {
+		return domain.Record{}, err
+	}
+	return record, nil
+}
+
+func (s *Store) Find(id string) (domain.Record, error) {
+	if !validID(id) {
+		return domain.Record{}, domain.ErrNotFound
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.findUnlocked(id)
+}
+
+// Update 按编号覆盖更新已有记录，编号不存在时返回 domain.ErrNotFound。
+func (s *Store) Update(id string, fields map[string]string) (domain.Record, error) {
+	if !validID(id) {
+		return domain.Record{}, domain.ErrNotFound
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.findUnlocked(id); err != nil {
+		return domain.Record{}, err
+	}
+	record := domain.Record{ID: id, Fields: cloneFields(fields)}
+	if err := s.saveItems([]stateItem{{Key: recordKey(id), Value: record}}); err != nil {
+		return domain.Record{}, err
+	}
+	return record, nil
+}
+
+// Delete 删除指定记录并同步维护索引键，编号不存在时返回 domain.ErrNotFound。
+func (s *Store) Delete(id string) error {
+	if !validID(id) {
+		return domain.ErrNotFound
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.findUnlocked(id); err != nil {
+		return err
+	}
+	req, err := http.NewRequest(http.MethodDelete, s.keyURL(recordKey(id)), nil)
+	if err != nil {
+		return err
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("删除 Dapr 状态失败: %w", err)
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
+		return fmt.Errorf("Dapr DELETE 返回 %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	ids, err := s.readIndex()
+	if err != nil {
+		return err
+	}
+	remaining := make([]string, 0, len(ids))
+	for _, existing := range ids {
+		if existing != id {
+			remaining = append(remaining, existing)
+		}
+	}
+	return s.saveItems([]stateItem{{Key: indexKey, Value: remaining}})
+}
+
+// List 按登记顺序读取全部未删除记录。
+func (s *Store) List() ([]domain.Record, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ids, err := s.readIndex()
+	if err != nil {
+		return nil, err
+	}
+	records := make([]domain.Record, 0, len(ids))
+	for _, id := range ids {
+		rec, err := s.findUnlocked(id)
+		if errors.Is(err, domain.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		records = append(records, rec)
+	}
+	return records, nil
+}
+
+func (s *Store) findUnlocked(id string) (domain.Record, error) {
+	body, found, err := s.getRaw(recordKey(id))
+	if err != nil {
+		return domain.Record{}, err
+	}
+	if !found {
+		return domain.Record{}, domain.ErrNotFound
+	}
+	var record domain.Record
+	if err := json.Unmarshal(body, &record); err != nil {
+		return domain.Record{}, fmt.Errorf("解析 Dapr 记录 %q: %w", id, err)
+	}
+	if record.ID != id || record.Fields == nil {
+		return domain.Record{}, fmt.Errorf("Dapr 记录 %q 内容不完整", id)
+	}
+	return record, nil
+}
+
+func (s *Store) readIndex() ([]string, error) {
+	body, found, err := s.getRaw(indexKey)
+	if err != nil || !found {
+		return nil, err
+	}
+	var ids []string
+	if err := json.Unmarshal(body, &ids); err != nil {
+		return nil, fmt.Errorf("解析 Dapr 索引键: %w", err)
+	}
+	valid := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if validID(id) {
+			valid = append(valid, id)
+		}
+	}
+	return valid, nil
+}
+
+func (s *Store) getRaw(key string) ([]byte, bool, error) {
+	resp, err := s.client.Get(s.keyURL(key))
+	if err != nil {
+		return nil, false, fmt.Errorf("读取 Dapr 状态失败: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusNotFound {
+		return nil, false, nil
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, false, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, false, fmt.Errorf("Dapr GET 返回 %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
+		return nil, false, nil
+	}
+	return trimmed, true, nil
+}
+
+func (s *Store) saveItems(items []stateItem) error {
+	payload, err := json.Marshal(items)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest(http.MethodPost, s.baseURL(), bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("写入 Dapr 状态失败: %w", err)
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("Dapr POST 返回 %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	return nil
+}
+
+func (s *Store) baseURL() string {
+	return s.endpoint + "/v1.0/state/" + url.PathEscape(s.storeName)
+}
+
+func (s *Store) keyURL(key string) string {
+	return s.baseURL() + "/" + url.PathEscape(key)
+}
+
+func recordKey(id string) string {
+	return recordKeyPrefix + id
+}
+
+func validID(id string) bool {
+	if len(id) != 2*idBytes {
+		return false
+	}
+	_, err := hex.DecodeString(id)
+	return err == nil
+}
+
+func cloneFields(fields map[string]string) map[string]string {
+	if fields == nil {
+		return map[string]string{}
+	}
+	return maps.Clone(fields)
+}

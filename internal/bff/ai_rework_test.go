@@ -266,3 +266,19 @@ func TestAutonomousAIReworkMultiRoundUntilPass(t *testing.T) {
 		t.Fatalf("expected final state passed & unlocked for tag, got %+v", g)
 	}
 }
+
+func TestAIReworkInstructionDeclaresPrewarmedDriversAndDaprStateStore(t *testing.T) {
+	for _, token := range []string{
+		"/app/toolchains/m2",
+		"mysql-connector-j",
+		"postgresql",
+		"sqlite-jdbc",
+		"spring-boot-starter-data-redis",
+		"Dapr State Store HTTP API",
+		"/v1.0/state/",
+	} {
+		if !strings.Contains(aiReworkCodingInstruction, token) {
+			t.Fatalf("aiReworkCodingInstruction 缺少预期声明 %q", token)
+		}
+	}
+}

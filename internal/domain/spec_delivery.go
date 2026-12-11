@@ -20,9 +20,26 @@ const (
 	SpecRunning       = "running"
 	SpecVerified      = "verified"
 	SpecBlocked       = "blocked"
-	SpecFileStorage   = "file"
-	SpecGoExecutor    = "go"
+	SpecFileStorage     = "file"
+	SpecDaprStorage     = "dapr"
+	SpecMySQLStorage    = "mysql"
+	SpecPostgresStorage = "postgres"
+	SpecRedisStorage    = "redis"
+	SpecSQLiteStorage   = "sqlite"
+	SpecGoExecutor      = "go"
 )
+
+// IsSupportedSpecStorage 校验规格交付声明的存储类型。
+// 除向后兼容的 file（本地目录）外，dapr/mysql/postgres/redis/sqlite 均通过
+// Dapr State Store HTTP API 对接后端存储，以便在不同存储组件间零代码切换。
+func IsSupportedSpecStorage(storage string) bool {
+	switch storage {
+	case SpecFileStorage, SpecDaprStorage, SpecMySQLStorage, SpecPostgresStorage, SpecRedisStorage, SpecSQLiteStorage:
+		return true
+	default:
+		return false
+	}
+}
 
 // ServiceSpec 把可执行的业务规则和人所见的验收场景绑在同一份输入里。
 type ServiceSpec struct {
@@ -298,20 +315,15 @@ func PrepareSpecDelivery(state SpecDelivery, title string, accept []string) (Spe
 	if state.Storage == "" {
 		state.Storage = SpecFileStorage
 	}
-	if state.Storage != SpecFileStorage {
-		state.Stage, state.Reason = SpecReturned, "首版仅支持文件存储，请调整技术约束后重出方案"
+	if !IsSupportedSpecStorage(state.Storage) {
+		state.Stage, state.Reason = SpecReturned, fmt.Sprintf("不支持存储 %q，可选：file、dapr、mysql、postgres、redis、sqlite，请调整技术约束后重出方案", state.Storage)
 		return state, nil
 	}
 	state.Stage, state.Executor = SpecReview, SpecGoExecutor
 	if state.Stack == SpecTypeScriptExecutor {
 		plan := NodeExecutionPlan()
 		state.Executor, state.Architecture, state.Execution = SpecTypeScriptExecutor, NodeLayeredV1, &plan
-		state.Docs.Plan = fmt.Sprintf("# 技术方案\n\nTypeScript · Node.js 24 LTS · HTTP · 文件存储\n\n"+
-			"- 入口 src/main.ts，领域、HTTP 和文件存储适配器分层。\n"+
-			"- Node.js %s，TypeScript %s，@types/node %s。\n"+
-			"- 构建工具依赖锁定为 %s。服务运行只使用 Node 内置模块。\n"+
-			"- 编译：%s\n- 测试：%s\n- 启动：%s\n- 产物：编译后 ZIP 的 SHA-256。\n",
-			plan.Runtime, plan.Compiler, plan.Types, plan.LockSHA, plan.Build, plan.Test, plan.Start)
+		state.Docs.Plan = renderNodePlan(state.Storage, plan)
 		state.PlanSHA = specSHA(state.Docs.Plan)
 		state.prepareDesign()
 		return state, nil
@@ -320,14 +332,47 @@ func PrepareSpecDelivery(state SpecDelivery, title string, accept []string) (Spe
 		return state, fmt.Errorf("不支持的技术栈 %q", state.Stack)
 	}
 	state.Architecture = GoLayeredV1
-	state.Docs.Plan = "# 技术方案\n\nGo 标准库 · HTTP · 文件存储\n\n" +
-		"- 实体与校验由已确认规格决定。\n- 应用入口 cmd/service 组装领域、HTTP 和文件存储。\n" +
-		"- 领域通过 Repository 接口使用存储，文件存储按单元与环境隔离数据。\n" +
-		"- 用 Go 工具链执行对应验收场景并构建可执行文件。\n" +
-		"- 提交时记录 " + GoLayeredV1 + " 结构检查，失败会阻止打 tag。\n"
+	state.Docs.Plan = renderGoPlan(state.Storage)
 	state.PlanSHA = specSHA(state.Docs.Plan)
 	state.prepareDesign()
 	return state, nil
+}
+
+func renderNodePlan(storage string, plan ExecutionPlan) string {
+	// 保持 file 存储的既有文案完全不变，避免改变历史账本的 PlanSHA。
+	if storage == SpecFileStorage {
+		return fmt.Sprintf("# 技术方案\n\nTypeScript · Node.js 24 LTS · HTTP · 文件存储\n\n"+
+			"- 入口 src/main.ts，领域、HTTP 和文件存储适配器分层。\n"+
+			"- Node.js %s，TypeScript %s，@types/node %s。\n"+
+			"- 构建工具依赖锁定为 %s。服务运行只使用 Node 内置模块。\n"+
+			"- 编译：%s\n- 测试：%s\n- 启动：%s\n- 产物：编译后 ZIP 的 SHA-256。\n",
+			plan.Runtime, plan.Compiler, plan.Types, plan.LockSHA, plan.Build, plan.Test, plan.Start)
+	}
+	return fmt.Sprintf("# 技术方案\n\nTypeScript · Node.js 24 LTS · HTTP · Dapr State Store（%s）\n\n"+
+		"- 入口 src/main.ts，领域、HTTP、Dapr State Store 与本地文件回退适配器分层。\n"+
+		"- 运行期通过 Dapr State Store HTTP API（${DAPR_HTTP_ENDPOINT:-http://127.0.0.1:3500}/v1.0/state/${DAPR_STATE_STORE:-statestore}）对接 %s；无 Sidecar 时自动回退本地文件目录以保障单测与预览。\n"+
+		"- Node.js %s，TypeScript %s，@types/node %s。\n"+
+		"- 构建工具依赖锁定为 %s。服务运行只使用 Node 内置模块（含原生 fetch）。\n"+
+		"- 编译：%s\n- 测试：%s\n- 启动：%s\n- 产物：编译后 ZIP 的 SHA-256。\n",
+		storage, storage, plan.Runtime, plan.Compiler, plan.Types, plan.LockSHA, plan.Build, plan.Test, plan.Start)
+}
+
+func renderGoPlan(storage string) string {
+	// 保持 file 存储的既有文案完全不变，避免改变历史账本的 PlanSHA。
+	if storage == SpecFileStorage {
+		return "# 技术方案\n\nGo 标准库 · HTTP · 文件存储\n\n" +
+			"- 实体与校验由已确认规格决定。\n- 应用入口 cmd/service 组装领域、HTTP 和文件存储。\n" +
+			"- 领域通过 Repository 接口使用存储，文件存储按单元与环境隔离数据。\n" +
+			"- 用 Go 工具链执行对应验收场景并构建可执行文件。\n" +
+			"- 提交时记录 " + GoLayeredV1 + " 结构检查，失败会阻止打 tag。\n"
+	}
+	return fmt.Sprintf("# 技术方案\n\nGo 标准库 · HTTP · Dapr State Store（%s）\n\n"+
+		"- 实体与校验由已确认规格决定。\n"+
+		"- 应用入口 cmd/service 组装领域、HTTP、Dapr State Store 与本地文件回退适配器。\n"+
+		"- 领域通过 Repository 接口使用存储：检测到 DAPR_HTTP_ENDPOINT 或 DAPR_HTTP_PORT 时经 Dapr State Store HTTP API 对接 %s，未启用 Sidecar 时回退本地文件目录。\n"+
+		"- 用 Go 工具链执行对应验收场景并构建可执行文件。\n"+
+		"- 提交时记录 %s 结构检查，失败会阻止打 tag。\n",
+		storage, storage, GoLayeredV1)
 }
 
 func specSHA(body string) string {

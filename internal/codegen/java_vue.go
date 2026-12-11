@@ -37,7 +37,10 @@ func sanitizeUnitID(unitID string) string {
 }
 
 // JavaVueFiles 生成严格对齐 AD 1.0.3 的 Vue 3 (Vite + TypeScript) + Java Spring Boot 3 (Maven + JDBC + SQL 迁移) 全栈工程。
-// 后端采用 Controller → Service → Repository 三层架构，默认持久化至文件型 H2（Oracle 兼容模式）并支持环境变量无缝切换达梦 DM8；
+// 后端采用 Controller → Service → Repository 三层架构，默认持久化至文件型 H2（Oracle 兼容模式），
+// 离线 Maven 仓库 /app/toolchains/m2 已预热 mysql-connector-j、postgresql、sqlite-jdbc 与 spring-boot-starter-data-redis，
+// 支持通过环境变量无缝切换 JDBC 数据源（MySQL / PostgreSQL / SQLite / 达梦 DM8），并推荐将跨存储业务状态经由
+// Dapr State Store HTTP API（${DAPR_HTTP_ENDPOINT:-http://127.0.0.1:3500}/v1.0/state/${DAPR_STATE_STORE:-statestore}）访问以实现零代码切换；
 // 若单元已上传 HTML 交互原型（s.ProtoHTML），则 100% 原样保留原型视觉与交互，并通过 Spring Boot 3 数据库持久化接口接通所有 User Story 功能。
 func JavaVueFiles(s Spec) []File {
 	unitID := s.UnitID
@@ -99,6 +102,13 @@ func JavaVueFiles(s Spec) []File {
       <artifactId>h2</artifactId>
       <scope>runtime</scope>
     </dependency>
+    <!-- 离线工具链 /app/toolchains/m2 已预热以下存储驱动，可按需启用（无网 mvn -o 命中）：
+         - com.mysql:mysql-connector-j (runtime)
+         - org.postgresql:postgresql (runtime)
+         - org.xerial:sqlite-jdbc (runtime)
+         - org.springframework.boot:spring-boot-starter-data-redis
+         若需在 MySQL / PostgreSQL / Redis / SQLite 之间零代码切换，推荐直接使用 Java 21 HttpClient
+         或 Spring RestClient 调用 Dapr State Store HTTP API（http://127.0.0.1:3500/v1.0/state/statestore）。 -->
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-test</artifactId>
@@ -123,7 +133,8 @@ spring:
   application:
     name: supervision-service
   datasource:
-    # 默认持久化至本地文件型 H2（Oracle 兼容模式）；生产可通过 DM_JDBC_URL=jdbc:dm://dm8:5236 与 DM_DRIVER_CLASS_NAME=dm.jdbc.driver.DmDriver 无缝切换达梦 DM8
+    # 默认持久化至本地文件型 H2（Oracle 兼容模式）；离线工具链 /app/toolchains/m2 已预热 mysql-connector-j、postgresql、sqlite-jdbc、spring-boot-starter-data-redis，
+    # 生产可通过 DM_JDBC_URL 与 DM_DRIVER_CLASS_NAME 切换达梦 DM8 / MySQL / PostgreSQL / SQLite
     url: ${DM_JDBC_URL:jdbc:h2:file:${java.io.tmpdir}/i3-supervision-db-%s;MODE=Oracle;DATABASE_TO_UPPER=false;AUTO_SERVER=FALSE}
     driver-class-name: ${DM_DRIVER_CLASS_NAME:org.h2.Driver}
     username: ${DM_USERNAME:sa}
@@ -132,6 +143,12 @@ spring:
       pool-name: supervision-hikari
       maximum-pool-size: 10
       connection-timeout: 10000
+
+# 推荐业务状态优先经由 Dapr State Store HTTP API（http://127.0.0.1:3500/v1.0/state/statestore）访问，
+# 以便在 MySQL / PostgreSQL / Redis / SQLite 存储组件之间零代码切换；本地单测无 Sidecar 时自动回退 H2。
+dapr:
+  http-endpoint: ${DAPR_HTTP_ENDPOINT:http://127.0.0.1:${DAPR_HTTP_PORT:3500}}
+  state-store: ${DAPR_STATE_STORE:statestore}
 
 management:
   endpoints:
