@@ -211,3 +211,43 @@ func TestVerifyAIReviewAndBatchDecideFlow(t *testing.T) {
 		t.Fatalf("expected 400 for stale commit, got %d", resp.StatusCode)
 	}
 }
+
+func TestBuildVerifyAIEvidencePackIncludesOutlineAndTailMatch(t *testing.T) {
+	longJS := buildLongWebAppJSFixture()
+	v := &store.View{
+		PBC:  "pbc02-project-review",
+		Name: "项目评审服务",
+		Kind: string(domain.KindPBC),
+		Commits: []domain.Commit{{
+			No:     "1.0.3",
+			Tree:   domain.Tree{domain.Code: "1.0.3"},
+			Digest: "sha256:verifytail",
+		}},
+		Versions: map[domain.Artifact][]domain.Version{
+			domain.Code: {{
+				T: domain.Code, V: "1.0.3", Source: domain.SourceManual,
+				Files: map[string]string{
+					"go.mod":     "module pbc02\n\ngo 1.24\n",
+					"web/app.js": longJS,
+				},
+			}},
+		},
+	}
+	checks := []domain.Check{{
+		ID: "AT-EMPTY-01",
+		N:  "空态区分全库为空与筛选无结果",
+		G:  "用户进入评审列表",
+		W:  "筛选结果为空触发 renderEmpty",
+		T:  "展示 libraryTotal 空态文案与重置筛选按钮",
+	}}
+	pack := buildVerifyAIEvidencePack(v, "1.0.3", checks...)
+	for _, want := range []string{
+		"【代码符号大纲（按行号索引）】",
+		"L518 function renderEmpty()",
+		"function renderEmpty(libraryTotal",
+	} {
+		if !strings.Contains(pack, want) {
+			t.Fatalf("buildVerifyAIEvidencePack 缺少 %q，实际：\n%s", want, pack)
+		}
+	}
+}

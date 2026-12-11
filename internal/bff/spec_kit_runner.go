@@ -98,7 +98,7 @@ func (r bffSpecKitRunner) GeneratePlan(ctx context.Context, pbc, itemID string, 
 		return wf.SpecKitOutput{}, fmt.Errorf("找不到工作项 %s", itemID)
 	}
 	stack := unitStackFromView(ledger.view, it)
-	prompt := r.s.buildItemPromptContext(ledger, it)
+	prompt := r.s.buildItemPlanContext(ledger, it)
 	comp, err := r.s.WorkerModel.Complete(ctx, aiPlanInstructionFor(stack), prompt)
 	if err != nil {
 		return wf.SpecKitOutput{}, err
@@ -127,17 +127,21 @@ func (r bffSpecKitRunner) GenerateReview(ctx context.Context, pbc, itemID string
 	}
 	stack := unitStackFromView(ledger.view, it)
 	prompt := r.s.buildItemCodeReviewContext(ledger, it)
-	comp, err := r.s.WorkerModel.Complete(ctx, aiReviewInstructionFor(stack), prompt)
+	var files map[string]string
+	if codeVer, _, ok := reviewResolveCodeSnapshot(ledger.view); ok {
+		files = codeVer.Files
+	}
+	res, err := runAIReviewWithTools(ctx, r.s.WorkerModel, stack, aiReviewInstructionFor(stack), prompt, files, ledger.view.Test)
 	if err != nil {
 		return wf.SpecKitOutput{}, err
 	}
 	return wf.SpecKitOutput{
 		Kind:      "ai",
-		Text:      comp.Text,
-		Model:     comp.Model,
-		Tokens:    comp.Tokens,
-		Ms:        comp.Ms,
-		RequestID: comp.RequestID,
+		Text:      res.Text,
+		Model:     res.Model,
+		Tokens:    res.Tokens,
+		Ms:        res.Ms,
+		RequestID: res.RequestID,
 	}, nil
 }
 

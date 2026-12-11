@@ -240,7 +240,7 @@ func (s *Server) checkAIReview(w http.ResponseWriter, r *http.Request, c reqCtx)
 		return nil
 	}
 
-	evidencePack := buildVerifyAIEvidencePack(v, commit)
+	evidencePack := buildVerifyAIEvidencePack(v, commit, targets...)
 	actor := c.Role.String()
 	s.publish(c.PBC, "check.ai.reviewed", map[string]any{"commit": commit, "running": true, "done": 0, "total": len(targets)})
 
@@ -367,7 +367,18 @@ func (s *Server) runCheckAIReviewAsync(pbc, commit, scope, actor, evidencePack s
 	}
 }
 
-func buildVerifyAIEvidencePack(v *store.View, commit string) string {
+func collectVerifyCheckKeywords(checks []domain.Check) []string {
+	if len(checks) == 0 {
+		return nil
+	}
+	var acceptLines []string
+	for _, ck := range checks {
+		acceptLines = append(acceptLines, ck.ID+" "+ck.N+" "+ck.G+" "+ck.W+" "+ck.T)
+	}
+	return collectCodeContextKeywords(&store.Item{Accept: acceptLines})
+}
+
+func buildVerifyAIEvidencePack(v *store.View, commit string, checks ...domain.Check) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "【单元信息】ID=%s 名称=%s 类型=%s\n", v.PBC, v.Name, v.Kind)
 	var codeVer string
@@ -407,7 +418,11 @@ func buildVerifyAIEvidencePack(v *store.View, commit string) string {
 
 	paths := slices.Sorted(maps.Keys(files))
 	fmt.Fprintf(&b, "\n【当前代码文件清单（共 %d 个）】\n%s\n", len(paths), strings.Join(paths, "\n"))
+	if outline := buildRepoSymbolOutline(files, 3500); outline != "" {
+		b.WriteString("\n【代码符号大纲（按行号索引）】\n" + outline + "\n")
+	}
 
+	keywords := collectVerifyCheckKeywords(checks)
 	budget := verifyAIEvidenceCaps
 	included := map[string]bool{}
 	writeExcerpt := func(p string, capRunes int) {
@@ -432,7 +447,7 @@ func buildVerifyAIEvidencePack(v *store.View, commit string) string {
 		if capRunes > budget {
 			capRunes = budget
 		}
-		snip := truncateRunes(content, capRunes)
+		snip := extractRelevantCodeExcerpt(content, keywords, capRunes)
 		fmt.Fprintf(&b, "\n--- 源码：%s ---\n%s\n", p, snip)
 		budget -= len([]rune(snip))
 	}

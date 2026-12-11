@@ -13,8 +13,12 @@ import (
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
-// SpecKitStageTimeout 约束单次 Spec Kit 阶段调用外部大模型的最长等待时间，避免卡死工作流活动。
-var SpecKitStageTimeout = 45 * time.Second
+// SpecKitStageTimeout 约束单次轻量 Spec Kit 阶段调用外部大模型的最长等待时间，避免卡死工作流活动。
+// SpecKitReviewTimeout 专用于多步查证式 AI 代码评审（Tool Calling），避免因 45s 过短被跳过（#IL281F）。
+var (
+	SpecKitStageTimeout  = 45 * time.Second
+	SpecKitReviewTimeout = 120 * time.Second
+)
 
 // SpecKitOutput 是直通工作流中单阶段 Spec Kit（Specify / Plan / Review）的结构化产出。
 // 仅在真实调用大模型成功时填写 Model / Tokens / Ms 并置 Kind="ai"；
@@ -288,7 +292,7 @@ func (a *Activities) SpecReview(ctx context.Context, in StepInput) (StepResult, 
 		return StepResult{OK: true, Step: in.Step, Detail: "跳过可选 AI 评审"}, nil
 	}
 
-	rctx, cancel := context.WithTimeout(ctx, SpecKitStageTimeout)
+	rctx, cancel := context.WithTimeout(ctx, SpecKitReviewTimeout)
 	out, runErr := a.D.SpecKit.GenerateReview(rctx, in.PBC, in.ItemID, v)
 	cancel()
 

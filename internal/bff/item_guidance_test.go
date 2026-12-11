@@ -1551,3 +1551,314 @@ func TestHistoricalStageEvidenceLockedToItemCommit(t *testing.T) {
 		t.Fatalf("未启动的 idea 工作项不应返回历史 stageEvidence，实际 %+v", g5.StageEvidence)
 	}
 }
+
+func TestCodeReviewContextExcludesHistoricalReworkFailureLogsAndAlignsCommit(t *testing.T) {
+	h := newHarness(t)
+	it := &store.Item{
+		ID:     "US-09",
+		PBC:    "pbc02-project-review",
+		Title:  "空列表区分全库为空与筛选无结果",
+		Kind:   "Story",
+		Accept: []string{"区分全库为空与筛选无结果空态"},
+		Notes: []store.ItemNote{
+			{ID: "US-09", Kind: "user", Action: "note", Text: "请重点核对空态区分与重置筛选按钮"},
+			{ID: "US-09", Kind: "system", Action: "ai_rework_progress", Text: "第 1 轮自测尝试 1/4 未通过：FAIL pbc02-project-review [build failed]"},
+			{ID: "US-09", Kind: "system", Action: "ai_rework_error", Text: "第 1 轮 AI 研发尝试 4 次均未通过编译/测试，已保留现场"},
+			{ID: "US-09", Kind: "system", Action: "ai_rework_patched", Text: "第 1 轮已落草稿"},
+			{ID: "US-09", Kind: "system", Action: "ai_rework_limit", Text: "已达到最大整改轮次"},
+			{ID: "US-09", Kind: "user", Action: "review_rework", Text: "第 1 轮评审打回整改：历史编译报错"},
+			{ID: "US-09", Kind: "system", Action: "run_started", Text: "已启动实例 wf-1"},
+			{ID: "US-09", Kind: "system", Action: "ai_review_skipped", Text: "直通自动 AI 代码评审未执行"},
+			{ID: "US-09", Kind: "system", Action: "ai_error", Text: "历史模型调用超时"},
+		},
+	}
+	ledger := &itemStatusLedger{
+		view: &store.View{
+			Items: map[string]*store.Item{"US-09": it},
+			Commits: []domain.Commit{{
+				No:     "1.0.2",
+				Tree:   domain.Tree{domain.Code: "1.0.1"},
+				Digest: "sha256:head102",
+			}},
+			Test: &store.TestResult{
+				Commit:  "1.0.2",
+				Pass:    2,
+				Total:   2,
+				Sandbox: "go-docker",
+				Passed:  []string{"TestEmptyLibraryState", "TestEmptyFilterState"},
+			},
+			Versions: map[domain.Artifact][]domain.Version{
+				domain.AD: {{T: domain.AD, V: "1.0.0", MD: "# AD\nGo 1.24 单模块服务"}},
+				domain.Code: {
+					{
+						T: domain.Code, V: "1.0.1", Source: domain.SourceManual,
+						Files: map[string]string{
+							"go.mod":                    "module pbc02\n\ngo 1.24\n",
+							"internal/server/server.go": "package server\nfunc HandleHeadLocked() {}\n",
+						},
+					},
+					{
+						T: domain.Code, V: "1.0.2", Source: domain.SourceAIRework,
+						Files: map[string]string{
+							"go.mod":                    "module pbc02\n\ngo 1.24\n",
+							"internal/server/server.go": "package server\nfunc HandleUncommittedDraft() {}\n",
+						},
+					},
+				},
+			},
+		},
+	}
+
+	ctxText := h.bff.buildItemCodeReviewContext(ledger, it)
+	for _, forbidden := range []string{
+		"FAIL pbc02-project-review [build failed]",
+		"尝试 4 次均未通过编译/测试",
+		"第 1 轮已落草稿",
+		"已达到最大整改轮次",
+		"历史编译报错",
+		"已启动实例 wf-1",
+		"直通自动 AI 代码评审未执行",
+		"历史模型调用超时",
+		"HandleUncommittedDraft",
+	} {
+		if strings.Contains(ctxText, forbidden) {
+			t.Fatalf("评审上下文不应泄露历史过程日志或未提交草稿 %q，实际：\n%s", forbidden, ctxText)
+		}
+	}
+	for _, want := range []string{
+		"【评审证据纪律】",
+		"请重点核对空态区分与重置筛选按钮",
+		"已通过单测清单（共 2 个）：TestEmptyLibraryState、TestEmptyFilterState",
+		"代码版本：1.0.1",
+		"HandleHeadLocked",
+		"【代码符号大纲",
+	} {
+		if !strings.Contains(ctxText, want) {
+			t.Fatalf("评审上下文缺少 %q，实际：\n%s", want, ctxText)
+		}
+	}
+
+	planCtx := h.bff.buildItemPlanContext(ledger, it)
+	if !strings.Contains(planCtx, "【当前单元现有代码文件清单与符号大纲") || !strings.Contains(planCtx, "HandleHeadLocked") {
+		t.Fatalf("Plan 上下文应附带现有代码符号大纲以防杜撰函数名，实际：\n%s", planCtx)
+	}
+}
+
+func buildLongWebAppJSFixture() string {
+	var b strings.Builder
+	b.WriteString("const appState = { status: 'all', filter: '', store: [] };\n")
+	for i := 2; i <= 515; i++ {
+		fmt.Fprintf(&b, "// line %03d: status state filter store query helper boilerplate\n", i)
+	}
+	b.WriteString("function resetFilters() { appState.status = 'all'; }\n")
+	b.WriteString("// US-09 空态区分实现\n")
+	b.WriteString("function renderEmpty(libraryTotal, filteredCount) {\n")
+	b.WriteString("  if (libraryTotal === 0) return '<div class=\"empty\">暂无评审项目</div>';\n")
+	b.WriteString("  if (filteredCount === 0) return '<div class=\"empty\">筛选无结果<button onclick=\"resetFilters()\">重置筛选</button></div>';\n")
+	b.WriteString("  return '';\n")
+	b.WriteString("}\n")
+	for i := 524; i <= 600; i++ {
+		fmt.Fprintf(&b, "// footer line %03d\n", i)
+	}
+	return b.String()
+}
+
+func TestAIReviewWithToolsSearchesAndReadsTailRenderEmpty(t *testing.T) {
+	longJS := buildLongWebAppJSFixture()
+	var (
+		mu       sync.Mutex
+		stepNum  int
+		seenTool = map[string]bool{}
+	)
+	mockLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Tools    []map[string]any `json:"tools"`
+			Messages []map[string]any `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		mu.Lock()
+		stepNum++
+		cur := stepNum
+		for _, td := range req.Tools {
+			if fn, ok := td["function"].(map[string]any); ok {
+				seenTool[fmt.Sprint(fn["name"])] = true
+			}
+		}
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		switch cur {
+		case 1:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "rev-step-1", "model": "deepseek-v4.1",
+				"choices": []map[string]any{{
+					"finish_reason": "tool_calls",
+					"message": map[string]any{
+						"role":    "assistant",
+						"content": "",
+						"tool_calls": []map[string]any{{
+							"id": "call_search", "type": "function",
+							"function": map[string]any{
+								"name":      "search_code",
+								"arguments": `{"query":"renderEmpty"}`,
+							},
+						}},
+					},
+				}},
+				"usage": map[string]any{"total_tokens": 110},
+			})
+		case 2:
+			last := req.Messages[len(req.Messages)-1]
+			if last["role"] != "tool" || !strings.Contains(fmt.Sprint(last["content"]), "web/app.js:518:") {
+				http.Error(w, "missing search_code hit for renderEmpty: "+fmt.Sprint(last["content"]), http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "rev-step-2", "model": "deepseek-v4.1",
+				"choices": []map[string]any{{
+					"finish_reason": "tool_calls",
+					"message": map[string]any{
+						"role":    "assistant",
+						"content": "",
+						"tool_calls": []map[string]any{{
+							"id": "call_read", "type": "function",
+							"function": map[string]any{
+								"name":      "read_file_lines",
+								"arguments": `{"path":"web/app.js","start_line":515,"end_line":530}`,
+							},
+						}},
+					},
+				}},
+				"usage": map[string]any{"total_tokens": 130},
+			})
+		default:
+			last := req.Messages[len(req.Messages)-1]
+			if last["role"] != "tool" || !strings.Contains(fmt.Sprint(last["content"]), "libraryTotal === 0") {
+				http.Error(w, "missing read_file_lines content: "+fmt.Sprint(last["content"]), http.StatusBadRequest)
+				return
+			}
+			reply := "## 1. 评审结论\n结论：通过（可进入 AT 验收打 tag 与 SIT 部署）。已通过工具查证 web/app.js L518 renderEmpty 完整区分空库与筛选无结果。\n\n<!-- i3-review-json\n{\"verdict\":\"pass\",\"summary\":\"已查证 web/app.js L518 renderEmpty 正确区分空库与筛选无结果\",\"blockers\":[],\"needsVerification\":[],\"suggestions\":[]}\n-->"
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "rev-step-3", "model": "deepseek-v4.1",
+				"choices": []map[string]any{{
+					"finish_reason": "stop",
+					"message":       map[string]any{"role": "assistant", "content": reply},
+				}},
+				"usage": map[string]any{"total_tokens": 160},
+			})
+		}
+	}))
+	defer mockLLM.Close()
+
+	h := newHarness(t)
+	model, err := agentexec.NewChatModel(mockLLM.URL, "test-secret-key", "deepseek-v4.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.bff.WorkerModel = model
+
+	const pbc = "pbc-us09-review"
+	_, _ = h.st.Append(t.Context(), projectsLog, store.FactProjectCreated, "PA", map[string]any{"id": "p-us09", "name": "US09评审项目"})
+	_, _ = h.st.Append(t.Context(), unitsLog, store.FactUnitCreated, "PA", store.Unit{ID: pbc, Name: "项目评审服务", Kind: "pbc", Proj: "p-us09"})
+	_, _ = h.st.Append(t.Context(), pbc, store.FactArtifactDrafted, "SA", domain.Version{
+		T: domain.AD, V: "1.0.0", Source: domain.SourceManual, MD: "# AD\nGo 1.24 单模块服务 + 原生前端 web/app.js",
+	})
+	_, _ = h.st.Append(t.Context(), pbc, store.FactArtifactDrafted, "x-fe", domain.Version{
+		T: domain.Code, V: "1.0.1", Source: domain.SourceManual,
+		Files: map[string]string{
+			"go.mod":     "module pbc02-project-review\n\ngo 1.24\n",
+			"main.go":    "package main\nfunc main() {}\n",
+			"web/app.js": longJS,
+		},
+	})
+	_, _ = h.st.Append(t.Context(), pbc, store.FactCommitCreated, "i3-pipeline", store.CommitCreated{
+		Commit: domain.Commit{No: "1.0.1", Tree: domain.Tree{domain.Code: "1.0.1"}, Digest: "sha256:us09"},
+	})
+	_, _ = h.st.Append(t.Context(), pbc, store.FactItemCreated, "BA", store.Item{
+		ID: "US-09", Kind: "Story", Title: "列表空态区分全库为空与筛选无结果", PBC: pbc,
+		Accept: []string{"当全库为空与筛选无结果时，renderEmpty 应分别展示不同提示并提供重置筛选"},
+		Steps: []store.Step{
+			{K: "gen", N: "生成", St: "done"}, {K: "conv", N: "收敛", St: "done"}, {K: "commit", N: "提交", St: "done"},
+			{K: "test", N: "测试", St: "done"}, {K: "build", N: "构建", St: "done"}, {K: "tag", N: "打 tag", Human: true, St: "todo"},
+		},
+		Run: "waiting", Step: 5,
+	})
+
+	resp, out := h.do(t, http.MethodPost, "/api/items/US-09/assist?pbc="+pbc, map[string]any{"action": "ai_review"}, RoleBA)
+	if resp.StatusCode != http.StatusOK || out["reviewGenerated"] != true {
+		t.Fatalf("ai_review 失败：%d %+v", resp.StatusCode, out)
+	}
+	for _, toolName := range []string{"list_files", "search_code", "read_file_lines", "get_test_evidence"} {
+		if !seenTool[toolName] {
+			t.Fatalf("ai_review 应向模型暴露只读工具 %q，实际工具集：%v", toolName, seenTool)
+		}
+	}
+
+	facts, err := h.st.Load(t.Context(), pbc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := store.Project(pbc, facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reviewNote *store.ItemNote
+	for i := range v.Items["US-09"].Notes {
+		n := &v.Items["US-09"].Notes[i]
+		if n.Action == "ai_review" {
+			reviewNote = n
+		}
+	}
+	if reviewNote == nil {
+		t.Fatal("未在账本中找到 ai_review note")
+	}
+	if reviewNote.Tokens != 400 || reviewNote.Model != "deepseek-v4.1" || reviewNote.RequestID != "rev-step-3" {
+		t.Fatalf("ai_review 落账元数据应汇总多步 ToolLoop 结果：%+v", reviewNote)
+	}
+	st := domain.ParseAIReviewStructured(reviewNote.Text)
+	if !st.HasStructured || st.Verdict != "pass" || len(st.Blockers) != 0 {
+		t.Fatalf("结构化评审结果应解析为 pass 且无 blocker：%+v", st)
+	}
+}
+
+func TestBuildRepoSymbolOutlineAndTailWindowFallback(t *testing.T) {
+	longJS := buildLongWebAppJSFixture()
+	files := map[string]string{
+		"internal/server/server.go": "package server\n\ntype ReviewHandler struct{}\n\nfunc (h *ReviewHandler) HandleList(w any) {\n\tmux.HandleFunc(\"/api/v1/reviews\", h.HandleList)\n}\n",
+		"web/app.js":                longJS,
+		"backend/src/main/java/com/gzw/ReviewController.java": "@RestController\npublic class ReviewController {\n@GetMapping(\"/api/v1/reviews\")\npublic String listReviews() { return \"ok\"; }\n}\n",
+	}
+	outline := buildRepoSymbolOutline(files, 3500)
+	for _, want := range []string{
+		"internal/server/server.go",
+		"L1 package server",
+		"L3 type ReviewHandler",
+		"L5 func (h *ReviewHandler) HandleList",
+		"route /api/v1/reviews",
+		"web/app.js",
+		"L518 function renderEmpty()",
+		"ReviewController.java",
+		"L1 @RestController",
+		"L3 @GetMapping(\"/api/v1/reviews\")",
+		"L4 method listReviews()",
+	} {
+		if !strings.Contains(outline, want) {
+			t.Fatalf("buildRepoSymbolOutline 缺少 %q，实际输出：\n%s", want, outline)
+		}
+	}
+
+	// 验证非 Tool 降级模式下，改进的关键词稀缺度打分窗口不再被前段 status/state/filter 耗尽，能准确命中第 518 行的 renderEmpty。
+	it := &store.Item{
+		ID:     "US-09",
+		Title:  "评审列表筛选与空态区分",
+		Accept: []string{"按状态筛选后无数据时展示空态并支持重置"},
+		Notes: []store.ItemNote{{
+			Kind: "ai", Action: "ai_plan", Text: "前端在 renderEmpty 中按 libraryTotal 区分空库与筛选无结果。",
+		}},
+	}
+	kws := collectCodeContextKeywords(it)
+	excerpt := extractRelevantCodeExcerpt(longJS, kws, 2400)
+	if !strings.Contains(excerpt, "function renderEmpty(libraryTotal") {
+		t.Fatalf("降级模式 extractRelevantCodeExcerpt 应越过前段泛词命中尾部 renderEmpty，实际：\n%s", excerpt)
+	}
+}
