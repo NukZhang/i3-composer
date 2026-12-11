@@ -76,7 +76,7 @@ func (s *Server) listDecisionTodos(w http.ResponseWriter, r *http.Request, c req
 		Reading: decisionReadingRead,
 		Waiting: []decisionTodo{}, Informing: []decisionTodo{},
 	}
-	if s.agentSessions == nil || (!s.agentSessions.native && s.agentSessions.project == nil) {
+	if !s.agentSessions.enabled() {
 		view.Reading, view.Reason = decisionReadingUnavailable,
 			"项目会话试点未启用：本部署没有会话账本，也就没有待拍板。"
 		w.Header().Set("Cache-Control", "private, no-store")
@@ -113,7 +113,8 @@ func (s *Server) listDecisionTodos(w http.ResponseWriter, r *http.Request, c req
 		if err != nil || session.Session.ID == "" {
 			continue
 		}
-		if session.Session.Binding == nil && !s.agentSessions.native {
+		// 原生与演示模式也接待办，但试点部署的无绑定会话不属于任何项目，仍不列出。
+		if session.Session.Binding == nil && !s.agentSessions.openToWorkbench() {
 			continue
 		}
 		// 他人拥有的会话按权限跳过，不把「有这条决策」泄露给读不到它的人。

@@ -6,11 +6,14 @@ import { S } from '../store.js';
 const projection = ref(null);
 const error = ref('');
 const conversationHref = computed(() => '/conversation?' + new URLSearchParams({ project: S.projId }));
+// 试点部署只认单个 goalProject；演示模式下服务端给的是该项目列表，
+// 两者合一：当前项目在可读列表里才拉取私有 Goal，避免卡片出现后点进去 404。
+const goalReadable = computed(() => S.goalProject === S.projId || S.goalProjects.includes(S.projId));
 let read;
 let poll;
 
 async function refresh() {
-  if (!S.projId || S.goalProject !== S.projId || !S.roleSigned || read) return;
+  if (!S.projId || !goalReadable.value || !S.roleSigned || read) return;
   const request = new AbortController();
   read = request;
   try {
@@ -27,7 +30,7 @@ async function refresh() {
   }
 }
 
-watch(() => [S.projId, S.goalProject, S.role, S.roleSigned], () => {
+watch(() => [S.projId, S.goalProject, S.goalProjects, S.role, S.roleSigned], () => {
   read?.abort();
   read = null;
   projection.value = null;

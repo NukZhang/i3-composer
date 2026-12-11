@@ -24,12 +24,14 @@ func (s *Server) materializeGoalBacklog(w http.ResponseWriter, r *http.Request, 
 		return ErrForbidden
 	}
 	projectID := c.ItemID
-	if !s.agentSessions.native {
+	if !s.agentSessions.openToWorkbench() {
 		project := s.agentSessions.project
 		if project == nil || project.id != c.ItemID || !project.canAuthor(principal, c.Role) {
 			return ErrForbidden
 		}
 		projectID = project.id
+	} else if !s.agentSessions.authorizeProject(principal, c.Role, ActSessionSend) {
+		return ErrForbidden
 	}
 	view, err := s.readAgentSession(r, r.PathValue("sessionID"))
 	if errors.Is(err, errNotFound) {
@@ -86,7 +88,7 @@ func (s *Server) materializeGoalBacklog(w http.ResponseWriter, r *http.Request, 
 	if err != nil {
 		return err
 	}
-	if !active || (!s.agentSessions.native && view.Session.DraftVersion != s.agentSessions.projectVersion()) {
+	if !active || (!s.agentSessions.openToWorkbench() && view.Session.DraftVersion != s.agentSessions.projectVersion()) {
 		writeSessionProblem(w, http.StatusConflict, "GOAL_BACKLOG_INACTIVE", "项目或会话暂不可用于建单")
 		return nil
 	}
@@ -143,12 +145,14 @@ func (s *Server) projectGoals(w http.ResponseWriter, r *http.Request, c reqCtx) 
 		return err
 	}
 	projectID := c.ItemID
-	if !s.agentSessions.native {
+	if !s.agentSessions.openToWorkbench() {
 		project := s.agentSessions.project
 		if project == nil || project.id != c.ItemID || !project.allows(principal, c.Role, ActSessionRead) {
 			return ErrForbidden
 		}
 		projectID = project.id
+	} else if !s.agentSessions.authorizeProject(principal, c.Role, ActSessionRead) {
+		return ErrForbidden
 	}
 	ctx := r.Context()
 	exists, active, err := s.sessionProjectStatus(ctx, projectID)
@@ -201,9 +205,10 @@ func (s *Server) projectGoals(w http.ResponseWriter, r *http.Request, c reqCtx) 
 		}
 	}
 
-	canAuthor := s.agentSessions.native || (s.agentSessions.project != nil && s.agentSessions.project.canAuthor(principal, c.Role))
+	// 原生与演示模式四角色共用操作权限；试点仍按授权文件的作者名单。
+	canAuthor := s.agentSessions.openToWorkbench() || (s.agentSessions.project != nil && s.agentSessions.project.canAuthor(principal, c.Role))
 	canMaterialize := active && canAuthor && c.can(ActBacklog)
-	if filtered && !s.agentSessions.native {
+	if filtered && !s.agentSessions.openToWorkbench() {
 		canMaterialize = canMaterialize && sessions[0].Session.DraftVersion == s.agentSessions.projectVersion()
 	}
 	units := []goalBacklogUnit{}
@@ -297,7 +302,7 @@ func goalItemInUnit(it *store.Item, unit *store.Unit) bool {
 }
 
 func (s *Server) goalBacklogBacklink(w http.ResponseWriter, r *http.Request, c reqCtx, units *store.UnitsView, it *store.Item) string {
-	if s.agentSessions == nil || (!s.agentSessions.native && s.agentSessions.project == nil) {
+	if !s.agentSessions.enabled() {
 		return ""
 	}
 	if it == nil || it.Conversation == nil {
@@ -309,11 +314,10 @@ func (s *Server) goalBacklogBacklink(w http.ResponseWriter, r *http.Request, c r
 		return ""
 	}
 	projectID := it.Conversation.ProjectID
-	if !s.agentSessions.native {
-		project := s.agentSessions.project
-		if !project.allows(principal, c.Role, ActSessionRead) || projectID != project.id {
-			return ""
-		}
+	// 反向入口只给本人且动作获准的会话；演示与原生模式按会话绑定项目核对，
+	// 试点仍要求授权文件里的唯一项目与名单。
+	if !s.agentSessions.permitsProject(projectID) || !s.agentSessions.authorizeProject(principal, c.Role, ActSessionRead) {
+		return ""
 	}
 	if !goalItemInUnit(it, goalUnit(units, projectID, c.PBC)) {
 		return ""

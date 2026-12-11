@@ -22,7 +22,7 @@ const maxConcurrentSessions = 8
 
 // StartAgentSessionQueue 为独占私有卷的实例启动按会话串行、跨会话并发的轮次调度。
 func (s *Server) StartAgentSessionQueue(ctx context.Context) (func(), error) {
-	if s.agentSessions == nil || (!s.agentSessions.native && s.agentSessions.project == nil) {
+	if !s.agentSessions.enabled() {
 		return func() {}, nil
 	}
 	root, err := os.Open(s.agentSessions.transcripts.Root())
@@ -67,7 +67,10 @@ func (s *Server) sessionEligibleForQueue(view store.SessionView) bool {
 	if view.Session.ID == "" || view.Session.AgentID != agentexec.SuperAgentID {
 		return false
 	}
-	if s.agentSessions.native {
+	// 演示与原生模式不按单一项目名单过滤：每个会话按自己的绑定项目在领取时
+	// 核对项目是否仍存在、是否归档（runNextAgentSessionTurn 里的 sessionProjectStatus）。
+	// 试点仍限定授权文件里的唯一项目与作者名单。
+	if s.agentSessions.openToWorkbench() {
 		return true
 	}
 	project := s.agentSessions.project
@@ -76,7 +79,7 @@ func (s *Server) sessionEligibleForQueue(view store.SessionView) bool {
 }
 
 func (s *Server) sessionHasQueuedMessage(view store.SessionView) bool {
-	if !s.agentSessions.native && view.Session.DraftVersion != s.agentSessions.projectVersion() {
+	if !s.agentSessions.openToWorkbench() && view.Session.DraftVersion != s.agentSessions.projectVersion() {
 		return false
 	}
 	for _, m := range view.Messages {
@@ -161,7 +164,7 @@ func (s *Server) runNextAgentSessionTurn(ctx context.Context, view store.Session
 		}
 		return err
 	}
-	if !s.agentSessions.native && view.Session.DraftVersion != s.agentSessions.projectVersion() {
+	if !s.agentSessions.openToWorkbench() && view.Session.DraftVersion != s.agentSessions.projectVersion() {
 		return nil
 	}
 	for _, message := range view.Messages {
@@ -252,7 +255,9 @@ func (s *Server) executeAgentSessionTurn(ctx context.Context, view store.Session
 		return fail("SESSION_CONTEXT_LIMIT", false)
 	}
 	var modelName, rev string
-	if s.agentSessions.native {
+	// 演示与原生模式都记录当轮实际使用的模型与草稿版本，事后可核对「这句话是哪版
+	// 提示词和模型答的」。试点部署沿用原有形态，不新增字段。
+	if s.agentSessions.openToWorkbench() {
 		modelName, rev = s.agentSessions.draft.ModelName(), s.agentSessions.draft.Revision()
 	}
 	ref, err := s.putAgentSessionTranscriptMeta(input, reply, modelName, rev, message.PageContext)

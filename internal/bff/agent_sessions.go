@@ -55,7 +55,12 @@ type activeSessionRun struct {
 }
 
 type agentSessions struct {
-	native           bool
+	native bool
+	// demo 表示已接入可信网关但未配置试点授权文件时启用的演示模式（#IL26T1）。
+	// 它和 native 一样放开四角色，但走网关身份、签名 Cookie 与私有转录归属的校验，
+	// 且不向公开 SSE 推送会话元数据。显式字段而不是在各 handler 里判断「project 为空」，
+	// 是为了让「试点名单缺失」与「部署方选择了演示」不会混成同一种状态。
+	demo             bool
 	ingressDigest    []byte
 	transcripts      *artifacts.Store
 	draft            *agentexec.SessionDraft
@@ -73,6 +78,55 @@ func (a *agentSessions) initRuntime() {
 	a.inFlight = map[string]bool{}
 	a.runningCancels = map[string]*activeSessionRun{}
 	a.wakeCh = make(chan struct{}, 1)
+}
+
+// enabled 表示本部署已经启用任一会话模式。调度器、到期处置与待办聚合都按它判断
+// 「有没有会话账本要读」，避免漏掉演示模式而把已登记的会话当成不存在。
+func (a *agentSessions) enabled() bool {
+	return a != nil && (a.native || a.demo || a.project != nil)
+}
+
+// AgentSessionsGatewayEnabled 报告「网关模式的会话已装配、但还没有决定是否演示」。
+// 启动流程据此区分三种部署：原生模式、已配授权文件的试点、缺授权文件的网关模式。
+// 一旦进入演示或试点，它返回 false——两种状态都已由别的判据表达。
+func (s *Server) AgentSessionsGatewayEnabled() bool {
+	return s.agentSessions != nil && !s.agentSessions.native && !s.agentSessions.demo && s.agentSessions.project == nil
+}
+
+// AgentSessionDemoEnabled 供启动流程与测试核对演示模式是否生效。
+func (s *Server) AgentSessionDemoEnabled() bool {
+	return s.agentSessions != nil && s.agentSessions.demo
+}
+
+// openToWorkbench 表示四角色共用操作权限、并按会话自己的绑定项目校验。
+// native 由 #IL26FD 引入；demo 是未配置试点授权文件时的演示形态（#IL26T1）。
+func (a *agentSessions) openToWorkbench() bool {
+	return a != nil && (a.native || a.demo)
+}
+
+// authorizeProject 是「主体能否以该角色执行会话动作」的唯一入口。
+// native/demo 信任签名会话与网关一致性校验，因此四种角色都可操作；
+// pilot 还须授权文件里的项目名单（authors/auditors）。
+func (a *agentSessions) authorizeProject(principal string, role Role, act Act) bool {
+	if a == nil || !role.Valid() {
+		return false
+	}
+	if a.openToWorkbench() {
+		return true
+	}
+	return a.project != nil && a.project.allows(principal, role, act)
+}
+
+// permitsProject 判定绑定的项目是否在本部署的会话范围内。项目存在与归档由
+// sessionProjectStatus 判定；pilot 额外要求会话属于授权文件里的唯一项目。
+func (a *agentSessions) permitsProject(id string) bool {
+	if a == nil || id == "" {
+		return false
+	}
+	if a.openToWorkbench() {
+		return true
+	}
+	return a.project != nil && a.project.id == id
 }
 
 func (a *agentSessions) wake() {
@@ -172,6 +226,21 @@ func (s *Server) ConfigureAgentSessions(ingressDigest, root, revision, artifacts
 	return nil
 }
 
+// enableAgentSessionDemo 把已接入网关但没有试点授权文件的部署切到演示模式（#IL26T1）。
+// 试点名单只有部署方才知道；未配置时按设计只能拒绝一切项目会话，而演示要求四个工作台
+// 角色都能从已登记项目打开对话。这里改由「项目已登记且未归档」替代名单，签名会话、
+// 网关凭据/主体/角色一致、写入同源与私有转录归属仍逐项校验（宪法第 V 条）。
+func (s *Server) EnableAgentSessionDemo() error {
+	if s.agentSessions == nil {
+		return errors.New("演示模式依赖已启用的可信会话网关")
+	}
+	if s.agentSessions.native || s.agentSessions.project != nil {
+		return errors.New("演示模式只在未配置试点授权文件时启用")
+	}
+	s.agentSessions.demo = true
+	return nil
+}
+
 // ConfigureNativeAgentSessions 启用原生工作台 Super Agent 会话模式（#IL26FD）：
 // 不依赖外部可信网关请求头与单项目白名单文件，复用工作台既有签名 Cookie，
 // 开放多项目与 BA/PA/DA/SA 四角色对话、会话列表、取消执行及 SSE 实时通知。
@@ -213,6 +282,8 @@ func (s *Server) ConfigureNativeAgentSessions(root, revision, artifactsRoot stri
 // notifyNativeSession 仅在原生工作台模式下向既有 SSE 通道广播会话状态变更（仅传元数据、不传正文），
 // 确保外部可信网关模式下公开 SSE 零泄露既有行为完全不变。
 func (s *Server) notifyNativeSession(sessionID, projectID, typ string, extra map[string]any) {
+	// 演示模式沿用试点部署的公开 SSE 边界：会话私有账本不进入公开时间线（宪法 I 的
+	// 「私有资源归属继续校验」），页面仍按原有轮询与事实通知刷新。
 	if s.agentSessions == nil || !s.agentSessions.native {
 		return
 	}
@@ -377,6 +448,8 @@ func (s *Server) createAgentSession(w http.ResponseWriter, r *http.Request, c re
 		return err
 	}
 	if !s.agentSessions.native {
+		// 演示模式沿用试点入口：单轮草稿与 /turns 只在原生模式提供，
+		// 演示只开放项目 Goal 会话与消息队列，避免出现两套并存的会话语义。
 		var body *struct{}
 		if err := decodeAgentSessionBody(w, r, &body); err != nil {
 			return err
@@ -755,13 +828,15 @@ func (s *Server) listAgentSessions(w http.ResponseWriter, r *http.Request, c req
 	if err != nil {
 		return err
 	}
-	showText := s.agentSessions.native || c.Role == RoleBA || c.Role == RolePA
+	showText := s.agentSessions.openToWorkbench() || c.Role == RoleBA || c.Role == RolePA
 	items := make([]sessionListItem, 0, len(ids))
 	for _, id := range ids {
 		view, err := s.loadAgentSession(ctx, id)
 		if err != nil || view.Session.ID == "" {
 			continue
 		}
+		// 原生模式按项目全角色共享列表；演示与试点仍只列本人拥有的会话，
+		// 私有转录归属不因放开角色名单而消失。
 		if !s.agentSessions.native {
 			if view.OwnerDigest != principal {
 				continue

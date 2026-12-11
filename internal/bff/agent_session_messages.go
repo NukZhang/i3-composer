@@ -35,10 +35,13 @@ type agentSessionMessageInput struct {
 }
 
 // ConfigureAgentSessionProject 加载可信试点的服务端授权。项目列表和加入记录不授予对话权限。
+// 配置了授权文件的部署保持试点语义：只有文件里的唯一项目与其作者/审计主体可操作会话。
 func (s *Server) ConfigureAgentSessionProject(path string) error {
 	if s.agentSessions == nil {
 		return errors.New("项目会话依赖可信会话网关")
 	}
+	// 先读完并校验文件再改状态：配置无效时不能把演示模式一并撤掉，
+	// 否则启动失败以外还会静默改变本来已生效的权限。
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -75,7 +78,10 @@ func (s *Server) ConfigureAgentSessionProject(path string) error {
 			entry.allowed[artifacts.DigestOf([]byte(principal))] = true
 		}
 	}
+	// 配置了授权文件即恢复试点语义：名单校验优先于演示模式的默认放开。
+	// 两个入口在启动时互斥调用，这里显式清掉 demo，避免配置被重复加载时留下两种状态。
 	s.agentSessions.project = project
+	s.agentSessions.demo = false
 	return nil
 }
 
@@ -100,11 +106,12 @@ func (s *Server) authorizeBoundSession(view store.SessionView, principal string,
 		}
 		return ErrForbidden
 	}
-	project := s.agentSessions.project
-	if project == nil || view.Session.Binding.ProjectID != project.id || view.OwnerDigest != principal {
+	// 演示模式不按授权文件的唯一项目收窄，但仍要求两位一致：会话所有者本人，
+	// 且绑定项目属于本部署的会话范围。私有转录的主体归属不因放开名单而放松。
+	if view.OwnerDigest != principal || !s.agentSessions.permitsProject(view.Session.Binding.ProjectID) {
 		return ErrForbidden
 	}
-	if project.allows(principal, role, act) {
+	if s.agentSessions.authorizeProject(principal, role, act) {
 		return nil
 	}
 	return ErrForbidden
@@ -138,11 +145,20 @@ func (s *Server) createAgentSessionGoal(w http.ResponseWriter, r *http.Request, 
 	if err != nil {
 		return err
 	}
-	if !s.agentSessions.native {
+	projectID := c.ItemID
+	if !s.agentSessions.openToWorkbench() {
 		project := s.agentSessions.project
 		if project == nil || c.ItemID != project.id || !project.canAuthor(principal, c.Role) {
 			return ErrForbidden
 		}
+		projectID = project.id
+	} else if !s.agentSessions.authorizeProject(principal, c.Role, ActSessionSend) {
+		// 演示模式不再核对名单，但仍要求角色是本部署认可的四角色之一；
+		// 项目是否已登记、是否归档在下方统一按账本判定。
+		return ErrForbidden
+	}
+	if !s.agentSessions.native {
+		// 演示沿用试点入口：请求体只要稳定的 requestId，标题与自由项目由原生模式提供。
 		var in struct {
 			RequestID string `json:"requestId"`
 		}
@@ -152,7 +168,7 @@ func (s *Server) createAgentSessionGoal(w http.ResponseWriter, r *http.Request, 
 		if !turnIDPattern.MatchString(in.RequestID) {
 			return errBadRequest
 		}
-		return s.createBoundProjectSession(w, r, c, principal, project.id, in.RequestID, "")
+		return s.createBoundProjectSession(w, r, c, principal, projectID, in.RequestID, "")
 	}
 	var in struct {
 		RequestID string `json:"requestId,omitempty"`
@@ -289,10 +305,9 @@ func (s *Server) postAgentSessionMessage(w http.ResponseWriter, r *http.Request,
 	if err != nil {
 		return err
 	}
-	if !s.agentSessions.native {
-		if project := s.agentSessions.project; project == nil || !project.canAuthor(principal, c.Role) {
-			return ErrForbidden
-		}
+	// 会话私有不按派发号放开：演示模式仍只允许本人会话，项目状态由入队时按绑定核对。
+	if !s.agentSessions.authorizeProject(principal, c.Role, ActSessionSend) {
+		return ErrForbidden
 	}
 	id, coordinator := strings.CutPrefix(c.ItemID, "super-")
 	if !coordinator {
@@ -306,10 +321,8 @@ func (s *Server) postAgentSessionDirectMessage(w http.ResponseWriter, r *http.Re
 	if err != nil {
 		return err
 	}
-	if !s.agentSessions.native {
-		if project := s.agentSessions.project; project == nil || !project.canAuthor(principal, c.Role) {
-			return ErrForbidden
-		}
+	if !s.agentSessions.authorizeProject(principal, c.Role, ActSessionSend) {
+		return ErrForbidden
 	}
 	return s.enqueueAgentSessionMessage(w, r, c, principal, c.ItemID)
 }
@@ -367,7 +380,7 @@ func (s *Server) enqueueAgentSessionMessage(w http.ResponseWriter, r *http.Reque
 		s.writeSessionMessageReceipt(w, view, *existing, ref)
 		return nil
 	}
-	if !s.agentSessions.native && view.Session.DraftVersion != s.agentSessions.projectVersion() {
+	if !s.agentSessions.openToWorkbench() && view.Session.DraftVersion != s.agentSessions.projectVersion() {
 		writeSessionProblem(w, http.StatusConflict, "SESSION_DRAFT_CHANGED", "会话绑定的草稿版本不可用")
 		return nil
 	}
@@ -498,7 +511,8 @@ func (s *Server) getAgentSessionEvents(w http.ResponseWriter, r *http.Request, c
 			return errBadRequest
 		}
 	}
-	showText := s.agentSessions.native || c.Role == RoleBA || c.Role == RolePA
+	// 演示模式与原生模式一样：会话私有账本只给能读它的人，四种签名角色均可读正文。
+	showText := s.agentSessions.openToWorkbench() || c.Role == RoleBA || c.Role == RolePA
 	rows := make([]sessionEventPageRow, 0, limit)
 	hasMore := false
 	for _, event := range view.Events {
@@ -522,7 +536,7 @@ func (s *Server) getAgentSessionEvents(w http.ResponseWriter, r *http.Request, c
 	}
 	modes := []string{}
 	capabilities := map[string]any{"sendModes": modes}
-	versionOK := s.agentSessions.native || view.Session.DraftVersion == s.agentSessions.projectVersion()
+	versionOK := s.agentSessions.openToWorkbench() || view.Session.DraftVersion == s.agentSessions.projectVersion()
 	if showText && len(view.Messages)+len(view.Steers) < maxSessionTurns && versionOK {
 		active := true
 		if view.Session.Binding != nil {

@@ -114,10 +114,8 @@ func (s *Server) authorizedDecisionSession(w http.ResponseWriter, r *http.Reques
 	if err := c.require(act); err != nil {
 		return store.SessionView{}, "", err
 	}
-	if !s.agentSessions.native {
-		if project := s.agentSessions.project; project == nil || !project.allows(principal, c.Role, act) {
-			return store.SessionView{}, "", ErrForbidden
-		}
+	if !s.agentSessions.native && !s.agentSessions.authorizeProject(principal, c.Role, act) {
+		return store.SessionView{}, "", ErrForbidden
 	}
 	sessionID := c.ItemID
 	if !bySessionID {
@@ -258,7 +256,7 @@ func (s *Server) handleResolveAgentSessionDecision(w http.ResponseWriter, r *htt
 		writeDecisionProblem(w, http.StatusForbidden, "DECISION_BY_FROM_SESSION", "拍板人只能取服务端会话，请求体不得指定 by")
 		return nil
 	}
-	resolution, reason := in.normalized(s.agentSessions != nil && s.agentSessions.native)
+	resolution, reason := in.normalized(s.agentSessions.openToWorkbench())
 	decisionID := r.PathValue("decisionID")
 	_, err = s.Log.ResolveDecision(r.Context(), sessionID, decisionID, resolution, c.Role.String(), reason)
 	if err != nil {
@@ -355,7 +353,7 @@ func writeDecisionStoreError(w http.ResponseWriter, err error) error {
 // 到期处置与它共用同一份「哪些会话是活的」判断，少一处会漂移的状态。
 // L2 即使写了时限也永远不会在这里产生事实——超时保持等待，由 store.ExpireDecisions 保证。
 func (s *Server) expireAgentSessionDecisions(ctx context.Context, now time.Time) error {
-	if s.agentSessions == nil || (!s.agentSessions.native && s.agentSessions.project == nil) {
+	if !s.agentSessions.enabled() {
 		return nil
 	}
 	facts, err := s.Log.Load(ctx, store.SessionPilotIndex)

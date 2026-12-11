@@ -59,7 +59,8 @@ export const S = reactive({
   showArchived: false, // 侧栏是否连已归档项目一起列出（#231）
   catalog: { projects: [], spaces: [] },
   projUnits: {},    // 项目 id → 单元数
-  goalProject: '',  // 可信身份可读取 Goal 的试点项目
+  goalProject: '',  // 可信身份可读取 Goal 的试点项目（试点部署只有一个）
+  goalProjects: [], // 演示模式：可读 Goal 的已登记项目（未配置试点授权文件时由服务端下发）
   brd: null,        // /api/brd?proj=
   brdError: '',
   agents: [],       // /api/agents
@@ -129,7 +130,10 @@ function nowHM() {
 let roleRevision = 0;
 
 function applySession(session) {
-  if (S.role !== session.role || !session.signed) S.goalProject = '';
+  if (S.role !== session.role || !session.signed) {
+    S.goalProject = '';
+    S.goalProjects = [];
+  }
   S.role = session.role;
   S.roleName = session.name;
   S.roleSigned = session.signed === true;
@@ -238,7 +242,12 @@ function applyProjectList(pj, read, revision) {
   S.workspaces = pj.workspaces || [];
   S.catalog = pj.catalog || { projects: [], spaces: [] };
   S.projUnits = pj.unitCount || {};
-  if (revision === roleRevision) S.goalProject = pj.goalProject || '';
+  if (revision === roleRevision) {
+    S.goalProject = pj.goalProject || '';
+    // 演示模式没有唯一试点项目，服务端下发可读 Goal 的项目列表；
+    // 旧部署只下发单个 goalProject 时保持原语义。
+    S.goalProjects = pj.goalProjects || (S.goalProject ? [S.goalProject] : []);
+  }
 }
 
 export async function refreshProjectsAfterWrite() {

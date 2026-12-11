@@ -40,7 +40,7 @@ func (s *Server) postAgentSessionSteer(w http.ResponseWriter, r *http.Request, r
 		if len(view.Messages)+len(view.Steers) >= maxSessionTurns {
 			return errTooLarge
 		}
-		if !s.agentSessions.native && view.Session.DraftVersion != s.agentSessions.projectVersion() {
+		if !s.agentSessions.openToWorkbench() && view.Session.DraftVersion != s.agentSessions.projectVersion() {
 			writeSessionProblem(w, http.StatusConflict, "SESSION_DRAFT_CHANGED", "会话绑定的执行器版本不可用")
 			return nil
 		}

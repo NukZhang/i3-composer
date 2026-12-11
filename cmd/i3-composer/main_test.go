@@ -183,3 +183,60 @@ func TestConfigureAgentSessionsFromEnvNativeAutoEnable(t *testing.T) {
 		t.Fatalf("网关模式缺 SESSION_KEY 应拒绝启动，实际 %v", err)
 	}
 }
+
+func TestConfigureAgentSessionsFromEnvDemoMode(t *testing.T) {
+	// 网关模式但没有试点授权文件：直接进入演示模式（#IL26T1）。
+	// 配置授权文件后必须退回试点名单，演示模式不再生效。
+	base := t.TempDir()
+	webDir := filepath.Join(base, "web")
+	writeWebIndex(t, webDir)
+	artDir := filepath.Join(base, "artifacts")
+	transcripts := filepath.Join(base, "transcripts")
+	for _, k := range []string{
+		"I3_SESSION_PROJECT_AUTH_FILE", "I3_SESSION_CLI_PILOT_FILE",
+	} {
+		t.Setenv(k, "")
+	}
+	// 网关模式沿用既有草稿装配，固定版本标识是启动前提（演示部署同样配置）。
+	t.Setenv("I3_SESSION_DRAFT_REVISION", "demo-draft-v1")
+	t.Setenv("I3_SESSION_TRANSCRIPT_DIR", transcripts)
+	t.Setenv("I3_SESSION_INGRESS_SHA256", strings.Repeat("a", 64))
+
+	dc := dapr.New("http://127.0.0.1:1")
+	fakeModelSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"id":"req-1","model":"demo","choices":[{"finish_reason":"stop","message":{"content":"hello"}}]}`)
+	}))
+	defer fakeModelSrv.Close()
+	model, err := agentexec.NewChatModel(fakeModelSrv.URL, "k", "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := bff.NewServer(store.New(dc, "statestore", ""), dc, bff.NewSessions(nil), "dapr")
+	srv.WebDir = webDir
+	srv.WorkerModel = model
+	if err := configureAgentSessionsFromEnv(srv, "stable-cookie-key-for-demo", webDir, artDir, t.TempDir()); err != nil {
+		t.Fatalf("网关模式缺授权文件应进入演示模式，实际报错：%v", err)
+	}
+	if !srv.AgentSessionDemoEnabled() {
+		t.Fatal("缺授权文件时应启用演示模式")
+	}
+	if srv.AgentSessionsGatewayEnabled() {
+		t.Fatal("演示模式启用后不应再报告可重复进入")
+	}
+
+	// 配了授权文件时，启动按试点名单装配，不进入演示模式。
+	authFile := filepath.Join(base, "authorization.json")
+	if err := os.WriteFile(authFile, []byte(`{"projectId":"pilot","authors":["author-1"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("I3_SESSION_PROJECT_AUTH_FILE", authFile)
+	pilot := bff.NewServer(store.New(dc, "statestore", ""), dc, bff.NewSessions(nil), "dapr")
+	pilot.WebDir = webDir
+	pilot.WorkerModel = model
+	if err := configureAgentSessionsFromEnv(pilot, "stable-cookie-key-for-demo", webDir, artDir, t.TempDir()); err != nil {
+		t.Fatalf("配置授权文件后的试点装配应成功：%v", err)
+	}
+	if pilot.AgentSessionDemoEnabled() || pilot.AgentSessionsGatewayEnabled() {
+		t.Fatal("试点装配后不应进入或报告演示模式")
+	}
+}
