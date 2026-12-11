@@ -354,8 +354,11 @@ function projectOf(item) {
   return unit ? projectById.value.get(unit.proj) || null : null;
 }
 
-const activeItems = computed(() => nav.value.activeCount);
-const awaitingItems = computed(() => nav.value.awaitingCount);
+// 这三个都是计数（number），不是数组：模板里直接插值，判空用 > 0。
+// 名字带 Count 就是为了别让人再按 .length 用——number.length 是 undefined，
+// 会静默把计数和圆点一起变没。
+const activeCount = computed(() => nav.value.activeCount);
+const awaitingCount = computed(() => nav.value.awaitingCount);
 const pooledUnits = computed(() => nav.value.pooledCount);
 
 function needsMe(item) {
@@ -753,7 +756,7 @@ onUnmounted(() => {
           @click="setView('board')">
           <span class="wb-ic" aria-hidden="true" v-html="icon('inbox', 16)" />
           <span class="wb-rail-label">收件箱</span>
-          <span v-if="awaitingItems.length" class="wb-dot">{{ awaitingItems.length }}</span>
+          <span v-if="awaitingCount > 0" class="wb-dot">{{ awaitingCount }}</span>
         </button>
         <button type="button" class="wb-rail-item" :class="{ on: view === 'board' }"
           :aria-pressed="view === 'board'" title="工作 · 交付阶段看板"
@@ -783,7 +786,7 @@ onUnmounted(() => {
         <div class="wb-group">我的工作</div>
         <button type="button" class="wb-row" :class="{ on: filter.kind === 'active' }"
           :aria-pressed="filter.kind === 'active'" @click="filter = { kind: 'active' }">
-          <span>我的智能体在做</span><span class="wb-count">{{ activeItems.length }}</span>
+          <span>我的智能体在做</span><span class="wb-count">{{ activeCount }}</span>
         </button>
         <button type="button" class="wb-row" :class="{ on: filter.kind === 'all' }"
           :aria-pressed="filter.kind === 'all'" @click="filter = { kind: 'all' }">

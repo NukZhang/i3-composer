@@ -189,3 +189,31 @@ test('navSummary：导航计数与视图无关，同一份投影下看板与对�
   assert.equal(empty.itemCount, 0);
   assert.deepEqual(empty.unitsOf('P1'), []);
 });
+
+test('navSummary 的计数字段是 number，模板直接插值，不能按 .length 用', () => {
+  // 回退现场：计算属性曾写成 activeItems/awaitingItems 却在模板里取 .length，
+  // number.length 是 undefined，左栏计数变空白、收件箱圆点 v-if 恒假。
+  // 这里把「返回形状」钉住：计数字段必须是数字，数组字段才是数组。
+  const summary = navSummary(
+    [{ id: 'P1', name: '甲项目' }, { id: 'P2', name: '乙项目', archived: true }],
+    [{ id: 'US-1', pbc: 'U1', run: 'running' }, { id: 'US-2', pbc: 'U1', run: 'waiting' }],
+    [{ id: 'U1', proj: 'P1', headTag: 'v1' }],
+  );
+  for (const field of ['archivedCount', 'itemCount', 'activeCount', 'awaitingCount', 'pooledCount']) {
+    assert.equal(typeof summary[field], 'number', `${field} 必须是数字，模板才能直接插值`);
+    assert.equal(summary[field].length, undefined, `${field} 取 .length 只会得到 undefined`);
+  }
+  // running 与 waiting（有提交即归「待验收」列）都算在做，共 2；收件箱只数 waiting 这 1 项。
+  assert.equal(summary.activeCount, 2);
+  assert.equal(summary.awaitingCount, 1);
+  assert.equal(summary.pooledCount, 1);
+  // 数组字段才允许用 .length：项目列表与单元列表。
+  assert.equal(typeof summary.projects.length, 'number');
+  assert.equal(typeof summary.units.length, 'number');
+  assert.equal(summary.projects.length, 1, '归档项目默认不摊开');
+  // 空投影下计数也是 0 而不是 undefined，v-if 判空不会误放行。
+  const empty = navSummary(undefined, null, undefined);
+  assert.equal(typeof empty.activeCount, 'number');
+  assert.equal(typeof empty.awaitingCount, 'number');
+  assert.equal(empty.pooledCount, 0);
+});
