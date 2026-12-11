@@ -30,13 +30,26 @@ async function refresh() {
   }
 }
 
-watch(() => [S.projId, S.goalProject, S.goalProjects, S.role, S.roleSigned], () => {
+// 换项目才需要清空并重读：Goal 进度属于那个项目，留着上一个项目的行就是第二份真相。
+watch(() => S.projId, () => {
   read?.abort();
   read = null;
   projection.value = null;
   error.value = '';
   refresh();
 }, { immediate: true });
+// 可读范围与角色变化不清空已有投影：演示模式下 Goal 是否可读与角色无关，
+// 试点若换到无权限角色，重读返回 403/404 时再清空，卡片不会先闪没再回来（评审 P2-3）。
+watch(() => [goalReadable.value, S.roleSigned], ([readable, signed]) => {
+  if (!readable || !signed) {
+    read?.abort();
+    read = null;
+    projection.value = null;
+    error.value = '';
+    return;
+  }
+  refresh();
+});
 watch(() => S.tick, refresh);
 
 // 私有作业和拍板事件不进入公开 SSE，定时从源投影读回。

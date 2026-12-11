@@ -141,7 +141,10 @@ func (s *Server) authorizedDecisionSession(w http.ResponseWriter, r *http.Reques
 			return store.SessionView{}, "", ErrForbidden
 		}
 	} else {
-		if !s.agentSessions.native || view.Session.AgentID != "superagent" {
+		// 无绑定会话没有项目可核，归属仍只认会话所有者（评审 P1）：
+		// native 模式的 principal 固定为 workbench 摘要，与其创建的会话一致；
+		// demo 模式按真实网关主体收敛，他人既不能发起也不能看到这里的决策。
+		if !s.agentSessions.openToWorkbench() || view.Session.AgentID != "superagent" || view.OwnerDigest != principal {
 			return store.SessionView{}, "", ErrForbidden
 		}
 	}
@@ -256,7 +259,9 @@ func (s *Server) handleResolveAgentSessionDecision(w http.ResponseWriter, r *htt
 		writeDecisionProblem(w, http.StatusForbidden, "DECISION_BY_FROM_SESSION", "拍板人只能取服务端会话，请求体不得指定 by")
 		return nil
 	}
-	resolution, reason := in.normalized(s.agentSessions.openToWorkbench())
+	// 省略理由的放宽只给原生工作台模式：页面就在这里让本人当场点确认，结论有操作上下文。
+	// 演示模式走网关主体，与试点一致要求 reason，L2 结论不能缺人工依据（评审 P2-1）。
+	resolution, reason := in.normalized(s.agentSessions.native)
 	decisionID := r.PathValue("decisionID")
 	_, err = s.Log.ResolveDecision(r.Context(), sessionID, decisionID, resolution, c.Role.String(), reason)
 	if err != nil {

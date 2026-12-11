@@ -174,8 +174,8 @@ ARTIFACT_DIR=/tmp/i3-artifacts \
 在已配好 `SESSION_KEY`、`I3_SESSION_INGRESS_SHA256`、`I3_SESSION_TRANSCRIPT_DIR`、`I3_SESSION_DRAFT_REVISION`，但没有下发试点授权文件的部署上，应用自动进入演示模式，让四个工作台角色都能从已登记项目打开对话。行为与保留的校验：
 
 - 建 Goal 与发消息：BA/PA/DA/SA 都可，项目须已登记且未归档（不存在 `404`，归档 `409`）。不再要求授权文件里的名单。
-- 读会话、续写、拍板：仍只给会话所有者本人；签名 Cookie、网关凭据摘要、主体与角色一致、写入同源照旧校验。公开 SSE 仍不推送会话私有元数据。
-- `/api/projects` 会下发 `goalProjects`（可读 Goal 的已登记项目），页面据此显示「项目 Goal」卡片。
+- 读会话、续写、拍板：仍只给会话所有者本人；签名 Cookie、网关凭据摘要、主体与角色一致、写入同源照旧校验。拍板结论仍须写明人工理由。公开 SSE 仍不推送会话私有元数据。
+- `/api/projects` 会下发 `goalProjects`（可读 Goal 的已登记项目），页面据此显示「项目 Goal」卡片，常规刷新后不会消失。
 
 切回试点：配置 `I3_SESSION_PROJECT_AUTH_FILE` 即可，名单校验会重新生效；`I3_SESSION_CLI_PILOT_FILE` 仍要求同时配置授权文件。[演示模式细节](docs/AGENT-SESSIONS.md#演示模式未配置授权文件)
 

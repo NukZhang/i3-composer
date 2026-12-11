@@ -8,8 +8,10 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/zhangkun/i3-composer/internal/agentexec"
+	"github.com/zhangkun/i3-composer/internal/artifacts"
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
@@ -197,6 +199,166 @@ func TestAgentSessionPilotNotEnteredWhenAuthFileConfigured(t *testing.T) {
 	sessionPilotGoal(t, s, "pilot-still-works")
 	requireSessionResponse(t, sessionFixtureRequest(s, http.MethodPost, "/api/projects/"+pilotProjectID+"/goals",
 		`{"requestId":"outsider"}`, RoleBA, RoleBA, "outsider", testSessionIngress), http.StatusForbidden)
+}
+
+func TestAgentSessionDemoDecisionTodosKeepOwner(t *testing.T) {
+	model := newSessionDraftModel(t, func(_ *http.Request, _ []draftMessage) string { return "demo reply" })
+	s := newSessionDemoFixture(t, model)
+	appendTestProject(t, s, "demo-p1", "演示项目一", false)
+
+	// 主体 A 用无绑定的历史会话（POST /api/sessions）发起一条 L2。无绑定会话没有协调
+	// Dispatch 号，会话级拍板入口按会话 ID 定位，因此这里走 /api/sessions/{id}/decisions。
+	created := sessionFixtureRequest(s, http.MethodPost, "/api/sessions", `{}`, RoleBA, RoleBA, "subject-a", testSessionIngress)
+	requireSessionResponse(t, created, http.StatusCreated)
+	var session struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &session); err != nil || session.ID == "" {
+		t.Fatalf("创建无绑定会话失败：%s %v", created.Body.String(), err)
+	}
+	// 演示模式建的无绑定会话不进试点索引（与试点一致），但原生模式创建的会进。
+	// 这里显式索引一条，模拟「原生模式留下、部署切到演示后仍在索引里」的历史会话，
+	// 正是 P1 需要收敛的那种对象。
+	if err := s.indexAgentSession(t.Context(), session.ID); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]any{
+		"id": "D-UNBOUND", "level": "L2", "question": "确认验收口径", "evidence": decisionEvidenceFixture("unbound"),
+	})
+	requested := sessionFixtureRequest(s, http.MethodPost, "/api/sessions/"+session.ID+"/decisions", string(body),
+		RoleBA, RoleBA, "subject-a", testSessionIngress)
+	requireSessionResponse(t, requested, http.StatusCreated)
+
+	list := func(principal string) decisionTodosView {
+		t.Helper()
+		out := sessionFixtureRequest(s, http.MethodGet, "/api/decisions", "", RoleBA, RoleBA, principal, testSessionIngress)
+		requireSessionResponse(t, out, http.StatusOK)
+		var view decisionTodosView
+		if err := json.Unmarshal(out.Body.Bytes(), &view); err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	if findTodo(list("subject-a").Waiting, "D-UNBOUND") == nil {
+		t.Fatal("会话所有者本人应看到自己的无绑定会话待办")
+	}
+	// 另一位已通过网关校验的主体不能从待办列表推断出「有这条决策」。
+	other := list("subject-b")
+	if findTodo(other.Waiting, "D-UNBOUND") != nil || findTodo(other.Informing, "D-UNBOUND") != nil {
+		t.Fatalf("他人主体的待办列表泄露了别人的无绑定会话决策：%+v", other)
+	}
+	if other.Reading != decisionReadingRead {
+		t.Fatalf("有可信身份时应如实回 read，而不是伪装成读不到：%+v", other)
+	}
+}
+
+func TestAgentSessionDemoDecisionResolveRequiresReason(t *testing.T) {
+	model := newSessionDraftModel(t, func(_ *http.Request, _ []draftMessage) string { return "demo reply" })
+	s := newSessionDemoFixture(t, model)
+	appendTestProject(t, s, "demo-p1", "演示项目一", false)
+	created := sessionFixtureRequest(s, http.MethodPost, "/api/projects/demo-p1/goals", `{"requestId":"reason"}`, RoleBA, RoleBA, testSessionPrincipal, testSessionIngress)
+	requireSessionResponse(t, created, http.StatusCreated)
+	var sess struct {
+		ID      string `json:"id"`
+		Binding *struct {
+			DispatchID string `json:"dispatchId"`
+		} `json:"binding"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &sess); err != nil || sess.Binding == nil {
+		t.Fatalf("创建 Goal 失败：%s %v", created.Body.String(), err)
+	}
+	body, _ := json.Marshal(map[string]any{
+		"id": "D-L2", "level": "L2", "question": "确认验收口径", "evidence": decisionEvidenceFixture("reason"),
+	})
+	requireSessionResponse(t, sessionFixtureRequest(s, http.MethodPost,
+		"/api/dispatches/"+sess.Binding.DispatchID+"/decisions", string(body), RoleBA, RoleBA, testSessionPrincipal, testSessionIngress), http.StatusCreated)
+
+	// 演示模式与试点一致：L2 结论必须带人工理由，不因四角色放开而省略依据（评审 P2-1）。
+	// store 在追加前就拒绝，给出固定的 403/DECISION_RESOLVE_FORBIDDEN 与账本未变化的含义。
+	requireSessionResponse(t, sessionFixtureRequest(s, http.MethodPost,
+		"/api/dispatches/"+sess.Binding.DispatchID+"/decisions/D-L2/resolve",
+		`{"resolution":"approved"}`, RolePA, RolePA, testSessionPrincipal, testSessionIngress), http.StatusForbidden)
+	requireSessionResponse(t, sessionFixtureRequest(s, http.MethodPost,
+		"/api/dispatches/"+sess.Binding.DispatchID+"/decisions/D-L2/resolve",
+		`{"resolution":"approved","reason":"核对通过"}`, RolePA, RolePA, testSessionPrincipal, testSessionIngress), http.StatusOK)
+}
+
+func TestAgentSessionDemoArchivedProjectNotDrained(t *testing.T) {
+	var calls atomic.Int32
+	model := newSessionDraftModel(t, func(_ *http.Request, _ []draftMessage) string {
+		calls.Add(1)
+		return "不该被执行的回复"
+	})
+	s := newSessionDemoFixture(t, model)
+	appendTestProject(t, s, "demo-p1", "演示项目一", false)
+	startSessionPilot(t, s)
+
+	created := sessionFixtureRequest(s, http.MethodPost, "/api/projects/demo-p1/goals", `{"requestId":"archived-queue"}`,
+		RoleBA, RoleBA, testSessionPrincipal, testSessionIngress)
+	requireSessionResponse(t, created, http.StatusCreated)
+	var sess struct {
+		ID      string `json:"id"`
+		Binding *struct {
+			DispatchID string `json:"dispatchId"`
+		} `json:"binding"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &sess); err != nil || sess.Binding == nil {
+		t.Fatalf("创建 Goal 失败：%s %v", created.Body.String(), err)
+	}
+	requireSessionResponse(t, sessionFixtureRequest(s, http.MethodPost, "/api/projects/demo-p1/archive",
+		`{"reason":"演示归档"}`, RoleSA, RoleSA, testSessionPrincipal, testSessionIngress), http.StatusOK)
+	requireSessionResponse(t, sessionFixtureRequest(s, http.MethodPost, "/api/dispatches/"+sess.Binding.DispatchID+"/messages",
+		`{"messageId":"m1","text":"归档后的消息"}`, RoleBA, RoleBA, testSessionPrincipal, testSessionIngress), http.StatusConflict)
+
+	// 归档前就排进队列的消息由测试直接写账本：调度器必须跳过，不再真实执行。
+	view, err := s.loadAgentSession(t.Context(), sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := store.SessionTranscriptRef{Digest: artifacts.DigestOf([]byte("queued")), Bytes: int64(len("queued"))}
+	if _, _, err := s.agentSessions.transcripts.PutVerified([]byte("queued")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Log.Append(t.Context(), store.SessionLedger(sess.ID), store.FactSessionMessagePosted, RoleBA.String(),
+		store.SessionMessage{ID: "queued", Mode: "queue", Ref: ref}, store.AppendCondition{AfterSeq: view.Seq}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1500 * time.Millisecond)
+	if calls.Load() != 0 {
+		t.Fatalf("归档项目的会话仍被调度器执行：calls=%d", calls.Load())
+	}
+	facts, err := s.Log.Load(t.Context(), store.SessionLedger(sess.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sessionPilotTypes(facts); got[len(got)-1] != store.FactSessionMessagePosted {
+		t.Fatalf("归档会话在队列里产生了新事实：%v", got)
+	}
+
+	// 空转的判据在领取这一步：归档项目的会话必须直接不可领取，而不是先占一个
+	// 并发槽、再在 runNextAgentSessionTurn 里因项目不可用提前返回（评审 P2-2）。
+	active, err := s.queueProjectStatus(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := s.loadAgentSession(t.Context(), sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.sessionEligibleForQueue(fresh, active) {
+		t.Fatal("归档项目的会话仍被判为可领取，调度器会每 500ms 空转一次")
+	}
+
+	// 恢复项目后同一个排队消息应重新可领取，证明跳过只针对归档状态。
+	requireSessionResponse(t, sessionFixtureRequest(s, http.MethodPost, "/api/projects/demo-p1/restore",
+		`{}`, RoleSA, RoleSA, testSessionPrincipal, testSessionIngress), http.StatusOK)
+	active, err = s.queueProjectStatus(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.sessionEligibleForQueue(fresh, active) {
+		t.Fatal("项目恢复后会话仍不可领取")
+	}
 }
 
 func TestEnableAgentSessionDemoRequiresGateway(t *testing.T) {

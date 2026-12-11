@@ -121,6 +121,13 @@ func (s *Server) listDecisionTodos(w http.ResponseWriter, r *http.Request, c req
 		if session.Session.Binding != nil && s.authorizeBoundSession(session, principal, c.Role, ActSessionRead) != nil {
 			continue
 		}
+		// 无绑定的历史会话（POST /api/sessions 建的）没有项目可核，归属只能看会话自身：
+		// 不是本人拥有一条都不列。native 模式的 principal 是固定的 workbench 摘要，
+		// 与其创建的会话归属相同，这条判断对 native 恒真、行为不变；demo 模式则按真实
+		// 网关主体收敛，避免主体 A 的待办出现在主体 B 的列表里。
+		if session.Session.Binding == nil && session.OwnerDigest != principal {
+			continue
+		}
 		dispatchID := sessionDispatchIDOf(session)
 		projectID := sessionProjectIDOf(session)
 		goalID := ""
