@@ -100,7 +100,7 @@ func (s *Server) sessionEligibleForQueue(view store.SessionView, active map[stri
 }
 
 func (s *Server) sessionHasQueuedMessage(view store.SessionView) bool {
-	if !s.agentSessions.openToWorkbench() && view.Session.DraftVersion != s.agentSessions.projectVersion() {
+	if s.agentSessions.enforcesDraftVersion() && view.Session.DraftVersion != s.agentSessions.projectVersion() {
 		return false
 	}
 	for _, m := range view.Messages {
@@ -191,7 +191,7 @@ func (s *Server) runNextAgentSessionTurn(ctx context.Context, view store.Session
 		}
 		return err
 	}
-	if !s.agentSessions.openToWorkbench() && view.Session.DraftVersion != s.agentSessions.projectVersion() {
+	if s.agentSessions.enforcesDraftVersion() && view.Session.DraftVersion != s.agentSessions.projectVersion() {
 		return nil
 	}
 	for _, message := range view.Messages {

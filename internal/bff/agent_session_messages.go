@@ -380,7 +380,7 @@ func (s *Server) enqueueAgentSessionMessage(w http.ResponseWriter, r *http.Reque
 		s.writeSessionMessageReceipt(w, view, *existing, ref)
 		return nil
 	}
-	if !s.agentSessions.openToWorkbench() && view.Session.DraftVersion != s.agentSessions.projectVersion() {
+	if s.agentSessions.enforcesDraftVersion() && view.Session.DraftVersion != s.agentSessions.projectVersion() {
 		writeSessionProblem(w, http.StatusConflict, "SESSION_DRAFT_CHANGED", "会话绑定的草稿版本不可用")
 		return nil
 	}
@@ -536,7 +536,7 @@ func (s *Server) getAgentSessionEvents(w http.ResponseWriter, r *http.Request, c
 	}
 	modes := []string{}
 	capabilities := map[string]any{"sendModes": modes}
-	versionOK := s.agentSessions.openToWorkbench() || view.Session.DraftVersion == s.agentSessions.projectVersion()
+	versionOK := !s.agentSessions.enforcesDraftVersion() || view.Session.DraftVersion == s.agentSessions.projectVersion()
 	if showText && len(view.Messages)+len(view.Steers) < maxSessionTurns && versionOK {
 		active := true
 		if view.Session.Binding != nil {

@@ -43,7 +43,7 @@ func (s *Server) liveDispatchJobs(w http.ResponseWriter, r *http.Request, c reqC
 		// 索引只提供定位。绑定、主体和角色沿用会话读取，继续操作还要求会话版本有效。
 		if s.authorizeBoundSession(view, principal, c.Role, ActSessionRead) != nil ||
 			view.Session.Binding == nil || view.Session.Binding.ProjectID != project.ID ||
-			(!s.agentSessions.openToWorkbench() && view.Session.DraftVersion != s.agentSessions.projectVersion()) {
+			(s.agentSessions.enforcesDraftVersion() && view.Session.DraftVersion != s.agentSessions.projectVersion()) {
 			continue
 		}
 		binding := view.Session.Binding

@@ -88,7 +88,7 @@ func (s *Server) materializeGoalBacklog(w http.ResponseWriter, r *http.Request, 
 	if err != nil {
 		return err
 	}
-	if !active || (!s.agentSessions.openToWorkbench() && view.Session.DraftVersion != s.agentSessions.projectVersion()) {
+	if !active || (s.agentSessions.enforcesDraftVersion() && view.Session.DraftVersion != s.agentSessions.projectVersion()) {
 		writeSessionProblem(w, http.StatusConflict, "GOAL_BACKLOG_INACTIVE", "项目或会话暂不可用于建单")
 		return nil
 	}
@@ -208,7 +208,7 @@ func (s *Server) projectGoals(w http.ResponseWriter, r *http.Request, c reqCtx) 
 	// 原生与演示模式四角色共用操作权限；试点仍按授权文件的作者名单。
 	canAuthor := s.agentSessions.openToWorkbench() || (s.agentSessions.project != nil && s.agentSessions.project.canAuthor(principal, c.Role))
 	canMaterialize := active && canAuthor && c.can(ActBacklog)
-	if filtered && !s.agentSessions.openToWorkbench() {
+	if filtered && s.agentSessions.enforcesDraftVersion() {
 		canMaterialize = canMaterialize && sessions[0].Session.DraftVersion == s.agentSessions.projectVersion()
 	}
 	units := []goalBacklogUnit{}

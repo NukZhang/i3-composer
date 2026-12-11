@@ -361,6 +361,43 @@ func TestAgentSessionDemoArchivedProjectNotDrained(t *testing.T) {
 	}
 }
 
+func TestAgentSessionDemoKeepsDraftVersionGate(t *testing.T) {
+	model := newSessionDraftModel(t, func(_ *http.Request, _ []draftMessage) string { return "demo reply" })
+	h := newHarness(t)
+	s := h.bff
+	root := filepath.Join(t.TempDir(), "transcripts")
+	configureSessionFixture(t, s, root, "draft-1", model)
+	if err := s.EnableAgentSessionDemo(); err != nil {
+		t.Fatalf("未配置授权文件时应可启用演示模式：%v", err)
+	}
+	appendTestProject(t, s, "demo-p1", "演示项目一", false)
+	created := sessionFixtureRequest(s, http.MethodPost, "/api/projects/demo-p1/goals", `{"requestId":"draft-gate"}`,
+		RoleBA, RoleBA, testSessionPrincipal, testSessionIngress)
+	requireSessionResponse(t, created, http.StatusCreated)
+	var sess struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &sess); err != nil || sess.ID == "" {
+		t.Fatalf("创建 Goal 失败：%s %v", created.Body.String(), err)
+	}
+
+	// 换了草稿版本（换模型/换提示词）后，旧会话不能再静默换人作答：与试点一致返回
+	// 409 SESSION_DRAFT_CHANGED。评审要求这条校验在演示模式保留（P2）。
+	// configureSessionFixture 内部重新装配了 agentSessions，按启动流程再启用演示。
+	configureSessionFixture(t, s, root, "draft-2", model)
+	if err := s.EnableAgentSessionDemo(); err != nil {
+		t.Fatalf("重配草稿后应能重新启用演示模式：%v", err)
+	}
+	requireSessionResponse(t, sessionFixtureRequest(s, http.MethodPost, "/api/sessions/"+sess.ID+"/messages",
+		`{"messageId":"m1","text":"换版后的一轮"}`, RoleBA, RoleBA, testSessionPrincipal, testSessionIngress), http.StatusConflict)
+	events := sessionFixtureRequest(s, http.MethodGet, "/api/sessions/"+sess.ID+"/events", "",
+		RoleBA, RoleBA, testSessionPrincipal, testSessionIngress)
+	requireSessionResponse(t, events, http.StatusOK)
+	if !strings.Contains(events.Body.String(), `"sendModes":[]`) {
+		t.Fatalf("过期草稿版本不应再提供发送能力：%s", events.Body.String())
+	}
+}
+
 func TestEnableAgentSessionDemoRequiresGateway(t *testing.T) {
 	s := newHarness(t).bff
 	if err := s.EnableAgentSessionDemo(); err == nil {

@@ -104,6 +104,13 @@ func (a *agentSessions) openToWorkbench() bool {
 	return a != nil && (a.native || a.demo)
 }
 
+// enforcesDraftVersion 表示继续对话前要求会话绑定的草稿/执行器版本仍有效。
+// 原型试点与演示模式都校验：换模型或换提示词后旧会话不能静默换人作答。
+// 只有原生工作台模式按设计放开——它的版本随部署滚动，历史会话仍可续聊（#IL26FD）。
+func (a *agentSessions) enforcesDraftVersion() bool {
+	return a != nil && !a.native
+}
+
 // authorizeProject 是「主体能否以该角色执行会话动作」的唯一入口。
 // native/demo 信任签名会话与网关一致性校验，因此四种角色都可操作；
 // pilot 还须授权文件里的项目名单（authors/auditors）。
@@ -706,7 +713,7 @@ func (s *Server) appendAgentSessionTurn(w http.ResponseWriter, r *http.Request, 
 	if record := findAgentSessionTurn(view, input.ID); record != nil {
 		return s.respondAgentSessionTurn(w, *record, input.Text)
 	}
-	if !s.agentSessions.native && view.Session.DraftVersion != s.agentSessions.draft.Version() {
+	if s.agentSessions.enforcesDraftVersion() && view.Session.DraftVersion != s.agentSessions.draft.Version() {
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "SESSION_DRAFT_CHANGED", "error": "会话绑定的草稿版本不可用"})
 		return nil
 	}
