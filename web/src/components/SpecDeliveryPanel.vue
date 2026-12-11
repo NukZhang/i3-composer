@@ -517,7 +517,7 @@ async function submit(action) {
 .spec-example { margin-bottom: 8px; }
 .delivery-doc, .trace-scroll { max-width: 100%; overflow-x: auto; }
 .delivery-reason { white-space: pre-wrap; }
-.delivery-error { color: var(--err); white-space: pre-wrap; }
+.delivery-error { color:var(--err-2); white-space: pre-wrap; }
 .clarification { background: var(--bg-warn-soft2); border: 1px solid var(--line-warn); border-radius: 7px; padding: 10px; }
 .clarification p { margin: 4px 0 0; }
 .clarification ul { margin: 5px 0 0; padding-inline-start: 20px; }

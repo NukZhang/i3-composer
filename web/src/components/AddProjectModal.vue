@@ -240,7 +240,7 @@ async function joinW(id) {
               @input="nameError = ''"
               @keyup.enter="submitNew"
             />
-            <div v-if="nameError" id="project-name-error" class="small" role="alert" style="color: var(--err); margin-top: 4px">{{ nameError }}</div>
+            <div v-if="nameError" id="project-name-error" class="small" role="alert" style="color:var(--err-2); margin-top: 4px">{{ nameError }}</div>
           </div>
           <div class="field">
             <label for="project-ws">归入工作空间</label>
@@ -289,12 +289,12 @@ async function joinW(id) {
               <input id="repo-auto-pr" v-model="repoAutoPr" type="checkbox" :disabled="busy" data-testid="repo-auto-pr" />
               交付后自动提交评审（提交落到 i3/&lt;unit&gt;/&lt;commit&gt; 交付分支）
             </label>
-            <div class="msub" v-if="!providerCreds.length" style="color: var(--warn); margin-top: 4px">
+            <div class="msub" v-if="!providerCreds.length" style="color:var(--warn-2); margin-top: 4px">
               还没有 {{ repoProvider }} 凭据。先到「平台模块 · 配置」里加一把，再回来绑定。
               <button class="btn small" style="margin-left: 6px" @click="goConfig">去配置</button>
             </div>
           </template>
-          <div class="msub" v-if="!canCreate" style="color: var(--warn); margin-top: 4px">
+          <div class="msub" v-if="!canCreate" style="color:var(--warn-2); margin-top: 4px">
             工作台会话准备中。
           </div>
           <div class="mfoot">
@@ -316,7 +316,7 @@ async function joinW(id) {
             </select>
           </div>
           <div class="msub" style="margin-top: 0">工作空间只做归集，不产生制品：BRD 和交付单元永远挂在项目上。</div>
-          <div class="msub" v-if="!canCreate" style="color: var(--warn); margin-top: 4px">
+          <div class="msub" v-if="!canCreate" style="color:var(--warn-2); margin-top: 4px">
             工作台会话准备中。
           </div>
           <div class="mfoot">

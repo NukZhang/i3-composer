@@ -166,8 +166,8 @@ function grayModule(name) {
           <template v-if="S.projId === p.id">
             <div class="trow sub" :class="{ on: S.view === 'brd' }" @click="go('brd')">
               <span v-html="icon('doc', 12)" /> BRD
-              <span v-if="p.brd" class="mono" style="color: var(--warn)">{{ p.brd.v }}</span>
-              <span v-else class="cnt" style="color: var(--warn)">待建</span>
+              <span v-if="p.brd" class="mono" style="color:var(--warn-2)">{{ p.brd.v }}</span>
+              <span v-else class="cnt" style="color:var(--warn-2)">待建</span>
             </div>
             <template v-for="u in curUnits" :key="u.id">
               <div
@@ -189,7 +189,7 @@ function grayModule(name) {
                   @click="go(m[0])"
                 >
                   <span v-html="icon(m[2], 11)" /> {{ m[1] }}
-                  <span v-if="m[0] === 'plan' && S.state && S.state.gates && S.state.gates.all && S.state.gates.all.some((g2) => !g2.ok)" class="cnt" style="color: var(--warn)">
+                  <span v-if="m[0] === 'plan' && S.state && S.state.gates && S.state.gates.all && S.state.gates.all.some((g2) => !g2.ok)" class="cnt" style="color:var(--warn-2)">
                     {{ S.state.gates.all.filter((g2) => !g2.ok).length }}
                   </span>
                 </div>
@@ -221,8 +221,8 @@ function grayModule(name) {
         <template v-if="S.projId === p.id">
           <div class="trow sub" :class="{ on: S.view === 'brd' }" @click="go('brd')">
             <span v-html="icon('doc', 12)" /> BRD
-            <span v-if="p.brd" class="mono" style="color: var(--warn)">{{ p.brd.v }}</span>
-            <span v-else class="cnt" style="color: var(--warn)">待建</span>
+            <span v-if="p.brd" class="mono" style="color:var(--warn-2)">{{ p.brd.v }}</span>
+            <span v-else class="cnt" style="color:var(--warn-2)">待建</span>
           </div>
           <template v-for="u in unitsOfProject(p.id)" :key="u.id">
             <div
@@ -298,7 +298,7 @@ function grayModule(name) {
 .sb-archived:disabled { color: var(--tx-11); }
 .sb-archived:not(:disabled) { cursor: pointer; }
 .sb-archived:not(:disabled):hover { background: var(--bg-el); color: var(--tx-2); }
-.sb-archived[aria-pressed='true'] { background: var(--bg-sel); color: var(--accent-tx); }
+.sb-archived[aria-pressed='true'] { background: var(--bg-sel); color:var(--accent-tx2); }
 .sb-projects .sb-add { width: 24px; height: 24px; margin: 0; padding: 0; }
 .sb-projects button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .sb-archive-state { flex: none; color: var(--tx-8); font-size: 10px; }

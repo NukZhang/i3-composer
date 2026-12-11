@@ -1042,7 +1042,7 @@ function factDetail(f) {
   </PageHeader>
 
   <div v-if="err" class="card" style="border-color: var(--line-err)">
-    <div class="small" style="color: var(--err)">{{ err }}</div>
+    <div class="small" style="color:var(--err-2)">{{ err }}</div>
   </div>
   <div v-else-if="!item" class="card">
     <div class="empty">这个工作项不在账本里（可能属于另一个交付单元）。</div>
@@ -1060,10 +1060,10 @@ function factDetail(f) {
               · 已发布 {{ item.version || '' }}{{ item.tag ? ' · tag ' + item.tag : '' }}
             </span>
             <span v-else-if="item.run === 'tagged' && item.tag" class="small muted">· tag {{ item.tag }}</span>
-            <span v-else-if="item.run === 'blocked'" class="small" style="color: var(--err)">
+            <span v-else-if="item.run === 'blocked'" class="small" style="color:var(--err-2)">
               · 卡在 {{ ((item.steps || [])[item.step] || {}).n || '' }}：{{ item.blocked || '' }}
             </span>
-            <span v-else-if="item.run === 'failed'" class="small" style="color: var(--err)">
+            <span v-else-if="item.run === 'failed'" class="small" style="color:var(--err-2)">
               · {{ roundFacts.findLast((f) => f.type === 'item.run.failed')?.payload?.reason || '本轮执行失败' }}
             </span>
             <span v-else-if="hasWorkflow && item.run === 'running'" class="small muted">
@@ -1774,7 +1774,7 @@ function factDetail(f) {
                 <span class="small muted">{{ status.node }} · 负责方 {{ status.responsible }} · 更新 {{ status.updatedAt }}</span>
               </template>
             </div>
-            <div v-if="status?.reason" class="small" style="color: var(--err); margin-bottom: 8px">{{ status.reason }}</div>
+            <div v-if="status?.reason" class="small" style="color:var(--err-2); margin-bottom: 8px">{{ status.reason }}</div>
 
             <!-- 紧凑横向 6 格执行进度条 -->
             <div class="exec-steps-grid" data-testid="item-exec-steps">
@@ -1816,7 +1816,7 @@ function factDetail(f) {
               </template>
               <span v-else class="small muted">尚未产生真实测试或镜像构建证据，发起执行后将在此如实记录。</span>
             </div>
-            <div v-if="testResult?.failures?.length" class="small" style="color: var(--err); margin-top: 4px">
+            <div v-if="testResult?.failures?.length" class="small" style="color:var(--err-2); margin-top: 4px">
               失败用例：{{ testResult.failures.join('、') }}
             </div>
 
@@ -2072,7 +2072,7 @@ function factDetail(f) {
 
               <div class="row wrap" style="gap: 6px; margin-bottom: 10px">
                 <span v-if="latestCommitNo" class="achip"><b>{{ latestCommitNo }}</b> 当前提交</span>
-                <span v-if="item.tag" class="achip" style="border-color: var(--line-ok)"><b style="color: var(--ok)">{{ item.tag }}</b> 固化 Tag</span>
+                <span v-if="item.tag" class="achip" style="border-color: var(--line-ok)"><b style="color:var(--ok-tx)">{{ item.tag }}</b> 固化 Tag</span>
                 <span v-if="testResult" class="achip" :style="'border-color:' + (testResult.pass === testResult.total ? 'var(--line-ok)' : 'var(--line-err)')">
                   <b :style="{ color: testResult.pass === testResult.total ? 'var(--ok)' : 'var(--err)' }">{{ testResult.pass }}/{{ testResult.total }}</b>
                   {{ testResult.scope === 'scaffold' ? '脚手架通过' : '测试通过' }}
@@ -2254,7 +2254,7 @@ function factDetail(f) {
   cursor: pointer;
   transition: .14s;
 }
-.doc-pill:hover { border-color: var(--accent); color: var(--accent-tx); }
+.doc-pill:hover { border-color: var(--accent); color:var(--accent-tx2); }
 .doc-pill.ready { border-color: var(--line-ok); background: var(--bg-ok-soft); }
 .doc-pill-k { font-weight: 600; }
 .doc-pill-v { color: var(--tx-8); font-size: 10px; }
@@ -2314,12 +2314,12 @@ function factDetail(f) {
   font-size: 9.5px;
   color: var(--tx-9);
 }
-.step-tab.active .st-idx { color: var(--accent-tx); font-weight: 700; }
+.step-tab.active .st-idx { color:var(--accent-tx2); font-weight: 700; }
 .st-mark { font-weight: 700; }
-.step-tab.done .st-mark { color: var(--ok); }
-.step-tab.waiting .st-mark { color: var(--warn); }
+.step-tab.done .st-mark { color:var(--ok-tx); }
+.step-tab.waiting .st-mark { color:var(--warn-2); }
 .step-tab.running .st-mark { color: var(--info); }
-.step-tab.blocked .st-mark { color: var(--err); }
+.step-tab.blocked .st-mark { color:var(--err-2); }
 .step-tab.skipped .st-mark { color: var(--tx-9); }
 .st-name { font-size: 11.5px; font-weight: 600; color: var(--tx-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .st-foot { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-width: 0; }
@@ -2360,9 +2360,9 @@ function factDetail(f) {
 .admit-chk.warn { border-color: var(--line-warn); background: var(--bg-warn-soft); }
 .ac-top { display: flex; align-items: center; gap: 4px; font-size: 11px; margin-bottom: 3px; }
 .ac-ico { font-weight: 700; width: 12px; text-align: center; }
-.admit-chk.pass .ac-ico { color: var(--ok); }
-.admit-chk.fail .ac-ico { color: var(--err); }
-.admit-chk.warn .ac-ico { color: var(--warn); }
+.admit-chk.pass .ac-ico { color:var(--ok-tx); }
+.admit-chk.fail .ac-ico { color:var(--err-2); }
+.admit-chk.warn .ac-ico { color:var(--warn-2); }
 .ac-detail { font-size: 10.5px; color: var(--tx-8); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .admit-summary-box {
   margin-top: 8px;
@@ -2378,7 +2378,7 @@ function factDetail(f) {
 .suggest-chip { font-family: var(--mono, monospace); font-size: 11px; }
 .suggest-chip.on {
   border-color: var(--accent);
-  color: var(--accent-tx);
+  color:var(--accent-tx2);
   background: var(--bg-sel);
 }
 
@@ -2476,10 +2476,10 @@ function factDetail(f) {
 .exec-cell.human { border-color: var(--line-warn); background: var(--bg-warn-soft); }
 .ec-top { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .ec-dot { font-size: 11px; font-weight: 700; width: 13px; text-align: center; flex-shrink: 0; color: var(--tx-9); }
-.exec-cell.done .ec-dot { color: var(--ok); }
+.exec-cell.done .ec-dot { color:var(--ok-tx); }
 .exec-cell.doing .ec-dot { color: var(--info); }
-.exec-cell.blocked .ec-dot { color: var(--err); }
-.exec-cell.human .ec-dot { color: var(--warn); }
+.exec-cell.blocked .ec-dot { color:var(--err-2); }
+.exec-cell.human .ec-dot { color:var(--warn-2); }
 .ec-name { font-size: 11px; font-weight: 600; color: var(--tx-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 .ec-desc { font-size: 10px; color: var(--tx-8); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ec-time { font-size: 9.5px; color: var(--tx-11); }
@@ -2519,7 +2519,7 @@ function factDetail(f) {
 .rework-title {
   font-size: 12.5px;
   font-weight: 700;
-  color: var(--err);
+  color:var(--err-2);
 }
 .rework-title.info {
   color: var(--info);

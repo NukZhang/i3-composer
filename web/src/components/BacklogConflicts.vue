@@ -91,8 +91,8 @@ async function answer(conflict) {
 <style scoped>
 .backlog-conflicts { margin-top: 12px; }
 .backlog-conflicts h5 { margin: 0; padding: 6px 0; color: var(--tx-7); font-size: 12px; }
-.conflict-blocking { color: var(--err); }
-.conflict-error { color: var(--err); }
+.conflict-blocking { color:var(--err-2); }
+.conflict-error { color:var(--err-2); }
 .conflict-entry { border-top: 1px solid var(--line-e); padding: 8px 0 10px; overflow-wrap: anywhere; }
 .conflict-entry h6 { margin: 0; font-size: 13px; }
 .conflict-entry h6 code { margin-inline-end: 6px; }

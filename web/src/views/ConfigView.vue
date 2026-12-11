@@ -108,7 +108,7 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
-    <div v-if="runtimesError" class="small" style="color: var(--err); margin-bottom: 8px">
+    <div v-if="runtimesError" class="small" style="color:var(--err-2); margin-bottom: 8px">
       运行时探测失败：{{ runtimesError }}
     </div>
     <div v-else-if="runtimesLoading && !runtimes" class="small muted">

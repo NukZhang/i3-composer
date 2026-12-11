@@ -212,7 +212,7 @@ async function submit() {
                 <div v-for="(err, idx) in parsed.errors" :key="'e-' + idx" class="bk-imp-alert err">{{ err }}</div>
                 <div v-for="(warn, idx) in parsed.warnings" :key="'w-' + idx" class="bk-imp-alert">{{ warn }}</div>
               </div>
-              <div v-else class="small" style="color: var(--ok); margin-bottom: 8px">
+              <div v-else class="small" style="color:var(--ok-tx); margin-bottom: 8px">
                 格式完整，无编号冲突与缺项。
               </div>
 
@@ -345,7 +345,7 @@ async function submit() {
   border-radius: 8px;
   border: 1px solid var(--line-warn2);
   background: var(--bg-warn-soft2);
-  color: var(--warn);
+  color:var(--warn-2);
   font-size: 11.5px;
   margin-bottom: 10px;
 }
@@ -418,12 +418,12 @@ async function submit() {
   margin-bottom: 5px;
   border: 1px solid var(--line-warn2);
   background: var(--bg-warn-soft2);
-  color: var(--warn);
+  color:var(--warn-2);
 }
 .bk-imp-alert.err {
   border-color: var(--line-err3);
   background: var(--bg-err-soft3);
-  color: var(--err);
+  color:var(--err-2);
 }
 .bk-imp-note {
   padding: 5px 9px;

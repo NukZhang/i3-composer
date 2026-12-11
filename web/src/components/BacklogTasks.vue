@@ -243,7 +243,7 @@ onUnmounted(() => {
 .task-sources code { margin-inline-start: 6px; }
 .task-form { display: grid; gap: 4px; justify-items: start; }
 .task-form textarea { width: 100%; box-sizing: border-box; }
-.task-error { color: var(--err); }
+.task-error { color:var(--err-2); }
 .source-open { text-align: start; white-space: normal; overflow-wrap: anywhere; }
 .source-open[aria-expanded="true"] { border-color: var(--accent); }
 .task-sources pre { max-height: 12rem; overflow: auto; margin: 4px 0 0; padding: 6px; white-space: pre-wrap; background: var(--bg-panel); }

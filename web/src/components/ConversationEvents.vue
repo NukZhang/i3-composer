@@ -47,5 +47,5 @@ const stateLabels = {
 .event-message.human{ border-color:var(--info) }
 .event-meta{ color:var(--tx-6); margin-bottom:3px }
 .event-detail{ background:var(--bg-card); border:1px solid var(--line-c); border-radius:7px; padding:6px 9px; overflow-wrap:anywhere }
-.event-error{ background:var(--bg-warn-soft); color:var(--warn); border-color:var(--line-warn2) }
+.event-error{ background:var(--bg-warn-soft); color:var(--warn-2); border-color:var(--line-warn2) }
 </style>

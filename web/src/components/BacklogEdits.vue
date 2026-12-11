@@ -296,7 +296,7 @@ function toggleStory(testId, storyId) {
 .backlog-edits h5 { margin: 0; padding: 6px 0; color: var(--tx-7); font-size: 12px; }
 .edits-status { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 0; }
 .edits-status code { overflow-wrap: anywhere; }
-.edits-error { color: var(--err); }
+.edits-error { color:var(--err-2); }
 .edits-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
 .edits-check { margin-top: 6px; overflow-wrap: anywhere; }
 .edits-check h6 { margin: 6px 0 2px; font-size: 12px; color: var(--tx-7); }

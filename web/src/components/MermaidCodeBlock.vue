@@ -137,7 +137,7 @@ onBeforeUnmount(() => {
 }
 
 .dm-mermaid-err {
-  color: var(--err);
+  color:var(--err-2);
   font-size: 10.5px;
 }
 
@@ -223,7 +223,7 @@ onBeforeUnmount(() => {
   padding: 8px 12px;
   border-radius: 6px;
   background: var(--bg-err-soft3, rgba(220, 38, 38, 0.08));
-  color: var(--err);
+  color:var(--err-2);
   font-size: 11.5px;
 }
 

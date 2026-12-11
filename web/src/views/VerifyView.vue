@@ -466,7 +466,7 @@ function pushDefect(d) {
 
 <template>
   <PageHeader
-    :title="state ? '验证 <span class=&quot;small&quot; style=&quot;color:var(--ok)&quot;>' + done + '/' + checks.length + ' 已验 · 通过 ' + passN + '</span>' : '验证'"
+    :title="state ? '验证 <span class=&quot;small&quot; style=&quot;color:var(--ok-tx)&quot;>' + done + '/' + checks.length + ' 已验 · 通过 ' + passN + '</span>' : '验证'"
     sub="照着验收清单逐项核对，通过后直接打 tag 进发布编排；不通过就提 bug 进 backlog。"
   >
     <button class="btn small" @click="S.view = 'build'"><span v-html="icon('check', 12)" /> 看机器自检</button>
@@ -485,7 +485,7 @@ function pushDefect(d) {
         <span v-if="head" class="mono small muted">HEAD {{ head.no }}</span>
         <span v-if="checks.length" class="vbar-prog">
           <span class="vbar-prog-track"><span class="vbar-prog-fill" :style="{ width: progressPct + '%' }" /></span>
-          <span class="small" style="font-weight: 600; color: var(--ok)">{{ passN }}/{{ checks.length }}</span>
+          <span class="small" style="font-weight: 600; color:var(--ok-tx)">{{ passN }}/{{ checks.length }}</span>
         </span>
         <span v-if="unitTag" class="tag t-ok" style="font-size: 9.5px">{{ unitTag }} 已交付</span>
         <span v-else-if="tagReason" class="tag t-warn" style="font-size: 9.5px">{{ tagReason }}</span>
@@ -584,7 +584,7 @@ function pushDefect(d) {
       <div class="row wrap" style="align-items: center; gap: 6px">
         <span class="tag t-info" style="font-size: 9px">回放 {{ replay.tag }}</span>
         <span class="small muted">HEAD {{ replay.commit }} · {{ replay.test?.scope === 'scaffold' ? '脚手架' : '测试' }} {{ replay.test ? (replay.test.pass + '/' + replay.test.total) : '无记录' }} · 验收 {{ replay.checks.length ? (replay.checks.filter((c) => c.st === 'pass').length + '/' + replay.checks.length) : '无' }}</span>
-        <span v-if="replay.gatesNote" class="small" style="color: var(--warn)">{{ replay.gatesNote }}</span>
+        <span v-if="replay.gatesNote" class="small" style="color:var(--warn-2)">{{ replay.gatesNote }}</span>
         <span v-else class="replay-gates vbar-replay-gates">
           <span v-for="g in replay.gates" :key="g.key" class="tag" :class="g.ok && !g.unknown ? 't-ok' : g.unknown ? 't-gray' : 't-err'" style="font-size: 9px">
             {{ g.label }} · {{ gateText(g) }}
@@ -751,7 +751,7 @@ function pushDefect(d) {
               <button
                 type="button"
                 class="btn vdetail-act-btn"
-                style="color: var(--err)"
+                style="color:var(--err-2)"
                 data-testid="verify-btn-fail"
                 :disabled="!can('acceptAT')"
                 @click="openBug"
@@ -800,7 +800,7 @@ function pushDefect(d) {
           class="row"
           style="padding: 6px 0; border-bottom: 1px solid var(--line-e); gap: 8px; align-items: flex-start"
         >
-          <span class="mono small" style="color: var(--err)">{{ d.id }}</span>
+          <span class="mono small" style="color:var(--err-2)">{{ d.id }}</span>
           <span class="small" style="flex: 1">{{ d.t }}</span>
           <span class="small muted mono">{{ d.ac }}</span>
           <span class="tag" :class="d.sev === '阻塞' ? 't-err' : d.sev === '严重' ? 't-warn' : 't-gray'" style="font-size: 9px">{{ d.sev }}</span>
@@ -829,8 +829,8 @@ function pushDefect(d) {
 .vtab-mini { font-size: 10.5px; padding: 2px 7px; border-radius: 5px; border: 1px solid var(--line-e); background: var(--bg-el); color: var(--tx-6); cursor: pointer; }
 .vtab-mini:hover { border-color: var(--line-hover); color: var(--tx-1); }
 .vtab-mini.on { border-color: var(--accent); background: var(--bg-accent-soft); color: var(--tx-1); font-weight: 600; }
-.vtab-mini.ok.on { border-color: var(--ok); color: var(--ok); }
-.vtab-mini.fail.on { border-color: var(--err); color: var(--err); }
+.vtab-mini.ok.on { border-color: var(--ok); color:var(--ok-tx); }
+.vtab-mini.fail.on { border-color: var(--err); color:var(--err-2); }
 .vlist-ai-tag { font-size: 9px; flex-shrink: 0; padding: 1px 5px; }
 .vdetail-ai-box { margin-top: 10px; padding: 8px 11px; border-radius: 7px; border: 1px solid var(--line-e); background: var(--bg-panel); }
 .vdetail-ai-box.ai-pass { border-color: color-mix(in srgb, var(--ok) 40%, var(--line-e)); background: color-mix(in srgb, var(--ok) 5%, var(--bg-panel)); }
@@ -846,7 +846,7 @@ function pushDefect(d) {
 .vtab { font-size: 10.5px; padding: 3px 7px; border-radius: 6px; border: 1px solid var(--line-e); background: var(--bg-el); color: var(--tx-6); cursor: pointer; }
 .vtab:hover { border-color: var(--line-hover); color: var(--tx-2); }
 .vtab.on { border-color: var(--accent); background: var(--bg-accent-soft); color: var(--tx-1); font-weight: 600; }
-.vtab.fail.on { border-color: var(--err); color: var(--err); }
+.vtab.fail.on { border-color: var(--err); color:var(--err-2); }
 .vlist-filters { display: flex; gap: 6px; }
 .vlist-select { font-size: 11px; padding: 4px 6px; min-width: 116px; max-width: 140px; }
 .vlist-search { flex: 1; min-width: 0; font-size: 11px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line-f); background: var(--bg-el); color: var(--tx-1); }

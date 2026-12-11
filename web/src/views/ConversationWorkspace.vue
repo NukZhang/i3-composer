@@ -1186,7 +1186,7 @@ body.light .wb-dot{ color:var(--tx-1) }
   border-radius:4px; font-variant-numeric:tabular-nums }
 .wb-archived:hover:not(:disabled){ background:var(--bg-el); color:var(--tx-2) }
 .wb-archived:disabled{ color:var(--tx-4); opacity:.8; cursor:not-allowed }
-.wb-archived[aria-pressed="true"]{ background:var(--bg-sel); color:var(--accent-tx) }
+.wb-archived[aria-pressed="true"]{ background:var(--bg-sel); color:var(--accent-tx2) }
 .wb-row{ display:flex; align-items:center; gap:8px; width:100%; min-height:30px; padding:0 8px; border:1px solid transparent;
   border-radius:6px; background:transparent; color:var(--tx-5); font-size:12.5px; text-align:start; cursor:pointer;
   text-decoration:none }
@@ -1221,8 +1221,8 @@ body.light .wb-dot{ color:var(--tx-1) }
 .seg-btn{ border:0; background:transparent; height:24px; padding:0 10px; font-size:11px; color:var(--tx-5); cursor:pointer }
 .seg-btn:hover{ color:var(--tx-2) }
 .seg-btn.on{ background:var(--bg-accent-soft2); color:var(--accent-tx2); font-weight:600 }
-.board-error{ margin:0 14px 8px; padding:8px 10px; border-radius:7px; background:var(--bg-err-soft); border:1px solid var(--line-err); color:var(--err); font-size:11.5px }
-.board-note{ margin:0 14px 6px; color:var(--warn) }
+.board-error{ margin:0 14px 8px; padding:8px 10px; border-radius:7px; background:var(--bg-err-soft); border:1px solid var(--line-err); color:var(--err-2); font-size:11.5px }
+.board-note{ margin:0 14px 6px; color:var(--warn-2) }
 .board-cols{ flex:1; min-height:0; display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px;
   padding:2px 14px 14px; overflow:auto; align-items:start }
 .board-col{ background:var(--bg-inset); border:1px solid var(--line-e); border-radius:10px; padding:8px; min-width:0 }
@@ -1291,7 +1291,7 @@ body.light .wb-dot{ color:var(--tx-1) }
   border:1px solid var(--line-g); background:var(--bg-card); color:var(--tx-5); font-size:11px; white-space:nowrap }
 .pill.t-ok{ background:var(--bg-ok-soft3); color:var(--ok-tx); border-color:var(--line-ok3) }
 .pill.t-warn{ background:var(--bg-warn-soft); color:var(--warn-2); border-color:var(--line-warn2) }
-.pill.t-err{ background:var(--bg-err-soft3); color:var(--err); border-color:var(--line-err3) }
+.pill.t-err{ background:var(--bg-err-soft3); color:var(--err-2); border-color:var(--line-err3) }
 .pill.t-info{ background:var(--bg-info-soft); color:var(--info); border-color:var(--line-info) }
 .pill.t-accent{ background:var(--bg-accent-soft2); color:var(--accent-tx2); border-color:var(--line-accent) }
 .pill.t-gray{ background:var(--bg-gray); color:var(--tx-5); border-color:var(--line-g) }
@@ -1336,7 +1336,7 @@ body.light .wb-dot{ color:var(--tx-1) }
    和完成的「✓」也不成对。完成态仍是 ✓，失败态仍是 err 色调的实心点。 */
 .plan-step.tone-info .step-dot::before{ content:''; width:6px; height:6px; border-radius:50%;
   border:1px solid currentColor; background:transparent }
-.plan-step.tone-err .step-dot{ background:var(--bg-err-soft3); border-color:var(--line-err3); color:var(--err) }
+.plan-step.tone-err .step-dot{ background:var(--bg-err-soft3); border-color:var(--line-err3); color:var(--err-2) }
 .plan-step.node{ color:var(--tx-2) }
 .plan-step.node .step-dot{ border-color:var(--accent); color:var(--accent-tx2) }
 .step-title{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
@@ -1389,7 +1389,7 @@ body.light .wb-dot{ color:var(--tx-1) }
 .workspace-composer{ display:grid; gap:6px }
 .composer-actions{ justify-content:space-between }
 .message-modes [aria-pressed="true"]{ background:var(--bg-sel); border-color:var(--line-accent); color:var(--tx-0) }
-.workspace-error{ color:var(--err); background:var(--bg-err-soft); border:1px solid var(--line-err); border-radius:7px; padding:8px 10px; margin:0 }
+.workspace-error{ color:var(--err-2); background:var(--bg-err-soft); border:1px solid var(--line-err); border-radius:7px; padding:8px 10px; margin:0 }
 .conversation-transcript > .workspace-error{ margin:12px }
 .conversation-workspace :deep(.btn:not(.primary):hover){ color:var(--tx-0) }
 .conversation-workspace :deep(:is(button,a,textarea,[tabindex]):focus-visible){ outline:2px solid var(--accent); outline-offset:2px }

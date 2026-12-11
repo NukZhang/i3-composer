@@ -187,8 +187,8 @@ onUnmounted(() => sourceRequest?.abort());
 .story-fields dd, .story-relations dd { margin: 0; }
 .story-source-list { display: flex; gap: 4px; flex-wrap: wrap; }
 .story-source pre { max-height: 16rem; overflow: auto; padding: 8px; white-space: pre-wrap; background: var(--bg-panel); }
-.story-error { color: var(--err); }
-.story-stale-reason { color: var(--err); }
+.story-error { color:var(--err-2); }
+.story-stale-reason { color:var(--err-2); }
 .story-relations { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 8px 18px; margin: 10px 0 0; }
 .story-relations dt { font-weight: 600; }
 .story-tasks { grid-column: 1 / -1; }

@@ -72,7 +72,7 @@ function artTip(a) {
 <template>
   <ProjectGoals />
   <div v-if="err" class="card" style="border-color: var(--err)">
-    <div class="small" style="color: var(--err)">读不到项目概览：{{ err }}</div>
+    <div class="small" style="color:var(--err-2)">读不到项目概览：{{ err }}</div>
   </div>
 
   <!-- 空项目：没有 BRD。给入口，不空白、不报错、不伪造进度（US-002 空态）。 -->

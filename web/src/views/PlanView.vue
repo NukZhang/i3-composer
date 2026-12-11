@@ -216,7 +216,7 @@ async function addAnnotationRound() {
     <template v-if="ws.length || stale.length">
       <div class="ws-h">
         <span v-html="icon('alert')" /> 工作区：{{ ws.length }} 项未提交变更
-        <span v-if="stale.length" style="color: var(--err)"> · {{ stale.length }} 个制品过期</span>
+        <span v-if="stale.length" style="color:var(--err-2)"> · {{ stale.length }} 个制品过期</span>
       </div>
       <div v-for="x in ws" :key="x.t" class="ws-item">
         <span v-html="icon('chev', 10)" />
@@ -226,7 +226,7 @@ async function addAnnotationRound() {
         <span class="tag t-purple" style="font-size: 9px">{{ x.v.by || '—' }}</span>
         <span class="muted" style="margin-left: auto">{{ x.v.at }}</span>
       </div>
-      <div v-for="s in stale" :key="s.t" class="ws-item" style="color: var(--err)">
+      <div v-for="s in stale" :key="s.t" class="ws-item" style="color:var(--err-2)">
         <span v-html="icon('alert', 10)" />
         <b style="font-weight: 500">{{ ART[s.t].n }} {{ s.v.v }}</b>
         仍指向 {{ s.on.map((d) => d.t.toUpperCase() + ' ' + d.v).join('、') }}，与最新不同步
@@ -234,7 +234,7 @@ async function addAnnotationRound() {
       <div class="row" style="margin-top: 9px">
         <!-- 提交只能由 workflow 做，这里不该是可点的按钮。降级成状态文本：
              一个亮着却按了没反应的按钮比一句说明更让人困惑（#24）。 -->
-        <span v-if="stale.length" class="small" style="color: var(--warn)">有 {{ stale.length }} 个制品过期，提交已锁定</span>
+        <span v-if="stale.length" class="small" style="color:var(--warn-2)">有 {{ stale.length }} 个制品过期，提交已锁定</span>
         <span v-else-if="!ws.length" class="small muted">工作区无变更</span>
         <span v-else class="small" style="color: var(--accent-tx2)">待 workflow 提交为 {{ nextCommitNo(commits) }}</span>
         <span class="small muted">提交由 workflow 完成（DA 发起交付后自动跑）</span>
@@ -437,7 +437,7 @@ async function addAnnotationRound() {
         style="padding: 5px 0; border-bottom: 1px solid var(--line-e); font-size: 11.5px; cursor: pointer"
         @click="openVersion(x.v)"
       >
-        <span class="mono" style="color: var(--warn); width: 50px">{{ x.v }}</span>
+        <span class="mono" style="color:var(--warn-2); width: 50px">{{ x.v }}</span>
         <span class="tag" :class="x.st === 'draft' ? 't-warn' : x.st === 'superseded' ? 't-gray' : 't-ok'" style="font-size: 9px">
           {{ x.st === 'draft' ? '草稿' : x.st === 'superseded' ? '已被覆盖' : '已接受' }}
         </span>
