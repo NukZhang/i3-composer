@@ -557,3 +557,47 @@ func TestBacklogTestSandboxRunsFixedCommandAndCleansExactContainer(t *testing.T)
 		t.Errorf("requests = %v, want %v", calls, want)
 	}
 }
+
+func TestBacklogTestSandboxReusesImageOfflineGoModCache(t *testing.T) {
+	cases := []struct {
+		name           string
+		imageEnv       []string
+		wantGoModCache string
+	}{
+		{
+			name:           "valid image I3_GO_MODCACHE overrides GOMODCACHE",
+			imageEnv:       []string{"I3_GO_MODCACHE=/app/toolchains/gomod", "IMAGE_ONLY=strip-me"},
+			wantGoModCache: "GOMODCACHE=/app/toolchains/gomod",
+		},
+		{
+			name:           "invalid relative I3_GO_MODCACHE falls back to /work/modcache",
+			imageEnv:       []string{"I3_GO_MODCACHE=../escape"},
+			wantGoModCache: "GOMODCACHE=/work/modcache",
+		},
+		{
+			name:           "absent I3_GO_MODCACHE preserves /work/modcache",
+			imageEnv:       []string{"PATH=/usr/local/go/bin"},
+			wantGoModCache: "GOMODCACHE=/work/modcache",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			img := backlogTestSandboxImage{ID: "sha256:" + strings.Repeat("a", 64), OS: "linux"}
+			img.Config.Env = tc.imageEnv
+			cfg := dockerTestSandboxConfig{
+				imageEnv: backlogTestImage,
+				setup:    backlogGoSandboxModCacheSetup,
+				command:  backlogTestSandboxCommand,
+				env:      backlogGoSandboxEnv,
+			}
+			containerCfg := backlogTestContainerConfig(img, map[string]string{backlogTestOwnerLabel: "test"}, cfg)
+			env, _ := containerCfg["Env"].([]string)
+			if !slices.Contains(env, tc.wantGoModCache) {
+				t.Fatalf("expected %q in sandbox env, got %v", tc.wantGoModCache, env)
+			}
+			if !slices.Contains(env, "GOPROXY=off") || !slices.Contains(env, "GOSUMDB=off") {
+				t.Fatalf("offline Go flags must remain intact: %v", env)
+			}
+		})
+	}
+}

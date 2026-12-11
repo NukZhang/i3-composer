@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -64,4 +66,58 @@ func TestBuildPackageForTargetELFArch(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBuildEnvOfflineGoModCache(t *testing.T) {
+	t.Run("reuses existing I3_GO_MODCACHE and stays compatible with stdlib build", func(t *testing.T) {
+		cacheDir := t.TempDir()
+		if err := os.Chmod(cacheDir, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(cacheDir, 0o755) })
+
+		t.Setenv("I3_GO_MODCACHE", cacheDir)
+		t.Setenv("GOMODCACHE", "/should/be/overridden")
+		if got := OfflineGoModCache(); got != cacheDir {
+			t.Fatalf("OfflineGoModCache() = %q, want %q", got, cacheDir)
+		}
+		env := buildEnv()
+		if !slices.Contains(env, "GOMODCACHE="+cacheDir) ||
+			!slices.Contains(env, "GOPROXY=off") ||
+			!slices.Contains(env, "GOSUMDB=off") ||
+			!slices.Contains(env, "CGO_ENABLED=0") {
+			t.Fatalf("unexpected buildEnv: %v", env)
+		}
+		for _, kv := range env {
+			if strings.HasPrefix(kv, "GOMODCACHE=") && kv != "GOMODCACHE="+cacheDir {
+				t.Fatalf("duplicate or stale GOMODCACHE in env: %s", kv)
+			}
+		}
+
+		if _, err := exec.LookPath("go"); err != nil {
+			return
+		}
+		dir := t.TempDir()
+		if err := Materialize(dir, []File{
+			{Path: "go.mod", Content: "module example.com/stdonly\n\ngo 1.22\n"},
+			{Path: "main.go", Content: "package main\nfunc main() {}\n"},
+			{Path: "main_test.go", Content: "package main\nimport \"testing\"\nfunc TestOK(t *testing.T) {}\n"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Build(context.Background(), dir); err != nil {
+			t.Fatalf("stdlib Build with read-only I3_GO_MODCACHE failed: %v", err)
+		}
+		tr, err := Test(context.Background(), dir)
+		if err != nil || tr.Pass != 1 || tr.Total != 1 {
+			t.Fatalf("stdlib Test with read-only I3_GO_MODCACHE = %+v, %v", tr, err)
+		}
+	})
+
+	t.Run("ignores missing I3_GO_MODCACHE", func(t *testing.T) {
+		t.Setenv("I3_GO_MODCACHE", filepath.Join(t.TempDir(), "does-not-exist"))
+		if got := OfflineGoModCache(); got != "" {
+			t.Fatalf("OfflineGoModCache() = %q, want empty", got)
+		}
+	})
 }

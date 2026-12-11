@@ -57,10 +57,36 @@ COPY --from=go-build /usr/local/go /usr/local/go
 COPY --chmod=0644 toolchains/node24/package.json toolchains/node24/package-lock.json ./toolchains/node24/
 RUN umask 022 && node --version | grep -qx v24.22.3 \
     && npm --prefix toolchains/node24 ci --ignore-scripts --no-audit --no-fund
+# 离线预装 Node 24 数据库驱动（mysql2 / pg / ioredis；SQLite 走内置 node:sqlite，Dapr 走内置 fetch），
+# 独立于 toolchains/node24，保持既有 NodeExecutionPlan().LockSHA 不可变契约（#IL2143）。
+COPY --chmod=0644 toolchains/node-db/package.json toolchains/node-db/package-lock.json ./toolchains/node-db/
+RUN umask 022 && npm --prefix toolchains/node-db ci --ignore-scripts --no-audit --no-fund
 # 离线预装 Vue 3 + Vite 工具链，支持无外网沙箱执行 vite build。
 COPY --chmod=0644 toolchains/vue3/package.json ./toolchains/vue3/
 RUN umask 022 && npm --prefix toolchains/vue3 install --no-audit --no-fund
-# 离线预热 Spring Boot 3.3.5 + JUnit 5 + H2 Maven 本地仓库，去除 _remote.repositories 确保 -o 离线模式稳定命中。
+# 离线预热 Go 数据库驱动模块缓存（mysql / pgx / go-redis / modernc sqlite，均兼容 CGO_ENABLED=0），
+# 预热后离线编译校验依赖完整性，确保只读挂载与 --network none 沙箱可复用（#IL2143）。
+COPY toolchains/go /tmp/go-warmup
+RUN umask 022 && mkdir -p /app/toolchains/gomod \
+    && cd /tmp/go-warmup \
+    && PATH=/usr/local/go/bin:$PATH \
+       GOMODCACHE=/app/toolchains/gomod \
+       GOCACHE=/tmp/go-warmup-cache \
+       GOPROXY="https://goproxy.cn|https://proxy.golang.org" \
+       GOTOOLCHAIN=local \
+       CGO_ENABLED=0 \
+       go mod download \
+    && PATH=/usr/local/go/bin:$PATH \
+       GOMODCACHE=/app/toolchains/gomod \
+       GOCACHE=/tmp/go-warmup-cache \
+       GOPROXY=off \
+       GOSUMDB=off \
+       GOTOOLCHAIN=local \
+       CGO_ENABLED=0 \
+       go build ./... \
+    && rm -rf /tmp/go-warmup /tmp/go-warmup-cache
+# 离线预热 Spring Boot 3.3.5 + JUnit 5 + H2 / MySQL / PostgreSQL / SQLite / Redis Maven 本地仓库，
+# 去除 _remote.repositories 确保 -o 离线模式稳定命中（#IL2143）。
 COPY toolchains/java21 /tmp/java21-warmup
 RUN umask 022 && mkdir -p /app/toolchains/m2 \
     && mvn -B -f /tmp/java21-warmup/pom.xml -s /tmp/java21-warmup/settings.xml -Dmaven.repo.local=/app/toolchains/m2 package \
@@ -69,8 +95,10 @@ RUN umask 022 && mkdir -p /app/toolchains/m2 \
 COPY --from=go-build /out/i3-composer /usr/local/bin/i3-composer
 COPY --from=web-build /src/web/dist ./web/dist
 ENV I3_NODE_TOOLCHAIN=/app/toolchains/node24 \
+    I3_NODE_DB_TOOLCHAIN=/app/toolchains/node-db \
     I3_VUE_TOOLCHAIN=/app/toolchains/vue3 \
-    I3_JAVA_M2=/app/toolchains/m2
+    I3_JAVA_M2=/app/toolchains/m2 \
+    I3_GO_MODCACHE=/app/toolchains/gomod
 # COPY 创建的父目录也可能继承 0644，运行用户需要目录的遍历权限。
 RUN chmod -R a+rX /app/toolchains \
     && mkdir -p /app/.i3-artifacts \
@@ -80,17 +108,35 @@ ENV PATH=/usr/lib/jvm/java-21-openjdk/bin:/usr/local/go/bin:$PATH \
     GOTOOLCHAIN=local \
     ARTIFACT_DIR=/app/.i3-artifacts
 USER 65532:65532
-# 用实际运行用户检查 Go / Node / Vue 3 / JDK 21 / Maven 离线工具链，避免只在 root 构建阶段通过。
+# 用实际运行用户检查 Go / Node / Vue 3 / JDK 21 / Maven 及离线 DB 驱动工具链，避免只在 root 构建阶段通过。
 RUN test -r "$I3_NODE_TOOLCHAIN/package.json" \
     && test -r "$I3_NODE_TOOLCHAIN/package-lock.json" \
     && test -r "$I3_NODE_TOOLCHAIN/node_modules/@types/node/package.json" \
     && test -x "$I3_NODE_TOOLCHAIN/node_modules/typescript/bin/tsc" \
     && node "$I3_NODE_TOOLCHAIN/node_modules/typescript/bin/tsc" --version \
+    && test -r "$I3_NODE_DB_TOOLCHAIN/package.json" \
+    && test -r "$I3_NODE_DB_TOOLCHAIN/package-lock.json" \
+    && test -r "$I3_NODE_DB_TOOLCHAIN/node_modules/mysql2/package.json" \
+    && test -r "$I3_NODE_DB_TOOLCHAIN/node_modules/pg/package.json" \
+    && test -r "$I3_NODE_DB_TOOLCHAIN/node_modules/ioredis/package.json" \
     && test -r "$I3_VUE_TOOLCHAIN/node_modules/vue/package.json" \
     && test -r "$I3_VUE_TOOLCHAIN/node_modules/vite/package.json" \
+    && test -d "$I3_GO_MODCACHE/cache/download/github.com/go-sql-driver/mysql/@v" \
+    && test -r "$I3_GO_MODCACHE/cache/download/github.com/go-sql-driver/mysql/@v" \
+    && test -d "$I3_GO_MODCACHE/cache/download/github.com/jackc/pgx/v5/@v" \
+    && test -r "$I3_GO_MODCACHE/cache/download/github.com/jackc/pgx/v5/@v" \
+    && test -d "$I3_GO_MODCACHE/cache/download/github.com/redis/go-redis/v9/@v" \
+    && test -r "$I3_GO_MODCACHE/cache/download/github.com/redis/go-redis/v9/@v" \
+    && test -d "$I3_GO_MODCACHE/cache/download/modernc.org/sqlite/@v" \
+    && test -r "$I3_GO_MODCACHE/cache/download/modernc.org/sqlite/@v" \
     && java -version \
     && mvn --version \
-    && test -d "$I3_JAVA_M2/org/springframework/boot"
+    && test -d "$I3_JAVA_M2/org/springframework/boot" \
+    && test -d "$I3_JAVA_M2/com/h2database/h2" \
+    && test -d "$I3_JAVA_M2/com/mysql/mysql-connector-j" \
+    && test -d "$I3_JAVA_M2/org/postgresql/postgresql" \
+    && test -d "$I3_JAVA_M2/org/xerial/sqlite-jdbc" \
+    && test -d "$I3_JAVA_M2/org/springframework/boot/spring-boot-starter-data-redis"
 CMD ["sh", "-ec", "until wget -q -T 2 -O /dev/null http://127.0.0.1:3500/v1.0/healthz/outbound; do sleep 1; done; exec i3-composer"]
 
 FROM go-build AS dsh-bin

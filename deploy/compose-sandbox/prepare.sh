@@ -34,13 +34,30 @@ image_id=$("${engine[@]}" image inspect --format '{{.Id}}' "$image" </dev/null)
     --security-opt no-new-privileges --user 65532:65532 --cpus 2 --memory 768m --memory-swap 768m \
     --pids-limit 128 --entrypoint /bin/sh "$image_id" -ec '
         go version
+        test -d /app/toolchains/gomod/cache/download/github.com/go-sql-driver/mysql/@v
+        test -r /app/toolchains/gomod/cache/download/github.com/go-sql-driver/mysql/@v
+        test -d /app/toolchains/gomod/cache/download/github.com/jackc/pgx/v5/@v
+        test -r /app/toolchains/gomod/cache/download/github.com/jackc/pgx/v5/@v
+        test -d /app/toolchains/gomod/cache/download/github.com/redis/go-redis/v9/@v
+        test -r /app/toolchains/gomod/cache/download/github.com/redis/go-redis/v9/@v
+        test -d /app/toolchains/gomod/cache/download/modernc.org/sqlite/@v
+        test -r /app/toolchains/gomod/cache/download/modernc.org/sqlite/@v
         test "$(node --version)" = v24.22.3
         test "$(node /app/toolchains/node24/node_modules/typescript/bin/tsc --version)" = "Version 5.9.3"
         test -r /app/toolchains/node24/package-lock.json
+        test -r /app/toolchains/node-db/package-lock.json
+        test -r /app/toolchains/node-db/node_modules/mysql2/package.json
+        test -r /app/toolchains/node-db/node_modules/pg/package.json
+        test -r /app/toolchains/node-db/node_modules/ioredis/package.json
         test -r /app/toolchains/vue3/node_modules/vite/package.json
         java -version
         mvn --version
         test -d /app/toolchains/m2/org/springframework/boot
+        test -d /app/toolchains/m2/com/h2database/h2
+        test -d /app/toolchains/m2/com/mysql/mysql-connector-j
+        test -d /app/toolchains/m2/org/postgresql/postgresql
+        test -d /app/toolchains/m2/org/xerial/sqlite-jdbc
+        test -d /app/toolchains/m2/org/springframework/boot/spring-boot-starter-data-redis
         command -v tar
         command -v timeout
     ' </dev/null >&2

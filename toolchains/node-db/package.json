@@ -1,0 +1,10 @@
+{
+  "name": "i3-node-db-toolchain",
+  "private": true,
+  "description": "Offline DB drivers for Node 24 / TypeScript toolchains (SQLite uses built-in node:sqlite, Dapr uses built-in fetch)",
+  "dependencies": {
+    "ioredis": "^5.4.2",
+    "mysql2": "^3.11.5",
+    "pg": "^8.13.1"
+  }
+}

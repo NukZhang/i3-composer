@@ -52,6 +52,29 @@ type TestResult struct {
 // GoTool 是 go 命令的位置。留空表示用 PATH 里的 go。
 var GoTool = "go"
 
+// DefaultGoModCache 是容器镜像内离线预热的只读 Go 数据库驱动模块缓存默认路径（#IL2143）。
+const DefaultGoModCache = "/app/toolchains/gomod"
+
+// OfflineGoModCache 返回当前可用的离线只读 Go 模块缓存目录。
+// 优先使用 I3_GO_MODCACHE（显式设置但路径不存在时返回空，避免静默回落掩盖配置错误）；
+// 未设置该变量时回落检测容器默认路径 /app/toolchains/gomod。
+func OfflineGoModCache() string {
+	if raw, ok := os.LookupEnv("I3_GO_MODCACHE"); ok {
+		dir := strings.TrimSpace(raw)
+		if dir == "" {
+			return ""
+		}
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			return dir
+		}
+		return ""
+	}
+	if info, err := os.Stat(DefaultGoModCache); err == nil && info.IsDir() {
+		return DefaultGoModCache
+	}
+	return ""
+}
+
 // Materialize 把文件写进 dir。同名文件会被覆盖，目录自动创建。
 func Materialize(dir string, files []File) error {
 	for _, f := range files {
@@ -210,17 +233,34 @@ func goBin() string {
 	return "go"
 }
 
-// buildEnv 让构建不受宿主环境影响：GOFLAGS=-mod=mod 允许无网拉依赖，
-// GOCACHE 指到临时目录，GOPROXY=off 断网——生成的模块只用标准库，
-// 断网正好证明「构建不依赖外部网络」。
+// buildEnv 让构建不受宿主环境影响：GOPROXY=off 与 GOSUMDB=off 强制离线，
+// 当存在预热只读缓存 I3_GO_MODCACHE（或 /app/toolchains/gomod）时自动复用 GOMODCACHE，
+// 既支持纯标准库模块 100% 向后兼容，也让引用预热数据库驱动的模块可完全离线编译测试（#IL2143）。
 func buildEnv() []string {
-	env := os.Environ()
+	modCache := OfflineGoModCache()
+	base := os.Environ()
+	env := make([]string, 0, len(base)+6)
+	for _, kv := range base {
+		if strings.HasPrefix(kv, "GOFLAGS=") ||
+			strings.HasPrefix(kv, "GOPROXY=") ||
+			strings.HasPrefix(kv, "GOSUMDB=") ||
+			strings.HasPrefix(kv, "GOWORK=") ||
+			strings.HasPrefix(kv, "CGO_ENABLED=") ||
+			(modCache != "" && strings.HasPrefix(kv, "GOMODCACHE=")) {
+			continue
+		}
+		env = append(env, kv)
+	}
 	env = append(env,
 		"GOFLAGS=-mod=mod",
 		"GOPROXY=off",
+		"GOSUMDB=off",
 		"GOWORK=off",
 		"CGO_ENABLED=0",
 	)
+	if modCache != "" {
+		env = append(env, "GOMODCACHE="+modCache)
+	}
 	return env
 }
 

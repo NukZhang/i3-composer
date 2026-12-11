@@ -124,6 +124,7 @@ func (s *Server) instanceID(itemID string) string {
 func (s *Server) Handler() http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /api/health", s.health)
+	m.HandleFunc("GET /api/config/runtimes", s.wrap(s.configRuntimes))
 	m.HandleFunc("GET /api/state", s.wrap(s.state))
 	// 只读在跑投影（ISS-07）：活跃作业、当前阶段、执行者、已耗时、等待对象。
 	m.HandleFunc("GET /api/live", s.wrap(s.live))

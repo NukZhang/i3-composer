@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -40,6 +41,10 @@ const (
 	backlogTestSandboxSetup = `mkdir -p /work/source /work/home /work/tmp /work/cache /work/modcache &&
 tar -xf - -C /work/source &&
 cd /work/source || exit 125
+`
+	// 若镜像未声明 I3_GO_MODCACHE 但内置了默认只读驱动缓存目录，在无外网沙箱内自动切换 GOMODCACHE；
+	// 镜像无该目录时保持 /work/modcache，纯标准库模块 100% 向后兼容（#IL2143）。
+	backlogGoSandboxModCacheSetup = `if [ "${GOMODCACHE:-}" = "/work/modcache" ] && [ -d /app/toolchains/gomod ]; then export GOMODCACHE=/app/toolchains/gomod; fi
 `
 	backlogTestSandboxCommand = "exec /usr/local/go/bin/go test -json -count=1 -mod=readonly -p=2 -timeout=90s ./..."
 )
@@ -78,6 +83,7 @@ type backlogTestSandboxImage struct {
 type dockerTestSandboxConfig struct {
 	imageEnv  string
 	socketEnv string
+	setup     string
 	command   string
 	env       []string
 	// evidenceCommand 是不含沙箱准备脚本的那段命令行，用来回传「跑了哪些命令」。
@@ -96,7 +102,12 @@ func runBacklogTestSandbox(ctx context.Context, runID string, files map[string]s
 	if _, ok := files["go.mod"]; !ok {
 		return backlogTestExecution{}, backlogSandboxFailure("Go 源码缺少 go.mod，请重新生成工作区")
 	}
-	config := dockerTestSandboxConfig{imageEnv: backlogTestImage, command: backlogTestSandboxCommand, env: backlogGoSandboxEnv}
+	config := dockerTestSandboxConfig{
+		imageEnv: backlogTestImage,
+		setup:    backlogGoSandboxModCacheSetup,
+		command:  backlogTestSandboxCommand,
+		env:      backlogGoSandboxEnv,
+	}
 	return runDockerTestSandbox(ctx, runID, files, config, output, output)
 }
 
@@ -120,7 +131,7 @@ type sandboxTransfer func(context.Context, string, backlogTestAttachConn, io.Rea
 func runDockerTestSandbox(ctx context.Context, runID string, files map[string]string, config dockerTestSandboxConfig, stdout, stderr io.Writer) (backlogTestExecution, error) {
 	// 证据里只留真正的测试命令，准备脚本在拼接前记下原样。
 	config.evidenceCommand = config.command
-	config.command = backlogTestSandboxSetup + config.command
+	config.command = backlogTestSandboxSetup + config.setup + config.command
 	config.socketEnv = backlogTestSocketEnv()
 	return runDockerSandbox(ctx, runID, config, func() (sandboxTransfer, error) {
 		archive, err := backlogTestArchive(files)
@@ -283,6 +294,12 @@ func backlogTestArchive(files map[string]string) ([]byte, error) {
 func backlogTestContainerConfig(image backlogTestSandboxImage, labels map[string]string, config dockerTestSandboxConfig) map[string]any {
 	env := append(slices.Clone(config.env),
 		"PATH=/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin", "HOME=/work/home", "TMPDIR=/work/tmp")
+	// 仅从已核验的沙箱镜像自身环境变量读取预热 Go 模块缓存路径，绝不透传宿主路径（#IL2143）。
+	if config.imageEnv == backlogTestImage {
+		if modCache := sandboxImageGoModCache(image.Config.Env); modCache != "" {
+			env = replaceSandboxEnvKey(env, "GOMODCACHE", modCache)
+		}
+	}
 	// Docker 使用不含等号的环境项删除同名镜像默认值，避免把镜像配置带进测试。
 	for _, entry := range image.Config.Env {
 		key, _, _ := strings.Cut(entry, "=")
@@ -306,6 +323,34 @@ func backlogTestContainerConfig(image backlogTestSandboxImage, labels map[string
 			"LogConfig": map[string]string{"Type": "none"},
 		},
 	}
+}
+
+// sandboxImageGoModCache 解析沙箱镜像声明的 I3_GO_MODCACHE 绝对路径。
+// 非规范路径（相对路径、含空白/控制字符或根路径）一律拒绝，回落到默认隔离目录。
+func sandboxImageGoModCache(imageEnv []string) string {
+	for _, entry := range imageEnv {
+		key, val, ok := strings.Cut(entry, "=")
+		if !ok || key != "I3_GO_MODCACHE" {
+			continue
+		}
+		val = strings.TrimSpace(val)
+		if val == "" || val == "/" || !path.IsAbs(val) || path.Clean(val) != val || strings.ContainsAny(val, " \t\r\n\x00") {
+			return ""
+		}
+		return val
+	}
+	return ""
+}
+
+func replaceSandboxEnvKey(env []string, key, value string) []string {
+	prefix := key + "="
+	for i, item := range env {
+		if strings.HasPrefix(item, prefix) {
+			env[i] = prefix + value
+			return env
+		}
+	}
+	return append(env, prefix+value)
 }
 
 func streamBacklogTestSandbox(ctx context.Context, stream backlogTestAttachConn, reader io.Reader, archive []byte, stdout, stderr io.Writer) error {

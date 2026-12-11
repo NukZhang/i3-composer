@@ -80,6 +80,7 @@ export const MAX_PROTOTYPE_IMPORT_BYTES = 20 * 1024 * 1024;
 
 export const api = {
   health: () => request('/api/health'),
+  configRuntimes: (signal) => request('/api/config/runtimes', { signal, cache: 'no-store' }),
 
   // 同源请求沿用服务端会话，可信身份由网关注入。
   createSession: () => request('/api/sessions', postJSON({})),
