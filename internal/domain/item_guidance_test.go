@@ -69,7 +69,62 @@ func TestBuildItemGuidanceAIClarifyAndWaitingForTag(t *testing.T) {
 	if gTag.PendingDecision == nil || gTag.PendingDecision.Kind != "tag" {
 		t.Fatalf("run=waiting 且待打 tag 时应产出 tag 决策待办，实际为 %+v", gTag.PendingDecision)
 	}
-	if gTag.Pipeline[1].Status != "done" || gTag.Pipeline[4].Status != "done" || gTag.Pipeline[5].Status != "waiting" {
-		t.Fatalf("待打 tag 阶段轨道应同步点亮前 5 步并停在第 6 步：%+v", gTag.Pipeline)
+	// 无独立 spec/clarify/plan 产出时严禁虚标 done，应如实标 skipped（#IL2326）。
+	if gTag.Pipeline[1].Status != "skipped" || gTag.Pipeline[2].Status != "skipped" || gTag.Pipeline[3].Status != "skipped" {
+		t.Fatalf("无独立 Spec 产出时 STEP 1~3 应标为 skipped 而非 done：%+v", gTag.Pipeline)
+	}
+	if gTag.Pipeline[4].Status != "done" || gTag.Pipeline[5].Status != "waiting" {
+		t.Fatalf("待打 tag 阶段 STEP 4 应为 done、STEP 5 应为 waiting：%+v", gTag.Pipeline)
+	}
+}
+
+func TestBuildItemGuidanceSpecStagesHonestStatus(t *testing.T) {
+	// 1) 直通产出确定性基线 spec + 直通自动采纳澄清 + AI 方案 → STEP 1~3 全部诚实标为 done
+	gFast := BuildItemGuidance(ItemGuidanceInput{
+		ID: "US-05", Title: "按立项部门筛选项目", Kind: "Story", Run: "waiting",
+		HasWorkflow: true, WaitingForTag: true, Step: 5, StepsTotal: 6,
+		Admit: AdmitResult{Pass: true},
+		AISpecReady: true, AISpecModel: "",
+		AIClarifyQuestions: []string{"筛选默认是否包含全部部门？"},
+		AIClarifyAutoResolved: true,
+		AIPlanReady: true, AIPlanModel: "deepseek-v4.1-flash",
+		TestPass: 8, TestTotal: 8,
+	})
+	if gFast.Pipeline[1].Status != "done" || gFast.Pipeline[1].Summary != "spec.md 已生成（基线）" {
+		t.Fatalf("基线 spec.md 落账后 STEP 1 状态异常：%+v", gFast.Pipeline[1])
+	}
+	if gFast.Pipeline[2].Status != "done" || gFast.Pipeline[2].Summary != "直通采纳推荐方案" {
+		t.Fatalf("直通自动采纳澄清后 STEP 2 状态异常：%+v", gFast.Pipeline[2])
+	}
+	if gFast.Pipeline[3].Status != "done" || gFast.Pipeline[3].Summary != "AI 方案已生成" {
+		t.Fatalf("AI plan.md 落账后 STEP 3 状态异常：%+v", gFast.Pipeline[3])
+	}
+
+	// 2) clarify_check（无阻塞核查）→ STEP 2 诚实标 done/口径核查无阻塞
+	gChecked := BuildItemGuidance(ItemGuidanceInput{
+		ID: "US-06", Title: "空态展示", Kind: "Story", Run: "running",
+		HasWorkflow: true, Step: 2, StepsTotal: 6,
+		Admit: AdmitResult{Pass: true},
+		AISpecReady: true, AISpecModel: "deepseek-v4.1-flash",
+		AIClarifyChecked: true,
+		AIPlanReady: true, AIPlanModel: "deepseek-v4.1-flash",
+	})
+	if gChecked.Pipeline[2].Status != "done" || gChecked.Pipeline[2].Summary != "口径核查无阻塞" {
+		t.Fatalf("clarify_check 后 STEP 2 状态异常：%+v", gChecked.Pipeline[2])
+	}
+
+	// 3) 已打 tag 但历史未生成独立 Spec 的旧工作项 → STEP 1~3 为 skipped，STEP 4~5 为 done
+	gLegacyTagged := BuildItemGuidance(ItemGuidanceInput{
+		ID: "US-02", Title: "历史已打 tag 项", Kind: "Story", Run: "tagged", Tag: "v1.0.0",
+		HasWorkflow: true, Step: 5, StepsTotal: 6,
+		Admit: AdmitResult{Pass: true}, TestPass: 14, TestTotal: 14,
+	})
+	for _, idx := range []int{1, 2, 3} {
+		if gLegacyTagged.Pipeline[idx].Status != "skipped" {
+			t.Fatalf("历史未生成 Spec 的已打 tag 项 STEP %d 不得标为 done，实际 %+v", idx, gLegacyTagged.Pipeline[idx])
+		}
+	}
+	if gLegacyTagged.Pipeline[4].Status != "done" || gLegacyTagged.Pipeline[5].Status != "done" {
+		t.Fatalf("已打 tag 项 STEP 4/5 应为 done：%+v", gLegacyTagged.Pipeline)
 	}
 }

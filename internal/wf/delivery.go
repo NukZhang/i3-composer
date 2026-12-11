@@ -40,6 +40,32 @@ func Delivery(ctx *workflow.WorkflowContext) (any, error) {
 		return ctx.CallActivity(ActBlocked, workflow.WithActivityInput(b)).Await(nil)
 	}
 
+	// 直通交付开启 RunSpecStages 时，先按序落盘 Specify / Clarify / Plan 真实阶段产出，
+	// 再进入机器五步；历史旧实例 RunSpecStages=false，严格保持原有确定性重放序列（#IL2326）。
+	if in.RunSpecStages {
+		specSteps := []struct {
+			name string
+			op   string
+		}{
+			{ActSpecSpecify, opBase + "/spec/specify"},
+			{ActSpecClarify, opBase + "/spec/clarify"},
+			{ActSpecPlan, opBase + "/spec/plan"},
+		}
+		for _, ss := range specSteps {
+			in2 := StepInput{Input: in, Step: 0, OpID: ss.op}
+			var res StepResult
+			if err := ctx.CallActivity(ss.name, workflow.WithActivityInput(in2), workflow.WithActivityRetryPolicy(retry)).Await(&res); err != nil {
+				return nil, fmt.Errorf("Spec 阶段（%s）执行失败：%w", ss.name, err)
+			}
+			if !res.OK {
+				if err := recordBlocked(0, res.Detail); err != nil && in.RepairStart != nil {
+					return nil, fmt.Errorf("Spec 阶段受阻，记录账本失败：%w", err)
+				}
+				return map[string]any{"ok": false, "step": 0, "reason": res.Detail}, nil
+			}
+		}
+	}
+
 	steps := []string{ActGenArtifacts, ActConverge, ActCommit, ActTest, ActBuild}
 
 	for i, name := range steps {
@@ -62,6 +88,13 @@ func Delivery(ctx *workflow.WorkflowContext) (any, error) {
 			}
 			return map[string]any{"ok": false, "step": i, "reason": res.Detail}, nil
 		}
+	}
+
+	// 构建完成后、收口前执行可选 AI 代码评审：模型不可用或超时仅落系统告警 note，绝不阻断 ActVerified（#IL2326）。
+	if in.RunSpecStages {
+		rv := StepInput{Input: in, Step: 4, OpID: opBase + "/spec/review"}
+		var rres StepResult
+		_ = ctx.CallActivity(ActSpecReview, workflow.WithActivityInput(rv)).Await(&rres)
 	}
 
 	// 收口：写「可以交付了」这条事实，工作项停在「打 tag」。
@@ -148,6 +181,10 @@ func RegisterAs(r *workflow.Registry, a *Activities, name string) error {
 		{ActCommit, activity(a.Commit)},
 		{ActTest, activity(a.Test)},
 		{ActBuild, activity(a.Build)},
+		{ActSpecSpecify, activity(a.SpecSpecify)},
+		{ActSpecClarify, activity(a.SpecClarify)},
+		{ActSpecPlan, activity(a.SpecPlan)},
+		{ActSpecReview, activity(a.SpecReview)},
 		// 保留旧实例历史里的 activity 名称。当前 Delivery 只执行五步并记录 verified。
 		{ActDeploy, activity(a.Deploy)},
 		{ActPublish, activity(a.Publish)},

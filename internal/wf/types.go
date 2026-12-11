@@ -57,6 +57,9 @@ type Input struct {
 	RepairStart   *RepairStart   `json:"repairStart,omitempty"`
 	SpecStart     *SpecStart     `json:"specStart,omitempty"`
 	OrdinaryStart *OrdinaryStart `json:"ordinaryStart,omitempty"`
+	// RunSpecStages 指示普通直通交付在机器 5 步前严格执行 Specify / Clarify / Plan 阶段，
+	// 并在构建后执行可选 AI 代码评审（#IL2326）。旧工作流实例该字段恒为 false，保证 Dapr 历史重放兼容。
+	RunSpecStages bool `json:"runSpecStages,omitempty"`
 }
 
 // OrdinaryStart 固定 HTTP 准入读取的游标，两端以同一个凭据提交启动事实。
@@ -144,6 +147,11 @@ const (
 	// ActVerified 是 v3.2 的收口：机器五步跑完，记「可以交付了」。
 	// 打 tag 不在这里——它是人在验证页按下的动作，由 BFF 校验后落账。
 	ActVerified = "i3-mark-verified"
+	// 直通交付前置 Spec Kit 阶段与收口前 AI 评审活动（#IL2326）。
+	ActSpecSpecify = "i3-spec-specify"
+	ActSpecClarify = "i3-spec-clarify"
+	ActSpecPlan    = "i3-spec-plan"
+	ActSpecReview  = "i3-spec-review"
 )
 
 // Pub/Sub 主题。主题名是 BFF 与订阅方之间的契约，集中定义。

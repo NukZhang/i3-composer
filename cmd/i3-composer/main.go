@@ -292,6 +292,7 @@ func run() error {
 		Exec:          exec,
 		DefaultGitLab: srv.DefaultGitLab(),
 		ReadPrototype: srv.ReadPrototypeBytes,
+		SpecKit:       srv.SpecKitRunner(),
 		LogFor:        logFor,
 	}}
 	if err := wf.RegisterAs(registry, acts, wfName); err != nil {

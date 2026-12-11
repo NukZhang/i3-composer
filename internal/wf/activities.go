@@ -52,6 +52,9 @@ type Deps struct {
 	DefaultGitLab *scm.DefaultGitLab
 	// ReadPrototype 读取上传的原型原件字节，便于随工程文档与源码一起同步进单元 GitLab 仓库。
 	ReadPrototype func(store.PrototypeImport) ([]byte, error)
+	// SpecKit 为直通交付提供解耦的 Spec Kit 阶段推演（Specify / Plan / Review），
+	// 由装配层注入；未配置或外部模型失败时活动层回退至确定性基线模板（#IL2326）。
+	SpecKit SpecKitRunner
 	// LogFor 给出一本账的日志。账本前缀跟着工作项走，
 	// 所以 activity 必须按输入里的前缀选账本，而不是用进程自己那本。
 	//

@@ -224,7 +224,7 @@ func shouldExportItemSpec(it *Item) bool {
 	if it == nil {
 		return false
 	}
-	if len(it.Notes) > 0 {
+	if len(it.Notes) > 0 || it.SpecDelivery != nil {
 		return true
 	}
 	run := strings.TrimSpace(it.Run)
@@ -269,19 +269,30 @@ func appendItemSpecFiles(files map[string]string, in UnitRepoBundleInput) []stri
 			continue
 		}
 		dir := "specs/" + safeID
-		generated := make([]string, 0, 5)
+		generated := make([]string, 0, 6)
 
-		if specNote, ok := latestAINoteByAction(it.Notes, "ai_specify"); ok {
+		if specNote, ok := latestSpecNoteByAction(it.Notes, "ai_specify"); ok {
 			files[dir+"/spec.md"] = buildItemAINoteMarkdown("Spec 业务规格", it, specNote)
 			generated = append(generated, "`spec.md`")
+		} else if it.SpecDelivery != nil && strings.TrimSpace(it.SpecDelivery.Docs.Spec) != "" {
+			files[dir+"/spec.md"] = buildItemSpecDeliveryMarkdown("Spec 业务规格（结构化规格交付）", it, it.SpecDelivery.Docs.Spec)
+			generated = append(generated, "`spec.md`")
 		}
-		if hasItemClarifyNotes(it.Notes) {
+		if hasItemClarifyEvidence(it) {
 			files[dir+"/clarify.md"] = buildItemClarifyMarkdown(it)
 			generated = append(generated, "`clarify.md`")
 		}
-		if planNote, ok := latestAINoteByAction(it.Notes, "ai_plan"); ok {
+		planNote, hasPlanNote := latestSpecNoteByAction(it.Notes, "ai_plan")
+		if hasPlanNote {
 			files[dir+"/plan.md"] = buildItemAINoteMarkdown("Plan 实施方案与任务", it, planNote)
 			generated = append(generated, "`plan.md`")
+		} else if it.SpecDelivery != nil && strings.TrimSpace(it.SpecDelivery.Docs.Plan) != "" {
+			files[dir+"/plan.md"] = buildItemSpecDeliveryMarkdown("Plan 实施方案（结构化规格交付）", it, it.SpecDelivery.Docs.Plan)
+			generated = append(generated, "`plan.md`")
+		}
+		if tasksMD := buildItemTasksMarkdown(v, it, planNote, hasPlanNote); tasksMD != "" {
+			files[dir+"/tasks.md"] = tasksMD
+			generated = append(generated, "`tasks.md`")
 		}
 		if reviewNote, ok := latestAINoteByAction(it.Notes, "ai_review"); ok {
 			files[dir+"/review.md"] = buildItemAINoteMarkdown("AI 代码评审报告", it, reviewNote)
@@ -314,13 +325,152 @@ func latestAINoteByAction(notes []ItemNote, action string) (ItemNote, bool) {
 	return ItemNote{}, false
 }
 
-func hasItemClarifyNotes(notes []ItemNote) bool {
-	for _, n := range notes {
-		if n.Action == "clarify_answer" || (n.Kind == "user" && n.Stage == "clarify") || len(n.Questions) > 0 {
+// latestSpecNoteByAction 查找最新的规格/方案产出记录：同时兼容大模型生成（kind=ai）
+// 与无模型/降级时的确定性结构化模板产出（kind=system），排除人工触发消息（kind=user）。
+func latestSpecNoteByAction(notes []ItemNote, action string) (ItemNote, bool) {
+	for i := len(notes) - 1; i >= 0; i-- {
+		n := notes[i]
+		if (n.Kind == "ai" || n.Kind == "system") && n.Action == action && strings.TrimSpace(n.Text) != "" {
+			return n, true
+		}
+	}
+	return ItemNote{}, false
+}
+
+func isClarifyDecisionNote(n ItemNote) bool {
+	switch n.Action {
+	case "clarify_answer", "clarify_check", "clarify_auto_resolved":
+		return true
+	}
+	return n.Kind == "user" && n.Stage == "clarify"
+}
+
+func hasItemClarifyEvidence(it *Item) bool {
+	if it == nil {
+		return false
+	}
+	for _, n := range it.Notes {
+		if isClarifyDecisionNote(n) || len(n.Questions) > 0 {
 			return true
 		}
 	}
-	return false
+	return it.SpecDelivery != nil && len(it.SpecDelivery.Questions) > 0
+}
+
+func buildItemSpecDeliveryMarkdown(heading string, it *Item, body string) string {
+	var b strings.Builder
+	title := strings.TrimSpace(it.Title)
+	if title != "" {
+		fmt.Fprintf(&b, "# %s · %s %s\n\n", heading, it.ID, title)
+	} else {
+		fmt.Fprintf(&b, "# %s · %s\n\n", heading, it.ID)
+	}
+	fmt.Fprintf(&b, "- **工作项 ID**：`%s`\n", it.ID)
+	if title != "" {
+		fmt.Fprintf(&b, "- **工作项标题**：%s\n", title)
+	}
+	if it.SpecDelivery != nil {
+		fmt.Fprintf(&b, "- **来源**：结构化规格交付（第 %d 轮 / 修订 %d / 阶段 `%s`）\n",
+			it.SpecDelivery.Round, it.SpecDelivery.Revision, it.SpecDelivery.Stage)
+	}
+	b.WriteString("\n---\n\n")
+	b.WriteString(strings.TrimSpace(body))
+	b.WriteString("\n")
+	return b.String()
+}
+
+func buildItemTasksMarkdown(v *View, it *Item, planNote ItemNote, hasPlanNote bool) string {
+	if it == nil {
+		return ""
+	}
+	var subTasks []*Item
+	if v != nil && it.Kind == "Story" {
+		for _, id := range slices.Sorted(maps.Keys(v.Items)) {
+			child := v.Items[id]
+			if child != nil && child.Parent == it.ID && child.Kind != "Story" {
+				subTasks = append(subTasks, child)
+			}
+		}
+	}
+	var specTasks string
+	if it.SpecDelivery != nil {
+		specTasks = strings.TrimSpace(it.SpecDelivery.Docs.Tasks)
+	}
+	planTasksSection := ""
+	if hasPlanNote {
+		planTasksSection = extractPlanTasksSection(planNote.Text)
+	}
+	if len(subTasks) == 0 && specTasks == "" && planTasksSection == "" && !hasPlanNote {
+		return ""
+	}
+	var b strings.Builder
+	title := strings.TrimSpace(it.Title)
+	if title != "" {
+		fmt.Fprintf(&b, "# Tasks 实施任务清单 · %s %s\n\n", it.ID, title)
+	} else {
+		fmt.Fprintf(&b, "# Tasks 实施任务清单 · %s\n\n", it.ID)
+	}
+	fmt.Fprintf(&b, "- **工作项 ID**：`%s`\n", it.ID)
+	if title != "" {
+		fmt.Fprintf(&b, "- **工作项标题**：%s\n", title)
+	}
+	if len(subTasks) > 0 {
+		b.WriteString("\n## 1. Backlog 关联子任务\n\n")
+		b.WriteString("| 编号 | 任务标题 | 点数 | 负责人 | 状态 |\n")
+		b.WriteString("| --- | --- | --- | --- | --- |\n")
+		for _, t := range subTasks {
+			pt := "-"
+			if t.PT > 0 {
+				pt = fmt.Sprintf("%d", t.PT)
+			}
+			st := nonEmptyOrDash(t.Run)
+			if st == "-" {
+				st = nonEmptyOrDash(t.St)
+			}
+			fmt.Fprintf(&b, "| `%s` | %s | %s | %s | `%s` |\n",
+				mdTableCell(t.ID),
+				mdTableCell(t.Title),
+				pt,
+				mdTableCell(nonEmptyOrDash(t.Owner)),
+				mdTableCell(st),
+			)
+		}
+	}
+	if planTasksSection != "" {
+		b.WriteString("\n## 2. 方案任务拆解与验收清单（来自 `plan.md`）\n\n")
+		b.WriteString(planTasksSection + "\n")
+	} else if specTasks != "" {
+		b.WriteString("\n## 2. 结构化规格实施任务\n\n")
+		b.WriteString(specTasks + "\n")
+	} else if hasPlanNote {
+		b.WriteString("\n## 2. 方案来源说明\n\n")
+		b.WriteString("本工作项的实施方案与任务拆解见同目录 `plan.md`。\n")
+	}
+	return b.String()
+}
+
+// extractPlanTasksSection 从 plan.md 中提取「实施任务 / 任务拆解」章节正文；若未匹配到显式章节则返回空串。
+func extractPlanTasksSection(md string) string {
+	lines := strings.Split(strings.TrimSpace(md), "\n")
+	inSection := false
+	var collected []string
+	for _, raw := range lines {
+		t := strings.TrimSpace(raw)
+		if strings.HasPrefix(t, "## ") {
+			if inSection {
+				break
+			}
+			lower := strings.ToLower(t)
+			if strings.Contains(t, "任务") || strings.Contains(lower, "task") {
+				inSection = true
+				continue
+			}
+		}
+		if inSection {
+			collected = append(collected, raw)
+		}
+	}
+	return strings.TrimSpace(strings.Join(collected, "\n"))
 }
 
 func buildItemAINoteMarkdown(heading string, it *Item, n ItemNote) string {
@@ -337,6 +487,8 @@ func buildItemAINoteMarkdown(heading string, it *Item, n ItemNote) string {
 	}
 	if strings.TrimSpace(n.Model) != "" {
 		fmt.Fprintf(&b, "- **生成模型**：`%s`\n", strings.TrimSpace(n.Model))
+	} else if n.Kind == "system" {
+		b.WriteString("- **生成来源**：确定性基线模板（未调用大模型）\n")
 	}
 	if n.Tokens > 0 {
 		fmt.Fprintf(&b, "- **Token 消耗**：%d\n", n.Tokens)
@@ -379,7 +531,11 @@ func buildItemClarifyMarkdown(it *Item) string {
 			qNotes = append(qNotes, n)
 		}
 	}
-	if len(qNotes) == 0 {
+	if len(qNotes) == 0 && it.SpecDelivery != nil && len(it.SpecDelivery.Questions) > 0 {
+		for qi, q := range it.SpecDelivery.Questions {
+			fmt.Fprintf(&b, "%d. [%s] %s\n", qi+1, strings.TrimSpace(q.Key), strings.TrimSpace(q.Prompt))
+		}
+	} else if len(qNotes) == 0 {
 		b.WriteString("未在账本中记录结构化待澄清问题清单。\n")
 	} else {
 		for roundIdx, n := range qNotes {
@@ -409,15 +565,15 @@ func buildItemClarifyMarkdown(it *Item) string {
 		}
 	}
 
-	b.WriteString("\n## 人工决策与答复时间线\n\n")
+	b.WriteString("\n## 澄清检查与决策时间线\n\n")
 	var answers []ItemNote
 	for _, n := range it.Notes {
-		if n.Action == "clarify_answer" || (n.Kind == "user" && n.Stage == "clarify") {
+		if isClarifyDecisionNote(n) {
 			answers = append(answers, n)
 		}
 	}
 	if len(answers) == 0 {
-		b.WriteString("暂无人工澄清答复。\n")
+		b.WriteString("暂无人工澄清答复或自动口径检查记录。\n")
 	} else {
 		for idx, n := range answers {
 			at := strings.TrimSpace(n.At)
@@ -432,7 +588,16 @@ func buildItemClarifyMarkdown(it *Item) string {
 			if act == "" {
 				act = "clarify"
 			}
-			fmt.Fprintf(&b, "### %d. [%s] %s（`%s`）\n\n", idx+1, at, by, act)
+			actLabel := act
+			switch act {
+			case "clarify_answer":
+				actLabel = "clarify_answer · 人工业务拍板"
+			case "clarify_auto_resolved":
+				actLabel = "clarify_auto_resolved · 直通自动采纳推荐方案"
+			case "clarify_check":
+				actLabel = "clarify_check · 直通口径检查无阻塞"
+			}
+			fmt.Fprintf(&b, "### %d. [%s] %s（`%s`）\n\n", idx+1, at, by, actLabel)
 			b.WriteString(strings.TrimSpace(n.Text) + "\n")
 			if idx < len(answers)-1 {
 				b.WriteString("\n")
@@ -699,7 +864,22 @@ func buildItemAuditMarkdown(in UnitRepoBundleInput, it *Item) string {
 }
 
 func matchItemTestEvidence(v *View, it *Item) *TestResult {
-	if v == nil || v.Test == nil || it == nil {
+	if v == nil || it == nil {
+		return nil
+	}
+	// 优先按工作项关联提交号查询历史测试证据，其次按工作项 ID 查询，
+	// 避免后续工作项覆盖 v.Test 后导致早期工作项的 audit.md 误报「判不了」（#IL2326）。
+	if ver := strings.TrimSpace(it.Version); ver != "" && v.TestsByCommit != nil {
+		if tr := v.TestsByCommit[ver]; tr != nil {
+			return tr
+		}
+	}
+	if id := strings.TrimSpace(it.ID); id != "" && v.TestsByItem != nil {
+		if tr := v.TestsByItem[id]; tr != nil {
+			return tr
+		}
+	}
+	if v.Test == nil {
 		return nil
 	}
 	if v.Test.ItemID != "" && v.Test.ItemID == it.ID {

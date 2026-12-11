@@ -88,12 +88,14 @@ const assistOpen = ref(false);
 const specSectionEl = ref(null);
 const aiBusy = ref(false);
 const clarifyReply = ref('');
-const latestAISpec = computed(() => notes.value.findLast((n) => n.kind === 'ai' && n.action === 'ai_specify') || null);
-const latestAIPlan = computed(() => notes.value.findLast((n) => n.kind === 'ai' && n.action === 'ai_plan') || null);
+const latestAISpec = computed(() => notes.value.findLast((n) => (n.kind === 'ai' || n.kind === 'system') && n.action === 'ai_specify') || null);
+const latestAIPlan = computed(() => notes.value.findLast((n) => (n.kind === 'ai' || n.kind === 'system') && n.action === 'ai_plan') || null);
 const latestAIReview = computed(() => notes.value.findLast((n) => n.kind === 'ai' && n.action === 'ai_review') || null);
-const clarifyAnswers = computed(() => notes.value.filter((n) => n.action === 'clarify_answer'));
+const clarifyAnswers = computed(() => notes.value.filter((n) => ['clarify_answer', 'clarify_auto_resolved', 'clarify_check'].includes(n.action)));
 const clarifyHistory = computed(() => notes.value.filter((n) =>
-  n.action === 'clarify_answer' || (n.kind === 'ai' && n.action === 'ai_specify' && n.questions?.length)));
+  ['clarify_answer', 'clarify_auto_resolved', 'clarify_check'].includes(n.action)
+  || ((n.kind === 'ai' || n.kind === 'system') && n.action === 'ai_specify' && n.questions?.length)));
+const stageEvidence = computed(() => guidance.value?.stageEvidence || null);
 const waitingForTag = computed(() => isWaitingForTag(item.value, status.value));
 const canBacklog = computed(() => (S.acts || []).includes('backlog'));
 const canEditSpec = computed(() => S.roleSigned && canBacklog.value);
@@ -403,17 +405,26 @@ function stageArtifactTag(stageKey) {
       return null;
     case 'specify':
       if (latestAISpec.value || specCurrent.value?.docs?.spec) return { text: 'spec.md', cls: 't-ok' };
+      if (stageEvidence.value?.specify) return { text: '基线快照', cls: 't-gray' };
       return null;
     case 'clarify':
       if (pendingDecision.value?.kind === 'ai_clarify' || pendingDecision.value?.kind === 'clarification') {
         const cnt = pendingDecision.value.questions?.length || 0;
         return { text: cnt ? `${cnt} 题待答` : '待澄清', cls: 't-warn' };
       }
-      if (clarifyAnswers.value.length) return { text: `已答 ${clarifyAnswers.value.length}`, cls: 't-ok' };
+      if (clarifyAnswers.value.length) {
+        const hasManual = clarifyAnswers.value.some((n) => n.action === 'clarify_answer');
+        const hasAuto = clarifyAnswers.value.some((n) => n.action === 'clarify_auto_resolved');
+        if (hasManual) return { text: `已答 ${clarifyAnswers.value.length}`, cls: 't-ok' };
+        if (hasAuto) return { text: '直通决议', cls: 't-info' };
+        return { text: '核查通过', cls: 't-ok' };
+      }
+      if (stageEvidence.value?.clarify) return { text: '准入留痕', cls: 't-gray' };
       return null;
     case 'plan':
       if (latestAIPlan.value || specCurrent.value?.docs?.plan) return { text: 'plan.md', cls: 't-ok' };
       if (subTasks.value.length) return { text: `${subTasks.value.length} 任务`, cls: 't-gray' };
+      if (stageEvidence.value?.plan) return { text: '基线方案', cls: 't-gray' };
       return null;
     case 'implement':
       if (reworkRunning.value) return { text: 'AI 整改中', cls: 't-info' };
@@ -940,6 +951,19 @@ function stepMark(st) {
   return st.st === 'done' ? '✓' : st.st === 'doing' ? '⋯' : st.st === 'blocked' ? '!' : st.human ? '人' : '○';
 }
 
+function clarifyEntryBadge(n) {
+  switch (n.action) {
+    case 'clarify_answer':
+      return { text: '业务拍板', cls: 't-ok' };
+    case 'clarify_auto_resolved':
+      return { text: '直通自动采纳', cls: 't-info' };
+    case 'clarify_check':
+      return { text: '口径检查无阻塞', cls: 't-ok' };
+    default:
+      return { text: 'AI 提问', cls: 't-info' };
+  }
+}
+
 function formatMs(ms) {
   if (!ms) return '';
   return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`;
@@ -1198,7 +1222,7 @@ function factDetail(f) {
           >
             <span class="st-top">
               <span class="st-idx">STEP {{ st.index }}</span>
-              <span class="st-mark">{{ st.status === 'done' ? '✓' : st.status === 'waiting' ? '●' : st.status === 'running' ? '⋯' : st.status === 'blocked' ? '!' : '○' }}</span>
+              <span class="st-mark">{{ st.status === 'done' ? '✓' : st.status === 'waiting' ? '●' : st.status === 'running' ? '⋯' : st.status === 'blocked' ? '!' : st.status === 'skipped' ? '◎' : '○' }}</span>
             </span>
             <span class="st-name">{{ st.label }}</span>
             <span class="st-foot">
@@ -1348,10 +1372,15 @@ function factDetail(f) {
           <template v-else-if="activeStep === 'specify'">
             <template v-if="latestAISpec">
               <div class="sp-head">
-                <h4>STEP 1 · spec.md（AI 规格文档）</h4>
+                <h4>STEP 1 · spec.md（{{ latestAISpec.model ? 'AI 规格文档' : '基线规格文档' }}）</h4>
                 <span v-if="aiSpecLocked" class="tag t-gray" style="font-size: 10px" data-testid="spec-readonly-tag">已锁定 · 只读</span>
                 <span class="small muted">
-                  {{ latestAISpec.model }} · {{ latestAISpec.tokens }} tok · {{ formatMs(latestAISpec.ms) }}<template v-if="latestAISpec.at"> · {{ latestAISpec.at }}</template>
+                  <template v-if="latestAISpec.model">
+                    {{ latestAISpec.model }} · {{ latestAISpec.tokens }} tok · {{ formatMs(latestAISpec.ms) }}<template v-if="latestAISpec.at"> · {{ latestAISpec.at }}</template>
+                  </template>
+                  <template v-else>
+                    确定性基线模板（未调用模型）<template v-if="latestAISpec.at"> · {{ latestAISpec.at }}</template>
+                  </template>
                 </span>
                 <span class="spacer" />
                 <button type="button" class="btn small" @click="copyMarkdown(latestAISpec.text, 'spec.md')">复制 Markdown</button>
@@ -1408,6 +1437,27 @@ function factDetail(f) {
               <div class="pv step-md-body" v-html="md2html(specCurrent.docs.spec)" />
             </template>
 
+            <template v-else-if="stageEvidence?.specify">
+              <div class="sp-head">
+                <h4>{{ stageEvidence.specify.title }}</h4>
+                <span class="tag t-gray" style="font-size: 10px" data-testid="spec-readonly-tag">已锁定 · 只读</span>
+                <span
+                  v-for="ver in stageEvidence.specify.versions || []"
+                  :key="ver"
+                  class="tag t-gray"
+                  style="font-size: 9.5px"
+                >{{ ver }}</span>
+                <span class="spacer" />
+                <button type="button" class="btn small" @click="copyMarkdown(stageEvidence.specify.markdown, 'spec-snapshot.md')">复制快照</button>
+                <button type="button" class="btn small" @click="openDoc({ key: 'prd' })">查看单元 PRD</button>
+                <button type="button" class="btn small" @click="openDoc({ key: 'ad' })">查看单元 AD</button>
+              </div>
+              <div class="inline-callout neutral" data-testid="spec-historical-banner">
+                <span>{{ stageEvidence.specify.source }}</span>
+              </div>
+              <div class="pv step-md-body" data-testid="item-stage-evidence-specify" v-html="md2html(stageEvidence.specify.markdown)" />
+            </template>
+
             <div v-else class="sp-empty">
               <div class="sp-empty-title">
                 {{ aiSpecLocked ? '交付前未生成独立 spec.md（规格已锁定 · 只读）' : '尚未生成工作项级 spec.md' }}
@@ -1443,9 +1493,9 @@ function factDetail(f) {
               <h4>STEP 2 · Clarify 业务澄清</h4>
               <span
                 class="tag"
-                :class="!aiSpecLocked && (pendingDecision?.kind === 'ai_clarify' || pendingDecision?.kind === 'clarification') ? 't-warn' : 't-ok'"
+                :class="!aiSpecLocked && (pendingDecision?.kind === 'ai_clarify' || pendingDecision?.kind === 'clarification') ? 't-warn' : (aiSpecLocked && !clarifyHistory.length && stageEvidence?.clarify ? 't-gray' : 't-ok')"
                 style="font-size: 10px"
-              >{{ !aiSpecLocked && (pendingDecision?.kind === 'ai_clarify' || pendingDecision?.kind === 'clarification') ? '待你拍板' : '口径无阻塞' }}</span>
+              >{{ !aiSpecLocked && (pendingDecision?.kind === 'ai_clarify' || pendingDecision?.kind === 'clarification') ? '待你拍板' : (aiSpecLocked && !clarifyHistory.length && stageEvidence?.clarify ? '历史准入放行' : '口径无阻塞') }}</span>
               <span v-if="aiSpecLocked" class="tag t-gray" style="font-size: 10px" data-testid="clarify-readonly-tag">已锁定 · 只读</span>
               <span class="spacer" />
               <button type="button" class="btn small" @click="assistOpen = true">
@@ -1547,16 +1597,23 @@ function factDetail(f) {
               <div class="small muted" style="margin-bottom: 6px; font-weight: 600">历史澄清记录（{{ clarifyHistory.length }} 条）</div>
               <div v-for="(n, idx) in clarifyHistory" :key="(n.seq || idx) + '-' + n.action" class="clarify-entry" :class="n.kind">
                 <div class="ce-head">
-                  <span class="tag" :class="n.action === 'clarify_answer' ? 't-ok' : 't-info'" style="font-size: 9px">
-                    {{ n.action === 'clarify_answer' ? '业务拍板' : 'AI 提问' }}
+                  <span class="tag" :class="clarifyEntryBadge(n).cls" style="font-size: 9px">
+                    {{ clarifyEntryBadge(n).text }}
                   </span>
                   <span class="small muted">{{ n.by || n.model || '系统' }} · {{ n.at || '' }}</span>
                 </div>
                 <ul v-if="n.action === 'ai_specify' && n.questions?.length" class="admit-list" style="margin-top: 4px">
                   <li v-for="(q, qi) in n.questions" :key="qi"><b>Q{{ qi + 1 }}：</b>{{ q }}</li>
                 </ul>
+                <div v-else-if="n.action === 'clarify_auto_resolved' || n.action === 'clarify_check'" class="pv" style="margin-top: 6px" v-html="md2html(n.text)" />
                 <div v-else class="small" style="white-space: pre-wrap; margin-top: 4px">{{ n.text }}</div>
               </div>
+            </div>
+            <div v-else-if="stageEvidence?.clarify" style="margin-top: 8px">
+              <div class="inline-callout neutral" data-testid="clarify-historical-banner">
+                <span>{{ stageEvidence.clarify.source }}</span>
+              </div>
+              <div class="pv step-md-body" data-testid="item-stage-evidence-clarify" v-html="md2html(stageEvidence.clarify.markdown)" />
             </div>
           </template>
 
@@ -1564,10 +1621,15 @@ function factDetail(f) {
           <template v-else-if="activeStep === 'plan'">
             <template v-if="latestAIPlan">
               <div class="sp-head">
-                <h4>STEP 3 · plan.md & tasks.md</h4>
+                <h4>STEP 3 · plan.md & tasks.md{{ latestAIPlan.model ? '' : '（基线方案）' }}</h4>
                 <span v-if="aiSpecLocked" class="tag t-gray" style="font-size: 10px" data-testid="plan-readonly-tag">已锁定 · 只读</span>
                 <span class="small muted">
-                  {{ latestAIPlan.model }} · {{ latestAIPlan.tokens }} tok · {{ formatMs(latestAIPlan.ms) }}<template v-if="latestAIPlan.at"> · {{ latestAIPlan.at }}</template>
+                  <template v-if="latestAIPlan.model">
+                    {{ latestAIPlan.model }} · {{ latestAIPlan.tokens }} tok · {{ formatMs(latestAIPlan.ms) }}<template v-if="latestAIPlan.at"> · {{ latestAIPlan.at }}</template>
+                  </template>
+                  <template v-else>
+                    确定性基线模板（未调用模型）<template v-if="latestAIPlan.at"> · {{ latestAIPlan.at }}</template>
+                  </template>
                 </span>
                 <span class="spacer" />
                 <button type="button" class="btn small" @click="copyMarkdown(latestAIPlan.text, 'plan.md')">复制 Markdown</button>
@@ -1625,6 +1687,25 @@ function factDetail(f) {
                 <button type="button" class="btn small" @click="copyMarkdown(specCurrent.docs.plan, 'plan.md')">复制 Markdown</button>
               </div>
               <div class="pv step-md-body" v-html="md2html(specCurrent.docs.plan)" />
+            </template>
+
+            <template v-else-if="stageEvidence?.plan">
+              <div class="sp-head">
+                <h4>{{ stageEvidence.plan.title }}</h4>
+                <span class="tag t-gray" style="font-size: 10px" data-testid="plan-readonly-tag">已锁定 · 只读</span>
+                <span
+                  v-for="ver in stageEvidence.plan.versions || []"
+                  :key="ver"
+                  class="tag t-gray"
+                  style="font-size: 9.5px"
+                >{{ ver }}</span>
+                <span class="spacer" />
+                <button type="button" class="btn small" @click="copyMarkdown(stageEvidence.plan.markdown, 'plan-snapshot.md')">复制快照</button>
+              </div>
+              <div class="inline-callout neutral" data-testid="plan-historical-banner">
+                <span>{{ stageEvidence.plan.source }}</span>
+              </div>
+              <div class="pv step-md-body" data-testid="item-stage-evidence-plan" v-html="md2html(stageEvidence.plan.markdown)" />
             </template>
 
             <div v-else class="sp-empty">
@@ -2219,6 +2300,7 @@ function factDetail(f) {
 .step-tab.waiting { border-color: var(--line-warn); background: var(--bg-warn-soft); }
 .step-tab.running { border-color: var(--line-info, var(--info)); background: var(--bg-info-soft); }
 .step-tab.blocked { border-color: var(--line-err); background: var(--bg-err-soft); }
+.step-tab.skipped { border-style: dashed; border-color: var(--line-c); background: var(--bg-el); opacity: 0.92; }
 .step-tab.active {
   border-color: var(--accent);
   border-bottom-color: var(--accent);
@@ -2238,6 +2320,7 @@ function factDetail(f) {
 .step-tab.waiting .st-mark { color: var(--warn); }
 .step-tab.running .st-mark { color: var(--info); }
 .step-tab.blocked .st-mark { color: var(--err); }
+.step-tab.skipped .st-mark { color: var(--tx-9); }
 .st-name { font-size: 11.5px; font-weight: 600; color: var(--tx-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .st-foot { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-width: 0; }
 .st-sum { font-size: 10px; color: var(--tx-8); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }

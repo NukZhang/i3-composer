@@ -36,6 +36,10 @@ type View struct {
 
 	// Test 是最近一次真跑测试的结果（go test 的真实输出，不是编出来的条数）。
 	Test *TestResult `json:"test,omitempty"`
+	// TestsByCommit / TestsByItem 按提交号与工作项 ID 保留各自最新的真实测试结果，
+	// 避免后续工作项的 test.run 覆盖早期工作项在审计快照与只读回溯中的测试证据（#IL2326）。
+	TestsByCommit map[string]*TestResult `json:"-"`
+	TestsByItem   map[string]*TestResult `json:"-"`
 	// Events 是通过 pub/sub 收到的事件：收发闭环的证据。
 	Events []EventRecord `json:"events,omitempty"`
 
@@ -421,6 +425,8 @@ func Project(pbc string, facts []Fact) (*View, error) {
 		Builds:         map[string]string{},
 		Binaries:       map[string]bool{},
 		Items:          map[string]*Item{},
+		TestsByCommit:  map[string]*TestResult{},
+		TestsByItem:    map[string]*TestResult{},
 		checkDecisions: map[string]checkDecision{},
 		ProtoImports:   []PrototypeImport{},
 	}
@@ -1153,9 +1159,22 @@ func apply(v *View, f Fact) error {
 		if err := dec(&p); err != nil {
 			return err
 		}
-		v.Test = &TestResult{
+		tr := &TestResult{
 			ItemID: p.ID, Commit: p.Commit, Pass: p.Pass, Total: p.Total, Execution: p.Execution,
 			Failures: p.Failures, Passed: p.Passed, Scope: p.Scope, Sandbox: p.Sandbox, At: f.At, By: p.By,
+		}
+		v.Test = tr
+		if tr.Commit != "" {
+			if v.TestsByCommit == nil {
+				v.TestsByCommit = map[string]*TestResult{}
+			}
+			v.TestsByCommit[tr.Commit] = tr
+		}
+		if tr.ItemID != "" {
+			if v.TestsByItem == nil {
+				v.TestsByItem = map[string]*TestResult{}
+			}
+			v.TestsByItem[tr.ItemID] = tr
 		}
 
 	case FactBRDSaved:

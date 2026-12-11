@@ -25,8 +25,25 @@ type ItemGuidanceStage struct {
 	Key     string `json:"key"`     // admit | specify | clarify | plan | implement | tag
 	Index   int    `json:"index"`   // 0..5
 	Label   string `json:"label"`   // 阶段名
-	Status  string `json:"status"`  // pending | waiting | running | done | blocked
+	Status  string `json:"status"`  // pending | waiting | running | done | blocked | skipped
 	Summary string `json:"summary"` // 一句话真实状态
+}
+
+// ItemStageSnapshot 表示历史已完成工作项在缺少独立 AI Spec 产出时的只读阶段证据快照（#IL2326）。
+// 全部内容由关联提交锁定的历史文档与账本事实确定性拼装，显式标注来源，绝不伪造 AI 产出。
+type ItemStageSnapshot struct {
+	Title    string   `json:"title"`
+	Source   string   `json:"source"`
+	Commit   string   `json:"commit,omitempty"`
+	Versions []string `json:"versions,omitempty"`
+	Markdown string   `json:"markdown"`
+}
+
+// ItemStageEvidence 汇聚 STEP 1 / STEP 2 / STEP 3 的历史只读阶段证据快照。
+type ItemStageEvidence struct {
+	Specify *ItemStageSnapshot `json:"specify,omitempty"`
+	Clarify *ItemStageSnapshot `json:"clarify,omitempty"`
+	Plan    *ItemStageSnapshot `json:"plan,omitempty"`
 }
 
 // ItemDecisionAction 描述待办决策卡上的建议动作，前端据此决定渲染哪些操作入口。
@@ -93,6 +110,7 @@ type ItemGuidance struct {
 	ReworkReason     string               `json:"reworkReason,omitempty"`
 	ReworkRunning    bool                 `json:"reworkRunning,omitempty"`
 	ReworkStage      string               `json:"reworkStage,omitempty"`
+	StageEvidence    *ItemStageEvidence   `json:"stageEvidence,omitempty"`
 }
 
 // ItemGuidanceInput 是计算工作项引导视图所需的全部事实输入。
@@ -129,9 +147,13 @@ type ItemGuidanceInput struct {
 	ModelName             string
 	JavaVueToolchainReady bool
 	AISpecReady           bool
+	AISpecModel           string
 	AIClarifyQuestions    []string
 	AIClarifyAnswered     bool
+	AIClarifyChecked      bool
+	AIClarifyAutoResolved bool
 	AIPlanReady           bool
+	AIPlanModel           string
 	ReviewVerdict         string
 	ReviewSummary         string
 	ReviewStale           bool
@@ -139,6 +161,7 @@ type ItemGuidanceInput struct {
 	ReworkReason          string
 	ReworkRunning         bool
 	ReworkStage           string
+	StageEvidence         *ItemStageEvidence
 }
 
 // ParseAIReviewVerdict 从 review.md 的「评审结论」小节确定性解析评审结果（#IL1Y69）。
@@ -428,6 +451,7 @@ func BuildItemGuidance(in ItemGuidanceInput) ItemGuidance {
 		ReworkReason:     in.ReworkReason,
 		ReworkRunning:    in.ReworkRunning,
 		ReworkStage:      in.ReworkStage,
+		StageEvidence:    in.StageEvidence,
 	}
 }
 
@@ -601,7 +625,8 @@ func buildPendingDecision(in ItemGuidanceInput, suggestions ItemAdmitSuggestions
 	specLocked, _, _ := ComputeSpecLock(in.Run, in.Tag, in.WaitingForTag, in.ReadOnly)
 
 	// 3. AI Spec Kit 已生成规格并提出业务澄清问题，等待用户回答后生成方案（仅未锁定时挂待办）
-	if !specLocked && len(in.AIClarifyQuestions) > 0 && !in.AIClarifyAnswered {
+	clarifyDone := in.AIClarifyAnswered || in.AIClarifyAutoResolved || in.AIClarifyChecked
+	if !specLocked && len(in.AIClarifyQuestions) > 0 && !clarifyDone {
 		qs := make([]SpecQuestion, 0, len(in.AIClarifyQuestions))
 		for i, q := range in.AIClarifyQuestions {
 			qs = append(qs, SpecQuestion{Key: fmt.Sprintf("Q%d", i+1), Prompt: q})
@@ -620,7 +645,7 @@ func buildPendingDecision(in ItemGuidanceInput, suggestions ItemAdmitSuggestions
 	}
 
 	// 4. 用户已完成 AI Clarify 回答（或 spec.md 未提出阻塞澄清问题），尚未生成 AI Plan
-	if !specLocked && !in.AIPlanReady && (in.AIClarifyAnswered || (in.AISpecReady && len(in.AIClarifyQuestions) == 0)) {
+	if !specLocked && !in.AIPlanReady && (clarifyDone || (in.AISpecReady && len(in.AIClarifyQuestions) == 0)) {
 		title := "业务澄清已落账，可让 AI 生成技术方案与任务拆解"
 		summary := "点击下方按钮将调用模型结合你的澄清决议与 AD 架构文档产出 plan.md / tasks.md。"
 		if !in.AIClarifyAnswered {
@@ -726,42 +751,60 @@ func buildGuidancePipeline(in ItemGuidanceInput, decision *ItemPendingDecision) 
 	}
 
 	// 阶段 1：Specify 规格
+	// 严禁在无独立 spec.md 产出时借机器步数虚标 done（绿勾）；历史未独立生成项如实标 skipped（#IL2326）。
 	specSt, specSum := "pending", "待生成"
 	switch {
 	case in.AISpecReady:
-		specSt, specSum = "done", "AI spec.md 已生成"
+		specSt = "done"
+		if strings.TrimSpace(in.AISpecModel) != "" {
+			specSum = "AI spec.md 已生成"
+		} else {
+			specSum = "spec.md 已生成（基线）"
+		}
 	case in.Spec != nil && strings.TrimSpace(in.Spec.Docs.Spec) != "":
 		specSt, specSum = "done", "spec.md 已生成"
-	case tagged || in.WaitingForTag || (running && in.Step > 0):
-		specSt, specSum = "done", "制品草稿已产出"
 	case running && in.Step == 0:
-		specSt, specSum = "running", "正在生成制品…"
+		specSt, specSum = "running", "正在生成 spec.md…"
+	case tagged || in.WaitingForTag || (running && in.Step > 0):
+		specSt, specSum = "skipped", "沿用单元基线"
 	case in.Spec != nil && in.Spec.Stage == SpecDraft:
 		specSt, specSum = "pending", "规格草稿待发起"
 	}
 
 	// 阶段 2：Clarify 澄清
+	clarifyDone := in.AIClarifyAnswered || in.AIClarifyAutoResolved || in.AIClarifyChecked
 	clarifySt, clarifySum := "pending", "按需触发"
 	switch {
 	case decision != nil && decision.Kind == "ai_clarify":
 		clarifySt, clarifySum = "waiting", fmt.Sprintf("AI 问了 %d 题", len(in.AIClarifyQuestions))
 	case in.AIClarifyAnswered:
 		clarifySt, clarifySum = "done", "业务澄清已落账"
+	case in.AIClarifyAutoResolved:
+		clarifySt, clarifySum = "done", "直通采纳推荐方案"
+	case in.AIClarifyChecked:
+		clarifySt, clarifySum = "done", "口径核查无阻塞"
 	case in.Spec != nil && in.Spec.Stage == SpecClarification:
 		clarifySt, clarifySum = "waiting", fmt.Sprintf("待澄清 %d 项", len(in.Spec.Questions))
 	case in.Spec != nil && (in.Spec.Stage == SpecReview || in.Spec.Stage == SpecReturned || in.Spec.Stage == SpecApproved || in.Spec.Stage == SpecRunning || in.Spec.Stage == SpecVerified):
 		clarifySt, clarifySum = "done", "澄清已完成"
-	case tagged || in.WaitingForTag || (running && in.Step > 1):
-		clarifySt, clarifySum = "done", "口径无阻塞"
 	case in.AISpecReady && len(in.AIClarifyQuestions) == 0:
 		clarifySt, clarifySum = "done", "无待澄清项"
+	case running && in.AISpecReady && !clarifyDone && in.Step == 0:
+		clarifySt, clarifySum = "running", "正在核查澄清项…"
+	case tagged || in.WaitingForTag || (running && in.Step > 1):
+		clarifySt, clarifySum = "skipped", "未留独立澄清"
 	}
 
 	// 阶段 3：Plan & Tasks
 	planSt, planSum := "pending", "待方案确认"
 	switch {
 	case in.AIPlanReady:
-		planSt, planSum = "done", "AI 方案已生成"
+		planSt = "done"
+		if strings.TrimSpace(in.AIPlanModel) != "" {
+			planSum = "AI 方案已生成"
+		} else {
+			planSum = "plan.md 已生成（基线）"
+		}
 	case decision != nil && decision.Kind == "ai_plan_ready":
 		planSt, planSum = "waiting", "可生成 AI 方案"
 	case in.Spec != nil && in.Spec.Stage == SpecReview:
@@ -770,8 +813,10 @@ func buildGuidancePipeline(in ItemGuidanceInput, decision *ItemPendingDecision) 
 		planSt, planSum = "waiting", "方案已退回"
 	case in.Spec != nil && (in.Spec.Stage == SpecApproved || in.Spec.Stage == SpecRunning || in.Spec.Stage == SpecVerified):
 		planSt, planSum = "done", "方案已确认"
+	case running && in.AISpecReady && (clarifyDone || len(in.AIClarifyQuestions) == 0) && in.Step == 0:
+		planSt, planSum = "running", "正在生成 plan.md…"
 	case tagged || in.WaitingForTag || (running && in.Step > 2):
-		planSt, planSum = "done", "已进入交付执行"
+		planSt, planSum = "skipped", "沿用单元方案"
 	}
 
 	// 阶段 4：Implement & Test

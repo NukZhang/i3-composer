@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"maps"
 	"strings"
 	"testing"
@@ -323,5 +324,91 @@ func TestBuildUnitRepoFilesExportsItemSpecsAndAudit(t *testing.T) {
 	idx2 := strings.Index(readme, "`specs/US-02/`")
 	if idx1 < 0 || idx2 < 0 || idx1 > idx2 {
 		t.Fatalf("README.md should list specs/US-01/ before specs/US-02/:\n%s", readme)
+	}
+}
+
+func TestBuildUnitRepoFilesPreservesPerCommitTestEvidenceAndExportsTasksAndClarify(t *testing.T) {
+	mustJSON := func(v any) []byte {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	facts := []Fact{
+		{Seq: 1, At: "2026-12-11T01:00:00Z", Type: FactPBCCreated, Actor: "PA", Payload: mustJSON(map[string]any{"name": "项目视图"})},
+		{Seq: 2, At: "2026-12-11T01:01:00Z", Type: FactItemCreated, Actor: "BA", Payload: mustJSON(Item{ID: "US-01", Title: "查看全部项目清单", Kind: "Story", Type: "feature", Mode: "fast", PBC: "pbc02", Run: "idea", St: "todo", Steps: []Step{{K: "artifacts", N: "生成制品"}}})},
+		{Seq: 3, At: "2026-12-11T01:01:01Z", Type: FactItemCreated, Actor: "BA", Payload: mustJSON(Item{ID: "US-02", Title: "发起人权限过滤", Kind: "Story", Type: "feature", Mode: "fast", PBC: "pbc02", Run: "idea", St: "todo", Steps: []Step{{K: "artifacts", N: "生成制品"}}})},
+		{Seq: 4, At: "2026-12-11T01:01:02Z", Type: FactItemCreated, Actor: "BA", Payload: mustJSON(Item{ID: "US-03", Title: "按部门筛选项目", Kind: "Story", Type: "feature", Mode: "fast", PBC: "pbc02", Run: "idea", St: "todo", Steps: []Step{{K: "artifacts", N: "生成制品"}}})},
+		{Seq: 5, At: "2026-12-11T01:01:03Z", Type: FactItemCreated, Actor: "BA", Payload: mustJSON(Item{ID: "T-031", Title: "后端部门筛选接口", Kind: "Task", Parent: "US-03", PT: 2, Owner: "x-fe", PBC: "pbc02", Run: "verified", St: "done"})},
+		{Seq: 6, At: "2026-12-11T01:01:04Z", Type: FactItemCreated, Actor: "BA", Payload: mustJSON(Item{ID: "T-032", Title: "前端部门下拉联动", Kind: "Task", Parent: "US-03", PT: 1, Owner: "x-ui", PBC: "pbc02", Run: "verified", St: "done"})},
+		// US-01 交付（commit 1.0.1，1/1 scaffold）
+		{Seq: 7, At: "2026-12-11T01:10:00Z", Type: FactItemRunStarted, Actor: "DA", Payload: mustJSON(map[string]any{"id": "US-01"})},
+		{Seq: 8, At: "2026-12-11T01:10:10Z", Type: FactCommitCreated, Actor: "i3-pipeline", Payload: mustJSON(CommitCreated{Commit: domain.Commit{No: "1.0.1", At: "01:10"}})},
+		{Seq: 9, At: "2026-12-11T01:10:20Z", Type: FactTestRun, Actor: "x-qa", Payload: mustJSON(map[string]any{"id": "US-01", "commit": "1.0.1", "pass": 1, "total": 1, "scope": "scaffold", "by": "x-qa"})},
+		{Seq: 10, At: "2026-12-11T01:10:25Z", Type: FactBuildSucceeded, Actor: "x-ops", Payload: mustJSON(map[string]any{"id": "US-01", "commit": "1.0.1", "digest": "sha256:digest-101"})},
+		{Seq: 11, At: "2026-12-11T01:10:30Z", Type: FactItemVerified, Actor: "i3-pipeline", Payload: mustJSON(map[string]any{"id": "US-01", "version": "1.0.1"})},
+		// US-02 交付（commit 1.0.2，14/14）
+		{Seq: 12, At: "2026-12-11T01:20:00Z", Type: FactItemRunStarted, Actor: "DA", Payload: mustJSON(map[string]any{"id": "US-02"})},
+		{Seq: 13, At: "2026-12-11T01:20:10Z", Type: FactCommitCreated, Actor: "i3-pipeline", Payload: mustJSON(CommitCreated{Commit: domain.Commit{No: "1.0.2", At: "01:20"}})},
+		{Seq: 14, At: "2026-12-11T01:20:20Z", Type: FactTestRun, Actor: "x-qa", Payload: mustJSON(map[string]any{"id": "US-02", "commit": "1.0.2", "pass": 14, "total": 14, "by": "x-qa"})},
+		{Seq: 15, At: "2026-12-11T01:20:25Z", Type: FactBuildSucceeded, Actor: "x-ops", Payload: mustJSON(map[string]any{"id": "US-02", "commit": "1.0.2", "digest": "sha256:digest-102"})},
+		{Seq: 16, At: "2026-12-11T01:20:30Z", Type: FactItemVerified, Actor: "i3-pipeline", Payload: mustJSON(map[string]any{"id": "US-02", "version": "1.0.2"})},
+		// US-03 新直通交付（完整 Spec Kit 产出 + commit 1.0.3，15/15）
+		{Seq: 17, At: "2026-12-11T01:30:00Z", Type: FactItemRunStarted, Actor: "DA", Payload: mustJSON(map[string]any{"id": "US-03"})},
+		{Seq: 18, At: "2026-12-11T01:30:02Z", Type: FactItemNote, Actor: "i3-pipeline", Payload: mustJSON(ItemNote{ID: "US-03", Kind: "system", Action: "ai_specify", Stage: "specify", Text: "## 1. 业务目标\n支持按立项部门筛选。", Questions: []string{"默认是否选中全部部门？（推荐：默认全部）"}, By: "i3-pipeline"})},
+		{Seq: 19, At: "2026-12-11T01:30:03Z", Type: FactItemNote, Actor: "i3-pipeline", Payload: mustJSON(ItemNote{ID: "US-03", Kind: "system", Action: "clarify_auto_resolved", Stage: "clarify", Text: "1. 默认选中全部部门。", By: "i3-pipeline"})},
+		{Seq: 20, At: "2026-12-11T01:30:04Z", Type: FactItemNote, Actor: "ai:deepseek-v4.1-flash", Payload: mustJSON(ItemNote{ID: "US-03", Kind: "ai", Action: "ai_plan", Stage: "plan", Model: "deepseek-v4.1-flash", Tokens: 400, Ms: 900, Text: "## 1. 澄清决议采纳\n默认全部。\n\n## 4. 实施任务与验收清单\n- [ ] 接口支持 department 参数\n- [ ] 单测覆盖筛选组合", By: "deepseek-v4.1-flash"})},
+		{Seq: 21, At: "2026-12-11T01:30:10Z", Type: FactCommitCreated, Actor: "i3-pipeline", Payload: mustJSON(CommitCreated{Commit: domain.Commit{No: "1.0.3", At: "01:30"}})},
+		{Seq: 22, At: "2026-12-11T01:30:20Z", Type: FactTestRun, Actor: "x-qa", Payload: mustJSON(map[string]any{"id": "US-03", "commit": "1.0.3", "pass": 15, "total": 15, "by": "x-qa"})},
+		{Seq: 23, At: "2026-12-11T01:30:25Z", Type: FactBuildSucceeded, Actor: "x-ops", Payload: mustJSON(map[string]any{"id": "US-03", "commit": "1.0.3", "digest": "sha256:digest-103"})},
+		{Seq: 24, At: "2026-12-11T01:30:28Z", Type: FactItemNote, Actor: "ai:deepseek-v4.1-flash", Payload: mustJSON(ItemNote{ID: "US-03", Kind: "ai", Action: "ai_review", Stage: "review", Model: "deepseek-v4.1-flash", Tokens: 260, Ms: 750, Text: "## 1. 评审结论\n结论：通过。", By: "deepseek-v4.1-flash"})},
+		{Seq: 25, At: "2026-12-11T01:30:30Z", Type: FactItemVerified, Actor: "i3-pipeline", Payload: mustJSON(map[string]any{"id": "US-03", "version": "1.0.3"})},
+	}
+
+	v, err := Project("pbc02", facts)
+	if err != nil {
+		t.Fatalf("Project failed: %v", err)
+	}
+	files := BuildUnitRepoFiles(UnitRepoBundleInput{
+		ProjectName: "研发治理",
+		Unit:        Unit{ID: "pbc02", Name: "项目视图"},
+		View:        v,
+	})
+
+	// 1) US-01 / US-02 / US-03 各自的 audit.md 都必须命中各自提交的真实测试证据，不能再误报「判不了」
+	if !strings.Contains(files["specs/US-01/audit.md"], "1/1") || strings.Contains(files["specs/US-01/audit.md"], "判不了") {
+		t.Fatalf("US-01 audit.md 应保留 1.0.1 的 1/1 测试证据：\n%s", files["specs/US-01/audit.md"])
+	}
+	if !strings.Contains(files["specs/US-02/audit.md"], "14/14") || strings.Contains(files["specs/US-02/audit.md"], "判不了") {
+		t.Fatalf("US-02 audit.md 应保留 1.0.2 的 14/14 测试证据：\n%s", files["specs/US-02/audit.md"])
+	}
+	if !strings.Contains(files["specs/US-03/audit.md"], "15/15") {
+		t.Fatalf("US-03 audit.md 应保留 1.0.3 的 15/15 测试证据：\n%s", files["specs/US-03/audit.md"])
+	}
+
+	// 2) US-03 必须导出全套 6 个文件，含确定性基线 spec.md、clarify_auto_resolved、plan.md、tasks.md、review.md、audit.md
+	for _, want := range []string{
+		"specs/US-03/spec.md",
+		"specs/US-03/clarify.md",
+		"specs/US-03/plan.md",
+		"specs/US-03/tasks.md",
+		"specs/US-03/review.md",
+		"specs/US-03/audit.md",
+	} {
+		if files[want] == "" {
+			t.Fatalf("缺少期望导出的文件 %q", want)
+		}
+	}
+	if !strings.Contains(files["specs/US-03/spec.md"], "确定性基线模板") {
+		t.Fatalf("kind=system 的 spec.md 应显式标注确定性基线模板：\n%s", files["specs/US-03/spec.md"])
+	}
+	if !strings.Contains(files["specs/US-03/clarify.md"], "直通自动采纳推荐方案") {
+		t.Fatalf("clarify.md 应展示 clarify_auto_resolved 决议：\n%s", files["specs/US-03/clarify.md"])
+	}
+	for _, substr := range []string{"T-031", "后端部门筛选接口", "T-032", "接口支持 department 参数"} {
+		if !strings.Contains(files["specs/US-03/tasks.md"], substr) {
+			t.Fatalf("tasks.md 缺少 %q：\n%s", substr, files["specs/US-03/tasks.md"])
+		}
 	}
 }

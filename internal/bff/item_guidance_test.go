@@ -1135,3 +1135,168 @@ func TestAIReviewToDevReworkClosedLoop(t *testing.T) {
 		t.Fatalf("expected STEP4=done STEP5=waiting after review pass, got STEP4=%+v STEP5=%+v", g.Pipeline[4], g.Pipeline[5])
 	}
 }
+
+// TestHistoricalStageEvidenceLockedToItemCommit 验证历史已完成项在无独立 AI Spec 时：
+// 1) STEP 1~3 如实标为 skipped（不虚打绿勾）；
+// 2) guidance.stageEvidence 严格锁定 it.Version 对应提交树固化的 PRD / AD / Backlog，不被后续新版本覆盖；
+// 3) 未启动的 idea 项不返回 stageEvidence，已产出 AI/基线 Spec 的项 STEP 1~3 标为 done 且不返回兜底快照（#IL2326）。
+func TestHistoricalStageEvidenceLockedToItemCommit(t *testing.T) {
+	h := newHarness(t)
+	ctx := t.Context()
+	const pbc = "pbc-hist-spec"
+
+	if _, err := h.st.Append(ctx, unitsLog, store.FactUnitCreated, "PA", store.Unit{
+		ID: pbc, Name: "项目视图与评审管理", Kind: string(domain.KindPBC), Proj: "p1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(ctx, pbc, store.FactPBCCreated, "PA", map[string]any{"name": "项目视图与评审管理"}); err != nil {
+		t.Fatal(err)
+	}
+	// 第 1 版制品（将被提交 1.0.1 锁定）
+	for _, ver := range []domain.Version{
+		{T: domain.PRD, V: "1.0.1", St: domain.StAccepted, Source: domain.SourceManualUpload, MD: "## US-P2-01-01 全部项目清单\nPMO 进入首页默认查看全部已发起立项清单（历史锁定版 PRD-V1）。"},
+		{T: domain.AD, V: "1.0.1", St: domain.StAccepted, Source: domain.SourceManualUpload, MD: "# AD V1\nGo 1.24 + SQLite 持久化架构（历史锁定版 AD-V1）。"},
+		{T: domain.AT, V: "1.0.1", St: domain.StAccepted, Source: domain.SourceManualUpload, MD: "### AT-01 列表展示\n- Given PMO 登录\n- When 进入首页\n- Then 展示全部项目"},
+		{T: domain.Backlog, V: "1.0.1", St: domain.StAccepted, Source: domain.SourceManualImport, MD: "## US-01 [US-P2-01-01] PMO 与项目评审人查看全部项目清单\n支持完整展示编号、名称、部门、负责人与状态（历史锁定版 BACKLOG-V1）。"},
+		{T: domain.Proto, V: "1.0.1", St: domain.StAccepted, Source: domain.SourceManualUpload, MD: "# Proto V1"},
+		{T: domain.Code, V: "1.0.1", St: domain.StAccepted, Source: "生成", Files: map[string]string{"main.go": "package main\nfunc main(){}"}},
+	} {
+		if _, err := h.st.Append(ctx, pbc, store.FactArtifactDrafted, "BA", ver); err != nil {
+			t.Fatal(err)
+		}
+	}
+	steps := []store.Step{
+		{K: "artifacts", N: "生成制品", St: "todo"},
+		{K: "converge", N: "收敛过期", St: "todo"},
+		{K: "commit", N: "原子提交", St: "todo"},
+		{K: "test", N: "测试", St: "todo"},
+		{K: "build", N: "构建产物", St: "todo"},
+		{K: "tag", N: "打 tag 进池", St: "todo", Human: true},
+	}
+	if _, err := h.st.Append(ctx, pbc, store.FactItemCreated, "BA", store.Item{
+		ID: "US-01", Title: "[US-P2-01-01] PMO 与项目评审人查看全部项目清单", Kind: "Story", Type: "feature", Mode: "fast",
+		PBC: pbc, Owner: "x-fe", Run: "idea", St: "todo", Steps: steps,
+		Accept:   []string{"当 PMO 进入首页时，则展示全部已发起立项清单"},
+		Data:     []string{"project.application_id", "project.project_name"},
+		AcceptBy: "BA 业务", ComplyBy: "SA 系统",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(ctx, pbc, store.FactItemCreated, "BA", store.Item{
+		ID: "T-011", Title: "搭建后端骨架", Kind: "Task", Parent: "US-01", PT: 2, Owner: "x-fe", PBC: pbc, Run: "verified", St: "done",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(ctx, pbc, store.FactItemCreated, "BA", store.Item{
+		ID: "T-012", Title: "实现项目清单接口", Kind: "Task", Parent: "US-01", PT: 1, Owner: "x-fe", PBC: pbc, Run: "verified", St: "done",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(ctx, pbc, store.FactItemCreated, "BA", store.Item{
+		ID: "US-05", Title: "按立项部门筛选项目", Kind: "Story", Type: "feature", Mode: "fast",
+		PBC: pbc, Owner: "x-fe", Run: "idea", St: "todo", Steps: steps,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// US-01 走完历史直通交付（无任何 item.note），绑定提交 1.0.1
+	if _, err := h.st.Append(ctx, pbc, store.FactItemAdmitted, "DA", map[string]any{"id": "US-01", "by": "DA"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(ctx, pbc, store.FactItemRunStarted, "DA", map[string]any{"id": "US-01"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(ctx, pbc, store.FactCommitCreated, "i3-pipeline", store.CommitCreated{
+		Commit: domain.Commit{
+			No: "1.0.1", At: "12-11 01:10", By: "fast", Msg: "prd 1.0.1 · ad 1.0.1 · backlog 1.0.1 · code 1.0.1",
+			Tree: domain.Tree{
+				domain.PRD: "1.0.1", domain.Proto: "1.0.1", domain.AD: "1.0.1",
+				domain.AT: "1.0.1", domain.Backlog: "1.0.1", domain.Code: "1.0.1",
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for s := 0; s < 5; s++ {
+		if _, err := h.st.Append(ctx, pbc, store.FactItemStepDone, "i3-pipeline", map[string]any{"id": "US-01", "step": s, "at": "12-11 01:10"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := h.st.Append(ctx, pbc, store.FactTestRun, "x-qa", map[string]any{"id": "US-01", "commit": "1.0.1", "pass": 1, "total": 1, "scope": "scaffold", "by": "x-qa"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(ctx, pbc, store.FactBuildSucceeded, "x-ops", map[string]any{"id": "US-01", "commit": "1.0.1", "digest": "sha256:hist-101"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(ctx, pbc, store.FactItemWaiting, "i3-pipeline", map[string]any{"id": "US-01"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(ctx, pbc, store.FactItemVerified, "i3-pipeline", map[string]any{"id": "US-01", "version": "1.0.1"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 后续单元演进：上传新版 PRD 1.0.2 / AD 1.0.2，验证 US-01 的历史快照仍精确锁定 1.0.1 而不泄露 1.0.2
+	if _, err := h.st.Append(ctx, pbc, store.FactArtifactDrafted, "BA", domain.Version{
+		T: domain.PRD, V: "1.0.2", St: domain.StAccepted, Source: domain.SourceManualUpload, MD: "## 未来版 PRD-V2 不应污染 1.0.1 快照",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(ctx, pbc, store.FactArtifactDrafted, "BA", domain.Version{
+		T: domain.AD, V: "1.0.2", St: domain.StAccepted, Source: domain.SourceManualUpload, MD: "# 未来版 AD-V2 不应污染 1.0.1 快照",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	resp, raw := h.do(t, http.MethodGet, "/api/items/US-01?pbc="+pbc, nil, RoleBA)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET US-01 = %d %+v", resp.StatusCode, raw)
+	}
+	gb, _ := json.Marshal(raw["guidance"])
+	var g domain.ItemGuidance
+	if err := json.Unmarshal(gb, &g); err != nil {
+		t.Fatalf("unmarshal guidance: %v", err)
+	}
+	for _, idx := range []int{1, 2, 3} {
+		if g.Pipeline[idx].Status != "skipped" {
+			t.Fatalf("历史无独立 Spec 项 STEP %d 应为 skipped，实际 %+v", idx, g.Pipeline[idx])
+		}
+	}
+	if g.StageEvidence == nil || g.StageEvidence.Specify == nil || g.StageEvidence.Clarify == nil || g.StageEvidence.Plan == nil {
+		t.Fatalf("历史已完成项应返回完整三段只读 stageEvidence，实际 %+v", g.StageEvidence)
+	}
+	if g.StageEvidence.Specify.Commit != "1.0.1" {
+		t.Fatalf("specify 快照应绑定提交 1.0.1，实际 %+v", g.StageEvidence.Specify)
+	}
+	for _, want := range []string{"当 PMO 进入首页时", "project.application_id", "历史锁定版 BACKLOG-V1", "历史锁定版 PRD-V1"} {
+		if !strings.Contains(g.StageEvidence.Specify.Markdown, want) {
+			t.Fatalf("specify 快照缺少 %q：\n%s", want, g.StageEvidence.Specify.Markdown)
+		}
+	}
+	if strings.Contains(g.StageEvidence.Specify.Markdown, "PRD-V2") {
+		t.Fatalf("specify 快照不得泄露提交 1.0.1 之后的 PRD-V2：\n%s", g.StageEvidence.Specify.Markdown)
+	}
+	if !strings.Contains(g.StageEvidence.Clarify.Markdown, "admitted") {
+		t.Fatalf("clarify 快照应包含准入结论：\n%s", g.StageEvidence.Clarify.Markdown)
+	}
+	for _, want := range []string{"`1.0.1`", "历史锁定版 AD-V1", "**2**"} {
+		if !strings.Contains(g.StageEvidence.Plan.Markdown, want) {
+			t.Fatalf("plan 快照缺少 %q：\n%s", want, g.StageEvidence.Plan.Markdown)
+		}
+	}
+	if strings.Contains(g.StageEvidence.Plan.Markdown, "AD-V2") {
+		t.Fatalf("plan 快照不得泄露提交 1.0.1 之后的 AD-V2：\n%s", g.StageEvidence.Plan.Markdown)
+	}
+
+	// 未启动的 idea 项 US-05 不返回历史 stageEvidence
+	resp5, raw5 := h.do(t, http.MethodGet, "/api/items/US-05?pbc="+pbc, nil, RoleBA)
+	if resp5.StatusCode != http.StatusOK {
+		t.Fatalf("GET US-05 = %d", resp5.StatusCode)
+	}
+	gb5, _ := json.Marshal(raw5["guidance"])
+	var g5 domain.ItemGuidance
+	_ = json.Unmarshal(gb5, &g5)
+	if g5.StageEvidence != nil {
+		t.Fatalf("未启动的 idea 工作项不应返回历史 stageEvidence，实际 %+v", g5.StageEvidence)
+	}
+}

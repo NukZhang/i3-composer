@@ -135,21 +135,46 @@ func isItemWaitingForTag(it *store.Item, status domain.ItemStatus) bool {
 	return true
 }
 
-func aiSpecStateFromNotes(notes []store.ItemNote) (specReady bool, clarifyQs []string, clarifyAnswered bool, planReady bool) {
+type aiSpecNotesState struct {
+	specReady           bool
+	specModel           string
+	clarifyQs           []string
+	clarifyAnswered     bool
+	clarifyChecked      bool
+	clarifyAutoResolved bool
+	planReady           bool
+	planModel           string
+}
+
+func (st aiSpecNotesState) hasClarifyRecord() bool {
+	return st.clarifyAnswered || st.clarifyChecked || st.clarifyAutoResolved || len(st.clarifyQs) > 0
+}
+
+func aiSpecStateFromNotes(notes []store.ItemNote) aiSpecNotesState {
+	var st aiSpecNotesState
 	for _, n := range notes {
 		switch {
-		case n.Kind == "ai" && n.Action == "ai_specify":
-			specReady = true
-			clarifyQs = slices.Clone(n.Questions)
-			clarifyAnswered = false
-			planReady = false
-		case n.Kind == "user" && n.Action == "clarify_answer" && specReady:
-			clarifyAnswered = true
-		case n.Kind == "ai" && n.Action == "ai_plan" && specReady:
-			planReady = true
+		case (n.Kind == "ai" || n.Kind == "system") && n.Action == "ai_specify" && strings.TrimSpace(n.Text) != "":
+			st.specReady = true
+			st.specModel = strings.TrimSpace(n.Model)
+			st.clarifyQs = slices.Clone(n.Questions)
+			st.clarifyAnswered = false
+			st.clarifyChecked = false
+			st.clarifyAutoResolved = false
+			st.planReady = false
+			st.planModel = ""
+		case n.Kind == "user" && n.Action == "clarify_answer" && st.specReady:
+			st.clarifyAnswered = true
+		case n.Action == "clarify_check" && st.specReady:
+			st.clarifyChecked = true
+		case n.Action == "clarify_auto_resolved" && st.specReady:
+			st.clarifyAutoResolved = true
+		case (n.Kind == "ai" || n.Kind == "system") && n.Action == "ai_plan" && strings.TrimSpace(n.Text) != "" && st.specReady:
+			st.planReady = true
+			st.planModel = strings.TrimSpace(n.Model)
 		}
 	}
-	return specReady, clarifyQs, clarifyAnswered, planReady
+	return st
 }
 
 func reviewLoopStateFromFacts(itemID string, facts []store.Fact, notes []store.ItemNote) (verdict, summary string, stale bool, reworkCount int, reworkReason string) {
@@ -288,9 +313,10 @@ func (s *Server) buildItemGuidance(r *http.Request, ledger *itemStatusLedger, it
 
 	testPass, testTotal, testScope, buildDigest, deployURL := itemExecutionEvidence(it.ID, ledger.facts)
 	waitingForTag := isItemWaitingForTag(it, status)
-	aiSpecReady, aiClarifyQs, aiClarifyAnswered, aiPlanReady := aiSpecStateFromNotes(it.Notes)
+	specState := aiSpecStateFromNotes(it.Notes)
 	reviewVerdict, reviewSummary, reviewStale, reworkCount, reworkReason := reviewLoopStateFromFacts(it.ID, ledger.facts, it.Notes)
 	reworkRunning, reworkStage := s.getReworkState(it.PBC, it.ID)
+	stageEvidence := s.buildHistoricalStageEvidence(r, ledger, it, specState.specReady, specState.hasClarifyRecord(), specState.planReady)
 	modelConfigured := s.WorkerModel != nil
 	modelName := ""
 	if s.WorkerModel != nil {
@@ -329,10 +355,14 @@ func (s *Server) buildItemGuidance(r *http.Request, ledger *itemStatusLedger, it
 		ModelConfigured:       modelConfigured,
 		ModelName:             modelName,
 		JavaVueToolchainReady: pipeline.JavaVueToolchainReady(),
-		AISpecReady:           aiSpecReady,
-		AIClarifyQuestions:    aiClarifyQs,
-		AIClarifyAnswered:     aiClarifyAnswered,
-		AIPlanReady:           aiPlanReady,
+		AISpecReady:           specState.specReady,
+		AISpecModel:           specState.specModel,
+		AIClarifyQuestions:    specState.clarifyQs,
+		AIClarifyAnswered:     specState.clarifyAnswered,
+		AIClarifyChecked:      specState.clarifyChecked,
+		AIClarifyAutoResolved: specState.clarifyAutoResolved,
+		AIPlanReady:           specState.planReady,
+		AIPlanModel:           specState.planModel,
 		ReviewVerdict:         reviewVerdict,
 		ReviewSummary:         reviewSummary,
 		ReviewStale:           reviewStale,
@@ -340,6 +370,7 @@ func (s *Server) buildItemGuidance(r *http.Request, ledger *itemStatusLedger, it
 		ReworkReason:          reworkReason,
 		ReworkRunning:         reworkRunning,
 		ReworkStage:           reworkStage,
+		StageEvidence:         stageEvidence,
 	})
 }
 
@@ -630,11 +661,11 @@ func (s *Server) buildItemPromptContext(ledger *itemStatusLedger, it *store.Item
 		var lastPlan *store.ItemNote
 		for i := range it.Notes {
 			n := &it.Notes[i]
-			if n.Kind == "ai" && n.Action == "ai_specify" {
+			if (n.Kind == "ai" || n.Kind == "system") && n.Action == "ai_specify" {
 				lastSpecIdx = i
 				lastSpec = n
 			}
-			if n.Kind == "ai" && n.Action == "ai_plan" {
+			if (n.Kind == "ai" || n.Kind == "system") && n.Action == "ai_plan" {
 				lastPlan = n
 			}
 		}
@@ -650,7 +681,7 @@ func (s *Server) buildItemPromptContext(ledger *itemStatusLedger, it *store.Item
 		var clarifyAnswers []string
 		for i := max(lastSpecIdx+1, 0); i < len(it.Notes); i++ {
 			n := it.Notes[i]
-			if n.Kind == "user" && n.Action == "clarify_answer" {
+			if n.Action == "clarify_answer" || n.Action == "clarify_auto_resolved" || n.Action == "clarify_check" {
 				clarifyAnswers = append(clarifyAnswers, truncateRunes(n.Text, 1200))
 			}
 		}
@@ -664,10 +695,10 @@ func (s *Server) buildItemPromptContext(ledger *itemStatusLedger, it *store.Item
 		// 近期协作问答（排除上面已完整注入的大文档，保留最近 8 条对话，供多轮追问与修订参考）
 		var chatNotes []store.ItemNote
 		for _, n := range it.Notes {
-			if n.Kind == "ai" && (n.Action == "ai_specify" || n.Action == "ai_plan" || n.Action == "ai_review") {
+			if (n.Kind == "ai" || n.Kind == "system") && (n.Action == "ai_specify" || n.Action == "ai_plan" || n.Action == "ai_review") {
 				continue
 			}
-			if n.Kind == "user" && n.Action == "clarify_answer" {
+			if n.Action == "clarify_answer" || n.Action == "clarify_auto_resolved" || n.Action == "clarify_check" {
 				continue
 			}
 			chatNotes = append(chatNotes, n)
