@@ -2,11 +2,17 @@
 set -euo pipefail
 umask 077
 
-# 通用直连 SSH SIT 接收器（支持 Spring Boot 3 可执行 JAR 与 Go 静态二进制）。
+# 通用直连 SSH SIT 接收器（支持 Spring Boot 3 可执行 JAR、Go 静态二进制与 Node/TypeScript ZIP 产物）。
 # 支持两种模式：
 #   - ROUTING_MODE=single：单容器直接绑定 PUBLISH_PORT（适合单应用独享端口）
 #   - ROUTING_MODE=path：多应用自动并存模式——每个交付单元独立容器 + 独立数据目录，
-#     统一由 Nginx 网关容器监听 PUBLISH_PORT，按 /app/<unit>/ 自动路由并在首页提供 SIT 应用导航。
+#     统一由 Nginx 网关监听 PUBLISH_PORT，按 /app/<unit>/ 自动路由并在首页提供 SIT 应用导航。
+#
+# 运行时与存储：
+#   - 优先使用统一运行时镜像 RUNTIME_DAPR_IMAGE（内置 JRE 21 / Node / MariaDB / PostgreSQL / Redis / SQLite + daprd），
+#     业务容器通过 I3_DATA_STORE=mysql|postgres|redis|sqlite|none 秒切存储并经 http://127.0.0.1:3500/v1.0/state/statestore 访问；
+#   - 当显式指定 dataStore=none 且 dapr=false，或宿主机尚未安装 RUNTIME_DAPR_IMAGE 且未显式声明 dataStore/node 时，
+#     向后兼容回落至旧版 JRE_IMAGE（jar）与 scratch（go）。
 #
 # 通过 authorized_keys 强制命令调用，不信任任何 SSH 命令行参数，仅从 stdin 读取：
 #   第 1 行：JSON 请求头（deploy / rollback / stop）
@@ -33,10 +39,16 @@ PUBLIC_URL=${PUBLIC_URL:?missing PUBLIC_URL in config}
 PUBLIC_URL=${PUBLIC_URL%/}
 STATE_DIR=${STATE_DIR:?missing STATE_DIR in config}
 JRE_IMAGE=${JRE_IMAGE:-i3-sit-jre21:local}
+RUNTIME_DAPR_IMAGE=${RUNTIME_DAPR_IMAGE:-i3-sit-runtime-dapr:local}
+DEFAULT_DATA_STORE=${DEFAULT_DATA_STORE:-mysql}
+ENABLE_DAPR=${ENABLE_DAPR:-true}
 ALLOWED_UNITS=${ALLOWED_UNITS:-*}
 CONTAINER_PORT=${CONTAINER_PORT:-8080}
-HEALTH_TIMEOUT=${HEALTH_TIMEOUT:-45}
+HEALTH_TIMEOUT=${HEALTH_TIMEOUT:-60}
 JAVA_XMX=${JAVA_XMX:-384m}
+
+DEFAULT_DATA_STORE=$(printf '%s' "$DEFAULT_DATA_STORE" | tr '[:upper:]' '[:lower:]')
+ENABLE_DAPR=$(printf '%s' "$ENABLE_DAPR" | tr '[:upper:]' '[:lower:]')
 
 [[ $ROUTING_MODE == single || $ROUTING_MODE == path ]] || fail 'invalid ROUTING_MODE (expected single or path)'
 [[ $NAME =~ ^[a-z0-9][a-z0-9-]{0,47}$ ]] || fail 'invalid container NAME'
@@ -45,12 +57,19 @@ JAVA_XMX=${JAVA_XMX:-384m}
 [[ $BIND_IP == 0.0.0.0 || $BIND_IP == 127.0.0.1 ]] || fail 'invalid BIND_IP'
 [[ $PUBLIC_URL =~ ^https?://[a-zA-Z0-9.-]+(:[1-9][0-9]{0,4})?$ ]] || fail 'invalid PUBLIC_URL'
 [[ $STATE_DIR =~ ^/[a-zA-Z0-9/_.-]+$ && -d $STATE_DIR ]] || fail 'invalid STATE_DIR'
+case "$DEFAULT_DATA_STORE" in
+    mysql|postgres|redis|sqlite|none) ;;
+    *) fail "invalid DEFAULT_DATA_STORE: $DEFAULT_DATA_STORE" ;;
+esac
+[[ $ENABLE_DAPR == true || $ENABLE_DAPR == false ]] || fail "invalid ENABLE_DAPR: $ENABLE_DAPR"
 
 managed_label=com.i3.sit.managed
 unit_label=com.i3.sit.unit
 commit_label=com.i3.sit.commit
 digest_label=com.i3.sit.digest
 kind_label=com.i3.sit.kind
+datastore_label=com.i3.sit.datastore
+dapr_label=com.i3.sit.dapr
 
 exec 9>"$STATE_DIR/lock"
 flock -w 120 9 || fail 'timed out waiting for SIT deployment lock'
@@ -73,6 +92,8 @@ digest=$(jq -r '.digest // ""' "$work/header.json")
 kind=$(jq -r '.kind // ""' "$work/header.json")
 env_name=$(jq -r '.env // "SIT"' "$work/header.json")
 rollback_image=$(jq -r '.imageDigest // ""' "$work/header.json")
+req_data_store=$(jq -r '.dataStore // ""' "$work/header.json" | tr '[:upper:]' '[:lower:]')
+req_dapr=$(jq -r 'if has("dapr") and (.dapr != null) then (.dapr | tostring) else "" end' "$work/header.json" | tr '[:upper:]' '[:lower:]')
 
 [[ $unit =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$ ]] || fail 'invalid unit id'
 if [[ -z $unit_name ]]; then
@@ -152,6 +173,82 @@ remove_managed_container() {
         fail "refusing to remove unmanaged container $cname"
     fi
     docker container rm --force "$cname" >/dev/null
+}
+
+is_embedded_db_store() {
+    case "$1" in
+        mysql|postgres|redis) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+unpack_node_bundle() {
+    local zip_path=$1 dest_dir=$2
+    install -d -m 0755 "$dest_dir"
+    # 与 internal/pipeline/node.go 的 unpackNodeBundle 口径保持一致：
+    # 拒绝路径穿越、符号链接和非约定扩展名，强制要求 package.json 与 src/main.js。
+    python3 - "$zip_path" "$dest_dir" <<'PY'
+import os
+import posixpath
+import stat
+import sys
+import zipfile
+
+zip_path, dest_dir = sys.argv[1:]
+limit = 32 * 1024 * 1024
+allowed_ext = (".js", ".mjs", ".cjs")
+seen = set()
+total = 0
+
+try:
+    zf = zipfile.ZipFile(zip_path, "r")
+except zipfile.BadZipFile as exc:
+    sys.stderr.write(f"invalid node-zip-v1 archive: {exc}\n")
+    sys.exit(1)
+
+with zf:
+    for info in zf.infolist():
+        name = info.filename
+        if info.is_dir():
+            sys.stderr.write(f"node bundle contains directory entry: {name}\n")
+            sys.exit(1)
+        if not name or name.startswith("/") or "\\" in name:
+            sys.stderr.write(f"node bundle contains invalid path: {name}\n")
+            sys.exit(1)
+        parts = name.split("/")
+        if any(p in ("", ".", "..") for p in parts):
+            sys.stderr.write(f"node bundle contains unsafe path: {name}\n")
+            sys.exit(1)
+        # 检查 Unix 文件模式，拒绝符号链接等非常规文件。
+        mode = (info.external_attr >> 16) & 0o170000
+        if mode != 0 and not stat.S_ISREG(mode):
+            sys.stderr.write(f"node bundle contains non-regular entry: {name}\n")
+            sys.exit(1)
+        if name in seen:
+            sys.stderr.write(f"node bundle contains duplicate entry: {name}\n")
+            sys.exit(1)
+        if name != "package.json" and not name.endswith(allowed_ext):
+            sys.stderr.write(f"node bundle contains disallowed file: {name}\n")
+            sys.exit(1)
+        if info.file_size > limit - total:
+            sys.stderr.write("node bundle exceeds 32 MiB limit\n")
+            sys.exit(1)
+        total += info.file_size
+        seen.add(name)
+        data = zf.read(info)
+        if len(data) != info.file_size:
+            sys.stderr.write(f"node bundle entry size mismatch: {name}\n")
+            sys.exit(1)
+        out_path = os.path.join(dest_dir, *parts)
+        os.makedirs(os.path.dirname(out_path), mode=0o755, exist_ok=True)
+        with open(out_path, "wb") as fh:
+            fh.write(data)
+        os.chmod(out_path, 0o644)
+
+if "package.json" not in seen or "src/main.js" not in seen:
+    sys.stderr.write("node bundle missing package.json or src/main.js\n")
+    sys.exit(1)
+PY
 }
 
 probe_health() {
@@ -325,7 +422,7 @@ reload_gateway() {
 }
 
 write_unit_meta() {
-    local img=$1 target_unit=$2 target_name=$3 target_commit=$4 target_digest=$5
+    local img=$1 target_unit=$2 target_name=$3 target_commit=$4 target_digest=$5 target_datastore=$6 target_dapr=$7
     local now
     now=$(date '+%Y-%m-%d %H:%M:%S')
     jq -cn \
@@ -336,7 +433,9 @@ write_unit_meta() {
         --arg img "$img" \
         --arg url "$target_public_url" \
         --arg at "$now" \
-        '{unit:$unit, name:$name, commit:$commit, digest:$digest, imageDigest:$img, url:$url, updatedAt:$at}' > "$work/meta.json"
+        --arg ds "$target_datastore" \
+        --arg dapr "$target_dapr" \
+        '{unit:$unit, name:$name, commit:$commit, digest:$digest, imageDigest:$img, url:$url, updatedAt:$at, dataStore:$ds, dapr:($dapr == "true")}' > "$work/meta.json"
     chmod 0644 "$work/meta.json"
     mv -f -- "$work/meta.json" "$meta_file"
 }
@@ -370,7 +469,7 @@ restore_previous() {
 }
 
 run_candidate_and_switch() {
-    local image_id=$1 target_unit=$2 target_commit=$3 target_digest=$4 target_kind=$5
+    local image_id=$1 target_unit=$2 target_commit=$3 target_digest=$4 target_kind=$5 target_datastore=$6 target_dapr=$7
 
     if [[ $ROUTING_MODE == path ]]; then
         ensure_gateway
@@ -379,7 +478,11 @@ run_candidate_and_switch() {
     remove_managed_container "$candidate"
     local cand_data="$work/candidate-data"
     install -d -m 0755 "$cand_data"
-    cp -a "$data_dir/." "$cand_data/" 2>/dev/null || true
+    # 内置数据库（MySQL/PostgreSQL/Redis）运行期间严禁热拷贝活跃数据目录（会损坏 InnoDB/WAL/AOF）；
+    # 候选容器使用隔离空目录验证「存储初始化 + daprd + /healthz」，正式切换时先优雅停旧容器再接管持久 /data。
+    if ! is_embedded_db_store "$target_datastore"; then
+        cp -a "$data_dir/." "$cand_data/" 2>/dev/null || true
+    fi
 
     docker run -d \
         --name "$candidate" \
@@ -388,10 +491,19 @@ run_candidate_and_switch() {
         --label "$commit_label=$target_commit" \
         --label "$digest_label=$target_digest" \
         --label "$kind_label=$target_kind" \
+        --label "$datastore_label=$target_datastore" \
+        --label "$dapr_label=$target_dapr" \
         -e "ADDR=0.0.0.0:$CONTAINER_PORT" \
+        -e "CONTAINER_PORT=$CONTAINER_PORT" \
         -e "ENV=$env_name" \
         -e "COMMIT=$target_commit" \
         -e "I3_SPEC_DATA_DIR=/data" \
+        -e "I3_UNIT_ID=$target_unit" \
+        -e "I3_DATA_STORE=$target_datastore" \
+        -e "I3_DAPR_ENABLED=$target_dapr" \
+        -e "DAPR_HTTP_PORT=3500" \
+        -e "DAPR_HTTP_ENDPOINT=http://127.0.0.1:3500" \
+        -e "DAPR_STATE_STORE=statestore" \
         -v "$cand_data:/data" \
         -p "127.0.0.1:0:$CONTAINER_PORT" \
         "$image_id" >/dev/null
@@ -400,13 +512,13 @@ run_candidate_and_switch() {
     cand_port=$(docker port "$candidate" "$CONTAINER_PORT/tcp" | head -n1 | awk -F: '{print $NF}')
     if [[ -z $cand_port ]] || ! probe_health "http://127.0.0.1:$cand_port" "$target_unit" "$target_commit"; then
         local logs
-        logs=$(docker logs --tail 40 "$candidate" 2>&1 || true)
+        logs=$(docker logs --tail 60 "$candidate" 2>&1 || true)
         remove_managed_container "$candidate"
         fail "candidate container failed /healthz probe: $logs"
     fi
     remove_managed_container "$candidate"
 
-    # 原子切换：备份旧容器与路由配置，启动新容器并更新路由；失败自动完整回滚。
+    # 原子切换：先优雅停止旧容器（给足 15s 让业务 -> daprd -> 内置库干净落盘）再备份数据目录并启动新容器。
     remove_managed_container "$previous"
     rm -rf -- "$previous_data"
     local had_old=0 had_route=0 had_meta=0
@@ -422,7 +534,7 @@ run_candidate_and_switch() {
         if [[ $(container_label "$target_container" "$managed_label") != "true" ]]; then
             fail "refusing to replace unmanaged container $target_container"
         fi
-        docker container stop --time 10 "$target_container" >/dev/null || true
+        docker container stop --time 15 "$target_container" >/dev/null || true
         docker container rename "$target_container" "$previous" >/dev/null
         cp -a "$data_dir" "$previous_data"
         had_old=1
@@ -437,10 +549,19 @@ run_candidate_and_switch() {
         --label "$commit_label=$target_commit"
         --label "$digest_label=$target_digest"
         --label "$kind_label=$target_kind"
+        --label "$datastore_label=$target_datastore"
+        --label "$dapr_label=$target_dapr"
         -e "ADDR=0.0.0.0:$CONTAINER_PORT"
+        -e "CONTAINER_PORT=$CONTAINER_PORT"
         -e "ENV=$env_name"
         -e "COMMIT=$target_commit"
         -e "I3_SPEC_DATA_DIR=/data"
+        -e "I3_UNIT_ID=$target_unit"
+        -e "I3_DATA_STORE=$target_datastore"
+        -e "I3_DAPR_ENABLED=$target_dapr"
+        -e "DAPR_HTTP_PORT=3500"
+        -e "DAPR_HTTP_ENDPOINT=http://127.0.0.1:3500"
+        -e "DAPR_STATE_STORE=statestore"
         -v "$data_dir:/data"
     )
     if [[ $ROUTING_MODE == path ]]; then
@@ -456,7 +577,7 @@ run_candidate_and_switch() {
 
     if [[ $ROUTING_MODE == path ]]; then
         write_unit_route
-        write_unit_meta "$image_id" "$target_unit" "$unit_name" "$target_commit" "$target_digest"
+        write_unit_meta "$image_id" "$target_unit" "$unit_name" "$target_commit" "$target_digest" "$target_datastore" "$target_dapr"
         render_portal
         if ! reload_gateway; then
             remove_managed_container "$target_container"
@@ -464,12 +585,12 @@ run_candidate_and_switch() {
             fail "failed to reload SIT gateway for $target_unit"
         fi
     else
-        write_unit_meta "$image_id" "$target_unit" "$unit_name" "$target_commit" "$target_digest"
+        write_unit_meta "$image_id" "$target_unit" "$unit_name" "$target_commit" "$target_digest" "$target_datastore" "$target_dapr"
     fi
 
     if ! probe_health "$target_local_url" "$target_unit" "$target_commit"; then
         local logs
-        logs=$(docker logs --tail 40 "$target_container" 2>&1 || true)
+        logs=$(docker logs --tail 60 "$target_container" 2>&1 || true)
         remove_managed_container "$target_container"
         restore_previous "$had_old" "$had_route" "$had_meta"
         fail "new container failed /healthz after switch (previous restored): $logs"
@@ -483,7 +604,15 @@ case "$action" in
     deploy)
         [[ $commit =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || fail 'invalid commit'
         [[ $digest =~ ^sha256:[a-f0-9]{64}$ ]] || fail 'invalid digest'
-        [[ $kind == jar || $kind == go ]] || fail "unsupported artifact kind: $kind"
+        [[ $kind == jar || $kind == go || $kind == node ]] || fail "unsupported artifact kind: $kind"
+
+        data_store=${req_data_store:-$DEFAULT_DATA_STORE}
+        case "$data_store" in
+            mysql|postgres|redis|sqlite|none) ;;
+            *) fail "unsupported dataStore: $data_store" ;;
+        esac
+        dapr_enabled=${req_dapr:-$ENABLE_DAPR}
+        [[ $dapr_enabled == true || $dapr_enabled == false ]] || fail "invalid dapr flag: $dapr_enabled"
 
         expected_hex=${digest#sha256:}
         artifact_file="$work/artifact.bin"
@@ -491,27 +620,85 @@ case "$action" in
         actual_hex=$(sha256sum "$artifact_file" | awk '{print $1}')
         [[ $actual_hex == "$expected_hex" ]] || fail "artifact sha256 mismatch: expected $expected_hex got $actual_hex"
 
+        # 决定是否采用内置 Dapr + 存储的统一运行时镜像：
+        # 1) node 产物或启用 dapr / 非 none 存储时优先走 RUNTIME_DAPR_IMAGE；
+        # 2) 若宿主机尚未导入 RUNTIME_DAPR_IMAGE：显式声明 dataStore/dapr=true 或 kind=node 时明确报错，
+        #    否则（旧主机平滑兼容路径）自动回落至原 JRE_IMAGE / scratch，不阻断既有发布。
+        has_runtime_dapr=0
+        if docker image inspect "$RUNTIME_DAPR_IMAGE" >/dev/null 2>&1; then
+            has_runtime_dapr=1
+        fi
+
+        use_runtime_dapr=0
+        if [[ $kind == node ]]; then
+            (( has_runtime_dapr == 1 )) || fail "missing Dapr runtime base image for node artifact: $RUNTIME_DAPR_IMAGE"
+            use_runtime_dapr=1
+        elif [[ $dapr_enabled == true || $data_store != none ]]; then
+            if (( has_runtime_dapr == 1 )); then
+                use_runtime_dapr=1
+            elif [[ -n $req_data_store || $req_dapr == true ]]; then
+                fail "missing Dapr runtime base image: $RUNTIME_DAPR_IMAGE"
+            else
+                # 未预装统一运行时镜像且调用方未显式要求时，兼容旧环境行为。
+                data_store="none"
+                dapr_enabled="false"
+            fi
+        fi
+
         ctx_dir="$work/ctx"
         install -d -m 0755 "$ctx_dir"
-        if [[ $kind == jar ]]; then
-            docker image inspect "$JRE_IMAGE" >/dev/null 2>&1 || fail "missing JRE 21 base image: $JRE_IMAGE"
-            mv -- "$artifact_file" "$ctx_dir/app.jar"
-            cat > "$ctx_dir/Dockerfile" <<EOF
+        if (( use_runtime_dapr == 1 )); then
+            if [[ $kind == jar ]]; then
+                mv -- "$artifact_file" "$ctx_dir/app.jar"
+                cat > "$ctx_dir/Dockerfile" <<EOF
+FROM ${RUNTIME_DAPR_IMAGE}
+WORKDIR /app
+COPY app.jar /app/app.jar
+EXPOSE ${CONTAINER_PORT}
+ENTRYPOINT ["/usr/local/bin/i3-entrypoint-dapr", "java", "-Xmx${JAVA_XMX}", "-Djava.security.egd=file:/dev/./urandom", "-jar", "/app/app.jar"]
+EOF
+            elif [[ $kind == node ]]; then
+                unpack_node_bundle "$artifact_file" "$ctx_dir/app"
+                rm -f -- "$artifact_file"
+                cat > "$ctx_dir/Dockerfile" <<EOF
+FROM ${RUNTIME_DAPR_IMAGE}
+WORKDIR /app
+COPY app/ /app/
+EXPOSE ${CONTAINER_PORT}
+ENTRYPOINT ["/usr/local/bin/i3-entrypoint-dapr", "node", "/app/src/main.js"]
+EOF
+            else
+                mv -- "$artifact_file" "$ctx_dir/app.bin"
+                chmod 0755 "$ctx_dir/app.bin"
+                cat > "$ctx_dir/Dockerfile" <<EOF
+FROM ${RUNTIME_DAPR_IMAGE}
+WORKDIR /app
+COPY app.bin /app/app.bin
+EXPOSE ${CONTAINER_PORT}
+ENTRYPOINT ["/usr/local/bin/i3-entrypoint-dapr", "/app/app.bin"]
+EOF
+            fi
+        else
+            if [[ $kind == jar ]]; then
+                docker image inspect "$JRE_IMAGE" >/dev/null 2>&1 || fail "missing JRE 21 base image: $JRE_IMAGE"
+                mv -- "$artifact_file" "$ctx_dir/app.jar"
+                cat > "$ctx_dir/Dockerfile" <<EOF
 FROM ${JRE_IMAGE}
 WORKDIR /app
 COPY app.jar /app/app.jar
 EXPOSE ${CONTAINER_PORT}
 ENTRYPOINT ["java", "-Xmx${JAVA_XMX}", "-Djava.security.egd=file:/dev/./urandom", "-jar", "/app/app.jar"]
 EOF
-        else
-            mv -- "$artifact_file" "$ctx_dir/app.bin"
-            chmod 0755 "$ctx_dir/app.bin"
-            cat > "$ctx_dir/Dockerfile" <<EOF
+            else
+                mv -- "$artifact_file" "$ctx_dir/app.bin"
+                chmod 0755 "$ctx_dir/app.bin"
+                cat > "$ctx_dir/Dockerfile" <<EOF
 FROM scratch
 COPY app.bin /app.bin
 EXPOSE ${CONTAINER_PORT}
 ENTRYPOINT ["/app.bin"]
 EOF
+            fi
         fi
 
         # 每次发布打唯一 tag，避免同 digest 重复发布覆盖旧标签导致旧镜像 ID 被回收、影响回滚。
@@ -522,13 +709,16 @@ EOF
             --label "$commit_label=$commit" \
             --label "$digest_label=$digest" \
             --label "$kind_label=$kind" \
+            --label "$datastore_label=$data_store" \
+            --label "$dapr_label=$dapr_enabled" \
             -t "$image_tag" "$ctx_dir" >/dev/null
         image_id=$(docker image inspect --format '{{.Id}}' "$image_tag")
         [[ $image_id =~ ^sha256:[a-f0-9]{64}$ ]] || fail "unexpected docker image id: $image_id"
 
-        run_candidate_and_switch "$image_id" "$unit" "$commit" "$digest" "$kind"
+        run_candidate_and_switch "$image_id" "$unit" "$commit" "$digest" "$kind" "$data_store" "$dapr_enabled"
         jq -cn --arg img "$image_id" --arg url "$target_public_url" --arg cname "$target_container" \
-            '{ok:true, imageDigest:$img, url:$url, container:$cname}'
+            --arg ds "$data_store" --arg dapr "$dapr_enabled" \
+            '{ok:true, imageDigest:$img, url:$url, container:$cname, dataStore:$ds, dapr:($dapr == "true")}'
         ;;
 
     rollback)
@@ -541,13 +731,18 @@ EOF
 
         img_digest=$(docker image inspect --format "{{index .Config.Labels \"$digest_label\"}}" "$rollback_image" 2>/dev/null || true)
         img_kind=$(docker image inspect --format "{{index .Config.Labels \"$kind_label\"}}" "$rollback_image" 2>/dev/null || true)
+        img_datastore=$(docker image inspect --format "{{index .Config.Labels \"$datastore_label\"}}" "$rollback_image" 2>/dev/null || true)
+        img_dapr=$(docker image inspect --format "{{index .Config.Labels \"$dapr_label\"}}" "$rollback_image" 2>/dev/null || true)
+        [[ -n $img_datastore ]] || img_datastore="none"
+        [[ -n $img_dapr ]] || img_dapr="false"
         if [[ -f $meta_file ]]; then
             prev_name=$(jq -r '.name // ""' "$meta_file")
             [[ -n $prev_name ]] && unit_name=$prev_name
         fi
-        run_candidate_and_switch "$rollback_image" "$unit" "$commit" "$img_digest" "$img_kind"
+        run_candidate_and_switch "$rollback_image" "$unit" "$commit" "$img_digest" "$img_kind" "$img_datastore" "$img_dapr"
         jq -cn --arg img "$rollback_image" --arg url "$target_public_url" --arg cname "$target_container" \
-            '{ok:true, imageDigest:$img, url:$url, container:$cname}'
+            --arg ds "$img_datastore" --arg dapr "$img_dapr" \
+            '{ok:true, imageDigest:$img, url:$url, container:$cname, dataStore:$ds, dapr:($dapr == "true")}'
         ;;
 
     stop)

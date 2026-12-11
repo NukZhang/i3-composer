@@ -1,4 +1,4 @@
-# 直连 SSH 发布 PBC 到远端 SIT（支持多应用自动路由与 Spring Boot 3 / Go）
+# 直连 SSH 发布 PBC 到远端 SIT（支持 Go / Spring Boot 3 / Node + 内置存储与 Dapr Sidecar）
 
 该方案让 `i3-composer` 直接通过受限 SSH 通道，将产物仓库中已锁定 `digest` 的真实构建产物推送到 SIT 应用服务器，以独立 Docker 容器完成候选探活、原子切换与原镜像一键回滚。
 
@@ -8,10 +8,33 @@
 
 与 GitLab CI 自动部署 `i3-composer` 自身（`/srv/i3-composer`）完全隔离，互不冲突。
 
-## 1. 在 SIT 目标机准备 JRE 21 基础镜像与接收器
+## 1. 统一多语言 + 内置存储 + Dapr 运行时镜像（`i3-sit-runtime-dapr:local`）
+
+`deploy/ssh-sit/Dockerfile.runtime-dapr` 为 Go、Java 21（Spring Boot 3）和 TypeScript/Node 交付单元提供单容器自闭环运行环境：
+- **运行时**：Go 二进制直跑 + `openjdk21-jre-headless` + `nodejs`；
+- **内置可秒切存储**（通过环境变量 `I3_DATA_STORE` 选择，默认 `mysql`，数据持久化到挂载卷 `/data`）：
+  - `mysql`：内置 MariaDB（MySQL 协议兼容，低内存参数 `innodb_buffer_pool_size=32M`），Dapr 组件 `state.mysql` v1（库 `i3_app`，表 `state`）；
+  - `postgres`：内置 PostgreSQL 16，Dapr 组件 `state.postgresql` v2；
+  - `redis`：内置 Redis（AOF 持久化），Dapr 组件 `state.redis` v1；
+  - `sqlite`：本地文件 `/data/sqlite/state.db`，Dapr 组件 `state.sqlite` v1；
+  - `none`：关闭内置存储与 Dapr（同时支持 `I3_DATA_EXTERNAL_DSN` 直切外部库）；
+- **内置 Dapr Sidecar（`daprd` v1.19.0）**：单机模式运行，暴露 `http://127.0.0.1:3500/v1.0/state/statestore`，收到 `SIGTERM` 时按「业务进程 → `daprd` → 内置存储」顺序优雅落盘退出。
+
+### 在 SIT 目标机本地构建或一键同步
+
+方式 A — 在管理员构建机交叉构建 `linux/amd64` 并同步到 `58.87.67.254`（含更新 `receive-app.sh` 与配置）：
 
 ```sh
+SIT_ADMIN_HOST=58.87.67.254 SIT_ADMIN_USER=root bash deploy/ssh-sit/sync-sit-runtime.sh
+```
+
+方式 B — 在 SIT 目标机本地直接构建并安装：
+
+```sh
+docker build -f deploy/ssh-sit/Dockerfile.runtime-dapr -t i3-sit-runtime-dapr:local deploy/ssh-sit
+# 如需保留旧版纯 JRE 基础镜像供 dataStore=none 兼容：
 docker build -f deploy/ssh-sit/Dockerfile.jre21 -t i3-sit-jre21:local deploy/ssh-sit
+
 sudo install -d -o root -g root -m 0755 /etc/i3-sit
 sudo install -d -o root -g root -m 0700 /var/lib/i3-sit/apps
 sudo install -o root -g root -m 0755 deploy/ssh-sit/receive-app.sh /usr/local/sbin/i3-sit-receive-app
@@ -54,9 +77,12 @@ i3-sit-app ALL=(root) NOPASSWD: /usr/local/sbin/i3-sit-receive-app /etc/i3-sit/a
 | `I3_SSH_SIT_UNITS` | `*` 或逗号分隔单元 ID | 允许直连 SIT 发布的 PBC 单元 |
 | `I3_SSH_SIT_GOARCH` | `amd64`（默认）或 `arm64` | 远端 SIT 主机 Go 目标架构；本地产物架构不一致时按锁定提交自动交叉编译 |
 
-## 4. 本地模拟验证
+## 4. 本地模拟与真容器验证
 
 ```sh
-bash -n deploy/ssh-sit/receive-app.sh
+bash -n deploy/ssh-sit/receive-app.sh deploy/ssh-sit/entrypoint-dapr.sh deploy/ssh-sit/sync-sit-runtime.sh
 python3 deploy/ssh-sit/test_receive_app.py
+
+# 本地构建并真容器验证 MySQL / Redis / PostgreSQL / SQLite + Dapr State Store
+docker build -f deploy/ssh-sit/Dockerfile.runtime-dapr -t i3-sit-runtime-dapr:local deploy/ssh-sit
 ```
