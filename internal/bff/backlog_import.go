@@ -85,7 +85,7 @@ func (s *Server) importBacklogMarkdown(w http.ResponseWriter, r *http.Request, c
 	stamp := nowStamp()
 	ver := domain.Version{
 		T: domain.Backlog, V: nv, At: stamp, By: by,
-		Source: "手动导入", DF: domain.DeriveRefs(domain.Backlog, latest), St: domain.StDraft,
+		Source: domain.SourceManualImport, DF: domain.DeriveRefs(domain.Backlog, latest), St: domain.StDraft,
 		MD: text, Note: note, File: fileName,
 	}
 	if _, err := s.Log.Append(r.Context(), c.PBC, store.FactArtifactDrafted, by, ver); err != nil {

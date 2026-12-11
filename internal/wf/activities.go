@@ -513,17 +513,19 @@ func generationInput(unit UnitInfo, in Input, v *store.View) GenerationInput {
 	return input
 }
 
-// 人工方案由负责角色维护。AT 文件上传也是人工维护，流水线只重接其引用。
+// 人工方案（在线编辑、文件上传或手动导入的 PRD/AD/AT/Backlog）由负责角色维护，
+// 无论处于草稿态还是已提交态，流水线只重接其上游引用，不以模板占位覆盖正文与来源文件名。
 func manualPlan(v domain.Version) bool {
-	return (v.Source == domain.SourceManual && (v.T == domain.PRD || v.T == domain.AD || v.T == domain.AT)) ||
-		(v.T == domain.AT && v.Source == domain.SourceManualUpload)
+	return domain.IsManualSource(v.Source) &&
+		(v.T == domain.PRD || v.T == domain.AD || v.T == domain.AT || v.T == domain.Backlog)
 }
 
-// 人工编辑或 AI 研发整改产出的代码草稿由对应流程维护，生成器只更新引用，避免静态脚手架覆盖已有实现（#IL1Y9D）。
+// 人工编辑/上传/导入的制品，以及 AI 研发整改产出的代码，均由对应流程维护；
+// 生成器与收敛只更新上游引用，避免跨轮次交付时静态脚手架覆盖已有方案、原型或业务代码（#IL1Y9D）。
 func keepManualContent(v domain.Version) bool {
 	return manualPlan(v) ||
-		((v.Source == domain.SourceManual || v.Source == domain.SourceAIRework) &&
-			(v.St == domain.StDraft || v.T == domain.Code))
+		((domain.IsManualSource(v.Source) || v.Source == domain.SourceAIRework) &&
+			(v.St == domain.StDraft || v.T == domain.Code || v.T == domain.Proto))
 }
 
 // 上传内容由常规交付保留，规格流程仍按已批准的规格生成。

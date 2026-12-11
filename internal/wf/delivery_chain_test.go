@@ -765,3 +765,214 @@ func TestSeedCanRetryAfterTestSandboxBecomesAvailable(t *testing.T) {
 	}
 	t.Fatal("补齐沙箱后没有基线测试事实")
 }
+
+// 回归验证：手动上传的 PRD/AD/AT、上传原型、手动导入的 Backlog 与手工代码草稿，
+// 在首轮交付（草稿态）及次轮交付（已提交 accepted 态、且上游变版触发 Converge）中，
+// 均必须完整保留正文、来源与文件名，绝不被模板占位覆盖。
+func TestDeliveryPreservesUploadedAndImportedArtifactsAcrossRounds(t *testing.T) {
+	ds := httptest.NewServer(newFakeState())
+	defer ds.Close()
+	ctx := t.Context()
+	log := store.New(dapr.New(ds.URL), "fake")
+	pipe, err := pipeline.New(log, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const unit = "pbc02-project-review"
+	prdMD1 := "# 项目视图与评审管理 PRD v1\n\n完整业务范围、状态机与权限矩阵说明。"
+	adMD := "# 项目视图与评审管理 AD\n\n分层架构、接口契约与数据表设计。"
+	atMD := "### AT-01 创建项目评审单\n- Given：评审管理员已登录\n- When：提交评审申请单\n- Then：创建评审记录并进入待审状态\n"
+	backlogMD := "# 项目视图与评审管理 Backlog\n\n## US-01 项目评审列表 [3pt] @x-fe\n- [ ] T-011 评审列表接口 [2pt] @x-fe\n"
+	codeFiles := map[string]string{
+		"go.mod":  "module i3/pbc02-project-review\n\ngo 1.26.1\n",
+		"main.go": "package main\nfunc main() {} // 业务代码实现\n",
+	}
+
+	// 模拟真实 UI 操作顺序：上传 PRD/AD/AT -> 上传原型 -> 导入 Backlog -> 导入源码保存为草稿。
+	if _, err := log.Append(ctx, unit, store.FactArtifactDrafted, "BA", domain.Version{
+		T: domain.PRD, V: "1.0.1", St: domain.StDraft, Source: domain.SourceManualUpload, File: "prd.md", MD: prdMD1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.Append(ctx, unit, store.FactArtifactDrafted, "SA", domain.Version{
+		T: domain.AD, V: "1.0.1", St: domain.StDraft, Source: domain.SourceManualUpload, File: "ad.md", MD: adMD,
+		DF: []domain.Ref{{T: domain.PRD, V: "1.0.1"}, {T: domain.Proto, V: ""}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.Append(ctx, unit, store.FactArtifactDrafted, "BA", domain.Version{
+		T: domain.AT, V: "1.0.1", St: domain.StDraft, Source: domain.SourceManualUpload, File: "at.md", MD: atMD,
+		DF: []domain.Ref{{T: domain.PRD, V: "1.0.1"}, {T: domain.AD, V: "1.0.1"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	protoOrig, err := log.Append(ctx, unit, store.FactPrototypeImported, "PA", store.PrototypeImport{
+		FileName: "review-proto.html", MediaType: "text/html", DeliveryVersion: "1.0.1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.Append(ctx, unit, store.FactArtifactDrafted, "PA", domain.Version{
+		T: domain.Proto, V: "1.0.1", St: domain.StDraft, Source: domain.SourceManualUpload,
+		PrototypeImportSeq: protoOrig.Seq, File: "review-proto.html",
+		DF: []domain.Ref{{T: domain.PRD, V: "1.0.1"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.Append(ctx, unit, store.FactArtifactDrafted, "BA", domain.Version{
+		T: domain.Backlog, V: "1.0.2", St: domain.StDraft, Source: domain.SourceManualImport, File: "backlog.md", MD: backlogMD,
+		DF: []domain.Ref{{T: domain.AT, V: "1.0.1"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.Append(ctx, unit, store.FactArtifactDrafted, "DA", domain.Version{
+		T: domain.Code, V: "1.0.1", St: domain.StDraft, Source: domain.SourceManual, Files: codeFiles,
+		DF: []domain.Ref{{T: domain.AT, V: "1.0.1"}, {T: domain.Backlog, V: "1.0.2"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	acts := &wf.Activities{D: wf.Deps{Log: log, Exec: pipe}}
+	runChain := func(round string, in wf.Input) *store.View {
+		t.Helper()
+		for i, step := range []func(context.Context, wf.StepInput) (wf.StepResult, error){acts.GenArtifacts, acts.Converge, acts.Commit} {
+			res, err := step(ctx, wf.StepInput{Input: in, Step: i, OpID: fmt.Sprintf("%s/%d", round, i)})
+			if err != nil || !res.OK {
+				t.Fatalf("%s 步骤 %d 失败：res=%+v err=%v", round, i, res, err)
+			}
+		}
+		facts, err := log.Load(ctx, unit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := store.Project(unit, facts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+
+	assertPreserved := func(round string, v *store.View, wantPRD string) {
+		t.Helper()
+		head := v.Commits[0]
+		checkDoc := func(art domain.Artifact, wantMD, wantSource, wantFile string) {
+			t.Helper()
+			got, ok := domain.Find(v.Versions, art, head.Tree[art])
+			if !ok {
+				t.Fatalf("%s 缺少提交中的 %s", round, art)
+			}
+			if strings.Contains(got.MD, domain.ScaffoldNotice) {
+				t.Fatalf("%s %s 被模板占位覆盖：v=%s md=%q", round, art, got.V, got.MD)
+			}
+			if got.MD != wantMD || got.Source != wantSource || got.File != wantFile || got.St != domain.StAccepted {
+				t.Fatalf("%s %s 未完整保留：got={v:%s st:%s source:%q file:%q md:%q}", round, art, got.V, got.St, got.Source, got.File, got.MD)
+			}
+		}
+		checkDoc(domain.PRD, wantPRD, domain.SourceManualUpload, "prd.md")
+		checkDoc(domain.AD, adMD, domain.SourceManualUpload, "ad.md")
+		checkDoc(domain.AT, atMD, domain.SourceManualUpload, "at.md")
+		checkDoc(domain.Backlog, backlogMD, domain.SourceManualImport, "backlog.md")
+
+		proto, ok := domain.Find(v.Versions, domain.Proto, head.Tree[domain.Proto])
+		if !ok || proto.PrototypeImportSeq != protoOrig.Seq || proto.Source != domain.SourceManualUpload || proto.St != domain.StAccepted {
+			t.Fatalf("%s 原型原件未保留：%+v", round, proto)
+		}
+		code, ok := domain.Find(v.Versions, domain.Code, head.Tree[domain.Code])
+		if !ok || code.Source != domain.SourceManual || code.Files["main.go"] != codeFiles["main.go"] || code.St != domain.StAccepted {
+			t.Fatalf("%s 人工代码未保留：%+v", round, code)
+		}
+		if v.CheckCommit != head.No || len(v.Checks) != 1 || v.Checks[0].ID != "AT-01" {
+			t.Fatalf("%s 验收清单异常：commit=%s checks=%+v", round, v.CheckCommit, v.Checks)
+		}
+	}
+
+	// 第 1 轮（US-01, feature）：所有制品处于草稿态，AD 缺少 proto 引用会在 Converge 重接。
+	v1 := runChain("r1", wf.Input{ItemID: "US-01", PBC: unit, Title: "项目评审列表", Type: "feature", Mode: "fast"})
+	assertPreserved("r1", v1, prdMD1)
+
+	// 第 2 轮（US-02, new）：所有既有制品已为 accepted 态，重新上传新版 PRD 触发下游整链 Converge。
+	prdMD2 := prdMD1 + "\n\n## 新增评审驳回通知"
+	if _, err := log.Append(ctx, unit, store.FactArtifactDrafted, "BA", domain.Version{
+		T: domain.PRD, V: "1.0.2", St: domain.StDraft, Source: domain.SourceManualUpload, File: "prd.md", MD: prdMD2,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	v2 := runChain("r2", wf.Input{ItemID: "US-02", PBC: unit, Title: "评审驳回通知", Type: "new", Mode: "fast"})
+	assertPreserved("r2", v2, prdMD2)
+	// 验证引用闭合：第 2 轮提交的下游制品版本号已前进且引用最新上游。
+	if len(domain.Stale(v2.Versions)) != 0 {
+		t.Fatalf("第 2 轮收敛后不应残留过期制品：%+v", domain.Stale(v2.Versions))
+	}
+}
+
+// 回归验证：在线手动编辑（SourceManual）的 Markdown 原型和 Backlog 在首轮提交变为 accepted 后，
+// 次轮工作流触发 GenArtifacts / Converge 也不应被脚手架覆盖。
+func TestDeliveryPreservesCommittedManualMarkdownProtoAndBacklog(t *testing.T) {
+	ds := httptest.NewServer(newFakeState())
+	defer ds.Close()
+	ctx := t.Context()
+	log := store.New(dapr.New(ds.URL), "fake")
+	pipe, err := pipeline.New(log, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const unit = "manual-proto-backlog"
+	prdMD1 := "# 手工 PRD v1"
+	protoMD := "# 手工 Markdown 原型\n\n包含三栏布局与交互说明。"
+	adMD := "# 手工 AD"
+	atMD := "### AT-01 验收\n- Given：前提\n- When：操作\n- Then：预期"
+	backlogMD := "# 手工编辑 Backlog\n\n- [ ] US-01 核心故事"
+
+	for _, ver := range []domain.Version{
+		{T: domain.PRD, V: "1.0.1", St: domain.StDraft, Source: domain.SourceManual, MD: prdMD1},
+		{T: domain.Proto, V: "1.0.1", St: domain.StDraft, Source: domain.SourceManual, MD: protoMD, DF: []domain.Ref{{T: domain.PRD, V: "1.0.1"}}},
+		{T: domain.AD, V: "1.0.1", St: domain.StDraft, Source: domain.SourceManual, MD: adMD, DF: []domain.Ref{{T: domain.PRD, V: "1.0.1"}, {T: domain.Proto, V: "1.0.1"}}},
+		{T: domain.AT, V: "1.0.1", St: domain.StDraft, Source: domain.SourceManual, MD: atMD, DF: []domain.Ref{{T: domain.PRD, V: "1.0.1"}, {T: domain.AD, V: "1.0.1"}}},
+		{T: domain.Backlog, V: "1.0.1", St: domain.StDraft, Source: domain.SourceManual, MD: backlogMD, DF: []domain.Ref{{T: domain.AT, V: "1.0.1"}}},
+	} {
+		if _, err := log.Append(ctx, unit, store.FactArtifactDrafted, "BA", ver); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	acts := &wf.Activities{D: wf.Deps{Log: log, Exec: pipe}}
+	run := func(round, typ string) *store.View {
+		t.Helper()
+		in := wf.Input{ItemID: "US-01", PBC: unit, Title: "需求迭代", Type: typ, Mode: "fast"}
+		for i, step := range []func(context.Context, wf.StepInput) (wf.StepResult, error){acts.GenArtifacts, acts.Converge, acts.Commit} {
+			res, err := step(ctx, wf.StepInput{Input: in, Step: i, OpID: fmt.Sprintf("%s/%d", round, i)})
+			if err != nil || !res.OK {
+				t.Fatalf("%s 步骤 %d 失败：%+v %v", round, i, res, err)
+			}
+		}
+		facts, err := log.Load(ctx, unit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := store.Project(unit, facts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+
+	_ = run("r1", "feature")
+	// 次轮直接以 type=new 触发全量制品与上游 PRD 修订，验证 accepted 态的手动 Proto 与 Backlog 不被覆盖。
+	if _, err := log.Append(ctx, unit, store.FactArtifactDrafted, "BA", domain.Version{
+		T: domain.PRD, V: "1.0.2", St: domain.StDraft, Source: domain.SourceManual, MD: "# 手工 PRD v2",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	v2 := run("r2", "new")
+	head := v2.Commits[0]
+	gotProto, _ := domain.Find(v2.Versions, domain.Proto, head.Tree[domain.Proto])
+	if gotProto.MD != protoMD || gotProto.Source != domain.SourceManual || strings.Contains(gotProto.MD, domain.ScaffoldNotice) {
+		t.Fatalf("已提交的手动 Markdown 原型在第 2 轮被覆盖：%+v", gotProto)
+	}
+	gotBacklog, _ := domain.Find(v2.Versions, domain.Backlog, head.Tree[domain.Backlog])
+	if gotBacklog.MD != backlogMD || gotBacklog.Source != domain.SourceManual || strings.Contains(gotBacklog.MD, domain.ScaffoldNotice) {
+		t.Fatalf("已提交的手动 Backlog 在第 2 轮被覆盖：%+v", gotBacklog)
+	}
+}

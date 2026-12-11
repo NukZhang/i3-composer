@@ -39,7 +39,7 @@ func (s *Server) admitInput(v *store.View, it *store.Item) domain.AdmitInput {
 	}
 	in.HasBacklog = domain.Latest(v.Versions, domain.Backlog) != ""
 
-	// 人写下的验收口径：AT 优先，其次 PRD；只认 source=手动编辑 的最新一版。
+	// 人写下的验收口径：AT 优先，其次 PRD；在线编辑、文件上传与手动导入均视为人工口径。
 	if it.Repair == nil {
 		if md, ok := manualText(v.Versions, domain.AT); ok {
 			in.HumanAcceptText, in.HumanAcceptFrom = md, "AT"
@@ -55,14 +55,14 @@ func (s *Server) admitInput(v *store.View, it *store.Item) domain.AdmitInput {
 	return in
 }
 
-// manualText 取指定制品「人写下的」最新一版正文。
+// manualText 取指定制品「人工维护」的最新一版正文。
 //
-// 判据是 Source == "手动编辑"（见 v23.go saveDraft）。生成与重算的版本
+// 判据为 domain.IsManualSource（覆盖手动编辑、手动上传、手动导入）；生成与重算的版本
 // 都是模板产物，不能拿来证明人的意图。
 func manualText(versions map[domain.Artifact][]domain.Version, t domain.Artifact) (string, bool) {
 	vs := versions[t]
 	for i := len(vs) - 1; i >= 0; i-- {
-		if vs[i].Source == domain.SourceManual {
+		if domain.IsManualSource(vs[i].Source) {
 			if md := strings.TrimSpace(vs[i].MD); md != "" {
 				return md, true
 			}

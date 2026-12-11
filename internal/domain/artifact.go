@@ -49,9 +49,16 @@ const (
 
 const SourceManual = "手动编辑"
 const SourceManualUpload = "手动上传"
+const SourceManualImport = "手动导入"
 const SourceSpecGenerated = "规格生成"
 const SourceDSHGenerated = "DSH · 规格生成"
 const SourceAIRework = "AI 研发整改"
+
+// IsManualSource 判定制品版本是否来自人工维护（在线编辑、文件上传或 Backlog 导入）。
+// 流水线生成与收敛、以及入口准入共用这一判据，避免上传或导入的制品被当作机器模板占位覆盖。
+func IsManualSource(source string) bool {
+	return source == SourceManual || source == SourceManualUpload || source == SourceManualImport
+}
 
 // Ref 是一条「衍生自」引用：本制品这一版是基于上游哪个版本生成的。
 type Ref struct {

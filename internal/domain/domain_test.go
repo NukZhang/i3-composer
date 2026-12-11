@@ -548,3 +548,16 @@ func TestSpecGateJudgesCoverageNotShape(t *testing.T) {
 		t.Error("AC 缺用例时闸应挡住")
 	}
 }
+
+func TestIsManualSource(t *testing.T) {
+	for _, src := range []string{SourceManual, SourceManualUpload, SourceManualImport} {
+		if !IsManualSource(src) {
+			t.Errorf("IsManualSource(%q) 应为 true", src)
+		}
+	}
+	for _, src := range []string{"", "生成", "重算", SourceSpecGenerated, SourceDSHGenerated, SourceAIRework} {
+		if IsManualSource(src) {
+			t.Errorf("IsManualSource(%q) 应为 false", src)
+		}
+	}
+}
