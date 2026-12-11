@@ -1,12 +1,15 @@
 package bff
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/zhangkun/i3-composer/internal/artifacts"
 	"github.com/zhangkun/i3-composer/internal/domain"
@@ -375,5 +378,237 @@ func TestUnitRepoFilesIncludesItemSpecsAndMeta(t *testing.T) {
 	readme, _ := repoFiles["README.md"].(string)
 	if !strings.Contains(readme, "`specs/US-01/`") {
 		t.Fatalf("README.md should index specs/US-01/, got:\n%s", readme)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestProvisionUnitDefaultGitLabDetachesCallerCancel(t *testing.T) {
+	type traceKey struct{}
+
+	var (
+		mu             sync.Mutex
+		createdByUnit  = map[string]bool{}
+		commitCount    int
+		sawTraceValues []any
+		sawDeadlines   []bool
+		sawCtxErrs     []error
+	)
+
+	gl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Header.Get("PRIVATE-TOKEN") != "gl-full-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		esc := r.URL.EscapedPath()
+		switch {
+		case r.Method == http.MethodGet && esc == "/api/v4/groups/i3-products":
+			_, _ = w.Write([]byte(`{"id":7,"full_path":"i3-products"}`))
+		case r.Method == http.MethodGet && strings.HasPrefix(esc, "/api/v4/projects/i3-products%2F") && !strings.Contains(esc, "/repository/"):
+			slug := strings.TrimPrefix(esc, "/api/v4/projects/i3-products%2F")
+			if !createdByUnit[slug] {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_, _ = w.Write([]byte(`{"id":101,"name":"` + slug + `","path":"` + slug + `","path_with_namespace":"i3-products/` + slug + `","web_url":"http://gitlab.local/i3-products/` + slug + `","default_branch":"main"}`))
+		case r.Method == http.MethodPost && esc == "/api/v4/projects":
+			var body struct {
+				Path string `json:"path"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			createdByUnit[body.Path] = true
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":101,"name":"` + body.Path + `","path":"` + body.Path + `","path_with_namespace":"i3-products/` + body.Path + `","web_url":"http://gitlab.local/i3-products/` + body.Path + `","default_branch":"main"}`))
+		case r.Method == http.MethodGet && strings.HasSuffix(esc, "/repository/tree"):
+			_, _ = w.Write([]byte(`[]`))
+		case r.Method == http.MethodPost && strings.HasSuffix(esc, "/repository/commits"):
+			commitCount++
+			_, _ = w.Write([]byte(`{"id":"sha-detached-` + strings.Repeat("b", commitCount) + `"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer gl.Close()
+
+	// 准备两次建仓场景：1) 请求在远端建仓进行中取消；2) 请求在进入建仓前已取消。
+	var (
+		cancelMu    sync.Mutex
+		activeAbort context.CancelFunc
+	)
+	baseTransport := gl.Client().Transport
+	origClient := scmHTTPClient
+	scmHTTPClient = &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			cancelMu.Lock()
+			abort := activeAbort
+			activeAbort = nil
+			cancelMu.Unlock()
+			// 在第一次远端 GitLab 调用触发时主动取消上游请求上下文，模拟浏览器导航/刷新中断。
+			if abort != nil {
+				abort()
+			}
+			_, hasDeadline := req.Context().Deadline()
+			mu.Lock()
+			sawTraceValues = append(sawTraceValues, req.Context().Value(traceKey{}))
+			sawDeadlines = append(sawDeadlines, hasDeadline)
+			sawCtxErrs = append(sawCtxErrs, req.Context().Err())
+			mu.Unlock()
+			return baseTransport.RoundTrip(req)
+		}),
+	}
+	t.Cleanup(func() { scmHTTPClient = origClient })
+
+	h := newHarness(t)
+	h.bff.SetDefaultGitLab(&scm.DefaultGitLab{
+		BaseURL:    gl.URL,
+		Group:      "i3-products",
+		Token:      "gl-full-token",
+		Branch:     "main",
+		Visibility: "private",
+	})
+
+	if _, err := h.st.Append(t.Context(), projectsLog, store.FactProjectCreated, "PA", map[string]any{
+		"id": "p-ctx", "name": "上下文脱离验证项目",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 场景 1：远端 GitLab 建仓途中取消上游 ctx，建仓与首提交仍应完整成功。
+	unit1 := store.Unit{ID: "ctx-mid-cancel", Name: "途中取消单元", Kind: "pbc", Proj: "p-ctx"}
+	if _, err := h.st.Append(t.Context(), unitsLog, store.FactUnitCreated, "PA", unit1); err != nil {
+		t.Fatal(err)
+	}
+	callerCtx1, cancel1 := context.WithCancel(context.WithValue(t.Context(), traceKey{}, "trace-mid-cancel"))
+	defer cancel1()
+	cancelMu.Lock()
+	activeAbort = cancel1
+	cancelMu.Unlock()
+
+	res1, err := h.bff.provisionUnitDefaultGitLab(callerCtx1, unit1, "PA")
+	if err != nil {
+		t.Fatalf("expected provisioning to survive mid-flight caller cancel, got err: %v", err)
+	}
+	if callerCtx1.Err() != context.Canceled {
+		t.Fatalf("expected callerCtx1 to be canceled during test, got %v", callerCtx1.Err())
+	}
+	if res1 == nil || !res1.OK || res1.Repo == nil || res1.Repo.Repo != "i3-products/ctx-mid-cancel" {
+		t.Fatalf("unexpected sync result after mid-flight caller cancel: %+v", res1)
+	}
+
+	// 场景 2：进入 provisionUnitDefaultGitLab 前上游 ctx 已取消，也应完成建仓与首提交。
+	unit2 := store.Unit{ID: "ctx-pre-cancel", Name: "预先取消单元", Kind: "pbc", Proj: "p-ctx"}
+	if _, err := h.st.Append(t.Context(), unitsLog, store.FactUnitCreated, "PA", unit2); err != nil {
+		t.Fatal(err)
+	}
+	callerCtx2, cancel2 := context.WithCancel(context.WithValue(t.Context(), traceKey{}, "trace-pre-cancel"))
+	cancel2()
+
+	res2, err := h.bff.provisionUnitDefaultGitLab(callerCtx2, unit2, "PA")
+	if err != nil {
+		t.Fatalf("expected provisioning to survive already-canceled caller ctx, got err: %v", err)
+	}
+	if res2 == nil || !res2.OK || res2.Repo == nil || res2.Repo.Repo != "i3-products/ctx-pre-cancel" {
+		t.Fatalf("unexpected sync result with pre-canceled caller ctx: %+v", res2)
+	}
+
+	// 验证单元账本与登记表均已落账（不受上游取消影响）。
+	for _, uid := range []string{"ctx-mid-cancel", "ctx-pre-cancel"} {
+		u, err := h.bff.registeredUnit(t.Context(), uid)
+		if err != nil {
+			t.Fatalf("registeredUnit(%s): %v", uid, err)
+		}
+		if u.Repo == nil || u.Repo.Repo != "i3-products/"+uid || !u.Repo.Managed {
+			t.Fatalf("expected persisted managed repo binding for %s, got %+v", uid, u.Repo)
+		}
+		facts, err := h.st.Load(t.Context(), uid)
+		if err != nil {
+			t.Fatalf("load facts(%s): %v", uid, err)
+		}
+		view, err := store.Project(uid, facts)
+		if err != nil {
+			t.Fatalf("project(%s): %v", uid, err)
+		}
+		if view.LastRepoSync == nil || view.LastRepoSync.Repo != "i3-products/"+uid {
+			t.Fatalf("expected persisted FactRepoCommitted for %s, got %+v", uid, view.LastRepoSync)
+		}
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if commitCount != 2 {
+		t.Fatalf("expected 2 initial GitLab commits, got %d", commitCount)
+	}
+	if len(sawCtxErrs) == 0 {
+		t.Fatal("expected GitLab HTTP calls to be observed")
+	}
+	for i, ctxErr := range sawCtxErrs {
+		if ctxErr != nil {
+			t.Fatalf("GitLab request #%d saw canceled/errored context: %v", i, ctxErr)
+		}
+		if !sawDeadlines[i] {
+			t.Fatalf("GitLab request #%d expected independent timeout deadline", i)
+		}
+		if sawTraceValues[i] != "trace-mid-cancel" && sawTraceValues[i] != "trace-pre-cancel" {
+			t.Fatalf("GitLab request #%d lost caller context value: %v", i, sawTraceValues[i])
+		}
+	}
+}
+
+func TestProvisionUnitDefaultGitLabRespectsTimeout(t *testing.T) {
+	release := make(chan struct{})
+	gl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer gl.Close()
+	defer close(release)
+
+	origClient := scmHTTPClient
+	scmHTTPClient = gl.Client()
+	t.Cleanup(func() { scmHTTPClient = origClient })
+
+	origTimeout := unitDefaultGitLabProvisionTimeout
+	unitDefaultGitLabProvisionTimeout = 80 * time.Millisecond
+	t.Cleanup(func() { unitDefaultGitLabProvisionTimeout = origTimeout })
+
+	h := newHarness(t)
+	h.bff.SetDefaultGitLab(&scm.DefaultGitLab{
+		BaseURL:    gl.URL,
+		Group:      "i3-products",
+		Token:      "gl-full-token",
+		Branch:     "main",
+		Visibility: "private",
+	})
+
+	if _, err := h.st.Append(t.Context(), projectsLog, store.FactProjectCreated, "PA", map[string]any{
+		"id": "p-timeout", "name": "超时验证项目",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	unit := store.Unit{ID: "ctx-timeout-svc", Name: "超时单元", Kind: "pbc", Proj: "p-timeout"}
+	if _, err := h.st.Append(t.Context(), unitsLog, store.FactUnitCreated, "PA", unit); err != nil {
+		t.Fatal(err)
+	}
+
+	callerCtx, cancelCaller := context.WithCancel(t.Context())
+	cancelCaller()
+
+	start := time.Now()
+	res, err := h.bff.provisionUnitDefaultGitLab(callerCtx, unit, "PA")
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatalf("expected timeout error from stalled GitLab server, got res=%+v", res)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected context.DeadlineExceeded, got %v", err)
+	}
+	if elapsed > 3*time.Second {
+		t.Fatalf("expected provisioning timeout to fire promptly, took %v", elapsed)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/gitcred"
@@ -491,15 +492,27 @@ func (s *Server) ensureUnitDefaultGitLabRepo(ctx context.Context, unit store.Uni
 	return binding, glProj.Created, nil
 }
 
+// unitDefaultGitLabProvisionTimeout 约束新建单元后默认托管 GitLab 建仓与首提交的总超时时间。
+// 脱离 HTTP 请求取消信号后仍需有界超时，避免远端异常时无限挂起；测试可覆盖此值以验证超时控制。
+var unitDefaultGitLabProvisionTimeout = 60 * time.Second
+
 // provisionUnitDefaultGitLab 在新建 PBC 单元后尽力完成默认 GitLab 建仓与首次同步；失败不阻断单元创建。
+// 单元登记已在账本落库，因此脱离上游 HTTP 请求的取消信号（如浏览器导航/刷新），改用带独立超时的上下文完成
+// 远端建仓、首提交与落账，避免请求中断留下半初始化状态。
 func (s *Server) provisionUnitDefaultGitLab(ctx context.Context, unit store.Unit, actor string) (*unitRepoSyncResult, error) {
 	if s.defaultGitLab == nil || domain.ParseKind(unit.Kind) != domain.KindPBC {
 		return nil, nil
 	}
-	if projectRepo, err := s.projectRepoForProject(ctx, unit.Proj); err == nil && projectRepo != nil {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	provisionCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), unitDefaultGitLabProvisionTimeout)
+	defer cancel()
+
+	if projectRepo, err := s.projectRepoForProject(provisionCtx, unit.Proj); err == nil && projectRepo != nil {
 		return nil, nil
 	}
-	res, err := s.syncUnitRepoInternal(ctx, unit.ID, actor, fmt.Sprintf("初始化交付单元 %s 工程仓库", unit.Name))
+	res, err := s.syncUnitRepoInternal(provisionCtx, unit.ID, actor, fmt.Sprintf("初始化交付单元 %s 工程仓库", unit.Name))
 	if err != nil {
 		slog.Warn("新建单元默认托管 GitLab 建仓/初始化失败（可稍后在界面重试同步）", "unit", unit.ID, "err", err)
 		return nil, err
