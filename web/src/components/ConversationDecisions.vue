@@ -1,39 +1,148 @@
 <script setup>
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { api } from '../api.js';
+import { S } from '../store.js';
 import { decisionChanges, decisionResolutionError } from '../decision.js';
-import DecisionActions from './DecisionActions.vue';
+import { icon } from '../icons.js';
 
-const props = defineProps({ dispatchId: { type: String, required: true } });
+const props = defineProps({
+  dispatchId: { type: String, default: '' },
+  sessionId: { type: String, default: '' },
+  compact: { type: Boolean, default: false },
+});
+
+const emit = defineEmits(['resolved', 'navigate', 'count-change']);
+
+const effectiveDispatchId = computed(() => {
+  if (props.dispatchId) return props.dispatchId;
+  if (props.sessionId) {
+    return props.sessionId.startsWith('super-') ? props.sessionId : 'super-' + props.sessionId;
+  }
+  return '';
+});
+
 const projection = ref(null);
 const decisions = computed(() => (projection.value?.decisions || [])
-  .filter(row => row.level === 'L2')
+  .filter((row) => row.level === 'L2')
   .sort((left, right) => Number(right.blocking) - Number(left.blocking)));
-const unavailable = computed(() => projection.value?.projectInactive
-  ? '项目暂不可用，恢复后才能拍板。' : '当前身份没有拍板动作，只能查看。');
+const pendingCount = computed(() => decisions.value.filter((d) => d.blocking).length);
+const unavailable = computed(() => (projection.value?.projectInactive
+  ? '项目暂不可用，恢复后才能拍板。'
+  : '当前身份没有拍板动作，只能查看。'));
 const readError = ref('');
 const resolving = ref('');
+const resolvingAction = ref('');
 const errors = reactive(Object.create(null));
 const reasons = reactive(Object.create(null));
+const execResults = reactive(Object.create(null));
 let read;
 let poll;
 let closed = false;
 
+const ACTION_KIND_LABELS = {
+  create_item: '新建工作项',
+  create_task: '新建 Backlog 任务',
+  run_item: '触发工作项流水线',
+  trigger_run: '触发流水线执行',
+  tag_unit: '交付单元打 Tag',
+  create_release: '发起项目级发布',
+  release: '发起项目级发布',
+  rollback_release: '回滚发布批次',
+  rollback: '回滚发布批次',
+  save_brd: '更新项目 BRD',
+  update_brd: '更新项目 BRD',
+  save_artifact: '更新交付制品',
+  update_artifact: '更新交付制品',
+  propose_rule: '提交候选规则',
+  activate_rule: '生效项目规则',
+  rollback_rule: '回滚项目规则',
+  sync_issues: '同步仓库 Issues',
+  open_review: '发起代码交付评审',
+};
+
+function actionKindLabel(kind) {
+  if (!kind) return '';
+  return ACTION_KIND_LABELS[kind] || kind;
+}
+
+function parsePayload(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object') return raw;
+  if (typeof raw === 'string') {
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function payloadTargets(decision) {
+  const p = parsePayload(decision?.actionPayload);
+  if (!p || typeof p !== 'object') return [];
+  const fields = [
+    ['项目', p.projectId || p.project],
+    ['单元', p.unitId || p.unit || p.pbc],
+    ['工作项', p.itemId || p.item],
+    ['标题', p.title || p.name],
+    ['制品', p.artifact],
+    ['Tag', p.tag],
+    ['批次', p.releaseId || p.batchId],
+    ['目标', p.target],
+  ];
+  return fields
+    .filter(([, val]) => val !== undefined && val !== null && String(val).trim() !== '')
+    .map(([label, val]) => ({ label, value: String(val) }));
+}
+
+function confirmCopy(decision) {
+  const meta = decision?.meta || {};
+  return meta.confirmText || meta.confirm || meta.summary || meta.description || '';
+}
+
+function resultOf(decision) {
+  if (!decision) return null;
+  return execResults[decision.id]
+    || decision.executionResult
+    || decision.meta?.executionResult
+    || null;
+}
+
+function shortDigest(digest) {
+  if (!digest) return '';
+  const s = String(digest);
+  return s.length > 16 ? s.slice(0, 16) + '…' : s;
+}
+
+watch(
+  () => [pendingCount.value, decisions.value.length],
+  ([pending, total]) => {
+    emit('count-change', { pending, total });
+  },
+  { immediate: true },
+);
+
 async function refresh() {
-  if (closed) return;
+  if (closed || !effectiveDispatchId.value) {
+    projection.value = null;
+    readError.value = '';
+    return;
+  }
+  const targetDispatch = effectiveDispatchId.value;
   read?.abort();
   const request = new AbortController();
   read = request;
   try {
-    const result = await api.sessionDecisions(props.dispatchId, request.signal);
-    if (request.signal.aborted) return;
-    if (result?.dispatchId !== props.dispatchId || !Array.isArray(result.decisions)) {
+    const result = await api.sessionDecisions(targetDispatch, request.signal);
+    if (request.signal.aborted || targetDispatch !== effectiveDispatchId.value) return;
+    if (result?.dispatchId !== targetDispatch || !Array.isArray(result.decisions)) {
       throw new Error('未收到当前会话的拍板列表。');
     }
     projection.value = result;
     readError.value = '';
   } catch (error) {
-    if (request.signal.aborted) return;
+    if (request.signal.aborted || targetDispatch !== effectiveDispatchId.value) return;
     if (error.status === 403 || error.status === 404) projection.value = null;
     readError.value = error.status === 403
       ? '当前身份没有权限查看会话拍板。'
@@ -43,34 +152,69 @@ async function refresh() {
   }
 }
 
-async function resolve(decision, resolution, reason) {
+async function resolve(decision, resolution) {
   if (resolving.value || readError.value || !projection.value?.canResolve || !decision.blocking) return;
   const { id } = decision;
+  const targetDispatch = effectiveDispatchId.value;
+  const rawNote = String(reasons[id] || '').trim();
+  // 后端 domain.DecisionRecord.AcceptResolve 要求非空 reason；允许用户留空备注并自动补齐默认说明。
+  const finalReason = rawNote || (resolution === 'approved'
+    ? (decision.actionKind ? `确认批准执行（${actionKindLabel(decision.actionKind)}）` : '工作台确认批准')
+    : '工作台驳回该拍板请求');
+
   resolving.value = id;
+  resolvingAction.value = resolution;
   delete errors[id];
   try {
-    const receipt = await api.resolveDecision(props.dispatchId, id, { resolution, reason });
-    if (receipt?.dispatchId !== props.dispatchId || receipt.decision?.id !== id ||
+    const receipt = await api.resolveSessionDecision(targetDispatch, id, {
+      resolution,
+      reason: finalReason,
+    });
+    if (receipt?.dispatchId !== targetDispatch || receipt.decision?.id !== id ||
         receipt.decision.state !== 'resolved' || receipt.decision.resolution !== resolution) {
       throw new Error('拍板回执无法核对。');
     }
+    const executionResult = receipt.executionResult
+      || receipt.decision?.executionResult
+      || receipt.decision?.meta?.executionResult
+      || null;
+    if (executionResult) {
+      execResults[id] = executionResult;
+    }
     delete reasons[id];
     decisionChanges?.postMessage(null);
+    emit('resolved', { decision: receipt.decision, executionResult, resolution });
   } catch (error) {
     errors[id] = decisionResolutionError(error);
   } finally {
     // 写响应可能丢失或另一入口已完成拍板，结论统一以重读的服务端投影为准。
     await refresh();
     resolving.value = '';
+    resolvingAction.value = '';
   }
 }
 
+watch(effectiveDispatchId, () => {
+  projection.value = null;
+  readError.value = '';
+  refresh();
+});
+
+// 原生模式收到 SSE 会话/决策通知时立即重拉，不等待 5 秒轮询。
+watch(() => S.sessionTick, () => {
+  if (effectiveDispatchId.value && !resolving.value) refresh();
+});
+
 defineExpose({ refresh });
+
 onMounted(() => {
   refresh();
   decisionChanges?.addEventListener('message', refresh);
-  poll = setInterval(() => { if (!read && !resolving.value) refresh(); }, 5000);
+  poll = setInterval(() => {
+    if (!read && !resolving.value && effectiveDispatchId.value) refresh();
+  }, 5000);
 });
+
 onUnmounted(() => {
   closed = true;
   clearInterval(poll);
@@ -80,37 +224,338 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section v-if="readError || decisions.length" class="session-decisions" aria-labelledby="session-decisions-title">
-    <h3 id="session-decisions-title">会话拍板</h3>
+  <section
+    v-if="readError || decisions.length"
+    class="session-decisions"
+    :class="{ compact }"
+    aria-labelledby="session-decisions-title"
+  >
+    <div class="decisions-head">
+      <h3 id="session-decisions-title">
+        L2 拍板确认
+        <span v-if="pendingCount" class="tag t-warn">{{ pendingCount }} 待处理</span>
+      </h3>
+    </div>
+
     <p v-if="readError" class="small t-warn" role="status">{{ readError }}</p>
-    <ul v-if="decisions.length">
-      <li v-for="decision in decisions" :key="decision.id" :data-decision="decision.id">
-        <div class="row wrap">
+
+    <ul v-if="decisions.length" class="decisions-list">
+      <li
+        v-for="decision in decisions"
+        :key="decision.id"
+        class="decision-card"
+        :class="{ blocking: decision.blocking }"
+        :data-decision="decision.id"
+      >
+        <div class="row wrap decision-title-row">
           <span v-if="decision.blocking" class="tag t-warn">待拍板</span>
-          <span v-else class="tag t-gray">已拍板</span>
-          <strong>{{ decision.question }}</strong>
-          <code class="small muted">{{ decision.id }}</code>
+          <span v-else-if="decision.resolution === 'approved'" class="tag t-ok">已批准</span>
+          <span v-else class="tag t-gray">已驳回</span>
+          <span v-if="decision.actionKind" class="tag t-accent">
+            {{ actionKindLabel(decision.actionKind) }}
+          </span>
+          <code class="small muted decision-id">{{ decision.id }}</code>
         </div>
+
+        <div class="decision-question">{{ decision.question }}</div>
+
+        <!-- 携带 actionKind / actionPayload 的动作目标与确认文案 -->
+        <div
+          v-if="decision.actionKind || payloadTargets(decision).length || confirmCopy(decision)"
+          class="decision-action-box"
+        >
+          <div v-if="confirmCopy(decision)" class="decision-confirm small">
+            {{ confirmCopy(decision) }}
+          </div>
+          <div v-if="payloadTargets(decision).length" class="decision-targets">
+            <span
+              v-for="item in payloadTargets(decision)"
+              :key="item.label + item.value"
+              class="target-chip"
+            >
+              <span class="target-k">{{ item.label }}</span>
+              <span class="target-v">{{ item.value }}</span>
+            </span>
+          </div>
+        </div>
+
+        <!-- 证据引用列表 -->
+        <div v-if="decision.evidence?.length" class="decision-evidence-row">
+          <span
+            v-for="ev in decision.evidence"
+            :key="ev.kind + ':' + ev.id"
+            class="ev-chip mono"
+            :title="ev.digest"
+          >
+            {{ ev.kind }}:{{ ev.id }}
+            <span v-if="ev.digest" class="muted">{{ shortDigest(ev.digest) }}</span>
+          </span>
+        </div>
+
+        <!-- 待拍板动作区：可选备注 + 「批准执行」/「驳回」 -->
         <template v-if="decision.blocking">
-          <DecisionActions v-if="projection.canResolve && !readError" v-model="reasons[decision.id]"
-            :disabled="!!resolving && resolving !== decision.id" :submitting="resolving === decision.id"
-            @resolve="(resolution, reason) => resolve(decision, resolution, reason)" />
-          <p v-else-if="!readError && errors[decision.id] !== unavailable" class="small muted">{{ unavailable }}</p>
+          <form
+            v-if="projection?.canResolve && !readError"
+            class="decision-form"
+            @submit.prevent="resolve(decision, 'approved')"
+          >
+            <input
+              v-model="reasons[decision.id]"
+              class="decision-note"
+              type="text"
+              maxlength="200"
+              autocomplete="off"
+              placeholder="可选备注（留空自动填写默认审批说明）"
+              :disabled="!!resolving"
+              :aria-label="'拍板备注 ' + decision.id"
+            />
+            <div class="decision-btns">
+              <button
+                type="submit"
+                class="btn small primary"
+                data-testid="decision-approve-btn"
+                :disabled="!!resolving"
+              >
+                <span v-if="resolving === decision.id && resolvingAction === 'approved'">执行中…</span>
+                <span v-else>{{ decision.actionKind ? '批准执行' : '批准' }}</span>
+              </button>
+              <button
+                type="button"
+                class="btn small danger"
+                data-testid="decision-reject-btn"
+                :disabled="!!resolving"
+                @click="resolve(decision, 'rejected')"
+              >
+                <span v-if="resolving === decision.id && resolvingAction === 'rejected'">提交中…</span>
+                <span v-else>驳回</span>
+              </button>
+            </div>
+          </form>
+          <p v-else-if="!readError && errors[decision.id] !== unavailable" class="small muted">
+            {{ unavailable }}
+          </p>
         </template>
-        <p v-else class="small" role="status">
-          {{ decision.resolution === 'approved' ? '批准' : '驳回' }} · {{ decision.by }} · {{ decision.reason }}
+
+        <!-- 已拍板结论 -->
+        <p v-else class="small decision-resolved-line" role="status">
+          {{ decision.resolution === 'approved' ? '已批准' : '已驳回' }} · {{ decision.by }} · {{ decision.reason }}
         </p>
-        <p v-if="errors[decision.id]" class="small t-err" role="alert">{{ errors[decision.id] }}</p>
+
+        <!-- 后端返回的自动动作执行结果（executionResult.summary） -->
+        <div
+          v-if="resultOf(decision)"
+          class="decision-exec-result"
+          :class="{ failed: resultOf(decision).ok === false || resultOf(decision).status === 'failed' }"
+          role="status"
+          data-testid="decision-exec-result"
+        >
+          <div class="row wrap" style="gap: 6px">
+            <span v-html="icon(resultOf(decision).ok === false || resultOf(decision).status === 'failed' ? 'alert' : 'check', 12)" />
+            <span class="exec-summary">
+              {{ resultOf(decision).summary || resultOf(decision).error || '动作已执行' }}
+            </span>
+            <button
+              v-if="resultOf(decision).navTarget"
+              type="button"
+              class="btn tiny"
+              style="margin-left: auto"
+              @click="emit('navigate', resultOf(decision).navTarget)"
+            >
+              在工作台查看 →
+            </button>
+          </div>
+        </div>
+
+        <p v-if="errors[decision.id]" class="small t-err decision-err" role="alert">{{ errors[decision.id] }}</p>
       </li>
     </ul>
   </section>
 </template>
 
 <style scoped>
-.session-decisions { padding: 10px 12px; border: 1px solid var(--line-c); border-radius: 10px; overflow-wrap: anywhere; }
-.session-decisions h3 { margin: 0; font-size: 13px; }
-ul { list-style: none; margin: 6px 0 0; padding: 0; max-height: 36dvh; overflow: auto; }
-li { padding: 6px 2px; }
-li + li { border-top: 1px solid var(--line-e); }
-p { margin: 5px 0 0; }
+.session-decisions {
+  padding: 10px 12px;
+  border: 1px solid var(--line-c);
+  border-radius: 10px;
+  background: var(--bg-panel);
+  overflow-wrap: anywhere;
+}
+
+.session-decisions.compact {
+  border-radius: 0;
+  border-left: 0;
+  border-right: 0;
+  border-top: 0;
+  padding: 9px 12px;
+}
+
+.decisions-head h3 {
+  margin: 0;
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--tx-1);
+}
+
+.decisions-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  max-height: 34dvh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.decision-card {
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line-c);
+  background: var(--bg-card);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.decision-card.blocking {
+  border-color: var(--line-warn2);
+  background: var(--bg-warn-soft2);
+}
+
+.decision-title-row {
+  gap: 6px;
+}
+
+.decision-id {
+  margin-left: auto;
+  font-size: 10px;
+}
+
+.decision-question {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--tx-1);
+  line-height: 1.5;
+}
+
+.decision-action-box {
+  background: var(--bg-inset);
+  border: 1px solid var(--line-e);
+  border-radius: 7px;
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.decision-confirm {
+  color: var(--tx-3);
+  line-height: 1.5;
+}
+
+.decision-targets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.target-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--bg-chip);
+  border: 1px solid var(--line-g);
+  font-size: 11px;
+}
+
+.target-k {
+  color: var(--tx-9);
+}
+
+.target-v {
+  color: var(--tx-1);
+  font-weight: 500;
+}
+
+.decision-evidence-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.ev-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--bg-gray);
+  border: 1px solid var(--line-g);
+  color: var(--tx-5);
+}
+
+.decision-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.decision-note {
+  width: 100%;
+  padding: 6px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--line-h);
+  background: var(--bg-editor);
+  color: var(--tx-1);
+  font-size: 12px;
+}
+
+.decision-note:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.decision-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.decision-resolved-line {
+  margin: 0;
+  color: var(--tx-6);
+}
+
+.decision-exec-result {
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--line-ok3);
+  background: var(--bg-ok-soft3);
+  color: var(--ok-tx);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.decision-exec-result.failed {
+  border-color: var(--line-err3);
+  background: var(--bg-err-soft3);
+  color: var(--err-2);
+}
+
+.exec-summary {
+  flex: 1;
+  min-width: 0;
+}
+
+.decision-err {
+  margin: 0;
+  padding: 4px 7px;
+  border-radius: 5px;
+}
 </style>

@@ -73,6 +73,19 @@ const backlogConfirmURL = (project, unit, generation) =>
   backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(generation) + '/confirmation';
 const postJSON = body => ({ method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) });
 const sessionURL = id => '/api/sessions/' + encodeURIComponent(id);
+const sessionDispatchId = id => {
+  const s = String(id || '').trim();
+  return s.startsWith('super-') ? s : 'super-' + s;
+};
+const sanitizePageContext = ctx => {
+  if (!ctx || typeof ctx !== 'object') return undefined;
+  const out = {};
+  for (const key of ['view', 'projectId', 'unitId', 'itemId', 'artifact', 'url']) {
+    const val = typeof ctx[key] === 'string' ? ctx[key].trim() : '';
+    if (val) out[key] = val;
+  }
+  return Object.keys(out).length ? out : undefined;
+};
 const goalsURL = project => '/api/projects/' + encodeURIComponent(project) + '/goals';
 const specDeliveryURL = (id, pbc) => '/api/items/' + encodeURIComponent(id) + '/spec-delivery' + q(pbc);
 const prototypeImportURL = (pbc, seq) => '/api/prototype-imports/' + encodeURIComponent(seq) + q(pbc);
@@ -82,8 +95,26 @@ export const api = {
   health: () => request('/api/health'),
   configRuntimes: (signal) => request('/api/config/runtimes', { signal, cache: 'no-store' }),
 
-  // 同源请求沿用服务端会话，可信身份由网关注入。
-  createSession: () => request('/api/sessions', postJSON({})),
+  // Super Agent 会话与拍板接口（原生工作台与外部网关共用，保留旧签名兼容 ConversationWorkspace）。
+  listSessions: (projectId, limit, signal) => {
+    const query = new URLSearchParams();
+    if (projectId) query.set('project', String(projectId));
+    if (Number.isInteger(limit) && limit > 0) query.set('limit', String(limit));
+    const qs = query.toString();
+    return request('/api/sessions' + (qs ? '?' + qs : ''), { signal, cache: 'no-store' });
+  },
+  createProjectGoal: (projectId, title, summary) => {
+    // 后端 decodeAgentSessionBody 启用 DisallowUnknownFields，只发送契约内的 title 字段。
+    const resolvedTitle = String(title || summary || '').trim().slice(0, 120);
+    const body = resolvedTitle ? { title: resolvedTitle } : {};
+    return request(goalsURL(projectId), postJSON(body));
+  },
+  createSession: (projectId, title) => {
+    const body = {};
+    if (projectId) body.projectId = String(projectId).trim();
+    if (title) body.title = String(title).trim().slice(0, 120);
+    return request('/api/sessions', postJSON(body));
+  },
   createSessionGoal: (project, requestId) =>
     request(goalsURL(project), postJSON({ requestId })),
   projectGoals: (project, session, signal) => request(goalsURL(project) +
@@ -92,23 +123,45 @@ export const api = {
     request(goalsURL(project) + '/' + encodeURIComponent(session) + '/backlog', postJSON(inputs)),
   session: (id, project) => request(sessionURL(id) + (project ? '?' + new URLSearchParams({ project }) : ''),
     { cache: 'no-store' }),
+  getSession: (sessionId, project) => request(sessionURL(sessionId) + (project ? '?' + new URLSearchParams({ project }) : ''),
+    { cache: 'no-store' }),
   sessionTurns: id => request(sessionURL(id) + '/turns', { cache: 'no-store' }),
   sendSessionTurn: (id, turn) => request(sessionURL(id) + '/turns', postJSON(turn)),
   sessionEvents: (id, after, signal) => request(sessionURL(id) + '/events' +
     (after ? '?' + new URLSearchParams({ after }) : ''), { cache: 'no-store', signal }),
-  sendSessionMessage: (dispatch, message) =>
-    request('/api/dispatches/' + encodeURIComponent(dispatch) + '/messages', postJSON(message)),
+  getSessionEvents: (sessionId, after, signal) => request(sessionURL(sessionId) + '/events' +
+    (after ? '?' + new URLSearchParams({ after }) : ''), { cache: 'no-store', signal }),
+  sendSessionMessage: (idOrDispatch, textOrMessage, pageContext) => {
+    if (textOrMessage && typeof textOrMessage === 'object') {
+      // 兼容既有调用：sendSessionMessage(dispatchId, { messageId, text, mode, expectedTurnId, pageContext })
+      const path = String(idOrDispatch || '').startsWith('super-')
+        ? '/api/dispatches/' + encodeURIComponent(idOrDispatch) + '/messages'
+        : sessionURL(idOrDispatch) + '/messages';
+      return request(path, postJSON(textOrMessage));
+    }
+    const payload = { text: String(textOrMessage || '') };
+    const cleaned = sanitizePageContext(pageContext);
+    if (cleaned) payload.pageContext = cleaned;
+    return request(sessionURL(idOrDispatch) + '/messages', postJSON(payload));
+  },
+  cancelSession: (sessionId) => request(sessionURL(sessionId) + '/cancel', postJSON({})),
 
-  // 拍板（ISS-10 / ISS-11）。resolve 与列表都带签名会话；列表按分级分成两份待办。
+  // 拍板（ISS-10 / ISS-11）。后端路由挂在 /api/dispatches/{dispatchId}/decisions，
+  // sessionId 自动映射为 super-{sessionId}，同时保留 dispatch 原调用签名。
   decisionTodos: (signal) => request('/api/decisions', { signal, cache: 'no-store' }),
   itemDecisions: (signal) => request('/api/item-decisions', { signal, cache: 'no-store' }),
   itemAssist: (id, body, pbc) =>
     request('/api/items/' + encodeURIComponent(id) + '/assist' + q(pbc), postJSON(body)),
   sessionDecisions: (dispatch, signal) =>
-    request('/api/dispatches/' + encodeURIComponent(dispatch) + '/decisions', { signal, cache: 'no-store' }),
+    request('/api/dispatches/' + encodeURIComponent(sessionDispatchId(dispatch)) + '/decisions', { signal, cache: 'no-store' }),
+  listSessionDecisions: (sessionId, signal) =>
+    request('/api/dispatches/' + encodeURIComponent(sessionDispatchId(sessionId)) + '/decisions', { signal, cache: 'no-store' }),
   resolveDecision: (dispatch, decisionID, body) =>
-    request('/api/dispatches/' + encodeURIComponent(dispatch) + '/decisions/' +
+    request('/api/dispatches/' + encodeURIComponent(sessionDispatchId(dispatch)) + '/decisions/' +
       encodeURIComponent(decisionID) + '/resolve', postJSON(body)),
+  resolveSessionDecision: (sessionId, decisionId, payload) =>
+    request('/api/dispatches/' + encodeURIComponent(sessionDispatchId(sessionId)) + '/decisions/' +
+      encodeURIComponent(decisionId) + '/resolve', postJSON(payload)),
 
   // 读
   state: (pbc, signal) => request(stateURL(pbc), { signal }),
@@ -442,8 +495,8 @@ export const api = {
         (v ? '&v=' + encodeURIComponent(v) : ''),
     ),
 
-  // SSE：只通知「有变化了」，不携带账本内容。
-  stream(pbc, onChange) {
+  // SSE：只通知「有变化了」，不携带账本内容。原生 Super Agent 会话变更经同通道广播元数据。
+  stream(pbc, onChange, onEvent) {
     const es = new EventSource('/api/timeline/stream' + q(pbc));
     let timer = null;
     let disconnected = false;
@@ -451,7 +504,16 @@ export const api = {
       clearTimeout(timer);
       timer = setTimeout(onChange, 120);
     }
-    es.addEventListener('change', scheduleRefresh);
+    es.addEventListener('change', (ev) => {
+      if (typeof onEvent === 'function' && ev && ev.data) {
+        try {
+          onEvent(JSON.parse(ev.data));
+        } catch {
+          /* 忽略非 JSON 帧 */
+        }
+      }
+      scheduleRefresh();
+    });
     es.addEventListener('error', () => { disconnected = true; });
     es.addEventListener('open', () => {
       // SSE 不补发失联期间的变化。重连后从服务端重新读取状态。

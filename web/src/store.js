@@ -85,6 +85,16 @@ export const S = reactive({
   traceError: '',
   // 全宽轨迹页选中的过滤类别（提交/构建/测试/验收/缺陷/发布）。空 = 全亮。
   traceFilters: [],
+
+  // Super Agent 全局协作抽屉与深度路由辅助状态（#IL26GV，纯前端视图态，不进账本）。
+  workersFocus: '',
+  agentDrawerOpen: false,
+  agentSessionId: '',
+  agentRunning: false,
+  agentPendingDecisions: 0,
+  agentDraftPrompt: '',
+  sessionTick: 0,
+  lastSessionEvent: null,
 });
 
 let seq = 0;
@@ -369,8 +379,13 @@ export function refresh() {
 }
 
 export function connect() {
-  // SSE 是按账本推的；空项目也要能收到「项目/BRD 变了」的通知。
-  return api.stream(S.pbcId || 'units', refresh);
+  // SSE 是按账本推的；空项目也要能收到「项目/BRD 变了」与原生会话变更通知。
+  return api.stream(S.pbcId || 'units', refresh, (msg) => {
+    if (msg && msg.pbc === 'sessions') {
+      S.lastSessionEvent = { type: msg.type || '', data: msg.data || {}, at: Date.now() };
+      S.sessionTick++;
+    }
+  });
 }
 
 // 侧栏计数和工作台使用同一份待办，账本中的历史等待记录只供查看。
@@ -419,4 +434,236 @@ export function unitById(id) {
 
 export function agentById(id) {
   return S.agents.find((a) => a.id === id) || null;
+}
+
+// ---------- 深度路由与 Super Agent 页面-对话双向联动（#IL26GV） ----------
+const VIEW_ALIAS_MAP = {
+  dashboard: 'home',
+  home: 'home',
+  project: 'projects',
+  projects: 'projects',
+  brd: 'brd',
+  unit: 'plan',
+  plan: 'plan',
+  proto: 'proto',
+  build: 'build',
+  verify: 'verify',
+  release: 'orch',
+  orch: 'orch',
+  item: 'item',
+  agents: 'workers',
+  workers: 'workers',
+  rules: 'workers',
+  agent: 'agent',
+  metrics: 'deliveryMetrics',
+  deliverymetrics: 'deliveryMetrics',
+  audit: 'backlogAudit',
+  backlogaudit: 'backlogAudit',
+  notify: 'notify',
+  tech: 'tech',
+  trace: 'trace',
+  config: 'config',
+};
+
+const URL_VIEW_MAP = {
+  home: 'dashboard',
+  projects: 'project',
+  brd: 'brd',
+  plan: 'plan',
+  proto: 'proto',
+  build: 'build',
+  verify: 'verify',
+  orch: 'release',
+  item: 'item',
+  workers: 'agents',
+  agent: 'agent',
+  deliveryMetrics: 'metrics',
+  backlogAudit: 'audit',
+  notify: 'notify',
+  tech: 'tech',
+  trace: 'trace',
+  config: 'config',
+};
+
+export const VIEW_LABELS = {
+  home: '工作台',
+  projects: '项目管理',
+  brd: '项目 BRD',
+  plan: '方案',
+  proto: '原型',
+  build: '构建',
+  verify: '验证',
+  orch: '发布编排',
+  item: '工作项',
+  workers: 'Agent 工厂',
+  rules: '规则库',
+  agent: 'Agent 编排',
+  deliveryMetrics: '交付指标',
+  backlogAudit: '执行审计',
+  notify: '通知中心',
+  tech: '技术架构',
+  trace: '执行轨迹',
+  config: '配置',
+};
+
+const VALID_ARTIFACTS = new Set(['prd', 'ad', 'at', 'backlog']);
+
+export function normalizeViewParam(raw) {
+  const key = String(raw || '').trim();
+  if (!key) return { view: '', workersFocus: '' };
+  const lowered = key.toLowerCase();
+  const mapped = VIEW_ALIAS_MAP[lowered] || VIEW_ALIAS_MAP[key] || '';
+  if (!mapped) return { view: '', workersFocus: '' };
+  return { view: mapped, workersFocus: lowered === 'rules' ? 'rules' : '' };
+}
+
+export function serializeViewParam(view, workersFocus) {
+  if (view === 'workers' && workersFocus === 'rules') return 'rules';
+  return URL_VIEW_MAP[view] || view || 'dashboard';
+}
+
+export function openSuperAgent(opts = {}) {
+  if (opts.sessionId) S.agentSessionId = String(opts.sessionId);
+  if (opts.prompt) S.agentDraftPrompt = String(opts.prompt);
+  S.agentDrawerOpen = opts.open !== false;
+}
+
+export function buildPageContext() {
+  const viewParam = serializeViewParam(S.view, S.workersFocus);
+  const ctx = { view: viewParam };
+  if (S.projId) ctx.projectId = S.projId;
+  if (S.pbcId && !['home', 'workers', 'notify', 'tech', 'config', 'deliveryMetrics', 'backlogAudit'].includes(S.view)) {
+    ctx.unitId = S.pbcId;
+  } else if (S.pbcId && ['projects', 'brd', 'orch'].includes(S.view)) {
+    ctx.unitId = S.pbcId;
+  }
+  if (S.view === 'item' && S.itemId) ctx.itemId = S.itemId;
+  if (S.view === 'plan' && S.planTab !== 'history' && S.editArt) {
+    ctx.artifact = S.editArt;
+  } else if (S.view === 'brd') {
+    ctx.artifact = 'brd';
+  }
+  if (typeof window !== 'undefined' && window.location) {
+    ctx.url = window.location.pathname + window.location.search;
+  }
+  return ctx;
+}
+
+export function buildConversationURL(overrides = {}) {
+  const query = new URLSearchParams();
+  query.set('view', overrides.view || 'chat');
+  const project = overrides.project !== undefined ? overrides.project : S.projId;
+  const unit = overrides.unit !== undefined ? overrides.unit : S.pbcId;
+  const item = overrides.item !== undefined ? overrides.item : (S.view === 'item' ? S.itemId : '');
+  const session = overrides.session !== undefined ? overrides.session : S.agentSessionId;
+  if (project) query.set('project', String(project));
+  if (unit) query.set('unit', String(unit));
+  if (item) query.set('item', String(item));
+  if (session) query.set('session', String(session));
+  return '/conversation?' + query.toString();
+}
+
+function parseNavHref(href) {
+  if (!href || typeof href !== 'string') return {};
+  try {
+    const base = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
+    const parsed = new URL(href, base);
+    const sp = parsed.searchParams;
+    return {
+      view: sp.get('view') || '',
+      projectId: sp.get('project') || sp.get('itemProject') || '',
+      unitId: sp.get('unit') || sp.get('itemUnit') || sp.get('pbc') || '',
+      itemId: sp.get('item') || '',
+      artifact: sp.get('artifact') || '',
+      sessionId: sp.get('session') || '',
+    };
+  } catch {
+    return {};
+  }
+}
+
+export function navigateWorkbench(rawTarget, options = {}) {
+  if (!rawTarget || typeof rawTarget !== 'object') return false;
+  const fromHref = parseNavHref(rawTarget.href);
+  const projectId = String(rawTarget.projectId || rawTarget.project || fromHref.projectId || '').trim();
+  let unitId = String(rawTarget.unitId || rawTarget.unit || rawTarget.pbc || fromHref.unitId || '').trim();
+  const itemId = String(rawTarget.itemId || rawTarget.item || fromHref.itemId || '').trim();
+  const artifact = String(rawTarget.artifact || fromHref.artifact || '').trim().toLowerCase();
+  const rawView = String(rawTarget.view || fromHref.view || '').trim();
+  const sessionId = String(rawTarget.sessionId || rawTarget.session || fromHref.sessionId || '').trim();
+
+  if (sessionId) S.agentSessionId = sessionId;
+
+  // 1. 解析项目与工作空间
+  if (projectId) {
+    const proj = S.projects.find((p) => p.id === projectId);
+    if (proj) {
+      S.projId = proj.id;
+      S.wsId = proj.ws || '';
+    } else if (!S.projects.length) {
+      S.projId = projectId;
+    }
+  }
+
+  // 2. 若仅给了 itemId，尝试从 inbox 反查所属单元
+  if (!unitId && itemId) {
+    const found = (S.inbox || []).find((it) => it.id === itemId && (!S.projId || unitById(it.pbc)?.proj === S.projId))
+      || (S.inbox || []).find((it) => it.id === itemId);
+    if (found?.pbc) unitId = found.pbc;
+  }
+
+  // 3. 解析交付单元并反向对齐项目
+  if (unitId) {
+    const u = S.units.find((x) => x.id === unitId);
+    if (u) {
+      S.pbcId = u.id;
+      if (u.proj) {
+        S.projId = u.proj;
+        const proj = S.projects.find((p) => p.id === u.proj);
+        if (proj) S.wsId = proj.ws || '';
+      }
+      if (u.head) S.selCommit = u.head;
+    } else if (!S.units.length) {
+      S.pbcId = unitId;
+    }
+  } else if (projectId) {
+    const mine = unitsOfProject(S.projId);
+    if (!mine.some((u) => u.id === S.pbcId)) {
+      S.pbcId = mine.length ? mine[0].id : '';
+    }
+  }
+
+  // 4. 工作项与制品定位
+  if (itemId) S.itemId = itemId;
+  if (artifact && VALID_ARTIFACTS.has(artifact)) {
+    S.editArt = artifact;
+    S.planTab = 'edit';
+  }
+
+  // 5. 视图切换（含别名与智能默认）
+  const normalized = normalizeViewParam(rawView);
+  let targetView = normalized.view;
+  if (!targetView) {
+    if (itemId) targetView = 'item';
+    else if (artifact === 'brd') targetView = 'brd';
+    else if (artifact && VALID_ARTIFACTS.has(artifact)) targetView = 'plan';
+    else if (unitId) targetView = 'plan';
+    else if (projectId) targetView = 'projects';
+  }
+
+  if (targetView) {
+    S.workersFocus = normalized.workersFocus;
+    S.view = targetView;
+  }
+
+  if (normalized.workersFocus === 'rules' && typeof document !== 'undefined') {
+    setTimeout(() => {
+      document.querySelector('[data-rules-card]')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 120);
+  }
+
+  if (!options.skipRefresh) {
+    refresh();
+  }
+  return true;
 }

@@ -4,7 +4,7 @@ import PageHeader from '../components/PageHeader.vue';
 import SpecDeliveryPanel from '../components/SpecDeliveryPanel.vue';
 import ItemIssueSource from '../components/ItemIssueSource.vue';
 import ItemAssistDrawer from '../components/ItemAssistDrawer.vue';
-import { S, refresh, toast, unitById } from '../store.js';
+import { S, refresh, toast, unitById, openSuperAgent, buildConversationURL } from '../store.js';
 import { api } from '../api.js';
 import { WORKER_NAME, isWaitingForTag } from '../derive.js';
 import { icon } from '../icons.js';
@@ -1021,6 +1021,35 @@ function factDetail(f) {
       return '';
   }
 }
+
+const itemConversationHref = computed(() => {
+  if (scopedDetail.value?.conversationHref) return scopedDetail.value.conversationHref;
+  if (!item.value) return '';
+  return buildConversationURL({
+    view: 'chat',
+    project: S.projId,
+    unit: item.value.pbc,
+    item: item.value.id,
+  });
+});
+
+function openItemSuperAgent() {
+  if (!item.value) return;
+  let linkedSession = '';
+  const href = scopedDetail.value?.conversationHref || '';
+  if (href) {
+    try {
+      const parsed = new URL(href, window.location.origin);
+      linkedSession = parsed.searchParams.get('session') || '';
+    } catch {
+      /* 忽略非法链接 */
+    }
+  }
+  S.pbcId = item.value.pbc;
+  S.itemId = item.value.id;
+  S.view = 'item';
+  openSuperAgent({ sessionId: linkedSession || S.agentSessionId, open: true });
+}
 </script>
 
 <template>
@@ -1032,11 +1061,23 @@ function factDetail(f) {
       v-if="item"
       type="button"
       class="btn small"
+      :class="{ primary: S.agentDrawerOpen }"
+      data-testid="open-item-super-agent"
+      title="打开全局 Super Agent 协作抽屉，自动携带当前工作项上下文"
+      @click="openItemSuperAgent"
+    >
+      ✨ Super Agent 协作
+    </button>
+    <button
+      v-if="item"
+      type="button"
+      class="btn small"
       :class="{ primary: assistOpen }"
       data-testid="toggle-item-assist"
+      title="打开工作项内辅助记录与协作面板"
       @click="assistOpen = !assistOpen"
     >
-      协作对话<span v-if="notes.length" class="tag t-gray" style="margin-left: 4px; font-size: 9px">{{ notes.length }}</span>
+      项内协作<span v-if="notes.length" class="tag t-gray" style="margin-left: 4px; font-size: 9px">{{ notes.length }}</span>
     </button>
     <button class="btn small" @click="S.view = 'projects'"><span v-html="icon('list', 12)" /> 回到需求池</button>
   </PageHeader>
@@ -1105,6 +1146,13 @@ function factDetail(f) {
             <button
               type="button"
               class="btn small"
+              :class="{ ok: S.agentDrawerOpen }"
+              title="在右侧 Super Agent 抽屉中结合当前工作项上下文协作"
+              @click="openItemSuperAgent"
+            >✨ Super Agent</button>
+            <button
+              type="button"
+              class="btn small"
               :class="{ ok: assistOpen }"
               @click="assistOpen = !assistOpen"
             >协作抽屉<template v-if="notes.length"> ({{ notes.length }})</template></button>
@@ -1120,7 +1168,7 @@ function factDetail(f) {
               <span v-html="icon('git', 11)" />
               <span>GitLab specs/{{ item.id }} ↗</span>
             </a>
-            <a v-if="scopedDetail?.conversationHref" class="btn small ghost" :href="scopedDetail.conversationHref">对话台</a>
+            <a v-if="itemConversationHref" class="btn small ghost" :href="itemConversationHref">对话台</a>
           </div>
         </div>
 

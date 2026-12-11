@@ -1,9 +1,20 @@
 <script setup>
-import { onMounted, onUnmounted, computed, watch } from 'vue';
-import { S, refresh, connect, setSessionRole, toast } from './store.js';
+import { onMounted, onUnmounted, computed, ref, watch } from 'vue';
+import { api } from './api.js';
+import {
+  S,
+  refresh,
+  connect,
+  setSessionRole,
+  toast,
+  buildConversationURL,
+  navigateWorkbench,
+  serializeViewParam,
+} from './store.js';
 import { icon } from './icons.js';
 import SideBar from './components/Sidebar.vue';
 import RightPane from './components/RightPane.vue';
+import SuperAgentDrawer from './components/SuperAgentDrawer.vue';
 import HomeView from './views/HomeView.vue';
 import ProjectsView from './views/ProjectsView.vue';
 import PlanView from './views/PlanView.vue';
@@ -46,15 +57,16 @@ const VIEWS = {
 };
 
 const current = computed(() => VIEWS[S.view] || ProjectsView);
-const conversationURL = computed(() => S.projId
-  ? '/conversation?' + new URLSearchParams({ project: S.projId })
-  : '/conversation');
+const conversationURL = computed(() => buildConversationURL());
+
 const backlogParams = ['backlogProject', 'backlogUnit', 'backlogGeneration', 'backlogRun'];
-const params = new URLSearchParams(window.location.search);
-const backlogTarget = backlogParams.some(key => params.has(key)) ? backlogParams.map(key => params.get(key) || '') : null;
-const itemTarget = ['itemProject', 'itemUnit', 'item'].map(key => params.get(key));
+const initialParams = new URLSearchParams(window.location.search);
+const backlogTarget = backlogParams.some((key) => initialParams.has(key))
+  ? backlogParams.map((key) => initialParams.get(key) || '')
+  : null;
 if (backlogTarget) S.view = 'backlog-verification';
 const focusedBacklog = computed(() => S.view === 'backlog-verification' && !!backlogTarget);
+const hydrated = ref(false);
 
 watch(focusedBacklog, (focused, wasFocused) => {
   if (focused || !wasFocused) return;
@@ -79,6 +91,96 @@ function grayModule(name) {
   toast(name + '模块：规划中（本演示只做「构建」）', 'warn');
 }
 
+function toggleSuperAgent() {
+  const next = !S.agentDrawerOpen;
+  S.agentDrawerOpen = next;
+  // 中等宽度屏幕下展开 Super Agent 抽屉时自动收起辅助右栏，为左侧工作台留足阅读空间。
+  if (next && S.rpOpen && typeof window !== 'undefined' && window.innerWidth < 1560) {
+    S.rpOpen = false;
+  }
+}
+
+function handleGlobalKeydown(ev) {
+  if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && ev.key.toLowerCase() === 'k') {
+    ev.preventDefault();
+    toggleSuperAgent();
+  }
+}
+
+function applyRouteFromParams(params) {
+  if (backlogTarget) return;
+  const legacyProject = params.get('itemProject') || '';
+  const legacyUnit = params.get('itemUnit') || '';
+  const view = params.get('view') || '';
+  const projectId = params.get('project') || legacyProject;
+  const unitId = params.get('unit') || legacyUnit;
+  const itemId = params.get('item') || '';
+  const artifact = params.get('artifact') || '';
+  const sessionId = params.get('session') || '';
+  const agentParam = (params.get('agent') || '').toLowerCase();
+
+  if (view || projectId || unitId || itemId || artifact) {
+    navigateWorkbench(
+      { view, projectId, unitId, itemId, artifact, sessionId },
+      { skipRefresh: true },
+    );
+  }
+  if (sessionId) {
+    S.agentSessionId = sessionId;
+    S.agentDrawerOpen = true;
+  } else if (agentParam === 'open' || agentParam === '1' || agentParam === 'true') {
+    S.agentDrawerOpen = true;
+  }
+}
+
+function syncBrowserURL() {
+  if (!hydrated.value || focusedBacklog.value) return;
+  const url = new URL(window.location.href);
+  const sp = url.searchParams;
+
+  const setOrDel = (key, val) => {
+    if (val) sp.set(key, String(val));
+    else sp.delete(key);
+  };
+
+  setOrDel('view', serializeViewParam(S.view, S.workersFocus));
+  setOrDel('project', S.projId);
+  setOrDel('unit', S.pbcId);
+  setOrDel('item', S.view === 'item' ? S.itemId : '');
+  const activeArtifact = S.view === 'plan' && S.planTab !== 'history'
+    ? S.editArt
+    : (S.view === 'brd' ? 'brd' : '');
+  setOrDel('artifact', activeArtifact);
+  setOrDel('session', S.agentSessionId);
+  setOrDel('agent', S.agentDrawerOpen ? 'open' : '');
+  sp.delete('itemProject');
+  sp.delete('itemUnit');
+
+  const nextHref = url.toString();
+  if (nextHref !== window.location.href) {
+    window.history.replaceState(window.history.state, '', nextHref);
+  }
+}
+
+function onPopState() {
+  applyRouteFromParams(new URLSearchParams(window.location.search));
+}
+
+async function refreshAgentBadge() {
+  if (!S.roleSigned) return;
+  try {
+    const res = await api.decisionTodos();
+    if (res?.reading === 'read' && Array.isArray(res.waiting)) {
+      const scoped = S.projId
+        ? res.waiting.filter((d) => !d.projectId || d.projectId === S.projId)
+        : res.waiting;
+      S.agentPendingDecisions = scoped.length;
+    }
+  } catch {
+    /* 静默降级：徽标读取失败不打断主工作台 */
+  }
+}
+
 // 切换交付单元必须重拉投影：每个单元的 kind / versions / gates 都不同，
 // 只改 pbcId 不刷新的话，页面会拿着上一个单元的账本渲染——那就是第二份真相。
 watch(
@@ -88,16 +190,41 @@ watch(
   },
 );
 
+// 离开 Agent 工厂时重置 rules 子聚焦，避免下次从侧栏点进工厂误留在 rules。
+watch(() => S.view, (v) => {
+  if (v !== 'workers' && S.workersFocus) S.workersFocus = '';
+});
+
 // v2.7：空项目没有当前单元。凡是「必须先有交付单元」的视图，
 // 直接回项目页——不让它渲染空白再报错（原型 §五 的容错）。
 const STAGE_VIEWS = ['plan', 'proto', 'build', 'verify', 'agent', 'item'];
 watch(
-  () => [S.view, S.pbcId],
+  () => [S.view, S.pbcId, hydrated.value],
   () => {
+    if (!hydrated.value) return;
     if (!S.pbcId && STAGE_VIEWS.includes(S.view)) S.view = 'projects';
   },
   { immediate: true },
 );
+
+watch(
+  () => [
+    S.view,
+    S.projId,
+    S.pbcId,
+    S.itemId,
+    S.editArt,
+    S.planTab,
+    S.workersFocus,
+    S.agentSessionId,
+    S.agentDrawerOpen,
+  ],
+  syncBrowserURL,
+);
+
+watch(() => [S.sessionTick, S.projId, S.roleSigned], () => {
+  if (!S.agentDrawerOpen) refreshAgentBadge();
+});
 
 let closeStream = null;
 onMounted(async () => {
@@ -107,19 +234,26 @@ onMounted(async () => {
   } catch {
     /* 忽略 */
   }
+  window.addEventListener('keydown', handleGlobalKeydown);
+  window.addEventListener('popstate', onPopState);
   closeStream = connect();
   await refresh();
-  const [projectId, unitId, itemId] = itemTarget;
-  const project = S.projects.find(p => p.id === projectId);
-  if (!backlogTarget && project && itemId && S.units.some(u => u.id === unitId && u.proj === projectId)) {
-    S.projId = projectId;
-    S.wsId = project.ws || '';
-    S.pbcId = unitId;
-    S.itemId = itemId;
-    S.view = 'item';
+  const prevPbc = S.pbcId;
+  applyRouteFromParams(initialParams);
+  hydrated.value = true;
+  if (!S.pbcId && STAGE_VIEWS.includes(S.view)) S.view = 'projects';
+  syncBrowserURL();
+  if (S.pbcId && S.pbcId !== prevPbc) {
+    await refresh();
   }
+  refreshAgentBadge();
 });
-onUnmounted(() => closeStream && closeStream());
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', handleGlobalKeydown);
+  window.removeEventListener('popstate', onPopState);
+  if (closeStream) closeStream();
+});
 </script>
 
 <template>
@@ -135,7 +269,25 @@ onUnmounted(() => closeStream && closeStream());
       <button class="mod lock" @click="grayModule('配置')">配置</button>
     </nav>
     <div class="spacer"></div>
-    <!-- 对话台是这一页的主行动；「隐藏右栏」是同栏的辅助开关，保持 ghost，两者靠底色与字重分层。 -->
+    <!-- 全局可折叠 Super Agent 协作抽屉常驻入口 -->
+    <button
+      type="button"
+      class="btn small super-agent-btn"
+      :class="{ on: S.agentDrawerOpen }"
+      data-testid="toggle-super-agent"
+      title="展开/收起 Super Agent 协作抽屉（Cmd/Ctrl + K）"
+      @click="toggleSuperAgent"
+    >
+      <span aria-hidden="true">✨</span>
+      <span>Super Agent</span>
+      <span v-if="S.agentRunning" class="sa-btn-dot" title="Super Agent 运行中" aria-label="运行中" />
+      <span
+        v-else-if="S.agentPendingDecisions > 0"
+        class="sa-btn-badge"
+        :title="S.agentPendingDecisions + ' 条待拍板请求'"
+      >{{ S.agentPendingDecisions }}</span>
+    </button>
+    <!-- 对话台全屏入口，保留当前项目/单元/工作项/会话上下文 -->
     <a class="btn primary small conversation-link" :href="conversationURL">打开对话工作台</a>
     <button v-if="!focusedBacklog" class="btn ghost small" @click="S.rpOpen = !S.rpOpen">
       <span>{{ S.rpOpen ? '隐藏右栏' : '显示右栏' }}</span>
@@ -150,7 +302,7 @@ onUnmounted(() => closeStream && closeStream());
         :disabled="!S.roleSigned"
         @click="setRole(id)"
       >{{ id }}</button>
-      <button class="rolebtn x" @click="S.view = 'workers'">
+      <button class="rolebtn x" @click="S.workersFocus = ''; S.view = 'workers'">
         <span v-html="icon('robot', 12)" /> Agent 工厂 {{ S.agents.filter((a) => a.product).length }}
       </button>
     </div>
@@ -169,6 +321,7 @@ onUnmounted(() => closeStream && closeStream());
       <component v-else :is="current" />
     </main>
     <RightPane v-if="!focusedBacklog" v-show="S.rpOpen" />
+    <SuperAgentDrawer />
   </div>
 
   <AddProjectModal />
@@ -182,7 +335,53 @@ onUnmounted(() => closeStream && closeStream());
 .conversation-link{ text-decoration:none }
 /* 主行动按钮的悬停交给 .btn.primary 自己的提亮：这里再改字色会把橙底压成白字。 */
 .conversation-link:hover{ filter:brightness(1.08) }
-/* 这里曾经为白字把入口底色压深到 --accent-tx2/--accent-tx3；现在 .btn.primary 统一用
-   深墨字 #1a1207，深底反而只有 3.46 / 2.55:1。回到全局橙底渐变后与其它主按钮一致：
-   浅色 5.34 → 4.83:1。 */
+
+.super-agent-btn {
+  border-color: var(--line-accent);
+  background: var(--bg-accent-soft);
+  color: var(--accent-tx2);
+  font-weight: 600;
+  gap: 5px;
+}
+
+.super-agent-btn:hover {
+  border-color: var(--accent);
+  background: var(--bg-accent-soft2);
+  color: var(--accent-tx);
+}
+
+.super-agent-btn.on {
+  border-color: var(--accent);
+  background: var(--bg-accent-soft2);
+  color: var(--accent-tx);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.sa-btn-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: sa-topbar-pulse 1.3s ease-in-out infinite;
+}
+
+.sa-btn-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--accent-deep);
+  color: var(--bg-0);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+@keyframes sa-topbar-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.8); }
+}
 </style>
