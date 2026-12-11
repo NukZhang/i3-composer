@@ -1,6 +1,7 @@
 package bff
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/ed25519"
@@ -13,6 +14,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
@@ -23,6 +26,7 @@ import (
 	"github.com/zhangkun/i3-composer/internal/deployer"
 	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/pipeline"
+	"github.com/zhangkun/i3-composer/internal/specgen"
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
@@ -721,4 +725,458 @@ func TestSSHSITGoCrossArchAndSameArchDeploy(t *testing.T) {
 			t.Fatal("Deploy must not be invoked when cross-arch source reconstruction fails")
 		}
 	})
+}
+
+func makeZipBytes(t *testing.T, entries map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, body := range entries {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestClassifySSHSITArtifactKind(t *testing.T) {
+	nodePlan := domain.NodeExecutionPlan()
+	nodeZip := makeZipBytes(t, map[string]string{
+		"package.json": `{"type":"module"}`,
+		"src/main.js":  `console.error("listen=0.0.0.0:8080");`,
+	})
+	springBootJar := makeZipBytes(t, map[string]string{
+		"META-INF/MANIFEST.MF":         "Manifest-Version: 1.0\n",
+		"BOOT-INF/classes/App.class":   "cafe",
+		"BOOT-INF/lib/spring-core.jar": "jar",
+	})
+	fatJarWithPackageJSON := makeZipBytes(t, map[string]string{
+		"package.json":               `{"name":"embedded-frontend"}`,
+		"META-INF/MANIFEST.MF":       "Manifest-Version: 1.0\n",
+		"BOOT-INF/classes/App.class": "cafe",
+	})
+	bootInfOnlyJar := makeZipBytes(t, map[string]string{
+		"BOOT-INF/classes/App.class": "cafe",
+	})
+	genericZip := makeZipBytes(t, map[string]string{
+		"README.txt": "unknown zip contents",
+	})
+	elfBin := makeFakeELF64LE(0x003e, []byte("go-binary"))
+
+	cases := []struct {
+		name    string
+		unit    store.ReleaseUnit
+		payload []byte
+		want    string
+	}{
+		{
+			name:    "node_by_execution_plan",
+			unit:    store.ReleaseUnit{ID: "pbc-ts", Kind: "pbc", Binary: true, Execution: &nodePlan},
+			payload: nodeZip,
+			want:    "node",
+		},
+		{
+			name:    "node_zip_without_execution_plan",
+			unit:    store.ReleaseUnit{ID: "pbc-ts-legacy", Kind: "pbc", Binary: true},
+			payload: nodeZip,
+			want:    "node",
+		},
+		{
+			name:    "spring_boot_jar_zip",
+			unit:    store.ReleaseUnit{ID: "pbc-java", Kind: "pbc", Binary: true},
+			payload: springBootJar,
+			want:    "jar",
+		},
+		{
+			name:    "fat_jar_containing_package_json_prefers_jar",
+			unit:    store.ReleaseUnit{ID: "pbc-java-web", Kind: "pbc", Binary: true},
+			payload: fatJarWithPackageJSON,
+			want:    "jar",
+		},
+		{
+			name:    "boot_inf_only_jar",
+			unit:    store.ReleaseUnit{ID: "pbc-java-boot", Kind: "pbc", Binary: true},
+			payload: bootInfOnlyJar,
+			want:    "jar",
+		},
+		{
+			name:    "generic_zip_fallback_to_jar",
+			unit:    store.ReleaseUnit{ID: "pbc-zip", Kind: "pbc", Binary: true},
+			payload: genericZip,
+			want:    "jar",
+		},
+		{
+			name:    "corrupt_zip_magic_fallback_to_jar",
+			unit:    store.ReleaseUnit{ID: "pbc-raw-jar", Kind: "pbc", Binary: true},
+			payload: []byte("PK\x03\x04truncated-jar"),
+			want:    "jar",
+		},
+		{
+			name:    "elf_binary_classified_as_go",
+			unit:    store.ReleaseUnit{ID: "pbc-go", Kind: "pbc", Binary: true},
+			payload: elfBin,
+			want:    "go",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := classifySSHSITArtifactKind(tc.unit, tc.payload); got != tc.want {
+				t.Fatalf("classifySSHSITArtifactKind(%s) = %q, want %q", tc.name, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestConfigureSSHSITDataStoreAndDapr(t *testing.T) {
+	dir := t.TempDir()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := ssh.MarshalPrivateKey(priv, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(dir, "id_ed25519")
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(block), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hostPubRaw, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostPub, err := ssh.NewPublicKey(hostPubRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	khPath := filepath.Join(dir, "known_hosts")
+	if err := os.WriteFile(khPath, []byte(knownhosts.Line([]string{"127.0.0.1:22"}, hostPub)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	setBaseEnv := func(t *testing.T) {
+		t.Helper()
+		t.Setenv("I3_SSH_SIT_HOST", "127.0.0.1:22")
+		t.Setenv("I3_SSH_SIT_PUBLIC_URL", "http://127.0.0.1:18082")
+		t.Setenv("I3_SSH_SIT_KEY_FILE", keyPath)
+		t.Setenv("I3_SSH_SIT_KNOWN_HOSTS_FILE", khPath)
+		t.Setenv("I3_SSH_SIT_UNITS", "*")
+	}
+
+	t.Run("defaults_mysql_and_dapr_true", func(t *testing.T) {
+		setBaseEnv(t)
+		t.Setenv("I3_SSH_SIT_DATA_STORE", "")
+		t.Setenv("I3_SSH_SIT_DAPR", "")
+		srv := &Server{}
+		if err := srv.ConfigureSSHSIT(); err != nil {
+			t.Fatalf("ConfigureSSHSIT failed: %v", err)
+		}
+		if srv.sshSIT.DataStore != "mysql" || !srv.sshSIT.DaprEnabled {
+			t.Fatalf("expected defaults DataStore=mysql DaprEnabled=true, got %+v", srv.sshSIT)
+		}
+	})
+
+	for _, ds := range []string{"mysql", "postgres", "redis", "sqlite", "none"} {
+		t.Run("override_datastore_"+ds, func(t *testing.T) {
+			setBaseEnv(t)
+			t.Setenv("I3_SSH_SIT_DATA_STORE", strings.ToUpper(ds))
+			srv := &Server{}
+			if err := srv.ConfigureSSHSIT(); err != nil {
+				t.Fatalf("ConfigureSSHSIT(%s) failed: %v", ds, err)
+			}
+			if srv.sshSIT.DataStore != ds {
+				t.Fatalf("expected DataStore=%q, got %q", ds, srv.sshSIT.DataStore)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		raw  string
+		want bool
+	}{
+		{"false", false},
+		{"0", false},
+		{"NO", false},
+		{"off", false},
+		{"true", true},
+		{"1", true},
+		{"yes", true},
+		{"ON", true},
+	} {
+		t.Run("override_dapr_"+tc.raw, func(t *testing.T) {
+			setBaseEnv(t)
+			t.Setenv("I3_SSH_SIT_DAPR", tc.raw)
+			srv := &Server{}
+			if err := srv.ConfigureSSHSIT(); err != nil {
+				t.Fatalf("ConfigureSSHSIT(dapr=%s) failed: %v", tc.raw, err)
+			}
+			if srv.sshSIT.DaprEnabled != tc.want {
+				t.Fatalf("expected DaprEnabled=%v for %q, got %v", tc.want, tc.raw, srv.sshSIT.DaprEnabled)
+			}
+		})
+	}
+
+	t.Run("invalid_datastore_rejected", func(t *testing.T) {
+		setBaseEnv(t)
+		t.Setenv("I3_SSH_SIT_DATA_STORE", "mongodb")
+		srv := &Server{}
+		if err := srv.ConfigureSSHSIT(); err == nil {
+			t.Fatal("expected error for unsupported I3_SSH_SIT_DATA_STORE")
+		}
+	})
+
+	t.Run("invalid_dapr_rejected", func(t *testing.T) {
+		setBaseEnv(t)
+		t.Setenv("I3_SSH_SIT_DAPR", "maybe")
+		srv := &Server{}
+		if err := srv.ConfigureSSHSIT(); err == nil {
+			t.Fatal("expected error for invalid I3_SSH_SIT_DAPR")
+		}
+	})
+}
+
+func TestSSHSITTypeScriptUnitReleaseAndDataStoreDaprForwarding(t *testing.T) {
+	const (
+		projID = "p1"
+		unitID = "pbc-ts-visitor"
+		imgA   = "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+	)
+
+	activeCommit := ""
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/app/"+unitID+"/healthz" || activeCommit == "" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "unit": unitID, "commit": activeCommit})
+	}))
+	t.Cleanup(target.Close)
+
+	h := newHarness(t)
+	_ = h.st.Ensure(t.Context(), projectsLog)
+	_, _ = h.st.Append(t.Context(), projectsLog, store.FactProjectCreated, "BA", map[string]any{"id": projID, "name": "TS项目"})
+	registerUnit(t, h.st, unitID)
+
+	pipe, err := pipeline.New(h.st, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pipe.Store = artifacts.New(t.TempDir())
+
+	nodeZip := makeZipBytes(t, map[string]string{
+		"package.json": `{"type":"module"}` + "\n",
+		"src/main.js":  `console.error("listen=0.0.0.0:8080");`,
+	})
+	nodeDigest, _, err := pipe.Store.Put(nodeZip)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	plan := domain.NodeExecutionPlan()
+	ctx := t.Context()
+	if _, err := h.st.Append(ctx, unitID, store.FactArtifactDrafted, "DA", domain.Version{
+		T: domain.Code, V: "1.0.0", Files: map[string]string{"tsconfig.json": "{}", "src/main.ts": "export {};"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(ctx, unitID, store.FactCommitCreated, "DA", domain.Commit{
+		No: "1.0.1", Tree: domain.Tree{domain.Code: "1.0.0"}, Execution: &plan,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(ctx, unitID, store.FactBuildSucceeded, "x-ops", map[string]any{
+		"commit": "1.0.1", "digest": nodeDigest, "binary": true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(ctx, unitID, store.FactTagCreated, "SA", map[string]any{
+		"tag": "v1.0.0", "commit": "1.0.1", "digest": nodeDigest, "by": "SA",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 通过真实 ConfigureSSHSIT 走一遍 I3_SSH_SIT_DATA_STORE 与 I3_SSH_SIT_DAPR 解析，再注入 fake client。
+	dir := t.TempDir()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := ssh.MarshalPrivateKey(priv, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(dir, "id_ed25519")
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(block), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hostPubRaw, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostPub, err := ssh.NewPublicKey(hostPubRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	khPath := filepath.Join(dir, "known_hosts")
+	if err := os.WriteFile(khPath, []byte(knownhosts.Line([]string{"127.0.0.1:22"}, hostPub)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("I3_SSH_SIT_HOST", "127.0.0.1:22")
+	t.Setenv("I3_SSH_SIT_PUBLIC_URL", target.URL)
+	t.Setenv("I3_SSH_SIT_ROUTING", "path")
+	t.Setenv("I3_SSH_SIT_KEY_FILE", keyPath)
+	t.Setenv("I3_SSH_SIT_KNOWN_HOSTS_FILE", khPath)
+	t.Setenv("I3_SSH_SIT_UNITS", "*")
+	t.Setenv("I3_SSH_SIT_DATA_STORE", "postgres")
+	t.Setenv("I3_SSH_SIT_DAPR", "true")
+
+	var gotReq deployer.SSHDeployRequest
+	var gotPayload []byte
+	stoppedUnit := ""
+
+	srv := NewServer(h.st, dapr.New(h.ds.URL), NewSessions([]byte("test-key")), "dapr")
+	srv.Pipe = pipe
+	if err := srv.ConfigureSSHSIT(); err != nil {
+		t.Fatalf("ConfigureSSHSIT failed: %v", err)
+	}
+	srv.sshSIT.client = &fakeSSHSITClient{
+		deployFn: func(_ context.Context, req deployer.SSHDeployRequest, payload []byte) (deployer.SSHDeployResult, error) {
+			gotReq = req
+			gotPayload = append([]byte(nil), payload...)
+			activeCommit = req.Commit
+			return deployer.SSHDeployResult{
+				OK:          true,
+				ImageDigest: imgA,
+				URL:         target.URL + "/app/" + req.Unit + "/",
+				Container:   "i3-sit-" + req.Unit,
+			}, nil
+		},
+		stopFn: func(_ context.Context, unit string) error {
+			stoppedUnit = unit
+			activeCommit = ""
+			return nil
+		},
+	}
+
+	api := httptest.NewServer(srv.Handler())
+	t.Cleanup(api.Close)
+
+	// 1. 发布 TypeScript 单元到远端 SSH SIT
+	resp, body := h.doOn(t, api, http.MethodPost, "/api/projects/"+projID+"/orch/release",
+		map[string]any{"env": "SIT", "mode": "full", "units": []string{unitID}}, RoleSA)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("TS SSH SIT release failed: %d %v", resp.StatusCode, body)
+	}
+	if gotReq.Kind != "node" {
+		t.Fatalf("expected kind=node, got %q", gotReq.Kind)
+	}
+	if gotReq.DataStore != "postgres" {
+		t.Fatalf("expected dataStore=postgres, got %q", gotReq.DataStore)
+	}
+	if gotReq.Dapr == nil || !*gotReq.Dapr {
+		t.Fatalf("expected dapr=true, got %v", gotReq.Dapr)
+	}
+	if gotReq.Digest != nodeDigest || !bytes.Equal(gotPayload, nodeZip) {
+		t.Fatalf("expected node-zip-v1 payload untouched, got digest=%q len=%d", gotReq.Digest, len(gotPayload))
+	}
+
+	// 2. 验证未知 Execution 方案仍被排除在 SSH SIT 之外
+	unknownExec := &domain.ExecutionPlan{Executor: "unknown-runtime-v9"}
+	if srv.sshSIT.includes("SIT", []store.ReleaseUnit{{ID: unitID, Kind: "pbc", Binary: true, Execution: unknownExec}}) {
+		t.Fatal("unsupported Execution executor must not be included by sshSITTarget")
+	}
+
+	// 3. 验证首发回滚可正常停止远端 TypeScript 容器
+	batchID, _ := body["id"].(string)
+	rbResp, rbBody := h.doOn(t, api, http.MethodPost, "/api/projects/"+projID+"/orch/rollback",
+		map[string]any{"id": batchID, "note": "下线 TS 测试"}, RoleSA)
+	if rbResp.StatusCode != http.StatusOK || stoppedUnit != unitID {
+		t.Fatalf("TS SSH SIT rollback failed: %d %v stopped=%q", rbResp.StatusCode, rbBody, stoppedUnit)
+	}
+}
+
+func TestSpecgenNodeMainTSAcceptsAllInterfacesAndLoopback(t *testing.T) {
+	required := true
+	spec := domain.ServiceSpec{
+		Entity: "访客",
+		Fields: []domain.SpecField{
+			{Name: "visitor", Label: "访客", Kind: "text", Required: &required},
+		},
+		Scenarios: []domain.SpecScenario{
+			{ID: "AC-01", Title: "登记", Given: "已就绪", When: "提交", Then: "成功", Action: "register", Input: map[string]string{"visitor": "张三"}, ExpectedStatus: http.StatusCreated},
+		},
+	}
+	files, err := specgen.Files(spec, domain.NodeLayeredV1)
+	if err != nil {
+		t.Fatalf("specgen.Files(NodeLayeredV1) failed: %v", err)
+	}
+	mainTS := files["src/main.ts"]
+	if mainTS == "" {
+		t.Fatal("missing generated src/main.ts")
+	}
+
+	reExtract := regexp.MustCompile(`/(\^\([^/]+\)\$)/\.exec\(process\.env\.ADDR`)
+	m := reExtract.FindStringSubmatch(mainTS)
+	if len(m) != 2 {
+		t.Fatalf("expected ADDR validation regex in src/main.ts, got:\n%s", mainTS)
+	}
+	addrRE, err := regexp.Compile(m[1])
+	if err != nil {
+		t.Fatalf("invalid regex %q in src/main.ts: %v", m[1], err)
+	}
+	for _, valid := range []string{"127.0.0.1:0", "127.0.0.1:8080", "0.0.0.0:0", "0.0.0.0:8080"} {
+		if !addrRE.MatchString(valid) {
+			t.Fatalf("ADDR regex %q must accept %q", m[1], valid)
+		}
+	}
+	for _, invalid := range []string{"192.168.1.1:8080", "10.0.0.1:8080", "localhost:8080", ":8080", "0.0.0.0:abc", "0.0.0.0"} {
+		if addrRE.MatchString(invalid) {
+			t.Fatalf("ADDR regex %q must reject %q", m[1], invalid)
+		}
+	}
+
+	// 若本机安装了 node，真实执行 main.ts 的 ADDR 绑定与 listen= 输出逻辑，验证 0.0.0.0:0 与 127.0.0.1:0 均可绑定。
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		return
+	}
+	script := `
+import { createServer } from 'node:http';
+const addr = ` + "/" + m[1] + "/" + `.exec(process.env.ADDR ?? '127.0.0.1:0');
+if (!addr) throw new Error('bad addr');
+const server = createServer((_req, res) => { res.end('ok'); });
+server.listen(Number(addr[2]), addr[1], () => {
+  const actual = server.address();
+  if (actual && typeof actual !== 'string') console.error('listen=' + addr[1] + ':' + actual.port);
+  server.close();
+});
+`
+	for _, bind := range []struct {
+		addr   string
+		prefix string
+	}{
+		{"0.0.0.0:0", "listen=0.0.0.0:"},
+		{"127.0.0.1:0", "listen=127.0.0.1:"},
+	} {
+		cmd := exec.Command(nodeBin, "--input-type=module", "-e", script)
+		cmd.Env = append(os.Environ(), "ADDR="+bind.addr)
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), bind.prefix) {
+			t.Fatalf("node bind %s failed: err=%v out=%s", bind.addr, err, out)
+		}
+	}
+	badCmd := exec.Command(nodeBin, "--input-type=module", "-e", script)
+	badCmd.Env = append(os.Environ(), "ADDR=10.0.0.1:8080")
+	if out, err := badCmd.CombinedOutput(); err == nil {
+		t.Fatalf("node bind 10.0.0.1:8080 should fail, got out=%s", out)
+	}
 }

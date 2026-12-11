@@ -31,13 +31,48 @@ type SSHSITConfig struct {
 
 // SSHDeployRequest 是发往远端 SIT 接收器的部署请求头（与产物字节分离，不经 shell 拼接）。
 type SSHDeployRequest struct {
-	Action string `json:"action"` // deploy
-	Unit   string `json:"unit"`
-	Name   string `json:"name,omitempty"`
-	Commit string `json:"commit"`
-	Digest string `json:"digest"` // sha256:<hex>
-	Kind   string `json:"kind"`   // jar | go
-	Env    string `json:"env"`
+	Action    string `json:"action"` // deploy
+	Unit      string `json:"unit"`
+	Name      string `json:"name,omitempty"`
+	Commit    string `json:"commit"`
+	Digest    string `json:"digest"`              // sha256:<hex>
+	Kind      string `json:"kind"`                // go | jar | node
+	Env       string `json:"env"`
+	DataStore string `json:"dataStore,omitempty"` // mysql | postgres | redis | sqlite | none
+	Dapr      *bool  `json:"dapr,omitempty"`
+}
+
+// ValidateSSHDeployKind 校验远端 SIT 部署请求的产物类型。
+func ValidateSSHDeployKind(kind string) error {
+	switch kind {
+	case "go", "jar", "node":
+		return nil
+	default:
+		return fmt.Errorf("不支持的远端 SIT 产物类型 %q（仅支持 go / jar / node）", kind)
+	}
+}
+
+// ValidateSSHDataStore 校验远端 SIT 数据存储类型。
+func ValidateSSHDataStore(dataStore string) error {
+	switch dataStore {
+	case "mysql", "postgres", "redis", "sqlite", "none":
+		return nil
+	default:
+		return fmt.Errorf("不支持的远端 SIT 数据存储类型 %q（仅支持 mysql / postgres / redis / sqlite / none）", dataStore)
+	}
+}
+
+// Validate 校验部署请求的产物类型与可选数据存储配置，避免非法参数进入远端受限接收器。
+func (r SSHDeployRequest) Validate() error {
+	if err := ValidateSSHDeployKind(r.Kind); err != nil {
+		return err
+	}
+	if r.DataStore != "" {
+		if err := ValidateSSHDataStore(r.DataStore); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // SSHRollbackRequest 是发往远端 SIT 接收器的原镜像回滚请求头。
@@ -131,6 +166,9 @@ func NewSSHSITClient(cfg SSHSITConfig) (*RealSSHSITClient, error) {
 
 func (c *RealSSHSITClient) Deploy(ctx context.Context, req SSHDeployRequest, payload []byte) (SSHDeployResult, error) {
 	req.Action = "deploy"
+	if err := req.Validate(); err != nil {
+		return SSHDeployResult{}, err
+	}
 	return c.invoke(ctx, req, payload)
 }
 

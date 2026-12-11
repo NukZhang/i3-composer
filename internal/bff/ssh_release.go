@@ -1,6 +1,8 @@
 package bff
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -17,11 +19,12 @@ import (
 
 	"github.com/zhangkun/i3-composer/internal/artifacts"
 	"github.com/zhangkun/i3-composer/internal/deployer"
+	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
 // sshSITTarget 描述直连 SSH 的远端 SIT 应用服务器目标。
-// 相比 GitLab SIT 链路，它直接将 i3 产物仓库中已锁定 digest 的真实构建产物（Spring Boot JAR 或 Go 二进制）
+// 相比 GitLab SIT 链路，它直接将 i3 产物仓库中已锁定 digest 的真实构建产物（Go 二进制、Spring Boot JAR 或 TypeScript/Node 归档）
 // 流式传输到远端受限 Docker 接收器完成原子切换、健康核对与原镜像回滚。
 type sshSITTarget struct {
 	env          string
@@ -31,6 +34,8 @@ type sshSITTarget struct {
 	probeURL     string
 	pathRouting  bool
 	TargetGoArch string
+	DataStore    string
+	DaprEnabled  bool
 	client       deployer.SSHSITClient
 }
 
@@ -65,6 +70,26 @@ func (s *Server) ConfigureSSHSIT() error {
 	if targetGoArch != "amd64" && targetGoArch != "arm64" {
 		return errors.New("I3_SSH_SIT_GOARCH 仅支持 amd64 或 arm64")
 	}
+	// 远端 SIT 数据存储默认为 mysql，可通过环境变量切换为 postgres / redis / sqlite / none。
+	dataStore := strings.ToLower(strings.TrimSpace(os.Getenv("I3_SSH_SIT_DATA_STORE")))
+	if dataStore == "" {
+		dataStore = "mysql"
+	}
+	if err := deployer.ValidateSSHDataStore(dataStore); err != nil {
+		return fmt.Errorf("I3_SSH_SIT_DATA_STORE 配置无效：%w", err)
+	}
+	// 远端 SIT 默认启用 Dapr Sidecar；允许显式通过 I3_SSH_SIT_DAPR=false/0 关闭。
+	daprEnabled := true
+	if rawDapr := strings.ToLower(strings.TrimSpace(os.Getenv("I3_SSH_SIT_DAPR"))); rawDapr != "" {
+		switch rawDapr {
+		case "true", "1", "yes", "on":
+			daprEnabled = true
+		case "false", "0", "no", "off":
+			daprEnabled = false
+		default:
+			return fmt.Errorf("I3_SSH_SIT_DAPR 仅支持 true 或 false（当前为 %q）", rawDapr)
+		}
+	}
 	client, err := deployer.NewSSHSITClient(deployer.SSHSITConfig{
 		Host:           host,
 		User:           os.Getenv("I3_SSH_SIT_USER"),
@@ -87,6 +112,8 @@ func (s *Server) ConfigureSSHSIT() error {
 		probeURL:     probeClean,
 		pathRouting:  routing == "path",
 		TargetGoArch: targetGoArch,
+		DataStore:    dataStore,
+		DaprEnabled:  daprEnabled,
 		client:       client,
 		units:        map[string]bool{},
 	}
@@ -114,6 +141,51 @@ func (t *sshSITTarget) targetGoArch() string {
 		return arch
 	}
 	return "amd64"
+}
+
+func (t *sshSITTarget) dataStore() string {
+	if t == nil {
+		return "mysql"
+	}
+	if ds := strings.ToLower(strings.TrimSpace(t.DataStore)); ds != "" {
+		return ds
+	}
+	return "mysql"
+}
+
+func sshSITSupportsUnit(u store.ReleaseUnit) bool {
+	if u.Kind != "pbc" || !u.Binary {
+		return false
+	}
+	return u.Execution == nil || u.Execution.Executor == domain.NodeLayeredV1
+}
+
+// classifySSHSITArtifactKind 根据单元执行方案与产物字节头精确区分远端 SIT 产物类型（node / jar / go）。
+// TypeScript 产物（node-zip-v1）与 Spring Boot JAR 同为 ZIP 魔数 PK\x03\x04，必须优先看执行方案再核查 ZIP 目录项，
+// 避免把 node-zip-v1 误判成 JAR，也避免把含静态前端 package.json 的 Fat JAR 误判成 Node。
+func classifySSHSITArtifactKind(unit store.ReleaseUnit, payload []byte) string {
+	if unit.Execution != nil && unit.Execution.Executor == domain.NodeLayeredV1 {
+		return "node"
+	}
+	if len(payload) >= 4 && payload[0] == 'P' && payload[1] == 'K' && payload[2] == 0x03 && payload[3] == 0x04 {
+		if zr, err := zip.NewReader(bytes.NewReader(payload), int64(len(payload))); err == nil {
+			hasPackageJSON := false
+			for _, f := range zr.File {
+				name := strings.TrimPrefix(f.Name, "./")
+				if name == "META-INF/MANIFEST.MF" || strings.HasPrefix(name, "BOOT-INF/") {
+					return "jar"
+				}
+				if name == "package.json" {
+					hasPackageJSON = true
+				}
+			}
+			if hasPackageJSON {
+				return "node"
+			}
+		}
+		return "jar"
+	}
+	return "go"
 }
 
 // elfGoArch 读取文件前 20 字节 ELF 头并识别目标 GOARCH（仅支持 64 位小端 ELF）。
@@ -202,7 +274,7 @@ func (t *sshSITTarget) includes(env string, units []store.ReleaseUnit) bool {
 		return false
 	}
 	for _, u := range units {
-		if u.Kind == "pbc" && u.Binary && u.Execution == nil && t.matchesUnit(u.ID) {
+		if sshSITSupportsUnit(u) && t.matchesUnit(u.ID) {
 			return true
 		}
 	}
@@ -223,8 +295,8 @@ func (t *sshSITTarget) matches(batch store.ReleaseBatch) bool {
 }
 
 func (s *Server) executeSSHSITRelease(r *http.Request, c reqCtx, proj, env, mode string, locked []store.ReleaseUnit, builtBy map[string]string, byID map[string]store.Unit) (releaseBatchView, error) {
-	if len(locked) != 1 || locked[0].Kind != "pbc" || !locked[0].Binary || locked[0].Execution != nil {
-		return releaseBatchView{}, fmt.Errorf("%w：远端 SIT 当前每批仅支持一个可执行 PBC（Java JAR 或 Go 二进制）", errBadRequest)
+	if len(locked) != 1 || !sshSITSupportsUnit(locked[0]) {
+		return releaseBatchView{}, fmt.Errorf("%w：远端 SIT 当前每批仅支持一个可执行 PBC（Go 二进制、Java JAR 或 TypeScript/Node）", errBadRequest)
 	}
 	if s.Pipe == nil || s.Pipe.Store == nil {
 		return releaseBatchView{}, fmt.Errorf("执行侧产物仓库未接入，无法发布到远端 SIT")
@@ -238,10 +310,7 @@ func (s *Server) executeSSHSITRelease(r *http.Request, c reqCtx, proj, env, mode
 		}
 		return releaseBatchView{}, fmt.Errorf("%w：读取锁定构建产物失败（%v；%s）", errBadRequest, err, where)
 	}
-	kind := "go"
-	if len(payload) >= 4 && payload[0] == 'P' && payload[1] == 'K' && payload[2] == 0x03 && payload[3] == 0x04 {
-		kind = "jar"
-	}
+	kind := classifySSHSITArtifactKind(unit, payload)
 
 	s.sshSITMu.Lock()
 	defer s.sshSITMu.Unlock()
@@ -251,6 +320,10 @@ func (s *Server) executeSSHSITRelease(r *http.Request, c reqCtx, proj, env, mode
 		return releaseBatchView{}, err
 	}
 	t := s.sshSIT
+	dataStore := t.dataStore()
+	if err := deployer.ValidateSSHDataStore(dataStore); err != nil {
+		return releaseBatchView{}, fmt.Errorf("%w：%v", errBadRequest, err)
+	}
 
 	// 默认直接传输产物仓库中锁定的原生产物；若为 Go 二进制且其 ELF 架构与远端 Linux SIT 不一致
 	// （例如本地在 arm64 容器或 macOS 上构建，而远端 SIT 为 linux/amd64），则按该 tag 锁定的提交源码
@@ -333,13 +406,16 @@ func (s *Server) executeSSHSITRelease(r *http.Request, c reqCtx, proj, env, mode
 		return releaseBatchView{}, fmt.Errorf("%w：批次 %s 未上线：%s", errBadRequest, batch.ID, reason)
 	}
 
+	daprEnabled := t.DaprEnabled
 	res, err := t.client.Deploy(ctx, deployer.SSHDeployRequest{
-		Unit:   unit.ID,
-		Name:   unit.Name,
-		Commit: unit.Commit,
-		Digest: deployDigest,
-		Kind:   kind,
-		Env:    env,
+		Unit:      unit.ID,
+		Name:      unit.Name,
+		Commit:    unit.Commit,
+		Digest:    deployDigest,
+		Kind:      kind,
+		Env:       env,
+		DataStore: dataStore,
+		Dapr:      &daprEnabled,
 	}, deployPayload)
 	if err != nil {
 		return fail("部署 " + unit.Name + "（" + unit.Commit + "）到远端 SIT 失败：" + err.Error())

@@ -188,3 +188,136 @@ func TestRealSSHSITClientDeployRollbackStop(t *testing.T) {
 		t.Fatalf("Stop failed: err=%v action=%q", err, gotAction)
 	}
 }
+
+func TestSSHDeployRequestValidationAndJSON(t *testing.T) {
+	for _, kind := range []string{"go", "jar", "node"} {
+		for _, ds := range []string{"", "mysql", "postgres", "redis", "sqlite", "none"} {
+			req := SSHDeployRequest{Kind: kind, DataStore: ds}
+			if err := req.Validate(); err != nil {
+				t.Fatalf("expected valid request (kind=%q dataStore=%q), got err: %v", kind, ds, err)
+			}
+		}
+	}
+
+	for _, badKind := range []string{"", "python", "ruby", "JAR", "nodejs"} {
+		req := SSHDeployRequest{Kind: badKind}
+		if err := req.Validate(); err == nil {
+			t.Fatalf("expected error for invalid kind=%q", badKind)
+		}
+	}
+
+	for _, badDS := range []string{"mongo", "oracle", "MYSQL", "mariadb"} {
+		req := SSHDeployRequest{Kind: "go", DataStore: badDS}
+		if err := req.Validate(); err == nil {
+			t.Fatalf("expected error for invalid dataStore=%q", badDS)
+		}
+	}
+
+	// 验证 omitempty 与 *bool=false 的 JSON 序列化契约。
+	minimalRaw, err := json.Marshal(SSHDeployRequest{Action: "deploy", Unit: "u1", Commit: "1.0.1", Digest: "sha256:abc", Kind: "go", Env: "SIT"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var minimalMap map[string]any
+	if err := json.Unmarshal(minimalRaw, &minimalMap); err != nil {
+		t.Fatal(err)
+	}
+	if _, hasDS := minimalMap["dataStore"]; hasDS {
+		t.Fatalf("empty dataStore should be omitted: %s", minimalRaw)
+	}
+	if _, hasDapr := minimalMap["dapr"]; hasDapr {
+		t.Fatalf("nil dapr should be omitted: %s", minimalRaw)
+	}
+
+	daprFalse := false
+	explicitRaw, err := json.Marshal(SSHDeployRequest{
+		Action: "deploy", Unit: "u1", Commit: "1.0.1", Digest: "sha256:abc",
+		Kind: "node", Env: "SIT", DataStore: "none", Dapr: &daprFalse,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var explicitMap map[string]any
+	if err := json.Unmarshal(explicitRaw, &explicitMap); err != nil {
+		t.Fatal(err)
+	}
+	if explicitMap["dataStore"] != "none" {
+		t.Fatalf("expected dataStore=none, got %v", explicitMap["dataStore"])
+	}
+	if v, ok := explicitMap["dapr"].(bool); !ok || v {
+		t.Fatalf("expected dapr=false, got %v (present=%v)", explicitMap["dapr"], ok)
+	}
+}
+
+func TestRealSSHSITClientDeployNodeDataStoreDaprAndRejections(t *testing.T) {
+	calls := 0
+	var lastHeader map[string]any
+	var lastPayload []byte
+
+	addr, keyPath, khPath := startMockSSHReceiver(t, func(header map[string]any, payload []byte) (string, string, uint32) {
+		calls++
+		lastHeader = header
+		lastPayload = append([]byte(nil), payload...)
+		return `{"ok":true,"imageDigest":"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","url":"http://58.87.67.254:18082/app/pbc-ts/","container":"i3-sit-pbc-ts"}` + "\n", "", 0
+	})
+
+	client, err := NewSSHSITClient(SSHSITConfig{
+		Host:           addr,
+		User:           "i3-sit-app",
+		KeyFile:        keyPath,
+		KnownHostsFile: khPath,
+		PublicURL:      "http://58.87.67.254:18082",
+	})
+	if err != nil {
+		t.Fatalf("NewSSHSITClient failed: %v", err)
+	}
+
+	daprTrue := true
+	nodeZip := []byte("PK\x03\x04node-zip-v1-bytes")
+	res, err := client.Deploy(context.Background(), SSHDeployRequest{
+		Unit:      "pbc-ts",
+		Commit:    "1.0.1",
+		Digest:    "sha256:9999",
+		Kind:      "node",
+		Env:       "SIT",
+		DataStore: "postgres",
+		Dapr:      &daprTrue,
+	}, nodeZip)
+	if err != nil || !res.OK {
+		t.Fatalf("node Deploy failed: res=%+v err=%v", res, err)
+	}
+	if lastHeader["kind"] != "node" || lastHeader["dataStore"] != "postgres" || lastHeader["dapr"] != true || !bytes.Equal(lastPayload, nodeZip) {
+		t.Fatalf("unexpected node wire header/payload: header=%v len=%d", lastHeader, len(lastPayload))
+	}
+
+	daprFalse := false
+	if _, err := client.Deploy(context.Background(), SSHDeployRequest{
+		Unit:      "pbc-go",
+		Commit:    "1.0.1",
+		Digest:    "sha256:8888",
+		Kind:      "go",
+		Env:       "SIT",
+		DataStore: "none",
+		Dapr:      &daprFalse,
+	}, []byte("elf")); err != nil {
+		t.Fatalf("go Deploy with dapr=false failed: %v", err)
+	}
+	if lastHeader["kind"] != "go" || lastHeader["dataStore"] != "none" || lastHeader["dapr"] != false {
+		t.Fatalf("unexpected go wire header: %v", lastHeader)
+	}
+
+	beforeReject := calls
+	if _, err := client.Deploy(context.Background(), SSHDeployRequest{
+		Unit: "pbc-bad", Commit: "1.0.1", Digest: "sha256:0", Kind: "python", Env: "SIT",
+	}, []byte("py")); err == nil {
+		t.Fatal("expected unsupported kind to be rejected")
+	}
+	if _, err := client.Deploy(context.Background(), SSHDeployRequest{
+		Unit: "pbc-bad", Commit: "1.0.1", Digest: "sha256:0", Kind: "go", Env: "SIT", DataStore: "oracle",
+	}, []byte("go")); err == nil {
+		t.Fatal("expected unsupported dataStore to be rejected")
+	}
+	if calls != beforeReject {
+		t.Fatalf("invalid requests must fail locally before dialing SSH, got %d extra calls", calls-beforeReject)
+	}
+}
