@@ -13,6 +13,9 @@ import (
 	"time"
 )
 
+// ErrOutputTruncated 表示模型输出达到 max_tokens 上限提前截断（finish_reason=="length"）（#IL281E）。
+var ErrOutputTruncated = errors.New("模型输出达到 max_tokens 上限被截断")
+
 // ChatModel 调用方舟 Agent Plan 的 OpenAI 兼容接口。密钥只在服务端使用。
 type ChatModel struct {
 	endpoint string
@@ -265,6 +268,11 @@ func (m *ChatModel) doCompleteWithTools(ctx context.Context, messages []ToolMess
 		})
 	}
 	text := redact(strings.TrimSpace(choice.Message.Content))
+	// 无论是否携带 tool_calls，只要 finish_reason=="length" 都意味着输出（含半截工具参数 JSON）已被截断，必须显式报错拦截（#IL281E）。
+	if choice.FinishReason == "length" {
+		return ToolTurnResult{}, resp.StatusCode, fmt.Errorf("%w（finish_reason=length, max_tokens=%d, tokens=%d）：模型未返回完整产出，请缩小任务范围后重试",
+			ErrOutputTruncated, maxTokens, result.Usage.TotalTokens)
+	}
 	if len(toolCalls) == 0 && (choice.FinishReason != "stop" || text == "") {
 		return ToolTurnResult{}, resp.StatusCode, errors.New("模型未返回完整产出，请缩小任务范围后重试")
 	}
@@ -322,6 +330,10 @@ func (m *ChatModel) completeMessagesWithLimit(ctx context.Context, messages []ch
 		return Completion{}, errors.New("模型回复缺少产出或调用信息")
 	}
 	choice := result.Choices[0]
+	if choice.FinishReason == "length" {
+		return Completion{}, fmt.Errorf("%w（finish_reason=length, max_tokens=%d, tokens=%d）：模型未返回完整产出，请缩小任务范围后重试",
+			ErrOutputTruncated, maxTokens, result.Usage.TotalTokens)
+	}
 	if choice.FinishReason != "stop" || strings.TrimSpace(choice.Message.Content) == "" {
 		return Completion{}, errors.New("模型未返回完整产出，请缩小任务范围后重试")
 	}

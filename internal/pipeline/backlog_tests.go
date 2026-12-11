@@ -18,6 +18,12 @@ import (
 
 const maxBacklogTestLog = logsafe.TestLogLimit
 
+const (
+	maxBuildErrorCacheBytes      = 16 << 10
+	maxPerTestOutputCacheBytes   = 4 << 10
+	maxTotalTestOutputCacheCases = 128
+)
+
 const lostGoTestEvent = "Go 测试事件超过单条解析上限，已丢失整条事件"
 
 type backlogTestExecution struct {
@@ -120,9 +126,18 @@ type backlogTestLog struct {
 	skipDiagnostics bool
 	index           map[[2]string]int
 	cases           []backlogGoTestCase
+
+	// 独立缓存编译错误、根因编译失败包与失败用例输出，防止大量通过用例日志在尾截断时淹没真实 file.go:line:col 报错（#IL281E）。
+	buildErrors        []string
+	buildErrorBytes    int
+	failedBuildPkgs    []string
+	failedBuildSeen    map[string]bool
+	failedTestOutputs  map[[2]string][]string
+	failedTestOutBytes map[[2]string]int
 }
 
 type backlogGoTestCase struct {
+	key  [2]string
 	row  store.BacklogTestCase
 	rank int
 }
@@ -191,8 +206,19 @@ func (log *backlogTestLog) finish() []store.BacklogTestCase {
 		log.finishLine(false)
 	}
 	cases := make([]store.BacklogTestCase, 0, len(log.cases))
+	failedKeys := make(map[[2]string]bool)
 	for _, test := range log.cases {
 		cases = append(cases, test.row)
+		if test.row.Status == "failed" {
+			failedKeys[test.key] = true
+		}
+	}
+	// 仅保留最终状态为 failed 的用例输出，释放通过/跳过/未终态用例的缓存。
+	for k := range log.failedTestOutputs {
+		if !failedKeys[k] {
+			delete(log.failedTestOutputs, k)
+			delete(log.failedTestOutBytes, k)
+		}
 	}
 	return cases
 }
@@ -211,14 +237,107 @@ func (log *backlogTestLog) evidenceError(cases []store.BacklogTestCase) string {
 
 var goAssertionLine = regexp.MustCompile(`^[^:]+\.go:[0-9]+:`)
 
+func (log *backlogTestLog) appendBuildError(text string) {
+	if log.skipDiagnostics {
+		return
+	}
+	text = strings.TrimRight(text, "\r\n")
+	if strings.TrimSpace(text) == "" || log.buildErrorBytes >= maxBuildErrorCacheBytes {
+		return
+	}
+	rem := maxBuildErrorCacheBytes - log.buildErrorBytes
+	if len(text) > rem {
+		text = strings.ToValidUTF8(text[:rem], "…")
+	}
+	log.buildErrors = append(log.buildErrors, text)
+	log.buildErrorBytes += len(text) + 1
+}
+
+func (log *backlogTestLog) addFailedBuildPkg(pkg string) {
+	pkg = strings.TrimSpace(pkg)
+	if pkg == "" || log.skipDiagnostics {
+		return
+	}
+	pkg = logsafe.Text(pkg)
+	if log.failedBuildSeen == nil {
+		log.failedBuildSeen = map[string]bool{}
+	}
+	if log.failedBuildSeen[pkg] {
+		return
+	}
+	log.failedBuildSeen[pkg] = true
+	log.failedBuildPkgs = append(log.failedBuildPkgs, pkg)
+}
+
+func (log *backlogTestLog) appendTestOutput(key [2]string, text string) {
+	if log.skipDiagnostics {
+		return
+	}
+	trimmed := strings.TrimRight(text, "\r\n")
+	if strings.TrimSpace(trimmed) == "" {
+		return
+	}
+	// 跳过通过/调度噪声行，只保留有价值的失败与断言输出。
+	t := strings.TrimSpace(trimmed)
+	if strings.HasPrefix(t, "=== RUN") || strings.HasPrefix(t, "=== PAUSE") || strings.HasPrefix(t, "=== CONT") || strings.HasPrefix(t, "--- PASS:") {
+		return
+	}
+	if log.failedTestOutputs == nil {
+		log.failedTestOutputs = map[[2]string][]string{}
+		log.failedTestOutBytes = map[[2]string]int{}
+	}
+	if _, exists := log.failedTestOutputs[key]; !exists && len(log.failedTestOutputs) >= maxTotalTestOutputCacheCases {
+		return
+	}
+	used := log.failedTestOutBytes[key]
+	if used >= maxPerTestOutputCacheBytes {
+		return
+	}
+	rem := maxPerTestOutputCacheBytes - used
+	if len(trimmed) > rem {
+		trimmed = strings.ToValidUTF8(trimmed[:rem], "…")
+	}
+	log.failedTestOutputs[key] = append(log.failedTestOutputs[key], trimmed)
+	log.failedTestOutBytes[key] = used + len(trimmed) + 1
+}
+
 func (log *backlogTestLog) readEvent(data []byte, raw, scrubbed string, line int) {
 	var event struct {
-		Action  string
-		Package string
-		Test    string
-		Output  string
+		Action      string
+		Package     string
+		ImportPath  string
+		FailedBuild string
+		Test        string
+		Output      string
 	}
-	if json.Unmarshal(data, &event) != nil || event.Package == "" {
+	if json.Unmarshal(data, &event) != nil {
+		// 非 JSON 行通常为 Go 编译器或工具链直接写入 stderr 的诊断信息（如 # pkg / file.go:line:col: ...）。
+		if !log.skipDiagnostics && scrubbed != "" {
+			log.appendBuildError(scrubbed)
+		}
+		return
+	}
+	// Go 1.24 起 go test -json 会通过 build-output / build-fail 事件输出编译错误和失败包路径。
+	switch event.Action {
+	case "build-output":
+		if log.skipDiagnostics {
+			return
+		}
+		msg := event.Output
+		if scrubbed != raw {
+			var safe struct{ Output string }
+			if json.Unmarshal([]byte(scrubbed), &safe) != nil {
+				return
+			}
+			msg = safe.Output
+		}
+		log.appendBuildError(msg)
+		return
+	case "build-fail":
+		log.addFailedBuildPkg(event.ImportPath)
+		return
+	}
+	if event.Package == "" {
 		return
 	}
 	switch event.Action {
@@ -227,6 +346,9 @@ func (log *backlogTestLog) readEvent(data []byte, raw, scrubbed string, line int
 		return
 	}
 	log.goStarted = true
+	if event.Action == "fail" && event.FailedBuild != "" {
+		log.addFailedBuildPkg(event.FailedBuild)
+	}
 	if event.Test == "" {
 		return
 	}
@@ -239,6 +361,7 @@ func (log *backlogTestLog) readEvent(data []byte, raw, scrubbed string, line int
 		i = len(log.cases)
 		log.index[key] = i
 		log.cases = append(log.cases, backlogGoTestCase{
+			key: key,
 			row: store.BacklogTestCase{Name: logsafe.Text(event.Test), Package: logsafe.Text(event.Package), Status: "incomplete", LogLine: line},
 		})
 	}
@@ -246,15 +369,28 @@ func (log *backlogTestLog) readEvent(data []byte, raw, scrubbed string, line int
 	switch event.Action {
 	case "pass":
 		test.row.Status = "passed"
+		delete(log.failedTestOutputs, key)
+		delete(log.failedTestOutBytes, key)
 	case "fail":
 		test.row.Status = "failed"
 	case "skip":
 		test.row.Status = "notRun"
+		delete(log.failedTestOutputs, key)
+		delete(log.failedTestOutBytes, key)
 	case "output":
 		if log.skipDiagnostics {
 			return
 		}
-		message := strings.TrimSpace(event.Output)
+		rawOut := event.Output
+		if scrubbed != raw {
+			var safe struct{ Output string }
+			if json.Unmarshal([]byte(scrubbed), &safe) != nil {
+				return
+			}
+			rawOut = safe.Output
+		}
+		log.appendTestOutput(key, rawOut)
+		message := strings.TrimSpace(rawOut)
 		if message == "" || strings.HasPrefix(message, "===") || strings.HasPrefix(message, "---") {
 			return
 		}
@@ -266,13 +402,6 @@ func (log *backlogTestLog) readEvent(data []byte, raw, scrubbed string, line int
 			rank = 3
 		}
 		if rank > test.rank {
-			if scrubbed != raw {
-				var safe struct{ Output string }
-				if json.Unmarshal([]byte(scrubbed), &safe) != nil {
-					return
-				}
-				message = strings.TrimSpace(safe.Output)
-			}
 			test.rank = rank
 			test.row.Actual = strings.ToValidUTF8(message[:min(len(message), 600)], "…")
 			test.row.LogLine = line

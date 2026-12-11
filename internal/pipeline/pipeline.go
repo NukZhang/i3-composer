@@ -260,24 +260,77 @@ func testDeliveryGo(ctx context.Context, runID string, files map[string]string, 
 }
 
 func deliveryGoTestOutput(log *backlogTestLog) string {
-	var output strings.Builder
-	for _, line := range bytes.Split(log.content.Bytes(), []byte{'\n'}) {
-		if len(line) == 0 {
+	const limit = 8192
+
+	var diag strings.Builder
+	// 1) 优先拼装编译错误与根因包，完整保留 file.go:line:col 诊断行，不被后续通过用例日志顶出窗口（#IL281E）。
+	if len(log.buildErrors) > 0 || len(log.failedBuildPkgs) > 0 {
+		if len(log.failedBuildPkgs) > 0 {
+			fmt.Fprintf(&diag, "=== 编译错误（根因包：%s）===\n", strings.Join(log.failedBuildPkgs, "、"))
+		} else {
+			diag.WriteString("=== 编译错误 ===\n")
+		}
+		if len(log.buildErrors) > 0 {
+			diag.WriteString(strings.Join(log.buildErrors, "\n"))
+			diag.WriteByte('\n')
+		}
+	}
+
+	// 2) 其次拼装失败单测诊断，过滤通过用例的 === RUN / --- PASS / ok 噪声。
+	var failedBlocks []string
+	for _, tc := range log.cases {
+		if tc.row.Status != "failed" {
 			continue
 		}
-		var event struct{ Output string }
-		if err := json.Unmarshal(line, &event); err == nil {
-			output.WriteString(event.Output)
-		} else {
-			output.Write(line)
-			output.WriteByte('\n')
+		lines := log.failedTestOutputs[tc.key]
+		if len(lines) == 0 && tc.row.Actual != "" {
+			lines = []string{tc.row.Actual}
+		}
+		if len(lines) == 0 {
+			failedBlocks = append(failedBlocks, fmt.Sprintf("--- FAIL: %s (%s)", tc.row.Name, tc.row.Package))
+			continue
+		}
+		var block strings.Builder
+		fmt.Fprintf(&block, "[%s] %s\n", tc.row.Package, tc.row.Name)
+		block.WriteString(strings.Join(lines, "\n"))
+		failedBlocks = append(failedBlocks, block.String())
+	}
+	if len(failedBlocks) > 0 {
+		if diag.Len() > 0 {
+			diag.WriteByte('\n')
+		}
+		diag.WriteString("=== 失败单测诊断 ===\n")
+		diag.WriteString(strings.Join(failedBlocks, "\n"))
+	}
+
+	var text string
+	if diag.Len() > 0 {
+		text = strings.TrimSpace(diag.String())
+		// 诊断段首部是最先出现的编译器报错与首个失败用例，超限时优先保留头部而非截尾。
+		if len(text) > limit {
+			text = strings.ToValidUTF8(text[:limit], "…") + "\n…"
+		}
+	} else {
+		// 既无编译错误也无失败用例时，回退原始尾部日志以保留常规运行线索。
+		var output strings.Builder
+		for _, line := range bytes.Split(log.content.Bytes(), []byte{'\n'}) {
+			if len(line) == 0 {
+				continue
+			}
+			var event struct{ Output string }
+			if err := json.Unmarshal(line, &event); err == nil {
+				output.WriteString(event.Output)
+			} else {
+				output.Write(line)
+				output.WriteByte('\n')
+			}
+		}
+		text = strings.TrimSpace(output.String())
+		if len(text) > limit {
+			text = "…" + strings.ToValidUTF8(text[len(text)-limit:], "…")
 		}
 	}
-	text := strings.TrimSpace(output.String())
-	const limit = 4000
-	if len(text) > limit {
-		text = "…" + strings.ToValidUTF8(text[len(text)-limit:], "…")
-	}
+
 	if log.eventLost {
 		text += "\n" + lostGoTestEvent
 	} else if log.clipped {

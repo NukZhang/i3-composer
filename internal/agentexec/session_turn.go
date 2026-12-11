@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/zhangkun/i3-composer/internal/artifacts"
 	"github.com/zhangkun/i3-composer/internal/domain"
@@ -118,24 +119,59 @@ const (
 // ToolHandler 执行单个工具调用，返回回传给大模型的 JSON 或文本结果。
 type ToolHandler func(ctx context.Context, call ToolCall) (string, error)
 
-// ToolLoopConfig 描述一次带多轮 Tool Calling 的 Super Agent 推理配置。
+// ToolLoopConfig 描述一次带多轮 Tool Calling 的推理配置。
 type ToolLoopConfig struct {
-	SystemPrompt string
-	History      []domain.SessionTranscript
-	Input        string
-	Tools        []ToolDef
-	Handler      ToolHandler
-	MaxSteps     int
-	MaxTokens    int
+	SystemPrompt   string
+	History        []domain.SessionTranscript
+	Input          string
+	Tools          []ToolDef
+	Handler        ToolHandler
+	MaxSteps       int
+	MaxTokens      int
+	MaxResultBytes int
+	OnStep         func(step int, toolNames []string)
 }
 
-// RunToolLoop 在单次会话轮次内执行多轮 OpenAI 兼容 Tool Calling 循环：
+// ToolLoopResult 汇总多轮 Tool Calling 的最终回复与真实模型消耗元数据，便于账本如实留痕（#IL281E）。
+type ToolLoopResult struct {
+	Text           string
+	Model          string
+	Tokens         int
+	Ms             int64
+	RequestID      string
+	Steps          int
+	ToolCallsCount int
+}
+
+// truncateToolResultBytes 按 UTF-8 字节上限在完整 rune 边界处安全截断，
+// 避免 4 字节 UTF-8（如 emoji）场景下用字节比例切片 []rune 触发越界 panic（#IL281E）。
+func truncateToolResultBytes(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	cut := 0
+	for i := range s {
+		if i > maxBytes {
+			break
+		}
+		cut = i
+	}
+	return s[:cut] + "\n…（工具返回内容过长已截断）"
+}
+
+// RunToolLoop 在单次会话轮次内执行多轮 OpenAI 兼容 Tool Calling 循环，向后兼容仅需最终文本的调用方。
+func (m *ChatModel) RunToolLoop(ctx context.Context, cfg ToolLoopConfig) (string, error) {
+	res, err := m.RunToolLoopDetailed(ctx, cfg)
+	return res.Text, err
+}
+
+// RunToolLoopDetailed 在单次会话轮次内执行多轮 OpenAI 兼容 Tool Calling 循环并返回累计观测指标：
 //   - 上限 MaxSteps（默认 8 步）防死循环；
 //   - 每步及每次工具调用前检查 ctx.Done()，支持 /cancel 中途取消；
 //   - 工具返回错误时序列化为结构化 JSON 回传给模型，让模型优雅解释而非粗暴中断整轮。
-func (m *ChatModel) RunToolLoop(ctx context.Context, cfg ToolLoopConfig) (string, error) {
+func (m *ChatModel) RunToolLoopDetailed(ctx context.Context, cfg ToolLoopConfig) (ToolLoopResult, error) {
 	if m == nil {
-		return "", errors.New("未配置模型客户端")
+		return ToolLoopResult{}, errors.New("未配置模型客户端")
 	}
 	maxSteps := cfg.MaxSteps
 	if maxSteps <= 0 {
@@ -144,6 +180,10 @@ func (m *ChatModel) RunToolLoop(ctx context.Context, cfg ToolLoopConfig) (string
 	maxTokens := cfg.MaxTokens
 	if maxTokens <= 0 {
 		maxTokens = 4096
+	}
+	maxResultBytes := cfg.MaxResultBytes
+	if maxResultBytes <= 0 {
+		maxResultBytes = maxToolResultBytes
 	}
 	messages := make([]ToolMessage, 0, 2+2*len(cfg.History)+maxSteps*2)
 	if strings.TrimSpace(cfg.SystemPrompt) != "" {
@@ -156,16 +196,53 @@ func (m *ChatModel) RunToolLoop(ctx context.Context, cfg ToolLoopConfig) (string
 	}
 	messages = append(messages, ToolMessage{Role: "user", Content: cfg.Input})
 
+	start := time.Now()
+	var (
+		res         ToolLoopResult
+		totalTurnMs int64
+	)
+	recordTurn := func(turn ToolTurnResult) {
+		res.Steps++
+		res.Tokens += turn.Tokens
+		totalTurnMs += turn.Ms
+		if turn.Model != "" {
+			res.Model = turn.Model
+		}
+		if turn.RequestID != "" {
+			res.RequestID = turn.RequestID
+		}
+	}
+	finalizeMs := func() {
+		elapsed := time.Since(start).Milliseconds()
+		if elapsed < totalTurnMs {
+			elapsed = totalTurnMs
+		}
+		res.Ms = elapsed
+	}
+
 	for step := 0; step < maxSteps; step++ {
 		if err := ctx.Err(); err != nil {
-			return "", err
+			finalizeMs()
+			return res, err
 		}
 		turn, err := m.CompleteWithTools(ctx, messages, cfg.Tools, maxTokens)
 		if err != nil {
-			return "", err
+			finalizeMs()
+			return res, err
 		}
+		recordTurn(turn)
 		if len(turn.ToolCalls) == 0 {
-			return turn.Text, nil
+			res.Text = turn.Text
+			finalizeMs()
+			return res, nil
+		}
+		res.ToolCallsCount += len(turn.ToolCalls)
+		if cfg.OnStep != nil {
+			names := make([]string, 0, len(turn.ToolCalls))
+			for _, tc := range turn.ToolCalls {
+				names = append(names, tc.Name)
+			}
+			cfg.OnStep(res.Steps, names)
 		}
 		messages = append(messages, ToolMessage{
 			Role:      "assistant",
@@ -174,7 +251,8 @@ func (m *ChatModel) RunToolLoop(ctx context.Context, cfg ToolLoopConfig) (string
 		})
 		for _, tc := range turn.ToolCalls {
 			if err := ctx.Err(); err != nil {
-				return "", err
+				finalizeMs()
+				return res, err
 			}
 			var content string
 			if cfg.Handler == nil {
@@ -182,7 +260,8 @@ func (m *ChatModel) RunToolLoop(ctx context.Context, cfg ToolLoopConfig) (string
 			} else {
 				out, toolErr := cfg.Handler(ctx, tc)
 				if ctx.Err() != nil {
-					return "", ctx.Err()
+					finalizeMs()
+					return res, ctx.Err()
 				}
 				if toolErr != nil {
 					b, _ := json.Marshal(map[string]any{"ok": false, "tool": tc.Name, "error": toolErr.Error()})
@@ -191,9 +270,7 @@ func (m *ChatModel) RunToolLoop(ctx context.Context, cfg ToolLoopConfig) (string
 					content = out
 				}
 			}
-			if len(content) > maxToolResultBytes {
-				content = string([]rune(content)[:maxToolResultBytes/3]) + "\n…（工具返回内容过长已截断）"
-			}
+			content = truncateToolResultBytes(content, maxResultBytes)
 			messages = append(messages, ToolMessage{
 				Role:       "tool",
 				ToolCallID: tc.ID,
@@ -202,7 +279,8 @@ func (m *ChatModel) RunToolLoop(ctx context.Context, cfg ToolLoopConfig) (string
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return "", err
+		finalizeMs()
+		return res, err
 	}
 	// 达到最大工具步数后关闭工具列表做一次收尾总结，保证给用户返回明确结论。
 	messages = append(messages, ToolMessage{
@@ -211,7 +289,11 @@ func (m *ChatModel) RunToolLoop(ctx context.Context, cfg ToolLoopConfig) (string
 	})
 	finalTurn, err := m.CompleteWithTools(ctx, messages, nil, maxTokens)
 	if err != nil {
-		return "", err
+		finalizeMs()
+		return res, err
 	}
-	return finalTurn.Text, nil
+	recordTurn(finalTurn)
+	res.Text = finalTurn.Text
+	finalizeMs()
+	return res, nil
 }

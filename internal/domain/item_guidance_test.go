@@ -152,3 +152,110 @@ func TestBuildItemGuidanceSpecStagesHonestStatus(t *testing.T) {
 		t.Fatalf("已打 tag 项 STEP 4/5 应为 done：%+v", gLegacyTagged.Pipeline)
 	}
 }
+
+func TestParseAIReviewVerdictNegationsAndExplicitConclusion(t *testing.T) {
+	cases := []struct {
+		name        string
+		text        string
+		wantVerdict string
+	}{
+		{
+			name:        "empty text",
+			text:        "   ",
+			wantVerdict: "",
+		},
+		{
+			name:        "pass with negation phrases",
+			text:        "## 1. 评审结论\n结论：通过（可进入 AT 验收打 tag 与 SIT 部署）。当前无需修改，无阻断项，不存在阻塞与无严重不符。\n## 2. 核查\n全部实现。",
+			wantVerdict: "pass",
+		},
+		{
+			name:        "pass mentioning previous failure fixed",
+			text:        "## 1. 评审结论\n结论：通过，此前曾未通过但现已修复所有问题，可进入 AT 验收。\n## 2. 详情\n测试全绿。",
+			wantVerdict: "pass",
+		},
+		{
+			name:        "pass without explicit prefix but negated blocker phrases",
+			text:        "## 1. 评审结论\n核心功能已实现，不需要修改，未发现阻塞，不构成阻塞，没有需修改项，评审通过。\n",
+			wantVerdict: "pass",
+		},
+		{
+			name:        "explicit changes_requested",
+			text:        "## 1. 评审结论\n结论：需修改。催办接口缺少 24 小时幂等校验。\n## 2. 详情\n请补充。",
+			wantVerdict: "changes_requested",
+		},
+		{
+			name:        "explicit fail",
+			text:        "## 1. 评审结论\n结论：不通过，存在阻塞缺陷。\n",
+			wantVerdict: "changes_requested",
+		},
+		{
+			name:        "explicit needs_verification",
+			text:        "## 1. 评审结论\n结论：判不了（摘录未覆盖 renderEmpty，需查证源码）。\n",
+			wantVerdict: "needs_verification",
+		},
+		{
+			name:        "prose without prefix needs_verification",
+			text:        "## 1. 评审结论\n当前仅凭摘录证据不足，判不了是否完整实现，无阻断发现。\n",
+			wantVerdict: "needs_verification",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, _ := ParseAIReviewVerdict(tc.text)
+			if got != tc.wantVerdict {
+				t.Fatalf("ParseAIReviewVerdict(%q) = %q, want %q", tc.name, got, tc.wantVerdict)
+			}
+		})
+	}
+}
+
+func TestParseAIReviewStructuredJSONAndFallback(t *testing.T) {
+	// 1) HTML 注释块 <!-- i3-review-json ... --> 完整解析 blockers / needsVerification / suggestions
+	withComment := `## 1. 评审结论
+结论：需修改。web/app.js 缺少空库与筛选空态区分。
+
+<!-- i3-review-json
+{
+  "verdict": "changes_requested",
+  "summary": "web/app.js 缺少全库空态与筛选无结果区分",
+  "blockers": [
+    {
+      "id": "B1",
+      "file": "web/app.js",
+      "symbol": "renderEmpty",
+      "lines": "L410-L432",
+      "evidence": "仅判断 items.length === 0，未区分 libraryTotal === 0",
+      "requirement": "US-09 验收口径第2条",
+      "fix": "按 libraryTotal === 0 与筛选结果为空分别渲染提示与重置按钮",
+      "verify": "新增空态区分单测并验证 go test ./..."
+    }
+  ],
+  "needsVerification": ["SIT 环境外部 OIDC 回调地址"],
+  "suggestions": ["可将空态文案抽为常量"]
+}
+-->`
+	st := ParseAIReviewStructured(withComment)
+	if !st.HasStructured || st.Verdict != "changes_requested" || len(st.Blockers) != 1 ||
+		st.Blockers[0].ID != "B1" || st.Blockers[0].File != "web/app.js" || st.Blockers[0].Symbol != "renderEmpty" ||
+		len(st.NeedsVerification) != 1 || len(st.Suggestions) != 1 {
+		t.Fatalf("HTML 注释结构化评审解析异常：%+v", st)
+	}
+	if v, sum := ParseAIReviewVerdict(withComment); v != "changes_requested" || !strings.Contains(sum, "全库空态") {
+		t.Fatalf("ParseAIReviewVerdict 应优先返回结构化结论：v=%q sum=%q", v, sum)
+	}
+
+	// 2) 尾部 fenced ```json 块解析 + 缺 summary 时回填正文首行；结构化 pass 优先于正文中的历史描述。
+	withFence := "## 1. 评审结论\n结论：通过，此前曾未通过但已修复。\n\n```json\n{\"verdict\":\"pass\",\"suggestions\":[\"可选优化日志级别\"]}\n```"
+	stFence := ParseAIReviewStructured(withFence)
+	if !stFence.HasStructured || stFence.Verdict != "pass" || !strings.Contains(stFence.Summary, "通过") || len(stFence.Suggestions) != 1 {
+		t.Fatalf("fenced JSON 结构化评审解析异常：%+v", stFence)
+	}
+
+	// 3) 结构化 JSON 损坏时优雅回退到纯文本解析，不报错不崩溃。
+	brokenJSON := "## 1. 评审结论\n结论：通过，无需修改，无阻断。\n\n<!-- i3-review-json {broken json -->"
+	stFallback := ParseAIReviewStructured(brokenJSON)
+	if stFallback.HasStructured || stFallback.Verdict != "pass" {
+		t.Fatalf("损坏 JSON 块应优雅回退纯文本解析：%+v", stFallback)
+	}
+}

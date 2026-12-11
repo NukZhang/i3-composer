@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -164,15 +165,169 @@ type ItemGuidanceInput struct {
 	StageEvidence         *ItemStageEvidence
 }
 
-// ParseAIReviewVerdict 从 review.md 的「评审结论」小节确定性解析评审结果（#IL1Y69）。
-// 仅依据正文明确出现的结论词判别：无法确认时返回 unknown，绝不臆造「通过」。
-func ParseAIReviewVerdict(reviewText string) (verdict string, summary string) {
-	raw := strings.TrimSpace(reviewText)
+// AIReviewBlocker 描述 AI 代码评审确认的一条可机读阻塞缺陷，供下游 AI 研发自动整改定点修复（#IL281E）。
+type AIReviewBlocker struct {
+	ID          string `json:"id,omitempty"`
+	File        string `json:"file,omitempty"`
+	Symbol      string `json:"symbol,omitempty"`
+	Lines       string `json:"lines,omitempty"`
+	Evidence    string `json:"evidence,omitempty"`
+	Requirement string `json:"requirement,omitempty"`
+	Fix         string `json:"fix,omitempty"`
+	Verify      string `json:"verify,omitempty"`
+}
+
+// AIReviewStructured 是 AI 代码评审的结构化结论契约，兼容 review.md 末尾 JSON 块与纯文本回落（#IL281E）。
+type AIReviewStructured struct {
+	Verdict           string            `json:"verdict"` // "pass" | "changes_requested" | "needs_verification" | "unknown"
+	Summary           string            `json:"summary,omitempty"`
+	Blockers          []AIReviewBlocker `json:"blockers,omitempty"`
+	NeedsVerification []string          `json:"needsVerification,omitempty"`
+	Suggestions       []string          `json:"suggestions,omitempty"`
+	HasStructured     bool              `json:"-"`
+}
+
+var (
+	reviewJSONCommentRe = regexp.MustCompile(`(?is)<!--\s*i3-review-json\s*(.*?)\s*-->`)
+	reviewJSONFenceRe   = regexp.MustCompile("(?is)```json\\s*(\\{.*?\\})\\s*```")
+	explicitVerdictRe   = regexp.MustCompile(`(?i)结论\s*[:：]\s*([^\n。；;]+)`)
+	// 屏蔽否定词组合，避免「无需修改」「无阻断」「不存在阻塞」触发阻塞子串误判（#IL281E）。
+	reviewNegationReplacer = strings.NewReplacer(
+		"不需要修改", "",
+		"无需修改", "",
+		"无须修改", "",
+		"没有需修改", "",
+		"不存在阻塞", "",
+		"未发现阻塞", "",
+		"无阻塞", "",
+		"没有阻塞", "",
+		"不构成阻塞", "",
+		"非阻塞", "",
+		"不存在阻断", "",
+		"未发现阻断", "",
+		"无阻断", "",
+		"没有阻断", "",
+		"不构成阻断", "",
+		"非阻断", "",
+		"无严重不符", "",
+		"不存在严重不符", "",
+		"未打回", "",
+		"不打回", "",
+	)
+)
+
+func normalizeAIReviewVerdict(raw string) string {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	switch v {
+	case "pass", "approved", "ok", "通过", "评审通过", "准予通过":
+		return "pass"
+	case "changes_requested", "fail", "failed", "reject", "rejected", "需修改", "需要修改", "不通过", "未通过", "打回":
+		return "changes_requested"
+	case "needs_verification", "need_verification", "判不了", "证据不足", "待核查":
+		return "needs_verification"
+	case "unknown":
+		return "unknown"
+	default:
+		return ""
+	}
+}
+
+func truncateReviewSummary(s string) string {
+	s = strings.TrimSpace(s)
+	rs := []rune(s)
+	if len(rs) > 140 {
+		return string(rs[:140]) + "…"
+	}
+	return s
+}
+
+func extractAIReviewStructuredJSON(raw string) (AIReviewStructured, bool) {
+	tryDecode := func(payload string) (AIReviewStructured, bool) {
+		payload = strings.TrimSpace(payload)
+		if !strings.HasPrefix(payload, "{") {
+			if idx := strings.IndexByte(payload, '{'); idx >= 0 {
+				if end := strings.LastIndexByte(payload, '}'); end > idx {
+					payload = payload[idx : end+1]
+				}
+			}
+		}
+		var st AIReviewStructured
+		if err := json.Unmarshal([]byte(payload), &st); err != nil {
+			return AIReviewStructured{}, false
+		}
+		verdict := normalizeAIReviewVerdict(st.Verdict)
+		if verdict == "" {
+			if len(st.Blockers) > 0 {
+				verdict = "changes_requested"
+			} else {
+				return AIReviewStructured{}, false
+			}
+		}
+		st.Verdict = verdict
+		st.Summary = truncateReviewSummary(st.Summary)
+		st.HasStructured = true
+		return st, true
+	}
+
+	// 1) 优先提取最后一个 <!-- i3-review-json ... --> 注释块。
+	if matches := reviewJSONCommentRe.FindAllStringSubmatch(raw, -1); len(matches) > 0 {
+		for i := len(matches) - 1; i >= 0; i-- {
+			if st, ok := tryDecode(matches[i][1]); ok {
+				return st, true
+			}
+		}
+	}
+	// 2) 其次回退到末尾 fenced ```json { ... } ``` 块（仅接受包含有效 verdict/blockers 的评审结构对象）。
+	if matches := reviewJSONFenceRe.FindAllStringSubmatch(raw, -1); len(matches) > 0 {
+		for i := len(matches) - 1; i >= 0; i-- {
+			if st, ok := tryDecode(matches[i][1]); ok {
+				return st, true
+			}
+		}
+	}
+	return AIReviewStructured{}, false
+}
+
+// ParseAIReviewStructured 从 review.md 提取结构化评审结果；缺失或损坏 JSON 块时优雅回退到纯文本结论解析（#IL281E）。
+func ParseAIReviewStructured(text string) AIReviewStructured {
+	raw := strings.TrimSpace(text)
 	if raw == "" {
+		return AIReviewStructured{}
+	}
+	if st, ok := extractAIReviewStructuredJSON(raw); ok {
+		if st.Summary == "" {
+			_, proseSummary := parseAIReviewProseVerdict(raw)
+			st.Summary = proseSummary
+		}
+		return st
+	}
+	verdict, summary := parseAIReviewProseVerdict(raw)
+	return AIReviewStructured{
+		Verdict:       verdict,
+		Summary:       summary,
+		HasStructured: false,
+	}
+}
+
+// ParseAIReviewVerdict 从 review.md 的「评审结论」小节或结构化 JSON 块确定性解析评审结果（#IL1Y69 / #IL281E）。
+// 仅依据明确出现的结论判别：无法确认时返回 unknown，绝不臆造「通过」。
+func ParseAIReviewVerdict(reviewText string) (verdict string, summary string) {
+	if strings.TrimSpace(reviewText) == "" {
 		return "", ""
 	}
-	lines := strings.Split(raw, "\n")
-	// 优先截取「1. 评审结论」到下一个二级标题之间的正文；若模型未按标准标题分段，则取前 15 行非空文本。
+	st := ParseAIReviewStructured(reviewText)
+	return st.Verdict, st.Summary
+}
+
+func parseAIReviewProseVerdict(raw string) (verdict string, summary string) {
+	// 剔除末尾结构化注释块和 JSON 代码块，避免污染正文结论提取。
+	prose := reviewJSONCommentRe.ReplaceAllString(raw, "")
+	prose = strings.TrimSpace(prose)
+	if prose == "" {
+		return "unknown", ""
+	}
+	lines := strings.Split(prose, "\n")
+	// 优先截取「1. 评审结论」到下一个二级标题之间的正文；若模型未按标准标题分段，则取前 12 行非空文本。
 	var section []string
 	inConclusion := false
 	for _, ln := range lines {
@@ -196,7 +351,7 @@ func ParseAIReviewVerdict(reviewText string) (verdict string, summary string) {
 	if len(section) == 0 {
 		for _, ln := range lines {
 			t := strings.TrimSpace(ln)
-			if t == "" || strings.HasPrefix(t, "#") {
+			if t == "" || strings.HasPrefix(t, "#") || strings.HasPrefix(t, "```") {
 				continue
 			}
 			section = append(section, t)
@@ -224,22 +379,57 @@ func ParseAIReviewVerdict(reviewText string) (verdict string, summary string) {
 		if len([]rune(summary)) < 24 && len(cleaned) > 1 {
 			summary = summary + " " + cleaned[1]
 		}
-		rs := []rune(summary)
-		if len(rs) > 140 {
-			summary = string(rs[:140]) + "…"
+		summary = truncateReviewSummary(summary)
+	}
+
+	// 1) 优先匹配显式「结论：...」声明首词，避免正文中回溯历史（「此前曾未通过但现已修复」）覆盖当前明确结论。
+	for _, ln := range cleaned {
+		if m := explicitVerdictRe.FindStringSubmatch(ln); len(m) >= 2 {
+			clause := strings.TrimLeft(strings.TrimSpace(m[1]), "【[「(（ ")
+			clauseLower := strings.ToLower(clause)
+			switch {
+			case strings.HasPrefix(clause, "不通过"),
+				strings.HasPrefix(clause, "未通过"),
+				strings.HasPrefix(clause, "需修改"),
+				strings.HasPrefix(clause, "需要修改"),
+				strings.HasPrefix(clause, "打回"),
+				strings.HasPrefix(clause, "拒绝"),
+				strings.HasPrefix(clause, "阻断"),
+				strings.HasPrefix(clauseLower, "changes_requested"),
+				strings.HasPrefix(clauseLower, "fail"):
+				return "changes_requested", summary
+			case strings.HasPrefix(clause, "判不了"),
+				strings.HasPrefix(clause, "证据不足"),
+				strings.HasPrefix(clause, "待核查"),
+				strings.HasPrefix(clauseLower, "needs_verification"):
+				return "needs_verification", summary
+			case strings.HasPrefix(clause, "通过"),
+				strings.HasPrefix(clause, "准予通过"),
+				strings.HasPrefix(clause, "评审通过"),
+				strings.HasPrefix(clauseLower, "pass"):
+				return "pass", summary
+			}
 		}
 	}
 
-	// 优先识别明确的阻塞/需修改判定，避免「未通过」「不通过」被「通过」子串误判。
+	// 2) 未命中显式「结论：」前缀时，先剥离否定词组合再依次匹配阻塞、判不了与通过信号。
+	sanitized := reviewNegationReplacer.Replace(joined)
 	changesSignals := []string{"需修改", "不通过", "未通过", "打回", "拒绝", "阻断", "严重不符", "存在阻塞"}
 	for _, sig := range changesSignals {
-		if strings.Contains(joined, sig) {
+		if strings.Contains(sanitized, sig) {
 			return "changes_requested", summary
+		}
+	}
+	needsVerifySignals := []string{"判不了", "needs_verification", "证据不足"}
+	sanitizedLower := strings.ToLower(sanitized)
+	for _, sig := range needsVerifySignals {
+		if strings.Contains(sanitizedLower, sig) {
+			return "needs_verification", summary
 		}
 	}
 	passSignals := []string{"结论：通过", "结论: 通过", "结论:通过", "评审通过", "可进入 AT 验收", "准予通过"}
 	for _, sig := range passSignals {
-		if strings.Contains(joined, sig) {
+		if strings.Contains(sanitized, sig) {
 			return "pass", summary
 		}
 	}

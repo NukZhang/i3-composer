@@ -108,7 +108,79 @@ func runBacklogTestSandbox(ctx context.Context, runID string, files map[string]s
 		command:  backlogTestSandboxCommand,
 		env:      backlogGoSandboxEnv,
 	}
-	return runDockerTestSandbox(ctx, runID, files, config, output, output)
+	// stdout 与 stderr 各自按完整行缓冲后再写入共享 output，防止两流半行交错拼坏 go test -json 事件（#IL281E）。
+	stdout := newLineBufferedWriter(output)
+	stderr := newLineBufferedWriter(output)
+	execRes, err := runDockerTestSandbox(ctx, runID, files, config, stdout, stderr)
+	flushErr := flushSeparatedLineWriters(output, stdout, stderr)
+	if err == nil {
+		err = flushErr
+	}
+	return execRes, err
+}
+
+// lineBufferedWriter 将单路流按完整换行符切分后写入下游，避免并发/多路复用场景下半行交错破坏 JSONL。
+type lineBufferedWriter struct {
+	dst     io.Writer
+	pending []byte
+}
+
+func newLineBufferedWriter(dst io.Writer) *lineBufferedWriter {
+	return &lineBufferedWriter{dst: dst}
+}
+
+func (w *lineBufferedWriter) Write(p []byte) (int, error) {
+	total := len(p)
+	for len(p) > 0 {
+		nl := bytes.IndexByte(p, '\n')
+		if nl < 0 {
+			w.pending = append(w.pending, p...)
+			// 单行异常超大时提前透传，避免超过下游单行限额前无限堆积缓冲。
+			if len(w.pending) > maxBacklogTestLog {
+				if _, err := w.dst.Write(w.pending); err != nil {
+					return total - len(p), err
+				}
+				w.pending = w.pending[:0]
+			}
+			break
+		}
+		line := p[:nl+1]
+		if len(w.pending) > 0 {
+			w.pending = append(w.pending, line...)
+			if _, err := w.dst.Write(w.pending); err != nil {
+				return total - len(p), err
+			}
+			w.pending = w.pending[:0]
+		} else {
+			if _, err := w.dst.Write(line); err != nil {
+				return total - len(p), err
+			}
+		}
+		p = p[nl+1:]
+	}
+	return total, nil
+}
+
+func (w *lineBufferedWriter) hasPending() bool { return len(w.pending) > 0 }
+
+func (w *lineBufferedWriter) Flush() error {
+	if len(w.pending) == 0 {
+		return nil
+	}
+	_, err := w.dst.Write(w.pending)
+	w.pending = w.pending[:0]
+	return err
+}
+
+func flushSeparatedLineWriters(dst io.Writer, first, second *lineBufferedWriter) error {
+	bothPending := first.hasPending() && second.hasPending()
+	err1 := first.Flush()
+	var sepErr error
+	if bothPending && err1 == nil {
+		_, sepErr = dst.Write([]byte{'\n'})
+	}
+	err2 := second.Flush()
+	return errors.Join(err1, sepErr, err2)
 }
 
 // runDeliveryNodeTestSandbox 接收平台固定命令及 ValidateNode 后选定的环境值。
