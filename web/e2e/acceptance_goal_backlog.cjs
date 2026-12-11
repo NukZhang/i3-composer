@@ -39,7 +39,8 @@ async function json(response, status) {
     const creationCount = rows => rows.filter(f => f.type === 'item.created').length;
     const before = creationCount(await facts());
     assert.ok(before > 0, '需要完成初始化的新演示环境');
-    await page.goto(BASE + '/conversation?' + new URLSearchParams({ project }));
+    // 工作台默认落在看板，「新建 Goal」在对话视图里，带 view=chat 进入。
+    await page.goto(BASE + '/conversation?' + new URLSearchParams({ project, view: 'chat' }));
     const create = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/goals') && r.request().method() === 'POST');
     await page.getByRole('button', { name: '新建 Goal' }).click();
     const session = await json(await create, 201);

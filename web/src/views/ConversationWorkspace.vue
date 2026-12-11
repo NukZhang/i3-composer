@@ -1,11 +1,16 @@
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, useId } from 'vue';
 import { api } from '../api.js';
+import {
+  admitReasons, admitWaivers, avatarOf, badgesOf, boardColumn, cardState, executorOf,
+  factDetail, factLabel, groupColumns, itemTag, roleLabel, relativeTime, stepStateTone,
+} from '../conversationBoard.js';
 import ConversationContext from '../components/ConversationContext.vue';
 import ConversationDecisions from '../components/ConversationDecisions.vue';
 import ConversationEvents from '../components/ConversationEvents.vue';
 import GoalBacklog from '../components/GoalBacklog.vue';
 import ThemeToggle from '../components/ThemeToggle.vue';
+import { icon } from '../icons.js';
 
 defineProps({
   workers: Array,
@@ -13,8 +18,13 @@ defineProps({
 });
 
 const params = new URLSearchParams(window.location.search);
+// 两态共用 /conversation：默认看板，带 ?session= 直接进对话并打开该会话。
+// 用 URL 记住视图，刷新与分享都能回到同一个地方（原型 A 的「图标栏点对话」也走这里）。
+const view = ref(params.get('view') === 'chat' || params.get('session') ? 'chat' : 'board');
 const sessionId = ref(params.get('session') || '');
 const projectId = ref(params.get('project') || '');
+
+// ---------- 对话态（保持原有能力，逻辑未改） ----------
 const session = ref(null);
 const turns = ref([]);
 const events = ref([]);
@@ -191,9 +201,7 @@ async function createSession() {
     }
     goalRequestId = '';
     sessionId.value = created.id;
-    const url = new URL(window.location.href);
-    url.searchParams.set('session', created.id);
-    window.history.replaceState(window.history.state, '', url);
+    syncURL({ session: created.id, view: 'chat' });
     session.value = null;
     turns.value = [];
     clearEventView();
@@ -270,16 +278,419 @@ async function suggestAdjustment(workerName) {
   composer.value?.setSelectionRange(draft.value.length, draft.value.length);
 }
 
+// ---------- 看板态 ----------
+// 看板的数据全部读自既有投影：/api/inbox（工作项 + 执行状态）、/api/units（单元与 HEAD）、
+// /api/projects（项目与归档）以及每单元的 /api/state（验收清单、测试、构建、门禁）。
+// 不新增接口，也不把后端没有的结论在前端算出来（推导规则见 conversationBoard.js）。
+
+const board = reactive({
+  loaded: false,
+  loading: false,
+  error: '',
+  items: [],
+  units: [],
+  projects: [],
+  role: '',
+  roleName: '',
+  signed: false,
+  states: {},       // pbc → /api/state 投影
+  stateErrors: {},  // pbc → 读不到的原因
+});
+const filter = ref({ kind: 'all' });
+const runFilter = ref('all');
+const archivedOpen = ref(false);
+const expandedProjects = reactive({});
+const selectedKey = ref('');
+const detail = reactive({
+  loading: false,
+  pending: '',      // 正在读取的工作项编号：换卡时详情栏据此显示明确的加载态
+  error: '',
+  item: null,
+  facts: [],
+  status: null,
+  conversationHref: '',
+  dispatch: '',
+  decisions: [],
+  decisionsError: '',
+  comment: '',
+  commentError: '',
+  commentState: '',
+  commentBusy: false,
+});
+const commentId = useId();
+
+let boardTimer = null;
+let boardRead = 0;
+let detailRead = 0;
+
+function syncURL(patch) {
+  const url = new URL(window.location.href);
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined || value === null || value === '') url.searchParams.delete(key);
+    else url.searchParams.set(key, value);
+  }
+  window.history.replaceState(window.history.state, '', url);
+}
+
+function setView(next) {
+  if (view.value === next) return;
+  view.value = next;
+  syncURL({ view: next });
+  if (next === 'chat' && sessionId.value && !session.value) refreshSession();
+  if (next === 'board' && !board.loaded) loadBoard();
+}
+
+const unitById = computed(() => new Map(board.units.map(unit => [unit.id, unit])));
+const projectById = computed(() => new Map(board.projects.map(project => [project.id, project])));
+
+function unitOf(item) {
+  return item ? unitById.value.get(item.pbc) || null : null;
+}
+function projectOf(item) {
+  const unit = unitOf(item);
+  return unit ? projectById.value.get(unit.proj) || null : null;
+}
+
+const activeItems = computed(() => board.items.filter((item) => ['run', 'review'].includes(boardColumn(item))));
+const awaitingItems = computed(() => board.items.filter((item) =>
+  ['waiting', 'verified', 'blocked', 'failed'].includes(item.run)));
+const pooledUnits = computed(() => board.units.filter((unit) => unit.headTag).length);
+
+function needsMe(item) {
+  if (['blocked', 'failed'].includes(item.run)) return true;
+  if (['waiting', 'verified'].includes(item.run)) return true;
+  if (!item.run || item.run === 'idea') {
+    const owner = (item.status && item.status.responsible) || item.owner || '';
+    return board.role && owner === board.role;
+  }
+  return false;
+}
+
+const visibleProjects = computed(() => board.projects.filter((project) =>
+  archivedOpen.value ? true : !project.archived));
+const archivedCount = computed(() => board.projects.filter((project) => project.archived).length);
+function unitsOfProject(projectId) {
+  return board.units.filter((unit) => unit.proj === projectId);
+}
+
+const filteredItems = computed(() => {
+  let rows = board.items;
+  const current = filter.value;
+  if (current.kind === 'active') rows = rows.filter((item) => ['run', 'review'].includes(boardColumn(item)));
+  if (current.kind === 'project') rows = rows.filter((item) => (unitOf(item) || {}).proj === current.project);
+  if (current.kind === 'unit') rows = rows.filter((item) => item.pbc === current.unit);
+  if (runFilter.value === 'running') rows = rows.filter((item) => item.run === 'running');
+  if (runFilter.value === 'mine') rows = rows.filter(needsMe);
+  return rows;
+});
+
+function itemAt(item) {
+  return (item.status && item.status.updatedAt) || item.at || '';
+}
+
+// 列头计数与列内卡片共用 groupColumns 返回的同一个 cards 数组，
+// 不在模板里另算一份：两处一旦各自过滤，就会出现截图里「列头 1、实际 2 张」的错位。
+const columns = computed(() => groupColumns(filteredItems.value, itemAt));
+
+function stateOf(item) {
+  return (item && board.states[item.pbc]) || null;
+}
+
+function cardBadges(item) {
+  return badgesOf(item, stateOf(item));
+}
+
+function tagTone(tone) {
+  switch (tone) {
+    case 'ok': return 't-ok';
+    case 'warn': return 't-warn';
+    case 'err': return 't-err';
+    case 'info': return 't-info';
+    case 'accent': return 't-accent';
+    default: return 't-gray';
+  }
+}
+
+function cardTime(item) {
+  return relativeTime(itemAt(item));
+}
+
+function isSelected(item) {
+  return selectedKey.value === item.pbc + '/' + item.id;
+}
+
+function select(item) {
+  selectedKey.value = item.pbc + '/' + item.id;
+  // 换卡时先把上一项的详情清空：否则新标题下会挂着旧事实，直到新读返回；
+  // 清空后由 detail.loading / pending 给出明确的「正在读取」态，而不是一块空白。
+  detail.item = null;
+  detail.status = null;
+  detail.facts = [];
+  detail.conversationHref = '';
+  detail.error = '';
+  detail.dispatch = '';
+  detail.decisions = [];
+  detail.decisionsError = '';
+  detail.commentState = '';
+  loadDetail(item);
+}
+
+async function loadBoard({ silent = false } = {}) {
+  const read = ++boardRead;
+  if (!silent) board.loading = true;
+  try {
+    const [inbox, units, projects] = await Promise.all([api.inbox(), api.units(), api.projects()]);
+    if (read !== boardRead) return;
+    board.items = inbox.items || [];
+    board.role = inbox.role || '';
+    board.roleName = inbox.name || '';
+    board.signed = inbox.signed === true;
+    board.units = units.units || [];
+    board.projects = projects.projects || [];
+    board.error = '';
+    board.loaded = true;
+    // 卡片在需求池读回后就能画出来；单元投影（验收清单、测试、tag）可能要几秒，
+    // 不能让它把按钮一直钉在「正在读取…」上，卡片先用工作项自身的状态显示。
+    board.loading = false;
+    await loadStates(read);
+    // 看板刷新时详情跟着刷新：右侧那一栏读的是同一轮投影，不能比卡片旧。
+    // 但详情正在读时不能另起一次：新读会让在途请求作废（read !== detailRead），
+    // 那一栏就会在慢单元上长时间停在空态，看起来像「选中了却没内容」。
+    if (selectedKey.value && !detail.loading) {
+      const current = board.items.find((item) => item.pbc + '/' + item.id === selectedKey.value);
+      if (current) await loadDetail(current, { silent: true });
+      else selectedKey.value = '';
+    }
+  } catch (error) {
+    if (read !== boardRead) return;
+    board.error = error.status === 403 ? '当前身份读不到需求池。'
+      : '读取看板失败：' + (error.message || '未知错误');
+  } finally {
+    if (read === boardRead) board.loading = false;
+  }
+}
+
+async function loadStates(read) {
+  const wanted = Array.from(new Set(board.items.map((item) => item.pbc).filter(Boolean)));
+  await Promise.all(wanted.map(async (pbc) => {
+    try {
+      const state = await api.state(pbc);
+      if (read !== boardRead) return;
+      board.states[pbc] = state;
+      delete board.stateErrors[pbc];
+    } catch (error) {
+      if (read !== boardRead) return;
+      // 读不到就如实说「判不了」：卡片只显示工作项自己的状态，不拿别的单元的数冒充。
+      board.stateErrors[pbc] = error.status === 404
+        ? '单元尚无可读投影。'
+        : '读不到单元投影：' + (error.message || '未知错误');
+    }
+  }));
+}
+
+async function loadDetail(item, { silent = false } = {}) {
+  const read = ++detailRead;
+  // 读的是同一项时保留已渲染的内容做静默刷新；换项或首次读取则显示加载态。
+  detail.loading = true;
+  detail.pending = item.id || '';
+  if (!silent && detail.item && (detail.item.id !== item.id || detail.item.pbc !== item.pbc)) detail.item = null;
+  detail.error = '';
+  detail.commentError = '';
+  faceKey(item);
+  try {
+    const result = await api.item(item.id, item.pbc);
+    if (read !== detailRead) return;
+    if (!result?.item || !Array.isArray(result.facts)) throw new Error('Invalid item detail');
+    detail.item = result.item;
+    detail.status = result.status || null;
+    // 账本事实按先后落链；详情栏看的是「最近发生了什么」，新的排在上面。
+    detail.facts = result.facts.slice().reverse();
+    detail.conversationHref = result.conversationHref || '';
+    await loadDecisions(result.conversationHref, read);
+  } catch (error) {
+    if (read !== detailRead) return;
+    detail.error = error.status === 403 ? '当前身份读不到这一项的账本。'
+      : error.status === 404 ? '这一项在账本里不存在，可能刚被别处改动。'
+        : '读取工作项详情失败：' + (error.message || '未知错误');
+    detail.item = null;
+    detail.facts = [];
+    detail.status = null;
+    detail.decisions = [];
+    detail.dispatch = '';
+    detail.decisionsError = '';
+  } finally {
+    if (read === detailRead) detail.loading = false;
+  }
+}
+
+function faceKey(item) {
+  // 切换卡片时先把上一项的拍板与评论回执清掉，免得旧结论挂在新标题下。
+  if (detail.item && detail.item.id === item.id && detail.item.pbc === item.pbc) return;
+  detail.dispatch = '';
+  detail.decisions = [];
+  detail.decisionsError = '';
+  detail.commentState = '';
+}
+
+async function loadDecisions(href, read) {
+  detail.dispatch = '';
+  detail.decisions = [];
+  detail.decisionsError = '';
+  if (!href) return;
+  const url = new URL(href, window.location.href);
+  const id = url.searchParams.get('session') || '';
+  if (!id) return;
+  try {
+    const summary = await api.session(id, url.searchParams.get('project') || '');
+    const dispatchId = summary?.binding?.dispatchId || '';
+    if (read !== detailRead) return;
+    if (!dispatchId) return;
+    const projection = await api.sessionDecisions(dispatchId);
+    if (read !== detailRead) return;
+    detail.dispatch = dispatchId;
+    // 「待你拍板」只要 L2 + 等待中的：L1 是知会，已决的不再等人。
+    detail.decisions = (projection?.decisions || [])
+      .filter((decision) => decision.level === 'L2' && decision.state === 'waiting')
+      .map((decision) => decision);
+  } catch (error) {
+    if (read !== detailRead) return;
+    detail.dispatch = '';
+    detail.decisionsError = error.status === 403
+      ? '当前身份无权读取这一项关联会话的拍板。'
+      : '读取关联会话的拍板失败，请稍后重试。';
+  }
+}
+
+const cardStateOf = (item) => cardState(item);
+const executor = (item) => executorOf(item);
+const tagOf = (item) => itemTag(item, stateOf(item));
+
+const canComment = computed(() => !!detail.dispatch && !detail.commentBusy && !!detail.comment.trim());
+
+async function sendComment() {
+  if (!canComment.value) return;
+  const dispatch = detail.dispatch;
+  const message = { messageId: newRequestId(), text: detail.comment.trim(), mode: 'queue' };
+  detail.commentBusy = true;
+  detail.commentError = '';
+  detail.commentState = '';
+  try {
+    const receipt = await api.sendSessionMessage(dispatch, message);
+    if (receipt?.dispatchId !== dispatch || receipt.messageId !== message.messageId || receipt.state !== 'queued') {
+      throw new Error('Invalid message receipt');
+    }
+    detail.comment = '';
+    detail.commentState = '已排队，SuperAgent 会按顺序处理。';
+    await loadDetail(detail.item || { id: '', pbc: '' }, { silent: true });
+  } catch (error) {
+    detail.commentError = error.status === 403
+      ? '评论被拒绝。请确认当前身份拥有会话发送权限。'
+      : '评论发送失败：' + (error.message || '请检查连接后重试。');
+  } finally {
+    detail.commentBusy = false;
+  }
+}
+
+const gateRows = computed(() => {
+  const state = detail.item ? board.states[detail.item.pbc] : null;
+  return (state?.gates?.all) || [];
+});
+const gateSummary = computed(() => {
+  const rows = gateRows.value;
+  if (!rows.length) return '';
+  const passed = rows.filter((gate) => gate.ok && !gate.unknown).length;
+  const unknown = rows.filter((gate) => gate.unknown).length;
+  const failed = rows.filter((gate) => !gate.ok).length;
+  const parts = [`门禁 ${passed}/${rows.length} 过`];
+  if (unknown) parts.push(`${unknown} 判不了`);
+  if (failed) parts.push(`${failed} 未过`);
+  return parts.join(' · ');
+});
+const stepRows = computed(() => {
+  if (detail.status?.steps?.length) {
+    // status.steps 是状态投影，只带状态不带落账时间；时间在原始 steps 的同一序位上，
+    // 按 index 对准后补回，否则六步右侧全空——那正是要拿来核对节奏的证据。
+    const raw = detail.item?.steps || [];
+    return detail.status.steps.map((step) => ({
+      index: step.index, title: step.title, state: step.state,
+      at: step.at || raw[step.index]?.at || '', isNode: step.isNode,
+    }));
+  }
+  if (detail.item?.steps?.length) {
+    return detail.item.steps.map((step, index) => ({
+      index, title: step.n,
+      // 投影里的每步状态只有 done / todo；进行中要看 item.step 的指向。
+      state: step.st === 'done' ? 'done' : detail.item.step === index ? 'doing' : 'todo',
+      at: step.at, isNode: false,
+    }));
+  }
+  return [];
+});
+const detailBadges = computed(() => (detail.item ? badgesOf(detail.item, board.states[detail.item.pbc]) : []));
+// 详情用完整理由：卡片只写项数，这里逐条展开，且不截断（推导在 conversationBoard.js）。
+const detailAdmitReasons = computed(() => (detail.item ? admitReasons(detail.item) : []));
+const detailAdmitWaivers = computed(() => (detail.item ? admitWaivers(detail.item) : []));
+const detailTest = computed(() => {
+  if (!detail.item) return null;
+  const state = board.states[detail.item.pbc];
+  return state && state.test && detail.item.version && state.test.commit === detail.item.version ? state.test : null;
+});
+const detailCommits = computed(() => {
+  if (!detail.item) return [];
+  const state = board.states[detail.item.pbc];
+  return (state?.commits || []).slice(0, 3);
+});
+const unitLabel = computed(() => {
+  if (!detail.item) return '';
+  const unit = unitOf(detail.item);
+  return unit ? unit.name : detail.item.pbc;
+});
+const projectLabel = computed(() => {
+  if (!detail.item) return '';
+  const project = projectOf(detail.item);
+  return project ? project.name : '';
+});
+
+function factTime(fact) {
+  return relativeTime(fact.at, Date.now());
+}
+function factActor(fact) {
+  return roleLabel(fact.actor) || fact.actor || '—';
+}
+function branchOf(step) {
+  // 进行中不再用「•」：它和全站分隔符「·」撞形，还和完成的「✓」凑不成一对。
+  // 空心圆在 CSS 里画（.plan-step.tone-info .step-dot::before），这里只留给完成态。
+  return step.state === 'done' ? '✓' : '';
+}
+
+function selectProject(id) {
+  filter.value = { kind: 'project', project: id };
+  expandedProjects[id] = !expandedProjects[id];
+}
+function selectUnit(unitId) {
+  filter.value = { kind: 'unit', unit: unitId };
+}
+function toggleArchived() {
+  archivedOpen.value = !archivedOpen.value;
+}
+
 onMounted(() => {
   document.title = 'i3 对话工作台';
-  if (sessionId.value) refreshSession();
+  if (view.value === 'board') loadBoard();
+  else if (sessionId.value) refreshSession();
   // 私有事件沿专用游标读取，公开时间线不应透露会话活动。
   poll = setInterval(() => {
-    if (binding.value && action.value !== 'create') syncEvents(session.value);
+    if (view.value === 'chat' && binding.value && action.value !== 'create') syncEvents(session.value);
   }, 1000);
+  // 看板跟随账本变化：没有会话事件流可用时按固定节奏重读同一份投影，
+  // 间隔放宽到 8 秒，避免把每个单元的全量投影每秒重算一遍。
+  boardTimer = setInterval(() => {
+    if (view.value === 'board' && !board.loading && !detail.loading) loadBoard({ silent: true });
+  }, 8000);
 });
 onUnmounted(() => {
   clearInterval(poll);
+  clearInterval(boardTimer);
   pageLifetime.abort();
 });
 </script>
@@ -292,117 +703,629 @@ onUnmounted(() => {
         <h1>对话工作台</h1>
       </div>
       <div class="spacer"></div>
+      <div class="view-toggle" role="group" aria-label="工作台视图">
+        <button type="button" class="btn small" :class="{ primary: view === 'board' }"
+          :aria-pressed="view === 'board'" @click="setView('board')">看板</button>
+        <button type="button" class="btn small" :class="{ primary: view === 'chat' }"
+          :aria-pressed="view === 'chat'" @click="setView('chat')">对话</button>
+      </div>
       <ThemeToggle />
       <a class="btn ghost small" href="/">返回交付工作台</a>
     </header>
 
-    <nav class="workspace-jumps row" aria-label="工作台区域">
-      <a class="btn ghost small" href="#conversation">对话</a>
-      <a class="btn ghost small" href="#goals">Goal</a>
-      <a class="btn ghost small" href="#conversation-context">Worker 与证据</a>
-    </nav>
-
-    <div class="workspace-columns">
-      <aside id="goals" class="workspace-rail goal-rail" aria-label="SuperAgent 与 Goal">
-        <section class="card agent-card">
-          <div class="ch">
-            <h3>SuperAgent</h3>
-            <span class="tag t-accent">{{ binding ? '协调会话' : '会话草稿' }}</span>
-          </div>
-          <template v-if="session">
-            <p class="small muted">{{ binding ? '固定执行器版本' : '固定草稿版本' }}</p>
-            <code class="small" :title="session.draftVersion">{{ session.draftVersion.slice(0, 19) }}…</code>
-          </template>
-          <p v-else class="small muted">{{ sessionId ? '会话摘要不可用。' : '尚未打开会话。' }}</p>
-        </section>
-        <section class="card">
-          <div class="ch"><h3>Goal</h3></div>
-          <dl v-if="binding" class="binding-details small">
-            <dt>项目</dt><dd><code>{{ binding.projectId }}</code></dd>
-            <dt>Goal</dt><dd><code :title="binding.goalId">{{ binding.goalId }}</code></dd>
-            <dt>协调 Dispatch</dt><dd><code :title="binding.dispatchId">{{ binding.dispatchId }}</code></dd>
-          </dl>
-          <p v-else-if="projectId" class="muted small">项目 <code>{{ projectId }}</code> 尚未打开 Goal 会话。</p>
-          <p v-else class="muted small">从交付台打开项目工作台可新建 Goal。</p>
-        </section>
-        <GoalBacklog v-if="binding" :key="session.id" :project="binding.projectId" :session-id="session.id"
-          :dispatch-id="binding.dispatchId" />
+    <div class="wb-shell" :class="{ 'is-chat': view === 'chat' }">
+      <!-- 图标栏：工作台级导航 -->
+      <aside class="wb-rail" aria-label="工作台导航">
+        <button type="button" class="wb-rail-item" :class="{ on: view === 'board' }"
+          :aria-pressed="view === 'board'" title="收件箱 · 待你处理的工作项"
+          @click="setView('board')">
+          <span class="wb-ic" aria-hidden="true" v-html="icon('inbox', 16)" />
+          <span class="wb-rail-label">收件箱</span>
+          <span v-if="awaitingItems.length" class="wb-dot">{{ awaitingItems.length }}</span>
+        </button>
+        <button type="button" class="wb-rail-item" :class="{ on: view === 'board' }"
+          :aria-pressed="view === 'board'" title="工作 · 交付阶段看板"
+          @click="setView('board')">
+          <span class="wb-ic" aria-hidden="true" v-html="icon('board', 16)" />
+          <span class="wb-rail-label">工作</span>
+        </button>
+        <a class="wb-rail-item" href="/" title="团队 · 在交付工作台查看 Agent 工厂">
+          <span class="wb-ic" aria-hidden="true" v-html="icon('users', 16)" />
+          <span class="wb-rail-label">团队</span>
+        </a>
+        <button type="button" class="wb-rail-item" :class="{ on: view === 'chat' }"
+          :aria-pressed="view === 'chat'" title="对话 · 与 SuperAgent 的会话"
+          aria-label="对话 · 与 SuperAgent 的会话" @click="setView('chat')">
+          <span class="wb-ic" aria-hidden="true" v-html="icon('chat', 16)" />
+          <span class="wb-rail-label">对话</span>
+        </button>
+        <button type="button" class="wb-rail-item" disabled aria-disabled="true"
+          title="自动化 · 规划中，本演示未接入">
+          <span class="wb-ic" aria-hidden="true" v-html="icon('clock', 16)" />
+          <span class="wb-rail-label">自动化</span>
+        </button>
       </aside>
 
-      <main id="conversation" class="workspace-main">
-        <section class="card conversation-card" aria-labelledby="conversation-title">
-          <div class="ch wrap conversation-heading">
-            <h2 id="conversation-title">与 SuperAgent 的对话</h2>
+      <!-- 导航：分组 + 计数，条目沿用现有投影 -->
+      <nav class="wb-nav" aria-label="工作台分类">
+        <div class="wb-group">我的工作</div>
+        <button type="button" class="wb-row" :class="{ on: filter.kind === 'active' }"
+          :aria-pressed="filter.kind === 'active'" @click="filter = { kind: 'active' }">
+          <span>我的智能体在做</span><span class="wb-count">{{ activeItems.length }}</span>
+        </button>
+        <button type="button" class="wb-row" :class="{ on: filter.kind === 'all' }"
+          :aria-pressed="filter.kind === 'all'" @click="filter = { kind: 'all' }">
+          <span>全部任务</span><span class="wb-count">{{ board.items.length }}</span>
+        </button>
+
+        <div class="wb-group">
+          项目<span class="wb-line" aria-hidden="true"></span>
+          <button type="button" class="wb-archived" :aria-pressed="archivedOpen"
+            :disabled="archivedCount === 0" :title="archivedCount === 0 ? '暂无已归档项目' : '显示或隐藏已归档项目'"
+            @click="toggleArchived">已归档 {{ archivedCount }}</button>
+        </div>
+        <div v-if="!visibleProjects.length" class="wb-hint">还没有可见项目。</div>
+        <template v-for="project in visibleProjects" :key="project.id">
+          <div class="wb-proj-row" :class="{ on: filter.kind === 'project' && filter.project === project.id }">
+            <button type="button" class="wb-proj" :aria-expanded="expandedProjects[project.id] === true"
+              :data-proj="project.id" @click="selectProject(project.id)">
+              <span class="wb-swatch" aria-hidden="true"></span>
+              <span class="wb-proj-name" :title="project.name">{{ project.name }}</span>
+              <span v-if="project.archived" class="wb-archived-tag">已归档</span>
+              <span class="wb-count">{{ unitsOfProject(project.id).length }}</span>
+              <span class="wb-chev" :class="{ open: expandedProjects[project.id] === true }" aria-hidden="true"
+                v-html="icon('chev', 11)" />
+            </button>
+          </div>
+          <template v-if="expandedProjects[project.id] === true">
+            <button v-for="unit in unitsOfProject(project.id)" :key="unit.id" type="button"
+              class="wb-row wb-unit-row" :class="{ on: filter.kind === 'unit' && filter.unit === unit.id }"
+              :aria-pressed="filter.kind === 'unit' && filter.unit === unit.id" :data-unit="unit.id"
+              @click="selectUnit(unit.id)">
+              <span class="wb-unit-name">{{ unit.name }}</span>
+              <span class="wb-count mono">{{ unit.head || '—' }}</span>
+            </button>
+            <div v-if="!unitsOfProject(project.id).length" class="wb-hint wb-hint-sub">还没有交付单元</div>
+          </template>
+        </template>
+
+        <div class="wb-group">团队<span class="wb-line" aria-hidden="true"></span></div>
+        <a class="wb-row wb-link" href="/" title="Agent 工厂在交付工作台">Agent 工厂</a>
+        <a class="wb-row wb-link" href="/" title="规则库（经验规则）在交付工作台的 Agent 工厂">规则库</a>
+        <a class="wb-row wb-link" href="/" title="交付指标在交付工作台">交付指标</a>
+      </nav>
+
+      <main class="wb-main">
+        <!-- 看板 -->
+        <section v-if="view === 'board'" class="board" aria-label="交付阶段看板">
+          <div class="board-head">
+            <h2>{{ filter.kind === 'unit' ? '单元看板' : filter.kind === 'project' ? '项目看板' : '我的智能体在做' }}</h2>
+            <span class="board-count small muted">
+              {{ filteredItems.length }} 个工作项 · {{ pooledUnits }} 个单元在池
+            </span>
             <div class="spacer"></div>
-            <button v-if="sessionId" type="button" class="btn ghost small" :disabled="!!action" @click="refreshSession">刷新会话</button>
-            <button type="button" class="btn small" :class="{ primary: !session }" :disabled="!!action || !!pendingTurn" @click="createSession">
-              {{ action === 'create' ? '正在新建…' : projectId ? '新建 Goal' : '新建会话' }}
+            <div class="board-seg" role="group" aria-label="筛选工作项">
+              <button type="button" class="seg-btn" :aria-pressed="runFilter === 'all'"
+                :class="{ on: runFilter === 'all' }" @click="runFilter = 'all'">全部</button>
+              <button type="button" class="seg-btn" :aria-pressed="runFilter === 'running'"
+                :class="{ on: runFilter === 'running' }" @click="runFilter = 'running'">正在跑</button>
+              <button type="button" class="seg-btn" :aria-pressed="runFilter === 'mine'"
+                :class="{ on: runFilter === 'mine' }" @click="runFilter = 'mine'">等我</button>
+            </div>
+            <button type="button" class="btn ghost small" :disabled="board.loading" @click="loadBoard()">
+              {{ board.loading ? '正在读取…' : '刷新' }}
             </button>
           </div>
 
-          <ConversationDecisions v-if="binding" :key="session.id" ref="decisionPanel"
-            :dispatch-id="binding.dispatchId" />
-          <div ref="transcript" class="conversation-transcript" role="region" aria-label="SuperAgent 转录" tabindex="0">
-            <p v-if="readError" class="workspace-error" role="alert">{{ readError }}</p>
-            <div v-else-if="action === 'read' && !session" class="workspace-empty muted" role="status">正在读取会话…</div>
-            <ConversationEvents v-else-if="binding && events.length" :events="events" />
-            <ol v-else-if="turns.length" class="conversation-turns">
-              <li v-for="turn in turns" :key="turn.turnId" class="conversation-turn">
-                <div class="message message-human">
-                  <div class="message-author small">你</div>
-                  <div class="message-text">{{ turn.transcript.input }}</div>
-                </div>
-                <div class="message message-agent">
-                  <div class="message-author small">SuperAgent</div>
-                  <div class="message-text">{{ turn.transcript.reply }}</div>
-                </div>
-              </li>
-            </ol>
-            <div v-else class="workspace-empty">
-              <strong>{{ session ? '会话尚无消息' : '尚未打开会话' }}</strong>
-              <p class="muted">{{ session ? '可以提出需求，或补充交付约束。' : '新建以开始，或打开已有会话的链接。' }}</p>
-            </div>
-          </div>
+          <p v-if="board.error" class="board-error" role="alert">{{ board.error }}</p>
+          <p v-for="(reason, pbc) in board.stateErrors" :key="'err-' + pbc" class="board-note small">
+            {{ unitById.get(pbc)?.name || pbc }}：{{ reason }}（卡片只显示工作项自身的状态）
+          </p>
 
-          <p v-if="writeError" class="workspace-error" role="alert">{{ writeError }}</p>
-          <div v-if="pendingTurn" class="row wrap small muted">
-            <span role="status">发送结果待确认。{{ pendingTurn.messageId ? '查证沿用原消息和发送方式。' : '重试会使用同一轮次和原始消息。' }}</span>
-            <button v-if="pendingTurn.messageId" class="btn ghost small" type="button" :disabled="!!action" @click="clearPending">结束查证</button>
+          <div class="board-cols">
+            <section v-for="column in columns" :key="column.key" class="board-col" :class="'tone-' + column.tone"
+              :aria-labelledby="'board-col-' + column.key">
+              <div class="col-head">
+                <span class="col-key" aria-hidden="true"></span>
+                <h2 :id="'board-col-' + column.key">{{ column.title }}</h2>
+                <span class="col-count" :data-count="column.cards.length">{{ column.cards.length }}</span>
+              </div>
+              <p v-if="!column.cards.length" class="col-empty small muted">
+                {{ board.loaded ? '这一列暂时没有工作项。' : '正在读取…' }}
+              </p>
+              <ul class="col-list" role="listbox" :aria-label="column.title + '的工作项'">
+                <li v-for="item in column.cards" :key="item.pbc + '/' + item.id" role="option"
+                  :aria-selected="isSelected(item)" tabindex="0" class="board-card"
+                  :class="{ sel: isSelected(item) }" :data-item="item.id" :data-unit="item.pbc"
+                  @click="select(item)" @keydown.enter.prevent="select(item)" @keydown.space.prevent="select(item)">
+                  <div class="card-top">
+                    <span class="card-id mono">{{ item.id }}</span>
+                    <span class="card-kind small muted">{{ item.kind }}</span>
+                    <span class="card-state" :class="'tone-' + cardStateOf(item).tone" :title="cardStateOf(item).text">
+                      <span class="state-dot" aria-hidden="true"></span>{{ cardStateOf(item).text }}
+                    </span>
+                  </div>
+                  <div class="card-title">{{ item.t }}</div>
+                  <div class="card-foot">
+                    <span class="card-avatar" aria-hidden="true">{{ avatarOf(executor(item)) }}</span>
+                    <span class="card-exec">{{ executor(item) }}</span>
+                    <span class="card-time">{{ cardTime(item) }}</span>
+                  </div>
+                  <div v-if="cardBadges(item).length" class="card-badges">
+                    <span v-for="badge in cardBadges(item)" :key="badge.text" class="tag" :class="tagTone(badge.tone)"
+                      :title="badge.full || badge.text">
+                      {{ badge.text }}
+                    </span>
+                  </div>
+                </li>
+              </ul>
+            </section>
           </div>
-          <form v-if="session && !readError && (!binding || canCompose)" class="workspace-composer" @submit.prevent="sendTurn">
-            <label class="small" for="superagent-input">发给 SuperAgent</label>
-            <textarea id="superagent-input" ref="composer" v-model="draft" rows="3" autocomplete="off"
-              placeholder="提需求、补约束、改方向" :readonly="!!pendingTurn || !!action || writeBlocked" />
-            <div v-if="binding" class="row wrap message-modes" role="group" aria-label="发送方式">
-              <button class="btn small" type="button" :aria-pressed="mode === 'queue'"
-                :disabled="!!action || !!pendingTurn || !canQueue" @click="chooseMode('queue')">排队</button>
-              <button class="btn small" type="button" :aria-pressed="mode === 'steer' && !staleSteer"
-                :disabled="!!action || !!pendingTurn || !canSteer" @click="chooseMode('steer')">插话</button>
-              <span class="small muted" role="status" v-if="staleSteer">原轮已变化，请重新选择发送方式。</span>
-              <span class="small muted" v-else-if="capabilities.steerUnavailable">当前执行器不支持同轮插话。</span>
-              <span class="small muted" v-else-if="!canSteer">有可插话的活跃轮次时启用。</span>
-            </div>
-            <div class="row composer-actions">
-              <span class="small muted" role="status">{{ action === 'send' ? (binding ? '正在等待投递结果…' : '等待 SuperAgent 回复…') : '' }}</span>
-              <button type="submit" class="btn primary" :disabled="!canSend">{{ pendingTurn ? (pendingTurn.messageId ? '查证消息' : '重试发送') : '发送' }}</button>
-            </div>
-          </form>
-          <p v-else-if="binding && !readError" class="small muted">当前会话暂不可发送，可查看已授权的事件。</p>
         </section>
+
+        <!-- 对话：保留原有三栏（SuperAgent/Goal、转录、Worker 与证据） -->
+        <template v-else>
+          <nav class="workspace-jumps row" aria-label="对话区域">
+            <a class="btn ghost small" href="#conversation">对话</a>
+            <a class="btn ghost small" href="#goals">Goal</a>
+            <a class="btn ghost small" href="#conversation-context">Worker 与证据</a>
+          </nav>
+          <div class="workspace-columns">
+            <aside id="goals" class="workspace-rail goal-rail" aria-label="SuperAgent 与 Goal">
+              <section class="card agent-card">
+                <div class="ch">
+                  <h3>SuperAgent</h3>
+                  <span class="tag t-accent">{{ binding ? '协调会话' : '会话草稿' }}</span>
+                </div>
+                <template v-if="session">
+                  <p class="small muted">{{ binding ? '固定执行器版本' : '固定草稿版本' }}</p>
+                  <code class="small" :title="session.draftVersion">{{ session.draftVersion.slice(0, 19) }}…</code>
+                </template>
+                <p v-else class="small muted">{{ sessionId ? '会话摘要不可用。' : '尚未打开会话。' }}</p>
+              </section>
+              <section class="card">
+                <div class="ch"><h3>Goal</h3></div>
+                <dl v-if="binding" class="binding-details small">
+                  <dt>项目</dt><dd><code>{{ binding.projectId }}</code></dd>
+                  <dt>Goal</dt><dd><code :title="binding.goalId">{{ binding.goalId }}</code></dd>
+                  <dt>协调 Dispatch</dt><dd><code :title="binding.dispatchId">{{ binding.dispatchId }}</code></dd>
+                </dl>
+                <p v-else-if="projectId" class="muted small">项目 <code>{{ projectId }}</code> 尚未打开 Goal 会话。</p>
+                <p v-else class="muted small">从交付台打开项目工作台可新建 Goal。</p>
+              </section>
+              <GoalBacklog v-if="binding" :key="session.id" :project="binding.projectId" :session-id="session.id"
+                :dispatch-id="binding.dispatchId" />
+            </aside>
+
+            <main id="conversation" class="workspace-main">
+              <section class="card conversation-card" aria-labelledby="conversation-title">
+                <div class="ch wrap conversation-heading">
+                  <h2 id="conversation-title">与 SuperAgent 的对话</h2>
+                  <div class="spacer"></div>
+                  <button v-if="sessionId" type="button" class="btn ghost small" :disabled="!!action" @click="refreshSession">刷新会话</button>
+                  <button type="button" class="btn small" :class="{ primary: !session }" :disabled="!!action || !!pendingTurn" @click="createSession">
+                    {{ action === 'create' ? '正在新建…' : projectId ? '新建 Goal' : '新建会话' }}
+                  </button>
+                </div>
+
+                <ConversationDecisions v-if="binding" :key="session.id" ref="decisionPanel"
+                  :dispatch-id="binding.dispatchId" />
+                <div ref="transcript" class="conversation-transcript" role="region" aria-label="SuperAgent 转录" tabindex="0">
+                  <p v-if="readError" class="workspace-error" role="alert">{{ readError }}</p>
+                  <div v-else-if="action === 'read' && !session" class="workspace-empty muted" role="status">正在读取会话…</div>
+                  <ConversationEvents v-else-if="binding && events.length" :events="events" />
+                  <ol v-else-if="turns.length" class="conversation-turns">
+                    <li v-for="turn in turns" :key="turn.turnId" class="conversation-turn">
+                      <div class="message message-human">
+                        <div class="message-author small">你</div>
+                        <div class="message-text">{{ turn.transcript.input }}</div>
+                      </div>
+                      <div class="message message-agent">
+                        <div class="message-author small">SuperAgent</div>
+                        <div class="message-text">{{ turn.transcript.reply }}</div>
+                      </div>
+                    </li>
+                  </ol>
+                  <div v-else class="workspace-empty">
+                    <strong>{{ session ? '会话尚无消息' : '尚未打开会话' }}</strong>
+                    <p class="muted">{{ session ? '可以提出需求，或补充交付约束。' : '新建以开始，或打开已有会话的链接。' }}</p>
+                  </div>
+                </div>
+
+                <p v-if="writeError" class="workspace-error" role="alert">{{ writeError }}</p>
+                <div v-if="pendingTurn" class="row wrap small muted">
+                  <span role="status">发送结果待确认。{{ pendingTurn.messageId ? '查证沿用原消息和发送方式。' : '重试会使用同一轮次和原始消息。' }}</span>
+                  <button v-if="pendingTurn.messageId" class="btn ghost small" type="button" :disabled="!!action" @click="clearPending">结束查证</button>
+                </div>
+                <form v-if="session && !readError && (!binding || canCompose)" class="workspace-composer" @submit.prevent="sendTurn">
+                  <label class="small" for="superagent-input">发给 SuperAgent</label>
+                  <textarea id="superagent-input" ref="composer" v-model="draft" rows="3" autocomplete="off"
+                    placeholder="提需求、补约束、改方向" :readonly="!!pendingTurn || !!action || writeBlocked" />
+                  <div v-if="binding" class="row wrap message-modes" role="group" aria-label="发送方式">
+                    <button class="btn small" type="button" :aria-pressed="mode === 'queue'"
+                      :disabled="!!action || !!pendingTurn || !canQueue" @click="chooseMode('queue')">排队</button>
+                    <button class="btn small" type="button" :aria-pressed="mode === 'steer' && !staleSteer"
+                      :disabled="!!action || !!pendingTurn || !canSteer" @click="chooseMode('steer')">插话</button>
+                    <span class="small muted" role="status" v-if="staleSteer">原轮已变化，请重新选择发送方式。</span>
+                    <span class="small muted" v-else-if="capabilities.steerUnavailable">当前执行器不支持同轮插话。</span>
+                    <span class="small muted" v-else-if="!canSteer">有可插话的活跃轮次时启用。</span>
+                  </div>
+                  <div class="row composer-actions">
+                    <span class="small muted" role="status">{{ action === 'send' ? (binding ? '正在等待投递结果…' : '等待 SuperAgent 回复…') : '' }}</span>
+                    <button type="submit" class="btn primary" :disabled="!canSend">{{ pendingTurn ? (pendingTurn.messageId ? '查证消息' : '重试发送') : '发送' }}</button>
+                  </div>
+                </form>
+                <p v-else-if="binding && !readError" class="small muted">当前会话暂不可发送，可查看已授权的事件。</p>
+              </section>
+            </main>
+
+            <aside id="conversation-context" class="workspace-rail context-rail" aria-label="Worker 作业与证据">
+              <ConversationContext :workers="workers" :git-baseline="gitBaseline" :can-adjust="canAdjust" @adjust="suggestAdjustment" />
+            </aside>
+          </div>
+        </template>
       </main>
 
-      <aside id="conversation-context" class="workspace-rail context-rail" aria-label="Worker 作业与证据">
-        <ConversationContext :workers="workers" :git-baseline="gitBaseline" :can-adjust="canAdjust" @adjust="suggestAdjustment" />
+      <!-- 右侧详情：选中卡片的事实流、执行链路、待拍板与评论 -->
+      <aside v-if="view === 'board'" class="wb-detail" aria-label="工作项详情">
+        <div v-if="!selectedKey" class="detail-empty">
+          <strong>选中一张卡片</strong>
+          <p class="small muted">右侧会显示这一项的事实流、六步执行链路与待拍板；底部可以直接给关联的 SuperAgent 会话留言。</p>
+        </div>
+        <template v-else>
+          <p v-if="detail.error" class="workspace-error" role="alert">{{ detail.error }}</p>
+          <div v-else-if="detail.loading && !detail.item" class="detail-empty" role="status">
+            正在读取 {{ detail.pending || '工作项' }} 的账本…
+          </div>
+          <template v-else-if="detail.item">
+            <div class="detail-meta small muted">
+              <strong>{{ detail.item.id }}</strong>
+              <span>· {{ detail.item.kind }}</span>
+              <span v-if="detail.item.by">· 作者 {{ roleLabel(detail.item.by) || detail.item.by }}</span>
+              <span class="detail-time">{{ relativeTime(detail.status?.updatedAt || detail.item.at) }}</span>
+            </div>
+            <h3 class="detail-title">{{ detail.item.t }}</h3>
+
+            <div class="detail-pills">
+              <span class="pill" :class="tagTone(cardStateOf(detail.item).tone)">{{ cardStateOf(detail.item).text }}</span>
+              <span v-for="badge in detailBadges" :key="badge.text" class="pill" :class="tagTone(badge.tone)"
+                :title="badge.full || badge.text">
+                {{ badge.text }}
+              </span>
+              <span class="pill">{{ unitLabel }}<template v-if="projectLabel"> · {{ projectLabel }}</template></span>
+            </div>
+
+            <div class="detail-body small">
+              <p v-if="detail.item.accept?.length"><b>验收口径：</b>{{ detail.item.accept.join('；') }}</p>
+              <p v-if="detail.item.data?.length"><b>数据范围：</b>{{ detail.item.data.join('、') }}</p>
+              <p v-if="detail.item.acceptBy || detail.item.complyBy" class="muted">
+                验收人 {{ detail.item.acceptBy || '未指派' }} · 合规背责人 {{ detail.item.complyBy || '未指派' }}
+              </p>
+              <p class="muted">最近更新 {{ detail.status?.updatedAt || '判不了' }} · 当前节点 {{ detail.status?.node || '判不了' }}</p>
+              <p v-if="detail.status?.reason" class="detail-reason">{{ detail.status.reason }}</p>
+              <p v-if="detail.status?.backlog?.text" class="muted">{{ detail.status.backlog.text }}</p>
+              <p v-if="detailTest?.scope === 'scaffold'" class="muted">
+                测试证据范围仅限技术脚手架（{{ detailTest.pass }}/{{ detailTest.total }}），不代表业务验收。
+              </p>
+              <!-- 卡片只写「准入未过 · N 项」；完整理由在详情里逐条换行，便于核对「缺什么 / 找谁 / 补哪」。 -->
+              <div v-if="detailAdmitReasons.length" class="detail-admit" role="list" aria-label="准入拒绝理由">
+                <p class="detail-admit-head"><b>准入未过</b> · {{ detailAdmitReasons.length }} 项</p>
+                <p v-for="(reason, i) in detailAdmitReasons" :key="i" role="listitem" class="detail-admit-row">
+                  <span class="mono">{{ i + 1 }}</span>{{ reason }}
+                </p>
+              </div>
+              <p v-else-if="detailAdmitWaivers.length" class="detail-admit-waivers">
+                放行豁免：{{ detailAdmitWaivers.join('；') }}
+              </p>
+            </div>
+
+            <section class="detail-sec" aria-labelledby="detail-facts-title">
+              <div class="sec-head">
+                <h4 id="detail-facts-title">动态</h4>
+                <span class="small muted">账本事实流</span>
+              </div>
+              <p v-if="!detail.facts.length" class="small muted">这一项还没有账本事实。</p>
+              <div v-else class="detail-feed">
+                <div v-for="fact in detail.facts" :key="fact.seq" class="feed-row" :data-fact="fact.type">
+                  <span class="feed-avatar" aria-hidden="true">{{ avatarOf(factActor(fact)) }}</span>
+                  <div class="feed-main small">
+                    <b>{{ factActor(fact) }}</b> {{ factLabel(fact.type) }}
+                    <span v-if="factDetail(fact)" class="feed-detail muted">{{ factDetail(fact) }}</span>
+                  </div>
+                  <span class="feed-time">{{ factTime(fact) }}</span>
+                </div>
+              </div>
+            </section>
+
+            <section class="detail-sec" aria-labelledby="detail-steps-title">
+              <div class="sec-head">
+                <h4 id="detail-steps-title">执行链路</h4>
+                <span class="small muted">{{ stepRows.length }} 步</span>
+              </div>
+              <div class="detail-plan">
+                <div class="plan-head small">
+                  <span>{{ unitLabel }} · {{ detail.item.version || '—' }}</span>
+                  <span class="muted">{{ tagOf(detail.item) ? 'tag ' + tagOf(detail.item) : '未打 tag' }}</span>
+                </div>
+                <div v-for="step in stepRows" :key="step.index" class="plan-step small"
+                  :class="['tone-' + stepStateTone(step.state), { node: step.isNode }]">
+                  <span class="step-dot" aria-hidden="true">{{ branchOf(step) }}</span>
+                  <span class="step-title">{{ step.title }}</span>
+                  <span class="step-at">{{ step.at ? relativeTime(step.at) : '' }}</span>
+                </div>
+                <p v-if="gateSummary" class="small plan-gates">{{ gateSummary }}</p>
+                <div v-if="gateRows.length" class="gate-chips">
+                  <span v-for="gate in gateRows" :key="gate.key" class="tag"
+                    :class="gate.unknown ? 't-warn' : gate.ok ? 't-ok' : 't-err'"
+                    :title="gate.detail">{{ gate.label }}{{ gate.unknown ? ' · 判不了' : gate.ok ? '' : ' · 未过' }}</span>
+                </div>
+                <p v-if="detailCommits.length" class="small plan-gates">
+                  HEAD {{ detailCommits[0].no }}<span v-if="detailCommits[0].digest"> · {{ detailCommits[0].digest.slice(0, 19) }}…</span>
+                </p>
+              </div>
+            </section>
+
+            <section class="detail-sec" aria-labelledby="detail-decisions-title">
+              <div class="sec-head">
+                <h4 id="detail-decisions-title">待你拍板</h4>
+                <span class="small muted">{{ detail.decisions.length }}</span>
+              </div>
+              <p v-if="detail.decisionsError" class="small t-warn">{{ detail.decisionsError }}</p>
+              <p v-else-if="!detail.dispatch && detail.conversationHref" class="small muted">关联会话暂不可读，拍板状态判不了。</p>
+              <p v-else-if="!detail.conversationHref" class="small muted">这一项没有关联会话，没有会话级拍板。</p>
+              <p v-else-if="!detail.decisions.length" class="small muted">关联会话里没有等待中的 L2 拍板。</p>
+              <div v-else class="detail-plan decision-list">
+                <div v-for="decision in detail.decisions" :key="decision.id" class="plan-step small decision-row"
+                  :data-decision="decision.id">
+                  <span class="step-dot warn" aria-hidden="true" />
+                  <span class="step-title">{{ decision.question }}</span>
+                  <span class="step-at">{{ decision.level }} · 待拍板</span>
+                </div>
+                <p class="small plan-gates">拍板在「对话」区完成，结论按 ISS-10 落账。</p>
+              </div>
+            </section>
+
+            <form class="detail-comment" @submit.prevent="sendComment">
+              <label class="small" :for="commentId">给关联会话留言</label>
+              <textarea :id="commentId" v-model="detail.comment" rows="2" autocomplete="off"
+                :readonly="detail.commentBusy" :disabled="!detail.dispatch"
+                :placeholder="detail.dispatch ? '补约束、提疑问，按「排队」投递给 SuperAgent' : '这一项没有可投递的关联会话'" />
+              <div class="row wrap comment-foot">
+                <span v-if="detail.commentError" class="small t-err" role="alert">{{ detail.commentError }}</span>
+                <span v-else-if="detail.commentState" class="small t-ok" role="status">{{ detail.commentState }}</span>
+                <span v-else-if="!detail.dispatch" class="small muted" role="status">评论需要关联的 Goal 会话。</span>
+                <div class="spacer"></div>
+                <button type="submit" class="btn small primary" :disabled="!canComment">
+                  {{ detail.commentBusy ? '正在投递…' : '发送' }}
+                </button>
+              </div>
+            </form>
+          </template>
+        </template>
       </aside>
     </div>
   </div>
 </template>
 
 <style scoped>
-.conversation-workspace{ height:100dvh; display:flex; flex-direction:column; overflow:auto }
+.conversation-workspace{ height:100dvh; display:flex; flex-direction:column; overflow:hidden }
 .workspace-topbar{ flex:none; gap:10px }
 .workspace-topbar h1{ margin:0; font:inherit }
 .workspace-topbar a,.workspace-jumps a{ text-decoration:none }
+.view-toggle{ display:flex; gap:2px; padding:2px; border:1px solid var(--line-a); border-radius:8px; background:var(--bg-chip) }
+.view-toggle .btn{ border:1px solid transparent; background:transparent }
+/* 选中态不能用全局 .btn.primary：它的渐变底被这里的 transparent 覆盖后只剩深棕字，
+   深色 1.06:1、浅色 1.11:1（截图里「看板」几乎看不见）。改用 accent-soft 底 + accent-tx2 字，
+   与看板里的分段按钮同一套写法，深 8.1:1 / 浅 4.6:1。 */
+.conversation-workspace .view-toggle .btn.primary{ background:var(--bg-accent-soft2); border-color:var(--line-accent);
+  color:var(--accent-tx2); font-weight:600 }
+
+/* 四栏骨架：图标栏 48 / 导航 200 / 看板或对话 / 详情 360 */
+.wb-shell{ flex:1; min-height:0; display:grid; grid-template-columns:48px 200px minmax(0,1fr) 360px }
+.wb-shell.is-chat{ grid-template-columns:48px 200px minmax(0,1fr) }
+
+.wb-rail{ grid-column:1; background:var(--bg-side); border-right:1px solid var(--line-1); display:flex; flex-direction:column;
+  align-items:center; gap:3px; padding:10px 0; min-height:0; overflow:auto }
+.wb-rail-item{ position:relative; width:40px; height:46px; padding:0; display:flex; flex-direction:column; align-items:center;
+  justify-content:center; gap:3px; border:1px solid transparent; border-radius:8px; background:transparent;
+  /* 字号抬到系统下限 10px：9px 在侧栏上最易糊。--tx-7/--tx-6 在浅色下只有 4.4–5.7:1，
+     仍用 --tx-5（深 7.8 / 浅 7.4）。按钮默认的 1px 6px 内距会把 40px 压到 26px、三个汉字
+     （30px）被截；归零内距后 40px 装得下，仍超过时按 title 截断，不许溢出。 */
+  color:var(--tx-5); font-size:10px; line-height:1.2; text-decoration:none; cursor:pointer }
+.wb-rail-item:hover{ color:var(--tx-2); background:var(--bg-hover2) }
+.wb-rail-item.on{ background:var(--bg-card); border-color:var(--line-c); color:var(--tx-0) }
+.wb-rail-item:disabled{ color:var(--tx-4); cursor:not-allowed; opacity:.8 }
+.wb-rail-label{ white-space:nowrap; max-width:100%; overflow:hidden; text-overflow:ellipsis }
+/* 未读徽标上的数字同样抬到 10px：深色用页面底色墨（5.4:1），浅色下 --bg-0 是浅灰不可读，
+   改用 --tx-1 深墨（4.5:1）。两处都是既有 token。 */
+body.light .wb-dot{ color:var(--tx-1) }
+.wb-dot{ position:absolute; top:3px; right:5px; min-width:13px; height:13px; border-radius:999px;
+  background:var(--accent-deep); color:var(--bg-0); font-size:10px; line-height:1;
+  display:flex; align-items:center; justify-content:center; padding:0 3px }
+
+.wb-nav{ grid-column:2; background:var(--bg-panel); border-right:1px solid var(--line-1); padding:10px 8px;
+  display:flex; flex-direction:column; gap:2px; min-height:0; overflow:auto }
+.wb-group{ display:flex; align-items:center; gap:6px; padding:10px 8px 4px; font-size:10.5px; color:var(--tx-6) }
+.wb-line{ flex:1; height:1px; background:var(--line-c) }
+.wb-archived{ border:0; background:transparent; color:var(--tx-5); font-size:10.5px; padding:0 4px; cursor:pointer;
+  border-radius:4px; font-variant-numeric:tabular-nums }
+.wb-archived:hover:not(:disabled){ background:var(--bg-el); color:var(--tx-2) }
+.wb-archived:disabled{ color:var(--tx-4); opacity:.8; cursor:not-allowed }
+.wb-archived[aria-pressed="true"]{ background:var(--bg-sel); color:var(--accent-tx) }
+.wb-row{ display:flex; align-items:center; gap:8px; width:100%; min-height:30px; padding:0 8px; border:1px solid transparent;
+  border-radius:6px; background:transparent; color:var(--tx-5); font-size:12.5px; text-align:start; cursor:pointer;
+  text-decoration:none }
+.wb-row:hover{ background:var(--bg-hover3); color:var(--tx-2) }
+.wb-row.on{ background:var(--bg-sel); color:var(--accent-tx2) }
+.wb-count{ margin-left:auto; font-size:10.5px; color:var(--tx-5); font-variant-numeric:tabular-nums }
+.wb-row.on .wb-count{ color:var(--tx-6) }
+.wb-proj-row{ display:flex; align-items:center }
+.wb-proj{ display:flex; align-items:center; gap:7px; width:100%; min-height:30px; padding:0 8px; border:1px solid transparent;
+  border-radius:6px; background:transparent; color:var(--tx-5); font-size:12px; cursor:pointer; text-align:start }
+.wb-proj:hover{ background:var(--bg-hover3); color:var(--tx-2) }
+.wb-proj-row.on .wb-proj{ background:var(--bg-sel); color:var(--accent-tx2) }
+.wb-swatch{ width:7px; height:7px; border-radius:2px; background:var(--info); flex:0 0 auto }
+.wb-proj-name{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.wb-archived-tag{ font-size:10px; color:var(--tx-5); border:1px solid var(--line-g); border-radius:4px; padding:0 4px }
+.wb-chev{ margin-left:4px; color:var(--tx-6); display:inline-flex; transition:transform .15s }
+.wb-chev.open{ transform:rotate(90deg) }
+.wb-unit-row{ padding-left:20px; font-size:11.5px }
+.wb-unit-name{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.wb-hint{ padding:4px 10px; font-size:11px; color:var(--tx-5) }
+.wb-hint-sub{ padding-left:20px }
+.wb-link{ color:var(--tx-5) }
+
+.wb-main{ grid-column:3; min-width:0; min-height:0; display:flex; flex-direction:column; overflow:hidden }
+
+/* 看板 */
+.board{ flex:1; min-height:0; display:flex; flex-direction:column; background:var(--bg-0) }
+.board-head{ display:flex; align-items:center; gap:10px; padding:12px 14px 10px; flex-wrap:wrap }
+.board-head h2{ margin:0; font-size:14px; font-weight:650; color:var(--tx-1) }
+.board-count{ white-space:nowrap; color:var(--tx-5) }
+.board-seg{ display:flex; border:1px solid var(--line-h); border-radius:999px; overflow:hidden; background:var(--bg-card) }
+.seg-btn{ border:0; background:transparent; height:24px; padding:0 10px; font-size:11px; color:var(--tx-5); cursor:pointer }
+.seg-btn:hover{ color:var(--tx-2) }
+.seg-btn.on{ background:var(--bg-accent-soft2); color:var(--accent-tx2); font-weight:600 }
+.board-error{ margin:0 14px 8px; padding:8px 10px; border-radius:7px; background:var(--bg-err-soft); border:1px solid var(--line-err); color:var(--err); font-size:11.5px }
+.board-note{ margin:0 14px 6px; color:var(--warn) }
+.board-cols{ flex:1; min-height:0; display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px;
+  padding:2px 14px 14px; overflow:auto; align-items:start }
+.board-col{ background:var(--bg-inset); border:1px solid var(--line-e); border-radius:10px; padding:8px; min-width:0 }
+.col-head{ display:flex; align-items:center; gap:7px; padding:4px 4px 9px }
+.col-head h2{ margin:0; font-size:11.5px; font-weight:600; color:var(--tx-2b); white-space:nowrap }
+.col-key{ width:7px; height:7px; border-radius:2px; background:var(--tx-11) }
+.board-col.tone-todo .col-key{ background:var(--warn) }
+.board-col.tone-run .col-key{ background:var(--info) }
+.board-col.tone-review .col-key{ background:var(--purple) }
+.board-col.tone-tagged .col-key{ background:var(--ok) }
+.col-count{ margin-left:auto; font-size:10.5px; font-weight:600; color:var(--tx-6);
+  font-variant-numeric:tabular-nums }
+.col-empty{ padding:10px 6px; margin:0 }
+.col-list{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:7px }
+
+/* 卡片内边距收到 8/8、胶囊内距 1px 4px、胶囊间距 3px：字号抬到 10.5px 后单个胶囊变宽
+   8–10px，窄列（1200 视口卡片内容宽约 100px）会把「第 1/6 步 生成制品」挤到第二行，
+   卡高就会比改前多 12–18px。省下的这 6px 横向空间刚好够它留在同一行。 */
+.board-card{ background:var(--bg-card); border:1px solid var(--line-c); border-radius:10px; padding:8px;
+  cursor:pointer; outline:none }
+.board-card:hover{ border-color:var(--line-hover) }
+.board-card.sel{ border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--line-accent) }
+.board-card:focus-visible{ outline:2px solid var(--accent); outline-offset:1px }
+.card-top{ display:flex; align-items:center; gap:6px; font-size:10.5px; color:var(--tx-6); min-width:0 }
+.card-id{ color:var(--tx-5); font-size:11px }
+.card-kind{ font-size:10px; color:var(--tx-5); border:1px solid var(--line-e); border-radius:4px; padding:0 4px; line-height:1.4 }
+.card-state{ margin-left:auto; display:inline-flex; align-items:center; gap:4px; font-size:10px; white-space:nowrap; color:var(--tx-6) }
+.state-dot{ width:6px; height:6px; border-radius:50%; background:currentColor }
+.card-state.tone-ok{ color:var(--ok-tx) }
+.card-state.tone-warn{ color:var(--warn-2) }
+.card-state.tone-err{ color:var(--err-2) }
+.card-state.tone-info{ color:var(--info-2) }
+.card-state.tone-gray{ color:var(--tx-6) }
+.card-title{ margin:5px 0 7px; font-size:12.5px; font-weight:600; line-height:1.4; color:var(--tx-1); overflow-wrap:anywhere }
+.card-foot{ display:flex; align-items:center; gap:6px; font-size:10.5px; color:var(--tx-5); min-width:0 }
+.card-avatar{ width:17px; height:17px; border-radius:50%; background:var(--bg-avatar); border:1px solid var(--line-avatar);
+  color:var(--tx-3); display:flex; align-items:center; justify-content:center; font-size:10px; font-weight:600; flex:0 0 auto }
+.card-exec{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.card-time{ margin-left:auto; color:var(--tx-5); white-space:nowrap }
+.card-badges{ display:flex; flex-wrap:wrap; gap:4px 3px; margin-top:6px; min-width:0 }
+/* 准入理由常常一整句：标签在卡片里最多占两行并正常换行，超出两行的仍在 title 上给全文，
+   不能像以前那样用省略号把「准入未过 · …」切成半句——理由断了就判不了。
+   字号对齐系统 `.tag` 的 10.5px，不再自成一档 9.5px。
+   line-height 用 14px 整而不是 1.35：10.5 × 1.35 = 14.175 会把小数带进盒高（实测胶囊 18.17px），
+   整数行高让单行恒为 18px（14 + 2 内距 + 2 边），逐卡高度是整数、不多出零头。 */
+.card-badges .tag{ font-size:10.5px; padding:1px 4px; display:inline-block; max-width:100%;
+  white-space:normal; overflow-wrap:anywhere; vertical-align:middle; line-height:14px }
+/* 准入理由整段放正文里换行显示，标签只写结论；两套主题都用弱化但可读的 --tx-7。 */
+/* 卡片胶囊是判断依据：浅色 soft 底上 --ok/--warn/--err 只有 4.0–4.3:1，改用各自的
+   -tx / -2 深档（≥4.5）；深色下这些档位更亮，不会变糊。 */
+.card-badges .tag.t-ok{ color:var(--ok-tx) }
+.card-badges .tag.t-warn{ color:var(--warn-2) }
+.card-badges .tag.t-err{ color:var(--err-2) }
+.card-badges .tag.t-gray{ color:var(--tx-5) }
+
+/* 右侧详情 */
+.wb-detail{ grid-column:4; min-width:0; min-height:0; overflow:auto; background:var(--bg-panel);
+  border-left:1px solid var(--line-1); padding:14px 16px 18px }
+.detail-empty{ padding:24px 6px; display:grid; gap:5px; text-align:center }
+.detail-empty p{ margin:0 }
+.detail-meta{ display:flex; align-items:center; gap:5px; flex-wrap:wrap }
+.detail-time{ margin-left:auto; color:var(--tx-5) }
+.detail-title{ margin:7px 0 9px; font-size:15px; line-height:1.3; font-weight:650; color:var(--tx-1); overflow-wrap:anywhere }
+.detail-pills{ display:flex; flex-wrap:wrap; gap:5px; margin-bottom:11px }
+.pill{ display:inline-flex; align-items:center; gap:4px; min-height:22px; padding:0 8px; border-radius:999px;
+  border:1px solid var(--line-g); background:var(--bg-card); color:var(--tx-5); font-size:11px; white-space:nowrap }
+.pill.t-ok{ background:var(--bg-ok-soft3); color:var(--ok-tx); border-color:var(--line-ok3) }
+.pill.t-warn{ background:var(--bg-warn-soft); color:var(--warn-2); border-color:var(--line-warn2) }
+.pill.t-err{ background:var(--bg-err-soft3); color:var(--err); border-color:var(--line-err3) }
+.pill.t-info{ background:var(--bg-info-soft); color:var(--info); border-color:var(--line-info) }
+.pill.t-accent{ background:var(--bg-accent-soft2); color:var(--accent-tx2); border-color:var(--line-accent) }
+.pill.t-gray{ background:var(--bg-gray); color:var(--tx-5); border-color:var(--line-g) }
+.detail-body{ margin-bottom:12px; line-height:1.6; color:var(--tx-4); overflow-wrap:anywhere }
+.detail-body .muted{ color:var(--tx-5) }
+.detail-body p{ margin:0 0 3px; padding-right:12px }
+/* 详情栏 360 宽、左右各 16 内边距，行内文字仍贴到右缘：再给正文 12px 呼吸位。 */
+.wb-detail .detail-body{ padding-right:12px }
+.detail-admit{ margin-top:7px; padding:7px 9px; border:1px solid var(--line-err3); border-radius:7px;
+  background:var(--bg-err-soft3) }
+.detail-admit-head{ margin:0 0 4px; color:var(--err-2); font-weight:600 }
+.detail-admit-row{ margin:0 0 3px; color:var(--tx-4); line-height:1.55; overflow-wrap:anywhere }
+.detail-admit-row .mono{ margin-right:5px; color:var(--tx-6) }
+.detail-admit-waivers{ margin-top:7px; color:var(--warn-2); overflow-wrap:anywhere }
+.detail-body b{ color:var(--tx-2); font-weight:600 }
+.detail-reason{ color:var(--warn-2) }
+.detail-sec{ margin-bottom:14px }
+.sec-head{ display:flex; align-items:center; gap:6px; margin-bottom:7px }
+.sec-head h4{ margin:0; font-size:11.5px; font-weight:600; color:var(--tx-2b) }
+.sec-head .small{ margin-left:auto; color:var(--tx-5) }
+.detail-feed{ display:flex; flex-direction:column; gap:7px; max-height:220px; overflow:auto; padding-right:2px }
+.feed-row{ display:flex; gap:7px; align-items:flex-start; font-size:11px; color:var(--tx-5) }
+.feed-avatar{ flex:0 0 auto; width:17px; height:17px; border-radius:50%; background:var(--bg-avatar);
+  border:1px solid var(--line-avatar); color:var(--tx-3); display:flex; align-items:center; justify-content:center; font-size:10px; font-weight:600 }
+.feed-main{ flex:1; min-width:0; line-height:1.5; overflow-wrap:anywhere }
+.feed-main b{ color:var(--tx-2); font-weight:600 }
+.feed-detail{ margin-left:3px }
+.feed-time{ flex:0 0 auto; font-size:10px; color:var(--tx-5); white-space:nowrap }
+
+.detail-plan{ border:1px solid var(--line-c); border-radius:9px; background:var(--bg-card); padding:9px 11px }
+.plan-head{ display:flex; align-items:center; justify-content:space-between; gap:8px; color:var(--tx-6); margin-bottom:5px }
+.plan-step{ display:flex; align-items:center; gap:8px; padding:6px 0; border-top:1px solid var(--line-e); color:var(--tx-6) }
+.plan-step:first-of-type{ border-top:0 }
+/* 行高归 1：圆点只有 12px，继承 `.small` 的 15.5px 行高会把 ✓ 顶出圆外 0.8px（实测墨迹上沿 -0.8），
+   在截图里就像标记破了圈。 */
+.step-dot{ width:12px; height:12px; border-radius:50%; border:1px solid var(--line-g); background:var(--bg-card);
+  display:flex; align-items:center; justify-content:center; font-size:10px; line-height:1; color:var(--tx-6); flex:0 0 auto }
+.plan-step.tone-ok .step-dot{ background:var(--bg-ok-soft3); border-color:var(--line-ok3); color:var(--ok-tx);
+  font-weight:700; font-size:10px }
+.plan-step.tone-info .step-dot{ background:var(--bg-info-soft); border-color:var(--line-info); color:var(--info) }
+/* 进行中：空心圆由 CSS 画（6px 直径、1px 边框），不再写字形——「•」与全站分隔符「·」撞形，
+   和完成的「✓」也不成对。完成态仍是 ✓，失败态仍是 err 色调的实心点。 */
+.plan-step.tone-info .step-dot::before{ content:''; width:6px; height:6px; border-radius:50%;
+  border:1px solid currentColor; background:transparent }
+.plan-step.tone-err .step-dot{ background:var(--bg-err-soft3); border-color:var(--line-err3); color:var(--err) }
+.plan-step.node{ color:var(--tx-2) }
+.plan-step.node .step-dot{ border-color:var(--accent); color:var(--accent-tx2) }
+.step-title{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.step-at{ margin-left:auto; font-size:10px; color:var(--tx-5); white-space:nowrap }
+.plan-gates{ margin:6px 0 0; font-size:10.5px; color:var(--tx-5) }
+.gate-chips{ display:flex; flex-wrap:wrap; gap:4px; margin-top:6px }
+.gate-chips .tag{ font-size:10px }
+/* 9.5px 的门禁胶囊是判断依据：浅色下 --ok/--err/--warn 在 soft 底上只有 4.0–4.3:1，
+   改用各自的 -tx / -2 深色档（≥4.5），深色随之更清楚。 */
+.gate-chips .tag.t-ok{ color:var(--ok-tx) }
+.gate-chips .tag.t-warn{ color:var(--warn-2) }
+.gate-chips .tag.t-err{ color:var(--err-2) }
+.step-dot.warn{ border-color:var(--warn); background:var(--bg-warn-soft) }
+.decision-row .step-title{ white-space:normal; color:var(--tx-3) }
+
+.detail-comment{ display:grid; gap:5px; margin-top:4px }
+.detail-comment label{ color:var(--tx-7) }
+.detail-comment textarea{ width:100%; background:var(--bg-editor); border:1px solid var(--line-h); border-radius:7px;
+  color:var(--tx-2); font:inherit; font-size:12px; padding:7px 9px; resize:vertical; outline:none }
+.detail-comment textarea:focus{ border-color:var(--accent) }
+.detail-comment textarea:disabled{ color:var(--tx-6); background:var(--bg-skip) }
+.comment-foot{ gap:8px }
+
+/* 对话态：沿用原有三栏布局，只把外层放进主区域 */
 .workspace-jumps{ display:none }
 .workspace-columns{ flex:1; min-height:0; display:grid; grid-template-columns:232px minmax(0,1fr) 284px }
 .workspace-rail,.workspace-main{ min-width:0; overflow:auto; padding:14px }
@@ -436,7 +1359,13 @@ onUnmounted(() => {
 .conversation-workspace :deep(.btn:not(.primary):hover){ color:var(--tx-0) }
 .conversation-workspace :deep(:is(button,a,textarea,[tabindex]):focus-visible){ outline:2px solid var(--accent); outline-offset:2px }
 
-@media(max-width:1060px){
+/* 窄屏：图标栏按约定隐藏；导航收起为顶部切换，主区域整列铺开，详情落到看板下方 */
+@media(max-width:1100px){
+  .wb-shell,.wb-shell.is-chat{ display:flex; flex-direction:column; overflow:auto }
+  .wb-rail,.wb-nav{ display:none }
+  .wb-main{ overflow:visible }
+  .wb-detail{ border-left:0; border-top:1px solid var(--line-1); overflow:visible }
+  .board-cols{ grid-template-columns:repeat(4,minmax(210px,1fr)) }
   .workspace-columns{ grid-template-columns:188px minmax(0,1fr) 236px }
   .workspace-main{ padding:14px }
 }
@@ -448,5 +1377,7 @@ onUnmounted(() => {
   .workspace-rail{ border:0; border-top:1px solid var(--line-1) }
   .conversation-transcript{ flex:auto; height:clamp(180px,40dvh,380px) }
   .workspace-topbar{ height:auto; min-height:52px; flex-wrap:wrap; padding-block:8px }
+  .wb-shell{ height:auto; min-height:0 }
+  .board-cols{ grid-template-columns:minmax(230px,1fr); overflow-x:auto; overflow-y:visible }
 }
 </style>
