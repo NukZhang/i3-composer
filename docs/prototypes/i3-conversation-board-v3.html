@@ -1,0 +1,324 @@
+<!--
+  i3 对话工作台 · 原型 A：看板形态（线框稿，对应 issue IL21K1）
+
+  用途：与产品确认对话工作台的四栏骨架（图标栏 / 导航 / 看板或对话 / 详情）与信息分层
+  （卡片=项数摘要，详情=全文与理由）。本稿只借产品 Multica 智能体工作台的结构与层次，
+  是设计记录，不是产品实现，也不代表最终配色。
+
+  真实实现见 web/src/views/ConversationWorkspace.vue：配色一律取 web/src/styles/app.css
+  的主题 token（深/浅两套），不采用本稿固定的浅色版式；卡片的字号、间距与主题对比度
+  以该实现与其准入/复核记录为准。
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>i3 对话工作台 · 原型 A：看板形态</title>
+<style>
+  html,body{margin:0;background:var(--background,#EDEDEF)}
+  body{font-family:Inter,"PingFang SC",-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif}
+  /* 固定浅色版式，仅作用在这块产品原型里；Orca 的 token 不在这里改写 */
+  .proto{
+    --p-bg:#FBFBFB; --p-rail:#F3F3F4; --p-nav:#FBFBFB; --p-trough:#F8F8F8;
+    --p-card:#FFFFFF; --p-line:#E6E6E9; --p-border:#E4E4E7; --p-tx:#09090B;
+    --p-mut:#64636E; --p-faint:#A8A9AD; --p-sel:#EEEEF0; --p-stroke:#8CB4E2;
+    --p-blue:#2071CC; --p-purple:#8151F5; --p-orange:#EC7000; --p-amber:#DCA400;
+    --p-green:#1A7F37; --p-red:#D13438; --p-mention:#E8F6F9;
+    background:var(--p-bg); color:var(--p-tx);
+    border:1px solid var(--p-line); border-radius:calc(var(--radius,10px) + 4px);
+    padding:16px; box-sizing:border-box;
+  }
+  .proto *{box-sizing:border-box}
+
+  /* ---- 顶栏 ---- */
+  .topbar{display:flex;align-items:center;gap:12px;padding:0 4px 12px;border-bottom:1px solid var(--p-line);margin-bottom:14px}
+  .brand{display:flex;align-items:baseline;gap:8px;font-weight:600;font-size:15px;letter-spacing:-.01em}
+  .brand b{font-size:17px;letter-spacing:-.03em}
+  .brand span{color:var(--p-mut);font-weight:400;font-size:13px}
+  .spacer{flex:1}
+  .chip{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border:1px solid var(--p-border);border-radius:999px;background:#fff;font-size:12px;color:var(--p-mut)}
+  .chip b{color:var(--p-tx);font-weight:600}
+  .chip.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px}
+  .btn{height:28px;padding:0 12px;border-radius:999px;border:1px solid var(--p-border);background:#fff;font-size:12.5px;color:var(--p-tx);cursor:pointer}
+  .btn.dark{background:#080A09;border-color:#080A09;color:#fff}
+
+  /* ---- 四栏骨架：图标栏 / 导航 / 看板 / 详情 ---- */
+  .shell{display:grid;grid-template-columns:56px 196px minmax(0,1fr) 372px;min-height:604px;
+         border:1px solid var(--p-line);border-radius:10px;overflow:hidden;background:#fff}
+  .rail{background:var(--p-rail);border-right:1px solid var(--p-line);display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 0}
+  .rail .ri{width:40px;height:46px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+            border-radius:8px;color:var(--p-mut);font-size:9.5px;cursor:default;position:relative}
+  .rail .ri.on{background:#fff;color:var(--p-tx);box-shadow:inset 0 0 0 1px var(--p-border)}
+  .rail .ri .dot{position:absolute;top:4px;right:6px;min-width:13px;height:13px;border-radius:999px;background:#080A09;color:#fff;
+                 font-size:9px;display:flex;align-items:center;justify-content:center;padding:0 3px}
+  .rail .ri svg{width:16px;height:16px;stroke:currentColor;stroke-width:1.6;fill:none}
+
+  .nav{background:var(--p-nav);border-right:1px solid var(--p-line);padding:12px 8px;display:flex;flex-direction:column;gap:2px;overflow:auto}
+  .nav .grp{font-size:11px;color:var(--p-faint);padding:10px 8px 4px;display:flex;align-items:center;gap:6px}
+  .nav .grp i{flex:1;height:1px;background:var(--p-line);font-style:normal}
+  .nav .row{display:flex;align-items:center;gap:8px;height:32px;padding:0 8px;border-radius:6px;font-size:12.5px;color:var(--p-mut);cursor:default}
+  .nav .row:hover{background:#F3F3F5}
+  .nav .row.on{background:var(--p-sel);color:var(--p-tx);font-weight:500}
+  .nav .row .n{margin-left:auto;font-size:11px;color:var(--p-faint)}
+  .nav .row.on .n{color:var(--p-mut)}
+  .nav .sub{padding-left:20px}
+  .nav .proj{display:flex;align-items:center;gap:7px;height:30px;padding:0 8px;border-radius:6px;font-size:12px;color:var(--p-mut)}
+  .nav .proj .sw{width:7px;height:7px;border-radius:2px;background:var(--p-blue)}
+  .nav .proj.on{background:var(--p-sel);color:var(--p-tx)}
+
+  /* ---- 看板 ---- */
+  .board{display:flex;flex-direction:column;min-width:0;background:var(--p-bg)}
+  .board-head{display:flex;align-items:center;gap:10px;padding:12px 14px 10px}
+  .board-head h2{margin:0;font-size:15px;font-weight:600;letter-spacing:-.01em}
+  .board-head .cnt{font-size:11px;color:var(--p-faint)}
+  .board-head .spacer{flex:1}
+  .seg{display:flex;border:1px solid var(--p-border);border-radius:999px;overflow:hidden;background:#fff}
+  .seg button{border:0;background:transparent;height:26px;padding:0 10px;font-size:11.5px;color:var(--p-mut);cursor:pointer}
+  .seg button.on{background:#080A09;color:#fff}
+  .cols{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;padding:2px 14px 14px;align-items:start;overflow:auto}
+  .col{background:var(--p-trough);border-radius:10px;padding:8px 8px 12px;min-height:100%}
+  .col-head{display:flex;align-items:center;gap:7px;padding:4px 6px 10px;font-size:12px;font-weight:600}
+  .col-head .k{width:7px;height:7px;border-radius:2px;background:var(--p-faint)}
+  .col-head .k.b{background:var(--p-blue)} .col-head .k.p{background:var(--p-purple)}
+  .col-head .k.o{background:var(--p-orange)} .col-head .k.g{background:var(--p-green)}
+  .col-head .n{font-size:11px;color:var(--p-faint);font-weight:400}
+  .col-head .spacer{flex:1}
+  .col-head .add{width:18px;height:18px;border:1px solid var(--p-line);border-radius:6px;background:#fff;color:var(--p-mut);font-size:12px;line-height:16px;text-align:center}
+  .card{background:var(--p-card);border:1px solid var(--p-border);border-radius:10px;padding:12px 12px 10px;margin-bottom:8px;cursor:default}
+  .card:hover{border-color:#D3D4D8}
+  .card.sel{border-color:var(--p-stroke);box-shadow:0 0 0 1px var(--p-stroke)}
+  .card .r1{display:flex;align-items:center;gap:7px;font-size:11.5px;color:var(--p-mut)}
+  .card .ic{width:14px;height:14px;border-radius:4px;background:var(--p-blue);opacity:.85}
+  .card .ic.o{background:var(--p-orange)} .card .ic.p{background:var(--p-purple)} .card .ic.g{background:var(--p-green)}
+  .card .st{margin-left:auto;display:inline-flex;align-items:center;gap:5px;color:var(--p-faint);font-size:11px;white-space:nowrap}
+  .card .st .d{width:6px;height:6px;border-radius:50%;background:#080A09}
+  .card .st.warn .d{background:var(--p-amber)} .card .st.ok .d{background:var(--p-green)}
+  .card .t{margin:7px 0 10px;font-size:13.5px;font-weight:600;line-height:1.35;letter-spacing:-.01em;color:var(--p-tx)}
+  .card .f{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--p-mut)}
+  .card .av{width:18px;height:18px;border-radius:50%;background:#EFEFF2;color:#4A4A52;display:flex;align-items:center;justify-content:center;font-size:9.5px;font-weight:600}
+  .card .av.a{background:#E8EEF9;color:#2B5EA8} .card .av.b{background:#F3EAFB;color:#6B3FA0}
+  .card .tm{margin-left:auto;color:var(--p-faint);font-size:10.5px}
+  .card .badges{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px}
+  .bdg{font-size:10px;padding:2px 6px;border-radius:999px;border:1px solid var(--p-border);color:var(--p-mut);background:#fff}
+  .bdg.todo{color:var(--p-faint)} .bdg.run{color:var(--p-blue);border-color:#CFE0F5;background:#F4F8FD}
+  .bdg.wait{color:var(--p-amber);border-color:#EFE0BC;background:#FDF8EC}
+  .bdg.done{color:var(--p-green);border-color:#CFE8D6;background:#F2FAF4}
+
+  /* ---- 右侧详情 ---- */
+  .detail{background:#fff;border-left:1px solid var(--p-line);padding:16px 18px;overflow:auto}
+  .detail .dm{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--p-faint)}
+  .detail .dm b{color:var(--p-mut);font-weight:500}
+  .detail h3{margin:8px 0 10px;font-size:19px;line-height:1.25;font-weight:650;letter-spacing:-.02em}
+  .pills{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
+  .pill{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;border-radius:999px;border:1px solid var(--p-border);background:#fff;font-size:11px;color:var(--p-mut)}
+  .pill svg{width:12px;height:12px;stroke:currentColor;stroke-width:1.6;fill:none}
+  .pill.pu{color:var(--p-purple)} .pill.bl{color:var(--p-blue)} .pill.or{color:var(--p-orange)} .pill.gr{color:var(--p-green)}
+  .detail .body{font-size:12.5px;line-height:1.65;color:var(--p-mut);margin-bottom:16px}
+  .detail .body b{color:var(--p-tx);font-weight:600}
+  .sec{margin-bottom:16px}
+  .sec .h{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--p-tx);margin-bottom:8px}
+  .sec .h .sp{flex:1}
+  .sec .h .x{font-size:11px;color:var(--p-faint);font-weight:400}
+  .feed{display:flex;flex-direction:column;gap:9px}
+  .fd{display:flex;gap:8px;font-size:11.5px;line-height:1.5;color:var(--p-mut)}
+  .fd .av{flex:none;width:18px;height:18px;border-radius:50%;background:#EFEFF2;color:#4A4A52;display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:600}
+  .fd .av.a{background:#E8EEF9;color:#2B5EA8} .fd .av.p{background:#F3EAFB;color:#6B3FA0}
+  .fd .tx{flex:1}
+  .fd .tx b{color:var(--p-tx);font-weight:500}
+  .fd .tm{color:var(--p-faint);font-size:10.5px;white-space:nowrap}
+  .plan{border:1px solid var(--p-border);border-radius:10px;background:#FCFCFC;padding:10px 12px}
+  .plan .ph{display:flex;align-items:center;font-size:11.5px;font-weight:600;margin-bottom:6px}
+  .plan .ph .sp{flex:1} .plan .ph .n{font-weight:400;color:var(--p-faint);font-size:10.5px}
+  .step{display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px solid #EFEFF1;font-size:11.5px;color:var(--p-mut)}
+  .step:first-of-type{border-top:0}
+  .step .dot{width:12px;height:12px;border-radius:50%;border:1px solid var(--p-line);background:#fff;display:flex;align-items:center;justify-content:center;font-size:9px;color:#fff}
+  .step.done .dot{background:var(--p-green);border-color:var(--p-green)}
+  .step.run .dot{background:var(--p-blue);border-color:var(--p-blue)}
+  .step.cur .dot{border-color:#080A09;background:#fff;color:#080A09}
+  .step .k{margin-left:auto;font-size:10px;color:var(--p-faint)}
+  .step.done .k{color:var(--p-green)}
+  .composer{border:1px solid var(--p-border);border-radius:8px;padding:8px 10px;display:flex;align-items:center;gap:8px;color:var(--p-faint);font-size:11.5px;background:#fff}
+  .composer .send{margin-left:auto;width:22px;height:22px;border-radius:50%;background:#080A09;color:#fff;display:flex;align-items:center;justify-content:center;font-size:11px}
+  .hint{margin-top:10px;font-size:10.5px;color:var(--p-faint);line-height:1.5}
+</style>
+</head>
+<body>
+<div class="proto">
+
+  <header class="topbar">
+    <div class="brand"><b>i3</b><span>对话工作台 · 原型 A（看板形态）</span></div>
+    <span class="chip mono">项目 p3f26 · DOGFOOD-FULL-859989</span>
+    <span class="chip">身份 <b>PA 产品</b></span>
+    <span class="chip">单元 <b>greeter 服务</b> · v1.0.2</span>
+    <span class="spacer"></span>
+    <button class="btn">主题</button>
+    <button class="btn">返回交付工作台</button>
+  </header>
+
+  <div class="shell">
+
+    <!-- 图标栏 -->
+    <aside class="rail">
+      <div class="ri"><svg viewBox="0 0 24 24"><path d="M4 6h16v12H4z"/><path d="M4 8l8 5 8-5"/></svg><span>收件箱</span><span class="dot">4</span></div>
+      <div class="ri on"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="10" rx="1.5"/></svg><span>工作</span></div>
+      <div class="ri"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 19c0-3 3-5 6-5s6 2 6 5"/><circle cx="17" cy="9" r="2.4"/><path d="M15 19c0-2 2-3.4 4-3.4"/></svg><span>团队</span></div>
+      <div class="ri"><svg viewBox="0 0 24 24"><path d="M20 14a3 3 0 0 1-3 3H8l-4 4V6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3z"/></svg><span>对话</span></div>
+      <div class="ri"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg><span>自动化</span><span class="dot">2</span></div>
+    </aside>
+
+    <!-- 导航 -->
+    <nav class="nav">
+      <div class="row on">我的智能体在做<span class="n">3</span></div>
+      <div class="row">全部任务<span class="n">9</span></div>
+      <div class="grp">项目<i></i></div>
+      <div class="proj on"><span class="sw"></span>DOGFOOD-FULL-859989<span class="n" style="margin-left:auto;color:var(--p-faint)">1</span></div>
+      <div class="row sub">对话<span class="n">1</span></div>
+      <div class="row sub">Goal 交付需求<span class="n">1</span></div>
+      <div class="row sub">待拍板<span class="n">2</span></div>
+      <div class="row sub">工单池<span class="n">9</span></div>
+      <div class="row sub">通知<span class="n">5</span></div>
+      <div class="grp">团队<i></i></div>
+      <div class="row">Agent 工厂<span class="n">2</span></div>
+      <div class="row">规则库<span class="n">0</span></div>
+      <div class="row">交付指标</div>
+      <div class="row" style="margin-top:auto">已归档<span class="n">0</span></div>
+    </nav>
+
+    <!-- 看板 -->
+    <main class="board">
+      <div class="board-head">
+        <h2>我的智能体在做</h2>
+        <span class="cnt">7 个工作项 · 1 个单元在池</span>
+        <span class="spacer"></span>
+        <div class="seg"><button class="on">全部</button><button>正在跑</button><button>等我</button></div>
+      </div>
+
+      <div class="cols">
+
+        <section class="col">
+          <div class="col-head"><span class="k o"></span>待领取<span class="n">2</span><span class="spacer"></span><span class="add">＋</span></div>
+
+          <article class="card">
+            <div class="r1"><span class="ic o"></span>US-10<span class="st"><span class="d"></span>未发起</span></div>
+            <div class="t">对话台物化的需求：问候语支持命名</div>
+            <div class="f"><span class="av b">S</span>SuperAgent<span class="tm">12 分钟前</span></div>
+            <div class="badges"><span class="bdg">来自 Goal</span><span class="bdg">验收 1 条</span></div>
+          </article>
+
+          <article class="card">
+            <div class="r1"><span class="ic"></span>US-06<span class="st"><span class="d"></span>未发起</span></div>
+            <div class="t">greeter 问候完善</div>
+            <div class="f"><span class="av">P</span>PA 产品<span class="tm">46 分钟前</span></div>
+            <div class="badges"><span class="bdg">准入未过 · 缺数据范围</span></div>
+          </article>
+        </section>
+
+        <section class="col">
+          <div class="col-head"><span class="k b"></span>跑流水线<span class="n">1</span><span class="spacer"></span><span class="add">＋</span></div>
+
+          <article class="card">
+            <div class="r1"><span class="ic"></span>US-13<span class="st"><span class="d"></span>处理中</span></div>
+            <div class="t">autoPr 链路验证</div>
+            <div class="f"><span class="av a">i3</span>i3-pipeline<span class="tm">刚刚</span></div>
+            <div class="badges"><span class="bdg run">第 5/6 步 · 构建产物</span></div>
+          </article>
+        </section>
+
+        <section class="col">
+          <div class="col-head"><span class="k p"></span>待验收<span class="n">2</span><span class="spacer"></span><span class="add">＋</span></div>
+
+          <article class="card">
+            <div class="r1"><span class="ic p"></span>US-05<span class="st"><span class="d"></span>待拍板</span></div>
+            <div class="t">greeter 最小问候</div>
+            <div class="f"><span class="av">P</span>PA 产品<span class="tm">1 小时前</span></div>
+            <div class="badges"><span class="bdg wait">验收 2 条 · 0 已验</span><span class="bdg">HEAD 1.0.3</span></div>
+          </article>
+
+          <article class="card">
+            <div class="r1"><span class="ic p"></span>US-07<span class="st"><span class="d"></span>待拍板</span></div>
+            <div class="t">greeter 问候完善2</div>
+            <div class="f"><span class="av">P</span>PA 产品<span class="tm">1 小时前</span></div>
+            <div class="badges"><span class="bdg wait">测试 1/1 · 脚手架</span></div>
+          </article>
+        </section>
+
+        <section class="col">
+          <div class="col-head"><span class="k g"></span>已打 tag · 进池<span class="n">2</span><span class="spacer"></span><span class="add">＋</span></div>
+
+          <article class="card sel">
+            <div class="r1"><span class="ic g"></span>US-11<span class="st ok"><span class="d"></span>已交付</span></div>
+            <div class="t">对话台：问候语支持命名</div>
+            <div class="f"><span class="av b">S</span>SuperAgent<span class="tm">刚刚</span></div>
+            <div class="badges"><span class="bdg done">tag v1.0.2</span><span class="bdg">PR #1 已合并</span><span class="bdg">生产</span></div>
+          </article>
+
+          <article class="card">
+            <div class="r1"><span class="ic g"></span>US-08<span class="st ok"><span class="d"></span>已交付</span></div>
+            <div class="t">greeter 手工验收版</div>
+            <div class="f"><span class="av">P</span>PA 产品<span class="tm">1 小时前</span></div>
+            <div class="badges"><span class="bdg done">tag v1.0.0</span><span class="bdg">等发布编排</span></div>
+          </article>
+        </section>
+
+      </div>
+    </main>
+
+    <!-- 详情 -->
+    <aside class="detail">
+      <div class="dm"><b>US-11</b><span>·</span><span>Story</span><span>·</span><span>作者 PA</span><span style="margin-left:auto">刚刚</span></div>
+      <h3>对话台：问候语支持命名</h3>
+
+      <div class="pills">
+        <span class="pill pu"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M8 9h8M8 13h5"/></svg>验收清单 2/2</span>
+        <span class="pill or">高</span>
+        <span class="pill gr"><svg viewBox="0 0 24 24"><path d="M4 12l5 5 9-10"/></svg>tag v1.0.2</span>
+        <span class="pill bl"><svg viewBox="0 0 24 24"><path d="M4 6a2 2 0 0 1 2-2h4l2 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg>greeter 服务</span>
+        <span class="pill">生产 · REL-20261209-04</span>
+      </div>
+
+      <div class="body">
+        <b>验收口径：</b>当 Greet 收到 name 参数时，返回 hello, &lt;name&gt;。<br>
+        数据范围 greeter.greet.input · 验收人 BA · 合规背责人 SA。
+      </div>
+
+      <section class="sec">
+        <div class="h">动态<span class="x">账本事实流</span></div>
+        <div class="feed">
+          <div class="fd"><span class="av p">S</span><div class="tx"><b>SuperAgent</b> 在对话台确认需求并物化工作项</div><span class="tm">12 分钟前</span></div>
+          <div class="fd"><span class="av">P</span><div class="tx"><b>PA</b> 发起直通 + 准入放行</div><span class="tm">11 分钟前</span></div>
+          <div class="fd"><span class="av a">q</span><div class="tx"><b>x-qa</b> 真跑测试 1/1（脚手架）</div><span class="tm">11 分钟前</span></div>
+          <div class="fd"><span class="av a">o</span><div class="tx"><b>x-ops</b> 构建 digest sha256:e42aaf…</div><span class="tm">11 分钟前</span></div>
+          <div class="fd"><span class="av">P</span><div class="tx"><b>PA</b> 判定 2 条验收通过，打 tag v1.0.2</div><span class="tm">10 分钟前</span></div>
+          <div class="fd"><span class="av a">i3</span><div class="tx"><b>i3-pipeline</b> 自动开 PR #1 并合并</div><span class="tm">刚刚</span></div>
+        </div>
+      </section>
+
+      <section class="sec">
+        <div class="h">执行链路<span class="sp"></span><span class="x">6 步</span></div>
+        <div class="plan">
+          <div class="ph">greeter 服务 · 1.0.5<span class="sp"></span><span class="n">tag v1.0.2</span></div>
+          <div class="step done"><span class="dot">✓</span>生成制品<span class="k">prd/at/backlog</span></div>
+          <div class="step done"><span class="dot">✓</span>收敛过期<span class="k">干净</span></div>
+          <div class="step done"><span class="dot">✓</span>原子提交<span class="k">1.0.5</span></div>
+          <div class="step done"><span class="dot">✓</span>测试<span class="k">1/1</span></div>
+          <div class="step done"><span class="dot">✓</span>构建产物<span class="k">sha256:e42aaf</span></div>
+          <div class="step cur"><span class="dot">•</span>打 tag 进池<span class="k">v1.0.2 · 已发布</span></div>
+        </div>
+      </section>
+
+      <section class="sec">
+        <div class="h">待你拍板<span class="sp"></span><span class="x">2</span></div>
+        <div class="plan" style="background:#fff">
+          <div class="step" style="border-top:0"><span class="dot" style="border-color:var(--p-amber)"></span>是否允许这个 tag 进生产批次？<span class="k">L2 · 带证据</span></div>
+          <div class="step"><span class="dot" style="border-color:var(--p-amber)"></span>AT 清单改动是否生效？<span class="k">L2 · 带证据</span></div>
+        </div>
+      </section>
+
+      <div class="composer">留下评论…<span class="send">↑</span></div>
+      <div class="hint">原型 A：把「我的智能体在做」做成看板，每列是一个交付阶段；点卡片，右侧就是这一项的事实流与执行链路。对话本身仍在左栏「对话」里。</div>
+    </aside>
+
+  </div>
+</div>
+</body>
+</html>
