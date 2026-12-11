@@ -1,0 +1,1664 @@
+package bff
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"sort"
+	"strings"
+
+	"github.com/zhangkun/i3-composer/internal/agentexec"
+	"github.com/zhangkun/i3-composer/internal/artifacts"
+	"github.com/zhangkun/i3-composer/internal/domain"
+	"github.com/zhangkun/i3-composer/internal/store"
+)
+
+// 本文件实现 Super Agent 的多轮 Tool Calling 执行器、15 项受控业务工具集以及 L2 拍板执行闭环（#IL26GQ）。
+//
+// 所有读写工具严格复用 BFF / Store 既有权威入口，绝不绕过账本 CAS、准入或门禁校验：
+//   - L0 只读工具（6 项）：list_projects / get_project_overview / get_unit_state / get_artifact_content / list_items / get_item_detail；
+//   - L0/L1 低风险写工具（6 项）：create_backlog_item / update_item_inputs / save_artifact_draft / add_item_note / trigger_item_ai_step / navigate_workbench；
+//   - L2 高影响拍板工具（3 项）：propose_start_item_run / propose_decide_check / propose_tag_unit（只挂起 Decision 确认卡，经人批准后由 executeApprovedDecisionAction 真正落账执行）。
+
+type superAgentExecutor struct {
+	srv     *Server
+	version string
+}
+
+func newSuperAgentExecutor(s *Server) *superAgentExecutor {
+	modelName := "default"
+	if s != nil && s.WorkerModel != nil {
+		modelName = s.WorkerModel.Name()
+	}
+	return &superAgentExecutor{
+		srv:     s,
+		version: artifacts.DigestOf([]byte("superagent-tools/v1/" + modelName)),
+	}
+}
+
+func (e *superAgentExecutor) Version() string { return e.version }
+
+func (e *superAgentExecutor) Run(ctx context.Context, req domain.ProjectSessionRun, _ func(domain.SessionRuntimeBinding) error) (string, error) {
+	if e.srv == nil || e.srv.WorkerModel == nil {
+		return "", errors.New("未配置大模型客户端")
+	}
+	systemPrompt := buildSuperAgentSystemPrompt(req)
+	tools := superAgentToolDefs()
+	handler := func(toolCtx context.Context, call agentexec.ToolCall) (string, error) {
+		return e.srv.dispatchSuperAgentTool(toolCtx, req, call)
+	}
+	return e.srv.WorkerModel.RunToolLoop(ctx, agentexec.ToolLoopConfig{
+		SystemPrompt: systemPrompt,
+		History:      req.History,
+		Input:        req.Input,
+		Tools:        tools,
+		Handler:      handler,
+		MaxSteps:     agentexec.DefaultMaxToolSteps,
+	})
+}
+
+func buildSuperAgentSystemPrompt(req domain.ProjectSessionRun) string {
+	var b strings.Builder
+	b.WriteString("你是 i3 Composer 交付工作台的 Super Agent，负责与用户通过对话协作查询状态、起草制品、拆建工作项、推进交付及治理发布。\n")
+	b.WriteString("请严格遵守以下原则：\n")
+	b.WriteString("1. **先查后答、绝不编造**：凡涉及项目、交付单元、工作项、制品、测试、构建、门禁、Tag 或发布状态，必须先调用只读工具获取账本真实数据；缺少证据时如实说明「判不了」。\n")
+	b.WriteString("2. **低风险任务直接执行**：创建工作项（create_backlog_item）、更新工作项输入（update_item_inputs）、保存文档草稿（save_artifact_draft）、追加批注（add_item_note）、触发单步 AI 辅助（trigger_item_ai_step）、引导工作台跳转定位（navigate_workbench）可直接调用并向用户汇报结果。\n")
+	b.WriteString("3. **高影响操作必须提请 L2 拍板**：启动工作项交付流水线（propose_start_item_run）、记录验收通过/打回结论（propose_decide_check）、给单元打 Tag 进发布池（propose_tag_unit）必须调用对应的 propose_* 工具生成挂起的 L2 确认卡，等用户在页面点击「批准执行」，不得声称已直接执行。\n")
+	b.WriteString("4. **页面与对话联动**：如果用户正在查看某个项目、单元或工作项（见下方页面上下文），且口头提到「当前项目/这个单元/这条工作项/当前文档」，请优先使用页面上下文中的对应 ID；在完成建单、保存草稿或需要用户查看结果时，可用清晰简洁的简体中文 Markdown 汇报，必要时配合 navigate_workbench 引导跳转。\n")
+
+	var ctxLines []string
+	if strings.TrimSpace(req.Role) != "" {
+		ctxLines = append(ctxLines, "- 当前操作角色："+req.Role)
+	}
+	if strings.TrimSpace(req.ProjectID) != "" {
+		ctxLines = append(ctxLines, "- 当前会话绑定项目："+req.ProjectID)
+	}
+	if pc := req.PageContext; pc != nil {
+		if pc.View != "" {
+			ctxLines = append(ctxLines, "- 当前工作台视图："+pc.View)
+		}
+		if pc.ProjectID != "" {
+			ctxLines = append(ctxLines, "- 页面选中项目："+pc.ProjectID)
+		}
+		if pc.UnitID != "" {
+			ctxLines = append(ctxLines, "- 页面选中交付单元："+pc.UnitID)
+		}
+		if pc.ItemID != "" {
+			ctxLines = append(ctxLines, "- 页面选中工作项："+pc.ItemID)
+		}
+		if pc.Artifact != "" {
+			ctxLines = append(ctxLines, "- 页面当前制品："+pc.Artifact)
+		}
+		if pc.URL != "" {
+			ctxLines = append(ctxLines, "- 页面 URL："+pc.URL)
+		}
+	}
+	if len(ctxLines) > 0 {
+		b.WriteString("\n【当前上下文】\n")
+		b.WriteString(strings.Join(ctxLines, "\n"))
+		b.WriteString("\n")
+	}
+	if strings.TrimSpace(req.Rules) != "" {
+		b.WriteString("\n")
+		b.WriteString(req.Rules)
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
+func superAgentToolDefs() []agentexec.ToolDef {
+	obj := func(props map[string]any, required ...string) map[string]any {
+		m := map[string]any{"type": "object", "properties": props}
+		if len(required) > 0 {
+			m["required"] = required
+		}
+		return m
+	}
+	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
+	return []agentexec.ToolDef{
+		{
+			Name:        "list_projects",
+			Description: "列出工作台全部未归档项目及其下交付单元概况（ID、名称、类型、HEAD、最新 Tag）。",
+			Parameters:  obj(map[string]any{}),
+		},
+		{
+			Name:        "get_project_overview",
+			Description: "查询指定项目的 BRD 版本、交付单元列表、各单元最新提交/Tag/状态及工作项统计。",
+			Parameters:  obj(map[string]any{"projectId": str("项目 ID，例如 p1")}, "projectId"),
+		},
+		{
+			Name:        "get_unit_state",
+			Description: "查询指定交付单元当前版本、制品版本、测试通过数、门禁状态、最新 Tag、验收清单与 Backlog 工作项概览。",
+			Parameters:  obj(map[string]any{"unitId": str("交付单元 ID，例如 fee")}, "unitId"),
+		},
+		{
+			Name:        "get_artifact_content",
+			Description: "读取指定单元或项目的最新制品正文（BRD/PRD/AD/AT/Backlog/Proto），超长自动截断并标明总长度。",
+			Parameters: obj(map[string]any{
+				"unitId": str("交付单元 ID（读 BRD 时也可填项目 ID 或该项目的任意单元 ID）"),
+				"kind":   str("制品类型：BRD / PRD / AD / AT / Backlog / Proto"),
+			}, "unitId", "kind"),
+		},
+		{
+			Name:        "list_items",
+			Description: "列出指定交付单元的全部或按状态过滤的 Backlog 工作项（ID、标题、状态、模式、版本、Tag）。",
+			Parameters: obj(map[string]any{
+				"unitId": str("交付单元 ID"),
+				"status": str("可选状态过滤，例如 idea / running / waiting / verified / tagged / published / blocked / failed / todo / done"),
+			}, "unitId"),
+		},
+		{
+			Name:        "get_item_detail",
+			Description: "查看指定工作项完整详情（描述、准入输入、Spec 阶段进度、验收标准、最近执行与评审结论、近期批注与事实）。",
+			Parameters: obj(map[string]any{
+				"unitId": str("交付单元 ID"),
+				"itemId": str("工作项 ID，例如 US-01"),
+			}, "unitId", "itemId"),
+		},
+		{
+			Name:        "create_backlog_item",
+			Description: "在指定交付单元的 Backlog 真实创建一条新的工作项（直接落账并推送 SSE 刷新前端）。",
+			Parameters: obj(map[string]any{
+				"unitId":      str("交付单元 ID"),
+				"title":       str("工作项标题（不超过 80 字）"),
+				"type":        str("可选类型：feature / new / defect / backlog / doc，默认 feature"),
+				"description": str("可选需求背景或补充描述"),
+				"mode":        str("可选交付模式：fast / standard，默认 fast"),
+			}, "unitId", "title"),
+		},
+		{
+			Name:        "update_item_inputs",
+			Description: "更新指定工作项的标题、描述或验收条件（直接落账并刷新工作台）。",
+			Parameters: obj(map[string]any{
+				"unitId":      str("交付单元 ID"),
+				"itemId":      str("工作项 ID"),
+				"title":       str("可选新标题（未开始执行时生效）"),
+				"description": str("可选补充描述"),
+				"acceptance":  str("可选验收条件，多条用换行分隔（推荐「当……则……」格式）"),
+			}, "unitId", "itemId"),
+		},
+		{
+			Name:        "save_artifact_draft",
+			Description: "保存指定交付单元的制品草稿（PRD/AD/AT/Backlog/Proto）或项目 BRD 草稿，落账并推送 SSE。",
+			Parameters: obj(map[string]any{
+				"unitId":  str("交付单元 ID（保存 BRD 时可传单元 ID 或项目 ID）"),
+				"kind":    str("制品类型：BRD / PRD / AD / AT / Backlog / Proto"),
+				"content": str("完整的 Markdown 或原型正文内容"),
+				"summary": str("可选变更说明摘要"),
+			}, "unitId", "kind", "content"),
+		},
+		{
+			Name:        "add_item_note",
+			Description: "向指定工作项追加协作批注或评审意见（写入工作项账本并推送 SSE）。",
+			Parameters: obj(map[string]any{
+				"unitId": str("交付单元 ID"),
+				"itemId": str("工作项 ID"),
+				"text":   str("批注或评审意见正文"),
+			}, "unitId", "itemId", "text"),
+		},
+		{
+			Name:        "trigger_item_ai_step",
+			Description: "触发指定工作项的单步 AI Spec Kit 辅助（specify / clarify / plan / review）。",
+			Parameters: obj(map[string]any{
+				"unitId": str("交付单元 ID"),
+				"itemId": str("工作项 ID"),
+				"step":   str("阶段名：specify / clarify / plan / review"),
+				"text":   str("可选额外要求或澄清内容"),
+			}, "unitId", "itemId", "step"),
+		},
+		{
+			Name:        "navigate_workbench",
+			Description: "在对话中生成一条工作台导航卡片，引导前端或用户直接跳转到指定页面、单元、工作项或制品。",
+			Parameters: obj(map[string]any{
+				"view":      str("目标视图：home / projects / brd / plan / proto / build / verify / orch / item / workers / notify / trace"),
+				"projectId": str("可选项目 ID"),
+				"unitId":    str("可选交付单元 ID"),
+				"itemId":    str("可选工作项 ID"),
+				"artifact":  str("可选制品名，如 prd / ad / at / backlog / brd"),
+				"label":     str("可选按钮展示文案，如「在工作台打开 US-01」"),
+			}, "view"),
+		},
+		{
+			Name:        "propose_start_item_run",
+			Description: "发起 L2 拍板确认卡，提请用户批准启动指定工作项的交付流水线（不会绕过人审直接启动）。",
+			Parameters: obj(map[string]any{
+				"unitId": str("交付单元 ID"),
+				"itemId": str("工作项 ID"),
+				"reason": str("发起执行的理由与影响说明"),
+			}, "unitId", "itemId", "reason"),
+		},
+		{
+			Name:        "propose_decide_check",
+			Description: "发起 L2 拍板确认卡，提请用户批准记录指定工作项/验收项的验收结论（通过或打回）。",
+			Parameters: obj(map[string]any{
+				"unitId":  str("交付单元 ID"),
+				"itemId":  str("工作项或验收项 ID"),
+				"verdict": str("验收结论：pass（通过）或 fail（不通过/打回）"),
+				"note":    str("验收依据、问题说明或批注"),
+			}, "unitId", "itemId", "verdict", "note"),
+		},
+		{
+			Name:        "propose_tag_unit",
+			Description: "发起 L2 拍板确认卡，提请用户批准给指定交付单元打 Tag 并进入发布编排池。",
+			Parameters: obj(map[string]any{
+				"unitId":  str("交付单元 ID"),
+				"version": str("建议或目标版本标识/说明"),
+				"note":    str("打 Tag 的理由与核验说明"),
+			}, "unitId", "version", "note"),
+		},
+	}
+}
+
+type superAgentToolOutcome struct {
+	Payload      any
+	EvidenceKind string // 默认 "tool"；制品写入用 "artifact"；导航用 "navigation"
+	EvidenceName string // 默认工具名；制品写入用制品名
+	Digest       string // artifact 必填 sha256 摘要
+	Summary      string
+	NavTarget    *store.SessionNavTarget
+	NotifyUnit   string // 写操作完成后需触发 SSE 的单元账本
+}
+
+func (s *Server) dispatchSuperAgentTool(ctx context.Context, req domain.ProjectSessionRun, call agentexec.ToolCall) (string, error) {
+	role := Role(strings.TrimSpace(req.Role))
+	if !role.Valid() {
+		role = RoleBA
+	}
+	outcome, err := s.executeSuperAgentTool(ctx, req, role, call)
+	evID := makeEvidenceID(call.ID)
+	evKind := outcome.EvidenceKind
+	if evKind == "" {
+		evKind = "tool"
+	}
+	evName := outcome.EvidenceName
+	if evName == "" {
+		evName = call.Name
+	}
+	if err != nil {
+		// 工具失败同样落可核对证据，便于页面回看与审计，并把错误回传给模型做优雅解释。
+		_, _ = s.RecordSessionEvidence(ctx, req.SessionID, agentexec.SuperAgentID, store.SessionEvidence{
+			Kind:      "tool",
+			ID:        evID,
+			Name:      call.Name,
+			ToolName:  call.Name,
+			State:     "failed",
+			Status:    "error",
+			Summary:   fmt.Sprintf("调用 %s 失败：%v", call.Name, err),
+			NavTarget: outcome.NavTarget,
+		})
+		return "", err
+	}
+	ev := store.SessionEvidence{
+		Kind:      evKind,
+		ID:        evID,
+		Name:      evName,
+		ToolName:  call.Name,
+		State:     "completed",
+		Status:    "ok",
+		Digest:    outcome.Digest,
+		Summary:   outcome.Summary,
+		NavTarget: outcome.NavTarget,
+	}
+	if ev.Summary == "" {
+		ev.Summary = "已完成 " + call.Name
+	}
+	_, _ = s.RecordSessionEvidence(ctx, req.SessionID, agentexec.SuperAgentID, ev)
+	if outcome.NotifyUnit != "" {
+		s.NotifyChange(outcome.NotifyUnit)
+	}
+	encoded, mErr := json.Marshal(outcome.Payload)
+	if mErr != nil {
+		return "", mErr
+	}
+	return string(encoded), nil
+}
+
+func makeEvidenceID(callID string) string {
+	clean := strings.TrimSpace(callID)
+	if clean != "" && len(clean) <= 100 && sessionEvidenceKeySafe(clean) {
+		return "ev-" + clean + "-" + strings.ToLower(rand.Text()[:6])
+	}
+	return "ev-" + strings.ToLower(rand.Text()[:14])
+}
+
+func sessionEvidenceKeySafe(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+			c == '.' || c == '_' || c == ':' || c == '-'
+		if !ok {
+			return false
+		}
+	}
+	return len(s) > 0
+}
+
+func (s *Server) invokeAsRole(ctx context.Context, role Role, method, targetPath string, body any) (int, []byte, error) {
+	var reader *bytes.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return 0, nil, err
+		}
+		reader = bytes.NewReader(b)
+	} else {
+		reader = bytes.NewReader(nil)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, targetPath, reader)
+	if err != nil {
+		return 0, nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	cookieRec := httptest.NewRecorder()
+	s.Sess.Issue(cookieRec, role)
+	for _, ck := range cookieRec.Result().Cookies() {
+		req.AddCookie(ck)
+	}
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	return rec.Code, rec.Body.Bytes(), nil
+}
+
+func extractAPIError(status int, raw []byte) error {
+	var body struct {
+		Error   string `json:"error"`
+		Reasons []struct {
+			Missing string `json:"missing"`
+			Fix     string `json:"fix"`
+		} `json:"reasons"`
+	}
+	if json.Unmarshal(raw, &body) == nil && strings.TrimSpace(body.Error) != "" {
+		msg := strings.TrimSpace(body.Error)
+		if len(body.Reasons) > 0 {
+			var extras []string
+			for _, r := range body.Reasons {
+				if r.Missing != "" {
+					extras = append(extras, r.Missing)
+				} else if r.Fix != "" {
+					extras = append(extras, r.Fix)
+				}
+			}
+			if len(extras) > 0 {
+				msg += "（" + strings.Join(extras, "；") + "）"
+			}
+		}
+		return errors.New(msg)
+	}
+	return fmt.Errorf("接口返回 HTTP %d", status)
+}
+
+func (s *Server) lookupUnitProject(ctx context.Context, unitID string) (store.Unit, bool, error) {
+	uv, err := s.loadUnits(ctx)
+	if err != nil {
+		return store.Unit{}, false, err
+	}
+	for _, u := range uv.Units {
+		if u.ID == unitID {
+			return u, true, nil
+		}
+	}
+	return store.Unit{}, false, nil
+}
+
+func decodeToolArgs(raw string, dst any) error {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		trimmed = "{}"
+	}
+	if err := json.Unmarshal([]byte(trimmed), dst); err != nil {
+		return fmt.Errorf("工具参数 JSON 解析失败：%w", err)
+	}
+	return nil
+}
+
+func (s *Server) executeSuperAgentTool(ctx context.Context, req domain.ProjectSessionRun, role Role, call agentexec.ToolCall) (superAgentToolOutcome, error) {
+	switch call.Name {
+	case "list_projects":
+		return s.toolListProjects(ctx)
+	case "get_project_overview":
+		return s.toolGetProjectOverview(ctx, role, call.Arguments)
+	case "get_unit_state":
+		return s.toolGetUnitState(ctx, role, call.Arguments)
+	case "get_artifact_content":
+		return s.toolGetArtifactContent(ctx, role, call.Arguments)
+	case "list_items":
+		return s.toolListItems(ctx, call.Arguments)
+	case "get_item_detail":
+		return s.toolGetItemDetail(ctx, role, call.Arguments)
+	case "create_backlog_item":
+		return s.toolCreateBacklogItem(ctx, req, role, call.Arguments)
+	case "update_item_inputs":
+		return s.toolUpdateItemInputs(ctx, role, call.Arguments)
+	case "save_artifact_draft":
+		return s.toolSaveArtifactDraft(ctx, role, call.Arguments)
+	case "add_item_note":
+		return s.toolAddItemNote(ctx, role, call.Arguments)
+	case "trigger_item_ai_step":
+		return s.toolTriggerItemAIStep(ctx, role, call.Arguments)
+	case "navigate_workbench":
+		return s.toolNavigateWorkbench(ctx, call.Arguments)
+	case "propose_start_item_run":
+		return s.toolProposeStartItemRun(ctx, req, call.Arguments)
+	case "propose_decide_check":
+		return s.toolProposeDecideCheck(ctx, req, call.Arguments)
+	case "propose_tag_unit":
+		return s.toolProposeTagUnit(ctx, req, call.Arguments)
+	default:
+		return superAgentToolOutcome{}, fmt.Errorf("未知工具：%s", call.Name)
+	}
+}
+
+func (s *Server) toolListProjects(ctx context.Context) (superAgentToolOutcome, error) {
+	pv, err := s.loadProjects(ctx)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	uv, err := s.loadUnits(ctx)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	type unitBrief struct {
+		ID      string `json:"id"`
+		Name    string `json:"name"`
+		Kind    string `json:"kind"`
+		Head    string `json:"head,omitempty"`
+		HeadTag string `json:"headTag,omitempty"`
+	}
+	type projectBrief struct {
+		ID    string      `json:"id"`
+		Name  string      `json:"name"`
+		WS    string      `json:"ws,omitempty"`
+		Owner string      `json:"owner,omitempty"`
+		Units []unitBrief `json:"units"`
+	}
+	unitsByProj := map[string][]unitBrief{}
+	for _, u := range uv.Units {
+		ub := unitBrief{ID: u.ID, Name: u.Name, Kind: u.Kind}
+		if facts, err := s.Log.Load(ctx, u.ID); err == nil {
+			if v, err := store.Project(u.ID, facts); err == nil {
+				if len(v.Commits) > 0 {
+					ub.Head = v.Commits[0].No
+					ub.HeadTag = v.Commits[0].Tag
+				}
+			}
+		}
+		unitsByProj[u.Proj] = append(unitsByProj[u.Proj], ub)
+	}
+	projects := make([]projectBrief, 0, len(pv.Projects))
+	for _, p := range pv.Projects {
+		if p.Archived {
+			continue
+		}
+		us := unitsByProj[p.ID]
+		if us == nil {
+			us = []unitBrief{}
+		}
+		projects = append(projects, projectBrief{
+			ID: p.ID, Name: p.Name, WS: p.Ws, Owner: p.Owner, Units: us,
+		})
+	}
+	return superAgentToolOutcome{
+		Payload: map[string]any{"projects": projects, "count": len(projects)},
+		Summary: fmt.Sprintf("查询到 %d 个活跃项目", len(projects)),
+		NavTarget: &store.SessionNavTarget{
+			View: "projects", Label: "查看项目列表",
+		},
+	}, nil
+}
+
+func (s *Server) toolGetProjectOverview(ctx context.Context, role Role, raw string) (superAgentToolOutcome, error) {
+	var args struct {
+		ProjectID string `json:"projectId"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	args.ProjectID = strings.TrimSpace(args.ProjectID)
+	if args.ProjectID == "" {
+		return superAgentToolOutcome{}, errors.New("缺少 projectId")
+	}
+	pv, err := s.loadProjects(ctx)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	var proj *store.ProjectRow
+	for i := range pv.Projects {
+		if pv.Projects[i].ID == args.ProjectID {
+			proj = &pv.Projects[i]
+			break
+		}
+	}
+	if proj == nil {
+		return superAgentToolOutcome{}, fmt.Errorf("项目 %s 不存在", args.ProjectID)
+	}
+	var overview map[string]any
+	if code, body, err := s.invokeAsRole(ctx, role, http.MethodGet, "/api/projects/"+url.PathEscape(args.ProjectID)+"/overview", nil); err == nil && code == http.StatusOK {
+		_ = json.Unmarshal(body, &overview)
+	}
+	var brdVer string
+	if facts, err := s.sharedLog().Load(ctx, unitsLog); err == nil {
+		if brd, err := store.ProjectBRD(facts, args.ProjectID); err == nil && brd != nil {
+			brdVer = brd.V
+		}
+	}
+	uv, err := s.loadUnits(ctx)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	units := make([]map[string]any, 0)
+	for _, u := range uv.Units {
+		if u.Proj != args.ProjectID {
+			continue
+		}
+		entry := map[string]any{"id": u.ID, "name": u.Name, "kind": u.Kind}
+		if facts, err := s.Log.Load(ctx, u.ID); err == nil {
+			if v, err := store.Project(u.ID, facts); err == nil {
+				if len(v.Commits) > 0 {
+					entry["head"] = v.Commits[0].No
+					entry["headTag"] = v.Commits[0].Tag
+				}
+				entry["itemCount"] = len(v.Items)
+				entry["tagCount"] = len(v.Tags)
+				if v.Test != nil {
+					entry["test"] = map[string]any{"pass": v.Test.Pass, "total": v.Test.Total, "commit": v.Test.Commit}
+				}
+			}
+		}
+		units = append(units, entry)
+	}
+	return superAgentToolOutcome{
+		Payload: map[string]any{
+			"projectId":  proj.ID,
+			"name":       proj.Name,
+			"archived":   proj.Archived,
+			"brdVersion": brdVer,
+			"units":      units,
+			"overview":   overview,
+		},
+		Summary: fmt.Sprintf("已读取项目 %s（%s）概览，共 %d 个交付单元", proj.Name, proj.ID, len(units)),
+		NavTarget: &store.SessionNavTarget{
+			View: "projects", ProjectID: proj.ID, Label: "查看项目 " + proj.Name,
+		},
+	}, nil
+}
+
+func (s *Server) toolGetUnitState(ctx context.Context, role Role, raw string) (superAgentToolOutcome, error) {
+	var args struct {
+		UnitID string `json:"unitId"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	args.UnitID = strings.TrimSpace(args.UnitID)
+	if args.UnitID == "" {
+		return superAgentToolOutcome{}, errors.New("缺少 unitId")
+	}
+	u, ok, err := s.lookupUnitProject(ctx, args.UnitID)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	if !ok {
+		return superAgentToolOutcome{}, fmt.Errorf("交付单元 %s 不存在", args.UnitID)
+	}
+	code, body, err := s.invokeAsRole(ctx, role, http.MethodGet, "/api/state?pbc="+url.QueryEscape(args.UnitID), nil)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	if code != http.StatusOK {
+		return superAgentToolOutcome{}, extractAPIError(code, body)
+	}
+	var st map[string]any
+	if err := json.Unmarshal(body, &st); err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	// 精简输出：保留版本号、测试、门禁、Tag、工作项列表摘要，避免把超大制品正文塞进上下文。
+	artVersions := map[string]string{}
+	if versions, ok := st["versions"].(map[string]any); ok {
+		for k, v := range versions {
+			if arr, ok := v.([]any); ok && len(arr) > 0 {
+				if last, ok := arr[len(arr)-1].(map[string]any); ok {
+					if ver, ok := last["v"].(string); ok {
+						artVersions[k] = ver
+					}
+				}
+			}
+		}
+	}
+	compact := map[string]any{
+		"unitId":           u.ID,
+		"unitName":         u.Name,
+		"projectId":        u.Proj,
+		"kind":             u.Kind,
+		"head":             st["head"],
+		"artifactVersions": artVersions,
+		"test":             st["test"],
+		"gates":            st["gates"],
+		"tags":             st["tags"],
+		"checks":           st["checks"],
+		"items":            st["items"],
+	}
+	return superAgentToolOutcome{
+		Payload: compact,
+		Summary: fmt.Sprintf("已读取交付单元 %s（%s）状态与门禁证据", u.Name, u.ID),
+		NavTarget: &store.SessionNavTarget{
+			View: "plan", ProjectID: u.Proj, UnitID: u.ID, Label: "查看单元 " + u.Name,
+		},
+	}, nil
+}
+
+func normalizeArtifactKind(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "brd":
+		return "brd", true
+	case "prd":
+		return string(domain.PRD), true
+	case "ad":
+		return string(domain.AD), true
+	case "at":
+		return string(domain.AT), true
+	case "backlog":
+		return string(domain.Backlog), true
+	case "proto", "prototype":
+		return string(domain.Proto), true
+	default:
+		return "", false
+	}
+}
+
+func (s *Server) toolGetArtifactContent(ctx context.Context, role Role, raw string) (superAgentToolOutcome, error) {
+	var args struct {
+		UnitID string `json:"unitId"`
+		Kind   string `json:"kind"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	args.UnitID = strings.TrimSpace(args.UnitID)
+	kind, ok := normalizeArtifactKind(args.Kind)
+	if !ok {
+		return superAgentToolOutcome{}, fmt.Errorf("不支持的制品类型 %q（可选 BRD/PRD/AD/AT/Backlog/Proto）", args.Kind)
+	}
+	const maxRunes = 6000
+	if kind == "brd" {
+		projectID := args.UnitID
+		if u, found, err := s.lookupUnitProject(ctx, args.UnitID); err == nil && found && u.Proj != "" {
+			projectID = u.Proj
+		}
+		if projectID == "" {
+			return superAgentToolOutcome{}, errors.New("读取 BRD 需要提供 unitId 或 projectId")
+		}
+		code, body, err := s.invokeAsRole(ctx, role, http.MethodGet, "/api/brd?proj="+url.QueryEscape(projectID), nil)
+		if err != nil {
+			return superAgentToolOutcome{}, err
+		}
+		if code != http.StatusOK {
+			return superAgentToolOutcome{}, extractAPIError(code, body)
+		}
+		var brd struct {
+			V    string `json:"v"`
+			Text string `json:"text"`
+		}
+		_ = json.Unmarshal(body, &brd)
+		content, total, truncated := clipRunes(brd.Text, maxRunes)
+		return superAgentToolOutcome{
+			Payload: map[string]any{
+				"projectId": projectID, "kind": "BRD", "version": brd.V,
+				"content": content, "totalLength": total, "truncated": truncated,
+			},
+			Summary: fmt.Sprintf("已读取项目 %s 的 BRD（%s，共 %d 字）", projectID, brd.V, total),
+			NavTarget: &store.SessionNavTarget{
+				View: "brd", ProjectID: projectID, Artifact: "brd", Label: "查看 BRD",
+			},
+		}, nil
+	}
+
+	u, found, err := s.lookupUnitProject(ctx, args.UnitID)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	if !found {
+		return superAgentToolOutcome{}, fmt.Errorf("交付单元 %s 不存在", args.UnitID)
+	}
+	facts, err := s.Log.Load(ctx, u.ID)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	v, err := store.Project(u.ID, facts)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	vs := v.Versions[domain.Artifact(kind)]
+	if len(vs) == 0 {
+		return superAgentToolOutcome{
+			Payload: map[string]any{"unitId": u.ID, "projectId": u.Proj, "kind": strings.ToUpper(kind), "exists": false},
+			Summary: fmt.Sprintf("单元 %s 尚未生成 %s 制品", u.ID, strings.ToUpper(kind)),
+			NavTarget: &store.SessionNavTarget{
+				View: "plan", ProjectID: u.Proj, UnitID: u.ID, Artifact: kind, Label: "前往方案页",
+			},
+		}, nil
+	}
+	last := vs[len(vs)-1]
+	content, total, truncated := clipRunes(last.MD, maxRunes)
+	navView := "plan"
+	if kind == string(domain.Proto) {
+		navView = "proto"
+	}
+	return superAgentToolOutcome{
+		Payload: map[string]any{
+			"unitId": u.ID, "projectId": u.Proj, "kind": strings.ToUpper(kind),
+			"version": last.V, "status": last.St, "source": last.Source,
+			"content": content, "totalLength": total, "truncated": truncated,
+		},
+		Summary: fmt.Sprintf("已读取单元 %s 的 %s（%s，共 %d 字）", u.ID, strings.ToUpper(kind), last.V, total),
+		NavTarget: &store.SessionNavTarget{
+			View: navView, ProjectID: u.Proj, UnitID: u.ID, Artifact: kind, Label: fmt.Sprintf("查看 %s %s", strings.ToUpper(kind), last.V),
+		},
+	}, nil
+}
+
+func clipRunes(text string, limit int) (string, int, bool) {
+	rs := []rune(text)
+	if len(rs) <= limit {
+		return text, len(rs), false
+	}
+	return string(rs[:limit]) + "\n…（已截断）", len(rs), true
+}
+
+func (s *Server) toolListItems(ctx context.Context, raw string) (superAgentToolOutcome, error) {
+	var args struct {
+		UnitID string `json:"unitId"`
+		Status string `json:"status"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	args.UnitID = strings.TrimSpace(args.UnitID)
+	filter := strings.ToLower(strings.TrimSpace(args.Status))
+	u, found, err := s.lookupUnitProject(ctx, args.UnitID)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	if !found {
+		return superAgentToolOutcome{}, fmt.Errorf("交付单元 %s 不存在", args.UnitID)
+	}
+	facts, err := s.Log.Load(ctx, u.ID)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	v, err := store.Project(u.ID, facts)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	rows := make([]map[string]any, 0, len(v.Items))
+	ids := make([]string, 0, len(v.Items))
+	for id := range v.Items {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		it := v.Items[id]
+		if it == nil {
+			continue
+		}
+		if filter != "" && strings.ToLower(it.Run) != filter && strings.ToLower(it.St) != filter {
+			continue
+		}
+		rows = append(rows, map[string]any{
+			"id": it.ID, "title": it.Title, "kind": it.Kind, "type": it.Type,
+			"mode": it.Mode, "run": it.Run, "st": it.St, "version": it.Version,
+			"tag": it.Tag, "owner": it.Owner, "pt": it.PT,
+		})
+	}
+	return superAgentToolOutcome{
+		Payload: map[string]any{"unitId": u.ID, "projectId": u.Proj, "count": len(rows), "items": rows},
+		Summary: fmt.Sprintf("查询到单元 %s 下 %d 条工作项", u.ID, len(rows)),
+		NavTarget: &store.SessionNavTarget{
+			View: "plan", ProjectID: u.Proj, UnitID: u.ID, Label: "查看 Backlog 工作项",
+		},
+	}, nil
+}
+
+func (s *Server) toolGetItemDetail(ctx context.Context, role Role, raw string) (superAgentToolOutcome, error) {
+	var args struct {
+		UnitID string `json:"unitId"`
+		ItemID string `json:"itemId"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	args.UnitID = strings.TrimSpace(args.UnitID)
+	args.ItemID = strings.TrimSpace(args.ItemID)
+	if args.UnitID == "" || args.ItemID == "" {
+		return superAgentToolOutcome{}, errors.New("unitId 和 itemId 均为必填")
+	}
+	u, found, err := s.lookupUnitProject(ctx, args.UnitID)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	if !found {
+		return superAgentToolOutcome{}, fmt.Errorf("交付单元 %s 不存在", args.UnitID)
+	}
+	code, body, err := s.invokeAsRole(ctx, role, http.MethodGet,
+		"/api/items/"+url.PathEscape(args.ItemID)+"?pbc="+url.QueryEscape(args.UnitID), nil)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	if code != http.StatusOK {
+		return superAgentToolOutcome{}, extractAPIError(code, body)
+	}
+	var detail map[string]any
+	if err := json.Unmarshal(body, &detail); err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	if notes, ok := detail["notes"].([]any); ok && len(notes) > 6 {
+		detail["notes"] = notes[len(notes)-6:]
+	}
+	if facts, ok := detail["facts"].([]any); ok && len(facts) > 10 {
+		detail["facts"] = facts[len(facts)-10:]
+	}
+	return superAgentToolOutcome{
+		Payload: detail,
+		Summary: fmt.Sprintf("已读取工作项 %s（单元 %s）详情与交付进度", args.ItemID, u.ID),
+		NavTarget: &store.SessionNavTarget{
+			View: "item", ProjectID: u.Proj, UnitID: u.ID, ItemID: args.ItemID, Label: "打开工作项 " + args.ItemID,
+		},
+	}, nil
+}
+
+func (s *Server) toolCreateBacklogItem(ctx context.Context, req domain.ProjectSessionRun, role Role, raw string) (superAgentToolOutcome, error) {
+	var args struct {
+		UnitID      string `json:"unitId"`
+		Title       string `json:"title"`
+		Type        string `json:"type"`
+		Description string `json:"description"`
+		Mode        string `json:"mode"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	args.UnitID = strings.TrimSpace(args.UnitID)
+	args.Title = strings.TrimSpace(args.Title)
+	if args.UnitID == "" || args.Title == "" {
+		return superAgentToolOutcome{}, errors.New("unitId 和 title 均为必填")
+	}
+	u, found, err := s.lookupUnitProject(ctx, args.UnitID)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	if !found {
+		return superAgentToolOutcome{}, fmt.Errorf("交付单元 %s 不存在", args.UnitID)
+	}
+	payload := map[string]any{
+		"title": args.Title,
+		"type":  strings.TrimSpace(args.Type),
+		"mode":  strings.TrimSpace(args.Mode),
+	}
+	code, body, err := s.invokeAsRole(ctx, role, http.MethodPost, "/api/tasks?pbc="+url.QueryEscape(u.ID), payload)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	if code != http.StatusCreated && code != http.StatusOK {
+		return superAgentToolOutcome{}, extractAPIError(code, body)
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(body, &created); err != nil || created.ID == "" {
+		return superAgentToolOutcome{}, errors.New("建单响应缺少工作项 ID")
+	}
+	if desc := strings.TrimSpace(args.Description); desc != "" {
+		_ = s.appendItemNote(ctx, u.ID, role.String(), store.ItemNote{
+			ID: created.ID, Kind: "ai", Action: "note",
+			Text: "【Super Agent 建单说明】\n" + desc, By: agentexec.SuperAgentID,
+		})
+	}
+	return superAgentToolOutcome{
+		Payload: map[string]any{
+			"ok": true, "itemId": created.ID, "unitId": u.ID, "projectId": u.Proj, "title": args.Title,
+			"sessionId": req.SessionID,
+		},
+		Summary:    fmt.Sprintf("已在单元 %s 创建工作项 %s：%s", u.ID, created.ID, args.Title),
+		NotifyUnit: u.ID,
+		NavTarget: &store.SessionNavTarget{
+			View: "item", ProjectID: u.Proj, UnitID: u.ID, ItemID: created.ID,
+			Label: "在工作台打开 " + created.ID,
+		},
+	}, nil
+}
+
+func (s *Server) toolUpdateItemInputs(ctx context.Context, role Role, raw string) (superAgentToolOutcome, error) {
+	var args struct {
+		UnitID      string          `json:"unitId"`
+		ItemID      string          `json:"itemId"`
+		Title       string          `json:"title"`
+		Description string          `json:"description"`
+		Acceptance  json.RawMessage `json:"acceptance"`
+		Data        []string        `json:"data"`
+		AcceptBy    string          `json:"acceptBy"`
+		ComplyBy    string          `json:"complyBy"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	args.UnitID = strings.TrimSpace(args.UnitID)
+	args.ItemID = strings.TrimSpace(args.ItemID)
+	if args.UnitID == "" || args.ItemID == "" {
+		return superAgentToolOutcome{}, errors.New("unitId 和 itemId 均为必填")
+	}
+	u, found, err := s.lookupUnitProject(ctx, args.UnitID)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	if !found {
+		return superAgentToolOutcome{}, fmt.Errorf("交付单元 %s 不存在", args.UnitID)
+	}
+	facts, err := s.Log.Load(ctx, u.ID)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	v, err := store.Project(u.ID, facts)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	it := v.Items[args.ItemID]
+	if it == nil {
+		return superAgentToolOutcome{}, fmt.Errorf("工作项 %s 不存在", args.ItemID)
+	}
+
+	var updatedFields []string
+	if title := strings.TrimSpace(args.Title); title != "" && title != it.Title {
+		if len([]rune(title)) > 80 {
+			return superAgentToolOutcome{}, errors.New("标题不能超过 80 字")
+		}
+		if it.St != "todo" || (it.Run != "" && it.Run != "idea") {
+			return superAgentToolOutcome{}, errors.New("工作项已进入执行阶段，无法修改标题")
+		}
+		if _, err := s.Log.Append(ctx, u.ID, store.FactItemUpdated, role.String(), store.ItemUpdated{
+			ID: args.ItemID, Title: title,
+		}); err != nil {
+			return superAgentToolOutcome{}, err
+		}
+		s.publish(u.ID, "item.updated", map[string]any{"id": args.ItemID, "title": title})
+		updatedFields = append(updatedFields, "标题")
+	}
+
+	accept := parseAcceptanceArg(args.Acceptance)
+	if len(accept) > 0 || len(args.Data) > 0 || strings.TrimSpace(args.AcceptBy) != "" || strings.TrimSpace(args.ComplyBy) != "" {
+		body := map[string]any{
+			"accept":   accept,
+			"data":     args.Data,
+			"acceptBy": strings.TrimSpace(args.AcceptBy),
+			"complyBy": strings.TrimSpace(args.ComplyBy),
+		}
+		code, respBody, err := s.invokeAsRole(ctx, role, http.MethodPost,
+			"/api/items/"+url.PathEscape(args.ItemID)+"/inputs?pbc="+url.QueryEscape(u.ID), body)
+		if err != nil {
+			return superAgentToolOutcome{}, err
+		}
+		if code != http.StatusOK {
+			return superAgentToolOutcome{}, extractAPIError(code, respBody)
+		}
+		updatedFields = append(updatedFields, "准入/验收条件")
+	}
+
+	if desc := strings.TrimSpace(args.Description); desc != "" {
+		if err := s.appendItemNote(ctx, u.ID, role.String(), store.ItemNote{
+			ID: args.ItemID, Kind: "ai", Action: "note",
+			Text: "【更新工作项描述】\n" + desc, By: agentexec.SuperAgentID,
+		}); err != nil {
+			return superAgentToolOutcome{}, err
+		}
+		updatedFields = append(updatedFields, "描述说明")
+	}
+	if len(updatedFields) == 0 {
+		return superAgentToolOutcome{}, errors.New("请至少提供 title、description 或 acceptance 中的一项更新内容")
+	}
+	return superAgentToolOutcome{
+		Payload: map[string]any{
+			"ok": true, "unitId": u.ID, "projectId": u.Proj, "itemId": args.ItemID, "updated": updatedFields,
+		},
+		Summary:    fmt.Sprintf("已更新工作项 %s 的%s", args.ItemID, strings.Join(updatedFields, "、")),
+		NotifyUnit: u.ID,
+		NavTarget: &store.SessionNavTarget{
+			View: "item", ProjectID: u.Proj, UnitID: u.ID, ItemID: args.ItemID, Label: "查看工作项 " + args.ItemID,
+		},
+	}, nil
+}
+
+func parseAcceptanceArg(raw json.RawMessage) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	var arr []string
+	if json.Unmarshal(raw, &arr) == nil {
+		return cleanInputs(arr)
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return cleanInputs(strings.Split(s, "\n"))
+	}
+	return nil
+}
+
+func (s *Server) toolSaveArtifactDraft(ctx context.Context, role Role, raw string) (superAgentToolOutcome, error) {
+	var args struct {
+		UnitID  string `json:"unitId"`
+		Kind    string `json:"kind"`
+		Content string `json:"content"`
+		Summary string `json:"summary"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	args.UnitID = strings.TrimSpace(args.UnitID)
+	if strings.TrimSpace(args.Content) == "" {
+		return superAgentToolOutcome{}, errors.New("content 不能为空")
+	}
+	kind, ok := normalizeArtifactKind(args.Kind)
+	if !ok {
+		return superAgentToolOutcome{}, fmt.Errorf("不支持的制品类型 %q（可选 BRD/PRD/AD/AT/Backlog/Proto）", args.Kind)
+	}
+	note := strings.TrimSpace(args.Summary)
+	if note == "" {
+		note = "Super Agent 对话起草"
+	}
+	digest := artifacts.DigestOf([]byte(args.Content))
+
+	if kind == "brd" {
+		projectID := args.UnitID
+		if u, found, err := s.lookupUnitProject(ctx, args.UnitID); err == nil && found && u.Proj != "" {
+			projectID = u.Proj
+		}
+		if projectID == "" {
+			return superAgentToolOutcome{}, errors.New("保存 BRD 需要提供 unitId 或 projectId")
+		}
+		code, body, err := s.invokeAsRole(ctx, role, http.MethodPost, "/api/brd?proj="+url.QueryEscape(projectID), map[string]any{
+			"text": args.Content, "note": note,
+		})
+		if err != nil {
+			return superAgentToolOutcome{}, err
+		}
+		if code != http.StatusOK && code != http.StatusCreated {
+			return superAgentToolOutcome{}, extractAPIError(code, body)
+		}
+		var saved struct {
+			V string `json:"v"`
+		}
+		_ = json.Unmarshal(body, &saved)
+		return superAgentToolOutcome{
+			Payload:      map[string]any{"ok": true, "projectId": projectID, "kind": "BRD", "version": saved.V},
+			EvidenceKind: "artifact",
+			EvidenceName: "brd",
+			Digest:       digest,
+			Summary:      fmt.Sprintf("已保存项目 %s 的 BRD 草稿 %s", projectID, saved.V),
+			NotifyUnit:   unitsLog,
+			NavTarget: &store.SessionNavTarget{
+				View: "brd", ProjectID: projectID, Artifact: "brd", Label: "查看 BRD " + saved.V,
+			},
+		}, nil
+	}
+
+	u, found, err := s.lookupUnitProject(ctx, args.UnitID)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	if !found {
+		return superAgentToolOutcome{}, fmt.Errorf("交付单元 %s 不存在", args.UnitID)
+	}
+	code, body, err := s.invokeAsRole(ctx, role, http.MethodPost, "/api/artifacts?pbc="+url.QueryEscape(u.ID), map[string]any{
+		"artifact": kind, "text": args.Content, "note": note,
+	})
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	if code != http.StatusCreated && code != http.StatusOK {
+		return superAgentToolOutcome{}, extractAPIError(code, body)
+	}
+	var saved struct {
+		Version string `json:"version"`
+	}
+	_ = json.Unmarshal(body, &saved)
+	navView := "plan"
+	if kind == string(domain.Proto) {
+		navView = "proto"
+	}
+	return superAgentToolOutcome{
+		Payload:      map[string]any{"ok": true, "unitId": u.ID, "projectId": u.Proj, "kind": strings.ToUpper(kind), "version": saved.Version},
+		EvidenceKind: "artifact",
+		EvidenceName: kind,
+		Digest:       digest,
+		Summary:      fmt.Sprintf("已保存单元 %s 的 %s 草稿 %s", u.ID, strings.ToUpper(kind), saved.Version),
+		NotifyUnit:   u.ID,
+		NavTarget: &store.SessionNavTarget{
+			View: navView, ProjectID: u.Proj, UnitID: u.ID, Artifact: kind,
+			Label: fmt.Sprintf("在工作台查看 %s %s", strings.ToUpper(kind), saved.Version),
+		},
+	}, nil
+}
+
+func (s *Server) toolAddItemNote(ctx context.Context, role Role, raw string) (superAgentToolOutcome, error) {
+	var args struct {
+		UnitID string `json:"unitId"`
+		ItemID string `json:"itemId"`
+		Text   string `json:"text"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	args.UnitID = strings.TrimSpace(args.UnitID)
+	args.ItemID = strings.TrimSpace(args.ItemID)
+	args.Text = strings.TrimSpace(args.Text)
+	if args.UnitID == "" || args.ItemID == "" || args.Text == "" {
+		return superAgentToolOutcome{}, errors.New("unitId、itemId、text 均为必填")
+	}
+	u, found, err := s.lookupUnitProject(ctx, args.UnitID)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	if !found {
+		return superAgentToolOutcome{}, fmt.Errorf("交付单元 %s 不存在", args.UnitID)
+	}
+	facts, err := s.Log.Load(ctx, u.ID)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	v, err := store.Project(u.ID, facts)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	if v.Items[args.ItemID] == nil {
+		return superAgentToolOutcome{}, fmt.Errorf("工作项 %s 不存在", args.ItemID)
+	}
+	if err := s.appendItemNote(ctx, u.ID, role.String(), store.ItemNote{
+		ID: args.ItemID, Kind: "ai", Action: "note", Text: args.Text, By: agentexec.SuperAgentID,
+	}); err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	return superAgentToolOutcome{
+		Payload:    map[string]any{"ok": true, "unitId": u.ID, "projectId": u.Proj, "itemId": args.ItemID},
+		Summary:    fmt.Sprintf("已向工作项 %s 追加协作批注", args.ItemID),
+		NotifyUnit: u.ID,
+		NavTarget: &store.SessionNavTarget{
+			View: "item", ProjectID: u.Proj, UnitID: u.ID, ItemID: args.ItemID, Label: "查看工作项 " + args.ItemID,
+		},
+	}, nil
+}
+
+func (s *Server) toolTriggerItemAIStep(ctx context.Context, role Role, raw string) (superAgentToolOutcome, error) {
+	var args struct {
+		UnitID string `json:"unitId"`
+		ItemID string `json:"itemId"`
+		Step   string `json:"step"`
+		Text   string `json:"text"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	args.UnitID = strings.TrimSpace(args.UnitID)
+	args.ItemID = strings.TrimSpace(args.ItemID)
+	step := strings.ToLower(strings.TrimSpace(args.Step))
+	var action string
+	switch step {
+	case "specify", "ai_specify":
+		action = "ai_specify"
+	case "clarify", "clarify_answer":
+		action = "clarify_answer"
+	case "plan", "ai_plan":
+		action = "ai_plan"
+	case "review", "ai_review":
+		action = "ai_review"
+	default:
+		return superAgentToolOutcome{}, fmt.Errorf("不支持的 AI 阶段 %q（可选 specify/clarify/plan/review）", args.Step)
+	}
+	u, found, err := s.lookupUnitProject(ctx, args.UnitID)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	if !found {
+		return superAgentToolOutcome{}, fmt.Errorf("交付单元 %s 不存在", args.UnitID)
+	}
+	payload := map[string]any{"action": action, "text": strings.TrimSpace(args.Text)}
+	if action == "clarify_answer" && payload["text"] == "" {
+		payload["text"] = "由 Super Agent 确认继续推进方案阶段"
+		payload["autoPlan"] = true
+	}
+	code, body, err := s.invokeAsRole(ctx, role, http.MethodPost,
+		"/api/items/"+url.PathEscape(args.ItemID)+"/assist?pbc="+url.QueryEscape(u.ID), payload)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	if code != http.StatusOK && code != http.StatusAccepted {
+		return superAgentToolOutcome{}, extractAPIError(code, body)
+	}
+	var resp map[string]any
+	_ = json.Unmarshal(body, &resp)
+	return superAgentToolOutcome{
+		Payload:    map[string]any{"ok": true, "unitId": u.ID, "projectId": u.Proj, "itemId": args.ItemID, "step": step, "action": action},
+		Summary:    fmt.Sprintf("已为工作项 %s 执行 AI %s 阶段辅助", args.ItemID, step),
+		NotifyUnit: u.ID,
+		NavTarget: &store.SessionNavTarget{
+			View: "item", ProjectID: u.Proj, UnitID: u.ID, ItemID: args.ItemID, Label: "查看 AI 产出 · " + args.ItemID,
+		},
+	}, nil
+}
+
+func (s *Server) toolNavigateWorkbench(ctx context.Context, raw string) (superAgentToolOutcome, error) {
+	var args struct {
+		View      string `json:"view"`
+		ProjectID string `json:"projectId"`
+		UnitID    string `json:"unitId"`
+		ItemID    string `json:"itemId"`
+		Artifact  string `json:"artifact"`
+		Label     string `json:"label"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	args.View = strings.TrimSpace(args.View)
+	if args.View == "" {
+		return superAgentToolOutcome{}, errors.New("view 不能为空")
+	}
+	args.ProjectID = strings.TrimSpace(args.ProjectID)
+	args.UnitID = strings.TrimSpace(args.UnitID)
+	args.ItemID = strings.TrimSpace(args.ItemID)
+	args.Artifact = strings.TrimSpace(args.Artifact)
+	args.Label = strings.TrimSpace(args.Label)
+	if args.ProjectID == "" && args.UnitID != "" {
+		if u, found, err := s.lookupUnitProject(ctx, args.UnitID); err == nil && found {
+			args.ProjectID = u.Proj
+		}
+	}
+	if args.Label == "" {
+		if args.ItemID != "" {
+			args.Label = "前往工作项 " + args.ItemID
+		} else if args.UnitID != "" {
+			args.Label = "前往单元 " + args.UnitID
+		} else {
+			args.Label = "在工作台打开 " + args.View
+		}
+	}
+	nav := &store.SessionNavTarget{
+		View: args.View, ProjectID: args.ProjectID, UnitID: args.UnitID,
+		ItemID: args.ItemID, Artifact: args.Artifact, Label: args.Label,
+	}
+	return superAgentToolOutcome{
+		Payload:      map[string]any{"ok": true, "navTarget": nav},
+		EvidenceKind: "navigation",
+		EvidenceName: "navigate_workbench",
+		Summary:      args.Label,
+		NavTarget:    nav,
+	}, nil
+}
+
+func (s *Server) proposeSessionL2Decision(ctx context.Context, req domain.ProjectSessionRun, actionKind string, question string, evKind, evID string, actionPayload any, meta map[string]any, nav *store.SessionNavTarget) (superAgentToolOutcome, error) {
+	rawPayload, err := json.Marshal(actionPayload)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	decisionID := "DEC-" + strings.ToUpper(rand.Text()[:10])
+	evidenceDigest := artifacts.DigestOf(append([]byte(actionKind+":"), rawPayload...))
+	dReq := domain.DecisionRequest{
+		ID:       decisionID,
+		Level:    domain.DecisionLevelApprove,
+		Question: question,
+		Evidence: []domain.DecisionEvidence{
+			{Kind: evKind, ID: evID, Digest: evidenceDigest},
+		},
+		ActionKind:    actionKind,
+		ActionPayload: rawPayload,
+		Meta:          meta,
+	}
+	if _, err := s.Log.RequestDecision(ctx, req.SessionID, agentexec.SuperAgentID, dReq); err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	s.notifyNativeSession(req.SessionID, req.ProjectID, store.FactDecisionRequested, map[string]any{
+		"decisionId": decisionID, "level": domain.DecisionLevelApprove, "actionKind": actionKind,
+	})
+	return superAgentToolOutcome{
+		Payload: map[string]any{
+			"ok": true, "decisionId": decisionID, "level": "L2", "state": "waiting",
+			"actionKind": actionKind, "question": question,
+		},
+		Summary:   fmt.Sprintf("已发起 L2 拍板确认卡 %s（%s），等待人工批准", decisionID, actionKind),
+		NavTarget: nav,
+	}, nil
+}
+
+func (s *Server) toolProposeStartItemRun(ctx context.Context, req domain.ProjectSessionRun, raw string) (superAgentToolOutcome, error) {
+	var args struct {
+		UnitID string `json:"unitId"`
+		ItemID string `json:"itemId"`
+		Reason string `json:"reason"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	args.UnitID = strings.TrimSpace(args.UnitID)
+	args.ItemID = strings.TrimSpace(args.ItemID)
+	args.Reason = strings.TrimSpace(args.Reason)
+	if args.UnitID == "" || args.ItemID == "" {
+		return superAgentToolOutcome{}, errors.New("unitId 和 itemId 均为必填")
+	}
+	u, found, err := s.lookupUnitProject(ctx, args.UnitID)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	if !found {
+		return superAgentToolOutcome{}, fmt.Errorf("交付单元 %s 不存在", args.UnitID)
+	}
+	facts, err := s.Log.Load(ctx, u.ID)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	v, err := store.Project(u.ID, facts)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	it := v.Items[args.ItemID]
+	if it == nil {
+		return superAgentToolOutcome{}, fmt.Errorf("工作项 %s 不存在", args.ItemID)
+	}
+	question := fmt.Sprintf("是否批准启动工作项 %s（%s）的交付流水线？", args.ItemID, it.Title)
+	if args.Reason != "" {
+		question += " 理由：" + args.Reason
+	}
+	return s.proposeSessionL2Decision(ctx, req, "start_item_run", question, "run", args.ItemID,
+		map[string]string{"unitId": u.ID, "itemId": args.ItemID},
+		map[string]any{"projectId": u.Proj, "unitId": u.ID, "itemId": args.ItemID, "reason": args.Reason},
+		&store.SessionNavTarget{View: "item", ProjectID: u.Proj, UnitID: u.ID, ItemID: args.ItemID, Label: "查看工作项 " + args.ItemID},
+	)
+}
+
+func (s *Server) toolProposeDecideCheck(ctx context.Context, req domain.ProjectSessionRun, raw string) (superAgentToolOutcome, error) {
+	var args struct {
+		UnitID  string `json:"unitId"`
+		ItemID  string `json:"itemId"`
+		Verdict string `json:"verdict"`
+		Note    string `json:"note"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	args.UnitID = strings.TrimSpace(args.UnitID)
+	args.ItemID = strings.TrimSpace(args.ItemID)
+	args.Note = strings.TrimSpace(args.Note)
+	verdict, ok := normalizeCheckVerdict(args.Verdict)
+	if !ok {
+		return superAgentToolOutcome{}, fmt.Errorf("verdict 必须为 pass 或 fail，收到 %q", args.Verdict)
+	}
+	if args.UnitID == "" || args.ItemID == "" {
+		return superAgentToolOutcome{}, errors.New("unitId 和 itemId 均为必填")
+	}
+	u, found, err := s.lookupUnitProject(ctx, args.UnitID)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	if !found {
+		return superAgentToolOutcome{}, fmt.Errorf("交付单元 %s 不存在", args.UnitID)
+	}
+	verdictLabel := "通过"
+	if verdict == domain.CheckFail {
+		verdictLabel = "打回"
+	}
+	question := fmt.Sprintf("是否批准对单元 %s 的 %s 记录验收结论「%s」？", u.ID, args.ItemID, verdictLabel)
+	if args.Note != "" {
+		question += " 说明：" + args.Note
+	}
+	return s.proposeSessionL2Decision(ctx, req, "decide_check", question, "check", args.ItemID,
+		map[string]string{"unitId": u.ID, "itemId": args.ItemID, "verdict": verdict, "note": args.Note},
+		map[string]any{"projectId": u.Proj, "unitId": u.ID, "itemId": args.ItemID, "verdict": verdict, "note": args.Note},
+		&store.SessionNavTarget{View: "verify", ProjectID: u.Proj, UnitID: u.ID, ItemID: args.ItemID, Label: "前往验证页"},
+	)
+}
+
+func normalizeCheckVerdict(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "pass", "passed", "approve", "approved", "通过":
+		return domain.CheckPass, true
+	case "fail", "failed", "reject", "rejected", "打回", "不通过":
+		return domain.CheckFail, true
+	default:
+		return "", false
+	}
+}
+
+func (s *Server) toolProposeTagUnit(ctx context.Context, req domain.ProjectSessionRun, raw string) (superAgentToolOutcome, error) {
+	var args struct {
+		UnitID  string `json:"unitId"`
+		Version string `json:"version"`
+		Note    string `json:"note"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	args.UnitID = strings.TrimSpace(args.UnitID)
+	args.Version = strings.TrimSpace(args.Version)
+	args.Note = strings.TrimSpace(args.Note)
+	if args.UnitID == "" {
+		return superAgentToolOutcome{}, errors.New("unitId 不能为空")
+	}
+	u, found, err := s.lookupUnitProject(ctx, args.UnitID)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	if !found {
+		return superAgentToolOutcome{}, fmt.Errorf("交付单元 %s 不存在", args.UnitID)
+	}
+	question := fmt.Sprintf("是否批准为交付单元 %s（%s）打 Tag（%s）并进入发布编排池？", u.Name, u.ID, args.Version)
+	if args.Note != "" {
+		question += " 说明：" + args.Note
+	}
+	return s.proposeSessionL2Decision(ctx, req, "tag_unit", question, "artifact", u.ID,
+		map[string]string{"unitId": u.ID, "version": args.Version, "note": args.Note},
+		map[string]any{"projectId": u.Proj, "unitId": u.ID, "version": args.Version, "note": args.Note},
+		&store.SessionNavTarget{View: "orch", ProjectID: u.Proj, UnitID: u.ID, Label: "查看发布编排"},
+	)
+}
+
+// ---------- L2 拍板通过后的真实执行闭环 ----------
+
+type decisionExecutionResult struct {
+	OK        bool                    `json:"ok"`
+	Summary   string                  `json:"summary"`
+	Error     string                  `json:"error,omitempty"`
+	Data      map[string]any          `json:"data,omitempty"`
+	NavTarget *store.SessionNavTarget `json:"navTarget,omitempty"`
+}
+
+func (s *Server) executeApprovedDecisionAction(ctx context.Context, role Role, view store.SessionView, record domain.DecisionRecord) decisionExecutionResult {
+	var result decisionExecutionResult
+	var notifyUnit string
+
+	switch record.ActionKind {
+	case "start_item_run":
+		var payload struct {
+			UnitID string `json:"unitId"`
+			ItemID string `json:"itemId"`
+		}
+		if err := json.Unmarshal(record.ActionPayload, &payload); err != nil || strings.TrimSpace(payload.UnitID) == "" || strings.TrimSpace(payload.ItemID) == "" {
+			result = decisionExecutionResult{OK: false, Summary: "启动执行失败：决策参数缺少 unitId 或 itemId", Error: "invalid actionPayload"}
+		} else {
+			u, _, _ := s.lookupUnitProject(ctx, payload.UnitID)
+			code, body, err := s.invokeAsRole(ctx, role, http.MethodPost,
+				"/api/items/"+url.PathEscape(payload.ItemID)+"/run?pbc="+url.QueryEscape(payload.UnitID), nil)
+			nav := &store.SessionNavTarget{
+				View: "item", ProjectID: u.Proj, UnitID: payload.UnitID, ItemID: payload.ItemID, Label: "查看运行状态 · " + payload.ItemID,
+			}
+			if err != nil {
+				result = decisionExecutionResult{OK: false, Summary: fmt.Sprintf("启动工作项 %s 失败：%v", payload.ItemID, err), Error: err.Error(), NavTarget: nav}
+			} else if code != http.StatusAccepted && code != http.StatusOK {
+				apiErr := extractAPIError(code, body)
+				result = decisionExecutionResult{OK: false, Summary: fmt.Sprintf("启动工作项 %s 未通过：%v", payload.ItemID, apiErr), Error: apiErr.Error(), NavTarget: nav}
+			} else {
+				var data map[string]any
+				_ = json.Unmarshal(body, &data)
+				notifyUnit = payload.UnitID
+				result = decisionExecutionResult{
+					OK: true, Summary: fmt.Sprintf("已批准并启动工作项 %s 的交付流水线", payload.ItemID),
+					Data: data, NavTarget: nav,
+				}
+			}
+		}
+
+	case "decide_check":
+		var payload struct {
+			UnitID  string `json:"unitId"`
+			ItemID  string `json:"itemId"`
+			CheckID string `json:"checkId"`
+			Verdict string `json:"verdict"`
+			Note    string `json:"note"`
+		}
+		if err := json.Unmarshal(record.ActionPayload, &payload); err != nil || strings.TrimSpace(payload.UnitID) == "" || strings.TrimSpace(payload.ItemID) == "" {
+			result = decisionExecutionResult{OK: false, Summary: "验收判定失败：决策参数缺少 unitId 或 itemId", Error: "invalid actionPayload"}
+		} else {
+			verdict, ok := normalizeCheckVerdict(payload.Verdict)
+			if !ok {
+				result = decisionExecutionResult{OK: false, Summary: "验收判定失败：verdict 无效", Error: "invalid verdict"}
+			} else {
+				result, notifyUnit = s.executeApprovedDecideCheck(ctx, role, payload.UnitID, payload.ItemID, payload.CheckID, verdict, payload.Note)
+			}
+		}
+
+	case "tag_unit":
+		var payload struct {
+			UnitID  string `json:"unitId"`
+			Version string `json:"version"`
+			Note    string `json:"note"`
+		}
+		if err := json.Unmarshal(record.ActionPayload, &payload); err != nil || strings.TrimSpace(payload.UnitID) == "" {
+			result = decisionExecutionResult{OK: false, Summary: "打 Tag 失败：决策参数缺少 unitId", Error: "invalid actionPayload"}
+		} else {
+			u, _, _ := s.lookupUnitProject(ctx, payload.UnitID)
+			code, body, err := s.invokeAsRole(ctx, role, http.MethodPost,
+				"/api/units/"+url.PathEscape(payload.UnitID)+"/tag", nil)
+			nav := &store.SessionNavTarget{
+				View: "orch", ProjectID: u.Proj, UnitID: payload.UnitID, Label: "查看发布编排",
+			}
+			if err != nil {
+				result = decisionExecutionResult{OK: false, Summary: fmt.Sprintf("单元 %s 打 Tag 失败：%v", payload.UnitID, err), Error: err.Error(), NavTarget: nav}
+			} else if code != http.StatusOK && code != http.StatusCreated {
+				apiErr := extractAPIError(code, body)
+				result = decisionExecutionResult{OK: false, Summary: fmt.Sprintf("单元 %s 打 Tag 未通过：%v", payload.UnitID, apiErr), Error: apiErr.Error(), NavTarget: nav}
+			} else {
+				var data map[string]any
+				_ = json.Unmarshal(body, &data)
+				tagName, _ := data["tag"].(string)
+				notifyUnit = payload.UnitID
+				result = decisionExecutionResult{
+					OK: true, Summary: fmt.Sprintf("已为单元 %s 打上 Tag %s 并进入发布池", payload.UnitID, tagName),
+					Data: data, NavTarget: nav,
+				}
+			}
+		}
+
+	default:
+		result = decisionExecutionResult{OK: false, Summary: fmt.Sprintf("不支持的拍板执行动作：%s", record.ActionKind), Error: "unsupported actionKind"}
+	}
+
+	status, state := "ok", "completed"
+	if !result.OK {
+		status, state = "error", "failed"
+	}
+	_, _ = s.RecordSessionEvidence(ctx, view.Session.ID, agentexec.SuperAgentID, store.SessionEvidence{
+		Kind:      "decision_result",
+		ID:        "res-" + record.ID,
+		Name:      record.ActionKind,
+		ToolName:  record.ActionKind,
+		Status:    status,
+		State:     state,
+		Summary:   result.Summary,
+		NavTarget: result.NavTarget,
+	})
+	if notifyUnit != "" {
+		s.NotifyChange(notifyUnit)
+	}
+	return result
+}
+
+func (s *Server) executeApprovedDecideCheck(ctx context.Context, role Role, unitID, itemID, checkID, verdict, note string) (decisionExecutionResult, string) {
+	u, _, _ := s.lookupUnitProject(ctx, unitID)
+	nav := &store.SessionNavTarget{
+		View: "verify", ProjectID: u.Proj, UnitID: unitID, ItemID: itemID, Label: "前往验证页",
+	}
+	facts, err := s.Log.Load(ctx, unitID)
+	if err != nil {
+		return decisionExecutionResult{OK: false, Summary: "读取单元账本失败：" + err.Error(), Error: err.Error(), NavTarget: nav}, ""
+	}
+	v, err := store.Project(unitID, facts)
+	if err != nil {
+		return decisionExecutionResult{OK: false, Summary: "投影单元状态失败：" + err.Error(), Error: err.Error(), NavTarget: nav}, ""
+	}
+	// 优先命中真实 Check（按 checkId 或 itemId 直接匹配，若单元只有 HEAD 验收项则尝试按关联匹配）。
+	targetCheckID := strings.TrimSpace(checkID)
+	if targetCheckID == "" {
+		for _, ck := range v.Checks {
+			if ck.ID == itemID {
+				targetCheckID = ck.ID
+				break
+			}
+		}
+	}
+	if targetCheckID != "" {
+		commit := ""
+		if len(v.Commits) > 0 {
+			commit = v.Commits[0].No
+		}
+		reqBody := map[string]any{"st": verdict, "commit": commit}
+		if verdict == domain.CheckFail {
+			title := strings.TrimSpace(note)
+			if title == "" {
+				title = fmt.Sprintf("验收项 %s 不通过", targetCheckID)
+			}
+			reqBody["title"] = truncateRunes(title, 120)
+			reqBody["sev"] = "一般"
+			reqBody["steps"] = note
+		}
+		code, body, err := s.invokeAsRole(ctx, role, http.MethodPost,
+			"/api/checks/"+url.PathEscape(targetCheckID)+"/decide?pbc="+url.QueryEscape(unitID), reqBody)
+		if err != nil {
+			return decisionExecutionResult{OK: false, Summary: "记录验收判定失败：" + err.Error(), Error: err.Error(), NavTarget: nav}, ""
+		}
+		if code != http.StatusOK && code != http.StatusCreated {
+			apiErr := extractAPIError(code, body)
+			return decisionExecutionResult{OK: false, Summary: "记录验收判定未通过：" + apiErr.Error(), Error: apiErr.Error(), NavTarget: nav}, ""
+		}
+		var data map[string]any
+		_ = json.Unmarshal(body, &data)
+		return decisionExecutionResult{
+			OK: true, Summary: fmt.Sprintf("已对验收项 %s 记录验收结论：%s", targetCheckID, verdict),
+			Data: data, NavTarget: nav,
+		}, unitID
+	}
+
+	// 若尚未定义对应 Check 条目但 itemID 属于单元工作项，则在工作项账本留痕验收批注并诚实说明。
+	if v.Items[itemID] != nil {
+		label := "通过"
+		if verdict == domain.CheckFail {
+			label = "打回"
+		}
+		text := fmt.Sprintf("【L2 拍板验收结论：%s】%s", label, strings.TrimSpace(note))
+		if err := s.appendItemNote(ctx, unitID, role.String(), store.ItemNote{
+			ID: itemID, Kind: "user", Action: "verify_decision", Text: text, By: role.String(),
+		}); err != nil {
+			return decisionExecutionResult{OK: false, Summary: "写入验收批注失败：" + err.Error(), Error: err.Error(), NavTarget: nav}, ""
+		}
+		return decisionExecutionResult{
+			OK:        true,
+			Summary:   fmt.Sprintf("已为工作项 %s 记录验收结论「%s」批注（单元暂无匹配 checkId）", itemID, label),
+			Data:      map[string]any{"unitId": unitID, "itemId": itemID, "verdict": verdict, "mode": "item_note"},
+			NavTarget: &store.SessionNavTarget{View: "item", ProjectID: u.Proj, UnitID: unitID, ItemID: itemID, Label: "查看工作项 " + itemID},
+		}, unitID
+	}
+	return decisionExecutionResult{
+		OK: false, Summary: fmt.Sprintf("单元 %s 中未找到验收项或工作项 %s", unitID, itemID),
+		Error: "check or item not found", NavTarget: nav,
+	}, ""
+}

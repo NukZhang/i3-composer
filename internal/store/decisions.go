@@ -98,15 +98,26 @@ func decisionError(f Fact) error {
 //
 // L0 在请求那一刻就是已决：它没有人、没有等待、也不产生待办。
 // 「L0 自动通过但不产生待办」因此不是接口层的过滤，而是投影的天然结果。
+func (v *SessionView) sessionDispatchID() string {
+	if v.Session.Binding != nil && v.Session.Binding.DispatchID != "" {
+		return v.Session.Binding.DispatchID
+	}
+	if v.Session.ID != "" {
+		return "super-" + v.Session.ID
+	}
+	return ""
+}
+
 func (v *SessionView) projectDecision(f Fact) error {
-	if v.Session.Binding == nil {
+	dispatchID := v.sessionDispatchID()
+	if dispatchID == "" {
 		return decisionError(f)
 	}
 	switch f.Type {
 	case FactDecisionRequested:
 		var p decisionRequestPayload
 		if err := json.Unmarshal(f.Payload, &p); err != nil || v.FindDecision(p.ID) != nil ||
-			p.DispatchID != v.Session.Binding.DispatchID || f.Actor == "" {
+			p.DispatchID != dispatchID || f.Actor == "" {
 			return decisionError(f)
 		}
 		req := domain.DecisionRequest{ID: p.ID, Level: p.Level, Question: p.Question,
@@ -177,6 +188,9 @@ func (v *SessionView) appendDecisionEvent(f Fact, record domain.DecisionRecord) 
 	}
 	e := v.event(f, "decision", "")
 	e.Evidence = SessionEvidence{ID: record.ID, Level: record.Level, State: state}
+	e.ActionKind = record.ActionKind
+	e.ActionPayload = record.ActionPayload
+	e.Meta = record.Meta
 	v.Events = append(v.Events, e)
 }
 
@@ -200,8 +214,9 @@ func (s *Store) RequestDecision(ctx context.Context, sessionID, actor string, re
 		if err != nil {
 			return Fact{}, err
 		}
-		if view.Session.Binding == nil {
-			return Fact{}, fmt.Errorf("%w：会话未绑定派发", ErrDecisionScope)
+		dispatchID := view.sessionDispatchID()
+		if dispatchID == "" {
+			return Fact{}, fmt.Errorf("%w：会话不存在", ErrDecisionScope)
 		}
 		if existing := view.FindDecision(req.ID); existing != nil {
 			// 同 id 同内容的重试复用那条事实（HTTP 重发或 activity 重放），不再追加；
@@ -211,7 +226,7 @@ func (s *Store) RequestDecision(ctx context.Context, sessionID, actor string, re
 			}
 		}
 		payload := decisionRequestPayload{
-			ID: req.ID, DispatchID: view.Session.Binding.DispatchID, Level: req.Level,
+			ID: req.ID, DispatchID: dispatchID, Level: req.Level,
 			Question: req.Question, Evidence: req.Evidence, TimeoutMinutes: req.TimeoutMinutes,
 			ActionKind: req.ActionKind, ActionPayload: req.ActionPayload, Meta: req.Meta,
 		}

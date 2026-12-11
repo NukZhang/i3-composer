@@ -438,14 +438,21 @@ func (s *Server) writeSessionMessageReceipt(w http.ResponseWriter, view store.Se
 }
 
 type sessionEventPageRow struct {
-	ID        string                  `json:"id"`
-	Type      string                  `json:"type"`
-	At        string                  `json:"at"`
-	MessageID string                  `json:"messageId,omitempty"`
-	TurnID    string                  `json:"turnId,omitempty"`
-	Data      map[string]string       `json:"data"`
-	NavTarget *store.SessionNavTarget `json:"navTarget,omitempty"`
-	Unknown   bool                    `json:"unknown,omitempty"`
+	ID            string                  `json:"id"`
+	Type          string                  `json:"type"`
+	At            string                  `json:"at"`
+	MessageID     string                  `json:"messageId,omitempty"`
+	TurnID        string                  `json:"turnId,omitempty"`
+	Data          map[string]string       `json:"data"`
+	Kind          string                  `json:"kind,omitempty"`
+	Summary       string                  `json:"summary,omitempty"`
+	ToolName      string                  `json:"toolName,omitempty"`
+	Status        string                  `json:"status,omitempty"`
+	NavTarget     *store.SessionNavTarget `json:"navTarget,omitempty"`
+	ActionKind    string                  `json:"actionKind,omitempty"`
+	ActionPayload json.RawMessage         `json:"actionPayload,omitempty"`
+	Meta          map[string]any          `json:"meta,omitempty"`
+	Unknown       bool                    `json:"unknown,omitempty"`
 }
 
 func sessionEventCursor(id string, seq int) string {
@@ -584,27 +591,48 @@ func (s *Server) sessionEventRow(id string, event store.SessionEventRecord, show
 	case "error":
 		row.Data["code"] = event.Code
 	case "tool":
+		row.Kind = "tool"
 		row.Data["evidenceId"], row.Data["name"], row.Data["state"] = event.Evidence.ID, event.Evidence.Name, event.Evidence.State
-		if event.Evidence.Summary != "" {
-			row.Data["summary"] = event.Evidence.Summary
-		}
-		row.NavTarget = event.Evidence.NavTarget
+		applyEvidenceRowMeta(&row, event.Evidence)
 	case "artifact":
+		row.Kind = "artifact"
 		row.Data["artifactId"], row.Data["kind"], row.Data["digest"] = event.Evidence.ID, event.Evidence.Name, event.Evidence.Digest
-		if event.Evidence.Summary != "" {
-			row.Data["summary"] = event.Evidence.Summary
-		}
-		row.NavTarget = event.Evidence.NavTarget
+		applyEvidenceRowMeta(&row, event.Evidence)
+	case "navigation":
+		row.Kind = "navigation"
+		row.Data["evidenceId"], row.Data["name"], row.Data["state"] = event.Evidence.ID, event.Evidence.Name, event.Evidence.State
+		applyEvidenceRowMeta(&row, event.Evidence)
+	case "decision_result":
+		row.Kind = "decision_result"
+		row.Data["evidenceId"], row.Data["name"], row.Data["state"] = event.Evidence.ID, event.Evidence.Name, event.Evidence.State
+		applyEvidenceRowMeta(&row, event.Evidence)
 	case "decision":
+		row.Kind = "decision"
 		row.Data["decisionId"], row.Data["level"], row.Data["state"] = event.Evidence.ID, event.Evidence.Level, event.Evidence.State
-		if event.Evidence.Summary != "" {
-			row.Data["summary"] = event.Evidence.Summary
-		}
-		row.NavTarget = event.Evidence.NavTarget
+		applyEvidenceRowMeta(&row, event.Evidence)
+		row.ActionKind = event.ActionKind
+		row.ActionPayload = event.ActionPayload
+		row.Meta = event.Meta
 	default:
 		return row, errors.New("未知的会话事件类型")
 	}
 	return row, nil
+}
+
+func applyEvidenceRowMeta(row *sessionEventPageRow, ev store.SessionEvidence) {
+	if ev.Summary != "" {
+		row.Summary = ev.Summary
+		row.Data["summary"] = ev.Summary
+	}
+	if ev.ToolName != "" {
+		row.ToolName = ev.ToolName
+		row.Data["toolName"] = ev.ToolName
+	}
+	if ev.Status != "" {
+		row.Status = ev.Status
+		row.Data["status"] = ev.Status
+	}
+	row.NavTarget = ev.NavTarget
 }
 
 func (s *Server) sessionMessageText(ref store.SessionTranscriptRef) (string, error) {

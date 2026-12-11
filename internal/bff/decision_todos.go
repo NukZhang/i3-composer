@@ -110,15 +110,23 @@ func (s *Server) listDecisionTodos(w http.ResponseWriter, r *http.Request, c req
 	for _, id := range ids {
 		// 单条读失败不拖垮整张待办表：错过的这条下一轮重读还会再来。
 		session, err := s.loadAgentSession(ctx, id)
-		if err != nil || session.Session.ID == "" || session.Session.Binding == nil {
+		if err != nil || session.Session.ID == "" {
+			continue
+		}
+		if session.Session.Binding == nil && !s.agentSessions.native {
 			continue
 		}
 		// 他人拥有的会话按权限跳过，不把「有这条决策」泄露给读不到它的人。
-		if s.authorizeBoundSession(session, principal, c.Role, ActSessionRead) != nil {
+		if session.Session.Binding != nil && s.authorizeBoundSession(session, principal, c.Role, ActSessionRead) != nil {
 			continue
 		}
-		binding := session.Session.Binding
-		project := byID[binding.ProjectID]
+		dispatchID := sessionDispatchIDOf(session)
+		projectID := sessionProjectIDOf(session)
+		goalID := ""
+		if session.Session.Binding != nil {
+			goalID = session.Session.Binding.GoalID
+		}
+		project := byID[projectID]
 		for _, record := range session.Decisions {
 			// 只认等待中的 L2 / L1：L0 出生即已决，已决与到期的都不是待办。
 			if record.State != domain.DecisionWaiting {
@@ -128,17 +136,19 @@ func (s *Server) listDecisionTodos(w http.ResponseWriter, r *http.Request, c req
 			if !record.Blocking() && !record.Informing() {
 				continue
 			}
+			hrefValues := url.Values{"session": {session.Session.ID}, "view": {"chat"}}
+			if projectID != "" {
+				hrefValues = url.Values{"project": {projectID}, "session": {session.Session.ID}}
+			}
 			todo := decisionTodo{
-				decisionView:    toDecisionView(record),
-				DispatchID:      binding.DispatchID,
-				SessionID:       session.Session.ID,
-				ProjectID:       binding.ProjectID,
-				ProjectName:     project.Name,
-				ProjectArchived: project.Archived,
-				GoalID:          binding.GoalID,
-				ConversationHref: "/conversation?" + url.Values{
-					"project": {binding.ProjectID}, "session": {session.Session.ID},
-				}.Encode(),
+				decisionView:     toDecisionView(record),
+				DispatchID:       dispatchID,
+				SessionID:        session.Session.ID,
+				ProjectID:        projectID,
+				ProjectName:      project.Name,
+				ProjectArchived:  project.Archived,
+				GoalID:           goalID,
+				ConversationHref: "/conversation?" + hrefValues.Encode(),
 			}
 			if record.Blocking() {
 				view.Waiting = append(view.Waiting, todo)

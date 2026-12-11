@@ -41,9 +41,37 @@ type agentSessionDecisionInput struct {
 
 type agentSessionDecisionResolveInput struct {
 	Resolution string `json:"resolution"`
+	Decision   string `json:"decision,omitempty"`
 	Reason     string `json:"reason"`
+	Note       string `json:"note,omitempty"`
 	// By 同上：结论的执行者只能来自服务端会话。
 	By string `json:"by"`
+}
+
+func (in agentSessionDecisionResolveInput) normalized(native bool) (resolution, reason string) {
+	resolution = strings.TrimSpace(in.Resolution)
+	if resolution == "" {
+		switch strings.ToLower(strings.TrimSpace(in.Decision)) {
+		case "approve", "approved":
+			resolution = domain.DecisionApproved
+		case "reject", "rejected":
+			resolution = domain.DecisionRejected
+		default:
+			resolution = strings.TrimSpace(in.Decision)
+		}
+	}
+	reason = strings.TrimSpace(in.Reason)
+	if reason == "" {
+		reason = strings.TrimSpace(in.Note)
+	}
+	if reason == "" && native {
+		if resolution == domain.DecisionApproved {
+			reason = "确认批准执行"
+		} else if resolution == domain.DecisionRejected {
+			reason = "已驳回"
+		}
+	}
+	return resolution, reason
 }
 
 // decisionView 是列表与回执的形状：记录本身 + 两个派生标记。
@@ -62,6 +90,10 @@ func (s *Server) registerDecisionRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/dispatches/{id}/decisions", s.wrap(s.requestAgentSessionDecision))
 	m.HandleFunc("POST /api/dispatches/{id}/decisions/{decisionID}/resolve", s.wrap(s.resolveAgentSessionDecision))
 	m.HandleFunc("GET /api/dispatches/{id}/decisions", s.wrap(s.listAgentSessionDecisions))
+	// 原生会话直连路由别名（#IL26GQ）：与 /api/dispatches/super-{id}/decisions 共用同一份账本与执行逻辑。
+	m.HandleFunc("POST /api/sessions/{id}/decisions", s.wrap(s.requestAgentSessionDecisionBySession))
+	m.HandleFunc("POST /api/sessions/{id}/decisions/{decisionID}/resolve", s.wrap(s.resolveAgentSessionDecisionBySession))
+	m.HandleFunc("GET /api/sessions/{id}/decisions", s.wrap(s.listAgentSessionDecisionsBySession))
 	// 通知页的「等你拍板 / 知会你」（ISS-11）：按会话索引把各派发的待办合并成一份。
 	m.HandleFunc("GET /api/decisions", s.wrap(s.listDecisionTodos))
 }
@@ -74,7 +106,7 @@ func decisionDispatch(id string) (string, bool) {
 	return strings.CutPrefix(id, "super-")
 }
 
-func (s *Server) authorizedDecisionSession(w http.ResponseWriter, r *http.Request, c reqCtx, act Act) (store.SessionView, string, error) {
+func (s *Server) authorizedDecisionSession(w http.ResponseWriter, r *http.Request, c reqCtx, act Act, bySessionID bool) (store.SessionView, string, error) {
 	principal, err := s.authorizeAgentSession(w, r, c, act != ActSessionRead)
 	if err != nil {
 		return store.SessionView{}, "", err
@@ -87,9 +119,13 @@ func (s *Server) authorizedDecisionSession(w http.ResponseWriter, r *http.Reques
 			return store.SessionView{}, "", ErrForbidden
 		}
 	}
-	sessionID, coordinator := decisionDispatch(c.ItemID)
-	if !coordinator {
-		return store.SessionView{}, "", ErrForbidden
+	sessionID := c.ItemID
+	if !bySessionID {
+		var coordinator bool
+		sessionID, coordinator = decisionDispatch(c.ItemID)
+		if !coordinator {
+			return store.SessionView{}, "", ErrForbidden
+		}
 	}
 	view, err := s.readAgentSession(r, sessionID)
 	if errors.Is(err, errNotFound) {
@@ -98,18 +134,46 @@ func (s *Server) authorizedDecisionSession(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		return store.SessionView{}, "", err
 	}
-	// 先核对项目和所有者，未获授权的调用者无法从响应判断派发是否存在。
-	if err := s.authorizeBoundSession(view, principal, c.Role, act); err != nil {
-		return store.SessionView{}, "", err
-	}
-	if view.Session.Binding.DispatchID != c.ItemID {
-		return store.SessionView{}, "", ErrForbidden
+	if view.Session.Binding != nil {
+		// 先核对项目和所有者，未获授权的调用者无法从响应判断派发是否存在。
+		if err := s.authorizeBoundSession(view, principal, c.Role, act); err != nil {
+			return store.SessionView{}, "", err
+		}
+		if !bySessionID && view.Session.Binding.DispatchID != c.ItemID {
+			return store.SessionView{}, "", ErrForbidden
+		}
+	} else {
+		if !s.agentSessions.native || view.Session.AgentID != "superagent" {
+			return store.SessionView{}, "", ErrForbidden
+		}
 	}
 	return view, principal, nil
 }
 
+func sessionDispatchIDOf(view store.SessionView) string {
+	if view.Session.Binding != nil && view.Session.Binding.DispatchID != "" {
+		return view.Session.Binding.DispatchID
+	}
+	return "super-" + view.Session.ID
+}
+
+func sessionProjectIDOf(view store.SessionView) string {
+	if view.Session.Binding != nil {
+		return view.Session.Binding.ProjectID
+	}
+	return ""
+}
+
 func (s *Server) requestAgentSessionDecision(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	view, _, err := s.authorizedDecisionSession(w, r, c, ActSessionSend)
+	return s.handleRequestAgentSessionDecision(w, r, c, false)
+}
+
+func (s *Server) requestAgentSessionDecisionBySession(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	return s.handleRequestAgentSessionDecision(w, r, c, true)
+}
+
+func (s *Server) handleRequestAgentSessionDecision(w http.ResponseWriter, r *http.Request, c reqCtx, bySessionID bool) error {
+	view, _, err := s.authorizedDecisionSession(w, r, c, ActSessionSend, bySessionID)
 	if err != nil {
 		return err
 	}
@@ -123,13 +187,16 @@ func (s *Server) requestAgentSessionDecision(w http.ResponseWriter, r *http.Requ
 		writeDecisionProblem(w, http.StatusForbidden, "DECISION_BY_FROM_SESSION", "拍板人只能取服务端会话，请求体不得指定 by")
 		return nil
 	}
-	_, active, err := s.sessionProjectStatus(r.Context(), view.Session.Binding.ProjectID)
-	if err != nil {
-		return err
-	}
-	if !active {
-		writeDecisionProblem(w, http.StatusConflict, "SESSION_PROJECT_INACTIVE", "项目暂不可用")
-		return nil
+	projectID := sessionProjectIDOf(view)
+	if projectID != "" {
+		_, active, err := s.sessionProjectStatus(r.Context(), projectID)
+		if err != nil {
+			return err
+		}
+		if !active {
+			writeDecisionProblem(w, http.StatusConflict, "SESSION_PROJECT_INACTIVE", "项目暂不可用")
+			return nil
+		}
 	}
 	req := domain.DecisionRequest{
 		ID: in.ID, Level: in.Level, Question: in.Question,
@@ -148,28 +215,39 @@ func (s *Server) requestAgentSessionDecision(w http.ResponseWriter, r *http.Requ
 	if record == nil {
 		return errNotFound
 	}
-	s.notifyNativeSession(sessionID, view.Session.Binding.ProjectID, store.FactDecisionRequested, map[string]any{
+	s.notifyNativeSession(sessionID, projectID, store.FactDecisionRequested, map[string]any{
 		"decisionId": record.ID, "level": record.Level, "state": record.State,
 	})
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"dispatchId": view.Session.Binding.DispatchID, "decision": toDecisionView(*record),
+		"dispatchId": sessionDispatchIDOf(view), "decision": toDecisionView(*record),
 	})
 	return nil
 }
 
 func (s *Server) resolveAgentSessionDecision(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	view, _, err := s.authorizedDecisionSession(w, r, c, ActDecide)
+	return s.handleResolveAgentSessionDecision(w, r, c, false)
+}
+
+func (s *Server) resolveAgentSessionDecisionBySession(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	return s.handleResolveAgentSessionDecision(w, r, c, true)
+}
+
+func (s *Server) handleResolveAgentSessionDecision(w http.ResponseWriter, r *http.Request, c reqCtx, bySessionID bool) error {
+	view, _, err := s.authorizedDecisionSession(w, r, c, ActDecide, bySessionID)
 	if err != nil {
 		return err
 	}
 	sessionID := view.Session.ID
-	_, active, err := s.sessionProjectStatus(r.Context(), view.Session.Binding.ProjectID)
-	if err != nil {
-		return err
-	}
-	if !active {
-		writeDecisionProblem(w, http.StatusConflict, "SESSION_PROJECT_INACTIVE", "项目暂不可用")
-		return nil
+	projectID := sessionProjectIDOf(view)
+	if projectID != "" {
+		_, active, err := s.sessionProjectStatus(r.Context(), projectID)
+		if err != nil {
+			return err
+		}
+		if !active {
+			writeDecisionProblem(w, http.StatusConflict, "SESSION_PROJECT_INACTIVE", "项目暂不可用")
+			return nil
+		}
 	}
 	var in agentSessionDecisionResolveInput
 	if err := decodeAgentSessionBody(w, r, &in); err != nil {
@@ -180,8 +258,9 @@ func (s *Server) resolveAgentSessionDecision(w http.ResponseWriter, r *http.Requ
 		writeDecisionProblem(w, http.StatusForbidden, "DECISION_BY_FROM_SESSION", "拍板人只能取服务端会话，请求体不得指定 by")
 		return nil
 	}
+	resolution, reason := in.normalized(s.agentSessions != nil && s.agentSessions.native)
 	decisionID := r.PathValue("decisionID")
-	_, err = s.Log.ResolveDecision(r.Context(), sessionID, decisionID, in.Resolution, c.Role.String(), in.Reason)
+	_, err = s.Log.ResolveDecision(r.Context(), sessionID, decisionID, resolution, c.Role.String(), reason)
 	if err != nil {
 		return writeDecisionStoreError(w, err)
 	}
@@ -193,25 +272,40 @@ func (s *Server) resolveAgentSessionDecision(w http.ResponseWriter, r *http.Requ
 	if record == nil {
 		return errNotFound
 	}
-	s.notifyNativeSession(sessionID, view.Session.Binding.ProjectID, store.FactDecisionResolved, map[string]any{
+	s.notifyNativeSession(sessionID, projectID, store.FactDecisionResolved, map[string]any{
 		"decisionId": record.ID, "resolution": record.Resolution, "by": record.By,
 	})
-	writeJSON(w, http.StatusOK, map[string]any{
-		"dispatchId": view.Session.Binding.DispatchID, "decision": toDecisionView(*record),
-	})
+	resp := map[string]any{
+		"dispatchId": sessionDispatchIDOf(view), "decision": toDecisionView(*record),
+	}
+	// 闭合 L2 拍板执行回路（#IL26GQ）：仅在人工批准且决策携带结构化动作时，校验权限并真实执行业务动作。
+	if record.Resolution == domain.DecisionApproved && strings.TrimSpace(record.ActionKind) != "" {
+		execResult := s.executeApprovedDecisionAction(r.Context(), c.Role, view, *record)
+		resp["executionResult"] = execResult
+	}
+	writeJSON(w, http.StatusOK, resp)
 	return nil
 }
 
 func (s *Server) listAgentSessionDecisions(w http.ResponseWriter, r *http.Request, c reqCtx) error {
-	view, principal, err := s.authorizedDecisionSession(w, r, c, ActSessionRead)
+	return s.handleListAgentSessionDecisions(w, r, c, false)
+}
+
+func (s *Server) listAgentSessionDecisionsBySession(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	return s.handleListAgentSessionDecisions(w, r, c, true)
+}
+
+func (s *Server) handleListAgentSessionDecisions(w http.ResponseWriter, r *http.Request, c reqCtx, bySessionID bool) error {
+	view, principal, err := s.authorizedDecisionSession(w, r, c, ActSessionRead, bySessionID)
 	if err != nil {
 		return err
 	}
 	// 拍板能力独立于消息发送能力。读时给页面动作提示，写入仍须重新校验权限和项目状态。
-	canResolve := c.can(ActDecide) && s.authorizeBoundSession(view, principal, c.Role, ActDecide) == nil
+	canResolve := c.can(ActDecide) && (view.Session.Binding == nil || s.authorizeBoundSession(view, principal, c.Role, ActDecide) == nil)
 	inactive := false
-	if canResolve {
-		_, active, err := s.sessionProjectStatus(r.Context(), view.Session.Binding.ProjectID)
+	projectID := sessionProjectIDOf(view)
+	if canResolve && projectID != "" {
+		_, active, err := s.sessionProjectStatus(r.Context(), projectID)
 		if err != nil {
 			return err
 		}
@@ -222,7 +316,7 @@ func (s *Server) listAgentSessionDecisions(w http.ResponseWriter, r *http.Reques
 		decisions = append(decisions, toDecisionView(record))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"dispatchId": view.Session.Binding.DispatchID, "decisions": decisions,
+		"dispatchId": sessionDispatchIDOf(view), "decisions": decisions,
 		"canResolve": canResolve && !inactive, "projectInactive": inactive,
 	})
 	return nil

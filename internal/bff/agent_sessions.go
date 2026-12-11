@@ -205,6 +205,7 @@ func (s *Server) ConfigureNativeAgentSessions(root, revision, artifactsRoot stri
 	}
 	as := &agentSessions{native: true, transcripts: blobs, draft: draft}
 	as.initRuntime()
+	as.executor = newSuperAgentExecutor(s)
 	s.agentSessions = as
 	return nil
 }

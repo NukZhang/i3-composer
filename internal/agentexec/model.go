@@ -55,6 +55,39 @@ type chatMessage struct {
 	Content string `json:"content"`
 }
 
+// ToolDef 描述一个可供大模型调用的 OpenAI 兼容 function tool。
+type ToolDef struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Parameters  map[string]any `json:"parameters"`
+}
+
+// ToolCall 表示大模型返回的一次工具调用指令。
+type ToolCall struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+// ToolMessage 是多轮 Tool Calling 对话中的单条消息（system / user / assistant / tool）。
+type ToolMessage struct {
+	Role       string     `json:"role"`
+	Content    string     `json:"content,omitempty"`
+	ToolCallID string     `json:"tool_call_id,omitempty"`
+	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
+}
+
+// ToolTurnResult 是单次带工具模型请求的解析结果。
+type ToolTurnResult struct {
+	Text         string
+	ToolCalls    []ToolCall
+	FinishReason string
+	Model        string
+	RequestID    string
+	Tokens       int
+	Ms           int64
+}
+
 // Complete 仅返回完整的模型产出。上游失败或截断时由调用方展示错误。
 func (m *ChatModel) Complete(ctx context.Context, instruction, task string) (Completion, error) {
 	return m.CompleteWithMaxTokens(ctx, instruction, task, 4096)
@@ -73,6 +106,177 @@ func (m *ChatModel) CompleteWithMaxTokens(ctx context.Context, instruction, task
 
 func (m *ChatModel) completeMessages(ctx context.Context, messages []chatMessage) (Completion, error) {
 	return m.completeMessagesWithLimit(ctx, messages, 4096)
+}
+
+// CompleteWithTools 发送支持 OpenAI 兼容 function calling（tools / tool_calls）的单步对话请求。
+// 兼容 finish_reason=="tool_calls" 与 "stop"（以及部分厂商返回 tool_calls 但 finish_reason 为 stop 的情况）；
+// 若上游因不支持 tools 参数返回 HTTP 400，则自动降级为无工具普通文本请求以保障可用性。
+func (m *ChatModel) CompleteWithTools(ctx context.Context, messages []ToolMessage, tools []ToolDef, maxTokens int) (ToolTurnResult, error) {
+	if maxTokens <= 0 {
+		maxTokens = 4096
+	}
+	res, statusCode, err := m.doCompleteWithTools(ctx, messages, tools, maxTokens)
+	if err != nil && statusCode == http.StatusBadRequest && len(tools) > 0 {
+		// 上游若不接受 tools 参数，自动剥离 tools 降级为普通对话一次。
+		plain := make([]ToolMessage, 0, len(messages))
+		for _, msg := range messages {
+			if msg.Role == "tool" {
+				plain = append(plain, ToolMessage{Role: "user", Content: "[工具执行结果]\n" + msg.Content})
+				continue
+			}
+			if msg.Role == "assistant" && len(msg.ToolCalls) > 0 && strings.TrimSpace(msg.Content) == "" {
+				continue
+			}
+			plain = append(plain, ToolMessage{Role: msg.Role, Content: msg.Content})
+		}
+		fallback, _, fbErr := m.doCompleteWithTools(ctx, plain, nil, maxTokens)
+		if fbErr == nil {
+			return fallback, nil
+		}
+	}
+	return res, err
+}
+
+func (m *ChatModel) doCompleteWithTools(ctx context.Context, messages []ToolMessage, tools []ToolDef, maxTokens int) (ToolTurnResult, int, error) {
+	wireMsgs := make([]map[string]any, 0, len(messages))
+	for _, msg := range messages {
+		entry := map[string]any{"role": msg.Role}
+		if msg.Role == "tool" {
+			entry["tool_call_id"] = msg.ToolCallID
+			entry["content"] = msg.Content
+		} else if msg.Role == "assistant" && len(msg.ToolCalls) > 0 {
+			if msg.Content != "" {
+				entry["content"] = msg.Content
+			} else {
+				entry["content"] = ""
+			}
+			calls := make([]map[string]any, 0, len(msg.ToolCalls))
+			for _, tc := range msg.ToolCalls {
+				args := tc.Arguments
+				if strings.TrimSpace(args) == "" {
+					args = "{}"
+				}
+				calls = append(calls, map[string]any{
+					"id":   tc.ID,
+					"type": "function",
+					"function": map[string]any{
+						"name":      tc.Name,
+						"arguments": args,
+					},
+				})
+			}
+			entry["tool_calls"] = calls
+		} else {
+			entry["content"] = msg.Content
+		}
+		wireMsgs = append(wireMsgs, entry)
+	}
+	payload := map[string]any{
+		"model":      m.name,
+		"messages":   wireMsgs,
+		"max_tokens": maxTokens,
+		"thinking":   map[string]string{"type": "disabled"},
+	}
+	if len(tools) > 0 {
+		wireTools := make([]map[string]any, 0, len(tools))
+		for _, t := range tools {
+			params := t.Parameters
+			if params == nil {
+				params = map[string]any{"type": "object", "properties": map[string]any{}}
+			}
+			wireTools = append(wireTools, map[string]any{
+				"type": "function",
+				"function": map[string]any{
+					"name":        t.Name,
+					"description": t.Description,
+					"parameters":  params,
+				},
+			})
+		}
+		payload["tools"] = wireTools
+		payload["tool_choice"] = "auto"
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return ToolTurnResult{}, 0, err
+	}
+	start := time.Now()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.endpoint, bytes.NewReader(data))
+	if err != nil {
+		return ToolTurnResult{}, 0, errors.New("无法创建模型请求")
+	}
+	req.Header.Set("Authorization", "Bearer "+m.key)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := m.client.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ToolTurnResult{}, 0, ctx.Err()
+		}
+		return ToolTurnResult{}, 0, errors.New("模型接口连接失败或超时")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ToolTurnResult{}, resp.StatusCode, fmt.Errorf("模型接口返回 HTTP %d", resp.StatusCode)
+	}
+	var result struct {
+		ID      string `json:"id"`
+		Model   string `json:"model"`
+		Choices []struct {
+			Message struct {
+				Role      string `json:"role"`
+				Content   string `json:"content"`
+				ToolCalls []struct {
+					ID       string `json:"id"`
+					Type     string `json:"type"`
+					Function struct {
+						Name      string `json:"name"`
+						Arguments string `json:"arguments"`
+					} `json:"function"`
+				} `json:"tool_calls"`
+			} `json:"message"`
+			FinishReason string `json:"finish_reason"`
+		} `json:"choices"`
+		Usage struct {
+			TotalTokens int `json:"total_tokens"`
+		} `json:"usage"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 512<<10)).Decode(&result); err != nil {
+		return ToolTurnResult{}, resp.StatusCode, errors.New("无法读取模型回复")
+	}
+	if len(result.Choices) == 0 || result.ID == "" || result.Model == "" {
+		return ToolTurnResult{}, resp.StatusCode, errors.New("模型回复缺少产出或调用信息")
+	}
+	choice := result.Choices[0]
+	redact := func(s string) string { return strings.ReplaceAll(s, m.key, "[已隐藏]") }
+	toolCalls := make([]ToolCall, 0, len(choice.Message.ToolCalls))
+	for i, tc := range choice.Message.ToolCalls {
+		name := strings.TrimSpace(tc.Function.Name)
+		if name == "" {
+			continue
+		}
+		id := strings.TrimSpace(tc.ID)
+		if id == "" {
+			id = fmt.Sprintf("call_%d", i+1)
+		}
+		toolCalls = append(toolCalls, ToolCall{
+			ID:        id,
+			Name:      name,
+			Arguments: tc.Function.Arguments,
+		})
+	}
+	text := redact(strings.TrimSpace(choice.Message.Content))
+	if len(toolCalls) == 0 && (choice.FinishReason != "stop" || text == "") {
+		return ToolTurnResult{}, resp.StatusCode, errors.New("模型未返回完整产出，请缩小任务范围后重试")
+	}
+	return ToolTurnResult{
+		Text:         text,
+		ToolCalls:    toolCalls,
+		FinishReason: choice.FinishReason,
+		Model:        redact(result.Model),
+		RequestID:    redact(result.ID),
+		Tokens:       result.Usage.TotalTokens,
+		Ms:           time.Since(start).Milliseconds(),
+	}, resp.StatusCode, nil
 }
 
 func (m *ChatModel) completeMessagesWithLimit(ctx context.Context, messages []chatMessage, maxTokens int) (Completion, error) {

@@ -57,15 +57,18 @@ type SessionNavTarget struct {
 	UnitID    string `json:"unitId,omitempty"`
 	ItemID    string `json:"itemId,omitempty"`
 	Artifact  string `json:"artifact,omitempty"`
+	Label     string `json:"label,omitempty"`
 	Href      string `json:"href,omitempty"`
 }
 
 // SessionEvidence 由服务端可信生产者在校验来源后落链。
 type SessionEvidence struct {
-	Kind      string            `json:"kind"`
+	Kind      string            `json:"kind"` // tool | artifact | decision | navigation | decision_result
 	ID        string            `json:"id"`
 	State     string            `json:"state,omitempty"`
 	Name      string            `json:"name,omitempty"`
+	ToolName  string            `json:"toolName,omitempty"`
+	Status    string            `json:"status,omitempty"` // ok | error
 	Digest    string            `json:"digest,omitempty"`
 	Level     string            `json:"level,omitempty"`
 	Summary   string            `json:"summary,omitempty"`
@@ -73,17 +76,20 @@ type SessionEvidence struct {
 }
 
 type SessionEventRecord struct {
-	Seq       int
-	At        string
-	Kind      string
-	MessageID string
-	TurnID    string
-	State     string
-	Speaker   string
-	Code      string
-	Unknown   bool
-	Ref       SessionTranscriptRef
-	Evidence  SessionEvidence
+	Seq           int
+	At            string
+	Kind          string
+	MessageID     string
+	TurnID        string
+	State         string
+	Speaker       string
+	Code          string
+	Unknown       bool
+	Ref           SessionTranscriptRef
+	Evidence      SessionEvidence
+	ActionKind    string
+	ActionPayload json.RawMessage
+	Meta          map[string]any
 }
 
 func (v *SessionView) FindMessage(id string) *SessionMessageRecord {
@@ -202,6 +208,10 @@ func (e SessionEvidence) valid() bool {
 		return sessionEvidenceKey.MatchString(e.Name) && artifacts.ValidDigest(e.Digest)
 	case "decision":
 		return (e.Level == "L0" || e.Level == "L1" || e.Level == "L2") && (e.State == "requested" || e.State == "resolved")
+	case "navigation":
+		return e.NavTarget != nil && (e.NavTarget.View != "" || e.NavTarget.Href != "")
+	case "decision_result":
+		return sessionEvidenceKey.MatchString(e.Name) && (e.Status == "ok" || e.Status == "error" || e.State == "completed" || e.State == "failed")
 	}
 	return false
 }
