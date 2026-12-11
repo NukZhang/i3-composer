@@ -569,21 +569,35 @@ func (s *Server) sessionEventRow(id string, event store.SessionEventRecord, show
 		if showText && event.Speaker == "human" {
 			text, err := s.sessionMessageText(event.Ref)
 			if err != nil {
-				return row, err
+				// 原生模式下旧轮次转录文件缺失时返回占位正文并保留事件元数据与周边证据/决策卡；
+				// 外部受信网关模式继续返回 errSessionEvidence 触发严格 503（#IL27G6）。
+				if s.agentSessions.isNativeMode() && errors.Is(err, errSessionEvidence) {
+					row.Data["text"] = missingNativeTranscriptText
+					row.Unknown = true
+				} else {
+					return row, err
+				}
+			} else {
+				row.Data["text"] = text
 			}
-			row.Data["text"] = text
 		}
 		if showText && event.Speaker == "superagent" {
 			turn, err := s.sessionTranscript(event.Ref)
 			if err != nil {
-				return row, err
-			}
-			row.Data["text"] = turn.Reply
-			if turn.Model != "" {
-				row.Data["model"] = turn.Model
-			}
-			if turn.Revision != "" {
-				row.Data["revision"] = turn.Revision
+				if s.agentSessions.isNativeMode() && errors.Is(err, errSessionEvidence) {
+					row.Data["text"] = missingNativeTranscriptText
+					row.Unknown = true
+				} else {
+					return row, err
+				}
+			} else {
+				row.Data["text"] = turn.Reply
+				if turn.Model != "" {
+					row.Data["model"] = turn.Model
+				}
+				if turn.Revision != "" {
+					row.Data["revision"] = turn.Revision
+				}
 			}
 		}
 	case "progress":

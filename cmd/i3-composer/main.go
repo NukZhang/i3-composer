@@ -392,15 +392,20 @@ func configureAgentSessionsFromEnv(srv *bff.Server, sessKey, webDir, artDir, wor
 			return fmt.Errorf("配置 Agent 会话：%w", err)
 		}
 	} else if srv.WorkerModel != nil {
-		// 原生工作台模式（#IL26FD）：未配置外部受信网关时，只要存在模型配置即开箱启用 Super Agent 会话。
+		// 原生工作台模式（#IL26FD / #IL27G6）：未显式设置转录目录时优先落到持久化制品卷
+		// ARTIFACT_DIR/.session-transcripts，确保容器重建后历史会话转录不丢失；artRoot 为空时回落 workDir/sessions。
 		transcriptDir := env("I3_SESSION_TRANSCRIPT_DIR", "")
 		if transcriptDir == "" {
-			baseDir := workDir
-			if baseDir == "" {
-				baseDir = filepath.Join(os.TempDir(), "i3-composer")
+			var rawDir string
+			if strings.TrimSpace(artRoot) != "" {
+				rawDir = filepath.Join(artRoot, ".session-transcripts")
+			} else if strings.TrimSpace(workDir) != "" {
+				rawDir = filepath.Join(workDir, "sessions")
+			} else {
+				rawDir = filepath.Join(os.TempDir(), "i3-composer", "sessions")
 			}
 			var err error
-			transcriptDir, err = filepath.Abs(filepath.Join(baseDir, "sessions"))
+			transcriptDir, err = filepath.Abs(rawDir)
 			if err != nil {
 				return fmt.Errorf("解析默认会话转录目录：%w", err)
 			}

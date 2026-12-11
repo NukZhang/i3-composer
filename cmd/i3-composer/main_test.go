@@ -172,14 +172,20 @@ func TestConfigureAgentSessionsFromEnvNativeAutoEnable(t *testing.T) {
 	if err := configureAgentSessionsFromEnv(srv, "", webDir, artDir, workDir); err != nil {
 		t.Fatalf("零试点环境变量应自动启用原生模式，实际报错：%v", err)
 	}
-	expectedDir := filepath.Join(workDir, "sessions")
+	expectedDir := filepath.Join(artDir, ".session-transcripts")
 	if info, err := os.Stat(expectedDir); err != nil || !info.IsDir() {
-		t.Fatalf("默认转录目录 %s 应已自动创建：%v", expectedDir, err)
+		t.Fatalf("默认原生转录目录应落在持久化制品卷 %s：%v", expectedDir, err)
 	}
 
 	// 验证外部受信网关模式校验仍保持不变：配了 I3_SESSION_INGRESS_SHA256 但缺 SESSION_KEY 时拒绝启动。
 	t.Setenv("I3_SESSION_INGRESS_SHA256", strings.Repeat("a", 64))
 	if err := configureAgentSessionsFromEnv(srv, "", webDir, artDir, workDir); err == nil || !strings.Contains(err.Error(), "SESSION_KEY") {
 		t.Fatalf("网关模式缺 SESSION_KEY 应拒绝启动，实际 %v", err)
+	}
+	// 网关模式即便提供 SESSION_KEY 与修订版本，仍严禁将转录目录放在 artDir 子目录下。
+	t.Setenv("I3_SESSION_DRAFT_REVISION", "gw-v1")
+	t.Setenv("I3_SESSION_TRANSCRIPT_DIR", expectedDir)
+	if err := configureAgentSessionsFromEnv(srv, "persistent-session-key-value", webDir, artDir, workDir); err == nil || !strings.Contains(err.Error(), "分开") {
+		t.Fatalf("网关模式应继续拒绝 artDir 下的转录目录，实际 %v", err)
 	}
 }

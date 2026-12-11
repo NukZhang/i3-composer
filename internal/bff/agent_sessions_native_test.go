@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -517,5 +518,171 @@ doneDrain:
 		if !seenTypes[want] {
 			t.Fatalf("SSE 缺少预期事件 %s，已收到：%v", want, seenTypes)
 		}
+	}
+}
+
+func TestNativeAgentSessionsPersistAcrossRestartInArtifactsDir(t *testing.T) {
+	model := newSessionDraftModel(t, func(_ *http.Request, messages []draftMessage) string {
+		return "持久回复:" + messages[len(messages)-1].Content
+	})
+	h := newHarness(t)
+	base := t.TempDir()
+	webDir := filepath.Join(base, "web")
+	artRoot := filepath.Join(base, "artifacts")
+	transcriptDir := filepath.Join(artRoot, ".session-transcripts")
+
+	s := h.bff
+	s.WebDir = webDir
+	s.WorkerModel = model
+	// 原生模式严禁直接复用 artRoot、blobs 或 webDir，但允许落在 artRoot/.session-transcripts 持久化卷子目录。
+	for _, bad := range []string{artRoot, filepath.Join(artRoot, "blobs"), filepath.Join(webDir, "sessions")} {
+		if err := s.ConfigureNativeAgentSessions(bad, "super-agent-v1", artRoot); err == nil {
+			t.Fatalf("原生模式应拒绝不安全目录 %s", bad)
+		}
+	}
+	if err := s.ConfigureNativeAgentSessions(transcriptDir, "super-agent-v1", artRoot); err != nil {
+		t.Fatalf("原生模式应允许落在 artRoot/.session-transcripts：%v", err)
+	}
+	appendTestProject(t, s, "p1", "持久化项目", false)
+	stop := startSessionPilot(t, s)
+
+	createRes := nativeSessionRequest(s, http.MethodPost, "/api/projects/p1/goals", `{"title":"重启持久测试"}`, RoleBA)
+	requireSessionResponse(t, createRes, http.StatusCreated)
+	var sess domain.Session
+	_ = json.Unmarshal(createRes.Body.Bytes(), &sess)
+
+	requireSessionResponse(t, nativeSessionRequest(s, http.MethodPost, "/api/sessions/"+sess.ID+"/messages",
+		`{"messageId":"m-persist","text":"重启前发送的消息"}`, RoleBA), http.StatusAccepted)
+	sessionPilotWaitFacts(t, s.Log, sess.ID, 5)
+	stop()
+
+	// 确认通用制品仓库 List() 不会暴露 .session-transcripts 内的任何转录文件。
+	publicBlobs, err := artifacts.New(artRoot).List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(publicBlobs) != 0 {
+		t.Fatalf("通用制品仓库不应列出私有转录文件：%v", publicBlobs)
+	}
+
+	// 模拟容器重建：用同一份账本与同一份 artRoot 构造全新 Server 实例。
+	restarted := NewServer(s.Log, s.Dapr, NewSessions(nil), "dapr")
+	restarted.WebDir = webDir
+	restarted.WorkerModel = model
+	if err := restarted.ConfigureNativeAgentSessions(transcriptDir, "super-agent-v1", artRoot); err != nil {
+		t.Fatalf("重建后挂载同 artRoot/.session-transcripts 失败：%v", err)
+	}
+
+	evRes := nativeSessionRequest(restarted, http.MethodGet, "/api/sessions/"+sess.ID+"/events", "", RolePA)
+	requireSessionResponse(t, evRes, http.StatusOK)
+	if !strings.Contains(evRes.Body.String(), "重启前发送的消息") || !strings.Contains(evRes.Body.String(), "持久回复:重启前发送的消息") {
+		t.Fatalf("重建后历史会话转录应 100%% 可读：%s", evRes.Body.String())
+	}
+	listRes := nativeSessionRequest(restarted, http.MethodGet, "/api/sessions?project=p1", "", RoleSA)
+	requireSessionResponse(t, listRes, http.StatusOK)
+	if !strings.Contains(listRes.Body.String(), "持久回复:重启前发送的消息") {
+		t.Fatalf("重建后会话列表摘要应完整保留：%s", listRes.Body.String())
+	}
+}
+
+func TestNativeAgentSessionsGracefulFallbackOnMissingTranscript(t *testing.T) {
+	model := newSessionDraftModel(t, func(_ *http.Request, messages []draftMessage) string {
+		return "续聊回复:" + messages[len(messages)-1].Content
+	})
+	s, root, _ := newNativeSessionHarness(t, model)
+	appendTestProject(t, s, "p1", "项目一", false)
+	stop := startSessionPilot(t, s)
+
+	res := nativeSessionRequest(s, http.MethodPost, "/api/projects/p1/goals", `{"title":"缺失转录降级测试"}`, RoleBA)
+	requireSessionResponse(t, res, http.StatusCreated)
+	var sess domain.Session
+	_ = json.Unmarshal(res.Body.Bytes(), &sess)
+
+	requireSessionResponse(t, nativeSessionRequest(s, http.MethodPost, "/api/sessions/"+sess.ID+"/messages",
+		`{"messageId":"m-old","text":"旧容器里的第一轮消息"}`, RoleBA), http.StatusAccepted)
+	sessionPilotWaitFacts(t, s.Log, sess.ID, 5)
+
+	// 附带一条证据卡，确认降级后不丢失非文本事件。
+	if _, err := s.RecordSessionEvidence(t.Context(), sess.ID, agentexec.SuperAgentID, store.SessionEvidence{
+		Kind: "tool", ID: "ev-keep", Name: "list_projects", State: "completed", Summary: "保留的工具证据",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stop()
+
+	// 模拟旧容器临时目录被清空：删除全部转录 blob 文件。
+	if err := os.RemoveAll(filepath.Join(root, "blobs")); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1) GET /api/sessions/{id}/events 应返回 200 优雅占位，不再 503。
+	evRes := nativeSessionRequest(s, http.MethodGet, "/api/sessions/"+sess.ID+"/events", "", RoleBA)
+	requireSessionResponse(t, evRes, http.StatusOK)
+	if !strings.Contains(evRes.Body.String(), missingNativeTranscriptText) ||
+		!strings.Contains(evRes.Body.String(), "保留的工具证据") {
+		t.Fatalf("缺失转录后 events 应优雅降级并保留证据卡：%s", evRes.Body.String())
+	}
+
+	// 2) GET /api/sessions/{id}/turns 应返回 200 占位。
+	turnsRes := nativeSessionRequest(s, http.MethodGet, "/api/sessions/"+sess.ID+"/turns", "", RoleBA)
+	requireSessionResponse(t, turnsRes, http.StatusOK)
+	if !strings.Contains(turnsRes.Body.String(), missingNativeTranscriptText) {
+		t.Fatalf("缺失转录后 turns 应优雅降级：%s", turnsRes.Body.String())
+	}
+
+	// 3) GET /api/sessions 列表摘要不报错。
+	listRes := nativeSessionRequest(s, http.MethodGet, "/api/sessions", "", RoleBA)
+	requireSessionResponse(t, listRes, http.StatusOK)
+	if !strings.Contains(listRes.Body.String(), "缺失转录降级测试") {
+		t.Fatalf("缺失转录后 sessions 列表应正常返回：%s", listRes.Body.String())
+	}
+
+	// 4) 在同一会话继续发新消息：跳过缺失的历史轮次，正常完成并落盘新转录。
+	startSessionPilot(t, s)
+	requireSessionResponse(t, nativeSessionRequest(s, http.MethodPost, "/api/sessions/"+sess.ID+"/messages",
+		`{"messageId":"m-new","text":"容器重建后的新问题"}`, RolePA), http.StatusAccepted)
+	// created + bound + posted(1) + started(1) + appended(1) + evidence(1) + posted(2) + started(2) + appended(2) = 9
+	sessionPilotWaitFacts(t, s.Log, sess.ID, 9)
+
+	evAfter := nativeSessionRequest(s, http.MethodGet, "/api/sessions/"+sess.ID+"/events", "", RolePA)
+	requireSessionResponse(t, evAfter, http.StatusOK)
+	if !strings.Contains(evAfter.Body.String(), missingNativeTranscriptText) ||
+		!strings.Contains(evAfter.Body.String(), "容器重建后的新问题") ||
+		!strings.Contains(evAfter.Body.String(), "续聊回复:容器重建后的新问题") {
+		t.Fatalf("续聊后应同时展示旧轮占位与新轮完整正文：%s", evAfter.Body.String())
+	}
+}
+
+func TestGatewayAgentSessionsStrict503OnMissingTranscript(t *testing.T) {
+	model := newSessionDraftModel(t, func(_ *http.Request, messages []draftMessage) string {
+		return "gateway-reply:" + messages[len(messages)-1].Content
+	})
+	f := newSessionPilotFixture(t, model)
+
+	// 网关模式依然严禁将转录目录放在 artRoot 下。
+	artRoot := filepath.Join(t.TempDir(), "artifacts")
+	ingress := strings.TrimPrefix(artifacts.DigestOf([]byte(testSessionIngress)), "sha256:")
+	if err := f.server.ConfigureAgentSessions(ingress, filepath.Join(artRoot, ".session-transcripts"), "rev-gw", artRoot); err == nil {
+		t.Fatal("外部受信网关模式应继续拒绝 artRoot 下的转录目录")
+	}
+
+	stop := startSessionPilot(t, f.server)
+	sess := sessionPilotGoal(t, f.server, "gw-1")
+
+	sendRes := sessionAuthor(f.server, http.MethodPost, "/api/dispatches/"+sess.Binding.DispatchID+"/messages",
+		`{"messageId":"gw-m1","mode":"queue","text":"网关模式第一轮"}`)
+	requireSessionResponse(t, sendRes, http.StatusAccepted)
+	sessionPilotWaitFacts(t, f.log, sess.ID, 5)
+	stop()
+
+	// 删除转录文件后，网关模式读取 events 必须继续严格返回 503 SESSION_TRANSCRIPT_UNAVAILABLE。
+	if err := os.RemoveAll(filepath.Join(f.root, "blobs")); err != nil {
+		t.Fatal(err)
+	}
+	evRes := sessionAuthor(f.server, http.MethodGet, "/api/sessions/"+sess.ID+"/events", "")
+	requireSessionResponse(t, evRes, http.StatusServiceUnavailable)
+	if !strings.Contains(evRes.Body.String(), `"code":"SESSION_TRANSCRIPT_UNAVAILABLE"`) ||
+		!strings.Contains(evRes.Body.String(), `"unknown":true`) {
+		t.Fatalf("网关模式缺转录必须严格返回 503 SESSION_TRANSCRIPT_UNAVAILABLE：%s", evRes.Body.String())
 	}
 }

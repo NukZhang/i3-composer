@@ -275,6 +275,12 @@ func (s *Server) agentSessionHistory(view store.SessionView, input string) ([]do
 	for _, record := range view.Turns {
 		turn, err := s.sessionTranscript(record.Ref)
 		if err != nil {
+			// 原生模式跳过磁盘缺失的历史轮次，允许用户在同一会话继续发送新消息并落盘新转录；
+			// 外部受信网关模式维持严格失败语义，拒绝在缺失历史证据下继续推理（#IL27G6）。
+			if s.agentSessions.isNativeMode() && errors.Is(err, errSessionEvidence) {
+				slog.Warn("原生会话历史轮次转录缺失，续聊上下文跳过该轮", "session", view.Session.ID, "turn", record.ID)
+				continue
+			}
 			return nil, 0, err
 		}
 		bytes += len(turn.Input) + len(turn.Reply)

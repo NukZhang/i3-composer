@@ -31,9 +31,10 @@ const (
 	sessionKeyHeader       = "X-I3-Session-Key"
 	sessionPrincipalHeader = "X-I3-Session-Principal"
 	sessionRoleHeader      = "X-I3-Session-Role"
-	nativeSessionPrincipal = "workbench"
-	defaultDraftRevision   = "super-agent-v1"
-	maxSessionInput        = 16 << 10
+	nativeSessionPrincipal      = "workbench"
+	defaultDraftRevision        = "super-agent-v1"
+	missingNativeTranscriptText = "[该轮历史转录文件不可用]"
+	maxSessionInput             = 16 << 10
 	maxSessionReply        = 32 << 10
 	maxSessionContext      = 128 << 10
 	maxSessionTurns        = 128
@@ -67,6 +68,10 @@ type agentSessions struct {
 	inFlight       map[string]bool
 	runningCancels map[string]*activeSessionRun
 	wakeCh         chan struct{}
+}
+
+func (a *agentSessions) isNativeMode() bool {
+	return a != nil && a.native
 }
 
 func (a *agentSessions) initRuntime() {
@@ -190,7 +195,7 @@ func (s *Server) ConfigureNativeAgentSessions(root, revision, artifactsRoot stri
 	if err != nil {
 		return err
 	}
-	if err := sessionRootIsPrivate(absRoot, s.WebDir, artifactsRoot); err != nil {
+	if err := nativeSessionRootIsPrivate(absRoot, s.WebDir, artifactsRoot); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(absRoot, 0o700); err != nil {
@@ -200,7 +205,7 @@ func (s *Server) ConfigureNativeAgentSessions(root, revision, artifactsRoot stri
 	if err != nil {
 		return err
 	}
-	if err := sessionRootIsPrivate(absRoot, s.WebDir, artifactsRoot); err != nil {
+	if err := nativeSessionRootIsPrivate(absRoot, s.WebDir, artifactsRoot); err != nil {
 		return err
 	}
 	as := &agentSessions{native: true, transcripts: blobs, draft: draft}
@@ -272,6 +277,28 @@ func sessionRootIsPrivate(root string, publicRoots ...string) error {
 		}
 	}
 	return nil
+}
+
+// nativeSessionRootIsPrivate 为原生模式校验转录目录边界（#IL27G6）：
+// 允许落到 ARTIFACT_DIR 下的独立隔离目录（如 .session-transcripts）以复用持久化卷，
+// 但严禁与静态站点 WebDir、制品根目录本身或 blobs/isolated/prototype-snapshots 命名空间重叠。
+func nativeSessionRootIsPrivate(root, webDir, artifactsRoot string) error {
+	if err := sessionRootIsPrivate(root, webDir); err != nil {
+		return err
+	}
+	if strings.TrimSpace(artifactsRoot) == "" {
+		return nil
+	}
+	r := sessionFilesystemPath(root)
+	a := sessionFilesystemPath(artifactsRoot)
+	if r == a || strings.HasPrefix(a, r+string(filepath.Separator)) {
+		return errors.New("原生会话转录目录须独立于通用制品根目录")
+	}
+	return sessionRootIsPrivate(r,
+		filepath.Join(a, "blobs"),
+		filepath.Join(a, "isolated"),
+		filepath.Join(a, "prototype-snapshots"),
+	)
 }
 
 func sessionFilesystemPath(path string) string {
@@ -558,8 +585,20 @@ func (s *Server) getAgentSessionTurns(w http.ResponseWriter, r *http.Request, c 
 	for _, record := range view.Turns {
 		turn, err := s.sessionTranscript(record.Ref)
 		if err != nil {
-			sessionEvidenceUnavailable(w)
-			return nil
+			// 原生模式下历史转录文件缺失（如旧容器临时目录遗留）优雅降级为占位正文，
+			// 不阻断整条会话阅读；外部受信网关模式保持严格 503 核验语义（#IL27G6）。
+			if s.agentSessions.isNativeMode() && errors.Is(err, errSessionEvidence) {
+				turn = domain.SessionTranscript{
+					Version:  1,
+					Input:    missingNativeTranscriptText,
+					Reply:    missingNativeTranscriptText,
+					Model:    record.Model,
+					Revision: record.Revision,
+				}
+			} else {
+				sessionEvidenceUnavailable(w)
+				return nil
+			}
 		}
 		turns = append(turns, agentSessionTurnResponse{SessionTurnRecord: record, Transcript: turn})
 	}
