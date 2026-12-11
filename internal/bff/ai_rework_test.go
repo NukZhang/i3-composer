@@ -14,6 +14,7 @@ import (
 	"github.com/zhangkun/i3-composer/internal/agentexec"
 	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/store"
+	"github.com/zhangkun/i3-composer/internal/wf"
 )
 
 func TestParseAIFilePatches(t *testing.T) {
@@ -378,5 +379,975 @@ func TestBuildAIReworkCodingPromptGoIncludesLongInternalFiles(t *testing.T) {
 	}
 	if strings.Contains(prompt, "--- 现有文件：go.sum ---") {
 		t.Fatalf("Go 自动整改提示词应跳过锁文件 go.sum")
+	}
+}
+
+func TestExtractBuildErrorLinesGoCompilerAndTestFailures(t *testing.T) {
+	raw := strings.Join([]string{
+		"=== RUN   TestHealth",
+		"--- PASS: TestHealth (0.00s)",
+		"ok\tpbc/internal/health\t0.002s",
+		"FAIL\tpbc/cmd/service [build failed]",
+		"FAIL\tpbc/internal/api [build failed]",
+		"FAIL\tpbc/internal/handler [build failed]",
+		"FAIL\tpbc/internal/router [build failed]",
+		"FAIL\tpbc/internal/worker [build failed]",
+		"FAIL\tpbc/internal/job [build failed]",
+		"FAIL\tpbc/internal/report [build failed]",
+		"FAIL\tpbc/internal/export [build failed]",
+		"# pbc/internal/auth",
+		"internal/auth/auth.go:42:12: undefined: Foo",
+		"--- FAIL: TestAuthFilter (0.01s)",
+		"    auth_test.go:28: expected status 200, got 401",
+		"panic: nil pointer dereference",
+	}, "\n")
+
+	got := extractBuildErrorLines(raw)
+	idxPkg := strings.Index(got, "# pbc/internal/auth")
+	idxCompile := strings.Index(got, "internal/auth/auth.go:42:12: undefined: Foo")
+	idxFail := strings.Index(got, "--- FAIL: TestAuthFilter")
+	idxAssert := strings.Index(got, "auth_test.go:28: expected status 200, got 401")
+	idxPanic := strings.Index(got, "panic: nil pointer dereference")
+	idxBuildFailed := strings.Index(got, "FAIL\tpbc/cmd/service [build failed]")
+	if idxPkg < 0 || idxCompile < 0 || idxFail < 0 || idxAssert < 0 || idxPanic < 0 || idxBuildFailed < 0 {
+		t.Fatalf("缺少关键诊断行，实际输出：\n%s", got)
+	}
+	if !(idxCompile < idxFail && idxFail < idxBuildFailed) {
+		t.Fatalf("优先级排序错误：编译错误应置顶，单测断言次之，[build failed] 折叠放末尾：\n%s", got)
+	}
+	if !strings.Contains(got, "另有 3 个下游包因依赖编译失败跳过") {
+		t.Fatalf("期望折叠多余 [build failed] 下游包，实际输出：\n%s", got)
+	}
+	if strings.Contains(got, "FAIL\tpbc/internal/export [build failed]") {
+		t.Fatalf("超过 5 条的 [build failed] 不应展开：\n%s", got)
+	}
+
+	// 验证 TypeScript 与 Java 编译/断言提取优先级。
+	tsRaw := "npm run build\nsrc/service.ts(18,5): error TS2322: Type 'string' is not assignable to type 'number'.\nnot ok 1 - should filter items"
+	tsGot := extractBuildErrorLines(tsRaw)
+	if strings.Index(tsGot, "src/service.ts(18,5): error TS2322") < 0 || strings.Index(tsGot, "not ok 1") < 0 ||
+		strings.Index(tsGot, "src/service.ts(18,5): error TS2322") > strings.Index(tsGot, "not ok 1") {
+		t.Fatalf("TypeScript 报错优先级不正确：\n%s", tsGot)
+	}
+
+	javaRaw := strings.Join([]string{
+		"[INFO] Running com.example.DemoTest",
+		"[ERROR]   DemoTest.testCreate:45 Status expected:<200> but was:<404>",
+		"[ERROR] COMPILATION ERROR :",
+		"[ERROR] /work/src/main/java/Foo.java:[15,20] cannot find symbol",
+		"  symbol:   variable bar",
+		"Caused by: org.h2.jdbc.JdbcSQLSyntaxErrorException: Column \"X\" not found",
+		"[ERROR] -> [Help 1]",
+	}, "\n")
+	javaGot := extractBuildErrorLines(javaRaw)
+	if strings.Contains(javaGot, "[Help 1]") || strings.Contains(javaGot, "[INFO]") {
+		t.Fatalf("Java 报错应过滤 [INFO] 与 Maven Help 噪声：\n%s", javaGot)
+	}
+	if strings.Index(javaGot, "Foo.java:[15,20]") > strings.Index(javaGot, "Status expected:<200>") {
+		t.Fatalf("Java 编译错误应排在断言失败前：\n%s", javaGot)
+	}
+}
+
+func TestAIReworkToolLoopEditAndSelfHeal(t *testing.T) {
+	prevPoll := aiReworkPollInterval
+	prevHook := onAIReworkDone
+	prevTestHook := reworkPipeTestHook
+	aiReworkPollInterval = 10 * time.Millisecond
+	t.Cleanup(func() {
+		aiReworkPollInterval = prevPoll
+		onAIReworkDone = prevHook
+		reworkPipeTestHook = prevTestHook
+	})
+
+	var (
+		mu              sync.Mutex
+		toolStep        int
+		pipeTestCalls   int
+		observedToolRes []string
+		reviewCalled    int
+	)
+
+	// 模拟真实沙箱：第 1 次含语法/未定义符号返回多包 [build failed] + 精确 file.go:line:col，修复后绿灯通过。
+	reworkPipeTestHook = func(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string, execPlan *domain.ExecutionPlan) (wf.TestOut, error) {
+		mu.Lock()
+		pipeTestCalls++
+		mu.Unlock()
+		authSrc := files["internal/auth/auth.go"]
+		if strings.Contains(authSrc, "undefinedSymbol()") {
+			out := strings.Join([]string{
+				"FAIL\tpbc-tool/cmd/app [build failed]",
+				"FAIL\tpbc-tool/internal/api [build failed]",
+				"# pbc-tool/internal/auth",
+				"internal/auth/auth.go:4:9: undefined: undefinedSymbol",
+			}, "\n")
+			return wf.TestOut{Pass: 0, Total: 0, Output: out}, fmt.Errorf("go test 失败：%s", out)
+		}
+		if strings.Contains(authSrc, `return "approved"`) {
+			return wf.TestOut{Pass: 3, Total: 3, Passed: []string{"TestAuth", "TestFilter", "TestHealth"}}, nil
+		}
+		return wf.TestOut{Pass: 1, Total: 2, Failures: []string{"TestAuth"}, Output: "--- FAIL: TestAuth (0.00s)\n    auth_test.go:10: expected approved, got pending"}, fmt.Errorf("go test 失败")
+	}
+
+	mockLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []struct {
+				Role       string `json:"role"`
+				Content    string `json:"content"`
+				ToolCallID string `json:"tool_call_id"`
+			} `json:"messages"`
+			Tools []any `json:"tools"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		sys := ""
+		for _, m := range req.Messages {
+			if m.Role == "system" {
+				sys = m.Content
+			}
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(sys, "自动代码评审专家") {
+			mu.Lock()
+			reviewCalled++
+			mu.Unlock()
+			reply := "## 1. 评审结论\n结论：通过（可进入 AT 验收打 tag）。\n<!-- i3-review-json {\"verdict\":\"pass\",\"summary\":\"已修复状态返回并通过全部单测\"} -->"
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "chatcmpl-review", "model": "deepseek-v4.1-flash",
+				"choices": []map[string]any{{
+					"finish_reason": "stop",
+					"message":       map[string]any{"role": "assistant", "content": reply},
+				}},
+				"usage": map[string]any{"total_tokens": 120},
+			})
+			return
+		}
+
+		mu.Lock()
+		toolStep++
+		step := toolStep
+		if len(req.Messages) > 0 && req.Messages[len(req.Messages)-1].Role == "tool" {
+			observedToolRes = append(observedToolRes, req.Messages[len(req.Messages)-1].Content)
+		}
+		mu.Unlock()
+
+		var choice map[string]any
+		switch step {
+		case 1:
+			choice = map[string]any{
+				"finish_reason": "tool_calls",
+				"message": map[string]any{
+					"role": "assistant",
+					"tool_calls": []map[string]any{{
+						"id": "call_1", "type": "function",
+						"function": map[string]any{
+							"name":      "read_file_lines",
+							"arguments": `{"path":"internal/auth/auth.go","start_line":1,"end_line":50}`,
+						},
+					}},
+				},
+			}
+		case 2:
+			// 第 1 次故意引入未定义符号编译错误。
+			choice = map[string]any{
+				"finish_reason": "tool_calls",
+				"message": map[string]any{
+					"role": "assistant",
+					"tool_calls": []map[string]any{{
+						"id": "call_2", "type": "function",
+						"function": map[string]any{
+							"name":      "edit_file",
+							"arguments": `{"path":"internal/auth/auth.go","old_string":"return \"pending\"","new_string":"return undefinedSymbol()"}`,
+						},
+					}},
+				},
+			}
+		case 3:
+			choice = map[string]any{
+				"finish_reason": "tool_calls",
+				"message": map[string]any{
+					"role": "assistant",
+					"tool_calls": []map[string]any{{
+						"id": "call_3", "type": "function",
+						"function": map[string]any{
+							"name":      "run_tests",
+							"arguments": `{}`,
+						},
+					}},
+				},
+			}
+		case 4:
+			// 看到真实 file.go:line:col 报错后精准修复。
+			choice = map[string]any{
+				"finish_reason": "tool_calls",
+				"message": map[string]any{
+					"role": "assistant",
+					"tool_calls": []map[string]any{{
+						"id": "call_4", "type": "function",
+						"function": map[string]any{
+							"name":      "edit_file",
+							"arguments": `{"path":"internal/auth/auth.go","old_string":"return undefinedSymbol()","new_string":"return \"approved\""}`,
+						},
+					}},
+				},
+			}
+		case 5:
+			choice = map[string]any{
+				"finish_reason": "tool_calls",
+				"message": map[string]any{
+					"role": "assistant",
+					"tool_calls": []map[string]any{{
+						"id": "call_5", "type": "function",
+						"function": map[string]any{
+							"name":      "run_tests",
+							"arguments": `{}`,
+						},
+					}},
+				},
+			}
+		default:
+			choice = map[string]any{
+				"finish_reason": "stop",
+				"message": map[string]any{
+					"role":    "assistant",
+					"content": "已局部修复 internal/auth/auth.go 并通过 3/3 沙箱测试。",
+				},
+			}
+		}
+
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":      fmt.Sprintf("chatcmpl-tool-%d", step),
+			"model":   "deepseek-v4.1-flash",
+			"choices": []map[string]any{choice},
+			"usage":   map[string]any{"total_tokens": 90},
+		})
+	}))
+	defer mockLLM.Close()
+
+	h := newHarness(t)
+	model, err := agentexec.NewChatModel(mockLLM.URL, "test-key", "deepseek-v4.1-flash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.bff.WorkerModel = model
+
+	if _, err := h.st.Append(t.Context(), projectsLog, store.FactProjectCreated, "PA", map[string]any{"id": "p-tool", "name": "Tool自愈测试"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), unitsLog, store.FactUnitCreated, "PA", store.Unit{ID: "pbc-tool", Name: "Tool单元", Kind: "pbc", Proj: "p-tool"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), "pbc-tool", store.FactItemCreated, "BA", store.Item{
+		ID: "US-20", Kind: "Story", Title: "审批状态修复", PBC: "pbc-tool",
+		Accept: []string{"审批通过时应返回 approved"}, AcceptBy: "BA", ComplyBy: "SA",
+		Steps: []store.Step{
+			{K: "gen", N: "生成制品"}, {K: "conv", N: "收敛过期"}, {K: "commit", N: "原子提交"},
+			{K: "test", N: "测试"}, {K: "build", N: "构建产物"}, {K: "tag", N: "打 tag 进池", Human: true},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), "pbc-tool", store.FactArtifactDrafted, "x-fe", domain.Version{
+		T: domain.Code, V: "1.0.1", At: "12-11 10:00", By: "x-fe", Source: "生成", St: domain.StDraft,
+		Files: map[string]string{
+			"go.mod":                "module pbc-tool\n\ngo 1.24\n",
+			"main.go":               "package main\nfunc main() {}\n",
+			"internal/auth/auth.go": "package auth\n\nfunc Status() string {\n\treturn \"pending\"\n}\n",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 写入结构化 AI 评审阻塞项
+	if _, err := h.st.Append(t.Context(), "pbc-tool", store.FactItemNote, "ai:deepseek", store.ItemNote{
+		ID: "US-20", Kind: "ai", Action: "ai_review", Stage: "review",
+		Text: "## 1. 评审结论\n结论：需修改。\n<!-- i3-review-json {\"verdict\":\"changes_requested\",\"summary\":\"Status 返回值未更新为 approved\",\"blockers\":[{\"id\":\"B1\",\"file\":\"internal/auth/auth.go\",\"symbol\":\"Status\",\"lines\":\"3-5\",\"fix\":\"将返回值改为 approved\",\"verify\":\"go test ./...\"}]} -->",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(t.Context(), "pbc-tool", store.FactItemBlocked, "BA", map[string]any{"id": "US-20", "reason": "需修复 Status", "by": "BA"}); err != nil {
+		t.Fatal(err)
+	}
+
+	stopSim := make(chan struct{})
+	go func() {
+		lastSeq := 0
+		for {
+			select {
+			case <-stopSim:
+				return
+			case <-time.After(15 * time.Millisecond):
+				facts, err := h.st.Load(context.Background(), "pbc-tool")
+				if err != nil {
+					continue
+				}
+				v, err := store.Project("pbc-tool", facts)
+				if err != nil || v.Seq == lastSeq {
+					continue
+				}
+				lastSeq = v.Seq
+				if it := v.Items["US-20"]; it != nil && it.Run == "running" {
+					for step := 0; step < 5; step++ {
+						_, _ = h.st.Append(context.Background(), "pbc-tool", store.FactItemStepDone, "i3-pipeline", map[string]any{"id": "US-20", "step": step, "at": "12-11 10:05"})
+					}
+					_, _ = h.st.Append(context.Background(), "pbc-tool", store.FactItemWaiting, "i3-pipeline", map[string]any{"id": "US-20"})
+				}
+			}
+		}
+	}()
+	defer close(stopSim)
+
+	doneCh := make(chan struct {
+		verdict string
+		rounds  int
+		err     error
+	}, 1)
+	onAIReworkDone = func(pbc, itemID, finalVerdict string, rounds int, err error) {
+		doneCh <- struct {
+			verdict string
+			rounds  int
+			err     error
+		}{finalVerdict, rounds, err}
+	}
+
+	resp, _ := h.do(t, http.MethodPost, "/api/items/US-20/assist?pbc=pbc-tool", map[string]any{"action": "ai_rework"}, RoleBA)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("启动 ai_rework 失败: %d", resp.StatusCode)
+	}
+
+	select {
+	case res := <-doneCh:
+		if res.err != nil {
+			t.Fatalf("Tool Calling 自愈失败: %v", res.err)
+		}
+		if res.verdict != "pass" || res.rounds != 1 {
+			t.Fatalf("期望 1 轮闭环通过，实际 verdict=%q rounds=%d", res.verdict, res.rounds)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("等待 Tool Calling 自愈闭环超时")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if pipeTestCalls != 2 {
+		t.Fatalf("期望执行 2 次真实沙箱测试（1 次红灯自愈 + 1 次绿灯验证），实际 %d 次", pipeTestCalls)
+	}
+	if len(observedToolRes) < 5 {
+		t.Fatalf("期望至少收到 5 次工具执行结果，实际 %d", len(observedToolRes))
+	}
+	if !strings.Contains(observedToolRes[0], "L0001: package auth") {
+		t.Fatalf("read_file_lines 应带 L0001 行号前缀，实际：%s", observedToolRes[0])
+	}
+	if !strings.Contains(observedToolRes[2], "internal/auth/auth.go:4:9: undefined: undefinedSymbol") || !strings.Contains(observedToolRes[2], `"ok":false`) {
+		t.Fatalf("首次 run_tests 应返回真实 file:line:col 报错 JSON，实际：%s", observedToolRes[2])
+	}
+	if !strings.Contains(observedToolRes[4], `"ok":true`) || !strings.Contains(observedToolRes[4], `"pass":3`) {
+		t.Fatalf("第二次 run_tests 应返回绿灯 JSON，实际：%s", observedToolRes[4])
+	}
+
+	facts, err := h.st.Load(t.Context(), "pbc-tool")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := store.Project("pbc-tool", facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes := v.Versions[domain.Code]
+	if len(codes) != 2 {
+		t.Fatalf("期望仅落账 1 个新草稿版本（共 2 个版本），实际 %d", len(codes))
+	}
+	latest := codes[len(codes)-1]
+	if latest.Source != domain.SourceAIRework {
+		t.Fatalf("期望 SourceAIRework，实际 %q", latest.Source)
+	}
+	if !strings.Contains(latest.Files["internal/auth/auth.go"], `return "approved"`) {
+		t.Fatalf("最终落账代码未包含修复内容：%q", latest.Files["internal/auth/auth.go"])
+	}
+	if latest.Files["go.mod"] != "module pbc-tool\n\ngo 1.24\n" || latest.Files["main.go"] != "package main\nfunc main() {}\n" {
+		t.Fatalf("未修改文件应完整保留：%+v", latest.Files)
+	}
+}
+
+func TestAIReworkPatchSearchReplaceAndShrinkGuard(t *testing.T) {
+	prevTestHook := reworkPipeTestHook
+	t.Cleanup(func() { reworkPipeTestHook = prevTestHook })
+
+	// 构造一个 100 行的大文件以验证防缩水护栏与 ===PATCH=== 局部替换。
+	var lines []string
+	lines = append(lines, "package svc")
+	for i := 1; i <= 95; i++ {
+		lines = append(lines, fmt.Sprintf("// helper line %03d", i))
+	}
+	lines = append(lines, "func Status() string {", "\treturn \"pending\"", "}")
+	bigOrig := strings.Join(lines, "\n") + "\n"
+
+	baseFiles := map[string]string{
+		"go.mod":              "module pbc-patch\n\ngo 1.24\n",
+		"internal/svc/svc.go": bigOrig,
+	}
+
+	// 1) 直接验证 ===PATCH=== 局部替换生效且完整保留其余 95+ 行。
+	patchRaw := "===PATCH: internal/svc/svc.go===\n<<<SEARCH\nfunc Status() string {\n\treturn \"pending\"\n}\n===\nfunc Status() string {\n\treturn \"approved\"\n}\n>>>REPLACE\n===END_PATCH===\n"
+	parsed, err := reworkParseDualPatches(patchRaw)
+	if err != nil {
+		t.Fatalf("reworkParseDualPatches 失败: %v", err)
+	}
+	appliedMap, appliedPaths, err := reworkApplyPatchBlocks(unitStackGo, baseFiles, baseFiles, parsed)
+	if err != nil {
+		t.Fatalf("reworkApplyPatchBlocks 失败: %v", err)
+	}
+	if len(appliedPaths) != 1 || appliedPaths[0] != "internal/svc/svc.go" {
+		t.Fatalf("期望仅修改 internal/svc/svc.go，实际 %v", appliedPaths)
+	}
+	if !strings.Contains(appliedMap["internal/svc/svc.go"], `return "approved"`) || reworkCountLines(appliedMap["internal/svc/svc.go"]) != reworkCountLines(bigOrig) {
+		t.Fatalf("局部补丁应精确替换且保留所有未改动行")
+	}
+
+	// 2) 验证大文件全量覆写行数骤降 >40% 被防缩水护栏拒绝。
+	shrinkRaw := "===FILE: internal/svc/svc.go===\npackage svc\nfunc Status() string { return \"approved\" }\n===END_FILE===\n"
+	shrinkSet, err := reworkParseDualPatches(shrinkRaw)
+	if err != nil {
+		t.Fatalf("解析全文件补丁失败: %v", err)
+	}
+	if _, _, err := reworkApplyPatchBlocks(unitStackGo, baseFiles, baseFiles, shrinkSet); err == nil || !strings.Contains(err.Error(), "防缩水护栏拦截") {
+		t.Fatalf("期望大文件骤降被防缩水护栏拦截，实际 err=%v", err)
+	}
+
+	// 3) 验证降级 4-trial 循环：
+	//    Trial 1 遭遇 ErrOutputTruncated -> Trial 2 自动收窄范围并触发缩水拦截（不毒化 baseFiles）->
+	//    Trial 3 使用 ===PATCH=== 仅局部替换并绿灯通过。
+	var (
+		mu             sync.Mutex
+		trialCalls     int
+		prompts        []string
+		testedContents []string
+	)
+	reworkPipeTestHook = func(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string, execPlan *domain.ExecutionPlan) (wf.TestOut, error) {
+		mu.Lock()
+		testedContents = append(testedContents, files["internal/svc/svc.go"])
+		mu.Unlock()
+		if strings.Contains(files["internal/svc/svc.go"], `return "approved"`) && reworkCountLines(files["internal/svc/svc.go"]) > 80 {
+			return wf.TestOut{Pass: 2, Total: 2}, nil
+		}
+		return wf.TestOut{Output: "internal/svc/svc.go:97:1: test failed"}, fmt.Errorf("test failed")
+	}
+
+	mockLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		mu.Lock()
+		trialCalls++
+		call := trialCalls
+		for _, m := range req.Messages {
+			if m.Role == "user" {
+				prompts = append(prompts, m.Content)
+			}
+		}
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		switch call {
+		case 1:
+			// 模拟 max_tokens 截断（finish_reason == "length"）
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "chatcmpl-trunc", "model": "deepseek-v4.1-flash",
+				"choices": []map[string]any{{
+					"finish_reason": "length",
+					"message":       map[string]any{"role": "assistant", "content": "===FILE: internal/svc/svc.go===\npackage svc\n// truncated"},
+				}},
+				"usage": map[string]any{"total_tokens": 12288},
+			})
+		case 2:
+			// 试图用缩水大文件覆写 -> 被护栏拦截
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "chatcmpl-shrink", "model": "deepseek-v4.1-flash",
+				"choices": []map[string]any{{
+					"finish_reason": "stop",
+					"message":       map[string]any{"role": "assistant", "content": shrinkRaw},
+				}},
+				"usage": map[string]any{"total_tokens": 120},
+			})
+		default:
+			// 使用 ===PATCH=== 精准替换成功
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "chatcmpl-patch-ok", "model": "deepseek-v4.1-flash",
+				"choices": []map[string]any{{
+					"finish_reason": "stop",
+					"message":       map[string]any{"role": "assistant", "content": patchRaw},
+				}},
+				"usage": map[string]any{"total_tokens": 150},
+			})
+		}
+	}))
+	defer mockLLM.Close()
+
+	h := newHarness(t)
+	model, err := agentexec.NewChatModel(mockLLM.URL, "test-key", "deepseek-v4.1-flash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.bff.WorkerModel = model
+
+	it := &store.Item{
+		ID: "US-21", PBC: "pbc-patch", Title: "防毒化与补丁协议测试", Kind: "Story",
+		Notes: []store.ItemNote{{
+			Kind: "ai", Action: "ai_review",
+			Text: "结论：需修改\n<!-- i3-review-json {\"verdict\":\"changes_requested\",\"blockers\":[{\"id\":\"B1\",\"file\":\"internal/svc/svc.go\",\"symbol\":\"Status\",\"lines\":\"97-99\",\"fix\":\"返回 approved\"},{\"id\":\"B2\",\"file\":\"internal/other/other.go\",\"fix\":\"次要项\"}]} -->",
+		}},
+	}
+	ledger := &itemStatusLedger{
+		view: &store.View{Items: map[string]*store.Item{"US-21": it}},
+	}
+	unit := store.Unit{ID: "pbc-patch", Kind: "pbc"}
+
+	fb := h.bff.reworkRunFallbackPatchLoop(t.Context(), ledger, unit, it, unitStackGo, 1, baseFiles, nil, "", "", "", 0, "")
+	if fb.AcceptedFiles == nil {
+		t.Fatalf("期望第 3 次尝试局部补丁通过，实际失败：%s", fb.LastTestErr)
+	}
+	if baseFiles["internal/svc/svc.go"] != bigOrig {
+		t.Fatalf("只读 baseFiles 不得被任何 trial 毒化修改")
+	}
+	if !strings.Contains(fb.AcceptedFiles["internal/svc/svc.go"], `return "approved"`) || reworkCountLines(fb.AcceptedFiles["internal/svc/svc.go"]) != reworkCountLines(bigOrig) {
+		t.Fatalf("最终接受文件应保留原始全部代码并仅做局部替换")
+	}
+	if len(prompts) < 3 {
+		t.Fatalf("期望 3 次提示词调用，实际 %d", len(prompts))
+	}
+	if !strings.Contains(prompts[1], "自动收窄范围") || strings.Contains(prompts[1], "[B2]") {
+		t.Fatalf("ErrOutputTruncated 后下一轮应自动收窄到仅第 1 个 blocker，实际提示词：\n%s", prompts[1])
+	}
+	if !strings.Contains(prompts[2], "防缩水护栏拦截") {
+		t.Fatalf("缩水被拦截后应向下一轮反馈护栏原因，实际提示词：\n%s", prompts[2])
+	}
+}
+
+func TestAIReworkPassesExecutionPlanForTypeScript(t *testing.T) {
+	prevTestHook := reworkPipeTestHook
+	t.Cleanup(func() { reworkPipeTestHook = prevTestHook })
+
+	wantPlan := domain.NodeExecutionPlan()
+	var (
+		mu            sync.Mutex
+		capturedPlans []*domain.ExecutionPlan
+	)
+	reworkPipeTestHook = func(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string, execPlan *domain.ExecutionPlan) (wf.TestOut, error) {
+		mu.Lock()
+		capturedPlans = append(capturedPlans, execPlan)
+		mu.Unlock()
+		if execPlan == nil {
+			return wf.TestOut{}, fmt.Errorf("服务制品缺少 go.mod，Go 执行方案需要模块声明")
+		}
+		return wf.TestOut{Pass: 2, Total: 2}, nil
+	}
+
+	var callNum int
+	mockLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		callNum++
+		w.Header().Set("Content-Type", "application/json")
+		var choice map[string]any
+		switch callNum {
+		case 1:
+			choice = map[string]any{
+				"finish_reason": "tool_calls",
+				"message": map[string]any{
+					"role": "assistant",
+					"tool_calls": []map[string]any{{
+						"id": "ts_1", "type": "function",
+						"function": map[string]any{
+							"name":      "edit_file",
+							"arguments": `{"path":"src/main.ts","old_string":"export const ready = false;","new_string":"export const ready = true;"}`,
+						},
+					}},
+				},
+			}
+		case 2:
+			choice = map[string]any{
+				"finish_reason": "tool_calls",
+				"message": map[string]any{
+					"role": "assistant",
+					"tool_calls": []map[string]any{{
+						"id": "ts_2", "type": "function",
+						"function": map[string]any{
+							"name":      "run_tests",
+							"arguments": `{}`,
+						},
+					}},
+				},
+			}
+		default:
+			choice = map[string]any{
+				"finish_reason": "stop",
+				"message": map[string]any{
+					"role":    "assistant",
+					"content": "TS 修复并通过 node --test。",
+				},
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": fmt.Sprintf("chatcmpl-ts-%d", callNum), "model": "deepseek-v4.1-flash",
+			"choices": []map[string]any{choice},
+			"usage":   map[string]any{"total_tokens": 80},
+		})
+	}))
+	defer mockLLM.Close()
+
+	h := newHarness(t)
+	model, err := agentexec.NewChatModel(mockLLM.URL, "test-key", "deepseek-v4.1-flash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.bff.WorkerModel = model
+
+	it := &store.Item{
+		ID: "US-TS-1", PBC: "pbc-ts", Title: "TS 执行计划透传", Kind: "Story",
+		SpecDelivery: &domain.SpecDelivery{Execution: &wantPlan},
+	}
+	ledger := &itemStatusLedger{
+		view: &store.View{Items: map[string]*store.Item{"US-TS-1": it}},
+	}
+	baseFiles := map[string]string{
+		"package.json":  `{"type":"module"}`,
+		"tsconfig.json": `{"compilerOptions":{"target":"ES2022"}}`,
+		"src/main.ts":   "export const ready = false;\n",
+	}
+	unit := store.Unit{ID: "pbc-ts", Kind: "pbc"}
+	execPlan := itemExecutionPlan(ledger.view, it)
+	if execPlan == nil || *execPlan != wantPlan {
+		t.Fatalf("itemExecutionPlan 未提取到 TS ExecutionPlan: %+v", execPlan)
+	}
+
+	res := h.bff.reworkRunAgentRound(t.Context(), ledger, unit, it, unitStackTypeScript, 1, baseFiles, execPlan, "")
+	if res.AcceptedFiles == nil {
+		t.Fatalf("TS Tool Calling 自愈应通过，实际失败：%s", res.LastTestErr)
+	}
+	if len(capturedPlans) == 0 || capturedPlans[0] == nil || *capturedPlans[0] != wantPlan {
+		t.Fatalf("期望向 Pipe.Test 透传 NodeExecutionPlan，实际捕获：%+v", capturedPlans)
+	}
+}
+
+func TestAIReworkStopsImmediatelyOnNeedsVerification(t *testing.T) {
+	prevPoll := aiReworkPollInterval
+	prevHook := onAIReworkDone
+	prevTestHook := reworkPipeTestHook
+	aiReworkPollInterval = 10 * time.Millisecond
+	reworkPipeTestHook = nil
+	t.Cleanup(func() {
+		aiReworkPollInterval = prevPoll
+		onAIReworkDone = prevHook
+		reworkPipeTestHook = prevTestHook
+	})
+
+	var (
+		mu          sync.Mutex
+		codingCalls int
+		reviewCalls int
+	)
+	mockLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		sys := ""
+		for _, m := range req.Messages {
+			if m.Role == "system" {
+				sys = m.Content
+			}
+		}
+		mu.Lock()
+		var reply string
+		if strings.Contains(sys, "自动代码评审专家") {
+			reviewCalls++
+			reply = "## 1. 评审结论\n结论：判不了。\n<!-- i3-review-json {\"verdict\":\"needs_verification\",\"summary\":\"缺少外部依赖运行时凭证，需人工核查\"} -->"
+		} else {
+			codingCalls++
+			reply = "===FILE: main.go===\npackage main\nfunc main() { _ = 1 }\n===END_FILE==="
+		}
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "chatcmpl-nv", "model": "deepseek-v4.1-flash",
+			"choices": []map[string]any{{
+				"finish_reason": "stop",
+				"message":       map[string]any{"role": "assistant", "content": reply},
+			}},
+			"usage": map[string]any{"total_tokens": 100},
+		})
+	}))
+	defer mockLLM.Close()
+
+	h := newHarness(t)
+	model, err := agentexec.NewChatModel(mockLLM.URL, "test-key", "deepseek-v4.1-flash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.bff.WorkerModel = model
+
+	_, _ = h.st.Append(t.Context(), projectsLog, store.FactProjectCreated, "PA", map[string]any{"id": "p-nv", "name": "收敛测试"})
+	_, _ = h.st.Append(t.Context(), unitsLog, store.FactUnitCreated, "PA", store.Unit{ID: "pbc-nv", Name: "收敛单元", Kind: "pbc", Proj: "p-nv"})
+	_, _ = h.st.Append(t.Context(), "pbc-nv", store.FactItemCreated, "BA", store.Item{
+		ID: "US-30", Kind: "Story", Title: "待人工复核立即收敛", PBC: "pbc-nv",
+		Accept: []string{"验证外部回调"}, AcceptBy: "BA", ComplyBy: "SA",
+		Steps: []store.Step{
+			{K: "gen", N: "生成制品"}, {K: "conv", N: "收敛过期"}, {K: "commit", N: "原子提交"},
+			{K: "test", N: "测试"}, {K: "build", N: "构建产物"}, {K: "tag", N: "打 tag 进池", Human: true},
+		},
+	})
+	_, _ = h.st.Append(t.Context(), "pbc-nv", store.FactArtifactDrafted, "x-fe", domain.Version{
+		T: domain.Code, V: "1.0.1", At: "12-11 10:00", By: "x-fe", Source: "生成", St: domain.StDraft,
+		Files: map[string]string{"main.go": "package main\nfunc main() {}\n"},
+	})
+	_, _ = h.st.Append(t.Context(), "pbc-nv", store.FactItemBlocked, "BA", map[string]any{"id": "US-30", "reason": "初审打回", "by": "BA"})
+
+	stopSim := make(chan struct{})
+	go func() {
+		lastSeq := 0
+		for {
+			select {
+			case <-stopSim:
+				return
+			case <-time.After(15 * time.Millisecond):
+				facts, err := h.st.Load(context.Background(), "pbc-nv")
+				if err != nil {
+					continue
+				}
+				v, err := store.Project("pbc-nv", facts)
+				if err != nil || v.Seq == lastSeq {
+					continue
+				}
+				lastSeq = v.Seq
+				if it := v.Items["US-30"]; it != nil && it.Run == "running" {
+					for step := 0; step < 5; step++ {
+						_, _ = h.st.Append(context.Background(), "pbc-nv", store.FactItemStepDone, "i3-pipeline", map[string]any{"id": "US-30", "step": step, "at": "12-11 10:05"})
+					}
+					_, _ = h.st.Append(context.Background(), "pbc-nv", store.FactItemWaiting, "i3-pipeline", map[string]any{"id": "US-30"})
+				}
+			}
+		}
+	}()
+	defer close(stopSim)
+
+	doneCh := make(chan struct {
+		verdict string
+		rounds  int
+		err     error
+	}, 1)
+	onAIReworkDone = func(pbc, itemID, finalVerdict string, rounds int, err error) {
+		doneCh <- struct {
+			verdict string
+			rounds  int
+			err     error
+		}{finalVerdict, rounds, err}
+	}
+
+	resp, _ := h.do(t, http.MethodPost, "/api/items/US-30/assist?pbc=pbc-nv", map[string]any{"action": "ai_rework"}, RoleBA)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("启动 ai_rework 失败: %d", resp.StatusCode)
+	}
+
+	select {
+	case res := <-doneCh:
+		if res.err != nil {
+			t.Fatalf("unexpected err: %v", res.err)
+		}
+		if res.verdict != "needs_verification" || res.rounds != 1 {
+			t.Fatalf("needs_verification 应在 1 轮后立即停止，实际 verdict=%q rounds=%d", res.verdict, res.rounds)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("超时未收敛")
+	}
+
+	facts, _ := h.st.Load(t.Context(), "pbc-nv")
+	v, _ := store.Project("pbc-nv", facts)
+	it := v.Items["US-30"]
+	foundStopNote := false
+	for _, n := range it.Notes {
+		if n.Action == "ai_rework_limit" && strings.Contains(n.Text, "人工复核") {
+			foundStopNote = true
+		}
+	}
+	if !foundStopNote {
+		t.Fatalf("缺少交由人工复核的说明 note，实际 notes=%+v", it.Notes)
+	}
+}
+
+func TestAIReworkServerVerifyRejectsUnverifiedClaimAndNoMisleadingErrorText(t *testing.T) {
+	prevPoll := aiReworkPollInterval
+	prevHook := onAIReworkDone
+	prevTestHook := reworkPipeTestHook
+	aiReworkPollInterval = 10 * time.Millisecond
+	t.Cleanup(func() {
+		aiReworkPollInterval = prevPoll
+		onAIReworkDone = prevHook
+		reworkPipeTestHook = prevTestHook
+	})
+
+	var serverVerifyCalls int
+	reworkPipeTestHook = func(ctx context.Context, pbc, commit string, kind domain.UnitKind, files map[string]string, execPlan *domain.ExecutionPlan) (wf.TestOut, error) {
+		serverVerifyCalls++
+		return wf.TestOut{Output: "# pbc-unv\nmain.go:3:1: syntax error"}, fmt.Errorf("go test 失败")
+	}
+
+	var calls int
+	mockLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		var choice map[string]any
+		switch calls {
+		case 1:
+			// 模型只调 edit_file 却跳过 run_tests，企图口头声称通过！
+			choice = map[string]any{
+				"finish_reason": "tool_calls",
+				"message": map[string]any{
+					"role": "assistant",
+					"tool_calls": []map[string]any{{
+						"id": "u_1", "type": "function",
+						"function": map[string]any{
+							"name":      "edit_file",
+							"arguments": `{"path":"main.go","old_string":"func main() {}","new_string":"func main() { broken("}`,
+						},
+					}},
+				},
+			}
+		case 2:
+			choice = map[string]any{
+				"finish_reason": "stop",
+				"message":       map[string]any{"role": "assistant", "content": "已全部修复并通过测试。"},
+			}
+		default:
+			choice = map[string]any{
+				"finish_reason": "stop",
+				"message":       map[string]any{"role": "assistant", "content": "===FILE: main.go===\npackage main\nfunc main() { stillBroken(\n===END_FILE==="},
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": fmt.Sprintf("chatcmpl-unv-%d", calls), "model": "deepseek-v4.1-flash",
+			"choices": []map[string]any{choice},
+			"usage":   map[string]any{"total_tokens": 50},
+		})
+	}))
+	defer mockLLM.Close()
+
+	h := newHarness(t)
+	model, err := agentexec.NewChatModel(mockLLM.URL, "test-key", "deepseek-v4.1-flash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.bff.WorkerModel = model
+
+	_, _ = h.st.Append(t.Context(), projectsLog, store.FactProjectCreated, "PA", map[string]any{"id": "p-unv", "name": "复核拦截测试"})
+	_, _ = h.st.Append(t.Context(), unitsLog, store.FactUnitCreated, "PA", store.Unit{ID: "pbc-unv", Name: "复核单元", Kind: "pbc", Proj: "p-unv"})
+	_, _ = h.st.Append(t.Context(), "pbc-unv", store.FactItemCreated, "BA", store.Item{
+		ID: "US-40", Kind: "Story", Title: "服务端复测兜底", PBC: "pbc-unv",
+		Accept: []string{"编译通过"}, AcceptBy: "BA", ComplyBy: "SA",
+	})
+	_, _ = h.st.Append(t.Context(), "pbc-unv", store.FactArtifactDrafted, "x-fe", domain.Version{
+		T: domain.Code, V: "1.0.1", At: "12-11 10:00", By: "x-fe", Source: "生成", St: domain.StDraft,
+		Files: map[string]string{"go.mod": "module pbc-unv\n\ngo 1.24\n", "main.go": "package main\nfunc main() {}\n"},
+	})
+
+	doneCh := make(chan error, 1)
+	onAIReworkDone = func(pbc, itemID, finalVerdict string, rounds int, err error) {
+		doneCh <- err
+	}
+
+	resp, _ := h.do(t, http.MethodPost, "/api/items/US-40/assist?pbc=pbc-unv", map[string]any{"action": "ai_rework"}, RoleBA)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("启动 ai_rework 失败: %d", resp.StatusCode)
+	}
+	select {
+	case err := <-doneCh:
+		if err == nil {
+			t.Fatal("期望编译失败时拒绝落草稿")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("等待超时")
+	}
+
+	if serverVerifyCalls == 0 {
+		t.Fatal("服务端必须亲自复测未调用 run_tests 的模型产出")
+	}
+	facts, _ := h.st.Load(t.Context(), "pbc-unv")
+	v, _ := store.Project("pbc-unv", facts)
+	if len(v.Versions[domain.Code]) != 1 {
+		t.Fatalf("未通过测试时不得写入新草稿，实际版本数=%d", len(v.Versions[domain.Code]))
+	}
+	var errNote string
+	for _, n := range v.Items["US-40"].Notes {
+		if n.Action == "ai_rework_error" {
+			errNote = n.Text
+		}
+	}
+	if !strings.Contains(errNote, "未写入新草稿，原提交代码保持完好不受影响") || strings.Contains(errNote, "已保留现场") {
+		t.Fatalf("失败文案应明确提示未写入新草稿且原代码完好，并去除误导性的「已保留现场」，实际：%q", errNote)
+	}
+}
+
+func TestAIReworkWorkspaceToolsAndRollbackGuards(t *testing.T) {
+	var bigLines []string
+	bigLines = append(bigLines, "package svc")
+	for i := 1; i <= 85; i++ {
+		bigLines = append(bigLines, fmt.Sprintf("var line%03d = %d", i, i))
+	}
+	bigLines = append(bigLines, "func Dup() { _ = 1 }", "func Dup2() { _ = 1 }")
+	bigSrc := strings.Join(bigLines, "\n") + "\n"
+
+	base := map[string]string{
+		"go.mod":              "module demo\n\ngo 1.24\n",
+		"internal/svc/svc.go": bigSrc,
+	}
+	ws := reworkNewWorkspace(nil, "pbc-ws", "US-99", domain.KindPBC, unitStackGo, 1, base, nil)
+
+	// 1) list_files + prefix
+	listOut, err := ws.dispatchTool(t.Context(), agentexec.ToolCall{Name: "list_files", Arguments: `{"prefix":"internal/"}`})
+	if err != nil || !strings.Contains(listOut, `"internal/svc/svc.go"`) || strings.Contains(listOut, `"go.mod"`) {
+		t.Fatalf("list_files 前缀过滤异常: err=%v out=%s", err, listOut)
+	}
+
+	// 2) search_code 大小写不敏感
+	searchOut, err := ws.dispatchTool(t.Context(), agentexec.ToolCall{Name: "search_code", Arguments: `{"query":"dup","path_prefix":"internal/"}`})
+	if err != nil || !strings.Contains(searchOut, "internal/svc/svc.go:87:") {
+		t.Fatalf("search_code 未命中预期行: err=%v out=%s", err, searchOut)
+	}
+
+	// 3) edit_file：受保护文件拦截、0 次匹配附近行提示、多次匹配行号提示
+	if _, err := ws.toolEditFile("go.mod", "module demo", "module evil"); err == nil || !strings.Contains(err.Error(), "受保护") {
+		t.Fatalf("期望保护 go.mod，实际 err=%v", err)
+	}
+	if _, err := ws.toolEditFile("internal/svc/svc.go", "func Dup() { _ = 999 }", "func Dup() {}"); err == nil || !strings.Contains(err.Error(), "出现 0 次") {
+		t.Fatalf("期望 0 次匹配错误提示，实际 err=%v", err)
+	}
+	if _, err := ws.toolEditFile("internal/svc/svc.go", "_ = 1", "_ = 2"); err == nil || !strings.Contains(err.Error(), "匹配到 2 处") {
+		t.Fatalf("期望多次匹配错误提示，实际 err=%v", err)
+	}
+
+	// 4) write_file：大文件防缩水护栏 + 新建文件 + revert_file 回滚与删除
+	if _, err := ws.toolWriteFile("internal/svc/svc.go", "package svc\nfunc Short() {}\n"); err == nil || !strings.Contains(err.Error(), "防缩水护栏拦截") {
+		t.Fatalf("write_file 覆写大文件缩水应被拦截，实际 err=%v", err)
+	}
+	if _, err := ws.toolWriteFile("internal/svc/new_helper.go", "package svc\nfunc NewHelper() {}\n"); err != nil {
+		t.Fatalf("write_file 创建新文件失败: %v", err)
+	}
+	if _, err := ws.toolEditFile("internal/svc/svc.go", "func Dup() { _ = 1 }", "func Dup() { _ = 42 }"); err != nil {
+		t.Fatalf("edit_file 局部修改失败: %v", err)
+	}
+	if _, err := ws.toolRevertFile("internal/svc/svc.go"); err != nil {
+		t.Fatalf("revert_file 恢复原文件失败: %v", err)
+	}
+	if ws.workingFiles["internal/svc/svc.go"] != bigSrc {
+		t.Fatal("revert_file 后文件内容应与 baseFiles 一致")
+	}
+	if _, err := ws.toolRevertFile("internal/svc/new_helper.go"); err != nil {
+		t.Fatalf("revert_file 删除新建文件失败: %v", err)
+	}
+	if _, exists := ws.workingFiles["internal/svc/new_helper.go"]; exists {
+		t.Fatal("revert_file 应删除本轮新建文件")
 	}
 }

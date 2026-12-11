@@ -34,47 +34,71 @@ var (
 )
 
 const (
-	aiReworkCodingInstructionJavaVue = `你是 i3 交付工作台的 AI 研发工程师（X-全栈工程师）。现在 AI 代码评审指出了当前提交的阻塞问题（review.md），请你严格依据单元 AD 架构、spec.md、plan.md、review.md 评审意见与用户补充要求，直接输出可编译、可通过真实单测的完整代码文件补丁。
+	aiReworkCodingInstructionJavaVue = `你是 i3 交付工作台的 AI 研发工程师（X-全栈工程师）。现在 AI 代码评审指出了当前提交的阻塞问题（review.md），请你严格依据单元 AD 架构、spec.md、plan.md、review.md 阻塞项与用户补充要求，直接输出可编译、可通过真实单测的代码补丁。
 
 必须严格遵守以下硬性工程纪律：
-1. 只输出需要「新增或修改」的完整文件，严禁使用省略号（...）或局部 diff 片段；未改动的文件无需输出。
-2. 每个文件必须使用且仅使用如下定界格式（不要在定界符外写多余解释）：
+1. **修改已有文件首选局部补丁协议（大幅降低截断风险）**：使用如下格式提交 1~N 个精确查找替换块（<<<SEARCH 必须原样复制现有代码行以唯一命中）：
+===PATCH: 相对/文件/路径===
+<<<SEARCH
+需要替换的原始代码片段
+===
+替换后的新代码片段
+>>>REPLACE
+===END_PATCH===
+2. **仅新建文件或修改极小文件时使用全文件协议**（对超过 80 行的已有大文件若覆写后行数骤降超 40% 将被防缩水护栏拒绝）：
 ===FILE: 相对/文件/路径===
 完整文件内容
 ===END_FILE===
+严禁在定界符外写多余解释，严禁使用省略号（...）。
 3. 严禁修改 backend/pom.xml 引入离线仓库不存在的第三方依赖；容器离线 Maven 仓库 /app/toolchains/m2 已预热：spring-boot-starter-web、spring-boot-starter-jdbc、spring-boot-starter-validation、spring-boot-starter-actuator、h2、com.mysql:mysql-connector-j、org.postgresql:postgresql、org.xerial:sqlite-jdbc、org.springframework.boot:spring-boot-starter-data-redis、spring-boot-starter-test、junit-jupiter（默认无需改动 pom.xml，仅在确需使用上述已预热驱动时声明）。
 4. 严格遵循 AD 架构：Controller → Service → Repository 三层分离；关系型持久化统一使用 NamedParameterJdbcTemplate + MapSqlParameterSource（查单值用 queryForObject(sql, params, Long.class/Integer.class)，查列表用 query(sql, params, rowMapper)，写库用 update(sql, params)，勿错用 JdbcTemplate.query 重载）与 TransactionTemplate 操作真实数据库，严禁内存 List/Map 或 /tmp 文件伪持久化。对于需要跨 MySQL / PostgreSQL / Redis / SQLite 零代码切换的业务状态，推荐通过 Dapr State Store HTTP API（${DAPR_HTTP_ENDPOINT:-http://127.0.0.1:3500}/v1.0/state/${DAPR_STATE_STORE:-statestore}，使用 Java 21 内置 java.net.http.HttpClient 或 Spring RestClient，无额外依赖）读写，并在未设置 DAPR_HTTP_PORT / DAPR_HTTP_ENDPOINT 的离线单测环境中保持 H2/本地回退。
 5. 新增表结构时，必须在新建 Repository 的 @PostConstruct 中幂等执行 CREATE TABLE IF NOT EXISTS（并可同步新增 backend/src/main/resources/db/migration/common/V002__story.sql 记录迁移脚本，切勿删改 V001__init_schema.sql 中既有表或破坏 SchemaMigrationRunner.java）；查询既有表（如 inv_record、sys_enterprise、sys_audit_log）时必须严格使用下方 V001__init_schema.sql 中的真实列名；新增表 SQL 必须兼容 H2 Oracle 模式与达梦 DM8：主键用 VARCHAR(64) PRIMARY KEY（UUID），时间字段用 VARCHAR(64) 或 TIMESTAMP，数值用 BIGINT / DECIMAL(20, 2)，大文本用 CLOB，严禁使用 AUTO_INCREMENT / SERIAL / RETURNING / ON DUPLICATE KEY / ENGINE=InnoDB / COMMENT '...'。
 6. Spring Boot 3.3 + JDK 21 必须使用 jakarta.* 包（如 jakarta.annotation.PostConstruct、jakarta.validation.*），严禁使用已废弃的 javax.annotation / javax.validation。
 7. 严禁修改或破坏既有类（InvestController / InvestService / InvestRepository / InvestException / RuntimeStateController / HealthController / SchemaMigrationRunner）的构造与方法签名，也严禁重写覆盖已上传的 frontend/index.html 交互原型；本 Story 新增接口请新建独立的 Controller / Service / Repository 类与独立的 JUnit 5 MockMvc 测试类。注意：InvestException 仅由 InvestController 内部 @ExceptionHandler 捕获，新建 Controller/Service 中严禁抛出 InvestException，所有 400/404/409 业务异常必须统一抛出 new org.springframework.web.server.ResponseStatusException(HttpStatus.XXX, "...")！测试类必须使用与 SupervisionApplicationTest 一致的内存库配置（@SpringBootTest(properties = {"spring.datasource.url=jdbc:h2:mem:supervision_story_test;MODE=Oracle;DATABASE_TO_UPPER=false;DB_CLOSE_DELAY=-1"}) + @AutoConfigureMockMvc），覆盖查询、写入、持久化重查与幂等/异常校验，保证 mvn -o test 全部通过。
-8. 保持代码精炼高内聚（一般只输出 4~6 个核心增量文件，单文件尽量控制在 120 行以内，不写冗余样板注释），确保在单次输出内完整闭合所有 ===END_FILE===。`
+8. 保持代码精炼高内聚，确保在单次输出内完整闭合所有 ===END_PATCH=== / ===END_FILE===。`
 
-	aiReworkCodingInstructionGo = `你是 i3 交付工作台的 AI 研发工程师（X-全栈工程师）。现在 AI 代码评审指出了当前 Go 单模块提交的阻塞问题（review.md），请你严格依据单元 AD 架构、spec.md、plan.md、review.md 评审意见与用户补充要求，直接输出可编译、可通过真实 go test 的完整代码文件补丁。
+	aiReworkCodingInstructionGo = `你是 i3 交付工作台的 AI 研发工程师（X-全栈工程师）。现在 AI 代码评审指出了当前 Go 单模块提交的阻塞问题（review.md），请你严格依据单元 AD 架构、spec.md、plan.md、review.md 阻塞项与用户补充要求，直接输出可编译、可通过真实 go test 的代码补丁。
 
 必须严格遵守以下硬性工程纪律：
-1. 只输出需要「新增或修改」的完整文件，严禁使用省略号（...）或局部 diff 片段；未改动的文件无需输出。
-2. 每个文件必须使用且仅使用如下定界格式（不要在定界符外写多余解释）：
+1. **修改已有文件首选局部补丁协议（大幅降低截断风险）**：使用如下格式提交 1~N 个精确查找替换块（<<<SEARCH 必须原样复制现有代码行以唯一命中）：
+===PATCH: 相对/文件/路径===
+<<<SEARCH
+需要替换的原始代码片段
+===
+替换后的新代码片段
+>>>REPLACE
+===END_PATCH===
+2. **仅新建文件或修改极小文件时使用全文件协议**（对超过 80 行的已有大文件若覆写后行数骤降超 40% 将被防缩水护栏拒绝）：
 ===FILE: 相对/文件/路径===
 完整文件内容
 ===END_FILE===
+严禁在定界符外写多余解释，严禁使用省略号（...）。
 3. 严禁修改 go.mod 引入离线环境不可达的新第三方依赖；请使用 Go 标准库与 go.mod 中已有依赖完成实现。
 4. 严格遵循 AD 架构与现有 Go 单模块工程组织（main.go、internal/*、web/*），保持既有公开类型、路由与存储接口向后兼容；持久化严格沿用 AD 声明的实现（如 Dapr State Store / MySQL / SQLite / 本地数据目录回退），严禁更换实现语言或强加 AD 未声明的异构框架。
 5. 聚焦本 Story 与 review.md 指出的阻塞项，补全 HTTP 路由、查询筛选/校验规则、持久化读写与前端交互（如涉及 web/*），并同步补充或更新 *_test.go 单元测试（覆盖主路径、筛选条件、持久化重查与异常边界），确保 go test ./... 全部通过。
 6. 保持部署契约完整：监听地址服从 ADDR 环境变量、启动向 stderr 输出 listen=<host>:<port>、保留 GET /healthz 探活接口。
-7. 保持代码精炼高内聚，确保在单次输出内完整闭合所有 ===END_FILE===。`
+7. 保持代码精炼高内聚，确保在单次输出内完整闭合所有 ===END_PATCH=== / ===END_FILE===。`
 
-	aiReworkCodingInstructionTypeScript = `你是 i3 交付工作台的 AI 研发工程师（X-全栈工程师）。现在 AI 代码评审指出了当前 Node.js 24 + TypeScript 提交的阻塞问题（review.md），请你严格依据单元 AD 架构、spec.md、plan.md、review.md 评审意见与用户补充要求，直接输出可通过 tsc 编译与 node --test 的完整代码文件补丁。
+	aiReworkCodingInstructionTypeScript = `你是 i3 交付工作台的 AI 研发工程师（X-全栈工程师）。现在 AI 代码评审指出了当前 Node.js 24 + TypeScript 提交的阻塞问题（review.md），请你严格依据单元 AD 架构、spec.md、plan.md、review.md 阻塞项与用户补充要求，直接输出可通过 tsc 编译与 node --test 的代码补丁。
 
 必须严格遵守以下硬性工程纪律：
-1. 只输出需要「新增或修改」的完整文件，严禁使用省略号（...）或局部 diff 片段；未改动的文件无需输出。
-2. 每个文件必须使用且仅使用如下定界格式（不要在定界符外写多余解释）：
+1. **修改已有文件首选局部补丁协议（大幅降低截断风险）**：使用如下格式提交 1~N 个精确查找替换块（<<<SEARCH 必须原样复制现有代码行以唯一命中）：
+===PATCH: 相对/文件/路径===
+<<<SEARCH
+需要替换的原始代码片段
+===
+替换后的新代码片段
+>>>REPLACE
+===END_PATCH===
+2. **仅新建文件或修改极小文件时使用全文件协议**（对超过 80 行的已有大文件若覆写后行数骤降超 40% 将被防缩水护栏拒绝）：
 ===FILE: 相对/文件/路径===
 完整文件内容
 ===END_FILE===
+严禁在定界符外写多余解释，严禁使用省略号（...）。
 3. 严禁修改 package.json 或 tsconfig.json 引入离线工具链中不存在的新依赖；请使用 Node.js 24 内置模块与现有已配置依赖。
 4. 严格遵循 AD 架构与 src/* 分层结构、AD 声明的持久化方案以及部署契约（ADDR、listen=、GET /healthz）。
 5. 补齐或更新 test/*.test.ts（使用 node:test），覆盖核心业务接口、筛选/校验规则与异常路径，确保 tsc 与 node --test 全部通过。
-6. 保持代码精炼高内聚，确保在单次输出内完整闭合所有 ===END_FILE===。`
+6. 保持代码精炼高内聚，确保在单次输出内完整闭合所有 ===END_PATCH=== / ===END_FILE===。`
 )
 
 // aiReworkCodingInstructionFor 按单元实际技术栈返回对应的 AI 自动整改编码指令（#IL254H）。
@@ -336,84 +360,260 @@ func (s *Server) prepareReworkBaseFiles(v *store.View, unit store.Unit, it *stor
 	return files, upgradedStack
 }
 
-// extractBuildErrorLines 从冗长的 mvn/vite/go 输出中精准提取 [ERROR]/FAIL/Exception/Caused by 行，
-// 让 AI 自愈修复和前端日志第一时间看到真正报错的文件、行号与原因，而不被 [INFO] 噪声淹没。
+var (
+	reworkGoHeaderLineRe     = regexp.MustCompile(`^#\s+\S+`)
+	reworkGoCompileErrRe     = regexp.MustCompile(`\.go:\d+:\d+:`)
+	reworkGoNonTestFileErrRe = regexp.MustCompile(`[^\s:]+\.go:\d+:`)
+	reworkGoTestFileErrRe    = regexp.MustCompile(`_test\.go:\d+:`)
+	reworkTSCompileErrRe     = regexp.MustCompile(`\.tsx?\(\d+,\d+\):\s*error\s+TS\d+:`)
+	reworkGoBuildFailedRe    = regexp.MustCompile(`^FAIL\s+\S+\s+\[build failed\]`)
+	reworkGoPkgFailLineRe    = regexp.MustCompile(`^FAIL\s+\S+`)
+	reworkTestAssertRe       = regexp.MustCompile(`(?i)\b(expected|got|want)\b`)
+)
+
+// extractBuildErrorLines 从 Go / TypeScript / Java+Maven 构建与单测输出中按优先级精准提取诊断（#IL281G）：
+//   - 优先级 1（置顶保留）：Go 编译错误（# pkg、file.go:line:col）、TS 编译错误（file.ts(line,col): error TSxxxx）、
+//     Java [ERROR] / COMPILATION ERROR / .java:[ / Caused by: 根因行；
+//   - 优先级 2：Go 单测失败断言（--- FAIL:、panic:、_test.go:line:、expected/got/want）、Java AssertionError / Status expected:；
+//   - 优先级 3（折叠放末尾）：FAIL\t<pkg> [build failed] 最多保留前 5 条，其余汇总为「另有 N 个下游包因依赖编译失败跳过」。
 func extractBuildErrorLines(raw string) string {
 	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
-	var causedBy []string
-	var picked []string
-	for i, ln := range lines {
-		t := strings.TrimSpace(ln)
-		if t == "" {
-			continue
+	var (
+		p1              []string
+		p2              []string
+		buildFailedPkgs []string
+		pkgFailSummary  []string
+	)
+	appendUnique := func(dst *[]string, s string) {
+		if len(*dst) > 0 && (*dst)[len(*dst)-1] == s {
+			return
 		}
-		if strings.Contains(t, "Caused by:") ||
-			strings.Contains(t, "JdbcSQL") ||
-			strings.Contains(t, "BadSqlGrammarException") ||
-			strings.Contains(t, "BeanCreationException") ||
-			strings.Contains(t, "Status expected:") ||
-			strings.Contains(t, "JSON path") {
-			causedBy = append(causedBy, t)
-			continue
-		}
-		isErr := strings.HasPrefix(t, "[ERROR]") ||
-			strings.Contains(t, "COMPILATION ERROR") ||
-			strings.Contains(t, "FAILURES") ||
-			strings.Contains(t, "AssertionError") ||
-			strings.Contains(t, "cannot find symbol") ||
-			strings.Contains(t, "error:") ||
-			strings.Contains(t, "FAIL\t")
-		if !isErr {
-			continue
-		}
-		// 跳过 Maven 末尾泛泛提示行、ApplicationContext 重复跳过提示与 javac 超长重载候选列表
-		if strings.HasPrefix(t, "[ERROR] -> [Help") ||
+		*dst = append(*dst, s)
+	}
+	isMavenNoise := func(t string) bool {
+		return strings.HasPrefix(t, "[ERROR] -> [Help") ||
 			strings.HasPrefix(t, "[ERROR] For more information") ||
 			strings.HasPrefix(t, "[ERROR] Re-run Maven") ||
 			strings.Contains(t, "ApplicationContext failure threshold") ||
 			strings.Contains(t, "is not applicable") ||
 			strings.Contains(t, "(argument mismatch;") ||
-			strings.Contains(t, "(cannot infer type-variable") {
+			strings.Contains(t, "(cannot infer type-variable")
+	}
+
+	for i, ln := range lines {
+		t := strings.TrimSpace(ln)
+		if t == "" {
 			continue
 		}
-		picked = append(picked, t)
-		if strings.Contains(t, ".java:[") && i+1 < len(lines) {
-			for k := 1; k <= 2 && i+k < len(lines); k++ {
-				nxt := strings.TrimSpace(lines[i+k])
-				if nxt != "" && !strings.HasPrefix(nxt, "[INFO]") && !strings.HasPrefix(nxt, "[ERROR]") {
-					picked = append(picked, "  "+nxt)
+		if strings.HasPrefix(t, "[INFO]") || strings.HasPrefix(t, "=== RUN") ||
+			strings.HasPrefix(t, "--- PASS") || strings.HasPrefix(t, "ok\t") {
+			continue
+		}
+		if isMavenNoise(t) {
+			continue
+		}
+
+		// 优先级 3：先分流 [build failed] 与包级 FAIL 汇总，避免淹没真正的编译器报错行。
+		if reworkGoBuildFailedRe.MatchString(t) {
+			appendUnique(&buildFailedPkgs, t)
+			continue
+		}
+		if reworkGoPkgFailLineRe.MatchString(t) {
+			appendUnique(&pkgFailSummary, t)
+			continue
+		}
+
+		// 优先级 2 提前拦截明显的单测断言行（即使 Java/Maven 带 [ERROR] 前缀，也让位给真正编译错误）。
+		if strings.Contains(t, "AssertionError") || strings.Contains(t, "Status expected:") ||
+			strings.Contains(t, "JSON path") || strings.Contains(t, "FAILURES") ||
+			strings.Contains(t, "--- FAIL:") || strings.Contains(t, "panic:") ||
+			strings.HasPrefix(t, "not ok ") {
+			appendUnique(&p2, t)
+			continue
+		}
+
+		// 优先级 1：Go / TS / Java 编译错误与根因异常。
+		isP1 := reworkGoHeaderLineRe.MatchString(t) ||
+			reworkGoCompileErrRe.MatchString(t) ||
+			(reworkGoNonTestFileErrRe.MatchString(t) && !reworkGoTestFileErrRe.MatchString(t)) ||
+			reworkTSCompileErrRe.MatchString(t) ||
+			strings.HasPrefix(t, "=== 编译错误") ||
+			strings.Contains(t, "COMPILATION ERROR") ||
+			strings.Contains(t, ".java:[") ||
+			strings.Contains(t, "Caused by:") ||
+			strings.Contains(t, "JdbcSQL") ||
+			strings.Contains(t, "BadSqlGrammarException") ||
+			strings.Contains(t, "BeanCreationException") ||
+			strings.Contains(t, "cannot find symbol") ||
+			strings.HasPrefix(t, "[ERROR]")
+		if isP1 {
+			appendUnique(&p1, t)
+			if strings.Contains(t, ".java:[") && i+1 < len(lines) {
+				for k := 1; k <= 2 && i+k < len(lines); k++ {
+					nxt := strings.TrimSpace(lines[i+k])
+					if nxt != "" && !strings.HasPrefix(nxt, "[INFO]") && !strings.HasPrefix(nxt, "[ERROR]") && !isMavenNoise(nxt) {
+						appendUnique(&p1, "  "+nxt)
+					}
 				}
 			}
+			continue
+		}
+
+		// 优先级 2：Go 单测文件行号与 expected/got/want 断言行。
+		if reworkGoTestFileErrRe.MatchString(t) || reworkTestAssertRe.MatchString(t) || strings.Contains(t, "error:") {
+			appendUnique(&p2, t)
+			continue
 		}
 	}
-	if len(causedBy) > 0 || len(picked) > 0 {
-		combined := append(causedBy, picked...)
-		return truncateRunes(strings.Join(combined, "\n"), 2200)
+
+	var p3 []string
+	if len(buildFailedPkgs) > 0 {
+		const maxBuildFailedShown = 5
+		if len(buildFailedPkgs) <= maxBuildFailedShown {
+			p3 = append(p3, buildFailedPkgs...)
+		} else {
+			p3 = append(p3, buildFailedPkgs[:maxBuildFailedShown]...)
+			p3 = append(p3, fmt.Sprintf("另有 %d 个下游包因依赖编译失败跳过", len(buildFailedPkgs)-maxBuildFailedShown))
+		}
+	}
+	if len(pkgFailSummary) > 0 {
+		limit := min(len(pkgFailSummary), 5)
+		p3 = append(p3, pkgFailSummary[:limit]...)
+	}
+
+	combined := make([]string, 0, len(p1)+len(p2)+len(p3))
+	combined = append(combined, p1...)
+	combined = append(combined, p2...)
+	combined = append(combined, p3...)
+	if len(combined) > 0 {
+		return truncateRunes(strings.Join(combined, "\n"), 3200)
 	}
 	return truncateRunes(raw, 1800)
 }
 
-func (s *Server) buildAIReworkCodingPrompt(ledger *itemStatusLedger, it *store.Item, baseFiles map[string]string, userInstructions, prevTestErr string) string {
-	var b strings.Builder
-	b.WriteString(s.buildItemPromptContext(ledger, it))
-	// 附带最新一份 review.md 全文（截断至 2600 字以内）
+func reworkLatestAIReviewText(it *store.Item) string {
+	if it == nil {
+		return ""
+	}
 	for i := len(it.Notes) - 1; i >= 0; i-- {
 		n := it.Notes[i]
 		if n.Kind == "ai" && n.Action == "ai_review" && strings.TrimSpace(n.Text) != "" {
-			b.WriteString("\n【必须逐项修复的 AI 代码评审报告（review.md）】\n")
-			b.WriteString(truncateRunes(n.Text, 2600))
-			b.WriteString("\n")
-			break
+			return n.Text
 		}
 	}
+	return ""
+}
+
+// reworkFormatReviewBlockers 消费结构化评审契约（#IL281E/#IL281G）：
+//   - 若解析出 Blockers，则仅注入阻塞缺陷清单（精确到 file/symbol/lines/fix/verify），显式要求忽略非阻塞建议与无关文件；
+//   - onlyFirstBlocker=true 时进一步收窄到第 1 个阻塞项，配合 ErrOutputTruncated 防止持续撞墙；
+//   - 无结构化块时回落原 review.md 正文。
+func reworkFormatReviewBlockers(reviewText string, onlyFirstBlocker bool) string {
+	if strings.TrimSpace(reviewText) == "" {
+		return ""
+	}
+	st := domain.ParseAIReviewStructured(reviewText)
+	if len(st.Blockers) > 0 {
+		blockers := st.Blockers
+		var b strings.Builder
+		if onlyFirstBlocker {
+			blockers = blockers[:1]
+			b.WriteString("\n【必须优先修复的第 1 个阻塞缺陷（已收窄范围防截断）】\n")
+			b.WriteString("本轮请严格只修复下方这 1 个阻塞项涉及的 1~2 个文件，必须使用 ===PATCH: path=== 局部替换协议，忽略其他非阻塞建议与无关文件：\n")
+		} else {
+			b.WriteString("\n【必须逐项修复的阻塞缺陷清单（结构化 AI 代码评审）】\n")
+			b.WriteString("请严格只聚焦修复以下阻塞缺陷，忽略非阻塞建议与无关文件，严禁顺手改写未提及的模块：\n")
+		}
+		if strings.TrimSpace(st.Summary) != "" {
+			fmt.Fprintf(&b, "评审结论摘要：%s\n", st.Summary)
+		}
+		for i, blk := range blockers {
+			id := strings.TrimSpace(blk.ID)
+			if id == "" {
+				id = fmt.Sprintf("B%d", i+1)
+			}
+			var loc []string
+			if strings.TrimSpace(blk.File) != "" {
+				loc = append(loc, "文件="+strings.TrimSpace(blk.File))
+			}
+			if strings.TrimSpace(blk.Symbol) != "" {
+				loc = append(loc, "符号="+strings.TrimSpace(blk.Symbol))
+			}
+			if strings.TrimSpace(blk.Lines) != "" {
+				loc = append(loc, "行号="+strings.TrimSpace(blk.Lines))
+			}
+			if len(loc) > 0 {
+				fmt.Fprintf(&b, "%d. [%s] %s\n", i+1, id, strings.Join(loc, " | "))
+			} else {
+				fmt.Fprintf(&b, "%d. [%s]\n", i+1, id)
+			}
+			if strings.TrimSpace(blk.Evidence) != "" {
+				fmt.Fprintf(&b, "   证据：%s\n", strings.TrimSpace(blk.Evidence))
+			}
+			if strings.TrimSpace(blk.Requirement) != "" {
+				fmt.Fprintf(&b, "   要求：%s\n", strings.TrimSpace(blk.Requirement))
+			}
+			if strings.TrimSpace(blk.Fix) != "" {
+				fmt.Fprintf(&b, "   修复指引：%s\n", strings.TrimSpace(blk.Fix))
+			}
+			if strings.TrimSpace(blk.Verify) != "" {
+				fmt.Fprintf(&b, "   验证方式：%s\n", strings.TrimSpace(blk.Verify))
+			}
+		}
+		return b.String()
+	}
+
+	var b strings.Builder
+	b.WriteString("\n【必须逐项修复的 AI 代码评审报告（review.md）】\n")
+	capRunes := 2600
+	if onlyFirstBlocker {
+		capRunes = 1600
+	}
+	b.WriteString(truncateRunes(reviewText, capRunes))
+	b.WriteString("\n")
+	return b.String()
+}
+
+func reworkBlockerFiles(reviewText string, onlyFirst bool) []string {
+	st := domain.ParseAIReviewStructured(reviewText)
+	if len(st.Blockers) == 0 {
+		return nil
+	}
+	blockers := st.Blockers
+	if onlyFirst {
+		blockers = blockers[:1]
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, blk := range blockers {
+		if clean, err := reworkCleanPath(blk.File); err == nil && !seen[clean] {
+			seen[clean] = true
+			out = append(out, clean)
+		}
+	}
+	return out
+}
+
+func (s *Server) buildAIReworkCodingPrompt(ledger *itemStatusLedger, it *store.Item, baseFiles map[string]string, userInstructions, prevTestErr string) string {
+	return s.buildAIReworkCodingPromptWithOptions(ledger, it, baseFiles, userInstructions, prevTestErr, false)
+}
+
+func (s *Server) buildAIReworkCodingPromptWithOptions(ledger *itemStatusLedger, it *store.Item, baseFiles map[string]string, userInstructions, prevTestErr string, narrowScope bool) string {
+	var b strings.Builder
+	b.WriteString(s.buildItemPromptContext(ledger, it))
+	reviewText := reworkLatestAIReviewText(it)
+	b.WriteString(reworkFormatReviewBlockers(reviewText, narrowScope))
 	if strings.TrimSpace(userInstructions) != "" {
 		b.WriteString("\n【用户/评审人额外整改要求】\n")
 		b.WriteString(truncateRunes(userInstructions, 600))
 		b.WriteString("\n")
 	}
+	if narrowScope {
+		b.WriteString("\n【重要：上一轮输出触及 max_tokens 截断，本轮已自动收窄范围】\n请仅针对第 1 个未解决阻塞项涉及的 1~2 个文件输出最小局部补丁，务必使用 ===PATCH: path=== + <<<SEARCH / === / >>>REPLACE，严禁整文件输出。\n")
+	}
 	if strings.TrimSpace(prevTestErr) != "" {
 		b.WriteString("\n【上一轮真实编译/测试报错（请务必彻底修复）】\n")
-		b.WriteString(truncateRunes(prevTestErr, 2400))
+		b.WriteString(truncateRunes(prevTestErr, 2800))
 		b.WriteString("\n")
 	}
 
@@ -429,6 +629,9 @@ func (s *Server) buildAIReworkCodingPrompt(ledger *itemStatusLedger, it *store.I
 	fmt.Fprintf(&b, "识别工程技术栈：%s\n文件总数：%d\n文件清单：%s\n", stack, len(paths), strings.Join(paths, "、"))
 
 	budget := 26000
+	if narrowScope {
+		budget = 14000
+	}
 	keywords := collectCodeContextKeywords(it)
 	included := map[string]bool{}
 	writeFile := func(p string, capRunes int) {
@@ -446,6 +649,25 @@ func (s *Server) buildAIReworkCodingPrompt(ledger *itemStatusLedger, it *store.I
 		snip := extractRelevantCodeExcerpt(content, keywords, capRunes)
 		fmt.Fprintf(&b, "\n--- 现有文件：%s ---\n%s\n", p, snip)
 		budget -= len([]rune(snip))
+	}
+
+	// 结构化评审点名的阻塞文件优先全量/大窗口注入，便于精准生成 <<<SEARCH 块。
+	blockerFiles := reworkBlockerFiles(reviewText, narrowScope)
+	for _, bf := range blockerFiles {
+		writeFile(bf, 4800)
+	}
+	if narrowScope && len(blockerFiles) > 0 {
+		// 截断后收窄范围：仅额外补充最小清单文件，避免无关文件挤占上下文诱发再次超限。
+		switch stack {
+		case unitStackJavaVue:
+			writeFile("backend/src/main/resources/db/migration/common/V001__init_schema.sql", 2400)
+		case unitStackTypeScript:
+			writeFile("package.json", 600)
+			writeFile("tsconfig.json", 600)
+		default:
+			writeFile("go.mod", 600)
+		}
+		return b.String()
 	}
 
 	switch stack {
@@ -677,7 +899,7 @@ func (s *Server) runAutonomousAIReworkLoop(pbc, itemID, actor, userInstructions 
 		}
 	}()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 
 	for round := 1; round <= maxAutoReworkRounds; round++ {
@@ -709,11 +931,12 @@ func (s *Server) runAutonomousAIReworkLoop(pbc, itemID, actor, userInstructions 
 		}
 
 		baseFiles, upgradedStack := s.prepareReworkBaseFiles(ledger.view, unit, it)
+		execPlan := itemExecutionPlan(ledger.view, it)
 		var adText string
 		if vs := ledger.view.Versions[domain.AD]; len(vs) > 0 {
 			adText = vs[len(vs)-1].MD
 		}
-		stack := detectUnitStack(adText, baseFiles, itemExecutionPlan(ledger.view, it))
+		stack := detectUnitStack(adText, baseFiles, execPlan)
 		if upgradedStack {
 			_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
 				ID: itemID, Kind: "system", Action: "ai_rework_progress", Stage: "implement",
@@ -722,7 +945,8 @@ func (s *Server) runAutonomousAIReworkLoop(pbc, itemID, actor, userInstructions 
 			})
 		}
 
-		// 1) AI 研发生成代码补丁 + 真实离线编译测试自愈（最多 3 次尝试；失败时保留上次补丁文件并回传精准 [ERROR] 行供 AI 定点修复）
+		// 1) 首选 Tool Calling 局部精准编辑闭环自愈 Agent；若网关不支持工具、未产生改动或未通过服务端复核，
+		// 平滑回落至带防缩水护栏与防毒化回滚的 4-trial 局部补丁降级路径（#IL281G）。
 		var (
 			acceptedFiles map[string]string
 			changedPaths  []string
@@ -731,64 +955,41 @@ func (s *Server) runAutonomousAIReworkLoop(pbc, itemID, actor, userInstructions 
 			patchModel    string
 			patchTokens   int
 		)
-		workingFiles := make(map[string]string, len(baseFiles))
-		maps.Copy(workingFiles, baseFiles)
-		allChangedSet := map[string]bool{}
 
-		for trial := 1; trial <= maxCodeSelfHealTrials; trial++ {
-			if trial > 1 {
-				s.setReworkStage(pbc, itemID, fmt.Sprintf("第 %d 轮：AI 正在根据真实编译/测试报错自动修复（第 %d/%d 次）…", round, trial, maxCodeSelfHealTrials))
-			}
-			prompt := s.buildAIReworkCodingPrompt(ledger, it, workingFiles, userInstructions, lastTestErr)
-			comp, err := s.WorkerModel.CompleteWithMaxTokens(ctx, aiReworkCodingInstructionFor(stack), prompt, 12288)
-			if err != nil {
-				lastTestErr = fmt.Sprintf("调用模型生成整改代码失败：%v", err)
-				continue
-			}
-			patchModel = comp.Model
-			patchTokens += comp.Tokens
-			patches, err := parseAIFilePatches(comp.Text)
-			if err != nil {
-				lastTestErr = fmt.Sprintf("模型输出格式解析失败：%v", err)
-				continue
-			}
-			candidate, applied := applyAIReworkPatchesForStack(stack, baseFiles, workingFiles, patches)
-			for _, p := range applied {
-				allChangedSet[p] = true
-			}
-			changedPaths = slices.Sorted(maps.Keys(allChangedSet))
-
-			if s.Pipe != nil {
-				s.setReworkStage(pbc, itemID, fmt.Sprintf("第 %d 轮：AI 已改 %d 个文件，正在沙箱真跑编译与单测…", round, len(changedPaths)))
-				testOut, testErr := s.Pipe.Test(ctx, pbc, fmt.Sprintf("ai-rework-r%d-t%d", round, trial), domain.ParseKind(unit.Kind), candidate)
-				if testErr != nil {
-					// 保留本轮已写出的文件到 workingFiles，下一轮让 AI 直接看报错行定点修复！
-					workingFiles = candidate
-					rawErr := testOut.Output
-					if strings.TrimSpace(rawErr) == "" {
-						rawErr = testErr.Error()
-					}
-					lastTestErr = extractBuildErrorLines(rawErr)
-					if len(testOut.Failures) > 0 {
-						lastTestErr += "\n失败用例：" + strings.Join(testOut.Failures, "；")
-					}
-					_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
-						ID: itemID, Kind: "system", Action: "ai_rework_progress", Stage: "implement",
-						Text: fmt.Sprintf("第 %d 轮自测尝试 %d/%d 未通过（改动 %d 个文件），核心报错：%s",
-							round, trial, maxCodeSelfHealTrials, len(changedPaths), truncateRunes(lastTestErr, 420)),
-						By: "system",
-					})
-					continue
+		agentRes := s.reworkRunAgentRound(ctx, ledger, unit, it, stack, round, baseFiles, execPlan, userInstructions)
+		patchModel = agentRes.Model
+		patchTokens = agentRes.Tokens
+		if agentRes.AcceptedFiles != nil {
+			acceptedFiles = agentRes.AcceptedFiles
+			changedPaths = agentRes.ChangedPaths
+			preTestOut = agentRes.PreTestOut
+		} else {
+			lastTestErr = agentRes.LastTestErr
+			if ctx.Err() == nil {
+				initialRawText := ""
+				// 当上游网关不支持 tools（ToolCallsCount==0）并已直接返回文本补丁时，复用该文本作为降级首轮尝试，避免重复调用模型。
+				if !agentRes.UsedTools && agentRes.LoopErr == nil && strings.TrimSpace(agentRes.RawText) != "" {
+					initialRawText = agentRes.RawText
 				}
-				preTestOut = testOut
+				fbRes := s.reworkRunFallbackPatchLoop(
+					ctx, ledger, unit, it, stack, round,
+					baseFiles, execPlan, userInstructions,
+					initialRawText, patchModel, patchTokens, lastTestErr,
+				)
+				patchModel = fbRes.Model
+				patchTokens = fbRes.Tokens
+				lastTestErr = fbRes.LastTestErr
+				if fbRes.AcceptedFiles != nil {
+					acceptedFiles = fbRes.AcceptedFiles
+					changedPaths = fbRes.ChangedPaths
+					preTestOut = fbRes.PreTestOut
+				}
 			}
-			acceptedFiles = candidate
-			break
 		}
 
 		// 若本轮 AI 补丁未过编译，但刚从错误 Go 脚手架切回已通过自测的 AD Java+Vue 基线，先落基线保证至少修复技术栈偏离。
-		if acceptedFiles == nil && upgradedStack && s.Pipe != nil {
-			if baseOut, baseErr := s.Pipe.Test(ctx, pbc, fmt.Sprintf("ai-rework-base-r%d", round), domain.ParseKind(unit.Kind), baseFiles); baseErr == nil {
+		if acceptedFiles == nil && upgradedStack && reworkHasPipeTest(s) {
+			if baseOut, baseErr := reworkRunPipeTest(ctx, s, pbc, fmt.Sprintf("ai-rework-base-r%d", round), domain.ParseKind(unit.Kind), baseFiles, execPlan); baseErr == nil {
 				acceptedFiles = baseFiles
 				preTestOut = baseOut
 				changedPaths = slices.Sorted(maps.Keys(baseFiles))
@@ -805,8 +1006,8 @@ func (s *Server) runAutonomousAIReworkLoop(pbc, itemID, actor, userInstructions 
 			finalErr = fmt.Errorf("AI 研发自动整改未通过编译测试：%s", truncateRunes(lastTestErr, 300))
 			_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
 				ID: itemID, Kind: "system", Action: "ai_rework_error", Stage: "implement",
-				Text: fmt.Sprintf("第 %d 轮 AI 研发尝试 %d 次均未通过编译/测试，已保留现场并停在 STEP 4（最后报错：%s）。可补充说明后再次点击「AI 研发自动整改并复审」。",
-					round, maxCodeSelfHealTrials, truncateRunes(lastTestErr, 400)),
+				Text: fmt.Sprintf("第 %d 轮本轮自动整改未通过编译/测试，未写入新草稿，原提交代码保持完好不受影响（真实报错：%s）。可补充说明后再次点击「AI 研发自动整改并复审」。",
+					round, truncateRunes(lastTestErr, 420)),
 				By: "system",
 			})
 			return
@@ -904,7 +1105,24 @@ func (s *Server) runAutonomousAIReworkLoop(pbc, itemID, actor, userInstructions 
 			return
 		}
 
-		// 评审仍有问题：若未达上限，自动进入下一轮整改直到评审通过！
+		// 复审结论为待核查/无法确认（needs_verification / unknown）时缺少明确可自动修复的阻塞项，
+		// 立即停止自动重改并落说明 note 交由人工复核，不再白白空转后续轮次（#IL281G）。
+		if verdict == "needs_verification" || verdict == "unknown" || verdict != "changes_requested" {
+			verdictLabel := "待人工核查（判不了）"
+			if verdict == "unknown" {
+				verdictLabel = "结论无法确认（unknown）"
+			} else if verdict != "needs_verification" {
+				verdictLabel = fmt.Sprintf("非明确阻塞结论（%s）", verdict)
+			}
+			_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
+				ID: itemID, Kind: "system", Action: "ai_rework_limit", Stage: "review",
+				Text: fmt.Sprintf("第 %d 轮 AI 复审结论为「%s」（%s），缺少明确可自动修复的阻塞缺陷，已立即停止自动重改并交由人工复核。", round, verdictLabel, summary),
+				By:   "system",
+			})
+			return
+		}
+
+		// 仅 verdict == "changes_requested"（有明确阻塞缺陷）且未达上限时，才自动进入下一轮整改。
 		if round < maxAutoReworkRounds {
 			_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
 				ID: itemID, Kind: "system", Action: "review_rework", Stage: "implement",
