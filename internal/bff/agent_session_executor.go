@@ -21,6 +21,8 @@ type ProjectSessionSteerer interface {
 }
 
 // ConfigureAgentSessionExecutor 只替换有项目绑定的试点执行器，在调度器启动前调用。
+// 演示模式没有试点授权文件，因此 CLI 执行器仍要求配置 I3_SESSION_PROJECT_AUTH_FILE，
+// 这条边界不在 #IL26T1 的放开范围内。
 func (s *Server) ConfigureAgentSessionExecutor(projectID string, executor ProjectSessionExecutor) error {
 	if s.agentSessions == nil || s.agentSessions.project == nil {
 		return errors.New("替换执行器需要已启用项目会话试点")

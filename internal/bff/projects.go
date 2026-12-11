@@ -137,6 +137,35 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 				}
 				out["goalProjects"] = goalProjects
 			}
+		} else if s.agentSessions.demo {
+			// 演示模式下没有唯一试点项目，因此两件事分开做：
+			// 列表里每个已登记、未归档的项目都可读 Goal（goalProjects），页面据此
+			// 决定当前项目是否显示「项目 Goal」卡片；同时若调用方显式给出项目
+			// （路径参数或 ?project=），再按旧字段回填单个 goalProject，兼容只认
+			// 该字段的前端。判定与 Goal 接口同源，避免卡片出现后点进去 404/409。
+			if _, err := s.authorizeAgentSession(w, r, c, false); err == nil {
+				current := c.ItemID
+				if current == "" {
+					current = strings.TrimSpace(r.URL.Query().Get("project"))
+				}
+				goalProjects := make([]string, 0, len(projectsOut))
+				for _, row := range projectsOut {
+					if row.Archived {
+						continue
+					}
+					goalProjects = append(goalProjects, row.ID)
+					if row.ID == current {
+						out["goalProject"] = row.ID
+					}
+				}
+				// 没有显式指定项目、且只登记了一个项目时「当前项目」没有歧义：
+				// 直接下发旧字段，让不认 goalProjects 的旧页面也能显示演示的 Goal 卡片。
+				// 显式指定了别的项目（含已归档）时不回填，避免把旧字段指向另一个项目。
+				if current == "" && len(goalProjects) == 1 {
+					out["goalProject"] = goalProjects[0]
+				}
+				out["goalProjects"] = goalProjects
+			}
 		} else if s.agentSessions.project != nil {
 			principal, err := s.authorizeAgentSession(w, r, c, false)
 			project := s.agentSessions.project

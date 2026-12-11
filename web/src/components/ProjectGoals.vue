@@ -6,11 +6,14 @@ import { S } from '../store.js';
 const projection = ref(null);
 const error = ref('');
 const conversationHref = computed(() => '/conversation?' + new URLSearchParams({ project: S.projId }));
+// 试点部署只认单个 goalProject；演示模式下服务端给的是该项目列表，
+// 两者合一：当前项目在可读列表里才拉取私有 Goal，避免卡片出现后点进去 404。
+const goalReadable = computed(() => S.goalProject === S.projId || S.goalProjects.includes(S.projId));
 let read;
 let poll;
 
 async function refresh() {
-  if (!S.projId || S.goalProject !== S.projId || !S.roleSigned || read) return;
+  if (!S.projId || !goalReadable.value || !S.roleSigned || read) return;
   const request = new AbortController();
   read = request;
   try {
@@ -27,13 +30,26 @@ async function refresh() {
   }
 }
 
-watch(() => [S.projId, S.goalProject, S.role, S.roleSigned], () => {
+// 换项目才需要清空并重读：Goal 进度属于那个项目，留着上一个项目的行就是第二份真相。
+watch(() => S.projId, () => {
   read?.abort();
   read = null;
   projection.value = null;
   error.value = '';
   refresh();
 }, { immediate: true });
+// 可读范围与角色变化不清空已有投影：演示模式下 Goal 是否可读与角色无关，
+// 试点若换到无权限角色，重读返回 403/404 时再清空，卡片不会先闪没再回来（评审 P2-3）。
+watch(() => [goalReadable.value, S.roleSigned], ([readable, signed]) => {
+  if (!readable || !signed) {
+    read?.abort();
+    read = null;
+    projection.value = null;
+    error.value = '';
+    return;
+  }
+  refresh();
+});
 watch(() => S.tick, refresh);
 
 // 私有作业和拍板事件不进入公开 SSE，定时从源投影读回。

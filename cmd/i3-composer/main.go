@@ -419,6 +419,15 @@ func configureAgentSessionsFromEnv(srv *bff.Server, sessKey, webDir, artDir, wor
 		if err := srv.ConfigureAgentSessionProject(path); err != nil {
 			return fmt.Errorf("配置项目会话：%w", err)
 		}
+	} else if srv.AgentSessionsGatewayEnabled() {
+		// 演示模式（#IL26T1）：网关与签名会话已接通，但部署方没有为试点下发授权文件。
+		// 此时按设计只能拒绝一切项目会话，而演示要求四个工作台角色从各已登记项目
+		// 打开对话。放开的是角色与项目名单，签名、网关身份、同源与转录归属照旧。
+		// 配置 I3_SESSION_PROJECT_AUTH_FILE 即恢复试点名单校验；原生模式下会话自身
+		// 已由签名 Cookie 提供身份，这条分支保持未启用演示。
+		if err := srv.EnableAgentSessionDemo(); err != nil {
+			return fmt.Errorf("配置会话演示模式：%w", err)
+		}
 	}
 	if path := os.Getenv("I3_SESSION_CLI_PILOT_FILE"); path != "" {
 		if err := configureProjectSessionCLI(srv, path, webDir, artRoot,

@@ -22,7 +22,7 @@ const maxConcurrentSessions = 8
 
 // StartAgentSessionQueue 为独占私有卷的实例启动按会话串行、跨会话并发的轮次调度。
 func (s *Server) StartAgentSessionQueue(ctx context.Context) (func(), error) {
-	if s.agentSessions == nil || (!s.agentSessions.native && s.agentSessions.project == nil) {
+	if !s.agentSessions.enabled() {
 		return func() {}, nil
 	}
 	root, err := os.Open(s.agentSessions.transcripts.Root())
@@ -63,12 +63,36 @@ func (s *Server) StartAgentSessionQueue(ctx context.Context) (func(), error) {
 	return func() { <-done }, nil
 }
 
-func (s *Server) sessionEligibleForQueue(view store.SessionView) bool {
+// queueProjectStatus 在每一趟调度里只读一次项目列表，得到「仍存在且未归档」的项目集合。
+// 原生/演示模式按会话自己的绑定项目核对；试点仍用授权文件里的唯一项目，返回 nil。
+func (s *Server) queueProjectStatus(ctx context.Context) (map[string]bool, error) {
+	if !s.agentSessions.openToWorkbench() {
+		return nil, nil
+	}
+	projects, err := s.loadProjects(ctx)
+	if err != nil {
+		return nil, err
+	}
+	active := make(map[string]bool, len(projects.Projects))
+	for _, p := range projects.Projects {
+		active[p.ID] = !p.Archived
+	}
+	return active, nil
+}
+
+// sessionEligibleForQueue 判断这趟调度是否该领取该会话。active 来自本趟一次的
+// queueProjectStatus：归档或不存在的项目直接跳过，不占并发槽，也避免每 500ms
+// 唤醒一次又在 runNextAgentSessionTurn 里因项目不可用提前返回的空转（评审 P2-2）。
+func (s *Server) sessionEligibleForQueue(view store.SessionView, active map[string]bool) bool {
 	if view.Session.ID == "" || view.Session.AgentID != agentexec.SuperAgentID {
 		return false
 	}
-	if s.agentSessions.native {
-		return true
+	// 演示与原生模式不按单一项目名单过滤，但绑定项目必须仍可读。
+	if s.agentSessions.openToWorkbench() {
+		if view.Session.Binding == nil {
+			return true
+		}
+		return active[view.Session.Binding.ProjectID]
 	}
 	project := s.agentSessions.project
 	return project != nil && view.Session.Binding != nil &&
@@ -76,7 +100,7 @@ func (s *Server) sessionEligibleForQueue(view store.SessionView) bool {
 }
 
 func (s *Server) sessionHasQueuedMessage(view store.SessionView) bool {
-	if !s.agentSessions.native && view.Session.DraftVersion != s.agentSessions.projectVersion() {
+	if s.agentSessions.enforcesDraftVersion() && view.Session.DraftVersion != s.agentSessions.projectVersion() {
 		return false
 	}
 	for _, m := range view.Messages {
@@ -96,6 +120,12 @@ func (s *Server) drainAgentSessionQueue(ctx context.Context, sem chan struct{}, 
 	if err != nil {
 		return err
 	}
+	// 归档项目的会话在这里就跳过，不再领取后由 runNextAgentSessionTurn 因
+	// 项目不可用提前返回——那会每 500ms 空转一次并占一个并发槽。
+	active, err := s.queueProjectStatus(ctx)
+	if err != nil {
+		return err
+	}
 	for _, id := range ids {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -110,7 +140,7 @@ func (s *Server) drainAgentSessionQueue(ctx context.Context, sem chan struct{}, 
 			}
 			continue
 		}
-		if !s.sessionEligibleForQueue(view) {
+		if !s.sessionEligibleForQueue(view, active) {
 			continue
 		}
 		if view.Active == "" && !s.sessionHasQueuedMessage(view) {
@@ -135,7 +165,7 @@ func (s *Server) drainAgentSessionQueue(ctx context.Context, sem chan struct{}, 
 				s.agentSessions.wake()
 			}()
 			fresh, err := s.loadAgentSession(ctx, sessionID)
-			if err == nil && s.sessionEligibleForQueue(fresh) {
+			if err == nil && s.sessionEligibleForQueue(fresh, active) {
 				err = s.runNextAgentSessionTurn(ctx, fresh)
 			}
 			if err != nil && ctx.Err() == nil && !errors.Is(err, store.ErrSnapshotChanged) {
@@ -161,7 +191,7 @@ func (s *Server) runNextAgentSessionTurn(ctx context.Context, view store.Session
 		}
 		return err
 	}
-	if !s.agentSessions.native && view.Session.DraftVersion != s.agentSessions.projectVersion() {
+	if s.agentSessions.enforcesDraftVersion() && view.Session.DraftVersion != s.agentSessions.projectVersion() {
 		return nil
 	}
 	for _, message := range view.Messages {
@@ -252,7 +282,9 @@ func (s *Server) executeAgentSessionTurn(ctx context.Context, view store.Session
 		return fail("SESSION_CONTEXT_LIMIT", false)
 	}
 	var modelName, rev string
-	if s.agentSessions.native {
+	// 演示与原生模式都记录当轮实际使用的模型与草稿版本，事后可核对「这句话是哪版
+	// 提示词和模型答的」。试点部署沿用原有形态，不新增字段。
+	if s.agentSessions.openToWorkbench() {
 		modelName, rev = s.agentSessions.draft.ModelName(), s.agentSessions.draft.Revision()
 	}
 	ref, err := s.putAgentSessionTranscriptMeta(input, reply, modelName, rev, message.PageContext)

@@ -114,10 +114,8 @@ func (s *Server) authorizedDecisionSession(w http.ResponseWriter, r *http.Reques
 	if err := c.require(act); err != nil {
 		return store.SessionView{}, "", err
 	}
-	if !s.agentSessions.native {
-		if project := s.agentSessions.project; project == nil || !project.allows(principal, c.Role, act) {
-			return store.SessionView{}, "", ErrForbidden
-		}
+	if !s.agentSessions.native && !s.agentSessions.authorizeProject(principal, c.Role, act) {
+		return store.SessionView{}, "", ErrForbidden
 	}
 	sessionID := c.ItemID
 	if !bySessionID {
@@ -143,7 +141,10 @@ func (s *Server) authorizedDecisionSession(w http.ResponseWriter, r *http.Reques
 			return store.SessionView{}, "", ErrForbidden
 		}
 	} else {
-		if !s.agentSessions.native || view.Session.AgentID != "superagent" {
+		// 无绑定会话没有项目可核，归属仍只认会话所有者（评审 P1）：
+		// native 模式的 principal 固定为 workbench 摘要，与其创建的会话一致；
+		// demo 模式按真实网关主体收敛，他人既不能发起也不能看到这里的决策。
+		if !s.agentSessions.openToWorkbench() || view.Session.AgentID != "superagent" || view.OwnerDigest != principal {
 			return store.SessionView{}, "", ErrForbidden
 		}
 	}
@@ -258,7 +259,9 @@ func (s *Server) handleResolveAgentSessionDecision(w http.ResponseWriter, r *htt
 		writeDecisionProblem(w, http.StatusForbidden, "DECISION_BY_FROM_SESSION", "拍板人只能取服务端会话，请求体不得指定 by")
 		return nil
 	}
-	resolution, reason := in.normalized(s.agentSessions != nil && s.agentSessions.native)
+	// 省略理由的放宽只给原生工作台模式：页面就在这里让本人当场点确认，结论有操作上下文。
+	// 演示模式走网关主体，与试点一致要求 reason，L2 结论不能缺人工依据（评审 P2-1）。
+	resolution, reason := in.normalized(s.agentSessions.native)
 	decisionID := r.PathValue("decisionID")
 	_, err = s.Log.ResolveDecision(r.Context(), sessionID, decisionID, resolution, c.Role.String(), reason)
 	if err != nil {
@@ -355,7 +358,7 @@ func writeDecisionStoreError(w http.ResponseWriter, err error) error {
 // 到期处置与它共用同一份「哪些会话是活的」判断，少一处会漂移的状态。
 // L2 即使写了时限也永远不会在这里产生事实——超时保持等待，由 store.ExpireDecisions 保证。
 func (s *Server) expireAgentSessionDecisions(ctx context.Context, now time.Time) error {
-	if s.agentSessions == nil || (!s.agentSessions.native && s.agentSessions.project == nil) {
+	if !s.agentSessions.enabled() {
 		return nil
 	}
 	facts, err := s.Log.Load(ctx, store.SessionPilotIndex)

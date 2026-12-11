@@ -59,7 +59,8 @@ export const S = reactive({
   showArchived: false, // 侧栏是否连已归档项目一起列出（#231）
   catalog: { projects: [], spaces: [] },
   projUnits: {},    // 项目 id → 单元数
-  goalProject: '',  // 可信身份可读取 Goal 的试点项目
+  goalProject: '',  // 可信身份可读取 Goal 的试点项目（试点部署只有一个）
+  goalProjects: [], // 演示模式：可读 Goal 的已登记项目（未配置试点授权文件时由服务端下发）
   brd: null,        // /api/brd?proj=
   brdError: '',
   agents: [],       // /api/agents
@@ -138,8 +139,19 @@ function nowHM() {
 
 let roleRevision = 0;
 
+// applySession 更新当前角色归因与会话有效性。
+// 换角色（或会话失效）后 Goal 可读性要重新由服务端确认，但不能一刀切清空：
+// 试点部署的可读性由服务端按「角色 + 名单」判定，旧值必须清掉、等新的项目回包；
+// 演示/原生模式的 goalProjects 只表示「已登记、未归档、签名会话有效」，与角色无关，
+// 当前项目仍在列表里就把 goalProject 维持在 S.projId。否则角色切换后的那一轮
+// refresh 先清空、再等 8 秒项目回包才补回，「项目 Goal」卡片会闪一下（评审 P2-3）。
 function applySession(session) {
-  if (S.role !== session.role || !session.signed) S.goalProject = '';
+  if (!session.signed) {
+    S.goalProject = '';
+    S.goalProjects = [];
+  } else if (S.role !== session.role) {
+    S.goalProject = S.goalProjects.includes(S.projId) ? S.projId : '';
+  }
   S.role = session.role;
   S.roleName = session.name;
   S.roleSigned = session.signed === true;
@@ -248,7 +260,28 @@ function applyProjectList(pj, read, revision) {
   S.workspaces = pj.workspaces || [];
   S.catalog = pj.catalog || { projects: [], spaces: [] };
   S.projUnits = pj.unitCount || {};
-  if (revision === roleRevision) S.goalProject = pj.goalProject || '';
+  if (revision === roleRevision) {
+    S.goalProject = pj.goalProject || '';
+    // 演示模式没有唯一试点项目，服务端下发可读 Goal 的项目列表；
+    // 旧部署只下发单个 goalProject 时保持原语义。
+    const goalProjects = pj.goalProjects || (S.goalProject ? [S.goalProject] : []);
+    // 内容没变就保留原数组引用：每 8 秒的常规刷新会走到这里，
+    // 每次都换新数组会让依赖它的组件（ProjectGoals）误以为可读范围变了、
+    // 清空已读投影再重读，卡片就跟着闪一下。
+    if (!sameList(S.goalProjects, goalProjects)) S.goalProjects = goalProjects;
+    // 常规刷新（不带 ?project=）在演示模式只回列表、不回单个 goalProject。
+    // 当前项目仍在可读列表里就把标记保持为它，否则每轮刷新都会清空
+    // S.goalProject，「项目 Goal」卡片随轮询闪断（评审 P2-3）。
+    // 试点部署没有 goalProjects，这段不生效，行为与原来一致。
+    if (goalProjects.includes(S.projId)) S.goalProject = S.projId;
+  }
+}
+
+// sameList 比较两个字符串数组的内容，用于避免无变化时替换引用。
+function sameList(left, right) {
+  if (left === right) return true;
+  if (!Array.isArray(left) || left.length !== right.length) return false;
+  return left.every((value, index) => value === right[index]);
 }
 
 export async function refreshProjectsAfterWrite() {
