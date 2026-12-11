@@ -57,10 +57,21 @@ const rows = computed(() => IMPL[S.view] || [['说明', '切换到方案 / 原�
 const rt = computed(() => S.runtime);
 // events 是经 pub/sub 收到的事件：发出去 → 收回来 → 落成事实。
 const events = computed(() => (S.state && S.state.events) || []);
+
+// 右栏在无内容时仍占满整列，会把页面重心压到左边。只在「当前页确实没有可读内容」时
+// 收窄成一条工具列：运行时没事件、接口契约当前页没有对应条目。轨迹由 TracePane 自己
+// 读账本，宽度保持原样——窄栏会把站点标题折成好几行，反而更难读。
+// 只作用于交付工作台首页：这是版式收口的目标页，其他页面的右栏宽度保持原设计。
+const quiet = computed(() => {
+  if (S.view !== 'home') return false;
+  if (S.rpTab === 'rt') return !events.value.length && !rt.value.length;
+  if (S.rpTab === 'impl') return !IMPL[S.view];
+  return false;
+});
 </script>
 
 <template>
-  <aside class="rpane" id="rpane">
+  <aside class="rpane" :class="{ quiet }" id="rpane">
     <div class="rp-head">
       <div class="rp-tab" :class="{ on: S.rpTab === 'rt' }" @click="S.rpTab = 'rt'">运行时</div>
       <div class="rp-tab" :class="{ on: S.rpTab === 'trace' }" @click="S.rpTab = 'trace'">轨迹</div>
@@ -79,19 +90,33 @@ const events = computed(() => (S.state && S.state.events) || []);
             <span class="rt-x">{{ e.eventId || (e.data && e.data.tag) || '' }}</span>
           </div>
         </div>
-        <div v-if="!rt.length" class="small muted" style="padding: 8px">等待运行时事件…</div>
-        <div v-for="(r, i) in rt" :key="i" class="rt-line">
-          <span class="rt-t">{{ r.at }}</span>
-          <span class="rt-k" :class="'k-' + r.k">{{ r.k }}</span>
-          <span class="rt-x">{{ r.x }}</span>
-        </div>
+        <div v-if="!rt.length" class="small muted" :class="{ 'rp-empty': quiet }" :style="quiet ? '' : 'padding: 8px'">等待运行时事件…</div>
+        <template v-else>
+          <div v-for="(r, i) in rt" :key="i" class="rt-line">
+            <span class="rt-t">{{ r.at }}</span>
+            <span class="rt-k" :class="'k-' + r.k">{{ r.k }}</span>
+            <span class="rt-x">{{ r.x }}</span>
+          </div>
+        </template>
       </template>
       <template v-else>
-        <div v-for="(r, i) in rows" :key="i" class="impl-row">
-          <div class="k">{{ r[0] }}</div>
-          <div class="v">{{ r[1] }}</div>
-        </div>
+        <div v-if="quiet" class="rp-empty small muted">{{ rows[0][1] }}</div>
+        <template v-else>
+          <div v-for="(r, i) in rows" :key="i" class="impl-row">
+            <div class="k">{{ r[0] }}</div>
+            <div class="v">{{ r[1] }}</div>
+          </div>
+        </template>
       </template>
     </div>
   </aside>
 </template>
+
+<style scoped>
+/* 首页没有可读内容时，右栏收成一条工具列：宽度按内容需要收窄，面板只包住自己的内容，
+   不再用一个整列高的空底板把整页压向左边。轨迹 tab 不参与收窄（站点标题需要原宽度）。 */
+.rpane.quiet{width:240px;flex:0 0 240px;align-self:flex-start;height:auto;
+  margin:12px 12px 0 0;border:1px solid var(--line-d);border-radius:10px;overflow:hidden;background:var(--bg-panel)}
+/* 空态是单行说明：居中、不撑高。空块的边界看得见，但不占住半页。 */
+.rp-empty{padding:10px 11px;text-align:center;line-height:1.5}
+</style>
