@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
 import LiveJobsPanel from '../components/LiveJobsPanel.vue';
 import { S, myTodo, unitById, projectTitle } from '../store.js';
@@ -9,6 +9,10 @@ const tabs = [
   ['todo', '我的待办'],
   ['mine', '我发起的'],
 ];
+
+// 权限与演示数据的说明默认收起：它是口径，不是待办。展开后原文一字不改，
+// 长权限列表按词换行，不能为了「一行摘要」把内容裁掉。
+const noteOpen = ref(false);
 
 const list = computed(() => {
   if (S.homeTab === 'mine') return S.inbox.filter((x) => x.by === S.role);
@@ -37,20 +41,34 @@ function unitName(id) {
     :sub="'我的待办 ' + myTodo.length + ' 条'"
   />
 
-  <div class="perm-note">
-    <span v-html="icon('lock', 12)" />
-    <span><b>权限口径：</b>你能做 {{ (S.acts || []).filter((a) => a !== 'view').join(' / ') || '—' }}；X 团队是 {{ S.agents.length }} 名专业 worker，产出物仍需人确认</span>
-  </div>
-
-  <div class="perm-note">
-    <span v-html="icon('refresh', 12)" />
-    <span>
-      <b>演示数据说明：</b>启动时写入的历史由种子生成（actor 标为 <span class="mono">seed</span>），
-      用来让页面有东西可看；<b>它不是真发生过的工作</b>。
-      真跑出来的记录 actor 是 <span class="mono">x-fe / x-qa / x-ops / SA</span> 这些角色，
-      测试条数是 <span class="mono">go test</span> 的真实输出，digest 是构建产物的内容摘要。
-    </span>
-  </div>
+  <section class="home-note">
+    <button
+      type="button"
+      class="home-note-sum"
+      :aria-expanded="noteOpen"
+      aria-controls="home-note-body"
+      @click="noteOpen = !noteOpen"
+    >
+      <span v-html="icon('lock', 12)" aria-hidden="true" />
+      <span>权限与演示数据说明</span>
+      <span class="home-note-chev" :class="{ open: noteOpen }" v-html="icon('chev', 12)" aria-hidden="true" />
+    </button>
+    <div v-show="noteOpen" id="home-note-body" class="home-note-body">
+      <div class="perm-note">
+        <span v-html="icon('lock', 12)" aria-hidden="true" />
+        <span><b>权限口径：</b>你能做 {{ (S.acts || []).filter((a) => a !== 'view').join(' / ') || '—' }}；X 团队是 {{ S.agents.length }} 名专业 worker，产出物仍需人确认</span>
+      </div>
+      <div class="perm-note">
+        <span v-html="icon('refresh', 12)" aria-hidden="true" />
+        <span>
+          <b>演示数据说明：</b>启动时写入的历史由种子生成（actor 标为 <span class="mono">seed</span>），
+          用来让页面有东西可看；<b>它不是真发生过的工作</b>。
+          真跑出来的记录 actor 是 <span class="mono">x-fe / x-qa / x-ops / SA</span> 这些角色，
+          测试条数是 <span class="mono">go test</span> 的真实输出，digest 是构建产物的内容摘要。
+        </span>
+      </div>
+    </div>
+  </section>
 
   <div class="home-tabs">
     <div
@@ -91,3 +109,19 @@ function unitName(id) {
     <LiveJobsPanel />
   </div>
 </template>
+
+<style scoped>
+/* 说明区以前是两段常驻 12px 灰字，占了全页最大的一块连续文字，压过真正的待办与进度。
+   现在收成一行摘要 + 展开按钮：默认收起，原文一字不删。 */
+.home-note{border:1px dashed var(--line-i);border-radius:8px;background:var(--bg-note);margin-bottom:11px}
+.home-note-sum{display:flex;align-items:center;gap:7px;width:100%;padding:6px 11px;border:0;background:transparent;
+  color:var(--tx-6);font-size:11.5px;text-align:left;cursor:pointer;border-radius:8px}
+.home-note-sum:hover{color:var(--tx-3);background:var(--bg-hover3)}
+.home-note-sum:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.home-note-chev{margin-left:auto;display:flex;align-items:center;transform:rotate(-90deg);transition:transform .15s}
+.home-note-chev.open{transform:rotate(90deg)}
+.home-note-body{padding:0 11px 1px}
+/* 展开后权限清单很长，按词换行、不横向溢出；单条 perm-note 自己去掉下边距，由容器统一留白。 */
+.home-note-body .perm-note{margin-bottom:9px;align-items:flex-start;overflow-wrap:anywhere}
+.home-note-body .perm-note span{min-width:0;overflow-wrap:anywhere}
+</style>

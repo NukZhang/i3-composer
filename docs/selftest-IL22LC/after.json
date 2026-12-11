@@ -1,0 +1,542 @@
+{
+  "1440x900": {
+    "collapsed": {
+      "viewport": {
+        "w": 1440,
+        "h": 900
+      },
+      "stage": {
+        "x": 242,
+        "y": 52,
+        "w": 946,
+        "h": 848,
+        "bottom": 900
+      },
+      "rpane": {
+        "x": 1188,
+        "y": 64,
+        "w": 240,
+        "h": 96,
+        "bottom": 160
+      },
+      "rpBody": {
+        "x": 1189,
+        "y": 104,
+        "w": 238,
+        "h": 55,
+        "bottom": 159
+      },
+      "blocks": [
+        {
+          "cls": "ph",
+          "x": 262,
+          "y": 68,
+          "w": 906,
+          "h": 48,
+          "bottom": 116,
+          "first": "工作台 · BA 业务"
+        },
+        {
+          "cls": "home-note",
+          "x": 262,
+          "y": 128,
+          "w": 906,
+          "h": 30,
+          "bottom": 158,
+          "first": "权限与演示数据说明"
+        },
+        {
+          "cls": "home-tabs",
+          "x": 262,
+          "y": 169,
+          "w": 906,
+          "h": 36,
+          "bottom": 205,
+          "first": "我的待办"
+        },
+        {
+          "cls": "card",
+          "x": 262,
+          "y": 217,
+          "w": 906,
+          "h": 226,
+          "bottom": 443,
+          "first": "补全 BRD §4 收费范围与账期规则"
+        },
+        {
+          "cls": "grid2",
+          "x": 262,
+          "y": 454,
+          "w": 906,
+          "h": 243,
+          "bottom": 696,
+          "first": "项目进度"
+        },
+        {
+          "cls": "card",
+          "x": 262,
+          "y": 454,
+          "w": 906,
+          "h": 159,
+          "bottom": 612,
+          "first": "项目进度"
+        },
+        {
+          "cls": "card",
+          "x": 262,
+          "y": 623,
+          "w": 906,
+          "h": 73,
+          "bottom": 696,
+          "first": "在跑"
+        }
+      ],
+      "rp": {
+        "tabs": [
+          {
+            "cls": "rp-tab on",
+            "w": 79,
+            "first": "运行时"
+          },
+          {
+            "cls": "rp-tab",
+            "w": 79,
+            "first": "轨迹"
+          },
+          {
+            "cls": "rp-tab",
+            "w": 79,
+            "first": "接口与状态"
+          }
+        ],
+        "blocks": [
+          {
+            "cls": "small muted rp-empty",
+            "x": 1200,
+            "y": 113,
+            "w": 216,
+            "h": 37,
+            "bottom": 150,
+            "first": "等待运行时事件…"
+          }
+        ],
+        "emptyColumnPx": 9,
+        "bodyH": 55,
+        "scrollH": 55
+      },
+      "stageContentBottom": 696,
+      "stageEmptyBottomPx": 204,
+      "grid2": {
+        "cls": "grid2",
+        "x": 262,
+        "y": 454,
+        "w": 906,
+        "h": 243,
+        "bottom": 696,
+        "display": "block",
+        "cols": "none",
+        "gap": "normal",
+        "children": [
+          {
+            "cls": "card",
+            "x": 262,
+            "y": 454,
+            "w": 906,
+            "h": 159,
+            "bottom": 612,
+            "first": "项目进度"
+          },
+          {
+            "cls": "card",
+            "x": 262,
+            "y": 623,
+            "w": 906,
+            "h": 73,
+            "bottom": 696,
+            "first": "在跑"
+          }
+        ]
+      },
+      "topbar": {
+        "children": [
+          {
+            "cls": "brand",
+            "x": 14,
+            "y": 14,
+            "w": 263,
+            "h": 24,
+            "bottom": 38
+          },
+          {
+            "cls": "mods",
+            "x": 293,
+            "y": 7,
+            "w": 210,
+            "h": 37,
+            "bottom": 44
+          },
+          {
+            "cls": "spacer",
+            "x": 519,
+            "y": 26,
+            "w": 337,
+            "h": 0,
+            "bottom": 26
+          },
+          {
+            "cls": "btn primary small conversation-link",
+            "x": 872,
+            "y": 12,
+            "w": 101,
+            "h": 28,
+            "bottom": 39
+          },
+          {
+            "cls": "btn ghost small",
+            "x": 989,
+            "y": 13,
+            "w": 66,
+            "h": 26,
+            "bottom": 39
+          },
+          {
+            "cls": "thbtn",
+            "x": 1071,
+            "y": 12,
+            "w": 28,
+            "h": 28,
+            "bottom": 40
+          },
+          {
+            "cls": "rolebar",
+            "x": 1115,
+            "y": 9,
+            "w": 268,
+            "h": 34,
+            "bottom": 43
+          },
+          {
+            "cls": "avatar",
+            "x": 1398,
+            "y": 12,
+            "w": 28,
+            "h": 28,
+            "bottom": 40
+          }
+        ],
+        "conv": {
+          "cls": "btn primary small conversation-link",
+          "x": 872,
+          "y": 12,
+          "w": 101,
+          "h": 28,
+          "bottom": 39,
+          "fontSize": "11.5px",
+          "fontWeight": "600",
+          "color": "rgb(26, 18, 7)",
+          "background": "rgba(0, 0, 0, 0)",
+          "image": "linear-gradient(135deg, rgb(240, 138, 93), rgb(226, 112, 63))",
+          "border": "rgb(226, 112, 63)"
+        },
+        "hide": {
+          "cls": "btn ghost small",
+          "x": 989,
+          "y": 13,
+          "w": 66,
+          "h": 26,
+          "bottom": 39,
+          "fontSize": "11.5px",
+          "fontWeight": "400",
+          "color": "rgb(201, 209, 221)",
+          "background": "rgba(0, 0, 0, 0)",
+          "border": "rgb(42, 48, 60)"
+        }
+      },
+      "note": {
+        "cls": "home-note",
+        "x": 262,
+        "y": 128,
+        "w": 906,
+        "h": 30,
+        "bottom": 158,
+        "text": "权限与演示数据说明",
+        "summary": null,
+        "overflowX": 0
+      },
+      "overflowX": {
+        "stage": 0,
+        "doc": 0
+      }
+    }
+  },
+  "1280x800": {
+    "collapsed": {
+      "viewport": {
+        "w": 1280,
+        "h": 800
+      },
+      "stage": {
+        "x": 242,
+        "y": 52,
+        "w": 786,
+        "h": 748,
+        "bottom": 800
+      },
+      "rpane": {
+        "x": 1028,
+        "y": 64,
+        "w": 240,
+        "h": 96,
+        "bottom": 160
+      },
+      "rpBody": {
+        "x": 1029,
+        "y": 104,
+        "w": 238,
+        "h": 55,
+        "bottom": 159
+      },
+      "blocks": [
+        {
+          "cls": "ph",
+          "x": 262,
+          "y": 68,
+          "w": 746,
+          "h": 48,
+          "bottom": 116,
+          "first": "工作台 · BA 业务"
+        },
+        {
+          "cls": "home-note",
+          "x": 262,
+          "y": 128,
+          "w": 746,
+          "h": 30,
+          "bottom": 158,
+          "first": "权限与演示数据说明"
+        },
+        {
+          "cls": "home-tabs",
+          "x": 262,
+          "y": 169,
+          "w": 746,
+          "h": 36,
+          "bottom": 205,
+          "first": "我的待办"
+        },
+        {
+          "cls": "card",
+          "x": 262,
+          "y": 217,
+          "w": 746,
+          "h": 226,
+          "bottom": 443,
+          "first": "补全 BRD §4 收费范围与账期规则"
+        },
+        {
+          "cls": "grid2",
+          "x": 262,
+          "y": 454,
+          "w": 746,
+          "h": 243,
+          "bottom": 696,
+          "first": "项目进度"
+        },
+        {
+          "cls": "card",
+          "x": 262,
+          "y": 454,
+          "w": 746,
+          "h": 159,
+          "bottom": 612,
+          "first": "项目进度"
+        },
+        {
+          "cls": "card",
+          "x": 262,
+          "y": 623,
+          "w": 746,
+          "h": 73,
+          "bottom": 696,
+          "first": "在跑"
+        }
+      ],
+      "rp": {
+        "tabs": [
+          {
+            "cls": "rp-tab on",
+            "w": 79,
+            "first": "运行时"
+          },
+          {
+            "cls": "rp-tab",
+            "w": 79,
+            "first": "轨迹"
+          },
+          {
+            "cls": "rp-tab",
+            "w": 79,
+            "first": "接口与状态"
+          }
+        ],
+        "blocks": [
+          {
+            "cls": "small muted rp-empty",
+            "x": 1040,
+            "y": 113,
+            "w": 216,
+            "h": 37,
+            "bottom": 150,
+            "first": "等待运行时事件…"
+          }
+        ],
+        "emptyColumnPx": 9,
+        "bodyH": 55,
+        "scrollH": 55
+      },
+      "stageContentBottom": 696,
+      "stageEmptyBottomPx": 104,
+      "grid2": {
+        "cls": "grid2",
+        "x": 262,
+        "y": 454,
+        "w": 746,
+        "h": 243,
+        "bottom": 696,
+        "display": "block",
+        "cols": "none",
+        "gap": "normal",
+        "children": [
+          {
+            "cls": "card",
+            "x": 262,
+            "y": 454,
+            "w": 746,
+            "h": 159,
+            "bottom": 612,
+            "first": "项目进度"
+          },
+          {
+            "cls": "card",
+            "x": 262,
+            "y": 623,
+            "w": 746,
+            "h": 73,
+            "bottom": 696,
+            "first": "在跑"
+          }
+        ]
+      },
+      "topbar": {
+        "children": [
+          {
+            "cls": "brand",
+            "x": 14,
+            "y": 14,
+            "w": 263,
+            "h": 24,
+            "bottom": 38
+          },
+          {
+            "cls": "mods",
+            "x": 293,
+            "y": 7,
+            "w": 210,
+            "h": 37,
+            "bottom": 44
+          },
+          {
+            "cls": "spacer",
+            "x": 519,
+            "y": 26,
+            "w": 177,
+            "h": 0,
+            "bottom": 26
+          },
+          {
+            "cls": "btn primary small conversation-link",
+            "x": 712,
+            "y": 12,
+            "w": 101,
+            "h": 28,
+            "bottom": 39
+          },
+          {
+            "cls": "btn ghost small",
+            "x": 829,
+            "y": 13,
+            "w": 66,
+            "h": 26,
+            "bottom": 39
+          },
+          {
+            "cls": "thbtn",
+            "x": 911,
+            "y": 12,
+            "w": 28,
+            "h": 28,
+            "bottom": 40
+          },
+          {
+            "cls": "rolebar",
+            "x": 955,
+            "y": 9,
+            "w": 268,
+            "h": 34,
+            "bottom": 43
+          },
+          {
+            "cls": "avatar",
+            "x": 1238,
+            "y": 12,
+            "w": 28,
+            "h": 28,
+            "bottom": 40
+          }
+        ],
+        "conv": {
+          "cls": "btn primary small conversation-link",
+          "x": 712,
+          "y": 12,
+          "w": 101,
+          "h": 28,
+          "bottom": 39,
+          "fontSize": "11.5px",
+          "fontWeight": "600",
+          "color": "rgb(26, 18, 7)",
+          "background": "rgba(0, 0, 0, 0)",
+          "image": "linear-gradient(135deg, rgb(240, 138, 93), rgb(226, 112, 63))",
+          "border": "rgb(226, 112, 63)"
+        },
+        "hide": {
+          "cls": "btn ghost small",
+          "x": 829,
+          "y": 13,
+          "w": 66,
+          "h": 26,
+          "bottom": 39,
+          "fontSize": "11.5px",
+          "fontWeight": "400",
+          "color": "rgb(201, 209, 221)",
+          "background": "rgba(0, 0, 0, 0)",
+          "border": "rgb(42, 48, 60)"
+        }
+      },
+      "note": {
+        "cls": "home-note",
+        "x": 262,
+        "y": 128,
+        "w": 746,
+        "h": 30,
+        "bottom": 158,
+        "text": "权限与演示数据说明",
+        "summary": null,
+        "overflowX": 0
+      },
+      "overflowX": {
+        "stage": 0,
+        "doc": 0
+      }
+    }
+  }
+}

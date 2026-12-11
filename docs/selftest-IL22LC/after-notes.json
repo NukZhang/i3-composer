@@ -1,0 +1,112 @@
+{
+  "1440x900": {
+    "stage": {
+      "x": 242,
+      "y": 52,
+      "w": 946,
+      "h": 848,
+      "bottom": 900
+    },
+    "rpane": {
+      "x": 1188,
+      "y": 64,
+      "w": 240,
+      "h": 96,
+      "bottom": 160
+    },
+    "rpBody": {
+      "x": 1189,
+      "y": 104,
+      "w": 238,
+      "h": 55,
+      "bottom": 159
+    },
+    "notes": [
+      {
+        "x": 0,
+        "y": 0,
+        "w": 0,
+        "h": 0,
+        "bottom": 0,
+        "first": "权限口径：你能做 brd / prd / backlog /"
+      },
+      {
+        "x": 0,
+        "y": 0,
+        "w": 0,
+        "h": 0,
+        "bottom": 0,
+        "first": "演示数据说明：启动时写入的历史由种子生成（actor 标为 "
+      }
+    ],
+    "stageContentBottom": 696,
+    "stageBottomGap": 204,
+    "rpEmpty": 9,
+    "rpBlocks": [
+      {
+        "cls": "small muted rp-empty",
+        "x": 1200,
+        "y": 113,
+        "w": 216,
+        "h": 37,
+        "bottom": 150,
+        "first": "等待运行时事件…"
+      }
+    ]
+  },
+  "1280x800": {
+    "stage": {
+      "x": 242,
+      "y": 52,
+      "w": 786,
+      "h": 748,
+      "bottom": 800
+    },
+    "rpane": {
+      "x": 1028,
+      "y": 64,
+      "w": 240,
+      "h": 96,
+      "bottom": 160
+    },
+    "rpBody": {
+      "x": 1029,
+      "y": 104,
+      "w": 238,
+      "h": 55,
+      "bottom": 159
+    },
+    "notes": [
+      {
+        "x": 0,
+        "y": 0,
+        "w": 0,
+        "h": 0,
+        "bottom": 0,
+        "first": "权限口径：你能做 brd / prd / backlog /"
+      },
+      {
+        "x": 0,
+        "y": 0,
+        "w": 0,
+        "h": 0,
+        "bottom": 0,
+        "first": "演示数据说明：启动时写入的历史由种子生成（actor 标为 "
+      }
+    ],
+    "stageContentBottom": 696,
+    "stageBottomGap": 104,
+    "rpEmpty": 9,
+    "rpBlocks": [
+      {
+        "cls": "small muted rp-empty",
+        "x": 1040,
+        "y": 113,
+        "w": 216,
+        "h": 37,
+        "bottom": 150,
+        "first": "等待运行时事件…"
+      }
+    ]
+  }
+}
