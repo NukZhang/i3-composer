@@ -18,10 +18,16 @@ RUN npm run build
 FROM alpine:3.22 AS go-build
 ARG TARGETARCH
 ARG GO_DOWNLOAD_BASE=https://mirrors.aliyun.com/golang
+ARG APK_MIRROR=https://mirrors.aliyun.com/alpine
 ENV PATH=/usr/local/go/bin:$PATH \
     GOPROXY="https://goproxy.cn|https://proxy.golang.org" \
     CGO_ENABLED=0 \
     GOTOOLCHAIN=local
+# 预装 git、git-daemon（提供 git-http-backend，供 internal/scm 本地 Git HTTP fixture 使用）与 python3
+# （供 internal/bff 发布单测中的 stub HTTP 进程使用），使 CI 复用 go-build 镜像可全量通过 go test ./...（#IL2CVJ）；
+# 最终 app 镜像仅拷贝 /usr/local/go 与产物二进制，结构与体积不变。
+RUN sed -i "s|https://dl-cdn.alpinelinux.org/alpine|${APK_MIRROR}|" /etc/apk/repositories \
+    && apk add --no-cache git git-daemon python3
 RUN set -eu; \
     case "$TARGETARCH" in \
       arm64) checksum=a290581cfe4fe28ddd737dde3095f3dbeb7f2e4065cab4eae44dfc53b760c2f7 ;; \
