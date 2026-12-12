@@ -26,8 +26,73 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
+
+// gracefulStopTimeout 是向旧进程发送 SIGTERM 后等待其优雅退出的最长时限；
+// 超时仍未退出时再降级发送 SIGKILL，避免换版本瞬间硬杀导致本地数据库/状态文件损坏。
+// 声明为包级变量，供单测覆写为短超时（如 200ms）以验证降级逻辑。
+var gracefulStopTimeout = 10 * time.Second
+
+// hostDaprEnvKeys 是工作台自身连接 Dapr sidecar 所用的环境变量。
+// 本机预览子进程若从宿主机默认继承，会误连工作台 Dapr sidecar 导致状态串库，
+// 因此默认从继承环境中剥离，仅保留调用方显式传入的配置。
+var hostDaprEnvKeys = map[string]struct{}{
+	"DAPR_HTTP_PORT":     {},
+	"DAPR_HTTP_ENDPOINT": {},
+	"DAPR_GRPC_PORT":     {},
+	"DAPR_API_TOKEN":     {},
+}
+
+func envKey(entry string) string {
+	if i := strings.IndexByte(entry, '='); i >= 0 {
+		return entry[:i]
+	}
+	return entry
+}
+
+// sanitizeChildEnv 从继承自宿主机的 baseEnv 中剥离工作台 Dapr 环境变量，
+// 并保留调用方通过 extraEnv 显式传入的所有变量（包括显式指定的 DAPR_*）。
+func sanitizeChildEnv(baseEnv, extraEnv []string) []string {
+	out := make([]string, 0, len(baseEnv)+len(extraEnv))
+	for _, entry := range baseEnv {
+		if _, strip := hostDaprEnvKeys[envKey(entry)]; strip {
+			continue
+		}
+		out = append(out, entry)
+	}
+	out = append(out, extraEnv...)
+	return out
+}
+
+func hasEnvPrefix(cmdEnv, hostEnv []string) bool {
+	if len(hostEnv) == 0 || len(cmdEnv) < len(hostEnv) {
+		return false
+	}
+	for i, entry := range hostEnv {
+		if cmdEnv[i] != entry {
+			return false
+		}
+	}
+	return true
+}
+
+// sanitizeCommandEnv 兼容 DeployCommand 直接传入 cmd 的路径：
+// - cmd.Env 为 nil（默认继承宿主机环境）时剥离宿主机 DAPR_*；
+// - cmd.Env 以宿主机 os.Environ() 为前缀追加额外变量（如 deployJavaJar）时，剥离继承前缀中的 DAPR_* 并保留尾部显式追加项；
+// - 调用方完全自定义 cmd.Env 时尊重显式配置。
+func sanitizeCommandEnv(cmdEnv, hostEnv []string) []string {
+	if cmdEnv == nil {
+		return sanitizeChildEnv(hostEnv, nil)
+	}
+	if hasEnvPrefix(cmdEnv, hostEnv) {
+		return sanitizeChildEnv(cmdEnv[:len(hostEnv)], cmdEnv[len(hostEnv):])
+	}
+	out := make([]string, len(cmdEnv))
+	copy(out, cmdEnv)
+	return out
+}
 
 // Instance 是一个正在跑的部署。
 type Instance struct {
@@ -76,12 +141,16 @@ var listenLine = regexp.MustCompile(`listen=(\S+)`)
 // binary 是构建产物的路径；它必须来自 build.succeeded 事实指向的那个文件。
 func (d *Deployer) Deploy(ctx context.Context, pbc, env, commit, digest, binary string, extraEnv ...string) (*Instance, error) {
 	cmd := exec.Command(binary)
-	cmd.Env = append(os.Environ(), extraEnv...)
-	return d.DeployCommand(ctx, pbc, env, commit, digest, cmd, nil)
+	cmd.Env = sanitizeChildEnv(os.Environ(), extraEnv)
+	return d.deployCommand(ctx, pbc, env, commit, digest, cmd, nil, true)
 }
 
 // DeployCommand 与原生二进制共用登记、健康检查和进程回收。cleanup 释放本次启动的临时产物。
 func (d *Deployer) DeployCommand(ctx context.Context, pbc, env, commit, digest string, cmd *exec.Cmd, cleanup func()) (*Instance, error) {
+	return d.deployCommand(ctx, pbc, env, commit, digest, cmd, cleanup, false)
+}
+
+func (d *Deployer) deployCommand(ctx context.Context, pbc, env, commit, digest string, cmd *exec.Cmd, cleanup func(), envSanitized bool) (*Instance, error) {
 	registered := false
 	defer func() {
 		if !registered && cleanup != nil {
@@ -109,7 +178,14 @@ func (d *Deployer) DeployCommand(ctx context.Context, pbc, env, commit, digest s
 	if err := listener.Close(); err != nil {
 		return nil, fmt.Errorf("释放部署端口失败：%w", err)
 	}
-	cmd.Env = append(cmd.Environ(), "ADDR="+assigned, "ENV="+env, "COMMIT="+commit)
+	var baseEnv []string
+	if envSanitized {
+		baseEnv = make([]string, len(cmd.Env), len(cmd.Env)+3)
+		copy(baseEnv, cmd.Env)
+	} else {
+		baseEnv = sanitizeCommandEnv(cmd.Env, os.Environ())
+	}
+	cmd.Env = append(baseEnv, "ADDR="+assigned, "ENV="+env, "COMMIT="+commit)
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		return nil, err
@@ -221,15 +297,41 @@ func kill(cmd *exec.Cmd) {
 	_, _ = cmd.Process.Wait()
 }
 
-// stopProc 停掉一个已登记的进程，并等它的 reaper 收完。
+// stopProc 优雅停掉一个已登记的进程，并等它的 reaper 收完：
+// 先发 SIGTERM 给子进程留出刷盘和关闭本地库（H2/SQLite/JSON）的窗口，
+// 仅在超出 gracefulStopTimeout 仍未退出时再降级 SIGKILL 强杀。
 func stopProc(p *proc) {
 	if p == nil || p.cmd == nil || p.cmd.Process == nil {
 		return
 	}
-	_ = p.cmd.Process.Kill()
 	select {
 	case <-p.done:
-	case <-time.After(3 * time.Second):
+		return
+	default:
+	}
+	if err := p.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		// 进程可能已先一步退出（如 os.ErrProcessDone / ESRCH），无需继续等待或强杀。
+		return
+	}
+	timeout := gracefulStopTimeout
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	timer := time.NewTimer(timeout)
+	select {
+	case <-p.done:
+		timer.Stop()
+		return
+	case <-timer.C:
+	}
+	slog.Warn("部署进程未在优雅停机窗口内退出，降级发送 SIGKILL",
+		"pid", p.cmd.Process.Pid, "timeout", timeout)
+	_ = p.cmd.Process.Kill()
+	killTimer := time.NewTimer(3 * time.Second)
+	defer killTimer.Stop()
+	select {
+	case <-p.done:
+	case <-killTimer.C:
 	}
 }
 
@@ -351,9 +453,15 @@ func (d *Deployer) StopAll() {
 	}
 	d.running = map[string]*proc{}
 	d.mu.Unlock()
+	var wg sync.WaitGroup
 	for _, p := range ps {
-		stopProc(p)
+		wg.Add(1)
+		go func(target *proc) {
+			defer wg.Done()
+			stopProc(target)
+		}(p)
 	}
+	wg.Wait()
 }
 
 // Running 列出当前活着的部署。

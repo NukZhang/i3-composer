@@ -542,26 +542,48 @@ func (p *Pipeline) Deploy(ctx context.Context, pbc, env, commit, digest string, 
 	if err := os.Rename(tmp.Name(), path); err != nil {
 		return wf.DeployResult{}, err
 	}
-	dataEnv, err := p.specDataEnv(pbc, env)
+	runtimeEnv, err := p.previewRuntimeEnv(pbc, env)
 	if err != nil {
 		return wf.DeployResult{}, err
 	}
-	inst, err := p.Dep.Deploy(ctx, pbc, env, commit, digest, path, dataEnv)
+	inst, err := p.Dep.Deploy(ctx, pbc, env, commit, digest, path, runtimeEnv...)
 	if err != nil {
 		return wf.DeployResult{}, err
 	}
 	return wf.DeployResult{RuntimeID: inst.RuntimeID, URL: inst.URL, PID: inst.PID, Health: inst.Health}, nil
 }
 
-func (p *Pipeline) specDataEnv(pbc, env string) (string, error) {
-	// 数据随账本、单元和环境保留，与启动目录及版本无关。
+// specDataDir 返回某本账、单元与环境对应的持久化数据目录。
+// 该目录落在产物仓库的 spec-data 下，独立于每次运行的临时工作目录，
+// 避免版本切换或进程回收清理临时目录时误删业务持久化数据。
+func (p *Pipeline) specDataDir(pbc, env string) (string, error) {
 	prefix := ""
 	if p.Log != nil {
 		prefix = p.Log.Prefix()
 	}
 	identity := artifacts.DigestOf([]byte(prefix + "\x00" + pbc + "\x00" + env))
 	dir, err := filepath.Abs(filepath.Join(p.Store.Root(), "spec-data", strings.TrimPrefix(identity, "sha256:")))
-	return "I3_SPEC_DATA_DIR=" + dir, err
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+// previewRuntimeEnv 统一生成本机预览进程的数据目录与单元标识环境变量：
+// 同时注入兼容旧脚手架的 I3_SPEC_DATA_DIR 与新版统一的 I3_DATA_DIR、I3_UNIT_ID。
+func (p *Pipeline) previewRuntimeEnv(pbc, env string) ([]string, error) {
+	dir, err := p.specDataDir(pbc, env)
+	if err != nil {
+		return nil, err
+	}
+	return []string{
+		"I3_SPEC_DATA_DIR=" + dir,
+		"I3_DATA_DIR=" + dir,
+		"I3_UNIT_ID=" + pbc,
+	}, nil
 }
 
 // Stop 停掉某个部署（回滚用）。

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"maps"
 	"net/http"
 	"os"
@@ -389,5 +390,97 @@ func TestBuildGoForTargetPreservesNativeBinary(t *testing.T) {
 	}
 	if arm64Digest != artifacts.DigestOf(arm64Bin) {
 		t.Fatalf("arm64 digest 不一致")
+	}
+}
+
+func TestGoPreviewInjectsDataDirUnitIDAndStripsHostDaprEnv(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("环境里没有 go，跳过")
+	}
+	t.Setenv("DAPR_HTTP_PORT", "3500")
+	t.Setenv("DAPR_HTTP_ENDPOINT", "http://127.0.0.1:3500")
+	t.Setenv("DAPR_GRPC_PORT", "50001")
+	t.Setenv("DAPR_API_TOKEN", "workbench-secret")
+
+	ctx := context.Background()
+	p := newTestPipeline(t)
+
+	files := map[string]string{
+		"go.mod": "module example.com/envcheck\n\ngo 1.22\n",
+		"main.go": `package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"strings"
+)
+
+func main() {
+	ln, err := net.Listen("tcp", os.Getenv("ADDR"))
+	if err != nil {
+		panic(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("{\"ok\":true}"))
+	})
+	mux.HandleFunc("/env", func(w http.ResponseWriter, _ *http.Request) {
+		m := map[string]string{}
+		for _, kv := range os.Environ() {
+			if k, v, ok := strings.Cut(kv, "="); ok {
+				m[k] = v
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(m)
+	})
+	fmt.Fprintf(os.Stderr, "listen=%s\n", ln.Addr().String())
+	if err := http.Serve(ln, mux); err != nil {
+		panic(err)
+	}
+}
+`,
+	}
+
+	out, err := p.Build(ctx, "billing-unit", "1.0.1", domain.KindPBC, files)
+	if err != nil {
+		t.Fatalf("构建 Go 预览服务失败：%v", err)
+	}
+	dep, err := p.Deploy(ctx, "billing-unit", "test", "1.0.1", out.Digest, true)
+	if err != nil {
+		t.Fatalf("部署 Go 预览服务失败：%v", err)
+	}
+
+	resp, err := http.Get(dep.URL + "/env")
+	if err != nil {
+		t.Fatalf("读取 Go 预览服务 /env 失败：%v", err)
+	}
+	defer resp.Body.Close()
+	var envMap map[string]string
+	if err := json.NewDecoder(resp.Body).Decode(&envMap); err != nil {
+		t.Fatalf("解析 /env 响应失败：%v", err)
+	}
+
+	wantDir, err := p.specDataDir("billing-unit", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if envMap["I3_SPEC_DATA_DIR"] != wantDir {
+		t.Fatalf("I3_SPEC_DATA_DIR=%q，期望 %q", envMap["I3_SPEC_DATA_DIR"], wantDir)
+	}
+	if envMap["I3_DATA_DIR"] != wantDir {
+		t.Fatalf("I3_DATA_DIR=%q，期望 %q", envMap["I3_DATA_DIR"], wantDir)
+	}
+	if envMap["I3_UNIT_ID"] != "billing-unit" {
+		t.Fatalf("I3_UNIT_ID=%q，期望 billing-unit", envMap["I3_UNIT_ID"])
+	}
+	for _, key := range []string{"DAPR_HTTP_PORT", "DAPR_HTTP_ENDPOINT", "DAPR_GRPC_PORT", "DAPR_API_TOKEN"} {
+		if v, ok := envMap[key]; ok {
+			t.Fatalf("Go 预览进程不应继承宿主 %s=%q", key, v)
+		}
 	}
 }

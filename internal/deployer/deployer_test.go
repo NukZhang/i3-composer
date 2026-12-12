@@ -1,7 +1,18 @@
 package deployer
 
 import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
 	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -68,4 +79,369 @@ func TestAliveNoticesProcessDeath(t *testing.T) {
 	if d.Alive("fee", "test") {
 		t.Fatal("进程已经退出，Alive 不该说它活着")
 	}
+}
+
+// TestDeployerHelperProcess 供优雅停机与环境变量清洗单测作为真实子进程运行。
+func TestDeployerHelperProcess(t *testing.T) {
+	mode := os.Getenv("I3_DEPLOYER_HELPER_MODE")
+	if mode == "" {
+		return
+	}
+	marker := os.Getenv("I3_HELPER_MARKER")
+	switch mode {
+	case "graceful-sigterm":
+		sigCh := make(chan os.Signal, 1)
+		signal.Notify(sigCh, syscall.SIGTERM)
+		fmt.Println("ready")
+		<-sigCh
+		if marker != "" {
+			_ = os.WriteFile(marker, []byte("graceful-exit"), 0o644)
+		}
+		os.Exit(0)
+	case "ignore-sigterm":
+		sigCh := make(chan os.Signal, 1)
+		signal.Notify(sigCh, syscall.SIGTERM)
+		fmt.Println("ready")
+		<-sigCh
+		if marker != "" {
+			_ = os.WriteFile(marker, []byte("received-sigterm-ignored"), 0o644)
+		}
+		select {}
+	case "env-server":
+		ln, err := net.Listen("tcp", os.Getenv("ADDR"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		mux := http.NewServeMux()
+		mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		})
+		mux.HandleFunc("/env", func(w http.ResponseWriter, _ *http.Request) {
+			envMap := map[string]string{}
+			for _, kv := range os.Environ() {
+				if k, v, ok := strings.Cut(kv, "="); ok {
+					envMap[k] = v
+				}
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(envMap)
+		})
+		srv := &http.Server{Handler: mux}
+		sigCh := make(chan os.Signal, 1)
+		signal.Notify(sigCh, syscall.SIGTERM)
+		go func() {
+			<-sigCh
+			if marker != "" {
+				_ = os.WriteFile(marker, []byte("graceful-redeploy"), 0o644)
+			}
+			_ = srv.Shutdown(context.Background())
+			os.Exit(0)
+		}()
+		fmt.Fprintf(os.Stderr, "listen=%s\n", ln.Addr().String())
+		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		os.Exit(0)
+	}
+}
+
+func startHelperProc(t *testing.T, mode, marker string) *proc {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestDeployerHelperProcess$")
+	cmd.Env = append(os.Environ(),
+		"I3_DEPLOYER_HELPER_MODE="+mode,
+		"I3_HELPER_MARKER="+marker,
+	)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	p := &proc{
+		inst: &Instance{PBC: "helper", Env: "test", PID: cmd.Process.Pid},
+		cmd:  cmd,
+		done: make(chan struct{}),
+	}
+	go func() {
+		_ = cmd.Wait()
+		close(p.done)
+	}()
+	t.Cleanup(func() {
+		select {
+		case <-p.done:
+		default:
+			_ = cmd.Process.Kill()
+			<-p.done
+		}
+	})
+	ready := make(chan string, 1)
+	go func() {
+		sc := bufio.NewScanner(stdout)
+		if sc.Scan() {
+			ready <- sc.Text()
+		}
+	}()
+	select {
+	case line := <-ready:
+		if line != "ready" {
+			t.Fatalf("子进程就绪信号异常：%q", line)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("等待子进程注册信号处理器超时")
+	}
+	return p
+}
+
+func TestStopProcGracefulSIGTERM(t *testing.T) {
+	orig := gracefulStopTimeout
+	gracefulStopTimeout = 5 * time.Second
+	t.Cleanup(func() { gracefulStopTimeout = orig })
+
+	marker := filepath.Join(t.TempDir(), "graceful.marker")
+	p := startHelperProc(t, "graceful-sigterm", marker)
+
+	start := time.Now()
+	stopProc(p)
+	elapsed := time.Since(start)
+
+	select {
+	case <-p.done:
+	default:
+		t.Fatal("stopProc 返回时进程应已被回收")
+	}
+	if elapsed >= 2*time.Second {
+		t.Fatalf("响应 SIGTERM 的进程应立即优雅退出，不应等到超时：耗时 %v", elapsed)
+	}
+	data, err := os.ReadFile(marker)
+	if err != nil || string(data) != "graceful-exit" {
+		t.Fatalf("子进程应收到 SIGTERM 并完成刷盘退出：data=%q err=%v", string(data), err)
+	}
+	if code := p.cmd.ProcessState.ExitCode(); code != 0 {
+		t.Fatalf("优雅退出应返回退出码 0（非 SIGKILL），实际 %d", code)
+	}
+}
+
+func TestStopProcFallbackSIGKILLOnTimeout(t *testing.T) {
+	orig := gracefulStopTimeout
+	gracefulStopTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { gracefulStopTimeout = orig })
+
+	marker := filepath.Join(t.TempDir(), "ignore.marker")
+	p := startHelperProc(t, "ignore-sigterm", marker)
+
+	start := time.Now()
+	stopProc(p)
+	elapsed := time.Since(start)
+
+	select {
+	case <-p.done:
+	default:
+		t.Fatal("超时降级 SIGKILL 后进程应已被回收")
+	}
+	if elapsed < 180*time.Millisecond {
+		t.Fatalf("未等待优雅停机超时即强杀：耗时 %v", elapsed)
+	}
+	if elapsed >= 2*time.Second {
+		t.Fatalf("降级 SIGKILL 后回收过慢：耗时 %v", elapsed)
+	}
+	data, err := os.ReadFile(marker)
+	if err != nil || string(data) != "received-sigterm-ignored" {
+		t.Fatalf("应先发送 SIGTERM 再降级 SIGKILL：data=%q err=%v", string(data), err)
+	}
+	ws, ok := p.cmd.ProcessState.Sys().(syscall.WaitStatus)
+	if !ok || ws.Signal() != syscall.SIGKILL {
+		t.Fatalf("超时后应降级为 SIGKILL 终止，实际 state=%v", p.cmd.ProcessState)
+	}
+}
+
+func TestSanitizeChildEnvAndCommandEnv(t *testing.T) {
+	base := []string{
+		"PATH=/usr/bin",
+		"HOME=/Users/demo",
+		"DAPR_HTTP_PORT=3500",
+		"DAPR_HTTP_ENDPOINT=http://127.0.0.1:3500",
+		"DAPR_GRPC_PORT=50001",
+		"DAPR_API_TOKEN=workbench-secret",
+		"DAPR_STATE_STORE=statestore",
+		"I3_DATA_DIR=/tmp/data",
+	}
+	envToMap := func(items []string) map[string]string {
+		out := map[string]string{}
+		for _, kv := range items {
+			if k, v, ok := strings.Cut(kv, "="); ok {
+				out[k] = v
+			}
+		}
+		return out
+	}
+
+	got := envToMap(sanitizeChildEnv(base, nil))
+	for _, stripped := range []string{"DAPR_HTTP_PORT", "DAPR_HTTP_ENDPOINT", "DAPR_GRPC_PORT", "DAPR_API_TOKEN"} {
+		if _, ok := got[stripped]; ok {
+			t.Fatalf("应剥离宿主环境变量 %s，实际保留了 %q", stripped, got[stripped])
+		}
+	}
+	if got["PATH"] != "/usr/bin" || got["I3_DATA_DIR"] != "/tmp/data" || got["DAPR_STATE_STORE"] != "statestore" {
+		t.Fatalf("不应误删非宿主机 DAPR 端口/凭据变量：%v", got)
+	}
+
+	withExtra := envToMap(sanitizeChildEnv(base, []string{
+		"DAPR_HTTP_PORT=13500",
+		"DAPR_API_TOKEN=unit-token",
+	}))
+	if withExtra["DAPR_HTTP_PORT"] != "13500" || withExtra["DAPR_API_TOKEN"] != "unit-token" {
+		t.Fatalf("显式 extraEnv 传入的 DAPR_* 应保留：%v", withExtra)
+	}
+	if _, ok := withExtra["DAPR_HTTP_ENDPOINT"]; ok {
+		t.Fatalf("未显式覆盖的宿主 DAPR_HTTP_ENDPOINT 仍应剥离：%v", withExtra)
+	}
+	if _, ok := withExtra["DAPR_GRPC_PORT"]; ok {
+		t.Fatalf("未显式覆盖的宿主 DAPR_GRPC_PORT 仍应剥离：%v", withExtra)
+	}
+
+	// 验证 DeployCommand 路径的 sanitizeCommandEnv 兼容三种形态。
+	if m := envToMap(sanitizeCommandEnv(nil, base)); m["DAPR_HTTP_PORT"] != "" || m["DAPR_API_TOKEN"] != "" {
+		t.Fatalf("cmd.Env==nil 时应剥离宿主 DAPR_*：%v", m)
+	}
+	inheritedWithHome := append(append([]string(nil), base...), "HOME=/tmp")
+	if m := envToMap(sanitizeCommandEnv(inheritedWithHome, base)); m["DAPR_HTTP_PORT"] != "" || m["HOME"] != "/tmp" {
+		t.Fatalf("append(os.Environ(), HOME=/tmp) 应剥离宿主 DAPR_* 且保留追加项：%v", m)
+	}
+	inheritedWithExplicitDapr := append(append([]string(nil), base...), "DAPR_HTTP_PORT=3500")
+	if m := envToMap(sanitizeCommandEnv(inheritedWithExplicitDapr, base)); m["DAPR_HTTP_PORT"] != "3500" || m["DAPR_GRPC_PORT"] != "" {
+		t.Fatalf("append(os.Environ(), 显式 DAPR_*) 应保留显式值并剥离其余宿主 DAPR_*：%v", m)
+	}
+	customOnly := []string{"PATH=/usr/bin", "DAPR_HTTP_PORT=13500"}
+	if m := envToMap(sanitizeCommandEnv(customOnly, base)); m["DAPR_HTTP_PORT"] != "13500" {
+		t.Fatalf("完全自定义的 cmd.Env 应保留显式 DAPR_*：%v", m)
+	}
+}
+
+func fetchChildEnv(t *testing.T, baseURL string) map[string]string {
+	t.Helper()
+	resp, err := http.Get(baseURL + "/env")
+	if err != nil {
+		t.Fatalf("读取子进程 /env 失败：%v", err)
+	}
+	defer resp.Body.Close()
+	var envMap map[string]string
+	if err := json.NewDecoder(resp.Body).Decode(&envMap); err != nil {
+		t.Fatalf("解析 /env 响应失败：%v", err)
+	}
+	return envMap
+}
+
+func TestDeployAndDeployCommandSanitizeHostDaprEnv(t *testing.T) {
+	t.Setenv("DAPR_HTTP_PORT", "3500")
+	t.Setenv("DAPR_HTTP_ENDPOINT", "http://127.0.0.1:3500")
+	t.Setenv("DAPR_GRPC_PORT", "50001")
+	t.Setenv("DAPR_API_TOKEN", "workbench-secret")
+
+	// 为 Deploy 路径准备一个可执行包装脚本，直接拉起本测试二进制的 env-server 模式。
+	wrapper := filepath.Join(t.TempDir(), "env-server.sh")
+	script := fmt.Sprintf("#!/bin/sh\nexec %q -test.run=^TestDeployerHelperProcess$\n", os.Args[0])
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	d := New()
+	t.Cleanup(d.StopAll)
+	ctx := context.Background()
+
+	marker := filepath.Join(t.TempDir(), "redeploy.marker")
+	inst1, err := d.Deploy(ctx, "orders", "test", "c1", "d1", wrapper,
+		"I3_DEPLOYER_HELPER_MODE=env-server",
+		"I3_HELPER_MARKER="+marker,
+	)
+	if err != nil {
+		t.Fatalf("Deploy 失败：%v", err)
+	}
+	env1 := fetchChildEnv(t, inst1.URL)
+	for _, key := range []string{"DAPR_HTTP_PORT", "DAPR_HTTP_ENDPOINT", "DAPR_GRPC_PORT", "DAPR_API_TOKEN"} {
+		if v, ok := env1[key]; ok {
+			t.Fatalf("Deploy 路径未剥离宿主 %s=%q", key, v)
+		}
+	}
+
+	// 同 (pbc, env) 换版本并显式通过 extraEnv 注入 DAPR_*：旧进程应收到 SIGTERM 优雅退出，新进程保留显式值。
+	inst2, err := d.Deploy(ctx, "orders", "test", "c2", "d2", wrapper,
+		"I3_DEPLOYER_HELPER_MODE=env-server",
+		"DAPR_HTTP_PORT=13500",
+		"DAPR_API_TOKEN=explicit-token",
+	)
+	if err != nil {
+		t.Fatalf("换版本 Deploy 失败：%v", err)
+	}
+	markerData, err := os.ReadFile(marker)
+	if err != nil || string(markerData) != "graceful-redeploy" {
+		t.Fatalf("换版本时旧进程应收到 SIGTERM 优雅停机：data=%q err=%v", string(markerData), err)
+	}
+	env2 := fetchChildEnv(t, inst2.URL)
+	if env2["DAPR_HTTP_PORT"] != "13500" || env2["DAPR_API_TOKEN"] != "explicit-token" {
+		t.Fatalf("extraEnv 显式传入的 DAPR_* 应保留：got port=%q token=%q", env2["DAPR_HTTP_PORT"], env2["DAPR_API_TOKEN"])
+	}
+	for _, key := range []string{"DAPR_HTTP_ENDPOINT", "DAPR_GRPC_PORT"} {
+		if v, ok := env2[key]; ok {
+			t.Fatalf("未显式传入的宿主 %s=%q 仍应被剥离", key, v)
+		}
+	}
+
+	// DeployCommand 路径 1：cmd.Env == nil（默认继承宿主机环境）应剥离全部宿主 DAPR_*。
+	t.Run("DeployCommand_NilEnv", func(t *testing.T) {
+		t.Setenv("I3_DEPLOYER_HELPER_MODE", "env-server")
+		cmd := exec.Command(os.Args[0], "-test.run=^TestDeployerHelperProcess$")
+		inst, err := d.DeployCommand(ctx, "cmd-nil", "test", "c1", "d1", cmd, nil)
+		if err != nil {
+			t.Fatalf("DeployCommand(nil env) 失败：%v", err)
+		}
+		got := fetchChildEnv(t, inst.URL)
+		for _, key := range []string{"DAPR_HTTP_PORT", "DAPR_HTTP_ENDPOINT", "DAPR_GRPC_PORT", "DAPR_API_TOKEN"} {
+			if v, ok := got[key]; ok {
+				t.Fatalf("DeployCommand(nil env) 未剥离宿主 %s=%q", key, v)
+			}
+		}
+	})
+
+	// DeployCommand 路径 2：cmd.Env = append(os.Environ(), "HOME=/tmp")（如 deployJavaJar）应剥离宿主 DAPR_*。
+	t.Run("DeployCommand_InheritedEnv", func(t *testing.T) {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestDeployerHelperProcess$")
+		cmd.Env = append(os.Environ(), "I3_DEPLOYER_HELPER_MODE=env-server", "HOME=/tmp")
+		inst, err := d.DeployCommand(ctx, "cmd-inherit", "test", "c1", "d1", cmd, nil)
+		if err != nil {
+			t.Fatalf("DeployCommand(inherited env) 失败：%v", err)
+		}
+		got := fetchChildEnv(t, inst.URL)
+		for _, key := range []string{"DAPR_HTTP_PORT", "DAPR_HTTP_ENDPOINT", "DAPR_GRPC_PORT", "DAPR_API_TOKEN"} {
+			if v, ok := got[key]; ok {
+				t.Fatalf("DeployCommand(inherited env) 未剥离宿主 %s=%q", key, v)
+			}
+		}
+		if got["HOME"] != "/tmp" {
+			t.Fatalf("显式追加的 HOME=/tmp 应保留，实际 %q", got["HOME"])
+		}
+	})
+
+	// DeployCommand 路径 3：cmd.Env 显式追加 DAPR_* 应保留。
+	t.Run("DeployCommand_ExplicitDapr", func(t *testing.T) {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestDeployerHelperProcess$")
+		cmd.Env = append(os.Environ(), "I3_DEPLOYER_HELPER_MODE=env-server", "DAPR_HTTP_ENDPOINT=http://127.0.0.1:13500")
+		inst, err := d.DeployCommand(ctx, "cmd-explicit", "test", "c1", "d1", cmd, nil)
+		if err != nil {
+			t.Fatalf("DeployCommand(explicit dapr) 失败：%v", err)
+		}
+		got := fetchChildEnv(t, inst.URL)
+		if got["DAPR_HTTP_ENDPOINT"] != "http://127.0.0.1:13500" {
+			t.Fatalf("DeployCommand 显式传入的 DAPR_HTTP_ENDPOINT 应保留，实际 %q", got["DAPR_HTTP_ENDPOINT"])
+		}
+		for _, key := range []string{"DAPR_HTTP_PORT", "DAPR_GRPC_PORT", "DAPR_API_TOKEN"} {
+			if v, ok := got[key]; ok {
+				t.Fatalf("DeployCommand 未显式传入的宿主 %s=%q 应剥离", key, v)
+			}
+		}
+	})
 }

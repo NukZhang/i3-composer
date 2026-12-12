@@ -42,9 +42,14 @@ const nodeReporter = `export default async function* (events) {
 func nodeEnv() []string {
 	var env []string
 	for _, pair := range os.Environ() {
-		if !strings.HasPrefix(pair, "NODE_OPTIONS=") && !strings.HasPrefix(pair, "NODE_PATH=") {
-			env = append(env, pair)
+		// 剥离 Node 注入变量与工作台自身使用的 Dapr sidecar 变量，
+		// 避免本机 Node 预览进程误连工作台 sidecar 导致状态串库。
+		if strings.HasPrefix(pair, "NODE_OPTIONS=") || strings.HasPrefix(pair, "NODE_PATH=") ||
+			strings.HasPrefix(pair, "DAPR_HTTP_PORT=") || strings.HasPrefix(pair, "DAPR_HTTP_ENDPOINT=") ||
+			strings.HasPrefix(pair, "DAPR_GRPC_PORT=") || strings.HasPrefix(pair, "DAPR_API_TOKEN=") {
+			continue
 		}
+		env = append(env, pair)
 	}
 	return env
 }
@@ -266,7 +271,7 @@ func (p *Pipeline) deployNode(ctx context.Context, pbc, env, commit, digest stri
 	if err != nil {
 		return wf.DeployResult{}, err
 	}
-	dataEnv, err := p.specDataEnv(pbc, env)
+	runtimeEnv, err := p.previewRuntimeEnv(pbc, env)
 	if err != nil {
 		return wf.DeployResult{}, err
 	}
@@ -279,7 +284,7 @@ func (p *Pipeline) deployNode(ctx context.Context, pbc, env, commit, digest stri
 		return wf.DeployResult{}, err
 	}
 	cmd := exec.Command(node, nodeEntry)
-	cmd.Dir, cmd.Env = dir, append(nodeEnv(), dataEnv, "I3_UNIT_ID="+pbc)
+	cmd.Dir, cmd.Env = dir, append(nodeEnv(), runtimeEnv...)
 	inst, err := p.Dep.DeployCommand(ctx, pbc, env, commit, digest, cmd, func() { os.RemoveAll(dir) })
 	if err != nil {
 		return wf.DeployResult{}, err

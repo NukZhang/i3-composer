@@ -251,7 +251,7 @@ func TestStoreCRUDViaDaprHTTP(t *testing.T) {
 	t.Setenv("DAPR_HTTP_ENDPOINT", "")
 	t.Setenv("DAPR_STATE_STORE", "statestore")
 
-	inst, err := d.Deploy(ctx, "visitors-dapr", "sit", build.Digest, build.Digest, build.Binary)
+	inst, err := d.Deploy(ctx, "visitors-dapr", "sit", build.Digest, build.Digest, build.Binary, "DAPR_HTTP_PORT="+mock.port())
 	if err != nil {
 		t.Fatalf("启用 DAPR_HTTP_PORT 部署 Go 服务失败: %v", err)
 	}
@@ -263,7 +263,7 @@ func TestStoreCRUDViaDaprHTTP(t *testing.T) {
 	}
 
 	// 重启进程（仍无 I3_SPEC_DATA_DIR），证明数据完全经由 Dapr State Store 持久读回。
-	inst2, err := d.Deploy(ctx, "visitors-dapr", "sit", build.Digest, build.Digest, build.Binary)
+	inst2, err := d.Deploy(ctx, "visitors-dapr", "sit", build.Digest, build.Digest, build.Binary, "DAPR_HTTP_PORT="+mock.port())
 	if err != nil {
 		t.Fatalf("重启 Dapr 模式 Go 服务失败: %v", err)
 	}

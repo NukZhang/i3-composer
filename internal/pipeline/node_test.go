@@ -1,9 +1,14 @@
 package pipeline
 
 import (
+	"archive/zip"
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -171,4 +176,155 @@ func TestTypeScriptExecution(t *testing.T) {
 			t.Fatalf("缺少工具链返回了 %+v，%v", failed, err)
 		}
 	})
+}
+
+func TestNodePreviewInjectsDataDirUnitIDAndPreservesDataAcrossCleanup(t *testing.T) {
+	realNode, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("环境里没有 node，跳过 Node 预览环境变量与持久化目录测试")
+	}
+	plan := domain.NodeExecutionPlan()
+
+	// 包装本机 node 以满足 plan.Runtime 版本校验，使单测无需 Docker 或特定 Node 24 二进制即可覆盖 deployNode 全链路。
+	wrapper := filepath.Join(t.TempDir(), "node24-wrapper.sh")
+	script := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  printf '%%s\\n' %q\n  exit 0\nfi\nexec %q \"$@\"\n", plan.Runtime, realNode)
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("I3_NODE24", wrapper)
+	t.Setenv("NODE_OPTIONS", "--max-old-space-size=256")
+	t.Setenv("DAPR_HTTP_PORT", "3500")
+	t.Setenv("DAPR_HTTP_ENDPOINT", "http://127.0.0.1:3500")
+	t.Setenv("DAPR_GRPC_PORT", "50001")
+	t.Setenv("DAPR_API_TOKEN", "workbench-secret")
+
+	mainJS := `import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const [host, portStr] = (process.env.ADDR || '127.0.0.1:0').split(':');
+const dataDir = process.env.I3_DATA_DIR || '';
+const server = http.createServer((req, res) => {
+  if (req.url === '/healthz') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true }));
+    return;
+  }
+  if (req.url === '/env') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({
+      cwd: process.cwd(),
+      env: process.env,
+    }));
+    return;
+  }
+  if (req.method === 'POST' && req.url === '/persist') {
+    fs.writeFileSync(path.join(dataDir, 'persist.txt'), 'kept-after-cleanup');
+    res.writeHead(201, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true }));
+    return;
+  }
+  res.writeHead(404);
+  res.end();
+});
+
+process.on('SIGTERM', () => {
+  if (dataDir) {
+    fs.writeFileSync(path.join(dataDir, 'sigterm.txt'), 'flushed-on-sigterm');
+  }
+  server.close(() => process.exit(0));
+});
+
+server.listen(Number(portStr), host, () => {
+  const addr = server.address();
+  console.error('listen=' + addr.address + ':' + addr.port);
+});
+`
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, body := range map[string]string{
+		"package.json": nodeManifest,
+		nodeEntry:      mainJS,
+	} {
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	p := newTestPipeline(t)
+	digest, _, err := p.Store.Put(buf.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dep, err := p.Deploy(t.Context(), "visitor-node", "SIT", "1.0.1", digest, true, &plan)
+	if err != nil {
+		t.Fatalf("deployNode 失败：%v", err)
+	}
+
+	resp, err := http.Get(dep.URL + "/env")
+	if err != nil {
+		t.Fatalf("读取 Node 预览服务 /env 失败：%v", err)
+	}
+	var payload struct {
+		Cwd string            `json:"cwd"`
+		Env map[string]string `json:"env"`
+	}
+	err = json.NewDecoder(resp.Body).Decode(&payload)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("解析 Node /env 失败：%v", err)
+	}
+
+	wantDir, err := p.specDataDir("visitor-node", "SIT")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if payload.Env["I3_SPEC_DATA_DIR"] != wantDir {
+		t.Fatalf("I3_SPEC_DATA_DIR=%q，期望 %q", payload.Env["I3_SPEC_DATA_DIR"], wantDir)
+	}
+	if payload.Env["I3_DATA_DIR"] != wantDir {
+		t.Fatalf("I3_DATA_DIR=%q，期望 %q", payload.Env["I3_DATA_DIR"], wantDir)
+	}
+	if payload.Env["I3_UNIT_ID"] != "visitor-node" {
+		t.Fatalf("I3_UNIT_ID=%q，期望 visitor-node", payload.Env["I3_UNIT_ID"])
+	}
+	for _, key := range []string{"DAPR_HTTP_PORT", "DAPR_HTTP_ENDPOINT", "DAPR_GRPC_PORT", "DAPR_API_TOKEN", "NODE_OPTIONS"} {
+		if v, ok := payload.Env[key]; ok {
+			t.Fatalf("Node 预览进程不应继承宿主 %s=%q", key, v)
+		}
+	}
+	if payload.Cwd == wantDir || strings.HasPrefix(wantDir, payload.Cwd+string(os.PathSeparator)) {
+		t.Fatalf("数据目录 %q 不得落在临时运行目录 %q 内", wantDir, payload.Cwd)
+	}
+
+	postResp, err := http.Post(dep.URL+"/persist", "application/json", nil)
+	if err != nil {
+		t.Fatalf("写入持久化文件失败：%v", err)
+	}
+	postResp.Body.Close()
+	if postResp.StatusCode != http.StatusCreated {
+		t.Fatalf("写入持久化文件状态码异常：%d", postResp.StatusCode)
+	}
+
+	// 停止进程并等待临时工作目录被 cleanup 清理：验证临时目录已删除，但数据目录中的业务数据与优雅停机落盘文件完好保留。
+	p.Stop("visitor-node", "SIT")
+	if p.Alive("visitor-node", "SIT") {
+		t.Fatal("停止后 Node 进程不应继续存活")
+	}
+	if _, err := os.Stat(payload.Cwd); !os.IsNotExist(err) {
+		t.Fatalf("临时运行目录 %q 应已被清理，实际 stat err=%v", payload.Cwd, err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(wantDir, "persist.txt")); err != nil || string(raw) != "kept-after-cleanup" {
+		t.Fatalf("临时目录清理不应影响 I3_DATA_DIR 持久化数据：data=%q err=%v", string(raw), err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(wantDir, "sigterm.txt")); err != nil || string(raw) != "flushed-on-sigterm" {
+		t.Fatalf("Node 预览进程停机时应收到 SIGTERM 完成刷盘：data=%q err=%v", string(raw), err)
+	}
 }
