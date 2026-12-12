@@ -9,6 +9,7 @@
 import { computed, ref, watch } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
 import ProjectGoals from '../components/ProjectGoals.vue';
+import EnvDataBoundaryNotice from '../components/EnvDataBoundaryNotice.vue';
 import { S, currentProject, toast, refresh } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
@@ -67,6 +68,12 @@ const selectedReady = computed(() => selected.value.filter((u) => u.ready).lengt
 const blocked = computed(() => selected.value.filter((u) => !u.ready));
 const unselected = computed(() => units.value.filter((u) => !sel.value[u.id]));
 const gitLabSelection = computed(() => env.value === 'SIT' && selected.value.some((u) => u.sitBackend === 'gitlab' || u.sitBackend === 'ssh'));
+const selectedRemoteProvider = computed(() => {
+  if (env.value !== 'SIT') return '';
+  if (selected.value.some((u) => u.sitBackend === 'ssh')) return 'ssh';
+  if (selected.value.some((u) => u.sitBackend === 'gitlab')) return 'gitlab';
+  return '';
+});
 const remoteMixed = computed(() => gitLabSelection.value && selected.value.length > 1);
 const canRelease = computed(() => selected.value.length > 0 && blocked.value.length === 0 && !remoteMixed.value);
 
@@ -224,7 +231,14 @@ async function rollback(b) {
       <div v-if="!filtered.length" class="small muted">这个项目还没有交付单元。</div>
     </div>
 
-    <div style="display: grid; grid-template-columns: 1fr 330px; gap: 9px; align-items: start">
+    <!-- 发布目标环境数据存储与隔离边界提示（#IL2A1G） -->
+    <EnvDataBoundaryNotice
+      :env="env"
+      :remote-provider="selectedRemoteProvider"
+      class="orch-boundary"
+    />
+
+    <div class="orch-release-grid" :class="{ 'drawer-open': S.agentDrawerOpen }">
       <div class="card" style="margin: 0">
         <div class="ch"><span v-html="icon('cloud')" /><h3>本批锁定</h3><span class="spacer" />
           <span class="small muted">生成后不可改</span>
@@ -331,9 +345,15 @@ async function rollback(b) {
     </div>
 
     <div v-if="preview" class="mbox-bg" @click.self="preview = false">
-      <div class="card mbox" style="width: 520px">
+      <div class="card mbox orch-mbox">
         <div class="ch"><h3>确认发布 · {{ env }}</h3></div>
         <div class="small muted" style="margin-bottom: 8px">这一批会锁住以下 tag 与 digest，生成后不可改；没勾的单元不在其中。</div>
+        <EnvDataBoundaryNotice
+          :env="env"
+          :remote-provider="selectedRemoteProvider"
+          compact
+          style="margin-bottom: 8px"
+        />
         <div v-for="u in selected" :key="'p-' + u.id" class="row" style="gap: 8px; padding: 4px 0">
           <span class="tag" :class="kindCls(u.kind)" style="font-size: 9px">{{ kindText(u.kind) }}</span>
           <span style="flex: 1; font-size: 11.5px">{{ u.name }}</span>
@@ -358,5 +378,22 @@ async function rollback(b) {
 .orch-card:hover { border-color: var(--accent); }
 .orch-box { font-size: 13px; color: var(--tx-6); }
 .orch-arrow { align-self: center; color: var(--tx-11); font-size: 12px; }
+.orch-boundary { margin-bottom: 9px; }
+.orch-release-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 330px);
+  gap: 9px;
+  align-items: start;
+  min-width: 0;
+  max-width: 100%;
+}
+.orch-release-grid > .card { min-width: 0; max-width: 100%; }
+@media (max-width: 1120px) {
+  .orch-release-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 1440px) {
+  .orch-release-grid.drawer-open { grid-template-columns: minmax(0, 1fr); }
+}
+.orch-mbox { width: min(520px, calc(100vw - 32px)); max-width: 100%; }
 .mbox-bg { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; z-index: 50; }
 </style>

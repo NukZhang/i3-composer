@@ -5,6 +5,7 @@ import LiveJobsPanel from '../components/LiveJobsPanel.vue';
 import AgentStudio from '../components/AgentStudio.vue';
 import QualityReport from '../components/QualityReport.vue';
 import MaterialRuntime from '../components/MaterialRuntime.vue';
+import EnvDataBoundaryNotice from '../components/EnvDataBoundaryNotice.vue';
 import BacklogImportModal from '../components/BacklogImportModal.vue';
 import BacklogItemEditModal from '../components/BacklogItemEditModal.vue';
 import BacklogItemDeleteModal from '../components/BacklogItemDeleteModal.vue';
@@ -1169,6 +1170,13 @@ const acMap = computed(() => {
 
   <!-- 启动预览 -->
   <template v-else-if="tab === 'preview'">
+    <!-- 验证环境数据持久化与隔离边界提示（#IL2A1G）；仅在运行实例已启动时显示固定预览域，不伪造运行地址 -->
+    <EnvDataBoundaryNotice
+      env="test"
+      :boundary="reportState?.testApp?.dataBoundary || null"
+      :origin="reportState?.testApp?.url ? (reportState.testApp.origin || '') : ''"
+      class="preview-boundary"
+    />
     <!-- 有未提交草稿时，旧镜像的预览代表不了当前工作区：先说清楚，再给入口。 -->
     <div v-if="invalidated" class="card" data-testid="source-invalidated">
       <div class="row wrap" style="gap: 8px; align-items: center">
@@ -1408,6 +1416,7 @@ const acMap = computed(() => {
 .bk-del-btn{color:var(--err-2);border-color:color-mix(in srgb, var(--line-err) 75%, var(--line-c))}
 .bk-del-btn:hover{border-color:var(--err-2);background:var(--bg-err-soft);color:var(--err-2)}
 .build-header-actions{max-width:100%;flex-shrink:0}
+.preview-boundary{margin-bottom:9px}
 .code-toolbar{padding:8px 12px;margin-bottom:8px}
 .code-toolbar.dirty{border-color:color-mix(in srgb, var(--warn) 55%, var(--line-c))}
 .code-toolbar-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 10px}

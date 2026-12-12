@@ -30,14 +30,57 @@ const (
 	pbcBrowserAge    = 2 * time.Hour
 )
 
-var runtimeLabel = regexp.MustCompile(`^[a-z2-7]{26}$`)
+// runtimeLabel 仅接受合法的单段 DNS 子域标签：
+// - 新版确定性稳定运行域标识：u-<12位小写十六进制>
+// - 历史随机运行域标识（向后兼容旧账本/旧进程）：26位小写 base32（rand.Text）
+var runtimeLabel = regexp.MustCompile(`^(?:u-[0-9a-f]{12}|[a-z2-7]{26})$`)
+
+// pbcDataBoundary 描述预览/发布运行环境的数据持久化与跨环境隔离边界，
+// 随预览状态接口返回给前端显式呈现，避免用户误将验证环境与 SIT 数据混为一谈。
+type pbcDataBoundary struct {
+	DataScope             string `json:"dataScope"`
+	EnvLabel              string `json:"envLabel"`
+	StorageBackend        string `json:"storageBackend"`
+	PreservesAcrossDeploy bool   `json:"preservesAcrossDeploy"`
+	IsolatedFrom          string `json:"isolatedFrom"`
+	StableOrigin          bool   `json:"stableOrigin"`
+	Summary               string `json:"summary"`
+}
+
+func pbcEnvDataBoundary(env string) *pbcDataBoundary {
+	if strings.EqualFold(strings.TrimSpace(env), "SIT") {
+		return &pbcDataBoundary{
+			DataScope:             "SIT",
+			EnvLabel:              "SIT 环境（SIT）",
+			StorageBackend:        "独立持久化数据卷 / 数据库（含发版滚动快照）",
+			PreservesAcrossDeploy: true,
+			IsolatedFrom:          "test",
+			StableOrigin:          true,
+			Summary:               "SIT 环境运行于独立持久化数据卷/数据库，升级自动保留历史数据并留存滚动快照，不共享本地验证环境数据。",
+		}
+	}
+	return &pbcDataBoundary{
+		DataScope:             "test",
+		EnvLabel:              "验证环境（test）",
+		StorageBackend:        "本机持久化目录（按单元与环境隔离）",
+		PreservesAcrossDeploy: true,
+		IsolatedFrom:          "SIT",
+		StableOrigin:          true,
+		Summary:               "同单元验证环境换版本自动保留本机持久化数据与浏览器会话，与 SIT 环境数据天然隔离。",
+	}
+}
 
 type pbcAppView struct {
-	URL      string `json:"url,omitempty"`
-	StartURL string `json:"startUrl,omitempty"`
-	Reason   string `json:"reason,omitempty"`
-	Commit   string `json:"commit,omitempty"`
-	Digest   string `json:"digest,omitempty"`
+	URL          string           `json:"url,omitempty"`
+	StartURL     string           `json:"startUrl,omitempty"`
+	Reason       string           `json:"reason,omitempty"`
+	Commit       string           `json:"commit,omitempty"`
+	Digest       string           `json:"digest,omitempty"`
+	RuntimeID    string           `json:"runtimeId,omitempty"`
+	Origin       string           `json:"origin,omitempty"`
+	StartedAt    string           `json:"startedAt,omitempty"`
+	DataScope    string           `json:"dataScope,omitempty"`
+	DataBoundary *pbcDataBoundary `json:"dataBoundary,omitempty"`
 }
 
 type pbcRuntimeAccess struct {
@@ -58,22 +101,45 @@ func isGenericPBC(unit store.Unit) bool {
 }
 
 func (s *Server) pbcTestView(r *http.Request, unit store.Unit, view *store.View) pbcAppView {
+	boundary := pbcEnvDataBoundary("test")
 	head, reason := pbcTestBuild(view)
 	if reason != "" {
-		return pbcAppView{Reason: reason}
+		return pbcAppView{
+			Reason:       reason,
+			DataScope:    boundary.DataScope,
+			DataBoundary: boundary,
+		}
 	}
-	if _, local := workbenchRuntimePort(r); !local {
-		return pbcAppView{Reason: "当前工作台地址未接入独立业务预览域，请从本机地址访问"}
+	port, local := workbenchRuntimePort(r)
+	if !local {
+		return pbcAppView{
+			Reason:       "当前工作台地址未接入独立业务预览域，请从本机地址访问",
+			DataScope:    boundary.DataScope,
+			DataBoundary: boundary,
+		}
 	}
 	path := "/api/projects/" + url.PathEscape(unit.Proj) + "/units/" + url.PathEscape(unit.ID) + "/test"
-	app := pbcAppView{Commit: head.No, Digest: head.Digest}
+	app := pbcAppView{
+		Commit:       head.No,
+		Digest:       head.Digest,
+		DataScope:    boundary.DataScope,
+		DataBoundary: boundary,
+	}
 	instance, reason := s.findPBCTestRuntime(unit.ID, view)
 	if reason != "" {
 		app.Reason = reason
 		if s.Pipe != nil && s.Pipe.Dep != nil {
 			app.StartURL = path + "/start?" + url.Values{"commit": {head.No}, "digest": {head.Digest}}.Encode()
+			stableID := s.Pipe.Dep.RuntimeIDFor(unit.ID, "test")
+			app.RuntimeID = stableID
+			app.Origin = "http://" + stableID + pbcRuntimeSuffix + port
 		}
 		return app
+	}
+	app.RuntimeID = instance.RuntimeID
+	app.StartedAt = instance.StartedAt
+	if label := strings.ToLower(instance.RuntimeID); runtimeLabel.MatchString(label) {
+		app.Origin = "http://" + label + pbcRuntimeSuffix + port
 	}
 	app.URL = path + "/open?" + url.Values{"commit": {instance.Commit}, "runtime": {instance.RuntimeID}}.Encode()
 	return app
@@ -233,10 +299,10 @@ func (s *Server) startPBCTest(w http.ResponseWriter, r *http.Request, c reqCtx) 
 		Commit: head.No, URL: out.URL, Env: env, By: string(c.Role), At: stampNow(),
 		Status: "success", RuntimeID: out.RuntimeID,
 	}
-	// 新提交若在启动期间落账，旧进程不能冒充新验收件；只清理自己刚启动的实例。
+	// 新提交若在启动期间落账，旧进程不能冒充新验收件；只清理自己刚启动的实例（按 RuntimeID + 监听地址精确匹配）。
 	if _, err := s.Log.Append(r.Context(), unit.ID, store.FactDeploySucceeded, string(c.Role), deployed,
 		store.AppendCondition{AfterSeq: view.Seq}); err != nil {
-		s.Pipe.Dep.StopRuntime(unit.ID, env, out.RuntimeID)
+		s.Pipe.Dep.StopInstance(unit.ID, env, out.RuntimeID, out.URL)
 		return err
 	}
 	view.Deploys = append(view.Deploys, deployed)
@@ -284,6 +350,8 @@ func (s *Server) openPBCRuntime(w http.ResponseWriter, r *http.Request, access p
 		return fmt.Errorf("%w：运行实例已启动，但未提供可打开的 HTML 首页", errNotFound)
 	}
 	// 工作台先用 HEAD 检查实际入口，失败时可在原页提示。只有导航才签发跳转凭证。
+	boundary := pbcEnvDataBoundary(access.Env)
+	w.Header().Set("X-I3-Data-Scope", boundary.DataScope)
 	if r.Method == http.MethodHead {
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusNoContent)
@@ -380,6 +448,7 @@ func (s *Server) servePBCRuntime(w http.ResponseWriter, r *http.Request, _ reqCt
 	if instance.RuntimeID != access.RuntimeID || instance.Commit != access.Commit || instance.Digest != access.Digest {
 		return fmt.Errorf("%w：运行实例已替换，请从工作台重新打开", errNotFound)
 	}
+	w.Header().Set("X-I3-Data-Scope", pbcEnvDataBoundary(access.Env).DataScope)
 	if purpose == "handoff" {
 		http.SetCookie(w, &http.Cookie{Name: pbcRuntimeCookie, Value: s.signPBCRuntime(access, "browser", pbcBrowserAge),
 			Path: "/", MaxAge: int(pbcBrowserAge.Seconds()), HttpOnly: true, SameSite: http.SameSiteLaxMode})

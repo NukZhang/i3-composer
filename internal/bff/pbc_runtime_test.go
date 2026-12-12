@@ -15,6 +15,7 @@ import (
 
 	"github.com/zhangkun/i3-composer/internal/artifacts"
 	"github.com/zhangkun/i3-composer/internal/dapr"
+	"github.com/zhangkun/i3-composer/internal/deployer"
 	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/pipeline"
 	"github.com/zhangkun/i3-composer/internal/store"
@@ -329,6 +330,179 @@ func TestPBCRuntimeCannotProxyUnassignedListener(t *testing.T) {
 	}
 	if instance.BrowserReady {
 		t.Fatal("新业务入口不能转发到未分配的地址")
+	}
+}
+
+func TestPBCRuntimeStableOriginAcrossUpgradeAndDataBoundary(t *testing.T) {
+	t.Setenv("LEDGER_PREFIX", "preview-origin-test/")
+	h := newHarness(t)
+	b := NewServer(h.st, dapr.New(h.ds.URL), NewSessions([]byte("test-key")), "dapr")
+	pipe, err := pipeline.New(h.st, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Pipe = pipe
+	t.Cleanup(pipe.StopAll)
+	handler := b.Handler()
+	registerUnit(t, h.st, "catalog")
+
+	appendFact := func(typ string, payload any) {
+		t.Helper()
+		if _, err := h.st.Append(t.Context(), "catalog", typ, "test", payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	getStateApp := func() map[string]any {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8188/api/state?pbc=catalog", nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		var body map[string]any
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &body) != nil {
+			t.Fatalf("state %d: %s", rec.Code, rec.Body.String())
+		}
+		app, ok := body["testApp"].(map[string]any)
+		if !ok {
+			t.Fatalf("state 缺少 testApp：%v", body["testApp"])
+		}
+		return app
+	}
+	openAs := func(path string, role Role) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8188"+path, nil)
+		signed := httptest.NewRecorder()
+		b.Sess.Issue(signed, role)
+		req.AddCookie(signed.Result().Cookies()[0])
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	deployFixture := func(env, commit, digest string) deployer.Instance {
+		t.Helper()
+		cmd := exec.Command(os.Args[0], "-test.run=^TestPBCRuntimeFixture$")
+		cmd.Env = append(os.Environ(), "I3_RUNTIME_FIXTURE=1", "I3_RUNTIME_FIXTURE_ROOT=true")
+		inst, err := pipe.Dep.DeployCommand(t.Context(), "catalog", env, commit, digest, cmd, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return *inst
+	}
+
+	// 启动前（未构建完成）也应返回 test 环境数据隔离边界说明。
+	beforeBuild := getStateApp()
+	if beforeBuild["dataScope"] != "test" {
+		t.Fatalf("未启动时也应返回 dataScope=test：%v", beforeBuild)
+	}
+	boundary, ok := beforeBuild["dataBoundary"].(map[string]any)
+	if !ok || boundary["isolatedFrom"] != "SIT" || boundary["preservesAcrossDeploy"] != true || boundary["stableOrigin"] != true {
+		t.Fatalf("dataBoundary 元信息不完整：%v", beforeBuild["dataBoundary"])
+	}
+
+	// 版本 1.0.1
+	appendFact(store.FactCommitCreated, store.CommitCreated{
+		Commit: domain.Commit{No: "1.0.1"}, Checks: []domain.Check{{ID: "AC-01", ST: "todo"}},
+	})
+	appendFact(store.FactTestRun, store.TestResult{Commit: "1.0.1", Pass: 1, Total: 1})
+	appendFact(store.FactBuildSucceeded, map[string]any{"commit": "1.0.1", "digest": "sha256:v1", "binary": true})
+
+	// 构建完成、尚未启动时即给出稳定预期的 RuntimeID 与 Origin。
+	readyApp := getStateApp()
+	wantTestID := deployer.StableRuntimeID("preview-origin-test/", "catalog", "test")
+	wantOrigin := "http://" + wantTestID + ".pbc.localhost:8188"
+	if readyApp["runtimeId"] != wantTestID || readyApp["origin"] != wantOrigin {
+		t.Fatalf("未启动时应给出预期稳定子域：got id=%v origin=%v want id=%q origin=%q",
+			readyApp["runtimeId"], readyApp["origin"], wantTestID, wantOrigin)
+	}
+
+	inst1 := deployFixture("test", "1.0.1", "sha256:v1")
+	appendFact(store.FactDeploySucceeded, map[string]any{
+		"commit": "1.0.1", "url": inst1.URL, "runtimeId": inst1.RuntimeID, "env": "test", "status": "success",
+	})
+	app1 := getStateApp()
+	open1 := openAs(app1["url"].(string), RoleBA)
+	if open1.Code != http.StatusSeeOther || open1.Header().Get("X-I3-Data-Scope") != "test" {
+		t.Fatalf("打开 v1 预览失败：code=%d scope=%q", open1.Code, open1.Header().Get("X-I3-Data-Scope"))
+	}
+	entry1, err := url.Parse(open1.Header().Get("Location"))
+	if err != nil || entry1.Host != wantTestID+".pbc.localhost:8188" {
+		t.Fatalf("v1 预览域异常：%v err=%v", entry1, err)
+	}
+
+	// 版本 1.0.2 换版重启：RuntimeID 与浏览器预览 Origin 必须保持一致，但 Commit/Digest/StartedAt 更新。
+	appendFact(store.FactCommitCreated, store.CommitCreated{
+		Commit: domain.Commit{No: "1.0.2"}, Checks: []domain.Check{{ID: "AC-01", ST: "todo"}},
+	})
+	appendFact(store.FactTestRun, store.TestResult{Commit: "1.0.2", Pass: 1, Total: 1})
+	appendFact(store.FactBuildSucceeded, map[string]any{"commit": "1.0.2", "digest": "sha256:v2", "binary": true})
+	inst2 := deployFixture("test", "1.0.2", "sha256:v2")
+	appendFact(store.FactDeploySucceeded, map[string]any{
+		"commit": "1.0.2", "url": inst2.URL, "runtimeId": inst2.RuntimeID, "env": "test", "status": "success",
+	})
+
+	app2 := getStateApp()
+	if app2["runtimeId"] != app1["runtimeId"] || app2["origin"] != app1["origin"] {
+		t.Fatalf("换版本后预览 Origin 必须稳定一致：v1=(%v,%v) v2=(%v,%v)",
+			app1["runtimeId"], app1["origin"], app2["runtimeId"], app2["origin"])
+	}
+	if app2["commit"] != "1.0.2" || app2["digest"] != "sha256:v2" || app2["startedAt"] == "" || app2["startedAt"] == app1["startedAt"] {
+		t.Fatalf("换版本后应保留新实例版本与启动时刻：v1=%v v2=%v", app1, app2)
+	}
+	open2 := openAs(app2["url"].(string), RoleBA)
+	if open2.Code != http.StatusSeeOther {
+		t.Fatalf("打开 v2 预览失败：%d %s", open2.Code, open2.Body.String())
+	}
+	entry2, err := url.Parse(open2.Header().Get("Location"))
+	if err != nil || entry2.Host != entry1.Host {
+		t.Fatalf("换版本重启后跳转 Origin 变化：v1=%q v2=%q", entry1.Host, entry2.Host)
+	}
+
+	// SIT 环境与 test 环境严格隔离为不同预览域，且响应头标明 X-I3-Data-Scope=SIT。
+	sitInst := deployFixture("SIT", "1.0.2", "sha256:v2")
+	if sitInst.RuntimeID == inst2.RuntimeID {
+		t.Fatalf("同单元 SIT 与 test 的 RuntimeID 不得冲突：%q", sitInst.RuntimeID)
+	}
+	batch := store.ReleaseBatch{Proj: "p1", Env: "SIT", Status: "active", Units: []store.ReleaseUnit{{
+		ID: "catalog", Kind: "pbc", Binary: true, Commit: "1.0.2", Tag: "v1.0.2", Digest: "sha256:v2",
+		URL: sitInst.URL, RuntimeID: sitInst.RuntimeID, Status: "deployed",
+	}}}
+	if err := b.recordReleaseBatch(t.Context(), &batch); err != nil {
+		t.Fatal(err)
+	}
+	sitOpen := openAs("/api/projects/p1/releases/"+batch.ID+"/units/catalog/open", RoleSA)
+	if sitOpen.Code != http.StatusSeeOther || sitOpen.Header().Get("X-I3-Data-Scope") != "SIT" {
+		t.Fatalf("打开 SIT 预览失败：code=%d scope=%q", sitOpen.Code, sitOpen.Header().Get("X-I3-Data-Scope"))
+	}
+	sitEntry, err := url.Parse(sitOpen.Header().Get("Location"))
+	if err != nil || sitEntry.Host == entry2.Host || !strings.HasPrefix(sitEntry.Host, sitInst.RuntimeID+".pbc.localhost:") {
+		t.Fatalf("SIT 预览域应与 test 严格隔离：test=%q sit=%q", entry2.Host, sitEntry.Host)
+	}
+}
+
+func TestRuntimeLabelValidationAndDataBoundaryMetadata(t *testing.T) {
+	valid := []string{
+		deployer.StableRuntimeID("", "orders", "test"),
+		deployer.StableRuntimeID("ledger-1/", "orders", "SIT"),
+		"abcdefghijklmnopqrstuv2345", // 向后兼容历史 26 位 base32 随机标识
+	}
+	for _, label := range valid {
+		if !runtimeLabel.MatchString(label) {
+			t.Fatalf("合法运行域标签被误拒：%q", label)
+		}
+	}
+	invalid := []string{"", "u-123", "u-ABCDEF123456", "a.b", "-u-1234567890ab", "u-1234567890ab-extra", "u-1234567890ag"}
+	for _, label := range invalid {
+		if runtimeLabel.MatchString(label) {
+			t.Fatalf("非法运行域标签未被拒绝：%q", label)
+		}
+	}
+
+	testB := pbcEnvDataBoundary("test")
+	sitB := pbcEnvDataBoundary("SIT")
+	if testB.DataScope != "test" || testB.IsolatedFrom != "SIT" || !testB.PreservesAcrossDeploy || !testB.StableOrigin {
+		t.Fatalf("test 环境边界元信息异常：%+v", testB)
+	}
+	if sitB.DataScope != "SIT" || sitB.IsolatedFrom != "test" || !sitB.PreservesAcrossDeploy || !sitB.StableOrigin {
+		t.Fatalf("SIT 环境边界元信息异常：%+v", sitB)
 	}
 }
 

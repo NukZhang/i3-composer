@@ -15,7 +15,8 @@ package deployer
 import (
 	"bufio"
 	"context"
-	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"net"
@@ -96,6 +97,8 @@ func sanitizeCommandEnv(cmdEnv, hostEnv []string) []string {
 
 // Instance 是一个正在跑的部署。
 type Instance struct {
+	// RuntimeID 按 (scope, pbc, env) 确定性生成，保证同单元同环境换版本重启后
+	// 浏览器预览子域保持稳定，不重置 Cookie / localStorage / sessionStorage。
 	RuntimeID string `json:"-"`
 	// 只有遵循部署器分配地址的实例才可从浏览器域转发请求。
 	BrowserReady bool   `json:"-"`
@@ -107,6 +110,8 @@ type Instance struct {
 	Health       string `json:"health"`
 	PID          int    `json:"pid"`
 	Started      string `json:"started"`
+	// StartedAt 精确记录本次进程启动时刻（RFC3339Nano UTC），与 Commit / Digest 共同用于版本与重启对账。
+	StartedAt string `json:"startedAt,omitempty"`
 }
 
 // Deployer 管理本机上的部署实例：同 (pbc, env) 只有一个活着的。
@@ -118,6 +123,9 @@ type Deployer struct {
 	HealthTO time.Duration
 	// BinaryDir 是部署时的可执行文件目录（构建产物已落地）。
 	BinaryDir string
+	// Scope 用于隔离同一宿主机上不同账本前缀/工作区的稳定预览子域；
+	// 为空时自动按 LEDGER_PREFIX / WORK_DIR 派生。
+	Scope string
 }
 
 type proc struct {
@@ -131,6 +139,39 @@ type proc struct {
 // New 造一个部署器。
 func New() *Deployer {
 	return &Deployer{running: map[string]*proc{}, HealthTO: 30 * time.Second}
+}
+
+// StableRuntimeID 按 (scope, pbc, env) 生成确定性、DNS 标签合规（RFC 1123）的稳定运行标识：
+// 格式固定为 u-<12位小写十六进制>，总长 14 字节，安全落入单段子域长度上限（63 字节）。
+// 同工作区/账本下的同 (pbc, env) 重启或换版本时复用该标识，保持浏览器预览 Origin 稳定；
+// 不同账本、不同单元或不同环境（如 test vs SIT）严格隔离为不同子域。
+func StableRuntimeID(scope, pbc, env string) string {
+	normScope := strings.TrimSpace(scope)
+	normPBC := strings.TrimSpace(pbc)
+	normEnv := strings.ToLower(strings.TrimSpace(env))
+	payload := fmt.Sprintf("%d:%s|%d:%s|%d:%s", len(normScope), normScope, len(normPBC), normPBC, len(normEnv), normEnv)
+	sum := sha256.Sum256([]byte(payload))
+	return "u-" + hex.EncodeToString(sum[:])[:12]
+}
+
+// RuntimeIDFor 返回当前部署器为指定 (pbc, env) 分配的稳定运行标识。
+func (d *Deployer) RuntimeIDFor(pbc, env string) string {
+	return StableRuntimeID(d.runtimeScope(), pbc, env)
+}
+
+func (d *Deployer) runtimeScope() string {
+	if d != nil {
+		if s := strings.TrimSpace(d.Scope); s != "" {
+			return s
+		}
+	}
+	if s := strings.TrimSpace(os.Getenv("LEDGER_PREFIX")); s != "" {
+		return s
+	}
+	if s := strings.TrimSpace(os.Getenv("WORK_DIR")); s != "" {
+		return s
+	}
+	return ""
 }
 
 // listenLine 匹配进程打印的 `listen=127.0.0.1:34567`。
@@ -218,10 +259,12 @@ func (d *Deployer) deployCommand(ctx context.Context, pbc, env, commit, digest s
 		return nil, ctx.Err()
 	}
 
+	now := time.Now()
 	inst := &Instance{
-		RuntimeID: rand.Text(), BrowserReady: addr == assigned, PBC: pbc, Env: env, Commit: commit, Digest: digest,
+		RuntimeID: d.RuntimeIDFor(pbc, env), BrowserReady: addr == assigned, PBC: pbc, Env: env, Commit: commit, Digest: digest,
 		URL: "http://" + addr, PID: cmd.Process.Pid,
-		Started: time.Now().Format("01-02 15:04:05"),
+		Started:   now.Format("01-02 15:04:05"),
+		StartedAt: now.UTC().Format(time.RFC3339Nano),
 	}
 	if err := d.waitHealth(ctx, inst.URL); err != nil {
 		kill(cmd)
@@ -424,13 +467,19 @@ func (d *Deployer) Stop(pbc, env string) {
 }
 
 func (d *Deployer) StopRuntime(pbc, env, runtimeID string) bool {
+	return d.StopInstance(pbc, env, runtimeID, "")
+}
+
+// StopInstance 仅停止同时匹配 runtimeID 与（若指定）监听地址 url 的当前运行实例，
+// 避免稳定 RuntimeID 跨版本复用时误停并发换版后已接管的新进程。
+func (d *Deployer) StopInstance(pbc, env, runtimeID, url string) bool {
 	if runtimeID == "" {
 		return false
 	}
 	k := key(pbc, env)
 	d.mu.Lock()
 	p := d.running[k]
-	if p == nil || p.inst.RuntimeID != runtimeID {
+	if p == nil || p.inst.RuntimeID != runtimeID || (url != "" && p.inst.URL != url) {
 		d.mu.Unlock()
 		return false
 	}

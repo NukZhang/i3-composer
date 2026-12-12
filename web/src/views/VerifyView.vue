@@ -13,6 +13,7 @@ import PageHeader from '../components/PageHeader.vue';
 import AcceptTerminal from '../components/AcceptTerminal.vue';
 import MaterialRuntime from '../components/MaterialRuntime.vue';
 import SpecRuntime from '../components/SpecRuntime.vue';
+import EnvDataBoundaryNotice from '../components/EnvDataBoundaryNotice.vue';
 import { S, unitKind, currentAgent, currentUnit, toast, refresh } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
@@ -540,6 +541,16 @@ function pushDefect(d) {
       </div>
     </div>
 
+    <!-- 验证环境数据持久化与跨环境隔离边界提示（#IL2A1G） -->
+    <EnvDataBoundaryNotice
+      v-if="state && !agentUnit"
+      env="test"
+      :boundary="testApp?.dataBoundary || null"
+      :origin="testApp?.origin || ''"
+      compact
+      class="vbar-boundary"
+    />
+
     <!-- AI 协助预审进度与一键批量采纳条（#IL1ZDQ）：仅在运行中或已有预审结论时显示 -->
     <div v-if="checks.length && (aiRunning || aiCounts.total > 0)" class="vbar-ai" :class="{ 'is-running': aiRunning }" data-testid="verify-ai-bar">
       <div class="vbar-ai-left">
@@ -812,7 +823,8 @@ function pushDefect(d) {
 </template>
 
 <style scoped>
-.verify-action-bar { padding: 10px 14px; margin-bottom: 10px; }
+.verify-action-bar { padding: 10px 14px; margin-bottom: 10px; min-width: 0; max-width: 100%; }
+.vbar-boundary { margin-top: 8px; }
 .vbar-main { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .vbar-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; min-width: 0; }
 .vbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }

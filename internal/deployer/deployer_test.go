@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -444,4 +445,110 @@ func TestDeployAndDeployCommandSanitizeHostDaprEnv(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestStableRuntimeIDDeterminismIsolationAndDNSCompliance(t *testing.T) {
+	dnsLabel := regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+	stableFormat := regexp.MustCompile(`^u-[0-9a-f]{12}$`)
+
+	idA1 := StableRuntimeID("ledger-a/", "orders", "test")
+	idA2 := StableRuntimeID("ledger-a/", "orders", "test")
+	if idA1 == "" || idA1 != idA2 {
+		t.Fatalf("相同 (scope, pbc, env) 应生成确定性一致的 RuntimeID：got %q vs %q", idA1, idA2)
+	}
+	if !dnsLabel.MatchString(idA1) || !stableFormat.MatchString(idA1) || len(idA1) > 63 {
+		t.Fatalf("RuntimeID 必须符合 RFC 1123 DNS 子域标签规范与 u-<12hex> 格式：%q", idA1)
+	}
+
+	// 环境名大小写规范化：SIT 与 sit 映射到同一稳定域。
+	if gotUpper, gotLower := StableRuntimeID("ledger-a/", "orders", "SIT"), StableRuntimeID("ledger-a/", "orders", "sit"); gotUpper != gotLower {
+		t.Fatalf("同一环境大小写应归一化为相同 RuntimeID：%q vs %q", gotUpper, gotLower)
+	}
+
+	// 不同维度必须严格隔离。
+	cases := []struct {
+		name string
+		a, b string
+	}{
+		{"不同 env (test vs SIT)", StableRuntimeID("ledger-a/", "orders", "test"), StableRuntimeID("ledger-a/", "orders", "SIT")},
+		{"不同 unit", StableRuntimeID("ledger-a/", "orders", "test"), StableRuntimeID("ledger-a/", "billing", "test")},
+		{"不同 scope", StableRuntimeID("ledger-a/", "orders", "test"), StableRuntimeID("ledger-b/", "orders", "test")},
+		{"默认 scope vs 非空 scope", StableRuntimeID("", "orders", "test"), StableRuntimeID("ledger-a/", "orders", "test")},
+		{"分隔符抗碰撞", StableRuntimeID("a|b", "c", "test"), StableRuntimeID("a", "b|c", "test")},
+	}
+	for _, tc := range cases {
+		if tc.a == tc.b {
+			t.Fatalf("%s 必须隔离为不同 RuntimeID，实际冲突：%q", tc.name, tc.a)
+		}
+		if !dnsLabel.MatchString(tc.a) || !dnsLabel.MatchString(tc.b) {
+			t.Fatalf("%s 生成了不合规 DNS 标签：%q / %q", tc.name, tc.a, tc.b)
+		}
+	}
+}
+
+func TestDeployStableRuntimeIDAcrossUpgradesAndEnvIsolation(t *testing.T) {
+	t.Setenv("LEDGER_PREFIX", "ws-il2a1g/")
+
+	d := New()
+	t.Cleanup(d.StopAll)
+	ctx := context.Background()
+
+	launch := func(pbc, env, commit, digest string) *Instance {
+		t.Helper()
+		cmd := exec.Command(os.Args[0], "-test.run=^TestDeployerHelperProcess$")
+		cmd.Env = append(os.Environ(), "I3_DEPLOYER_HELPER_MODE=env-server")
+		inst, err := d.DeployCommand(ctx, pbc, env, commit, digest, cmd, nil)
+		if err != nil {
+			t.Fatalf("DeployCommand(%s,%s,%s) 失败：%v", pbc, env, commit, err)
+		}
+		return inst
+	}
+
+	v1 := launch("orders", "test", "1.0.1", "sha256:v1")
+	v2 := launch("orders", "test", "1.0.2", "sha256:v2")
+	sit := launch("orders", "SIT", "1.0.2", "sha256:v2")
+	otherUnit := launch("billing", "test", "1.0.1", "sha256:b1")
+
+	if v1.RuntimeID != v2.RuntimeID {
+		t.Fatalf("同 (unit, env) 换版本重启后 RuntimeID 必须保持稳定：v1=%q v2=%q", v1.RuntimeID, v2.RuntimeID)
+	}
+	if v1.RuntimeID != StableRuntimeID("ws-il2a1g/", "orders", "test") {
+		t.Fatalf("RuntimeID 应按 LEDGER_PREFIX 确定性生成：got %q", v1.RuntimeID)
+	}
+	if v1.Commit == v2.Commit || v1.Digest == v2.Digest || v1.URL == v2.URL || v1.PID == v2.PID {
+		t.Fatalf("换版本重启应保留各自的实例版本与进程标识：v1=%+v v2=%+v", v1, v2)
+	}
+	if v1.StartedAt == "" || v2.StartedAt == "" || v1.StartedAt == v2.StartedAt {
+		t.Fatalf("换版本重启应记录各自的 StartedAt 以便对账：v1=%q v2=%q", v1.StartedAt, v2.StartedAt)
+	}
+	if _, err := time.Parse(time.RFC3339Nano, v2.StartedAt); err != nil {
+		t.Fatalf("StartedAt 应为合法 RFC3339Nano 时间戳：%q err=%v", v2.StartedAt, err)
+	}
+	if sit.RuntimeID == v2.RuntimeID {
+		t.Fatalf("同单元 test 与 SIT 环境必须隔离为不同 RuntimeID：test=%q sit=%q", v2.RuntimeID, sit.RuntimeID)
+	}
+	if otherUnit.RuntimeID == v2.RuntimeID {
+		t.Fatalf("不同单元必须隔离为不同 RuntimeID：orders=%q billing=%q", v2.RuntimeID, otherUnit.RuntimeID)
+	}
+
+	// 不同 Scope 的部署器应对同 (unit, env) 生成不同稳定 RuntimeID。
+	d2 := New()
+	d2.Scope = "ws-other/"
+	if d2.RuntimeIDFor("orders", "test") == v2.RuntimeID {
+		t.Fatalf("不同工作区 Scope 必须隔离为不同 RuntimeID：%q", v2.RuntimeID)
+	}
+
+	// StopInstance 按 (runtimeID, url) 精确校验：传入旧实例 URL 时不应误停已接管的新实例。
+	if d.StopInstance("orders", "test", v1.RuntimeID, v1.URL) {
+		t.Fatal("旧实例 URL 不应停止同 RuntimeID 的新版本实例")
+	}
+	if cur, ok := d.Instance("orders", "test"); !ok || cur.URL != v2.URL {
+		t.Fatalf("新版本实例应继续存活：cur=%+v ok=%v", cur, ok)
+	}
+	if !d.StopInstance("orders", "test", v2.RuntimeID, v2.URL) {
+		t.Fatal("匹配 runtimeID 与 URL 的当前实例应被停止")
+	}
+	if _, ok := d.Instance("orders", "test"); ok {
+		t.Fatal("停止后不应再登记")
+	}
 }
