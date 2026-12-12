@@ -1868,3 +1868,59 @@ public class SchemaMigrationRunner {
 		t.Fatalf("buildAIReworkCodingPrompt 应同时注入 V001 与已有 V002 迁移脚本，实际：\n%s", prompt)
 	}
 }
+
+func TestAIReworkInstructionsIncludeDataPersistenceRedlines(t *testing.T) {
+	redlineTokens := []string{
+		"跨版本数据保留红线",
+		"jdbc:h2:mem:",
+		"${java.io.tmpdir}",
+		"/tmp",
+		"./data",
+		"I3_SPEC_DATA_DIR",
+		"I3_DATA_DIR",
+		"DM_JDBC_URL",
+		"DAPR_HTTP_ENDPOINT",
+		"DROP TABLE",
+		"TRUNCATE TABLE",
+		"DELETE FROM",
+		"schemaVersion",
+		"Fail-Closed",
+		"哨兵",
+		"SIGINT",
+		"SIGTERM",
+	}
+	for _, stack := range []string{unitStackJavaVue, unitStackGo, unitStackTypeScript} {
+		inst := aiReworkCodingInstructionFor(stack)
+		for _, tok := range redlineTokens {
+			if !strings.Contains(inst, tok) {
+				t.Fatalf("技术栈 %s 的 aiReworkCodingInstructionFor 缺少数据保留红线关键词 %q", stack, tok)
+			}
+		}
+	}
+	if !strings.Contains(aiReworkCodingInstructionFor(unitStackJavaVue), "V00N__*.sql") {
+		t.Fatal("Java+Vue aiReworkCodingInstructionFor 缺少 V00N__*.sql 增量迁移规范")
+	}
+}
+
+func TestBuildAIReworkCodingPromptInjectsPersistenceRisks(t *testing.T) {
+	srv := &Server{}
+	view := &store.View{
+		Versions: map[domain.Artifact][]domain.Version{
+			domain.AD: {{MD: "Go 1.24 单模块服务 + Dapr State Store"}},
+		},
+	}
+	baseFiles := map[string]string{
+		"go.mod": "module demo\n\ngo 1.24\n",
+		"internal/db/migrate.sql": "TRUNCATE TABLE orders;\n",
+	}
+	prompt := srv.buildAIReworkCodingPrompt(&itemStatusLedger{view: view}, &store.Item{ID: "US-09", Title: "修复持久化风险"}, baseFiles, "", "")
+	for _, want := range []string{
+		"【静态数据持久化风险扫描（高危阻断门禁，共 1 项）】",
+		DataRiskDestructiveDDL,
+		"internal/db/migrate.sql:L1",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("buildAIReworkCodingPrompt 缺少静态风险提示 %q，实际：\n%s", want, prompt)
+		}
+	}
+}

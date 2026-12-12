@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -29,23 +30,25 @@ const (
 var onCheckAIReviewDone func(pbc, commit string, done, total int, err error)
 
 type checkAIReviewStatus struct {
-	Running bool   `json:"running"`
-	Commit  string `json:"commit,omitempty"`
-	Scope   string `json:"scope,omitempty"`
-	Done    int    `json:"done"`
-	Total   int    `json:"total"`
-	Stage   string `json:"stage,omitempty"`
-	Error   string `json:"error,omitempty"`
-	At      string `json:"at,omitempty"`
+	Running          bool                  `json:"running"`
+	Commit           string                `json:"commit,omitempty"`
+	Scope            string                `json:"scope,omitempty"`
+	Done             int                   `json:"done"`
+	Total            int                   `json:"total"`
+	Stage            string                `json:"stage,omitempty"`
+	Error            string                `json:"error,omitempty"`
+	At               string                `json:"at,omitempty"`
+	PersistenceRisks []DataPersistenceRisk `json:"persistenceRisks,omitempty"`
 }
 
 const verifyCheckAIInstruction = `你是 i3 交付工作台的「AI 验收协助审核员（QA/BA 助手）」。
-请严格依据提供的【当前提交源码摘录】【真实单测执行证据】【前端原型还原摘要】，逐条核对本次待预审的 AT 验收清单，输出严格的 JSON 数组（不要输出 JSON 以外的任何文字或说明）。
+请严格依据提供的【当前提交源码摘录】【真实单测执行证据】【前端原型还原摘要】【静态数据持久化风险扫描（高危阻断门禁）】，逐条核对本次待预审的 AT 验收清单，输出严格的 JSON 数组（不要输出 JSON 以外的任何文字或说明）。
 
-每条必须严格遵守以下三条客观判定铁律：
+每条必须严格遵守以下四条客观判定铁律：
 1. "pass"（建议通过）：仅当提供的源码文件、路由/接口、SQL 表结构、原型交互或已通过的真实单测明确覆盖了该条 AT 的核心 Given/When/Then 要求时才可判 pass，且必须在 evidence 字段写明具体命中的文件名、接口路径、表名或单测方法名。
 2. "fail"（建议不通过）：当源码明确缺少该条 AT 要求的接口、校验规则、持久化表或业务能力，或实现与 AT 要求明显冲突时判 fail；必须填写 concise 的 bugTitle（≤60字）和 bugSteps（说明缺失点与预期差距），方便人工一键提 Bug 进 Backlog。
 3. "unknown"（判不了）：当仅凭当前代码摘录与离线测试证据无法确认（例如涉及纯视觉体验、外部真实 OIDC/DM8 物理环境、或未在摘录中看到足够证据）时，必须判 unknown，严禁在缺证据时瞎猜 pass。
+4. 跨版本数据保留红线：若证据包中【静态数据持久化风险扫描（高危阻断门禁）】检出生产源码/配置中的高危数据丢失模式（如 jdbc:h2:mem:、${java.io.tmpdir}、/tmp/ 数据源路径、DROP TABLE / TRUNCATE TABLE、反序列化异常静默返回空 Map 兜底或无条件清空持久化文件），凡涉及数据持久化、刷新恢复、重启保留或跨版本升级的验收项严禁判 pass，必须判 fail 并在 bugTitle 与 bugSteps 中写明命中文件与行号予以阻断。
 
 返回格式必须是纯 JSON 数组，每个元素字段严格如下：
 [
@@ -58,6 +61,474 @@ const verifyCheckAIInstruction = `你是 i3 交付工作台的「AI 验收协助
     "bugSteps": "仅 fail 时填写，否则空字符串"
   }
 ]`
+
+const (
+	// 静态数据持久化风险规则标识（#IL2A1F）。
+	DataRiskH2InMemory                  = "h2_in_memory_datasource"
+	DataRiskEphemeralTmpPath            = "ephemeral_tmp_datasource_path"
+	DataRiskDestructiveDDL              = "destructive_sql_ddl"
+	DataRiskSilentDeserializationReturn = "silent_deserialization_fallback"
+	DataRiskUnconditionalWipe           = "unconditional_persistence_wipe"
+)
+
+// DataPersistenceRisk 表示静态数据持久化门禁在非测试业务源码/配置中检出的高危数据丢失模式（#IL2A1F）。
+type DataPersistenceRisk struct {
+	Rule     string `json:"rule"`
+	Severity string `json:"severity"`
+	File     string `json:"file"`
+	Line     int    `json:"line"`
+	Snippet  string `json:"snippet"`
+	Reason   string `json:"reason"`
+	Fix      string `json:"fix"`
+}
+
+var (
+	riskH2MemRe                 = regexp.MustCompile(`(?i)jdbc:h2:mem:`)
+	riskJDBCWithTmpRe           = regexp.MustCompile(`(?i)jdbc:[^\s"']*(?:\$\{java\.io\.tmpdir\}|java\.io\.tmpdir|/tmp(?:/|["';\s]|$))`)
+	riskJavaTmpDirPropRe        = regexp.MustCompile(`(?i)\$\{java\.io\.tmpdir\}`)
+	riskDatasourceURLLineRe     = regexp.MustCompile(`(?i)(?:datasource|jdbc|sqlite|dsn|database[_-]?url|db[_-]?url|data[_-]?dir|store[_-]?dir|state[_-]?(?:dir|file|path)|^\s*url\s*[:=])`)
+	riskTmpPathTokenRe          = regexp.MustCompile(`(?i)(?:\$\{java\.io\.tmpdir\}|java\.io\.tmpdir|/tmp/|["'` + "`" + `]/tmp["'` + "`" + `]|=/tmp(?:\s|$)|:/tmp(?:/|;|["'` + "`" + `\s]|$))`)
+	riskDestructiveDDLRe        = regexp.MustCompile(`(?i)\b(?:DROP\s+TABLE|TRUNCATE\s+TABLE)\b`)
+	riskSQLTruncateRe           = regexp.MustCompile(`(?i)\bTRUNCATE\s+(?:TABLE\s+)?[a-zA-Z_` + "`" + `"\[]`)
+	riskCatchClauseRe           = regexp.MustCompile(`(?i)\bcatch\s*\(`)
+	riskJavaDeserializeHintRe   = regexp.MustCompile(`(?i)\b(?:readValue|readTree|fromJson|parseJson|parseObject|ObjectMapper|TypeReference|JsonProcessingException|JsonMappingException|JsonParseException|JsonNode|deserialize|JSONObject)\b`)
+	riskJavaEmptyMapReturnRe    = regexp.MustCompile(`\breturn\s+(?:new\s+(?:LinkedHashMap|HashMap|TreeMap|ConcurrentHashMap)\s*(?:<[^>]*>)?\s*\(\s*\)|Collections\s*\.\s*emptyMap\s*\(\s*\)|Map\s*\.\s*of\s*\(\s*\))`)
+	riskJavaWipeFileRe          = regexp.MustCompile(`(?i)(?:Files\s*\.\s*(?:delete|deleteIfExists)\s*\(|Files\s*\.\s*writeString\s*\([^)]*,\s*(?:""|"\s*\{\s*\}\s*"|"\s*\[\s*\]\s*")|Files\s*\.\s*write\s*\([^)]*,\s*(?:new\s+byte\s*\[\s*0\s*\]|""\.getBytes)|\.delete\s*\(\s*\))`)
+	riskTSDeserializeHintRe     = regexp.MustCompile(`\bJSON\s*\.\s*parse\s*\(`)
+	riskTSEmptyReturnRe         = regexp.MustCompile(`\breturn\s+(?:\{\s*\}|\[\s*\]|new\s+Map\s*\(\s*\))`)
+	riskTSNotExistGuardRe       = regexp.MustCompile(`(?i)(?:ENOENT|NoSuchFile|NotFound|IsNotExist)`)
+	riskUnconditionalWipeCallRe = regexp.MustCompile(`(?i)(?:Files\s*\.\s*writeString\s*\([^)]*,\s*(?:""|"\s*\{\s*\}\s*"|"\s*\[\s*\]\s*")|Files\s*\.\s*write\s*\([^)]*,\s*new\s+byte\s*\[\s*0\s*\]|os\s*\.\s*WriteFile\s*\([^)]*,\s*\[\]byte\s*\(\s*(?:""|"\s*\{\s*\}\s*"|"\s*\[\s*\]\s*"|` + "`" + `\s*(?:\{\s*\}|\[\s*\])?\s*` + "`" + `)\s*\)|os\s*\.\s*Truncate\s*\([^)]*,\s*0\s*\)|fs\s*\.\s*(?:writeFileSync|writeFile)\s*\([^)]*,\s*(?:['"]\s*(?:\{\s*\}|\[\s*\])?\s*['"])|fs\s*\.\s*(?:truncateSync|truncate)\s*\([^)]*,\s*0\s*\))`)
+	riskPersistTargetHintRe     = regexp.MustCompile(`(?i)(?:state|snapshot|store|data|records|bootstrap|persist|db|sqlite|h2|json)`)
+	riskTempTargetHintRe        = regexp.MustCompile(`(?i)(?:\.tmp\b|\btmp\w*\b|\btemp\w*\b)`)
+	riskExistGuardHintRe        = regexp.MustCompile(`(?i)(?:exists|isNotExist|ErrNotExist|ENOENT|NoSuchFile|!Files\.exists|os\.Stat)`)
+)
+
+func isDataPersistenceScanExcluded(filePath string) bool {
+	norm := strings.TrimPrefix(path.Clean(strings.ReplaceAll(strings.TrimSpace(filePath), "\\", "/")), "./")
+	if norm == "" || norm == "." || isReviewNoiseFile(norm) {
+		return true
+	}
+	origBase := path.Base(norm)
+	low := strings.ToLower(norm)
+	lowBase := strings.ToLower(origBase)
+
+	// 排除各类测试文件与测试目录（*_test.go、*Test.java、*.test.*、src/test/* 等）。
+	if strings.HasSuffix(low, "_test.go") {
+		return true
+	}
+	if strings.HasSuffix(origBase, "Test.java") || strings.HasSuffix(origBase, "Tests.java") || strings.HasSuffix(origBase, "IT.java") {
+		return true
+	}
+	if strings.Contains(lowBase, ".test.") || strings.Contains(lowBase, ".spec.") {
+		return true
+	}
+	for _, seg := range strings.Split(low, "/") {
+		switch seg {
+		case "test", "tests", "__tests__", "e2e", "testdata", "fixtures":
+			return true
+		}
+	}
+
+	// 仅扫描源码、SQL 与配置文件，避免 Markdown 文档或前端静态 HTML 误报。
+	ext := strings.ToLower(path.Ext(norm))
+	switch ext {
+	case ".go", ".java", ".kt", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue",
+		".sql", ".yml", ".yaml", ".properties", ".xml", ".json", ".toml", ".env", ".sh", ".py", ".conf", ".ini":
+		return false
+	}
+	if lowBase == "dockerfile" || strings.HasPrefix(lowBase, ".env") {
+		return false
+	}
+	return true
+}
+
+func stripSourceCommentsForRiskScan(ext string, lines []string) []string {
+	out := make([]string, len(lines))
+	switch ext {
+	case ".yml", ".yaml", ".properties", ".env", ".sh", ".py", ".toml", ".conf", ".ini", "":
+		for i, ln := range lines {
+			trimmed := strings.TrimSpace(ln)
+			if trimmed == "" || strings.HasPrefix(trimmed, "#") || ((ext == ".properties" || ext == ".ini") && (strings.HasPrefix(trimmed, "!") || strings.HasPrefix(trimmed, ";"))) {
+				continue
+			}
+			out[i] = stripHashTrailingComment(ln)
+		}
+		return out
+	case ".sql":
+		inBlock := false
+		for i, ln := range lines {
+			cleaned, next := stripBlockAndLineComment(ln, inBlock, "--", false, true, false)
+			inBlock = next
+			out[i] = cleaned
+		}
+		return out
+	case ".java", ".kt":
+		inBlock := false
+		for i, ln := range lines {
+			cleaned, next := stripBlockAndLineComment(ln, inBlock, "//", true, false, false)
+			inBlock = next
+			out[i] = cleaned
+		}
+		return out
+	case ".go":
+		inBlock := false
+		for i, ln := range lines {
+			cleaned, next := stripBlockAndLineComment(ln, inBlock, "//", true, false, true)
+			inBlock = next
+			out[i] = cleaned
+		}
+		return out
+	case ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue":
+		inBlock := false
+		for i, ln := range lines {
+			cleaned, next := stripBlockAndLineComment(ln, inBlock, "//", true, true, true)
+			inBlock = next
+			out[i] = cleaned
+		}
+		return out
+	default:
+		copy(out, lines)
+		return out
+	}
+}
+
+func stripHashTrailingComment(line string) string {
+	var quote byte
+	for i := 0; i < len(line); i++ {
+		ch := line[i]
+		if quote != 0 {
+			if ch == '\\' && i+1 < len(line) {
+				i++
+				continue
+			}
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			quote = ch
+			continue
+		}
+		if ch == '#' && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t') {
+			return line[:i]
+		}
+	}
+	return line
+}
+
+func stripBlockAndLineComment(line string, inBlock bool, lineComment string, trackDouble, trackSingle, trackBacktick bool) (string, bool) {
+	var b strings.Builder
+	b.Grow(len(line))
+	var quote byte
+	for i := 0; i < len(line); i++ {
+		if inBlock {
+			if i+1 < len(line) && line[i] == '*' && line[i+1] == '/' {
+				inBlock = false
+				i++
+			}
+			continue
+		}
+		ch := line[i]
+		if quote != 0 {
+			b.WriteByte(ch)
+			if ch == '\\' && quote != '`' && i+1 < len(line) {
+				i++
+				b.WriteByte(line[i])
+				continue
+			}
+			if ch == quote {
+				if quote == '\'' && lineComment == "--" && i+1 < len(line) && line[i+1] == '\'' {
+					i++
+					b.WriteByte(line[i])
+					continue
+				}
+				quote = 0
+			}
+			continue
+		}
+		if lineComment != "" && strings.HasPrefix(line[i:], lineComment) {
+			break
+		}
+		if i+1 < len(line) && line[i] == '/' && line[i+1] == '*' {
+			inBlock = true
+			i++
+			continue
+		}
+		if (ch == '"' && trackDouble) || (ch == '\'' && trackSingle) || (ch == '`' && trackBacktick) {
+			quote = ch
+		}
+		b.WriteByte(ch)
+	}
+	return b.String(), inBlock
+}
+
+// DetectDataPersistenceRisks 静态扫描非测试业务源码与配置中的高危跨版本数据丢失模式（#IL2A1F）：
+//   - jdbc:h2:mem:（内存型 H2 数据源）；
+//   - 数据源 URL / 持久化路径使用 ${java.io.tmpdir} 或 /tmp/；
+//   - SQL 迁移脚本或业务代码中的 DROP TABLE / TRUNCATE TABLE（已排除注释行）；
+//   - Java/TS catch 反序列化异常直接返回空 Map/空对象静默兜底，或异常/启动时无条件清空持久化文件。
+func DetectDataPersistenceRisks(files map[string]string) []DataPersistenceRisk {
+	if len(files) == 0 {
+		return nil
+	}
+	paths := slices.Sorted(maps.Keys(files))
+	seen := map[string]bool{}
+	var risks []DataPersistenceRisk
+	addRisk := func(r DataPersistenceRisk) {
+		key := fmt.Sprintf("%s:%d:%s", r.File, r.Line, r.Rule)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		r.Severity = "high"
+		r.Snippet = truncateRunes(strings.TrimSpace(r.Snippet), 160)
+		risks = append(risks, r)
+	}
+
+	for _, filePath := range paths {
+		if isDataPersistenceScanExcluded(filePath) {
+			continue
+		}
+		content := files[filePath]
+		if strings.TrimSpace(content) == "" {
+			continue
+		}
+		rawLines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
+		ext := strings.ToLower(path.Ext(filePath))
+		codeLines := stripSourceCommentsForRiskScan(ext, rawLines)
+		isConfigFile := ext == ".yml" || ext == ".yaml" || ext == ".properties" || ext == ".env" || ext == ".toml" || ext == ".conf" || ext == ".ini" || ext == ".xml"
+
+		for i, code := range codeLines {
+			trimmed := strings.TrimSpace(code)
+			if trimmed == "" {
+				continue
+			}
+			lineNo := i + 1
+
+			// 1) 内存 H2 数据源 jdbc:h2:mem:
+			if riskH2MemRe.MatchString(code) {
+				addRisk(DataPersistenceRisk{
+					Rule:    DataRiskH2InMemory,
+					File:    filePath,
+					Line:    lineNo,
+					Snippet: rawLines[i],
+					Reason:  "生产/主配置或非测试源码使用内存型 H2 数据源（jdbc:h2:mem:），重启或升级发版后将丢失全部业务数据",
+					Fix:     "改用持久化数据源：通过 DM_JDBC_URL / I3_SPEC_DATA_DIR / I3_DATA_DIR 配置持久化数据库，仅在测试目录（src/test 或 *Test.java）中使用 jdbc:h2:mem:",
+				})
+			}
+
+			// 2) 数据源 URL 或持久化配置使用 ${java.io.tmpdir} 或 /tmp/
+			hasTmpRisk := riskJDBCWithTmpRe.MatchString(code) ||
+				(isConfigFile && riskJavaTmpDirPropRe.MatchString(code)) ||
+				(riskDatasourceURLLineRe.MatchString(code) && riskTmpPathTokenRe.MatchString(code))
+			if hasTmpRisk {
+				addRisk(DataPersistenceRisk{
+					Rule:    DataRiskEphemeralTmpPath,
+					File:    filePath,
+					Line:    lineNo,
+					Snippet: rawLines[i],
+					Reason:  "数据源 URL 或持久化路径使用易失临时目录（${java.io.tmpdir} 或 /tmp/），容器重建或重启后存量数据将被清空",
+					Fix:     "持久化目录与数据源统一读取 I3_SPEC_DATA_DIR / I3_DATA_DIR / DM_JDBC_URL / DAPR_HTTP_ENDPOINT，严禁落在 /tmp 或 ${java.io.tmpdir}",
+				})
+			}
+
+			// 3) 破坏性 DDL：DROP TABLE / TRUNCATE TABLE（已排除注释行）
+			if riskDestructiveDDLRe.MatchString(code) || (ext == ".sql" && riskSQLTruncateRe.MatchString(code)) {
+				addRisk(DataPersistenceRisk{
+					Rule:    DataRiskDestructiveDDL,
+					File:    filePath,
+					Line:    lineNo,
+					Snippet: rawLines[i],
+					Reason:  "包含破坏性 DDL（DROP TABLE / TRUNCATE TABLE），跨版本升级或迁移重跑时将清表导致存量业务数据永久丢失",
+					Fix:     "删除 DROP/TRUNCATE 语句；表结构演进必须通过新增幂等增量迁移脚本（如 V00N__*.sql 的 CREATE TABLE IF NOT EXISTS / ALTER TABLE ADD COLUMN）完成",
+				})
+			}
+
+			// 4) 无条件清空持久化文件（排除 .tmp 临时文件清理与存在性首次初始化哨兵）
+			if (ext == ".java" || ext == ".kt" || ext == ".go" || ext == ".ts" || ext == ".tsx" || ext == ".js" || ext == ".jsx" || ext == ".mjs" || ext == ".cjs") &&
+				riskUnconditionalWipeCallRe.MatchString(code) &&
+				riskPersistTargetHintRe.MatchString(code) &&
+				!riskTempTargetHintRe.MatchString(code) {
+				guarded := false
+				for k := max(0, i-3); k <= i; k++ {
+					if riskExistGuardHintRe.MatchString(codeLines[k]) {
+						guarded = true
+						break
+					}
+				}
+				if !guarded {
+					addRisk(DataPersistenceRisk{
+						Rule:    DataRiskUnconditionalWipe,
+						File:    filePath,
+						Line:    lineNo,
+						Snippet: rawLines[i],
+						Reason:  "存在无条件清空或覆写持久化文件为空内容的高危操作，升级重启时可能抹除已有业务数据",
+						Fix:     "禁止无条件覆写或截断持久化文件；仅在独立哨兵不存在时初始化一次，解析异常须 Fail-Closed 报错",
+					})
+				}
+			}
+		}
+
+		// 5) Java/Kotlin & TS/JS catch 反序列化异常静默返回空 Map/空对象或清空持久化文件
+		if ext == ".java" || ext == ".kt" || ext == ".ts" || ext == ".tsx" || ext == ".js" || ext == ".jsx" || ext == ".mjs" || ext == ".cjs" {
+			scanCatchDeserializationRisks(filePath, ext, rawLines, codeLines, addRisk)
+		}
+	}
+
+	slices.SortFunc(risks, func(a, b DataPersistenceRisk) int {
+		if a.File != b.File {
+			return strings.Compare(a.File, b.File)
+		}
+		if a.Line != b.Line {
+			return a.Line - b.Line
+		}
+		return strings.Compare(a.Rule, b.Rule)
+	})
+	return risks
+}
+
+func scanCatchDeserializationRisks(filePath, ext string, rawLines, codeLines []string, addRisk func(DataPersistenceRisk)) {
+	isJava := ext == ".java" || ext == ".kt"
+	for i := 0; i < len(codeLines); i++ {
+		loc := riskCatchClauseRe.FindStringIndex(codeLines[i])
+		if loc == nil {
+			continue
+		}
+		// 回溯最近的 try 块上下文（最多 40 行），判断是否涉及反序列化/JSON 解析。
+		tryStart := max(0, i-40)
+		for k := i; k >= max(0, i-40); k-- {
+			if strings.Contains(codeLines[k], "try") {
+				tryStart = k
+				break
+			}
+		}
+		prevBlock := strings.Join(codeLines[tryStart:i+1], "\n")
+		isDeser := false
+		if isJava {
+			isDeser = riskJavaDeserializeHintRe.MatchString(prevBlock)
+		} else {
+			isDeser = riskTSDeserializeHintRe.MatchString(prevBlock)
+		}
+		if !isDeser {
+			continue
+		}
+
+		// 从 catch(...) 之后开始统计大括号深度（忽略同行前导闭合 try 的 '}'），提取完整 catch { ... } 块体（最多 30 行）。
+		braceDepth := 0
+		seenOpen := false
+		catchEnd := i
+		for j := i; j < min(len(codeLines), i+30); j++ {
+			ln := codeLines[j]
+			if j == i {
+				ln = ln[loc[1]:]
+			}
+			for _, ch := range ln {
+				if ch == '{' {
+					braceDepth++
+					seenOpen = true
+				} else if ch == '}' && seenOpen {
+					braceDepth--
+				}
+			}
+			catchEnd = j
+			if seenOpen && braceDepth <= 0 {
+				break
+			}
+		}
+		if !seenOpen {
+			continue
+		}
+		catchBody := strings.Join(codeLines[i:catchEnd+1], "\n")
+		// TS/JS 仅在未检查 ENOENT/NotFound 且静默返回空对象时判定为反序列化静默兜底。
+		if !isJava && riskTSNotExistGuardRe.MatchString(catchBody) {
+			continue
+		}
+
+		for j := i; j <= catchEnd; j++ {
+			ln := codeLines[j]
+			if isJava && riskJavaEmptyMapReturnRe.MatchString(ln) {
+				addRisk(DataPersistenceRisk{
+					Rule:    DataRiskSilentDeserializationReturn,
+					File:    filePath,
+					Line:    j + 1,
+					Snippet: rawLines[j],
+					Reason:  "Java catch 捕获反序列化异常后直接返回空 Map 静默兜底，前端或后续写回将用空态覆盖数据库原始记录导致数据丢失",
+					Fix:     "反序列化异常必须 Fail-Closed：记录错误日志并抛出 500 业务/系统异常（如 ResponseStatusException），严禁返回空 Map 兜底",
+				})
+			} else if !isJava && riskTSEmptyReturnRe.MatchString(ln) {
+				addRisk(DataPersistenceRisk{
+					Rule:    DataRiskSilentDeserializationReturn,
+					File:    filePath,
+					Line:    j + 1,
+					Snippet: rawLines[j],
+					Reason:  "catch 捕获 JSON 反序列化异常后静默返回空对象/空集合，后续写入将覆盖原有持久化数据",
+					Fix:     "反序列化异常必须 Fail-Closed 抛出错误保留原始文件，严禁静默兜底为空态或重置种子数据",
+				})
+			}
+			if isJava && riskJavaWipeFileRe.MatchString(ln) && !riskTempTargetHintRe.MatchString(ln) {
+				addRisk(DataPersistenceRisk{
+					Rule:    DataRiskUnconditionalWipe,
+					File:    filePath,
+					Line:    j + 1,
+					Snippet: rawLines[j],
+					Reason:  "反序列化异常处理分支直接删除或清空持久化文件，将导致老版本数据不可逆丢失",
+					Fix:     "反序列化失败必须 Fail-Closed 保留原始持久化文件并向上报错，严禁删除或覆写为空",
+				})
+			}
+		}
+	}
+}
+
+// FormatDataPersistenceRisksSection 将静态数据持久化风险列表格式化为评审/验收证据段落（#IL2A1F）。
+func FormatDataPersistenceRisksSection(risks []DataPersistenceRisk) string {
+	if len(risks) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "【静态数据持久化风险扫描（高危阻断门禁，共 %d 项）】\n", len(risks))
+	b.WriteString("以下高危数据丢失模式由静态门禁在非测试业务源码/配置中自动检出。AI 代码评审官必须逐项核实并在 blockers 中列为明确阻断项（结论必须为 changes_requested）；AT 验收预审中凡涉及持久化/跨版本保留的条目不得判 pass：\n")
+	for i, r := range risks {
+		fmt.Fprintf(&b, "%d. [%s/%s] %s:L%d\n", i+1, r.Severity, r.Rule, r.File, r.Line)
+		if strings.TrimSpace(r.Snippet) != "" {
+			fmt.Fprintf(&b, "   命中代码：%s\n", r.Snippet)
+		}
+		fmt.Fprintf(&b, "   风险说明：%s\n", r.Reason)
+		fmt.Fprintf(&b, "   整改要求：%s\n", r.Fix)
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+func resolveVerifyCodeFiles(v *store.View, commit string) (codeVer string, files map[string]string) {
+	if v == nil {
+		return "", nil
+	}
+	if commit != "" {
+		for _, cm := range v.Commits {
+			if cm.No == commit {
+				codeVer = cm.Tree[domain.Code]
+				break
+			}
+		}
+	}
+	if codeVer == "" && len(v.Commits) > 0 {
+		codeVer = v.Commits[0].Tree[domain.Code]
+	}
+	if codeVer != "" {
+		if ver, ok := domain.Find(v.Versions, domain.Code, codeVer); ok && len(ver.Files) > 0 {
+			files = ver.Files
+		}
+	}
+	if len(files) == 0 {
+		if vs := v.Versions[domain.Code]; len(vs) > 0 {
+			files = vs[len(vs)-1].Files
+			if codeVer == "" {
+				codeVer = vs[len(vs)-1].V
+			}
+		}
+	}
+	return codeVer, files
+}
 
 var checkGroupPrefixRe = regexp.MustCompile(`^((?:AT|AC)-[A-Za-z]+)-`)
 
@@ -240,15 +711,30 @@ func (s *Server) checkAIReview(w http.ResponseWriter, r *http.Request, c reqCtx)
 		return nil
 	}
 
+	_, codeFiles := resolveVerifyCodeFiles(v, commit)
+	persistenceRisks := DetectDataPersistenceRisks(codeFiles)
+	if len(persistenceRisks) > 0 {
+		s.updateCheckAIReviewStatus(c.PBC, func(cur *checkAIReviewStatus) {
+			cur.PersistenceRisks = persistenceRisks
+		})
+		st.PersistenceRisks = persistenceRisks
+	}
+
 	evidencePack := buildVerifyAIEvidencePack(v, commit, targets...)
 	actor := c.Role.String()
-	s.publish(c.PBC, "check.ai.reviewed", map[string]any{"commit": commit, "running": true, "done": 0, "total": len(targets)})
+	s.publish(c.PBC, "check.ai.reviewed", map[string]any{
+		"commit": commit, "running": true, "done": 0, "total": len(targets), "persistenceRisks": persistenceRisks,
+	})
 
 	go s.runCheckAIReviewAsync(c.PBC, commit, scope, actor, evidencePack, targets)
 
-	writeJSON(w, http.StatusAccepted, map[string]any{
+	respBody := map[string]any{
 		"pbc": c.PBC, "commit": commit, "started": true, "status": st,
-	})
+	}
+	if len(persistenceRisks) > 0 {
+		respBody["persistenceRisks"] = persistenceRisks
+	}
+	writeJSON(w, http.StatusAccepted, respBody)
 	return nil
 }
 
@@ -400,17 +886,7 @@ func buildVerifyAIEvidencePack(v *store.View, commit string, checks ...domain.Ch
 		b.WriteString("【真实自动测试证据】暂无\n")
 	}
 
-	var files map[string]string
-	if codeVer != "" {
-		if ver, ok := domain.Find(v.Versions, domain.Code, codeVer); ok && len(ver.Files) > 0 {
-			files = ver.Files
-		}
-	}
-	if len(files) == 0 {
-		if vs := v.Versions[domain.Code]; len(vs) > 0 {
-			files = vs[len(vs)-1].Files
-		}
-	}
+	_, files := resolveVerifyCodeFiles(v, commit)
 	if len(files) == 0 {
 		b.WriteString("\n【当前代码树】无源码文件\n")
 		return b.String()
@@ -418,6 +894,10 @@ func buildVerifyAIEvidencePack(v *store.View, commit string, checks ...domain.Ch
 
 	paths := slices.Sorted(maps.Keys(files))
 	fmt.Fprintf(&b, "\n【当前代码文件清单（共 %d 个）】\n%s\n", len(paths), strings.Join(paths, "\n"))
+	persistenceRisks := DetectDataPersistenceRisks(files)
+	if riskSection := FormatDataPersistenceRisksSection(persistenceRisks); riskSection != "" {
+		b.WriteString("\n" + riskSection + "\n")
+	}
 	if outline := buildRepoSymbolOutline(files, 3500); outline != "" {
 		b.WriteString("\n【代码符号大纲（按行号索引）】\n" + outline + "\n")
 	}
@@ -452,7 +932,10 @@ func buildVerifyAIEvidencePack(v *store.View, commit string, checks ...domain.Ch
 		budget -= len([]rune(snip))
 	}
 
-	// 优先纳入原型摘要、App.vue、SQL 表结构、业务 Controller/Service/Repository、Go/TS 核心业务代码与测试类（#IL254H）。
+	// 优先纳入静态门禁命中的高危文件、原型摘要、App.vue、SQL 表结构、业务 Controller/Service/Repository、Go/TS 核心业务代码与测试类（#IL254H/#IL2A1F）。
+	for _, risk := range persistenceRisks {
+		writeExcerpt(risk.File, 1800)
+	}
 	writeExcerpt("frontend/index.html", 1800)
 	writeExcerpt("frontend/src/App.vue", 1400)
 	for _, p := range paths {

@@ -53,10 +53,15 @@ const (
 严禁在定界符外写多余解释，严禁使用省略号（...）。
 3. 严禁修改 backend/pom.xml 引入离线仓库不存在的第三方依赖；容器离线 Maven 仓库 /app/toolchains/m2 已预热：spring-boot-starter-web、spring-boot-starter-jdbc、spring-boot-starter-validation、spring-boot-starter-actuator、h2、com.mysql:mysql-connector-j、org.postgresql:postgresql、org.xerial:sqlite-jdbc、org.springframework.boot:spring-boot-starter-data-redis、spring-boot-starter-test、junit-jupiter（默认无需改动 pom.xml，仅在确需使用上述已预热驱动时声明）。
 4. 严格遵循 AD 架构：Controller → Service → Repository 三层分离；关系型持久化统一使用 NamedParameterJdbcTemplate + MapSqlParameterSource（查单值用 queryForObject(sql, params, Long.class/Integer.class)，查列表用 query(sql, params, rowMapper)，写库用 update(sql, params)，勿错用 JdbcTemplate.query 重载）与 TransactionTemplate 操作真实数据库，严禁内存 List/Map 或 /tmp 文件伪持久化。对于需要跨 MySQL / PostgreSQL / Redis / SQLite 零代码切换的业务状态，推荐通过 Dapr State Store HTTP API（${DAPR_HTTP_ENDPOINT:-http://127.0.0.1:3500}/v1.0/state/${DAPR_STATE_STORE:-statestore}，使用 Java 21 内置 java.net.http.HttpClient 或 Spring RestClient，无额外依赖）读写，并在未设置 DAPR_HTTP_PORT / DAPR_HTTP_ENDPOINT 的离线单测环境中保持 H2/本地回退。
-5. 新增表结构或增量加列时，SchemaMigrationRunner 会自动扫描 backend/src/main/resources/db/migration/common/V*__*.sql 并按自然版本号顺序（V001 < V002 < V003 < ... < V010）幂等执行与登记 sys_schema_migration：请按序新增增量迁移脚本 backend/src/main/resources/db/migration/common/V002__story.sql（若仓库已存在 V002__* 则递增为 V003__* 等），并在新建 Repository 上标注 @DependsOn("schemaMigrationRunner")（切勿删改 V001__init_schema.sql 中既有表或破坏 SchemaMigrationRunner.java）；查询既有表（如 inv_record、sys_enterprise、sys_audit_log）时必须严格使用已有迁移脚本中的真实列名；新增表/列 SQL 必须兼容 H2 Oracle 模式、达梦 DM8、MySQL 与 PostgreSQL：主键用 VARCHAR(64) PRIMARY KEY（UUID），时间字段用 VARCHAR(64) 或 TIMESTAMP，数值用 BIGINT / DECIMAL(20, 2)，大文本用 CLOB，严禁使用 AUTO_INCREMENT / SERIAL / RETURNING / ON DUPLICATE KEY / ENGINE=InnoDB / COMMENT '...'。
-6. Spring Boot 3.3 + JDK 21 必须使用 jakarta.* 包（如 jakarta.annotation.PostConstruct、jakarta.validation.*），严禁使用已废弃的 javax.annotation / javax.validation。
-7. 严禁修改或破坏既有类（InvestController / InvestService / InvestRepository / InvestException / RuntimeStateController / HealthController / SchemaMigrationRunner）的构造与方法签名，也严禁重写覆盖已上传的 frontend/index.html 交互原型；本 Story 新增接口请新建独立的 Controller / Service / Repository 类与独立的 JUnit 5 MockMvc 测试类。注意：InvestException 仅由 InvestController 内部 @ExceptionHandler 捕获，新建 Controller/Service 中严禁抛出 InvestException，所有 400/404/409 业务异常必须统一抛出 new org.springframework.web.server.ResponseStatusException(HttpStatus.XXX, "...")！测试类必须使用与 SupervisionApplicationTest 一致的内存库配置（@SpringBootTest(properties = {"spring.datasource.url=jdbc:h2:mem:supervision_story_test;MODE=Oracle;DATABASE_TO_UPPER=false;DB_CLOSE_DELAY=-1"}) + @AutoConfigureMockMvc），覆盖查询、写入、持久化重查与幂等/异常校验，保证 mvn -o test 全部通过。
-8. 保持代码精炼高内聚，确保在单次输出内完整闭合所有 ===END_PATCH=== / ===END_FILE===。`
+5. **跨版本数据保留红线（不可妥协）**：
+   - 禁止生产/主配置（application.yml 及非测试源码）使用内存库（如 jdbc:h2:mem:、纯内存 slice/Map 存业务数据）或易失路径（${java.io.tmpdir}、/tmp、相对工作目录 ./data）；持久化路径与数据源统一读取 I3_SPEC_DATA_DIR / I3_DATA_DIR / DM_JDBC_URL / DAPR_HTTP_ENDPOINT；
+   - 禁止破坏性 DDL（DROP TABLE、TRUNCATE TABLE、DELETE FROM 清表重建）；
+   - JSON/快照与 Dapr State Store 持久化演进必须维护 schemaVersion 与向后兼容反序列化（严禁直接改名破坏老 JSON），反序列化异常必须 Fail-Closed 报错禁止 catch 后静默返回空 Map 或无条件清空重置种子数据，默认种子仅在独立哨兵不存在时写入一次；
+   - 服务入口必须监听 SIGINT/SIGTERM 优雅停机排空请求（server.shutdown=graceful）。
+6. 新增表结构或增量加列时，SchemaMigrationRunner 会自动扫描 backend/src/main/resources/db/migration/common/V*__*.sql 并按自然版本号顺序（V001 < V002 < V003 < ... < V010）幂等执行与登记 sys_schema_migration：请按序新增增量迁移脚本 backend/src/main/resources/db/migration/common/V00N__*.sql（如 V002__story.sql，若仓库已存在 V002__* 则递增为 V003__* 等）并保持幂等加列，并在新建 Repository 上标注 @DependsOn("schemaMigrationRunner")（切勿删改 V001__init_schema.sql 中既有表或破坏 SchemaMigrationRunner.java）；查询既有表（如 inv_record、sys_enterprise、sys_audit_log）时必须严格使用已有迁移脚本中的真实列名；新增表/列 SQL 必须兼容 H2 Oracle 模式、达梦 DM8、MySQL 与 PostgreSQL：主键用 VARCHAR(64) PRIMARY KEY（UUID），时间字段用 VARCHAR(64) 或 TIMESTAMP，数值用 BIGINT / DECIMAL(20, 2)，大文本用 CLOB，严禁使用 AUTO_INCREMENT / SERIAL / RETURNING / ON DUPLICATE KEY / ENGINE=InnoDB / COMMENT '...'。
+7. Spring Boot 3.3 + JDK 21 必须使用 jakarta.* 包（如 jakarta.annotation.PostConstruct、jakarta.validation.*），严禁使用已废弃的 javax.annotation / javax.validation。
+8. 严禁修改或破坏既有类（InvestController / InvestService / InvestRepository / InvestException / RuntimeStateController / HealthController / SchemaMigrationRunner）的构造与方法签名，也严禁重写覆盖已上传的 frontend/index.html 交互原型；本 Story 新增接口请新建独立的 Controller / Service / Repository 类与独立的 JUnit 5 MockMvc 测试类。注意：InvestException 仅由 InvestController 内部 @ExceptionHandler 捕获，新建 Controller/Service 中严禁抛出 InvestException，所有 400/404/409 业务异常必须统一抛出 new org.springframework.web.server.ResponseStatusException(HttpStatus.XXX, "...")！测试类必须使用与 SupervisionApplicationTest 一致的内存库配置（@SpringBootTest(properties = {"spring.datasource.url=jdbc:h2:mem:supervision_story_test;MODE=Oracle;DATABASE_TO_UPPER=false;DB_CLOSE_DELAY=-1"}) + @AutoConfigureMockMvc），覆盖查询、写入、持久化重查与幂等/异常校验，保证 mvn -o test 全部通过。
+9. 保持代码精炼高内聚，确保在单次输出内完整闭合所有 ===END_PATCH=== / ===END_FILE===。`
 
 	aiReworkCodingInstructionGo = `你是 i3 交付工作台的 AI 研发工程师（X-全栈工程师）。现在 AI 代码评审指出了当前 Go 单模块提交的阻塞问题（review.md），请你严格依据单元 AD 架构、spec.md、plan.md、review.md 阻塞项与用户补充要求，直接输出可编译、可通过真实 go test 的代码补丁。
 
@@ -76,9 +81,14 @@ const (
 严禁在定界符外写多余解释，严禁使用省略号（...）。
 3. 严禁修改 go.mod 引入离线环境不可达的新第三方依赖；请使用 Go 标准库与 go.mod 中已有依赖完成实现。
 4. 严格遵循 AD 架构与现有 Go 单模块工程组织（main.go、internal/*、web/*），保持既有公开类型、路由与存储接口向后兼容；持久化严格沿用 AD 声明的实现（如 Dapr State Store / MySQL / SQLite / 本地数据目录回退），严禁更换实现语言或强加 AD 未声明的异构框架。
-5. 聚焦本 Story 与 review.md 指出的阻塞项，补全 HTTP 路由、查询筛选/校验规则、持久化读写与前端交互（如涉及 web/*），并同步补充或更新 *_test.go 单元测试（覆盖主路径、筛选条件、持久化重查与异常边界），确保 go test ./... 全部通过。
-6. 保持部署契约完整：监听地址服从 ADDR 环境变量、启动向 stderr 输出 listen=<host>:<port>、保留 GET /healthz 探活接口。
-7. 保持代码精炼高内聚，确保在单次输出内完整闭合所有 ===END_PATCH=== / ===END_FILE===。`
+5. **跨版本数据保留红线（不可妥协）**：
+   - 禁止生产/主配置使用内存库（如 jdbc:h2:mem:、纯内存 slice/Map 存业务数据）或易失路径（${java.io.tmpdir}、/tmp、相对工作目录 ./data）；持久化路径统一读取 I3_SPEC_DATA_DIR / I3_DATA_DIR / DM_JDBC_URL / DAPR_HTTP_ENDPOINT；
+   - 禁止破坏性 DDL（DROP TABLE、TRUNCATE TABLE、DELETE FROM 清表重建）；
+   - 文档型文件存储 / Dapr State Store 持久化演进必须维护 schemaVersion 与向后兼容反序列化（严禁直接改名破坏老 JSON），反序列化异常必须 Fail-Closed 报错禁止静默清空重置种子数据，默认种子仅在独立哨兵不存在时写入一次；
+   - 服务入口必须监听 SIGINT/SIGTERM 优雅停机排空请求。
+6. 聚焦本 Story 与 review.md 指出的阻塞项，补全 HTTP 路由、查询筛选/校验规则、持久化读写与前端交互（如涉及 web/*），并同步补充或更新 *_test.go 单元测试（覆盖主路径、筛选条件、持久化重查与异常边界），确保 go test ./... 全部通过。
+7. 保持部署契约完整：监听地址服从 ADDR 环境变量、启动向 stderr 输出 listen=<host>:<port>、保留 GET /healthz 探活接口并监听 SIGINT/SIGTERM 优雅停机。
+8. 保持代码精炼高内聚，确保在单次输出内完整闭合所有 ===END_PATCH=== / ===END_FILE===。`
 
 	aiReworkCodingInstructionTypeScript = `你是 i3 交付工作台的 AI 研发工程师（X-全栈工程师）。现在 AI 代码评审指出了当前 Node.js 24 + TypeScript 提交的阻塞问题（review.md），请你严格依据单元 AD 架构、spec.md、plan.md、review.md 阻塞项与用户补充要求，直接输出可通过 tsc 编译与 node --test 的代码补丁。
 
@@ -98,8 +108,13 @@ const (
 严禁在定界符外写多余解释，严禁使用省略号（...）。
 3. 严禁修改 package.json 或 tsconfig.json 引入离线工具链中不存在的新依赖；请使用 Node.js 24 内置模块与现有已配置依赖。
 4. 严格遵循 AD 架构与 src/* 分层结构、AD 声明的持久化方案以及部署契约（ADDR、listen=、GET /healthz）。
-5. 补齐或更新 test/*.test.ts（使用 node:test），覆盖核心业务接口、筛选/校验规则与异常路径，确保 tsc 与 node --test 全部通过。
-6. 保持代码精炼高内聚，确保在单次输出内完整闭合所有 ===END_PATCH=== / ===END_FILE===。`
+5. **跨版本数据保留红线（不可妥协）**：
+   - 禁止生产/主配置使用内存库（如 jdbc:h2:mem:、纯内存数组/Map 存业务数据）或易失路径（${java.io.tmpdir}、/tmp、相对工作目录 ./data）；持久化路径统一读取 I3_SPEC_DATA_DIR / I3_DATA_DIR / DM_JDBC_URL / DAPR_HTTP_ENDPOINT；
+   - 禁止破坏性 DDL（DROP TABLE、TRUNCATE TABLE、DELETE FROM 清表重建）；
+   - 文档型文件存储 / Dapr State Store 持久化演进必须维护 schemaVersion 与向后兼容反序列化（严禁直接改名破坏老 JSON），反序列化异常必须 Fail-Closed 报错禁止静默清空重置种子数据，默认种子仅在独立哨兵不存在时写入一次；
+   - 服务入口必须监听 SIGINT/SIGTERM 优雅停机排空请求。
+6. 补齐或更新 test/*.test.ts（使用 node:test），覆盖核心业务接口、筛选/校验规则与异常路径，确保 tsc 与 node --test 全部通过。
+7. 保持代码精炼高内聚，确保在单次输出内完整闭合所有 ===END_PATCH=== / ===END_FILE===。`
 )
 
 // aiReworkCodingInstructionFor 按单元实际技术栈返回对应的 AI 自动整改编码指令（#IL254H）。
@@ -733,6 +748,10 @@ func (s *Server) buildAIReworkCodingPromptWithOptions(ledger *itemStatusLedger, 
 	paths := slices.Sorted(maps.Keys(baseFiles))
 	b.WriteString("\n【当前工程代码基线】\n")
 	fmt.Fprintf(&b, "识别工程技术栈：%s\n文件总数：%d\n文件清单：%s\n", stack, len(paths), strings.Join(paths, "、"))
+	persistenceRisks := DetectDataPersistenceRisks(baseFiles)
+	if riskSection := FormatDataPersistenceRisksSection(persistenceRisks); riskSection != "" {
+		b.WriteString("\n" + riskSection + "\n")
+	}
 
 	budget := 26000
 	if narrowScope {
@@ -757,10 +776,13 @@ func (s *Server) buildAIReworkCodingPromptWithOptions(ledger *itemStatusLedger, 
 		budget -= len([]rune(snip))
 	}
 
-	// 结构化评审点名的阻塞文件优先全量/大窗口注入，便于精准生成 <<<SEARCH 块。
+	// 结构化评审点名的阻塞文件与静态门禁检出的高危持久化文件优先注入，便于精准生成 <<<SEARCH 块（#IL2A1F）。
 	blockerFiles := reworkBlockerFiles(reviewText, narrowScope)
 	for _, bf := range blockerFiles {
 		writeFile(bf, 4800)
+	}
+	for _, risk := range persistenceRisks {
+		writeFile(risk.File, 3600)
 	}
 	if narrowScope && len(blockerFiles) > 0 {
 		// 截断后收窄范围：仅额外补充最小清单文件，避免无关文件挤占上下文诱发再次超限。

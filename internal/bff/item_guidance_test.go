@@ -1916,3 +1916,118 @@ func TestReviewPromptAndContextCalibratedBeforeBuild(t *testing.T) {
 		}
 	}
 }
+
+func TestMultiStackPlanAndReviewPromptsIncludeDataPersistenceRedlines(t *testing.T) {
+	commonRedlineTokens := []string{
+		"跨版本数据保留红线",
+		"jdbc:h2:mem:",
+		"${java.io.tmpdir}",
+		"/tmp",
+		"./data",
+		"I3_SPEC_DATA_DIR",
+		"I3_DATA_DIR",
+		"DM_JDBC_URL",
+		"DAPR_HTTP_ENDPOINT",
+		"DROP TABLE",
+		"TRUNCATE TABLE",
+		"DELETE FROM",
+		"schemaVersion",
+		"Fail-Closed",
+		"哨兵",
+		"SIGINT",
+		"SIGTERM",
+	}
+	for _, stack := range []string{unitStackJavaVue, unitStackGo, unitStackTypeScript} {
+		planInst := aiPlanInstructionFor(stack)
+		reviewInst := aiReviewInstructionFor(stack)
+		for _, tok := range commonRedlineTokens {
+			if !strings.Contains(planInst, tok) {
+				t.Fatalf("技术栈 %s 的 aiPlanInstructionFor 缺少数据保留红线关键词 %q", stack, tok)
+			}
+			if !strings.Contains(reviewInst, tok) {
+				t.Fatalf("技术栈 %s 的 aiReviewInstructionFor 缺少数据保留红线关键词 %q", stack, tok)
+			}
+		}
+		for _, reviewTok := range []string{"静态数据持久化风险扫描", "changes_requested", "blockers"} {
+			if !strings.Contains(reviewInst, reviewTok) {
+				t.Fatalf("技术栈 %s 的 aiReviewInstructionFor 缺少静态门禁阻断要求 %q", stack, reviewTok)
+			}
+		}
+	}
+	// Java+Vue 方案与评审提示词须额外明确 V00N__*.sql 增量迁移规范
+	for _, pair := range []struct {
+		name string
+		text string
+	}{
+		{"JavaVue Plan", aiPlanInstructionFor(unitStackJavaVue)},
+		{"JavaVue Review", aiReviewInstructionFor(unitStackJavaVue)},
+	} {
+		if !strings.Contains(pair.text, "V00N__*.sql") {
+			t.Fatalf("%s 缺少增量迁移脚本规范 V00N__*.sql", pair.name)
+		}
+	}
+}
+
+func TestBuildItemCodeReviewContextInjectsDataPersistenceRisks(t *testing.T) {
+	s := &Server{}
+	riskyLedger := &itemStatusLedger{
+		view: &store.View{
+			PBC: "u-persist-risk",
+			Commits: []domain.Commit{{
+				No: "1.0.2", Tree: domain.Tree{domain.Code: "1.0.2"},
+			}},
+			Versions: map[domain.Artifact][]domain.Version{
+				domain.AD: {{T: domain.AD, V: "1.0.0", MD: "Vue 3 + Java 21 + Spring Boot 3 + DM8"}},
+				domain.Code: {{
+					T: domain.Code, V: "1.0.2", Source: domain.SourceManual,
+					Files: map[string]string{
+						"backend/src/main/resources/application.yml": "spring:\n  datasource:\n    url: jdbc:h2:mem:prod_loss\n",
+						"backend/src/main/resources/db/migration/common/V002__bad.sql": "DROP TABLE IF EXISTS inv_record;\n",
+						"backend/src/main/java/com/gzw/supervision/runtime/RuntimeStateController.java": `package com.gzw.supervision.runtime;
+public class RuntimeStateController {
+  Map<String,Object> parse(String raw) {
+    try { return mapper.readValue(raw, Map.class); }
+    catch (Exception ex) { return new LinkedHashMap<>(); }
+  }
+}
+`,
+					},
+				}},
+			},
+		},
+	}
+	it := &store.Item{ID: "US-19", Kind: "Story", Title: "持久化红线拦截验证", PBC: "u-persist-risk"}
+	ctxText := s.buildItemCodeReviewContext(riskyLedger, it)
+	for _, want := range []string{
+		"【静态数据持久化风险扫描（高危阻断门禁，共 3 项）】",
+		DataRiskH2InMemory,
+		DataRiskDestructiveDDL,
+		DataRiskSilentDeserializationReturn,
+		"changes_requested",
+		"--- 代码摘录：backend/src/main/resources/application.yml ---",
+	} {
+		if !strings.Contains(ctxText, want) {
+			t.Fatalf("buildItemCodeReviewContext 缺少静态风险提示 %q，实际：\n%s", want, ctxText)
+		}
+	}
+
+	// 合规代码不得注入高危阻断告警段落
+	cleanLedger := &itemStatusLedger{
+		view: &store.View{
+			PBC: "u-persist-clean",
+			Versions: map[domain.Artifact][]domain.Version{
+				domain.Code: {{
+					T: domain.Code, V: "1.0.1", Source: domain.SourceManual,
+					Files: map[string]string{
+						"go.mod":  "module clean\n\ngo 1.24\n",
+						"main.go": "package main\nfunc main() {}\n",
+					},
+				}},
+			},
+		},
+	}
+	cleanCtx := s.buildItemCodeReviewContext(cleanLedger, it)
+	if strings.Contains(cleanCtx, "【静态数据持久化风险扫描") {
+		t.Fatalf("合规代码不应注入静态风险告警段落，实际：\n%s", cleanCtx)
+	}
+}
