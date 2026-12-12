@@ -111,14 +111,45 @@ function check(name, ok, detail) {
     });
     check('查看发出附件回读请求并带 digest', /digest=sha256%3A[0-9a-f]{64}/.test(readbackURL) ||
       /digest=sha256:[0-9a-f]{64}/.test(readbackURL.replace(/%3A/g, ':')), readbackURL);
-    check('弹层显示 BRD 原文', (await viewerBody.textContent()).includes('目标：接通附件'));
+    const bodyText = await viewerBody.textContent();
+    check('弹层显示 BRD 原文', bodyText.includes('目标：接通对话附件'), bodyText.slice(0, 120));
     await page.getByTestId('attachment-viewer-close').click();
+    // 关闭状态在下一帧才反映到 DOM：等它消失再断言，避免与 Vue 渲染时序抢跑。
+    await page.waitForFunction(() => !document.querySelector('[data-testid="attachment-viewer"]'));
     check('关闭按钮可关弹层', await page.getByTestId('attachment-viewer').count() === 0);
     await human.getByRole('button', { name: /查看 BRD\.md/ }).click();
     await page.getByTestId('attachment-viewer').waitFor();
     await page.keyboard.press('Escape');
-    check('Esc 可关弹层', await page.getByTestId('attachment-viewer').count() === 0);
+    await page.waitForFunction(() => !document.querySelector('[data-testid="attachment-viewer"]'));
+    const escCount = await page.getByTestId('attachment-viewer').count();
+    check('Esc 可关弹层', escCount === 0, escCount);
     await page.screenshot({ path: path.join(SHOTS, '03b-viewer.png') });
+
+    // 3c) 慢回包（Gitee IL2DBY）：回读人为延迟 800ms，在响应回来之前关掉弹层，
+    // 慢回来的旧回包若照旧写状态，弹层会自己复现挡住对话区。修法是按打开序号丢弃过期回包。
+    // 中途被 AbortController 取消的请求 route.continue 会抛，吞掉即可。
+    const readbackPattern = /\/api\/sessions\/[^/]+\/attachments\/[^/]+$/;
+    await page.route(readbackPattern, async (route) => {
+      await new Promise((r) => setTimeout(r, 800));
+      try { await route.continue(); } catch { /* 客户端已中断，无需继续 */ }
+    });
+    await human.getByRole('button', { name: /查看 BRD\.md/ }).click();
+    await page.getByTestId('attachment-viewer').waitFor();
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(1500); // 等慢回包真的回来
+    const afterEscCount = await page.getByTestId('attachment-viewer').count();
+    check('点开后立刻 Esc，慢回包不重开弹层', afterEscCount === 0, afterEscCount);
+
+    // 连点两次再关闭：两个在途回包都过期，只认最后一次打开的序号。
+    // 弹层一旦渲染就会盖住「查看」按钮，所以用一次同步双触发模拟真实连点。
+    const viewButton = await human.getByRole('button', { name: /查看 BRD\.md/ }).elementHandle();
+    await viewButton.evaluate((el) => { el.click(); el.click(); });
+    await page.getByTestId('attachment-viewer').waitFor();
+    await page.getByTestId('attachment-viewer-close').click();
+    await page.waitForTimeout(1500);
+    const afterDoubleCount = await page.getByTestId('attachment-viewer').count();
+    check('连点两次后关闭，慢回包不重开弹层', afterDoubleCount === 0, afterDoubleCount);
+    await page.unroute(readbackPattern);
 
     // 4) 模型切换（本机白名单 stub-default,stub-override）：选择写进 sessionStorage，请求体带 model。
     const override = page.getByRole('button', { name: 'stub-override', exact: true });

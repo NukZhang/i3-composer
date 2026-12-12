@@ -316,7 +316,19 @@ function stopSpeech() {
 
 // 附件只显示元数据；点开时按 digest 回读正文（只读弹层，不落任何新事实）。
 const attachmentViewer = ref(null);
+// 每次打开领一个递增序号，回包按序号认领：回读是异步的，Esc / 遮罩 / 关闭按钮可能在
+// 请求回来之前就把弹层关掉，慢回来的旧回包若照旧写状态，已关闭的弹层会自己复现挡住对话区；
+// 连点两次时两次回包也会互相覆盖。序号一变（关闭或又开了一次）旧回包一律丢弃。
+let attachmentViewerSeq = 0;
+// 关闭时顺手中断在途请求，省掉一次没用的正文传输；丢弃判定仍靠序号，不依赖中断是否生效。
+let attachmentViewerAbort = null;
+
 function closeAttachmentViewer() {
+  attachmentViewerSeq += 1;
+  if (attachmentViewerAbort) {
+    attachmentViewerAbort.abort();
+    attachmentViewerAbort = null;
+  }
   attachmentViewer.value = null;
 }
 
@@ -327,13 +339,26 @@ function onViewerKeydown(event) {
 
 async function openAttachment(att) {
   if (!att?.digest || !sessionId.value) return;
+  // 前一次回读若还没回来，先中断它，避免连点时两个回包都在路上。
+  if (attachmentViewerAbort) attachmentViewerAbort.abort();
+  attachmentViewerSeq += 1;
+  const seq = attachmentViewerSeq;
+  const controller = new AbortController();
+  attachmentViewerAbort = controller;
   attachmentViewer.value = { name: att.name, size: att.bytes, text: '', error: '' };
   try {
-    const body = await api.sessionAttachment(sessionId.value, att.name, att.digest);
+    const body = await api.sessionAttachment(sessionId.value, att.name, att.digest, controller.signal);
+    // 弹层已被关掉或又开了一次：这个回包过期，不碰任何状态，否则关掉的弹层会复现。
+    if (seq !== attachmentViewerSeq || !attachmentViewer.value) return;
     if (typeof body?.text === 'string') attachmentViewer.value = { ...attachmentViewer.value, text: body.text };
     else throw new Error('Invalid attachment');
   } catch (error) {
+    // 错误分支同样要先判弹层还在：直接写 null.error 会抛 TypeError（被上层吞掉，表现为无反应）。
+    if (seq !== attachmentViewerSeq || !attachmentViewer.value || controller.signal.aborted) return;
     attachmentViewer.value.error = error.status === 404 ? '附件不在当前会话里。' : '附件正文暂时读不到。';
+  } finally {
+    // 只有仍是自己那一份控制器时才清空，避免把下一次打开的控制器误清。
+    if (attachmentViewerAbort === controller) attachmentViewerAbort = null;
   }
 }
 
@@ -1616,6 +1641,7 @@ onUnmounted(() => {
   sessionListAbort?.abort();
   if (stopSSE) stopSSE();
   stopSpeech();
+  attachmentViewerAbort?.abort();
   pageLifetime.abort();
 });
 </script>
