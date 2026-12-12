@@ -24,9 +24,28 @@ fail() {
     exit 1
 }
 
-[[ $# -eq 1 ]] || fail 'expected one host-side configuration file'
+[[ $# -ge 1 ]] || fail 'expected one host-side configuration file'
+config_file=$1
+shift
+cli_restore_snapshot=""
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --restore-snapshot)
+            [[ $# -ge 2 ]] || fail 'missing value for --restore-snapshot'
+            cli_restore_snapshot=$2
+            shift 2
+            ;;
+        --restore-snapshot=*)
+            cli_restore_snapshot=${1#--restore-snapshot=}
+            shift
+            ;;
+        *)
+            fail "unknown argument: $1"
+            ;;
+    esac
+done
 # shellcheck source=/dev/null
-source "$1"
+source "$config_file"
 
 ROUTING_MODE=${ROUTING_MODE:-single}
 NAME=${NAME:-i3-sit-app}
@@ -45,6 +64,10 @@ ENABLE_DAPR=${ENABLE_DAPR:-true}
 ALLOWED_UNITS=${ALLOWED_UNITS:-*}
 CONTAINER_PORT=${CONTAINER_PORT:-8080}
 HEALTH_TIMEOUT=${HEALTH_TIMEOUT:-60}
+STOP_TIMEOUT=${STOP_TIMEOUT:-35}
+BACKUP_KEEP=${BACKUP_KEEP:-5}
+CANDIDATE_DUMP_TIMEOUT=${CANDIDATE_DUMP_TIMEOUT:-15}
+I3_DB_NAME=${I3_DB_NAME:-i3_app}
 JAVA_XMX=${JAVA_XMX:-384m}
 
 DEFAULT_DATA_STORE=$(printf '%s' "$DEFAULT_DATA_STORE" | tr '[:upper:]' '[:lower:]')
@@ -57,6 +80,9 @@ ENABLE_DAPR=$(printf '%s' "$ENABLE_DAPR" | tr '[:upper:]' '[:lower:]')
 [[ $BIND_IP == 0.0.0.0 || $BIND_IP == 127.0.0.1 ]] || fail 'invalid BIND_IP'
 [[ $PUBLIC_URL =~ ^https?://[a-zA-Z0-9.-]+(:[1-9][0-9]{0,4})?$ ]] || fail 'invalid PUBLIC_URL'
 [[ $STATE_DIR =~ ^/[a-zA-Z0-9/_.-]+$ && -d $STATE_DIR ]] || fail 'invalid STATE_DIR'
+[[ $STOP_TIMEOUT =~ ^[1-9][0-9]{0,3}$ ]] || fail "invalid STOP_TIMEOUT: $STOP_TIMEOUT"
+[[ $BACKUP_KEEP =~ ^[1-9][0-9]{0,2}$ ]] || fail "invalid BACKUP_KEEP: $BACKUP_KEEP"
+[[ $CANDIDATE_DUMP_TIMEOUT =~ ^[1-9][0-9]{0,3}$ ]] || fail "invalid CANDIDATE_DUMP_TIMEOUT: $CANDIDATE_DUMP_TIMEOUT"
 case "$DEFAULT_DATA_STORE" in
     mysql|postgres|redis|sqlite|none) ;;
     *) fail "invalid DEFAULT_DATA_STORE: $DEFAULT_DATA_STORE" ;;
@@ -94,6 +120,9 @@ env_name=$(jq -r '.env // "SIT"' "$work/header.json")
 rollback_image=$(jq -r '.imageDigest // ""' "$work/header.json")
 req_data_store=$(jq -r '.dataStore // ""' "$work/header.json" | tr '[:upper:]' '[:lower:]')
 req_dapr=$(jq -r 'if has("dapr") and (.dapr != null) then (.dapr | tostring) else "" end' "$work/header.json" | tr '[:upper:]' '[:lower:]')
+req_allow_data_store_switch=$(jq -r 'if has("allowDataStoreSwitch") and (.allowDataStoreSwitch != null) then (.allowDataStoreSwitch | tostring) else "" end' "$work/header.json" | tr '[:upper:]' '[:lower:]')
+req_restore_snapshot=$(jq -r '.restoreSnapshot // ""' "$work/header.json")
+req_restore_data=$(jq -r 'if has("restoreData") and (.restoreData != null) then (.restoreData | tostring) else "" end' "$work/header.json" | tr '[:upper:]' '[:lower:]')
 
 [[ $unit =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$ ]] || fail 'invalid unit id'
 if [[ -z $unit_name ]]; then
@@ -131,6 +160,7 @@ if [[ $ROUTING_MODE == path ]]; then
     unit_root="$STATE_DIR/units/${unit_slug}"
     data_dir="$unit_root/data"
     previous_data="$unit_root/previous-data"
+    backups_dir="$unit_root/backups"
     meta_file="$unit_root/meta.json"
     gw_dir="$STATE_DIR/gateway"
     gw_conf_dir="$gw_dir/conf.d"
@@ -143,6 +173,7 @@ else
     unit_root="$STATE_DIR"
     data_dir="$STATE_DIR/data"
     previous_data="$STATE_DIR/previous-data"
+    backups_dir="$STATE_DIR/backups"
     meta_file="$STATE_DIR/meta.json"
     target_public_url="$PUBLIC_URL"
     target_local_url="http://127.0.0.1:${PUBLISH_PORT}"
@@ -175,11 +206,267 @@ remove_managed_container() {
     docker container rm --force "$cname" >/dev/null
 }
 
-is_embedded_db_store() {
+stop_and_remove_managed_container() {
+    local cname=$1
+    if ! container_exists "$cname"; then
+        return 0
+    fi
+    if [[ $(container_label "$cname" "$managed_label") != "true" ]]; then
+        fail "refusing to stop unmanaged container $cname"
+    fi
+    # 先以 STOP_TIMEOUT（默认 35s，覆盖 APP 10s + daprd 5s + DB 15s）优雅停机后再删除容器，
+    # 仅在 stop 超时或常规删除失败时回退 --force 清理。
+    if container_running "$cname"; then
+        docker container stop --time "$STOP_TIMEOUT" "$cname" >/dev/null || true
+    fi
+    if ! docker container rm "$cname" >/dev/null 2>&1; then
+        docker container rm --force "$cname" >/dev/null
+    fi
+}
+
+run_with_timeout() {
+    local secs=$1
+    shift
+    if command -v timeout >/dev/null 2>&1; then
+        timeout "${secs}s" "$@"
+    else
+        "$@"
+    fi
+}
+
+prune_data_snapshots() {
+    [[ -d $backups_dir ]] || return 0
+    local files=() f
+    while IFS= read -r f; do
+        [[ -n $f ]] && files+=("$f")
+    done < <(find "$backups_dir" -maxdepth 1 -type f -name '*.tar.gz' -print | LC_ALL=C sort)
+    local total=${#files[@]}
+    if (( total > BACKUP_KEEP )); then
+        local drop=$((total - BACKUP_KEEP)) i
+        for ((i = 0; i < drop; i++)); do
+            rm -f -- "${files[i]}"
+        done
+    fi
+}
+
+create_data_snapshot() {
+    local tag_commit=${1:-unknown} tag_digest=${2:-none}
+    install -d -m 0700 "$backups_dir"
+    local safe_commit safe_digest ts base archive seq sfx
+    safe_commit=$(printf '%s' "$tag_commit" | tr -c 'A-Za-z0-9._-' '_')
+    safe_commit=${safe_commit%_}
+    [[ -n $safe_commit ]] || safe_commit="unknown"
+    safe_digest=${tag_digest#sha256:}
+    safe_digest=$(printf '%s' "${safe_digest:0:12}" | tr -c 'A-Za-z0-9' '_')
+    safe_digest=${safe_digest%_}
+    [[ -n $safe_digest ]] || safe_digest="none"
+    ts=$(date '+%Y%m%d%H%M%S')
+    base="${ts}-${safe_commit}-${safe_digest}"
+    archive="$backups_dir/${base}.tar.gz"
+    # 同秒连续发版时取当前最大序号 + 1（ASCII 中 '-' < '.'，保证字典序与时间严格递增，即使旧档已被轮转清理也不复用）。
+    if [[ -e $archive ]] || compgen -G "$backups_dir/${ts}-*.tar.gz" >/dev/null 2>&1 || compgen -G "$backups_dir/${ts}.*-*.tar.gz" >/dev/null 2>&1; then
+        local max_seq=0 existing base_name existing_seq
+        for existing in "$backups_dir/${ts}."*-*.tar.gz; do
+            [[ -e $existing ]] || continue
+            base_name=$(basename -- "$existing")
+            existing_seq=${base_name#"${ts}."}
+            existing_seq=${existing_seq%%-*}
+            if [[ $existing_seq =~ ^[0-9]+$ ]] && (( 10#$existing_seq > max_seq )); then
+                max_seq=$((10#$existing_seq))
+            fi
+        done
+        seq=$((max_seq + 1))
+        printf -v sfx '%03d' "$seq"
+        archive="$backups_dir/${ts}.${sfx}-${safe_commit}-${safe_digest}.tar.gz"
+    fi
+    local tmp_archive="$work/snapshot.tar.gz"
+    tar -czf "$tmp_archive" -C "$data_dir" .
+    chmod 0600 "$tmp_archive"
+    mv -f -- "$tmp_archive" "$archive"
+    prune_data_snapshots
+    printf '%s\n' "$archive"
+}
+
+resolve_snapshot_file() {
+    local spec=$1 resolved=""
+    [[ -d $backups_dir ]] || fail "no backup snapshots directory found: $backups_dir"
+    if [[ $spec == "latest" ]]; then
+        resolved=$(find "$backups_dir" -maxdepth 1 -type f -name '*.tar.gz' -print | LC_ALL=C sort | tail -n 1)
+        [[ -n $resolved ]] || fail "no backup snapshot found in $backups_dir"
+    elif [[ $spec != */* ]]; then
+        [[ $spec != *..* && $spec == *.tar.gz ]] || fail "invalid snapshot filename: $spec"
+        resolved="$backups_dir/$spec"
+    else
+        [[ $spec != *..* && $spec == *.tar.gz ]] || fail "invalid snapshot path: $spec"
+        local canon_dir canon_parent
+        canon_dir=$(cd -- "$backups_dir" && pwd -P)
+        canon_parent=$(cd -- "$(dirname -- "$spec")" 2>/dev/null && pwd -P) || fail "snapshot directory not found: $spec"
+        [[ $canon_parent == "$canon_dir" ]] || fail "refusing snapshot outside $backups_dir: $spec"
+        resolved="$canon_parent/$(basename -- "$spec")"
+    fi
+    [[ -f $resolved && ! -L $resolved ]] || fail "backup snapshot not found: $spec"
+    printf '%s\n' "$resolved"
+}
+
+extract_snapshot_safely() {
+    local archive=$1 dest_dir=$2 entry
+    while IFS= read -r entry; do
+        case "$entry" in
+            /*|..|../*|*/..|*/../*)
+                fail "unsafe path in backup snapshot: $entry"
+                ;;
+        esac
+    done < <(tar -tzf "$archive")
+    install -d -m 0755 "$dest_dir"
+    tar -xzf "$archive" -C "$dest_dir"
+}
+
+datastore_data_subdir() {
     case "$1" in
-        mysql|postgres|redis) return 0 ;;
-        *) return 1 ;;
+        mysql)    printf '%s/mysql' "$data_dir" ;;
+        postgres) printf '%s/postgres' "$data_dir" ;;
+        redis)    printf '%s/redis' "$data_dir" ;;
+        sqlite)   printf '%s/sqlite' "$data_dir" ;;
+        none)     printf '%s' "$data_dir" ;;
+        *)        return 1 ;;
     esac
+}
+
+has_datastore_data() {
+    local ds=$1 dir
+    dir=$(datastore_data_subdir "$ds") || return 1
+    if [[ $ds == none ]]; then
+        [[ -d "$data_dir/h2" && -n $(ls -A "$data_dir/h2" 2>/dev/null || true) ]] && return 0
+        [[ -n $(find "$data_dir" -maxdepth 2 -type f 2>/dev/null | head -n 1) ]] && return 0
+        return 1
+    fi
+    [[ -d $dir && -n $(ls -A "$dir" 2>/dev/null || true) ]]
+}
+
+check_datastore_switch_guard() {
+    local target_datastore=$1
+    [[ -f $meta_file ]] || return 0
+    local prev_datastore
+    prev_datastore=$(jq -r '.dataStore // ""' "$meta_file" 2>/dev/null | tr '[:upper:]' '[:lower:]')
+    [[ -n $prev_datastore && $prev_datastore != "$target_datastore" ]] || return 0
+    if ! has_datastore_data "$prev_datastore"; then
+        return 0
+    fi
+    local allow_switch
+    allow_switch=$(printf '%s' "${I3_ALLOW_DATA_STORE_SWITCH:-${req_allow_data_store_switch:-false}}" | tr '[:upper:]' '[:lower:]')
+    if [[ $allow_switch == true || $allow_switch == 1 ]]; then
+        printf '[i3-sit] WARN: allowing dataStore switch %s -> %s with existing data in %s (explicitly confirmed)\n' \
+            "$prev_datastore" "$target_datastore" "$(datastore_data_subdir "$prev_datastore")" >&2
+        return 0
+    fi
+    fail "refusing silent dataStore switch ($prev_datastore -> $target_datastore): existing data detected under $(datastore_data_subdir "$prev_datastore"); migrate data first or confirm explicitly with I3_ALLOW_DATA_STORE_SWITCH=true (or allowDataStoreSwitch=true in request header)"
+}
+
+cand_init_sql=""
+
+prepare_candidate_logical_snapshot() {
+    local ds=$1 cand_data=$2
+    local dump_dir="$cand_data/.i3-preflight-init"
+    local dump_file=""
+    if ! container_running "$target_container"; then
+        printf '[i3-sit] candidate preflight mode=clean-init (%s: no running container for logical snapshot)\n' "$ds" >&2
+        return 0
+    fi
+    local running_ds
+    running_ds=$(container_label "$target_container" "$datastore_label")
+    if [[ -n $running_ds && $running_ds != "$ds" ]]; then
+        printf '[i3-sit] candidate preflight mode=clean-init (%s: running container uses %s)\n' "$ds" "$running_ds" >&2
+        return 0
+    fi
+    case "$ds" in
+        mysql)
+            dump_file="$work/preflight-mysql.sql"
+            if run_with_timeout "$CANDIDATE_DUMP_TIMEOUT" docker exec "$target_container" \
+                mariadb-dump --socket=/run/mysqld/mysqld.sock -u root --single-transaction --routines --triggers "$I3_DB_NAME" \
+                >"$dump_file" 2>"$work/preflight-dump.err" && [[ -s $dump_file ]]; then
+                install -d -m 0755 "$dump_dir"
+                mv -f -- "$dump_file" "$dump_dir/init.sql"
+                chmod 0644 "$dump_dir/init.sql"
+                cand_init_sql="/data/.i3-preflight-init/init.sql"
+                printf '[i3-sit] candidate preflight mode=logical-snapshot (mysql: exported %s bytes via mariadb-dump)\n' "$(wc -c < "$dump_dir/init.sql" | tr -d ' ')" >&2
+            else
+                rm -f -- "$dump_file"
+                printf '[i3-sit] WARN: candidate logical snapshot via mariadb-dump failed or empty (degrading to clean-init preflight): %s\n' \
+                    "$(head -n 3 "$work/preflight-dump.err" 2>/dev/null | tr '\n' ' ')" >&2
+            fi
+            ;;
+        postgres)
+            dump_file="$work/preflight-postgres.sql"
+            if run_with_timeout "$CANDIDATE_DUMP_TIMEOUT" docker exec "$target_container" \
+                su-exec postgres pg_dump -h /run/postgresql -U postgres --no-owner --no-acl "$I3_DB_NAME" \
+                >"$dump_file" 2>"$work/preflight-dump.err" && [[ -s $dump_file ]]; then
+                install -d -m 0755 "$dump_dir"
+                mv -f -- "$dump_file" "$dump_dir/init.sql"
+                chmod 0644 "$dump_dir/init.sql"
+                cand_init_sql="/data/.i3-preflight-init/init.sql"
+                printf '[i3-sit] candidate preflight mode=logical-snapshot (postgres: exported %s bytes via pg_dump)\n' "$(wc -c < "$dump_dir/init.sql" | tr -d ' ')" >&2
+            else
+                rm -f -- "$dump_file"
+                printf '[i3-sit] WARN: candidate logical snapshot via pg_dump failed or empty (degrading to clean-init preflight): %s\n' \
+                    "$(head -n 3 "$work/preflight-dump.err" 2>/dev/null | tr '\n' ' ')" >&2
+            fi
+            ;;
+    esac
+}
+
+prepare_candidate_data() {
+    local ds=$1 cand_data=$2 source_data=$3 is_restore=$4
+    cand_init_sql=""
+    case "$ds" in
+        sqlite)
+            if [[ -d "$source_data/sqlite" && -n $(ls -A "$source_data/sqlite" 2>/dev/null || true) ]]; then
+                install -d -m 0755 "$cand_data/sqlite"
+                cp -a "$source_data/sqlite/." "$cand_data/sqlite/" 2>/dev/null || true
+                printf '[i3-sit] candidate preflight mode=sqlite-copy (copied %s/sqlite -> %s/sqlite)\n' "$source_data" "$cand_data" >&2
+            else
+                printf '[i3-sit] candidate preflight mode=clean-init (sqlite: no existing database files)\n' >&2
+            fi
+            ;;
+        mysql|postgres)
+            if (( is_restore == 1 )); then
+                printf '[i3-sit] candidate preflight mode=clean-init (%s: rollback snapshot restore)\n' "$ds" >&2
+            else
+                prepare_candidate_logical_snapshot "$ds" "$cand_data"
+            fi
+            ;;
+        redis)
+            printf '[i3-sit] candidate preflight mode=clean-init (redis: isolated candidate directory)\n' >&2
+            ;;
+        none)
+            install -d -m 0755 "$cand_data/h2"
+            cp -a "$source_data/." "$cand_data/" 2>/dev/null || true
+            printf '[i3-sit] candidate preflight mode=file-copy (none)\n' >&2
+            ;;
+    esac
+}
+
+append_datasource_env_args() {
+    local target_datastore=$1
+    if [[ -n ${DM_JDBC_URL:-} ]]; then
+        common_env_args+=(-e "DM_JDBC_URL=$DM_JDBC_URL")
+        common_env_args+=(-e "SPRING_DATASOURCE_URL=${SPRING_DATASOURCE_URL:-$DM_JDBC_URL}")
+        [[ -n ${DM_DRIVER_CLASS_NAME:-} ]] && common_env_args+=(-e "DM_DRIVER_CLASS_NAME=$DM_DRIVER_CLASS_NAME" -e "SPRING_DATASOURCE_DRIVER_CLASS_NAME=${SPRING_DATASOURCE_DRIVER_CLASS_NAME:-$DM_DRIVER_CLASS_NAME}")
+        [[ -n ${DM_USERNAME:-} ]] && common_env_args+=(-e "DM_USERNAME=$DM_USERNAME" -e "SPRING_DATASOURCE_USERNAME=${SPRING_DATASOURCE_USERNAME:-$DM_USERNAME}")
+        [[ -n ${DM_PASSWORD+x} ]] && common_env_args+=(-e "DM_PASSWORD=$DM_PASSWORD" -e "SPRING_DATASOURCE_PASSWORD=${SPRING_DATASOURCE_PASSWORD:-$DM_PASSWORD}")
+    elif [[ $target_datastore == "none" ]]; then
+        # 兼容无内置 DB（含旧版纯 JRE 镜像）场景，显式指向挂载卷 /data/h2/app 持久化。
+        local h2_url="jdbc:h2:file:/data/h2/app;MODE=Oracle;DATABASE_TO_UPPER=false;AUTO_SERVER=FALSE"
+        common_env_args+=(
+            -e "DM_JDBC_URL=$h2_url"
+            -e "SPRING_DATASOURCE_URL=$h2_url"
+            -e "DM_DRIVER_CLASS_NAME=org.h2.Driver"
+            -e "SPRING_DATASOURCE_DRIVER_CLASS_NAME=org.h2.Driver"
+            -e "DM_USERNAME=sa"
+            -e "SPRING_DATASOURCE_USERNAME=sa"
+            -e "DM_PASSWORD="
+            -e "SPRING_DATASOURCE_PASSWORD="
+        )
+    fi
 }
 
 unpack_node_bundle() {
@@ -442,26 +729,26 @@ write_unit_meta() {
 
 restore_previous() {
     local had_old=$1 had_route=$2 had_meta=$3
+    if [[ -d $previous_data ]]; then
+        rm -rf -- "$data_dir"
+        mv -- "$previous_data" "$data_dir"
+    fi
     if (( had_old == 1 )); then
-        if [[ -d $previous_data ]]; then
-            rm -rf -- "$data_dir"
-            mv -- "$previous_data" "$data_dir"
-        fi
         if container_exists "$previous"; then
             docker container rename "$previous" "$target_container" >/dev/null || true
             docker container start "$target_container" >/dev/null || true
         fi
+    fi
+    if (( had_meta == 1 )) && [[ -f "$work/prev-meta.json" ]]; then
+        cp -f -- "$work/prev-meta.json" "$meta_file"
+    elif [[ $ROUTING_MODE == path ]]; then
+        rm -f -- "$meta_file"
     fi
     if [[ $ROUTING_MODE == path ]]; then
         if (( had_route == 1 )) && [[ -f "$work/prev-route.conf" ]]; then
             cp -f -- "$work/prev-route.conf" "$route_file"
         else
             rm -f -- "$route_file"
-        fi
-        if (( had_meta == 1 )) && [[ -f "$work/prev-meta.json" ]]; then
-            cp -f -- "$work/prev-meta.json" "$meta_file"
-        else
-            rm -f -- "$meta_file"
         fi
         render_portal || true
         reload_gateway || true
@@ -470,6 +757,11 @@ restore_previous() {
 
 run_candidate_and_switch() {
     local image_id=$1 target_unit=$2 target_commit=$3 target_digest=$4 target_kind=$5 target_datastore=$6 target_dapr=$7
+    local restore_data_dir=${8:-}
+    local is_restore=0
+    [[ -n $restore_data_dir ]] && is_restore=1
+
+    check_datastore_switch_guard "$target_datastore"
 
     if [[ $ROUTING_MODE == path ]]; then
         ensure_gateway
@@ -478,35 +770,47 @@ run_candidate_and_switch() {
     remove_managed_container "$candidate"
     local cand_data="$work/candidate-data"
     install -d -m 0755 "$cand_data"
-    # 内置数据库（MySQL/PostgreSQL/Redis）运行期间严禁热拷贝活跃数据目录（会损坏 InnoDB/WAL/AOF）；
-    # 候选容器使用隔离空目录验证「存储初始化 + daprd + /healthz」，正式切换时先优雅停旧容器再接管持久 /data。
-    if ! is_embedded_db_store "$target_datastore"; then
-        cp -a "$data_dir/." "$cand_data/" 2>/dev/null || true
+    local preflight_source="$data_dir"
+    if (( is_restore == 1 )); then
+        preflight_source="$restore_data_dir"
+    fi
+    prepare_candidate_data "$target_datastore" "$cand_data" "$preflight_source" "$is_restore"
+
+    local common_env_args=(
+        -e "ADDR=0.0.0.0:$CONTAINER_PORT"
+        -e "CONTAINER_PORT=$CONTAINER_PORT"
+        -e "ENV=$env_name"
+        -e "COMMIT=$target_commit"
+        -e "I3_DATA_DIR=/data"
+        -e "I3_SPEC_DATA_DIR=/data"
+        -e "I3_UNIT_ID=$target_unit"
+        -e "I3_DATA_STORE=$target_datastore"
+        -e "I3_DAPR_ENABLED=$target_dapr"
+        -e "DAPR_HTTP_PORT=3500"
+        -e "DAPR_HTTP_ENDPOINT=http://127.0.0.1:3500"
+        -e "DAPR_STATE_STORE=statestore"
+    )
+    append_datasource_env_args "$target_datastore"
+
+    local cand_run_args=(
+        -d
+        --name "$candidate"
+        --label "$managed_label=true"
+        --label "$unit_label=$target_unit"
+        --label "$commit_label=$target_commit"
+        --label "$digest_label=$target_digest"
+        --label "$kind_label=$target_kind"
+        --label "$datastore_label=$target_datastore"
+        --label "$dapr_label=$target_dapr"
+        "${common_env_args[@]}"
+        -v "$cand_data:/data"
+        -p "127.0.0.1:0:$CONTAINER_PORT"
+    )
+    if [[ -n $cand_init_sql ]]; then
+        cand_run_args+=(-e "I3_INIT_SQL_FILE=$cand_init_sql")
     fi
 
-    docker run -d \
-        --name "$candidate" \
-        --label "$managed_label=true" \
-        --label "$unit_label=$target_unit" \
-        --label "$commit_label=$target_commit" \
-        --label "$digest_label=$target_digest" \
-        --label "$kind_label=$target_kind" \
-        --label "$datastore_label=$target_datastore" \
-        --label "$dapr_label=$target_dapr" \
-        -e "ADDR=0.0.0.0:$CONTAINER_PORT" \
-        -e "CONTAINER_PORT=$CONTAINER_PORT" \
-        -e "ENV=$env_name" \
-        -e "COMMIT=$target_commit" \
-        -e "I3_SPEC_DATA_DIR=/data" \
-        -e "I3_UNIT_ID=$target_unit" \
-        -e "I3_DATA_STORE=$target_datastore" \
-        -e "I3_DAPR_ENABLED=$target_dapr" \
-        -e "DAPR_HTTP_PORT=3500" \
-        -e "DAPR_HTTP_ENDPOINT=http://127.0.0.1:3500" \
-        -e "DAPR_STATE_STORE=statestore" \
-        -v "$cand_data:/data" \
-        -p "127.0.0.1:0:$CONTAINER_PORT" \
-        "$image_id" >/dev/null
+    docker run "${cand_run_args[@]}" "$image_id" >/dev/null
 
     local cand_port
     cand_port=$(docker port "$candidate" "$CONTAINER_PORT/tcp" | head -n1 | awk -F: '{print $NF}')
@@ -518,10 +822,11 @@ run_candidate_and_switch() {
     fi
     remove_managed_container "$candidate"
 
-    # 原子切换：先优雅停止旧容器（给足 15s 让业务 -> daprd -> 内置库干净落盘）再备份数据目录并启动新容器。
+    # 原子切换：先以 STOP_TIMEOUT（默认 35s，覆盖 APP 10s + daprd 5s + DB 15s）优雅停止旧容器，
+    # 落盘后归档至滚动 5 代历史快照（$unit_root/backups/*.tar.gz），再启动新容器。
     remove_managed_container "$previous"
     rm -rf -- "$previous_data"
-    local had_old=0 had_route=0 had_meta=0
+    local had_old=0 had_route=0 had_meta=0 old_commit="" old_digest=""
     if [[ $ROUTING_MODE == path && -f $route_file ]]; then
         cp -f -- "$route_file" "$work/prev-route.conf"
         had_route=1
@@ -534,10 +839,30 @@ run_candidate_and_switch() {
         if [[ $(container_label "$target_container" "$managed_label") != "true" ]]; then
             fail "refusing to replace unmanaged container $target_container"
         fi
-        docker container stop --time 15 "$target_container" >/dev/null || true
+        old_commit=$(container_label "$target_container" "$commit_label")
+        old_digest=$(container_label "$target_container" "$digest_label")
+        docker container stop --time "$STOP_TIMEOUT" "$target_container" >/dev/null || true
         docker container rename "$target_container" "$previous" >/dev/null
         cp -a "$data_dir" "$previous_data"
+        if (( is_restore == 1 )); then
+            create_data_snapshot "pre-restore-${old_commit:-current}" "${old_digest:-none}" >/dev/null
+        else
+            create_data_snapshot "${old_commit:-unknown}" "${old_digest:-none}" >/dev/null
+        fi
         had_old=1
+    elif (( is_restore == 1 )); then
+        # 即使当前无运行容器，恢复快照前仍保留当前目录的临时副本与归档快照以防误操作。
+        cp -a "$data_dir" "$previous_data"
+        create_data_snapshot "pre-restore-current" "none" >/dev/null
+    fi
+
+    if (( is_restore == 1 )); then
+        rm -rf -- "$data_dir"
+        mv -- "$restore_data_dir" "$data_dir"
+        chmod 0755 "$data_dir"
+    fi
+    if [[ $target_datastore == "none" ]]; then
+        install -d -m 0755 "$data_dir/h2"
     fi
 
     local run_args=(
@@ -551,17 +876,7 @@ run_candidate_and_switch() {
         --label "$kind_label=$target_kind"
         --label "$datastore_label=$target_datastore"
         --label "$dapr_label=$target_dapr"
-        -e "ADDR=0.0.0.0:$CONTAINER_PORT"
-        -e "CONTAINER_PORT=$CONTAINER_PORT"
-        -e "ENV=$env_name"
-        -e "COMMIT=$target_commit"
-        -e "I3_SPEC_DATA_DIR=/data"
-        -e "I3_UNIT_ID=$target_unit"
-        -e "I3_DATA_STORE=$target_datastore"
-        -e "I3_DAPR_ENABLED=$target_dapr"
-        -e "DAPR_HTTP_PORT=3500"
-        -e "DAPR_HTTP_ENDPOINT=http://127.0.0.1:3500"
-        -e "DAPR_STATE_STORE=statestore"
+        "${common_env_args[@]}"
         -v "$data_dir:/data"
     )
     if [[ $ROUTING_MODE == path ]]; then
@@ -580,7 +895,7 @@ run_candidate_and_switch() {
         write_unit_meta "$image_id" "$target_unit" "$unit_name" "$target_commit" "$target_digest" "$target_datastore" "$target_dapr"
         render_portal
         if ! reload_gateway; then
-            remove_managed_container "$target_container"
+            stop_and_remove_managed_container "$target_container"
             restore_previous "$had_old" "$had_route" "$had_meta"
             fail "failed to reload SIT gateway for $target_unit"
         fi
@@ -591,12 +906,13 @@ run_candidate_and_switch() {
     if ! probe_health "$target_local_url" "$target_unit" "$target_commit"; then
         local logs
         logs=$(docker logs --tail 60 "$target_container" 2>&1 || true)
-        remove_managed_container "$target_container"
+        stop_and_remove_managed_container "$target_container"
         restore_previous "$had_old" "$had_route" "$had_meta"
         fail "new container failed /healthz after switch (previous restored): $logs"
     fi
 
     remove_managed_container "$previous"
+    # 清理本次切换的临时工作副本；压缩归档的历史快照仍保留在 $backups_dir（滚动留存 BACKUP_KEEP 份）。
     rm -rf -- "$previous_data"
 }
 
@@ -739,16 +1055,46 @@ EOF
             prev_name=$(jq -r '.name // ""' "$meta_file")
             [[ -n $prev_name ]] && unit_name=$prev_name
         fi
-        run_candidate_and_switch "$rollback_image" "$unit" "$commit" "$img_digest" "$img_kind" "$img_datastore" "$img_dapr"
-        jq -cn --arg img "$rollback_image" --arg url "$target_public_url" --arg cname "$target_container" \
-            --arg ds "$img_datastore" --arg dapr "$img_dapr" \
-            '{ok:true, imageDigest:$img, url:$url, container:$cname, dataStore:$ds, dapr:($dapr == "true")}'
+
+        # 回滚默认保留当前数据前滚；显式传入 --restore-snapshot / restoreSnapshot / I3_ROLLBACK_RESTORE_DATA=true 时，
+        # 先解析并安全解压目标快照到临时目录，切容器时先备份当前数据再原子替换，避免误操作丢数。
+        rollback_restore_spec=""
+        env_restore_flag=$(printf '%s' "${I3_ROLLBACK_RESTORE_DATA:-false}" | tr '[:upper:]' '[:lower:]')
+        if [[ -n $cli_restore_snapshot ]]; then
+            rollback_restore_spec=$cli_restore_snapshot
+        elif [[ -n $req_restore_snapshot ]]; then
+            rollback_restore_spec=$req_restore_snapshot
+        elif [[ -n ${I3_ROLLBACK_SNAPSHOT:-} ]]; then
+            rollback_restore_spec=$I3_ROLLBACK_SNAPSHOT
+        elif [[ $req_restore_data == true || $req_restore_data == 1 || $env_restore_flag == true || $env_restore_flag == 1 ]]; then
+            rollback_restore_spec="latest"
+        fi
+
+        restored_snapshot_name=""
+        restore_stage_dir=""
+        if [[ -n $rollback_restore_spec ]]; then
+            resolved_snapshot=$(resolve_snapshot_file "$rollback_restore_spec")
+            restore_stage_dir="$work/restored-data"
+            extract_snapshot_safely "$resolved_snapshot" "$restore_stage_dir"
+            restored_snapshot_name=$(basename -- "$resolved_snapshot")
+        fi
+
+        run_candidate_and_switch "$rollback_image" "$unit" "$commit" "$img_digest" "$img_kind" "$img_datastore" "$img_dapr" "$restore_stage_dir"
+        if [[ -n $restored_snapshot_name ]]; then
+            jq -cn --arg img "$rollback_image" --arg url "$target_public_url" --arg cname "$target_container" \
+                --arg ds "$img_datastore" --arg dapr "$img_dapr" --arg snap "$restored_snapshot_name" \
+                '{ok:true, imageDigest:$img, url:$url, container:$cname, dataStore:$ds, dapr:($dapr == "true"), restoredSnapshot:$snap}'
+        else
+            jq -cn --arg img "$rollback_image" --arg url "$target_public_url" --arg cname "$target_container" \
+                --arg ds "$img_datastore" --arg dapr "$img_dapr" \
+                '{ok:true, imageDigest:$img, url:$url, container:$cname, dataStore:$ds, dapr:($dapr == "true")}'
+        fi
         ;;
 
     stop)
         remove_managed_container "$candidate"
-        remove_managed_container "$target_container"
-        remove_managed_container "$previous"
+        stop_and_remove_managed_container "$target_container"
+        stop_and_remove_managed_container "$previous"
         rm -f -- "$meta_file"
         if [[ $ROUTING_MODE == path ]]; then
             rm -f -- "$route_file"

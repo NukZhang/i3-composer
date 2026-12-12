@@ -14,11 +14,17 @@ DAPR_HTTP_PORT=${DAPR_HTTP_PORT:-3500}
 DAPR_GRPC_PORT=${DAPR_GRPC_PORT:-50001}
 DAPR_STATE_STORE=${DAPR_STATE_STORE:-statestore}
 DAPR_LOG_LEVEL=${DAPR_LOG_LEVEL:-warn}
-I3_SPEC_DATA_DIR=${I3_SPEC_DATA_DIR:-/data}
+I3_SPEC_DATA_DIR=${I3_SPEC_DATA_DIR:-${I3_DATA_DIR:-/data}}
+I3_DATA_DIR=${I3_DATA_DIR:-$I3_SPEC_DATA_DIR}
 I3_DATA_EXTERNAL_DSN=${I3_DATA_EXTERNAL_DSN:-}
 I3_DB_NAME=${I3_DB_NAME:-i3_app}
 I3_DB_USER=${I3_DB_USER:-i3}
 I3_DB_PASS=${I3_DB_PASS:-i3pass}
+I3_INIT_SQL_FILE=${I3_INIT_SQL_FILE:-}
+I3_DAPR_COMPONENTS_DIR=${I3_DAPR_COMPONENTS_DIR:-/run/dapr/components}
+I3_MYSQL_RUN_DIR=${I3_MYSQL_RUN_DIR:-/run/mysqld}
+I3_PG_RUN_DIR=${I3_PG_RUN_DIR:-/run/postgresql}
+I3_DAPRD_BIN=${I3_DAPRD_BIN:-/usr/local/bin/daprd}
 
 export PATH="/usr/libexec/postgresql16:${PATH}"
 
@@ -41,7 +47,7 @@ case "$I3_DAPR_ENABLED" in
     *) fail "unsupported I3_DAPR_ENABLED: $I3_DAPR_ENABLED (expected true|false)" ;;
 esac
 
-mkdir -p "$I3_SPEC_DATA_DIR" /run/dapr/components
+mkdir -p "$I3_SPEC_DATA_DIR" "$I3_DAPR_COMPONENTS_DIR"
 
 DB_PID=""
 DAPR_PID=""
@@ -72,7 +78,7 @@ stop_embedded_db() {
     log "stopping embedded $I3_DATA_STORE (pid=$DB_PID)..."
     case "$I3_DATA_STORE" in
         mysql)
-            mariadb-admin --socket=/run/mysqld/mysqld.sock -u root shutdown >/dev/null 2>&1 || kill -TERM "$DB_PID" 2>/dev/null || true
+            mariadb-admin --socket="${I3_MYSQL_RUN_DIR}/mysqld.sock" -u root shutdown >/dev/null 2>&1 || kill -TERM "$DB_PID" 2>/dev/null || true
             wait_pid_exit "$DB_PID" 15
             ;;
         postgres)
@@ -132,8 +138,10 @@ yaml_quote() {
 
 start_mysql() {
     local data_dir="$I3_SPEC_DATA_DIR/mysql"
-    mkdir -p "$data_dir" /run/mysqld
-    chown -R mysql:mysql "$data_dir" /run/mysqld
+    mkdir -p "$data_dir" "$I3_MYSQL_RUN_DIR"
+    if [[ $(id -u) -eq 0 ]]; then
+        chown -R mysql:mysql "$data_dir" "$I3_MYSQL_RUN_DIR"
+    fi
 
     if [[ ! -d "$data_dir/mysql" ]]; then
         log "initializing MariaDB data directory at $data_dir..."
@@ -144,8 +152,8 @@ start_mysql() {
     # 压低单容器内存占用（InnoDB 缓冲池 32M、最大连接 32），适配多交付单元在 SIT 同机并存。
     su-exec mysql mariadbd \
         --datadir="$data_dir" \
-        --socket=/run/mysqld/mysqld.sock \
-        --pid-file=/run/mysqld/mysqld.pid \
+        --socket="${I3_MYSQL_RUN_DIR}/mysqld.sock" \
+        --pid-file="${I3_MYSQL_RUN_DIR}/mysqld.pid" \
         --bind-address=127.0.0.1 \
         --port=3306 \
         --skip-networking=0 \
@@ -162,15 +170,15 @@ start_mysql() {
             cat /tmp/i3-mariadb.log >&2 || true
             fail "mariadbd exited unexpectedly during startup"
         fi
-        if mariadb-admin --socket=/run/mysqld/mysqld.sock ping --silent >/dev/null 2>&1; then
+        if mariadb-admin --socket="${I3_MYSQL_RUN_DIR}/mysqld.sock" ping --silent >/dev/null 2>&1; then
             break
         fi
         sleep 0.5
     done
-    mariadb-admin --socket=/run/mysqld/mysqld.sock ping --silent >/dev/null 2>&1 \
+    mariadb-admin --socket="${I3_MYSQL_RUN_DIR}/mysqld.sock" ping --silent >/dev/null 2>&1 \
         || { cat /tmp/i3-mariadb.log >&2 || true; fail "timed out waiting for MariaDB"; }
 
-    mariadb --socket=/run/mysqld/mysqld.sock -u root <<SQL
+    mariadb --socket="${I3_MYSQL_RUN_DIR}/mysqld.sock" -u root <<SQL
 CREATE DATABASE IF NOT EXISTS \`${I3_DB_NAME}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE USER IF NOT EXISTS '${I3_DB_USER}'@'127.0.0.1' IDENTIFIED BY '${I3_DB_PASS}';
 CREATE USER IF NOT EXISTS '${I3_DB_USER}'@'localhost' IDENTIFIED BY '${I3_DB_PASS}';
@@ -185,8 +193,10 @@ SQL
 
 start_postgres() {
     local data_dir="$I3_SPEC_DATA_DIR/postgres"
-    mkdir -p "$data_dir" /run/postgresql
-    chown -R postgres:postgres "$data_dir" /run/postgresql
+    mkdir -p "$data_dir" "$I3_PG_RUN_DIR"
+    if [[ $(id -u) -eq 0 ]]; then
+        chown -R postgres:postgres "$data_dir" "$I3_PG_RUN_DIR"
+    fi
     chmod 0700 "$data_dir"
 
     if [[ ! -f "$data_dir/PG_VERSION" ]]; then
@@ -199,7 +209,7 @@ start_postgres() {
         -D "$data_dir" \
         -h 127.0.0.1 \
         -p 5432 \
-        -k /run/postgresql \
+        -k "$I3_PG_RUN_DIR" \
         -c shared_buffers=16MB \
         -c max_connections=32 \
         >/tmp/i3-postgres.log 2>&1 &
@@ -219,9 +229,9 @@ start_postgres() {
     su-exec postgres pg_isready -h 127.0.0.1 -p 5432 -U postgres >/dev/null 2>&1 \
         || { cat /tmp/i3-postgres.log >&2 || true; fail "timed out waiting for PostgreSQL"; }
 
-    su-exec postgres psql -h /run/postgresql -U postgres -v ON_ERROR_STOP=1 -c "ALTER USER postgres WITH PASSWORD '${I3_DB_PASS}';" >/dev/null
-    if [[ $(su-exec postgres psql -h /run/postgresql -U postgres -tAc "SELECT 1 FROM pg_database WHERE datname='${I3_DB_NAME}'") != "1" ]]; then
-        su-exec postgres psql -h /run/postgresql -U postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"${I3_DB_NAME}\";" >/dev/null
+    su-exec postgres psql -h "$I3_PG_RUN_DIR" -U postgres -v ON_ERROR_STOP=1 -c "ALTER USER postgres WITH PASSWORD '${I3_DB_PASS}';" >/dev/null
+    if [[ $(su-exec postgres psql -h "$I3_PG_RUN_DIR" -U postgres -tAc "SELECT 1 FROM pg_database WHERE datname='${I3_DB_NAME}'") != "1" ]]; then
+        su-exec postgres psql -h "$I3_PG_RUN_DIR" -U postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"${I3_DB_NAME}\";" >/dev/null
     fi
     log "PostgreSQL ready on 127.0.0.1:5432 (db=${I3_DB_NAME}, user=postgres)"
 }
@@ -229,7 +239,9 @@ start_postgres() {
 start_redis() {
     local data_dir="$I3_SPEC_DATA_DIR/redis"
     mkdir -p "$data_dir"
-    chown -R redis:redis "$data_dir"
+    if [[ $(id -u) -eq 0 ]]; then
+        chown -R redis:redis "$data_dir"
+    fi
 
     su-exec redis redis-server \
         --dir "$data_dir" \
@@ -258,7 +270,7 @@ start_redis() {
 }
 
 render_statestore_component() {
-    local comp_file="/run/dapr/components/statestore.yaml"
+    local comp_file="${I3_DAPR_COMPONENTS_DIR}/statestore.yaml"
     rm -f "$comp_file"
 
     case "$I3_DATA_STORE" in
@@ -338,12 +350,12 @@ EOF
 
 start_daprd() {
     # 业务单元仅需 Dapr State Store HTTP API，不依赖外部 placement/scheduler，保持单容器自闭环。
-    /usr/local/bin/daprd \
+    "$I3_DAPRD_BIN" \
         --app-id "$I3_UNIT_ID" \
         --app-port "$CONTAINER_PORT" \
         --dapr-http-port "$DAPR_HTTP_PORT" \
         --dapr-grpc-port "$DAPR_GRPC_PORT" \
-        --resources-path /run/dapr/components \
+        --resources-path "$I3_DAPR_COMPONENTS_DIR" \
         --placement-host-address "" \
         --scheduler-host-address "" \
         --log-level "$DAPR_LOG_LEVEL" \
@@ -367,11 +379,140 @@ start_daprd() {
     fail "timed out waiting for daprd outbound healthz"
 }
 
+load_preflight_sql() {
+    [[ -n $I3_INIT_SQL_FILE && -f $I3_INIT_SQL_FILE ]] || return 0
+    case "$I3_DATA_STORE" in
+        mysql)
+            log "loading logical preflight snapshot into MariaDB (${I3_DB_NAME}) from ${I3_INIT_SQL_FILE}..."
+            mariadb --socket="${I3_MYSQL_RUN_DIR}/mysqld.sock" -u root "$I3_DB_NAME" < "$I3_INIT_SQL_FILE" \
+                || fail "failed to import preflight SQL snapshot into MariaDB"
+            ;;
+        postgres)
+            log "loading logical preflight snapshot into PostgreSQL (${I3_DB_NAME}) from ${I3_INIT_SQL_FILE}..."
+            su-exec postgres psql -h "$I3_PG_RUN_DIR" -U postgres -d "$I3_DB_NAME" -v ON_ERROR_STOP=1 -f "$I3_INIT_SQL_FILE" >/dev/null \
+                || fail "failed to import preflight SQL snapshot into PostgreSQL"
+            ;;
+    esac
+}
+
+set_default_env() {
+    local var_name=$1 default_val=$2
+    if [[ -z ${!var_name:-} ]]; then
+        export "${var_name}=${default_val}"
+    fi
+}
+
+set_unset_env() {
+    local var_name=$1 default_val=$2
+    if [[ -z ${!var_name+x} ]]; then
+        export "${var_name}=${default_val}"
+    fi
+}
+
+# 向业务进程注入标准持久化路径与 JDBC / Spring Datasource 环境变量：
+# - 若外部已显式设置非空 DM_JDBC_URL，则完全尊重外部覆写值并同步补齐未设置的 SPRING_DATASOURCE_*；
+# - 否则按 I3_DATA_STORE（mysql / postgres / sqlite / none）自动导出对应数据源连接参数，
+#   避免 Java Spring Boot 绕过 /data 落入 /tmp 或内存库导致发版丢数据。
+export_datasource_env() {
+    export I3_DATA_DIR
+    export I3_SPEC_DATA_DIR
+
+    if [[ $I3_DATA_STORE == "none" ]]; then
+        mkdir -p "${I3_SPEC_DATA_DIR}/h2"
+    fi
+
+    if [[ -n ${DM_JDBC_URL:-} ]]; then
+        export DM_JDBC_URL
+        set_default_env SPRING_DATASOURCE_URL "$DM_JDBC_URL"
+        if [[ -n ${DM_DRIVER_CLASS_NAME:-} ]]; then
+            export DM_DRIVER_CLASS_NAME
+            set_default_env SPRING_DATASOURCE_DRIVER_CLASS_NAME "$DM_DRIVER_CLASS_NAME"
+        fi
+        if [[ -n ${DM_USERNAME:-} ]]; then
+            export DM_USERNAME
+            set_default_env SPRING_DATASOURCE_USERNAME "$DM_USERNAME"
+        fi
+        if [[ -n ${DM_PASSWORD+x} ]]; then
+            export DM_PASSWORD
+            set_unset_env SPRING_DATASOURCE_PASSWORD "$DM_PASSWORD"
+        fi
+        return 0
+    fi
+
+    case "$I3_DATA_STORE" in
+        mysql)
+            [[ -z $I3_DATA_EXTERNAL_DSN ]] || return 0
+            local jdbc_url="jdbc:mysql://127.0.0.1:3306/${I3_DB_NAME}?useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true"
+            set_default_env DM_JDBC_URL "$jdbc_url"
+            set_default_env SPRING_DATASOURCE_URL "$DM_JDBC_URL"
+            set_default_env DM_DRIVER_CLASS_NAME "com.mysql.cj.jdbc.Driver"
+            set_default_env SPRING_DATASOURCE_DRIVER_CLASS_NAME "$DM_DRIVER_CLASS_NAME"
+            set_default_env DM_USERNAME "$I3_DB_USER"
+            set_default_env SPRING_DATASOURCE_USERNAME "$DM_USERNAME"
+            set_default_env DM_PASSWORD "$I3_DB_PASS"
+            set_default_env SPRING_DATASOURCE_PASSWORD "$DM_PASSWORD"
+            set_default_env DB_HOST "127.0.0.1"
+            set_default_env DB_PORT "3306"
+            set_default_env DB_NAME "$I3_DB_NAME"
+            set_default_env DB_USER "$I3_DB_USER"
+            set_default_env DB_PASS "$I3_DB_PASS"
+            ;;
+        postgres)
+            [[ -z $I3_DATA_EXTERNAL_DSN ]] || return 0
+            local pg_user="postgres"
+            local jdbc_url="jdbc:postgresql://127.0.0.1:5432/${I3_DB_NAME}"
+            set_default_env DM_JDBC_URL "$jdbc_url"
+            set_default_env SPRING_DATASOURCE_URL "$DM_JDBC_URL"
+            set_default_env DM_DRIVER_CLASS_NAME "org.postgresql.Driver"
+            set_default_env SPRING_DATASOURCE_DRIVER_CLASS_NAME "$DM_DRIVER_CLASS_NAME"
+            set_default_env DM_USERNAME "$pg_user"
+            set_default_env SPRING_DATASOURCE_USERNAME "$DM_USERNAME"
+            set_default_env DM_PASSWORD "$I3_DB_PASS"
+            set_default_env SPRING_DATASOURCE_PASSWORD "$DM_PASSWORD"
+            set_default_env DB_HOST "127.0.0.1"
+            set_default_env DB_PORT "5432"
+            set_default_env DB_NAME "$I3_DB_NAME"
+            set_default_env DB_USER "$pg_user"
+            set_default_env DB_PASS "$I3_DB_PASS"
+            ;;
+        sqlite)
+            local sqlite_path=${I3_DATA_EXTERNAL_DSN:-"${I3_SPEC_DATA_DIR}/sqlite/state.db"}
+            mkdir -p "$(dirname "$sqlite_path")"
+            local jdbc_url="jdbc:sqlite:${sqlite_path}"
+            set_default_env SQLITE_DB_PATH "$sqlite_path"
+            set_default_env DM_JDBC_URL "$jdbc_url"
+            set_default_env SPRING_DATASOURCE_URL "$DM_JDBC_URL"
+            set_default_env DM_DRIVER_CLASS_NAME "org.sqlite.JDBC"
+            set_default_env SPRING_DATASOURCE_DRIVER_CLASS_NAME "$DM_DRIVER_CLASS_NAME"
+            set_unset_env DM_USERNAME ""
+            set_unset_env SPRING_DATASOURCE_USERNAME "$DM_USERNAME"
+            set_unset_env DM_PASSWORD ""
+            set_unset_env SPRING_DATASOURCE_PASSWORD "$DM_PASSWORD"
+            ;;
+        redis)
+            [[ -z $I3_DATA_EXTERNAL_DSN ]] || return 0
+            set_default_env REDIS_HOST "127.0.0.1"
+            set_default_env REDIS_PORT "6379"
+            ;;
+        none)
+            local jdbc_url="jdbc:h2:file:${I3_SPEC_DATA_DIR}/h2/app;MODE=Oracle;DATABASE_TO_UPPER=false;AUTO_SERVER=FALSE"
+            set_default_env DM_JDBC_URL "$jdbc_url"
+            set_default_env SPRING_DATASOURCE_URL "$DM_JDBC_URL"
+            set_default_env DM_DRIVER_CLASS_NAME "org.h2.Driver"
+            set_default_env SPRING_DATASOURCE_DRIVER_CLASS_NAME "$DM_DRIVER_CLASS_NAME"
+            set_default_env DM_USERNAME "sa"
+            set_default_env SPRING_DATASOURCE_USERNAME "$DM_USERNAME"
+            set_unset_env DM_PASSWORD ""
+            set_unset_env SPRING_DATASOURCE_PASSWORD "$DM_PASSWORD"
+            ;;
+    esac
+}
+
 if [[ $I3_DATA_STORE != "none" ]]; then
     if [[ -z $I3_DATA_EXTERNAL_DSN ]]; then
         case "$I3_DATA_STORE" in
-            mysql)    start_mysql ;;
-            postgres) start_postgres ;;
+            mysql)    start_mysql; load_preflight_sql ;;
+            postgres) start_postgres; load_preflight_sql ;;
             redis)    start_redis ;;
             sqlite)   mkdir -p "$I3_SPEC_DATA_DIR/sqlite" ;;
         esac
@@ -384,6 +525,8 @@ if [[ $I3_DATA_STORE != "none" ]]; then
         start_daprd
     fi
 fi
+
+export_datasource_env
 
 export I3_DATA_STORE
 export I3_DAPR_ENABLED

@@ -55,6 +55,7 @@ ENV TZ=Asia/Shanghai \
     PATH="/usr/libexec/postgresql16:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
     I3_DATA_STORE=mysql \
     I3_DAPR_ENABLED=true \
+    I3_DATA_DIR=/data \
     I3_SPEC_DATA_DIR=/data \
     DAPR_HTTP_PORT=3500 \
     DAPR_HTTP_ENDPOINT=http://127.0.0.1:3500 \

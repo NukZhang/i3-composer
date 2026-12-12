@@ -23,12 +23,17 @@ version_pattern='^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
 
 data="$STATE_DIR/data"
 previous_data="$STATE_DIR/previous-data"
+backups_dir="$STATE_DIR/backups"
 pending="$STATE_DIR/switch-pending"
 accepted="$STATE_DIR/switch-accepted"
 released="$STATE_DIR/accepted-releases"
 previous="$NAME-previous"
 candidate="$NAME-candidate"
 local_url="http://127.0.0.1:$PUBLISH_PORT"
+STOP_TIMEOUT=${STOP_TIMEOUT:-30}
+BACKUP_KEEP=${BACKUP_KEEP:-5}
+[[ $STOP_TIMEOUT =~ ^[1-9][0-9]{0,3}$ ]] || fail "invalid STOP_TIMEOUT: $STOP_TIMEOUT"
+[[ $BACKUP_KEEP =~ ^[1-9][0-9]{0,2}$ ]] || fail "invalid BACKUP_KEEP: $BACKUP_KEEP"
 unit_label=com.i3.sit.unit
 release_label=com.i3.sit.release
 version_label=com.i3.sit.version
@@ -82,6 +87,56 @@ health() {
     return 1
 }
 
+prune_data_snapshots() {
+    [[ -d $backups_dir ]] || return 0
+    local files=() f
+    while IFS= read -r f; do
+        [[ -n $f ]] && files+=("$f")
+    done < <(find "$backups_dir" -maxdepth 1 -type f -name '*.tar.gz' -print | LC_ALL=C sort)
+    local total=${#files[@]}
+    if (( total > BACKUP_KEEP )); then
+        local drop=$((total - BACKUP_KEEP)) i
+        for ((i = 0; i < drop; i++)); do
+            rm -f -- "${files[i]}"
+        done
+    fi
+}
+
+create_data_snapshot() {
+    local tag_version=${1:-unknown} tag_sha=${2:-none}
+    install -d -m 0700 "$backups_dir"
+    local safe_ver safe_sha ts base archive seq sfx
+    safe_ver=$(printf '%s' "$tag_version" | tr -c 'A-Za-z0-9._-' '_')
+    safe_ver=${safe_ver%_}
+    [[ -n $safe_ver ]] || safe_ver="unknown"
+    safe_sha=$(printf '%s' "${tag_sha:0:12}" | tr -c 'A-Za-z0-9' '_')
+    safe_sha=${safe_sha%_}
+    [[ -n $safe_sha ]] || safe_sha="none"
+    ts=$(date '+%Y%m%d%H%M%S')
+    base="${ts}-${safe_ver}-${safe_sha}"
+    archive="$backups_dir/${base}.tar.gz"
+    if [[ -e $archive ]] || compgen -G "$backups_dir/${ts}-*.tar.gz" >/dev/null 2>&1 || compgen -G "$backups_dir/${ts}.*-*.tar.gz" >/dev/null 2>&1; then
+        local max_seq=0 existing base_name existing_seq
+        for existing in "$backups_dir/${ts}."*-*.tar.gz; do
+            [[ -e $existing ]] || continue
+            base_name=$(basename -- "$existing")
+            existing_seq=${base_name#"${ts}."}
+            existing_seq=${existing_seq%%-*}
+            if [[ $existing_seq =~ ^[0-9]+$ ]] && (( 10#$existing_seq > max_seq )); then
+                max_seq=$((10#$existing_seq))
+            fi
+        done
+        seq=$((max_seq + 1))
+        printf -v sfx '%03d' "$seq"
+        archive="$backups_dir/${ts}.${sfx}-${safe_ver}-${safe_sha}.tar.gz"
+    fi
+    local tmp_archive="$work/snapshot.tar.gz"
+    tar -czf "$tmp_archive" -C "$data" .
+    chmod 0600 "$tmp_archive"
+    mv -f -- "$tmp_archive" "$archive"
+    prune_data_snapshots
+}
+
 finish_switch() {
     [[ -f $accepted ]] || return 0
     local finished_sha
@@ -89,6 +144,7 @@ finish_switch() {
     [[ $finished_sha =~ $sha_pattern ]] || return 1
     touch -- "$released/$finished_sha" || return 1
     remove_owned_container "$previous" || return 1
+    # 清理本次切换的临时回退副本；压缩归档的历史快照仍滚动留存在 $backups_dir（默认最新 5 份）。
     rm -rf -- "$previous_data" || return 1
     rm -- "$accepted"
 }
@@ -226,7 +282,7 @@ run_container() {
     docker container run --detach --name "$1" --publish "$2:8080/tcp" --restart "$3" \
         --platform linux/amd64 --pull never --user 65532:65532 --read-only --cap-drop ALL \
         --security-opt no-new-privileges --pids-limit 128 \
-        --mount "type=bind,src=$4,dst=/data" --env ADDR=0.0.0.0:8080 --env I3_SPEC_DATA_DIR=/data \
+        --mount "type=bind,src=$4,dst=/data" --env ADDR=0.0.0.0:8080 --env I3_DATA_DIR=/data --env I3_SPEC_DATA_DIR=/data \
         --env "COMMIT=$version" --label "$unit_label=$UNIT" --label "$version_label=$version" \
         --label "$release_label=$release_sha" --label "$attempt_label=$attempt" "$image" >/dev/null
 }
@@ -244,14 +300,21 @@ remove_owned_container "$candidate" || fail 'could not remove the SIT preflight 
 
 printf '%s\n' "$attempt" > "$work/switch-pending"
 mv -- "$work/switch-pending" "$pending"
+old_version=''
+old_sha=''
 if [[ -n $active ]]; then
+    old_version=$(container_label "$active" "$version_label" || true)
+    old_sha=$(container_label "$active" "$release_label" || true)
     docker container rename "$active" "$previous" >/dev/null
-    docker container stop "$previous" >/dev/null
+    docker container stop --time "$STOP_TIMEOUT" "$previous" >/dev/null
 fi
 install -d -m 0700 -o 65532 -g 65532 "$data"
-# 固定端口切换前在无写进程时保存数据。新容器启动或探活失败时恢复该副本。
+# 固定端口切换前在无写进程时保存数据：既保留本次失败恢复的临时副本，又归档至滚动 5 代历史快照。
 cp -a -- "$data" "$work/data-backup"
 mv -- "$work/data-backup" "$previous_data"
+if [[ -n $active ]]; then
+    create_data_snapshot "$old_version" "$old_sha"
+fi
 run_container "$NAME" "$BIND_IP:$PUBLISH_PORT" unless-stopped "$data"
 health "$local_url" "$version" || fail 'fixed-port health check failed'
 result=$(emit_result "$image")

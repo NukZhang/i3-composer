@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 
@@ -50,6 +51,7 @@ def mock_docker(args, state):
         labels = dict(args[i + 1].split("=", 1) for i, arg in enumerate(args) if arg == "--label")
         containers[name] = {
             "image": args[-1], "version": env["COMMIT"], "data": mount, "running": True,
+            "env": env,
             "labels": {**images[args[-1]], **labels},
         }
         # 模拟首启初始化，已有业务文件由服务重放。
@@ -76,6 +78,8 @@ def mock_docker(args, state):
     elif (kind, command) == ("container", "start"):
         containers[args[-1]]["running"] = True
     elif (kind, command) == ("container", "stop"):
+        stop_time = value("--time") if "--time" in args else None
+        state.setdefault("stops", []).append({"name": args[-1], "time": stop_time})
         containers[args[-1]]["running"] = False
     elif (kind, command) == ("container", "rm"):
         del containers[args[-1]]
@@ -226,6 +230,34 @@ class ReceiveTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr.decode())
         self.assertTrue(self.containers()[ACTIVE]["running"])
         self.assertEqual(self.containers()[ACTIVE]["image"], first["imageDigest"])
+
+    def test_graceful_stop_timeout_30s_data_dir_and_rolling_five_backups(self):
+        # 连续发布 7 个版本，验证优雅停机 --time 30、I3_DATA_DIR=/data 以及滚动保留最新 5 代快照。
+        for idx in range(1, 8):
+            sha = f"{idx:040x}"
+            if idx > 1:
+                self.data.write_text(f'{{"ver":{idx - 1}}}')
+            self.release(sha, f"1.0.{idx}")
+
+        state = json.loads(self.state.read_text())
+        self.assertEqual(state["containers"][ACTIVE]["env"]["I3_DATA_DIR"], "/data")
+        self.assertEqual(state["containers"][ACTIVE]["env"]["I3_SPEC_DATA_DIR"], "/data")
+        self.assertTrue(state["stops"])
+        self.assertTrue(all(s["time"] == "30" for s in state["stops"]), state["stops"])
+
+        backups_dir = self.root / "target" / "backups"
+        archives = sorted(backups_dir.glob("*.tar.gz"))
+        self.assertEqual(len(archives), 5, [a.name for a in archives])
+        contents = []
+        for arch in archives:
+            with tarfile.open(arch, "r:gz") as tf:
+                member = tf.extractfile("./master-data.json") or tf.extractfile("master-data.json")
+                self.assertIsNotNone(member)
+                contents.append(member.read().decode("utf-8"))
+        self.assertEqual(
+            contents,
+            ['{"ver":2}', '{"ver":3}', '{"ver":4}', '{"ver":5}', '{"ver":6}'],
+        )
 
 
 if __name__ == "__main__":

@@ -7,12 +7,14 @@ import json
 import os
 import stat
 import subprocess
+import tarfile
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent / "receive-app.sh"
+ENTRYPOINT_SCRIPT = Path(__file__).resolve().parent / "entrypoint-dapr.sh"
 
 
 def write_executable(path: Path, content: str) -> None:
@@ -44,6 +46,9 @@ class ReceiveAppTests(unittest.TestCase):
                     "containers": {},
                     "runs": [],
                     "stops": [],
+                    "rms": [],
+                    "execs": [],
+                    "events": [],
                 }
             ),
             encoding="utf-8",
@@ -91,6 +96,16 @@ if args[:2] == ["network", "create"]:
     sys.exit(0)
 
 if args[0] == "exec":
+    db["execs"].append(args[1:])
+    save()
+    cmd_str = " ".join(args[1:])
+    if "mariadb-dump" in cmd_str or "pg_dump" in cmd_str:
+        if os.environ.get("MOCK_DUMP_FAIL") == "1":
+            sys.stderr.write("mock dump failed\\n")
+            sys.exit(1)
+        sql = os.environ.get("MOCK_DUMP_SQL", "")
+        if sql:
+            sys.stdout.write(sql)
     sys.exit(0)
 
 if args[:2] == ["image", "inspect"]:
@@ -220,6 +235,15 @@ if args[:2] == ["container", "inspect"]:
 
 if args[:2] == ["container", "rm"]:
     cname = args[-1]
+    force = "--force" in args
+    c = db["containers"].get(cname)
+    was_running = bool(c and c.get("running"))
+    db["rms"].append({{"name": cname, "force": force, "was_running": was_running}})
+    db["events"].append({{"op": "rm", "name": cname, "force": force}})
+    if not force and os.environ.get("MOCK_FAIL_NONFORCE_RM") == "1":
+        save()
+        sys.stderr.write("mock container still running\\n")
+        sys.exit(1)
     db["containers"].pop(cname, None)
     save()
     sys.exit(0)
@@ -230,6 +254,7 @@ if args[:2] == ["container", "stop"]:
     if "--time" in args:
         stop_time = args[args.index("--time") + 1]
     db["stops"].append({{"name": cname, "time": stop_time}})
+    db["events"].append({{"op": "stop", "name": cname, "time": stop_time}})
     if cname in db["containers"]:
         db["containers"][cname]["running"] = False
     save()
@@ -318,12 +343,24 @@ sys.stdout.write("200")
         conf.write_text("\n".join(lines) + "\n", encoding="utf-8")
         return conf
 
-    def run_receiver(self, conf: Path, header: dict, payload: bytes = b""):
+    def run_receiver(
+        self,
+        conf: Path,
+        header: dict,
+        payload: bytes = b"",
+        extra_args: list[str] | None = None,
+        extra_env: dict[str, str] | None = None,
+    ):
         env = os.environ.copy()
         env["PATH"] = f"{self.bin_dir}:{env['PATH']}"
+        if extra_env:
+            env.update(extra_env)
         data = (json.dumps(header) + "\n").encode("utf-8") + payload
+        cmd = ["bash", str(SCRIPT), str(conf)]
+        if extra_args:
+            cmd.extend(extra_args)
         return subprocess.run(
-            ["bash", str(SCRIPT), str(conf)],
+            cmd,
             input=data,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -566,7 +603,7 @@ sys.stdout.write("200")
         self.assertEqual(len(cand_runs), 1)
         self.assertEqual(cand_runs[0]["data_files"], [])
 
-        # 发布 v2 验证先以 --time 15 优雅停旧容器，再切换新容器。
+        # 发布 v2 验证先以 --time 35 优雅停旧容器，再切换新容器并导出 I3_DATA_DIR=/data。
         go_v2 = b"\x7fELFgo-db-v2"
         dig2 = "sha256:" + hashlib.sha256(go_v2).hexdigest()
         r2 = self.run_receiver(
@@ -576,7 +613,9 @@ sys.stdout.write("200")
         )
         self.assertEqual(r2.returncode, 0, r2.stderr.decode())
         db2 = json.loads(self.mock_db.read_text())
-        self.assertTrue(any(s["name"] == "i3-sit-pbc-db" and s["time"] == "15" for s in db2["stops"]))
+        self.assertTrue(any(s["name"] == "i3-sit-pbc-db" and s["time"] == "35" for s in db2["stops"]))
+        self.assertEqual(db2["containers"]["i3-sit-pbc-db"]["env"]["I3_DATA_DIR"], "/data")
+        self.assertEqual(db2["containers"]["i3-sit-pbc-db"]["env"]["I3_SPEC_DATA_DIR"], "/data")
 
     def test_explicit_none_datastore_fallback_to_scratch_and_jre(self) -> None:
         self.seed_runtime_dapr_image()
@@ -671,6 +710,561 @@ sys.stdout.write("200")
             )
             self.assertNotEqual(r.returncode, 0)
             self.assertIn(expected_err, r.stderr.decode())
+
+    def test_stop_action_graceful_stop_before_rm_and_force_fallback(self) -> None:
+        self.seed_runtime_dapr_image()
+        conf = self.write_conf("path")
+
+        go_v1 = b"\x7fELFgo-stop-v1"
+        dig1 = "sha256:" + hashlib.sha256(go_v1).hexdigest()
+        r1 = self.run_receiver(
+            conf,
+            {"action": "deploy", "unit": "pbc-stop", "commit": "1.0.1", "digest": dig1, "kind": "go", "dataStore": "mysql"},
+            go_v1,
+        )
+        self.assertEqual(r1.returncode, 0, r1.stderr.decode())
+
+        # 正常 stop：必须先 docker container stop --time 35，再常规 rm（不带 --force）。
+        st = self.run_receiver(conf, {"action": "stop", "unit": "pbc-stop"})
+        self.assertEqual(st.returncode, 0, st.stderr.decode())
+        db = json.loads(self.mock_db.read_text())
+        target_events = [e for e in db["events"] if e["name"] == "i3-sit-pbc-stop"]
+        self.assertEqual(len(target_events), 2, target_events)
+        self.assertEqual(target_events[0], {"op": "stop", "name": "i3-sit-pbc-stop", "time": "35"})
+        self.assertEqual(target_events[1], {"op": "rm", "name": "i3-sit-pbc-stop", "force": False})
+
+        # 模拟 stop 超时后常规 rm 失败，验证先尝试 stop --time 35 + 非强删，再回退 --force 清理。
+        r2 = self.run_receiver(
+            conf,
+            {"action": "deploy", "unit": "pbc-stop", "commit": "1.0.2", "digest": dig1, "kind": "go", "dataStore": "mysql"},
+            go_v1,
+        )
+        self.assertEqual(r2.returncode, 0, r2.stderr.decode())
+        st2 = self.run_receiver(conf, {"action": "stop", "unit": "pbc-stop"}, extra_env={"MOCK_FAIL_NONFORCE_RM": "1"})
+        self.assertEqual(st2.returncode, 0, st2.stderr.decode())
+        db2 = json.loads(self.mock_db.read_text())
+        recent = [e for e in db2["events"] if e["name"] == "i3-sit-pbc-stop"][-3:]
+        self.assertEqual(recent[0], {"op": "stop", "name": "i3-sit-pbc-stop", "time": "35"})
+        self.assertEqual(recent[1], {"op": "rm", "name": "i3-sit-pbc-stop", "force": False})
+        self.assertEqual(recent[2], {"op": "rm", "name": "i3-sit-pbc-stop", "force": True})
+        self.assertNotIn("i3-sit-pbc-stop", db2["containers"])
+
+    def _run_entrypoint_and_capture_env(
+        self,
+        data_store: str,
+        extra_env: dict[str, str] | None = None,
+    ) -> tuple[dict[str, str], Path, Path]:
+        ep_tmp = Path(tempfile.mkdtemp(prefix=f"i3-ep-{data_store}-", dir=self.tmp))
+        ep_bin = ep_tmp / "bin"
+        ep_bin.mkdir()
+        data_dir = ep_tmp / "data"
+        sql_log = ep_tmp / "sql.log"
+
+        write_executable(ep_bin / "su-exec", '#!/usr/bin/env bash\nshift\nexec "$@"\n')
+        write_executable(
+            ep_bin / "mariadb-install-db",
+            '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in --datadir=*) mkdir -p "${a#--datadir=}/mysql" ;; esac; done\n',
+        )
+        write_executable(ep_bin / "mariadbd", '#!/usr/bin/env bash\nsleep 30\n')
+        write_executable(ep_bin / "mariadb-admin", '#!/usr/bin/env bash\nexit 0\n')
+        write_executable(
+            ep_bin / "mariadb",
+            f'#!/usr/bin/env bash\nprintf "MARIADB %s\\n" "$*" >> "{sql_log}"\ncat >> "{sql_log}"\n',
+        )
+        write_executable(
+            ep_bin / "initdb",
+            '#!/usr/bin/env bash\nwhile [[ $# -gt 0 ]]; do if [[ $1 == -D ]]; then touch "$2/PG_VERSION"; shift 2; else shift; fi; done\n',
+        )
+        write_executable(ep_bin / "postgres", '#!/usr/bin/env bash\nsleep 30\n')
+        write_executable(ep_bin / "pg_isready", '#!/usr/bin/env bash\nexit 0\n')
+        write_executable(ep_bin / "pg_ctl", '#!/usr/bin/env bash\nexit 0\n')
+        write_executable(
+            ep_bin / "psql",
+            f'#!/usr/bin/env bash\nprintf "PSQL %s\\n" "$*" >> "{sql_log}"\n'
+            'for a in "$@"; do if [[ $a == *"pg_database"* ]]; then echo "1"; fi; done\n',
+        )
+
+        env = os.environ.copy()
+        for k in (
+            "DM_JDBC_URL",
+            "SPRING_DATASOURCE_URL",
+            "DM_DRIVER_CLASS_NAME",
+            "SPRING_DATASOURCE_DRIVER_CLASS_NAME",
+            "DM_USERNAME",
+            "SPRING_DATASOURCE_USERNAME",
+            "DM_PASSWORD",
+            "SPRING_DATASOURCE_PASSWORD",
+            "DB_HOST",
+            "DB_PORT",
+            "DB_NAME",
+            "DB_USER",
+            "DB_PASS",
+            "SQLITE_DB_PATH",
+            "I3_DATA_DIR",
+            "I3_SPEC_DATA_DIR",
+            "I3_INIT_SQL_FILE",
+        ):
+            env.pop(k, None)
+        env.update(
+            {
+                "PATH": f"{ep_bin}:{env['PATH']}",
+                "I3_DATA_STORE": data_store,
+                "I3_DAPR_ENABLED": "false",
+                "I3_SPEC_DATA_DIR": str(data_dir),
+                "I3_DAPR_COMPONENTS_DIR": str(ep_tmp / "components"),
+                "I3_MYSQL_RUN_DIR": str(ep_tmp / "mysqld"),
+                "I3_PG_RUN_DIR": str(ep_tmp / "postgresql"),
+                "I3_DB_NAME": "i3_unit_db",
+                "I3_DB_USER": "i3user",
+                "I3_DB_PASS": "s3cret",
+            }
+        )
+        if extra_env:
+            env.update(extra_env)
+
+        proc = subprocess.run(
+            [
+                "bash",
+                str(ENTRYPOINT_SCRIPT),
+                "python3",
+                "-c",
+                "import json, os; print(json.dumps(dict(os.environ)))",
+            ],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode())
+        captured = json.loads(proc.stdout.decode().strip().splitlines()[-1])
+        return captured, data_dir, sql_log
+
+    def test_entrypoint_jdbc_exports_for_all_engines_and_override(self) -> None:
+        # 1. mysql + preflight SQL 导入
+        init_sql = self.tmp / "mysql-init.sql"
+        init_sql.write_text("CREATE TABLE t_demo (id INT);\n", encoding="utf-8")
+        mysql_env, _, mysql_log = self._run_entrypoint_and_capture_env(
+            "mysql", extra_env={"I3_INIT_SQL_FILE": str(init_sql)}
+        )
+        expected_mysql_url = (
+            "jdbc:mysql://127.0.0.1:3306/i3_unit_db"
+            "?useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true"
+        )
+        self.assertEqual(mysql_env["I3_DATA_DIR"], mysql_env["I3_SPEC_DATA_DIR"])
+        self.assertEqual(mysql_env["DM_JDBC_URL"], expected_mysql_url)
+        self.assertEqual(mysql_env["SPRING_DATASOURCE_URL"], expected_mysql_url)
+        self.assertEqual(mysql_env["DM_DRIVER_CLASS_NAME"], "com.mysql.cj.jdbc.Driver")
+        self.assertEqual(mysql_env["SPRING_DATASOURCE_DRIVER_CLASS_NAME"], "com.mysql.cj.jdbc.Driver")
+        self.assertEqual(mysql_env["DM_USERNAME"], "i3user")
+        self.assertEqual(mysql_env["SPRING_DATASOURCE_USERNAME"], "i3user")
+        self.assertEqual(mysql_env["DM_PASSWORD"], "s3cret")
+        self.assertEqual(mysql_env["SPRING_DATASOURCE_PASSWORD"], "s3cret")
+        self.assertEqual(mysql_env["DB_HOST"], "127.0.0.1")
+        self.assertEqual(mysql_env["DB_PORT"], "3306")
+        self.assertEqual(mysql_env["DB_NAME"], "i3_unit_db")
+        self.assertEqual(mysql_env["DB_USER"], "i3user")
+        self.assertEqual(mysql_env["DB_PASS"], "s3cret")
+        self.assertIn("CREATE TABLE t_demo", mysql_log.read_text(encoding="utf-8"))
+
+        # 2. postgres + preflight SQL 导入
+        pg_init_sql = self.tmp / "pg-init.sql"
+        pg_init_sql.write_text("CREATE TABLE t_pg (id INT);\n", encoding="utf-8")
+        pg_env, _, pg_log = self._run_entrypoint_and_capture_env(
+            "postgres", extra_env={"I3_INIT_SQL_FILE": str(pg_init_sql)}
+        )
+        self.assertEqual(pg_env["DM_JDBC_URL"], "jdbc:postgresql://127.0.0.1:5432/i3_unit_db")
+        self.assertEqual(pg_env["SPRING_DATASOURCE_URL"], "jdbc:postgresql://127.0.0.1:5432/i3_unit_db")
+        self.assertEqual(pg_env["DM_DRIVER_CLASS_NAME"], "org.postgresql.Driver")
+        self.assertEqual(pg_env["SPRING_DATASOURCE_DRIVER_CLASS_NAME"], "org.postgresql.Driver")
+        self.assertEqual(pg_env["DM_USERNAME"], "postgres")
+        self.assertEqual(pg_env["SPRING_DATASOURCE_USERNAME"], "postgres")
+        self.assertEqual(pg_env["DM_PASSWORD"], "s3cret")
+        self.assertEqual(pg_env["SPRING_DATASOURCE_PASSWORD"], "s3cret")
+        self.assertEqual(pg_env["DB_HOST"], "127.0.0.1")
+        self.assertEqual(pg_env["DB_PORT"], "5432")
+        self.assertEqual(pg_env["DB_NAME"], "i3_unit_db")
+        self.assertEqual(pg_env["DB_USER"], "postgres")
+        self.assertEqual(pg_env["DB_PASS"], "s3cret")
+        self.assertIn(f"-f {pg_init_sql}", pg_log.read_text(encoding="utf-8"))
+
+        # 3. sqlite
+        sqlite_env, sqlite_dir, _ = self._run_entrypoint_and_capture_env("sqlite")
+        expected_sqlite = f"{sqlite_dir}/sqlite/state.db"
+        self.assertEqual(sqlite_env["SQLITE_DB_PATH"], expected_sqlite)
+        self.assertEqual(sqlite_env["DM_JDBC_URL"], f"jdbc:sqlite:{expected_sqlite}")
+        self.assertEqual(sqlite_env["SPRING_DATASOURCE_URL"], f"jdbc:sqlite:{expected_sqlite}")
+        self.assertEqual(sqlite_env["DM_DRIVER_CLASS_NAME"], "org.sqlite.JDBC")
+        self.assertTrue((sqlite_dir / "sqlite").is_dir())
+
+        # 4. none -> 持久化 H2 到 /data/h2/app 并确保目录存在
+        none_env, none_dir, _ = self._run_entrypoint_and_capture_env("none")
+        expected_h2 = f"jdbc:h2:file:{none_dir}/h2/app;MODE=Oracle;DATABASE_TO_UPPER=false;AUTO_SERVER=FALSE"
+        self.assertEqual(none_env["DM_JDBC_URL"], expected_h2)
+        self.assertEqual(none_env["SPRING_DATASOURCE_URL"], expected_h2)
+        self.assertEqual(none_env["DM_DRIVER_CLASS_NAME"], "org.h2.Driver")
+        self.assertEqual(none_env["SPRING_DATASOURCE_DRIVER_CLASS_NAME"], "org.h2.Driver")
+        self.assertEqual(none_env["DM_USERNAME"], "sa")
+        self.assertEqual(none_env["SPRING_DATASOURCE_USERNAME"], "sa")
+        self.assertTrue((none_dir / "h2").is_dir())
+
+        # 5. 外部显式 DM_JDBC_URL 覆写必须被尊重
+        custom_url = "jdbc:dm://10.0.0.88:5236/PROD_DB"
+        override_env, _, _ = self._run_entrypoint_and_capture_env(
+            "mysql",
+            extra_env={
+                "DM_JDBC_URL": custom_url,
+                "DM_DRIVER_CLASS_NAME": "dm.jdbc.driver.DmDriver",
+                "DM_USERNAME": "SYSDBA",
+                "DM_PASSWORD": "dm-password",
+            },
+        )
+        self.assertEqual(override_env["DM_JDBC_URL"], custom_url)
+        self.assertEqual(override_env["SPRING_DATASOURCE_URL"], custom_url)
+        self.assertEqual(override_env["DM_DRIVER_CLASS_NAME"], "dm.jdbc.driver.DmDriver")
+        self.assertEqual(override_env["SPRING_DATASOURCE_DRIVER_CLASS_NAME"], "dm.jdbc.driver.DmDriver")
+        self.assertEqual(override_env["DM_USERNAME"], "SYSDBA")
+        self.assertEqual(override_env["SPRING_DATASOURCE_USERNAME"], "SYSDBA")
+
+        # 6. receive-app.sh 对纯 JRE / dataStore=none 也会注入持久化 H2 JDBC 环境变量并创建 /data/h2
+        conf = self.write_conf("path")
+        jar = b"PK\x03\x04legacy-jre-jar"
+        r_jar = self.run_receiver(
+            conf,
+            {
+                "action": "deploy",
+                "unit": "pbc-legacy-jar",
+                "commit": "1.0.1",
+                "digest": "sha256:" + hashlib.sha256(jar).hexdigest(),
+                "kind": "jar",
+                "dataStore": "none",
+                "dapr": False,
+            },
+            jar,
+        )
+        self.assertEqual(r_jar.returncode, 0, r_jar.stderr.decode())
+        db = json.loads(self.mock_db.read_text())
+        c_env = db["containers"]["i3-sit-pbc-legacy-jar"]["env"]
+        self.assertEqual(c_env["I3_DATA_DIR"], "/data")
+        self.assertEqual(c_env["I3_SPEC_DATA_DIR"], "/data")
+        self.assertEqual(
+            c_env["DM_JDBC_URL"],
+            "jdbc:h2:file:/data/h2/app;MODE=Oracle;DATABASE_TO_UPPER=false;AUTO_SERVER=FALSE",
+        )
+        self.assertEqual(c_env["SPRING_DATASOURCE_URL"], c_env["DM_JDBC_URL"])
+        self.assertTrue((self.state_dir / "units" / "pbc-legacy-jar" / "data" / "h2").is_dir())
+
+    def _read_tar_member(self, archive: Path, member: str) -> str:
+        with tarfile.open(archive, "r:gz") as tf:
+            for name in (member, f"./{member}"):
+                try:
+                    f = tf.extractfile(name)
+                    if f is not None:
+                        return f.read().decode("utf-8")
+                except KeyError:
+                    continue
+        raise AssertionError(f"member {member} not found in {archive}")
+
+    def test_rolling_five_generation_snapshots_and_rollback_restore(self) -> None:
+        self.seed_runtime_dapr_image()
+        conf = self.write_conf("path")
+        unit_root = self.state_dir / "units" / "pbc-snap"
+        data_file = unit_root / "data" / "app.txt"
+        backups_dir = unit_root / "backups"
+
+        # 连续发布 7 个版本，每次更新数据文件，验证停旧容器后滚动归档保留最新 5 代且发版成功不销毁。
+        images: dict[int, str] = {}
+        for ver in range(1, 8):
+            if ver > 1:
+                data_file.write_text(f"data-v{ver - 1}", encoding="utf-8")
+            payload = f"\x7fELFgo-snap-v{ver}".encode("utf-8")
+            dig = "sha256:" + hashlib.sha256(payload).hexdigest()
+            r = self.run_receiver(
+                conf,
+                {
+                    "action": "deploy",
+                    "unit": "pbc-snap",
+                    "commit": f"1.0.{ver}",
+                    "digest": dig,
+                    "kind": "go",
+                    "dataStore": "none",
+                    "dapr": False,
+                },
+                payload,
+            )
+            self.assertEqual(r.returncode, 0, r.stderr.decode())
+            images[ver] = json.loads(r.stdout.decode().strip())["imageDigest"]
+
+        self.assertFalse((unit_root / "previous-data").exists())
+        archives = sorted(backups_dir.glob("*.tar.gz"))
+        self.assertEqual(len(archives), 5, [a.name for a in archives])
+        # 6 次替换产生 6 份快照，最旧的 v1 快照应被轮转清理，仅留 v2..v6。
+        contents = [self._read_tar_member(a, "app.txt") for a in archives]
+        self.assertEqual(contents, ["data-v2", "data-v3", "data-v4", "data-v5", "data-v6"])
+        self.assertIn("-1.0.6-", archives[-1].name)
+
+        # 默认 rollback 保留当前数据前滚。
+        data_file.write_text("data-v7-live", encoding="utf-8")
+        rb_default = self.run_receiver(
+            conf,
+            {"action": "rollback", "unit": "pbc-snap", "commit": "1.0.2", "imageDigest": images[2]},
+        )
+        self.assertEqual(rb_default.returncode, 0, rb_default.stderr.decode())
+        self.assertEqual(data_file.read_text(encoding="utf-8"), "data-v7-live")
+
+        # 显式 --restore-snapshot <file> 恢复到指定历史快照（v3），并先将当前目录安全归档备份。
+        v3_archive = next(a for a in sorted(backups_dir.glob("*.tar.gz")) if "-1.0.3-" in a.name)
+        rb_specific = self.run_receiver(
+            conf,
+            {"action": "rollback", "unit": "pbc-snap", "commit": "1.0.3", "imageDigest": images[3]},
+            extra_args=["--restore-snapshot", v3_archive.name],
+        )
+        self.assertEqual(rb_specific.returncode, 0, rb_specific.stderr.decode())
+        rb_specific_json = json.loads(rb_specific.stdout.decode().strip())
+        self.assertEqual(rb_specific_json["restoredSnapshot"], v3_archive.name)
+        self.assertEqual(data_file.read_text(encoding="utf-8"), "data-v3")
+        pre_restore_archives = [a for a in sorted(backups_dir.glob("*.tar.gz")) if "pre-restore-" in a.name]
+        self.assertTrue(pre_restore_archives, "expected pre-restore safety snapshot")
+        self.assertEqual(self._read_tar_member(pre_restore_archives[-1], "app.txt"), "data-v7-live")
+
+        # 通过环境变量 I3_ROLLBACK_RESTORE_DATA=true 恢复到最新快照（即刚保留的 pre-restore data-v7-live）。
+        data_file.write_text("mutated-after-v3", encoding="utf-8")
+        rb_env = self.run_receiver(
+            conf,
+            {"action": "rollback", "unit": "pbc-snap", "commit": "1.0.7", "imageDigest": images[7]},
+            extra_env={"I3_ROLLBACK_RESTORE_DATA": "true"},
+        )
+        self.assertEqual(rb_env.returncode, 0, rb_env.stderr.decode())
+        self.assertEqual(data_file.read_text(encoding="utf-8"), "data-v7-live")
+
+        # 拒绝路径穿越快照参数。
+        rb_bad = self.run_receiver(
+            conf,
+            {"action": "rollback", "unit": "pbc-snap", "commit": "1.0.1", "imageDigest": images[1]},
+            extra_args=["--restore-snapshot", "../escape.tar.gz"],
+        )
+        self.assertNotEqual(rb_bad.returncode, 0)
+        self.assertIn("invalid snapshot", rb_bad.stderr.decode())
+
+    def test_datastore_cross_engine_switch_guard_and_explicit_override(self) -> None:
+        self.seed_runtime_dapr_image()
+        conf = self.write_conf("path")
+        unit_root = self.state_dir / "units" / "pbc-switch"
+
+        go_v1 = b"\x7fELFgo-switch-v1"
+        r1 = self.run_receiver(
+            conf,
+            {
+                "action": "deploy",
+                "unit": "pbc-switch",
+                "commit": "1.0.1",
+                "digest": "sha256:" + hashlib.sha256(go_v1).hexdigest(),
+                "kind": "go",
+                "dataStore": "mysql",
+            },
+            go_v1,
+        )
+        self.assertEqual(r1.returncode, 0, r1.stderr.decode())
+
+        # 写入旧引擎数据目录，验证未确认时跨引擎切换被拦截。
+        mysql_dir = unit_root / "data" / "mysql"
+        mysql_dir.mkdir(parents=True, exist_ok=True)
+        (mysql_dir / "ibdata1").write_bytes(b"real-mysql-data")
+
+        go_v2 = b"\x7fELFgo-switch-v2"
+        dig2 = "sha256:" + hashlib.sha256(go_v2).hexdigest()
+        r_blocked = self.run_receiver(
+            conf,
+            {"action": "deploy", "unit": "pbc-switch", "commit": "1.0.2", "digest": dig2, "kind": "go", "dataStore": "postgres"},
+            go_v2,
+        )
+        self.assertNotEqual(r_blocked.returncode, 0)
+        err_msg = r_blocked.stderr.decode()
+        self.assertIn("mysql -> postgres", err_msg)
+        self.assertIn("I3_ALLOW_DATA_STORE_SWITCH=true", err_msg)
+        meta_still_mysql = json.loads((unit_root / "meta.json").read_text(encoding="utf-8"))
+        self.assertEqual(meta_still_mysql["dataStore"], "mysql")
+
+        # 通过环境变量 I3_ALLOW_DATA_STORE_SWITCH=true 显式确认放行。
+        r_allowed_env = self.run_receiver(
+            conf,
+            {"action": "deploy", "unit": "pbc-switch", "commit": "1.0.2", "digest": dig2, "kind": "go", "dataStore": "postgres"},
+            go_v2,
+            extra_env={"I3_ALLOW_DATA_STORE_SWITCH": "true"},
+        )
+        self.assertEqual(r_allowed_env.returncode, 0, r_allowed_env.stderr.decode())
+        self.assertEqual(json.loads((unit_root / "meta.json").read_text(encoding="utf-8"))["dataStore"], "postgres")
+
+        # 再次写入 postgres 数据，验证 JSON 请求头 allowDataStoreSwitch=true 也可显式放行。
+        pg_dir = unit_root / "data" / "postgres"
+        pg_dir.mkdir(parents=True, exist_ok=True)
+        (pg_dir / "PG_VERSION").write_text("16\n", encoding="utf-8")
+
+        go_v3 = b"\x7fELFgo-switch-v3"
+        dig3 = "sha256:" + hashlib.sha256(go_v3).hexdigest()
+        r_blocked2 = self.run_receiver(
+            conf,
+            {"action": "deploy", "unit": "pbc-switch", "commit": "1.0.3", "digest": dig3, "kind": "go", "dataStore": "sqlite"},
+            go_v3,
+        )
+        self.assertNotEqual(r_blocked2.returncode, 0)
+        r_allowed_json = self.run_receiver(
+            conf,
+            {
+                "action": "deploy",
+                "unit": "pbc-switch",
+                "commit": "1.0.3",
+                "digest": dig3,
+                "kind": "go",
+                "dataStore": "sqlite",
+                "allowDataStoreSwitch": True,
+            },
+            go_v3,
+        )
+        self.assertEqual(r_allowed_json.returncode, 0, r_allowed_json.stderr.decode())
+        self.assertEqual(json.loads((unit_root / "meta.json").read_text(encoding="utf-8"))["dataStore"], "sqlite")
+
+    def test_builtin_db_candidate_preflight_sqlite_and_logical_snapshots(self) -> None:
+        self.seed_runtime_dapr_image()
+        conf = self.write_conf("path")
+
+        # 1. SQLite：存在 $data_dir/sqlite 时直接拷贝至候选目录跑真实旧数据预检。
+        go_sq1 = b"\x7fELFgo-sq-v1"
+        r_sq1 = self.run_receiver(
+            conf,
+            {
+                "action": "deploy",
+                "unit": "pbc-sq",
+                "commit": "1.0.1",
+                "digest": "sha256:" + hashlib.sha256(go_sq1).hexdigest(),
+                "kind": "go",
+                "dataStore": "sqlite",
+            },
+            go_sq1,
+        )
+        self.assertEqual(r_sq1.returncode, 0, r_sq1.stderr.decode())
+        sq_dir = self.state_dir / "units" / "pbc-sq" / "data" / "sqlite"
+        sq_dir.mkdir(parents=True, exist_ok=True)
+        (sq_dir / "state.db").write_bytes(b"SQLite format 3\x00")
+
+        go_sq2 = b"\x7fELFgo-sq-v2"
+        r_sq2 = self.run_receiver(
+            conf,
+            {
+                "action": "deploy",
+                "unit": "pbc-sq",
+                "commit": "1.0.2",
+                "digest": "sha256:" + hashlib.sha256(go_sq2).hexdigest(),
+                "kind": "go",
+                "dataStore": "sqlite",
+            },
+            go_sq2,
+        )
+        self.assertEqual(r_sq2.returncode, 0, r_sq2.stderr.decode())
+        self.assertIn("mode=sqlite-copy", r_sq2.stderr.decode())
+        db = json.loads(self.mock_db.read_text())
+        sq_cands = [r for r in db["runs"] if r["name"] == "i3-sit-pbc-sq-candidate"]
+        self.assertIn("sqlite/state.db", sq_cands[-1]["data_files"])
+
+        # 2. MySQL：在线旧容器通过 mariadb-dump 导出逻辑快照初始化候选预检，绝不热拷贝 ibdata1。
+        go_my1 = b"\x7fELFgo-my-v1"
+        r_my1 = self.run_receiver(
+            conf,
+            {
+                "action": "deploy",
+                "unit": "pbc-my",
+                "commit": "1.0.1",
+                "digest": "sha256:" + hashlib.sha256(go_my1).hexdigest(),
+                "kind": "go",
+                "dataStore": "mysql",
+            },
+            go_my1,
+        )
+        self.assertEqual(r_my1.returncode, 0, r_my1.stderr.decode())
+        my_dir = self.state_dir / "units" / "pbc-my" / "data" / "mysql"
+        my_dir.mkdir(parents=True, exist_ok=True)
+        (my_dir / "ibdata1").write_bytes(b"live-innodb")
+
+        go_my2 = b"\x7fELFgo-my-v2"
+        r_my2 = self.run_receiver(
+            conf,
+            {
+                "action": "deploy",
+                "unit": "pbc-my",
+                "commit": "1.0.2",
+                "digest": "sha256:" + hashlib.sha256(go_my2).hexdigest(),
+                "kind": "go",
+                "dataStore": "mysql",
+            },
+            go_my2,
+            extra_env={"MOCK_DUMP_SQL": "CREATE TABLE orders (id INT);\n"},
+        )
+        self.assertEqual(r_my2.returncode, 0, r_my2.stderr.decode())
+        self.assertIn("mode=logical-snapshot", r_my2.stderr.decode())
+        db = json.loads(self.mock_db.read_text())
+        my_cands = [r for r in db["runs"] if r["name"] == "i3-sit-pbc-my-candidate"]
+        self.assertIn(".i3-preflight-init/init.sql", my_cands[-1]["data_files"])
+        self.assertNotIn("mysql/ibdata1", my_cands[-1]["data_files"])
+        self.assertEqual(my_cands[-1]["env"].get("I3_INIT_SQL_FILE"), "/data/.i3-preflight-init/init.sql")
+        self.assertTrue(any("mariadb-dump" in " ".join(ex) for ex in db["execs"]))
+
+        # 3. MySQL 逻辑导出失败时不阻断发版，记录降级告警并清空 I3_INIT_SQL_FILE。
+        go_my3 = b"\x7fELFgo-my-v3"
+        r_my3 = self.run_receiver(
+            conf,
+            {
+                "action": "deploy",
+                "unit": "pbc-my",
+                "commit": "1.0.3",
+                "digest": "sha256:" + hashlib.sha256(go_my3).hexdigest(),
+                "kind": "go",
+                "dataStore": "mysql",
+            },
+            go_my3,
+            extra_env={"MOCK_DUMP_FAIL": "1"},
+        )
+        self.assertEqual(r_my3.returncode, 0, r_my3.stderr.decode())
+        self.assertIn("degrading to clean-init preflight", r_my3.stderr.decode())
+        db = json.loads(self.mock_db.read_text())
+        my_cands = [r for r in db["runs"] if r["name"] == "i3-sit-pbc-my-candidate"]
+        self.assertNotIn("I3_INIT_SQL_FILE", my_cands[-1]["env"])
+        self.assertEqual(my_cands[-1]["data_files"], [])
+
+        # 4. PostgreSQL：在线旧容器通过 pg_dump 导出逻辑快照初始化候选预检。
+        go_pg1 = b"\x7fELFgo-pg-v1"
+        r_pg1 = self.run_receiver(
+            conf,
+            {
+                "action": "deploy",
+                "unit": "pbc-pg",
+                "commit": "1.0.1",
+                "digest": "sha256:" + hashlib.sha256(go_pg1).hexdigest(),
+                "kind": "go",
+                "dataStore": "postgres",
+            },
+            go_pg1,
+        )
+        self.assertEqual(r_pg1.returncode, 0, r_pg1.stderr.decode())
+        go_pg2 = b"\x7fELFgo-pg-v2"
+        r_pg2 = self.run_receiver(
+            conf,
+            {
+                "action": "deploy",
+                "unit": "pbc-pg",
+                "commit": "1.0.2",
+                "digest": "sha256:" + hashlib.sha256(go_pg2).hexdigest(),
+                "kind": "go",
+                "dataStore": "postgres",
+            },
+            go_pg2,
+            extra_env={"MOCK_DUMP_SQL": "CREATE TABLE pg_orders (id INT);\n"},
+        )
+        self.assertEqual(r_pg2.returncode, 0, r_pg2.stderr.decode())
+        self.assertIn("mode=logical-snapshot", r_pg2.stderr.decode())
+        db = json.loads(self.mock_db.read_text())
+        pg_cands = [r for r in db["runs"] if r["name"] == "i3-sit-pbc-pg-candidate"]
+        self.assertIn(".i3-preflight-init/init.sql", pg_cands[-1]["data_files"])
+        self.assertEqual(pg_cands[-1]["env"].get("I3_INIT_SQL_FILE"), "/data/.i3-preflight-init/init.sql")
+        self.assertTrue(any("pg_dump" in " ".join(ex) for ex in db["execs"]))
 
 
 if __name__ == "__main__":
