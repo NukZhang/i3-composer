@@ -1,0 +1,215 @@
+// User Story DAG 依赖解析、波次分组、Merge Queue 状态映射及组件契约单测（#IL2A4A）。
+// 运行：node --test web/test/storyDag.test.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  DEFAULT_MAX_PARALLEL,
+  buildWaveGroups,
+  clampMaxParallel,
+  findMergeQueueEntry,
+  formatDependsOnBadge,
+  formatDependsOnInput,
+  getSelectableUnstartedStories,
+  indexMergeQueueByStory,
+  isStoryDagUnsupportedError,
+  mergeModeMeta,
+  mergeQueueStatusMeta,
+  normalizeMergeMode,
+  normalizeMergeQueue,
+  parseDependsOnInput,
+  toggleDependsOnId,
+  waveHeading,
+} from '../src/storyDag.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const readSrc = (rel) => fs.readFileSync(path.resolve(__dirname, '../src', rel), 'utf8');
+
+test('parseDependsOnInput 与 formatDependsOnInput：支持多种分隔符、大小写无关去重与去自引用', () => {
+  assert.deepEqual(
+    parseDependsOnInput('US-13, us-14、US-13\n us-12；US-15  US-14', 'US-12'),
+    ['US-13', 'US-14', 'US-15'],
+  );
+  assert.deepEqual(
+    parseDependsOnInput(['US-01, US-02', 'us-01', 'US-03', '无', '—', 'none'], 'us-03'),
+    ['US-01', 'US-02'],
+  );
+  // 传入同单元已知 ID 时保留其规范写法
+  assert.deepEqual(
+    parseDependsOnInput('story-alpha, STORY-ALPHA, story-beta', 'story-beta', ['Story-Alpha', 'Story-Beta']),
+    ['Story-Alpha'],
+  );
+  assert.equal(formatDependsOnInput(['US-13', 'us-14', 'US-13', 'US-12'], 'US-12'), 'US-13, US-14');
+  assert.equal(formatDependsOnInput('', 'US-12'), '');
+});
+
+test('toggleDependsOnId 与 formatDependsOnBadge：快捷勾选切换及行内紧凑徽标收敛', () => {
+  const added = toggleDependsOnId('US-13', 'US-14', 'US-12');
+  assert.equal(added, 'US-13, US-14');
+  const removed = toggleDependsOnId(added, 'us-13', 'US-12');
+  assert.equal(removed, 'US-14');
+  // 忽略自引用
+  assert.equal(toggleDependsOnId('US-14', 'US-12', 'US-12'), 'US-14');
+
+  assert.deepEqual(formatDependsOnBadge([]), { text: '', title: '', items: [] });
+  assert.deepEqual(formatDependsOnBadge(['US-13']), {
+    text: '依赖 US-13',
+    title: '前置依赖：US-13',
+    items: ['US-13'],
+  });
+  assert.deepEqual(formatDependsOnBadge(['US-13', 'US-14', 'US-15'], 2), {
+    text: '依赖 US-13, US-14 +1',
+    title: '前置依赖：US-13, US-14, US-15',
+    items: ['US-13', 'US-14', 'US-15'],
+  });
+});
+
+test('mergeQueueStatusMeta：完整覆盖 8 类 Merge Queue 状态与人工合并触发条件', () => {
+  const cases = [
+    ['queued', '排队中', 't-gray', false, ''],
+    ['rebasing', 'Rebase 中', 't-info', false, ''],
+    ['testing', '复测中', 't-info', false, ''],
+    ['awaiting_approval', '待审批合入', 't-warn', true, '合入 main'],
+    ['merging', '合入中', 't-info', false, ''],
+    ['merged', '已合入 main', 't-ok', false, ''],
+    ['conflict', '冲突待处理', 't-err', true, '重试合并'],
+    ['failed', '合入失败', 't-err', false, ''],
+  ];
+  for (const [status, label, tone, canTriggerMerge, actionLabel] of cases) {
+    const meta = mergeQueueStatusMeta(status);
+    assert.equal(meta.label, label, `status=${status}`);
+    assert.equal(meta.tone, tone, `status=${status}`);
+    assert.equal(meta.canTriggerMerge, canTriggerMerge, `status=${status}`);
+    assert.equal(meta.actionLabel, actionLabel, `status=${status}`);
+  }
+
+  // 大小写兼容及未知状态降级
+  assert.equal(mergeQueueStatusMeta('AWAITING_APPROVAL').canTriggerMerge, true);
+  assert.equal(mergeQueueStatusMeta('custom_phase').tone, 't-gray');
+  assert.equal(mergeQueueStatusMeta('custom_phase').canTriggerMerge, false);
+});
+
+test('normalizeMergeQueue 与 indexMergeQueueByStory：规范化分支名、PR 链接与冲突文件清单', () => {
+  const list = normalizeMergeQueue([
+    {
+      storyId: 'US-13',
+      status: 'awaiting_approval',
+      prUrl: 'https://gitee.com/org/repo/pulls/12',
+      prNumber: 12,
+    },
+    {
+      itemId: 'US-14',
+      branch: 'i3/story/US-14',
+      state: 'conflict',
+      conflicts: ['web/src/App.vue', 'internal/bff/server.go'],
+      reason: 'rebase conflict on main',
+    },
+    null,
+  ]);
+  assert.equal(list.length, 2);
+  assert.equal(list[0].branch, 'i3/story/US-13');
+  assert.equal(list[0].prNumber, '12');
+  assert.equal(list[0].meta.canTriggerMerge, true);
+  assert.deepEqual(list[1].conflictFiles, ['web/src/App.vue', 'internal/bff/server.go']);
+  assert.equal(list[1].error, 'rebase conflict on main');
+
+  const idx = indexMergeQueueByStory(list);
+  assert.equal(findMergeQueueEntry(idx, 'US-13')?.prUrl, 'https://gitee.com/org/repo/pulls/12');
+  assert.equal(findMergeQueueEntry(idx, 'us-14')?.status, 'conflict');
+  assert.equal(findMergeQueueEntry(idx, 'US-99'), null);
+});
+
+test('buildWaveGroups 与 waveHeading：正确生成波次标题并关联 Story 标题与依赖', () => {
+  assert.equal(waveHeading(1).heading, 'Wave 1 · 立即独立 Worktree 并行');
+  assert.equal(waveHeading(2).heading, 'Wave 2 · 等待前置合入 main 后自动接续');
+
+  const plan = {
+    nodes: [
+      { id: 'US-11', title: '基础账户模型', dependsOn: [] },
+      { id: 'US-12', title: '通知模板配置', dependsOn: [] },
+      { id: 'US-13', title: '账单生成与扣款', dependsOn: ['US-11'] },
+    ],
+    waves: [['US-11', 'US-12'], ['US-13']],
+    hasCycle: false,
+  };
+  const groups = buildWaveGroups(plan, [{ id: 'US-13', t: '账单生成与扣款', dependsOn: ['US-11'] }]);
+  assert.equal(groups.length, 2);
+  assert.equal(groups[0].label, 'Wave 1');
+  assert.equal(groups[0].detail, '立即独立 Worktree 并行');
+  assert.deepEqual(groups[0].storyIds, ['US-11', 'US-12']);
+  assert.equal(groups[1].label, 'Wave 2');
+  assert.equal(groups[1].detail, '等待前置合入 main 后自动接续');
+  assert.deepEqual(groups[1].stories[0].dependsOn, ['US-11']);
+  assert.equal(groups[1].stories[0].title, '账单生成与扣款');
+});
+
+test('getSelectableUnstartedStories：仅筛选未开始且不含已启动子任务的 Story', () => {
+  const items = [
+    { id: 'US-01', t: '未开始 Story A', kind: 'Story', pbc: 'fee', run: 'idea', st: 'todo', step: 0 },
+    { id: 'T-011', t: '未开始子任务', kind: 'Task', parent: 'US-01', pbc: 'fee', run: 'idea', st: 'todo', step: 0 },
+    { id: 'US-02', t: '运行中 Story', kind: 'Story', pbc: 'fee', run: 'running', st: 'doing', step: 2 },
+    { id: 'US-03', t: '子任务已开始的 Story', kind: 'Story', pbc: 'fee', run: 'idea', st: 'todo', step: 0 },
+    { id: 'T-031', t: '已开始子任务', kind: 'Task', parent: 'US-03', pbc: 'fee', run: 'running', st: 'doing', step: 1 },
+    { id: 'US-04', t: '已打 tag Story', kind: 'Story', pbc: 'fee', run: 'tagged', st: 'done', tag: 'v1.0.0' },
+  ];
+  const selectable = getSelectableUnstartedStories(items, items);
+  assert.deepEqual(selectable.map((s) => s.id), ['US-01']);
+});
+
+test('mergeModeMeta、clampMaxParallel 与 isStoryDagUnsupportedError 边界校验', () => {
+  assert.equal(normalizeMergeMode(''), 'auto');
+  assert.equal(normalizeMergeMode('manual'), 'manual');
+  assert.equal(mergeModeMeta('auto').label, '全自动合入 main');
+  assert.equal(mergeModeMeta('auto').nextMode, 'manual');
+  assert.equal(mergeModeMeta('manual').label, '人工审批合并');
+  assert.equal(mergeModeMeta('manual').nextMode, 'auto');
+
+  assert.equal(DEFAULT_MAX_PARALLEL, 3);
+  assert.equal(clampMaxParallel(0), 1);
+  assert.equal(clampMaxParallel(9), 5);
+  assert.equal(clampMaxParallel(4), 4);
+  assert.equal(clampMaxParallel('invalid'), 3);
+
+  assert.equal(isStoryDagUnsupportedError({ status: 404 }), true);
+  assert.equal(isStoryDagUnsupportedError({ status: 405 }), true);
+  assert.equal(isStoryDagUnsupportedError({ httpStatus: 501 }), true);
+  assert.equal(isStoryDagUnsupportedError({ status: 400 }), false);
+  assert.equal(isStoryDagUnsupportedError({ status: 500 }), false);
+});
+
+test('前端 API 契约、关键测试锚点与响应式/主题不变量（#IL2A4A）', () => {
+  const apiJs = readSrc('api.js');
+  const buildVue = readSrc('views/BuildView.vue');
+  const dagModal = readSrc('components/StoryDagModal.vue');
+  const editModal = readSrc('components/BacklogItemEditModal.vue');
+
+  // 1. 严格对齐 5 个 Story DAG / Merge Queue HTTP 契约
+  assert.match(apiJs, /\/api\/units\/'\s*\+\s*encodeURIComponent\(unit\)\s*\+\s*'\/story-dag'/);
+  assert.match(apiJs, /\/api\/units\/'\s*\+\s*encodeURIComponent\(unit\)\s*\+\s*'\/story-dag\/analyze'/);
+  assert.match(apiJs, /\/api\/units\/'\s*\+\s*encodeURIComponent\(unit\)\s*\+\s*'\/story-dag\/batch'/);
+  assert.match(apiJs, /\/api\/units\/'\s*\+\s*encodeURIComponent\(unit\)\s*\+\s*'\/merge-mode'/);
+  assert.match(apiJs, /\/api\/units\/'\s*\+\s*encodeURIComponent\(unit\)\s*\+\s*'\/merge-queue\/'\s*\+\s*encodeURIComponent\(storyId\)\s*\+\s*'\/merge'/);
+
+  // 2. BuildView 顶部入口与行内依赖/队列展示，不破坏 PR #148 布局结构
+  assert.match(buildVue, /data-testid="open-story-dag-btn"/);
+  assert.match(buildVue, /data-testid="unit-merge-mode-toggle"/);
+  assert.match(buildVue, /:sibling-stories="stories"/);
+  assert.match(buildVue, /<StoryDagModal[\s\S]*:open="storyDagOpen"/);
+  assert.match(buildVue, /\.bk-story-meta\{[^}]*flex-wrap:wrap[^}]*max-width:100%/);
+
+  // 3. StoryDagModal 关键区块、响应式单栏收敛与零硬编码反色
+  assert.match(dagModal, /data-testid="launch-story-batch-btn"/);
+  assert.match(dagModal, /data-testid="story-dag-cycle-alert"/);
+  assert.match(dagModal, /data-testid="story-dag-waves"/);
+  assert.match(dagModal, /data-testid="story-dag-soft-conflicts"/);
+  assert.match(dagModal, /data-testid="story-dag-merge-queue"/);
+  assert.match(dagModal, /@media\s*\(max-width:\s*820px\)/);
+  assert.match(dagModal, /overflow-x:\s*hidden/);
+  assert.doesNotMatch(dagModal, /background:\s*#(?:fff|ffffff|000|000000)\b/i);
+
+  // 4. BacklogItemEditModal 支持 dependsOn 编辑与提交透传
+  assert.match(editModal, /data-testid="backlog-edit-dependsOn"/);
+  assert.match(editModal, /payload\.dependsOn\s*=\s*parseDependsOnInput/);
+});

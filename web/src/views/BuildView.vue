@@ -9,11 +9,22 @@ import EnvDataBoundaryNotice from '../components/EnvDataBoundaryNotice.vue';
 import BacklogImportModal from '../components/BacklogImportModal.vue';
 import BacklogItemEditModal from '../components/BacklogItemEditModal.vue';
 import BacklogItemDeleteModal from '../components/BacklogItemDeleteModal.vue';
+import StoryDagModal from '../components/StoryDagModal.vue';
 import CodeRepoBrowser from '../components/CodeRepoBrowser.vue';
 import { S, unitKind, currentAgent, currentUnit, toast, refresh, pushRuntime } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
 import { latest, kindCls, kindText, ART, WORKER_NAME, pbcTestSource, isWaitingForTag, isBacklogItemMutable } from '../derive.js';
+import {
+  findMergeQueueEntry,
+  formatDependsOnBadge,
+  indexMergeQueueByStory,
+  isStoryDagUnsupportedError,
+  mergeModeMeta,
+  normalizeMergeMode,
+  normalizeMergeQueue,
+  parseDependsOnInput,
+} from '../storyDag.js';
 import { md2html } from '../md.js';
 import { MAX_SOURCE_DRAFT_BYTES, readSourceFolder, validSourcePath } from '../sourceFiles.js';
 import { MAX_BACKLOG_IMPORT_BYTES, downloadBacklogTemplate } from '../backlog-md.js';
@@ -77,7 +88,135 @@ async function loadUnitRepoFiles() {
 watch(() => [S.pbcId, S.tick], () => {
   loadUnitRepo();
   loadUnitRepoFiles();
+  loadStoryDag();
 }, { immediate: true });
+
+// User Story DAG 依赖编排与 Merge Queue 实时投影（#IL2A4A）：
+// 随 SSE 刷新（S.tick）同步最新队列状态；旧后端尚未启用该接口时静默降级不报红错。
+const storyDagOpen = ref(false);
+const storyDagState = ref(null);
+const storyDagUnsupported = ref(false);
+const switchingMergeMode = ref(false);
+const mergingStoryId = ref('');
+let storyDagReqSeq = 0;
+let storyDagAbort = null;
+
+async function loadStoryDag() {
+  const id = S.pbcId;
+  const reqSeq = ++storyDagReqSeq;
+  if (storyDagAbort) {
+    storyDagAbort.abort();
+    storyDagAbort = null;
+  }
+  if (!id) {
+    storyDagState.value = null;
+    storyDagUnsupported.value = false;
+    return;
+  }
+  const ctrl = new AbortController();
+  storyDagAbort = ctrl;
+  try {
+    const res = await api.storyDag(id, ctrl.signal);
+    if (reqSeq !== storyDagReqSeq || S.pbcId !== id || ctrl.signal.aborted) return;
+    storyDagUnsupported.value = false;
+    storyDagState.value = res || null;
+  } catch (e) {
+    if (reqSeq !== storyDagReqSeq || S.pbcId !== id || ctrl.signal.aborted) return;
+    if (isStoryDagUnsupportedError(e)) {
+      storyDagUnsupported.value = true;
+      storyDagState.value = null;
+    }
+  }
+}
+
+const unitMergeMode = computed(() => normalizeMergeMode(storyDagState.value?.mergeMode));
+const unitMergeModeInfo = computed(() => mergeModeMeta(unitMergeMode.value));
+const dagNodeByUpper = computed(() => {
+  const map = new Map();
+  const nodes = storyDagState.value?.plan?.nodes;
+  if (Array.isArray(nodes)) {
+    for (const node of nodes) {
+      if (node && node.id) map.set(String(node.id).toUpperCase(), node);
+    }
+  }
+  return map;
+});
+const mergeQueueEntries = computed(() => normalizeMergeQueue(storyDagState.value?.mergeQueue));
+const mergeQueueByStory = computed(() => indexMergeQueueByStory(storyDagState.value?.mergeQueue));
+const pendingMergeCount = computed(() => mergeQueueEntries.value.filter((e) => e.meta.canTriggerMerge).length);
+const canManageStoryDag = computed(() => (S.acts || []).some((a) => a === 'backlog' || a === 'build'));
+const itemsForStoryDag = computed(() => items.value.map((it) => (
+  it.kind === 'Story' ? { ...it, dependsOn: storyDependsOn(it) } : it
+)));
+
+function storyDependsOn(story) {
+  if (!story?.id) return [];
+  const stateItem = S.state?.pbc === (story.pbc || S.pbcId) ? S.state?.items?.[story.id] : null;
+  const dagNode = dagNodeByUpper.value.get(String(story.id).toUpperCase()) || null;
+  const raw = Array.isArray(story.dependsOn) && story.dependsOn.length
+    ? story.dependsOn
+    : (Array.isArray(stateItem?.dependsOn) && stateItem.dependsOn.length
+      ? stateItem.dependsOn
+      : (dagNode?.dependsOn || []));
+  return parseDependsOnInput(raw, story.id);
+}
+
+function storyDepBadge(story) {
+  return formatDependsOnBadge(storyDependsOn(story), 2);
+}
+
+function storyMergeEntry(story) {
+  return findMergeQueueEntry(mergeQueueByStory.value, story?.id);
+}
+
+function storyMergeTooltip(entry) {
+  if (!entry) return '';
+  const parts = [`${entry.meta.label} · ${entry.branch}`];
+  if (entry.conflictFiles.length) parts.push(`冲突文件：${entry.conflictFiles.join(', ')}`);
+  if (entry.error) parts.push(entry.error);
+  return parts.join('\n');
+}
+
+async function toggleUnitMergeMode() {
+  const id = S.pbcId;
+  if (!id || switchingMergeMode.value) return;
+  const nextMode = unitMergeModeInfo.value.nextMode;
+  switchingMergeMode.value = true;
+  try {
+    const res = await api.setUnitMergeMode(id, nextMode);
+    const applied = normalizeMergeMode(res?.mergeMode || nextMode);
+    storyDagUnsupported.value = false;
+    storyDagState.value = { ...(storyDagState.value || { unit: id }), mergeMode: applied };
+    toast(`已切换单元合入策略：${mergeModeMeta(applied).label}`, 'ok');
+    await Promise.all([refresh(), loadStoryDag()]);
+  } catch (e) {
+    if (isStoryDagUnsupportedError(e)) {
+      storyDagUnsupported.value = true;
+      toast('当前后端版本尚未启用单元合入策略切换接口', 'warn');
+    } else {
+      toast('切换合入策略失败：' + (e.message || '请稍后重试'), 'err');
+    }
+  } finally {
+    switchingMergeMode.value = false;
+  }
+}
+
+async function triggerInlineStoryMerge(storyId) {
+  const id = S.pbcId;
+  if (!id || !storyId || mergingStoryId.value) return;
+  mergingStoryId.value = storyId;
+  try {
+    const res = await api.mergeStoryQueueEntry(id, storyId);
+    const unblocked = Array.isArray(res?.unblockedIds) ? res.unblockedIds : [];
+    const suffix = unblocked.length ? `，已自动唤醒下游 ${unblocked.join(', ')}` : '';
+    toast(`已触发 ${storyId} 合入 main${suffix}`, 'ok');
+    await Promise.all([refresh(), loadStoryDag()]);
+  } catch (e) {
+    toast(`${storyId} 合入失败：${e.message || '请稍后重试'}`, 'err');
+  } finally {
+    mergingStoryId.value = '';
+  }
+}
 
 const effectiveRepoLink = computed(() => {
   const r = unitRepoInfo.value?.repo;
@@ -300,16 +439,18 @@ const deletingCascadeTasks = computed(() => {
 function openEditItem(row) {
   if (!canMutateRow(row)) return;
   const stateItem = S.state?.pbc === row.pbc ? S.state?.items?.[row.id] : null;
+  const resolvedDependsOn = storyDependsOn(row);
   editingItem.value = stateItem
     ? {
       ...stateItem,
       ...row,
       accept: row.accept ?? stateItem.accept,
       data: row.data ?? stateItem.data,
+      dependsOn: resolvedDependsOn,
       acceptBy: row.acceptBy ?? stateItem.acceptBy,
       complyBy: row.complyBy ?? stateItem.complyBy,
     }
-    : { ...row };
+    : { ...row, dependsOn: resolvedDependsOn };
 }
 function openDeleteItem(row) {
   if (!canMutateRow(row)) return;
@@ -484,7 +625,10 @@ function beforeUnload(event) {
   event.returnValue = '';
 }
 onMounted(() => window.addEventListener('beforeunload', beforeUnload));
-onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload));
+onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', beforeUnload);
+  storyDagAbort?.abort();
+});
 
 const fileList = computed(() => Object.keys(files.value).sort());
 const repoDocOnlyPaths = computed(() => Object.keys(repoDocFiles.value).filter((p) => !Object.hasOwn(files.value, p)).sort());
@@ -885,6 +1029,27 @@ const acMap = computed(() => {
         <span v-else-if="bkCur && bkCur.st === 'draft'" class="tag t-warn" style="font-size: 9px">草稿 · 随下次交付提交进树</span>
         <span class="spacer" style="flex: 1" />
         <span class="small muted">{{ bkCur ? (bkCur.file ? bkCur.file + ' · ' : '') + bkCur.by + ' · ' + bkCur.at : '还没有 Backlog 版本' }}</span>
+        <button
+          type="button"
+          class="btn small bk-merge-mode-btn"
+          :disabled="switchingMergeMode || !S.pbcId"
+          data-testid="unit-merge-mode-toggle"
+          :title="unitMergeModeInfo.desc + '（点击切换合入策略）'"
+          @click="toggleUnitMergeMode"
+        >
+          <span class="bk-mode-dot" :class="unitMergeMode === 'manual' ? 'warn' : 'ok'" />
+          <span>{{ switchingMergeMode ? '切换中…' : unitMergeModeInfo.shortLabel }}</span>
+        </button>
+        <button
+          type="button"
+          class="btn small"
+          data-testid="open-story-dag-btn"
+          title="分析 Story 依赖图、拓扑并行波次与 Merge Queue 状态"
+          @click="storyDagOpen = true"
+        >
+          <span v-html="icon('git', 11)" /> 智能并行交付
+          <span v-if="pendingMergeCount" class="tag t-warn bk-dag-cnt">{{ pendingMergeCount }}</span>
+        </button>
         <button type="button" class="btn small" @click="downloadTemplateFile">下载模板</button>
         <button
           type="button"
@@ -987,6 +1152,40 @@ const acMap = computed(() => {
                     <div class="bk-title-body">
                       <span class="bk-title-text">{{ s.t }}</span>
                       <span v-if="tasksOf(s.id).length" class="bk-sub-cnt">{{ tasksOf(s.id).length }} 个子任务</span>
+                      <div v-if="storyDepBadge(s).text || storyMergeEntry(s)" class="bk-story-meta">
+                        <span
+                          v-if="storyDepBadge(s).text"
+                          class="bk-dep-badge"
+                          :title="storyDepBadge(s).title"
+                          :data-testid="'backlog-dep-' + s.id"
+                        >{{ storyDepBadge(s).text }}</span>
+                        <template v-if="storyMergeEntry(s)">
+                          <span
+                            class="tag bk-mq-badge"
+                            :class="storyMergeEntry(s).meta.tone"
+                            :title="storyMergeTooltip(storyMergeEntry(s))"
+                            :data-testid="'backlog-mq-' + s.id"
+                          >{{ storyMergeEntry(s).meta.label }}</span>
+                          <a
+                            v-if="storyMergeEntry(s).prUrl"
+                            :href="storyMergeEntry(s).prUrl"
+                            target="_blank"
+                            rel="noopener"
+                            class="bk-pr-link mono"
+                            :title="storyMergeEntry(s).branch || storyMergeEntry(s).prUrl"
+                            :data-testid="'backlog-pr-' + s.id"
+                            @click.stop
+                          >{{ storyMergeEntry(s).prNumber ? 'PR #' + storyMergeEntry(s).prNumber : 'PR ↗' }}</a>
+                          <button
+                            v-if="storyMergeEntry(s).meta.canTriggerMerge"
+                            type="button"
+                            class="btn tiny bk-mq-merge-btn"
+                            :disabled="mergingStoryId === s.id"
+                            :data-testid="'backlog-mq-merge-' + s.id"
+                            @click.stop="triggerInlineStoryMerge(s.id)"
+                          >{{ mergingStoryId === s.id ? '合并中…' : storyMergeEntry(s).meta.actionLabel }}</button>
+                        </template>
+                      </div>
                     </div>
                   </div>
                 </td>
@@ -1143,7 +1342,9 @@ const acMap = computed(() => {
       :open="!!editingItem"
       :item="editingItem"
       :unit-id="S.pbcId"
+      :sibling-stories="stories"
       @close="editingItem = null"
+      @saved="loadStoryDag"
     />
 
     <BacklogItemDeleteModal
@@ -1152,6 +1353,17 @@ const acMap = computed(() => {
       :unit-id="S.pbcId"
       :cascade-tasks="deletingCascadeTasks"
       @close="deletingItem = null"
+    />
+
+    <StoryDagModal
+      :open="storyDagOpen"
+      :unit-id="S.pbcId"
+      :unit-name="currentUnit()?.name || S.pbcId"
+      :items="itemsForStoryDag"
+      :dag-state="storyDagState"
+      :can-manage="canManageStoryDag"
+      @close="storyDagOpen = false"
+      @updated="loadStoryDag"
     />
   </template>
 
@@ -1408,6 +1620,17 @@ const acMap = computed(() => {
 .bk-title-body{flex:1 1 auto;min-width:0;line-height:1.45}
 .bk-title-text{line-height:1.45;overflow-wrap:break-word;word-break:break-word}
 .bk-sub-cnt{display:inline-flex;align-items:center;vertical-align:1px;margin-left:6px;font-size:10px;font-weight:400;color:var(--tx-11);background:var(--bg-inset);border:1px solid var(--line-e);border-radius:999px;padding:0 6px;line-height:16px;white-space:nowrap}
+.bk-merge-mode-btn{gap:5px;border-color:var(--line-g);background:var(--bg-inset);color:var(--tx-3)}
+.bk-mode-dot{width:6px;height:6px;border-radius:50%;flex:0 0 6px}
+.bk-mode-dot.ok{background:var(--ok)}
+.bk-mode-dot.warn{background:var(--warn)}
+.bk-dag-cnt{font-size:9px;padding:0 5px;margin-left:2px}
+.bk-story-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:3px;min-width:0;max-width:100%}
+.bk-dep-badge{display:inline-flex;align-items:center;font-size:10px;line-height:16px;padding:0 6px;border-radius:999px;background:var(--bg-purple-soft);color:var(--purple);border:1px solid var(--line-purple);white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.bk-mq-badge{font-size:9.5px;padding:0 6px;line-height:16px}
+.bk-pr-link{display:inline-flex;align-items:center;font-size:10px;line-height:16px;padding:0 5px;border-radius:4px;background:var(--bg-info-soft);border:1px solid var(--line-info);color:var(--info);text-decoration:none;white-space:nowrap}
+.bk-pr-link:hover{text-decoration:underline}
+.bk-mq-merge-btn{padding:0 6px;line-height:16px;font-size:10px}
 .bk-task-title{display:flex;flex-wrap:nowrap;align-items:flex-start;gap:5px;min-width:0}
 .bk-task-title .bk-branch{flex:0 0 14px;margin-right:0;line-height:1.45}
 .bk-task-title .bk-title-text{flex:1 1 auto;min-width:0}

@@ -2,6 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { api } from '../api.js';
 import { splitAdmitDataTokens } from '../derive.js';
+import { formatDependsOnInput, parseDependsOnInput, toggleDependsOnId } from '../storyDag.js';
 import { icon } from '../icons.js';
 import { refresh, toast } from '../store.js';
 
@@ -9,6 +10,7 @@ const props = defineProps({
   open: { type: Boolean, default: false },
   item: { type: Object, default: null },
   unitId: { type: String, default: '' },
+  siblingStories: { type: Array, default: () => [] },
 });
 
 const emit = defineEmits(['close', 'saved']);
@@ -21,9 +23,33 @@ const form = reactive({
   mode: 'fast',
   acceptText: '',
   dataText: '',
+  dependsOnText: '',
   acceptBy: '',
   complyBy: '',
 });
+
+const isStory = computed(() => !props.item?.kind || props.item.kind === 'Story');
+const candidateDepStories = computed(() => {
+  if (!isStory.value || !props.item?.id) return [];
+  const selfUpper = String(props.item.id).trim().toUpperCase();
+  return (props.siblingStories || []).filter((s) => (
+    s && s.id && (!s.kind || s.kind === 'Story') && String(s.id).trim().toUpperCase() !== selfUpper
+  ));
+});
+const candidateDepIds = computed(() => candidateDepStories.value.map((s) => s.id));
+const parsedDependsOn = computed(() =>
+  parseDependsOnInput(form.dependsOnText, props.item?.id || '', candidateDepIds.value),
+);
+const selectedDepSet = computed(() => new Set(parsedDependsOn.value.map((id) => id.toUpperCase())));
+
+function toggleDepStory(storyId) {
+  form.dependsOnText = toggleDependsOnId(
+    form.dependsOnText,
+    storyId,
+    props.item?.id || '',
+    candidateDepIds.value,
+  );
+}
 
 const submitting = ref(false);
 const errorMsg = ref('');
@@ -64,6 +90,7 @@ watch(
     form.mode = ['fast', 'spec', 'guided'].includes(rawMode) ? rawMode : 'fast';
     form.acceptText = Array.isArray(cur.accept) ? cur.accept.join('\n') : '';
     form.dataText = Array.isArray(cur.data) ? cur.data.join(', ') : '';
+    form.dependsOnText = formatDependsOnInput(cur.dependsOn, cur.id || '');
     form.acceptBy = String(cur.acceptBy || '').trim();
     form.complyBy = String(cur.complyBy || '').trim();
   },
@@ -97,18 +124,22 @@ async function submit() {
     .filter(Boolean);
   const data = splitAdmitDataTokens(form.dataText);
   const pbc = props.unitId || props.item.pbc || '';
+  const payload = {
+    title,
+    pt,
+    owner: form.owner.trim() || '—',
+    type: form.type,
+    mode: form.mode,
+    accept,
+    data,
+    acceptBy: form.acceptBy.trim(),
+    complyBy: form.complyBy.trim(),
+  };
+  if (isStory.value) {
+    payload.dependsOn = parseDependsOnInput(form.dependsOnText, props.item.id, candidateDepIds.value);
+  }
   try {
-    const res = await api.updateItem(props.item.id, {
-      title,
-      pt,
-      owner: form.owner.trim() || '—',
-      type: form.type,
-      mode: form.mode,
-      accept,
-      data,
-      acceptBy: form.acceptBy.trim(),
-      complyBy: form.complyBy.trim(),
-    }, pbc);
+    const res = await api.updateItem(props.item.id, payload, pbc);
     toast(`已更新工作项 ${props.item.id}`, 'ok');
     await refresh();
     emit('saved', res?.item || null);
@@ -218,6 +249,31 @@ async function submit() {
             data-testid="backlog-edit-data"
           />
         </label>
+
+        <div v-if="isStory" class="bk-field">
+          <span>前置依赖 Story（选填，逗号分隔或快捷勾选同单元 Story，如 <code>US-13, US-14</code>）</span>
+          <input
+            v-model="form.dependsOnText"
+            type="text"
+            placeholder="例如：US-13, US-14"
+            data-testid="backlog-edit-dependsOn"
+          />
+          <div v-if="candidateDepStories.length" class="bk-dep-picks" data-testid="backlog-edit-dependsOn-picks">
+            <button
+              v-for="cand in candidateDepStories"
+              :key="cand.id"
+              type="button"
+              class="bk-dep-chip"
+              :class="{ on: selectedDepSet.has(String(cand.id).toUpperCase()) }"
+              :title="cand.id + (cand.t ? ' · ' + cand.t : '')"
+              @click="toggleDepStory(cand.id)"
+            >
+              <span class="mono">{{ cand.id }}</span>
+              <span v-if="cand.t" class="bk-dep-chip-title">{{ cand.t }}</span>
+            </button>
+          </div>
+          <span class="small muted">保存时后端将校验有向无环图，避免引入环依赖。</span>
+        </div>
 
         <div class="bk-grid-2">
           <label class="bk-field">
@@ -357,6 +413,43 @@ async function submit() {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 9px;
+}
+.bk-dep-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 88px;
+  overflow-y: auto;
+  padding-top: 2px;
+}
+.bk-dep-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 220px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line-g);
+  background: var(--bg-chip2);
+  color: var(--tx-6);
+  font-size: 11px;
+  cursor: pointer;
+  transition: border-color .14s ease, background .14s ease, color .14s ease;
+}
+.bk-dep-chip:hover {
+  border-color: var(--line-chiphover);
+  color: var(--tx-1);
+}
+.bk-dep-chip.on {
+  border-color: var(--line-accent);
+  background: var(--bg-accent-soft);
+  color: var(--accent-tx2);
+}
+.bk-dep-chip-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 @media (max-width: 640px) {
   .bk-grid-4,

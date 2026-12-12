@@ -327,6 +327,26 @@ export const api = {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ message: message || '' }),
   }),
+  // User Story DAG 依赖编排、批量并行调度与串行 Merge Queue（#IL2A4A / #IL2A49）。
+  storyDag: (unit, signal) =>
+    request('/api/units/' + encodeURIComponent(unit) + '/story-dag', { signal, cache: 'no-store' }),
+  analyzeStoryDag: (unit, body, signal) =>
+    request('/api/units/' + encodeURIComponent(unit) + '/story-dag/analyze', {
+      method: 'POST',
+      body: JSON.stringify(body || {}),
+      signal,
+    }),
+  startStoryBatch: (unit, body) =>
+    request('/api/units/' + encodeURIComponent(unit) + '/story-dag/batch', postJSON(body || {})),
+  setUnitMergeMode: (unit, mergeMode) =>
+    request('/api/units/' + encodeURIComponent(unit) + '/merge-mode', {
+      method: 'PATCH',
+      body: JSON.stringify({ mergeMode }),
+    }),
+  mergeStoryQueueEntry: (unit, storyId) =>
+    request('/api/units/' + encodeURIComponent(unit) + '/merge-queue/' + encodeURIComponent(storyId) + '/merge', {
+      method: 'POST',
+    }),
   createWorkspace: (body) => request('/api/workspaces', { method: 'POST', body: JSON.stringify(body) }),
   joinWorkspace: (id) => request('/api/workspaces/join', { method: 'POST', body: JSON.stringify({ id }) }),
   agents: () => request('/api/agents'),
@@ -368,6 +388,7 @@ export const api = {
   // 写（角色来自服务端会话 cookie）
   setRole: (role) => request('/api/role', { method: 'POST', body: JSON.stringify({ role }) }),
   createTask: (pbc, body) => request('/api/tasks' + q(pbc), { method: 'POST', body: JSON.stringify(body) }),
+  // 更新未开始工作项元信息（Story 支持 dependsOn 前置依赖数组，带后端环检测校验）。
   updateItem: (id, body, pbc) =>
     request('/api/items/' + encodeURIComponent(id) + q(pbc), {
       method: 'PATCH',
