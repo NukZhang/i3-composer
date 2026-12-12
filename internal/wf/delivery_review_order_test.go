@@ -152,6 +152,53 @@ func (s *inMemoryTaskHubServer) handleWorkflowResponse(resp *protos.WorkflowResp
 					},
 				},
 			}
+		case *protos.WorkflowAction_CreateTimer:
+			timerID := act.GetId()
+			fireAt := a.CreateTimer.GetFireAt()
+			if fireAt == nil {
+				fireAt = timestamppb.Now()
+			}
+			createdEv := &protos.HistoryEvent{
+				EventId:   timerID,
+				Timestamp: timestamppb.Now(),
+				EventType: &protos.HistoryEvent_TimerCreated{
+					TimerCreated: &protos.TimerCreatedEvent{
+						FireAt: fireAt,
+						Name:   a.CreateTimer.Name,
+					},
+				},
+			}
+			s.pastEvents = append(s.pastEvents, createdEv)
+			startEv := &protos.HistoryEvent{
+				EventId:   -1,
+				Timestamp: timestamppb.Now(),
+				EventType: &protos.HistoryEvent_WorkflowStarted{
+					WorkflowStarted: &protos.WorkflowStartedEvent{},
+				},
+			}
+			firedEv := &protos.HistoryEvent{
+				EventId:   s.nextEventID,
+				Timestamp: timestamppb.Now(),
+				EventType: &protos.HistoryEvent_TimerFired{
+					TimerFired: &protos.TimerFiredEvent{
+						FireAt:  fireAt,
+						TimerId: timerID,
+					},
+				},
+			}
+			s.nextEventID++
+			pastCopy := append([]*protos.HistoryEvent(nil), s.pastEvents...)
+			newEvs := []*protos.HistoryEvent{startEv, firedEv}
+			s.pastEvents = append(s.pastEvents, newEvs...)
+			s.workCh <- &protos.WorkItem{
+				Request: &protos.WorkItem_WorkflowRequest{
+					WorkflowRequest: &protos.WorkflowRequest{
+						InstanceId: s.instanceID,
+						PastEvents: pastCopy,
+						NewEvents:  newEvs,
+					},
+				},
+			}
 		case *protos.WorkflowAction_CompleteWorkflow:
 			select {
 			case s.doneCh <- a.CompleteWorkflow:

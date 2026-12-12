@@ -144,10 +144,12 @@ func Delivery(ctx *workflow.WorkflowContext) (any, error) {
 
 	// 第 7/7 步收口：写「可以交付了」这条事实，工作项停在「打 tag 进池」。
 	// OpID 沿用 op(5) 以兼容已发起历史实例的幂等重放。
+	// 与 ActBuild 一致挂接 retry 策略：避免远端 Git 瞬时断流或并发 CAS 冲突直接把已通过测试/评审/构建的工作项误标为 blocked；
+	// 底层 autoCommitRepo（OpID+"/repo/commit"）与 Verified（OpID+"/verified"）均具备幂等保护，重试不会重复提交。
 	const stepVerify = 6
 	v := StepInput{Input: in, Step: stepVerify, OpID: op(5)}
 	var vr StepResult
-	if err := ctx.CallActivity(ActVerified, workflow.WithActivityInput(v)).Await(&vr); err != nil {
+	if err := ctx.CallActivity(ActVerified, workflow.WithActivityInput(v), workflow.WithActivityRetryPolicy(retry)).Await(&vr); err != nil {
 		if in.RepairStart != nil {
 			if recordErr := recordBlocked(stepVerify, "修复交付未完成，可重新发起"); recordErr != nil {
 				return nil, fmt.Errorf("交付失败，且未能记录受阻：%v：%w", recordErr, err)

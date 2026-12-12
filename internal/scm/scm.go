@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/zhangkun/i3-composer/internal/gitcred"
@@ -87,12 +89,67 @@ func httpClient(c *http.Client) *http.Client {
 
 const responseBodyLimit = 1 << 20
 
+// scmTransientRetryBackoffs 定义瞬时传输层故障（EOF / 连接重置 / broken pipe / HTTP/2 断流 / 超时）的退避间隔。
+// 总计最多执行 3 次尝试（首轮 + 2 次退避重试：200ms、600ms）；包级可变便于单测缩短等待。
+var scmTransientRetryBackoffs = []time.Duration{
+	200 * time.Millisecond,
+	600 * time.Millisecond,
+}
+
 type httpStatusError struct {
 	status  int
 	message string
 }
 
 func (e *httpStatusError) Error() string { return e.message }
+
+// isTransientTransportError 仅识别可安全退避重试的瞬时传输层错误（TCP EOF、连接重置、broken pipe、HTTP/2 断流、传输超时）。
+// 确定性 HTTP 状态码错误（*httpStatusError，包括全部 4xx 业务错误）与调用方上下文取消/超时绝不重试。
+func isTransientTransportError(ctx context.Context, err error) bool {
+	if err == nil {
+		return false
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	var statusErr *httpStatusError
+	if errors.As(err, &statusErr) {
+		return false
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	if errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNABORTED) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	for _, needle := range []string{
+		"unexpected eof",
+		"connection reset by peer",
+		"broken pipe",
+		"server closed idle connection",
+		"use of closed network connection",
+		"http2: client connection lost",
+		"http2: server sent goaway",
+		"http2: transport received goaway",
+		"http2: response body closed",
+		"stream error:",
+		"tls handshake timeout",
+		"i/o timeout",
+	} {
+		if strings.Contains(msg, needle) {
+			return true
+		}
+	}
+	return msg == "eof" || strings.HasSuffix(msg, ": eof") || strings.HasSuffix(msg, " eof")
+}
 
 func (r Ref) do(ctx context.Context, client *http.Client, method, u string, body any, out any) error {
 	if r.Provider == gitcred.GiteeProvider {
@@ -105,12 +162,10 @@ func (r Ref) do(ctx context.Context, client *http.Client, method, u string, body
 		}
 		return nil
 	}
-	resp, err := r.request(ctx, client, method, u, body)
+	raw, _, err := r.doHTTP(ctx, client, method, u, body, responseBodyLimit, false)
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, responseBodyLimit))
 	if out != nil && len(raw) > 0 {
 		return json.Unmarshal(raw, out)
 	}
@@ -123,53 +178,89 @@ func (r Ref) doRaw(ctx context.Context, client *http.Client, method, u string, b
 }
 
 func (r Ref) doRawLimit(ctx context.Context, client *http.Client, method, u string, body any, limit int64) ([]byte, http.Header, error) {
-	resp, err := r.request(ctx, client, method, u, body)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer resp.Body.Close()
-	// 仓库文件的比对需要完整内容。多读一个字节用于区分刚好达到上限和被截断。
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil {
-		if r.Provider == gitcred.GiteeProvider {
-			return nil, nil, fmt.Errorf("Gitee 响应读取失败")
-		}
-		return nil, nil, fmt.Errorf("%s %s：读取响应失败：%w", method, u, err)
-	}
-	if int64(len(raw)) > limit {
-		return nil, nil, fmt.Errorf("%s %s：响应体超过 %d MiB", method, u, limit>>20)
-	}
-	return raw, resp.Header, nil
+	return r.doHTTP(ctx, client, method, u, body, limit, true)
 }
 
-func (r Ref) request(ctx context.Context, client *http.Client, method, u string, body any) (*http.Response, error) {
-	if r.Provider == gitcred.GiteeProvider {
-		if method != http.MethodGet || body != nil {
-			return nil, gitcred.ErrGiteeReadOnly
+// doHTTP 统一执行带瞬时传输故障退避重试的 HTTP 请求与响应体读取。
+// 将请求发送与响应体读取纳入同一重试循环，可同时兜底连接建立期 EOF 与响应读取期 UnexpectedEOF/reset；
+// 每次重试重建 bytes.NewReader 请求体并放弃复用空闲连接，避免再次命中对端已半关闭的 keep-alive 套接字。
+func (r Ref) doHTTP(ctx context.Context, client *http.Client, method, u string, body any, limit int64, strictLimit bool) ([]byte, http.Header, error) {
+	if r.Provider == gitcred.GiteeProvider && (method != http.MethodGet || body != nil) {
+		return nil, nil, gitcred.ErrGiteeReadOnly
+	}
+	var payload []byte
+	hasBody := body != nil
+	if hasBody {
+		var err error
+		payload, err = json.Marshal(body)
+		if err != nil {
+			return nil, nil, err
 		}
+	}
+	c := httpClient(client)
+	maxAttempts := len(scmTransientRetryBackoffs) + 1
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return nil, nil, err
+			}
+		}
+		raw, hdr, err, retryable := r.doHTTPOnce(ctx, c, method, u, payload, hasBody, limit, strictLimit, attempt > 0)
+		if err == nil {
+			return raw, hdr, nil
+		}
+		if !retryable || attempt >= len(scmTransientRetryBackoffs) {
+			return nil, nil, err
+		}
+		// 丢弃连接池里的空闲连接，防止下次尝试继续命中同一个半关闭连接。
+		c.CloseIdleConnections()
+		if sleepErr := sleepWithContext(ctx, scmTransientRetryBackoffs[attempt]); sleepErr != nil {
+			return nil, nil, sleepErr
+		}
+	}
+	return nil, nil, fmt.Errorf("%s %s：超出最大重试次数", method, u)
+}
+
+func (r Ref) doHTTPOnce(
+	ctx context.Context,
+	client *http.Client,
+	method, u string,
+	payload []byte,
+	hasBody bool,
+	limit int64,
+	strictLimit bool,
+	isRetry bool,
+) ([]byte, http.Header, error, bool) {
+	if r.Provider == gitcred.GiteeProvider {
 		resp, err := gitcred.GiteeGET(ctx, client, u, r.Token)
 		if err != nil {
-			return nil, err
+			// GiteeGET 屏蔽底层网络错误以防凭据泄露；仅在 ctx 未取消且为传输失败文案时对只读 GET 退避重试。
+			retryable := (ctx == nil || ctx.Err() == nil) && err.Error() == "Gitee 请求失败，请检查网络或凭据"
+			return nil, nil, err, retryable
 		}
+		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
-			resp.Body.Close()
-			return nil, &httpStatusError{resp.StatusCode, fmt.Sprintf("Gitee 仓库读取失败（HTTP %d）", resp.StatusCode)}
+			return nil, nil, &httpStatusError{resp.StatusCode, fmt.Sprintf("Gitee 仓库读取失败（HTTP %d）", resp.StatusCode)}, false
 		}
-		return resp, nil
-	}
-	var reader io.Reader
-	if body != nil {
-		raw, err := json.Marshal(body)
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 		if err != nil {
-			return nil, err
+			return nil, nil, fmt.Errorf("Gitee 响应读取失败"), isTransientTransportError(ctx, err)
 		}
-		reader = bytes.NewReader(raw)
+		if strictLimit && int64(len(raw)) > limit {
+			return nil, nil, fmt.Errorf("%s %s：响应体超过 %d MiB", method, u, limit>>20), false
+		}
+		return raw, resp.Header, nil, false
+	}
+
+	var reader io.Reader
+	if hasBody {
+		reader = bytes.NewReader(payload)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u, reader)
 	if err != nil {
-		return nil, err
+		return nil, nil, err, false
 	}
-	if body != nil {
+	if hasBody {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Accept", "application/json")
@@ -180,16 +271,32 @@ func (r Ref) request(ctx context.Context, client *http.Client, method, u string,
 	case "gitlab":
 		req.Header.Set("PRIVATE-TOKEN", r.Token)
 	}
-	resp, err := httpClient(client).Do(req)
+	if isRetry {
+		// 重试时主动建新连接，避免再次命中对端已关闭的 keep-alive 复用连接。
+		req.Close = true
+	}
+	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, nil, err, isTransientTransportError(ctx, err)
 	}
+	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		defer resp.Body.Close()
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, responseBodyLimit))
-		return nil, &httpStatusError{resp.StatusCode, fmt.Sprintf("%s %s：HTTP %d %s", method, u, resp.StatusCode, bytes.TrimSpace(raw))}
+		return nil, nil, &httpStatusError{resp.StatusCode, fmt.Sprintf("%s %s：HTTP %d %s", method, u, resp.StatusCode, bytes.TrimSpace(raw))}, false
 	}
-	return resp, nil
+	readLimit := limit
+	if strictLimit {
+		// 仓库文件的比对需要完整内容。多读一个字节用于区分刚好达到上限和被截断。
+		readLimit = limit + 1
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, readLimit))
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s %s：读取响应失败：%w", method, u, err), isTransientTransportError(ctx, err)
+	}
+	if strictLimit && int64(len(raw)) > limit {
+		return nil, nil, fmt.Errorf("%s %s：响应体超过 %d MiB", method, u, limit>>20), false
+	}
+	return raw, resp.Header, nil, false
 }
 
 // TestRepo 验证仓库可访问且凭据有权限。
