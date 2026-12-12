@@ -5,6 +5,7 @@ import { icon } from '../icons.js';
 import { refresh, toast } from '../store.js';
 import {
   DEFAULT_MAX_PARALLEL,
+  autoReworkMeta,
   batchStatusMeta,
   buildBatchStoryGroups,
   buildWaveGroups,
@@ -13,6 +14,7 @@ import {
   getSelectableUnstartedStories,
   isStoryDagUnsupportedError,
   mergeModeMeta,
+  normalizeAutoRework,
   normalizeMergeMode,
   normalizeMergeQueue,
 } from '../storyDag.js';
@@ -31,6 +33,7 @@ const emit = defineEmits(['close', 'updated']);
 const selectedIds = ref([]);
 const maxParallel = ref(DEFAULT_MAX_PARALLEL);
 const mergeMode = ref('auto');
+const autoRework = ref(true);
 
 const analyzing = ref(false);
 const launching = ref(false);
@@ -152,6 +155,7 @@ watch(
     analysisResult.value = null;
     maxParallel.value = clampMaxParallel(props.dagState?.maxParallel, DEFAULT_MAX_PARALLEL);
     mergeMode.value = normalizeMergeMode(props.dagState?.mergeMode);
+    autoRework.value = normalizeAutoRework(props.dagState?.autoRework);
     selectedIds.value = unstartedStories.value.map((s) => s.id);
     scheduleAnalyze(true);
   },
@@ -206,6 +210,7 @@ const batchBlockedIds = computed(() => (
 ));
 const mergeQueueEntries = computed(() => normalizeMergeQueue(props.dagState?.mergeQueue));
 const mergeModeInfo = computed(() => mergeModeMeta(mergeMode.value));
+const autoReworkInfo = computed(() => autoReworkMeta(autoRework.value));
 
 const canLaunch = computed(() => (
   props.canManage
@@ -235,10 +240,11 @@ async function launchBatch() {
   launching.value = true;
   analyzeError.value = '';
   try {
-    const res = await api.startStoryBatch(props.unitId, {
+    const res = await api.startStoryDAGBatch(props.unitId, {
       storyIds: [...selectedIds.value],
       maxParallel: clampMaxParallel(maxParallel.value, DEFAULT_MAX_PARALLEL),
       mergeMode: normalizeMergeMode(mergeMode.value),
+      autoRework: Boolean(autoRework.value),
     });
     const startedCount = Array.isArray(res?.startedIds) ? res.startedIds.length : 0;
     const queuedCount = Array.isArray(res?.queuedIds) ? res.queuedIds.length : 0;
@@ -288,6 +294,7 @@ async function triggerMerge(storyId) {
         <h2 id="story-dag-modal-title">智能并行交付 · Story DAG 编排</h2>
         <span class="tag t-info mono" style="font-size: 10px">{{ unitName || unitId }}</span>
         <span class="tag" :class="mergeModeInfo.tone" style="font-size: 10px">{{ mergeModeInfo.shortLabel }}</span>
+        <span class="tag" :class="autoReworkInfo.tone" style="font-size: 10px">{{ autoReworkInfo.shortLabel }}</span>
         <span class="spacer" />
         <button
           type="button"
@@ -408,6 +415,21 @@ async function triggerMerge(storyId) {
                   </label>
                 </div>
               </div>
+
+              <div class="sd-config-row sd-config-col">
+                <span class="sd-config-label">无人干预模式（AI 评审门禁）</span>
+                <label class="sd-auto-rework-card" :class="{ on: autoRework }">
+                  <input
+                    v-model="autoRework"
+                    type="checkbox"
+                    data-testid="story-dag-auto-rework"
+                  />
+                  <div class="sd-mode-text">
+                    <strong>无人干预：AI 评审不通过自动修复（最多 3 轮）</strong>
+                    <span class="small muted">评审需修改时自动改码、跑测并复审，通过后自动入队合入 main，人只需最终验证</span>
+                  </div>
+                </label>
+              </div>
             </div>
           </section>
 
@@ -516,7 +538,7 @@ async function triggerMerge(storyId) {
               批次 {{ activeBatch.batchId || activeBatch.id || '运行中' }}
             </span>
             <span v-if="activeBatch?.maxParallel" class="small muted">
-              并发 {{ activeBatch.maxParallel }} · {{ mergeModeMeta(activeBatch.mergeMode).shortLabel }}
+              并发 {{ activeBatch.maxParallel }} · {{ mergeModeMeta(activeBatch.mergeMode).shortLabel }} · {{ autoReworkMeta(activeBatch.autoRework).shortLabel }}
             </span>
             <span class="spacer" />
             <span class="small muted">共 {{ mergeQueueEntries.length }} 条追踪记录</span>
@@ -596,7 +618,7 @@ async function triggerMerge(storyId) {
                 <div
                   v-if="entry.error"
                   class="small"
-                  :class="entry.status === 'running' ? 'sd-mq-warn' : 'sd-mq-err'"
+                  :class="(entry.status === 'running' || entry.status === 'reworking') ? 'sd-mq-warn' : 'sd-mq-err'"
                 >{{ entry.error }}</div>
               </div>
               <div v-if="entry.meta.canTriggerMerge" class="sd-mq-ops">
@@ -618,7 +640,7 @@ async function triggerMerge(storyId) {
         <span class="small muted sd-ft-summary">
           <template v-if="hasCycle">存在环依赖，修复前无法启动批次</template>
           <template v-else-if="selectedIds.length">
-            已选 {{ selectedIds.length }} 条 Story · 并发上限 {{ maxParallel }} · {{ mergeModeInfo.shortLabel }}
+            已选 {{ selectedIds.length }} 条 Story · 并发上限 {{ maxParallel }} · {{ mergeModeInfo.shortLabel }} · {{ autoReworkInfo.shortLabel }}
           </template>
           <template v-else>请选择至少一条未开始 Story 发起并行交付</template>
         </span>
@@ -900,6 +922,32 @@ async function triggerMerge(storyId) {
   background: var(--bg-accent-soft);
 }
 .sd-mode-card input[type="radio"] {
+  width: auto;
+  min-width: 14px;
+  height: 14px;
+  padding: 0;
+  margin: 2px 0 0;
+  flex: 0 0 auto;
+  accent-color: var(--accent);
+  background: transparent;
+  border: 0;
+}
+.sd-auto-rework-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line-g);
+  background: var(--bg-inset);
+  cursor: pointer;
+  min-width: 0;
+}
+.sd-auto-rework-card.on {
+  border-color: var(--line-accent);
+  background: var(--bg-accent-soft);
+}
+.sd-auto-rework-card input[type="checkbox"] {
   width: auto;
   min-width: 14px;
   height: 14px;

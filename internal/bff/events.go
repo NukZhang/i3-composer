@@ -107,6 +107,15 @@ func (s *Server) receiveEvent(w http.ResponseWriter, r *http.Request, c reqCtx) 
 	}
 	// 收到的事件也要能推到页面：推给归属单元（没有就推给所有订阅者）。
 	s.publish(pbc, "event.received", rec)
+	if topic == "item.changed" && data != nil && strings.EqualFold(fmt.Sprint(data["kind"]), "blocked") {
+		if itemID, ok := data["item"].(string); ok && strings.TrimSpace(itemID) != "" {
+			s.publish(pbc, "item.blocked", map[string]any{
+				"id":     strings.TrimSpace(itemID),
+				"reason": data["reason"],
+				"step":   data["step"],
+			})
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"received": true, "topic": topic})
 	return nil
 }

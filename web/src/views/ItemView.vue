@@ -425,8 +425,27 @@ const reworkReason = computed(() => guidance.value?.reworkReason || '');
 const reworkRunning = computed(() => !!guidance.value?.reworkRunning);
 const reworkStage = computed(() => guidance.value?.reworkStage || '');
 const reworkLogs = computed(() => notes.value
-  .filter((n) => ['review_rework', 'ai_rework_progress', 'ai_rework_patched', 'ai_rework_passed', 'ai_rework_error', 'ai_rework_limit'].includes(n.action))
+  .filter((n) => ['auto_rework_triggered', 'review_rework', 'ai_rework_progress', 'ai_rework_patched', 'ai_rework_passed', 'ai_rework_error', 'ai_rework_limit'].includes(n.action))
   .slice(-6));
+const latestAutoReworkTrigger = computed(() => {
+  for (let i = notes.value.length - 1; i >= 0; i--) {
+    const act = notes.value[i]?.action;
+    if (act === 'ai_rework_passed' || act === 'ai_rework_limit' || act === 'ai_rework_error') return null;
+    if (act === 'auto_rework_triggered') return notes.value[i];
+  }
+  return null;
+});
+const autoReworkRound = computed(() => {
+  const fromStage = String(reworkStage.value || '').match(/第\s*(\d+)\s*\/\s*3\s*轮/);
+  if (fromStage) return Math.min(3, Math.max(1, Number(fromStage[1])));
+  const fromNote = String(latestAutoReworkTrigger.value?.text || '').match(/第\s*(\d+)\s*\/\s*3\s*轮/);
+  if (fromNote) return Math.min(3, Math.max(1, Number(fromNote[1])));
+  return Math.min(3, Math.max(1, reworkCount.value || 1));
+});
+const unattendedReworkActive = computed(() => (
+  (reworkRunning.value && (String(reworkStage.value || '').includes('无人干预') || Boolean(latestAutoReworkTrigger.value)))
+  || (!reworkRunning.value && Boolean(latestAutoReworkTrigger.value) && (item.value?.run === 'blocked' || item.value?.run === 'running'))
+));
 const reviewNeedsRework = computed(() => (
   !reworkRunning.value
   && !reviewStepDoing.value
@@ -2902,19 +2921,24 @@ function openItemSuperAgent() {
               失败用例：{{ testResult.failures.join('、') }}
             </div>
 
-            <!-- 评审整改闭环门禁条（#IL1Y69 / #IL1Y9D）：AI 评审需修改时拦截前进，支持 AI 研发自主改代码→编译测试→重跑交付→自动复审直至评审通过 -->
+            <!-- 评审整改闭环门禁条（#IL1Y69 / #IL1Y9D / #IL2AG0）：AI 评审需修改时拦截前进，无人干预模式自动触发 AI 研发改代码→编译测试→重跑交付→自动复审直至评审通过 -->
             <div
-              v-if="reworkRunning"
+              v-if="reworkRunning || unattendedReworkActive"
               class="inline-callout info rework-callout"
               data-testid="rework-running-banner"
               style="margin-top: 8px"
             >
               <div class="rework-head">
                 <div>
-                  <div class="rework-title info">AI 研发正在自动改代码、真跑测试并自动复审（评审通过前不放行 STEP 5）</div>
-                  <div class="small muted" style="margin-top: 2px">{{ reworkStage || '正在后台执行 AI 代码整改与离线编译测试…' }}</div>
+                  <div v-if="unattendedReworkActive" class="rework-title info" data-testid="unattended-auto-rework-notice">
+                    无人干预模式已自动触发 AI 修复与复审（第 {{ autoReworkRound }}/3 轮），通过后将直达 STEP 5 待你验证
+                  </div>
+                  <div v-else class="rework-title info">AI 研发正在自动改代码、真跑测试并自动复审（评审通过前不放行 STEP 5）</div>
+                  <div class="small muted" style="margin-top: 2px">{{ reworkStage || latestAutoReworkTrigger?.text || '正在后台执行 AI 代码整改与离线编译测试…' }}</div>
                 </div>
-                <span class="tag t-info" style="font-size: 10px">自主闭环执行中…</span>
+                <span class="tag" :class="unattendedReworkActive ? 't-warn' : 't-info'" style="font-size: 10px">
+                  {{ unattendedReworkActive ? `无人干预第 ${autoReworkRound}/3 轮` : '自主闭环执行中…' }}
+                </span>
               </div>
               <div v-if="reworkLogs.length" class="rework-log-list">
                 <div v-for="(lg, idx) in reworkLogs" :key="idx" class="rework-log-item">

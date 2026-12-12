@@ -9,12 +9,19 @@ export const MAX_MAX_PARALLEL = 5;
 
 const EMPTY_PLACEHOLDERS = new Set(['-', '—', '无', 'none', 'n/a', 'null']);
 
-// Merge Queue 状态徽标映射：与 Phase 2B（#IL2A49）及 #IL2AFA 后端状态机严格对齐。
+// Merge Queue 状态徽标映射：与 Phase 2B（#IL2A49）、#IL2AFA 及 #IL2AG0 后端状态机严格对齐。
 export const MERGE_QUEUE_STATUS_MAP = Object.freeze({
   running: Object.freeze({
     status: 'running',
     label: '执行中',
     tone: 't-info',
+    canTriggerMerge: false,
+    actionLabel: '',
+  }),
+  reworking: Object.freeze({
+    status: 'reworking',
+    label: 'AI 自动修复中',
+    tone: 't-warn',
     canTriggerMerge: false,
     actionLabel: '',
   }),
@@ -191,6 +198,35 @@ export function mergeModeMeta(mode) {
     nextMode: 'manual',
     tone: 't-ok',
     desc: '测试绿 + AI 评审通过 + Rebase 干净即自动 squash 合入 main 并清理分支',
+  };
+}
+
+/**
+ * 规范化无人干预自动修复开关（默认开启 true，仅显式 false 时关闭）。
+ */
+export function normalizeAutoRework(value) {
+  return value === false ? false : true;
+}
+
+export function autoReworkMeta(enabled) {
+  const on = normalizeAutoRework(enabled);
+  if (!on) {
+    return {
+      enabled: false,
+      label: '自动 AI 修复：已关闭',
+      shortLabel: '自动 AI 修复：关',
+      nextEnabled: true,
+      tone: 't-gray',
+      desc: 'AI 代码评审需修改时暂停，等待人工介入查看 review.md',
+    };
+  }
+  return {
+    enabled: true,
+    label: '自动 AI 修复：已开启',
+    shortLabel: '自动 AI 修复',
+    nextEnabled: false,
+    tone: 't-ok',
+    desc: '无人干预：AI 评审需修改时自动改码、跑测并复审（最多 3 轮），通过后直达人工最终验证',
   };
 }
 

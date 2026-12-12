@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -76,8 +77,14 @@ type Server struct {
 	sshSIT              *sshSITTarget
 	unitRegistryMu      sync.Mutex
 	activeWorkers       map[string]bool   // 本进程内正在处理的模型请求。
-	reworkMu            sync.Mutex                      // 保护 aiReworkStages
-	aiReworkStages      map[string]string               // key=pbc+":"+itemID，记录 AI 自动整改闭环当前阶段。
+	reworkMu              sync.Mutex                                    // 保护 AI 自动整改与无人干预开关状态
+	aiReworkStages        map[string]string                             // key=pbc+":"+itemID，记录 AI 自动整改闭环当前阶段。
+	unitAutoRework        map[string]bool                               // key=unitID，缺省为 true（默认开启无人干预 AI 自动修复）
+	itemAutoRework        map[string]bool                               // key=pbc+":"+itemID，单次 POST /api/items/{id}/run 的显式覆盖
+	autoReworkTriggered   map[string]string                             // key=pbc+":"+itemID -> 最近一次已触发整改的 headCodeVersion（防同代码死循环）
+	autoReworkChecking    map[string]bool                               // key=unitID，异步无人干预检测防重入
+	autoReworkCheckQueued map[string]bool                               // key=unitID，异步无人干预检测尾随合并
+	autoReworkLauncher    func(pbc, itemID, actor string, startRound int) // 单测可注入自定义自动修复执行器；生产默认走 runAutonomousAIReworkLoopWithOpts
 	reviewMu            sync.Mutex                      // 保护 aiReviewStages
 	aiReviewStages      map[string]string               // key=pbc+"/"+itemID，记录 AI 代码评审实时阶段（#IL289Z）。
 	checkReviewMu       sync.Mutex                      // 保护 checkReviewStatus
@@ -92,7 +99,9 @@ func NewServer(log *store.Store, d *dapr.Client, sess *Sessions, comp string) *S
 		Exec: &agentexec.Exec{}, agentInvokeDigest: agentInvokeVerifier(os.Getenv("I3_AGENT_INVOKE_TOKEN_SHA256")),
 		strictTestReleases: os.Getenv("I3_RELEASE_TEST_REQUIRE_GIT_REVIEW") == "1",
 		subs:               map[chan string]struct{}{}, activeWorkers: map[string]bool{},
-		aiReworkStages: map[string]string{}, aiReviewStages: map[string]string{}, checkReviewStatus: map[string]*checkAIReviewStatus{}}
+		aiReworkStages: map[string]string{}, unitAutoRework: map[string]bool{}, itemAutoRework: map[string]bool{},
+		autoReworkTriggered: map[string]string{}, autoReworkChecking: map[string]bool{}, autoReworkCheckQueued: map[string]bool{},
+		aiReviewStages: map[string]string{}, checkReviewStatus: map[string]*checkAIReviewStatus{}}
 }
 
 // wfName 是本实例使用的 workflow 名；没配就用默认名。
@@ -210,6 +219,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/units/{id}/story-dag/analyze", s.wrap(s.analyzeUnitStoryDAG))
 	m.HandleFunc("POST /api/units/{id}/story-dag/batch", s.wrap(s.startUnitStoryDAGBatch))
 	m.HandleFunc("PATCH /api/units/{id}/merge-mode", s.wrap(s.setUnitMergeMode))
+	m.HandleFunc("PATCH /api/units/{id}/auto-rework", s.wrap(s.setUnitAutoReworkHandler))
 	m.HandleFunc("POST /api/units/{id}/merge-queue/{storyId}/merge", s.wrap(s.mergeUnitStoryQueueEntry))
 	// v3.2：单元把 tag 打进「发布编排」池；发布是项目级动作，批次只能整批回滚。
 	m.HandleFunc("POST /api/units/{id}/tag", s.wrap(s.tagUnit))
@@ -798,6 +808,7 @@ func (s *Server) getItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 		"notes":         notes,
 		"reviewRunning": reviewRunning,
 		"reviewStage":   reviewStage,
+		"autoRework":    s.isAutoReworkEnabled(c.PBC, it.ID),
 	}
 	if href := s.goalBacklogBacklink(w, r, c, ledger.units, it); href != "" {
 		out["conversationHref"] = href
@@ -866,6 +877,14 @@ func (s *Server) runItem(w http.ResponseWriter, r *http.Request, c reqCtx) error
 func (s *Server) runItemWithHook(w http.ResponseWriter, r *http.Request, c reqCtx, onStarted func(inst string)) error {
 	if err := c.require(ActBuild); err != nil {
 		return err
+	}
+	var runIn struct {
+		AutoRework *bool `json:"autoRework"`
+	}
+	if r.Body != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&runIn); err != nil && !errors.Is(err, io.EOF) {
+			return fmt.Errorf("%w：%v", errBadRequest, err)
+		}
 	}
 	s.unitRegistryMu.Lock()
 	defer s.unitRegistryMu.Unlock()
@@ -1016,12 +1035,22 @@ func (s *Server) runItemWithHook(w http.ResponseWriter, r *http.Request, c reqCt
 	if !started {
 		return fmt.Errorf("%w：工作项 %s 未取得启动凭据", wf.ErrOrdinaryStartConflict, it.ID)
 	}
+	if runIn.AutoRework != nil {
+		s.setItemAutoRework(c.PBC, it.ID, *runIn.AutoRework)
+	} else {
+		s.clearItemAutoRework(c.PBC, it.ID)
+	}
+	s.clearAutoReworkDedup(c.PBC, it.ID)
 	if onStarted != nil {
 		onStarted(inst)
 	}
 	s.publish(c.PBC, "item.admitted", map[string]any{"id": it.ID, "waivers": len(adm.Waivers)})
 	s.publish(c.PBC, "item.run.started", map[string]any{"id": it.ID})
-	writeJSON(w, http.StatusAccepted, map[string]any{"id": it.ID, "instance": inst})
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"id":         it.ID,
+		"instance":   inst,
+		"autoRework": s.isAutoReworkEnabled(c.PBC, it.ID),
+	})
 	return nil
 }
 
@@ -1194,7 +1223,8 @@ func (s *Server) publish(pbc, typ string, payload map[string]any) {
 	}
 	s.mu.Unlock()
 
-	// 在释放 s.mu 后通知 Story DAG 调度器对账工作项终态，避免与 SSE 锁产生顺序环。
+	// 在释放 s.mu 后先检查无人干预自动修复，再通知 Story DAG 调度器对账工作项终态，避免与 SSE 锁产生顺序环。
+	s.onPublishedForAutoRework(pbc, typ, payload)
 	s.onPublishedForStoryDAG(pbc, typ)
 }
 

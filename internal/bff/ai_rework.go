@@ -390,6 +390,549 @@ func (s *Server) clearReworkState(pbc, itemID string) {
 	s.publish(pbc, "item.changed", map[string]any{"id": itemID})
 }
 
+// getUnitAutoRework 返回单元级的无人干预 AI 自动修复开关（默认开启 true，#IL2AG0）。
+func (s *Server) getUnitAutoRework(unitID string) bool {
+	unitID = strings.TrimSpace(unitID)
+	if s == nil || unitID == "" {
+		return true
+	}
+	s.reworkMu.Lock()
+	defer s.reworkMu.Unlock()
+	if v, ok := s.unitAutoRework[unitID]; ok {
+		return v
+	}
+	return true
+}
+
+// setUnitAutoRework 设置单元级无人干预 AI 自动修复开关。
+func (s *Server) setUnitAutoRework(unitID string, enabled bool) bool {
+	unitID = strings.TrimSpace(unitID)
+	if s == nil || unitID == "" {
+		return enabled
+	}
+	s.reworkMu.Lock()
+	if s.unitAutoRework == nil {
+		s.unitAutoRework = map[string]bool{}
+	}
+	s.unitAutoRework[unitID] = enabled
+	s.reworkMu.Unlock()
+	return enabled
+}
+
+// setItemAutoRework 记录单次 POST /api/items/{id}/run 显式指定的自动修复开关覆盖。
+func (s *Server) setItemAutoRework(pbc, itemID string, enabled bool) {
+	if s == nil || strings.TrimSpace(pbc) == "" || strings.TrimSpace(itemID) == "" {
+		return
+	}
+	s.reworkMu.Lock()
+	if s.itemAutoRework == nil {
+		s.itemAutoRework = map[string]bool{}
+	}
+	s.itemAutoRework[s.reworkKey(pbc, itemID)] = enabled
+	s.reworkMu.Unlock()
+}
+
+func (s *Server) clearItemAutoRework(pbc, itemID string) {
+	if s == nil || strings.TrimSpace(pbc) == "" || strings.TrimSpace(itemID) == "" {
+		return
+	}
+	s.reworkMu.Lock()
+	delete(s.itemAutoRework, s.reworkKey(pbc, itemID))
+	s.reworkMu.Unlock()
+}
+
+// isAutoReworkEnabled 按「工作项显式覆盖 > 活跃 DAG 批次配置 > 单元默认（true）」口径判断是否开启无人干预自动修复。
+func (s *Server) isAutoReworkEnabled(unitID, itemID string) bool {
+	unitID = strings.TrimSpace(unitID)
+	itemID = strings.TrimSpace(itemID)
+	if s == nil || unitID == "" {
+		return true
+	}
+	if itemID != "" {
+		s.reworkMu.Lock()
+		v, hasItem := s.itemAutoRework[s.reworkKey(unitID, itemID)]
+		s.reworkMu.Unlock()
+		if hasItem {
+			return v
+		}
+	}
+	// 不在持有 reworkMu 时获取 storyDAG 锁，避免锁顺序环。
+	if itemID != "" {
+		s.storyDAGMu.Lock()
+		dag := s.storyDAG
+		s.storyDAGMu.Unlock()
+		if dag != nil {
+			dag.mu.Lock()
+			if st := dag.batches[unitID]; st != nil && slices.Contains(st.batch.StoryIDs, itemID) {
+				v := st.batch.AutoRework
+				dag.mu.Unlock()
+				return v
+			}
+			dag.mu.Unlock()
+		}
+	}
+	return s.getUnitAutoRework(unitID)
+}
+
+// SetAutoReworkLauncher 仅供测试注入自定义自动修复执行器；传 nil 恢复默认闭环。
+func (s *Server) SetAutoReworkLauncher(fn func(pbc, itemID, actor string, startRound int)) {
+	s.reworkMu.Lock()
+	s.autoReworkLauncher = fn
+	s.reworkMu.Unlock()
+}
+
+func (s *Server) canRunAutoRework() bool {
+	if s == nil {
+		return false
+	}
+	if s.WorkerModel != nil {
+		return true
+	}
+	s.reworkMu.Lock()
+	hasLauncher := s.autoReworkLauncher != nil
+	s.reworkMu.Unlock()
+	return hasLauncher
+}
+
+func (s *Server) clearAutoReworkDedup(pbc, itemID string) {
+	if s == nil {
+		return
+	}
+	s.reworkMu.Lock()
+	delete(s.autoReworkTriggered, s.reworkKey(pbc, itemID))
+	s.reworkMu.Unlock()
+}
+
+func (s *Server) recordAutoReworkCodeVersion(pbc, itemID, codeVer string) {
+	if s == nil || strings.TrimSpace(codeVer) == "" {
+		return
+	}
+	s.reworkMu.Lock()
+	if s.autoReworkTriggered == nil {
+		s.autoReworkTriggered = map[string]string{}
+	}
+	s.autoReworkTriggered[s.reworkKey(pbc, itemID)] = strings.TrimSpace(codeVer)
+	s.reworkMu.Unlock()
+}
+
+func (s *Server) updateMergeQueueReworking(unitID, itemID, note string) {
+	if s == nil {
+		return
+	}
+	s.storyDAGMu.Lock()
+	mq := s.mergeQueue
+	s.storyDAGMu.Unlock()
+	if mq != nil {
+		mq.MarkReworking(unitID, itemID, note)
+	}
+}
+
+func headCodeVersionForItem(v *store.View, it *store.Item) string {
+	if v != nil {
+		if vs := v.Versions[domain.Code]; len(vs) > 0 {
+			if ver := strings.TrimSpace(vs[len(vs)-1].V); ver != "" {
+				return ver
+			}
+		}
+		if len(v.Commits) > 0 {
+			if cv := strings.TrimSpace(v.Commits[0].Tree[domain.Code]); cv != "" {
+				return cv
+			}
+			if no := strings.TrimSpace(v.Commits[0].No); no != "" {
+				return no
+			}
+		}
+	}
+	if it != nil && strings.TrimSpace(it.Version) != "" {
+		return strings.TrimSpace(it.Version)
+	}
+	return "v0"
+}
+
+// countCurrentCycleAutoReworkRounds 统计当前交付周期内该工作项已执行的自动修复轮次（不跨已完成或人工重启的历史周期，#IL2AG0）。
+func countCurrentCycleAutoReworkRounds(itemID string, facts []store.Fact, notes []store.ItemNote) (rounds int, limitReached bool) {
+	var (
+		triggered        int
+		patched          int
+		pendingReworkRun bool
+		sawFactNote      bool
+	)
+	for _, f := range facts {
+		if factItemID(f.Payload) != itemID {
+			continue
+		}
+		switch f.Type {
+		case store.FactItemVerified, store.FactTagCreated, store.FactItemPublished:
+			triggered, patched, limitReached, pendingReworkRun = 0, 0, false, false
+		case store.FactItemRunStarted:
+			if pendingReworkRun || f.Actor == "auto-rework" || f.Actor == "ai-rework" {
+				pendingReworkRun = false
+			} else {
+				triggered, patched, limitReached, pendingReworkRun = 0, 0, false, false
+			}
+		case store.FactItemNote:
+			var n store.ItemNote
+			if json.Unmarshal(f.Payload, &n) != nil {
+				continue
+			}
+			sawFactNote = true
+			switch n.Action {
+			case "auto_rework_triggered":
+				triggered++
+				pendingReworkRun = true
+			case "ai_rework_patched":
+				patched++
+				pendingReworkRun = true
+			case "ai_rework_limit":
+				limitReached = true
+				pendingReworkRun = false
+			case "ai_rework_passed":
+				triggered, patched, limitReached, pendingReworkRun = 0, 0, false, false
+			}
+		}
+	}
+	if !sawFactNote && len(notes) > 0 {
+		for _, n := range notes {
+			switch n.Action {
+			case "auto_rework_triggered":
+				triggered++
+			case "ai_rework_patched":
+				patched++
+			case "ai_rework_limit":
+				limitReached = true
+			case "ai_rework_passed":
+				triggered, patched, limitReached = 0, 0, false
+			}
+		}
+	}
+	return max(triggered, patched), limitReached
+}
+
+// isItemBlockedByAIReview 判断工作项是否为 Story 且受阻原因为 AI 代码评审未通过（changes_requested 且尚未通过），
+// 同时尊重人工显式点击「仅打回待人工修改」（BlockedBy 为工作台角色 BA/PA/DA/SA）不越权接管。
+func isItemBlockedByAIReview(it *store.Item, facts []store.Fact) bool {
+	if it == nil || !strings.EqualFold(strings.TrimSpace(it.Kind), "Story") {
+		return false
+	}
+	if !strings.EqualFold(strings.TrimSpace(it.Run), "blocked") {
+		return false
+	}
+	by := strings.TrimSpace(it.BlockedBy)
+	if Role(by).Valid() {
+		return false
+	}
+	verdict, _, stale, _, _ := reviewLoopStateFromFacts(it.ID, facts, it.Notes)
+	if verdict == "pass" && !stale {
+		return false
+	}
+	if strings.EqualFold(by, "ai-reviewer") {
+		return true
+	}
+	if verdict == "changes_requested" && !stale {
+		return true
+	}
+	return false
+}
+
+// shouldTriggerAutoReworkOnFactAppended 判断仅通过 fact.appended（Store.Notify）感知到的落链事件是否属于真实的 AI 评审拦截：
+// 要求最新一条事实为该 Story 的 FactItemBlocked，且存在真实交付启动/AI 评审记录/review 步受阻或处于活跃 DAG 批次中，
+// 避免在纯测试夹具预置历史数据时抢先拉起后台修复。
+func (s *Server) shouldTriggerAutoReworkOnFactAppended(pbc string, facts []store.Fact) (string, bool) {
+	if len(facts) == 0 {
+		return "", false
+	}
+	last := facts[len(facts)-1]
+	if last.Type != store.FactItemBlocked {
+		return "", false
+	}
+	itemID := strings.TrimSpace(factItemID(last.Payload))
+	if itemID == "" {
+		return "", false
+	}
+	var p struct {
+		By string `json:"by"`
+	}
+	_ = json.Unmarshal(last.Payload, &p)
+	by := strings.TrimSpace(p.By)
+	if by == "" {
+		by = strings.TrimSpace(last.Actor)
+	}
+	if Role(by).Valid() {
+		return "", false
+	}
+
+	inActiveBatch := false
+	s.storyDAGMu.Lock()
+	dag := s.storyDAG
+	s.storyDAGMu.Unlock()
+	if dag != nil {
+		dag.mu.Lock()
+		if st := dag.batches[pbc]; st != nil && slices.Contains(st.batch.StartedIDs, itemID) {
+			inActiveBatch = true
+		}
+		dag.mu.Unlock()
+	}
+	if inActiveBatch {
+		return itemID, true
+	}
+
+	hasRunOrReviewEvidence := false
+	for i := len(facts) - 2; i >= 0; i-- {
+		f := facts[i]
+		if factItemID(f.Payload) != itemID {
+			continue
+		}
+		switch f.Type {
+		case store.FactItemRunStarted:
+			hasRunOrReviewEvidence = true
+		case store.FactItemStepDone:
+			var stepPayload struct {
+				K  string `json:"k"`
+				St string `json:"st"`
+			}
+			if json.Unmarshal(f.Payload, &stepPayload) == nil && stepPayload.K == "review" && stepPayload.St == "blocked" {
+				hasRunOrReviewEvidence = true
+			}
+		case store.FactItemNote:
+			var n store.ItemNote
+			if json.Unmarshal(f.Payload, &n) == nil && n.Kind == "ai" && n.Action == "ai_review" && strings.TrimSpace(n.Text) != "" {
+				hasRunOrReviewEvidence = true
+			}
+		}
+		if hasRunOrReviewEvidence {
+			break
+		}
+	}
+	return itemID, hasRunOrReviewEvidence
+}
+
+func isUnitBusinessLedger(pbc string) bool {
+	pbc = strings.TrimSpace(pbc)
+	if pbc == "" {
+		return false
+	}
+	switch pbc {
+	case eventsLog, unitsLog, projectsLog, agentsLog, releasesLog, integrationsLog, itemNumbersLog, agentInvocationsLog, uploadSecurityLedger:
+		return false
+	}
+	return !store.IsPrivateAgentLedger(pbc) && !store.IsShadowLedger(pbc)
+}
+
+// onPublishedForAutoRework 在 s.publish 收到 item.blocked / event.received(blocked) / fact.appended 时，
+// 异步检查并触发无人干预 AI 自动修复（#IL2AG0）。
+func (s *Server) onPublishedForAutoRework(pbc, typ string, payload map[string]any) {
+	pbc = strings.TrimSpace(pbc)
+	if s == nil || s.Log == nil || !isUnitBusinessLedger(pbc) || !s.canRunAutoRework() {
+		return
+	}
+	switch strings.ToLower(strings.TrimSpace(typ)) {
+	case "item.blocked":
+		itemID := ""
+		if payload != nil {
+			if raw, ok := payload["id"].(string); ok {
+				itemID = strings.TrimSpace(raw)
+			}
+		}
+		if itemID == "" {
+			return
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			s.tryAutoTriggerAIRework(ctx, pbc, itemID, nil, nil)
+		}()
+	case "event.received":
+		if payload == nil {
+			return
+		}
+		if !strings.EqualFold(fmt.Sprint(payload["topic"]), "item.changed") {
+			return
+		}
+		data, _ := payload["data"].(map[string]any)
+		if data == nil || !strings.EqualFold(fmt.Sprint(data["kind"]), "blocked") {
+			return
+		}
+		itemID, _ := data["item"].(string)
+		itemID = strings.TrimSpace(itemID)
+		if itemID == "" {
+			return
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			s.tryAutoTriggerAIRework(ctx, pbc, itemID, nil, nil)
+		}()
+	case "fact.appended":
+		s.scheduleAutoReworkFactCheck(pbc)
+	}
+}
+
+func (s *Server) scheduleAutoReworkFactCheck(pbc string) {
+	s.reworkMu.Lock()
+	if s.autoReworkChecking == nil {
+		s.autoReworkChecking = map[string]bool{}
+	}
+	if s.autoReworkCheckQueued == nil {
+		s.autoReworkCheckQueued = map[string]bool{}
+	}
+	if s.autoReworkChecking[pbc] {
+		s.autoReworkCheckQueued[pbc] = true
+		s.reworkMu.Unlock()
+		return
+	}
+	s.autoReworkChecking[pbc] = true
+	s.reworkMu.Unlock()
+
+	go func() {
+		for {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			if facts, err := s.Log.Load(ctx, pbc); err == nil {
+				if itemID, ok := s.shouldTriggerAutoReworkOnFactAppended(pbc, facts); ok {
+					if v, projErr := store.Project(pbc, facts); projErr == nil {
+						s.tryAutoTriggerAIRework(ctx, pbc, itemID, v, facts)
+					}
+				}
+			}
+			cancel()
+
+			s.reworkMu.Lock()
+			if s.autoReworkCheckQueued[pbc] {
+				s.autoReworkCheckQueued[pbc] = false
+				s.reworkMu.Unlock()
+				continue
+			}
+			delete(s.autoReworkChecking, pbc)
+			delete(s.autoReworkCheckQueued, pbc)
+			s.reworkMu.Unlock()
+			return
+		}
+	}()
+}
+
+// tryAutoTriggerAIRework 原子校验无人干预自动修复的全部 5 项条件并启动异步闭环（#IL2AG0）：
+//  1. 目标工作项为 Story 且受阻原因为 AI 代码评审未通过（BlockedBy == "ai-reviewer" 或最新 ai_review 为 changes_requested 且尚未通过）；
+//  2. 单元/批次/工作项开启了 autoRework（默认 true）；
+//  3. getReworkState 当前未在运行（防止并发重入；若恰好被并发协程抢先启动，返回 active=true 避免对账误判受阻）；
+//  4. 当前交付周期内已完成的自动修复轮次 < maxAutoReworkRounds（3）；达上限时落注记熔断停止；
+//  5. 防同代码死循环去重：记录 (unitID, itemID, headCodeVersion)，同代码版本不重复触发。
+//
+// 返回值 triggered 表示本次调用新启动了修复；active 表示修复正在运行（新启动或已被并发协程启动）。
+func (s *Server) tryAutoTriggerAIRework(ctx context.Context, pbc, itemID string, v *store.View, facts []store.Fact) (triggered bool, active bool, stage string) {
+	pbc = strings.TrimSpace(pbc)
+	itemID = strings.TrimSpace(itemID)
+	if s == nil || s.Log == nil || pbc == "" || itemID == "" || !s.canRunAutoRework() {
+		return false, false, ""
+	}
+	if running, curStage := s.getReworkState(pbc, itemID); running {
+		return false, true, curStage
+	}
+	if facts == nil {
+		loaded, err := s.Log.Load(ctx, pbc)
+		if err != nil {
+			return false, false, ""
+		}
+		facts = loaded
+	}
+	if v == nil {
+		proj, err := store.Project(pbc, facts)
+		if err != nil {
+			return false, false, ""
+		}
+		v = proj
+	}
+	it := v.Items[itemID]
+	if !isItemBlockedByAIReview(it, facts) {
+		return false, false, ""
+	}
+	if !s.isAutoReworkEnabled(pbc, itemID) {
+		return false, false, ""
+	}
+
+	rounds, limitReached := countCurrentCycleAutoReworkRounds(itemID, facts, it.Notes)
+	codeVer := headCodeVersionForItem(v, it)
+	key := s.reworkKey(pbc, itemID)
+
+	if limitReached {
+		return false, false, ""
+	}
+	if rounds >= maxAutoReworkRounds {
+		// 连续 3 轮自动修复后复审仍未通过：明确熔断并仅追加一次上限说明注记交回人工处理。
+		s.reworkMu.Lock()
+		if curStage, running := s.aiReworkStages[key]; running {
+			s.reworkMu.Unlock()
+			return false, true, curStage
+		}
+		if s.autoReworkTriggered == nil {
+			s.autoReworkTriggered = map[string]string{}
+		}
+		alreadyNoted := s.autoReworkTriggered[key+":limit"] == codeVer
+		s.autoReworkTriggered[key] = codeVer
+		s.autoReworkTriggered[key+":limit"] = codeVer
+		s.reworkMu.Unlock()
+		if !alreadyNoted {
+			_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
+				ID:     itemID,
+				Kind:   "system",
+				Action: "ai_rework_limit",
+				Stage:  "review",
+				Text:   fmt.Sprintf("无人干预自动修复已达 %d 轮上限，请人工介入查看 review.md", maxAutoReworkRounds),
+				By:     "system",
+			})
+			s.publish(pbc, "item.changed", map[string]any{"id": itemID, "autoReworkLimit": true})
+		}
+		return false, false, ""
+	}
+
+	nextRound := rounds + 1
+	stage = fmt.Sprintf("【无人干预】第 %d/%d 轮：AI 代码评审需修改，自动启动 AI 研发修复与复审…", nextRound, maxAutoReworkRounds)
+
+	s.reworkMu.Lock()
+	if s.aiReworkStages == nil {
+		s.aiReworkStages = map[string]string{}
+	}
+	if s.autoReworkTriggered == nil {
+		s.autoReworkTriggered = map[string]string{}
+	}
+	if curStage, running := s.aiReworkStages[key]; running {
+		s.reworkMu.Unlock()
+		return false, true, curStage
+	}
+	if prevVer, seen := s.autoReworkTriggered[key]; seen && prevVer == codeVer && codeVer != "" {
+		s.reworkMu.Unlock()
+		return false, false, ""
+	}
+	s.aiReworkStages[key] = stage
+	s.autoReworkTriggered[key] = codeVer
+	launcher := s.autoReworkLauncher
+	s.reworkMu.Unlock()
+
+	// 若在 DAG 并发批次中，先将 Merge Queue 对应条目置为 reworking，避免并发对账误判受阻。
+	s.updateMergeQueueReworking(pbc, itemID, fmt.Sprintf("AI 自动修复第 %d/%d 轮中", nextRound, maxAutoReworkRounds))
+
+	_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
+		ID:     itemID,
+		Kind:   "system",
+		Action: "auto_rework_triggered",
+		Stage:  "implement",
+		Text:   fmt.Sprintf("【无人干预】AI 代码评审需修改，自动启动第 %d/%d 轮 AI 研发修复与复审", nextRound, maxAutoReworkRounds),
+		By:     "system",
+	})
+	s.publish(pbc, "item.changed", map[string]any{
+		"id":         itemID,
+		"stage":      stage,
+		"autoRework": true,
+		"round":      nextRound,
+	})
+	slog.Info("无人干预模式自动触发 AI 研发修复与复审", "unit", pbc, "item", itemID, "round", nextRound, "codeVer", codeVer)
+
+	if launcher != nil {
+		go launcher(pbc, itemID, "auto-rework", nextRound)
+	} else {
+		go s.runAutonomousAIReworkLoopWithOpts(pbc, itemID, "auto-rework", "", nextRound, true)
+	}
+	return true, true, stage
+}
+
 func (s *Server) loadItemLedgerCtx(ctx context.Context, pbc string) (*itemStatusLedger, error) {
 	facts, err := s.Log.Load(ctx, pbc)
 	if err != nil {
@@ -1029,6 +1572,17 @@ func (s *Server) runAIReviewCtx(ctx context.Context, pbc, itemID string) (verdic
 // runAutonomousAIReworkLoop 在后台执行「AI 改代码 → 真跑编译测试自愈 → 落草稿 → 跑交付流水线 → 自动 AI 复审」闭环，
 // 最多自动迭代 maxAutoReworkRounds 轮，直到 AI 代码评审结论为「通过」才放行至 STEP 5（#IL1Y9D）。
 func (s *Server) runAutonomousAIReworkLoop(pbc, itemID, actor, userInstructions string) {
+	s.runAutonomousAIReworkLoopWithOpts(pbc, itemID, actor, userInstructions, 1, false)
+}
+
+func (s *Server) runAutonomousAIReworkLoopWithOpts(pbc, itemID, actor, userInstructions string, startRound int, unattended bool) {
+	if startRound < 1 {
+		startRound = 1
+	}
+	stagePrefix := ""
+	if unattended {
+		stagePrefix = "【无人干预】"
+	}
 	var (
 		finalVerdict string
 		roundsDone   int
@@ -1044,9 +1598,10 @@ func (s *Server) runAutonomousAIReworkLoop(pbc, itemID, actor, userInstructions 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 
-	for round := 1; round <= maxAutoReworkRounds; round++ {
+	for round := startRound; round <= maxAutoReworkRounds; round++ {
 		roundsDone = round
-		s.setReworkStage(pbc, itemID, fmt.Sprintf("第 %d/%d 轮：AI 研发正在阅读评审报告并修改代码…", round, maxAutoReworkRounds))
+		s.setReworkStage(pbc, itemID, fmt.Sprintf("%s第 %d/%d 轮：AI 研发正在阅读评审报告并修改代码…", stagePrefix, round, maxAutoReworkRounds))
+		s.updateMergeQueueReworking(pbc, itemID, fmt.Sprintf("AI 自动修复第 %d/%d 轮中", round, maxAutoReworkRounds))
 
 		ledger, err := s.loadItemLedgerCtx(ctx, pbc)
 		if err != nil {
@@ -1062,6 +1617,7 @@ func (s *Server) runAutonomousAIReworkLoop(pbc, itemID, actor, userInstructions 
 			finalErr = fmt.Errorf("工作项 %s 不存在", itemID)
 			return
 		}
+		s.recordAutoReworkCodeVersion(pbc, itemID, headCodeVersionForItem(ledger.view, it))
 		unit := store.Unit{ID: pbc, Name: pbc, Kind: string(domain.KindPBC)}
 		if ledger.units != nil {
 			for _, u := range ledger.units.Units {
@@ -1190,7 +1746,7 @@ func (s *Server) runAutonomousAIReworkLoop(pbc, itemID, actor, userInstructions 
 		s.publish(pbc, "artifact.drafted", map[string]any{"t": domain.Code, "v": nextV})
 
 		// 3) 自动重新发起真实交付流水线（提交 → 测试 → AI 代码评审 → 构建产物 + digest → GitLab 同步）
-		s.setReworkStage(pbc, itemID, fmt.Sprintf("第 %d 轮：已落码 CODE %s，交付流水线测试与 AI 评审中…", round, nextV))
+		s.setReworkStage(pbc, itemID, fmt.Sprintf("%s第 %d/%d 轮：已落码 CODE %s，交付流水线测试与 AI 评审中…", stagePrefix, round, maxAutoReworkRounds, nextV))
 		inst, err := s.startOrdinaryItemDelivery(ctx, pbc, itemID, actor)
 		if err != nil {
 			finalErr = err
@@ -1238,7 +1794,7 @@ func (s *Server) runAutonomousAIReworkLoop(pbc, itemID, actor, userInstructions 
 
 		// 5) 复用交付流水线刚产出的最新 AI 评审结论；若本轮流水线未执行评审（或被跳过），再补调 runAIReviewCtx
 		if !hasFreshReview {
-			s.setReworkStage(pbc, itemID, fmt.Sprintf("第 %d 轮交付完成，正在自动执行 AI 代码复审…", round))
+			s.setReworkStage(pbc, itemID, fmt.Sprintf("%s第 %d/%d 轮交付完成，正在自动执行 AI 代码复审…", stagePrefix, round, maxAutoReworkRounds))
 			verdict, summary, err = s.runAIReviewCtx(ctx, pbc, itemID)
 			if err != nil {
 				finalErr = err
@@ -1280,7 +1836,19 @@ func (s *Server) runAutonomousAIReworkLoop(pbc, itemID, actor, userInstructions 
 		}
 
 		// 仅 verdict == "changes_requested"（有明确阻塞缺陷）且未达上限时，才自动进入下一轮整改。
+		// 记录本轮已产出代码版本 nextV，防止退出后同代码版本被事件重复拉起。
+		s.recordAutoReworkCodeVersion(pbc, itemID, nextV)
 		if round < maxAutoReworkRounds {
+			// 若用户在无人干预执行中途手动关闭了 autoRework，停止自动进入下一轮并交回人工。
+			if unattended && !s.isAutoReworkEnabled(pbc, itemID) {
+				_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
+					ID: itemID, Kind: "system", Action: "ai_rework_limit", Stage: "review",
+					Text: fmt.Sprintf("第 %d 轮 AI 复审仍需修改（%s），检测到自动修复开关已关闭，已停止后续自动整改并交回人工处理。", round, summary),
+					By:   "system",
+				})
+				return
+			}
+			s.updateMergeQueueReworking(pbc, itemID, fmt.Sprintf("AI 自动修复第 %d/%d 轮中", round+1, maxAutoReworkRounds))
 			_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
 				ID: itemID, Kind: "system", Action: "review_rework", Stage: "implement",
 				Text: fmt.Sprintf("第 %d 轮 AI 复审仍提示需修改（%s），系统自动进入第 %d/%d 轮 AI 研发整改…", round, summary, round+1, maxAutoReworkRounds),
@@ -1297,9 +1865,17 @@ func (s *Server) runAutonomousAIReworkLoop(pbc, itemID, actor, userInstructions 
 			continue
 		}
 
+		limitText := fmt.Sprintf("已完成 %d 轮 AI 自动整改与复审，最新评审仍有待完善项（%s），已停在 STEP 4 拦截验收；可补充要求后继续触发 AI 整改。", maxAutoReworkRounds, summary)
+		if unattended {
+			if strings.TrimSpace(summary) != "" {
+				limitText = fmt.Sprintf("无人干预自动修复已达 %d 轮上限，请人工介入查看 review.md（最新评审摘要：%s）", maxAutoReworkRounds, summary)
+			} else {
+				limitText = fmt.Sprintf("无人干预自动修复已达 %d 轮上限，请人工介入查看 review.md", maxAutoReworkRounds)
+			}
+		}
 		_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
 			ID: itemID, Kind: "system", Action: "ai_rework_limit", Stage: "review",
-			Text: fmt.Sprintf("已完成 %d 轮 AI 自动整改与复审，最新评审仍有待完善项（%s），已停在 STEP 4 拦截验收；可补充要求后继续触发 AI 整改。", maxAutoReworkRounds, summary),
+			Text: limitText,
 			By:   "system",
 		})
 	}

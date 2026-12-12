@@ -27,6 +27,7 @@ const (
 	MergeModeManual = "manual"
 
 	MergeStatusRunning          = "running"
+	MergeStatusReworking        = "reworking"
 	MergeStatusQueued           = "queued"
 	MergeStatusRebasing         = "rebasing"
 	MergeStatusTesting          = "testing"
@@ -381,7 +382,40 @@ func (q *StoryMergeQueue) TrackRunning(req MergeTrackRequest) MergeQueueEntry {
 	return cp
 }
 
-// MarkRunningFailed 当运行中的 Story 在交付流水线阶段受阻或失败时，将 running 追踪条目更新为 failed 并附摘要。
+// MarkReworking 当 Story 因 AI 代码评审未通过进入无人干预自动修复闭环时，
+// 将合入队列追踪条目更新为 reworking 并展示当前自动修复轮次提示，保留其槽位与 worktree（#IL2AG0）。
+func (q *StoryMergeQueue) MarkReworking(unitID, storyID, note string) (MergeQueueEntry, bool) {
+	unitID = strings.TrimSpace(unitID)
+	storyID = strings.TrimSpace(storyID)
+	note = strings.TrimSpace(note)
+	if unitID == "" || storyID == "" {
+		return MergeQueueEntry{}, false
+	}
+	uq := q.unitQueue(unitID)
+	uq.mu.Lock()
+	e := uq.entries[storyID]
+	if e == nil || (e.Status != MergeStatusRunning && e.Status != MergeStatusReworking) {
+		uq.mu.Unlock()
+		return MergeQueueEntry{}, false
+	}
+	if e.Status == MergeStatusReworking && e.Error == note {
+		cp := cloneMergeQueueEntry(*e)
+		uq.mu.Unlock()
+		return cp, false
+	}
+	e.Status = MergeStatusReworking
+	e.Error = note
+	e.UpdatedAt = q.nowStamp()
+	cp := cloneMergeQueueEntry(*e)
+	uq.mu.Unlock()
+
+	q.emitChange(unitID, "story.dag.updated", map[string]any{
+		"unit": unitID, "storyId": storyID, "status": cp.Status,
+	})
+	return cp, true
+}
+
+// MarkRunningFailed 当运行中或自动修复中的 Story 最终受阻或失败时，将追踪条目更新为 failed 并附摘要。
 func (q *StoryMergeQueue) MarkRunningFailed(unitID, storyID, reason string) (MergeQueueEntry, bool) {
 	unitID = strings.TrimSpace(unitID)
 	storyID = strings.TrimSpace(storyID)
@@ -391,7 +425,7 @@ func (q *StoryMergeQueue) MarkRunningFailed(unitID, storyID, reason string) (Mer
 	uq := q.unitQueue(unitID)
 	uq.mu.Lock()
 	e := uq.entries[storyID]
-	if e == nil || e.Status != MergeStatusRunning {
+	if e == nil || (e.Status != MergeStatusRunning && e.Status != MergeStatusReworking) {
 		uq.mu.Unlock()
 		return MergeQueueEntry{}, false
 	}
@@ -407,7 +441,7 @@ func (q *StoryMergeQueue) MarkRunningFailed(unitID, storyID, reason string) (Mer
 	return cp, true
 }
 
-// RemoveRunning 移除未绑定仓库且已完成交付的临时 running 追踪条目，避免完成后长期显示为「执行中」。
+// RemoveRunning 移除未绑定仓库且已完成交付的临时 running/reworking 追踪条目，避免完成后长期显示为进行中。
 func (q *StoryMergeQueue) RemoveRunning(unitID, storyID string) bool {
 	unitID = strings.TrimSpace(unitID)
 	storyID = strings.TrimSpace(storyID)
@@ -417,7 +451,7 @@ func (q *StoryMergeQueue) RemoveRunning(unitID, storyID string) bool {
 	uq := q.unitQueue(unitID)
 	uq.mu.Lock()
 	e := uq.entries[storyID]
-	if e == nil || e.Status != MergeStatusRunning {
+	if e == nil || (e.Status != MergeStatusRunning && e.Status != MergeStatusReworking) {
 		uq.mu.Unlock()
 		return false
 	}
@@ -434,7 +468,7 @@ func (q *StoryMergeQueue) RemoveRunning(unitID, storyID string) bool {
 }
 
 // TryClaimAutoEnqueue 原子检查并认领一次自动合入入队：
-// 仅当条目不存在或处于 running 状态时转为 queued 并返回 claimed=true；
+// 仅当条目不存在或处于 running / reworking 状态时转为 queued 并返回 claimed=true；
 // 若已处于 queued/rebasing/testing/awaiting_approval/merging/merged/conflict/failed 则直接返回 claimed=false，
 // 防止并发事件或页面刷新重复发起 PR 合入。
 func (q *StoryMergeQueue) TryClaimAutoEnqueue(req MergeEnqueueRequest) (MergeQueueEntry, bool, error) {
@@ -464,7 +498,7 @@ func (q *StoryMergeQueue) TryClaimAutoEnqueue(req MergeEnqueueRequest) (MergeQue
 	}
 
 	existing, exists := uq.entries[storyID]
-	if exists && existing != nil && existing.Status != MergeStatusRunning {
+	if exists && existing != nil && existing.Status != MergeStatusRunning && existing.Status != MergeStatusReworking {
 		cp := cloneMergeQueueEntry(*existing)
 		uq.mu.Unlock()
 		return cp, false, nil

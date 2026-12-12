@@ -16,11 +16,13 @@ import { api } from '../api.js';
 import { icon } from '../icons.js';
 import { latest, kindCls, kindText, ART, WORKER_NAME, pbcTestSource, isWaitingForTag, isBacklogItemMutable } from '../derive.js';
 import {
+  autoReworkMeta,
   findMergeQueueEntry,
   formatDependsOnBadge,
   indexMergeQueueByStory,
   isStoryDagUnsupportedError,
   mergeModeMeta,
+  normalizeAutoRework,
   normalizeMergeMode,
   normalizeMergeQueue,
   parseDependsOnInput,
@@ -91,6 +93,7 @@ const storyDagOpen = ref(false);
 const storyDagState = ref(null);
 const storyDagUnsupported = ref(false);
 const switchingMergeMode = ref(false);
+const switchingAutoRework = ref(false);
 const mergingStoryId = ref('');
 let storyDagReqSeq = 0;
 let storyDagAbort = null;
@@ -131,6 +134,8 @@ watch(() => [S.pbcId, S.tick], () => {
 
 const unitMergeMode = computed(() => normalizeMergeMode(storyDagState.value?.mergeMode));
 const unitMergeModeInfo = computed(() => mergeModeMeta(unitMergeMode.value));
+const unitAutoRework = computed(() => normalizeAutoRework(storyDagState.value?.autoRework));
+const unitAutoReworkInfo = computed(() => autoReworkMeta(unitAutoRework.value));
 const dagNodeByUpper = computed(() => {
   const map = new Map();
   const nodes = storyDagState.value?.plan?.nodes;
@@ -195,6 +200,30 @@ async function toggleUnitMergeMode() {
     }
   } finally {
     switchingMergeMode.value = false;
+  }
+}
+
+async function toggleUnitAutoRework() {
+  const id = S.pbcId;
+  if (!id || switchingAutoRework.value) return;
+  const nextEnabled = unitAutoReworkInfo.value.nextEnabled;
+  switchingAutoRework.value = true;
+  try {
+    const res = await api.updateUnitAutoRework(id, nextEnabled);
+    const applied = normalizeAutoRework(res?.autoRework ?? nextEnabled);
+    storyDagUnsupported.value = false;
+    storyDagState.value = { ...(storyDagState.value || { unit: id }), autoRework: applied };
+    toast(`已切换单元无人干预模式：${autoReworkMeta(applied).label}`, 'ok');
+    await Promise.all([refresh(), loadStoryDag()]);
+  } catch (e) {
+    if (isStoryDagUnsupportedError(e)) {
+      storyDagUnsupported.value = true;
+      toast('当前后端版本尚未启用自动 AI 修复开关接口', 'warn');
+    } else {
+      toast('切换自动 AI 修复失败：' + (e.message || '请稍后重试'), 'err');
+    }
+  } finally {
+    switchingAutoRework.value = false;
   }
 }
 
@@ -1042,6 +1071,17 @@ const acMap = computed(() => {
         </button>
         <button
           type="button"
+          class="btn small bk-merge-mode-btn bk-auto-rework-btn"
+          :disabled="switchingAutoRework || !S.pbcId"
+          data-testid="unit-auto-rework-toggle"
+          :title="unitAutoReworkInfo.desc + '（点击切换无人干预自动修复）'"
+          @click="toggleUnitAutoRework"
+        >
+          <span class="bk-mode-dot" :class="unitAutoRework ? 'ok' : 'muted'" />
+          <span>{{ switchingAutoRework ? '切换中…' : unitAutoReworkInfo.shortLabel }}</span>
+        </button>
+        <button
+          type="button"
           class="btn small"
           data-testid="open-story-dag-btn"
           title="分析 Story 依赖图、拓扑并行波次与 Merge Queue 状态"
@@ -1620,10 +1660,11 @@ const acMap = computed(() => {
 .bk-title-body{flex:1 1 auto;min-width:0;line-height:1.45}
 .bk-title-text{line-height:1.45;overflow-wrap:break-word;word-break:break-word}
 .bk-sub-cnt{display:inline-flex;align-items:center;vertical-align:1px;margin-left:6px;font-size:10px;font-weight:400;color:var(--tx-11);background:var(--bg-inset);border:1px solid var(--line-e);border-radius:999px;padding:0 6px;line-height:16px;white-space:nowrap}
-.bk-merge-mode-btn{gap:5px;border-color:var(--line-g);background:var(--bg-inset);color:var(--tx-3)}
+.bk-merge-mode-btn{gap:5px;border-color:var(--line-g);background:var(--bg-inset);color:var(--tx-3);flex-shrink:0;white-space:nowrap}
 .bk-mode-dot{width:6px;height:6px;border-radius:50%;flex:0 0 6px}
 .bk-mode-dot.ok{background:var(--ok)}
 .bk-mode-dot.warn{background:var(--warn)}
+.bk-mode-dot.muted{background:var(--tx-11)}
 .bk-dag-cnt{font-size:9px;padding:0 5px;margin-left:2px}
 .bk-story-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:3px;min-width:0;max-width:100%}
 .bk-dep-badge{display:inline-flex;align-items:center;font-size:10px;line-height:16px;padding:0 6px;border-radius:999px;background:var(--bg-purple-soft);color:var(--purple);border:1px solid var(--line-purple);white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}

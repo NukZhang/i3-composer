@@ -41,6 +41,7 @@ type StoryDAGBatch struct {
 	BlockedIDs   []string `json:"blockedIds,omitempty"`
 	MaxParallel  int      `json:"maxParallel"`
 	MergeMode    string   `json:"mergeMode"`
+	AutoRework   bool     `json:"autoRework"`
 	UpdatedAt    string   `json:"updatedAt"`
 }
 
@@ -251,14 +252,18 @@ func (s *Server) collectUnitStoryState(unitID string, v *store.View) (completed 
 			} else {
 				pendingMerge[entry.StoryID] = true
 			}
-		case MergeStatusQueued, MergeStatusRebasing, MergeStatusTesting,
+		case MergeStatusReworking, MergeStatusQueued, MergeStatusRebasing, MergeStatusTesting,
 			MergeStatusAwaitingApproval, MergeStatusMerging, MergeStatusConflict:
-			// 已进入 Merge Queue 但尚未合入 main：前置代码尚未落入主干，不能提前释放下游硬依赖。
+			// 已进入自动修复或 Merge Queue 但尚未合入 main：前置代码尚未落入主干，不能提前释放下游硬依赖。
 			pendingMerge[entry.StoryID] = true
+			if entry.Status == MergeStatusReworking {
+				running[entry.StoryID] = true
+			}
 		}
 	}
 
 	dag.mu.Lock()
+	var startedIDsCopy []string
 	if st := dag.batches[unitID]; st != nil {
 		for _, id := range st.batch.CompletedIDs {
 			completed[id] = true
@@ -268,6 +273,7 @@ func (s *Server) collectUnitStoryState(unitID string, v *store.View) (completed 
 			delete(running, id)
 			delete(completed, id)
 		}
+		startedIDsCopy = append([]string(nil), st.batch.StartedIDs...)
 		for _, id := range st.batch.StartedIDs {
 			// 若该 Story 拥有隔离 worktree 且尚未合入 main，则即使账本已记为 verified，
 			// 在 Merge Queue 合入 main 前也不能提前把下游硬依赖视为已满足。
@@ -276,22 +282,37 @@ func (s *Server) collectUnitStoryState(unitID string, v *store.View) (completed 
 					pendingMerge[id] = true
 				}
 			}
-			// 必须先以账本最新状态 v.Items[id] 为准：若账本中该项已是终态（verified/tagged/published/blocked/failed/waiting 或 done），
-			// 不得再把它塞进 running 集合占用并发槽位。
-			var it *store.Item
-			if v != nil {
-				it = v.Items[id]
-			}
-			if it != nil && storyItemIsTerminal(it) {
-				delete(running, id)
-				continue
-			}
-			if !completed[id] {
-				running[id] = true
-			}
 		}
 	}
 	dag.mu.Unlock()
+
+	for _, id := range startedIDsCopy {
+		// 若该 Story 正处于无人干预 AI 自动修复闭环，即使账本暂时是 blocked 也必须继续占用并发槽位与 worktree（#IL2AG0）。
+		reworkRunning, _ := s.getReworkState(unitID, id)
+		if entry, ok := mq.GetEntry(unitID, id); ok && entry.Status == MergeStatusReworking {
+			reworkRunning = true
+		}
+		if reworkRunning {
+			if !completed[id] {
+				running[id] = true
+				pendingMerge[id] = true
+			}
+			continue
+		}
+		// 必须先以账本最新状态 v.Items[id] 为准：若账本中该项已是终态（verified/tagged/published/blocked/failed/waiting 或 done），
+		// 不得再把它塞进 running 集合占用并发槽位。
+		var it *store.Item
+		if v != nil {
+			it = v.Items[id]
+		}
+		if it != nil && storyItemIsTerminal(it) {
+			delete(running, id)
+			continue
+		}
+		if !completed[id] {
+			running[id] = true
+		}
+	}
 
 	for id := range pendingMerge {
 		delete(completed, id)
@@ -434,6 +455,7 @@ func (s *Server) getUnitStoryDAG(w http.ResponseWriter, r *http.Request, c reqCt
 
 	dag, mq := s.ensureStoryDAG()
 	mode := mq.GetMergeMode(unitID)
+	unitAutoRework := s.getUnitAutoRework(unitID)
 	completed, running := s.collectUnitStoryState(unitID, v)
 	plan, _, err := buildUnitStoryDAGPlan(v, nil, true, completed, running)
 	if err != nil {
@@ -458,6 +480,7 @@ func (s *Server) getUnitStoryDAG(w http.ResponseWriter, r *http.Request, c reqCt
 			CompletedIDs: []string{},
 			MaxParallel:  maxParallel,
 			MergeMode:    mode,
+			AutoRework:   unitAutoRework,
 		}
 	}
 	dag.mu.Unlock()
@@ -474,6 +497,7 @@ func (s *Server) getUnitStoryDAG(w http.ResponseWriter, r *http.Request, c reqCt
 	writeJSON(w, http.StatusOK, map[string]any{
 		"unit":        unitID,
 		"mergeMode":   mode,
+		"autoRework":  unitAutoRework,
 		"maxParallel": maxParallel,
 		"plan":        plan,
 		"readyIds":    readyIDs,
@@ -553,6 +577,7 @@ func (s *Server) startUnitStoryDAGBatch(w http.ResponseWriter, r *http.Request, 
 		StoryIDs    []string `json:"storyIds"`
 		MaxParallel int      `json:"maxParallel"`
 		MergeMode   string   `json:"mergeMode"`
+		AutoRework  *bool    `json:"autoRework"`
 	}
 	if r.Body != nil {
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
@@ -571,6 +596,10 @@ func (s *Server) startUnitStoryDAGBatch(w http.ResponseWriter, r *http.Request, 
 			return err
 		}
 		mode = norm
+	}
+	autoRework := s.getUnitAutoRework(unitID)
+	if in.AutoRework != nil {
+		autoRework = s.setUnitAutoRework(unitID, *in.AutoRework)
 	}
 
 	maxParallel := in.MaxParallel
@@ -680,6 +709,7 @@ func (s *Server) startUnitStoryDAGBatch(w http.ResponseWriter, r *http.Request, 
 		CompletedIDs: completedIDs,
 		MaxParallel:  maxParallel,
 		MergeMode:    mode,
+		AutoRework:   autoRework,
 		UpdatedAt:    now,
 	}
 
@@ -700,6 +730,7 @@ func (s *Server) startUnitStoryDAGBatch(w http.ResponseWriter, r *http.Request, 
 		"startedIds": startedIDs,
 		"queuedIds":  queuedIDs,
 		"mergeMode":  mode,
+		"autoRework": autoRework,
 	})
 
 	resp := map[string]any{
@@ -708,6 +739,7 @@ func (s *Server) startUnitStoryDAGBatch(w http.ResponseWriter, r *http.Request, 
 		"queuedIds":  queuedIDs,
 		"plan":       plan,
 		"mergeMode":  mode,
+		"autoRework": autoRework,
 	}
 	if len(startErrors) > 0 {
 		resp["warnings"] = startErrors
@@ -748,6 +780,46 @@ func (s *Server) setUnitMergeMode(w http.ResponseWriter, r *http.Request, c reqC
 	writeJSON(w, http.StatusOK, map[string]any{
 		"unit":      unitID,
 		"mergeMode": mode,
+	})
+	return nil
+}
+
+// setUnitAutoReworkHandler 处理 PATCH /api/units/{id}/auto-rework：
+// 切换单元级无人干预 AI 自动修复开关（默认 true）并同步活跃批次与广播 SSE 通知（#IL2AG0）。
+func (s *Server) setUnitAutoReworkHandler(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	if err := c.require(ActBuild); err != nil {
+		return err
+	}
+	unitID := strings.TrimSpace(r.PathValue("id"))
+	if _, err := s.registeredUnit(r.Context(), unitID); err != nil {
+		return err
+	}
+	var in struct {
+		AutoRework *bool `json:"autoRework"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil {
+		return fmt.Errorf("%w：%v", errBadRequest, err)
+	}
+	if in.AutoRework == nil {
+		return fmt.Errorf("%w：缺少布尔字段 autoRework", errBadRequest)
+	}
+	enabled := s.setUnitAutoRework(unitID, *in.AutoRework)
+
+	dag, _ := s.ensureStoryDAG()
+	dag.mu.Lock()
+	if st := dag.batches[unitID]; st != nil {
+		st.batch.AutoRework = enabled
+		st.batch.UpdatedAt = dag.now().UTC().Format(time.RFC3339)
+	}
+	dag.mu.Unlock()
+
+	s.publish(unitID, "story.dag.updated", map[string]any{
+		"unit":       unitID,
+		"autoRework": enabled,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"unit":       unitID,
+		"autoRework": enabled,
 	})
 	return nil
 }
@@ -1072,14 +1144,16 @@ func (s *Server) reconcileUnitStoryBatch(ctx context.Context, unitID string, v *
 		return out, []string{}, nil
 	}
 
+	var facts []store.Fact
 	if v == nil {
 		if s.Log == nil {
 			return StoryDAGBatch{}, []string{}, nil
 		}
-		facts, err := s.Log.Load(ctx, unitID)
+		loadedFacts, err := s.Log.Load(ctx, unitID)
 		if err != nil {
 			return StoryDAGBatch{}, []string{}, err
 		}
+		facts = loadedFacts
 		v, err = store.Project(unitID, facts)
 		if err != nil {
 			return StoryDAGBatch{}, []string{}, err
@@ -1141,30 +1215,67 @@ func (s *Server) reconcileUnitStoryBatch(ctx context.Context, unitID string, v *
 		}
 
 		if storyItemIsBlockedOrFailed(it) {
-			reason := strings.TrimSpace(it.Blocked)
-			if reason == "" {
-				reason = strings.TrimSpace(it.Failed)
-			}
-			if reason == "" {
-				reason = fmt.Sprintf("工作项交付未通过（run=%s）", strings.TrimSpace(it.Run))
-			}
-			dag.mu.Lock()
-			if cur := dag.batches[unitID]; cur != nil && cur.batch.BatchID == batchID {
-				cur.batch.StartedIDs = removeString(cur.batch.StartedIDs, sid)
-				cur.batch.QueuedIDs = removeString(cur.batch.QueuedIDs, sid)
-				if !slices.Contains(cur.batch.BlockedIDs, sid) {
-					cur.batch.BlockedIDs = append(cur.batch.BlockedIDs, sid)
+			// #IL2AG0：若因 AI 代码评审未通过进入 blocked，先检查/自动拉起无人干预 AI 修复闭环；
+			// 修复运行中或刚刚被自动触发时，绝不提前移入 blockedIds，保留槽位与 worktree，并将 mergeQueue 更新为 reworking。
+			reworkRunning, reworkStage := s.getReworkState(unitID, sid)
+			reworkActive := reworkRunning
+			if !reworkActive && s.canRunAutoRework() {
+				// 始终基于最新账本重判，防止在 rework 刚结束并写入 verified 的临界窗口用旧快照误判受阻或重复拉起。
+				if freshFacts, lerr := s.Log.Load(ctx, unitID); lerr == nil {
+					if freshView, perr := store.Project(unitID, freshFacts); perr == nil {
+						facts = freshFacts
+						v = freshView
+						if freshIt := freshView.Items[sid]; freshIt != nil {
+							it = freshIt
+						}
+					}
 				}
-				changed = true
+				if storyItemIsBlockedOrFailed(it) {
+					_, active, autoStage := s.tryAutoTriggerAIRework(ctx, unitID, sid, v, facts)
+					reworkActive = active
+					if active && reworkStage == "" {
+						reworkStage = autoStage
+					}
+				}
 			}
-			dag.mu.Unlock()
-			mq.MarkRunningFailed(unitID, sid, reason)
-			continue
+			if reworkActive {
+				note := formatReworkingQueueHint(it, facts, reworkStage)
+				if _, updated := mq.MarkReworking(unitID, sid, note); updated || mqEntry.Status != MergeStatusReworking {
+					changed = true
+				}
+				continue
+			}
+
+			if storyItemIsBlockedOrFailed(it) {
+				reason := strings.TrimSpace(it.Blocked)
+				if reason == "" {
+					reason = strings.TrimSpace(it.Failed)
+				}
+				if reason == "" {
+					reason = fmt.Sprintf("工作项交付未通过（run=%s）", strings.TrimSpace(it.Run))
+				}
+				dag.mu.Lock()
+				if cur := dag.batches[unitID]; cur != nil && cur.batch.BatchID == batchID {
+					cur.batch.StartedIDs = removeString(cur.batch.StartedIDs, sid)
+					cur.batch.QueuedIDs = removeString(cur.batch.QueuedIDs, sid)
+					if !slices.Contains(cur.batch.BlockedIDs, sid) {
+						cur.batch.BlockedIDs = append(cur.batch.BlockedIDs, sid)
+					}
+					changed = true
+				}
+				dag.mu.Unlock()
+				mq.MarkRunningFailed(unitID, sid, reason)
+				continue
+			}
 		}
 
 		if storyItemIsDone(it) {
 			if hasMQEntry && mq.IsCompleting(unitID, sid) {
 				// 正在执行 OnMerged，由 onStoryMerged 同步收口并唤醒下游。
+				continue
+			}
+			// 若自动修复仍在收尾且当前尚未落 verified（例如旧流水线 waiting 态正在跑额外复审），等待复审结束再推进合入。
+			if reworkRunning, _ := s.getReworkState(unitID, sid); reworkRunning && !strings.EqualFold(strings.TrimSpace(it.Run), "verified") {
 				continue
 			}
 			wtPath := strings.TrimSpace(wtCopy[sid].WorktreePath)
@@ -1183,7 +1294,7 @@ func (s *Server) reconcileUnitStoryBatch(ctx context.Context, unitID string, v *
 			}
 
 			if shouldMerge {
-				if !hasMQEntry || mqEntry.Status == MergeStatusRunning {
+				if !hasMQEntry || mqEntry.Status == MergeStatusRunning || mqEntry.Status == MergeStatusReworking {
 					_, claimed, claimErr := mq.TryClaimAutoEnqueue(MergeEnqueueRequest{
 						UnitID:       unitID,
 						StoryID:      sid,
@@ -1218,7 +1329,7 @@ func (s *Server) reconcileUnitStoryBatch(ctx context.Context, unitID string, v *
 				changed = true
 			}
 			dag.mu.Unlock()
-			if hasMQEntry && mqEntry.Status == MergeStatusRunning {
+			if hasMQEntry && (mqEntry.Status == MergeStatusRunning || mqEntry.Status == MergeStatusReworking) {
 				if isWorktreeDegradeError(fbReason) {
 					mq.MarkRunningFailed(unitID, sid, "Story 已完成交付，但因 Worktree 降级未自动推 PR："+fbReason)
 				} else {
@@ -1270,6 +1381,7 @@ func (s *Server) reconcileUnitStoryBatch(ctx context.Context, unitID string, v *
 			"blockedIds":   finalBatch.BlockedIDs,
 			"unblockedIds": wokenIDs,
 			"mergeMode":    finalBatch.MergeMode,
+			"autoRework":   finalBatch.AutoRework,
 		})
 	}
 	return finalBatch, wokenIDs, nil
@@ -1660,4 +1772,26 @@ func removeString(list []string, target string) []string {
 		out = append(out, s)
 	}
 	return out
+}
+
+func formatReworkingQueueHint(it *store.Item, facts []store.Fact, stage string) string {
+	stage = strings.TrimSpace(stage)
+	// 若 stage 已包含具体轮次（如「第 2/3 轮」），提炼为紧凑可读的 Merge Queue 提示。
+	for round := 1; round <= maxAutoReworkRounds; round++ {
+		needle := fmt.Sprintf("第 %d/%d 轮", round, maxAutoReworkRounds)
+		if strings.Contains(stage, needle) {
+			return fmt.Sprintf("AI 自动修复第 %d/%d 轮中", round, maxAutoReworkRounds)
+		}
+	}
+	if it != nil {
+		rounds, _ := countCurrentCycleAutoReworkRounds(it.ID, facts, it.Notes)
+		if rounds < 1 {
+			rounds = 1
+		}
+		if rounds > maxAutoReworkRounds {
+			rounds = maxAutoReworkRounds
+		}
+		return fmt.Sprintf("AI 自动修复第 %d/%d 轮中", rounds, maxAutoReworkRounds)
+	}
+	return fmt.Sprintf("AI 自动修复第 1/%d 轮中", maxAutoReworkRounds)
 }

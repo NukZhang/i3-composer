@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   DEFAULT_MAX_PARALLEL,
+  autoReworkMeta,
   batchStatusMeta,
   buildBatchStoryGroups,
   buildWaveGroups,
@@ -19,6 +20,7 @@ import {
   isStoryDagUnsupportedError,
   mergeModeMeta,
   mergeQueueStatusMeta,
+  normalizeAutoRework,
   normalizeMergeMode,
   normalizeMergeQueue,
   parseDependsOnInput,
@@ -68,9 +70,10 @@ test('toggleDependsOnId 与 formatDependsOnBadge：快捷勾选切换及行内�
   });
 });
 
-test('mergeQueueStatusMeta：完整覆盖 9 类 Merge Queue 状态（含 running）与人工合并触发条件', () => {
+test('mergeQueueStatusMeta：完整覆盖 10 类 Merge Queue 状态（含 running / reworking）与人工合并触发条件', () => {
   const cases = [
     ['running', '执行中', 't-info', false, ''],
+    ['reworking', 'AI 自动修复中', 't-warn', false, ''],
     ['queued', '排队中', 't-gray', false, ''],
     ['rebasing', 'Rebase 中', 't-info', false, ''],
     ['testing', '复测中', 't-info', false, ''],
@@ -90,9 +93,29 @@ test('mergeQueueStatusMeta：完整覆盖 9 类 Merge Queue 状态（含 running
 
   // 大小写兼容及未知状态降级
   assert.equal(mergeQueueStatusMeta('RUNNING').label, '执行中');
+  assert.equal(mergeQueueStatusMeta('REWORKING').label, 'AI 自动修复中');
+  assert.equal(mergeQueueStatusMeta('REWORKING').tone, 't-warn');
   assert.equal(mergeQueueStatusMeta('AWAITING_APPROVAL').canTriggerMerge, true);
   assert.equal(mergeQueueStatusMeta('custom_phase').tone, 't-gray');
   assert.equal(mergeQueueStatusMeta('custom_phase').canTriggerMerge, false);
+});
+
+test('normalizeAutoRework 与 autoReworkMeta：默认开启无人干预模式，显式 false 关闭', () => {
+  assert.equal(normalizeAutoRework(undefined), true);
+  assert.equal(normalizeAutoRework(null), true);
+  assert.equal(normalizeAutoRework(true), true);
+  assert.equal(normalizeAutoRework(false), false);
+
+  const onMeta = autoReworkMeta(true);
+  assert.equal(onMeta.enabled, true);
+  assert.equal(onMeta.shortLabel, '自动 AI 修复');
+  assert.equal(onMeta.nextEnabled, false);
+  assert.equal(onMeta.tone, 't-ok');
+
+  const offMeta = autoReworkMeta(false);
+  assert.equal(offMeta.enabled, false);
+  assert.equal(offMeta.nextEnabled, true);
+  assert.equal(offMeta.tone, 't-gray');
 });
 
 test('batchStatusMeta 与 buildBatchStoryGroups：正确归类进行中/排队中/已完成/受阻 Story ID 明细', () => {
@@ -228,22 +251,29 @@ test('前端 API 契约、关键测试锚点与响应式/主题不变量（#IL2A
   const dagModal = readSrc('components/StoryDagModal.vue');
   const editModal = readSrc('components/BacklogItemEditModal.vue');
 
-  // 1. 严格对齐 5 个 Story DAG / Merge Queue HTTP 契约
+  // 1. 严格对齐 Story DAG / Merge Queue / Auto-Rework HTTP 契约
   assert.match(apiJs, /\/api\/units\/'\s*\+\s*encodeURIComponent\(unit\)\s*\+\s*'\/story-dag'/);
   assert.match(apiJs, /\/api\/units\/'\s*\+\s*encodeURIComponent\(unit\)\s*\+\s*'\/story-dag\/analyze'/);
   assert.match(apiJs, /\/api\/units\/'\s*\+\s*encodeURIComponent\(unit\)\s*\+\s*'\/story-dag\/batch'/);
   assert.match(apiJs, /\/api\/units\/'\s*\+\s*encodeURIComponent\(unit\)\s*\+\s*'\/merge-mode'/);
+  assert.match(apiJs, /\/api\/units\/'\s*\+\s*encodeURIComponent\(unit\)\s*\+\s*'\/auto-rework'/);
+  assert.match(apiJs, /updateUnitAutoRework\s*:/);
+  assert.match(apiJs, /startStoryDAGBatch\s*:/);
   assert.match(apiJs, /\/api\/units\/'\s*\+\s*encodeURIComponent\(unit\)\s*\+\s*'\/merge-queue\/'\s*\+\s*encodeURIComponent\(storyId\)\s*\+\s*'\/merge'/);
 
   // 2. BuildView 顶部入口与行内依赖/队列展示，不破坏 PR #148 布局结构
   assert.match(buildVue, /data-testid="open-story-dag-btn"/);
   assert.match(buildVue, /data-testid="unit-merge-mode-toggle"/);
+  assert.match(buildVue, /data-testid="unit-auto-rework-toggle"/);
   assert.match(buildVue, /:sibling-stories="stories"/);
   assert.match(buildVue, /<StoryDagModal[\s\S]*:open="storyDagOpen"/);
   assert.match(buildVue, /\.bk-story-meta\{[^}]*flex-wrap:wrap[^}]*max-width:100%/);
 
-  // 3. StoryDagModal 关键区块、响应式单栏收敛与零硬编码反色
+  // 3. StoryDagModal 关键区块、无人干预开关、响应式单栏收敛与零硬编码反色
   assert.match(dagModal, /data-testid="launch-story-batch-btn"/);
+  assert.match(dagModal, /data-testid="story-dag-auto-rework"/);
+  assert.match(dagModal, /无人干预：AI 评审不通过自动修复（最多 3 轮）/);
+  assert.match(dagModal, /autoRework:\s*Boolean\(autoRework\.value\)/);
   assert.match(dagModal, /data-testid="story-dag-cycle-alert"/);
   assert.match(dagModal, /data-testid="story-dag-waves"/);
   assert.match(dagModal, /data-testid="story-dag-soft-conflicts"/);
@@ -251,10 +281,16 @@ test('前端 API 契约、关键测试锚点与响应式/主题不变量（#IL2A
   assert.match(dagModal, /data-testid="story-dag-batch-groups"/);
   assert.match(dagModal, /data-testid="story-dag-batch-status"/);
   assert.match(dagModal, /batchBlockedIds/);
+  assert.match(dagModal, /entry\.status === 'reworking'/);
   assert.match(dagModal, /sd-mq-warn/);
   assert.match(dagModal, /@media\s*\(max-width:\s*820px\)/);
   assert.match(dagModal, /overflow-x:\s*hidden/);
   assert.doesNotMatch(dagModal, /background:\s*#(?:fff|ffffff|000|000000)\b/i);
+
+  // 3b. ItemView 无人干预模式提示条
+  const itemVue = readSrc('views/ItemView.vue');
+  assert.match(itemVue, /data-testid="unattended-auto-rework-notice"/);
+  assert.match(itemVue, /无人干预模式已自动触发 AI 修复与复审/);
 
   // 4. BacklogItemEditModal 支持 dependsOn 编辑与提交透传
   assert.match(editModal, /data-testid="backlog-edit-dependsOn"/);
@@ -265,6 +301,7 @@ test('前端 API 契约、关键测试锚点与响应式/主题不变量（#IL2A
   assert.ok(watchIdx > 0, 'BuildView 应包含 S.pbcId/S.tick watch');
   for (const decl of [
     'const storyDagState = ref(null)',
+    'const switchingAutoRework = ref(false)',
     'let storyDagReqSeq = 0',
     'let storyDagAbort = null',
     'async function loadStoryDag()',
@@ -277,6 +314,10 @@ test('前端 API 契约、关键测试锚点与响应式/主题不变量（#IL2A
   assert.match(
     dagModal,
     /\.sd-story-opt input\[type="checkbox"\]\s*\{[^}]*width:\s*auto;[^}]*min-width:\s*14px;[^}]*height:\s*14px;[^}]*flex:\s*0 0 auto;/s,
+  );
+  assert.match(
+    dagModal,
+    /\.sd-auto-rework-card input\[type="checkbox"\]\s*\{[^}]*width:\s*auto;[^}]*min-width:\s*14px;[^}]*height:\s*14px;[^}]*flex:\s*0 0 auto;/s,
   );
   assert.match(
     dagModal,

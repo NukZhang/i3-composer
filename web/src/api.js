@@ -327,7 +327,7 @@ export const api = {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ message: message || '' }),
   }),
-  // User Story DAG 依赖编排、批量并行调度与串行 Merge Queue（#IL2A4A / #IL2A49）。
+  // User Story DAG 依赖编排、批量并行调度与串行 Merge Queue（#IL2A4A / #IL2A49 / #IL2AG0）。
   storyDag: (unit, signal) =>
     request('/api/units/' + encodeURIComponent(unit) + '/story-dag', { signal, cache: 'no-store' }),
   analyzeStoryDag: (unit, body, signal) =>
@@ -338,10 +338,22 @@ export const api = {
     }),
   startStoryBatch: (unit, body) =>
     request('/api/units/' + encodeURIComponent(unit) + '/story-dag/batch', postJSON(body || {})),
+  startStoryDAGBatch: (unit, body) => {
+    const payload = { ...(body || {}) };
+    if (typeof body?.autoRework === 'boolean') {
+      payload.autoRework = body.autoRework;
+    }
+    return request('/api/units/' + encodeURIComponent(unit) + '/story-dag/batch', postJSON(payload));
+  },
   setUnitMergeMode: (unit, mergeMode) =>
     request('/api/units/' + encodeURIComponent(unit) + '/merge-mode', {
       method: 'PATCH',
       body: JSON.stringify({ mergeMode }),
+    }),
+  updateUnitAutoRework: (unit, autoRework) =>
+    request('/api/units/' + encodeURIComponent(unit) + '/auto-rework', {
+      method: 'PATCH',
+      body: JSON.stringify({ autoRework: Boolean(autoRework) }),
     }),
   mergeStoryQueueEntry: (unit, storyId) =>
     request('/api/units/' + encodeURIComponent(unit) + '/merge-queue/' + encodeURIComponent(storyId) + '/merge', {
@@ -396,7 +408,8 @@ export const api = {
     }),
   deleteItem: (id, pbc) =>
     request('/api/items/' + encodeURIComponent(id) + q(pbc), { method: 'DELETE' }),
-  runItem: (id, pbc) => request('/api/items/' + encodeURIComponent(id) + '/run' + q(pbc), { method: 'POST' }),
+  runItem: (id, pbc, body) => request('/api/items/' + encodeURIComponent(id) + '/run' + q(pbc),
+    body && typeof body === 'object' ? postJSON(body) : { method: 'POST' }),
   updateSpecDelivery: (id, body, pbc) =>
     request(specDeliveryURL(id, pbc), { method: 'POST', body: JSON.stringify(body) }),
   // 准入被拒后补输入：验收口径 / 数据范围 / 责任人。发起时重判。
