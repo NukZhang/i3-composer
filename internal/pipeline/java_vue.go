@@ -401,14 +401,14 @@ func setOrReplaceEnv(envList []string, key, val string) []string {
 }
 
 // buildJavaJarCommand 为 Java Spring Boot 3 可执行 JAR 构造带持久化数据目录与隔离 JDBC URL 的启动命令（#IL29WL）。
-// 复用 p.specDataEnv(pbc, env) 按（账本前缀, 单元, 环境）隔离数据目录，彻底脱离 /tmp 并避免多环境 H2 文件锁冲突；
+// 复用 p.specDataDir(pbc, env) 按（账本前缀, 单元, 环境）隔离数据目录，彻底脱离 /tmp 并避免多环境 H2 文件锁冲突；
 // 若外部已显式提供 DM_JDBC_URL 或 SPRING_DATASOURCE_URL，则尊重外部数据库配置不强行覆盖。
 func (p *Pipeline) buildJavaJarCommand(javaBin, jarPath, pbc, env string, baseEnv []string) (*exec.Cmd, error) {
-	dataEnv, err := p.specDataEnv(pbc, env)
+	dataDir, err := p.specDataDir(pbc, env)
 	if err != nil {
 		return nil, fmt.Errorf("解析 Java 持久化数据目录失败：%w", err)
 	}
-	dataDir := strings.TrimSpace(strings.TrimPrefix(dataEnv, "I3_SPEC_DATA_DIR="))
+	dataDir = strings.TrimSpace(dataDir)
 	if dataDir == "" {
 		return nil, fmt.Errorf("Java 持久化数据目录为空")
 	}

@@ -78,7 +78,7 @@ func TestCodeRejectsSilentFallbackToGoWhenJavaToolchainMissing(t *testing.T) {
 }
 
 // TestBuildJavaJarCommandInjectsPersistentDataDirAndJDBC 验证 #IL29WL：
-// 启动 Java Spring Boot JAR 时，复用 specDataEnv(pbc, env) 创建 <dir>/h2 与 <dir>/tmp，
+// 启动 Java Spring Boot JAR 时，复用 specDataDir(pbc, env) 创建 <dir>/h2 与 <dir>/tmp，
 // 注入持久化环境变量、-Djava.io.tmpdir 与按 (pbc, env) 隔离的 H2 文件库 JDBC URL，并尊重外部数据源覆盖。
 func TestBuildJavaJarCommandInjectsPersistentDataDirAndJDBC(t *testing.T) {
 	storeRoot := t.TempDir()
@@ -89,11 +89,10 @@ func TestBuildJavaJarCommandInjectsPersistentDataDirAndJDBC(t *testing.T) {
 		t.Fatalf("buildJavaJarCommand(verify) 失败：%v", err)
 	}
 
-	wantDataEnv, err := p.specDataEnv("pbc-gz", "verify")
+	wantDir, err := p.specDataDir("pbc-gz", "verify")
 	if err != nil {
-		t.Fatalf("specDataEnv 失败：%v", err)
+		t.Fatalf("specDataDir 失败：%v", err)
 	}
-	wantDir := strings.TrimPrefix(wantDataEnv, "I3_SPEC_DATA_DIR=")
 	wantH2Dir := filepath.Join(wantDir, "h2")
 	wantTmpDir := filepath.Join(wantDir, "tmp")
 
