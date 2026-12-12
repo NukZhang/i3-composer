@@ -513,3 +513,431 @@ func TestSuperAgentNavigateWorkbenchNormalizesItemView(t *testing.T) {
 		})
 	}
 }
+
+func TestSuperAgentListUnitDetailStatusConsistencyAndFilter(t *testing.T) {
+	model := newScriptedToolModel(t, func(int32, openAIWireReq) string { return "" })
+	s, _, _ := newNativeSessionHarness(t, model)
+	seedUnitAndItem(t, s, "p1", "fee", "收费计费")
+
+	// 追加多条不同状态的工作项（含故意乱序的 US-10 / US-02 / US-11 / US-12 及子任务 T-101），
+	// 验证：1) linkItemTag 同步置 st=done；2) 子任务随父 Story 同步为 tagged/done；
+	// 3) list_items / get_unit_state / get_item_detail 三者口径 100% 一致；
+	// 4) status 过滤严格按归一化 phase/run，不把 failed/waiting 混入 done。
+	extraItems := []store.Item{
+		{
+			ID: "US-10", Title: "已打 tag 的用户故事", PT: 5, St: "todo", Owner: "DA", Kind: "Story",
+			PBC: "fee", Type: "feature", Mode: "fast", Env: "test", Run: "idea", Version: "1.0.3",
+			Steps: store.StepPlan("test"), By: "BA",
+		},
+		{
+			ID: "T-101", Title: "US-10 子任务", PT: 2, St: "todo", Owner: "DA", Kind: "Task", Parent: "US-10",
+			PBC: "fee", Type: "feature", Mode: "fast", Env: "test", Run: "idea", By: "PA",
+		},
+		{
+			ID: "US-11", Title: "执行失败但历史 st=done 的故事", PT: 3, St: "done", Owner: "DA", Kind: "Story",
+			PBC: "fee", Type: "feature", Mode: "fast", Env: "test", Run: "failed", Failed: "单测断言失败",
+			Steps: store.StepPlan("test"), By: "BA",
+		},
+		{
+			ID: "US-12", Title: "等待打 tag 的故事", PT: 3, St: "done", Owner: "SA", Kind: "Story",
+			PBC: "fee", Type: "feature", Mode: "fast", Env: "test", Run: "waiting", Version: "1.0.4",
+			Steps: store.StepPlan("test"), By: "BA",
+		},
+		{
+			ID: "US-02", Title: "待领取故事二", PT: 2, St: "todo", Owner: "—", Kind: "Story",
+			PBC: "fee", Type: "feature", Mode: "fast", Env: "test", Run: "idea", By: "BA",
+		},
+	}
+	for _, it := range extraItems {
+		if _, err := s.Log.Append(t.Context(), "fee", store.FactItemCreated, "BA", store.ItemCreated{Item: it}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.Log.Append(t.Context(), "fee", store.FactCommitCreated, "DA", domain.Commit{No: "1.0.3"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Log.Append(t.Context(), "fee", store.FactTagCreated, "SA", map[string]any{
+		"commit": "1.0.3", "tag": "v1.0.3",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 全量 list_items：校验自然编号序（Story 优先）与 NavTarget.View="build"。
+	listOut, err := s.toolListItems(t.Context(), RoleBA, `{"unitId":"fee"}`)
+	if err != nil {
+		t.Fatalf("toolListItems failed: %v", err)
+	}
+	if listOut.NavTarget == nil || listOut.NavTarget.View != "build" {
+		t.Fatalf("list_items NavTarget.View 应为 build，实际 %+v", listOut.NavTarget)
+	}
+	rawList, _ := json.Marshal(listOut.Payload)
+	var listPayload struct {
+		Count int                     `json:"count"`
+		Items []superAgentItemSummary `json:"items"`
+	}
+	if err := json.Unmarshal(rawList, &listPayload); err != nil {
+		t.Fatal(err)
+	}
+	wantOrder := []string{"US-01", "US-02", "US-10", "US-11", "US-12", "T-101"}
+	if len(listPayload.Items) != len(wantOrder) {
+		t.Fatalf("期望 6 条工作项，实际 %d: %s", len(listPayload.Items), string(rawList))
+	}
+	listByID := map[string]superAgentItemSummary{}
+	for i, wantID := range wantOrder {
+		if listPayload.Items[i].ID != wantID {
+			t.Fatalf("第 %d 项排序期望 %s，实际 %s（全序：%v）", i, wantID, listPayload.Items[i].ID, listPayload.Items)
+		}
+		listByID[listPayload.Items[i].ID] = listPayload.Items[i]
+	}
+
+	// 2. get_unit_state：校验 items 与 list_items 完全一致，且 itemSummary 准确。
+	stateOut, err := s.toolGetUnitState(t.Context(), RoleBA, `{"unitId":"fee"}`)
+	if err != nil {
+		t.Fatalf("toolGetUnitState failed: %v", err)
+	}
+	rawState, _ := json.Marshal(stateOut.Payload)
+	var statePayload struct {
+		ItemSummary superAgentItemCounts    `json:"itemSummary"`
+		Items       []superAgentItemSummary `json:"items"`
+	}
+	if err := json.Unmarshal(rawState, &statePayload); err != nil {
+		t.Fatal(err)
+	}
+	if statePayload.ItemSummary != (superAgentItemCounts{Total: 6, Todo: 3, Doing: 0, Stuck: 1, Done: 2, Tagged: 2}) {
+		t.Fatalf("itemSummary 不符合预期：%+v", statePayload.ItemSummary)
+	}
+	stateByID := map[string]superAgentItemSummary{}
+	for _, it := range statePayload.Items {
+		stateByID[it.ID] = it
+	}
+
+	// 3. 逐条比对 list_items / get_unit_state / get_item_detail 三者口径 100% 一致。
+	for _, id := range wantOrder {
+		li := listByID[id]
+		si := stateByID[id]
+		if li.Run != si.Run || li.St != si.St || li.Phase != si.Phase || li.PhaseText != si.PhaseText ||
+			li.Node != si.Node || li.Reason != si.Reason || li.Tag != si.Tag || li.Version != si.Version ||
+			li.AdmitPass != si.AdmitPass {
+			t.Fatalf("%s 在 list_items 与 get_unit_state 不一致：list=%+v state=%+v", id, li, si)
+		}
+
+		detOut, err := s.toolGetItemDetail(t.Context(), RoleBA, fmt.Sprintf(`{"unitId":"fee","itemId":%q}`, id))
+		if err != nil {
+			t.Fatalf("toolGetItemDetail(%s) failed: %v", id, err)
+		}
+		rawDet, _ := json.Marshal(detOut.Payload)
+		var detPayload struct {
+			Item struct {
+				Run     string `json:"run"`
+				St      string `json:"st"`
+				Tag     string `json:"tag"`
+				Version string `json:"version"`
+			} `json:"item"`
+			Status struct {
+				Phase     domain.ItemPhase `json:"phase"`
+				PhaseText string           `json:"phaseText"`
+				Node      string           `json:"node"`
+				Reason    string           `json:"reason"`
+			} `json:"status"`
+		}
+		if err := json.Unmarshal(rawDet, &detPayload); err != nil {
+			t.Fatal(err)
+		}
+		if li.Run != detPayload.Item.Run || li.St != detPayload.Item.St || li.Tag != detPayload.Item.Tag ||
+			li.Version != detPayload.Item.Version || li.Phase != detPayload.Status.Phase ||
+			li.PhaseText != detPayload.Status.PhaseText || li.Node != detPayload.Status.Node ||
+			li.Reason != detPayload.Status.Reason {
+			t.Fatalf("%s 在 list_items 与 get_item_detail 不一致：list=%+v detailItem=%+v detailStatus=%+v",
+				id, li, detPayload.Item, detPayload.Status)
+		}
+	}
+
+	if listByID["US-10"].Run != "tagged" || listByID["US-10"].St != "done" || listByID["US-10"].Tag != "v1.0.3" || listByID["US-10"].Phase != domain.ItemPhaseDone {
+		t.Fatalf("US-10 应为 tagged/done/v1.0.3：%+v", listByID["US-10"])
+	}
+	if listByID["T-101"].Run != "tagged" || listByID["T-101"].St != "done" || listByID["T-101"].Tag != "v1.0.3" || listByID["T-101"].Phase != domain.ItemPhaseDone {
+		t.Fatalf("子任务 T-101 应随父 Story 同步为 tagged/done/v1.0.3：%+v", listByID["T-101"])
+	}
+
+	// 4. 校验各类 status 过滤。
+	filterIDs := func(status string) []string {
+		out, err := s.toolListItems(t.Context(), RoleBA, fmt.Sprintf(`{"unitId":"fee","status":%q}`, status))
+		if err != nil {
+			t.Fatalf("toolListItems(status=%q) failed: %v", status, err)
+		}
+		raw, _ := json.Marshal(out.Payload)
+		var p struct {
+			Items []superAgentItemSummary `json:"items"`
+		}
+		_ = json.Unmarshal(raw, &p)
+		ids := make([]string, 0, len(p.Items))
+		for _, it := range p.Items {
+			ids = append(ids, it.ID)
+		}
+		return ids
+	}
+
+	todoIDs := filterIDs("todo")
+	for _, forbidden := range []string{"US-10", "T-101", "US-11"} {
+		for _, got := range todoIDs {
+			if got == forbidden {
+				t.Fatalf("status=todo 不应包含 %s，实际 %v", forbidden, todoIDs)
+			}
+		}
+	}
+
+	doneIDs := filterIDs("done")
+	if strings.Join(doneIDs, ",") != "US-10,T-101" {
+		t.Fatalf("status=done 应只包含 US-10,T-101（绝不含 failed/waiting），实际 %v", doneIDs)
+	}
+	if got := filterIDs("stuck"); strings.Join(got, ",") != "US-11" {
+		t.Fatalf("status=stuck 期望 [US-11]，实际 %v", got)
+	}
+	if got := filterIDs("failed"); strings.Join(got, ",") != "US-11" {
+		t.Fatalf("status=failed 期望 [US-11]，实际 %v", got)
+	}
+	if got := filterIDs("waiting"); strings.Join(got, ",") != "US-12" {
+		t.Fatalf("status=waiting 期望 [US-12]，实际 %v", got)
+	}
+	if got := filterIDs("tagged"); strings.Join(got, ",") != "US-10,T-101" {
+		t.Fatalf("status=tagged 期望 [US-10 T-101]，实际 %v", got)
+	}
+}
+
+func TestSuperAgentGetUnitStateCompactUnder20LongDocItems(t *testing.T) {
+	model := newScriptedToolModel(t, func(int32, openAIWireReq) string { return "" })
+	s, _, _ := newNativeSessionHarness(t, model)
+	appendTestProject(t, s, "p1", "大单元测试项目", false)
+	if _, err := s.Log.AppendShared(t.Context(), unitsLog, store.FactUnitCreated, "seed", store.Unit{
+		ID: "bigunit", Name: "大型交付单元", Proj: "p1", Kind: "pbc",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	longSpec := "# spec.md\n" + strings.Repeat("需求规格正文段落与接口约束说明。", 120)
+	longReview := "# review.md\n" + strings.Repeat("代码评审结论与详细核对清单记录。", 120)
+	for i := 1; i <= 20; i++ {
+		id := fmt.Sprintf("US-%02d", i)
+		if _, err := s.Log.Append(t.Context(), "bigunit", store.FactItemCreated, "BA", store.ItemCreated{
+			Item: store.Item{
+				ID: id, Title: fmt.Sprintf("核心业务故事 %02d", i), PT: 3, St: "todo", Owner: "BA",
+				Kind: "Story", PBC: "bigunit", Type: "feature", Mode: "fast", Env: "test", Run: "idea",
+				Steps: store.StepPlan("test"), By: "BA",
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.appendItemNote(t.Context(), "bigunit", "BA", store.ItemNote{
+			ID: id, Kind: "ai", Action: "ai_specify", Text: longSpec, By: "spec-kit",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.appendItemNote(t.Context(), "bigunit", "DA", store.ItemNote{
+			ID: id, Kind: "ai", Action: "ai_review", Text: longReview, By: "code-reviewer",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	out, err := s.toolGetUnitState(t.Context(), RoleBA, `{"unitId":"bigunit"}`)
+	if err != nil {
+		t.Fatalf("toolGetUnitState failed: %v", err)
+	}
+	raw, err := json.Marshal(out.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const maxCompactBytes = 12 << 10
+	if len(raw) >= maxCompactBytes {
+		t.Fatalf("20 条带长文档工作项下 get_unit_state JSON 应小于 12 KiB，实际 %d 字节", len(raw))
+	}
+	if strings.Contains(string(raw), "spec.md") || strings.Contains(string(raw), "review.md") || strings.Contains(string(raw), `"notes"`) || strings.Contains(string(raw), `"steps"`) {
+		t.Fatalf("get_unit_state 不应透传 notes/steps 长正文：%s", string(raw[:min(len(raw), 500)]))
+	}
+
+	var payload struct {
+		ItemSummary superAgentItemCounts    `json:"itemSummary"`
+		Items       []superAgentItemSummary `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.ItemSummary.Total != 20 || payload.ItemSummary.Todo != 20 || len(payload.Items) != 20 {
+		t.Fatalf("itemSummary 或 items 数量异常：summary=%+v len=%d", payload.ItemSummary, len(payload.Items))
+	}
+	if payload.Items[0].ID != "US-01" || payload.Items[8].ID != "US-09" || payload.Items[9].ID != "US-10" || payload.Items[19].ID != "US-20" {
+		t.Fatalf("20 条工作项未按自然编号序排列：first=%s [8]=%s [9]=%s last=%s",
+			payload.Items[0].ID, payload.Items[8].ID, payload.Items[9].ID, payload.Items[19].ID)
+	}
+}
+
+func TestSuperAgentUpdateItemInputsFullAdmissionAndConsistency(t *testing.T) {
+	model := newScriptedToolModel(t, func(int32, openAIWireReq) string { return "" })
+	s, _, _ := newNativeSessionHarness(t, model)
+	seedUnitAndItem(t, s, "p1", "fee", "收费计费")
+
+	// 确认工具 Schema 已暴露 data / acceptBy / complyBy 参数。
+	var updateTool *agentexec.ToolDef
+	for _, td := range superAgentToolDefs() {
+		if td.Name == "update_item_inputs" {
+			cp := td
+			updateTool = &cp
+			break
+		}
+	}
+	if updateTool == nil {
+		t.Fatal("缺少 update_item_inputs 工具定义")
+	}
+	props, _ := updateTool.Parameters["properties"].(map[string]any)
+	for _, key := range []string{"acceptance", "data", "acceptBy", "complyBy"} {
+		if _, ok := props[key]; !ok {
+			t.Fatalf("update_item_inputs Schema 缺少字段 %q", key)
+		}
+	}
+
+	sseCh := make(chan string, 32)
+	s.mu.Lock()
+	s.subs[sseCh] = struct{}{}
+	s.mu.Unlock()
+	t.Cleanup(func() {
+		s.mu.Lock()
+		delete(s.subs, sseCh)
+		s.mu.Unlock()
+	})
+
+	// 补录前 US-01 准入未通过。
+	beforeList, err := s.toolListItems(t.Context(), RoleBA, `{"unitId":"fee"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawBefore, _ := json.Marshal(beforeList.Payload)
+	var beforePayload struct {
+		Items []superAgentItemSummary `json:"items"`
+	}
+	_ = json.Unmarshal(rawBefore, &beforePayload)
+	if len(beforePayload.Items) != 1 || beforePayload.Items[0].AdmitPass || len(beforePayload.Items[0].AdmitMissing) != 3 {
+		t.Fatalf("补录前 US-01 应缺少 3 项硬准入：%+v", beforePayload.Items)
+	}
+
+	// 一次传入 acceptance + 字符串形态 data（含逗号/分号/换行）+ acceptBy + complyBy，应一次性把准入补绿。
+	updateOut, err := s.toolUpdateItemInputs(t.Context(), RoleBA, `{
+		"unitId": "fee",
+		"itemId": "US-01",
+		"acceptance": "当用户发起对账时，则系统返回差异明细列表",
+		"data": "fee.bill.amount, fee.bill.status；fee.ledger.id\nfee.account.no",
+		"acceptBy": "BA 业务",
+		"complyBy": "SA 系统"
+	}`)
+	if err != nil {
+		t.Fatalf("toolUpdateItemInputs failed: %v", err)
+	}
+	if updateOut.NotifyUnit != "fee" {
+		t.Fatalf("update_item_inputs 应设置 NotifyUnit=fee，实际 %q", updateOut.NotifyUnit)
+	}
+	rawUpd, _ := json.Marshal(updateOut.Payload)
+	var updPayload struct {
+		OK           bool     `json:"ok"`
+		AdmitPass    bool     `json:"admitPass"`
+		AdmitMissing []string `json:"admitMissing"`
+	}
+	if err := json.Unmarshal(rawUpd, &updPayload); err != nil {
+		t.Fatal(err)
+	}
+	if !updPayload.OK || !updPayload.AdmitPass || len(updPayload.AdmitMissing) != 0 {
+		t.Fatalf("全量补录后 admitPass 应立即变为 true 且无缺项，实际 %s", string(rawUpd))
+	}
+
+	// 校验 SSE 已触发推送。
+	sawSSE := false
+	for {
+		select {
+		case raw := <-sseCh:
+			if strings.Contains(raw, `"pbc":"fee"`) {
+				sawSSE = true
+			}
+		default:
+			goto checkedSSE
+		}
+	}
+checkedSSE:
+	if !sawSSE {
+		t.Fatal("update_item_inputs 写后未触发 SSE 刷新事件")
+	}
+
+	// 回读 get_item_detail 与 list_items，确认四类准入字段与 STEP 0 准入通过状态完全一致。
+	detOut, err := s.toolGetItemDetail(t.Context(), RoleBA, `{"unitId":"fee","itemId":"US-01"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawDet, _ := json.Marshal(detOut.Payload)
+	var detPayload struct {
+		Guidance struct {
+			CurrentInputs struct {
+				Accept   []string `json:"accept"`
+				Data     []string `json:"data"`
+				AcceptBy string   `json:"acceptBy"`
+				ComplyBy string   `json:"complyBy"`
+			} `json:"currentInputs"`
+			Pipeline []struct {
+				Key    string `json:"key"`
+				Status string `json:"status"`
+			} `json:"pipeline"`
+		} `json:"guidance"`
+	}
+	if err := json.Unmarshal(rawDet, &detPayload); err != nil {
+		t.Fatal(err)
+	}
+	admitStepDone := false
+	for _, step := range detPayload.Guidance.Pipeline {
+		if step.Key == "admit" && step.Status == "done" {
+			admitStepDone = true
+		}
+	}
+	ci := detPayload.Guidance.CurrentInputs
+	if len(ci.Accept) != 1 || len(ci.Data) != 4 ||
+		ci.AcceptBy != "BA 业务" || ci.ComplyBy != "SA 系统" || !admitStepDone {
+		t.Fatalf("get_item_detail 回读不一致：%s", string(rawDet))
+	}
+
+	afterList, err := s.toolListItems(t.Context(), RoleBA, `{"unitId":"fee"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawAfter, _ := json.Marshal(afterList.Payload)
+	var afterPayload struct {
+		Items []superAgentItemSummary `json:"items"`
+	}
+	_ = json.Unmarshal(rawAfter, &afterPayload)
+	if len(afterPayload.Items) != 1 || !afterPayload.Items[0].AdmitPass || len(afterPayload.Items[0].AdmitMissing) != 0 {
+		t.Fatalf("补录后 list_items 应显示 admitPass=true 且无缺项：%+v", afterPayload.Items)
+	}
+
+	// 额外验证 accept 别名与 data 数组形态同样可用。
+	if _, err := s.Log.Append(t.Context(), "fee", store.FactItemCreated, "BA", store.ItemCreated{
+		Item: store.Item{
+			ID: "US-02", Title: "数组参数补录校验", PT: 2, St: "todo", Owner: "—", Kind: "Story",
+			PBC: "fee", Type: "feature", Mode: "fast", Env: "test", Run: "idea", By: "BA",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	arrOut, err := s.toolUpdateItemInputs(t.Context(), RoleBA, `{
+		"unitId": "fee",
+		"itemId": "US-02",
+		"accept": ["Given 已有账单 When 点击导出 Then 下载 CSV 文件"],
+		"data": ["fee.bill.id", "fee.bill.amount"],
+		"acceptBy": "BA 业务",
+		"complyBy": "SA 系统"
+	}`)
+	if err != nil {
+		t.Fatalf("toolUpdateItemInputs(array) failed: %v", err)
+	}
+	rawArr, _ := json.Marshal(arrOut.Payload)
+	var arrPayload struct {
+		AdmitPass bool `json:"admitPass"`
+	}
+	_ = json.Unmarshal(rawArr, &arrPayload)
+	if !arrPayload.AdmitPass {
+		t.Fatalf("数组参数补录后 admitPass 应为 true：%s", string(rawArr))
+	}
+}

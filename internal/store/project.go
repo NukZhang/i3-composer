@@ -1475,12 +1475,14 @@ func apply(v *View, f Fact) error {
 }
 
 // linkItemTag 只按真实 tag 事实和工作项绑定的提交更新人工闸。
+// 工作项一旦关联到真实 tag 即进入已交付态，同步将 st 置为 done，
+// 根除 run="tagged" 却残留 st="todo"/"doing" 的矛盾投影（#IL29HN）。
 func (v *View) linkItemTag(it *Item) {
 	tag, ok := v.tagsByCommit[it.Version]
 	if !ok || tag.name == "" {
 		return
 	}
-	it.Run, it.Tag = "tagged", tag.name
+	it.Run, it.St, it.Tag = "tagged", "done", tag.name
 	if last := len(it.Steps) - 1; last >= 0 && it.Steps[last].K == "tag" {
 		it.Steps[last].St = "done"
 		it.Steps[last].At = tag.at

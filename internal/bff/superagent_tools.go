@@ -147,10 +147,10 @@ func superAgentToolDefs() []agentexec.ToolDef {
 		},
 		{
 			Name:        "list_items",
-			Description: "列出指定交付单元的全部或按状态过滤的 Backlog 工作项（ID、标题、状态、模式、版本、Tag）。",
+			Description: "列出指定交付单元的全部或按状态过滤的 Backlog 工作项（归一化执行阶段、节点、Tag 与准入状态，与详情页/需求池完全同源）。",
 			Parameters: obj(map[string]any{
 				"unitId": str("交付单元 ID"),
-				"status": str("可选状态过滤，例如 idea / running / waiting / verified / tagged / published / blocked / failed / todo / done"),
+				"status": str("可选状态过滤，支持归一化阶段（todo / doing / stuck / done）或执行态（idea / running / waiting / verified / tagged / published / blocked / failed）"),
 			}, "unitId"),
 		},
 		{
@@ -174,13 +174,20 @@ func superAgentToolDefs() []agentexec.ToolDef {
 		},
 		{
 			Name:        "update_item_inputs",
-			Description: "更新指定工作项的标题、描述或验收条件（直接落账并刷新工作台）。",
+			Description: "更新指定工作项的标题、描述及 STEP 0 准入输入（验收条件 acceptance、数据范围 data、验收人 acceptBy、合规背责人 complyBy），落账并推送 SSE，同时返回最新准入判定结果。",
 			Parameters: obj(map[string]any{
 				"unitId":      str("交付单元 ID"),
 				"itemId":      str("工作项 ID"),
 				"title":       str("可选新标题（未开始执行时生效）"),
 				"description": str("可选补充描述"),
-				"acceptance":  str("可选验收条件，多条用换行分隔（推荐「当……则……」格式）"),
+				"acceptance":  str("可选验收条件，多条用换行分隔或传字符串数组（推荐「当……则……」或 Given/When/Then 格式）"),
+				"data": map[string]any{
+					"type":        "array",
+					"items":       map[string]any{"type": "string"},
+					"description": "可选数据范围库表/字段清单（如 [\"fee.bill.amount\"]；亦兼容逗号/分号/换行分隔的字符串）",
+				},
+				"acceptBy": str("可选验收人，如「BA 业务」"),
+				"complyBy": str("可选合规背责人，如「SA 系统」"),
 			}, "unitId", "itemId"),
 		},
 		{
@@ -430,7 +437,7 @@ func (s *Server) executeSuperAgentTool(ctx context.Context, req domain.ProjectSe
 	case "get_artifact_content":
 		return s.toolGetArtifactContent(ctx, role, call.Arguments)
 	case "list_items":
-		return s.toolListItems(ctx, call.Arguments)
+		return s.toolListItems(ctx, role, call.Arguments)
 	case "get_item_detail":
 		return s.toolGetItemDetail(ctx, role, call.Arguments)
 	case "create_backlog_item":
@@ -681,6 +688,10 @@ func (s *Server) toolGetUnitState(ctx context.Context, role Role, raw string) (s
 			}
 		}
 	}
+	items, itemSummary, err := s.projectSuperAgentItems(ctx, role, u.ID, "")
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
 	compact := map[string]any{
 		"unitId":           u.ID,
 		"unitName":         u.Name,
@@ -695,7 +706,8 @@ func (s *Server) toolGetUnitState(ctx context.Context, role Role, raw string) (s
 		"test":             st["test"],
 		"gates":            st["gates"],
 		"checks":           st["checks"],
-		"items":            st["items"],
+		"itemSummary":      itemSummary,
+		"items":            items,
 	}
 	return superAgentToolOutcome{
 		Payload: compact,
@@ -824,7 +836,243 @@ func clipRunes(text string, limit int) (string, int, bool) {
 	return string(rs[:limit]) + "\n…（已截断）", len(rs), true
 }
 
-func (s *Server) toolListItems(ctx context.Context, raw string) (superAgentToolOutcome, error) {
+// superAgentItemSummary 是 Super Agent 工具集（list_items / get_unit_state）共用的工作项精简摘要，
+// 与 /api/items/{id} 及 /api/inbox 使用同一条权威投影与归一化状态链，不含大块 notes[] / steps[] 明细。
+type superAgentItemSummary struct {
+	ID           string           `json:"id"`
+	Title        string           `json:"title"`
+	Kind         string           `json:"kind"`
+	Parent       string           `json:"parent,omitempty"`
+	Type         string           `json:"type"`
+	Mode         string           `json:"mode"`
+	Run          string           `json:"run"`
+	St           string           `json:"st"`
+	Phase        domain.ItemPhase `json:"phase"`
+	PhaseText    string           `json:"phaseText"`
+	Node         string           `json:"node"`
+	Reason       string           `json:"reason,omitempty"`
+	Version      string           `json:"version,omitempty"`
+	Tag          string           `json:"tag,omitempty"`
+	Owner        string           `json:"owner"`
+	PT           int              `json:"pt"`
+	AdmitPass    bool             `json:"admitPass"`
+	AdmitMissing []string         `json:"admitMissing,omitempty"`
+}
+
+// superAgentItemCounts 是按归一化阶段汇总的工作项计数，供 get_unit_state 快速概览。
+type superAgentItemCounts struct {
+	Total  int `json:"total"`
+	Todo   int `json:"todo"`
+	Doing  int `json:"doing"`
+	Stuck  int `json:"stuck"`
+	Done   int `json:"done"`
+	Tagged int `json:"tagged"`
+}
+
+// loadSuperAgentItemLedger 走 s.loadState（含 Dapr 终态对账 reconcileRuns）并构造与 getItem / inbox 同源的 itemStatusLedger。
+func (s *Server) loadSuperAgentItemLedger(ctx context.Context, pbc string) (*itemStatusLedger, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
+	if err != nil {
+		return nil, err
+	}
+	view, err := s.loadState(req, pbc)
+	if err != nil {
+		return nil, err
+	}
+	facts, err := s.Log.Load(ctx, pbc)
+	if err != nil {
+		return nil, err
+	}
+	registry, ledgerName, err := s.registryFacts(ctx, unitsLog)
+	if err != nil {
+		return nil, err
+	}
+	units, err := store.ProjectUnits(registry)
+	if err != nil {
+		return nil, err
+	}
+	seqs := map[string]int{}
+	for _, u := range units.Units {
+		if u.ID != "" {
+			seqs[u.ID+"\x00"+u.Proj] = u.RegistrySeq
+		}
+	}
+	return &itemStatusLedger{
+		view:        view,
+		facts:       facts,
+		registry:    registry,
+		ledger:      ledgerName,
+		units:       units,
+		registrySeq: seqs,
+		updated:     itemUpdatedAt(facts),
+		generations: map[string][]store.BacklogGeneration{},
+	}, nil
+}
+
+// projectSuperAgentItems 按权威投影链生成归一化工作项摘要及按 phase 统计计数，供 list_items 与 get_unit_state 共用。
+func (s *Server) projectSuperAgentItems(ctx context.Context, role Role, unitID, statusFilter string) ([]superAgentItemSummary, superAgentItemCounts, error) {
+	ledger, err := s.loadSuperAgentItemLedger(ctx, unitID)
+	if err != nil {
+		return nil, superAgentItemCounts{}, err
+	}
+	v := ledger.view
+	c := reqCtx{Role: role, Signed: true, PBC: unitID}
+
+	rawItems := make([]*store.Item, 0, len(v.Items))
+	for _, it := range v.Items {
+		if it != nil {
+			rawItems = append(rawItems, it)
+		}
+	}
+	sort.Slice(rawItems, func(i, j int) bool {
+		return compareSuperAgentItemOrder(rawItems[i], rawItems[j]) < 0
+	})
+
+	rows := make([]superAgentItemSummary, 0, len(rawItems))
+	var counts superAgentItemCounts
+	for _, it := range rawItems {
+		eff := s.applyLiveReviewState(unitID, effectiveTaskItem(v, it))
+		st := itemStatus(ledger, eff, c)
+		admitRes := domain.Admit(s.admitInput(v, eff))
+
+		counts.Total++
+		switch st.Phase {
+		case domain.ItemPhaseTodo:
+			counts.Todo++
+		case domain.ItemPhaseDoing:
+			counts.Doing++
+		case domain.ItemPhaseStuck:
+			counts.Stuck++
+		case domain.ItemPhaseDone:
+			counts.Done++
+		}
+		if eff.Run == "tagged" || strings.TrimSpace(eff.Tag) != "" {
+			counts.Tagged++
+		}
+
+		if !matchesItemStatusFilter(statusFilter, eff, st) {
+			continue
+		}
+		rows = append(rows, superAgentItemSummary{
+			ID:           eff.ID,
+			Title:        eff.Title,
+			Kind:         eff.Kind,
+			Parent:       eff.Parent,
+			Type:         eff.Type,
+			Mode:         eff.Mode,
+			Run:          eff.Run,
+			St:           eff.St,
+			Phase:        st.Phase,
+			PhaseText:    st.PhaseText,
+			Node:         st.Node,
+			Reason:       st.Reason,
+			Version:      eff.Version,
+			Tag:          eff.Tag,
+			Owner:        eff.Owner,
+			PT:           eff.PT,
+			AdmitPass:    admitRes.Pass,
+			AdmitMissing: admitMissingLabels(admitRes),
+		})
+	}
+	return rows, counts, nil
+}
+
+// matchesItemStatusFilter 按归一化 phase 或精确 run 过滤：
+// 当过滤条件是四档 phase（todo/doing/stuck/done）时只认归一化后的 st.Phase，
+// 严禁回退匹配裸 eff.St，防止 failed/waiting 因历史 st="done" 混入 done（#IL29HN）。
+func matchesItemStatusFilter(filter string, eff *store.Item, st domain.ItemStatus) bool {
+	if filter == "" {
+		return true
+	}
+	switch filter {
+	case string(domain.ItemPhaseTodo),
+		string(domain.ItemPhaseDoing),
+		string(domain.ItemPhaseStuck),
+		string(domain.ItemPhaseDone):
+		return string(st.Phase) == filter
+	default:
+		return strings.ToLower(strings.TrimSpace(eff.Run)) == filter
+	}
+}
+
+func admitMissingLabels(res domain.AdmitResult) []string {
+	if len(res.Reasons) == 0 {
+		return nil
+	}
+	missing := make([]string, 0, len(res.Reasons))
+	for _, r := range res.Reasons {
+		label := strings.TrimSpace(r.Label)
+		if label == "" {
+			label = strings.TrimSpace(r.Key)
+		}
+		if label != "" {
+			missing = append(missing, label)
+		}
+	}
+	return missing
+}
+
+// compareSuperAgentItemOrder 按 Story 优先 + 自然编号序（US-01..US-09, US-10..US-20）排序。
+func compareSuperAgentItemOrder(a, b *store.Item) int {
+	aStory := strings.EqualFold(strings.TrimSpace(a.Kind), "Story")
+	bStory := strings.EqualFold(strings.TrimSpace(b.Kind), "Story")
+	if aStory != bStory {
+		if aStory {
+			return -1
+		}
+		return 1
+	}
+	return compareNaturalID(a.ID, b.ID)
+}
+
+func compareNaturalID(a, b string) int {
+	i, j := 0, 0
+	for i < len(a) && j < len(b) {
+		da := a[i] >= '0' && a[i] <= '9'
+		db := b[j] >= '0' && b[j] <= '9'
+		if da && db {
+			i0, j0 := i, j
+			for i < len(a) && a[i] >= '0' && a[i] <= '9' {
+				i++
+			}
+			for j < len(b) && b[j] >= '0' && b[j] <= '9' {
+				j++
+			}
+			sa := strings.TrimLeft(a[i0:i], "0")
+			sb := strings.TrimLeft(b[j0:j], "0")
+			if len(sa) != len(sb) {
+				if len(sa) < len(sb) {
+					return -1
+				}
+				return 1
+			}
+			if sa != sb {
+				if sa < sb {
+					return -1
+				}
+				return 1
+			}
+			continue
+		}
+		if a[i] != b[j] {
+			if a[i] < b[j] {
+				return -1
+			}
+			return 1
+		}
+		i++
+		j++
+	}
+	if i < len(a) {
+		return 1
+	}
+	if j < len(b) {
+		return -1
+	}
+	return strings.Compare(a, b)
+}
+
+func (s *Server) toolListItems(ctx context.Context, role Role, raw string) (superAgentToolOutcome, error) {
 	var args struct {
 		UnitID string `json:"unitId"`
 		Status string `json:"status"`
@@ -841,39 +1089,15 @@ func (s *Server) toolListItems(ctx context.Context, raw string) (superAgentToolO
 	if !found {
 		return superAgentToolOutcome{}, fmt.Errorf("交付单元 %s 不存在", args.UnitID)
 	}
-	facts, err := s.Log.Load(ctx, u.ID)
+	rows, _, err := s.projectSuperAgentItems(ctx, role, u.ID, filter)
 	if err != nil {
 		return superAgentToolOutcome{}, err
-	}
-	v, err := store.Project(u.ID, facts)
-	if err != nil {
-		return superAgentToolOutcome{}, err
-	}
-	rows := make([]map[string]any, 0, len(v.Items))
-	ids := make([]string, 0, len(v.Items))
-	for id := range v.Items {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	for _, id := range ids {
-		it := v.Items[id]
-		if it == nil {
-			continue
-		}
-		if filter != "" && strings.ToLower(it.Run) != filter && strings.ToLower(it.St) != filter {
-			continue
-		}
-		rows = append(rows, map[string]any{
-			"id": it.ID, "title": it.Title, "kind": it.Kind, "type": it.Type,
-			"mode": it.Mode, "run": it.Run, "st": it.St, "version": it.Version,
-			"tag": it.Tag, "owner": it.Owner, "pt": it.PT,
-		})
 	}
 	return superAgentToolOutcome{
 		Payload: map[string]any{"unitId": u.ID, "projectId": u.Proj, "count": len(rows), "items": rows},
 		Summary: fmt.Sprintf("查询到单元 %s 下 %d 条工作项", u.ID, len(rows)),
 		NavTarget: &store.SessionNavTarget{
-			View: "plan", ProjectID: u.Proj, UnitID: u.ID, Label: "查看 Backlog 工作项",
+			View: "build", ProjectID: u.Proj, UnitID: u.ID, Label: "查看 Backlog 工作项",
 		},
 	}, nil
 }
@@ -993,7 +1217,8 @@ func (s *Server) toolUpdateItemInputs(ctx context.Context, role Role, raw string
 		Title       string          `json:"title"`
 		Description string          `json:"description"`
 		Acceptance  json.RawMessage `json:"acceptance"`
-		Data        []string        `json:"data"`
+		Accept      json.RawMessage `json:"accept"`
+		Data        json.RawMessage `json:"data"`
 		AcceptBy    string          `json:"acceptBy"`
 		ComplyBy    string          `json:"complyBy"`
 	}
@@ -1012,11 +1237,11 @@ func (s *Server) toolUpdateItemInputs(ctx context.Context, role Role, raw string
 	if !found {
 		return superAgentToolOutcome{}, fmt.Errorf("交付单元 %s 不存在", args.UnitID)
 	}
-	facts, err := s.Log.Load(ctx, u.ID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
 	if err != nil {
 		return superAgentToolOutcome{}, err
 	}
-	v, err := store.Project(u.ID, facts)
+	v, err := s.loadState(req, u.ID)
 	if err != nil {
 		return superAgentToolOutcome{}, err
 	}
@@ -1042,13 +1267,16 @@ func (s *Server) toolUpdateItemInputs(ctx context.Context, role Role, raw string
 		updatedFields = append(updatedFields, "标题")
 	}
 
-	accept := parseAcceptanceArg(args.Acceptance)
-	if len(accept) > 0 || len(args.Data) > 0 || strings.TrimSpace(args.AcceptBy) != "" || strings.TrimSpace(args.ComplyBy) != "" {
+	accept := cleanInputs(append(parseAcceptanceArg(args.Acceptance), parseAcceptanceArg(args.Accept)...))
+	data := parseDataArg(args.Data)
+	acceptBy := strings.TrimSpace(args.AcceptBy)
+	complyBy := strings.TrimSpace(args.ComplyBy)
+	if len(accept) > 0 || len(data) > 0 || acceptBy != "" || complyBy != "" {
 		body := map[string]any{
 			"accept":   accept,
-			"data":     args.Data,
-			"acceptBy": strings.TrimSpace(args.AcceptBy),
-			"complyBy": strings.TrimSpace(args.ComplyBy),
+			"data":     data,
+			"acceptBy": acceptBy,
+			"complyBy": complyBy,
 		}
 		code, respBody, err := s.invokeAsRole(ctx, role, http.MethodPost,
 			"/api/items/"+url.PathEscape(args.ItemID)+"/inputs?pbc="+url.QueryEscape(u.ID), body)
@@ -1058,7 +1286,18 @@ func (s *Server) toolUpdateItemInputs(ctx context.Context, role Role, raw string
 		if code != http.StatusOK {
 			return superAgentToolOutcome{}, extractAPIError(code, respBody)
 		}
-		updatedFields = append(updatedFields, "准入/验收条件")
+		if len(accept) > 0 {
+			updatedFields = append(updatedFields, "验收条件")
+		}
+		if len(data) > 0 {
+			updatedFields = append(updatedFields, "数据范围")
+		}
+		if acceptBy != "" {
+			updatedFields = append(updatedFields, "验收人")
+		}
+		if complyBy != "" {
+			updatedFields = append(updatedFields, "合规背责人")
+		}
 	}
 
 	if desc := strings.TrimSpace(args.Description); desc != "" {
@@ -1071,11 +1310,31 @@ func (s *Server) toolUpdateItemInputs(ctx context.Context, role Role, raw string
 		updatedFields = append(updatedFields, "描述说明")
 	}
 	if len(updatedFields) == 0 {
-		return superAgentToolOutcome{}, errors.New("请至少提供 title、description 或 acceptance 中的一项更新内容")
+		return superAgentToolOutcome{}, errors.New("请至少提供 title、description、acceptance、data、acceptBy 或 complyBy 中的一项更新内容")
+	}
+
+	// 补录落账后按最新权威投影重算 STEP 0 准入结论，便于 Super Agent 一次性确认是否全部补绿。
+	admitPass := false
+	admitMissing := []string{}
+	if latestView, err := s.loadState(req, u.ID); err == nil {
+		if latestItem := latestView.Items[args.ItemID]; latestItem != nil {
+			eff := s.applyLiveReviewState(u.ID, effectiveTaskItem(latestView, latestItem))
+			admitRes := domain.Admit(s.admitInput(latestView, eff))
+			admitPass = admitRes.Pass
+			if labels := admitMissingLabels(admitRes); len(labels) > 0 {
+				admitMissing = labels
+			}
+		}
 	}
 	return superAgentToolOutcome{
 		Payload: map[string]any{
-			"ok": true, "unitId": u.ID, "projectId": u.Proj, "itemId": args.ItemID, "updated": updatedFields,
+			"ok":           true,
+			"unitId":       u.ID,
+			"projectId":    u.Proj,
+			"itemId":       args.ItemID,
+			"updated":      updatedFields,
+			"admitPass":    admitPass,
+			"admitMissing": admitMissing,
 		},
 		Summary:    fmt.Sprintf("已更新工作项 %s 的%s", args.ItemID, strings.Join(updatedFields, "、")),
 		NotifyUnit: u.ID,
@@ -1095,9 +1354,40 @@ func parseAcceptanceArg(raw json.RawMessage) []string {
 	}
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
-		return cleanInputs(strings.Split(s, "\n"))
+		return cleanInputs(strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n"))
 	}
 	return nil
+}
+
+// parseDataArg 兼容数组与逗号/分号/换行分隔字符串，解析工作项的数据范围库表与字段声明。
+func parseDataArg(raw json.RawMessage) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	var arr []string
+	if json.Unmarshal(raw, &arr) == nil {
+		var out []string
+		for _, item := range arr {
+			out = append(out, splitDataItems(item)...)
+		}
+		return cleanInputs(out)
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return cleanInputs(splitDataItems(s))
+	}
+	return nil
+}
+
+func splitDataItems(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool {
+		switch r {
+		case ',', '，', ';', '；', '、', '\n', '\r':
+			return true
+		default:
+			return false
+		}
+	})
 }
 
 func (s *Server) toolSaveArtifactDraft(ctx context.Context, role Role, raw string) (superAgentToolOutcome, error) {
