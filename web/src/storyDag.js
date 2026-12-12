@@ -309,6 +309,83 @@ export function findMergeQueueEntry(index, storyId) {
 }
 
 /**
+ * 判断单条 Story 在前端投影中是否已处于完成态（与后端 storyItemIsDone 口径保持一致）：
+ * 已打 tag、或 run 为 waiting / verified / tagged / published，或在非运行/非阻断态下 st === 'done'。
+ */
+export function isStoryItemDone(item) {
+  if (!item || typeof item !== 'object') return false;
+  if (String(item.tag || '').trim() !== '') return true;
+  const run = String(item.run || '').trim().toLowerCase();
+  if (run === 'waiting' || run === 'verified' || run === 'tagged' || run === 'published') {
+    return true;
+  }
+  if (run === '' || run === 'idea') {
+    return String(item.st || '').trim().toLowerCase() === 'done';
+  }
+  return false;
+}
+
+/**
+ * 过滤 DAG 分析返回的 missingDeps 告警行（纵深防御 #IL2D9H）：
+ * 若某前置依赖 ID 在当前单元 Story 列表中已处于完成态，不将其视为缺失前置依赖；
+ * 仅保留未完成或账本中不存在的依赖，避免编排弹窗误报黄色缺失告警。
+ */
+export function filterMissingDepEntries(missingDeps, unitItems = []) {
+  if (!missingDeps || typeof missingDeps !== 'object') return [];
+  const doneUpper = new Set();
+  if (Array.isArray(unitItems)) {
+    for (const it of unitItems) {
+      if (!it || !it.id) continue;
+      if (it.kind && String(it.kind).trim().toLowerCase() !== 'story') continue;
+      if (isStoryItemDone(it)) {
+        doneUpper.add(String(it.id).trim().toUpperCase());
+      }
+    }
+  }
+  const rows = [];
+  for (const [storyId, deps] of Object.entries(missingDeps)) {
+    if (!Array.isArray(deps) || !deps.length) continue;
+    const unresolved = deps
+      .map((dep) => String(dep || '').trim())
+      .filter((dep) => dep && !doneUpper.has(dep.toUpperCase()));
+    if (unresolved.length) {
+      rows.push({ storyId, deps: unresolved });
+    }
+  }
+  return rows;
+}
+
+/**
+ * 判断某条 Merge Queue 记录是否为已过期的无 PR「合入失败」残留（#IL2D9H）：
+ * 当对应 Story 已进入待打 tag / 已验证 / 已打 tag / 已发布等完成态，
+ * 且该记录既无有效 PR 链接/编号也无冲突文件清单时，不再展示误导性的红色「合入失败」徽标。
+ */
+export function isStaleFailedMergeEntry(entry, storyItem) {
+  if (!entry || entry.status !== 'failed') return false;
+  const hasPR = Boolean(String(entry.prUrl || '').trim())
+    || (String(entry.prNumber || '').trim() !== '' && Number(entry.prNumber) > 0);
+  const hasConflicts = Array.isArray(entry.conflictFiles) && entry.conflictFiles.length > 0;
+  if (hasPR || hasConflicts) return false;
+  return isStoryItemDone(storyItem);
+}
+
+/**
+ * 规范化 Merge Queue 列表并隐藏针对已完成 Story 的过期无 PR「合入失败」条目。
+ */
+export function filterVisibleMergeQueue(list, unitItems = []) {
+  const itemByUpper = new Map();
+  if (Array.isArray(unitItems)) {
+    for (const it of unitItems) {
+      if (it && it.id) itemByUpper.set(String(it.id).trim().toUpperCase(), it);
+    }
+  }
+  return normalizeMergeQueue(list).filter((entry) => {
+    const story = itemByUpper.get(entry.storyId.toUpperCase()) || null;
+    return !isStaleFailedMergeEntry(entry, story);
+  });
+}
+
+/**
  * 约束并发上限到 1~5 区间，默认 3。
  */
 export function clampMaxParallel(value, fallback = DEFAULT_MAX_PARALLEL) {

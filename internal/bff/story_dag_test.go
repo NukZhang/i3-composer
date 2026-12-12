@@ -959,3 +959,237 @@ func TestStoryDAGWorktreeBatchSkipsAutoDirectMainSyncButPreservesManualAndNonDAG
 		t.Fatalf("手动同步应正常推送一次提交，commits=%d want %d", gitlabCommits.Load(), commitsBefore+1)
 	}
 }
+
+// TestStoryDAGAnalyzeDoneUpstreamNotReportedAsMissingDep 覆盖 #IL2D9H 根因一：
+// 上游前置依赖在单元最新账本中已是完成态（含 waiting / verified / tagged / published / st=done）时，
+// 仅勾选下游 Story 调用 /story-dag/analyze 返回空 MissingDeps 且 Wave 1 直接放行；
+// 仅当依赖在账本中不存在，或存在但尚未完成且未被纳入选中集合时才记为 MissingDeps。
+func TestStoryDAGAnalyzeDoneUpstreamNotReportedAsMissingDep(t *testing.T) {
+	// 1. 校验 storyItemIsDone 口径：run=waiting（即使 st=doing）、verified、tagged、published、st=done 均视为完成态；
+	//    blocked / failed / running 不视为完成态。
+	if !storyItemIsDone(&store.Item{Run: "waiting", St: "doing"}) {
+		t.Fatal("run=waiting（待打 tag）应判定为完成态")
+	}
+	if !storyItemIsDone(&store.Item{Run: "verified", St: "done"}) ||
+		!storyItemIsDone(&store.Item{Run: "tagged", St: "done"}) ||
+		!storyItemIsDone(&store.Item{Run: "published", St: "done"}) ||
+		!storyItemIsDone(&store.Item{Run: "idea", St: "done"}) {
+		t.Fatal("verified / tagged / published / st=done 应判定为完成态")
+	}
+	if storyItemIsDone(&store.Item{Run: "blocked", St: "done"}) ||
+		storyItemIsDone(&store.Item{Run: "failed", St: "done"}) ||
+		storyItemIsDone(&store.Item{Run: "running", St: "doing"}) {
+		t.Fatal("blocked / failed / running 不应判定为完成态")
+	}
+
+	h := setupDAGUnit(t, "dagdone")
+	// US-01 已完成（模拟机器步骤完成停在待打 tag，run=waiting, st=doing）。
+	appendTestItem(t, h, "dagdone", store.Item{
+		ID: "US-01", Title: "已完成上游", PT: 3, St: "doing", Owner: "—", Kind: "Story",
+		PBC: "dagdone", Type: "feature", Mode: "fast", Env: "test", Run: "waiting", Step: 6,
+	})
+	// US-02 尚未完成。
+	appendDAGStory(t, h, "dagdone", "US-02", "未完成上游", nil, nil)
+	// US-03 仅依赖已完成的 US-01。
+	appendDAGStory(t, h, "dagdone", "US-03", "下游消费 Story", []string{"US-01"}, nil)
+	// US-04 同时依赖已完成的 US-01 和未完成的 US-02。
+	appendDAGStory(t, h, "dagdone", "US-04", "混合依赖 Story", []string{"US-01", "US-02"}, nil)
+	// US-05 依赖账本中不存在的 US-99。
+	appendDAGStory(t, h, "dagdone", "US-05", "缺失不存在依赖 Story", []string{"US-99"}, nil)
+
+	// ① 仅选 US-03 调 /story-dag/analyze：应返回空 missingDeps，Wave 1 包含 US-03，且 readyIds 放行 US-03。
+	anaResp, anaOut := h.do(t, http.MethodPost, "/api/units/dagdone/story-dag/analyze", map[string]any{
+		"storyIds": []string{"US-03"},
+	}, RoleBA)
+	if anaResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /story-dag/analyze 期望 200，实际 %d %v", anaResp.StatusCode, anaOut)
+	}
+	planMap := anaOut["plan"].(map[string]any)
+	if md, exists := planMap["missingDeps"]; exists && md != nil {
+		t.Fatalf("上游 US-01 已完成，仅选 US-03 不应返回 missingDeps，实际 %v", md)
+	}
+	wavesRaw, _ := planMap["waves"].([]any)
+	if len(wavesRaw) != 1 {
+		t.Fatalf("仅选 US-03 应仅有 1 个波次（Wave 1），实际 %v", wavesRaw)
+	}
+	wave1, _ := wavesRaw[0].([]any)
+	if len(wave1) != 1 || wave1[0] != "US-03" {
+		t.Fatalf("Wave 1 应直接放行 US-03，实际 %v", wave1)
+	}
+	readyRaw, _ := anaOut["readyIds"].([]any)
+	if len(readyRaw) != 1 || readyRaw[0] != "US-03" {
+		t.Fatalf("readyIds 应包含 US-03，实际 %v", readyRaw)
+	}
+
+	// ② 仅选 US-04：已完成的 US-01 不得出现在 missingDeps 中，未完成的 US-02 仍必须正确记入 missingDeps。
+	anaResp4, anaOut4 := h.do(t, http.MethodPost, "/api/units/dagdone/story-dag/analyze", map[string]any{
+		"storyIds": []string{"US-04"},
+	}, RoleBA)
+	if anaResp4.StatusCode != http.StatusOK {
+		t.Fatalf("POST /story-dag/analyze(US-04) 期望 200，实际 %d %v", anaResp4.StatusCode, anaOut4)
+	}
+	planMap4 := anaOut4["plan"].(map[string]any)
+	md4, ok := planMap4["missingDeps"].(map[string]any)
+	if !ok {
+		t.Fatalf("未完成前置依赖 US-02 应返回 missingDeps，实际 plan=%v", planMap4)
+	}
+	deps4, _ := md4["US-04"].([]any)
+	if len(deps4) != 1 || deps4[0] != "US-02" {
+		t.Fatalf("US-04 的 missingDeps 应仅含未完成的 US-02（不含已完成的 US-01），实际 %v", deps4)
+	}
+	if ready4, _ := anaOut4["readyIds"].([]any); len(ready4) != 0 {
+		t.Fatalf("US-04 存在未完成前置 US-02，不应放行 readyIds，实际 %v", ready4)
+	}
+
+	// ③ 仅选 US-05（依赖不存在的 US-99）：应正确返回 missingDeps。
+	anaResp5, anaOut5 := h.do(t, http.MethodPost, "/api/units/dagdone/story-dag/analyze", map[string]any{
+		"storyIds": []string{"US-05"},
+	}, RoleBA)
+	if anaResp5.StatusCode != http.StatusOK {
+		t.Fatalf("POST /story-dag/analyze(US-05) 期望 200，实际 %d %v", anaResp5.StatusCode, anaOut5)
+	}
+	md5, ok := anaOut5["plan"].(map[string]any)["missingDeps"].(map[string]any)
+	if !ok || len(md5["US-05"].([]any)) != 1 || md5["US-05"].([]any)[0] != "US-99" {
+		t.Fatalf("不存在依赖 US-99 应正确记入 missingDeps，实际 %v", anaOut5["plan"])
+	}
+
+	// ④ 仅选 US-03 启动批次也应被放行并立即启动（不再被误判为 missingDeps 返回 400）。
+	var launched []string
+	h.bff.ConfigureStoryDAGHooks(nil, func(_ context.Context, req StoryStartRequest) error {
+		launched = append(launched, req.StoryID)
+		return nil
+	})
+	batchResp, batchOut := h.do(t, http.MethodPost, "/api/units/dagdone/story-dag/batch", map[string]any{
+		"storyIds": []string{"US-03"},
+	}, RoleDA)
+	if batchResp.StatusCode != http.StatusOK {
+		t.Fatalf("上游 US-01 已完成时仅选 US-03 启动批次期望 200，实际 %d %v", batchResp.StatusCode, batchOut)
+	}
+	if !slices.Equal(launched, []string{"US-03"}) {
+		t.Fatalf("期望立即启动 [US-03]，实际 %v", launched)
+	}
+}
+
+// TestStoryDAGReconcileBlockedStoryRerunSuccessClearsStaleFailedBadge 覆盖 #IL2D9H 根因二：
+// 非 GitLab 批次中 US-01 先 blocked 产生 failed 记录，单独重跑发起时立即清理过期 failed 条目，
+// 重跑成功后 reconcileUnitStoryBatch 自动将其从 BlockedIDs 移入 CompletedIDs、清除过期 failed 记录并收敛 batch.Status；
+// 同时确认带有效 PR 的条目绝不被误清。
+func TestStoryDAGReconcileBlockedStoryRerunSuccessClearsStaleFailedBadge(t *testing.T) {
+	t.Run("reconcile 将阻断后重跑通过的 Story 移入 CompletedIDs 并清除过期 failed 记录", func(t *testing.T) {
+		h := setupDAGUnit(t, "dagrerec")
+		appendDAGStory(t, h, "dagrerec", "US-01", "先阻断后重跑通过", nil, nil)
+		appendDAGStory(t, h, "dagrerec", "US-03", "依赖 US-01 的下游", []string{"US-01"}, nil)
+
+		h.bff.ConfigureStoryDAGHooks(nil, func(_ context.Context, _ StoryStartRequest) error {
+			return nil
+		})
+
+		// 1. 启动仅含 US-01 的非 GitLab 降级批次。
+		r, out := h.do(t, http.MethodPost, "/api/units/dagrerec/story-dag/batch", map[string]any{
+			"storyIds": []string{"US-01"},
+		}, RoleDA)
+		if r.StatusCode != http.StatusOK {
+			t.Fatalf("启动批次失败：%d %v", r.StatusCode, out)
+		}
+
+		// 2. US-01 在批次中受阻 -> 对账移入 blockedIds、batch=blocked、mergeQueue 产生无 PR failed 条目。
+		if _, err := h.st.Append(context.Background(), "dagrerec", store.FactItemBlocked, "ai-reviewer", map[string]any{
+			"id": "US-01", "reason": "单测未通过", "by": "ai-reviewer",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_, blkOut := h.do(t, http.MethodGet, "/api/units/dagrerec/story-dag", nil, RoleBA)
+		blkBatch := blkOut["batch"].(map[string]any)
+		if blkBatch["status"] != BatchStatusBlocked {
+			t.Fatalf("受阻后 batch.status 期望 blocked，实际 %v", blkBatch)
+		}
+		if blkIDs, _ := blkBatch["blockedIds"].([]any); len(blkIDs) != 1 || blkIDs[0] != "US-01" {
+			t.Fatalf("受阻后 blockedIds 期望 [US-01]，实际 %v", blkBatch)
+		}
+		mq := h.bff.ensureMergeQueue()
+		if e01, ok := mq.GetEntry("dagrerec", "US-01"); !ok || e01.Status != MergeStatusFailed {
+			t.Fatalf("受阻后 mergeQueue 应存在 failed 条目，实际 ok=%v entry=%+v", ok, e01)
+		}
+
+		// 3. 模拟 US-01 单独重跑通过（账本落盘 FactItemVerified），调用 reconcileUnitStoryBatch 对账：
+		//    US-01 应自动从 BlockedIDs 移入 CompletedIDs，清除过期 failed 条目，batch.Status 收敛为 completed。
+		if _, err := h.st.Append(context.Background(), "dagrerec", store.FactItemVerified, "i3-pipeline", map[string]any{
+			"id": "US-01", "version": "1.0.2",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		batchAfter, _, err := h.bff.reconcileUnitStoryBatch(context.Background(), "dagrerec", nil)
+		if err != nil {
+			t.Fatalf("reconcileUnitStoryBatch 失败：%v", err)
+		}
+		if batchAfter.Status != BatchStatusCompleted {
+			t.Fatalf("重跑通过后 batch.Status 期望 completed，实际 %+v", batchAfter)
+		}
+		if len(batchAfter.BlockedIDs) != 0 {
+			t.Fatalf("重跑通过后 BlockedIDs 应清空，实际 %v", batchAfter.BlockedIDs)
+		}
+		if !slices.Equal(batchAfter.CompletedIDs, []string{"US-01"}) {
+			t.Fatalf("重跑通过后 CompletedIDs 期望 [US-01]，实际 %v", batchAfter.CompletedIDs)
+		}
+		if entry, exists := mq.GetEntry("dagrerec", "US-01"); exists {
+			t.Fatalf("重跑通过后应清除无 PR 的过期 failed 条目，实际仍残留 %+v", entry)
+		}
+
+		// 4. 随后仅选 US-03 调 /story-dag/analyze，应无 missingDeps 且 Wave 1 直接放行 US-03。
+		anaResp, anaOut := h.do(t, http.MethodPost, "/api/units/dagrerec/story-dag/analyze", map[string]any{
+			"storyIds": []string{"US-03"},
+		}, RoleBA)
+		if anaResp.StatusCode != http.StatusOK {
+			t.Fatalf("POST /story-dag/analyze 失败：%d %v", anaResp.StatusCode, anaOut)
+		}
+		if md, exists := anaOut["plan"].(map[string]any)["missingDeps"]; exists && md != nil {
+			t.Fatalf("US-01 重跑通过后分析 US-03 不应报 missingDeps，实际 %v", md)
+		}
+		if ready, _ := anaOut["readyIds"].([]any); len(ready) != 1 || ready[0] != "US-03" {
+			t.Fatalf("US-01 重跑通过后 US-03 应在 readyIds 中立即可跑，实际 %v", ready)
+		}
+	})
+
+	t.Run("单 Story 重新发起交付 runItem 主动清理旧的非 PR failed 条目且不误删带 PR 条目", func(t *testing.T) {
+		h := setupDAGUnit(t, "dagrerun")
+		appendDAGStory(t, h, "dagrerun", "US-01", "单条重跑清理旧失败", nil, []string{"dagrerun.orders"})
+		appendDAGStory(t, h, "dagrerun", "US-02", "带 PR 冲突不误清", nil, []string{"dagrerun.payments"})
+
+		// 给两个 Story 先挂上 failed 条目：US-01 无 PR，US-02 有真实 PR。
+		mq := h.bff.ensureMergeQueue()
+		mq.TrackRunning(MergeTrackRequest{UnitID: "dagrerun", StoryID: "US-01", Title: "单条重跑清理旧失败"})
+		mq.MarkRunningFailed("dagrerun", "US-01", "上一轮 AI 评审未通过")
+
+		if _, err := mq.Enqueue(MergeEnqueueRequest{
+			UnitID:   "dagrerun",
+			StoryID:  "US-02",
+			Title:    "带 PR 冲突不误清",
+			PRNumber: 88,
+			PRURL:    "https://gitlab.example.com/i3/dagrerun/-/merge_requests/88",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		mq.updateEntry("dagrerun", "US-02", func(cur *MergeQueueEntry) {
+			cur.Status = MergeStatusFailed
+			cur.Error = "PR #88 合并失败"
+		})
+
+		// 通过 POST /api/items/US-01/run 单独重跑 US-01 -> 应主动清理 US-01 的旧非 PR failed 条目。
+		runResp, runOut := h.do(t, http.MethodPost, "/api/items/US-01/run?pbc=dagrerun", nil, RoleDA)
+		if runResp.StatusCode != http.StatusAccepted {
+			t.Fatalf("POST /api/items/US-01/run 期望 202，实际 %d %v", runResp.StatusCode, runOut)
+		}
+		if entry, exists := mq.GetEntry("dagrerun", "US-01"); exists {
+			t.Fatalf("单 Story 重跑发起后应主动清理旧的无 PR failed 条目，实际仍残留 %+v", entry)
+		}
+
+		// 通过 POST /api/items/US-02/run 重跑 US-02 -> 因 US-02 存在有效 PR #88，不得误删。
+		runResp2, runOut2 := h.do(t, http.MethodPost, "/api/items/US-02/run?pbc=dagrerun", nil, RoleDA)
+		if runResp2.StatusCode != http.StatusAccepted {
+			t.Fatalf("POST /api/items/US-02/run 期望 202，实际 %d %v", runResp2.StatusCode, runOut2)
+		}
+		if entry2, exists := mq.GetEntry("dagrerun", "US-02"); !exists || entry2.PRNumber != 88 {
+			t.Fatalf("携带有效 PR 的失败条目不应被 runItem 误删，实际 exists=%v entry=%+v", exists, entry2)
+		}
+	})
+}

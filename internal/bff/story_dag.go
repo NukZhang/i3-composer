@@ -185,7 +185,7 @@ func (s *Server) ConfigureStoryDAGHooks(mq *StoryMergeQueue, starter func(ctx co
 	}
 }
 
-// storyItemIsDone 判断工作项是否已经完成交付流水线（含历史 waiting+done 待打 tag 项与已打 tag 项）。
+// storyItemIsDone 判断工作项是否已经完成交付流水线（含待打 tag 的 waiting、已验证 verified、已打 tag、已发布，以及非阻塞/非运行态下的 st=done）。
 func storyItemIsDone(it *store.Item) bool {
 	if it == nil {
 		return false
@@ -194,9 +194,9 @@ func storyItemIsDone(it *store.Item) bool {
 		return true
 	}
 	switch strings.ToLower(strings.TrimSpace(it.Run)) {
-	case "verified", "tagged", "published":
+	case "waiting", "verified", "tagged", "published":
 		return true
-	case "waiting", "", "idea":
+	case "", "idea":
 		return strings.EqualFold(strings.TrimSpace(it.St), "done")
 	default:
 		return false
@@ -282,7 +282,16 @@ func (s *Server) collectUnitStoryState(unitID string, v *store.View) (completed 
 		}
 		for _, id := range st.batch.BlockedIDs {
 			delete(running, id)
-			delete(completed, id)
+			// 仅当账本中仍未完成或 Merge Queue 中存在待合入/冲突 PR 时才压制 completed，
+			// 避免曾受阻后单独重跑通过的上游 Story 在批次尚未对账前被误判为未完成。
+			var it *store.Item
+			if v != nil {
+				it = v.Items[id]
+			}
+			mqEntry, hasMQEntry := mq.GetEntry(unitID, id)
+			if !storyItemIsDone(it) || hasPendingMergePR(mqEntry, hasMQEntry) {
+				delete(completed, id)
+			}
 		}
 		startedIDsCopy = append([]string(nil), st.batch.StartedIDs...)
 		for _, id := range st.batch.StartedIDs {
@@ -413,7 +422,8 @@ func buildUnitStoryDAGPlan(
 
 	plan := domain.BuildStoryDAG(nodes)
 	if len(plan.MissingDeps) > 0 {
-		// 过滤已在单元账本或合入队列中完成的前置依赖（属于已满足的外部前置，而非缺失依赖）。
+		// 过滤已在单元账本或合入队列中完成的前置依赖（属于已满足的外部前置，而非缺失依赖）；
+		// 仅当依赖在账本中不存在，或存在但尚未完成且未被纳入本次选中集合时才记为 MissingDeps。
 		completedUpper := make(map[string]bool, len(completed))
 		for id, ok := range completed {
 			if ok {
@@ -424,7 +434,11 @@ func buildUnitStoryDAGPlan(
 		for storyID, deps := range plan.MissingDeps {
 			var unresolved []string
 			for _, dep := range deps {
-				if completedUpper[strings.ToUpper(strings.TrimSpace(dep))] {
+				depUpper := strings.ToUpper(strings.TrimSpace(dep))
+				if completedUpper[depUpper] {
+					continue
+				}
+				if depItem, exists := storyByUpper[depUpper]; exists && storyItemIsDone(depItem) {
 					continue
 				}
 				unresolved = append(unresolved, dep)
@@ -543,6 +557,9 @@ func (s *Server) analyzeUnitStoryDAG(w http.ResponseWriter, r *http.Request, c r
 	if err != nil {
 		return err
 	}
+	if _, _, recErr := s.reconcileUnitStoryBatch(r.Context(), unitID, v); recErr != nil {
+		slog.Warn("story-dag 分析前对账批次状态失败", "unit", unitID, "err", recErr)
+	}
 	_, mq := s.ensureStoryDAG()
 	mode := mq.GetMergeMode(unitID)
 	completed, running := s.collectUnitStoryState(unitID, v)
@@ -624,6 +641,9 @@ func (s *Server) startUnitStoryDAGBatch(w http.ResponseWriter, r *http.Request, 
 	v, err := s.loadState(r, unitID)
 	if err != nil {
 		return err
+	}
+	if _, _, recErr := s.reconcileUnitStoryBatch(r.Context(), unitID, v); recErr != nil {
+		slog.Warn("story-dag 启动前对账批次状态失败", "unit", unitID, "err", recErr)
 	}
 	completed, running := s.collectUnitStoryState(unitID, v)
 	plan, selectedIDs, err := buildUnitStoryDAGPlan(v, in.StoryIDs, false, completed, running)
@@ -1037,6 +1057,19 @@ func (s *Server) hasActiveStoryDAGBatchLocked(dag *storyDAGScheduler, unitID str
 	return st.batch.Status == BatchStatusRunning || len(st.batch.StartedIDs) > 0 || len(st.batch.QueuedIDs) > 0
 }
 
+// hasReconcilableStoryDAGBatchLocked 判断单元批次是否需要响应工作项终态事件触发对账：
+// 除运行中或排队中的批次外，仍含 BlockedIDs 的批次也必须参与对账，以便曾受阻 Story 单独重跑通过后自动收敛。
+func (s *Server) hasReconcilableStoryDAGBatchLocked(dag *storyDAGScheduler, unitID string) bool {
+	if s.hasActiveStoryDAGBatchLocked(dag, unitID) {
+		return true
+	}
+	if dag == nil || unitID == "" {
+		return false
+	}
+	st := dag.batches[unitID]
+	return st != nil && len(st.batch.StoryIDs) > 0 && len(st.batch.BlockedIDs) > 0
+}
+
 // StoryHasActiveWorktreeBatch 是 storyHasActiveWorktreeBatch 的导出包装，供 cmd 装配层注入 wf.Deps。
 func (s *Server) StoryHasActiveWorktreeBatch(unitID, storyID string) bool {
 	return s.storyHasActiveWorktreeBatch(unitID, storyID)
@@ -1174,7 +1207,7 @@ func (s *Server) scheduleStoryBatchReconcile(unitID string) {
 	}
 
 	dag.mu.Lock()
-	if !s.hasActiveStoryDAGBatchLocked(dag, unitID) {
+	if !s.hasReconcilableStoryDAGBatchLocked(dag, unitID) {
 		dag.mu.Unlock()
 		return
 	}
@@ -1201,7 +1234,7 @@ func (s *Server) scheduleStoryBatchReconcile(unitID string) {
 			cancel()
 
 			dag.mu.Lock()
-			if dag.reconcileQueued[unitID] && s.hasActiveStoryDAGBatchLocked(dag, unitID) {
+			if dag.reconcileQueued[unitID] && s.hasReconcilableStoryDAGBatchLocked(dag, unitID) {
 				dag.reconcileQueued[unitID] = false
 				dag.mu.Unlock()
 				continue
@@ -1235,6 +1268,23 @@ func (s *Server) reconcileUnitStoryBatch(ctx context.Context, unitID string, v *
 	st := dag.batches[unitID]
 	if st == nil || len(st.batch.StoryIDs) == 0 {
 		dag.mu.Unlock()
+		// 即使当前没有活跃批次，若 Merge Queue 残留旧批次的无 PR 过期 failed 条目且账本中已重跑通过，也顺手清理。
+		if hasClearableStaleFailedEntry(mq.ListEntries(unitID)) {
+			if v == nil && s.Log != nil {
+				if loadedFacts, lerr := s.Log.Load(ctx, unitID); lerr == nil {
+					if projected, perr := store.Project(unitID, loadedFacts); perr == nil {
+						v = projected
+					}
+				}
+			}
+			if v != nil {
+				for _, entry := range mq.ListEntries(unitID) {
+					if isClearableStaleFailedEntry(entry) && storyItemIsDone(v.Items[entry.StoryID]) {
+						mq.RemoveStaleFailed(unitID, entry.StoryID)
+					}
+				}
+			}
+		}
 		return StoryDAGBatch{
 			Status:       BatchStatusIdle,
 			StoryIDs:     []string{},
@@ -1249,6 +1299,7 @@ func (s *Server) reconcileUnitStoryBatch(ctx context.Context, unitID string, v *
 	batchStoryIDs := append([]string(nil), st.batch.StoryIDs...)
 	startedSnapshot := append([]string(nil), st.batch.StartedIDs...)
 	queuedSnapshot := append([]string(nil), st.batch.QueuedIDs...)
+	blockedSnapshot := append([]string(nil), st.batch.BlockedIDs...)
 	maxParallel := st.batch.MaxParallel
 	if maxParallel <= 0 {
 		maxParallel = defaultStoryDAGMaxParallel
@@ -1268,7 +1319,7 @@ func (s *Server) reconcileUnitStoryBatch(ctx context.Context, unitID string, v *
 	prevStatus := st.batch.Status
 	dag.mu.Unlock()
 
-	if len(startedSnapshot) == 0 && len(queuedSnapshot) == 0 {
+	if len(startedSnapshot) == 0 && len(queuedSnapshot) == 0 && len(blockedSnapshot) == 0 && !hasClearableStaleFailedEntry(mq.ListEntries(unitID)) {
 		dag.mu.Lock()
 		var out StoryDAGBatch
 		if cur := dag.batches[unitID]; cur != nil && cur.batch.BatchID == batchID {
@@ -1470,6 +1521,52 @@ func (s *Server) reconcileUnitStoryBatch(ctx context.Context, unitID string, v *
 					mq.MarkRunningFailed(unitID, sid, "Story 已完成交付，但因 Worktree 降级未自动推 PR："+fbReason)
 				} else {
 					mq.RemoveRunning(unitID, sid)
+				}
+			}
+		}
+	}
+
+	// 1b. 对账 BlockedIDs：若曾阻断的 Story 经单条重跑在最新账本中已达到完成态，
+	// 且 Merge Queue 中没有待人工审批/待合入/冲突的有效 PR，自动将其从 BlockedIDs 移入 CompletedIDs，
+	// 并清理过期的无 PR failed 记录（#IL2D9H）。
+	for _, sid := range blockedSnapshot {
+		var it *store.Item
+		if v != nil {
+			it = v.Items[sid]
+		}
+		if !storyItemIsDone(it) {
+			continue
+		}
+		mqEntry, hasMQEntry := mq.GetEntry(unitID, sid)
+		if hasPendingMergePR(mqEntry, hasMQEntry) {
+			continue
+		}
+		dag.mu.Lock()
+		if cur := dag.batches[unitID]; cur != nil && cur.batch.BatchID == batchID {
+			cur.batch.BlockedIDs = removeString(cur.batch.BlockedIDs, sid)
+			cur.batch.StartedIDs = removeString(cur.batch.StartedIDs, sid)
+			cur.batch.QueuedIDs = removeString(cur.batch.QueuedIDs, sid)
+			if !slices.Contains(cur.batch.CompletedIDs, sid) {
+				cur.batch.CompletedIDs = append(cur.batch.CompletedIDs, sid)
+			}
+			changed = true
+		}
+		dag.mu.Unlock()
+		if hasMQEntry {
+			if isStaleNonPRFailedEntry(mqEntry) {
+				mq.RemoveStaleFailed(unitID, sid)
+			} else if mqEntry.Status == MergeStatusRunning || mqEntry.Status == MergeStatusReworking {
+				mq.RemoveRunning(unitID, sid)
+			}
+		}
+	}
+
+	// 1c. 兜底清理 Merge Queue 中残留的无 PR 过期 failed 记录（如旧批次阻断项在后续单条重跑通过）。
+	if v != nil {
+		for _, entry := range mq.ListEntries(unitID) {
+			if isClearableStaleFailedEntry(entry) && storyItemIsDone(v.Items[entry.StoryID]) {
+				if mq.RemoveStaleFailed(unitID, entry.StoryID) {
+					changed = true
 				}
 			}
 		}
@@ -1755,6 +1852,21 @@ func extractLedgerCodeFiles(v *store.View, it *store.Item) map[string]string {
 
 func isWorktreeDegradeError(reason string) bool {
 	return strings.Contains(reason, "失败") || strings.Contains(reason, "错误")
+}
+
+// isClearableStaleFailedEntry 判断一条 Merge Queue failed 记录是否属于可随完成态自动收敛的过期残留；
+// 明确保留 Worktree 降级未自动推 PR 的显式提醒与携带有效 PR/冲突现场的记录。
+func isClearableStaleFailedEntry(e MergeQueueEntry) bool {
+	return isStaleNonPRFailedEntry(e) && !strings.HasPrefix(e.Error, "Story 已完成交付，但因 Worktree 降级")
+}
+
+func hasClearableStaleFailedEntry(entries []MergeQueueEntry) bool {
+	for _, e := range entries {
+		if isClearableStaleFailedEntry(e) {
+			return true
+		}
+	}
+	return false
 }
 
 // onStoryMerged 在 Merge Queue 成功将上游 Story 合入 main 并回流账本后调用：

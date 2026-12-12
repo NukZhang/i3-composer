@@ -450,6 +450,31 @@ func (q *StoryMergeQueue) MarkRunningFailed(unitID, storyID, reason string) (Mer
 	return cp, true
 }
 
+// isStaleNonPRFailedEntry 判断合入队列条目是否为无有效 PR/冲突的旧 failed 追踪记录
+// （例如非 GitLab 降级直跑或交付阶段阻断产生的失败记录），单条重跑发起或重跑通过后可安全清理。
+func isStaleNonPRFailedEntry(e MergeQueueEntry) bool {
+	return e.Status == MergeStatusFailed &&
+		e.PRNumber <= 0 &&
+		strings.TrimSpace(e.PRURL) == "" &&
+		len(e.Conflicts) == 0
+}
+
+// hasPendingMergePR 判断 Merge Queue 中是否存在尚未合入的有效 PR、待人工审批或冲突现场。
+func hasPendingMergePR(e MergeQueueEntry, exists bool) bool {
+	if !exists {
+		return false
+	}
+	switch e.Status {
+	case MergeStatusQueued, MergeStatusRebasing, MergeStatusTesting,
+		MergeStatusAwaitingApproval, MergeStatusMerging, MergeStatusConflict:
+		return true
+	case MergeStatusFailed:
+		return e.PRNumber > 0 || strings.TrimSpace(e.PRURL) != "" || len(e.Conflicts) > 0
+	default:
+		return false
+	}
+}
+
 // RemoveRunning 移除未绑定仓库且已完成交付的临时 running/reworking 追踪条目，避免完成后长期显示为进行中。
 func (q *StoryMergeQueue) RemoveRunning(unitID, storyID string) bool {
 	unitID = strings.TrimSpace(unitID)
@@ -473,6 +498,37 @@ func (q *StoryMergeQueue) RemoveRunning(unitID, storyID string) bool {
 	}
 	uq.order = outOrder
 	uq.mu.Unlock()
+	return true
+}
+
+// RemoveStaleFailed 清理无有效 PR/冲突的过期 failed 追踪条目（例如阻断后单条重跑发起或重跑通过），
+// 避免页面继续残留红色「合入失败」徽标；携带有效 PR 或冲突现场的条目绝不误删。
+func (q *StoryMergeQueue) RemoveStaleFailed(unitID, storyID string) bool {
+	unitID = strings.TrimSpace(unitID)
+	storyID = strings.TrimSpace(storyID)
+	if unitID == "" || storyID == "" {
+		return false
+	}
+	uq := q.unitQueue(unitID)
+	uq.mu.Lock()
+	e := uq.entries[storyID]
+	if e == nil || !isStaleNonPRFailedEntry(*e) {
+		uq.mu.Unlock()
+		return false
+	}
+	delete(uq.entries, storyID)
+	outOrder := make([]string, 0, len(uq.order))
+	for _, id := range uq.order {
+		if id != storyID {
+			outOrder = append(outOrder, id)
+		}
+	}
+	uq.order = outOrder
+	uq.mu.Unlock()
+
+	q.emitChange(unitID, "story.dag.updated", map[string]any{
+		"unit": unitID, "storyId": storyID, "clearedStaleFailed": true,
+	})
 	return true
 }
 

@@ -827,3 +827,44 @@ func TestMergeQueueZeroDiffConvergesWithoutOpeningEmptyPR(t *testing.T) {
 		}
 	})
 }
+
+func TestMergeQueueRemoveStaleFailedPreservesPRAndConflicts(t *testing.T) {
+	mq := NewStoryMergeQueue(MergeQueueDeps{})
+
+	// 1. 无 PR 的旧 failed 条目应被安全移除。
+	mq.TrackRunning(MergeTrackRequest{UnitID: "u1", StoryID: "US-01", Title: "无 PR 阻断"})
+	mq.MarkRunningFailed("u1", "US-01", "单测失败")
+	if !mq.RemoveStaleFailed("u1", "US-01") {
+		t.Fatal("无 PR 的旧 failed 条目应允许被 RemoveStaleFailed 清理")
+	}
+	if _, exists := mq.GetEntry("u1", "US-01"); exists {
+		t.Fatal("清理后 US-01 不应继续存在于 Merge Queue 中")
+	}
+
+	// 2. 携带 PR 链接/编号的 failed 条目不得被移除。
+	if _, err := mq.Enqueue(MergeEnqueueRequest{
+		UnitID: "u1", StoryID: "US-02", PRNumber: 19, PRURL: "https://gitlab.example.com/i3/u1/-/merge_requests/19",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mq.updateEntry("u1", "US-02", func(cur *MergeQueueEntry) {
+		cur.Status = MergeStatusFailed
+		cur.Error = "远端合并失败"
+	})
+	if mq.RemoveStaleFailed("u1", "US-02") {
+		t.Fatal("携带有效 PR 的 failed 条目不得被 RemoveStaleFailed 移除")
+	}
+
+	// 3. awaiting_approval 与 conflict 条目不得被移除。
+	if _, err := mq.Enqueue(MergeEnqueueRequest{
+		UnitID: "u1", StoryID: "US-03", PRNumber: 20, PRURL: "https://gitlab.example.com/i3/u1/-/merge_requests/20",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mq.updateEntry("u1", "US-03", func(cur *MergeQueueEntry) {
+		cur.Status = MergeStatusAwaitingApproval
+	})
+	if mq.RemoveStaleFailed("u1", "US-03") {
+		t.Fatal("awaiting_approval 条目不得被 RemoveStaleFailed 移除")
+	}
+}

@@ -1053,6 +1053,14 @@ func (s *Server) runItemWithHook(w http.ResponseWriter, r *http.Request, c reqCt
 		s.clearItemAutoRework(c.PBC, it.ID)
 	}
 	s.clearAutoReworkDedup(c.PBC, it.ID)
+	// 单 Story 重新发起交付时，主动清理该项残留的无 PR 过期 failed Merge Queue 条目，
+	// 避免重跑过程中页面继续显示过期「合入失败」（#IL2D9H）。
+	s.storyDAGMu.Lock()
+	mq := s.mergeQueue
+	s.storyDAGMu.Unlock()
+	if mq != nil {
+		mq.RemoveStaleFailed(c.PBC, it.ID)
+	}
 	if onStarted != nil {
 		onStarted(inst)
 	}

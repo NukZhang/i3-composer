@@ -10,13 +10,14 @@ import {
   buildBatchStoryGroups,
   buildWaveGroups,
   clampMaxParallel,
+  filterMissingDepEntries,
+  filterVisibleMergeQueue,
   formatDependsOnBadge,
   getSelectableUnstartedStories,
   isStoryDagUnsupportedError,
   mergeModeMeta,
   normalizeAutoRework,
   normalizeMergeMode,
-  normalizeMergeQueue,
 } from '../storyDag.js';
 
 const props = defineProps({
@@ -194,13 +195,9 @@ const waveGroups = computed(() => buildWaveGroups(effectivePlan.value, props.ite
 const softConflicts = computed(() => (
   Array.isArray(effectivePlan.value?.softConflicts) ? effectivePlan.value.softConflicts : []
 ));
-const missingDepEntries = computed(() => {
-  const raw = effectivePlan.value?.missingDeps;
-  if (!raw || typeof raw !== 'object') return [];
-  return Object.entries(raw)
-    .filter(([, deps]) => Array.isArray(deps) && deps.length > 0)
-    .map(([storyId, deps]) => ({ storyId, deps }));
-});
+const missingDepEntries = computed(() => (
+  filterMissingDepEntries(effectivePlan.value?.missingDeps, props.items)
+));
 
 const activeBatch = computed(() => props.dagState?.batch || null);
 const batchStatusInfo = computed(() => batchStatusMeta(activeBatch.value?.status));
@@ -208,7 +205,9 @@ const batchStoryGroups = computed(() => buildBatchStoryGroups(activeBatch.value)
 const batchBlockedIds = computed(() => (
   Array.isArray(activeBatch.value?.blockedIds) ? activeBatch.value.blockedIds.filter(Boolean) : []
 ));
-const mergeQueueEntries = computed(() => normalizeMergeQueue(props.dagState?.mergeQueue));
+const mergeQueueEntries = computed(() => (
+  filterVisibleMergeQueue(props.dagState?.mergeQueue, props.items)
+));
 const mergeModeInfo = computed(() => mergeModeMeta(mergeMode.value));
 const autoReworkInfo = computed(() => autoReworkMeta(autoRework.value));
 

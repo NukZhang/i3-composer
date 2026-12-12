@@ -20,6 +20,7 @@ import {
   findMergeQueueEntry,
   formatDependsOnBadge,
   indexMergeQueueByStory,
+  isStaleFailedMergeEntry,
   isStoryDagUnsupportedError,
   mergeModeMeta,
   normalizeAutoRework,
@@ -168,7 +169,9 @@ function storyDepBadge(story) {
 }
 
 function storyMergeEntry(story) {
-  return findMergeQueueEntry(mergeQueueByStory.value, story?.id);
+  const entry = findMergeQueueEntry(mergeQueueByStory.value, story?.id);
+  if (!entry || isStaleFailedMergeEntry(entry, story)) return null;
+  return entry;
 }
 
 function storyMergeTooltip(entry) {

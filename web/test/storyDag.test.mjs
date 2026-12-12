@@ -12,12 +12,16 @@ import {
   buildBatchStoryGroups,
   buildWaveGroups,
   clampMaxParallel,
+  filterMissingDepEntries,
+  filterVisibleMergeQueue,
   findMergeQueueEntry,
   formatDependsOnBadge,
   formatDependsOnInput,
   getSelectableUnstartedStories,
   indexMergeQueueByStory,
+  isStaleFailedMergeEntry,
   isStoryDagUnsupportedError,
+  isStoryItemDone,
   mergeModeMeta,
   mergeQueueStatusMeta,
   normalizeAutoRework,
@@ -331,4 +335,86 @@ test('前端 API 契约、关键测试锚点与响应式/主题不变量（#IL2A
     dagModal,
     /\.sd-mode-text\s*\{[^}]*flex:\s*1;[^}]*min-width:\s*0;[^}]*white-space:\s*normal;[^}]*word-break:\s*break-word;/s,
   );
+
+  // 7. 防回归（#IL2D9H）：StoryDagModal 与 BuildView 均接入纵深防御过滤函数
+  assert.match(dagModal, /filterMissingDepEntries\(/);
+  assert.match(dagModal, /filterVisibleMergeQueue\(/);
+  assert.match(buildVue, /isStaleFailedMergeEntry\(/);
+});
+
+test('filterMissingDepEntries（#IL2D9H）：已完成前置依赖不触发缺失告警，未完成或不存在依赖正常告警', () => {
+  const unitItems = [
+    { id: 'US-01', kind: 'Story', run: 'waiting', st: 'doing' },
+    { id: 'US-02', kind: 'Story', run: 'verified', st: 'done' },
+    { id: 'US-03', kind: 'Story', run: 'tagged', st: 'done', tag: 'v1.0.0' },
+    { id: 'US-04', kind: 'Story', run: 'published', st: 'done', tag: 'v1.0.1' },
+    { id: 'US-05', kind: 'Story', run: 'idea', st: 'done' },
+    { id: 'US-06', kind: 'Story', run: 'idea', st: 'todo' },
+    { id: 'US-07', kind: 'Story', run: 'blocked', st: 'done' },
+    { id: 'US-08', kind: 'Story', run: 'running', st: 'doing' },
+    { id: 'T-011', kind: 'Task', run: 'verified', st: 'done' },
+  ];
+
+  assert.equal(isStoryItemDone(unitItems[0]), true);
+  assert.equal(isStoryItemDone(unitItems[1]), true);
+  assert.equal(isStoryItemDone(unitItems[2]), true);
+  assert.equal(isStoryItemDone(unitItems[3]), true);
+  assert.equal(isStoryItemDone(unitItems[4]), true);
+  assert.equal(isStoryItemDone(unitItems[5]), false);
+  assert.equal(isStoryItemDone(unitItems[6]), false);
+  assert.equal(isStoryItemDone(unitItems[7]), false);
+
+  // 仅依赖已完成的 US-01 / US-02 / US-03 / US-04 / US-05（大小写无关）：全部过滤，不触发缺失告警。
+  assert.deepEqual(
+    filterMissingDepEntries({ 'US-10': ['us-01', 'US-02', 'US-03', 'US-04', 'US-05'] }, unitItems),
+    [],
+  );
+
+  // 混合依赖：过滤已完成的 US-01，保留未完成的 US-06 / US-07 / US-08 与不存在的 US-99。
+  assert.deepEqual(
+    filterMissingDepEntries(
+      {
+        'US-11': ['US-01', 'US-06', 'US-07'],
+        'US-12': ['US-08', 'US-99'],
+      },
+      unitItems,
+    ),
+    [
+      { storyId: 'US-11', deps: ['US-06', 'US-07'] },
+      { storyId: 'US-12', deps: ['US-08', 'US-99'] },
+    ],
+  );
+});
+
+test('isStaleFailedMergeEntry 与 filterVisibleMergeQueue（#IL2D9H）：已完成且无 PR 冲突时隐藏过期「合入失败」', () => {
+  const unitItems = [
+    { id: 'US-01', kind: 'Story', run: 'waiting', st: 'done' },
+    { id: 'US-02', kind: 'Story', run: 'tagged', st: 'done', tag: 'v1.0.0' },
+    { id: 'US-03', kind: 'Story', run: 'blocked', st: 'doing' },
+    { id: 'US-04', kind: 'Story', run: 'verified', st: 'done' },
+    { id: 'US-05', kind: 'Story', run: 'verified', st: 'done' },
+  ];
+
+  const queue = [
+    // 过期无 PR failed（US-01 已待打 tag）-> 应隐藏
+    { storyId: 'US-01', branch: '', status: 'failed', error: '旧阻断原因' },
+    // 过期无 PR failed（US-02 已打 tag）-> 应隐藏
+    { storyId: 'US-02', branch: '', status: 'failed', error: '旧阻断原因' },
+    // 仍处于 blocked 状态的 failed -> 必须保留展示
+    { storyId: 'US-03', branch: '', status: 'failed', error: '仍在受阻' },
+    // 带有效 PR 的 failed -> 必须保留展示
+    { storyId: 'US-04', branch: 'i3/story/US-04', status: 'failed', prNumber: 15, prUrl: 'https://gitlab.example.com/mr/15', error: '合并失败' },
+    // 带冲突文件的 conflict -> 必须保留展示
+    { storyId: 'US-05', branch: 'i3/story/US-05', status: 'conflict', conflicts: ['main.go'], error: '冲突' },
+  ];
+
+  const normalized = normalizeMergeQueue(queue);
+  assert.equal(isStaleFailedMergeEntry(normalized[0], unitItems[0]), true);
+  assert.equal(isStaleFailedMergeEntry(normalized[1], unitItems[1]), true);
+  assert.equal(isStaleFailedMergeEntry(normalized[2], unitItems[2]), false);
+  assert.equal(isStaleFailedMergeEntry(normalized[3], unitItems[3]), false);
+  assert.equal(isStaleFailedMergeEntry(normalized[4], unitItems[4]), false);
+
+  const visible = filterVisibleMergeQueue(queue, unitItems);
+  assert.deepEqual(visible.map((e) => e.storyId), ['US-03', 'US-04', 'US-05']);
 });
