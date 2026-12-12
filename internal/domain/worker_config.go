@@ -21,7 +21,29 @@ const (
 	ReviewStrictnessStandard = "standard"
 	ReviewStrictnessStrict   = "strict"
 	ReviewStrictnessRelaxed  = "relaxed"
+
+	WorkerRunSourceLedger   = "ledger"
+	WorkerRunSourceBackfill = "backfill"
 )
+
+// WorkerRunRecord 记录单名平台员工一次任务的完整执行轨迹，
+// 用于 agents 账本事件溯源持久化（source="ledger"）及既有单元账本历史回溯（source="backfill"）。
+type WorkerRunRecord struct {
+	RunID      string `json:"runId"`
+	AgentID    string `json:"agentId"`
+	Unit       string `json:"unit,omitempty"`
+	UnitName   string `json:"unitName,omitempty"`
+	StoryID    string `json:"storyId,omitempty"`
+	Stage      string `json:"stage,omitempty"`
+	Detail     string `json:"detail,omitempty"`
+	Model      string `json:"model,omitempty"`
+	Success    bool   `json:"success"`
+	Tokens     int    `json:"tokens"`
+	DurationMs int64  `json:"durationMs"`
+	StartedAt  string `json:"startedAt,omitempty"`
+	FinishedAt string `json:"finishedAt"`
+	Source     string `json:"source,omitempty"` // "ledger" | "backfill"
+}
 
 // PlatformWorkerIDs 是平台固定 6 名内置员工的规范顺序。
 // 顺序对齐交付主链路：需求分析 → 原型设计 → 全栈实现 → 代码评审 → 测试验收 → 运维部署。

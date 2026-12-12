@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -27,7 +28,7 @@ type WorkerActiveTask struct {
 	StartedAt string `json:"startedAt"`
 }
 
-// WorkerStats 汇总某平台员工在当前服务进程周期内的累计运行统计。
+// WorkerStats 汇总某平台员工的累计运行统计（聚合 agents 账本持久化记录、历史单元回溯与进程内实时状态）。
 type WorkerStats struct {
 	TotalRuns   int    `json:"totalRuns"`
 	SuccessRuns int    `json:"successRuns"`
@@ -187,14 +188,16 @@ func (p *workerSlotPool) acquire(ctx context.Context, limit int) (func(), error)
 	}
 }
 
-// WorkerActivityTracker 负责平台员工实时活跃任务登记、统计累计、SSE 广播与并发信号量控制。
+// WorkerActivityTracker 负责平台员工实时活跃任务登记、统计累计、近期完成记录缓存、SSE 广播与并发信号量控制。
 type WorkerActivityTracker struct {
-	mu      sync.Mutex
-	seq     atomic.Uint64
-	active  map[string][]WorkerActiveTask
-	stats   map[string]WorkerStats
-	pools   map[string]*workerSlotPool
-	onEvent func(eventType string, payload map[string]any)
+	mu       sync.Mutex
+	seq      atomic.Uint64
+	active   map[string][]WorkerActiveTask
+	stats    map[string]WorkerStats
+	recent   map[string][]domain.WorkerRunRecord
+	pools    map[string]*workerSlotPool
+	onEvent  func(eventType string, payload map[string]any)
+	onFinish func(rec domain.WorkerRunRecord)
 }
 
 // NewWorkerActivityTracker 创建平台员工运行态追踪器。
@@ -202,6 +205,7 @@ func NewWorkerActivityTracker(onEvent func(eventType string, payload map[string]
 	return &WorkerActivityTracker{
 		active:  map[string][]WorkerActiveTask{},
 		stats:   map[string]WorkerStats{},
+		recent:  map[string][]domain.WorkerRunRecord{},
 		pools:   map[string]*workerSlotPool{},
 		onEvent: onEvent,
 	}
@@ -229,9 +233,11 @@ func (t *WorkerActivityTracker) AcquireSlot(ctx context.Context, agentID string,
 }
 
 // BeginTask 登记一项正在执行的任务并广播 worker.activity；
-// 返回的 finish 具备幂等保护，多次调用仅记账和广播一次。
+// 返回的 finish 具备幂等保护，多次调用仅记账、广播与触发持久化回调一次。
 func (t *WorkerActivityTracker) BeginTask(agentID, unit, storyID, stage, detail, model string) func(success bool, tokens int) {
-	taskID := fmt.Sprintf("wt-%d-%d", time.Now().UnixMilli(), t.seq.Add(1))
+	startedTime := time.Now().UTC()
+	startedAt := startedTime.Format(time.RFC3339)
+	taskID := fmt.Sprintf("wt-%d-%d", startedTime.UnixMilli(), t.seq.Add(1))
 	task := WorkerActiveTask{
 		TaskID:    taskID,
 		AgentID:   agentID,
@@ -240,7 +246,7 @@ func (t *WorkerActivityTracker) BeginTask(agentID, unit, storyID, stage, detail,
 		Stage:     strings.TrimSpace(stage),
 		Detail:    strings.TrimSpace(detail),
 		Model:     strings.TrimSpace(model),
-		StartedAt: time.Now().UTC().Format(time.RFC3339),
+		StartedAt: startedAt,
 	}
 
 	t.mu.Lock()
@@ -262,7 +268,32 @@ func (t *WorkerActivityTracker) BeginTask(agentID, unit, storyID, stage, detail,
 	var once sync.Once
 	return func(success bool, tokens int) {
 		once.Do(func() {
-			now := time.Now().UTC().Format(time.RFC3339)
+			finishedTime := time.Now().UTC()
+			finishedAt := finishedTime.Format(time.RFC3339)
+			durationMs := finishedTime.Sub(startedTime).Milliseconds()
+			if durationMs < 0 {
+				durationMs = 0
+			}
+			cleanTokens := tokens
+			if cleanTokens < 0 {
+				cleanTokens = 0
+			}
+			rec := domain.WorkerRunRecord{
+				RunID:      taskID,
+				AgentID:    agentID,
+				Unit:       task.Unit,
+				StoryID:    task.StoryID,
+				Stage:      task.Stage,
+				Detail:     task.Detail,
+				Model:      task.Model,
+				Success:    success,
+				Tokens:     cleanTokens,
+				DurationMs: durationMs,
+				StartedAt:  startedAt,
+				FinishedAt: finishedAt,
+				Source:     domain.WorkerRunSourceLedger,
+			}
+
 			t.mu.Lock()
 			list := t.active[agentID]
 			for i := range list {
@@ -285,12 +316,20 @@ func (t *WorkerActivityTracker) BeginTask(agentID, unit, storyID, stage, detail,
 			} else {
 				st.FailedRuns++
 			}
-			if tokens > 0 {
-				st.TotalTokens += tokens
+			if cleanTokens > 0 {
+				st.TotalTokens += cleanTokens
 			}
-			st.LastRunAt = now
+			st.LastRunAt = finishedAt
 			t.stats[agentID] = st
+
+			recent := append([]domain.WorkerRunRecord{rec}, t.recent[agentID]...)
+			if len(recent) > store.WorkerRunHistoryLimit {
+				recent = recent[:store.WorkerRunHistoryLimit]
+			}
+			t.recent[agentID] = recent
+
 			cb := t.onEvent
+			onFinish := t.onFinish
 			t.mu.Unlock()
 
 			if cb != nil {
@@ -299,16 +338,20 @@ func (t *WorkerActivityTracker) BeginTask(agentID, unit, storyID, stage, detail,
 					"agentId":     agentID,
 					"taskId":      taskID,
 					"success":     success,
-					"tokens":      tokens,
+					"tokens":      cleanTokens,
 					"activeCount": activeCount,
 					"stats":       st,
 				})
+			}
+			// 持久化回调严格放在锁外执行，避免落账 I/O 阻塞追踪器或与外层锁形成死锁。
+			if onFinish != nil {
+				onFinish(rec)
 			}
 		})
 	}
 }
 
-// Snapshot 返回指定平台员工当前的活跃任务列表拷贝与累计统计。
+// Snapshot 返回指定平台员工当前的活跃任务列表拷贝与进程内累计统计。
 func (t *WorkerActivityTracker) Snapshot(agentID string) ([]WorkerActiveTask, WorkerStats) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -318,17 +361,62 @@ func (t *WorkerActivityTracker) Snapshot(agentID string) ([]WorkerActiveTask, Wo
 	return tasks, t.stats[agentID]
 }
 
+// RecentRuns 返回指定平台员工在本进程内近期已完成的工作记录拷贝（按完成时间倒序），
+// 用于覆盖异步落盘前的短时间窗口，避免任务刚完成时列表或统计出现闪烁。
+func (t *WorkerActivityTracker) RecentRuns(agentID string) []domain.WorkerRunRecord {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	list := t.recent[agentID]
+	if len(list) == 0 {
+		return nil
+	}
+	out := make([]domain.WorkerRunRecord, len(list))
+	copy(out, list)
+	return out
+}
+
 // ---------- Server 懒初始化与运行时入口 ----------
 
 func (s *Server) workerTrackerInit() *WorkerActivityTracker {
 	s.workerTrackerMu.Lock()
 	defer s.workerTrackerMu.Unlock()
 	if s.workerTracker == nil {
-		s.workerTracker = NewWorkerActivityTracker(func(eventType string, payload map[string]any) {
+		tr := NewWorkerActivityTracker(func(eventType string, payload map[string]any) {
 			s.publish("", eventType, payload)
 		})
+		tr.onFinish = s.persistWorkerRunAsync
+		s.workerTracker = tr
 	}
 	return s.workerTracker
+}
+
+// persistWorkerRunAsync 将完成的平台员工执行记录以独立短超时协程幂等写入 agents 账本。
+// 写入失败仅记录警告，绝不阻断或拖慢业务主流程，也不会与追踪器锁产生死锁。
+func (s *Server) persistWorkerRunAsync(rec domain.WorkerRunRecord) {
+	if s == nil || s.Log == nil || !domain.IsPlatformWorker(rec.AgentID) {
+		return
+	}
+	s.invalidateWorkerHistoryCache()
+	s.workerPersistWG.Add(1)
+	go func() {
+		defer s.workerPersistWG.Done()
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		opID := "worker-run/" + rec.RunID
+		if _, err := s.Log.AppendOp(ctx, agentsLog, opID, store.FactWorkerRunRecorded, rec.AgentID, rec); err != nil {
+			slog.Warn("持久化平台员工执行记录失败", "agentId", rec.AgentID, "runId", rec.RunID, "err", err)
+			return
+		}
+		s.invalidateWorkerHistoryCache()
+	}()
+}
+
+// waitWorkerHistoryPersisted 等待当前进程内所有异步落账协程结束（供单元测试模拟重启前同步落盘）。
+func (s *Server) waitWorkerHistoryPersisted() {
+	if s == nil {
+		return
+	}
+	s.workerPersistWG.Wait()
 }
 
 // BeginWorkerTask 在 Server 级追踪器中登记平台员工活跃任务，并广播 worker.activity SSE。
@@ -388,6 +476,7 @@ func (s *Server) registerWorkerConfigRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/workers/config", s.wrap(s.getWorkersConfig))
 	m.HandleFunc("PATCH /api/workers/{id}/config", s.wrap(s.patchWorkerConfig))
 	m.HandleFunc("GET /api/workers/activity", s.wrap(s.getWorkersActivity))
+	m.HandleFunc("GET /api/workers/{id}/history", s.wrap(s.getWorkerHistory))
 }
 
 func (s *Server) getWorkersConfig(w http.ResponseWriter, r *http.Request, c reqCtx) error {
@@ -488,6 +577,7 @@ func (s *Server) getWorkersActivity(w http.ResponseWriter, r *http.Request, c re
 	}
 	defaultModel := s.defaultWorkerModelName()
 	tracker := s.workerTrackerInit()
+	backfill, unitNames := s.loadWorkerBackfill(r.Context(), true)
 
 	s.mu.Lock()
 	legacyActive := make(map[string]bool, len(s.activeWorkers))
@@ -499,7 +589,9 @@ func (s *Server) getWorkersActivity(w http.ResponseWriter, r *http.Request, c re
 	items := make([]WorkerActivityItem, 0, len(domain.PlatformWorkerIDs))
 	for _, id := range domain.PlatformWorkerIDs {
 		cfg := av.WorkerConfigOf(id)
-		tasks, stats := tracker.Snapshot(id)
+		tasks, _ := tracker.Snapshot(id)
+		recent := tracker.RecentRuns(id)
+		_, stats := mergeWorkerAgentHistory(id, av, recent, backfill[id], unitNames)
 		effectiveModel := defaultModel
 		if cfg.ModelOverride != "" {
 			effectiveModel = cfg.ModelOverride

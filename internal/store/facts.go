@@ -103,6 +103,9 @@ const (
 	// FactWorkerConfigUpdated 记录平台员工独立配置的变更（模型覆盖、补充提示词、并发上限、启停开关、
 	// 自动修复轮次上限与代码评审严格度），落在 agents 账本上可完整重放（#IL2BY7）。
 	FactWorkerConfigUpdated = "worker.config.updated"
+	// FactWorkerRunRecorded 记录平台员工单次任务执行完成的工作流水与累计统计，
+	// 落在 agents 账本上可完整重放，容器重启后历史记录与统计不归零（#IL2CKD）。
+	FactWorkerRunRecorded = "worker.run.recorded"
 
 	// v2.5/v2.6：真人验收台。清单、判定、bug 与验收对话全部进账本，
 	// 因为「验过了」本身就是一条事实，不能只活在前端内存里。

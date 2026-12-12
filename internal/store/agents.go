@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -117,13 +118,39 @@ func (v *BRDView) Confirmed() *BRDVersion {
 	return nil
 }
 
+// WorkerRunHistoryLimit 是单个平台员工在 AgentsView.WorkerHistory 中保留的最新记录条数上限。
+// 超出上限的早期流水会被截断以防内存膨胀，但全量累计统计保留在 WorkerPersistedStats 中不丢失。
+const WorkerRunHistoryLimit = 200
+
+// WorkerHistoryStats 汇总单名平台员工在 agents 账本中的全量累计执行统计。
+type WorkerHistoryStats struct {
+	TotalRuns   int    `json:"totalRuns"`
+	SuccessRuns int    `json:"successRuns"`
+	FailedRuns  int    `json:"failedRuns"`
+	TotalTokens int    `json:"totalTokens"`
+	LastRunAt   string `json:"lastRunAt,omitempty"`
+}
+
+// WorkerRunKey 记录已落盘的平台员工执行指纹，供历史聚合按 runId 与 15 秒窗口严格去重，
+// 即使 WorkerHistory 因 200 条上限截断也不会把更早期的 ledger 记录与单元回溯重复计数。
+type WorkerRunKey struct {
+	RunID      string
+	Unit       string
+	StoryID    string
+	Stage      string
+	FinishedAt string
+}
+
 // AgentsView 是 agents 日志的投影。
 type AgentsView struct {
-	Seq           int                            `json:"seq"`
-	Agents        map[string]*domain.Agent       `json:"agents"`
-	Order         []string                       `json:"order"` // 首次定义的顺序，前端名片按此排列
-	Traffic       map[string]AgentTraffic        `json:"-"`
-	WorkerConfigs map[string]domain.WorkerConfig `json:"workerConfigs,omitempty"`
+	Seq                  int                                 `json:"seq"`
+	Agents               map[string]*domain.Agent            `json:"agents"`
+	Order                []string                            `json:"order"` // 首次定义的顺序，前端名片按此排列
+	Traffic              map[string]AgentTraffic             `json:"-"`
+	WorkerConfigs        map[string]domain.WorkerConfig      `json:"workerConfigs,omitempty"`
+	WorkerHistory        map[string][]domain.WorkerRunRecord `json:"workerHistory,omitempty"`
+	WorkerPersistedStats map[string]WorkerHistoryStats       `json:"workerPersistedStats,omitempty"`
+	WorkerRunIndex       map[string][]WorkerRunKey           `json:"-"`
 }
 
 // WorkerConfigOf 返回指定平台员工的生效配置：账本已有配置事实时返回最新投影，否则回落默认值。
@@ -323,11 +350,20 @@ func ProjectBRD(facts []Fact, proj string) (*BRDView, error) {
 
 func ProjectAgents(facts []Fact) (*AgentsView, error) {
 	v := &AgentsView{
-		Seq:           len(facts),
-		Agents:        map[string]*domain.Agent{},
-		Traffic:       map[string]AgentTraffic{},
-		WorkerConfigs: map[string]domain.WorkerConfig{},
+		Seq:                  len(facts),
+		Agents:               map[string]*domain.Agent{},
+		Traffic:              map[string]AgentTraffic{},
+		WorkerConfigs:        map[string]domain.WorkerConfig{},
+		WorkerHistory:        map[string][]domain.WorkerRunRecord{},
+		WorkerPersistedStats: map[string]WorkerHistoryStats{},
+		WorkerRunIndex:       map[string][]WorkerRunKey{},
 	}
+	type indexedWorkerRun struct {
+		seq int
+		rec domain.WorkerRunRecord
+	}
+	rawWorkerHistory := map[string][]indexedWorkerRun{}
+	seenWorkerRuns := map[string]bool{}
 	for _, f := range facts {
 		switch f.Type {
 		case FactAgentDefined:
@@ -569,9 +605,114 @@ func ProjectAgents(facts []Fact) (*AgentsView, error) {
 				norm.UpdatedAt = f.At
 			}
 			v.WorkerConfigs[norm.AgentID] = norm
+
+		case FactWorkerRunRecorded:
+			var rec domain.WorkerRunRecord
+			if err := json.Unmarshal(f.Payload, &rec); err != nil {
+				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
+			}
+			rec.AgentID = strings.TrimSpace(rec.AgentID)
+			if !domain.IsPlatformWorker(rec.AgentID) {
+				// 忽略未知员工的历史记录，避免异常事实阻断整本 agents 账本重放。
+				continue
+			}
+			rec.RunID = strings.TrimSpace(rec.RunID)
+			if rec.RunID == "" {
+				rec.RunID = fmt.Sprintf("ledger-%d", f.Seq)
+			}
+			dedupKey := rec.AgentID + "\x00" + rec.RunID
+			if seenWorkerRuns[dedupKey] {
+				continue
+			}
+			seenWorkerRuns[dedupKey] = true
+
+			rec.Unit = strings.TrimSpace(rec.Unit)
+			rec.UnitName = strings.TrimSpace(rec.UnitName)
+			rec.StoryID = strings.TrimSpace(rec.StoryID)
+			rec.Stage = strings.TrimSpace(rec.Stage)
+			rec.Detail = strings.TrimSpace(rec.Detail)
+			rec.Model = strings.TrimSpace(rec.Model)
+			rec.StartedAt = strings.TrimSpace(rec.StartedAt)
+			rec.FinishedAt = strings.TrimSpace(rec.FinishedAt)
+			if rec.FinishedAt == "" {
+				rec.FinishedAt = strings.TrimSpace(f.At)
+			}
+			rec.Source = strings.TrimSpace(rec.Source)
+			if rec.Source == "" {
+				rec.Source = domain.WorkerRunSourceLedger
+			}
+			if rec.Tokens < 0 {
+				rec.Tokens = 0
+			}
+			if rec.DurationMs < 0 {
+				rec.DurationMs = 0
+			}
+
+			st := v.WorkerPersistedStats[rec.AgentID]
+			st.TotalRuns++
+			if rec.Success {
+				st.SuccessRuns++
+			} else {
+				st.FailedRuns++
+			}
+			st.TotalTokens += rec.Tokens
+			if rec.FinishedAt != "" && (st.LastRunAt == "" || compareWorkerAt(rec.FinishedAt, st.LastRunAt) > 0) {
+				st.LastRunAt = rec.FinishedAt
+			}
+			v.WorkerPersistedStats[rec.AgentID] = st
+			v.WorkerRunIndex[rec.AgentID] = append(v.WorkerRunIndex[rec.AgentID], WorkerRunKey{
+				RunID:      rec.RunID,
+				Unit:       rec.Unit,
+				StoryID:    rec.StoryID,
+				Stage:      rec.Stage,
+				FinishedAt: rec.FinishedAt,
+			})
+			rawWorkerHistory[rec.AgentID] = append(rawWorkerHistory[rec.AgentID], indexedWorkerRun{
+				seq: f.Seq,
+				rec: rec,
+			})
 		}
 	}
+	for agentID, entries := range rawWorkerHistory {
+		sort.SliceStable(entries, func(i, j int) bool {
+			if cmp := compareWorkerAt(entries[i].rec.FinishedAt, entries[j].rec.FinishedAt); cmp != 0 {
+				return cmp > 0
+			}
+			return entries[i].seq > entries[j].seq
+		})
+		limit := len(entries)
+		if limit > WorkerRunHistoryLimit {
+			limit = WorkerRunHistoryLimit
+		}
+		list := make([]domain.WorkerRunRecord, limit)
+		for i := 0; i < limit; i++ {
+			list[i] = entries[i].rec
+		}
+		v.WorkerHistory[agentID] = list
+	}
 	return v, nil
+}
+
+// compareWorkerAt 比较两条平台员工记录的时间戳：优先按 RFC3339 精确时刻比较，
+// 遇到非 RFC3339 的旧格式时间戳时退回字典序，保证投影重放完全确定。
+func compareWorkerAt(a, b string) int {
+	a = strings.TrimSpace(a)
+	b = strings.TrimSpace(b)
+	if a == b {
+		return 0
+	}
+	ta, errA := time.Parse(time.RFC3339Nano, a)
+	tb, errB := time.Parse(time.RFC3339Nano, b)
+	if errA == nil && errB == nil {
+		if ta.Before(tb) {
+			return -1
+		}
+		if ta.After(tb) {
+			return 1
+		}
+		return 0
+	}
+	return strings.Compare(a, b)
 }
 
 // trialRetrieved 判定这一轮试跑是否真的检索过并载入了知识：

@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -107,5 +108,49 @@ func TestValidateAndNormalizeWorkerConfig(t *testing.T) {
 				t.Fatalf("用例 %q 应返回校验错误，但通过了", tc.name)
 			}
 		})
+	}
+}
+
+func TestWorkerRunRecordJSONContract(t *testing.T) {
+	rec := WorkerRunRecord{
+		RunID:      "wt-1700000000000-1",
+		AgentID:    "x-ba",
+		Unit:       "fee",
+		UnitName:   "收费服务",
+		StoryID:    "US-01",
+		Stage:      "Specify 规格生成",
+		Detail:     "生成收费规格",
+		Model:      "deepseek-v3",
+		Success:    true,
+		Tokens:     1280,
+		DurationMs: 2450,
+		StartedAt:  "2026-12-12T10:00:00Z",
+		FinishedAt: "2026-12-12T10:00:02Z",
+		Source:     WorkerRunSourceLedger,
+	}
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatalf("序列化 WorkerRunRecord 失败：%v", err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatalf("反序列化 JSON 失败：%v", err)
+	}
+	wantKeys := []string{
+		"runId", "agentId", "unit", "unitName", "storyId", "stage",
+		"detail", "model", "success", "tokens", "durationMs",
+		"startedAt", "finishedAt", "source",
+	}
+	for _, k := range wantKeys {
+		if _, ok := m[k]; !ok {
+			t.Fatalf("WorkerRunRecord JSON 缺少字段 %q：%s", k, string(raw))
+		}
+	}
+	var decoded WorkerRunRecord
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("回解 WorkerRunRecord 失败：%v", err)
+	}
+	if decoded != rec {
+		t.Fatalf("回解结果不一致：got=%+v want=%+v", decoded, rec)
 	}
 }

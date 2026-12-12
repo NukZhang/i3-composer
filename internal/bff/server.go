@@ -94,6 +94,9 @@ type Server struct {
 	mergeQueue          *StoryMergeQueue
 	workerTrackerMu     sync.Mutex // 保护 workerTracker 懒初始化
 	workerTracker       *WorkerActivityTracker
+	workerHistoryMu     sync.Mutex // 保护平台员工历史回溯 5s 轻量缓存
+	workerHistoryCache  *workerHistoryCacheEntry
+	workerPersistWG     sync.WaitGroup // 追踪平台员工执行记录异步落账协程
 }
 
 func NewServer(log *store.Store, d *dapr.Client, sess *Sessions, comp string) *Server {
@@ -583,6 +586,7 @@ func (s *Server) NotifyChange(pbc string) {
 		store.IsPrivateAgentLedger(pbc) || store.IsShadowLedger(pbc) {
 		return
 	}
+	s.invalidateWorkerHistoryCache()
 	s.publish(pbc, "fact.appended", nil)
 }
 

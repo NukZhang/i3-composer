@@ -2,6 +2,7 @@ package store
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -447,5 +448,111 @@ func TestProjectAgentsFoldsWorkerConfigUpdatesAndFallsBackToDefault(t *testing.T
 	fe := view.WorkerConfigOf("x-fe")
 	if !fe.Enabled || fe.MaxConcurrency != 3 || fe.MaxReworkRounds != 3 {
 		t.Fatalf("x-fe 默认配置回落不对：%+v", fe)
+	}
+}
+
+func TestProjectAgentsWorkerRunHistoryTruncationAndStats(t *testing.T) {
+	baseTime := time.Date(2026, 12, 12, 8, 0, 0, 0, time.UTC)
+	const totalRuns = 235
+	facts := make([]Fact, 0, totalRuns+3)
+
+	wantSuccess := 0
+	wantFailed := 0
+	wantTokens := 0
+	for i := 1; i <= totalRuns; i++ {
+		ok := i%4 != 0
+		tok := i * 10
+		if ok {
+			wantSuccess++
+		} else {
+			wantFailed++
+		}
+		wantTokens += tok
+		finishedAt := baseTime.Add(time.Duration(i) * time.Second).Format(time.RFC3339)
+		facts = append(facts, Fact{
+			Seq:   i,
+			At:    finishedAt,
+			Type:  FactWorkerRunRecorded,
+			Actor: "x-fe",
+			Payload: mustJSON(domain.WorkerRunRecord{
+				RunID:      fmt.Sprintf("run-%03d", i),
+				AgentID:    "x-fe",
+				Unit:       "fee",
+				StoryID:    fmt.Sprintf("US-%02d", (i%32)+1),
+				Stage:      "Plan 方案规划",
+				Detail:     fmt.Sprintf("任务 %d", i),
+				Model:      "deepseek-v3",
+				Success:    ok,
+				Tokens:     tok,
+				DurationMs: 1200,
+				StartedAt:  baseTime.Add(time.Duration(i-1) * time.Second).Format(time.RFC3339),
+				FinishedAt: finishedAt,
+				Source:     domain.WorkerRunSourceLedger,
+			}),
+		})
+	}
+	// 重复 runId 与未知员工 ID 应被幂等忽略，不破坏重放也不重复累计。
+	facts = append(facts,
+		Fact{
+			Seq:   totalRuns + 1,
+			At:    baseTime.Add(500 * time.Second).Format(time.RFC3339),
+			Type:  FactWorkerRunRecorded,
+			Actor: "x-fe",
+			Payload: mustJSON(domain.WorkerRunRecord{
+				RunID:      "run-001",
+				AgentID:    "x-fe",
+				Success:    true,
+				Tokens:     99999,
+				FinishedAt: baseTime.Add(500 * time.Second).Format(time.RFC3339),
+			}),
+		},
+		Fact{
+			Seq:   totalRuns + 2,
+			At:    baseTime.Add(501 * time.Second).Format(time.RFC3339),
+			Type:  FactWorkerRunRecorded,
+			Actor: "unknown-bot",
+			Payload: mustJSON(domain.WorkerRunRecord{
+				RunID:      "run-unknown",
+				AgentID:    "unknown-bot",
+				Success:    true,
+				Tokens:     500,
+				FinishedAt: baseTime.Add(501 * time.Second).Format(time.RFC3339),
+			}),
+		},
+	)
+
+	view, err := ProjectAgents(facts)
+	if err != nil {
+		t.Fatalf("ProjectAgents 失败：%v", err)
+	}
+	hist := view.WorkerHistory["x-fe"]
+	if len(hist) != WorkerRunHistoryLimit {
+		t.Fatalf("WorkerHistory 应截断至 %d 条，实际 %d", WorkerRunHistoryLimit, len(hist))
+	}
+	if hist[0].RunID != "run-235" || hist[len(hist)-1].RunID != "run-036" {
+		t.Fatalf("WorkerHistory 应按时间倒序保留最新 200 条：first=%s last=%s", hist[0].RunID, hist[len(hist)-1].RunID)
+	}
+	st := view.WorkerPersistedStats["x-fe"]
+	wantLastAt := baseTime.Add(time.Duration(totalRuns) * time.Second).Format(time.RFC3339)
+	if st.TotalRuns != totalRuns || st.SuccessRuns != wantSuccess || st.FailedRuns != wantFailed ||
+		st.TotalTokens != wantTokens || st.LastRunAt != wantLastAt {
+		t.Fatalf("全量统计不应因 200 条截断而丢数：got=%+v want={Total:%d Success:%d Failed:%d Tokens:%d Last:%s}",
+			st, totalRuns, wantSuccess, wantFailed, wantTokens, wantLastAt)
+	}
+	if len(view.WorkerRunIndex["x-fe"]) != totalRuns {
+		t.Fatalf("WorkerRunIndex 应保留全部 %d 条指纹，实际 %d", totalRuns, len(view.WorkerRunIndex["x-fe"]))
+	}
+	if _, exists := view.WorkerHistory["unknown-bot"]; exists {
+		t.Fatal("未知员工不应进入 WorkerHistory")
+	}
+}
+
+func TestProjectAgentsLegacyLedgerWithoutWorkerRunRecorded(t *testing.T) {
+	view, err := ProjectAgents(agentFacts(9, 10))
+	if err != nil {
+		t.Fatalf("老账本不含 worker.run.recorded 时应零报错兼容：%v", err)
+	}
+	if len(view.WorkerHistory) != 0 || len(view.WorkerPersistedStats) != 0 {
+		t.Fatalf("老账本不应凭空产生执行记录：hist=%+v stats=%+v", view.WorkerHistory, view.WorkerPersistedStats)
 	}
 }
