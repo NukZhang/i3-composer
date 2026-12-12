@@ -13,12 +13,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 
 	"github.com/zhangkun/i3-composer/internal/artifacts"
+	"github.com/zhangkun/i3-composer/internal/wf"
 )
 
 func TestStartBacklogImage(t *testing.T) {
@@ -220,6 +223,208 @@ func TestBacklogDockerPreviewBaseUsesExactNetwork(t *testing.T) {
 	}
 }
 
+func TestBacklogPreviewVolumeNameDeterministic(t *testing.T) {
+	volPattern := regexp.MustCompile(`^i3-preview-data-[0-9a-f]{16}$`)
+
+	v1 := backlogPreviewVolumeName("ledger-a/", "unit-fee", "dev")
+	v2 := backlogPreviewVolumeName("ledger-a/", "unit-fee", "dev")
+	if v1 != v2 || !volPattern.MatchString(v1) {
+		t.Fatalf("volume name not deterministic or invalid format: %q vs %q", v1, v2)
+	}
+	if diffUnit := backlogPreviewVolumeName("ledger-a/", "unit-order", "dev"); diffUnit == v1 || !volPattern.MatchString(diffUnit) {
+		t.Fatalf("different unitID should produce different volume name: %q vs %q", diffUnit, v1)
+	}
+	if diffEnv := backlogPreviewVolumeName("ledger-a/", "unit-fee", "test"); diffEnv == v1 || !volPattern.MatchString(diffEnv) {
+		t.Fatalf("different env should produce different volume name: %q vs %q", diffEnv, v1)
+	}
+	if diffLedger := backlogPreviewVolumeName("ledger-b/", "unit-fee", "dev"); diffLedger == v1 || !volPattern.MatchString(diffLedger) {
+		t.Fatalf("different ledgerPrefix should produce different volume name: %q vs %q", diffLedger, v1)
+	}
+
+	// 同 (ledgerPrefix, unitID, env) 在不同 runKey 下必须生成完全相同的持久化卷名。
+	binary := compileBacklogDockerFixture(t)
+	_ = newBacklogDockerFake(t, binary, http.StatusOK)
+	ctx := wf.WithBacklogDockerScope(t.Context(), "ledger-a/", "unit-fee")
+	runA, err := backlogDockerRunFor(ctx, "run-v1", "dev", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runA.engine.client.CloseIdleConnections()
+	runB, err := backlogDockerRunFor(ctx, "run-v2", "dev", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runB.engine.client.CloseIdleConnections()
+	if runA.name == runB.name {
+		t.Fatalf("different runKeys should have distinct container names: %q", runA.name)
+	}
+	if runA.volumeName != v1 || runB.volumeName != v1 {
+		t.Fatalf("same (ledgerPrefix, unitID, env) across different runKeys must share volume: runA=%q runB=%q want=%q", runA.volumeName, runB.volumeName, v1)
+	}
+}
+
+func TestStartBacklogImagePersistentVolumeAndGracefulUpgrade(t *testing.T) {
+	binary := compileBacklogDockerFixture(t)
+	p := &Pipeline{Store: artifacts.New(t.TempDir())}
+	digestV1, _, err := p.Store.Put(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digestV2, _, err := p.Store.Put(append(bytes.Clone(binary), 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fake := newBacklogDockerFake(t, binary, http.StatusOK)
+	ctx := wf.WithBacklogDockerScope(t.Context(), "ledger-a/", "unit-fee")
+	wantVol := backlogPreviewVolumeName("ledger-a/", "unit-fee", "dev")
+
+	// 1. 首次启动 v1：验证持久化卷创建、/data 挂载、只读根文件系统及标准化环境变量。
+	v1Run, err := p.StartBacklogImage(ctx, "run-v1", "dev", digestV1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v1Run.ContainerID != fake.containerID {
+		t.Fatalf("v1 container = %q, want %q", v1Run.ContainerID, fake.containerID)
+	}
+	fake.mu.Lock()
+	if len(fake.volumes) != 1 || fake.volumes[wantVol] == nil {
+		fake.mu.Unlock()
+		t.Fatalf("expected persistent volume %q created, got %v", wantVol, fake.volumes)
+	}
+	volLabels := fake.volumes[wantVol]
+	if volLabels[backlogManagedLabel] != "true" || volLabels[backlogUnitLabel] != "unit-fee" ||
+		volLabels[backlogUnitEnvLabel] != "dev" || volLabels[backlogLedgerLabel] != "ledger-a/" {
+		fake.mu.Unlock()
+		t.Fatalf("unexpected volume labels: %v", volLabels)
+	}
+	if fake.lastMountSource != wantVol || fake.lastMountTarget != "/data" || fake.lastMountType != "volume" || fake.lastMountReadOnly {
+		fake.mu.Unlock()
+		t.Fatalf("unexpected mount: type=%q source=%q target=%q ro=%v", fake.lastMountType, fake.lastMountSource, fake.lastMountTarget, fake.lastMountReadOnly)
+	}
+	wantEnv := "PORT=8080 ADDR=0.0.0.0:8080 I3_SPEC_DATA_DIR=/data I3_DATA_DIR=/data I3_UNIT_ID=unit-fee"
+	if gotEnv := strings.Join(fake.lastEnv, " "); gotEnv != wantEnv {
+		fake.mu.Unlock()
+		t.Fatalf("env = %q, want %q", gotEnv, wantEnv)
+	}
+
+	// 2. 升级到 v2：旧容器 v1 在运行，同时存在其他账本与其他单元的容器作为干扰项。
+	oldV1ID := fake.containerID
+	oldV1Name := "/" + fake.name
+	otherLedgerID := strings.Repeat("1", 64)
+	otherUnitID := strings.Repeat("2", 64)
+	fake.oldContainers = []backlogContainerSummary{
+		{
+			ID: oldV1ID, Names: []string{oldV1Name},
+			Labels: map[string]string{
+				backlogManagedLabel: "true", backlogUnitLabel: "unit-fee",
+				backlogUnitEnvLabel: "dev", backlogLedgerLabel: "ledger-a/",
+			},
+		},
+		{
+			ID: otherLedgerID, Names: []string{"/i3-backlog-dev-otherledger"},
+			Labels: map[string]string{
+				backlogManagedLabel: "true", backlogUnitLabel: "unit-fee",
+				backlogUnitEnvLabel: "dev", backlogLedgerLabel: "ledger-b/",
+			},
+		},
+		{
+			ID: otherUnitID, Names: []string{"/i3-backlog-dev-otherunit"},
+			Labels: map[string]string{
+				backlogManagedLabel: "true", backlogUnitLabel: "unit-order",
+				backlogUnitEnvLabel: "dev", backlogLedgerLabel: "ledger-a/",
+			},
+		},
+	}
+	v2ContainerID := strings.Repeat("9", 64)
+	fake.binary = append(bytes.Clone(binary), 0)
+	fake.archiveBinary = fake.binary
+	fake.containerID = v2ContainerID
+	fake.imageID = "sha256:" + strings.Repeat("8", 64)
+	fake.name = ""
+	fake.starts = 0
+	fake.events = nil
+	fake.mu.Unlock()
+
+	v2Run, err := p.StartBacklogImage(ctx, "run-v2", "dev", digestV2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v2Run.ContainerID != v2ContainerID {
+		t.Fatalf("v2 container = %q, want %q", v2Run.ContainerID, v2ContainerID)
+	}
+
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if fake.lastMountSource != wantVol {
+		t.Fatalf("v2 must reuse the exact same volume %q, got %q", wantVol, fake.lastMountSource)
+	}
+	// 验证顺序：先对旧容器 stop?t=15，再非强制删除旧容器，最后才 create 并 start 新容器；绝不删卷，也不动其他账本/单元容器。
+	stopEvt := "stop:" + oldV1ID + ":t=15"
+	delEvt := "delete:" + oldV1ID + ":force=false"
+	createEvt := "create:" + v2ContainerID
+	stopIdx := slices.Index(fake.events, stopEvt)
+	delIdx := slices.Index(fake.events, delEvt)
+	createIdx := slices.Index(fake.events, createEvt)
+	if stopIdx < 0 || delIdx < 0 || createIdx < 0 || !(stopIdx < delIdx && delIdx < createIdx) {
+		t.Fatalf("expected order [%s -> %s -> %s], got events=%v", stopEvt, delEvt, createEvt, fake.events)
+	}
+	for _, ev := range fake.events {
+		if strings.Contains(ev, otherLedgerID) || strings.Contains(ev, otherUnitID) {
+			t.Fatalf("unexpectedly touched unrelated container: %s (all=%v)", ev, fake.events)
+		}
+	}
+	if fake.volumeDeletes != 0 {
+		t.Fatalf("persistent volume must never be deleted, got %d deletes", fake.volumeDeletes)
+	}
+}
+
+func TestGracefulRemoveContainerFallsBackToForceOnlyOnDeleteFailure(t *testing.T) {
+	binary := compileBacklogDockerFixture(t)
+	p := &Pipeline{Store: artifacts.New(t.TempDir())}
+	digest, _, err := p.Store.Put(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("normal failure cleanup stops gracefully and deletes without force", func(t *testing.T) {
+		fake := newBacklogDockerFake(t, binary, http.StatusBadGateway)
+		if _, err := p.StartBacklogImage(t.Context(), "run-clean", "dev", digest); err == nil {
+			t.Fatal("expected preview failure")
+		}
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		stopEvt := "stop:" + fake.containerID + ":t=15"
+		delEvt := "delete:" + fake.containerID + ":force=false"
+		if !slices.Contains(fake.events, stopEvt) || !slices.Contains(fake.events, delEvt) {
+			t.Fatalf("expected graceful stop + non-force delete, got events=%v", fake.events)
+		}
+		if fake.volumeDeletes != 0 {
+			t.Fatalf("volume must not be deleted on failure cleanup")
+		}
+	})
+
+	t.Run("falls back to force=1 only when non-force delete fails", func(t *testing.T) {
+		fake := newBacklogDockerFake(t, binary, http.StatusBadGateway)
+		fake.mu.Lock()
+		fake.failNonForceDelete = true
+		fake.mu.Unlock()
+		if _, err := p.StartBacklogImage(t.Context(), "run-force", "dev", digest); err == nil {
+			t.Fatal("expected preview failure")
+		}
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		stopEvt := "stop:" + fake.containerID + ":t=15"
+		forceEvt := "delete:" + fake.containerID + ":force=true"
+		if !slices.Contains(fake.events, stopEvt) || !slices.Contains(fake.events, forceEvt) {
+			t.Fatalf("expected graceful stop + force fallback, got events=%v", fake.events)
+		}
+		if fake.volumeDeletes != 0 {
+			t.Fatalf("volume must not be deleted on force fallback cleanup")
+		}
+	})
+}
+
 func compileBacklogDockerFixture(t *testing.T) []byte {
 	t.Helper()
 	dir := t.TempDir()
@@ -241,31 +446,41 @@ func compileBacklogDockerFixture(t *testing.T) []byte {
 }
 
 type backlogDockerFake struct {
-	t              *testing.T
-	binary         []byte
-	archiveBinary  []byte
-	preview        *httptest.Server
-	mu             sync.Mutex
-	rootStatus     int
-	wrongImage     bool
-	createConflict bool
-	createResponse func(http.ResponseWriter, *backlogDockerFake)
-	buildError     bool
-	buildStream    []string
-	hostIP         string
-	network        string
-	imageID        string
-	containerID    string
-	tag            string
-	name           string
-	imageLabels    map[string]string
-	labels         map[string]string
-	builds         int
-	creates        int
-	nameInspects   int
-	starts         int
-	probes         []string
-	deletes        []string
+	t                  *testing.T
+	binary             []byte
+	archiveBinary      []byte
+	preview            *httptest.Server
+	mu                 sync.Mutex
+	rootStatus         int
+	wrongImage         bool
+	createConflict     bool
+	createResponse     func(http.ResponseWriter, *backlogDockerFake)
+	buildError         bool
+	buildStream        []string
+	hostIP             string
+	network            string
+	imageID            string
+	containerID        string
+	tag                string
+	name               string
+	imageLabels        map[string]string
+	labels             map[string]string
+	volumes            map[string]map[string]string
+	oldContainers      []backlogContainerSummary
+	failNonForceDelete bool
+	lastEnv            []string
+	lastMountType      string
+	lastMountSource    string
+	lastMountTarget    string
+	lastMountReadOnly  bool
+	builds             int
+	creates            int
+	nameInspects       int
+	starts             int
+	volumeDeletes      int
+	probes             []string
+	deletes            []string
+	events             []string
 }
 
 func newBacklogDockerFake(t *testing.T, binary []byte, rootStatus int) *backlogDockerFake {
@@ -273,6 +488,7 @@ func newBacklogDockerFake(t *testing.T, binary []byte, rootStatus int) *backlogD
 	f := &backlogDockerFake{
 		t: t, binary: binary, archiveBinary: binary, rootStatus: rootStatus, hostIP: "127.0.0.1",
 		imageID: "sha256:" + strings.Repeat("a", 64), containerID: strings.Repeat("b", 64),
+		volumes: make(map[string]map[string]string),
 	}
 	f.preview = httptest.NewServer(http.HandlerFunc(f.servePreview))
 	t.Cleanup(f.preview.Close)
@@ -333,8 +549,16 @@ func (f *backlogDockerFake) serveDocker(w http.ResponseWriter, r *http.Request) 
 		writeBacklogDockerJSON(w, 200, map[string]any{
 			"Id": f.imageID, "Os": "linux", "Architecture": "arm64",
 			"Config": map[string]any{"Labels": f.imageLabels, "Entrypoint": []string{"/service"}, "User": "65532:65532"},
-			"RootFS": map[string]any{"Type": "layers", "Layers": []string{"sha256:" + strings.Repeat("d", 64)}},
+			"RootFS": map[string]any{"Type": "layers", "Layers": []string{"sha256:" + strings.Repeat("d", 64), "sha256:" + strings.Repeat("e", 64)}},
 		})
+	case r.Method == "POST" && path == "/volumes/create":
+		f.createVolume(w, r)
+	case r.Method == "DELETE" && strings.HasPrefix(path, "/volumes/"):
+		f.volumeDeletes++
+		f.t.Errorf("persistent volume must never be deleted: %s", r.URL)
+		w.WriteHeader(http.StatusForbidden)
+	case r.Method == "GET" && path == "/containers/json":
+		f.listContainers(w, r)
 	case r.Method == "POST" && path == "/containers/create":
 		f.create(w, r)
 	case r.Method == "GET" && strings.HasPrefix(path, "/containers/") && strings.HasSuffix(path, "/json"):
@@ -354,10 +578,12 @@ func (f *backlogDockerFake) serveDocker(w http.ResponseWriter, r *http.Request) 
 		}
 	case r.Method == "POST" && path == "/containers/"+f.containerID+"/start":
 		f.starts++
+		f.events = append(f.events, "start:"+f.containerID)
 		w.WriteHeader(http.StatusNoContent)
-	case r.Method == "DELETE" && path == "/containers/"+f.containerID:
-		f.deletes = append(f.deletes, "container")
-		w.WriteHeader(http.StatusNoContent)
+	case r.Method == "POST" && strings.HasPrefix(path, "/containers/") && strings.HasSuffix(path, "/stop"):
+		f.stopContainer(w, r, strings.TrimSuffix(strings.TrimPrefix(path, "/containers/"), "/stop"))
+	case r.Method == "DELETE" && strings.HasPrefix(path, "/containers/"):
+		f.deleteContainer(w, r, strings.TrimPrefix(path, "/containers/"))
 	case r.Method == "DELETE" && path == "/images/"+f.tag && f.tag != "":
 		f.deletes = append(f.deletes, "image")
 		writeBacklogDockerJSON(w, 200, []any{})
@@ -365,6 +591,100 @@ func (f *backlogDockerFake) serveDocker(w http.ResponseWriter, r *http.Request) 
 		f.t.Errorf("unexpected Docker request: %s %s", r.Method, r.URL)
 		w.WriteHeader(http.StatusBadRequest)
 	}
+}
+
+func (f *backlogDockerFake) createVolume(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name   string
+		Labels map[string]string
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		f.t.Error(err)
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	if !strings.HasPrefix(req.Name, backlogVolumePrefix) || req.Labels[backlogManagedLabel] != "true" ||
+		req.Labels[backlogUnitLabel] == "" || req.Labels[backlogUnitEnvLabel] == "" {
+		f.t.Errorf("unexpected volume create request: %+v", req)
+	}
+	f.volumes[req.Name] = req.Labels
+	f.events = append(f.events, "volume:"+req.Name)
+	writeBacklogDockerJSON(w, http.StatusCreated, map[string]any{"Name": req.Name, "Labels": req.Labels})
+}
+
+func (f *backlogDockerFake) listContainers(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("all") != "1" {
+		f.t.Errorf("listContainers must query all=1: %s", r.URL)
+	}
+	var filters map[string][]string
+	if raw := r.URL.Query().Get("filters"); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &filters); err != nil {
+			f.t.Errorf("invalid container list filters: %v", err)
+		}
+	}
+	var matched []backlogContainerSummary
+	for _, c := range f.oldContainers {
+		ok := true
+		for _, expr := range filters["label"] {
+			k, v, hasEq := strings.Cut(expr, "=")
+			if hasEq && c.Labels[k] != v {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			matched = append(matched, c)
+		}
+	}
+	if matched == nil {
+		matched = []backlogContainerSummary{}
+	}
+	writeBacklogDockerJSON(w, http.StatusOK, matched)
+}
+
+func (f *backlogDockerFake) stopContainer(w http.ResponseWriter, r *http.Request, id string) {
+	tParam := r.URL.Query().Get("t")
+	if tParam != "15" {
+		f.t.Errorf("container stop must pass t=15, got %q", tParam)
+	}
+	f.events = append(f.events, "stop:"+id+":t="+tParam)
+	if id == f.containerID || f.hasOldContainer(id) {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	w.WriteHeader(http.StatusNotFound)
+}
+
+func (f *backlogDockerFake) deleteContainer(w http.ResponseWriter, r *http.Request, id string) {
+	if v := r.URL.Query().Get("v"); v != "" && v != "0" && v != "false" {
+		f.t.Errorf("container delete must never remove volumes (v=%q)", v)
+	}
+	forced := r.URL.Query().Get("force") == "1" || r.URL.Query().Get("force") == "true"
+	if !forced && f.failNonForceDelete {
+		w.WriteHeader(http.StatusConflict)
+		return
+	}
+	f.events = append(f.events, "delete:"+id+":force="+strings.ToLower(map[bool]string{true: "true", false: "false"}[forced]))
+	if id == f.containerID {
+		f.deletes = append(f.deletes, "container")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if f.hasOldContainer(id) {
+		f.oldContainers = slices.DeleteFunc(f.oldContainers, func(c backlogContainerSummary) bool { return c.ID == id })
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	w.WriteHeader(http.StatusNotFound)
+}
+
+func (f *backlogDockerFake) hasOldContainer(id string) bool {
+	for _, c := range f.oldContainers {
+		if c.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *backlogDockerFake) build(w http.ResponseWriter, r *http.Request) {
@@ -388,7 +708,8 @@ func (f *backlogDockerFake) build(w http.ResponseWriter, r *http.Request) {
 			f.t.Error(err)
 		}
 		if name == "Dockerfile" {
-			if !bytes.HasPrefix(content, []byte("FROM scratch\nCOPY service /service\n")) || bytes.Contains(content, []byte("RUN ")) {
+			wantPrefix := []byte("FROM scratch\nCOPY service /service\nCOPY --chown=65532:65532 data /data\n")
+			if !bytes.HasPrefix(content, wantPrefix) || bytes.Contains(content, []byte("RUN ")) || bytes.Contains(content, []byte("VOLUME ")) {
 				f.t.Errorf("uncontrolled Dockerfile: %s", content)
 			}
 			for _, line := range strings.Split(string(content), "\n") {
@@ -399,6 +720,10 @@ func (f *backlogDockerFake) build(w http.ResponseWriter, r *http.Request) {
 		} else if h.Mode != 0o755 || !bytes.Equal(content, f.binary) {
 			f.t.Error("image input differs from the executable in the artifact store")
 		}
+	}
+	dirHeader, err := context.Next()
+	if err != nil || dirHeader.Name != "data/" || dirHeader.Typeflag != tar.TypeDir {
+		f.t.Errorf("expected data/ directory entry in build context: %+v, %v", dirHeader, err)
 	}
 	if _, err := context.Next(); err != io.EOF {
 		f.t.Errorf("unexpected member in build context: %v", err)
@@ -424,10 +749,17 @@ func (f *backlogDockerFake) create(w http.ResponseWriter, r *http.Request) {
 			NetworkMode    string
 			IpcMode        string
 			ReadonlyRootfs bool
+			CapDrop        []string
+			SecurityOpt    []string
 			PortBindings   map[string][]map[string]string
-			Mounts         []any
-			Binds          []string
-			Privileged     bool
+			Mounts         []struct {
+				Type     string
+				Source   string
+				Target   string
+				ReadOnly bool
+			}
+			Binds      []string
+			Privileged bool
 		}
 		NetworkingConfig struct{ EndpointsConfig map[string]map[string]string }
 	}
@@ -435,10 +767,23 @@ func (f *backlogDockerFake) create(w http.ResponseWriter, r *http.Request) {
 		f.t.Error(err)
 	}
 	f.labels = req.Labels
-	wantEnv := "PORT=8080 ADDR=0.0.0.0:8080 I3_SPEC_DATA_DIR=/dev/shm/i3-spec-data"
-	if f.name == "" || req.Image != f.imageID || strings.Join(req.Env, " ") != wantEnv ||
+	f.lastEnv = req.Env
+	unitLabel := req.Labels[backlogUnitLabel]
+	wantEnv := "PORT=8080 ADDR=0.0.0.0:8080 I3_SPEC_DATA_DIR=/data I3_DATA_DIR=/data I3_UNIT_ID=" + unitLabel
+	if len(req.HostConfig.Mounts) == 1 {
+		m := req.HostConfig.Mounts[0]
+		f.lastMountType, f.lastMountSource, f.lastMountTarget, f.lastMountReadOnly = m.Type, m.Source, m.Target, m.ReadOnly
+	}
+	if f.name == "" || req.Image != f.imageID || unitLabel == "" ||
+		req.Labels[backlogManagedLabel] != "true" || req.Labels[backlogUnitEnvLabel] == "" ||
+		strings.Join(req.Env, " ") != wantEnv ||
 		req.HostConfig.IpcMode != "private" || !req.HostConfig.ReadonlyRootfs ||
-		len(req.HostConfig.Mounts) != 0 || len(req.HostConfig.Binds) != 0 || req.HostConfig.Privileged {
+		!slices.Equal(req.HostConfig.CapDrop, []string{"ALL"}) ||
+		!slices.Equal(req.HostConfig.SecurityOpt, []string{"no-new-privileges"}) ||
+		len(req.HostConfig.Mounts) != 1 || req.HostConfig.Mounts[0].Type != "volume" ||
+		req.HostConfig.Mounts[0].Target != "/data" || req.HostConfig.Mounts[0].ReadOnly ||
+		!strings.HasPrefix(req.HostConfig.Mounts[0].Source, backlogVolumePrefix) ||
+		len(req.HostConfig.Binds) != 0 || req.HostConfig.Privileged {
 		f.t.Errorf("unexpected container config: %+v", req)
 	}
 	if f.network == "" {
@@ -459,6 +804,7 @@ func (f *backlogDockerFake) create(w http.ResponseWriter, r *http.Request) {
 		f.createResponse(w, f)
 		return
 	}
+	f.events = append(f.events, "create:"+f.containerID)
 	writeBacklogDockerJSON(w, 201, map[string]string{"Id": f.containerID})
 }
 

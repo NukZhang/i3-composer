@@ -21,7 +21,8 @@ import (
 )
 
 const (
-	backlogScratchPolicy       = "scratch-v1"
+	// scratch-v2 在镜像内预置属主为 65532:65532 的 /data 目录，使空命名卷挂载时自动具备非 root 可写权限。
+	backlogScratchPolicy       = "scratch-v2"
 	backlogPolicyLabel         = "io.i3-composer.backlog-build-policy"
 	backlogCommitLabel         = "io.i3-composer.backlog-commit"
 	backlogTreeLabel           = "io.i3-composer.backlog-tree"
@@ -159,7 +160,7 @@ func (p *Pipeline) StartBacklogCommittedImage(ctx context.Context, runKey, env s
 
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	run, err := backlogDockerRunFor(ctx, runKey, env, artifact.BinaryDigest)
+	run, err := p.backlogDockerRunFor(ctx, runKey, env, artifact.BinaryDigest)
 	if err != nil {
 		return BacklogImageRun{}, err
 	}
@@ -191,7 +192,8 @@ func (p *Pipeline) StartBacklogCommittedImage(ctx context.Context, runKey, env s
 		return BacklogImageRun{}, err
 	}
 
-	lock, err := lockBacklogDocker(ctx, p.backlogBuildRecordPath(run.name)+".lock")
+	// 按持久化数据卷维度加锁，序列化同 (ledgerPrefix, unitID, env) 的跨版本替换与挂载，避免双容器并发写同一卷。
+	lock, err := lockBacklogDocker(ctx, p.backlogBuildRecordPath(run.volumeName)+".lock")
 	if err != nil {
 		return BacklogImageRun{}, err
 	}
@@ -202,9 +204,20 @@ func (p *Pipeline) StartBacklogCommittedImage(ctx context.Context, runKey, env s
 func (r backlogDockerRun) startCommitted(ctx context.Context, imageID string, size int64) (out BacklogImageRun, err error) {
 	current, err := r.inspectContainer(ctx, r.name)
 	if err == nil {
+		if !current.State.Running {
+			if err := r.stopAndRemoveOldContainers(ctx, current.ID); err != nil {
+				return BacklogImageRun{}, err
+			}
+		}
 		return r.startCommittedContainer(ctx, current, imageID, size)
 	}
 	if !backlogDockerStatus(err, http.StatusNotFound) {
+		return BacklogImageRun{}, err
+	}
+	if err := r.ensureVolume(ctx); err != nil {
+		return BacklogImageRun{}, err
+	}
+	if err := r.stopAndRemoveOldContainers(ctx, ""); err != nil {
 		return BacklogImageRun{}, err
 	}
 	id, err := r.createContainer(ctx, imageID)
@@ -240,9 +253,9 @@ func (r backlogDockerRun) startCommitted(ctx context.Context, imageID string, si
 	}
 	out, err = r.startCommittedContainer(ctx, current, imageID, size)
 	if err != nil && ctx.Err() == nil {
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 25*time.Second)
 		defer cancel()
-		if cleanupErr := r.engine.json(cleanupCtx, http.MethodDelete, "/containers/"+id+"?force=1", nil, nil); cleanupErr != nil && !backlogDockerStatus(cleanupErr, http.StatusNotFound) {
+		if cleanupErr := r.gracefulRemoveContainer(cleanupCtx, id); cleanupErr != nil {
 			err = errors.Join(err, fmt.Errorf("回收本次创建的 Backlog 容器：%w", cleanupErr))
 		}
 	}

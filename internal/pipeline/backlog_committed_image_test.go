@@ -5,12 +5,14 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
 	"github.com/zhangkun/i3-composer/internal/artifacts"
 	"github.com/zhangkun/i3-composer/internal/store"
+	"github.com/zhangkun/i3-composer/internal/wf"
 )
 
 func TestBacklogCommittedImage(t *testing.T) {
@@ -255,6 +257,58 @@ func TestBacklogCommittedImage(t *testing.T) {
 		if err != nil || len(log) == 0 || len(log) > 256<<10 || !utf8.Valid(log) ||
 			bytes.Contains(log, []byte("harmlessURLMarker")) || !bytes.Contains(log, []byte("FROM scratch")) {
 			t.Fatalf("invalid capped log: bytes=%d, utf8=%t, error=%v", len(log), utf8.Valid(log), err)
+		}
+	})
+
+	t.Run("upgrading committed image gracefully stops old unit container and reuses volume", func(t *testing.T) {
+		p, fake, digest := fixture(t)
+		got, err := p.BuildBacklogCommittedImage(t.Context(), "build-run", "test", digest, commit, tree)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx := wf.WithBacklogDockerScope(t.Context(), "iso/", "unit-billing")
+		wantVol := backlogPreviewVolumeName("iso/", "unit-billing", "test")
+
+		v1, err := p.StartBacklogCommittedImage(ctx, "run-v1", "test", got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fake.mu.Lock()
+		oldID := v1.ContainerID
+		fake.oldContainers = []backlogContainerSummary{{
+			ID: oldID, Names: []string{"/" + fake.name},
+			Labels: map[string]string{
+				backlogManagedLabel: "true", backlogUnitLabel: "unit-billing",
+				backlogUnitEnvLabel: "test", backlogLedgerLabel: "iso/",
+			},
+		}}
+		v2ID := strings.Repeat("7", 64)
+		fake.containerID = v2ID
+		fake.name = ""
+		fake.starts = 0
+		fake.events = nil
+		fake.mu.Unlock()
+
+		v2, err := p.StartBacklogCommittedImage(ctx, "run-v2", "test", got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v2.ContainerID != v2ID {
+			t.Fatalf("v2 container = %q, want %q", v2.ContainerID, v2ID)
+		}
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		if fake.lastMountSource != wantVol || fake.lastMountTarget != "/data" {
+			t.Fatalf("expected reused volume %q at /data, got %q at %q", wantVol, fake.lastMountSource, fake.lastMountTarget)
+		}
+		stopIdx := slices.Index(fake.events, "stop:"+oldID+":t=15")
+		delIdx := slices.Index(fake.events, "delete:"+oldID+":force=false")
+		createIdx := slices.Index(fake.events, "create:"+v2ID)
+		if stopIdx < 0 || delIdx < 0 || createIdx < 0 || !(stopIdx < delIdx && delIdx < createIdx) {
+			t.Fatalf("expected graceful stop -> delete -> create order, got %v", fake.events)
+		}
+		if fake.volumeDeletes != 0 {
+			t.Fatalf("volume must never be deleted, got %d", fake.volumeDeletes)
 		}
 	})
 }

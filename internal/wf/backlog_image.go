@@ -1,6 +1,7 @@
 package wf
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,39 @@ import (
 
 	"github.com/zhangkun/i3-composer/internal/store"
 )
+
+// BacklogDockerScope 承载隔离预览容器所需的账本前缀与交付单元标识。
+// 经由 context 传递给容器运行器，使同单元同环境在换版本时复用同一持久化数据卷并优雅替换旧容器。
+type BacklogDockerScope struct {
+	LedgerPrefix string
+	UnitID       string
+}
+
+type backlogDockerScopeKey struct{}
+
+// WithBacklogDockerScope 将隔离预览的账本前缀与交付单元标识写入上下文。
+func WithBacklogDockerScope(ctx context.Context, ledgerPrefix, unitID string) context.Context {
+	return context.WithValue(ctx, backlogDockerScopeKey{}, BacklogDockerScope{
+		LedgerPrefix: ledgerPrefix,
+		UnitID:       unitID,
+	})
+}
+
+// BacklogDockerScopeFromContext 从上下文读取隔离预览的账本前缀与交付单元标识。
+func BacklogDockerScopeFromContext(ctx context.Context) (BacklogDockerScope, bool) {
+	if ctx == nil {
+		return BacklogDockerScope{}, false
+	}
+	scope, ok := ctx.Value(backlogDockerScopeKey{}).(BacklogDockerScope)
+	return scope, ok
+}
+
+func backlogDockerScopeContext(ctx context.Context, log *store.Store, ledger, unitID string) context.Context {
+	if ledger == "" && log != nil {
+		ledger = log.Prefix()
+	}
+	return WithBacklogDockerScope(ctx, ledger, unitID)
+}
 
 func loadBacklogImageRun(ctx context.Context, log *store.Store, in BacklogRunInput) (store.BacklogRun, error) {
 	facts, err := log.Load(ctx, in.UnitID)
@@ -91,7 +125,8 @@ func (a *Activities) finishCommittedBacklogImage(ctx context.Context, log *store
 	if _, err := progress("runtime", "running", ""); err != nil {
 		return &result, err
 	}
-	err = a.startCommittedBacklogRuntime(ctx, run, built.Artifact, &result)
+	runtimeCtx := backlogDockerScopeContext(ctx, log, in.Ledger, cmp.Or(run.UnitID, in.UnitID))
+	err = a.startCommittedBacklogRuntime(runtimeCtx, run, built.Artifact, &result)
 	return &result, err
 }
 
@@ -100,6 +135,16 @@ func (a *Activities) startCommittedBacklogRuntime(ctx context.Context, run store
 	if a.D.StartBacklogCommittedImage == nil {
 		result.Error = "判不了：隔离实例运行器未接入"
 		return nil
+	}
+	scope, ok := BacklogDockerScopeFromContext(ctx)
+	if !ok {
+		ledger := ""
+		if a.D.Log != nil {
+			ledger = a.D.Log.Prefix()
+		}
+		ctx = WithBacklogDockerScope(ctx, ledger, run.UnitID)
+	} else if scope.UnitID == "" && run.UnitID != "" {
+		ctx = WithBacklogDockerScope(ctx, scope.LedgerPrefix, run.UnitID)
 	}
 	image, err := a.D.StartBacklogCommittedImage(ctx, run.ID, run.Environment, artifact)
 	if err != nil {
@@ -154,7 +199,8 @@ func (a *Activities) executeBacklogRuntimeRetry(ctx context.Context, log *store.
 	if err != nil {
 		return store.BacklogRunExecution{}, err
 	}
-	if err := a.startCommittedBacklogRuntime(ctx, run, run.BuildEvidence.Artifact, &result); err != nil {
+	runtimeCtx := backlogDockerScopeContext(ctx, log, in.Ledger, cmp.Or(run.UnitID, in.UnitID))
+	if err := a.startCommittedBacklogRuntime(runtimeCtx, run, run.BuildEvidence.Artifact, &result); err != nil {
 		return store.BacklogRunExecution{}, err
 	}
 	return recordBacklogResult(ctx, log, in, result)

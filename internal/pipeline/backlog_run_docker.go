@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/zhangkun/i3-composer/internal/artifacts"
+	"github.com/zhangkun/i3-composer/internal/wf"
 )
 
 // BacklogImageRun 只在 Docker 身份与 HTTP 探测均通过后返回。
@@ -38,17 +39,24 @@ type BacklogImageRun struct {
 }
 
 const (
-	backlogDockerSocket  = "BACKLOG_RUN_DOCKER_SOCKET"
-	backlogDockerNetwork = "BACKLOG_RUN_DOCKER_NETWORK"
-	backlogDockerAPI     = "/v1.44"
-	backlogServicePort   = "8080"
-	backlogExposedPort   = backlogServicePort + "/tcp"
-	backlogServiceUser   = "65532:65532"
-	backlogOwnerLabel    = "io.i3-composer.backlog-run"
-	backlogEnvLabel      = "io.i3-composer.backlog-env"
-	backlogBinaryLabel   = "io.i3-composer.backlog-binary"
-	backlogBuildLabel    = "io.i3-composer.backlog-build"
-	backlogEngineLimit   = 4 << 20
+	backlogDockerSocket   = "BACKLOG_RUN_DOCKER_SOCKET"
+	backlogDockerNetwork  = "BACKLOG_RUN_DOCKER_NETWORK"
+	backlogDockerAPI      = "/v1.44"
+	backlogServicePort    = "8080"
+	backlogExposedPort    = backlogServicePort + "/tcp"
+	backlogServiceUser    = "65532:65532"
+	backlogDataDir        = "/data"
+	backlogStopTimeoutSec = 15
+	backlogOwnerLabel     = "io.i3-composer.backlog-run"
+	backlogEnvLabel       = "io.i3-composer.backlog-env"
+	backlogBinaryLabel    = "io.i3-composer.backlog-binary"
+	backlogBuildLabel     = "io.i3-composer.backlog-build"
+	backlogManagedLabel   = "i3.managed"
+	backlogUnitLabel      = "i3.unit"
+	backlogUnitEnvLabel   = "i3.env"
+	backlogLedgerLabel    = "i3.ledger"
+	backlogVolumePrefix   = "i3-preview-data-"
+	backlogEngineLimit    = 4 << 20
 )
 
 var (
@@ -78,7 +86,7 @@ func (p *Pipeline) StartBacklogImage(ctx context.Context, runKey, env, binaryDig
 
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	run, err := backlogDockerRunFor(ctx, runKey, env, binaryDigest)
+	run, err := p.backlogDockerRunFor(ctx, runKey, env, binaryDigest)
 	if err != nil {
 		return BacklogImageRun{}, err
 	}
@@ -94,7 +102,7 @@ func (p *Pipeline) ResumeBacklogImage(ctx context.Context, runKey, env string) (
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	run, err := backlogDockerRunFor(ctx, runKey, env, "")
+	run, err := p.backlogDockerRunFor(ctx, runKey, env, "")
 	if err != nil {
 		return "", BacklogImageRun{}, err
 	}
@@ -150,7 +158,31 @@ func (p *Pipeline) readBacklogBinary(digest string) ([]byte, string, error) {
 	return binary, arch, err
 }
 
+// backlogPreviewVolumeName 按 (ledgerPrefix, unitID, env) 计算稳定的持久化 Docker Named Volume 名称。
+// 卷名与 runKey、commit、镜像 tag 完全解耦，确保同单元同环境换版本时始终复用同一数据卷，
+// 且严格满足 Docker 卷名规范 [a-z0-9_-]。
+func backlogPreviewVolumeName(ledgerPrefix, unitID, env string) string {
+	sum := sha256.Sum256([]byte(ledgerPrefix + "\x00" + unitID + "\x00" + env))
+	return fmt.Sprintf("%s%x", backlogVolumePrefix, sum[:8])
+}
+
+func (p *Pipeline) backlogDockerRunFor(ctx context.Context, runKey, env, binaryDigest string) (backlogDockerRun, error) {
+	if _, ok := wf.BacklogDockerScopeFromContext(ctx); !ok && p != nil && p.Log != nil {
+		ctx = wf.WithBacklogDockerScope(ctx, p.Log.Prefix(), "")
+	}
+	return backlogDockerRunFor(ctx, runKey, env, binaryDigest)
+}
+
 func backlogDockerRunFor(ctx context.Context, runKey, env, binaryDigest string) (backlogDockerRun, error) {
+	var ledgerPrefix, unitID string
+	if scope, ok := wf.BacklogDockerScopeFromContext(ctx); ok {
+		ledgerPrefix, unitID = scope.LedgerPrefix, scope.UnitID
+	} else {
+		ledgerPrefix = os.Getenv("LEDGER_PREFIX")
+	}
+	if strings.ContainsAny(unitID, "\x00\r\n") {
+		return backlogDockerRun{}, fmt.Errorf("Backlog Docker unitID 格式非法")
+	}
 	engine, err := backlogDockerEngineFor()
 	if err != nil {
 		return backlogDockerRun{}, err
@@ -166,7 +198,19 @@ func backlogDockerRunFor(ctx context.Context, runKey, env, binaryDigest string) 
 	if binaryDigest != "" {
 		labels[backlogBinaryLabel] = binaryDigest
 	}
-	return backlogDockerRun{engine: engine, name: name, labels: labels, network: network}, nil
+	effectiveUnit := cmp.Or(unitID, runKey)
+	volumeName := backlogPreviewVolumeName(ledgerPrefix, effectiveUnit, env)
+	return backlogDockerRun{
+		engine:       engine,
+		name:         name,
+		runKey:       runKey,
+		env:          env,
+		ledgerPrefix: ledgerPrefix,
+		unitID:       unitID,
+		volumeName:   volumeName,
+		labels:       labels,
+		network:      network,
+	}, nil
 }
 
 func backlogDockerEngineFor() (backlogEngine, error) {
@@ -323,11 +367,31 @@ func (d backlogEngine) previewNetwork(ctx context.Context, name string) (backlog
 }
 
 type backlogDockerRun struct {
-	engine  backlogEngine
-	name    string
-	labels  map[string]string
-	arch    string
-	network backlogPreviewNetwork
+	engine       backlogEngine
+	name         string
+	runKey       string
+	env          string
+	ledgerPrefix string
+	unitID       string
+	volumeName   string
+	labels       map[string]string
+	arch         string
+	network      backlogPreviewNetwork
+}
+
+// effectiveUnitID 返回容器环境与数据卷归属使用的单元标识；
+// 旧调用方未注入 unitID 时回退到 runKey，避免不同旧运行互相复用数据卷。
+func (r backlogDockerRun) effectiveUnitID() string {
+	return cmp.Or(r.unitID, r.runKey)
+}
+
+func (r backlogDockerRun) managedLabels() map[string]string {
+	return map[string]string{
+		backlogManagedLabel: "true",
+		backlogUnitLabel:    r.effectiveUnitID(),
+		backlogUnitEnvLabel: r.env,
+		backlogLedgerLabel:  r.ledgerPrefix,
+	}
 }
 
 type backlogContainer struct {
@@ -372,10 +436,10 @@ func (r backlogDockerRun) start(ctx context.Context, binary []byte) (out Backlog
 		if keep || (createSubmitted && ctx.Err() != nil) {
 			return
 		}
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 25*time.Second)
 		defer cancel()
 		if createdID != "" {
-			if cleanupErr := r.engine.json(cleanupCtx, http.MethodDelete, "/containers/"+createdID+"?force=1", nil, nil); cleanupErr != nil && !backlogDockerStatus(cleanupErr, http.StatusNotFound) {
+			if cleanupErr := r.gracefulRemoveContainer(cleanupCtx, createdID); cleanupErr != nil {
 				err = errors.Join(err, fmt.Errorf("回收本次创建的 Backlog 容器：%w", cleanupErr))
 			}
 		}
@@ -397,6 +461,13 @@ func (r backlogDockerRun) start(ctx context.Context, binary []byte) (out Backlog
 	}
 	if image.ID != imageID || image.Config.Labels[backlogBuildLabel] != attempt || !r.matchesImage(image) {
 		return BacklogImageRun{}, fmt.Errorf("Backlog Docker 构建镜像与锁定产物不符")
+	}
+
+	if err := r.ensureVolume(ctx); err != nil {
+		return BacklogImageRun{}, err
+	}
+	if err := r.stopAndRemoveOldContainers(ctx, ""); err != nil {
+		return BacklogImageRun{}, err
 	}
 
 	createSubmitted = true
@@ -426,7 +497,12 @@ func (r backlogDockerRun) build(ctx context.Context, binary []byte, tag, attempt
 // When provided, output receives the decoded daemon messages in stream order.
 func (r backlogDockerRun) buildScratch(ctx context.Context, binary []byte, tag, attempt string, output *strings.Builder) (string, error) {
 	// 不接受调用方的 Dockerfile、目录或参数。构建器只收到锁定二进制和固定指令。
-	dockerfile := fmt.Sprintf("FROM scratch\nCOPY service /service\nUSER %s\nEXPOSE %s\nENTRYPOINT [\"/service\"]\n", backlogServiceUser, backlogExposedPort)
+	// 预先创建由非 root 用户 65532:65532 拥有的 /data 目录（不写 VOLUME 指令以保持 Config.Volumes 为空），
+	// 使 Docker 首次挂载空持久化 Named Volume 到 /data 时自动复制 65532:65532 目录属主，避免只读根文件系统下写入 EACCES。
+	dockerfile := fmt.Sprintf(
+		"FROM scratch\nCOPY service /service\nCOPY --chown=%s data %s\nUSER %s\nEXPOSE %s\nENTRYPOINT [\"/service\"]\n",
+		backlogServiceUser, backlogDataDir, backlogServiceUser, backlogExposedPort,
+	)
 	for _, key := range slices.Sorted(maps.Keys(r.labels)) {
 		dockerfile += fmt.Sprintf("LABEL %s=%q\n", key, r.labels[key])
 	}
@@ -444,6 +520,9 @@ func (r backlogDockerRun) buildScratch(ctx context.Context, binary []byte, tag, 
 		if _, err := tw.Write(part.body); err != nil {
 			return "", err
 		}
+	}
+	if err := tw.WriteHeader(&tar.Header{Name: "data/", Mode: 0o755, Typeflag: tar.TypeDir}); err != nil {
+		return "", err
 	}
 	if err := tw.Close(); err != nil {
 		return "", err
@@ -523,10 +602,20 @@ func (r backlogDockerRun) inspectImage(ctx context.Context, ref string) (backlog
 }
 
 func (r backlogDockerRun) matchesImage(image backlogImageInspect) bool {
-	return backlogSHA256.MatchString(image.ID) && image.OS == "linux" && image.Architecture == r.arch &&
-		image.RootFS.Type == "layers" && len(image.RootFS.Layers) == 1 && backlogSHA256.MatchString(image.RootFS.Layers[0]) &&
-		image.Config.User == backlogServiceUser && slices.Equal(image.Config.Entrypoint, []string{"/service"}) &&
-		len(image.Config.Volumes) == 0 && r.matchesLabels(image.Config.Labels)
+	// 新版 scratch 镜像含 /service 与 --chown=65532:65532 /data 两层，同时兼容历史单层镜像的恢复核验；
+	// 仍要求 image.Config.Volumes 为空，避免与运行时显式挂载的 Named Volume 产生匿名卷冲突。
+	if !backlogSHA256.MatchString(image.ID) || image.OS != "linux" || image.Architecture != r.arch ||
+		image.RootFS.Type != "layers" || len(image.RootFS.Layers) < 1 || len(image.RootFS.Layers) > 2 ||
+		image.Config.User != backlogServiceUser || !slices.Equal(image.Config.Entrypoint, []string{"/service"}) ||
+		len(image.Config.Volumes) != 0 || !r.matchesLabels(image.Config.Labels) {
+		return false
+	}
+	for _, layer := range image.RootFS.Layers {
+		if !backlogSHA256.MatchString(layer) {
+			return false
+		}
+	}
+	return true
 }
 
 func (r backlogDockerRun) removeImage(ctx context.Context, tag, attempt string) error {
@@ -557,20 +646,141 @@ func (r backlogDockerRun) matchesLabels(labels map[string]string) bool {
 	return true
 }
 
+// ensureVolume 确保按 (ledgerPrefix, unitID, env) 确定的持久化 Named Volume 存在。
+// Docker Engine POST /volumes/create 对同名卷幂等，已有卷直接复用且不会清空既有数据。
+func (r backlogDockerRun) ensureVolume(ctx context.Context) error {
+	req := map[string]any{
+		"Name":   r.volumeName,
+		"Labels": r.managedLabels(),
+	}
+	var resp struct {
+		Name string
+	}
+	if err := r.engine.json(ctx, http.MethodPost, "/volumes/create", req, &resp); err != nil {
+		return fmt.Errorf("创建或确认 Backlog 持久化数据卷 %q：%w", r.volumeName, err)
+	}
+	if resp.Name != "" && resp.Name != r.volumeName {
+		return fmt.Errorf("Docker Engine 返回的数据卷名 %q 与预期 %q 不符", resp.Name, r.volumeName)
+	}
+	return nil
+}
+
+type backlogContainerSummary struct {
+	ID     string
+	Names  []string
+	Labels map[string]string
+}
+
+// stopAndRemoveOldContainers 查找同 (ledgerPrefix, unitID, env) 的旧版本预览容器，
+// 先优雅停机（?t=15）再删除容器，防止多版本并发写同一数据卷，且绝不删除持久化数据卷。
+func (r backlogDockerRun) stopAndRemoveOldContainers(ctx context.Context, excludeID string) error {
+	if r.unitID == "" {
+		return nil
+	}
+	filtersJSON, err := json.Marshal(map[string][]string{
+		"label": {
+			backlogManagedLabel + "=true",
+			backlogUnitLabel + "=" + r.unitID,
+			backlogUnitEnvLabel + "=" + r.env,
+		},
+	})
+	if err != nil {
+		return err
+	}
+	query := url.Values{
+		"all":     {"1"},
+		"filters": {string(filtersJSON)},
+	}
+	var containers []backlogContainerSummary
+	if err := r.engine.json(ctx, http.MethodGet, "/containers/json?"+query.Encode(), nil, &containers); err != nil {
+		return fmt.Errorf("查找同单元旧 Backlog 预览容器：%w", err)
+	}
+	for _, c := range containers {
+		if !backlogDockerID.MatchString(c.ID) {
+			continue
+		}
+		if (excludeID != "" && c.ID == excludeID) || slices.Contains(c.Names, "/"+r.name) {
+			continue
+		}
+		// 客户端二次校验所有归属标签（含账本前缀），隔离不同 LEDGER_PREFIX 实例，防止误停他账本容器。
+		if c.Labels[backlogManagedLabel] != "true" ||
+			c.Labels[backlogUnitLabel] != r.unitID ||
+			c.Labels[backlogUnitEnvLabel] != r.env ||
+			c.Labels[backlogLedgerLabel] != r.ledgerPrefix {
+			continue
+		}
+		if err := r.gracefulRemoveContainer(ctx, c.ID); err != nil {
+			return fmt.Errorf("优雅替换旧 Backlog 预览容器 %s：%w", c.ID[:12], err)
+		}
+	}
+	return nil
+}
+
+// gracefulRemoveContainer 先调用 POST /containers/{id}/stop?t=15 优雅停机再删除容器，
+// 仅在普通删除失败时才以 ?force=1 兜底，且绝不传 v=1 也不删除关联的持久化数据卷。
+func (r backlogDockerRun) gracefulRemoveContainer(ctx context.Context, id string) error {
+	escaped := url.PathEscape(id)
+	stopPath := fmt.Sprintf("/containers/%s/stop?t=%d", escaped, backlogStopTimeoutSec)
+	stopErr := r.engine.json(ctx, http.MethodPost, stopPath, nil, nil)
+	if backlogDockerStatus(stopErr, http.StatusNotFound) {
+		return nil
+	}
+	if stopErr != nil && !backlogDockerStatus(stopErr, http.StatusNotModified) {
+		// 优雅停机失败时以 force=1 兜底移除容器（仍不删除卷），避免孤儿容器持续锁住数据卷。
+		if forceErr := r.engine.json(ctx, http.MethodDelete, "/containers/"+escaped+"?force=1", nil, nil); forceErr != nil && !backlogDockerStatus(forceErr, http.StatusNotFound) {
+			return errors.Join(stopErr, forceErr)
+		}
+		return nil
+	}
+	delErr := r.engine.json(ctx, http.MethodDelete, "/containers/"+escaped, nil, nil)
+	if delErr == nil || backlogDockerStatus(delErr, http.StatusNotFound) {
+		return nil
+	}
+	if forceErr := r.engine.json(ctx, http.MethodDelete, "/containers/"+escaped+"?force=1", nil, nil); forceErr != nil && !backlogDockerStatus(forceErr, http.StatusNotFound) {
+		return errors.Join(delErr, forceErr)
+	}
+	return nil
+}
+
 func (r backlogDockerRun) createContainer(ctx context.Context, imageID string) (string, error) {
 	host := map[string]any{
-		"NetworkMode": r.network.Name, "IpcMode": "private", "ReadonlyRootfs": true,
-		"CapDrop": []string{"ALL"}, "SecurityOpt": []string{"no-new-privileges"}, "PidsLimit": 128,
+		"NetworkMode":    r.network.Name,
+		"IpcMode":        "private",
+		"ReadonlyRootfs": true,
+		"CapDrop":        []string{"ALL"},
+		"SecurityOpt":    []string{"no-new-privileges"},
+		"PidsLimit":      128,
+		// 仅通过 Type=volume 挂载按 (ledgerPrefix, unitID, env) 固定的持久化数据卷到 /data，
+		// 不暴露任意宿主路径，同时维持只读根文件系统与全部内核隔离策略。
+		"Mounts": []map[string]any{{
+			"Type":     "volume",
+			"Source":   r.volumeName,
+			"Target":   backlogDataDir,
+			"ReadOnly": false,
+		}},
 	}
 	if r.network.ID == "" {
 		host["PortBindings"] = map[string][]backlogPortBinding{backlogExposedPort: {{HostIP: "127.0.0.1"}}}
 	}
+	containerLabels := maps.Clone(r.labels)
+	if containerLabels == nil {
+		containerLabels = make(map[string]string)
+	}
+	maps.Copy(containerLabels, r.managedLabels())
 	request := map[string]any{
-		"Image": imageID, "Labels": r.labels, "HostConfig": host,
+		"Image":        imageID,
+		"Labels":       containerLabels,
+		"HostConfig":   host,
 		"ExposedPorts": map[string]any{backlogExposedPort: struct{}{}},
-		// 当前生成器读 ADDR；同时兼容读 PORT 的服务。数据只进入 Docker
-		// 默认的 /dev/shm，不挂宿主文件，且可用只读根文件系统与非 root 用户。
-		"Env": []string{"PORT=" + backlogServicePort, "ADDR=0.0.0.0:" + backlogServicePort, "I3_SPEC_DATA_DIR=/dev/shm/i3-spec-data"},
+		// 当前生成器读 ADDR；同时兼容读 PORT 的服务。数据持久化写入 /data 命名卷，
+		// 统一注入 I3_SPEC_DATA_DIR / I3_DATA_DIR / I3_UNIT_ID，换版本重启后数据完整保留。
+		"Env": []string{
+			"PORT=" + backlogServicePort,
+			"ADDR=0.0.0.0:" + backlogServicePort,
+			"I3_SPEC_DATA_DIR=" + backlogDataDir,
+			"I3_DATA_DIR=" + backlogDataDir,
+			"I3_UNIT_ID=" + r.effectiveUnitID(),
+		},
 	}
 	if r.network.ID != "" {
 		// 用已检查的网络 ID 锁住接入点，避免同名网络在检查后被替换。
@@ -605,6 +815,11 @@ func (r backlogDockerRun) inspectContainer(ctx context.Context, ref string) (bac
 func (r backlogDockerRun) reconcile(ctx context.Context, current backlogContainer) (BacklogImageRun, error) {
 	if err := r.checkContainerImage(ctx, current); err != nil {
 		return BacklogImageRun{}, err
+	}
+	if !current.State.Running {
+		if err := r.stopAndRemoveOldContainers(ctx, current.ID); err != nil {
+			return BacklogImageRun{}, err
+		}
 	}
 	return r.startAndProbe(ctx, current.ID, current.Image)
 }
