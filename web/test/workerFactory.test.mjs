@@ -564,6 +564,14 @@ test('工作记录 API / WorkersView 直查面板 / ItemView 全阶段员工与�
   );
   assert.match(
     workersVue,
+    /\.wf-history-list\s*\{[^}]*max-height:\s*360px;[^}]*padding-right:\s*2px;/s,
+  );
+  assert.match(
+    workersVue,
+    /\.wf-history-row\s*\{[^}]*(?:flex:\s*0 0 auto|flex-shrink:\s*0);/s,
+  );
+  assert.match(
+    workersVue,
     /\.wf-history-detail\s*\{[^}]*white-space:\s*nowrap;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/s,
   );
 

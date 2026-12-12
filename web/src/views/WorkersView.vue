@@ -1546,11 +1546,13 @@ onBeforeUnmount(() => {
   gap: 6px;
   min-width: 0;
   max-width: 100%;
-  max-height: 320px;
+  max-height: 360px;
+  padding-right: 2px;
   overflow-y: auto;
   overflow-x: hidden;
 }
 .wf-history-row {
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   gap: 4px;
