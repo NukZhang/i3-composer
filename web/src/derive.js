@@ -305,3 +305,147 @@ export function deriveStep5Gate({
     backToImplementTone: 'secondary',
   };
 }
+
+// STEP 4（Implement 测试与评审）代码评审通过/完成后的全态下一步引导派生（#IL29EY）：
+//   - 与现有 changes_requested / rework_pending / review_recheck / reworkRunning / reviewRunning 等整改/阻塞态严格互斥，
+//     这些状态统一返回 null，避免与原有整改卡片重复或冲突。
+//   - 覆盖四种非阻塞状态：
+//     1. tagged_passed：评审通过或已完成 + 当前项已固化 Tag（如 US-12 run==='tagged' 且 tag='v1.0.3'）
+//     2. building_after_review：AI 代码评审已通过，第 6/7 步「构建产物」正在执行中
+//     3. needs_verification：AI 代码评审返回 needs_verification / 需人工复核且未阻塞未打 tag
+//     4. ready_for_tag：评审通过 + 构建已完成 + 尚未打 tag（如 US-08）
+export function deriveStep4NextAction({
+  item,
+  waitingForTag = false,
+  reviewVerdict = '',
+  reviewStale = false,
+  reviewRunning = false,
+  reworkRunning = false,
+  pendingDecisionKind = '',
+  latestCommitNo = '',
+  hasUnit = false,
+  hasProject = false,
+  canAIRework = false,
+  canHandBackRework = false,
+} = {}) {
+  if (!item) return null;
+
+  const steps = item.steps || [];
+  const reviewStep = steps.find((s) => s.k === 'review') || null;
+  const buildStep = steps.find((s) => s.k === 'build') || null;
+  const buildIdx = steps.findIndex((s) => s.k === 'build');
+
+  // 与现有评审中、AI 整改中、需修改/待整改/待复审及失败受阻卡片互斥，避免重复渲染。
+  if (
+    reworkRunning
+    || reviewRunning
+    || reviewStep?.st === 'doing'
+    || reviewStep?.st === 'blocked'
+    || reviewStep?.st === 'warn'
+    || ['rework_running', 'review_running', 'rework_pending', 'review_rework', 'review_recheck'].includes(pendingDecisionKind)
+    || item.run === 'blocked'
+    || item.run === 'failed'
+    || (!reviewStale && reviewVerdict === 'changes_requested')
+  ) {
+    return null;
+  }
+
+  const tagged = Boolean(item.tag || item.run === 'tagged' || item.run === 'published');
+  const reviewPassed = !reviewStale && reviewVerdict === 'pass';
+  const reviewNeedsVerification = !reviewStale && reviewVerdict === 'needs_verification';
+  const reviewCompleted = reviewStep?.st === 'done' && !reviewStale && !reviewNeedsVerification;
+  const buildDoing = Boolean(
+    buildStep?.st === 'doing'
+    || (item.run === 'running' && buildIdx >= 0 && item.step === buildIdx && buildStep?.st !== 'done')
+    || (item.run === 'running' && reviewPassed && buildStep && buildStep.st !== 'done'),
+  );
+
+  // 1. tagged_passed：评审通过或已完成 + 当前项已固化 Tag（如 US-12）。
+  if (tagged && (reviewPassed || reviewCompleted)) {
+    const version = item.version || latestCommitNo || '';
+    const tag = item.tag || '';
+    let message = '';
+    if (version && tag) {
+      message = `AI 代码评审与测试均已通过，当前提交 ${version} 已包含在版本 ${tag} 中，可前往项目发布编排纳入批次发布，或回到需求池推进下一条。`;
+    } else if (tag) {
+      message = `AI 代码评审与测试均已通过，当前提交已包含在版本 ${tag} 中，可前往项目发布编排纳入批次发布，或回到需求池推进下一条。`;
+    } else if (version) {
+      message = `AI 代码评审与测试均已通过，当前提交 ${version} 已完成版本固化，可前往项目发布编排纳入批次发布，或回到需求池推进下一条。`;
+    } else {
+      message = 'AI 代码评审与测试均已通过，当前项已完成版本固化，可前往项目发布编排纳入批次发布，或回到需求池推进下一条。';
+    }
+
+    const actions = [];
+    if (hasProject) {
+      actions.push({ key: 'orch', label: '前往项目发布编排 →', tone: 'primary' });
+    }
+    if (hasUnit) {
+      actions.push({ key: 'verify', label: '前往验证页 →', tone: hasProject ? 'secondary' : 'primary' });
+    }
+    actions.push({ key: 'step5', label: '查看 STEP 5 交付闸', tone: 'aux' });
+    actions.push({ key: 'projects', label: '回到需求池继续下一条', tone: 'aux' });
+
+    return {
+      kind: 'tagged_passed',
+      tone: 'ok',
+      footerLabel: tag ? `已固化在 ${tag} · 下一步` : '版本已固化 · 下一步',
+      message,
+      actions,
+    };
+  }
+
+  // 2. building_after_review：AI 代码评审已通过，第 6/7 步「构建产物」正在执行中。
+  if (!tagged && (reviewPassed || reviewCompleted) && buildDoing) {
+    return {
+      kind: 'building_after_review',
+      tone: 'info',
+      footerLabel: '',
+      message: 'AI 代码评审已通过，正在执行第 6/7 步「构建产物」，完成后将自动开放验收打 tag…',
+      actions: [],
+    };
+  }
+
+  // 3. needs_verification：AI 代码评审返回 needs_verification / 需人工复核且未阻塞未打 tag。
+  if (!tagged && reviewNeedsVerification && !buildDoing && item.run !== 'running') {
+    const actions = [
+      { key: 'step5', label: '前往 STEP 5 人工验收 →', tone: 'primary' },
+    ];
+    if (canAIRework) {
+      actions.push({ key: 'ai_rework', label: '交回 AI 整改', tone: 'secondary' });
+    } else if (canHandBackRework) {
+      actions.push({ key: 'hand_back_rework', label: '交回研发整改', tone: 'secondary' });
+    }
+    return {
+      kind: 'needs_verification',
+      tone: 'warn',
+      footerLabel: '待人工复核 · 下一步',
+      message: 'AI 代码评审存在待人工复核项，请结合下方报告决定继续验收或交回整改。',
+      actions,
+    };
+  }
+
+  // 4. ready_for_tag：评审通过 + 构建已完成 + 尚未打 tag（如 US-08）。
+  const buildDone = !buildStep || buildStep.st === 'done';
+  if (
+    !tagged
+    && (reviewPassed || reviewCompleted)
+    && buildDone
+    && (waitingForTag || item.run === 'verified' || (buildStep?.st === 'done' && item.run === 'waiting'))
+  ) {
+    const actions = [
+      { key: 'step5', label: '前往 STEP 5 验收打 tag →', tone: 'primary' },
+    ];
+    if (hasUnit) {
+      actions.push({ key: 'verify', label: '直接去验证页 →', tone: 'secondary' });
+    }
+    return {
+      kind: 'ready_for_tag',
+      tone: 'ok',
+      footerLabel: '评审与构建已通过 · 下一步',
+      message: '测试、AI 代码评审与构建产物均已通过，下一步请前往 STEP 5 验收并打 tag 进发布池。',
+      actions,
+    };
+  }
+
+  return null;
+}

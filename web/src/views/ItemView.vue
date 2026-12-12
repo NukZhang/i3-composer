@@ -6,7 +6,7 @@ import ItemIssueSource from '../components/ItemIssueSource.vue';
 import ItemAssistDrawer from '../components/ItemAssistDrawer.vue';
 import { S, refresh, toast, unitById, openSuperAgent, buildConversationURL } from '../store.js';
 import { api } from '../api.js';
-import { WORKER_NAME, isWaitingForTag, deriveStep5Gate } from '../derive.js';
+import { WORKER_NAME, isWaitingForTag, deriveStep5Gate, deriveStep4NextAction } from '../derive.js';
 import { icon } from '../icons.js';
 import { md2html } from '../md.js';
 import { formatLocalTime } from '../sessionClient.js';
@@ -857,6 +857,10 @@ function openReleaseOrch() {
   S.view = 'orch';
 }
 
+function openProjectsPool() {
+  S.view = 'projects';
+}
+
 const step5Gate = computed(() => deriveStep5Gate({
   item: item.value,
   waitingForTag: waitingForTag.value,
@@ -869,6 +873,91 @@ function step5BtnClasses(tone) {
   if (tone === 'primary') return ['primary', 'step5-cta-primary'];
   if (tone === 'secondary') return ['step5-cta-secondary'];
   return ['step5-aux-btn'];
+}
+
+// STEP 4 代码评审通过/完成后的全态下一步引导（#IL29EY）：
+// 与现有 changes_requested / rework_pending / review_recheck 等整改卡片严格互斥。
+const step4NextAction = computed(() => deriveStep4NextAction({
+  item: item.value,
+  waitingForTag: waitingForTag.value,
+  reviewVerdict: reviewVerdict.value,
+  reviewStale: reviewStale.value,
+  reviewRunning: reviewStepDoing.value,
+  reworkRunning: reworkRunning.value,
+  pendingDecisionKind: pendingDecision.value?.kind || '',
+  latestCommitNo: latestCommitNo.value,
+  hasUnit: Boolean(deliveryUnit.value),
+  hasProject: Boolean(deliveryUnit.value?.proj || S.projId),
+  canAIRework: Boolean(guidance.value?.modelConfigured && canBacklog.value && canBuild.value && !reviewLocked.value),
+  canHandBackRework: Boolean(canBacklog.value && !reviewLocked.value),
+}));
+
+// review.md 报告底部紧凑呼应操作条仅在存在主/次按钮时展示；已打 tag 态附带「回到需求池继续下一条」方便连续推进。
+const step4FooterActions = computed(() => {
+  const actions = step4NextAction.value?.actions || [];
+  const hasProminent = actions.some((a) => a.tone === 'primary' || a.tone === 'secondary');
+  if (!hasProminent) return [];
+  return actions.filter((a) => a.tone === 'primary' || a.tone === 'secondary' || a.key === 'projects');
+});
+
+// STEP 4 链路上方状态说明：已完成/已固化 tag 用正向绿色，仅受阻/失败态使用错误红，消除红字误以为报错的歧义（#IL29EY）。
+const step4StatusNote = computed(() => {
+  const reason = status.value?.reason;
+  if (!reason) return null;
+  if (status.value?.phase === 'done') {
+    if (item.value?.run === 'tagged') {
+      return {
+        tone: 'ok',
+        text: item.value?.tag
+          ? `✓ 已固化在 ${item.value.tag}，可前往项目发布编排`
+          : '✓ 已打 tag，可前往项目发布编排',
+      };
+    }
+    return { tone: 'ok', text: `✓ ${reason}` };
+  }
+  if (status.value?.phase === 'stuck') {
+    return { tone: 'err', text: reason };
+  }
+  return { tone: 'neutral', text: reason };
+});
+
+function onStep4Action(key) {
+  if (key === 'orch') {
+    openReleaseOrch();
+    return;
+  }
+  if (key === 'verify') {
+    openVerification();
+    return;
+  }
+  if (key === 'step5') {
+    selectStep('tag');
+    return;
+  }
+  if (key === 'projects') {
+    openProjectsPool();
+    return;
+  }
+  if (key === 'ai_rework') {
+    startAIRework();
+    return;
+  }
+  if (key === 'hand_back_rework') {
+    handBackForRework(false);
+  }
+}
+
+function step4ActionDisabled(key) {
+  if (key === 'ai_rework' || key === 'hand_back_rework') {
+    return aiBusy.value || busy.value;
+  }
+  return false;
+}
+
+function step4ActionLabel(act) {
+  if (act.key === 'ai_rework' && aiBusy.value) return '启动 AI 整改中…';
+  if (act.key === 'hand_back_rework' && aiBusy.value) return '交回处理中…';
+  return act.label;
 }
 
 // 顶部总控条唯一主决策按钮：根据当前待决项与执行态动态给出，避免多处重复按钮。
@@ -1181,7 +1270,7 @@ function openItemSuperAgent() {
     >
       项内协作<span v-if="notes.length" class="tag t-gray" style="margin-left: 4px; font-size: 9px">{{ notes.length }}</span>
     </button>
-    <button class="btn small" @click="S.view = 'projects'"><span v-html="icon('list', 12)" /> 回到需求池</button>
+    <button class="btn small" @click="openProjectsPool"><span v-html="icon('list', 12)" /> 回到需求池</button>
   </PageHeader>
 
   <div v-if="err" class="card" style="border-color: var(--line-err)">
@@ -1924,7 +2013,12 @@ function openItemSuperAgent() {
                 <span class="small muted">{{ status.node }} · 负责方 {{ status.responsible }} · 更新 {{ status.updatedAt }}</span>
               </template>
             </div>
-            <div v-if="status?.reason" class="small" style="color:var(--err-2); margin-bottom: 8px">{{ status.reason }}</div>
+            <div
+              v-if="step4StatusNote"
+              class="step4-status-note"
+              :class="step4StatusNote.tone"
+              data-testid="step4-status-note"
+            >{{ step4StatusNote.text }}</div>
 
             <!-- 紧凑横向 7 格执行进度条（#IL28MS：第 5/7 步 AI 代码评审 → 第 6/7 步 构建产物 → 第 7/7 步 打 tag 进池） -->
             <div
@@ -2133,13 +2227,36 @@ function openItemSuperAgent() {
               </div>
             </div>
             <div
+              v-else-if="step4NextAction"
+              class="inline-callout step4-next-callout"
+              :class="[step4NextAction.tone, 'step4-kind-' + step4NextAction.kind]"
+              :data-step4-kind="step4NextAction.kind"
+              data-testid="step4-next-action"
+              style="margin-top: 8px"
+            >
+              <div class="step4-next-copy">
+                <span v-if="step4NextAction.kind === 'building_after_review'" class="rlc-spinner step4-next-spinner" aria-hidden="true" />
+                <span>{{ step4NextAction.message }}</span>
+              </div>
+              <div v-if="step4NextAction.actions.length" class="step4-next-actions">
+                <button
+                  v-for="act in step4NextAction.actions"
+                  :key="act.key"
+                  type="button"
+                  class="btn small"
+                  :class="step5BtnClasses(act.tone)"
+                  :data-testid="'step4-next-' + act.key"
+                  :disabled="step4ActionDisabled(act.key)"
+                  @click="onStep4Action(act.key)"
+                >{{ step4ActionLabel(act) }}</button>
+              </div>
+            </div>
+            <div
               v-else-if="waitingForTag || item.run === 'verified'"
               class="inline-callout ok"
               style="margin-top: 8px"
             >
-              <span>
-                {{ reviewVerdict === 'pass' ? '机器步骤与 AI 代码评审均已通过，可前往 STEP 5 验收并打 tag。' : '机器步骤已完成，建议先核对 AI 代码评审报告，确认无误后前往 STEP 5 验收并打 tag。' }}
-              </span>
+              <span>机器步骤已完成，建议先核对 AI 代码评审报告，确认无误后前往 STEP 5 验收并打 tag。</span>
               <div class="row wrap" style="gap: 6px; flex-shrink: 0">
                 <button
                   v-if="!latestAIReview && !reviewLocked && guidance?.modelConfigured && canBacklog"
@@ -2148,7 +2265,7 @@ function openItemSuperAgent() {
                   :disabled="aiBusy || busy"
                   @click="runAIReview"
                 >{{ aiBusy ? 'AI 评审中…' : '先跑 AI 代码评审' }}</button>
-                <button type="button" class="btn small primary" @click="selectStep('tag')">前往 STEP 5 验收打 tag →</button>
+                <button type="button" class="btn small primary step5-cta-primary" @click="selectStep('tag')">前往 STEP 5 验收打 tag →</button>
               </div>
             </div>
 
@@ -2189,6 +2306,12 @@ function openItemSuperAgent() {
                     data-testid="review-verdict-tag"
                   >结论：需修改</span>
                   <span
+                    v-else-if="reviewVerdict === 'needs_verification'"
+                    class="tag t-warn"
+                    style="font-size: 10px"
+                    data-testid="review-verdict-tag"
+                  >结论：待人工复核</span>
+                  <span
                     v-else-if="reviewVerdict === 'pass'"
                     class="tag t-ok"
                     style="font-size: 10px"
@@ -2209,7 +2332,29 @@ function openItemSuperAgent() {
                     @click="runAIReview"
                   >{{ (aiBusy || reviewStepDoing) ? 'AI 评审中…' : '重新 AI 代码评审' }}</button>
                 </div>
-                <div class="pv step-md-body" v-html="md2html(latestAIReview.text)" />
+                <div class="review-doc-card" :class="{ 'has-footer': step4FooterActions.length }">
+                  <div class="pv step-md-body" v-html="md2html(latestAIReview.text)" />
+                  <div
+                    v-if="step4FooterActions.length"
+                    class="review-next-footer"
+                    :class="step4NextAction.tone"
+                    data-testid="review-next-footer"
+                  >
+                    <span class="rnf-label">{{ step4NextAction.footerLabel || '已完成评审阅读 · 下一步' }}</span>
+                    <div class="rnf-actions">
+                      <button
+                        v-for="act in step4FooterActions"
+                        :key="'foot-' + act.key"
+                        type="button"
+                        class="btn small"
+                        :class="step5BtnClasses(act.tone)"
+                        :data-testid="'review-footer-' + act.key"
+                        :disabled="step4ActionDisabled(act.key)"
+                        @click="onStep4Action(act.key)"
+                      >{{ step4ActionLabel(act) }}</button>
+                    </div>
+                  </div>
+                </div>
               </template>
               <div v-else-if="!showReviewLoadingCard" class="inline-callout neutral" style="margin-top: 10px">
                 <span>
@@ -2800,6 +2945,108 @@ function openItemSuperAgent() {
 .inline-callout.info {
   border-color: var(--line-info, var(--info));
   background: var(--bg-info-soft);
+}
+
+/* STEP 4 状态说明与评审后全态下一步引导条（#IL29EY，兼顾亮/暗双主题对比度与换行） */
+.step4-status-note {
+  margin-bottom: 8px;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.step4-status-note.ok {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--bg-ok-soft);
+  border: 1px solid var(--line-ok);
+  color: var(--ok-tx);
+  font-weight: 500;
+}
+.step4-status-note.err {
+  color: var(--err-2);
+}
+.step4-status-note.neutral {
+  color: var(--tx-6);
+}
+.step4-next-callout {
+  padding: 10px 12px;
+  gap: 10px 12px;
+  align-items: center;
+  line-height: 1.55;
+}
+.step4-next-copy {
+  flex: 1 1 280px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--tx-2);
+  font-size: 12px;
+}
+.step4-next-callout.info .step4-next-copy {
+  color: var(--info);
+  font-weight: 500;
+}
+.step4-next-callout.warn .step4-next-copy {
+  color: var(--warn-2);
+}
+.step4-next-spinner {
+  width: 14px;
+  height: 14px;
+}
+.step4-next-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  flex-shrink: 0;
+}
+.review-doc-card.has-footer .step-md-body {
+  border-bottom: 0;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.review-next-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--line-e);
+  border-top: 0;
+  border-radius: 0 0 8px 8px;
+  background: var(--bg-inset);
+}
+.review-next-footer.ok {
+  border-color: var(--line-ok);
+  border-top: 1px solid color-mix(in srgb, var(--line-ok) 65%, var(--line-e));
+  background: var(--bg-ok-soft);
+}
+.review-next-footer.warn {
+  border-color: var(--line-warn);
+  border-top: 1px solid color-mix(in srgb, var(--line-warn) 65%, var(--line-e));
+  background: var(--bg-warn-soft);
+}
+.rnf-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--tx-4);
+}
+.review-next-footer.ok .rnf-label {
+  color: var(--ok-tx);
+}
+.review-next-footer.warn .rnf-label {
+  color: var(--warn-2);
+}
+.rnf-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
 }
 .rework-callout {
   flex-direction: column;
