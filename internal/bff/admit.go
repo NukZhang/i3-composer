@@ -40,11 +40,17 @@ func (s *Server) admitInput(v *store.View, it *store.Item) domain.AdmitInput {
 	in.HasBacklog = domain.Latest(v.Versions, domain.Backlog) != ""
 
 	// 人写下的验收口径：AT 优先，其次 PRD；在线编辑、文件上传与手动导入均视为人工口径。
+	// 若两者均存在人工维护版本，同时把 PRD 传作回落口径，避免 AT 未识别出可断言格式时放弃核验 PRD。
 	if it.Repair == nil {
-		if md, ok := manualText(v.Versions, domain.AT); ok {
-			in.HumanAcceptText, in.HumanAcceptFrom = md, "AT"
-		} else if md, ok := manualText(v.Versions, domain.PRD); ok {
-			in.HumanAcceptText, in.HumanAcceptFrom = md, "PRD"
+		atMD, hasAT := manualText(v.Versions, domain.AT)
+		prdMD, hasPRD := manualText(v.Versions, domain.PRD)
+		if hasAT {
+			in.HumanAcceptText, in.HumanAcceptFrom = atMD, "AT"
+			if hasPRD {
+				in.FallbackHumanAcceptText, in.FallbackHumanAcceptFrom = prdMD, "PRD"
+			}
+		} else if hasPRD {
+			in.HumanAcceptText, in.HumanAcceptFrom = prdMD, "PRD"
 		}
 	}
 

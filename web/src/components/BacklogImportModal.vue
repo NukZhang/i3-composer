@@ -35,7 +35,11 @@ const dragging = ref(false);
 const submitting = ref(false);
 
 const canImport = computed(() => (S.acts || []).includes('backlog'));
-const parsed = computed(() => parseBacklogMarkdown(text.value, props.existingItems));
+const parsed = computed(() => parseBacklogMarkdown(text.value, props.existingItems, {
+  defaultData: splitDataScopeList(defaultData.value),
+  defaultAcceptBy: defaultAcceptBy.value.trim(),
+  defaultComplyBy: defaultComplyBy.value.trim(),
+}));
 const addCount = computed(() => parsed.value.diff.filter((d) => d.change === 'add').length);
 const updateCount = computed(() => parsed.value.diff.filter((d) => d.change === 'update').length);
 const keepCount = computed(() => parsed.value.diff.filter((d) => d.change === 'keep').length);

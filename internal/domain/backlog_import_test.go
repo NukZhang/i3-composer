@@ -81,3 +81,79 @@ func TestParseBacklogMarkdownWarnings(t *testing.T) {
 		}
 	}
 }
+
+func TestParseBacklogMarkdownRichFormattingAndSubheadings(t *testing.T) {
+	md := `# 项目视图与评审管理 · Backlog
+
+## US-10：项目视图与评审筛选 [5pt] @x-fe
+- **验收标准**：
+  - 当进入项目视图，则应展示全部未归档项目及评审计数
+  - 当按状态筛选评审单，则仅返回匹配状态的记录
+- **涉及库表**：` + "`project_view`, `review_record`" + `
+- **验收人**：**BA 业务**
+- **合规人**：SA 系统
+
+### 任务拆解
+- [ ] T-101：项目视图聚合查询接口 [3pt] @x-fe
+- [x] T-102: 评审筛选栏组件 [2pt] @x-ui
+
+## US-11: 评审详情与驳回留痕 [3pt] @x-fe
+### 验收准则
+- AC-11-01：当审核人驳回评审，则落失败事实且不撤销原 tag
+### 数据范围
+- review_decision
+- review_comment
+#### 子任务
+- [ ] T-111 驳回接口与事实落账 [3pt] @x-fe
+
+## US-12 - 批量导出评审清单 [2pt] @x-qa
+- **AC**：当点击导出，则返回带 UTF-8 BOM 的 CSV 文件
+- **库表范围**：
+  - review_record
+  - export_job
+- **验收人**：产品负责人
+- **合规背责人**：安全架构师
+
+` + "```markdown" + `
+## US-99 围栏里的示例不应解析 [1pt]
+- [ ] T-999 示例任务 [1pt]
+` + "```" + `
+
+## 架构补充说明
+- 普通说明条目不应挂入 US-12 的验收口径
+`
+	rep := ParseBacklogMarkdown(md)
+	if len(rep.Errors) != 0 {
+		t.Fatalf("期望无阻断错误，实际：%v", rep.Errors)
+	}
+	if rep.Stories != 3 || rep.Tasks != 3 || rep.LooseTasks != 0 {
+		t.Fatalf("Story/Task 计数不符：%+v", rep)
+	}
+	byID := map[string]ParsedBacklogItem{}
+	for _, it := range rep.Items {
+		byID[it.ID] = it
+	}
+	us10 := byID["US-10"]
+	if us10.Title != "项目视图与评审筛选" || len(us10.Accept) != 2 || len(us10.Data) != 2 ||
+		us10.Data[0] != "project_view" || us10.Data[1] != "review_record" ||
+		us10.AcceptBy != "BA 业务" || us10.ComplyBy != "SA 系统" {
+		t.Fatalf("US-10 解析丢字段：%+v", us10)
+	}
+	if byID["T-101"].Parent != "US-10" || byID["T-101"].Title != "项目视图聚合查询接口" ||
+		byID["T-102"].Parent != "US-10" || !byID["T-102"].Done {
+		t.Fatalf("US-10 子任务在 ### 任务拆解 后应保持挂接：T-101=%+v T-102=%+v", byID["T-101"], byID["T-102"])
+	}
+	us11 := byID["US-11"]
+	if us11.Title != "评审详情与驳回留痕" || len(us11.Accept) != 1 || len(us11.Data) != 2 ||
+		byID["T-111"].Parent != "US-11" {
+		t.Fatalf("US-11 子标题块解析错误：us11=%+v t111=%+v", us11, byID["T-111"])
+	}
+	us12 := byID["US-12"]
+	if us12.Title != "批量导出评审清单" || len(us12.Accept) != 1 || len(us12.Data) != 2 ||
+		us12.AcceptBy != "产品负责人" || us12.ComplyBy != "安全架构师" {
+		t.Fatalf("US-12 解析错误：%+v", us12)
+	}
+	if _, ok := byID["US-99"]; ok {
+		t.Fatalf("代码围栏中的示例 Story 不应被解析")
+	}
+}

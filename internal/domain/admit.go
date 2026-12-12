@@ -58,10 +58,15 @@ type AdmitInput struct {
 	AcceptBy string
 	ComplyBy string
 
-	// HumanAcceptText / HumanAcceptFrom 是单元里人写下的验收口径正文
-	// （AT 或 PRD 里 source=手动 的最新一版）。生成的不算，理由见文件头。
+	// HumanAcceptText / HumanAcceptFrom 是单元里人写下的主验收口径正文
+	// （优先 AT，其次 PRD 里人工维护的最新一版）。生成的不算，理由见文件头。
 	HumanAcceptText string
 	HumanAcceptFrom string
+
+	// FallbackHumanAcceptText / FallbackHumanAcceptFrom 是主口径（如 AT）未识别出
+	// 可断言条目时继续回落核验的次选人工口径（如手动维护的 PRD）。
+	FallbackHumanAcceptText string
+	FallbackHumanAcceptFrom string
 
 	// ADText 是单元最新一版 AD 的正文（没有就是空串）。只在「数据与权限」
 	// 一项里用来核对：声明的表在 AD 里点不到，说明范围与设计对不上。
@@ -149,14 +154,52 @@ func admitTarget(in AdmitInput) AdmitCheck {
 		c.Detail = fmt.Sprintf("工作项写了 %d 条可断言的验收口径", len(acc))
 		return c
 	}
-	if txt := strings.TrimSpace(in.HumanAcceptText); txt != "" && hasGWT(txt) {
-		from := in.HumanAcceptFrom
+	// 依次检查单元里人工维护的主口径（AT）与回落口径（PRD）：
+	// 1. 若命中模板占位标识，明确拒掉，不把保留占位的另存文件冒充人的口径；
+	// 2. 优先复用 DeliveryChecksFromAT 识别标准 5/6/8 列 AT/AC/TC Markdown 表格与分行 Given/When/Then 段落；
+	// 3. 其次走增强版 hasGWT（支持单行与相邻多行前后置块）。
+	type acceptCandidate struct {
+		text string
+		from string
+	}
+	candidates := []acceptCandidate{
+		{text: in.HumanAcceptText, from: in.HumanAcceptFrom},
+		{text: in.FallbackHumanAcceptText, from: in.FallbackHumanAcceptFrom},
+	}
+	hasManual := false
+	hasNonScaffold := false
+	sawScaffold := false
+	for _, cand := range candidates {
+		txt := strings.TrimSpace(cand.text)
+		if txt == "" {
+			continue
+		}
+		hasManual = true
+		from := strings.TrimSpace(cand.from)
 		if from == "" {
 			from = "验收口径"
 		}
-		c.Verdict = AdmitPass
-		c.Detail = fmt.Sprintf("用单元里人工写下的%s（含 Given/When/Then）", from)
-		return c
+		if scaffoldAT.MatchString(txt) {
+			sawScaffold = true
+			continue
+		}
+		hasNonScaffold = true
+		if checks := DeliveryChecksFromAT(txt); len(checks) > 0 {
+			c.Verdict = AdmitPass
+			c.Detail = fmt.Sprintf("用单元里人工写下的 %s（识别出 %d 条可验证验收用例）", from, len(checks))
+			return c
+		}
+		if hasGWT(txt) {
+			c.Verdict = AdmitPass
+			c.Detail = fmt.Sprintf("用单元里人工写下的%s（含 Given/When/Then）", from)
+			return c
+		}
+	}
+	if sawScaffold && !hasNonScaffold {
+		return badTarget(c, "检测到未替换的模板占位，请填写真实业务验收口径")
+	}
+	if hasManual {
+		return badTarget(c, "单元已有人工维护的 AT/PRD，但未识别出可断言的 Given/When/Then、当……则…… 或标准 AT/AC/TC 用例表")
 	}
 	return badTarget(c, "这条工作项没写验收口径，单元里也没有人写下的验收标准（生成的模板不算）")
 }
@@ -305,15 +348,117 @@ func assertable(s string) bool {
 	return premise && outcome
 }
 
-// hasGWT 判一段人工写下的验收标准里有没有一条可断言的条目。
+// hasGWT 判一段人工写下的验收标准里有没有可断言的条目。
 //
-// 按行判：整段只要有一行「当……则……」或「Given……Then……」就够；
-// 那一行本身还要过 assertable 的长度与前后置检查，避免把一句
-// 「见 AT 制品：每条 Given/When/Then……」当成口径。
+// 同时支持两类人工写法：
+//  1. 单行写法：任意非围栏、非表头行过 assertable 的长度与前后置检查；
+//  2. 相邻多行块：连续 1~6 行内同时具备前置词（given/当/前置/如果）与结果词
+//     （then/则/应/返回/要能/不得/就/预期结果），且去掉标题、模板短语与标签词后
+//     仍有实质内容，避免空白模板框架或空表头被误判为有效验收口径。
 func hasGWT(text string) bool {
-	for _, line := range strings.Split(text, "\n") {
+	if scaffoldAT.MatchString(text) {
+		return false
+	}
+	rawLines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	var block []string
+	flush := func() bool {
+		if hasMultiLineGWT(block) {
+			return true
+		}
+		block = block[:0]
+		return false
+	}
+	fence := ""
+	for i := 0; i < len(rawLines); i++ {
+		line := strings.TrimSpace(rawLines[i])
+		if fence != "" {
+			if strings.HasPrefix(line, fence) {
+				fence = ""
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") {
+			if flush() {
+				return true
+			}
+			fence = line[:3]
+			continue
+		}
+		if line == "" {
+			if flush() {
+				return true
+			}
+			continue
+		}
+		// 标题行与表格分隔行切分上下文，防止不相关段落跨节拼接。
+		if strings.HasPrefix(line, "#") || tableSep.MatchString(line) {
+			if flush() {
+				return true
+			}
+			continue
+		}
+		// 跳过 Markdown 表格表头行（下一行是分隔线），防止空表头「| 前置条件 | 预期结果 |」被误判通过。
+		if strings.HasPrefix(line, "|") && i+1 < len(rawLines) && tableSep.MatchString(strings.TrimSpace(rawLines[i+1])) {
+			if flush() {
+				return true
+			}
+			i++ // 一并跳过分隔行
+			continue
+		}
 		if assertable(line) {
 			return true
+		}
+		block = append(block, line)
+	}
+	return flush()
+}
+
+var gwtLabelStripper = strings.NewReplacer(
+	"given", "", "when", "", "then", "",
+	"前置条件", "", "前提条件", "", "操作步骤", "", "预期结果与验证断言", "", "预期结果", "",
+	"验证断言", "", "验证方法", "", "测试场景", "",
+	"当", "", "如果", "", "前置", "", "则", "", "应", "", "返回", "", "要能", "", "不得", "", "就", "",
+	"**", "", "__", "", "`", "", "|", "", "-", "", "*", "", ":", "", "：", "", "，", "", ",", "", "。", "", "；", "", ";", "", " ", "", "\t", "",
+)
+
+func hasMultiLineGWT(lines []string) bool {
+	if len(lines) < 2 {
+		return false
+	}
+	const maxWindow = 6
+	hasAny := func(s string, xs ...string) bool {
+		for _, x := range xs {
+			if strings.Contains(s, x) {
+				return true
+			}
+		}
+		return false
+	}
+	for start := 0; start < len(lines); start++ {
+		endLimit := start + maxWindow
+		if endLimit > len(lines) {
+			endLimit = len(lines)
+		}
+		var combined strings.Builder
+		for end := start; end < endLimit; end++ {
+			if end > start {
+				combined.WriteByte(' ')
+			}
+			combined.WriteString(dropGWTPhrase(strings.ToLower(strings.TrimSpace(lines[end]))))
+			if end == start {
+				continue
+			}
+			chunk := combined.String()
+			premise := hasAny(chunk, "given", "当", "前置", "如果")
+			outcome := hasAny(chunk, "then", "则", "应", "返回", "要能", "不得", "就", "预期结果")
+			if !premise || !outcome {
+				continue
+			}
+			// 剥掉关键词与标点后至少仍有 8 个实质字符，挡住只有「前置条件：\n预期结果：」的空骨架。
+			substance := gwtLabelStripper.Replace(chunk)
+			if len([]rune(substance)) >= 8 {
+				return true
+			}
 		}
 	}
 	return false

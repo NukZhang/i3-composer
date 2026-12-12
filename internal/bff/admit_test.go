@@ -92,4 +92,50 @@ func TestAdmitInputRecognizesUploadedATAndPRD(t *testing.T) {
 			t.Fatalf("上传有效 PRD 后准入应通过，实际 reasons=%+v", res.Reasons)
 		}
 	})
+
+	t.Run("uploaded markdown table AT satisfies US-10 without item accept", func(t *testing.T) {
+		us10 := &store.Item{
+			ID: "US-10", Title: "项目视图与评审管理", Type: "feature", Kind: "Story",
+			Data: []string{"project_view"}, AcceptBy: "BA 业务", ComplyBy: "SA 系统",
+		}
+		v := &store.View{
+			Items: map[string]*store.Item{us10.ID: us10},
+			Versions: map[domain.Artifact][]domain.Version{
+				domain.AT: {
+					{
+						T: domain.AT, V: "1.0.1", Source: domain.SourceManualUpload, File: "04-AT-项目视图与评审管理.md",
+						MD: "# 04-AT-项目视图与评审管理\n\n" +
+							"| 用例 ID | 标题 | 优先级 | 前置条件 | 操作步骤 | 预期结果 |\n" +
+							"| --- | --- | --- | --- | --- | --- |\n" +
+							"| TC-P2-10-01 | 按项目查看评审列表 | P0 | 已存在多个项目与评审单 | 切换项目下拉筛选项 | 仅展示目标项目评审记录 |\n",
+					},
+				},
+			},
+		}
+		in := s.admitInput(v, us10)
+		if res := domain.Admit(in); !res.Pass {
+			t.Fatalf("上传标准 Markdown 表格 AT 后 US-10 准入应通过，实际 reasons=%+v", res.Reasons)
+		}
+	})
+
+	t.Run("uploaded AT without GWT falls back to uploaded PRD", func(t *testing.T) {
+		v := &store.View{
+			Items: map[string]*store.Item{item.ID: item},
+			Versions: map[domain.Artifact][]domain.Version{
+				domain.AT: {
+					{T: domain.AT, V: "1.0.1", Source: domain.SourceManualUpload, MD: "# AT 概要\n测试范围待补充。"},
+				},
+				domain.PRD: {
+					{T: domain.PRD, V: "1.0.1", Source: domain.SourceManualUpload, MD: "当评审管理员提交结论，则系统保存评审结果并返回编号"},
+				},
+			},
+		}
+		in := s.admitInput(v, item)
+		if in.HumanAcceptFrom != "AT" || in.FallbackHumanAcceptFrom != "PRD" {
+			t.Fatalf("同时存在人工 AT 与 PRD 时应传入回落口径，实际 %+v", in)
+		}
+		if res := domain.Admit(in); !res.Pass {
+			t.Fatalf("AT 未命中时回落人工 PRD 应通过准入，实际 reasons=%+v", res.Reasons)
+		}
+	})
 }

@@ -5,20 +5,51 @@
 
 export const MAX_BACKLOG_IMPORT_BYTES = 1024 * 1024;
 
-const RE_HEADING = /^#{2,3}\s+(.+)$/;
-const RE_STORY = /^((?:US|ST)-[A-Za-z0-9_-]{1,28})\s+(.+)$/i;
-const RE_TASK = /^[-*]\s*(?:\[([ xX])\]\s*)?((?:T|TASK)-[A-Za-z0-9_-]{1,28})\s+(.+)$/i;
+const RE_HEADING = /^(#{2,4})\s+(.+)$/;
+const RE_STORY = /^((?:US|ST)-[A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)*)(?:\s*[:：—–-]\s*|\s+)(.+)$/i;
+const RE_TASK = /^[-*]\s*(?:\[([ xX])\]\s*)?((?:T|TASK)-[A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)*)(?:\s*[:：—–-]\s*|\s+)(.+)$/i;
 const RE_OWNER = /@([A-Za-z0-9_-]{1,32})\s*$/;
 const RE_POINTS = /\[(\d+)\s*(?:pt|点)?\]\s*$/i;
-const RE_ACCEPT = /^[-*]?\s*验收口径[：:]\s*(.+)$/;
-const RE_DATA = /^[-*]?\s*数据范围[：:]\s*(.+)$/;
-const RE_ACCEPT_BY = /^[-*]?\s*验收人[：:]\s*(.+)$/;
-const RE_COMPLY_BY = /^[-*]?\s*合规(?:背责)?人[：:]\s*(.+)$/;
+const RE_STORY_FIELD = /^[-*]?\s*(?:\*{1,2}|_{1,2})?\s*(验收口径|验收标准|验收条件|验收准则|AC|数据范围|涉及库表|库表范围|验收人|合规(?:背责)?人)\s*(?:\*{1,2}|_{1,2})?\s*[：:]\s*(?:\*{1,2}|_{1,2})?\s*(.*)$/i;
+const RE_NUMBERED_AC = /^[-*]\s*(?:\*{1,2}|_{1,2})?\s*((?:AC|AT|TC)-[A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)*)\s*(?:\*{1,2}|_{1,2})?\s*[：:\s]+(.+)$/i;
+const RE_LIST_ITEM = /^(?:[-*+]\s+|\d+[.)、]\s+)(.+)$/;
+
+function cleanHeadingText(raw) {
+  return String(raw || '').trim().replace(/\*\*/g, '').replace(/__/g, '').trim();
+}
+
+function cleanScalarFieldValue(raw) {
+  return String(raw || '').trim().replace(/^[*_`]+|[*_`]+$/g, '').trim();
+}
+
+function classifyStorySubheading(heading) {
+  const h = String(heading || '').trim();
+  const lower = h.toLowerCase();
+  if (/验收口径|验收标准|验收条件|验收准则/.test(h) || lower.includes('acceptance') || lower === 'ac') {
+    return 'accept';
+  }
+  if (/数据范围|涉及库表|库表范围|数据表/.test(h)) {
+    return 'data';
+  }
+  if (/任务|拆解/.test(h) || lower.includes('task')) {
+    return 'tasks';
+  }
+  return '';
+}
+
+function classifyStoryFieldLabel(label) {
+  const l = String(label || '').trim().toLowerCase();
+  if (['验收口径', '验收标准', '验收条件', '验收准则', 'ac'].includes(l)) return 'accept';
+  if (['数据范围', '涉及库表', '库表范围'].includes(l)) return 'data';
+  if (l === '验收人') return 'acceptBy';
+  if (l === '合规人' || l === '合规背责人') return 'complyBy';
+  return '';
+}
 
 export function splitDataScopeList(raw) {
   return String(raw || '')
     .split(/[\n,，、;；]/)
-    .map((s) => s.trim())
+    .map((s) => s.trim().replace(/^[`*_]+|[`*_]+$/g, '').trim())
     .filter(Boolean);
 }
 
@@ -50,7 +81,7 @@ function sameList(a, b) {
   return la.length === lb.length && la.every((v, idx) => v === lb[idx]);
 }
 
-export function parseBacklogMarkdown(md, existingItems = []) {
+export function parseBacklogMarkdown(md, existingItems = [], defaults = {}) {
   const normalized = String(md || '').replace(/^\ufeff/, '').replace(/\r\n/g, '\n');
   const lines = normalized.split('\n');
   const items = [];
@@ -75,25 +106,47 @@ export function parseBacklogMarkdown(md, existingItems = []) {
   }
 
   let currentStory = null;
+  let currentStoryLevel = 0;
+  let sectionField = '';
+  let inlineField = '';
   let inHumanSection = false;
   let inOpenSection = false;
+  let fence = '';
 
   lines.forEach((raw, idx) => {
     const lineNo = idx + 1;
     const line = raw.trim();
-    if (!line) return;
+    if (fence) {
+      if (line.startsWith(fence)) fence = '';
+      return;
+    }
+    if (line.startsWith('```') || line.startsWith('~~~')) {
+      fence = line.slice(0, 3);
+      inlineField = '';
+      return;
+    }
+    if (!line) {
+      inlineField = '';
+      return;
+    }
 
     const hm = line.match(RE_HEADING);
     if (hm) {
-      const heading = hm[1].trim();
+      const level = hm[1].length;
+      const heading = cleanHeadingText(hm[2]);
+      inlineField = '';
       if (/人负责|独立任务|人工任务/.test(heading)) {
         currentStory = null;
+        currentStoryLevel = 0;
+        sectionField = '';
         inHumanSection = true;
         inOpenSection = false;
         return;
       }
       if (/待确认|开放问题/.test(heading)) {
         currentStory = null;
+        currentStoryLevel = 0;
+        sectionField = '';
         inHumanSection = false;
         inOpenSection = true;
         return;
@@ -102,6 +155,7 @@ export function parseBacklogMarkdown(md, existingItems = []) {
       if (sm) {
         inHumanSection = false;
         inOpenSection = false;
+        sectionField = '';
         const id = sm[1].toUpperCase();
         const { title, pt, owner } = splitMeta(sm[2]);
         if (!title) {
@@ -120,9 +174,16 @@ export function parseBacklogMarkdown(md, existingItems = []) {
         };
         items.push(story);
         currentStory = story;
+        currentStoryLevel = level;
+        return;
+      }
+      if (currentStory && level > currentStoryLevel) {
+        sectionField = classifyStorySubheading(heading);
         return;
       }
       currentStory = null;
+      currentStoryLevel = 0;
+      sectionField = '';
       inHumanSection = false;
       inOpenSection = false;
       return;
@@ -136,34 +197,9 @@ export function parseBacklogMarkdown(md, existingItems = []) {
       return;
     }
 
-    if (currentStory) {
-      const am = line.match(RE_ACCEPT);
-      if (am) {
-        const text = am[1].trim();
-        if (text) currentStory.accept.push(text);
-        return;
-      }
-      const dm = line.match(RE_DATA);
-      if (dm) {
-        currentStory.data.push(...splitDataScopeList(dm[1]));
-        return;
-      }
-      const ab = line.match(RE_ACCEPT_BY);
-      if (ab) {
-        const who = ab[1].trim();
-        if (who) currentStory.acceptBy = who;
-        return;
-      }
-      const cb = line.match(RE_COMPLY_BY);
-      if (cb) {
-        const who = cb[1].trim();
-        if (who) currentStory.complyBy = who;
-        return;
-      }
-    }
-
     const tm = line.match(RE_TASK);
     if (tm) {
+      inlineField = '';
       const done = Boolean(tm[1] && tm[1].toLowerCase() === 'x');
       const id = tm[2].toUpperCase();
       const { title, pt, owner } = splitMeta(tm[3]);
@@ -191,6 +227,67 @@ export function parseBacklogMarkdown(md, existingItems = []) {
         complyBy: '',
         line: lineNo,
       });
+      return;
+    }
+
+    if (currentStory) {
+      const fm = line.match(RE_STORY_FIELD);
+      if (fm) {
+        const field = classifyStoryFieldLabel(fm[1]);
+        const val = fm[2].trim();
+        if (field === 'accept') {
+          if (val) {
+            currentStory.accept.push(val);
+            inlineField = '';
+          } else {
+            inlineField = 'accept';
+          }
+        } else if (field === 'data') {
+          if (val) {
+            currentStory.data.push(...splitDataScopeList(val));
+            inlineField = '';
+          } else {
+            inlineField = 'data';
+          }
+        } else if (field === 'acceptBy') {
+          inlineField = '';
+          const who = cleanScalarFieldValue(val);
+          if (who) currentStory.acceptBy = who;
+        } else if (field === 'complyBy') {
+          inlineField = '';
+          const who = cleanScalarFieldValue(val);
+          if (who) currentStory.complyBy = who;
+        }
+        return;
+      }
+
+      const acm = line.match(RE_NUMBERED_AC);
+      if (acm) {
+        const acText = acm[2].trim();
+        if (acText) currentStory.accept.push(`${acm[1].toUpperCase()}：${acText}`);
+        return;
+      }
+
+      const activeField = inlineField || sectionField;
+      if (activeField === 'accept' || activeField === 'data') {
+        const bm = line.match(RE_LIST_ITEM);
+        if (bm) {
+          const itemText = bm[1].trim();
+          if (itemText) {
+            if (activeField === 'accept') currentStory.accept.push(itemText);
+            else currentStory.data.push(...splitDataScopeList(itemText));
+          }
+          return;
+        }
+        inlineField = '';
+        if (sectionField === 'accept' && !line.startsWith('>') && !line.startsWith('|')) {
+          currentStory.accept.push(line);
+          return;
+        }
+        if (sectionField === 'data' && !line.startsWith('>') && !line.startsWith('|')) {
+          currentStory.data.push(...splitDataScopeList(line));
+        }
+      }
     }
   });
 
@@ -219,8 +316,17 @@ export function parseBacklogMarkdown(md, existingItems = []) {
     warnings.push(`文档包含 ${openQuestions.length} 条待确认事项，建议在发起交付前由 BA 裁决`);
   }
 
+  const defaultData = Array.isArray(defaults?.defaultData)
+    ? defaults.defaultData.map((s) => String(s || '').trim()).filter(Boolean)
+    : [];
+  const defaultAcceptBy = String(defaults?.defaultAcceptBy || '').trim();
+  const defaultComplyBy = String(defaults?.defaultComplyBy || '').trim();
+
   const prevMap = new Map((existingItems || []).map((x) => [x.id, x]));
   const diff = items.map((it) => {
+    const effData = it.kind === 'Story' && !it.data.length && defaultData.length ? defaultData : it.data;
+    const effAcceptBy = it.kind === 'Story' && !it.acceptBy && defaultAcceptBy ? defaultAcceptBy : it.acceptBy;
+    const effComplyBy = it.kind === 'Story' && !it.complyBy && defaultComplyBy ? defaultComplyBy : it.complyBy;
     const prev = prevMap.get(it.id);
     if (!prev) return { ...it, change: 'add' };
     const prevSt = prev.st || 'todo';
@@ -231,9 +337,14 @@ export function parseBacklogMarkdown(md, existingItems = []) {
     const prevTitle = prev.t ?? prev.title ?? '';
     const prevParent = prev.parent || '';
     const prevOwner = prev.owner || '';
+    const prevAcceptBy = prev.acceptBy || '';
+    const prevComplyBy = prev.complyBy || '';
     const modified = prevTitle !== it.title || (prev.pt || 0) !== (it.pt || 0)
       || prevOwner !== it.owner || prevParent !== it.parent
-      || (it.accept.length > 0 && !sameList(prev.accept, it.accept));
+      || (it.accept.length > 0 && !sameList(prev.accept, it.accept))
+      || (effData.length > 0 && !sameList(prev.data, effData))
+      || (effAcceptBy !== '' && prevAcceptBy !== effAcceptBy)
+      || (effComplyBy !== '' && prevComplyBy !== effComplyBy);
     return { ...it, change: modified ? 'update' : 'same' };
   });
 
