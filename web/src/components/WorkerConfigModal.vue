@@ -103,6 +103,7 @@ async function save() {
   saving.value = true;
   error.value = '';
   try {
+    // 按岗位严格隔离 PATCH 专属字段：仅 x-fe 带 maxReworkRounds，仅 x-reviewer 带 reviewStrictness（#IL2C9X）。
     const payload = normalizeWorkerConfigPayload(agentId.value, form.value);
     const response = await api.updateWorkerConfig(agentId.value, payload);
     toast(`已保存 ${workerName.value} 配置`, 'ok');

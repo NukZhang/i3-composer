@@ -14,6 +14,7 @@ import { api } from '../api.js';
 import { icon } from '../icons.js';
 import {
   DEFAULT_MAX_CONCURRENCY,
+  MAX_SYSTEM_PROMPT_EXTRA,
   activeCountOfWorker,
   activeTasksOfWorker,
   clampWorkerConcurrency,
@@ -38,7 +39,12 @@ const activitySupported = ref(true);
 const activityRefreshing = ref(false);
 const nowMs = ref(Date.now());
 const configTargetId = ref('');
+const expandedPromptIds = ref({});
 
+const ACTIVE_POLL_INTERVAL_MS = 2500;
+const IDLE_POLL_INTERVAL_MS = 5000;
+
+let mounted = false;
 let activityAbort = null;
 let activityReqSeq = 0;
 let activityPollTimer = null;
@@ -104,6 +110,30 @@ function workerTasks(a) {
 
 function workerStats(a) {
   return formatWorkerStats(a?.worker?.stats);
+}
+
+function baseWorkerPrompt(a) {
+  return String(a?.prompt || '').trim();
+}
+
+function extraWorkerPrompt(a) {
+  return String(a?.worker?.systemPromptExtra || '').trim();
+}
+
+function hasExtraPrompt(a) {
+  return Boolean(extraWorkerPrompt(a));
+}
+
+function isPromptExpanded(id) {
+  return Boolean(id && expandedPromptIds.value[id]);
+}
+
+function toggleWorkerPrompt(id) {
+  if (!id) return;
+  expandedPromptIds.value = {
+    ...expandedPromptIds.value,
+    [id]: !expandedPromptIds.value[id],
+  };
 }
 
 function canDispatchManual(a) {
@@ -194,15 +224,24 @@ function stopLiveTimers() {
 
 function syncLiveTimers() {
   stopLiveTimers();
-  if (!hasActiveTasks.value) return;
-  nowMs.value = Date.now();
-  clockTimer = setInterval(() => {
+  if (!mounted) return;
+  if (hasActiveTasks.value) {
     nowMs.value = Date.now();
-  }, 1000);
+    clockTimer = setInterval(() => {
+      nowMs.value = Date.now();
+    }, 1000);
+    if (activitySupported.value) {
+      activityPollTimer = setInterval(() => {
+        loadWorkerActivity();
+      }, ACTIVE_POLL_INTERVAL_MS);
+    }
+    return;
+  }
+  // 空闲态在页面挂载期间保留 5s 轻量兜底轮询，弥补跨页签或 SSE 抖动带来的首帧延迟。
   if (activitySupported.value) {
     activityPollTimer = setInterval(() => {
       loadWorkerActivity();
-    }, 3000);
+    }, IDLE_POLL_INTERVAL_MS);
   }
 }
 
@@ -406,7 +445,12 @@ async function rollbackRule(rule) {
   }
 }
 
-// 订阅 SSE 驱动的 S.tick 变更与活跃任务态，保持实时同步。
+// 订阅 SSE 直通计数器（worker.activity / worker.config.updated），毫秒级刷新运行态。
+watch(() => S.workerActivityTick, () => {
+  if (activitySupported.value) loadWorkerActivity();
+});
+
+// 订阅全页投影刷新与活跃任务态，保持实时同步。
 watch(() => S.tick, () => {
   if (activitySupported.value) loadWorkerActivity();
 });
@@ -420,12 +464,14 @@ watch([hasActiveTasks, activitySupported], () => {
 });
 
 onMounted(async () => {
+  mounted = true;
   loadRules();
   await loadWorkerActivity();
-  syncLiveTimers();
+  if (mounted) syncLiveTimers();
 });
 
 onBeforeUnmount(() => {
+  mounted = false;
   stopLiveTimers();
   if (activityAbort) {
     activityAbort.abort();
@@ -557,11 +603,14 @@ onBeforeUnmount(() => {
                 class="tag t-purple"
                 style="font-size: 10px"
               >评审·{{ reviewStrictnessMeta(a.worker.reviewStrictness).shortLabel }}</span>
-              <span
-                v-if="a.worker?.systemPromptExtra && String(a.worker.systemPromptExtra).trim()"
-                class="tag t-info"
+              <button
+                v-if="hasExtraPrompt(a)"
+                type="button"
+                class="tag t-info wf-prompt-badge-btn"
                 style="font-size: 10px"
-              >含补充提示词</span>
+                :title="isPromptExpanded(a.id) ? '点击收起提示词' : '点击展开查看提示词'"
+                @click="toggleWorkerPrompt(a.id)"
+              >含补充提示词</button>
             </div>
 
             <div class="small muted wf-worker-duty">{{ workerDuty(a) }}</div>
@@ -590,6 +639,17 @@ onBeforeUnmount(() => {
           </div>
 
           <div class="wf-worker-actions">
+            <button
+              type="button"
+              class="btn small ghost wf-prompt-toggle"
+              :class="{ on: isPromptExpanded(a.id) }"
+              :aria-expanded="isPromptExpanded(a.id)"
+              :data-testid="'worker-prompt-toggle-' + a.id"
+              @click="toggleWorkerPrompt(a.id)"
+            >
+              <span v-html="icon('doc', 12)" />
+              {{ isPromptExpanded(a.id) ? '收起提示词' : '查看提示词' }}
+            </button>
             <button
               type="button"
               class="btn small"
@@ -643,6 +703,41 @@ onBeforeUnmount(() => {
               <span v-if="t.model" class="mono small muted wf-task-meta">{{ t.model }}</span>
               <span v-if="canJumpToTaskItem(t)" class="wf-task-arrow" title="前往工作项详情">→</span>
             </component>
+          </div>
+        </div>
+
+        <!-- 卡片内一键直览提示词区块（基础职责提示词 + 补充系统提示词） -->
+        <div
+          v-if="isPromptExpanded(a.id)"
+          class="wf-prompt-panel"
+          :data-testid="'worker-prompt-panel-' + a.id"
+        >
+          <div v-if="baseWorkerPrompt(a)" class="wf-prompt-block">
+            <div class="wf-prompt-hd">
+              <span class="wf-prompt-title">基础职责提示词</span>
+              <span class="mono small muted">{{ baseWorkerPrompt(a).length }} 字</span>
+            </div>
+            <pre class="wf-prompt-pre">{{ baseWorkerPrompt(a) }}</pre>
+          </div>
+
+          <div class="wf-prompt-block">
+            <div class="wf-prompt-hd">
+              <span class="wf-prompt-title">补充系统提示词</span>
+              <span class="mono small muted">{{ extraWorkerPrompt(a).length }} / {{ MAX_SYSTEM_PROMPT_EXTRA }} 字</span>
+              <span class="spacer" />
+              <button
+                type="button"
+                class="btn tiny ghost"
+                :data-testid="'worker-prompt-edit-btn-' + a.id"
+                @click="openConfigModal(a)"
+              >
+                <span v-html="icon('edit', 11)" /> 编辑配置
+              </button>
+            </div>
+            <pre v-if="hasExtraPrompt(a)" class="wf-prompt-pre wf-prompt-pre-extra">{{ extraWorkerPrompt(a) }}</pre>
+            <div v-else class="small muted wf-prompt-empty">
+              未设置补充系统提示词，点击「编辑配置」可为该员工追加专属约束与上下文指令。
+            </div>
           </div>
         </div>
       </div>
@@ -972,5 +1067,80 @@ onBeforeUnmount(() => {
   font-weight: 700;
   font-size: 12px;
   flex: 0 0 auto;
+}
+.wf-prompt-badge-btn {
+  cursor: pointer;
+  border: 1px solid var(--line-info);
+  transition: filter .14s ease, border-color .14s ease;
+}
+.wf-prompt-badge-btn:hover {
+  filter: brightness(1.08);
+  border-color: var(--info);
+}
+.wf-prompt-toggle.on {
+  border-color: var(--line-info);
+  background: var(--bg-info-soft);
+  color: var(--info);
+}
+.wf-prompt-panel {
+  border-top: 1px dashed var(--line-g);
+  padding-top: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+.wf-prompt-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+}
+.wf-prompt-hd {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.wf-prompt-title {
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--tx-2);
+}
+.wf-prompt-pre {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line-f);
+  background: var(--bg-code);
+  color: var(--tx-2);
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.wf-prompt-pre-extra {
+  border-color: var(--line-info);
+  background: var(--bg-info-soft);
+  color: var(--tx-1);
+}
+.wf-prompt-empty {
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px dashed var(--line-g);
+  background: var(--bg-inset);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 </style>

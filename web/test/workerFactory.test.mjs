@@ -15,6 +15,7 @@ import {
   PLATFORM_WORKER_META,
   PLATFORM_WORKER_ORDER,
   REVIEW_STRICTNESS_OPTIONS,
+  WORKER_ACTIVITY_SSE_TYPES,
   activeCountOfWorker,
   activeTasksOfWorker,
   clampMaxReworkRounds,
@@ -26,6 +27,7 @@ import {
   formatWorkerStage,
   formatWorkerStats,
   getPlatformWorkerMeta,
+  isWorkerActivityEvent,
   isWorkerApiUnsupportedError,
   mergeWorkerActivity,
   normalizeReviewStrictness,
@@ -164,7 +166,7 @@ test('normalizeWorkerConfigPayload 与边界辅助函数：并发 1~10、修复�
     maxConcurrency: 15,
     enabled: false,
     maxReworkRounds: 8,
-    reviewStrictness: 'unknown',
+    reviewStrictness: 'strict',
   });
   assert.deepEqual(fePayload, {
     modelOverride: 'deepseek-reasoner',
@@ -172,14 +174,14 @@ test('normalizeWorkerConfigPayload 与边界辅助函数：并发 1~10、修复�
     maxConcurrency: 10,
     enabled: false,
     maxReworkRounds: 5,
-    reviewStrictness: 'standard',
   });
+  assert.equal('reviewStrictness' in fePayload, false, 'x-fe 载荷不得携带 reviewStrictness');
 
   const revPayload = normalizeWorkerConfigPayload('x-reviewer', {
     modelOverride: '   ',
     systemPromptExtra: ' 严查 SQL 拼接 ',
     maxConcurrency: -2,
-    maxReworkRounds: 0,
+    maxReworkRounds: 4,
     reviewStrictness: 'strict',
   });
   assert.deepEqual(revPayload, {
@@ -187,9 +189,28 @@ test('normalizeWorkerConfigPayload 与边界辅助函数：并发 1~10、修复�
     systemPromptExtra: '严查 SQL 拼接',
     maxConcurrency: 1,
     enabled: true,
-    maxReworkRounds: 1,
     reviewStrictness: 'strict',
   });
+  assert.equal('maxReworkRounds' in revPayload, false, 'x-reviewer 载荷不得携带 maxReworkRounds');
+
+  for (const otherId of ['x-ba', 'x-ui', 'x-qa', 'x-ops']) {
+    const otherPayload = normalizeWorkerConfigPayload(otherId, {
+      modelOverride: 'gpt-5',
+      systemPromptExtra: '严格遵循规范',
+      maxConcurrency: 4,
+      enabled: true,
+      maxReworkRounds: 5,
+      reviewStrictness: 'strict',
+    });
+    assert.deepEqual(otherPayload, {
+      modelOverride: 'gpt-5',
+      systemPromptExtra: '严格遵循规范',
+      maxConcurrency: 4,
+      enabled: true,
+    }, `${otherId} 仅提交通用字段`);
+    assert.equal('maxReworkRounds' in otherPayload, false, `${otherId} 不得携带 maxReworkRounds`);
+    assert.equal('reviewStrictness' in otherPayload, false, `${otherId} 不得携带 reviewStrictness`);
+  }
 
   const form = createWorkerConfigForm({
     enabled: false,
@@ -275,8 +296,21 @@ test('workerStatusMeta、effectiveWorkerModel 与 mergeWorkerActivity：实时�
   assert.equal(isWorkerApiUnsupportedError({ status: 500 }), false);
 });
 
-test('API 契约、WorkersView 关键测试锚点与 WorkerConfigModal checkbox/radio 防挤压与双主题不变量', () => {
+test('isWorkerActivityEvent：精准识别 worker.activity 与 worker.config.updated SSE 帧（#IL2C9X）', () => {
+  assert.deepEqual(WORKER_ACTIVITY_SSE_TYPES, ['worker.activity', 'worker.config.updated']);
+  assert.equal(isWorkerActivityEvent({ type: 'worker.activity', data: { agentId: 'x-fe' } }), true);
+  assert.equal(isWorkerActivityEvent({ type: 'worker.config.updated', data: { agentId: 'x-reviewer' } }), true);
+  assert.equal(isWorkerActivityEvent({ type: 'worker.started', data: { id: 'x-fe' } }), false);
+  assert.equal(isWorkerActivityEvent({ type: 'item.step.done', pbc: 'fee' }), false);
+  assert.equal(isWorkerActivityEvent({ pbc: 'sessions', type: 'session.turn' }), false);
+  assert.equal(isWorkerActivityEvent(null), false);
+  assert.equal(isWorkerActivityEvent(undefined), false);
+  assert.equal(isWorkerActivityEvent({}), false);
+});
+
+test('API 契约、SSE 直通刷新、提示词预览防溢出与 WorkerConfigModal 样式不变量', () => {
   const apiJs = readSrc('api.js');
+  const storeJs = readSrc('store.js');
   const workersVue = readSrc('views/WorkersView.vue');
   const configModal = readSrc('components/WorkerConfigModal.vue');
 
@@ -284,19 +318,42 @@ test('API 契约、WorkersView 关键测试锚点与 WorkerConfigModal checkbox/
   assert.match(apiJs, /workerActivity\s*:.*\/api\/workers\/activity/);
   assert.match(apiJs, /updateWorkerConfig\s*:[\s\S]*\/api\/workers\/'\s*\+\s*encodeURIComponent\(agentId\)\s*\+\s*'\/config'[\s\S]*method:\s*'PATCH'/);
 
-  // 2. WorkersView 关键锚点：顶部活跃统计卡、6 员工配置/派发按钮、自定义模型徽标、统计、活跃任务跳 ItemView
+  // 2. store.js SSE 毫秒级直通刷新（#IL2C9X）
+  assert.match(storeJs, /workerActivityTick:\s*0/);
+  assert.match(storeJs, /isWorkerActivityEvent\(msg\)[\s\S]*S\.workerActivityTick\+\+/);
+
+  // 3. WorkersView 关键锚点、直通刷新监听、活跃/空闲双频轮询与卡片内提示词折叠直览
   assert.match(workersVue, /workers-live-kpi/);
   assert.match(workersVue, /data-testid="'worker-config-btn-' \+ a\.id"/);
   assert.match(workersVue, /data-testid="'worker-dispatch-btn-' \+ a\.id"/);
   assert.match(workersVue, /data-testid="'worker-custom-model-badge-' \+ a\.id"/);
   assert.match(workersVue, /data-testid="'worker-stats-' \+ a\.id"/);
   assert.match(workersVue, /data-testid="'worker-active-tasks-' \+ a\.id"/);
+  assert.match(workersVue, /data-testid="'worker-prompt-toggle-' \+ a\.id"/);
+  assert.match(workersVue, /data-testid="'worker-prompt-panel-' \+ a\.id"/);
+  assert.match(workersVue, /基础职责提示词/);
+  assert.match(workersVue, /补充系统提示词/);
+  assert.match(workersVue, /编辑配置/);
+  assert.match(workersVue, /watch\(\(\)\s*=>\s*S\.workerActivityTick,[\s\S]*loadWorkerActivity\(\)/);
+  assert.match(workersVue, /ACTIVE_POLL_INTERVAL_MS\s*=\s*2500/);
+  assert.match(workersVue, /IDLE_POLL_INTERVAL_MS\s*=\s*5000/);
+  assert.match(workersVue, /onBeforeUnmount\([\s\S]*stopLiveTimers\(\)/);
   assert.match(workersVue, /navigateWorkbench\(\{\s*view:\s*'item',\s*unitId:/s);
   assert.match(workersVue, /<WorkerConfigModal/);
   assert.match(workersVue, /sortPlatformWorkers/);
   assert.doesNotMatch(workersVue, /background:\s*#(?:fff|ffffff|000|000000)\b/i);
 
-  // 3. WorkerConfigModal 关键字段、岗位专属区、字数统计与无硬编码反色
+  // 3b. 防回归：卡片内提示词折叠区块强制自动换行与零横向溢出
+  assert.match(
+    workersVue,
+    /\.wf-prompt-panel\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow-x:\s*hidden;/s,
+  );
+  assert.match(
+    workersVue,
+    /\.wf-prompt-pre\s*\{[^}]*white-space:\s*pre-wrap;[^}]*word-break:\s*break-word;[^}]*overflow-wrap:\s*anywhere;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow-x:\s*hidden;/s,
+  );
+
+  // 4. WorkerConfigModal 关键字段、岗位专属区、字数统计与无硬编码反色
   assert.match(configModal, /data-testid="worker-config-modal"/);
   assert.match(configModal, /data-testid="worker-config-enabled"/);
   assert.match(configModal, /data-testid="worker-config-model-override"/);

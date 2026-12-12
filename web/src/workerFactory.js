@@ -101,6 +101,18 @@ export const MAX_MAX_REWORK_ROUNDS = 5;
 export const DEFAULT_REVIEW_STRICTNESS = 'standard';
 export const MAX_SYSTEM_PROMPT_EXTRA = 4000;
 
+export const WORKER_ACTIVITY_SSE_TYPES = Object.freeze([
+  'worker.activity',
+  'worker.config.updated',
+]);
+
+// 判断 SSE 帧是否属于平台员工运行态或配置直通刷新事件（#IL2C9X）。
+// 命中后 store.js 立即递增 S.workerActivityTick，无需等待全页重型 refresh() 完成。
+export function isWorkerActivityEvent(msg) {
+  if (!msg || typeof msg !== 'object') return false;
+  return WORKER_ACTIVITY_SSE_TYPES.includes(msg.type);
+}
+
 const VALID_REVIEW_STRICTNESS = new Set(REVIEW_STRICTNESS_OPTIONS.map((o) => o.value));
 
 export function getPlatformWorkerMeta(agentId) {
@@ -171,7 +183,7 @@ export function reviewStrictnessMeta(value) {
   return REVIEW_STRICTNESS_OPTIONS.find((o) => o.value === norm) || REVIEW_STRICTNESS_OPTIONS[1];
 }
 
-// 规范化单员工配置 PATCH 载荷，并校验/收敛并发、自动修复轮次、严格度枚举与提示词长度边界。
+// 规范化单员工配置 PATCH 载荷，按岗位严格隔离专属字段，并校验/收敛并发、修复轮次、严格度与提示词边界（#IL2C9X）。
 export function normalizeWorkerConfigPayload(agentId, form = {}) {
   const id = String(agentId || '').trim().toLowerCase();
   const src = form && typeof form === 'object' ? form : {};
@@ -186,16 +198,14 @@ export function normalizeWorkerConfigPayload(agentId, form = {}) {
     systemPromptExtra,
     maxConcurrency: clampWorkerConcurrency(src.maxConcurrency, DEFAULT_MAX_CONCURRENCY),
     enabled: src.enabled !== false,
-    maxReworkRounds: clampMaxReworkRounds(src.maxReworkRounds, DEFAULT_MAX_REWORK_ROUNDS),
-    reviewStrictness: normalizeReviewStrictness(src.reviewStrictness, DEFAULT_REVIEW_STRICTNESS),
   };
 
-  // 非对应岗位保留合法默认值，确保发往后端 PATCH 契约的 6 字段始终齐全且合法。
-  if (id !== 'x-fe' && src.maxReworkRounds === undefined) {
-    payload.maxReworkRounds = DEFAULT_MAX_REWORK_ROUNDS;
+  // 岗位专属字段严格隔离：后端 PATCH 按指针字段局部更新，仅对对应岗位发送专属参数。
+  if (id === 'x-fe') {
+    payload.maxReworkRounds = clampMaxReworkRounds(src.maxReworkRounds, DEFAULT_MAX_REWORK_ROUNDS);
   }
-  if (id !== 'x-reviewer' && src.reviewStrictness === undefined) {
-    payload.reviewStrictness = DEFAULT_REVIEW_STRICTNESS;
+  if (id === 'x-reviewer') {
+    payload.reviewStrictness = normalizeReviewStrictness(src.reviewStrictness, DEFAULT_REVIEW_STRICTNESS);
   }
   return payload;
 }

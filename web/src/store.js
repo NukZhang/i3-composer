@@ -6,6 +6,7 @@
 
 import { computed, reactive, watch } from 'vue';
 import { api } from './api.js';
+import { isWorkerActivityEvent } from './workerFactory.js';
 
 export const S = reactive({
   // 视图
@@ -78,6 +79,9 @@ export const S = reactive({
   // 每次重拉投影自增：账本外的东西（如发布批次）没有状态可挂，
   // 订阅者看它来判断「该重新读一遍了」。
   tick: 0,
+  // 平台员工运行态与配置 SSE 直通刷新计数器（#IL2C9X）：
+  // 收到 worker.activity / worker.config.updated 时立即递增，驱动 Agent 工厂毫秒级拉取 /api/workers/activity。
+  workerActivityTick: 0,
 
   // v3.3 轨迹（#135/#136）：读自 /api/units|projects/*/trace 的只读投影。
   // traceSeq 是这次投影看到的最高账本序号；traceError 非空时页面如实说「读不到」，
@@ -417,6 +421,9 @@ export function connect() {
     if (msg && msg.pbc === 'sessions') {
       S.lastSessionEvent = { type: msg.type || '', data: msg.data || {}, at: Date.now() };
       S.sessionTick++;
+    }
+    if (isWorkerActivityEvent(msg)) {
+      S.workerActivityTick++;
     }
   });
 }
