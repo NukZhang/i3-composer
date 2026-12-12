@@ -30,7 +30,10 @@ const (
 	backlogTestOwnerLabel     = "io.i3-composer.backlog-test"
 	backlogTestRunLabel       = "io.i3-composer.backlog-test-run"
 	backlogTestSandboxTimeout = 2 * time.Minute
-	backlogTestCleanupTimeout = 5 * time.Second
+	// 并发 DinD 执行多个单测容器时 overlayfs 卸载与容器回收可能超过 5s，
+	// 将总回收超时窗口放宽至 30s，避免已通过单测因回收 I/O 抖动被误判阻断（#IL2D9G）。
+	backlogTestCleanupTimeout = 30 * time.Second
+	backlogTestDeleteAttempts = 3
 	backlogTestCreateLookups  = 8
 	backlogTestCreatePoll     = 100 * time.Millisecond
 	backlogTestSandboxFiles   = 1024
@@ -48,6 +51,12 @@ cd /work/source || exit 125
 `
 	backlogTestSandboxCommand = "exec /usr/local/go/bin/go test -json -count=1 -mod=readonly -p=2 -timeout=90s ./..."
 )
+
+// DELETE 瞬态失败后的短退避序列（最多 3 次尝试对应 2 次退避）；保留包内变量便于单测验证。
+var backlogTestDeleteRetryBackoffs = []time.Duration{
+	200 * time.Millisecond,
+	600 * time.Millisecond,
+}
 
 // 只有受控语句可以进入业务报告。Docker 响应及传输错误仅用于分类。
 type backlogSandboxFailure string
@@ -563,9 +572,66 @@ func removeBacklogTestSandbox(ctx context.Context, engine backlogEngine, name, i
 		inspected.Config.Labels[backlogTestRunLabel] != labels[backlogTestRunLabel] {
 		return errBacklogSandboxCleanup
 	}
-	err := engine.json(ctx, http.MethodDelete, "/containers/"+inspected.ID+"?force=1", nil, nil)
-	if err != nil && !backlogDockerStatus(err, http.StatusNotFound) {
-		return errBacklogSandboxCleanup
+	deletePath := "/containers/" + inspected.ID + "?force=1"
+	for attempt := 1; attempt <= backlogTestDeleteAttempts; attempt++ {
+		err := engine.json(ctx, http.MethodDelete, deletePath, nil, nil)
+		if err == nil || backlogDockerStatus(err, http.StatusNotFound) {
+			return nil
+		}
+		if attempt == backlogTestDeleteAttempts || !backlogSandboxDeleteRetryable(ctx, err) {
+			return errBacklogSandboxCleanup
+		}
+		backoff := backlogSandboxDeleteBackoff(attempt)
+		if backoff <= 0 {
+			if ctx.Err() != nil {
+				return errBacklogSandboxCleanup
+			}
+			continue
+		}
+		timer := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return errBacklogSandboxCleanup
+		case <-timer.C:
+		}
 	}
-	return nil
+	return errBacklogSandboxCleanup
+}
+
+// backlogSandboxDeleteRetryable 判断容器 DELETE 失败是否属于可重试的瞬态故障。
+// 仅在清理上下文尚未取消且错误为 408/409（如 removal-in-progress）/5xx 或底层网络与超时瞬断时重试；
+// 400/401/403 等明确拒绝直接 fail-closed，避免无效重试掩盖权限或请求错误。
+func backlogSandboxDeleteRetryable(ctx context.Context, err error) bool {
+	if err == nil || ctx.Err() != nil {
+		return false
+	}
+	var response *backlogDockerHTTPError
+	if errors.As(err, &response) {
+		switch response.status {
+		case http.StatusRequestTimeout, http.StatusConflict:
+			return true
+		default:
+			return response.status >= http.StatusInternalServerError && response.status <= 599
+		}
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	return !errors.Is(err, context.Canceled)
+}
+
+func backlogSandboxDeleteBackoff(attempt int) time.Duration {
+	if len(backlogTestDeleteRetryBackoffs) == 0 {
+		return 0
+	}
+	idx := attempt - 1
+	if idx < 0 {
+		idx = 0
+	}
+	if idx >= len(backlogTestDeleteRetryBackoffs) {
+		idx = len(backlogTestDeleteRetryBackoffs) - 1
+	}
+	return backlogTestDeleteRetryBackoffs[idx]
 }

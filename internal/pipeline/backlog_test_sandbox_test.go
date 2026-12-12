@@ -3,8 +3,10 @@ package pipeline
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -599,5 +601,289 @@ func TestBacklogTestSandboxReusesImageOfflineGoModCache(t *testing.T) {
 				t.Fatalf("offline Go flags must remain intact: %v", env)
 			}
 		})
+	}
+}
+
+func withShortBacklogDeleteBackoffs(t *testing.T) {
+	t.Helper()
+	orig := backlogTestDeleteRetryBackoffs
+	backlogTestDeleteRetryBackoffs = []time.Duration{5 * time.Millisecond, 10 * time.Millisecond}
+	t.Cleanup(func() { backlogTestDeleteRetryBackoffs = orig })
+}
+
+func TestBacklogTestSandboxCleanupDefaults(t *testing.T) {
+	if backlogTestCleanupTimeout != 30*time.Second {
+		t.Fatalf("backlogTestCleanupTimeout = %v, want 30s", backlogTestCleanupTimeout)
+	}
+	if backlogTestDeleteAttempts != 3 {
+		t.Fatalf("backlogTestDeleteAttempts = %d, want 3", backlogTestDeleteAttempts)
+	}
+	wantBackoffs := []time.Duration{200 * time.Millisecond, 600 * time.Millisecond}
+	if !slices.Equal(backlogTestDeleteRetryBackoffs, wantBackoffs) {
+		t.Fatalf("backlogTestDeleteRetryBackoffs = %v, want %v", backlogTestDeleteRetryBackoffs, wantBackoffs)
+	}
+}
+
+func TestBacklogTestSandboxCleanupRetriesTransientDelete(t *testing.T) {
+	withShortBacklogDeleteBackoffs(t)
+	imageID := "sha256:" + strings.Repeat("a", 64)
+	id := strings.Repeat("b", 64)
+	labels := map[string]string{backlogTestOwnerLabel: "attempt-retry", backlogTestRunLabel: "run-hash-retry"}
+
+	for _, tc := range []struct {
+		name          string
+		clientTimeout time.Duration
+		onDelete      func(attempt int32, w http.ResponseWriter, r *http.Request)
+		wantDeletes   int32
+	}{
+		{
+			name: "503_then_204",
+			onDelete: func(attempt int32, w http.ResponseWriter, _ *http.Request) {
+				if attempt == 1 {
+					writeBacklogDockerJSON(w, http.StatusServiceUnavailable, map[string]string{"Message": "daemon busy"})
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+			},
+			wantDeletes: 2,
+		},
+		{
+			name: "409_removal_in_progress_then_204",
+			onDelete: func(attempt int32, w http.ResponseWriter, _ *http.Request) {
+				if attempt == 1 {
+					writeBacklogDockerJSON(w, http.StatusConflict, map[string]string{"Message": "removal of container " + id + " is already in progress"})
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+			},
+			wantDeletes: 2,
+		},
+		{
+			name:          "transient_timeout_then_204",
+			clientTimeout: 50 * time.Millisecond,
+			onDelete: func(attempt int32, w http.ResponseWriter, r *http.Request) {
+				if attempt == 1 {
+					select {
+					case <-r.Context().Done():
+					case <-time.After(250 * time.Millisecond):
+					}
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+			},
+			wantDeletes: 2,
+		},
+		{
+			name: "transient_disconnect_then_204",
+			onDelete: func(attempt int32, w http.ResponseWriter, _ *http.Request) {
+				if attempt == 1 {
+					if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+						_ = conn.Close()
+					}
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+			},
+			wantDeletes: 2,
+		},
+		{
+			name: "retry_hits_404_idempotent_success",
+			onDelete: func(attempt int32, w http.ResponseWriter, _ *http.Request) {
+				if attempt == 1 {
+					writeBacklogDockerJSON(w, http.StatusConflict, map[string]string{"Message": "removal of container " + id + " is already in progress"})
+					return
+				}
+				writeBacklogDockerJSON(w, http.StatusNotFound, map[string]string{"Message": "No such container: " + id})
+			},
+			wantDeletes: 2,
+		},
+		{
+			name: "two_transient_errors_then_third_attempt_204",
+			onDelete: func(attempt int32, w http.ResponseWriter, _ *http.Request) {
+				switch attempt {
+				case 1:
+					writeBacklogDockerJSON(w, http.StatusConflict, map[string]string{"Message": "removal already in progress"})
+				case 2:
+					writeBacklogDockerJSON(w, http.StatusInternalServerError, map[string]string{"Message": "overlayfs device or resource busy"})
+				default:
+					w.WriteHeader(http.StatusNoContent)
+				}
+			},
+			wantDeletes: 3,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var inspects, deletes atomic.Int32
+			useBacklogTestDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+				path := strings.TrimPrefix(r.URL.Path, backlogDockerAPI)
+				switch r.Method + " " + path {
+				case "GET /containers/" + id + "/json":
+					inspects.Add(1)
+					writeBacklogDockerJSON(w, http.StatusOK, map[string]any{
+						"Id": id, "Image": imageID, "Config": map[string]any{"Labels": labels},
+					})
+				case "DELETE /containers/" + id:
+					if r.URL.Query().Get("force") != "1" {
+						t.Errorf("expected force=1 on cleanup delete, got %s", r.URL.RawQuery)
+					}
+					tc.onDelete(deletes.Add(1), w, r)
+				default:
+					t.Errorf("unexpected cleanup request: %s %s", r.Method, path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			})
+			engine, err := backlogDockerEngineFor()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.clientTimeout > 0 {
+				engine.client.Timeout = tc.clientTimeout
+			}
+			t.Cleanup(engine.client.CloseIdleConnections)
+
+			if err := removeBacklogTestSandbox(t.Context(), engine, "i3-backlog-test-attempt-retry", id, imageID, labels); err != nil {
+				t.Fatalf("removeBacklogTestSandbox() error = %v, want nil", err)
+			}
+			if inspects.Load() != 1 || deletes.Load() != tc.wantDeletes {
+				t.Fatalf("inspects=%d deletes=%d, want 1 and %d", inspects.Load(), deletes.Load(), tc.wantDeletes)
+			}
+		})
+	}
+}
+
+func TestBacklogTestSandboxCleanupFailsClosedOnDeleteError(t *testing.T) {
+	withShortBacklogDeleteBackoffs(t)
+	imageID := "sha256:" + strings.Repeat("a", 64)
+	id := strings.Repeat("b", 64)
+	labels := map[string]string{backlogTestOwnerLabel: "attempt-fail", backlogTestRunLabel: "run-hash-fail"}
+
+	for _, tc := range []struct {
+		name          string
+		clientTimeout time.Duration
+		onDelete      func(w http.ResponseWriter, r *http.Request)
+		wantDeletes   int32
+	}{
+		{
+			name: "exhausts_retries_on_503",
+			onDelete: func(w http.ResponseWriter, _ *http.Request) {
+				writeBacklogDockerJSON(w, http.StatusServiceUnavailable, map[string]string{"Message": "daemon overloaded"})
+			},
+			wantDeletes: backlogTestDeleteAttempts,
+		},
+		{
+			name: "exhausts_retries_on_409",
+			onDelete: func(w http.ResponseWriter, _ *http.Request) {
+				writeBacklogDockerJSON(w, http.StatusConflict, map[string]string{"Message": "removal already in progress"})
+			},
+			wantDeletes: backlogTestDeleteAttempts,
+		},
+		{
+			name:          "exhausts_retries_on_timeout",
+			clientTimeout: 40 * time.Millisecond,
+			onDelete: func(_ http.ResponseWriter, r *http.Request) {
+				select {
+				case <-r.Context().Done():
+				case <-time.After(200 * time.Millisecond):
+				}
+			},
+			wantDeletes: backlogTestDeleteAttempts,
+		},
+		{
+			name: "no_retry_on_400",
+			onDelete: func(w http.ResponseWriter, _ *http.Request) {
+				writeBacklogDockerJSON(w, http.StatusBadRequest, map[string]string{"Message": "bad parameter"})
+			},
+			wantDeletes: 1,
+		},
+		{
+			name: "no_retry_on_401",
+			onDelete: func(w http.ResponseWriter, _ *http.Request) {
+				writeBacklogDockerJSON(w, http.StatusUnauthorized, map[string]string{"Message": "unauthorized"})
+			},
+			wantDeletes: 1,
+		},
+		{
+			name: "no_retry_on_403",
+			onDelete: func(w http.ResponseWriter, _ *http.Request) {
+				writeBacklogDockerJSON(w, http.StatusForbidden, map[string]string{"Message": "forbidden"})
+			},
+			wantDeletes: 1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var deletes atomic.Int32
+			useBacklogTestDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+				path := strings.TrimPrefix(r.URL.Path, backlogDockerAPI)
+				switch r.Method + " " + path {
+				case "GET /containers/" + id + "/json":
+					writeBacklogDockerJSON(w, http.StatusOK, map[string]any{
+						"Id": id, "Image": imageID, "Config": map[string]any{"Labels": labels},
+					})
+				case "DELETE /containers/" + id:
+					deletes.Add(1)
+					tc.onDelete(w, r)
+				default:
+					t.Errorf("unexpected cleanup request: %s %s", r.Method, path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			})
+			engine, err := backlogDockerEngineFor()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.clientTimeout > 0 {
+				engine.client.Timeout = tc.clientTimeout
+			}
+			t.Cleanup(engine.client.CloseIdleConnections)
+
+			err = removeBacklogTestSandbox(t.Context(), engine, "i3-backlog-test-attempt-fail", id, imageID, labels)
+			if !errors.Is(err, errBacklogSandboxCleanup) {
+				t.Fatalf("removeBacklogTestSandbox() error = %v, want %v", err, errBacklogSandboxCleanup)
+			}
+			if deletes.Load() != tc.wantDeletes {
+				t.Fatalf("deletes = %d, want %d", deletes.Load(), tc.wantDeletes)
+			}
+		})
+	}
+}
+
+func TestBacklogTestSandboxCleanupRespectsContextCancelDuringBackoff(t *testing.T) {
+	imageID := "sha256:" + strings.Repeat("a", 64)
+	id := strings.Repeat("b", 64)
+	labels := map[string]string{backlogTestOwnerLabel: "attempt-cancel", backlogTestRunLabel: "run-hash-cancel"}
+
+	var deletes atomic.Int32
+	useBacklogTestDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, backlogDockerAPI)
+		switch r.Method + " " + path {
+		case "GET /containers/" + id + "/json":
+			writeBacklogDockerJSON(w, http.StatusOK, map[string]any{
+				"Id": id, "Image": imageID, "Config": map[string]any{"Labels": labels},
+			})
+		case "DELETE /containers/" + id:
+			deletes.Add(1)
+			writeBacklogDockerJSON(w, http.StatusServiceUnavailable, map[string]string{"Message": "daemon busy"})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	engine, err := backlogDockerEngineFor()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(engine.client.CloseIdleConnections)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	err = removeBacklogTestSandbox(ctx, engine, "i3-backlog-test-attempt-cancel", id, imageID, labels)
+	if !errors.Is(err, errBacklogSandboxCleanup) {
+		t.Fatalf("removeBacklogTestSandbox() error = %v, want %v", err, errBacklogSandboxCleanup)
+	}
+	if deletes.Load() != 1 {
+		t.Fatalf("deletes = %d, want 1 when context expires during backoff", deletes.Load())
+	}
+	if elapsed := time.Since(start); elapsed >= 180*time.Millisecond {
+		t.Fatalf("cleanup waited %v instead of stopping promptly on ctx cancellation", elapsed)
 	}
 }
