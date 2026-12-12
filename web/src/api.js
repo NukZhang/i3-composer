@@ -363,7 +363,7 @@ export const api = {
   joinWorkspace: (id) => request('/api/workspaces/join', { method: 'POST', body: JSON.stringify({ id }) }),
   agents: () => request('/api/agents'),
   agent: (id) => request('/api/agents/' + encodeURIComponent(id)),
-  // Agent 工厂（#IL2BY7 / #IL2BY8）：平台员工实时运行态与独立配置接口。
+  // Agent 工厂（#IL2BY7 / #IL2BY8 / #IL2CKE）：平台员工实时运行态、独立配置与工作记录查询接口。
   workerActivity: (signal) => request('/api/workers/activity', { signal, cache: 'no-store' }),
   workerConfigs: (signal) => request('/api/workers/config', { signal, cache: 'no-store' }),
   updateWorkerConfig: (agentId, body) =>
@@ -371,6 +371,16 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(body || {}),
     }),
+  workerHistory: (agentId, opts, signal) => {
+    const params = new URLSearchParams();
+    if (opts && opts.limit) params.set('limit', String(opts.limit));
+    if (opts && opts.status && opts.status !== 'all') params.set('status', opts.status);
+    const qs = params.toString();
+    return request('/api/workers/' + encodeURIComponent(agentId) + '/history' + (qs ? '?' + qs : ''), {
+      signal,
+      cache: 'no-store',
+    });
+  },
   // ISS-16 经验规则：读经验卡、提候选、人审后生效、回滚。
   // 写操作成功后由调用方重拉投影——经验卡不持有第二份真相。
   rules: (project) => request('/api/projects/' + encodeURIComponent(project) + '/rules'),

@@ -19,17 +19,21 @@ import {
   activeTasksOfWorker,
   clampWorkerConcurrency,
   effectiveWorkerModel,
+  formatDurationMs,
   formatElapsedDuration,
+  formatTokenCount,
   formatWorkerStage,
   formatWorkerStats,
   getPlatformWorkerMeta,
   isWorkerApiUnsupportedError,
   mergeWorkerActivity,
+  normalizeWorkerHistoryRecord,
   reviewStrictnessMeta,
   sortPlatformWorkers,
   workerStageTone,
   workerStatusMeta,
 } from '../workerFactory.js';
+import { formatLocalTime } from '../sessionClient.js';
 
 const STAGES = ['方案', '原型', '构建', '验证'];
 
@@ -40,6 +44,16 @@ const activityRefreshing = ref(false);
 const nowMs = ref(Date.now());
 const configTargetId = ref('');
 const expandedPromptIds = ref({});
+const expandedHistoryIds = ref({});
+const historyByAgent = ref({});
+const expandedHistoryDetailKeys = ref({});
+
+const HISTORY_STATUS_FILTERS = [
+  { key: 'all', label: '全部' },
+  { key: 'success', label: '成功' },
+  { key: 'failed', label: '失败' },
+];
+const HISTORY_DEFAULT_LIMIT = 30;
 
 const ACTIVE_POLL_INTERVAL_MS = 2500;
 const IDLE_POLL_INTERVAL_MS = 5000;
@@ -49,6 +63,8 @@ let activityAbort = null;
 let activityReqSeq = 0;
 let activityPollTimer = null;
 let clockTimer = null;
+const historyAborts = new Map();
+const historyReqSeqs = new Map();
 
 const products = computed(() => S.agents.filter((a) => a.product));
 const rawWorkers = computed(() => S.agents.filter((a) => !a.product));
@@ -134,6 +150,160 @@ function toggleWorkerPrompt(id) {
     ...expandedPromptIds.value,
     [id]: !expandedPromptIds.value[id],
   };
+}
+
+function isHistoryExpanded(id) {
+  return Boolean(id && expandedHistoryIds.value[id]);
+}
+
+function workerHistoryState(id) {
+  const cur = id ? historyByAgent.value[id] : null;
+  return {
+    loading: false,
+    unsupported: false,
+    error: '',
+    statusFilter: 'all',
+    total: 0,
+    items: [],
+    stats: null,
+    ...(cur || {}),
+  };
+}
+
+function setWorkerHistoryState(id, patch) {
+  if (!id) return;
+  historyByAgent.value = {
+    ...historyByAgent.value,
+    [id]: {
+      ...workerHistoryState(id),
+      ...patch,
+    },
+  };
+}
+
+function abortWorkerHistory(id) {
+  const ctrl = historyAborts.get(id);
+  if (ctrl) {
+    ctrl.abort();
+    historyAborts.delete(id);
+  }
+}
+
+async function loadWorkerHistory(id, { silent = false, status } = {}) {
+  if (!id) return;
+  const prev = workerHistoryState(id);
+  const statusFilter = status !== undefined ? status : (prev.statusFilter || 'all');
+  abortWorkerHistory(id);
+  const seq = (historyReqSeqs.get(id) || 0) + 1;
+  historyReqSeqs.set(id, seq);
+  const ctrl = new AbortController();
+  historyAborts.set(id, ctrl);
+
+  setWorkerHistoryState(id, {
+    statusFilter,
+    loading: silent ? prev.loading : true,
+    error: silent ? prev.error : '',
+  });
+
+  try {
+    const out = await api.workerHistory(
+      id,
+      { limit: HISTORY_DEFAULT_LIMIT, status: statusFilter },
+      ctrl.signal,
+    );
+    if (historyReqSeqs.get(id) !== seq || ctrl.signal.aborted) return;
+    const rawItems = Array.isArray(out?.items) ? out.items : [];
+    const items = rawItems.map(normalizeWorkerHistoryRecord);
+    const reportedTotal = Number(out?.total);
+    const total = Number.isFinite(reportedTotal) && reportedTotal >= 0
+      ? Math.round(reportedTotal)
+      : items.length;
+    setWorkerHistoryState(id, {
+      loading: false,
+      unsupported: false,
+      error: '',
+      statusFilter,
+      total,
+      items,
+      stats: out?.stats || null,
+    });
+  } catch (e) {
+    if (historyReqSeqs.get(id) !== seq || ctrl.signal.aborted) return;
+    if (isWorkerApiUnsupportedError(e)) {
+      setWorkerHistoryState(id, {
+        loading: false,
+        unsupported: true,
+        error: '',
+        statusFilter,
+        total: 0,
+        items: [],
+        stats: null,
+      });
+    } else {
+      setWorkerHistoryState(id, {
+        loading: false,
+        unsupported: false,
+        error: e?.message || '工作记录读取失败',
+        statusFilter,
+      });
+    }
+  } finally {
+    if (historyReqSeqs.get(id) === seq) {
+      historyAborts.delete(id);
+    }
+  }
+}
+
+function toggleWorkerHistory(id) {
+  if (!id) return;
+  const next = !expandedHistoryIds.value[id];
+  expandedHistoryIds.value = {
+    ...expandedHistoryIds.value,
+    [id]: next,
+  };
+  if (next) {
+    loadWorkerHistory(id);
+  } else {
+    abortWorkerHistory(id);
+  }
+}
+
+function setHistoryStatusFilter(id, nextStatus) {
+  if (!id) return;
+  loadWorkerHistory(id, { status: nextStatus });
+}
+
+function refreshOpenWorkerHistories() {
+  for (const [id, open] of Object.entries(expandedHistoryIds.value)) {
+    if (!open) continue;
+    if (workerHistoryState(id).unsupported) continue;
+    loadWorkerHistory(id, { silent: true });
+  }
+}
+
+function historyRecordKey(agentId, rec, idx) {
+  return `${agentId}:${rec.runId || `${rec.storyId || 'run'}-${rec.stage || ''}-${idx}`}`;
+}
+
+function isHistoryDetailExpanded(key) {
+  return Boolean(key && expandedHistoryDetailKeys.value[key]);
+}
+
+function toggleHistoryDetail(key) {
+  if (!key) return;
+  expandedHistoryDetailKeys.value = {
+    ...expandedHistoryDetailKeys.value,
+    [key]: !expandedHistoryDetailKeys.value[key],
+  };
+}
+
+function formatHistoryRecordMeta(rec) {
+  const parts = [];
+  if (rec.durationMs > 0) parts.push(formatDurationMs(rec.durationMs));
+  if (rec.tokens > 0) parts.push(`${formatTokenCount(rec.tokens)} tok`);
+  const ts = rec.finishedAt || rec.startedAt;
+  if (ts) parts.push(formatLocalTime(ts));
+  return parts.length ? parts.join(' · ') : '—';
 }
 
 function canDispatchManual(a) {
@@ -278,6 +448,7 @@ async function run() {
     submitting.value = false;
     await refresh();
     await loadWorkerActivity();
+    refreshOpenWorkerHistories();
   }
 }
 
@@ -448,6 +619,7 @@ async function rollbackRule(rule) {
 // 订阅 SSE 直通计数器（worker.activity / worker.config.updated），毫秒级刷新运行态。
 watch(() => S.workerActivityTick, () => {
   if (activitySupported.value) loadWorkerActivity();
+  refreshOpenWorkerHistories();
 });
 
 // 订阅全页投影刷新与活跃任务态，保持实时同步。
@@ -477,6 +649,10 @@ onBeforeUnmount(() => {
     activityAbort.abort();
     activityAbort = null;
   }
+  for (const ctrl of historyAborts.values()) {
+    ctrl.abort();
+  }
+  historyAborts.clear();
 });
 </script>
 
@@ -652,6 +828,17 @@ onBeforeUnmount(() => {
             </button>
             <button
               type="button"
+              class="btn small ghost wf-history-toggle"
+              :class="{ on: isHistoryExpanded(a.id) }"
+              :aria-expanded="isHistoryExpanded(a.id)"
+              :data-testid="'worker-history-toggle-' + a.id"
+              @click="toggleWorkerHistory(a.id)"
+            >
+              <span v-html="icon('clock', 12)" />
+              {{ isHistoryExpanded(a.id) ? '收起记录' : '工作记录' }}
+            </button>
+            <button
+              type="button"
               class="btn small"
               :data-testid="'worker-config-btn-' + a.id"
               @click="openConfigModal(a)"
@@ -737,6 +924,134 @@ onBeforeUnmount(() => {
             <pre v-if="hasExtraPrompt(a)" class="wf-prompt-pre wf-prompt-pre-extra">{{ extraWorkerPrompt(a) }}</pre>
             <div v-else class="small muted wf-prompt-empty">
               未设置补充系统提示词，点击「编辑配置」可为该员工追加专属约束与上下文指令。
+            </div>
+          </div>
+        </div>
+
+        <!-- 卡片内员工工作记录直查面板（#IL2CKE） -->
+        <div
+          v-if="isHistoryExpanded(a.id)"
+          class="wf-history-panel"
+          :data-testid="'worker-history-panel-' + a.id"
+        >
+          <div class="wf-history-toolbar">
+            <div class="wf-history-filters" role="group" aria-label="工作记录状态筛选">
+              <button
+                v-for="opt in HISTORY_STATUS_FILTERS"
+                :key="opt.key"
+                type="button"
+                class="wf-history-filter-pill"
+                :class="{ active: workerHistoryState(a.id).statusFilter === opt.key }"
+                :data-testid="'worker-history-filter-' + a.id + '-' + opt.key"
+                :disabled="workerHistoryState(a.id).loading"
+                @click="setHistoryStatusFilter(a.id, opt.key)"
+              >
+                {{ opt.label }}
+              </button>
+            </div>
+            <span class="small muted wf-history-count" :data-testid="'worker-history-total-' + a.id">
+              总计 {{ workerHistoryState(a.id).total }} 条
+            </span>
+            <span class="spacer" />
+            <button
+              type="button"
+              class="btn tiny ghost"
+              :data-testid="'worker-history-refresh-' + a.id"
+              :disabled="workerHistoryState(a.id).loading"
+              @click="loadWorkerHistory(a.id)"
+            >
+              <span v-html="icon('refresh', 11)" />
+              {{ workerHistoryState(a.id).loading ? '刷新中…' : '刷新' }}
+            </button>
+          </div>
+
+          <div
+            v-if="workerHistoryState(a.id).unsupported"
+            class="small muted wf-history-empty"
+            :data-testid="'worker-history-unsupported-' + a.id"
+          >
+            当前服务暂不支持工作记录查询
+          </div>
+          <div
+            v-else-if="workerHistoryState(a.id).loading && !workerHistoryState(a.id).items.length"
+            class="small muted wf-history-empty"
+            :data-testid="'worker-history-loading-' + a.id"
+          >
+            正在加载工作记录…
+          </div>
+          <div
+            v-else-if="workerHistoryState(a.id).error"
+            class="wf-history-error small"
+            role="alert"
+            :data-testid="'worker-history-error-' + a.id"
+          >
+            <span>{{ workerHistoryState(a.id).error }}</span>
+            <button type="button" class="btn tiny" @click="loadWorkerHistory(a.id)">重试</button>
+          </div>
+          <div
+            v-else-if="!workerHistoryState(a.id).items.length"
+            class="small muted wf-history-empty"
+            :data-testid="'worker-history-empty-' + a.id"
+          >
+            {{ workerHistoryState(a.id).statusFilter === 'all' ? '该员工暂无历史工作记录' : '该员工暂无符合筛选条件的历史工作记录' }}
+          </div>
+          <div v-else class="wf-history-list" :data-testid="'worker-history-list-' + a.id">
+            <div
+              v-for="(rec, idx) in workerHistoryState(a.id).items"
+              :key="historyRecordKey(a.id, rec, idx)"
+              class="wf-history-row"
+              :class="{ failed: !rec.success }"
+              :data-testid="'worker-history-row-' + a.id"
+            >
+              <div class="wf-history-row-main">
+                <span
+                  class="tag wf-history-status"
+                  :class="rec.success ? 't-ok' : 't-err'"
+                >{{ rec.success ? '成功' : '失败' }}</span>
+
+                <button
+                  v-if="canJumpToTaskItem(rec)"
+                  type="button"
+                  class="mono wf-history-story-btn"
+                  :data-testid="'worker-history-story-' + a.id + '-' + rec.storyId"
+                  :title="`跳转到 ${rec.storyId} 工作项详情`"
+                  @click="openTaskItem(rec)"
+                >
+                  {{ rec.storyId }} <span aria-hidden="true">→</span>
+                </button>
+                <span v-else-if="rec.storyId" class="mono wf-history-story-text">{{ rec.storyId }}</span>
+
+                <span
+                  v-if="rec.unitName || rec.unit"
+                  class="tag t-gray wf-history-unit"
+                  :title="rec.unitName || unitDisplayName(rec.unit)"
+                >{{ rec.unitName || unitDisplayName(rec.unit) }}</span>
+
+                <span
+                  class="tag wf-history-stage"
+                  :class="workerStageTone(rec.stage)"
+                >{{ formatWorkerStage(rec.stage) }}</span>
+
+                <span
+                  v-if="rec.model"
+                  class="mono wf-history-model"
+                  :title="rec.model"
+                >{{ rec.model }}</span>
+
+                <span class="spacer" />
+
+                <span class="mono small muted wf-history-meta">{{ formatHistoryRecordMeta(rec) }}</span>
+              </div>
+
+              <div
+                v-if="rec.detail"
+                class="small muted wf-history-detail"
+                :class="{ expanded: isHistoryDetailExpanded(historyRecordKey(a.id, rec, idx)) }"
+                :title="rec.detail"
+                @click="toggleHistoryDetail(historyRecordKey(a.id, rec, idx))"
+              >
+                {{ rec.detail }}
+              </div>
             </div>
           </div>
         </div>
@@ -1141,6 +1456,197 @@ onBeforeUnmount(() => {
   border: 1px dashed var(--line-g);
   background: var(--bg-inset);
   line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.tag.t-purple {
+  background: var(--bg-purple-soft);
+  color: var(--purple);
+  border-color: var(--line-purple);
+}
+.wf-history-toggle.on {
+  border-color: var(--line-accent);
+  background: var(--bg-accent-soft);
+  color: var(--accent-tx2);
+}
+.wf-history-panel {
+  border-top: 1px dashed var(--line-g);
+  padding-top: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+.wf-history-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+}
+.wf-history-filters {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--bg-inset);
+  border: 1px solid var(--line-f);
+  flex: 0 0 auto;
+}
+.wf-history-filter-pill {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--tx-6);
+  font-size: 11px;
+  line-height: 1.3;
+  padding: 2px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background .14s ease, color .14s ease, border-color .14s ease;
+}
+.wf-history-filter-pill:hover:not(:disabled) {
+  color: var(--tx-2);
+  background: var(--bg-hover);
+}
+.wf-history-filter-pill.active {
+  background: var(--bg-accent-soft2);
+  color: var(--accent-tx2);
+  border-color: var(--line-accent);
+  font-weight: 600;
+}
+.wf-history-count {
+  font-size: 11px;
+  white-space: nowrap;
+}
+.wf-history-empty {
+  padding: 9px 11px;
+  border-radius: 7px;
+  border: 1px dashed var(--line-g);
+  background: var(--bg-inset);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.wf-history-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line-err);
+  background: var(--bg-err-soft);
+  color: var(--err-2);
+}
+.wf-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  max-height: 320px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.wf-history-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line-f);
+  background: var(--bg-card);
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+.wf-history-row.failed {
+  border-color: var(--line-err);
+  background: var(--bg-err-soft);
+}
+.wf-history-row-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 7px;
+  min-width: 0;
+  max-width: 100%;
+}
+.wf-history-status {
+  font-size: 9.5px;
+  flex: 0 0 auto;
+}
+.wf-history-story-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--line-accent);
+  background: var(--bg-accent-soft);
+  color: var(--accent-tx2);
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: 0 0 auto;
+  transition: background .14s ease, border-color .14s ease;
+}
+.wf-history-story-btn:hover {
+  background: var(--bg-accent-soft2);
+  border-color: var(--accent);
+}
+.wf-history-story-text {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--tx-1);
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+.wf-history-unit {
+  font-size: 9.5px;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wf-history-stage {
+  font-size: 9.5px;
+  flex: 0 0 auto;
+}
+.wf-history-model {
+  font-size: 10.5px;
+  color: var(--tx-3);
+  background: var(--bg-inset);
+  border: 1px solid var(--line-f);
+  border-radius: 4px;
+  padding: 0 5px;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.wf-history-meta {
+  font-size: 10.5px;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+.wf-history-detail {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--tx-6);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  max-width: 100%;
+  cursor: pointer;
+}
+.wf-history-detail.expanded {
+  white-space: normal;
+  overflow: visible;
   overflow-wrap: anywhere;
 }
 </style>

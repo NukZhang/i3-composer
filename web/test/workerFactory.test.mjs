@@ -22,6 +22,7 @@ import {
   clampWorkerConcurrency,
   createWorkerConfigForm,
   effectiveWorkerModel,
+  formatDurationMs,
   formatElapsedDuration,
   formatTokenCount,
   formatWorkerStage,
@@ -32,6 +33,8 @@ import {
   mergeWorkerActivity,
   normalizeReviewStrictness,
   normalizeWorkerConfigPayload,
+  normalizeWorkerHistoryRecord,
+  resolveStageWorkerAttribution,
   reviewStrictnessMeta,
   sortPlatformWorkers,
   workerStageTone,
@@ -379,4 +382,202 @@ test('API 契约、SSE 直通刷新、提示词预览防溢出与 WorkerConfigMo
     configModal,
     /\.wc-check-body\s*\{[^}]*flex:\s*1;[^}]*min-width:\s*0;[^}]*white-space:\s*normal;[^}]*word-break:\s*break-word;/s,
   );
+});
+
+test('formatDurationMs：毫秒、秒、分秒、时分与空值/零值格式化（#IL2CKE）', () => {
+  assert.equal(formatDurationMs(36800), '36.8s');
+  assert.equal(formatDurationMs(850), '850ms');
+  assert.equal(formatDurationMs(125000), '2m 5s');
+  assert.equal(formatDurationMs(60000), '1m');
+  assert.equal(formatDurationMs(3660000), '1h 1m');
+  assert.equal(formatDurationMs(3600000), '1h');
+  assert.equal(formatDurationMs(0), '—');
+  assert.equal(formatDurationMs(-50), '—');
+  assert.equal(formatDurationMs(''), '—');
+  assert.equal(formatDurationMs(null), '—');
+  assert.equal(formatDurationMs(undefined), '—');
+  assert.equal(formatDurationMs(Number.NaN), '—');
+});
+
+test('normalizeWorkerHistoryRecord：规范化完整记录、字段别名与容错边界（#IL2CKE）', () => {
+  const canonical = normalizeWorkerHistoryRecord({
+    runId: ' run-101 ',
+    agentId: 'X-REVIEWER',
+    unit: 'pbc02',
+    unitName: '缴费核心',
+    storyId: 'US-30',
+    stage: 'ai_review',
+    detail: '  架构分层与事务边界核查通过  ',
+    model: 'glm-5-4-261123',
+    success: true,
+    tokens: 113167,
+    durationMs: 36300,
+    startedAt: '2026-12-12T11:56:20Z',
+    finishedAt: '2026-12-12T11:57:00Z',
+    source: 'ledger',
+  });
+  assert.deepEqual(canonical, {
+    runId: 'run-101',
+    agentId: 'x-reviewer',
+    unit: 'pbc02',
+    unitName: '缴费核心',
+    storyId: 'US-30',
+    stage: 'ai_review',
+    detail: '架构分层与事务边界核查通过',
+    model: 'glm-5-4-261123',
+    success: true,
+    tokens: 113167,
+    durationMs: 36300,
+    startedAt: '2026-12-12T11:56:20Z',
+    finishedAt: '2026-12-12T11:57:00Z',
+    source: 'ledger',
+  });
+
+  // 别名字段与失败状态推断
+  const failedAlias = normalizeWorkerHistoryRecord({
+    taskId: 'wt-99',
+    workerId: 'X-FE',
+    pbc: 'fee',
+    itemId: 'US-12',
+    action: 'ai_rework_patched',
+    status: 'failed',
+    error: 'go test 编译失败',
+    ms: 14200,
+    tokens: -10,
+    at: '2026-12-12T11:59:00Z',
+  });
+  assert.equal(failedAlias.runId, 'wt-99');
+  assert.equal(failedAlias.agentId, 'x-fe');
+  assert.equal(failedAlias.unit, 'fee');
+  assert.equal(failedAlias.storyId, 'US-12');
+  assert.equal(failedAlias.stage, 'ai_rework_patched');
+  assert.equal(failedAlias.detail, 'go test 编译失败');
+  assert.equal(failedAlias.success, false);
+  assert.equal(failedAlias.durationMs, 14200);
+  assert.equal(failedAlias.tokens, 0);
+  assert.equal(failedAlias.finishedAt, '2026-12-12T11:59:00Z');
+
+  // 空值容错不抛错
+  const emptyRec = normalizeWorkerHistoryRecord(null);
+  assert.equal(emptyRec.runId, '');
+  assert.equal(emptyRec.success, true);
+  assert.equal(emptyRec.tokens, 0);
+  assert.equal(emptyRec.durationMs, 0);
+});
+
+test('resolveStageWorkerAttribution：全 6 名员工映射、workerId 优先级与模型降级语义（#IL2CKE）', () => {
+  const matrix = [
+    ['specify', 'x-ba', 'X-业务分析工程师', 'X-业务分析'],
+    ['ai_specify', 'x-ba', 'X-业务分析工程师', 'X-业务分析'],
+    ['clarify', 'x-ba', 'X-业务分析工程师', 'X-业务分析'],
+    ['clarify_auto_resolved', 'x-ba', 'X-业务分析工程师', 'X-业务分析'],
+    ['proto', 'x-ui', 'X-原型工程师', 'X-原型'],
+    ['prototype', 'x-ui', 'X-原型工程师', 'X-原型'],
+    ['plan', 'x-fe', 'X-全栈工程师', 'X-全栈'],
+    ['ai_plan', 'x-fe', 'X-全栈工程师', 'X-全栈'],
+    ['artifacts', 'x-fe', 'X-全栈工程师', 'X-全栈'],
+    ['converge', 'x-fe', 'X-全栈工程师', 'X-全栈'],
+    ['commit', 'x-fe', 'X-全栈工程师', 'X-全栈'],
+    ['rework', 'x-fe', 'X-全栈工程师', 'X-全栈'],
+    ['ai_rework_patched', 'x-fe', 'X-全栈工程师', 'X-全栈'],
+    ['review', 'x-reviewer', 'X-代码评审官', 'X-评审官'],
+    ['ai_review', 'x-reviewer', 'X-代码评审官', 'X-评审官'],
+    ['test', 'x-qa', 'X-测试工程师', 'X-测试'],
+    ['verify', 'x-qa', 'X-测试工程师', 'X-测试'],
+    ['qa', 'x-qa', 'X-测试工程师', 'X-测试'],
+    ['build', 'x-ops', 'X-运维工程师', 'X-运维'],
+    ['merge', 'x-ops', 'X-运维工程师', 'X-运维'],
+    ['deploy', 'x-ops', 'X-运维工程师', 'X-运维'],
+    ['ops', 'x-ops', 'X-运维工程师', 'X-运维'],
+  ];
+  for (const [stageKey, agentId, name, shortName] of matrix) {
+    const res = resolveStageWorkerAttribution(stageKey, { model: 'kimi-k3-1-pro-261024' });
+    assert.deepEqual(res, {
+      agentId,
+      name,
+      shortName,
+      model: 'kimi-k3-1-pro-261024',
+      label: `${name} (${agentId}) · kimi-k3-1-pro-261024`,
+    }, `stageKey=${stageKey}`);
+  }
+
+  // 自定义 workerId 在 6 名白名单内时优先级高于 stageKey 默认映射
+  const overridden = resolveStageWorkerAttribution('plan', {
+    workerId: 'X-QA',
+    model: 'glm-5-4-261123',
+    configuredModel: 'fallback-model',
+  });
+  assert.equal(overridden.agentId, 'x-qa');
+  assert.equal(overridden.name, 'X-测试工程师');
+  assert.equal(overridden.model, 'glm-5-4-261123');
+
+  // 非白名单 workerId 自动回退到阶段映射；空 model 回退到 configuredModel
+  const configuredFallback = resolveStageWorkerAttribution('ai_review', {
+    workerId: 'external-bot',
+    model: '',
+    configuredModel: 'deepseek-v4-pro',
+  });
+  assert.equal(configuredFallback.agentId, 'x-reviewer');
+  assert.equal(configuredFallback.model, 'deepseek-v4-pro');
+  assert.equal(configuredFallback.label, 'X-代码评审官 (x-reviewer) · deepseek-v4-pro');
+
+  // 历史基线无模型时降级仅标注平台员工，不伪造模型名
+  const noModel = resolveStageWorkerAttribution('specify', { model: '', configuredModel: '' });
+  assert.deepEqual(noModel, {
+    agentId: 'x-ba',
+    name: 'X-业务分析工程师',
+    shortName: 'X-业务分析',
+    model: '',
+    label: 'X-业务分析工程师 (x-ba)',
+  });
+
+  // 人工门禁/未知阶段无白名单 workerId 时返回 null
+  assert.equal(resolveStageWorkerAttribution('tag'), null);
+  assert.equal(resolveStageWorkerAttribution('unknown_stage'), null);
+});
+
+test('工作记录 API / WorkersView 直查面板 / ItemView 全阶段员工与模型标注不变量（#IL2CKE）', () => {
+  const apiJs = readSrc('api.js');
+  const workersVue = readSrc('views/WorkersView.vue');
+  const itemVue = readSrc('views/ItemView.vue');
+
+  // 1. api.js 契约：GET /api/workers/{id}/history 支持 limit / status / signal / no-store
+  assert.match(
+    apiJs,
+    /workerHistory\s*:\s*\(agentId,\s*opts,\s*signal\)\s*=>[\s\S]*\/api\/workers\/'\s*\+\s*encodeURIComponent\(agentId\)\s*\+\s*'\/history'/,
+  );
+
+  // 2. WorkersView.vue：工作记录按钮顺序（查看提示词 | 工作记录 | 配置 | 派发任务）、面板锚点、降级提示、Story 跳转与防溢出
+  const promptToggleIdx = workersVue.indexOf("data-testid=\"'worker-prompt-toggle-' + a.id\"");
+  const historyToggleIdx = workersVue.indexOf("data-testid=\"'worker-history-toggle-' + a.id\"");
+  const configBtnIdx = workersVue.indexOf("data-testid=\"'worker-config-btn-' + a.id\"");
+  assert.ok(promptToggleIdx > 0 && historyToggleIdx > promptToggleIdx && configBtnIdx > historyToggleIdx, '工作记录按钮须排在查看提示词与配置之间');
+  assert.match(workersVue, /data-testid="'worker-history-panel-' \+ a\.id"/);
+  assert.match(workersVue, /data-testid="'worker-history-filter-' \+ a\.id \+ '-' \+ opt\.key"/);
+  assert.match(workersVue, /当前服务暂不支持工作记录查询/);
+  assert.match(workersVue, /该员工暂无历史工作记录/);
+  assert.match(workersVue, /收起记录/);
+  assert.match(workersVue, /@click="openTaskItem\(rec\)"/);
+  assert.match(
+    workersVue,
+    /\.wf-history-panel\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow-x:\s*hidden;/s,
+  );
+  assert.match(
+    workersVue,
+    /\.wf-history-detail\s*\{[^}]*white-space:\s*nowrap;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/s,
+  );
+
+  // 3. ItemView.vue：全阶段平台员工 + 模型标注锚点与防 TDZ 顺序
+  assert.match(itemVue, /resolveStageWorkerAttribution/);
+  assert.match(itemVue, /data-testid="'step-tab-worker-' \+ st\.key"/);
+  assert.match(itemVue, /data-testid="step1-worker-attribution"/);
+  assert.match(itemVue, /data-testid="step2-worker-attribution"/);
+  assert.match(itemVue, /data-testid="step3-worker-attribution"/);
+  assert.match(itemVue, /data-testid="'step4-pipe-worker-' \+ st\.k"/);
+  assert.match(itemVue, /data-testid="step4-review-worker-attribution"/);
+
+  const attrDeclIdx = itemVue.indexOf('const step1WorkerAttribution = computed(');
+  const reworkWatchIdx = itemVue.indexOf('watch(reworkRunning,');
+  assert.ok(attrDeclIdx > 0 && reworkWatchIdx > attrDeclIdx, '员工归属 computed 必须在 immediate watch 之前声明以防 TDZ');
+  assert.doesNotMatch(itemVue, /background:\s*#(?:fff|ffffff|000|000000)\b/i);
 });

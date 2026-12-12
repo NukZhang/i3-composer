@@ -10,31 +10,37 @@ export const PLATFORM_WORKER_META = Object.freeze({
   'x-ba': Object.freeze({
     id: 'x-ba',
     name: 'X-业务分析工程师',
+    shortName: 'X-业务分析',
     duty: '需求规格与澄清 · Specify / Clarify / Backlog',
   }),
   'x-ui': Object.freeze({
     id: 'x-ui',
     name: 'X-原型工程师',
+    shortName: 'X-原型',
     duty: '页面与交互原型 · HTML 原型与样式规范',
   }),
   'x-fe': Object.freeze({
     id: 'x-fe',
     name: 'X-全栈工程师',
+    shortName: 'X-全栈',
     duty: '方案与编码实现 · Plan / 生成源码 / 自动修复 / 解冲突',
   }),
   'x-reviewer': Object.freeze({
     id: 'x-reviewer',
     name: 'X-代码评审官',
+    shortName: 'X-评审官',
     duty: '独立代码评审 · 架构合规与数据持久化红线把关',
   }),
   'x-qa': Object.freeze({
     id: 'x-qa',
     name: 'X-测试工程师',
+    shortName: 'X-测试',
     duty: '测试与验收验证 · BDD / 单测执行 / 验证页预审',
   }),
   'x-ops': Object.freeze({
     id: 'x-ops',
     name: 'X-运维工程师',
+    shortName: 'X-运维',
     duty: '构建合并与部署 · 产物构建 / Worktree PR 合入 / SIT 发布',
   }),
 });
@@ -136,16 +142,166 @@ export function sortPlatformWorkers(list) {
     .map((entry) => entry.item);
 }
 
+const WORKER_STAGE_ALIAS_LABELS = Object.freeze({
+  ai_specify: 'Specify 规格生成',
+  ai_plan: 'Plan 方案规划',
+  clarify_auto_resolved: '业务澄清',
+  clarify_check: '业务澄清',
+  proto: '原型设计',
+  prototype: '原型设计',
+  artifacts: '生成源码',
+  converge: '收敛过期',
+  commit: '原子提交',
+  rework: 'AI 自动修复',
+  ai_rework_patched: 'AI 自动修复',
+  review: 'AI 代码评审',
+  verify: '验收验证',
+  qa: '测试执行',
+  merge: 'Merge Queue 合入',
+  ops: '运维发布',
+});
+
+const WORKER_STAGE_ALIAS_TONES = Object.freeze({
+  ai_specify: 't-info',
+  ai_plan: 't-info',
+  clarify_auto_resolved: 't-info',
+  clarify_check: 't-info',
+  proto: 't-info',
+  prototype: 't-info',
+  artifacts: 't-accent',
+  converge: 't-accent',
+  commit: 't-accent',
+  rework: 't-warn',
+  ai_rework_patched: 't-warn',
+  review: 't-purple',
+  verify: 't-purple',
+  qa: 't-info',
+  merge: 't-accent',
+  ops: 't-ok',
+});
+
+// 阶段/动作 → 权威平台员工归属映射（#IL2CKE）。
+const STAGE_WORKER_MAP = Object.freeze({
+  specify: 'x-ba',
+  ai_specify: 'x-ba',
+  clarify: 'x-ba',
+  clarify_auto_resolved: 'x-ba',
+  clarify_check: 'x-ba',
+  proto: 'x-ui',
+  prototype: 'x-ui',
+  plan: 'x-fe',
+  ai_plan: 'x-fe',
+  artifacts: 'x-fe',
+  converge: 'x-fe',
+  commit: 'x-fe',
+  rework: 'x-fe',
+  ai_rework: 'x-fe',
+  ai_rework_patched: 'x-fe',
+  codegen: 'x-fe',
+  review: 'x-reviewer',
+  ai_review: 'x-reviewer',
+  test: 'x-qa',
+  verify: 'x-qa',
+  verify_ai: 'x-qa',
+  qa: 'x-qa',
+  build: 'x-ops',
+  merge: 'x-ops',
+  merge_queue: 'x-ops',
+  deploy: 'x-ops',
+  ops: 'x-ops',
+});
+
 export function formatWorkerStage(stage) {
   const raw = String(stage || '').trim();
   if (!raw) return '执行中';
   const key = raw.toLowerCase();
-  return WORKER_STAGE_LABELS[key] || raw;
+  return WORKER_STAGE_LABELS[key] || WORKER_STAGE_ALIAS_LABELS[key] || raw;
 }
 
 export function workerStageTone(stage) {
   const key = String(stage || '').trim().toLowerCase();
-  return WORKER_STAGE_TONES[key] || 't-info';
+  return WORKER_STAGE_TONES[key] || WORKER_STAGE_ALIAS_TONES[key] || 't-info';
+}
+
+// 将毫秒时长格式化为人类易读摘要（#IL2CKE）：36800 → 36.8s，850 → 850ms，125000 → 2m 5s，0/空 → —。
+export function formatDurationMs(ms) {
+  if (ms === null || ms === undefined || ms === '') return '—';
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n <= 0) return '—';
+  const rounded = Math.round(n);
+  if (rounded <= 0) return '—';
+  if (rounded < 1000) return `${rounded}ms`;
+  if (rounded < 60000) return `${(rounded / 1000).toFixed(1)}s`;
+  const totalSec = Math.round(rounded / 1000);
+  if (totalSec < 3600) {
+    const m = Math.floor(totalSec / 60);
+    const s = totalSec % 60;
+    return s > 0 ? `${m}m ${s}s` : `${m}m`;
+  }
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  return m > 0 ? `${h}h ${m}m` : `${h}h`;
+}
+
+// 容错规范化 GET /api/workers/{id}/history 单条工作记录（#IL2CKE）。
+export function normalizeWorkerHistoryRecord(rec) {
+  const r = rec && typeof rec === 'object' ? rec : {};
+  const str = (v) => String(v ?? '').trim();
+  const nonNegInt = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+  };
+  let success = true;
+  if (typeof r.success === 'boolean') {
+    success = r.success;
+  } else if (typeof r.status === 'string') {
+    const st = r.status.trim().toLowerCase();
+    if (['failed', 'fail', 'error', 'blocked', 'rejected'].includes(st)) {
+      success = false;
+    }
+  }
+  const startedAt = str(r.startedAt || r.at);
+  const finishedAt = str(r.finishedAt || r.at || r.startedAt);
+  return {
+    runId: str(r.runId || r.id || r.taskId),
+    agentId: str(r.agentId || r.workerId).toLowerCase(),
+    unit: str(r.unit || r.pbc || r.unitId),
+    unitName: str(r.unitName),
+    storyId: str(r.storyId || r.itemId),
+    stage: str(r.stage || r.action),
+    detail: str(r.detail || r.summary || r.error),
+    model: str(r.model),
+    success,
+    tokens: nonNegInt(r.tokens),
+    durationMs: nonNegInt(r.durationMs ?? r.ms ?? r.elapsedMs),
+    startedAt,
+    finishedAt,
+    source: str(r.source),
+  };
+}
+
+// 统一按阶段/动作返回权威平台员工与模型标注对象（#IL2CKE）。
+// 若 opts.workerId 属于 6 名平台员工白名单，优先采用；模型优先取实际执行记录中的 opts.model，缺失时退回 opts.configuredModel。
+export function resolveStageWorkerAttribution(stageKey, opts = {}) {
+  const options = opts && typeof opts === 'object' ? opts : {};
+  const explicitId = String(options.workerId || '').trim().toLowerCase();
+  const stageNorm = String(stageKey || '').trim().toLowerCase();
+  const resolvedId = PLATFORM_WORKER_META[explicitId]
+    ? explicitId
+    : (STAGE_WORKER_MAP[stageNorm] || '');
+  const meta = resolvedId ? PLATFORM_WORKER_META[resolvedId] : null;
+  if (!meta) return null;
+  const actualModel = String(options.model || '').trim();
+  const configuredModel = String(options.configuredModel || '').trim();
+  const model = actualModel || configuredModel;
+  const identity = `${meta.name} (${meta.id})`;
+  return {
+    agentId: meta.id,
+    name: meta.name,
+    shortName: meta.shortName,
+    model,
+    label: model ? `${identity} · ${model}` : identity,
+  };
 }
 
 export function formatTokenCount(tokens) {

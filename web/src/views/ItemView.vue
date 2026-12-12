@@ -28,6 +28,11 @@ import {
 import { icon } from '../icons.js';
 import { md2html } from '../md.js';
 import { formatLocalTime } from '../sessionClient.js';
+import {
+  effectiveWorkerModel,
+  formatDurationMs,
+  resolveStageWorkerAttribution,
+} from '../workerFactory.js';
 
 const inboxItem = computed(() => S.inbox.find((x) => x.pbc === S.pbcId && x.id === S.itemId) || null);
 const itemKey = computed(() => JSON.stringify([S.pbcId, S.itemId]));
@@ -115,6 +120,107 @@ const clarifyAnswers = computed(() => notes.value.filter((n) => ['clarify_answer
 const clarifyHistory = computed(() => notes.value.filter((n) =>
   ['clarify_answer', 'clarify_auto_resolved', 'clarify_check'].includes(n.action)
   || ((n.kind === 'ai' || n.kind === 'system') && n.action === 'ai_specify' && n.questions?.length)));
+const latestAIRework = computed(() => notes.value.findLast((n) => n.action === 'ai_rework_patched' && n.model) || null);
+
+// 全阶段平台员工与模型归属投影（#IL2CKE）：严格优先取实际执行记录中的模型，基线模板不伪造模型调用。
+const workerConfiguredModelMap = computed(() => {
+  const map = {};
+  const defaultModel = String(guidance.value?.modelName || '').trim();
+  for (const agent of S.agents || []) {
+    if (!agent || agent.product || !agent.id) continue;
+    const m = effectiveWorkerModel(agent.worker, defaultModel);
+    if (m) map[String(agent.id).trim().toLowerCase()] = m;
+  }
+  return map;
+});
+function configuredWorkerModel(agentId) {
+  const id = String(agentId || '').trim().toLowerCase();
+  return workerConfiguredModelMap.value[id] || String(guidance.value?.modelName || '').trim() || '';
+}
+const step1WorkerAttribution = computed(() => {
+  const note = latestAISpec.value;
+  return resolveStageWorkerAttribution('specify', {
+    workerId: note?.workerId || note?.agentId || '',
+    model: note?.model || '',
+    configuredModel: note ? '' : configuredWorkerModel('x-ba'),
+  });
+});
+const step2WorkerAttribution = computed(() => {
+  const clarifyWithModel = clarifyHistory.value.findLast((n) => n?.model) || null;
+  const model = clarifyWithModel?.model || latestAISpec.value?.model || '';
+  const isBaselineOnly = Boolean(latestAISpec.value && !latestAISpec.value.model && !clarifyWithModel);
+  return resolveStageWorkerAttribution('clarify', {
+    workerId: clarifyWithModel?.workerId || clarifyWithModel?.agentId || latestAISpec.value?.workerId || latestAISpec.value?.agentId || '',
+    model,
+    configuredModel: isBaselineOnly ? '' : configuredWorkerModel('x-ba'),
+  });
+});
+const step3WorkerAttribution = computed(() => {
+  const note = latestAIPlan.value;
+  return resolveStageWorkerAttribution('plan', {
+    workerId: note?.workerId || note?.agentId || '',
+    model: note?.model || '',
+    configuredModel: note ? '' : configuredWorkerModel('x-fe'),
+  });
+});
+const step4ReviewWorkerAttribution = computed(() => {
+  const note = latestAIReview.value;
+  return resolveStageWorkerAttribution('review', {
+    workerId: note?.workerId || note?.agentId || '',
+    model: note?.model || '',
+    configuredModel: note ? '' : configuredWorkerModel('x-reviewer'),
+  });
+});
+function stageTabWorkerMeta(stageKey) {
+  if (stageKey === 'specify') {
+    const a = step1WorkerAttribution.value;
+    return a ? { text: a.shortName, title: a.label } : null;
+  }
+  if (stageKey === 'clarify') {
+    const a = step2WorkerAttribution.value;
+    return a ? { text: a.shortName, title: a.label } : null;
+  }
+  if (stageKey === 'plan') {
+    const a = step3WorkerAttribution.value;
+    return a ? { text: a.shortName, title: a.label } : null;
+  }
+  if (stageKey === 'implement') {
+    const fe = resolveStageWorkerAttribution('artifacts', {
+      model: latestAIRework.value?.model || latestAIPlan.value?.model || '',
+      configuredModel: configuredWorkerModel('x-fe'),
+    });
+    const rev = step4ReviewWorkerAttribution.value;
+    if (!fe && !rev) return null;
+    const text = [fe?.shortName, rev?.shortName].filter(Boolean).join(' / ');
+    const title = [fe?.label, rev?.label].filter(Boolean).join(' · ');
+    return { text, title };
+  }
+  return null;
+}
+function stepPipeWorkerAttribution(st) {
+  const k = String(st?.k || '').trim().toLowerCase();
+  if (!k || k === 'tag' || st?.human) return null;
+  if (k === 'artifacts') {
+    const model = st?.model || latestAIRework.value?.model || latestAIPlan.value?.model || '';
+    return resolveStageWorkerAttribution('artifacts', {
+      workerId: st?.workerId || st?.agentId || '',
+      model,
+      configuredModel: configuredWorkerModel('x-fe'),
+    });
+  }
+  if (k === 'review') {
+    const model = st?.model || latestAIReview.value?.model || '';
+    return resolveStageWorkerAttribution('review', {
+      workerId: st?.workerId || st?.agentId || latestAIReview.value?.workerId || latestAIReview.value?.agentId || '',
+      model,
+      configuredModel: configuredWorkerModel('x-reviewer'),
+    });
+  }
+  return resolveStageWorkerAttribution(k, {
+    workerId: st?.workerId || st?.agentId || '',
+    model: st?.model || '',
+  });
+}
 const stageEvidence = computed(() => guidance.value?.stageEvidence || null);
 const waitingForTag = computed(() => isWaitingForTag(item.value, status.value));
 const canBacklog = computed(() => (S.acts || []).includes('backlog'));
@@ -1383,11 +1489,6 @@ function clarifyEntryBadge(n) {
   }
 }
 
-function formatMs(ms) {
-  if (!ms) return '';
-  return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`;
-}
-
 // 事实类型 → 人可以读懂的一句话。
 function factText(f) {
   return {
@@ -1707,6 +1808,12 @@ function openItemSuperAgent() {
               <span class="st-mark">{{ st.status === 'done' ? '✓' : st.status === 'waiting' ? '●' : st.status === 'running' ? '⋯' : st.status === 'blocked' ? '!' : st.status === 'skipped' ? '◎' : '○' }}</span>
             </span>
             <span class="st-name">{{ st.label }}</span>
+            <span
+              v-if="stageTabWorkerMeta(st.key)"
+              class="st-worker"
+              :data-testid="'step-tab-worker-' + st.key"
+              :title="stageTabWorkerMeta(st.key).title"
+            >{{ stageTabWorkerMeta(st.key).text }}</span>
             <span class="st-foot">
               <span class="st-sum" :title="st.summary">{{ st.summary }}</span>
               <span
@@ -1913,7 +2020,7 @@ function openItemSuperAgent() {
                   </div>
                 </div>
                 <span class="tag t-info rlc-badge" style="font-size: 10px">
-                  <span class="rlc-pulse-dot" aria-hidden="true" /> {{ guidance?.modelName || 'AI 模型' }}
+                  <span class="rlc-pulse-dot" aria-hidden="true" /> {{ step1WorkerAttribution?.shortName || 'X-业务分析' }} · {{ step1WorkerAttribution?.model || guidance?.modelName || 'AI 模型' }}
                 </span>
               </div>
             </div>
@@ -1922,13 +2029,18 @@ function openItemSuperAgent() {
               <div class="sp-head">
                 <h4>STEP 1 · spec.md（{{ latestAISpec.model ? 'AI 规格文档' : '基线规格文档' }}）</h4>
                 <span v-if="aiSpecLocked" class="tag t-gray" style="font-size: 10px" data-testid="spec-readonly-tag">已锁定 · 只读</span>
-                <span class="small muted">
-                  <template v-if="latestAISpec.model">
-                    {{ latestAISpec.model }} · {{ latestAISpec.tokens }} tok · {{ formatMs(latestAISpec.ms) }}<template v-if="latestAISpec.at"> · {{ latestAISpec.at }}</template>
-                  </template>
-                  <template v-else>
-                    确定性基线模板（未调用模型）<template v-if="latestAISpec.at"> · {{ latestAISpec.at }}</template>
-                  </template>
+                <span v-if="step1WorkerAttribution" class="worker-attr-bar" data-testid="step1-worker-attribution">
+                  <span class="tag t-info worker-attr-badge">
+                    {{ step1WorkerAttribution.name }} <span class="mono">({{ step1WorkerAttribution.agentId }})</span>
+                  </span>
+                  <span class="small muted worker-attr-meta">
+                    <template v-if="latestAISpec.model">
+                      <span class="mono worker-attr-model">{{ latestAISpec.model }}</span><template v-if="latestAISpec.tokens"> · {{ latestAISpec.tokens }} tok</template><template v-if="latestAISpec.ms"> · {{ formatDurationMs(latestAISpec.ms) }}</template><template v-if="latestAISpec.at"> · {{ latestAISpec.at }}</template>
+                    </template>
+                    <template v-else>
+                      确定性基线模板（未调用模型）<template v-if="latestAISpec.at"> · {{ latestAISpec.at }}</template>
+                    </template>
+                  </span>
                 </span>
                 <span class="spacer" />
                 <button type="button" class="btn small" @click="copyMarkdown(latestAISpec.text, 'spec.md')">复制 Markdown</button>
@@ -2041,6 +2153,11 @@ function openItemSuperAgent() {
               <div class="sp-head">
                 <h4>STEP 1 · spec.md（结构化规格）</h4>
                 <span v-if="aiSpecLocked" class="tag t-gray" style="font-size: 10px" data-testid="spec-readonly-tag">已锁定 · 只读</span>
+                <span v-if="step1WorkerAttribution" class="worker-attr-bar" data-testid="step1-worker-attribution">
+                  <span class="tag t-info worker-attr-badge">
+                    {{ step1WorkerAttribution.name }} <span class="mono">({{ step1WorkerAttribution.agentId }})</span>
+                  </span>
+                </span>
                 <span class="spacer" />
                 <button type="button" class="btn small" @click="copyMarkdown(specCurrent.docs.spec, 'spec.md')">复制 Markdown</button>
               </div>
@@ -2089,6 +2206,11 @@ function openItemSuperAgent() {
               <div class="sp-head">
                 <h4>{{ stageEvidence.specify.title }}</h4>
                 <span class="tag t-gray" style="font-size: 10px" data-testid="spec-readonly-tag">已锁定 · 只读</span>
+                <span v-if="step1WorkerAttribution" class="worker-attr-bar" data-testid="step1-worker-attribution">
+                  <span class="tag t-info worker-attr-badge">
+                    {{ step1WorkerAttribution.name }} <span class="mono">({{ step1WorkerAttribution.agentId }})</span>
+                  </span>
+                </span>
                 <span
                   v-for="ver in stageEvidence.specify.versions || []"
                   :key="ver"
@@ -2121,8 +2243,16 @@ function openItemSuperAgent() {
             </template>
 
             <div v-else class="sp-empty">
-              <div class="sp-empty-title">
-                {{ aiSpecLocked ? '交付前未生成独立 spec.md（规格已锁定 · 只读）' : '尚未生成工作项级 spec.md' }}
+              <div class="sp-head" style="margin-bottom: 6px">
+                <div class="sp-empty-title" style="margin-bottom: 0">
+                  {{ aiSpecLocked ? '交付前未生成独立 spec.md（规格已锁定 · 只读）' : '尚未生成工作项级 spec.md' }}
+                </div>
+                <span v-if="step1WorkerAttribution" class="worker-attr-bar" data-testid="step1-worker-attribution">
+                  <span class="tag t-info worker-attr-badge">
+                    {{ step1WorkerAttribution.name }} <span class="mono">({{ step1WorkerAttribution.agentId }})</span>
+                  </span>
+                  <span v-if="step1WorkerAttribution.model" class="mono worker-attr-model">{{ step1WorkerAttribution.model }}</span>
+                </span>
               </div>
               <div class="small muted">
                 <template v-if="aiSpecLocked">
@@ -2188,6 +2318,14 @@ function openItemSuperAgent() {
                 style="font-size: 10px"
               >{{ !aiSpecLocked && (pendingDecision?.kind === 'ai_clarify' || pendingDecision?.kind === 'clarification') ? '待你拍板' : (!aiSpecLocked && aiPlanStale ? '澄清已更新' : (aiSpecLocked && !clarifyHistory.length && stageEvidence?.clarify ? '历史准入放行' : '口径无阻塞')) }}</span>
               <span v-if="aiSpecLocked" class="tag t-gray" style="font-size: 10px" data-testid="clarify-readonly-tag">已锁定 · 只读</span>
+              <span v-if="step2WorkerAttribution" class="worker-attr-bar" data-testid="step2-worker-attribution">
+                <span class="tag t-info worker-attr-badge">
+                  {{ step2WorkerAttribution.name }} <span class="mono">({{ step2WorkerAttribution.agentId }})</span>
+                </span>
+                <span v-if="step2WorkerAttribution.model" class="small muted worker-attr-meta">
+                  <span class="mono worker-attr-model">{{ step2WorkerAttribution.model }}</span>
+                </span>
+              </span>
               <span class="spacer" />
               <button type="button" class="btn small" @click="assistOpen = true">
                 {{ aiSpecLocked ? '在协作抽屉查阅/讨论' : '对问题有疑问？协作抽屉追问 AI' }}
@@ -2454,7 +2592,7 @@ function openItemSuperAgent() {
                   </div>
                 </div>
                 <span class="tag t-info rlc-badge" style="font-size: 10px">
-                  <span class="rlc-pulse-dot" aria-hidden="true" /> {{ guidance?.modelName || 'AI 模型' }}
+                  <span class="rlc-pulse-dot" aria-hidden="true" /> {{ step3WorkerAttribution?.shortName || 'X-全栈' }} · {{ step3WorkerAttribution?.model || guidance?.modelName || 'AI 模型' }}
                 </span>
               </div>
             </div>
@@ -2464,13 +2602,18 @@ function openItemSuperAgent() {
                 <h4>STEP 3 · plan.md & tasks.md{{ latestAIPlan.model ? '' : '（基线方案）' }}</h4>
                 <span v-if="aiSpecLocked" class="tag t-gray" style="font-size: 10px" data-testid="plan-readonly-tag">已锁定 · 只读</span>
                 <span v-else-if="aiPlanStale" class="tag t-warn" style="font-size: 10px" data-testid="plan-stale-tag">澄清已更新 · 建议重生成</span>
-                <span class="small muted">
-                  <template v-if="latestAIPlan.model">
-                    {{ latestAIPlan.model }} · {{ latestAIPlan.tokens }} tok · {{ formatMs(latestAIPlan.ms) }}<template v-if="latestAIPlan.at"> · {{ latestAIPlan.at }}</template>
-                  </template>
-                  <template v-else>
-                    确定性基线模板（未调用模型）<template v-if="latestAIPlan.at"> · {{ latestAIPlan.at }}</template>
-                  </template>
+                <span v-if="step3WorkerAttribution" class="worker-attr-bar" data-testid="step3-worker-attribution">
+                  <span class="tag t-accent worker-attr-badge">
+                    {{ step3WorkerAttribution.name }} <span class="mono">({{ step3WorkerAttribution.agentId }})</span>
+                  </span>
+                  <span class="small muted worker-attr-meta">
+                    <template v-if="latestAIPlan.model">
+                      <span class="mono worker-attr-model">{{ latestAIPlan.model }}</span><template v-if="latestAIPlan.tokens"> · {{ latestAIPlan.tokens }} tok</template><template v-if="latestAIPlan.ms"> · {{ formatDurationMs(latestAIPlan.ms) }}</template><template v-if="latestAIPlan.at"> · {{ latestAIPlan.at }}</template>
+                    </template>
+                    <template v-else>
+                      确定性基线模板（未调用模型）<template v-if="latestAIPlan.at"> · {{ latestAIPlan.at }}</template>
+                    </template>
+                  </span>
                 </span>
                 <span class="spacer" />
                 <button type="button" class="btn small" @click="copyMarkdown(latestAIPlan.text, 'plan.md')">复制 Markdown</button>
@@ -2618,6 +2761,11 @@ function openItemSuperAgent() {
               <div class="sp-head">
                 <h4>STEP 3 · plan.md（结构化方案）</h4>
                 <span v-if="aiSpecLocked" class="tag t-gray" style="font-size: 10px" data-testid="plan-readonly-tag">已锁定 · 只读</span>
+                <span v-if="step3WorkerAttribution" class="worker-attr-bar" data-testid="step3-worker-attribution">
+                  <span class="tag t-accent worker-attr-badge">
+                    {{ step3WorkerAttribution.name }} <span class="mono">({{ step3WorkerAttribution.agentId }})</span>
+                  </span>
+                </span>
                 <span class="spacer" />
                 <button type="button" class="btn small" @click="copyMarkdown(specCurrent.docs.plan, 'plan.md')">复制 Markdown</button>
               </div>
@@ -2674,6 +2822,11 @@ function openItemSuperAgent() {
               <div class="sp-head">
                 <h4>{{ stageEvidence.plan.title }}</h4>
                 <span class="tag t-gray" style="font-size: 10px" data-testid="plan-readonly-tag">已锁定 · 只读</span>
+                <span v-if="step3WorkerAttribution" class="worker-attr-bar" data-testid="step3-worker-attribution">
+                  <span class="tag t-accent worker-attr-badge">
+                    {{ step3WorkerAttribution.name }} <span class="mono">({{ step3WorkerAttribution.agentId }})</span>
+                  </span>
+                </span>
                 <span
                   v-for="ver in stageEvidence.plan.versions || []"
                   :key="ver"
@@ -2704,8 +2857,16 @@ function openItemSuperAgent() {
             </template>
 
             <div v-else class="sp-empty">
-              <div class="sp-empty-title">
-                {{ aiSpecLocked ? '交付前未生成独立 plan.md（方案已锁定 · 只读）' : '尚未生成技术方案与实施任务（plan.md）' }}
+              <div class="sp-head" style="margin-bottom: 6px">
+                <div class="sp-empty-title" style="margin-bottom: 0">
+                  {{ aiSpecLocked ? '交付前未生成独立 plan.md（方案已锁定 · 只读）' : '尚未生成技术方案与实施任务（plan.md）' }}
+                </div>
+                <span v-if="step3WorkerAttribution" class="worker-attr-bar" data-testid="step3-worker-attribution">
+                  <span class="tag t-accent worker-attr-badge">
+                    {{ step3WorkerAttribution.name }} <span class="mono">({{ step3WorkerAttribution.agentId }})</span>
+                  </span>
+                  <span v-if="step3WorkerAttribution.model" class="mono worker-attr-model">{{ step3WorkerAttribution.model }}</span>
+                </span>
               </div>
               <div class="small muted">
                 <template v-if="aiSpecLocked">
@@ -2892,6 +3053,18 @@ function openItemSuperAgent() {
                     class="tag t-gray"
                     style="font-size: 8.5px"
                   >未生成</span>
+                </div>
+                <div
+                  v-if="stepPipeWorkerAttribution(st)"
+                  class="ec-worker"
+                  :data-testid="'step4-pipe-worker-' + st.k"
+                  :title="stepPipeWorkerAttribution(st).label"
+                >
+                  <span class="ec-worker-name">{{ stepPipeWorkerAttribution(st).name }}</span>
+                  <span
+                    v-if="stepPipeWorkerAttribution(st).model"
+                    class="ec-worker-model mono"
+                  >{{ stepPipeWorkerAttribution(st).model }}</span>
                 </div>
                 <div class="ec-desc" :class="{ 'ec-desc-live': effectiveStepState(st) === 'doing' }">{{ stepDesc(st) }}</div>
                 <div v-if="stepTimeText(st)" class="ec-time mono">{{ stepTimeText(st) }}</div>
@@ -3198,7 +3371,7 @@ function openItemSuperAgent() {
                     </div>
                   </div>
                   <span class="tag t-info rlc-badge" style="font-size: 10px">
-                    <span class="rlc-pulse-dot" aria-hidden="true" /> 实时评审中
+                    <span class="rlc-pulse-dot" aria-hidden="true" /> {{ step4ReviewWorkerAttribution?.shortName || 'X-评审官' }} · 实时评审中
                   </span>
                 </div>
               </div>
@@ -3236,8 +3409,18 @@ function openItemSuperAgent() {
                     data-testid="review-verdict-tag"
                   >结论：通过</span>
                   <span v-if="reviewLocked && !isItemRunning" class="tag t-gray" style="font-size: 10px" data-testid="review-readonly-tag">评审已锁定 · 只读</span>
-                  <span class="small muted">
-                    {{ latestAIReview.model }} · {{ latestAIReview.tokens }} tok · {{ formatMs(latestAIReview.ms) }}<template v-if="latestAIReview.at"> · {{ latestAIReview.at }}</template>
+                  <span v-if="step4ReviewWorkerAttribution" class="worker-attr-bar" data-testid="step4-review-worker-attribution">
+                    <span class="tag t-purple worker-attr-badge">
+                      {{ step4ReviewWorkerAttribution.name }} <span class="mono">({{ step4ReviewWorkerAttribution.agentId }})</span>
+                    </span>
+                    <span class="small muted worker-attr-meta">
+                      <template v-if="latestAIReview.model">
+                        <span class="mono worker-attr-model">{{ latestAIReview.model }}</span><template v-if="latestAIReview.tokens"> · {{ latestAIReview.tokens }} tok</template><template v-if="latestAIReview.ms"> · {{ formatDurationMs(latestAIReview.ms) }}</template><template v-if="latestAIReview.at"> · {{ latestAIReview.at }}</template>
+                      </template>
+                      <template v-else-if="latestAIReview.at">
+                        {{ latestAIReview.at }}
+                      </template>
+                    </span>
                   </span>
                   <span class="spacer" />
                   <button type="button" class="btn small" @click="copyMarkdown(latestAIReview.text, 'review.md')">复制 Markdown</button>
@@ -3635,6 +3818,17 @@ function openItemSuperAgent() {
 .step-tab.blocked .st-mark { color:var(--err-2); }
 .step-tab.skipped .st-mark { color: var(--tx-9); }
 .st-name { font-size: 11.5px; font-weight: 600; color: var(--tx-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-worker {
+  font-size: 9.5px;
+  line-height: 1.3;
+  color: var(--tx-6);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  max-width: 100%;
+}
+.step-tab.active .st-worker { color: var(--accent-tx2); }
 .st-foot { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-width: 0; }
 .st-sum { font-size: 10px; color: var(--tx-8); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
 .st-artifact { font-size: 8.5px; padding: 0 4px; line-height: 15px; flex-shrink: 0; }
@@ -3650,8 +3844,48 @@ function openItemSuperAgent() {
   flex-wrap: wrap;
   gap: 6px 8px;
   margin-bottom: 8px;
+  min-width: 0;
 }
 .sp-head h4 { margin: 0; font-size: 12.5px; font-weight: 600; color: var(--tx-1); }
+.worker-attr-bar {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 7px;
+  min-width: 0;
+  max-width: 100%;
+}
+.worker-attr-badge {
+  font-size: 10px;
+  font-weight: 600;
+  flex: 0 0 auto;
+}
+.worker-attr-badge.t-purple {
+  background: var(--bg-purple-soft);
+  color: var(--purple);
+  border-color: var(--line-purple);
+}
+.worker-attr-meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.worker-attr-model {
+  font-size: 10.5px;
+  color: var(--tx-3);
+  background: var(--bg-inset);
+  border: 1px solid var(--line-f);
+  border-radius: 4px;
+  padding: 0 5px;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 /* STEP 0 准入 5 项核查 */
 .admit-checks-grid {
@@ -3828,6 +4062,35 @@ function openItemSuperAgent() {
 .exec-cell.skipped .ec-dot { color: var(--tx-9); }
 .exec-cell.human .ec-dot { color:var(--warn-2); }
 .ec-name { font-size: 11px; font-weight: 600; color: var(--tx-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.ec-worker {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 9.5px;
+  line-height: 1.35;
+}
+.ec-worker-name {
+  color: var(--tx-5);
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.ec-worker-model {
+  font-size: 9px;
+  color: var(--info);
+  background: var(--bg-info-soft);
+  border: 1px solid var(--line-info);
+  border-radius: 4px;
+  padding: 0 4px;
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .ec-desc {
   font-size: 10px;
   color: var(--tx-8);
