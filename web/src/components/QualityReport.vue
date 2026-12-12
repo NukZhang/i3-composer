@@ -80,7 +80,7 @@ const scaffold = computed(() => props.test?.scope === 'scaffold');
         <span v-html="icon('check')" /><h3>合并门禁 · 一次 tag 锁两条产物</h3><span class="spacer" />
         <span class="tag" :class="canRelease ? 't-ok' : 't-err'">{{ canRelease ? '可以发布' : '不能发布' }}</span>
       </div>
-      <div style="display: grid; grid-template-columns: 1fr 62px 1fr; gap: 0; align-items: center">
+      <div style="display: grid; grid-template-columns: minmax(0, 1fr) 48px minmax(0, 1fr); gap: 0; align-items: center">
         <div class="ev-exp" style="min-width: 0">
           <div class="ev-tag">服务侧 · PBC</div>
           <div style="font-size: 12px; font-weight: 600; color: var(--tx-1); margin-bottom: 4px">{{ pbcGates.filter((g) => g.ok).length }}/{{ pbcGates.length }} 通过</div>
@@ -160,7 +160,7 @@ const scaffold = computed(() => props.test?.scope === 'scaffold');
         <template v-if="svc && svc.fails && svc.fails.length">
           <div v-for="(f, i) in svc.fails" :key="i" class="row" style="padding: 7px 0; border-bottom: 1px solid var(--line-e); gap: 9px; align-items: flex-start">
             <span class="tag t-err" style="font-size: 9px; min-width: 26px; justify-content: center">{{ f.c }}</span>
-            <div style="flex: 1"><div class="small" style="color: var(--tx-2)">{{ f.n }}</div><div class="small muted">{{ f.ex }}</div></div>
+            <div style="flex: 1; min-width: 0"><div class="small" style="color: var(--tx-2)">{{ f.n }}</div><div class="small muted">{{ f.ex }}</div></div>
           </div>
           <div class="small muted" style="margin-top: 8px">服务侧失败属于确定性问题（规则写错、边界漏判），改代码就能修，不需要重跑评测集。</div>
         </template>

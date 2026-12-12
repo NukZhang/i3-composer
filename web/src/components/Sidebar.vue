@@ -152,7 +152,8 @@ function grayModule(name) {
             :data-proj="p.id"
             @click="openProject(p.id)"
           >
-            <span v-html="icon('box', 12)" /> {{ p.name }}
+            <span v-html="icon('box', 12)" />
+            <span class="sb-name">{{ p.name }}</span>
             <span v-if="p.archived" class="sb-archive-state">已归档</span>
             <span v-if="p.shared" class="cnt" style="color: var(--info)">共享</span>
             <button
@@ -177,7 +178,8 @@ function grayModule(name) {
                 :data-unit="u.id"
                 @click="openUnit(u.id)"
               >
-                <span v-html="icon(u.kind === 'agent' ? 'robot' : 'layers', 12)" /> {{ u.name }}
+                <span v-html="icon(u.kind === 'agent' ? 'robot' : 'layers', 12)" />
+                <span class="sb-name">{{ u.name }}</span>
                 <span class="cnt" :style="{ color: badgeColor(u.kind), fontWeight: 600 }">{{ badge(u) }}</span>
               </div>
               <template v-if="S.pbcId === u.id && S.view !== 'orch'">
@@ -207,7 +209,8 @@ function grayModule(name) {
       <div class="sb-solo">未归入工作空间</div>
       <template v-for="p in solo" :key="p.id">
         <div class="trow sub" :class="{ on: S.projId === p.id && S.view !== 'orch' }" :title="p.owner || ''" style="padding-left:18px" :data-proj="p.id" @click="openProject(p.id)">
-          <span v-html="icon('box', 12)" /> {{ p.name }}
+          <span v-html="icon('box', 12)" />
+          <span class="sb-name">{{ p.name }}</span>
           <span v-if="p.archived" class="sb-archive-state">已归档</span>
           <span v-if="p.shared" class="cnt" style="color: var(--info)">共享</span>
           <button
@@ -232,7 +235,8 @@ function grayModule(name) {
               :data-unit="u.id"
               @click="openUnit(u.id)"
             >
-              <span v-html="icon(u.kind === 'agent' ? 'robot' : 'layers', 12)" /> {{ u.name }}
+              <span v-html="icon(u.kind === 'agent' ? 'robot' : 'layers', 12)" />
+              <span class="sb-name">{{ u.name }}</span>
               <span class="cnt" :style="{ color: badgeColor(u.kind), fontWeight: 600 }">{{ badge(u) }}</span>
             </div>
             <template v-if="S.pbcId === u.id && S.view !== 'orch'">
@@ -302,6 +306,7 @@ function grayModule(name) {
 .sb-projects .sb-add { width: 24px; height: 24px; margin: 0; padding: 0; }
 .sb-projects button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .sb-archive-state { flex: none; color: var(--tx-8); font-size: 10px; }
+.sb-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .metrics-nav { border: 0; width: 100%; text-align: start; }
 .metrics-nav:not(.on):not(:hover) { background: transparent; }
 .metrics-nav:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }

@@ -876,7 +876,7 @@ const acMap = computed(() => {
     <div class="ws" :class="{ clean: !bkCur || bkCur.st !== 'draft' }">
       <div class="ws-h">
         <span v-html="icon('list')" /> Backlog
-        <select v-model="bkV" class="bug-sev" style="font-size: 10.5px; margin-left: 7px; min-width: 92px">
+        <select v-model="bkV" class="bug-sev bk-ver-select" style="font-size: 10.5px; margin-left: 7px; min-width: 92px">
           <option v-if="!bkVers.length" value="">还没有 Backlog 版本</option>
           <option v-for="v in bkVers" :key="v.v" :value="v.v">{{ v.v }}{{ v.v === bkLatest ? '（当前）' : '' }}{{ v.st === 'draft' ? ' · 草稿' : '' }}</option>
         </select>
@@ -949,135 +949,169 @@ const acMap = computed(() => {
           <button type="button" class="btn small ghost" @click="S.view = 'projects'">去项目页需求池提一条</button>
         </div>
       </div>
-      <table v-else class="tb backlog-tb">
-        <thead><tr><th style="width: 62px">编号</th><th>工作项</th><th style="width: 46px">点</th><th style="width: 110px">负责</th><th style="width: 96px">开工状态</th><th style="width: 168px; text-align: right">操作</th></tr></thead>
-        <tbody>
-          <template v-for="s in stories" :key="s.id">
-            <tr
-              class="bk-story"
-              :class="{ expandable: tasksOf(s.id).length > 0, expanded: isStoryExpanded(s.id) }"
-              :aria-expanded="tasksOf(s.id).length > 0 ? isStoryExpanded(s.id) : undefined"
-              @click="toggleStory(s.id)"
-            >
-              <td class="mono small">{{ s.id }}</td>
-              <td class="small bk-title">
-                <span class="bk-story-title">
-                  <span
-                    v-if="tasksOf(s.id).length"
-                    class="bk-chevron"
-                    :class="{ open: isStoryExpanded(s.id) }"
-                    aria-hidden="true"
-                  >▸</span>
-                  <span>{{ s.t }}</span>
-                  <span v-if="tasksOf(s.id).length" class="bk-sub-cnt">{{ tasksOf(s.id).length }} 个子任务</span>
-                </span>
-              </td>
-              <td class="small muted">{{ s.pt || '' }}</td>
-              <td class="small">{{ ownerText(s.owner) }}</td>
-              <td>
-                <span
-                  class="tag"
-                  :class="storyReadiness(s).tone"
-                  style="font-size: 10px"
-                  :title="storyReadiness(s).title"
-                >{{ storyReadiness(s).text }}</span>
-              </td>
-              <td class="bk-ops-cell" @click.stop>
-                <div class="bk-row-ops">
-                  <button
-                    type="button"
-                    class="btn small"
-                    :class="{ primary: !!pendingDecisionByItem[s.id] }"
-                    :data-testid="'backlog-view-' + s.id"
-                    @click="S.pbcId = s.pbc; S.itemId = s.id; S.view = 'item'"
-                  >查看</button>
-                  <template v-if="canMutateRow(s)">
-                    <button
-                      type="button"
-                      class="btn small"
-                      :data-testid="'backlog-edit-' + s.id"
-                      @click="openEditItem(s)"
-                    >修改</button>
-                    <button
-                      type="button"
-                      class="btn small bk-del-btn"
-                      :data-testid="'backlog-delete-' + s.id"
-                      @click="openDeleteItem(s)"
-                    >删除</button>
-                  </template>
-                </div>
-              </td>
+      <div v-else class="bk-table-scroll" :class="{ 'drawer-open': S.agentDrawerOpen }">
+        <table class="tb backlog-tb">
+          <thead>
+            <tr>
+              <th class="bk-col-id">编号</th>
+              <th class="bk-col-title">工作项</th>
+              <th class="bk-col-pt">点</th>
+              <th class="bk-col-owner">负责</th>
+              <th class="bk-col-status">开工状态</th>
+              <th class="bk-col-ops">操作</th>
             </tr>
-            <template v-if="isStoryExpanded(s.id)">
-              <tr v-for="x in tasksOf(s.id)" :key="x.id" class="bk-task">
-                <td class="mono small">{{ x.id }}</td>
-                <td class="small bk-title"><span class="bk-branch">└</span>{{ x.t }}</td>
-                <td class="small muted">{{ x.pt || '' }}</td>
-                <td class="small">{{ ownerText(x.owner) }}</td>
-                <td><span class="tag" :class="x.badge.tone" style="font-size: 9px" :title="x.badge.title">{{ x.badge.text }}</span></td>
-                <td class="bk-ops-cell">
+          </thead>
+          <tbody>
+            <template v-for="s in stories" :key="s.id">
+              <tr
+                class="bk-story"
+                :class="{ expandable: tasksOf(s.id).length > 0, expanded: isStoryExpanded(s.id) }"
+                :aria-expanded="tasksOf(s.id).length > 0 ? isStoryExpanded(s.id) : undefined"
+                @click="toggleStory(s.id)"
+              >
+                <td class="mono small bk-id-cell">{{ s.id }}</td>
+                <td class="small bk-title">
+                  <div class="bk-story-title">
+                    <span
+                      v-if="hasExpandableStories"
+                      class="bk-chevron-slot"
+                      aria-hidden="true"
+                    >
+                      <span
+                        v-if="tasksOf(s.id).length"
+                        class="bk-chevron"
+                        :class="{ open: isStoryExpanded(s.id) }"
+                      >▸</span>
+                    </span>
+                    <div class="bk-title-body">
+                      <span class="bk-title-text">{{ s.t }}</span>
+                      <span v-if="tasksOf(s.id).length" class="bk-sub-cnt">{{ tasksOf(s.id).length }} 个子任务</span>
+                    </div>
+                  </div>
+                </td>
+                <td class="small muted bk-pt-cell">{{ s.pt || '' }}</td>
+                <td class="small bk-owner-cell">
+                  <span class="bk-owner-text" :title="ownerText(s.owner)">{{ ownerText(s.owner) }}</span>
+                </td>
+                <td class="bk-status-cell">
+                  <span
+                    class="tag"
+                    :class="storyReadiness(s).tone"
+                    style="font-size: 10px"
+                    :title="storyReadiness(s).title"
+                  >{{ storyReadiness(s).text }}</span>
+                </td>
+                <td class="bk-ops-cell" @click.stop>
                   <div class="bk-row-ops">
                     <button
                       type="button"
                       class="btn small"
-                      :data-testid="'backlog-view-' + x.id"
-                      @click="S.pbcId = x.pbc; S.itemId = x.id; S.view = 'item'"
+                      :class="{ primary: !!pendingDecisionByItem[s.id] }"
+                      :data-testid="'backlog-view-' + s.id"
+                      @click="S.pbcId = s.pbc; S.itemId = s.id; S.view = 'item'"
                     >查看</button>
-                    <template v-if="canMutateRow(x)">
+                    <template v-if="canMutateRow(s)">
                       <button
                         type="button"
                         class="btn small"
-                        :data-testid="'backlog-edit-' + x.id"
-                        @click="openEditItem(x)"
+                        :data-testid="'backlog-edit-' + s.id"
+                        @click="openEditItem(s)"
                       >修改</button>
                       <button
                         type="button"
                         class="btn small bk-del-btn"
-                        :data-testid="'backlog-delete-' + x.id"
-                        @click="openDeleteItem(x)"
+                        :data-testid="'backlog-delete-' + s.id"
+                        @click="openDeleteItem(s)"
                       >删除</button>
                     </template>
                   </div>
                 </td>
               </tr>
+              <template v-if="isStoryExpanded(s.id)">
+                <tr v-for="x in tasksOf(s.id)" :key="x.id" class="bk-task">
+                  <td class="mono small bk-id-cell">{{ x.id }}</td>
+                  <td class="small bk-title">
+                    <div class="bk-task-title">
+                      <span class="bk-branch" aria-hidden="true">└</span>
+                      <span class="bk-title-text">{{ x.t }}</span>
+                    </div>
+                  </td>
+                  <td class="small muted bk-pt-cell">{{ x.pt || '' }}</td>
+                  <td class="small bk-owner-cell">
+                    <span class="bk-owner-text" :title="ownerText(x.owner)">{{ ownerText(x.owner) }}</span>
+                  </td>
+                  <td class="bk-status-cell"><span class="tag" :class="x.badge.tone" style="font-size: 9px" :title="x.badge.title">{{ x.badge.text }}</span></td>
+                  <td class="bk-ops-cell">
+                    <div class="bk-row-ops">
+                      <button
+                        type="button"
+                        class="btn small"
+                        :data-testid="'backlog-view-' + x.id"
+                        @click="S.pbcId = x.pbc; S.itemId = x.id; S.view = 'item'"
+                      >查看</button>
+                      <template v-if="canMutateRow(x)">
+                        <button
+                          type="button"
+                          class="btn small"
+                          :data-testid="'backlog-edit-' + x.id"
+                          @click="openEditItem(x)"
+                        >修改</button>
+                        <button
+                          type="button"
+                          class="btn small bk-del-btn"
+                          :data-testid="'backlog-delete-' + x.id"
+                          @click="openDeleteItem(x)"
+                        >删除</button>
+                      </template>
+                    </div>
+                  </td>
+                </tr>
+              </template>
             </template>
-          </template>
-          <tr v-if="looseTasks.length" class="bk-orphan">
-            <td colspan="6" class="small">人负责的任务 · 不挂在 story 下</td>
-          </tr>
-          <tr v-for="x in looseTasks" :key="x.id">
-            <td class="mono small">{{ x.id }}</td>
-            <td class="small bk-title"><span class="bk-branch">└</span>{{ x.t }}</td>
-            <td class="small muted">{{ x.pt || '' }}</td>
-            <td class="small">{{ ownerText(x.owner) }}</td>
-            <td><span class="tag" :class="x.badge.tone" style="font-size: 9px">{{ x.badge.text }}</span></td>
-            <td class="bk-ops-cell">
-              <div class="bk-row-ops">
-                <button
-                  type="button"
-                  class="btn small"
-                  :data-testid="'backlog-view-' + x.id"
-                  @click="S.pbcId = x.pbc; S.itemId = x.id; S.view = 'item'"
-                >查看</button>
-                <template v-if="canMutateRow(x)">
+            <tr v-if="looseTasks.length" class="bk-orphan">
+              <td colspan="6" class="small">人负责的任务 · 不挂在 story 下</td>
+            </tr>
+            <tr v-for="x in looseTasks" :key="x.id">
+              <td class="mono small bk-id-cell">{{ x.id }}</td>
+              <td class="small bk-title">
+                <div class="bk-task-title">
+                  <span class="bk-branch" aria-hidden="true">└</span>
+                  <span class="bk-title-text">{{ x.t }}</span>
+                </div>
+              </td>
+              <td class="small muted bk-pt-cell">{{ x.pt || '' }}</td>
+              <td class="small bk-owner-cell">
+                <span class="bk-owner-text" :title="ownerText(x.owner)">{{ ownerText(x.owner) }}</span>
+              </td>
+              <td class="bk-status-cell"><span class="tag" :class="x.badge.tone" style="font-size: 9px">{{ x.badge.text }}</span></td>
+              <td class="bk-ops-cell">
+                <div class="bk-row-ops">
                   <button
                     type="button"
                     class="btn small"
-                    :data-testid="'backlog-edit-' + x.id"
-                    @click="openEditItem(x)"
-                  >修改</button>
-                  <button
-                    type="button"
-                    class="btn small bk-del-btn"
-                    :data-testid="'backlog-delete-' + x.id"
-                    @click="openDeleteItem(x)"
-                  >删除</button>
-                </template>
-              </div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+                    :data-testid="'backlog-view-' + x.id"
+                    @click="S.pbcId = x.pbc; S.itemId = x.id; S.view = 'item'"
+                  >查看</button>
+                  <template v-if="canMutateRow(x)">
+                    <button
+                      type="button"
+                      class="btn small"
+                      :data-testid="'backlog-edit-' + x.id"
+                      @click="openEditItem(x)"
+                    >修改</button>
+                    <button
+                      type="button"
+                      class="btn small bk-del-btn"
+                      :data-testid="'backlog-delete-' + x.id"
+                      @click="openDeleteItem(x)"
+                    >删除</button>
+                  </template>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
 
     <div class="card">
@@ -1342,18 +1376,35 @@ const acMap = computed(() => {
 </template>
 
 <style scoped>
+.bk-ver-select{width:auto;max-width:220px}
 .bk-empty-drop{border:1.5px dashed var(--line-hover);border-radius:10px;padding:22px 16px;text-align:center;background:var(--bg-inset);cursor:pointer;transition:.15s}
 .bk-empty-drop:hover,.bk-empty-drop.drag{border-color:var(--accent);background:var(--bg-accent-soft)}
 .bk-empty-title{font-size:13px;font-weight:600;color:var(--tx-1);margin-bottom:4px}
+/* Backlog 表格外包滚动容器与固定水平双栏标题结构：抽屉开启与窄屏下绝不撑破页面、箭头永不单独折行（#IL29S2） */
+.bk-table-scroll{width:100%;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+.backlog-tb{width:100%;min-width:580px}
+.backlog-tb th.bk-col-id,.backlog-tb td.bk-id-cell{width:64px;white-space:nowrap}
+.backlog-tb th.bk-col-title,.backlog-tb td.bk-title{min-width:210px}
+.backlog-tb th.bk-col-pt,.backlog-tb td.bk-pt-cell{width:40px;white-space:nowrap;text-align:center}
+.backlog-tb th.bk-col-owner,.backlog-tb td.bk-owner-cell{width:96px;max-width:104px;white-space:nowrap}
+.bk-owner-text{display:block;max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bk-table-scroll.drawer-open .bk-owner-text{max-width:76px}
+.backlog-tb th.bk-col-status,.backlog-tb td.bk-status-cell{width:88px;white-space:nowrap}
+.backlog-tb th.bk-col-ops,.backlog-tb td.bk-ops-cell{width:1%;white-space:nowrap;text-align:right}
 .backlog-tb tr.bk-story.expandable{cursor:pointer;transition:background .12s ease}
 .backlog-tb tr.bk-story.expandable:hover td{background:var(--bg-hover3)}
-.bk-story-title{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.bk-story-title{display:flex;flex-wrap:nowrap;align-items:flex-start;gap:4px;min-width:0}
+.bk-chevron-slot{flex:0 0 18px;width:18px;height:1.45em;display:inline-flex;align-items:center;justify-content:center}
 .bk-chevron{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;font-size:11px;color:var(--tx-11);transition:transform .15s ease;flex-shrink:0}
 .bk-chevron.open{transform:rotate(90deg);color:var(--accent-tx2)}
-.bk-sub-cnt{font-size:10px;font-weight:400;color:var(--tx-11);background:var(--bg-inset);border:1px solid var(--line-e);border-radius:999px;padding:0 6px;line-height:17px;white-space:nowrap}
-.bk-ops-cell{white-space:nowrap;text-align:right}
-.bk-row-ops{display:inline-flex;align-items:center;justify-content:flex-end;gap:4px;flex-wrap:nowrap}
-.bk-row-ops .btn.small{padding:3px 8px;font-size:11px;line-height:1.35}
+.bk-title-body{flex:1 1 auto;min-width:0;line-height:1.45}
+.bk-title-text{line-height:1.45;overflow-wrap:break-word;word-break:break-word}
+.bk-sub-cnt{display:inline-flex;align-items:center;vertical-align:1px;margin-left:6px;font-size:10px;font-weight:400;color:var(--tx-11);background:var(--bg-inset);border:1px solid var(--line-e);border-radius:999px;padding:0 6px;line-height:16px;white-space:nowrap}
+.bk-task-title{display:flex;flex-wrap:nowrap;align-items:flex-start;gap:5px;min-width:0}
+.bk-task-title .bk-branch{flex:0 0 14px;margin-right:0;line-height:1.45}
+.bk-task-title .bk-title-text{flex:1 1 auto;min-width:0}
+.bk-row-ops{display:inline-flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:nowrap}
+.bk-row-ops .btn.small{padding:3px 8px;font-size:11px;line-height:1.35;white-space:nowrap;flex-shrink:0}
 .bk-del-btn{color:var(--err-2);border-color:color-mix(in srgb, var(--line-err) 75%, var(--line-c))}
 .bk-del-btn:hover{border-color:var(--err-2);background:var(--bg-err-soft);color:var(--err-2)}
 .build-header-actions{max-width:100%;flex-shrink:0}
@@ -1383,12 +1434,13 @@ const acMap = computed(() => {
 .fitem-meta .fdir{font-size:9.5px;color:var(--tx-11);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bwrap.code-ide .codepane textarea{white-space:pre;overflow-x:auto;line-height:1.65}
 
-.code-meta-strips{display:flex;flex-direction:column;gap:8px}
-.code-strip{padding:9px 12px;margin:0}
+.code-meta-strips{display:flex;flex-direction:column;gap:8px;min-width:0;max-width:100%}
+.code-strip{padding:9px 12px;margin:0;min-width:0;max-width:100%}
 .gennote .small code { font-family: var(--mono, ui-monospace); font-size: 10.5px; padding: 0 3px; background: var(--bg-panel); border-radius: 3px; }
-.acmap { display: flex; flex-direction: column; gap: 4px; }
+.acmap { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .acmap-scroll { max-height: 260px; overflow-y: auto; padding-right: 4px; }
-.acmap-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line-e); }
+.acmap-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line-e); min-width: 0; }
+.acmap-row > span:nth-child(2) { min-width: 0; overflow-wrap: anywhere; }
 .acmap-row:last-child { border-bottom: 0; }
 .acmap-row .ok { color:var(--ok-tx); }
 .acmap-row .miss { color:var(--warn-2); }

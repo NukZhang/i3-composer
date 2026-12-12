@@ -1488,7 +1488,7 @@ function openItemSuperAgent() {
     <div class="empty">这个工作项不在账本里（可能属于另一个交付单元）。</div>
   </div>
 
-  <div v-else class="item-layout" :class="{ 'with-assist': assistOpen }">
+  <div v-else class="item-layout" :class="{ 'with-assist': assistOpen, 'drawer-open': S.agentDrawerOpen }">
     <div class="item-main">
       <!-- 区域 1：顶部紧凑总控条（状态 + 单元/作者 + 前置文档/模型/架构栈胶囊 + 唯一主操作与快捷动作） -->
       <div class="card item-control-bar" data-testid="item-control-bar">
@@ -2752,26 +2752,28 @@ function openItemSuperAgent() {
               <div class="sp-head" style="margin-top: 12px">
                 <h4>下属子任务（{{ subTasks.length }} 条）</h4>
               </div>
-              <table class="tb subtasks-tb">
-                <thead>
-                  <tr>
-                    <th style="width: 72px">编号</th>
-                    <th>任务标题</th>
-                    <th style="width: 48px">点数</th>
-                    <th style="width: 104px">负责人</th>
-                    <th style="width: 76px">状态</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="t in subTasks" :key="t.id" class="subtask-row" @click="openSubTask(t)">
-                    <td class="mono small">{{ t.id }}</td>
-                    <td class="small">{{ t.t }}</td>
-                    <td class="small muted">{{ t.pt || '—' }}</td>
-                    <td class="small">{{ ownerText(t.owner) }}</td>
-                    <td><span class="tag" :class="subTaskBadge(t).cls" style="font-size: 9.5px">{{ subTaskBadge(t).text }}</span></td>
-                  </tr>
-                </tbody>
-              </table>
+              <div class="subtasks-scroll">
+                <table class="tb subtasks-tb">
+                  <thead>
+                    <tr>
+                      <th style="width: 72px">编号</th>
+                      <th>任务标题</th>
+                      <th style="width: 48px">点数</th>
+                      <th style="width: 104px">负责人</th>
+                      <th style="width: 76px">状态</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="t in subTasks" :key="t.id" class="subtask-row" @click="openSubTask(t)">
+                      <td class="mono small" style="white-space: nowrap">{{ t.id }}</td>
+                      <td class="small">{{ t.t }}</td>
+                      <td class="small muted" style="white-space: nowrap">{{ t.pt || '—' }}</td>
+                      <td class="small" style="white-space: nowrap">{{ ownerText(t.owner) }}</td>
+                      <td style="white-space: nowrap"><span class="tag" :class="subTaskBadge(t).cls" style="font-size: 9.5px">{{ subTaskBadge(t).text }}</span></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
               <div
                 class="review-next-footer timeline-footer"
                 :class="aiSpecLocked ? 'neutral' : 'ok'"
@@ -3468,17 +3470,20 @@ function openItemSuperAgent() {
 </template>
 
 <style scoped>
-.item-layout { display: block; }
+.item-layout { display: block; min-width: 0; max-width: 100%; }
 .item-layout.with-assist {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
   gap: 12px;
   align-items: start;
 }
 @media (max-width: 1080px) {
-  .item-layout.with-assist { grid-template-columns: 1fr; }
+  .item-layout.with-assist { grid-template-columns: minmax(0, 1fr); }
 }
-.item-main { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+@media (max-width: 1440px) {
+  .item-layout.with-assist.drawer-open { grid-template-columns: minmax(0, 1fr); }
+}
+.item-main { min-width: 0; max-width: 100%; display: flex; flex-direction: column; gap: 10px; }
 .item-main > .card { margin-bottom: 0; }
 .compact-card { padding: 11px 13px; }
 .item-del-btn { color: var(--err-2); border-color: color-mix(in srgb, var(--line-err) 75%, var(--line-c)); }
@@ -3563,6 +3568,7 @@ function openItemSuperAgent() {
   display: flex;
   flex-direction: column;
   gap: 3px;
+  min-width: 0;
   text-align: left;
   padding: 8px 9px;
   border-radius: 8px;
@@ -3624,13 +3630,11 @@ function openItemSuperAgent() {
 /* STEP 0 准入 5 项核查 */
 .admit-checks-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(124px, 1fr));
   gap: 6px;
 }
-@media (max-width: 960px) {
-  .admit-checks-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
 .admit-chk {
+  min-width: 0;
   padding: 7px 8px;
   border-radius: 7px;
   border: 1px solid var(--line-c);
@@ -3668,11 +3672,23 @@ function openItemSuperAgent() {
 /* STEP 1 / 3 / 4 Markdown 渲染区 */
 .step-md-body {
   max-height: 360px;
+  max-width: 100%;
+  min-width: 0;
   overflow: auto;
+  overflow-wrap: anywhere;
   border: 1px solid var(--line-e);
   border-radius: 8px;
   padding: 10px 14px;
   background: var(--bg-panel);
+}
+.step-md-body :deep(table) {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.step-md-body :deep(pre) {
+  max-width: 100%;
+  overflow-x: auto;
 }
 .sp-empty {
   padding: 14px 16px;
@@ -3726,7 +3742,8 @@ function openItemSuperAgent() {
 .ce-head { display: flex; align-items: center; gap: 6px; }
 
 /* STEP 3 子任务表 */
-.subtasks-tb { margin-top: 4px; }
+.subtasks-scroll { width: 100%; max-width: 100%; overflow-x: auto; }
+.subtasks-tb { margin-top: 4px; width: 100%; min-width: 480px; }
 .subtask-row { cursor: pointer; }
 .subtask-row:hover { background: var(--bg-hover3); }
 
@@ -3735,6 +3752,9 @@ function openItemSuperAgent() {
   display: grid;
   grid-template-columns: repeat(var(--exec-cols, 7), minmax(0, 1fr));
   gap: 6px;
+}
+@media (max-width: 1440px) {
+  .item-layout.drawer-open .exec-steps-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @media (max-width: 1180px) {
   .exec-steps-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }

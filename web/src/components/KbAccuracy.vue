@@ -53,7 +53,7 @@ async function dispatch(idx) {
     <div class="ch"><span v-html="icon('doc')" /><h3>知识库准确度</h3><span class="spacer" />
       <span class="small muted">回答错了，先分清是没查到还是答歪了</span>
     </div>
-    <div class="ev-metrics" style="grid-template-columns: repeat(4, 1fr)">
+    <div class="ev-metrics" style="grid-template-columns: repeat(auto-fit, minmax(130px, 1fr))">
       <div v-for="m in metrics" :key="m.k" class="ev-m">
         <div class="ev-k">{{ m.k }}</div>
         <div class="ev-v" :style="{ color: m.col }">{{ m.v }}</div>
@@ -61,7 +61,7 @@ async function dispatch(idx) {
       </div>
     </div>
 
-    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 9px">
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 9px">
       <div class="card tight" style="margin: 0; background: var(--bg-panel)">
         <div class="small muted">失败归因 · {{ failTotal }} 条不过</div>
         <div style="font-size: 13px; line-height: 2; margin-top: 3px">
@@ -89,7 +89,7 @@ async function dispatch(idx) {
         style="padding: 7px 0; border-bottom: 1px solid var(--line-e); gap: 9px; align-items: flex-start"
       >
         <span class="tag t-warn" style="font-size: 9px; min-width: 26px; justify-content: center">{{ x.c }}</span>
-        <div style="flex: 1">
+        <div style="flex: 1; min-width: 0">
           <div class="small" style="color: var(--tx-2)">{{ x.n }}</div>
           <div class="small muted">{{ x.ex }}</div>
         </div>

@@ -12,6 +12,7 @@ import {
   serializeViewParam,
 } from './store.js';
 import { icon } from './icons.js';
+import { shouldCollapseCompanionPane, resolvePanelToggle, reconcilePanelsOnResize } from './layout.js';
 import SideBar from './components/Sidebar.vue';
 import RightPane from './components/RightPane.vue';
 import SuperAgentDrawer from './components/SuperAgentDrawer.vue';
@@ -94,15 +95,29 @@ function grayModule(name) {
 function collapseRightPaneIfNeeded() {
   // 中等宽度屏幕（含 1440px）下展开 Super Agent 抽屉时自动收起辅助右栏，
   // 无论由顶栏按钮、协作入口还是 ?agent=open 深链/F5 刷新触发，都避免四栏同时展开挤压主内容区（#IL275V）。
-  if (S.rpOpen && typeof window !== 'undefined' && window.innerWidth < 1560) {
+  if (S.rpOpen && typeof window !== 'undefined' && shouldCollapseCompanionPane(window.innerWidth)) {
     S.rpOpen = false;
   }
 }
 
 function toggleSuperAgent() {
-  const next = !S.agentDrawerOpen;
-  S.agentDrawerOpen = next;
-  if (next) collapseRightPaneIfNeeded();
+  const width = typeof window !== 'undefined' ? window.innerWidth : Infinity;
+  const next = resolvePanelToggle(S, 'agentDrawer', width);
+  S.agentDrawerOpen = next.agentDrawerOpen;
+  S.rpOpen = next.rpOpen;
+}
+
+function toggleRightPane() {
+  const width = typeof window !== 'undefined' ? window.innerWidth : Infinity;
+  const next = resolvePanelToggle(S, 'rightPane', width);
+  S.agentDrawerOpen = next.agentDrawerOpen;
+  S.rpOpen = next.rpOpen;
+}
+
+function handleWindowResize() {
+  if (typeof window === 'undefined') return;
+  const next = reconcilePanelsOnResize(S, window.innerWidth);
+  if (S.rpOpen !== next.rpOpen) S.rpOpen = next.rpOpen;
 }
 
 function handleGlobalKeydown(ev) {
@@ -251,6 +266,7 @@ onMounted(async () => {
   }
   window.addEventListener('keydown', handleGlobalKeydown);
   window.addEventListener('popstate', onPopState);
+  window.addEventListener('resize', handleWindowResize);
   closeStream = connect();
   await refresh();
   const prevPbc = S.pbcId;
@@ -267,6 +283,7 @@ onMounted(async () => {
 onUnmounted(() => {
   window.removeEventListener('keydown', handleGlobalKeydown);
   window.removeEventListener('popstate', onPopState);
+  window.removeEventListener('resize', handleWindowResize);
   if (closeStream) closeStream();
 });
 </script>
@@ -304,7 +321,7 @@ onUnmounted(() => {
     </button>
     <!-- 对话台全屏入口，保留当前项目/单元/工作项/会话上下文 -->
     <a class="btn primary small conversation-link" :href="conversationURL">打开对话工作台</a>
-    <button v-if="!focusedBacklog" class="btn ghost small" @click="S.rpOpen = !S.rpOpen">
+    <button v-if="!focusedBacklog" class="btn ghost small" @click="toggleRightPane">
       <span>{{ S.rpOpen ? '隐藏右栏' : '显示右栏' }}</span>
     </button>
     <ThemeToggle />
@@ -329,7 +346,7 @@ onUnmounted(() => {
     <span class="dot" /> {{ S.degraded }}
   </div>
 
-  <div class="body">
+  <div class="body" :class="{ 'drawer-open': S.agentDrawerOpen }">
     <SideBar />
     <main class="stage">
       <BacklogRunVerification v-if="focusedBacklog" :target="backlogTarget" />

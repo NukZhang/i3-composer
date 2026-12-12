@@ -379,6 +379,8 @@ onUnmounted(() => {
   border-radius: 10px;
   background: var(--bg-panel);
   overflow-wrap: anywhere;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .session-decisions.compact {
@@ -470,6 +472,8 @@ onUnmounted(() => {
   background: var(--bg-chip);
   border: 1px solid var(--line-g);
   font-size: 11px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .target-k {
@@ -497,6 +501,8 @@ onUnmounted(() => {
   background: var(--bg-gray);
   border: 1px solid var(--line-g);
   color: var(--tx-5);
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .decision-form {

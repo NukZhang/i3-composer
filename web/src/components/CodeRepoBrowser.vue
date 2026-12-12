@@ -397,10 +397,12 @@ const pipelineSteps = computed(() => {
 <style scoped>
 .gl-browser {
   display: grid;
-  grid-template-columns: clamp(208px, 23%, 248px) minmax(0, 1fr);
+  grid-template-columns: clamp(184px, 24%, 242px) minmax(0, 1fr);
   gap: 10px;
   align-items: stretch;
   min-height: 600px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* 左侧 GitLab 目录树 */
@@ -616,6 +618,7 @@ const pipelineSteps = computed(() => {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  max-width: 100%;
   height: clamp(560px, calc(100vh - 200px), 840px);
 }
 
@@ -745,6 +748,8 @@ const pipelineSteps = computed(() => {
 .gl-blob-card {
   flex: 1;
   min-height: 0;
+  min-width: 0;
+  max-width: 100%;
   background: var(--bg-editor);
   border: 1px solid var(--line-a);
   border-radius: 10px;
@@ -757,8 +762,8 @@ const pipelineSteps = computed(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: nowrap;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   padding: 5px 10px;
   background: var(--bg-panel);
   border-bottom: 1px solid var(--line-e);
@@ -772,7 +777,7 @@ const pipelineSteps = computed(() => {
   flex-wrap: nowrap;
   gap: 5px;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 200px;
   overflow: hidden;
 }
 
@@ -824,9 +829,10 @@ const pipelineSteps = computed(() => {
   margin-left: auto;
   display: inline-flex;
   align-items: center;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: 4px;
   flex-shrink: 0;
+  max-width: 100%;
 }
 
 .gl-view-switch {
@@ -987,6 +993,8 @@ const pipelineSteps = computed(() => {
 .gl-code-scroll {
   flex: 1;
   min-height: 0;
+  min-width: 0;
+  max-width: 100%;
   overflow: auto;
   background: var(--bg-editor);
 }

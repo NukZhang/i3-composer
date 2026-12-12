@@ -331,7 +331,7 @@ async function createNewSession(initialTitle = '') {
     await loadSessions({ autoSelect: false, silent: true });
     await syncEvents({ forceScroll: true, silent: true });
     await nextTick();
-    composerEl.value?.focus();
+    composerEl.value?.focus({ preventScroll: true });
     return created;
   } catch (err) {
     writeError.value = describeError(err, '新建对话');
@@ -362,7 +362,7 @@ async function sendMessage(overrideText) {
   } finally {
     sending.value = false;
     await nextTick();
-    composerEl.value?.focus();
+    composerEl.value?.focus({ preventScroll: true });
   }
 }
 
@@ -385,7 +385,7 @@ async function stopRunning() {
 function handleChipClick(chip) {
   if (isRunning.value) {
     draft.value = chip.prompt;
-    composerEl.value?.focus();
+    composerEl.value?.focus({ preventScroll: true });
     return;
   }
   sendMessage(chip.prompt);
@@ -442,7 +442,7 @@ function consumeDraftPrompt() {
   if (S.agentDraftPrompt) {
     draft.value = S.agentDraftPrompt;
     S.agentDraftPrompt = '';
-    nextTick(() => composerEl.value?.focus());
+    nextTick(() => composerEl.value?.focus({ preventScroll: true }));
   }
 }
 
@@ -453,7 +453,7 @@ watch(() => S.agentDrawerOpen, (open) => {
     consumeDraftPrompt();
     nextTick(() => {
       scrollToLatest(true);
-      composerEl.value?.focus();
+      composerEl.value?.focus({ preventScroll: true });
     });
   }
 });
@@ -703,15 +703,17 @@ onUnmounted(() => {
 
 <style scoped>
 .sa-drawer {
-  width: 440px;
-  flex: 0 0 440px;
-  max-width: calc(100vw - 260px);
+  /* 响应式收敛抽屉宽度：在 1280px~1440px 常见视口下平滑收敛，避免压扁中间主工作区（#IL29S2） */
+  width: clamp(320px, 27vw, 400px);
+  flex: 0 0 clamp(320px, 27vw, 400px);
+  max-width: min(400px, calc(100vw - 200px));
   height: 100%;
   background: var(--bg-panel);
   border-left: 1px solid var(--line-c);
   display: flex;
   flex-direction: column;
   min-width: 0;
+  overflow: hidden;
   box-shadow: -6px 0 22px var(--shadow-2);
   position: relative;
   z-index: 20;
@@ -724,7 +726,8 @@ onUnmounted(() => {
     right: 0;
     bottom: 0;
     height: auto;
-    width: min(440px, 92vw);
+    width: min(400px, 92vw);
+    flex: none;
     max-width: 92vw;
     z-index: 40;
   }
@@ -739,6 +742,7 @@ onUnmounted(() => {
   background: var(--bg-top);
   border-bottom: 1px solid var(--line-0);
   flex: 0 0 auto;
+  min-width: 0;
 }
 
 .sa-title {
@@ -879,7 +883,9 @@ onUnmounted(() => {
 .sa-body {
   flex: 1;
   overflow-y: auto;
+  overflow-x: hidden;
   min-height: 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
 }
@@ -955,6 +961,8 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 7px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .sa-chips {

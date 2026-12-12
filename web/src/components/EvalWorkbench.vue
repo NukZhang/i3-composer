@@ -94,7 +94,7 @@ function toggleRow(i) {
       <div class="ch"><span v-html="icon('list')" /><h3>用例结果</h3><span class="spacer" />
         <span class="small muted">共 {{ agent.eval[1] }} 条 · 失败 {{ agent.eval[1] - agent.eval[0] }} 条（失败优先展示）</span>
       </div>
-      <div class="row" style="gap: 5px; margin-bottom: 8px">
+      <div class="row wrap" style="gap: 5px; margin-bottom: 8px">
         <button v-for="v in [['compact', '紧凑'], ['full', '完整'], ['diff', '差异']]" :key="v[0]" class="btn small" :class="{ primary: S.evView === v[0] }" @click="setEvView(v[0])">{{ v[1] }}</button>
         <span class="spacer" style="flex: 1" /><span class="small muted">热力：分数越低越红 · 点行展开判官理由与轨迹</span>
       </div>
@@ -184,7 +184,7 @@ function toggleRow(i) {
       <template v-else>
         <div v-for="(f, i) in agent.fails" :key="i" class="row" style="padding: 7px 0; border-bottom: 1px solid var(--line-e); align-items: flex-start; gap: 9px">
           <span class="tag t-err" style="font-size: 9px; min-width: 26px; justify-content: center">{{ f.c }}</span>
-          <div style="flex: 1"><div class="small" style="color: var(--tx-2)">{{ f.n }}</div><div class="small muted">{{ f.ex }}</div></div>
+          <div style="flex: 1; min-width: 0"><div class="small" style="color: var(--tx-2)">{{ f.n }}</div><div class="small muted">{{ f.ex }}</div></div>
         </div>
         <div class="small muted" style="margin-top: 8px">失败不是「再跑一遍」，是归类后提到 backlog：改提示词 / 改规则 / 补数据，各自有验收人。</div>
       </template>

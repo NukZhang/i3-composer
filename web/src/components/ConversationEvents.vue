@@ -318,6 +318,13 @@ function errorSummary(event) {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.session-events > li {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .event-message {
@@ -326,6 +333,8 @@ function errorSummary(event) {
   border: 1px solid var(--line-c);
   background: var(--bg-card);
   overflow-wrap: anywhere;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .event-message.human {
@@ -375,6 +384,8 @@ function errorSummary(event) {
   font-size: 12.5px;
   line-height: 1.68;
   overflow-wrap: anywhere;
+  min-width: 0;
+  max-width: 100%;
 }
 .event-md :deep(h1),
 .event-md :deep(h2),
@@ -402,6 +413,8 @@ function errorSummary(event) {
   border-radius: 4px;
   color: var(--accent-tx2);
   font-size: 11.5px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .event-md :deep(pre) {
   background: var(--bg-code);
@@ -409,19 +422,30 @@ function errorSummary(event) {
   border-radius: 7px;
   padding: 8px 10px;
   margin: 6px 0;
-  overflow: auto;
+  max-width: 100%;
+  overflow-x: auto;
 }
 .event-md :deep(pre code) {
   background: none;
   padding: 0;
   color: var(--ok-code);
   font-size: 11.5px;
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
 }
 .event-md :deep(table) {
-  border-collapse: collapse;
+  display: block;
+  max-width: 100%;
   width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
   margin: 7px 0;
   font-size: 11.5px;
+}
+.event-md :deep(img) {
+  max-width: 100%;
+  height: auto;
 }
 .event-md :deep(th),
 .event-md :deep(td) {
@@ -486,6 +510,8 @@ function errorSummary(event) {
   flex-direction: column;
   gap: 6px;
   overflow-wrap: anywhere;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .evidence-head {
