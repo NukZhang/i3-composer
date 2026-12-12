@@ -85,14 +85,8 @@ async function loadUnitRepoFiles() {
   }
 }
 
-watch(() => [S.pbcId, S.tick], () => {
-  loadUnitRepo();
-  loadUnitRepoFiles();
-  loadStoryDag();
-}, { immediate: true });
-
 // User Story DAG 依赖编排与 Merge Queue 实时投影（#IL2A4A）：
-// 随 SSE 刷新（S.tick）同步最新队列状态；旧后端尚未启用该接口时静默降级不报红错。
+// 所有 ref/let 与加载函数必须声明在 immediate watch 之前，避免生产构建触发 TDZ ReferenceError。
 const storyDagOpen = ref(false);
 const storyDagState = ref(null);
 const storyDagUnsupported = ref(false);
@@ -129,6 +123,12 @@ async function loadStoryDag() {
   }
 }
 
+watch(() => [S.pbcId, S.tick], () => {
+  loadUnitRepo();
+  loadUnitRepoFiles();
+  loadStoryDag();
+}, { immediate: true });
+
 const unitMergeMode = computed(() => normalizeMergeMode(storyDagState.value?.mergeMode));
 const unitMergeModeInfo = computed(() => mergeModeMeta(unitMergeMode.value));
 const dagNodeByUpper = computed(() => {
@@ -145,9 +145,6 @@ const mergeQueueEntries = computed(() => normalizeMergeQueue(storyDagState.value
 const mergeQueueByStory = computed(() => indexMergeQueueByStory(storyDagState.value?.mergeQueue));
 const pendingMergeCount = computed(() => mergeQueueEntries.value.filter((e) => e.meta.canTriggerMerge).length);
 const canManageStoryDag = computed(() => (S.acts || []).some((a) => a === 'backlog' || a === 'build'));
-const itemsForStoryDag = computed(() => items.value.map((it) => (
-  it.kind === 'Story' ? { ...it, dependsOn: storyDependsOn(it) } : it
-)));
 
 function storyDependsOn(story) {
   if (!story?.id) return [];
@@ -323,6 +320,9 @@ function backlogBadge(item) {
 
 const items = computed(() => S.inbox.filter((x) => x.pbc === S.pbcId)
   .map((item) => ({ ...item, badge: backlogBadge(item) })));
+const itemsForStoryDag = computed(() => items.value.map((it) => (
+  it.kind === 'Story' ? { ...it, dependsOn: storyDependsOn(it) } : it
+)));
 
 // 前置文档就绪状态与当前单元待决策索引（#IL1P9Q）：均来自实时服务端投影。
 const docReadiness = computed(() => {

@@ -212,4 +212,35 @@ test('前端 API 契约、关键测试锚点与响应式/主题不变量（#IL2A
   // 4. BacklogItemEditModal 支持 dependsOn 编辑与提交透传
   assert.match(editModal, /data-testid="backlog-edit-dependsOn"/);
   assert.match(editModal, /payload\.dependsOn\s*=\s*parseDependsOnInput/);
+
+  // 5. 防回归：BuildView 的 immediate watch 绝不在 storyDag 状态变量声明前触发（消除生产构建 TDZ）
+  const watchIdx = buildVue.indexOf('watch(() => [S.pbcId, S.tick]');
+  assert.ok(watchIdx > 0, 'BuildView 应包含 S.pbcId/S.tick watch');
+  for (const decl of [
+    'const storyDagState = ref(null)',
+    'let storyDagReqSeq = 0',
+    'let storyDagAbort = null',
+    'async function loadStoryDag()',
+  ]) {
+    const idx = buildVue.indexOf(decl);
+    assert.ok(idx > 0 && idx < watchIdx, `${decl} 必须声明在 immediate watch 之前`);
+  }
+
+  // 6. 防回归：StoryDagModal 的复选框与单选框显式覆盖全局 input width:100%，防止挤压右侧文案
+  assert.match(
+    dagModal,
+    /\.sd-story-opt input\[type="checkbox"\]\s*\{[^}]*width:\s*auto;[^}]*min-width:\s*14px;[^}]*height:\s*14px;[^}]*flex:\s*0 0 auto;/s,
+  );
+  assert.match(
+    dagModal,
+    /\.sd-mode-card input\[type="radio"\]\s*\{[^}]*width:\s*auto;[^}]*min-width:\s*14px;[^}]*height:\s*14px;[^}]*flex:\s*0 0 auto;/s,
+  );
+  assert.match(
+    dagModal,
+    /\.sd-story-opt-body\s*\{[^}]*flex:\s*1;[^}]*min-width:\s*0;[^}]*white-space:\s*normal;[^}]*word-break:\s*break-word;/s,
+  );
+  assert.match(
+    dagModal,
+    /\.sd-mode-text\s*\{[^}]*flex:\s*1;[^}]*min-width:\s*0;[^}]*white-space:\s*normal;[^}]*word-break:\s*break-word;/s,
+  );
 });

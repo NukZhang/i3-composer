@@ -742,16 +742,24 @@ async function triggerMerge(storyId) {
   background: var(--bg-accent-soft);
 }
 .sd-story-opt input[type="checkbox"] {
-  margin: 3px 0 0;
+  width: auto;
+  min-width: 14px;
+  height: 14px;
+  padding: 0;
+  margin: 2px 0 0;
   flex: 0 0 auto;
   accent-color: var(--accent);
+  background: transparent;
+  border: 0;
 }
 .sd-story-opt-body {
-  flex: 1 1 auto;
+  flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
+  white-space: normal;
+  word-break: break-word;
 }
 .sd-story-opt-top {
   display: flex;
@@ -767,10 +775,10 @@ async function triggerMerge(storyId) {
 }
 .sd-story-opt-title {
   font-size: 11.5px;
+  line-height: 1.4;
   color: var(--tx-4);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  word-break: break-word;
 }
 .sd-mini-dep {
   font-size: 10px;
@@ -853,20 +861,34 @@ async function triggerMerge(storyId) {
   border-color: var(--line-accent);
   background: var(--bg-accent-soft);
 }
-.sd-mode-card input {
-  margin: 3px 0 0;
-  accent-color: var(--accent);
+.sd-mode-card input[type="radio"] {
+  width: auto;
+  min-width: 14px;
+  height: 14px;
+  padding: 0;
+  margin: 2px 0 0;
   flex: 0 0 auto;
+  accent-color: var(--accent);
+  background: transparent;
+  border: 0;
 }
 .sd-mode-text {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-width: 0;
+  white-space: normal;
+  word-break: break-word;
 }
 .sd-mode-text strong {
   font-size: 12px;
   color: var(--tx-1);
+}
+.sd-mode-text .small {
+  line-height: 1.45;
+  white-space: normal;
+  word-break: break-word;
 }
 .sd-cycle-alert {
   padding: 10px 12px;
