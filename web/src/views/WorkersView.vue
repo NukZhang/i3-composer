@@ -1,26 +1,212 @@
 <script setup>
-// Agent 工厂（v3.1）：把「生产 Agent 的人」和「被交付的 Agent」分开。
+// Agent 工厂（v3.1 / #IL2BY8）：把「生产 Agent 的人」和「被交付的 Agent」分开。
 //
-//   平台员工：写代码 / 跑测试 / 画原型 / 部署 / 续写 BRD 的执行者，固定 5 名，
-//             不对外交付、没有评测集、不单独打 tag——升级它就是升级平台。
+//   平台员工：需求分析 / 原型设计 / 方案编码 / 独立审码 / 测试验收 / 构建发布，固定 6 名，
+//             支持单员工独立配置（模型覆盖、并发上限、补充提示词、岗位专属参数）、
+//             实时多任务执行态卡片与消耗统计；不对外交付、不单独打 tag。
 //   交付的 Agent：客户拿到手的那一屏工具，随交付单元走四阶段、有评测集、
 //             能进发布批次——升级它就是一次交付。
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
-import { S, refresh, toast } from '../store.js';
+import WorkerConfigModal from '../components/WorkerConfigModal.vue';
+import { S, navigateWorkbench, refresh, toast } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
+import {
+  DEFAULT_MAX_CONCURRENCY,
+  activeCountOfWorker,
+  activeTasksOfWorker,
+  clampWorkerConcurrency,
+  effectiveWorkerModel,
+  formatElapsedDuration,
+  formatWorkerStage,
+  formatWorkerStats,
+  getPlatformWorkerMeta,
+  isWorkerApiUnsupportedError,
+  mergeWorkerActivity,
+  reviewStrictnessMeta,
+  sortPlatformWorkers,
+  workerStageTone,
+  workerStatusMeta,
+} from '../workerFactory.js';
+
+const STAGES = ['方案', '原型', '构建', '验证'];
+
+// ── 平台员工实时运行态与配置弹窗状态 ───────────────────────────────
+const activitySnapshot = ref(null);
+const activitySupported = ref(true);
+const activityRefreshing = ref(false);
+const nowMs = ref(Date.now());
+const configTargetId = ref('');
+
+let activityAbort = null;
+let activityReqSeq = 0;
+let activityPollTimer = null;
+let clockTimer = null;
 
 const products = computed(() => S.agents.filter((a) => a.product));
-const workers = computed(() => S.agents.filter((a) => !a.product));
-const STAGES = ['方案', '原型', '构建', '验证'];
-const jobs = {
-  'x-fe': '代码与测试草稿',
-  'x-qa': 'BDD 用例与验收报告',
-  'x-ui': '页面与交互原型草稿',
-  'x-ops': '构建与部署诊断报告',
-  'x-ba': 'BRD 续写与工作项草稿',
-};
+const rawWorkers = computed(() => S.agents.filter((a) => !a.product));
+const mergedWorkers = computed(() => mergeWorkerActivity(rawWorkers.value, activitySnapshot.value));
+const workers = computed(() => sortPlatformWorkers(mergedWorkers.value));
+
+const platformDefaultModel = computed(() => {
+  const fromActivity = String(activitySnapshot.value?.defaultModel || '').trim();
+  if (fromActivity) return fromActivity;
+  for (const w of workers.value) {
+    const def = String(w?.worker?.defaultModel || '').trim();
+    if (def) return def;
+  }
+  for (const w of workers.value) {
+    const m = String(w?.worker?.model || '').trim();
+    if (m) return m;
+  }
+  return '';
+});
+
+const enabledWorkerCount = computed(() => workers.value.filter((a) => a.worker?.enabled !== false).length);
+const runningWorkerCount = computed(() => workers.value.filter((a) => activeCountOfWorker(a.worker) > 0).length);
+const totalActiveTaskCount = computed(() => (
+  workers.value.reduce((sum, a) => sum + activeCountOfWorker(a.worker), 0)
+));
+const hasActiveTasks = computed(() => totalActiveTaskCount.value > 0);
+
+const configTarget = computed(() => (
+  workers.value.find((a) => a.id === configTargetId.value) || null
+));
+
+function workerDuty(a) {
+  return getPlatformWorkerMeta(a?.id)?.duty || a?.spe || '';
+}
+
+function workerDisplayName(a) {
+  return a?.n || getPlatformWorkerMeta(a?.id)?.name || a?.id || '';
+}
+
+function workerModel(a) {
+  return effectiveWorkerModel(a?.worker, platformDefaultModel.value);
+}
+
+function hasCustomModel(a) {
+  return Boolean(String(a?.worker?.modelOverride || '').trim());
+}
+
+function workerConcurrency(a) {
+  return clampWorkerConcurrency(a?.worker?.maxConcurrency, DEFAULT_MAX_CONCURRENCY);
+}
+
+function workerStatus(a) {
+  return workerStatusMeta(a?.worker, platformDefaultModel.value);
+}
+
+function workerTasks(a) {
+  return activeTasksOfWorker(a?.worker);
+}
+
+function workerStats(a) {
+  return formatWorkerStats(a?.worker?.stats);
+}
+
+function canDispatchManual(a) {
+  if (!a?.worker?.canRun) return false;
+  if (a.worker?.enabled === false) return false;
+  if (!workerModel(a)) return false;
+  if (submitting.value) return false;
+  const active = activeCountOfWorker(a.worker);
+  const limit = workerConcurrency(a);
+  if (active >= limit) return false;
+  return true;
+}
+
+function unitDisplayName(unitId) {
+  const id = String(unitId || '').trim();
+  if (!id) return '';
+  const hit = S.units.find((u) => u.id === id);
+  return hit ? hit.name : id;
+}
+
+function canJumpToTaskItem(t) {
+  return Boolean(String(t?.unit || '').trim() && String(t?.storyId || '').trim());
+}
+
+function openTaskItem(t) {
+  if (!canJumpToTaskItem(t)) return;
+  navigateWorkbench({
+    view: 'item',
+    unitId: String(t.unit).trim(),
+    itemId: String(t.storyId).trim(),
+  });
+}
+
+function openConfigModal(a) {
+  if (!a?.id) return;
+  configTargetId.value = a.id;
+}
+
+function closeConfigModal() {
+  configTargetId.value = '';
+}
+
+async function loadWorkerActivity(force = false) {
+  if (!activitySupported.value && !force) return;
+  if (activityAbort) {
+    activityAbort.abort();
+    activityAbort = null;
+  }
+  const seq = ++activityReqSeq;
+  const ctrl = new AbortController();
+  activityAbort = ctrl;
+  activityRefreshing.value = true;
+  try {
+    const out = await api.workerActivity(ctrl.signal);
+    if (seq !== activityReqSeq || ctrl.signal.aborted) return;
+    activitySupported.value = true;
+    activitySnapshot.value = out || null;
+  } catch (e) {
+    if (seq !== activityReqSeq || ctrl.signal.aborted) return;
+    // 旧后端未实现 /api/workers/activity 时静默降级，沿用 /api/agents 投影不报错。
+    if (isWorkerApiUnsupportedError(e)) {
+      activitySupported.value = false;
+      activitySnapshot.value = null;
+    }
+  } finally {
+    if (seq === activityReqSeq) {
+      activityRefreshing.value = false;
+      activityAbort = null;
+    }
+  }
+}
+
+async function onWorkerConfigSaved() {
+  await refresh();
+  await loadWorkerActivity(true);
+}
+
+function stopLiveTimers() {
+  if (activityPollTimer) {
+    clearInterval(activityPollTimer);
+    activityPollTimer = null;
+  }
+  if (clockTimer) {
+    clearInterval(clockTimer);
+    clockTimer = null;
+  }
+}
+
+function syncLiveTimers() {
+  stopLiveTimers();
+  if (!hasActiveTasks.value) return;
+  nowMs.value = Date.now();
+  clockTimer = setInterval(() => {
+    nowMs.value = Date.now();
+  }, 1000);
+  if (activitySupported.value) {
+    activityPollTimer = setInterval(() => {
+      loadWorkerActivity();
+    }, 3000);
+  }
+}
+
+// ── 手动派发任务 ──────────────────────────────────────────────────
 const selectedId = ref('');
 const selected = computed(() => workers.value.find((a) => a.id === selectedId.value));
 const task = ref('');
@@ -31,6 +217,7 @@ const error = ref('');
 const availableUnits = computed(() => S.units.filter((u) => u.proj === S.projId));
 
 function choose(a) {
+  if (!canDispatchManual(a)) return;
   selectedId.value = a.id;
   task.value = '';
   unit.value = '';
@@ -40,7 +227,7 @@ function choose(a) {
 
 async function run() {
   const a = selected.value;
-  if (!a?.worker?.canRun || !a.worker.model || a.worker.running || submitting.value || !task.value.trim()) return;
+  if (!a || !canDispatchManual(a) || !task.value.trim()) return;
   submitting.value = true;
   result.value = null;
   error.value = '';
@@ -51,9 +238,11 @@ async function run() {
   } finally {
     submitting.value = false;
     await refresh();
+    await loadWorkerActivity();
   }
 }
 
+// ── 交付的 Agent ──────────────────────────────────────────────────
 function openAgent(id) {
   S.agentId = id;
   S.agTab = '0';
@@ -70,6 +259,57 @@ const ev = computed(() => products.value.reduce((n, x) => n + (x.eval ? x.eval[0
 const en = computed(() => products.value.reduce((n, x) => n + (x.eval ? x.eval[1] : 0), 0));
 const rate = computed(() => (en.value ? Math.round((ev.value / en.value) * 100) + '%' : '—'));
 const deliveredCount = computed(() => products.value.filter(delivered).length);
+
+const kpiCards = computed(() => [
+  {
+    key: 'workers',
+    label: '平台员工',
+    value: `${workers.value.length} 名`,
+    sub: `已启用 ${enabledWorkerCount.value} 名`,
+    color: 'var(--tx-2)',
+    testId: 'workers-kpi-total',
+  },
+  {
+    key: 'live',
+    label: '运行中员工 / 活跃任务',
+    value: `${runningWorkerCount.value} 人 / ${totalActiveTaskCount.value} 任务`,
+    sub: totalActiveTaskCount.value > 0 ? '实时同步中' : '当前全员空闲',
+    color: totalActiveTaskCount.value > 0 ? 'var(--warn)' : 'var(--tx-7)',
+    testId: 'workers-live-kpi',
+  },
+  {
+    key: 'products',
+    label: '交付的 Agent',
+    value: `${products.value.length} 个`,
+    sub: '',
+    color: 'var(--purple)',
+    testId: 'workers-kpi-products',
+  },
+  {
+    key: 'inProgress',
+    label: '在产',
+    value: `${products.value.filter((a) => !delivered(a)).length} 个`,
+    sub: '',
+    color: 'var(--warn)',
+    testId: 'workers-kpi-wip',
+  },
+  {
+    key: 'delivered',
+    label: '已交付',
+    value: `${deliveredCount.value} 个`,
+    sub: '',
+    color: 'var(--ok)',
+    testId: 'workers-kpi-delivered',
+  },
+  {
+    key: 'eval',
+    label: '评测通过率',
+    value: rate.value,
+    sub: '',
+    color: 'var(--info)',
+    testId: 'workers-kpi-eval',
+  },
+]);
 
 // ── ISS-16 经验规则 ────────────────────────────────────────────────
 // 四类规则按固定顺序分组（口径 / 环境约束 / 操作约束 / 反例），与后端
@@ -166,30 +406,50 @@ async function rollbackRule(rule) {
   }
 }
 
-onMounted(loadRules);
+// 订阅 SSE 驱动的 S.tick 变更与活跃任务态，保持实时同步。
+watch(() => S.tick, () => {
+  if (activitySupported.value) loadWorkerActivity();
+});
+
+watch(() => S.projId, () => {
+  loadRules();
+});
+
+watch([hasActiveTasks, activitySupported], () => {
+  syncLiveTimers();
+});
+
+onMounted(async () => {
+  loadRules();
+  await loadWorkerActivity();
+  syncLiveTimers();
+});
+
+onBeforeUnmount(() => {
+  stopLiveTimers();
+  if (activityAbort) {
+    activityAbort.abort();
+    activityAbort = null;
+  }
+});
 </script>
 
 <template>
   <PageHeader
     title="Agent 工厂"
-    sub="员工是平台自带的执行者；被交付、被评测、被版本化的是他们生产出来的 Agent。两者不混在一个花名册里。"
+    sub="员工是平台自带的执行者（支持按岗位独立配置模型、并发上限与提示词）；被交付、被评测、被版本化的是他们生产出来的 Agent。"
   />
 
-  <div class="row wrap" style="gap: 7px; margin-bottom: 11px">
+  <div class="wf-kpi-grid">
     <div
-      v-for="x in [
-        ['平台员工', workers.length + ' 名', 'var(--tx-7)'],
-        ['交付的 Agent', products.length + ' 个', 'var(--purple)'],
-        ['在产', products.filter((a) => !delivered(a)).length + ' 个', 'var(--warn)'],
-        ['已交付', deliveredCount + ' 个', 'var(--ok)'],
-        ['评测通过率', rate, 'var(--info)'],
-      ]"
-      :key="x[0]"
-      class="card tight"
-      style="flex: 1; min-width: 130px; margin: 0; background: var(--bg-panel)"
+      v-for="x in kpiCards"
+      :key="x.key"
+      class="card tight wf-kpi-card"
+      :data-testid="x.testId"
     >
-      <div class="small muted">{{ x[0] }}</div>
-      <div :style="'font-size:17px;font-weight:650;color:' + x[2]">{{ x[1] }}</div>
+      <div class="small muted wf-kpi-label">{{ x.label }}</div>
+      <div class="wf-kpi-val" :style="{ color: x.color }">{{ x.value }}</div>
+      <div v-if="x.sub" class="small muted wf-kpi-sub">{{ x.sub }}</div>
     </div>
   </div>
 
@@ -203,7 +463,7 @@ onMounted(loadRules);
     <div v-if="!products.length" class="small muted">这个演示项目里还没有交付的 Agent。</div>
     <div v-for="a in products" :key="a.id" class="agent-row" @click="openAgent(a.id)">
       <div style="min-width: 0; flex: 1">
-        <div class="row" style="gap: 7px">
+        <div class="row wrap" style="gap: 7px">
           <span style="font-size: 13px; font-weight: 600; color: var(--tx-1)">{{ a.n }}</span>
           <span class="tag t-purple" style="font-size: 9px">产物</span>
           <span class="mono small" style="color: var(--info)">v{{ a.ver }}</span>
@@ -231,35 +491,196 @@ onMounted(loadRules);
     </div>
   </div>
 
-  <div class="card">
+  <!-- 平台员工（6 名固定顺序 + 独立配置 + 实时多任务执行态 + 消耗统计） -->
+  <div class="card" data-testid="platform-workers-card">
     <div class="ch">
       <span v-html="icon('users')" /><h3>平台员工</h3>
+      <span class="tag t-gray" style="font-size: 10px">{{ workers.length }} 名</span>
+      <span v-if="totalActiveTaskCount > 0" class="tag t-warn" style="font-size: 10px">
+        <span class="wf-pulse-dot" /> 活跃任务 {{ totalActiveTaskCount }}
+      </span>
       <span class="spacer" />
-      <span class="small muted">选择员工派发任务</span>
+      <button
+        type="button"
+        class="btn tiny ghost"
+        :disabled="activityRefreshing"
+        data-testid="workers-refresh-activity-btn"
+        @click="loadWorkerActivity(true)"
+      >
+        <span v-html="icon('refresh', 11)" /> {{ activityRefreshing ? '刷新中…' : '刷新运行态' }}
+      </button>
     </div>
-    <div v-for="a in workers" :key="a.id" class="row wrap" :data-worker="a.id" style="padding: 8px 0; border-bottom: 1px solid var(--line-e); gap: 9px">
-      <span style="font-size: 12.5px; font-weight: 600; color: var(--tx-2); min-width: 120px">{{ a.n }}</span>
-      <span class="small muted" style="flex: 1">{{ jobs[a.id] || a.spe }}</span>
-      <span v-if="a.worker?.model" class="small muted">{{ a.worker.model }}</span>
-      <span class="tag" :class="a.worker?.running ? 't-warn' : 't-gray'">{{ a.worker?.running ? '执行中' : a.worker?.model ? '空闲' : '模型未接入' }}</span>
-      <button class="btn small" :disabled="submitting || !a.worker?.model || !a.worker?.canRun || a.worker.running" @click="choose(a)">派发任务</button>
+
+    <div v-if="!workers.length" class="small muted">暂无已登记的平台员工。</div>
+
+    <div class="wf-worker-list">
+      <div
+        v-for="a in workers"
+        :key="a.id"
+        class="wf-worker-card"
+        :class="{
+          running: workerStatus(a).running,
+          disabled: a.worker?.enabled === false,
+        }"
+        :data-worker="a.id"
+      >
+        <div class="wf-worker-main">
+          <div class="wf-worker-info">
+            <div class="wf-worker-top">
+              <span class="wf-worker-name">{{ workerDisplayName(a) }}</span>
+              <span class="mono wf-worker-id">{{ a.id }}</span>
+              <span
+                class="tag"
+                :class="workerStatus(a).tone"
+                :data-testid="'worker-status-' + a.id"
+              >
+                <span v-if="workerStatus(a).running" class="wf-pulse-dot" />
+                {{ workerStatus(a).label }}
+              </span>
+              <span
+                v-if="a.worker?.enabled === false && workerStatus(a).running"
+                class="tag t-err"
+                style="font-size: 9.5px"
+              >已停用</span>
+              <span
+                class="tag t-gray mono"
+                style="font-size: 10px"
+                :data-testid="'worker-concurrency-' + a.id"
+              >并发 {{ workerConcurrency(a) }}</span>
+              <span
+                v-if="a.id === 'x-fe' && a.worker?.maxReworkRounds"
+                class="tag t-gray"
+                style="font-size: 10px"
+              >修复上限 {{ a.worker.maxReworkRounds }} 轮</span>
+              <span
+                v-if="a.id === 'x-reviewer' && a.worker?.reviewStrictness"
+                class="tag t-purple"
+                style="font-size: 10px"
+              >评审·{{ reviewStrictnessMeta(a.worker.reviewStrictness).shortLabel }}</span>
+              <span
+                v-if="a.worker?.systemPromptExtra && String(a.worker.systemPromptExtra).trim()"
+                class="tag t-info"
+                style="font-size: 10px"
+              >含补充提示词</span>
+            </div>
+
+            <div class="small muted wf-worker-duty">{{ workerDuty(a) }}</div>
+
+            <div class="wf-worker-meta">
+              <span class="wf-model-chip">
+                <span class="small muted">生效模型</span>
+                <span class="mono wf-model-name" :data-testid="'worker-model-' + a.id">
+                  {{ workerModel(a) || '未接入' }}
+                </span>
+                <span
+                  v-if="hasCustomModel(a)"
+                  class="tag t-accent"
+                  style="font-size: 9.5px"
+                  :data-testid="'worker-custom-model-badge-' + a.id"
+                >自定义模型</span>
+              </span>
+              <span
+                v-if="workerStats(a)"
+                class="small muted wf-stats-text"
+                :data-testid="'worker-stats-' + a.id"
+              >
+                {{ workerStats(a).summary }}
+              </span>
+            </div>
+          </div>
+
+          <div class="wf-worker-actions">
+            <button
+              type="button"
+              class="btn small"
+              :data-testid="'worker-config-btn-' + a.id"
+              @click="openConfigModal(a)"
+            >
+              配置
+            </button>
+            <button
+              type="button"
+              class="btn small"
+              :data-testid="'worker-dispatch-btn-' + a.id"
+              :disabled="!canDispatchManual(a)"
+              @click="choose(a)"
+            >
+              派发任务
+            </button>
+          </div>
+        </div>
+
+        <!-- 实时活跃任务展开条 -->
+        <div
+          v-if="workerTasks(a).length"
+          class="wf-active-tasks"
+          :data-testid="'worker-active-tasks-' + a.id"
+        >
+          <div class="wf-active-tasks-hd small muted">
+            正在执行（{{ workerTasks(a).length }}）
+          </div>
+          <div class="wf-task-list">
+            <component
+              :is="canJumpToTaskItem(t) ? 'button' : 'div'"
+              v-for="(t, idx) in workerTasks(a)"
+              :key="t.taskId || `${a.id}-${t.storyId || idx}`"
+              :type="canJumpToTaskItem(t) ? 'button' : undefined"
+              class="wf-task-pill"
+              :class="{ clickable: canJumpToTaskItem(t) }"
+              :data-testid="t.taskId ? 'worker-active-task-' + t.taskId : undefined"
+              @click="canJumpToTaskItem(t) && openTaskItem(t)"
+            >
+              <span v-if="t.unit" class="tag t-gray wf-task-unit">{{ unitDisplayName(t.unit) }}</span>
+              <span v-if="t.storyId" class="mono wf-task-story">{{ t.storyId }}</span>
+              <span class="tag" :class="workerStageTone(t.stage)" style="font-size: 9.5px">
+                {{ formatWorkerStage(t.stage) }}
+              </span>
+              <span v-if="t.detail" class="small wf-task-detail">{{ t.detail }}</span>
+              <span class="spacer" />
+              <span v-if="t.startedAt" class="mono small muted wf-task-meta">
+                {{ formatElapsedDuration(t.startedAt, nowMs) }}
+              </span>
+              <span v-if="t.model" class="mono small muted wf-task-meta">{{ t.model }}</span>
+              <span v-if="canJumpToTaskItem(t)" class="wf-task-arrow" title="前往工作项详情">→</span>
+            </component>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 
-  <div v-if="selected" class="card">
-    <div class="ch"><h3>{{ selected.n }} · {{ jobs[selected.id] }}</h3></div>
+  <!-- 手动派发任务面板 -->
+  <div v-if="selected" class="card" data-testid="worker-dispatch-card">
+    <div class="ch">
+      <h3>{{ workerDisplayName(selected) }} · {{ workerDuty(selected) }}</h3>
+      <span class="spacer" />
+      <button type="button" class="btn tiny ghost" :disabled="submitting" @click="selectedId = ''">收起</button>
+    </div>
     <form class="col" style="gap: 9px" @submit.prevent="run">
-      <label for="worker-task" class="small muted">任务内容将发送至火山方舟</label>
-      <textarea id="worker-task" v-model="task" class="md-edit" rows="5" style="min-height: 0; width: 100%" :disabled="submitting" placeholder="填写任务目标、已有材料和交付要求" required />
-      <label v-if="['x-qa', 'x-ops'].includes(selected.id)" class="row small" style="gap: 8px">
+      <label for="worker-task" class="small muted">
+        任务内容将由当前生效模型（<span class="mono">{{ workerModel(selected) || '未配置' }}</span>）执行
+      </label>
+      <textarea
+        id="worker-task"
+        v-model="task"
+        class="md-edit"
+        rows="5"
+        style="min-height: 0; width: 100%"
+        :disabled="submitting"
+        placeholder="填写任务目标、已有材料和交付要求"
+        required
+      />
+      <label v-if="['x-qa', 'x-ops', 'x-reviewer'].includes(selected.id)" class="row wrap small" style="gap: 8px">
         附上单元账本证据
-        <select v-model="unit" :disabled="submitting">
+        <select v-model="unit" :disabled="submitting" style="width: auto; min-width: 180px">
           <option value="">不附加</option>
           <option v-for="u in availableUnits" :key="u.id" :value="u.id">{{ u.name }}</option>
         </select>
       </label>
       <div>
-        <button class="btn small primary" :disabled="!selected.worker?.canRun || submitting || selected.worker?.running || !task.trim()">{{ submitting ? '正在生成…' : '执行任务' }}</button>
+        <button class="btn small primary" :disabled="!canDispatchManual(selected) || !task.trim()">
+          {{ submitting ? '正在生成…' : '执行任务' }}
+        </button>
       </div>
     </form>
     <p v-if="error" role="alert">{{ error }}</p>
@@ -324,7 +745,7 @@ onMounted(loadRules);
         <div class="small muted">提出规则候选（必须带出处 dispatch；人审后才生效）</div>
         <div class="row wrap" style="gap: 8px">
           <input v-model="ruleDraft.id" class="small" style="flex: 1; min-width: 120px" placeholder="规则标识" :disabled="ruleSubmitting" />
-          <select v-model="ruleDraft.category" class="small" :disabled="ruleSubmitting">
+          <select v-model="ruleDraft.category" class="small" style="width: auto; min-width: 110px" :disabled="ruleSubmitting">
             <option v-for="[key, label] in RULE_GROUPS" :key="key" :value="key">{{ label }}</option>
           </select>
           <input v-model="ruleDraft.dispatchId" class="small" style="flex: 1; min-width: 140px" placeholder="出处 dispatch" :disabled="ruleSubmitting" />
@@ -336,4 +757,220 @@ onMounted(loadRules);
       </form>
     </template>
   </div>
+
+  <WorkerConfigModal
+    :open="Boolean(configTarget)"
+    :worker-agent="configTarget"
+    :platform-default-model="platformDefaultModel"
+    @close="closeConfigModal"
+    @saved="onWorkerConfigSaved"
+  />
 </template>
+
+<style scoped>
+.wf-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));
+  gap: 8px;
+  margin-bottom: 11px;
+  min-width: 0;
+  max-width: 100%;
+}
+.wf-kpi-card {
+  margin: 0;
+  background: var(--bg-panel);
+  min-width: 0;
+}
+.wf-kpi-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wf-kpi-val {
+  font-size: 16.5px;
+  font-weight: 650;
+  line-height: 1.3;
+  margin-top: 2px;
+  word-break: break-word;
+}
+.wf-kpi-sub {
+  font-size: 10.5px;
+  margin-top: 2px;
+}
+.wf-worker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.wf-worker-card {
+  border: 1px solid var(--line-e);
+  border-radius: 9px;
+  background: var(--bg-panel);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  transition: border-color .15s ease, background .15s ease;
+}
+.wf-worker-card.running {
+  border-color: var(--line-warn2);
+  background: var(--bg-warn-soft2);
+}
+.wf-worker-card.disabled {
+  opacity: .78;
+  border-style: dashed;
+}
+.wf-worker-main {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
+.wf-worker-info {
+  flex: 1 1 280px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.wf-worker-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.wf-worker-name {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--tx-1);
+}
+.wf-worker-id {
+  font-size: 10.5px;
+  color: var(--tx-9);
+  background: var(--bg-inset);
+  border: 1px solid var(--line-f);
+  padding: 0 5px;
+  border-radius: 4px;
+}
+.wf-worker-duty {
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.wf-worker-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-top: 2px;
+  min-width: 0;
+}
+.wf-model-chip {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.wf-model-name {
+  font-size: 11px;
+  color: var(--tx-3);
+  overflow-wrap: anywhere;
+}
+.wf-stats-text {
+  font-size: 11px;
+  color: var(--tx-6);
+  overflow-wrap: anywhere;
+}
+.wf-worker-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+.wf-pulse-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warn);
+  animation: wf-pulse 1.3s ease-in-out infinite;
+  flex: 0 0 auto;
+}
+@keyframes wf-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: .35; transform: scale(.82); }
+}
+.wf-active-tasks {
+  border-top: 1px dashed var(--line-g);
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.wf-active-tasks-hd {
+  font-size: 10.5px;
+}
+.wf-task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.wf-task-pill {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--line-f);
+  background: var(--bg-card);
+  color: var(--tx-2);
+  min-width: 0;
+  max-width: 100%;
+}
+.wf-task-pill.clickable {
+  cursor: pointer;
+  transition: border-color .14s ease, background .14s ease;
+}
+.wf-task-pill.clickable:hover {
+  border-color: var(--line-accent);
+  background: var(--bg-accent-soft);
+}
+.wf-task-unit {
+  font-size: 10px;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wf-task-story {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--tx-1);
+}
+.wf-task-detail {
+  color: var(--tx-4);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.wf-task-meta {
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+.wf-task-arrow {
+  color: var(--accent-tx2);
+  font-weight: 700;
+  font-size: 12px;
+  flex: 0 0 auto;
+}
+</style>
