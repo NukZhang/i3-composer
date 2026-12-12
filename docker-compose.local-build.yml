@@ -1,14 +1,16 @@
-# 与工作区 docker-local/compose.yml 一起使用，构建路径相对第一份 Compose 文件。
+# 工作区和发布 CI 共用构建定义。相对路径以 Compose 项目目录为准。
 services:
   app:
     build: &composer-build
       context: ${I3_COMPOSER_BUILD_CONTEXT:-../i3-composer}
       dockerfile: Dockerfile
       target: app
+      args:
+        I3_COMPOSER_BASE_PREFIX: ${I3_COMPOSER_BASE_PREFIX:-}
   go-test:
     build:
       <<: *composer-build
-      target: go-build
+      target: go-test
   e2e:
     build:
       <<: *composer-build

@@ -1,6 +1,7 @@
 ARG I3_DSH_DEBIAN_IMAGE=node:24.11.1-bookworm
+ARG I3_COMPOSER_BASE_PREFIX=
 
-FROM alpine:3.22 AS node-build
+FROM ${I3_COMPOSER_BASE_PREFIX}alpine:3.22 AS node-build
 ARG APK_MIRROR=https://mirrors.aliyun.com/alpine
 RUN sed -i "s|https://dl-cdn.alpinelinux.org/alpine|${APK_MIRROR}|" /etc/apk/repositories \
     && apk add --no-cache nodejs npm
@@ -15,7 +16,7 @@ COPY web/public ./public
 ARG VITE_DOCMOST_URL=http://127.0.0.1:3080/
 RUN npm run build
 
-FROM alpine:3.22 AS go-build
+FROM ${I3_COMPOSER_BASE_PREFIX}alpine:3.22 AS go-build
 ARG TARGETARCH
 ARG GO_DOWNLOAD_BASE=https://mirrors.aliyun.com/golang
 ARG APK_MIRROR=https://mirrors.aliyun.com/alpine
@@ -45,12 +46,16 @@ COPY cmd ./cmd
 COPY internal ./internal
 RUN go build -trimpath -o /out/i3-composer ./cmd/i3-composer
 
+FROM go-build AS go-test
+# 发布验收需要覆盖 deploy 下的 Go 包，应用编译不依赖这些部署辅助程序。
+COPY deploy ./deploy
+
 FROM node-build AS e2e
 RUN apk add --no-cache chromium \
     && npm install --prefix /tmp/regression --no-audit --no-fund --no-save playwright@1.58.2
 ENV CHROMIUM_PATH=/usr/bin/chromium
 
-FROM node:24.22.3-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5 AS app
+FROM ${I3_COMPOSER_BASE_PREFIX}node:24.22.3-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5 AS app
 ARG APK_MIRROR=https://mirrors.aliyun.com/alpine
 WORKDIR /app
 # 预装 JDK 21 与 Maven，使容器原生支持 AD 声明的 Java Spring Boot 3 + Vue 3 项目构建与真跑测试（#IL1PPO）。
