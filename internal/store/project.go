@@ -248,22 +248,24 @@ type PrototypeDeliveryDraft struct {
 // ItemUpdated 是更新未开始工作项元信息的事实载荷。
 // 仅在工作项仍处于未开始态时生效，避免覆盖正在执行或已完成的历史。
 type ItemUpdated struct {
-	ID       string   `json:"id"`
-	Title    string   `json:"t,omitempty"`
-	PT       *int     `json:"pt,omitempty"`
-	Owner    *string  `json:"owner,omitempty"`
-	Parent   *string  `json:"parent,omitempty"`
-	Type     *string  `json:"type,omitempty"`
-	Mode     *string  `json:"mode,omitempty"`
-	Accept   []string `json:"accept,omitempty"`
-	Data     []string `json:"data,omitempty"`
-	AcceptBy string   `json:"acceptBy,omitempty"`
-	ComplyBy string   `json:"complyBy,omitempty"`
+	ID        string   `json:"id"`
+	Title     string   `json:"t,omitempty"`
+	PT        *int     `json:"pt,omitempty"`
+	Owner     *string  `json:"owner,omitempty"`
+	Parent    *string  `json:"parent,omitempty"`
+	Type      *string  `json:"type,omitempty"`
+	Mode      *string  `json:"mode,omitempty"`
+	Accept    []string `json:"accept,omitempty"`
+	Data      []string `json:"data,omitempty"`
+	DependsOn []string `json:"dependsOn,omitempty"`
+	AcceptBy  string   `json:"acceptBy,omitempty"`
+	ComplyBy  string   `json:"complyBy,omitempty"`
 	// Clear* 标记 PATCH 显式清空对应可选字段，同时保持旧账本增量更新语义兼容。
-	ClearAccept   bool `json:"clearAccept,omitempty"`
-	ClearData     bool `json:"clearData,omitempty"`
-	ClearAcceptBy bool `json:"clearAcceptBy,omitempty"`
-	ClearComplyBy bool `json:"clearComplyBy,omitempty"`
+	ClearAccept    bool `json:"clearAccept,omitempty"`
+	ClearData      bool `json:"clearData,omitempty"`
+	ClearDependsOn bool `json:"clearDependsOn,omitempty"`
+	ClearAcceptBy  bool `json:"clearAcceptBy,omitempty"`
+	ClearComplyBy  bool `json:"clearComplyBy,omitempty"`
 }
 
 // ItemDeleted 是删除未开始工作项的事实载荷。
@@ -413,11 +415,12 @@ type Item struct {
 	// 它们和别的状态一样是事实的一部分（随 item.created 落账），
 	// 不是 BFF 的临时变量——否则重启一次，「谁验收、碰哪些表」就没了，
 	// 而准入的门槛还在，工作项会变成永远进不去也说不清缺什么的孤儿。
-	Accept   []string `json:"accept,omitempty"`   // 验收口径，Given/When/Then
-	Data     []string `json:"data,omitempty"`     // 要碰的库表 / 字段
-	AcceptBy string     `json:"acceptBy,omitempty"` // 验收人
-	ComplyBy string     `json:"complyBy,omitempty"` // 合规背责人
-	Notes    []ItemNote `json:"notes,omitempty"`    // 协作对话与补充约束（#IL1P9Q）
+	Accept    []string   `json:"accept,omitempty"`    // 验收口径，Given/When/Then
+	Data      []string   `json:"data,omitempty"`      // 要碰的库表 / 字段
+	DependsOn []string   `json:"dependsOn,omitempty"` // 显式前置依赖工作项编号（Story DAG 硬依赖）
+	AcceptBy  string     `json:"acceptBy,omitempty"`  // 验收人
+	ComplyBy  string     `json:"complyBy,omitempty"`  // 合规背责人
+	Notes     []ItemNote `json:"notes,omitempty"`     // 协作对话与补充约束（#IL1P9Q）
 
 	// Admit 是最近一次入口准入的结论。它不参与 run 状态机——
 	// 那是 workflow 的事；这里只回答「进流水线之前判过什么」。
@@ -871,6 +874,7 @@ func apply(v *View, f Fact) error {
 		if it.ID == "" {
 			return fmt.Errorf("item 事缺少 id")
 		}
+		it.DependsOn = normalizeItemDependsOn(it.ID, it.DependsOn)
 		if it.Steps == nil && it.Kind == "Story" {
 			it.Steps = StepPlan(it.Env)
 		} else if ensureReviewStep(&it) {
@@ -918,6 +922,11 @@ func apply(v *View, f Fact) error {
 			it.Data = nil
 		} else if len(p.Data) > 0 {
 			it.Data = p.Data
+		}
+		if p.ClearDependsOn {
+			it.DependsOn = nil
+		} else if len(p.DependsOn) > 0 {
+			it.DependsOn = normalizeItemDependsOn(it.ID, p.DependsOn)
 		}
 		if p.ClearAcceptBy {
 			it.AcceptBy = ""
@@ -1753,4 +1762,35 @@ func (v *View) requestRepairRetest(item *Item, version string) {
 			return
 		}
 	}
+}
+
+// normalizeItemDependsOn 对工作项的显式前置依赖做确定性清洗：
+// 去首尾空格、过滤空串、过滤自引用（不区分大小写）、按首次出现保序去重（不区分大小写）。
+// 无有效依赖时统一返回 nil，确保旧账本与无依赖项在 JSON 序列化时省略 dependsOn 字段。
+func normalizeItemDependsOn(selfID string, deps []string) []string {
+	if len(deps) == 0 {
+		return nil
+	}
+	self := strings.TrimSpace(selfID)
+	seen := make(map[string]struct{}, len(deps))
+	out := make([]string, 0, len(deps))
+	for _, raw := range deps {
+		dep := strings.TrimSpace(raw)
+		if dep == "" {
+			continue
+		}
+		if self != "" && strings.EqualFold(dep, self) {
+			continue
+		}
+		key := strings.ToUpper(dep)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, dep)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }

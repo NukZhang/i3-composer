@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -155,5 +156,78 @@ func TestParseBacklogMarkdownRichFormattingAndSubheadings(t *testing.T) {
 	}
 	if _, ok := byID["US-99"]; ok {
 		t.Fatalf("代码围栏中的示例 Story 不应被解析")
+	}
+}
+
+func TestParseBacklogMarkdownDependsOn(t *testing.T) {
+	md := `# 并行调度 Backlog
+
+## US-01 基础账本模型 [3pt] @x-fe
+- 验收口径：当初始化账本时，则应落库成功
+- 依赖：无
+
+## US-02 权限校验 [3pt] @x-fe
+- **前置依赖**：us-01, US-01、US-02
+- 验收口径：当无权限访问时，则返回 403
+
+## US-03 报表汇总 [5pt] @x-fe
+- 前置: [US-P2-01-01] [US-P2-01-02]；US-01
+- 验收口径：当按月汇总时，则返回统计指标
+
+## US-04 导出任务 [2pt] @x-fe
+DependsOn: US-01 US-02, ST-09
+- 验收口径：当导出任务完成时，则可下载 CSV
+
+## US-05 审批通知 [2pt] @x-fe
+- **Depends on:** ` + "`US-03`" + `（需先有汇总口径）、US-04
+- 验收口径：当审批通过时，则发送通知
+
+## US-06 多行与子标题依赖 [3pt] @x-fe
+- **依赖**：
+  - US-01
+  - [US-02]（先完成权限）
+- [ ] T-061 通知模板配置 [1pt] @x-ui
+- 验收口径：当多行声明依赖时，则保留后续任务挂接
+
+## US-07 子标题依赖块 [2pt] @x-fe
+### 前置依赖
+- US-05
+- US-06
+### 验收标准
+- 当进入子标题依赖块时，则正确提取编号
+`
+	rep := ParseBacklogMarkdown(md)
+	if len(rep.Errors) != 0 {
+		t.Fatalf("期望无阻断错误，实际：%v", rep.Errors)
+	}
+	if rep.Stories != 7 || rep.Tasks != 1 {
+		t.Fatalf("统计不符：stories=%d tasks=%d", rep.Stories, rep.Tasks)
+	}
+
+	byID := map[string]ParsedBacklogItem{}
+	for _, it := range rep.Items {
+		byID[it.ID] = it
+	}
+
+	cases := map[string][]string{
+		"US-01": nil,
+		"US-02": {"US-01"},
+		"US-03": {"US-P2-01-01", "US-P2-01-02", "US-01"},
+		"US-04": {"US-01", "US-02", "ST-09"},
+		"US-05": {"US-03", "US-04"},
+		"US-06": {"US-01", "US-02"},
+		"US-07": {"US-05", "US-06"},
+	}
+	for id, want := range cases {
+		got := byID[id].DependsOn
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s DependsOn=%v，期望 %v", id, got, want)
+		}
+	}
+	if byID["T-061"].Parent != "US-06" {
+		t.Fatalf("多行依赖块后的子任务应仍挂接在 US-06 下，实际：%+v", byID["T-061"])
+	}
+	if len(byID["US-07"].Accept) != 1 {
+		t.Fatalf("US-07 验收标准应正常解析，实际：%v", byID["US-07"].Accept)
 	}
 }
