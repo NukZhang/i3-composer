@@ -259,3 +259,97 @@ func TestParseAIReviewStructuredJSONAndFallback(t *testing.T) {
 		t.Fatalf("损坏 JSON 块应优雅回退纯文本解析：%+v", stFallback)
 	}
 }
+
+func TestBuildItemGuidanceReclarifyStalePlanAndAdmitChecks(t *testing.T) {
+	admitRes := Admit(AdmitInput{
+		ID:       "US-30",
+		Title:    "账单核销",
+		Kind:     "Story",
+		Accept:   []string{"当用户提交核销请求，则应生成唯一幂等流水"},
+		Data:     []string{"fee.bill.amount"},
+		AcceptBy: "BA 业务",
+		ComplyBy: "SA 系统",
+	})
+
+	// 1) 最新 clarify_answer seq 晚于最新 ai_plan seq -> 触发 ai_plan_stale 且 STEP 3 标为 waiting
+	gStaleSeq := BuildItemGuidance(ItemGuidanceInput{
+		ID: "US-30", Title: "账单核销", Kind: "Story", Run: "idea",
+		HasWorkflow: true, StepsTotal: 7, Admit: admitRes,
+		ModelConfigured: true, ModelName: "deepseek-v4.1-flash",
+		AISpecReady: true, AIClarifyAnswered: true, AIPlanReady: true, AIPlanModel: "deepseek-v4.1-flash",
+		LatestClarifySeq: 28, LatestPlanSeq: 24,
+	})
+	if !gStaleSeq.AIPlanStale {
+		t.Fatalf("重澄清 seq 晚于 plan seq 时 AIPlanStale 应为 true")
+	}
+	if gStaleSeq.PendingDecision == nil || gStaleSeq.PendingDecision.Kind != "ai_plan_stale" {
+		t.Fatalf("重澄清后旧 Plan 应触发 ai_plan_stale 待办，实际 %+v", gStaleSeq.PendingDecision)
+	}
+	if !strings.Contains(gStaleSeq.PendingDecision.Title, "最新澄清已更新，建议重新生成 plan.md") {
+		t.Fatalf("ai_plan_stale 标题不符：%q", gStaleSeq.PendingDecision.Title)
+	}
+	if len(gStaleSeq.PendingDecision.Actions) == 0 || gStaleSeq.PendingDecision.Actions[0].Key != "ai_plan" || !gStaleSeq.PendingDecision.Actions[0].Primary {
+		t.Fatalf("ai_plan_stale 主按钮应为 ai_plan，实际 %+v", gStaleSeq.PendingDecision.Actions)
+	}
+	if gStaleSeq.Pipeline[3].Status != "waiting" {
+		t.Fatalf("重澄清后旧 Plan 过期时 STEP 3 状态应为 waiting，实际 %+v", gStaleSeq.Pipeline[3])
+	}
+	// AdmitChecks 如实透传后端真实 verdict（data 为 unknown，不伪造 pass）
+	var dataCheck *AdmitCheck
+	for i := range gStaleSeq.AdmitChecks {
+		if gStaleSeq.AdmitChecks[i].Key == "data" {
+			dataCheck = &gStaleSeq.AdmitChecks[i]
+			break
+		}
+	}
+	if dataCheck == nil || dataCheck.Verdict != AdmitUnknown {
+		t.Fatalf("guidance.AdmitChecks 应透传 data=unknown，实际 %+v", gStaleSeq.AdmitChecks)
+	}
+
+	// 2) 时间戳比较兜底（seq 为 0 时按 LatestClarifyAt > LatestPlanAt 判断）
+	gStaleAt := BuildItemGuidance(ItemGuidanceInput{
+		ID: "US-31", Title: "时间戳过期", Kind: "Story", Run: "idea",
+		HasWorkflow: true, StepsTotal: 7, Admit: admitRes,
+		AISpecReady: true, AIClarifyAnswered: true, AIPlanReady: true,
+		LatestClarifyAt: "2026-12-12T10:05:00Z", LatestPlanAt: "2026-12-12T10:01:00Z",
+	})
+	if !gStaleAt.AIPlanStale || gStaleAt.PendingDecision == nil || gStaleAt.PendingDecision.Kind != "ai_plan_stale" {
+		t.Fatalf("时间戳晚于旧 Plan 时应触发 ai_plan_stale，实际 stale=%v pd=%+v", gStaleAt.AIPlanStale, gStaleAt.PendingDecision)
+	}
+
+	// 3) 重新生成 plan 后（LatestPlanSeq >= LatestClarifySeq）不再过期
+	gFresh := BuildItemGuidance(ItemGuidanceInput{
+		ID: "US-32", Title: "已刷新方案", Kind: "Story", Run: "idea",
+		HasWorkflow: true, StepsTotal: 7, Admit: admitRes,
+		AISpecReady: true, AIClarifyAnswered: true, AIPlanReady: true, AIPlanModel: "deepseek-v4.1-flash",
+		LatestClarifySeq: 28, LatestPlanSeq: 30,
+	})
+	if gFresh.AIPlanStale || (gFresh.PendingDecision != nil && gFresh.PendingDecision.Kind == "ai_plan_stale") {
+		t.Fatalf("重新生成方案后不应再标记 ai_plan_stale，实际 stale=%v pd=%+v", gFresh.AIPlanStale, gFresh.PendingDecision)
+	}
+	if gFresh.Pipeline[3].Status != "done" {
+		t.Fatalf("方案刷新后 STEP 3 应为 done，实际 %+v", gFresh.Pipeline[3])
+	}
+
+	// 4) 锁定态（waitingForTag）不触发 ai_plan_stale；评审整改阻塞优先于 ai_plan_stale
+	gLocked := BuildItemGuidance(ItemGuidanceInput{
+		ID: "US-33", Title: "已锁定待打 tag", Kind: "Story", Run: "waiting", WaitingForTag: true,
+		HasWorkflow: true, StepsTotal: 7, Admit: admitRes,
+		AISpecReady: true, AIClarifyAnswered: true, AIPlanReady: true,
+		LatestClarifySeq: 28, LatestPlanSeq: 24,
+	})
+	if gLocked.AIPlanStale || gLocked.PendingDecision == nil || gLocked.PendingDecision.Kind != "tag" {
+		t.Fatalf("waitingForTag 锁定态不应触发 ai_plan_stale，实际 stale=%v pd=%+v", gLocked.AIPlanStale, gLocked.PendingDecision)
+	}
+
+	gReworkBlocked := BuildItemGuidance(ItemGuidanceInput{
+		ID: "US-34", Title: "评审阻塞优先", Kind: "Story", Run: "blocked",
+		HasWorkflow: true, StepsTotal: 7, Admit: admitRes,
+		AISpecReady: true, AIClarifyAnswered: true, AIPlanReady: true,
+		LatestClarifySeq: 28, LatestPlanSeq: 24,
+		ReviewVerdict: "changes_requested",
+	})
+	if gReworkBlocked.PendingDecision == nil || gReworkBlocked.PendingDecision.Kind != "rework_pending" {
+		t.Fatalf("评审拦截阻塞态应优先于 ai_plan_stale 展示 rework_pending，实际 %+v", gReworkBlocked.PendingDecision)
+	}
+}

@@ -221,17 +221,54 @@ test('rework_pending / changes_requested / 执行中阻塞态返回 null，不�
   });
   assert.equal(blockedItem, null);
 
-  // 未运行过 AI 评审的历史已打 tag 项（review=skipped 且无 verdict）不伪造「AI 评审已通过」文案。
+  // 未运行过 AI 评审的历史已打 tag 项（review=skipped 且无 verdict）返回 tagged_legacy：不伪造「AI 评审已通过」，仍给发布编排主引导（#IL29HO）。
   const legacySkippedTagged = deriveStep4NextAction({
     item: {
       id: 'US-26',
       run: 'tagged',
       tag: 'v1.0.1',
+      version: '1.0.1',
       steps: makeSteps({ review: { st: 'skipped' }, tag: { st: 'done' } }),
     },
     reviewVerdict: '',
     hasUnit: true,
     hasProject: true,
   });
-  assert.equal(legacySkippedTagged, null);
+  assert.ok(legacySkippedTagged);
+  assert.equal(legacySkippedTagged.kind, 'tagged_legacy');
+  assert.doesNotMatch(legacySkippedTagged.message, /AI 代码评审与测试均已通过/);
+  assert.match(legacySkippedTagged.message, /未执行 AI 代码评审/);
+  assert.equal(legacySkippedTagged.actions[0].key, 'orch');
+  assert.equal(legacySkippedTagged.actions[0].tone, 'primary');
+
+  // 历史评审结论为 unknown（判不了）的已打 tag 项同样兼容，诚实提示「判不了」并给发布编排主引导。
+  const legacyUnknownTagged = deriveStep4NextAction({
+    item: {
+      id: 'US-27',
+      run: 'tagged',
+      tag: 'v1.0.2',
+      steps: makeSteps({ review: { st: 'done' }, tag: { st: 'done' } }),
+    },
+    reviewVerdict: 'unknown',
+    hasUnit: true,
+    hasProject: true,
+  });
+  assert.ok(legacyUnknownTagged);
+  assert.equal(legacyUnknownTagged.kind, 'tagged_legacy');
+  assert.match(legacyUnknownTagged.message, /判不了/);
+  assert.equal(legacyUnknownTagged.actions[0].key, 'orch');
+  assert.equal(legacyUnknownTagged.actions[0].tone, 'primary');
+
+  // 未打 tag 且评审结论为 unknown（判不了）时，归入人工核对引导而非静默断档。
+  const untaggedUnknown = deriveStep4NextAction({
+    item: { id: 'US-28', run: 'waiting', step: 6, steps: makeSteps() },
+    waitingForTag: true,
+    reviewVerdict: 'unknown',
+    canAIRework: true,
+  });
+  assert.ok(untaggedUnknown);
+  assert.equal(untaggedUnknown.kind, 'needs_verification');
+  assert.equal(untaggedUnknown.tone, 'warn');
+  assert.match(untaggedUnknown.message, /判不了/);
+  assert.equal(untaggedUnknown.actions[0].key, 'step5');
 });

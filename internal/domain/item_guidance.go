@@ -56,7 +56,7 @@ type ItemDecisionAction struct {
 
 // ItemPendingDecision 是当前真正阻塞推进、需要人拍板或确认的一项待办。
 type ItemPendingDecision struct {
-	Kind      string               `json:"kind"` // admit | ai_clarify | ai_plan_ready | clarification | plan_review | plan_revise | review_rework | rework_pending | review_recheck | intervene | tag
+	Kind      string               `json:"kind"` // admit | ai_clarify | ai_plan_ready | ai_plan_stale | clarification | plan_review | plan_revise | review_rework | rework_pending | review_recheck | intervene | tag
 	Level     string               `json:"level"`
 	Stage     string               `json:"stage"`
 	Title     string               `json:"title"`
@@ -98,11 +98,13 @@ type ItemGuidance struct {
 	PendingDecision  *ItemPendingDecision `json:"pendingDecision,omitempty"`
 	Suggestions      ItemAdmitSuggestions `json:"suggestions"`
 	CurrentInputs    ItemCurrentInputs    `json:"currentInputs"`
+	AdmitChecks      []AdmitCheck         `json:"admitChecks,omitempty"`
 	StackNotice      *ItemStackNotice     `json:"stackNotice,omitempty"`
 	ModelConfigured  bool                 `json:"modelConfigured"`
 	ModelName        string               `json:"modelName,omitempty"`
 	SpecLocked       bool                 `json:"specLocked"`
 	SpecLockedReason string               `json:"specLockedReason,omitempty"`
+	AIPlanStale      bool                 `json:"aiPlanStale,omitempty"`
 	ReviewLocked     bool                 `json:"reviewLocked"`
 	ReviewVerdict    string               `json:"reviewVerdict,omitempty"` // "" | pass | changes_requested | unknown
 	ReviewSummary    string               `json:"reviewSummary,omitempty"`
@@ -157,6 +159,11 @@ type ItemGuidanceInput struct {
 	AIClarifyAutoResolved bool
 	AIPlanReady           bool
 	AIPlanModel           string
+	AIPlanStale           bool
+	LatestClarifySeq      int
+	LatestPlanSeq         int
+	LatestClarifyAt       string
+	LatestPlanAt          string
 	ReviewVerdict         string
 	ReviewSummary         string
 	ReviewStale           bool
@@ -624,6 +631,26 @@ func DetectADStackNotice(adText string, javaVueReady bool) *ItemStackNotice {
 	return notice
 }
 
+// isAIPlanStale 检测重澄清后旧 plan.md 是否已过期（#IL29HO）。
+// 仅在已有 AI 方案的前提下，以显式标记、账本 seq 或时间戳顺序确定性判定。
+func isAIPlanStale(in ItemGuidanceInput) bool {
+	if !in.AIPlanReady {
+		return false
+	}
+	if in.AIPlanStale {
+		return true
+	}
+	if in.LatestClarifySeq > 0 && in.LatestPlanSeq > 0 {
+		return in.LatestClarifySeq > in.LatestPlanSeq
+	}
+	clarifyAt := strings.TrimSpace(in.LatestClarifyAt)
+	planAt := strings.TrimSpace(in.LatestPlanAt)
+	if clarifyAt != "" && planAt != "" {
+		return clarifyAt > planAt
+	}
+	return false
+}
+
 // BuildItemGuidance 综合准入结论、AI Spec Kit 互动进度、规格交付状态、执行进度与真实证据，生成工作项引导视图。
 func BuildItemGuidance(in ItemGuidanceInput) ItemGuidance {
 	docs := in.Docs
@@ -640,17 +667,23 @@ func BuildItemGuidance(in ItemGuidanceInput) ItemGuidance {
 	decision := buildPendingDecision(in, suggestions)
 	pipeline := buildGuidancePipeline(in, decision)
 	specLocked, specLockedReason, reviewLocked := ComputeSpecLock(in.Run, in.Tag, in.WaitingForTag, in.ReadOnly)
+	var admitChecks []AdmitCheck
+	if len(in.Admit.Checks) > 0 {
+		admitChecks = append([]AdmitCheck(nil), in.Admit.Checks...)
+	}
 	return ItemGuidance{
 		Docs:             docs,
 		Pipeline:         pipeline,
 		PendingDecision:  decision,
 		Suggestions:      suggestions,
 		CurrentInputs:    current,
+		AdmitChecks:      admitChecks,
 		StackNotice:      DetectADStackNotice(in.ADText, in.JavaVueToolchainReady),
 		ModelConfigured:  in.ModelConfigured,
 		ModelName:        in.ModelName,
 		SpecLocked:       specLocked,
 		SpecLockedReason: specLockedReason,
+		AIPlanStale:      !specLocked && isAIPlanStale(in),
 		ReviewLocked:     reviewLocked,
 		ReviewVerdict:    in.ReviewVerdict,
 		ReviewSummary:    in.ReviewSummary,
@@ -890,6 +923,23 @@ func buildPendingDecision(in ItemGuidanceInput, suggestions ItemAdmitSuggestions
 		}
 	}
 
+	// 4b. 重澄清后旧 Plan 过期检测（#IL29HO）：最新 clarify_answer 晚于最新 ai_plan 时提示重新生成 plan.md。
+	// 若当前已被代码评审拦截等待研发整改，优先保留整改主动作，避免掩盖阻塞修复入口。
+	reviewReworkBlocked := in.Run == "blocked" && (in.ReworkCount > 0 || (in.ReviewVerdict == "changes_requested" && !in.ReviewStale))
+	if !specLocked && !reviewReworkBlocked && isAIPlanStale(in) {
+		return &ItemPendingDecision{
+			Kind:    "ai_plan_stale",
+			Level:   "L2",
+			Stage:   "Plan & Tasks",
+			Title:   "最新澄清已更新，建议重新生成 plan.md",
+			Summary: "最新业务澄清晚于当前技术方案（plan.md），建议重新生成方案与任务清单，确保接口契约与实现口径与最新澄清保持一致。",
+			Actions: []ItemDecisionAction{
+				{Key: "ai_plan", Label: "重新生成 plan.md", Primary: true},
+				{Key: "open_assist", Label: "在协作抽屉补充要求"},
+			},
+		}
+	}
+
 	// 5. 已由代码评审拦截构建或交回研发整改（#IL1Y69 / #IL28MS）：优先于准入检查展示整改主动作，避免已跑过测试/评审的阻塞项被误判为待准入
 	if in.Run == "blocked" && (in.ReworkCount > 0 || (in.ReviewVerdict == "changes_requested" && !in.ReviewStale)) {
 		reason := strings.TrimSpace(in.ReviewSummary)
@@ -1030,8 +1080,11 @@ func buildGuidancePipeline(in ItemGuidanceInput, decision *ItemPendingDecision) 
 	}
 
 	// 阶段 3：Plan & Tasks
+	specLocked, _, _ := ComputeSpecLock(in.Run, in.Tag, in.WaitingForTag, in.ReadOnly)
 	planSt, planSum := "pending", "待方案确认"
 	switch {
+	case !specLocked && (isAIPlanStale(in) || (decision != nil && decision.Kind == "ai_plan_stale")):
+		planSt, planSum = "waiting", "澄清已更新 · 建议重出方案"
 	case in.AIPlanReady:
 		planSt = "done"
 		if strings.TrimSpace(in.AIPlanModel) != "" {
