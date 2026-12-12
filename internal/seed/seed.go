@@ -84,7 +84,7 @@ func prepareSeedExecution(ctx context.Context, opts Options, scope, pbc, codeVer
 	return evidence, nil
 }
 
-// Agents 解出 7 名数字员工的定义（v2.6：新增 X-质检员，X-测试工程师回测试执行）。
+// Agents 解出 8 名数字员工的定义（6 名平台员工 + 2 个交付 Agent 产物；v2.7 新增独立 X-代码评审官）。
 // 返回的是值拷贝，调用方可以随便改。
 func Agents() ([]domain.Agent, error) {
 	var out []domain.Agent
@@ -529,10 +529,11 @@ func seedProject(ctx context.Context, log *store.Store) error {
 	return nil
 }
 
-// seedAgents 写 7 名数字员工的定义与「已构建」状态。
+// seedAgents 写 8 名数字员工的定义与「已构建」状态（6 名平台员工 + 2 个交付 Agent 产物）。
 //
-// v2.6 的差异：编排（Flow）与知识库（KB）进了定义；qa 单元改挂 x-qc；
-// X-测试工程师回到测试执行。定义升级用 OpID 幂等，老账本原地补新。
+// v2.6 的差异：编排（Flow）与知识库（KB）进了定义；qa 单元改挂 qa-agent；
+// X-测试工程师回到测试执行。v2.7 新增独立平台员工 x-reviewer（X-代码评审官），
+// 使用确定性 OpID "seed/v27/agent/x-reviewer"，确保老 Redis 账本重启升级后自动无损补种。
 func seedAgents(ctx context.Context, log *store.Store) error {
 	if err := log.Ensure(ctx, "agents"); err != nil {
 		return err
@@ -551,6 +552,23 @@ func seedAgents(ctx context.Context, log *store.Store) error {
 	}
 	for _, a := range as {
 		cur := av.Agents[a.ID]
+		// x-reviewer 为 v2.7 新增的第 6 名独立平台员工：
+		// 老账本已完成过旧版 seed（仅有 5 名平台员工）时，按投影缺口与确定性 OpID 自动补写，
+		// 同时对 built 事实按投影状态判空，避免账本超过 findOp 64 条回溯窗口后重复追加。
+		if a.ID == "x-reviewer" {
+			if cur == nil || cur.Flow == nil {
+				if _, err := log.AppendOp(ctx, "agents", "seed/v27/agent/x-reviewer", store.FactAgentDefined, ActorSeed, a); err != nil {
+					return err
+				}
+			}
+			if cur == nil || cur.Flow == nil || cur.BuiltDigest == "" {
+				if _, err := log.AppendOp(ctx, "agents", "seed/v27/agent/x-reviewer/built", store.FactAgentBuilt, ActorSeed,
+					map[string]any{"agentId": a.ID, "ver": a.Ver, "digest": a.Digest}); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		// 没有定义、还是 v2.3 的无编排定义 → 升到 v2.6（OpID 幂等）。
 		if cur == nil || cur.Flow == nil {
 			if _, err := log.AppendOp(ctx, "agents", "seed/v26/agent/"+a.ID, store.FactAgentDefined, ActorSeed, a); err != nil {
@@ -559,9 +577,11 @@ func seedAgents(ctx context.Context, log *store.Store) error {
 		}
 		// 种子里的 Agent 已经构建过：种子定义的 digest 就是 BuiltDigest。
 		// 这一条决定了「digest 一致」闸在演示数据上是绿的。
-		if _, err := log.AppendOp(ctx, "agents", "seed/v26/agent/"+a.ID+"/built", store.FactAgentBuilt, ActorSeed,
-			map[string]any{"agentId": a.ID, "ver": a.Ver, "digest": a.Digest}); err != nil {
-			return err
+		if cur == nil || cur.Flow == nil || cur.BuiltDigest == "" {
+			if _, err := log.AppendOp(ctx, "agents", "seed/v26/agent/"+a.ID+"/built", store.FactAgentBuilt, ActorSeed,
+				map[string]any{"agentId": a.ID, "ver": a.Ver, "digest": a.Digest}); err != nil {
+				return err
+			}
 		}
 	}
 	// v2.6 只有 X-运维工程师处于「已发布」（五阶段全 done）。

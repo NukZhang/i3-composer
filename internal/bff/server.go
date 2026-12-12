@@ -92,6 +92,8 @@ type Server struct {
 	storyDAGMu          sync.Mutex                      // 保护 storyDAG 与 mergeQueue 的懒初始化
 	storyDAG            *storyDAGScheduler
 	mergeQueue          *StoryMergeQueue
+	workerTrackerMu     sync.Mutex // 保护 workerTracker 懒初始化
+	workerTracker       *WorkerActivityTracker
 }
 
 func NewServer(log *store.Store, d *dapr.Client, sess *Sessions, comp string) *Server {
@@ -265,6 +267,8 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/agents", s.wrap(s.agents))
 	m.HandleFunc("GET /api/agents/{id}", s.wrap(s.agent))
 	m.HandleFunc("POST /api/agents/{id}/work", s.wrap(s.workerRun))
+	// 平台员工独立配置与实时运行态观测（#IL2BY7）。
+	s.registerWorkerConfigRoutes(m)
 	m.HandleFunc("POST /api/agents/{id}/eval", s.wrap(s.agentEval))
 	m.HandleFunc("POST /api/agents/{id}/baseline", s.wrap(s.agentBaseline))
 	m.HandleFunc("POST /api/agents/{id}/publish", s.wrap(s.agentPublish))

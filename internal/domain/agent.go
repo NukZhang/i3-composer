@@ -112,7 +112,7 @@ type Agent struct {
 	ID   string `json:"id"`
 	Name string `json:"n"`
 	Role string `json:"role"`
-	// Product 区分两种东西：false = 平台员工（写代码、跑测试、画原型的执行者），
+	// Product 区分两种东西：false = 平台员工（业务分析、原型、全栈、代码评审、测试、运维 6 名执行者），
 	// true = 交付给客户的 Agent 产物（随单元走四阶段、有评测集、能打 tag）。
 	// 把两者混在一个花名册里，就会出现「给测试工程师配版本号」这种概念错误。
 	Product bool     `json:"product,omitempty"`
@@ -173,6 +173,11 @@ type TrialRunRef struct {
 	AtExact string `json:"atExact,omitempty"`
 	By      string `json:"by,omitempty"`
 	Trial   *Trial `json:"trial,omitempty"`
+}
+
+// IsPlatformWorker 判定该 Agent 是否为内置的 6 名平台员工之一（非对外交付产物）。
+func (a *Agent) IsPlatformWorker() bool {
+	return a != nil && !a.Product && IsPlatformWorker(a.ID)
 }
 
 // Allows 判定一个工具在不在白名单里。执行器用它拦越界调用。

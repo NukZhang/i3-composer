@@ -397,3 +397,55 @@ func TestAgentTrafficCanReplayRollbackBeyondTwoPublications(t *testing.T) {
 		t.Fatalf("历史回滚未恢复目标版本：%+v", got)
 	}
 }
+
+func TestProjectAgentsFoldsWorkerConfigUpdatesAndFallsBackToDefault(t *testing.T) {
+	facts := []Fact{
+		{
+			Seq: 1, At: "2026-12-12T10:00:00Z", Type: FactWorkerConfigUpdated, Actor: "SA",
+			Payload: mustJSON(domain.WorkerConfig{
+				AgentID:           "x-reviewer",
+				ModelOverride:     "deepseek-r1",
+				SystemPromptExtra: "严查持久化红线",
+				MaxConcurrency:    2,
+				Enabled:           true,
+				ReviewStrictness:  "strict",
+			}),
+		},
+		{
+			Seq: 2, At: "2026-12-12T10:05:00Z", Type: FactWorkerConfigUpdated, Actor: "DA",
+			Payload: mustJSON(domain.WorkerConfig{
+				AgentID:           "x-reviewer",
+				ModelOverride:     "qwen-max",
+				SystemPromptExtra: "补充检查乐观锁",
+				MaxConcurrency:    5,
+				Enabled:           false,
+				ReviewStrictness:  "relaxed",
+			}),
+		},
+		// 非法配置事实不应破坏整本账的重放。
+		{
+			Seq: 3, At: "2026-12-12T10:06:00Z", Type: FactWorkerConfigUpdated, Actor: "DA",
+			Payload: mustJSON(domain.WorkerConfig{
+				AgentID:        "x-reviewer",
+				MaxConcurrency: 99,
+			}),
+		},
+	}
+
+	view, err := ProjectAgents(facts)
+	if err != nil {
+		t.Fatalf("ProjectAgents 失败：%v", err)
+	}
+	rev := view.WorkerConfigOf("x-reviewer")
+	if rev.ModelOverride != "qwen-max" || rev.SystemPromptExtra != "补充检查乐观锁" ||
+		rev.MaxConcurrency != 5 || rev.Enabled || rev.ReviewStrictness != "relaxed" ||
+		rev.UpdatedBy != "DA" || rev.UpdatedAt != "2026-12-12T10:05:00Z" {
+		t.Fatalf("x-reviewer 配置折叠不对：%+v", rev)
+	}
+
+	// 未落配置事实的员工回落默认值。
+	fe := view.WorkerConfigOf("x-fe")
+	if !fe.Enabled || fe.MaxConcurrency != 3 || fe.MaxReworkRounds != 3 {
+		t.Fatalf("x-fe 默认配置回落不对：%+v", fe)
+	}
+}

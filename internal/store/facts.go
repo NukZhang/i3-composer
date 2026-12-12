@@ -98,8 +98,11 @@ const (
 	// 为什么不只塞进 agent.trial.run 里：评测失败要能归因到「没召回」还是「答歪」，
 	// 归因要能按节点、按文档去查，而不是把整轮 trial 解析一遍再看嵌套字段。
 	FactContextAssembled = "context.assembled"
-	FactAgentRetired     = "agent.retired"
-	FactKBIssue          = "kb.issue.dispatched"
+	FactAgentRetired = "agent.retired"
+	FactKBIssue      = "kb.issue.dispatched"
+	// FactWorkerConfigUpdated 记录平台员工独立配置的变更（模型覆盖、补充提示词、并发上限、启停开关、
+	// 自动修复轮次上限与代码评审严格度），落在 agents 账本上可完整重放（#IL2BY7）。
+	FactWorkerConfigUpdated = "worker.config.updated"
 
 	// v2.5/v2.6：真人验收台。清单、判定、bug 与验收对话全部进账本，
 	// 因为「验过了」本身就是一条事实，不能只活在前端内存里。

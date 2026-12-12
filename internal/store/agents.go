@@ -119,10 +119,21 @@ func (v *BRDView) Confirmed() *BRDVersion {
 
 // AgentsView 是 agents 日志的投影。
 type AgentsView struct {
-	Seq     int                      `json:"seq"`
-	Agents  map[string]*domain.Agent `json:"agents"`
-	Order   []string                 `json:"order"` // 首次定义的顺序，前端名片按此排列
-	Traffic map[string]AgentTraffic  `json:"-"`
+	Seq           int                            `json:"seq"`
+	Agents        map[string]*domain.Agent       `json:"agents"`
+	Order         []string                       `json:"order"` // 首次定义的顺序，前端名片按此排列
+	Traffic       map[string]AgentTraffic        `json:"-"`
+	WorkerConfigs map[string]domain.WorkerConfig `json:"workerConfigs,omitempty"`
+}
+
+// WorkerConfigOf 返回指定平台员工的生效配置：账本已有配置事实时返回最新投影，否则回落默认值。
+func (v *AgentsView) WorkerConfigOf(agentID string) domain.WorkerConfig {
+	if v != nil && v.WorkerConfigs != nil {
+		if cfg, ok := v.WorkerConfigs[agentID]; ok {
+			return cfg
+		}
+	}
+	return domain.DefaultWorkerConfig(agentID)
 }
 
 func ProjectUnits(facts []Fact) (*UnitsView, error) {
@@ -311,7 +322,12 @@ func ProjectBRD(facts []Fact, proj string) (*BRDView, error) {
 }
 
 func ProjectAgents(facts []Fact) (*AgentsView, error) {
-	v := &AgentsView{Seq: len(facts), Agents: map[string]*domain.Agent{}, Traffic: map[string]AgentTraffic{}}
+	v := &AgentsView{
+		Seq:           len(facts),
+		Agents:        map[string]*domain.Agent{},
+		Traffic:       map[string]AgentTraffic{},
+		WorkerConfigs: map[string]domain.WorkerConfig{},
+	}
 	for _, f := range facts {
 		switch f.Type {
 		case FactAgentDefined:
@@ -535,6 +551,24 @@ func ProjectAgents(facts []Fact) (*AgentsView, error) {
 				a.Rollout = 0
 				a.RollbackTo = ""
 			}
+
+		case FactWorkerConfigUpdated:
+			var cfg domain.WorkerConfig
+			if err := json.Unmarshal(f.Payload, &cfg); err != nil {
+				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
+			}
+			norm, err := domain.ValidateAndNormalizeWorkerConfig(cfg)
+			if err != nil {
+				// 忽略历史账本中可能残留的非法配置事实，避免单条坏记录导致整本 agents 账本不可重放。
+				continue
+			}
+			if norm.UpdatedBy == "" {
+				norm.UpdatedBy = f.Actor
+			}
+			if norm.UpdatedAt == "" {
+				norm.UpdatedAt = f.At
+			}
+			v.WorkerConfigs[norm.AgentID] = norm
 		}
 	}
 	return v, nil

@@ -1,0 +1,536 @@
+package bff
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/zhangkun/i3-composer/internal/agentexec"
+	"github.com/zhangkun/i3-composer/internal/domain"
+	"github.com/zhangkun/i3-composer/internal/store"
+)
+
+// WorkerActiveTask 描述某平台员工当前正在执行的单个并发任务。
+type WorkerActiveTask struct {
+	TaskID    string `json:"taskId"`
+	AgentID   string `json:"agentId"`
+	Unit      string `json:"unit,omitempty"`
+	StoryID   string `json:"storyId,omitempty"`
+	Stage     string `json:"stage,omitempty"`
+	Detail    string `json:"detail,omitempty"`
+	Model     string `json:"model,omitempty"`
+	StartedAt string `json:"startedAt"`
+}
+
+// WorkerStats 汇总某平台员工在当前服务进程周期内的累计运行统计。
+type WorkerStats struct {
+	TotalRuns   int    `json:"totalRuns"`
+	SuccessRuns int    `json:"successRuns"`
+	FailedRuns  int    `json:"failedRuns"`
+	TotalTokens int    `json:"totalTokens"`
+	LastRunAt   string `json:"lastRunAt,omitempty"`
+}
+
+// WorkerRuntime 是某平台员工按最新账本配置解析出的运行时上下文。
+// Enabled 为 false 时不直接报错，由调用方按业务语义决定降级或拦截。
+type WorkerRuntime struct {
+	Config            domain.WorkerConfig  `json:"config"`
+	DefaultModel      string               `json:"defaultModel,omitempty"`
+	EffectiveModel    string               `json:"effectiveModel,omitempty"`
+	Model             *agentexec.ChatModel `json:"-"`
+	SystemPromptExtra string               `json:"systemPromptExtra,omitempty"`
+	Enabled           bool                 `json:"enabled"`
+}
+
+// WorkerActivityItem 是 GET /api/workers/activity 单名平台员工的实时运行态视图。
+type WorkerActivityItem struct {
+	AgentID        string              `json:"agentId"`
+	Name           string              `json:"name,omitempty"`
+	Spe            string              `json:"spe,omitempty"`
+	EffectiveModel string              `json:"effectiveModel,omitempty"`
+	Running        bool                `json:"running"`
+	ActiveCount    int                 `json:"activeCount"`
+	ActiveTasks    []WorkerActiveTask  `json:"activeTasks"`
+	Stats          WorkerStats         `json:"stats"`
+	Config         domain.WorkerConfig `json:"config"`
+}
+
+type slotWaiter struct {
+	ch    chan struct{}
+	limit int
+}
+
+// workerSlotPool 是按员工隔离的动态上限并发信号量：
+// 运行期调高上限时立即唤醒等待协程；调低上限时不打断已在跑任务，仅约束后续获取。
+type workerSlotPool struct {
+	mu              sync.Mutex
+	inUse           int
+	configuredLimit int
+	waiters         []*slotWaiter
+}
+
+func (p *workerSlotPool) removeWaiterLocked(target *slotWaiter) bool {
+	for i, w := range p.waiters {
+		if w == target {
+			p.waiters = append(p.waiters[:i], p.waiters[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
+func (p *workerSlotPool) wakeOneLocked() {
+	for i, w := range p.waiters {
+		if p.inUse < w.limit {
+			p.waiters = append(p.waiters[:i], p.waiters[i+1:]...)
+			select {
+			case w.ch <- struct{}{}:
+			default:
+			}
+			return
+		}
+	}
+}
+
+func (p *workerSlotPool) updateLimit(limit int) {
+	if limit <= 0 {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.configuredLimit = limit
+	for _, w := range p.waiters {
+		w.limit = limit
+	}
+	// 上限调大时按可用余量唤醒队头等待者，让新配额立即生效。
+	canWake := limit - p.inUse
+	for canWake > 0 && len(p.waiters) > 0 {
+		w := p.waiters[0]
+		p.waiters = p.waiters[1:]
+		select {
+		case w.ch <- struct{}{}:
+		default:
+		}
+		canWake--
+	}
+}
+
+func (p *workerSlotPool) acquire(ctx context.Context, limit int) (func(), error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	p.mu.Lock()
+	effectiveLimit := limit
+	if effectiveLimit <= 0 {
+		effectiveLimit = p.configuredLimit
+	}
+	if effectiveLimit <= 0 {
+		effectiveLimit = domain.DefaultWorkerMaxConcurrency
+	}
+	makeRelease := func() func() {
+		var once sync.Once
+		return func() {
+			once.Do(func() {
+				p.mu.Lock()
+				if p.inUse > 0 {
+					p.inUse--
+				}
+				p.wakeOneLocked()
+				p.mu.Unlock()
+			})
+		}
+	}
+	if p.inUse < effectiveLimit {
+		p.inUse++
+		p.mu.Unlock()
+		return makeRelease(), nil
+	}
+	w := &slotWaiter{ch: make(chan struct{}, 1), limit: effectiveLimit}
+	p.waiters = append(p.waiters, w)
+	p.mu.Unlock()
+
+	for {
+		select {
+		case <-ctx.Done():
+			p.mu.Lock()
+			removed := p.removeWaiterLocked(w)
+			if !removed {
+				// 已被 release/updateLimit 弹出但本协程选择退出，顺延唤醒下一位避免信号丢失。
+				p.wakeOneLocked()
+			}
+			p.mu.Unlock()
+			return nil, ctx.Err()
+		case <-w.ch:
+			p.mu.Lock()
+			if err := ctx.Err(); err != nil {
+				p.wakeOneLocked()
+				p.mu.Unlock()
+				return nil, err
+			}
+			if p.inUse < w.limit {
+				p.inUse++
+				p.mu.Unlock()
+				return makeRelease(), nil
+			}
+			// 唤醒期间上限被调低或槽位被并发抢占，放回队头继续等待。
+			p.waiters = append([]*slotWaiter{w}, p.waiters...)
+			p.mu.Unlock()
+		}
+	}
+}
+
+// WorkerActivityTracker 负责平台员工实时活跃任务登记、统计累计、SSE 广播与并发信号量控制。
+type WorkerActivityTracker struct {
+	mu      sync.Mutex
+	seq     atomic.Uint64
+	active  map[string][]WorkerActiveTask
+	stats   map[string]WorkerStats
+	pools   map[string]*workerSlotPool
+	onEvent func(eventType string, payload map[string]any)
+}
+
+// NewWorkerActivityTracker 创建平台员工运行态追踪器。
+func NewWorkerActivityTracker(onEvent func(eventType string, payload map[string]any)) *WorkerActivityTracker {
+	return &WorkerActivityTracker{
+		active:  map[string][]WorkerActiveTask{},
+		stats:   map[string]WorkerStats{},
+		pools:   map[string]*workerSlotPool{},
+		onEvent: onEvent,
+	}
+}
+
+func (t *WorkerActivityTracker) poolFor(agentID string) *workerSlotPool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	pool, ok := t.pools[agentID]
+	if !ok {
+		pool = &workerSlotPool{}
+		t.pools[agentID] = pool
+	}
+	return pool
+}
+
+// UpdateConcurrencyLimit 通知指定员工的动态并发上限发生变更。
+func (t *WorkerActivityTracker) UpdateConcurrencyLimit(agentID string, limit int) {
+	t.poolFor(agentID).updateLimit(limit)
+}
+
+// AcquireSlot 为指定平台员工申请一个受并发上限约束的执行槽位。
+func (t *WorkerActivityTracker) AcquireSlot(ctx context.Context, agentID string, limit int) (func(), error) {
+	return t.poolFor(agentID).acquire(ctx, limit)
+}
+
+// BeginTask 登记一项正在执行的任务并广播 worker.activity；
+// 返回的 finish 具备幂等保护，多次调用仅记账和广播一次。
+func (t *WorkerActivityTracker) BeginTask(agentID, unit, storyID, stage, detail, model string) func(success bool, tokens int) {
+	taskID := fmt.Sprintf("wt-%d-%d", time.Now().UnixMilli(), t.seq.Add(1))
+	task := WorkerActiveTask{
+		TaskID:    taskID,
+		AgentID:   agentID,
+		Unit:      strings.TrimSpace(unit),
+		StoryID:   strings.TrimSpace(storyID),
+		Stage:     strings.TrimSpace(stage),
+		Detail:    strings.TrimSpace(detail),
+		Model:     strings.TrimSpace(model),
+		StartedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+
+	t.mu.Lock()
+	t.active[agentID] = append(t.active[agentID], task)
+	activeCount := len(t.active[agentID])
+	cb := t.onEvent
+	t.mu.Unlock()
+
+	if cb != nil {
+		cb("worker.activity", map[string]any{
+			"event":       "started",
+			"agentId":     agentID,
+			"taskId":      taskID,
+			"activeCount": activeCount,
+			"task":        task,
+		})
+	}
+
+	var once sync.Once
+	return func(success bool, tokens int) {
+		once.Do(func() {
+			now := time.Now().UTC().Format(time.RFC3339)
+			t.mu.Lock()
+			list := t.active[agentID]
+			for i := range list {
+				if list[i].TaskID == taskID {
+					list = append(list[:i], list[i+1:]...)
+					break
+				}
+			}
+			if len(list) == 0 {
+				delete(t.active, agentID)
+			} else {
+				t.active[agentID] = list
+			}
+			activeCount := len(list)
+
+			st := t.stats[agentID]
+			st.TotalRuns++
+			if success {
+				st.SuccessRuns++
+			} else {
+				st.FailedRuns++
+			}
+			if tokens > 0 {
+				st.TotalTokens += tokens
+			}
+			st.LastRunAt = now
+			t.stats[agentID] = st
+			cb := t.onEvent
+			t.mu.Unlock()
+
+			if cb != nil {
+				cb("worker.activity", map[string]any{
+					"event":       "finished",
+					"agentId":     agentID,
+					"taskId":      taskID,
+					"success":     success,
+					"tokens":      tokens,
+					"activeCount": activeCount,
+					"stats":       st,
+				})
+			}
+		})
+	}
+}
+
+// Snapshot 返回指定平台员工当前的活跃任务列表拷贝与累计统计。
+func (t *WorkerActivityTracker) Snapshot(agentID string) ([]WorkerActiveTask, WorkerStats) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	list := t.active[agentID]
+	tasks := make([]WorkerActiveTask, len(list))
+	copy(tasks, list)
+	return tasks, t.stats[agentID]
+}
+
+// ---------- Server 懒初始化与运行时入口 ----------
+
+func (s *Server) workerTrackerInit() *WorkerActivityTracker {
+	s.workerTrackerMu.Lock()
+	defer s.workerTrackerMu.Unlock()
+	if s.workerTracker == nil {
+		s.workerTracker = NewWorkerActivityTracker(func(eventType string, payload map[string]any) {
+			s.publish("", eventType, payload)
+		})
+	}
+	return s.workerTracker
+}
+
+// BeginWorkerTask 在 Server 级追踪器中登记平台员工活跃任务，并广播 worker.activity SSE。
+func (s *Server) BeginWorkerTask(agentID, unit, storyID, stage, detail, model string) func(success bool, tokens int) {
+	return s.workerTrackerInit().BeginTask(agentID, unit, storyID, stage, detail, model)
+}
+
+// AcquireWorkerSlot 按平台员工的 MaxConcurrency 申请并发槽位，尊重 ctx 取消与运行期上限调整。
+func (s *Server) AcquireWorkerSlot(ctx context.Context, agentID string, limit int) (func(), error) {
+	return s.workerTrackerInit().AcquireSlot(ctx, agentID, limit)
+}
+
+func (s *Server) defaultWorkerModelName() string {
+	if s.WorkerModel == nil {
+		return ""
+	}
+	return s.WorkerModel.Name()
+}
+
+// ResolveWorkerRuntime 从事件账本读取平台员工最新配置（缺省回落默认值），
+// 返回生效模型实例（使用 WithModel 轻量浅拷贝，不污染全局 WorkerModel）与启停状态。
+func (s *Server) ResolveWorkerRuntime(ctx context.Context, agentID string) (WorkerRuntime, error) {
+	agentID = strings.TrimSpace(agentID)
+	if !domain.IsPlatformWorker(agentID) {
+		return WorkerRuntime{}, fmt.Errorf("%w：平台员工 %s", errNotFound, agentID)
+	}
+	cfg := domain.DefaultWorkerConfig(agentID)
+	if s.Log != nil {
+		av, err := s.loadAgents(ctx)
+		if err != nil {
+			return WorkerRuntime{}, err
+		}
+		cfg = av.WorkerConfigOf(agentID)
+	}
+	defaultModel := s.defaultWorkerModelName()
+	effectiveModel := defaultModel
+	model := s.WorkerModel
+	if cfg.ModelOverride != "" {
+		effectiveModel = cfg.ModelOverride
+		if model != nil {
+			model = model.WithModel(cfg.ModelOverride)
+		}
+	}
+	return WorkerRuntime{
+		Config:            cfg,
+		DefaultModel:      defaultModel,
+		EffectiveModel:    effectiveModel,
+		Model:             model,
+		SystemPromptExtra: cfg.SystemPromptExtra,
+		Enabled:           cfg.Enabled,
+	}, nil
+}
+
+// ---------- REST API：配置与实时运行态 ----------
+
+func (s *Server) registerWorkerConfigRoutes(m *http.ServeMux) {
+	m.HandleFunc("GET /api/workers/config", s.wrap(s.getWorkersConfig))
+	m.HandleFunc("PATCH /api/workers/{id}/config", s.wrap(s.patchWorkerConfig))
+	m.HandleFunc("GET /api/workers/activity", s.wrap(s.getWorkersActivity))
+}
+
+func (s *Server) getWorkersConfig(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	av, err := s.loadAgents(r.Context())
+	if err != nil {
+		return err
+	}
+	workers := make(map[string]domain.WorkerConfig, len(domain.PlatformWorkerIDs))
+	for _, id := range domain.PlatformWorkerIDs {
+		workers[id] = av.WorkerConfigOf(id)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"defaultModel": s.defaultWorkerModelName(),
+		"workers":      workers,
+	})
+	return nil
+}
+
+func (s *Server) patchWorkerConfig(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	if err := c.require(ActConfig); err != nil {
+		return err
+	}
+	id := strings.TrimSpace(c.ItemID)
+	if !domain.IsPlatformWorker(id) {
+		return fmt.Errorf("%w：平台员工 %s", errNotFound, id)
+	}
+	var in struct {
+		ModelOverride     *string `json:"modelOverride"`
+		SystemPromptExtra *string `json:"systemPromptExtra"`
+		MaxConcurrency    *int    `json:"maxConcurrency"`
+		Enabled           *bool   `json:"enabled"`
+		MaxReworkRounds   *int    `json:"maxReworkRounds"`
+		ReviewStrictness  *string `json:"reviewStrictness"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
+		return fmt.Errorf("%w：无法解析平台员工配置：%v", errBadRequest, err)
+	}
+	if in.MaxReworkRounds != nil && (*in.MaxReworkRounds < domain.MinWorkerMaxReworkRounds || *in.MaxReworkRounds > domain.MaxWorkerMaxReworkRounds) {
+		return fmt.Errorf("%w：自动修复轮次上限必须在 %d 到 %d 之间", errBadRequest, domain.MinWorkerMaxReworkRounds, domain.MaxWorkerMaxReworkRounds)
+	}
+
+	av, err := s.loadAgents(r.Context())
+	if err != nil {
+		return err
+	}
+	cur := av.WorkerConfigOf(id)
+	if in.ModelOverride != nil {
+		cur.ModelOverride = *in.ModelOverride
+	}
+	if in.SystemPromptExtra != nil {
+		cur.SystemPromptExtra = *in.SystemPromptExtra
+	}
+	if in.MaxConcurrency != nil {
+		cur.MaxConcurrency = *in.MaxConcurrency
+	}
+	if in.Enabled != nil {
+		cur.Enabled = *in.Enabled
+	}
+	if in.MaxReworkRounds != nil {
+		cur.MaxReworkRounds = *in.MaxReworkRounds
+	}
+	if in.ReviewStrictness != nil {
+		cur.ReviewStrictness = *in.ReviewStrictness
+	}
+	cur.AgentID = id
+	cur.UpdatedBy = c.Role.String()
+	cur.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+
+	norm, err := domain.ValidateAndNormalizeWorkerConfig(cur)
+	if err != nil {
+		return fmt.Errorf("%w：%v", errBadRequest, err)
+	}
+	if _, err := s.Log.Append(r.Context(), agentsLog, store.FactWorkerConfigUpdated, c.Role.String(), norm); err != nil {
+		return err
+	}
+	s.workerTrackerInit().UpdateConcurrencyLimit(id, norm.MaxConcurrency)
+
+	effectiveModel := s.defaultWorkerModelName()
+	if norm.ModelOverride != "" {
+		effectiveModel = norm.ModelOverride
+	}
+	s.publish(agentsLog, "worker.config.updated", map[string]any{
+		"agentId":        id,
+		"worker":         norm,
+		"effectiveModel": effectiveModel,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"worker":         norm,
+		"effectiveModel": effectiveModel,
+	})
+	return nil
+}
+
+func (s *Server) getWorkersActivity(w http.ResponseWriter, r *http.Request, c reqCtx) error {
+	av, err := s.loadAgents(r.Context())
+	if err != nil {
+		return err
+	}
+	defaultModel := s.defaultWorkerModelName()
+	tracker := s.workerTrackerInit()
+
+	s.mu.Lock()
+	legacyActive := make(map[string]bool, len(s.activeWorkers))
+	for k, v := range s.activeWorkers {
+		legacyActive[k] = v
+	}
+	s.mu.Unlock()
+
+	items := make([]WorkerActivityItem, 0, len(domain.PlatformWorkerIDs))
+	for _, id := range domain.PlatformWorkerIDs {
+		cfg := av.WorkerConfigOf(id)
+		tasks, stats := tracker.Snapshot(id)
+		effectiveModel := defaultModel
+		if cfg.ModelOverride != "" {
+			effectiveModel = cfg.ModelOverride
+		}
+		item := WorkerActivityItem{
+			AgentID:        id,
+			EffectiveModel: effectiveModel,
+			Running:        len(tasks) > 0 || legacyActive[id],
+			ActiveCount:    len(tasks),
+			ActiveTasks:    tasks,
+			Stats:          stats,
+			Config:         cfg,
+		}
+		if a := av.Agents[id]; a != nil {
+			item.Name = a.Name
+			item.Spe = a.Spe
+		}
+		items = append(items, item)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"defaultModel": defaultModel,
+		"items":        items,
+	})
+	return nil
+}
+
+func truncateWorkerDetail(s string) string {
+	s = strings.TrimSpace(strings.ReplaceAll(s, "\n", " "))
+	rs := []rune(s)
+	if len(rs) > 120 {
+		return string(rs[:120]) + "…"
+	}
+	return s
+}

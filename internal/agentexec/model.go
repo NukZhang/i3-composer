@@ -43,7 +43,44 @@ func NewChatModel(baseURL, key, name string) (*ChatModel, error) {
 		}}, nil
 }
 
-func (m *ChatModel) Name() string { return m.name }
+func (m *ChatModel) Name() string {
+	if m == nil {
+		return ""
+	}
+	return m.name
+}
+
+// WithModel 返回共享底层 HTTP 客户端、接口地址与密钥但仅替换模型名的轻量浅拷贝，
+// 用于单次请求按平台员工配置覆盖模型，绝不污染全局默认模型实例（#IL2BY7）。
+// 当 m 为 nil、model 留空或与当前模型相同时直接返回原指针 m。
+func (m *ChatModel) WithModel(model string) *ChatModel {
+	if m == nil {
+		return nil
+	}
+	override := strings.TrimSpace(model)
+	if override == "" || override == m.name {
+		return m
+	}
+	cp := *m
+	cp.name = override
+	return &cp
+}
+
+// Request 描述单次文本补全调用参数，允许通过 Model 字段仅在本次请求覆盖模型名。
+type Request struct {
+	Model       string
+	Instruction string
+	Task        string
+	MaxTokens   int
+}
+
+// CompleteRequest 执行一次单轮补全；当 req.Model 非空时仅对本次请求生效，不改变原实例模型名。
+func (m *ChatModel) CompleteRequest(ctx context.Context, req Request) (Completion, error) {
+	if m == nil {
+		return Completion{}, errors.New("未配置模型客户端")
+	}
+	return m.WithModel(req.Model).CompleteWithMaxTokens(ctx, req.Instruction, req.Task, req.MaxTokens)
+}
 
 type Completion struct {
 	Text      string `json:"text"`

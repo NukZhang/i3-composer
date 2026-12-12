@@ -121,6 +121,8 @@ type ToolHandler func(ctx context.Context, call ToolCall) (string, error)
 
 // ToolLoopConfig 描述一次带多轮 Tool Calling 的推理配置。
 type ToolLoopConfig struct {
+	// Model 可选的单次请求模型覆盖；留空时沿用 ChatModel 默认模型名，不污染全局实例。
+	Model          string
 	SystemPrompt   string
 	History        []domain.SessionTranscript
 	Input          string
@@ -173,6 +175,8 @@ func (m *ChatModel) RunToolLoopDetailed(ctx context.Context, cfg ToolLoopConfig)
 	if m == nil {
 		return ToolLoopResult{}, errors.New("未配置模型客户端")
 	}
+	// 通过浅拷贝应用单次模型覆盖，确保并发请求与全局默认模型彼此隔离。
+	callModel := m.WithModel(cfg.Model)
 	maxSteps := cfg.MaxSteps
 	if maxSteps <= 0 {
 		maxSteps = DefaultMaxToolSteps
@@ -225,7 +229,7 @@ func (m *ChatModel) RunToolLoopDetailed(ctx context.Context, cfg ToolLoopConfig)
 			finalizeMs()
 			return res, err
 		}
-		turn, err := m.CompleteWithTools(ctx, messages, cfg.Tools, maxTokens)
+		turn, err := callModel.CompleteWithTools(ctx, messages, cfg.Tools, maxTokens)
 		if err != nil {
 			finalizeMs()
 			return res, err
@@ -287,7 +291,7 @@ func (m *ChatModel) RunToolLoopDetailed(ctx context.Context, cfg ToolLoopConfig)
 		Role:    "user",
 		Content: "已达到本轮最大工具调用步数，请直接基于已获取的真实结果，用简洁清晰的简体中文 Markdown 总结答复用户，并说明如有未完成项该如何继续。",
 	})
-	finalTurn, err := m.CompleteWithTools(ctx, messages, nil, maxTokens)
+	finalTurn, err := callModel.CompleteWithTools(ctx, messages, nil, maxTokens)
 	if err != nil {
 		finalizeMs()
 		return res, err
