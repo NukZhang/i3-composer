@@ -1,10 +1,14 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"log"
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"i3/specservice/internal/daprstore"
@@ -18,11 +22,12 @@ func main() {
 		store domain.Repository
 		err   error
 	)
-	// 检测到 Dapr Sidecar 时走 Dapr State Store HTTP API；本地测试与无 Sidecar 环境无缝回退文件存储。
+	// 检测到 Dapr Sidecar 时走 Dapr State Store HTTP API（含一次性 file->dapr 自动迁移）；
+	// 本地测试与无 Sidecar 环境按 I3_SPEC_DATA_DIR -> I3_DATA_DIR 优先级回退文件存储。
 	if daprstore.Enabled() {
 		store, err = daprstore.OpenFromEnv()
 	} else {
-		store, err = filestore.Open(os.Getenv("I3_SPEC_DATA_DIR"))
+		store, err = filestore.Open(filestore.ResolveDataDir())
 	}
 	if err != nil {
 		log.Fatal(err)
@@ -35,11 +40,39 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	server := &http.Server{
 		Handler:           httpapi.New(domain.New(store)),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
-	// 部署器从 stderr 读取系统分配的端口，再探测 /healthz。
-	log.Printf("listen=%s", listener.Addr())
-	log.Fatal(server.Serve(listener))
+	serveErr := make(chan error, 1)
+	go func() {
+		// 部署器从 stderr 读取系统分配的端口，再探测 /healthz。
+		log.Printf("listen=%s", listener.Addr())
+		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serveErr <- err
+		}
+		close(serveErr)
+	}()
+
+	select {
+	case err := <-serveErr:
+		if err != nil {
+			log.Fatal(err)
+		}
+	case <-ctx.Done():
+		stop()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			log.Printf("优雅停机失败: %v", err)
+			_ = server.Close()
+		}
+		if err := <-serveErr; err != nil {
+			log.Fatal(err)
+		}
+	}
 }

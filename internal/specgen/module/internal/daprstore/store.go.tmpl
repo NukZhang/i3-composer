@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"maps"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -21,19 +23,44 @@ import (
 )
 
 const (
-	idBytes          = 16
-	defaultStoreName = "statestore"
-	indexKey         = "records:index"
-	recordKeyPrefix  = "record:"
+	idBytes              = 16
+	CurrentSchemaVersion = 1
+	defaultStoreName     = "statestore"
+	indexKey             = "records:index"
+	recordKeyPrefix      = "record:"
+	defaultBootstrapKey  = "bootstrap:meta"
+	bootstrapMetaFile    = "bootstrap_meta.json"
 )
 
 var _ domain.Repository = (*Store)(nil)
+
+// BootstrapMeta 是独立于业务数据键的初始化哨兵元信息。
+// 只有在哨兵不存在且业务数据为空时才允许执行一次性本地迁移或默认种子初始化。
+type BootstrapMeta struct {
+	SchemaVersion int    `json:"schemaVersion"`
+	Seeded        bool   `json:"seeded"`
+	MigratedFrom  string `json:"migratedFrom,omitempty"`
+	MigratedAt    string `json:"migratedAt,omitempty"`
+	InitializedAt string `json:"initializedAt,omitempty"`
+}
+
+type storedRecord struct {
+	SchemaVersion int               `json:"schemaVersion"`
+	ID            string            `json:"id"`
+	Fields        map[string]string `json:"fields"`
+}
+
+type storedIndex struct {
+	SchemaVersion int      `json:"schemaVersion"`
+	IDs           []string `json:"ids"`
+}
 
 // Store 通过 Dapr State Store HTTP API（/v1.0/state/{store}）持久化业务记录。
 // 仅使用 Go 标准库 net/http，零第三方依赖，可在 MySQL / PostgreSQL / Redis / SQLite 间无代码切换。
 type Store struct {
 	endpoint  string
 	storeName string
+	metaKey   string
 	client    *http.Client
 	mu        sync.Mutex
 }
@@ -49,9 +76,66 @@ func Enabled() bool {
 		strings.TrimSpace(os.Getenv("DAPR_HTTP_PORT")) != ""
 }
 
-// OpenFromEnv 从标准 Dapr 环境变量创建状态存储适配器：
+// ResolveLegacyDataDir 按 I3_SPEC_DATA_DIR -> I3_DATA_DIR -> 既有本地目录的优先级定位待迁移目录。
+// 绝不在目录路径或 Key 中混入版本号、commit 或 tag。
+func ResolveLegacyDataDir() string {
+	if dir := strings.TrimSpace(os.Getenv("I3_SPEC_DATA_DIR")); dir != "" {
+		return dir
+	}
+	if dir := strings.TrimSpace(os.Getenv("I3_DATA_DIR")); dir != "" {
+		return dir
+	}
+	for _, candidate := range []string{"/data", "./data"} {
+		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+			return candidate
+		}
+	}
+	return ""
+}
+
+// BootstrapMetaKey 返回当前单元的独立哨兵 Key（<unit>:bootstrap_meta 或 bootstrap:meta）。
+// Key 不包含版本号、commit 或 tag，确保跨版本升级保持稳定。
+func BootstrapMetaKey(unitID string) string {
+	unitID = strings.TrimSpace(unitID)
+	if unitID != "" {
+		return unitID + ":bootstrap_meta"
+	}
+	return defaultBootstrapKey
+}
+
+// MigrateState 将持久化文档从历史 schemaVersion 演进到目标版本。
+// 遇到未知高版本或损坏结构时返回错误（Fail-Closed），绝不静默清空或覆盖为默认种子。
+func MigrateState(raw map[string]any, fromVer, toVer int) (map[string]any, error) {
+	if raw == nil {
+		return nil, errors.New("状态文档为空")
+	}
+	if fromVer < 0 {
+		return nil, fmt.Errorf("非法的 schemaVersion=%d", fromVer)
+	}
+	if fromVer > toVer {
+		return nil, fmt.Errorf("不兼容的持久化版本 schemaVersion=%d（当前最高支持 %d）", fromVer, toVer)
+	}
+	cur := maps.Clone(raw)
+	for v := fromVer; v < toVer; v++ {
+		switch v {
+		case 0:
+			// v0 -> v1：规范化 fields 字段并补齐 schemaVersion=1。
+			if _, ok := cur["fields"]; !ok {
+				cur["fields"] = map[string]any{}
+			}
+			cur["schemaVersion"] = 1
+		default:
+			return nil, fmt.Errorf("缺少从 schemaVersion=%d 到 %d 的迁移路径", v, v+1)
+		}
+	}
+	cur["schemaVersion"] = toVer
+	return cur, nil
+}
+
+// OpenFromEnv 从标准 Dapr 环境变量创建状态存储适配器，并执行启动校验与一次性 file->dapr 自动迁移：
 //   - DAPR_HTTP_ENDPOINT（优先）或 DAPR_HTTP_PORT（拼接 http://127.0.0.1:<port>）
 //   - DAPR_STATE_STORE（默认 statestore）
+//   - I3_SPEC_DATA_DIR / I3_DATA_DIR（用于一次性导入历史本地文件）
 func OpenFromEnv() (*Store, error) {
 	endpoint := strings.TrimSpace(os.Getenv("DAPR_HTTP_ENDPOINT"))
 	if endpoint == "" {
@@ -65,11 +149,16 @@ func OpenFromEnv() (*Store, error) {
 	if storeName == "" {
 		storeName = defaultStoreName
 	}
-	return Open(endpoint, storeName)
+	return OpenWithOptions(endpoint, storeName, ResolveLegacyDataDir(), os.Getenv("I3_UNIT_ID"))
 }
 
 // Open 使用显式指定的 Dapr HTTP 地址和状态存储组件名初始化适配器。
 func Open(endpoint, storeName string) (*Store, error) {
+	return OpenWithOptions(endpoint, storeName, "", os.Getenv("I3_UNIT_ID"))
+}
+
+// OpenWithOptions 使用显式参数初始化 Dapr 适配器，执行 Fail-Closed 校验与一次性 file->dapr 迁移。
+func OpenWithOptions(endpoint, storeName, legacyDataDir, unitID string) (*Store, error) {
 	endpoint = strings.TrimRight(strings.TrimSpace(endpoint), "/")
 	if endpoint == "" {
 		return nil, errors.New("必须配置 Dapr HTTP 地址")
@@ -81,11 +170,136 @@ func Open(endpoint, storeName string) (*Store, error) {
 	if storeName == "" {
 		storeName = defaultStoreName
 	}
-	return &Store{
+	s := &Store{
 		endpoint:  endpoint,
 		storeName: storeName,
+		metaKey:   BootstrapMetaKey(unitID),
 		client:    &http.Client{Timeout: 5 * time.Second},
-	}, nil
+	}
+	if err := s.bootstrap(strings.TrimSpace(legacyDataDir)); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// bootstrap 在启动阶段检查独立哨兵与既有索引：
+// 1. 若已有哨兵或已有业务数据，严格校验 JSON 结构（Fail-Closed）且不再重复迁移或覆盖种子；
+// 2. 若 Dapr 为空且无哨兵，且本地目录存在历史 JSON 状态文件，则一次性迁移至 Dapr 并将旧文件重命名为 .migrated.<ts>。
+func (s *Store) bootstrap(legacyDir string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	meta, hasMeta, err := s.readBootstrapMetaUnlocked()
+	if err != nil {
+		log.Printf("daprstore: Fail-Closed 拒绝启动，bootstrap 哨兵损坏: %v", err)
+		return err
+	}
+	ids, hasIndex, err := s.readIndexUnlocked()
+	if err != nil {
+		log.Printf("daprstore: Fail-Closed 拒绝启动，索引键 %s 损坏: %v", indexKey, err)
+		return err
+	}
+
+	if hasMeta {
+		if meta.SchemaVersion < 0 || meta.SchemaVersion > CurrentSchemaVersion {
+			err := fmt.Errorf("bootstrap 哨兵版本不兼容 schemaVersion=%d（当前最高支持 %d）", meta.SchemaVersion, CurrentSchemaVersion)
+			log.Printf("daprstore: Fail-Closed 拒绝启动: %v", err)
+			return err
+		}
+		// 校验已登记记录的反序列化完整性，防止损坏数据被静默忽略。
+		for _, id := range ids {
+			if _, err := s.findUnlocked(id); err != nil && !errors.Is(err, domain.ErrNotFound) {
+				log.Printf("daprstore: Fail-Closed 拒绝启动，历史记录 %s 损坏: %v", id, err)
+				return err
+			}
+		}
+		return nil
+	}
+
+	// 尚无哨兵但 Dapr 已有业务数据：校验完整性后补写哨兵，绝不执行 file->dapr 覆盖或种子重置。
+	if hasIndex && len(ids) > 0 {
+		for _, id := range ids {
+			if _, err := s.findUnlocked(id); err != nil && !errors.Is(err, domain.ErrNotFound) {
+				log.Printf("daprstore: Fail-Closed 拒绝启动，历史记录 %s 损坏: %v", id, err)
+				return err
+			}
+		}
+		now := time.Now().UTC().Format(time.RFC3339)
+		return s.saveItems([]stateItem{{
+			Key: s.metaKey,
+			Value: BootstrapMeta{
+				SchemaVersion: CurrentSchemaVersion,
+				Seeded:        true,
+				InitializedAt: now,
+			},
+		}})
+	}
+
+	// Dapr 既无哨兵也无业务数据：检查本地数据目录是否存在待迁移的历史 JSON 文件。
+	if legacyDir != "" {
+		records, sourceFiles, err := loadLegacyLocalFiles(legacyDir)
+		if err != nil {
+			log.Printf("daprstore: Fail-Closed 拒绝启动，本地历史文件校验失败: %v", err)
+			return err
+		}
+		if len(sourceFiles) > 0 {
+			now := time.Now().UTC()
+			items := make([]stateItem, 0, len(records)+2)
+			migratedIDs := make([]string, 0, len(records))
+			for _, rec := range records {
+				migratedIDs = append(migratedIDs, rec.ID)
+				items = append(items, stateItem{
+					Key: recordKey(rec.ID),
+					Value: storedRecord{
+						SchemaVersion: CurrentSchemaVersion,
+						ID:            rec.ID,
+						Fields:        cloneFields(rec.Fields),
+					},
+				})
+			}
+			items = append(items,
+				stateItem{
+					Key: indexKey,
+					Value: storedIndex{
+						SchemaVersion: CurrentSchemaVersion,
+						IDs:           migratedIDs,
+					},
+				},
+				stateItem{
+					Key: s.metaKey,
+					Value: BootstrapMeta{
+						SchemaVersion: CurrentSchemaVersion,
+						Seeded:        true,
+						MigratedFrom:  "file",
+						MigratedAt:    now.Format(time.RFC3339),
+						InitializedAt: now.Format(time.RFC3339),
+					},
+				},
+			)
+			if err := s.saveItems(items); err != nil {
+				return fmt.Errorf("file->dapr 写入 Dapr 失败: %w", err)
+			}
+			suffix := fmt.Sprintf(".migrated.%d", now.Unix())
+			for _, srcPath := range sourceFiles {
+				if err := os.Rename(srcPath, srcPath+suffix); err != nil {
+					return fmt.Errorf("重命名已迁移文件 %s 失败: %w", srcPath, err)
+				}
+			}
+			log.Printf("daprstore: 已完成一次性 file->dapr 自动迁移，共导入 %d 条记录（来源目录 %s）", len(records), legacyDir)
+			return nil
+		}
+	}
+
+	// 首次空白初始化：仅在哨兵不存在且无任何数据时落盘一次哨兵。
+	now := time.Now().UTC().Format(time.RFC3339)
+	return s.saveItems([]stateItem{{
+		Key: s.metaKey,
+		Value: BootstrapMeta{
+			SchemaVersion: CurrentSchemaVersion,
+			Seeded:        true,
+			InitializedAt: now,
+		},
+	}})
 }
 
 func (s *Store) Create(fields map[string]string) (domain.Record, error) {
@@ -97,7 +311,7 @@ func (s *Store) Create(fields map[string]string) (domain.Record, error) {
 	}
 	id := hex.EncodeToString(raw[:])
 	record := domain.Record{ID: id, Fields: cloneFields(fields)}
-	ids, err := s.readIndex()
+	ids, _, err := s.readIndexUnlocked()
 	if err != nil {
 		return domain.Record{}, err
 	}
@@ -105,8 +319,21 @@ func (s *Store) Create(fields map[string]string) (domain.Record, error) {
 		ids = append(ids, id)
 	}
 	if err := s.saveItems([]stateItem{
-		{Key: recordKey(id), Value: record},
-		{Key: indexKey, Value: ids},
+		{
+			Key: recordKey(id),
+			Value: storedRecord{
+				SchemaVersion: CurrentSchemaVersion,
+				ID:            record.ID,
+				Fields:        record.Fields,
+			},
+		},
+		{
+			Key: indexKey,
+			Value: storedIndex{
+				SchemaVersion: CurrentSchemaVersion,
+				IDs:           ids,
+			},
+		},
 	}); err != nil {
 		return domain.Record{}, err
 	}
@@ -133,7 +360,14 @@ func (s *Store) Update(id string, fields map[string]string) (domain.Record, erro
 		return domain.Record{}, err
 	}
 	record := domain.Record{ID: id, Fields: cloneFields(fields)}
-	if err := s.saveItems([]stateItem{{Key: recordKey(id), Value: record}}); err != nil {
+	if err := s.saveItems([]stateItem{{
+		Key: recordKey(id),
+		Value: storedRecord{
+			SchemaVersion: CurrentSchemaVersion,
+			ID:            record.ID,
+			Fields:        record.Fields,
+		},
+	}}); err != nil {
 		return domain.Record{}, err
 	}
 	return record, nil
@@ -162,7 +396,7 @@ func (s *Store) Delete(id string) error {
 	if resp.StatusCode != http.StatusNotFound && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
 		return fmt.Errorf("Dapr DELETE 返回 %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
-	ids, err := s.readIndex()
+	ids, _, err := s.readIndexUnlocked()
 	if err != nil {
 		return err
 	}
@@ -172,14 +406,20 @@ func (s *Store) Delete(id string) error {
 			remaining = append(remaining, existing)
 		}
 	}
-	return s.saveItems([]stateItem{{Key: indexKey, Value: remaining}})
+	return s.saveItems([]stateItem{{
+		Key: indexKey,
+		Value: storedIndex{
+			SchemaVersion: CurrentSchemaVersion,
+			IDs:           remaining,
+		},
+	}})
 }
 
 // List 按登记顺序读取全部未删除记录。
 func (s *Store) List() ([]domain.Record, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ids, err := s.readIndex()
+	ids, _, err := s.readIndexUnlocked()
 	if err != nil {
 		return nil, err
 	}
@@ -197,6 +437,28 @@ func (s *Store) List() ([]domain.Record, error) {
 	return records, nil
 }
 
+func (s *Store) readBootstrapMetaUnlocked() (BootstrapMeta, bool, error) {
+	keys := []string{s.metaKey}
+	if s.metaKey != defaultBootstrapKey {
+		keys = append(keys, defaultBootstrapKey)
+	}
+	for _, key := range keys {
+		body, found, err := s.getRaw(key)
+		if err != nil {
+			return BootstrapMeta{}, false, err
+		}
+		if !found {
+			continue
+		}
+		var meta BootstrapMeta
+		if err := json.Unmarshal(body, &meta); err != nil {
+			return BootstrapMeta{}, false, fmt.Errorf("解析 Dapr 哨兵键 %s 失败: %w", key, err)
+		}
+		return meta, true, nil
+	}
+	return BootstrapMeta{}, false, nil
+}
+
 func (s *Store) findUnlocked(id string) (domain.Record, error) {
 	body, found, err := s.getRaw(recordKey(id))
 	if err != nil {
@@ -205,32 +467,35 @@ func (s *Store) findUnlocked(id string) (domain.Record, error) {
 	if !found {
 		return domain.Record{}, domain.ErrNotFound
 	}
-	var record domain.Record
-	if err := json.Unmarshal(body, &record); err != nil {
-		return domain.Record{}, fmt.Errorf("解析 Dapr 记录 %q: %w", id, err)
-	}
-	if record.ID != id || record.Fields == nil {
-		return domain.Record{}, fmt.Errorf("Dapr 记录 %q 内容不完整", id)
-	}
-	return record, nil
+	return decodeRecordDocument(id, body)
 }
 
-func (s *Store) readIndex() ([]string, error) {
+func (s *Store) readIndexUnlocked() ([]string, bool, error) {
 	body, found, err := s.getRaw(indexKey)
 	if err != nil || !found {
-		return nil, err
+		return nil, found, err
 	}
-	var ids []string
-	if err := json.Unmarshal(body, &ids); err != nil {
-		return nil, fmt.Errorf("解析 Dapr 索引键: %w", err)
-	}
-	valid := make([]string, 0, len(ids))
-	for _, id := range ids {
-		if validID(id) {
-			valid = append(valid, id)
+	// 兼容旧版 v0 裸数组 ["id1", ...] 与新版 v1 带 schemaVersion 的对象 {"schemaVersion":1,"ids":[...]}。
+	if body[0] == '[' {
+		var ids []string
+		if err := json.Unmarshal(body, &ids); err != nil {
+			return nil, true, fmt.Errorf("解析 Dapr 索引键 %s 失败: %w", indexKey, err)
 		}
+		return filterValidIDs(ids), true, nil
 	}
-	return valid, nil
+	var raw map[string]any
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return nil, true, fmt.Errorf("解析 Dapr 索引键 %s 失败: %w", indexKey, err)
+	}
+	ver, err := extractSchemaVersion(raw)
+	if err != nil || ver < 0 || ver > CurrentSchemaVersion {
+		return nil, true, fmt.Errorf("Dapr 索引键 %s 的 schemaVersion 不兼容: %v", indexKey, err)
+	}
+	var idx storedIndex
+	if err := json.Unmarshal(body, &idx); err != nil || idx.IDs == nil {
+		return nil, true, fmt.Errorf("解析 Dapr 索引键 %s 结构失败: %w", indexKey, err)
+	}
+	return filterValidIDs(idx.IDs), true, nil
 }
 
 func (s *Store) getRaw(key string) ([]byte, bool, error) {
@@ -276,6 +541,183 @@ func (s *Store) saveItems(items []stateItem) error {
 		return fmt.Errorf("Dapr POST 返回 %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	return nil
+}
+
+// loadLegacyLocalFiles 扫描本地目录中的历史 JSON 状态文件（<id>.json、state.json、records.json），
+// 通过 MigrateState 规范化全部记录；遇到任何损坏 JSON 直接返回错误（Fail-Closed）。
+func loadLegacyLocalFiles(legacyDir string) ([]domain.Record, []string, error) {
+	info, err := os.Stat(legacyDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("检查本地数据目录 %s 失败: %w", legacyDir, err)
+	}
+	if !info.IsDir() {
+		return nil, nil, fmt.Errorf("本地数据路径 %s 不是目录", legacyDir)
+	}
+
+	entries, err := os.ReadDir(legacyDir)
+	if err != nil {
+		return nil, nil, fmt.Errorf("读取本地数据目录 %s 失败: %w", legacyDir, err)
+	}
+
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if name == bootstrapMetaFile || strings.HasPrefix(name, ".") || strings.Contains(name, ".migrated.") || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		if name == "state.json" || name == "records.json" || validID(strings.TrimSuffix(name, ".json")) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+
+	byID := make(map[string]domain.Record)
+	order := make([]string, 0)
+	sourceFiles := make([]string, 0, len(names))
+	for _, name := range names {
+		fullPath := filepath.Join(legacyDir, name)
+		rawBytes, err := os.ReadFile(fullPath)
+		if err != nil {
+			return nil, nil, fmt.Errorf("读取历史文件 %s 失败: %w", name, err)
+		}
+		var recs []domain.Record
+		if name == "state.json" || name == "records.json" {
+			recs, err = decodeAggregateLegacyFile(name, rawBytes)
+		} else {
+			var rec domain.Record
+			rec, err = decodeRecordDocument(strings.TrimSuffix(name, ".json"), rawBytes)
+			if err == nil {
+				recs = []domain.Record{rec}
+			}
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("解析历史文件 %s 失败（Fail-Closed）: %w", name, err)
+		}
+		sourceFiles = append(sourceFiles, fullPath)
+		for _, rec := range recs {
+			if _, exists := byID[rec.ID]; !exists {
+				order = append(order, rec.ID)
+			}
+			byID[rec.ID] = rec
+		}
+	}
+
+	result := make([]domain.Record, 0, len(order))
+	for _, id := range order {
+		result = append(result, byID[id])
+	}
+	return result, sourceFiles, nil
+}
+
+func decodeAggregateLegacyFile(fileName string, data []byte) ([]domain.Record, error) {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		return nil, fmt.Errorf("%s 内容为空", fileName)
+	}
+	if trimmed[0] == '[' {
+		var rawList []json.RawMessage
+		if err := json.Unmarshal(trimmed, &rawList); err != nil {
+			return nil, err
+		}
+		return decodeRawRecordList(rawList)
+	}
+	var envelope map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &envelope); err != nil {
+		return nil, err
+	}
+	if rawVer, ok := envelope["schemaVersion"]; ok {
+		var ver int
+		if err := json.Unmarshal(rawVer, &ver); err != nil {
+			return nil, fmt.Errorf("%s 的 schemaVersion 无效: %w", fileName, err)
+		}
+		if ver < 0 || ver > CurrentSchemaVersion {
+			return nil, fmt.Errorf("%s 包含不兼容的 schemaVersion=%d", fileName, ver)
+		}
+	}
+	for _, listKey := range []string{"records", "items"} {
+		if rawListBytes, ok := envelope[listKey]; ok {
+			var rawList []json.RawMessage
+			if err := json.Unmarshal(rawListBytes, &rawList); err != nil {
+				return nil, fmt.Errorf("%s 的 %s 字段无效: %w", fileName, listKey, err)
+			}
+			return decodeRawRecordList(rawList)
+		}
+	}
+	if _, hasID := envelope["id"]; hasID {
+		rec, err := decodeRecordDocument("", trimmed)
+		if err != nil {
+			return nil, err
+		}
+		return []domain.Record{rec}, nil
+	}
+	return nil, fmt.Errorf("%s 缺少可识别的 records/items 结构", fileName)
+}
+
+func decodeRawRecordList(rawList []json.RawMessage) ([]domain.Record, error) {
+	out := make([]domain.Record, 0, len(rawList))
+	for _, rawItem := range rawList {
+		rec, err := decodeRecordDocument("", rawItem)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rec)
+	}
+	return out, nil
+}
+
+func decodeRecordDocument(expectedID string, body []byte) (domain.Record, error) {
+	var raw map[string]any
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return domain.Record{}, fmt.Errorf("解析记录 JSON 失败: %w", err)
+	}
+	fromVer, err := extractSchemaVersion(raw)
+	if err != nil {
+		return domain.Record{}, err
+	}
+	migrated, err := MigrateState(raw, fromVer, CurrentSchemaVersion)
+	if err != nil {
+		return domain.Record{}, err
+	}
+	encoded, err := json.Marshal(migrated)
+	if err != nil {
+		return domain.Record{}, err
+	}
+	var doc storedRecord
+	if err := json.Unmarshal(encoded, &doc); err != nil {
+		return domain.Record{}, fmt.Errorf("解码记录失败: %w", err)
+	}
+	if !validID(doc.ID) || (expectedID != "" && doc.ID != expectedID) || doc.Fields == nil {
+		return domain.Record{}, fmt.Errorf("记录 %q 内容不完整或编号无效", doc.ID)
+	}
+	return domain.Record{ID: doc.ID, Fields: cloneFields(doc.Fields)}, nil
+}
+
+func extractSchemaVersion(raw map[string]any) (int, error) {
+	val, exists := raw["schemaVersion"]
+	if !exists || val == nil {
+		return 0, nil
+	}
+	num, ok := val.(float64)
+	if !ok || num != float64(int(num)) {
+		return 0, fmt.Errorf("schemaVersion 必须为整数，实际 %T", val)
+	}
+	return int(num), nil
+}
+
+func filterValidIDs(ids []string) []string {
+	valid := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if validID(id) {
+			valid = append(valid, id)
+		}
+	}
+	return valid
 }
 
 func (s *Store) baseURL() string {

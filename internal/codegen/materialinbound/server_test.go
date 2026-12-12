@@ -114,3 +114,37 @@ func TestAT05HealthIdentifiesCurrentProcess(t *testing.T) {
 		t.Fatalf("健康检查缺少制品身份：%+v", got)
 	}
 }
+
+func TestResolveLedgerPathPriority(t *testing.T) {
+	specDir := filepath.Join(t.TempDir(), "spec-data")
+	dataDir := filepath.Join(t.TempDir(), "general-data")
+	artDir := filepath.Join(t.TempDir(), "artifacts")
+
+	// 1) I3_SPEC_DATA_DIR 优先级最高，且路径不混入版本或 commit。
+	t.Setenv("I3_SPEC_DATA_DIR", specDir)
+	t.Setenv("I3_DATA_DIR", dataDir)
+	t.Setenv("ARTIFACT_DIR", artDir)
+	if got, want := resolveLedgerPath("sit"), filepath.Join(specDir, "receipts.json"); got != want {
+		t.Fatalf("I3_SPEC_DATA_DIR 路径不匹配：got=%q want=%q", got, want)
+	}
+
+	// 2) 未配置 I3_SPEC_DATA_DIR 时次选 I3_DATA_DIR。
+	t.Setenv("I3_SPEC_DATA_DIR", "")
+	if got, want := resolveLedgerPath("sit"), filepath.Join(dataDir, "receipts.json"); got != want {
+		t.Fatalf("I3_DATA_DIR 路径不匹配：got=%q want=%q", got, want)
+	}
+
+	// 3) 两者皆空时回退 ARTIFACT_DIR。
+	t.Setenv("I3_DATA_DIR", "")
+	wantArt := filepath.Join(artDir, "material-inbound", filepath.Base(unitID), "sit", "receipts.json")
+	if got := resolveLedgerPath("sit"); got != wantArt {
+		t.Fatalf("ARTIFACT_DIR 回退路径不匹配：got=%q want=%q", got, wantArt)
+	}
+
+	// 4) 全部为空时兜底默认目录 .i3-artifacts。
+	t.Setenv("ARTIFACT_DIR", "")
+	wantDefault := filepath.Join(".i3-artifacts", "material-inbound", filepath.Base(unitID), "prod", "receipts.json")
+	if got := resolveLedgerPath("prod"); got != wantDefault {
+		t.Fatalf("默认回退路径不匹配：got=%q want=%q", got, wantDefault)
+	}
+}

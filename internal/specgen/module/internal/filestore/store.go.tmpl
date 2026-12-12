@@ -1,49 +1,190 @@
 package filestore
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"i3/specservice/internal/domain"
 )
 
-const idBytes = 16
+const (
+	idBytes              = 16
+	CurrentSchemaVersion = 1
+	bootstrapMetaFile    = "bootstrap_meta.json"
+)
+
+// BootstrapMeta 记录本地文件存储的 schema 版本与初始化哨兵，避免重复执行初始化种子。
+type BootstrapMeta struct {
+	SchemaVersion int    `json:"schemaVersion"`
+	Seeded        bool   `json:"seeded"`
+	MigratedFrom  string `json:"migratedFrom,omitempty"`
+	MigratedAt    string `json:"migratedAt,omitempty"`
+	InitializedAt string `json:"initializedAt,omitempty"`
+}
+
+type storedRecord struct {
+	SchemaVersion int               `json:"schemaVersion,omitempty"`
+	ID            string            `json:"id"`
+	Fields        map[string]string `json:"fields"`
+}
 
 type Store struct {
 	dir string
 	mu  sync.Mutex
 }
 
-func Open(dir string) (*Store, error) {
-	if strings.TrimSpace(dir) == "" {
-		return nil, errors.New("必须配置 I3_SPEC_DATA_DIR")
+// ResolveDataDir 按稳定优先级解析本地数据目录：优先 I3_SPEC_DATA_DIR，其次 I3_DATA_DIR。
+// 目录路径不混入版本号、commit 或 tag，确保升级重启后读回同一份持久化目录。
+func ResolveDataDir() string {
+	if dir := strings.TrimSpace(os.Getenv("I3_SPEC_DATA_DIR")); dir != "" {
+		return dir
 	}
-	dir, err := filepath.Abs(dir)
+	return strings.TrimSpace(os.Getenv("I3_DATA_DIR"))
+}
+
+// MigrateState 将持久化文档从历史版本演进至目标版本。
+// 遇到损坏结构或高于当前支持的版本时返回错误（Fail-Closed），绝不静默清空数据。
+func MigrateState(raw map[string]any, fromVer, toVer int) (map[string]any, error) {
+	if raw == nil {
+		return nil, errors.New("持久化文档为空")
+	}
+	if fromVer < 0 {
+		return nil, fmt.Errorf("非法的 schemaVersion=%d", fromVer)
+	}
+	if fromVer > toVer {
+		return nil, fmt.Errorf("不兼容的持久化版本 schemaVersion=%d（当前最高支持 %d）", fromVer, toVer)
+	}
+	cur := maps.Clone(raw)
+	for v := fromVer; v < toVer; v++ {
+		switch v {
+		case 0:
+			// v0 -> v1：补齐 schemaVersion 并确保 fields 字段存在。
+			if _, ok := cur["fields"]; !ok {
+				cur["fields"] = map[string]any{}
+			}
+			cur["schemaVersion"] = 1
+		default:
+			return nil, fmt.Errorf("缺少从 schemaVersion=%d 到 %d 的迁移路径", v, v+1)
+		}
+	}
+	cur["schemaVersion"] = toVer
+	return cur, nil
+}
+
+func Open(dir string) (*Store, error) {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		dir = ResolveDataDir()
+	}
+	if dir == "" {
+		return nil, errors.New("必须配置 I3_SPEC_DATA_DIR 或 I3_DATA_DIR")
+	}
+	absDir, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, fmt.Errorf("解析数据目录: %w", err)
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(absDir, 0o700); err != nil {
 		return nil, fmt.Errorf("准备数据目录: %w", err)
 	}
-	return &Store{dir: dir}, nil
+	s := &Store{dir: absDir}
+	if err := s.verifyAndBootstrap(); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// verifyAndBootstrap 在启动时严格校验既有持久化数据（Fail-Closed），
+// 并仅在独立哨兵不存在时写入一次 bootstrap_meta.json。
+func (s *Store) verifyAndBootstrap() error {
+	metaPath := filepath.Join(s.dir, bootstrapMetaFile)
+	hasMeta := false
+	if rawMeta, err := os.ReadFile(metaPath); err == nil {
+		var meta BootstrapMeta
+		if err := json.Unmarshal(rawMeta, &meta); err != nil {
+			return fmt.Errorf("解析 %s 失败（Fail-Closed，拒绝清空覆写）: %w", bootstrapMetaFile, err)
+		}
+		if meta.SchemaVersion < 0 || meta.SchemaVersion > CurrentSchemaVersion {
+			return fmt.Errorf("%s 包含不兼容的 schemaVersion=%d（当前最高支持 %d）", bootstrapMetaFile, meta.SchemaVersion, CurrentSchemaVersion)
+		}
+		hasMeta = true
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("读取 %s 失败: %w", bootstrapMetaFile, err)
+	}
+
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return fmt.Errorf("扫描数据目录失败: %w", err)
+	}
+	existingCount := 0
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if name == bootstrapMetaFile || strings.HasPrefix(name, ".") || strings.Contains(name, ".migrated.") || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		fullPath := filepath.Join(s.dir, name)
+		data, err := os.ReadFile(fullPath)
+		if err != nil {
+			return fmt.Errorf("读取数据文件 %s 失败: %w", name, err)
+		}
+		if name == "state.json" || name == "records.json" {
+			// 校验聚合状态文件 JSON 完整性，损坏时直接 Fail-Closed 拒绝启动。
+			var probe any
+			if err := json.Unmarshal(data, &probe); err != nil {
+				return fmt.Errorf("解析状态文件 %s 失败（Fail-Closed，拒绝清空覆写）: %w", name, err)
+			}
+			existingCount++
+			continue
+		}
+		id := strings.TrimSuffix(name, ".json")
+		if !validID(id) {
+			continue
+		}
+		if _, err := decodeAndMigrateRecord(id, data); err != nil {
+			return fmt.Errorf("校验记录文件 %s 失败（Fail-Closed，拒绝清空覆写）: %w", name, err)
+		}
+		existingCount++
+	}
+
+	if !hasMeta {
+		meta := BootstrapMeta{
+			SchemaVersion: CurrentSchemaVersion,
+			Seeded:        true,
+			InitializedAt: time.Now().UTC().Format(time.RFC3339),
+		}
+		if existingCount > 0 {
+			meta.MigratedFrom = "legacy-v0"
+			meta.MigratedAt = meta.InitializedAt
+		}
+		if err := s.writeJSONAtomic(bootstrapMetaFile, meta); err != nil {
+			return fmt.Errorf("写入 %s 失败: %w", bootstrapMetaFile, err)
+		}
+	}
+	return nil
 }
 
 func (s *Store) Create(fields map[string]string) (domain.Record, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var bytes [idBytes]byte
-	if _, err := rand.Read(bytes[:]); err != nil {
+	var raw [idBytes]byte
+	if _, err := rand.Read(raw[:]); err != nil {
 		return domain.Record{}, err
 	}
-	record := domain.Record{ID: hex.EncodeToString(bytes[:]), Fields: fields}
+	record := domain.Record{ID: hex.EncodeToString(raw[:]), Fields: cloneFields(fields)}
 	if err := s.write(record); err != nil {
 		return domain.Record{}, err
 	}
@@ -52,10 +193,7 @@ func (s *Store) Create(fields map[string]string) (domain.Record, error) {
 
 func (s *Store) Find(id string) (domain.Record, error) {
 	// 编号直接用于文件名，先约束为生成时使用的格式。
-	if len(id) != 2*idBytes {
-		return domain.Record{}, domain.ErrNotFound
-	}
-	if _, err := hex.DecodeString(id); err != nil {
+	if !validID(id) {
 		return domain.Record{}, domain.ErrNotFound
 	}
 	s.mu.Lock()
@@ -67,17 +205,53 @@ func (s *Store) Find(id string) (domain.Record, error) {
 	if err != nil {
 		return domain.Record{}, err
 	}
-	var record domain.Record
-	if err := json.Unmarshal(data, &record); err != nil {
-		return domain.Record{}, err
+	return decodeAndMigrateRecord(id, data)
+}
+
+// List 按编号顺序读取本地目录中的全部记录。
+func (s *Store) List() ([]domain.Record, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return nil, err
 	}
-	if record.ID != id || record.Fields == nil {
-		return domain.Record{}, fmt.Errorf("记录 %q 的文件内容不完整", id)
+	ids := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		id := strings.TrimSuffix(entry.Name(), ".json")
+		if validID(id) {
+			ids = append(ids, id)
+		}
 	}
-	return record, nil
+	slices.Sort(ids)
+	records := make([]domain.Record, 0, len(ids))
+	for _, id := range ids {
+		data, err := os.ReadFile(filepath.Join(s.dir, id+".json"))
+		if err != nil {
+			return nil, err
+		}
+		rec, err := decodeAndMigrateRecord(id, data)
+		if err != nil {
+			return nil, err
+		}
+		records = append(records, rec)
+	}
+	return records, nil
 }
 
 func (s *Store) write(record domain.Record) error {
+	doc := storedRecord{
+		SchemaVersion: CurrentSchemaVersion,
+		ID:            record.ID,
+		Fields:        cloneFields(record.Fields),
+	}
+	return s.writeJSONAtomic(record.ID+".json", doc)
+}
+
+func (s *Store) writeJSONAtomic(fileName string, value any) error {
 	dir, err := os.Open(s.dir)
 	if err != nil {
 		return err
@@ -90,7 +264,7 @@ func (s *Store) write(record domain.Record) error {
 	}
 	defer os.Remove(tmp.Name())
 	defer tmp.Close()
-	if err := json.NewEncoder(tmp).Encode(record); err != nil {
+	if err := json.NewEncoder(tmp).Encode(value); err != nil {
 		return err
 	}
 	if err := tmp.Sync(); err != nil {
@@ -99,8 +273,66 @@ func (s *Store) write(record domain.Record) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp.Name(), filepath.Join(s.dir, record.ID+".json")); err != nil {
+	if err := os.Rename(tmp.Name(), filepath.Join(s.dir, fileName)); err != nil {
 		return err
 	}
 	return dir.Sync()
+}
+
+func decodeAndMigrateRecord(expectedID string, data []byte) (domain.Record, error) {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		return domain.Record{}, fmt.Errorf("记录 %q 的文件内容为空", expectedID)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(trimmed, &raw); err != nil {
+		return domain.Record{}, fmt.Errorf("解析记录 %q 失败: %w", expectedID, err)
+	}
+	fromVer, err := extractSchemaVersion(raw)
+	if err != nil {
+		return domain.Record{}, fmt.Errorf("记录 %q 的 schemaVersion 无效: %w", expectedID, err)
+	}
+	migrated, err := MigrateState(raw, fromVer, CurrentSchemaVersion)
+	if err != nil {
+		return domain.Record{}, fmt.Errorf("迁移记录 %q 失败: %w", expectedID, err)
+	}
+	encoded, err := json.Marshal(migrated)
+	if err != nil {
+		return domain.Record{}, err
+	}
+	var doc storedRecord
+	if err := json.Unmarshal(encoded, &doc); err != nil {
+		return domain.Record{}, fmt.Errorf("解码记录 %q 失败: %w", expectedID, err)
+	}
+	if doc.ID != expectedID || doc.Fields == nil {
+		return domain.Record{}, fmt.Errorf("记录 %q 的文件内容不完整", expectedID)
+	}
+	return domain.Record{ID: doc.ID, Fields: cloneFields(doc.Fields)}, nil
+}
+
+func extractSchemaVersion(raw map[string]any) (int, error) {
+	val, exists := raw["schemaVersion"]
+	if !exists || val == nil {
+		return 0, nil
+	}
+	num, ok := val.(float64)
+	if !ok || num != float64(int(num)) {
+		return 0, fmt.Errorf("schemaVersion 必须为整数，实际 %T", val)
+	}
+	return int(num), nil
+}
+
+func validID(id string) bool {
+	if len(id) != 2*idBytes {
+		return false
+	}
+	_, err := hex.DecodeString(id)
+	return err == nil
+}
+
+func cloneFields(fields map[string]string) map[string]string {
+	if fields == nil {
+		return map[string]string{}
+	}
+	return maps.Clone(fields)
 }

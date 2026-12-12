@@ -11,7 +11,11 @@ export interface Repository {
 export class InvalidRecord extends Error {}
 
 export class Service {
-  constructor(private readonly repository: Repository) {}
+  private readonly repository: Repository;
+
+  constructor(repository: Repository) {
+    this.repository = repository;
+  }
 
   register(fields: Fields): Promise<RecordData> {
     for (const rule of rules) {
