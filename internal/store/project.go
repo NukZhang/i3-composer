@@ -769,21 +769,43 @@ func apply(v *View, f Fact) error {
 			Commit string `json:"commit"`
 		}
 		if json.Unmarshal(f.Payload, &q) == nil && q.Commit != "" {
+			commitIdx := -1
 			for i := range v.Commits {
 				if v.Commits[i].No == q.Commit {
 					v.Commits[i].Tag = q.Tag
+					commitIdx = i
 					break
 				}
 			}
-			// 打过 tag 的那次提交对应的工作项跟着进「已交付」：
-			// 工作项是这次交付的入口，tag 是它的结果。
+			// 打过 tag 的那次提交及其之前所有已完成未打 tag 的工作项一并归档进「已交付」：
+			// v.Commits 按最新在前排列，commitIdx 之后即为严格早于 q.Commit 的历史提交；
+			// 若 q.Commit 未出现在 v.Commits 中，则安全降级为仅精确匹配 q.Commit（#IL2BYW）。
 			if v.tagsByCommit == nil {
 				v.tagsByCommit = make(map[string]commitTag)
 			}
-			v.tagsByCommit[q.Commit] = commitTag{name: q.Tag, at: f.At}
+			tag := commitTag{name: q.Tag, at: f.At}
+			v.tagsByCommit[q.Commit] = tag
+			var earlierCommits map[string]bool
+			if commitIdx >= 0 && commitIdx+1 < len(v.Commits) {
+				earlierCommits = make(map[string]bool, len(v.Commits)-commitIdx-1)
+				for _, c := range v.Commits[commitIdx+1:] {
+					if c.No != "" && c.No != q.Commit {
+						earlierCommits[c.No] = true
+					}
+				}
+			}
 			for _, it := range v.Items {
+				if it == nil || strings.TrimSpace(it.Tag) != "" || it.Run == "published" {
+					continue
+				}
 				if it.Version == q.Commit {
-					v.linkItemTag(it)
+					if !isAbnormalItemRun(it.Run) {
+						v.applyItemTag(it, tag)
+					}
+					continue
+				}
+				if earlierCommits[it.Version] && isReadyForTagRollup(it) {
+					v.applyItemTag(it, tag)
 				}
 			}
 		}
@@ -1655,18 +1677,106 @@ func apply(v *View, f Fact) error {
 	return nil
 }
 
-// linkItemTag 只按真实 tag 事实和工作项绑定的提交更新人工闸。
-// 工作项一旦关联到真实 tag 即进入已交付态，同步将 st 置为 done，
-// 根除 run="tagged" 却残留 st="todo"/"doing" 的矛盾投影（#IL29HN）。
-func (v *View) linkItemTag(it *Item) {
-	tag, ok := v.tagsByCommit[it.Version]
-	if !ok || tag.name == "" {
+// isAbnormalItemRun 识别明显异常或返工态：这类工作项即使挂着提交号也不应随打 tag 归档为已交付。
+func isAbnormalItemRun(run string) bool {
+	switch strings.TrimSpace(run) {
+	case "failed", "blocked", "reworking":
+		return true
+	default:
+		return false
+	}
+}
+
+// isReadyForTagRollup 判断早于当前打 tag 提交的历史工作项是否处于「已完成待打 tag」状态：
+// 仅放行 verified / waiting，以及 run 为空但 st 已为 done 的工作项；
+// 任何 failed / blocked / running / reworking / idea / queued / pending / 未开始项一律跳过（#IL2BYW）。
+func isReadyForTagRollup(it *Item) bool {
+	if it == nil || strings.TrimSpace(it.Tag) != "" {
+		return false
+	}
+	switch strings.TrimSpace(it.Run) {
+	case "verified", "waiting":
+		return true
+	case "":
+		return strings.TrimSpace(it.St) == "done"
+	default:
+		return false
+	}
+}
+
+// applyItemTag 将工作项及其名下尚未打 tag 的子任务一并归档为指定 tag，
+// 同步置 run="tagged"、st="done" 并收口最后一步 tag 闸。
+// 不依赖 v.tagsByCommit[it.Version]，使历史提交上的已完成 Story 能随后续提交的 tag 累积归档（#IL2BYW）。
+func (v *View) applyItemTag(it *Item, tag commitTag) {
+	if it == nil || strings.TrimSpace(tag.name) == "" {
 		return
 	}
 	it.Run, it.St, it.Tag = "tagged", "done", tag.name
 	if last := len(it.Steps) - 1; last >= 0 && it.Steps[last].K == "tag" {
 		it.Steps[last].St = "done"
 		it.Steps[last].At = tag.at
+	}
+	for _, child := range v.Items {
+		if child == nil || child.ID == it.ID || child.Parent != it.ID {
+			continue
+		}
+		if strings.TrimSpace(child.Tag) != "" || child.Run == "published" {
+			continue
+		}
+		child.Run, child.St, child.Tag = "tagged", "done", tag.name
+		if child.Version == "" && it.Version != "" {
+			child.Version = it.Version
+		}
+		if last := len(child.Steps) - 1; last >= 0 && child.Steps[last].K == "tag" {
+			child.Steps[last].St = "done"
+			child.Steps[last].At = tag.at
+		}
+	}
+}
+
+// earliestTagCoveringCommit 在 v.Commits（新在前、旧在后）中查找覆盖 commitNo 的最早 tag：
+// 从 commitNo 所在位置向更新的提交扫描，命中第一个带 tag 的提交即返回；
+// 若 commitNo 不在 v.Commits 中则返回 false，避免误挂无关提交的 tag。
+func (v *View) earliestTagCoveringCommit(commitNo string) (commitTag, bool) {
+	if commitNo == "" || len(v.tagsByCommit) == 0 {
+		return commitTag{}, false
+	}
+	idx := -1
+	for i := range v.Commits {
+		if v.Commits[i].No == commitNo {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return commitTag{}, false
+	}
+	for i := idx; i >= 0; i-- {
+		if tag, ok := v.tagsByCommit[v.Commits[i].No]; ok && strings.TrimSpace(tag.name) != "" {
+			return tag, true
+		}
+	}
+	return commitTag{}, false
+}
+
+// linkItemTag 只按真实 tag 事实和工作项绑定的提交更新人工闸，并支持乱序重放时匹配最早覆盖该提交的 tag。
+// 工作项一旦关联到真实 tag 即进入已交付态，同步将 st 置为 done 并联动未打 tag 的子任务，
+// 根除 run="tagged" 却残留 st="todo"/"doing" 的矛盾投影（#IL29HN / #IL2BYW）。
+func (v *View) linkItemTag(it *Item) {
+	if it == nil || strings.TrimSpace(it.Version) == "" || strings.TrimSpace(it.Tag) != "" || it.Run == "published" {
+		return
+	}
+	if tag, ok := v.tagsByCommit[it.Version]; ok && strings.TrimSpace(tag.name) != "" {
+		if !isAbnormalItemRun(it.Run) {
+			v.applyItemTag(it, tag)
+		}
+		return
+	}
+	if !isReadyForTagRollup(it) {
+		return
+	}
+	if tag, ok := v.earliestTagCoveringCommit(it.Version); ok {
+		v.applyItemTag(it, tag)
 	}
 }
 
