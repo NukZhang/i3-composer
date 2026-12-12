@@ -38,17 +38,18 @@ type ReviewRef struct {
 
 // Review 是归一化后的评审状态。
 type Review struct {
-	Number      string
-	URL         string
-	State       string // open | merged | closed
-	Merged      bool
-	MergeKnown  bool
-	Head        string
-	Base        string
-	HeadSHA     string
-	Mergeable   *bool
-	description string
-	sameRepo    bool
+	Number         string
+	URL            string
+	State          string // open | merged | closed
+	Merged         bool
+	MergeKnown     bool
+	Head           string
+	Base           string
+	HeadSHA        string
+	MergeCommitSHA string
+	Mergeable      *bool
+	description    string
+	sameRepo       bool
 }
 
 // MatchesDelivery 核对远端本身的源仓库、目标仓库、分支和交付标识。
@@ -187,24 +188,27 @@ type reviewBranch struct {
 }
 
 type deliveryReviewRow struct {
-	Number        int          `json:"number"`
-	IID           int          `json:"iid"`
-	HTMLURL       string       `json:"html_url"`
-	WebURL        string       `json:"web_url"`
-	Body          string       `json:"body"`
-	Description   string       `json:"description"`
-	State         string       `json:"state"`
-	Merged        *bool        `json:"merged"`
-	MergedAt      string       `json:"merged_at"`
-	Head          reviewBranch `json:"head"`
-	Base          reviewBranch `json:"base"`
-	SourceBranch  string       `json:"source_branch"`
-	TargetBranch  string       `json:"target_branch"`
-	SourceProject int          `json:"source_project_id"`
-	TargetProject int          `json:"target_project_id"`
-	ProjectID     int          `json:"project_id"`
-	SHA           string       `json:"sha"`
-	DiffRefs      struct {
+	Number          int          `json:"number"`
+	IID             int          `json:"iid"`
+	HTMLURL         string       `json:"html_url"`
+	WebURL          string       `json:"web_url"`
+	Body            string       `json:"body"`
+	Description     string       `json:"description"`
+	State           string       `json:"state"`
+	Merged          *bool        `json:"merged"`
+	MergedAt        string       `json:"merged_at"`
+	Head            reviewBranch `json:"head"`
+	Base            reviewBranch `json:"base"`
+	SourceBranch    string       `json:"source_branch"`
+	TargetBranch    string       `json:"target_branch"`
+	SourceProject   int          `json:"source_project_id"`
+	TargetProject   int          `json:"target_project_id"`
+	ProjectID       int          `json:"project_id"`
+	SHA             string       `json:"sha"`
+	MergeCommitSHA  string       `json:"merge_commit_sha"`
+	SquashCommitSHA string       `json:"squash_commit_sha"`
+	Mergeable       *bool        `json:"mergeable"`
+	DiffRefs        struct {
 		HeadSHA string `json:"head_sha"`
 	} `json:"diff_refs"`
 }
@@ -255,12 +259,15 @@ func GetReview(ctx context.Context, client *http.Client, ref ReviewRef) (Review,
 		review.Merged = review.MergeKnown && *out.Merged
 		review.State = normalizeState(out.State, review.Merged)
 		review.HeadSHA = out.Head.SHA
+		review.MergeCommitSHA = out.MergeCommitSHA
+		review.Mergeable = out.Mergeable
 		return review, nil
 	}
 	// GitLab 的 state 是合并结论，diff_refs 绑定评审使用的源提交。
 	review.Merged = strings.EqualFold(out.State, "merged")
 	review.State = normalizeState(out.State, review.Merged)
 	review.MergeKnown = review.State != "unknown"
+	review.MergeCommitSHA = firstNonEmpty(out.MergeCommitSHA, out.SquashCommitSHA)
 	review.sameRepo = review.sameRepo && out.ProjectID == out.TargetProject
 	if id, err := strconv.Atoi(repo); err == nil {
 		review.sameRepo = review.sameRepo && out.TargetProject == id

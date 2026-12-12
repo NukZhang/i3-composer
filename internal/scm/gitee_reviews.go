@@ -39,14 +39,15 @@ func GiteeReviewBase(branch string) bool {
 }
 
 type giteeReviewRow struct {
-	Number    int          `json:"number"`
-	URL       string       `json:"html_url"`
-	Body      string       `json:"body"`
-	State     string       `json:"state"`
-	MergedAt  string       `json:"merged_at"`
-	Mergeable *bool        `json:"mergeable"`
-	Head      reviewBranch `json:"head"`
-	Base      reviewBranch `json:"base"`
+	Number         int          `json:"number"`
+	URL            string       `json:"html_url"`
+	Body           string       `json:"body"`
+	State          string       `json:"state"`
+	MergedAt       string       `json:"merged_at"`
+	MergeCommitSHA string       `json:"merge_commit_sha"`
+	Mergeable      *bool        `json:"mergeable"`
+	Head           reviewBranch `json:"head"`
+	Base           reviewBranch `json:"base"`
 }
 
 func giteeReviewError(err error) error {
@@ -194,7 +195,7 @@ func (r giteeReviewRow) review(ref ReviewRef, number int) (Review, error) {
 	}
 	return Review{
 		Number: ref.Number, URL: r.URL, Head: r.Head.Ref, Base: r.Base.Ref, HeadSHA: r.Head.SHA,
-		State: state, Merged: state == "merged", MergeKnown: state != "unknown", Mergeable: r.Mergeable,
+		MergeCommitSHA: r.MergeCommitSHA, State: state, Merged: state == "merged", MergeKnown: state != "unknown", Mergeable: r.Mergeable,
 		description: r.Body, sameRepo: true,
 	}, nil
 }
