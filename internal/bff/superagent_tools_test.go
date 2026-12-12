@@ -1,6 +1,7 @@
 package bff
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -122,8 +123,8 @@ func TestSuperAgentToolLoopReadWriteAndSSE(t *testing.T) {
 	// 等待会话落完回复（created + bound + posted + started + 7 evidence + appended = 12）。
 	sessionPilotWaitFacts(t, s.Log, sess.ID, 12)
 
-	if sawToolCount.Load() != 15 {
-		t.Fatalf("应向模型暴露 15 项业务工具，实际 %d", sawToolCount.Load())
+	if sawToolCount.Load() != 17 {
+		t.Fatalf("应向模型暴露 17 项业务工具，实际 %d", sawToolCount.Load())
 	}
 	if !sawPromptWithPageCtx.Load() {
 		t.Fatal("系统提示词未正确注入 pageContext 与当前操作角色")
@@ -939,5 +940,158 @@ checkedSSE:
 	_ = json.Unmarshal(rawArr, &arrPayload)
 	if !arrPayload.AdmitPass {
 		t.Fatalf("数组参数补录后 admitPass 应为 true：%s", string(rawArr))
+	}
+}
+
+func TestSuperAgentStoryDAGAnalyzeAndStartBatchL2Closure(t *testing.T) {
+	var sawAnalyzeResult atomic.Bool
+	model := newScriptedToolModel(t, func(step int32, req openAIWireReq) string {
+		switch step {
+		case 1:
+			return `{"id":"dag1","model":"deepseek-v4.1-flash","choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[
+				{"id":"t1","type":"function","function":{"name":"analyze_story_dependencies","arguments":"{\"unit\":\"fee\"}"}}
+			]}}]}`
+		case 2:
+			for _, msg := range req.Messages {
+				if msg["role"] == "tool" {
+					content := fmt.Sprint(msg["content"])
+					if strings.Contains(content, `"readyIds":["US-14","US-15"]`) &&
+						strings.Contains(content, `"softConflicts"`) &&
+						strings.Contains(content, `"mergeMode":"auto"`) {
+						sawAnalyzeResult.Store(true)
+					}
+				}
+			}
+			return `{"id":"dag2","model":"deepseek-v4.1-flash","choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[
+				{"id":"t2","type":"function","function":{"name":"start_story_batch","arguments":"{\"unit\":\"fee\",\"storyIds\":[\"US-14\",\"US-15\",\"US-16\"],\"maxParallel\":3,\"mergeMode\":\"auto\",\"reason\":\"无依赖项并行加速交付\"}"}}
+			]}}]}`
+		default:
+			return `{"id":"dag3","model":"deepseek-v4.1-flash","choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"已完成依赖分析并提交批量并行启动 L2 确认卡，请批准后启动。"}}]}`
+		}
+	})
+
+	s, _, _ := newNativeSessionHarness(t, model)
+	appendTestProject(t, s, "p1", "收费项目", false)
+	if _, err := s.Log.AppendShared(t.Context(), unitsLog, store.FactUnitCreated, "seed", store.Unit{
+		ID: "fee", Name: "收费计费", Proj: "p1", Kind: "pbc",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range []store.Item{
+		{ID: "US-14", Title: "账单明细接口", PT: 3, St: "todo", Owner: "—", Kind: "Story", PBC: "fee", Type: "feature", Mode: "fast", Env: "test", Run: "idea", Data: []string{"fee.bill"}},
+		{ID: "US-15", Title: "账单汇总统计", PT: 3, St: "todo", Owner: "—", Kind: "Story", PBC: "fee", Type: "feature", Mode: "fast", Env: "test", Run: "idea", Data: []string{"fee.bill"}},
+		{ID: "US-16", Title: "账单对账核销", PT: 5, St: "todo", Owner: "—", Kind: "Story", PBC: "fee", Type: "feature", Mode: "fast", Env: "test", Run: "idea", DependsOn: []string{"US-14"}},
+	} {
+		if _, err := s.Log.Append(t.Context(), "fee", store.FactItemCreated, "BA", store.ItemCreated{Item: it}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var startedOrder []string
+	s.ConfigureStoryDAGHooks(nil, func(_ context.Context, req StoryStartRequest) error {
+		startedOrder = append(startedOrder, req.StoryID)
+		return nil
+	})
+	startSessionPilot(t, s)
+
+	res := nativeSessionRequest(s, http.MethodPost, "/api/projects/p1/goals", `{}`, RolePA)
+	requireSessionResponse(t, res, http.StatusCreated)
+	var sess domain.Session
+	_ = json.Unmarshal(res.Body.Bytes(), &sess)
+
+	requireSessionResponse(t, nativeSessionRequest(s, http.MethodPost, "/api/sessions/"+sess.ID+"/messages",
+		`{"text":"请先分析 fee 单元的 Story 依赖关系，再提请批量并行启动"}`, RolePA), http.StatusAccepted)
+	// created + bound + posted + started + evidence(analyze) + decision.requested + evidence(start_story_batch) + appended = 8
+	sessionPilotWaitFacts(t, s.Log, sess.ID, 8)
+
+	if !sawAnalyzeResult.Load() {
+		t.Fatal("analyze_story_dependencies 未返回预期的 readyIds / softConflicts / mergeMode")
+	}
+	if len(startedOrder) != 0 {
+		t.Fatalf("L2 确认卡批准前不得提前启动 Story，实际 startedOrder=%v", startedOrder)
+	}
+
+	// 读取挂起的 L2 决策确认卡。
+	decRes := nativeSessionRequest(s, http.MethodGet, "/api/sessions/"+sess.ID+"/decisions", "", RoleDA)
+	requireSessionResponse(t, decRes, http.StatusOK)
+	var decList struct {
+		Decisions []decisionView `json:"decisions"`
+	}
+	if err := json.Unmarshal(decRes.Body.Bytes(), &decList); err != nil {
+		t.Fatal(err)
+	}
+	var batchDec decisionView
+	for _, d := range decList.Decisions {
+		if d.ActionKind == "start_story_batch" {
+			batchDec = d
+			break
+		}
+	}
+	if batchDec.ID == "" {
+		t.Fatalf("未生成 start_story_batch L2 决策确认卡：%s", decRes.Body.String())
+	}
+
+	// 批准 L2 确认卡：自动触发批量 DAG 调度并回传 batchId / startedIds / queuedIds。
+	appRes := nativeSessionRequest(s, http.MethodPost,
+		"/api/sessions/"+sess.ID+"/decisions/"+batchDec.ID+"/resolve",
+		`{"decision":"approve","note":"批准按 DAG 并行启动"}`, RoleDA)
+	requireSessionResponse(t, appRes, http.StatusOK)
+
+	var resolved struct {
+		ExecutionResult *decisionExecutionResult `json:"executionResult"`
+	}
+	if err := json.Unmarshal(appRes.Body.Bytes(), &resolved); err != nil || resolved.ExecutionResult == nil || !resolved.ExecutionResult.OK {
+		t.Fatalf("批准 start_story_batch 执行失败：%s", appRes.Body.String())
+	}
+	batchID, _ := resolved.ExecutionResult.Data["batchId"].(string)
+	if !strings.HasPrefix(batchID, "BATCH-") {
+		t.Fatalf("executionResult.data 缺少合法 batchId：%v", resolved.ExecutionResult.Data)
+	}
+	rawStarted, _ := resolved.ExecutionResult.Data["startedIds"].([]any)
+	rawQueued, _ := resolved.ExecutionResult.Data["queuedIds"].([]any)
+	if len(rawStarted) != 2 || rawStarted[0] != "US-14" || rawStarted[1] != "US-15" {
+		t.Fatalf("startedIds 不符：%v", rawStarted)
+	}
+	if len(rawQueued) != 1 || rawQueued[0] != "US-16" {
+		t.Fatalf("queuedIds 不符：%v", rawQueued)
+	}
+
+	// 核对会话事件流中落盘的 decision_result 证据包含 batchId / startedIds / queuedIds。
+	evRes := nativeSessionRequest(s, http.MethodGet, "/api/sessions/"+sess.ID+"/events", "", RoleDA)
+	requireSessionResponse(t, evRes, http.StatusOK)
+	var evPage struct {
+		Events []sessionEventPageRow `json:"events"`
+	}
+	_ = json.Unmarshal(evRes.Body.Bytes(), &evPage)
+	foundDecisionResult := false
+	for _, ev := range evPage.Events {
+		if ev.Type == "decision_result" && ev.ToolName == "start_story_batch" && ev.Status == "ok" {
+			if strings.Contains(ev.Summary, batchID) &&
+				strings.Contains(ev.Summary, "US-14") &&
+				strings.Contains(ev.Summary, "US-15") &&
+				strings.Contains(ev.Summary, "US-16") {
+				foundDecisionResult = true
+				break
+			}
+		}
+	}
+	if !foundDecisionResult {
+		t.Fatalf("事件流缺少携带 batchId/startedIds/queuedIds 的 decision_result：%s", evRes.Body.String())
+	}
+
+	// 额外验证：环依赖单元调用 start_story_batch 直接返回错误，不生成无效确认卡。
+	if _, err := s.Log.Append(t.Context(), "fee", store.FactItemCreated, "BA", store.ItemCreated{
+		Item: store.Item{ID: "US-C1", Title: "环A", Kind: "Story", PBC: "fee", St: "todo", Run: "idea", DependsOn: []string{"US-C2"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Log.Append(t.Context(), "fee", store.FactItemCreated, "BA", store.ItemCreated{
+		Item: store.Item{ID: "US-C2", Title: "环B", Kind: "Story", PBC: "fee", St: "todo", Run: "idea", DependsOn: []string{"US-C1"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.toolProposeStartStoryBatch(t.Context(), domain.ProjectSessionRun{SessionID: sess.ID, ProjectID: "p1"}, RolePA,
+		`{"unit":"fee","storyIds":["US-C1","US-C2"]}`); err == nil || !strings.Contains(err.Error(), "环依赖") {
+		t.Fatalf("环依赖提案应直接拒绝，实际 err=%v", err)
 	}
 }

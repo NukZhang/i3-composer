@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
@@ -130,16 +131,17 @@ func (s *Server) itemHasAIDeliveryRun(ctx context.Context, pbc string, ids map[s
 }
 
 type itemUpdateRequest struct {
-	Title    *string   `json:"title"`
-	T        *string   `json:"t"`
-	PT       *int      `json:"pt"`
-	Owner    *string   `json:"owner"`
-	Type     *string   `json:"type"`
-	Mode     *string   `json:"mode"`
-	Accept   *[]string `json:"accept"`
-	Data     *[]string `json:"data"`
-	AcceptBy *string   `json:"acceptBy"`
-	ComplyBy *string   `json:"complyBy"`
+	Title     *string   `json:"title"`
+	T         *string   `json:"t"`
+	PT        *int      `json:"pt"`
+	Owner     *string   `json:"owner"`
+	Type      *string   `json:"type"`
+	Mode      *string   `json:"mode"`
+	Accept    *[]string `json:"accept"`
+	Data      *[]string `json:"data"`
+	DependsOn *[]string `json:"dependsOn"`
+	AcceptBy  *string   `json:"acceptBy"`
+	ComplyBy  *string   `json:"complyBy"`
 }
 
 // updateItem 处理 PATCH /api/items/{id}?pbc=<unit>：修改未开始 Backlog 工作项元信息。
@@ -169,12 +171,19 @@ func (s *Server) updateItem(w http.ResponseWriter, r *http.Request, c reqCtx) er
 	if rawTitle == nil {
 		rawTitle = in.T
 	}
+	var title string
 	if rawTitle == nil {
-		return fmt.Errorf("%w：标题必填且不能为空", errBadRequest)
-	}
-	title := strings.TrimSpace(*rawTitle)
-	if title == "" || len([]rune(title)) > 200 {
-		return fmt.Errorf("%w：标题必填且不超过 200 字", errBadRequest)
+		// 仅更新前置依赖（dependsOn）时允许省略 title，沿用工作项既有标题；其余场景仍要求显式传标题。
+		if in.DependsOn != nil && strings.TrimSpace(it.Title) != "" {
+			title = it.Title
+		} else {
+			return fmt.Errorf("%w：标题必填且不能为空", errBadRequest)
+		}
+	} else {
+		title = strings.TrimSpace(*rawTitle)
+		if title == "" || len([]rune(title)) > 200 {
+			return fmt.Errorf("%w：标题必填且不超过 200 字", errBadRequest)
+		}
 	}
 
 	patch := store.ItemUpdated{
@@ -223,6 +232,24 @@ func (s *Server) updateItem(w http.ResponseWriter, r *http.Request, c reqCtx) er
 			patch.ClearData = true
 		} else {
 			patch.Data = cleaned
+		}
+	}
+	if in.DependsOn != nil {
+		cleanedDeps := cleanDependsOnPatchInput(v, *in.DependsOn)
+		if len(cleanedDeps) == 0 {
+			patch.ClearDependsOn = true
+		} else {
+			// 更新前置依赖前构建单元级 Story DAG 执行环检测（含自环与间接环），成环直接返回 400。
+			nodes := buildStoryDAGNodesWithOverride(v, c.ItemID, cleanedDeps)
+			plan := domain.BuildStoryDAG(nodes)
+			if plan.HasCycle {
+				writeJSON(w, http.StatusBadRequest, map[string]any{
+					"error":     fmt.Sprintf("更新前置依赖失败：会引入环依赖（%s）", strings.Join(plan.CyclePath, " -> ")),
+					"cyclePath": plan.CyclePath,
+				})
+				return nil
+			}
+			patch.DependsOn = cleanedDeps
 		}
 	}
 	if in.AcceptBy != nil {
@@ -311,4 +338,67 @@ func (s *Server) deleteItem(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		"cascadeIds": cascadeIDs,
 	})
 	return nil
+}
+
+// cleanDependsOnPatchInput 清洗 PATCH 传入的前置依赖列表：去空白、按大小写无关去重，
+// 若依赖 ID 命中当前单元既有工作项则还原为账本中的规范大小写；刻意保留自引用供 BuildStoryDAG 拦截成环。
+func cleanDependsOnPatchInput(v *store.View, raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	canonical := make(map[string]string)
+	if v != nil {
+		for id := range v.Items {
+			canonical[strings.ToUpper(strings.TrimSpace(id))] = id
+		}
+	}
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, s := range raw {
+		dep := strings.TrimSpace(s)
+		if dep == "" {
+			continue
+		}
+		upper := strings.ToUpper(dep)
+		if _, dup := seen[upper]; dup {
+			continue
+		}
+		seen[upper] = struct{}{}
+		if id, ok := canonical[upper]; ok {
+			dep = id
+		}
+		out = append(out, dep)
+	}
+	return out
+}
+
+// buildStoryDAGNodesWithOverride 以当前单元的全部 Story（以及目标项自身）构造候选依赖图，
+// 将 targetID 的前置依赖临时替换为 candidateDeps 用于提交前环检测。
+func buildStoryDAGNodesWithOverride(v *store.View, targetID string, candidateDeps []string) []domain.StoryNode {
+	if v == nil {
+		return nil
+	}
+	nodes := make([]domain.StoryNode, 0, len(v.Items))
+	for _, it := range v.Items {
+		if it == nil {
+			continue
+		}
+		if !strings.EqualFold(strings.TrimSpace(it.Kind), "Story") && it.ID != targetID {
+			continue
+		}
+		deps := it.DependsOn
+		if it.ID == targetID {
+			deps = candidateDeps
+		}
+		nodes = append(nodes, domain.StoryNode{
+			ID:        it.ID,
+			Title:     it.Title,
+			DependsOn: deps,
+			Data:      it.Data,
+			Status:    it.St,
+			Done:      storyItemIsDone(it),
+			Running:   storyItemIsRunning(it),
+		})
+	}
+	return nodes
 }

@@ -19,12 +19,12 @@ import (
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
-// 本文件实现 Super Agent 的多轮 Tool Calling 执行器、15 项受控业务工具集以及 L2 拍板执行闭环（#IL26GQ）。
+// 本文件实现 Super Agent 的多轮 Tool Calling 执行器、17 项受控业务工具集以及 L2 拍板执行闭环（#IL26GQ / #IL2A49）。
 //
 // 所有读写工具严格复用 BFF / Store 既有权威入口，绝不绕过账本 CAS、准入或门禁校验：
-//   - L0 只读工具（6 项）：list_projects / get_project_overview / get_unit_state / get_artifact_content / list_items / get_item_detail；
+//   - L0 只读工具（7 项）：list_projects / get_project_overview / get_unit_state / get_artifact_content / list_items / get_item_detail / analyze_story_dependencies；
 //   - L0/L1 低风险写工具（6 项）：create_backlog_item / update_item_inputs / save_artifact_draft / add_item_note / trigger_item_ai_step / navigate_workbench；
-//   - L2 高影响拍板工具（3 项）：propose_start_item_run / propose_decide_check / propose_tag_unit（只挂起 Decision 确认卡，经人批准后由 executeApprovedDecisionAction 真正落账执行）。
+//   - L2 高影响拍板工具（4 项）：propose_start_item_run / propose_decide_check / propose_tag_unit / start_story_batch（只挂起 Decision 确认卡，经人批准后由 executeApprovedDecisionAction 真正落账执行）。
 
 type superAgentExecutor struct {
 	srv     *Server
@@ -67,9 +67,9 @@ func buildSuperAgentSystemPrompt(req domain.ProjectSessionRun) string {
 	var b strings.Builder
 	b.WriteString("你是 i3 Composer 交付工作台的 Super Agent，负责与用户通过对话协作查询状态、起草制品、拆建工作项、推进交付及治理发布。\n")
 	b.WriteString("请严格遵守以下原则：\n")
-	b.WriteString("1. **先查后答、绝不编造**：凡涉及项目、交付单元、工作项、制品、测试、构建、门禁、Tag 或发布状态，必须先调用只读工具获取账本真实数据；缺少证据时如实说明「判不了」。\n")
+	b.WriteString("1. **先查后答、绝不编造**：凡涉及项目、交付单元、工作项、制品、测试、构建、门禁、Tag、Story 依赖图或发布状态，必须先调用只读工具（含 analyze_story_dependencies）获取账本真实数据；缺少证据时如实说明「判不了」。\n")
 	b.WriteString("2. **低风险任务直接执行**：创建工作项（create_backlog_item）、更新工作项输入（update_item_inputs）、保存文档草稿（save_artifact_draft）、追加批注（add_item_note）、触发单步 AI 辅助（trigger_item_ai_step）、引导工作台跳转定位（navigate_workbench）可直接调用并向用户汇报结果。\n")
-	b.WriteString("3. **高影响操作必须提请 L2 拍板**：启动工作项交付流水线（propose_start_item_run）、记录验收通过/打回结论（propose_decide_check）、给单元打 Tag 进发布池（propose_tag_unit）必须调用对应的 propose_* 工具生成挂起的 L2 确认卡，等用户在页面点击「批准执行」，不得声称已直接执行。\n")
+	b.WriteString("3. **高影响操作必须提请 L2 拍板**：启动单条工作项交付流水线（propose_start_item_run）、按 DAG 批量并行启动多个 Story 交付（start_story_batch）、记录验收通过/打回结论（propose_decide_check）、给单元打 Tag 进发布池（propose_tag_unit）必须调用对应工具生成挂起的 L2 确认卡，等用户在页面点击「批准执行」，不得声称已直接执行。\n")
 	b.WriteString("4. **页面与对话联动**：如果用户正在查看某个项目、单元或工作项（见下方页面上下文），且口头提到「当前项目/这个单元/这条工作项/当前文档」，请优先使用页面上下文中的对应 ID；在完成建单、保存草稿或需要用户查看结果时，可用清晰简洁的简体中文 Markdown 汇报，必要时配合 navigate_workbench 引导跳转。\n")
 
 	var ctxLines []string
@@ -258,6 +258,36 @@ func superAgentToolDefs() []agentexec.ToolDef {
 				"version": str("建议或目标版本标识/说明"),
 				"note":    str("打 Tag 的理由与核验说明"),
 			}, "unitId", "version", "note"),
+		},
+		{
+			Name:        "analyze_story_dependencies",
+			Description: "只读分析指定交付单元 User Story 之间的显式前置依赖、环路、拓扑并行波次、隐式共享数据冲突、当前可并行启动集合以及单元合入模式（mergeMode）。",
+			Parameters: obj(map[string]any{
+				"unit": str("交付单元 ID，例如 fee"),
+				"storyIds": map[string]any{
+					"type":        "array",
+					"items":       map[string]any{"type": "string"},
+					"description": "可选，指定要分析的 Story ID 列表；为空时自动分析该单元全部未完成 Story",
+				},
+			}, "unit"),
+		},
+		{
+			Name:        "start_story_batch",
+			Description: "发起 L2 拍板确认卡，提请用户批准按 Story DAG 依赖拓扑批量并行启动多个 User Story 交付；审批通过后自动启动入度为 0 的并行 Story 并将有依赖的 Story 排入等待队列。",
+			Parameters: obj(map[string]any{
+				"unit": str("交付单元 ID，例如 fee"),
+				"storyIds": map[string]any{
+					"type":        "array",
+					"items":       map[string]any{"type": "string"},
+					"description": "可选，指定要批量交付的 Story ID 列表；为空时自动选取该单元全部未完成 Story",
+				},
+				"maxParallel": map[string]any{
+					"type":        "integer",
+					"description": "可选最大并行数，默认 3",
+				},
+				"mergeMode": str("可选合入模式：auto（默认，自动 Squash 合入 main）或 manual（PR 就绪后等待人工确认合入）"),
+				"reason":    str("可选批量启动理由与并行说明"),
+			}, "unit"),
 		},
 	}
 }
@@ -458,6 +488,10 @@ func (s *Server) executeSuperAgentTool(ctx context.Context, req domain.ProjectSe
 		return s.toolProposeDecideCheck(ctx, req, call.Arguments)
 	case "propose_tag_unit":
 		return s.toolProposeTagUnit(ctx, req, call.Arguments)
+	case "analyze_story_dependencies":
+		return s.toolAnalyzeStoryDependencies(ctx, role, call.Arguments)
+	case "start_story_batch":
+		return s.toolProposeStartStoryBatch(ctx, req, role, call.Arguments)
 	default:
 		return superAgentToolOutcome{}, fmt.Errorf("未知工具：%s", call.Name)
 	}
@@ -1812,6 +1846,195 @@ func (s *Server) toolProposeTagUnit(ctx context.Context, req domain.ProjectSessi
 	)
 }
 
+func (s *Server) toolAnalyzeStoryDependencies(ctx context.Context, role Role, raw string) (superAgentToolOutcome, error) {
+	var args struct {
+		Unit     string   `json:"unit"`
+		UnitID   string   `json:"unitId"`
+		StoryIDs []string `json:"storyIds"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	unitID := strings.TrimSpace(args.Unit)
+	if unitID == "" {
+		unitID = strings.TrimSpace(args.UnitID)
+	}
+	if unitID == "" {
+		return superAgentToolOutcome{}, errors.New("缺少 unit")
+	}
+	u, found, err := s.lookupUnitProject(ctx, unitID)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	if !found {
+		return superAgentToolOutcome{}, fmt.Errorf("交付单元 %s 不存在", unitID)
+	}
+	reqBody := map[string]any{}
+	if len(args.StoryIDs) > 0 {
+		reqBody["storyIds"] = args.StoryIDs
+	}
+	code, body, err := s.invokeAsRole(ctx, role, http.MethodPost,
+		"/api/units/"+url.PathEscape(u.ID)+"/story-dag/analyze", reqBody)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	if code != http.StatusOK {
+		return superAgentToolOutcome{}, extractAPIError(code, body)
+	}
+	var resp struct {
+		Unit      string              `json:"unit"`
+		MergeMode string              `json:"mergeMode"`
+		Plan      domain.StoryDAGPlan `json:"plan"`
+		ReadyIDs  []string            `json:"readyIds"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	if resp.ReadyIDs == nil {
+		resp.ReadyIDs = []string{}
+	}
+	waves := resp.Plan.Waves
+	if waves == nil {
+		waves = [][]string{}
+	}
+	softConflicts := resp.Plan.SoftConflicts
+	if softConflicts == nil {
+		softConflicts = []domain.StoryDAGEdge{}
+	}
+	cyclePath := resp.Plan.CyclePath
+	if cyclePath == nil {
+		cyclePath = []string{}
+	}
+	summary := fmt.Sprintf("已分析单元 %s 的 Story 依赖图：共 %d 个节点、%d 个并行波次、%d 项隐式资源冲突，当前可并行启动 %d 项（mergeMode=%s）",
+		u.ID, len(resp.Plan.Nodes), len(waves), len(softConflicts), len(resp.ReadyIDs), resp.MergeMode)
+	if resp.Plan.HasCycle {
+		summary = fmt.Sprintf("检测到单元 %s 的 Story 依赖存在环路：%s", u.ID, strings.Join(cyclePath, " -> "))
+	}
+	return superAgentToolOutcome{
+		Payload: map[string]any{
+			"unit":          u.ID,
+			"unitId":        u.ID,
+			"projectId":     u.Proj,
+			"mergeMode":     resp.MergeMode,
+			"waves":         waves,
+			"hasCycle":      resp.Plan.HasCycle,
+			"cyclePath":     cyclePath,
+			"missingDeps":   resp.Plan.MissingDeps,
+			"softConflicts": softConflicts,
+			"readyIds":      resp.ReadyIDs,
+			"plan":          resp.Plan,
+		},
+		Summary: summary,
+		NavTarget: &store.SessionNavTarget{
+			View: "build", ProjectID: u.Proj, UnitID: u.ID, Label: "查看 Story DAG 依赖图",
+		},
+	}, nil
+}
+
+func (s *Server) toolProposeStartStoryBatch(ctx context.Context, req domain.ProjectSessionRun, role Role, raw string) (superAgentToolOutcome, error) {
+	var args struct {
+		Unit        string   `json:"unit"`
+		UnitID      string   `json:"unitId"`
+		StoryIDs    []string `json:"storyIds"`
+		MaxParallel int      `json:"maxParallel"`
+		MergeMode   string   `json:"mergeMode"`
+		Reason      string   `json:"reason"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	unitID := strings.TrimSpace(args.Unit)
+	if unitID == "" {
+		unitID = strings.TrimSpace(args.UnitID)
+	}
+	if unitID == "" {
+		return superAgentToolOutcome{}, errors.New("unit 不能为空")
+	}
+	u, found, err := s.lookupUnitProject(ctx, unitID)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	if !found {
+		return superAgentToolOutcome{}, fmt.Errorf("交付单元 %s 不存在", unitID)
+	}
+	mode := strings.TrimSpace(args.MergeMode)
+	if mode != "" {
+		norm, ok := normalizeMergeMode(mode)
+		if !ok {
+			return superAgentToolOutcome{}, fmt.Errorf("mergeMode 仅支持 auto 或 manual，收到 %q", args.MergeMode)
+		}
+		mode = norm
+	}
+	maxParallel := args.MaxParallel
+	if maxParallel <= 0 {
+		maxParallel = defaultStoryDAGMaxParallel
+	}
+
+	// 提案前先执行只读依赖分析：存在环依赖或缺失前置依赖时直接拒绝建卡，避免挂出注定失败的 L2 提案。
+	analyzeBody := map[string]any{"maxParallel": maxParallel}
+	if len(args.StoryIDs) > 0 {
+		analyzeBody["storyIds"] = args.StoryIDs
+	}
+	code, body, err := s.invokeAsRole(ctx, role, http.MethodPost,
+		"/api/units/"+url.PathEscape(u.ID)+"/story-dag/analyze", analyzeBody)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	if code != http.StatusOK {
+		return superAgentToolOutcome{}, extractAPIError(code, body)
+	}
+	var analyzed struct {
+		MergeMode string              `json:"mergeMode"`
+		Plan      domain.StoryDAGPlan `json:"plan"`
+		ReadyIDs  []string            `json:"readyIds"`
+	}
+	if err := json.Unmarshal(body, &analyzed); err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	if len(analyzed.Plan.Nodes) == 0 {
+		return superAgentToolOutcome{}, errors.New("当前单元没有可批量启动的未完成 Story")
+	}
+	if analyzed.Plan.HasCycle {
+		return superAgentToolOutcome{}, fmt.Errorf("存在环依赖（%s），无法提请批量并行启动", strings.Join(analyzed.Plan.CyclePath, " -> "))
+	}
+	if len(analyzed.Plan.MissingDeps) > 0 {
+		return superAgentToolOutcome{}, fmt.Errorf("存在缺失前置依赖（%v），请先补全依赖关系后再启动", analyzed.Plan.MissingDeps)
+	}
+	effectiveMode := mode
+	if effectiveMode == "" {
+		effectiveMode = analyzed.MergeMode
+	}
+
+	question := fmt.Sprintf("是否批准按 Story DAG 批量并行启动交付单元 %s（%s）的 %d 条 Story（首批可并行：%s，最大并行度 %d，合入模式：%s）？",
+		u.Name, u.ID, len(analyzed.Plan.Nodes), strings.Join(analyzed.ReadyIDs, "、"), maxParallel, effectiveMode)
+	if reason := strings.TrimSpace(args.Reason); reason != "" {
+		question += " 理由：" + reason
+	}
+	actionPayload := map[string]any{
+		"unit":        u.ID,
+		"unitId":      u.ID,
+		"storyIds":    args.StoryIDs,
+		"maxParallel": maxParallel,
+		"mergeMode":   effectiveMode,
+		"reason":      strings.TrimSpace(args.Reason),
+	}
+	meta := map[string]any{
+		"projectId":   u.Proj,
+		"unit":        u.ID,
+		"unitId":      u.ID,
+		"storyIds":    args.StoryIDs,
+		"readyIds":    analyzed.ReadyIDs,
+		"waves":       analyzed.Plan.Waves,
+		"maxParallel": maxParallel,
+		"mergeMode":   effectiveMode,
+		"reason":      strings.TrimSpace(args.Reason),
+	}
+	return s.proposeSessionL2Decision(ctx, req, "start_story_batch", question, "run", u.ID,
+		actionPayload, meta,
+		&store.SessionNavTarget{View: "build", ProjectID: u.Proj, UnitID: u.ID, Label: "查看批量并行交付 · " + u.ID},
+	)
+}
+
 // ---------- L2 拍板通过后的真实执行闭环 ----------
 
 type decisionExecutionResult struct {
@@ -1904,6 +2127,79 @@ func (s *Server) executeApprovedDecisionAction(ctx context.Context, role Role, v
 				result = decisionExecutionResult{
 					OK: true, Summary: fmt.Sprintf("已为单元 %s 打上 Tag %s 并进入发布池", payload.UnitID, tagName),
 					Data: data, NavTarget: nav,
+				}
+			}
+		}
+
+	case "start_story_batch":
+		var payload struct {
+			Unit        string   `json:"unit"`
+			UnitID      string   `json:"unitId"`
+			StoryIDs    []string `json:"storyIds"`
+			MaxParallel int      `json:"maxParallel"`
+			MergeMode   string   `json:"mergeMode"`
+		}
+		if err := json.Unmarshal(record.ActionPayload, &payload); err != nil {
+			result = decisionExecutionResult{OK: false, Summary: "批量启动 Story 失败：决策参数解析失败", Error: "invalid actionPayload"}
+		} else {
+			unitID := strings.TrimSpace(payload.Unit)
+			if unitID == "" {
+				unitID = strings.TrimSpace(payload.UnitID)
+			}
+			if unitID == "" {
+				result = decisionExecutionResult{OK: false, Summary: "批量启动 Story 失败：决策参数缺少 unit", Error: "invalid actionPayload"}
+			} else {
+				u, _, _ := s.lookupUnitProject(ctx, unitID)
+				reqBody := map[string]any{}
+				if len(payload.StoryIDs) > 0 {
+					reqBody["storyIds"] = payload.StoryIDs
+				}
+				if payload.MaxParallel > 0 {
+					reqBody["maxParallel"] = payload.MaxParallel
+				}
+				if strings.TrimSpace(payload.MergeMode) != "" {
+					reqBody["mergeMode"] = strings.TrimSpace(payload.MergeMode)
+				}
+				code, body, err := s.invokeAsRole(ctx, role, http.MethodPost,
+					"/api/units/"+url.PathEscape(unitID)+"/story-dag/batch", reqBody)
+				nav := &store.SessionNavTarget{
+					View: "build", ProjectID: u.Proj, UnitID: unitID, Label: "查看批量并行交付 · " + unitID,
+				}
+				if err != nil {
+					result = decisionExecutionResult{OK: false, Summary: fmt.Sprintf("单元 %s 批量启动失败：%v", unitID, err), Error: err.Error(), NavTarget: nav}
+				} else if code != http.StatusOK && code != http.StatusAccepted {
+					apiErr := extractAPIError(code, body)
+					result = decisionExecutionResult{OK: false, Summary: fmt.Sprintf("单元 %s 批量启动未通过：%v", unitID, apiErr), Error: apiErr.Error(), NavTarget: nav}
+				} else {
+					var batchResp struct {
+						BatchID    string              `json:"batchId"`
+						StartedIDs []string            `json:"startedIds"`
+						QueuedIDs  []string            `json:"queuedIds"`
+						MergeMode  string              `json:"mergeMode"`
+						Plan       domain.StoryDAGPlan `json:"plan"`
+					}
+					_ = json.Unmarshal(body, &batchResp)
+					if batchResp.StartedIDs == nil {
+						batchResp.StartedIDs = []string{}
+					}
+					if batchResp.QueuedIDs == nil {
+						batchResp.QueuedIDs = []string{}
+					}
+					notifyUnit = unitID
+					result = decisionExecutionResult{
+						OK: true,
+						Summary: fmt.Sprintf("已批准并启动单元 %s 批量并行交付 batchId=%s，startedIds=[%s]，queuedIds=[%s]",
+							unitID, batchResp.BatchID, strings.Join(batchResp.StartedIDs, ", "), strings.Join(batchResp.QueuedIDs, ", ")),
+						Data: map[string]any{
+							"unit":       unitID,
+							"batchId":    batchResp.BatchID,
+							"startedIds": batchResp.StartedIDs,
+							"queuedIds":  batchResp.QueuedIDs,
+							"mergeMode":  batchResp.MergeMode,
+							"plan":       batchResp.Plan,
+						},
+						NavTarget: nav,
+					}
 				}
 			}
 		}

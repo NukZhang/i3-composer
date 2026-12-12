@@ -435,3 +435,137 @@ func TestStartedItemsStrictlyReturn409OnPatchAndDelete(t *testing.T) {
 		})
 	}
 }
+
+func TestUpdateItemDependsOnAndCycleDetection(t *testing.T) {
+	h := setupCRUDUnit(t)
+	appendTestItem(t, h, "crud", store.Item{
+		ID: "US-01", Title: "基础账单模型", PT: 3, St: "todo", Owner: "—", Kind: "Story",
+		Type: "feature", Mode: "fast", Env: "test", Run: "idea",
+	})
+	appendTestItem(t, h, "crud", store.Item{
+		ID: "US-02", Title: "账单明细查询", PT: 3, St: "todo", Owner: "—", Kind: "Story",
+		Type: "feature", Mode: "fast", Env: "test", Run: "idea",
+	})
+	appendTestItem(t, h, "crud", store.Item{
+		ID: "US-03", Title: "账单汇总导出", PT: 5, St: "todo", Owner: "—", Kind: "Story",
+		Type: "feature", Mode: "fast", Env: "test", Run: "idea",
+	})
+
+	// 1. 合法设置前置依赖（允许仅传 dependsOn，省略 title 时保留原标题）。
+	r1, out1 := h.do(t, http.MethodPatch, "/api/items/US-02?pbc=crud", map[string]any{
+		"dependsOn": []string{"us-01", "US-01"},
+	}, RoleBA)
+	if r1.StatusCode != http.StatusOK {
+		t.Fatalf("合法设置 dependsOn 期望 200，实际 %d %v", r1.StatusCode, out1)
+	}
+	r2, out2 := h.do(t, http.MethodPatch, "/api/items/US-03?pbc=crud", map[string]any{
+		"title":     "账单汇总导出（更新）",
+		"dependsOn": []string{"US-02"},
+	}, RoleBA)
+	if r2.StatusCode != http.StatusOK {
+		t.Fatalf("合法设置 US-03 dependsOn 期望 200，实际 %d %v", r2.StatusCode, out2)
+	}
+
+	// 验证投影与 GET /api/items/{id} 返回规范化后的 dependsOn。
+	getResp, getOut := h.do(t, http.MethodGet, "/api/items/US-02?pbc=crud", nil, RoleBA)
+	if getResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET US-02 失败：%d %v", getResp.StatusCode, getOut)
+	}
+	itemMap := getOut["item"].(map[string]any)
+	depsRaw, _ := itemMap["dependsOn"].([]any)
+	if len(depsRaw) != 1 || depsRaw[0] != "US-01" {
+		t.Fatalf("GET /api/items/US-02 dependsOn 不符：%v", itemMap["dependsOn"])
+	}
+
+	beforeFacts, _ := h.st.Load(context.Background(), "crud")
+
+	// 2. 自环拦截（US-01 -> US-01）返回 400 + cyclePath。
+	selfResp, selfOut := h.do(t, http.MethodPatch, "/api/items/US-01?pbc=crud", map[string]any{
+		"dependsOn": []string{"US-01"},
+	}, RoleBA)
+	if selfResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("自环依赖期望 400，实际 %d %v", selfResp.StatusCode, selfOut)
+	}
+	if _, ok := selfOut["cyclePath"].([]any); !ok {
+		t.Fatalf("自环 400 应返回 cyclePath：%v", selfOut)
+	}
+
+	// 3. 三节点间接环拦截（US-01 -> US-03 -> US-02 -> US-01）返回 400 + cyclePath，且不写账本。
+	cycResp, cycOut := h.do(t, http.MethodPatch, "/api/items/US-01?pbc=crud", map[string]any{
+		"dependsOn": []string{"US-03"},
+	}, RoleBA)
+	if cycResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("环依赖期望 400，实际 %d %v", cycResp.StatusCode, cycOut)
+	}
+	cyclePath, _ := cycOut["cyclePath"].([]any)
+	if len(cyclePath) < 4 {
+		t.Fatalf("三节点环 cyclePath 不符：%v", cycOut)
+	}
+	afterFacts, _ := h.st.Load(context.Background(), "crud")
+	if len(afterFacts) != len(beforeFacts) {
+		t.Fatalf("成环拦截不应追加事实：before=%d after=%d", len(beforeFacts), len(afterFacts))
+	}
+
+	// 4. 显式清空 dependsOn。
+	clearResp, clearOut := h.do(t, http.MethodPatch, "/api/items/US-02?pbc=crud", map[string]any{
+		"dependsOn": []string{},
+	}, RoleBA)
+	if clearResp.StatusCode != http.StatusOK {
+		t.Fatalf("清空 dependsOn 期望 200，实际 %d %v", clearResp.StatusCode, clearOut)
+	}
+	facts2, _ := h.st.Load(context.Background(), "crud")
+	v2, _ := store.Project("crud", facts2)
+	if len(v2.Items["US-02"].DependsOn) != 0 {
+		t.Fatalf("清空后 US-02.DependsOn 应为空，实际 %v", v2.Items["US-02"].DependsOn)
+	}
+}
+
+func TestBacklogImportDependsOnCreateAndIncrementalUpdate(t *testing.T) {
+	h := setupCRUDUnit(t)
+	v1MD := `# 依赖贯通测试 Backlog
+
+## US-10 基础数据表建设 [3pt] @x-fe
+- 数据范围：orders
+
+## US-11 订单创建接口 [5pt] @x-fe
+- 前置依赖：US-10
+- 数据范围：orders
+`
+	resp1, out1 := h.do(t, http.MethodPost, "/api/backlog/import?pbc=crud", map[string]any{
+		"file": "backlog.md",
+		"text": v1MD,
+	}, RoleBA)
+	if resp1.StatusCode != http.StatusCreated {
+		t.Fatalf("首次导入期望 201，实际 %d %v", resp1.StatusCode, out1)
+	}
+	facts1, _ := h.st.Load(context.Background(), "crud")
+	v1, _ := store.Project("crud", facts1)
+	if !slices.Equal(v1.Items["US-11"].DependsOn, []string{"US-10"}) {
+		t.Fatalf("首次导入 US-11.DependsOn=%v，期望 [US-10]", v1.Items["US-11"].DependsOn)
+	}
+
+	// 增量导入新增 US-12 并更新 US-11 的前置依赖。
+	v2MD := `# 依赖贯通测试 Backlog v2
+
+## US-10 基础数据表建设 [3pt] @x-fe
+- 数据范围：orders
+
+## US-12 权限校验模块 [2pt] @x-fe
+
+## US-11 订单创建接口 [5pt] @x-fe
+- DependsOn: US-10, US-12
+- 数据范围：orders
+`
+	resp2, out2 := h.do(t, http.MethodPost, "/api/backlog/import?pbc=crud", map[string]any{
+		"file": "backlog-v2.md",
+		"text": v2MD,
+	}, RoleBA)
+	if resp2.StatusCode != http.StatusCreated {
+		t.Fatalf("增量导入期望 201，实际 %d %v", resp2.StatusCode, out2)
+	}
+	facts2, _ := h.st.Load(context.Background(), "crud")
+	v2, _ := store.Project("crud", facts2)
+	if !slices.Equal(v2.Items["US-11"].DependsOn, []string{"US-10", "US-12"}) {
+		t.Fatalf("增量导入后 US-11.DependsOn=%v，期望 [US-10 US-12]", v2.Items["US-11"].DependsOn)
+	}
+}

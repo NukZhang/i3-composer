@@ -82,6 +82,9 @@ type Server struct {
 	aiReviewStages      map[string]string               // key=pbc+"/"+itemID，记录 AI 代码评审实时阶段（#IL289Z）。
 	checkReviewMu       sync.Mutex                      // 保护 checkReviewStatus
 	checkReviewStatus   map[string]*checkAIReviewStatus // key=pbc，记录验证页 AI 协助预审实时进度。
+	storyDAGMu          sync.Mutex                      // 保护 storyDAG 与 mergeQueue 的懒初始化
+	storyDAG            *storyDAGScheduler
+	mergeQueue          *StoryMergeQueue
 }
 
 func NewServer(log *store.Store, d *dapr.Client, sess *Sessions, comp string) *Server {
@@ -202,6 +205,12 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/units/{id}/repo", s.wrap(s.unitRepo))
 	m.HandleFunc("GET /api/units/{id}/repo/files", s.wrap(s.unitRepoFiles))
 	m.HandleFunc("POST /api/units/{id}/repo/sync", s.wrap(s.syncUnitRepo))
+	// User Story DAG 批量并行调度器与单元级串行 Merge Queue（#IL2A49）。
+	m.HandleFunc("GET /api/units/{id}/story-dag", s.wrap(s.getUnitStoryDAG))
+	m.HandleFunc("POST /api/units/{id}/story-dag/analyze", s.wrap(s.analyzeUnitStoryDAG))
+	m.HandleFunc("POST /api/units/{id}/story-dag/batch", s.wrap(s.startUnitStoryDAGBatch))
+	m.HandleFunc("PATCH /api/units/{id}/merge-mode", s.wrap(s.setUnitMergeMode))
+	m.HandleFunc("POST /api/units/{id}/merge-queue/{storyId}/merge", s.wrap(s.mergeUnitStoryQueueEntry))
 	// v3.2：单元把 tag 打进「发布编排」池；发布是项目级动作，批次只能整批回滚。
 	m.HandleFunc("POST /api/units/{id}/tag", s.wrap(s.tagUnit))
 	m.HandleFunc("POST /api/units/{id}/material-preview", s.wrap(s.startMaterialPreview))
@@ -497,6 +506,7 @@ type Task struct {
 	At        string       `json:"at,omitempty"`
 	Accept    []string     `json:"accept,omitempty"`
 	Data      []string     `json:"data,omitempty"`
+	DependsOn []string     `json:"dependsOn,omitempty"`
 	AcceptBy  string       `json:"acceptBy,omitempty"`
 	ComplyBy  string       `json:"complyBy,omitempty"`
 	// Admit 是入口准入的最近一次结论：页面据此挂 waiver 黄条或拒单三行。
@@ -511,7 +521,7 @@ func toTask(it *store.Item) Task {
 		PBC:    it.PBC, Type: it.Type, Mode: it.Mode, Env: it.Env, Run: it.Run, Step: it.Step,
 		Steps: it.Steps, Version: it.Version, Tag: it.Tag, URL: it.URL, By: it.By,
 		Blocked: it.Blocked, BlockedBy: it.BlockedBy, Failed: it.Failed, At: it.At,
-		Accept: it.Accept, Data: it.Data, AcceptBy: it.AcceptBy, ComplyBy: it.ComplyBy,
+		Accept: it.Accept, Data: it.Data, DependsOn: it.DependsOn, AcceptBy: it.AcceptBy, ComplyBy: it.ComplyBy,
 		Admit: it.Admit, Repair: it.Repair,
 	}
 }

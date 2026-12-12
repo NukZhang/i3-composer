@@ -135,10 +135,11 @@ func (s *Server) importBacklogMarkdown(w http.ResponseWriter, r *http.Request, c
 					Mode:     "fast",
 					Env:      "test",
 					Run:      "idea",
-					Accept:   parsed.Accept,
-					Data:     parsed.Data,
-					AcceptBy: parsed.AcceptBy,
-					ComplyBy: parsed.ComplyBy,
+					Accept:    parsed.Accept,
+					Data:      parsed.Data,
+					DependsOn: parsed.DependsOn,
+					AcceptBy:  parsed.AcceptBy,
+					ComplyBy:  parsed.ComplyBy,
 					By:       by,
 					At:       stamp,
 				}
@@ -163,15 +164,16 @@ func (s *Server) importBacklogMarkdown(w http.ResponseWriter, r *http.Request, c
 			owner := parsed.Owner
 			parent := parsed.Parent
 			patch := store.ItemUpdated{
-				ID:       parsed.ID,
-				Title:    parsed.Title,
-				PT:       &pt,
-				Owner:    &owner,
-				Parent:   &parent,
-				Accept:   parsed.Accept,
-				Data:     parsed.Data,
-				AcceptBy: parsed.AcceptBy,
-				ComplyBy: parsed.ComplyBy,
+				ID:        parsed.ID,
+				Title:     parsed.Title,
+				PT:        &pt,
+				Owner:     &owner,
+				Parent:    &parent,
+				Accept:    parsed.Accept,
+				Data:      parsed.Data,
+				DependsOn: parsed.DependsOn,
+				AcceptBy:  parsed.AcceptBy,
+				ComplyBy:  parsed.ComplyBy,
 			}
 			if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemUpdated, by, patch); err != nil {
 				return err
@@ -233,6 +235,9 @@ func backlogItemChanged(prev *store.Item, next domain.ParsedBacklogItem) bool {
 		return true
 	}
 	if len(next.Data) > 0 && !slices.Equal(prev.Data, next.Data) {
+		return true
+	}
+	if len(next.DependsOn) > 0 && !slices.Equal(prev.DependsOn, next.DependsOn) {
 		return true
 	}
 	if next.AcceptBy != "" && prev.AcceptBy != next.AcceptBy {

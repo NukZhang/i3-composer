@@ -1,0 +1,1010 @@
+package bff
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/zhangkun/i3-composer/internal/domain"
+	"github.com/zhangkun/i3-composer/internal/gitcred"
+	"github.com/zhangkun/i3-composer/internal/gitwt"
+	"github.com/zhangkun/i3-composer/internal/scm"
+	"github.com/zhangkun/i3-composer/internal/store"
+)
+
+const (
+	// MergeModeAuto 表示测试/评审通过且 Rebase 无冲突后自动 Squash 合入主干并清理分支与 worktree。
+	MergeModeAuto = "auto"
+	// MergeModeManual 表示 PR/MR 就绪后停在 awaiting_approval，等待人工触发合入。
+	MergeModeManual = "manual"
+
+	MergeStatusQueued           = "queued"
+	MergeStatusRebasing         = "rebasing"
+	MergeStatusTesting          = "testing"
+	MergeStatusAwaitingApproval = "awaiting_approval"
+	MergeStatusMerging          = "merging"
+	MergeStatusMerged           = "merged"
+	MergeStatusConflict         = "conflict"
+	MergeStatusFailed           = "failed"
+
+	defaultMaxConflictAttempts = 2
+)
+
+// ErrMergeQueueConflict 表示合入队列在 Rebase 或 PR 合入阶段遇到未能自动消解的冲突，
+// 队列条目已标记为 conflict 并保留冲突文件清单与 PR 链接等待人工介入。
+var ErrMergeQueueConflict = errors.New("merge queue conflict")
+
+// MergeQueueEntry 是对外暴露的单个 Story 串行合入队列状态（与前端契约严格对齐）。
+type MergeQueueEntry struct {
+	StoryID        string   `json:"storyId"`
+	Branch         string   `json:"branch"`
+	WorktreePath   string   `json:"worktreePath"`
+	PRNumber       int      `json:"prNumber"`
+	PRURL          string   `json:"prUrl"`
+	Status         string   `json:"status"`
+	MergeMode      string   `json:"mergeMode"`
+	Conflicts      []string `json:"conflicts"`
+	Attempts       int      `json:"attempts"`
+	Error          string   `json:"error"`
+	MergeCommitSHA string   `json:"mergeCommitSha"`
+	UpdatedAt      string   `json:"updatedAt"`
+}
+
+func cloneMergeQueueEntry(e MergeQueueEntry) MergeQueueEntry {
+	cp := e
+	if len(e.Conflicts) == 0 {
+		cp.Conflicts = []string{}
+	} else {
+		cp.Conflicts = append([]string(nil), e.Conflicts...)
+	}
+	return cp
+}
+
+// normalizeMergeMode 校验并归一化合入模式（仅允许 auto / manual）。
+func normalizeMergeMode(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case MergeModeAuto:
+		return MergeModeAuto, true
+	case MergeModeManual:
+		return MergeModeManual, true
+	default:
+		return "", false
+	}
+}
+
+// unitGitTarget 描述一个交付单元执行 worktree 与 PR 合入所需的完整 Git 与 SCM 凭据上下文。
+type unitGitTarget struct {
+	RepoConfig  gitwt.RepoConfig
+	SCMRef      scm.Ref
+	BaseBranch  string
+	GiteeRepoID int64
+	Managed     bool
+}
+
+// storyWorktreeOps 抽象 gitwt.Manager 能力，方便单测注入假实现或真实本地 bare 仓管理器。
+type storyWorktreeOps interface {
+	EnsureUnitRepo(ctx context.Context, cfg gitwt.RepoConfig) (string, error)
+	PrepareStoryWorktree(ctx context.Context, cfg gitwt.RepoConfig, storyID string) (gitwt.WorktreeInfo, error)
+	SyncFilesToWorktree(worktreePath string, files map[string]string) error
+	ReadWorktreeFiles(worktreePath string) (map[string]string, error)
+	CommitStoryWorktree(ctx context.Context, cfg gitwt.RepoConfig, worktreePath, message string) (gitwt.CommitResult, error)
+	PushStoryBranch(ctx context.Context, cfg gitwt.RepoConfig, worktreePath, branch string, forceWithLease bool) error
+	RebaseOntoBase(ctx context.Context, cfg gitwt.RepoConfig, worktreePath string) (gitwt.RebaseResult, error)
+	ContinueRebase(ctx context.Context, cfg gitwt.RepoConfig, worktreePath string) (gitwt.RebaseResult, error)
+	AbortRebase(ctx context.Context, worktreePath string) error
+	CleanupStoryWorktree(ctx context.Context, cfg gitwt.RepoConfig, storyID string) error
+}
+
+// storySCMClient 抽象三平台 PR/MR 发起、查重、合并与分支删除原语。
+type storySCMClient interface {
+	CreateReview(ctx context.Context, req scm.ReviewRequest) (scm.Review, error)
+	FindDeliveryReview(ctx context.Context, req scm.ReviewRequest, marker string) (*scm.Review, error)
+	MergeReview(ctx context.Context, req scm.MergeReviewRequest) (scm.MergeResult, error)
+	DeleteBranch(ctx context.Context, ref scm.Ref, branch string) error
+}
+
+type defaultStorySCMClient struct {
+	httpClient *http.Client
+}
+
+func (c defaultStorySCMClient) client() *http.Client {
+	if c.httpClient != nil {
+		return c.httpClient
+	}
+	return scmHTTPClient
+}
+
+func (c defaultStorySCMClient) CreateReview(ctx context.Context, req scm.ReviewRequest) (scm.Review, error) {
+	return scm.CreateReview(ctx, c.client(), req)
+}
+
+func (c defaultStorySCMClient) FindDeliveryReview(ctx context.Context, req scm.ReviewRequest, marker string) (*scm.Review, error) {
+	return scm.FindDeliveryReview(ctx, c.client(), req, marker)
+}
+
+func (c defaultStorySCMClient) MergeReview(ctx context.Context, req scm.MergeReviewRequest) (scm.MergeResult, error) {
+	return scm.MergeReview(ctx, c.client(), req)
+}
+
+func (c defaultStorySCMClient) DeleteBranch(ctx context.Context, ref scm.Ref, branch string) error {
+	return scm.DeleteBranch(ctx, c.client(), ref, branch)
+}
+
+// ConflictResolveRequest 传递给冲突自动恢复回调的完整现场。
+type ConflictResolveRequest struct {
+	UnitID       string
+	StoryID      string
+	WorktreePath string
+	Branch       string
+	BaseBranch   string
+	Conflicts    []gitwt.ConflictFile
+	Attempt      int
+}
+
+// MainLedgerSyncRequest 描述 PR 合入主干后需要同步回单元账本的上下文。
+type MainLedgerSyncRequest struct {
+	UnitID         string
+	StoryID        string
+	Branch         string
+	BaseBranch     string
+	MergeCommitSHA string
+	PRNumber       int
+	PRURL          string
+	Target         unitGitTarget
+}
+
+// MergeEnqueueRequest 描述将一个已完成开发的 Story 推入单元串行合入队列的输入。
+type MergeEnqueueRequest struct {
+	UnitID        string
+	StoryID       string
+	Title         string
+	Branch        string
+	WorktreePath  string
+	CommitMessage string
+	PRNumber      int
+	PRURL         string
+	MergeMode     string // 可选；为空时沿用单元当前合入模式
+}
+
+// MergeQueueDeps 聚合 Merge Queue 的全部可替换依赖，便于生产接线与确定性单测。
+type MergeQueueDeps struct {
+	Worktree            storyWorktreeOps
+	SCM                 storySCMClient
+	ResolveRepo         func(ctx context.Context, unitID string) (unitGitTarget, bool, error)
+	ConflictResolver    func(ctx context.Context, req ConflictResolveRequest) error
+	TestRunner          func(ctx context.Context, entry MergeQueueEntry) error
+	SyncMainToLedger    func(ctx context.Context, req MainLedgerSyncRequest) error
+	OnMerged            func(ctx context.Context, unitID, storyID string, entry MergeQueueEntry) ([]string, error)
+	OnStateChanged      func(unitID, eventType string, payload map[string]any)
+	MaxConflictAttempts int
+	Now                 func() time.Time
+}
+
+type mergeEntryMeta struct {
+	Title         string
+	CommitMessage string
+	HeadSHA       string
+}
+
+type unitMergeQueue struct {
+	mu      sync.Mutex
+	execMu  sync.Mutex // 每个交付单元唯一串行合入锁，确保同一单元同时仅有一个 Story 执行 Rebase/Merge
+	mode    string
+	order   []string
+	entries map[string]*MergeQueueEntry
+	meta    map[string]*mergeEntryMeta
+}
+
+func newUnitMergeQueue() *unitMergeQueue {
+	return &unitMergeQueue{
+		mode:    MergeModeAuto,
+		order:   []string{},
+		entries: map[string]*MergeQueueEntry{},
+		meta:    map[string]*mergeEntryMeta{},
+	}
+}
+
+// StoryMergeQueue 管理全部交付单元的串行 PR/MR 合入队列。
+type StoryMergeQueue struct {
+	mu    sync.Mutex
+	units map[string]*unitMergeQueue
+	deps  MergeQueueDeps
+}
+
+// NewStoryMergeQueue 构造一个可依赖注入的单元级串行 Merge Queue 引擎。
+func NewStoryMergeQueue(deps MergeQueueDeps) *StoryMergeQueue {
+	if deps.SCM == nil {
+		deps.SCM = defaultStorySCMClient{}
+	}
+	if deps.MaxConflictAttempts <= 0 {
+		deps.MaxConflictAttempts = defaultMaxConflictAttempts
+	}
+	if deps.Now == nil {
+		deps.Now = func() time.Time { return time.Now().UTC() }
+	}
+	return &StoryMergeQueue{
+		units: map[string]*unitMergeQueue{},
+		deps:  deps,
+	}
+}
+
+func (q *StoryMergeQueue) unitQueue(unitID string) *unitMergeQueue {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	uq, ok := q.units[unitID]
+	if !ok {
+		uq = newUnitMergeQueue()
+		q.units[unitID] = uq
+	}
+	return uq
+}
+
+func (q *StoryMergeQueue) nowStamp() string {
+	return q.deps.Now().UTC().Format(time.RFC3339)
+}
+
+func (q *StoryMergeQueue) emitChange(unitID, eventType string, payload map[string]any) {
+	if q.deps.OnStateChanged != nil {
+		q.deps.OnStateChanged(unitID, eventType, payload)
+	}
+}
+
+// GetMergeMode 返回单元当前合入模式（默认 auto）。
+func (q *StoryMergeQueue) GetMergeMode(unitID string) string {
+	uq := q.unitQueue(unitID)
+	uq.mu.Lock()
+	defer uq.mu.Unlock()
+	if uq.mode == "" {
+		return MergeModeAuto
+	}
+	return uq.mode
+}
+
+// SetMergeMode 切换单元合入模式（auto / manual）。
+func (q *StoryMergeQueue) SetMergeMode(unitID, mode string) (string, error) {
+	norm, ok := normalizeMergeMode(mode)
+	if !ok {
+		return "", fmt.Errorf("%w：mergeMode 仅支持 auto 或 manual，收到 %q", errBadRequest, mode)
+	}
+	uq := q.unitQueue(unitID)
+	uq.mu.Lock()
+	uq.mode = norm
+	uq.mu.Unlock()
+	q.emitChange(unitID, "story.dag.updated", map[string]any{"unit": unitID, "mergeMode": norm})
+	return norm, nil
+}
+
+// ListEntries 按入队顺序返回单元合入队列的只读快照。
+func (q *StoryMergeQueue) ListEntries(unitID string) []MergeQueueEntry {
+	uq := q.unitQueue(unitID)
+	uq.mu.Lock()
+	defer uq.mu.Unlock()
+	out := make([]MergeQueueEntry, 0, len(uq.order))
+	for _, id := range uq.order {
+		if e := uq.entries[id]; e != nil {
+			out = append(out, cloneMergeQueueEntry(*e))
+		}
+	}
+	return out
+}
+
+// GetEntry 读取单个 Story 的合入队列快照。
+func (q *StoryMergeQueue) GetEntry(unitID, storyID string) (MergeQueueEntry, bool) {
+	uq := q.unitQueue(unitID)
+	uq.mu.Lock()
+	defer uq.mu.Unlock()
+	e, ok := uq.entries[storyID]
+	if !ok || e == nil {
+		return MergeQueueEntry{}, false
+	}
+	return cloneMergeQueueEntry(*e), true
+}
+
+// Enqueue 将一个 Story 推入指定单元的串行合入队列（状态置为 queued）。
+func (q *StoryMergeQueue) Enqueue(req MergeEnqueueRequest) (MergeQueueEntry, error) {
+	unitID := strings.TrimSpace(req.UnitID)
+	storyID := strings.TrimSpace(req.StoryID)
+	if unitID == "" || storyID == "" {
+		return MergeQueueEntry{}, fmt.Errorf("%w：unitId 和 storyId 不能为空", errBadRequest)
+	}
+	branch := strings.TrimSpace(req.Branch)
+	if branch == "" {
+		branch = gitwt.StoryBranch(storyID)
+	}
+
+	uq := q.unitQueue(unitID)
+	uq.mu.Lock()
+	mode := uq.mode
+	if mode == "" {
+		mode = MergeModeAuto
+	}
+	if strings.TrimSpace(req.MergeMode) != "" {
+		norm, ok := normalizeMergeMode(req.MergeMode)
+		if !ok {
+			uq.mu.Unlock()
+			return MergeQueueEntry{}, fmt.Errorf("%w：mergeMode 仅支持 auto 或 manual", errBadRequest)
+		}
+		mode = norm
+	}
+
+	existing, exists := uq.entries[storyID]
+	if exists && existing != nil && existing.Status == MergeStatusMerged {
+		cp := cloneMergeQueueEntry(*existing)
+		uq.mu.Unlock()
+		return cp, nil
+	}
+
+	now := q.nowStamp()
+	if !exists || existing == nil {
+		existing = &MergeQueueEntry{
+			StoryID:   storyID,
+			Branch:    branch,
+			Conflicts: []string{},
+		}
+		uq.entries[storyID] = existing
+		uq.order = append(uq.order, storyID)
+	}
+	existing.Branch = branch
+	if strings.TrimSpace(req.WorktreePath) != "" {
+		existing.WorktreePath = strings.TrimSpace(req.WorktreePath)
+	}
+	if req.PRNumber > 0 {
+		existing.PRNumber = req.PRNumber
+	}
+	if strings.TrimSpace(req.PRURL) != "" {
+		existing.PRURL = strings.TrimSpace(req.PRURL)
+	}
+	existing.Status = MergeStatusQueued
+	existing.MergeMode = mode
+	existing.Conflicts = []string{}
+	existing.Error = ""
+	existing.UpdatedAt = now
+
+	meta := uq.meta[storyID]
+	if meta == nil {
+		meta = &mergeEntryMeta{}
+		uq.meta[storyID] = meta
+	}
+	if strings.TrimSpace(req.Title) != "" {
+		meta.Title = strings.TrimSpace(req.Title)
+	}
+	if strings.TrimSpace(req.CommitMessage) != "" {
+		meta.CommitMessage = strings.TrimSpace(req.CommitMessage)
+	}
+	cp := cloneMergeQueueEntry(*existing)
+	uq.mu.Unlock()
+
+	q.emitChange(unitID, "story.dag.updated", map[string]any{
+		"unit": unitID, "storyId": storyID, "status": cp.Status,
+	})
+	return cp, nil
+}
+
+// EnqueueAndProcess 将 Story 入队并按单元串行顺序处理合入队列。
+func (q *StoryMergeQueue) EnqueueAndProcess(ctx context.Context, req MergeEnqueueRequest) (MergeQueueEntry, []string, error) {
+	if _, err := q.Enqueue(req); err != nil {
+		return MergeQueueEntry{}, []string{}, err
+	}
+	uq := q.unitQueue(strings.TrimSpace(req.UnitID))
+	uq.execMu.Lock()
+	defer uq.execMu.Unlock()
+	return q.processStoryLocked(ctx, strings.TrimSpace(req.UnitID), strings.TrimSpace(req.StoryID), false)
+}
+
+// ProcessQueue 串行消费指定单元全部处于 queued 状态的队列条目（严格按 FIFO 顺序，同一时刻仅合入一个 Story）。
+func (q *StoryMergeQueue) ProcessQueue(ctx context.Context, unitID string) ([]MergeQueueEntry, []string, error) {
+	unitID = strings.TrimSpace(unitID)
+	uq := q.unitQueue(unitID)
+	uq.execMu.Lock()
+	defer uq.execMu.Unlock()
+
+	uq.mu.Lock()
+	var queued []string
+	for _, id := range uq.order {
+		if e := uq.entries[id]; e != nil && e.Status == MergeStatusQueued {
+			queued = append(queued, id)
+		}
+	}
+	uq.mu.Unlock()
+
+	processed := make([]MergeQueueEntry, 0, len(queued))
+	unblocked := make([]string, 0)
+	seenUnblocked := make(map[string]struct{})
+	var firstErr error
+	for _, storyID := range queued {
+		entry, woke, err := q.processStoryLocked(ctx, unitID, storyID, false)
+		processed = append(processed, entry)
+		for _, uid := range woke {
+			if _, dup := seenUnblocked[uid]; !dup {
+				seenUnblocked[uid] = struct{}{}
+				unblocked = append(unblocked, uid)
+			}
+		}
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return processed, unblocked, firstErr
+}
+
+// ManualMerge 响应人工点击合入（awaiting_approval）或冲突修复后重试：
+// 严格执行 RebaseOntoBase -> Push -> Test -> MergeReview(squash) -> DeleteBranch -> CleanupStoryWorktree -> SyncMainToLedger -> 唤醒下游 Story。
+func (q *StoryMergeQueue) ManualMerge(ctx context.Context, unitID, storyID string) (MergeQueueEntry, []string, error) {
+	unitID = strings.TrimSpace(unitID)
+	storyID = strings.TrimSpace(storyID)
+	uq := q.unitQueue(unitID)
+	uq.execMu.Lock()
+	defer uq.execMu.Unlock()
+
+	uq.mu.Lock()
+	e, ok := uq.entries[storyID]
+	if !ok || e == nil {
+		uq.mu.Unlock()
+		return MergeQueueEntry{}, []string{}, fmt.Errorf("%w：单元 %s 合入队列中不存在工作项 %s", errNotFound, unitID, storyID)
+	}
+	if e.Status == MergeStatusMerged {
+		cp := cloneMergeQueueEntry(*e)
+		uq.mu.Unlock()
+		return cp, []string{}, nil
+	}
+	// 人工重新触发时重置冲突尝试计数与旧错误，以便重新完整执行 Rebase 与合入。
+	e.Attempts = 0
+	e.Error = ""
+	e.Conflicts = []string{}
+	e.UpdatedAt = q.nowStamp()
+	uq.mu.Unlock()
+
+	return q.processStoryLocked(ctx, unitID, storyID, true)
+}
+
+func (q *StoryMergeQueue) updateEntry(unitID, storyID string, fn func(e *MergeQueueEntry)) MergeQueueEntry {
+	uq := q.unitQueue(unitID)
+	uq.mu.Lock()
+	e := uq.entries[storyID]
+	if e != nil {
+		fn(e)
+		if e.Conflicts == nil {
+			e.Conflicts = []string{}
+		}
+		e.UpdatedAt = q.nowStamp()
+	}
+	var cp MergeQueueEntry
+	if e != nil {
+		cp = cloneMergeQueueEntry(*e)
+	}
+	uq.mu.Unlock()
+
+	q.emitChange(unitID, "story.dag.updated", map[string]any{
+		"unit": unitID, "storyId": storyID, "status": cp.Status,
+	})
+	return cp
+}
+
+func (q *StoryMergeQueue) processStoryLocked(ctx context.Context, unitID, storyID string, forceMerge bool) (MergeQueueEntry, []string, error) {
+	uq := q.unitQueue(unitID)
+	uq.mu.Lock()
+	e := uq.entries[storyID]
+	if e == nil {
+		uq.mu.Unlock()
+		return MergeQueueEntry{}, []string{}, fmt.Errorf("%w：合入队列条目 %s 不存在", errNotFound, storyID)
+	}
+	entry := cloneMergeQueueEntry(*e)
+	metaCopy := mergeEntryMeta{}
+	if m := uq.meta[storyID]; m != nil {
+		metaCopy = *m
+	}
+	unitMode := uq.mode
+	if unitMode == "" {
+		unitMode = MergeModeAuto
+	}
+	uq.mu.Unlock()
+
+	effectiveMode := entry.MergeMode
+	if effectiveMode == "" {
+		effectiveMode = unitMode
+	}
+
+	fail := func(err error) (MergeQueueEntry, []string, error) {
+		updated := q.updateEntry(unitID, storyID, func(cur *MergeQueueEntry) {
+			cur.Status = MergeStatusFailed
+			cur.Error = err.Error()
+		})
+		return updated, []string{}, err
+	}
+
+	if q.deps.ResolveRepo == nil {
+		return fail(errors.New("未配置仓库解析器，无法执行合入"))
+	}
+	target, bound, err := q.deps.ResolveRepo(ctx, unitID)
+	if err != nil {
+		return fail(fmt.Errorf("解析单元仓库配置失败：%w", err))
+	}
+	if !bound {
+		return fail(errors.New("单元尚未绑定 Git 仓库，无法执行 PR 合入"))
+	}
+	baseBranch := strings.TrimSpace(target.BaseBranch)
+	if baseBranch == "" {
+		baseBranch = strings.TrimSpace(target.RepoConfig.BaseBranch)
+	}
+	if baseBranch == "" {
+		baseBranch = "main"
+	}
+	target.BaseBranch = baseBranch
+	target.RepoConfig.BaseBranch = baseBranch
+
+	branch := strings.TrimSpace(entry.Branch)
+	if branch == "" {
+		branch = gitwt.StoryBranch(storyID)
+	}
+	worktreePath := strings.TrimSpace(entry.WorktreePath)
+	headSHA := metaCopy.HeadSHA
+
+	// 1. Worktree 提交并推送特性分支 i3/story/<US-ID>（允许手动修复冲突后无新提交也幂等继续）。
+	if worktreePath != "" && q.deps.Worktree != nil {
+		commitMsg := metaCopy.CommitMessage
+		if commitMsg == "" {
+			if metaCopy.Title != "" {
+				commitMsg = fmt.Sprintf("feat(%s): %s (%s)", unitID, metaCopy.Title, storyID)
+			} else {
+				commitMsg = fmt.Sprintf("feat(%s): deliver %s", unitID, storyID)
+			}
+		}
+		commitRes, err := q.deps.Worktree.CommitStoryWorktree(ctx, target.RepoConfig, worktreePath, commitMsg)
+		if err != nil {
+			return fail(fmt.Errorf("提交 Story worktree 失败：%w", err))
+		}
+		if strings.TrimSpace(commitRes.SHA) != "" {
+			headSHA = strings.TrimSpace(commitRes.SHA)
+		}
+		if err := q.deps.Worktree.PushStoryBranch(ctx, target.RepoConfig, worktreePath, branch, false); err != nil {
+			// 远端分支可能已有历史提交（例如冲突重试），失败时回退到 force-with-lease 推送。
+			if pushErr := q.deps.Worktree.PushStoryBranch(ctx, target.RepoConfig, worktreePath, branch, true); pushErr != nil {
+				return fail(fmt.Errorf("推送特性分支 %s 失败：%w", branch, pushErr))
+			}
+		}
+	}
+
+	// 2. 创建或复用 PR/MR（在 Rebase 之前建单，保证冲突阻断时保留可直达的 prUrl 与 prNumber）。
+	if entry.PRNumber == 0 || entry.PRURL == "" {
+		prNum, prURL, err := q.ensureStoryReview(ctx, unitID, storyID, metaCopy.Title, branch, baseBranch, headSHA, target)
+		if err != nil {
+			return fail(fmt.Errorf("创建或查重 PR/MR 失败：%w", err))
+		}
+		entry = q.updateEntry(unitID, storyID, func(cur *MergeQueueEntry) {
+			cur.Branch = branch
+			cur.PRNumber = prNum
+			cur.PRURL = prURL
+		})
+	}
+
+	// 3. RebaseOntoBase + 最多 2 次自动冲突恢复回调 + 测试门禁 + 按模式合入（遇到 ErrMergeConflict 时重试 Rebase）。
+	maxAttempts := q.deps.MaxConflictAttempts
+	if maxAttempts <= 0 {
+		maxAttempts = defaultMaxConflictAttempts
+	}
+
+	var mergeRes scm.MergeResult
+	for mergeRound := 0; mergeRound <= maxAttempts; mergeRound++ {
+		if worktreePath != "" && q.deps.Worktree != nil {
+			rebasedHead, conflictErr := q.rebaseWithAutoRecovery(ctx, unitID, storyID, branch, baseBranch, worktreePath, target.RepoConfig, maxAttempts)
+			if conflictErr != nil {
+				latest, _ := q.GetEntry(unitID, storyID)
+				return latest, []string{}, conflictErr
+			}
+			if rebasedHead != "" {
+				headSHA = rebasedHead
+			}
+			if err := q.deps.Worktree.PushStoryBranch(ctx, target.RepoConfig, worktreePath, branch, true); err != nil {
+				return fail(fmt.Errorf("Rebase 后推送特性分支 %s 失败：%w", branch, err))
+			}
+		}
+
+		// 4. 测试验证阶段。
+		entry = q.updateEntry(unitID, storyID, func(cur *MergeQueueEntry) {
+			cur.Status = MergeStatusTesting
+			cur.Conflicts = []string{}
+			cur.Error = ""
+		})
+		if q.deps.TestRunner != nil {
+			if err := q.deps.TestRunner(ctx, entry); err != nil {
+				return fail(fmt.Errorf("合入前验证未通过：%w", err))
+			}
+		}
+
+		// 5. manual 模式且非人工触发时停在 awaiting_approval 等待人工点击合入。
+		if !forceMerge && effectiveMode == MergeModeManual {
+			updated := q.updateEntry(unitID, storyID, func(cur *MergeQueueEntry) {
+				cur.Status = MergeStatusAwaitingApproval
+				cur.MergeMode = MergeModeManual
+				cur.Conflicts = []string{}
+				cur.Error = ""
+			})
+			return updated, []string{}, nil
+		}
+
+		// 6. 执行 PR/MR Squash 合入 main。
+		entry = q.updateEntry(unitID, storyID, func(cur *MergeQueueEntry) {
+			cur.Status = MergeStatusMerging
+			cur.Error = ""
+		})
+		commitTitle := fmt.Sprintf("%s: %s", storyID, metaCopy.Title)
+		if strings.TrimSpace(metaCopy.Title) == "" {
+			commitTitle = fmt.Sprintf("deliver %s (%s)", storyID, unitID)
+		}
+		res, mErr := q.deps.SCM.MergeReview(ctx, scm.MergeReviewRequest{
+			Ref: scm.ReviewRef{
+				Ref:         target.SCMRef,
+				Number:      strconv.Itoa(entry.PRNumber),
+				GiteeRepoID: target.GiteeRepoID,
+			},
+			Method:             "squash",
+			CommitTitle:        commitTitle,
+			ExpectedHeadSHA:    headSHA,
+			RemoveSourceBranch: true,
+			AutoApproveGitee:   target.SCMRef.Provider == gitcred.GiteeProvider,
+		})
+		if mErr == nil {
+			mergeRes = res
+			break
+		}
+		if errors.Is(mErr, scm.ErrMergeConflict) {
+			if worktreePath != "" && q.deps.Worktree != nil && mergeRound < maxAttempts {
+				continue
+			}
+			updated := q.updateEntry(unitID, storyID, func(cur *MergeQueueEntry) {
+				cur.Status = MergeStatusConflict
+				cur.Error = fmt.Sprintf("PR #%d 存在合入冲突，请修复后重试：%v", cur.PRNumber, mErr)
+			})
+			return updated, []string{}, fmt.Errorf("%w: %v", ErrMergeQueueConflict, mErr)
+		}
+		return fail(fmt.Errorf("合并 PR #%d 失败：%w", entry.PRNumber, mErr))
+	}
+
+	// 7. 清理远端特性分支与本地 Story worktree（幂等、尽力而为不阻断已发生的合入事实）。
+	if err := q.deps.SCM.DeleteBranch(ctx, target.SCMRef, branch); err != nil {
+		slog.Warn("merge-queue 删除远端特性分支失败（已合入主干）", "unit", unitID, "story", storyID, "branch", branch, "err", err)
+	}
+	if q.deps.Worktree != nil {
+		if err := q.deps.Worktree.CleanupStoryWorktree(ctx, target.RepoConfig, storyID); err != nil {
+			slog.Warn("merge-queue 清理本地 worktree 失败（已合入主干）", "unit", unitID, "story", storyID, "err", err)
+		}
+	}
+
+	// 8. 回流最新 main 到单元账本。
+	if q.deps.SyncMainToLedger != nil {
+		if err := q.deps.SyncMainToLedger(ctx, MainLedgerSyncRequest{
+			UnitID:         unitID,
+			StoryID:        storyID,
+			Branch:         branch,
+			BaseBranch:     baseBranch,
+			MergeCommitSHA: mergeRes.MergeCommitSHA,
+			PRNumber:       entry.PRNumber,
+			PRURL:          entry.PRURL,
+			Target:         target,
+		}); err != nil {
+			slog.Warn("merge-queue 同步 main 回账本失败", "unit", unitID, "story", storyID, "err", err)
+		}
+	}
+
+	// 9. 标记队列条目 merged 并唤醒下游依赖已满足的 Story。
+	mergedEntry := q.updateEntry(unitID, storyID, func(cur *MergeQueueEntry) {
+		cur.Status = MergeStatusMerged
+		cur.Conflicts = []string{}
+		cur.Error = ""
+		cur.MergeCommitSHA = mergeRes.MergeCommitSHA
+	})
+
+	unblocked := []string{}
+	if q.deps.OnMerged != nil {
+		woke, err := q.deps.OnMerged(ctx, unitID, storyID, mergedEntry)
+		if err != nil {
+			slog.Warn("merge-queue 唤醒下游 Story 失败", "unit", unitID, "story", storyID, "err", err)
+		} else if len(woke) > 0 {
+			unblocked = woke
+		}
+	}
+	return mergedEntry, unblocked, nil
+}
+
+func (q *StoryMergeQueue) ensureStoryReview(
+	ctx context.Context,
+	unitID, storyID, title, branch, baseBranch, headSHA string,
+	target unitGitTarget,
+) (int, string, error) {
+	marker := fmt.Sprintf("i3-story-dag: %s/%s", unitID, storyID)
+	prTitle := fmt.Sprintf("[%s] %s", storyID, strings.TrimSpace(title))
+	if strings.TrimSpace(title) == "" {
+		prTitle = fmt.Sprintf("[%s] 单元 %s 交付合入", storyID, unitID)
+	}
+	req := scm.ReviewRequest{
+		Ref:         target.SCMRef,
+		Head:        branch,
+		Base:        baseBranch,
+		Title:       prTitle,
+		Body:        fmt.Sprintf("由 i3 Composer Story DAG 调度器自动发起合入。\n\n- 交付单元：%s\n- 工作项：%s\n- 分支：%s -> %s\n\n%s\n", unitID, storyID, branch, baseBranch, marker),
+		GiteeRepoID: target.GiteeRepoID,
+		HeadSHA:     headSHA,
+	}
+
+	// 先查重复用已有未关闭 PR/MR，避免重试或人工重入时重复建单。
+	if existing, err := q.deps.SCM.FindDeliveryReview(ctx, req, marker); err == nil && existing != nil && existing.State != "closed" {
+		num, _ := strconv.Atoi(strings.TrimSpace(existing.Number))
+		return num, strings.TrimSpace(existing.URL), nil
+	}
+
+	rv, err := q.deps.SCM.CreateReview(ctx, req)
+	if err != nil {
+		return 0, "", err
+	}
+	num, _ := strconv.Atoi(strings.TrimSpace(rv.Number))
+	return num, strings.TrimSpace(rv.URL), nil
+}
+
+func (q *StoryMergeQueue) rebaseWithAutoRecovery(
+	ctx context.Context,
+	unitID, storyID, branch, baseBranch, worktreePath string,
+	repoCfg gitwt.RepoConfig,
+	maxAttempts int,
+) (string, error) {
+	q.updateEntry(unitID, storyID, func(cur *MergeQueueEntry) {
+		cur.Status = MergeStatusRebasing
+		cur.Error = ""
+	})
+
+	res, err := q.deps.Worktree.RebaseOntoBase(ctx, repoCfg, worktreePath)
+	if err != nil {
+		q.updateEntry(unitID, storyID, func(cur *MergeQueueEntry) {
+			cur.Status = MergeStatusFailed
+			cur.Error = fmt.Sprintf("Rebase 失败：%v", err)
+		})
+		return "", err
+	}
+
+	attempts := 0
+	var lastErr error
+	for res.HasConflicts {
+		paths := conflictFilePaths(res.Conflicts)
+		if q.deps.ConflictResolver == nil || attempts >= maxAttempts {
+			// 自动恢复不可用或达到重试上限时清理半程 rebase 现场，标记 conflict 并保留冲突文件列表与 PR 链接。
+			_ = q.deps.Worktree.AbortRebase(ctx, worktreePath)
+			errMsg := fmt.Sprintf("Rebase 存在冲突文件（%s），请人工解决后重试合入", strings.Join(paths, ", "))
+			if lastErr != nil {
+				errMsg = fmt.Sprintf("自动冲突恢复失败（已尝试 %d 次）：%v", attempts, lastErr)
+			}
+			q.updateEntry(unitID, storyID, func(cur *MergeQueueEntry) {
+				cur.Status = MergeStatusConflict
+				cur.Conflicts = paths
+				cur.Attempts = attempts
+				cur.Error = errMsg
+			})
+			return "", fmt.Errorf("%w: %s", ErrMergeQueueConflict, errMsg)
+		}
+
+		attempts++
+		q.updateEntry(unitID, storyID, func(cur *MergeQueueEntry) {
+			cur.Status = MergeStatusRebasing
+			cur.Conflicts = paths
+			cur.Attempts = attempts
+		})
+
+		if resolveErr := q.deps.ConflictResolver(ctx, ConflictResolveRequest{
+			UnitID:       unitID,
+			StoryID:      storyID,
+			WorktreePath: worktreePath,
+			Branch:       branch,
+			BaseBranch:   baseBranch,
+			Conflicts:    res.Conflicts,
+			Attempt:      attempts,
+		}); resolveErr != nil {
+			lastErr = resolveErr
+			continue
+		}
+
+		contRes, contErr := q.deps.Worktree.ContinueRebase(ctx, repoCfg, worktreePath)
+		if contErr != nil {
+			lastErr = contErr
+			continue
+		}
+		res = contRes
+		lastErr = nil
+	}
+
+	return strings.TrimSpace(res.HeadSHA), nil
+}
+
+func conflictFilePaths(files []gitwt.ConflictFile) []string {
+	out := make([]string, 0, len(files))
+	for _, f := range files {
+		if p := strings.TrimSpace(f.Path); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// ---------- Server 生产默认接线 ----------
+
+func defaultGitWTBaseDir() string {
+	for _, key := range []string{"I3_GITWT_DIR", "I3_DATA_DIR", "ARTIFACT_DIR"} {
+		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+			return filepath.Join(v, "gitwt")
+		}
+	}
+	return filepath.Join(os.TempDir(), "i3-composer-gitwt")
+}
+
+// resolveUnitGitTarget 依次查找项目外部仓库绑定与单元默认托管 GitLab 绑定，
+// 返回统一供 gitwt 与 scm 使用的仓库访问上下文；未绑定仓库时返回 bound=false。
+func (s *Server) resolveUnitGitTarget(ctx context.Context, unitID string) (unitGitTarget, bool, error) {
+	unit, err := s.registeredUnit(ctx, unitID)
+	if err != nil {
+		return unitGitTarget{}, false, err
+	}
+	if projectRepo, err := s.projectRepoForProject(ctx, unit.Proj); err == nil && projectRepo != nil {
+		_, baseURL, token, err := s.credentialFor(ctx, projectRepo.CredentialID)
+		if err != nil {
+			return unitGitTarget{}, false, err
+		}
+		branch := strings.TrimSpace(projectRepo.Branch)
+		if branch == "" {
+			branch = "main"
+		}
+		remoteURL := remoteCloneURL(projectRepo.Provider, baseURL, projectRepo.Repo)
+		ref := scm.Ref{
+			Provider: projectRepo.Provider,
+			BaseURL:  baseURL,
+			Repo:     projectRepo.Repo,
+			Token:    token,
+		}
+		return unitGitTarget{
+			RepoConfig: gitwt.RepoConfig{
+				UnitID:      unitID,
+				RemoteURL:   remoteURL,
+				BaseBranch:  branch,
+				Token:       token,
+				AuthorName:  "i3 Composer",
+				AuthorEmail: "i3-composer@localhost",
+			},
+			SCMRef:     ref,
+			BaseBranch: branch,
+			Managed:    false,
+		}, true, nil
+	}
+
+	if unit.Repo != nil && strings.TrimSpace(unit.Repo.Repo) != "" {
+		baseURL := strings.TrimSpace(unit.Repo.BaseURL)
+		token := ""
+		if unit.Repo.Managed && s.defaultGitLab != nil {
+			if baseURL == "" {
+				baseURL = s.defaultGitLab.BaseURL
+			}
+			token = s.defaultGitLab.Token
+		}
+		branch := strings.TrimSpace(unit.Repo.Branch)
+		if branch == "" {
+			branch = "main"
+		}
+		remoteURL := remoteCloneURL(unit.Repo.Provider, baseURL, unit.Repo.Repo)
+		ref := scm.Ref{
+			Provider: unit.Repo.Provider,
+			BaseURL:  baseURL,
+			Repo:     unit.Repo.Repo,
+			Token:    token,
+		}
+		return unitGitTarget{
+			RepoConfig: gitwt.RepoConfig{
+				UnitID:      unitID,
+				RemoteURL:   remoteURL,
+				BaseBranch:  branch,
+				Token:       token,
+				AuthorName:  "i3 Composer",
+				AuthorEmail: "i3-composer@localhost",
+			},
+			SCMRef:     ref,
+			BaseBranch: branch,
+			Managed:    unit.Repo.Managed,
+		}, true, nil
+	}
+	return unitGitTarget{}, false, nil
+}
+
+func remoteCloneURL(provider, baseURL, repo string) string {
+	repo = strings.Trim(strings.TrimSpace(repo), "/")
+	if repo == "" {
+		return ""
+	}
+	if strings.HasSuffix(repo, ".git") {
+		repo = strings.TrimSuffix(repo, ".git")
+	}
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "github":
+		return "https://github.com/" + repo + ".git"
+	case gitcred.GiteeProvider:
+		return "https://gitee.com/" + repo + ".git"
+	case "gitlab":
+		base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+		if base == "" {
+			base = "https://gitlab.com"
+		}
+		return base + "/" + repo + ".git"
+	default:
+		if strings.HasPrefix(baseURL, "http://") || strings.HasPrefix(baseURL, "https://") || strings.HasPrefix(baseURL, "/") {
+			return strings.TrimRight(baseURL, "/") + "/" + repo + ".git"
+		}
+		return repo
+	}
+}
+
+// syncMergedMainToLedger 将合入 main 后的提交回执与工作项完成事实同步回单元账本，
+// 确保账本重放与后续 Story 的代码基线均与远端 main 保持一致。
+func (s *Server) syncMergedMainToLedger(ctx context.Context, req MainLedgerSyncRequest) error {
+	if s == nil || s.Log == nil {
+		return nil
+	}
+	facts, err := s.Log.Load(ctx, req.UnitID)
+	if err != nil {
+		return err
+	}
+	v, err := store.Project(req.UnitID, facts)
+	if err != nil {
+		return err
+	}
+
+	// 1. 记录远端 main 合并提交回执（按 PR 编号 + Story 幂等去重）。
+	commitNo := ""
+	if len(v.Commits) > 0 {
+		commitNo = v.Commits[0].No
+	}
+	webURL := repoWebURL(req.Target.SCMRef.Provider, req.Target.SCMRef.BaseURL, req.Target.SCMRef.Repo)
+	repoPayload := map[string]any{
+		"unit":       req.UnitID,
+		"storyId":    req.StoryID,
+		"commit":     commitNo,
+		"repoCommit": req.MergeCommitSHA,
+		"branch":     req.BaseBranch,
+		"provider":   req.Target.SCMRef.Provider,
+		"repo":       req.Target.SCMRef.Repo,
+		"webUrl":     webURL,
+		"prNumber":   req.PRNumber,
+		"prUrl":      req.PRURL,
+		"managed":    req.Target.Managed,
+		"by":         "merge-queue",
+		"at":         nowStamp(),
+	}
+	opID := fmt.Sprintf("merge-queue/synced/%s/%s/%s", req.UnitID, req.StoryID, req.MergeCommitSHA)
+	if _, err := s.Log.AppendOp(ctx, req.UnitID, opID, store.FactRepoCommitted, "merge-queue", repoPayload); err != nil {
+		return err
+	}
+
+	// 2. 若工作项在账本中尚未进入完成态，补落 item.verified 以便账本重放立即感知前置依赖已满足。
+	if it := v.Items[req.StoryID]; it != nil && !storyItemIsDone(it) {
+		ver := commitNo
+		if ver == "" {
+			ver = req.MergeCommitSHA
+		}
+		if _, err := s.Log.AppendOp(ctx, req.UnitID,
+			fmt.Sprintf("merge-queue/verified/%s/%s", req.UnitID, req.StoryID),
+			store.FactItemVerified, "merge-queue", map[string]any{
+				"id": req.StoryID, "version": ver,
+			}); err != nil {
+			return err
+		}
+	}
+
+	// 3. 若配置了本地 worktree 管理器，刷新 unit bare 仓的 origin/<baseBranch>，让后续唤醒的 Story 基于最新 main 开出。
+	if s.ensureMergeQueue().deps.Worktree != nil && strings.TrimSpace(req.Target.RepoConfig.RemoteURL) != "" {
+		_, _ = s.ensureMergeQueue().deps.Worktree.EnsureUnitRepo(ctx, req.Target.RepoConfig)
+	}
+	if len(v.Versions[domain.Code]) > 0 {
+		s.NotifyChange(req.UnitID)
+	}
+	return nil
+}
