@@ -476,6 +476,44 @@ func (s *Server) reworkRunFallbackPatchLoop(
 	initialTokens int,
 	initialErr string,
 ) reworkFallbackResult {
+	rt, err := s.ResolveWorkerRuntime(ctx, "x-fe")
+	if err != nil {
+		rt = WorkerRuntime{Model: s.WorkerModel, Enabled: true}
+	}
+	return s.reworkRunFallbackPatchLoopWithRuntime(
+		ctx, ledger, unit, it, stack, round, s.resolveWorkerMaxReworkRounds(ctx),
+		baseFiles, execPlan, userInstructions,
+		initialRawText, initialModel, initialTokens, initialErr, rt,
+	)
+}
+
+// reworkRunFallbackPatchLoopWithRuntime 复用外层已申请的 x-fe WorkerRuntime 执行降级补丁循环，
+// 生效 x-fe 的覆盖模型、补充提示词与动态修复轮次上限，不嵌套二次申请 x-fe 槽位（#IL2BZ4）。
+func (s *Server) reworkRunFallbackPatchLoopWithRuntime(
+	ctx context.Context,
+	ledger *itemStatusLedger,
+	unit store.Unit,
+	it *store.Item,
+	stack string,
+	round, maxRounds int,
+	baseFiles map[string]string,
+	execPlan *domain.ExecutionPlan,
+	userInstructions string,
+	initialRawText string,
+	initialModel string,
+	initialTokens int,
+	initialErr string,
+	feRT WorkerRuntime,
+) reworkFallbackResult {
+	if maxRounds <= 0 {
+		maxRounds = maxAutoReworkRounds
+	}
+	callModel := feRT.Model
+	if callModel == nil {
+		callModel = s.WorkerModel
+	}
+	sysPrompt := appendWorkerPromptExtra(aiReworkCodingInstructionFor(stack), feRT.SystemPromptExtra)
+
 	var res reworkFallbackResult
 	res.Model = initialModel
 	res.Tokens = initialTokens
@@ -493,7 +531,7 @@ func (s *Server) reworkRunFallbackPatchLoop(
 			return res
 		}
 		if trial > 1 {
-			s.setReworkStage(unit.ID, it.ID, fmt.Sprintf("第 %d/%d 轮：AI 正在根据真实编译/测试报错自动修复（降级补丁第 %d/%d 次）…", round, maxAutoReworkRounds, trial, maxCodeSelfHealTrials))
+			s.setReworkStage(unit.ID, it.ID, fmt.Sprintf("第 %d/%d 轮：AI 正在根据真实编译/测试报错自动修复（降级补丁第 %d/%d 次）…", round, maxRounds, trial, maxCodeSelfHealTrials))
 		}
 
 		var rawReply string
@@ -501,7 +539,7 @@ func (s *Server) reworkRunFallbackPatchLoop(
 			rawReply = initialRawText
 		} else {
 			prompt := s.buildAIReworkCodingPromptWithOptions(ledger, it, lastBestFiles, userInstructions, res.LastTestErr, narrowScope)
-			comp, err := s.WorkerModel.CompleteWithMaxTokens(ctx, aiReworkCodingInstructionFor(stack), prompt, 12288)
+			comp, err := callModel.CompleteWithMaxTokens(ctx, sysPrompt, prompt, 12288)
 			if err != nil {
 				if errors.Is(err, agentexec.ErrOutputTruncated) {
 					narrowScope = true
@@ -535,7 +573,7 @@ func (s *Server) reworkRunFallbackPatchLoop(
 		}
 
 		if reworkHasPipeTest(s) {
-			s.setReworkStage(unit.ID, it.ID, fmt.Sprintf("第 %d/%d 轮：AI 已改 %d 个文件，正在沙箱真跑编译与单测…", round, maxAutoReworkRounds, len(changedPaths)))
+			s.setReworkStage(unit.ID, it.ID, fmt.Sprintf("第 %d/%d 轮：AI 已改 %d 个文件，正在沙箱真跑编译与单测…", round, maxRounds, len(changedPaths)))
 			testOut, testErr := reworkRunPipeTest(ctx, s, unit.ID, fmt.Sprintf("ai-rework-r%d-t%d", round, trial), domain.ParseKind(unit.Kind), candidate, execPlan)
 			if testErr != nil {
 				rawErr := testOut.Output

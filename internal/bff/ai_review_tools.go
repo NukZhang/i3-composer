@@ -554,6 +554,7 @@ func runAIReviewWithTools(
 	}
 
 	res, err := model.RunToolLoopDetailed(ctx, agentexec.ToolLoopConfig{
+		Model:        model.Name(),
 		SystemPrompt: systemPrompt,
 		Input:        userPrompt,
 		Tools:        reviewToolDefs(),

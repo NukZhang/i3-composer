@@ -3,6 +3,7 @@ package bff
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -1541,6 +1542,9 @@ func (s *Server) buildItemCodeReviewContext(ledger *itemStatusLedger, it *store.
 }
 
 func (s *Server) runAIReview(r *http.Request, c reqCtx, ledger *itemStatusLedger, it *store.Item) (int, error) {
+	if _, err := s.ensureWorkerEnabled(r.Context(), "x-reviewer", "AI 代码评审"); err != nil {
+		return http.StatusBadRequest, err
+	}
 	if s.WorkerModel == nil {
 		return http.StatusServiceUnavailable, fmt.Errorf("尚未配置大模型（需设置 I3_AGENT_API_KEY_FILE），无法执行 AI 代码评审")
 	}
@@ -1552,10 +1556,13 @@ func (s *Server) runAIReview(r *http.Request, c reqCtx, ledger *itemStatusLedger
 	if codeVer, _, ok := reviewResolveCodeSnapshot(ledger.view); ok {
 		files = codeVer.Files
 	}
-	res, err := runAIReviewWithTools(r.Context(), s.WorkerModel, stack, aiReviewInstructionFor(stack), prompt, files, ledger.view.Test, func(step int, tools []string) {
+	res, err := s.runReviewerToolLoop(r.Context(), c.PBC, c.ItemID, it.Title, stack, prompt, files, ledger.view.Test, func(step int, tools []string) {
 		s.setReviewStage(c.PBC, c.ItemID, formatReviewStepStage(step, tools))
 	})
 	if err != nil {
+		if errors.Is(err, ErrWorkerDisabled) {
+			return http.StatusBadRequest, err
+		}
 		return http.StatusBadGateway, fmt.Errorf("调用模型执行代码评审失败：%v", err)
 	}
 	if err := s.appendItemNote(r.Context(), c.PBC, "ai:"+res.Model, store.ItemNote{
@@ -1576,15 +1583,34 @@ func (s *Server) runAIReview(r *http.Request, c reqCtx, ledger *itemStatusLedger
 }
 
 func (s *Server) runAIPlan(r *http.Request, c reqCtx, ledger *itemStatusLedger, it *store.Item) (int, error) {
+	if _, err := s.ensureWorkerEnabled(r.Context(), "x-fe", "Plan 方案规划"); err != nil {
+		return http.StatusBadRequest, err
+	}
 	if s.WorkerModel == nil {
 		return http.StatusServiceUnavailable, fmt.Errorf("尚未配置大模型（需设置 I3_AGENT_API_KEY_FILE），无法执行 AI 方案规划")
 	}
+	rt, finish, err := s.prepareWorkerRun(r.Context(), "x-fe", c.PBC, c.ItemID, "Plan 方案规划", it.Title)
+	if err != nil {
+		if errors.Is(err, ErrWorkerDisabled) {
+			return http.StatusBadRequest, err
+		}
+		return http.StatusInternalServerError, err
+	}
+	var (
+		planOK     bool
+		planTokens int
+	)
+	defer func() { finish(planOK, planTokens) }()
+
 	stack := unitStackFromView(ledger.view, it)
 	prompt := s.buildItemPlanContext(ledger, it)
-	comp, err := s.WorkerModel.Complete(r.Context(), aiPlanInstructionFor(stack), prompt)
+	sysPrompt := appendWorkerPromptExtra(aiPlanInstructionFor(stack), rt.SystemPromptExtra)
+	comp, err := rt.Model.Complete(r.Context(), sysPrompt, prompt)
 	if err != nil {
 		return http.StatusBadGateway, fmt.Errorf("调用模型生成方案失败：%v", err)
 	}
+	planTokens = comp.Tokens
+	planOK = true
 	if err := s.appendItemNote(r.Context(), c.PBC, "ai:"+comp.Model, store.ItemNote{
 		ID:        c.ItemID,
 		Kind:      "ai",
@@ -1710,6 +1736,9 @@ func (s *Server) assistItem(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		if specLocked, reason, _ := domain.ComputeSpecLock(it.Run, it.Tag, isItemWaitingForTag(it, status), status.ReadOnly); specLocked {
 			return fmt.Errorf("%w：%s", errBadRequest, reason)
 		}
+		if _, err := s.ensureWorkerEnabled(r.Context(), "x-ba", "Specify 规格生成"); err != nil {
+			return err
+		}
 		if s.WorkerModel == nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{
 				"error": "尚未配置大模型（需设置 I3_AGENT_API_KEY_FILE），无法执行 AI 规格推演",
@@ -1725,15 +1754,25 @@ func (s *Server) assistItem(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		}); err != nil {
 			return err
 		}
+		rt, finishBA, err := s.prepareWorkerRun(r.Context(), "x-ba", c.PBC, c.ItemID, "Specify 规格生成", it.Title)
+		if err != nil {
+			return err
+		}
 		prompt := s.buildItemPromptContext(ledger, it)
 		if text != "" {
 			prompt += "\n【用户额外要求】\n" + text
 		}
-		comp, err := s.WorkerModel.Complete(r.Context(), aiSpecifyInstruction, prompt)
+		sysPrompt := appendWorkerPromptExtra(aiSpecifyInstruction, rt.SystemPromptExtra)
+		comp, err := rt.Model.Complete(r.Context(), sysPrompt, prompt)
 		if err != nil {
+			finishBA(false, 0)
+			modelName := rt.EffectiveModel
+			if modelName == "" && s.WorkerModel != nil {
+				modelName = s.WorkerModel.Name()
+			}
 			_ = s.appendItemNote(r.Context(), c.PBC, "system", store.ItemNote{
 				ID: c.ItemID, Kind: "system", Action: "ai_error",
-				Text: fmt.Sprintf("调用模型 %s 生成规格失败：%v", s.WorkerModel.Name(), err),
+				Text: fmt.Sprintf("调用模型 %s 生成规格失败：%v", modelName, err),
 				By:   "system",
 			})
 			writeJSON(w, http.StatusBadGateway, map[string]string{
@@ -1741,6 +1780,7 @@ func (s *Server) assistItem(w http.ResponseWriter, r *http.Request, c reqCtx) er
 			})
 			return nil
 		}
+		finishBA(true, comp.Tokens)
 		qs := parseClarifyQuestions(comp.Text)
 		if err := s.appendItemNote(r.Context(), c.PBC, "ai:"+comp.Model, store.ItemNote{
 			ID:        c.ItemID,
@@ -1784,11 +1824,17 @@ func (s *Server) assistItem(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		if specLocked, reason, _ := domain.ComputeSpecLock(it.Run, it.Tag, isItemWaitingForTag(it, status), status.ReadOnly); specLocked {
 			return fmt.Errorf("%w：%s", errBadRequest, reason)
 		}
+		_, finishClarify, err := s.prepareWorkerRun(r.Context(), "x-ba", c.PBC, c.ItemID, "Clarify 澄清确认", it.Title)
+		if err != nil {
+			return err
+		}
 		if err := s.appendItemNote(r.Context(), c.PBC, c.Role.String(), store.ItemNote{
 			ID: c.ItemID, Kind: "user", Mode: mode, Action: "clarify_answer", Stage: "clarify", Text: text, By: c.Role.String(),
 		}); err != nil {
+			finishClarify(false, 0)
 			return err
 		}
+		finishClarify(true, 0)
 		planGenerated := false
 		if in.AutoPlan && s.WorkerModel != nil {
 			ledger, err := s.loadItemStatusLedger(r, c.PBC)
@@ -1895,6 +1941,9 @@ func (s *Server) assistItem(w http.ResponseWriter, r *http.Request, c reqCtx) er
 			return err
 		}
 		if err := c.require(ActBuild); err != nil {
+			return err
+		}
+		if _, err := s.ensureWorkerEnabled(r.Context(), "x-fe", "AI 自动修复"); err != nil {
 			return err
 		}
 		if s.WorkerModel == nil {
@@ -2073,6 +2122,18 @@ func (s *Server) assistItem(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		guidance := s.buildItemGuidance(r, ledger, it, status)
 
 		if s.WorkerModel != nil {
+			rt, finishNote, prepErr := s.prepareWorkerRun(r.Context(), "x-ba", c.PBC, c.ItemID, "Clarify 协作答疑", text)
+			if prepErr != nil {
+				if errors.Is(prepErr, ErrWorkerDisabled) {
+					return prepErr
+				}
+				_ = s.appendItemNote(r.Context(), c.PBC, "system", store.ItemNote{
+					ID: c.ItemID, Kind: "system", Action: "reply",
+					Text: fmt.Sprintf("消息已记录到账本，但调度平台员工失败（%v）。%s", prepErr, buildAssistReply(it, guidance, inputsUpdated)),
+					By:   "system",
+				})
+				return s.writeAssistSnapshot(w, r, c, map[string]any{"inputsUpdated": inputsUpdated})
+			}
 			prompt := s.buildItemPromptContext(ledger, it)
 			if guidance.PendingDecision != nil {
 				prompt += fmt.Sprintf("\n【当前卡点阶段】%s：%s（%s）\n",
@@ -2084,8 +2145,10 @@ func (s *Server) assistItem(w http.ResponseWriter, r *http.Request, c reqCtx) er
 			if inputsUpdated {
 				prompt += "\n（系统已从该消息提取并保存了准入字段到账本。）"
 			}
-			comp, aiErr := s.WorkerModel.Complete(r.Context(), aiChatInstruction, prompt)
+			sysPrompt := appendWorkerPromptExtra(aiChatInstruction, rt.SystemPromptExtra)
+			comp, aiErr := rt.Model.Complete(r.Context(), sysPrompt, prompt)
 			if aiErr == nil {
+				finishNote(true, comp.Tokens)
 				if err := s.appendItemNote(r.Context(), c.PBC, "ai:"+comp.Model, store.ItemNote{
 					ID:        c.ItemID,
 					Kind:      "ai",
@@ -2100,9 +2163,14 @@ func (s *Server) assistItem(w http.ResponseWriter, r *http.Request, c reqCtx) er
 					return err
 				}
 			} else {
+				finishNote(false, 0)
+				modelName := rt.EffectiveModel
+				if modelName == "" && s.WorkerModel != nil {
+					modelName = s.WorkerModel.Name()
+				}
 				_ = s.appendItemNote(r.Context(), c.PBC, "system", store.ItemNote{
 					ID: c.ItemID, Kind: "system", Action: "reply",
-					Text: fmt.Sprintf("消息已记录到账本，但调用模型 %s 失败（%v）。%s", s.WorkerModel.Name(), aiErr, buildAssistReply(it, guidance, inputsUpdated)),
+					Text: fmt.Sprintf("消息已记录到账本，但调用模型 %s 失败（%v）。%s", modelName, aiErr, buildAssistReply(it, guidance, inputsUpdated)),
 					By:   "system",
 				})
 			}

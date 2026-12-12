@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zhangkun/i3-composer/internal/domain"
@@ -619,6 +620,9 @@ func (s *Server) checkAIReview(w http.ResponseWriter, r *http.Request, c reqCtx)
 	if err := c.require(ActAcceptAT); err != nil {
 		return err
 	}
+	if _, err := s.ensureWorkerEnabled(r.Context(), "x-qa", "验证页 AI 预审"); err != nil {
+		return err
+	}
 	if s.WorkerModel == nil {
 		return fmt.Errorf("%w：未配置 AI 模型网关，无法执行 AI 协助预审", errBadRequest)
 	}
@@ -742,17 +746,53 @@ func (s *Server) runCheckAIReviewAsync(pbc, commit, scope, actor, evidencePack s
 	ctx, cancel := context.WithTimeout(context.Background(), verifyAITimeout)
 	defer cancel()
 
-	batches := groupChecksForAIReview(targets, verifyAIBatchSize)
-	total := len(targets)
+	detail := fmt.Sprintf("验证页 AI 预审（%s，%d 条）", scope, len(targets))
+	qaRT, finishQA, prepErr := s.prepareWorkerRun(ctx, "x-qa", pbc, "", "验证页 AI 预审", detail)
+	if prepErr != nil {
+		s.updateCheckAIReviewStatus(pbc, func(st *checkAIReviewStatus) {
+			st.Running = false
+			st.Error = truncateRunes(prepErr.Error(), 180)
+			st.Stage = "验证页 AI 预审已拦截：" + truncateRunes(prepErr.Error(), 120)
+		})
+		s.publish(pbc, "check.ai.reviewed", map[string]any{
+			"commit": commit, "running": false, "done": 0, "total": len(targets), "error": prepErr.Error(),
+		})
+		if hook := onCheckAIReviewDone; hook != nil {
+			hook(pbc, commit, 0, len(targets), prepErr)
+		}
+		return
+	}
 
 	var (
-		doneCount int
-		firstErr  error
-		mu        sync.Mutex
-		appendMu  sync.Mutex
-		wg        sync.WaitGroup
+		doneCount   int
+		firstErr    error
+		totalTokens atomic.Int64
+		mu          sync.Mutex
+		appendMu    sync.Mutex
+		wg          sync.WaitGroup
 	)
-	sem := make(chan struct{}, verifyAIConcurrency)
+	defer func() {
+		mu.Lock()
+		ok := firstErr == nil
+		mu.Unlock()
+		finishQA(ok, int(totalTokens.Load()))
+	}()
+
+	batches := groupChecksForAIReview(targets, verifyAIBatchSize)
+	total := len(targets)
+	callModel := qaRT.Model
+	if callModel == nil {
+		callModel = s.WorkerModel
+	}
+	sysPrompt := appendWorkerPromptExtra(verifyCheckAIInstruction, qaRT.SystemPromptExtra)
+	batchConcurrency := verifyAIConcurrency
+	if qaRT.Config.MaxConcurrency > 0 && qaRT.Config.MaxConcurrency < batchConcurrency {
+		batchConcurrency = qaRT.Config.MaxConcurrency
+	}
+	if batchConcurrency < 1 {
+		batchConcurrency = 1
+	}
+	sem := make(chan struct{}, batchConcurrency)
 
 	for _, batch := range batches {
 		batch := batch
@@ -766,7 +806,10 @@ func (s *Server) runCheckAIReviewAsync(pbc, commit, scope, actor, evidencePack s
 				st.Stage = fmt.Sprintf("AI 正在核验 %s 模块（已完成 %d/%d）…", batch.group, st.Done, st.Total)
 			})
 			prompt := buildVerifyAIBatchPrompt(evidencePack, batch.group, batch.checks)
-			comp, err := s.WorkerModel.CompleteWithMaxTokens(ctx, verifyCheckAIInstruction, prompt, verifyAIMaxTokens)
+			comp, err := callModel.CompleteWithMaxTokens(ctx, sysPrompt, prompt, verifyAIMaxTokens)
+			if comp.Tokens > 0 {
+				totalTokens.Add(int64(comp.Tokens))
+			}
 			var reviews []domain.CheckAIReview
 			modelName := ""
 			if err != nil {

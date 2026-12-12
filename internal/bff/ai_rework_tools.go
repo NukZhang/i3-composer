@@ -66,6 +66,7 @@ type reworkWorkspace struct {
 	unitKind           domain.UnitKind
 	stack              string
 	round              int
+	maxRounds          int
 	execPlan           *domain.ExecutionPlan
 	baseFiles          map[string]string
 	workingFiles       map[string]string
@@ -91,6 +92,7 @@ func reworkNewWorkspace(s *Server, pbc, itemID string, kind domain.UnitKind, sta
 		unitKind:       kind,
 		stack:          stack,
 		round:          round,
+		maxRounds:      maxAutoReworkRounds,
 		execPlan:       execPlan,
 		baseFiles:      baseCopy,
 		workingFiles:   workCopy,
@@ -571,8 +573,12 @@ func (ws *reworkWorkspace) toolRunTests(ctx context.Context) (string, error) {
 		}), nil
 	}
 	if ws.srv != nil {
+		maxR := ws.maxRounds
+		if maxR <= 0 {
+			maxR = maxAutoReworkRounds
+		}
 		ws.srv.setReworkStage(ws.pbc, ws.itemID, fmt.Sprintf("第 %d/%d 轮：AI 研发已修改 %d 个文件，正在沙箱真跑编译与单测（第 %d 次）…",
-			ws.round, maxAutoReworkRounds, len(ws.changedPaths()), ws.testRuns))
+			ws.round, maxR, len(ws.changedPaths()), ws.testRuns))
 	}
 	runTag := fmt.Sprintf("ai-rework-r%d-tool%d", ws.round, ws.testRuns)
 	testOut, testErr := reworkRunPipeTest(ctx, ws.srv, ws.pbc, runTag, ws.unitKind, ws.snapshotWorkingFiles(), ws.execPlan)
@@ -846,11 +852,46 @@ func (s *Server) reworkRunAgentRound(
 	execPlan *domain.ExecutionPlan,
 	userInstructions string,
 ) reworkAgentRoundResult {
+	rt, err := s.ResolveWorkerRuntime(ctx, "x-fe")
+	if err != nil {
+		rt = WorkerRuntime{Model: s.WorkerModel, Enabled: true}
+	}
+	return s.reworkRunAgentRoundWithRuntime(ctx, ledger, unit, it, stack, round, s.resolveWorkerMaxReworkRounds(ctx), baseFiles, execPlan, userInstructions, rt)
+}
+
+// reworkRunAgentRoundWithRuntime 复用外层已申请的 x-fe WorkerRuntime 执行单轮 Tool Calling 整改，
+// 严禁在内部再次申请 x-fe 槽位以避免同员工重入死锁（#IL2BZ4）。
+func (s *Server) reworkRunAgentRoundWithRuntime(
+	ctx context.Context,
+	ledger *itemStatusLedger,
+	unit store.Unit,
+	it *store.Item,
+	stack string,
+	round, maxRounds int,
+	baseFiles map[string]string,
+	execPlan *domain.ExecutionPlan,
+	userInstructions string,
+	feRT WorkerRuntime,
+) reworkAgentRoundResult {
+	if maxRounds <= 0 {
+		maxRounds = maxAutoReworkRounds
+	}
 	ws := reworkNewWorkspace(s, unit.ID, it.ID, domain.ParseKind(unit.Kind), stack, round, baseFiles, execPlan)
-	sysPrompt := reworkToolSystemInstruction(stack)
+	ws.maxRounds = maxRounds
+	sysPrompt := appendWorkerPromptExtra(reworkToolSystemInstruction(stack), feRT.SystemPromptExtra)
 	userPrompt := s.reworkBuildToolUserPrompt(ledger, it, ws, userInstructions)
 
-	loopRes, loopErr := s.WorkerModel.RunToolLoopDetailed(ctx, agentexec.ToolLoopConfig{
+	callModel := feRT.Model
+	if callModel == nil {
+		callModel = s.WorkerModel
+	}
+	modelName := feRT.Config.ModelOverride
+	if modelName == "" && callModel != nil {
+		modelName = callModel.Name()
+	}
+
+	loopRes, loopErr := callModel.RunToolLoopDetailed(ctx, agentexec.ToolLoopConfig{
+		Model:        modelName,
 		SystemPrompt: sysPrompt,
 		Input:        userPrompt,
 		Tools:        reworkToolDefs(),
@@ -860,7 +901,7 @@ func (s *Server) reworkRunAgentRound(
 		OnStep: func(step int, toolNames []string) {
 			ws.currentStep = step
 			s.setReworkStage(unit.ID, it.ID, fmt.Sprintf("第 %d/%d 轮：AI 研发 Agent 第 %d 步（%s）…",
-				round, maxAutoReworkRounds, step, strings.Join(toolNames, ", ")))
+				round, maxRounds, step, strings.Join(toolNames, ", ")))
 		},
 	})
 
@@ -900,7 +941,7 @@ func (s *Server) reworkRunAgentRound(
 			return out
 		}
 		s.setReworkStage(unit.ID, it.ID, fmt.Sprintf("第 %d/%d 轮：BFF 服务端正在复核最终代码快照（修改 %d 个文件）…",
-			round, maxAutoReworkRounds, len(changed)))
+			round, maxRounds, len(changed)))
 		verifyOut, verifyErr := reworkRunPipeTest(ctx, s, unit.ID, fmt.Sprintf("ai-rework-r%d-verify", round), domain.ParseKind(unit.Kind), finalSnap, execPlan)
 		if verifyErr != nil {
 			rawErr := verifyOut.Output

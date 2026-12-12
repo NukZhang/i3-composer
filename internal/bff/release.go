@@ -507,10 +507,18 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 		if len(locked) != 1 || locked[0].Kind != "pbc" || !locked[0].Binary || locked[0].Execution != nil {
 			return fmt.Errorf("%w：远端 SIT 当前每批仅支持一个 Go PBC", errBadRequest)
 		}
+		_, finishOps, opsErr := s.prepareWorkerRun(r.Context(), "x-ops", locked[0].ID, "", "SIT 发布",
+			fmt.Sprintf("GitLab SIT 发布 %s（%s）", locked[0].Name, locked[0].Commit))
+		if opsErr != nil {
+			return opsErr
+		}
+		opsOK := false
+		defer func() { finishOps(opsOK, 0) }()
 		batch := store.ReleaseBatch{Proj: proj, Env: in.Env, Mode: in.Mode, Units: locked, By: string(c.Role), At: stampNow()}
 		if err := s.recordGitLabRelease(r, c, &batch, ""); err != nil {
 			return err
 		}
+		opsOK = true
 		writeJSON(w, http.StatusAccepted, s.releaseBatchView(r, batch, byID))
 		return nil
 	}
@@ -522,6 +530,19 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 		writeJSON(w, http.StatusCreated, view)
 		return nil
 	}
+	releaseUnitID := ""
+	if len(locked) > 0 {
+		releaseUnitID = locked[0].ID
+	}
+	releaseStage := in.Env + " 发布"
+	_, finishOps, opsErr := s.prepareWorkerRun(r.Context(), "x-ops", releaseUnitID, "", releaseStage,
+		fmt.Sprintf("项目 %s 发布至 %s（%d 个单元）", proj, in.Env, len(locked)))
+	if opsErr != nil {
+		return opsErr
+	}
+	opsOK := false
+	defer func() { finishOps(opsOK, 0) }()
+
 	if s.Pipe == nil {
 		return fmt.Errorf("执行侧未接入，无法发布")
 	}
@@ -632,6 +653,7 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 		l.Status = "lost"
 	}
 	s.publish("releases", "release.batch.created", map[string]any{"id": id, "proj": proj})
+	opsOK = true
 	writeJSON(w, http.StatusCreated, s.releaseBatchView(r, b, byID))
 	return nil
 }
@@ -684,16 +706,39 @@ func (s *Server) rollback(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 		if !s.gitLabSIT.matches(*b) || b.Status != "active" {
 			return fmt.Errorf("%w：此远端批次当前无法回滚", errBadRequest)
 		}
+		rbUnitID := ""
+		if len(b.Units) > 0 {
+			rbUnitID = b.Units[0].ID
+		}
+		_, finishOps, opsErr := s.prepareWorkerRun(r.Context(), "x-ops", rbUnitID, "", "SIT 回滚",
+			fmt.Sprintf("GitLab SIT 回滚批次 %s", b.ID))
+		if opsErr != nil {
+			return opsErr
+		}
+		opsOK := false
+		defer func() { finishOps(opsOK, 0) }()
 		batch := store.ReleaseBatch{Proj: proj, Env: b.Env, Mode: b.Mode, By: string(c.Role), At: stampNow()}
 		if err := s.recordGitLabRelease(r, c, &batch, b.ID); err != nil {
 			return err
 		}
+		opsOK = true
 		writeJSON(w, http.StatusAccepted, batch)
 		return nil
 	}
 	if b.Status == "rolledback" {
 		return fmt.Errorf("%w：批次 %s 已经回滚过", errBadRequest, in.ID)
 	}
+	rbUnitID := ""
+	if len(b.Units) > 0 {
+		rbUnitID = b.Units[0].ID
+	}
+	_, finishOps, opsErr := s.prepareWorkerRun(r.Context(), "x-ops", rbUnitID, "", b.Env+" 回滚",
+		fmt.Sprintf("项目 %s 回滚批次 %s", b.Proj, b.ID))
+	if opsErr != nil {
+		return opsErr
+	}
+	opsOK := false
+	defer func() { finishOps(opsOK, 0) }()
 	if s.Pipe != nil {
 		for _, u := range b.Units {
 			// 停进程只认这条批次冻结的实例：同单元后来换的版本不会被顺手收掉。
@@ -728,6 +773,7 @@ func (s *Server) rollback(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 		return err
 	}
 	s.publish("releases", "release.batch.rolledback", map[string]any{"id": b.ID})
+	opsOK = true
 	writeJSON(w, http.StatusOK, map[string]any{"id": b.ID, "status": "rolledback"})
 	return nil
 }

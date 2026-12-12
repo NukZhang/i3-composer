@@ -2,6 +2,7 @@ package wf
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -221,6 +222,17 @@ func (a *Activities) generateSpecArtifacts(ctx context.Context, in StepInput, v 
 			}
 		}
 	}
+	finishStage, stageErr := a.beginWorkerStage(ctx, "x-fe", in.PBC, in.ItemID, "生成源码", trimTitle(in.Title))
+	if stageErr != nil {
+		if errors.Is(stageErr, ErrWorkerDisabled) {
+			res.Detail = stageErr.Error()
+			return res, nil
+		}
+		return res, stageErr
+	}
+	genOK := false
+	defer func() { finishStage(genOK, 0) }()
+
 	files, coding, err := a.implementation(ctx, v, in, *prior)
 	if err != nil {
 		res.Detail = err.Error()
@@ -230,6 +242,7 @@ func (a *Activities) generateSpecArtifacts(ctx context.Context, in StepInput, v 
 		res.Detail = "生成器没有输出代码文件"
 		return res, nil
 	}
+	genOK = true
 	docs := map[domain.Artifact]string{
 		domain.PRD: prior.Docs.Spec, domain.AD: prior.Docs.Plan, domain.AT: prior.Spec.AcceptanceMarkdown(),
 		domain.Proto:   "# HTTP 接口原型\n\n- 登记：POST /records\n- 按编号查询：GET /records/{id}\n",

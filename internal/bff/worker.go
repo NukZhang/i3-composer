@@ -155,7 +155,7 @@ func (s *Server) workerRun(w http.ResponseWriter, r *http.Request, c reqCtx) err
 		return err
 	}
 	if !rt.Enabled {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "该平台员工已停用，请先在 Agent 工厂启用"})
+		writeJSON(w, http.StatusConflict, map[string]string{"error": workerDisabledError(a.ID, "岗位任务").Error()})
 		return nil
 	}
 	task := in.Task
@@ -182,6 +182,13 @@ func (s *Server) workerRun(w http.ResponseWriter, r *http.Request, c reqCtx) err
 	}
 	s.activeWorkers[a.ID] = true
 	s.mu.Unlock()
+	releaseSlot, slotErr := s.AcquireWorkerSlot(r.Context(), a.ID, rt.Config.MaxConcurrency)
+	if slotErr != nil {
+		s.mu.Lock()
+		delete(s.activeWorkers, a.ID)
+		s.mu.Unlock()
+		return slotErr
+	}
 	s.publish("", "worker.started", map[string]any{"id": a.ID})
 	finishTask := s.BeginWorkerTask(a.ID, in.Unit, "", "manual", truncateWorkerDetail(in.Task), rt.EffectiveModel)
 	// 平台员工也按项目注入生效规则（ISS-16）：它们的产出同样受企业规则约束，
@@ -196,6 +203,7 @@ func (s *Server) workerRun(w http.ResponseWriter, r *http.Request, c reqCtx) err
 		delete(s.activeWorkers, a.ID)
 		s.mu.Unlock()
 		finishTask(false, 0)
+		releaseSlot()
 		s.publish("", "worker.finished", map[string]any{"id": a.ID})
 		return err
 	}
@@ -209,11 +217,14 @@ func (s *Server) workerRun(w http.ResponseWriter, r *http.Request, c reqCtx) err
 			delete(s.activeWorkers, a.ID)
 			s.mu.Unlock()
 			finishTask(runErr == nil, result.Tokens)
+			releaseSlot()
 			s.publish("", "worker.finished", map[string]any{"id": a.ID})
 		}()
 		instruction := "你是" + a.Name + "。\n\n" + job.Instruction + "\n" + workerCommonPrompt
-		if rt.SystemPromptExtra != "" {
-			instruction += "\n\n## 补充系统提示词\n" + rt.SystemPromptExtra
+		if a.ID == "x-reviewer" {
+			instruction = buildReviewerSystemPrompt(instruction, rt)
+		} else {
+			instruction = appendWorkerPromptExtra(instruction, rt.SystemPromptExtra)
 		}
 		if applied.Block != "" {
 			instruction += "\n" + applied.Block

@@ -57,8 +57,24 @@ func (r bffSpecKitRunner) loadContextLedger(ctx context.Context, pbc string, v *
 	}, nil
 }
 
+// BeginWorkerStage 实现 wf.WorkerStageHook，为非 LLM 流水线阶段（澄清、生成源码、测试、构建产物等）
+// 提供统一的平台员工启用检查、并发槽位申请与实时活跃态登记（#IL2BZ4）。
+func (r bffSpecKitRunner) BeginWorkerStage(ctx context.Context, agentID, unit, storyID, stage, detail string) (func(success bool, tokens int), error) {
+	if r.s == nil {
+		return func(bool, int) {}, nil
+	}
+	_, finish, err := r.s.prepareWorkerRun(ctx, agentID, unit, storyID, stage, detail)
+	return finish, err
+}
+
 func (r bffSpecKitRunner) GenerateSpec(ctx context.Context, pbc, itemID string, v *store.View) (wf.SpecKitOutput, error) {
-	if r.s == nil || r.s.WorkerModel == nil {
+	if r.s == nil {
+		return wf.SpecKitOutput{}, errSpecKitModelUnavailable
+	}
+	if _, err := r.s.ensureWorkerEnabled(ctx, "x-ba", "Specify 规格生成"); err != nil {
+		return wf.SpecKitOutput{}, err
+	}
+	if r.s.WorkerModel == nil {
 		return wf.SpecKitOutput{}, errSpecKitModelUnavailable
 	}
 	ledger, err := r.loadContextLedger(ctx, pbc, v)
@@ -69,11 +85,24 @@ func (r bffSpecKitRunner) GenerateSpec(ctx context.Context, pbc, itemID string, 
 	if it == nil {
 		return wf.SpecKitOutput{}, fmt.Errorf("找不到工作项 %s", itemID)
 	}
-	prompt := r.s.buildItemPromptContext(ledger, it)
-	comp, err := r.s.WorkerModel.Complete(ctx, aiSpecifyInstruction, prompt)
+	rt, finish, err := r.s.prepareWorkerRun(ctx, "x-ba", pbc, itemID, "Specify 规格生成", it.Title)
 	if err != nil {
 		return wf.SpecKitOutput{}, err
 	}
+	var (
+		ok     bool
+		tokens int
+	)
+	defer func() { finish(ok, tokens) }()
+
+	prompt := r.s.buildItemPromptContext(ledger, it)
+	sysPrompt := appendWorkerPromptExtra(aiSpecifyInstruction, rt.SystemPromptExtra)
+	comp, err := rt.Model.Complete(ctx, sysPrompt, prompt)
+	if err != nil {
+		return wf.SpecKitOutput{}, err
+	}
+	tokens = comp.Tokens
+	ok = true
 	return wf.SpecKitOutput{
 		Kind:      "ai",
 		Text:      comp.Text,
@@ -86,7 +115,13 @@ func (r bffSpecKitRunner) GenerateSpec(ctx context.Context, pbc, itemID string, 
 }
 
 func (r bffSpecKitRunner) GeneratePlan(ctx context.Context, pbc, itemID string, v *store.View) (wf.SpecKitOutput, error) {
-	if r.s == nil || r.s.WorkerModel == nil {
+	if r.s == nil {
+		return wf.SpecKitOutput{}, errSpecKitModelUnavailable
+	}
+	if _, err := r.s.ensureWorkerEnabled(ctx, "x-fe", "Plan 方案规划"); err != nil {
+		return wf.SpecKitOutput{}, err
+	}
+	if r.s.WorkerModel == nil {
 		return wf.SpecKitOutput{}, errSpecKitModelUnavailable
 	}
 	ledger, err := r.loadContextLedger(ctx, pbc, v)
@@ -97,12 +132,25 @@ func (r bffSpecKitRunner) GeneratePlan(ctx context.Context, pbc, itemID string, 
 	if it == nil {
 		return wf.SpecKitOutput{}, fmt.Errorf("找不到工作项 %s", itemID)
 	}
-	stack := unitStackFromView(ledger.view, it)
-	prompt := r.s.buildItemPlanContext(ledger, it)
-	comp, err := r.s.WorkerModel.Complete(ctx, aiPlanInstructionFor(stack), prompt)
+	rt, finish, err := r.s.prepareWorkerRun(ctx, "x-fe", pbc, itemID, "Plan 方案规划", it.Title)
 	if err != nil {
 		return wf.SpecKitOutput{}, err
 	}
+	var (
+		ok     bool
+		tokens int
+	)
+	defer func() { finish(ok, tokens) }()
+
+	stack := unitStackFromView(ledger.view, it)
+	prompt := r.s.buildItemPlanContext(ledger, it)
+	sysPrompt := appendWorkerPromptExtra(aiPlanInstructionFor(stack), rt.SystemPromptExtra)
+	comp, err := rt.Model.Complete(ctx, sysPrompt, prompt)
+	if err != nil {
+		return wf.SpecKitOutput{}, err
+	}
+	tokens = comp.Tokens
+	ok = true
 	return wf.SpecKitOutput{
 		Kind:      "ai",
 		Text:      comp.Text,
@@ -114,7 +162,13 @@ func (r bffSpecKitRunner) GeneratePlan(ctx context.Context, pbc, itemID string, 
 }
 
 func (r bffSpecKitRunner) GenerateReview(ctx context.Context, pbc, itemID string, v *store.View) (wf.SpecKitOutput, error) {
-	if r.s == nil || r.s.WorkerModel == nil {
+	if r.s == nil {
+		return wf.SpecKitOutput{}, errSpecKitModelUnavailable
+	}
+	if _, err := r.s.ensureWorkerEnabled(ctx, "x-reviewer", "AI 代码评审"); err != nil {
+		return wf.SpecKitOutput{}, err
+	}
+	if r.s.WorkerModel == nil {
 		return wf.SpecKitOutput{}, errSpecKitModelUnavailable
 	}
 	ledger, err := r.loadContextLedger(ctx, pbc, v)
@@ -133,7 +187,7 @@ func (r bffSpecKitRunner) GenerateReview(ctx context.Context, pbc, itemID string
 	if codeVer, _, ok := reviewResolveCodeSnapshot(ledger.view); ok {
 		files = codeVer.Files
 	}
-	res, err := runAIReviewWithTools(ctx, r.s.WorkerModel, stack, aiReviewInstructionFor(stack), prompt, files, ledger.view.Test, func(step int, tools []string) {
+	res, err := r.s.runReviewerToolLoop(ctx, pbc, itemID, it.Title, stack, prompt, files, ledger.view.Test, func(step int, tools []string) {
 		r.s.setReviewStage(pbc, itemID, formatReviewStepStage(step, tools))
 	})
 	if err != nil {

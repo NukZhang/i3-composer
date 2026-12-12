@@ -34,11 +34,40 @@ type SpecKitOutput struct {
 	RequestID string
 }
 
+// ErrWorkerDisabled 表示目标平台员工已在 Agent 工厂停用，调用方应清晰阻断对应流水线阶段（#IL2BZ4）。
+var ErrWorkerDisabled = errors.New("平台员工已停用")
+
 // SpecKitRunner 为直通工作流解耦上下文装配与大模型推演，由 BFF / 主装配层实现并注入 wf.Deps（#IL2326）。
 type SpecKitRunner interface {
 	GenerateSpec(ctx context.Context, pbc, itemID string, v *store.View) (SpecKitOutput, error)
 	GeneratePlan(ctx context.Context, pbc, itemID string, v *store.View) (SpecKitOutput, error)
 	GenerateReview(ctx context.Context, pbc, itemID string, v *store.View) (SpecKitOutput, error)
+}
+
+// WorkerStageHook 是 SpecKitRunner 可选实现的阶段平台员工归口回调（#IL2BZ4）。
+// 实现该接口后，工作流在澄清、生成源码、测试、构建产物与部署等阶段自动校验目标员工启用状态、
+// 申请动态并发槽位并向 Agent 工厂上报实时活跃任务。
+type WorkerStageHook interface {
+	BeginWorkerStage(ctx context.Context, agentID, unit, storyID, stage, detail string) (finish func(success bool, tokens int), err error)
+}
+
+func (a *Activities) beginWorkerStage(ctx context.Context, agentID, unit, storyID, stage, detail string) (func(bool, int), error) {
+	noop := func(bool, int) {}
+	if a == nil || a.D.SpecKit == nil {
+		return noop, nil
+	}
+	hook, ok := a.D.SpecKit.(WorkerStageHook)
+	if !ok || hook == nil {
+		return noop, nil
+	}
+	finish, err := hook.BeginWorkerStage(ctx, agentID, unit, storyID, stage, detail)
+	if err != nil {
+		return noop, err
+	}
+	if finish == nil {
+		return noop, nil
+	}
+	return finish, nil
 }
 
 // ensureDeliveryStart 在首步 Spec 活动落盘前先完成与 GenArtifacts 一致的启动凭据认领，
@@ -128,6 +157,9 @@ func (a *Activities) SpecSpecify(ctx context.Context, in StepInput) (StepResult,
 		sctx, cancel := context.WithTimeout(ctx, SpecKitStageTimeout)
 		res, runErr := a.D.SpecKit.GenerateSpec(sctx, in.PBC, in.ItemID, v)
 		cancel()
+		if errors.Is(runErr, ErrWorkerDisabled) {
+			return StepResult{OK: false, Step: in.Step, Detail: runErr.Error()}, nil
+		}
 		if runErr == nil && strings.TrimSpace(res.Text) != "" {
 			out = res
 		} else if runErr != nil {
@@ -177,6 +209,15 @@ func (a *Activities) SpecClarify(ctx context.Context, in StepInput) (StepResult,
 	if answered {
 		return StepResult{OK: true, Step: in.Step, Detail: "复用已有澄清决策"}, nil
 	}
+	finishStage, stageErr := a.beginWorkerStage(ctx, "x-ba", in.PBC, in.ItemID, "Clarify 澄清核查", in.Title)
+	if stageErr != nil {
+		if errors.Is(stageErr, ErrWorkerDisabled) {
+			return StepResult{OK: false, Step: in.Step, Detail: stageErr.Error()}, nil
+		}
+		return StepResult{}, stageErr
+	}
+	clarifyOK := false
+	defer func() { finishStage(clarifyOK, 0) }()
 	if len(questions) == 0 {
 		note := store.ItemNote{
 			ID:     in.ItemID,
@@ -192,6 +233,7 @@ func (a *Activities) SpecClarify(ctx context.Context, in StepInput) (StepResult,
 		a.publish(ctx, TopicItemChanged, map[string]any{
 			"pbc": in.PBC, "item": in.ItemID, "kind": "spec", "stage": "clarify", "action": "clarify_check",
 		})
+		clarifyOK = true
 		return StepResult{OK: true, Step: in.Step, Detail: "口径核查无阻塞"}, nil
 	}
 
@@ -217,6 +259,7 @@ func (a *Activities) SpecClarify(ctx context.Context, in StepInput) (StepResult,
 	a.publish(ctx, TopicItemChanged, map[string]any{
 		"pbc": in.PBC, "item": in.ItemID, "kind": "spec", "stage": "clarify", "action": "clarify_auto_resolved",
 	})
+	clarifyOK = true
 	return StepResult{OK: true, Step: in.Step, Detail: fmt.Sprintf("直通自动采纳 %d 项推荐方案", len(questions))}, nil
 }
 
@@ -251,6 +294,9 @@ func (a *Activities) SpecPlan(ctx context.Context, in StepInput) (StepResult, er
 		sctx, cancel := context.WithTimeout(ctx, SpecKitStageTimeout)
 		res, runErr := a.D.SpecKit.GeneratePlan(sctx, in.PBC, in.ItemID, v)
 		cancel()
+		if errors.Is(runErr, ErrWorkerDisabled) {
+			return StepResult{OK: false, Step: in.Step, Detail: runErr.Error()}, nil
+		}
 		if runErr == nil && strings.TrimSpace(res.Text) != "" {
 			out = res
 		} else if runErr != nil {
@@ -353,6 +399,15 @@ func (a *Activities) SpecReview(ctx context.Context, in StepInput) (StepResult, 
 	rctx, cancel := context.WithTimeout(ctx, SpecKitReviewTimeout)
 	out, runErr := a.D.SpecKit.GenerateReview(rctx, in.PBC, in.ItemID, v)
 	cancel()
+
+	if errors.Is(runErr, ErrWorkerDisabled) {
+		recordReviewStep("blocked")
+		a.publish(ctx, TopicItemChanged, map[string]any{
+			"pbc": in.PBC, "item": in.ItemID, "kind": "spec", "stage": "review",
+			"step": step, "k": "review", "st": "blocked", "action": "ai_review_disabled",
+		})
+		return StepResult{OK: false, Step: step, Detail: runErr.Error()}, nil
+	}
 
 	if runErr != nil || out.Kind != "ai" || strings.TrimSpace(out.Text) == "" {
 		reason := "当前未配置可用大模型"

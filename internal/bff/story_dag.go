@@ -135,8 +135,13 @@ func (s *Server) ensureStoryDAG() (*storyDAGScheduler, *StoryMergeQueue) {
 			Worktree:         gitwt.NewManager(defaultGitWTBaseDir()),
 			SCM:              defaultStorySCMClient{},
 			ResolveRepo:      s.resolveUnitGitTarget,
+			ConflictResolver: s.resolveMergeConflictWithAI,
 			SyncMainToLedger: s.syncMergedMainToLedger,
 			OnMerged:         s.onStoryMerged,
+			BeginOpsRun: func(ctx context.Context, unitID, storyID, stage, detail string) (func(bool, int), error) {
+				_, finish, err := s.prepareWorkerRun(ctx, "x-ops", unitID, storyID, stage, detail)
+				return finish, err
+			},
 			OnStateChanged: func(unitID, eventType string, payload map[string]any) {
 				s.publish(unitID, eventType, payload)
 			},
@@ -168,6 +173,12 @@ func (s *Server) ConfigureStoryDAGHooks(mq *StoryMergeQueue, starter func(ctx co
 		if mq.deps.OnStateChanged == nil {
 			mq.deps.OnStateChanged = func(unitID, eventType string, payload map[string]any) {
 				s.publish(unitID, eventType, payload)
+			}
+		}
+		if mq.deps.BeginOpsRun == nil {
+			mq.deps.BeginOpsRun = func(ctx context.Context, unitID, storyID, stage, detail string) (func(bool, int), error) {
+				_, finish, err := s.prepareWorkerRun(ctx, "x-ops", unitID, storyID, stage, detail)
+				return finish, err
 			}
 		}
 		s.mergeQueue = mq
@@ -845,7 +856,7 @@ func (s *Server) mergeUnitStoryQueueEntry(w http.ResponseWriter, r *http.Request
 		unblockedIDs = []string{}
 	}
 	if err != nil {
-		if errors.Is(err, errNotFound) {
+		if errors.Is(err, errNotFound) || errors.Is(err, ErrWorkerDisabled) {
 			return err
 		}
 		if errors.Is(err, ErrMergeQueueConflict) {
@@ -1364,7 +1375,7 @@ func (s *Server) reconcileUnitStoryBatch(ctx context.Context, unitID string, v *
 				}
 			}
 			if reworkActive {
-				note := formatReworkingQueueHint(it, facts, reworkStage)
+				note := formatReworkingQueueHint(it, facts, reworkStage, s.resolveWorkerMaxReworkRounds(ctx))
 				if _, updated := mq.MarkReworking(unitID, sid, note); updated || mqEntry.Status != MergeStatusReworking {
 					changed = true
 				}
@@ -1899,13 +1910,17 @@ func removeString(list []string, target string) []string {
 	return out
 }
 
-func formatReworkingQueueHint(it *store.Item, facts []store.Fact, stage string) string {
+func formatReworkingQueueHint(it *store.Item, facts []store.Fact, stage string, maxRoundsOpt ...int) string {
+	maxRounds := maxAutoReworkRounds
+	if len(maxRoundsOpt) > 0 && maxRoundsOpt[0] > 0 {
+		maxRounds = maxRoundsOpt[0]
+	}
 	stage = strings.TrimSpace(stage)
-	// 若 stage 已包含具体轮次（如「第 2/3 轮」），提炼为紧凑可读的 Merge Queue 提示。
-	for round := 1; round <= maxAutoReworkRounds; round++ {
-		needle := fmt.Sprintf("第 %d/%d 轮", round, maxAutoReworkRounds)
+	// 若 stage 已包含具体轮次（如「第 2/3 轮」或「第 1/2 轮」），提炼为紧凑可读的 Merge Queue 提示。
+	for round := 1; round <= maxRounds; round++ {
+		needle := fmt.Sprintf("第 %d/%d 轮", round, maxRounds)
 		if strings.Contains(stage, needle) {
-			return fmt.Sprintf("AI 自动修复第 %d/%d 轮中", round, maxAutoReworkRounds)
+			return fmt.Sprintf("AI 自动修复第 %d/%d 轮中", round, maxRounds)
 		}
 	}
 	if it != nil {
@@ -1913,10 +1928,10 @@ func formatReworkingQueueHint(it *store.Item, facts []store.Fact, stage string) 
 		if rounds < 1 {
 			rounds = 1
 		}
-		if rounds > maxAutoReworkRounds {
-			rounds = maxAutoReworkRounds
+		if rounds > maxRounds {
+			rounds = maxRounds
 		}
-		return fmt.Sprintf("AI 自动修复第 %d/%d 轮中", rounds, maxAutoReworkRounds)
+		return fmt.Sprintf("AI 自动修复第 %d/%d 轮中", rounds, maxRounds)
 	}
-	return fmt.Sprintf("AI 自动修复第 1/%d 轮中", maxAutoReworkRounds)
+	return fmt.Sprintf("AI 自动修复第 1/%d 轮中", maxRounds)
 }

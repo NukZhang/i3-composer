@@ -298,10 +298,18 @@ func (s *Server) executeSSHSITRelease(r *http.Request, c reqCtx, proj, env, mode
 	if len(locked) != 1 || !sshSITSupportsUnit(locked[0]) {
 		return releaseBatchView{}, fmt.Errorf("%w：远端 SIT 当前每批仅支持一个可执行 PBC（Go 二进制、Java JAR 或 TypeScript/Node）", errBadRequest)
 	}
+	unit := locked[0]
+	_, finishOps, err := s.prepareWorkerRun(r.Context(), "x-ops", unit.ID, "", "SIT 发布",
+		fmt.Sprintf("远端 SSH SIT 发布 %s（%s）", unit.Name, unit.Commit))
+	if err != nil {
+		return releaseBatchView{}, err
+	}
+	opsOK := false
+	defer func() { finishOps(opsOK, 0) }()
+
 	if s.Pipe == nil || s.Pipe.Store == nil {
 		return releaseBatchView{}, fmt.Errorf("执行侧产物仓库未接入，无法发布到远端 SIT")
 	}
-	unit := locked[0]
 	payload, err := s.Pipe.Store.Get(unit.Digest)
 	if err != nil {
 		where := fmt.Sprintf("仓库根 %s", s.Pipe.Root())
@@ -447,6 +455,7 @@ func (s *Server) executeSSHSITRelease(r *http.Request, c reqCtx, proj, env, mode
 	batch.Remote.ImageDigest = res.ImageDigest
 	batch.Units[0].Status = "deployed"
 	batch.Units[0].URL = expectedURL
+	opsOK = true
 	return s.releaseBatchView(r, batch, byID), nil
 }
 
@@ -454,6 +463,18 @@ func (s *Server) executeSSHSITRollback(r *http.Request, c reqCtx, proj string, t
 	if !s.sshSIT.matches(target) || target.Status != "active" {
 		return nil, fmt.Errorf("%w：此远端 SIT 批次当前无法回滚", errBadRequest)
 	}
+	unitID := ""
+	if len(target.Units) > 0 {
+		unitID = target.Units[0].ID
+	}
+	_, finishOps, err := s.prepareWorkerRun(r.Context(), "x-ops", unitID, "", "SIT 回滚",
+		fmt.Sprintf("远端 SSH SIT 回滚批次 %s", target.ID))
+	if err != nil {
+		return nil, err
+	}
+	opsOK := false
+	defer func() { finishOps(opsOK, 0) }()
+
 	s.sshSITMu.Lock()
 	defer s.sshSITMu.Unlock()
 
@@ -496,6 +517,7 @@ func (s *Server) executeSSHSITRollback(r *http.Request, c reqCtx, proj string, t
 			return nil, err
 		}
 		s.publish("releases", "release.batch.rolledback", map[string]any{"id": target.ID})
+		opsOK = true
 		return map[string]any{"id": target.ID, "status": "rolledback"}, nil
 	}
 
@@ -579,6 +601,7 @@ func (s *Server) executeSSHSITRollback(r *http.Request, c reqCtx, proj string, t
 	rbBatch.Remote.ImageDigest = res.ImageDigest
 	rbBatch.Units[0].Status = "deployed"
 	rbBatch.Units[0].URL = expectedURL
+	opsOK = true
 	return s.releaseBatchView(r, rbBatch, byID), nil
 }
 

@@ -448,11 +448,19 @@ func (a *Activities) GenArtifacts(ctx context.Context, in StepInput) (StepResult
 		if err != nil {
 			return StepResult{}, err
 		}
+		agentID := workerFor(t)
+		finishStage, stageErr := a.beginWorkerStage(ctx, agentID, pbc, in.ItemID, artifactStageLabel(t), trimTitle(in.Title))
+		if stageErr != nil {
+			if errors.Is(stageErr, ErrWorkerDisabled) {
+				return StepResult{OK: false, Step: in.Step, Detail: stageErr.Error()}, nil
+			}
+			return StepResult{}, stageErr
+		}
 		ver := domain.Version{
 			T:      t,
 			V:      nv,
 			At:     stamp(),
-			By:     workerFor(t),
+			By:     agentID,
 			Source: "生成",
 			DF:     domain.DeriveRefs(t, latest),
 			St:     domain.StDraft,
@@ -463,26 +471,31 @@ func (a *Activities) GenArtifacts(ctx context.Context, in StepInput) (StepResult
 			if t == domain.Code {
 				files, err := a.D.Exec.Code(ctx, input)
 				if err != nil {
+					finishStage(false, 0)
 					return StepResult{}, fmt.Errorf("生成代码制品失败：%w", err)
 				}
 				ver.Files = files
 			} else {
 				md, err := a.D.Exec.Doc(ctx, input, t)
 				if err != nil {
+					finishStage(false, 0)
 					return StepResult{}, fmt.Errorf("生成 %s 失败：%w", t, err)
 				}
 				ver.MD = md
 			}
 		}
 		// 如果人工在生成期间落了草稿，让 activity 重新读账本后再判断。
-		fact, err := log.AppendOp(ctx, pbc, op, store.FactArtifactDrafted, workerFor(t), ver,
+		fact, err := log.AppendOp(ctx, pbc, op, store.FactArtifactDrafted, agentID, ver,
 			store.AppendCondition{AfterSeq: seq})
 		if err != nil {
+			finishStage(false, 0)
 			return StepResult{}, err
 		}
 		if fact.Seq != seq+1 {
+			finishStage(false, 0)
 			return StepResult{}, store.ErrSnapshotChanged
 		}
+		finishStage(true, 0)
 		seq = fact.Seq
 		n++
 	}
@@ -894,12 +907,23 @@ func (a *Activities) Test(ctx context.Context, in StepInput) (StepResult, error)
 	if len(files) == 0 {
 		return StepResult{OK: false, Step: in.Step, Detail: "提交里没有代码制品，无法测试"}, nil
 	}
+	finishStage, stageErr := a.beginWorkerStage(ctx, "x-qa", in.PBC, in.ItemID, "测试执行", trimTitle(in.Title))
+	if stageErr != nil {
+		if errors.Is(stageErr, ErrWorkerDisabled) {
+			return StepResult{OK: false, Step: in.Step, Detail: stageErr.Error()}, nil
+		}
+		return StepResult{}, stageErr
+	}
+	testOK := false
+	defer func() { finishStage(testOK, 0) }()
 	if a.D.Exec == nil {
 		// 没有执行侧（单测夹具）：退回确定性计数，但如实说明。
 		unit := 6 + len(head.Tree)
 		ui := countUI(head.Tree)
-		return a.done(ctx, in, "test", StepResult{OK: true, Step: in.Step, Pass: unit + ui, Total: unit + ui,
+		res, err := a.done(ctx, in, "test", StepResult{OK: true, Step: in.Step, Pass: unit + ui, Total: unit + ui,
 			Detail: fmt.Sprintf("单元 %d + UI 还原 %d 全过（未接执行侧）", unit, ui)})
+		testOK = err == nil && res.OK
+		return res, err
 	}
 	unit, err := a.loadUnit(ctx, in.Input)
 	if err != nil {
@@ -964,7 +988,9 @@ func (a *Activities) Test(ctx context.Context, in StepInput) (StepResult, error)
 	if res.Scope == domain.TestScopeScaffold {
 		detail += " · 脚手架检查，业务未验证"
 	}
-	return a.done(ctx, in, "test", StepResult{OK: true, Step: in.Step, Pass: res.Pass, Total: res.Total, Detail: detail})
+	doneRes, doneErr := a.done(ctx, in, "test", StepResult{OK: true, Step: in.Step, Pass: res.Pass, Total: res.Total, Detail: detail})
+	testOK = doneErr == nil && doneRes.OK
+	return doneRes, doneErr
 }
 
 // codeFiles 取一个提交里代码制品的文件。
@@ -1007,6 +1033,16 @@ func (a *Activities) Build(ctx context.Context, in StepInput) (StepResult, error
 		return StepResult{OK: false, Step: in.Step, Detail: "提交里没有代码制品，无法构建"}, nil
 	}
 
+	finishStage, stageErr := a.beginWorkerStage(ctx, "x-ops", in.PBC, in.ItemID, "构建产物", trimTitle(in.Title))
+	if stageErr != nil {
+		if errors.Is(stageErr, ErrWorkerDisabled) {
+			return StepResult{OK: false, Step: in.Step, Detail: stageErr.Error()}, nil
+		}
+		return StepResult{}, stageErr
+	}
+	buildOK := false
+	defer func() { finishStage(buildOK, 0) }()
+
 	digest, binary, detail := "", false, ""
 	if a.D.Exec == nil {
 		// 没有执行侧就不构建：宁可这一步失败，也不能记下一个假的 digest。
@@ -1047,7 +1083,9 @@ func (a *Activities) Build(ctx context.Context, in StepInput) (StepResult, error
 		"pbc": in.PBC, "item": in.ItemID, "kind": "build",
 		"commit": head.No, "digest": digest,
 	})
-	return a.done(ctx, in, "build", StepResult{OK: true, Step: in.Step, Detail: digest + " · " + detail})
+	doneRes, doneErr := a.done(ctx, in, "build", StepResult{OK: true, Step: in.Step, Detail: digest + " · " + detail})
+	buildOK = doneErr == nil && doneRes.OK
+	return doneRes, doneErr
 }
 
 // Deploy 部署到目标环境（非生产）。
@@ -1074,13 +1112,24 @@ func (a *Activities) Deploy(ctx context.Context, in StepInput) (StepResult, erro
 	if head.Isolated {
 		return StepResult{Step: in.Step, Detail: "此制品需要独立应用运行环境"}, nil
 	}
+	finishStage, stageErr := a.beginWorkerStage(ctx, "x-ops", in.PBC, in.ItemID, "环境部署", trimTitle(in.Title))
+	if stageErr != nil {
+		if errors.Is(stageErr, ErrWorkerDisabled) {
+			return StepResult{OK: false, Step: in.Step, Detail: stageErr.Error()}, nil
+		}
+		return StepResult{}, stageErr
+	}
+	deployOK := false
+	defer func() { finishStage(deployOK, 0) }()
 	if a.D.Exec != nil {
 		out, err := a.D.Exec.Deploy(ctx, in.PBC, in.Env, head.No, head.Digest, binary, head.Execution)
 		if err != nil {
 			return StepResult{OK: false, Step: in.Step, Detail: "部署失败：" + err.Error()}, nil
 		}
 		if out.Skipped {
-			return a.done(ctx, in, "deploy", StepResult{OK: true, Step: in.Step, Detail: out.Detail})
+			doneRes, doneErr := a.done(ctx, in, "deploy", StepResult{OK: true, Step: in.Step, Detail: out.Detail})
+			deployOK = doneErr == nil && doneRes.OK
+			return doneRes, doneErr
 		}
 		d := store.Deploy{ID: in.ItemID, Tag: "", Commit: head.No, URL: out.URL, Env: in.Env, At: stamp(), By: "x-ops", Status: "success", RuntimeID: out.RuntimeID}
 		if _, err := a.logOf(in.Input).AppendOp(ctx, in.PBC, in.OpID+"/deploy",
@@ -1091,8 +1140,10 @@ func (a *Activities) Deploy(ctx context.Context, in StepInput) (StepResult, erro
 			"pbc": in.PBC, "item": in.ItemID, "kind": "deploy",
 			"env": in.Env, "url": out.URL, "health": out.Health,
 		})
-		return a.done(ctx, in, "deploy", StepResult{OK: true, Step: in.Step, URL: out.URL,
+		doneRes, doneErr := a.done(ctx, in, "deploy", StepResult{OK: true, Step: in.Step, URL: out.URL,
 			Detail: "已部署 " + in.Env + " · 健康检查 " + out.Health})
+		deployOK = doneErr == nil && doneRes.OK
+		return doneRes, doneErr
 	}
 	// 无执行侧：退回旧行为（单测夹具）。
 	u := "https://" + in.Env + ".i3.internal/" + in.PBC + "-" + randHex(4)
@@ -1101,7 +1152,9 @@ func (a *Activities) Deploy(ctx context.Context, in StepInput) (StepResult, erro
 		store.FactDeploySucceeded, "x-ops", d); err != nil {
 		return StepResult{}, err
 	}
-	return a.done(ctx, in, "deploy", StepResult{OK: true, Step: in.Step, URL: u, Detail: "已部署 " + in.Env})
+	doneRes, doneErr := a.done(ctx, in, "deploy", StepResult{OK: true, Step: in.Step, URL: u, Detail: "已部署 " + in.Env})
+	deployOK = doneErr == nil && doneRes.OK
+	return doneRes, doneErr
 }
 
 // Publish 为升级前的工作流保留，恢复后写入前要核对当时可见的交付证据。
@@ -1261,6 +1314,23 @@ func workerFor(t domain.Artifact) string {
 		return "x-qa"
 	}
 	return "x-fe"
+}
+
+func artifactStageLabel(t domain.Artifact) string {
+	switch t {
+	case domain.Code:
+		return "生成源码"
+	case domain.Proto:
+		return "原型生成"
+	case domain.PRD, domain.Backlog:
+		return "需求生成"
+	case domain.AD:
+		return "架构生成"
+	case domain.AT:
+		return "验收标准生成"
+	default:
+		return "生成源码"
+	}
 }
 
 func nextCommitNo(commits []domain.Commit) string {

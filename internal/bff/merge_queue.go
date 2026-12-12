@@ -192,6 +192,9 @@ type MergeQueueDeps struct {
 	SyncMainToLedger    func(ctx context.Context, req MainLedgerSyncRequest) error
 	OnMerged            func(ctx context.Context, unitID, storyID string, entry MergeQueueEntry) ([]string, error)
 	OnStateChanged      func(unitID, eventType string, payload map[string]any)
+	// BeginOpsRun 在 Merge Queue 执行合入操作（提交/Rebase/推送/创建或合入 PR/清理）期间
+	// 归口 x-ops 申请并发槽位与登记活跃任务；若 x-ops 已停用则返回受控错误（#IL2BZ4）。
+	BeginOpsRun         func(ctx context.Context, unitID, storyID, stage, detail string) (func(success bool, tokens int), error)
 	MaxConflictAttempts int
 	Now                 func() time.Time
 }
@@ -779,6 +782,29 @@ func (q *StoryMergeQueue) processStoryLocked(ctx context.Context, unitID, storyI
 		return updated, []string{}, err
 	}
 
+	branch := strings.TrimSpace(entry.Branch)
+	if branch == "" {
+		branch = gitwt.StoryBranch(storyID)
+	}
+
+	// Merge Queue 合入动作归口 x-ops；若内部触发 AI 冲突修复则独立申请 x-fe 槽位，二者互不嵌套无死锁（#IL2BZ4）。
+	finishOps := func(bool, int) {}
+	opsOK := false
+	if q.deps.BeginOpsRun != nil {
+		detail := fmt.Sprintf("合入 %s（%s）", storyID, branch)
+		if strings.TrimSpace(metaCopy.Title) != "" {
+			detail = fmt.Sprintf("合入 %s：%s", storyID, metaCopy.Title)
+		}
+		fn, opsErr := q.deps.BeginOpsRun(ctx, unitID, storyID, "Merge Queue 合入", detail)
+		if opsErr != nil {
+			return fail(opsErr)
+		}
+		if fn != nil {
+			finishOps = fn
+		}
+		defer func() { finishOps(opsOK, 0) }()
+	}
+
 	if q.deps.ResolveRepo == nil {
 		return fail(errors.New("未配置仓库解析器，无法执行合入"))
 	}
@@ -799,10 +825,6 @@ func (q *StoryMergeQueue) processStoryLocked(ctx context.Context, unitID, storyI
 	target.BaseBranch = baseBranch
 	target.RepoConfig.BaseBranch = baseBranch
 
-	branch := strings.TrimSpace(entry.Branch)
-	if branch == "" {
-		branch = gitwt.StoryBranch(storyID)
-	}
 	worktreePath := strings.TrimSpace(entry.WorktreePath)
 	headSHA := metaCopy.HeadSHA
 
@@ -936,6 +958,7 @@ func (q *StoryMergeQueue) processStoryLocked(ctx context.Context, unitID, storyI
 				cur.Conflicts = []string{}
 				cur.Error = ""
 			})
+			opsOK = true
 			return updated, []string{}, nil
 		}
 
@@ -1023,6 +1046,10 @@ func (q *StoryMergeQueue) processStoryLocked(ctx context.Context, unitID, storyI
 		cur.Detail = strings.TrimSpace(mergeRes.Detail)
 		cur.MergeCommitSHA = mergeRes.MergeCommitSHA
 	})
+
+	// 合入主干、清理与账本同步已完成：立即释放 x-ops 槽位再唤醒下游 Story。
+	opsOK = true
+	finishOps(true, 0)
 
 	unblocked := []string{}
 	if q.deps.OnMerged != nil {

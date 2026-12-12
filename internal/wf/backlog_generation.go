@@ -93,6 +93,13 @@ func (a *Activities) backlogSources(ctx context.Context, in BacklogGenerationInp
 }
 
 func (a *Activities) planBacklog(ctx context.Context, in BacklogGenerationInput) (domain.BacklogPlan, error) {
+	finishStage, stageErr := a.beginWorkerStage(ctx, "x-ba", in.Request.UnitID, in.Request.ID, "Backlog 需求生成", "生成 Story 与 Task 拆分")
+	if stageErr != nil {
+		return domain.BacklogPlan{}, stageErr
+	}
+	ok := false
+	defer func() { finishStage(ok, 0) }()
+
 	sources, err := a.backlogSources(ctx, in)
 	if err != nil {
 		return domain.BacklogPlan{}, err
@@ -101,10 +108,21 @@ func (a *Activities) planBacklog(ctx context.Context, in BacklogGenerationInput)
 	if err != nil {
 		return domain.BacklogPlan{}, err
 	}
-	return out, checkBacklogStageSize(out)
+	if err := checkBacklogStageSize(out); err != nil {
+		return domain.BacklogPlan{}, err
+	}
+	ok = true
+	return out, nil
 }
 
 func (a *Activities) checkBacklog(ctx context.Context, in backlogChecksInput) (domain.BacklogChecks, error) {
+	finishStage, stageErr := a.beginWorkerStage(ctx, "x-qa", in.Request.UnitID, in.Request.ID, "Backlog 验收生成", "生成 Test List")
+	if stageErr != nil {
+		return domain.BacklogChecks{}, stageErr
+	}
+	ok := false
+	defer func() { finishStage(ok, 0) }()
+
 	sources, err := a.backlogSources(ctx, in.BacklogGenerationInput)
 	if err != nil {
 		return domain.BacklogChecks{}, err
@@ -113,7 +131,11 @@ func (a *Activities) checkBacklog(ctx context.Context, in backlogChecksInput) (d
 	if err != nil {
 		return domain.BacklogChecks{}, err
 	}
-	return out, checkBacklogStageSize(out)
+	if err := checkBacklogStageSize(out); err != nil {
+		return domain.BacklogChecks{}, err
+	}
+	ok = true
+	return out, nil
 }
 
 func (a *Activities) detectBacklogConflicts(ctx context.Context, in backlogConflictsInput) ([]domain.BacklogConflict, error) {

@@ -847,6 +847,11 @@ func (s *Server) tryAutoTriggerAIRework(ctx context.Context, pbc, itemID string,
 	if !s.isAutoReworkEnabled(pbc, itemID) {
 		return false, false, ""
 	}
+	if _, err := s.ensureWorkerEnabled(ctx, "x-fe", "AI 自动修复"); err != nil {
+		slog.Info("无人干预自动修复跳过：x-fe 已停用", "unit", pbc, "item", itemID, "err", err)
+		return false, false, ""
+	}
+	maxRounds := s.resolveWorkerMaxReworkRounds(ctx)
 
 	rounds, limitReached := countCurrentCycleAutoReworkRounds(itemID, facts, it.Notes)
 	codeVer := headCodeVersionForItem(v, it)
@@ -855,8 +860,8 @@ func (s *Server) tryAutoTriggerAIRework(ctx context.Context, pbc, itemID string,
 	if limitReached {
 		return false, false, ""
 	}
-	if rounds >= maxAutoReworkRounds {
-		// 连续 3 轮自动修复后复审仍未通过：明确熔断并仅追加一次上限说明注记交回人工处理。
+	if rounds >= maxRounds {
+		// 连续达到 x-fe 配置轮次上限后复审仍未通过：明确熔断并仅追加一次上限说明注记交回人工处理。
 		s.reworkMu.Lock()
 		if curStage, running := s.aiReworkStages[key]; running {
 			s.reworkMu.Unlock()
@@ -875,7 +880,7 @@ func (s *Server) tryAutoTriggerAIRework(ctx context.Context, pbc, itemID string,
 				Kind:   "system",
 				Action: "ai_rework_limit",
 				Stage:  "review",
-				Text:   fmt.Sprintf("无人干预自动修复已达 %d 轮上限，请人工介入查看 review.md", maxAutoReworkRounds),
+				Text:   fmt.Sprintf("无人干预自动修复已达 %d 轮上限，请人工介入查看 review.md", maxRounds),
 				By:     "system",
 			})
 			s.publish(pbc, "item.changed", map[string]any{"id": itemID, "autoReworkLimit": true})
@@ -884,7 +889,7 @@ func (s *Server) tryAutoTriggerAIRework(ctx context.Context, pbc, itemID string,
 	}
 
 	nextRound := rounds + 1
-	stage = fmt.Sprintf("【无人干预】第 %d/%d 轮：AI 代码评审需修改，自动启动 AI 研发修复与复审…", nextRound, maxAutoReworkRounds)
+	stage = fmt.Sprintf("【无人干预】第 %d/%d 轮：AI 代码评审需修改，自动启动 AI 研发修复与复审…", nextRound, maxRounds)
 
 	s.reworkMu.Lock()
 	if s.aiReworkStages == nil {
@@ -907,14 +912,14 @@ func (s *Server) tryAutoTriggerAIRework(ctx context.Context, pbc, itemID string,
 	s.reworkMu.Unlock()
 
 	// 若在 DAG 并发批次中，先将 Merge Queue 对应条目置为 reworking，避免并发对账误判受阻。
-	s.updateMergeQueueReworking(pbc, itemID, fmt.Sprintf("AI 自动修复第 %d/%d 轮中", nextRound, maxAutoReworkRounds))
+	s.updateMergeQueueReworking(pbc, itemID, fmt.Sprintf("AI 自动修复第 %d/%d 轮中", nextRound, maxRounds))
 
 	_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
 		ID:     itemID,
 		Kind:   "system",
 		Action: "auto_rework_triggered",
 		Stage:  "implement",
-		Text:   fmt.Sprintf("【无人干预】AI 代码评审需修改，自动启动第 %d/%d 轮 AI 研发修复与复审", nextRound, maxAutoReworkRounds),
+		Text:   fmt.Sprintf("【无人干预】AI 代码评审需修改，自动启动第 %d/%d 轮 AI 研发修复与复审", nextRound, maxRounds),
 		By:     "system",
 	})
 	s.publish(pbc, "item.changed", map[string]any{
@@ -1527,6 +1532,9 @@ func (s *Server) waitForItemDeliveryDone(ctx context.Context, pbc, itemID string
 }
 
 func (s *Server) runAIReviewCtx(ctx context.Context, pbc, itemID string) (verdict, summary string, err error) {
+	if _, err := s.ensureWorkerEnabled(ctx, "x-reviewer", "AI 代码评审"); err != nil {
+		return "", "", err
+	}
 	if s.WorkerModel == nil {
 		return "", "", fmt.Errorf("尚未配置大模型")
 	}
@@ -1546,7 +1554,7 @@ func (s *Server) runAIReviewCtx(ctx context.Context, pbc, itemID string) (verdic
 	if codeVer, _, ok := reviewResolveCodeSnapshot(ledger.view); ok {
 		files = codeVer.Files
 	}
-	res, err := runAIReviewWithTools(ctx, s.WorkerModel, stack, aiReviewInstructionFor(stack), prompt, files, ledger.view.Test, func(step int, tools []string) {
+	res, err := s.runReviewerToolLoop(ctx, pbc, itemID, it.Title, stack, prompt, files, ledger.view.Test, func(step int, tools []string) {
 		s.setReviewStage(pbc, itemID, formatReviewStepStage(step, tools))
 	})
 	if err != nil {
@@ -1599,10 +1607,13 @@ func (s *Server) runAutonomousAIReworkLoopWithOpts(pbc, itemID, actor, userInstr
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 
-	for round := startRound; round <= maxAutoReworkRounds; round++ {
+	// 动态读取 x-fe 平台员工配置的自动修复轮次上限（合法范围 1..5，缺省 3），支持运行期生效（#IL2BZ4）。
+	maxRounds := s.resolveWorkerMaxReworkRounds(ctx)
+
+	for round := startRound; round <= maxRounds; round++ {
 		roundsDone = round
-		s.setReworkStage(pbc, itemID, fmt.Sprintf("%s第 %d/%d 轮：AI 研发正在阅读评审报告并修改代码…", stagePrefix, round, maxAutoReworkRounds))
-		s.updateMergeQueueReworking(pbc, itemID, fmt.Sprintf("AI 自动修复第 %d/%d 轮中", round, maxAutoReworkRounds))
+		s.setReworkStage(pbc, itemID, fmt.Sprintf("%s第 %d/%d 轮：AI 研发正在阅读评审报告并修改代码…", stagePrefix, round, maxRounds))
+		s.updateMergeQueueReworking(pbc, itemID, fmt.Sprintf("AI 自动修复第 %d/%d 轮中", round, maxRounds))
 
 		ledger, err := s.loadItemLedgerCtx(ctx, pbc)
 		if err != nil {
@@ -1644,6 +1655,19 @@ func (s *Server) runAutonomousAIReworkLoopWithOpts(pbc, itemID, actor, userInstr
 			})
 		}
 
+		// 按 x-fe 归口申请并发槽位与活跃任务；编码与补丁降级阶段复用同一份 feRT，
+		// 并在发起下游交付流水线前立即归还 x-fe 槽位，避免与工作流内生成阶段争抢同一信号量导致死锁（#IL2BZ4）。
+		feRT, finishFE, feErr := s.prepareWorkerRun(ctx, "x-fe", pbc, itemID, "AI 自动修复",
+			fmt.Sprintf("%s第 %d/%d 轮：%s", stagePrefix, round, maxRounds, it.Title))
+		if feErr != nil {
+			finalErr = feErr
+			_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
+				ID: itemID, Kind: "system", Action: "ai_rework_error", Stage: "implement",
+				Text: fmt.Sprintf("第 %d 轮 AI 自动修复无法执行：%v", round, feErr), By: "system",
+			})
+			return
+		}
+
 		// 1) 首选 Tool Calling 局部精准编辑闭环自愈 Agent；若网关不支持工具、未产生改动或未通过服务端复核，
 		// 平滑回落至带防缩水护栏与防毒化回滚的 4-trial 局部补丁降级路径（#IL281G）。
 		var (
@@ -1655,7 +1679,7 @@ func (s *Server) runAutonomousAIReworkLoopWithOpts(pbc, itemID, actor, userInstr
 			patchTokens   int
 		)
 
-		agentRes := s.reworkRunAgentRound(ctx, ledger, unit, it, stack, round, baseFiles, execPlan, userInstructions)
+		agentRes := s.reworkRunAgentRoundWithRuntime(ctx, ledger, unit, it, stack, round, maxRounds, baseFiles, execPlan, userInstructions, feRT)
 		patchModel = agentRes.Model
 		patchTokens = agentRes.Tokens
 		if agentRes.AcceptedFiles != nil {
@@ -1670,10 +1694,10 @@ func (s *Server) runAutonomousAIReworkLoopWithOpts(pbc, itemID, actor, userInstr
 				if !agentRes.UsedTools && agentRes.LoopErr == nil && strings.TrimSpace(agentRes.RawText) != "" {
 					initialRawText = agentRes.RawText
 				}
-				fbRes := s.reworkRunFallbackPatchLoop(
-					ctx, ledger, unit, it, stack, round,
+				fbRes := s.reworkRunFallbackPatchLoopWithRuntime(
+					ctx, ledger, unit, it, stack, round, maxRounds,
 					baseFiles, execPlan, userInstructions,
-					initialRawText, patchModel, patchTokens, lastTestErr,
+					initialRawText, patchModel, patchTokens, lastTestErr, feRT,
 				)
 				patchModel = fbRes.Model
 				patchTokens = fbRes.Tokens
@@ -1702,6 +1726,7 @@ func (s *Server) runAutonomousAIReworkLoopWithOpts(pbc, itemID, actor, userInstr
 		}
 
 		if acceptedFiles == nil {
+			finishFE(false, patchTokens)
 			finalErr = fmt.Errorf("AI 研发自动整改未通过编译测试：%s", truncateRunes(lastTestErr, 300))
 			_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
 				ID: itemID, Kind: "system", Action: "ai_rework_error", Stage: "implement",
@@ -1715,6 +1740,7 @@ func (s *Server) runAutonomousAIReworkLoopWithOpts(pbc, itemID, actor, userInstr
 		// 2) 将 AI 整改后的真实源码落账为新草稿（SourceAIRework 不会被流水线脚手架覆盖）
 		nextV, err := domain.NextVersion(domain.Latest(ledger.view.Versions, domain.Code))
 		if err != nil {
+			finishFE(false, patchTokens)
 			finalErr = err
 			return
 		}
@@ -1731,9 +1757,12 @@ func (s *Server) runAutonomousAIReworkLoopWithOpts(pbc, itemID, actor, userInstr
 			Files:  acceptedFiles,
 		}
 		if _, err := s.Log.Append(ctx, pbc, store.FactArtifactDrafted, "ai:"+patchModel, codeVer); err != nil {
+			finishFE(false, patchTokens)
 			finalErr = err
 			return
 		}
+		// 编码与草稿落账完成，立即释放 x-fe 槽位并上报真实 token 消耗，再触发下游交付流水线。
+		finishFE(true, patchTokens)
 		testNote := ""
 		if preTestOut.Total > 0 {
 			testNote = fmt.Sprintf("，沙箱预检测试 %d/%d 通过", preTestOut.Pass, preTestOut.Total)
@@ -1747,7 +1776,7 @@ func (s *Server) runAutonomousAIReworkLoopWithOpts(pbc, itemID, actor, userInstr
 		s.publish(pbc, "artifact.drafted", map[string]any{"t": domain.Code, "v": nextV})
 
 		// 3) 自动重新发起真实交付流水线（提交 → 测试 → AI 代码评审 → 构建产物 + digest → GitLab 同步）
-		s.setReworkStage(pbc, itemID, fmt.Sprintf("%s第 %d/%d 轮：已落码 CODE %s，交付流水线测试与 AI 评审中…", stagePrefix, round, maxAutoReworkRounds, nextV))
+		s.setReworkStage(pbc, itemID, fmt.Sprintf("%s第 %d/%d 轮：已落码 CODE %s，交付流水线测试与 AI 评审中…", stagePrefix, round, maxRounds, nextV))
 		inst, err := s.startOrdinaryItemDelivery(ctx, pbc, itemID, actor)
 		if err != nil {
 			finalErr = err
@@ -1795,7 +1824,7 @@ func (s *Server) runAutonomousAIReworkLoopWithOpts(pbc, itemID, actor, userInstr
 
 		// 5) 复用交付流水线刚产出的最新 AI 评审结论；若本轮流水线未执行评审（或被跳过），再补调 runAIReviewCtx
 		if !hasFreshReview {
-			s.setReworkStage(pbc, itemID, fmt.Sprintf("%s第 %d/%d 轮交付完成，正在自动执行 AI 代码复审…", stagePrefix, round, maxAutoReworkRounds))
+			s.setReworkStage(pbc, itemID, fmt.Sprintf("%s第 %d/%d 轮交付完成，正在自动执行 AI 代码复审…", stagePrefix, round, maxRounds))
 			verdict, summary, err = s.runAIReviewCtx(ctx, pbc, itemID)
 			if err != nil {
 				finalErr = err
@@ -1839,7 +1868,7 @@ func (s *Server) runAutonomousAIReworkLoopWithOpts(pbc, itemID, actor, userInstr
 		// 仅 verdict == "changes_requested"（有明确阻塞缺陷）且未达上限时，才自动进入下一轮整改。
 		// 记录本轮已产出代码版本 nextV，防止退出后同代码版本被事件重复拉起。
 		s.recordAutoReworkCodeVersion(pbc, itemID, nextV)
-		if round < maxAutoReworkRounds {
+		if round < maxRounds {
 			// 若用户在无人干预执行中途手动关闭了 autoRework，停止自动进入下一轮并交回人工。
 			if unattended && !s.isAutoReworkEnabled(pbc, itemID) {
 				_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
@@ -1849,10 +1878,10 @@ func (s *Server) runAutonomousAIReworkLoopWithOpts(pbc, itemID, actor, userInstr
 				})
 				return
 			}
-			s.updateMergeQueueReworking(pbc, itemID, fmt.Sprintf("AI 自动修复第 %d/%d 轮中", round+1, maxAutoReworkRounds))
+			s.updateMergeQueueReworking(pbc, itemID, fmt.Sprintf("AI 自动修复第 %d/%d 轮中", round+1, maxRounds))
 			_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
 				ID: itemID, Kind: "system", Action: "review_rework", Stage: "implement",
-				Text: fmt.Sprintf("第 %d 轮 AI 复审仍提示需修改（%s），系统自动进入第 %d/%d 轮 AI 研发整改…", round, summary, round+1, maxAutoReworkRounds),
+				Text: fmt.Sprintf("第 %d 轮 AI 复审仍提示需修改（%s），系统自动进入第 %d/%d 轮 AI 研发整改…", round, summary, round+1, maxRounds),
 				By:   "system",
 			})
 			// 若交付流水线尚未将工作项标为 blocked（如非内置评审的补审路径），补落 item.blocked 以便下一轮启动新交付并记录审计轨迹
@@ -1866,12 +1895,12 @@ func (s *Server) runAutonomousAIReworkLoopWithOpts(pbc, itemID, actor, userInstr
 			continue
 		}
 
-		limitText := fmt.Sprintf("已完成 %d 轮 AI 自动整改与复审，最新评审仍有待完善项（%s），已停在 STEP 4 拦截验收；可补充要求后继续触发 AI 整改。", maxAutoReworkRounds, summary)
+		limitText := fmt.Sprintf("已完成 %d 轮 AI 自动整改与复审，最新评审仍有待完善项（%s），已停在 STEP 4 拦截验收；可补充要求后继续触发 AI 整改。", maxRounds, summary)
 		if unattended {
 			if strings.TrimSpace(summary) != "" {
-				limitText = fmt.Sprintf("无人干预自动修复已达 %d 轮上限，请人工介入查看 review.md（最新评审摘要：%s）", maxAutoReworkRounds, summary)
+				limitText = fmt.Sprintf("无人干预自动修复已达 %d 轮上限，请人工介入查看 review.md（最新评审摘要：%s）", maxRounds, summary)
 			} else {
-				limitText = fmt.Sprintf("无人干预自动修复已达 %d 轮上限，请人工介入查看 review.md", maxAutoReworkRounds)
+				limitText = fmt.Sprintf("无人干预自动修复已达 %d 轮上限，请人工介入查看 review.md", maxRounds)
 			}
 		}
 		_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
