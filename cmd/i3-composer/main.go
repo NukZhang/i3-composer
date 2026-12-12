@@ -274,6 +274,9 @@ func run() error {
 		Pub:           publisher{dc: dc, pubsub: pubsub},
 		Exec:          exec,
 		DefaultGitLab: srv.DefaultGitLab(),
+		ShouldSkipDirectMainSync: func(unitID, storyID string) bool {
+			return srv.StoryHasActiveWorktreeBatch(unitID, storyID) || srv.UnitHasActiveWorktreeBatch(unitID)
+		},
 		ReadPrototype: srv.ReadPrototypeBytes,
 		SpecKit:       srv.SpecKitRunner(),
 		LogFor:        logFor,

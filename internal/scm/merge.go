@@ -32,6 +32,16 @@ var (
 	ErrMergeConflict = errors.New("merge conflict")
 	// ErrReviewNotMergeable 表示评审已处于关闭等终态且未合并，无法通过单纯 rebase 恢复。
 	ErrReviewNotMergeable = errors.New("review not mergeable")
+
+	// gitlabMergeRetryBackoffs 定义 GitLab MR 异步计算合并状态（checking/unchecked/preparing 等）
+	// 导致 PUT /merge 返回 405/406/422 时的退避重试间隔；包级可变，方便单测缩短间隔秒跑。
+	gitlabMergeRetryBackoffs = []time.Duration{
+		1 * time.Second,
+		1500 * time.Millisecond,
+		2 * time.Second,
+		2500 * time.Millisecond,
+		3 * time.Second,
+	}
 )
 
 // MergeReviewRequest 是一次 PR/MR 自动合并请求。
@@ -109,30 +119,36 @@ func mergeGitLabReview(ctx context.Context, client *http.Client, req MergeReview
 		body["should_remove_source_branch"] = true
 	}
 
-	raw, _, err := req.Ref.doRaw(ctx, client, http.MethodPut, u, body)
-	if err == nil {
-		var out struct {
-			State           string `json:"state"`
-			MergeCommitSHA  string `json:"merge_commit_sha"`
-			SquashCommitSHA string `json:"squash_commit_sha"`
-			Message         string `json:"message"`
+	mrURL := base + "/projects/" + url.PathEscape(repo) + "/merge_requests/" + url.PathEscape(number)
+	maxAttempts := len(gitlabMergeRetryBackoffs) + 1
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		raw, _, err := req.Ref.doRaw(ctx, client, http.MethodPut, u, body)
+		if err == nil {
+			var out struct {
+				State           string `json:"state"`
+				MergeCommitSHA  string `json:"merge_commit_sha"`
+				SquashCommitSHA string `json:"squash_commit_sha"`
+				Message         string `json:"message"`
+			}
+			if len(bytes.TrimSpace(raw)) > 0 {
+				_ = jsonUnmarshal(raw, &out)
+			}
+			if strings.EqualFold(out.State, "closed") {
+				return MergeResult{}, fmt.Errorf("%w: GitLab MR !%s 已关闭未合并", ErrReviewNotMergeable, number)
+			}
+			mergeSHA := firstNonEmpty(out.MergeCommitSHA, out.SquashCommitSHA)
+			return MergeResult{
+				Merged:         true,
+				MergeCommitSHA: mergeSHA,
+				Detail:         firstNonEmpty(strings.TrimSpace(out.Message), strings.TrimSpace(out.State)),
+			}, nil
 		}
-		if len(bytes.TrimSpace(raw)) > 0 {
-			_ = jsonUnmarshal(raw, &out)
-		}
-		if strings.EqualFold(out.State, "closed") {
-			return MergeResult{}, fmt.Errorf("%w: GitLab MR !%s 已关闭未合并", ErrReviewNotMergeable, number)
-		}
-		mergeSHA := firstNonEmpty(out.MergeCommitSHA, out.SquashCommitSHA)
-		return MergeResult{
-			Merged:         true,
-			MergeCommitSHA: mergeSHA,
-			Detail:         firstNonEmpty(strings.TrimSpace(out.Message), strings.TrimSpace(out.State)),
-		}, nil
-	}
 
-	var statusErr *httpStatusError
-	if errors.As(err, &statusErr) && isConflictStatus(statusErr.status, true) {
+		var statusErr *httpStatusError
+		if !errors.As(err, &statusErr) || !isConflictStatus(statusErr.status, true) {
+			return MergeResult{}, fmt.Errorf("合并 GitLab MR !%s：%w", number, err)
+		}
+
 		detail := extractHTTPStatusDetail(statusErr.message)
 		if isAlreadyMergedDetail(detail) {
 			return MergeResult{
@@ -141,24 +157,180 @@ func mergeGitLabReview(ctx context.Context, client *http.Client, req MergeReview
 				Detail:        detail,
 			}, nil
 		}
-		// 远端返回 405/406/409/422 时可能是「已合并」也可能是「已关闭」或「存在冲突」；
-		// 回读评审详情确认真实状态，回读失败时保守归类为 ErrMergeConflict 以便上层决策。
-		if rv, getErr := GetReview(ctx, client, req.Ref); getErr == nil {
-			if rv.Merged {
+
+		// GitLab 返回 405/406/409/422 绝不盲目判为冲突：必须回读 MR 详情，
+		// 精准区分已合并、已关闭、异步 checking 中（退避重试）、0-diff commits_status（关闭空 MR 并幂等收敛）与真实冲突（#IL2BP8）。
+		var mr gitlabMRStatus
+		if getErr := req.Ref.do(ctx, client, http.MethodGet, mrURL, nil, &mr); getErr == nil {
+			state := strings.ToLower(strings.TrimSpace(mr.State))
+			if state == "merged" {
 				return MergeResult{
 					Merged:         true,
 					AlreadyMerged:  true,
-					MergeCommitSHA: rv.MergeCommitSHA,
+					MergeCommitSHA: firstNonEmpty(mr.MergeCommitSHA, mr.SquashCommitSHA),
 					Detail:         firstNonEmpty(detail, "merge request already merged"),
 				}, nil
 			}
-			if rv.State == "closed" {
+			if state == "closed" {
 				return MergeResult{}, fmt.Errorf("%w: GitLab MR !%s 已关闭未合并：%w", ErrReviewNotMergeable, number, err)
 			}
+
+			detailed := strings.ToLower(strings.TrimSpace(mr.DetailedMergeStatus))
+			mergeSt := strings.ToLower(strings.TrimSpace(mr.MergeStatus))
+			baseSHA := strings.TrimSpace(mr.DiffRefs.BaseSHA)
+			headSHA := strings.TrimSpace(mr.DiffRefs.HeadSHA)
+
+			// 0 commits 差异（commits_status 或 base_sha == head_sha）：分支变更已全部在目标分支中，关闭空 MR 并幂等收敛。
+			if detailed == "commits_status" || (baseSHA != "" && headSHA != "" && strings.EqualFold(baseSHA, headSHA)) {
+				_ = CloseReview(ctx, client, req.Ref)
+				return MergeResult{
+					Merged:         true,
+					AlreadyMerged:  true,
+					MergeCommitSHA: firstNonEmpty(headSHA, mr.SHA, baseSHA),
+					Detail:         "分支变更已全部包含在目标分支中（0 diff），已自动收敛",
+				}, nil
+			}
+
+			// GitLab 异步计算可合并状态（checking/unchecked/preparing/approvals_syncing 等），或刚算完转为 mergeable：退避重试。
+			if statusErr.status != http.StatusConflict && isGitLabMergeCheckingOrReady(detailed, mergeSt, mr.HasConflicts) {
+				if attempt < len(gitlabMergeRetryBackoffs) {
+					if sleepErr := sleepWithContext(ctx, gitlabMergeRetryBackoffs[attempt]); sleepErr != nil {
+						return MergeResult{}, fmt.Errorf("等待 GitLab MR !%s 合并状态检查被中断：%w", number, sleepErr)
+					}
+					continue
+				}
+				return MergeResult{}, fmt.Errorf("合并 GitLab MR !%s 失败（GitLab 合并检查超时，detailed_merge_status=%s, merge_status=%s）：%w",
+					number, firstNonEmpty(detailed, "-"), firstNonEmpty(mergeSt, "-"), err)
+			}
+
+			// 仅当明确存在冲突、409 SHA 失配、或老版本/精简接口未返回任何细分状态时归类为 ErrMergeConflict。
+			if mr.HasConflicts || detailed == "conflict" || (mergeSt == "cannot_be_merged" && detailed != "commits_status") ||
+				statusErr.status == http.StatusConflict || (detailed == "" && mergeSt == "") {
+				return MergeResult{}, fmt.Errorf("%w: GitLab MR !%s：%w", ErrMergeConflict, number, err)
+			}
+
+			return MergeResult{}, fmt.Errorf("合并 GitLab MR !%s 被拒绝（detailed_merge_status=%s, merge_status=%s）：%w",
+				number, firstNonEmpty(detailed, "-"), firstNonEmpty(mergeSt, "-"), err)
 		}
+
+		// 回读 MR 详情失败时保守归类为 ErrMergeConflict，供上层 Merge Queue 尝试 rebase 恢复。
 		return MergeResult{}, fmt.Errorf("%w: GitLab MR !%s：%w", ErrMergeConflict, number, err)
 	}
-	return MergeResult{}, fmt.Errorf("合并 GitLab MR !%s：%w", number, err)
+	return MergeResult{}, fmt.Errorf("合并 GitLab MR !%s 超出最大重试次数", number)
+}
+
+type gitlabMRStatus struct {
+	State               string `json:"state"`
+	MergeStatus         string `json:"merge_status"`
+	DetailedMergeStatus string `json:"detailed_merge_status"`
+	HasConflicts        bool   `json:"has_conflicts"`
+	SHA                 string `json:"sha"`
+	MergeCommitSHA      string `json:"merge_commit_sha"`
+	SquashCommitSHA     string `json:"squash_commit_sha"`
+	DiffRefs            struct {
+		BaseSHA string `json:"base_sha"`
+		HeadSHA string `json:"head_sha"`
+	} `json:"diff_refs"`
+}
+
+func isGitLabMergeCheckingOrReady(detailed, mergeStatus string, hasConflicts bool) bool {
+	if hasConflicts || detailed == "commits_status" {
+		return false
+	}
+	switch detailed {
+	case "checking", "unchecked", "preparing", "approvals_syncing", "mergeable":
+		return true
+	}
+	switch mergeStatus {
+	case "checking", "unchecked", "cannot_be_merged_recheck", "can_be_merged":
+		return true
+	}
+	return false
+}
+
+func sleepWithContext(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+// CloseReview 幂等关闭一个已存在的 PR/MR（主要用于清理 0-diff 空 PR/MR），支持 GitLab / GitHub / Gitee 三平台。
+func CloseReview(ctx context.Context, client *http.Client, ref ReviewRef) error {
+	ref.Provider = strings.ToLower(strings.TrimSpace(ref.Provider))
+	ref.Repo = strings.TrimSpace(ref.Repo)
+	ref.Number = strings.TrimSpace(ref.Number)
+
+	if ref.Repo == "" {
+		return errors.New("关闭评审需要指定仓库")
+	}
+	if !isPositiveIntString(ref.Number) {
+		return fmt.Errorf("无效的评审编号 %q", ref.Number)
+	}
+
+	switch ref.Provider {
+	case "gitlab":
+		base, err := ref.apiBase()
+		if err != nil {
+			return err
+		}
+		repo := strings.Trim(ref.Repo, "/")
+		u := base + "/projects/" + url.PathEscape(repo) + "/merge_requests/" + url.PathEscape(ref.Number)
+		if _, _, err := ref.doRaw(ctx, client, http.MethodPut, u, map[string]any{"state_event": "close"}); err != nil {
+			if isNotFound(err) {
+				return nil
+			}
+			return fmt.Errorf("关闭 GitLab MR !%s：%w", ref.Number, err)
+		}
+		return nil
+
+	case "github":
+		base, err := ref.apiBase()
+		if err != nil {
+			return err
+		}
+		repo := strings.Trim(ref.Repo, "/")
+		u := base + "/repos/" + repo + "/pulls/" + url.PathEscape(ref.Number)
+		if _, _, err := ref.doRaw(ctx, client, http.MethodPatch, u, map[string]any{"state": "closed"}); err != nil {
+			if isNotFound(err) {
+				return nil
+			}
+			return fmt.Errorf("关闭 GitHub PR #%s：%w", ref.Number, err)
+		}
+		return nil
+
+	case gitcred.GiteeProvider:
+		repoURL, err := ref.repositoryURL()
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(ref.Token) == "" {
+			return errors.New("Gitee 凭据为空")
+		}
+		u := repoURL + "/pulls/" + ref.Number
+		status, raw, err := giteeDo(ctx, client, ref.Ref, http.MethodPatch, u, map[string]any{"state": "closed"})
+		if err != nil {
+			return fmt.Errorf("关闭 Gitee PR #%s：%w", ref.Number, err)
+		}
+		if (status >= 200 && status < 300) || status == http.StatusNotFound {
+			return nil
+		}
+		detail := extractJSONMessage(raw, ref.Token)
+		return &httpStatusError{
+			status:  status,
+			message: formatGiteeStatusError("关闭 Gitee PR", ref.Number, status, detail),
+		}
+
+	default:
+		return fmt.Errorf("不支持的提供方 %q", ref.Provider)
+	}
 }
 
 func mergeGitHubReview(ctx context.Context, client *http.Client, req MergeReviewRequest) (MergeResult, error) {

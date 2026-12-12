@@ -525,6 +525,14 @@ func (s *Server) triggerDefaultGitLabSpecSync(pbc, itemID, actor, action string)
 		return
 	}
 	hook := onDefaultGitLabSpecSyncDone
+	if s.storyHasActiveWorktreeBatch(pbc, itemID) || s.unitHasActiveWorktreeBatch(pbc) {
+		slog.Info("该 Story 正在 DAG Worktree 批次中，将经由 PR/Merge Queue 合入 main，跳过直推 main",
+			"unit", pbc, "story", itemID, "action", action)
+		if hook != nil {
+			hook(pbc, itemID, action, false, nil)
+		}
+		return
+	}
 	msg := fmt.Sprintf("同步工作项 %s Spec 过程文档（%s）", itemID, action)
 	go func() {
 		var (
@@ -556,6 +564,11 @@ func (s *Server) triggerDefaultGitLabSpecSync(pbc, itemID, actor, action string)
 		}
 		if projectRepo != nil {
 			// 项目已绑定外部仓库时，不自动向默认托管 GitLab 或外部仓库推送，由显式交付同步流程负责。
+			return
+		}
+		if s.storyHasActiveWorktreeBatch(pbc, itemID) || s.unitHasActiveWorktreeBatch(pbc) {
+			slog.Info("该 Story 正在 DAG Worktree 批次中，将经由 PR/Merge Queue 合入 main，跳过直推 main",
+				"unit", pbc, "story", itemID, "action", action)
 			return
 		}
 		if _, err := s.syncUnitRepoInternal(ctx, pbc, actor, msg); err != nil {

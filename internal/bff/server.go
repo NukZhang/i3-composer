@@ -1016,6 +1016,10 @@ func (s *Server) runItemWithHook(w http.ResponseWriter, r *http.Request, c reqCt
 		// 普通 Story 交付开启前置 Spec Kit 阶段，严格按 STEP 1~3 落盘真实产出并同步 GitLab（#IL2326）。
 		in.RunSpecStages = true
 	}
+	if isDAGWorktreeRun(r.Context()) || s.storyHasActiveWorktreeBatch(c.PBC, it.ID) || s.unitHasActiveWorktreeBatch(c.PBC) {
+		// DAG Worktree 批次中的 Story 将经由特性分支 + PR + Merge Queue 合入 main，禁止验证收口阶段直推 main（#IL2BP8）。
+		in.SkipDirectMainSync = true
+	}
 	if it.Repair != nil || it.Version != "" || it.Blocked != "" || it.Failed != "" {
 		// 修复或整改重跑必须使用本轮独立的 claim.OpID 作为步骤幂等前缀，
 		// 避免命中首轮交付的 <inst>/0..5 幂等键导致重跑跳过真实生成/测试/构建（#IL1Y69）。

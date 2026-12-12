@@ -335,3 +335,71 @@ func TestVerifiedAutoSyncsUnitToDefaultGitLab(t *testing.T) {
 		t.Fatalf("unexpected commit actions: %+v", committed)
 	}
 }
+
+func TestVerifiedSkipsDefaultGitLabDirectPushDuringActiveDAGWorktreeBatch(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		skipInputFlag      bool
+		shouldSkipCallback bool
+	}{
+		{name: "via Input.SkipDirectMainSync", skipInputFlag: true},
+		{name: "via Deps.ShouldSkipDirectMainSync callback", shouldSkipCallback: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ds := httptest.NewServer(newFakeState())
+			defer ds.Close()
+			ctx := t.Context()
+			log := store.New(dapr.New(ds.URL), "fake")
+
+			var commitCalls atomic.Int32
+			gl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost && strings.Contains(r.URL.EscapedPath(), "/repository/commits") {
+					commitCalls.Add(1)
+				}
+				w.WriteHeader(http.StatusInternalServerError)
+			}))
+			defer gl.Close()
+
+			_ = log.Ensure(ctx, "units")
+			_, _ = log.Append(ctx, "projects", store.FactProjectCreated, "PA", map[string]any{"id": "p1", "name": "本地项目"})
+			_, _ = log.Append(ctx, "units", store.FactUnitCreated, "PA", map[string]any{"id": "svc", "name": "核心服务", "kind": "pbc", "proj": "p1"})
+			_, _ = log.Append(ctx, "svc", store.FactArtifactDrafted, "x", domain.Version{
+				T: domain.Code, V: "1.0.1", Files: map[string]string{"main.go": "package main"},
+			})
+			_, _ = log.Append(ctx, "svc", store.FactCommitCreated, "x", store.CommitCreated{Commit: domain.Commit{
+				No: "1.0.1", Tree: domain.Tree{domain.Code: "1.0.1"}, Digest: "sha256:x", Msg: "完成构建",
+			}})
+			_, _ = log.Append(ctx, "svc", store.FactTestRun, "x", map[string]any{"id": "US-15", "commit": "1.0.1", "pass": 1, "total": 1})
+
+			deps := wf.Deps{
+				Log:        log,
+				Exec:       stubExec{},
+				RepoClient: gl.Client(),
+				DefaultGitLab: &scm.DefaultGitLab{
+					BaseURL: gl.URL, Group: "i3-products", Token: "gl-default", Branch: "main", Visibility: "private",
+				},
+			}
+			if tc.shouldSkipCallback {
+				deps.ShouldSkipDirectMainSync = func(unitID, storyID string) bool {
+					return unitID == "svc" && storyID == "US-15"
+				}
+			}
+			acts := &wf.Activities{D: deps}
+			in := wf.Input{
+				ItemID:             "US-15",
+				PBC:                "svc",
+				Title:              "核心服务",
+				Type:               "feature",
+				Mode:               "fast",
+				SkipDirectMainSync: tc.skipInputFlag,
+				Unit:               &wf.UnitInfo{ID: "svc", Name: "核心服务", Kind: "pbc", Proj: "p1"},
+			}
+			if out, err := acts.Verified(ctx, wf.StepInput{Input: in, Step: 5, OpID: "dag/5"}); err != nil || !out.OK {
+				t.Fatalf("DAG 批次中的 Verified 应顺利收口，实际 out=%+v err=%v", out, err)
+			}
+			if commitCalls.Load() != 0 {
+				t.Fatalf("DAG Worktree 批次中的 Story 不得直推默认 GitLab main，实际 commits=%d", commitCalls.Load())
+			}
+		})
+	}
+}

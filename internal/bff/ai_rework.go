@@ -1462,7 +1462,8 @@ func (s *Server) startOrdinaryItemDelivery(ctx context.Context, pbc, itemID, act
 	in := wf.Input{
 		ItemID: it.ID, PBC: it.PBC, Title: it.Title, Type: it.Type, Env: it.Env, Mode: it.Mode,
 		Ledger: s.Log.Prefix(), Unit: &wf.UnitInfo{ID: it.PBC, Name: it.PBC, Kind: string(domain.KindPBC)},
-		RunSpecStages: it.Repair == nil,
+		RunSpecStages:      it.Repair == nil,
+		SkipDirectMainSync: s.storyHasActiveWorktreeBatch(pbc, itemID) || s.unitHasActiveWorktreeBatch(pbc),
 	}
 	for _, u := range units.Units {
 		if u.ID == in.PBC {

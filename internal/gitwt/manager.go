@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -52,6 +53,7 @@ type RebaseResult struct {
 	HasConflicts bool
 	BaseSHA      string
 	HeadSHA      string
+	AheadCount   int // Rebase 完成后当前 HEAD 领先 origin/<base> 的提交数（0 表示与基线完全一致）
 	Conflicts    []ConflictFile
 }
 
@@ -438,6 +440,7 @@ func (m *Manager) RebaseOntoBase(ctx context.Context, cfg RepoConfig, worktreePa
 	}
 
 	// Rebase 在独立 worktree 内执行，无需占用 bare 仓锁。
+	baseRef := "refs/remotes/origin/" + baseBranch
 	_, rebaseErr := m.runGit(ctx, gitExecOptions{
 		dir:         evalRoot,
 		remote:      remote,
@@ -445,13 +448,15 @@ func (m *Manager) RebaseOntoBase(ctx context.Context, cfg RepoConfig, worktreePa
 		authorName:  cfg.AuthorName,
 		authorEmail: cfg.AuthorEmail,
 		extraEnv:    []string{"GIT_EDITOR=true"},
-	}, "-c", "core.editor=true", "rebase", "refs/remotes/origin/"+baseBranch)
+	}, "-c", "core.editor=true", "rebase", baseRef)
 	if rebaseErr == nil {
+		headSHA := m.currentHeadSHA(ctx, evalRoot, remote)
 		return RebaseResult{
 			Rebased:      true,
 			HasConflicts: false,
 			BaseSHA:      baseSHA,
-			HeadSHA:      m.currentHeadSHA(ctx, evalRoot, remote),
+			HeadSHA:      headSHA,
+			AheadCount:   m.countAheadCommits(ctx, evalRoot, remote, baseRef, baseSHA, headSHA),
 		}, nil
 	}
 
@@ -482,8 +487,10 @@ func (m *Manager) ContinueRebase(ctx context.Context, cfg RepoConfig, worktreePa
 	}
 
 	baseSHA := ""
+	baseRef := ""
 	if baseBranch, bErr := resolveBaseBranch(cfg); bErr == nil {
-		if out, rErr := m.runGit(ctx, gitExecOptions{dir: evalRoot, remote: remote}, "rev-parse", "--verify", "refs/remotes/origin/"+baseBranch+"^{commit}"); rErr == nil {
+		baseRef = "refs/remotes/origin/" + baseBranch
+		if out, rErr := m.runGit(ctx, gitExecOptions{dir: evalRoot, remote: remote}, "rev-parse", "--verify", baseRef+"^{commit}"); rErr == nil {
 			baseSHA = strings.TrimSpace(out)
 		}
 	}
@@ -497,11 +504,13 @@ func (m *Manager) ContinueRebase(ctx context.Context, cfg RepoConfig, worktreePa
 		extraEnv:    []string{"GIT_EDITOR=true"},
 	}, "-c", "core.editor=true", "rebase", "--continue")
 	if contErr == nil {
+		headSHA := m.currentHeadSHA(ctx, evalRoot, remote)
 		return RebaseResult{
 			Rebased:      true,
 			HasConflicts: false,
 			BaseSHA:      baseSHA,
-			HeadSHA:      m.currentHeadSHA(ctx, evalRoot, remote),
+			HeadSHA:      headSHA,
+			AheadCount:   m.countAheadCommits(ctx, evalRoot, remote, baseRef, baseSHA, headSHA),
 		}, nil
 	}
 
@@ -761,6 +770,30 @@ func (m *Manager) currentHeadSHA(ctx context.Context, evalRoot string, remote re
 		return ""
 	}
 	return strings.TrimSpace(out)
+}
+
+// countAheadCommits 计算当前 worktree HEAD 领先基线分支的提交数量（git rev-list --count <base>..HEAD）。
+// 返回 0 表示特性分支与基线分支完全一致（无待合入差异）。
+func (m *Manager) countAheadCommits(ctx context.Context, evalRoot string, remote resolvedRemote, baseRef, baseSHA, headSHA string) int {
+	ref := strings.TrimSpace(baseRef)
+	if ref == "" {
+		ref = strings.TrimSpace(baseSHA)
+	}
+	if ref != "" {
+		out, err := m.runGit(ctx, gitExecOptions{dir: evalRoot, remote: remote}, "rev-list", "--count", ref+"..HEAD")
+		if err == nil {
+			if n, convErr := strconv.Atoi(strings.TrimSpace(out)); convErr == nil && n >= 0 {
+				return n
+			}
+		}
+	}
+	if strings.TrimSpace(baseSHA) != "" && strings.TrimSpace(headSHA) != "" {
+		if strings.EqualFold(strings.TrimSpace(baseSHA), strings.TrimSpace(headSHA)) {
+			return 0
+		}
+		return 1
+	}
+	return 0
 }
 
 // resolveWorktreeRemote 当调用方未显式传 cfg.RemoteURL 但传了 Token 时，

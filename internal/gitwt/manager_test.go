@@ -953,3 +953,65 @@ exit 0
 		t.Fatalf("retry backoff did not respect ctx.Done(), took %v", elapsed)
 	}
 }
+
+func TestRebaseOntoBaseReportsAheadCountZeroAndNonZero(t *testing.T) {
+	ctx := context.Background()
+	remoteBare := initRemoteBareRepo(t, map[string]string{
+		"main.go": "package main\n\nconst V = 1\n",
+	})
+	mgr := NewManager(t.TempDir())
+	cfg := RepoConfig{
+		UnitID:      "ahead-unit",
+		RemoteURL:   remoteBare,
+		BaseBranch:  "main",
+		AuthorName:  "i3 Composer",
+		AuthorEmail: "i3-composer@localhost",
+	}
+
+	// 1. 两个并行 worktree 写入完全一致的改动：US-1 先合入 main 后，US-2 rebase 后 AheadCount 必须为 0 且 HeadSHA == BaseSHA。
+	wt1, err := mgr.PrepareStoryWorktree(ctx, cfg, "US-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt2, err := mgr.PrepareStoryWorktree(ctx, cfg, "US-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.SyncFilesToWorktree(wt1.WorktreePath, map[string]string{
+		"main.go":  "package main\n\nconst V = 2\n",
+		"extra.go": "package main\n",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.CommitStoryWorktree(ctx, cfg, wt1.WorktreePath, "US-1 change"); err != nil {
+		t.Fatal(err)
+	}
+	res1, err := mgr.RebaseOntoBase(ctx, cfg, wt1.WorktreePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res1.Rebased || res1.HasConflicts || res1.AheadCount != 1 || res1.HeadSHA == res1.BaseSHA {
+		t.Fatalf("US-1 应有 1 个待合入提交，实际 %+v", res1)
+	}
+	if err := mgr.PushStoryBranch(ctx, cfg, wt1.WorktreePath, wt1.Branch, false); err != nil {
+		t.Fatal(err)
+	}
+	mainSHA := mergeBranchIntoRemoteMain(t, remoteBare, wt1.Branch)
+
+	if err := mgr.SyncFilesToWorktree(wt2.WorktreePath, map[string]string{
+		"main.go":  "package main\n\nconst V = 2\n",
+		"extra.go": "package main\n",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.CommitStoryWorktree(ctx, cfg, wt2.WorktreePath, "US-2 identical change"); err != nil {
+		t.Fatal(err)
+	}
+	res2, err := mgr.RebaseOntoBase(ctx, cfg, wt2.WorktreePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res2.Rebased || res2.HasConflicts || res2.AheadCount != 0 || res2.HeadSHA != mainSHA || res2.BaseSHA != mainSHA {
+		t.Fatalf("US-2 与 main 变更完全一致，Rebase 后 AheadCount 应为 0 且 HeadSHA==BaseSHA=%s，实际 %+v", mainSHA, res2)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -23,6 +24,7 @@ import (
 type fakeDapr struct {
 	mu                 sync.Mutex
 	calls              []string
+	wfInputs           []json.RawMessage
 	data               map[string][]byte
 	etags              map[string]int
 	conflict           bool
@@ -117,6 +119,11 @@ func (f *fakeDapr) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	default:
 		f.calls = append(f.calls, r.Method+" "+r.URL.Path)
+		if r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/workflows/") && strings.HasSuffix(r.URL.Path, "/start") {
+			if body, err := io.ReadAll(r.Body); err == nil && len(body) > 0 {
+				f.wfInputs = append(f.wfInputs, body)
+			}
+		}
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

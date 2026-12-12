@@ -3,6 +3,7 @@ package wf
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/zhangkun/i3-composer/internal/domain"
@@ -57,6 +58,11 @@ func (a *Activities) autoCommitRepo(ctx context.Context, in StepInput, v *store.
 	if binding == nil {
 		// 项目未绑定外部仓库时，若启用了默认托管 GitLab，按「一个交付单元一个仓库」自动托管并同步。
 		if a.D.DefaultGitLab == nil {
+			return nil
+		}
+		if in.SkipDirectMainSync || (a.D.ShouldSkipDirectMainSync != nil && a.D.ShouldSkipDirectMainSync(in.PBC, in.ItemID)) {
+			slog.Info("该 Story 正在 DAG Worktree 批次中，将经由 PR/Merge Queue 合入 main，跳过直推 main",
+				"unit", in.PBC, "story", in.ItemID, "commit", head.No)
 			return nil
 		}
 		return a.autoSyncDefaultGitLab(ctx, log, in, v, head, proj, projectName)

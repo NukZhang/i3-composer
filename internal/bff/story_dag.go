@@ -949,6 +949,20 @@ func (s *Server) prepareAndStartStory(
 	return wtInfo, fallbackReason, nil
 }
 
+type dagWorktreeRunCtxKey struct{}
+
+func withDAGWorktreeRun(ctx context.Context) context.Context {
+	return context.WithValue(ctx, dagWorktreeRunCtxKey{}, true)
+}
+
+func isDAGWorktreeRun(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(dagWorktreeRunCtxKey{}).(bool)
+	return v
+}
+
 // defaultStartStoryForBatch 复用现有 POST /api/items/{id}/run?pbc={unit} 发起 Story 交付工作流，
 // 保持账本准入校验、Dapr 实例防重与事件通知口径完全一致。
 func (s *Server) defaultStartStoryForBatch(ctx context.Context, req StoryStartRequest) error {
@@ -956,7 +970,11 @@ func (s *Server) defaultStartStoryForBatch(ctx context.Context, req StoryStartRe
 	if !role.Valid() {
 		role = RoleDA
 	}
-	code, body, err := s.invokeAsRole(ctx, role, http.MethodPost,
+	runCtx := ctx
+	if strings.TrimSpace(req.WorktreePath) != "" || req.RepoBound {
+		runCtx = withDAGWorktreeRun(runCtx)
+	}
+	code, body, err := s.invokeAsRole(runCtx, role, http.MethodPost,
 		"/api/items/"+url.PathEscape(req.StoryID)+"/run?pbc="+url.QueryEscape(req.UnitID), nil)
 	if err != nil {
 		return err
@@ -1006,6 +1024,113 @@ func (s *Server) hasActiveStoryDAGBatchLocked(dag *storyDAGScheduler, unitID str
 		return false
 	}
 	return st.batch.Status == BatchStatusRunning || len(st.batch.StartedIDs) > 0 || len(st.batch.QueuedIDs) > 0
+}
+
+// StoryHasActiveWorktreeBatch 是 storyHasActiveWorktreeBatch 的导出包装，供 cmd 装配层注入 wf.Deps。
+func (s *Server) StoryHasActiveWorktreeBatch(unitID, storyID string) bool {
+	return s.storyHasActiveWorktreeBatch(unitID, storyID)
+}
+
+// UnitHasActiveWorktreeBatch 是 unitHasActiveWorktreeBatch 的导出包装，供 cmd 装配层注入 wf.Deps。
+func (s *Server) UnitHasActiveWorktreeBatch(unitID string) bool {
+	return s.unitHasActiveWorktreeBatch(unitID)
+}
+
+// storyHasActiveWorktreeBatch 判断指定 Story 当前是否处于活跃的 DAG Worktree 批次中
+// （已分配隔离 worktree 且尚未经由 PR/Merge Queue 合入 main）。
+// 当返回 true 时，交付与 Spec/AI 修复过程中的自动直推 main 钩子必须跳过，确保特性分支携带真实非空 diff（#IL2BP8）。
+func (s *Server) storyHasActiveWorktreeBatch(unitID, storyID string) bool {
+	if s == nil {
+		return false
+	}
+	unitID = strings.TrimSpace(unitID)
+	storyID = strings.TrimSpace(storyID)
+	if unitID == "" {
+		return false
+	}
+	s.storyDAGMu.Lock()
+	dag := s.storyDAG
+	mq := s.mergeQueue
+	s.storyDAGMu.Unlock()
+
+	if mq != nil && storyID != "" {
+		if entry, ok := mq.GetEntry(unitID, storyID); ok && strings.TrimSpace(entry.WorktreePath) != "" {
+			if entry.Status != MergeStatusMerged && entry.Status != MergeStatusFailed {
+				return true
+			}
+		}
+	}
+
+	if dag == nil {
+		return false
+	}
+	dag.mu.Lock()
+	defer dag.mu.Unlock()
+	st := dag.batches[unitID]
+	if st == nil || !s.hasActiveStoryDAGBatchLocked(dag, unitID) {
+		return false
+	}
+	if storyID == "" {
+		return s.unitBatchHasActiveWorktreeLocked(st)
+	}
+	if slices.Contains(st.batch.CompletedIDs, storyID) || slices.Contains(st.batch.BlockedIDs, storyID) {
+		return false
+	}
+	if wt, ok := st.worktrees[storyID]; ok && strings.TrimSpace(wt.WorktreePath) != "" {
+		return true
+	}
+	return false
+}
+
+// unitHasActiveWorktreeBatch 判断指定单元当前是否存在活跃的 DAG Worktree 批次
+// （至少有一个未合入且绑定隔离 worktree 的 Story 正在执行或排队合入），用于阻止同单元异步自动同步把在研代码提前直推 main。
+func (s *Server) unitHasActiveWorktreeBatch(unitID string) bool {
+	if s == nil {
+		return false
+	}
+	unitID = strings.TrimSpace(unitID)
+	if unitID == "" {
+		return false
+	}
+	s.storyDAGMu.Lock()
+	dag := s.storyDAG
+	mq := s.mergeQueue
+	s.storyDAGMu.Unlock()
+
+	if mq != nil {
+		for _, entry := range mq.ListEntries(unitID) {
+			if strings.TrimSpace(entry.WorktreePath) != "" &&
+				entry.Status != MergeStatusMerged && entry.Status != MergeStatusFailed {
+				return true
+			}
+		}
+	}
+	if dag == nil {
+		return false
+	}
+	dag.mu.Lock()
+	defer dag.mu.Unlock()
+	st := dag.batches[unitID]
+	if st == nil || !s.hasActiveStoryDAGBatchLocked(dag, unitID) {
+		return false
+	}
+	return s.unitBatchHasActiveWorktreeLocked(st)
+}
+
+func (s *Server) unitBatchHasActiveWorktreeLocked(st *unitDAGBatchState) bool {
+	if st == nil {
+		return false
+	}
+	for sid, wt := range st.worktrees {
+		if strings.TrimSpace(wt.WorktreePath) == "" {
+			continue
+		}
+		if slices.Contains(st.batch.CompletedIDs, sid) || slices.Contains(st.batch.BlockedIDs, sid) {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 // onPublishedForStoryDAG 在工作项终态或账本落链事件广播后，按单元防重入异步触发批次对账。

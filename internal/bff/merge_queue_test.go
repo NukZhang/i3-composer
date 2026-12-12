@@ -131,8 +131,10 @@ type fakeStorySCM struct {
 	nextPR       int
 	created      []scm.ReviewRequest
 	merged       []scm.MergeReviewRequest
+	closed       []scm.ReviewRef
 	deleted      []string
 	mergeFn      func(ctx context.Context, req scm.MergeReviewRequest) (scm.MergeResult, error)
+	closeFn      func(ctx context.Context, ref scm.ReviewRef) error
 	reviewsByKey map[string]scm.Review
 }
 
@@ -181,6 +183,17 @@ func (f *fakeStorySCM) MergeReview(ctx context.Context, req scm.MergeReviewReque
 		Merged:         true,
 		MergeCommitSHA: "squash-sha-pr-" + req.Ref.Number,
 	}, nil
+}
+
+func (f *fakeStorySCM) CloseReview(ctx context.Context, ref scm.ReviewRef) error {
+	f.mu.Lock()
+	f.closed = append(f.closed, ref)
+	fn := f.closeFn
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, ref)
+	}
+	return nil
 }
 
 func (f *fakeStorySCM) DeleteBranch(_ context.Context, _ scm.Ref, branch string) error {
@@ -660,4 +673,157 @@ func TestMergeQueueRealGitWorktreeRebaseConflictAndMerge(t *testing.T) {
 	if err != nil || strings.TrimSpace(string(content)) != "line1=from-US-14+US-15" {
 		t.Fatalf("origin/main 最终内容不符：content=%q err=%v", string(content), err)
 	}
+}
+
+func TestMergeQueueZeroDiffConvergesWithoutOpeningEmptyPR(t *testing.T) {
+	t.Run("mock_worktree_ahead_zero_converges_and_cleans_up", func(t *testing.T) {
+		wt := &fakeStoryWorktree{}
+		mockSCM := newFakeStorySCM()
+		wt.rebaseFn = func(_ context.Context, _ gitwt.RepoConfig, _ string) (gitwt.RebaseResult, error) {
+			return gitwt.RebaseResult{
+				Rebased:      true,
+				HasConflicts: false,
+				BaseSHA:      "main-sha-same",
+				HeadSHA:      "main-sha-same",
+				AheadCount:   0,
+			}, nil
+		}
+		var syncedReq *MainLedgerSyncRequest
+		mq := NewStoryMergeQueue(MergeQueueDeps{
+			Worktree: wt,
+			SCM:      mockSCM,
+			ResolveRepo: func(_ context.Context, unitID string) (unitGitTarget, bool, error) {
+				return testUnitGitTarget(unitID), true, nil
+			},
+			SyncMainToLedger: func(_ context.Context, req MainLedgerSyncRequest) error {
+				cp := req
+				syncedReq = &cp
+				return nil
+			},
+			OnMerged: func(_ context.Context, _, storyID string, _ MergeQueueEntry) ([]string, error) {
+				if storyID == "US-15" {
+					return []string{"US-16"}, nil
+				}
+				return []string{}, nil
+			},
+		})
+
+		entry, woke, err := mq.EnqueueAndProcess(context.Background(), MergeEnqueueRequest{
+			UnitID:       "fee",
+			StoryID:      "US-15",
+			Title:        "0-diff 幂等收敛",
+			WorktreePath: "/fake/wt/fee/US-15",
+		})
+		if err != nil {
+			t.Fatalf("0-diff 不应报错：%v", err)
+		}
+		if entry.Status != MergeStatusMerged || entry.Error != "" || entry.MergeCommitSHA != "main-sha-same" {
+			t.Fatalf("0-diff 应直接收敛为 merged：%+v", entry)
+		}
+		if !strings.Contains(entry.Detail, "变更已与 main 同步一致") {
+			t.Fatalf("0-diff 收敛应附带说明，实际 Detail=%q", entry.Detail)
+		}
+		if len(mockSCM.created) != 0 || len(mockSCM.merged) != 0 {
+			t.Fatalf("0-diff 不得创建或合并空 PR：created=%d merged=%d", len(mockSCM.created), len(mockSCM.merged))
+		}
+		if len(wt.pushCalls) != 0 {
+			t.Fatalf("0-diff 不必推送空差异分支：pushCalls=%v", wt.pushCalls)
+		}
+		if len(mockSCM.deleted) != 1 || len(wt.cleanupCalls) != 1 {
+			t.Fatalf("0-diff 收敛后应清理远端分支与本地 worktree：deleted=%v cleanup=%v", mockSCM.deleted, wt.cleanupCalls)
+		}
+		if syncedReq == nil || syncedReq.MergeCommitSHA != "main-sha-same" {
+			t.Fatalf("0-diff 收敛应触发账本同步：%+v", syncedReq)
+		}
+		if !slices.Equal(woke, []string{"US-16"}) {
+			t.Fatalf("0-diff 收敛应唤醒下游 US-16，实际 %v", woke)
+		}
+	})
+
+	t.Run("real_git_zero_diff_and_legacy_conflict_empty_pr_manual_retry", func(t *testing.T) {
+		remoteBare, seedDir := setupLocalBareOriginRepo(t)
+		wtMgr := gitwt.NewManager(t.TempDir())
+		mockSCM := newFakeStorySCM()
+
+		repoCfg := gitwt.RepoConfig{
+			UnitID:      "pbc02",
+			RemoteURL:   remoteBare,
+			BaseBranch:  "main",
+			AuthorName:  "i3 Composer",
+			AuthorEmail: "i3-composer@localhost",
+		}
+
+		// 准备 US-15 worktree，但将同一改动预先落到 origin/main 模拟历史遗留的 0-diff 场景。
+		wt15, err := wtMgr.PrepareStoryWorktree(context.Background(), repoCfg, "US-15")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(seedDir, "feature.txt"), []byte("already-on-main\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runGitTestCmd(t, seedDir, "add", "feature.txt")
+		runGitTestCmd(t, seedDir, "commit", "-m", "main already has feature")
+		mainSHA := runGitTestCmd(t, seedDir, "rev-parse", "HEAD")
+		runGitTestCmd(t, seedDir, "push", "origin", "main")
+
+		if err := os.WriteFile(filepath.Join(wt15.WorktreePath, "feature.txt"), []byte("already-on-main\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		mq := NewStoryMergeQueue(MergeQueueDeps{
+			Worktree: wtMgr,
+			SCM:      mockSCM,
+			ResolveRepo: func(_ context.Context, _ string) (unitGitTarget, bool, error) {
+				return unitGitTarget{
+					RepoConfig: repoCfg,
+					SCMRef:     scm.Ref{Provider: "gitlab", BaseURL: "http://49.233.223.86:8929", Repo: "i3-products/pbc02"},
+					BaseBranch: "main",
+				}, true, nil
+			},
+			OnMerged: func(_ context.Context, _, _ string, _ MergeQueueEntry) ([]string, error) {
+				return []string{"US-18"}, nil
+			},
+		})
+
+		// 模拟历史处于 conflict 状态的遗留空 PR #1（还带内网假域名 gitlab.test）。
+		if _, err := mq.Enqueue(MergeEnqueueRequest{
+			UnitID:       "pbc02",
+			StoryID:      "US-15",
+			Title:        "遗留空 PR 场景",
+			Branch:       wt15.Branch,
+			WorktreePath: wt15.WorktreePath,
+			PRNumber:     1,
+			PRURL:        "http://gitlab.test:8929/i3-products/pbc02/-/merge_requests/1",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		mq.updateEntry("pbc02", "US-15", func(cur *MergeQueueEntry) {
+			cur.Status = MergeStatusConflict
+			cur.Error = "PR #1 存在合入冲突：HTTP 405"
+		})
+
+		// 用户点击「重试合并」：真实 git rebase 检出 AheadCount==0 -> 关闭空 PR #1 -> 清理 worktree -> 收敛为 merged + 唤醒下游！
+		retried, woke, err := mq.ManualMerge(context.Background(), "pbc02", "US-15")
+		if err != nil {
+			t.Fatalf("遗留空 PR 重试合并应自动优雅收敛，实际 err=%v", err)
+		}
+		if retried.Status != MergeStatusMerged || retried.Error != "" || retried.MergeCommitSHA != mainSHA {
+			t.Fatalf("期望收敛为 merged 且 SHA=%s，实际 %+v", mainSHA, retried)
+		}
+		if retried.PRURL != "http://49.233.223.86:8929/i3-products/pbc02/-/merge_requests/1" {
+			t.Fatalf("重试时应顺手重写历史内网假域名 prUrl，实际 %q", retried.PRURL)
+		}
+		if len(mockSCM.closed) != 1 || mockSCM.closed[0].Number != "1" {
+			t.Fatalf("应关闭遗留空 PR #1，实际 closed=%+v", mockSCM.closed)
+		}
+		if len(mockSCM.created) != 0 || len(mockSCM.merged) != 0 {
+			t.Fatalf("0-diff 重试不应新开或合入 PR：created=%d merged=%d", len(mockSCM.created), len(mockSCM.merged))
+		}
+		if _, statErr := os.Stat(wt15.WorktreePath); !os.IsNotExist(statErr) {
+			t.Fatalf("0-diff 收敛后应清理本地 worktree 目录：%s", wt15.WorktreePath)
+		}
+		if !slices.Equal(woke, []string{"US-18"}) {
+			t.Fatalf("应唤醒下游 US-18，实际 %v", woke)
+		}
+	})
 }

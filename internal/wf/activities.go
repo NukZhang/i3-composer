@@ -50,6 +50,9 @@ type Deps struct {
 	RepoClient *http.Client
 	// DefaultGitLab 是项目未绑定外部仓库时，交付单元默认自动托管的目标 GitLab 群组。
 	DefaultGitLab *scm.DefaultGitLab
+	// ShouldSkipDirectMainSync 判断指定单元/工作项当前是否处于活跃的 DAG Worktree 批次中；
+	// 返回 true 时验证收口跳过向默认托管 GitLab 主干直推，交由特性分支 + PR + Merge Queue 合入（#IL2BP8）。
+	ShouldSkipDirectMainSync func(unitID, storyID string) bool
 	// ReadPrototype 读取上传的原型原件字节，便于随工程文档与源码一起同步进单元 GitLab 仓库。
 	ReadPrototype func(store.PrototypeImport) ([]byte, error)
 	// SpecKit 为直通交付提供解耦的 Spec Kit 阶段推演（Specify / Plan / Review），

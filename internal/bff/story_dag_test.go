@@ -2,13 +2,16 @@ package bff
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,6 +19,7 @@ import (
 	"github.com/zhangkun/i3-composer/internal/gitwt"
 	"github.com/zhangkun/i3-composer/internal/scm"
 	"github.com/zhangkun/i3-composer/internal/store"
+	"github.com/zhangkun/i3-composer/internal/wf"
 )
 
 func setupDAGUnit(t *testing.T, unitID string) *harness {
@@ -805,5 +809,153 @@ func TestStoryDAGAutoEnqueueMergeQueueAndWakeDependentStory(t *testing.T) {
 	}
 	if e16, ok := mq.GetEntry("dagauto", "US-16"); !ok || e16.Status != MergeStatusRunning {
 		t.Fatalf("被唤醒的 US-16 应立即在 mergeQueue 登记 running，实际 ok=%v entry=%+v", ok, e16)
+	}
+}
+
+// 验证 DAG Worktree 批次中的 Story 自动跳过直推 main（保护特性分支携带真实非空 diff），
+// 同时不影响手动「同步到 GitLab」接口与非 DAG 批次的普通直通流程（#IL2BP8）。
+func TestStoryDAGWorktreeBatchSkipsAutoDirectMainSyncButPreservesManualAndNonDAGSync(t *testing.T) {
+	h := setupDAGUnit(t, "dagskip")
+	appendDAGStory(t, h, "dagskip", "US-15", "独立特性A", nil, []string{"dagskip.feature_a"})
+	appendDAGStory(t, h, "dagskip", "US-17", "独立特性B", nil, []string{"dagskip.feature_b"})
+
+	// 写入一份代码制品供手动/自动同步使用。
+	if _, err := h.st.Append(context.Background(), "dagskip", store.FactArtifactDrafted, "i3-pipeline", domain.Version{
+		T:      domain.Code,
+		V:      "1.0.1",
+		St:     domain.StAccepted,
+		Source: "生成",
+		Files:  map[string]string{"main.go": "package main\n"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var gitlabCommits atomic.Int32
+	gl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		esc := r.URL.EscapedPath()
+		switch {
+		case r.Method == http.MethodGet && esc == "/api/v4/groups/i3-products":
+			_, _ = w.Write([]byte(`{"id":7,"full_path":"i3-products"}`))
+		case r.Method == http.MethodGet && esc == "/api/v4/projects/i3-products%2Fdagskip":
+			_, _ = w.Write([]byte(`{"id":77,"path":"dagskip","path_with_namespace":"i3-products/dagskip","web_url":"http://gitlab.test:8929/i3-products/dagskip","default_branch":"main"}`))
+		case r.Method == http.MethodGet && esc == "/api/v4/projects/i3-products%2Fdagskip/repository/tree":
+			_, _ = w.Write([]byte(`[{"path":"README.md","type":"blob"}]`))
+		case r.Method == http.MethodPost && esc == "/api/v4/projects/i3-products%2Fdagskip/repository/commits":
+			gitlabCommits.Add(1)
+			_, _ = w.Write([]byte(`{"id":"sha-manual-sync"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer gl.Close()
+
+	origClient := scmHTTPClient
+	scmHTTPClient = gl.Client()
+	t.Cleanup(func() { scmHTTPClient = origClient })
+
+	h.bff.SetDefaultGitLab(&scm.DefaultGitLab{
+		BaseURL:    gl.URL,
+		Group:      "i3-products",
+		Token:      "gl-tok",
+		Branch:     "main",
+		Visibility: "private",
+	})
+
+	// 1. 非 DAG 批次状态：storyHasActiveWorktreeBatch / unitHasActiveWorktreeBatch 均为 false，自动 Spec 同步正常执行。
+	if h.bff.storyHasActiveWorktreeBatch("dagskip", "US-15") || h.bff.unitHasActiveWorktreeBatch("dagskip") {
+		t.Fatal("未启动 DAG Worktree 批次时不应判定为活跃 worktree 批次")
+	}
+	doneCh := make(chan bool, 4)
+	origHook := onDefaultGitLabSpecSyncDone
+	onDefaultGitLabSpecSyncDone = func(_, _, _ string, synced bool, _ error) {
+		doneCh <- synced
+	}
+	t.Cleanup(func() { onDefaultGitLabSpecSyncDone = origHook })
+
+	h.bff.triggerDefaultGitLabSpecSync("dagskip", "US-15", "DA", "non_dag_check")
+	select {
+	case synced := <-doneCh:
+		if !synced || gitlabCommits.Load() != 1 {
+			t.Fatalf("非 DAG 批次应正常自动同步到 GitLab：synced=%v commits=%d", synced, gitlabCommits.Load())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("等待非 DAG 自动同步超时")
+	}
+
+	// 2. 启动带真实本地 gitwt worktree 的 DAG 批次（走默认 defaultStartStoryForBatch -> /api/items/{id}/run）。
+	remoteBare, _ := setupLocalBareOriginRepo(t)
+	wtMgr := gitwt.NewManager(t.TempDir())
+	mockSCM := newFakeStorySCM()
+	repoCfg := gitwt.RepoConfig{
+		UnitID:      "dagskip",
+		RemoteURL:   remoteBare,
+		BaseBranch:  "main",
+		AuthorName:  "i3 Composer",
+		AuthorEmail: "i3-composer@localhost",
+	}
+	mq := NewStoryMergeQueue(MergeQueueDeps{
+		Worktree: wtMgr,
+		SCM:      mockSCM,
+		ResolveRepo: func(_ context.Context, _ string) (unitGitTarget, bool, error) {
+			return unitGitTarget{
+				RepoConfig: repoCfg,
+				SCMRef:     scm.Ref{Provider: "gitlab", BaseURL: gl.URL, Repo: "i3-products/dagskip", Token: "gl-tok"},
+				BaseBranch: "main",
+				Managed:    true,
+			}, true, nil
+		},
+	})
+	h.bff.ConfigureStoryDAGHooks(mq, nil)
+
+	resp, out := h.do(t, http.MethodPost, "/api/units/dagskip/story-dag/batch", map[string]any{
+		"storyIds":    []string{"US-15", "US-17"},
+		"maxParallel": 2,
+		"mergeMode":   "auto",
+	}, RoleDA)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("启动 DAG 批次失败：%d %v", resp.StatusCode, out)
+	}
+
+	// 核对通过 defaultStartStoryForBatch 启动的工作流输入携带 SkipDirectMainSync=true。
+	h.fake.mu.Lock()
+	startedCount := len(h.fake.wfInputs)
+	var skippedFlags int
+	for _, raw := range h.fake.wfInputs {
+		var wfIn wf.Input
+		if json.Unmarshal(raw, &wfIn) == nil && wfIn.SkipDirectMainSync {
+			skippedFlags++
+		}
+	}
+	h.fake.mu.Unlock()
+	if startedCount != 2 || skippedFlags != 2 {
+		t.Fatalf("DAG Worktree 批次启动的 2 个 Story 工作流均应带 SkipDirectMainSync=true，实际 started=%d skipped=%d", startedCount, skippedFlags)
+	}
+
+	if !h.bff.storyHasActiveWorktreeBatch("dagskip", "US-15") || !h.bff.unitHasActiveWorktreeBatch("dagskip") {
+		t.Fatal("活跃 DAG Worktree 批次应被 storyHasActiveWorktreeBatch / unitHasActiveWorktreeBatch 准确识别")
+	}
+
+	// 3. 活跃 DAG Worktree 批次期间，自动 Spec/AI 修复同步必须跳过直推 main！
+	commitsBefore := gitlabCommits.Load()
+	h.bff.triggerDefaultGitLabSpecSync("dagskip", "US-15", "DA", "ai_rework_r1")
+	select {
+	case synced := <-doneCh:
+		if synced {
+			t.Fatal("DAG Worktree 批次期间 triggerDefaultGitLabSpecSync 必须跳过同步（synced=false）")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("等待 DAG 跳过回调超时")
+	}
+	if gitlabCommits.Load() != commitsBefore {
+		t.Fatalf("DAG 批次期间不应向 GitLab main 直推提交，commits=%d want %d", gitlabCommits.Load(), commitsBefore)
+	}
+
+	// 4. 手动点击「同步到 GitLab」（POST /api/units/{id}/repo/sync）不受影响，仍可显式同步。
+	syncResp, syncOut := h.do(t, http.MethodPost, "/api/units/dagskip/repo/sync", map[string]any{"message": "手动同步"}, RolePA)
+	if syncResp.StatusCode != http.StatusOK || syncOut["ok"] != true {
+		t.Fatalf("手动同步到 GitLab 不应受 DAG 批次拦截：%d %v", syncResp.StatusCode, syncOut)
+	}
+	if gitlabCommits.Load() != commitsBefore+1 {
+		t.Fatalf("手动同步应正常推送一次提交，commits=%d want %d", gitlabCommits.Load(), commitsBefore+1)
 	}
 }

@@ -106,7 +106,7 @@ func CreateReview(ctx context.Context, client *http.Client, req ReviewRequest) (
 		}, &out); err != nil {
 			return Review{}, fmt.Errorf("发起评审：%w", err)
 		}
-		return Review{Number: fmt.Sprint(out.IID), URL: out.WebURL,
+		return Review{Number: fmt.Sprint(out.IID), URL: normalizeReviewURL(out.WebURL, req.BaseURL),
 			State: normalizeState(out.State, false), Head: req.Head, Base: req.Base}, nil
 	}
 	return Review{}, fmt.Errorf("不支持的提供方 %q", req.Provider)
@@ -155,6 +155,9 @@ func FindDeliveryReview(ctx context.Context, client *http.Client, req ReviewRequ
 		}
 		for _, row := range rows {
 			review, description, known, sameRepo := row.asDelivery(req.Provider, repo)
+			if req.Provider == "gitlab" {
+				review.URL = normalizeReviewURL(review.URL, req.BaseURL)
+			}
 			if review.Head != req.Head || review.Base != req.Base || (known && !sameRepo) {
 				continue
 			}
@@ -205,10 +208,14 @@ type deliveryReviewRow struct {
 	TargetProject   int          `json:"target_project_id"`
 	ProjectID       int          `json:"project_id"`
 	SHA             string       `json:"sha"`
-	MergeCommitSHA  string       `json:"merge_commit_sha"`
-	SquashCommitSHA string       `json:"squash_commit_sha"`
-	Mergeable       *bool        `json:"mergeable"`
-	DiffRefs        struct {
+	MergeCommitSHA      string `json:"merge_commit_sha"`
+	SquashCommitSHA     string `json:"squash_commit_sha"`
+	Mergeable           *bool  `json:"mergeable"`
+	MergeStatus         string `json:"merge_status"`
+	DetailedMergeStatus string `json:"detailed_merge_status"`
+	HasConflicts        bool   `json:"has_conflicts"`
+	DiffRefs            struct {
+		BaseSHA string `json:"base_sha"`
 		HeadSHA string `json:"head_sha"`
 	} `json:"diff_refs"`
 }
@@ -252,6 +259,9 @@ func GetReview(ctx context.Context, client *http.Client, ref ReviewRef) (Review,
 		return Review{}, fmt.Errorf("读取评审 %s：%w", ref.Number, err)
 	}
 	review, description, known, sameRepo := out.asDelivery(ref.Provider, repo)
+	if ref.Provider == "gitlab" {
+		review.URL = normalizeReviewURL(review.URL, ref.BaseURL)
+	}
 	review.description, review.sameRepo = description, known && sameRepo
 	if ref.Provider == "github" {
 		// 单条 PR 读回以 merged 字段为准，缺字段时生产门禁仍需判不了。
@@ -300,4 +310,51 @@ func normalizeState(state string, merged bool) string {
 		return "merged"
 	}
 	return "unknown"
+}
+
+// NormalizeReviewURL 是 normalizeReviewURL 的导出入口，供上层（如 Merge Queue 重试旧记录）重写内网假域名。
+func NormalizeReviewURL(rawURL, baseURL string) string {
+	return normalizeReviewURL(rawURL, baseURL)
+}
+
+// normalizeReviewURL 将自建 GitLab 返回的内网/容器假域名 web_url（如 http://gitlab.test:8929/...）
+// 按配置的外部可达 baseURL（如 http://49.233.223.86:8929）重写 scheme 与 host:port，保留 path/query/fragment；
+// 对 github.com / gitee.com / gitlab.com 等公网域名保持原样（#IL2BP8）。
+func normalizeReviewURL(rawURL, baseURL string) string {
+	rawURL = strings.TrimSpace(rawURL)
+	baseURL = strings.TrimSpace(baseURL)
+	if rawURL == "" || baseURL == "" {
+		return rawURL
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return rawURL
+	}
+	b, err := url.Parse(baseURL)
+	if err != nil || (b.Scheme != "http" && b.Scheme != "https") || b.Host == "" {
+		return rawURL
+	}
+	if isPublicSCMHost(u.Hostname()) || isPublicSCMHost(b.Hostname()) {
+		return rawURL
+	}
+	if strings.EqualFold(u.Scheme, b.Scheme) && strings.EqualFold(u.Host, b.Host) {
+		return rawURL
+	}
+	rewritten := *u
+	rewritten.Scheme = b.Scheme
+	rewritten.Host = b.Host
+	basePath := strings.TrimRight(b.Path, "/")
+	basePath = strings.TrimSuffix(basePath, "/api/v4")
+	basePath = strings.TrimRight(basePath, "/")
+	if basePath != "" && !strings.HasPrefix(rewritten.Path, basePath+"/") && rewritten.Path != basePath {
+		rewritten.Path = basePath + "/" + strings.TrimLeft(rewritten.Path, "/")
+	}
+	return rewritten.String()
+}
+
+func isPublicSCMHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	return h == "github.com" || h == "api.github.com" ||
+		h == "gitee.com" ||
+		h == "gitlab.com"
 }

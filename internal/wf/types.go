@@ -60,6 +60,9 @@ type Input struct {
 	// RunSpecStages 指示普通直通交付在执行链路前严格执行 Specify / Clarify / Plan 阶段，
 	// 并在测试后、构建产物前执行第 5/7 步 AI 代码评审门禁（#IL2326 / #IL28MS）。旧工作流实例该字段恒为 false，保证 Dapr 历史重放兼容。
 	RunSpecStages bool `json:"runSpecStages,omitempty"`
+	// SkipDirectMainSync 指示该工作项正处于 DAG Worktree 批次中，将经由特性分支 + PR + Merge Queue 合入 main，
+	// 验证收口阶段必须跳过默认 GitLab 的自动直推 main，避免提前把代码推上主干造成空 PR（#IL2BP8）。
+	SkipDirectMainSync bool `json:"skipDirectMainSync,omitempty"`
 }
 
 // OrdinaryStart 固定 HTTP 准入读取的游标，两端以同一个凭据提交启动事实。

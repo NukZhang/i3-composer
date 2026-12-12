@@ -171,3 +171,93 @@ func TestGetReviewNormalizesStates(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeReviewURLRewritesSelfHostedGitLabAndPreservesPublicHosts(t *testing.T) {
+	cases := []struct {
+		name    string
+		rawURL  string
+		baseURL string
+		want    string
+	}{
+		{
+			name:    "rewrite gitlab.test intranet host to configured IP:port",
+			rawURL:  "http://gitlab.test:8929/i3-products/pbc02-project-review/-/merge_requests/1",
+			baseURL: "http://49.233.223.86:8929",
+			want:    "http://49.233.223.86:8929/i3-products/pbc02-project-review/-/merge_requests/1",
+		},
+		{
+			name:    "preserve query and fragment when rewriting scheme and host",
+			rawURL:  "http://gitlab.test:8929/i3-products/pbc02/-/merge_requests/7?tab=diffs#note_42",
+			baseURL: "https://git.corp.local:8443",
+			want:    "https://git.corp.local:8443/i3-products/pbc02/-/merge_requests/7?tab=diffs#note_42",
+		},
+		{
+			name:    "keep github.com untouched",
+			rawURL:  "https://github.com/owner/repo/pull/12",
+			baseURL: "https://api.github.com",
+			want:    "https://github.com/owner/repo/pull/12",
+		},
+		{
+			name:    "keep gitee.com untouched",
+			rawURL:  "https://gitee.com/tombegin/i3-composer/pulls/164",
+			baseURL: "https://gitee.com",
+			want:    "https://gitee.com/tombegin/i3-composer/pulls/164",
+		},
+		{
+			name:    "keep gitlab.com untouched",
+			rawURL:  "https://gitlab.com/group/demo/-/merge_requests/5",
+			baseURL: "https://gitlab.com",
+			want:    "https://gitlab.com/group/demo/-/merge_requests/5",
+		},
+		{
+			name:    "same scheme and host unchanged",
+			rawURL:  "http://49.233.223.86:8929/i3-products/pbc02/-/merge_requests/3",
+			baseURL: "http://49.233.223.86:8929",
+			want:    "http://49.233.223.86:8929/i3-products/pbc02/-/merge_requests/3",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := normalizeReviewURL(tc.rawURL, tc.baseURL); got != tc.want {
+				t.Fatalf("normalizeReviewURL(%q, %q) = %q, want %q", tc.rawURL, tc.baseURL, got, tc.want)
+			}
+		})
+	}
+
+	// 验证 CreateReview / FindDeliveryReview / GetReview 全路径均自动重写内网假域名。
+	const marker = "i3-story-dag: pbc02/US-15"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.EscapedPath() == "/api/v4/projects/i3-products%2Fpbc02/merge_requests":
+			_, _ = w.Write([]byte(`{"iid":1,"web_url":"http://gitlab.test:8929/i3-products/pbc02/-/merge_requests/1","state":"opened"}`))
+		case r.Method == http.MethodGet && r.URL.EscapedPath() == "/api/v4/projects/i3-products%2Fpbc02/merge_requests":
+			_, _ = w.Write([]byte(`[{"iid":1,"web_url":"http://gitlab.test:8929/i3-products/pbc02/-/merge_requests/1","state":"opened","source_branch":"i3/story/US-15","target_branch":"main","source_project_id":9,"target_project_id":9,"description":"desc\n` + marker + `\n"}]`))
+		case r.Method == http.MethodGet && r.URL.EscapedPath() == "/api/v4/projects/i3-products%2Fpbc02/merge_requests/1":
+			_, _ = w.Write([]byte(`{"iid":1,"web_url":"http://gitlab.test:8929/i3-products/pbc02/-/merge_requests/1","state":"opened","source_branch":"i3/story/US-15","target_branch":"main","project_id":9,"source_project_id":9,"target_project_id":9,"description":"desc\n` + marker + `\n"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	wantURL := srv.URL + "/i3-products/pbc02/-/merge_requests/1"
+	req := ReviewRequest{
+		Ref:   Ref{Provider: "gitlab", BaseURL: srv.URL, Repo: "i3-products/pbc02", Token: "tok"},
+		Head:  "i3/story/US-15",
+		Base:  "main",
+		Title: "[US-15] test",
+		Body:  "desc\n" + marker + "\n",
+	}
+	created, err := CreateReview(t.Context(), srv.Client(), req)
+	if err != nil || created.URL != wantURL {
+		t.Fatalf("CreateReview URL = %q (err=%v), want %q", created.URL, err, wantURL)
+	}
+	found, err := FindDeliveryReview(t.Context(), srv.Client(), req, marker)
+	if err != nil || found == nil || found.URL != wantURL {
+		t.Fatalf("FindDeliveryReview = %+v (err=%v), want URL %q", found, err, wantURL)
+	}
+	got, err := GetReview(t.Context(), srv.Client(), ReviewRef{Ref: req.Ref, Number: "1"})
+	if err != nil || got.URL != wantURL {
+		t.Fatalf("GetReview URL = %q (err=%v), want %q", got.URL, err, wantURL)
+	}
+}

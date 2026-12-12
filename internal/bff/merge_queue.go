@@ -56,6 +56,7 @@ type MergeQueueEntry struct {
 	Conflicts      []string `json:"conflicts"`
 	Attempts       int      `json:"attempts"`
 	Error          string   `json:"error"`
+	Detail         string   `json:"detail,omitempty"`
 	MergeCommitSHA string   `json:"mergeCommitSha"`
 	UpdatedAt      string   `json:"updatedAt"`
 }
@@ -105,11 +106,12 @@ type storyWorktreeOps interface {
 	CleanupStoryWorktree(ctx context.Context, cfg gitwt.RepoConfig, storyID string) error
 }
 
-// storySCMClient 抽象三平台 PR/MR 发起、查重、合并与分支删除原语。
+// storySCMClient 抽象三平台 PR/MR 发起、查重、合并、关闭与分支删除原语。
 type storySCMClient interface {
 	CreateReview(ctx context.Context, req scm.ReviewRequest) (scm.Review, error)
 	FindDeliveryReview(ctx context.Context, req scm.ReviewRequest, marker string) (*scm.Review, error)
 	MergeReview(ctx context.Context, req scm.MergeReviewRequest) (scm.MergeResult, error)
+	CloseReview(ctx context.Context, ref scm.ReviewRef) error
 	DeleteBranch(ctx context.Context, ref scm.Ref, branch string) error
 }
 
@@ -134,6 +136,10 @@ func (c defaultStorySCMClient) FindDeliveryReview(ctx context.Context, req scm.R
 
 func (c defaultStorySCMClient) MergeReview(ctx context.Context, req scm.MergeReviewRequest) (scm.MergeResult, error) {
 	return scm.MergeReview(ctx, c.client(), req)
+}
+
+func (c defaultStorySCMClient) CloseReview(ctx context.Context, ref scm.ReviewRef) error {
+	return scm.CloseReview(ctx, c.client(), ref)
 }
 
 func (c defaultStorySCMClient) DeleteBranch(ctx context.Context, ref scm.Ref, branch string) error {
@@ -800,7 +806,17 @@ func (q *StoryMergeQueue) processStoryLocked(ctx context.Context, unitID, storyI
 	worktreePath := strings.TrimSpace(entry.WorktreePath)
 	headSHA := metaCopy.HeadSHA
 
-	// 1. Worktree 提交并推送特性分支 i3/story/<US-ID>（允许手动修复冲突后无新提交也幂等继续）。
+	// 若历史条目中残留了内网假域名 PRURL（如 gitlab.test），借当前仓库 BaseURL 顺手修正。
+	if entry.PRURL != "" && strings.EqualFold(target.SCMRef.Provider, "gitlab") {
+		if normalized := scm.NormalizeReviewURL(entry.PRURL, target.SCMRef.BaseURL); normalized != entry.PRURL {
+			entry = q.updateEntry(unitID, storyID, func(cur *MergeQueueEntry) {
+				cur.PRURL = normalized
+			})
+		}
+	}
+
+	// 1. Worktree 本地提交未暂存变更（允许手动修复冲突后无新提交也幂等继续）。
+	// 不再在 Rebase 之前无条件推分支和开 PR，避免分支与 main 0-diff 时开出空 PR 触发 GitLab 405（#IL2BP8）。
 	if worktreePath != "" && q.deps.Worktree != nil {
 		commitMsg := metaCopy.CommitMessage
 		if commitMsg == "" {
@@ -817,28 +833,9 @@ func (q *StoryMergeQueue) processStoryLocked(ctx context.Context, unitID, storyI
 		if strings.TrimSpace(commitRes.SHA) != "" {
 			headSHA = strings.TrimSpace(commitRes.SHA)
 		}
-		if err := q.deps.Worktree.PushStoryBranch(ctx, target.RepoConfig, worktreePath, branch, false); err != nil {
-			// 远端分支可能已有历史提交（例如冲突重试），失败时回退到 force-with-lease 推送。
-			if pushErr := q.deps.Worktree.PushStoryBranch(ctx, target.RepoConfig, worktreePath, branch, true); pushErr != nil {
-				return fail(fmt.Errorf("推送特性分支 %s 失败：%w", branch, pushErr))
-			}
-		}
 	}
 
-	// 2. 创建或复用 PR/MR（在 Rebase 之前建单，保证冲突阻断时保留可直达的 prUrl 与 prNumber）。
-	if entry.PRNumber == 0 || entry.PRURL == "" {
-		prNum, prURL, err := q.ensureStoryReview(ctx, unitID, storyID, metaCopy.Title, branch, baseBranch, headSHA, target)
-		if err != nil {
-			return fail(fmt.Errorf("创建或查重 PR/MR 失败：%w", err))
-		}
-		entry = q.updateEntry(unitID, storyID, func(cur *MergeQueueEntry) {
-			cur.Branch = branch
-			cur.PRNumber = prNum
-			cur.PRURL = prURL
-		})
-	}
-
-	// 3. RebaseOntoBase + 最多 2 次自动冲突恢复回调 + 测试门禁 + 按模式合入（遇到 ErrMergeConflict 时重试 Rebase）。
+	// 2. RebaseOntoBase（含 0-diff 提前幂等收敛与最多 2 次冲突自动恢复）-> 推送分支 -> 创建/复用 PR -> 测试门禁 -> 按模式合入。
 	maxAttempts := q.deps.MaxConflictAttempts
 	if maxAttempts <= 0 {
 		maxAttempts = defaultMaxConflictAttempts
@@ -847,17 +844,76 @@ func (q *StoryMergeQueue) processStoryLocked(ctx context.Context, unitID, storyI
 	var mergeRes scm.MergeResult
 	for mergeRound := 0; mergeRound <= maxAttempts; mergeRound++ {
 		if worktreePath != "" && q.deps.Worktree != nil {
-			rebasedHead, conflictErr := q.rebaseWithAutoRecovery(ctx, unitID, storyID, branch, baseBranch, worktreePath, target.RepoConfig, maxAttempts)
+			rebaseRes, conflictErr := q.rebaseWithAutoRecovery(ctx, unitID, storyID, branch, baseBranch, worktreePath, target.RepoConfig, maxAttempts)
 			if conflictErr != nil {
+				// Rebase 发生真实冲突（必然存在差异）且尚未建 PR 时，推送当前分支并补建 PR 链接，便于人工在远端查看与处理。
+				if errors.Is(conflictErr, ErrMergeQueueConflict) && (entry.PRNumber == 0 || entry.PRURL == "") {
+					if pushErr := q.pushStoryBranchWithFallback(ctx, target.RepoConfig, worktreePath, branch, false); pushErr != nil {
+						slog.Warn("merge-queue 冲突阻断时补推分支失败", "unit", unitID, "story", storyID, "branch", branch, "err", pushErr)
+					} else if prNum, prURL, prErr := q.ensureStoryReview(ctx, unitID, storyID, metaCopy.Title, branch, baseBranch, headSHA, target); prErr != nil {
+						slog.Warn("merge-queue 冲突阻断时补建 PR 失败", "unit", unitID, "story", storyID, "branch", branch, "err", prErr)
+					} else {
+						entry = q.updateEntry(unitID, storyID, func(cur *MergeQueueEntry) {
+							cur.Branch = branch
+							cur.PRNumber = prNum
+							cur.PRURL = prURL
+						})
+					}
+				}
 				latest, _ := q.GetEntry(unitID, storyID)
 				return latest, []string{}, conflictErr
 			}
-			if rebasedHead != "" {
-				headSHA = rebasedHead
+			if sha := strings.TrimSpace(rebaseRes.HeadSHA); sha != "" {
+				headSHA = sha
 			}
-			if err := q.deps.Worktree.PushStoryBranch(ctx, target.RepoConfig, worktreePath, branch, true); err != nil {
+
+			// Rebase 无冲突且 AheadCount == 0（HEAD 与 origin/<base> 完全一致）：
+			// 变更已全部同步在目标分支中，跳过开空 PR 与合入，关闭遗留空 PR 并直接幂等收敛为 merged（#IL2BP8）。
+			if isZeroDiffRebase(rebaseRes) {
+				if entry.PRNumber > 0 {
+					if closeErr := q.deps.SCM.CloseReview(ctx, scm.ReviewRef{
+						Ref:         target.SCMRef,
+						Number:      strconv.Itoa(entry.PRNumber),
+						GiteeRepoID: target.GiteeRepoID,
+					}); closeErr != nil {
+						slog.Warn("merge-queue 0-diff 收敛关闭遗留空 PR 失败（继续收口）",
+							"unit", unitID, "story", storyID, "pr", entry.PRNumber, "err", closeErr)
+					}
+				}
+				convergeSHA := strings.TrimSpace(rebaseRes.HeadSHA)
+				if convergeSHA == "" {
+					convergeSHA = strings.TrimSpace(rebaseRes.BaseSHA)
+				}
+				if convergeSHA == "" {
+					convergeSHA = headSHA
+				}
+				slog.Info("merge-queue 检测到 Rebase 后 0-diff，变更已与目标分支同步一致，跳过开 PR 并直接幂等收敛",
+					"unit", unitID, "story", storyID, "branch", branch, "base", baseBranch, "sha", convergeSHA)
+				mergeRes = scm.MergeResult{
+					Merged:         true,
+					AlreadyMerged:  true,
+					MergeCommitSHA: convergeSHA,
+					Detail:         "变更已与 main 同步一致",
+				}
+				break
+			}
+
+			if err := q.pushStoryBranchWithFallback(ctx, target.RepoConfig, worktreePath, branch, true); err != nil {
 				return fail(fmt.Errorf("Rebase 后推送特性分支 %s 失败：%w", branch, err))
 			}
+		}
+
+		// 3. 创建或复用 PR/MR（仅在确认存在非空差异或无 worktree 直接操作远端 PR 时执行）。
+		if entry.PRNumber == 0 || entry.PRURL == "" {
+			prNum, prURL, err := q.ensureStoryReview(ctx, unitID, storyID, metaCopy.Title, branch, baseBranch, headSHA, target)
+			if err != nil {
+				return fail(fmt.Errorf("创建或查重 PR/MR 失败：%w", err))
+			}
+			entry = q.updateEntry(unitID, storyID, func(cur *MergeQueueEntry) {
+				cur.Branch = branch
+				cur.PRNumber = prNum
+				cur.PRURL = prURL
+			})
 		}
 
 		// 4. 测试验证阶段。
@@ -964,6 +1020,7 @@ func (q *StoryMergeQueue) processStoryLocked(ctx context.Context, unitID, storyI
 		cur.Status = MergeStatusMerged
 		cur.Conflicts = []string{}
 		cur.Error = ""
+		cur.Detail = strings.TrimSpace(mergeRes.Detail)
 		cur.MergeCommitSHA = mergeRes.MergeCommitSHA
 	})
 
@@ -1018,7 +1075,7 @@ func (q *StoryMergeQueue) rebaseWithAutoRecovery(
 	unitID, storyID, branch, baseBranch, worktreePath string,
 	repoCfg gitwt.RepoConfig,
 	maxAttempts int,
-) (string, error) {
+) (gitwt.RebaseResult, error) {
 	q.updateEntry(unitID, storyID, func(cur *MergeQueueEntry) {
 		cur.Status = MergeStatusRebasing
 		cur.Error = ""
@@ -1030,7 +1087,7 @@ func (q *StoryMergeQueue) rebaseWithAutoRecovery(
 			cur.Status = MergeStatusFailed
 			cur.Error = fmt.Sprintf("Rebase 失败：%v", err)
 		})
-		return "", err
+		return gitwt.RebaseResult{}, err
 	}
 
 	attempts := 0
@@ -1050,7 +1107,7 @@ func (q *StoryMergeQueue) rebaseWithAutoRecovery(
 				cur.Attempts = attempts
 				cur.Error = errMsg
 			})
-			return "", fmt.Errorf("%w: %s", ErrMergeQueueConflict, errMsg)
+			return gitwt.RebaseResult{}, fmt.Errorf("%w: %s", ErrMergeQueueConflict, errMsg)
 		}
 
 		attempts++
@@ -1082,7 +1139,39 @@ func (q *StoryMergeQueue) rebaseWithAutoRecovery(
 		lastErr = nil
 	}
 
-	return strings.TrimSpace(res.HeadSHA), nil
+	return res, nil
+}
+
+// isZeroDiffRebase 判断 Rebase 无冲突完成后特性分支是否与基线分支完全一致（0 commits ahead）。
+// 仅在 Rebased=true、无冲突、AheadCount==0 且 BaseSHA 与 HeadSHA 非空且相等时返回 true，
+// 避免未显式填充 AheadCount 的历史测试替身被误判为 0-diff。
+func isZeroDiffRebase(res gitwt.RebaseResult) bool {
+	if !res.Rebased || res.HasConflicts || res.AheadCount > 0 {
+		return false
+	}
+	base := strings.TrimSpace(res.BaseSHA)
+	head := strings.TrimSpace(res.HeadSHA)
+	if base != "" && head != "" {
+		return strings.EqualFold(base, head)
+	}
+	return false
+}
+
+func (q *StoryMergeQueue) pushStoryBranchWithFallback(ctx context.Context, cfg gitwt.RepoConfig, worktreePath, branch string, preferForce bool) error {
+	if preferForce {
+		if err := q.deps.Worktree.PushStoryBranch(ctx, cfg, worktreePath, branch, true); err != nil {
+			if fallbackErr := q.deps.Worktree.PushStoryBranch(ctx, cfg, worktreePath, branch, false); fallbackErr != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := q.deps.Worktree.PushStoryBranch(ctx, cfg, worktreePath, branch, false); err != nil {
+		if forceErr := q.deps.Worktree.PushStoryBranch(ctx, cfg, worktreePath, branch, true); forceErr != nil {
+			return forceErr
+		}
+	}
+	return nil
 }
 
 func conflictFilePaths(files []gitwt.ConflictFile) []string {

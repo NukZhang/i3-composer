@@ -1,6 +1,7 @@
 package scm
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -9,7 +10,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/zhangkun/i3-composer/internal/gitcred"
 )
@@ -757,6 +760,302 @@ func TestDeleteBranchAllProvidersAndGuards(t *testing.T) {
 		}
 		if strings.Contains(err.Error(), token) {
 			t.Fatalf("gitee delete error leaked token: %q", err.Error())
+		}
+	})
+}
+
+func TestMergeReviewGitLab405CheckingRetryAndZeroDiffAndConflict(t *testing.T) {
+	origBackoffs := gitlabMergeRetryBackoffs
+	gitlabMergeRetryBackoffs = []time.Duration{
+		2 * time.Millisecond,
+		2 * time.Millisecond,
+		2 * time.Millisecond,
+		2 * time.Millisecond,
+		2 * time.Millisecond,
+	}
+	t.Cleanup(func() { gitlabMergeRetryBackoffs = origBackoffs })
+
+	t.Run("405 checking retries and succeeds", func(t *testing.T) {
+		var putCalls, getCalls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodPut && strings.HasSuffix(r.URL.EscapedPath(), "/merge_requests/11/merge"):
+				n := putCalls.Add(1)
+				if n <= 2 {
+					w.WriteHeader(http.StatusMethodNotAllowed)
+					_, _ = w.Write([]byte(`{"message":"Branch cannot be merged"}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"iid":11,"state":"merged","squash_commit_sha":"sha-after-checking-retry"}`))
+			case r.Method == http.MethodGet && strings.HasSuffix(r.URL.EscapedPath(), "/merge_requests/11"):
+				n := getCalls.Add(1)
+				status := "checking"
+				if n == 2 {
+					status = "preparing"
+				}
+				_, _ = w.Write([]byte(`{"iid":11,"state":"opened","merge_status":"checking","detailed_merge_status":"` + status + `","has_conflicts":false}`))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+
+		res, err := MergeReview(t.Context(), srv.Client(), MergeReviewRequest{
+			Ref: ReviewRef{
+				Ref:    Ref{Provider: "gitlab", BaseURL: srv.URL, Repo: "i3-products/pbc02", Token: "tok"},
+				Number: "11",
+			},
+		})
+		if err != nil {
+			t.Fatalf("checking 重试后应成功合并，实际 err=%v", err)
+		}
+		if !res.Merged || res.AlreadyMerged || res.MergeCommitSHA != "sha-after-checking-retry" {
+			t.Fatalf("unexpected result: %+v", res)
+		}
+		if putCalls.Load() != 3 || getCalls.Load() != 2 {
+			t.Fatalf("期望 PUT=3 GET=2，实际 PUT=%d GET=%d", putCalls.Load(), getCalls.Load())
+		}
+	})
+
+	t.Run("405 commits_status closes empty MR and converges idempotently", func(t *testing.T) {
+		var closeCalled atomic.Bool
+		var closeBody map[string]any
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodPut && strings.HasSuffix(r.URL.EscapedPath(), "/merge_requests/1/merge"):
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				_, _ = w.Write([]byte(`{"message":"405 Method Not Allowed"}`))
+			case r.Method == http.MethodGet && strings.HasSuffix(r.URL.EscapedPath(), "/merge_requests/1"):
+				_, _ = w.Write([]byte(`{"iid":1,"state":"opened","merge_status":"cannot_be_merged","detailed_merge_status":"commits_status","has_conflicts":false,"sha":"headsha123","diff_refs":{"base_sha":"headsha123","head_sha":"headsha123"}}`))
+			case r.Method == http.MethodPut && strings.HasSuffix(r.URL.EscapedPath(), "/merge_requests/1"):
+				closeCalled.Store(true)
+				_ = json.NewDecoder(r.Body).Decode(&closeBody)
+				_, _ = w.Write([]byte(`{"iid":1,"state":"closed"}`))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+
+		res, err := MergeReview(t.Context(), srv.Client(), MergeReviewRequest{
+			Ref: ReviewRef{
+				Ref:    Ref{Provider: "gitlab", BaseURL: srv.URL, Repo: "i3-products/pbc02", Token: "tok"},
+				Number: "1",
+			},
+		})
+		if err != nil {
+			t.Fatalf("commits_status 0-diff 不应报错（更不能报 ErrMergeConflict），实际 err=%v", err)
+		}
+		if !res.Merged || !res.AlreadyMerged || res.MergeCommitSHA != "headsha123" || !strings.Contains(res.Detail, "0 diff") {
+			t.Fatalf("unexpected 0-diff convergence result: %+v", res)
+		}
+		if !closeCalled.Load() || closeBody["state_event"] != "close" {
+			t.Fatalf("应调用 state_event=close 关闭空 MR，实际 called=%v body=%v", closeCalled.Load(), closeBody)
+		}
+	})
+
+	t.Run("405 equal diff_refs base_sha and head_sha converges even without commits_status", func(t *testing.T) {
+		var closeCalled atomic.Bool
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodPut && strings.HasSuffix(r.URL.EscapedPath(), "/merge_requests/2/merge"):
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = w.Write([]byte(`{"message":"Cannot merge"}`))
+			case r.Method == http.MethodGet && strings.HasSuffix(r.URL.EscapedPath(), "/merge_requests/2"):
+				_, _ = w.Write([]byte(`{"iid":2,"state":"opened","merge_status":"can_be_merged","detailed_merge_status":"mergeable","has_conflicts":false,"diff_refs":{"base_sha":"samesha999","head_sha":"samesha999"}}`))
+			case r.Method == http.MethodPut && strings.HasSuffix(r.URL.EscapedPath(), "/merge_requests/2"):
+				closeCalled.Store(true)
+				// 关闭失败也不应阻断 0-diff 收敛
+				w.WriteHeader(http.StatusInternalServerError)
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+
+		res, err := MergeReview(t.Context(), srv.Client(), MergeReviewRequest{
+			Ref: ReviewRef{
+				Ref:    Ref{Provider: "gitlab", BaseURL: srv.URL, Repo: "i3-products/pbc02", Token: "tok"},
+				Number: "2",
+			},
+		})
+		if err != nil {
+			t.Fatalf("base_sha==head_sha 0-diff 收敛不应因关闭失败而阻断，实际 err=%v", err)
+		}
+		if !res.Merged || !res.AlreadyMerged || res.MergeCommitSHA != "samesha999" || !closeCalled.Load() {
+			t.Fatalf("unexpected result=%+v closeCalled=%v", res, closeCalled.Load())
+		}
+	})
+
+	t.Run("405 has_conflicts true returns ErrMergeConflict without retry", func(t *testing.T) {
+		var putCalls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodPut && strings.HasSuffix(r.URL.EscapedPath(), "/merge_requests/3/merge"):
+				putCalls.Add(1)
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				_, _ = w.Write([]byte(`{"message":"Branch cannot be merged"}`))
+			case r.Method == http.MethodGet && strings.HasSuffix(r.URL.EscapedPath(), "/merge_requests/3"):
+				_, _ = w.Write([]byte(`{"iid":3,"state":"opened","merge_status":"cannot_be_merged","detailed_merge_status":"conflict","has_conflicts":true,"diff_refs":{"base_sha":"aaa","head_sha":"bbb"}}`))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+
+		_, err := MergeReview(t.Context(), srv.Client(), MergeReviewRequest{
+			Ref: ReviewRef{
+				Ref:    Ref{Provider: "gitlab", BaseURL: srv.URL, Repo: "i3-products/pbc02", Token: "tok"},
+				Number: "3",
+			},
+		})
+		if !errors.Is(err, ErrMergeConflict) {
+			t.Fatalf("has_conflicts=true 应准确返回 ErrMergeConflict，实际 err=%v", err)
+		}
+		if putCalls.Load() != 1 {
+			t.Fatalf("真实冲突不应浪费重试，PUT 次数=%d", putCalls.Load())
+		}
+	})
+
+	t.Run("405 non-conflict detailed status does not misreport ErrMergeConflict", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodPut && strings.HasSuffix(r.URL.EscapedPath(), "/merge_requests/4/merge"):
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				_, _ = w.Write([]byte(`{"message":"405 Method Not Allowed"}`))
+			case r.Method == http.MethodGet && strings.HasSuffix(r.URL.EscapedPath(), "/merge_requests/4"):
+				_, _ = w.Write([]byte(`{"iid":4,"state":"opened","merge_status":"can_be_merged","detailed_merge_status":"not_approved","has_conflicts":false,"diff_refs":{"base_sha":"aaa","head_sha":"bbb"}}`))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+
+		_, err := MergeReview(t.Context(), srv.Client(), MergeReviewRequest{
+			Ref: ReviewRef{
+				Ref:    Ref{Provider: "gitlab", BaseURL: srv.URL, Repo: "i3-products/pbc02", Token: "tok"},
+				Number: "4",
+			},
+		})
+		if err == nil || errors.Is(err, ErrMergeConflict) {
+			t.Fatalf("not_approved 不应误报 ErrMergeConflict，实际 err=%v", err)
+		}
+	})
+
+	t.Run("405 checking respects context cancellation", func(t *testing.T) {
+		gitlabMergeRetryBackoffs = []time.Duration{2 * time.Second}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPut {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				_, _ = w.Write([]byte(`{"message":"405"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"iid":5,"state":"opened","detailed_merge_status":"checking","has_conflicts":false}`))
+		}))
+		defer srv.Close()
+
+		ctx, cancel := context.WithTimeout(t.Context(), 40*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		_, err := MergeReview(ctx, srv.Client(), MergeReviewRequest{
+			Ref: ReviewRef{
+				Ref:    Ref{Provider: "gitlab", BaseURL: srv.URL, Repo: "i3-products/pbc02", Token: "tok"},
+				Number: "5",
+			},
+		})
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("期望超时取消错误，实际 err=%v", err)
+		}
+		if time.Since(start) > 800*time.Millisecond {
+			t.Fatalf("退避等待未尊重 ctx.Done()，耗时 %v", time.Since(start))
+		}
+	})
+}
+
+func TestCloseReviewAllProviders(t *testing.T) {
+	t.Run("gitlab close and 404 idempotent", func(t *testing.T) {
+		var gotMethod, gotPath string
+		var gotBody map[string]any
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotMethod = r.Method
+			gotPath = r.URL.EscapedPath()
+			_ = json.NewDecoder(r.Body).Decode(&gotBody)
+			if strings.HasSuffix(gotPath, "/99") {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_, _ = w.Write([]byte(`{"iid":12,"state":"closed"}`))
+		}))
+		defer srv.Close()
+
+		ref := ReviewRef{Ref: Ref{Provider: "gitlab", BaseURL: srv.URL, Repo: "g/d", Token: "t"}, Number: "12"}
+		if err := CloseReview(t.Context(), srv.Client(), ref); err != nil {
+			t.Fatalf("gitlab CloseReview failed: %v", err)
+		}
+		if gotMethod != http.MethodPut || gotPath != "/api/v4/projects/g%2Fd/merge_requests/12" || gotBody["state_event"] != "close" {
+			t.Fatalf("unexpected gitlab close request: %s %s %v", gotMethod, gotPath, gotBody)
+		}
+		ref.Number = "99"
+		if err := CloseReview(t.Context(), srv.Client(), ref); err != nil {
+			t.Fatalf("gitlab CloseReview 404 must be idempotent: %v", err)
+		}
+	})
+
+	t.Run("github close and 404 idempotent", func(t *testing.T) {
+		var gotMethod, gotPath string
+		var gotBody map[string]any
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotMethod = r.Method
+			gotPath = r.URL.Path
+			_ = json.NewDecoder(r.Body).Decode(&gotBody)
+			if strings.HasSuffix(gotPath, "/99") {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_, _ = w.Write([]byte(`{"number":7,"state":"closed"}`))
+		}))
+		defer srv.Close()
+
+		ref := ReviewRef{Ref: Ref{Provider: "github", BaseURL: srv.URL, Repo: "o/r", Token: "t"}, Number: "7"}
+		if err := CloseReview(t.Context(), srv.Client(), ref); err != nil {
+			t.Fatalf("github CloseReview failed: %v", err)
+		}
+		if gotMethod != http.MethodPatch || gotPath != "/repos/o/r/pulls/7" || gotBody["state"] != "closed" {
+			t.Fatalf("unexpected github close request: %s %s %v", gotMethod, gotPath, gotBody)
+		}
+		ref.Number = "99"
+		if err := CloseReview(t.Context(), srv.Client(), ref); err != nil {
+			t.Fatalf("github CloseReview 404 must be idempotent: %v", err)
+		}
+	})
+
+	t.Run("gitee close and 404 idempotent", func(t *testing.T) {
+		const token = "gitee-close-tok"
+		var gotMethod, gotPath string
+		var gotBody map[string]any
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotMethod = r.Method
+			gotPath = r.URL.Path
+			_ = json.NewDecoder(r.Body).Decode(&gotBody)
+			if strings.HasSuffix(gotPath, "/99") {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_, _ = w.Write([]byte(`{"number":3,"state":"closed"}`))
+		}))
+		defer srv.Close()
+
+		client := newGiteeTestClient(t, srv, token)
+		ref := ReviewRef{Ref: Ref{Provider: gitcred.GiteeProvider, Repo: "tombegin/i3-composer", Token: token}, Number: "3"}
+		if err := CloseReview(t.Context(), client, ref); err != nil {
+			t.Fatalf("gitee CloseReview failed: %v", err)
+		}
+		if gotMethod != http.MethodPatch || gotPath != "/api/v5/repos/tombegin/i3-composer/pulls/3" || gotBody["state"] != "closed" {
+			t.Fatalf("unexpected gitee close request: %s %s %v", gotMethod, gotPath, gotBody)
+		}
+		ref.Number = "99"
+		if err := CloseReview(t.Context(), client, ref); err != nil {
+			t.Fatalf("gitee CloseReview 404 must be idempotent: %v", err)
 		}
 	})
 }
