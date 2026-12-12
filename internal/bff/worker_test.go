@@ -214,3 +214,37 @@ func TestWorkerEvidenceReportsAccurateADStack(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkerRunCleanEnvFallbackAndUnknown404(t *testing.T) {
+	h := newHarness(t)
+	var seenSystem string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Messages []struct{ Role, Content string } `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil || len(in.Messages) != 2 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		seenSystem = in.Messages[0].Content
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"req-clean","model":"resolved-model","choices":[{"finish_reason":"stop","message":{"content":"洁净环境回执"}}],"usage":{"total_tokens":18}}`))
+	}))
+	t.Cleanup(upstream.Close)
+	prepareWorkerHarness(t, h, upstream.URL)
+
+	// 1. 洁净环境（未种入任何 agent）下，内置 6 名平台员工可直接派发任务并使用缺省中文岗位名。
+	resp, out := h.do(t, http.MethodPost, "/api/agents/x-ba/work", map[string]any{"task": "梳理洁净环境需求"}, RoleBA)
+	if resp.StatusCode != http.StatusOK || out["text"] != "洁净环境回执" {
+		t.Fatalf("洁净环境下派发 x-ba 任务应成功，HTTP %d: %v", resp.StatusCode, out)
+	}
+	if !strings.HasPrefix(seenSystem, "你是X-业务分析工程师。") {
+		t.Fatalf("洁净环境回退系统提示词应带默认岗位名，实际 %q", seenSystem)
+	}
+
+	// 2. 非内置未知员工 ID 仍返回 404。
+	respUnknown, _ := h.do(t, http.MethodPost, "/api/agents/unknown-worker/work", map[string]any{"task": "测试未知员工"}, RoleDA)
+	if respUnknown.StatusCode != http.StatusNotFound {
+		t.Fatalf("未知员工 ID 应返回 404，实际 %d", respUnknown.StatusCode)
+	}
+}

@@ -66,8 +66,8 @@ let clockTimer = null;
 const historyAborts = new Map();
 const historyReqSeqs = new Map();
 
-const products = computed(() => S.agents.filter((a) => a.product));
-const rawWorkers = computed(() => S.agents.filter((a) => !a.product));
+const products = computed(() => (Array.isArray(S.agents) ? S.agents : []).filter((a) => a && a.product));
+const rawWorkers = computed(() => (Array.isArray(S.agents) ? S.agents : []).filter((a) => a && !a.product));
 const mergedWorkers = computed(() => mergeWorkerActivity(rawWorkers.value, activitySnapshot.value));
 const workers = computed(() => sortPlatformWorkers(mergedWorkers.value));
 
@@ -101,7 +101,7 @@ function workerDuty(a) {
 }
 
 function workerDisplayName(a) {
-  return a?.n || getPlatformWorkerMeta(a?.id)?.name || a?.id || '';
+  return a?.n || a?.name || getPlatformWorkerMeta(a?.id)?.name || a?.id || '';
 }
 
 function workerModel(a) {
@@ -733,7 +733,9 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
-    <div v-if="!workers.length" class="small muted">暂无已登记的平台员工。</div>
+    <div v-if="!workers.length" class="small muted">
+      {{ activityRefreshing ? '正在加载平台员工…' : '暂无已登记的平台员工。' }}
+    </div>
 
     <div class="wf-worker-list">
       <div

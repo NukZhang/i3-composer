@@ -344,3 +344,84 @@ func TestWorkerConfigAPIsPersistenceValidationAndActivity(t *testing.T) {
 		t.Fatalf("停用员工手动派发应返回 409，实际 %d", respBlocked.StatusCode)
 	}
 }
+
+func TestGetWorkersActivityCleanEnvFallbackAndLedgerOverride(t *testing.T) {
+	h := newHarness(t)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(upstream.Close)
+	prepareWorkerHarness(t, h, upstream.URL)
+
+	// 1. 洁净环境（未灌入演示种子数据）下 GET /api/agents 保持返回空数组，不改动原有接口契约。
+	respAgents, agentsOut := h.do(t, http.MethodGet, "/api/agents", nil, RoleDA)
+	if respAgents.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/agents HTTP %d: %v", respAgents.StatusCode, agentsOut)
+	}
+	if list, _ := agentsOut["agents"].([]any); len(list) != 0 {
+		t.Fatalf("空账本下 GET /api/agents 应返回空数组，实际 %d 条", len(list))
+	}
+
+	// 2. 空账本下 GET /api/workers/activity 仍返回全部 6 名平台员工，且每名均携带非空 prompt/name/spe/role/canRun。
+	respAct, actOut := h.do(t, http.MethodGet, "/api/workers/activity", nil, RoleDA)
+	if respAct.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/workers/activity HTTP %d: %v", respAct.StatusCode, actOut)
+	}
+	if actOut["defaultModel"] != "test-model" {
+		t.Fatalf("defaultModel = %v, want test-model", actOut["defaultModel"])
+	}
+	items, _ := actOut["items"].([]any)
+	if len(items) != len(domain.PlatformWorkerIDs) {
+		t.Fatalf("空账本下 activity 应返回 %d 名平台员工，实际 %d", len(domain.PlatformWorkerIDs), len(items))
+	}
+	for i, wantID := range domain.PlatformWorkerIDs {
+		it, _ := items[i].(map[string]any)
+		if it["agentId"] != wantID {
+			t.Fatalf("items[%d].agentId = %v, want %q", i, it["agentId"], wantID)
+		}
+		prompt, _ := it["prompt"].(string)
+		name, _ := it["name"].(string)
+		spe, _ := it["spe"].(string)
+		role, _ := it["role"].(string)
+		if strings.TrimSpace(prompt) == "" {
+			t.Fatalf("空账本下平台员工 %s 缺少基础职责提示词 prompt：%v", wantID, it)
+		}
+		if strings.TrimSpace(name) == "" || strings.TrimSpace(spe) == "" || strings.TrimSpace(role) == "" {
+			t.Fatalf("空账本下平台员工 %s 缺少展示元数据：%v", wantID, it)
+		}
+		if it["effectiveModel"] != "test-model" {
+			t.Fatalf("平台员工 %s effectiveModel = %v, want test-model", wantID, it["effectiveModel"])
+		}
+		if it["canRun"] != true {
+			t.Fatalf("平台员工 %s canRun 应为 true，实际 %v", wantID, it["canRun"])
+		}
+		cfg, _ := it["config"].(map[string]any)
+		if cfg["enabled"] != true || cfg["maxConcurrency"] != float64(domain.DefaultWorkerMaxConcurrency) {
+			t.Fatalf("平台员工 %s 默认 config 不符：%v", wantID, cfg)
+		}
+	}
+
+	// 3. 若账本中存在某员工自定义 prompt，优先返回账本 prompt，其余未登记员工仍回退内置默认 prompt。
+	customBA := goodAgent()
+	customBA.ID = "x-ba"
+	customBA.Name = "账本定制业务分析"
+	customBA.Prompt = "账本自定义基础职责提示词"
+	seedAgent(t, h.st, customBA, 0, 0)
+
+	respAct2, actOut2 := h.do(t, http.MethodGet, "/api/workers/activity", nil, RoleDA)
+	if respAct2.StatusCode != http.StatusOK {
+		t.Fatalf("第二次 GET /api/workers/activity HTTP %d: %v", respAct2.StatusCode, actOut2)
+	}
+	items2, _ := actOut2["items"].([]any)
+	if len(items2) != len(domain.PlatformWorkerIDs) {
+		t.Fatalf("期望 6 名平台员工，实际 %d", len(items2))
+	}
+	baItem, _ := items2[0].(map[string]any)
+	if baItem["name"] != "账本定制业务分析" || baItem["prompt"] != "账本自定义基础职责提示词" {
+		t.Fatalf("应优先取账本中 x-ba 的 name/prompt：%v", baItem)
+	}
+	feItem, _ := items2[2].(map[string]any)
+	if prompt, _ := feItem["prompt"].(string); strings.TrimSpace(prompt) == "" {
+		t.Fatalf("未登记在账本的 x-fe 仍应回退默认 prompt：%v", feItem)
+	}
+}

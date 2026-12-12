@@ -147,8 +147,27 @@ func (s *Server) workerRun(w http.ResponseWriter, r *http.Request, c reqCtx) err
 		return err
 	}
 	a := av.Agents[c.ItemID]
-	if a == nil || a.Product {
+	if a != nil && a.Product {
 		return fmt.Errorf("%w：平台员工 %s", errNotFound, c.ItemID)
+	}
+	if a == nil {
+		// 洁净环境（未灌入演示种子）下内置 6 名平台员工尚未登记在 agents 账本，
+		// 仅针对平台员工白名单按内置名称与职责回退，保持非内置未知员工 ID 返回 404。
+		if !domain.IsPlatformWorker(c.ItemID) {
+			return fmt.Errorf("%w：平台员工 %s", errNotFound, c.ItemID)
+		}
+		def := defaultPlatformWorkerOf(c.ItemID)
+		a = &domain.Agent{
+			ID:     c.ItemID,
+			Name:   def.Name,
+			Spe:    def.Spe,
+			Role:   def.Role,
+			Prompt: def.Prompt,
+		}
+	}
+	workerName := strings.TrimSpace(a.Name)
+	if workerName == "" {
+		workerName = defaultPlatformWorkerOf(a.ID).Name
 	}
 	rt, err := s.ResolveWorkerRuntime(r.Context(), a.ID)
 	if err != nil {
@@ -220,7 +239,7 @@ func (s *Server) workerRun(w http.ResponseWriter, r *http.Request, c reqCtx) err
 			releaseSlot()
 			s.publish("", "worker.finished", map[string]any{"id": a.ID})
 		}()
-		instruction := "你是" + a.Name + "。\n\n" + job.Instruction + "\n" + workerCommonPrompt
+		instruction := "你是" + workerName + "。\n\n" + job.Instruction + "\n" + workerCommonPrompt
 		if a.ID == "x-reviewer" {
 			instruction = buildReviewerSystemPrompt(instruction, rt)
 		} else {

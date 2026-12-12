@@ -13,6 +13,7 @@ import (
 
 	"github.com/zhangkun/i3-composer/internal/agentexec"
 	"github.com/zhangkun/i3-composer/internal/domain"
+	"github.com/zhangkun/i3-composer/internal/seed"
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
@@ -53,12 +54,81 @@ type WorkerActivityItem struct {
 	AgentID        string              `json:"agentId"`
 	Name           string              `json:"name,omitempty"`
 	Spe            string              `json:"spe,omitempty"`
+	Role           string              `json:"role,omitempty"`
+	Prompt         string              `json:"prompt,omitempty"`
 	EffectiveModel string              `json:"effectiveModel,omitempty"`
+	CanRun         bool                `json:"canRun"`
 	Running        bool                `json:"running"`
 	ActiveCount    int                 `json:"activeCount"`
 	ActiveTasks    []WorkerActiveTask  `json:"activeTasks"`
 	Stats          WorkerStats         `json:"stats"`
 	Config         domain.WorkerConfig `json:"config"`
+}
+
+// defaultPlatformWorkerMeta 缓存内置 6 名平台员工的缺省展示元数据与基础职责提示词，
+// 用于无演示种子数据（SEED_DEMO=0）的洁净环境回退，不改动 GET /api/agents 账本语义。
+type defaultPlatformWorkerMeta struct {
+	Name   string
+	Spe    string
+	Role   string
+	Prompt string
+}
+
+var (
+	defaultPlatformWorkersOnce sync.Once
+	defaultPlatformWorkersMap  map[string]defaultPlatformWorkerMeta
+)
+
+func loadDefaultPlatformWorkers() map[string]defaultPlatformWorkerMeta {
+	defaultPlatformWorkersOnce.Do(func() {
+		m := make(map[string]defaultPlatformWorkerMeta, len(domain.PlatformWorkerIDs))
+		if agents, err := seed.Agents(); err == nil {
+			for _, a := range agents {
+				if !a.Product && domain.IsPlatformWorker(a.ID) {
+					m[a.ID] = defaultPlatformWorkerMeta{
+						Name:   strings.TrimSpace(a.Name),
+						Spe:    strings.TrimSpace(a.Spe),
+						Role:   strings.TrimSpace(a.Role),
+						Prompt: strings.TrimSpace(a.Prompt),
+					}
+				}
+			}
+		}
+		// 兜底保障：若种子定义缺失任意内置员工的元数据，按内置岗位表与内嵌系统提示词补齐。
+		fallbackMeta := map[string]struct{ name, spe, role string }{
+			"x-ba":       {"X-业务分析工程师", "BRD 续写 / backlog 拆解建议", "业务_worker"},
+			"x-ui":       {"X-原型工程师", "原型生成 / 按批注重生成", "原型_worker"},
+			"x-fe":       {"X-全栈工程师", "代码生成 / 修 bug / 单元测试", "开发_worker"},
+			"x-reviewer": {"X-代码评审官", "独立审码、架构合规与数据持久化红线把关", "评审_worker"},
+			"x-qa":       {"X-测试工程师", "BDD 验收 / 测试报告 / 还原对比", "测试_worker"},
+			"x-ops":      {"X-运维工程师", "镜像构建 / 部署 / 健康检查", "交付_worker"},
+		}
+		for _, id := range domain.PlatformWorkerIDs {
+			cur := m[id]
+			fb := fallbackMeta[id]
+			if cur.Name == "" {
+				cur.Name = fb.name
+			}
+			if cur.Spe == "" {
+				cur.Spe = fb.spe
+			}
+			if cur.Role == "" {
+				cur.Role = fb.role
+			}
+			if cur.Prompt == "" {
+				if job, ok := workerJobs[id]; ok {
+					cur.Prompt = strings.TrimSpace(job.Instruction)
+				}
+			}
+			m[id] = cur
+		}
+		defaultPlatformWorkersMap = m
+	})
+	return defaultPlatformWorkersMap
+}
+
+func defaultPlatformWorkerOf(id string) defaultPlatformWorkerMeta {
+	return loadDefaultPlatformWorkers()[id]
 }
 
 type slotWaiter struct {
@@ -596,9 +666,19 @@ func (s *Server) getWorkersActivity(w http.ResponseWriter, r *http.Request, c re
 		if cfg.ModelOverride != "" {
 			effectiveModel = cfg.ModelOverride
 		}
+		def := defaultPlatformWorkerOf(id)
+		canRun := false
+		if job, ok := workerJobs[id]; ok {
+			canRun = c.can(job.Act)
+		}
 		item := WorkerActivityItem{
 			AgentID:        id,
+			Name:           def.Name,
+			Spe:            def.Spe,
+			Role:           def.Role,
+			Prompt:         def.Prompt,
 			EffectiveModel: effectiveModel,
+			CanRun:         canRun,
 			Running:        len(tasks) > 0 || legacyActive[id],
 			ActiveCount:    len(tasks),
 			ActiveTasks:    tasks,
@@ -606,8 +686,18 @@ func (s *Server) getWorkersActivity(w http.ResponseWriter, r *http.Request, c re
 			Config:         cfg,
 		}
 		if a := av.Agents[id]; a != nil {
-			item.Name = a.Name
-			item.Spe = a.Spe
+			if strings.TrimSpace(a.Name) != "" {
+				item.Name = a.Name
+			}
+			if strings.TrimSpace(a.Spe) != "" {
+				item.Spe = a.Spe
+			}
+			if strings.TrimSpace(a.Role) != "" {
+				item.Role = a.Role
+			}
+			if strings.TrimSpace(a.Prompt) != "" {
+				item.Prompt = a.Prompt
+			}
 		}
 		items = append(items, item)
 	}

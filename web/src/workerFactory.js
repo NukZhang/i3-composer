@@ -473,9 +473,118 @@ export function formatElapsedDuration(startedAt, nowMs = Date.now()) {
   return m > 0 ? `${h}h ${m}m` : `${h}h`;
 }
 
+function buildWorkerStatusFromSummary(id, baseWorker, summary, defaultModel, isSynthesized = false) {
+  const base = baseWorker && typeof baseWorker === 'object' ? baseWorker : {};
+  const cfg = summary?.config && typeof summary.config === 'object' ? summary.config : null;
+  const nextWorker = {
+    ...base,
+    defaultModel: base.defaultModel || defaultModel || base.model || '',
+  };
+
+  if (summary) {
+    if (summary.defaultModel) {
+      nextWorker.defaultModel = summary.defaultModel;
+    } else if (!nextWorker.defaultModel && defaultModel) {
+      nextWorker.defaultModel = defaultModel;
+    }
+
+    if (summary.model !== undefined) {
+      nextWorker.model = summary.model;
+    } else if (summary.effectiveModel !== undefined) {
+      nextWorker.model = summary.effectiveModel;
+    }
+
+    if (summary.modelOverride !== undefined) {
+      nextWorker.modelOverride = summary.modelOverride;
+    } else if (cfg) {
+      nextWorker.modelOverride = cfg.modelOverride ?? '';
+    }
+
+    if (summary.systemPromptExtra !== undefined) {
+      nextWorker.systemPromptExtra = summary.systemPromptExtra;
+    } else if (cfg) {
+      nextWorker.systemPromptExtra = cfg.systemPromptExtra ?? '';
+    }
+
+    if (summary.maxConcurrency !== undefined) {
+      nextWorker.maxConcurrency = summary.maxConcurrency;
+    } else if (cfg && typeof cfg.maxConcurrency === 'number') {
+      nextWorker.maxConcurrency = cfg.maxConcurrency;
+    }
+
+    if (summary.enabled !== undefined) {
+      nextWorker.enabled = summary.enabled;
+    } else if (cfg && typeof cfg.enabled === 'boolean') {
+      nextWorker.enabled = cfg.enabled;
+    }
+
+    if (summary.maxReworkRounds !== undefined) {
+      nextWorker.maxReworkRounds = summary.maxReworkRounds;
+    } else if (cfg && cfg.maxReworkRounds !== undefined) {
+      nextWorker.maxReworkRounds = cfg.maxReworkRounds;
+    }
+
+    if (summary.reviewStrictness !== undefined) {
+      nextWorker.reviewStrictness = summary.reviewStrictness;
+    } else if (cfg && cfg.reviewStrictness !== undefined) {
+      nextWorker.reviewStrictness = cfg.reviewStrictness;
+    }
+
+    if (summary.canRun !== undefined) {
+      nextWorker.canRun = summary.canRun;
+    } else if (isSynthesized) {
+      nextWorker.canRun = Boolean(getPlatformWorkerMeta(id));
+    }
+
+    if (Array.isArray(summary.activeTasks)) {
+      nextWorker.activeTasks = summary.activeTasks;
+    } else if (isSynthesized && !Array.isArray(nextWorker.activeTasks)) {
+      nextWorker.activeTasks = [];
+    }
+
+    if (typeof summary.activeCount === 'number') {
+      nextWorker.activeCount = summary.activeCount;
+    } else if (isSynthesized) {
+      nextWorker.activeCount = Array.isArray(nextWorker.activeTasks) ? nextWorker.activeTasks.length : 0;
+    }
+
+    if (typeof summary.running === 'boolean') {
+      nextWorker.running = summary.running;
+    } else if (isSynthesized) {
+      nextWorker.running = nextWorker.activeCount > 0;
+    }
+
+    if (summary.stats && typeof summary.stats === 'object') {
+      nextWorker.stats = summary.stats;
+    } else if (isSynthesized && !nextWorker.stats) {
+      nextWorker.stats = { totalRuns: 0, successRuns: 0, failedRuns: 0, totalTokens: 0 };
+    }
+  }
+
+  if (isSynthesized) {
+    if (nextWorker.model === undefined) {
+      nextWorker.model = nextWorker.modelOverride || nextWorker.defaultModel || '';
+    }
+    if (nextWorker.modelOverride === undefined) nextWorker.modelOverride = '';
+    if (nextWorker.systemPromptExtra === undefined) nextWorker.systemPromptExtra = '';
+    if (nextWorker.maxConcurrency === undefined) nextWorker.maxConcurrency = DEFAULT_MAX_CONCURRENCY;
+    if (nextWorker.enabled === undefined) nextWorker.enabled = true;
+    if (id === 'x-fe' && !nextWorker.maxReworkRounds) {
+      nextWorker.maxReworkRounds = DEFAULT_MAX_REWORK_ROUNDS;
+    }
+    if (id === 'x-reviewer' && !nextWorker.reviewStrictness) {
+      nextWorker.reviewStrictness = DEFAULT_REVIEW_STRICTNESS;
+    }
+  }
+
+  return nextWorker;
+}
+
 // 将 GET /api/workers/activity 响应合并到平台员工列表投影（无副作用，返回新数组）。
 // 同时兼容两种 items 结构：
-//   1. 按员工聚合项（含 agentId/id 与 activeTasks/stats/running 等）；
+//   1. 按员工聚合项（含 agentId/id 与 activeTasks/stats/config/running 等）；
+//      当 workers 缺少某内置平台员工（如无演示种子数据的洁净环境 GET /api/agents 返回 []）时，
+//      自动按摘要合成完整平台员工对象，避免 Agent 工厂显示「平台员工 0 名」。
 //   2. 扁平任务列表（含 taskId + agentId + stage）。
 export function mergeWorkerActivity(workers, activityResp) {
   if (!Array.isArray(workers)) return [];
@@ -493,6 +602,7 @@ export function mergeWorkerActivity(workers, activityResp) {
     if (!id) continue;
     const isSummary = Array.isArray(item.activeTasks)
       || (item.stats && typeof item.stats === 'object')
+      || (item.config && typeof item.config === 'object')
       || typeof item.running === 'boolean'
       || typeof item.activeCount === 'number'
       || typeof item.maxConcurrency === 'number';
@@ -507,45 +617,77 @@ export function mergeWorkerActivity(workers, activityResp) {
 
   const isSummaryResponse = summaryByAgent.size > 0;
   const isFlatTaskResponse = !isSummaryResponse && Array.isArray(activityResp.items);
+  const seenIds = new Set();
 
-  return workers.map((agent) => {
+  const mergedExisting = workers.map((agent) => {
     if (!agent || typeof agent !== 'object') return agent;
     const id = String(agent.id || '').trim().toLowerCase();
+    if (id) seenIds.add(id);
     const baseWorker = agent.worker && typeof agent.worker === 'object' ? agent.worker : {};
     const summary = summaryByAgent.get(id);
     const flatTasks = flatTasksByAgent.get(id);
 
-    const nextWorker = {
-      ...baseWorker,
-      defaultModel: baseWorker.defaultModel || defaultModel || baseWorker.model || '',
-    };
-
+    let nextWorker;
     if (summary) {
-      if (summary.model !== undefined) nextWorker.model = summary.model;
-      if (summary.defaultModel) nextWorker.defaultModel = summary.defaultModel;
-      if (summary.modelOverride !== undefined) nextWorker.modelOverride = summary.modelOverride;
-      if (summary.systemPromptExtra !== undefined) nextWorker.systemPromptExtra = summary.systemPromptExtra;
-      if (summary.maxConcurrency !== undefined) nextWorker.maxConcurrency = summary.maxConcurrency;
-      if (summary.enabled !== undefined) nextWorker.enabled = summary.enabled;
-      if (summary.maxReworkRounds !== undefined) nextWorker.maxReworkRounds = summary.maxReworkRounds;
-      if (summary.reviewStrictness !== undefined) nextWorker.reviewStrictness = summary.reviewStrictness;
-      if (summary.canRun !== undefined) nextWorker.canRun = summary.canRun;
-      if (Array.isArray(summary.activeTasks)) nextWorker.activeTasks = summary.activeTasks;
-      if (typeof summary.activeCount === 'number') nextWorker.activeCount = summary.activeCount;
-      if (typeof summary.running === 'boolean') nextWorker.running = summary.running;
-      if (summary.stats && typeof summary.stats === 'object') nextWorker.stats = summary.stats;
-    } else if (isFlatTaskResponse) {
-      const list = flatTasks || [];
-      nextWorker.activeTasks = list;
-      nextWorker.activeCount = list.length;
-      nextWorker.running = list.length > 0;
+      nextWorker = buildWorkerStatusFromSummary(id, baseWorker, summary, defaultModel, false);
+    } else {
+      nextWorker = {
+        ...baseWorker,
+        defaultModel: baseWorker.defaultModel || defaultModel || baseWorker.model || '',
+      };
+      if (isFlatTaskResponse) {
+        const list = flatTasks || [];
+        nextWorker.activeTasks = list;
+        nextWorker.activeCount = list.length;
+        nextWorker.running = list.length > 0;
+      }
     }
 
-    return {
+    const merged = {
       ...agent,
       worker: nextWorker,
     };
+    if (summary) {
+      const summaryName = String(summary.name || summary.n || '').trim();
+      const summarySpe = String(summary.spe || '').trim();
+      const summaryPrompt = String(summary.prompt || '').trim();
+      const summaryRole = String(summary.role || '').trim();
+      if (!merged.n && summaryName) merged.n = summaryName;
+      if (!merged.spe && summarySpe) merged.spe = summarySpe;
+      if (!merged.prompt && summaryPrompt) merged.prompt = summaryPrompt;
+      if (!merged.role && summaryRole) merged.role = summaryRole;
+    }
+    return merged;
   });
+
+  if (!isSummaryResponse) {
+    return mergedExisting;
+  }
+
+  const synthesized = [];
+  for (const [id, summary] of summaryByAgent.entries()) {
+    if (seenIds.has(id)) continue;
+    const meta = getPlatformWorkerMeta(id);
+    const displayName = String(summary.name || summary.n || meta?.name || id).trim();
+    const spe = String(summary.spe || meta?.duty || '').trim();
+    const prompt = String(summary.prompt || '').trim();
+    const role = String(summary.role || '').trim();
+    synthesized.push({
+      id,
+      n: displayName,
+      name: displayName,
+      spe,
+      prompt,
+      role,
+      product: false,
+      worker: buildWorkerStatusFromSummary(id, {}, summary, defaultModel, true),
+    });
+  }
+
+  if (!synthesized.length) {
+    return mergedExisting;
+  }
+  return [...mergedExisting, ...sortPlatformWorkers(synthesized)];
 }
 
 // 兼容尚未升级 Wave 1 后端的旧部署：404 / 405 / 501 视为接口未启用，静默降级。

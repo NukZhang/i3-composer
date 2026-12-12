@@ -299,6 +299,218 @@ test('workerStatusMeta、effectiveWorkerModel 与 mergeWorkerActivity：实时�
   assert.equal(isWorkerApiUnsupportedError({ status: 500 }), false);
 });
 
+test('mergeWorkerActivity（洁净环境 #IL2DAR）：空 workers 合成 6 名内置平台员工且不重复、保留已有字段', () => {
+  const activityResp = {
+    defaultModel: 'deepseek-v4.1-flash',
+    items: [
+      // 故意打乱顺序，验证自动按固定 6 岗顺序输出
+      {
+        agentId: 'x-ops',
+        name: 'X-运维工程师',
+        spe: '镜像构建 / 部署 / 健康检查',
+        role: '交付_worker',
+        prompt: '负责构建制品与批次部署。',
+        effectiveModel: 'deepseek-v4.1-flash',
+        canRun: true,
+        running: false,
+        activeCount: 0,
+        activeTasks: [],
+        stats: { totalRuns: 0, successRuns: 0, failedRuns: 0, totalTokens: 0 },
+        config: { agentId: 'x-ops', maxConcurrency: 3, enabled: true },
+      },
+      {
+        agentId: 'x-fe',
+        name: 'X-全栈工程师',
+        spe: '代码生成 / 修 bug / 单元测试',
+        role: '开发_worker',
+        prompt: '严格遵循 Spec Kit 实现前后端代码。',
+        effectiveModel: 'claude-sonnet-4',
+        canRun: true,
+        running: true,
+        activeCount: 1,
+        activeTasks: [
+          { taskId: 'wt-fe-1', agentId: 'x-fe', unit: 'pbc01', storyId: 'US-01', stage: 'codegen', detail: '实现订单接口' },
+        ],
+        stats: { totalRuns: 6, successRuns: 5, failedRuns: 1, totalTokens: 42000, lastRunAt: '2026-12-13T01:00:00Z' },
+        config: {
+          agentId: 'x-fe',
+          modelOverride: 'claude-sonnet-4',
+          systemPromptExtra: '优先复用仓储层',
+          maxConcurrency: 5,
+          enabled: true,
+          maxReworkRounds: 4,
+        },
+      },
+      {
+        agentId: 'x-ba',
+        name: 'X-业务分析工程师',
+        spe: 'BRD 续写 / backlog 拆解建议',
+        role: '业务_worker',
+        prompt: '负责 BRD 续写与 Backlog 拆解。',
+        effectiveModel: 'deepseek-v4.1-flash',
+        canRun: true,
+        running: false,
+        activeCount: 0,
+        activeTasks: [],
+        stats: { totalRuns: 2, successRuns: 2, failedRuns: 0, totalTokens: 3600 },
+        config: { agentId: 'x-ba', maxConcurrency: 3, enabled: true },
+      },
+      {
+        agentId: 'x-reviewer',
+        name: 'X-代码评审官',
+        spe: '独立审码、架构合规与数据持久化红线把关',
+        role: '评审_worker',
+        prompt: '只读审查提交源码与变更 diff。',
+        effectiveModel: 'deepseek-r1',
+        canRun: true,
+        running: false,
+        activeCount: 0,
+        activeTasks: [],
+        stats: { totalRuns: 3, successRuns: 3, failedRuns: 0, totalTokens: 18500 },
+        config: {
+          agentId: 'x-reviewer',
+          modelOverride: 'deepseek-r1',
+          maxConcurrency: 2,
+          enabled: false,
+          reviewStrictness: 'strict',
+        },
+      },
+      {
+        agentId: 'x-qa',
+        name: 'X-测试工程师',
+        spe: 'BDD 验收 / 测试报告 / 还原对比',
+        role: '测试_worker',
+        prompt: '执行 Spec Kit 全链路质量验证。',
+        effectiveModel: 'deepseek-v4.1-flash',
+        canRun: true,
+        running: false,
+        activeCount: 0,
+        activeTasks: [],
+        stats: { totalRuns: 1, successRuns: 1, failedRuns: 0, totalTokens: 1200 },
+        config: { agentId: 'x-qa', maxConcurrency: 3, enabled: true },
+      },
+      {
+        agentId: 'x-ui',
+        name: 'X-原型工程师',
+        spe: '原型生成 / 按批注重生成',
+        role: '原型_worker',
+        prompt: '按 PRD 与批注产出高保真原型草稿。',
+        effectiveModel: 'deepseek-v4.1-flash',
+        canRun: true,
+        running: false,
+        activeCount: 0,
+        activeTasks: [],
+        stats: { totalRuns: 0, successRuns: 0, failedRuns: 0, totalTokens: 0 },
+        config: { agentId: 'x-ui', maxConcurrency: 3, enabled: true },
+      },
+    ],
+  };
+
+  // 1. 洁净环境 workers=[]：合成全部 6 名平台员工，顺序对齐 PLATFORM_WORKER_ORDER，字段完整
+  const synthesized = sortPlatformWorkers(mergeWorkerActivity([], activityResp));
+  assert.deepEqual(
+    synthesized.map((w) => w.id),
+    ['x-ba', 'x-ui', 'x-fe', 'x-reviewer', 'x-qa', 'x-ops'],
+  );
+  assert.equal(new Set(synthesized.map((w) => w.id)).size, 6, '不应产生重复员工条目');
+
+  for (const w of synthesized) {
+    assert.ok(w.n && w.name && w.n === w.name, `${w.id} 应具备展示名称`);
+    assert.ok(w.spe, `${w.id} 应具备职责摘要`);
+    assert.ok(w.prompt, `${w.id} 应具备基础职责提示词`);
+    assert.ok(w.role, `${w.id} 应具备角色标识`);
+    assert.equal(w.product, false, `${w.id} 不应被标记为交付产物`);
+    assert.equal(w.worker.defaultModel, 'deepseek-v4.1-flash');
+    assert.equal(w.worker.canRun, true);
+  }
+
+  const fe = synthesized.find((w) => w.id === 'x-fe');
+  assert.equal(fe.worker.model, 'claude-sonnet-4');
+  assert.equal(fe.worker.modelOverride, 'claude-sonnet-4');
+  assert.equal(fe.worker.systemPromptExtra, '优先复用仓储层');
+  assert.equal(fe.worker.maxConcurrency, 5);
+  assert.equal(fe.worker.maxReworkRounds, 4);
+  assert.equal(fe.worker.enabled, true);
+  assert.equal(fe.worker.running, true);
+  assert.equal(activeCountOfWorker(fe.worker), 1);
+  assert.equal(effectiveWorkerModel(fe.worker), 'claude-sonnet-4');
+  assert.equal(formatWorkerStats(fe.worker.stats)?.totalRuns, 6);
+  assert.equal(formatWorkerStats(fe.worker.stats)?.tokensText, '42.0k');
+  assert.deepEqual(createWorkerConfigForm(fe.worker), {
+    enabled: true,
+    modelOverride: 'claude-sonnet-4',
+    maxConcurrency: 5,
+    maxReworkRounds: 4,
+    reviewStrictness: 'standard',
+    systemPromptExtra: '优先复用仓储层',
+  });
+
+  const reviewer = synthesized.find((w) => w.id === 'x-reviewer');
+  assert.equal(reviewer.worker.modelOverride, 'deepseek-r1');
+  assert.equal(reviewer.worker.reviewStrictness, 'strict');
+  assert.equal(reviewer.worker.enabled, false);
+  assert.equal(workerStatusMeta(reviewer.worker).key, 'disabled');
+
+  // 2. 部分已登记 + activityResp 含全部 6 名：不重复卡片、保留既有字段、并同步最新 config/stats
+  const partialWorkers = [
+    {
+      id: 'x-fe',
+      n: '自定义全栈名',
+      spe: '账本原职责',
+      prompt: '账本原提示词',
+      ver: '2.0.0',
+      customFlag: 'keep-me',
+      worker: {
+        model: 'old-model',
+        defaultModel: 'deepseek-v4.1-flash',
+        modelOverride: 'old-override',
+        maxConcurrency: 3,
+        enabled: true,
+      },
+    },
+    {
+      id: 'x-ba',
+      n: 'X-业务分析工程师',
+      prompt: '账本 BA 提示词',
+      worker: {
+        model: 'old-ba-override',
+        defaultModel: 'deepseek-v4.1-flash',
+        modelOverride: 'old-ba-override',
+        maxConcurrency: 3,
+        enabled: true,
+      },
+    },
+  ];
+  const mixed = sortPlatformWorkers(mergeWorkerActivity(partialWorkers, activityResp));
+  assert.equal(mixed.length, 6, '部分合并后应正好为 6 名员工，无重复卡片');
+  assert.deepEqual(
+    mixed.map((w) => w.id),
+    ['x-ba', 'x-ui', 'x-fe', 'x-reviewer', 'x-qa', 'x-ops'],
+  );
+  const mixedFe = mixed.find((w) => w.id === 'x-fe');
+  assert.equal(mixedFe.n, '自定义全栈名', '已有名称不被覆盖');
+  assert.equal(mixedFe.prompt, '账本原提示词', '已有提示词不被覆盖');
+  assert.equal(mixedFe.ver, '2.0.0', '原有附加字段不丢失');
+  assert.equal(mixedFe.customFlag, 'keep-me', '原有自定义字段不丢失');
+  assert.equal(mixedFe.worker.modelOverride, 'claude-sonnet-4', '最新 config.modelOverride 应合并生效');
+  assert.equal(mixedFe.worker.maxConcurrency, 5, '最新 config.maxConcurrency 应合并生效');
+  assert.equal(mixedFe.worker.stats.totalTokens, 42000, '最新 stats 应合并生效');
+
+  // x-ba 的 activityResp.config 中省略了 modelOverride（后端 omitempty 语义），应清掉旧 override
+  const mixedBa = mixed.find((w) => w.id === 'x-ba');
+  assert.equal(mixedBa.worker.modelOverride, '', '配置清空 modelOverride 后不应残留旧覆盖值');
+  assert.equal(effectiveWorkerModel(mixedBa.worker), 'deepseek-v4.1-flash');
+
+  // 3. 扁平任务形态下空 workers 不误合成为员工卡片
+  const emptyFlat = mergeWorkerActivity([], {
+    defaultModel: 'deepseek-v4.1-flash',
+    items: [
+      { taskId: 'wt-99', agentId: 'x-fe', unit: 'pbc01', stage: 'codegen' },
+    ],
+  });
+  assert.deepEqual(emptyFlat, []);
+});
+
 test('isWorkerActivityEvent：精准识别 worker.activity 与 worker.config.updated SSE 帧（#IL2C9X）', () => {
   assert.deepEqual(WORKER_ACTIVITY_SSE_TYPES, ['worker.activity', 'worker.config.updated']);
   assert.equal(isWorkerActivityEvent({ type: 'worker.activity', data: { agentId: 'x-fe' } }), true);
