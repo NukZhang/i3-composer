@@ -10,7 +10,7 @@ import (
 // RetryPolicy 是 activity 重试策略的别名，避免每个调用点都 import durabletask。
 type RetryPolicy = workflow.RetryPolicy
 
-// Delivery 是一条 backlog 的交付编排：生成制品 → 收敛 → 提交 → 测试 → AI 代码评审 → 构建产物 →
+// Delivery 是一条 backlog 的交付编排：生成源码 → 收敛 → 提交 → 测试 → AI 代码评审 → 构建产物 →
 // 【机器到这里收手】。打 tag 与发布都不在 workflow 里（#IL28MS）：
 //
 //   - AI 代码评审执行在测试通过后、构建产物前；评审打回（changes_requested）时提前 Fail-Fast 拦截，
@@ -74,7 +74,7 @@ func Delivery(ctx *workflow.WorkflowContext) (any, error) {
 		}
 	}
 
-	// 第 1~4/7 步：生成制品 → 收敛过期 → 原子提交 → 测试。
+	// 第 1~4/7 步：生成源码 → 收敛过期 → 原子提交 → 测试。
 	preReviewSteps := []string{ActGenArtifacts, ActConverge, ActCommit, ActTest}
 	for i, name := range preReviewSteps {
 		in2 := StepInput{Input: in, Step: i, OpID: op(i)}

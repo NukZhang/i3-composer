@@ -147,7 +147,7 @@ func TestAutonomousAIReworkMultiRoundUntilPass(t *testing.T) {
 		Data:     []string{"invest_urge_log"},
 		AcceptBy: "BA", ComplyBy: "SA",
 		Steps: []store.Step{
-			{K: "gen", N: "生成制品"}, {K: "conv", N: "收敛过期"}, {K: "commit", N: "原子提交"},
+			{K: "gen", N: "生成源码"}, {K: "conv", N: "收敛过期"}, {K: "commit", N: "原子提交"},
 			{K: "test", N: "测试"}, {K: "build", N: "构建产物"}, {K: "tag", N: "打 tag 进池", Human: true},
 		},
 	}); err != nil {
@@ -641,7 +641,7 @@ func TestAIReworkToolLoopEditAndSelfHeal(t *testing.T) {
 		ID: "US-20", Kind: "Story", Title: "审批状态修复", PBC: "pbc-tool",
 		Accept: []string{"审批通过时应返回 approved"}, AcceptBy: "BA", ComplyBy: "SA",
 		Steps: []store.Step{
-			{K: "gen", N: "生成制品"}, {K: "conv", N: "收敛过期"}, {K: "commit", N: "原子提交"},
+			{K: "gen", N: "生成源码"}, {K: "conv", N: "收敛过期"}, {K: "commit", N: "原子提交"},
 			{K: "test", N: "测试"}, {K: "build", N: "构建产物"}, {K: "tag", N: "打 tag 进池", Human: true},
 		},
 	}); err != nil {
@@ -1097,7 +1097,7 @@ func TestAIReworkStopsImmediatelyOnNeedsVerification(t *testing.T) {
 		ID: "US-30", Kind: "Story", Title: "待人工复核立即收敛", PBC: "pbc-nv",
 		Accept: []string{"验证外部回调"}, AcceptBy: "BA", ComplyBy: "SA",
 		Steps: []store.Step{
-			{K: "gen", N: "生成制品"}, {K: "conv", N: "收敛过期"}, {K: "commit", N: "原子提交"},
+			{K: "gen", N: "生成源码"}, {K: "conv", N: "收敛过期"}, {K: "commit", N: "原子提交"},
 			{K: "test", N: "测试"}, {K: "build", N: "构建产物"}, {K: "tag", N: "打 tag 进池", Human: true},
 		},
 	})

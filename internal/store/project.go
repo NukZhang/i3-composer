@@ -507,15 +507,41 @@ type AdmitInfo struct {
 // 评审通过或跳过后再执行第 6 步「构建产物」并停在第 7 步「打 tag」，
 // 打 tag 进「发布编排」池；评审打回时提前拦截并跳过无效构建产物。
 // 部署不再是单元的一步——它属于发布批次。
+const (
+	legacyArtifactsStepName = "生成制品"
+	artifactsStepName       = "生成源码"
+	legacyArtifactsStepDesc = "X 团队按变更类型产出 PRD / 原型 / AD / AT / Backlog"
+	artifactsStepDesc       = "按变更更新业务源码与配套工程文档"
+)
+
 func StepPlan(env string) []Step {
 	return []Step{
-		{K: "artifacts", N: "生成制品", D: "X 团队按变更类型产出 PRD / 原型 / AD / AT / Backlog", St: "todo"},
+		{K: "artifacts", N: artifactsStepName, D: artifactsStepDesc, St: "todo"},
 		{K: "converge", N: "收敛过期", D: "按依赖顺序重算，直到工作区干净", St: "todo"},
 		{K: "commit", N: "原子提交", D: "整棵树落一个版本号，全落或全不落", St: "todo"},
 		{K: "test", N: "测试", D: "单元测试 + 验收用例，全过才放行", St: "todo"},
 		{K: "review", N: "AI 代码评审", D: "测试通过后查证源码、架构与单测证据并产出 review.md", St: "todo"},
 		{K: "build", N: "构建产物", D: "评审通过后产出 digest 写回提交", St: "todo"},
 		{K: "tag", N: "打 tag 进池", D: "验收全过才打得动；tag 是发布编排唯一认的东西", St: "todo", Human: true},
+	}
+}
+
+// normalizeItemSteps 平滑兼容历史账本中第 1 步（k="artifacts"）的旧文案「生成制品」（#IL2BTA）。
+// 保持内部键 k="artifacts" 不变，确保事件流、工作流幂等键与历史账本 100% 兼容，仅在投影时映射展示文案。
+func normalizeItemSteps(it *Item) {
+	if it == nil || len(it.Steps) == 0 {
+		return
+	}
+	for i := range it.Steps {
+		if it.Steps[i].K != "artifacts" {
+			continue
+		}
+		if it.Steps[i].N == legacyArtifactsStepName {
+			it.Steps[i].N = artifactsStepName
+		}
+		if it.Steps[i].D == legacyArtifactsStepDesc {
+			it.Steps[i].D = artifactsStepDesc
+		}
 	}
 }
 
@@ -539,6 +565,7 @@ func ensureReviewStep(it *Item) bool {
 	if it == nil || len(it.Steps) == 0 {
 		return false
 	}
+	normalizeItemSteps(it)
 	reviewIdx := stepIndexByKey(it.Steps, "review")
 	buildIdx := stepIndexByKey(it.Steps, "build")
 	tagIdx := stepIndexByKey(it.Steps, "tag")
@@ -880,6 +907,7 @@ func apply(v *View, f Fact) error {
 		} else if ensureReviewStep(&it) {
 			v.legacySixStep[it.ID] = true
 		}
+		normalizeItemSteps(&it)
 		if _, exists := v.Items[it.ID]; !exists {
 			v.ItemOrder = append(v.ItemOrder, it.ID)
 		}

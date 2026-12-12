@@ -90,7 +90,7 @@ const mp = [
       <div class="tree-line"><span class="k">L4</span><span class="v">POST /api/tasks {title:"管家批量生成缴费单", pbc:"fee"}　← 人或飞书卡片都能提</span></div>
       <div class="tree-line"><span class="k">L3</span><span class="v">fact #1201 item.created → 投影更新（State 只追加）</span></div>
       <div class="tree-line"><span class="k">L3</span><span class="v">POST /api/items/US-02/run → StartWorkflow i3-delivery</span></div>
-      <div class="tree-line"><span class="k">L2</span><span class="v">activity 生成制品 → 收敛 → 原子提交 → 测试 → 构建</span></div>
+      <div class="tree-line"><span class="k">L2</span><span class="v">activity 生成源码 → 收敛 → 原子提交 → 测试 → 构建</span></div>
       <div class="tree-line"><span class="k">L3</span><span class="v">item.verified 落账，workflow 完成</span></div>
       <div class="tree-line"><span class="k">L4</span><span class="v">SSE 通知刷新投影，工作项可前往验证页</span></div>
       <div class="tree-line"><span class="k">L3</span><span class="v">BA 验收后，SA 调用 POST /api/units/{id}/tag，写入 gate.evaluated 与 tag.created</span></div>

@@ -417,3 +417,50 @@ func TestLegacyOldSevenStepBuildBeforeReviewCompatibilityProjection(t *testing.T
 		}
 	})
 }
+
+func TestLegacyArtifactsStepNameCompatibilityProjection(t *testing.T) {
+	// 1. 新建工作项的 StepPlan 应保留内部键 k="artifacts"，展示文案统一为「生成源码」。
+	plan := StepPlan("dev")
+	if len(plan) != 7 || plan[0].K != "artifacts" || plan[0].N != "生成源码" || plan[0].D != "按变更更新业务源码与配套工程文档" {
+		t.Fatalf("StepPlan 第 1 步不符合预期：%+v", plan)
+	}
+
+	// 2. 历史 Redis 账本中 item.created 写入了旧文案 steps[0].n="生成制品" 与旧副标题，
+	//    投影重放时应自动映射为「生成源码」与新副标题，且保持 k="artifacts" 与步骤完成状态/时间不变。
+	var facts []Fact
+	add := func(typ, actor, at string, payload any) {
+		f := factOf(t, len(facts)+1, typ, payload)
+		f.Actor, f.At = actor, at
+		f.Hash = hashFact(f)
+		facts = append(facts, f)
+	}
+
+	add(FactItemCreated, "BA", "2026-12-09T08:00:00Z", Item{
+		ID: "US-01", Kind: "Story", Title: "历史旧账本步骤 1 文案兼容", PBC: "legacy-art", Run: "idea", St: "todo",
+		Steps: []Step{
+			{K: "artifacts", N: "生成制品", D: "X 团队按变更类型产出 PRD / 原型 / AD / AT / Backlog", St: "todo"},
+			{K: "converge", N: "收敛过期", St: "todo"},
+			{K: "commit", N: "原子提交", St: "todo"},
+			{K: "test", N: "测试", St: "todo"},
+			{K: "build", N: "构建产物", St: "todo"},
+			{K: "tag", N: "打 tag 进池", St: "todo", Human: true},
+		},
+	})
+	add(FactItemRunStarted, "DA", "2026-12-09T08:01:00Z", map[string]any{"id": "US-01"})
+	add(FactItemStepDone, "i3-pipeline", "2026-12-09T08:02:00Z", map[string]any{
+		"id": "US-01", "step": 0, "k": "artifacts", "at": "12-09 08:02",
+	})
+
+	v, err := Project("legacy-art", facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	it := v.Items["US-01"]
+	if it == nil || len(it.Steps) != 7 {
+		t.Fatalf("应投影为 7 步链路：%+v", it)
+	}
+	s0 := it.Steps[0]
+	if s0.K != "artifacts" || s0.N != "生成源码" || s0.D != "按变更更新业务源码与配套工程文档" || s0.St != "done" || s0.At != "12-09 08:02" {
+		t.Fatalf("历史旧账本第 1 步应平滑映射为生成源码且保持 k=artifacts 与完成状态：%+v", s0)
+	}
+}

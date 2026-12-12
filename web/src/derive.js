@@ -569,6 +569,35 @@ export function deriveReadOnlyReturnAction({
   return { action: 'step5', label: '查看 STEP 5 交付闸 →' };
 }
 
+// 历史 Redis 账本步骤 1（k="artifacts"）文案兼容映射（#IL2BTA）：
+// 保持内部键 k="artifacts" 不变，仅把历史旧标题/旧副标题平滑映射为「生成源码」。
+const LEGACY_ARTIFACTS_STEP_NAME = '生成制品';
+const ARTIFACTS_STEP_NAME = '生成源码';
+const LEGACY_ARTIFACTS_STEP_DESC = 'X 团队按变更类型产出 PRD / 原型 / AD / AT / Backlog';
+const ARTIFACTS_STEP_DESC = '按变更更新业务源码与配套工程文档';
+
+export function normalizeDeliveryStep(step) {
+  if (!step || typeof step !== 'object') return step;
+  if (step.k !== 'artifacts') return step;
+  const n = step.n === LEGACY_ARTIFACTS_STEP_NAME ? ARTIFACTS_STEP_NAME : step.n;
+  const d = step.d === LEGACY_ARTIFACTS_STEP_DESC ? ARTIFACTS_STEP_DESC : step.d;
+  if (n === step.n && d === step.d) return step;
+  return { ...step, n, d };
+}
+
+export function stepDisplayName(step) {
+  if (!step) return '';
+  if (typeof step === 'string') {
+    return step === LEGACY_ARTIFACTS_STEP_NAME ? ARTIFACTS_STEP_NAME : step;
+  }
+  return normalizeDeliveryStep(step).n || '';
+}
+
+export function stepDisplayDesc(step) {
+  if (!step || typeof step !== 'object') return '';
+  return normalizeDeliveryStep(step).d || '';
+}
+
 // STEP 4 步骤 1~4（非 AI 评审、非构建中）通用运行进度条派生，避免在步骤 1~4 错显「正在执行 AI 代码评审」（#IL29HO）。
 export function deriveRunningStepProgress(item, status = null) {
   if (!item || (item.run !== 'running' && item.st !== 'running')) return null;
@@ -588,7 +617,7 @@ export function deriveRunningStepProgress(item, status = null) {
   if (idx < 0) {
     idx = Math.min(Math.max(Number(item.step) || 0, 0), steps.length - 1);
   }
-  const cur = steps[idx] || {};
+  const cur = normalizeDeliveryStep(steps[idx] || {});
   // review / build 有专属加载条，不在通用运行进度条中重复展示。
   if (cur.k === 'review') return null;
   const stepNumber = idx + 1;

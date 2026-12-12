@@ -77,7 +77,7 @@ func setupSpecStageFixture(t *testing.T, mode string) (*store.Store, *pipeline.P
 		Data:     []string{"project.department"},
 		AcceptBy: "BA 业务", ComplyBy: "SA 系统",
 		Steps: []store.Step{
-			{K: "artifacts", N: "生成制品", St: "todo"},
+			{K: "artifacts", N: "生成源码", St: "todo"},
 			{K: "converge", N: "收敛过期", St: "todo"},
 			{K: "commit", N: "原子提交", St: "todo"},
 			{K: "test", N: "测试", St: "todo"},

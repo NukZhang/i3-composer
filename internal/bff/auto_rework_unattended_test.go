@@ -41,7 +41,7 @@ func setupUnattendedStoryFixture(t *testing.T, unitID, itemID string) *harness {
 		Data:     []string{"order_record"},
 		AcceptBy: "BA", ComplyBy: "SA",
 		Steps: []store.Step{
-			{K: "artifacts", N: "生成制品"},
+			{K: "artifacts", N: "生成源码"},
 			{K: "converge", N: "收敛过期"},
 			{K: "commit", N: "原子提交"},
 			{K: "test", N: "测试"},

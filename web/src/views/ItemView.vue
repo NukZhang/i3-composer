@@ -22,6 +22,8 @@ import {
   deriveReadOnlyReturnAction,
   deriveRunningStepProgress,
   derivePrimaryAction,
+  stepDisplayName,
+  stepDisplayDesc,
 } from '../derive.js';
 import { icon } from '../icons.js';
 import { md2html } from '../md.js';
@@ -1359,7 +1361,7 @@ function stepDesc(st) {
   if (st?.k === 'build' && state === 'todo' && reviewBlockedBeforeBuild.value) {
     return 'AI 代码评审未通过已拦截构建，待整改修复后执行';
   }
-  return st?.d || (state === 'done' ? '已完成' : '等待推进');
+  return stepDisplayDesc(st) || (state === 'done' ? '已完成' : '等待推进');
 }
 
 function stepTimeText(st) {
@@ -1520,7 +1522,7 @@ function openItemSuperAgent() {
             </span>
             <span v-else-if="item.run === 'tagged' && item.tag" class="small muted">· tag {{ item.tag }}</span>
             <span v-else-if="item.run === 'blocked'" class="small" style="color:var(--err-2)">
-              · 卡在 {{ ((item.steps || [])[item.step] || {}).n || '' }}：{{ item.blocked || '' }}
+              · 卡在 {{ stepDisplayName((item.steps || [])[item.step]) }}：{{ item.blocked || '' }}
             </span>
             <span v-else-if="item.run === 'failed'" class="small" style="color:var(--err-2)">
               · {{ roundFacts.findLast((f) => f.type === 'item.run.failed')?.payload?.reason || '本轮执行失败' }}
@@ -2869,11 +2871,11 @@ function openItemSuperAgent() {
                 :class="stepCls(st)"
                 :data-step-key="st.k || ''"
                 :data-step-state="effectiveStepState(st)"
-                :title="stepDesc(st) || st.n"
+                :title="stepDesc(st) || stepDisplayName(st)"
               >
                 <div class="ec-top">
                   <span class="ec-dot">{{ stepMark(st) }}</span>
-                  <span class="ec-name">{{ st.n }}</span>
+                  <span class="ec-name">{{ stepDisplayName(st) }}</span>
                   <span v-if="st.human" class="tag t-warn" style="font-size: 8.5px">人工闸</span>
                   <span
                     v-else-if="st.k === 'review' && effectiveStepState(st) === 'doing'"

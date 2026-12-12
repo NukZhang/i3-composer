@@ -10,7 +10,10 @@ import {
   deriveRunningStepProgress,
   deriveStep0NextAction,
   isAIPlanStaleFromNotes,
+  normalizeDeliveryStep,
   splitAdmitDataTokens,
+  stepDisplayDesc,
+  stepDisplayName,
 } from '../src/derive.js';
 
 test('G-01 computeDefaultStep：已通过评审的待打 tag / 已打 tag 项默认落点 STEP 5，不再被 review.md 锁死在 STEP 4', () => {
@@ -188,7 +191,7 @@ test('D4-2 deriveRunningStepProgress：步骤 1~4 运行时给通用进度条，
     run: 'running',
     step: 2,
     steps: [
-      { k: 'artifacts', n: '生成制品', st: 'done' },
+      { k: 'artifacts', n: '生成源码', st: 'done' },
       { k: 'converge', n: '收敛', st: 'done' },
       { k: 'commit', n: '原子提交', st: 'doing', d: '正在落账提交' },
       { k: 'test', n: '真跑测试', st: 'todo' },
@@ -206,7 +209,7 @@ test('D4-2 deriveRunningStepProgress：步骤 1~4 运行时给通用进度条，
     run: 'running',
     step: 4,
     steps: [
-      { k: 'artifacts', n: '生成制品', st: 'done' },
+      { k: 'artifacts', n: '生成源码', st: 'done' },
       { k: 'converge', n: '收敛', st: 'done' },
       { k: 'commit', n: '原子提交', st: 'done' },
       { k: 'test', n: '真跑测试', st: 'done' },
@@ -250,4 +253,33 @@ test('G-03 derivePrimaryAction：补全已打 tag / 运行中 / Plan 就绪 / �
     canBacklog: true,
   });
   assert.deepEqual(stalePlanAct, { key: 'ai_plan', label: '重新生成 plan.md', disabled: false });
+});
+
+test('IL2BTA 历史账本步骤 1（k=artifacts, n=生成制品）兼容映射为「生成源码」', () => {
+  const legacyStep = {
+    k: 'artifacts',
+    n: '生成制品',
+    d: 'X 团队按变更类型产出 PRD / 原型 / AD / AT / Backlog',
+    st: 'doing',
+  };
+  const normalized = normalizeDeliveryStep(legacyStep);
+  assert.equal(normalized.k, 'artifacts');
+  assert.equal(normalized.n, '生成源码');
+  assert.equal(normalized.d, '按变更更新业务源码与配套工程文档');
+  assert.equal(stepDisplayName(legacyStep), '生成源码');
+  assert.equal(stepDisplayDesc(legacyStep), '按变更更新业务源码与配套工程文档');
+
+  const running = deriveRunningStepProgress({
+    run: 'running',
+    step: 0,
+    steps: [
+      legacyStep,
+      { k: 'converge', n: '收敛过期', st: 'todo' },
+    ],
+  });
+  assert.ok(running);
+  assert.equal(running.key, 'artifacts');
+  assert.equal(running.name, '生成源码');
+  assert.equal(running.title, '正在执行第 1/2 步「生成源码」…');
+  assert.equal(running.subtitle, '按变更更新业务源码与配套工程文档');
 });

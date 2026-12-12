@@ -258,7 +258,7 @@ func (f *fakeState) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // TestDeliveryChainReallyBuildsTestsAndDeploys 跑完整条交付链：
-// 生成制品 → 收敛 → 提交 → 真跑测试 → 真构建 → 真部署。
+// 生成源码 → 收敛 → 提交 → 真跑测试 → 真构建 → 真部署。
 //
 // 这是「执行侧不是脚手架」的证据：
 //   - 制品里是可编译的 Go 代码
@@ -290,13 +290,13 @@ func TestDeliveryChainReallyBuildsTestsAndDeploys(t *testing.T) {
 		return wf.StepInput{Input: in, Step: n, OpID: opID}
 	}
 
-	// 1. 生成制品
+	// 1. 生成源码
 	res, err := acts.GenArtifacts(ctx, step(0, "op/0"))
 	if err != nil {
-		t.Fatalf("生成制品失败：%v", err)
+		t.Fatalf("生成源码失败：%v", err)
 	}
 	if !res.OK {
-		t.Fatalf("生成制品应成功：%s", res.Detail)
+		t.Fatalf("生成源码应成功：%s", res.Detail)
 	}
 
 	// 2. 收敛

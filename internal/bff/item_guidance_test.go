@@ -1282,7 +1282,7 @@ func TestAIReviewToDevReworkClosedLoop(t *testing.T) {
 		Data:     []string{"invest_urge_log"},
 		AcceptBy: "BA", ComplyBy: "SA",
 		Steps: []store.Step{
-			{K: "gen", N: "生成制品"}, {K: "conv", N: "收敛过期"}, {K: "commit", N: "原子提交"},
+			{K: "gen", N: "生成源码"}, {K: "conv", N: "收敛过期"}, {K: "commit", N: "原子提交"},
 			{K: "test", N: "测试"}, {K: "build", N: "构建产物"}, {K: "tag", N: "打 tag 进池", Human: true},
 		},
 	}); err != nil {
@@ -1418,7 +1418,7 @@ func TestHistoricalStageEvidenceLockedToItemCommit(t *testing.T) {
 		}
 	}
 	steps := []store.Step{
-		{K: "artifacts", N: "生成制品", St: "todo"},
+		{K: "artifacts", N: "生成源码", St: "todo"},
 		{K: "converge", N: "收敛过期", St: "todo"},
 		{K: "commit", N: "原子提交", St: "todo"},
 		{K: "test", N: "测试", St: "todo"},

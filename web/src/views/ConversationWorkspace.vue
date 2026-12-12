@@ -14,6 +14,7 @@ import ConversationDecisions from '../components/ConversationDecisions.vue';
 import ConversationEvents from '../components/ConversationEvents.vue';
 import GoalBacklog from '../components/GoalBacklog.vue';
 import ThemeToggle from '../components/ThemeToggle.vue';
+import { stepDisplayName } from '../derive.js';
 import { icon } from '../icons.js';
 
 defineProps({
@@ -1117,6 +1118,9 @@ const stepRows = computed(() => {
   const awaitingTag = !realTag || ['waiting', 'verified'].includes(detail.item?.run);
   const normalizeStep = (step, total) => {
     const rawStep = raw[step.index];
+    const title = rawStep?.k === 'artifacts'
+      ? stepDisplayName({ k: 'artifacts', n: step.title || rawStep.n })
+      : (step.index === 0 ? stepDisplayName(step.title) : step.title);
     const isTagStep = rawStep?.k === 'tag'
       || /打\s*tag/i.test(step.title || '')
       || (total >= 6 && step.index === total - 1);
@@ -1162,6 +1166,7 @@ const stepRows = computed(() => {
     const hideAt = (isTagStep && awaitingTag) || (isReviewStep && (state === 'doing' || state === 'skipped'));
     return {
       ...step,
+      title,
       state,
       statusHint,
       hintClass,
@@ -1972,7 +1977,7 @@ body.light .wb-dot{ color:var(--tx-1) }
 .col-list{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:7px }
 
 /* 卡片内边距收到 8/8、胶囊内距 1px 4px、胶囊间距 3px：字号抬到 10.5px 后单个胶囊变宽
-   8–10px，窄列（1200 视口卡片内容宽约 100px）会把「第 1/6 步 生成制品」挤到第二行，
+   8–10px，窄列（1200 视口卡片内容宽约 100px）会把「第 1/6 步 生成源码」挤到第二行，
    卡高就会比改前多 12–18px。省下的这 6px 横向空间刚好够它留在同一行。 */
 .board-card{ background:var(--bg-card); border:1px solid var(--line-c); border-radius:10px; padding:8px;
   cursor:pointer; outline:none }

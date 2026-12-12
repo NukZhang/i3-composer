@@ -12,7 +12,7 @@ import (
 //   - 动作带前置条件，不能点的按钮也给理由。
 
 func statusSteps() []string {
-	return []string{"生成制品", "收敛", "提交", "测试", "构建", "打 tag"}
+	return []string{"生成源码", "收敛", "提交", "测试", "构建", "打 tag"}
 }
 
 // 等打 tag：机器五步跑完、投影给了 St=done，但还在等人打 tag，算「待领取」不算完成，
@@ -209,5 +209,16 @@ func TestItemStatusOfSevenStepReviewStates(t *testing.T) {
 	}, ItemStatusOptions{CanBuild: true})
 	if blockedBeforeBuild.Steps[4].State != "blocked" || blockedBeforeBuild.Steps[5].State != "todo" || blockedBeforeBuild.Steps[6].State != "todo" {
 		t.Fatalf("评审拦截构建项应透传 review=blocked 且 build/tag=todo：%+v", blockedBeforeBuild.Steps)
+	}
+}
+
+func TestItemStatusOfLegacyArtifactsStepTitleCompat(t *testing.T) {
+	got := ItemStatusOf(ItemStatusInput{
+		ID: "US-01", Kind: "Story", Run: "running", St: "doing", Step: 0,
+		Steps: []string{"生成制品", "收敛过期", "原子提交", "测试", "AI 代码评审", "构建产物", "打 tag 进池"},
+		Owner: "x-fe", UpdatedAt: "12-12 10:00",
+	}, ItemStatusOptions{CanBuild: true})
+	if len(got.Steps) != 7 || got.Steps[0].Title != "生成源码" || got.Node != "第 1/7 步 生成源码" {
+		t.Fatalf("历史旧文案生成制品应兼容映射为生成源码：node=%q step0=%+v", got.Node, got.Steps[0])
 	}
 }

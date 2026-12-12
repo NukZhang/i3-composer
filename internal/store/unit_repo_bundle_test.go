@@ -294,7 +294,7 @@ func TestBuildUnitRepoFilesExportsItemSpecsAndAudit(t *testing.T) {
 	// audit.md 包含基本信息、准入、6 步链路、真实测试/构建/部署证据与交互时间线
 	for _, substr := range []string{
 		"US-01", "1.0.8", "v1.0.3", "admitted", "dm8.fg_01_invest", "BA 业务", "SA 系统",
-		"生成制品", "打 tag 进池", "12/12", "maven-offline", "sha256:build-digest-108",
+		"生成源码", "打 tag 进池", "12/12", "maven-offline", "sha256:build-digest-108",
 		"http://127.0.0.1:18080", "ai_specify", "clarify_answer", "ai_plan", "ai_review",
 	} {
 		if !strings.Contains(files["specs/US-01/audit.md"], substr) {
@@ -337,9 +337,9 @@ func TestBuildUnitRepoFilesPreservesPerCommitTestEvidenceAndExportsTasksAndClari
 	}
 	facts := []Fact{
 		{Seq: 1, At: "2026-12-11T01:00:00Z", Type: FactPBCCreated, Actor: "PA", Payload: mustJSON(map[string]any{"name": "项目视图"})},
-		{Seq: 2, At: "2026-12-11T01:01:00Z", Type: FactItemCreated, Actor: "BA", Payload: mustJSON(Item{ID: "US-01", Title: "查看全部项目清单", Kind: "Story", Type: "feature", Mode: "fast", PBC: "pbc02", Run: "idea", St: "todo", Steps: []Step{{K: "artifacts", N: "生成制品"}}})},
-		{Seq: 3, At: "2026-12-11T01:01:01Z", Type: FactItemCreated, Actor: "BA", Payload: mustJSON(Item{ID: "US-02", Title: "发起人权限过滤", Kind: "Story", Type: "feature", Mode: "fast", PBC: "pbc02", Run: "idea", St: "todo", Steps: []Step{{K: "artifacts", N: "生成制品"}}})},
-		{Seq: 4, At: "2026-12-11T01:01:02Z", Type: FactItemCreated, Actor: "BA", Payload: mustJSON(Item{ID: "US-03", Title: "按部门筛选项目", Kind: "Story", Type: "feature", Mode: "fast", PBC: "pbc02", Run: "idea", St: "todo", Steps: []Step{{K: "artifacts", N: "生成制品"}}})},
+		{Seq: 2, At: "2026-12-11T01:01:00Z", Type: FactItemCreated, Actor: "BA", Payload: mustJSON(Item{ID: "US-01", Title: "查看全部项目清单", Kind: "Story", Type: "feature", Mode: "fast", PBC: "pbc02", Run: "idea", St: "todo", Steps: []Step{{K: "artifacts", N: "生成源码"}}})},
+		{Seq: 3, At: "2026-12-11T01:01:01Z", Type: FactItemCreated, Actor: "BA", Payload: mustJSON(Item{ID: "US-02", Title: "发起人权限过滤", Kind: "Story", Type: "feature", Mode: "fast", PBC: "pbc02", Run: "idea", St: "todo", Steps: []Step{{K: "artifacts", N: "生成源码"}}})},
+		{Seq: 4, At: "2026-12-11T01:01:02Z", Type: FactItemCreated, Actor: "BA", Payload: mustJSON(Item{ID: "US-03", Title: "按部门筛选项目", Kind: "Story", Type: "feature", Mode: "fast", PBC: "pbc02", Run: "idea", St: "todo", Steps: []Step{{K: "artifacts", N: "生成源码"}}})},
 		{Seq: 5, At: "2026-12-11T01:01:03Z", Type: FactItemCreated, Actor: "BA", Payload: mustJSON(Item{ID: "T-031", Title: "后端部门筛选接口", Kind: "Task", Parent: "US-03", PT: 2, Owner: "x-fe", PBC: "pbc02", Run: "verified", St: "done"})},
 		{Seq: 6, At: "2026-12-11T01:01:04Z", Type: FactItemCreated, Actor: "BA", Payload: mustJSON(Item{ID: "T-032", Title: "前端部门下拉联动", Kind: "Task", Parent: "US-03", PT: 1, Owner: "x-ui", PBC: "pbc02", Run: "verified", St: "done"})},
 		// US-01 交付（commit 1.0.1，1/1 scaffold）
