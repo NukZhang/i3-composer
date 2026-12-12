@@ -9,8 +9,15 @@ export const MAX_MAX_PARALLEL = 5;
 
 const EMPTY_PLACEHOLDERS = new Set(['-', '—', '无', 'none', 'n/a', 'null']);
 
-// Merge Queue 状态徽标映射：与 Phase 2B（#IL2A49）后端状态机严格对齐。
+// Merge Queue 状态徽标映射：与 Phase 2B（#IL2A49）及 #IL2AFA 后端状态机严格对齐。
 export const MERGE_QUEUE_STATUS_MAP = Object.freeze({
+  running: Object.freeze({
+    status: 'running',
+    label: '执行中',
+    tone: 't-info',
+    canTriggerMerge: false,
+    actionLabel: '',
+  }),
   queued: Object.freeze({
     status: 'queued',
     label: '排队中',
@@ -212,19 +219,24 @@ export function normalizeMergeQueueEntry(raw) {
   const storyId = String(raw.storyId || raw.itemId || raw.id || '').trim();
   if (!storyId) return null;
   const status = String(raw.status || raw.state || 'queued').trim().toLowerCase();
-  const branch = String(raw.branch || raw.headBranch || `i3/story/${storyId}`).trim();
+  const hasExplicitBranch = Object.hasOwn(raw, 'branch') || Object.hasOwn(raw, 'headBranch');
+  const branch = hasExplicitBranch
+    ? String(raw.branch ?? raw.headBranch ?? '').trim()
+    : `i3/story/${storyId}`;
+  const worktreePath = String(raw.worktreePath || '').trim();
   const prUrl = String(raw.prUrl || raw.reviewUrl || raw.webUrl || raw.url || '').trim();
   const prNumber = raw.prNumber ?? raw.reviewNumber ?? raw.number ?? '';
   const conflictFiles = Array.isArray(raw.conflictFiles)
     ? raw.conflictFiles.map((f) => String(f || '').trim()).filter(Boolean)
     : (Array.isArray(raw.conflicts) ? raw.conflicts.map((f) => String(f || '').trim()).filter(Boolean) : []);
   const error = String(raw.error || raw.reason || raw.message || '').trim();
-  const mergeCommit = String(raw.mergeCommit || raw.commit || '').trim();
+  const mergeCommit = String(raw.mergeCommit || raw.mergeCommitSha || raw.commit || '').trim();
   const updatedAt = String(raw.updatedAt || raw.at || '').trim();
   const meta = mergeQueueStatusMeta(status);
   return {
     storyId,
     branch,
+    worktreePath,
     status: meta.status,
     meta,
     prUrl,
@@ -349,6 +361,39 @@ export function getSelectableUnstartedStories(items, allItems = items) {
   if (!Array.isArray(items) || !items.length) return [];
   const scope = Array.isArray(allItems) && allItems.length ? allItems : items;
   return items.filter((item) => item && item.kind === 'Story' && isBacklogItemMutable(item, scope));
+}
+
+/**
+ * 映射 Story DAG 批次整体状态徽标。
+ */
+export function batchStatusMeta(status) {
+  switch (String(status || '').trim().toLowerCase()) {
+    case 'running':
+      return { status: 'running', label: '执行中', tone: 't-info' };
+    case 'completed':
+      return { status: 'completed', label: '已完成', tone: 't-ok' };
+    case 'blocked':
+      return { status: 'blocked', label: '已受阻', tone: 't-err' };
+    default:
+      return { status: 'idle', label: '空闲', tone: 't-gray' };
+  }
+}
+
+/**
+ * 将活跃批次的 startedIds / queuedIds / completedIds / blockedIds 拆解为紧凑分组列表，
+ * 供弹窗直观展示每条 Story 的当前归属。
+ */
+export function buildBatchStoryGroups(batch) {
+  if (!batch || typeof batch !== 'object') return [];
+  const cleanIds = (list) => (Array.isArray(list)
+    ? list.map((id) => String(id || '').trim()).filter(Boolean)
+    : []);
+  return [
+    { key: 'started', label: '进行中', tone: 't-info', ids: cleanIds(batch.startedIds) },
+    { key: 'queued', label: '排队中', tone: 't-gray', ids: cleanIds(batch.queuedIds) },
+    { key: 'completed', label: '已完成', tone: 't-ok', ids: cleanIds(batch.completedIds) },
+    { key: 'blocked', label: '受阻', tone: 't-err', ids: cleanIds(batch.blockedIds) },
+  ].filter((g) => g.ids.length > 0);
 }
 
 /**

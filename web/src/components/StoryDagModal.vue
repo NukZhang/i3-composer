@@ -5,6 +5,8 @@ import { icon } from '../icons.js';
 import { refresh, toast } from '../store.js';
 import {
   DEFAULT_MAX_PARALLEL,
+  batchStatusMeta,
+  buildBatchStoryGroups,
   buildWaveGroups,
   clampMaxParallel,
   formatDependsOnBadge,
@@ -197,6 +199,11 @@ const missingDepEntries = computed(() => {
 });
 
 const activeBatch = computed(() => props.dagState?.batch || null);
+const batchStatusInfo = computed(() => batchStatusMeta(activeBatch.value?.status));
+const batchStoryGroups = computed(() => buildBatchStoryGroups(activeBatch.value));
+const batchBlockedIds = computed(() => (
+  Array.isArray(activeBatch.value?.blockedIds) ? activeBatch.value.blockedIds.filter(Boolean) : []
+));
 const mergeQueueEntries = computed(() => normalizeMergeQueue(props.dagState?.mergeQueue));
 const mergeModeInfo = computed(() => mergeModeMeta(mergeMode.value));
 
@@ -512,10 +519,10 @@ async function triggerMerge(storyId) {
               并发 {{ activeBatch.maxParallel }} · {{ mergeModeMeta(activeBatch.mergeMode).shortLabel }}
             </span>
             <span class="spacer" />
-            <span class="small muted">共 {{ mergeQueueEntries.length }} 条 PR 队列记录</span>
+            <span class="small muted">共 {{ mergeQueueEntries.length }} 条追踪记录</span>
           </div>
 
-          <div v-if="activeBatch" class="sd-batch-summary small">
+          <div v-if="activeBatch" class="sd-batch-summary small" data-testid="story-dag-batch-summary">
             <span v-if="Array.isArray(activeBatch.startedIds)">
               已启动 <strong class="mono">{{ activeBatch.startedIds.length }}</strong>
             </span>
@@ -525,7 +532,34 @@ async function triggerMerge(storyId) {
             <span v-if="Array.isArray(activeBatch.completedIds)">
               已完成 <strong class="mono">{{ activeBatch.completedIds.length }}</strong>
             </span>
-            <span v-if="activeBatch.status" class="tag t-gray" style="font-size: 9.5px">{{ activeBatch.status }}</span>
+            <span v-if="batchBlockedIds.length > 0 || activeBatch.status === 'blocked'">
+              受阻 <strong class="mono">{{ batchBlockedIds.length }}</strong>
+            </span>
+            <span
+              v-if="activeBatch.status"
+              class="tag"
+              :class="batchStatusInfo.tone"
+              style="font-size: 9.5px"
+              data-testid="story-dag-batch-status"
+            >{{ batchStatusInfo.label }}</span>
+          </div>
+
+          <div v-if="batchStoryGroups.length" class="sd-batch-groups" data-testid="story-dag-batch-groups">
+            <div
+              v-for="grp in batchStoryGroups"
+              :key="grp.key"
+              class="sd-batch-group"
+              :data-testid="'story-dag-batch-' + grp.key"
+            >
+              <span class="sd-batch-group-label small muted">{{ grp.label }}：</span>
+              <span
+                v-for="sid in grp.ids"
+                :key="sid"
+                class="tag mono sd-batch-id-chip"
+                :class="grp.tone"
+                :title="storyTitleById(sid) || sid"
+              >{{ sid }}</span>
+            </div>
           </div>
 
           <div v-if="!mergeQueueEntries.length" class="sd-empty small muted" style="padding: 12px">
@@ -545,7 +579,7 @@ async function triggerMerge(storyId) {
                     {{ storyTitleById(entry.storyId) }}
                   </span>
                   <span class="tag" :class="entry.meta.tone" style="font-size: 10px">{{ entry.meta.label }}</span>
-                  <span class="sd-branch-code mono" :title="entry.branch">{{ entry.branch }}</span>
+                  <span v-if="entry.branch" class="sd-branch-code mono" :title="entry.branch">{{ entry.branch }}</span>
                   <a
                     v-if="entry.prUrl"
                     :href="entry.prUrl"
@@ -559,7 +593,11 @@ async function triggerMerge(storyId) {
                   <span class="small sd-conflict-label">冲突文件：</span>
                   <span v-for="file in entry.conflictFiles" :key="file" class="sd-conflict-file mono">{{ file }}</span>
                 </div>
-                <div v-if="entry.error" class="small sd-mq-err">{{ entry.error }}</div>
+                <div
+                  v-if="entry.error"
+                  class="small"
+                  :class="entry.status === 'running' ? 'sd-mq-warn' : 'sd-mq-err'"
+                >{{ entry.error }}</div>
               </div>
               <div v-if="entry.meta.canTriggerMerge" class="sd-mq-ops">
                 <button
@@ -1025,6 +1063,34 @@ async function triggerMerge(storyId) {
   background: var(--bg-inset);
   border: 1px solid var(--line-e);
   color: var(--tx-4);
+  min-width: 0;
+  max-width: 100%;
+}
+.sd-batch-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: var(--bg-inset);
+  border: 1px solid var(--line-e);
+  min-width: 0;
+  max-width: 100%;
+}
+.sd-batch-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+.sd-batch-group-label {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.sd-batch-id-chip {
+  font-size: 10px;
+  padding: 1px 6px;
 }
 .sd-mq-list {
   display: flex;
@@ -1110,6 +1176,10 @@ async function triggerMerge(storyId) {
 }
 .sd-mq-err {
   color: var(--err-2);
+  overflow-wrap: anywhere;
+}
+.sd-mq-warn {
+  color: var(--warn-2);
   overflow-wrap: anywhere;
 }
 .sd-mq-ops {

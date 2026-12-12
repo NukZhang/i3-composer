@@ -7,6 +7,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   DEFAULT_MAX_PARALLEL,
+  batchStatusMeta,
+  buildBatchStoryGroups,
   buildWaveGroups,
   clampMaxParallel,
   findMergeQueueEntry,
@@ -66,8 +68,9 @@ test('toggleDependsOnId 与 formatDependsOnBadge：快捷勾选切换及行内�
   });
 });
 
-test('mergeQueueStatusMeta：完整覆盖 8 类 Merge Queue 状态与人工合并触发条件', () => {
+test('mergeQueueStatusMeta：完整覆盖 9 类 Merge Queue 状态（含 running）与人工合并触发条件', () => {
   const cases = [
+    ['running', '执行中', 't-info', false, ''],
     ['queued', '排队中', 't-gray', false, ''],
     ['rebasing', 'Rebase 中', 't-info', false, ''],
     ['testing', '复测中', 't-info', false, ''],
@@ -86,9 +89,37 @@ test('mergeQueueStatusMeta：完整覆盖 8 类 Merge Queue 状态与人工合�
   }
 
   // 大小写兼容及未知状态降级
+  assert.equal(mergeQueueStatusMeta('RUNNING').label, '执行中');
   assert.equal(mergeQueueStatusMeta('AWAITING_APPROVAL').canTriggerMerge, true);
   assert.equal(mergeQueueStatusMeta('custom_phase').tone, 't-gray');
   assert.equal(mergeQueueStatusMeta('custom_phase').canTriggerMerge, false);
+});
+
+test('batchStatusMeta 与 buildBatchStoryGroups：正确归类进行中/排队中/已完成/受阻 Story ID 明细', () => {
+  assert.equal(batchStatusMeta('running').label, '执行中');
+  assert.equal(batchStatusMeta('running').tone, 't-info');
+  assert.equal(batchStatusMeta('completed').tone, 't-ok');
+  assert.equal(batchStatusMeta('blocked').label, '已受阻');
+  assert.equal(batchStatusMeta('blocked').tone, 't-err');
+  assert.equal(batchStatusMeta('idle').tone, 't-gray');
+
+  const groups = buildBatchStoryGroups({
+    batchId: 'BATCH-1234',
+    status: 'running',
+    startedIds: ['US-14', 'US-15'],
+    queuedIds: ['US-16'],
+    completedIds: [],
+    blockedIds: ['US-13'],
+  });
+  assert.deepEqual(
+    groups.map((g) => [g.key, g.label, g.tone, g.ids]),
+    [
+      ['started', '进行中', 't-info', ['US-14', 'US-15']],
+      ['queued', '排队中', 't-gray', ['US-16']],
+      ['blocked', '受阻', 't-err', ['US-13']],
+    ],
+  );
+  assert.deepEqual(buildBatchStoryGroups(null), []);
 });
 
 test('normalizeMergeQueue 与 indexMergeQueueByStory：规范化分支名、PR 链接与冲突文件清单', () => {
@@ -119,6 +150,18 @@ test('normalizeMergeQueue 与 indexMergeQueueByStory：规范化分支名、PR �
   assert.equal(findMergeQueueEntry(idx, 'US-13')?.prUrl, 'https://gitee.com/org/repo/pulls/12');
   assert.equal(findMergeQueueEntry(idx, 'us-14')?.status, 'conflict');
   assert.equal(findMergeQueueEntry(idx, 'US-99'), null);
+
+  // running 条目保留显式分支与降级空分支+原因
+  const runningList = normalizeMergeQueue([
+    { storyId: 'US-15', branch: 'i3/story/US-15', worktreePath: '/tmp/wt/US-15', status: 'running' },
+    { storyId: 'US-16', branch: '', status: 'running', error: '单元未绑定 Git 仓库，降级走常规交付工作流' },
+  ]);
+  assert.equal(runningList[0].status, 'running');
+  assert.equal(runningList[0].meta.label, '执行中');
+  assert.equal(runningList[0].branch, 'i3/story/US-15');
+  assert.equal(runningList[0].worktreePath, '/tmp/wt/US-15');
+  assert.equal(runningList[1].branch, '');
+  assert.match(runningList[1].error, /未绑定 Git 仓库/);
 });
 
 test('buildWaveGroups 与 waveHeading：正确生成波次标题并关联 Story 标题与依赖', () => {
@@ -205,6 +248,10 @@ test('前端 API 契约、关键测试锚点与响应式/主题不变量（#IL2A
   assert.match(dagModal, /data-testid="story-dag-waves"/);
   assert.match(dagModal, /data-testid="story-dag-soft-conflicts"/);
   assert.match(dagModal, /data-testid="story-dag-merge-queue"/);
+  assert.match(dagModal, /data-testid="story-dag-batch-groups"/);
+  assert.match(dagModal, /data-testid="story-dag-batch-status"/);
+  assert.match(dagModal, /batchBlockedIds/);
+  assert.match(dagModal, /sd-mq-warn/);
   assert.match(dagModal, /@media\s*\(max-width:\s*820px\)/);
   assert.match(dagModal, /overflow-x:\s*hidden/);
   assert.doesNotMatch(dagModal, /background:\s*#(?:fff|ffffff|000|000000)\b/i);

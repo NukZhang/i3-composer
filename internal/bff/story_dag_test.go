@@ -10,7 +10,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/gitwt"
 	"github.com/zhangkun/i3-composer/internal/scm"
 	"github.com/zhangkun/i3-composer/internal/store"
@@ -436,5 +438,372 @@ func TestStoryDAGMaxParallelSlotControlAndMergeConflictHTTP(t *testing.T) {
 	// 不存在的队列条目返回 404。
 	if nfResp, _ := h.do(t, http.MethodPost, "/api/units/dagslot/merge-queue/US-NOPE/merge", nil, RoleDA); nfResp.StatusCode != http.StatusNotFound {
 		t.Fatalf("不存在的队列条目期望 404，实际 %d", nfResp.StatusCode)
+	}
+}
+
+// TestStoryDAGWaitingDoneHistoryDoesNotConsumeSlots 覆盖 #IL2AFA 根因 1：
+// 单元存在历史 run="waiting", st="done" 待打 tag 项（如 US-01）时，绝不占用并发执行槽位，
+// 勾选 2 条无依赖 Story 且 maxParallel=2 必须两条同时启动（startedIds=2, queuedIds=0）。
+func TestStoryDAGWaitingDoneHistoryDoesNotConsumeSlots(t *testing.T) {
+	// 1. 单元级语义单测：storyItemIsRunning / storyItemIsDone 状态口径校验。
+	if storyItemIsRunning(&store.Item{Run: "waiting", St: "done", Step: 6}) {
+		t.Fatal("run=waiting 的历史待打 tag 项不应被判定为 running 占用并发槽位")
+	}
+	if !storyItemIsDone(&store.Item{Run: "waiting", St: "done", Step: 6}) {
+		t.Fatal("run=waiting 且 st=done 应判定为 done")
+	}
+	if !storyItemIsDone(&store.Item{Run: "idea", St: "todo", Tag: "v1.0.0"}) {
+		t.Fatal("已打 tag（Tag 非空）应判定为 done")
+	}
+	if !storyItemIsRunning(&store.Item{Run: "running", St: "doing"}) {
+		t.Fatal("run=running 应判定为 running")
+	}
+	if storyItemIsDone(&store.Item{Run: "failed", St: "done"}) || storyItemIsDone(&store.Item{Run: "blocked", St: "done"}) {
+		t.Fatal("failed / blocked 不应判定为 done")
+	}
+
+	h := setupDAGUnit(t, "dagwait")
+	// 历史早已跑完、停在待打 tag 态的 US-01（run="waiting", st="done", step=6）。
+	appendTestItem(t, h, "dagwait", store.Item{
+		ID: "US-01", Title: "历史已完成待打 tag 项", PT: 3, St: "done", Owner: "—", Kind: "Story",
+		PBC: "dagwait", Type: "feature", Mode: "fast", Env: "test", Run: "waiting", Step: 6,
+	})
+	appendDAGStory(t, h, "dagwait", "US-14", "新需求 A", nil, nil)
+	appendDAGStory(t, h, "dagwait", "US-15", "新需求 B", nil, nil)
+
+	var (
+		mu      sync.Mutex
+		started []string
+	)
+	h.bff.ConfigureStoryDAGHooks(nil, func(_ context.Context, req StoryStartRequest) error {
+		mu.Lock()
+		started = append(started, req.StoryID)
+		mu.Unlock()
+		return nil
+	})
+
+	resp, out := h.do(t, http.MethodPost, "/api/units/dagwait/story-dag/batch", map[string]any{
+		"storyIds":    []string{"US-14", "US-15"},
+		"maxParallel": 2,
+		"mergeMode":   "auto",
+	}, RoleDA)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /story-dag/batch 期望 200，实际 %d %v", resp.StatusCode, out)
+	}
+	startedRaw := out["startedIds"].([]any)
+	queuedRaw := out["queuedIds"].([]any)
+	if len(startedRaw) != 2 || len(queuedRaw) != 0 {
+		t.Fatalf("存在历史 waiting+done 项时 maxParallel=2 应同时启动 2 条且 queuedIds 为空，实际 started=%v queued=%v", startedRaw, queuedRaw)
+	}
+	mu.Lock()
+	gotStarted := append([]string(nil), started...)
+	mu.Unlock()
+	if !slices.Equal(gotStarted, []string{"US-14", "US-15"}) {
+		t.Fatalf("期望同时启动 [US-14 US-15]，实际 %v", gotStarted)
+	}
+
+	// 启动后立即登记 running 追踪条目，GET /story-dag 应立即可见 2 条 running 记录与降级说明。
+	getResp, getOut := h.do(t, http.MethodGet, "/api/units/dagwait/story-dag", nil, RoleBA)
+	if getResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /story-dag 失败：%d %v", getResp.StatusCode, getOut)
+	}
+	mqRaw := getOut["mergeQueue"].([]any)
+	if len(mqRaw) != 2 {
+		t.Fatalf("启动 2 条后 mergeQueue 应立即包含 2 条 running 追踪记录，实际 %v", mqRaw)
+	}
+	for _, item := range mqRaw {
+		m := item.(map[string]any)
+		if m["status"] != MergeStatusRunning {
+			t.Fatalf("新启动 Story 的追踪状态应为 running，实际 %v", m)
+		}
+		if strings.TrimSpace(m["error"].(string)) == "" {
+			t.Fatalf("未绑定仓库降级时应清晰记录 fallbackReason，实际 %v", m)
+		}
+	}
+}
+
+// TestStoryDAGReconcileReleasesSlotsOnVerifiedAndBlocked 覆盖 #IL2AFA 根因 2：
+// 勾选 3 条无依赖 Story 且 maxParallel=2 启动前 2 条、第 3 条排队；
+// 当第 1 条变为 verified 或 blocked 后，reconcileUnitStoryBatch 自动释放并发槽位并立即唤醒启动第 3 条。
+func TestStoryDAGReconcileReleasesSlotsOnVerifiedAndBlocked(t *testing.T) {
+	t.Run("verified 释放槽位唤醒排队项", func(t *testing.T) {
+		h := setupDAGUnit(t, "dagrecok")
+		appendDAGStory(t, h, "dagrecok", "US-14", "任务 A", nil, nil)
+		appendDAGStory(t, h, "dagrecok", "US-15", "任务 B", nil, nil)
+		appendDAGStory(t, h, "dagrecok", "US-16", "任务 C", nil, nil)
+
+		var (
+			mu      sync.Mutex
+			started []string
+		)
+		h.bff.ConfigureStoryDAGHooks(nil, func(_ context.Context, req StoryStartRequest) error {
+			mu.Lock()
+			started = append(started, req.StoryID)
+			mu.Unlock()
+			return nil
+		})
+
+		r, out := h.do(t, http.MethodPost, "/api/units/dagrecok/story-dag/batch", map[string]any{
+			"storyIds":    []string{"US-14", "US-15", "US-16"},
+			"maxParallel": 2,
+		}, RoleDA)
+		if r.StatusCode != http.StatusOK {
+			t.Fatalf("启动批次失败：%d %v", r.StatusCode, out)
+		}
+		if len(out["startedIds"].([]any)) != 2 || len(out["queuedIds"].([]any)) != 1 {
+			t.Fatalf("期望启动 2 条排队 1 条，实际 %v", out)
+		}
+
+		// US-14 在账本中完成（item.verified），触发对账：应自动释放槽位并唤醒 US-16！
+		if _, err := h.st.Append(context.Background(), "dagrecok", store.FactItemVerified, "i3-pipeline", map[string]any{
+			"id": "US-14", "version": "1.0.1",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// 通过 GET /story-dag 同步触发对账兜底验证收敛结果。
+		getResp, getOut := h.do(t, http.MethodGet, "/api/units/dagrecok/story-dag", nil, RoleBA)
+		if getResp.StatusCode != http.StatusOK {
+			t.Fatalf("GET /story-dag 失败：%d %v", getResp.StatusCode, getOut)
+		}
+		batchMap := getOut["batch"].(map[string]any)
+		if batchMap["status"] != BatchStatusRunning {
+			t.Fatalf("US-15/US-16 运行中时批次应为 running，实际 %v", batchMap)
+		}
+		if len(batchMap["completedIds"].([]any)) != 1 || batchMap["completedIds"].([]any)[0] != "US-14" {
+			t.Fatalf("US-14 应移入 completedIds，实际 %v", batchMap)
+		}
+		if len(batchMap["queuedIds"].([]any)) != 0 {
+			t.Fatalf("US-16 应已从 queuedIds 唤醒，实际 %v", batchMap)
+		}
+		mu.Lock()
+		gotStarted := append([]string(nil), started...)
+		mu.Unlock()
+		if !slices.Contains(gotStarted, "US-16") {
+			t.Fatalf("US-14 完成后应立即唤醒 US-16，实际已启动=%v", gotStarted)
+		}
+
+		// 剩余 US-15、US-16 均完成后，批次应收口为 completed。
+		for _, sid := range []string{"US-15", "US-16"} {
+			if _, err := h.st.Append(context.Background(), "dagrecok", store.FactItemVerified, "i3-pipeline", map[string]any{
+				"id": sid, "version": "1.0.2",
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, finalOut := h.do(t, http.MethodGet, "/api/units/dagrecok/story-dag", nil, RoleBA)
+		finalBatch := finalOut["batch"].(map[string]any)
+		if finalBatch["status"] != BatchStatusCompleted || len(finalBatch["completedIds"].([]any)) != 3 {
+			t.Fatalf("全部完成后批次应为 completed 且 completedIds=3，实际 %v", finalBatch)
+		}
+	})
+
+	t.Run("blocked 释放槽位唤醒独立排队项并阻断依赖项", func(t *testing.T) {
+		h := setupDAGUnit(t, "dagrecblk")
+		appendDAGStory(t, h, "dagrecblk", "US-21", "任务 1", nil, nil)
+		appendDAGStory(t, h, "dagrecblk", "US-22", "任务 2", nil, nil)
+		appendDAGStory(t, h, "dagrecblk", "US-23", "独立任务 3", nil, nil)
+		appendDAGStory(t, h, "dagrecblk", "US-24", "依赖任务 1 的下游", []string{"US-21"}, nil)
+
+		var (
+			mu      sync.Mutex
+			started []string
+		)
+		h.bff.ConfigureStoryDAGHooks(nil, func(_ context.Context, req StoryStartRequest) error {
+			mu.Lock()
+			started = append(started, req.StoryID)
+			mu.Unlock()
+			return nil
+		})
+
+		r, out := h.do(t, http.MethodPost, "/api/units/dagrecblk/story-dag/batch", map[string]any{
+			"storyIds":    []string{"US-21", "US-22", "US-23", "US-24"},
+			"maxParallel": 2,
+		}, RoleDA)
+		if r.StatusCode != http.StatusOK {
+			t.Fatalf("启动批次失败：%d %v", r.StatusCode, out)
+		}
+
+		// US-21 受阻：应移入 blockedIds、mergeQueue 更新为 failed、释放槽位唤醒 US-23，但不唤醒依赖 US-21 的 US-24。
+		if _, err := h.st.Append(context.Background(), "dagrecblk", store.FactItemBlocked, "ai-reviewer", map[string]any{
+			"id": "US-21", "reason": "AI 评审未通过，需修复", "by": "ai-reviewer",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_, getOut := h.do(t, http.MethodGet, "/api/units/dagrecblk/story-dag", nil, RoleBA)
+		batchMap := getOut["batch"].(map[string]any)
+		blockedRaw, _ := batchMap["blockedIds"].([]any)
+		if len(blockedRaw) != 1 || blockedRaw[0] != "US-21" {
+			t.Fatalf("US-21 受阻后应记入 blockedIds，实际 %v", batchMap)
+		}
+		if batchMap["status"] != BatchStatusRunning {
+			t.Fatalf("US-22 与 US-23 仍在运行时批次应为 running，实际 %v", batchMap)
+		}
+		mu.Lock()
+		gotStarted := append([]string(nil), started...)
+		mu.Unlock()
+		if !slices.Contains(gotStarted, "US-23") {
+			t.Fatalf("US-21 受阻释放槽位后应唤醒独立项 US-23，实际 %v", gotStarted)
+		}
+		if slices.Contains(gotStarted, "US-24") {
+			t.Fatalf("依赖受阻项 US-21 的 US-24 不得被唤醒，实际 %v", gotStarted)
+		}
+		// 核对 mergeQueue 中 US-21 状态已从 running 更新为 failed 且携带受阻摘要。
+		foundFailed21 := false
+		for _, item := range getOut["mergeQueue"].([]any) {
+			m := item.(map[string]any)
+			if m["storyId"] == "US-21" && m["status"] == MergeStatusFailed && strings.Contains(m["error"].(string), "AI 评审未通过") {
+				foundFailed21 = true
+			}
+		}
+		if !foundFailed21 {
+			t.Fatalf("US-21 受阻后 mergeQueue 条目应更新为 failed 并附原因，实际 %v", getOut["mergeQueue"])
+		}
+
+		// US-22 与 US-23 也完成后，无运行中且剩余 US-24 依赖受阻项 US-21 -> 批次应变为 blocked。
+		for _, sid := range []string{"US-22", "US-23"} {
+			if _, err := h.st.Append(context.Background(), "dagrecblk", store.FactItemVerified, "i3-pipeline", map[string]any{
+				"id": sid, "version": "1.0.3",
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, endOut := h.do(t, http.MethodGet, "/api/units/dagrecblk/story-dag", nil, RoleBA)
+		endBatch := endOut["batch"].(map[string]any)
+		if endBatch["status"] != BatchStatusBlocked {
+			t.Fatalf("无运行中且存在受阻项时批次应为 blocked，实际 %v", endBatch)
+		}
+	})
+}
+
+// TestStoryDAGAutoEnqueueMergeQueueAndWakeDependentStory 覆盖 #IL2AFA 根因 2（完整端到端自动合入闭环）：
+// US-16 依赖 US-15；US-15 未完成前 US-16 不启动；
+// US-15 落账代码快照并触发 item.verified 后，无需手工调 MergeQueue，
+// 调度器自动将代码快照 SyncFilesToWorktree -> Commit -> Push -> CreateReview -> Rebase -> Squash Merge -> 唤醒 US-16（基于最新 main）。
+func TestStoryDAGAutoEnqueueMergeQueueAndWakeDependentStory(t *testing.T) {
+	h := setupDAGUnit(t, "dagauto")
+	appendDAGStory(t, h, "dagauto", "US-15", "核心领域接口", nil, nil)
+	appendDAGStory(t, h, "dagauto", "US-16", "下游聚合消费", []string{"US-15"}, nil)
+
+	remoteBare, seedDir := setupLocalBareOriginRepo(t)
+	wtMgr := gitwt.NewManager(t.TempDir())
+	mockSCM := newFakeStorySCM()
+	mockSCM.mergeFn = func(_ context.Context, req scm.MergeReviewRequest) (scm.MergeResult, error) {
+		runGitTestCmd(t, seedDir, "fetch", "origin")
+		var headBranch string
+		mockSCM.mu.Lock()
+		for _, rv := range mockSCM.reviewsByKey {
+			if rv.Number == req.Ref.Number {
+				headBranch = rv.Head
+				break
+			}
+		}
+		mockSCM.mu.Unlock()
+		runGitTestCmd(t, seedDir, "checkout", "main")
+		runGitTestCmd(t, seedDir, "reset", "--hard", "origin/main")
+		runGitTestCmd(t, seedDir, "merge", "--squash", "origin/"+headBranch)
+		runGitTestCmd(t, seedDir, "commit", "-m", req.CommitTitle)
+		sha := runGitTestCmd(t, seedDir, "rev-parse", "HEAD")
+		runGitTestCmd(t, seedDir, "push", "origin", "main")
+		return scm.MergeResult{Merged: true, MergeCommitSHA: sha}, nil
+	}
+
+	repoCfg := gitwt.RepoConfig{
+		UnitID:      "dagauto",
+		RemoteURL:   remoteBare,
+		BaseBranch:  "main",
+		AuthorName:  "i3 Composer",
+		AuthorEmail: "i3-composer@localhost",
+	}
+
+	mq := NewStoryMergeQueue(MergeQueueDeps{
+		Worktree: wtMgr,
+		SCM:      mockSCM,
+		ResolveRepo: func(_ context.Context, _ string) (unitGitTarget, bool, error) {
+			return unitGitTarget{
+				RepoConfig: repoCfg,
+				SCMRef:     scm.Ref{Provider: "gitlab", BaseURL: "https://gitlab.example.com", Repo: "i3/dagauto"},
+				BaseBranch: "main",
+			}, true, nil
+		},
+		SyncMainToLedger: h.bff.syncMergedMainToLedger,
+	})
+
+	var (
+		mu          sync.Mutex
+		startedReqs = map[string]StoryStartRequest{}
+	)
+	h.bff.ConfigureStoryDAGHooks(mq, func(_ context.Context, req StoryStartRequest) error {
+		mu.Lock()
+		startedReqs[req.StoryID] = req
+		mu.Unlock()
+		return nil
+	})
+
+	// 1. 启动批次：仅 US-15 启动，US-16 排队等待，mergeQueue 立即出现 US-15 running 记录。
+	resp, out := h.do(t, http.MethodPost, "/api/units/dagauto/story-dag/batch", map[string]any{
+		"storyIds":    []string{"US-15", "US-16"},
+		"maxParallel": 2,
+		"mergeMode":   "auto",
+	}, RoleDA)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("启动批次失败：%d %v", resp.StatusCode, out)
+	}
+	mu.Lock()
+	_, ok15 := startedReqs["US-15"]
+	_, ok16Early := startedReqs["US-16"]
+	mu.Unlock()
+	if !ok15 || ok16Early {
+		t.Fatalf("US-15 未完成前仅应启动 US-15，不应提前启动 US-16：ok15=%v ok16=%v", ok15, ok16Early)
+	}
+	if entry15, ok := mq.GetEntry("dagauto", "US-15"); !ok || entry15.Status != MergeStatusRunning || entry15.Branch != "i3/story/US-15" {
+		t.Fatalf("US-15 启动后应立即在 mergeQueue 登记 running 与分支，实际 ok=%v entry=%+v", ok, entry15)
+	}
+
+	// 2. 模拟工作流产出最新代码快照并落盘 item.verified（完全通过事件自动触发，不手工调 EnqueueAndProcess）。
+	if _, err := h.st.Append(context.Background(), "dagauto", store.FactArtifactDrafted, "i3-pipeline", domain.Version{
+		T:      domain.Code,
+		V:      "1.0.1",
+		St:     domain.StAccepted,
+		Source: "生成",
+		Files: map[string]string{
+			"us15_auto.go": "package main\n\nfunc FromUS15() string { return \"ok\" }\n",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.Append(context.Background(), "dagauto", store.FactItemVerified, "i3-pipeline", map[string]any{
+		"id": "US-15", "version": "1.0.1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. 等待异步自动合入完成并自动唤醒 US-16。
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		e15, ok := mq.GetEntry("dagauto", "US-15")
+		mu.Lock()
+		_, has16 := startedReqs["US-16"]
+		mu.Unlock()
+		if ok && e15.Status == MergeStatusMerged && has16 {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+
+	e15, ok := mq.GetEntry("dagauto", "US-15")
+	if !ok || e15.Status != MergeStatusMerged || e15.PRNumber == 0 || e15.MergeCommitSHA == "" {
+		t.Fatalf("US-15 完成后应自动入队 Merge Queue 并 squash 合入 main，实际 ok=%v entry=%+v", ok, e15)
+	}
+	mu.Lock()
+	req16, has16 := startedReqs["US-16"]
+	mu.Unlock()
+	if !has16 || req16.WorktreePath == "" {
+		t.Fatalf("US-15 自动合入后应立即唤醒 US-16 并准备隔离 worktree，实际 has16=%v req16=%+v", has16, req16)
+	}
+	if data, err := os.ReadFile(filepath.Join(req16.WorktreePath, "us15_auto.go")); err != nil || !strings.Contains(string(data), "FromUS15") {
+		t.Fatalf("US-16 的 worktree 应基于 US-15 自动合入后的最新 main（包含 us15_auto.go）：err=%v data=%q", err, string(data))
+	}
+	if e16, ok := mq.GetEntry("dagauto", "US-16"); !ok || e16.Status != MergeStatusRunning {
+		t.Fatalf("被唤醒的 US-16 应立即在 mergeQueue 登记 running，实际 ok=%v entry=%+v", ok, e16)
 	}
 }

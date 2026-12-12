@@ -1186,13 +1186,16 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 func (s *Server) publish(pbc, typ string, payload map[string]any) {
 	b, _ := json.Marshal(map[string]any{"pbc": pbc, "type": typ, "data": payload})
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	for ch := range s.subs {
 		select {
 		case ch <- string(b):
 		default: // 订阅者跟不上就丢，它下次重新 GET 会拿到全量
 		}
 	}
+	s.mu.Unlock()
+
+	// 在释放 s.mu 后通知 Story DAG 调度器对账工作项终态，避免与 SSE 锁产生顺序环。
+	s.onPublishedForStoryDAG(pbc, typ)
 }
 
 func (r Role) String() string { return string(r) }

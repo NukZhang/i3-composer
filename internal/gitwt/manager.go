@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 // RepoConfig 描述单个交付单元的远端仓库、基线分支、认证凭据与提交者身份。
@@ -60,6 +61,8 @@ type RebaseResult struct {
 type Manager struct {
 	BaseDir string
 	GitBin  string
+
+	retryBackoffs []time.Duration // 瞬态网络故障重试退避间隔；nil 时使用 defaultGitRetryBackoffs
 
 	mu        sync.Mutex
 	unitLocks map[string]*sync.Mutex

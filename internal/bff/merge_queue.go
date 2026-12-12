@@ -26,6 +26,7 @@ const (
 	// MergeModeManual 表示 PR/MR 就绪后停在 awaiting_approval，等待人工触发合入。
 	MergeModeManual = "manual"
 
+	MergeStatusRunning          = "running"
 	MergeStatusQueued           = "queued"
 	MergeStatusRebasing         = "rebasing"
 	MergeStatusTesting          = "testing"
@@ -195,12 +196,13 @@ type mergeEntryMeta struct {
 }
 
 type unitMergeQueue struct {
-	mu      sync.Mutex
-	execMu  sync.Mutex // 每个交付单元唯一串行合入锁，确保同一单元同时仅有一个 Story 执行 Rebase/Merge
-	mode    string
-	order   []string
-	entries map[string]*MergeQueueEntry
-	meta    map[string]*mergeEntryMeta
+	mu              sync.Mutex
+	execMu          sync.Mutex // 每个交付单元唯一串行合入锁，确保同一单元同时仅有一个 Story 执行 Rebase/Merge
+	mode            string
+	order           []string
+	entries         map[string]*MergeQueueEntry
+	meta            map[string]*mergeEntryMeta
+	completingStory string // 正在执行 MergeStatusMerged -> OnMerged 回调的 StoryID，防止并发对账抢先唤醒下游
 }
 
 func newUnitMergeQueue() *unitMergeQueue {
@@ -306,6 +308,223 @@ func (q *StoryMergeQueue) GetEntry(unitID, storyID string) (MergeQueueEntry, boo
 		return MergeQueueEntry{}, false
 	}
 	return cloneMergeQueueEntry(*e), true
+}
+
+// IsCompleting 判断指定 Story 是否正处于已合入主干、正在同步执行 OnMerged 下游唤醒的临界窗口。
+func (q *StoryMergeQueue) IsCompleting(unitID, storyID string) bool {
+	uq := q.unitQueue(unitID)
+	uq.mu.Lock()
+	defer uq.mu.Unlock()
+	return uq.completingStory != "" && uq.completingStory == storyID
+}
+
+// MergeTrackRequest 描述 Story 刚启动交付流水线时的实时追踪条目信息。
+type MergeTrackRequest struct {
+	UnitID       string
+	StoryID      string
+	Title        string
+	Branch       string
+	WorktreePath string
+	Error        string
+}
+
+// TrackRunning 在 Story 启动交付工作流后立即登记或更新一条 running 追踪条目，
+// 让前端实时可见独立 Worktree 分支或降级原因，避免「批次在跑却 0 条追踪记录」的黑盒体验。
+func (q *StoryMergeQueue) TrackRunning(req MergeTrackRequest) MergeQueueEntry {
+	unitID := strings.TrimSpace(req.UnitID)
+	storyID := strings.TrimSpace(req.StoryID)
+	if unitID == "" || storyID == "" {
+		return MergeQueueEntry{}
+	}
+	uq := q.unitQueue(unitID)
+	uq.mu.Lock()
+	mode := uq.mode
+	if mode == "" {
+		mode = MergeModeAuto
+	}
+	existing, exists := uq.entries[storyID]
+	if exists && existing != nil && existing.Status == MergeStatusMerged {
+		cp := cloneMergeQueueEntry(*existing)
+		uq.mu.Unlock()
+		return cp
+	}
+	if !exists || existing == nil {
+		existing = &MergeQueueEntry{
+			StoryID:   storyID,
+			Conflicts: []string{},
+		}
+		uq.entries[storyID] = existing
+		uq.order = append(uq.order, storyID)
+	}
+	existing.Branch = strings.TrimSpace(req.Branch)
+	existing.WorktreePath = strings.TrimSpace(req.WorktreePath)
+	existing.Status = MergeStatusRunning
+	existing.MergeMode = mode
+	existing.Conflicts = []string{}
+	existing.Error = strings.TrimSpace(req.Error)
+	existing.UpdatedAt = q.nowStamp()
+
+	meta := uq.meta[storyID]
+	if meta == nil {
+		meta = &mergeEntryMeta{}
+		uq.meta[storyID] = meta
+	}
+	if strings.TrimSpace(req.Title) != "" {
+		meta.Title = strings.TrimSpace(req.Title)
+	}
+	cp := cloneMergeQueueEntry(*existing)
+	uq.mu.Unlock()
+
+	q.emitChange(unitID, "story.dag.updated", map[string]any{
+		"unit": unitID, "storyId": storyID, "status": cp.Status,
+	})
+	return cp
+}
+
+// MarkRunningFailed 当运行中的 Story 在交付流水线阶段受阻或失败时，将 running 追踪条目更新为 failed 并附摘要。
+func (q *StoryMergeQueue) MarkRunningFailed(unitID, storyID, reason string) (MergeQueueEntry, bool) {
+	unitID = strings.TrimSpace(unitID)
+	storyID = strings.TrimSpace(storyID)
+	if unitID == "" || storyID == "" {
+		return MergeQueueEntry{}, false
+	}
+	uq := q.unitQueue(unitID)
+	uq.mu.Lock()
+	e := uq.entries[storyID]
+	if e == nil || e.Status != MergeStatusRunning {
+		uq.mu.Unlock()
+		return MergeQueueEntry{}, false
+	}
+	e.Status = MergeStatusFailed
+	e.Error = strings.TrimSpace(reason)
+	e.UpdatedAt = q.nowStamp()
+	cp := cloneMergeQueueEntry(*e)
+	uq.mu.Unlock()
+
+	q.emitChange(unitID, "story.dag.updated", map[string]any{
+		"unit": unitID, "storyId": storyID, "status": cp.Status,
+	})
+	return cp, true
+}
+
+// RemoveRunning 移除未绑定仓库且已完成交付的临时 running 追踪条目，避免完成后长期显示为「执行中」。
+func (q *StoryMergeQueue) RemoveRunning(unitID, storyID string) bool {
+	unitID = strings.TrimSpace(unitID)
+	storyID = strings.TrimSpace(storyID)
+	if unitID == "" || storyID == "" {
+		return false
+	}
+	uq := q.unitQueue(unitID)
+	uq.mu.Lock()
+	e := uq.entries[storyID]
+	if e == nil || e.Status != MergeStatusRunning {
+		uq.mu.Unlock()
+		return false
+	}
+	delete(uq.entries, storyID)
+	outOrder := make([]string, 0, len(uq.order))
+	for _, id := range uq.order {
+		if id != storyID {
+			outOrder = append(outOrder, id)
+		}
+	}
+	uq.order = outOrder
+	uq.mu.Unlock()
+	return true
+}
+
+// TryClaimAutoEnqueue 原子检查并认领一次自动合入入队：
+// 仅当条目不存在或处于 running 状态时转为 queued 并返回 claimed=true；
+// 若已处于 queued/rebasing/testing/awaiting_approval/merging/merged/conflict/failed 则直接返回 claimed=false，
+// 防止并发事件或页面刷新重复发起 PR 合入。
+func (q *StoryMergeQueue) TryClaimAutoEnqueue(req MergeEnqueueRequest) (MergeQueueEntry, bool, error) {
+	unitID := strings.TrimSpace(req.UnitID)
+	storyID := strings.TrimSpace(req.StoryID)
+	if unitID == "" || storyID == "" {
+		return MergeQueueEntry{}, false, fmt.Errorf("%w：unitId 和 storyId 不能为空", errBadRequest)
+	}
+	branch := strings.TrimSpace(req.Branch)
+	if branch == "" {
+		branch = gitwt.StoryBranch(storyID)
+	}
+
+	uq := q.unitQueue(unitID)
+	uq.mu.Lock()
+	mode := uq.mode
+	if mode == "" {
+		mode = MergeModeAuto
+	}
+	if strings.TrimSpace(req.MergeMode) != "" {
+		norm, ok := normalizeMergeMode(req.MergeMode)
+		if !ok {
+			uq.mu.Unlock()
+			return MergeQueueEntry{}, false, fmt.Errorf("%w：mergeMode 仅支持 auto 或 manual", errBadRequest)
+		}
+		mode = norm
+	}
+
+	existing, exists := uq.entries[storyID]
+	if exists && existing != nil && existing.Status != MergeStatusRunning {
+		cp := cloneMergeQueueEntry(*existing)
+		uq.mu.Unlock()
+		return cp, false, nil
+	}
+
+	if !exists || existing == nil {
+		existing = &MergeQueueEntry{
+			StoryID:   storyID,
+			Branch:    branch,
+			Conflicts: []string{},
+		}
+		uq.entries[storyID] = existing
+		uq.order = append(uq.order, storyID)
+	}
+	if branch != "" {
+		existing.Branch = branch
+	}
+	if strings.TrimSpace(req.WorktreePath) != "" {
+		existing.WorktreePath = strings.TrimSpace(req.WorktreePath)
+	}
+	if req.PRNumber > 0 {
+		existing.PRNumber = req.PRNumber
+	}
+	if strings.TrimSpace(req.PRURL) != "" {
+		existing.PRURL = strings.TrimSpace(req.PRURL)
+	}
+	existing.Status = MergeStatusQueued
+	existing.MergeMode = mode
+	existing.Conflicts = []string{}
+	existing.Error = ""
+	existing.UpdatedAt = q.nowStamp()
+
+	meta := uq.meta[storyID]
+	if meta == nil {
+		meta = &mergeEntryMeta{}
+		uq.meta[storyID] = meta
+	}
+	if strings.TrimSpace(req.Title) != "" {
+		meta.Title = strings.TrimSpace(req.Title)
+	}
+	if strings.TrimSpace(req.CommitMessage) != "" {
+		meta.CommitMessage = strings.TrimSpace(req.CommitMessage)
+	}
+	cp := cloneMergeQueueEntry(*existing)
+	uq.mu.Unlock()
+
+	q.emitChange(unitID, "story.dag.updated", map[string]any{
+		"unit": unitID, "storyId": storyID, "status": cp.Status,
+	})
+	return cp, true, nil
+}
+
+// ProcessStory 在单元串行合入锁保护下执行单个已入队 Story 的完整合入流程。
+func (q *StoryMergeQueue) ProcessStory(ctx context.Context, unitID, storyID string) (MergeQueueEntry, []string, error) {
+	unitID = strings.TrimSpace(unitID)
+	storyID = strings.TrimSpace(storyID)
+	uq := q.unitQueue(unitID)
+	uq.execMu.Lock()
+	defer uq.execMu.Unlock()
+	return q.processStoryLocked(ctx, unitID, storyID, false)
 }
 
 // Enqueue 将一个 Story 推入指定单元的串行合入队列（状态置为 queued）。
@@ -695,6 +914,18 @@ func (q *StoryMergeQueue) processStoryLocked(ctx context.Context, unitID, storyI
 	}
 
 	// 9. 标记队列条目 merged 并唤醒下游依赖已满足的 Story。
+	// 在置为 merged 到 OnMerged 完成之间标记 completingStory，避免异步对账抢先唤醒下游导致 unblocked 丢失。
+	uq.mu.Lock()
+	uq.completingStory = storyID
+	uq.mu.Unlock()
+	defer func() {
+		uq.mu.Lock()
+		if uq.completingStory == storyID {
+			uq.completingStory = ""
+		}
+		uq.mu.Unlock()
+	}()
+
 	mergedEntry := q.updateEntry(unitID, storyID, func(cur *MergeQueueEntry) {
 		cur.Status = MergeStatusMerged
 		cur.Conflicts = []string{}

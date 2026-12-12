@@ -26,7 +26,16 @@ const (
 	redactedMask       = "[REDACTED]"
 )
 
-var safeIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+var (
+	safeIDPattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+	standaloneEOFRx = regexp.MustCompile(`(?i)(^|[^a-z0-9_-])eof([^a-z0-9_-]|$)`)
+)
+
+// defaultGitRetryBackoffs 为内网 GitLab / HTTP 代理瞬态网络故障准备的短退避重试间隔。
+var defaultGitRetryBackoffs = []time.Duration{
+	500 * time.Millisecond,
+	1500 * time.Millisecond,
+}
 
 // validateSafeID 校验 unitID / storyID，拒绝路径穿越、目录分隔符、Git 标志注入与 .lock 后缀。
 func validateSafeID(field, raw string) (string, error) {
@@ -215,8 +224,114 @@ func (m *Manager) gitBinary() (string, error) {
 	return bin, nil
 }
 
+func isHTTPRemoteURL(raw string) bool {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
+}
+
+func isRetryableGitNetworkCmd(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(args[0])) {
+	case "fetch", "clone", "push", "ls-remote":
+		return true
+	default:
+		return false
+	}
+}
+
+// isTransientGitNetworkError 识别内网 GitLab / Nginx 反向代理偶发的瞬态网络错误，
+// 仅对此类错误执行短退避重试，认证失败/冲突/非快进推送等确定性错误立即返回。
+func isTransientGitNetworkError(msg string) bool {
+	if msg == "" {
+		return false
+	}
+	lower := strings.ToLower(msg)
+	for _, marker := range []string{
+		"empty reply from server",
+		"connection reset by peer",
+		"tls handshake timeout",
+		"unexpected eof",
+		"early eof",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return standaloneEOFRx.MatchString(msg)
+}
+
+func usesHTTPRemote(opts gitExecOptions, args []string) bool {
+	if isHTTPRemoteURL(opts.remote.cleanURL) {
+		return true
+	}
+	for _, a := range args {
+		if isHTTPRemoteURL(a) {
+			return true
+		}
+	}
+	return false
+}
+
+// buildGitEnv 构造最小干净 Git 执行环境并透传代理配置。
+// 若宿主仅设置了大写 NO_PROXY 或仅设置了小写 no_proxy，自动双向补齐，
+// 避免部分版本 libcurl 只认小写 no_proxy 而将内网 GitLab 地址误送入 HTTP_PROXY 引发 Empty reply from server。
+func buildGitEnv(opts gitExecOptions, getenv func(string) string) []string {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	env := []string{
+		"PATH=" + getenv("PATH"),
+		"HOME=" + os.TempDir(),
+		"LC_ALL=C",
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL=" + os.DevNull,
+		"GIT_TERMINAL_PROMPT=0",
+		"GIT_ALLOW_PROTOCOL=file:http:https:ssh",
+	}
+	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"} {
+		if v := getenv(k); v != "" {
+			env = append(env, k+"="+v)
+		}
+	}
+	noProxyUpper := strings.TrimSpace(getenv("NO_PROXY"))
+	noProxyLower := strings.TrimSpace(getenv("no_proxy"))
+	if noProxyLower == "" && noProxyUpper != "" {
+		noProxyLower = noProxyUpper
+	}
+	if noProxyUpper == "" && noProxyLower != "" {
+		noProxyUpper = noProxyLower
+	}
+	if noProxyUpper != "" {
+		env = append(env, "NO_PROXY="+noProxyUpper)
+	}
+	if noProxyLower != "" {
+		env = append(env, "no_proxy="+noProxyLower)
+	}
+	if opts.withAuth && opts.remote.authScope != "" && opts.remote.authHeader != "" {
+		env = append(env,
+			"GIT_CONFIG_COUNT=1",
+			"GIT_CONFIG_KEY_0=http."+opts.remote.authScope+".extraHeader",
+			"GIT_CONFIG_VALUE_0="+opts.remote.authHeader,
+		)
+	}
+	if len(opts.extraEnv) > 0 {
+		env = append(env, opts.extraEnv...)
+	}
+	return env
+}
+
+func (m *Manager) gitRetryBackoffs() []time.Duration {
+	if m != nil && m.retryBackoffs != nil {
+		return m.retryBackoffs
+	}
+	return defaultGitRetryBackoffs
+}
+
 // runGit 执行单条 git 命令；所有网络认证仅通过临时 GIT_CONFIG_COUNT 环境变量传入，
 // 绝不写入 .git/config 或命令行参数，且 stderr/stdout 在报错时全部脱敏。
+// 对 HTTP/HTTPS 远端操作强制使用 HTTP/1.1，并在 fetch/clone/push/ls-remote 遇到瞬态网络故障时自动短退避重试。
 func (m *Manager) runGit(ctx context.Context, opts gitExecOptions, args ...string) (string, error) {
 	bin, err := m.gitBinary()
 	if err != nil {
@@ -231,13 +346,17 @@ func (m *Manager) runGit(ctx context.Context, opts gitExecOptions, args ...strin
 		defer cancel()
 	}
 
-	fullArgs := make([]string, 0, len(args)+10)
+	fullArgs := make([]string, 0, len(args)+12)
 	fullArgs = append(fullArgs,
 		"-c", "credential.helper=",
 		"-c", "core.hooksPath="+os.DevNull,
 		"-c", "core.protectHFS=true",
 		"-c", "core.protectNTFS=true",
 	)
+	if usesHTTPRemote(opts, args) {
+		// 规避部分 Nginx / 内网 GitLab 反向代理在 HTTP/2 下偶发 Empty reply from server。
+		fullArgs = append(fullArgs, "-c", "http.version=HTTP/1.1")
+	}
 	if opts.withAuthor {
 		name := strings.TrimSpace(opts.authorName)
 		if name == "" {
@@ -251,36 +370,42 @@ func (m *Manager) runGit(ctx context.Context, opts gitExecOptions, args ...strin
 	}
 	fullArgs = append(fullArgs, args...)
 
+	env := buildGitEnv(opts, os.Getenv)
+	retryableCmd := isRetryableGitNetworkCmd(args)
+	var backoffs []time.Duration
+	if retryableCmd {
+		backoffs = m.gitRetryBackoffs()
+	}
+
+	for attempt := 0; ; attempt++ {
+		out, cmdErr := runGitOnce(ctx, bin, opts, fullArgs, env, args)
+		if cmdErr == nil {
+			return out, nil
+		}
+		if !retryableCmd || attempt >= len(backoffs) || ctx.Err() != nil {
+			return out, cmdErr
+		}
+		var gitErr *gitCommandError
+		if !errors.As(cmdErr, &gitErr) || !isTransientGitNetworkError(gitErr.message) {
+			return out, cmdErr
+		}
+		delay := backoffs[attempt]
+		if delay > 0 {
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return out, fmt.Errorf("%w（重试已取消：%v）", cmdErr, ctx.Err())
+			case <-timer.C:
+			}
+		}
+	}
+}
+
+func runGitOnce(ctx context.Context, bin string, opts gitExecOptions, fullArgs, env, rawArgs []string) (string, error) {
 	cmd := exec.CommandContext(ctx, bin, fullArgs...)
 	if opts.dir != "" {
 		cmd.Dir = opts.dir
-	}
-
-	// 构造干净的最小 Git 环境，屏蔽宿主机全局配置、交互提示与危险协议（如 ext::）。
-	env := []string{
-		"PATH=" + os.Getenv("PATH"),
-		"HOME=" + os.TempDir(),
-		"LC_ALL=C",
-		"GIT_CONFIG_NOSYSTEM=1",
-		"GIT_CONFIG_GLOBAL=" + os.DevNull,
-		"GIT_TERMINAL_PROMPT=0",
-		"GIT_ALLOW_PROTOCOL=file:http:https:ssh",
-	}
-	// 透传代理设置（若环境有配置），避免企业内网访问远端仓库失败。
-	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"} {
-		if v := os.Getenv(k); v != "" {
-			env = append(env, k+"="+v)
-		}
-	}
-	if opts.withAuth && opts.remote.authScope != "" && opts.remote.authHeader != "" {
-		env = append(env,
-			"GIT_CONFIG_COUNT=1",
-			"GIT_CONFIG_KEY_0=http."+opts.remote.authScope+".extraHeader",
-			"GIT_CONFIG_VALUE_0="+opts.remote.authHeader,
-		)
-	}
-	if len(opts.extraEnv) > 0 {
-		env = append(env, opts.extraEnv...)
 	}
 	cmd.Env = env
 
@@ -294,8 +419,8 @@ func (m *Manager) runGit(ctx context.Context, opts gitExecOptions, args ...strin
 			combined = strings.TrimSpace(stdout.String())
 		}
 		subcmd := "git"
-		if len(args) > 0 {
-			subcmd = "git " + args[0]
+		if len(rawArgs) > 0 {
+			subcmd = "git " + rawArgs[0]
 		}
 		safeMsg := redactText(combined, opts.remote.secrets...)
 		if safeMsg == "" {

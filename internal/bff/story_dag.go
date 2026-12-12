@@ -38,6 +38,7 @@ type StoryDAGBatch struct {
 	StartedIDs   []string `json:"startedIds"`
 	QueuedIDs    []string `json:"queuedIds"`
 	CompletedIDs []string `json:"completedIds"`
+	BlockedIDs   []string `json:"blockedIds,omitempty"`
 	MaxParallel  int      `json:"maxParallel"`
 	MergeMode    string   `json:"mergeMode"`
 	UpdatedAt    string   `json:"updatedAt"`
@@ -49,6 +50,11 @@ func cloneStoryDAGBatch(b StoryDAGBatch) StoryDAGBatch {
 	cp.StartedIDs = nonNilStrings(b.StartedIDs)
 	cp.QueuedIDs = nonNilStrings(b.QueuedIDs)
 	cp.CompletedIDs = nonNilStrings(b.CompletedIDs)
+	if len(b.BlockedIDs) > 0 {
+		cp.BlockedIDs = append([]string(nil), b.BlockedIDs...)
+	} else {
+		cp.BlockedIDs = nil
+	}
 	return cp
 }
 
@@ -74,10 +80,13 @@ type StoryStartRequest struct {
 
 // storyDAGScheduler 维护各交付单元的批量 DAG 调度状态与并发启动钩子。
 type storyDAGScheduler struct {
-	mu          sync.Mutex
-	batches     map[string]*unitDAGBatchState
-	storyStart  func(ctx context.Context, req StoryStartRequest) error
-	now         func() time.Time
+	mu              sync.Mutex
+	batches         map[string]*unitDAGBatchState
+	reconcileLocks  map[string]*sync.Mutex
+	reconciling     map[string]bool
+	reconcileQueued map[string]bool
+	storyStart      func(ctx context.Context, req StoryStartRequest) error
+	now             func() time.Time
 }
 
 type unitDAGBatchState struct {
@@ -90,10 +99,28 @@ type unitDAGBatchState struct {
 
 func newStoryDAGScheduler(starter func(ctx context.Context, req StoryStartRequest) error) *storyDAGScheduler {
 	return &storyDAGScheduler{
-		batches:    map[string]*unitDAGBatchState{},
-		storyStart: starter,
-		now:        func() time.Time { return time.Now().UTC() },
+		batches:         map[string]*unitDAGBatchState{},
+		reconcileLocks:  map[string]*sync.Mutex{},
+		reconciling:     map[string]bool{},
+		reconcileQueued: map[string]bool{},
+		storyStart:      starter,
+		now:             func() time.Time { return time.Now().UTC() },
 	}
+}
+
+func (d *storyDAGScheduler) lockUnitReconcile(unitID string) func() {
+	d.mu.Lock()
+	if d.reconcileLocks == nil {
+		d.reconcileLocks = map[string]*sync.Mutex{}
+	}
+	lk, ok := d.reconcileLocks[unitID]
+	if !ok {
+		lk = &sync.Mutex{}
+		d.reconcileLocks[unitID] = lk
+	}
+	d.mu.Unlock()
+	lk.Lock()
+	return lk.Unlock
 }
 
 func (s *Server) ensureStoryDAG() (*storyDAGScheduler, *StoryMergeQueue) {
@@ -146,30 +173,53 @@ func (s *Server) ConfigureStoryDAGHooks(mq *StoryMergeQueue, starter func(ctx co
 	}
 }
 
+// storyItemIsDone 判断工作项是否已经完成交付流水线（含历史 waiting+done 待打 tag 项与已打 tag 项）。
 func storyItemIsDone(it *store.Item) bool {
 	if it == nil {
 		return false
 	}
+	if strings.TrimSpace(it.Tag) != "" {
+		return true
+	}
 	switch strings.ToLower(strings.TrimSpace(it.Run)) {
 	case "verified", "tagged", "published":
 		return true
-	case "", "idea":
+	case "waiting", "", "idea":
 		return strings.EqualFold(strings.TrimSpace(it.St), "done")
 	default:
 		return false
 	}
 }
 
+// storyItemIsRunning 仅在工作项确实处于 running（执行中）时返回 true；
+// waiting 表示机器流水线早已跑完在等人工验收/打 tag，绝对不占用并发执行槽位。
 func storyItemIsRunning(it *store.Item) bool {
 	if it == nil {
 		return false
 	}
+	return strings.EqualFold(strings.TrimSpace(it.Run), "running")
+}
+
+func storyItemIsBlockedOrFailed(it *store.Item) bool {
+	if it == nil {
+		return false
+	}
 	switch strings.ToLower(strings.TrimSpace(it.Run)) {
-	case "running", "waiting":
+	case "blocked", "failed":
 		return true
 	default:
 		return false
 	}
+}
+
+func storyItemIsTerminal(it *store.Item) bool {
+	if it == nil {
+		return false
+	}
+	if storyItemIsDone(it) || storyItemIsBlockedOrFailed(it) {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(it.Run), "waiting")
 }
 
 // collectUnitStoryState 聚合单元账本、活跃批次与合入队列中的完成态和运行态，
@@ -191,10 +241,20 @@ func (s *Server) collectUnitStoryState(unitID string, v *store.View) (completed 
 	}
 
 	dag, mq := s.ensureStoryDAG()
+	pendingMerge := make(map[string]bool)
 	for _, entry := range mq.ListEntries(unitID) {
-		if entry.Status == MergeStatusMerged {
-			completed[entry.StoryID] = true
-			delete(running, entry.StoryID)
+		switch entry.Status {
+		case MergeStatusMerged:
+			if !mq.IsCompleting(unitID, entry.StoryID) {
+				completed[entry.StoryID] = true
+				delete(running, entry.StoryID)
+			} else {
+				pendingMerge[entry.StoryID] = true
+			}
+		case MergeStatusQueued, MergeStatusRebasing, MergeStatusTesting,
+			MergeStatusAwaitingApproval, MergeStatusMerging, MergeStatusConflict:
+			// 已进入 Merge Queue 但尚未合入 main：前置代码尚未落入主干，不能提前释放下游硬依赖。
+			pendingMerge[entry.StoryID] = true
 		}
 	}
 
@@ -204,13 +264,38 @@ func (s *Server) collectUnitStoryState(unitID string, v *store.View) (completed 
 			completed[id] = true
 			delete(running, id)
 		}
+		for _, id := range st.batch.BlockedIDs {
+			delete(running, id)
+			delete(completed, id)
+		}
 		for _, id := range st.batch.StartedIDs {
+			// 若该 Story 拥有隔离 worktree 且尚未合入 main，则即使账本已记为 verified，
+			// 在 Merge Queue 合入 main 前也不能提前把下游硬依赖视为已满足。
+			if wt, hasWT := st.worktrees[id]; hasWT && strings.TrimSpace(wt.WorktreePath) != "" && !slices.Contains(st.batch.CompletedIDs, id) {
+				if entry, ok := mq.GetEntry(unitID, id); !ok || entry.Status != MergeStatusMerged || mq.IsCompleting(unitID, id) {
+					pendingMerge[id] = true
+				}
+			}
+			// 必须先以账本最新状态 v.Items[id] 为准：若账本中该项已是终态（verified/tagged/published/blocked/failed/waiting 或 done），
+			// 不得再把它塞进 running 集合占用并发槽位。
+			var it *store.Item
+			if v != nil {
+				it = v.Items[id]
+			}
+			if it != nil && storyItemIsTerminal(it) {
+				delete(running, id)
+				continue
+			}
 			if !completed[id] {
 				running[id] = true
 			}
 		}
 	}
 	dag.mu.Unlock()
+
+	for id := range pendingMerge {
+		delete(completed, id)
+	}
 	return completed, running
 }
 
@@ -269,8 +354,20 @@ func buildUnitStoryDAGPlan(
 
 	nodes := make([]domain.StoryNode, 0, len(selected))
 	for _, it := range selected {
-		done := storyItemIsDone(it) || completed[it.ID]
-		isRun := !done && (storyItemIsRunning(it) || running[it.ID])
+		var done bool
+		if completed != nil {
+			done = completed[it.ID]
+		} else {
+			done = storyItemIsDone(it)
+		}
+		var isRun bool
+		if !done {
+			if running != nil {
+				isRun = running[it.ID]
+			} else {
+				isRun = storyItemIsRunning(it)
+			}
+		}
 		nodes = append(nodes, domain.StoryNode{
 			ID:        it.ID,
 			Title:     it.Title,
@@ -328,6 +425,11 @@ func (s *Server) getUnitStoryDAG(w http.ResponseWriter, r *http.Request, c reqCt
 	v, err := s.loadState(r, unitID)
 	if err != nil {
 		return err
+	}
+
+	// 读取路径同步对账一次活跃批次：兜底任何丢失事件，确保刷新页面即刻收敛终态、自动入队 Merge Queue 并唤醒排队项。
+	if _, _, recErr := s.reconcileUnitStoryBatch(r.Context(), unitID, v); recErr != nil {
+		slog.Warn("story-dag 读取路径对账批次状态失败", "unit", unitID, "err", recErr)
 	}
 
 	dag, mq := s.ensureStoryDAG()
@@ -759,6 +861,19 @@ func (s *Server) prepareAndStartStory(
 	if err := starter(ctx, req); err != nil {
 		return nil, fallbackReason, err
 	}
+	// 启动成功后立即登记 running 追踪条目，使前端实时可见分支与降级说明。
+	mqBranch := ""
+	if wtInfo != nil {
+		mqBranch = wtInfo.Branch
+	}
+	mq.TrackRunning(MergeTrackRequest{
+		UnitID:       unitID,
+		StoryID:      storyID,
+		Title:        title,
+		Branch:       mqBranch,
+		WorktreePath: worktreePath,
+		Error:        fallbackReason,
+	})
 	return wtInfo, fallbackReason, nil
 }
 
@@ -797,11 +912,610 @@ func (s *Server) defaultStartStoryForBatch(ctx context.Context, req StoryStartRe
 	return nil
 }
 
+// isStoryDAGReconcileEvent 判断 SSE/账本事件是否可能带来 Story 终态变更，从而需要触发批次对账。
+func isStoryDAGReconcileEvent(eventType string) bool {
+	switch strings.ToLower(strings.TrimSpace(eventType)) {
+	case "item.verified", "item.tagged", "tag.created", "item.published",
+		"item.blocked", "item.failed", "item.run.failed",
+		"item.waiting", "item.step.done", "item.run.finished",
+		"item.changed", "fact.appended", "event.received":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Server) hasActiveStoryDAGBatchLocked(dag *storyDAGScheduler, unitID string) bool {
+	if dag == nil || unitID == "" {
+		return false
+	}
+	st := dag.batches[unitID]
+	if st == nil || len(st.batch.StoryIDs) == 0 {
+		return false
+	}
+	return st.batch.Status == BatchStatusRunning || len(st.batch.StartedIDs) > 0 || len(st.batch.QueuedIDs) > 0
+}
+
+// onPublishedForStoryDAG 在工作项终态或账本落链事件广播后，按单元防重入异步触发批次对账。
+func (s *Server) onPublishedForStoryDAG(unitID, eventType string) {
+	unitID = strings.TrimSpace(unitID)
+	if s == nil || s.Log == nil || unitID == "" || !isStoryDAGReconcileEvent(eventType) {
+		return
+	}
+	s.storyDAGMu.Lock()
+	dag := s.storyDAG
+	s.storyDAGMu.Unlock()
+	if dag == nil {
+		return
+	}
+	s.scheduleStoryBatchReconcile(unitID)
+}
+
+// scheduleStoryBatchReconcile 为指定单元合并去重地调度一次异步批次对账，
+// 同一单元同一时刻最多运行一个对账协程，高频事件自动合并为最多一次尾随复检。
+func (s *Server) scheduleStoryBatchReconcile(unitID string) {
+	unitID = strings.TrimSpace(unitID)
+	if s == nil || s.Log == nil || unitID == "" {
+		return
+	}
+	s.storyDAGMu.Lock()
+	dag := s.storyDAG
+	s.storyDAGMu.Unlock()
+	if dag == nil {
+		return
+	}
+
+	dag.mu.Lock()
+	if !s.hasActiveStoryDAGBatchLocked(dag, unitID) {
+		dag.mu.Unlock()
+		return
+	}
+	if dag.reconciling == nil {
+		dag.reconciling = map[string]bool{}
+	}
+	if dag.reconcileQueued == nil {
+		dag.reconcileQueued = map[string]bool{}
+	}
+	if dag.reconciling[unitID] {
+		dag.reconcileQueued[unitID] = true
+		dag.mu.Unlock()
+		return
+	}
+	dag.reconciling[unitID] = true
+	dag.mu.Unlock()
+
+	go func() {
+		for {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			if _, _, err := s.reconcileUnitStoryBatch(ctx, unitID, nil); err != nil {
+				slog.Warn("story-dag 异步对账批次失败", "unit", unitID, "err", err)
+			}
+			cancel()
+
+			dag.mu.Lock()
+			if dag.reconcileQueued[unitID] && s.hasActiveStoryDAGBatchLocked(dag, unitID) {
+				dag.reconcileQueued[unitID] = false
+				dag.mu.Unlock()
+				continue
+			}
+			delete(dag.reconciling, unitID)
+			delete(dag.reconcileQueued, unitID)
+			dag.mu.Unlock()
+			return
+		}
+	}()
+}
+
+// reconcileUnitStoryBatch 对照最新单元账本与 Merge Queue 收敛活跃批次状态：
+//  1. 检查 batch.StartedIDs 中每项最新状态：
+//     - blocked / failed：移入 BlockedIDs 释放并发槽位，并将 running 队列条目更新为 failed；
+//     - verified / tagged / published / done：若拥有 worktree（或单元已绑定 Git 仓库）且尚未进入合入流程，
+//       原子入队并异步同步代码快照、提交推分支、建 PR、Rebase 并按 mergeMode 自动合入或停在 awaiting_approval；
+//       若已降级无 worktree 或已合入，则立即移入 CompletedIDs 释放并发槽位；
+//  2. 若仍有 queuedIds 且当前实际运行数 < maxParallel，按 DAG 拓扑立即启动就绪排队项；
+//  3. 按最新运行/完成/受阻/队列状态重算 batch.Status，有变化时广播 story.dag.updated。
+func (s *Server) reconcileUnitStoryBatch(ctx context.Context, unitID string, v *store.View) (StoryDAGBatch, []string, error) {
+	unitID = strings.TrimSpace(unitID)
+	if unitID == "" {
+		return StoryDAGBatch{Status: BatchStatusIdle}, []string{}, nil
+	}
+	dag, mq := s.ensureStoryDAG()
+	unlock := dag.lockUnitReconcile(unitID)
+	defer unlock()
+
+	dag.mu.Lock()
+	st := dag.batches[unitID]
+	if st == nil || len(st.batch.StoryIDs) == 0 {
+		dag.mu.Unlock()
+		return StoryDAGBatch{
+			Status:       BatchStatusIdle,
+			StoryIDs:     []string{},
+			StartedIDs:   []string{},
+			QueuedIDs:    []string{},
+			CompletedIDs: []string{},
+			MaxParallel:  defaultStoryDAGMaxParallel,
+			MergeMode:    mq.GetMergeMode(unitID),
+		}, []string{}, nil
+	}
+	batchID := st.batch.BatchID
+	batchStoryIDs := append([]string(nil), st.batch.StoryIDs...)
+	startedSnapshot := append([]string(nil), st.batch.StartedIDs...)
+	queuedSnapshot := append([]string(nil), st.batch.QueuedIDs...)
+	maxParallel := st.batch.MaxParallel
+	if maxParallel <= 0 {
+		maxParallel = defaultStoryDAGMaxParallel
+	}
+	role := st.role
+	if !role.Valid() {
+		role = RoleDA
+	}
+	wtCopy := make(map[string]gitwt.WorktreeInfo, len(st.worktrees))
+	for k, info := range st.worktrees {
+		wtCopy[k] = info
+	}
+	fbCopy := make(map[string]string, len(st.fallbacks))
+	for k, reason := range st.fallbacks {
+		fbCopy[k] = reason
+	}
+	prevStatus := st.batch.Status
+	dag.mu.Unlock()
+
+	if len(startedSnapshot) == 0 && len(queuedSnapshot) == 0 {
+		dag.mu.Lock()
+		var out StoryDAGBatch
+		if cur := dag.batches[unitID]; cur != nil && cur.batch.BatchID == batchID {
+			cur.batch.MergeMode = mq.GetMergeMode(unitID)
+			cur.batch.Status = computeBatchStatusWithQueue(cur.batch, mq.ListEntries(unitID))
+			out = cloneStoryDAGBatch(cur.batch)
+		}
+		dag.mu.Unlock()
+		return out, []string{}, nil
+	}
+
+	if v == nil {
+		if s.Log == nil {
+			return StoryDAGBatch{}, []string{}, nil
+		}
+		facts, err := s.Log.Load(ctx, unitID)
+		if err != nil {
+			return StoryDAGBatch{}, []string{}, err
+		}
+		v, err = store.Project(unitID, facts)
+		if err != nil {
+			return StoryDAGBatch{}, []string{}, err
+		}
+	}
+
+	changed := false
+	repoBoundChecked := false
+	repoBoundVal := false
+	checkRepoBound := func() bool {
+		if repoBoundChecked {
+			return repoBoundVal
+		}
+		repoBoundChecked = true
+		if mq.deps.ResolveRepo == nil {
+			return false
+		}
+		_, bound, err := mq.deps.ResolveRepo(ctx, unitID)
+		if err == nil && bound {
+			repoBoundVal = true
+		}
+		return repoBoundVal
+	}
+
+	type pendingMergeLaunch struct {
+		storyID      string
+		title        string
+		worktreePath string
+		codeFiles    map[string]string
+	}
+	var launches []pendingMergeLaunch
+
+	// 1. 遍历 StartedIDs，对照最新账本收敛完成态、受阻/失败态与自动 Merge Queue 入队。
+	for _, sid := range startedSnapshot {
+		var it *store.Item
+		if v != nil {
+			it = v.Items[sid]
+		}
+		mqEntry, hasMQEntry := mq.GetEntry(unitID, sid)
+
+		// 若 Merge Queue 已合入且不在 OnMerged 临界窗口内，直接收口到 CompletedIDs。
+		if hasMQEntry && mqEntry.Status == MergeStatusMerged && !mq.IsCompleting(unitID, sid) {
+			dag.mu.Lock()
+			if cur := dag.batches[unitID]; cur != nil && cur.batch.BatchID == batchID {
+				cur.batch.StartedIDs = removeString(cur.batch.StartedIDs, sid)
+				cur.batch.QueuedIDs = removeString(cur.batch.QueuedIDs, sid)
+				cur.batch.BlockedIDs = removeString(cur.batch.BlockedIDs, sid)
+				if !slices.Contains(cur.batch.CompletedIDs, sid) {
+					cur.batch.CompletedIDs = append(cur.batch.CompletedIDs, sid)
+				}
+				changed = true
+			}
+			dag.mu.Unlock()
+			continue
+		}
+
+		if it == nil {
+			continue
+		}
+
+		if storyItemIsBlockedOrFailed(it) {
+			reason := strings.TrimSpace(it.Blocked)
+			if reason == "" {
+				reason = strings.TrimSpace(it.Failed)
+			}
+			if reason == "" {
+				reason = fmt.Sprintf("工作项交付未通过（run=%s）", strings.TrimSpace(it.Run))
+			}
+			dag.mu.Lock()
+			if cur := dag.batches[unitID]; cur != nil && cur.batch.BatchID == batchID {
+				cur.batch.StartedIDs = removeString(cur.batch.StartedIDs, sid)
+				cur.batch.QueuedIDs = removeString(cur.batch.QueuedIDs, sid)
+				if !slices.Contains(cur.batch.BlockedIDs, sid) {
+					cur.batch.BlockedIDs = append(cur.batch.BlockedIDs, sid)
+				}
+				changed = true
+			}
+			dag.mu.Unlock()
+			mq.MarkRunningFailed(unitID, sid, reason)
+			continue
+		}
+
+		if storyItemIsDone(it) {
+			if hasMQEntry && mq.IsCompleting(unitID, sid) {
+				// 正在执行 OnMerged，由 onStoryMerged 同步收口并唤醒下游。
+				continue
+			}
+			wtPath := strings.TrimSpace(wtCopy[sid].WorktreePath)
+			branch := strings.TrimSpace(wtCopy[sid].Branch)
+			if wtPath == "" && hasMQEntry {
+				wtPath = strings.TrimSpace(mqEntry.WorktreePath)
+			}
+			if branch == "" && hasMQEntry {
+				branch = strings.TrimSpace(mqEntry.Branch)
+			}
+			fbReason := strings.TrimSpace(fbCopy[sid])
+
+			shouldMerge := wtPath != ""
+			if !shouldMerge && fbReason == "" && checkRepoBound() {
+				shouldMerge = true
+			}
+
+			if shouldMerge {
+				if !hasMQEntry || mqEntry.Status == MergeStatusRunning {
+					_, claimed, claimErr := mq.TryClaimAutoEnqueue(MergeEnqueueRequest{
+						UnitID:       unitID,
+						StoryID:      sid,
+						Title:        it.Title,
+						Branch:       branch,
+						WorktreePath: wtPath,
+					})
+					if claimErr != nil {
+						slog.Warn("story-dag 自动入队 Merge Queue 失败", "unit", unitID, "story", sid, "err", claimErr)
+					} else if claimed {
+						launches = append(launches, pendingMergeLaunch{
+							storyID:      sid,
+							title:        it.Title,
+							worktreePath: wtPath,
+							codeFiles:    extractLedgerCodeFiles(v, it),
+						})
+						changed = true
+					}
+				}
+				continue
+			}
+
+			// 已降级无 worktree 且未绑定 Git 仓库：立即释放并发槽位并移入 CompletedIDs。
+			dag.mu.Lock()
+			if cur := dag.batches[unitID]; cur != nil && cur.batch.BatchID == batchID {
+				cur.batch.StartedIDs = removeString(cur.batch.StartedIDs, sid)
+				cur.batch.QueuedIDs = removeString(cur.batch.QueuedIDs, sid)
+				cur.batch.BlockedIDs = removeString(cur.batch.BlockedIDs, sid)
+				if !slices.Contains(cur.batch.CompletedIDs, sid) {
+					cur.batch.CompletedIDs = append(cur.batch.CompletedIDs, sid)
+				}
+				changed = true
+			}
+			dag.mu.Unlock()
+			if hasMQEntry && mqEntry.Status == MergeStatusRunning {
+				if isWorktreeDegradeError(fbReason) {
+					mq.MarkRunningFailed(unitID, sid, "Story 已完成交付，但因 Worktree 降级未自动推 PR："+fbReason)
+				} else {
+					mq.RemoveRunning(unitID, sid)
+				}
+			}
+		}
+	}
+
+	// 启动已认领的异步 Merge Queue 合入协程。
+	for _, job := range launches {
+		j := job
+		go s.runAutoStoryMerge(unitID, batchID, j.storyID, j.title, j.worktreePath, j.codeFiles)
+	}
+
+	// 2. 对账完已占用槽位后，若仍有排队项且存在空闲并发槽位，立即按 DAG 拓扑唤醒就绪 Story。
+	wokenIDs, wakeErr := s.wakeQueuedStoriesLocked(ctx, unitID, batchID, role, maxParallel, batchStoryIDs, v, "")
+	if wakeErr != nil {
+		slog.Warn("story-dag 对账唤醒排队 Story 失败", "unit", unitID, "err", wakeErr)
+	}
+	if len(wokenIDs) > 0 {
+		changed = true
+	}
+
+	// 3. 重新计算 batch.Status，有变化时广播 story.dag.updated。
+	var finalBatch StoryDAGBatch
+	dag.mu.Lock()
+	if cur := dag.batches[unitID]; cur != nil && cur.batch.BatchID == batchID {
+		cur.batch.MergeMode = mq.GetMergeMode(unitID)
+		cur.batch.Status = computeBatchStatusWithQueue(cur.batch, mq.ListEntries(unitID))
+		if cur.batch.Status != prevStatus {
+			changed = true
+		}
+		if changed {
+			cur.batch.UpdatedAt = dag.now().UTC().Format(time.RFC3339)
+		}
+		finalBatch = cloneStoryDAGBatch(cur.batch)
+	}
+	dag.mu.Unlock()
+
+	if changed && finalBatch.BatchID != "" {
+		s.publish(unitID, "story.dag.updated", map[string]any{
+			"unit":         unitID,
+			"batchId":      finalBatch.BatchID,
+			"status":       finalBatch.Status,
+			"startedIds":   finalBatch.StartedIDs,
+			"queuedIds":    finalBatch.QueuedIDs,
+			"completedIds": finalBatch.CompletedIDs,
+			"blockedIds":   finalBatch.BlockedIDs,
+			"unblockedIds": wokenIDs,
+			"mergeMode":    finalBatch.MergeMode,
+		})
+	}
+	return finalBatch, wokenIDs, nil
+}
+
+// wakeQueuedStoriesLocked 在持有 unitReconcileMu 的前提下，从当前批次的 queuedIds 中计算并启动就绪 Story。
+// forceCompletedID 用于 onStoryMerged 显式确保刚合入的上游 Story 被视为已完成。
+func (s *Server) wakeQueuedStoriesLocked(
+	ctx context.Context,
+	unitID, batchID string,
+	role Role,
+	maxParallel int,
+	batchStoryIDs []string,
+	v *store.View,
+	forceCompletedID string,
+) ([]string, error) {
+	dag, _ := s.ensureStoryDAG()
+
+	dag.mu.Lock()
+	cur := dag.batches[unitID]
+	if cur == nil || cur.batch.BatchID != batchID || len(cur.batch.QueuedIDs) == 0 {
+		dag.mu.Unlock()
+		return []string{}, nil
+	}
+	queuedSnapshot := append([]string(nil), cur.batch.QueuedIDs...)
+	blockedSet := make(map[string]bool, len(cur.batch.BlockedIDs))
+	for _, bid := range cur.batch.BlockedIDs {
+		blockedSet[bid] = true
+	}
+	dag.mu.Unlock()
+
+	completed, running := s.collectUnitStoryState(unitID, v)
+	if forceCompletedID != "" {
+		completed[forceCompletedID] = true
+		delete(running, forceCompletedID)
+	}
+	for bid := range blockedSet {
+		delete(completed, bid)
+		delete(running, bid)
+	}
+
+	plan, _, err := buildUnitStoryDAGPlan(v, batchStoryIDs, true, completed, running)
+	if err != nil {
+		return []string{}, err
+	}
+
+	runningUpper := make(map[string]struct{}, len(running))
+	for id, ok := range running {
+		if ok && strings.TrimSpace(id) != "" {
+			runningUpper[strings.ToUpper(strings.TrimSpace(id))] = struct{}{}
+		}
+	}
+	availableSlots := maxParallel - len(runningUpper)
+	if availableSlots <= 0 {
+		return []string{}, nil
+	}
+
+	// 放宽 ReadyStories 的返回上限再按 queuedSet 过滤并截断至 availableSlots，
+	// 防止已受阻/失败（不在 completed 也不在 running 中）的历史节点抢占槽位名额而把真正排队的独立 Story 挤掉。
+	readyIDs := domain.ReadyStories(plan, completed, running, len(runningUpper)+len(plan.Nodes))
+	queuedSet := make(map[string]bool, len(queuedSnapshot))
+	for _, qid := range queuedSnapshot {
+		queuedSet[qid] = true
+	}
+
+	woken := make([]string, 0, availableSlots)
+	newWorktrees := make(map[string]gitwt.WorktreeInfo)
+	newFallbacks := make(map[string]string)
+	for _, sid := range readyIDs {
+		if len(woken) >= availableSlots {
+			break
+		}
+		if !queuedSet[sid] || blockedSet[sid] {
+			continue
+		}
+		if v != nil && storyItemIsBlockedOrFailed(v.Items[sid]) {
+			continue
+		}
+		title := ""
+		if v != nil && v.Items[sid] != nil {
+			title = v.Items[sid].Title
+		}
+		wtInfo, fallbackReason, startErr := s.prepareAndStartStory(ctx, role, unitID, batchID, sid, title)
+		if startErr != nil {
+			slog.Warn("story-dag 唤醒下游/排队 Story 失败", "unit", unitID, "story", sid, "err", startErr)
+			continue
+		}
+		woken = append(woken, sid)
+		if wtInfo != nil {
+			newWorktrees[sid] = *wtInfo
+		}
+		if fallbackReason != "" {
+			newFallbacks[sid] = fallbackReason
+		}
+	}
+
+	if len(woken) > 0 {
+		dag.mu.Lock()
+		if cur := dag.batches[unitID]; cur != nil && cur.batch.BatchID == batchID {
+			for _, sid := range woken {
+				cur.batch.QueuedIDs = removeString(cur.batch.QueuedIDs, sid)
+				if !slices.Contains(cur.batch.StartedIDs, sid) {
+					cur.batch.StartedIDs = append(cur.batch.StartedIDs, sid)
+				}
+				if wt, ok := newWorktrees[sid]; ok {
+					if cur.worktrees == nil {
+						cur.worktrees = map[string]gitwt.WorktreeInfo{}
+					}
+					cur.worktrees[sid] = wt
+				}
+				if fb, ok := newFallbacks[sid]; ok {
+					if cur.fallbacks == nil {
+						cur.fallbacks = map[string]string{}
+					}
+					cur.fallbacks[sid] = fb
+				}
+			}
+		}
+		dag.mu.Unlock()
+	}
+	return woken, nil
+}
+
+// runAutoStoryMerge 异步将已通过交付流水线的 Story 最新账本代码快照同步到隔离 worktree，
+// 再经单元串行 Merge Queue 完成 Commit -> Push -> CreateReview -> Rebase -> 按 mergeMode 合入或等待审批。
+func (s *Server) runAutoStoryMerge(unitID, batchID, storyID, title, worktreePath string, codeFiles map[string]string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	dag, mq := s.ensureStoryDAG()
+	defer s.scheduleStoryBatchReconcile(unitID)
+
+	// 若启动时未预先准备 worktree 但单元已绑定 Git 仓库，在此补建 worktree。
+	if strings.TrimSpace(worktreePath) == "" && mq.deps.ResolveRepo != nil && mq.deps.Worktree != nil {
+		target, bound, err := mq.deps.ResolveRepo(ctx, unitID)
+		if err != nil {
+			mq.updateEntry(unitID, storyID, func(cur *MergeQueueEntry) {
+				cur.Status = MergeStatusFailed
+				cur.Error = fmt.Sprintf("解析单元仓库配置失败：%v", err)
+			})
+			return
+		}
+		if !bound {
+			mq.updateEntry(unitID, storyID, func(cur *MergeQueueEntry) {
+				cur.Status = MergeStatusFailed
+				cur.Error = "单元尚未绑定 Git 仓库，无法执行自动 PR 合入"
+			})
+			return
+		}
+		wtInfo, wtErr := mq.deps.Worktree.PrepareStoryWorktree(ctx, target.RepoConfig, storyID)
+		if wtErr != nil {
+			mq.updateEntry(unitID, storyID, func(cur *MergeQueueEntry) {
+				cur.Status = MergeStatusFailed
+				cur.Error = fmt.Sprintf("准备 Story worktree 失败：%v", wtErr)
+			})
+			return
+		}
+		worktreePath = wtInfo.WorktreePath
+		mq.updateEntry(unitID, storyID, func(cur *MergeQueueEntry) {
+			cur.WorktreePath = wtInfo.WorktreePath
+			cur.Branch = wtInfo.Branch
+		})
+		dag.mu.Lock()
+		if cur := dag.batches[unitID]; cur != nil && cur.batch.BatchID == batchID {
+			if cur.worktrees == nil {
+				cur.worktrees = map[string]gitwt.WorktreeInfo{}
+			}
+			cur.worktrees[storyID] = wtInfo
+		}
+		dag.mu.Unlock()
+	}
+
+	// 将最新账本代码快照合并同步到隔离 worktree（叠加在现有基线文件之上，不误删文档/非代码基线文件）。
+	if strings.TrimSpace(worktreePath) != "" && mq.deps.Worktree != nil && len(codeFiles) > 0 {
+		mergedFiles := make(map[string]string, len(codeFiles))
+		if existing, readErr := mq.deps.Worktree.ReadWorktreeFiles(worktreePath); readErr == nil {
+			for p, content := range existing {
+				mergedFiles[p] = content
+			}
+		}
+		for rawPath, content := range codeFiles {
+			if clean := normalizeRepoFilePath(rawPath); clean != "" {
+				mergedFiles[clean] = content
+			}
+		}
+		if syncErr := mq.deps.Worktree.SyncFilesToWorktree(worktreePath, mergedFiles); syncErr != nil {
+			mq.updateEntry(unitID, storyID, func(cur *MergeQueueEntry) {
+				cur.Status = MergeStatusFailed
+				cur.Error = fmt.Sprintf("同步账本代码快照到 worktree 失败：%v", syncErr)
+			})
+			return
+		}
+	}
+
+	if _, _, err := mq.ProcessStory(ctx, unitID, storyID); err != nil {
+		slog.Warn("story-dag 自动 Merge Queue 合入未完成", "unit", unitID, "story", storyID, "title", title, "err", err)
+	}
+}
+
+// extractLedgerCodeFiles 从单元投影中抽取最新一份账本代码文件快照（返回独立副本供异步合入使用）。
+func extractLedgerCodeFiles(v *store.View, it *store.Item) map[string]string {
+	if v == nil {
+		return nil
+	}
+	var src map[string]string
+	if it != nil && strings.TrimSpace(it.Version) != "" {
+		for _, cm := range v.Commits {
+			if cm.No == it.Version && cm.Tree[domain.Code] != "" {
+				if ver, ok := domain.Find(v.Versions, domain.Code, cm.Tree[domain.Code]); ok && len(ver.Files) > 0 {
+					src = ver.Files
+					break
+				}
+			}
+		}
+	}
+	if len(src) == 0 && len(v.Versions[domain.Code]) > 0 {
+		src = v.Versions[domain.Code][len(v.Versions[domain.Code])-1].Files
+	}
+	if len(src) == 0 && len(v.Commits) > 0 {
+		if cv := v.Commits[0].Tree[domain.Code]; cv != "" {
+			if ver, ok := domain.Find(v.Versions, domain.Code, cv); ok && len(ver.Files) > 0 {
+				src = ver.Files
+			}
+		}
+	}
+	if len(src) == 0 {
+		return nil
+	}
+	cp := make(map[string]string, len(src))
+	for k, val := range src {
+		cp[k] = val
+	}
+	return cp
+}
+
+func isWorktreeDegradeError(reason string) bool {
+	return strings.Contains(reason, "失败") || strings.Contains(reason, "错误")
+}
+
 // onStoryMerged 在 Merge Queue 成功将上游 Story 合入 main 并回流账本后调用：
 // 将该 Story 记入批次完成集合，重新按 DAG 与剩余并发槽位计算可解锁的下游 Story，
 // 为其基于最新 main 准备隔离 worktree 并自动启动执行，返回本次唤醒的下游 ID 列表。
 func (s *Server) onStoryMerged(ctx context.Context, unitID, storyID string, _ MergeQueueEntry) ([]string, error) {
 	dag, mq := s.ensureStoryDAG()
+	unlock := dag.lockUnitReconcile(unitID)
+	defer unlock()
 
 	dag.mu.Lock()
 	st := dag.batches[unitID]
@@ -814,6 +1528,7 @@ func (s *Server) onStoryMerged(ctx context.Context, unitID, storyID string, _ Me
 	}
 	st.batch.StartedIDs = removeString(st.batch.StartedIDs, storyID)
 	st.batch.QueuedIDs = removeString(st.batch.QueuedIDs, storyID)
+	st.batch.BlockedIDs = removeString(st.batch.BlockedIDs, storyID)
 
 	batchID := st.batch.BatchID
 	batchStoryIDs := append([]string(nil), st.batch.StoryIDs...)
@@ -827,7 +1542,7 @@ func (s *Server) onStoryMerged(ctx context.Context, unitID, storyID string, _ Me
 		role = RoleDA
 	}
 	st.batch.MergeMode = mq.GetMergeMode(unitID)
-	st.batch.Status = computeBatchStatus(st.batch.StoryIDs, st.batch.StartedIDs, st.batch.QueuedIDs)
+	st.batch.Status = computeBatchStatusWithQueue(st.batch, mq.ListEntries(unitID))
 	st.batch.UpdatedAt = dag.now().UTC().Format(time.RFC3339)
 	dag.mu.Unlock()
 
@@ -846,68 +1561,16 @@ func (s *Server) onStoryMerged(ctx context.Context, unitID, storyID string, _ Me
 	if err != nil {
 		return []string{}, err
 	}
-	completed, running := s.collectUnitStoryState(unitID, v)
-	completed[storyID] = true
-	delete(running, storyID)
 
-	plan, _, err := buildUnitStoryDAGPlan(v, batchStoryIDs, true, completed, running)
+	unblocked, err := s.wakeQueuedStoriesLocked(ctx, unitID, batchID, role, maxParallel, batchStoryIDs, v, storyID)
 	if err != nil {
 		return []string{}, err
 	}
 
-	readyIDs := domain.ReadyStories(plan, completed, running, maxParallel)
-	queuedSet := make(map[string]bool, len(queuedSnapshot))
-	for _, qid := range queuedSnapshot {
-		queuedSet[qid] = true
-	}
-
-	unblocked := make([]string, 0, len(readyIDs))
-	newWorktrees := make(map[string]gitwt.WorktreeInfo)
-	newFallbacks := make(map[string]string)
-	for _, sid := range readyIDs {
-		if !queuedSet[sid] {
-			continue
-		}
-		title := ""
-		if it := v.Items[sid]; it != nil {
-			title = it.Title
-		}
-		wtInfo, fallbackReason, startErr := s.prepareAndStartStory(ctx, role, unitID, batchID, sid, title)
-		if startErr != nil {
-			slog.Warn("story-dag 唤醒下游 Story 失败", "unit", unitID, "story", sid, "err", startErr)
-			continue
-		}
-		unblocked = append(unblocked, sid)
-		if wtInfo != nil {
-			newWorktrees[sid] = *wtInfo
-		}
-		if fallbackReason != "" {
-			newFallbacks[sid] = fallbackReason
-		}
-	}
-
 	dag.mu.Lock()
 	if cur := dag.batches[unitID]; cur != nil && cur.batch.BatchID == batchID {
-		for _, sid := range unblocked {
-			cur.batch.QueuedIDs = removeString(cur.batch.QueuedIDs, sid)
-			if !slices.Contains(cur.batch.StartedIDs, sid) {
-				cur.batch.StartedIDs = append(cur.batch.StartedIDs, sid)
-			}
-			if wt, ok := newWorktrees[sid]; ok {
-				if cur.worktrees == nil {
-					cur.worktrees = map[string]gitwt.WorktreeInfo{}
-				}
-				cur.worktrees[sid] = wt
-			}
-			if fb, ok := newFallbacks[sid]; ok {
-				if cur.fallbacks == nil {
-					cur.fallbacks = map[string]string{}
-				}
-				cur.fallbacks[sid] = fb
-			}
-		}
 		cur.batch.MergeMode = mq.GetMergeMode(unitID)
-		cur.batch.Status = computeBatchStatus(cur.batch.StoryIDs, cur.batch.StartedIDs, cur.batch.QueuedIDs)
+		cur.batch.Status = computeBatchStatusWithQueue(cur.batch, mq.ListEntries(unitID))
 		cur.batch.UpdatedAt = dag.now().UTC().Format(time.RFC3339)
 	}
 	dag.mu.Unlock()
@@ -947,13 +1610,39 @@ func flattenPlanStoryIDs(plan domain.StoryDAGPlan, fallback []string) []string {
 }
 
 func computeBatchStatus(storyIDs, startedIDs, queuedIDs []string) string {
-	if len(storyIDs) == 0 {
+	return computeBatchStatusWithQueue(StoryDAGBatch{
+		StoryIDs:   storyIDs,
+		StartedIDs: startedIDs,
+		QueuedIDs:  queuedIDs,
+	}, nil)
+}
+
+func computeBatchStatusWithQueue(b StoryDAGBatch, queue []MergeQueueEntry) string {
+	if len(b.StoryIDs) == 0 {
 		return BatchStatusIdle
 	}
-	if len(startedIDs) > 0 {
+	if len(b.StartedIDs) > 0 {
+		// 若全部 StartedIDs 在 Merge Queue 中均已进入 conflict/failed 阻断态且无其他进行中项，批次标为 blocked。
+		if len(queue) > 0 {
+			statusByID := make(map[string]string, len(queue))
+			for _, e := range queue {
+				statusByID[e.StoryID] = e.Status
+			}
+			allStuck := true
+			for _, sid := range b.StartedIDs {
+				st := statusByID[sid]
+				if st != MergeStatusConflict && st != MergeStatusFailed {
+					allStuck = false
+					break
+				}
+			}
+			if allStuck {
+				return BatchStatusBlocked
+			}
+		}
 		return BatchStatusRunning
 	}
-	if len(queuedIDs) == 0 {
+	if len(b.QueuedIDs) == 0 && len(b.BlockedIDs) == 0 {
 		return BatchStatusCompleted
 	}
 	return BatchStatusBlocked

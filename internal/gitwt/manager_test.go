@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // runTestGit 在测试辅助函数中执行原生 git 命令（用于搭建真实 bare 远端和验证结果）。
@@ -798,5 +799,157 @@ func TestSymlinkIsolationAndMultiFileConflict(t *testing.T) {
 	}
 	if err := mgr.AbortRebase(ctx, wtB.WorktreePath); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestBuildGitEnvSyncsNoProxyBothCases(t *testing.T) {
+	// 1. 仅设置大写 NO_PROXY 时，自动补齐小写 no_proxy，防止 libcurl 将内网 GitLab 误送入 HTTP_PROXY。
+	upperOnly := map[string]string{
+		"PATH":       "/usr/bin:/bin",
+		"HTTP_PROXY": "http://127.0.0.1:7890",
+		"NO_PROXY":   "49.233.223.86,localhost,127.0.0.1",
+	}
+	env1 := buildGitEnv(gitExecOptions{}, func(k string) string { return upperOnly[k] })
+	envMap1 := envSliceToMap(env1)
+	if envMap1["NO_PROXY"] != "49.233.223.86,localhost,127.0.0.1" {
+		t.Fatalf("expected NO_PROXY preserved, got %q", envMap1["NO_PROXY"])
+	}
+	if envMap1["no_proxy"] != "49.233.223.86,localhost,127.0.0.1" {
+		t.Fatalf("expected lowercase no_proxy synced from NO_PROXY, got %q", envMap1["no_proxy"])
+	}
+	if envMap1["HTTP_PROXY"] != "http://127.0.0.1:7890" {
+		t.Fatalf("expected HTTP_PROXY preserved, got %q", envMap1["HTTP_PROXY"])
+	}
+
+	// 2. 仅设置小写 no_proxy 时，同样自动补齐大写 NO_PROXY。
+	lowerOnly := map[string]string{
+		"PATH":     "/usr/bin:/bin",
+		"no_proxy": "10.0.0.1,gitlab.internal",
+	}
+	env2 := buildGitEnv(gitExecOptions{}, func(k string) string { return lowerOnly[k] })
+	envMap2 := envSliceToMap(env2)
+	if envMap2["NO_PROXY"] != "10.0.0.1,gitlab.internal" || envMap2["no_proxy"] != "10.0.0.1,gitlab.internal" {
+		t.Fatalf("expected bidirectional NO_PROXY/no_proxy sync, got NO_PROXY=%q no_proxy=%q", envMap2["NO_PROXY"], envMap2["no_proxy"])
+	}
+}
+
+func envSliceToMap(env []string) map[string]string {
+	out := make(map[string]string, len(env))
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func TestRunGitHTTPVersionAndTransientNetworkRetry(t *testing.T) {
+	tmp := t.TempDir()
+	counterFile := filepath.Join(tmp, "attempts")
+	argsLogFile := filepath.Join(tmp, "args.log")
+	fakeGit := filepath.Join(tmp, "fake-git.sh")
+
+	// 构造可记录命令行参数并在前 2 次模拟 "Empty reply from server"、第 3 次成功的假 git 脚本。
+	script := `#!/bin/sh
+count=0
+if [ -f "$FAKE_COUNTER_FILE" ]; then
+  count=$(cat "$FAKE_COUNTER_FILE")
+fi
+count=$((count + 1))
+echo "$count" > "$FAKE_COUNTER_FILE"
+echo "$*" >> "$FAKE_ARGS_FILE"
+if [ "$FAKE_MODE" = "auth_fail" ]; then
+  echo "fatal: Authentication failed for 'http://49.233.223.86:8929/org/repo.git'" >&2
+  exit 128
+fi
+if [ "$count" -lt "$FAKE_SUCCEED_ON" ]; then
+  echo "fatal: unable to access 'http://49.233.223.86:8929/org/repo.git/': Empty reply from server" >&2
+  exit 128
+fi
+echo "ok-attempt-$count"
+exit 0
+`
+	if err := os.WriteFile(fakeGit, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := NewManager(tmp)
+	mgr.GitBin = fakeGit
+	mgr.retryBackoffs = []time.Duration{5 * time.Millisecond, 10 * time.Millisecond}
+
+	remote, err := resolveRemote(RepoConfig{RemoteURL: "http://49.233.223.86:8929/i3/demo.git", Token: "tok-123"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. fetch 遇到 2 次 Empty reply from server 后第 3 次重试成功，且携带 -c http.version=HTTP/1.1。
+	out, err := mgr.runGit(context.Background(), gitExecOptions{
+		remote:   remote,
+		withAuth: true,
+		extraEnv: []string{
+			"FAKE_COUNTER_FILE=" + counterFile,
+			"FAKE_ARGS_FILE=" + argsLogFile,
+			"FAKE_SUCCEED_ON=3",
+		},
+	}, "fetch", "--no-tags", "origin", "main")
+	if err != nil {
+		t.Fatalf("expected transient Empty reply from server to succeed on 3rd attempt, got err=%v", err)
+	}
+	if strings.TrimSpace(out) != "ok-attempt-3" {
+		t.Fatalf("unexpected output: %q", out)
+	}
+	loggedArgs, err := os.ReadFile(argsLogFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(loggedArgs)), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("expected 3 attempts logged, got %d:\n%s", len(lines), string(loggedArgs))
+	}
+	if !strings.Contains(lines[0], "-c http.version=HTTP/1.1") {
+		t.Fatalf("expected -c http.version=HTTP/1.1 for HTTP remote, got args: %s", lines[0])
+	}
+
+	// 2. 确定性认证错误不得触发重试（只执行 1 次）。
+	_ = os.Remove(counterFile)
+	_ = os.Remove(argsLogFile)
+	_, err = mgr.runGit(context.Background(), gitExecOptions{
+		remote:   remote,
+		withAuth: true,
+		extraEnv: []string{
+			"FAKE_COUNTER_FILE=" + counterFile,
+			"FAKE_ARGS_FILE=" + argsLogFile,
+			"FAKE_MODE=auth_fail",
+		},
+	}, "push", "origin", "main")
+	if err == nil {
+		t.Fatal("expected auth_fail error")
+	}
+	loggedAuth, _ := os.ReadFile(argsLogFile)
+	if authLines := strings.Split(strings.TrimSpace(string(loggedAuth)), "\n"); len(authLines) != 1 {
+		t.Fatalf("non-transient auth failure should not retry, got %d attempts", len(authLines))
+	}
+
+	// 3. ctx 取消时立即停止重试退避。
+	_ = os.Remove(counterFile)
+	_ = os.Remove(argsLogFile)
+	mgr.retryBackoffs = []time.Duration{2 * time.Second}
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err = mgr.runGit(ctx, gitExecOptions{
+		remote:   remote,
+		withAuth: true,
+		extraEnv: []string{
+			"FAKE_COUNTER_FILE=" + counterFile,
+			"FAKE_ARGS_FILE=" + argsLogFile,
+			"FAKE_SUCCEED_ON=5",
+		},
+	}, "ls-remote", "--heads", "origin")
+	if err == nil {
+		t.Fatal("expected error when ctx cancelled during retry backoff")
+	}
+	if elapsed := time.Since(start); elapsed > 800*time.Millisecond {
+		t.Fatalf("retry backoff did not respect ctx.Done(), took %v", elapsed)
 	}
 }
