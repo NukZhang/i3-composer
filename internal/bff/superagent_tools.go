@@ -54,9 +54,11 @@ func (e *superAgentExecutor) Run(ctx context.Context, req domain.ProjectSessionR
 		return e.srv.dispatchSuperAgentTool(toolCtx, req, call)
 	}
 	return e.srv.WorkerModel.RunToolLoop(ctx, agentexec.ToolLoopConfig{
+		// Model 是每轮参数（Gitee #IL2D3K）：留空沿用部署默认模型。
+		Model:        req.Model,
 		SystemPrompt: systemPrompt,
 		History:      req.History,
-		Input:        req.Input,
+		Input:        agentexec.ComposeUserInput(req.Input, req.Attachments),
 		Tools:        tools,
 		Handler:      handler,
 		MaxSteps:     agentexec.DefaultMaxToolSteps,

@@ -9,7 +9,7 @@ const props = defineProps({
   projectId: { type: String, default: '' },
 });
 
-const emit = defineEmits(['navigate']);
+const emit = defineEmits(['navigate', 'open-attachment']);
 const instance = getCurrentInstance();
 
 const stateLabels = {
@@ -234,7 +234,8 @@ function errorSummary(event) {
           <span v-if="event.data.state === 'queued' || event.data.state === 'steered'" class="tag t-info">
             {{ stateLabels[event.data.state] }}
           </span>
-          <span v-if="event.data.model" class="tag t-gray model-tag">{{ event.data.model }}</span>
+          <!-- 模型名来自转录的实际值（Gitee #IL2D3K）：小字显示「模型：xxx」。 -->
+          <span v-if="event.data.model" class="tag t-gray model-tag">模型：{{ event.data.model }}</span>
           <span v-if="formatTime(event.at)" class="event-time">{{ formatTime(event.at) }}</span>
         </div>
 
@@ -247,6 +248,16 @@ function errorSummary(event) {
           <div v-else class="event-plain">{{ event.data.text }}</div>
         </template>
         <div v-else class="muted small">当前身份仅可查看消息状态。</div>
+        <!-- 附件元数据（Gitee #IL2D3O）：人发的消息只显示文件名与大小；助手回复里的 <附件> 段是执行器输入格式，不在此重复。 -->
+        <ul v-if="event.data.speaker === 'human' && event.attachments?.length" class="event-attachments" aria-label="附件">
+          <li v-for="att in event.attachments" :key="att.name" class="event-attachment small">
+            <span class="attachment-ico" aria-hidden="true">📎</span>
+            <span class="attachment-name" :title="att.name">{{ att.name }}</span>
+            <span class="attachment-size muted">{{ att.size || att.label || '' }}</span>
+            <button v-if="props.sessionId" type="button" class="event-attachment-open"
+              :aria-label="'查看 ' + att.name + ' 正文'" @click="emit('open-attachment', att)">查看</button>
+          </li>
+        </ul>
       </article>
 
       <!-- 进度节点：轻量状态提示 -->
@@ -376,6 +387,44 @@ function errorSummary(event) {
   color: var(--tx-1);
   font-size: 12.5px;
   line-height: 1.6;
+}
+
+/* 附件元数据（Gitee #IL2D3O）：只显示名称与大小，正文留在私有转录目录。 */
+.event-attachments {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.event-attachment {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 1px 8px;
+  border: 1px solid var(--line-accent);
+  border-radius: 999px;
+  background: var(--bg-accent-soft);
+  color: var(--tx-2);
+}
+
+.event-attachment .attachment-name {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.event-attachment-open {
+  border: 0;
+  background: transparent;
+  color: var(--accent-tx2);
+  cursor: pointer;
+  font-size: 11px;
+  padding: 0 2px;
 }
 
 /* 助手回复 Markdown 排版，沿用工作台 .pv 风格变量确保深浅双主题可读 */

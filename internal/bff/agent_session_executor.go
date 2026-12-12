@@ -65,7 +65,7 @@ func (a *agentSessions) runtimeIsActive(id string, runtime domain.SessionRuntime
 }
 
 func (s *Server) runProjectSessionExecutor(ctx context.Context, view store.SessionView, message store.SessionMessageRecord, executionID string,
-	history []domain.SessionTranscript, input, rules string,
+	history []domain.SessionTranscript, input string, attachments []domain.SessionAttachment, rules string,
 ) (string, error) {
 	projectID := ""
 	if view.Session.Binding != nil {
@@ -82,6 +82,10 @@ func (s *Server) runProjectSessionExecutor(ctx context.Context, view store.Sessi
 		ExecutionID: executionID,
 		History:     history,
 		Input:       input,
+		// 模型取实际值（Gitee #IL2D3K）：入队时已按白名单解析过，默认模型解析为空，
+		// 交由执行器沿用部署默认；覆盖模型只有白名单内的值。
+		Model:       s.sessionExecutorModel(message.Model),
+		Attachments: attachments,
 		PageContext: message.PageContext,
 		Rules:       rules,
 	}

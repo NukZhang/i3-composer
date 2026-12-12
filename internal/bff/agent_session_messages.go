@@ -32,6 +32,17 @@ type agentSessionMessageInput struct {
 	Text           string                     `json:"text"`
 	ExpectedTurnID string                     `json:"expectedTurnId"`
 	PageContext    *domain.SessionPageContext `json:"pageContext,omitempty"`
+	// Attachments 是随消息提交的文本附件（Gitee #IL2D3O）；Model 是本轮覆盖模型（Gitee #IL2D3K）。
+	Attachments []sessionAttachmentInput `json:"attachments,omitempty"`
+	Model       string                   `json:"model,omitempty"`
+}
+
+// sessionAttachmentInput 只收文本类附件：name / mime / text。图片、HTML 与二进制不走会话，
+// 图片留给原型导入通道。
+type sessionAttachmentInput struct {
+	Name string `json:"name"`
+	Mime string `json:"mime"`
+	Text string `json:"text"`
 }
 
 // ConfigureAgentSessionProject 加载可信试点的服务端授权。项目列表和加入记录不授予对话权限。
@@ -363,6 +374,15 @@ func (s *Server) enqueueAgentSessionMessage(w http.ResponseWriter, r *http.Reque
 	if len(in.Text) > maxSessionInput {
 		return errTooLarge
 	}
+	// 模型与附件都在任何事实落账之前校验：被拒的请求不改会话账本（Gitee #IL2D3K / #IL2D3O）。
+	model, err := s.sessionRequestModel(in.Model)
+	if err != nil {
+		return err
+	}
+	attachments, err := validateSessionAttachments(in.Attachments)
+	if err != nil {
+		return err
+	}
 	ctx := r.Context()
 	ref := store.SessionTranscriptRef{Digest: artifacts.DigestOf([]byte(in.Text)), Bytes: int64(len(in.Text))}
 	if in.Mode == "steer" {
@@ -403,7 +423,14 @@ func (s *Server) enqueueAgentSessionMessage(w http.ResponseWriter, r *http.Reque
 		sessionEvidenceUnavailable(w)
 		return nil
 	}
-	message := store.SessionMessage{ID: in.ID, Mode: "queue", Ref: ref, PageContext: pageCtx}
+	// 附件正文逐份落到同一私有转录目录，账本只记引用；写失败则整条消息不入账。
+	attachments, err = s.storeSessionAttachments(attachments)
+	if err != nil {
+		sessionEvidenceUnavailable(w)
+		return nil
+	}
+	message := store.SessionMessage{ID: in.ID, Mode: "queue", Ref: ref, PageContext: pageCtx,
+		Attachments: sessionAttachmentRefs(attachments), Model: model}
 	for {
 		_, err := s.Log.AppendOp(ctx, store.SessionLedger(id), "message/"+in.ID, store.FactSessionMessagePosted, c.Role.String(), message,
 			store.AppendCondition{AfterSeq: view.Seq})
@@ -451,12 +478,14 @@ func (s *Server) writeSessionMessageReceipt(w http.ResponseWriter, view store.Se
 }
 
 type sessionEventPageRow struct {
-	ID            string                  `json:"id"`
-	Type          string                  `json:"type"`
-	At            string                  `json:"at"`
-	MessageID     string                  `json:"messageId,omitempty"`
-	TurnID        string                  `json:"turnId,omitempty"`
-	Data          map[string]string       `json:"data"`
+	ID        string            `json:"id"`
+	Type      string            `json:"type"`
+	At        string            `json:"at"`
+	MessageID string            `json:"messageId,omitempty"`
+	TurnID    string            `json:"turnId,omitempty"`
+	Data      map[string]string `json:"data"`
+	// Attachments 是随这条消息提交的附件元数据（Gitee #IL2D3O）：只有文件名、类型与大小。
+	Attachments   []sessionAttachmentRow  `json:"attachments,omitempty"`
 	Kind          string                  `json:"kind,omitempty"`
 	Summary       string                  `json:"summary,omitempty"`
 	ToolName      string                  `json:"toolName,omitempty"`
@@ -594,6 +623,11 @@ func (s *Server) sessionEventRow(id string, event store.SessionEventRecord, show
 			} else {
 				row.Data["text"] = text
 			}
+		}
+		// 附件下发文件名、大小与回读用的 digest（Gitee #IL2D3O）：正文留在私有转录目录，
+		// 「查看」按这个 digest 走 /api/sessions/{id}/attachments/{name} 回读，事件时间线不搬正文。
+		if attachments := sessionAttachmentRows(event.Attachments); len(attachments) > 0 {
+			row.Attachments = attachments
 		}
 		if showText && event.Speaker == "superagent" {
 			turn, err := s.sessionTranscript(event.Ref)

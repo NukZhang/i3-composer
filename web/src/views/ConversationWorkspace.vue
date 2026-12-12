@@ -16,6 +16,11 @@ import GoalBacklog from '../components/GoalBacklog.vue';
 import ThemeToggle from '../components/ThemeToggle.vue';
 import { stepDisplayName } from '../derive.js';
 import { icon } from '../icons.js';
+import {
+  ATTACHMENT_ACCEPT, addAttachment, attachmentPayload, humanBytes, mimeFor, mergeSpeechFinal,
+  readFileAttachment, recallModel, rememberModel, removeAttachment, resolveModel,
+  speechErrorText, speechRecognitionCtor,
+} from '../conversationComposer.js';
 
 defineProps({
   workers: Array,
@@ -105,7 +110,8 @@ const staleSteer = computed(() => mode.value === 'steer' && (!canSteer.value || 
 const canCompose = computed(() => session.value && !readError.value && !writeBlocked.value &&
   (!binding.value || canQueue.value || canSteer.value || pendingTurn.value));
 const canAdjust = computed(() => Boolean(canCompose.value && !action.value && !pendingTurn.value));
-const canSend = computed(() => canCompose.value && !action.value && draft.value.trim() &&
+const canSend = computed(() => canCompose.value && !action.value &&
+  (draft.value.trim() || attachments.value.length) &&
   (pendingTurn.value || !binding.value || (mode.value === 'queue' ? canQueue.value : !staleSteer.value)));
 
 function newRequestId() {
@@ -115,6 +121,220 @@ function newRequestId() {
 function chooseMode(value) {
   mode.value = value;
   steerTarget.value = value === 'steer' ? activeTurnId.value : '';
+}
+
+// ---------- 附件 / 模型 / 语音（Gitee #IL2D3O / #IL2D3K / #IL2D3L） ----------
+const attachments = ref([]);          // 已加入的附件：name / mime / kind / size / text
+const attachmentErrors = ref([]);     // 逐条拒绝原因，显示在 chip 位置
+const dragActive = ref(false);
+const fileInput = ref(null);
+
+const modelCatalog = ref({ default: '', models: [], source: 'default' });
+const selectedModel = ref('');
+const modelBusy = ref(false);
+
+const speechSupported = ref(false);
+const speechListening = ref(false);
+const speechInterim = ref('');
+const speechError = ref('');
+let recognition = null;
+
+const modelOptions = computed(() => {
+  const list = modelCatalog.value?.models || [];
+  return list.length ? list : (modelCatalog.value?.default ? [modelCatalog.value.default] : []);
+});
+const modelSwitchable = computed(() => modelOptions.value.length > 1);
+const attachmentTotal = computed(() => attachments.value.reduce((sum, item) => sum + Number(item.size || 0), 0));
+// 自由会话（无项目绑定的原生草稿）走 /turns 单轮入口，不承载附件；附件只在项目会话里开放。
+const attachmentsEnabled = computed(() => !!binding.value);
+
+async function loadModelCatalog(id = sessionId.value) {
+  modelBusy.value = true;
+  try {
+    const catalog = await api.models();
+    if (!catalog || typeof catalog !== 'object') throw new Error('Invalid model catalog');
+    modelCatalog.value = {
+      default: String(catalog.default || ''),
+      models: Array.isArray(catalog.models) ? catalog.models.map(String) : [],
+      source: catalog.source || 'default',
+    };
+    // 切换会话各自恢复：存的是该会话上次的选择，名单变化时回落到默认。
+    selectedModel.value = resolveModel(recallModel(window.sessionStorage, id), modelCatalog.value);
+  } catch {
+    // 模型目录读不到时不让页面报错：只显示默认标签且不带 model 发送。
+    modelCatalog.value = { default: '', models: [], source: 'default' };
+    selectedModel.value = '';
+  } finally {
+    modelBusy.value = false;
+  }
+}
+
+function chooseModel(name) {
+  const next = resolveModel(name, modelCatalog.value);
+  if (!next || next === selectedModel.value) return;
+  selectedModel.value = next;
+  rememberModel(window.sessionStorage, sessionId.value, next === modelCatalog.value.default ? '' : next);
+}
+
+function resetComposerExtras() {
+  attachments.value = [];
+  attachmentErrors.value = [];
+  stopSpeech();
+  speechError.value = '';
+  speechInterim.value = '';
+}
+
+async function addFiles(fileList) {
+  if (!attachmentsEnabled.value) return;
+  attachmentErrors.value = [];
+  const files = Array.from(fileList || []);
+  for (const file of files) {
+    let candidate;
+    try {
+      candidate = await readFileAttachment(file);
+    } catch {
+      attachmentErrors.value.push(`${file.name || '文件'} 读取失败，请重新选择`);
+      continue;
+    }
+    const verdict = addAttachment(attachments.value, candidate);
+    attachments.value = verdict.list;
+    if (verdict.error) attachmentErrors.value.push(verdict.error);
+  }
+  if (attachments.value.length) {
+    await nextTick();
+    composer.value?.focus();
+  }
+}
+
+function dropFiles(event) {
+  dragActive.value = false;
+  if (!attachmentsEnabled.value) return;
+  const files = event?.dataTransfer?.files;
+  if (files?.length) addFiles(files);
+}
+
+function pickFiles() {
+  fileInput.value?.click();
+}
+
+function onFilePicked(event) {
+  addFiles(event?.target?.files);
+  if (event?.target) event.target.value = '';
+}
+
+function dropAttachment(name) {
+  attachments.value = removeAttachment(attachments.value, name);
+  attachmentErrors.value = [];
+}
+
+// 粘贴：有文件就当附件，纯文本照常进草稿（默认行为不拦截）。
+function onPaste(event) {
+  if (!attachmentsEnabled.value) return;
+  const items = Array.from(event?.clipboardData?.items || []);
+  const files = items.filter((item) => item.kind === 'file').map((item) => item.getAsFile()).filter(Boolean);
+  if (!files.length) return;
+  event.preventDefault();
+  addFiles(files);
+}
+
+function toggleSpeech() {
+  if (!speechSupported.value) return;
+  if (speechListening.value) {
+    stopSpeech();
+    return;
+  }
+  startSpeech();
+}
+
+function startSpeech() {
+  const Ctor = speechRecognitionCtor(window);
+  if (!Ctor) {
+    speechSupported.value = false;
+    return;
+  }
+  stopSpeech();
+  speechError.value = '';
+  speechInterim.value = '';
+  try {
+    recognition = new Ctor();
+  } catch {
+    speechSupported.value = false;
+    recognition = null;
+    return;
+  }
+  recognition.lang = 'zh-CN';
+  recognition.continuous = true;
+  recognition.interimResults = true;
+  recognition.onresult = (event) => {
+    let interim = '';
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const result = event.results[i];
+      const phrase = result[0]?.transcript || '';
+      if (result.isFinal) {
+        // final 结果追加到草稿末尾并保留原有文字；interim 只做灰字预览。
+        draft.value = mergeSpeechFinal(draft.value, phrase);
+        speechInterim.value = '';
+      } else {
+        interim += phrase;
+      }
+    }
+    if (interim) speechInterim.value = interim;
+  };
+  recognition.onerror = (event) => {
+    // 不弹原始错误码：给出中文原因，并在停止态下清理按钮。
+    if (event?.error && event.error !== 'aborted') speechError.value = speechErrorText(event.error);
+    speechListening.value = false;
+    speechInterim.value = '';
+  };
+  recognition.onend = () => {
+    speechListening.value = false;
+    speechInterim.value = '';
+    recognition = null;
+  };
+  try {
+    recognition.start();
+    speechListening.value = true;
+  } catch {
+    speechListening.value = false;
+    recognition = null;
+    speechError.value = '语音识别启动失败，请重试或改用键盘输入。';
+  }
+}
+
+function stopSpeech() {
+  if (recognition) {
+    try {
+      recognition.stop();
+    } catch {
+      // 已结束的识别再 stop 会抛：忽略即可，引用在 onend 里置空。
+    }
+  }
+  recognition = null;
+  speechListening.value = false;
+  speechInterim.value = '';
+}
+
+// 附件只显示元数据；点开时按 digest 回读正文（只读弹层，不落任何新事实）。
+const attachmentViewer = ref(null);
+function closeAttachmentViewer() {
+  attachmentViewer.value = null;
+}
+
+// Esc 关闭：弹层没有可聚焦元素时，keydown 不冒泡到这里，所以常驻在 window 上监听。
+function onViewerKeydown(event) {
+  if (event?.key === 'Escape' && attachmentViewer.value) closeAttachmentViewer();
+}
+
+async function openAttachment(att) {
+  if (!att?.digest || !sessionId.value) return;
+  attachmentViewer.value = { name: att.name, size: att.bytes, text: '', error: '' };
+  try {
+    const body = await api.sessionAttachment(sessionId.value, att.name, att.digest);
+    if (typeof body?.text === 'string') attachmentViewer.value = { ...attachmentViewer.value, text: body.text };
+    else throw new Error('Invalid attachment');
+  } catch (error) {
+    attachmentViewer.value.error = error.status === 404 ? '附件不在当前会话里。' : '附件正文暂时读不到。';
+  }
 }
 
 function clearEventView() {
@@ -129,6 +349,8 @@ function clearPending() {
   pendingTurn.value = null;
   draft.value = '';
   writeError.value = '';
+  // 发送成功后附件与逐条错误一起清空；语音只停识别，不碰已写入的草稿。
+  resetComposerExtras();
 }
 
 async function scrollToLatest() {
@@ -271,6 +493,9 @@ async function openSession(item) {
   writeError.value = '';
   writeBlocked.value = false;
   pendingTurn.value = null;
+  resetComposerExtras();
+  // 模型选择按会话恢复（Gitee #IL2D3K）：切会话时各自取回上次的选择。
+  selectedModel.value = resolveModel(recallModel(window.sessionStorage, item.id), modelCatalog.value);
   syncWorkspaceURL();
   await refreshSession();
   contextRefreshTick.value++;
@@ -306,6 +531,8 @@ async function createSession() {
     session.value = null;
     turns.value = [];
     clearEventView();
+    resetComposerExtras();
+    selectedModel.value = resolveModel(recallModel(window.sessionStorage, created.id), modelCatalog.value);
     writeBlocked.value = false;
     syncWorkspaceURL();
     await readSession();
@@ -343,6 +570,11 @@ async function sendTurn() {
   const bound = summary.binding;
   const input = draft.value.trim();
   const pageContext = buildPageContext();
+  // 模型是每轮参数（Gitee #IL2D3K）：只有用户明确选了非默认模型才带 model。
+  const model = selectedModel.value && selectedModel.value !== modelCatalog.value.default
+    ? selectedModel.value : '';
+  // 附件随消息一起提交（Gitee #IL2D3O）：正文已在 chip 里读好，这里只做形状转换。
+  const attachmentList = attachmentPayload(attachments.value);
   const turn = pendingTurn.value || (bound
     ? {
         messageId: newRequestId(),
@@ -350,11 +582,14 @@ async function sendTurn() {
         mode: mode.value,
         ...(mode.value === 'steer' ? { expectedTurnId: steerTarget.value } : {}),
         ...(pageContext ? { pageContext } : {}),
+        ...(model ? { model } : {}),
+        ...(attachmentList.length ? { attachments: attachmentList } : {}),
       }
     : {
         turnId: newRequestId(),
         input,
         ...(pageContext ? { pageContext } : {}),
+        ...(model ? { model } : {}),
       });
   action.value = 'send';
   writeError.value = '';
@@ -379,7 +614,18 @@ async function sendTurn() {
       steerTarget.value = '';
       writeError.value += '。请重新选择发送方式。';
     }
-    if (!error.status || (error.status === 409 && !code) ||
+    // 模型被服务端拒绝（Gitee #IL2D3K）：回落到默认模型并重取白名单，下一条消息即可发送。
+    if (code === 'MODEL_NOT_ALLOWED') {
+      selectedModel.value = modelCatalog.value.default;
+      rememberModel(window.sessionStorage, summary.id, '');
+      writeError.value += '。已回到默认模型，请重试。';
+      loadModelCatalog(summary.id);
+    }
+    // 附件被拒（Gitee #IL2D3O）：原因由服务端逐条给出，保留草稿与附件，让用户删掉问题附件再发。
+    if (error.status === 413 || (error.status === 400 && turn.attachments)) {
+      pendingTurn.value = null;
+      writeError.value = error.message || '附件未通过校验，请删除后重试。';
+    } else if (!error.status || (error.status === 409 && !code) ||
         (error.status >= 500 && code !== 'SESSION_DRAFT_FAILED')) {
       pendingTurn.value = turn;
     } else {
@@ -1319,8 +1565,13 @@ function toggleArchived() {
 
 onMounted(async () => {
   document.title = 'i3 对话工作台';
+  window.addEventListener('keydown', onViewerKeydown);
+  // 语音输入只在浏览器提供构造器时显示按钮；不支持时页面不报错（Gitee #IL2D3L）。
+  speechSupported.value = !!speechRecognitionCtor(window);
   // 首次直达 /conversation 时先确保已签发 i3_sess 角色 Cookie，再请求会话与看板投影。
   await ensureSignedRole();
+  // 签名 Cookie 就绪后再取模型白名单：未签名时后端只回默认模型。
+  loadModelCatalog();
   if (view.value === 'board') {
     loadBoard();
   } else {
@@ -1359,10 +1610,12 @@ onMounted(async () => {
   }, 8000);
 });
 onUnmounted(() => {
+  window.removeEventListener('keydown', onViewerKeydown);
   clearInterval(poll);
   clearInterval(boardTimer);
   sessionListAbort?.abort();
   if (stopSSE) stopSSE();
+  stopSpeech();
   pageLifetime.abort();
 });
 </script>
@@ -1651,7 +1904,8 @@ onUnmounted(() => {
                 <div ref="transcript" class="conversation-transcript" role="region" aria-label="SuperAgent 转录" tabindex="0">
                   <p v-if="readError" class="workspace-error" role="alert">{{ readError }}</p>
                   <div v-else-if="action === 'read' && !session" class="workspace-empty muted" role="status">正在读取会话…</div>
-                  <ConversationEvents v-else-if="binding && events.length" :events="events" @navigate="handleEventNavigate" />
+                  <ConversationEvents v-else-if="binding && events.length" :events="events" :session-id="sessionId"
+                    @navigate="handleEventNavigate" @open-attachment="openAttachment" />
                   <ol v-else-if="turns.length" class="conversation-turns">
                     <li v-for="turn in turns" :key="turn.turnId" class="conversation-turn">
                       <div class="message message-human">
@@ -1659,7 +1913,11 @@ onUnmounted(() => {
                         <div class="message-text">{{ turn.transcript.input }}</div>
                       </div>
                       <div class="message message-agent">
-                        <div class="message-author small">SuperAgent</div>
+                        <div class="message-author small">
+                          SuperAgent
+                          <!-- 转录里已有当轮实际模型（Gitee #IL2D3K）：有就显示，没有不显示。 -->
+                          <span v-if="turn.transcript.model" class="message-model small muted">模型：{{ turn.transcript.model }}</span>
+                        </div>
                         <div class="message-text">{{ turn.transcript.reply }}</div>
                       </div>
                     </li>
@@ -1683,11 +1941,48 @@ onUnmounted(() => {
                   <span v-if="collabContext.title" class="collab-context-title">{{ collabContext.title }}</span>
                   <button type="button" class="collab-context-close" aria-label="移除工作项上下文" @click="clearCollabContext">×</button>
                 </div>
-                <form v-if="session && !readError && (!binding || canCompose)" class="workspace-composer" @submit.prevent="sendTurn">
+                <form v-if="session && !readError && (!binding || canCompose)" class="workspace-composer" @submit.prevent="sendTurn"
+                  @dragover.prevent="dragActive = true" @dragleave.prevent="dragActive = false" @drop.prevent="dropFiles"
+                  :class="{ 'drag-active': dragActive }" data-testid="workspace-composer">
                   <label class="small" for="superagent-input">发给 SuperAgent</label>
+                  <!-- 模型选择（Gitee #IL2D3K）：只有一份模型时不可切换，也不显示下拉。 -->
+                  <div class="row wrap composer-model" role="group" aria-label="本轮模型">
+                    <span class="small muted">模型</span>
+                    <template v-if="modelSwitchable">
+                      <button v-for="name in modelOptions" :key="name" type="button" class="btn small model-chip"
+                        :aria-pressed="selectedModel === name" :disabled="!!action || !!pendingTurn || modelBusy"
+                        :title="name" @click="chooseModel(name)">{{ name }}</button>
+                    </template>
+                    <span v-else class="model-static" data-testid="model-static">{{ modelOptions[0] || '未配置模型' }}</span>
+                  </div>
+                  <!-- 附件 chip（Gitee #IL2D3O）：显示名与大小，可逐个移除；超限原因就显示在这里。 -->
+                  <ul v-if="attachments.length || attachmentErrors.length" class="composer-attachments" aria-label="待发送附件">
+                    <li v-for="att in attachments" :key="att.name" class="attachment-chip" :data-testid="'attachment-' + att.name">
+                      <span class="attachment-name" :title="att.name">{{ att.name }}</span>
+                      <span class="attachment-size muted">{{ humanBytes(att.size) }}</span>
+                      <button type="button" class="attachment-remove" :aria-label="'移除 ' + att.name"
+                        :disabled="!!action" @click="dropAttachment(att.name)">×</button>
+                    </li>
+                    <li v-for="(reason, i) in attachmentErrors" :key="'err-' + i" class="attachment-error small" role="alert">
+                      {{ reason }}
+                    </li>
+                  </ul>
                   <textarea id="superagent-input" ref="composer" v-model="draft" rows="3" autocomplete="off"
-                    :placeholder="collabContext?.itemId ? `围绕 ${collabContext.itemId} 提需求、补约束或推进交付…` : '提需求、补约束、改方向'"
-                    :readonly="!!pendingTurn || !!action || writeBlocked" />
+                    :placeholder="collabContext?.itemId ? `围绕 ${collabContext.itemId} 提需求、补约束或推进交付…` : '提需求、补约束、改方向；可拖入 .md/.txt/.json 附件'"
+                    :readonly="!!pendingTurn || !!action || writeBlocked" @paste="onPaste" />
+                  <p v-if="dragActive" class="composer-drag-hint small" role="status">松开即可添加附件（.md / .txt / .json）</p>
+                  <!-- 语音输入（Gitee #IL2D3L）：不支持时整个按钮不渲染，页面不报错。 -->
+                  <div v-if="speechSupported || speechError" class="row wrap composer-speech">
+                    <button v-if="speechSupported" type="button" class="btn small speech-btn"
+                      :class="{ listening: speechListening }" aria-label="语音输入" :aria-pressed="speechListening"
+                      :disabled="!!action || !!pendingTurn || writeBlocked" @click="toggleSpeech">
+                      {{ speechListening ? '停止' : '语音输入' }}
+                    </button>
+                    <span v-if="speechListening" class="small speech-status" role="status">
+                      正在听…<span v-if="speechInterim" class="speech-interim">{{ speechInterim }}</span>
+                    </span>
+                    <span v-else-if="speechError" class="small speech-error" role="alert">{{ speechError }}</span>
+                  </div>
                   <div v-if="binding" class="row wrap message-modes" role="group" aria-label="发送方式">
                     <button class="btn small" type="button" :aria-pressed="mode === 'queue'"
                       :disabled="!!action || !!pendingTurn || !canQueue" @click="chooseMode('queue')">排队</button>
@@ -1699,7 +1994,16 @@ onUnmounted(() => {
                   </div>
                   <div class="row composer-actions">
                     <span class="small muted" role="status">{{ action === 'send' ? (binding ? '正在等待投递结果…' : '等待 SuperAgent 回复…') : '' }}</span>
-                    <button type="submit" class="btn primary" :disabled="!canSend">{{ pendingTurn ? (pendingTurn.messageId ? '查证消息' : '重试发送') : '发送' }}</button>
+                    <div class="row composer-tools">
+                      <!-- 点击选择文件（Gitee #IL2D3O）：accept 与后端接受的文本类型一致。 -->
+                      <input ref="fileInput" type="file" class="visually-hidden" multiple :accept="ATTACHMENT_ACCEPT"
+                        :disabled="!attachmentsEnabled" data-testid="attachment-input" @change="onFilePicked" />
+                      <button type="button" class="btn ghost small" :disabled="!attachmentsEnabled || !!action || !!pendingTurn || writeBlocked"
+                        aria-label="添加附件"
+                        :title="attachmentsEnabled ? '添加附件（.md / .txt / .json）' : '自由会话不承载附件，请在项目会话中使用'"
+                        @click="pickFiles">附件</button>
+                      <button type="submit" class="btn primary" :disabled="!canSend">{{ pendingTurn ? (pendingTurn.messageId ? '查证消息' : '重试发送') : '发送' }}</button>
+                    </div>
                   </div>
                 </form>
                 <p v-else-if="binding && !readError" class="small muted">当前会话暂不可发送，可查看已授权的事件。</p>
@@ -1872,6 +2176,22 @@ onUnmounted(() => {
           </template>
         </template>
       </aside>
+    </div>
+  </div>
+
+  <!-- 附件正文只读弹层（Gitee #IL2D3O）：只展示已回读的正文，不写任何新事实。
+       Esc 在 window 上监听（见 closeAttachmentViewer 的挂载逻辑）：弹层本身没焦点时也能关。 -->
+  <div v-if="attachmentViewer" class="attachment-viewer" role="dialog" aria-modal="true" aria-label="附件正文"
+    data-testid="attachment-viewer" @click.self="closeAttachmentViewer">
+    <div class="attachment-viewer-card">
+      <div class="attachment-viewer-head">
+        <strong>{{ attachmentViewer.name }}</strong>
+        <span class="small muted">{{ humanBytes(attachmentViewer.size) }}</span>
+        <button type="button" class="btn ghost small" aria-label="关闭附件正文" data-testid="attachment-viewer-close"
+          @click="closeAttachmentViewer">关闭</button>
+      </div>
+      <p v-if="attachmentViewer.error" class="workspace-error small" role="alert">{{ attachmentViewer.error }}</p>
+      <pre v-else class="attachment-viewer-body" data-testid="attachment-viewer-body">{{ attachmentViewer.text || '正在读取…' }}</pre>
     </div>
   </div>
 </template>
@@ -2155,6 +2475,44 @@ body.light .wb-dot{ color:var(--tx-1) }
 .message-modes [aria-pressed="true"]{ background:var(--bg-sel); border-color:var(--line-accent); color:var(--tx-0) }
 .workspace-error{ color:var(--err-2); background:var(--bg-err-soft); border:1px solid var(--line-err); border-radius:7px; padding:8px 10px; margin:0 }
 .conversation-transcript > .workspace-error{ margin:12px }
+
+/* 模型选择 / 附件 chip / 语音输入（Gitee #IL2D3O / #IL2D3K / #IL2D3L） */
+.composer-model{ align-items:center; gap:6px }
+.model-chip{ padding:2px 9px; font-size:11px; max-width:220px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.composer-model [aria-pressed="true"]{ background:var(--bg-sel); border-color:var(--line-accent); color:var(--tx-0); font-weight:600 }
+.model-static{ font-size:11px; color:var(--tx-5); padding:2px 9px; border:1px solid var(--line-e); border-radius:999px;
+  max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.composer-attachments{ list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:6px }
+.attachment-chip{ display:inline-flex; align-items:center; gap:6px; max-width:100%; padding:2px 4px 2px 9px;
+  border:1px solid var(--line-accent); border-radius:999px; background:var(--bg-accent-soft); font-size:11px }
+.attachment-name{ max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--tx-2) }
+.attachment-size{ font-variant-numeric:tabular-nums }
+.attachment-remove{ border:0; background:transparent; color:var(--tx-5); cursor:pointer; font-size:13px; line-height:1; padding:0 3px }
+.attachment-remove:hover{ color:var(--tx-0) }
+/* 逐条拒绝原因就显示在 chip 位置：不混进 sendError，用户删掉对应附件即可继续。 */
+.attachment-error{ flex-basis:100%; color:var(--warn-2) }
+.workspace-composer.drag-active{ outline:2px dashed var(--accent); outline-offset:3px; border-radius:9px }
+.composer-drag-hint{ margin:0; color:var(--accent-tx2) }
+.composer-speech{ align-items:center; gap:8px }
+.speech-btn.listening{ background:var(--bg-warn-soft); border-color:var(--line-warn2); color:var(--warn-2) }
+.speech-status{ color:var(--warn-2) }
+.speech-interim{ color:var(--tx-6); margin-left:6px; font-style:italic }
+.speech-error{ color:var(--err-2) }
+.visually-hidden{ position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden;
+  clip:rect(0 0 0 0); white-space:nowrap; border:0 }
+.composer-tools{ gap:6px; align-items:center }
+.message-model{ margin-left:8px; font-weight:500 }
+/* 附件正文只读弹层：固定在视口居中，点击遮罩关闭。 */
+.attachment-viewer{ position:fixed; inset:0; z-index:60; display:flex; align-items:center; justify-content:center;
+  background:rgba(0,0,0,.42); padding:24px }
+.attachment-viewer-card{ width:min(720px,92vw); max-height:80dvh; display:flex; flex-direction:column; gap:8px;
+  background:var(--bg-card); border:1px solid var(--line-h); border-radius:12px; padding:14px 16px;
+  box-shadow:0 12px 32px var(--shadow-2) }
+.attachment-viewer-head{ display:flex; align-items:center; gap:8px }
+.attachment-viewer-head strong{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.attachment-viewer-head .btn{ margin-left:auto }
+.attachment-viewer-body{ margin:0; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px;
+  line-height:1.6; color:var(--tx-1); background:var(--bg-inset); border:1px solid var(--line-c); border-radius:8px; padding:10px }
 .conversation-workspace :deep(.btn:not(.primary):hover){ color:var(--tx-0) }
 .conversation-workspace :deep(:is(button,a,textarea,[tabindex]):focus-visible){ outline:2px solid var(--accent); outline-offset:2px }
 

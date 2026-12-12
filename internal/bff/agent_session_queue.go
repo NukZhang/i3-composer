@@ -248,6 +248,17 @@ func (s *Server) executeAgentSessionTurn(ctx context.Context, view store.Session
 	if err != nil {
 		return fail("SESSION_TRANSCRIPT_UNAVAILABLE", true)
 	}
+	// 附件正文也吃 maxSessionContext：先按剩余预算裁剪（超出部分注明「已截断」），
+	// 连裁剪后的骨架都放不下时整轮失败为 SESSION_CONTEXT_LIMIT，不静默丢历史。
+	attachments, err := s.loadSessionAttachments(message.Attachments, maxSessionContext-bytes)
+	if err != nil {
+		if errors.Is(err, errSessionEvidence) {
+			return fail("SESSION_TRANSCRIPT_UNAVAILABLE", true)
+		}
+		return fail("SESSION_CONTEXT_LIMIT", false)
+	}
+	composed := agentexec.ComposeUserInput(input, attachments)
+	bytes += len(composed) - len(input)
 	if bytes >= maxSessionContext || len(history) >= maxSessionTurns {
 		return fail("SESSION_CONTEXT_LIMIT", false)
 	}
@@ -261,7 +272,7 @@ func (s *Server) executeAgentSessionTurn(ctx context.Context, view store.Session
 		s.agentSessions.unregisterRun(view.Session.ID, activeRun)
 		cancel()
 	}()
-	reply, err := s.runProjectSessionExecutor(turnCtx, view, message, executionID, history, input, applied.Block)
+	reply, err := s.runProjectSessionExecutor(turnCtx, view, message, executionID, history, input, attachments, applied.Block)
 	if activeRun.cancelled.Load() && ctx.Err() == nil {
 		commitCtx, commitCancel := context.WithTimeout(ctx, 5*time.Second)
 		defer commitCancel()
@@ -283,16 +294,21 @@ func (s *Server) executeAgentSessionTurn(ctx context.Context, view store.Session
 	}
 	var modelName, rev string
 	// 演示与原生模式都记录当轮实际使用的模型与草稿版本，事后可核对「这句话是哪版
-	// 提示词和模型答的」。试点部署沿用原有形态，不新增字段。
+	// 提示词和模型答的」。模型选择是每轮参数（Gitee #IL2D3K）：转录写实际值，
+	// 账本事实另存请求值，覆盖与默认可以分开核对。
 	if s.agentSessions.openToWorkbench() {
 		modelName, rev = s.agentSessions.draft.ModelName(), s.agentSessions.draft.Revision()
+		if message.Model != "" {
+			modelName = message.Model
+		}
 	}
 	ref, err := s.putAgentSessionTranscriptMeta(input, reply, modelName, rev, message.PageContext)
 	if err != nil {
 		return fail("SESSION_TRANSCRIPT_UNAVAILABLE", true)
 	}
 	if err := s.finishAgentSessionTurn(ctx, view.Session.ID, message.ID, store.FactSessionAppended,
-		store.SessionTurn{ID: message.ID, Kind: "text", Status: "completed", Ref: ref, Model: modelName, Revision: rev}); err != nil {
+		store.SessionTurn{ID: message.ID, Kind: "text", Status: "completed", Ref: ref, Model: modelName,
+			Revision: rev, RequestedModel: message.Model}); err != nil {
 		return err
 	}
 	// 规则印记与回复同一轮落账，见 recordRuleApplied 的取舍说明。

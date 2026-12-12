@@ -95,6 +95,13 @@ export const api = {
   health: () => request('/api/health'),
   configRuntimes: (signal) => request('/api/config/runtimes', { signal, cache: 'no-store' }),
 
+  // 对话模型白名单（Gitee #IL2D3K）：未签名时后端只回默认模型。
+  models: (signal) => request('/api/models', { signal, cache: 'no-store' }),
+  // 会话附件正文按 digest 回读（Gitee #IL2D3O）：只在用户点开 chip 时请求。
+  sessionAttachment: (sessionId, name, digest, signal) => request(sessionURL(sessionId) +
+    '/attachments/' + encodeURIComponent(name) + '?digest=' + encodeURIComponent(digest),
+    { signal, cache: 'no-store' }),
+
   // Super Agent 会话与拍板接口（原生工作台与外部网关共用，保留旧签名兼容 ConversationWorkspace）。
   listSessions: (projectId, limit, signal) => {
     const query = new URLSearchParams();
@@ -134,6 +141,7 @@ export const api = {
   sendSessionMessage: (idOrDispatch, textOrMessage, pageContext) => {
     if (textOrMessage && typeof textOrMessage === 'object') {
       // 兼容既有调用：sendSessionMessage(dispatchId, { messageId, text, mode, expectedTurnId, pageContext })
+      // 也承载可选 attachments / model（Gitee #IL2D3O / #IL2D3K）。
       const path = String(idOrDispatch || '').startsWith('super-')
         ? '/api/dispatches/' + encodeURIComponent(idOrDispatch) + '/messages'
         : sessionURL(idOrDispatch) + '/messages';

@@ -142,6 +142,19 @@ func run() error {
 	srv.PrototypeRenderSocket = os.Getenv("PROTOTYPE_RENDER_SOCKET")
 	srv.WebDir = webDir
 	srv.WorkerModel = workerModel
+	// 模型白名单（Gitee #IL2D3K）：I3_AGENT_MODELS 逗号分隔，缺省时只提供默认模型。
+	// 名单在装配执行器之前装载，执行器的版本摘要只算默认模型，不含名单。
+	if raw := strings.TrimSpace(os.Getenv("I3_AGENT_MODELS")); raw != "" {
+		var models []string
+		for _, name := range strings.Split(raw, ",") {
+			if name = strings.TrimSpace(name); name != "" {
+				models = append(models, name)
+			}
+		}
+		srv.ConfigureModelCatalogFrom(models, "env")
+	} else {
+		srv.ConfigureModelCatalogFrom(nil, "default")
+	}
 	if err := configureAgentSessionsFromEnv(srv, sessKey, webDir, artDir, workDir); err != nil {
 		return err
 	}

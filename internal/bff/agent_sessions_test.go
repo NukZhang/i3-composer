@@ -29,28 +29,41 @@ type draftMessage struct {
 
 func newSessionDraftModel(t *testing.T, complete func(*http.Request, []draftMessage) string) *agentexec.ChatModel {
 	t.Helper()
+	_, model := newSessionModelRecorder(t, "fixed-fixture-v1", complete)
+	return model
+}
+
+// newSessionModelRecorder 造一个接受任意模型名的上游夹具，并按请求体给出每次调用的模型名。
+// 模型白名单用例（Gitee #IL2D3K）要靠它核对「执行器实际用了覆盖模型」，而不是默认名。
+func newSessionModelRecorder(t *testing.T, defaultModel string, complete func(*http.Request, []draftMessage) string) (<-chan string, *agentexec.ChatModel) {
+	t.Helper()
+	models := make(chan string, 32)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Model    string         `json:"model"`
 			Messages []draftMessage `json:"messages"`
 		}
-		if json.NewDecoder(r.Body).Decode(&req) != nil || req.Model != "fixed-fixture-v1" {
+		if json.NewDecoder(r.Body).Decode(&req) != nil || req.Model == "" {
 			http.Error(w, "bad model request", http.StatusBadRequest)
 			return
+		}
+		select {
+		case models <- req.Model:
+		default:
 		}
 		reply := complete(r, req.Messages)
 		if reply == "" {
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		_, _ = fmt.Fprintf(w, `{"id":"model-request","model":"fixed-fixture-v1","choices":[{"finish_reason":"stop","message":{"content":%q}}]}`, reply)
+		_, _ = fmt.Fprintf(w, `{"id":"model-request","model":%q,"choices":[{"finish_reason":"stop","message":{"content":%q}}]}`, req.Model, reply)
 	}))
 	t.Cleanup(upstream.Close)
-	model, err := agentexec.NewChatModel(upstream.URL, "model-fixture-key", "fixed-fixture-v1")
+	model, err := agentexec.NewChatModel(upstream.URL, "model-fixture-key", defaultModel)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return model
+	return models, model
 }
 
 func configureSessionFixture(t *testing.T, server *Server, root, revision string, model *agentexec.ChatModel) {

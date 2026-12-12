@@ -77,9 +77,38 @@ func (d *SessionDraft) RunTurn(ctx context.Context, req domain.TurnRequest) (str
 			chatMessage{Role: "user", Content: turn.Input},
 			chatMessage{Role: "assistant", Content: turn.Reply})
 	}
-	messages = append(messages, chatMessage{Role: "user", Content: req.Input})
-	completion, err := d.model.completeMessages(ctx, messages)
+	messages = append(messages, chatMessage{Role: "user", Content: ComposeUserInput(req.Input, req.Attachments)})
+	// 每轮可选覆盖模型（Gitee #IL2D3K）：WithModel 是浅拷贝，不污染全局默认实例。
+	completion, err := d.model.WithModel(req.Model).completeMessages(ctx, messages)
 	return completion.Text, err
+}
+
+// 附件在主消息之后拼接，格式固定、可核对（Gitee #IL2D3O）：
+//
+//	<附件 name="BRD.md" digest="sha256:…">
+//	正文
+//	</附件>
+//
+// 单条附件的正文裁剪由 BFF 按 maxSessionContext 预算完成并写明「已截断」，这里不再截断，
+// 否则模型实际收到的字节与账本里提交的引用对不上。
+// ComposeUserInput 拼出模型实际收到的本轮用户消息；BFF 也用它算上下文字节量，
+// 保证「判超限」与「真正发给模型」是同一份文本。
+func ComposeUserInput(input string, attachments []domain.SessionAttachment) string {
+	if len(attachments) == 0 {
+		return input
+	}
+	var b strings.Builder
+	b.WriteString(input)
+	for _, att := range attachments {
+		b.WriteString("\n\n<附件 name=\"")
+		b.WriteString(att.Name)
+		b.WriteString("\" digest=\"")
+		b.WriteString(att.Digest)
+		b.WriteString("\">\n")
+		b.WriteString(att.Text)
+		b.WriteString("\n</附件>")
+	}
+	return b.String()
 }
 
 func formatPageContextHint(pc *domain.SessionPageContext) string {
@@ -112,8 +141,8 @@ func formatPageContextHint(pc *domain.SessionPageContext) string {
 }
 
 const (
-	DefaultMaxToolSteps   = 8
-	maxToolResultBytes    = 24 << 10
+	DefaultMaxToolSteps = 8
+	maxToolResultBytes  = 24 << 10
 )
 
 // ToolHandler 执行单个工具调用，返回回传给大模型的 JSON 或文本结果。

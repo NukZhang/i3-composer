@@ -50,6 +50,10 @@ type Server struct {
 	WorkerModel *agentexec.ChatModel
 	// 私有转录的入口只在受信接入层配置后启用。
 	agentSessions *agentSessions
+	// modelCatalog 是允许每轮切换的模型白名单（Gitee #IL2D3K），
+	// modelCatalogSource 说明名单来自部署环境还是默认。
+	modelCatalog       []string
+	modelCatalogSource string
 	// Pipe 是执行侧：发布批次时用它真部署、回滚时用它收进程。
 	// 为 nil 时发布编排会明确报错，而不是假装发成功。
 	Pipe       *pipeline.Pipeline
@@ -168,6 +172,9 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/sessions/{id}", s.wrap(s.getAgentSession))
 	m.HandleFunc("GET /api/sessions/{id}/turns", s.wrap(s.getAgentSessionTurns))
 	m.HandleFunc("POST /api/sessions/{id}/turns", s.wrap(s.appendAgentSessionTurn))
+	// 会话附件正文按 digest 回读（Gitee #IL2D3O），与消息正文同一授权入口。
+	m.HandleFunc("GET /api/sessions/{id}/attachments/{attachment}", s.wrap(s.sessionAttachmentContent))
+	s.registerModelCatalogRoutes(m)
 	s.registerAgentSessionMessageRoutes(m)
 	s.registerGoalBacklogRoutes(m)
 
@@ -424,6 +431,10 @@ func (s *Server) wrap(h handler) http.HandlerFunc {
 				code = http.StatusNotFound
 			} else if errors.Is(err, errTooLarge) {
 				code = http.StatusRequestEntityTooLarge
+			} else if errors.Is(err, errModelNotAllowed) {
+				// 白名单外的模型是可由页面纠正的选择错误（Gitee #IL2D3K）：回 422 与稳定错误码，
+				// 而不是混进「请求不合法」的 400。
+				code = http.StatusUnprocessableEntity
 			} else if errors.Is(err, errAppendBusy) {
 				code = http.StatusConflict
 			} else if errors.Is(err, errUnitRegistrationChanged) {
@@ -439,6 +450,14 @@ func (s *Server) wrap(h handler) http.HandlerFunc {
 			}
 			slog.Warn("bff", "path", r.URL.Path, "role", role, "err", err)
 			body := map[string]any{"error": err.Error()}
+			// 会话入队把具体原因包在哨兵错误外面（哪一条附件、为什么），这里只回剥掉哨兵前缀的正文，
+			// 否则用户只看到「请求内容超限」四个字，不知道该删哪份附件。
+			if detail, ok := attachmentRejectionDetail(err); ok {
+				body["error"] = detail
+			}
+			if errors.Is(err, errModelNotAllowed) {
+				body["code"] = "MODEL_NOT_ALLOWED"
+			}
 			// 冲突与「登记读超时」都可以刷新后重试；503 里其它原因（渲染器不可用）不承诺重试。
 			if code == http.StatusConflict || errors.Is(err, ErrUnitsLoadTimeout) {
 				body["retryable"] = true

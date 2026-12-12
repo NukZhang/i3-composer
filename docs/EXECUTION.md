@@ -426,7 +426,7 @@ go test ./internal/wf/ -run TestDeliveryChainReallyBuildsTestsAndDeploys -v
 
 ## 五、启用平台员工模型
 
-服务端设置 `I3_AGENT_API_KEY_FILE` 指向只读密钥文件。默认模型是 `deepseek-v4.1-flash`，接口是方舟 Agent Plan 的 `https://ark.cn-beijing.volces.com/api/plan/v3`。可用 `I3_AGENT_MODEL`、`I3_AGENT_BASE_URL` 覆盖。Docker 部署时将仓库外的密钥文件以只读方式挂到应用容器，确保运行用户可读。密钥只用于服务端请求头。
+服务端设置 `I3_AGENT_API_KEY_FILE` 指向只读密钥文件。默认模型是 `deepseek-v4.1-flash`，接口是方舟 Agent Plan 的 `https://ark.cn-beijing.volces.com/api/plan/v3`。可用 `I3_AGENT_MODEL`、`I3_AGENT_BASE_URL` 覆盖。对话工作台按轮切换模型时，再用 `I3_AGENT_MODELS`（逗号分隔）声明白名单；默认模型始终在名单内，未配置时页面只显示默认模型。Docker 部署时将仓库外的密钥文件以只读方式挂到应用容器，确保运行用户可读。密钥只用于服务端请求头。
 
 在 Agent 工厂派发任务时，BA 可使用业务分析，PA 可使用原型，DA 可使用全栈、测试和运维。测试与运维可附上所选单元的历史账本证据。员工返回供人工审核的草稿。BRD 续写把模型文本追加到当前编辑框，仍由 BA 保存。测试执行、构建、部署与发布继续走原有交付流程。
 

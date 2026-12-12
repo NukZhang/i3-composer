@@ -166,8 +166,15 @@ ARTIFACT_DIR=/tmp/i3-artifacts \
 | `I3_SESSION_TRANSCRIPT_DIR` | 应用用户持有的私有持久目录，使用绝对路径和 `0700` 权限。与 `WEB_DIR`、`ARTIFACT_DIR` 互不包含。 |
 | `I3_SESSION_PROJECT_AUTH_FILE` | 部署方为一个已登记项目配置稳定主体。`authors` 中的 BA/PA 可创建 Goal、访问和续写本人会话。DA/SA 须以同一会话所有者身份列入 `auditors`，会话事件只提供元数据。 |
 | `I3_SESSION_DRAFT_REVISION`、`I3_AGENT_API_KEY_FILE`、`I3_AGENT_BASE_URL`、`I3_AGENT_MODEL` | 固定草稿执行版本，显式配置试点模型地址、模型名和私有密钥文件。本机合成验收使用隔离模型夹具。 |
+| `I3_AGENT_MODELS` | 可选，逗号分隔的模型白名单，供对话输入框按轮切换。默认模型（`I3_AGENT_MODEL`）始终在名单内；未配置时页面只显示默认模型且不可切换。名单外的模型回 `422 MODEL_NOT_ALLOWED`，不落任何会话事实。 |
 
 运行现有隔离烟测，核对真实 BFF 的授权拒绝、Goal、回复、浏览器和账本。完成可信网页接线后，可在同一项目用合成数据验证「新建 Goal → 发消息等回复 → 确认需求并建单 → 在对话台继续」。[本机隔离验证](docs/AGENT-SESSIONS.md#本机隔离验证) · [会话接线与项目授权](docs/AGENT-SESSIONS.md#部署边界)
+
+#### 对话输入：附件、模型与语音
+
+- **附件**：项目会话的输入框可拖拽、点「附件」或粘贴文件，只收 `.md` / `.markdown` / `.txt` / `.json` 纯文本。单份 512 KiB、单条消息合计 2 MiB、最多 8 份，超限逐条给出「第几份、为什么」。正文落私有转录目录，账本只记 `name/kind/digest/bytes`，事件行与气泡只显示文件名与大小。自由会话（无项目绑定的原生草稿）不开放附件入口。图片、HTML 与二进制请走原型导入或制品上传通道。
+- **模型**：输入框上方的模型 chip 来自 `GET /api/models`，选择按会话记在浏览器 `sessionStorage`，切换会话各自恢复。模型是每轮参数，不参与会话草稿版本；换模型不会让旧会话 `409`。消息气泡显示「模型：当轮实际值」。
+- **语音**：麦克风按钮使用浏览器 `SpeechRecognition`（`lang=zh-CN`），`final` 结果追加到草稿末尾，`interim` 只做灰字预览；再次点击或 `onend` 停止，`onerror` 翻成中文原因。不支持该构造器的浏览器不渲染按钮。音频不上传、不落账本，草稿仍须手动点「发送」。
 
 #### 演示模式（未配置 `I3_SESSION_PROJECT_AUTH_FILE`）
 

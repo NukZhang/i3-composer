@@ -25,11 +25,26 @@ type SessionIndexed struct {
 	SessionID string `json:"sessionId"`
 }
 
+// SessionAttachmentRef 是随消息提交的一份文本附件在私有转录目录里的引用（Gitee #IL2D3O）。
+// 账本只存元数据与 digest，正文另存私有内容寻址目录，与消息正文同一套归属与校验。
+// Kind 用 markdown / text / json 三档表述，前端据此显示类型标签。
+type SessionAttachmentRef struct {
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	Digest string `json:"digest"`
+	Bytes  int64  `json:"bytes"`
+}
+
 type SessionMessage struct {
 	ID          string                     `json:"messageId"`
 	Mode        string                     `json:"mode"`
 	Ref         SessionTranscriptRef       `json:"ref"`
 	PageContext *domain.SessionPageContext `json:"pageContext,omitempty"`
+	// Attachments 是可选字段：旧账本里没有它的事实照常投影为空列表（向后兼容）。
+	Attachments []SessionAttachmentRef `json:"attachments,omitempty"`
+	// Model 是本轮请求的模型名（Gitee #IL2D3K），空表示用部署默认模型。
+	// 它只是这一轮的参数，不进 DraftVersion。
+	Model string `json:"model,omitempty"`
 }
 
 type SessionMessageRecord struct {
@@ -86,6 +101,7 @@ type SessionEventRecord struct {
 	Code          string
 	Unknown       bool
 	Ref           SessionTranscriptRef
+	Attachments   []SessionAttachmentRef
 	Evidence      SessionEvidence
 	ActionKind    string
 	ActionPayload json.RawMessage
@@ -128,13 +144,13 @@ func (v *SessionView) projectSessionMessage(f Fact) error {
 		var message SessionMessage
 		if err := json.Unmarshal(f.Payload, &message); err != nil || message.ID == "" || message.Mode != "queue" ||
 			v.FindMessage(message.ID) != nil || v.FindSteer(message.ID) != nil || !artifacts.ValidDigest(message.Ref.Digest) || message.Ref.Bytes <= 0 ||
-			!domain.HumanDecisionActor(f.Actor) {
+			!domain.HumanDecisionActor(f.Actor) || !validSessionAttachments(message.Attachments) {
 			return sessionMessageError(f)
 		}
 		v.LastActor = f.Actor
 		v.Messages = append(v.Messages, SessionMessageRecord{SessionMessage: message, Actor: f.Actor, State: "queued"})
 		e := v.event(f, "text", message.ID)
-		e.State, e.Speaker, e.Ref = "queued", "human", message.Ref
+		e.State, e.Speaker, e.Ref, e.Attachments = "queued", "human", message.Ref, message.Attachments
 		v.Events = append(v.Events, e)
 	case FactSessionTurnStarted:
 		var started SessionTurnStarted
@@ -198,6 +214,25 @@ func (v *SessionView) finishSessionMessage(f Fact, id string, ref SessionTranscr
 	e.State, e.Speaker, e.Ref = "completed", "superagent", ref
 	v.Events = append(v.Events, e)
 	return nil
+}
+
+// validSessionAttachments 校验账本里附件引用的形状：旧事实没有该字段（nil）照常通过，
+// 有值时每条都必须带合法文件名、文本类 Kind、有效 digest 与正字节数。上限在 BFF 入队时已校验，
+// 投影只挡形状错误，避免损坏的引用把整条会话读成不可用。
+func validSessionAttachments(list []SessionAttachmentRef) bool {
+	if len(list) == 0 {
+		return true
+	}
+	if len(list) > 8 {
+		return false
+	}
+	for _, att := range list {
+		if att.Name == "" || len(att.Name) > 255 || att.Kind != "markdown" && att.Kind != "text" && att.Kind != "json" ||
+			!artifacts.ValidDigest(att.Digest) || att.Bytes <= 0 || att.Bytes > 512<<10 {
+			return false
+		}
+	}
+	return true
 }
 
 func (e SessionEvidence) valid() bool {

@@ -40,6 +40,9 @@ type SessionTurn struct {
 	Ref      SessionTranscriptRef `json:"ref"`
 	Model    string               `json:"model,omitempty"`
 	Revision string               `json:"revision,omitempty"`
+	// RequestedModel 是这一轮请求覆盖的模型（Gitee #IL2D3K），空表示用部署默认模型。
+	// 与 Model（实际使用的模型）分开记：覆盖请求被拒或执行器回退时两者会不同。
+	RequestedModel string `json:"requestedModel,omitempty"`
 }
 
 type SessionTurnRecord struct {

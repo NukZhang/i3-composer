@@ -1,0 +1,98 @@
+{
+  "base": "http://127.0.0.1:18080",
+  "results": [
+    {
+      "name": "签发 BA 会话",
+      "ok": true
+    },
+    {
+      "name": "模型目录读回并渲染",
+      "ok": true,
+      "detail": [
+        "stub-default",
+        "stub-override"
+      ]
+    },
+    {
+      "name": "附件 chip 显示名与大小",
+      "ok": true,
+      "detail": "BRD.md77 B×"
+    },
+    {
+      "name": "附件消息返回 202",
+      "ok": true,
+      "detail": 202
+    },
+    {
+      "name": "请求体带 attachments",
+      "ok": true,
+      "detail": [
+        "BRD.md"
+      ]
+    },
+    {
+      "name": "气泡显示附件元数据",
+      "ok": true
+    },
+    {
+      "name": "白名单第二个模型可见",
+      "ok": true
+    },
+    {
+      "name": "模型 chip 选中态",
+      "ok": true
+    },
+    {
+      "name": "模型选择写入会话级 sessionStorage",
+      "ok": true,
+      "detail": [
+        [
+          "i3.session.model.4652BDOAUKTFH2F6NPL54L4XXUZ5QMFGIKE3PHUMQNX6GB5SPURA",
+          "stub-override"
+        ]
+      ]
+    },
+    {
+      "name": "请求体带 model",
+      "ok": true,
+      "detail": "stub-override"
+    },
+    {
+      "name": "回复小字显示模型",
+      "ok": true
+    },
+    {
+      "name": "支持环境下渲染语音按钮",
+      "ok": true
+    },
+    {
+      "name": "点击后进入录音态",
+      "ok": true
+    },
+    {
+      "name": "interim 只做预览不写入草稿",
+      "ok": true
+    },
+    {
+      "name": "final 追加到草稿并保留原文字",
+      "ok": true
+    },
+    {
+      "name": "再次点击停止识别",
+      "ok": true
+    },
+    {
+      "name": "语音不发起后端请求",
+      "ok": true
+    },
+    {
+      "name": "无 SpeechRecognition 时不渲染语音按钮",
+      "ok": true
+    },
+    {
+      "name": "页面无未捕获错误",
+      "ok": true,
+      "detail": []
+    }
+  ]
+}

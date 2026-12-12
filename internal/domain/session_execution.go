@@ -7,6 +7,17 @@ type SessionRuntimeBinding struct {
 	ExecutionID string `json:"executionId"`
 }
 
+// SessionAttachment 是随一条消息提交的文本附件正文（Gitee #IL2D3O）。
+// 正文由 BFF 从私有转录目录按 digest 读回，执行器只负责按固定格式拼进本轮输入；
+// Kind 取 markdown / text / json 之一，限制在文本类，不承接图片与二进制。
+type SessionAttachment struct {
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	Digest string `json:"digest"`
+	Bytes  int64  `json:"bytes"`
+	Text   string `json:"text"`
+}
+
 type ProjectSessionRun struct {
 	SessionID   string
 	ProjectID   string
@@ -16,6 +27,11 @@ type ProjectSessionRun struct {
 	ThreadID    string
 	History     []SessionTranscript
 	Input       string
+	// Model 是本轮请求覆盖的模型名（Gitee #IL2D3K）。留空表示部署默认模型；
+	// 它只是每轮参数，不参与会话 DraftVersion，换模型不会让旧会话失效。
+	Model string
+	// Attachments 是本轮消息的附件正文，由执行器拼进 Input 之后。
+	Attachments []SessionAttachment
 	// PageContext 透传用户发消息时所在的页面上下文，便于执行器（P0-2）注入系统提示词。
 	PageContext *SessionPageContext
 	// Rules 是本轮生效规则的 prompt 区（ISS-16）。由 BFF 按项目规则投影拼好传进来：

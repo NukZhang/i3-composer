@@ -12,7 +12,7 @@ Session 记录一个固定版本 SuperAgent 的连续草稿轮次。每轮提交
 | `I3_SESSION_TRANSCRIPT_DIR` | 持久卷上的绝对路径，根目录归应用用户管理，权限为 0700，与 `WEB_DIR`、`ARTIFACT_DIR` 分开。卷和 Redis 账本一起备份，应用重启沿用原卷及 `LEDGER_PREFIX`。 |
 | `SESSION_KEY` | 应用签名 Cookie 的稳定密钥。 |
 | `I3_SESSION_DRAFT_REVISION` | 绑定当前草稿执行部署的固定版本标识。更换模型部署时更新此值。会话固定草稿协议、提示词、模型接口地址、模型名和版本标识的摘要。 |
-| 模型配置 | 复用 `I3_AGENT_API_KEY_FILE`、`I3_AGENT_BASE_URL`、`I3_AGENT_MODEL`。试点要确认该模型部署可处理已提交的会话正文。 |
+| 模型配置 | 复用 `I3_AGENT_API_KEY_FILE`、`I3_AGENT_BASE_URL`、`I3_AGENT_MODEL`；`I3_AGENT_MODELS` 可选，声明对话输入框可切换的模型白名单。试点要确认该模型部署可处理已提交的会话正文。 |
 
 网关先剥离客户端传入的 `X-I3-Session-Key`、`X-I3-Session-Principal`、`X-I3-Session-Role`，再按已认证且授权的主体仅在受保护的 `/api/` 路由重新注入。接入层使用受保护的服务间通道，凭据仅传给 BFF。主体使用网关生成的稳定、非个人资料标识（最多 128 字节，字母、数字、冒号、下划线和连字符）。角色来自网关的权限映射，须与应用签名 Cookie 完全一致。网关转发原始 Host 以便同源检查。业务 Agent 的 Bearer 凭据独立处理。
 
@@ -35,10 +35,24 @@ Session 记录一个固定版本 SuperAgent 的连续草稿轮次。每轮提交
 | --- | --- |
 | `POST /api/sessions` | 请求体 `{}`，返回 201 和会话摘要，可续写的 Agent 由服务端固定为 SuperAgent。 |
 | `GET /api/sessions/{id}` | 返回 Agent、草稿版本摘要、创建时间、最后活动时间和轮数。 |
-| `POST /api/sessions/{id}/turns` | 请求体含 `turnId` 和 `input`，成功返回 200 和已提交轮次。客户端给一次操作分配稳定的 `turnId`，请求结果未知时用原 ID、原输入重试。 |
+| `POST /api/sessions/{id}/turns` | 请求体含 `turnId` 和 `input`，成功返回 200 和已提交轮次。客户端给一次操作分配稳定的 `turnId`，请求结果未知时用原 ID、原输入重试。可选的 `model` 是这一轮的模型覆盖（见「模型白名单」）。 |
 | `GET /api/sessions/{id}/turns` | 按事实序号返回轮次及经摘要核验的正文。 |
+| `GET /api/sessions/{id}/attachments/{name}?digest={digest}` | 按账本里的附件引用回读正文（见「附件」）。只给能读该会话的身份；引用不符或不属本会话返回 404，正文缺失返回 503 与 `unknown: true`。 |
 
 同一轮次 ID 和不同输入返回 409。并发提交冲突后先读取会话再重试。草稿版本变更后仍可读取已提交转录，继续对话需新建会话。应用重启前已经提交的轮次可恢复，执行中断且尚无已提交引用时由调用方显式重试。缺失或损坏的正文返回 503 和 `unknown: true`。每会话最多 128 轮，单条输入 16 KiB，单条回复 32 KiB，累计正文 128 KiB。超限返回 413，历史不会静默截断。
+
+### 附件
+
+项目会话的消息与 Goal 消息入口（`POST /api/dispatches/{id}/messages`、`POST /api/sessions/{id}/messages`）接受可选的 `attachments` 数组，每项为 `name`、`mime`、`text`。只收文本类：`text/markdown` 配 `.md`/`.markdown`、`text/plain` 配 `.txt`、`application/json` 配 `.json`；图片、HTML 与二进制一律 400。逐条校验文件名、UTF-8、控制字符与内容嗅探，单份上限 512 KiB、单条消息合计 2 MiB、最多 8 份；超限回 413，原因写明「第几份附件、为什么」。
+
+每份正文单独写入私有转录目录，消息事实只新增可选的 `attachments: [{name, kind, digest, bytes}]`。旧事实没有该字段照常投影为空列表。执行器把附件按固定格式拼在本轮用户消息之后（`<附件 name="…" digest="…">` 正文 `</附件>`），附件正文与历史一起计入 128 KiB 上下文：超预算时先对末份注明「已截断，原文 N 字节」，连骨架都放不下则整轮记为 `SESSION_CONTEXT_LIMIT`。事件行与页面气泡只下发文件名、大小与回读用的 digest（正文不随事件下发），正文走上面的专用读取接口。自由会话的 `/turns` 入口不承载附件。
+
+### 模型白名单
+
+`GET /api/models` 返回 `{"default": "...", "models": [...], "source": "env|default"}`，需要签名会话；未签名只回默认模型与空名单之外的默认项，不暴露内部地址。名单由 `I3_AGENT_MODELS`（逗号分隔）声明，默认模型始终在名单内；未配置时只有默认模型。
+
+消息与轮次的 `model` 是**每轮参数**：非空且不在白名单返回 `422 MODEL_NOT_ALLOWED`，且在任何事实落账之前拒绝，会话账本事实数不变。模型不参与会话 `DraftVersion`，换模型不会让旧会话返回 `409`。转录的 `model` 与轮次事实的 `model` 写当轮**实际**使用的模型，事实另记 `requestedModel` 区分覆盖与默认。
+
 
 外置制品与账本分别写入。制品完整后才发布引用，和同一读入快照对应的 CAS 获胜轮次提供结果。进程中断或 CAS 失利可能留下孤立制品。启用试点时保留私有卷以便按事实校验，不在进行中的试点自动清理孤立制品。
 
@@ -61,7 +75,7 @@ Session 记录一个固定版本 SuperAgent 的连续草稿轮次。每轮提交
 | 请求 | 契约 |
 | --- | --- |
 | `POST /api/projects/{id}/goals` | 传稳定 `requestId`。创建返回 `201` 和 Session 摘要，绑定字段含 `projectId/goalId/dispatchId/purpose`。同一作者以同一 ID 重试返回已有绑定和 `200`。 |
-| `POST /api/dispatches/{id}/messages` | 传 `messageId`、`text` 和可选 `mode`。缺省 `queue`，输入持久化后返回 `202` 和 `state: queued` 回执。重复 ID 与原输入一致时复用回执，输入变更返回 `409`。`steer` 在草稿执行器返回 `501 SESSION_STEER_UNAVAILABLE`，在途轮次和队列均不变。 |
+| `POST /api/dispatches/{id}/messages` | 传 `messageId`、`text` 和可选 `mode`。缺省 `queue`，输入持久化后返回 `202` 和 `state: queued` 回执。重复 ID 与原输入一致时复用回执，输入变更返回 `409`。可选 `attachments`（见「附件」）与 `model`（见「模型白名单」）。`steer` 在草稿执行器返回 `501 SESSION_STEER_UNAVAILABLE`，在途轮次和队列均不变。 |
 | `GET /api/sessions/{id}/events` | 返回 Session 和 Dispatch 标识、活动轮次、发送能力及事件。`after` 接受本会话上一次 `nextCursor`，`limit` 缺省 50、上限 100。按提交顺序续读，末页保留游标。跨会话或无效游标返回 `400`。 |
 
 Goal 与协调 Dispatch 的绑定从同一私有账本重放。私有索引只供后台发现会话，绑定提交后才可寻址。队列按事实顺序，每次只领取一条消息。领取时冻结已提交历史，后来入队的消息等本轮终结后才开始下一轮。应用中断后，未完成的领取记为 `Unknown`，未领取的输入可继续执行。独立卷上的多个实例不属于试点部署。单会话最多受理 128 条消息，输入与已提交历史仍受 ISS-01 的字节上限约束。

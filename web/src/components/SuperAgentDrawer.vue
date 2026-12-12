@@ -13,6 +13,10 @@ import {
   toast,
 } from '../store.js';
 import { icon } from '../icons.js';
+import {
+  ATTACHMENT_ACCEPT, addAttachment, attachmentPayload, humanBytes, mergeSpeechFinal,
+  readFileAttachment, removeAttachment, speechErrorText, speechRecognitionCtor,
+} from '../conversationComposer.js';
 import ConversationEvents from './ConversationEvents.vue';
 import ConversationDecisions from './ConversationDecisions.vue';
 
@@ -39,6 +43,16 @@ const transcriptEl = ref(null);
 const composerEl = ref(null);
 const decisionPanelEl = ref(null);
 const localPendingDecisions = ref(0);
+// 抽屉里的附件与语音（Gitee #IL2D3O / #IL2D3L）：与独立对话台共用同一份判定常量。
+const attachments = ref([]);
+const attachmentErrors = ref([]);
+const fileInputEl = ref(null);
+const dragActive = ref(false);
+const speechSupported = ref(false);
+const speechListening = ref(false);
+const speechInterim = ref('');
+const speechError = ref('');
+let recognition = null;
 
 let cursor = '';
 let eventsReq = null;
@@ -343,18 +357,34 @@ async function createNewSession(initialTitle = '') {
 
 async function sendMessage(overrideText) {
   const text = String(overrideText !== undefined ? overrideText : draft.value).trim();
-  if (!text || sending.value) return;
+  // 只有附件、没有文字也允许发送（Gitee #IL2D3O）：附件本身就是这轮输入。
+  const attachmentList = overrideText === undefined ? attachmentPayload(attachments.value) : [];
+  if ((!text && !attachmentList.length) || sending.value) return;
   writeError.value = '';
   sending.value = true;
   try {
     let id = activeSessionId.value;
     if (!id) {
-      const created = await createNewSession(text.slice(0, 36));
+      const created = await createNewSession(text.slice(0, 36) || attachmentList[0]?.name || '附件对话');
       if (!created?.id) return;
       id = created.id;
     }
-    await api.sendSessionMessage(id, text, pageContext.value);
-    if (overrideText === undefined) draft.value = '';
+    if (attachmentList.length) {
+      await api.sendSessionMessage(id, {
+        messageId: Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''),
+        text,
+        mode: 'queue',
+        attachments: attachmentList,
+        ...(pageContext.value ? { pageContext: pageContext.value } : {}),
+      });
+    } else {
+      await api.sendSessionMessage(id, text, pageContext.value);
+    }
+    if (overrideText === undefined) {
+      draft.value = '';
+      attachments.value = [];
+      attachmentErrors.value = [];
+    }
     await syncEvents({ forceScroll: true });
     loadSessions({ autoSelect: false, silent: true });
   } catch (err) {
@@ -364,6 +394,111 @@ async function sendMessage(overrideText) {
     await nextTick();
     composerEl.value?.focus({ preventScroll: true });
   }
+}
+
+// 附件：读文件 → 逐条判定（类型/单份/合计/数量），原因显示在 chip 位置。
+async function addDrawerFiles(fileList) {
+  attachmentErrors.value = [];
+  for (const file of Array.from(fileList || [])) {
+    let candidate;
+    try {
+      candidate = await readFileAttachment(file);
+    } catch {
+      attachmentErrors.value.push(`${file.name || '文件'} 读取失败，请重新选择`);
+      continue;
+    }
+    const verdict = addAttachment(attachments.value, candidate);
+    attachments.value = verdict.list;
+    if (verdict.error) attachmentErrors.value.push(verdict.error);
+  }
+}
+
+function onDrawerDrop(event) {
+  dragActive.value = false;
+  if (event?.dataTransfer?.files?.length) addDrawerFiles(event.dataTransfer.files);
+}
+
+function onDrawerPaste(event) {
+  const files = Array.from(event?.clipboardData?.items || [])
+    .filter((item) => item.kind === 'file').map((item) => item.getAsFile()).filter(Boolean);
+  if (!files.length) return;
+  event.preventDefault();
+  addDrawerFiles(files);
+}
+
+function onDrawerFilePicked(event) {
+  addDrawerFiles(event?.target?.files);
+  if (event?.target) event.target.value = '';
+}
+
+function toggleDrawerSpeech() {
+  if (!speechSupported.value) return;
+  if (speechListening.value) {
+    stopDrawerSpeech();
+    return;
+  }
+  const Ctor = speechRecognitionCtor(window);
+  if (!Ctor) {
+    speechSupported.value = false;
+    return;
+  }
+  stopDrawerSpeech();
+  speechError.value = '';
+  speechInterim.value = '';
+  try {
+    recognition = new Ctor();
+  } catch {
+    speechSupported.value = false;
+    return;
+  }
+  recognition.lang = 'zh-CN';
+  recognition.continuous = true;
+  recognition.interimResults = true;
+  recognition.onresult = (event) => {
+    let interim = '';
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const result = event.results[i];
+      const phrase = result[0]?.transcript || '';
+      if (result.isFinal) {
+        draft.value = mergeSpeechFinal(draft.value, phrase);
+        speechInterim.value = '';
+      } else {
+        interim += phrase;
+      }
+    }
+    if (interim) speechInterim.value = interim;
+  };
+  recognition.onerror = (event) => {
+    if (event?.error && event.error !== 'aborted') speechError.value = speechErrorText(event.error);
+    speechListening.value = false;
+    speechInterim.value = '';
+  };
+  recognition.onend = () => {
+    speechListening.value = false;
+    speechInterim.value = '';
+    recognition = null;
+  };
+  try {
+    recognition.start();
+    speechListening.value = true;
+  } catch {
+    speechListening.value = false;
+    recognition = null;
+    speechError.value = '语音识别启动失败，请重试或改用键盘输入。';
+  }
+}
+
+function stopDrawerSpeech() {
+  if (recognition) {
+    try {
+      recognition.stop();
+    } catch {
+      // 已结束的识别再 stop 会抛：忽略即可。
+    }
+  }
+  recognition = null;
+  speechListening.value = false;
+  speechInterim.value = '';
 }
 
 async function stopRunning() {
@@ -500,6 +635,8 @@ watch(() => S.tick, () => {
 });
 
 onMounted(() => {
+  // 语音只在浏览器提供构造器时显示（Gitee #IL2D3L）；不支持不渲染按钮，页面不报错。
+  speechSupported.value = !!speechRecognitionCtor(window);
   if (S.agentDrawerOpen) {
     loadSessions({ autoSelect: true, silent: false });
     consumeDraftPrompt();
@@ -509,6 +646,7 @@ onMounted(() => {
 onUnmounted(() => {
   closed = true;
   S.agentRunning = false;
+  stopDrawerSpeech();
   if (runningPoll) clearInterval(runningPoll);
   eventsReq?.ctrl?.abort();
   sessionsReq?.abort();
@@ -662,7 +800,20 @@ onUnmounted(() => {
 
       <div v-if="writeError" class="sa-write-err small" role="alert">{{ writeError }}</div>
 
-      <form class="sa-composer" @submit.prevent="sendMessage()">
+      <form class="sa-composer" :class="{ 'drag-active': dragActive }" @submit.prevent="sendMessage()"
+        @dragover.prevent="dragActive = true" @dragleave.prevent="dragActive = false" @drop.prevent="onDrawerDrop">
+        <!-- 附件 chip（Gitee #IL2D3O）：显示名与大小，可逐个移除，超限原因就显示在这里。 -->
+        <ul v-if="attachments.length || attachmentErrors.length" class="sa-attachments" aria-label="待发送附件">
+          <li v-for="att in attachments" :key="att.name" class="sa-attachment-chip" :data-testid="'attachment-' + att.name">
+            <span class="sa-attachment-name" :title="att.name">{{ att.name }}</span>
+            <span class="small muted">{{ humanBytes(att.size) }}</span>
+            <button type="button" class="sa-attachment-remove" :aria-label="'移除 ' + att.name"
+              :disabled="sending" @click="attachments = removeAttachment(attachments, att.name)">×</button>
+          </li>
+          <li v-for="(reason, i) in attachmentErrors" :key="'err-' + i" class="sa-attachment-error small" role="alert">
+            {{ reason }}
+          </li>
+        </ul>
         <textarea
           ref="composerEl"
           v-model="draft"
@@ -671,13 +822,28 @@ onUnmounted(() => {
           maxlength="8000"
           aria-label="向 Super Agent 发送消息"
           data-testid="super-agent-input"
-          placeholder="向 Super Agent 提问或下达交付指令…（Enter 发送，Shift+Enter 换行）"
+          placeholder="向 Super Agent 提问或下达交付指令…（Enter 发送，Shift+Enter 换行；可拖入 .md/.txt/.json 附件）"
           :disabled="sending"
           @keydown="handleComposerKeydown"
+          @paste="onDrawerPaste"
         />
+        <p v-if="dragActive" class="small sa-drag-hint" role="status">松开即可添加附件（.md / .txt / .json）</p>
+        <div v-if="speechSupported || speechError" class="sa-speech row">
+          <button v-if="speechSupported" type="button" class="btn tiny" aria-label="语音输入"
+            :aria-pressed="speechListening" :class="{ listening: speechListening }" :disabled="sending"
+            @click="toggleDrawerSpeech">{{ speechListening ? '停止' : '语音输入' }}</button>
+          <span v-if="speechListening" class="small sa-speech-status" role="status">
+            正在听…<span v-if="speechInterim" class="sa-speech-interim">{{ speechInterim }}</span>
+          </span>
+          <span v-else-if="speechError" class="small sa-speech-error" role="alert">{{ speechError }}</span>
+        </div>
         <div class="sa-composer-bar">
           <span class="small muted sa-shortcut-hint">Cmd/Ctrl+K 折叠</span>
           <div class="sa-composer-btns">
+            <input ref="fileInputEl" type="file" class="sa-file-input" multiple :accept="ATTACHMENT_ACCEPT"
+              data-testid="attachment-input" @change="onDrawerFilePicked" />
+            <button type="button" class="btn small" aria-label="添加附件" title="添加附件（.md / .txt / .json）"
+              :disabled="sending" @click="fileInputEl?.click()">附件</button>
             <button
               v-if="isRunning"
               type="button"
@@ -1004,6 +1170,24 @@ onUnmounted(() => {
   border-radius: 6px;
   padding: 5px 8px;
 }
+
+/* 附件 / 语音（Gitee #IL2D3O / #IL2D3L）：与独立对话台共用 conversationComposer.js 的判定。 */
+.sa-attachments { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 5px }
+.sa-attachment-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 1px 3px 1px 8px;
+  border: 1px solid var(--line-accent); border-radius: 999px; background: var(--bg-accent-soft); font-size: 11px }
+.sa-attachment-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx-2) }
+.sa-attachment-remove { border: 0; background: transparent; color: var(--tx-5); cursor: pointer; font-size: 13px; line-height: 1; padding: 0 3px }
+.sa-attachment-remove:hover { color: var(--tx-0) }
+.sa-attachment-error { flex-basis: 100%; color: var(--warn-2) }
+.sa-composer.drag-active { outline: 2px dashed var(--accent); outline-offset: 3px; border-radius: 9px }
+.sa-drag-hint { margin: 0; color: var(--accent-tx2) }
+.sa-speech { align-items: center; gap: 8px }
+.sa-speech .btn.listening { background: var(--bg-warn-soft); border-color: var(--line-warn2); color: var(--warn-2) }
+.sa-speech-status { color: var(--warn-2) }
+.sa-speech-interim { color: var(--tx-6); margin-left: 6px; font-style: italic }
+.sa-speech-error { color: var(--err-2) }
+.sa-file-input { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap; border: 0 }
 
 .sa-composer {
   display: flex;

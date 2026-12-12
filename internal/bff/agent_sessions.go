@@ -28,17 +28,17 @@ import (
 )
 
 const (
-	sessionKeyHeader       = "X-I3-Session-Key"
-	sessionPrincipalHeader = "X-I3-Session-Principal"
-	sessionRoleHeader      = "X-I3-Session-Role"
+	sessionKeyHeader            = "X-I3-Session-Key"
+	sessionPrincipalHeader      = "X-I3-Session-Principal"
+	sessionRoleHeader           = "X-I3-Session-Role"
 	nativeSessionPrincipal      = "workbench"
 	defaultDraftRevision        = "super-agent-v1"
 	missingNativeTranscriptText = "[该轮历史转录文件不可用]"
 	maxSessionInput             = 16 << 10
-	maxSessionReply        = 32 << 10
-	maxSessionContext      = 128 << 10
-	maxSessionTurns        = 128
-	maxSessionListLimit    = 200
+	maxSessionReply             = 32 << 10
+	maxSessionContext           = 128 << 10
+	maxSessionTurns             = 128
+	maxSessionListLimit         = 200
 )
 
 var (
@@ -456,16 +456,23 @@ func sanitizePageContext(in *domain.SessionPageContext) (*domain.SessionPageCont
 }
 
 func decodeAgentSessionBody(w http.ResponseWriter, r *http.Request, dst any) error {
+	// 请求体上限是正文上限 + 附件合计上限 + 表单杂项（Gitee #IL2D3O）：
+	// 只按 maxSessionInput 卡会先把合法附件判成 413，用户看不出是哪份超了。
+	// 附件本身的单条/合计/数量上限在 validateSessionAttachments 里逐条判。
+	return decodeAgentSessionBodyLimit(w, r, 6*maxSessionInput+sessionAttachmentsTotalLimit+512, dst)
+}
+
+func decodeAgentSessionBodyLimit(w http.ResponseWriter, r *http.Request, limit int64, dst any) error {
 	contentType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if contentType != "application/json" {
 		return errBadRequest
 	}
-	body := http.MaxBytesReader(w, r.Body, 6*maxSessionInput+512)
+	body := http.MaxBytesReader(w, r.Body, limit)
 	dec := json.NewDecoder(body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
-		var limit *http.MaxBytesError
-		if errors.As(err, &limit) {
+		var limitErr *http.MaxBytesError
+		if errors.As(err, &limitErr) {
 			return errTooLarge
 		}
 		return errBadRequest
@@ -732,8 +739,15 @@ func (s *Server) appendAgentSessionTurn(w http.ResponseWriter, r *http.Request, 
 		ID          string                     `json:"turnId"`
 		Text        string                     `json:"input"`
 		PageContext *domain.SessionPageContext `json:"pageContext,omitempty"`
+		// Model 是本轮可选的模型覆盖（Gitee #IL2D3K）；空值沿用部署默认模型。
+		Model string `json:"model,omitempty"`
 	}
 	if err := decodeAgentSessionBody(w, r, &input); err != nil {
+		return err
+	}
+	// 白名单校验先于任何执行与落账：被拒的请求不改会话账本。
+	model, err := s.sessionRequestModel(input.Model)
+	if err != nil {
 		return err
 	}
 	pageCtx, err := sanitizePageContext(input.PageContext)
@@ -786,6 +800,7 @@ func (s *Server) appendAgentSessionTurn(w http.ResponseWriter, r *http.Request, 
 	reply, err := s.agentSessions.draft.RunTurn(runCtx, domain.TurnRequest{
 		SessionID: c.ItemID, ProjectID: projectID, Role: c.Role.String(),
 		TurnID: input.ID, History: history, Input: input.Text, PageContext: pageCtx, Rules: applied.Block,
+		Model: model,
 	})
 	if activeRun.cancelled.Load() {
 		s.notifyNativeSession(c.ItemID, projectID, "session.turn.cancelled", map[string]any{"turnId": input.ID})
@@ -805,13 +820,18 @@ func (s *Server) appendAgentSessionTurn(w http.ResponseWriter, r *http.Request, 
 	var modelName, rev string
 	if s.agentSessions.native {
 		modelName, rev = s.agentSessions.draft.ModelName(), s.agentSessions.draft.Revision()
+		// 转录与账本写当轮实际使用的模型（Gitee #IL2D3K）：覆盖值优先，空值即默认。
+		if model != "" {
+			modelName = model
+		}
 	}
 	ref, err := s.putAgentSessionTranscriptMeta(input.Text, reply, modelName, rev, pageCtx)
 	if err != nil {
 		sessionEvidenceUnavailable(w)
 		return nil
 	}
-	p := store.SessionTurn{ID: input.ID, Kind: "text", Status: "completed", Ref: ref, Model: modelName, Revision: rev}
+	p := store.SessionTurn{ID: input.ID, Kind: "text", Status: "completed", Ref: ref, Model: modelName,
+		Revision: rev, RequestedModel: model}
 	// 定序只由读到的 head 决定。输家不得用旧历史重新执行或把草稿当成已提交回复。
 	f, err := s.Log.AppendOp(r.Context(), store.SessionLedger(c.ItemID), "turn/"+input.ID, store.FactSessionAppended,
 		c.Role.String(), p, store.AppendCondition{AfterSeq: view.Seq})

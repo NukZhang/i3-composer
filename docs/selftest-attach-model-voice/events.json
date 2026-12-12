@@ -1,0 +1,48 @@
+{
+  "sessionId": "4652BDOAUKTFH2F6NPL54L4XXUZ5QMFGIKE3PHUMQNX6GB5SPURA",
+  "events": [
+    {
+      "type": "text",
+      "speaker": "human",
+      "model": null,
+      "attachments": [
+        {
+          "name": "BRD.md",
+          "kind": "markdown",
+          "bytes": 77,
+          "size": "77 B"
+        }
+      ]
+    },
+    {
+      "type": "progress",
+      "speaker": null,
+      "model": null,
+      "attachments": null
+    },
+    {
+      "type": "text",
+      "speaker": "superagent",
+      "model": "stub-default",
+      "attachments": null
+    },
+    {
+      "type": "text",
+      "speaker": "human",
+      "model": null,
+      "attachments": null
+    },
+    {
+      "type": "progress",
+      "speaker": null,
+      "model": null,
+      "attachments": null
+    },
+    {
+      "type": "text",
+      "speaker": "superagent",
+      "model": "stub-override",
+      "attachments": null
+    }
+  ]
+}
