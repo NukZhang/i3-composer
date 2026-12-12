@@ -28,6 +28,7 @@ type View struct {
 	Binaries     map[string]bool                      `json:"binaries"` // commitNo → 是否产出了可执行文件
 	Deploys      []Deploy                             `json:"deploys"`
 	Items        map[string]*Item                     `json:"items"`
+	ItemOrder    []string                             `json:"itemOrder,omitempty"`
 	Annos        []Anno                               `json:"annos"`
 	SvcVerify    *domain.SvcVerify                    `json:"svcVerify,omitempty"`
 
@@ -244,18 +245,104 @@ type PrototypeDeliveryDraft struct {
 	Original *PrototypeImport `json:"prototypeOriginal,omitempty"`
 }
 
-// ItemUpdated 是增量更新未开始工作项元信息的事实载荷。
-// 仅在工作项仍处于 todo/idea 时生效，避免导入新 backlog.md 覆盖正在执行或已完成的历史。
+// ItemUpdated 是更新未开始工作项元信息的事实载荷。
+// 仅在工作项仍处于未开始态时生效，避免覆盖正在执行或已完成的历史。
 type ItemUpdated struct {
 	ID       string   `json:"id"`
 	Title    string   `json:"t,omitempty"`
 	PT       *int     `json:"pt,omitempty"`
 	Owner    *string  `json:"owner,omitempty"`
 	Parent   *string  `json:"parent,omitempty"`
+	Type     *string  `json:"type,omitempty"`
+	Mode     *string  `json:"mode,omitempty"`
 	Accept   []string `json:"accept,omitempty"`
 	Data     []string `json:"data,omitempty"`
 	AcceptBy string   `json:"acceptBy,omitempty"`
 	ComplyBy string   `json:"complyBy,omitempty"`
+	// Clear* 标记 PATCH 显式清空对应可选字段，同时保持旧账本增量更新语义兼容。
+	ClearAccept   bool `json:"clearAccept,omitempty"`
+	ClearData     bool `json:"clearData,omitempty"`
+	ClearAcceptBy bool `json:"clearAcceptBy,omitempty"`
+	ClearComplyBy bool `json:"clearComplyBy,omitempty"`
+}
+
+// ItemDeleted 是删除未开始工作项的事实载荷。
+// 若目标为父 Story，CascadeIDs 记录随其级联删除的未开始子任务 ID。
+type ItemDeleted struct {
+	ID         string   `json:"id"`
+	Title      string   `json:"t,omitempty"`
+	Kind       string   `json:"kind,omitempty"`
+	CascadeIDs []string `json:"cascadeIds,omitempty"`
+	By         string   `json:"by,omitempty"`
+	At         string   `json:"at,omitempty"`
+}
+
+// ItemSelfUnstarted 判断单个工作项自身是否处于「未开始」状态（不含父子联动检查）。
+// 口径与前端 derive.js 的 isBacklogItemMutable 严格一致：
+//   - run 为空或 "idea"，st 为空或 "todo"，step == 0；
+//   - tag / version / blocked / failed 均为空；
+//   - steps 中没有任何非 todo 状态步骤（自动覆盖 applyLiveReviewState 置 review=doing 的实时评审态）；
+//   - 不存在已推进的 SpecDelivery 或 AI 交付/评审/整改运行记录。
+func ItemSelfUnstarted(it *Item) bool {
+	if it == nil {
+		return false
+	}
+	run := strings.TrimSpace(it.Run)
+	if run != "" && run != "idea" {
+		return false
+	}
+	st := strings.TrimSpace(it.St)
+	if st != "" && st != "todo" {
+		return false
+	}
+	if it.Step != 0 {
+		return false
+	}
+	if strings.TrimSpace(it.Tag) != "" || strings.TrimSpace(it.Version) != "" ||
+		strings.TrimSpace(it.Blocked) != "" || strings.TrimSpace(it.Failed) != "" {
+		return false
+	}
+	for _, s := range it.Steps {
+		stepSt := strings.TrimSpace(s.St)
+		if stepSt != "" && stepSt != "todo" {
+			return false
+		}
+	}
+	if it.SpecDelivery != nil {
+		if strings.TrimSpace(it.SpecDelivery.Commit) != "" || it.SpecDelivery.Round > 1 {
+			return false
+		}
+		if it.SpecDelivery.Stage != "" && it.SpecDelivery.Stage != domain.SpecDraft {
+			return false
+		}
+	}
+	for _, n := range it.Notes {
+		switch strings.TrimSpace(n.Action) {
+		case "run_started", "ai_review", "ai_review_skipped",
+			"ai_rework_progress", "ai_rework_patched", "ai_rework_passed",
+			"ai_rework_error", "ai_rework_limit":
+			return false
+		}
+	}
+	return true
+}
+
+// ItemIsUnstarted 判断工作项在当前投影中是否属于「未开始」且允许修改或删除。
+//   - 工作项自身必须未开始；
+//   - 若存在以它为 parent 的子任务（如父 Story），其名下全部子任务均须未开始。
+func ItemIsUnstarted(v *View, it *Item) bool {
+	if !ItemSelfUnstarted(it) {
+		return false
+	}
+	if v == nil {
+		return true
+	}
+	for _, child := range v.Items {
+		if child != nil && child.Parent == it.ID && !ItemSelfUnstarted(child) {
+			return false
+		}
+	}
+	return true
 }
 
 // ItemNote 是工作项协作对话与补充约束的事实载荷（#IL1P9Q / #IL1PGB）。
@@ -789,6 +876,9 @@ func apply(v *View, f Fact) error {
 		} else if ensureReviewStep(&it) {
 			v.legacySixStep[it.ID] = true
 		}
+		if _, exists := v.Items[it.ID]; !exists {
+			v.ItemOrder = append(v.ItemOrder, it.ID)
+		}
 		v.Items[it.ID] = &it
 
 	case FactItemUpdated:
@@ -797,8 +887,8 @@ func apply(v *View, f Fact) error {
 			return err
 		}
 		it := v.Items[p.ID]
-		// 已进入执行或已完成的工作项拒绝被覆盖，保留原有交付状态与历史。
-		if it == nil || it.St != "todo" || (it.Run != "" && it.Run != "idea") {
+		// 已进入执行、已完成或子任务已开始的工作项拒绝被覆盖，保留原有交付状态与历史。
+		if it == nil || !ItemIsUnstarted(v, it) {
 			return nil
 		}
 		if p.Title != "" {
@@ -813,17 +903,71 @@ func apply(v *View, f Fact) error {
 		if p.Parent != nil {
 			it.Parent = *p.Parent
 		}
-		if len(p.Accept) > 0 {
+		if p.Type != nil && *p.Type != "" {
+			it.Type = *p.Type
+		}
+		if p.Mode != nil && *p.Mode != "" {
+			it.Mode = *p.Mode
+		}
+		if p.ClearAccept {
+			it.Accept = nil
+		} else if len(p.Accept) > 0 {
 			it.Accept = p.Accept
 		}
-		if len(p.Data) > 0 {
+		if p.ClearData {
+			it.Data = nil
+		} else if len(p.Data) > 0 {
 			it.Data = p.Data
 		}
-		if p.AcceptBy != "" {
+		if p.ClearAcceptBy {
+			it.AcceptBy = ""
+		} else if p.AcceptBy != "" {
 			it.AcceptBy = p.AcceptBy
 		}
-		if p.ComplyBy != "" {
+		if p.ClearComplyBy {
+			it.ComplyBy = ""
+		} else if p.ComplyBy != "" {
 			it.ComplyBy = p.ComplyBy
+		}
+
+	case FactItemDeleted:
+		var p ItemDeleted
+		if err := dec(&p); err != nil {
+			return err
+		}
+		it := v.Items[p.ID]
+		// 仅允许回放删除未开始项；若重放时发现已开始或存在已开始子任务则忽略，保护交付历史。
+		if it == nil || !ItemIsUnstarted(v, it) {
+			return nil
+		}
+		removed := map[string]bool{p.ID: true}
+		delete(v.Items, p.ID)
+		delete(v.legacySixStep, p.ID)
+		delete(v.itemReview, p.ID)
+		for _, cid := range p.CascadeIDs {
+			if child := v.Items[cid]; child != nil && ItemSelfUnstarted(child) {
+				removed[cid] = true
+				delete(v.Items, cid)
+				delete(v.legacySixStep, cid)
+				delete(v.itemReview, cid)
+			}
+		}
+		for cid, child := range v.Items {
+			if child != nil && child.Parent == p.ID && ItemSelfUnstarted(child) {
+				removed[cid] = true
+				delete(v.Items, cid)
+				delete(v.legacySixStep, cid)
+				delete(v.itemReview, cid)
+			}
+		}
+		if len(v.ItemOrder) > 0 {
+			kept := make([]string, 0, len(v.ItemOrder))
+			for _, id := range v.ItemOrder {
+				if !removed[id] {
+					kept = append(kept, id)
+				}
+			}
+			v.ItemOrder = kept
 		}
 
 	case FactItemSource:

@@ -50,9 +50,12 @@ const (
 	FactMaterialPreview  = "material.preview.started"
 	FactDeploySucceeded  = "deploy.succeeded"
 	FactItemCreated      = "item.created"
-	// FactItemUpdated 用于从本地 backlog.md 增量更新尚未开始执行的工作项元信息，
-	// 只改标题、点数、负责人、父级与验收口径，绝不覆盖 Run/St/Version/Tag 等交付状态。
-	FactItemUpdated      = "item.updated"
+	// FactItemUpdated 用于更新尚未开始执行的工作项元信息（支持 PATCH /api/items/{id} 与 backlog.md 增量导入），
+	// 只改标题、点数、负责人、父级、类型、执行模式与准入输入，绝不覆盖 Run/St/Version/Tag 等交付状态。
+	FactItemUpdated = "item.updated"
+	// FactItemDeleted 记录未开始工作项的删除事实（含父 Story 级联删除的未开始子任务）。
+	// 账本严格 append-only，历史事实不物理移除，投影重放时从 Items 与 ItemOrder 中剔除目标项。
+	FactItemDeleted = "item.deleted"
 	// FactItemNote 记录工作项的协作对话与补充约束（人机同账、按序追加、可重放）。
 	FactItemNote         = "item.note"
 	FactSpecDelivery     = "item.spec-delivery"

@@ -1095,3 +1095,57 @@ export function deriveStep4NextAction({
 
   return null;
 }
+
+const STARTED_ITEM_NOTE_ACTIONS = new Set([
+  'run_started',
+  'ai_review',
+  'ai_review_skipped',
+  'ai_rework_progress',
+  'ai_rework_patched',
+  'ai_rework_passed',
+  'ai_rework_error',
+  'ai_rework_limit',
+]);
+
+function isBacklogItemSelfUnstarted(item) {
+  if (!item || typeof item !== 'object') return false;
+  const run = String(item.run || '').trim();
+  if (run && run !== 'idea') return false;
+  const st = String(item.st || '').trim();
+  if (st && st !== 'todo') return false;
+  if (Number(item.step || 0) !== 0) return false;
+  if (String(item.tag || '').trim()) return false;
+  if (String(item.version || '').trim()) return false;
+  if (String(item.blocked || '').trim()) return false;
+  if (String(item.failed || '').trim()) return false;
+  if (item.reviewRunning || item.reworkRunning) return false;
+  if (item.status?.readOnly) return false;
+  if (Array.isArray(item.steps) && item.steps.some((s) => {
+    const stepSt = String(s?.st || '').trim();
+    return stepSt && stepSt !== 'todo';
+  })) {
+    return false;
+  }
+  if (Array.isArray(item.notes) && item.notes.some((n) => STARTED_ITEM_NOTE_ACTIONS.has(String(n?.action || '').trim()))) {
+    return false;
+  }
+  return true;
+}
+
+// 统一判断 Backlog 工作项是否处于「未开始」且允许修改/删除（与后端 itemIsUnstarted 口径 100% 一致）：
+//   - 自身必须未开始（run 为空或 idea、st 为空或 todo、step===0、无 tag/version/blocked/failed、无非 todo 步骤与运行记录）；
+//   - 若为父 Story（或有挂在其下的子任务），名下所有子任务均须未开始；
+//   - 若为子任务且提供了同单元列表，所属父 Story 也须未开始。
+export function isBacklogItemMutable(item, allItems = []) {
+  if (!isBacklogItemSelfUnstarted(item)) return false;
+  if (!Array.isArray(allItems) || !allItems.length) return true;
+  const sameUnit = (other) => !item.pbc || !other?.pbc || other.pbc === item.pbc;
+  if (item.parent) {
+    const parent = allItems.find((x) => x && x.id === item.parent && sameUnit(x));
+    if (parent && !isBacklogItemSelfUnstarted(parent)) return false;
+  }
+  const children = allItems.filter((x) => x && x.parent === item.id && sameUnit(x));
+  if (children.some((child) => !isBacklogItemSelfUnstarted(child))) return false;
+  return true;
+}
+

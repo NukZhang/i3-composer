@@ -137,6 +137,8 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/tasks", s.wrap(s.tasks))
 	m.HandleFunc("POST /api/tasks", s.wrap(s.createTask))
 	m.HandleFunc("GET /api/items/{id}", s.wrap(s.getItem))
+	m.HandleFunc("PATCH /api/items/{id}", s.wrap(s.updateItem))
+	m.HandleFunc("DELETE /api/items/{id}", s.wrap(s.deleteItem))
 	m.HandleFunc("POST /api/items/{id}/run", s.wrap(s.runItem))
 	m.HandleFunc("POST /api/items/{id}/assist", s.wrap(s.assistItem))
 	m.HandleFunc("GET /api/items/{id}/spec-delivery", s.wrap(s.getSpecDelivery))
@@ -491,7 +493,12 @@ type Task struct {
 	By        string       `json:"by,omitempty"`
 	Blocked   string       `json:"blocked,omitempty"`
 	BlockedBy string       `json:"blockedBy,omitempty"`
+	Failed    string       `json:"failed,omitempty"`
 	At        string       `json:"at,omitempty"`
+	Accept    []string     `json:"accept,omitempty"`
+	Data      []string     `json:"data,omitempty"`
+	AcceptBy  string       `json:"acceptBy,omitempty"`
+	ComplyBy  string       `json:"complyBy,omitempty"`
 	// Admit 是入口准入的最近一次结论：页面据此挂 waiver 黄条或拒单三行。
 	Admit  *store.AdmitInfo `json:"admit,omitempty"`
 	Repair *store.RepairRef `json:"repair,omitempty"`
@@ -503,7 +510,9 @@ func toTask(it *store.Item) Task {
 		Parent: it.Parent,
 		PBC:    it.PBC, Type: it.Type, Mode: it.Mode, Env: it.Env, Run: it.Run, Step: it.Step,
 		Steps: it.Steps, Version: it.Version, Tag: it.Tag, URL: it.URL, By: it.By,
-		Blocked: it.Blocked, BlockedBy: it.BlockedBy, At: it.At, Admit: it.Admit, Repair: it.Repair,
+		Blocked: it.Blocked, BlockedBy: it.BlockedBy, Failed: it.Failed, At: it.At,
+		Accept: it.Accept, Data: it.Data, AcceptBy: it.AcceptBy, ComplyBy: it.ComplyBy,
+		Admit: it.Admit, Repair: it.Repair,
 	}
 }
 

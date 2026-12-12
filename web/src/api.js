@@ -368,6 +368,13 @@ export const api = {
   // 写（角色来自服务端会话 cookie）
   setRole: (role) => request('/api/role', { method: 'POST', body: JSON.stringify({ role }) }),
   createTask: (pbc, body) => request('/api/tasks' + q(pbc), { method: 'POST', body: JSON.stringify(body) }),
+  updateItem: (id, body, pbc) =>
+    request('/api/items/' + encodeURIComponent(id) + q(pbc), {
+      method: 'PATCH',
+      body: JSON.stringify(body || {}),
+    }),
+  deleteItem: (id, pbc) =>
+    request('/api/items/' + encodeURIComponent(id) + q(pbc), { method: 'DELETE' }),
   runItem: (id, pbc) => request('/api/items/' + encodeURIComponent(id) + '/run' + q(pbc), { method: 'POST' }),
   updateSpecDelivery: (id, body, pbc) =>
     request(specDeliveryURL(id, pbc), { method: 'POST', body: JSON.stringify(body) }),

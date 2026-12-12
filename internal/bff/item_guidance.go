@@ -502,8 +502,8 @@ func (s *Server) applyItemInputs(r *http.Request, c reqCtx, accept, data []strin
 			return false, nil
 		}
 	} else {
-		// 非结构化规格交付项进入执行中或已完成/待打 tag/已打 tag 后，同样锁定准入输入不可再改。
-		if it.Tag != "" || it.Run == "running" || it.Run == "waiting" || it.Run == "verified" || it.Run == "tagged" || it.Run == "published" {
+		// 非结构化规格交付项进入执行中、已完成、受阻/失败或存在已开始子任务后，同样锁定准入输入不可再改。
+		if !s.itemIsUnstarted(r.Context(), c.PBC, v, it) {
 			return false, fmt.Errorf("%w：工作项已进入执行或已交付阶段，准入输入已锁定，仅支持查看", errBadRequest)
 		}
 		if _, err := s.Log.Append(r.Context(), c.PBC, store.FactItemInputs, c.Role.String(), payload, condition); err != nil {

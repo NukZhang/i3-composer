@@ -4,11 +4,14 @@ import PageHeader from '../components/PageHeader.vue';
 import SpecDeliveryPanel from '../components/SpecDeliveryPanel.vue';
 import ItemIssueSource from '../components/ItemIssueSource.vue';
 import ItemAssistDrawer from '../components/ItemAssistDrawer.vue';
+import BacklogItemEditModal from '../components/BacklogItemEditModal.vue';
+import BacklogItemDeleteModal from '../components/BacklogItemDeleteModal.vue';
 import { S, refresh, toast, unitById, openSuperAgent, buildConversationURL } from '../store.js';
 import { api } from '../api.js';
 import {
   WORKER_NAME,
   isWaitingForTag,
+  isBacklogItemMutable,
   deriveStep5Gate,
   deriveStep4NextAction,
   splitAdmitDataTokens,
@@ -125,6 +128,39 @@ const subTasks = computed(() => {
   if (!item.value || item.value.kind !== 'Story') return [];
   return S.inbox.filter((x) => x.pbc === item.value.pbc && x.kind !== 'Story' && x.parent === item.value.id);
 });
+
+// 与 Backlog 列表及后端 itemIsUnstarted 保持 100% 一致：仅未开始项允许修改/删除，已开始项严格只读。
+const unitItems = computed(() => (item.value?.pbc ? S.inbox.filter((x) => x.pbc === item.value.pbc) : []));
+const itemForMutability = computed(() => {
+  if (!item.value) return null;
+  return {
+    ...item.value,
+    notes: notes.value,
+    status: status.value,
+    reviewRunning: Boolean(scopedDetail.value?.reviewRunning),
+    reworkRunning: Boolean(guidance.value?.reworkRunning),
+  };
+});
+const canMutateCurrentItem = computed(() => Boolean(
+  canBacklog.value && itemForMutability.value && isBacklogItemMutable(itemForMutability.value, unitItems.value),
+));
+const editModalOpen = ref(false);
+const deleteModalOpen = ref(false);
+const editableCurrentItem = computed(() => {
+  if (!item.value) return null;
+  const gInputs = guidance.value?.inputs || {};
+  return {
+    ...item.value,
+    accept: item.value.accept?.length ? item.value.accept : (gInputs.accept || []),
+    data: item.value.data?.length ? item.value.data : (gInputs.data || []),
+    acceptBy: item.value.acceptBy || gInputs.acceptBy || '',
+    complyBy: item.value.complyBy || gInputs.complyBy || '',
+  };
+});
+function onCurrentItemDeleted() {
+  S.itemId = '';
+  openProjectsPool();
+}
 
 // 重开后旧事实仍可查，但执行结论要从新轮次开始取。
 const roundFacts = computed(() => facts.value.slice(facts.value.findLastIndex((f) =>
@@ -1336,6 +1372,7 @@ function factText(f) {
   return {
     'item.created': '工作项创建',
     'item.updated': '工作项更新',
+    'item.deleted': '工作项删除',
     'item.note': '协作对话 / Spec 产出',
     'item.admitted': '入口准入放行',
     'item.admit.rejected': '入口准入拒绝',
@@ -1518,6 +1555,20 @@ function openItemSuperAgent() {
               :class="{ ok: assistOpen }"
               @click="assistOpen = !assistOpen"
             >协作抽屉<template v-if="notes.length"> ({{ notes.length }})</template></button>
+            <button
+              v-if="canMutateCurrentItem"
+              type="button"
+              class="btn small"
+              data-testid="item-edit-btn"
+              @click="editModalOpen = true"
+            >修改</button>
+            <button
+              v-if="canMutateCurrentItem"
+              type="button"
+              class="btn small item-del-btn"
+              data-testid="item-delete-btn"
+              @click="deleteModalOpen = true"
+            >删除</button>
             <a
               v-if="gitlabSpecsUrl"
               :href="gitlabSpecsUrl"
@@ -3397,6 +3448,22 @@ function openItemSuperAgent() {
       @verify="openVerification"
       @run="run"
     />
+
+    <BacklogItemEditModal
+      :open="editModalOpen"
+      :item="editableCurrentItem"
+      :unit-id="item.pbc"
+      @close="editModalOpen = false"
+    />
+
+    <BacklogItemDeleteModal
+      :open="deleteModalOpen"
+      :item="item"
+      :unit-id="item.pbc"
+      :cascade-tasks="subTasks"
+      @close="deleteModalOpen = false"
+      @deleted="onCurrentItemDeleted"
+    />
   </div>
 </template>
 
@@ -3414,6 +3481,8 @@ function openItemSuperAgent() {
 .item-main { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
 .item-main > .card { margin-bottom: 0; }
 .compact-card { padding: 11px 13px; }
+.item-del-btn { color: var(--err-2); border-color: color-mix(in srgb, var(--line-err) 75%, var(--line-c)); }
+.item-del-btn:hover { border-color: var(--err-2); background: var(--bg-err-soft); color: var(--err-2); }
 
 /* 区域 1：顶部紧凑总控条 */
 .item-control-bar { padding: 10px 13px; }

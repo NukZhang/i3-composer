@@ -1255,8 +1255,8 @@ func (s *Server) toolUpdateItemInputs(ctx context.Context, role Role, raw string
 		if len([]rune(title)) > 80 {
 			return superAgentToolOutcome{}, errors.New("标题不能超过 80 字")
 		}
-		if it.St != "todo" || (it.Run != "" && it.Run != "idea") {
-			return superAgentToolOutcome{}, errors.New("工作项已进入执行阶段，无法修改标题")
+		if !s.itemIsUnstarted(ctx, u.ID, v, it) {
+			return superAgentToolOutcome{}, errors.New(errItemStartedReadOnlyMsg)
 		}
 		if _, err := s.Log.Append(ctx, u.ID, store.FactItemUpdated, role.String(), store.ItemUpdated{
 			ID: args.ItemID, Title: title,

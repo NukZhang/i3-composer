@@ -6,11 +6,13 @@ import AgentStudio from '../components/AgentStudio.vue';
 import QualityReport from '../components/QualityReport.vue';
 import MaterialRuntime from '../components/MaterialRuntime.vue';
 import BacklogImportModal from '../components/BacklogImportModal.vue';
+import BacklogItemEditModal from '../components/BacklogItemEditModal.vue';
+import BacklogItemDeleteModal from '../components/BacklogItemDeleteModal.vue';
 import CodeRepoBrowser from '../components/CodeRepoBrowser.vue';
 import { S, unitKind, currentAgent, currentUnit, toast, refresh, pushRuntime } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
-import { latest, kindCls, kindText, ART, WORKER_NAME, pbcTestSource, isWaitingForTag } from '../derive.js';
+import { latest, kindCls, kindText, ART, WORKER_NAME, pbcTestSource, isWaitingForTag, isBacklogItemMutable } from '../derive.js';
 import { md2html } from '../md.js';
 import { MAX_SOURCE_DRAFT_BYTES, readSourceFolder, validSourcePath } from '../sourceFiles.js';
 import { MAX_BACKLOG_IMPORT_BYTES, downloadBacklogTemplate } from '../backlog-md.js';
@@ -286,6 +288,33 @@ const quickFileInput = ref(null);
 const dropActive = ref(false);
 const canImportBacklog = computed(() => (S.acts || []).includes('backlog'));
 
+// 未开始 Backlog 工作项修改 / 删除（#IL29M9）：与后端 itemIsUnstarted 口径严格一致。
+const editingItem = ref(null);
+const deletingItem = ref(null);
+const canMutateRow = (row) => canImportBacklog.value && isBacklogItemMutable(row, items.value);
+const deletingCascadeTasks = computed(() => {
+  if (!deletingItem.value || deletingItem.value.kind !== 'Story') return [];
+  return tasksOf(deletingItem.value.id);
+});
+function openEditItem(row) {
+  if (!canMutateRow(row)) return;
+  const stateItem = S.state?.pbc === row.pbc ? S.state?.items?.[row.id] : null;
+  editingItem.value = stateItem
+    ? {
+      ...stateItem,
+      ...row,
+      accept: row.accept ?? stateItem.accept,
+      data: row.data ?? stateItem.data,
+      acceptBy: row.acceptBy ?? stateItem.acceptBy,
+      complyBy: row.complyBy ?? stateItem.complyBy,
+    }
+    : { ...row };
+}
+function openDeleteItem(row) {
+  if (!canMutateRow(row)) return;
+  deletingItem.value = { ...row };
+}
+
 function openBacklogImport(file = '', text = '') {
   importFile.value = file;
   importText.value = text;
@@ -371,17 +400,6 @@ function toggleAllStories() {
   }
   expandedStories.value = next;
 }
-// 普通子 Task 在账本里只落标题、点数与状态，点进详情页只有「这类项不跑代码链路」占位，没有明细；
-// 仅当存在失败/受阻原因、正文说明、外部 issue 来源或待决策项时才保留「查看」入口。
-function taskHasDetail(x) {
-  return x.run === 'failed'
-    || !!x.blocked
-    || !!x.failed
-    || !!(x.body && String(x.body).trim())
-    || !!x.source
-    || !!pendingDecisionByItem.value[x.id];
-}
-
 // 代码编辑器：草稿内容从投影里取；改动只有「保存为草稿」才会落账。
 // 关键不变量：files 与 savedFiles 严格只存放代码制品文件，绝不混入只读工程文档（repoDocFiles）。
 function cloneFileMap(src) {
@@ -932,7 +950,7 @@ const acMap = computed(() => {
         </div>
       </div>
       <table v-else class="tb backlog-tb">
-        <thead><tr><th style="width: 62px">编号</th><th>工作项</th><th style="width: 46px">点</th><th style="width: 110px">负责</th><th style="width: 96px">开工状态</th><th style="width: 64px" /></tr></thead>
+        <thead><tr><th style="width: 62px">编号</th><th>工作项</th><th style="width: 46px">点</th><th style="width: 110px">负责</th><th style="width: 96px">开工状态</th><th style="width: 168px; text-align: right">操作</th></tr></thead>
         <tbody>
           <template v-for="s in stories" :key="s.id">
             <tr
@@ -964,12 +982,30 @@ const acMap = computed(() => {
                   :title="storyReadiness(s).title"
                 >{{ storyReadiness(s).text }}</span>
               </td>
-              <td>
-                <button
-                  class="btn small"
-                  :class="{ primary: !!pendingDecisionByItem[s.id] }"
-                  @click.stop="S.pbcId = s.pbc; S.itemId = s.id; S.view = 'item'"
-                >查看</button>
+              <td class="bk-ops-cell" @click.stop>
+                <div class="bk-row-ops">
+                  <button
+                    type="button"
+                    class="btn small"
+                    :class="{ primary: !!pendingDecisionByItem[s.id] }"
+                    :data-testid="'backlog-view-' + s.id"
+                    @click="S.pbcId = s.pbc; S.itemId = s.id; S.view = 'item'"
+                  >查看</button>
+                  <template v-if="canMutateRow(s)">
+                    <button
+                      type="button"
+                      class="btn small"
+                      :data-testid="'backlog-edit-' + s.id"
+                      @click="openEditItem(s)"
+                    >修改</button>
+                    <button
+                      type="button"
+                      class="btn small bk-del-btn"
+                      :data-testid="'backlog-delete-' + s.id"
+                      @click="openDeleteItem(s)"
+                    >删除</button>
+                  </template>
+                </div>
               </td>
             </tr>
             <template v-if="isStoryExpanded(s.id)">
@@ -979,12 +1015,29 @@ const acMap = computed(() => {
                 <td class="small muted">{{ x.pt || '' }}</td>
                 <td class="small">{{ ownerText(x.owner) }}</td>
                 <td><span class="tag" :class="x.badge.tone" style="font-size: 9px" :title="x.badge.title">{{ x.badge.text }}</span></td>
-                <td>
-                  <button
-                    v-if="taskHasDetail(x)"
-                    class="btn small"
-                    @click="S.pbcId = x.pbc; S.itemId = x.id; S.view = 'item'"
-                  >查看</button>
+                <td class="bk-ops-cell">
+                  <div class="bk-row-ops">
+                    <button
+                      type="button"
+                      class="btn small"
+                      :data-testid="'backlog-view-' + x.id"
+                      @click="S.pbcId = x.pbc; S.itemId = x.id; S.view = 'item'"
+                    >查看</button>
+                    <template v-if="canMutateRow(x)">
+                      <button
+                        type="button"
+                        class="btn small"
+                        :data-testid="'backlog-edit-' + x.id"
+                        @click="openEditItem(x)"
+                      >修改</button>
+                      <button
+                        type="button"
+                        class="btn small bk-del-btn"
+                        :data-testid="'backlog-delete-' + x.id"
+                        @click="openDeleteItem(x)"
+                      >删除</button>
+                    </template>
+                  </div>
                 </td>
               </tr>
             </template>
@@ -998,7 +1051,30 @@ const acMap = computed(() => {
             <td class="small muted">{{ x.pt || '' }}</td>
             <td class="small">{{ ownerText(x.owner) }}</td>
             <td><span class="tag" :class="x.badge.tone" style="font-size: 9px">{{ x.badge.text }}</span></td>
-            <td><button class="btn small" @click="S.pbcId = x.pbc; S.itemId = x.id; S.view = 'item'">查看</button></td>
+            <td class="bk-ops-cell">
+              <div class="bk-row-ops">
+                <button
+                  type="button"
+                  class="btn small"
+                  :data-testid="'backlog-view-' + x.id"
+                  @click="S.pbcId = x.pbc; S.itemId = x.id; S.view = 'item'"
+                >查看</button>
+                <template v-if="canMutateRow(x)">
+                  <button
+                    type="button"
+                    class="btn small"
+                    :data-testid="'backlog-edit-' + x.id"
+                    @click="openEditItem(x)"
+                  >修改</button>
+                  <button
+                    type="button"
+                    class="btn small bk-del-btn"
+                    :data-testid="'backlog-delete-' + x.id"
+                    @click="openDeleteItem(x)"
+                  >删除</button>
+                </template>
+              </div>
+            </td>
           </tr>
         </tbody>
       </table>
@@ -1026,6 +1102,21 @@ const acMap = computed(() => {
       :initial-file="importFile"
       :initial-text="importText"
       @close="importOpen = false"
+    />
+
+    <BacklogItemEditModal
+      :open="!!editingItem"
+      :item="editingItem"
+      :unit-id="S.pbcId"
+      @close="editingItem = null"
+    />
+
+    <BacklogItemDeleteModal
+      :open="!!deletingItem"
+      :item="deletingItem"
+      :unit-id="S.pbcId"
+      :cascade-tasks="deletingCascadeTasks"
+      @close="deletingItem = null"
     />
   </template>
 
@@ -1260,6 +1351,11 @@ const acMap = computed(() => {
 .bk-chevron{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;font-size:11px;color:var(--tx-11);transition:transform .15s ease;flex-shrink:0}
 .bk-chevron.open{transform:rotate(90deg);color:var(--accent-tx2)}
 .bk-sub-cnt{font-size:10px;font-weight:400;color:var(--tx-11);background:var(--bg-inset);border:1px solid var(--line-e);border-radius:999px;padding:0 6px;line-height:17px;white-space:nowrap}
+.bk-ops-cell{white-space:nowrap;text-align:right}
+.bk-row-ops{display:inline-flex;align-items:center;justify-content:flex-end;gap:4px;flex-wrap:nowrap}
+.bk-row-ops .btn.small{padding:3px 8px;font-size:11px;line-height:1.35}
+.bk-del-btn{color:var(--err-2);border-color:color-mix(in srgb, var(--line-err) 75%, var(--line-c))}
+.bk-del-btn:hover{border-color:var(--err-2);background:var(--bg-err-soft);color:var(--err-2)}
 .build-header-actions{max-width:100%;flex-shrink:0}
 .code-toolbar{padding:8px 12px;margin-bottom:8px}
 .code-toolbar.dirty{border-color:color-mix(in srgb, var(--warn) 55%, var(--line-c))}
