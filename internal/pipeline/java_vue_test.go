@@ -4,9 +4,11 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/zhangkun/i3-composer/internal/artifacts"
 	"github.com/zhangkun/i3-composer/internal/wf"
 )
 
@@ -72,5 +74,96 @@ func TestCodeRejectsSilentFallbackToGoWhenJavaToolchainMissing(t *testing.T) {
 	}
 	if files != nil {
 		t.Fatalf("拦截时不应返回任何文件映射，实际：%v", files)
+	}
+}
+
+// TestBuildJavaJarCommandInjectsPersistentDataDirAndJDBC 验证 #IL29WL：
+// 启动 Java Spring Boot JAR 时，复用 specDataEnv(pbc, env) 创建 <dir>/h2 与 <dir>/tmp，
+// 注入持久化环境变量、-Djava.io.tmpdir 与按 (pbc, env) 隔离的 H2 文件库 JDBC URL，并尊重外部数据源覆盖。
+func TestBuildJavaJarCommandInjectsPersistentDataDirAndJDBC(t *testing.T) {
+	storeRoot := t.TempDir()
+	p := &Pipeline{Store: artifacts.New(storeRoot)}
+
+	cmdVerify, err := p.buildJavaJarCommand("/usr/bin/java", "/tmp/demo.jar", "pbc-gz", "verify", []string{"PATH=/usr/bin", "DM_JDBC_URL="})
+	if err != nil {
+		t.Fatalf("buildJavaJarCommand(verify) 失败：%v", err)
+	}
+
+	wantDataEnv, err := p.specDataEnv("pbc-gz", "verify")
+	if err != nil {
+		t.Fatalf("specDataEnv 失败：%v", err)
+	}
+	wantDir := strings.TrimPrefix(wantDataEnv, "I3_SPEC_DATA_DIR=")
+	wantH2Dir := filepath.Join(wantDir, "h2")
+	wantTmpDir := filepath.Join(wantDir, "tmp")
+
+	for _, dir := range []string{wantH2Dir, wantTmpDir} {
+		info, err := os.Stat(dir)
+		if err != nil || !info.IsDir() {
+			t.Fatalf("期望已创建持久化目录 %s，实际 err=%v", dir, err)
+		}
+	}
+
+	wantTmpArg := "-Djava.io.tmpdir=" + wantTmpDir
+	if !slices.Contains(cmdVerify.Args, wantTmpArg) {
+		t.Fatalf("JVM 启动参数缺少 %s，实际 args=%v", wantTmpArg, cmdVerify.Args)
+	}
+
+	wantURL := "jdbc:h2:file:" + filepath.ToSlash(filepath.Join(wantH2Dir, "app")) + ";MODE=Oracle;DATABASE_TO_UPPER=false;AUTO_SERVER=FALSE"
+	if got := envValue(cmdVerify.Env, "I3_SPEC_DATA_DIR"); got != wantDir {
+		t.Fatalf("I3_SPEC_DATA_DIR=%q, want %q", got, wantDir)
+	}
+	if got := envValue(cmdVerify.Env, "I3_DATA_DIR"); got != wantDir {
+		t.Fatalf("I3_DATA_DIR=%q, want %q", got, wantDir)
+	}
+	if got := envValue(cmdVerify.Env, "I3_UNIT_ID"); got != "pbc-gz" {
+		t.Fatalf("I3_UNIT_ID=%q, want pbc-gz", got)
+	}
+	if got := envValue(cmdVerify.Env, "DM_JDBC_URL"); got != wantURL {
+		t.Fatalf("DM_JDBC_URL=%q, want %q", got, wantURL)
+	}
+	if got := envValue(cmdVerify.Env, "SPRING_DATASOURCE_URL"); got != wantURL {
+		t.Fatalf("SPRING_DATASOURCE_URL=%q, want %q", got, wantURL)
+	}
+	if !strings.Contains(wantURL, "/spec-data/") || strings.Contains(wantURL, "i3-supervision-db-") || strings.Contains(wantURL, "h2:mem") || strings.Contains(wantURL, "java.io.tmpdir") {
+		t.Fatalf("持久化 JDBC URL 必须落在 spec-data 持久化目录且不得为内存库或旧 /tmp 路径：%q", wantURL)
+	}
+
+	// 验证不同环境 (pbc, env) 完全隔离，消除 H2 文件锁冲突。
+	cmdSIT, err := p.buildJavaJarCommand("/usr/bin/java", "/tmp/demo.jar", "pbc-gz", "sit", []string{"PATH=/usr/bin"})
+	if err != nil {
+		t.Fatalf("buildJavaJarCommand(sit) 失败：%v", err)
+	}
+	if envValue(cmdSIT.Env, "I3_SPEC_DATA_DIR") == envValue(cmdVerify.Env, "I3_SPEC_DATA_DIR") {
+		t.Fatalf("不同环境不应共享同一 I3_SPEC_DATA_DIR：%q", envValue(cmdSIT.Env, "I3_SPEC_DATA_DIR"))
+	}
+	if envValue(cmdSIT.Env, "DM_JDBC_URL") == envValue(cmdVerify.Env, "DM_JDBC_URL") {
+		t.Fatalf("不同环境不应共享同一 H2 JDBC URL：%q", envValue(cmdSIT.Env, "DM_JDBC_URL"))
+	}
+
+	// 验证外部显式指定 DM_JDBC_URL 时不被 H2 覆盖。
+	extMySQL := "jdbc:mysql://mysql.internal:3306/supervision?useSSL=false"
+	cmdMySQL, err := p.buildJavaJarCommand("/usr/bin/java", "/tmp/demo.jar", "pbc-gz", "sit", []string{"PATH=/usr/bin", "DM_JDBC_URL=" + extMySQL})
+	if err != nil {
+		t.Fatalf("buildJavaJarCommand(external DM_JDBC_URL) 失败：%v", err)
+	}
+	if got := envValue(cmdMySQL.Env, "DM_JDBC_URL"); got != extMySQL {
+		t.Fatalf("外部 DM_JDBC_URL 被意外改写：%q", got)
+	}
+	if got := envValue(cmdMySQL.Env, "SPRING_DATASOURCE_URL"); got != "" {
+		t.Fatalf("外部指定 DM_JDBC_URL 时不应再注入 H2 SPRING_DATASOURCE_URL，实际：%q", got)
+	}
+
+	// 验证外部显式指定 SPRING_DATASOURCE_URL 时不被 H2 覆盖。
+	extPG := "jdbc:postgresql://pg.internal:5432/supervision"
+	cmdPG, err := p.buildJavaJarCommand("/usr/bin/java", "/tmp/demo.jar", "pbc-gz", "sit", []string{"PATH=/usr/bin", "SPRING_DATASOURCE_URL=" + extPG})
+	if err != nil {
+		t.Fatalf("buildJavaJarCommand(external SPRING_DATASOURCE_URL) 失败：%v", err)
+	}
+	if got := envValue(cmdPG.Env, "SPRING_DATASOURCE_URL"); got != extPG {
+		t.Fatalf("外部 SPRING_DATASOURCE_URL 被意外改写：%q", got)
+	}
+	if got := envValue(cmdPG.Env, "DM_JDBC_URL"); got != "" {
+		t.Fatalf("外部指定 SPRING_DATASOURCE_URL 时不应再注入 H2 DM_JDBC_URL，实际：%q", got)
 	}
 }

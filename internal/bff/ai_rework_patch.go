@@ -77,7 +77,7 @@ func reworkProtectedFilesForStack(stack string) map[string]bool {
 	case unitStackJavaVue:
 		protected["backend/pom.xml"] = true
 		protected["frontend/index.html"] = true
-		protected["backend/src/main/java/com/gzw/supervision/common/SchemaMigrationRunner.java"] = true
+		protected[javaSchemaMigrationRunnerPath] = true
 	case unitStackTypeScript:
 		protected["package.json"] = true
 		protected["tsconfig.json"] = true
@@ -315,9 +315,9 @@ func reworkParseDualPatches(raw string) (reworkPatchSet, error) {
 // reworkApplyPatchBlocks 将双协议补丁安全应用到工作副本上（绝不修改传入的 baseFiles / workingFiles）：
 //   - 局部补丁要求每个 <<<SEARCH 在目标文件中精确唯一命中；
 //   - 全文件覆写复用受保护文件校验、V001 增量合并以及大文件防缩水护栏；
+//   - 允许自由新增 V002__*.sql..VNNN__*.sql 迁移脚本，并在旧仓库自动将单版本 SchemaMigrationRunner 升级为多版本扫描器；
 //   - 任意校验失败时返回错误，调用方保持原工作副本不受污染。
 func reworkApplyPatchBlocks(stack string, baseFiles, workingFiles map[string]string, patchSet reworkPatchSet) (candidate map[string]string, applied []string, err error) {
-	const v001Path = "backend/src/main/resources/db/migration/common/V001__init_schema.sql"
 	protected := reworkProtectedFilesForStack(stack)
 
 	candidate = make(map[string]string, len(workingFiles)+len(patchSet.Files))
@@ -361,6 +361,11 @@ func reworkApplyPatchBlocks(stack string, baseFiles, workingFiles map[string]str
 			}
 			cur = strings.Replace(cur, search, replace, 1)
 		}
+		if stack == unitStackJavaVue && p == javaV001MigrationPath {
+			if orig, ok := baseFiles[javaV001MigrationPath]; ok && strings.TrimSpace(orig) != "" {
+				cur = mergeBaselineSQL(orig, cur)
+			}
+		}
 		if len(cur) > maxAIReworkFileBytes {
 			return nil, nil, fmt.Errorf("文件 %s 应用补丁后超过 256 KiB 上限", p)
 		}
@@ -377,8 +382,8 @@ func reworkApplyPatchBlocks(stack string, baseFiles, workingFiles map[string]str
 				continue
 			}
 		}
-		if stack == unitStackJavaVue && p == v001Path {
-			if orig, ok := baseFiles[v001Path]; ok && strings.TrimSpace(orig) != "" {
+		if stack == unitStackJavaVue && p == javaV001MigrationPath {
+			if orig, ok := baseFiles[javaV001MigrationPath]; ok && strings.TrimSpace(orig) != "" {
 				content = mergeBaselineSQL(orig, content)
 			}
 		} else {
@@ -401,6 +406,8 @@ func reworkApplyPatchBlocks(stack string, baseFiles, workingFiles map[string]str
 	if len(applied) == 0 {
 		return nil, nil, fmt.Errorf("补丁仅命中受保护基线文件，未产生任何有效业务改动")
 	}
+	applied = upgradeLegacySchemaMigrationRunnerIfNeeded(stack, candidate, applied)
+	slices.Sort(applied)
 	return candidate, applied, nil
 }
 

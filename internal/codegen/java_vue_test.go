@@ -71,17 +71,34 @@ func TestJavaVueFilesContainsBackendAndFrontend(t *testing.T) {
 
 	yml := byPath["backend/src/main/resources/application.yml"]
 	for _, token := range []string{
-		"DM_JDBC_URL",
-		"DM_DRIVER_CLASS_NAME",
+		"${DM_JDBC_URL:jdbc:h2:file:${I3_SPEC_DATA_DIR:${I3_DATA_DIR:./data}}/h2/app;MODE=Oracle;DATABASE_TO_UPPER=false;AUTO_SERVER=FALSE}",
+		"${DM_DRIVER_CLASS_NAME:org.h2.Driver}",
+		"${DM_USERNAME:sa}",
+		"${DM_PASSWORD:}",
 		"MODE=Oracle",
 		"DATABASE_TO_UPPER=false",
-		"i3-supervision-db-pbc-supervision",
 		"DAPR_HTTP_ENDPOINT",
 		"DAPR_STATE_STORE",
 		"http://127.0.0.1:3500/v1.0/state/statestore",
 	} {
 		if !strings.Contains(yml, token) {
 			t.Fatalf("application.yml 缺少数据源或 Dapr 配置要素 %s", token)
+		}
+	}
+	for _, forbidden := range []string{"java.io.tmpdir", "h2:mem"} {
+		if strings.Contains(yml, forbidden) {
+			t.Fatalf("application.yml 严禁包含非持久化默认路径 %s", forbidden)
+		}
+	}
+
+	// 验证 pom.xml 已以正式依赖声明离线预热的 MySQL / PostgreSQL / SQLite runtime 驱动
+	for _, runtimeDep := range []string{
+		"<artifactId>mysql-connector-j</artifactId>",
+		"<artifactId>postgresql</artifactId>",
+		"<artifactId>sqlite-jdbc</artifactId>",
+	} {
+		if !strings.Contains(pom, runtimeDep) {
+			t.Fatalf("backend/pom.xml 应显式声明 runtime 驱动依赖 %s 以便容器注入 DM_JDBC_URL 开箱即用", runtimeDep)
 		}
 	}
 
@@ -100,6 +117,54 @@ func TestJavaVueFilesContainsBackendAndFrontend(t *testing.T) {
 		if !strings.Contains(sql, "CREATE TABLE IF NOT EXISTS "+table) {
 			t.Fatalf("V001__init_schema.sql 缺少核心表 %s", table)
 		}
+	}
+	if !strings.Contains(sql, "checksum VARCHAR(128)") {
+		t.Fatal("V001__init_schema.sql 中 sys_schema_migration 必须包含 checksum 字段")
+	}
+
+	// 验证 SchemaMigrationRunner 已升级为多版本增量扫描器（#IL29WL）
+	runner := byPath["backend/src/main/java/com/gzw/supervision/common/SchemaMigrationRunner.java"]
+	for _, token := range []string{
+		"PathMatchingResourcePatternResolver",
+		"classpath*:db/migration/common/V*__*.sql",
+		"Comparator.comparingInt(MigrationScript::versionNumber)",
+		"SEED_V001",
+		"checksum",
+		"ALTER TABLE sys_schema_migration ADD COLUMN checksum",
+		"isAlreadyExistsColumnError",
+		"isAlreadyExistsObjectError",
+		"isDestructiveStatement",
+		"42S21",
+		"42701",
+		"42121",
+		"1060",
+		"-2123",
+	} {
+		if !strings.Contains(runner, token) {
+			t.Fatalf("SchemaMigrationRunner.java 缺少多版本增量迁移与哨兵保护要素：%s", token)
+		}
+	}
+	if strings.Contains(runner, `private static final String MIGRATION_PATH = "db/migration/common/V001__init_schema.sql"`) {
+		t.Fatal("SchemaMigrationRunner.java 不得再硬编码单版本 V001 迁移路径")
+	}
+	if runner != JavaVueSchemaMigrationRunner() {
+		t.Fatal("JavaVueFiles 生成的 SchemaMigrationRunner.java 应与 JavaVueSchemaMigrationRunner() 完全一致")
+	}
+
+	// 验证 RuntimeStateController.parseJson 为 Fail-Closed，严禁吞错返回空 Map 覆盖真实数据（#IL29WL）
+	rtCtrl := byPath["backend/src/main/java/com/gzw/supervision/runtime/RuntimeStateController.java"]
+	for _, token := range []string{
+		"LoggerFactory.getLogger(RuntimeStateController.class)",
+		"HttpStatus.INTERNAL_SERVER_ERROR",
+		"ResponseStatusException",
+		"log.error(",
+	} {
+		if !strings.Contains(rtCtrl, token) {
+			t.Fatalf("RuntimeStateController.java 缺少 Fail-Closed 错误日志或 500 抛出要素：%s", token)
+		}
+	}
+	if strings.Contains(rtCtrl, "catch (Exception ex) {\n      return new LinkedHashMap<>();") {
+		t.Fatal("RuntimeStateController.parseJson 严禁静默吞掉反序列化异常并返回空 Map")
 	}
 
 	if !strings.Contains(byPath["backend/src/main/java/com/gzw/supervision/SupervisionApplication.java"], `System.err.println("listen="`) {
@@ -142,6 +207,8 @@ func TestJavaVueFilesContainsBackendAndFrontend(t *testing.T) {
 		"jdbc:h2:mem:supervision_test",
 		"JdbcTemplate",
 		"sys_schema_migration",
+		"SEED_V001",
+		"isInternalServerError()",
 		"Idempotency-Key",
 		"isConflict()",
 		"/api/v1/invest/FG-03/records/",

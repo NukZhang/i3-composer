@@ -369,6 +369,74 @@ func (p *Pipeline) buildJavaVue(ctx context.Context, pbc, commit string, files m
 	}, nil
 }
 
+func envValue(envList []string, key string) string {
+	prefix := key + "="
+	val := ""
+	for _, entry := range envList {
+		if strings.HasPrefix(entry, prefix) {
+			val = strings.TrimSpace(strings.TrimPrefix(entry, prefix))
+		}
+	}
+	return val
+}
+
+func setOrReplaceEnv(envList []string, key, val string) []string {
+	prefix := key + "="
+	out := make([]string, 0, len(envList)+1)
+	replaced := false
+	for _, entry := range envList {
+		if strings.HasPrefix(entry, prefix) {
+			if !replaced {
+				out = append(out, prefix+val)
+				replaced = true
+			}
+			continue
+		}
+		out = append(out, entry)
+	}
+	if !replaced {
+		out = append(out, prefix+val)
+	}
+	return out
+}
+
+// buildJavaJarCommand 为 Java Spring Boot 3 可执行 JAR 构造带持久化数据目录与隔离 JDBC URL 的启动命令（#IL29WL）。
+// 复用 p.specDataEnv(pbc, env) 按（账本前缀, 单元, 环境）隔离数据目录，彻底脱离 /tmp 并避免多环境 H2 文件锁冲突；
+// 若外部已显式提供 DM_JDBC_URL 或 SPRING_DATASOURCE_URL，则尊重外部数据库配置不强行覆盖。
+func (p *Pipeline) buildJavaJarCommand(javaBin, jarPath, pbc, env string, baseEnv []string) (*exec.Cmd, error) {
+	dataEnv, err := p.specDataEnv(pbc, env)
+	if err != nil {
+		return nil, fmt.Errorf("解析 Java 持久化数据目录失败：%w", err)
+	}
+	dataDir := strings.TrimSpace(strings.TrimPrefix(dataEnv, "I3_SPEC_DATA_DIR="))
+	if dataDir == "" {
+		return nil, fmt.Errorf("Java 持久化数据目录为空")
+	}
+	h2Dir := filepath.Join(dataDir, "h2")
+	tmpDir := filepath.Join(dataDir, "tmp")
+	if err := os.MkdirAll(h2Dir, 0o755); err != nil {
+		return nil, fmt.Errorf("创建 H2 数据目录失败（%s）：%w", h2Dir, err)
+	}
+	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
+		return nil, fmt.Errorf("创建 Java 临时目录失败（%s）：%w", tmpDir, err)
+	}
+
+	cmd := exec.Command(javaBin, "-Xmx256m", "-Djava.io.tmpdir="+tmpDir, "-jar", jarPath)
+	cmdEnv := append([]string(nil), baseEnv...)
+	cmdEnv = setOrReplaceEnv(cmdEnv, "HOME", "/tmp")
+	cmdEnv = setOrReplaceEnv(cmdEnv, "I3_SPEC_DATA_DIR", dataDir)
+	cmdEnv = setOrReplaceEnv(cmdEnv, "I3_DATA_DIR", dataDir)
+	cmdEnv = setOrReplaceEnv(cmdEnv, "I3_UNIT_ID", pbc)
+
+	if envValue(baseEnv, "DM_JDBC_URL") == "" && envValue(baseEnv, "SPRING_DATASOURCE_URL") == "" {
+		h2URL := "jdbc:h2:file:" + filepath.ToSlash(filepath.Join(h2Dir, "app")) + ";MODE=Oracle;DATABASE_TO_UPPER=false;AUTO_SERVER=FALSE"
+		cmdEnv = setOrReplaceEnv(cmdEnv, "DM_JDBC_URL", h2URL)
+		cmdEnv = setOrReplaceEnv(cmdEnv, "SPRING_DATASOURCE_URL", h2URL)
+	}
+	cmd.Env = cmdEnv
+	return cmd, nil
+}
+
 func (p *Pipeline) deployJavaJar(ctx context.Context, pbc, env, commit, digest string, jarBytes []byte) (wf.DeployResult, error) {
 	javaBin, err := exec.LookPath("java")
 	if err != nil {
@@ -394,8 +462,10 @@ func (p *Pipeline) deployJavaJar(ctx context.Context, pbc, env, commit, digest s
 	if err := os.Rename(tmp.Name(), jarPath); err != nil {
 		return wf.DeployResult{}, err
 	}
-	cmd := exec.Command(javaBin, "-Xmx256m", "-jar", jarPath)
-	cmd.Env = append(os.Environ(), "HOME=/tmp")
+	cmd, err := p.buildJavaJarCommand(javaBin, jarPath, pbc, env, os.Environ())
+	if err != nil {
+		return wf.DeployResult{}, err
+	}
 	inst, err := p.Dep.DeployCommand(ctx, pbc, env, commit, digest, cmd, nil)
 	if err != nil {
 		return wf.DeployResult{}, err

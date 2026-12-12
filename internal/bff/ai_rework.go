@@ -53,7 +53,7 @@ const (
 严禁在定界符外写多余解释，严禁使用省略号（...）。
 3. 严禁修改 backend/pom.xml 引入离线仓库不存在的第三方依赖；容器离线 Maven 仓库 /app/toolchains/m2 已预热：spring-boot-starter-web、spring-boot-starter-jdbc、spring-boot-starter-validation、spring-boot-starter-actuator、h2、com.mysql:mysql-connector-j、org.postgresql:postgresql、org.xerial:sqlite-jdbc、org.springframework.boot:spring-boot-starter-data-redis、spring-boot-starter-test、junit-jupiter（默认无需改动 pom.xml，仅在确需使用上述已预热驱动时声明）。
 4. 严格遵循 AD 架构：Controller → Service → Repository 三层分离；关系型持久化统一使用 NamedParameterJdbcTemplate + MapSqlParameterSource（查单值用 queryForObject(sql, params, Long.class/Integer.class)，查列表用 query(sql, params, rowMapper)，写库用 update(sql, params)，勿错用 JdbcTemplate.query 重载）与 TransactionTemplate 操作真实数据库，严禁内存 List/Map 或 /tmp 文件伪持久化。对于需要跨 MySQL / PostgreSQL / Redis / SQLite 零代码切换的业务状态，推荐通过 Dapr State Store HTTP API（${DAPR_HTTP_ENDPOINT:-http://127.0.0.1:3500}/v1.0/state/${DAPR_STATE_STORE:-statestore}，使用 Java 21 内置 java.net.http.HttpClient 或 Spring RestClient，无额外依赖）读写，并在未设置 DAPR_HTTP_PORT / DAPR_HTTP_ENDPOINT 的离线单测环境中保持 H2/本地回退。
-5. 新增表结构时，必须在新建 Repository 的 @PostConstruct 中幂等执行 CREATE TABLE IF NOT EXISTS（并可同步新增 backend/src/main/resources/db/migration/common/V002__story.sql 记录迁移脚本，切勿删改 V001__init_schema.sql 中既有表或破坏 SchemaMigrationRunner.java）；查询既有表（如 inv_record、sys_enterprise、sys_audit_log）时必须严格使用下方 V001__init_schema.sql 中的真实列名；新增表 SQL 必须兼容 H2 Oracle 模式与达梦 DM8：主键用 VARCHAR(64) PRIMARY KEY（UUID），时间字段用 VARCHAR(64) 或 TIMESTAMP，数值用 BIGINT / DECIMAL(20, 2)，大文本用 CLOB，严禁使用 AUTO_INCREMENT / SERIAL / RETURNING / ON DUPLICATE KEY / ENGINE=InnoDB / COMMENT '...'。
+5. 新增表结构或增量加列时，SchemaMigrationRunner 会自动扫描 backend/src/main/resources/db/migration/common/V*__*.sql 并按自然版本号顺序（V001 < V002 < V003 < ... < V010）幂等执行与登记 sys_schema_migration：请按序新增增量迁移脚本 backend/src/main/resources/db/migration/common/V002__story.sql（若仓库已存在 V002__* 则递增为 V003__* 等），并在新建 Repository 上标注 @DependsOn("schemaMigrationRunner")（切勿删改 V001__init_schema.sql 中既有表或破坏 SchemaMigrationRunner.java）；查询既有表（如 inv_record、sys_enterprise、sys_audit_log）时必须严格使用已有迁移脚本中的真实列名；新增表/列 SQL 必须兼容 H2 Oracle 模式、达梦 DM8、MySQL 与 PostgreSQL：主键用 VARCHAR(64) PRIMARY KEY（UUID），时间字段用 VARCHAR(64) 或 TIMESTAMP，数值用 BIGINT / DECIMAL(20, 2)，大文本用 CLOB，严禁使用 AUTO_INCREMENT / SERIAL / RETURNING / ON DUPLICATE KEY / ENGINE=InnoDB / COMMENT '...'。
 6. Spring Boot 3.3 + JDK 21 必须使用 jakarta.* 包（如 jakarta.annotation.PostConstruct、jakarta.validation.*），严禁使用已废弃的 javax.annotation / javax.validation。
 7. 严禁修改或破坏既有类（InvestController / InvestService / InvestRepository / InvestException / RuntimeStateController / HealthController / SchemaMigrationRunner）的构造与方法签名，也严禁重写覆盖已上传的 frontend/index.html 交互原型；本 Story 新增接口请新建独立的 Controller / Service / Repository 类与独立的 JUnit 5 MockMvc 测试类。注意：InvestException 仅由 InvestController 内部 @ExceptionHandler 捕获，新建 Controller/Service 中严禁抛出 InvestException，所有 400/404/409 业务异常必须统一抛出 new org.springframework.web.server.ResponseStatusException(HttpStatus.XXX, "...")！测试类必须使用与 SupervisionApplicationTest 一致的内存库配置（@SpringBootTest(properties = {"spring.datasource.url=jdbc:h2:mem:supervision_story_test;MODE=Oracle;DATABASE_TO_UPPER=false;DB_CLOSE_DELAY=-1"}) + @AutoConfigureMockMvc），覆盖查询、写入、持久化重查与幂等/异常校验，保证 mvn -o test 全部通过。
 8. 保持代码精炼高内聚，确保在单次输出内完整闭合所有 ===END_PATCH=== / ===END_FILE===。`
@@ -155,18 +155,102 @@ func applyAIReworkPatches(baseFiles, workingFiles, patches map[string]string) (m
 	return applyAIReworkPatchesForStack(detectUnitStack("", baseFiles, nil), baseFiles, workingFiles, patches)
 }
 
-// applyAIReworkPatchesForStack 按技术栈合并 AI 补丁并保护构建清单/基线文件（#IL254H）：
-//   - java_vue：保护 backend/pom.xml、frontend/index.html、SchemaMigrationRunner.java，并增量合并 V001__init_schema.sql；
+const (
+	javaV001MigrationPath         = "backend/src/main/resources/db/migration/common/V001__init_schema.sql"
+	javaMigrationDirPrefix        = "backend/src/main/resources/db/migration/common/"
+	javaSchemaMigrationRunnerPath = "backend/src/main/java/com/gzw/supervision/common/SchemaMigrationRunner.java"
+)
+
+var (
+	javaVersionedMigrationRe = regexp.MustCompile(`(?i)^V(\d+)__.+\.sql$`)
+	sqlCreateTargetRe        = regexp.MustCompile(`(?i)\bCREATE\s+(?:TABLE|INDEX)\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z0-9_]+)`)
+	sqlAlterAddColTargetRe   = regexp.MustCompile(`(?i)\bALTER\s+TABLE\s+([a-zA-Z0-9_]+)\s+ADD\s+(?:COLUMN\s+)?([a-zA-Z0-9_]+)`)
+	sqlDestructiveStmtRe     = regexp.MustCompile(`(?i)^\s*(?:DROP|TRUNCATE|DELETE)\b`)
+)
+
+func parseJavaMigrationVersion(filePath string) (int, bool) {
+	if !strings.HasPrefix(filePath, javaMigrationDirPrefix) {
+		return 0, false
+	}
+	name := strings.TrimPrefix(filePath, javaMigrationDirPrefix)
+	if strings.Contains(name, "/") {
+		return 0, false
+	}
+	m := javaVersionedMigrationRe.FindStringSubmatch(name)
+	if len(m) < 2 {
+		return 0, false
+	}
+	ver := 0
+	for _, r := range m[1] {
+		ver = ver*10 + int(r-'0')
+	}
+	return ver, ver > 0
+}
+
+func isJavaVersionedMigrationFile(filePath string) bool {
+	_, ok := parseJavaMigrationVersion(filePath)
+	return ok
+}
+
+// isLegacySingleVersionMigrationRunner 判断仓库中的 SchemaMigrationRunner.java 是否仍为历史硬编码仅跑 V001 的旧版。
+func isLegacySingleVersionMigrationRunner(src string) bool {
+	trimmed := strings.TrimSpace(src)
+	if trimmed == "" {
+		return false
+	}
+	if strings.Contains(trimmed, "PathMatchingResourcePatternResolver") {
+		return false
+	}
+	return strings.Contains(trimmed, "V001__init_schema.sql") || strings.Contains(trimmed, "MIGRATION_PATH")
+}
+
+// upgradeLegacySchemaMigrationRunnerIfNeeded 解除旧仓库「SchemaMigrationRunner 锁死只跑 V001 + AI 新增 V002 永不执行」的规则死结（#IL29WL）：
+// 当 Java+Vue 仓库新增/更新迁移脚本（或已存在 V002+ 迁移文件）且 SchemaMigrationRunner.java 仍为旧版单版本实现时，
+// 自动将其平滑升级为标准多版本扫描器 codegen.JavaVueSchemaMigrationRunner()，同时仍禁止 AI 任意篡改。
+func upgradeLegacySchemaMigrationRunnerIfNeeded(stack string, candidate map[string]string, applied []string) []string {
+	if stack != unitStackJavaVue {
+		return applied
+	}
+	if !isLegacySingleVersionMigrationRunner(candidate[javaSchemaMigrationRunnerPath]) {
+		return applied
+	}
+	needsUpgrade := false
+	for _, p := range applied {
+		if isJavaVersionedMigrationFile(p) {
+			needsUpgrade = true
+			break
+		}
+	}
+	if !needsUpgrade {
+		for p := range candidate {
+			if ver, ok := parseJavaMigrationVersion(p); ok && ver >= 2 {
+				needsUpgrade = true
+				break
+			}
+		}
+	}
+	if !needsUpgrade {
+		return applied
+	}
+	candidate[javaSchemaMigrationRunnerPath] = codegen.JavaVueSchemaMigrationRunner()
+	if !slices.Contains(applied, javaSchemaMigrationRunnerPath) {
+		applied = append(applied, javaSchemaMigrationRunnerPath)
+	}
+	return applied
+}
+
+// applyAIReworkPatchesForStack 按技术栈合并 AI 补丁并保护构建清单/基线文件（#IL254H/#IL29WL）：
+//   - java_vue：保护 backend/pom.xml、frontend/index.html、SchemaMigrationRunner.java，
+//     对 V001__init_schema.sql 做只增不删的安全合并，允许自由新增 V002__*.sql..VNNN__*.sql 并在旧仓库自动升级多版本迁移扫描器；
 //   - go：保护 go.mod，避免引入离线不可达依赖；
 //   - typescript：保护 package.json 与 tsconfig.json。
 func applyAIReworkPatchesForStack(stack string, baseFiles, workingFiles, patches map[string]string) (map[string]string, []string) {
-	const v001Path = "backend/src/main/resources/db/migration/common/V001__init_schema.sql"
 	protectedExact := map[string]bool{}
 	switch stack {
 	case unitStackJavaVue:
 		protectedExact["backend/pom.xml"] = true
 		protectedExact["frontend/index.html"] = true
-		protectedExact["backend/src/main/java/com/gzw/supervision/common/SchemaMigrationRunner.java"] = true
+		protectedExact[javaSchemaMigrationRunnerPath] = true
 	case unitStackTypeScript:
 		protectedExact["package.json"] = true
 		protectedExact["tsconfig.json"] = true
@@ -183,25 +267,39 @@ func applyAIReworkPatchesForStack(stack string, baseFiles, workingFiles, patches
 				continue
 			}
 		}
-		if stack == unitStackJavaVue && p == v001Path {
-			if orig, ok := baseFiles[v001Path]; ok && strings.TrimSpace(orig) != "" {
+		if stack == unitStackJavaVue && p == javaV001MigrationPath {
+			if orig, ok := baseFiles[javaV001MigrationPath]; ok && strings.TrimSpace(orig) != "" {
 				// 始终完整保留基线 V001__init_schema.sql（防止 AI 基于截断片段覆盖丢失 sys_user / inv_record 等核心表），
-				// 仅把 AI 新增的 DDL 语句追加到末尾。
+				// 仅把 AI 新增的安全 DDL 语句追加到末尾。
 				content = mergeBaselineSQL(orig, content)
 			}
 		}
 		candidate[p] = content
 		applied = append(applied, p)
 	}
+	applied = upgradeLegacySchemaMigrationRunnerIfNeeded(stack, candidate, applied)
 	return candidate, applied
 }
 
-var sqlCreateTargetRe = regexp.MustCompile(`(?i)\bCREATE\s+(?:TABLE|INDEX)\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z0-9_]+)`)
+func stripLeadingSQLComments(stmt string) string {
+	var kept []string
+	for _, ln := range strings.Split(stmt, "\n") {
+		t := strings.TrimSpace(ln)
+		if t == "" || strings.HasPrefix(t, "--") {
+			continue
+		}
+		kept = append(kept, ln)
+	}
+	return strings.TrimSpace(strings.Join(kept, "\n"))
+}
 
 func mergeBaselineSQL(baseSQL, aiSQL string) string {
 	existing := map[string]bool{}
 	for _, m := range sqlCreateTargetRe.FindAllStringSubmatch(baseSQL, -1) {
-		existing[strings.ToLower(m[1])] = true
+		existing["create:"+strings.ToLower(m[1])] = true
+	}
+	for _, m := range sqlAlterAddColTargetRe.FindAllStringSubmatch(baseSQL, -1) {
+		existing["alter:"+strings.ToLower(m[1])+"."+strings.ToLower(m[2])] = true
 	}
 	var extras []string
 	for _, rawStmt := range strings.Split(aiSQL, ";") {
@@ -209,23 +307,26 @@ func mergeBaselineSQL(baseSQL, aiSQL string) string {
 		if stmt == "" {
 			continue
 		}
-		// 跳过纯注释片段
-		hasCode := false
-		for _, ln := range strings.Split(stmt, "\n") {
-			t := strings.TrimSpace(ln)
-			if t != "" && !strings.HasPrefix(t, "--") {
-				hasCode = true
-				break
-			}
-		}
-		if !hasCode {
+		effective := stripLeadingSQLComments(stmt)
+		if effective == "" {
 			continue
 		}
-		if m := sqlCreateTargetRe.FindStringSubmatch(stmt); len(m) >= 2 {
-			if existing[strings.ToLower(m[1])] {
+		// 严禁向 V001__init_schema.sql 注入 DROP / TRUNCATE / DELETE 等破坏性语句。
+		if sqlDestructiveStmtRe.MatchString(effective) {
+			continue
+		}
+		if m := sqlCreateTargetRe.FindStringSubmatch(effective); len(m) >= 2 {
+			key := "create:" + strings.ToLower(m[1])
+			if existing[key] {
 				continue
 			}
-			existing[strings.ToLower(m[1])] = true
+			existing[key] = true
+		} else if m := sqlAlterAddColTargetRe.FindStringSubmatch(effective); len(m) >= 3 {
+			key := "alter:" + strings.ToLower(m[1]) + "." + strings.ToLower(m[2])
+			if existing[key] {
+				continue
+			}
+			existing[key] = true
 		}
 		extras = append(extras, stmt+";")
 	}
@@ -357,6 +458,10 @@ func (s *Server) prepareReworkBaseFiles(v *store.View, unit store.Unit, it *stor
 			files[f.Path] = f.Content
 		}
 		upgradedStack = true
+	} else if pipeline.IsJavaVueFiles(files) && isLegacySingleVersionMigrationRunner(files[javaSchemaMigrationRunnerPath]) {
+		// 已有 Java+Vue 仓库若仍使用硬编码仅跑 V001 的旧版 SchemaMigrationRunner.java，
+		// 在进入 AI 整改前自动升级为多版本扫描器，确保新增 V002__*.sql 在本轮及后续 Story 中都能被正常发现并执行（#IL29WL）。
+		files[javaSchemaMigrationRunnerPath] = codegen.JavaVueSchemaMigrationRunner()
 	}
 	return files, upgradedStack
 }
@@ -684,8 +789,13 @@ func (s *Server) buildAIReworkCodingPromptWithOptions(ledger *itemStatusLedger, 
 			"backend/src/main/java/com/gzw/supervision/invest/InvestException.java",
 			"backend/src/test/java/com/gzw/supervision/SupervisionApplicationTest.java",
 		}
-		// 始终最先完整注入 V001__init_schema.sql，确保首轮与自愈重试都能看到真实表名和列名。
-		writeFile("backend/src/main/resources/db/migration/common/V001__init_schema.sql", 3600)
+		// 始终最先完整注入 V001__init_schema.sql 与已有增量迁移脚本（V002+），确保首轮与自愈重试都能看到完整表名、列名与当前最高迁移版本号。
+		writeFile(javaV001MigrationPath, 3600)
+		for _, p := range paths {
+			if p != javaV001MigrationPath && isJavaVersionedMigrationFile(p) {
+				writeFile(p, 1800)
+			}
+		}
 		// 自愈重试时优先把本轮新增/修改的业务与测试文件完整喂给模型，便于对照 [ERROR] 行号定点修复。
 		if strings.TrimSpace(prevTestErr) != "" {
 			for _, p := range paths {

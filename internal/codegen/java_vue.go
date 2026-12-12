@@ -20,22 +20,6 @@ func IsJavaVueStack(adText string) bool {
 		strings.Contains(low, "jdk 21")
 }
 
-// sanitizeUnitID 将单元 ID 归一化为安全的文件名/数据源标识符，仅保留字母、数字、下划线与连字符。
-func sanitizeUnitID(unitID string) string {
-	var b strings.Builder
-	for _, r := range unitID {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
-			b.WriteRune(r)
-		} else {
-			b.WriteByte('_')
-		}
-	}
-	if b.Len() == 0 {
-		return "supervision"
-	}
-	return b.String()
-}
-
 // JavaVueFiles 生成严格对齐 AD 1.0.3 的 Vue 3 (Vite + TypeScript) + Java Spring Boot 3 (Maven + JDBC + SQL 迁移) 全栈工程。
 // 后端采用 Controller → Service → Repository 三层架构，默认持久化至文件型 H2（Oracle 兼容模式），
 // 离线 Maven 仓库 /app/toolchains/m2 已预热 mysql-connector-j、postgresql、sqlite-jdbc 与 spring-boot-starter-data-redis，
@@ -47,7 +31,6 @@ func JavaVueFiles(s Spec) []File {
 	if unitID == "" {
 		unitID = "supervision"
 	}
-	safeUnit := sanitizeUnitID(unitID)
 	unitName := s.UnitName
 	if unitName == "" {
 		unitName = unitID
@@ -102,11 +85,25 @@ func JavaVueFiles(s Spec) []File {
       <artifactId>h2</artifactId>
       <scope>runtime</scope>
     </dependency>
-    <!-- 离线工具链 /app/toolchains/m2 已预热以下存储驱动，可按需启用（无网 mvn -o 命中）：
-         - com.mysql:mysql-connector-j (runtime)
-         - org.postgresql:postgresql (runtime)
-         - org.xerial:sqlite-jdbc (runtime)
-         - org.springframework.boot:spring-boot-starter-data-redis
+    <dependency>
+      <groupId>com.mysql</groupId>
+      <artifactId>mysql-connector-j</artifactId>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.postgresql</groupId>
+      <artifactId>postgresql</artifactId>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.xerial</groupId>
+      <artifactId>sqlite-jdbc</artifactId>
+      <version>3.47.1.0</version>
+      <scope>runtime</scope>
+    </dependency>
+    <!-- 离线工具链 /app/toolchains/m2 已预热 com.mysql:mysql-connector-j、org.postgresql:postgresql、
+         org.xerial:sqlite-jdbc（上述已默认声明为 runtime 驱动，注入 DM_JDBC_URL=jdbc:mysql://... 等即可开箱即用）
+         以及 org.springframework.boot:spring-boot-starter-data-redis（按需启用）。
          若需在 MySQL / PostgreSQL / Redis / SQLite 之间零代码切换，推荐直接使用 Java 21 HttpClient
          或 Spring RestClient 调用 Dapr State Store HTTP API（http://127.0.0.1:3500/v1.0/state/statestore）。 -->
     <dependency>
@@ -126,16 +123,17 @@ func JavaVueFiles(s Spec) []File {
 </project>
 `
 
-	appYML := fmt.Sprintf(`server:
+	appYML := `server:
   address: 127.0.0.1
 
 spring:
   application:
     name: supervision-service
   datasource:
-    # 默认持久化至本地文件型 H2（Oracle 兼容模式）；离线工具链 /app/toolchains/m2 已预热 mysql-connector-j、postgresql、sqlite-jdbc、spring-boot-starter-data-redis，
-    # 生产可通过 DM_JDBC_URL 与 DM_DRIVER_CLASS_NAME 切换达梦 DM8 / MySQL / PostgreSQL / SQLite
-    url: ${DM_JDBC_URL:jdbc:h2:file:${java.io.tmpdir}/i3-supervision-db-%s;MODE=Oracle;DATABASE_TO_UPPER=false;AUTO_SERVER=FALSE}
+    # 默认持久化至 I3_SPEC_DATA_DIR / I3_DATA_DIR 下的文件型 H2（Oracle 兼容模式），彻底脱离 /tmp；
+    # 离线工具链 /app/toolchains/m2 已内置 mysql-connector-j、postgresql、sqlite-jdbc 驱动，
+    # 生产/SIT 可通过 DM_JDBC_URL 与 DM_DRIVER_CLASS_NAME 无缝切换达梦 DM8 / MySQL / PostgreSQL / SQLite
+    url: ${DM_JDBC_URL:jdbc:h2:file:${I3_SPEC_DATA_DIR:${I3_DATA_DIR:./data}}/h2/app;MODE=Oracle;DATABASE_TO_UPPER=false;AUTO_SERVER=FALSE}
     driver-class-name: ${DM_DRIVER_CLASS_NAME:org.h2.Driver}
     username: ${DM_USERNAME:sa}
     password: ${DM_PASSWORD:}
@@ -155,11 +153,12 @@ management:
     web:
       exposure:
         include: health,info
-`, safeUnit)
+`
 
 	v001SQL := `-- AD 1.0.3 初始化核心表结构（ANSI SQL / H2 Oracle Mode / 达梦 DM8 兼容）
 CREATE TABLE IF NOT EXISTS sys_schema_migration (
   version VARCHAR(64) PRIMARY KEY,
+  checksum VARCHAR(128),
   description VARCHAR(255) NOT NULL,
   applied_at VARCHAR(64) NOT NULL
 );
@@ -293,140 +292,7 @@ public class SupervisionApplication {
 }
 `
 
-	schemaMigrationJava := `package com.gzw.supervision.common;
-
-import jakarta.annotation.PostConstruct;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.time.Instant;
-import java.util.ArrayList;
-import java.util.List;
-import org.springframework.boot.ApplicationArguments;
-import org.springframework.boot.ApplicationRunner;
-import org.springframework.core.io.ClassPathResource;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.stereotype.Component;
-
-/**
- * 启动期幂等执行 AD 1.0.3 SQL 迁移脚本并登记 sys_schema_migration。
- * 在 @PostConstruct 中提前建表，避免其它仓储 Bean 在初始化阶段访问尚未创建的表。
- */
-@Component("schemaMigrationRunner")
-public class SchemaMigrationRunner implements ApplicationRunner {
-  private static final String MIGRATION_VERSION = "V001";
-  private static final String MIGRATION_DESC = "AD 1.0.3 initial schema and seed data";
-  private static final String MIGRATION_PATH = "db/migration/common/V001__init_schema.sql";
-
-  private final JdbcTemplate jdbcTemplate;
-
-  public SchemaMigrationRunner(JdbcTemplate jdbcTemplate) {
-    this.jdbcTemplate = jdbcTemplate;
-  }
-
-  @PostConstruct
-  public synchronized void migrate() {
-    jdbcTemplate.execute(
-        "CREATE TABLE IF NOT EXISTS sys_schema_migration ("
-            + "version VARCHAR(64) PRIMARY KEY, "
-            + "description VARCHAR(255) NOT NULL, "
-            + "applied_at VARCHAR(64) NOT NULL)");
-
-    Integer applied = jdbcTemplate.queryForObject(
-        "SELECT COUNT(*) FROM sys_schema_migration WHERE version = ?",
-        Integer.class,
-        MIGRATION_VERSION);
-    if (applied != null && applied > 0) {
-      return;
-    }
-
-    String script = loadMigrationScript();
-    for (String stmt : splitStatements(script)) {
-      jdbcTemplate.execute(stmt);
-    }
-
-    seedDefaultEnterpriseAndUsers();
-    jdbcTemplate.update(
-        "INSERT INTO sys_schema_migration (version, description, applied_at) VALUES (?, ?, ?)",
-        MIGRATION_VERSION,
-        MIGRATION_DESC,
-        Instant.now().toString());
-  }
-
-  @Override
-  public void run(ApplicationArguments args) {
-    migrate();
-  }
-
-  private String loadMigrationScript() {
-    ClassPathResource resource = new ClassPathResource(MIGRATION_PATH);
-    try {
-      return resource.getContentAsString(StandardCharsets.UTF_8);
-    } catch (IOException ex) {
-      throw new IllegalStateException("无法读取迁移脚本: " + MIGRATION_PATH, ex);
-    }
-  }
-
-  private void seedDefaultEnterpriseAndUsers() {
-    String now = Instant.now().toString();
-    Integer entCount = jdbcTemplate.queryForObject(
-        "SELECT COUNT(*) FROM sys_enterprise WHERE id = ?",
-        Integer.class,
-        "ENT-DEMO-01");
-    if (entCount == null || entCount == 0) {
-      jdbcTemplate.update(
-          "INSERT INTO sys_enterprise (id, code, name, status, created_at) VALUES (?, ?, ?, ?, ?)",
-          "ENT-DEMO-01",
-          "DEMO-01",
-          "北京中海投资管理有限公司",
-          "ACTIVE",
-          now);
-    }
-
-    seedUserIfAbsent("USR-ADMIN-01", "ENT-DEMO-01", "admin", "系统管理员", "ADMIN", now);
-    seedUserIfAbsent("USR-REPORTER-01", "ENT-DEMO-01", "reporter-a", "企业填报员A", "REPORTER", now);
-    seedUserIfAbsent("USR-APPROVER-01", "ENT-DEMO-01", "approver-a", "监管审批员A", "APPROVER", now);
-  }
-
-  private void seedUserIfAbsent(
-      String id, String enterpriseId, String username, String displayName, String roleCode, String now) {
-    Integer count = jdbcTemplate.queryForObject(
-        "SELECT COUNT(*) FROM sys_user WHERE id = ?",
-        Integer.class,
-        id);
-    if (count == null || count == 0) {
-      jdbcTemplate.update(
-          "INSERT INTO sys_user (id, enterprise_id, username, display_name, role_code, status, created_at) "
-              + "VALUES (?, ?, ?, ?, ?, ?, ?)",
-          id,
-          enterpriseId,
-          username,
-          displayName,
-          roleCode,
-          "ACTIVE",
-          now);
-    }
-  }
-
-  private static List<String> splitStatements(String script) {
-    StringBuilder cleaned = new StringBuilder();
-    for (String line : script.split("\\R")) {
-      String trimmed = line.trim();
-      if (trimmed.isEmpty() || trimmed.startsWith("--")) {
-        continue;
-      }
-      cleaned.append(line).append('\n');
-    }
-    List<String> statements = new ArrayList<>();
-    for (String part : cleaned.toString().split(";")) {
-      String stmt = part.trim();
-      if (!stmt.isEmpty()) {
-        statements.add(stmt);
-      }
-    }
-    return statements;
-  }
-}
-`
+	schemaMigrationJava := JavaVueSchemaMigrationRunner()
 
 	decimalConfigJava := `package com.gzw.supervision.common;
 
@@ -2032,6 +1898,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -2039,6 +1908,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 
 /**
  * 原型运行态快照控制器：直接通过 RuntimeStateRepository 读写 sys_runtime_snapshot，
@@ -2047,6 +1917,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1/runtime/state")
 public class RuntimeStateController {
+  private static final Logger log = LoggerFactory.getLogger(RuntimeStateController.class);
+
   private final String unitId;
   private final ObjectMapper mapper;
   private final RuntimeStateRepository runtimeStateRepository;
@@ -2122,12 +1994,28 @@ public class RuntimeStateController {
 
   private Map<String, Object> parseJson(String raw) {
     if (raw == null || raw.isBlank()) {
-      return new LinkedHashMap<>();
+      log.error("运行时快照 payload_json 为空（unitId={}），拒绝返回空态以防止前端覆盖持久化数据", unitId);
+      throw new ResponseStatusException(
+          HttpStatus.INTERNAL_SERVER_ERROR,
+          "运行时快照数据为空，已拒绝降级为空态以保留数据库原始记录");
     }
     try {
-      return mapper.readValue(raw, new TypeReference<>() {});
+      Map<String, Object> parsed = mapper.readValue(raw, new TypeReference<>() {});
+      if (parsed == null) {
+        log.error("运行时快照 payload_json 反序列化结果为 null（unitId={}），拒绝返回空态", unitId);
+        throw new ResponseStatusException(
+            HttpStatus.INTERNAL_SERVER_ERROR,
+            "运行时快照数据格式异常，已保留数据库原始记录");
+      }
+      return parsed;
+    } catch (ResponseStatusException ex) {
+      throw ex;
     } catch (Exception ex) {
-      return new LinkedHashMap<>();
+      log.error("运行时快照 payload_json 反序列化失败（unitId={}），保留数据库原始 payload_json 并返回 500", unitId, ex);
+      throw new ResponseStatusException(
+          HttpStatus.INTERNAL_SERVER_ERROR,
+          "运行时快照 JSON 反序列化失败，已保留数据库原始记录",
+          ex);
     }
   }
 }
@@ -2137,6 +2025,7 @@ public class RuntimeStateController {
 
 import static org.hamcrest.Matchers.containsString;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -2148,6 +2037,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.gzw.supervision.common.SchemaMigrationRunner;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -2176,6 +2066,9 @@ class SupervisionApplicationTest {
   @Autowired
   private JdbcTemplate jdbcTemplate;
 
+  @Autowired
+  private SchemaMigrationRunner schemaMigrationRunner;
+
   @Test
   void healthzChecksDatabaseConnectivity() throws Exception {
     mockMvc.perform(get("/healthz"))
@@ -2197,12 +2090,26 @@ class SupervisionApplicationTest {
         "SELECT COUNT(*) FROM sys_schema_migration WHERE version = 'V001'", Integer.class);
     assertEquals(1, migrationCount);
 
+    String v001Checksum = jdbcTemplate.queryForObject(
+        "SELECT checksum FROM sys_schema_migration WHERE version = 'V001'", String.class);
+    assertNotNull(v001Checksum);
+    assertFalse(v001Checksum.isBlank());
+
+    Integer seedSentinelCount = jdbcTemplate.queryForObject(
+        "SELECT COUNT(*) FROM sys_schema_migration WHERE version = 'SEED_V001'", Integer.class);
+    assertEquals(1, seedSentinelCount);
+
     Integer entCount = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM sys_enterprise", Integer.class);
     Integer userCount = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM sys_user", Integer.class);
     assertNotNull(entCount);
     assertNotNull(userCount);
     assertTrue(entCount >= 1);
     assertTrue(userCount >= 1);
+
+    // 重复触发迁移应保持幂等，不重复写入种子或破坏既有数据
+    schemaMigrationRunner.migrate();
+    assertEquals(entCount, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM sys_enterprise", Integer.class));
+    assertEquals(userCount, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM sys_user", Integer.class));
 
     // 验证其余核心业务表均可正常查询
     assertNotNull(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM sys_user_session", Integer.class));
@@ -2424,6 +2331,28 @@ class SupervisionApplicationTest {
   }
 
   @Test
+  void runtimeStateFailsClosedOnCorruptedJsonAndPreservesRawPayload() throws Exception {
+    String broken = "{broken-json";
+    jdbcTemplate.update("DELETE FROM sys_runtime_snapshot WHERE unit_id = ?", %s);
+    jdbcTemplate.update(
+        "INSERT INTO sys_runtime_snapshot (unit_id, revision, payload_json, updated_at) VALUES (?, 9, ?, '2026-12-12T00:00:00Z')",
+        %s,
+        broken);
+    try {
+      mockMvc.perform(get("/api/v1/runtime/state"))
+          .andExpect(status().isInternalServerError());
+
+      String rawAfter = jdbcTemplate.queryForObject(
+          "SELECT payload_json FROM sys_runtime_snapshot WHERE unit_id = ?",
+          String.class,
+          %s);
+      assertEquals(broken, rawAfter);
+    } finally {
+      jdbcTemplate.update("DELETE FROM sys_runtime_snapshot WHERE unit_id = ?", %s);
+    }
+  }
+
+  @Test
   void exportCsvReturnsUtf8Csv() throws Exception {
     mockMvc.perform(post("/api/v1/invest/FG-01/records")
             .contentType(MediaType.APPLICATION_JSON)
@@ -2444,7 +2373,7 @@ class SupervisionApplicationTest {
         .andExpect(content().contentTypeCompatibleWith("text/csv"));
   }
 }
-`, hasProto, hasProto)
+`, hasProto, hasProto, javaStringLiteral(unitID), javaStringLiteral(unitID), javaStringLiteral(unitID), javaStringLiteral(unitID))
 
 	pkgJSON := `{
   "name": "supervision-frontend",
@@ -2616,6 +2545,506 @@ onMounted(loadAll);
 		{Path: "frontend/src/main.ts", Content: mainTS},
 		{Path: "frontend/src/App.vue", Content: appVue},
 	}
+}
+
+// JavaVueSchemaMigrationRunner 返回支持多版本增量扫描（V001..VNNN）、校验和跟踪、
+// 跨库幂等加列（H2/DM8/MySQL/PG）与独立 SEED_V001 哨兵保护的 SchemaMigrationRunner.java 源码（#IL29WL）。
+func JavaVueSchemaMigrationRunner() string {
+	return `package com.gzw.supervision.common;
+
+import jakarta.annotation.PostConstruct;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.sql.SQLException;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.ApplicationArguments;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.core.io.Resource;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
+import org.springframework.dao.DataAccessException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Component;
+
+/**
+ * 启动期多版本增量 SQL 迁移执行器（V001..VNNN）：
+ * 1) 使用 PathMatchingResourcePatternResolver 扫描 classpath*:db/migration/common/V*__*.sql，
+ *    按版本号自然数字序（V001 < V002 < V010）依次执行并登记 sys_schema_migration（含 checksum）；
+ * 2) 对历史已执行但发生只增不删追加的 V001，仅安全重放其中幂等 DDL（绝不 DROP 或清表）；
+ * 3) 对 ALTER TABLE ... ADD COLUMN 自动兼容 H2 / 达梦 DM8 / MySQL / PostgreSQL 重复列幂等跳过，
+ *    其他真实 SQL 语法错误必须抛出阻断启动；
+ * 4) 种子数据受独立哨兵 SEED_V001 保护，仅在哨兵不存在且业务表为空时初始化一次，绝不覆盖真实业务数据。
+ */
+@Component("schemaMigrationRunner")
+public class SchemaMigrationRunner implements ApplicationRunner {
+  private static final Logger log = LoggerFactory.getLogger(SchemaMigrationRunner.class);
+  private static final String MIGRATION_LOCATION_PATTERN = "classpath*:db/migration/common/V*__*.sql";
+  private static final Pattern MIGRATION_FILE_PATTERN =
+      Pattern.compile("^V(\\d+)__(.+)\\.sql$", Pattern.CASE_INSENSITIVE);
+  private static final Pattern ALTER_ADD_COLUMN_PATTERN =
+      Pattern.compile(
+          "^ALTER\\s+TABLE\\s+\\S+\\s+ADD\\s+(?:COLUMN\\s+)?(?!CONSTRAINT\\b|PRIMARY\\b|FOREIGN\\b|UNIQUE\\b|INDEX\\b|KEY\\b).+",
+          Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+  private static final Pattern SAFE_IDEMPOTENT_DDL_PATTERN =
+      Pattern.compile(
+          "^(?:CREATE\\s+TABLE\\s+|CREATE\\s+(?:UNIQUE\\s+)?INDEX\\s+|ALTER\\s+TABLE\\s+\\S+\\s+ADD\\s+).+",
+          Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+  private static final Pattern DESTRUCTIVE_SQL_PATTERN =
+      Pattern.compile(
+          "^(?:DROP|TRUNCATE|DELETE|UPDATE)\\b.*",
+          Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+  private static final String SEED_SENTINEL_VERSION = "SEED_V001";
+
+  private record MigrationScript(
+      int versionNumber,
+      String version,
+      String description,
+      String filename,
+      String content,
+      String checksum) {}
+
+  private final JdbcTemplate jdbcTemplate;
+
+  public SchemaMigrationRunner(JdbcTemplate jdbcTemplate) {
+    this.jdbcTemplate = jdbcTemplate;
+  }
+
+  @PostConstruct
+  public synchronized void migrate() {
+    ensureMigrationTable();
+
+    List<MigrationScript> scripts = discoverMigrationScripts();
+    for (MigrationScript script : scripts) {
+      applyMigrationScript(script);
+    }
+
+    seedDefaultEnterpriseAndUsersIfNeeded();
+  }
+
+  @Override
+  public void run(ApplicationArguments args) {
+    migrate();
+  }
+
+  private void ensureMigrationTable() {
+    jdbcTemplate.execute(
+        "CREATE TABLE IF NOT EXISTS sys_schema_migration ("
+            + "version VARCHAR(64) PRIMARY KEY, "
+            + "checksum VARCHAR(128), "
+            + "description VARCHAR(255) NOT NULL, "
+            + "applied_at VARCHAR(64) NOT NULL)");
+
+    if (!hasChecksumColumn()) {
+      executeAlterAddColumnIdempotent(
+          "ALTER TABLE sys_schema_migration ADD COLUMN checksum VARCHAR(128)");
+    }
+  }
+
+  private boolean hasChecksumColumn() {
+    try {
+      jdbcTemplate.queryForList("SELECT checksum FROM sys_schema_migration WHERE 1 = 0");
+      return true;
+    } catch (DataAccessException ex) {
+      return false;
+    }
+  }
+
+  private List<MigrationScript> discoverMigrationScripts() {
+    PathMatchingResourcePatternResolver resolver =
+        new PathMatchingResourcePatternResolver(getClass().getClassLoader());
+    Resource[] resources;
+    try {
+      resources = resolver.getResources(MIGRATION_LOCATION_PATTERN);
+    } catch (IOException ex) {
+      throw new IllegalStateException("扫描 SQL 迁移脚本失败: " + MIGRATION_LOCATION_PATTERN, ex);
+    }
+
+    Map<String, MigrationScript> byVersion = new LinkedHashMap<>();
+    for (Resource resource : resources) {
+      String filename = resource.getFilename();
+      if (filename == null || filename.isBlank()) {
+        continue;
+      }
+      Matcher matcher = MIGRATION_FILE_PATTERN.matcher(filename);
+      if (!matcher.matches()) {
+        continue;
+      }
+      int versionNumber = Integer.parseInt(matcher.group(1));
+      String version = "V" + matcher.group(1);
+      String description = matcher.group(2).replace('_', ' ').trim();
+      if (description.isEmpty()) {
+        description = filename;
+      }
+      String content;
+      try {
+        content = resource.getContentAsString(StandardCharsets.UTF_8);
+      } catch (IOException ex) {
+        throw new IllegalStateException("无法读取迁移脚本: " + filename, ex);
+      }
+      String checksum = sha256Hex(content);
+      MigrationScript script =
+          new MigrationScript(versionNumber, version, description, filename, content, checksum);
+      String key = version.toUpperCase(Locale.ROOT);
+      MigrationScript existing = byVersion.get(key);
+      if (existing != null) {
+        if (existing.checksum().equals(checksum)) {
+          continue;
+        }
+        throw new IllegalStateException(
+            "检测到重复且内容冲突的迁移版本号 " + version + ": " + existing.filename() + " 与 " + filename);
+      }
+      byVersion.put(key, script);
+    }
+
+    List<MigrationScript> scripts = new ArrayList<>(byVersion.values());
+    scripts.sort(
+        Comparator.comparingInt(MigrationScript::versionNumber)
+            .thenComparing(MigrationScript::version)
+            .thenComparing(MigrationScript::filename));
+    if (scripts.isEmpty()) {
+      throw new IllegalStateException("未在 classpath 扫描到任何迁移脚本: " + MIGRATION_LOCATION_PATTERN);
+    }
+    return scripts;
+  }
+
+  private void applyMigrationScript(MigrationScript script) {
+    List<String> existingChecksums = jdbcTemplate.query(
+        "SELECT checksum FROM sys_schema_migration WHERE version = ?",
+        (rs, rowNum) -> rs.getString("checksum"),
+        script.version());
+
+    if (existingChecksums.isEmpty()) {
+      for (String stmt : splitStatements(script.content())) {
+        executeStatement(stmt, false);
+      }
+      jdbcTemplate.update(
+          "INSERT INTO sys_schema_migration (version, checksum, description, applied_at) VALUES (?, ?, ?, ?)",
+          script.version(),
+          script.checksum(),
+          script.description(),
+          Instant.now().toString());
+      log.info("已执行 SQL 迁移版本 {} ({})", script.version(), script.filename());
+      return;
+    }
+
+    String recordedChecksum = existingChecksums.get(0);
+    if (script.checksum().equals(recordedChecksum)) {
+      return;
+    }
+
+    if (isBaselineVersion(script)) {
+      log.info("检测到基线迁移 {} 校验和变化，仅安全重放其中幂等 DDL（不执行 DROP 或清表）", script.version());
+      for (String stmt : splitStatements(script.content())) {
+        executeStatement(stmt, true);
+      }
+      jdbcTemplate.update(
+          "UPDATE sys_schema_migration SET checksum = ?, description = ?, applied_at = ? WHERE version = ?",
+          script.checksum(),
+          script.description(),
+          Instant.now().toString(),
+          script.version());
+      return;
+    }
+
+    if (recordedChecksum == null || recordedChecksum.isBlank()) {
+      jdbcTemplate.update(
+          "UPDATE sys_schema_migration SET checksum = ? WHERE version = ?",
+          script.checksum(),
+          script.version());
+      return;
+    }
+
+    log.warn(
+        "迁移版本 {} 已登记但文件 checksum 与历史记录不一致（recorded={}, current={}），为保护已有数据跳过重放",
+        script.version(),
+        recordedChecksum,
+        script.checksum());
+  }
+
+  private static boolean isBaselineVersion(MigrationScript script) {
+    return script.versionNumber() == 1 || "V001".equalsIgnoreCase(script.version());
+  }
+
+  private void executeStatement(String stmt, boolean idempotentReplay) {
+    if (idempotentReplay) {
+      if (isDestructiveStatement(stmt) || !isSafeIdempotentDdl(stmt)) {
+        log.warn("V001 安全重放跳过非幂等或破坏性 SQL 语句: {}", summarizeSql(stmt));
+        return;
+      }
+      try {
+        jdbcTemplate.execute(stmt);
+      } catch (DataAccessException ex) {
+        if (isAlreadyExistsObjectError(ex)) {
+          log.debug("V001 安全重放检测到表/列/索引已存在，幂等跳过: {}", summarizeSql(stmt));
+          return;
+        }
+        throw ex;
+      }
+      return;
+    }
+
+    if (isAlterAddColumnStatement(stmt)) {
+      executeAlterAddColumnIdempotent(stmt);
+      return;
+    }
+    jdbcTemplate.execute(stmt);
+  }
+
+  private void executeAlterAddColumnIdempotent(String stmt) {
+    try {
+      jdbcTemplate.execute(stmt);
+    } catch (DataAccessException ex) {
+      if (isAlreadyExistsColumnError(ex)) {
+        log.info("增量加列语句的目标列已存在，幂等跳过: {}", summarizeSql(stmt));
+        return;
+      }
+      throw ex;
+    }
+  }
+
+  private void seedDefaultEnterpriseAndUsersIfNeeded() {
+    Integer sentinelCount = jdbcTemplate.queryForObject(
+        "SELECT COUNT(*) FROM sys_schema_migration WHERE version = ?",
+        Integer.class,
+        SEED_SENTINEL_VERSION);
+    if (sentinelCount != null && sentinelCount > 0) {
+      return;
+    }
+
+    Integer existingEnts = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM sys_enterprise", Integer.class);
+    Integer existingUsers = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM sys_user", Integer.class);
+    boolean tablesEmpty = (existingEnts == null || existingEnts == 0)
+        && (existingUsers == null || existingUsers == 0);
+    if (tablesEmpty) {
+      seedDefaultEnterpriseAndUsers();
+    } else {
+      log.info(
+          "业务表已存在真实数据（sys_enterprise={}, sys_user={}），跳过默认种子写入并登记哨兵 {}",
+          existingEnts,
+          existingUsers,
+          SEED_SENTINEL_VERSION);
+    }
+
+    jdbcTemplate.update(
+        "INSERT INTO sys_schema_migration (version, checksum, description, applied_at) VALUES (?, ?, ?, ?)",
+        SEED_SENTINEL_VERSION,
+        sha256Hex(SEED_SENTINEL_VERSION),
+        tablesEmpty
+            ? "Initial default enterprise and user seed data"
+            : "Seed sentinel recorded on existing non-empty database",
+        Instant.now().toString());
+  }
+
+  private void seedDefaultEnterpriseAndUsers() {
+    String now = Instant.now().toString();
+    Integer entCount = jdbcTemplate.queryForObject(
+        "SELECT COUNT(*) FROM sys_enterprise WHERE id = ?",
+        Integer.class,
+        "ENT-DEMO-01");
+    if (entCount == null || entCount == 0) {
+      jdbcTemplate.update(
+          "INSERT INTO sys_enterprise (id, code, name, status, created_at) VALUES (?, ?, ?, ?, ?)",
+          "ENT-DEMO-01",
+          "DEMO-01",
+          "北京中海投资管理有限公司",
+          "ACTIVE",
+          now);
+    }
+
+    seedUserIfAbsent("USR-ADMIN-01", "ENT-DEMO-01", "admin", "系统管理员", "ADMIN", now);
+    seedUserIfAbsent("USR-REPORTER-01", "ENT-DEMO-01", "reporter-a", "企业填报员A", "REPORTER", now);
+    seedUserIfAbsent("USR-APPROVER-01", "ENT-DEMO-01", "approver-a", "监管审批员A", "APPROVER", now);
+  }
+
+  private void seedUserIfAbsent(
+      String id, String enterpriseId, String username, String displayName, String roleCode, String now) {
+    Integer count = jdbcTemplate.queryForObject(
+        "SELECT COUNT(*) FROM sys_user WHERE id = ?",
+        Integer.class,
+        id);
+    if (count == null || count == 0) {
+      jdbcTemplate.update(
+          "INSERT INTO sys_user (id, enterprise_id, username, display_name, role_code, status, created_at) "
+              + "VALUES (?, ?, ?, ?, ?, ?, ?)",
+          id,
+          enterpriseId,
+          username,
+          displayName,
+          roleCode,
+          "ACTIVE",
+          now);
+    }
+  }
+
+  private static boolean isAlterAddColumnStatement(String stmt) {
+    return stmt != null && ALTER_ADD_COLUMN_PATTERN.matcher(stmt.trim()).matches();
+  }
+
+  private static boolean isSafeIdempotentDdl(String stmt) {
+    return stmt != null && SAFE_IDEMPOTENT_DDL_PATTERN.matcher(stmt.trim()).matches();
+  }
+
+  private static boolean isDestructiveStatement(String stmt) {
+    return stmt != null && DESTRUCTIVE_SQL_PATTERN.matcher(stmt.trim()).matches();
+  }
+
+  private static boolean isAlreadyExistsColumnError(Throwable ex) {
+    Throwable cur = ex;
+    while (cur != null) {
+      if (cur instanceof SQLException sqlEx) {
+        String state = sqlEx.getSQLState();
+        int code = sqlEx.getErrorCode();
+        if ("42S21".equalsIgnoreCase(state) || "42701".equalsIgnoreCase(state)) {
+          return true;
+        }
+        if (code == 42121 || code == 1060 || code == -2123 || code == 2123) {
+          return true;
+        }
+      }
+      String msg = cur.getMessage();
+      if (msg != null) {
+        String low = msg.toLowerCase(Locale.ROOT);
+        if (low.contains("duplicate column")
+            || (low.contains("already exists") && (low.contains("column") || msg.contains("列")))
+            || msg.contains("列名已存在")
+            || msg.contains("重复的列名")
+            || msg.contains("已存在同名列")
+            || msg.contains("列已存在")) {
+          return true;
+        }
+      }
+      cur = cur.getCause();
+    }
+    return false;
+  }
+
+  private static boolean isAlreadyExistsObjectError(Throwable ex) {
+    if (isAlreadyExistsColumnError(ex)) {
+      return true;
+    }
+    Throwable cur = ex;
+    while (cur != null) {
+      if (cur instanceof SQLException sqlEx) {
+        String state = sqlEx.getSQLState();
+        int code = sqlEx.getErrorCode();
+        if ("42S01".equalsIgnoreCase(state)
+            || "42P07".equalsIgnoreCase(state)
+            || "42710".equalsIgnoreCase(state)
+            || "X0Y32".equalsIgnoreCase(state)) {
+          return true;
+        }
+        if (code == 42101
+            || code == 42111
+            || code == 90045
+            || code == 1050
+            || code == 1061
+            || code == -2103
+            || code == 2103
+            || code == -2110
+            || code == 2110
+            || code == -2124
+            || code == 2124) {
+          return true;
+        }
+      }
+      String msg = cur.getMessage();
+      if (msg != null) {
+        String low = msg.toLowerCase(Locale.ROOT);
+        if (low.contains("duplicate key name")
+            || (low.contains("already exists")
+                && (low.contains("table")
+                    || low.contains("index")
+                    || low.contains("relation")
+                    || low.contains("constraint")
+                    || low.contains("object")
+                    || msg.contains("表")
+                    || msg.contains("索引")
+                    || msg.contains("对象")))
+            || msg.contains("表已存在")
+            || msg.contains("索引已存在")
+            || msg.contains("对象已存在")) {
+          return true;
+        }
+      }
+      cur = cur.getCause();
+    }
+    return false;
+  }
+
+  private static String sha256Hex(String text) {
+    try {
+      MessageDigest digest = MessageDigest.getInstance("SHA-256");
+      String normalized = text == null ? "" : text.replace("\r\n", "\n");
+      byte[] hash = digest.digest(normalized.getBytes(StandardCharsets.UTF_8));
+      return HexFormat.of().formatHex(hash);
+    } catch (NoSuchAlgorithmException ex) {
+      throw new IllegalStateException("JVM 缺少 SHA-256 摘要算法", ex);
+    }
+  }
+
+  private static String summarizeSql(String stmt) {
+    if (stmt == null) {
+      return "";
+    }
+    String compact = stmt.replaceAll("\\s+", " ").trim();
+    return compact.length() > 120 ? compact.substring(0, 120) + "..." : compact;
+  }
+
+  static List<String> splitStatements(String script) {
+    List<String> statements = new ArrayList<>();
+    if (script == null || script.isBlank()) {
+      return statements;
+    }
+    StringBuilder current = new StringBuilder();
+    boolean inSingleQuote = false;
+    int len = script.length();
+    for (int i = 0; i < len; i++) {
+      char ch = script.charAt(i);
+      if (!inSingleQuote && ch == '-' && i + 1 < len && script.charAt(i + 1) == '-') {
+        while (i < len && script.charAt(i) != '\n') {
+          i++;
+        }
+        continue;
+      }
+      if (ch == '\'') {
+        current.append(ch);
+        if (inSingleQuote && i + 1 < len && script.charAt(i + 1) == '\'') {
+          current.append(script.charAt(++i));
+        } else {
+          inSingleQuote = !inSingleQuote;
+        }
+        continue;
+      }
+      if (!inSingleQuote && ch == ';') {
+        String stmt = current.toString().trim();
+        if (!stmt.isEmpty()) {
+          statements.add(stmt);
+        }
+        current.setLength(0);
+        continue;
+      }
+      current.append(ch);
+    }
+    String tail = current.toString().trim();
+    if (!tail.isEmpty()) {
+      statements.add(tail);
+    }
+    return statements;
+  }
+}
+`
 }
 
 func javaStringLiteral(s string) string {

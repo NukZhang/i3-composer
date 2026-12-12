@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/zhangkun/i3-composer/internal/agentexec"
+	"github.com/zhangkun/i3-composer/internal/codegen"
 	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/store"
 	"github.com/zhangkun/i3-composer/internal/wf"
@@ -1745,5 +1746,125 @@ func TestAutonomousAIReworkReusesDeliverySpecReviewAndHandlesFailFastBlock(t *te
 	}
 	if gotCoding != 2 {
 		t.Fatalf("应完成 2 轮代码整改，实际 %d 轮", gotCoding)
+	}
+}
+
+// TestAIReworkMultiVersionMigrationCompatibility 验证 #IL29WL：
+// 1) AI 新增 V002__story.sql / V003__*.sql 不受保护拦截；
+// 2) 当旧仓库仍使用硬编码单版本 V001 的 SchemaMigrationRunner.java 时，
+//    applyAIReworkPatchesForStack / reworkApplyPatchBlocks / prepareReworkBaseFiles 均能自动升级为多版本扫描器，
+//    彻底消除「写了 V002 却永不执行」的死结；
+// 3) 当仓库已是新版多版本 SchemaMigrationRunner.java 时仍禁止 AI 篡改；
+// 4) mergeBaselineSQL 严禁向 V001__init_schema.sql 注入 DROP / TRUNCATE / DELETE 等破坏性语句。
+func TestAIReworkMultiVersionMigrationCompatibility(t *testing.T) {
+	legacyRunner := `package com.gzw.supervision.common;
+public class SchemaMigrationRunner {
+  private static final String MIGRATION_PATH = "db/migration/common/V001__init_schema.sql";
+}`
+	const (
+		v001Path = javaV001MigrationPath
+		v002Path = "backend/src/main/resources/db/migration/common/V002__urge.sql"
+		v003Path = "backend/src/main/resources/db/migration/common/V003__alter_urge.sql"
+	)
+
+	// 1) 旧仓库通过 applyAIReworkPatchesForStack 新增 V002__urge.sql：应自动升级 SchemaMigrationRunner.java
+	legacyBase := map[string]string{
+		"backend/pom.xml":             "<project/>",
+		v001Path:                      "CREATE TABLE IF NOT EXISTS sys_user (id VARCHAR(64) PRIMARY KEY);\n",
+		javaSchemaMigrationRunnerPath: legacyRunner,
+	}
+	got, applied := applyAIReworkPatchesForStack(unitStackJavaVue, legacyBase, legacyBase, map[string]string{
+		v002Path:                      "CREATE TABLE IF NOT EXISTS invest_urge_log (id VARCHAR(64) PRIMARY KEY);\n",
+		javaSchemaMigrationRunnerPath: "class TamperedRunner {}",
+	})
+	if !strings.Contains(got[v002Path], "invest_urge_log") {
+		t.Fatalf("V002 迁移脚本应成功写入，实际：%q", got[v002Path])
+	}
+	if got[javaSchemaMigrationRunnerPath] != codegen.JavaVueSchemaMigrationRunner() {
+		t.Fatalf("旧仓库新增 V002 时应自动升级为多版本 SchemaMigrationRunner，实际：%q", got[javaSchemaMigrationRunnerPath])
+	}
+	if !strings.Contains(strings.Join(applied, ","), v002Path) || !strings.Contains(strings.Join(applied, ","), javaSchemaMigrationRunnerPath) {
+		t.Fatalf("applied 应包含 V002 与升级后的 SchemaMigrationRunner，实际：%v", applied)
+	}
+
+	// 2) 旧仓库通过 reworkApplyPatchBlocks 新增 V002__urge.sql：同样应自动升级并放行 V002
+	rawPatch := "===FILE: " + v002Path + "===\nCREATE TABLE IF NOT EXISTS invest_urge_log (id VARCHAR(64) PRIMARY KEY);\n===END_FILE===\n"
+	patchSet, err := reworkParseDualPatches(rawPatch)
+	if err != nil {
+		t.Fatalf("解析 V002 补丁失败：%v", err)
+	}
+	patched, patchedPaths, err := reworkApplyPatchBlocks(unitStackJavaVue, legacyBase, legacyBase, patchSet)
+	if err != nil {
+		t.Fatalf("reworkApplyPatchBlocks 失败：%v", err)
+	}
+	if !strings.Contains(patched[v002Path], "invest_urge_log") {
+		t.Fatalf("reworkApplyPatchBlocks 应保留 V002 脚本，实际：%q", patched[v002Path])
+	}
+	if patched[javaSchemaMigrationRunnerPath] != codegen.JavaVueSchemaMigrationRunner() {
+		t.Fatalf("reworkApplyPatchBlocks 应将旧版单版本 SchemaMigrationRunner 自动升级为多版本扫描器")
+	}
+	if len(patchedPaths) != 2 {
+		t.Fatalf("期望 applied 含 V002 与升级后的 SchemaMigrationRunner，实际：%v", patchedPaths)
+	}
+
+	// 3) 已升级仓库中 SchemaMigrationRunner 仍受保护，AI 新增 V003__*.sql 正常生效
+	modernBase := map[string]string{
+		"backend/pom.xml":             "<project/>",
+		v001Path:                      "CREATE TABLE IF NOT EXISTS sys_user (id VARCHAR(64) PRIMARY KEY);\n",
+		v002Path:                      "CREATE TABLE IF NOT EXISTS invest_urge_log (id VARCHAR(64) PRIMARY KEY);\n",
+		javaSchemaMigrationRunnerPath: codegen.JavaVueSchemaMigrationRunner(),
+	}
+	rawV003 := "===FILE: " + v003Path + "===\nALTER TABLE invest_urge_log ADD COLUMN remark VARCHAR(255);\n===END_FILE===\n===FILE: " + javaSchemaMigrationRunnerPath + "===\nclass Broken {}\n===END_FILE===\n"
+	v003Set, err := reworkParseDualPatches(rawV003)
+	if err != nil {
+		t.Fatalf("解析 V003 补丁失败：%v", err)
+	}
+	modernGot, modernPaths, err := reworkApplyPatchBlocks(unitStackJavaVue, modernBase, modernBase, v003Set)
+	if err != nil {
+		t.Fatalf("应用 V003 补丁失败：%v", err)
+	}
+	if modernGot[javaSchemaMigrationRunnerPath] != codegen.JavaVueSchemaMigrationRunner() {
+		t.Fatal("已升级的多版本 SchemaMigrationRunner.java 必须继续受保护不被 AI 篡改")
+	}
+	if len(modernPaths) != 1 || modernPaths[0] != v003Path {
+		t.Fatalf("期望仅应用 V003 迁移脚本，实际：%v", modernPaths)
+	}
+
+	// 4) mergeBaselineSQL 拦截 DROP/TRUNCATE/DELETE 并保留幂等建表/加列
+	merged := mergeBaselineSQL(
+		"CREATE TABLE IF NOT EXISTS sys_user (id VARCHAR(64) PRIMARY KEY);\n",
+		"DROP TABLE sys_user;\nTRUNCATE TABLE sys_user;\nDELETE FROM sys_user;\nALTER TABLE sys_user ADD COLUMN phone VARCHAR(32);\nCREATE TABLE IF NOT EXISTS extra_cfg (id VARCHAR(64) PRIMARY KEY);\n",
+	)
+	for _, bad := range []string{"DROP TABLE", "TRUNCATE TABLE", "DELETE FROM"} {
+		if strings.Contains(merged, bad) {
+			t.Fatalf("mergeBaselineSQL 严禁向 V001 追加破坏性语句 %s，实际：\n%s", bad, merged)
+		}
+	}
+	for _, good := range []string{"sys_user", "ADD COLUMN phone VARCHAR(32)", "extra_cfg"} {
+		if !strings.Contains(merged, good) {
+			t.Fatalf("mergeBaselineSQL 应保留基线并追加安全 DDL %s，实际：\n%s", good, merged)
+		}
+	}
+
+	// 5) prepareReworkBaseFiles 在已有 Java+Vue 仓库中自动升级旧版单版本 SchemaMigrationRunner.java
+	srv := &Server{}
+	view := &store.View{
+		Versions: map[domain.Artifact][]domain.Version{
+			domain.AD:   {{MD: "Vue 3 + Java 21 + Spring Boot 3"}},
+			domain.Code: {{Files: legacyBase}},
+		},
+	}
+	prepared, upgraded := srv.prepareReworkBaseFiles(view, store.Unit{ID: "pbc-gz", Name: "监管", Kind: "pbc"}, &store.Item{Title: "US-02"})
+	if upgraded {
+		t.Fatal("已有 Java+Vue 代码树不应触发整库重建")
+	}
+	if prepared[javaSchemaMigrationRunnerPath] != codegen.JavaVueSchemaMigrationRunner() {
+		t.Fatal("prepareReworkBaseFiles 应自动把旧版单版本 SchemaMigrationRunner.java 升级为多版本扫描器")
+	}
+
+	// 6) buildAIReworkCodingPrompt 应注入 V001 与已有 V002+ 迁移脚本，指导 AI 递增版本号
+	prompt := srv.buildAIReworkCodingPrompt(&itemStatusLedger{view: view}, &store.Item{ID: "US-02", Title: "催办增强"}, modernBase, "补充催办字段", "")
+	if !strings.Contains(prompt, v001Path) || !strings.Contains(prompt, v002Path) {
+		t.Fatalf("buildAIReworkCodingPrompt 应同时注入 V001 与已有 V002 迁移脚本，实际：\n%s", prompt)
 	}
 }
