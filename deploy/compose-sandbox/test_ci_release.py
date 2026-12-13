@@ -124,6 +124,12 @@ def daemon_remove_ref(daemon: dict, ref: str, state: dict, engine_name: str) -> 
 def handle_daemon_docker(engine_name: str, daemon: dict, args: list[str], state: dict) -> int:
     state["commands"].append({"engine": engine_name, "args": args})
 
+    # 当启用 stdin 隔离探测时，非 image load 子命令主动试读 fd 0，验证 preflight/cleanup 已重定向 </dev/null 不吞噬 tar 流。
+    if state.get("probe_stdin") and engine_name == "host" and args[:2] != ["image", "load"] and args[:1] != ["compose"]:
+        leaked = sys.stdin.buffer.read(16)
+        if leaked:
+            state.setdefault("stdin_leaks", []).append({"cmd": "docker", "args": args, "bytes": len(leaked)})
+
     if not args:
         return 1
 
@@ -440,6 +446,10 @@ def handle_daemon_docker(engine_name: str, daemon: dict, args: list[str], state:
 
 
 def mock_df(args: list[str], state: dict) -> int:
+    if state.get("probe_stdin"):
+        leaked = sys.stdin.buffer.read(16)
+        if leaked:
+            state.setdefault("stdin_leaks", []).append({"cmd": "df", "args": args, "bytes": len(leaked)})
     avail_kb = int(state["disk_avail_kb"])
     total_kb = 100 * 1024 * 1024
     used_kb = max(0, total_kb - avail_kb)
@@ -1021,6 +1031,54 @@ class CiReleaseDiskPruneTest(unittest.TestCase):
         stdout = proc.stdout.decode("utf-8", errors="replace")
         self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", errors="replace"))
         self.assertIn("preflight-before target=/ avail=25.00GiB", stdout)
+
+    def test_13_preflight_and_cleanup_isolate_stdin_tar_stream(self) -> None:
+        """复审加固 1：preflight_disk_check 与 EXIT cleanup 均隔离 </dev/null，子命令试读 stdin 绝不吞噬 git archive 二进制 tar 流。"""
+        # 1) 低磁盘触发预清理后恢复并正常解包构建发布
+        state = self._base_state(disk_avail_gb=4, buildkit_cache_gb=5)
+        state["probe_stdin"] = True
+        proc, after = self._run_release(SHA_NEW, state, extra_env={"I3_CI_MIN_FREE_GB": "10"})
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", errors="replace"))
+        self.assertEqual(after.get("stdin_leaks", []), [], f"preflight/cleanup 期间存在 stdin 泄漏: {after.get('stdin_leaks')}")
+        self.assertIn(f"Release {SHA_NEW} deployed and healthy", proc.stdout.decode("utf-8", errors="replace"))
+
+        # 2) Fail-Fast 场景：在 cat > archive 尚未消费 fd 0 时即触发 EXIT cleanup，同样不能读取 tar 流
+        state_ff = self._base_state(disk_avail_gb=1, buildkit_cache_gb=0)
+        state_ff["probe_stdin"] = True
+        state_ff["host"]["tags"] = [t for t in state_ff["host"]["tags"] if SHA_STALE_1[:12] not in t["ref"] and SHA_STALE_2[:12] not in t["ref"]]
+        for stale in (sha256_id("app:stale-1"), sha256_id("app:stale-2"), sha256_id("go-test:stale"), sha256_id("host-dangling-unprotected")):
+            state_ff["host"]["images"].pop(stale, None)
+        state_ff["dinds"]["prod_dind"]["tags"] = [t for t in state_ff["dinds"]["prod_dind"]["tags"] if SHA_STALE_1 not in t["ref"] and SHA_STALE_2 not in t["ref"]]
+        for stale in (sha256_id("dind:stale-1"), sha256_id("dind:stale-2")):
+            state_ff["dinds"]["prod_dind"]["images"].pop(stale, None)
+        proc_ff, after_ff = self._run_release(SHA_NEW, state_ff, extra_env={"I3_CI_MIN_FREE_GB": "10"})
+        self.assertNotEqual(proc_ff.returncode, 0)
+        self.assertEqual(after_ff.get("stdin_leaks", []), [], f"Fail-Fast 退出清理期间存在 stdin 泄漏: {after_ff.get('stdin_leaks')}")
+
+    def test_14_rollback_dind_cleanup_protects_pointer_sha_without_sandbox_env(self) -> None:
+        """复审加固 2：指针目录缺少 sandbox.env 时，cleanup_unpromoted_dind_candidate 仍按 SHA/REF 保护 DinD 内当前/上一版镜像 ID。"""
+        # 删除上一版发布目录中的 sandbox.env，模拟旧目录尚无 sandbox.env 的场景
+        (self.prev_dir / "sandbox.env").unlink()
+        state = self._base_state(disk_avail_gb=25, buildkit_cache_gb=2)
+        # 构造宿主机 previous_image 与 DinD 内 i3-composer:ci-<SHA_PREV> 具有不同 ID，且本次候选镜像恰好命中 DinD 内上一版 ID
+        dind_only_prev_id = sha256_id("dind-only-prev-id-without-sandbox-env")
+        state["dinds"]["prod_dind"]["images"][dind_only_prev_id] = {"layers": [f"layer-{dind_only_prev_id[:16]}"], "size_kb": 2 * 1024 * 1024}
+        state["dinds"]["prod_dind"]["tags"] = [
+            {"ref": f"i3-composer:ci-{SHA_PREV}", "id": dind_only_prev_id}
+            if t["ref"] == f"i3-composer:ci-{SHA_PREV}"
+            else t
+            for t in state["dinds"]["prod_dind"]["tags"]
+        ]
+        state["forced_build_app_id"] = dind_only_prev_id
+        state["fail_health_for_ref"] = f"i3-composer:{SHA_NEW[:12]}"
+
+        proc, after = self._run_release(SHA_NEW, state)
+        self.assertNotEqual(proc.returncode, 0)
+        dind_ids = set(after["dinds"]["prod_dind"]["images"].keys())
+        dind_refs = {t["ref"] for t in after["dinds"]["prod_dind"]["tags"]}
+        self.assertIn(dind_only_prev_id, dind_ids, "缺少 sandbox.env 时必须按 SHA/REF 保护 DinD 内上一版镜像 ID")
+        self.assertIn(f"i3-composer:ci-{SHA_PREV}", dind_refs)
+        self.assertIn(f"i3-composer:ci-{SHA_NEW}", dind_refs, "当候选镜像 ID 与受保护 SHA 镜像 ID 相同时不应误删")
 
 
 if __name__ == "__main__":

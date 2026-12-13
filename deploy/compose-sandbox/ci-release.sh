@@ -139,7 +139,7 @@ log_disk_snapshot() {
 resolve_host_image_id() {
     local ref=$1 resolved=""
     [[ -n $ref ]] || return 0
-    resolved=$(docker image inspect --format '{{.Id}}' "$ref" 2>/dev/null | head -n 1 || true)
+    resolved=$(docker image inspect --format '{{.Id}}' "$ref" </dev/null 2>/dev/null | head -n 1 || true)
     resolved=${resolved//$'\r'/}
     printf '%s' "$resolved"
 }
@@ -498,7 +498,7 @@ prune_host_images() {
                 if id_in_set "$resolved_id" "$protected_ids" || id_in_set "$ref" "$protected_refs"; then
                     continue
                 fi
-                if docker image rm "$ref" >/dev/null 2>&1; then
+                if docker image rm "$ref" </dev/null >/dev/null 2>&1; then
                     removed_count=$((removed_count + 1))
                     removed_tags="${removed_tags:+$removed_tags,}$ref"
                 else
@@ -508,7 +508,7 @@ prune_host_images() {
             done <<< "$images_raw"
 
             # 逐个核对悬空无标签镜像：仅删除完整 Image ID 不在受保护集合中的悬空镜像，防止误删无 tag 工具链 ID。
-            if dangling_raw=$(docker images --no-trunc --filter dangling=true --format '{{.ID}}' 2>/dev/null); then
+            if dangling_raw=$(docker images --no-trunc --filter dangling=true --format '{{.ID}}' </dev/null 2>/dev/null); then
                 local seen_dangling="" d_id=""
                 while IFS= read -r d_id; do
                     d_id=${d_id//$'\r'/}
@@ -517,7 +517,7 @@ prune_host_images() {
                         continue
                     fi
                     seen_dangling=$(append_unique_line "$seen_dangling" "$d_id")
-                    if docker image rm "$d_id" >/dev/null 2>&1; then
+                    if docker image rm "$d_id" </dev/null >/dev/null 2>&1; then
                         dangling_removed=$((dangling_removed + 1))
                     else
                         printf '[disk] WARNING: %s-host failed to remove dangling image %s\n' "$phase" "$d_id" >&2
@@ -804,7 +804,7 @@ cleanup_unpromoted_dind_candidate() {
     local cand_ref=${1:-} cand_proj=${2:-}
     [[ -n $cand_ref ]] || return 0
     local project="" dind_c_ids="" dind_prot="" cand_id="" line="" kind="" val="" ptr=""
-    local dind_images_raw="" repo="" tag="" resolved_id=""
+    local sha_ref="" dind_ref="" dind_images_raw="" repo="" tag="" resolved_id=""
     project=$(resolve_dind_project \
         "$cand_proj" \
         "$root/current/sandbox.env" \
@@ -842,6 +842,21 @@ cleanup_unpromoted_dind_candidate() {
                         fi
                     done < <(read_all_sandbox_images_from_dir "$val")
                     ;;
+                SHA)
+                    sha_ref=$val
+                    for dind_ref in "i3-composer:ci-$sha_ref" "i3-composer:${sha_ref:0:12}"; do
+                        resolved_id=$(run_dind_docker "$dind_engine_mode" "$dind_engine_target" \
+                            image inspect --format '{{.Id}}' "$dind_ref" 2>/dev/null | head -n 1 || true)
+                        resolved_id=${resolved_id//$'\r'/}
+                        [[ -n $resolved_id ]] && dind_prot=$(append_unique_line "$dind_prot" "$resolved_id")
+                    done
+                    ;;
+                REF)
+                    resolved_id=$(run_dind_docker "$dind_engine_mode" "$dind_engine_target" \
+                        image inspect --format '{{.Id}}' "$val" 2>/dev/null | head -n 1 || true)
+                    resolved_id=${resolved_id//$'\r'/}
+                    [[ -n $resolved_id ]] && dind_prot=$(append_unique_line "$dind_prot" "$resolved_id")
+                    ;;
             esac
         done < <(read_pointer_refs_and_dirs "$ptr")
     done
@@ -857,6 +872,15 @@ cleanup_unpromoted_dind_candidate() {
                 [[ -n $resolved_id ]] && dind_prot=$(append_unique_line "$dind_prot" "$resolved_id")
             fi
         done < <(read_all_sandbox_images_from_dir "$previous")
+        sha_ref=$(basename -- "$previous")
+        if [[ $sha_ref =~ ^[0-9a-f]{40}$ ]]; then
+            for dind_ref in "i3-composer:ci-$sha_ref" "i3-composer:${sha_ref:0:12}"; do
+                resolved_id=$(run_dind_docker "$dind_engine_mode" "$dind_engine_target" \
+                    image inspect --format '{{.Id}}' "$dind_ref" 2>/dev/null | head -n 1 || true)
+                resolved_id=${resolved_id//$'\r'/}
+                [[ -n $resolved_id ]] && dind_prot=$(append_unique_line "$dind_prot" "$resolved_id")
+            done
+        fi
     fi
     while IFS= read -r val; do
         [[ -n $val ]] || continue
@@ -957,7 +981,7 @@ cleanup() {
     [[ -n $stage ]] && rm -rf -- "$stage" || true
     rm -f -- "$link" || true
 }
-trap cleanup EXIT
+trap 'cleanup </dev/null' EXIT
 
 post_release_prune() {
     local cur_dir=$1 cur_ref=$2 cur_id=$3 prev_dir=$4 prev_ref=$5 prev_id=$6 cur_test_img=$7
@@ -991,8 +1015,8 @@ post_release_prune() {
     return 0
 }
 
-# 构建前磁盘水位预检：空间不足时先尝试安全预清理，仍不足则 Fail-Fast 避免满盘挂死。
-preflight_disk_check
+# 构建前磁盘水位预检：隔离 stdin 避免子命令吞噬后续 git archive 二进制 tar 流；空间不足时先安全预清理，仍不足则 Fail-Fast。
+preflight_disk_check </dev/null
 
 stage=$(mktemp -d "$root/releases/.ci.XXXXXXXX")
 archive="$stage/source.tar"
