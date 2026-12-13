@@ -10,7 +10,24 @@ GitLab 项目使用外置配置 `.gitlab-ci.yml@i3-group/i3-composer:gitlab-depl
 
 目标机使用 Docker Compose v5.8.0 和 BuildKit。固定入口默认把 `alpine:3.22` 和带原摘要的 `node:24.22.3-alpine` 解析到 `mirror.ccs.tencentyun.com/library/`，并沿用 Dockerfile 的 APK、Go 下载源。镜像前缀直接传给构建，现有 Docker daemon 和 `runtime.env` 无需改动。管理员从可直接访问 Docker Hub 的机器复核时可显式传入空的 `I3_COMPOSER_BASE_PREFIX`。工作区的普通 Compose 构建默认继续使用 Docker Hub。构建阶段还需访问项目的 Go、npm 和 Maven 依赖源。应用构建读取 `runtime.env` 中已有的公开 `VITE_DOCMOST_URL`。
 
-`--verify` 使用带 `-verify` 的独立 Compose 项目与镜像标签，只构建镜像、运行 Go 检查并清理临时目录和标签。正式发布使用现有 `i3-composer` 项目，加载宿主机的 `compose.yml`、`provision.yml` 和 `app-channel.conf`。保留 `i3-composer_redis-data`、`i3-composer_artifacts` 和服务端口 8080。
+`--verify` 使用带 `-verify` 的独立 Compose 项目与镜像标签，只构建镜像、运行 Go 检查并清理本次创建的临时目录和标签，不会清理生产历史镜像。正式发布使用现有 `i3-composer` 项目，加载宿主机的 `compose.yml`、`provision.yml` 和 `app-channel.conf`。保留 `i3-composer_redis-data`、`i3-composer_artifacts` 和服务端口 8080。
+
+## 磁盘水位预检与自动滚动回收
+
+`ci-release.sh` 在构建前与正式发布成功后自动执行磁盘治理，避免连续构建写满宿主机磁盘：
+
+| 环境变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `I3_CI_MIN_FREE_GB` | `10` | 构建前检查 Docker `DockerRootDir`（失败回退 `/`）可用空间下限（GiB，采用 POSIX `df -Pk` 计算）。低于阈值时先执行安全预清理，仍不足则打印 `df -h` 与 `docker system df` 并 Fail-Fast 退出；设为 `0` 时跳过阈值拦截但仍输出空间快照。 |
+| `I3_CI_AUTO_PRUNE` | `1` | 正式发布健康门禁全部通过且 `current` 指针更新后，自动执行宿主机 + 生产 DinD 沙箱双端安全滚动回收；设为 `0` 可显式关闭发布后滚动清理。 |
+| `I3_CI_KEEP_RELEASES` | `2` | 至少保留的近期 `i3-composer:*` 正式发行版本数（代码强制下限不少于 `2`，确保 `current` 与切换前上一版回滚镜像始终保留）。 |
+| `I3_CI_BUILDKIT_KEEP_STORAGE` | `4GB` | `docker builder prune -f --keep-storage` 的 BuildKit 缓存保留上限；旧版 Docker 不支持 `--keep-storage` 时自动降级为 `--filter until=24h`（再降级为 `docker builder prune -f`）。 |
+
+安全保护红线：
+- **不依赖 `previous` 软链**：宿主机线上仅维护 `current` 软链时，入口在 `.ci-deploy.lock` 锁内、切换 `current` 之前记录上一版发布目录、标签与完整 Image ID 并纳入保护集。
+- **临时与失败镜像自动回收**：单测结束后立即回收本次 `i3-composer-go-test:ci-*`（未被容器引用时）；单测失败、健康门禁失败回滚或 `--verify` 模式退出时自动回收本次未晋升的候选镜像（含已导入生产 DinD 的临时标签），且逐一核对 Image ID 不在受保护集合内。
+- **宿主机与 DinD 双端保护**：保护宿主机全部容器（含运行中与已停止的 `8080` 生产、`18089`/`18090` 隔离演示、Redis、Dapr、沙箱引擎）引用的完整 `.Image` ID、`current` 与切换前上一版镜像、最近 `I3_CI_KEEP_RELEASES` 版、所有第三方/基础镜像以及 `sandbox.env` 中全部 `*_IMAGE`（含无 tag 的工具链 `sha256:...` ID）。DinD 清理仅精准连接当前生产 Compose 项目的沙箱引擎（绝不触碰 `18089` 等独立演示 DinD），且绝不在 DinD 内执行全局 `docker image prune -f`。
+- **严禁触碰数据卷与非致命隔离**：全程禁止任何 `docker volume prune` 或删除数据卷操作；正式发布健康通过后的回收步骤若出现非预期报错，仅打印告警日志，绝不导致发布失败或触发误回滚。
 
 ## 安装已审核的固定入口
 
