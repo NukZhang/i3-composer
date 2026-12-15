@@ -70,9 +70,21 @@ func (s *Server) prepareBacklogRun(w http.ResponseWriter, r *http.Request, selec
 	if selection.Environment != "dev" && selection.Environment != "test" {
 		return backlogScope{}, nil, nil, fmt.Errorf("%w：目标环境只能选择开发或测试，本流程不支持部署到生产环境", errBadRequest)
 	}
-	scope, job, err := s.loadEditableBacklog(r, w)
+	scope, job, err := s.loadRunnableBacklog(r, w)
 	if err != nil || job == nil {
 		return scope, nil, nil, err
+	}
+	// 只有当前版本能作为执行依据（Gitee #IL2RJ9）：页面在非当前版本上禁用执行按钮并写明原因，
+	// 接口这边用同一句话拒绝——两处口径都取自 store.CurrentBacklogGeneration，
+	// 不按「最新」再判一次。
+	//
+	// 这一步在「已确认」之前：先把「你看的不是当前版本」说清楚，再谈确认，
+	// 否则人会在旧版本上反复点击确认，却始终发不起执行。
+	if jobs, err := scope.generations(); err == nil {
+		if current := store.BacklogCurrentViewOf(jobs, store.ProjectBacklogCurrent(scope.unitFacts)); current != nil && current.GenerationID != job.ID {
+			return scope, nil, nil, backlogRunConflict(w,
+				"这一版不是当前版本；执行按当前版本校验，先「设为当前版本」再发起")
+		}
 	}
 	if !domain.ConfirmedEdition(job.Revision, job.Confirmed) || job.ConfirmedDraft == nil {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "这一版 Backlog 还没有确认"})

@@ -1,0 +1,21 @@
+{
+  "project": "pe09c",
+  "unit": "list-list2",
+  "single": "single-list2",
+  "v1": "backlog_list_list2_6_a7fd5966b7d8673876f2493c",
+  "v2": "backlog_list_list2_15_595eae49e7752750106d9ee7",
+  "singleGeneration": "backlog_single_list2_6_784d72ba6306b73dffd5f623",
+  "currentSelection": {
+    "actor": "PA",
+    "at": "2026-12-15T14:28:55Z",
+    "payload": {
+      "at": "12-15 14:28",
+      "by": "PA",
+      "edition": 1,
+      "generationId": "backlog_list_list2_6_a7fd5966b7d8673876f2493c",
+      "previous": "backlog_list_list2_15_595eae49e7752750106d9ee7"
+    },
+    "seq": 22,
+    "type": "backlog.current.selected"
+  }
+}

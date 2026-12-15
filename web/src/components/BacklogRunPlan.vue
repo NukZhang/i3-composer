@@ -12,6 +12,9 @@ const props = defineProps({
   draft: { type: Object, default: null },
   inputFreshness: { type: String, default: 'current' },
   canBuild: { type: Boolean, default: true },
+  // 非当前版本（Gitee #IL2RJ9）：明细页把服务端给的「为什么不能执行」原样传进来，
+  // 预览与启动按钮一并禁用；接口侧用同一句话拒绝，页面说的和接口拦的对得上。
+  disabledReason: { type: String, default: '' },
 });
 
 const environments = { dev: '开发', test: '测试' };
@@ -115,7 +118,7 @@ watch([selection, () => props.draft?.confirmationSeq], () => {
 watch(canPlan, clearPlan, { flush: 'sync' });
 
 async function preview() {
-  if (!canPlan.value || reading.value || starting.value) return;
+  if (!canPlan.value || reading.value || starting.value || props.disabledReason) return;
   planRead = new AbortController();
   const { signal } = planRead;
   reading.value = true;
@@ -148,7 +151,7 @@ function newRequestId() {
 }
 
 async function start() {
-  if (!canStart.value || !canPlan.value || !plan.value || starting.value || startBlocked.value || S.degraded) return;
+  if (!canStart.value || !canPlan.value || !plan.value || starting.value || startBlocked.value || S.degraded || props.disabledReason) return;
   const target = scope.value;
   const selectedAtStart = choiceRevision;
   const payload = { ...selection.value, confirmationSeq: plan.value.confirmationSeq };
@@ -266,21 +269,24 @@ onUnmounted(() => {
   <div class="backlog-run">
     <details v-if="canPlan" class="run-plan">
       <summary>自动跑通执行范围</summary>
+      <p v-if="disabledReason" class="small t-warn" role="status" data-testid="backlog-run-disabled">
+        不能发起执行：{{ disabledReason }}
+      </p>
       <form @submit.prevent="preview">
-        <fieldset :disabled="reading || starting">
+        <fieldset :disabled="reading || starting || !!disabledReason">
           <label for="backlog-run-environment">目标环境</label>
           <select id="backlog-run-environment" v-model="environment">
             <option v-for="(label, value) in environments" :key="value" :value="value">{{ label }}</option>
           </select>
         </fieldset>
-        <fieldset :disabled="reading || starting">
+        <fieldset :disabled="reading || starting || !!disabledReason">
           <legend>本轮排除的 Story</legend>
           <label v-for="story in stories" :key="story.id" class="story-option">
             <input v-model="excluded" type="checkbox" :value="story.id">
             <span><code>{{ story.id }}</code> {{ story.title }}</span>
           </label>
         </fieldset>
-        <button class="btn small" type="submit" :disabled="reading || starting">
+        <button class="btn small" type="submit" :disabled="reading || starting || !!disabledReason">
           {{ reading ? '正在核对…' : '核对执行范围' }}
         </button>
       </form>
@@ -313,7 +319,7 @@ onUnmounted(() => {
         <dt>执行边界</dt><dd>{{ plan.boundary }}</dd>
       </dl>
       <button v-if="plan && canStart" class="btn small primary" type="button"
-        :disabled="starting || startBlocked || !!S.degraded" @click="start">
+        :disabled="starting || startBlocked || !!S.degraded || !!disabledReason" @click="start">
         {{ starting ? '正在启动…' : '启动自动跑通' }}
       </button>
       <p v-if="plan && canStart && startBlocked" class="small muted">
@@ -321,6 +327,9 @@ onUnmounted(() => {
       </p>
       <p v-if="startError" class="small t-err" role="alert">{{ startError }}</p>
     </details>
+    <p v-else-if="disabledReason" class="small t-warn" role="status" data-testid="backlog-run-disabled">
+      不能发起执行：{{ disabledReason }}
+    </p>
     <p v-else-if="inputFreshness !== 'current'" class="small muted">
       请使用最新输入锁定快照并确认 Backlog 后发起新执行。
     </p>

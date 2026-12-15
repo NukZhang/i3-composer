@@ -9,6 +9,9 @@ import EnvDataBoundaryNotice from '../components/EnvDataBoundaryNotice.vue';
 import BacklogImportModal from '../components/BacklogImportModal.vue';
 import BacklogItemEditModal from '../components/BacklogItemEditModal.vue';
 import BacklogItemDeleteModal from '../components/BacklogItemDeleteModal.vue';
+import BacklogStories from '../components/BacklogStories.vue';
+import BacklogTests from '../components/BacklogTests.vue';
+import BacklogRunPlan from '../components/BacklogRunPlan.vue';
 import StoryDagModal from '../components/StoryDagModal.vue';
 import CodeRepoBrowser from '../components/CodeRepoBrowser.vue';
 import { S, unitKind, currentAgent, currentUnit, toast, refresh, pushRuntime } from '../store.js';
@@ -31,6 +34,15 @@ import {
 import { md2html } from '../md.js';
 import { MAX_SOURCE_DRAFT_BYTES, readSourceFolder, validSourcePath } from '../sourceFiles.js';
 import { MAX_BACKLOG_IMPORT_BYTES, downloadBacklogTemplate } from '../backlog-md.js';
+import {
+  autoOpenDetailId,
+  backlogCurrentLabel,
+  backlogDetailNotice,
+  backlogExecutionGate,
+  backlogRowCounts,
+  backlogStatusMeta,
+  filterBacklogRows,
+} from '../backlogList.js';
 
 const versions = computed(() => (S.state && S.state.versions) || {});
 const kind = computed(() => unitKind());
@@ -427,24 +439,152 @@ function openDocTarget(doc) {
   }
 }
 
-// v3.2：Backlog 页的顺序是「工作项 → 文档」。
-// 打开 Backlog 的人想看的是「这版要干哪些活」，不是先读一遍需求文档；
-// 文档是给它做注脚的，默认收起，点开才渲染。
-const bkVers = computed(() => (versions.value && versions.value.backlog) || []);
-const bkV = ref('');
+// 清单 → 明细两级与显式「设为当前版本」（Gitee #IL2RJ9）。
+//
+// 构建页 Backlog 默认落在清单：一次生成一行（版本、时间、提交人、Story/Task/用例计数、
+// 状态、是否已确认、是否当前）；点一行进入那一版的明细。当前版本只从服务端投影取，
+// 页面不按「最新」自己猜——多版本场景下最新一版可能还没生成完，也不一定是人要交付的
+// 那一版（判据唯一来源：后端 store.CurrentBacklogGeneration）。
+const bkList = ref(null);          // { seq, current, generations }
+const bkListError = ref('');
+const bkSelected = ref('');        // '' = 清单，否则是选中的生成记录 ID
+const bkDetail = ref(null);
+const bkDetailError = ref('');
+const bkOnlyCurrent = ref(false);  // 「只看当前」
+const bkSetBusy = ref(false);
+const bkSetError = ref('');
 const showDoc = ref(false);
+// 单版本直接进明细只做一次：人点「返回清单」之后不能再被自动拉回明细。
+const bkLeftList = ref(false);
+let bkListRead;
+let bkDetailRead;
+
+const bkRows = computed(() => bkList.value?.generations || []);
+const bkCurrent = computed(() => bkList.value?.current || null);
+// 「只看当前」走纯函数：没有当前版本时不隐藏任何行（藏掉全部会让人以为没有版本）。
+const bkVisibleRows = computed(() => filterBacklogRows(bkRows.value, bkOnlyCurrent.value));
+const canSetBacklogCurrent = computed(() => (S.acts || []).includes('backlog'));
+const bkDetailNotice = computed(() => backlogDetailNotice(bkDetail.value));
+const bkDetailIsCurrent = computed(() => bkDetail.value?.current === true);
+const bkCurrentText = computed(() => backlogCurrentLabel(bkCurrent.value));
+// 「第 N 版」的展示口径与工作项状态一致：最早一版是第 1 版。
+const bkEditionOf = (row) => (row?.edition ? '第 ' + row.edition + ' 版' : '—');
+// 明细里的确认/执行信息取自服务端字段，前端不自己推。
+const bkDraft = computed(() => bkDetail.value?.draft || null);
+const bkExecution = computed(() => backlogExecutionGate(bkDetail.value));
+// 文档卡片按投影里最新一版正文取：它回答「这一版要干什么」，
+// 不随清单选择漂移——翻旧版时不拿旧文档冒充现行口径。
+const bkCur = computed(() => (versions.value && versions.value.backlog ? versions.value.backlog[bkVers.value.length - 1] : null));
+
+async function loadBacklogList() {
+  const project = S.projId;
+  const unit = S.pbcId;
+  if (!project || !unit) {
+    bkList.value = null;
+    return;
+  }
+  bkListRead?.abort();
+  const request = new AbortController();
+  bkListRead = request;
+  const { signal } = request;
+  try {
+    const result = await api.backlogList(project, unit, signal);
+    if (signal.aborted) return;
+    bkList.value = result;
+    bkListError.value = '';
+    // 选中的版本可能已被新的登记筛掉（换单元、重新登记）：回到清单，不留在空明细上。
+    if (bkSelected.value && !result.generations.some((row) => row.id === bkSelected.value)) {
+      bkSelected.value = '';
+      bkDetail.value = null;
+    }
+    // 只有一个版本时直接进明细，少点一次（验收第 4 条）。
+    const auto = autoOpenDetailId(result.generations, bkLeftList.value);
+    if (auto && auto !== bkSelected.value) openBacklogDetail(auto);
+    else if (bkSelected.value) loadBacklogDetail(bkSelected.value);
+  } catch (e) {
+    if (!signal.aborted) bkListError.value = e.message || '暂时无法读取 Backlog 清单';
+  }
+}
+
+async function loadBacklogDetail(id) {
+  const project = S.projId;
+  const unit = S.pbcId;
+  if (!project || !unit || !id) return;
+  bkDetailRead?.abort();
+  const request = new AbortController();
+  bkDetailRead = request;
+  const { signal } = request;
+  if (bkDetail.value?.id !== id) bkDetail.value = null;
+  bkDetailError.value = '';
+  try {
+    const result = await api.backlogGeneration(project, unit, id, signal);
+    if (signal.aborted || bkSelected.value !== id) return;
+    bkDetail.value = result;
+  } catch (e) {
+    if (!signal.aborted && bkSelected.value === id) bkDetailError.value = e.message || '暂时无法读取这一版明细';
+  }
+}
+
+function openBacklogDetail(id) {
+  if (!id) return;
+  bkLeftList.value = false;
+  bkSelected.value = id;
+  return loadBacklogDetail(id);
+}
+
+function backToBacklogList() {
+  bkLeftList.value = true;
+  bkSelected.value = '';
+  bkDetail.value = null;
+  bkDetailError.value = '';
+  bkDetailRead?.abort();
+}
+
+async function setAsCurrentVersion(row) {
+  if (!row || !canSetBacklogCurrent.value || bkSetBusy.value) return;
+  bkSetBusy.value = true;
+  bkSetError.value = '';
+  try {
+    // 带上读到的账本序号：别人在这期间也切换过时，接口拒绝并要求刷新，不覆盖别人的决定。
+    const result = await api.setBacklogCurrent(S.projId, S.pbcId, row.id, bkList.value?.seq || 0);
+    toast('已把第 ' + (result.edition || row.edition) + ' 版设为当前版本，执行按这一版校验', 'ok');
+    await refresh();
+    await loadBacklogList();
+    if (bkSelected.value === row.id) await loadBacklogDetail(row.id);
+  } catch (e) {
+    bkSetError.value = e.message || '切换失败';
+    toast(bkSetError.value, 'err');
+    await loadBacklogList();
+  } finally {
+    bkSetBusy.value = false;
+  }
+}
+
 watch(
-  () => [S.pbcId, bkVers.value.length],
-  () => {
-    const arr = bkVers.value;
-    bkV.value = arr.length ? arr[arr.length - 1].v : '';
-    showDoc.value = false;
+  () => [S.pbcId, S.tick, tab.value],
+  ([unit, , active], previous) => {
+    if (!active) return;
+    if (!previous || previous[0] !== unit) {
+      // 换单元等于换一份清单：选择、只看当前与自动进明细都重新开始。
+      bkSelected.value = '';
+      bkDetail.value = null;
+      bkLeftList.value = false;
+      bkOnlyCurrent.value = false;
+      showDoc.value = false;
+    }
+    loadBacklogList();
   },
   { immediate: true },
 );
+
+onBeforeUnmount(() => {
+  bkListRead?.abort();
+  bkDetailRead?.abort();
+});
+
+// v3.2：Backlog 文档是工作项的注脚，默认收起，点开才渲染。
+const bkVers = computed(() => (versions.value && versions.value.backlog) || []);
 const bkLatest = computed(() => (bkVers.value.length ? bkVers.value[bkVers.value.length - 1].v : ''));
-const bkCur = computed(() => bkVers.value.find((v) => v.v === bkV.value) || bkVers.value[bkVers.value.length - 1] || null);
-const isHist = computed(() => !!bkV.value && bkV.value !== bkLatest.value);
 const bkDoc = computed(() => (bkCur.value && (bkCur.value.md || bkCur.value.note)) || '（Backlog 文档随提交进树）');
 const bkLines = computed(() => (bkCur.value && bkCur.value.md ? String(bkCur.value.md).split('\n').length : 0));
 const bkNextVersion = computed(() => {
@@ -1047,20 +1187,16 @@ const acMap = computed(() => {
     <span class="small muted">{{ hasSvc ? (code.files?.['backend/pom.xml'] ? 'Vue 3 + Java Spring Boot 3 服务' : head?.execution ? 'TypeScript · Node.js 24 LTS 服务' : '通用服务代码使用 Go') : '自动生成 Agent 编排定义' }}</span>
   </div>
 
-  <!-- Backlog（v3.2）：版本下拉 → 工作项 → 文档收在最后 -->
+  <!-- Backlog（Gitee #IL2RJ9）：清单 → 明细两级；当前版本由服务端判定，可显式切换 -->
   <template v-if="tab === 'backlog'">
     <input ref="quickFileInput" type="file" accept=".md,.markdown,text/markdown" hidden @change="onQuickBacklogFile" />
-    <div class="ws" :class="{ clean: !bkCur || bkCur.st !== 'draft' }">
+    <div class="ws" :class="{ clean: !!bkCurrent }">
       <div class="ws-h">
         <span v-html="icon('list')" /> Backlog
-        <select v-model="bkV" class="bug-sev bk-ver-select" style="font-size: 10.5px; margin-left: 7px; min-width: 92px">
-          <option v-if="!bkVers.length" value="">还没有 Backlog 版本</option>
-          <option v-for="v in bkVers" :key="v.v" :value="v.v">{{ v.v }}{{ v.v === bkLatest ? '（当前）' : '' }}{{ v.st === 'draft' ? ' · 草稿' : '' }}</option>
-        </select>
-        <span v-if="isHist" class="tag t-gray" style="font-size: 9px">历史版本</span>
-        <span v-else-if="bkCur && bkCur.st === 'draft'" class="tag t-warn" style="font-size: 9px">草稿 · 随下次交付提交进树</span>
+        <span class="tag" :class="bkCurrent ? 't-ok' : 't-warn'" style="font-size: 9px" data-testid="backlog-current-label">
+          {{ bkCurrentText }}
+        </span>
         <span class="spacer" style="flex: 1" />
-        <span class="small muted">{{ bkCur ? (bkCur.file ? bkCur.file + ' · ' : '') + bkCur.by + ' · ' + bkCur.at : '还没有 Backlog 版本' }}</span>
         <button
           type="button"
           class="btn small bk-merge-mode-btn"
@@ -1123,11 +1259,151 @@ const acMap = computed(() => {
       </div>
     </div>
 
-    <div v-if="isHist" class="card">
-      <div class="empty">历史版本只保文档，不保执行投影——工作项会被后续提交改写。</div>
+    <!-- 清单（Gitee #IL2RJ9）：每次生成一行，点一行进入该版明细 -->
+    <div class="card" data-testid="backlog-list" aria-label="Backlog 清单">
+      <div class="ch">
+        <span v-html="icon('list')" /><h3>Backlog 清单</h3>
+        <span class="spacer" />
+        <span class="small muted">{{ bkRows.length }} 版 · {{ bkCurrentText }}</span>
+        <label class="small row" style="gap: 4px; margin-left: 8px">
+          <input v-model="bkOnlyCurrent" type="checkbox" data-testid="backlog-only-current" />
+          只看当前
+        </label>
+        <button type="button" class="btn small" style="margin-left: 8px" :disabled="!bkSelected" @click="backToBacklogList">
+          返回清单
+        </button>
+        <button type="button" class="btn small" @click="loadBacklogList">刷新</button>
+        <button type="button" class="btn small primary" @click="openBacklogImport()">
+          <span v-html="icon('plus', 11)" /> 导入 backlog.md
+        </button>
+      </div>
+      <p v-if="bkListError" class="small t-err" role="alert">{{ bkListError }}</p>
+      <p v-else-if="!bkList" class="small muted" role="status">正在读取 Backlog 清单…</p>
+      <div v-else-if="!bkRows.length" class="bk-empty-drop"
+        @dragover.prevent="dropActive = true" @dragleave="dropActive = false" @drop="onBacklogDrop" @click="openBacklogImport()">
+        <div class="bk-empty-title">还没有生成过 Backlog 版本</div>
+        <div class="small muted">先锁定输入快照并生成草稿，或直接导入本地 backlog.md；生成之后这里会一行一版列出来。</div>
+      </div>
+      <div v-else class="bk-table-scroll">
+        <table class="tb backlog-list-tb" aria-label="Backlog 版本清单">
+          <thead>
+            <tr>
+              <th>版本</th>
+              <th>时间</th>
+              <th>提交人</th>
+              <th>Story / Task / 用例</th>
+              <th>状态</th>
+              <th>已确认</th>
+              <th>当前</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in bkVisibleRows" :key="row.id" :data-generation-id="row.id"
+              :class="{ 'bk-row-current': row.current }">
+              <td class="mono small">
+                <span class="bk-ver-label">{{ bkEditionOf(row) }}</span>
+                <div class="small muted bk-ver-id">{{ row.id }}</div>
+              </td>
+              <td class="small"><time :datetime="row.at">{{ row.at }}</time></td>
+              <td class="small">{{ row.by }}</td>
+              <td class="small">{{ backlogRowCounts(row) }}</td>
+              <td>
+                <span class="tag" :class="backlogStatusMeta(row).tone" style="font-size: 9.5px">{{ backlogStatusMeta(row).text }}</span>
+                <div v-if="!row.executable" class="small muted bk-not-exec" data-testid="backlog-not-executable">
+                  {{ row.notExecutableReason }}
+                </div>
+              </td>
+              <td>
+                <span class="tag" :class="row.confirmedCurrent ? 't-ok' : (row.confirmed ? 't-warn' : 't-gray')" style="font-size: 9.5px">
+                  {{ row.confirmedCurrent ? '已确认' : (row.confirmed ? '确认后又有修订' : '未确认') }}
+                </span>
+              </td>
+              <td>
+                <span v-if="row.current" class="tag t-ok" style="font-size: 9.5px" data-testid="backlog-row-current">
+                  当前{{ row.currentExplicit ? '' : '（默认口径）' }}
+                </span>
+                <span v-else-if="row.historical" class="tag t-gray" style="font-size: 9.5px">已被取代</span>
+                <span v-else class="small muted">—</span>
+              </td>
+              <td>
+                <div class="bk-row-ops">
+                  <button type="button" class="btn small" :data-testid="'backlog-open-' + row.id"
+                    @click="openBacklogDetail(row.id)">明细</button>
+                  <button
+                    v-if="!row.current && canSetBacklogCurrent && row.hasDraft"
+                    type="button"
+                    class="btn small"
+                    :disabled="bkSetBusy"
+                    :data-testid="'backlog-set-current-' + row.id"
+                    title="把这一版设为执行与准入的依据"
+                    @click="setAsCurrentVersion(row)"
+                  >设为当前版本</button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <p v-if="bkOnlyCurrent && !bkVisibleRows.length" class="small muted">当前还没有可用的当前版本。</p>
+      </div>
+      <p v-if="bkSetError" class="small t-err" role="alert">{{ bkSetError }}</p>
+      <p v-if="!canSetBacklogCurrent" class="small muted">设为当前版本需要 Backlog 写入权限（工作台会话）。</p>
     </div>
 
-    <div v-else class="card">
+    <!-- 明细（Gitee #IL2RJ9）：顶部写明「你正在看哪一版、是不是当前版本」 -->
+    <div class="card" data-testid="backlog-detail" aria-label="Backlog 版本明细">
+      <div class="ch">
+        <span v-html="icon('doc')" /><h3>版本明细</h3>
+        <span class="spacer" />
+        <span v-if="bkDetail" class="tag" :class="bkDetailNotice.tone" style="font-size: 9.5px" data-testid="backlog-detail-notice">
+          {{ bkDetailNotice.text }}
+        </span>
+      </div>
+      <p v-if="bkDetailError" class="small t-err" role="alert">{{ bkDetailError }}</p>
+      <p v-else-if="!bkSelected" class="small muted">先在上面的清单里选一版；只有一版时会直接打开。</p>
+      <p v-else-if="!bkDetail" class="small muted" role="status">正在读取这一版明细…</p>
+      <template v-else>
+        <dl class="bk-detail-fields">
+          <dt>版本</dt><dd>{{ bkEditionOf(bkDetail) }} · <code>{{ bkDetail.id }}</code></dd>
+          <dt>生成</dt><dd>{{ bkDetail.by }} · <time :datetime="bkDetail.at">{{ bkDetail.at }}</time> · 状态 {{ backlogStatusMeta(bkDetail).text }}</dd>
+          <dt>锁定快照</dt><dd>#{{ bkDetail.snapshotSeq }} <code class="bk-digest">{{ bkDetail.snapshotHash }}</code></dd>
+          <dt>是否当前版本</dt>
+          <dd>
+            <span class="tag" :class="bkDetailIsCurrent ? 't-ok' : 't-warn'" style="font-size: 9.5px">
+              {{ bkDetailIsCurrent ? '是当前版本' : '不是当前版本' }}
+            </span>
+          </dd>
+        </dl>
+        <!-- 非当前版本时执行类按钮禁用并写明原因；接口侧同样拒绝（同一句理由）。 -->
+        <div v-if="!bkDetail.canExecute" class="bk-not-exec-banner" data-testid="backlog-exec-blocked" role="status">
+          <span class="tag t-warn">不能发起执行</span>
+          <span class="small">{{ bkDetail.notExecutableReason }}</span>
+        </div>
+        <section v-if="bkDraft" class="bk-detail-draft">
+          <h4>草稿</h4>
+          <p class="small muted">
+            {{ bkDraft.stories?.length || 0 }} Story · {{ bkDraft.tasks?.length || 0 }} Task · {{ bkDraft.tests?.length || 0 }} 用例
+            · {{ bkDetail.confirmedCurrent ? '已确认当前草稿' : (bkDetail.confirmed ? '确认后又有修订' : '未确认') }}
+          </p>
+          <BacklogStories v-if="bkDraft.stories?.length" :key="bkDetail.id + ':stories'"
+            :project-id="S.projId" :unit-id="S.pbcId" :generation-id="bkDetail.id"
+            :snapshot-seq="bkDetail.snapshotSeq" :draft="bkDraft" />
+          <BacklogTests :key="bkDetail.id + ':tests'" :project-id="S.projId" :unit-id="S.pbcId"
+            :generation-id="bkDetail.id" :snapshot-seq="bkDetail.snapshotSeq" :draft="bkDraft" />
+          <!-- 执行入口（Gitee #IL2RJ9）：非当前版本时整块禁用并把服务端理由原样带出，
+               接口用同一句话拒绝，不出现「按钮说一套、接口说另一套」。 -->
+          <BacklogRunPlan :key="bkDetail.id + ':run'" :project-id="S.projId" :unit-id="S.pbcId"
+            :generation-id="bkDetail.id" :draft="bkDraft"
+            :input-freshness="bkDetail.current ? 'current' : 'historical'"
+            :disabled-reason="bkExecution.reason" />
+        </section>
+        <p v-else-if="bkDetail.status === 'queued'" class="small muted" role="status">这一版还在生成，草稿尚未产出。</p>
+        <p v-else-if="bkDetail.failure" class="small t-err">生成失败：{{ bkDetail.failure.reason }}</p>
+        <p v-else class="small muted">这一版没有可展示的草稿。</p>
+      </template>
+    </div>
+
+    <div class="card">
       <div class="ch">
         <span v-html="icon('list')" /><h3>工作项</h3>
         <span class="spacer" />
@@ -1361,7 +1637,7 @@ const acMap = computed(() => {
       <div class="ch">
         <span v-html="icon('doc')" /><h3>Backlog 文档</h3>
         <span class="spacer" />
-        <span class="mono small" style="color: var(--info)">{{ bkCur?.file || (bkV ? bkV + '.md' : '—.md') }}</span>
+        <span class="mono small" style="color: var(--info)">{{ bkCur?.file || (bkLatest ? bkLatest + '.md' : '—.md') }}</span>
         <span class="small muted">{{ bkLines }} 行 · 随提交进树</span>
         <button type="button" class="btn small" style="margin-left: 8px" @click="openBacklogImport()">导入新版本</button>
         <button class="btn small" style="margin-left: 4px" :disabled="!bkCur" @click="showDoc = !showDoc">{{ showDoc ? '收起' : '展开全文' }}</button>
@@ -1639,7 +1915,20 @@ const acMap = computed(() => {
 </template>
 
 <style scoped>
-.bk-ver-select{width:auto;max-width:220px}
+/* 清单 → 明细两级（Gitee #IL2RJ9）：清单一行一版，当前版本一行高亮，明细给出可执行性。 */
+.backlog-list-tb{width:100%;min-width:640px}
+.backlog-list-tb td{vertical-align:top}
+.bk-ver-label{font-weight:600;color:var(--tx-1);white-space:nowrap}
+.bk-ver-id{font-size:9.5px;overflow-wrap:anywhere}
+.backlog-list-tb tr.bk-row-current td{background:var(--bg-accent-soft)}
+.bk-not-exec{max-width:200px;margin-top:3px;font-size:10px;line-height:1.4;overflow-wrap:break-word}
+.bk-detail-fields{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:8px 0 10px;font-size:12px}
+.bk-detail-fields dt{color:var(--tx-11)}
+.bk-detail-fields dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.bk-digest{font-size:10.5px;overflow-wrap:anywhere}
+.bk-not-exec-banner{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:7px 10px;margin:6px 0 10px;border:1px solid var(--line-warn);border-radius:8px;background:var(--bg-warn-soft)}
+.bk-detail-draft{margin-top:8px}
+.bk-detail-draft h4{margin:0 0 4px;font-size:12px;color:var(--tx-1)}
 .bk-empty-drop{border:1.5px dashed var(--line-hover);border-radius:10px;padding:22px 16px;text-align:center;background:var(--bg-inset);cursor:pointer;transition:.15s}
 .bk-empty-drop:hover,.bk-empty-drop.drag{border-color:var(--accent);background:var(--bg-accent-soft)}
 .bk-empty-title{font-size:13px;font-weight:600;color:var(--tx-1);margin-bottom:4px}

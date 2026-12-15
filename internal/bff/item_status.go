@@ -146,7 +146,11 @@ func factItemID(payload []byte) string {
 
 // backlogStatusFor 给出这一项依据的 Backlog 版本。
 //
-// 口径与 #160 一致：最新一次生成记录是当前口径，更早的记录只读。
+// 口径与 #160 一致：当前版本是这一项的执行依据，更早的记录只读。
+// 「当前版本」的判定只有一处来源（store.CurrentBacklogGeneration，Gitee #IL2RJ9）：
+// 账本上显式选过就用选中的那一版；没选过就退回旧口径「最新一版有草稿的记录」。
+// 这里不再自己判「最新就是当前」——那正是多版本场景下对不上号的地方。
+//
 // 这一项不在任何生成记录的草稿里（历史账本、非 Story 项）时返回零值，
 // 由 domain 那边说出来「不挂在 Backlog 生成记录上」，不冒充「未确认」。
 //
@@ -166,16 +170,12 @@ func backlogStatusFor(ledger *itemStatusLedger, unit, itemID string, registryFac
 	}
 	jobs := ledger.jobs(project, unit)
 
-	// 先认最新一版：最新一次生成记录是当前口径（#160）。
+	// 认「当前版本」，不是认「最新一版」（Gitee #IL2RJ9）。
 	//
 	// 不能按「从新往旧找第一个派生出这一项的版本」认：同一单元改完 PRD 再生成时，
 	// 新旧两版草稿的 Story 编号与内容可以一模一样（都是 US-001、US-002），
 	// 按序位的派生判据对两版都成立。旧版本先命中的话，这一项会被判成
 	// 「历史 Backlog 第 1 版 · 只读、未确认」，而它实际挂的是已确认的新版本（#161 验收）。
-	//
-	// 历史只对最新一版自己确认之后的旧版本成立。最新一版还没确认时，执行仍按已确认的
-	// 那一版放行（见执行拦截口径），被放行的那一版不算历史；两版都没确认也没有「被取代」。
-	// 所以「哪一版是当前口径」与「哪一版算历史」必须分开认。
 	var candidates []store.BacklogGeneration
 	for _, job := range jobs {
 		if job.Draft == nil {
@@ -189,17 +189,25 @@ func backlogStatusFor(ledger *itemStatusLedger, unit, itemID string, registryFac
 	if len(candidates) == 0 {
 		return 0, false, false
 	}
-	// 历史只在「最新一版自己确认过」时才成立：最新一版还没确认时，已确认的旧版本仍是
-	// 可执行的那一版（执行拦截也按它放行），挂在它上面的项不能标成历史只读；
-	// 两版都没确认时也没有「被取代」可言。
-	// 最新一版还没确认、但草稿里照旧派生出这一项时，执行按已确认的那一版放行：
-	// 两版内容一样时，挂着的仍是定过稿的那份口径，不能因为「又生成了一次」把它标成未确认。
-	// 最新一版确认过之后，它自己就是定稿，按最新一版说。
+	// 当前版本取投影结论；选中的那一版被重新登记筛掉时退回旧口径（最新一版有草稿）。
 	adopted := candidates[0]
-	if draftHasItem(adopted.Current, itemID, poolIDs) {
-		if domain.ConfirmedEdition(adopted.Revision, adopted.Confirmed) {
-			return adopted.Revision + 1, true, false
+	explicit := false
+	if index, isExplicit := store.CurrentBacklogGeneration(jobs, store.ProjectBacklogCurrent(ledger.facts)); index >= 0 && isExplicit {
+		for _, job := range candidates {
+			if job.ID == jobs[index].ID {
+				adopted, explicit = job, true
+				break
+			}
 		}
+	}
+	if draftHasItem(adopted.Current, itemID, poolIDs) {
+		// 显式选定的当前版本就是执行依据：它没确认就是「未确认」，
+		// 不拿另一版已确认的旧版本来替它放行——人已经指定了按哪一版走。
+		if explicit || domain.ConfirmedEdition(adopted.Revision, adopted.Confirmed) {
+			return adopted.Revision + 1, domain.ConfirmedEdition(adopted.Revision, adopted.Confirmed), false
+		}
+		// 旧口径下的兼容分支：当前版本（最新一版）还没确认时，执行仍按已确认的旧版本放行，
+		// 那一版不算历史；两版都没确认也没有「被取代」。
 		for _, job := range candidates[1:] {
 			if draftHasItem(job.Current, itemID, poolIDs) && domain.ConfirmedEdition(job.Revision, job.Confirmed) {
 				return job.Revision + 1, true, false
@@ -207,13 +215,16 @@ func backlogStatusFor(ledger *itemStatusLedger, unit, itemID string, registryFac
 		}
 		return adopted.Revision + 1, false, false
 	}
-	// 不在被采纳的那一版里、却落在更早某一版草稿里的项，挂在已被更新取代的 Backlog 上：
+	// 不在当前版本里、却落在别的版本草稿里的项，挂在被当前版本取代的 Backlog 上：
 	// 只读，执行状态不回填。
 	for _, job := range candidates {
 		if job.ID == adopted.ID || !draftHasItem(job.Current, itemID, poolIDs) {
 			continue
 		}
-		// 被取代的是没确认过的那一版时，执行仍按最新这一版的口径走（草稿里没有它，
+		if explicit {
+			return job.Revision + 1, domain.ConfirmedEdition(job.Revision, job.Confirmed), true
+		}
+		// 被取代的是没确认过的那一版时，执行仍按当前这一版的口径走（草稿里没有它，
 		// 就不会派生出它），旧版没定稿也就谈不上「历史」：照实说这一项不挂在生成记录上。
 		if !domain.ConfirmedEdition(adopted.Revision, adopted.Confirmed) {
 			return 0, false, false

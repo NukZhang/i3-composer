@@ -116,6 +116,21 @@ func (s *Server) backlogGeneration(w http.ResponseWriter, r *http.Request, c req
 			w.Header().Set("Cache-Control", "no-store")
 		}
 	}
+	// 当前版本、第几版与「这一版能不能执行」只从服务端投影算：明细页顶部那句
+	// 「你正在看哪一版、是不是当前版本」与执行拦截用的是同一处判据（Gitee #IL2RJ9）。
+	current := backlogCurrentStatusOf(scope.unitFacts, jobs)
+	edition := store.EditionOf(jobs, i)
+	row := backlogGenerationRow{
+		backlogGenerationSummary: summarizeBacklogGeneration(job),
+		Edition:                  edition, HasDraft: job.Draft != nil,
+		Confirmed:        job.Confirmed != 0,
+		ConfirmedCurrent: domain.ConfirmedEdition(job.Revision, job.Confirmed),
+		ConfirmedBy:      job.ConfirmedBy, ConfirmedAt: job.ConfirmedAt, ConfirmationSeq: job.Confirmed,
+	}
+	row.Current = current != nil && current.GenerationID == job.ID
+	row.Historical = current != nil && !row.Current && edition < current.Edition
+	row.NotExecutableReason = backlogNotExecutableReason(row)
+	row.Executable = row.NotExecutableReason == ""
 	writeJSON(w, http.StatusOK, struct {
 		backlogGenerationSummary
 		ProjectID    string                           `json:"projectId"`
@@ -126,9 +141,25 @@ func (s *Server) backlogGeneration(w http.ResponseWriter, r *http.Request, c req
 		Workers      []string                         `json:"workers,omitempty"`
 		Progress     *store.BacklogGenerationProgress `json:"progress,omitempty"`
 		Failure      *backlogGenerationFailure        `json:"failure,omitempty"`
+		// 清单 → 明细的上下文（Gitee #IL2RJ9）：quad 内容由上面这组字段承载。
+		Edition             int                   `json:"edition"`
+		Current             bool                  `json:"current"`
+		CurrentVersion      *backlogCurrentStatus `json:"currentVersion,omitempty"`
+		Historical          bool                  `json:"historical"`
+		CanExecute          bool                  `json:"canExecute"`
+		NotExecutableReason string                `json:"notExecutableReason,omitempty"`
+		// Confirmed / ConfirmedCurrent / ConfirmationSeq 在明细里也要有：明细头回答
+		// 「这一版定稿了吗」，与清单同一组字段。草稿里也带（backlogViewDraft），
+		// 但草稿缺失（生成失败）时页面仍要靠这几个字段说话，不能回落到「未确认」。
+		Confirmed        bool `json:"confirmed"`
+		ConfirmedCurrent bool `json:"confirmedCurrent"`
+		ConfirmationSeq  int  `json:"confirmationSeq,omitempty"`
 	}{
 		backlogGenerationSummary: summarizeBacklogGeneration(job), ProjectID: job.ProjectID, UnitID: job.UnitID,
 		RegistrySeq: job.RegistrySeq, TaskContract: job.TaskContract, Draft: draft, Workers: job.Workers, Progress: job.Progress, Failure: failure,
+		Edition: edition, Current: row.Current, CurrentVersion: current, Historical: row.Historical,
+		CanExecute: row.Executable, NotExecutableReason: row.NotExecutableReason,
+		Confirmed: row.Confirmed, ConfirmedCurrent: row.ConfirmedCurrent, ConfirmationSeq: row.ConfirmationSeq,
 	})
 	return nil
 }

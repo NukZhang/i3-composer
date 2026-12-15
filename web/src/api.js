@@ -49,6 +49,10 @@ const backlogUnitURL = (project, unit) =>
   '/api/projects/' + encodeURIComponent(project) + '/units/' + encodeURIComponent(unit);
 const backlogInputsURL = (project, unit) => backlogUnitURL(project, unit) + '/backlog-inputs';
 const backlogGenerationsURL = (project, unit) => backlogUnitURL(project, unit) + '/backlog-generations';
+// 清单 → 明细两级与显式「设为当前版本」（Gitee #IL2RJ9）：
+// 清单读一行一版与当前版本结论，「设为当前版本」是一次真实写入。
+const backlogListURL = (project, unit) => backlogUnitURL(project, unit) + '/backlog-list';
+const backlogCurrentURL = (project, unit) => backlogUnitURL(project, unit) + '/backlog-current';
 const backlogTasksURL = (project, unit, generation) =>
   backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(generation) + '/tasks';
 const backlogTestsURL = (project, unit, generation) =>
@@ -182,6 +186,11 @@ export const api = {
   backlogSnapshotInput: (project, unit, seq, kind, signal) =>
     request(api.backlogSnapshotInputURL(project, unit, seq, kind), { signal }),
   backlogGenerations: (project, unit, signal) => request(backlogGenerationsURL(project, unit), { signal }),
+  // 清单：一行一版 + 服务端判出的当前版本（页面不按「最新」自己猜）。
+  backlogList: (project, unit, signal) => request(backlogListURL(project, unit), { signal, cache: 'no-store' }),
+  // 设为当前版本：expectedSeq 是请求方读到的账本序号，并发切换时由服务端拒绝并要求刷新。
+  setBacklogCurrent: (project, unit, generationId, expectedSeq) =>
+    request(backlogCurrentURL(project, unit), postJSON({ generationId, expectedSeq })),
   backlogGeneration: (project, unit, id, signal) =>
     request(backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(id), { signal }),
   backlogTasks: (project, unit, generation, signal) => request(backlogTasksURL(project, unit, generation), { signal }),

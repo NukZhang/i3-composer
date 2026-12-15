@@ -520,7 +520,7 @@ async function requireSeedLedger() {
   await page.waitForTimeout(400);
   await shot('打tag后');
 
-  // ---- 8. Backlog（v3.2）：版本下拉 / 工作项在前 / story-task 分层 / 文档收起 ----
+  // ---- 8. Backlog（v3.2 / #IL2RJ9）：清单 → 明细 / 工作项在前 / story-task 分层 / 文档收起 ----
   await page.evaluate(() => {
     const rows = Array.from(document.querySelectorAll('.sidebar .trow'));
     const p = rows.find((x) => x.textContent.trim().startsWith('收费缴费'));
@@ -532,7 +532,12 @@ async function requireSeedLedger() {
   await page.evaluate(() => { const t = Array.from(document.querySelectorAll('.ptab')).find((x) => x.textContent.includes('Backlog')); if (t) t.click(); });
   await page.waitForTimeout(800);
   const bkInitial = await page.evaluate(() => ({
-    sel: !!document.querySelector('.ws select'),
+    // 版本选择从下拉改成清单 → 明细两级：清单常驻，当前版本由服务端判定并写在头部。
+    list: !!document.querySelector('[data-testid="backlog-list"]'),
+    listRows: document.querySelectorAll('[aria-label="Backlog 版本清单"] tbody tr').length,
+    currentLabel: (document.querySelector('[data-testid="backlog-current-label"]')?.textContent || '').trim(),
+    onlyCurrent: !!document.querySelector('[data-testid="backlog-only-current"]'),
+    select: !!document.querySelector('.ws select'),
     stories: document.querySelectorAll('.backlog-tb .bk-story').length,
     tasksCollapsed: document.querySelectorAll('.backlog-tb .bk-task').length,
     docCollapsed: document.body.textContent.includes('文档默认收起'),
@@ -545,7 +550,8 @@ async function requireSeedLedger() {
   await page.locator('[data-testid="toggle-all-stories"]').click();
   await page.waitForTimeout(300);
   const expandedTasks = await page.locator('.backlog-tb .bk-task').count();
-  check('8 Backlog 有版本下拉', bkInitial.sel);
+  check('8 Backlog 落在清单、当前版本由服务端给（不再有版本下拉）',
+    bkInitial.list && !bkInitial.select && bkInitial.onlyCurrent && /当前版本/.test(bkInitial.currentLabel), bkInitial);
   check('8 story 默认收起、展开后分层渲染 task',
     bkInitial.stories >= 3 && bkInitial.tasksCollapsed === 0 && expandedTasks >= 3,
     { stories: bkInitial.stories, tasksCollapsed: bkInitial.tasksCollapsed, expandedTasks });

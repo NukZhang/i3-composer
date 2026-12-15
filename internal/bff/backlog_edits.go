@@ -237,6 +237,10 @@ func (s *Server) rejectBacklogGeneration(w http.ResponseWriter, r *http.Request,
 }
 
 // loadEditableBacklog 取路径上的生成记录，并拦下历史记录：只有最新一次生成可修订、可确认。
+//
+// 修订与确认仍然只认「最新一轮」：确认锁住的是输入快照与草稿修订，
+// 对旧版草稿点确认等于在两个口径之间反复横跳。与「当前版本」分开：
+// 当前版本管的是执行依据（可以是人显式选定的旧版），这里管的是还能不能改。
 func (s *Server) loadEditableBacklog(r *http.Request, w http.ResponseWriter) (backlogScope, *store.BacklogGeneration, error) {
 	scope, err := s.loadBacklogScope(r)
 	if err != nil {
@@ -264,6 +268,42 @@ func (s *Server) loadEditableBacklog(r *http.Request, w http.ResponseWriter) (ba
 
 func isEditError(err error) bool {
 	return errors.Is(err, store.ErrEditNotReady) || errors.Is(err, store.ErrEditInvalid)
+}
+
+// loadRunnableBacklog 取路径上的生成记录，供「预览执行范围」与「发起执行」使用。
+//
+// 与 loadEditableBacklog 的差别只有一处：这里不要求它是「最新一轮」。
+// 人显式把某一版设为当前版本之后，执行依据就是那一版，它常常不是最新一轮
+// （最新一轮可能还在生成、或刚被确认后又改了一版）。仍然拦下的情形：
+//   - 生成记录不存在（404）；
+//   - 这次生成没有草稿（409）：没有可执行口径；
+//   - 草稿属于上一轮登记（409）：这一轮的工作项不该拿旧登记的草稿当依据。
+//
+// 「是不是当前版本」不在这里判：它在 prepareBacklogRun 里先于「已确认」判，
+// 好让非当前版本在明细里得到「先设为当前版本」这句理由，而不是「还没确认」。
+func (s *Server) loadRunnableBacklog(r *http.Request, w http.ResponseWriter) (backlogScope, *store.BacklogGeneration, error) {
+	scope, err := s.loadBacklogScope(r)
+	if err != nil {
+		return backlogScope{}, nil, err
+	}
+	jobs, err := scope.generations()
+	if err != nil {
+		return backlogScope{}, nil, err
+	}
+	i := slices.IndexFunc(jobs, func(job store.BacklogGeneration) bool { return job.ID == r.PathValue("generationID") })
+	if i < 0 {
+		return scope, nil, fmt.Errorf("%w：此 PBC 没有该 Backlog 生成任务", errNotFound)
+	}
+	job := jobs[i]
+	if job.Draft == nil || job.Status != store.BacklogGenerationGenerated {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "这次生成还没有可操作的草稿"})
+		return scope, nil, nil
+	}
+	if job.RegistrySeq != scope.unit.RegistrySeq {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "历史草稿只读，请切换到最新生成记录"})
+		return scope, nil, nil
+	}
+	return scope, &job, nil
 }
 
 func writeEditError(w http.ResponseWriter, err error) {
@@ -299,8 +339,16 @@ func (s *Server) writeBacklogEditView(w http.ResponseWriter, r *http.Request, jo
 // 与待确认项那条拦截同一条路径：拦下时落一块准入缺口并照常记拒绝事实，
 // 不落 item.run.started、不调 sidecar。返回被拦下的原因（空 = 放行）。
 //
-// 判据只覆盖生成记录投影里的最新一版：旧版本的修订不会被当成当前执行口径。
+// 判据只覆盖服务端判出的「当前版本」：旧版本的修订不会被当成当前执行口径，
+// 非当前版本也不能被拿来发起执行（Gitee #IL2RJ9，页面与接口同一句理由）。
 // 账本里没有任何 Backlog 生成记录时（历史环境）不拦——那不是「未确认」，是「没有 Backlog」。
+//
+// 认证哪一版：先按 store.CurrentBacklogGeneration（账本显式选择优先，否则最新一版有草稿），
+// 再看这一项所在的登记序号。不认登记序号的话，确认完发起、接着又生成新一版时，
+// 发起这件事会被新一版的「未确认」拦下——依据的其实是已确认的旧版（#161）。
+//
+// 登记序号取单元当前登记（与需求池那边的 registrySeq 同一处口径）：同一单元 id 在根账本上
+// 可以重名，只按 id 认会把这一项挂到别的项目的生成记录上。
 func (s *Server) backlogUnconfirmed(r *http.Request, unitID string, it store.Item) ([]string, error) {
 	unit, units, facts, err := s.backlogUnitFacts(r, unitID)
 	if err != nil || unit.ID == "" {
@@ -310,12 +358,6 @@ func (s *Server) backlogUnconfirmed(r *http.Request, unitID string, it store.Ite
 	if err != nil {
 		return nil, err
 	}
-	// 认「发起时依据的那一版」，和需求池的判法一致（见 item_status.go 的 backlogStatusFor）：
-	// 先认这一项的登记序号，再取最新一版。不认登记序号的话，确认完发起、接着又生成
-	// 新一版时，发起这件事会被新一版的「未确认」拦下——依据的其实是已确认的旧版（#161）。
-	//
-	// 登记序号取单元当前登记（与需求池那边的 registrySeq 同一处口径）：同一单元 id 在根账本上
-	// 可以重名，只按 id 认会把这一项挂到别的项目的生成记录上。
 	registrySeq := 0
 	if view, err := store.ProjectUnits(units); err == nil {
 		for _, unit := range view.Units {
@@ -325,7 +367,14 @@ func (s *Server) backlogUnconfirmed(r *http.Request, unitID string, it store.Ite
 		}
 	}
 	i := -1
-	if registrySeq > 0 {
+	if index, _ := store.CurrentBacklogGeneration(jobs, store.ProjectBacklogCurrent(facts)); index >= 0 {
+		i = index
+	}
+	if i >= 0 && registrySeq > 0 && jobs[i].RegistrySeq != registrySeq {
+		// 当前版本属于上一轮登记：这一轮的工作项不该拿旧登记的草稿当依据。
+		i = -1
+	}
+	if i < 0 && registrySeq > 0 {
 		i = slices.IndexFunc(jobs, func(job store.BacklogGeneration) bool {
 			return job.Draft != nil && job.RegistrySeq == registrySeq
 		})

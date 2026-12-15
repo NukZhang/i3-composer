@@ -251,6 +251,10 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-inputs/{snapshotSeq}/{kind}", s.wrap(s.readBacklogSnapshotInput))
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-generations", s.wrap(s.backlogGenerations))
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-generations", s.wrap(s.startBacklogGeneration))
+	// 清单 → 明细两级与显式「设为当前版本」（Gitee #IL2RJ9）：
+	// 清单一行一版，当前版本只由服务端投影判定，切换落一条独立事实。
+	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-list", s.wrap(s.readBacklogList))
+	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-current", s.wrap(s.setBacklogCurrent))
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}", s.wrap(s.backlogGeneration))
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/audit", s.wrap(s.readBacklogDraftAudit))
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/confirmations/{seq}", s.wrap(s.deliveryConfirmationEvidence))
