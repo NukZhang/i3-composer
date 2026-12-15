@@ -294,6 +294,12 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-ref", s.wrap(s.backlogRef))
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/tests", s.wrap(s.backlogTests))
 	m.HandleFunc("GET /api/projects/{id}/orch", s.wrap(s.orch))
+	// 蓝图（#IL2RJ5）：单元清单 + 接口/事件元数据 + 单元之间的依赖边。
+	// 依赖边是项目级的整张图，登记一次写一份全量快照；接口/事件挂在单元上。
+	m.HandleFunc("GET /api/projects/{id}/blueprint", s.wrap(s.blueprint))
+	m.HandleFunc("GET /api/projects/{id}/blueprint/release", s.wrap(s.blueprintRelease))
+	m.HandleFunc("PUT /api/projects/{id}/blueprint/edges", s.wrap(s.saveBlueprintEdges))
+	m.HandleFunc("PUT /api/projects/{id}/units/{unit}/blueprint", s.wrap(s.updateBlueprintUnitMeta))
 	m.HandleFunc("GET /api/projects/{id}/releases/{batchID}/units/{unitID}/health", s.wrap(s.releaseUnitHealth))
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/test/start", s.wrap(s.startPBCTest))
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/test/open", s.wrap(s.openPBCTest))

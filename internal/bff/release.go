@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -285,6 +286,11 @@ type orchView struct {
 	Envs    []string           `json:"envs"`
 	// Live 与 Batches 一一对应：这个批次现在是否还全部在线（#29）。
 	Live []bool `json:"live"`
+	// Blueprint 是蓝图给出的发布顺序与阻断结论（#IL2RJ5）。
+	//
+	// 判定在 domain.PlanBlueprintRelease 里做，页面只展示；带 ?units= 时按那一组
+	// 勾选算，不带时按「本项目的全部单元一起发」算——编排页的默认勾选就是全选。
+	Blueprint *domain.BlueprintRelease `json:"blueprint,omitempty"`
 }
 
 // orch 是项目级发布编排的读接口：编排链上的单元 + 就绪判断 + 历史批次。
@@ -344,6 +350,24 @@ func (s *Server) orch(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 			ou.Ready = true
 		}
 		out.Units = append(out.Units, ou)
+	}
+	// 蓝图的发布顺序与阻断结论（#IL2RJ5）：勾选为空时按「本项目全部单元」算，
+	// 与编排页默认全选一致；带 ?units=a,b 时按具体那一组算。
+	//
+	// 空项目不返回这一项：没有单元就谈不上先后，多一个恒为空的字段只会让
+	// 「空编排」的契约变复杂（既有验收与调用方都按原样比这份结构）。
+	if len(out.Units) > 0 {
+		selected := splitUnitQuery(r.URL.Query().Get("units"))
+		if len(selected) == 0 {
+			for _, u := range out.Units {
+				selected = append(selected, u.ID)
+			}
+		}
+		hint, _, err := s.orchBlueprint(r, proj, selected)
+		if err != nil {
+			return err
+		}
+		out.Blueprint = &hint
 	}
 	rv, err := s.loadReleases(r.Context())
 	if err != nil {
@@ -455,6 +479,44 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 		if u.Proj == proj {
 			byID[u.ID] = u
 		}
+	}
+
+	// 蓝图先行（#IL2RJ5）：批次是按序真起进程的，先起调用方就会打到还没上线的接口。
+	//
+	// 这里选「阻止」而不是「警告」：警告允许人点过去，但账本只会记下「这一批发过」，
+	// 事后分不清是明知依赖未上线仍发、还是没人看见那句提示；而环上的先后关系
+	// 根本不存在，放过去等于让发布顺序变成掷骰子。缺证据（一条依赖都没登记）
+	// 不拦——那不是违规，页面写「判不了」，与门禁的 Unknown 同一口径。
+	bp, _, err := s.orchBlueprint(r, proj, in.Units)
+	if err != nil {
+		return err
+	}
+	if len(bp.Blockers) > 0 {
+		texts := make([]string, 0, len(bp.Blockers))
+		for _, b := range bp.Blockers {
+			texts = append(texts, b.Text)
+		}
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"error":     "蓝图依赖不满足，这一批不发：\n" + strings.Join(texts, "\n"),
+			"blockers":  bp.Blockers,
+			"blueprint": bp,
+		})
+		return nil
+	}
+	// 同批里既有被调用方也有调用方时按依赖顺序发：被调用方先进池。
+	if bp.Known && len(bp.Order) > 0 {
+		rank := map[string]int{}
+		for i, id := range bp.Order {
+			rank[id] = i
+		}
+		sort.SliceStable(in.Units, func(i, j int) bool {
+			ri, iok := rank[in.Units[i]]
+			rj, jok := rank[in.Units[j]]
+			if !iok || !jok {
+				return iok && !jok // 蓝图里没有的（例如依赖记录缺失）保持原相对位置
+			}
+			return ri < rj
+		})
 	}
 
 	// 先把整批锁定清单算出来：任何一个没就绪就整批不发，不落地半批。

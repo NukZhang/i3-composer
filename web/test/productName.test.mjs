@@ -64,8 +64,10 @@ test('界面用词与术语表一致（术语表存在且界面沿用它给出�
     assert.match(glossary, new RegExp(term), '术语表缺词：' + term);
   }
   // 「蓝图」模块名与 Backlog 页签名直接引用术语表里的写法，不另造近义词。
+  // 蓝图自 #IL2RJ5 起是可用视图（不再是 grayModule 的占位），但模块名与入口位置不变。
   const app = readSrc('App.vue');
-  assert.match(app, /grayModule\('蓝图'\)/);
+  assert.match(app, /S\.view = 'blueprint'[^>]*>蓝图</);
+  assert.match(readSrc('components/Sidebar.vue'), /go\('blueprint'\)[\s\S]*?蓝图/);
   assert.match(readSrc('views/BuildView.vue'), /label: 'Backlog'/);
   assert.match(readSrc('components/Sidebar.vue'), /\['verify', '验证'/);
 });

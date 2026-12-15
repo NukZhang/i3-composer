@@ -13,6 +13,7 @@ import EnvDataBoundaryNotice from '../components/EnvDataBoundaryNotice.vue';
 import { S, currentProject, toast, refresh } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
+import { releaseHint } from '../blueprint.js';
 
 const data = ref(null);
 const sel = ref({});
@@ -41,6 +42,7 @@ async function load() {
     const o = {};
     for (const u of units.value) o[u.id] = true; // 默认全选
     sel.value = o;
+    blueprint.value = data.value.blueprint || null;
     if (data.value.envs && data.value.envs.length && !data.value.envs.includes(env.value)) env.value = data.value.envs[0];
   } catch (e) {
     toast('拉取编排失败：' + e.message, 'err');
@@ -76,6 +78,48 @@ const selectedRemoteProvider = computed(() => {
 });
 const remoteMixed = computed(() => gitLabSelection.value && selected.value.length > 1);
 const canRelease = computed(() => selected.value.length > 0 && blocked.value.length === 0 && !remoteMixed.value);
+
+// 蓝图给的发布顺序与阻断结论（#IL2RJ5）。判定在服务端（domain 纯函数），
+// 这里只换一句话展示：有环或依赖的单元没上线就阻止这一批；缺证据只写「判不了」，不拦。
+//
+// 勾选一变就按当前勾选重算一次，不重读整页编排（那个读接口会现场探批次进程，很贵）。
+const hint = computed(() => releaseHint(blueprint.value));
+const blueprintBlocked = computed(() => !!(hint.value && hint.value.tone === 'err'));
+const blueprint = ref(null);
+let hintRead = null;
+async function loadBlueprintHint(ids) {
+  if (!S.projId) {
+    blueprint.value = null;
+    return;
+  }
+  hintRead?.abort();
+  const read = new AbortController();
+  hintRead = read;
+  try {
+    const j = await api.blueprintRelease(S.projId, ids, read.signal);
+    if (hintRead !== read) return;
+    blueprint.value = j.blueprint || null;
+  } catch {
+    // 蓝图结论读不到不在这里挡发布：服务端发批时会用同一逻辑再判一次，
+    // 页面少一句提示比编一句结论好。
+    if (hintRead === read) blueprint.value = null;
+  } finally {
+    if (hintRead === read) hintRead = null;
+  }
+}
+watch(
+  () => [S.projId, S.tick, selected.value.map((u) => u.id).join(',')],
+  () => {
+    if (S.view !== 'orch') return;
+    const ids = selected.value.map((u) => u.id);
+    if (!ids.length) {
+      blueprint.value = null;
+      return;
+    }
+    loadBlueprintHint(ids);
+  },
+  { immediate: true },
+);
 
 // 批次状态：账本里是什么就是什么；failed / superseded 不再被画成绿色「已上线」。
 function batchText(b) {
@@ -114,7 +158,7 @@ function selectKinds() {
 }
 
 async function doRelease() {
-  if (!canRelease.value) return;
+  if (!canRelease.value || blueprintBlocked.value) return;
   preview.value = false;
   busy.value = true;
   try {
@@ -238,6 +282,18 @@ async function rollback(b) {
       class="orch-boundary"
     />
 
+    <!-- 蓝图给的发布顺序提示（#IL2RJ5）：只在这一页加提示，不新建页面。
+         有环或依赖的单元没上线 → 阻止这一批；缺证据 → 只写「判不了」。 -->
+    <div v-if="hint" class="card" :class="'orch-blueprint ' + hint.tone" data-testid="orch-blueprint">
+      <div class="ch">
+        <span v-html="icon('layers')" /><h3>{{ hint.title }}</h3><span class="spacer" />
+        <span class="tag" :class="hint.tone === 'err' ? 't-err' : hint.tone === 'warn' ? 't-warn' : 't-ok'" style="font-size: 9px">
+          {{ hint.tone === 'err' ? '阻止发布' : hint.unknown ? '判不了' : '可以发' }}
+        </span>
+      </div>
+      <div v-for="(line, i) in hint.lines" :key="'bp-' + i" class="small" style="line-height: 1.7">{{ line }}</div>
+    </div>
+
     <div class="orch-release-grid" :class="{ 'drawer-open': S.agentDrawerOpen }">
       <div class="card" style="margin: 0">
         <div class="ch"><span v-html="icon('cloud')" /><h3>本批锁定</h3><span class="spacer" />
@@ -280,10 +336,13 @@ async function rollback(b) {
           {{ u.name }}
           <span class="muted">{{ u.ready ? (u.tag) : (u.reason || '未就绪') }}</span>
         </div>
-        <button class="btn primary" style="width: 100%; margin-top: 10px" :disabled="!canRelease || !can('tag') || busy" @click="preview = true">
+        <button class="btn primary" style="width: 100%; margin-top: 10px" :disabled="!canRelease || blueprintBlocked || !can('tag') || busy" @click="preview = true">
           <span v-html="icon('cloud', 12)" /> 发布本批次（{{ selected.length }} 个单元）
         </button>
         <div v-if="!selected.length" class="small muted" style="margin-top: 6px">一个单元都没勾。</div>
+        <div v-else-if="blueprintBlocked" class="small" style="margin-top: 6px; color:var(--err-2)">
+          蓝图不允许这样发：先按上面的提示拆环，或先把依赖的单元发上线。
+        </div>
         <div v-else-if="remoteMixed" class="small" style="margin-top: 6px; color:var(--err-2)">远端 SIT 每批只支持一个可执行 PBC。</div>
         <div v-else-if="blocked.length" class="small" style="margin-top: 6px; color:var(--err-2)">
           有 {{ blocked.length }} 个单元未就绪，整批不发——不会被「顺手带上」。
@@ -379,6 +438,9 @@ async function rollback(b) {
 .orch-box { font-size: 13px; color: var(--tx-6); }
 .orch-arrow { align-self: center; color: var(--tx-11); font-size: 12px; }
 .orch-boundary { margin-bottom: 9px; }
+.orch-blueprint { margin-bottom: 9px; }
+.orch-blueprint.err { border-color: var(--line-err3); background: var(--bg-err-soft3); }
+.orch-blueprint.warn { border-color: var(--line-warn2); background: var(--bg-warn-soft); }
 .orch-release-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(260px, 330px);

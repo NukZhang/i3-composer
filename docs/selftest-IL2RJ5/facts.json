@@ -1,0 +1,78 @@
+{
+ "run": "bplast163609",
+ "proj": "p386d",
+ "note": "/api/facts 的 payload 是「只留标量」的摘要（bff.factScalars），依赖边的条目数组不在摘要里；边本身以蓝图读接口的投影为准。",
+ "blueprint": {
+  "edges": [
+   {
+    "from": "bpabplast",
+    "to": "bpbbplast",
+    "via": "GET /api/fees"
+   }
+  ],
+  "plan": {
+   "order": [
+    "bpbbplast",
+    "bpabplast",
+    "bpcbplast"
+   ],
+   "cycles": [],
+   "missing": [],
+   "hasCycle": false,
+   "edges": 1
+  },
+  "edgeSet": {
+   "by": "PA",
+   "at": "12-15 16:36",
+   "seq": 47
+  }
+ },
+ "factsSummary": [
+  {
+   "seq": 47,
+   "type": "blueprint.edge",
+   "actor": "PA",
+   "payload": {
+    "at": "12-15 16:36",
+    "by": "PA",
+    "proj": "p386d"
+   }
+  },
+  {
+   "seq": 46,
+   "type": "unit.created",
+   "actor": "PA",
+   "payload": {
+    "code": "PBC-BPCBPLAST",
+    "id": "bpcbplast",
+    "kind": "pbc",
+    "name": "账单",
+    "proj": "p386d"
+   }
+  },
+  {
+   "seq": 45,
+   "type": "unit.created",
+   "actor": "PA",
+   "payload": {
+    "code": "PBC-BPBBPLAST",
+    "id": "bpbbplast",
+    "kind": "pbc",
+    "name": "收费缴费",
+    "proj": "p386d"
+   }
+  },
+  {
+   "seq": 44,
+   "type": "unit.created",
+   "actor": "PA",
+   "payload": {
+    "code": "PBC-BPABPLAST",
+    "id": "bpabplast",
+    "kind": "pbc",
+    "name": "门户",
+    "proj": "p386d"
+   }
+  }
+ ]
+}

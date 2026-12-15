@@ -592,6 +592,7 @@ const VIEW_ALIAS_MAP = {
   notify: 'notify',
   tech: 'tech',
   trace: 'trace',
+  blueprint: 'blueprint',
   config: 'config',
 };
 
@@ -612,6 +613,7 @@ const URL_VIEW_MAP = {
   notify: 'notify',
   tech: 'tech',
   trace: 'trace',
+  blueprint: 'blueprint',
   config: 'config',
 };
 
@@ -633,6 +635,7 @@ export const VIEW_LABELS = {
   notify: '通知中心',
   tech: '技术架构',
   trace: '执行轨迹',
+  blueprint: '蓝图',
   config: '配置',
 };
 
@@ -662,7 +665,7 @@ export function buildPageContext() {
   const viewParam = serializeViewParam(S.view, S.workersFocus);
   const ctx = { view: viewParam };
   if (S.projId) ctx.projectId = S.projId;
-  if (S.pbcId && !['home', 'workers', 'notify', 'tech', 'config', 'deliveryMetrics', 'backlogAudit'].includes(S.view)) {
+  if (S.pbcId && !['home', 'workers', 'notify', 'tech', 'config', 'deliveryMetrics', 'backlogAudit', 'blueprint'].includes(S.view)) {
     ctx.unitId = S.pbcId;
   } else if (S.pbcId && ['projects', 'brd', 'orch'].includes(S.view)) {
     ctx.unitId = S.pbcId;

@@ -273,11 +273,14 @@ function grayModule(name) {
     </div>
 
     <div class="sb-group">平台模块</div>
+    <div class="trow" :class="{ on: S.view === 'blueprint' }" @click="go('blueprint')">
+      <span v-html="icon('layers')" /> 蓝图
+    </div>
     <div class="trow" :class="{ on: S.view === 'config' }" @click="go('config')">
       <span v-html="icon('plug')" /> 配置<span class="cnt">SA</span>
     </div>
-    <div v-for="m in ['蓝图', '运营']" :key="m" class="trow lock" @click="grayModule(m)">
-      <span v-html="icon('lock')" /> {{ m }}<span class="cnt">规划</span>
+    <div class="trow lock" @click="grayModule('运营')">
+      <span v-html="icon('lock')" /> 运营<span class="cnt">规划</span>
     </div>
   </nav>
 </template>

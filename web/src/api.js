@@ -498,6 +498,29 @@ export const api = {
   replay: (id, tag) =>
     request('/api/units/' + encodeURIComponent(id) + '/replay' + (tag ? '?tag=' + encodeURIComponent(tag) : '')),
   orch: (proj) => request('/api/projects/' + encodeURIComponent(proj) + '/orch'),
+  // 蓝图（Gitee #IL2RJ5）：单元清单 + 接口/事件元数据 + 单元之间的依赖边。
+  // 依赖边登记的是整张图的全量快照（不是单条增量）：增删一条都要重判环，
+  // 传全量才不会让「两个人各加一条」变成互相覆盖。
+  blueprint: (proj, signal) =>
+    request('/api/projects/' + encodeURIComponent(proj) + '/blueprint', { signal, cache: 'no-store' }),
+  // 编排页勾选一变就重算「这一批能不能按依赖发」：只跑一次纯函数判定，
+  // 不重读整页编排（编排读接口要现场探批次进程，很贵）。
+  blueprintRelease: (proj, units, signal) => {
+    const query = new URLSearchParams();
+    if (units && units.length) query.set('units', units.join(','));
+    return request('/api/projects/' + encodeURIComponent(proj) + '/blueprint/release' +
+      (query.toString() ? '?' + query.toString() : ''), { signal, cache: 'no-store' });
+  },
+  saveBlueprintEdges: (proj, body) =>
+    request('/api/projects/' + encodeURIComponent(proj) + '/blueprint/edges', {
+      method: 'PUT',
+      body: JSON.stringify(body || {}),
+    }),
+  saveBlueprintUnitMeta: (proj, unit, body) =>
+    request('/api/projects/' + encodeURIComponent(proj) + '/units/' + encodeURIComponent(unit) + '/blueprint', {
+      method: 'PUT',
+      body: JSON.stringify(body || {}),
+    }),
   checkSITEntry: (path) => request(path, { method: 'HEAD', redirect: 'error', cache: 'no-store' }),
   release: (proj, body) =>
     request('/api/projects/' + encodeURIComponent(proj) + '/orch/release', {

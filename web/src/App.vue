@@ -33,6 +33,7 @@ import DeliveryMetricsView from './views/DeliveryMetricsView.vue';
 import TechView from './views/TechView.vue';
 import ConfigView from './views/ConfigView.vue';
 import TraceView from './views/TraceView.vue';
+import BlueprintView from './views/BlueprintView.vue';
 import AddProjectModal from './components/AddProjectModal.vue';
 import BacklogRunVerification from './views/BacklogRunVerification.vue';
 import ThemeToggle from './components/ThemeToggle.vue';
@@ -55,6 +56,9 @@ const VIEWS = {
   tech: TechView,
   config: ConfigView,
   trace: TraceView,
+  // 蓝图（#IL2RJ5）：顶栏与侧栏的「蓝图」都进这一页。它不是第五个阶段，
+  // 而是项目级的一张图：单元清单 + 接口/事件 + 单元之间的依赖。
+  blueprint: BlueprintView,
 };
 
 const current = computed(() => VIEWS[S.view] || ProjectsView);
@@ -297,7 +301,8 @@ onUnmounted(() => {
       <span>锦程<small>智能应用工厂 · 编辑 → 提交 → 构建 → 交付</small></span>
     </div>
     <nav class="mods">
-      <button class="mod lock" @click="grayModule('蓝图')">蓝图</button>
+      <!-- 蓝图不再锁死（#IL2RJ5）：它就是项目级的那张图，与侧栏同一个视图。 -->
+      <button class="mod" :class="{ active: S.view === 'blueprint' }" @click="S.view = 'blueprint'">蓝图</button>
       <button class="mod active">构建</button>
       <button class="mod lock" @click="grayModule('运营')">运营</button>
       <button class="mod lock" @click="grayModule('配置')">配置</button>
