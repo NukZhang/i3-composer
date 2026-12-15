@@ -290,9 +290,11 @@ onUnmounted(() => {
 
 <template>
   <div class="topbar">
+    <!-- 产品名「锦程」与对外说法「智能应用工厂」口径见 docs/glossary.md；
+         仓库标识仍叫 i3-composer，界面只写产品名，不混用代码标识。 -->
     <div class="brand">
-      <span class="logo">i3</span>
-      <span>i3<small>构建工作台 · 编辑 → 提交 → 构建 → 交付</small></span>
+      <span class="logo">锦</span>
+      <span>锦程<small>智能应用工厂 · 编辑 → 提交 → 构建 → 交付</small></span>
     </div>
     <nav class="mods">
       <button class="mod lock" @click="grayModule('蓝图')">蓝图</button>

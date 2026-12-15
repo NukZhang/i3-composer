@@ -43,7 +43,7 @@ const mp = [
   <div class="card">
     <div class="ch"><span v-html="icon('layers')" /><h3>这个产品是什么</h3></div>
     <div style="font-size: 12.5px; color: var(--tx-3); line-height: 1.78">
-      i3-composer 不是另起一套系统，是 <b style="color: var(--tx-1)">ai_worker 的一层界面 + 一套编排约定</b>。
+      锦程（本仓库 <span class="mono">i3-composer</span>）不是另起一套系统，是 <b style="color: var(--tx-1)">ai_worker 的一层界面 + 一套编排约定</b>。
       四层里只有 <b style="color: var(--accent-tx2)">L3 工作流 loop</b> 与 <b style="color: var(--accent-tx2)">L4 工作台 / 通知</b> 是本产品做的；
       L1 模型与 L2 harness 是接进来复用的，不写。
       <div style="margin-top: 8px; color: var(--tx-5)">

@@ -1,8 +1,10 @@
-# i3 构建工作台
+# 锦程（智能应用工厂）
 
 **让 AI 交付物上得去、回得来、有人签字。**
 
 一份 BRD → 拆成若干交付单元（PBC / Agent）→ 每个单元走完「方案 · 原型 · 构建 · 验证」并打 tag → 项目级发布编排按批次上环境、按批次回滚。整个过程写在一条只追加、可回放的事实账本里。
+
+> 产品名是「锦程」，对外说法「智能应用工厂」；仓库与代码标识沿用 `i3-composer`（Go 模块 `github.com/zhangkun/i3-composer`、二进制 `cmd/i3-composer`）。两套名字的关系与后续迁移见 [ADR-0001](docs/adr/0001-product-name-jincheng.md)，术语见[术语表](docs/glossary.md)。
 
 `Go` · `Dapr` · `Redis` · `Vue 3.5` · `Vite 6` · [五套自动化验收](docs/selftest-v32/自测报告.md#可复核的基线复跑) · [MIT](./LICENSE)
 
@@ -33,7 +35,7 @@
 - **回不到上一个好版本** —— 只能整段重发，或者干脆回一半。
 - **找不到签字的人** —— 谁批的、依据是什么，没有记录。
 
-i3 把这三件事当作产品本身：**交付单元**是基本单位，**tag** 是整体凭据，**批次**是发布与回滚的单位，**事实账本**是唯一权威。
+锦程把这三件事当作产品本身：**交付单元**是基本单位，**tag** 是整体凭据，**批次**是发布与回滚的单位，**事实账本**是唯一权威。
 
 ---
 
@@ -236,7 +238,7 @@ web/
 ├── src/                  Vue 3.5：views / components / store.js / api.js
 └── e2e/                  Playwright 五套验收 + 方案页布局（acceptance_plan）
 specs/                    spec-kit 规格（spec / plan / tasks）
-docs/                     白皮书、执行说明、前端接线、自测报告
+docs/                     术语表、ADR、白皮书、执行说明、前端接线、自测报告
 ```
 
 ---
@@ -266,6 +268,8 @@ docs/                     白皮书、执行说明、前端接线、自测报告
 
 | 文档 | 内容 |
 |---|---|
+| [术语表](docs/glossary.md) | 锦程、智能应用工厂、交付单元、Agent、蓝图（Blueprint）、Backlog、Verify 等词的口径与代码对应物 |
+| [ADR-0001 产品命名](docs/adr/0001-product-name-jincheng.md) | 为什么叫「锦程」、对标 ServiceNow 的边界、代码标识为什么暂不改 |
 | [白皮书](docs/whitepaper.md) | 为什么做、怎么建模、架构、边界与路线图 |
 | [执行链说明](docs/EXECUTION.md) | 哪些是真的、哪些没接、怎么核对 |
 | [前端接线](docs/SPEC-frontend-wiring.md) / [FRONTEND](docs/FRONTEND.md) | 前后端契约与排障 |

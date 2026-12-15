@@ -14,5 +14,5 @@ function isIssueWebURL(url) {
     <div v-if="source.state === 'closed'"><span class="tag t-gray">来源已关闭</span></div>
     <div v-if="source.reason"><span class="tag t-warn">{{ source.reason }}</span></div>
   </template>
-  <span v-else class="muted">i3 内创建</span>
+  <span v-else class="muted">锦程内创建</span>
 </template>
