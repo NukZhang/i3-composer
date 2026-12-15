@@ -30,7 +30,13 @@ const (
 // ItemStepPlan 是交付链路的固定七步（与 store.StepPlan 同名同序，这里只取标题）。
 // 领域层要知道「一步叫什么」，是为了在受阻时点名卡在哪一步；
 // 步骤数量与顺序的变化仍以 store 的 StepPlan 为准，两边不一致时以投影给的步骤为准。
+//
+// 注意：这是机器链路的七格，不是用户要推进的五步（见 item_stage.go）。
+// 它由 store.StepPlan 派生，键与顺序都出自那里；这里只是投影缺失时的兜底，
+// 单独存一份标题会与 StepPlan 漂移，所以只保留键，标题在运行时从键翻出来。
 var stepTitles = []string{"生成源码", "收敛", "提交", "测试", "AI 代码评审", "构建", "打 tag"}
+
+// ItemStepStatus.Stage 标出这一格在五步里归到哪一步，定义与归类见 item_stage.go。
 
 // ItemStatusInput 是投影里与执行状态相关的字段。
 //
@@ -43,17 +49,18 @@ type ItemStatusInput struct {
 	St         string // todo | doing | done
 	Step       int
 	Steps      []string // 每步的短标题；空则用固定七步
+	StepKeys   []string // 每步的内部键（artifacts / review / tag …），用于归到五步；可选
 	StepStates []string // 每步真实状态（done | doing | blocked | skipped | todo）；可选，用于透传 review 步真实态
 	StepAts    []string // 每步完成时间；可选
 	Owner      string   // 负责方（Agent 或人）
-	At        string   // 投影里最后一条相关事实的时间
-	UpdatedAt string   // 最近一次状态相关事实的时间（调用方从事实流里取）
-	Blocked   string   // 受阻原因
-	BlockedBy string   // 谁标的
-	Failed    string   // 上一轮失败原因
-	Tag       string
-	Version   string
-	URL       string
+	At         string   // 投影里最后一条相关事实的时间
+	UpdatedAt  string   // 最近一次状态相关事实的时间（调用方从事实流里取）
+	Blocked    string   // 受阻原因
+	BlockedBy  string   // 谁标的
+	Failed     string   // 上一轮失败原因
+	Tag        string
+	Version    string
+	URL        string
 
 	// 已确认的 Backlog 版本（#160）。没有 Backlog 生成记录时为空串。
 	BacklogRevision  int
@@ -102,6 +109,9 @@ type ItemStepStatus struct {
 	State  string `json:"state"` // done | doing | todo | blocked | stopped
 	At     string `json:"at,omitempty"`
 	IsNode bool   `json:"isNode"`
+	// Stage 是这一格在五步里归到哪一步（prepare | clarify | plan | build | verify）。
+	// 机器链路七格不是第二套口径：artifacts..build 都在 build 里，tag 那一格是 verify 的人工闸。
+	Stage string `json:"stage,omitempty"`
 }
 
 // ItemStatusOptions 是「当前这个人能做什么」的入参：页面上的按钮集合由会话和前置条件共同决定。
@@ -249,7 +259,13 @@ func buildItemSteps(in ItemStatusInput) []ItemStepStatus {
 		if i < len(in.StepAts) {
 			at = in.StepAts[i]
 		}
-		out = append(out, ItemStepStatus{Index: i, Title: title, State: state, At: at})
+		stage := ""
+		if i < len(in.StepKeys) {
+			if key, ok := ItemStageOfDeliveryStep(in.StepKeys[i]); ok {
+				stage = key
+			}
+		}
+		out = append(out, ItemStepStatus{Index: i, Title: title, State: state, At: at, Stage: stage})
 	}
 	if in.Run == "running" && in.Step >= 0 && in.Step < len(out) {
 		out[in.Step].State = "doing"

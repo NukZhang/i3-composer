@@ -294,10 +294,13 @@ export function isAIPlanStaleFromNotes(notes = []) {
   return lastClarify.idx > lastPlan.idx;
 }
 
-// 计算工作项详情页默认落点阶段（STEP 0 ~ STEP 5）（#IL29HO）：
+// 计算工作项详情页默认落点阶段（Gitee #IL2RJC 统一五步：prepare / clarify / plan / build / verify）：
 // 1. 先判活跃阻塞 / 进行中态（整改/评审运行与阻塞、执行中、待澄清、待准入、待方案确认/过期、受阻/失败）；
-// 2. 再判 waitingForTag / verified / tag / tagged / published -> STEP 5（'tag'），避免 latestAIReview 存在时锁死在 STEP 4；
+// 2. 再判 waitingForTag / verified / tag / tagged / published -> verify，避免 latestAIReview 存在时锁死在 build；
 // 3. 未启动态按已有文档顺延。
+//
+// 返回值只可能是五步的键；历史账本里的 implement / review / admit 仍由页面经
+// 后端 ItemStageOfNoteAction 归一，这里不再产出第二套键名。
 export function computeDefaultStep({
   item = null,
   pendingDecisionKind = '',
@@ -323,13 +326,13 @@ export function computeDefaultStep({
     || ['review_rework', 'rework_pending', 'review_recheck', 'rework_running', 'review_running'].includes(pendingDecisionKind)
     || run === 'running'
   ) {
-    return 'implement';
+    return 'build';
   }
   if (pendingDecisionKind === 'ai_clarify' || pendingDecisionKind === 'clarification') {
     return 'clarify';
   }
   if (!tagged && !waitingForTag && (needsInputs || guidancePendingAdmit || pendingDecisionKind === 'admit')) {
-    return 'admit';
+    return 'prepare';
   }
   if (
     ['ai_plan_ready', 'ai_plan_stale', 'plan_review', 'plan_revise'].includes(pendingDecisionKind)
@@ -338,17 +341,17 @@ export function computeDefaultStep({
     return 'plan';
   }
   if (['blocked', 'failed'].includes(run) || pendingDecisionKind === 'intervene') {
-    return 'implement';
+    return 'build';
   }
   if (waitingForTag || run === 'verified' || tagged) {
-    return 'tag';
+    return 'verify';
   }
   if (latestAIPlan) return 'plan';
-  if (latestAISpec) return 'specify';
-  return 'specify';
+  if (latestAISpec) return 'prepare';
+  return 'prepare';
 }
 
-// STEP 0 准入 5 项核查表派生：优先尊重服务端 guidance.admitChecks 真实 verdict（含 unknown 判不了），绝不伪造绿勾（#IL29HO）。
+// Prepare（STEP 1）准入 5 项核查表派生：优先尊重服务端 guidance.admitChecks 真实 verdict（含 unknown 判不了），绝不伪造绿勾（#IL29HO）。
 export function deriveAdmitChecklist({
   admitChecks = [],
   missingKeys = [],
@@ -478,7 +481,10 @@ export function deriveAdmitChecklist({
   ];
 }
 
-// STEP 0 准入通过且未锁定时，无论是否已有 spec.md/plan.md，均动态给出唯一清晰的下一步主按钮（#IL29HO）。
+// Prepare（STEP 1）准入通过且未锁定时，无论是否已有 spec.md/plan.md，均动态给出唯一清晰的下一步主按钮（#IL29HO）。
+//
+// Gitee #IL2RJC：准入与 spec 合成 Prepare 一步，所以「没有 spec」的目标仍落在 prepare
+// （同一个面板的 spec 半边），而不是另起一格。
 export function deriveStep0NextAction({
   aiSpecLocked = false,
   needsInputs = false,
@@ -501,7 +507,7 @@ export function deriveStep0NextAction({
   if (!hasSpec) {
     return {
       tone: 'ok',
-      targetStep: 'specify',
+      targetStep: 'prepare',
       label: '前往 STEP 1 生成 Spec →',
       message: '准入预检已通过，可前往 STEP 1 生成业务规格（spec.md）并梳理澄清问题。',
     };
@@ -530,7 +536,7 @@ export function deriveStep0NextAction({
   };
 }
 
-// STEP 0 ~ STEP 3 只读锁定态统一的「返回当前活跃阶段」横幅右侧动作（#IL29HO）。
+// Prepare ~ Plan 只读锁定态统一的「返回当前活跃阶段」横幅右侧动作（#IL29HO）。
 export function deriveReadOnlyReturnAction({
   item = null,
   waitingForTag = false,
@@ -599,7 +605,7 @@ export function stepDisplayDesc(step) {
   return normalizeDeliveryStep(step).d || '';
 }
 
-// STEP 4 步骤 1~4（非 AI 评审、非构建中）通用运行进度条派生，避免在步骤 1~4 错显「正在执行 AI 代码评审」（#IL29HO）。
+// Build（STEP 4）步骤 1~4（非 AI 评审、非构建中）通用运行进度条派生，避免在步骤 1~4 错显「正在执行 AI 代码评审」（#IL29HO）。
 export function deriveRunningStepProgress(item, status = null) {
   if (!item || (item.run !== 'running' && item.st !== 'running')) return null;
   const steps = item.steps || [];
@@ -740,11 +746,11 @@ export function derivePrimaryAction({
   return null;
 }
 
-// STEP 5（Verify & Tag 验收交付闸）状态与按钮视觉层级派生（#IL28FD / #IL29HO）：
+// Verify（STEP 5：验收与打 tag）状态与按钮视觉层级派生（#IL28FD / #IL29HO）：
 //   - tagged：与 STEP 4 保持完全一致的主次层级 -> 主按钮「前往项目发布编排 →」，次按钮「前往验证页 →」，辅按钮「回到需求池继续下一条」；
 //   - ready：等待验收打 tag -> 「前往验证页验收并打 tag →」为品牌主色 CTA；当 reworkRunning / reviewStepDoing / review_recheck 时拦截打 tag 主按钮，
 //     交由门禁提示条展示唯一主按钮「返回 STEP 4 查看/复审 →」；reviewNeedsRework 时主焦点让位给返回 STEP 4 整改；
-//   - pending：尚未进入 STEP 5 -> 按工作项实际阻塞阶段分流主按钮（STEP 0/1/2/3/4），且与 reviewBlockedBeforeBuild 门禁条去重，避免双「返回 STEP 4」。
+//   - pending：尚未进入 Verify -> 按工作项实际阻塞阶段分流主按钮（Prepare/Clarify/Plan/Build），且与 reviewBlockedBeforeBuild 门禁条去重，避免双「返回 STEP 4」。
 export function deriveStep5Gate({
   item,
   waitingForTag = false,
@@ -793,7 +799,7 @@ export function deriveStep5Gate({
       tone: 'info',
       interceptTag: true,
       message: 'AI 研发正在自动整改、重跑测试并复审，评审通过前暂不放行打 tag。',
-      backStep: 'implement',
+      backStep: 'build',
       backLabel: '返回 STEP 4 查看整改进度 →',
     };
   } else if (reviewStepDoing) {
@@ -802,7 +808,7 @@ export function deriveStep5Gate({
       tone: 'info',
       interceptTag: true,
       message: 'AI 代码评审正在执行中，评审结论产出前暂不放行打 tag。',
-      backStep: 'implement',
+      backStep: 'build',
       backLabel: '返回 STEP 4 查看评审进度 →',
     };
   } else if (reviewBlockedBeforeBuild) {
@@ -811,7 +817,7 @@ export function deriveStep5Gate({
       tone: 'err',
       interceptTag: true,
       message: 'AI 代码评审未通过，已拦截构建，请先返回 STEP 4 让 AI 研发自动整改并复审通过，待构建产物完成后再打 tag。',
-      backStep: 'implement',
+      backStep: 'build',
       backLabel: '返回 STEP 4 整改复审 →',
     };
   } else if (reviewNeedsRework) {
@@ -820,7 +826,7 @@ export function deriveStep5Gate({
       tone: 'err',
       interceptTag: false,
       message: '当前 AI 代码评审结论为「需修改」，请先返回 STEP 4 交回研发整改并复审通过后再打 tag。',
-      backStep: 'implement',
+      backStep: 'build',
       backLabel: '返回 STEP 4 整改复审 →',
     };
   } else if (pendingDecisionKind === 'review_recheck') {
@@ -829,7 +835,7 @@ export function deriveStep5Gate({
       tone: 'warn',
       interceptTag: true,
       message: '新一轮整改交付已完成，上一轮评审报告已过期，请先返回 STEP 4 执行 AI 代码复审后再打 tag。',
-      backStep: 'implement',
+      backStep: 'build',
       backLabel: '返回 STEP 4 执行复审 →',
     };
   }
@@ -893,7 +899,7 @@ export function deriveStep5Gate({
   }
 
   // phase === 'pending'：若已有 gateBlock（如 reviewBlockedBeforeBuild / reworkRunning / reviewStepDoing），
-  // 由门禁条展示唯一「返回 STEP 4」主按钮，避免底部再重复渲染第二个返回按钮。
+  // 由门禁条展示唯一「返回 Build」主按钮，避免底部再重复渲染第二个返回按钮。
   if (gateBlock) {
     const runningBlock = reworkRunning || reviewStepDoing;
     return {
@@ -915,11 +921,11 @@ export function deriveStep5Gate({
     };
   }
 
-  let backTargetStep = 'implement';
+  let backTargetStep = 'build';
   let backToImplementLabel = '返回 STEP 4 查看执行与评审进度 →';
   if (needsInputs || guidancePendingAdmit || pendingDecisionKind === 'admit') {
-    backTargetStep = 'admit';
-    backToImplementLabel = '前往 STEP 0 补齐准入 →';
+    backTargetStep = 'prepare';
+    backToImplementLabel = '前往 STEP 1 补齐准入 →';
   } else if (pendingDecisionKind === 'ai_clarify' || pendingDecisionKind === 'clarification') {
     backTargetStep = 'clarify';
     backToImplementLabel = '前往 STEP 2 回答澄清 →';
@@ -928,7 +934,7 @@ export function deriveStep5Gate({
     backToImplementLabel = '前往 STEP 3 完成方案与任务 →';
   } else if (['', 'idea', 'draft'].includes(run)) {
     if (!hasSpec) {
-      backTargetStep = 'specify';
+      backTargetStep = 'prepare';
       backToImplementLabel = '前往 STEP 1 生成 Spec →';
     } else if (!hasPlan) {
       backTargetStep = 'plan';
@@ -958,7 +964,7 @@ export function deriveStep5Gate({
   };
 }
 
-// STEP 4（Implement 测试与评审）代码评审通过/完成后的全态下一步引导派生（#IL29EY / #IL29HO）：
+// Build（STEP 4：实现与评审）代码评审通过/完成后的全态下一步引导派生（#IL29EY / #IL29HO）：
 //   - 与现有 changes_requested / rework_pending / review_recheck / reworkRunning / reviewRunning 等整改/阻塞态严格互斥，
 //     这些状态统一返回 null，避免与原有整改卡片重复或冲突。
 //   - 覆盖五种非阻塞状态：

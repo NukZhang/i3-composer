@@ -21,13 +21,46 @@ type ItemDocStatus struct {
 	Source  string `json:"source,omitempty"`
 }
 
-// ItemGuidanceStage 表示工作项交付 / Spec Kit 轨道上的单个阶段。
+// ItemGuidanceStage 表示工作项五步轨道上的单个阶段。
+//
+// 键、序号、名称与说明只有 item_stage.go 一处定义：这里不再各自拼字符串，
+// 前端步骤条、引导与审计快照读到的都是同一份（Gitee #IL2RJC）。
 type ItemGuidanceStage struct {
-	Key     string `json:"key"`     // admit | specify | clarify | plan | implement | tag
-	Index   int    `json:"index"`   // 0..5
-	Label   string `json:"label"`   // 阶段名
-	Status  string `json:"status"`  // pending | waiting | running | done | blocked | skipped
-	Summary string `json:"summary"` // 一句话真实状态
+	Key     string   `json:"key"`               // prepare | clarify | plan | build | verify
+	Index   int      `json:"index"`             // 1..5
+	Name    string   `json:"name"`              // Prepare/Specify | Clarify | Plan | Build | Verify
+	Label   string   `json:"label"`             // 中文阶段名
+	Status  string   `json:"status"`            // pending | waiting | running | done | blocked | skipped
+	Summary string   `json:"summary"`           // 一句话真实状态
+	Unknown []string `json:"unknown,omitempty"` // 判不了/不该虚标绿的地方，页面如实展示
+	// Halves 是合成阶段拆开的两半（目前只有 Prepare：准入 + 规格）。
+	// 页面据此在同一个面板里分开说「准入判过什么」与「spec.md 是哪一版」。
+	Halves []ItemStageHalf `json:"halves,omitempty"`
+}
+
+// prepareHalves 从已算好的管线里取 Prepare 的两半（准入 + 规格）。
+//
+// 不再重算：管线里那两份就是页面看到的同一份，避免「合成状态」与「拆开说」两处漂移。
+func prepareHalves(pipeline []ItemGuidanceStage) struct{ admit, spec ItemStageHalf } {
+	out := struct{ admit, spec ItemStageHalf }{}
+	for _, st := range pipeline {
+		if st.Key != ItemStagePrepare {
+			continue
+		}
+		if len(st.Halves) > 0 {
+			out.admit = st.Halves[0]
+		}
+		if len(st.Halves) > 1 {
+			out.spec = st.Halves[1]
+		}
+	}
+	return out
+}
+
+// ItemStageHalf 是合成阶段里的一半结论（目前只有 Prepare 由准入与规格两半合成）。
+type ItemStageHalf struct {
+	Status  string `json:"status"`
+	Summary string `json:"summary"`
 }
 
 // ItemStageSnapshot 表示历史已完成工作项在缺少独立 AI Spec 产出时的只读阶段证据快照（#IL2326）。
@@ -116,6 +149,14 @@ type ItemGuidance struct {
 	ReworkRunning    bool                 `json:"reworkRunning,omitempty"`
 	ReworkStage      string               `json:"reworkStage,omitempty"`
 	StageEvidence    *ItemStageEvidence   `json:"stageEvidence,omitempty"`
+	// PrepareAdmit / PrepareSpec 是 Prepare 合成前的两半结论（Gitee #IL2RJC）。
+	// 页面在 Prepare 面板里要分别展示「准入核查」与「spec.md」，不能只给一个合成状态：
+	// 合成状态是 done 时也可能只是「准入过了、spec 沿用基线」，那是两件不同的事。
+	PrepareAdmit ItemStageHalf `json:"prepareAdmit"`
+	PrepareSpec  ItemStageHalf `json:"prepareSpec"`
+	// StageRecords 是五步「谁做的、什么模型、输入哪一版」的成文结论（Gitee #IL2RJC）。
+	// 字段全部来自账本已有记录；缺的就写进 Unknown，不拿配置默认值补。
+	StageRecords []ItemStageRecord `json:"stageRecords"`
 }
 
 // ItemGuidanceInput 是计算工作项引导视图所需的全部事实输入。
@@ -174,6 +215,30 @@ type ItemGuidanceInput struct {
 	ReworkRunning         bool
 	ReworkStage           string
 	StageEvidence         *ItemStageEvidence
+	// 五步口径下每步的真实模型与输入版本（Gitee #IL2RJC）：没记就留空，
+	// 由 BuildItemGuidance 落成「判不了」，不拿配置默认值冒充实际调用。
+	StageModels        ItemStageModels
+	StageInputVersions ItemStageInputVersions
+}
+
+// ItemStageModels 是五步各自的真实模型名。空串 = 账本没记（人做的或历史记录缺字段）。
+type ItemStageModels struct {
+	Prepare string
+	Clarify string
+	Plan    string
+	Build   string
+}
+
+// ItemStageInputVersions 是五步各自「读的哪一版输入」的成文说明。
+//
+// 用文字而不是结构：输入可能是 Backlog 版本、AD 版本、提交号或验收清单绑定的提交，
+// 页面要能原样说清「这一版是什么」，而不是让读的人再猜一遍字段含义。
+type ItemStageInputVersions struct {
+	Prepare string
+	Clarify string
+	Plan    string
+	Build   string
+	Verify  string
 }
 
 // AIReviewBlocker 描述 AI 代码评审确认的一条可机读阻塞缺陷，供下游 AI 研发自动整改定点修复（#IL281E）。
@@ -666,6 +731,7 @@ func BuildItemGuidance(in ItemGuidanceInput) ItemGuidance {
 	}
 	decision := buildPendingDecision(in, suggestions)
 	pipeline := buildGuidancePipeline(in, decision)
+	halves := prepareHalves(pipeline)
 	specLocked, specLockedReason, reviewLocked := ComputeSpecLock(in.Run, in.Tag, in.WaitingForTag, in.ReadOnly)
 	var admitChecks []AdmitCheck
 	if len(in.Admit.Checks) > 0 {
@@ -695,7 +761,87 @@ func BuildItemGuidance(in ItemGuidanceInput) ItemGuidance {
 		ReworkRunning:    in.ReworkRunning,
 		ReworkStage:      in.ReworkStage,
 		StageEvidence:    in.StageEvidence,
+		PrepareAdmit:     halves.admit,
+		PrepareSpec:      halves.spec,
+		StageRecords:     buildStageRecords(in, pipeline),
 	}
+}
+
+// buildStageRecords 把五步的「谁做的、什么模型、输入哪一版」落成一份结论。
+//
+// 判断依据只有账本里已有的事实：模型名来自协作记录的 model 字段，输入版本来自
+// 投影里的 Backlog / AD / 提交号 / 验收清单绑定提交。某一步没记模型时如实写
+// 「判不了」而不是空着——空着会被读成「没有」，写出来才是「没记」。
+func buildStageRecords(in ItemGuidanceInput, pipeline []ItemGuidanceStage) []ItemStageRecord {
+	models := map[string]string{
+		ItemStagePrepare: in.StageModels.Prepare,
+		ItemStageClarify: in.StageModels.Clarify,
+		ItemStagePlan:    in.StageModels.Plan,
+		ItemStageBuild:   in.StageModels.Build,
+	}
+	versions := map[string]string{
+		ItemStagePrepare: in.StageInputVersions.Prepare,
+		ItemStageClarify: in.StageInputVersions.Clarify,
+		ItemStagePlan:    in.StageInputVersions.Plan,
+		ItemStageBuild:   in.StageInputVersions.Build,
+		ItemStageVerify:  in.StageInputVersions.Verify,
+	}
+	// 谁是「做的人」：模型有记录就是 Agent 做的；澄清回答是人落的账，标 human；
+	// 其余（没有 AI 记录、也没人落账）留空，Unknown 里说明判不了。
+	humanStages := map[string]string{
+		ItemStageClarify: "human", // 澄清的最终拍板由人落账（clarify_answer）
+		ItemStageVerify:  "human", // 验收与打 tag 是人工闸
+	}
+	stageByKey := map[string]ItemGuidanceStage{}
+	for _, st := range pipeline {
+		stageByKey[st.Key] = st
+	}
+
+	out := make([]ItemStageRecord, 0, len(itemStageDefs))
+	for _, def := range itemStageDefs {
+		st := stageByKey[def.Key]
+		rec := ItemStageRecord{
+			Key: def.Key, Name: def.Name, Label: def.Label,
+			Model: models[def.Key], InputVersion: versions[def.Key],
+			Text: stageRecordText(st),
+		}
+		switch {
+		case st.Status == "skipped":
+			// 跳过的步骤既没调模型，也没读那一版输入：它是「沿用基线/不适用」，
+			// 记成 agent 或 human 都会读成「有人在这一步做过事」。
+			rec.Actor = "system"
+			rec.Model, rec.InputVersion = "", ""
+		case strings.TrimSpace(rec.Model) != "":
+			rec.Actor = "agent"
+		case humanStages[def.Key] != "" && st.Status != "pending":
+			rec.Actor = humanStages[def.Key]
+		}
+		if st.Status == "pending" {
+			// 还没开始的步骤同样不该带输入版本：那一版它还没读过。
+			rec.InputVersion = ""
+		}
+		if st.Status == "done" && rec.Model == "" && rec.Actor != "human" {
+			// 这一步做完了，但账本里没有模型记录：可能是确定性基线产出，也可能是人工写入。
+			// 两种都可能时只能说判不了，不能替它挑一个说法。
+			rec.Unknown = "账本没有记这一步用的是哪个模型（可能是系统基线产出，也可能是人写的）"
+		}
+		if st.Status == "done" && rec.InputVersion == "" {
+			rec.Unknown = strings.TrimSpace(rec.Unknown + "；" + "账本没有记这一步读的是哪一版输入")
+			rec.Unknown = strings.TrimPrefix(rec.Unknown, "；")
+		}
+		out = append(out, rec)
+	}
+	return out
+}
+
+// stageRecordText 是每一步的一句话摘要：状态 + 现有说明，外加判不了的地方。
+func stageRecordText(st ItemGuidanceStage) string {
+	parts := []string{st.Status}
+	if strings.TrimSpace(st.Summary) != "" {
+		parts = append(parts, st.Summary)
+	}
+	parts = append(parts, st.Unknown...)
+	return strings.Join(parts, " · ")
 }
 
 func buildAdmitSuggestions(in ItemGuidanceInput) ItemAdmitSuggestions {
@@ -737,7 +883,7 @@ func buildPendingDecision(in ItemGuidanceInput, suggestions ItemAdmitSuggestions
 		return &ItemPendingDecision{
 			Kind:    "rework_running",
 			Level:   "L1",
-			Stage:   "Implement 测试",
+			Stage:   ItemStageLabel(ItemStageBuild),
 			Title:   "AI 研发正在自动整改并复审（评审通过前不放行验收）",
 			Summary: stage,
 		}
@@ -752,7 +898,7 @@ func buildPendingDecision(in ItemGuidanceInput, suggestions ItemAdmitSuggestions
 		return &ItemPendingDecision{
 			Kind:    "review_running",
 			Level:   "L1",
-			Stage:   "Implement 测试",
+			Stage:   ItemStageLabel(ItemStageBuild),
 			Title:   "正在执行 AI 代码评审（review.md 生成中…）",
 			Summary: stage,
 		}
@@ -765,7 +911,7 @@ func buildPendingDecision(in ItemGuidanceInput, suggestions ItemAdmitSuggestions
 			return &ItemPendingDecision{
 				Kind:      "clarification",
 				Level:     "L2",
-				Stage:     "Clarify 澄清",
+				Stage:     ItemStageLabel(ItemStageClarify),
 				Title:     fmt.Sprintf("业务规格有 %d 项待澄清问题，补充后自动进入方案确认", len(in.Spec.Questions)),
 				Summary:   "规格交付已暂停在澄清节点，在下方业务规格表单补齐缺失决定并保存后，将自动恢复生成方案。",
 				Questions: in.Spec.Questions,
@@ -778,7 +924,7 @@ func buildPendingDecision(in ItemGuidanceInput, suggestions ItemAdmitSuggestions
 			return &ItemPendingDecision{
 				Kind:    "plan_review",
 				Level:   "L2",
-				Stage:   "Plan & Tasks",
+				Stage:   ItemStageLabel(ItemStagePlan),
 				Title:   "Spec Kit 方案与任务文档已就绪，请审阅并拍板",
 				Summary: "已生成 spec.md、plan.md、data-model.md、contracts/http.md 与 tasks.md；确认方案后将自动进入编码与真实测试。",
 				Actions: []ItemDecisionAction{
@@ -794,7 +940,7 @@ func buildPendingDecision(in ItemGuidanceInput, suggestions ItemAdmitSuggestions
 			return &ItemPendingDecision{
 				Kind:    "plan_revise",
 				Level:   "L2",
-				Stage:   "Plan & Tasks",
+				Stage:   ItemStageLabel(ItemStagePlan),
 				Title:   "技术方案已退回，等待调整后重出方案",
 				Summary: summary,
 				Actions: []ItemDecisionAction{
@@ -816,7 +962,7 @@ func buildPendingDecision(in ItemGuidanceInput, suggestions ItemAdmitSuggestions
 			return &ItemPendingDecision{
 				Kind:    "review_rework",
 				Level:   "L2",
-				Stage:   "Implement 测试",
+				Stage:   ItemStageLabel(ItemStageBuild),
 				Title:   "AI 代码评审未通过（需修改），请交回 AI 研发自动整改直至评审通过",
 				Summary: summary,
 				Actions: []ItemDecisionAction{
@@ -831,7 +977,7 @@ func buildPendingDecision(in ItemGuidanceInput, suggestions ItemAdmitSuggestions
 			return &ItemPendingDecision{
 				Kind:    "review_recheck",
 				Level:   "L2",
-				Stage:   "Implement 测试",
+				Stage:   ItemStageLabel(ItemStageBuild),
 				Title:   fmt.Sprintf("第 %d 轮整改交付已完成，请运行 AI 代码复审验证问题是否关闭", in.ReworkCount),
 				Summary: "新一轮代码提交与机器测试证据已产出；点击复审确认评审问题关闭后再放行至 STEP 5 验收打 tag。",
 				Actions: []ItemDecisionAction{
@@ -870,7 +1016,7 @@ func buildPendingDecision(in ItemGuidanceInput, suggestions ItemAdmitSuggestions
 		return &ItemPendingDecision{
 			Kind:    "tag",
 			Level:   "L2",
-			Stage:   "Verify & Tag",
+			Stage:   ItemStageLabel(ItemStageVerify),
 			Title:   title,
 			Summary: summary,
 			Actions: []ItemDecisionAction{
@@ -892,7 +1038,7 @@ func buildPendingDecision(in ItemGuidanceInput, suggestions ItemAdmitSuggestions
 		return &ItemPendingDecision{
 			Kind:      "ai_clarify",
 			Level:     "L2",
-			Stage:     "Clarify 澄清",
+			Stage:     ItemStageLabel(ItemStageClarify),
 			Title:     fmt.Sprintf("AI 已生成 spec.md 并提出 %d 个业务澄清问题，等你拍板", len(qs)),
 			Summary:   "在下方直接回复你的业务决定后，系统将记录决策事实并自动调用 AI 结合 AD 架构生成 plan.md 与实施任务。",
 			Questions: qs,
@@ -913,7 +1059,7 @@ func buildPendingDecision(in ItemGuidanceInput, suggestions ItemAdmitSuggestions
 		return &ItemPendingDecision{
 			Kind:    "ai_plan_ready",
 			Level:   "L2",
-			Stage:   "Plan & Tasks",
+			Stage:   ItemStageLabel(ItemStagePlan),
 			Title:   title,
 			Summary: summary,
 			Actions: []ItemDecisionAction{
@@ -930,7 +1076,7 @@ func buildPendingDecision(in ItemGuidanceInput, suggestions ItemAdmitSuggestions
 		return &ItemPendingDecision{
 			Kind:    "ai_plan_stale",
 			Level:   "L2",
-			Stage:   "Plan & Tasks",
+			Stage:   ItemStageLabel(ItemStagePlan),
 			Title:   "最新澄清已更新，建议重新生成 plan.md",
 			Summary: "最新业务澄清晚于当前技术方案（plan.md），建议重新生成方案与任务清单，确保接口契约与实现口径与最新澄清保持一致。",
 			Actions: []ItemDecisionAction{
@@ -959,7 +1105,7 @@ func buildPendingDecision(in ItemGuidanceInput, suggestions ItemAdmitSuggestions
 		return &ItemPendingDecision{
 			Kind:    "rework_pending",
 			Level:   "L2",
-			Stage:   "Implement 测试",
+			Stage:   ItemStageLabel(ItemStageBuild),
 			Title:   title,
 			Summary: reason,
 			Actions: []ItemDecisionAction{
@@ -983,7 +1129,7 @@ func buildPendingDecision(in ItemGuidanceInput, suggestions ItemAdmitSuggestions
 		return &ItemPendingDecision{
 			Kind:    "admit",
 			Level:   "L2",
-			Stage:   "准入预检",
+			Stage:   ItemStageLabel(ItemStagePrepare),
 			Title:   fmt.Sprintf("启动前还差 %d 项准入确认，补齐后即可开干", len(in.Admit.Reasons)),
 			Summary: summary,
 			Reasons: reasons,
@@ -1006,7 +1152,7 @@ func buildPendingDecision(in ItemGuidanceInput, suggestions ItemAdmitSuggestions
 		return &ItemPendingDecision{
 			Kind:    "intervene",
 			Level:   "L2",
-			Stage:   "Implement 测试",
+			Stage:   ItemStageLabel(ItemStageBuild),
 			Title:   "本轮执行受阻或失败，处理后可重新发起",
 			Summary: reason,
 			Actions: []ItemDecisionAction{
@@ -1023,159 +1169,232 @@ func buildGuidancePipeline(in ItemGuidanceInput, decision *ItemPendingDecision) 
 	running := in.Run == "running"
 	failedOrBlocked := in.Run == "blocked" || in.Run == "failed"
 
-	// 阶段 0：准入预检
-	admitSt, admitSum := "pending", "待预检"
-	switch {
-	case tagged || in.WaitingForTag || running || in.Admit.Pass:
-		admitSt, admitSum = "done", "准入已满足"
-	case decision != nil && decision.Kind == "admit":
-		admitSt, admitSum = "waiting", fmt.Sprintf("缺 %d 项待补", len(in.Admit.Reasons))
-	default:
-		admitSt, admitSum = "pending", "待检查"
-	}
+	admitSt, admitSum := prepareAdmitStatus(in, decision)
+	specSt, specSum := prepareSpecStatus(in)
+	clarifySt, clarifySum := clarifyStageStatus(in, decision)
+	planSt, planSum := planStageStatus(in, decision)
+	buildSt, buildSum := buildStageStatus(in, tagged, running, failedOrBlocked)
+	verifySt, verifySum := verifyStageStatus(in, decision, tagged)
 
-	// 阶段 1：Specify 规格
-	// 严禁在无独立 spec.md 产出时借机器步数虚标 done（绿勾）；历史未独立生成项如实标 skipped（#IL2326）。
-	specSt, specSum := "pending", "待生成"
+	// Prepare 由准入与规格两半合成一步：两半的结论不能互相覆盖，也不能把
+	// 「沿用单元基线」说成「已独立生成 spec.md」（#IL2326 的诚实口径）。
+	prepareSt, prepareSum, prepareUnknown := mergePrepareStage(admitSt, admitSum, specSt, specSum)
+
+	statuses := map[string]struct {
+		st, sum string
+		unknown []string
+	}{
+		ItemStagePrepare: {prepareSt, prepareSum, prepareUnknown},
+		ItemStageClarify: {clarifySt, clarifySum, nil},
+		ItemStagePlan:    {planSt, planSum, nil},
+		ItemStageBuild:   {buildSt, buildSum, nil},
+		ItemStageVerify:  {verifySt, verifySum, nil},
+	}
+	out := make([]ItemGuidanceStage, 0, len(itemStageDefs))
+	for _, def := range itemStageDefs {
+		s := statuses[def.Key]
+		stage := ItemGuidanceStage{
+			Key: def.Key, Index: def.Index, Name: def.Name, Label: def.Label,
+			Status: s.st, Summary: s.sum, Unknown: s.unknown,
+		}
+		if def.Key == ItemStagePrepare {
+			stage.Halves = []ItemStageHalf{
+				{Status: admitSt, Summary: admitSum},
+				{Status: specSt, Summary: specSum},
+			}
+		}
+		out = append(out, stage)
+	}
+	return out
+}
+
+// prepareAdmitStatus 是 Prepare 里准入那一半：入口准入的结论就是它的判据。
+func prepareAdmitStatus(in ItemGuidanceInput, decision *ItemPendingDecision) (string, string) {
+	tagged := in.Tag != "" || in.Run == "tagged" || in.Run == "published"
+	switch {
+	case tagged || in.WaitingForTag || in.Run == "running" || in.Admit.Pass:
+		return "done", "准入已满足"
+	case decision != nil && decision.Kind == "admit":
+		return "waiting", fmt.Sprintf("缺 %d 项待补", len(in.Admit.Reasons))
+	}
+	return "pending", "待检查"
+}
+
+// prepareSpecStatus 是 Prepare 里规格那一半。
+//
+// 严禁在无独立 spec.md 产出时借机器步数虚标 done（绿勾）；历史未独立生成项
+// 如实标 skipped（#IL2326）。
+func prepareSpecStatus(in ItemGuidanceInput) (string, string) {
+	tagged := in.Tag != "" || in.Run == "tagged" || in.Run == "published"
+	running := in.Run == "running"
 	switch {
 	case in.AISpecReady:
-		specSt = "done"
 		if strings.TrimSpace(in.AISpecModel) != "" {
-			specSum = "AI spec.md 已生成"
-		} else {
-			specSum = "spec.md 已生成（基线）"
+			return "done", "AI spec.md 已生成"
 		}
+		return "done", "spec.md 已生成（基线）"
 	case in.Spec != nil && strings.TrimSpace(in.Spec.Docs.Spec) != "":
-		specSt, specSum = "done", "spec.md 已生成"
+		return "done", "spec.md 已生成"
 	case running && in.Step == 0:
-		specSt, specSum = "running", "正在生成 spec.md…"
+		return "running", "正在生成 spec.md…"
 	case tagged || in.WaitingForTag || (running && in.Step > 0):
-		specSt, specSum = "skipped", "沿用单元基线"
+		return "skipped", "沿用单元基线"
 	case in.Spec != nil && in.Spec.Stage == SpecDraft:
-		specSt, specSum = "pending", "规格草稿待发起"
+		return "pending", "规格草稿待发起"
 	}
+	return "pending", "待生成"
+}
 
-	// 阶段 2：Clarify 澄清
+// clarifyStageStatus 是 Clarify 这一格。
+func clarifyStageStatus(in ItemGuidanceInput, decision *ItemPendingDecision) (string, string) {
+	tagged := in.Tag != "" || in.Run == "tagged" || in.Run == "published"
+	running := in.Run == "running"
 	clarifyDone := in.AIClarifyAnswered || in.AIClarifyAutoResolved || in.AIClarifyChecked
-	clarifySt, clarifySum := "pending", "按需触发"
 	switch {
 	case decision != nil && decision.Kind == "ai_clarify":
-		clarifySt, clarifySum = "waiting", fmt.Sprintf("AI 问了 %d 题", len(in.AIClarifyQuestions))
+		return "waiting", fmt.Sprintf("AI 问了 %d 题", len(in.AIClarifyQuestions))
 	case in.AIClarifyAnswered:
-		clarifySt, clarifySum = "done", "业务澄清已落账"
+		return "done", "业务澄清已落账"
 	case in.AIClarifyAutoResolved:
-		clarifySt, clarifySum = "done", "直通采纳推荐方案"
+		return "done", "直通采纳推荐方案"
 	case in.AIClarifyChecked:
-		clarifySt, clarifySum = "done", "口径核查无阻塞"
+		return "done", "口径核查无阻塞"
 	case in.Spec != nil && in.Spec.Stage == SpecClarification:
-		clarifySt, clarifySum = "waiting", fmt.Sprintf("待澄清 %d 项", len(in.Spec.Questions))
+		return "waiting", fmt.Sprintf("待澄清 %d 项", len(in.Spec.Questions))
 	case in.Spec != nil && (in.Spec.Stage == SpecReview || in.Spec.Stage == SpecReturned || in.Spec.Stage == SpecApproved || in.Spec.Stage == SpecRunning || in.Spec.Stage == SpecVerified):
-		clarifySt, clarifySum = "done", "澄清已完成"
+		return "done", "澄清已完成"
 	case in.AISpecReady && len(in.AIClarifyQuestions) == 0:
-		clarifySt, clarifySum = "done", "无待澄清项"
+		return "done", "无待澄清项"
 	case running && in.AISpecReady && !clarifyDone && in.Step == 0:
-		clarifySt, clarifySum = "running", "正在核查澄清项…"
+		return "running", "正在核查澄清项…"
 	case tagged || in.WaitingForTag || (running && in.Step > 1):
-		clarifySt, clarifySum = "skipped", "未留独立澄清"
+		return "skipped", "未留独立澄清"
 	}
+	return "pending", "按需触发"
+}
 
-	// 阶段 3：Plan & Tasks
+// planStageStatus 是 Plan 这一格。判定顺序里「过期」排在「已生成」之前：
+// 澄清更新晚于方案时，方案在账本里仍是一条真实记录，但它已经不是当前口径的方案。
+func planStageStatus(in ItemGuidanceInput, decision *ItemPendingDecision) (string, string) {
+	tagged := in.Tag != "" || in.Run == "tagged" || in.Run == "published"
+	running := in.Run == "running"
+	clarifyDone := in.AIClarifyAnswered || in.AIClarifyAutoResolved || in.AIClarifyChecked
 	specLocked, _, _ := ComputeSpecLock(in.Run, in.Tag, in.WaitingForTag, in.ReadOnly)
-	planSt, planSum := "pending", "待方案确认"
 	switch {
 	case !specLocked && (isAIPlanStale(in) || (decision != nil && decision.Kind == "ai_plan_stale")):
-		planSt, planSum = "waiting", "澄清已更新 · 建议重出方案"
+		return "waiting", "澄清已更新 · 建议重出方案"
 	case in.AIPlanReady:
-		planSt = "done"
 		if strings.TrimSpace(in.AIPlanModel) != "" {
-			planSum = "AI 方案已生成"
-		} else {
-			planSum = "plan.md 已生成（基线）"
+			return "done", "AI 方案已生成"
 		}
+		return "done", "plan.md 已生成（基线）"
 	case decision != nil && decision.Kind == "ai_plan_ready":
-		planSt, planSum = "waiting", "可生成 AI 方案"
+		return "waiting", "可生成 AI 方案"
 	case in.Spec != nil && in.Spec.Stage == SpecReview:
-		planSt, planSum = "waiting", "待你拍板方案"
+		return "waiting", "待你拍板方案"
 	case in.Spec != nil && in.Spec.Stage == SpecReturned:
-		planSt, planSum = "waiting", "方案已退回"
+		return "waiting", "方案已退回"
 	case in.Spec != nil && (in.Spec.Stage == SpecApproved || in.Spec.Stage == SpecRunning || in.Spec.Stage == SpecVerified):
-		planSt, planSum = "done", "方案已确认"
+		return "done", "方案已确认"
 	case running && in.AISpecReady && (clarifyDone || len(in.AIClarifyQuestions) == 0) && in.Step == 0:
-		planSt, planSum = "running", "正在生成 plan.md…"
+		return "running", "正在生成 plan.md…"
 	case tagged || in.WaitingForTag || (running && in.Step > 2):
-		planSt, planSum = "skipped", "沿用单元方案"
+		return "skipped", "沿用单元方案"
 	}
+	return "pending", "待方案确认"
+}
 
-	// 阶段 4：Implement & Test
-	implSt, implSum := "pending", "等待执行"
+// buildStageStatus 是 Build 这一格：机器链路（生成源码 / 收敛 / 提交 / 测试 /
+// 评审 / 构建）是它内部的格子，这里只把「整步跑到哪」折成一个状态。
+func buildStageStatus(in ItemGuidanceInput, tagged, running, failedOrBlocked bool) (string, string) {
+	truncate := func(s string, fallback string) string {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			s = fallback
+		}
+		if rs := []rune(s); len(rs) > 22 {
+			s = string(rs[:22]) + "…"
+		}
+		return s
+	}
 	switch {
 	case in.ReworkRunning:
-		sum := strings.TrimSpace(in.ReworkStage)
-		if sum == "" {
-			sum = "AI 研发自动整改复审中…"
-		}
-		if rs := []rune(sum); len(rs) > 22 {
-			sum = string(rs[:22]) + "…"
-		}
-		implSt, implSum = "running", sum
+		return "running", truncate(in.ReworkStage, "AI 研发自动整改复审中…")
 	case in.ReviewRunning:
-		sum := strings.TrimSpace(in.ReviewStage)
-		if sum == "" {
-			sum = "AI 代码评审中…"
-		}
-		if rs := []rune(sum); len(rs) > 22 {
-			sum = string(rs[:22]) + "…"
-		}
-		implSt, implSum = "running", sum
+		return "running", truncate(in.ReviewStage, "AI 代码评审中…")
 	case in.WaitingForTag && in.ReviewVerdict == "changes_requested" && !in.ReviewStale:
-		implSt, implSum = "blocked", "AI 评审需修改 · 需交回研发"
+		return "blocked", "AI 评审需修改 · 需交回研发"
 	case in.Run == "blocked" && in.ReviewVerdict == "changes_requested" && !in.ReviewStale:
-		implSt, implSum = "blocked", "AI 评审未通过 · 已拦截构建"
+		return "blocked", "AI 评审未通过 · 已拦截构建"
 	case in.Run == "blocked" && in.ReworkCount > 0:
-		implSt, implSum = "blocked", fmt.Sprintf("第 %d 轮整改中 · 待 AI/研发修复", in.ReworkCount)
+		return "blocked", fmt.Sprintf("第 %d 轮整改中 · 待 AI/研发修复", in.ReworkCount)
 	case in.WaitingForTag && in.ReviewStale && in.ReworkCount > 0:
-		implSt, implSum = "waiting", fmt.Sprintf("第 %d 轮重跑完成 · 待 AI 复审", in.ReworkCount)
+		return "waiting", fmt.Sprintf("第 %d 轮重跑完成 · 待 AI 复审", in.ReworkCount)
 	case tagged || in.WaitingForTag || (in.Spec != nil && in.Spec.Stage == SpecVerified):
-		if in.WaitingForTag && in.ReviewVerdict == "pass" && !in.ReviewStale {
-			implSt, implSum = "done", "测试与 AI 评审通过"
-		} else if in.TestTotal > 0 {
-			if in.TestScope == "scaffold" {
-				implSt, implSum = "done", fmt.Sprintf("脚手架 %d/%d 通过", in.TestPass, in.TestTotal)
-			} else {
-				implSt, implSum = "done", fmt.Sprintf("测试 %d/%d 通过", in.TestPass, in.TestTotal)
-			}
-		} else {
-			implSt, implSum = "done", "机器步骤已完成"
+		switch {
+		case in.WaitingForTag && in.ReviewVerdict == "pass" && !in.ReviewStale:
+			return "done", "测试与 AI 评审通过"
+		case in.TestTotal > 0 && in.TestScope == "scaffold":
+			return "done", fmt.Sprintf("脚手架 %d/%d 通过", in.TestPass, in.TestTotal)
+		case in.TestTotal > 0:
+			return "done", fmt.Sprintf("测试 %d/%d 通过", in.TestPass, in.TestTotal)
 		}
+		return "done", "机器步骤已完成"
 	case failedOrBlocked:
-		implSt, implSum = "blocked", "受阻或失败"
+		return "blocked", "受阻或失败"
 	case running || (in.Spec != nil && in.Spec.Stage == SpecRunning):
-		implSt, implSum = "running", fmt.Sprintf("执行中（第 %d/%d 步）", minInt(in.Step+1, maxInt(in.StepsTotal, 1)), maxInt(in.StepsTotal, 1))
+		return "running", fmt.Sprintf("执行中（第 %d/%d 步）", minInt(in.Step+1, maxInt(in.StepsTotal, 1)), maxInt(in.StepsTotal, 1))
 	}
+	return "pending", "等待执行"
+}
 
-	// 阶段 5：Verify & Tag
-	tagSt, tagSum := "pending", "交付闸"
+// verifyStageStatus 是 Verify 这一格：验收用例与人工验收，打 tag 之前必须先过它。
+func verifyStageStatus(in ItemGuidanceInput, decision *ItemPendingDecision, tagged bool) (string, string) {
 	switch {
 	case tagged:
-		label := "已打 tag"
 		if in.Tag != "" {
-			label = "已打 " + in.Tag
+			return "done", "已打 " + in.Tag
 		}
-		tagSt, tagSum = "done", label
+		return "done", "已打 tag"
 	case in.ReworkRunning || in.ReviewRunning || (decision != nil && (decision.Kind == "review_rework" || decision.Kind == "rework_pending" || decision.Kind == "review_recheck" || decision.Kind == "rework_running" || decision.Kind == "review_running")):
-		tagSt, tagSum = "pending", "待评审通过后放行"
+		return "pending", "待评审通过后放行"
 	case in.WaitingForTag:
-		tagSt, tagSum = "waiting", "等你验收打 tag"
+		return "waiting", "等你验收打 tag"
 	}
+	return "pending", "交付闸"
+}
 
-	return []ItemGuidanceStage{
-		{Key: "admit", Index: 0, Label: "准入预检", Status: admitSt, Summary: admitSum},
-		{Key: "specify", Index: 1, Label: "Specify 规格", Status: specSt, Summary: specSum},
-		{Key: "clarify", Index: 2, Label: "Clarify 澄清", Status: clarifySt, Summary: clarifySum},
-		{Key: "plan", Index: 3, Label: "Plan & Tasks", Status: planSt, Summary: planSum},
-		{Key: "implement", Index: 4, Label: "Implement 测试", Status: implSt, Summary: implSum},
-		{Key: "tag", Index: 5, Label: "Verify & Tag", Status: tagSt, Summary: tagSum},
+// mergePrepareStage 把准入与规格两半合成 Prepare 一步。
+//
+// 优先级按「现在最该人动手的那件事」排：待补准入 > 正在生成 > 待生成规格 >
+// 已完成。历史项（机器链路跑完、未独立生成 spec.md）不虚标 green：状态仍是
+// done，但把「沿用单元基线」写进 summary 与 unknown，页面如实展示。
+func mergePrepareStage(admitSt, admitSum, specSt, specSum string) (string, string, []string) {
+	sum := func(parts ...string) string {
+		out := make([]string, 0, len(parts))
+		for _, p := range parts {
+			if strings.TrimSpace(p) != "" {
+				out = append(out, p)
+			}
+		}
+		return strings.Join(out, " · ")
 	}
+	switch {
+	case admitSt == "waiting":
+		return "waiting", sum(admitSum, specSum), nil
+	case admitSt == "running" || specSt == "running":
+		return "running", sum(admitSum, specSum), nil
+	case specSt == "skipped" && admitSt == "done":
+		return "done", sum(admitSum, specSum), []string{"spec.md 未独立生成：沿用单元基线"}
+	case specSt == "skipped":
+		return "skipped", sum(admitSum, specSum), nil
+	case admitSt == "done" && specSt == "done":
+		return "done", sum(admitSum, specSum), nil
+	case specSt == "done":
+		// 规格有了，准入还没判：这一步没完，别用规格的 done 冒充整步完成。
+		return "pending", sum(admitSum, specSum), nil
+	}
+	return "pending", sum(admitSum, specSum), nil
 }
 
 func containsString(list []string, target string) bool {

@@ -1,0 +1,14 @@
+PASS 接口返回五步定义 :: ["prepare","clarify","plan","build","verify"]
+PASS guidance 管线是五步且顺序一致 :: ["1:prepare","2:clarify","3:plan","4:build","5:verify"]
+PASS 每步都有记录条目（谁做的/模型/输入版本） :: ["prepare:-/-/Backlog 1.0.1","clarify:system/-/-","plan:system/-/-","build:-/-/提交 1.0.1","verify:human/-/验收清单 @ 1.0.1"]
+PASS Prepare 拆成准入与规格两半 :: {"admit":{"status":"done","summary":"准入已满足"},"spec":{"status":"skipped","summary":"沿用单元基线"}}
+PASS 步骤条显示五步中文名 :: ["准备与规格","业务澄清","方案与任务","实现与评审","验收与打 tag"]
+PASS 步骤条序号是 STEP 1..5 :: ["STEP 1","STEP 2","STEP 3","STEP 4","STEP 5"]
+PASS STEP 1 prepare 能读到记录与重跑入口 :: {"model":"未记录（判不了）","input":"Backlog 1.0.1","rerun":"重跑 STEP 1 · 准备与规格"}
+PASS STEP 2 clarify 能读到记录与重跑入口 :: {"model":"未记录（判不了）","input":"未记录（判不了）","rerun":"重跑 STEP 2 · 业务澄清"}
+PASS STEP 3 plan 能读到记录与重跑入口 :: {"model":"未记录（判不了）","input":"未记录（判不了）","rerun":"重跑 STEP 3 · 方案与任务"}
+PASS STEP 4 build 能读到记录与重跑入口 :: {"model":"未记录（判不了）","input":"提交 1.0.1","rerun":"重跑 STEP 4 · 实现与评审"}
+PASS STEP 5 verify 能读到记录与重跑入口 :: {"model":"未记录（判不了）","input":"验收清单 @ 1.0.1","rerun":"重跑 STEP 5 · 验收与打 tag"}
+PASS Prepare 面板分开显示 spec 半边
+
+12/12 passed

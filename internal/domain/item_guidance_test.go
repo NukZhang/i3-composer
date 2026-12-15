@@ -80,8 +80,8 @@ func TestBuildItemGuidanceAIClarifyAndWaitingForTag(t *testing.T) {
 	if gClarify.PendingDecision == nil || gClarify.PendingDecision.Kind != "ai_clarify" {
 		t.Fatalf("AI 提出澄清问题后应产出 ai_clarify 待办，实际 %+v", gClarify.PendingDecision)
 	}
-	if gClarify.Pipeline[1].Status != "done" || gClarify.Pipeline[2].Status != "waiting" {
-		t.Fatalf("AI Specify/Clarify 轨道状态异常：%+v", gClarify.Pipeline)
+	if gClarify.Pipeline[0].Status != "done" || gClarify.Pipeline[1].Status != "waiting" {
+		t.Fatalf("AI Prepare/Clarify 轨道状态异常：%+v", gClarify.Pipeline)
 	}
 
 	gTag := BuildItemGuidance(ItemGuidanceInput{
@@ -94,11 +94,16 @@ func TestBuildItemGuidanceAIClarifyAndWaitingForTag(t *testing.T) {
 		t.Fatalf("run=waiting 且待打 tag 时应产出 tag 决策待办，实际为 %+v", gTag.PendingDecision)
 	}
 	// 无独立 spec/clarify/plan 产出时严禁虚标 done，应如实标 skipped（#IL2326）。
-	if gTag.Pipeline[1].Status != "skipped" || gTag.Pipeline[2].Status != "skipped" || gTag.Pipeline[3].Status != "skipped" {
-		t.Fatalf("无独立 Spec 产出时 STEP 1~3 应标为 skipped 而非 done：%+v", gTag.Pipeline)
+	// 五步口径下 Prepare 由准入与规格合成：准入已满足、spec.md 沿用单元基线，
+	// 所以 Prepare 是 done 但必须把「未独立生成」写进 Unknown，不能只给一个绿勾。
+	if gTag.Pipeline[0].Status != "done" || len(gTag.Pipeline[0].Unknown) == 0 {
+		t.Fatalf("沿用单元基线时 Prepare 应如实标 unknown：%+v", gTag.Pipeline[0])
 	}
-	if gTag.Pipeline[4].Status != "done" || gTag.Pipeline[5].Status != "waiting" {
-		t.Fatalf("待打 tag 阶段 STEP 4 应为 done、STEP 5 应为 waiting：%+v", gTag.Pipeline)
+	if gTag.Pipeline[1].Status != "skipped" || gTag.Pipeline[2].Status != "skipped" {
+		t.Fatalf("无独立 Spec 产出时 Clarify / Plan 应标为 skipped 而非 done：%+v", gTag.Pipeline)
+	}
+	if gTag.Pipeline[3].Status != "done" || gTag.Pipeline[4].Status != "waiting" {
+		t.Fatalf("待打 tag 阶段 Build 应为 done、Verify 应为 waiting：%+v", gTag.Pipeline)
 	}
 }
 
@@ -114,14 +119,14 @@ func TestBuildItemGuidanceSpecStagesHonestStatus(t *testing.T) {
 		AIPlanReady: true, AIPlanModel: "deepseek-v4.1-flash",
 		TestPass: 8, TestTotal: 8,
 	})
-	if gFast.Pipeline[1].Status != "done" || gFast.Pipeline[1].Summary != "spec.md 已生成（基线）" {
-		t.Fatalf("基线 spec.md 落账后 STEP 1 状态异常：%+v", gFast.Pipeline[1])
+	if gFast.Pipeline[0].Status != "done" || !strings.Contains(gFast.Pipeline[0].Summary, "spec.md 已生成（基线）") {
+		t.Fatalf("基线 spec.md 落账后 Prepare 状态异常：%+v", gFast.Pipeline[0])
 	}
-	if gFast.Pipeline[2].Status != "done" || gFast.Pipeline[2].Summary != "直通采纳推荐方案" {
-		t.Fatalf("直通自动采纳澄清后 STEP 2 状态异常：%+v", gFast.Pipeline[2])
+	if gFast.Pipeline[1].Status != "done" || gFast.Pipeline[1].Summary != "直通采纳推荐方案" {
+		t.Fatalf("直通自动采纳澄清后 Clarify 状态异常：%+v", gFast.Pipeline[1])
 	}
-	if gFast.Pipeline[3].Status != "done" || gFast.Pipeline[3].Summary != "AI 方案已生成" {
-		t.Fatalf("AI plan.md 落账后 STEP 3 状态异常：%+v", gFast.Pipeline[3])
+	if gFast.Pipeline[2].Status != "done" || gFast.Pipeline[2].Summary != "AI 方案已生成" {
+		t.Fatalf("AI plan.md 落账后 Plan 状态异常：%+v", gFast.Pipeline[2])
 	}
 
 	// 2) clarify_check（无阻塞核查）→ STEP 2 诚实标 done/口径核查无阻塞
@@ -133,8 +138,8 @@ func TestBuildItemGuidanceSpecStagesHonestStatus(t *testing.T) {
 		AIClarifyChecked: true,
 		AIPlanReady: true, AIPlanModel: "deepseek-v4.1-flash",
 	})
-	if gChecked.Pipeline[2].Status != "done" || gChecked.Pipeline[2].Summary != "口径核查无阻塞" {
-		t.Fatalf("clarify_check 后 STEP 2 状态异常：%+v", gChecked.Pipeline[2])
+	if gChecked.Pipeline[1].Status != "done" || gChecked.Pipeline[1].Summary != "口径核查无阻塞" {
+		t.Fatalf("clarify_check 后 Clarify 状态异常：%+v", gChecked.Pipeline[1])
 	}
 
 	// 3) 已打 tag 但历史未生成独立 Spec 的旧工作项 → STEP 1~3 为 skipped，STEP 4~5 为 done
@@ -143,13 +148,18 @@ func TestBuildItemGuidanceSpecStagesHonestStatus(t *testing.T) {
 		HasWorkflow: true, Step: 5, StepsTotal: 6,
 		Admit: AdmitResult{Pass: true}, TestPass: 14, TestTotal: 14,
 	})
-	for _, idx := range []int{1, 2, 3} {
+	for _, idx := range []int{1, 2} {
 		if gLegacyTagged.Pipeline[idx].Status != "skipped" {
-			t.Fatalf("历史未生成 Spec 的已打 tag 项 STEP %d 不得标为 done，实际 %+v", idx, gLegacyTagged.Pipeline[idx])
+			t.Fatalf("历史未生成 Spec 的已打 tag 项第 %d 步不得标为 done，实际 %+v", idx+1, gLegacyTagged.Pipeline[idx])
 		}
 	}
-	if gLegacyTagged.Pipeline[4].Status != "done" || gLegacyTagged.Pipeline[5].Status != "done" {
-		t.Fatalf("已打 tag 项 STEP 4/5 应为 done：%+v", gLegacyTagged.Pipeline)
+	// Prepare 合成后仍是 done（准入与规格两半都「有结论」），但必须带 unknown
+	// 说明 spec.md 是沿用的，不是独立生成的。
+	if gLegacyTagged.Pipeline[0].Status != "done" || len(gLegacyTagged.Pipeline[0].Unknown) == 0 {
+		t.Fatalf("历史项 Prepare 应 done 且标 unknown：%+v", gLegacyTagged.Pipeline[0])
+	}
+	if gLegacyTagged.Pipeline[3].Status != "done" || gLegacyTagged.Pipeline[4].Status != "done" {
+		t.Fatalf("已打 tag 项 Build / Verify 应为 done：%+v", gLegacyTagged.Pipeline)
 	}
 }
 
@@ -291,8 +301,8 @@ func TestBuildItemGuidanceReclarifyStalePlanAndAdmitChecks(t *testing.T) {
 	if len(gStaleSeq.PendingDecision.Actions) == 0 || gStaleSeq.PendingDecision.Actions[0].Key != "ai_plan" || !gStaleSeq.PendingDecision.Actions[0].Primary {
 		t.Fatalf("ai_plan_stale 主按钮应为 ai_plan，实际 %+v", gStaleSeq.PendingDecision.Actions)
 	}
-	if gStaleSeq.Pipeline[3].Status != "waiting" {
-		t.Fatalf("重澄清后旧 Plan 过期时 STEP 3 状态应为 waiting，实际 %+v", gStaleSeq.Pipeline[3])
+	if gStaleSeq.Pipeline[2].Status != "waiting" {
+		t.Fatalf("重澄清后旧 Plan 过期时 Plan（第 3 步）状态应为 waiting，实际 %+v", gStaleSeq.Pipeline[2])
 	}
 	// AdmitChecks 如实透传后端真实 verdict（data 为 unknown，不伪造 pass）
 	var dataCheck *AdmitCheck
@@ -327,8 +337,8 @@ func TestBuildItemGuidanceReclarifyStalePlanAndAdmitChecks(t *testing.T) {
 	if gFresh.AIPlanStale || (gFresh.PendingDecision != nil && gFresh.PendingDecision.Kind == "ai_plan_stale") {
 		t.Fatalf("重新生成方案后不应再标记 ai_plan_stale，实际 stale=%v pd=%+v", gFresh.AIPlanStale, gFresh.PendingDecision)
 	}
-	if gFresh.Pipeline[3].Status != "done" {
-		t.Fatalf("方案刷新后 STEP 3 应为 done，实际 %+v", gFresh.Pipeline[3])
+	if gFresh.Pipeline[2].Status != "done" {
+		t.Fatalf("方案刷新后 Plan（第 3 步）应为 done，实际 %+v", gFresh.Pipeline[2])
 	}
 
 	// 4) 锁定态（waitingForTag）不触发 ai_plan_stale；评审整改阻塞优先于 ai_plan_stale

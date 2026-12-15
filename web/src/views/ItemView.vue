@@ -172,7 +172,9 @@ const step4ReviewWorkerAttribution = computed(() => {
   });
 });
 function stageTabWorkerMeta(stageKey) {
-  if (stageKey === 'specify') {
+  // 键用五步口径（Gitee #IL2RJC）：Prepare 的规格半边由业务分析工程师产出，
+  // Build 由全栈与评审官两段组成。旧键 specify / implement 不再出现在步骤条上。
+  if (stageKey === 'prepare') {
     const a = step1WorkerAttribution.value;
     return a ? { text: a.shortName, title: a.label } : null;
   }
@@ -184,7 +186,7 @@ function stageTabWorkerMeta(stageKey) {
     const a = step3WorkerAttribution.value;
     return a ? { text: a.shortName, title: a.label } : null;
   }
-  if (stageKey === 'implement') {
+  if (stageKey === 'build') {
     const fe = resolveStageWorkerAttribution('artifacts', {
       model: latestAIRework.value?.model || latestAIPlan.value?.model || '',
       configuredModel: configuredWorkerModel('x-fe'),
@@ -456,13 +458,21 @@ const displayRejectLines = computed(() => {
 const suggestedData = computed(() => guidance.value?.suggestions?.data || []);
 const selectedDataSet = computed(() => new Set(splitAdmitDataTokens(fix.value.data)));
 
-// STEP 0 准入 5 项核查表：优先尊重后端 guidance.admitChecks 真实 verdict（data 为 unknown 时如实展示待核验/判不了，不伪造绿勾）。
+// Prepare 阶段与「谁做的/模型/输入版本」都直接读后端结论（Gitee #IL2RJC）：
+// 页面不再自己拼五步列表，也不再猜某一步用了哪个模型；后端没记的，displayUnknown 如实展示「判不了」。
+const prepareStage = computed(() => pipelineStages.value.find((st) => st.key === 'prepare') || null);
+const stageRecords = computed(() => guidance.value?.stageRecords || []);
+const stageRecordOf = (key) => stageRecords.value.find((r) => r.key === key) || null;
+const prepareAdmitHalf = computed(() => guidance.value?.prepareAdmit || null);
+const prepareSpecHalf = computed(() => guidance.value?.prepareSpec || null);
+
+// Prepare 准入 5 项核查表：优先尊重后端 guidance.admitChecks 真实 verdict（data 为 unknown 时如实展示待核验/判不了，不伪造绿勾）。
 const admitChecklist = computed(() => deriveAdmitChecklist({
   admitChecks: guidance.value?.admitChecks || [],
   missingKeys: guidance.value?.suggestions?.missingKeys || [],
   displayRejectLines: displayRejectLines.value,
   inputs: admitInputs.value || {},
-  admitted: admit.value?.st === 'admitted' || guidance.value?.pipeline?.[0]?.status === 'done',
+  admitted: admit.value?.st === 'admitted' || prepareStage.value?.status === 'done',
   waivers: waivers.value,
   subTasksCount: subTasks.value.length,
   backlogDoc: (guidance.value?.docs || []).find((d) => d.key === 'backlog') || null,
@@ -472,7 +482,7 @@ const step0NextAction = computed(() => deriveStep0NextAction({
   aiSpecLocked: aiSpecLocked.value,
   needsInputs: needsInputs.value,
   guidancePendingAdmit: guidancePendingAdmit.value,
-  admitted: admit.value?.st === 'admitted' || pipelineStages.value[0]?.status === 'done',
+  admitted: admit.value?.st === 'admitted' || prepareStage.value?.status === 'done',
   pendingDecisionKind: pendingDecision.value?.kind || '',
   hasSpec: hasSpecDoc.value,
   hasPlan: hasPlanDoc.value,
@@ -488,14 +498,16 @@ const stackChipLabel = computed(() => {
   return names ? `${names} 就绪` : '架构栈就绪';
 });
 
-// 阶段 Tab 导航（STEP 0 ~ STEP 5）：交互切换并自动定位最有价值的阶段。
+// 阶段 Tab 导航（五步：Prepare / Clarify / Plan / Build / Verify）。
+//
+// 名字与顺序唯一来源是后端 domain.ItemStages（Gitee #IL2RJC），经 guidance.pipeline
+// 下发；这里的兜底只在首次投影尚未返回时占位，键与后端口径一致，不再维护第二套六步定义。
 const fallbackPipeline = [
-  { key: 'admit', index: 0, label: '准入预检', status: 'pending', summary: '待预检' },
-  { key: 'specify', index: 1, label: 'Specify 规格', status: 'pending', summary: '待生成' },
-  { key: 'clarify', index: 2, label: 'Clarify 澄清', status: 'pending', summary: '按需触发' },
-  { key: 'plan', index: 3, label: 'Plan & Tasks', status: 'pending', summary: '待方案' },
-  { key: 'implement', index: 4, label: 'Implement 测试', status: 'pending', summary: '待执行' },
-  { key: 'tag', index: 5, label: 'Verify & Tag', status: 'pending', summary: '交付闸' },
+  { key: 'prepare', index: 1, name: 'Prepare', label: '准备与规格', status: 'pending', summary: '待预检' },
+  { key: 'clarify', index: 2, name: 'Clarify', label: '业务澄清', status: 'pending', summary: '按需触发' },
+  { key: 'plan', index: 3, name: 'Plan', label: '方案与任务', status: 'pending', summary: '待方案' },
+  { key: 'build', index: 4, name: 'Build', label: '实现与评审', status: 'pending', summary: '待执行' },
+  { key: 'verify', index: 5, name: 'Verify', label: '验收与打 tag', status: 'pending', summary: '交付闸' },
 ];
 const pipelineStages = computed(() => {
   const base = guidance.value?.pipeline?.length ? guidance.value.pipeline : fallbackPipeline;
@@ -602,12 +614,8 @@ onUnmounted(() => {
 
 function stageArtifactTag(stageKey) {
   switch (stageKey) {
-    case 'admit':
+    case 'prepare':
       if (needsInputs.value || guidancePendingAdmit.value) return { text: '待补', cls: 't-warn' };
-      return null;
-    case 'specify':
-      if (latestAISpec.value || specCurrent.value?.docs?.spec) return { text: 'spec.md', cls: 't-ok' };
-      if (stageEvidence.value?.specify) return { text: '基线快照', cls: 't-gray' };
       return null;
     case 'clarify':
       if (pendingDecision.value?.kind === 'ai_clarify' || pendingDecision.value?.kind === 'clarification') {
@@ -629,7 +637,7 @@ function stageArtifactTag(stageKey) {
       if (subTasks.value.length) return { text: `${subTasks.value.length} 任务`, cls: 't-gray' };
       if (stageEvidence.value?.plan) return { text: '基线方案', cls: 't-gray' };
       return null;
-    case 'implement':
+    case 'build':
       if (reworkRunning.value) return { text: 'AI 整改中', cls: 't-info' };
       if (reviewStepDoing.value) return { text: 'AI 评审中', cls: 't-info' };
       if (reviewBlockedBeforeBuild.value) return { text: '评审拦截构建', cls: 't-err' };
@@ -640,7 +648,7 @@ function stageArtifactTag(stageKey) {
       if (latestAIReview.value) return { text: 'review.md', cls: 't-gray' };
       if (testResult.value) return { text: `${testResult.value.pass}/${testResult.value.total}`, cls: testResult.value.pass === testResult.value.total ? 't-ok' : 't-err' };
       return null;
-    case 'tag':
+    case 'verify':
       if (item.value?.tag) return { text: item.value.tag, cls: 't-ok' };
       if (reworkRunning.value || reviewNeedsRework.value || ['rework_pending', 'review_recheck', 'rework_running'].includes(pendingDecision.value?.kind)) {
         return { text: '待评审放行', cls: 't-gray' };
@@ -652,7 +660,7 @@ function stageArtifactTag(stageKey) {
   }
 }
 
-const activeStep = ref('implement');
+const activeStep = ref('build');
 let userPickedStepForKey = '';
 
 function resolveDefaultStep() {
@@ -735,9 +743,9 @@ const readOnlyReturnAction = computed(() => deriveReadOnlyReturnAction({
 function onReadOnlyReturn() {
   const act = readOnlyReturnAction.value?.action;
   if (act === 'step4') {
-    selectStep('implement');
+    selectStep('build');
   } else if (act === 'step5') {
-    selectStep('tag');
+    selectStep('verify');
   } else if (act === 'orch') {
     openReleaseOrch();
   } else if (act === 'verify') {
@@ -806,13 +814,13 @@ async function run() {
     toast(id + ' 已发起（实例 ' + j.instance + '）', 'ok');
     if (key === itemKey.value) {
       fixing.value = false;
-      selectStep('implement');
+      selectStep('build');
     }
   } catch (e) {
     toast(e.message, 'err');
-    // 被准入挡下时，直接切到 STEP 0 并把补录表单摊出来。
+    // 被准入挡下时，直接切到 STEP 1（Prepare）并把补录表单摊出来。
     if (key === itemKey.value && e.status === 400 && /准入/.test(e.message) && !/待确认项/.test(e.message)) {
-      selectStep('admit');
+      selectStep('prepare');
       if (!fixing.value) toggleFix();
     }
   }
@@ -831,7 +839,7 @@ async function submitFix(goSpecify = false) {
   if (!body.accept.length && !body.data.length && !body.acceptBy && !body.complyBy) {
     if (goSpecify && !needsInputs.value && !guidancePendingAdmit.value) {
       fixing.value = false;
-      selectStep('specify');
+      selectStep('prepare');
       return;
     }
     toast('至少补一项再提交', 'err');
@@ -853,7 +861,7 @@ async function submitFix(goSpecify = false) {
   await refresh();
   if (saved && key === itemKey.value) {
     if (goSpecify) {
-      selectStep('specify');
+      selectStep('prepare');
     } else if (!needsInputs.value && !guidancePendingAdmit.value) {
       releaseAutoStep();
     }
@@ -882,12 +890,12 @@ async function confirmAdmitAndRun(fromQuick = false) {
     toast(id + ' 已确认准入并发起执行（实例 ' + j.instance + '）', 'ok');
     if (key === itemKey.value) {
       fixing.value = false;
-      selectStep('implement');
+      selectStep('build');
     }
   } catch (e) {
     toast(e.message, 'err');
     if (key === itemKey.value) {
-      selectStep('admit');
+      selectStep('prepare');
       if (!fixing.value) {
         fillFixFromProjection(true);
         fixing.value = true;
@@ -960,7 +968,7 @@ async function runAISpecify() {
     if (qCount > 0) {
       releaseAutoStep();
     } else {
-      selectStep('specify');
+      selectStep('prepare');
     }
   }
 }
@@ -1024,6 +1032,38 @@ async function runAIPlan() {
   }
 }
 
+// 单步重跑（Gitee #IL2RJC）：每步只调后端一条接口，前端不复制「能不能跑」的判据。
+// 前置不齐时后端回 4xx 并逐条点名缺什么，这里原样转述，不把它改写成一句笼统的失败。
+const stageRerunBusy = ref('');
+const stageRerunNote = ref('');
+async function rerunStage(stage) {
+  if (!item.value || aiBusy.value || busy.value || stageRerunBusy.value) return;
+  if (!canBacklog.value) {
+    toast('重跑阶段需要工作台会话', 'warn');
+    return;
+  }
+  stageRerunBusy.value = stage;
+  stageRerunNote.value = '';
+  const { id, pbc } = item.value;
+  const key = itemKey.value;
+  try {
+    await api.rerunItemStage(id, stage, pbc);
+    toast(`${stageLabelOf(stage)} 已重跑，页面已刷新`, 'ok');
+    await refresh();
+  } catch (e) {
+    // 后端说的是「缺什么」，页面照着说；不吞成「操作失败」。
+    stageRerunNote.value = e.message;
+    toast(e.message, 'err');
+  } finally {
+    stageRerunBusy.value = '';
+    if (key !== itemKey.value) stageRerunNote.value = '';
+  }
+}
+function stageLabelOf(stage) {
+  const st = pipelineStages.value.find((x) => x.key === stage);
+  return st ? `STEP ${st.index} · ${st.label}` : stage;
+}
+
 async function runAIReview() {
   if (aiBusy.value || reviewBusy.value || reviewRunning.value || !canBacklog.value || reviewLocked.value || !canManualReview.value || !item.value) return;
   aiBusy.value = true;
@@ -1031,10 +1071,10 @@ async function runAIReview() {
   reviewBusy.value = true;
   const { id, pbc } = item.value;
   const key = itemKey.value;
-  if (key === itemKey.value) selectStep('implement');
+  if (key === itemKey.value) selectStep('build');
   try {
     await api.itemAssist(id, { action: 'ai_review' }, pbc);
-    if (key === itemKey.value) selectStep('implement');
+    if (key === itemKey.value) selectStep('build');
     toast('AI 已完成 Spec Kit 代码评审（review.md）', 'ok');
     await refresh();
   } catch (e) {
@@ -1059,7 +1099,7 @@ async function startAIRework() {
       pbc,
     );
     reworkNote.value = '';
-    if (key === itemKey.value) selectStep('implement');
+    if (key === itemKey.value) selectStep('build');
     toast('已交回 AI 研发自动改代码、编译测试并自动复审（直到评审通过）', 'ok');
     await refresh();
   } catch (e) {
@@ -1087,7 +1127,7 @@ async function handBackForRework(autoRun = false) {
       pbc,
     );
     reworkNote.value = '';
-    if (key === itemKey.value) selectStep('implement');
+    if (key === itemKey.value) selectStep('build');
     if (autoRun) {
       toast('已交回研发整改并启动新一轮交付执行，完成后请复审', 'ok');
     } else {
@@ -1255,7 +1295,7 @@ function onStep4Action(key) {
     return;
   }
   if (key === 'step5') {
-    selectStep('tag');
+    selectStep('verify');
     return;
   }
   if (key === 'projects') {
@@ -1352,7 +1392,7 @@ function onPrimaryAction() {
     return;
   }
   if (act.key === 'focus_implement') {
-    selectStep('implement');
+    selectStep('build');
     return;
   }
   if (act.key === 'focus_clarify') {
@@ -1364,7 +1404,7 @@ function onPrimaryAction() {
     return;
   }
   if (act.key === 'focus_tag') {
-    selectStep('tag');
+    selectStep('verify');
     return;
   }
   if (act.key === 'ai_plan') {
@@ -1376,11 +1416,11 @@ function onPrimaryAction() {
     return;
   }
   if (act.key === 'focus_admit') {
-    if (activeStep.value === 'admit' && fixing.value && canStart.value) {
+    if (activeStep.value === 'prepare' && fixing.value && canStart.value) {
       confirmAdmitAndRun(false);
       return;
     }
-    selectStep('admit');
+    selectStep('prepare');
     if (!fixing.value) {
       fillFixFromProjection(true);
       fixing.value = true;
@@ -1788,7 +1828,7 @@ function openItemSuperAgent() {
         <div class="small muted">它推进的是制品或配置，不是软件交付。</div>
       </div>
 
-      <!-- 区域 2：可点击 STEP 0 ~ STEP 5 阶段导航 + 统一阶段详情面板 -->
+      <!-- 区域 2：五步（STEP 1 ~ STEP 5）阶段导航 + 统一阶段详情面板（Gitee #IL2RJC） -->
       <div v-else class="card step-workbench" data-testid="item-guidance-pipeline">
         <div class="step-tablist" role="tablist" aria-label="交付阶段导航">
           <button
@@ -1826,10 +1866,42 @@ function openItemSuperAgent() {
         </div>
 
         <div class="step-panel" role="tabpanel" data-testid="item-step-panel">
-          <!-- STEP 0 · 准入预检 -->
-          <template v-if="activeStep === 'admit'">
+          <!-- 本步记录（Gitee #IL2RJC）：谁做的、哪个模型、读的哪一版输入。
+               只展示账本里已有的字段；没记的由后端写在 unknown 里，这里原样显示「判不了」。 -->
+          <div
+            v-if="stageRecordOf(activeStep)"
+            class="inline-callout neutral stage-record"
+            data-testid="stage-record"
+            :data-stage="activeStep"
+          >
+            <span class="tag" :class="stageRecordOf(activeStep).actor === 'agent' ? 't-info' : stageRecordOf(activeStep).actor === 'human' ? 't-ok' : 't-gray'" style="font-size: 9.5px">
+              {{ stageRecordOf(activeStep).actor === 'agent' ? 'Agent 执行' : stageRecordOf(activeStep).actor === 'human' ? '人工执行' : stageRecordOf(activeStep).actor === 'system' ? '系统跳过' : '执行者不明' }}
+            </span>
+            <span class="small">
+              <b>{{ stageRecordOf(activeStep).name }}</b> ·
+              模型 <span class="mono" data-testid="stage-record-model">{{ stageRecordOf(activeStep).model || '未记录（判不了）' }}</span> ·
+              输入版本 <span class="mono" data-testid="stage-record-input">{{ stageRecordOf(activeStep).inputVersion || '未记录（判不了）' }}</span>
+            </span>
+            <span v-if="stageRecordOf(activeStep).unknown" class="small muted" data-testid="stage-record-unknown">{{ stageRecordOf(activeStep).unknown }}</span>
+          </div>
+
+          <!-- 单步重跑（Gitee #IL2RJC）：五步各自可重跑。
+               能不能跑由后端判，前端只负责把拒绝理由原样说给用户。 -->
+          <div class="stage-rerun" data-testid="stage-rerun" :data-stage="activeStep">
+            <button
+              type="button"
+              class="btn small"
+              data-testid="stage-rerun-btn"
+              :disabled="!canBacklog || aiBusy || busy || !!stageRerunBusy"
+              @click="rerunStage(activeStep)"
+            >{{ stageRerunBusy === activeStep ? '正在重跑…' : `重跑 ${stageLabelOf(activeStep)}` }}</button>
+            <span v-if="stageRerunNote" class="small muted" data-testid="stage-rerun-note">{{ stageRerunNote }}</span>
+          </div>
+
+          <!-- STEP 1 · Prepare 准备与规格（准入 5 项核查 + spec.md 两半） -->
+          <template v-if="activeStep === 'prepare'">
             <div class="sp-head">
-              <h4>STEP 0 · 准入预检（5 项核查）</h4>
+              <h4>STEP 1 · Prepare 准入预检与业务规格</h4>
               <span
                 class="tag"
                 :class="needsInputs || guidancePendingAdmit ? 't-warn' : (admit?.st === 'admitted' || pipelineStages[0]?.status === 'done' ? 't-ok' : 't-gray')"
@@ -2001,314 +2073,318 @@ function openItemSuperAgent() {
                 @click="selectStep(step0NextAction.targetStep)"
               >{{ step0NextAction.label }}</button>
             </div>
-          </template>
-
-          <!-- STEP 1 · Specify 规格 -->
-          <template v-else-if="activeStep === 'specify'">
-            <div
-              v-if="aiActionType === 'specify'"
-              class="review-loading-card ai-loading-card"
-              data-testid="ai-loading-specify"
-              style="margin-bottom: 10px"
-            >
-              <div class="rlc-head">
-                <span class="rlc-spinner" aria-hidden="true" />
-                <div class="rlc-copy">
-                  <div class="rlc-title">✨ 正在用 AI 生成 spec.md…</div>
-                  <div class="rlc-sub">
-                    正在结合 BRD、AD 架构与工作项验收口径推演业务规格与待澄清问题，完成后将自动刷新展示，请稍候…
-                  </div>
-                </div>
-                <span class="tag t-info rlc-badge" style="font-size: 10px">
-                  <span class="rlc-pulse-dot" aria-hidden="true" /> {{ step1WorkerAttribution?.shortName || 'X-业务分析' }} · {{ step1WorkerAttribution?.model || guidance?.modelName || 'AI 模型' }}
-                </span>
-              </div>
-            </div>
-
-            <template v-if="latestAISpec">
+            <!-- Prepare 下半：spec.md 业务规格。准入与规格合成 STEP 1（Gitee #IL2RJC）：
+                 准入判的是「能不能进」，spec 判的是「拿什么进」，同一面板分开说，不另起一格。 -->
+            <div class="prepare-spec-half" data-testid="prepare-spec-half">
               <div class="sp-head">
-                <h4>STEP 1 · spec.md（{{ latestAISpec.model ? 'AI 规格文档' : '基线规格文档' }}）</h4>
-                <span v-if="aiSpecLocked" class="tag t-gray" style="font-size: 10px" data-testid="spec-readonly-tag">已锁定 · 只读</span>
-                <span v-if="step1WorkerAttribution" class="worker-attr-bar" data-testid="step1-worker-attribution">
-                  <span class="tag t-info worker-attr-badge">
-                    {{ step1WorkerAttribution.name }} <span class="mono">({{ step1WorkerAttribution.agentId }})</span>
-                  </span>
-                  <span class="small muted worker-attr-meta">
-                    <template v-if="latestAISpec.model">
-                      <span class="mono worker-attr-model">{{ latestAISpec.model }}</span><template v-if="latestAISpec.tokens"> · {{ latestAISpec.tokens }} tok</template><template v-if="latestAISpec.ms"> · {{ formatDurationMs(latestAISpec.ms) }}</template><template v-if="latestAISpec.at"> · {{ latestAISpec.at }}</template>
-                    </template>
-                    <template v-else>
-                      确定性基线模板（未调用模型）<template v-if="latestAISpec.at"> · {{ latestAISpec.at }}</template>
-                    </template>
-                  </span>
-                </span>
-                <span class="spacer" />
-                <button type="button" class="btn small" @click="copyMarkdown(latestAISpec.text, 'spec.md')">复制 Markdown</button>
-                <button
-                  v-if="!aiSpecLocked"
-                  type="button"
-                  class="btn small"
-                  data-testid="step-specify-assist-btn"
-                  @click="assistOpen = true"
-                >有疑问？协作讨论</button>
-                <button
-                  v-if="!aiSpecLocked && guidance?.modelConfigured && canBacklog"
-                  type="button"
-                  class="btn small"
-                  data-testid="step-specify-regen-btn"
-                  :disabled="aiBusy || busy"
-                  @click="runAISpecify"
-                >{{ aiActionType === 'specify' ? 'AI 生成中…' : '重新生成 spec.md' }}</button>
+                <h4>Prepare 下半 · spec.md 业务规格</h4>
+                <span class="tag" :class="prepareSpecHalf?.status === 'done' ? 't-ok' : prepareSpecHalf?.status === 'skipped' ? 't-gray' : 't-warn'" style="font-size: 9.5px" data-testid="prepare-spec-status">{{ prepareSpecHalf?.summary || '待生成' }}</span>
               </div>
               <div
-                v-if="aiSpecLocked"
-                class="inline-callout neutral"
-                data-testid="spec-readonly-banner"
+                v-if="aiActionType === 'specify'"
+                class="review-loading-card ai-loading-card"
+                data-testid="ai-loading-specify"
+                style="margin-bottom: 10px"
               >
-                <span>{{ specLockReason }}</span>
-                <button
-                  type="button"
-                  class="btn small primary"
-                  data-testid="readonly-return-btn"
-                  @click="onReadOnlyReturn"
-                >{{ readOnlyReturnAction.label }}</button>
-              </div>
-              <div
-                v-else-if="pendingDecision?.kind === 'ai_clarify'"
-                class="inline-callout warn"
-              >
-                <span>AI 提出了 <b>{{ pendingDecision.questions?.length || 0 }}</b> 个待澄清问题，回答后即可自动生成方案；有疑问可先在协作抽屉追问 AI。</span>
-                <div class="row wrap" style="gap: 6px">
-                  <button type="button" class="btn small" @click="assistOpen = true">先在协作抽屉追问</button>
-                  <button type="button" class="btn small primary" data-testid="goto-step-clarify-btn" @click="selectStep('clarify')">前往 STEP 2 回答澄清 →</button>
+                <div class="rlc-head">
+                  <span class="rlc-spinner" aria-hidden="true" />
+                  <div class="rlc-copy">
+                    <div class="rlc-title">✨ 正在用 AI 生成 spec.md…</div>
+                    <div class="rlc-sub">
+                      正在结合 BRD、AD 架构与工作项验收口径推演业务规格与待澄清问题，完成后将自动刷新展示，请稍候…
+                    </div>
+                  </div>
+                  <span class="tag t-info rlc-badge" style="font-size: 10px">
+                    <span class="rlc-pulse-dot" aria-hidden="true" /> {{ step1WorkerAttribution?.shortName || 'X-业务分析' }} · {{ step1WorkerAttribution?.model || guidance?.modelName || 'AI 模型' }}
+                  </span>
                 </div>
               </div>
-              <div
-                v-else-if="aiPlanStale || pendingDecision?.kind === 'ai_plan_stale'"
-                class="inline-callout warn"
-              >
-                <span>最新业务澄清已更新，旧版 <code>plan.md</code> 可能已过期，建议前往 STEP 3 重新生成技术方案。</span>
-                <button type="button" class="btn small primary" @click="selectStep('plan')">前往 STEP 3 重新生成方案 →</button>
-              </div>
-              <div
-                v-else-if="!latestAIPlan"
-                class="inline-callout ok"
-              >
-                <span><code>spec.md</code> 已就绪且无待澄清阻塞，可继续推进技术方案与任务拆解。</span>
-                <button type="button" class="btn small primary" @click="selectStep('plan')">前往 STEP 3 生成方案与任务 →</button>
-              </div>
-              <div
-                v-else
-                class="inline-callout ok"
-                data-testid="step1-has-plan-callout"
-              >
-                <span><code>spec.md</code> 与技术方案（<code>plan.md</code>）均已就绪，可前往 STEP 3 审阅方案并发起交付执行。</span>
-                <button type="button" class="btn small primary" @click="selectStep('plan')">前往 STEP 3 查看方案并执行 →</button>
-              </div>
-              <div class="review-doc-card has-footer">
-                <div class="pv step-md-body" data-testid="item-ai-speckit-docs" v-html="md2html(latestAISpec.text)" />
+
+              <template v-if="latestAISpec">
+                <div class="sp-head">
+                  <h4>STEP 1 · spec.md（{{ latestAISpec.model ? 'AI 规格文档' : '基线规格文档' }}）</h4>
+                  <span v-if="aiSpecLocked" class="tag t-gray" style="font-size: 10px" data-testid="spec-readonly-tag">已锁定 · 只读</span>
+                  <span v-if="step1WorkerAttribution" class="worker-attr-bar" data-testid="step1-worker-attribution">
+                    <span class="tag t-info worker-attr-badge">
+                      {{ step1WorkerAttribution.name }} <span class="mono">({{ step1WorkerAttribution.agentId }})</span>
+                    </span>
+                    <span class="small muted worker-attr-meta">
+                      <template v-if="latestAISpec.model">
+                        <span class="mono worker-attr-model">{{ latestAISpec.model }}</span><template v-if="latestAISpec.tokens"> · {{ latestAISpec.tokens }} tok</template><template v-if="latestAISpec.ms"> · {{ formatDurationMs(latestAISpec.ms) }}</template><template v-if="latestAISpec.at"> · {{ latestAISpec.at }}</template>
+                      </template>
+                      <template v-else>
+                        确定性基线模板（未调用模型）<template v-if="latestAISpec.at"> · {{ latestAISpec.at }}</template>
+                      </template>
+                    </span>
+                  </span>
+                  <span class="spacer" />
+                  <button type="button" class="btn small" @click="copyMarkdown(latestAISpec.text, 'spec.md')">复制 Markdown</button>
+                  <button
+                    v-if="!aiSpecLocked"
+                    type="button"
+                    class="btn small"
+                    data-testid="step-specify-assist-btn"
+                    @click="assistOpen = true"
+                  >有疑问？协作讨论</button>
+                  <button
+                    v-if="!aiSpecLocked && guidance?.modelConfigured && canBacklog"
+                    type="button"
+                    class="btn small"
+                    data-testid="step-specify-regen-btn"
+                    :disabled="aiBusy || busy"
+                    @click="runAISpecify"
+                  >{{ aiActionType === 'specify' ? 'AI 生成中…' : '重新生成 spec.md' }}</button>
+                </div>
                 <div
-                  class="review-next-footer"
-                  :class="aiSpecLocked ? 'neutral' : ((pendingDecision?.kind === 'ai_clarify' || aiPlanStale) ? 'warn' : 'ok')"
-                  data-testid="step1-doc-footer"
-                >
-                  <span class="rnf-label">{{ aiSpecLocked ? '规格已锁定 · 返回主线' : '已阅读 spec.md · 下一步' }}</span>
-                  <div class="rnf-actions">
-                    <button
-                      v-if="aiSpecLocked"
-                      type="button"
-                      class="btn small primary step5-cta-primary"
-                      @click="onReadOnlyReturn"
-                    >{{ readOnlyReturnAction.label }}</button>
-                    <button
-                      v-else-if="pendingDecision?.kind === 'ai_clarify'"
-                      type="button"
-                      class="btn small primary step5-cta-primary"
-                      @click="selectStep('clarify')"
-                    >前往 STEP 2 回答澄清 →</button>
-                    <button
-                      v-else-if="aiPlanStale || pendingDecision?.kind === 'ai_plan_stale'"
-                      type="button"
-                      class="btn small primary step5-cta-primary"
-                      @click="selectStep('plan')"
-                    >前往 STEP 3 重新生成方案 →</button>
-                    <button
-                      v-else-if="!latestAIPlan"
-                      type="button"
-                      class="btn small primary step5-cta-primary"
-                      @click="selectStep('plan')"
-                    >前往 STEP 3 生成方案与任务 →</button>
-                    <button
-                      v-else
-                      type="button"
-                      class="btn small primary step5-cta-primary"
-                      @click="selectStep('plan')"
-                    >前往 STEP 3 查看方案并执行 →</button>
-                  </div>
-                </div>
-              </div>
-            </template>
-
-            <template v-else-if="specCurrent?.docs?.spec">
-              <div class="sp-head">
-                <h4>STEP 1 · spec.md（结构化规格）</h4>
-                <span v-if="aiSpecLocked" class="tag t-gray" style="font-size: 10px" data-testid="spec-readonly-tag">已锁定 · 只读</span>
-                <span v-if="step1WorkerAttribution" class="worker-attr-bar" data-testid="step1-worker-attribution">
-                  <span class="tag t-info worker-attr-badge">
-                    {{ step1WorkerAttribution.name }} <span class="mono">({{ step1WorkerAttribution.agentId }})</span>
-                  </span>
-                </span>
-                <span class="spacer" />
-                <button type="button" class="btn small" @click="copyMarkdown(specCurrent.docs.spec, 'spec.md')">复制 Markdown</button>
-              </div>
-              <div
-                v-if="aiSpecLocked"
-                class="inline-callout neutral"
-                data-testid="spec-readonly-banner"
-              >
-                <span>{{ specLockReason }}</span>
-                <button
-                  type="button"
-                  class="btn small primary"
-                  data-testid="readonly-return-btn"
-                  @click="onReadOnlyReturn"
-                >{{ readOnlyReturnAction.label }}</button>
-              </div>
-              <div class="review-doc-card has-footer">
-                <div class="pv step-md-body" v-html="md2html(specCurrent.docs.spec)" />
-                <div class="review-next-footer" :class="aiSpecLocked ? 'neutral' : 'ok'" data-testid="step1-doc-footer">
-                  <span class="rnf-label">{{ aiSpecLocked ? '规格已锁定 · 返回主线' : '已阅读结构化 spec.md · 下一步' }}</span>
-                  <div class="rnf-actions">
-                    <button
-                      v-if="aiSpecLocked"
-                      type="button"
-                      class="btn small primary step5-cta-primary"
-                      @click="onReadOnlyReturn"
-                    >{{ readOnlyReturnAction.label }}</button>
-                    <button
-                      v-else-if="pendingDecision?.kind === 'clarification'"
-                      type="button"
-                      class="btn small primary step5-cta-primary"
-                      @click="selectStep('clarify')"
-                    >前往 STEP 2 补齐澄清项 →</button>
-                    <button
-                      v-else
-                      type="button"
-                      class="btn small primary step5-cta-primary"
-                      @click="selectStep('plan')"
-                    >前往 STEP 3 查看方案与任务 →</button>
-                  </div>
-                </div>
-              </div>
-            </template>
-
-            <template v-else-if="stageEvidence?.specify">
-              <div class="sp-head">
-                <h4>{{ stageEvidence.specify.title }}</h4>
-                <span class="tag t-gray" style="font-size: 10px" data-testid="spec-readonly-tag">已锁定 · 只读</span>
-                <span v-if="step1WorkerAttribution" class="worker-attr-bar" data-testid="step1-worker-attribution">
-                  <span class="tag t-info worker-attr-badge">
-                    {{ step1WorkerAttribution.name }} <span class="mono">({{ step1WorkerAttribution.agentId }})</span>
-                  </span>
-                </span>
-                <span
-                  v-for="ver in stageEvidence.specify.versions || []"
-                  :key="ver"
-                  class="tag t-gray"
-                  style="font-size: 9.5px"
-                >{{ ver }}</span>
-                <span class="spacer" />
-                <button type="button" class="btn small" @click="copyMarkdown(stageEvidence.specify.markdown, 'spec-snapshot.md')">复制快照</button>
-                <button type="button" class="btn small" @click="openDoc({ key: 'prd' })">查看单元 PRD</button>
-                <button type="button" class="btn small" @click="openDoc({ key: 'ad' })">查看单元 AD</button>
-              </div>
-              <div class="inline-callout neutral" data-testid="spec-historical-banner">
-                <span>{{ stageEvidence.specify.source }}</span>
-                <button
-                  type="button"
-                  class="btn small primary"
-                  data-testid="readonly-return-btn"
-                  @click="onReadOnlyReturn"
-                >{{ readOnlyReturnAction.label }}</button>
-              </div>
-              <div class="review-doc-card has-footer">
-                <div class="pv step-md-body" data-testid="item-stage-evidence-specify" v-html="md2html(stageEvidence.specify.markdown)" />
-                <div class="review-next-footer neutral" data-testid="step1-doc-footer">
-                  <span class="rnf-label">历史基线快照 · 返回主线</span>
-                  <div class="rnf-actions">
-                    <button type="button" class="btn small primary step5-cta-primary" @click="onReadOnlyReturn">{{ readOnlyReturnAction.label }}</button>
-                  </div>
-                </div>
-              </div>
-            </template>
-
-            <div v-else class="sp-empty">
-              <div class="sp-head" style="margin-bottom: 6px">
-                <div class="sp-empty-title" style="margin-bottom: 0">
-                  {{ aiSpecLocked ? '交付前未生成独立 spec.md（规格已锁定 · 只读）' : '尚未生成工作项级 spec.md' }}
-                </div>
-                <span v-if="step1WorkerAttribution" class="worker-attr-bar" data-testid="step1-worker-attribution">
-                  <span class="tag t-info worker-attr-badge">
-                    {{ step1WorkerAttribution.name }} <span class="mono">({{ step1WorkerAttribution.agentId }})</span>
-                  </span>
-                  <span v-if="step1WorkerAttribution.model" class="mono worker-attr-model">{{ step1WorkerAttribution.model }}</span>
-                </span>
-              </div>
-              <div class="small muted">
-                <template v-if="aiSpecLocked">
-                  {{ specLockReason }}。本工作项已按单元级 <b>PRD / AD / Backlog</b> 口径推进交付，当前仅支持查阅历史文档。
-                </template>
-                <template v-else>
-                  当前采用单元级 <b>PRD / AD / Backlog</b> 口径推进交付。你可以让 AI 结合 BRD、AD 架构与本工作项上下文，立即产出可审阅的 <code>spec.md</code> 与业务澄清问题。
-                </template>
-              </div>
-              <div class="row wrap" style="gap: 8px; margin-top: 10px; align-items: center">
-                <button
                   v-if="aiSpecLocked"
-                  type="button"
-                  class="btn small primary"
-                  data-testid="readonly-return-btn"
-                  @click="onReadOnlyReturn"
-                >{{ readOnlyReturnAction.label }}</button>
-                <button
-                  v-else-if="guidance?.modelConfigured && canBacklog"
-                  type="button"
-                  class="btn small primary"
-                  data-testid="step-specify-gen-btn"
-                  :disabled="aiBusy || busy"
-                  @click="runAISpecify"
-                >{{ aiActionType === 'specify' ? 'AI 正在生成 spec.md…' : '立即用 AI 生成 spec.md' }}</button>
-                <template v-else>
+                  class="inline-callout neutral"
+                  data-testid="spec-readonly-banner"
+                >
+                  <span>{{ specLockReason }}</span>
                   <button
-                    v-if="needsInputs || guidancePendingAdmit"
                     type="button"
                     class="btn small primary"
-                    data-testid="step-specify-fallback-admit"
-                    @click="selectStep('admit')"
-                  >前往 STEP 0 补齐准入 →</button>
+                    data-testid="readonly-return-btn"
+                    @click="onReadOnlyReturn"
+                  >{{ readOnlyReturnAction.label }}</button>
+                </div>
+                <div
+                  v-else-if="pendingDecision?.kind === 'ai_clarify'"
+                  class="inline-callout warn"
+                >
+                  <span>AI 提出了 <b>{{ pendingDecision.questions?.length || 0 }}</b> 个待澄清问题，回答后即可自动生成方案；有疑问可先在协作抽屉追问 AI。</span>
+                  <div class="row wrap" style="gap: 6px">
+                    <button type="button" class="btn small" @click="assistOpen = true">先在协作抽屉追问</button>
+                    <button type="button" class="btn small primary" data-testid="goto-step-clarify-btn" @click="selectStep('clarify')">前往 STEP 2 回答澄清 →</button>
+                  </div>
+                </div>
+                <div
+                  v-else-if="aiPlanStale || pendingDecision?.kind === 'ai_plan_stale'"
+                  class="inline-callout warn"
+                >
+                  <span>最新业务澄清已更新，旧版 <code>plan.md</code> 可能已过期，建议前往 STEP 3 重新生成技术方案。</span>
+                  <button type="button" class="btn small primary" @click="selectStep('plan')">前往 STEP 3 重新生成方案 →</button>
+                </div>
+                <div
+                  v-else-if="!latestAIPlan"
+                  class="inline-callout ok"
+                >
+                  <span><code>spec.md</code> 已就绪且无待澄清阻塞，可继续推进技术方案与任务拆解。</span>
+                  <button type="button" class="btn small primary" @click="selectStep('plan')">前往 STEP 3 生成方案与任务 →</button>
+                </div>
+                <div
+                  v-else
+                  class="inline-callout ok"
+                  data-testid="step1-has-plan-callout"
+                >
+                  <span><code>spec.md</code> 与技术方案（<code>plan.md</code>）均已就绪，可前往 STEP 3 审阅方案并发起交付执行。</span>
+                  <button type="button" class="btn small primary" @click="selectStep('plan')">前往 STEP 3 查看方案并执行 →</button>
+                </div>
+                <div class="review-doc-card has-footer">
+                  <div class="pv step-md-body" data-testid="item-ai-speckit-docs" v-html="md2html(latestAISpec.text)" />
+                  <div
+                    class="review-next-footer"
+                    :class="aiSpecLocked ? 'neutral' : ((pendingDecision?.kind === 'ai_clarify' || aiPlanStale) ? 'warn' : 'ok')"
+                    data-testid="step1-doc-footer"
+                  >
+                    <span class="rnf-label">{{ aiSpecLocked ? '规格已锁定 · 返回主线' : '已阅读 spec.md · 下一步' }}</span>
+                    <div class="rnf-actions">
+                      <button
+                        v-if="aiSpecLocked"
+                        type="button"
+                        class="btn small primary step5-cta-primary"
+                        @click="onReadOnlyReturn"
+                      >{{ readOnlyReturnAction.label }}</button>
+                      <button
+                        v-else-if="pendingDecision?.kind === 'ai_clarify'"
+                        type="button"
+                        class="btn small primary step5-cta-primary"
+                        @click="selectStep('clarify')"
+                      >前往 STEP 2 回答澄清 →</button>
+                      <button
+                        v-else-if="aiPlanStale || pendingDecision?.kind === 'ai_plan_stale'"
+                        type="button"
+                        class="btn small primary step5-cta-primary"
+                        @click="selectStep('plan')"
+                      >前往 STEP 3 重新生成方案 →</button>
+                      <button
+                        v-else-if="!latestAIPlan"
+                        type="button"
+                        class="btn small primary step5-cta-primary"
+                        @click="selectStep('plan')"
+                      >前往 STEP 3 生成方案与任务 →</button>
+                      <button
+                        v-else
+                        type="button"
+                        class="btn small primary step5-cta-primary"
+                        @click="selectStep('plan')"
+                      >前往 STEP 3 查看方案并执行 →</button>
+                    </div>
+                  </div>
+                </div>
+              </template>
+
+              <template v-else-if="specCurrent?.docs?.spec">
+                <div class="sp-head">
+                  <h4>STEP 1 · spec.md（结构化规格）</h4>
+                  <span v-if="aiSpecLocked" class="tag t-gray" style="font-size: 10px" data-testid="spec-readonly-tag">已锁定 · 只读</span>
+                  <span v-if="step1WorkerAttribution" class="worker-attr-bar" data-testid="step1-worker-attribution">
+                    <span class="tag t-info worker-attr-badge">
+                      {{ step1WorkerAttribution.name }} <span class="mono">({{ step1WorkerAttribution.agentId }})</span>
+                    </span>
+                  </span>
+                  <span class="spacer" />
+                  <button type="button" class="btn small" @click="copyMarkdown(specCurrent.docs.spec, 'spec.md')">复制 Markdown</button>
+                </div>
+                <div
+                  v-if="aiSpecLocked"
+                  class="inline-callout neutral"
+                  data-testid="spec-readonly-banner"
+                >
+                  <span>{{ specLockReason }}</span>
                   <button
-                    v-else-if="['idea', 'blocked', 'failed'].includes(item.run)"
                     type="button"
                     class="btn small primary"
-                    data-testid="step-specify-skip-run-btn"
-                    :disabled="!canStart || busy"
-                    @click="run"
-                  >跳过独立 Spec，直接发起执行 →</button>
-                  <span class="tag t-gray">当前未配置大模型，暂不可自动生成 spec.md</span>
-                </template>
-                <button v-if="!aiSpecLocked" type="button" class="btn small" @click="assistOpen = true">有疑问？先在协作抽屉讨论</button>
-                <button type="button" class="btn small" @click="openDoc({ key: 'prd' })">查看单元 PRD</button>
-                <button type="button" class="btn small" @click="openDoc({ key: 'ad' })">查看单元 AD</button>
+                    data-testid="readonly-return-btn"
+                    @click="onReadOnlyReturn"
+                  >{{ readOnlyReturnAction.label }}</button>
+                </div>
+                <div class="review-doc-card has-footer">
+                  <div class="pv step-md-body" v-html="md2html(specCurrent.docs.spec)" />
+                  <div class="review-next-footer" :class="aiSpecLocked ? 'neutral' : 'ok'" data-testid="step1-doc-footer">
+                    <span class="rnf-label">{{ aiSpecLocked ? '规格已锁定 · 返回主线' : '已阅读结构化 spec.md · 下一步' }}</span>
+                    <div class="rnf-actions">
+                      <button
+                        v-if="aiSpecLocked"
+                        type="button"
+                        class="btn small primary step5-cta-primary"
+                        @click="onReadOnlyReturn"
+                      >{{ readOnlyReturnAction.label }}</button>
+                      <button
+                        v-else-if="pendingDecision?.kind === 'clarification'"
+                        type="button"
+                        class="btn small primary step5-cta-primary"
+                        @click="selectStep('clarify')"
+                      >前往 STEP 2 补齐澄清项 →</button>
+                      <button
+                        v-else
+                        type="button"
+                        class="btn small primary step5-cta-primary"
+                        @click="selectStep('plan')"
+                      >前往 STEP 3 查看方案与任务 →</button>
+                    </div>
+                  </div>
+                </div>
+              </template>
+
+              <template v-else-if="stageEvidence?.specify">
+                <div class="sp-head">
+                  <h4>{{ stageEvidence.specify.title }}</h4>
+                  <span class="tag t-gray" style="font-size: 10px" data-testid="spec-readonly-tag">已锁定 · 只读</span>
+                  <span v-if="step1WorkerAttribution" class="worker-attr-bar" data-testid="step1-worker-attribution">
+                    <span class="tag t-info worker-attr-badge">
+                      {{ step1WorkerAttribution.name }} <span class="mono">({{ step1WorkerAttribution.agentId }})</span>
+                    </span>
+                  </span>
+                  <span
+                    v-for="ver in stageEvidence.specify.versions || []"
+                    :key="ver"
+                    class="tag t-gray"
+                    style="font-size: 9.5px"
+                  >{{ ver }}</span>
+                  <span class="spacer" />
+                  <button type="button" class="btn small" @click="copyMarkdown(stageEvidence.specify.markdown, 'spec-snapshot.md')">复制快照</button>
+                  <button type="button" class="btn small" @click="openDoc({ key: 'prd' })">查看单元 PRD</button>
+                  <button type="button" class="btn small" @click="openDoc({ key: 'ad' })">查看单元 AD</button>
+                </div>
+                <div class="inline-callout neutral" data-testid="spec-historical-banner">
+                  <span>{{ stageEvidence.specify.source }}</span>
+                  <button
+                    type="button"
+                    class="btn small primary"
+                    data-testid="readonly-return-btn"
+                    @click="onReadOnlyReturn"
+                  >{{ readOnlyReturnAction.label }}</button>
+                </div>
+                <div class="review-doc-card has-footer">
+                  <div class="pv step-md-body" data-testid="item-stage-evidence-specify" v-html="md2html(stageEvidence.specify.markdown)" />
+                  <div class="review-next-footer neutral" data-testid="step1-doc-footer">
+                    <span class="rnf-label">历史基线快照 · 返回主线</span>
+                    <div class="rnf-actions">
+                      <button type="button" class="btn small primary step5-cta-primary" @click="onReadOnlyReturn">{{ readOnlyReturnAction.label }}</button>
+                    </div>
+                  </div>
+                </div>
+              </template>
+
+              <div v-else class="sp-empty">
+                <div class="sp-head" style="margin-bottom: 6px">
+                  <div class="sp-empty-title" style="margin-bottom: 0">
+                    {{ aiSpecLocked ? '交付前未生成独立 spec.md（规格已锁定 · 只读）' : '尚未生成工作项级 spec.md' }}
+                  </div>
+                  <span v-if="step1WorkerAttribution" class="worker-attr-bar" data-testid="step1-worker-attribution">
+                    <span class="tag t-info worker-attr-badge">
+                      {{ step1WorkerAttribution.name }} <span class="mono">({{ step1WorkerAttribution.agentId }})</span>
+                    </span>
+                    <span v-if="step1WorkerAttribution.model" class="mono worker-attr-model">{{ step1WorkerAttribution.model }}</span>
+                  </span>
+                </div>
+                <div class="small muted">
+                  <template v-if="aiSpecLocked">
+                    {{ specLockReason }}。本工作项已按单元级 <b>PRD / AD / Backlog</b> 口径推进交付，当前仅支持查阅历史文档。
+                  </template>
+                  <template v-else>
+                    当前采用单元级 <b>PRD / AD / Backlog</b> 口径推进交付。你可以让 AI 结合 BRD、AD 架构与本工作项上下文，立即产出可审阅的 <code>spec.md</code> 与业务澄清问题。
+                  </template>
+                </div>
+                <div class="row wrap" style="gap: 8px; margin-top: 10px; align-items: center">
+                  <button
+                    v-if="aiSpecLocked"
+                    type="button"
+                    class="btn small primary"
+                    data-testid="readonly-return-btn"
+                    @click="onReadOnlyReturn"
+                  >{{ readOnlyReturnAction.label }}</button>
+                  <button
+                    v-else-if="guidance?.modelConfigured && canBacklog"
+                    type="button"
+                    class="btn small primary"
+                    data-testid="step-specify-gen-btn"
+                    :disabled="aiBusy || busy"
+                    @click="runAISpecify"
+                  >{{ aiActionType === 'specify' ? 'AI 正在生成 spec.md…' : '立即用 AI 生成 spec.md' }}</button>
+                  <template v-else>
+                    <button
+                      v-if="needsInputs || guidancePendingAdmit"
+                      type="button"
+                      class="btn small primary"
+                      data-testid="step-specify-fallback-admit"
+                      @click="selectStep('prepare')"
+                    >前往 STEP 1 补齐准入 →</button>
+                    <button
+                      v-else-if="['idea', 'blocked', 'failed'].includes(item.run)"
+                      type="button"
+                      class="btn small primary"
+                      data-testid="step-specify-skip-run-btn"
+                      :disabled="!canStart || busy"
+                      @click="run"
+                    >跳过独立 Spec，直接发起执行 →</button>
+                    <span class="tag t-gray">当前未配置大模型，暂不可自动生成 spec.md</span>
+                  </template>
+                  <button v-if="!aiSpecLocked" type="button" class="btn small" @click="assistOpen = true">有疑问？先在协作抽屉讨论</button>
+                  <button type="button" class="btn small" @click="openDoc({ key: 'prd' })">查看单元 PRD</button>
+                  <button type="button" class="btn small" @click="openDoc({ key: 'ad' })">查看单元 AD</button>
+                </div>
+                <div
+                  v-if="!aiSpecLocked && !guidance?.modelConfigured && !needsInputs && !guidancePendingAdmit && ['idea', 'blocked', 'failed'].includes(item.run) && !canStart && cannotStartReason"
+                  class="small muted"
+                  style="margin-top: 6px"
+                >{{ cannotStartReason }}</div>
               </div>
-              <div
-                v-if="!aiSpecLocked && !guidance?.modelConfigured && !needsInputs && !guidancePendingAdmit && ['idea', 'blocked', 'failed'].includes(item.run) && !canStart && cannotStartReason"
-                class="small muted"
-                style="margin-top: 6px"
-              >{{ cannotStartReason }}</div>
             </div>
           </template>
 
-          <!-- STEP 2 · Clarify 澄清 -->
+          <!-- STEP 2 · Clarify 业务澄清 -->
           <template v-else-if="activeStep === 'clarify'">
             <div class="sp-head">
               <h4>STEP 2 · Clarify 业务澄清</h4>
@@ -2482,8 +2558,8 @@ function openItemSuperAgent() {
                   v-else-if="!latestAISpec && (needsInputs || guidancePendingAdmit)"
                   type="button"
                   class="btn small primary"
-                  @click="selectStep('admit')"
-                >前往 STEP 0 补齐准入 →</button>
+                  @click="selectStep('prepare')"
+                >前往 STEP 1 补齐准入 →</button>
                 <button
                   v-else-if="!latestAISpec && canStart && ['idea', 'blocked', 'failed'].includes(item.run)"
                   type="button"
@@ -2575,7 +2651,7 @@ function openItemSuperAgent() {
             </div>
           </template>
 
-          <!-- STEP 3 · Plan & Tasks -->
+          <!-- STEP 3 · Plan 方案与任务 -->
           <template v-else-if="activeStep === 'plan'">
             <div
               v-if="aiActionType === 'plan' || aiActionType === 'clarify'"
@@ -2683,8 +2759,8 @@ function openItemSuperAgent() {
                 v-else-if="needsInputs || guidancePendingAdmit"
                 class="inline-callout warn"
               >
-                <span>技术方案已生成，发起交付执行前还需补齐 STEP 0 准入确认项。</span>
-                <button type="button" class="btn small primary" @click="selectStep('admit')">前往 STEP 0 补齐并启动 →</button>
+                <span>技术方案已生成，发起交付执行前还需补齐 STEP 1 准入确认项。</span>
+                <button type="button" class="btn small primary" @click="selectStep('prepare')">前往 STEP 1 补齐并启动 →</button>
               </div>
               <div
                 v-else-if="['idea', 'blocked', 'failed'].includes(item.run)"
@@ -2736,8 +2812,8 @@ function openItemSuperAgent() {
                       v-else-if="needsInputs || guidancePendingAdmit"
                       type="button"
                       class="btn small primary step5-cta-primary"
-                      @click="selectStep('admit')"
-                    >前往 STEP 0 补齐并启动 →</button>
+                      @click="selectStep('prepare')"
+                    >前往 STEP 1 补齐并启动 →</button>
                     <button
                       v-else-if="['idea', 'blocked', 'failed'].includes(item.run)"
                       type="button"
@@ -2750,7 +2826,7 @@ function openItemSuperAgent() {
                       v-else
                       type="button"
                       class="btn small primary step5-cta-primary"
-                      @click="selectStep('implement')"
+                      @click="selectStep('build')"
                     >前往 STEP 4 查看执行 →</button>
                   </div>
                 </div>
@@ -2811,7 +2887,7 @@ function openItemSuperAgent() {
                       v-else
                       type="button"
                       class="btn small primary step5-cta-primary"
-                      @click="selectStep('implement')"
+                      @click="selectStep('build')"
                     >前往 STEP 4 查看执行 →</button>
                   </div>
                 </div>
@@ -2907,8 +2983,8 @@ function openItemSuperAgent() {
                     v-if="needsInputs || guidancePendingAdmit"
                     type="button"
                     class="btn small primary"
-                    @click="selectStep('admit')"
-                  >前往 STEP 0 补齐准入 →</button>
+                    @click="selectStep('prepare')"
+                  >前往 STEP 1 补齐准入 →</button>
                   <button
                     v-else-if="['idea', 'blocked', 'failed'].includes(item.run)"
                     type="button"
@@ -2979,8 +3055,8 @@ function openItemSuperAgent() {
                     v-else-if="needsInputs || guidancePendingAdmit"
                     type="button"
                     class="btn small primary step5-cta-primary"
-                    @click="selectStep('admit')"
-                  >前往 STEP 0 补齐并启动 →</button>
+                    @click="selectStep('prepare')"
+                  >前往 STEP 1 补齐并启动 →</button>
                   <button
                     v-else-if="['idea', 'blocked', 'failed'].includes(item.run)"
                     type="button"
@@ -2993,17 +3069,17 @@ function openItemSuperAgent() {
                     v-else
                     type="button"
                     class="btn small primary step5-cta-primary"
-                    @click="selectStep('implement')"
+                    @click="selectStep('build')"
                   >前往 STEP 4 查看执行 →</button>
                 </div>
               </div>
             </div>
           </template>
 
-          <!-- STEP 4 · Implement 测试与评审（四合一紧凑视图：横向 6 格进度 + 真实执行证据一行 + review.md） -->
-          <template v-else-if="activeStep === 'implement'">
+          <!-- STEP 4 · Build 实现与评审（四合一紧凑视图：横向 6 格进度 + 真实执行证据一行 + review.md） -->
+          <template v-else-if="activeStep === 'build'">
             <div class="sp-head">
-              <h4>STEP 4 · 执行链路与测试评审</h4>
+              <h4>STEP 4 · Build 执行链路与测试评审</h4>
               <span class="small muted">{{ item.steps.length }} 步</span>
               <template v-if="status">
                 <span class="tag" :class="status.phase === 'done' ? 't-ok' : status.phase === 'doing' ? 't-info' : status.phase === 'stuck' ? 't-err' : 't-gray'" style="font-size: 9.5px">
@@ -3244,7 +3320,7 @@ function openItemSuperAgent() {
                   type="button"
                   class="btn small"
                   :class="{ primary: !(!reviewLocked && guidance?.modelConfigured && canBacklog) }"
-                  @click="selectStep('tag')"
+                  @click="selectStep('verify')"
                 >前往 STEP 5 验收打 tag →</button>
               </div>
             </div>
@@ -3267,7 +3343,7 @@ function openItemSuperAgent() {
               style="margin-top: 8px"
             >
               <span v-if="needsInputs || guidancePendingAdmit">
-                当前工作项尚未启动交付执行，请先前往 STEP 0 补齐准入确认项后再发起。
+                当前工作项尚未启动交付执行，请先前往 STEP 1 补齐准入确认项后再发起。
               </span>
               <span v-else-if="canStart">
                 当前工作项尚未启动交付执行，发起后将自动完成代码生成、真实测试、AI 代码评审与构建产物。
@@ -3281,8 +3357,8 @@ function openItemSuperAgent() {
                   type="button"
                   class="btn small primary step5-cta-primary"
                   data-testid="step4-unstarted-admit-btn"
-                  @click="selectStep('admit')"
-                >前往 STEP 0 补齐准入 →</button>
+                  @click="selectStep('prepare')"
+                >前往 STEP 1 补齐准入 →</button>
                 <button
                   v-else
                   type="button"
@@ -3350,7 +3426,7 @@ function openItemSuperAgent() {
                   :disabled="aiBusy || busy"
                   @click="runAIReview"
                 >{{ (aiActionType === 'review' || reviewStepDoing) ? 'AI 评审中…' : '先跑 AI 代码评审' }}</button>
-                <button type="button" class="btn small primary step5-cta-primary" @click="selectStep('tag')">前往 STEP 5 验收打 tag →</button>
+                <button type="button" class="btn small primary step5-cta-primary" @click="selectStep('verify')">前往 STEP 5 验收打 tag →</button>
               </div>
             </div>
 
@@ -3473,8 +3549,8 @@ function openItemSuperAgent() {
             </div>
           </template>
 
-          <!-- STEP 5 · Verify & Tag -->
-          <template v-else-if="activeStep === 'tag'">
+          <!-- STEP 5 · Verify 验收与打 tag -->
+          <template v-else-if="activeStep === 'verify'">
             <div class="sp-head">
               <h4>STEP 5 · Verify & Tag 验收交付闸</h4>
               <span
@@ -3759,7 +3835,7 @@ function openItemSuperAgent() {
 .gitlab-pill { text-decoration: none; }
 .compact-waiver { margin: 0; }
 
-/* 区域 2：可点击 STEP 0 ~ STEP 5 Tab 导航 + 统一详情面板 */
+/* 区域 2：五步（STEP 1 ~ STEP 5）Tab 导航 + 统一详情面板（Gitee #IL2RJC） */
 .step-workbench { padding: 11px 13px; }
 .step-tablist {
   display: grid;
@@ -3887,7 +3963,7 @@ function openItemSuperAgent() {
   white-space: nowrap;
 }
 
-/* STEP 0 准入 5 项核查 */
+/* STEP 1 · Prepare 准入 5 项核查 */
 .admit-checks-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(124px, 1fr));
@@ -3974,6 +4050,27 @@ function openItemSuperAgent() {
 }
 .inline-callout.ok { border-color: var(--line-ok); background: var(--bg-ok-soft); }
 .inline-callout.warn { border-color: var(--line-warn); background: var(--bg-warn-soft); }
+/* 五步「谁做的 / 模型 / 输入版本」记录条（Gitee #IL2RJC）：一条说明，不加卡片不加边框层级。 */
+.stage-record {
+  align-items: flex-start;
+  margin-bottom: 10px;
+}
+.stage-record .small { line-height: 1.5; }
+.stage-record .muted { flex-basis: 100%; }
+/* 单步重跑条：一行按钮 + 一句后端原文理由。 */
+.stage-rerun {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+/* Prepare 面板的 spec.md 半边：与准入核查分开说，用一条分隔线而不是第二个卡片。 */
+.prepare-spec-half {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-e);
+}
 .clarify-active-box {
   padding: 10px 12px;
   border-radius: 8px;

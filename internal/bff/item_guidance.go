@@ -155,6 +155,25 @@ type aiSpecNotesState struct {
 	clarifyAutoResolved bool
 	planReady           bool
 	planModel           string
+	// clarifyModel 是最后一条澄清决策记录上的模型：澄清若是人答的，那里没有模型，如实留空。
+	clarifyModel string
+	// 澄清决策与方案的落账序号：方案是否「过期」按二者先后判（Gitee #IL2RJC）。
+	// 只记最新一条，比较的是「最新的澄清有没有晚于最新的方案」。
+	clarifySeq int
+	clarifyAt  string
+	planSeq    int
+	planAt     string
+}
+
+// planStale 判旧 Plan 是否已被更晚的澄清回答取代。
+//
+// 只认明确的人工/自动澄清（clarify_answer / clarify_auto_resolved / clarify_check），
+// 并且只在两者都有落账序号时才判：历史记录缺序号就说判不了（false），不硬编一个先后。
+func (st aiSpecNotesState) planStale() bool {
+	if !st.planReady || st.clarifySeq == 0 || st.planSeq == 0 {
+		return false
+	}
+	return st.clarifySeq > st.planSeq
 }
 
 func (st aiSpecNotesState) hasClarifyRecord() bool {
@@ -168,24 +187,55 @@ func aiSpecStateFromNotes(notes []store.ItemNote) aiSpecNotesState {
 		case (n.Kind == "ai" || n.Kind == "system") && n.Action == "ai_specify" && strings.TrimSpace(n.Text) != "":
 			st.specReady = true
 			st.specModel = strings.TrimSpace(n.Model)
+			st.clarifyModel = ""
 			st.clarifyQs = slices.Clone(n.Questions)
 			st.clarifyAnswered = false
 			st.clarifyChecked = false
 			st.clarifyAutoResolved = false
 			st.planReady = false
 			st.planModel = ""
+			st.clarifySeq, st.clarifyAt = 0, ""
 		case n.Kind == "user" && n.Action == "clarify_answer" && st.specReady:
 			st.clarifyAnswered = true
+			st.clarifySeq, st.clarifyAt = noteSeq(n), n.At
+			st.clarifyModel = strings.TrimSpace(n.Model)
 		case n.Action == "clarify_check" && st.specReady:
 			st.clarifyChecked = true
+			st.clarifySeq, st.clarifyAt = noteSeq(n), n.At
+			if m := strings.TrimSpace(n.Model); m != "" {
+				st.clarifyModel = m
+			}
 		case n.Action == "clarify_auto_resolved" && st.specReady:
 			st.clarifyAutoResolved = true
+			st.clarifySeq, st.clarifyAt = noteSeq(n), n.At
+			if m := strings.TrimSpace(n.Model); m != "" {
+				st.clarifyModel = m
+			}
 		case (n.Kind == "ai" || n.Kind == "system") && n.Action == "ai_plan" && strings.TrimSpace(n.Text) != "" && st.specReady:
 			st.planReady = true
 			st.planModel = strings.TrimSpace(n.Model)
+			st.planSeq, st.planAt = noteSeq(n), n.At
 		}
 	}
 	return st
+}
+
+// reviewModelFromNotes 取最后一条 AI 代码评审记录上记的模型；没记返回空串（判不了）。
+func reviewModelFromNotes(notes []store.ItemNote) string {
+	for i := len(notes) - 1; i >= 0; i-- {
+		if notes[i].Kind == "ai" && notes[i].Action == "ai_review" && strings.TrimSpace(notes[i].Model) != "" {
+			return strings.TrimSpace(notes[i].Model)
+		}
+	}
+	return ""
+}
+
+// noteSeq 取记录落账序号；测试夹具可能没带 seq，返回 0 表示「判不了先后」。
+func noteSeq(n store.ItemNote) int {
+	if n.Seq > 0 {
+		return n.Seq
+	}
+	return 0
 }
 
 func reviewLoopStateFromFacts(itemID string, facts []store.Fact, notes []store.ItemNote) (verdict, summary string, stale bool, reworkCount int, reworkReason string) {
@@ -338,6 +388,9 @@ func (s *Server) buildItemGuidance(r *http.Request, ledger *itemStatusLedger, it
 	if s.WorkerModel != nil {
 		modelName = s.WorkerModel.Name()
 	}
+	// 五步口径要的「谁做的、什么模型、输入哪一版」（Gitee #IL2RJC）：
+	// 全部取自账本已有记录，没记就留空由页面标「判不了」，不拿配置默认值冒充实际调用。
+	inputVer := prepareInputVersion(ledger)
 
 	return domain.BuildItemGuidance(domain.ItemGuidanceInput{
 		ID:                    it.ID,
@@ -379,6 +432,10 @@ func (s *Server) buildItemGuidance(r *http.Request, ledger *itemStatusLedger, it
 		AIClarifyAutoResolved: specState.clarifyAutoResolved,
 		AIPlanReady:           specState.planReady,
 		AIPlanModel:           specState.planModel,
+		LatestClarifySeq:      specState.clarifySeq,
+		LatestPlanSeq:         specState.planSeq,
+		LatestClarifyAt:       specState.clarifyAt,
+		LatestPlanAt:          specState.planAt,
 		ReviewVerdict:         reviewVerdict,
 		ReviewSummary:         reviewSummary,
 		ReviewStale:           reviewStale,
@@ -389,7 +446,64 @@ func (s *Server) buildItemGuidance(r *http.Request, ledger *itemStatusLedger, it
 		ReworkRunning:         reworkRunning,
 		ReworkStage:           reworkStage,
 		StageEvidence:         stageEvidence,
+		StageModels: domain.ItemStageModels{
+			Prepare: specState.specModel,
+			Clarify: specState.clarifyModel,
+			Plan:    specState.planModel,
+			Build:   reviewModelFromNotes(it.Notes),
+		},
+		StageInputVersions: domain.ItemStageInputVersions{
+			Prepare: inputVer,
+			Clarify: inputVer,
+			Plan:    inputVer,
+			Build:   buildInputVersion(ledger),
+			Verify:  verifyInputVersion(ledger),
+		},
 	})
+}
+
+// prepareInputVersion 是 Prepare 与 Clarify 读的那一版输入。
+//
+// spec.md 依据的是单元当前的 BRD / AD / Backlog 与工作项验收口径：BRD 有版本号就写它，
+// 没有 Backlog / BRD 版本就说「单元当前基线」，不编一个版本号出来。
+func prepareInputVersion(ledger *itemStatusLedger) string {
+	if ledger == nil || ledger.view == nil {
+		return ""
+	}
+	if vs := ledger.view.Versions[domain.Backlog]; len(vs) > 0 {
+		return "Backlog " + vs[len(vs)-1].V
+	}
+	if vs := ledger.view.Versions[domain.AD]; len(vs) > 0 {
+		return "AD " + vs[len(vs)-1].V
+	}
+	return ""
+}
+
+// buildInputVersion 是 Build（实现与评审）读的那一版输入：
+// 有提交就写提交号（评审与测试都是对着它判的），没有提交时退回代码版本号。
+func buildInputVersion(ledger *itemStatusLedger) string {
+	if ledger == nil || ledger.view == nil {
+		return ""
+	}
+	if len(ledger.view.Commits) > 0 {
+		return "提交 " + ledger.view.Commits[0].No
+	}
+	if vs := ledger.view.Versions[domain.Code]; len(vs) > 0 {
+		return "代码 " + vs[len(vs)-1].V
+	}
+	return ""
+}
+
+// verifyInputVersion 是 Verify 读的那一版输入：验收清单绑定的提交。
+// 清单还没出就说判不了（空串），不拿 HEAD 顶替。
+func verifyInputVersion(ledger *itemStatusLedger) string {
+	if ledger == nil || ledger.view == nil {
+		return ""
+	}
+	if ledger.view.CheckCommit != "" {
+		return "验收清单 @ " + ledger.view.CheckCommit
+	}
+	return ""
 }
 
 func itemExecutionEvidence(itemID string, facts []store.Fact) (pass, total int, scope, digest, deployURL string) {
@@ -817,7 +931,7 @@ const (
 )
 
 var (
-	adGoStackRe       = regexp.MustCompile(`(?i)\bgolang\b|\bgo\s+1\.\d|go\s*单模块|go\s*服务`)
+	adGoStackRe        = regexp.MustCompile(`(?i)\bgolang\b|\bgo\s+1\.\d|go\s*单模块|go\s*服务`)
 	codeASCIIKeywordRe = regexp.MustCompile(`[A-Za-z][A-Za-z0-9_/-]{2,40}`)
 )
 

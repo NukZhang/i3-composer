@@ -223,8 +223,8 @@ func TestItemAssistAISpecKitLoop(t *testing.T) {
 		Guidance      domain.ItemGuidance `json:"guidance"`
 	}
 	_ = json.Unmarshal(ab, &ansResp)
-	if !ansResp.PlanGenerated || ansResp.Guidance.Pipeline[2].Status != "done" || ansResp.Guidance.Pipeline[3].Status != "done" {
-		t.Fatalf("澄清后自动生成方案应推进 Clarify 与 Plan 轨道：%+v", ansResp)
+	if !ansResp.PlanGenerated || ansResp.Guidance.Pipeline[1].Status != "done" || ansResp.Guidance.Pipeline[2].Status != "done" {
+		t.Fatalf("澄清后自动生成方案应推进 Clarify（第 2 步）与 Plan（第 3 步）：%+v", ansResp)
 	}
 
 	// 3. Natural language AI chat
@@ -1208,8 +1208,8 @@ func TestItemSpecMultiStageInteractiveQAAndAdvancement(t *testing.T) {
 		t.Fatalf("ai_plan prompt 应完整保留 spec.md 与澄清拍板，实际：\n%s", planPrompt)
 	}
 	g = parseGuidance(planRaw)
-	if len(g.Pipeline) < 4 || g.Pipeline[3].Status != "done" {
-		t.Fatalf("ai_plan 完成后 STEP 3 应为 done，实际 %+v", g.Pipeline)
+	if len(g.Pipeline) < 4 || g.Pipeline[2].Status != "done" {
+		t.Fatalf("ai_plan 完成后 Plan（第 3 步）应为 done，实际 %+v", g.Pipeline)
 	}
 
 	// 5) 0 澄清问题 spec.md 路径（US-02）：STEP 2 自动标记 done（无待澄清项），直接进入 ai_plan_ready
@@ -1223,8 +1223,8 @@ func TestItemSpecMultiStageInteractiveQAAndAdvancement(t *testing.T) {
 		t.Fatalf("US-02 ai_specify failed: %d %+v", spec2Resp.StatusCode, spec2Raw)
 	}
 	g2 := parseGuidance(spec2Raw)
-	if len(g2.Pipeline) < 3 || g2.Pipeline[2].Status != "done" || g2.Pipeline[2].Summary != "无待澄清项" {
-		t.Fatalf("0 澄清问题时 STEP 2 应为 done/无待澄清项，实际 %+v", g2.Pipeline)
+	if len(g2.Pipeline) < 3 || g2.Pipeline[1].Status != "done" || g2.Pipeline[1].Summary != "无待澄清项" {
+		t.Fatalf("0 澄清问题时 Clarify（第 2 步）应为 done/无待澄清项，实际 %+v", g2.Pipeline)
 	}
 	if g2.PendingDecision == nil || g2.PendingDecision.Kind != "ai_plan_ready" {
 		t.Fatalf("0 澄清问题时应直接挂出 ai_plan_ready 引导进入 STEP 3，实际 %+v", g2.PendingDecision)
@@ -1324,8 +1324,8 @@ func TestAIReviewToDevReworkClosedLoop(t *testing.T) {
 	if g.PendingDecision == nil || g.PendingDecision.Kind != "review_rework" {
 		t.Fatalf("expected review_rework decision blocking STEP 5, got %+v", g.PendingDecision)
 	}
-	if g.Pipeline[4].Status != "blocked" || g.Pipeline[5].Status != "pending" {
-		t.Fatalf("expected STEP4=blocked STEP5=pending, got STEP4=%+v STEP5=%+v", g.Pipeline[4], g.Pipeline[5])
+	if g.Pipeline[3].Status != "blocked" || g.Pipeline[4].Status != "pending" {
+		t.Fatalf("expected Build=blocked Verify=pending, got Build=%+v Verify=%+v", g.Pipeline[3], g.Pipeline[4])
 	}
 
 	// 2) 点击「交回研发整改」→ 状态落 blocked，解锁 Spec，挂出 rework_pending，reworkCount=1
@@ -1366,8 +1366,8 @@ func TestAIReviewToDevReworkClosedLoop(t *testing.T) {
 	if !g.ReviewStale || g.PendingDecision == nil || g.PendingDecision.Kind != "review_recheck" {
 		t.Fatalf("expected stale review & review_recheck decision after rework rerun, got stale=%v decision=%+v", g.ReviewStale, g.PendingDecision)
 	}
-	if g.Pipeline[4].Status != "waiting" || g.Pipeline[5].Status != "pending" {
-		t.Fatalf("expected STEP4=waiting STEP5=pending before recheck, got STEP4=%+v STEP5=%+v", g.Pipeline[4], g.Pipeline[5])
+	if g.Pipeline[3].Status != "waiting" || g.Pipeline[4].Status != "pending" {
+		t.Fatalf("expected Build=waiting Verify=pending before recheck, got Build=%+v Verify=%+v", g.Pipeline[3], g.Pipeline[4])
 	}
 
 	// 4) 第 2 轮 AI 代码复审输出「结论：通过」→ 正式放行至 STEP 5（Kind=tag）
@@ -1382,8 +1382,8 @@ func TestAIReviewToDevReworkClosedLoop(t *testing.T) {
 	if g.PendingDecision == nil || g.PendingDecision.Kind != "tag" {
 		t.Fatalf("expected tag decision after review pass, got %+v", g.PendingDecision)
 	}
-	if g.Pipeline[4].Status != "done" || g.Pipeline[5].Status != "waiting" {
-		t.Fatalf("expected STEP4=done STEP5=waiting after review pass, got STEP4=%+v STEP5=%+v", g.Pipeline[4], g.Pipeline[5])
+	if g.Pipeline[3].Status != "done" || g.Pipeline[4].Status != "waiting" {
+		t.Fatalf("expected Build=done Verify=waiting after review pass, got Build=%+v Verify=%+v", g.Pipeline[3], g.Pipeline[4])
 	}
 }
 
@@ -1508,10 +1508,16 @@ func TestHistoricalStageEvidenceLockedToItemCommit(t *testing.T) {
 	if err := json.Unmarshal(gb, &g); err != nil {
 		t.Fatalf("unmarshal guidance: %v", err)
 	}
-	for _, idx := range []int{1, 2, 3} {
+	// 五步口径：历史无独立 Spec 项只有 Clarify / Plan 如实标 skipped；
+	// Prepare 由准入与规格合成，状态是 done 但必须带 unknown 说明 spec.md 沿用单元基线，
+	// 不能只给一个绿勾就当成「已独立生成」（#IL2326 / #IL2RJC）。
+	for _, idx := range []int{1, 2} {
 		if g.Pipeline[idx].Status != "skipped" {
-			t.Fatalf("历史无独立 Spec 项 STEP %d 应为 skipped，实际 %+v", idx, g.Pipeline[idx])
+			t.Fatalf("历史无独立 Spec 项第 %d 步应为 skipped，实际 %+v", idx+1, g.Pipeline[idx])
 		}
+	}
+	if g.Pipeline[0].Status != "done" || len(g.Pipeline[0].Unknown) == 0 {
+		t.Fatalf("历史项 Prepare 应 done 且标 unknown，实际 %+v", g.Pipeline[0])
 	}
 	if g.StageEvidence == nil || g.StageEvidence.Specify == nil || g.StageEvidence.Clarify == nil || g.StageEvidence.Plan == nil {
 		t.Fatalf("历史已完成项应返回完整三段只读 stageEvidence，实际 %+v", g.StageEvidence)

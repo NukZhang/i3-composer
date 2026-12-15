@@ -132,6 +132,21 @@ type stateView struct {
 	Invalidated *invalidatedEvidence `json:"invalidated,omitempty"`
 	// CheckAIReviewStatus 反映验证页 AI 协助预审的后台进度（#IL1ZDQ）。
 	CheckAIReviewStatus *checkAIReviewStatus `json:"checkAiReviewStatus,omitempty"`
+	// ItemReviews 是各工作项在当前 HEAD 上的 AI 评审结论（Gitee #IL2RJC）。
+	// 验证页的「打 tag」按钮据此在 Verify 未过时保持不可用：前端不能只看
+	// 自己那份 guidance，否则换一台浏览器就能绕过。
+	ItemReviews map[string]itemReviewView `json:"itemReviews,omitempty"`
+	// ItemStageKeys 是五步键的顺序（后端 domain.ItemStages 的同一份）。
+	// 页面用它对齐步骤条，不必自己再写一遍顺序。
+	ItemStageKeys []string `json:"itemStageKeys,omitempty"`
+}
+
+// itemReviewView 是单个工作项在 HEAD 上的评审归因：结论、是否过期、是否正等着打 tag。
+type itemReviewView struct {
+	ID            string `json:"id"`
+	ReviewVerdict string `json:"reviewVerdict,omitempty"`
+	ReviewStale   bool   `json:"reviewStale,omitempty"`
+	ReadyForTag   bool   `json:"readyForTag,omitempty"`
 }
 
 // invalidatedEvidence 是「旧证据不再代表当前工作区」的一份结论。
@@ -149,6 +164,21 @@ func (s *Server) stateWithAgent(ctx context.Context, v *store.View) (stateView, 
 	sv := stateView{View: v}
 	sv.SpecHead = projectSpecHead(v)
 	sv.CheckAIReviewStatus = s.getCheckAIReviewStatus(v.PBC)
+	sv.ItemStageKeys = domain.ItemStageKeys()
+	if len(v.Commits) > 0 {
+		facts, err := s.Log.Load(ctx, v.PBC)
+		if err != nil {
+			return sv, err
+		}
+		for _, it := range verifyReviewItemsForHead(v, facts, v.Commits[0].No) {
+			if sv.ItemReviews == nil {
+				sv.ItemReviews = map[string]itemReviewView{}
+			}
+			sv.ItemReviews[it.ID] = itemReviewView{
+				ID: it.ID, ReviewVerdict: it.ReviewVerdict, ReviewStale: it.ReviewStale, ReadyForTag: it.ReadyForTag,
+			}
+		}
+	}
 	// 新提交产生后若 AI 预审仍停在旧提交，不向页面暴露过期的预审结果。
 	if len(v.Commits) > 0 && v.CheckCommit != "" && v.CheckAIReviewCommit != v.CheckCommit {
 		v.CheckAIReviews = nil

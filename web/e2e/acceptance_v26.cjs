@@ -790,7 +790,7 @@ function check(name, ok, detail) {
   const storyBefore = await (await taskPage.request.get(storyURL)).json();
   await openTask('US-02');
   // 顶部主操作在准入表单已展开时会提交，检查入口只从阶段标签打开。
-  const admitTab = taskStage.getByTestId('step-tab-admit');
+  const admitTab = taskStage.getByTestId('step-tab-prepare');
   await admitTab.click();
   const admitPanel = taskStage.getByTestId('item-step-panel');
   await admitPanel.getByRole('button', { name: /^(补输入|收起补录)$/ }).waitFor();

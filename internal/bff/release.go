@@ -62,6 +62,27 @@ func (s *Server) loadReleases(ctx context.Context) (*store.ReleasesView, error) 
 
 // unitGates 按单元构成给出闸门。PBC 看四闸（含「判不了」的原型还原），
 // Agent 看四闸；hybrid 只作为历史数据保留，新数据不再产生。
+// verifyReviewItemsForHead 收集 HEAD 提交上「等着打 tag」的工作项的评审结论。
+//
+// 只看这一版提交上的项：别的提交的评审结论代表不了当前这一版。
+func verifyReviewItemsForHead(v *store.View, facts []store.Fact, head string) []domain.VerifyReviewItem {
+	if v == nil || head == "" {
+		return nil
+	}
+	out := make([]domain.VerifyReviewItem, 0, len(v.Items))
+	for _, it := range v.Items {
+		if it == nil || it.Kind != "Story" || it.Tag != "" || strings.TrimSpace(it.Version) != head {
+			continue
+		}
+		verdict, _, stale, _, _ := reviewLoopStateFromFacts(it.ID, facts, it.Notes)
+		out = append(out, domain.VerifyReviewItem{
+			ID: it.ID, ReviewVerdict: verdict, ReviewStale: stale,
+			ReadyForTag: it.Run == "waiting" || it.Run == "verified",
+		})
+	}
+	return out
+}
+
 func (s *Server) unitGates(ctx context.Context, v *store.View, u store.Unit) []domain.Gate {
 	switch domain.ParseKind(u.Kind) {
 	case domain.KindAgent:
@@ -183,6 +204,16 @@ func (s *Server) tagUnit(w http.ResponseWriter, r *http.Request, c reqCtx) error
 			}
 		}
 		return fmt.Errorf("%w：闸门未过：%s", errBadRequest, bad)
+	}
+	// Verify 没过不许打 tag（Gitee #IL2RJC）：HEAD 上还有工作项的 AI 代码评审为「需修改」
+	// 或报告已过期时，这一版的验收不算通过。历史无评审记录的正常项不拦——
+	// 那时的链路本来不跑评审，拦下会让旧工作项永远打不了 tag。
+	facts, factsErr := s.Log.Load(r.Context(), id)
+	if factsErr != nil {
+		return factsErr
+	}
+	if block := domain.VerifyReviewBlock(verifyReviewItemsForHead(v, facts, head.No)); block != "" {
+		return fmt.Errorf("%w：%s", errBadRequest, block)
 	}
 	tag := domain.NextTag(v.Tags)
 	// 证据和 tag 绑定同一次账本 CAS，避免检查过后又写入草稿或新判定。

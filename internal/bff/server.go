@@ -154,6 +154,10 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/overview", s.wrap(s.overview))
 	m.HandleFunc("GET /api/inbox", s.wrap(s.inbox))
 	m.HandleFunc("GET /api/item-decisions", s.wrap(s.listItemDecisions))
+	// 工作项统一五步（Gitee #IL2RJC）：定义只有 domain 一处，页面取这一份；
+	// 单步重跑走同一套前置判据，缺什么就 400 点名。
+	m.HandleFunc("GET /api/item-stages", s.wrap(s.listItemStages))
+	m.HandleFunc("POST /api/items/{id}/stages/{stage}/run", s.wrap(s.rerunItemStage))
 	m.HandleFunc("GET /api/notifications", s.wrap(s.notifications))
 	m.HandleFunc("GET /api/tasks", s.wrap(s.tasks))
 	m.HandleFunc("POST /api/tasks", s.wrap(s.createTask))

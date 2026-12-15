@@ -167,6 +167,12 @@ export const api = {
   itemDecisions: (signal) => request('/api/item-decisions', { signal, cache: 'no-store' }),
   itemAssist: (id, body, pbc) =>
     request('/api/items/' + encodeURIComponent(id) + '/assist' + q(pbc), postJSON(body)),
+  // 五步定义（Gitee #IL2RJC）：名字、顺序、说明只在后端 domain.ItemStages 维护，页面不再自拼一份。
+  itemStages: (signal) => request('/api/item-stages', { signal, cache: 'no-store' }),
+  // 单步重跑：前置不齐时后端回 4xx 并点名缺什么，页面原样转述，不在本地猜。
+  rerunItemStage: (id, stage, pbc) =>
+    request('/api/items/' + encodeURIComponent(id) + '/stages/' + encodeURIComponent(stage) + '/run' + q(pbc),
+      postJSON({})),
   sessionDecisions: (dispatch, signal) =>
     request('/api/dispatches/' + encodeURIComponent(sessionDispatchId(dispatch)) + '/decisions', { signal, cache: 'no-store' }),
   listSessionDecisions: (sessionId, signal) =>

@@ -74,7 +74,7 @@ test('待验收打 tag 态：正常放行使用主色 CTA；AI 评审需修改�
   assert.equal(rwRunning.tagIntercepted, true);
   assert.equal(rwRunning.verifyTone, 'none');
   assert.equal(rwRunning.gateBlock?.kind, 'rework_running');
-  assert.equal(rwRunning.gateBlock?.backStep, 'implement');
+  assert.equal(rwRunning.gateBlock?.backStep, 'build');
   assert.equal(rwRunning.showBackToImplement, false);
 
   // reviewStepDoing：完全拦截打 tag 主按钮
@@ -104,7 +104,7 @@ test('待验收打 tag 态：正常放行使用主色 CTA；AI 评审需修改�
 });
 
 test('未进入 STEP 5（pending）：按实际阻塞阶段分流主按钮，并与 reviewBlockedBeforeBuild 去重', () => {
-  // 1) 卡在 STEP 0 准入
+  // 1) 卡在 STEP 1 准入（Prepare）
   const blockedAdmit = deriveStep5Gate({
     item: { id: 'US-05A', run: 'idea' },
     needsInputs: true,
@@ -112,9 +112,9 @@ test('未进入 STEP 5（pending）：按实际阻塞阶段分流主按钮，并
   });
   assert.equal(blockedAdmit.phase, 'pending');
   assert.equal(blockedAdmit.showBackToImplement, true);
-  assert.equal(blockedAdmit.backTargetStep, 'admit');
+  assert.equal(blockedAdmit.backTargetStep, 'prepare');
   assert.equal(blockedAdmit.backToImplementTone, 'primary');
-  assert.match(blockedAdmit.backToImplementLabel, /STEP 0/);
+  assert.match(blockedAdmit.backToImplementLabel, /STEP 1/);
 
   // 2) 卡在 STEP 2 待澄清
   const blockedClarify = deriveStep5Gate({
@@ -132,7 +132,7 @@ test('未进入 STEP 5（pending）：按实际阻塞阶段分流主按钮，并
     hasSpec: false,
     hasUnit: true,
   });
-  assert.equal(blockedSpec.backTargetStep, 'specify');
+  assert.equal(blockedSpec.backTargetStep, 'prepare');
   assert.match(blockedSpec.backToImplementLabel, /STEP 1/);
 
   // 4) 卡在 STEP 3 方案就绪待启动
@@ -150,7 +150,7 @@ test('未进入 STEP 5（pending）：按实际阻塞阶段分流主按钮，并
     item: { id: 'US-05E', run: 'running' },
     hasUnit: true,
   });
-  assert.equal(running.backTargetStep, 'implement');
+  assert.equal(running.backTargetStep, 'build');
   assert.match(running.backToImplementLabel, /STEP 4/);
   assert.equal(running.verifyTone, 'aux');
 

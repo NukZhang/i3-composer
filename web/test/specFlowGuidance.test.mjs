@@ -1,4 +1,4 @@
-// Spec STEP 0 ~ STEP 5 全链路引导、默认落点、只读返回、过期方案与运行加载派生单测（#IL29HO）。
+// 五步（Prepare/Clarify/Plan/Build/Verify）全链路引导、默认落点、只读返回、过期方案与运行加载派生单测（#IL29HO）。
 // 运行：node --test web/test/specFlowGuidance.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -23,14 +23,14 @@ test('G-01 computeDefaultStep：已通过评审的待打 tag / 已打 tag 项默
     waitingForTag: true,
     latestAISpec: true,
     latestAIPlan: true,
-  }), 'tag');
+  }), 'verify');
 
   // 已打 tag 且已有 review.md -> STEP 5
   assert.equal(computeDefaultStep({
     item: { id: 'US-12', run: 'tagged', tag: 'v1.0.3' },
     latestAISpec: true,
     latestAIPlan: true,
-  }), 'tag');
+  }), 'verify');
 
   // 活跃阻塞态优先级高于 STEP 5：评审需修改 / 自动整改中 / 评审中 / 待复审 -> STEP 4
   assert.equal(computeDefaultStep({
@@ -38,25 +38,25 @@ test('G-01 computeDefaultStep：已通过评审的待打 tag / 已打 tag 项默
     waitingForTag: true,
     reviewNeedsRework: true,
     pendingDecisionKind: 'review_rework',
-  }), 'implement');
+  }), 'build');
 
   assert.equal(computeDefaultStep({
     item: { id: 'US-22', run: 'waiting' },
     waitingForTag: true,
     reworkRunning: true,
-  }), 'implement');
+  }), 'build');
 
   assert.equal(computeDefaultStep({
     item: { id: 'US-23', run: 'waiting' },
     waitingForTag: true,
     reviewStepDoing: true,
-  }), 'implement');
+  }), 'build');
 
   assert.equal(computeDefaultStep({
     item: { id: 'US-24', run: 'waiting' },
     waitingForTag: true,
     pendingDecisionKind: 'review_recheck',
-  }), 'implement');
+  }), 'build');
 
   // 前置阻塞态：ai_clarify -> clarify，admit -> admit，ai_plan_stale -> plan，running -> implement
   assert.equal(computeDefaultStep({
@@ -67,7 +67,7 @@ test('G-01 computeDefaultStep：已通过评审的待打 tag / 已打 tag 项默
   assert.equal(computeDefaultStep({
     item: { id: 'US-01', run: 'idea' },
     needsInputs: true,
-  }), 'admit');
+  }), 'prepare');
 
   assert.equal(computeDefaultStep({
     item: { id: 'US-03', run: 'idea' },
@@ -79,13 +79,13 @@ test('G-01 computeDefaultStep：已通过评审的待打 tag / 已打 tag 项默
   assert.equal(computeDefaultStep({
     item: { id: 'US-04', run: 'running' },
     needsInputs: true,
-  }), 'implement');
+  }), 'build');
 });
 
 test('D0-1 deriveStep0NextAction：准入通过后无论是否已有 spec.md/plan.md 均给出唯一清晰的下一步主按钮', () => {
   // 无 Spec -> STEP 1
   const noSpec = deriveStep0NextAction({ admitted: true, hasSpec: false, hasPlan: false });
-  assert.equal(noSpec?.targetStep, 'specify');
+  assert.equal(noSpec?.targetStep, 'prepare');
   assert.equal(noSpec?.label, '前往 STEP 1 生成 Spec →');
 
   // 待澄清 -> STEP 2
@@ -167,7 +167,7 @@ test('D2 isAIPlanStaleFromNotes：重澄清晚于旧 Plan 时检出过期，重�
   assert.equal(isAIPlanStaleFromNotes(respecified), false);
 });
 
-test('G-05 deriveReadOnlyReturnAction：STEP 0~3 只读横幅统一返回当前活跃阶段', () => {
+test('G-05 deriveReadOnlyReturnAction：Prepare~Plan 只读横幅统一返回当前活跃阶段', () => {
   assert.deepEqual(deriveReadOnlyReturnAction({ item: { run: 'running' } }), {
     action: 'step4',
     label: '查看 STEP 4 执行进度 →',

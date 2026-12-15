@@ -607,6 +607,133 @@ func buildItemClarifyMarkdown(it *Item) string {
 	return b.String()
 }
 
+// writeAuditStageSection 在审计快照里按五步汇总「谁做的、什么模型、输入哪一版」。
+//
+// 与页面同源：步骤名字与顺序来自 domain.ItemStages，归类来自 domain.ItemStageOfNoteAction。
+// 缺模型或缺输入版本时写「判不了」，不拿配置默认值补齐——审计快照的作用正是
+// 让人一眼看出哪一步的归因链条断了。
+func writeAuditStageSection(b *strings.Builder, it *Item) {
+	notesByStage := map[string][]ItemNote{}
+	for _, n := range it.Notes {
+		stage, ok := domain.ItemStageOfNoteAction(n.Action)
+		if !ok {
+			continue
+		}
+		notesByStage[stage] = append(notesByStage[stage], n)
+	}
+	b.WriteString("| STEP | 阶段 | 状态 | 执行者 | 模型 | 输入版本 | 最近记录 |\n")
+	b.WriteString("| --- | --- | --- | --- | --- | --- | --- |\n")
+	for _, def := range domain.ItemStages() {
+		st, started, actor, model, inputVer, at := auditStageFacts(def.Key, it, notesByStage[def.Key])
+		if !started {
+			// 还没做的步骤不写「判不了」：那是「没做」，不是「查不到」。
+			fmt.Fprintf(b, "| %d | %s | %s | - | - | - | - |\n",
+				def.Index, mdTableCell(def.Name+" / "+def.Label), mdTableCell(st))
+			continue
+		}
+		fmt.Fprintf(b, "| %d | %s | %s | %s | %s | %s | %s |\n",
+			def.Index,
+			mdTableCell(def.Name+" / "+def.Label),
+			mdTableCell(st),
+			mdTableCell(orUnknown(actor)),
+			mdTableCell(orUnknown(model)),
+			mdTableCell(orUnknown(inputVer)),
+			mdTableCell(nonEmptyOrDash(at)),
+		)
+	}
+}
+
+// auditStageFacts 只读事实：状态来自工作项与关联提交，执行者/模型来自协作记录，
+// 输入版本来自 Backlog / AD / 关联提交 / 验收清单绑定提交。
+func auditStageFacts(key string, it *Item, notes []ItemNote) (status string, started bool, actor, model, inputVer, at string) {
+	var latest ItemNote
+	for _, n := range notes {
+		if strings.TrimSpace(n.At) >= strings.TrimSpace(latest.At) {
+			latest = n
+		}
+		if strings.TrimSpace(n.Model) != "" {
+			model = strings.TrimSpace(n.Model)
+		}
+	}
+	at = strings.TrimSpace(latest.At)
+	if latest.By != "" {
+		actor = strings.TrimSpace(latest.By)
+	}
+	commit := strings.TrimSpace(it.Version)
+	tagged := strings.TrimSpace(it.Tag) != "" || it.Run == "tagged" || it.Run == "published"
+	switch key {
+	case domain.ItemStagePrepare:
+		// 准入与 spec 合成 Prepare：状态按两半合看，没有 spec 记录就只说准入。
+		switch {
+		case it.Admit != nil && it.Admit.St == "admitted":
+			status = "准入已通过"
+		case it.Admit != nil:
+			status = "准入未通过"
+		case len(notes) > 0:
+			status = "已产出 spec.md"
+		default:
+			status = "待预检"
+		}
+		inputVer = strings.TrimSpace(it.AcceptBy)
+		if inputVer != "" {
+			inputVer = "验收人 " + inputVer
+		}
+	case domain.ItemStageClarify:
+		if len(notes) > 0 {
+			status = "已澄清"
+		} else {
+			status = "无待澄清项"
+		}
+	case domain.ItemStagePlan:
+		if len(notes) > 0 {
+			status = "已产出 plan.md"
+		} else {
+			status = "待方案"
+		}
+	case domain.ItemStageBuild:
+		switch {
+		case tagged, it.Run == "verified", it.Run == "waiting":
+			status = "机器链路已完成"
+		case it.Run == "running":
+			status = "执行中"
+		case it.Run == "blocked", it.Run == "failed":
+			status = "受阻/失败"
+		default:
+			status = "待执行"
+		}
+		inputVer = commit
+	case domain.ItemStageVerify:
+		switch {
+		case tagged:
+			status = "已打 tag " + strings.TrimSpace(it.Tag)
+		case it.Run == "verified", it.Run == "waiting":
+			status = "待人工验收"
+		default:
+			status = "未到验收"
+		}
+		if tagged {
+			actor = "human"
+		}
+	}
+	// started 表示「这一步已经有事实」：有协作记录、有准入结论、或工作项已经推进到该步之后。
+	started = len(notes) > 0 || (key == domain.ItemStagePrepare && it.Admit != nil) ||
+		((key == domain.ItemStageBuild || key == domain.ItemStageVerify) &&
+			(it.Run == "running" || it.Run == "waiting" || it.Run == "verified" || it.Run == "blocked" || it.Run == "failed" || tagged))
+	// 已打 tag 的项，Verify 一定发生过。
+	if tagged && key == domain.ItemStageVerify {
+		started = true
+	}
+	return status, started, actor, model, inputVer, at
+}
+
+// orUnknown 让审计快照里的空归因显式写成「判不了」，而不是一个会被读成「没有」的空格。
+func orUnknown(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return "判不了"
+	}
+	return strings.TrimSpace(s)
+}
+
 func buildItemAuditMarkdown(in UnitRepoBundleInput, it *Item) string {
 	var b strings.Builder
 	v := in.View
@@ -729,20 +856,31 @@ func buildItemAuditMarkdown(in UnitRepoBundleInput, it *Item) string {
 		b.WriteString("\n## 2. 准入记录与补录输入\n\n暂无准入判定与补录输入记录。\n")
 	}
 
-	// 3. 6 步执行链路
+	// 3. 五步与机器执行链路
 	b.WriteString("\n## 3. 执行链路\n\n")
+	writeAuditStageSection(&b, it)
+
+	// 3.1 机器链路逐格状态：这是流水线内部的「跑到哪一格」，不是第二套阶段口径，
+	// 每格都标注它归到五步里的哪一步（Gitee #IL2RJC）。
+	b.WriteString("\n### 3.1 机器链路逐格\n\n")
 	if len(it.Steps) > 0 {
-		b.WriteString("| 序号 | 步骤名称 | 标识 | 状态 | 时间 | 说明 |\n")
-		b.WriteString("| --- | --- | --- | --- | --- | --- |\n")
+		b.WriteString("| 序号 | 步骤名称 | 标识 | 所属五步 | 状态 | 时间 | 说明 |\n")
+		b.WriteString("| --- | --- | --- | --- | --- | --- | --- |\n")
 		for idx, st := range it.Steps {
 			name := mdTableCell(st.N)
 			if st.Human {
 				name += "（人工闸）"
 			}
-			fmt.Fprintf(&b, "| %d | %s | `%s` | `%s` | %s | %s |\n",
+			stage, ok := domain.ItemStageOfDeliveryStep(st.K)
+			stageLabel := "判不了"
+			if ok {
+				stageLabel = domain.ItemStageName(stage)
+			}
+			fmt.Fprintf(&b, "| %d | %s | `%s` | %s | `%s` | %s | %s |\n",
 				idx+1,
 				name,
 				mdTableCell(st.K),
+				mdTableCell(stageLabel),
 				mdTableCell(nonEmptyOrDash(st.St)),
 				mdTableCell(nonEmptyOrDash(st.At)),
 				mdTableCell(nonEmptyOrDash(st.D)),

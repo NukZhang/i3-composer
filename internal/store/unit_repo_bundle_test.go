@@ -376,11 +376,20 @@ func TestBuildUnitRepoFilesPreservesPerCommitTestEvidenceAndExportsTasksAndClari
 		View:        v,
 	})
 
-	// 1) US-01 / US-02 / US-03 各自的 audit.md 都必须命中各自提交的真实测试证据，不能再误报「判不了」
-	if !strings.Contains(files["specs/US-01/audit.md"], "1/1") || strings.Contains(files["specs/US-01/audit.md"], "判不了") {
+	// 1) US-01 / US-02 / US-03 各自的 audit.md 都必须命中各自提交的真实测试证据，不能再误报「判不了」。
+	// 只看证据章节：五步归因表在没有模型记录时本就该写「判不了」（Gitee #IL2RJC），
+	// 那不是测试证据缺失，不能与这里的断言混为一谈。
+	evidence := func(md string) string {
+		start := strings.Index(md, "## 4. 真实测试、构建与部署证据")
+		if start < 0 {
+			return ""
+		}
+		return md[start:]
+	}
+	if ev := evidence(files["specs/US-01/audit.md"]); !strings.Contains(ev, "1/1") || strings.Contains(ev, "判不了") {
 		t.Fatalf("US-01 audit.md 应保留 1.0.1 的 1/1 测试证据：\n%s", files["specs/US-01/audit.md"])
 	}
-	if !strings.Contains(files["specs/US-02/audit.md"], "14/14") || strings.Contains(files["specs/US-02/audit.md"], "判不了") {
+	if ev := evidence(files["specs/US-02/audit.md"]); !strings.Contains(ev, "14/14") || strings.Contains(ev, "判不了") {
 		t.Fatalf("US-02 audit.md 应保留 1.0.2 的 14/14 测试证据：\n%s", files["specs/US-02/audit.md"])
 	}
 	if !strings.Contains(files["specs/US-03/audit.md"], "15/15") {

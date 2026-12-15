@@ -216,6 +216,20 @@ const staleAccept = computed(() => {
   if (!h) return 0;
   return checks.value.filter((c) => c.st === 'pass' && c.commit !== h).length;
 });
+const itemReviews = computed(() => state.value?.itemReviews || {});
+// Verify 未过的评审结论也拦住打 tag（Gitee #IL2RJC）：
+// 后端 tagUnit 已经拒，这里让按钮先变灰并说明原因，不让人点了才知道。
+// 只认明确说「不通过」的结论；没有评审记录的历史项不拦。
+const reviewBlock = computed(() => {
+  const h = head.value && head.value.no;
+  if (!h) return '';
+  for (const item of Object.values(itemReviews.value)) {
+    if (!item || !item.readyForTag) continue;
+    if (item.reviewStale) return `工作项 ${item.id} 的 AI 代码评审报告已过期，需重新评审后才能打 tag`;
+    if (item.reviewVerdict === 'changes_requested') return `工作项 ${item.id} 的 AI 代码评审结论为「需修改」，整改复审通过后才能打 tag`;
+  }
+  return '';
+});
 const tagReason = computed(() => {
   if (!state.value) return stateFailed.value ? '判不了 · 读取单元失败' : '判不了 · 正在读取单元';
   if (!head.value) return '还没有提交';
@@ -228,6 +242,7 @@ const tagReason = computed(() => {
   if (remainAccept.value) return '还差 ' + remainAccept.value + ' 条验收未通过';
   if (staleAccept.value) return '验收清单出自旧提交，要重出 AT 再验';
   if (!gatesOK.value) return '闸门未过';
+  if (reviewBlock.value) return reviewBlock.value;
   return '';
 });
 const canTag = computed(() => !unitTag.value && !tagReason.value);

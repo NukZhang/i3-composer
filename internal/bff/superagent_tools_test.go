@@ -866,7 +866,7 @@ checkedSSE:
 		t.Fatal("update_item_inputs 写后未触发 SSE 刷新事件")
 	}
 
-	// 回读 get_item_detail 与 list_items，确认四类准入字段与 STEP 0 准入通过状态完全一致。
+	// 回读 get_item_detail 与 list_items，确认四类准入字段与 Prepare（准入那一半）通过状态完全一致。
 	detOut, err := s.toolGetItemDetail(t.Context(), RoleBA, `{"unitId":"fee","itemId":"US-01"}`)
 	if err != nil {
 		t.Fatal(err)
@@ -881,23 +881,26 @@ checkedSSE:
 				ComplyBy string   `json:"complyBy"`
 			} `json:"currentInputs"`
 			Pipeline []struct {
-				Key    string `json:"key"`
-				Status string `json:"status"`
+				Key     string `json:"key"`
+				Status  string `json:"status"`
+				Summary string `json:"summary"`
 			} `json:"pipeline"`
 		} `json:"guidance"`
 	}
 	if err := json.Unmarshal(rawDet, &detPayload); err != nil {
 		t.Fatal(err)
 	}
-	admitStepDone := false
+	// 五步口径下 Prepare 合成准入与规格两半：准入已满足但 spec.md 还没生成时，
+	// 这一步仍是 pending（summary 里明说「准入已满足 · 待生成」），不能因为准入过了就打绿勾。
+	admitSatisfied := false
 	for _, step := range detPayload.Guidance.Pipeline {
-		if step.Key == "admit" && step.Status == "done" {
-			admitStepDone = true
+		if step.Key == "prepare" && strings.Contains(step.Summary, "准入已满足") {
+			admitSatisfied = true
 		}
 	}
 	ci := detPayload.Guidance.CurrentInputs
 	if len(ci.Accept) != 1 || len(ci.Data) != 4 ||
-		ci.AcceptBy != "BA 业务" || ci.ComplyBy != "SA 系统" || !admitStepDone {
+		ci.AcceptBy != "BA 业务" || ci.ComplyBy != "SA 系统" || !admitSatisfied {
 		t.Fatalf("get_item_detail 回读不一致：%s", string(rawDet))
 	}
 

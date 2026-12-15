@@ -230,7 +230,7 @@ async function healthPre(BASE) {
   const badge = await page.locator('.stage .cr-state').evaluate((el) => ({
     text: el.textContent.trim(), cls: el.className,
   }));
-  await stage.getByTestId('step-tab-implement').click();
+  await stage.getByTestId('step-tab-build').click();
   const stepPanel = stage.getByTestId('item-step-panel');
   const chain = stepPanel.getByTestId('item-exec-steps');
   await chain.waitFor();
@@ -256,7 +256,7 @@ async function healthPre(BASE) {
     mkdirSync(process.env.SHOTS, { recursive: true });
     await page.screenshot({ path: join(process.env.SHOTS, 'issue75-work-item.png') });
   }
-  await stage.getByTestId('step-tab-tag').click();
+  await stage.getByTestId('step-tab-verify').click();
   const verify = stepPanel.getByTestId('step-tag-verify-btn');
   const verifyVisible = await verify.isVisible();
   const tagActions = await releaseActions.count();

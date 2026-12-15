@@ -384,6 +384,15 @@ func stepTitles(steps []store.Step) []string {
 	return out
 }
 
+// stepKeys 给每格内部键：领域层据此把机器链路的格子归到五步（Gitee #IL2RJC）。
+func stepKeys(steps []store.Step) []string {
+	out := make([]string, 0, len(steps))
+	for _, step := range steps {
+		out = append(out, step.K)
+	}
+	return out
+}
+
 func stepStates(steps []store.Step) []string {
 	out := make([]string, 0, len(steps))
 	for _, step := range steps {
@@ -470,7 +479,8 @@ func itemStatus(ledger *itemStatusLedger, it *store.Item, c reqCtx) domain.ItemS
 	revision, confirmed, historical := backlogStatusFor(ledger, pbc, eff.ID, ledger.registry)
 	return domain.ItemStatusOf(domain.ItemStatusInput{
 		ID: eff.ID, Kind: eff.Kind, Run: eff.Run, St: eff.St, Step: eff.Step,
-		Steps: stepTitles(eff.Steps), StepStates: stepStates(eff.Steps), StepAts: stepAts(eff.Steps),
+		Steps: stepTitles(eff.Steps), StepKeys: stepKeys(eff.Steps),
+		StepStates: stepStates(eff.Steps), StepAts: stepAts(eff.Steps),
 		Owner: eff.Owner, At: eff.At,
 		UpdatedAt: updatedAt,
 		Blocked:   eff.Blocked, BlockedBy: eff.BlockedBy, Failed: eff.Failed,
