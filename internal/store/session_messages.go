@@ -15,6 +15,11 @@ const (
 	SessionPilotIndex           = "@session/pilot-index"
 	FactSessionIndexed          = "session.indexed"
 	FactSessionBound            = "session.bound"
+	// FactSessionRebound 是对话中途建好项目后的补绑（Gitee #IL31O0）。它与 session.bound
+	// 只差一个事实类型：绑定形状与权限判定完全一致，但「不是创建时就有的」这件事要能
+	// 从账本本身读出来——页面据此把绑定前的单轮转录与绑定后的事件流一起呈现。
+	// 旧账本没有这条事实，重放结果与以前逐字节相同。
+	FactSessionRebound = "session.rebound"
 	FactSessionMessagePosted    = "message.posted"
 	FactSessionTurnStarted      = "session.turn.started"
 	FactSessionTurnFailed       = "session.turn.failed"
@@ -127,13 +132,18 @@ func (v *SessionView) event(f Fact, kind, messageID string) SessionEventRecord {
 }
 
 func (v *SessionView) projectSessionMessage(f Fact) error {
-	if f.Type == FactSessionBound {
+	if f.Type == FactSessionBound || f.Type == FactSessionRebound {
+		// session.bound 只出现一次，且必须是第二条（创建即绑定）。补绑用 session.rebound
+		// 单独表达（Gitee #IL31O0）：它允许出现在任意后续序号上——前面可能已有自由会话的
+		// 单轮转录；同样只允许一次，绑定形状与权限判定和 session.bound 完全一致。
 		var binding domain.SessionBinding
-		if err := json.Unmarshal(f.Payload, &binding); err != nil || f.Seq != 2 || v.Session.ID == "" ||
-			binding.ProjectID == "" || binding != domain.CoordinatorSessionBinding(binding.ProjectID, v.Session.ID) {
+		if err := json.Unmarshal(f.Payload, &binding); err != nil || v.Session.ID == "" || v.Session.Binding != nil ||
+			binding.ProjectID == "" || binding != domain.CoordinatorSessionBinding(binding.ProjectID, v.Session.ID) ||
+			(f.Type == FactSessionBound && f.Seq != 2) {
 			return sessionMessageError(f)
 		}
 		v.Session.Binding = &binding
+		v.Session.Rebound = f.Type == FactSessionRebound
 		return nil
 	}
 	if v.Session.ID == "" {

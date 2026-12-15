@@ -448,13 +448,23 @@ async function readSession(scopedProject = '') {
           !summary.binding.goalId || !summary.binding.dispatchId))) {
       throw new Error('Invalid session summary');
     }
+    // 本次读到绑定之前，页面是否已经拿着同一条绑定：补绑（对话内建项目后服务端补 session.rebound）
+    // 的那一次刷新要顺手把导航与历史会话列表重新读一遍，否则新项目不在左栏、会话列表也还是旧的。
+    const hadBinding = !!session.value?.binding;
     session.value = summary;
     if (summary.binding) {
+      const wasUnbound = !hadBinding;
       if (summary.binding.projectId && activeProjectId.value !== summary.binding.projectId) {
         activeProjectId.value = summary.binding.projectId;
         expandedProjects[summary.binding.projectId] = true;
       }
+      // 补绑会话绑定前的单轮转录仍在 /turns 里，绑定后的事件流在 /events 里，两段都要读回来一起呈现。
+      if (summary.rebound) await loadReboundTurns(summary);
       syncWorkspaceURL();
+      if (wasUnbound) {
+        await loadNav();
+        loadSessions();
+      }
       await syncEvents(summary);
       return;
     }
@@ -474,6 +484,17 @@ async function readSession(scopedProject = '') {
     }
     turns.value = [];
     readError.value = describeError(error, '读取会话');
+  }
+}
+
+// loadReboundTurns 读回补绑会话在绑定前提交的单轮转录。失败不影响事件流：
+// 历史轮次读不到就是「判不了」，不在页面上冒充成没发生过。
+async function loadReboundTurns(summary) {
+  try {
+    const result = await api.sessionTurns(summary.id);
+    turns.value = Array.isArray(result?.turns) ? result.turns : [];
+  } catch {
+    turns.value = [];
   }
 }
 
@@ -1930,8 +1951,27 @@ onUnmounted(() => {
                 <div ref="transcript" class="conversation-transcript" role="region" aria-label="SuperAgent 转录" tabindex="0">
                   <p v-if="readError" class="workspace-error" role="alert">{{ readError }}</p>
                   <div v-else-if="action === 'read' && !session" class="workspace-empty muted" role="status">正在读取会话…</div>
-                  <ConversationEvents v-else-if="binding && events.length" :events="events" :session-id="sessionId"
-                    @navigate="handleEventNavigate" @open-attachment="openAttachment" />
+                  <template v-else-if="binding && events.length">
+                    <!-- 补绑会话（对话内建项目后补绑定，Gitee #IL31O0）：绑定前的单轮转录排在事件流之前，
+                         两段加起来才是这条对话的完整历史。 -->
+                    <ol v-if="turns.length" class="conversation-turns" aria-label="绑定前的对话轮次">
+                      <li v-for="turn in turns" :key="turn.turnId" class="conversation-turn">
+                        <div class="message message-human">
+                          <div class="message-author small">你</div>
+                          <div class="message-text">{{ turn.transcript.input }}</div>
+                        </div>
+                        <div class="message message-agent">
+                          <div class="message-author small">
+                            SuperAgent
+                            <span v-if="turn.transcript.model" class="message-model small muted">模型：{{ turn.transcript.model }}</span>
+                          </div>
+                          <div class="message-text">{{ turn.transcript.reply }}</div>
+                        </div>
+                      </li>
+                    </ol>
+                    <ConversationEvents :events="events" :session-id="sessionId"
+                      @navigate="handleEventNavigate" @open-attachment="openAttachment" />
+                  </template>
                   <ol v-else-if="turns.length" class="conversation-turns">
                     <li v-for="turn in turns" :key="turn.turnId" class="conversation-turn">
                       <div class="message message-human">
@@ -1950,7 +1990,7 @@ onUnmounted(() => {
                   </ol>
                   <div v-else class="workspace-empty">
                     <strong>{{ session ? '会话尚无消息' : '尚未打开会话' }}</strong>
-                    <p class="muted">{{ session ? '可以提出需求，或补充交付约束。' : '新建以开始，或在左侧历史会话列表中选择一条。' }}</p>
+                    <p class="muted">{{ session ? '可以提出需求，或直接说「帮我建个项目」。' : '新建以开始，或在左侧历史会话列表中选择一条。' }}</p>
                   </div>
                 </div>
 
@@ -1994,7 +2034,7 @@ onUnmounted(() => {
                     </li>
                   </ul>
                   <textarea id="superagent-input" ref="composer" v-model="draft" rows="3" autocomplete="off"
-                    :placeholder="collabContext?.itemId ? `围绕 ${collabContext.itemId} 提需求、补约束或推进交付…` : '提需求、补约束、改方向；可拖入 .md/.txt/.json 附件'"
+                    :placeholder="collabContext?.itemId ? `围绕 ${collabContext.itemId} 提需求、补约束或推进交付…` : (binding ? '提需求、补约束、改方向；可拖入 .md/.txt/.json 附件' : '说一句「帮我建个项目」，从立项到交付都在对话里完成；可拖入 .md/.txt/.json 附件')"
                     :readonly="!!pendingTurn || !!action || writeBlocked" @paste="onPaste" />
                   <p v-if="dragActive" class="composer-drag-hint small" role="status">松开即可添加附件（.md / .txt / .json）</p>
                   <!-- 语音输入（Gitee #IL2D3L）：不支持时整个按钮不渲染，页面不报错。 -->

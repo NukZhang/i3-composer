@@ -39,6 +39,9 @@ const toolLabels = {
   get_item: '读取工作项详情',
   create_item: '新建工作项',
   create_task: '新建 Backlog 任务',
+  create_workspace: '新建工作空间',
+  create_project: '新建项目',
+  create_unit: '新建交付单元',
   run_item: '触发工作项流水线',
   get_brd: '读取项目 BRD',
   save_brd: '保存项目 BRD',
@@ -110,6 +113,7 @@ function navButtonLabel(target) {
   if (!target) return '在工作台打开 →';
   if (target.itemId) return '查看工作项 →';
   if (target.artifact) return '打开制品 →';
+  if (target.view === 'projects') return target.projectId ? '查看项目 →' : '前往项目列表 →';
   if (target.view === 'release' || target.view === 'orch') return '前往发布编排 →';
   if (target.view === 'rules') return '查看规则库 →';
   return '在工作台打开 →';

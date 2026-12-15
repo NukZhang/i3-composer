@@ -797,6 +797,60 @@ func (s *Server) appendAgentSessionTurn(w http.ResponseWriter, r *http.Request, 
 		cancel()
 	}()
 	s.notifyNativeSession(c.ItemID, projectID, store.FactSessionTurnStarted, map[string]any{"turnId": input.ID})
+	// 挂装了原生会话执行器（P0-2 的 Super Agent Tool Calling）时，没绑定的自由会话也走执行器：
+	// 「空对话 → 建项目」要求模型能调用 create_project 等工具（Gitee #IL31O0），
+	// 只走草稿的话空对话里没有任何可用的业务工具。演示模式下 executor 为 nil，仍走草稿单轮，
+	// 既有语义不变。
+	if s.agentSessions.executor != nil {
+		reply, err := s.runProjectSessionExecutor(runCtx, view, store.SessionMessageRecord{
+			SessionMessage: store.SessionMessage{ID: input.ID, Mode: "queue", Ref: store.SessionTranscriptRef{
+				Digest: artifacts.DigestOf([]byte(input.Text)), Bytes: int64(len(input.Text)),
+			}, PageContext: pageCtx, Model: model},
+			Actor: c.Role.String(), State: "running",
+		}, "", history, input.Text, nil, applied.Block)
+		if activeRun.cancelled.Load() {
+			s.notifyNativeSession(c.ItemID, projectID, "session.turn.cancelled", map[string]any{"turnId": input.ID})
+			writeSessionProblem(w, http.StatusConflict, "SESSION_TURN_CANCELLED", "会话轮次已取消")
+			return nil
+		}
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"code": "SESSION_DRAFT_FAILED", "error": "会话草稿执行失败"})
+			return nil
+		}
+		if err := r.Context().Err(); err != nil {
+			return err
+		}
+		if len(reply) > maxSessionReply || historyBytes+len(reply) > maxSessionContext {
+			return errTooLarge
+		}
+		var modelName, rev string
+		if s.agentSessions.native {
+			modelName, rev = s.agentSessions.draft.ModelName(), s.agentSessions.draft.Revision()
+			if model != "" {
+				modelName = model
+			}
+		}
+		ref, err := s.putAgentSessionTranscriptMeta(input.Text, reply, modelName, rev, pageCtx)
+		if err != nil {
+			sessionEvidenceUnavailable(w)
+			return nil
+		}
+		p := store.SessionTurn{ID: input.ID, Kind: "text", Status: "completed", Ref: ref, Model: modelName,
+			Revision: rev, RequestedModel: model}
+		// 工具层会在同一轮里往会话账本补证据与补绑事实（#IL31O0），用入队时读到的序号提交
+		// 单轮转录必然撞 CAS。这里按「同一条 turnID 只提交一次」的既有语义重读后重试。
+		f, err := s.commitAgentSessionTurn(r.Context(), c.ItemID, c.Role.String(), p)
+		if err != nil {
+			return err
+		}
+		var committed store.SessionTurn
+		if err := json.Unmarshal(f.Payload, &committed); err != nil {
+			return err
+		}
+		s.recordRuleApplied(r.Context(), c.Role.String(), "superagent-turn/"+input.ID, projectID, applied)
+		s.notifyNativeSession(c.ItemID, projectID, "session.turn.completed", map[string]any{"turnId": input.ID})
+		return s.respondAgentSessionTurn(w, store.SessionTurnRecord{SessionTurn: committed, Seq: f.Seq, At: f.At}, input.Text)
+	}
 	reply, err := s.agentSessions.draft.RunTurn(runCtx, domain.TurnRequest{
 		SessionID: c.ItemID, ProjectID: projectID, Role: c.Role.String(),
 		TurnID: input.ID, History: history, Input: input.Text, PageContext: pageCtx, Rules: applied.Block,
@@ -1088,4 +1142,40 @@ func (s *Server) cancelAgentSession(w http.ResponseWriter, r *http.Request, c re
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "cancelled": cancelled})
 	return nil
+}
+
+// commitAgentSessionTurn 提交一轮单轮转录，并容忍执行期间账本被同轮工具写入推进。
+//
+// 为什么需要重试：原生执行器在一轮里会落工具证据、甚至在对话里建项目后补绑（#IL31O0），
+// 这些事实都写在同一本会话账本上；入队时读到的序号在提交转录时已经过期是正常情况，
+// 不是并发写冲突。这里每次重读最新序号并确认「这条 turnID 还没提交」，再提交一次；
+// 已经提交过（别的进程赢了）就直接读回它，保持「同一轮只落一条转录」的语义。
+func (s *Server) commitAgentSessionTurn(ctx context.Context, sessionID, actor string, turn store.SessionTurn) (store.Fact, error) {
+	for ctx.Err() == nil {
+		view, err := s.loadAgentSession(ctx, sessionID)
+		if err != nil {
+			return store.Fact{}, err
+		}
+		for _, record := range view.Turns {
+			if record.ID == turn.ID {
+				// 已有同 ID 转录：以账本里那条事实为准，不覆盖已提交内容。
+				// 它与本次候选的正文引用可能不同（并发赢家的输入先提交），由调用方的既有核对处理。
+				payload, err := json.Marshal(record.SessionTurn)
+				if err != nil {
+					return store.Fact{}, err
+				}
+				return store.Fact{Type: store.FactSessionAppended, Seq: record.Seq, At: record.At,
+					Actor: actor, OpID: "turn/" + turn.ID, Payload: payload}, nil
+			}
+		}
+		f, err := s.Log.AppendOp(ctx, store.SessionLedger(sessionID), "turn/"+turn.ID, store.FactSessionAppended,
+			actor, turn, store.AppendCondition{AfterSeq: view.Seq})
+		if err == nil {
+			return f, nil
+		}
+		if !errors.Is(err, store.ErrSnapshotChanged) && !errors.Is(err, store.ErrAppendBusy) {
+			return store.Fact{}, err
+		}
+	}
+	return store.Fact{}, ctx.Err()
 }

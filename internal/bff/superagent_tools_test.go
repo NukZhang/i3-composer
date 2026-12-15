@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/zhangkun/i3-composer/internal/agentexec"
 	"github.com/zhangkun/i3-composer/internal/artifacts"
@@ -123,8 +124,8 @@ func TestSuperAgentToolLoopReadWriteAndSSE(t *testing.T) {
 	// 等待会话落完回复（created + bound + posted + started + 7 evidence + appended = 12）。
 	sessionPilotWaitFacts(t, s.Log, sess.ID, 12)
 
-	if sawToolCount.Load() != 17 {
-		t.Fatalf("应向模型暴露 17 项业务工具，实际 %d", sawToolCount.Load())
+	if sawToolCount.Load() != 20 {
+		t.Fatalf("应向模型暴露 20 项业务工具，实际 %d", sawToolCount.Load())
 	}
 	if !sawPromptWithPageCtx.Load() {
 		t.Fatal("系统提示词未正确注入 pageContext 与当前操作角色")
@@ -1093,5 +1094,392 @@ func TestSuperAgentStoryDAGAnalyzeAndStartBatchL2Closure(t *testing.T) {
 	if _, err := s.toolProposeStartStoryBatch(t.Context(), domain.ProjectSessionRun{SessionID: sess.ID, ProjectID: "p1"}, RolePA,
 		`{"unit":"fee","storyIds":["US-C1","US-C2"]}`); err == nil || !strings.Contains(err.Error(), "环依赖") {
 		t.Fatalf("环依赖提案应直接拒绝，实际 err=%v", err)
+	}
+}
+
+// 本组用例覆盖「在对话里从零开项目」这一层（Gitee #IL31O0）：建工作空间、建项目、
+// 建单元、越权拒绝、重复提交幂等，以及建好后当前会话补绑到新项目。
+//
+// 全部走真实 BFF 路由 + 原生会话执行器，不 mock 内部函数：权限、落账与幂等语义
+// 必须与交付工作台走同一条 HTTP 入口。
+
+// newEmptyConversationHarness 造一个没有项目的原生会话（空对话起点）。
+func newEmptyConversationHarness(t *testing.T) (*Server, domain.Session) {
+	t.Helper()
+	model := newScriptedToolModel(t, func(int32, openAIWireReq) string { return "" })
+	s, _, _ := newNativeSessionHarness(t, model)
+	startSessionPilot(t, s)
+	res := nativeSessionRequest(s, http.MethodPost, "/api/sessions", `{"title":"空对话"}`, RolePA)
+	requireSessionResponse(t, res, http.StatusCreated)
+	var sess domain.Session
+	if err := json.Unmarshal(res.Body.Bytes(), &sess); err != nil || sess.ID == "" || sess.Binding != nil {
+		t.Fatalf("空对话应无项目绑定：%v %+v", err, sess)
+	}
+	return s, sess
+}
+
+func TestSuperAgentCreateWorkspaceAndProjectBindsSession(t *testing.T) {
+	s, sess := newEmptyConversationHarness(t)
+
+	wsOut, err := s.toolCreateWorkspace(t.Context(), domain.ProjectSessionRun{SessionID: sess.ID, Role: "PA"},
+		`{"name":"集团客户","use":"org"}`)
+	if err != nil {
+		t.Fatalf("建工作空间失败：%v", err)
+	}
+	wsPayload := wsOut.Payload.(map[string]any)
+	wsID, _ := wsPayload["workspaceId"].(string)
+	if wsID == "" || wsPayload["reused"] != false {
+		t.Fatalf("建工作空间回执不完整：%+v", wsPayload)
+	}
+
+	out, err := s.toolCreateProject(t.Context(), domain.ProjectSessionRun{SessionID: sess.ID, Role: "PA"},
+		`{"name":"计费重构","ws":"`+wsID+`","start":"brd"}`)
+	if err != nil {
+		t.Fatalf("建项目失败：%v", err)
+	}
+	payload := out.Payload.(map[string]any)
+	projectID, _ := payload["projectId"].(string)
+	if projectID == "" || payload["sessionBound"] != true {
+		t.Fatalf("建项目后应绑定会话：%+v", payload)
+	}
+	if !strings.Contains(out.Summary, projectID) || out.NavTarget == nil || out.NavTarget.ProjectID != projectID {
+		t.Fatalf("工具回显缺少项目 ID 或导航：%+v", out)
+	}
+
+	// 项目与 BRD 都真实落账；工作空间归属正确。
+	pv, err := s.loadProjects(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found *store.ProjectRow
+	for i := range pv.Projects {
+		if pv.Projects[i].ID == projectID {
+			found = &pv.Projects[i]
+		}
+	}
+	if found == nil || found.Name != "计费重构" || found.Ws != wsID || found.Owner != "PA" {
+		t.Fatalf("项目未按请求落账：%+v", found)
+	}
+	brdFacts, err := s.sharedLog().Load(t.Context(), unitsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if brd, err := store.ProjectBRD(brdFacts, projectID); err != nil || len(brd.Vers) != 1 || brd.V != "v0.1" {
+		t.Fatalf("start=brd 应建出 v0.1 的 BRD 草稿：%+v %v", brd, err)
+	}
+
+	// 会话补绑：绑定事实指向新项目，且被标记为「绑定后补上」的会话。
+	view, err := s.loadAgentSession(t.Context(), sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Session.Binding == nil || view.Session.Binding.ProjectID != projectID {
+		t.Fatalf("会话未绑定到新项目：%+v", view.Session.Binding)
+	}
+	if !view.Session.Rebound {
+		t.Fatal("补绑的会话应标记 Rebound，页面据此呈现两段历史")
+	}
+	if view.Session.Binding.GoalID != "goal-"+sess.ID || view.Session.Binding.DispatchID != "super-"+sess.ID {
+		t.Fatalf("补绑应沿用同一条 Goal/Dispatch 派生规则：%+v", view.Session.Binding)
+	}
+
+	// 绑定后会话摘要接口也应回这个项目。
+	summaryRes := nativeSessionRequest(s, http.MethodGet, "/api/sessions/"+sess.ID, "", RolePA)
+	requireSessionResponse(t, summaryRes, http.StatusOK)
+	if !strings.Contains(summaryRes.Body.String(), `"projectId":"`+projectID+`"`) {
+		t.Fatalf("会话摘要未反映新绑定：%s", summaryRes.Body.String())
+	}
+
+	// 绑定之后可以继续在对话里建单元。
+	unitOut, err := s.toolCreateUnit(t.Context(), domain.ProjectSessionRun{SessionID: sess.ID, ProjectID: projectID, Role: "PA"},
+		`{"name":"账单中心"}`)
+	if err != nil {
+		t.Fatalf("建交付单元失败：%v", err)
+	}
+	unitPayload := unitOut.Payload.(map[string]any)
+	unitID, _ := unitPayload["unitId"].(string)
+	if unitID == "" || unitPayload["projectId"] != projectID {
+		t.Fatalf("建单元回执不完整：%+v", unitPayload)
+	}
+	uv, err := s.loadUnits(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(uv.Units) != 1 || uv.Units[0].ID != unitID || uv.Units[0].Proj != projectID {
+		t.Fatalf("单元未真实登记：%+v", uv.Units)
+	}
+}
+
+func TestSuperAgentCreateProjectRefusedWithoutActPbc(t *testing.T) {
+	s, sess := newEmptyConversationHarness(t)
+
+	// 没有有效角色 = 没有 ActPbc：三项写工具都必须如实拒绝，且不落任何事实。
+	for _, tc := range []struct {
+		name string
+		call func() error
+	}{
+		{"create_workspace", func() error {
+			_, err := s.toolCreateWorkspace(t.Context(), domain.ProjectSessionRun{SessionID: sess.ID}, `{"name":"越权空间"}`)
+			return err
+		}},
+		{"create_project", func() error {
+			_, err := s.toolCreateProject(t.Context(), domain.ProjectSessionRun{SessionID: sess.ID}, `{"name":"越权项目"}`)
+			return err
+		}},
+		{"create_unit", func() error {
+			_, err := s.toolCreateUnit(t.Context(), domain.ProjectSessionRun{SessionID: sess.ID, ProjectID: "p1"}, `{"name":"越权单元"}`)
+			return err
+		}},
+	} {
+		err := tc.call()
+		if err == nil || !strings.Contains(err.Error(), "ActPbc") {
+			t.Fatalf("%s 应如实拒绝 ActPbc 越权，实际 err=%v", tc.name, err)
+		}
+	}
+	// 用有效角色做对照：同样内容能建出来，证明拒绝确实来自权限而不是参数。
+	if _, err := s.toolCreateWorkspace(t.Context(), domain.ProjectSessionRun{SessionID: sess.ID, Role: "PA"}, `{"name":"对照空间"}`); err != nil {
+		t.Fatalf("有 ActPbc 时应能建工作空间：%v", err)
+	}
+	facts, err := s.Log.Load(t.Context(), projectsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workspaces, projects int
+	for _, f := range facts {
+		switch f.Type {
+		case store.FactWorkspaceCreated:
+			workspaces++
+		case store.FactProjectCreated:
+			projects++
+		}
+	}
+	if workspaces != 1 || projects != 0 {
+		t.Fatalf("越权请求不得落账：workspaces=%d projects=%d", workspaces, projects)
+	}
+	uv, err := s.loadUnits(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(uv.Units) != 0 {
+		t.Fatalf("越权建单元不得落账：%+v", uv.Units)
+	}
+	if strings.Contains(string(ledgerJSON(t, facts)), "越权") {
+		t.Fatalf("越权请求的名字不应出现在账本里：%s", string(ledgerJSON(t, facts)))
+	}
+}
+
+func ledgerJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestSuperAgentCreateProjectIdempotentOnRetry(t *testing.T) {
+	s, sess := newEmptyConversationHarness(t)
+	req := domain.ProjectSessionRun{SessionID: sess.ID, Role: "PA"}
+	first, err := s.toolCreateProject(t.Context(), req, `{"name":"幂等项目","start":"brd"}`)
+	if err != nil {
+		t.Fatalf("首次建项目失败：%v", err)
+	}
+	second, err := s.toolCreateProject(t.Context(), req, `{"name":"幂等项目","start":"brd"}`)
+	if err != nil {
+		t.Fatalf("重试建项目失败：%v", err)
+	}
+	a, b := first.Payload.(map[string]any), second.Payload.(map[string]any)
+	if a["projectId"] != b["projectId"] {
+		t.Fatalf("同一会话重试应复用同一个项目：%v vs %v", a["projectId"], b["projectId"])
+	}
+	pv, err := s.loadProjects(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var named int
+	for _, p := range pv.Projects {
+		if p.Name == "幂等项目" {
+			named++
+		}
+	}
+	if named != 1 {
+		t.Fatalf("重试不得建出第二个项目，实际 %d 个同名项目", named)
+	}
+	// BRD 版本也不重复：start=brd 的补建是幂等的。
+	brdFacts, err := s.sharedLog().Load(t.Context(), unitsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if brd, err := store.ProjectBRD(brdFacts, a["projectId"].(string)); err != nil || len(brd.Vers) != 1 {
+		t.Fatalf("重试不得多建 BRD 版本：%+v %v", brd, err)
+	}
+
+	// 不同参数的同名请求是另一件事：幂等键跟着内容走，不能被旧项目吞掉。
+	other, err := s.toolCreateProject(t.Context(), req, `{"name":"幂等项目","start":""}`)
+	if err != nil {
+		t.Fatalf("不同参数建项目失败：%v", err)
+	}
+	if other.Payload.(map[string]any)["projectId"] == a["projectId"] {
+		t.Fatal("参数不同的建项目请求不应复用旧项目")
+	}
+}
+
+func TestSuperAgentCreateWorkspaceReusesSameName(t *testing.T) {
+	s, sess := newEmptyConversationHarness(t)
+	req := domain.ProjectSessionRun{SessionID: sess.ID, Role: "PA"}
+	first, err := s.toolCreateWorkspace(t.Context(), req, `{"name":"复用的空间","use":"team"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.toolCreateWorkspace(t.Context(), req, `{"name":"复用的空间","use":"team"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Payload.(map[string]any)["workspaceId"] != second.Payload.(map[string]any)["workspaceId"] ||
+		second.Payload.(map[string]any)["reused"] != true {
+		t.Fatalf("同名工作空间应直接沿用：%v / %v", first.Payload, second.Payload)
+	}
+	pv, err := s.loadProjects(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pv.Workspaces) != 1 {
+		t.Fatalf("不得重复创建工作空间：%+v", pv.Workspaces)
+	}
+}
+
+func TestSuperAgentCreateToolsExposedToModel(t *testing.T) {
+	names := map[string]bool{}
+	for _, def := range superAgentToolDefs() {
+		names[def.Name] = true
+	}
+	for _, want := range []string{"create_workspace", "create_project", "create_unit"} {
+		if !names[want] {
+			t.Fatalf("模型应能看到 %s 工具", want)
+		}
+	}
+	// 空对话的系统提示词必须说明「还没绑定项目」以及可以对话内建项目。
+	prompt := buildSuperAgentSystemPrompt(domain.ProjectSessionRun{Role: "PA"})
+	if !strings.Contains(prompt, "尚未绑定项目") || !strings.Contains(prompt, "create_project") {
+		t.Fatalf("空对话系统提示词缺少建项目这一层：%s", prompt)
+	}
+	bound := buildSuperAgentSystemPrompt(domain.ProjectSessionRun{Role: "PA", ProjectID: "p1"})
+	if !strings.Contains(bound, "当前会话绑定项目：p1") || strings.Contains(bound, "尚未绑定项目") {
+		t.Fatalf("已绑定项目的提示词不应再提示空对话起点：%s", bound)
+	}
+}
+
+// TestSuperAgentEmptyConversationCreatesProjectThroughToolLoop 走完整的一轮：
+// 空对话（无项目绑定）发一句话，模型调用 create_project，落账后当前会话被补绑到新项目，
+// 并在事件流里留下可回显的工具证据。这是「不需要切到交付工作台」的机器级证据。
+func TestSuperAgentEmptyConversationCreatesProjectThroughToolLoop(t *testing.T) {
+	var sawEmptyPrompt atomic.Bool
+	model := newScriptedToolModel(t, func(step int32, req openAIWireReq) string {
+		if step == 1 {
+			if len(req.Messages) > 0 {
+				sys := fmt.Sprint(req.Messages[0]["content"])
+				if strings.Contains(sys, "尚未绑定项目") && strings.Contains(sys, "create_project") {
+					sawEmptyPrompt.Store(true)
+				}
+			}
+			return `{"id":"p1","model":"deepseek-v4.1-flash","choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":"","tool_calls":[
+				{"id":"t1","type":"function","function":{"name":"create_project","arguments":"{\"name\":\"对话建项目\",\"start\":\"brd\"}"}}
+			]}}]}`
+		}
+		if step == 2 {
+			last := req.Messages[len(req.Messages)-1]
+			body := fmt.Sprint(last["content"])
+			if !strings.Contains(body, `"sessionBound":true`) {
+				return ""
+			}
+			return `{"id":"p2","model":"deepseek-v4.1-flash","choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"项目建好了，会话已经绑定过去。"}}]}`
+		}
+		// 绑定之后的那一轮走排队入口：直接给结论。
+		return `{"id":"p3","model":"deepseek-v4.1-flash","choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"这个项目刚建好，还没有交付单元。"}}]}`
+	})
+
+	s, _, _ := newNativeSessionHarness(t, model)
+	startSessionPilot(t, s)
+	created := nativeSessionRequest(s, http.MethodPost, "/api/sessions", `{"title":"空对话建项目"}`, RolePA)
+	requireSessionResponse(t, created, http.StatusCreated)
+	var sess domain.Session
+	_ = json.Unmarshal(created.Body.Bytes(), &sess)
+
+	// 空对话走 /turns 单轮入口：执行器已挂装，这一轮应真的能调用建项目工具。
+	turnRes := nativeSessionRequest(s, http.MethodPost, "/api/sessions/"+sess.ID+"/turns",
+		`{"turnId":"empty-1","input":"帮我建个项目：对话建项目，顺便建一份空白 BRD"}`, RolePA)
+	requireSessionResponse(t, turnRes, http.StatusOK)
+	if !sawEmptyPrompt.Load() {
+		t.Fatal("空对话的工具循环系统提示词未说明「尚未绑定项目」与 create_project")
+	}
+	if !strings.Contains(turnRes.Body.String(), "会话已经绑定过去") {
+		t.Fatalf("模型回复未回显建项目结果：%s", turnRes.Body.String())
+	}
+
+	// 项目真实落账，BRD 0.1 也在；会话摘要已带绑定。
+	pv, err := s.loadProjects(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var projectID string
+	for _, p := range pv.Projects {
+		if p.Name == "对话建项目" {
+			projectID = p.ID
+		}
+	}
+	if projectID == "" {
+		t.Fatalf("create_project 未真实落项目：%+v", pv.Projects)
+	}
+	summaryRes := nativeSessionRequest(s, http.MethodGet, "/api/sessions/"+sess.ID, "", RolePA)
+	requireSessionResponse(t, summaryRes, http.StatusOK)
+	var summary domain.Session
+	if err := json.Unmarshal(summaryRes.Body.Bytes(), &summary); err != nil ||
+		summary.Binding == nil || summary.Binding.ProjectID != projectID || !summary.Rebound {
+		t.Fatalf("会话未被补绑到新项目：%s", summaryRes.Body.String())
+	}
+
+	// 事件流里能看到工具证据（做了什么 / 结果 / 去哪儿看）与导航目标。
+	evRes := nativeSessionRequest(s, http.MethodGet, "/api/sessions/"+sess.ID+"/events", "", RolePA)
+	requireSessionResponse(t, evRes, http.StatusOK)
+	var evPage struct {
+		Events []sessionEventPageRow `json:"events"`
+	}
+	if err := json.Unmarshal(evRes.Body.Bytes(), &evPage); err != nil {
+		t.Fatal(err)
+	}
+	var sawTool bool
+	for _, ev := range evPage.Events {
+		if ev.Type == "tool" && ev.ToolName == "create_project" && ev.Status == "ok" &&
+			strings.Contains(ev.Summary, projectID) && ev.NavTarget != nil && ev.NavTarget.ProjectID == projectID {
+			sawTool = true
+		}
+	}
+	if !sawTool {
+		t.Fatalf("建项目的事件流缺少可回显的工具证据与导航：%s", evRes.Body.String())
+	}
+
+	// 绑定之后下一轮走排队入口，项目上下文已生效。
+	requireSessionResponse(t, nativeSessionRequest(s, http.MethodPost, "/api/sessions/"+sess.ID+"/messages",
+		`{"messageId":"after-bind","text":"这个项目现在有什么"}`, RolePA), http.StatusAccepted)
+	// 等排队消息真正跑完（绑定后的那一轮）：按账本事实轮询，不猜条数。
+	deadline := time.Now().Add(10 * time.Second)
+	var joined string
+	for time.Now().Before(deadline) {
+		facts, err := s.Log.Load(t.Context(), store.SessionLedger(sess.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		joined = string(ledgerJSON(t, facts))
+		// 绑定后的那一轮提交后，账本会出现 turnId=after-bind 的转录事实（正文在私有转录里，不在账本）。
+		if strings.Contains(joined, store.FactSessionRebound) && strings.Contains(joined, `"turnId":"after-bind"`) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !strings.Contains(joined, store.FactSessionRebound) {
+		t.Fatalf("账本缺少补绑事实：%s", joined)
+	}
+	if !strings.Contains(joined, `"turnId":"after-bind"`) {
+		t.Fatalf("绑定后的一轮没有跑完：%s", joined)
 	}
 }

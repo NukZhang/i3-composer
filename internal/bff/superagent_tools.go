@@ -19,11 +19,12 @@ import (
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
-// 本文件实现 Super Agent 的多轮 Tool Calling 执行器、17 项受控业务工具集以及 L2 拍板执行闭环（#IL26GQ / #IL2A49）。
+// 本文件实现 Super Agent 的多轮 Tool Calling 执行器、20 项受控业务工具集以及 L2 拍板执行闭环（#IL26GQ / #IL2A49）。
 //
 // 所有读写工具严格复用 BFF / Store 既有权威入口，绝不绕过账本 CAS、准入或门禁校验：
 //   - L0 只读工具（7 项）：list_projects / get_project_overview / get_unit_state / get_artifact_content / list_items / get_item_detail / analyze_story_dependencies；
-//   - L0/L1 低风险写工具（6 项）：create_backlog_item / update_item_inputs / save_artifact_draft / add_item_note / trigger_item_ai_step / navigate_workbench；
+//   - L0/L1 低风险写工具（9 项）：create_backlog_item / update_item_inputs / save_artifact_draft / add_item_note / trigger_item_ai_step / navigate_workbench /
+//     create_workspace / create_project / create_unit（后三项是对话内从零开项目的一层，见 superagent_projects.go，Gitee #IL31O0）；
 //   - L2 高影响拍板工具（4 项）：propose_start_item_run / propose_decide_check / propose_tag_unit / start_story_batch（只挂起 Decision 确认卡，经人批准后由 executeApprovedDecisionAction 真正落账执行）。
 
 type superAgentExecutor struct {
@@ -72,7 +73,8 @@ func buildSuperAgentSystemPrompt(req domain.ProjectSessionRun) string {
 	b.WriteString("1. **先查后答、绝不编造**：凡涉及项目、交付单元、工作项、制品、测试、构建、门禁、Tag、Story 依赖图或发布状态，必须先调用只读工具（含 analyze_story_dependencies）获取账本真实数据；缺少证据时如实说明「判不了」。\n")
 	b.WriteString("2. **低风险任务直接执行**：创建工作项（create_backlog_item）、更新工作项输入（update_item_inputs）、保存文档草稿（save_artifact_draft）、追加批注（add_item_note）、触发单步 AI 辅助（trigger_item_ai_step）、引导工作台跳转定位（navigate_workbench）可直接调用并向用户汇报结果。\n")
 	b.WriteString("3. **高影响操作必须提请 L2 拍板**：启动单条工作项交付流水线（propose_start_item_run）、按 DAG 批量并行启动多个 Story 交付（start_story_batch）、记录验收通过/打回结论（propose_decide_check）、给单元打 Tag 进发布池（propose_tag_unit）必须调用对应工具生成挂起的 L2 确认卡，等用户在页面点击「批准执行」，不得声称已直接执行。\n")
-	b.WriteString("4. **页面与对话联动**：如果用户正在查看某个项目、单元或工作项（见下方页面上下文），且口头提到「当前项目/这个单元/这条工作项/当前文档」，请优先使用页面上下文中的对应 ID；在完成建单、保存草稿或需要用户查看结果时，可用清晰简洁的简体中文 Markdown 汇报，必要时配合 navigate_workbench 引导跳转。\n")
+	b.WriteString("4. **从零开项目**：当前会话没有绑定项目时，不要要求用户先去交付工作台。用户说要立项/开项目，就用 create_project 建项目（name 必填，≤40 字；ws 可空；start=brd 时顺带建 0.1 的 BRD 草稿；仓库绑定只引用已登记的 credentialId，绝不要让用户在对话里贴 token）。需要先有一个工作空间归拢项目时用 create_workspace（name ≤40 字，use 可为 org 或 team）。项目建好后当前会话会自动绑定到新项目，之后可直接 create_unit 建交付单元、save_artifact_draft 写 BRD、create_backlog_item 拆工作项。工具返回里 projectId / workspaceId / unitId 是唯一可信的 ID 来源，绝不编造。\n")
+	b.WriteString("5. **页面与对话联动**：如果用户正在查看某个项目、单元或工作项（见下方页面上下文），且口头提到「当前项目/这个单元/这条工作项/当前文档」，请优先使用页面上下文中的对应 ID；在完成建单、保存草稿或需要用户查看结果时，可用清晰简洁的简体中文 Markdown 汇报，必要时配合 navigate_workbench 引导跳转。\n")
 
 	var ctxLines []string
 	if strings.TrimSpace(req.Role) != "" {
@@ -80,6 +82,10 @@ func buildSuperAgentSystemPrompt(req domain.ProjectSessionRun) string {
 	}
 	if strings.TrimSpace(req.ProjectID) != "" {
 		ctxLines = append(ctxLines, "- 当前会话绑定项目："+req.ProjectID)
+	} else {
+		// 空对话起点（Gitee #IL31O0）：没有项目不是「缺参数」，而是「还没立项」。
+		// 明说这一点，模型才不会先要求用户去交付工作台建项目。
+		ctxLines = append(ctxLines, "- 当前会话尚未绑定项目：这是空对话起点。用户要开项目时直接调用 create_project（必要时先 create_workspace），建好后会话会自动绑定。")
 	}
 	if pc := req.PageContext; pc != nil {
 		if pc.View != "" {
@@ -124,6 +130,49 @@ func superAgentToolDefs() []agentexec.ToolDef {
 	}
 	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 	return []agentexec.ToolDef{
+		{
+			Name:        "create_workspace",
+			Description: "新建工作空间（项目可以归入它）。同名工作空间已存在时直接沿用，不重复创建。需要 ActPbc 权限。",
+			Parameters: obj(map[string]any{
+				"name": str("工作空间名称，不超过 40 字"),
+				"use":  str("可选用途：org（按客户/园区）或 team（按团队），也可留空"),
+			}, "name"),
+		},
+		{
+			Name:        "create_project",
+			Description: "在对话里新建项目并让当前会话绑定到它（无需切到交付工作台）。同一会话内同名同参数的重试复用同一个项目。需要 ActPbc 权限。",
+			Parameters: obj(map[string]any{
+				"name":  str("项目名称，不超过 40 字"),
+				"ws":    str("可选，归属的工作空间 ID（先用 create_workspace 建或从 list_projects 里选）"),
+				"start": str("可选，填 brd 表示建项目时顺带建 0.1 的空白 BRD 草稿"),
+				"repo": map[string]any{
+					"type":        "object",
+					"description": "可选，仓库绑定。只引用已登记的 Git 凭据（credentialId），不要在对话里传 token 明文。",
+					"properties": map[string]any{
+						"provider":     str("github / gitlab / gitee"),
+						"repo":         str("仓库地址（GitHub 为 owner/repo，GitLab 为项目路径或数字 ID）"),
+						"branch":       str("可选，分支；留空由仓库默认分支决定"),
+						"subdir":       str("可选，代码在仓库里的根路径"),
+						"autoPr":       map[string]any{"type": "boolean", "description": "可选，交付后是否自动开 PR/MR"},
+						"credentialId": str("已在配置页登记的 Git 凭据 ID"),
+					},
+					"required": []string{"provider", "repo", "credentialId"},
+				},
+			}, "name"),
+		},
+		{
+			Name:        "create_unit",
+			Description: "在指定项目下新建交付单元（PBC 或 Agent）。proj 留空时用当前会话绑定的项目；同项目同名同构单元已存在时直接沿用。需要 ActPbc 权限。",
+			Parameters: obj(map[string]any{
+				"proj":           str("项目 ID；留空用当前会话绑定项目"),
+				"name":           str("单元名称，不超过 40 字"),
+				"kind":           str("可选构成：pbc（默认）或 agent"),
+				"id":             str("可选，自定义单元 ID（小写字母开头的 a-z0-9-，2–24 位）；留空自动生成"),
+				"agentId":        str("agent 单元必填：交付的 Agent ID"),
+				"code":           str("可选，单元编码，默认 PBC-<ID>"),
+				"responsibility": str("可选，职责说明，不超过 240 字"),
+			}, "name"),
+		},
 		{
 			Name:        "list_projects",
 			Description: "列出工作台全部未归档项目及其下交付单元概况（ID、名称、类型、HEAD、最新 Tag）。",
@@ -378,7 +427,9 @@ func sessionEvidenceKeySafe(s string) bool {
 	return len(s) > 0
 }
 
-func (s *Server) invokeAsRole(ctx context.Context, role Role, method, targetPath string, body any) (int, []byte, error) {
+// invokeAsRole 以给定角色签发内部请求。headers 用于补请求头（如建项目要的 Idempotency-Key），
+// 多个 map 按顺序合并，后写的覆盖先写的。
+func (s *Server) invokeAsRole(ctx context.Context, role Role, method, targetPath string, body any, headers ...map[string]string) (int, []byte, error) {
 	var reader *bytes.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -395,6 +446,11 @@ func (s *Server) invokeAsRole(ctx context.Context, role Role, method, targetPath
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	for _, extra := range headers {
+		for name, value := range extra {
+			req.Header.Set(name, value)
+		}
 	}
 	cookieRec := httptest.NewRecorder()
 	s.Sess.Issue(cookieRec, role)
@@ -460,6 +516,12 @@ func decodeToolArgs(raw string, dst any) error {
 
 func (s *Server) executeSuperAgentTool(ctx context.Context, req domain.ProjectSessionRun, role Role, call agentexec.ToolCall) (superAgentToolOutcome, error) {
 	switch call.Name {
+	case "create_workspace":
+		return s.toolCreateWorkspace(ctx, req, call.Arguments)
+	case "create_project":
+		return s.toolCreateProject(ctx, req, call.Arguments)
+	case "create_unit":
+		return s.toolCreateUnit(ctx, req, call.Arguments)
 	case "list_projects":
 		return s.toolListProjects(ctx)
 	case "get_project_overview":

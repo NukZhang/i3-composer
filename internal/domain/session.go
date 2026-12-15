@@ -12,6 +12,10 @@ type Session struct {
 	LastActiveAt string          `json:"lastActiveAt"`
 	TurnCount    int             `json:"turnCount"`
 	Binding      *SessionBinding `json:"binding,omitempty"`
+	// Rebound 表示这条绑定不是创建时就有的，而是对话中途建好项目后补绑的（Gitee #IL31O0）。
+	// 只有它为真时，会话账本里才可能既有「自由会话」的单轮转录（Turns），
+	// 又有绑定之后的排队消息与工具证据（Events），页面据此把两段历史一起呈现。
+	Rebound bool `json:"rebound,omitempty"`
 }
 
 // SessionBinding 给协调会话分配独立的 Goal 与 Dispatch 身份。

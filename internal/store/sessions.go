@@ -99,7 +99,10 @@ func ProjectSession(id string, facts []Fact) (SessionView, error) {
 				return SessionView{}, fmt.Errorf("会话转录引用无效，序号 %d", f.Seq)
 			}
 			turnIDs[p.ID] = true
-			if view.Active != "" || view.Session.Binding != nil {
+			// 只有「排队消息正在处理的那一轮」才用它收尾活动消息。自由会话的单轮转录
+			// （绑定前后都可能追加，见 #IL31O0 的补绑）没有对应的 message.posted，
+			// 不能拿它认领活动轮次；旧账本里绑定后不再有单轮转录，行为不变。
+			if view.Active == p.ID {
 				if err := view.finishSessionMessage(f, p.ID, p.Ref, "", false); err != nil {
 					return SessionView{}, err
 				}
@@ -109,7 +112,7 @@ func ProjectSession(id string, facts []Fact) (SessionView, error) {
 			}
 			view.Turns = append(view.Turns, SessionTurnRecord{SessionTurn: p, Seq: f.Seq, At: f.At})
 			view.Session.LastActiveAt = f.At
-		case FactSessionBound, FactSessionMessagePosted, FactSessionTurnStarted, FactSessionTurnFailed, FactSessionEvidenceRecorded:
+		case FactSessionBound, FactSessionRebound, FactSessionMessagePosted, FactSessionTurnStarted, FactSessionTurnFailed, FactSessionEvidenceRecorded:
 			if err := view.projectSessionMessage(f); err != nil {
 				return SessionView{}, err
 			}

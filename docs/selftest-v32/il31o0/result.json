@@ -1,0 +1,13 @@
+{
+  "ok": true,
+  "projectId": "p6287",
+  "session": "DUZ6KTHBC6BSD634Z774NS3XYZ",
+  "shots": "/tmp/il31o0-e2e/shots4",
+  "checks": [
+    "空对话直接发消息",
+    "建项目并补绑",
+    "URL 带新项目",
+    "工具证据回显",
+    "刷新后绑定保持"
+  ]
+}
