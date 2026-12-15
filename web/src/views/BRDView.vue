@@ -4,8 +4,18 @@ import PageHeader from '../components/PageHeader.vue';
 import DocmostEditor from '../components/DocmostEditor.vue';
 import { S, refresh, toast, currentProject, currentWorkspace } from '../store.js';
 import { api } from '../api.js';
-import { brdAPI } from '../brd-api.js';
+import { brdAPI, brdReviewAPI } from '../brd-api.js';
 import { icon } from '../icons.js';
+import {
+  brdConfirmNeedsReason,
+  brdConfirmReasonError,
+  brdKnowledgeNotice,
+  brdReviewCanRun,
+  brdReviewHeadline,
+  brdReviewScopeText,
+  brdVerdictMeta,
+  groupBRDReviewItems,
+} from '../brdReview.js';
 
 const brd = computed(() => S.brd?.project === S.projId ? S.brd : null);
 const proj = computed(() => currentProject());
@@ -16,6 +26,34 @@ const title = computed(() => {
   return 'BRD · ' + (ws.value ? ws.value.name + ' / ' : '') + p.name;
 });
 const can = computed(() => S.roleSigned && S.acts.includes('brd'));
+
+// BRD 评审（Gitee #IL2RJ8）：结论、失效判定与知识库范围一律读服务端下发的那一份。
+// 页面不自己重算「这一版评审过没有」——失效是服务端的读时判断。
+const review = computed(() => brd.value?.review || null);
+const reviewStale = computed(() => !!brd.value?.reviewStale);
+const reviewHeadline = computed(() => brdReviewHeadline({
+  review: review.value, stale: reviewStale.value, current: brd.value?.v, version: brd.value?.v,
+}));
+const reviewGroups = computed(() => groupBRDReviewItems(review.value?.items));
+const knowledgeNotice = computed(() => brdKnowledgeNotice({
+  knowledgeBase: brd.value?.knowledgeBase, knowledgeNote: brd.value?.knowledgeNote,
+}));
+const scopeText = computed(() => brdReviewScopeText(brd.value?.reviewScope));
+const reviewRun = computed(() => brd.value?.reviewStatus || null);
+const reviewRunning = computed(() => !!reviewRun.value?.running);
+const reviewStarting = ref(false);
+const reviewFailed = computed(() => !!reviewRun.value?.error && !reviewRunning.value);
+const confirmReason = ref('');
+// 需要理由的是「这一版自己的、还作数的阻断结论」：失效的旧评审不拦确认。
+const currentReview = computed(() => (review.value ? { ...review.value, stale: reviewStale.value } : null));
+const needsReason = computed(() => brdConfirmNeedsReason(currentReview.value));
+const reasonError = computed(() => brdConfirmReasonError(currentReview.value, confirmReason.value));
+// 已确认版本上落账的理由（有阻断项时确认人写下的那一句）。
+const confirmedReason = computed(() => {
+  const list = brd.value?.versions || [];
+  const done = list.find((v) => v.v === brd.value?.confirmedVersion);
+  return done?.confirmReason || '';
+});
 const selected = ref('');
 const historical = ref(null);
 const historyError = ref('');
@@ -61,15 +99,26 @@ function replaceDraft(snapshot) {
   insertedTemplate.value = '';
 }
 
+// 评审轮询的定时器声明放在主 watch 之前：主 watch 是 immediate 的，
+// 它在 setup 阶段就会调用 stopReviewPoll；定时器变量若声明在后面会撞 TDZ。
+let reviewTimer = null;
+let reviewPollFor = '';
+
 watch(
   [() => S.projId, brd, ownWrite],
   ([project, snapshot, write], [previousProject, previous]) => {
     if (project !== previousProject) {
       ownWrite.value = null;
       note.value = '';
+      stopReviewPoll();
+      confirmReason.value = '';
       showLatest();
       replaceDraft(snapshot);
       return;
+    }
+    // 切到别的版本线（新版落账、重评落账）时，确认理由块收起：它属于上一版。
+    if (snapshot?.v !== previous?.v) {
+      confirmReason.value = '';
     }
     // SSE 可能先于写响应到达。以版本已出现在服务端投影为准更新本次写入的正文。
     if (write?.project === project && snapshot?.versions?.some(version => version.v === write.version)) {
@@ -89,7 +138,10 @@ function refreshAfterWrite(project, version) {
   return refresh();
 }
 
-onBeforeUnmount(() => historyRequest?.abort());
+onBeforeUnmount(() => {
+  historyRequest?.abort();
+  stopReviewPoll();
+});
 
 function onEditorUpdate(val) {
   if (canEdit.value) text.value = val;
@@ -173,14 +225,25 @@ async function save() {
 }
 
 async function confirm() {
-  if (!canConfirm.value) return;
+  if (!canConfirm.value || writing.value) return;
   const { project, v: version } = brd.value;
-  if (!window.confirm('提交确认「' + proj.value.name + '」的 BRD ' + version + '？后续流程将使用此版本。')) return;
+  // 有阻断项时先要理由：评审只给意见，但「明知有阻断还确认」必须留下为什么。
+  // 服务端同样会拒（400），这里先拦一次是为了让人在同一处把话写完，不是替代服务端校验。
+  if (needsReason.value && reasonError.value) {
+    toast(reasonError.value, 'err');
+    return;
+  }
+  const prompt = needsReason.value
+    ? '这一版评审结论为有阻断项。确认「' + proj.value.name + '」的 BRD ' + version + '？理由会随确认记录在案。'
+    : '提交确认「' + proj.value.name + '」的 BRD ' + version + '？后续流程将使用此版本。';
+  if (!window.confirm(prompt)) return;
 
   writing.value = true;
   try {
-    await brdAPI.confirm(project, version);
-    toast('已确认 BRD ' + version, 'ok');
+    const reason = needsReason.value ? confirmReason.value.trim() : '';
+    const out = await brdAPI.confirm(project, version, reason);
+    // 回执里的 reviewed=false 就是「未评审」：确认照常，但页面上要说清这一版没评审过。
+    toast(out?.reviewed === false ? '已确认 BRD ' + version + '（未评审）' : '已确认 BRD ' + version, 'ok');
     await refresh();
   } catch (e) {
     toast(e.message, 'err');
@@ -189,6 +252,76 @@ async function confirm() {
     writing.value = false;
   }
 }
+
+// startReview 发起一次评审（异步）：受理后按现状轮询，直到 running 变 false；
+// 失败原因用服务端原文（reviewStatus.error），不自己编一句「失败了」。
+function stopReviewPoll() {
+  if (reviewTimer) clearTimeout(reviewTimer);
+  reviewTimer = null;
+  reviewPollFor = '';
+}
+
+// ensureReviewPoll 盯着「这个项目这一版」的评审跑完。轮询键带项目与版本：
+// 中途换了项目或出了新版，就停下，不给新上下文套旧进度。
+function ensureReviewPoll(project, version) {
+  const key = project + '|' + version;
+  if (reviewTimer && reviewPollFor === key) return;
+  stopReviewPoll();
+  reviewPollFor = key;
+  reviewTimer = setTimeout(async () => {
+    reviewTimer = null;
+    if (S.projId !== project || brd.value?.v !== version) {
+      reviewPollFor = '';
+      return;
+    }
+    await refresh();
+    if (brd.value?.reviewStatus?.running) {
+      reviewTimer = setTimeout(() => ensureReviewPoll(project, version), 2000);
+    } else {
+      reviewPollFor = '';
+    }
+  }, 2000);
+}
+
+const canReview = computed(() => brdReviewCanRun({
+  canEdit: can.value && !readingHistory.value && !writing.value && !reviewStarting.value,
+  dirty: dirty.value,
+  running: reviewRunning.value,
+  version: brd.value?.v,
+  current: brd.value?.versions?.at(-1)?.v,
+  hasText: !!text.value.trim(),
+}));
+
+async function startReview() {
+  if (!canReview.value || reviewStarting.value) return;
+  const { project, v: version } = brd.value;
+  reviewStarting.value = true;
+  try {
+    const out = await brdReviewAPI.start(project, version);
+    if (out?.started === false) {
+      toast('已有评审在跑，等它结束', 'warn');
+    } else {
+      toast('已发起 ' + version + ' 的评审，正在后台生成意见', 'ok');
+    }
+    await refresh();
+    ensureReviewPoll(project, version);
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    reviewStarting.value = false;
+  }
+}
+
+// 页面被别的入口打开（例如刷新后仍在跑）时，从服务端现状接上轮询。
+// 不设 immediate：setup 阶段同步执行的回调会读到还没初始化的 ref（TDZ）。
+// reviewStatus 随 /api/brd 投影到达后 reviewRunning 才变 true，那时再起轮询。
+watch(
+  [() => brd.value?.project, () => brd.value?.v, reviewRunning],
+  ([project, version, running]) => {
+    if (running && project && version) ensureReviewPoll(project, version);
+    else stopReviewPoll();
+  },
+);
 
 async function suggest() {
   if (!canSuggest.value) return;
@@ -250,6 +383,9 @@ function undoTemplate() {
       <button class="btn small" :disabled="!canEdit" title=".md / .markdown · UTF-8 · 1 MiB" @click="chooseFile">上传 Markdown</button>
     </template>
     <button class="btn small primary" :disabled="!canEdit || overLimit" @click="save">保存为草稿</button>
+    <button v-if="can" class="btn small" :disabled="!canReview" :title="reviewRunning ? '已有评审在跑' : dirty ? '请先保存当前编辑内容再评审' : (!canEdit ? '当前不可编辑' : '对当前最新草稿发起结构化评审')" @click="startReview">
+      <span v-html="icon('eye', 12)" /> {{ reviewRunning ? '评审进行中…' : '发起评审' }}
+    </button>
     <button v-if="can" class="btn small primary" :disabled="!canConfirm" :title="dirty ? '请先保存当前编辑内容' : undefined" @click="confirm">提交确认</button>
   </PageHeader>
 
@@ -309,6 +445,74 @@ function undoTemplate() {
       />
     </div>
 
+    <!-- BRD 评审（Gitee #IL2RJ8）：结论分级 + 分组条目 + 版本失效提示。
+         只读服务端下发的 review / reviewStale；这一块不写账本、不改正文。 -->
+    <section class="card" aria-labelledby="brd-review-heading">
+      <div class="ch">
+        <span v-html="icon('eye')" /><h3 id="brd-review-heading">评审结论</h3><span class="spacer" />
+        <span class="tag" :class="reviewHeadline.tone" role="status" data-brd-review-headline>{{ reviewHeadline.text }}</span>
+        <button v-if="can" class="btn small" :disabled="!canReview" @click="startReview">
+          {{ reviewRunning ? '评审进行中…' : (review ? '重新评审' : '对当前草稿发起评审') }}
+        </button>
+      </div>
+
+      <!-- 跑的状态与真实错误：失败原因原样带出，不给一句「失败了」。 -->
+      <div v-if="reviewRunning" class="small muted" role="status" data-brd-review-running>
+        {{ reviewRun.stage || '评审进行中…' }}
+      </div>
+      <div v-else-if="reviewFailed" class="honest" role="alert" data-brd-review-error>
+        <b>这次评审没有结论。</b>{{ reviewRun.error }}
+      </div>
+
+      <!-- 失效提示：旧评审原样展示，但必须写明它是哪一版、当前最新是哪一版。 -->
+      <div v-if="reviewStale" class="honest" role="status" data-brd-review-stale>
+        <b>需重评。</b>`{{ review.v }}` 的评审已不适用于当前最新版本 `{{ brd.v }}`；重评之前请勿把上面的结论当作这一版的意见。
+      </div>
+
+      <!-- 知识库未接入的口径：这一条是硬要求，必须写明只做了文档内检查与仓库内文档比对。 -->
+      <div class="small muted" role="note" data-brd-review-scope :class="{ 't-gray': !knowledgeNotice.integrated }" style="margin: 6px 0; line-height: 1.7">
+        <span class="tag t-gray" style="margin-right: 6px">{{ knowledgeNotice.integrated ? '已接知识库' : '未接知识库' }}</span>{{ knowledgeNotice.text }}<br /><span style="color: var(--tx-5)">{{ scopeText }}</span>
+      </div>
+
+      <template v-if="review">
+        <div class="small muted" style="margin-bottom: 6px">
+          评审 {{ review.by || '—' }} · {{ review.at }} · 模型 {{ review.model || '—' }}
+          <span v-if="review.scope"> · 范围 {{ review.scope }}</span>
+          <span v-if="review.repoDocs && review.repoDocs.length"> · 比对文档 {{ review.repoDocs.join('、') }}</span>
+          <span v-if="review.truncated" class="tag t-warn" style="margin-left: 6px; font-size: 9px">材料超出评审预算，已截断</span>
+        </div>
+        <div v-if="!reviewGroups.length" class="small muted">
+          {{ review.verdict === 'pass' ? '这一版没有需要改的地方。' : '模型没有给出可复核的条目（缺条款位置或缺建议的条目已丢弃）。' }}
+        </div>
+        <div v-for="g in reviewGroups" :key="g.key" class="brd-review-group">
+          <div class="small" style="color: var(--tx-3); font-weight: 600; margin-bottom: 2px">{{ g.label }}（{{ g.items.length }}）</div>
+          <ul class="brd-review-items">
+            <li v-for="(it, i) in g.items" :key="g.key + i">
+              <span class="mono small" style="color: var(--info)">{{ it.locator }}</span>
+              <div class="small" style="color: var(--tx-4); line-height: 1.7">
+                依据：{{ it.basis || '（模型未给依据）' }}<br />建议：{{ it.advice }}
+              </div>
+            </li>
+          </ul>
+        </div>
+      </template>
+      <div v-else-if="!reviewRunning && !reviewFailed" class="small muted" data-brd-review-empty>
+        这一版还没有评审。评审只产出意见，不会自动确认，也不会改 BRD 正文。
+      </div>
+
+      <!-- 有阻断项时确认必须写理由：理由随确认事实一起落账。 -->
+      <div v-if="needsReason && canEdit" class="brd-confirm-reason" data-brd-confirm-reason>
+        <label class="small" for="brd-confirm-reason">这一版评审结论为有阻断项，确认时必须写明理由（会随确认记录在案）</label>
+        <textarea id="brd-confirm-reason" v-model="confirmReason" rows="2" maxlength="1000"
+          placeholder="例如：阻断项已与业务方确认，先按现口径发布，下版补" />
+        <div v-if="reasonError" class="small" style="color: var(--err-2)" role="alert">{{ reasonError }}</div>
+      </div>
+      <!-- 已确认的版本：理由只读展示（写完之后不再让人改历史）。 -->
+      <div v-else-if="confirmedReason" class="small muted" data-brd-confirm-reason-readonly>
+        确认理由：「{{ confirmedReason }}」
+      </div>
+    </section>
+
     <div class="card">
       <div class="ch">
         <span v-html="icon('git')" /><h3>BRD 版本线（渐进）</h3><span class="spacer" />
@@ -320,7 +524,12 @@ function undoTemplate() {
         <span class="tag" :class="v.st === 'draft' ? 't-warn' : v.st === 'superseded' ? 't-gray' : 't-ok'" style="font-size: 9px">
           {{ v.st === 'draft' ? '草稿' : v.st === 'superseded' ? '已被覆盖' : '已接受' }}
         </span>
+        <span v-if="brd.reviews && brd.reviews[v.v]" class="tag" :class="brdVerdictMeta(brd.reviews[v.v].verdict).tone" style="font-size: 9px">
+          评审 {{ brdVerdictMeta(brd.reviews[v.v].verdict).text }}
+        </span>
+        <span v-if="brd.reviews && brd.reviews[v.v] && v.v !== brd.v" class="tag t-gray" style="font-size: 9px">需重评</span>
         <span class="muted" style="flex: 1">{{ v.note }}<span v-if="v.file"> · {{ v.file }}</span></span>
+        <span v-if="v.confirmReason" class="small muted" :title="v.confirmReason">确认理由：{{ v.confirmReason }}</span>
         <span v-if="v.confirmedBy" class="small muted">确认 {{ v.confirmedBy }} · {{ v.confirmedAt }}</span>
         <span class="small muted">{{ v.by }} · {{ v.at }}</span>
       </div>
@@ -337,6 +546,44 @@ function undoTemplate() {
   line-height: 1.8;
   padding: 10px 12px;
   background: var(--bg-editor);
+  border-radius: 6px;
+}
+/* 评审条目：只用 app.css 的 token，深色与 body.light 都不另写颜色。 */
+.brd-review-group {
+  margin-top: 9px;
+}
+.brd-review-items {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+}
+.brd-review-items li {
+  padding: 7px 9px;
+  border: 1px solid var(--line-e);
+  border-radius: 7px;
+  background: var(--bg-inset);
+  list-style: disc;
+}
+.brd-confirm-reason {
+  margin-top: 11px;
+  padding: 9px 11px;
+  border: 1px dashed var(--line-warn2);
+  border-radius: 8px;
+  background: var(--bg-warn-soft2);
+  display: grid;
+  gap: 6px;
+}
+.brd-confirm-reason textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--tx-2);
+  background: var(--bg-card);
+  border: 1px solid var(--line-h);
   border-radius: 6px;
 }
 </style>

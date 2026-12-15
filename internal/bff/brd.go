@@ -23,6 +23,8 @@ const (
 	// JSON 可以把一个正文字节转义为六个字节。正文和保存说明分开计量。
 	brdJSONLimit = 6*brdTextLimit + brdNoteLimit + (4 << 10)
 	brdFormLimit = brdTextLimit + (64 << 10)
+	// 确认请求体只带一句理由（Gitee #IL2RJ8），不需要正文级别的额度。
+	brdConfirmBodyLimit = 8 << 10
 )
 
 // loadBRD 读某个项目的 BRD 版本线（v2.7 起 BRD 挂在项目上）。
@@ -52,7 +54,23 @@ func (s *Server) brd(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	for i := range v.Vers {
 		v.Vers[i].Text = ""
 	}
-	writeJSON(w, http.StatusOK, v)
+	// 评审结论随版本线一起下发（Gitee #IL2RJ8）：条目正文只在 reviews 里，按版本查；
+	// review / reviewStale 是「当前这一版的结论、还作不作数」——stale 是读时判断，
+	// 评审的 v 不是当前最新版就算失效，账本里那条事实一个字不改。
+	review, stale := v.ReviewState()
+	writeJSON(w, http.StatusOK, struct {
+		*store.BRDView
+		Review        *store.BRDReview `json:"review"`
+		ReviewStale   bool             `json:"reviewStale"`
+		KnowledgeBase bool             `json:"knowledgeBase"`
+		KnowledgeNote string           `json:"knowledgeNote"`
+		ReviewScope   string           `json:"reviewScope"`
+		ReviewStatus  *brdReviewRun    `json:"reviewStatus,omitempty"`
+	}{
+		BRDView: v, Review: review, ReviewStale: stale,
+		KnowledgeBase: brdReviewKnowledgeBaseIntegrated, KnowledgeNote: brdReviewKBNote,
+		ReviewScope: brdReviewScope(), ReviewStatus: s.getBRDReviewRun(brdProj(r)),
+	})
 	return nil
 }
 
@@ -237,6 +255,13 @@ func (s *Server) confirmBRD(w http.ResponseWriter, r *http.Request, c reqCtx) er
 			return err
 		}
 	}
+	// 理由只在「评审结论为有阻断项」时强制（Gitee #IL2RJ8）。老客户端不带这个字段，
+	// 空串就是「没带理由」；是否允许空由这一刻的评审结论决定，而不是由请求格式决定。
+	// 请求体可能完全没有（老客户端直接 POST 空 body），读失败只按「没带理由」处理。
+	reason, err := readBRDConfirmReason(w, r)
+	if err != nil {
+		return err
+	}
 	log := s.sharedLog()
 	for range 8 {
 		facts, err := log.Load(ctx, unitsLog)
@@ -251,21 +276,36 @@ func (s *Server) confirmBRD(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		if draft == nil {
 			return fmt.Errorf("%w：BRD 版本 %s 不存在", errNotFound, version)
 		}
-		result := map[string]string{"proj": project, "v": version, "st": domain.StAccepted}
+		review := brd.ReviewOf(version)
+		// 回执带评审状态（Gitee #IL2RJ8）：reviewed=false 就是「未评审」，
+		// 不给一个看着像通过的结论；verdict 只在真的评审过时才是三档之一。
+		result := map[string]any{
+			"proj": project, "v": version, "st": domain.StAccepted,
+			"reviewed": review != nil, "reviewVerdict": "", "reason": "",
+		}
+		if review != nil {
+			result["reviewVerdict"] = review.Verdict
+		}
 		if draft.St == domain.StAccepted {
 			// 重试旧确认只返回原结果，不能把较新的确认版本换回去。
+			result["reason"] = draft.ConfirmReason
 			writeJSON(w, http.StatusOK, result)
 			return nil
 		}
 		if draft != brd.Latest() || draft.St != domain.StDraft {
 			return fmt.Errorf("%w：BRD %s 已不是最新草稿，请刷新后重新选择版本", store.ErrSnapshotChanged, version)
 		}
+		if review != nil && review.Verdict == store.BRDVerdictBlock && reason == "" {
+			// 有阻断项还确认，必须留下为什么。这里直接拒绝，不落任何事实：
+			// 「被拒的确认」不是一次确认，写进账本只会让历史看起来像确认过。
+			return fmt.Errorf("%w：这一版评审结论为有阻断项，请填写确认理由后再提交", errBadRequest)
+		}
 		if !validBacklogMarkdown(draft.Text) {
 			return fmt.Errorf("%w：请保存有效的 UTF-8 Markdown 正文再提交确认", errBadRequest)
 		}
 		// 确认与保存复用同一个游标。若有人先保存了新版，重试仍核对用户原来选的版本。
 		_, err = log.Append(ctx, unitsLog, store.FactBRDConfirmed, c.Role.String(),
-			store.BRDConfirmation{Proj: project, V: version, DraftSeq: draft.Seq},
+			store.BRDConfirmation{Proj: project, V: version, DraftSeq: draft.Seq, Reason: reason},
 			store.AppendCondition{AfterSeq: len(facts)})
 		if errors.Is(err, store.ErrSnapshotChanged) {
 			continue
@@ -273,11 +313,43 @@ func (s *Server) confirmBRD(w http.ResponseWriter, r *http.Request, c reqCtx) er
 		if err != nil {
 			return err
 		}
+		result["reason"] = reason
 		s.publish(unitsLog, store.FactBRDConfirmed, map[string]any{"proj": project, "v": version})
 		writeJSON(w, http.StatusOK, result)
 		return nil
 	}
 	return store.ErrAppendBusy
+}
+
+// readBRDConfirmReason 读确认请求体里的理由。
+//
+// 没有请求体、或 body 为空，都按「没带理由」处理：老客户端就是这样调确认的，
+// 兼容性不能靠调用方补字段。带了 body 但不是合法 JSON 才算请求错误。
+func readBRDConfirmReason(w http.ResponseWriter, r *http.Request) (string, error) {
+	if r.Body == nil {
+		return "", nil
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, brdConfirmBodyLimit))
+	if err != nil {
+		var overflow *http.MaxBytesError
+		if errors.As(err, &overflow) {
+			return "", fmt.Errorf("%w：确认请求体过大", errTooLarge)
+		}
+		return "", fmt.Errorf("%w：确认请求体读取失败", errBadRequest)
+	}
+	if strings.TrimSpace(string(raw)) == "" {
+		return "", nil
+	}
+	var in struct {
+		Reason *string `json:"reason"`
+	}
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return "", fmt.Errorf("%w：确认请求体应为 JSON 对象", errBadRequest)
+	}
+	if in.Reason == nil {
+		return "", nil
+	}
+	return normalizeBRDConfirmReason(*in.Reason)
 }
 
 type brdDraft struct {

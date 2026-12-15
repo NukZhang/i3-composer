@@ -60,18 +60,80 @@ type UnitsView struct {
 
 // BRDVersion 是项目级 BRD 的一次保存。
 type BRDVersion struct {
-	V            string `json:"v"`
-	At           string `json:"at"`
-	By           string `json:"by"`
-	St           string `json:"st"`
-	Note         string `json:"note"`
-	Text         string `json:"text,omitempty"`
-	File         string `json:"file,omitempty"`
-	ConfirmedBy  string `json:"confirmedBy,omitempty"`
-	ConfirmedAt  string `json:"confirmedAt,omitempty"`
-	Original     string `json:"-"`
-	Seq          int    `json:"-"`
-	ConfirmedSeq int    `json:"-"`
+	V    string `json:"v"`
+	At   string `json:"at"`
+	By   string `json:"by"`
+	St   string `json:"st"`
+	Note string `json:"note"`
+	Text string `json:"text,omitempty"`
+	File string `json:"file,omitempty"`
+	// ConfirmedBy / ConfirmedAt 只在 brd.confirmed 重放时填。
+	ConfirmedBy string `json:"confirmedBy,omitempty"`
+	ConfirmedAt string `json:"confirmedAt,omitempty"`
+	// ConfirmReason 是「评审结论为有阻断项」时确认人写下的理由。
+	// 老账本的确认事实没有 reason 字段：缺省即空串，重放行为不变。
+	ConfirmReason string `json:"confirmReason,omitempty"`
+	Original      string `json:"-"`
+	Seq           int    `json:"-"`
+	ConfirmedSeq  int    `json:"-"`
+}
+
+// BRD 评审结论三档（Gitee #IL2RJ8）：通过 / 有建议 / 有阻断项。
+//
+// 没有第四档，也没有「无法判定」：评审本身跑不通时就不落 brd.reviewed 事实，
+// 页面显示的是「未评审」或失败原因——而不是给一个看着像结论的灰档。
+const (
+	BRDVerdictPass    = "pass"
+	BRDVerdictSuggest = "suggest"
+	BRDVerdictBlock   = "block"
+)
+
+// BRD 评审条目的三个类别：完备性缺项 / 与现有系统的事实冲突 / 术语与口径不一致。
+const (
+	BRDReviewCatCompleteness = "completeness"
+	BRDReviewCatConflict     = "conflict"
+	BRDReviewCatTerminology  = "terminology"
+)
+
+// BRDReviewItem 是一条评审意见：类别 + 条款位置 + 依据 + 建议。
+//
+// Locator 指向 BRD 里的章节或原文片段，是评审能被人复核的前提；
+// 只有结论没有位置的条目没有复核价值，解析时会丢弃。
+type BRDReviewItem struct {
+	Category string `json:"category"`
+	Locator  string `json:"locator"`
+	Basis    string `json:"basis"`
+	Advice   string `json:"advice"`
+}
+
+// BRDReview 是某个 BRD 版本的一次结构化评审结论。
+//
+// V 是评审针对的 BRD 版本号。它和 BRDView.V（当前最新版）不一致时，
+// 这条评审按「需重评」处理——失效是读时判断，不是往账本写一条「作废」。
+// KnowledgeBase 说明这一轮到底做了什么比对：没接知识库时恒为 false，
+// 页面据此写明「未接知识库，未做跨系统比对」，而不是假装比过。
+type BRDReview struct {
+	V       string `json:"v"`
+	Verdict string `json:"verdict"`
+	// Items 是评审条目。空结果也必须是空数组（[]），不能落成字段缺失：
+	// 页面按长度分组展示，缺字段会被当成「读不到结果」而不是「没有意见」。
+	Items []BRDReviewItem `json:"items"`
+	Model string          `json:"model,omitempty"`
+	By    string          `json:"by,omitempty"`
+	At    string          `json:"at"`
+	// Scope 是这一轮评审覆盖的范围：本版只做文档内完备性检查与仓库内已有 AD/Backlog 的口径比对。
+	Scope string `json:"scope"`
+	// KnowledgeBase 是「跨系统知识库比对」这个能力有没有真的跑过。
+	// 依赖的 WorkBuddy 知识库检索还没接入，所以这一版恒为 false，
+	// 等依赖 issue 接好之后再按真实调用结果落账——绝不先写 true 占位。
+	KnowledgeBase bool   `json:"knowledgeBase"`
+	KnowledgeNote string `json:"knowledgeNote"`
+	// RepoDocs 是这一轮实际拿到并参与比对的仓库内文档版本（没有绑定或没有文档时为空）。
+	RepoDocs []string `json:"repoDocs,omitempty"`
+	// Truncated 表示提示词材料超出预算、部分正文/文档未纳入本轮评审。
+	Truncated bool `json:"truncated,omitempty"`
+	Tokens    int  `json:"tokens,omitempty"`
+	Seq       int  `json:"-"`
 }
 
 // BRDView 是 BRD 的版本线。Text 只在最新一版上返回，避免每次全量。
@@ -84,6 +146,50 @@ type BRDView struct {
 	Vers             []BRDVersion `json:"versions"`
 	Words            int          `json:"words"`
 	ConfirmedVersion string       `json:"confirmedVersion,omitempty"`
+	// Reviews 按 BRD 版本号索引，同一版本只保留最近一次评审（后一条覆盖前一条）。
+	Reviews map[string]*BRDReview `json:"reviews,omitempty"`
+}
+
+// ReviewOf 取某个版本的最近一次评审；没有返回 nil。
+func (v *BRDView) ReviewOf(number string) *BRDReview {
+	if v == nil || v.Reviews == nil {
+		return nil
+	}
+	return v.Reviews[number]
+}
+
+// LatestReview 取版本线上按落账顺序最后一条评审（可能属于旧版本）。
+func (v *BRDView) LatestReview() *BRDReview {
+	if v == nil || len(v.Reviews) == 0 {
+		return nil
+	}
+	var out *BRDReview
+	for _, r := range v.Reviews {
+		if r != nil && (out == nil || r.Seq > out.Seq) {
+			out = r
+		}
+	}
+	return out
+}
+
+// ReviewState 是页面要显示的「这一版评审过没有、结论是什么」（Gitee #IL2RJ8）。
+//
+// 优先给当前最新版自己的评审；没有就退回最近一次评审并标 Stale。
+// 失效判定只看「评审的 v 是不是当前最新版」：BRD 出一条新 brd.saved 之后旧评审
+// 立刻变「需重评」，但账本里那条事实一个字都不改——读时判断，不写「作废」。
+// 一条评审都没有时返回 nil, false，页面显示「未评审」而不是猜一个「通过」。
+func (v *BRDView) ReviewState() (review *BRDReview, stale bool) {
+	latest := v.Latest()
+	if latest == nil {
+		return nil, false
+	}
+	if r := v.ReviewOf(latest.V); r != nil {
+		return r, false
+	}
+	if r := v.LatestReview(); r != nil {
+		return r, true
+	}
+	return nil, false
 }
 
 // BRDConfirmation 引用写入的草稿事实，提交确认只记录决定，不重复保存正文。
@@ -91,6 +197,9 @@ type BRDConfirmation struct {
 	Proj     string `json:"proj"`
 	V        string `json:"v"`
 	DraftSeq int    `json:"draftSeq"`
+	// Reason 只在「评审结论为有阻断项」时要求非空，随确认事实一起落账。
+	// 老账本没有该字段：缺省即空串，重放不需要补写历史。
+	Reason string `json:"reason,omitempty"`
 }
 
 func (v *BRDView) Latest() *BRDVersion {
@@ -280,10 +389,46 @@ func ProjectBRD(facts []Fact, proj string) (*BRDView, error) {
 	}
 	v := &BRDView{}
 	for _, f := range facts {
+		// brd.reviewed 只挂评审结论，不改变版本线（Gitee #IL2RJ8）。
+		// 放在 brd.confirmed / brd.saved 之前分支：它俩和评审事实互不影响。
+		if f.Type == FactBRDReviewed {
+			var p struct {
+				Proj string `json:"proj"`
+				BRDReview
+			}
+			if err := json.Unmarshal(f.Payload, &p); err != nil {
+				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
+			}
+			// 没写 proj 的评审归 DefaultProject，与 brd.saved 的兼容口径一致。
+			if p.Proj == "" {
+				p.Proj = DefaultProject
+			}
+			if p.Proj != proj || p.V == "" {
+				continue
+			}
+			if v.Reviews == nil {
+				v.Reviews = map[string]*BRDReview{}
+			}
+			r := p.BRDReview
+			r.Seq = f.Seq
+			if r.At == "" {
+				r.At = f.At
+			}
+			if r.By == "" {
+				r.By = f.Actor
+			}
+			v.Reviews[r.V] = &r
+			continue
+		}
 		if f.Type == FactBRDConfirmed {
 			var p BRDConfirmation
 			if err := json.Unmarshal(f.Payload, &p); err != nil {
 				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
+			}
+			// 老账本的确认事实没有 proj：归 DefaultProject，与 brd.saved 一样，
+			// 否则升级后这些历史确认会被当成别的项目的事实直接跳过。
+			if p.Proj == "" {
+				p.Proj = DefaultProject
 			}
 			if p.Proj != proj {
 				continue
@@ -293,6 +438,7 @@ func ProjectBRD(facts []Fact, proj string) (*BRDView, error) {
 				return nil, fmt.Errorf("重放 %s 失败：确认必须指向当时的最新 BRD 草稿", f)
 			}
 			draft.St, draft.ConfirmedBy, draft.ConfirmedAt, draft.ConfirmedSeq = domain.StAccepted, f.Actor, f.At, f.Seq
+			draft.ConfirmReason = p.Reason
 			v.St, v.ConfirmedVersion = domain.StAccepted, draft.V
 			continue
 		}

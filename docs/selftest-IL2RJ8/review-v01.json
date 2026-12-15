@@ -1,0 +1,71 @@
+{
+ "proj": "pfc01",
+ "v": "v0.1",
+ "current": "v0.2",
+ "review": {
+  "v": "v0.1",
+  "verdict": "block",
+  "items": [
+   {
+    "category": "completeness",
+    "locator": "## 2. 目标",
+    "basis": "只写「提升效率」，没有量化口径",
+    "advice": "补一句做完之后哪个数会变"
+   },
+   {
+    "category": "conflict",
+    "locator": "## 4. 关键规则",
+    "basis": "与 AD：单人复核 冲突，AD 写的是双人复核",
+    "advice": "明确本版是否放宽复核人数"
+   },
+   {
+    "category": "terminology",
+    "locator": "## 3. 范围",
+    "basis": "同一张单据前文叫「领料单」、后文叫「出库单」",
+    "advice": "统一为一个业务叫法"
+   }
+  ],
+  "model": "mock-brd-review",
+  "by": "BA",
+  "at": "12-15 15:57",
+  "scope": "document+repo",
+  "knowledgeBase": false,
+  "knowledgeNote": "WorkBuddy 知识库检索尚未接入，本轮只做文档内完备性检查与仓库内已有 AD/Backlog 的口径比对；未做跨系统比对。",
+  "tokens": 123
+ },
+ "stale": true,
+ "lastReview": {
+  "v": "v0.2",
+  "verdict": "block",
+  "items": [
+   {
+    "category": "completeness",
+    "locator": "## 2. 目标",
+    "basis": "只写「提升效率」，没有量化口径",
+    "advice": "补一句做完之后哪个数会变"
+   },
+   {
+    "category": "conflict",
+    "locator": "## 4. 关键规则",
+    "basis": "与 AD：单人复核 冲突，AD 写的是双人复核",
+    "advice": "明确本版是否放宽复核人数"
+   },
+   {
+    "category": "terminology",
+    "locator": "## 3. 范围",
+    "basis": "同一张单据前文叫「领料单」、后文叫「出库单」",
+    "advice": "统一为一个业务叫法"
+   }
+  ],
+  "model": "mock-brd-review",
+  "by": "BA",
+  "at": "12-15 15:57",
+  "scope": "document+repo",
+  "knowledgeBase": false,
+  "knowledgeNote": "WorkBuddy 知识库检索尚未接入，本轮只做文档内完备性检查与仓库内已有 AD/Backlog 的口径比对；未做跨系统比对。",
+  "tokens": 123
+ },
+ "knowledgeBase": false,
+ "knowledgeNote": "WorkBuddy 知识库检索尚未接入，本轮只做文档内完备性检查与仓库内已有 AD/Backlog 的口径比对；未做跨系统比对。",
+ "scope": "document+repo"
+}

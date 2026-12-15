@@ -556,3 +556,94 @@ func TestProjectAgentsLegacyLedgerWithoutWorkerRunRecorded(t *testing.T) {
 		t.Fatalf("老账本不应凭空产生执行记录：hist=%+v stats=%+v", view.WorkerHistory, view.WorkerPersistedStats)
 	}
 }
+
+// BRD 评审投影（Gitee #IL2RJ8）：评审事实挂在 BRD 版本线上，按版本索引，
+// 同版本重评只保留最近一次；失效是读时按「评审的 v ≠ 当前最新版」判定，
+// 账本里那条事实一个字不改。
+func TestProjectBRDReplaysReviewsPerVersion(t *testing.T) {
+	facts := []Fact{
+		{Seq: 1, Type: FactBRDSaved, Payload: []byte(`{"proj":"p1","v":"v0.1","at":"a","by":"BA","st":"draft","text":"# 一"}`)},
+		{Seq: 2, Type: FactBRDReviewed, Actor: "BA", At: "01:02", Payload: []byte(`{"proj":"p1","v":"v0.1","verdict":"suggest","at":"01:02",
+			"items":[{"category":"terminology","locator":"## 3","basis":"混用","advice":"统一"}],
+			"model":"m1","scope":"document+repo","knowledgeBase":false,"knowledgeNote":"未接知识库，未做跨系统比对"}`)},
+	}
+	v, err := ProjectBRD(facts, "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := v.ReviewOf("v0.1")
+	if r == nil || r.Verdict != BRDVerdictSuggest || len(r.Items) != 1 || r.Model != "m1" || r.Seq != 2 {
+		t.Fatalf("评审应挂到对应版本：%+v", r)
+	}
+	if r.KnowledgeBase || r.Scope != "document+repo" {
+		t.Fatalf("知识库未接入的标注必须保留：%+v", r)
+	}
+	if review, stale := v.ReviewState(); review != r || stale {
+		t.Fatalf("当前版本的评审不应失效：%+v stale=%v", review, stale)
+	}
+
+	// 新版本落账后旧评审仍在原版本上，只是 ReviewState 变成「需重评」。
+	facts = append(facts,
+		Fact{Seq: 3, Type: FactBRDSaved, Payload: []byte(`{"proj":"p1","v":"v0.2","at":"b","by":"BA","st":"draft","text":"# 二"}`)},
+	)
+	v, err = ProjectBRD(facts, "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.ReviewOf("v0.1") == nil || v.ReviewOf("v0.2") != nil {
+		t.Fatalf("旧评审不得搬到新版本上：%+v", v.Reviews)
+	}
+	if review, stale := v.ReviewState(); review == nil || !stale || review.V != "v0.1" {
+		t.Fatalf("出新版本后旧评审应为「需重评」：%+v stale=%v", review, stale)
+	}
+
+	// 同版本重评：后一条覆盖前一条（不是堆两条结论），但各自版本互不干扰。
+	facts = append(facts,
+		Fact{Seq: 4, Type: FactBRDReviewed, Actor: "PA", At: "02:03", Payload: []byte(`{"proj":"p1","v":"v0.1","verdict":"block","at":"02:03","items":[],"scope":"document+repo"}`)},
+		Fact{Seq: 5, Type: FactBRDReviewed, Actor: "PA", At: "02:04", Payload: []byte(`{"proj":"p1","v":"v0.2","verdict":"pass","at":"02:04","items":[],"scope":"document+repo"}`)},
+	)
+	v, err = ProjectBRD(facts, "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := v.ReviewOf("v0.1"); got.Verdict != BRDVerdictBlock || got.Seq != 4 {
+		t.Fatalf("同版本重评应以后一条为准：%+v", got)
+	}
+	if review, stale := v.ReviewState(); review == nil || stale || review.V != "v0.2" || review.Verdict != BRDVerdictPass {
+		t.Fatalf("新版评审完成后不应再失效：%+v stale=%v", review, stale)
+	}
+
+	// 其他项目的评审不串到本项目。
+	other, err := ProjectBRD(append(facts,
+		Fact{Seq: 6, Type: FactBRDReviewed, Payload: []byte(`{"proj":"p2","v":"v0.1","verdict":"block","at":"03:00"}`)}), "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := other.ReviewOf("v0.1"); got.Verdict != BRDVerdictBlock || got.Seq != 4 {
+		t.Fatalf("别的项目的评审不能覆盖本项目：%+v", got)
+	}
+}
+
+// 老账本（无评审、确认 payload 无 reason）重放不变：确认照旧生效、理由为空。
+func TestProjectBRDLegacyConfirmWithoutReason(t *testing.T) {
+	facts := []Fact{
+		{Seq: 1, Type: FactBRDSaved, Payload: []byte(`{"v":"v0.1","at":"a","by":"BA","st":"draft","text":"# x"}`)},
+		{Seq: 2, Type: FactBRDConfirmed, Actor: "BA", At: "b", Payload: []byte(`{"v":"v0.1","draftSeq":1}`)},
+	}
+	v, err := ProjectBRD(facts, "")
+	if err != nil {
+		t.Fatalf("老账本必须能重放：%v", err)
+	}
+	if v.ConfirmedVersion != "v0.1" || v.ReviewOf("v0.1") != nil {
+		t.Fatalf("老账本确认与评审状态不对：%+v", v)
+	}
+	if got := v.Version("v0.1").ConfirmReason; got != "" {
+		t.Fatalf("老确认事实不应凭空多出理由：%q", got)
+	}
+	// 带 reason 的确认事实仍按原规则生效，并把理由投影出来。
+	facts[1].Payload = []byte(`{"v":"v0.1","draftSeq":1,"reason":"阻断项已确认"}`)
+	v, err = ProjectBRD(facts, "")
+	if err != nil || v.Version("v0.1").ConfirmReason != "阻断项已确认" {
+		t.Fatalf("新确认事实的理由应进投影：%+v %v", v, err)
+	}
+}

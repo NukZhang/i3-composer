@@ -1,0 +1,78 @@
+[
+ {
+  "actor": "BA",
+  "at": "2026-12-15T15:57:28Z",
+  "payload": {
+   "at": "12-15 15:57",
+   "by": "BA",
+   "note": "评审验收夹具",
+   "proj": "pfc01",
+   "st": "draft",
+   "v": "v0.1"
+  },
+  "seq": 94,
+  "type": "brd.saved"
+ },
+ {
+  "actor": "BA",
+  "at": "2026-12-15T15:57:30Z",
+  "payload": {
+   "at": "12-15 15:57",
+   "by": "BA",
+   "knowledgeBase": false,
+   "knowledgeNote": "WorkBuddy 知识库检索尚未接入，本轮只做文档内完备性检查与仓库内已有 AD/Backlog 的口径比对；未做跨系统比对。",
+   "model": "mock-brd-review",
+   "proj": "pfc01",
+   "scope": "document+repo",
+   "tokens": 123,
+   "v": "v0.1",
+   "verdict": "block"
+  },
+  "seq": 95,
+  "type": "brd.reviewed"
+ },
+ {
+  "actor": "BA",
+  "at": "2026-12-15T15:57:34Z",
+  "payload": {
+   "draftSeq": 94,
+   "proj": "pfc01",
+   "reason": "阻断项已与业务方口头确认，先按现口径发布，下一版补双人复核",
+   "v": "v0.1"
+  },
+  "seq": 96,
+  "type": "brd.confirmed"
+ },
+ {
+  "actor": "BA",
+  "at": "2026-12-15T15:57:38Z",
+  "payload": {
+   "at": "12-15 15:57",
+   "by": "BA",
+   "note": "新版覆盖旧评审",
+   "proj": "pfc01",
+   "st": "draft",
+   "v": "v0.2"
+  },
+  "seq": 97,
+  "type": "brd.saved"
+ },
+ {
+  "actor": "BA",
+  "at": "2026-12-15T15:57:43Z",
+  "payload": {
+   "at": "12-15 15:57",
+   "by": "BA",
+   "knowledgeBase": false,
+   "knowledgeNote": "WorkBuddy 知识库检索尚未接入，本轮只做文档内完备性检查与仓库内已有 AD/Backlog 的口径比对；未做跨系统比对。",
+   "model": "mock-brd-review",
+   "proj": "pfc01",
+   "scope": "document+repo",
+   "tokens": 123,
+   "v": "v0.2",
+   "verdict": "block"
+  },
+  "seq": 98,
+  "type": "brd.reviewed"
+ }
+]

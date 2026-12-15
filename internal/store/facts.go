@@ -77,6 +77,11 @@ const (
 	FactUnitCreated     = "unit.created"
 	FactBRDSaved        = "brd.saved"
 	FactBRDConfirmed    = "brd.confirmed"
+	// FactBRDReviewed 是 BRD 评审 Agent 对某个 Draft 版本给出的一次结构化评审结论（Gitee #IL2RJ8）。
+	//
+	// 独立成一条事实、而不是塞进 brd.saved 或 brd.confirmed：评审是「另一件事的看法」，
+	// 既不改变 BRD 正文，也不替人做确认决定。旧账本没有它，重放结果完全不变。
+	FactBRDReviewed = "brd.reviewed"
 	FactSvcVerified     = "svc.verified"
 	FactAgentDefined    = "agent.defined"
 	FactAgentEvalRun    = "agent.eval.run"

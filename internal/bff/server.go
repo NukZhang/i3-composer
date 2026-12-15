@@ -97,6 +97,8 @@ type Server struct {
 	aiReviewStages        map[string]string                               // key=pbc+"/"+itemID，记录 AI 代码评审实时阶段（#IL289Z）。
 	checkReviewMu         sync.Mutex                                      // 保护 checkReviewStatus
 	checkReviewStatus     map[string]*checkAIReviewStatus                 // key=pbc，记录验证页 AI 协助预审实时进度。
+	brdReviewMu           sync.Mutex                                      // 保护 brdReviewRuns（Gitee #IL2RJ8）
+	brdReviewRuns         map[string]*brdReviewRun                        // key=proj，记录 BRD 评审的后台进度。
 	storyDAGMu            sync.Mutex                                      // 保护 storyDAG 与 mergeQueue 的懒初始化
 	storyDAG              *storyDAGScheduler
 	mergeQueue            *StoryMergeQueue
@@ -114,7 +116,8 @@ func NewServer(log *store.Store, d *dapr.Client, sess *Sessions, comp string) *S
 		subs:               map[chan string]struct{}{}, activeWorkers: map[string]bool{},
 		aiReworkStages: map[string]string{}, unitAutoRework: map[string]bool{}, itemAutoRework: map[string]bool{},
 		autoReworkTriggered: map[string]string{}, autoReworkChecking: map[string]bool{}, autoReworkCheckQueued: map[string]bool{},
-		aiReviewStages: map[string]string{}, checkReviewStatus: map[string]*checkAIReviewStatus{}}
+		aiReviewStages: map[string]string{}, checkReviewStatus: map[string]*checkAIReviewStatus{},
+		brdReviewRuns: map[string]*brdReviewRun{}}
 }
 
 // wfName 是本实例使用的 workflow 名；没配就用默认名。
@@ -202,6 +205,10 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/projects/{id}/brd/versions/{version}", s.wrap(s.brdVersion))
 	m.HandleFunc("GET /api/projects/{id}/brd/versions/{version}/original", s.wrap(s.brdOriginal))
 	m.HandleFunc("POST /api/projects/{id}/brd/versions/{version}/confirm", s.wrap(s.confirmBRD))
+	// Gitee #IL2RJ8：BRD 评审只产出意见（brd.reviewed），不改正文、不替人确认。
+	// GET 读当前状态（含后台进度），POST 对某个 Draft 版本发起一次评审。
+	m.HandleFunc("GET /api/projects/{id}/brd/versions/{version}/review", s.wrap(s.brdReviewStatus))
+	m.HandleFunc("POST /api/projects/{id}/brd/versions/{version}/review", s.wrap(s.startBRDReview))
 	m.HandleFunc("POST /api/workspaces", s.wrap(s.createWorkspace))
 	m.HandleFunc("POST /api/workspaces/join", s.wrap(s.joinWorkspace))
 	// 项目 / 工作空间归档与恢复；演示数据可一键清理（#231）。账本只追加，归档是事实。

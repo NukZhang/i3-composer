@@ -21,10 +21,26 @@ export const brdAPI = {
   version(project, version, signal) {
     return readJSON(versionPath(project, version), { signal });
   },
-  confirm(project, version) {
-    return readJSON(versionPath(project, version) + '/confirm', { method: 'POST' });
+  confirm(project, version, reason) {
+    // 理由只在「评审有阻断项」时必填；不填就不带字段，老账本的确认事实形状不变。
+    const text = typeof reason === 'string' ? reason.trim() : '';
+    return readJSON(versionPath(project, version) + '/confirm', {
+      method: 'POST',
+      ...(text ? { body: JSON.stringify({ reason: text }) } : {}),
+    });
   },
   originalURL(project, version) {
     return versionPath(project, version) + '/original';
+  },
+};
+
+// BRD 评审（Gitee #IL2RJ8）：发起是异步的，读回执带当前结论与后台进度；
+// 读不到就说读不到，不返回一个空壳评审。
+export const brdReviewAPI = {
+  status(project, version, signal) {
+    return readJSON(versionPath(project, version) + '/review', { signal });
+  },
+  start(project, version) {
+    return readJSON(versionPath(project, version) + '/review', { method: 'POST' });
   },
 };
