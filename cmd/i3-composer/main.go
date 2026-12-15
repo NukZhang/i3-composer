@@ -159,6 +159,9 @@ func run() error {
 		return err
 	}
 	srv.WfName = wfName
+	// 页面入口（Gitee #IL2RJ4）：写回仓库 Issue 的正文用它拼证据链接。
+	// 未配置时正文不写链接，不编地址。
+	srv.PublicURL = strings.TrimRight(strings.TrimSpace(os.Getenv("I3_PUBLIC_URL")), "/")
 	srv.LocalPort = bff.PortOfAddr(addr)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

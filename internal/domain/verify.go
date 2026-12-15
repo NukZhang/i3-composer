@@ -134,6 +134,29 @@ type Defect struct {
 	At         string `json:"at"`
 	By         string `json:"by"`
 	RepairItem string `json:"repairItem,omitempty"`
+
+	// Issue 是本缺陷写回仓库后的引用（Gitee #IL2RJ4）。
+	//
+	// 它不是缺陷事实的一部分：写回发生在提缺陷之后，用独立的
+	// defect.issue 事实记引用，重放时并进这里。已落账的缺陷事实一条不改。
+	Issue *DefectIssue `json:"issue,omitempty"`
+}
+
+// DefectIssue 是一条缺陷在仓库里的出处。
+//
+// 它记录「写回过」这件事本身：编号与链接供页面点开，Key 是幂等标识，
+// Synced / ClosePending 只表示回写动作的结果，不改变缺陷与交付历史。
+type DefectIssue struct {
+	Provider     string `json:"provider"`
+	Repo         string `json:"repo"`
+	Number       string `json:"number"`
+	URL          string `json:"url"`
+	Key          string `json:"key,omitempty"`
+	State        string `json:"state,omitempty"` // open | closed
+	At           string `json:"at,omitempty"`
+	By           string `json:"by,omitempty"`
+	CommentedAt  string `json:"commentedAt,omitempty"` // 交付完成后评论成功的时间
+	CommentError string `json:"commentError,omitempty"`
 }
 
 // Sevs 是原型里的严重级选项。

@@ -339,6 +339,22 @@ export const api = {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ unit }),
   }),
+  // 缺陷写回仓库 Issue（Gitee #IL2RJ4）：能力（能不能写、为什么不能）、建单、评论、关闭。
+  // 关闭是独立动作：交付完成只回写评论，关不关由人在仓库里决定。
+  defectIssueCapability: (unit, signal) =>
+    request('/api/units/' + encodeURIComponent(unit) + '/defect-issue-capability', { signal, cache: 'no-store' }),
+  readDefectIssue: (unit, defect, signal) =>
+    request('/api/units/' + encodeURIComponent(unit) + '/defects/' + encodeURIComponent(defect) + '/issue',
+      { signal, cache: 'no-store' }),
+  createDefectIssue: (unit, defect, body) =>
+    request('/api/units/' + encodeURIComponent(unit) + '/defects/' + encodeURIComponent(defect) + '/issue',
+      postJSON(body || {})),
+  commentDefectIssue: (unit, defect) =>
+    request('/api/units/' + encodeURIComponent(unit) + '/defects/' + encodeURIComponent(defect) + '/issue/comment',
+      { method: 'POST' }),
+  closeDefectIssue: (unit, defect) =>
+    request('/api/units/' + encodeURIComponent(unit) + '/defects/' + encodeURIComponent(defect) + '/issue/close',
+      { method: 'POST' }),
   unitReview: (unit, signal) => request('/api/units/' + encodeURIComponent(unit) + '/review', { signal, cache: 'no-store' }),
   openReview: (unit, tag) => request('/api/units/' + encodeURIComponent(unit) + '/review', {
     method: 'POST',

@@ -23,8 +23,11 @@ type Issue struct {
 	State    string // open | closed
 	Revision string // 保留平台的 updated_at 原值，供同步判断内容是否变化。
 	Labels   []string
-	URL      string
-	TypeRaw  string // 保留 GitLab 的 issue_type，供分类时判断平台类型。
+	// Assignees 是归一化后的指派人用户名（Gitee #IL2RJ4）。
+	// 它只用于「这条归谁」的展示与待办归口；读不到就是空，不猜。
+	Assignees []string
+	URL       string
+	TypeRaw   string // 保留 GitLab 的 issue_type，供分类时判断平台类型。
 }
 
 // IssueType 优先采用团队标注的缺陷标签，并保留判定依据供需求同步使用。
@@ -76,6 +79,9 @@ func issuesGitHub(ctx context.Context, client *http.Client, ref Ref, u string) (
 		Labels    []struct {
 			Name string `json:"name"`
 		} `json:"labels"`
+		Assignees []struct {
+			Login string `json:"login"`
+		} `json:"assignees"`
 		PullRequest json.RawMessage `json:"pull_request"`
 	}
 	headers, err := readIssuePage(ctx, client, ref, u, &rows)
@@ -92,9 +98,15 @@ func issuesGitHub(ctx context.Context, client *http.Client, ref Ref, u string) (
 		for i, label := range row.Labels {
 			labels[i] = label.Name
 		}
+		assignees := make([]string, 0, len(row.Assignees))
+		for _, a := range row.Assignees {
+			if a.Login != "" {
+				assignees = append(assignees, a.Login)
+			}
+		}
 		out.Issues = append(out.Issues, Issue{
 			Number: strconv.FormatInt(row.Number, 10), Title: row.Title, Body: row.Body, State: row.State,
-			Revision: row.UpdatedAt, Labels: labels, URL: row.HTMLURL,
+			Revision: row.UpdatedAt, Labels: labels, Assignees: assignees, URL: row.HTMLURL,
 		})
 	}
 	return out, nil
@@ -108,8 +120,11 @@ func issuesGitLab(ctx context.Context, client *http.Client, ref Ref, u string) (
 		State       string   `json:"state"`
 		UpdatedAt   string   `json:"updated_at"`
 		Labels      []string `json:"labels"`
-		WebURL      string   `json:"web_url"`
-		IssueType   string   `json:"issue_type"`
+		Assignees   []struct {
+			Username string `json:"username"`
+		} `json:"assignees"`
+		WebURL    string `json:"web_url"`
+		IssueType string `json:"issue_type"`
 	}
 	headers, err := readIssuePage(ctx, client, ref, u, &rows)
 	if err != nil {
@@ -126,9 +141,15 @@ func issuesGitLab(ctx context.Context, client *http.Client, ref Ref, u string) (
 		if state == "opened" {
 			state = "open"
 		}
+		assignees := make([]string, 0, len(row.Assignees))
+		for _, a := range row.Assignees {
+			if a.Username != "" {
+				assignees = append(assignees, a.Username)
+			}
+		}
 		out.Issues = append(out.Issues, Issue{
 			Number: strconv.FormatInt(row.IID, 10), Title: row.Title, Body: row.Description, State: state,
-			Revision: row.UpdatedAt, Labels: row.Labels, URL: row.WebURL, TypeRaw: row.IssueType,
+			Revision: row.UpdatedAt, Labels: row.Labels, Assignees: assignees, URL: row.WebURL, TypeRaw: row.IssueType,
 		})
 	}
 	return out, nil
@@ -143,6 +164,67 @@ func readIssuePage(ctx context.Context, client *http.Client, ref Ref, u string, 
 		return nil, fmt.Errorf("解析 Issue 列表：%w", err)
 	}
 	return headers, nil
+}
+
+// GetIssue 读回单条 Issue 的当前状态（#IL2RJ4）。
+//
+// 它回答「这条 issue 现在开着还是关了」：双向同步只信仓库里的现状，
+// 不把本机记下的状态当成结论。
+func GetIssue(ctx context.Context, client *http.Client, ref IssueRef) (Issue, error) {
+	if ref.Provider == gitcred.GiteeProvider {
+		return Issue{}, gitcred.ErrGiteeReadOnly
+	}
+	number, err := issueNumber(ref)
+	if err != nil {
+		return Issue{}, err
+	}
+	base, err := ref.apiBase()
+	if err != nil {
+		return Issue{}, err
+	}
+	switch ref.Provider {
+	case "github":
+		var row struct {
+			Number    int64  `json:"number"`
+			Title     string `json:"title"`
+			Body      string `json:"body"`
+			State     string `json:"state"`
+			UpdatedAt string `json:"updated_at"`
+			HTMLURL   string `json:"html_url"`
+			Labels    []struct {
+				Name string `json:"name"`
+			} `json:"labels"`
+		}
+		u := base + "/repos/" + strings.Trim(ref.Repo, "/") + "/issues/" + number
+		if err := ref.do(ctx, client, http.MethodGet, u, nil, &row); err != nil {
+			return Issue{}, fmt.Errorf("读取 Issue #%s：%w", number, err)
+		}
+		labels := make([]string, len(row.Labels))
+		for i, label := range row.Labels {
+			labels[i] = label.Name
+		}
+		return Issue{Number: strconv.FormatInt(row.Number, 10), Title: row.Title, Body: row.Body,
+			State: normalizeIssueState(row.State), Revision: row.UpdatedAt, Labels: labels, URL: row.HTMLURL}, nil
+	case "gitlab":
+		var row struct {
+			IID         int64    `json:"iid"`
+			Title       string   `json:"title"`
+			Description string   `json:"description"`
+			State       string   `json:"state"`
+			UpdatedAt   string   `json:"updated_at"`
+			Labels      []string `json:"labels"`
+			WebURL      string   `json:"web_url"`
+			IssueType   string   `json:"issue_type"`
+		}
+		u := base + "/projects/" + url.PathEscape(ref.Repo) + "/issues/" + number
+		if err := ref.do(ctx, client, http.MethodGet, u, nil, &row); err != nil {
+			return Issue{}, fmt.Errorf("读取 Issue #%s：%w", number, err)
+		}
+		return Issue{Number: strconv.FormatInt(row.IID, 10), Title: row.Title, Body: row.Description,
+			State: normalizeIssueState(row.State), Revision: row.UpdatedAt, Labels: row.Labels,
+			URL: normalizeReviewURL(row.WebURL, ref.BaseURL), TypeRaw: row.IssueType}, nil
+	}
+	return Issue{}, fmt.Errorf("不支持的提供方 %q", ref.Provider)
 }
 
 func hasNextIssueLink(headers http.Header) bool {

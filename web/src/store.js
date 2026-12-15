@@ -428,11 +428,101 @@ export function connect() {
   });
 }
 
+
+// ---------- 问题跟踪：来源与待办归口（Gitee #IL2RJ4） ----------
+//
+// 这几条只钉口径，不持有状态：
+//   - 待办归口回答「这条为什么在人这里」，与后端 internal/bff/inbox_todo.go 同名字段；
+//   - 来源列回答「从哪来、现在什么状态」，与 /api/inbox 的 source 摘要同一份数据。
+// 落在 store.js 是因为工作台与项目页都要用，且两处必须给出同一套说法。
+
+export const SETTLED_RUNS = ['waiting', 'verified', 'tagged', 'published'];
+
+// todoKindOf 回答「这条为什么在人这里」。
+export function todoKindOf(item) {
+  if (!item) return 'unknown';
+  if (item.repair && (item.repair.defect || item.repair.check)) return 'defect';
+  const source = item.source;
+  if (source && source.state !== 'closed') {
+    if (Array.isArray(source.assignees) && source.assignees.length) return 'assignee';
+    if (source.kind === 'issue') return 'issue';
+  }
+  if (!item.owner || item.owner === '—') return 'unowned';
+  return 'owner';
+}
+
+// myTodoOf 给出一条待办的展示口径。pending=false 的行仍要显示（如实），
+// 只是不进「我的待办」的计数——它不是等人处理的。
+export function myTodoOf(item) {
+  const kind = todoKindOf(item);
+  const source = (item && item.source) || null;
+  const note = kind === 'defect'
+    ? `修复 ${item.repair.defect || '—'} 后重验 ${item.repair.check || '—'}`
+    : (sourceStateLabel(source) || '');
+  return {
+    kind,
+    owner: (item && item.owner) || '',
+    assignee: kind === 'assignee' ? source.assignees[0] : '',
+    issue: source && source.number ? String(source.number) : '',
+    note,
+    pending: !!(item && item.st !== 'done' && !SETTLED_RUNS.includes(item.run)),
+  };
+}
+
+// sourceLabel 是需求池「来源」列的短标签：编号能点开就只写编号，
+// 指向本机就写「锦程内创建」——不写「未知」，那会让人以为读失败了。
+export function sourceLabel(source) {
+  if (!source || source.kind !== 'issue') return '锦程内创建';
+  return source.number ? '#' + source.number : '仓库 Issue';
+}
+
+// sourceStateLabel 只说来源这一侧的状态：关闭了就写「来源已关闭」。
+export function sourceStateLabel(source) {
+  if (!source || source.kind !== 'issue') return '';
+  return source.state === 'closed' ? '来源已关闭' : '';
+}
+
+// ISSUE_SOURCE_FILTERS 是来源列的筛选项。顺序固定，页面直接渲染。
+export const ISSUE_SOURCE_FILTERS = [
+  { key: 'all', label: '全部来源' },
+  { key: 'issue', label: '仓库 Issue' },
+  { key: 'i3', label: '锦程内创建' },
+  { key: 'closed', label: '来源已关闭' },
+];
+
+// sourceFilterMatches 是筛选判据：来源与同步状态分开筛，互不冒充。
+export function sourceFilterMatches(source, key) {
+  switch (key) {
+    case 'issue':
+      return !!(source && source.kind === 'issue');
+    case 'i3':
+      return !source || source.kind !== 'issue';
+    case 'closed':
+      return !!(source && source.kind === 'issue' && source.state === 'closed');
+    default:
+      return true;
+  }
+}
+
 // 侧栏计数和工作台使用同一份待办，账本中的历史等待记录只供查看。
-export const myTodo = computed(() => S.inbox.filter(
-  (item) => item.owner === S.role && item.st !== 'done'
-    && !['waiting', 'verified', 'tagged', 'published'].includes(item.run),
-));
+//
+// 归口（Gitee #IL2RJ4）：服务端在 /api/inbox 每条上给出 todo（for / assignee / note），
+// 缺这条字段时（旧投影）回落到上面的 myTodoOf 判断，两边同一套口径。
+// pending 由本地按工作项状态算：服务端只回答「归谁」，不替它记「还在不等人处理」。
+export const myTodo = computed(() => S.inbox.filter((item) => {
+  const todo = item.todo || myTodoOf(item);
+  if (!myTodoOf(item).pending) return false;
+  // 来源 issue 指定了谁，这条就进谁的待办；没指定才按负责方。
+  if (todo.for === 'assignee') {
+    return String(todo.assignee || '').toUpperCase() === String(S.role).toUpperCase();
+  }
+  return item.owner === S.role;
+}));
+
+// todoKindOfItem 供视图给待办行加「来自 Issue / 修复项」的说明，不另建一套判据。
+export function todoKindOfItem(item) {
+  return (item && item.todo && item.todo.for) || todoKindOf(item);
+}
 
 // 便捷读：当前单元与它的 Agent。
 export function currentUnit() {

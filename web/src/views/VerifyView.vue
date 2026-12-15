@@ -14,7 +14,7 @@ import AcceptTerminal from '../components/AcceptTerminal.vue';
 import MaterialRuntime from '../components/MaterialRuntime.vue';
 import SpecRuntime from '../components/SpecRuntime.vue';
 import EnvDataBoundaryNotice from '../components/EnvDataBoundaryNotice.vue';
-import { S, unitKind, currentAgent, currentUnit, toast, refresh } from '../store.js';
+import { S, unitKind, currentAgent, currentUnit, toast, refresh, sourceStateLabel } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
 import { kindCls, kindText } from '../derive.js';
@@ -45,6 +45,111 @@ const aiFilter = ref('all'); // all | pass | fail | unknown | attention
 const groupFilter = ref('all');
 const searchQuery = ref('');
 const defectsOpen = ref(false);
+// 缺陷写回仓库 Issue（Gitee #IL2RJ4）：能力是单元级的，页面只读这一份结论；
+// 每条缺陷的引用按缺陷号单独查，写到哪一条就只显示那一条的结果。
+const issueCap = ref(null);
+const issueRefs = ref({});      // defectID → { issue, delivered, error }
+const issueBusy = ref('');      // 正在写回 / 评论 / 关闭的缺陷号，用来禁按钮
+let issueCapRead = null;
+
+async function loadIssueCapability() {
+  const unit = S.pbcId;
+  if (!unit) return;
+  issueCapRead?.abort();
+  const read = new AbortController();
+  issueCapRead = read;
+  try {
+    const j = await api.defectIssueCapability(unit, read.signal);
+    if (!read.signal.aborted && j?.unit === unit) issueCap.value = j.capability || null;
+  } catch {
+    // 读不到就是判不了：不拿「能写」冒充已知，页面如实说不知道。
+    if (!read.signal.aborted) issueCap.value = { writable: false, reason: '读取仓库能力失败，判不了' };
+  }
+}
+
+async function loadDefectIssue(defectID) {
+  const unit = S.pbcId;
+  if (!unit || !defectID) return;
+  try {
+    const j = await api.readDefectIssue(unit, defectID);
+    issueRefs.value = { ...issueRefs.value, [defectID]: { issue: j?.defect?.issue || null, delivered: !!j?.delivered, error: '' } };
+  } catch (e) {
+    issueRefs.value = { ...issueRefs.value, [defectID]: { issue: null, delivered: false, error: e.message } };
+  }
+}
+
+async function writeDefectIssue(d) {
+  const unit = S.pbcId;
+  if (!unit || !d || issueBusy.value) return;
+  issueBusy.value = d.id;
+  try {
+    const j = await api.createDefectIssue(unit, d.id, {
+      labels: ['bug', 'defect', d.sev === '阻塞' || d.sev === '严重' ? 'severity:high' : 'severity:normal'],
+    });
+    toast(`已建 Issue #${j.issue?.number || '?'}`, 'ok');
+    await loadDefectIssue(d.id);
+  } catch (e) {
+    // 平台原文照搬：未绑定 / 只读 / 凭据 / 权限各有各的原因，人要知道是哪一个。
+    issueRefs.value = { ...issueRefs.value, [d.id]: { ...(issueRefs.value[d.id] || {}), error: e.message } };
+    toast(e.message, 'err');
+  } finally {
+    issueBusy.value = '';
+  }
+}
+
+async function commentDefectIssue(d) {
+  const unit = S.pbcId;
+  if (!unit || !d || issueBusy.value) return;
+  issueBusy.value = d.id;
+  try {
+    await api.commentDefectIssue(unit, d.id);
+    toast(`已把交付结论回写到 Issue #${issueRefs.value[d.id]?.issue?.number || ''}`, 'ok');
+    await loadDefectIssue(d.id);
+  } catch (e) {
+    toast(e.message, 'err');
+    await loadDefectIssue(d.id);
+  } finally {
+    issueBusy.value = '';
+  }
+}
+
+async function closeDefectIssue(d) {
+  const ref = issueRefs.value[d.id]?.issue;
+  if (!ref || issueBusy.value) return;
+  // 关闭会改外部看板上的状态，必须由人确认——它不是交付流程能替人做的决定。
+  const ok = window.confirm(
+    `关闭仓库 Issue #${ref.number || ''}？\n\n交付完成只会回写评论；关闭会让外部看板上这条变灰，` +
+    `请在确认问题确实结束之后再做。`,
+  );
+  if (!ok) return;
+  const unit = S.pbcId;
+  issueBusy.value = d.id;
+  try {
+    await api.closeDefectIssue(unit, d.id);
+    toast(`已关闭 Issue #${ref.number || ''}`, 'ok');
+    await loadDefectIssue(d.id);
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    issueBusy.value = '';
+  }
+}
+
+// 单元切换或缺陷列表变化时读一次能力，并补上还没读过的引用。
+// 旧单元的引用先清掉：换单元后还留着上一条的 Issue 链接，人点开的是别人的单。
+let issueUnit = '';
+watch([() => S.pbcId, () => defects.value.length], () => {
+  if (S.pbcId !== issueUnit) {
+    issueUnit = S.pbcId;
+    issueRefs.value = {};
+    issueCap.value = null;
+  }
+  loadIssueCapability();
+  for (const d of defects.value) {
+    if (!issueRefs.value[d.id]) loadDefectIssue(d.id);
+  }
+}, { immediate: true });
+onBeforeUnmount(() => issueCapRead?.abort());
 
 // AI 协助预审状态与结果（按 HEAD 提交绑定，#IL1ZDQ）
 const aiReviews = computed(() => {
@@ -823,14 +928,75 @@ function pushDefect(d) {
         <div
           v-for="d in defects"
           :key="d.id"
-          class="row"
-          style="padding: 6px 0; border-bottom: 1px solid var(--line-e); gap: 8px; align-items: flex-start"
+          class="verify-defect-row"
+          data-testid="verify-defect-row"
         >
-          <span class="mono small" style="color:var(--err-2)">{{ d.id }}</span>
-          <span class="small" style="flex: 1">{{ d.t }}</span>
-          <span class="small muted mono">{{ d.ac }}</span>
-          <span class="tag" :class="d.sev === '阻塞' ? 't-err' : d.sev === '严重' ? 't-warn' : 't-gray'" style="font-size: 9px">{{ d.sev }}</span>
-          <button v-if="d.repairItem" type="button" class="btn small" @click="openRepair(d.repairItem)">修复项 {{ d.repairItem }}</button>
+          <div class="row" style="padding: 6px 0 2px; gap: 8px; align-items: flex-start; border-bottom: none">
+            <span class="mono small" style="color:var(--err-2)">{{ d.id }}</span>
+            <span class="small" style="flex: 1">{{ d.t }}</span>
+            <span class="small muted mono">{{ d.ac }}</span>
+            <span class="tag" :class="d.sev === '阻塞' ? 't-err' : d.sev === '严重' ? 't-warn' : 't-gray'" style="font-size: 9px">{{ d.sev }}</span>
+            <button v-if="d.repairItem" type="button" class="btn small" @click="openRepair(d.repairItem)">修复项 {{ d.repairItem }}</button>
+          </div>
+          <!-- 缺陷写回仓库 Issue（Gitee #IL2RJ4）：能写就给「建 Issue」，
+               写回过就给出可点开的链接；交付完成后可评论，关闭必须人单独确认。 -->
+          <div class="defect-issue" :data-testid="'defect-issue-' + d.id">
+            <template v-if="issueRefs[d.id]?.issue">
+              <a
+                v-if="/^https?:\/\//i.test(issueRefs[d.id].issue.url || '')"
+                class="defect-issue-link"
+                :href="issueRefs[d.id].issue.url"
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="defect-issue-link"
+              >Issue #{{ issueRefs[d.id].issue.number }}</a>
+              <span v-else class="small">Issue #{{ issueRefs[d.id].issue.number }}</span>
+              <span v-if="sourceStateLabel(issueRefs[d.id].issue)" class="tag t-gray" style="font-size: 9px">来源已关闭</span>
+              <span v-else class="tag t-ok" style="font-size: 9px">已写回</span>
+              <span v-if="issueRefs[d.id].issue.commentedAt" class="small muted">
+                已回写交付评论 · {{ issueRefs[d.id].issue.commentedAt }}
+              </span>
+              <span v-else-if="issueRefs[d.id].delivered" class="small muted">交付已完成，可回写评论</span>
+              <span v-else class="small muted">交付完成后可回写评论</span>
+              <span class="spacer" />
+              <button
+                v-if="issueRefs[d.id].delivered && !issueRefs[d.id].issue.commentedAt"
+                type="button"
+                class="btn small"
+                :disabled="issueBusy === d.id || !can('acceptAT')"
+                data-testid="defect-issue-comment"
+                @click="commentDefectIssue(d)"
+              >回写交付评论</button>
+              <button
+                v-if="issueRefs[d.id].issue.state !== 'closed'"
+                type="button"
+                class="btn small danger"
+                :disabled="issueBusy === d.id || !can('acceptAT')"
+                data-testid="defect-issue-close"
+                @click="closeDefectIssue(d)"
+              >关闭 Issue</button>
+            </template>
+            <template v-else>
+              <button
+                type="button"
+                class="btn small"
+                :disabled="issueBusy === d.id || !can('backlog') || !issueCap?.writable"
+                :title="issueCap?.writable ? '把这条缺陷写成仓库 Issue（标题、正文、标签与证据链接都会带上）' : (issueCap?.reason || '判不了能不能写回')"
+                data-testid="defect-issue-create"
+                @click="writeDefectIssue(d)"
+              >{{ issueBusy === d.id ? '正在建 Issue…' : '建 Issue' }}</button>
+              <span v-if="issueCap && !issueCap.writable" class="small muted" data-testid="defect-issue-blocked">
+                写回不可用：{{ issueCap.reason }}
+              </span>
+              <span v-else-if="!issueCap" class="small muted">正在读取能否写回…</span>
+              <span v-else class="small muted">
+                会写到 {{ issueCap.provider }} · <span class="mono">{{ issueCap.repo }}</span>
+              </span>
+            </template>
+            <span v-if="issueRefs[d.id]?.error" class="small" style="color:var(--err-2)" data-testid="defect-issue-error">
+              {{ issueRefs[d.id].error }}
+            </span>
+          </div>
         </div>
       </div>
     </div>
@@ -891,4 +1057,11 @@ function pushDefect(d) {
 .vdetail-act-btn { min-width: 126px; justify-content: center; }
 
 .verify-defects-card { padding: 9px 14px; margin-bottom: 0; }
+/* 写回 Issue 一行：链接、状态与动作排在同一行，读得出来源与下一步；
+   窄屏换行也不把按钮挤成两半。 */
+.verify-defect-row { border-bottom: 1px solid var(--line-e); padding-bottom: 6px; }
+.verify-defect-row:last-child { border-bottom: none; }
+.defect-issue { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 0 0 2px 4px; }
+.defect-issue-link { color: var(--info); font-size: 11.5px; font-weight: 600; }
+.defect-issue-link:hover { text-decoration: underline; }
 </style>

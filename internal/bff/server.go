@@ -37,6 +37,10 @@ type Server struct {
 	// WfName 是 workflow 的名字。名字不同 = Dapr 里不同的 actor 类型，
 	// 多套流程可以并存而不抢工作项。
 	WfName string
+	// PublicURL 是工作台对外的页面入口（如 https://i3.example.com）。
+	// 写回仓库 Issue 的正文用它拼证据链接；未配置时正文不带链接——
+	// 编一个地址出来，点开是空的，比没有更糟。
+	PublicURL string
 	// StartBacklog 调度只允许使用一次的 Dapr 实例号。
 	StartBacklog func(context.Context, string, wf.BacklogGenerationInput) error
 	// 重试实例号锁定对应的失败回执，Dapr 不允许完成后用同一编号覆盖。
@@ -224,6 +228,13 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/projects/{id}/repo/baseline", s.wrap(s.repoBaseline))
 	m.HandleFunc("POST /api/projects/{id}/repo/baseline", s.wrap(s.refreshProjectRepoBaseline))
 	m.HandleFunc("POST /api/projects/{id}/issues/sync", s.wrap(s.syncProjectIssues))
+	// 缺陷写回仓库 Issue（Gitee #IL2RJ4）：建单、回写交付评论、关闭。
+	// 关闭是独立动作——交付完成只评论，关不关由人在仓库里决定。
+	m.HandleFunc("GET /api/units/{id}/defect-issue-capability", s.wrap(s.defectIssueCapability))
+	m.HandleFunc("GET /api/units/{id}/defects/{defect}/issue", s.wrap(s.readDefectIssue))
+	m.HandleFunc("POST /api/units/{id}/defects/{defect}/issue", s.wrap(s.writeDefectIssue))
+	m.HandleFunc("POST /api/units/{id}/defects/{defect}/issue/comment", s.wrap(s.commentDefectIssue))
+	m.HandleFunc("POST /api/units/{id}/defects/{defect}/issue/close", s.wrap(s.closeDefectIssue))
 	m.HandleFunc("GET /api/units/{id}/review", s.wrap(s.unitReview))
 	m.HandleFunc("POST /api/units/{id}/review", s.wrap(s.openUnitReview))
 	// 交付单元级默认 GitLab 仓库状态、工程文件只读视图与工程文件+源码同步（#IL1RJC / #IL1SA1）。
@@ -581,18 +592,23 @@ type taskWithSource struct {
 }
 
 type itemSourceSummary struct {
-	Kind   string  `json:"kind"`
-	Number string  `json:"number,omitempty"`
-	URL    string  `json:"url,omitempty"`
-	State  string  `json:"state,omitempty"`
-	Reason *string `json:"reason,omitempty"`
+	Kind string `json:"kind"`
+	// Provider 让需求池来源列说清是哪一家（i3 本机 / GitLab / GitHub），
+	// 而不是只给一个编号（Gitee #IL2RJ4）。
+	Provider string  `json:"provider,omitempty"`
+	Repo     string  `json:"repo,omitempty"`
+	Number   string  `json:"number,omitempty"`
+	URL      string  `json:"url,omitempty"`
+	State    string  `json:"state,omitempty"`
+	Reason   *string `json:"reason,omitempty"`
 }
 
 func toTaskWithSource(it *store.Item) taskWithSource {
 	out := taskWithSource{Task: toTask(it)}
 	if src := it.Source; src != nil {
 		out.Source = &itemSourceSummary{
-			Kind: src.Kind, Number: src.Number, URL: src.URL, State: src.State, Reason: src.Reason,
+			Kind: src.Kind, Provider: src.Provider, Repo: src.Repo,
+			Number: src.Number, URL: src.URL, State: src.State, Reason: src.Reason,
 		}
 	}
 	return out

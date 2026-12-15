@@ -1197,8 +1197,12 @@ func (s *Server) inbox(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 		// Status 与详情页头部同一份判据（#161）：需求池每一行直接显示阶段与下一步，
 		// 不再靠点进详情才知道这一项卡在哪。
 		Status *domain.ItemStatus `json:"status,omitempty"`
+		// Todo 是「这条为什么在我的待办里」的归口（Gitee #IL2RJ4）：
+		// 验收失败产生的修复项、仓库 issue 来源、无人认领各有各的说法。
+		Todo *inboxTodo `json:"todo,omitempty"`
 	}
 	out := make([]inboxItem, 0, 16)
+	var todos todoSummary
 	// 单元 id 在根账本上可能重名（验收每轮都叫 status-<tag>、各在一本隔离账上）。
 	// 每个 id 只认最新那一版登记（同 id、同项目）：先在投影里把 id 收敛成最后一次出现的单元，
 	// 再按「最后登记的先读」走一遍，本实例的登记后写，先被读到。
@@ -1231,7 +1235,9 @@ func (s *Server) inbox(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 			t := toTaskWithSource(eff)
 			t.PBC = u.ID
 			status := itemStatus(ledger, eff, c)
-			out = append(out, inboxItem{taskWithSource: t, Unit: u.Name, Kind: u.Kind, Status: &status})
+			todo := inboxTodoOf(eff)
+			countTodo(&todos, todo, eff, c.Role.String())
+			out = append(out, inboxItem{taskWithSource: t, Unit: u.Name, Kind: u.Kind, Status: &status, Todo: &todo})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
@@ -1239,6 +1245,8 @@ func (s *Server) inbox(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"role": c.Role, "name": roleNames[c.Role], "acts": c.acts(), "items": out,
 		"signed": c.Signed,
+		// 归口摘要与条目一起给出：页面不必遍历全表就能说清「几条在等我」。
+		"todoSummary": todos, "todoText": todoSummaryText(c.Role.String(), todos),
 	})
 	return nil
 }

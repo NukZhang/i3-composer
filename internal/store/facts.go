@@ -161,6 +161,15 @@ const (
 	FactRepoBaseline = "project.repo.baseline"
 	// 工作项来源记录它对应哪个仓库 Issue，以及该来源后来发生了什么变化。
 	FactItemSource = "item.source"
+	// 缺陷写回记录「本机缺陷 BUG-118 已建/已关联到仓库 Issue #42」（Gitee #IL2RJ4）。
+	//
+	// 它不写成第二条 defect.created，也不改写原来那条：缺陷事实是不可变的，
+	// 「它对应哪条 issue」是之后发生的另一件事，用一条引用事实表达到位，
+	// 重放时把引用并回对应缺陷的投影里。写失败不落这条——没有回执就没有引用。
+	FactDefectIssue = "defect.issue"
+	// 交付完成回写 issue 的记录（Gitee #IL2RJ4）：评论成功才落，失败只留错误事实。
+	FactDefectIssueSynced = "defect.issue.synced"
+	FactDefectIssueFailed = "defect.issue.failed"
 	// 评审已打开给出外部平台实际创建的 PR/MR 引用，便于继续读取状态。
 	FactReviewOpened = "project.review.opened"
 	// 评审打开失败记录当时的原因，保留重试前的事实。

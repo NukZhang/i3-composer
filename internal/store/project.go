@@ -426,9 +426,9 @@ type Item struct {
 	// 那是 workflow 的事；这里只回答「进流水线之前判过什么」。
 	Admit *AdmitInfo `json:"admit,omitempty"`
 
-	// Source 是工作项的出处（005）：来自绑定仓库的 issue，还是 i3 内手工创建。
+	// Source 是工作项的出处（005）：来自绑定仓库的 issue，还是本机手工创建。
 	//
-	// 老账本没有这个字段时为 nil，页面据此显示「i3 内创建」——不能因为读不到出处
+	// 老账本没有这个字段时为 nil，页面据此显示「锦程内创建」——不能因为读不到出处
 	// 就把它当成「没有出处的非法数据」。
 	Source *ItemSource `json:"source,omitempty"`
 }
@@ -449,7 +449,10 @@ type ItemSource struct {
 	State    string `json:"state,omitempty"`    // open | closed
 	Type     string `json:"type,omitempty"`     // feature | defect
 	TypeFrom string `json:"typeFrom,omitempty"` // label | issueType | default
-	ReadAt   string `json:"readAt,omitempty"`
+	// Assignees 是平台上的指派人（Gitee #IL2RJ4）。它只用于「这条归谁」的展示：
+	// 归一化后的用户名，读不到就是空，页面如实写「未指派」。
+	Assignees []string `json:"assignees,omitempty"`
+	ReadAt    string   `json:"readAt,omitempty"`
 	// nil 表示旧事实未记录正文状态，空字符串表示已读到非空正文。
 	Reason *string `json:"reason,omitempty"`
 }
@@ -1086,6 +1089,10 @@ func apply(v *View, f Fact) error {
 		if p.Source.TypeFrom != "" {
 			cur.TypeFrom = p.Source.TypeFrom
 		}
+		// 指派人可能被清空（平台上取消指派）：这次同步带了字段就整组覆盖。
+		if p.Source.Assignees != nil {
+			cur.Assignees = p.Source.Assignees
+		}
 		if p.Source.ReadAt != "" {
 			cur.ReadAt = p.Source.ReadAt
 		}
@@ -1649,7 +1656,106 @@ func apply(v *View, f Fact) error {
 		if d.PBC == "" {
 			d.PBC = v.PBC
 		}
+		// 缺陷事实本身不带 issue 引用：引用是之后写回的独立事实，
+		// 由下面的 defect.issue 分支并上来。这里若带上，说明事实里塞了别的东西。
 		v.Defects = append(v.Defects, d)
+
+	case FactDefectIssue:
+		// 把「缺陷 → 仓库 issue」的引用并回对应缺陷。
+		//
+		// 只动缺陷上的 Issue 字段，不改标题、严重级、修复项，也不碰工作项状态与交付历史：
+		// 写回 issue 不改变「这条缺陷是什么」，只补上「它在仓库里是哪一条」。
+		var p struct {
+			Defect string              `json:"defect"`
+			Issue  *domain.DefectIssue `json:"issue"`
+		}
+		if err := dec(&p); err != nil {
+			return err
+		}
+		if p.Issue == nil {
+			return nil
+		}
+		found := false
+		for i := range v.Defects {
+			if v.Defects[i].ID != p.Defect {
+				continue
+			}
+			ref := *p.Issue
+			if ref.At == "" {
+				ref.At = f.At
+			}
+			if ref.By == "" {
+				ref.By = f.Actor
+			}
+			// 同一条 issue 的后续事实只更新它带来的字段：编号相同就不换链接、
+			// 不丢先到的回写时间。这次没带 URL 只说明它只同步了状态，不是「链接没了」。
+			if v.Defects[i].Issue != nil && v.Defects[i].Issue.Number == ref.Number {
+				prior := *v.Defects[i].Issue
+				if ref.Provider == "" {
+					ref.Provider = prior.Provider
+				}
+				if ref.Repo == "" {
+					ref.Repo = prior.Repo
+				}
+				if ref.URL == "" {
+					ref.URL = prior.URL
+				}
+				if ref.Key == "" {
+					ref.Key = prior.Key
+				}
+				if ref.State == "" {
+					ref.State = prior.State
+				}
+				if ref.By == "" {
+					ref.By = prior.By
+				}
+				if ref.CommentedAt == "" {
+					ref.CommentedAt = prior.CommentedAt
+				}
+				if ref.CommentError == "" {
+					ref.CommentError = prior.CommentError
+				}
+				if ref.At == "" {
+					ref.At = prior.At
+				}
+			}
+			v.Defects[i].Issue = &ref
+			found = true
+		}
+		if !found {
+			// 缺陷还没落账时不凭空造一条：引用是某条已有缺陷的属性。
+			return nil
+		}
+
+	case FactDefectIssueSynced, FactDefectIssueFailed:
+		// 交付完成后回写 issue 的结果（Gitee #IL2RJ4）。成功记时间与状态，
+		// 失败只记原因——失败不得改写成「已同步」。
+		var p struct {
+			Defect string `json:"defect"`
+			State  string `json:"state"`
+			URL    string `json:"url"`
+			Error  string `json:"error"`
+		}
+		if err := dec(&p); err != nil {
+			return err
+		}
+		for i := range v.Defects {
+			if v.Defects[i].ID != p.Defect || v.Defects[i].Issue == nil {
+				continue
+			}
+			if f.Type == FactDefectIssueFailed {
+				v.Defects[i].Issue.CommentError = p.Error
+				continue
+			}
+			v.Defects[i].Issue.CommentError = ""
+			if p.State != "" {
+				v.Defects[i].Issue.State = p.State
+			}
+			if p.URL != "" {
+				v.Defects[i].Issue.URL = p.URL
+			}
+			v.Defects[i].Issue.CommentedAt = f.At
+		}
 
 	case FactVerifyChat:
 		var p VerifyChat

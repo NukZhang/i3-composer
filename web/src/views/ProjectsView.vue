@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
-import { S, refresh, toast, currentProject, currentWorkspace, unitsOfProject } from '../store.js';
+import { S, refresh, toast, currentProject, currentWorkspace, unitsOfProject, ISSUE_SOURCE_FILTERS, sourceFilterMatches } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
 import { kindCls, kindText, WORKER_NAME } from '../derive.js';
@@ -19,9 +19,12 @@ const hasBRD = computed(() => !!(proj.value && proj.value.brd));
 
 // 需求池只列本项目单元的工作项。
 const unitIDs = computed(() => new Set(units.value.map((u) => u.id)));
+// 来源筛选（Gitee #IL2RJ4）：来源与同步状态分开筛，和行上「来源」列说的是同一件事。
+const sourceFilter = ref('all');
 const rows = computed(() =>
   S.inbox
     .filter((x) => unitIDs.value.has(x.pbc))
+    .filter((x) => sourceFilterMatches(x.source, sourceFilter.value))
     .slice()
     .sort((a, b) => String(a.pbc).localeCompare(String(b.pbc)) || String(a.id).localeCompare(String(b.id))),
 );
@@ -333,6 +336,18 @@ async function submitTask() {
     <div v-if="units.length" class="card">
       <div class="ch">
         <span v-html="icon('list')" /><h3>需求池 · 工作项</h3><span class="spacer" />
+        <!-- 来源筛选（Gitee #IL2RJ4）：不新开页面，就在这张表的表头旁按来源与同步状态筛。 -->
+        <div class="pool-source-filter" role="group" aria-label="按来源筛选">
+          <button
+            v-for="f in ISSUE_SOURCE_FILTERS"
+            :key="f.key"
+            type="button"
+            class="pool-filter-chip"
+            :class="{ on: sourceFilter === f.key }"
+            :data-testid="'pool-filter-' + f.key"
+            @click="sourceFilter = f.key"
+          >{{ f.label }}</button>
+        </div>
         <span class="small muted">{{ rows.length }} 项</span>
       </div>
       <div v-if="canBacklog" class="cr-form" style="margin-bottom: 10px">
@@ -353,7 +368,10 @@ async function submitTask() {
           <label style="flex: 1">合规背责人<input v-model="admitForm.complyBy" placeholder="SA 系统" /></label>
         </div>
       </div>
-      <table class="tb">
+      <div v-if="!rows.length" class="small muted" data-testid="pool-source-empty" style="padding: 8px 0">
+        {{ sourceFilter === 'all' ? '这个项目还没有工作项。' : '当前来源筛选下没有工作项，回到「全部来源」看全表。' }}
+      </div>
+      <table v-else class="tb">
         <thead>
           <tr>
             <th style="width: 62px">编号</th><th>内容</th><th>来源</th><th style="width: 66px">单元</th>
@@ -387,3 +405,17 @@ async function submitTask() {
     </div>
   </template>
 </template>
+
+<style scoped>
+/* 来源筛选（Gitee #IL2RJ4）：一组小胶囊，选中态用强调色描边；
+   深色与浅色都只吃 app.css 的 token，不另起色值。 */
+.pool-source-filter { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.pool-filter-chip {
+  font-size: 10.5px; padding: 3px 8px; border-radius: 6px;
+  border: 1px solid var(--line-e); background: var(--bg-el); color: var(--tx-6);
+  cursor: pointer; transition: .15s;
+}
+.pool-filter-chip:hover { border-color: var(--line-hover); color: var(--tx-1); }
+.pool-filter-chip.on { border-color: var(--accent); background: var(--bg-accent-soft); color: var(--tx-1); font-weight: 600; }
+.pool-filter-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+</style>

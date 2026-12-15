@@ -124,7 +124,8 @@ func (s *Server) syncProjectIssues(w http.ResponseWriter, r *http.Request, c req
 		src := &store.ItemSource{
 			Kind: "issue", Provider: binding.Provider, Repo: binding.Repo,
 			Number: issue.Number, Title: issue.Title, URL: issue.URL,
-			Revision: issue.Revision, State: issue.State, Type: typ, TypeFrom: from, ReadAt: stamp, Reason: &reason,
+			Revision: issue.Revision, State: issue.State, Type: typ, TypeFrom: from,
+			Assignees: issue.Assignees, ReadAt: stamp, Reason: &reason,
 		}
 		op := itemNumberOperation{id: opPrefix + "/" + url.PathEscape(issue.Number), actor: c.Role.String()}
 		id, change, err := s.syncIssue(r.Context(), in.Unit, op, src, floor)
@@ -142,10 +143,57 @@ func (s *Server) syncProjectIssues(w http.ResponseWriter, r *http.Request, c req
 		}
 		resp.Items = append(resp.Items, item)
 	}
+	// 缺陷写回的 issue 也在这里更新状态（Gitee #IL2RJ4）：
+	// 关掉 issue 只让「来源已关闭」这个标签变化，缺陷本身、交付历史与 tag 事实一条不改。
+	s.mirrorDefectIssueStates(r.Context(), in.Unit, *binding, list.Issues, c.Role.String())
 	s.publish(in.Unit, store.FactItemSource, map[string]any{"unit": in.Unit,
 		"created": resp.Created, "updated": resp.Updated})
 	writeJSON(w, http.StatusOK, resp)
 	return nil
+}
+
+// mirrorDefectIssueStates 把本轮读到的 issue 状态并回对应缺陷的引用。
+//
+// 只落一条新的 defect.issue 引用事实：缺陷事实不可变，重放时后到的引用覆盖状态字段。
+// 状态没变就不落，保持「同一 revision 不重复写」的口径。
+func (s *Server) mirrorDefectIssueStates(ctx context.Context, unit string, binding store.RepoBinding, issues []scm.Issue, actor string) {
+	if len(issues) == 0 {
+		return
+	}
+	facts, err := s.Log.Load(ctx, unit)
+	if err != nil {
+		return
+	}
+	v, err := store.Project(unit, facts)
+	if err != nil {
+		return
+	}
+	byNumber := make(map[string]scm.Issue, len(issues))
+	for _, issue := range issues {
+		byNumber[issue.Number] = issue
+	}
+	for _, defect := range v.Defects {
+		ref := defect.Issue
+		if ref == nil || ref.Number == "" || ref.Provider != binding.Provider || ref.Repo != binding.Repo {
+			continue
+		}
+		issue, ok := byNumber[ref.Number]
+		if !ok || issue.State == "" || issue.State == ref.State {
+			continue
+		}
+		next := *ref
+		next.State = issue.State
+		if issue.URL != "" {
+			next.URL = issue.URL
+		}
+		next.By, next.At = actor, nowStamp()
+		if _, err := s.Log.AppendOp(ctx, unit, defectIssueOp(defect.ID, next.Provider, next.Repo, next.Number)+
+			"/state/"+issue.State, store.FactDefectIssue, actor,
+			map[string]any{"defect": defect.ID, "issue": next}); err != nil {
+			continue
+		}
+		s.publish(unit, store.FactDefectIssue, map[string]any{"defect": defect.ID, "state": issue.State})
+	}
 }
 
 // displayTitle 把 issue 标题裁到工作项标题上限（沿用 80 字），

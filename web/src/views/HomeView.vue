@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
 import LiveJobsPanel from '../components/LiveJobsPanel.vue';
-import { S, myTodo, unitById, projectTitle } from '../store.js';
+import { S, myTodo, unitById, projectTitle, todoKindOfItem } from '../store.js';
 import { icon } from '../icons.js';
 
 const tabs = [
@@ -32,6 +32,23 @@ function openItem(item) {
 function unitName(id) {
   const u = unitById(id);
   return u ? u.name : id;
+}
+
+// 待办来源说明（Gitee #IL2RJ4）：缺陷修复、仓库 Issue、无人认领各有各的说法，
+// 让人一眼看出「这条为什么在我这里」；没有特别来历的行不挂标签。
+const TODO_KIND = {
+  defect: { text: '缺陷修复', cls: 't-warn' },
+  issue: { text: '仓库 Issue', cls: 't-info' },
+  assignee: { text: '指派给我', cls: 't-info' },
+  unowned: { text: '无人认领', cls: 't-gray' },
+};
+function todoKind(item) {
+  return TODO_KIND[todoKindOfItem(item)] || null;
+}
+// 来源链接：来自仓库 issue 的待办能点回仓库；本机的没有链接。
+function sourceHref(item) {
+  const url = item && item.source && item.source.url;
+  return /^https?:\/\//i.test(url || '') ? url : '';
 }
 </script>
 
@@ -89,7 +106,23 @@ function unitName(id) {
       <div class="ti" v-html="icon('box', 12)" />
       <div class="tt">
         <b>{{ x.t }}</b>
-        <span>{{ x.id }} · {{ unitName(x.pbc) }} · {{ x.kind }}{{ x.by ? ' · 由 ' + x.by + ' 提' : '' }}</span>
+        <span>
+          {{ x.id }} · {{ unitName(x.pbc) }} · {{ x.kind }}{{ x.by ? ' · 由 ' + x.by + ' 提' : '' }}
+          <!-- 来源与归口（Gitee #IL2RJ4）：不新开页面，就在这里标出这条从哪来。 -->
+          <template v-if="todoKind(x) || sourceHref(x) || x.todo?.note">
+            <span v-if="todoKind(x)" class="tag" :class="todoKind(x).cls" style="font-size: 9px; margin-left: 6px">{{ todoKind(x).text }}</span>
+            <a
+              v-if="sourceHref(x)"
+              class="todo-src-link"
+              :href="sourceHref(x)"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="todo-source-link"
+              @click.stop
+            >#{{ x.source.number }} 在仓库</a>
+            <span v-if="x.todo?.note" class="small muted" style="margin-left: 6px">{{ x.todo.note }}</span>
+          </template>
+        </span>
       </div>
       <span class="due">{{ x.at || '—' }}</span>
     </div>
@@ -126,4 +159,7 @@ function unitName(id) {
 /* 展开后权限清单很长，按词换行、不横向溢出；单条 perm-note 自己去掉下边距，由容器统一留白。 */
 .home-note-body .perm-note{margin-bottom:9px;align-items:flex-start;overflow-wrap:anywhere}
 .home-note-body .perm-note span{min-width:0;overflow-wrap:anywhere}
+/* 待办行里的来源链接（Gitee #IL2RJ4）：只用 token 上色，深浅两套都对。 */
+.todo-src-link{color:var(--info);font-size:11px;margin-left:6px;text-decoration:none}
+.todo-src-link:hover{text-decoration:underline}
 </style>
