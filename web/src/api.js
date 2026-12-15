@@ -120,10 +120,13 @@ export const api = {
     const body = resolvedTitle ? { title: resolvedTitle } : {};
     return request(goalsURL(projectId), postJSON(body));
   },
-  createSession: (projectId, title) => {
+  // agentId 是「正在跟谁说话」（Gitee #IL2RJ3）：只有不带项目时才传——项目协调会话
+  // 由 SuperAgent 独占，服务端会按绑定身份拒绝其它 Agent。
+  createSession: (projectId, title, agentId) => {
     const body = {};
     if (projectId) body.projectId = String(projectId).trim();
     if (title) body.title = String(title).trim().slice(0, 120);
+    if (agentId && !projectId) body.agentId = String(agentId).trim();
     return request('/api/sessions', postJSON(body));
   },
   createSessionGoal: (project, requestId) =>

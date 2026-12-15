@@ -84,14 +84,20 @@ func (s *Server) queueProjectStatus(ctx context.Context) (map[string]bool, error
 // queueProjectStatus：归档或不存在的项目直接跳过，不占并发槽，也避免每 500ms
 // 唤醒一次又在 runNextAgentSessionTurn 里因项目不可用提前返回的空转（评审 P2-2）。
 func (s *Server) sessionEligibleForQueue(view store.SessionView, active map[string]bool) bool {
-	if view.Session.ID == "" || view.Session.AgentID != agentexec.SuperAgentID {
+	// 无项目绑定的会话既可能是 SuperAgent 自由会话，也可能是指定具体 Agent 的会话（Gitee #IL2RJ3）：
+	// 两者都按会话自己的当事人领取；当事人已不可对话时跳过，等下一次写入口再判。
+	if view.Session.ID == "" || view.Session.AgentID == "" {
+		return false
+	}
+	// 绑定的项目会话仍由 SuperAgent 独占：无绑定会话才走 Agent 当事人的判据。
+	if view.Session.Binding == nil {
+		return s.sessionAllowsAgentTurn(context.Background(), view)
+	}
+	if view.Session.AgentID != agentexec.SuperAgentID {
 		return false
 	}
 	// 演示与原生模式不按单一项目名单过滤，但绑定项目必须仍可读。
 	if s.agentSessions.openToWorkbench() {
-		if view.Session.Binding == nil {
-			return true
-		}
 		return active[view.Session.Binding.ProjectID]
 	}
 	project := s.agentSessions.project
@@ -272,7 +278,14 @@ func (s *Server) executeAgentSessionTurn(ctx context.Context, view store.Session
 		s.agentSessions.unregisterRun(view.Session.ID, activeRun)
 		cancel()
 	}()
-	reply, err := s.runProjectSessionExecutor(turnCtx, view, message, executionID, history, input, attachments, applied.Block)
+	// 具体 Agent 的会话（Gitee #IL2RJ3）不经过项目协调执行器：那里挂着 SuperAgent 的业务工具
+	// 与 dispatch 身份，换一个 Agent 去用会把准入与拍板绕过去。它只按自己的定义作答。
+	reply, runModel, err := "", "", error(nil)
+	if view.Session.AgentID == agentexec.SuperAgentID {
+		reply, err = s.runProjectSessionExecutor(turnCtx, view, message, executionID, history, input, attachments, applied.Block)
+	} else {
+		reply, runModel, err = s.runAgentSessionTurn(turnCtx, view, message, history, input, attachments, applied.Block)
+	}
 	if activeRun.cancelled.Load() && ctx.Err() == nil {
 		commitCtx, commitCancel := context.WithTimeout(ctx, 5*time.Second)
 		defer commitCancel()
@@ -301,6 +314,9 @@ func (s *Server) executeAgentSessionTurn(ctx context.Context, view store.Session
 		if message.Model != "" {
 			modelName = message.Model
 		}
+		if runModel != "" {
+			modelName = runModel
+		}
 	}
 	ref, err := s.putAgentSessionTranscriptMeta(input, reply, modelName, rev, message.PageContext)
 	if err != nil {
@@ -311,8 +327,14 @@ func (s *Server) executeAgentSessionTurn(ctx context.Context, view store.Session
 			Revision: rev, RequestedModel: message.Model}); err != nil {
 		return err
 	}
-	// 规则印记与回复同一轮落账，见 recordRuleApplied 的取舍说明。
-	s.recordRuleApplied(ctx, agentexec.SuperAgentID, "session-turn/"+message.ID, projectID, applied)
+	// 规则印记与回复同一轮落账，见 recordRuleApplied 的取舍说明。具体 Agent 的会话按它自己的 ID
+	// 落印记（与平台员工派发同一口径），回查时认得出是哪位答的这一轮。
+	ruleActor, ruleKey := agentexec.SuperAgentID, "session-turn/"+message.ID
+	if view.Session.AgentID != "" && view.Session.AgentID != agentexec.SuperAgentID {
+		ruleActor = view.Session.AgentID
+		ruleKey = "agent-turn/" + view.Session.AgentID + "/" + message.ID
+	}
+	s.recordRuleApplied(ctx, ruleActor, ruleKey, projectID, applied)
 	s.notifyNativeSession(view.Session.ID, projectID, "session.turn.completed", map[string]any{"turnId": message.ID})
 	return nil
 }

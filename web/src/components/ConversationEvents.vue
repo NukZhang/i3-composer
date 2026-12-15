@@ -7,6 +7,8 @@ const props = defineProps({
   events: { type: Array, required: true },
   sessionId: { type: String, default: '' },
   projectId: { type: String, default: '' },
+  // 会话当事人的显示名（Gitee #IL2RJ3）：与具体 Agent 对话时不再一律写 SuperAgent。
+  agentLabel: { type: String, default: 'SuperAgent' },
 });
 
 const emit = defineEmits(['navigate', 'open-attachment']);
@@ -233,7 +235,7 @@ function errorSummary(event) {
       >
         <div class="row wrap small event-meta">
           <strong class="speaker-name">
-            {{ event.data.speaker === 'human' ? '你' : '✨ SuperAgent' }}
+            {{ event.data.speaker === 'human' ? '你' : '✨ ' + (props.agentLabel || 'SuperAgent') }}
           </strong>
           <span v-if="event.data.state === 'queued' || event.data.state === 'steered'" class="tag t-info">
             {{ stateLabels[event.data.state] }}
@@ -267,7 +269,7 @@ function errorSummary(event) {
       <!-- 进度节点：轻量状态提示 -->
       <div v-else-if="event.type === 'progress'" class="event-progress small muted">
         <span class="progress-dot" aria-hidden="true" />
-        <span>SuperAgent {{ stateLabels[event.data?.state] || event.data?.state || '处理中' }}</span>
+        <span>{{ props.agentLabel || 'SuperAgent' }} {{ stateLabels[event.data?.state] || event.data?.state || '处理中' }}</span>
         <span v-if="formatTime(event.at)" class="event-time">{{ formatTime(event.at) }}</span>
       </div>
 

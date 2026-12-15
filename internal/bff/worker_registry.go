@@ -49,6 +49,75 @@ type WorkerRuntime struct {
 	Enabled           bool                 `json:"enabled"`
 }
 
+// WorkerCurrentTask 是「这一位现在在哪个单元·工作项·阶段」的成文结论（Gitee #IL2RJ3）。
+//
+// 为什么放在 activity 里而不是让页面自己拼：页面拿到的 activity 只有「正在执行的并发任务」，
+// 空闲时这一位在账本里最后做过什么并不在里面；而 history 是按卡片展开才读的。当前任务要
+// 一进页面就看得见，就只能由已经读过一次账本的 handler 一并算出，避免 N 次全量扫描。
+//
+// Running=false 表示「最近一次」（已结束），页面要照实标注；一个字段都没有时 Unknown=true，
+// 页面显示「判不了」——不拿空字符串冒充「没有任务」。
+type WorkerCurrentTask struct {
+	Running    bool   `json:"running"`
+	TaskID     string `json:"taskId,omitempty"`
+	Unit       string `json:"unit,omitempty"`
+	UnitName   string `json:"unitName,omitempty"`
+	StoryID    string `json:"storyId,omitempty"`
+	Stage      string `json:"stage,omitempty"`
+	Detail     string `json:"detail,omitempty"`
+	Model      string `json:"model,omitempty"`
+	StartedAt  string `json:"startedAt,omitempty"`
+	FinishedAt string `json:"finishedAt,omitempty"`
+	Source     string `json:"source,omitempty"`
+	// Unknown 为真时 Reason 说明为什么判不了（账本里没有记录、单元名读不到等）。
+	Unknown bool   `json:"unknown,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// currentTaskOfWorker 在「进程内正在执行的任务」与「账本里最近一条执行记录」之间选一个入口：
+// 有在途任务时它是当前任务；没有时退回最近一条记录并标成「最近一次」。
+// 两条路都空时如实给判不了，不拿空值顶替。
+func currentTaskOfWorker(tasks []WorkerActiveTask, records []domain.WorkerRunRecord, unitNames map[string]string) WorkerCurrentTask {
+	if len(tasks) > 0 {
+		// 追踪器按开始顺序追加，最后一条就是最晚开始的那个。不能按 StartedAt 字符串比：
+		// RFC3339 只到秒，同一秒内起的两个任务会相等，取第一条就会把先起的报成当前任务。
+		latest := tasks[len(tasks)-1]
+		task := WorkerCurrentTask{
+			Running: true, TaskID: latest.TaskID, Unit: latest.Unit,
+			StoryID: latest.StoryID, Stage: latest.Stage,
+			Detail: latest.Detail, Model: latest.Model, StartedAt: latest.StartedAt,
+			Source: domain.WorkerRunSourceLedger,
+		}
+		task.UnitName = unitNames[latest.Unit]
+		if task.UnitName == "" && latest.Unit != "" {
+			// 单元名读不到不影响「在哪个单元」，但页面要知道名字这一格判不了，不显示成空。
+			task.Reason = "单元名称读不到"
+		}
+		return task
+	}
+	if len(records) > 0 {
+		rec := records[0]
+		for _, r := range records[1:] {
+			if r.FinishedAt > rec.FinishedAt {
+				rec = r
+			}
+		}
+		task := WorkerCurrentTask{
+			Unit: rec.Unit, UnitName: rec.UnitName, StoryID: rec.StoryID, Stage: rec.Stage,
+			Detail: rec.Detail, Model: rec.Model, StartedAt: rec.StartedAt,
+			FinishedAt: rec.FinishedAt, Source: rec.Source,
+		}
+		if task.UnitName == "" && rec.Unit != "" {
+			task.UnitName = unitNames[rec.Unit]
+		}
+		if task.UnitName == "" && rec.Unit != "" {
+			task.Reason = "单元名称读不到"
+		}
+		return task
+	}
+	return WorkerCurrentTask{Unknown: true, Reason: "账本里还没有这一位的执行记录"}
+}
+
 // WorkerActivityItem 是 GET /api/workers/activity 单名平台员工的实时运行态视图。
 type WorkerActivityItem struct {
 	AgentID        string              `json:"agentId"`
@@ -63,6 +132,9 @@ type WorkerActivityItem struct {
 	ActiveTasks    []WorkerActiveTask  `json:"activeTasks"`
 	Stats          WorkerStats         `json:"stats"`
 	Config         domain.WorkerConfig `json:"config"`
+	// CurrentTask 是「现在在哪个单元·工作项·阶段」（Gitee #IL2RJ3）：进程内有在途任务就报在途，
+	// 否则报账本里最近一次；两者都没有时 unknown=true，页面显示「判不了」。
+	CurrentTask WorkerCurrentTask `json:"currentTask"`
 }
 
 // defaultPlatformWorkerMeta 缓存内置 6 名平台员工的缺省展示元数据与基础职责提示词，
@@ -661,7 +733,7 @@ func (s *Server) getWorkersActivity(w http.ResponseWriter, r *http.Request, c re
 		cfg := av.WorkerConfigOf(id)
 		tasks, _ := tracker.Snapshot(id)
 		recent := tracker.RecentRuns(id)
-		_, stats := mergeWorkerAgentHistory(id, av, recent, backfill[id], unitNames)
+		records, stats := mergeWorkerAgentHistory(id, av, recent, backfill[id], unitNames)
 		effectiveModel := defaultModel
 		if cfg.ModelOverride != "" {
 			effectiveModel = cfg.ModelOverride
@@ -684,6 +756,7 @@ func (s *Server) getWorkersActivity(w http.ResponseWriter, r *http.Request, c re
 			ActiveTasks:    tasks,
 			Stats:          stats,
 			Config:         cfg,
+			CurrentTask:    currentTaskOfWorker(tasks, records, unitNames),
 		}
 		if a := av.Agents[id]; a != nil {
 			if strings.TrimSpace(a.Name) != "" {

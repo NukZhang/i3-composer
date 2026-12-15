@@ -1,0 +1,30 @@
+PASS 签发 PA 会话 :: 200
+PASS 平台员工卡片显示当前任务三格 :: "最近一次 判不了 判不了 判不了 已结束"
+PASS 读不到证据时三格都是判不了 :: "最近一次 判不了 判不了 判不了 已结束"
+PASS 平台员工卡片有对话入口
+PASS 派发一件带单元的平台任务 :: 200
+PASS 接口报出当前任务落在收费缴费 :: {"running":false,"unit":"fee","unitName":"收费缴费","stage":"manual","detail":"核对收费服务的验收标准是否覆盖退款","model":"fixture-model","startedAt":"2026-12-15T14:40:08Z","finishedAt":"2026-12-15T14:40:08Z","source":"ledger"}
+PASS 跑过任务的卡片显示单元名 :: "最近一次 收费缴费 判不了 手动派发 已结束"
+PASS 阶段按既有口径显示 :: "最近一次 收费缴费 判不了 手动派发 已结束"
+PASS 工作项没有证据时仍写判不了 :: "最近一次 收费缴费 判不了 手动派发 已结束"
+PASS 交付 Agent 卡片显示单元与阶段 :: "当前任务 催缴话术 Agent 工作项 判不了 验证"
+PASS 交付 Agent 的工作项如实判不了 :: "当前任务 催缴话术 Agent 工作项 判不了 验证"
+PASS 交付 Agent 卡片有对话入口
+PASS 对话入口带上 agentId :: "/conversation?view=chat&agentId=dun-agent"
+PASS 打开对话时新建会话 :: 201
+PASS 会话归属落成卡片上那一位 :: "dun-agent"
+PASS 页头写清正在和谁说话 :: "与 催缴话术 Agent 的对话"
+PASS 页头当事人标签
+PASS 单轮提交 200 :: 200
+PASS 收到这一位的回复 :: "我是催缴话术 Agent（dun-agent）。收到你的问题，这一轮只答我能核对的：工作台状态读不到证据的地方我会说「判不了」。"
+PASS 气泡署名是这一位而不是 SuperAgent :: "催缴话术 Agent 模型：fixture-model"
+PASS 服务端回读会话仍归属这一位 :: "dun-agent"
+PASS 转录记下当轮模型 :: ["fixture-model"]
+PASS 平台员工对话入口带 agentId :: "http://127.0.0.1:18093/conversation?view=chat&agentId=x-qa"
+PASS 平台员工会话归属落成 x-qa :: "x-qa"
+PASS 平台员工对话页头写清当事人 :: "与 X-测试工程师 的对话"
+PASS SuperAgent 对话页头不变 :: "与 SuperAgent 的对话"
+PASS SuperAgent 单轮仍 200
+PASS 页面没有未捕获异常 :: []
+
+28/28 PASS

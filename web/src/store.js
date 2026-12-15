@@ -596,6 +596,8 @@ export function buildConversationURL(overrides = {}) {
   const unit = overrides.unit !== undefined ? overrides.unit : S.pbcId;
   const item = overrides.item !== undefined ? overrides.item : (S.view === 'item' ? S.itemId : '');
   const session = overrides.session !== undefined ? overrides.session : S.agentSessionId;
+  // agentId 指定「正在和谁说话」（Gitee #IL2RJ3）：只对无项目绑定的会话生效。
+  if (overrides.agentId && !project) query.set('agentId', String(overrides.agentId));
   if (project) query.set('project', String(project));
   if (unit) query.set('unit', String(unit));
   if (item) query.set('item', String(item));

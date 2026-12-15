@@ -6,6 +6,12 @@ import { S, toast, refresh } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
 import { evCur, evPct, evRate, nodeType, flowStats, toolWiring } from '../derive.js';
+import {
+  agentConversationHref,
+  canStartAgentConversation,
+  currentTaskFields,
+  productAgentCurrentTask,
+} from '../agentFactory.js';
 
 const can = (a) => (S.acts || []).includes(a);
 const STAGES = ['方案', '原型', '构建', '验证', '发布'];
@@ -17,6 +23,12 @@ const cur = computed(() => evCur(a.value));
 const traffic = computed(() => a.value?.traffic || {});
 const stats = computed(() => flowStats(a.value && a.value.flow));
 const wiring = computed(() => toolWiring(a.value));
+// 当前任务（Gitee #IL2RJ3）：Agent 详情页与工厂卡片用同一份判据——单元 + 五阶段进度，
+// 工作项一格没有可比对的证据就写「判不了」。
+const currentUnit = computed(() => (S.units || []).find((x) => x.agentId === (a.value && a.value.id)) || null);
+const currentTask = computed(() => currentTaskFields(productAgentCurrentTask(a.value, currentUnit.value)));
+const canConverse = computed(() => canStartAgentConversation(a.value));
+const conversationHref = computed(() => agentConversationHref(a.value && a.value.id));
 
 // 去编排页：这个 Agent 挂在哪个交付单元上，就去那个单元的「Agent 编排」tab。
 function goStudio() {
@@ -55,8 +67,18 @@ function stageColor(s) {
       <div>
         <h1>{{ a.n }} <span class="tag t-purple" style="vertical-align: 4px">{{ a.role }}</span></h1>
         <div class="sub">v{{ a.ver }} · Dapr actor <code style="color: var(--info)">agent/{{ a.id }}</code> · 模型 {{ a.model }}</div>
+        <!-- 当前任务（Gitee #IL2RJ3）：单元 · 工作项 · 阶段三段，读不到的格子写「判不了」。 -->
+        <div class="row wrap av-current-task" data-testid="agent-current-task">
+          <span class="small muted">当前任务</span>
+          <span class="tag t-gray" :title="currentTask.unit">{{ currentTask.unit }}</span>
+          <span class="tag t-warn">工作项 {{ currentTask.story }}</span>
+          <span class="tag t-info">{{ currentTask.stage }}</span>
+        </div>
       </div>
       <div class="spacer" />
+      <!-- 对话入口（Gitee #IL2RJ3）：和工厂卡片同一个链接，会话归到这位 Agent 名下。 -->
+      <a v-if="canConverse" class="btn small ghost" :href="conversationHref"
+        data-testid="agent-converse-btn" :title="'和新开的 ' + (a.n || a.id) + ' 会话说话'">对话</a>
       <button class="btn small" @click="toast('试跑要接执行器（DSH），本服务只接收结果', 'warn')"><span v-html="icon('play', 11)" /> 试跑</button>
       <button class="btn small primary" :disabled="!can('tag')" :title="can('tag') ? '' : '工作台会话准备中'" @click="publish"><span v-html="icon('cloud', 11)" /> 发布新版本</button>
     </div>

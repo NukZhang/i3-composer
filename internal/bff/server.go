@@ -68,39 +68,39 @@ type Server struct {
 	// Pubsub 是启动时算出的投递地址校验结果，/api/health 原样带出。
 	Pubsub map[string]any
 
-	mu                  sync.Mutex
-	subs                map[chan string]struct{} // SSE 订阅者（进程内即可：断线重连是常态）
-	testRuntimeMu       sync.Mutex
-	prototypeSnapshotMu sync.Mutex
-	releaseMu           sync.Mutex
-	sshSITMu            sync.Mutex
-	strictTestReleases  bool
-	gitLabSIT           *gitLabSITTarget
-	giteeWrite          *giteeWriteTarget
-	defaultGitLab       *scm.DefaultGitLab
-	sshSIT              *sshSITTarget
-	unitRegistryMu      sync.Mutex
-	activeWorkers       map[string]bool   // 本进程内正在处理的模型请求。
-	reworkMu              sync.Mutex                                    // 保护 AI 自动整改与无人干预开关状态
-	aiReworkStages        map[string]string                             // key=pbc+":"+itemID，记录 AI 自动整改闭环当前阶段。
-	unitAutoRework        map[string]bool                               // key=unitID，缺省为 true（默认开启无人干预 AI 自动修复）
-	itemAutoRework        map[string]bool                               // key=pbc+":"+itemID，单次 POST /api/items/{id}/run 的显式覆盖
-	autoReworkTriggered   map[string]string                             // key=pbc+":"+itemID -> 最近一次已触发整改的 headCodeVersion（防同代码死循环）
-	autoReworkChecking    map[string]bool                               // key=unitID，异步无人干预检测防重入
-	autoReworkCheckQueued map[string]bool                               // key=unitID，异步无人干预检测尾随合并
+	mu                    sync.Mutex
+	subs                  map[chan string]struct{} // SSE 订阅者（进程内即可：断线重连是常态）
+	testRuntimeMu         sync.Mutex
+	prototypeSnapshotMu   sync.Mutex
+	releaseMu             sync.Mutex
+	sshSITMu              sync.Mutex
+	strictTestReleases    bool
+	gitLabSIT             *gitLabSITTarget
+	giteeWrite            *giteeWriteTarget
+	defaultGitLab         *scm.DefaultGitLab
+	sshSIT                *sshSITTarget
+	unitRegistryMu        sync.Mutex
+	activeWorkers         map[string]bool                                 // 本进程内正在处理的模型请求。
+	reworkMu              sync.Mutex                                      // 保护 AI 自动整改与无人干预开关状态
+	aiReworkStages        map[string]string                               // key=pbc+":"+itemID，记录 AI 自动整改闭环当前阶段。
+	unitAutoRework        map[string]bool                                 // key=unitID，缺省为 true（默认开启无人干预 AI 自动修复）
+	itemAutoRework        map[string]bool                                 // key=pbc+":"+itemID，单次 POST /api/items/{id}/run 的显式覆盖
+	autoReworkTriggered   map[string]string                               // key=pbc+":"+itemID -> 最近一次已触发整改的 headCodeVersion（防同代码死循环）
+	autoReworkChecking    map[string]bool                                 // key=unitID，异步无人干预检测防重入
+	autoReworkCheckQueued map[string]bool                                 // key=unitID，异步无人干预检测尾随合并
 	autoReworkLauncher    func(pbc, itemID, actor string, startRound int) // 单测可注入自定义自动修复执行器；生产默认走 runAutonomousAIReworkLoopWithOpts
-	reviewMu            sync.Mutex                      // 保护 aiReviewStages
-	aiReviewStages      map[string]string               // key=pbc+"/"+itemID，记录 AI 代码评审实时阶段（#IL289Z）。
-	checkReviewMu       sync.Mutex                      // 保护 checkReviewStatus
-	checkReviewStatus   map[string]*checkAIReviewStatus // key=pbc，记录验证页 AI 协助预审实时进度。
-	storyDAGMu          sync.Mutex                      // 保护 storyDAG 与 mergeQueue 的懒初始化
-	storyDAG            *storyDAGScheduler
-	mergeQueue          *StoryMergeQueue
-	workerTrackerMu     sync.Mutex // 保护 workerTracker 懒初始化
-	workerTracker       *WorkerActivityTracker
-	workerHistoryMu     sync.Mutex // 保护平台员工历史回溯 5s 轻量缓存
-	workerHistoryCache  *workerHistoryCacheEntry
-	workerPersistWG     sync.WaitGroup // 追踪平台员工执行记录异步落账协程
+	reviewMu              sync.Mutex                                      // 保护 aiReviewStages
+	aiReviewStages        map[string]string                               // key=pbc+"/"+itemID，记录 AI 代码评审实时阶段（#IL289Z）。
+	checkReviewMu         sync.Mutex                                      // 保护 checkReviewStatus
+	checkReviewStatus     map[string]*checkAIReviewStatus                 // key=pbc，记录验证页 AI 协助预审实时进度。
+	storyDAGMu            sync.Mutex                                      // 保护 storyDAG 与 mergeQueue 的懒初始化
+	storyDAG              *storyDAGScheduler
+	mergeQueue            *StoryMergeQueue
+	workerTrackerMu       sync.Mutex // 保护 workerTracker 懒初始化
+	workerTracker         *WorkerActivityTracker
+	workerHistoryMu       sync.Mutex // 保护平台员工历史回溯 5s 轻量缓存
+	workerHistoryCache    *workerHistoryCacheEntry
+	workerPersistWG       sync.WaitGroup // 追踪平台员工执行记录异步落账协程
 }
 
 func NewServer(log *store.Store, d *dapr.Client, sess *Sessions, comp string) *Server {
@@ -442,6 +442,10 @@ func (s *Server) wrap(h handler) http.HandlerFunc {
 			} else if errors.Is(err, errAppendBusy) {
 				code = http.StatusConflict
 			} else if errors.Is(err, errUnitRegistrationChanged) {
+				code = http.StatusConflict
+			} else if errors.Is(err, errAgentSessionUnavailable) {
+				// 「这个 Agent 现在不能直接对话」是可纠正的选择问题（模型未接入/已停用），
+				// 回 409 与稳定错误码，比混进 500 更能说清该换一位还是先去启用（Gitee #IL2RJ3）。
 				code = http.StatusConflict
 			} else if errors.Is(err, errPrototypeRendererUnavailable) {
 				code = http.StatusServiceUnavailable

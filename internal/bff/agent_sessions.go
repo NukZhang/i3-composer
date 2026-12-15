@@ -491,15 +491,22 @@ func (s *Server) createAgentSession(w http.ResponseWriter, r *http.Request, c re
 	if !s.agentSessions.native {
 		// 演示模式沿用试点入口：单轮草稿与 /turns 只在原生模式提供，
 		// 演示只开放项目 Goal 会话与消息队列，避免出现两套并存的会话语义。
-		var body *struct{}
+		// agentId（Gitee #IL2RJ3）在演示模式同样可指定：会话归属校验一项不减。
+		var body *struct {
+			AgentID string `json:"agentId,omitempty"`
+		}
 		if err := decodeAgentSessionBody(w, r, &body); err != nil {
 			return err
 		}
 		if body == nil {
 			return errBadRequest
 		}
+		agentID, err := s.sessionCreationAgent(r.Context(), strings.TrimSpace(body.AgentID))
+		if err != nil {
+			return err
+		}
 		p := store.SessionCreated{
-			ID: rand.Text(), AgentID: agentexec.SuperAgentID,
+			ID: rand.Text(), AgentID: agentID,
 			DraftVersion: s.agentSessions.draft.Version(), OwnerDigest: principal,
 		}
 		f, err := s.Log.Append(r.Context(), store.SessionLedger(p.ID), store.FactSessionCreated, c.Role.String(), p,
@@ -519,6 +526,9 @@ func (s *Server) createAgentSession(w http.ResponseWriter, r *http.Request, c re
 		ProjectID string `json:"projectId,omitempty"`
 		Title     string `json:"title,omitempty"`
 		RequestID string `json:"requestId,omitempty"`
+		// AgentID 是「正在跟谁说话」（Gitee #IL2RJ3）。空或 superagent 保持既有语义；
+		// 指定具体 Agent 只允许无项目绑定的会话，项目协调仍是 SuperAgent 独占。
+		AgentID string `json:"agentId,omitempty"`
 	}
 	if err := decodeAgentSessionBody(w, r, &body); err != nil {
 		return err
@@ -536,12 +546,26 @@ func (s *Server) createAgentSession(w http.ResponseWriter, r *http.Request, c re
 		return errBadRequest
 	}
 	ctx := r.Context()
+	requestedAgent := strings.TrimSpace(body.AgentID)
 	if projectID != "" {
+		// 项目协调会话的 Goal / Dispatch 身份只属于 SuperAgent；带别的 agentId 建项目会话
+		// 会让「和谁说」与「谁在协调」对不上，因此显式拒绝，而不是悄悄按 SuperAgent 落账。
+		if requestedAgent != "" && requestedAgent != agentexec.SuperAgentID {
+			writeSessionProblem(w, http.StatusBadRequest, "SESSION_AGENT_PROJECT_CONFLICT",
+				"项目协调会话只能由 SuperAgent 主持；具体 Agent 请开不带项目的会话")
+			return nil
+		}
 		return s.createBoundProjectSession(w, r, c, principal, projectID, requestID, title)
+	}
+	// 具体 Agent 必须是可对话的已登记主体；读不到定义或已停用直接拒绝，且不写任何事实。
+	agentID, err := s.sessionCreationAgent(ctx, requestedAgent)
+	if err != nil {
+		return err
 	}
 	id := rand.Text()
 	if requestID != "" {
-		key, err := json.Marshal([]string{"session-native/v1", principal, requestID})
+		// 幂等键带上 AgentID：同一个人对同一个 Agent 重试复用同一会话，换了对象则另开一条。
+		key, err := json.Marshal([]string{"session-native/v1", principal, requestID, agentID})
 		if err != nil {
 			return err
 		}
@@ -564,7 +588,7 @@ func (s *Server) createAgentSession(w http.ResponseWriter, r *http.Request, c re
 		return err
 	}
 	p := store.SessionCreated{
-		ID: id, AgentID: agentexec.SuperAgentID,
+		ID: id, AgentID: agentID,
 		DraftVersion: s.agentSessions.projectVersion(), OwnerDigest: principal, Title: title,
 	}
 	f, err := s.Log.AppendOp(ctx, store.SessionLedger(p.ID), "session/create", store.FactSessionCreated, c.Role.String(), p,
@@ -725,7 +749,7 @@ func (s *Server) appendAgentSessionTurn(w http.ResponseWriter, r *http.Request, 
 	if err != nil {
 		return err
 	}
-	if (!s.agentSessions.native && view.OwnerDigest != principal) || view.Session.AgentID != agentexec.SuperAgentID {
+	if (!s.agentSessions.native && view.OwnerDigest != principal) || !s.sessionAllowsAgentTurn(r.Context(), view) {
 		return ErrForbidden
 	}
 	if view.Session.Binding != nil {
@@ -797,12 +821,21 @@ func (s *Server) appendAgentSessionTurn(w http.ResponseWriter, r *http.Request, 
 		cancel()
 	}()
 	s.notifyNativeSession(c.ItemID, projectID, store.FactSessionTurnStarted, map[string]any{"turnId": input.ID})
-	// 挂装了原生会话执行器（P0-2 的 Super Agent Tool Calling）时，没绑定的自由会话也走执行器：
-	// 「空对话 → 建项目」要求模型能调用 create_project 等工具（Gitee #IL31O0），
-	// 只走草稿的话空对话里没有任何可用的业务工具。演示模式下 executor 为 nil，仍走草稿单轮，
-	// 既有语义不变。
-	if s.agentSessions.executor != nil {
-		reply, err := s.runProjectSessionExecutor(runCtx, view, store.SessionMessageRecord{
+	// 具体 Agent 的会话（Gitee #IL2RJ3）只按它自己的定义作答：SuperAgent 的执行器挂着业务工具
+	// 与 dispatch 身份，换一位去用会把准入与拍板绕过去（见 agent_session_agent.go 的取舍）。
+	var reply, runModel string
+	if view.Session.AgentID != agentexec.SuperAgentID {
+		reply, runModel, err = s.runAgentSessionTurn(runCtx, view, store.SessionMessageRecord{
+			SessionMessage: store.SessionMessage{Model: model, PageContext: pageCtx},
+			State:          "running",
+			Actor:          c.Role.String(),
+		}, history, input.Text, nil, applied.Block)
+	} else if s.agentSessions.executor != nil {
+		// 挂装了原生会话执行器（P0-2 的 Super Agent Tool Calling）时，没绑定的自由会话也走执行器：
+		// 「空对话 → 建项目」要求模型能调用 create_project 等工具（Gitee #IL31O0），
+		// 只走草稿的话空对话里没有任何可用的业务工具。演示模式下 executor 为 nil，仍走草稿单轮，
+		// 既有语义不变。
+		reply, err = s.runProjectSessionExecutor(runCtx, view, store.SessionMessageRecord{
 			SessionMessage: store.SessionMessage{ID: input.ID, Mode: "queue", Ref: store.SessionTranscriptRef{
 				Digest: artifacts.DigestOf([]byte(input.Text)), Bytes: int64(len(input.Text)),
 			}, PageContext: pageCtx, Model: model},
@@ -817,8 +850,8 @@ func (s *Server) appendAgentSessionTurn(w http.ResponseWriter, r *http.Request, 
 			writeJSON(w, http.StatusBadGateway, map[string]string{"code": "SESSION_DRAFT_FAILED", "error": "会话草稿执行失败"})
 			return nil
 		}
-		if err := r.Context().Err(); err != nil {
-			return err
+		if ctxErr := r.Context().Err(); ctxErr != nil {
+			return ctxErr
 		}
 		if len(reply) > maxSessionReply || historyBytes+len(reply) > maxSessionContext {
 			return errTooLarge
@@ -850,12 +883,13 @@ func (s *Server) appendAgentSessionTurn(w http.ResponseWriter, r *http.Request, 
 		s.recordRuleApplied(r.Context(), c.Role.String(), "superagent-turn/"+input.ID, projectID, applied)
 		s.notifyNativeSession(c.ItemID, projectID, "session.turn.completed", map[string]any{"turnId": input.ID})
 		return s.respondAgentSessionTurn(w, store.SessionTurnRecord{SessionTurn: committed, Seq: f.Seq, At: f.At}, input.Text)
+	} else {
+		reply, err = s.agentSessions.draft.RunTurn(runCtx, domain.TurnRequest{
+			SessionID: c.ItemID, ProjectID: projectID, Role: c.Role.String(),
+			TurnID: input.ID, History: history, Input: input.Text, PageContext: pageCtx, Rules: applied.Block,
+			Model: model,
+		})
 	}
-	reply, err := s.agentSessions.draft.RunTurn(runCtx, domain.TurnRequest{
-		SessionID: c.ItemID, ProjectID: projectID, Role: c.Role.String(),
-		TurnID: input.ID, History: history, Input: input.Text, PageContext: pageCtx, Rules: applied.Block,
-		Model: model,
-	})
 	if activeRun.cancelled.Load() {
 		s.notifyNativeSession(c.ItemID, projectID, "session.turn.cancelled", map[string]any{"turnId": input.ID})
 		writeSessionProblem(w, http.StatusConflict, "SESSION_TURN_CANCELLED", "会话轮次已取消")
@@ -875,8 +909,12 @@ func (s *Server) appendAgentSessionTurn(w http.ResponseWriter, r *http.Request, 
 	if s.agentSessions.native {
 		modelName, rev = s.agentSessions.draft.ModelName(), s.agentSessions.draft.Revision()
 		// 转录与账本写当轮实际使用的模型（Gitee #IL2D3K）：覆盖值优先，空值即默认。
+		// 具体 Agent 的会话记上游回报的实际模型，与 SuperAgent 的取值口径一致。
 		if model != "" {
 			modelName = model
+		}
+		if runModel != "" {
+			modelName = runModel
 		}
 	}
 	ref, err := s.putAgentSessionTranscriptMeta(input.Text, reply, modelName, rev, pageCtx)
@@ -899,7 +937,9 @@ func (s *Server) appendAgentSessionTurn(w http.ResponseWriter, r *http.Request, 
 	}
 	// 规则印记与回复同一轮落账。写在回复之后：回复没提交，就没有「这一轮用了哪版规则」
 	// 可记；写失败也不回滚回复（账本只追加），印记缺失只让事后核对该轮时判不了。
-	s.recordRuleApplied(r.Context(), c.Role.String(), "superagent-turn/"+input.ID, projectID, applied)
+	// 具体 Agent 的印记按它自己的 ID 落账（与平台员工派发同一口径）：回查「这一版 Agent 当时
+	// 用的是哪版规则」要按 Agent 认得出，混进 superagent 就分不清是谁答的。
+	s.recordRuleApplied(r.Context(), sessionAgentTurnActor(view), sessionAgentTurnKey(view, input.ID), projectID, applied)
 	s.notifyNativeSession(c.ItemID, projectID, "session.turn.completed", map[string]any{"turnId": input.ID})
 	return s.respondAgentSessionTurn(w, store.SessionTurnRecord{SessionTurn: committed, Seq: f.Seq, At: f.At}, input.Text)
 }
@@ -921,6 +961,10 @@ type sessionListItem struct {
 	PendingDecisions int    `json:"pendingDecisions"`
 	Running          bool   `json:"running"`
 	DraftVersion     string `json:"draftVersion,omitempty"`
+	// AgentID/AgentName 回显「这条会话在跟谁说话」（Gitee #IL2RJ3）：页头与历史列表据此
+	// 显示归属，不再一律写成 SuperAgent。
+	AgentID          string `json:"agentId,omitempty"`
+	AgentName        string `json:"agentName,omitempty"`
 	ConversationHref string `json:"conversationHref"`
 }
 
@@ -974,7 +1018,7 @@ func (s *Server) listAgentSessions(w http.ResponseWriter, r *http.Request, c req
 		if projectFilter != "" && projectID != projectFilter {
 			continue
 		}
-		items = append(items, s.buildSessionListItem(view, projectID, goalID, dispatchID, showText))
+		items = append(items, s.buildSessionListItem(ctx, view, projectID, goalID, dispatchID, showText))
 	}
 	sort.SliceStable(items, func(i, j int) bool {
 		if items[i].UpdatedAt != items[j].UpdatedAt {
@@ -992,7 +1036,7 @@ func (s *Server) listAgentSessions(w http.ResponseWriter, r *http.Request, c req
 	return nil
 }
 
-func (s *Server) buildSessionListItem(view store.SessionView, projectID, goalID, dispatchID string, showText bool) sessionListItem {
+func (s *Server) buildSessionListItem(ctx context.Context, view store.SessionView, projectID, goalID, dispatchID string, showText bool) sessionListItem {
 	running := view.Active != "" || s.agentSessions.isRunning(view.Session.ID)
 	status := "idle"
 	if running {
@@ -1074,6 +1118,13 @@ func (s *Server) buildSessionListItem(view store.SessionView, projectID, goalID,
 	if projectID != "" {
 		href = conversationHref(projectID, view.Session.ID)
 	}
+	// 具体 Agent 的会话在页头显示归属；读不到定义时只回 ID，不编名字。
+	agentName := ""
+	if view.Session.AgentID != "" && view.Session.AgentID != agentexec.SuperAgentID {
+		if a, err := s.sessionAgentOf(ctx, view.Session.AgentID); err == nil {
+			agentName = sessionAgentName(a)
+		}
+	}
 	return sessionListItem{
 		ID:               view.Session.ID,
 		ProjectID:        projectID,
@@ -1091,6 +1142,8 @@ func (s *Server) buildSessionListItem(view store.SessionView, projectID, goalID,
 		PendingDecisions: pendingDecisions,
 		Running:          running,
 		DraftVersion:     view.Session.DraftVersion,
+		AgentID:          view.Session.AgentID,
+		AgentName:        agentName,
 		ConversationHref: href,
 	}
 }
@@ -1114,7 +1167,7 @@ func (s *Server) cancelAgentSession(w http.ResponseWriter, r *http.Request, c re
 		return err
 	}
 	if !s.agentSessions.native {
-		if view.OwnerDigest != principal || view.Session.AgentID != agentexec.SuperAgentID {
+		if view.OwnerDigest != principal || !s.sessionAllowsAgentTurn(r.Context(), view) {
 			return ErrForbidden
 		}
 		if view.Session.Binding != nil {

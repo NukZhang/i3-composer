@@ -38,6 +38,9 @@ const initialItemParam = params.get('item') || '';
 const initialItemUnitParam = params.get('itemUnit') || '';
 const initialGroupParam = params.get('group') || '';
 const initialRunParam = params.get('run') || '';
+// agentId 是「正在跟谁说话」（Gitee #IL2RJ3）：从 Agent 工厂卡片进来时带上，
+// 新建的会话与 SuperAgent 共用同一个入口，只把当事人换掉。
+const initialAgentParam = (params.get('agentId') || '').trim();
 
 // 两态共用 /conversation：明确指定 ?view=chat 或带 ?session=（且未强制 view=kanban/board）直接进入对话视图，
 // 其余进入看板并严格按 URL 的 project / unit / group / item 恢复筛选与详情选中态。
@@ -52,6 +55,8 @@ const view = ref(
 );
 const sessionId = ref(initialSessionParam);
 const activeProjectId = ref(initialProjectParam);
+// 当前要对话的 Agent：新建会话时落账给服务端，页头据此显示「正在和谁说话」。
+const targetAgentId = ref(initialAgentParam);
 const activeUnitId = ref(initialUnitParam);
 // 从看板切入 Super Agent 协作时记录关联的工作项上下文，发送消息自动携带 pageContext。
 const collabContext = ref(
@@ -104,6 +109,34 @@ let goalRequestId;
 const pageLifetime = new AbortController();
 
 const binding = computed(() => session.value?.binding);
+// 页头与气泡上的「和谁说话」：以服务端回执的 agentId 为准，读不到就用 URL 指定的那位，
+// 都没有时保持既有称呼 SuperAgent。名字按需从 /api/agents/{id} 读，读不到就退回 ID——
+// 页头要能说清「正在和谁说话」，但不能为了这一行字把整份 agents 投影拉进对话页。
+const agentNames = ref({});
+const conversationAgentLabel = computed(() => {
+  const id = String(session.value?.agentId || targetAgentId.value || '').trim();
+  if (!id || id === 'superagent') return 'SuperAgent';
+  return String(agentNames.value[id] || id);
+});
+// 页头标题：与具体 Agent 说话时写清是哪一位，与 SuperAgent 时保持原文案（既有页面断言不变）。
+const conversationTitle = computed(() => (
+  conversationAgentLabel.value === 'SuperAgent'
+    ? '与 SuperAgent 的对话'
+    : '与 ' + conversationAgentLabel.value + ' 的对话'
+));
+// resolveAgentName 把当前当事人补成一个名字；失败时保持 ID，页面不因此报错。
+async function resolveAgentName(id) {
+  const key = String(id || '').trim();
+  if (!key || key === 'superagent' || agentNames.value[key]) return;
+  try {
+    const a = await api.agent(key);
+    const label = String(a?.n || a?.name || '').trim();
+    if (label) agentNames.value = { ...agentNames.value, [key]: label };
+  } catch {
+    /* 名字读不到只是显示退回 ID，不影响对话 */
+  }
+}
+
 const canQueue = computed(() => capabilities.value.sendModes.includes('queue'));
 const canSteer = computed(() => capabilities.value.sendModes.includes('steer') && !!activeTurnId.value);
 const staleSteer = computed(() => mode.value === 'steer' && (!canSteer.value || steerTarget.value !== activeTurnId.value));
@@ -443,8 +476,12 @@ async function readSession(scopedProject = '') {
   if (!sessionId.value) return;
   try {
     const summary = await api.session(sessionId.value, scopedProject);
-    if (summary?.id !== sessionId.value || summary.agentId !== 'superagent' ||
-        (summary.binding && (summary.binding.purpose !== 'coordinator' || !summary.binding.projectId ||
+    // 会话当事人可以是 SuperAgent，也可以是具体 Agent（Gitee #IL2RJ3）：只要求「有一个非空
+    // agentId」且绑定形态自洽，不再把归属写死成 superagent——那会把刚建好的 Agent 会话
+    // 判成无效摘要。项目协调会话（有 binding）仍只认 superagent，与服务端一致。
+    if (summary?.id !== sessionId.value || !String(summary.agentId || '').trim() ||
+        (summary.binding && (summary.agentId !== 'superagent' ||
+          summary.binding.purpose !== 'coordinator' || !summary.binding.projectId ||
           !summary.binding.goalId || !summary.binding.dispatchId))) {
       throw new Error('Invalid session summary');
     }
@@ -452,6 +489,7 @@ async function readSession(scopedProject = '') {
     // 的那一次刷新要顺手把导航与历史会话列表重新读一遍，否则新项目不在左栏、会话列表也还是旧的。
     const hadBinding = !!session.value?.binding;
     session.value = summary;
+    resolveAgentName(summary.agentId);
     if (summary.binding) {
       const wasUnbound = !hadBinding;
       if (summary.binding.projectId && activeProjectId.value !== summary.binding.projectId) {
@@ -566,9 +604,14 @@ async function createSession() {
   writeError.value = '';
   const project = activeProjectId.value;
   try {
+    // 从 Agent 工厂卡片进来时带 agentId（Gitee #IL2RJ3）：会话归属落成那一位；
+    // 项目协调会话仍由 SuperAgent 独占，这里只在没有项目时传。
     const created = project
       ? await api.createSessionGoal(project, goalRequestId ||= newRequestId())
-      : await createNativeSession({ requestId: goalRequestId ||= newRequestId() });
+      : await createNativeSession({
+          requestId: goalRequestId ||= newRequestId(),
+          agentId: targetAgentId.value && targetAgentId.value !== 'superagent' ? targetAgentId.value : '',
+        });
     if (!created?.id || (project && (created.binding?.projectId !== project || !created.binding.dispatchId))) {
       throw new Error('Invalid session creation response');
     }
@@ -796,6 +839,8 @@ function syncWorkspaceURL() {
       project: activeProjectId.value || '',
       unit: activeUnitId.value || '',
       session: sessionId.value || '',
+      // 当事人跟着 URL 走：刷新后新建会话仍落到同一位 Agent，而不是悄悄换回 SuperAgent。
+      agentId: targetAgentId.value && targetAgentId.value !== 'superagent' ? targetAgentId.value : '',
       item: collabContext.value?.itemId || '',
       itemUnit: '',
       group: '',
@@ -834,6 +879,7 @@ function syncWorkspaceURL() {
     item: itemParam,
     itemUnit: itemUnitParam,
     session: '',
+    agentId: '',
   });
 }
 
@@ -1618,12 +1664,20 @@ onMounted(async () => {
   await ensureSignedRole();
   // 签名 Cookie 就绪后再取模型白名单：未签名时后端只回默认模型。
   loadModelCatalog();
+  // URL 指定了当事人就先补名字：页头从第一帧起就能说清「正在和谁说话」，
+  // 不用等会话回执回来才从 ID 变成名字。
+  resolveAgentName(targetAgentId.value);
   if (view.value === 'board') {
     loadBoard();
   } else {
     await loadNav();
     if (sessionId.value) {
       await Promise.all([refreshSession(), loadSessions()]);
+    } else if (targetAgentId.value && targetAgentId.value !== 'superagent') {
+      // 从 Agent 工厂卡片进来（Gitee #IL2RJ3）：当事人已在 URL 里指定，直接开一条新会话。
+      // 这里不自动选中历史里的第一条——那可能是跟另一位说的话，页头会显示成别人的会话。
+      await loadSessions();
+      await createSession();
     } else {
       await loadSessions({ autoSelect: true });
     }
@@ -1936,7 +1990,12 @@ onUnmounted(() => {
             <main id="conversation" class="workspace-main">
               <section class="card conversation-card" aria-labelledby="conversation-title">
                 <div class="ch wrap conversation-heading">
-                  <h2 id="conversation-title">与 SuperAgent 的对话</h2>
+                  <h2 id="conversation-title">{{ conversationTitle }}</h2>
+                  <!-- 页头写清「正在和谁说话」（Gitee #IL2RJ3）：与具体 Agent 对话时补一个归属标签，
+                       SuperAgent 会话不重复标，既有页面断言保持原样。 -->
+                  <span v-if="conversationAgentLabel !== 'SuperAgent'" class="tag t-purple" data-testid="conversation-agent">
+                    {{ conversationAgentLabel }}
+                  </span>
                   <span v-if="activeProjectName" class="tag t-gray">{{ activeProjectName }}</span>
                   <span v-if="activeUnitId" class="tag t-info">{{ unitById.get(activeUnitId)?.name || activeUnitId }}</span>
                   <div class="spacer"></div>
@@ -1962,7 +2021,7 @@ onUnmounted(() => {
                         </div>
                         <div class="message message-agent">
                           <div class="message-author small">
-                            SuperAgent
+                            {{ conversationAgentLabel }}
                             <span v-if="turn.transcript.model" class="message-model small muted">模型：{{ turn.transcript.model }}</span>
                           </div>
                           <div class="message-text">{{ turn.transcript.reply }}</div>
@@ -1970,6 +2029,7 @@ onUnmounted(() => {
                       </li>
                     </ol>
                     <ConversationEvents :events="events" :session-id="sessionId"
+                      :agent-label="conversationAgentLabel"
                       @navigate="handleEventNavigate" @open-attachment="openAttachment" />
                   </template>
                   <ol v-else-if="turns.length" class="conversation-turns">
@@ -1980,7 +2040,7 @@ onUnmounted(() => {
                       </div>
                       <div class="message message-agent">
                         <div class="message-author small">
-                          SuperAgent
+                          {{ conversationAgentLabel }}
                           <!-- 转录里已有当轮实际模型（Gitee #IL2D3K）：有就显示，没有不显示。 -->
                           <span v-if="turn.transcript.model" class="message-model small muted">模型：{{ turn.transcript.model }}</span>
                         </div>
@@ -2010,7 +2070,8 @@ onUnmounted(() => {
                 <form v-if="session && !readError && (!binding || canCompose)" class="workspace-composer" @submit.prevent="sendTurn"
                   @dragover.prevent="dragActive = true" @dragleave.prevent="dragActive = false" @drop.prevent="dropFiles"
                   :class="{ 'drag-active': dragActive }" data-testid="workspace-composer">
-                  <label class="small" for="superagent-input">发给 SuperAgent</label>
+                  <!-- 输入框的称呼跟着当事人走：aria-label 仍是「发给 …」，既有用例按它找输入框。 -->
+                  <label class="small" for="superagent-input">发给 {{ conversationAgentLabel }}</label>
                   <!-- 模型选择（Gitee #IL2D3K）：只有一份模型时不可切换，也不显示下拉。 -->
                   <div class="row wrap composer-model" role="group" aria-label="本轮模型">
                     <span class="small muted">模型</span>
@@ -2059,7 +2120,7 @@ onUnmounted(() => {
                     <span class="small muted" v-else-if="!canSteer">有可插话的活跃轮次时启用。</span>
                   </div>
                   <div class="row composer-actions">
-                    <span class="small muted" role="status">{{ action === 'send' ? (binding ? '正在等待投递结果…' : '等待 SuperAgent 回复…') : '' }}</span>
+                    <span class="small muted" role="status">{{ action === 'send' ? (binding ? '正在等待投递结果…' : '等待 ' + conversationAgentLabel + ' 回复…') : '' }}</span>
                     <div class="row composer-tools">
                       <!-- 点击选择文件（Gitee #IL2D3O）：accept 与后端接受的文本类型一致。 -->
                       <input ref="fileInput" type="file" class="visually-hidden" multiple :accept="ATTACHMENT_ACCEPT"

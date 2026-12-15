@@ -34,6 +34,14 @@ import {
   workerStatusMeta,
 } from '../workerFactory.js';
 import { formatLocalTime } from '../sessionClient.js';
+import {
+  UNKNOWN_TEXT,
+  agentConversationHref,
+  canStartAgentConversation,
+  currentTaskFields,
+  productAgentCurrentTask,
+  workerCurrentTask,
+} from '../agentFactory.js';
 
 const STAGES = ['方案', '原型', '构建', '验证'];
 
@@ -126,6 +134,37 @@ function workerTasks(a) {
 
 function workerStats(a) {
   return formatWorkerStats(a?.worker?.stats);
+}
+
+// 「当前在做什么」（Gitee #IL2RJ3）：单元 · 工作项 · 阶段三段各有各的判据，
+// 读不到的格子写「判不了」，不拿别的格子顶上，也不把整行藏起来。
+function workerCurrentFields(a) {
+  return currentTaskFields(workerCurrentTask(a?.worker));
+}
+
+function workerCurrentRunning(a) {
+  return Boolean(workerCurrentTask(a?.worker).running);
+}
+
+// 阶段沿用工卡既有的说法（manual → 手动派发），但「判不了」不拿去查表：
+// 那是读不到证据的结论，不是某个阶段名，查不到就原样显示。
+function workerCurrentStage(a) {
+  const stage = workerCurrentFields(a).stage;
+  return stage === UNKNOWN_TEXT ? stage : formatWorkerStage(stage);
+}
+
+// 交付 Agent 的当前任务：挂在哪个单元、走到五阶段哪一步；工作项没有可比对的证据，
+// 那一格如实写判不了（见 agentFactory.productAgentCurrentTask 的判断依据）。
+function productCurrentFields(a) {
+  return currentTaskFields(productAgentCurrentTask(a, unitOf(a)));
+}
+
+function conversationHrefOf(a) {
+  return agentConversationHref(a?.id);
+}
+
+function canConverse(a) {
+  return canStartAgentConversation(a);
 }
 
 function baseWorkerPrompt(a) {
@@ -694,6 +733,14 @@ onBeforeUnmount(() => {
         <div class="small muted" style="margin-top: 3px">
           所属单元 {{ unitOf(a) ? unitOf(a).name : '—' }} · {{ (a.tools || []).length }} 个工具 · {{ a.model }}
         </div>
+        <!-- 当前任务（Gitee #IL2RJ3）：交付 Agent 能核对的是所属单元与五阶段进度；
+             工作项没有可比对的证据，那一格如实写「判不了」。 -->
+        <div class="wf-current-task" :data-testid="'agent-current-task-' + a.id">
+          <span class="wf-current-label">当前任务</span>
+          <span class="tag t-gray" :title="productCurrentFields(a).unit">{{ productCurrentFields(a).unit }}</span>
+          <span class="tag t-warn">工作项 {{ productCurrentFields(a).story }}</span>
+          <span class="tag t-info">{{ productCurrentFields(a).stage }}</span>
+        </div>
       </div>
       <div class="hide-sm" style="display: inline-flex; gap: 8px; align-items: center">
         <span
@@ -709,6 +756,16 @@ onBeforeUnmount(() => {
         <div class="small" :style="{ color: a.eval[0] === a.eval[1] ? 'var(--ok)' : 'var(--warn)' }">{{ a.eval[0] }}/{{ a.eval[1] }} 评测</div>
         <div class="small muted">{{ a.cost }}</div>
       </div>
+      <!-- 对话入口（Gitee #IL2RJ3）：直接和这位 Agent 说话，不在卡片里展开输入框。
+           点击冒泡会被外层 openAgent 抢走，所以这里显式 stop。 -->
+      <a
+        v-if="canConverse(a)"
+        class="btn tiny ghost wf-converse-btn"
+        :href="conversationHrefOf(a)"
+        :data-testid="'agent-converse-btn-' + a.id"
+        :title="'和新开的 ' + (a.n || a.id) + ' 会话说话'"
+        @click.stop
+      >对话</a>
       <span class="small" style="color: var(--tx-10)" v-html="icon('chev', 13)" />
     </div>
   </div>
@@ -793,6 +850,19 @@ onBeforeUnmount(() => {
 
             <div class="small muted wf-worker-duty">{{ workerDuty(a) }}</div>
 
+            <!-- 当前任务（Gitee #IL2RJ3）：单元 · 工作项 · 阶段三段分开显示；读不到的格子
+                 写「判不了」，不拿别的格子顶上。running 时标「执行中」，否则是「最近一次」。 -->
+            <div
+              class="wf-current-task"
+              :data-testid="'worker-current-task-' + a.id"
+            >
+              <span class="wf-current-label">{{ workerCurrentRunning(a) ? '当前任务' : '最近一次' }}</span>
+              <span class="tag t-gray wf-current-unit" :title="workerCurrentFields(a).unit">{{ workerCurrentFields(a).unit }}</span>
+              <span class="tag t-warn wf-current-story">{{ workerCurrentFields(a).story }}</span>
+              <span class="tag t-info wf-current-stage">{{ workerCurrentStage(a) }}</span>
+              <span v-if="!workerCurrentRunning(a)" class="small muted wf-current-hint">已结束</span>
+            </div>
+
             <div class="wf-worker-meta">
               <span class="wf-model-chip">
                 <span class="small muted">生效模型</span>
@@ -839,6 +909,14 @@ onBeforeUnmount(() => {
               <span v-html="icon('clock', 12)" />
               {{ isHistoryExpanded(a.id) ? '收起记录' : '工作记录' }}
             </button>
+            <!-- 对话入口（Gitee #IL2RJ3）：直接和这一位说话；停用或未登记时不给入口。 -->
+            <a
+              v-if="canConverse(a)"
+              class="btn small ghost wf-converse-btn"
+              :href="conversationHrefOf(a)"
+              :data-testid="'worker-converse-btn-' + a.id"
+              :title="'和新开的 ' + workerDisplayName(a) + ' 会话说话'"
+            >对话</a>
             <button
               type="button"
               class="btn small"
@@ -1272,6 +1350,41 @@ onBeforeUnmount(() => {
 .wf-worker-duty {
   line-height: 1.45;
   overflow-wrap: anywhere;
+}
+/* 当前任务三段（Gitee #IL2RJ3）：与卡片里其他 tag 同一套 token，只把三段收在一行，
+   窄屏时允许折行；「判不了」也走 tag 样式，不另起一套灰字。 */
+.wf-current-task {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+.wf-current-label {
+  font-size: 10.5px;
+  color: var(--tx-8);
+}
+.wf-current-unit {
+  font-size: 9.5px;
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wf-current-story {
+  font-size: 9.5px;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wf-current-stage {
+  font-size: 9.5px;
+}
+.wf-current-hint {
+  font-size: 10px;
+}
+.wf-converse-btn {
+  text-decoration: none;
+  flex: 0 0 auto;
 }
 .wf-worker-meta {
   display: flex;

@@ -347,10 +347,10 @@ func (s *Server) enqueueAgentSessionMessage(w http.ResponseWriter, r *http.Reque
 		if err := s.authorizeBoundSession(view, principal, c.Role, ActSessionSend); err != nil {
 			return err
 		}
-	} else {
-		if !s.agentSessions.native || view.Session.AgentID != agentexec.SuperAgentID {
-			return ErrForbidden
-		}
+	} else if !s.sessionAllowsAgentTurn(r.Context(), view) || (!s.agentSessions.native && view.OwnerDigest != principal) {
+		// 无项目绑定的会话（含指定具体 Agent 的会话，Gitee #IL2RJ3）不再只认 SuperAgent：
+		// 原生模式按签名角色放行，其余模式仍要求会话所有者本人。当事人不可对话时同样拒绝。
+		return ErrForbidden
 	}
 	var in agentSessionMessageInput
 	if err := decodeAgentSessionBody(w, r, &in); err != nil {

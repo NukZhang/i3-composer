@@ -559,6 +559,12 @@ function buildWorkerStatusFromSummary(id, baseWorker, summary, defaultModel, isS
     } else if (isSynthesized && !nextWorker.stats) {
       nextWorker.stats = { totalRuns: 0, successRuns: 0, failedRuns: 0, totalTokens: 0 };
     }
+
+    // 当前任务（Gitee #IL2RJ3）：由服务端一次性算好「在哪个单元·工作项·阶段」。
+    // 旧部署没有这个字段时保持 undefined，页面据此显示「判不了」，而不是当成空闲。
+    if (summary.currentTask && typeof summary.currentTask === 'object') {
+      nextWorker.currentTask = summary.currentTask;
+    }
   }
 
   if (isSynthesized) {
@@ -605,7 +611,9 @@ export function mergeWorkerActivity(workers, activityResp) {
       || (item.config && typeof item.config === 'object')
       || typeof item.running === 'boolean'
       || typeof item.activeCount === 'number'
-      || typeof item.maxConcurrency === 'number';
+      || typeof item.maxConcurrency === 'number'
+      // 只带 currentTask 的条目也是按员工聚合的摘要（Gitee #IL2RJ3），别当成扁平任务漏掉。
+      || (item.currentTask && typeof item.currentTask === 'object');
     if (isSummary) {
       summaryByAgent.set(id, item);
     } else if (item.taskId || item.stage || item.storyId || item.unit) {

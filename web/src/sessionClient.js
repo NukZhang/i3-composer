@@ -46,11 +46,14 @@ export function listSessions({ project = '', limit = 30 } = {}, signal) {
 }
 
 // 原生模式下创建会话（带 projectId 时直接创建项目协调会话，不带时创建自由会话）。
-export function createNativeSession({ projectId = '', title = '', requestId = '' } = {}) {
+// agentId 是「正在跟谁说话」（Gitee #IL2RJ3）：只有不带 projectId 时才生效——
+// 项目协调会话由 SuperAgent 独占，服务端会按绑定身份拒绝其它 Agent。
+export function createNativeSession({ projectId = '', title = '', requestId = '', agentId = '' } = {}) {
   const body = {};
   if (projectId) body.projectId = projectId;
   if (title) body.title = title;
   if (requestId) body.requestId = requestId;
+  if (agentId && !projectId) body.agentId = agentId;
   return sessionFetch('/api/sessions', {
     method: 'POST',
     body: JSON.stringify(body),
