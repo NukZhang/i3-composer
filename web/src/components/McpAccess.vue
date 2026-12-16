@@ -123,8 +123,13 @@ watch([canRead, () => (proj.value ? proj.value.id : '')], load, { immediate: tru
     <template v-else-if="info">
       <div class="row wrap" style="gap: 8px; align-items: center; margin-bottom: 8px">
         <span class="small muted">服务端点</span>
-        <span v-if="endpoint.known" class="mono small" data-mcp-endpoint style="color: var(--info); overflow-wrap: anywhere">{{ endpoint.text }}</span>
-        <span v-else class="tag t-warn" data-mcp-endpoint-missing>{{ endpoint.text }}</span>
+        <!-- 三个互斥分支：缺地址只出告警标签；真实地址只出值；示例地址出值加提示标签。
+             不要用 v-else 串在示例标签后面——v-else 只接紧邻的 v-if，会把真实地址也标成缺地址。 -->
+        <span v-if="!endpoint.known" class="tag t-warn" data-mcp-endpoint-missing>{{ endpoint.text }}</span>
+        <template v-else>
+          <span class="mono small" data-mcp-endpoint style="color: var(--info); overflow-wrap: anywhere">{{ endpoint.text }}</span>
+          <span v-if="endpoint.sample" class="tag t-warn" data-mcp-endpoint-sample>示例 / 本机地址</span>
+        </template>
         <span class="small muted" data-mcp-endpoint-hint>{{ endpoint.hint }}</span>
       </div>
       <div class="small muted" style="margin-bottom: 8px">
@@ -164,7 +169,7 @@ watch([canRead, () => (proj.value ? proj.value.id : '')], load, { immediate: tru
       <div v-if="plain" class="honest mcp-plain" role="status" data-mcp-plain>
         <b>{{ plain.text }}</b>
         <div class="mono plain-token" style="margin-top: 6px">{{ plain.token }}</div>
-        <div class="small muted" style="margin-top: 4px">{{ plain.hint }}</div>
+        <div class="plain-hint" style="margin-top: 4px">{{ plain.hint }}</div>
         <div class="row wrap" style="gap: 8px; margin-top: 6px">
           <button class="btn small primary" @click="copy(plain.token)">复制令牌</button>
           <button class="btn small" @click="plain = null">我已保存，收起</button>
@@ -200,6 +205,11 @@ watch([canRead, () => (proj.value ? proj.value.id : '')], load, { immediate: tru
   letter-spacing: 0.02em;
   word-break: break-all;
   user-select: all;
+}
+.plain-hint {
+  color: var(--tx-4);
+  font-size: 12px;
+  line-height: 1.5;
 }
 .mcp-snippet {
   margin: 0;

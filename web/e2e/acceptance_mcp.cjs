@@ -230,6 +230,14 @@ async function main() {
 
       const endpoint = await card.locator('[data-mcp-endpoint]').textContent();
       assert.match(endpoint, /\/mcp$/);
+      // 部署方真的配了对外地址时，不许出现「示例 / 本机地址」的提示——
+      // 那条提示只属于 example.com / localhost 这类地址。
+      assert.equal(await card.locator('[data-mcp-endpoint-sample]').count(), 0,
+        '配了真实对外地址时不应标示例地址：' + endpoint);
+      // 「缺地址」标签只属于没配 I3_PUBLIC_URL 的实例。之前 v-else 接错分支，
+      // 真实地址旁边也会冒出这条告警，所以这里按选择器数一遍，必须为 0。
+      assert.equal(await card.locator('[data-mcp-endpoint-missing]').count(), 0,
+        '配了真实对外地址时不应出现「缺地址」标签：' + endpoint);
       await shot('01-config-mcp');
       console.log('PASS 配置页显示端点、方向文案与 .mcp.json 片段');
 

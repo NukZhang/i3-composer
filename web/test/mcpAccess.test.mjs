@@ -13,6 +13,7 @@ import {
   canReadTokens,
   configSnippet,
   endpointState,
+  isSampleEndpoint,
   tokenPlainOnce,
   tokenRowState,
 } from '../src/mcpAccess.js';
@@ -21,6 +22,25 @@ test('端点：配了 I3_PUBLIC_URL 给完整地址', () => {
   const s = endpointState({ endpoint: 'https://i3.example.com/mcp', mcpPath: '/mcp' });
   assert.equal(s.known, true);
   assert.equal(s.text, 'https://i3.example.com/mcp');
+});
+
+test('端点：示例域或本机回环要标「示例 / 本机地址」，值照实显示不自己换', () => {
+  for (const endpoint of [
+    'https://i3.example.com/mcp',
+    'https://example.org/mcp',
+    'http://127.0.0.1:8080/mcp',
+    'http://localhost/mcp',
+  ]) {
+    const s = endpointState({ endpoint, mcpPath: '/mcp', publicUrl: endpoint });
+    assert.equal(s.known, true);
+    assert.equal(s.sample, true, endpoint + ' 应标为示例/本机地址');
+    assert.equal(s.text, endpoint, '显示的值就是部署方配的，不替换');
+    assert.match(s.hint, /不能直接给客户机用/);
+  }
+  const real = endpointState({ endpoint: 'https://jincheng.acme.com/mcp', mcpPath: '/mcp' });
+  assert.equal(real.sample, false);
+  assert.equal(real.hint, 'MCP 端点路径：/mcp');
+  assert.equal(isSampleEndpoint('not a url'), false);
 });
 
 test('端点：没配对外地址时显示「未配置对外地址」并点名环境变量，不编地址', () => {
@@ -32,8 +52,12 @@ test('端点：没配对外地址时显示「未配置对外地址」并点名�
 });
 
 test('端点：路径被覆盖时提示里用实际路径', () => {
-  const s = endpointState({ endpoint: 'https://i3.example.com/api/v1/mcp', mcpPath: '/api/v1/mcp' });
+  const s = endpointState({ endpoint: 'https://jincheng.acme.com/api/v1/mcp', mcpPath: '/api/v1/mcp' });
   assert.equal(s.hint, 'MCP 端点路径：/api/v1/mcp');
+  // 示例域也照样给出路径，只是后面再接一句「不能直接给客户机用」。
+  const sample = endpointState({ endpoint: 'https://i3.example.com/api/v1/mcp', mcpPath: '/api/v1/mcp' });
+  assert.match(sample.hint, /MCP 端点路径：\/api\/v1\/mcp/);
+  assert.match(sample.hint, /不能直接给客户机用/);
 });
 
 test('令牌行：有效与已吊销分开，吊销带吊销人与时间', () => {

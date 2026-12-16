@@ -10,7 +10,20 @@
 export function endpointState({ endpoint, publicUrl, publicUrlEnv, mcpPath } = {}) {
   const path = mcpPath || '/mcp';
   if (endpoint) {
-    return { known: true, text: endpoint, hint: `MCP 端点路径：${path}` };
+    // 端点是部署方配的 I3_PUBLIC_URL 拼出来的，页面照实显示。若它落在 example.com /
+    // example.org / 本机回环这类「一看就不是生产地址」的域上，另标一句：否则
+    // 人会把示例地址当成可用端点照抄进 .mcp.json，客户机上只会连不上。
+    const sample = isSampleEndpoint(endpoint);
+    return {
+      known: true,
+      sample,
+      text: endpoint,
+      // 路径提示在任何情况下都给：它是部署方核对 I3_MCP_PATH 的唯一依据。
+      hint: sample
+        ? `MCP 端点路径：${path}。这是示例/本机地址（当前 I3_PUBLIC_URL=${publicUrl || endpoint}），` +
+          `不能直接给客户机用；请把它换成客户机真正能访问到的对外地址。`
+        : `MCP 端点路径：${path}`,
+    };
   }
   return {
     known: false,
@@ -18,6 +31,21 @@ export function endpointState({ endpoint, publicUrl, publicUrlEnv, mcpPath } = {
     hint: `请在服务器上设置环境变量 ${publicUrlEnv || 'I3_PUBLIC_URL'}（如 https://i3.example.com），` +
       `之后这里会给出完整端点 ${path}。`,
   };
+}
+
+// isSampleEndpoint 判断一个端点是不是「一看就不是生产地址」：示例域与本机回环。
+// 只用于加一句提醒，不改显示的值——值就是部署方配的，页面没有资格自己换一个。
+export function isSampleEndpoint(endpoint) {
+  let host = '';
+  try {
+    host = new URL(String(endpoint)).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  if (!host) return false;
+  return host === 'example.com' || host.endsWith('.example.com') ||
+    host === 'example.org' || host.endsWith('.example.org') ||
+    host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
 }
 
 // tokenRowState 是一把令牌在列表里的状态：有效 / 已吊销，拖尾是签发人与时间。

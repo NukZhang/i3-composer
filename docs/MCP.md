@@ -220,8 +220,11 @@ WorkBuddy 支持自定义连接器：`~/.workbuddy/.mcp.json` 的 `mcpServers` �
 }
 ```
 
-3. `url` 用配置页给出的服务端点（按 `I3_PUBLIC_URL` 拼）。**未配置 `I3_PUBLIC_URL` 时页面显示
-   「未配置对外地址」并点名这个环境变量**，不编一个地址出来。
+3. `url` 用配置页给出的服务端点（按 `I3_PUBLIC_URL` 拼）。三种状态互斥：
+   - 配了真实对外地址：只显示地址值。
+   - 配的是 `example.com` / `example.org` / `localhost` / `127.0.0.1` / `::1` 这类示例或本机地址：
+     值照实显示（那是部署方配的，页面不自己换），旁边另标「示例 / 本机地址」并说明不能直接给客户机用。
+   - **未配置 `I3_PUBLIC_URL`：显示「未配置对外地址」并点名这个环境变量**，不编一个地址出来。
 4. 重启 WorkBuddy（或重连 MCP），它会在握手时调 `initialize` → `notifications/initialized` → `tools/list`。
 5. 之后客户机上的 AI 即可读写该项目 BRD：列版本、取正文、提交草稿。
 
