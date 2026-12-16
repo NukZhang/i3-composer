@@ -1,0 +1,16 @@
+Waiting for table metadata lock
+{"status":"ok"} HTTP 200 time=7.065633
+app-1  | 2026-12-16T08:15:06.681Z  INFO 1 --- [projects] [ionShutdownHook] o.s.b.w.e.tomcat.GracefulShutdown        : Commencing graceful shutdown. Waiting for active requests to complete
+app-1  | 2026-12-16T08:15:12.593Z  INFO 1 --- [projects] [tomcat-shutdown] o.s.b.w.e.tomcat.GracefulShutdown        : Graceful shutdown complete
+=== RUN   TestPBCV5
+=== RUN   TestPBCV5/i3-pbc-v4
+    pbc_v5_test.go:118: 13 sha256:662a7b9cd56e91533626aa7bc7e4d8745968bfda442841c48d8612e102c2a805
+=== RUN   TestPBCV5/i3-pbc-v5
+    pbc_v5_test.go:118: 13 sha256:b6278ed2977501d2f12aca108cee513212b965010d145f512434fed0c9acd638
+--- PASS: TestPBCV5 (39.27s)
+    --- PASS: TestPBCV5/i3-pbc-v4 (15.51s)
+    --- PASS: TestPBCV5/i3-pbc-v5 (23.75s)
+PASS
+US-01 1.0.1 9 skipped sha256:e0921223aeb715ed2c84ad887cf563239e1d86ff52bad7fb89784851edff6ef6
+US-02 1.0.3 10 done sha256:91a28fb1dc9d071ba16b57a11154b2d8214bee9d944b3a3127a7ee6d23f3e32b
+US-03 1.0.4 11 done sha256:106df241609da7858b42b9830a2ce2c572fb66887c29280637ef906ce97f9dfd

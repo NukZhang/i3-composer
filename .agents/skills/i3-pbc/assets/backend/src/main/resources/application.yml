@@ -1,4 +1,5 @@
 spring:
+  lifecycle.timeout-per-shutdown-phase: 30s
   application.name: @@slug@@
   datasource:
     url: ${DM_JDBC_URL}
@@ -7,6 +8,7 @@ spring:
   sql.init.mode: never
   jackson.deserialization.fail-on-unknown-properties: true
 server:
+  shutdown: graceful
   address: 127.0.0.1
   servlet.session.cookie.same-site: strict
   servlet.session.cookie.name: PBC_@@table@@
