@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -165,44 +166,167 @@ func startProcessAndWaitListen(t *testing.T, workDir, name string, args []string
 		doneCh <- cmd.Wait()
 	}()
 
-	select {
-	case addr := <-addrCh:
-		sp := &startedProcess{
-			cmd:    cmd,
-			base:   "http://" + addr,
-			stderr: &stderrBuf,
-			done:   doneCh,
-		}
-		t.Cleanup(func() {
-			if cmd.Process != nil {
-				_ = cmd.Process.Kill()
+	// 启动与停机都按 pollInterval 采样，让短暂调度延迟不直接等于失败。
+	// 启动上限同样与被测进程无关，只是「测试判多久没输出 listen= 算失败」。
+	limit := waitLimit(t, "I3_TEST_LISTEN_WAIT", defaultListenWait)
+	start := time.Now()
+	ticker := time.NewTicker(pollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case addr := <-addrCh:
+			sp := &startedProcess{
+				cmd:    cmd,
+				base:   "http://" + addr,
+				stderr: &stderrBuf,
+				done:   doneCh,
 			}
-		})
-		waitHealthz(t, sp.base)
-		return sp
-	case err := <-doneCh:
-		t.Fatalf("进程提前退出 err=%v\nstderr:\n%s", err, stderrBuf.String())
-		return nil
-	case <-time.After(10 * time.Second):
-		_ = cmd.Process.Kill()
-		t.Fatalf("等待进程输出 listen= 超时\nstderr:\n%s", stderrBuf.String())
-		return nil
+			t.Cleanup(func() {
+				if cmd.Process != nil {
+					_ = cmd.Process.Kill()
+				}
+			})
+			waitHealthz(t, sp.base)
+			return sp
+		case err := <-doneCh:
+			t.Fatalf("进程提前退出 err=%v\nstderr:\n%s", err, stderrBuf.String())
+			return nil
+		case <-ticker.C:
+			if time.Since(start) < limit {
+				continue
+			}
+			_ = cmd.Process.Kill()
+			t.Fatalf("等待进程输出 listen= 超时：已等待 %s（测试侧上限 %s，可用 I3_TEST_LISTEN_WAIT 调整；进程仍在运行=%s）\nstderr:\n%s",
+				time.Since(start).Round(time.Millisecond), limit, aliveDesc(cmd), stderrBuf.String())
+			return nil
+		}
 	}
+}
+
+const (
+	// 测试侧等待 SIGTERM 退出的默认上限。这个值与被测进程自身的停机预算解耦：
+	// 生成的模板仍只给 srv.Shutdown 5s（生产语义不动），这里只决定「测试判多久
+	// 没退出算失败」。两者相等时机器一忙就会正好卡在边界上被判死（#IL354J）。
+	defaultShutdownWait = 15 * time.Second
+	// 测试侧等待进程输出 listen= 的默认上限。原值 10s 在四路 go test 并发时也不够：
+	// 生成模块本身要编译，进程启动前的排队全算在这 10s 里。
+	defaultListenWait = 30 * time.Second
+	// 轮询间隔。按固定间隔采样进程是否已退出，让短暂的调度延迟不再直接等于失败。
+	pollInterval = 100 * time.Millisecond
+	// 环境变量允许的上下限：低于 1s 会把断言变空，高于 10min 只会让 CI 白等。
+	minWaitLimit = time.Second
+	maxWaitLimit = 10 * time.Minute
+)
+
+// parseWaitDuration 把等待上限环境变量的文本解析成时长（time.ParseDuration 语法，
+// 如 20s、1m）。空串用默认值；解析失败或越界返回 error 而不是静默回退——静默回退
+// 会让「以为放宽了、实际没放宽」的配置错误原样退回成偶发误红。
+func parseWaitDuration(envName, raw string, def time.Duration) (time.Duration, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return def, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil {
+		return 0, fmt.Errorf("%s=%q 无法解析为时长（期望如 20s、1m）: %w", envName, raw, err)
+	}
+	if d < minWaitLimit || d > maxWaitLimit {
+		return 0, fmt.Errorf("%s=%s 超出允许范围 [%s, %s]", envName, d, minWaitLimit, maxWaitLimit)
+	}
+	return d, nil
+}
+
+func waitLimit(t *testing.T, envName string, def time.Duration) time.Duration {
+	t.Helper()
+	d, err := parseWaitDuration(envName, os.Getenv(envName), def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// aliveDesc 用 signal 0 探活给出人性化描述：能送达说明进程还在，ESRCH / 已收尸说明
+// 已退出。仅用于失败信息取证（区分「真卡死」与「机器太慢」），不参与判定。
+func aliveDesc(cmd *exec.Cmd) string {
+	if cmd.Process == nil {
+		return "未知（进程句柄已释放）"
+	}
+	if cmd.Process.Signal(syscall.Signal(0)) == nil {
+		return "是（signal 0 仍可送达）"
+	}
+	return "否（signal 0 已不可达，进程已退出但结果未送达）"
 }
 
 func (p *startedProcess) stopWithSIGTERM(t *testing.T) {
 	t.Helper()
+	limit := waitLimit(t, "I3_TEST_SHUTDOWN_WAIT", defaultShutdownWait)
+	start := time.Now()
 	if err := p.cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatalf("发送 SIGTERM 失败: %v", err)
 	}
-	select {
-	case err := <-p.done:
-		if err != nil {
-			t.Fatalf("SIGTERM 优雅停机应以 0 退出，实际 err=%v\nstderr:\n%s", err, p.stderr.String())
+	// 保留 p.done（由 cmd.Wait 的 goroutine 送入）这个结构，只把原来一次
+	// time.After 改成按 pollInterval 采样的 select 循环。
+	ticker := time.NewTicker(pollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case err := <-p.done:
+			if err != nil {
+				t.Fatalf("SIGTERM 优雅停机应以 0 退出，实际 err=%v（等待 %s）\nstderr:\n%s",
+					err, time.Since(start).Round(time.Millisecond), p.stderr.String())
+			}
+			return
+		case <-ticker.C:
+			if time.Since(start) < limit {
+				continue
+			}
+			// 临门一脚再非阻塞读一次 p.done：刚好在采样点之后退出，不该判超时。
+			select {
+			case err := <-p.done:
+				if err != nil {
+					t.Fatalf("SIGTERM 优雅停机应以 0 退出，实际 err=%v（等待 %s）\nstderr:\n%s",
+						err, time.Since(start).Round(time.Millisecond), p.stderr.String())
+				}
+				return
+			default:
+			}
+			alive := aliveDesc(p.cmd)
+			if ps := p.cmd.ProcessState; ps != nil {
+				alive += "；ProcessState=" + ps.String()
+			}
+			_ = p.cmd.Process.Kill()
+			t.Fatalf("SIGTERM 优雅停机等待 %s 后仍未退出（测试侧上限 %s，可用 I3_TEST_SHUTDOWN_WAIT 调整；进程仍在运行=%s）\nstderr:\n%s",
+				time.Since(start).Round(time.Millisecond), limit, alive, p.stderr.String())
 		}
-	case <-time.After(5 * time.Second):
-		_ = p.cmd.Process.Kill()
-		t.Fatalf("SIGTERM 优雅停机超过 5s 未退出\nstderr:\n%s", p.stderr.String())
+	}
+}
+
+func TestShutdownWaitLimitParsing(t *testing.T) {
+	cases := []struct {
+		raw     string
+		want    time.Duration
+		wantErr bool
+	}{
+		{raw: "", want: defaultShutdownWait},
+		{raw: "  ", want: defaultShutdownWait},
+		{raw: "20s", want: 20 * time.Second},
+		{raw: "1m", want: time.Minute},
+		{raw: "500ms", wantErr: true}, // 低于下限会把断言变空
+		{raw: "20m", wantErr: true},   // 高于上限只会让 CI 白等
+		{raw: "abc", wantErr: true},   // 解析失败要明确报错，不能静默回退
+		{raw: "5", wantErr: true},     // 缺单位不算合法时长
+	}
+	for _, c := range cases {
+		got, err := parseWaitDuration("I3_TEST_SHUTDOWN_WAIT", c.raw, defaultShutdownWait)
+		if c.wantErr {
+			if err == nil {
+				t.Fatalf("I3_TEST_SHUTDOWN_WAIT=%q 应报错，实际得到 %s", c.raw, got)
+			}
+			continue
+		}
+		if err != nil || got != c.want {
+			t.Fatalf("I3_TEST_SHUTDOWN_WAIT=%q 期望 %s，实际 got=%s err=%v", c.raw, c.want, got, err)
+		}
 	}
 }
 
