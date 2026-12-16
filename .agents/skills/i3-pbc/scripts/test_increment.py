@@ -93,3 +93,29 @@ class IncrementTests(unittest.TestCase):
         controller = next(k for k in patch if k.endswith('Controller.java'))
         with self.assertRaises(ValueError):
             apply({**base, controller:base[controller]+'// 手改'},corrected)
+
+    def test_value_upgrade_requires_exact_predecessor(self):
+        from unittest.mock import patch
+        from increment import API
+        for op in self.steps[2:]:
+            with self.subTest(operation=op['operation']):
+                # 用升级前同一套模板重建工作台已经提交的原文件。
+                with patch('increment.strengthen'):
+                    before = {**self.base, **apply(self.base, op)}
+                upgrade = apply(before,op)
+                actual = {**before, **upgrade}
+                fresh = {**self.base, **apply(self.base,op)}
+                for k,v in upgrade.items():
+                    self.assertFalse(k.startswith('database/'))
+                    if not k.endswith('values-upgrade.json'):
+                        self.assertEqual(v, fresh[k])
+                route = json.loads(actual[INDEX])[op['story']]['path']
+                responses = json.loads(actual[API])['paths'][route]['post']['responses']
+                self.assertEqual(responses['400']['description'],'INVALID_'+op['name'].upper()+'_VALUE')
+                panel = next(k for k in upgrade if k.endswith('.vue'))
+                self.assertIn('data-testid="'+op['name']+'-input"',actual[panel])
+                for changed in [actual, fresh, {**before,panel:before[panel]+'<!-- 手改 -->'}]:
+                    with self.assertRaises(ValueError):
+                        apply(changed,op)
+                with self.assertRaises(ValueError):
+                    apply(before,dict(op,version='20261231010101'))
