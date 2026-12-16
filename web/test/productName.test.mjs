@@ -78,3 +78,73 @@ test('代码标识本轮不改：模块路径、二进制、Cookie、交付分�
   assert.match(readRepo('internal/bff/session.go'), /sessionCookie = "i3_sess"/);
   assert.match(readSrc('storyDag.js'), /i3\/story\//);
 });
+// 文档白名单：旧名「i3 构建工作台」只允许出现在下列文件里（Gitee #IL3572）。
+// 除白名单外，仓库内任何 .md / .html 一旦带上旧名，这条用例就失败——
+// 防止新写的文档不自觉沿用已废止的产品名。
+const DOC_OLD_NAME_ALLOWED = new Map([
+  // —— 历史记录：正文按当时原样保留，只允许在文首出现「产品已更名」的注 ——
+  // 对外定位文档：标题与首段已改用新名，正文的历史叙述按原样保留并加注。
+  ['docs/whitepaper.md', '历史记录：对外定位白皮书，标题已用新名，正文历史叙述保留'],
+  // 历史原型存档：正文一个字不改，只在 <!DOCTYPE html> 之后加一条注释。
+  ['docs/prototypes/i3-composer_v2.1-wired.html', '历史记录：v2.1 原型存档，正文不改，仅文首注释'],
+  ['docs/prototypes/i3-composer_v2.3.html', '历史记录：v2.3 原型存档，正文不改，仅文首注释'],
+  ['docs/prototypes/i3-composer_v2.6.html', '历史记录：v2.6 原型存档，正文不改，仅文首注释'],
+  // 历史自测记录：数字、截图引用与实测结论是当时的证据，改原文会让记录失真。
+  ['docs/selftest-v27/自测报告.md', '历史记录：v2.7 自测报告，正文不改，仅文首加注'],
+  ['docs/selftest-v32/自测报告.md', '历史记录：v3.2 自测报告，正文不改，仅文首加注'],
+  // 历史规格与章程：写于更名之前，保留当时的措辞，仅文首加注。
+  ['docs/superpowers/specs/2026-11-26-manuals-design.md', '历史记录：2026-11-26 规格稿，正文不改，仅文首加注'],
+  ['.specify/memory/constitution.md', '历史记录：项目宪法，正文不改，仅文首加注'],
+  // —— 不加注的两个文件：它们本身就在解释旧名，重复加注反而啰嗦 ——
+  ['docs/glossary.md', '术语表禁区说明：只有在「用词禁区」一栏解释旧名已废止时才出现'],
+  ['docs/adr/0001-product-name-jincheng.md', 'ADR 决策记录：命名决策必然要写明被替换的旧名'],
+]);
+
+// 不扫的目录：node_modules 是依赖，web/dist 是构建产物，.git 是版本库自身；
+// 三者都不是仓库里被人读的文档，也不该为它们维护白名单。
+const DOC_SCAN_SKIP_DIRS = new Set(['node_modules', '.git']);
+const DOC_SCAN_SKIP_PATHS = new Set(['web/dist']);
+
+const walkDocs = (root) => {
+  const found = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        if (DOC_SCAN_SKIP_DIRS.has(entry.name)) continue;
+        const relDir = path.relative(root, path.join(dir, entry.name)).split(path.sep).join('/');
+        if (DOC_SCAN_SKIP_PATHS.has(relDir)) continue;
+        walk(path.join(dir, entry.name));
+      } else if (/\.(md|html)$/i.test(entry.name)) {
+        found.push(path.relative(root, path.join(dir, entry.name)).split(path.sep).join('/'));
+      }
+    }
+  };
+  walk(root);
+  return found;
+};
+
+test('除白名单外，仓库内没有其它 .md / .html 含旧产品名', () => {
+  const root = path.resolve(__dirname, '../..');
+  const offenders = walkDocs(root).filter((rel) => {
+    if (DOC_OLD_NAME_ALLOWED.has(rel)) return false;
+    return fs.readFileSync(path.join(root, rel), 'utf8').includes(OLD_NAME);
+  });
+  assert.deepEqual(offenders, [],
+    '以下文件含旧产品名「' + OLD_NAME + '」但不在白名单里，请改成「锦程」或补白名单与理由：\n  ' +
+    offenders.join('\n  '));
+});
+
+test('白名单里的文件确实还带着旧名，且注在文件开头', () => {
+  // 白名单不是免死金牌：文件若已被改写干净，条目就该删掉，避免清单失真。
+  const root = path.resolve(__dirname, '../..');
+  for (const rel of DOC_OLD_NAME_ALLOWED.keys()) {
+    const full = path.join(root, rel);
+    assert.ok(fs.existsSync(full), '白名单文件不存在：' + rel);
+    const text = fs.readFileSync(full, 'utf8');
+    assert.ok(text.includes(OLD_NAME), '白名单文件已无旧名，应从白名单移除：' + rel);
+    // 加注文件（glossary 与 ADR 除外）第一处旧名必须在文首 8 行内，读者打开就知道以哪个名为准。
+    if (rel === 'docs/glossary.md' || rel === 'docs/adr/0001-product-name-jincheng.md') continue;
+    const head = text.split('\n').slice(0, 8).join('\n');
+    assert.ok(head.includes('产品已更名为「锦程'), '文首缺更名注：' + rel);
+  }
+});
