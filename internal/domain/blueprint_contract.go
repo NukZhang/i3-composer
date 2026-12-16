@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"regexp"
 	"sort"
 	"strings"
 )
@@ -21,6 +20,9 @@ import (
 const (
 	SourceManualRegister = "手工登记"
 	SourceADExtract      = "抽自 AD"
+	// SourceADStructure 是「人已确认的结构化 AD」（Gitee #IL2RJA）。
+	// 它不是抽取预填：契约由人确认过、校验过，所以条目按已确认对待。
+	SourceADStructure = "AD 结构化（已确认）"
 )
 
 // BlueprintAPI 是一个单元对外提供的 HTTP 接口。
@@ -70,6 +72,9 @@ type BlueprintContractInput struct {
 	HasManual    bool
 	ADText       string
 	ADVersion    string
+	// ADStructure 是已确认的结构化 AD 契约（Gitee #IL2RJA）。非空时优先于 ADText：
+	// 人确认过的结构比散文里抽出来的摘要更接近契约本身。
+	ADStructure *ADContract
 }
 
 // ComposeBlueprintContract 把手工登记与 AD 抽取合成页面上那份契约。
@@ -110,6 +115,13 @@ func ComposeBlueprintContract(in BlueprintContractInput) BlueprintContract {
 		return out
 	}
 
+	if in.ADStructure != nil {
+		// 已确认的结构化契约直接降维成摘要，不再从正文抽一遍。
+		// 零条目也是人确认过的结论（「这个单元没有对外接口」），照实返回空表；
+		// 与正文不一致的地方会以 Conflicts 出现在 AD 页，由人去改，而不是这里静默补。
+		return blueprintContractFromStructure(*in.ADStructure, in.ADVersion)
+	}
+
 	if strings.TrimSpace(in.ADText) == "" {
 		out.Unknown = true
 		out.Missing = "单元还没有 AD 版本，也没有人工登记接口/事件——判不了"
@@ -122,6 +134,48 @@ func ComposeBlueprintContract(in BlueprintContractInput) BlueprintContract {
 	}
 	out.Unknown = true
 	out.Missing = "AD（" + in.ADVersion + "）里没有可识别的「HTTP 方法 + 路径」或「事件主题」声明——判不了"
+	return out
+}
+
+// blueprintContractFromStructure 把已确认的结构化契约降维成蓝图摘要。
+//
+// 降维而不是另抽一遍：结构化契约里的接口/事件就是蓝图要的那两条摘要，
+// 再从正文抽一次只会得到两份可能不一致的答案。
+//
+// 零条目是合法结论：人确认过「这个单元没有对外接口」，蓝图照实显示空表，
+// 不回头去猜正文。
+func blueprintContractFromStructure(c ADContract, adVersion string) BlueprintContract {
+	out := BlueprintContract{APIs: []BlueprintAPI{}, Events: []BlueprintEvent{}}
+	for _, a := range c.APIs {
+		if strings.TrimSpace(a.Path) == "" {
+			continue
+		}
+		name := strings.TrimSpace(a.Name)
+		if name == "" {
+			name = a.Method + " " + a.Path
+		}
+		out.APIs = append(out.APIs, BlueprintAPI{
+			Name: name, Method: strings.ToUpper(strings.TrimSpace(a.Method)), Path: strings.TrimSpace(a.Path),
+			Request: a.Request, Response: a.Response,
+			Source: SourceADStructure, ADVersion: adVersion, Confirmed: true,
+		})
+	}
+	for _, e := range c.Events {
+		if strings.TrimSpace(e.Topic) == "" {
+			continue
+		}
+		name := strings.TrimSpace(e.Name)
+		if name == "" {
+			name = e.Topic
+		}
+		out.Events = append(out.Events, BlueprintEvent{
+			Name: name, Topic: strings.TrimSpace(e.Topic),
+			Direction: NormalizeEventDirection(e.Direction), Payload: e.Payload,
+			Source: SourceADStructure, ADVersion: adVersion, Confirmed: true,
+		})
+	}
+	sort.SliceStable(out.APIs, func(i, j int) bool { return apiKey(out.APIs[i]) < apiKey(out.APIs[j]) })
+	sort.SliceStable(out.Events, func(i, j int) bool { return eventKey(out.Events[i]) < eventKey(out.Events[j]) })
 	return out
 }
 
@@ -149,110 +203,4 @@ func NormalizeEventDirection(raw string) string {
 	default:
 		return "pub"
 	}
-}
-
-var (
-	// 表格行或正文里「方法 + 路径」：方法后跟反引号路径或裸路径。
-	adMethodRe = regexp.MustCompile(`(?i)\b(GET|POST|PUT|PATCH|DELETE|HEAD)\b\s+` + "`?" + `(/[^` + "`" + `\s|)]*)`)
-	// 路径后面可能跟着反引号的收尾，统一剥掉。
-	adPathTrimRe = regexp.MustCompile("[`|),;:：]+$")
-	// 表格行里的方法单元格：| GET | `/x` | 说明 |
-	adTableRe = regexp.MustCompile("(?i)^\\s*\\|\\s*(GET|POST|PUT|PATCH|DELETE|HEAD)\\s*\\|\\s*`?(/[^`|\\s]*)`?\\s*\\|([^|]*)\\|")
-	// 事件主题：至少带一个点的小写标识（tag.created、fee.bill.updated）。
-	adTopicRe = regexp.MustCompile("`([a-z][a-z0-9_-]*(?:\\.[a-z0-9_-]+)+)`")
-)
-
-// ExtractADContract 从 AD 的 Markdown 里读出接口与事件声明。
-//
-// 这是预填，不是权威：抽取结果一律 Confirmed=false、Source=抽自 AD，
-// 并在条目上写明版本，方便人回查原文确认或删掉。
-//
-// 识别范围刻意保守——只认「HTTP 方法 + / 开头的路径」和「反引号里带点的主题」，
-// 宁缺毋滥：把一句普通描述误认成接口，比抽不到更糟，因为后者至少还会说判不了。
-func ExtractADContract(md, adVersion string) ([]BlueprintAPI, []BlueprintEvent) {
-	apis := []BlueprintAPI{}
-	events := []BlueprintEvent{}
-	seenAPI := map[string]bool{}
-	seenEvent := map[string]bool{}
-	for _, line := range strings.Split(md, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
-			continue
-		}
-		if m := adTableRe.FindStringSubmatch(trimmed); m != nil {
-			method := strings.ToUpper(m[1])
-			path := adPathTrimRe.ReplaceAllString(strings.TrimSpace(m[2]), "")
-			desc := strings.TrimSpace(m[3])
-			if path != "" {
-				name := desc
-				if name == "" {
-					name = method + " " + path
-				}
-				api := BlueprintAPI{
-					Name: name, Method: method, Path: path,
-					Source: SourceADExtract, ADVersion: adVersion,
-				}
-				if !seenAPI[apiKey(api)] {
-					seenAPI[apiKey(api)] = true
-					apis = append(apis, api)
-				}
-			}
-			continue
-		}
-		if m := adMethodRe.FindStringSubmatch(trimmed); m != nil {
-			method := strings.ToUpper(m[1])
-			path := adPathTrimRe.ReplaceAllString(strings.TrimSpace(m[2]), "")
-			if path != "" {
-				api := BlueprintAPI{
-					Name: strings.TrimSpace(trimmed), Method: method, Path: path,
-					Source: SourceADExtract, ADVersion: adVersion,
-				}
-				if !seenAPI[apiKey(api)] {
-					seenAPI[apiKey(api)] = true
-					apis = append(apis, api)
-				}
-			}
-		}
-		if e, ok := eventFromADLine(trimmed, adVersion); ok {
-			if !seenEvent[eventKey(e)] {
-				seenEvent[eventKey(e)] = true
-				events = append(events, e)
-			}
-		}
-	}
-	sort.SliceStable(apis, func(i, j int) bool { return apiKey(apis[i]) < apiKey(apis[j]) })
-	sort.SliceStable(events, func(i, j int) bool { return eventKey(events[i]) < eventKey(events[j]) })
-	return apis, events
-}
-
-// eventFromADLine 只在该行明确在讲事件时才抽主题。
-//
-// 为什么加这层门槛：AD 里到处是反引号（go.mod、i3/auth），
-// 不加门槛会把它们当成事件主题。
-func eventFromADLine(line, adVersion string) (BlueprintEvent, bool) {
-	lower := strings.ToLower(line)
-	signal := strings.Contains(line, "事件") || strings.Contains(line, "主题") ||
-		strings.Contains(lower, "topic") || strings.Contains(lower, "pubsub") ||
-		strings.Contains(lower, "pub/sub") || strings.Contains(lower, "pub-sub")
-	if !signal {
-		return BlueprintEvent{}, false
-	}
-	m := adTopicRe.FindStringSubmatch(line)
-	if m == nil {
-		return BlueprintEvent{}, false
-	}
-	topic := m[1]
-	// 方向按「这句话先说哪个动作」判：一句 AD 常常写成
-	// 「发布 topic X，供账单订阅」——先说的是发布方，把它判成订阅方就反了。
-	direction := "pub"
-	pubAt := firstIndex(lower, "发布", "publish", "produce", "emit")
-	subAt := firstIndex(lower, "订阅", "subscribe", "consume", "消费")
-	if subAt >= 0 && (pubAt < 0 || subAt < pubAt) {
-		direction = "sub"
-	}
-	name := topic
-	return BlueprintEvent{
-		Name: name, Topic: topic, Direction: direction,
-		Source: SourceADExtract, ADVersion: adVersion,
-	}, true
 }

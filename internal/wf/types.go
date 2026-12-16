@@ -28,11 +28,16 @@ type UnitInfo struct {
 
 // GenerationInput 是生成制品时从工作项账本读取的业务输入。
 type GenerationInput struct {
-	Unit          UnitInfo
-	Title         string
-	Change        string
-	Accept        []string
-	ADText        string
+	Unit   UnitInfo
+	Title  string
+	Change string
+	Accept []string
+	ADText string
+	// ADContract 是已确认的结构化 AD 契约（Gitee #IL2RJA）：只有人确认且校验通过时才有值。
+	// 代码生成以它为准；nil 表示回退到 ADText，回退原因写在 ADStructure。
+	ADContract *domain.ADContract `json:"adContract,omitempty"`
+	// ADStructure 是「这一版 AD 的契约以谁为准」的结论（含未确认草稿与回退原因）。
+	ADStructure   *domain.ADResolution `json:"adStructure,omitempty"`
 	ProtoDigest   string
 	ProtoFileName string
 }

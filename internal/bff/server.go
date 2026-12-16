@@ -343,6 +343,10 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/artifacts/upload", s.wrap(s.uploadArtifact))
 	m.HandleFunc("POST /api/backlog/import", s.wrap(s.importBacklogMarkdown))
 	m.HandleFunc("GET /api/artifacts/versions", s.wrap(s.artifactVersions))
+	// AD 结构化（Gitee #IL2RJA）：结构视图只读；抽取与确认各落一版新的 AD 草稿。
+	m.HandleFunc("GET /api/artifacts/ad-structure", s.wrap(s.adStructure))
+	m.HandleFunc("PUT /api/artifacts/ad-structure", s.wrap(s.saveADStructure))
+	m.HandleFunc("GET /api/artifacts/ad-structure/version", s.wrap(s.adVersionStructure))
 	m.HandleFunc("GET /api/facts", s.wrap(s.facts))
 	// v2.6：Agent 编排、构建、试跑、沉淀用例；知识库问题单
 	m.HandleFunc("PUT /api/agents/{id}/flow", s.wrap(s.agentFlow))

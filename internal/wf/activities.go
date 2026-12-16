@@ -509,7 +509,16 @@ func generationInput(unit UnitInfo, in Input, v *store.View) GenerationInput {
 			input.Accept = item.Accept
 		}
 		if vs := v.Versions[domain.AD]; len(vs) > 0 {
-			input.ADText = vs[len(vs)-1].MD
+			ad := vs[len(vs)-1]
+			input.ADText = ad.MD
+			// 结构化 AD（#IL2RJA）：契约以谁为准由 domain 判，这里只照结论传下去。
+			// 未确认 / 有阻断 / 没结构时 ADContract 为 nil，生成侧照旧读正文，
+			// 回退原因随 ADStructure 一起给出去，页面和台账都看得到。
+			res := domain.ResolveADStructure(unit.ID, ad)
+			input.ADStructure = &res
+			if c, ok := domain.ConfirmedADContract(unit.ID, ad); ok {
+				input.ADContract = c
+			}
 		}
 		// 读取单元最新已上传的 HTML 原型引用（只传内容寻址 digest，避免大体积 HTML 膨胀工作流状态）。
 		var protoSeq int

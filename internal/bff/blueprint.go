@@ -180,6 +180,10 @@ func (s *Server) blueprintContractFor(r *http.Request, unitID string, bv *store.
 	}
 	if ver, ok := latestAD(v); ok {
 		in.ADText, in.ADVersion = ver.MD, ver.V
+		// 已确认的结构化 AD 优先（Gitee #IL2RJA）：人确认过的契约比正文抽出来的摘要更准确。
+		if c, ok := domain.ConfirmedADContract(unitID, ver); ok {
+			in.ADStructure = c
+		}
 	}
 	return domain.ComposeBlueprintContract(in)
 }

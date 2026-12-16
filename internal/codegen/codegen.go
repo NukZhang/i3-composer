@@ -30,13 +30,18 @@ type Spec struct {
 	Kind        string   // pbc | agent | hybrid
 	Profile     string   // 业务 PBC 的制品类型，空表示无领域模板
 	DemoBilling bool     // 保留显式演示数据的缴费模板
-	Accept        []string // 账本中由业务人员填写的工作项口径
-	ADText        string   // 单元最新 AD 架构正文，用于按架构声明选择技术栈
-	ProtoHTML     string   // 单元最新已上传的 HTML 交互原型全文，用于 100% 还原原型界面
-	ProtoFileName string   // 原型文件名（如 prototype.html）
-	Title         string   // 工作项标题
-	Change      string   // new | feature | defect | backlog | doc
-	At          string   // 时间戳
+	Accept      []string // 账本中由业务人员填写的工作项口径
+	ADText      string   // 单元最新 AD 架构正文，用于按架构声明选择技术栈
+	// ADContract 是**已确认**的结构化 AD 契约（Gitee #IL2RJA）。非 nil 时它就是
+	// 本单元的权威契约：生成上下文（代码里的契约文件、文档的契约段落）一律读它，
+	// 而不是再从 ADText 里猜。nil 表示回退到 ADText——回退原因由调用方写进
+	// ADStructure（未确认 / 有阻断 / 没有结构），生成器不自己发明一句解释。
+	ADContract    *domain.ADContract
+	ProtoHTML     string // 单元最新已上传的 HTML 交互原型全文，用于 100% 还原原型界面
+	ProtoFileName string // 原型文件名（如 prototype.html）
+	Title         string // 工作项标题
+	Change        string // new | feature | defect | backlog | doc
+	At            string // 时间戳
 }
 
 // Acceptance 是一条验收标准。
@@ -212,4 +217,20 @@ func JSON(v any) string {
 		return "{}"
 	}
 	return string(b)
+}
+
+// ADContractFiles 把已确认的结构化 AD 契约落成生成上下文里的一个文件（Gitee #IL2RJA）。
+//
+// 为什么落成文件而不是塞进模板字符串：契约要能被生成侧和评审侧按字段读，
+// JSON 不依赖渲染风格；同一份契约渲染出的字节与顺序都是确定的，digest 可复算。
+//
+// 只有 ADContract 非 nil（已确认且校验通过）时才产出。未确认时返回空表——
+// 宁可不带契约，也不能把一份没人确认过的结构当成权威塞进交付物。
+func ADContractFiles(s Spec) map[string]string {
+	if s.ADContract == nil {
+		return nil
+	}
+	return map[string]string{
+		"ad-contract.json": domain.RenderADContract(*s.ADContract),
+	}
 }

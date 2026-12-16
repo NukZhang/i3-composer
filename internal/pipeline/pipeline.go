@@ -90,7 +90,9 @@ func specOf(in wf.GenerationInput) codegen.Spec {
 		Change:   in.Change,
 		Accept:   in.Accept,
 		ADText:   in.ADText,
-		At:       stamp(),
+		// 已确认的结构化契约原样带进生成上下文（#IL2RJA）；没有就是 nil，回退到 ADText。
+		ADContract: in.ADContract,
+		At:         stamp(),
 	}
 }
 
@@ -152,11 +154,28 @@ func (p *Pipeline) Code(_ context.Context, in wf.GenerationInput) (map[string]st
 		for _, f := range codegen.JavaVueFiles(spec) {
 			out[f.Path] = f.Content
 		}
+		// 已确认的结构化契约同样进这一条生成上下文（#IL2RJA）：前端接口与后端控制器
+		// 都按它对齐，而不是再从 AD 散文里读一遍。
+		for p, content := range codegen.ADContractFiles(spec) {
+			if _, taken := out[p]; taken {
+				continue
+			}
+			out[p] = content
+		}
 		return out, nil
 	}
 	out := map[string]string{}
 	for _, f := range codegen.Files(spec) {
 		out[f.Path] = f.Content
+	}
+	// 已确认的结构化 AD 契约放进生成上下文（#IL2RJA）：代码与评审都能按字段读，
+	// 不用再从散文里猜。没有已确认契约时 ADContractFiles 返回空表，这里什么也不加——
+	// 未确认的结构不会出现在交付物里，回退原因写在 ADStructure 上。
+	for p, content := range codegen.ADContractFiles(spec) {
+		if _, taken := out[p]; taken {
+			continue
+		}
+		out[p] = content
 	}
 	return out, nil
 }

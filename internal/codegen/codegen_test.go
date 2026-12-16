@@ -129,3 +129,33 @@ func TestTermsFollowTitle(t *testing.T) {
 		t.Fatalf("认不出来的标题不该假设金额口径，实际 %+v", other.Terms())
 	}
 }
+
+// 结构化 AD 契约落成生成上下文里的一个文件（Gitee #IL2RJA）。
+//
+// 只有已确认的契约才落：未确认（nil）时一个文件都不加——没有契约比
+// 一份没人确认过的契约更安全。
+func TestADContractFilesOnlyForConfirmedContract(t *testing.T) {
+	if got := ADContractFiles(Spec{UnitID: "fee", ADText: "# 老正文\n"}); len(got) != 0 {
+		t.Fatalf("没有已确认契约时不该产出文件：%v", got)
+	}
+	c := &domain.ADContract{
+		Confirmed: true, ConfirmedBy: "PO", ConfirmedAt: "12-16 10:00",
+		APIs: []domain.ADAPI{{Method: "get", Path: "/api/fees", Response: "id"}},
+	}
+	files := ADContractFiles(Spec{UnitID: "fee", ADContract: c})
+	body, ok := files["ad-contract.json"]
+	if !ok {
+		t.Fatalf("已确认契约应落成文件：%v", files)
+	}
+	if !strings.Contains(body, `"path": "/api/fees"`) || !strings.Contains(body, `"confirmed": true`) {
+		t.Fatalf("文件内容应是那份契约：%s", body)
+	}
+	if !strings.Contains(body, `"method": "GET"`) {
+		t.Fatalf("渲染时方法应被收敛成大写，保证字节可复算：%s", body)
+	}
+	// 同一份契约渲染两次必须一模一样：它会影响代码制品的 digest。
+	again := ADContractFiles(Spec{UnitID: "fee", ADContract: c})["ad-contract.json"]
+	if again != body {
+		t.Fatal("同一份契约的渲染结果必须稳定")
+	}
+}

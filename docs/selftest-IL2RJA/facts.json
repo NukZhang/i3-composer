@@ -1,0 +1,67 @@
+{
+ "facts": [
+  {
+   "actor": "PA",
+   "at": "2026-12-16T04:26:36Z",
+   "payload": {
+    "at": "12-16 04:26",
+    "by": "PA",
+    "md": "# 收费缴费 · 技术设计\n\n## 1. 组件\n\n| 名称 | 类型 | 职责 | 端口 |\n|---|---|---|…（全文见 facts 原文）",
+    "note": "确认结构化契约",
+    "source": "手动编辑",
+    "st": "draft",
+    "t": "ad",
+    "v": "1.0.3"
+   },
+   "seq": 4,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "PA",
+   "at": "2026-12-16T04:26:33Z",
+   "payload": {
+    "at": "12-16 04:26",
+    "by": "PA",
+    "md": "# 收费缴费 · 技术设计\n\n## 1. 组件\n\n| 名称 | 类型 | 职责 | 端口 |\n|---|---|---|…（全文见 facts 原文）",
+    "note": "按正文抽取结构化契约",
+    "source": "手动编辑",
+    "st": "draft",
+    "t": "ad",
+    "v": "1.0.2"
+   },
+   "seq": 3,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "PA",
+   "at": "2026-12-16T04:26:30Z",
+   "payload": {
+    "at": "12-16 04:26",
+    "by": "PA",
+    "md": "# 收费缴费 · 技术设计\n\n## 1. 组件\n\n| 名称 | 类型 | 职责 | 端口 |\n|---|---|---|…（全文见 facts 原文）",
+    "note": "结构化验收正文",
+    "source": "手动编辑",
+    "st": "draft",
+    "t": "ad",
+    "v": "1.0.1"
+   },
+   "seq": 2,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "PA",
+   "at": "2026-12-16T04:26:30Z",
+   "payload": {
+    "agentId": "",
+    "kind": "pbc",
+    "name": "收费缴费",
+    "profile": "",
+    "registrySeq": 40
+   },
+   "seq": 1,
+   "type": "unit.created"
+  }
+ ],
+ "pbc": "adbpaadp951",
+ "note": "本轮验收单元 adbpaadp951 的 /api/facts 摘录（RUN_TAG=adp…，隔离实例 il2rja）。正文 md 已截断，结构对象按约定不在标量摘要里。"
+}

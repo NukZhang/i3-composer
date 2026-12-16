@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -50,6 +51,49 @@ func testSpec() codegen.Spec {
 }
 
 func filesOf(s codegen.Spec) []codegen.File { return codegen.Files(s) }
+
+// 已确认的结构化 AD 契约要进生成上下文；未确认/没有结构时不能带进去（Gitee #IL2RJA）。
+func TestCodeUsesConfirmedADContractAsGenerationContext(t *testing.T) {
+	ctx := t.Context()
+	pipe := newTestPipeline(t)
+	unit := wf.UnitInfo{ID: "visitor", Kind: "pbc"}
+
+	confirmed := &domain.ADContract{
+		Confirmed: true, ConfirmedBy: "PO", ConfirmedAt: "12-16 10:00",
+		APIs: []domain.ADAPI{{Method: "GET", Path: "/api/visitor/passes", Response: "id"}},
+	}
+	files, err := pipe.Code(ctx, wf.GenerationInput{
+		Unit: unit, Title: "访客通行凭证", ADText: "# 老正文\n", ADContract: confirmed,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := files["ad-contract.json"]
+	if !ok {
+		t.Fatalf("已确认的契约应写进生成上下文：%v", keysOf(files))
+	}
+	if !strings.Contains(got, "/api/visitor/passes") || !strings.Contains(got, `"confirmed": true`) {
+		t.Fatalf("上下文里应是那份已确认的契约：%s", got)
+	}
+
+	// 未确认（nil）时什么都不加：没有契约比一份没人确认过的契约更安全。
+	plain, err := pipe.Code(ctx, wf.GenerationInput{Unit: unit, Title: "访客通行凭证", ADText: "# 老正文\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := plain["ad-contract.json"]; ok {
+		t.Fatal("没有已确认契约时不该产出契约文件")
+	}
+}
+
+func keysOf(m map[string]string) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
 
 // 全链路：生成 → 构建 → 产物仓库 → 部署 → 健康检查 → 停止。
 //

@@ -102,6 +102,15 @@ type Version struct {
 	// 而不是拿「从哪一版派生」（DF）冒充改动范围（#IL0GEU）。
 	Base    string   `json:"base,omitempty"`
 	Changed []string `json:"changed,omitempty"`
+	// Structured 是 AD 的结构化契约（Gitee #IL2RJA）。
+	//
+	// 为什么与 Markdown 同版本落账、而不是另开一条事实：结构化区块描述的是
+	// 「这一版 AD 声明了什么」，它和 MD 正文是同一次编辑的两面——分两条事实
+	// 就会出现「MD 是 1.0.3、结构是 1.0.1」这种对不上的组合，重放时无法判定
+	// 以谁为准。字段放在版本里，老版本没有它就是 omitempty，重放不受影响。
+	//
+	// 只有 AD 会有它；其它制品的版本即使带上了也不参与任何判定。
+	Structured *ADContract `json:"structured,omitempty"`
 }
 
 // Tree 是一棵制品树的快照：制品 → 版本号。

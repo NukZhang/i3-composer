@@ -6,6 +6,16 @@ import { S, refresh, currentUnit, unitKind, currentAgent, toast } from '../store
 import { api } from '../api.js';
 import { icon } from '../icons.js';
 import { latest, findVer, drafts, staleList, kindCls, kindText, PLAN_ARTS, ART, nextCommitNo, nextTag } from '../derive.js';
+import {
+  authorityMeta,
+  conflictText,
+  countsText,
+  dependencyState,
+  directionText,
+  issuesOf,
+  methodBadge,
+  structureTitle,
+} from '../adStructure.js';
 
 const versions = computed(() => (S.state && S.state.versions) || {});
 const commits = computed(() => (S.state && S.state.commits) || []);
@@ -117,12 +127,35 @@ async function openVersion(v) {
   } catch (err) {
     toast(err.message, 'err');
   }
+  // AD 结构化（#IL2RJA）：读旧版本时，结构区块跟着切到那一版的结构，
+  // 而不是继续显示最新版——否则「正文是 1.0.1、结构是 1.0.3」会被读成一份契约。
+  await loadReadStructure();
+}
+
+// readStructure 是正在阅读的那一版的结构结论；不在阅读态时为 null。
+const readStructure = ref(null);
+
+async function loadReadStructure() {
+  if (!isAD.value || !reading.value) {
+    readStructure.value = null;
+    return;
+  }
+  const v = reading.value;
+  try {
+    const j = await api.adStructureOfVersion(S.pbcId, v);
+    if (reading.value !== v) return; // 阅读版已切换：迟到的响应不覆盖
+    readStructure.value = j;
+  } catch (e) {
+    readStructure.value = null;
+    toast(e.message, 'err');
+  }
 }
 
 function backToLatest() {
   reading.value = '';
   readText.value = '';
   readMeta.value = null;
+  readStructure.value = null;
 }
 
 function openArt(t) {
@@ -165,6 +198,107 @@ async function addAnnotationRound() {
     toast(e.message, 'err');
   }
   await refresh();
+}
+
+// ---------- AD 结构化（Gitee #IL2RJA） ----------
+//
+// 三个约定：
+//   - 结构视图只读接口给结论，页面不自己判「以谁为准」；
+//   - 抽取与确认都是真实写入（各落一版新草稿），成功后重新拉全量；
+//   - 未确认 / 对不上蓝图时把原因原样显示，不写成「已生效」。
+const adStruct = ref(null);
+const adStructError = ref('');
+const adStructBusy = ref(false);
+
+const isAD = computed(() => S.editArt === 'ad');
+const adAuthority = computed(() => authorityMeta(adRes.value));
+const adCounts = computed(() => countsText(adCountsSource.value && adCountsSource.value.counts));
+// readingView 是「正在读的那一版」的结构结论；不在阅读态时为空。
+// 阅读旧版时，结构区块跟着切到那一版，而不是继续显示最新版。
+const readingView = computed(() => (reading.value && readStructure.value ? readStructure.value : null));
+const adRes = computed(() => {
+  if (reading.value) return (readingView.value && readingView.value.resolution) || null;
+  return (adStruct.value && adStruct.value.resolution) || null;
+});
+const adCountsSource = computed(() =>
+  reading.value ? (readingView.value && readingView.value.resolution) || null : adRes.value,
+);
+// 明细看「当前生效那一份」：以结构为准时是已确认结构，否则是正文预填。
+const adShown = computed(() => {
+  const r = adRes.value;
+  if (!r) return null;
+  return r.authority === 'structure' ? r.structure || null : r.preview || null;
+});
+const adIssues = computed(() => issuesOf(adRes.value && adRes.value.issues));
+const adConflictLines = computed(() => conflictText(adRes.value && adRes.value.conflicts));
+const adDeps = computed(() =>
+  reading.value ? { state: 'unknown', text: '判不了', detail: '读的是历史版本：依赖核对只对最新版做，历史版本不重判', tone: 't-gray' }
+    : dependencyState(adStruct.value && adStruct.value.blueprint),
+);
+const adTitle = computed(() =>
+  structureTitle(reading.value || (adStruct.value && adStruct.value.version), adRes.value),
+);
+// 只有「还没确认过」的结构才给人按确认：抽取出来的预填也算（那是人要确认的对象）。
+// 读历史版本时不能确认——确认落的是最新版，不是正在读的这一版。
+const canConfirmNow = computed(() => !reading.value && !!(adStruct.value && adStruct.value.canConfirm));
+const adStructureJSON = computed(() => {
+  const c = adShown.value;
+  return c ? JSON.stringify(c, null, 2) : '';
+});
+
+async function loadADStructure() {
+  if (!isAD.value || !S.pbcId) {
+    adStruct.value = null;
+    adStructError.value = '';
+    return;
+  }
+  try {
+    adStruct.value = await api.adStructure(S.pbcId);
+    adStructError.value = '';
+  } catch (e) {
+    // 还没有 AD 版本是「判不了」，不是页面出错：原样说明，不编一个空结构。
+    adStruct.value = null;
+    adStructError.value = e.message;
+  }
+}
+
+watch(
+  () => [S.editArt, S.pbcId, S.tick],
+  () => { loadADStructure(); },
+  { immediate: true },
+);
+
+async function extractStructure() {
+  if (!adStruct.value || adStructBusy.value) return;
+  adStructBusy.value = true;
+  try {
+    const j = await api.extractADStructure(S.pbcId, adStruct.value.version, '按正文抽取结构化契约');
+    toast('已抽取为草稿 ' + j.version + '（未确认，代码生成仍按 Markdown）', 'ok');
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    adStructBusy.value = false;
+  }
+  await refresh();
+  await loadADStructure();
+}
+
+async function confirmStructure() {
+  const shown = adShown.value;
+  if (!adStruct.value || !shown || adStructBusy.value) return;
+  adStructBusy.value = true;
+  try {
+    // 确认落的是「当前这一版的结构」，未确认的预填同样可以确认：
+    // 服务端会做校验，阻断问题它自己会拒绝，页面不预判。
+    const j = await api.confirmADStructure(S.pbcId, adStruct.value.version, shown, '确认结构化契约');
+    toast('已确认结构，落成新草稿 ' + j.version + '（确认人 ' + (j.confirmedBy || '—') + '）', 'ok');
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    adStructBusy.value = false;
+  }
+  await refresh();
+  await loadADStructure();
 }
 </script>
 
@@ -427,6 +561,122 @@ async function addAnnotationRound() {
         <button class="btn small" style="margin-left: 8px" @click="addAnnotationRound">加一条原型批注</button>
       </div>
     </div>
+    <!-- AD 结构化（Gitee #IL2RJA）：结构视图只在这一块，不新建页面、不加菜单。 -->
+    <div v-if="isAD" class="card ad-struct" data-testid="ad-structure">
+      <div class="ch">
+        <span v-html="icon('layers')" /><h3>AD 结构化 · 组件 / API / 事件 / 数据模型</h3>
+        <span class="spacer" />
+        <span class="small muted">{{ adTitle }}</span>
+        <button class="btn small" style="margin-left: 8px" :disabled="adStructBusy || !canWriteDoc || !!reading" @click="extractStructure">
+          按正文抽取
+        </button>
+        <button
+          class="btn small primary"
+          style="margin-left: 6px"
+          :disabled="adStructBusy || !canConfirmNow"
+          :title="(adStruct && adStruct.confirmBlocked) || ''"
+          data-testid="ad-structure-confirm"
+          @click="confirmStructure"
+        >确认结构</button>
+      </div>
+
+      <div v-if="adStructError" class="small" style="color: var(--warn-2)" data-testid="ad-structure-error">
+        判不了：{{ adStructError }}
+      </div>
+      <template v-else-if="adStruct">
+        <div class="row wrap" style="gap: 6px; margin-bottom: 6px" data-testid="ad-structure-authority">
+          <span class="tag" :class="adAuthority.tone">{{ adAuthority.text }}</span>
+          <span class="small muted">{{ adCounts }}</span>
+        </div>
+        <div v-if="adAuthority.detail" class="small muted" style="margin-bottom: 6px">{{ adAuthority.detail }}</div>
+        <div v-if="adStruct.confirmBlocked" class="small muted" style="margin-bottom: 6px">
+          为什么现在不能确认：{{ adStruct.confirmBlocked }}
+        </div>
+
+        <!-- 依赖核对的结论单独一行：对不上就说清是哪一条，不混进「结构没问题」里。 -->
+        <div class="row wrap" style="gap: 6px; margin-bottom: 6px" data-testid="ad-structure-deps">
+          <span class="tag" :class="adDeps.tone">依赖：{{ adDeps.text }}</span>
+          <span v-if="adDeps.detail" class="small" style="color: var(--warn-2)">{{ adDeps.detail }}</span>
+        </div>
+
+        <!-- 冲突提示：Markdown 与结构不一致时，明确说以谁为准。 -->
+        <div v-if="adConflictLines.length" class="ad-struct-warn" data-testid="ad-structure-conflicts">
+          <div class="ad-struct-h">Markdown 与结构不一致 {{ adConflictLines.length }} 处</div>
+          <div v-for="(c, i) in adConflictLines" :key="'c-' + i" class="small muted">{{ c }}</div>
+          <div class="small" style="margin-top: 3px">
+            {{ adAuthority.authority === 'structure' ? '以结构化契约为准；正文里的这几条不会进生成上下文。' : '当前以 Markdown 为准；确认结构后才会改按结构生成。' }}
+          </div>
+        </div>
+
+        <!-- 校验结论：阻断与提示分开列，阻断项说清哪一条不能确认。 -->
+        <div v-if="adIssues.blocking.length" class="ad-struct-warn" data-testid="ad-structure-blocking">
+          <div class="ad-struct-h">阻断问题 {{ adIssues.blocking.length }} 处（确认会被拒绝）</div>
+          <div v-for="(i, n) in adIssues.blocking" :key="'b-' + n" class="small">{{ i.where }}：{{ i.text }}</div>
+        </div>
+        <div v-if="adIssues.warnings.length" class="small muted" style="margin-bottom: 6px">
+          提示 {{ adIssues.warnings.length }} 处：{{ adIssues.warnings.map((i) => i.where + '：' + i.text).join('；') }}
+        </div>
+
+        <template v-if="adShown">
+          <div v-if="(adShown.components || []).length" class="bp-group">
+            <div class="bp-group-h">组件 {{ adShown.components.length }}</div>
+            <div v-for="(c, i) in adShown.components" :key="'ac-' + i" class="bp-item">
+              <span class="small" style="font-weight: 550">{{ c.name }}</span>
+              <span v-if="c.type" class="tag t-gray" style="font-size: 9px">{{ c.type }}</span>
+              <span class="small muted" style="flex: 1">{{ c.responsibility || '未写职责' }}</span>
+              <span class="mono small">:{{ c.port || '—' }}</span>
+            </div>
+          </div>
+          <div v-if="(adShown.apis || []).length" class="bp-group">
+            <div class="bp-group-h">对外 API {{ adShown.apis.length }}</div>
+            <div v-for="(a, i) in adShown.apis" :key="'aa-' + i" class="bp-item">
+              <span class="tag t-gray mono" style="font-size: 9px">{{ methodBadge(a.method) }}</span>
+              <span class="mono small">{{ a.path }}</span>
+              <span class="small" style="flex: 1">{{ a.name || '—' }}</span>
+              <span class="small muted">
+                {{ a.request ? '入：' + a.request : '入：—' }} · {{ a.response ? '出：' + a.response : '出：—' }}
+              </span>
+              <span v-if="(a.errors || []).length" class="small muted">
+                错误码：{{ a.errors.map((e) => e.code + (e.meaning ? ' ' + e.meaning : '')).join('、') }}
+              </span>
+            </div>
+          </div>
+          <div v-if="(adShown.events || []).length" class="bp-group">
+            <div class="bp-group-h">事件 {{ adShown.events.length }}</div>
+            <div v-for="(e, i) in adShown.events" :key="'ae-' + i" class="bp-item">
+              <span class="tag t-gray" style="font-size: 9px">{{ directionText(e.direction) }}</span>
+              <span class="mono small">{{ e.topic }}</span>
+              <span class="small muted" style="flex: 1">{{ e.payload ? '载荷：' + e.payload : '载荷：—' }}</span>
+            </div>
+          </div>
+          <div v-if="(adShown.entities || []).length" class="bp-group">
+            <div class="bp-group-h">数据模型 {{ adShown.entities.length }}</div>
+            <div v-for="(ent, i) in adShown.entities" :key="'an-' + i" class="bp-item">
+              <span class="small" style="font-weight: 550">{{ ent.name }}</span>
+              <span class="small muted" style="flex: 1">
+                {{ (ent.fields || []).map((f) => f.name + (f.type ? ':' + f.type : '') + (f.required ? '*' : '')).join('、') || '未写字段' }}
+              </span>
+              <span v-if="(ent.relations || []).length" class="small muted">
+                关系：{{ ent.relations.map((r) => (r.name ? r.name + ' → ' : '') + r.target + (r.kind ? ' ' + r.kind : '')).join('、') }}
+              </span>
+            </div>
+          </div>
+          <div v-if="(adShown.dependencies || []).length" class="bp-group">
+            <div class="bp-group-h">依赖 {{ adShown.dependencies.length }}</div>
+            <div v-for="(d, i) in adShown.dependencies" :key="'ad-' + i" class="bp-item">
+              <span class="small">依赖 <b style="font-weight: 550">{{ d.unit }}</b></span>
+              <span class="tag t-gray" style="font-size: 9px">{{ d.kind === 'event' ? '事件' : 'API' }}</span>
+              <span class="mono small" style="flex: 1">{{ d.ref }}</span>
+            </div>
+          </div>
+          <details class="ad-struct-json">
+            <summary class="small muted">按字段看结构（生成上下文里的那一份）</summary>
+            <pre class="ad-struct-pre">{{ adStructureJSON }}</pre>
+          </details>
+        </template>
+        <div v-else class="small muted">这一版没有可展示的结构：正文里也抽不出接口或事件。</div>
+      </template>
+    </div>
     <div class="card">
       <div class="ch"><span v-html="icon('git')" /><h3>{{ ART[S.editArt].n }} 版本线</h3><span class="spacer" /><span class="small muted">{{ (versions[S.editArt] || []).length }} 版 · 点任意版本查看</span></div>
       <div
@@ -457,5 +707,39 @@ async function addAnnotationRound() {
   margin-left: 8px;
   font-size: 10.5px;
   color: var(--tx-10);
+}
+
+/* AD 结构化区块（#IL2RJA）：只用 app.css 的 token，深色与 body.light 都由 token 负责。 */
+.ad-struct-warn {
+  border: 1px solid var(--line-warn2);
+  background: var(--bg-warn-soft2);
+  border-radius: 8px;
+  padding: 7px 10px;
+  margin-bottom: 7px;
+}
+.ad-struct-h {
+  font-size: 11.5px;
+  color: var(--warn-2);
+  margin-bottom: 3px;
+}
+.ad-struct-json {
+  margin-top: 8px;
+  border-top: 1px dashed var(--line-a);
+  padding-top: 6px;
+}
+.ad-struct-json summary {
+  cursor: pointer;
+}
+.ad-struct-pre {
+  margin: 6px 0 0;
+  max-height: 260px;
+  overflow: auto;
+  background: var(--bg-code);
+  border: 1px solid var(--line-f);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-family: "SF Mono", Menlo, monospace;
+  font-size: 10.5px;
+  color: var(--tx-4);
 }
 </style>

@@ -641,6 +641,23 @@ export const api = {
     // 浏览器生成 multipart boundary，不能沿用 JSON 请求头。
     return request(path, { method: 'POST', headers: {}, body });
   },
+  // AD 结构化（Gitee #IL2RJA）：结构视图只读；抽取与确认各落一版新的 AD 草稿。
+  // 确认必须带 expected（人看到的那一版），过期即 409——不让迟到的请求盖掉新版本。
+  adStructure: (pbc) =>
+    request('/api/artifacts/ad-structure' + q(pbc), { cache: 'no-store' }),
+  adStructureOfVersion: (pbc, v) =>
+    request('/api/artifacts/ad-structure/version' + q(pbc) + '&v=' + encodeURIComponent(v)),
+  extractADStructure: (pbc, expected, note) =>
+    request('/api/artifacts/ad-structure' + q(pbc), {
+      method: 'PUT',
+      body: JSON.stringify({ action: 'extract', expected, note }),
+    }),
+  confirmADStructure: (pbc, expected, structure, note) =>
+    request('/api/artifacts/ad-structure' + q(pbc), {
+      method: 'PUT',
+      body: JSON.stringify({ action: 'confirm', expected, structure, note }),
+    }),
+
   // 版本列表只给元数据；要正文再按 v 单独取（正文可能上万字，不随列表搬）。
   artifactVersions: (pbc, artifact, v) =>
     request(
