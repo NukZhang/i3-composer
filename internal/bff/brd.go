@@ -357,9 +357,22 @@ type brdDraft struct {
 	Text       string `json:"text,omitempty"`
 	File       string `json:"file,omitempty"`
 	TextBase64 []byte `json:"textBase64,omitempty"`
+	// Source 是这一版正文的来源。人工路径（编辑/上传）不填，回落成旧口径：
+	// 有 file 是「手动上传」，没有是「手动编辑」——老账本重放不受影响。
+	Source string `json:"source,omitempty"`
+	// External 是外部文档出处（Gitee #IL2RJ7）；只有连接器拉取才会带。
+	External *store.BRDExternal `json:"external,omitempty"`
 }
 
 func (s *Server) writeBRDDraft(w http.ResponseWriter, r *http.Request, project string, role Role, draft brdDraft) error {
+	// 人工路径显式标来源：老账本没有这个字段时重放不受影响（缺省空串），
+	// 但新落的事实要说清这一版是谁写进来的，页面才好把「WorkBuddy」和人工编辑分开。
+	if draft.Source == "" {
+		draft.Source = domain.SourceManual
+		if draft.File != "" {
+			draft.Source = domain.SourceManualUpload
+		}
+	}
 	// 小草稿保留旧事实的 text 字段。大草稿用 Base64，避免 JSON 转义超过 Dapr 的 4 MiB 请求限制。
 	if len(draft.Text) > 512<<10 {
 		draft.TextBase64 = []byte(draft.Text)

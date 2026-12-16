@@ -56,6 +56,8 @@
 | 投影 | 投影 | 从事实重放出视图的纯函数；不持有真相、不做乐观更新。 | 例：`store.Project`（`internal/store/project.go:609`）、`store.ProjectUnits`（`internal/store/agents.go:166`）、`store.ProjectReleases`（`internal/store/releases.go:100`） |
 | 会话 | 会话（Session） | 一次与人/Agent 的对话，绑定项目或单元；转录正文外置，账本只记指针与 digest。 | `domain.Session`（`internal/domain/session.go:6`）、`store.ProjectSession`（`internal/store/sessions.go:74`） |
 | 派发 | 派发（Dispatch） | 给某个 Agent 的一次作业，有状态机与幂等键。 | `domain.Dispatch`（`internal/domain/dispatch.go:57`）、`domain.DispatchRequest`（`:25`） |
+| 连接器 | 连接器（Connector） | 登记一个外部系统的接入事实：名称、类型、Base URL、凭据引用与掩码、声明能力。登记不等于接通；每个能力单独标注接入状态，凭据只存引用、前端只显示掩码。本单只做通用 HTTP 拉取契约，WorkBuddy 是其中一个 **未与真实服务验证** 的 profile（Gitee #IL2RJ7）。 | `store.Connector` / `store.ProjectConnectors`（`internal/store/connectors.go`）、事实 `connector.registered` / `connector.updated` / `connector.disabled` / `connector.tested`（同文件）；契约 `internal/connector/connector.go`；接口 `internal/bff/connectors.go`；页面 `web/src/views/ConfigView.vue` |
+| 拉取契约 | 外部文档拉取契约 | 「给定 Base URL + 凭据 + 文档标识，取回 `{id, version, updatedAt, markdown}`」的最小 HTTP 约定：`GET {baseURL}{pullPath}`，`Authorization: Bearer <凭据>`；默认 `pullPath=/api/v1/documents/{id}`，可用登记字段或 `I3_CONNECTOR_PULL_PATH` 覆盖。幂等键是「外部文档 id + 外部版本号」，同一对重复拉取不新增 BRD 版本。 | `connector.DefaultPullPath` / `connector.Client.Fetch`（`internal/connector/connector.go`）；文档 `docs/CONNECTORS.md` |
 | 拍板 | 拍板（Decision） | 不可逆 / 判不了 / 越权时人做的决定，必须留证据。 | `domain.DecisionRecord`（`internal/domain/decision.go:184`）、`domain.DecisionRequest`（`:102`） |
 
 ---

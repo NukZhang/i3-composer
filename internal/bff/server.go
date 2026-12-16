@@ -222,6 +222,14 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/integrations/git-credentials", s.wrap(s.saveGitCredential))
 	m.HandleFunc("DELETE /api/integrations/git-credentials/{id}", s.wrap(s.revokeGitCredential))
 	m.HandleFunc("POST /api/integrations/git-credentials/{id}/test", s.wrap(s.testGitCredential))
+	// 通用连接器（Gitee #IL2RJ7）：登记只落元数据与凭据引用，凭据复用 gitcred 的加密存储。
+	// 登记/编辑/停用/测试是平台配置（SA），读列表给 PA；从连接器拉 BRD 挂在项目路径下。
+	m.HandleFunc("GET /api/integrations/connectors", s.wrap(s.connectorRead))
+	m.HandleFunc("POST /api/integrations/connectors", s.wrap(s.registerConnector))
+	m.HandleFunc("PUT /api/integrations/connectors/{id}", s.wrap(s.updateConnector))
+	m.HandleFunc("POST /api/integrations/connectors/{id}/disable", s.wrap(s.disableConnector))
+	m.HandleFunc("POST /api/integrations/connectors/{id}/test", s.wrap(s.testConnector))
+	m.HandleFunc("POST /api/projects/{id}/brd/pull", s.wrap(s.brdPull))
 	// 项目绑定 Git 仓库（#229）：绑定、解绑、连通性测试与提交。
 	m.HandleFunc("GET /api/projects/{id}/repo", s.wrap(s.projectRepo))
 	m.HandleFunc("POST /api/projects/{id}/repo", s.wrap(s.bindProjectRepo))

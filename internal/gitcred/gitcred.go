@@ -35,7 +35,17 @@ var ErrNoKey = errors.New("未配置 I3_SECRET_KEY（32 字节），无法安全
 // ErrNotFound 表示凭据不存在或已被吊销。
 var ErrNotFound = errors.New("凭据不存在")
 
+// ProviderConnector 是通用连接器凭据的提供方名（Gitee #IL2RJ7）。
+//
+// 它不进 NormalizeProvider：连接器凭据不参与 Git 仓库访问，也不允许通过
+// Git 凭据接口轮换成 github/gitlab/gitee。加密、读取与掩码复用本包同一份实现。
+const ProviderConnector = "connector"
+
 // Meta 是凭据的公开元数据（可进账本）。永远不含 token。
+//
+// 本包同时也是全仓唯一的加密凭据存储：Git 凭据（github/gitlab/gitee）
+// 与通用连接器凭据（ProviderConnector）走同一套 AES-GCM 状态存储与掩码，
+// 不另写第二套加密。连接器的账本事实只引用 id 和 mask，密文只在这里。
 type Meta struct {
 	ID       string `json:"id"`
 	Provider string `json:"provider"`

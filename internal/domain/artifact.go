@@ -54,6 +54,16 @@ const SourceSpecGenerated = "规格生成"
 const SourceDSHGenerated = "DSH · 规格生成"
 const SourceAIRework = "AI 研发整改"
 
+// BRD 从外部连接器拉取的来源（Gitee #IL2RJ7）。
+//
+// 分两个词而不是合成一个：WorkBuddy 是本单唯一指定要接的系统，来源就写它；
+// 其余通用 HTTP 连接器不冒充 WorkBuddy，标「连接器拉取」。两者都不是人工来源，
+// IsManualSource 对它们返回 false——机器拉回来的东西不能当成「人确认过的正文」。
+const (
+	SourceWorkBuddy     = "WorkBuddy"
+	SourceConnectorPull = "连接器拉取"
+)
+
 // IsManualSource 判定制品版本是否来自人工维护（在线编辑、文件上传或 Backlog 导入）。
 // 流水线生成与收敛、以及入口准入共用这一判据，避免上传或导入的制品被当作机器模板占位覆盖。
 func IsManualSource(source string) bool {

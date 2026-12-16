@@ -16,6 +16,7 @@ import {
   brdVerdictMeta,
   groupBRDReviewItems,
 } from '../brdReview.js';
+import { brdPullCanRun, pullKindLabel, pullResult } from '../connectorPull.js';
 
 const brd = computed(() => S.brd?.project === S.projId ? S.brd : null);
 const proj = computed(() => currentProject());
@@ -312,6 +313,102 @@ async function startReview() {
   }
 }
 
+// 从连接器拉 BRD（Gitee #IL2RJ7）：显式动作，不做后台轮询、不静默覆盖。
+//
+// 连接器列表只对 PA / SA 可读；读不到就不显示入口，而是说明为什么没有入口。
+// 拉取结果是三种结局之一（新增 / 已是最新 / 冲突不覆盖），文案与色调由
+// connectorPull.js 的纯函数给出，页面不另写一套解释。
+const canReadConnectors = computed(() => S.roleSigned && (S.role === 'PA' || S.role === 'SA'));
+const connectorOptions = ref([]);
+const connectorNote = ref('');
+const pullOpen = ref(false);
+const pullForm = ref({ connectorId: '', documentId: '' });
+const pullBusy = ref(false);
+const pullOutcome = ref(null);
+const pullError = ref('');
+
+const pullCanRun = computed(() => brdPullCanRun({
+  canRead: canReadConnectors.value && can.value,
+  project: S.projId,
+  connectorId: pullForm.value.connectorId,
+  documentId: pullForm.value.documentId,
+  busy: pullBusy.value,
+}));
+
+async function loadConnectorOptions() {
+  connectorOptions.value = [];
+  connectorNote.value = '';
+  if (!canReadConnectors.value) return;
+  try {
+    const j = await api.connectors();
+    const rows = j.connectors || [];
+    connectorOptions.value = rows.filter((c) => !c.disabled && (c.capabilities || []).includes('brd.read'));
+    connectorNote.value = j.workbuddy?.note || '';
+  } catch (e) {
+    connectorNote.value = '读不到连接器登记：' + e.message;
+  }
+}
+
+function openPull() {
+  if (!canReadConnectors.value) return;
+  pullOpen.value = true;
+  pullError.value = '';
+  pullOutcome.value = null;
+  loadConnectorOptions();
+}
+
+// 拉取入口只在有可选连接器时出现；没有登记时说明怎么登记，不留半截按钮。
+const canOpenPull = computed(() => canReadConnectors.value && can.value);
+
+async function pullFromConnector() {
+  if (!pullCanRun.value) return;
+  const project = S.projId;
+  const connector = connectorOptions.value.find((c) => c.id === pullForm.value.connectorId);
+  // 显式动作：拉取会把外部正文落成一版新草稿，先让人确认一次。
+  if (!window.confirm(`从「${connector?.name || '连接器'}」拉取文档 ${pullForm.value.documentId}，落成「${proj.value?.name || '本项目'}」BRD 的新草稿？同一外部版本重复拉取不会新增。`)) return;
+  pullBusy.value = true;
+  pullError.value = '';
+  pullOutcome.value = null;
+  try {
+    const out = await api.pullBRD(project, pullForm.value.connectorId, pullForm.value.documentId.trim());
+    pullOutcome.value = pullResult(out);
+    if (S.projId === project) {
+      note.value = '';
+      await refreshAfterWrite(project, out.v);
+    }
+  } catch (e) {
+    // 失败回显服务端原文与稳定分类；不落占位内容，也不把 409 当成「拉取失败」含糊过去。
+    if (e.body && e.body.conflict) {
+      pullOutcome.value = pullResult({ conflict: true, ...e.body });
+    } else {
+      pullError.value = e.body?.kind
+        ? pullKindLabel(e.body.kind) + '：' + (e.message || '')
+        : (e.message || '拉取失败');
+      pullOutcome.value = e.body?.localVersion
+        ? pullResult({ conflict: true, ...e.body })
+        : null;
+    }
+  } finally {
+    pullBusy.value = false;
+  }
+}
+
+// 版本的来源与外部出处：只读服务端下发的字段，页面不猜。
+function versionSource(v) {
+  if (v?.source) return v.source;
+  return v?.file ? '手动上传' : '手动编辑';
+}
+
+function typeLabelForPull(type) {
+  return type === 'workbuddy' ? 'WorkBuddy' : '通用 HTTP';
+}
+
+function externalLabel(v) {
+  const ext = v?.external;
+  if (!ext) return '';
+  return `外部 ${ext.id} @ ${ext.version}${ext.updatedAt ? ' · 更新于 ' + ext.updatedAt : ' · 外部未提供更新时间'}`;
+}
+
 // 页面被别的入口打开（例如刷新后仍在跑）时，从服务端现状接上轮询。
 // 不设 immediate：setup 阶段同步执行的回调会读到还没初始化的 ref（TDZ）。
 // reviewStatus 随 /api/brd 投影到达后 reviewRunning 才变 true，那时再起轮询。
@@ -382,6 +479,10 @@ function undoTemplate() {
       <input id="brd-file" ref="fileInput" type="file" accept=".md,.markdown" hidden @change="upload" />
       <button class="btn small" :disabled="!canEdit" title=".md / .markdown · UTF-8 · 1 MiB" @click="chooseFile">上传 Markdown</button>
     </template>
+    <!-- 从连接器拉 BRD（Gitee #IL2RJ7）：显式动作，不后台轮询；只对 PA / SA 显示入口。 -->
+    <button v-if="canOpenPull" class="btn small" data-brd-pull-open aria-expanded="pullOpen" @click="openPull">
+      <span v-html="icon('plug', 12)" /> 从连接器拉取
+    </button>
     <button class="btn small primary" :disabled="!canEdit || overLimit" @click="save">保存为草稿</button>
     <button v-if="can" class="btn small" :disabled="!canReview" :title="reviewRunning ? '已有评审在跑' : dirty ? '请先保存当前编辑内容再评审' : (!canEdit ? '当前不可编辑' : '对当前最新草稿发起结构化评审')" @click="startReview">
       <span v-html="icon('eye', 12)" /> {{ reviewRunning ? '评审进行中…' : '发起评审' }}
@@ -513,6 +614,46 @@ function undoTemplate() {
       </div>
     </section>
 
+    <!-- 拉取面板：连接器下拉、外部文档标识、三种结局与失败原文。
+         面板本身不占独立页面，也不在别处加菜单（与 issue 的口径一致）。 -->
+    <section v-if="pullOpen && canOpenPull" class="card" aria-labelledby="brd-pull-heading" data-brd-pull-panel>
+      <div class="ch">
+        <span v-html="icon('plug')" /><h3 id="brd-pull-heading">从连接器拉取 BRD</h3><span class="spacer" />
+        <button class="btn small" @click="pullOpen = false">收起</button>
+      </div>
+      <p v-if="connectorNote" class="small muted" data-brd-pull-note style="line-height: 1.7; margin-bottom: 8px">{{ connectorNote }}</p>
+      <p v-if="!connectorOptions.length" class="small muted" data-brd-pull-empty>
+        没有可用于拉取 BRD 的连接器。先到「配置」页登记一个并测试连通；登记只对 SA 开放。
+      </p>
+      <template v-else>
+        <div class="row wrap" style="gap: 8px; align-items: flex-end">
+          <div class="field" style="margin: 0; flex: 1 1 220px"><label>连接器</label>
+            <select v-model="pullForm.connectorId" data-brd-pull-connector>
+              <option value="">请选择</option>
+              <option v-for="c in connectorOptions" :key="c.id" :value="c.id">{{ c.name }}（{{ typeLabelForPull(c.type) }}）</option>
+            </select>
+          </div>
+          <div class="field" style="margin: 0; flex: 1 1 220px"><label>外部文档标识</label>
+            <input v-model="pullForm.documentId" placeholder="例如 brd-123" data-brd-pull-document @keyup.enter="pullFromConnector" />
+          </div>
+          <button class="btn small primary" :disabled="!pullCanRun" data-brd-pull-run @click="pullFromConnector">
+            {{ pullBusy ? '拉取中…' : '拉取并生成草稿' }}
+          </button>
+        </div>
+        <div class="small muted" style="margin-top: 6px">
+          同一外部文档 + 同一外部版本重复拉取不会新增版本；外部版本变新才新增一版。本地已有更新的草稿时不覆盖，会点名当前本地版本。
+        </div>
+      </template>
+      <!-- 结局与失败逐项回显：新增 / 已是最新 / 冲突，或失败原因原文。 -->
+      <div v-if="pullOutcome" class="small" data-brd-pull-outcome style="margin-top: 10px; line-height: 1.7">
+        <span class="tag" :class="pullOutcome.tone">{{ pullOutcome.text }}</span>
+        <div style="margin-top: 4px">{{ pullOutcome.detail }}</div>
+      </div>
+      <div v-if="pullError" class="honest" role="alert" data-brd-pull-error style="margin-top: 10px">
+        <b>这次拉取没有结果。</b>{{ pullError }}
+      </div>
+    </section>
+
     <div class="card">
       <div class="ch">
         <span v-html="icon('git')" /><h3>BRD 版本线（渐进）</h3><span class="spacer" />
@@ -528,7 +669,11 @@ function undoTemplate() {
           评审 {{ brdVerdictMeta(brd.reviews[v.v].verdict).text }}
         </span>
         <span v-if="brd.reviews && brd.reviews[v.v] && v.v !== brd.v" class="tag t-gray" style="font-size: 9px">需重评</span>
-        <span class="muted" style="flex: 1">{{ v.note }}<span v-if="v.file"> · {{ v.file }}</span></span>
+        <span class="tag t-gray" style="font-size: 9px" data-brd-version-source>{{ versionSource(v) }}</span>
+        <span class="muted" style="flex: 1">
+          {{ v.note }}<span v-if="v.file"> · {{ v.file }}</span>
+          <span v-if="v.external" class="mono" style="color: var(--tx-5); margin-left: 6px">{{ externalLabel(v) }}</span>
+        </span>
         <span v-if="v.confirmReason" class="small muted" :title="v.confirmReason">确认理由：{{ v.confirmReason }}</span>
         <span v-if="v.confirmedBy" class="small muted">确认 {{ v.confirmedBy }} · {{ v.confirmedAt }}</span>
         <span class="small muted">{{ v.by }} · {{ v.at }}</span>

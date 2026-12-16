@@ -73,9 +73,24 @@ type BRDVersion struct {
 	// ConfirmReason 是「评审结论为有阻断项」时确认人写下的理由。
 	// 老账本的确认事实没有 reason 字段：缺省即空串，重放行为不变。
 	ConfirmReason string `json:"confirmReason,omitempty"`
-	Original      string `json:"-"`
-	Seq           int    `json:"-"`
-	ConfirmedSeq  int    `json:"-"`
+	// Source 是这一版正文的来源（手动编辑 / 手动上传 / WorkBuddy / 连接器拉取）。
+	// 老账本没有这个字段：缺省空串，重放行为不变，页面按有无 file 回落成人工来源。
+	Source string `json:"source,omitempty"`
+	// External 是这一版来自外部文档的出处（Gitee #IL2RJ7）：外部文档 id、版本号、
+	// 更新时间与读取时间。幂等判断只认 id + version，改了正文的上一版与它无关。
+	External     *BRDExternal `json:"external,omitempty"`
+	Original     string       `json:"-"`
+	Seq          int          `json:"-"`
+	ConfirmedSeq int          `json:"-"`
+}
+
+// BRDExternal 是 BRD 某一版对应的外部文档出处。
+type BRDExternal struct {
+	ConnectorID string `json:"connectorId,omitempty"`
+	ID          string `json:"id"`
+	Version     string `json:"version"`
+	UpdatedAt   string `json:"updatedAt,omitempty"`
+	ReadAt      string `json:"readAt,omitempty"`
 }
 
 // BRD 评审结论三档（Gitee #IL2RJ8）：通过 / 有建议 / 有阻断项。

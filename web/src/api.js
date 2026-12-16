@@ -329,6 +329,25 @@ export const api = {
   }),
   revokeGitCredential: (id) => request('/api/integrations/git-credentials/' + encodeURIComponent(id), { method: 'DELETE' }),
   testGitCredential: (id) => request('/api/integrations/git-credentials/' + encodeURIComponent(id) + '/test', { method: 'POST' }),
+  // 通用连接器（Gitee #IL2RJ7）：登记只回元数据与凭据掩码，接口永不回显明文。
+  // 契约与「未接入真实服务」的口径都随列表回执下发，页面不自己硬编码一份。
+  connectors: () => request('/api/integrations/connectors'),
+  registerConnector: (body) => request('/api/integrations/connectors', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  }),
+  updateConnector: (id, body) => request('/api/integrations/connectors/' + encodeURIComponent(id), {
+    method: 'PUT',
+    body: JSON.stringify(body),
+  }),
+  disableConnector: (id) => request('/api/integrations/connectors/' + encodeURIComponent(id) + '/disable', { method: 'POST' }),
+  testConnector: (id) => request('/api/integrations/connectors/' + encodeURIComponent(id) + '/test', { method: 'POST' }),
+  // 从已登记连接器拉一份外部文档，落成这个项目的 BRD 新草稿版本（显式动作，不后台轮询）。
+  pullBRD: (proj, connectorId, documentId) =>
+    request('/api/projects/' + encodeURIComponent(proj) + '/brd/pull', {
+      method: 'POST',
+      body: JSON.stringify({ connectorId, documentId }),
+    }),
   // v3.3 项目概览（#140）：只读。五类制品状态、当前 Backlog 版本、最近执行、唯一下一步。
   projectOverview: (id) => request('/api/projects/' + encodeURIComponent(id) + '/overview'),
   // 005：仓库现状、需求同步与交付评审。现状的 GET 是只读，POST 才现读仓库并落账。
