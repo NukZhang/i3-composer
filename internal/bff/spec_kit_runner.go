@@ -67,6 +67,16 @@ func (r bffSpecKitRunner) BeginWorkerStage(ctx context.Context, agentID, unit, s
 	return finish, err
 }
 
+// V4 的业务边界来自冻结的契约。避免直通自动澄清将推测写成新约束。
+func v4StageContext(v *store.View) string {
+	ad, _ := domain.LatestVersion(v.Versions, domain.AD)
+	at, _ := domain.LatestVersion(v.Versions, domain.AT)
+	if !strings.Contains(at.MD, "```i3-pbc-v4") && !strings.Contains(strings.ToLower(ad.MD), "i3-pbc-v4") {
+		return ""
+	}
+	return "\n本次使用 i3-pbc-v4。核对所选 Story、AD 和 AT 内同一 story 的冻结契约。角色范围、可写角色、字段类型、约束和预期集合以明确材料为准。内置查询按 id 升序，支持按全部业务字段及范围名称检索，分页汇总使用同一可见集。不要将未声明的唯一性、枚举或特殊排序作为自动澄清的默认决议。冲突请明确列为待确认项。按 pbc.yaml、integrations.yaml、contracts、database/migrations/common、前后端 modules、tests 和 specs 核对交付。\n"
+}
+
 func (r bffSpecKitRunner) GenerateSpec(ctx context.Context, pbc, itemID string, v *store.View) (wf.SpecKitOutput, error) {
 	if r.s == nil {
 		return wf.SpecKitOutput{}, errSpecKitModelUnavailable
@@ -95,7 +105,7 @@ func (r bffSpecKitRunner) GenerateSpec(ctx context.Context, pbc, itemID string, 
 	)
 	defer func() { finish(ok, tokens) }()
 
-	prompt := r.s.buildItemPromptContext(ledger, it)
+	prompt := r.s.buildItemPromptContext(ledger, it) + v4StageContext(ledger.view)
 	sysPrompt := appendWorkerPromptExtra(aiSpecifyInstruction, rt.SystemPromptExtra)
 	comp, err := rt.Model.Complete(ctx, sysPrompt, prompt)
 	if err != nil {
@@ -143,7 +153,7 @@ func (r bffSpecKitRunner) GeneratePlan(ctx context.Context, pbc, itemID string, 
 	defer func() { finish(ok, tokens) }()
 
 	stack := unitStackFromView(ledger.view, it)
-	prompt := r.s.buildItemPlanContext(ledger, it)
+	prompt := r.s.buildItemPlanContext(ledger, it) + v4StageContext(ledger.view)
 	sysPrompt := appendWorkerPromptExtra(aiPlanInstructionFor(stack), rt.SystemPromptExtra)
 	comp, err := rt.Model.Complete(ctx, sysPrompt, prompt)
 	if err != nil {

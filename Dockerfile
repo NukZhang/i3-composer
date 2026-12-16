@@ -44,6 +44,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
+COPY .agents/skills/ ./.agents/skills/
 RUN go build -trimpath -o /out/i3-composer ./cmd/i3-composer
 
 FROM go-build AS go-test
@@ -60,7 +61,7 @@ ARG APK_MIRROR=https://mirrors.aliyun.com/alpine
 WORKDIR /app
 # 预装 JDK 21 与 Maven，使容器原生支持 AD 声明的 Java Spring Boot 3 + Vue 3 项目构建与真跑测试（#IL1PPO）。
 RUN sed -i "s|https://dl-cdn.alpinelinux.org/alpine|${APK_MIRROR}|" /etc/apk/repositories \
-    && apk add --no-cache openjdk21 maven git
+    && apk add --no-cache openjdk21 maven git python3
 ENV JAVA_HOME=/usr/lib/jvm/java-21-openjdk \
     MAVEN_OPTS="-Xmx384m"
 COPY --from=go-build /usr/local/go /usr/local/go
@@ -103,6 +104,8 @@ RUN umask 022 && mkdir -p /app/toolchains/m2 \
     && mvn -B -f /tmp/java21-warmup/pom.xml -s /tmp/java21-warmup/settings.xml -Dmaven.repo.local=/app/toolchains/m2 package \
     && find /app/toolchains/m2 -name '_remote.repositories' -delete \
     && rm -rf /tmp/java21-warmup
+COPY --from=go-build /src/.agents/skills/ /app/.agents/skills/
+ENV I3_PBC_SKILL_DIR=/app/.agents/skills/i3-pbc
 COPY --from=go-build /out/i3-composer /usr/local/bin/i3-composer
 COPY --from=web-build /src/web/dist ./web/dist
 ENV I3_NODE_TOOLCHAIN=/app/toolchains/node24 \
@@ -111,7 +114,7 @@ ENV I3_NODE_TOOLCHAIN=/app/toolchains/node24 \
     I3_JAVA_M2=/app/toolchains/m2 \
     I3_GO_MODCACHE=/app/toolchains/gomod
 # COPY 创建的父目录也可能继承 0644，运行用户需要目录的遍历权限。
-RUN chmod -R a+rX /app/toolchains \
+RUN chmod -R a+rX /app/toolchains /app/.agents \
     && mkdir -p /app/.i3-artifacts \
     && chown 65532:65532 /app/.i3-artifacts
 ENV PATH=/usr/lib/jvm/java-21-openjdk/bin:/usr/local/go/bin:$PATH \

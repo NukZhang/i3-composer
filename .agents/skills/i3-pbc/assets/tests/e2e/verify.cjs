@@ -60,7 +60,8 @@ async function verify(browser) {
     if (create) {
       await click('新增')
       for (const [index,field] of spec.fields.entries()) {
-        await page.getByLabel(field[1],{exact:true}).fill(String(spec.fixtures[0][index+2]))
+        const value = spec.unique === field[0] ? 'E2E-' + Date.now() : String(spec.fixtures[0][index+2])
+        await page.getByLabel(field[1],{exact:true}).fill(value)
       }
       const saved = wait('POST')
       await click('保存')

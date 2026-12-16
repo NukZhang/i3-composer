@@ -1,6 +1,6 @@
 ---
 name: i3-pbc
-description: 根据 PBC 的 Story、架构设计、原型和验收要求生成或扩展 Vue 3 + Java 21 / Spring Boot 3 业务工程，使用 MySQL 8、Dapr Redis 缓存与 Redis Streams。适用于新 PBC 脚手架、业务代码生成和跨层验收，包含模块化读写、分页、汇总、Flyway 和 OpenAPI，独立于 Composer 直通流水线。
+description: 根据 PBC 的 Story、架构设计、原型和验收要求生成或扩展 Vue 3 + Java 21 / Spring Boot 3 业务工程，使用 MySQL 8、Dapr Redis 缓存与 Redis Streams。适用于新 PBC 脚手架、业务代码生成和跨层验收，包含模块化读写、分页、汇总、Flyway 和 OpenAPI，支持独立生成及 Composer 直通流水线。
 ---
 
 # 从业务故事生成 PBC
@@ -51,7 +51,7 @@ python3 "$SKILL_DIR/scripts/generate.py" "$SKILL_DIR/examples/project-management
 
 按生成工程中的 [运行说明](assets/RUN.md) 构建并验证。至少检验未登录、不同范围、空数据、拒绝访问及相关写入路径。对高风险条件做一次反向验证，例如改错临时副本的预期 ID，确认测试失败。区分 Java 测试、浏览器验收和外部依赖实测。
 
-按验收编号报告实现文件、可复现命令、实测结果、未覆盖项。明确使用的模拟组件。只交付用户指定范围，保留现有流水线和发布状态。
+按验收编号报告实现文件、可复现命令、实测结果、未覆盖项。明确使用的模拟组件。只交付用户指定范围，Composer 直通按 [操作手册](references/new-pbc.md) 冻结契约，保留人工验收与发布状态。
 
 ## Spec Kit 与集成
 新工程内置 Codex 版 Spec Kit 和独立宪法。现有项目保留宪法、默认规格和已安装的本地修改。仅明确要演示项目 OA 时使用 examples/project-management.json 的 integrationProfile=project-approval。它使用独立的模拟服务，不代表客户协议。其他模块默认无外部业务系统，按 $i3-pbc-integration 增量实现真实依赖。生成后验证 scripts/validate-integrations.py、Spec Kit 目标和各验收路径。分发时保留 bundle 及 extensions 目录。

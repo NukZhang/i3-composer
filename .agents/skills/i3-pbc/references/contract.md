@@ -28,3 +28,7 @@
 - 修改现有项目时使用增量迁移。不要重放首次建表 SQL。复杂业务把规则放在对应领域类，抽出查询与持久化逻辑。表单和原型中的演示数据只用于测试，验收要能追溯到数据库记录。
 
 V4 可选 integrationProfile 仅支持 project-approval，仅用于可写的 Project、projects、文本 name 字段。示例测试基于 examples/project-management.json 的四组账号和项目 A、B、C。其他业务先不指定该字段，依据客户资料使用 $i3-pbc-integration。不得照搬示例审批字段。
+
+### 可选唯一字段
+
+有 writers 的工程可声明一个文本字段，如 `"unique": "code"`。生成器追加 V004 唯一约束，重复新增返回 HTTP 409，事务不产生第二条业务记录和事件。升级前先按目标库排序规则对该字段执行 GROUP BY 和 HAVING COUNT(*) > 1 检查。遇到重复值先由业务确认修正方案，禁止自动删行或改写已执行的 Flyway 文件。

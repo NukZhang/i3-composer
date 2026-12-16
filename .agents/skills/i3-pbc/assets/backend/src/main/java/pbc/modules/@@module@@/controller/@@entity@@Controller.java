@@ -37,6 +37,12 @@ record @@entity@@Controller(SessionController sessions,
     return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(queries.detail(user,id));
   }
 @@write@@
+@@unique@@
+  @ExceptionHandler(org.springframework.dao.DuplicateKeyException.class)
+  @ResponseStatus(HttpStatus.CONFLICT)
+  void duplicateKey() {}
+
+@@endunique@@
   @PostMapping(consumes=MediaType.APPLICATION_JSON_VALUE)
   @ResponseStatus(HttpStatus.CREATED)
   @@entity@@Response create(@Valid @RequestBody Create@@entity@@Request input, HttpServletRequest request) {
