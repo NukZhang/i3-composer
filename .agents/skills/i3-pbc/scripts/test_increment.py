@@ -62,3 +62,34 @@ class IncrementTests(unittest.TestCase):
         view.write_text('custom')
         with self.assertRaises(ValueError):
             preview(self.out,contract,self.root/'again')
+
+    def test_amend_latest_text(self):
+        op = self.steps[0]
+        corrected = dict(op, maxLength=100)
+        base = {**self.base, **apply(self.base, op)}
+        config = 'backend/src/main/resources/application.yml'
+        self.assertIn('shutdown: graceful', base[config])
+        # 模拟已安装的旧模板。
+        base[config] = base[config].replace('  shutdown: graceful\n','').replace(
+            '  lifecycle.timeout-per-shutdown-phase: 30s\n','')
+        patch = apply(base, corrected)
+        revised = {**base, **patch}
+        self.assertIn('shutdown: graceful', patch[config])
+        self.assertEqual(revised, {**self.base, **apply({**self.base, config:base[config]}, corrected)})
+        self.assertFalse(any(k.startswith(MIG) or k.endswith('migrations.lock.json') for k in patch))
+        self.assertIn('maxlength="100"', next(v for k,v in patch.items() if k.endswith('.vue')))
+        self.assertIn('value.strip()', next(v for k,v in patch.items() if k.endswith('Controller.java')))
+        post = json.loads(patch['contracts/openapi/api.json'])['paths']['/api/projects/{id}/name']['post']
+        self.assertEqual(post['requestBody']['content']['application/json']['schema']['properties']['value']['maxLength'],100)
+        for limit in [0, 1, -1, 200, True, '100']:
+            with self.assertRaises(ValueError):
+                apply(base, dict(op, maxLength=limit))
+        with self.assertRaises(ValueError):
+            apply(base, dict(corrected, title='另一需求'))
+        with self.assertRaises(ValueError):
+            apply(revised, corrected)
+        with self.assertRaises(ValueError):
+            apply({**base, **apply(base, self.steps[1])}, corrected)
+        controller = next(k for k in patch if k.endswith('Controller.java'))
+        with self.assertRaises(ValueError):
+            apply({**base, controller:base[controller]+'// 手改'},corrected)

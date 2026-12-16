@@ -740,7 +740,11 @@ func RecordPBCIncrement(files map[string]string, src JavaListSources, test strin
 		return fmt.Errorf("历史回执重复")
 	}
 	files[history] = files[V4Receipt]
-	current := javaStoryReceipt{Story: src.Story, Versions: src.Versions, InputSHA256: javaSHA256(string(encoded)), Cases: append(old.Cases, test), Files: map[string]string{}}
+	cases := old.Cases
+	if !slices.Contains(cases, test) {
+		cases = append(cases, test)
+	}
+	current := javaStoryReceipt{Story: src.Story, Versions: src.Versions, InputSHA256: javaSHA256(string(encoded)), Cases: cases, Files: map[string]string{}}
 	for k, v := range files {
 		if k != V4Receipt {
 			current.Files[k] = javaSHA256(v)

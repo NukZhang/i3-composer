@@ -25,7 +25,7 @@ def digest(body):
 def apply(base, op):
     spec = json.loads(base['pbc.json'])
     data = context({k: v for k, v in spec.items() if k != 'integrationProfile'})
-    require(set(op) == set('story dependsOn title mode operation name version case'.split()), '增量契约字段不匹配')
+    require(set(op) - {'maxLength'} == set('story dependsOn title mode operation name version case'.split()), '增量契约字段不匹配')
     story, name, kind = op['story'], op['name'], op['operation']
     require(re.fullmatch('[A-Z][A-Z0-9]*-[0-9]{1,8}', story) and label(op['title']), 'Story 编号或标题无效')
     require(re.fullmatch('[a-z][a-z0-9_]{1,25}', name) and not name.endswith('_'), '资源名无效')
@@ -34,6 +34,24 @@ def apply(base, op):
     require(op['mode'] == ('extend' if child else 'modify'), '操作和模式不匹配')
     index = json.loads(base.get(INDEX, '{}'))
     history = [spec['story'], *index]
+    if 'maxLength' in op:
+        from amend import amend
+        require(kind == 'edit', 'maxLength 仅适用于文本编辑')
+        # 首次提交也可显式指定上限。复用同一段校验逻辑，不重新执行已经落地的 SQL。
+        initial = {}
+        if story not in index:
+            initial = apply(base, {k:v for k,v in op.items() if k != 'maxLength'})
+            base = {**base, **initial}
+            index = json.loads(base[INDEX])
+        require(list(index)[-1] == story, '仅支持最近一次文本编辑的校验整改')
+        folder = f"specs/{int(story.split('-')[1]):03d}-{name}/"
+        require(folder+'amendment.json' not in base, '该整改已执行')
+        require(json.loads(base[LOCK]) == {k[len(MIG):]:digest(b) for k,b in base.items() if k.startswith(MIG)},
+                '迁移清单不匹配')
+        initial.update(amend(base, op, index[story], folder, data))
+        initial[INDEX] = base[INDEX]
+        return initial
+    require(story not in index, '该 Story 已生成，禁止重复执行。文本编辑如需收紧上限，请在原 AT 契约指定 maxLength 后重试')
     require(story not in history and op['dependsOn'] and isinstance(op['dependsOn'], list)
             and set(op['dependsOn']) <= set(history), '重复 Story 或前置 Story 未交付')
     require(not any(i['name'] == name for i in index.values()), '增量资源已存在')

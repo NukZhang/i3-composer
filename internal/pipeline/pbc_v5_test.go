@@ -82,6 +82,20 @@ func TestPBCV5(t *testing.T) {
 						t.Fatal(k)
 					}
 				}
+				if i == 0 {
+					// 同一条 Story 明确收紧约束，不能再次创建迁移或累计重复用例。
+					in.Story.BaseCode = next
+					in.Story.AT = strings.Replace(in.Story.AT, string(raw), strings.TrimSuffix(string(raw), "}")+`,"maxLength":100}`, 1)
+					revised, _, err := p.JavaStoryCode(t.Context(), in)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if revised["database/migrations.lock.json"] != next["database/migrations.lock.json"] ||
+						!strings.Contains(revised["backend/src/main/java/pbc/modules/project/controller/ProjectNameChangeController.java"], "@Size(max=100)") {
+						t.Fatal("编辑整改未生效或改变了历史迁移")
+					}
+					next = revised
+				}
 				cases, err := codegen.JavaStoryTests(next)
 				if err != nil || len(cases) != 5+i {
 					t.Fatal(cases, err)
