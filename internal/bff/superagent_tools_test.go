@@ -124,8 +124,8 @@ func TestSuperAgentToolLoopReadWriteAndSSE(t *testing.T) {
 	// 等待会话落完回复（created + bound + posted + started + 7 evidence + appended = 12）。
 	sessionPilotWaitFacts(t, s.Log, sess.ID, 12)
 
-	if sawToolCount.Load() != 20 {
-		t.Fatalf("应向模型暴露 20 项业务工具，实际 %d", sawToolCount.Load())
+	if sawToolCount.Load() != 24 {
+		t.Fatalf("应向模型暴露 24 项业务工具，实际 %d", sawToolCount.Load())
 	}
 	if !sawPromptWithPageCtx.Load() {
 		t.Fatal("系统提示词未正确注入 pageContext 与当前操作角色")
@@ -1356,7 +1356,11 @@ func TestSuperAgentCreateToolsExposedToModel(t *testing.T) {
 	for _, def := range superAgentToolDefs() {
 		names[def.Name] = true
 	}
-	for _, want := range []string{"create_workspace", "create_project", "create_unit"} {
+	for _, want := range []string{
+		"create_workspace", "create_project", "create_unit",
+		// 第二条交付路径（Gitee #IL2RJD）：Backlog 生成/确认/答复、阶段进度与评审。
+		"generate_backlog", "confirm_backlog_generation", "answer_backlog_conflict", "review_item",
+	} {
 		if !names[want] {
 			t.Fatalf("模型应能看到 %s 工具", want)
 		}
@@ -1365,6 +1369,12 @@ func TestSuperAgentCreateToolsExposedToModel(t *testing.T) {
 	prompt := buildSuperAgentSystemPrompt(domain.ProjectSessionRun{Role: "PA"})
 	if !strings.Contains(prompt, "尚未绑定项目") || !strings.Contains(prompt, "create_project") {
 		t.Fatalf("空对话系统提示词缺少建项目这一层：%s", prompt)
+	}
+	// 系统提示词要写明完整链路与新增工具名，模型才知道这一步能直接用工具推进。
+	for _, want := range []string{"generate_backlog", "confirm_backlog_generation", "answer_backlog_conflict", "review_item", "从零到打 tag"} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("系统提示词缺少 %q：%s", want, prompt)
+		}
 	}
 	bound := buildSuperAgentSystemPrompt(domain.ProjectSessionRun{Role: "PA", ProjectID: "p1"})
 	if !strings.Contains(bound, "当前会话绑定项目：p1") || strings.Contains(bound, "尚未绑定项目") {

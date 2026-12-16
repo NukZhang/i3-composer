@@ -19,12 +19,14 @@ import (
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
-// 本文件实现 Super Agent 的多轮 Tool Calling 执行器、20 项受控业务工具集以及 L2 拍板执行闭环（#IL26GQ / #IL2A49）。
+// 本文件实现 Super Agent 的多轮 Tool Calling 执行器、24 项受控业务工具集以及 L2 拍板执行闭环（#IL26GQ / #IL2A49）。
 //
 // 所有读写工具严格复用 BFF / Store 既有权威入口，绝不绕过账本 CAS、准入或门禁校验：
 //   - L0 只读工具（7 项）：list_projects / get_project_overview / get_unit_state / get_artifact_content / list_items / get_item_detail / analyze_story_dependencies；
-//   - L0/L1 低风险写工具（9 项）：create_backlog_item / update_item_inputs / save_artifact_draft / add_item_note / trigger_item_ai_step / navigate_workbench /
-//     create_workspace / create_project / create_unit（后三项是对话内从零开项目的一层，见 superagent_projects.go，Gitee #IL31O0）；
+//   - L0/L1 低风险写工具（13 项）：create_backlog_item / generate_backlog / confirm_backlog_generation / answer_backlog_conflict /
+//     review_item / update_item_inputs / save_artifact_draft / add_item_note / trigger_item_ai_step / navigate_workbench /
+//     create_workspace / create_project / create_unit（后三项是对话内从零开项目的一层，见 superagent_projects.go，Gitee #IL31O0；
+//     前四项补的是对话内推进 Backlog 与评审的一段，见 superagent_delivery.go / superagent_stage.go，Gitee #IL2RJD）；
 //   - L2 高影响拍板工具（4 项）：propose_start_item_run / propose_decide_check / propose_tag_unit / start_story_batch（只挂起 Decision 确认卡，经人批准后由 executeApprovedDecisionAction 真正落账执行）。
 
 type superAgentExecutor struct {
@@ -71,10 +73,11 @@ func buildSuperAgentSystemPrompt(req domain.ProjectSessionRun) string {
 	b.WriteString("你是 i3 Composer 交付工作台的 Super Agent，负责与用户通过对话协作查询状态、起草制品、拆建工作项、推进交付及治理发布。\n")
 	b.WriteString("请严格遵守以下原则：\n")
 	b.WriteString("1. **先查后答、绝不编造**：凡涉及项目、交付单元、工作项、制品、测试、构建、门禁、Tag、Story 依赖图或发布状态，必须先调用只读工具（含 analyze_story_dependencies）获取账本真实数据；缺少证据时如实说明「判不了」。\n")
-	b.WriteString("2. **低风险任务直接执行**：创建工作项（create_backlog_item）、更新工作项输入（update_item_inputs）、保存文档草稿（save_artifact_draft）、追加批注（add_item_note）、触发单步 AI 辅助（trigger_item_ai_step）、引导工作台跳转定位（navigate_workbench）可直接调用并向用户汇报结果。\n")
+	b.WriteString("2. **低风险任务直接执行**：创建工作项（create_backlog_item）、按锁定输入生成 Backlog（generate_backlog）、确认/拒绝 Backlog 草稿（confirm_backlog_generation）、答复 Backlog 待确认项（answer_backlog_conflict）、跑一次 AI 代码评审（review_item）、更新工作项输入（update_item_inputs）、保存文档草稿（save_artifact_draft）、追加批注（add_item_note）、触发单步 AI 辅助（trigger_item_ai_step）、引导工作台跳转定位（navigate_workbench）可直接调用并向用户汇报结果。\n")
 	b.WriteString("3. **高影响操作必须提请 L2 拍板**：启动单条工作项交付流水线（propose_start_item_run）、按 DAG 批量并行启动多个 Story 交付（start_story_batch）、记录验收通过/打回结论（propose_decide_check）、给单元打 Tag 进发布池（propose_tag_unit）必须调用对应工具生成挂起的 L2 确认卡，等用户在页面点击「批准执行」，不得声称已直接执行。\n")
-	b.WriteString("4. **从零开项目**：当前会话没有绑定项目时，不要要求用户先去交付工作台。用户说要立项/开项目，就用 create_project 建项目（name 必填，≤40 字；ws 可空；start=brd 时顺带建 0.1 的 BRD 草稿；仓库绑定只引用已登记的 credentialId，绝不要让用户在对话里贴 token）。需要先有一个工作空间归拢项目时用 create_workspace（name ≤40 字，use 可为 org 或 team）。项目建好后当前会话会自动绑定到新项目，之后可直接 create_unit 建交付单元、save_artifact_draft 写 BRD、create_backlog_item 拆工作项。工具返回里 projectId / workspaceId / unitId 是唯一可信的 ID 来源，绝不编造。\n")
-	b.WriteString("5. **页面与对话联动**：如果用户正在查看某个项目、单元或工作项（见下方页面上下文），且口头提到「当前项目/这个单元/这条工作项/当前文档」，请优先使用页面上下文中的对应 ID；在完成建单、保存草稿或需要用户查看结果时，可用清晰简洁的简体中文 Markdown 汇报，必要时配合 navigate_workbench 引导跳转。\n")
+	b.WriteString("4. **从零到打 tag 的完整链路**：按 建单元（create_unit）→ 生成 Backlog（generate_backlog，缺输入如实说哪一类缺、锁定快照是人的动作，工具不代锁）→ 确认 Backlog（confirm_backlog_generation）→ 启动执行（propose_start_item_run，L2）→ 看阶段（get_unit_state / get_item_detail 里的 stage 与 stages 说明卡在哪一步）→ 评审（review_item）→ 打 tag（propose_tag_unit，L2）推进；每一步都真实落账，并在汇报里写清「做了什么、结果如何、去哪儿看」（用工具返回的 NavTarget 引导）。\n")
+	b.WriteString("5. **从零开项目**：当前会话没有绑定项目时，不要要求用户先去交付工作台。用户说要立项/开项目，就用 create_project 建项目（name 必填，≤40 字；ws 可空；start=brd 时顺带建 0.1 的 BRD 草稿；仓库绑定只引用已登记的 credentialId，绝不要让用户在对话里贴 token）。需要先有一个工作空间归拢项目时用 create_workspace（name ≤40 字，use 可为 org 或 team）。项目建好后当前会话会自动绑定到新项目，之后可直接 create_unit 建交付单元、save_artifact_draft 写 BRD、create_backlog_item 拆工作项。工具返回里 projectId / workspaceId / unitId 是唯一可信的 ID 来源，绝不编造。\n")
+	b.WriteString("6. **页面与对话联动**：如果用户正在查看某个项目、单元或工作项（见下方页面上下文），且口头提到「当前项目/这个单元/这条工作项/当前文档」，请优先使用页面上下文中的对应 ID；在完成建单、保存草稿或需要用户查看结果时，可用清晰简洁的简体中文 Markdown 汇报，必要时配合 navigate_workbench 引导跳转。\n")
 
 	var ctxLines []string
 	if strings.TrimSpace(req.Role) != "" {
@@ -185,7 +188,7 @@ func superAgentToolDefs() []agentexec.ToolDef {
 		},
 		{
 			Name:        "get_unit_state",
-			Description: "查询指定交付单元当前 HEAD 提交版本号、已发布 Tag 列表（tags/latestTag）、制品版本、测试通过数、门禁状态、验收清单与 Backlog 工作项概览。",
+			Description: "查询指定交付单元当前 HEAD 提交版本号、已发布 Tag 列表（tags/latestTag）、制品版本、测试通过数、门禁状态、验收清单、Backlog 工作项概览，以及每个工作项当前停在五步（prepare/clarify/plan/build/verify）中的哪一步与各阶段项数（判不了时是 unknown 并说明原因）。",
 			Parameters:  obj(map[string]any{"unitId": str("交付单元 ID，例如 fee")}, "unitId"),
 		},
 		{
@@ -206,7 +209,7 @@ func superAgentToolDefs() []agentexec.ToolDef {
 		},
 		{
 			Name:        "get_item_detail",
-			Description: "查看指定工作项完整详情（描述、准入输入、Spec 阶段进度、验收标准、最近执行与评审结论、近期批注与事实）。",
+			Description: "查看指定工作项完整详情（描述、准入输入、五步阶段进度 stages 与当前 stage、验收标准、最近执行与评审结论、评审是否阻断打 tag 的 verifyBlock、近期批注与事实）。",
 			Parameters: obj(map[string]any{
 				"unitId": str("交付单元 ID"),
 				"itemId": str("工作项 ID，例如 US-01"),
@@ -269,6 +272,39 @@ func superAgentToolDefs() []agentexec.ToolDef {
 				"step":   str("阶段名：specify / clarify / plan / review"),
 				"text":   str("可选额外要求或澄清内容"),
 			}, "unitId", "itemId", "step"),
+		},
+		{
+			Name:        "generate_backlog",
+			Description: "按当前已锁定的输入快照发起 Backlog 生成。输入未就绪或快照未锁定/已过期时如实返回缺口，不发起生成，也不替人锁定快照。",
+			Parameters:  obj(map[string]any{"unitId": str("交付单元 ID")}, "unitId"),
+		},
+		{
+			Name:        "confirm_backlog_generation",
+			Description: "确认或拒绝一版 Backlog 草稿（confirm=pass 确认 / reject 拒绝，拒绝必须给 note）。核对清单未通过时如实返回原因，不假装已确认。",
+			Parameters: obj(map[string]any{
+				"unitId":       str("交付单元 ID"),
+				"generationId": str("Backlog 生成记录 ID（generate_backlog 返回的 generationId）"),
+				"confirm":      str("pass（确认）或 reject（拒绝）"),
+				"note":         str("可选说明；reject 时必填，会原样作为拒绝理由落账"),
+			}, "unitId", "generationId", "confirm"),
+		},
+		{
+			Name:        "answer_backlog_conflict",
+			Description: "集中答复一条 Backlog 待确认项，答复落账后返回还剩几条阻塞项、这一版能否确认。",
+			Parameters: obj(map[string]any{
+				"unitId":       str("交付单元 ID"),
+				"generationId": str("Backlog 生成记录 ID"),
+				"conflictId":   str("待确认项编号（如 CF-XXXXXXXX）"),
+				"answer":       str("答复正文：写清按哪一侧口径执行"),
+			}, "unitId", "generationId", "conflictId", "answer"),
+		},
+		{
+			Name:        "review_item",
+			Description: "对工作项跑一次 AI 代码评审，返回结论（pass / changes_requested / needs_verification / unknown）与阻断项清单；正等着打 tag 时同时给出打 tag 会不会被拦住。",
+			Parameters: obj(map[string]any{
+				"unitId": str("交付单元 ID"),
+				"itemId": str("工作项 ID"),
+			}, "unitId", "itemId"),
 		},
 		{
 			Name:        "navigate_workbench",
@@ -536,6 +572,14 @@ func (s *Server) executeSuperAgentTool(ctx context.Context, req domain.ProjectSe
 		return s.toolGetItemDetail(ctx, role, call.Arguments)
 	case "create_backlog_item":
 		return s.toolCreateBacklogItem(ctx, req, role, call.Arguments)
+	case "generate_backlog":
+		return s.toolGenerateBacklog(ctx, req, call.Arguments)
+	case "confirm_backlog_generation":
+		return s.toolConfirmBacklogGeneration(ctx, req, call.Arguments)
+	case "answer_backlog_conflict":
+		return s.toolAnswerBacklogConflict(ctx, req, call.Arguments)
+	case "review_item":
+		return s.toolReviewItem(ctx, req, call.Arguments)
 	case "update_item_inputs":
 		return s.toolUpdateItemInputs(ctx, role, call.Arguments)
 	case "save_artifact_draft":
@@ -790,6 +834,20 @@ func (s *Server) toolGetUnitState(ctx context.Context, role Role, raw string) (s
 	if err != nil {
 		return superAgentToolOutcome{}, err
 	}
+	// 阶段分布按全量算，不受任何过滤影响：各阶段各有多少项是「这个单元推进到哪」的整体回答。
+	var stageCounts superAgentStageCounts
+	for _, it := range items {
+		stageCounts.add(it.Stage)
+	}
+	// 判不了阶段时把原因汇总一次，免得每个 item 重复同一句话把输出撑大。
+	if stageCounts.Unknown > 0 {
+		for _, it := range items {
+			if it.StageUnknown != "" {
+				stageCounts.UnknownReason = it.StageUnknown
+				break
+			}
+		}
+	}
 	compact := map[string]any{
 		"unitId":           u.ID,
 		"unitName":         u.Name,
@@ -805,6 +863,8 @@ func (s *Server) toolGetUnitState(ctx context.Context, role Role, raw string) (s
 		"gates":            st["gates"],
 		"checks":           st["checks"],
 		"itemSummary":      itemSummary,
+		"stageSummary":     stageCounts,
+		"stageKeys":        domain.ItemStageKeys(),
 		"items":            items,
 	}
 	return superAgentToolOutcome{
@@ -955,6 +1015,45 @@ type superAgentItemSummary struct {
 	PT           int              `json:"pt"`
 	AdmitPass    bool             `json:"admitPass"`
 	AdmitMissing []string         `json:"admitMissing,omitempty"`
+	// Stage / StageLabel 是这一项当前停在五步里的哪一步（Gitee #IL2RJD）。
+	// 取自与工作项详情页同一份 buildItemGuidance；不跑代码链路的项与判不出来的项
+	// 一律写 unknown 并把原因放进 StageUnknown，不按 run 硬映射成一个阶段。
+	Stage        string `json:"stage"`
+	StageLabel   string `json:"stageLabel,omitempty"`
+	StageUnknown string `json:"stageUnknown,omitempty"`
+}
+
+// superAgentStageCounts 是单元级「各阶段各有多少项」的计数。
+// 键与 domain.ItemStageKeys() 对齐，另有 unknown 一档：判不出来的项不许被算进任何一步。
+type superAgentStageCounts struct {
+	Total   int `json:"total"`
+	Prepare int `json:"prepare"`
+	Clarify int `json:"clarify"`
+	Plan    int `json:"plan"`
+	Build   int `json:"build"`
+	Verify  int `json:"verify"`
+	Unknown int `json:"unknown"`
+	// UnknownReason 是 unknown 那一档的一条说明（取第一项的原因）：判不了要说清为什么，
+	// 但不必把同一句话在每个工作项上重复一遍。
+	UnknownReason string `json:"unknownReason,omitempty"`
+}
+
+func (c *superAgentStageCounts) add(stage string) {
+	c.Total++
+	switch stage {
+	case domain.ItemStagePrepare:
+		c.Prepare++
+	case domain.ItemStageClarify:
+		c.Clarify++
+	case domain.ItemStagePlan:
+		c.Plan++
+	case domain.ItemStageBuild:
+		c.Build++
+	case domain.ItemStageVerify:
+		c.Verify++
+	default:
+		c.Unknown++
+	}
 }
 
 // superAgentItemCounts 是按归一化阶段汇总的工作项计数，供 get_unit_state 快速概览。
@@ -1008,6 +1107,10 @@ func (s *Server) loadSuperAgentItemLedger(ctx context.Context, pbc string) (*ite
 }
 
 // projectSuperAgentItems 按权威投影链生成归一化工作项摘要及按 phase 统计计数，供 list_items 与 get_unit_state 共用。
+//
+// 每一项同时带上「当前停在五步里的哪一步」（Gitee #IL2RJD）：阶段取自与工作项详情页同一份
+// buildItemGuidance（domain.ItemStages + 同一批判据），不按 run / st 硬映射；判不出来写 unknown
+// 并把原因带回去，页面上「判不了」的口径在这里也成立。
 func (s *Server) projectSuperAgentItems(ctx context.Context, role Role, unitID, statusFilter string) ([]superAgentItemSummary, superAgentItemCounts, error) {
 	ledger, err := s.loadSuperAgentItemLedger(ctx, unitID)
 	if err != nil {
@@ -1015,6 +1118,12 @@ func (s *Server) projectSuperAgentItems(ctx context.Context, role Role, unitID, 
 	}
 	v := ledger.view
 	c := reqCtx{Role: role, Signed: true, PBC: unitID}
+	// buildItemGuidance 只用到请求的上下文（读账本与回看 Backlog 生成记录），
+	// 工具调用没有真实的 HTTP 请求，这里用一个带同一上下文的只读请求顶替。
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
+	if err != nil {
+		return nil, superAgentItemCounts{}, err
+	}
 
 	rawItems := make([]*store.Item, 0, len(v.Items))
 	for _, it := range v.Items {
@@ -1051,6 +1160,7 @@ func (s *Server) projectSuperAgentItems(ctx context.Context, role Role, unitID, 
 		if !matchesItemStatusFilter(statusFilter, eff, st) {
 			continue
 		}
+		stage, stageLabel, stageUnknown := s.superAgentItemStage(req, ledger, eff, st)
 		rows = append(rows, superAgentItemSummary{
 			ID:           eff.ID,
 			Title:        eff.Title,
@@ -1070,6 +1180,9 @@ func (s *Server) projectSuperAgentItems(ctx context.Context, role Role, unitID, 
 			PT:           eff.PT,
 			AdmitPass:    admitRes.Pass,
 			AdmitMissing: admitMissingLabels(admitRes),
+			Stage:        stage,
+			StageLabel:   stageLabel,
+			StageUnknown: stageUnknown,
 		})
 	}
 	return rows, counts, nil
@@ -1237,6 +1350,35 @@ func (s *Server) toolGetItemDetail(ctx context.Context, role Role, raw string) (
 	}
 	if facts, ok := detail["facts"].([]any); ok && len(facts) > 10 {
 		detail["facts"] = facts[len(facts)-10:]
+	}
+	// 五步进度（Gitee #IL2RJD）：直接用页面详情同源的 guidance.pipeline，再折成紧凑五行；
+	// Verify 是否被评审阻断走 domain.VerifyReviewBlock 的同一判据。判不出来就写 unknown 与原因，
+	// 不按执行态硬映射成某个阶段。
+	g, guidanceOK := superAgentGuidance(detail)
+	if guidanceOK {
+		stages := superAgentStages(g.Pipeline)
+		detail["stages"] = stages
+		var eff store.Item
+		if item, ok := detail["item"].(map[string]any); ok {
+			flat, _ := json.Marshal(item)
+			_ = json.Unmarshal(flat, &eff)
+		}
+		if key, label, reason := superAgentCurrentStage(stages, superAgentHasWorkflow(&eff)); reason != "" {
+			detail["stage"] = stageKeyUnknown
+			detail["stageUnknown"] = reason
+		} else {
+			detail["stage"] = key
+			detail["stageLabel"] = label
+		}
+		if block, unknown := superAgentVerifyReviewBlock(&eff, g); block != "" {
+			detail["verifyBlock"] = block
+		} else if unknown != "" {
+			detail["verifyBlockUnknown"] = unknown
+		}
+	} else {
+		detail["stages"] = []superAgentStageRow{}
+		detail["stage"] = stageKeyUnknown
+		detail["stageUnknown"] = "接口没有返回 guidance：判不了五步进度"
 	}
 	return superAgentToolOutcome{
 		Payload: detail,
