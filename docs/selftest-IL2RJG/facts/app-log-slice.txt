@@ -1,0 +1,91 @@
+2026/12/16 10:11:27 INFO workflow worker 启动 grpc=127.0.0.1:50027 workflow=il2rjg
+INFO: 2026/12/16 10:11:27 connecting work item listener stream
+2026/12/16 10:11:27 INFO BFF 监听 addr=:18097 stateStore=statestore workflowComponent=dapr
+INFO: 2026/12/16 10:11:27 starting background processor
+2026/12/16 10:11:28 INFO 启动自检通过 workflow=il2rjg probe=i3-probe app-id=il2rjg
+2026/12/16 10:11:28 INFO pubsub 投递地址 detail="sidecar 的 app-port=18097，与本实例一致"
+2026/12/16 10:23:08 WARN bff path=/api/state role=BA err="context canceled"
+2026/12/16 10:23:26 WARN bff path=/api/live role=BA err="context canceled"
+2026/12/16 10:23:31 WARN bff path=/api/state role=BA err="context canceled"
+2026/12/16 10:27:19 WARN bff path=/api/state role=BA err="context canceled"
+2026/12/16 10:30:30 INFO 部署进程已起 pbc=dev env=SIT pid=2778 url=http://127.0.0.1:50786 key=dev/SIT
+2026/12/16 10:30:30 INFO 部署进程已起 pbc=insp env=SIT pid=2806 url=http://127.0.0.1:50807 key=insp/SIT
+2026/12/16 10:30:31 INFO 部署进程已起 pbc=mx env=SIT pid=2807 url=http://127.0.0.1:50812 key=mx/SIT
+2026/12/16 10:31:03 WARN bff path=/api/live role=BA err="context canceled"
+2026/12/16 10:31:03 WARN bff path=/api/inbox role=BA err="context canceled"
+2026/12/16 10:31:17 WARN bff path=/api/live role=BA err="context canceled"
+2026/12/16 10:31:17 WARN bff path=/api/inbox role=BA err="context canceled"
+2026/12/16 10:31:37 WARN bff path=/api/live role=BA err="context canceled"
+2026/12/16 10:34:05 WARN bff path=/api/state role=BA err="context canceled"
+2026/12/16 10:34:20 WARN bff path=/api/state role=BA err="context canceled"
+2026/12/16 10:34:23 WARN bff path=/api/state role=PA err="context canceled"
+2026/12/16 10:34:37 WARN bff path=/api/state role=BA err="context canceled"
+2026/12/16 10:34:49 WARN bff path=/api/state role=BA err="context canceled"
+2026/12/16 10:35:23 WARN bff path=/api/state role=BA err="context canceled"
+2026/12/16 10:35:29 WARN bff path=/api/state role=PA err="context canceled"
+2026/12/16 10:35:42 WARN bff path=/api/state role=BA err="context canceled"
+2026/12/16 10:35:47 WARN bff path=/api/state role=PA err="context canceled"
+2026/12/16 10:40:26 WARN bff path=/api/live role=BA err="context canceled"
+2026/12/16 10:41:01 WARN bff path=/api/live role=BA err="context canceled"
+2026/12/16 10:41:01 WARN bff path=/api/inbox role=BA err="context canceled"
+2026/12/16 10:41:13 WARN bff path=/api/live role=BA err="context canceled"
+2026/12/16 10:41:13 WARN bff path=/api/inbox role=BA err="context canceled"
+2026/12/16 10:41:24 WARN bff path=/api/live role=BA err="context canceled"
+2026/12/16 10:41:24 WARN bff path=/api/inbox role=BA err="context canceled"
+2026/12/16 10:42:01 WARN bff path=/api/live role=BA err="context canceled"
+2026/12/16 10:42:37 WARN bff path=/api/live role=BA err="context canceled"
+2026/12/16 10:43:19 WARN bff path=/api/live role=BA err="context canceled"
+2026/12/16 10:44:17 WARN bff path=/api/state role=BA err="context canceled"
+2026/12/16 10:46:39 WARN bff path=/api/state role=BA err="context canceled"
+2026/12/16 10:47:52 INFO 部署进程已起 pbc=dev env=UAT pid=10319 url=http://127.0.0.1:58701 key=dev/UAT
+2026/12/16 10:47:52 INFO 部署进程已起 pbc=insp env=UAT pid=10341 url=http://127.0.0.1:58721 key=insp/UAT
+2026/12/16 10:47:53 INFO 部署进程已起 pbc=mx env=UAT pid=10345 url=http://127.0.0.1:58726 key=mx/UAT
+2026/12/16 10:47:56 INFO 同 (pbc, env) 换版本，先停旧的 pbc=dev env=UAT pid=10319
+2026/12/16 10:47:56 INFO 部署进程已起 pbc=dev env=UAT pid=10376 url=http://127.0.0.1:58744 key=dev/UAT
+2026/12/16 10:47:56 INFO 同 (pbc, env) 换版本，先停旧的 pbc=insp env=UAT pid=10341
+2026/12/16 10:47:56 INFO 部署进程已起 pbc=insp env=UAT pid=10377 url=http://127.0.0.1:58750 key=insp/UAT
+2026/12/16 10:47:56 INFO 同 (pbc, env) 换版本，先停旧的 pbc=mx env=UAT pid=10345
+2026/12/16 10:47:56 INFO 部署进程已起 pbc=mx env=UAT pid=10378 url=http://127.0.0.1:58752 key=mx/UAT
+2026/12/16 10:48:20 WARN bff path=/api/projects/p7e84/orch/rollback role=SA err="不存在：批次  不存在"
+2026/12/16 10:49:03 INFO 回滚：撤销事实已落账 unit=dev batch=REL-20261216-06
+2026/12/16 10:49:03 INFO 回滚：部署事实已撤销 unit=dev env=UAT url=http://127.0.0.1:58701 alive=true
+2026/12/16 10:49:03 INFO 回滚：撤销事实已落账 unit=insp batch=REL-20261216-06
+2026/12/16 10:49:03 INFO 回滚：部署事实已撤销 unit=insp env=UAT url=http://127.0.0.1:58721 alive=true
+2026/12/16 10:49:03 INFO 回滚：撤销事实已落账 unit=mx batch=REL-20261216-06
+2026/12/16 10:49:03 INFO 回滚：部署事实已撤销 unit=mx env=UAT url=http://127.0.0.1:58726 alive=true
+2026/12/16 10:52:27 WARN bff path=/api/state role=BA err="context canceled"
+2026/12/16 10:52:31 WARN bff path=/api/state role=PA err="context canceled"
+2026/12/16 10:53:45 WARN bff path=/api/artifacts/versions role=SA err="请求不合法：未知制品 \"\""
+2026/12/16 10:53:47 WARN bff path=/api/artifacts/versions role=SA err="请求不合法：未知制品 \"\""
+2026/12/16 10:53:47 WARN bff path=/api/artifacts/versions role=SA err="请求不合法：未知制品 \"\""
+2026/12/16 10:54:21 WARN bff path=/api/units/uicheck/tag role=SA err="请求不合法：还没有提交，无法打 tag"
+2026/12/16 10:54:21 WARN bff path=/api/projects/p7e84/orch/release role=SA err=请求不合法：至少勾选一个单元
+2026/12/16 10:57:34 WARN bff path=/api/state role=PA err="context canceled"
+2026/12/16 10:57:38 WARN bff path=/api/state role=PA err="context canceled"
+2026/12/16 10:57:47 WARN bff path=/api/state role=BA err="context canceled"
+2026/12/16 10:57:53 WARN bff path=/api/state role=PA err="context canceled"
+2026/12/16 10:58:01 WARN bff path=/api/state role=BA err="context canceled"
+2026/12/16 10:58:06 WARN bff path=/api/state role=PA err="context canceled"
+2026/12/16 10:58:40 WARN bff path=/api/state role=BA err="context canceled"
+2026/12/16 11:00:05 WARN bff path=/api/state role=BA err="context canceled"
+2026/12/16 11:00:20 WARN bff path=/api/state role=BA err="context canceled"
+2026/12/16 11:00:36 WARN bff path=/api/state role=BA err="context canceled"
+2026/12/16 11:00:54 WARN bff path=/api/state role=BA err="context canceled"
+2026/12/16 11:00:55 WARN bff path=/api/state role=PA err="context canceled"
+2026/12/16 11:01:11 WARN bff path=/api/state role=BA err="context canceled"
+2026/12/16 11:01:23 WARN bff path=/api/state role=BA err="context canceled"
+2026/12/16 11:01:39 WARN bff path=/api/state role=BA err="context canceled"
+2026/12/16 11:01:51 WARN bff path=/api/state role=BA err="context canceled"
+2026/12/16 11:03:53 WARN bff path=/api/state role=BA err="context canceled"
+2026/12/16 11:05:46 WARN bff path=/api/state role=BA err="context canceled"
+2026/12/16 11:06:05 WARN bff path=/api/projects/p7e84/orch/release role=SA err="请求不合法：第 3 批的占比 100% 没有比上一批多放出单元（累计占比必须递增）"
+2026/12/16 11:06:06 WARN bff path=/api/projects/p7e84/orch/release role=SA err=请求不合法：灰度分批至少要两批——只有一批的灰度与全量没有区别
+2026/12/16 11:06:42 WARN bff path=/api/projects/p7e84/units/dev/artifacts/PRD/ai-draft role=SA err="请求不合法：AI 生成只支持 prd / ad / at"
+2026/12/16 11:06:42 WARN bff path=/api/artifacts/ad-structure role=SA err=请求不合法：确认需要给出要确认的结构（structure）
+2026/12/16 11:06:42 WARN bff path=/api/projects/p7e84/orch/rollback role=SA err="不存在：批次  不存在"
+2026/12/16 11:06:59 WARN bff path=/api/items/US-06/inputs role=SA err="请求不合法：没给任何要补的输入（accept / data / acceptBy / complyBy）"
+2026/12/16 11:06:59 WARN bff path=/api/items/US-06/run role=SA err="请求不合法：US-06 入口准入没过\nBacklog 版本：输入已变化，请重新锁定输入、生成草稿并确认 Backlog；找 项目创建者/PA；在 Backlog 草稿里逐项处理核对清单，再点确认"
+2026/12/16 11:07:21 WARN bff path=/api/items/US-06/run role=SA err="请求不合法：US-06 入口准入没过\nBacklog 版本：输入已变化，请重新锁定输入、生成草稿并确认 Backlog；找 项目创建者/PA；在 Backlog 草稿里逐项处理核对清单，再点确认"
+2026/12/16 11:07:49 WARN bff path=/api/items/US-06/run role=SA err="请求不合法：US-06 入口准入没过\nBacklog 版本：Backlog backlog_insp_61_d00727e4b2b0caeb10abb3ba 还没有确认：只有已确认的快照版本可以进入代码执行；找 项目创建者/PA；在 Backlog 草稿里逐项处理核对清单，再点确认"
+2026/12/16 11:08:05 WARN bff path=/api/projects/p7e84/units/insp/backlog-generations/backlog_insp_61_d00727e4b2b0caeb10abb3ba/confirmation role=SA err=请求不合法：需要当前草稿修订序号
+2026/12/16 11:11:58 WARN bff path=/api/units/insp/tag role=SA err="请求不合法：没有验收清单：当前提交没有可用的验收项，不能打 tag"

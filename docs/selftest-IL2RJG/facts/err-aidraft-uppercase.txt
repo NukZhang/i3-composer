@@ -1,0 +1,3 @@
+{"error":"请求不合法：AI 生成只支持 prd / ad / at"}
+
+HTTP 400

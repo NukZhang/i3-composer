@@ -1,0 +1,752 @@
+{
+ "facts": [
+  {
+   "actor": "SA",
+   "at": "2026-12-16T10:49:03Z",
+   "payload": {
+    "at": "12-16 10:49",
+    "batch": "REL-20261216-06",
+    "reason": "整批回滚：回滚旧批次实验",
+    "url": "http://127.0.0.1:58726"
+   },
+   "seq": 50,
+   "type": "deploy.rolledback"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T10:47:56Z",
+   "payload": {
+    "at": "12-16 10:47",
+    "batch": "REL-20261216-07",
+    "by": "SA",
+    "commit": "1.0.1",
+    "env": "UAT",
+    "id": "release",
+    "status": "success",
+    "tag": "v1.0.0",
+    "url": "http://127.0.0.1:58752"
+   },
+   "seq": 49,
+   "type": "deploy.succeeded"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T10:47:53Z",
+   "payload": {
+    "at": "12-16 10:47",
+    "batch": "REL-20261216-06",
+    "by": "SA",
+    "commit": "1.0.1",
+    "env": "UAT",
+    "id": "release",
+    "status": "success",
+    "tag": "v1.0.0",
+    "url": "http://127.0.0.1:58726"
+   },
+   "seq": 48,
+   "type": "deploy.succeeded"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T10:30:31Z",
+   "payload": {
+    "at": "12-16 10:30",
+    "batch": "REL-20261216-05",
+    "by": "SA",
+    "commit": "1.0.1",
+    "env": "SIT",
+    "id": "release",
+    "status": "success",
+    "tag": "v1.0.0",
+    "url": "http://127.0.0.1:50812"
+   },
+   "seq": 47,
+   "type": "deploy.succeeded"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T09:49:40Z",
+   "payload": {
+    "at": "12-16 09:49",
+    "batch": "REL-20261216-03",
+    "by": "SA",
+    "commit": "1.0.1",
+    "env": "UAT",
+    "id": "release",
+    "status": "success",
+    "tag": "v1.0.0",
+    "url": "http://127.0.0.1:51509"
+   },
+   "seq": 46,
+   "type": "deploy.succeeded"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T09:49:20Z",
+   "payload": {
+    "at": "12-16 09:49",
+    "batch": "REL-20261216-02",
+    "by": "SA",
+    "commit": "1.0.1",
+    "env": "UAT",
+    "id": "release",
+    "status": "success",
+    "tag": "v1.0.0",
+    "url": "http://127.0.0.1:51383"
+   },
+   "seq": 45,
+   "type": "deploy.succeeded"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T09:49:02Z",
+   "payload": {
+    "at": "12-16 09:49",
+    "batch": "REL-20261216-01",
+    "by": "SA",
+    "commit": "1.0.1",
+    "env": "SIT",
+    "id": "release",
+    "status": "success",
+    "tag": "v1.0.0",
+    "url": "http://127.0.0.1:51227"
+   },
+   "seq": 44,
+   "type": "deploy.succeeded"
+  },
+  {
+   "actor": "DA",
+   "at": "2026-12-16T09:48:52Z",
+   "payload": {
+    "by": "DA",
+    "commit": "1.0.1",
+    "digest": "sha256:f86bbbfa20092bc849a7679c1a1337d9a7b5a99f9b1d905ff83a1465d457f852",
+    "tag": "v1.0.0",
+    "treeSha": "sha256:c8439d9f4b89"
+   },
+   "seq": 43,
+   "type": "tag.created"
+  },
+  {
+   "actor": "DA",
+   "at": "2026-12-16T09:48:52Z",
+   "payload": {
+    "at": "",
+    "by": "DA",
+    "commit": "1.0.1",
+    "tag": "v1.0.0"
+   },
+   "seq": 42,
+   "type": "gate.evaluated"
+  },
+  {
+   "actor": "DA",
+   "at": "2026-12-16T09:48:52Z",
+   "payload": {
+    "at": "12-16 09:48",
+    "by": "DA",
+    "commit": "1.0.1",
+    "id": "AT-02",
+    "st": "pass"
+   },
+   "seq": 41,
+   "type": "check.decided"
+  },
+  {
+   "actor": "DA",
+   "at": "2026-12-16T09:48:52Z",
+   "payload": {
+    "at": "12-16 09:48",
+    "by": "DA",
+    "commit": "1.0.1",
+    "id": "AT-01",
+    "st": "pass"
+   },
+   "seq": 40,
+   "type": "check.decided"
+  },
+  {
+   "actor": "i3-pipeline",
+   "at": "2026-12-16T09:48:02Z",
+   "payload": {
+    "id": "US-04",
+    "version": "1.0.1"
+   },
+   "seq": 39,
+   "type": "item.verified"
+  },
+  {
+   "actor": "i3-pipeline",
+   "at": "2026-12-16T09:48:02Z",
+   "payload": {
+    "id": "US-04"
+   },
+   "seq": 38,
+   "type": "item.waiting"
+  },
+  {
+   "actor": "i3-pipeline",
+   "at": "2026-12-16T09:48:02Z",
+   "payload": {
+    "at": "12-16 09:48",
+    "id": "US-04",
+    "k": "build",
+    "step": 5
+   },
+   "seq": 37,
+   "type": "item.step.done"
+  },
+  {
+   "actor": "x-ops",
+   "at": "2026-12-16T09:48:02Z",
+   "payload": {
+    "binary": true,
+    "commit": "1.0.1",
+    "digest": "sha256:f86bbbfa20092bc849a7679c1a1337d9a7b5a99f9b1d905ff83a1465d457f852",
+    "id": "US-04",
+    "treeSha": "sha256:c8439d9f4b89"
+   },
+   "seq": 36,
+   "type": "build.succeeded"
+  },
+  {
+   "actor": "i3-pipeline",
+   "at": "2026-12-16T09:48:01Z",
+   "payload": {
+    "at": "12-16 09:48",
+    "id": "US-04",
+    "k": "review",
+    "st": "done",
+    "step": 4
+   },
+   "seq": 35,
+   "type": "item.step.done"
+  },
+  {
+   "actor": "ai:mock-ai-draft",
+   "at": "2026-12-16T09:48:01Z",
+   "payload": {
+    "action": "ai_review",
+    "by": "mock-ai-draft",
+    "id": "US-04",
+    "kind": "ai",
+    "model": "mock-ai-draft",
+    "ms": 1,
+    "requestId": "chatcmpl-ai-draft",
+    "stage": "review",
+    "text": "## 1. 业务目标与范围\n业主可以在线查询本期账单并完成缴费，减少线下窗口排队。范围只覆盖居民住户的当期账单，\n不含滞纳金减免流程。\n\n## 2. 角色与主要流程\n业主登录后进入账单页，看到应缴金额与到期日，选择支付方式完成支付；财务在次日对账。\n每一步都只读已确认的 BRD，不引入外部系统。\n\n## 3. 业务规则与边界\n金额以分为单位存储，展示时保留两位小数；重复支付必须幂等返回同一笔结果；账单状态只能前进。\n未缴清前不允许发起新的账单周期。\n\n## 4. 数据口径与权限\n账单表按业主编号过滤，客服只能看到自己负责的楼栋。对账报表按日汇总，保留两位小数。\n\n## 5. 验收要点\n- Given 业主已登录，When 进入账单页，Then 看到应缴金额与到期日。\n- Given 账单已支付成功，When 业主再次提交支付，Then 返回同一笔结果且不重复扣款。\n- Given 账单已逾期未缴，When 业主查询账单，Then 看到逾期提示与补缴入口，页面不出现滞纳金减免。\n- Given 客服只看本楼栋，When 查询其他楼栋账单，Then 返回 404 且列表为空。",
+    "tokens": 640
+   },
+   "seq": 34,
+   "type": "item.note"
+  },
+  {
+   "actor": "i3-pipeline",
+   "at": "2026-12-16T09:48:01Z",
+   "payload": {
+    "at": "12-16 09:48",
+    "id": "US-04",
+    "k": "test",
+    "step": 3
+   },
+   "seq": 33,
+   "type": "item.step.done"
+  },
+  {
+   "actor": "x-qa",
+   "at": "2026-12-16T09:48:01Z",
+   "payload": {
+    "by": "x-qa",
+    "commit": "1.0.1",
+    "failures": null,
+    "id": "US-04",
+    "pass": 1,
+    "sandbox": "3ff785dae95cd92bc8db779a039bc3fcb4c26513408df6d673b3f1f21b614b03",
+    "scope": "scaffold",
+    "total": 1
+   },
+   "seq": 32,
+   "type": "test.run"
+  },
+  {
+   "actor": "i3-pipeline",
+   "at": "2026-12-16T09:47:54Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "id": "US-04",
+    "k": "commit",
+    "step": 2
+   },
+   "seq": 31,
+   "type": "item.step.done"
+  },
+  {
+   "actor": "i3-pipeline",
+   "at": "2026-12-16T09:47:54Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "fast",
+    "msg": "prd 1.0.1 · proto 1.0.2 · ad 1.0.3 · at 1.0.4 · backlog 1.0.4 · code 1.0.6",
+    "no": "1.0.1",
+    "treeSha": "sha256:c8439d9f4b89",
+    "type": "new"
+   },
+   "seq": 30,
+   "type": "commit.created"
+  },
+  {
+   "actor": "i3-pipeline",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "id": "US-04",
+    "k": "converge",
+    "step": 1
+   },
+   "seq": 29,
+   "type": "item.step.done"
+  },
+  {
+   "actor": "x-fe",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-fe",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "code",
+    "v": "1.0.6"
+   },
+   "seq": 28,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-fe",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-fe",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "code",
+    "v": "1.0.5"
+   },
+   "seq": 27,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-ba",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-ba",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "backlog",
+    "v": "1.0.4",
+    "mdChars": 153
+   },
+   "seq": 26,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-fe",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-fe",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "code",
+    "v": "1.0.4"
+   },
+   "seq": 25,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-ba",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-ba",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "backlog",
+    "v": "1.0.3",
+    "mdChars": 153
+   },
+   "seq": 24,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-qa",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "PA",
+    "note": "保留人工制品内容，按上游最新版本更新引用",
+    "source": "手动编辑",
+    "st": "draft",
+    "t": "at",
+    "v": "1.0.4",
+    "mdChars": 275
+   },
+   "seq": 23,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-fe",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-fe",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "code",
+    "v": "1.0.3"
+   },
+   "seq": 22,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-ba",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-ba",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "backlog",
+    "v": "1.0.2",
+    "mdChars": 153
+   },
+   "seq": 21,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-qa",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "PA",
+    "note": "保留人工制品内容，按上游最新版本更新引用",
+    "source": "手动编辑",
+    "st": "draft",
+    "t": "at",
+    "v": "1.0.3",
+    "mdChars": 275
+   },
+   "seq": 20,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-fe",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-fe",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "ad",
+    "v": "1.0.3",
+    "mdChars": 202
+   },
+   "seq": 19,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-fe",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-fe",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "code",
+    "v": "1.0.2"
+   },
+   "seq": 18,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-qa",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "PA",
+    "note": "保留人工制品内容，按上游最新版本更新引用",
+    "source": "手动编辑",
+    "st": "draft",
+    "t": "at",
+    "v": "1.0.2",
+    "mdChars": 275
+   },
+   "seq": 17,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-fe",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-fe",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "ad",
+    "v": "1.0.2",
+    "mdChars": 202
+   },
+   "seq": 16,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-ui",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-ui",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "proto",
+    "v": "1.0.2",
+    "mdChars": 68
+   },
+   "seq": 15,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "i3-pipeline",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "id": "US-04",
+    "k": "artifacts",
+    "step": 0
+   },
+   "seq": 14,
+   "type": "item.step.done"
+  },
+  {
+   "actor": "x-fe",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-fe",
+    "note": "维保计划：周期与到期提醒",
+    "source": "生成",
+    "st": "draft",
+    "t": "code",
+    "v": "1.0.1"
+   },
+   "seq": 13,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-ba",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-ba",
+    "note": "维保计划：周期与到期提醒",
+    "source": "生成",
+    "st": "draft",
+    "t": "backlog",
+    "v": "1.0.1",
+    "mdChars": 153
+   },
+   "seq": 12,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-fe",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-fe",
+    "note": "维保计划：周期与到期提醒",
+    "source": "生成",
+    "st": "draft",
+    "t": "ad",
+    "v": "1.0.1",
+    "mdChars": 202
+   },
+   "seq": 11,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-ui",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-ui",
+    "note": "维保计划：周期与到期提醒",
+    "source": "生成",
+    "st": "draft",
+    "t": "proto",
+    "v": "1.0.1",
+    "mdChars": 68
+   },
+   "seq": 10,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-ba",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-ba",
+    "df": null,
+    "note": "维保计划：周期与到期提醒",
+    "source": "生成",
+    "st": "draft",
+    "t": "prd",
+    "v": "1.0.1",
+    "mdChars": 121
+   },
+   "seq": 9,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "ai:mock-ai-draft",
+   "at": "2026-12-16T09:47:52Z",
+   "payload": {
+    "action": "ai_plan",
+    "by": "mock-ai-draft",
+    "id": "US-04",
+    "kind": "ai",
+    "model": "mock-ai-draft",
+    "requestId": "chatcmpl-ai-draft",
+    "stage": "plan",
+    "text": "## 1. 业务目标与范围\n业主可以在线查询本期账单并完成缴费，减少线下窗口排队。范围只覆盖居民住户的当期账单，\n不含滞纳金减免流程。\n\n## 2. 角色与主要流程\n业主登录后进入账单页，看到应缴金额与到期日，选择支付方式完成支付；财务在次日对账。\n每一步都只读已确认的 BRD，不引入外部系统。\n\n## 3. 业务规则与边界\n金额以分为单位存储，展示时保留两位小数；重复支付必须幂等返回同一笔结果；账单状态只能前进。\n未缴清前不允许发起新的账单周期。\n\n## 4. 数据口径与权限\n账单表按业主编号过滤，客服只能看到自己负责的楼栋。对账报表按日汇总，保留两位小数。\n\n## 5. 验收要点\n- Given 业主已登录，When 进入账单页，Then 看到应缴金额与到期日。\n- Given 账单已支付成功，When 业主再次提交支付，Then 返回同一笔结果且不重复扣款。\n- Given 账单已逾期未缴，When 业主查询账单，Then 看到逾期提示与补缴入口，页面不出现滞纳金减免。\n- Given 客服只看本楼栋，When 查询其他楼栋账单，Then 返回 404 且列表为空。",
+    "tokens": 640
+   },
+   "seq": 8,
+   "type": "item.note"
+  },
+  {
+   "actor": "i3-pipeline",
+   "at": "2026-12-16T09:47:52Z",
+   "payload": {
+    "action": "clarify_check",
+    "by": "i3-pipeline",
+    "id": "US-04",
+    "kind": "system",
+    "stage": "clarify",
+    "text": "直通口径核查通过：本工作项 `spec.md` 未提出阻塞性待澄清问题，已按单元 PRD / AD / AT 与工作项验收口径直接放行进入方案规划。"
+   },
+   "seq": 7,
+   "type": "item.note"
+  },
+  {
+   "actor": "ai:mock-ai-draft",
+   "at": "2026-12-16T09:47:52Z",
+   "payload": {
+    "action": "ai_specify",
+    "by": "mock-ai-draft",
+    "id": "US-04",
+    "kind": "ai",
+    "model": "mock-ai-draft",
+    "requestId": "chatcmpl-ai-draft",
+    "stage": "specify",
+    "text": "## 1. 业务目标与范围\n业主可以在线查询本期账单并完成缴费，减少线下窗口排队。范围只覆盖居民住户的当期账单，\n不含滞纳金减免流程。\n\n## 2. 角色与主要流程\n业主登录后进入账单页，看到应缴金额与到期日，选择支付方式完成支付；财务在次日对账。\n每一步都只读已确认的 BRD，不引入外部系统。\n\n## 3. 业务规则与边界\n金额以分为单位存储，展示时保留两位小数；重复支付必须幂等返回同一笔结果；账单状态只能前进。\n未缴清前不允许发起新的账单周期。\n\n## 4. 数据口径与权限\n账单表按业主编号过滤，客服只能看到自己负责的楼栋。对账报表按日汇总，保留两位小数。\n\n## 5. 验收要点\n- Given 业主已登录，When 进入账单页，Then 看到应缴金额与到期日。\n- Given 账单已支付成功，When 业主再次提交支付，Then 返回同一笔结果且不重复扣款。\n- Given 账单已逾期未缴，When 业主查询账单，Then 看到逾期提示与补缴入口，页面不出现滞纳金减免。\n- Given 客服只看本楼栋，When 查询其他楼栋账单，Then 返回 404 且列表为空。",
+    "tokens": 640
+   },
+   "seq": 6,
+   "type": "item.note"
+  },
+  {
+   "actor": "DA",
+   "at": "2026-12-16T09:47:52Z",
+   "payload": {
+    "id": "US-04"
+   },
+   "seq": 5,
+   "type": "item.run.started"
+  },
+  {
+   "actor": "DA",
+   "at": "2026-12-16T09:47:52Z",
+   "payload": {
+    "by": "DA",
+    "id": "US-04",
+    "waivers": [
+     "范围边界：没拆到 task，涉及哪几个单元、要不要跨系统没落到账上",
+     "上下文齐备：没有关联的 AD / 外部契约 / 历史工单"
+    ]
+   },
+   "seq": 4,
+   "type": "item.admitted"
+  },
+  {
+   "actor": "PA",
+   "at": "2026-12-16T09:47:48Z",
+   "payload": {
+    "accept": [
+     "当维保完成日期推进，则下次到期日按周期顺延且提前 7 天提醒"
+    ],
+    "acceptBy": "BA 业务",
+    "at": "12-16 09:47",
+    "by": "PA",
+    "complyBy": "SA 系统",
+    "data": [
+     "device.maintenance"
+    ],
+    "env": "test",
+    "id": "US-04",
+    "kind": "Story",
+    "mode": "fast",
+    "owner": "—",
+    "pbc": "mx",
+    "pt": 3,
+    "run": "idea",
+    "st": "todo",
+    "step": 0,
+    "t": "维保计划：周期与到期提醒",
+    "type": "new"
+   },
+   "seq": 3,
+   "type": "item.created"
+  },
+  {
+   "actor": "PA",
+   "at": "2026-12-16T09:47:43Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "PA",
+    "note": "人工验收标准",
+    "source": "手动编辑",
+    "st": "draft",
+    "t": "at",
+    "v": "1.0.1",
+    "mdChars": 275
+   },
+   "seq": 2,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "PA",
+   "at": "2026-12-16T09:40:26Z",
+   "payload": {
+    "agentId": "",
+    "kind": "pbc",
+    "name": "维保计划",
+    "profile": "",
+    "registrySeq": 6
+   },
+   "seq": 1,
+   "type": "unit.created"
+  }
+ ],
+ "pbc": "mx"
+}

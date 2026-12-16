@@ -1,0 +1,1563 @@
+{
+ "facts": [
+  {
+   "actor": "i3-pipeline",
+   "at": "2026-12-16T11:08:25Z",
+   "payload": {
+    "id": "US-06",
+    "version": "1.0.2"
+   },
+   "seq": 108,
+   "type": "item.verified"
+  },
+  {
+   "actor": "i3-pipeline",
+   "at": "2026-12-16T11:08:25Z",
+   "payload": {
+    "id": "US-06"
+   },
+   "seq": 107,
+   "type": "item.waiting"
+  },
+  {
+   "actor": "i3-pipeline",
+   "at": "2026-12-16T11:08:25Z",
+   "payload": {
+    "at": "12-16 11:08",
+    "id": "US-06",
+    "k": "build",
+    "step": 5
+   },
+   "seq": 106,
+   "type": "item.step.done"
+  },
+  {
+   "actor": "x-ops",
+   "at": "2026-12-16T11:08:25Z",
+   "payload": {
+    "binary": true,
+    "commit": "1.0.2",
+    "digest": "sha256:cb44868d9e1f159188f282333239f7392e9b6fb8bb6c3e801d135b81a3f0d155",
+    "id": "US-06",
+    "treeSha": "sha256:7fddb58c91b0"
+   },
+   "seq": 105,
+   "type": "build.succeeded"
+  },
+  {
+   "actor": "i3-pipeline",
+   "at": "2026-12-16T11:08:23Z",
+   "payload": {
+    "at": "12-16 11:08",
+    "id": "US-06",
+    "k": "review",
+    "st": "done",
+    "step": 4
+   },
+   "seq": 104,
+   "type": "item.step.done"
+  },
+  {
+   "actor": "ai:mock-ai-draft",
+   "at": "2026-12-16T11:08:23Z",
+   "payload": {
+    "action": "ai_review",
+    "by": "mock-ai-draft",
+    "id": "US-06",
+    "kind": "ai",
+    "model": "mock-ai-draft",
+    "ms": 2,
+    "requestId": "chatcmpl-ai-draft",
+    "stage": "review",
+    "text": "## 1. 评审结论\n结论：通过（可进入构建产物、AT 验收打 tag 与 SIT 部署）\n当前提交的代码按已确认 AD 契约生成 DDD 分层，单测通过数来自账本真实证据。\n\n## 2. 交互/原型落点与 User Story 业务核查\n台账录入与筛选接口已按契约实现，查询参数按楼栋与类别过滤。\n\n## 3. AD 架构栈、Go 单模块分层与跨版本持久化质量\ndomain / application / infrastructure / interfaces 四层分离，仓储接口在 domain，内存实现在 infrastructure。\n\n## 4. 自动测试与门禁证据\ngo test 通过数与总数取自账本 test.run，未编造。\n\n## 5. 改进建议与 SIT 部署核验清单\n上线后核验 /healthz 与 /api/devices 的实际返回。\n\n<!-- i3-review-json\n{\"verdict\":\"pass\",\"summary\":\"按 AD 契约分层实现，单测通过\",\"blockers\":[],\"needsVerification\":[],\"suggestions\":[]}\n-->",
+    "tokens": 720
+   },
+   "seq": 103,
+   "type": "item.note"
+  },
+  {
+   "actor": "i3-pipeline",
+   "at": "2026-12-16T11:08:23Z",
+   "payload": {
+    "at": "12-16 11:08",
+    "id": "US-06",
+    "k": "test",
+    "step": 3
+   },
+   "seq": 102,
+   "type": "item.step.done"
+  },
+  {
+   "actor": "x-qa",
+   "at": "2026-12-16T11:08:23Z",
+   "payload": {
+    "by": "x-qa",
+    "commit": "1.0.2",
+    "failures": null,
+    "id": "US-06",
+    "pass": 1,
+    "sandbox": "d9f603bde626b716fe82a44c1bb9b9484c5fd4f0bf26d558079f1871c8a1f012",
+    "scope": "scaffold",
+    "total": 1
+   },
+   "seq": 101,
+   "type": "test.run"
+  },
+  {
+   "actor": "i3-pipeline",
+   "at": "2026-12-16T11:08:16Z",
+   "payload": {
+    "at": "12-16 11:08",
+    "id": "US-06",
+    "k": "commit",
+    "step": 2
+   },
+   "seq": 100,
+   "type": "item.step.done"
+  },
+  {
+   "actor": "i3-pipeline",
+   "at": "2026-12-16T11:08:16Z",
+   "payload": {
+    "at": "12-16 11:08",
+    "by": "fast",
+    "msg": "prd 1.0.2 · proto 1.0.4 · ad 1.0.6 · at 1.0.9 · backlog 1.0.9 · code 1.0.12",
+    "no": "1.0.2",
+    "treeSha": "sha256:7fddb58c91b0",
+    "type": "new"
+   },
+   "seq": 99,
+   "type": "commit.created"
+  },
+  {
+   "actor": "i3-pipeline",
+   "at": "2026-12-16T11:08:16Z",
+   "payload": {
+    "at": "12-16 11:08",
+    "id": "US-06",
+    "k": "converge",
+    "step": 1
+   },
+   "seq": 98,
+   "type": "item.step.done"
+  },
+  {
+   "actor": "x-fe",
+   "at": "2026-12-16T11:08:15Z",
+   "payload": {
+    "at": "12-16 11:08",
+    "by": "x-fe",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "code",
+    "v": "1.0.12"
+   },
+   "seq": 97,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-fe",
+   "at": "2026-12-16T11:08:15Z",
+   "payload": {
+    "at": "12-16 11:08",
+    "by": "x-fe",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "code",
+    "v": "1.0.11"
+   },
+   "seq": 96,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-ba",
+   "at": "2026-12-16T11:08:15Z",
+   "payload": {
+    "at": "12-16 11:08",
+    "by": "x-ba",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "backlog",
+    "v": "1.0.9",
+    "mdChars": 145
+   },
+   "seq": 95,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-fe",
+   "at": "2026-12-16T11:08:15Z",
+   "payload": {
+    "at": "12-16 11:08",
+    "by": "x-fe",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "code",
+    "v": "1.0.10"
+   },
+   "seq": 94,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-ba",
+   "at": "2026-12-16T11:08:15Z",
+   "payload": {
+    "at": "12-16 11:08",
+    "by": "x-ba",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "backlog",
+    "v": "1.0.8",
+    "mdChars": 145
+   },
+   "seq": 93,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-qa",
+   "at": "2026-12-16T11:08:15Z",
+   "payload": {
+    "at": "12-16 11:08",
+    "by": "x-qa",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "at",
+    "v": "1.0.9",
+    "mdChars": 203
+   },
+   "seq": 92,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-fe",
+   "at": "2026-12-16T11:08:15Z",
+   "payload": {
+    "at": "12-16 11:08",
+    "by": "x-fe",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "code",
+    "v": "1.0.9"
+   },
+   "seq": 91,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-ba",
+   "at": "2026-12-16T11:08:15Z",
+   "payload": {
+    "at": "12-16 11:08",
+    "by": "x-ba",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "backlog",
+    "v": "1.0.7",
+    "mdChars": 145
+   },
+   "seq": 90,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-qa",
+   "at": "2026-12-16T11:08:15Z",
+   "payload": {
+    "at": "12-16 11:08",
+    "by": "x-qa",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "at",
+    "v": "1.0.8",
+    "mdChars": 203
+   },
+   "seq": 89,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-fe",
+   "at": "2026-12-16T11:08:15Z",
+   "payload": {
+    "at": "12-16 11:08",
+    "by": "x-fe",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "ad",
+    "v": "1.0.6",
+    "mdChars": 199
+   },
+   "seq": 88,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-fe",
+   "at": "2026-12-16T11:08:14Z",
+   "payload": {
+    "at": "12-16 11:08",
+    "by": "x-fe",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "code",
+    "v": "1.0.8"
+   },
+   "seq": 87,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-ba",
+   "at": "2026-12-16T11:08:14Z",
+   "payload": {
+    "at": "12-16 11:08",
+    "by": "x-ba",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "backlog",
+    "v": "1.0.6",
+    "mdChars": 145
+   },
+   "seq": 86,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-qa",
+   "at": "2026-12-16T11:08:14Z",
+   "payload": {
+    "at": "12-16 11:08",
+    "by": "x-qa",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "at",
+    "v": "1.0.7",
+    "mdChars": 203
+   },
+   "seq": 85,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-fe",
+   "at": "2026-12-16T11:08:14Z",
+   "payload": {
+    "at": "12-16 11:08",
+    "by": "x-fe",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "ad",
+    "v": "1.0.5",
+    "mdChars": 199
+   },
+   "seq": 84,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-ui",
+   "at": "2026-12-16T11:08:14Z",
+   "payload": {
+    "at": "12-16 11:08",
+    "by": "x-ui",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "proto",
+    "v": "1.0.4",
+    "mdChars": 65
+   },
+   "seq": 83,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "i3-pipeline",
+   "at": "2026-12-16T11:08:14Z",
+   "payload": {
+    "at": "12-16 11:08",
+    "id": "US-06",
+    "k": "artifacts",
+    "step": 0
+   },
+   "seq": 82,
+   "type": "item.step.done"
+  },
+  {
+   "actor": "x-fe",
+   "at": "2026-12-16T11:08:14Z",
+   "payload": {
+    "at": "12-16 11:08",
+    "by": "x-fe",
+    "note": "点检执行：超时列表",
+    "source": "生成",
+    "st": "draft",
+    "t": "code",
+    "v": "1.0.7"
+   },
+   "seq": 81,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-ba",
+   "at": "2026-12-16T11:08:14Z",
+   "payload": {
+    "at": "12-16 11:08",
+    "by": "x-ba",
+    "note": "点检执行：超时列表",
+    "source": "生成",
+    "st": "draft",
+    "t": "backlog",
+    "v": "1.0.5",
+    "mdChars": 145
+   },
+   "seq": 80,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-qa",
+   "at": "2026-12-16T11:08:14Z",
+   "payload": {
+    "at": "12-16 11:08",
+    "by": "x-qa",
+    "note": "点检执行：超时列表",
+    "source": "生成",
+    "st": "draft",
+    "t": "at",
+    "v": "1.0.6",
+    "mdChars": 203
+   },
+   "seq": 79,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-fe",
+   "at": "2026-12-16T11:08:13Z",
+   "payload": {
+    "at": "12-16 11:08",
+    "by": "x-fe",
+    "note": "点检执行：超时列表",
+    "source": "生成",
+    "st": "draft",
+    "t": "ad",
+    "v": "1.0.4",
+    "mdChars": 199
+   },
+   "seq": 78,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-ui",
+   "at": "2026-12-16T11:08:13Z",
+   "payload": {
+    "at": "12-16 11:08",
+    "by": "x-ui",
+    "note": "点检执行：超时列表",
+    "source": "生成",
+    "st": "draft",
+    "t": "proto",
+    "v": "1.0.3",
+    "mdChars": 65
+   },
+   "seq": 77,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-ba",
+   "at": "2026-12-16T11:08:13Z",
+   "payload": {
+    "at": "12-16 11:08",
+    "by": "x-ba",
+    "df": null,
+    "note": "点检执行：超时列表",
+    "source": "生成",
+    "st": "draft",
+    "t": "prd",
+    "v": "1.0.2",
+    "mdChars": 114
+   },
+   "seq": 76,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "ai:mock-ai-draft",
+   "at": "2026-12-16T11:08:13Z",
+   "payload": {
+    "action": "ai_plan",
+    "by": "mock-ai-draft",
+    "id": "US-06",
+    "kind": "ai",
+    "model": "mock-ai-draft",
+    "ms": 2,
+    "requestId": "chatcmpl-ai-draft",
+    "stage": "plan",
+    "text": "## 1. 评审结论\n结论：通过（可进入构建产物、AT 验收打 tag 与 SIT 部署）\n当前提交的代码按已确认 AD 契约生成 DDD 分层，单测通过数来自账本真实证据。\n\n## 2. 交互/原型落点与 User Story 业务核查\n台账录入与筛选接口已按契约实现，查询参数按楼栋与类别过滤。\n\n## 3. AD 架构栈、Go 单模块分层与跨版本持久化质量\ndomain / application / infrastructure / interfaces 四层分离，仓储接口在 domain，内存实现在 infrastructure。\n\n## 4. 自动测试与门禁证据\ngo test 通过数与总数取自账本 test.run，未编造。\n\n## 5. 改进建议与 SIT 部署核验清单\n上线后核验 /healthz 与 /api/devices 的实际返回。\n\n<!-- i3-review-json\n{\"verdict\":\"pass\",\"summary\":\"按 AD 契约分层实现，单测通过\",\"blockers\":[],\"needsVerification\":[],\"suggestions\":[]}\n-->",
+    "tokens": 720
+   },
+   "seq": 75,
+   "type": "item.note"
+  },
+  {
+   "actor": "i3-pipeline",
+   "at": "2026-12-16T11:08:13Z",
+   "payload": {
+    "action": "clarify_check",
+    "by": "i3-pipeline",
+    "id": "US-06",
+    "kind": "system",
+    "stage": "clarify",
+    "text": "直通口径核查通过：本工作项 `spec.md` 未提出阻塞性待澄清问题，已按单元 PRD / AD / AT 与工作项验收口径直接放行进入方案规划。"
+   },
+   "seq": 74,
+   "type": "item.note"
+  },
+  {
+   "actor": "ai:mock-ai-draft",
+   "at": "2026-12-16T11:08:13Z",
+   "payload": {
+    "action": "ai_specify",
+    "by": "mock-ai-draft",
+    "id": "US-06",
+    "kind": "ai",
+    "model": "mock-ai-draft",
+    "ms": 8,
+    "requestId": "chatcmpl-ai-draft",
+    "stage": "specify",
+    "text": "## 1. 业务目标与范围\n工程部需要把分散在 Excel、邮件和纸质点检表里的设备信息收拢到一处。范围覆盖设备台账、\n点检、报修与维保计划四件事，不含备件库存、采购与外包结算。\n\n## 2. 角色与主要流程\n工程部工程师负责录入台账并发起点检；维保主管负责制定维保周期并处理到期待办；\n业主与门岗可以发起报修。流程是：录入设备 → 按类别点检 → 异常转报修 → 维保到期提醒 → 完成后顺延。\n\n## 3. 业务规则与边界\n设备编号生成后不可修改；一台设备同一时刻只有一条有效台账记录；报废设备不再参与点检与维保待办；\n点检异常 24 小时内未受理进入超时列表；同一设备 2 小时内重复报修合并并记录合并次数；\n维保周期以完成日期为基准顺延，不按自然月。\n\n## 4. 数据口径与权限\n台账按楼栋、类别、状态三个维度筛选；工程部可见全部楼栋，门岗只看本楼栋；\n点检、报修、维保记录只允许追加，更正走新记录并注明原因；导出 CSV 与页面筛选结果一致。\n\n## 5. 验收要点\n- Given 工程部录入设备编号与类别，When 保存台账，Then 生成唯一记录且重复编号被拒绝。\n- Given 选择楼栋与类别，When 筛选台账，Then 只返回匹配设备且导出与页面一致。\n- Given 某设备已有四类记录，When 打开设备详情，Then 按时间倒序合并展示并可分类型过滤。",
+    "tokens": 720
+   },
+   "seq": 73,
+   "type": "item.note"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T11:08:12Z",
+   "payload": {
+    "id": "US-06"
+   },
+   "seq": 72,
+   "type": "item.run.started"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T11:08:12Z",
+   "payload": {
+    "by": "SA",
+    "id": "US-06",
+    "waivers": [
+     "范围边界：没拆到 task，涉及哪几个单元、要不要跨系统没落到账上"
+    ]
+   },
+   "seq": 71,
+   "type": "item.admitted"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T11:08:09Z",
+   "payload": {
+    "id": "backlog_insp_61_d00727e4b2b0caeb10abb3ba"
+   },
+   "seq": 70,
+   "type": "backlog.generation.confirmed"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T11:07:49Z",
+   "payload": {
+    "by": "SA",
+    "id": "US-06",
+    "reasons": [
+     "Backlog 版本：Backlog backlog_insp_61_d00727e4b2b0caeb10abb3ba 还没有确认：只有已确认的快照版本可以进入代码执行；找 项目创建者/PA；在 Backlog 草稿里逐项处理核对清单，再点确认"
+    ]
+   },
+   "seq": 69,
+   "type": "item.admit.rejected"
+  },
+  {
+   "actor": "i3-backlog",
+   "at": "2026-12-16T11:07:42Z",
+   "payload": {
+    "id": "backlog_insp_61_d00727e4b2b0caeb10abb3ba",
+    "workers": [
+     "PA",
+     "DA"
+    ]
+   },
+   "seq": 68,
+   "type": "backlog.generation.finished"
+  },
+  {
+   "actor": "i3-backlog",
+   "at": "2026-12-16T11:07:42Z",
+   "payload": {
+    "id": "backlog_insp_61_d00727e4b2b0caeb10abb3ba",
+    "stage": "checks"
+   },
+   "seq": 67,
+   "type": "backlog.generation.progressed"
+  },
+  {
+   "actor": "i3-backlog",
+   "at": "2026-12-16T11:07:42Z",
+   "payload": {
+    "id": "backlog_insp_61_d00727e4b2b0caeb10abb3ba",
+    "stage": "checks"
+   },
+   "seq": 66,
+   "type": "backlog.generation.progressed"
+  },
+  {
+   "actor": "i3-backlog",
+   "at": "2026-12-16T11:07:41Z",
+   "payload": {
+    "id": "backlog_insp_61_d00727e4b2b0caeb10abb3ba",
+    "stage": "plan"
+   },
+   "seq": 65,
+   "type": "backlog.generation.progressed"
+  },
+  {
+   "actor": "i3-backlog",
+   "at": "2026-12-16T11:07:41Z",
+   "payload": {
+    "id": "backlog_insp_61_d00727e4b2b0caeb10abb3ba",
+    "stage": "plan"
+   },
+   "seq": 64,
+   "type": "backlog.generation.progressed"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T11:07:41Z",
+   "payload": {
+    "id": "backlog_insp_61_d00727e4b2b0caeb10abb3ba",
+    "projectId": "p7e84",
+    "registrySeq": 5,
+    "snapshotHash": "sha256:44e6822f448a77125c5caf9da116ebdb6587955472122e6269c673ded24be2eb",
+    "snapshotSeq": 61,
+    "taskContractVersion": 1,
+    "unitId": "insp",
+    "workflowVersion": 2
+   },
+   "seq": 63,
+   "type": "backlog.generation.requested"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T11:07:21Z",
+   "payload": {
+    "by": "SA",
+    "id": "US-06",
+    "reasons": [
+     "Backlog 版本：输入已变化，请重新锁定输入、生成草稿并确认 Backlog；找 项目创建者/PA；在 Backlog 草稿里逐项处理核对清单，再点确认"
+    ]
+   },
+   "seq": 62,
+   "type": "item.admit.rejected"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T11:07:16Z",
+   "payload": {
+    "projectId": "p7e84",
+    "registrySeq": 5,
+    "unitId": "insp"
+   },
+   "seq": 61,
+   "type": "backlog.inputs.locked"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T11:06:59Z",
+   "payload": {
+    "by": "SA",
+    "id": "US-06",
+    "reasons": [
+     "Backlog 版本：输入已变化，请重新锁定输入、生成草稿并确认 Backlog；找 项目创建者/PA；在 Backlog 草稿里逐项处理核对清单，再点确认"
+    ]
+   },
+   "seq": 60,
+   "type": "item.admit.rejected"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T11:06:56Z",
+   "payload": {
+    "accept": [
+     "当点检记录超时未受理，则应出现在超时列表并按楼栋分组"
+    ],
+    "acceptBy": "BA 业务",
+    "at": "12-16 11:06",
+    "by": "SA",
+    "complyBy": "SA 系统",
+    "data": [
+     "device.inspection"
+    ],
+    "env": "test",
+    "id": "US-06",
+    "kind": "Story",
+    "mode": "fast",
+    "owner": "—",
+    "pbc": "insp",
+    "pt": 3,
+    "run": "idea",
+    "st": "todo",
+    "step": 0,
+    "t": "点检执行：超时列表",
+    "type": "new"
+   },
+   "seq": 59,
+   "type": "item.created"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T10:49:03Z",
+   "payload": {
+    "at": "12-16 10:49",
+    "batch": "REL-20261216-06",
+    "reason": "整批回滚：回滚旧批次实验",
+    "url": "http://127.0.0.1:58721"
+   },
+   "seq": 58,
+   "type": "deploy.rolledback"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T10:47:56Z",
+   "payload": {
+    "at": "12-16 10:47",
+    "batch": "REL-20261216-07",
+    "by": "SA",
+    "commit": "1.0.1",
+    "env": "UAT",
+    "id": "release",
+    "status": "success",
+    "tag": "v1.0.0",
+    "url": "http://127.0.0.1:58750"
+   },
+   "seq": 57,
+   "type": "deploy.succeeded"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T10:47:52Z",
+   "payload": {
+    "at": "12-16 10:47",
+    "batch": "REL-20261216-06",
+    "by": "SA",
+    "commit": "1.0.1",
+    "env": "UAT",
+    "id": "release",
+    "status": "success",
+    "tag": "v1.0.0",
+    "url": "http://127.0.0.1:58721"
+   },
+   "seq": 56,
+   "type": "deploy.succeeded"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T10:39:47Z",
+   "payload": {
+    "at": "12-16 10:39",
+    "by": "SA",
+    "note": "AI 生成 · 基于 BRD v0.2 / PRD 1.0.1 / AD 1.0.3 · 点检执行 AT",
+    "source": "AI 生成",
+    "st": "draft",
+    "t": "at",
+    "v": "1.0.5",
+    "mdChars": 627
+   },
+   "seq": 55,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T10:30:30Z",
+   "payload": {
+    "at": "12-16 10:30",
+    "batch": "REL-20261216-05",
+    "by": "SA",
+    "commit": "1.0.1",
+    "env": "SIT",
+    "id": "release",
+    "status": "success",
+    "tag": "v1.0.0",
+    "url": "http://127.0.0.1:50807"
+   },
+   "seq": 54,
+   "type": "deploy.succeeded"
+  },
+  {
+   "actor": "i3-backlog",
+   "at": "2026-12-16T09:52:50Z",
+   "payload": {
+    "id": "backlog_insp_47_a8f15b2598c83f384f371f48",
+    "workers": [
+     "PA",
+     "DA"
+    ]
+   },
+   "seq": 53,
+   "type": "backlog.generation.finished"
+  },
+  {
+   "actor": "i3-backlog",
+   "at": "2026-12-16T09:52:50Z",
+   "payload": {
+    "id": "backlog_insp_47_a8f15b2598c83f384f371f48",
+    "stage": "checks"
+   },
+   "seq": 52,
+   "type": "backlog.generation.progressed"
+  },
+  {
+   "actor": "i3-backlog",
+   "at": "2026-12-16T09:52:49Z",
+   "payload": {
+    "id": "backlog_insp_47_a8f15b2598c83f384f371f48",
+    "stage": "checks"
+   },
+   "seq": 51,
+   "type": "backlog.generation.progressed"
+  },
+  {
+   "actor": "i3-backlog",
+   "at": "2026-12-16T09:52:49Z",
+   "payload": {
+    "id": "backlog_insp_47_a8f15b2598c83f384f371f48",
+    "stage": "plan"
+   },
+   "seq": 50,
+   "type": "backlog.generation.progressed"
+  },
+  {
+   "actor": "i3-backlog",
+   "at": "2026-12-16T09:52:49Z",
+   "payload": {
+    "id": "backlog_insp_47_a8f15b2598c83f384f371f48",
+    "stage": "plan"
+   },
+   "seq": 49,
+   "type": "backlog.generation.progressed"
+  },
+  {
+   "actor": "PA",
+   "at": "2026-12-16T09:52:49Z",
+   "payload": {
+    "id": "backlog_insp_47_a8f15b2598c83f384f371f48",
+    "projectId": "p7e84",
+    "registrySeq": 5,
+    "snapshotHash": "sha256:ef57ec69887c9458fbabadc0d062c3bb7a963d220d7f7af0b2b011021a52a4ed",
+    "snapshotSeq": 47,
+    "taskContractVersion": 1,
+    "unitId": "insp",
+    "workflowVersion": 2
+   },
+   "seq": 48,
+   "type": "backlog.generation.requested"
+  },
+  {
+   "actor": "PA",
+   "at": "2026-12-16T09:52:40Z",
+   "payload": {
+    "projectId": "p7e84",
+    "registrySeq": 5,
+    "unitId": "insp"
+   },
+   "seq": 47,
+   "type": "backlog.inputs.locked"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T09:49:40Z",
+   "payload": {
+    "at": "12-16 09:49",
+    "batch": "REL-20261216-03",
+    "by": "SA",
+    "commit": "1.0.1",
+    "env": "UAT",
+    "id": "release",
+    "status": "success",
+    "tag": "v1.0.0",
+    "url": "http://127.0.0.1:51505"
+   },
+   "seq": 46,
+   "type": "deploy.succeeded"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T09:49:20Z",
+   "payload": {
+    "at": "12-16 09:49",
+    "batch": "REL-20261216-02",
+    "by": "SA",
+    "commit": "1.0.1",
+    "env": "UAT",
+    "id": "release",
+    "status": "success",
+    "tag": "v1.0.0",
+    "url": "http://127.0.0.1:51379"
+   },
+   "seq": 45,
+   "type": "deploy.succeeded"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T09:49:02Z",
+   "payload": {
+    "at": "12-16 09:49",
+    "batch": "REL-20261216-01",
+    "by": "SA",
+    "commit": "1.0.1",
+    "env": "SIT",
+    "id": "release",
+    "status": "success",
+    "tag": "v1.0.0",
+    "url": "http://127.0.0.1:51223"
+   },
+   "seq": 44,
+   "type": "deploy.succeeded"
+  },
+  {
+   "actor": "DA",
+   "at": "2026-12-16T09:48:52Z",
+   "payload": {
+    "by": "DA",
+    "commit": "1.0.1",
+    "digest": "sha256:cb44868d9e1f159188f282333239f7392e9b6fb8bb6c3e801d135b81a3f0d155",
+    "tag": "v1.0.0",
+    "treeSha": "sha256:c8439d9f4b89"
+   },
+   "seq": 43,
+   "type": "tag.created"
+  },
+  {
+   "actor": "DA",
+   "at": "2026-12-16T09:48:52Z",
+   "payload": {
+    "at": "",
+    "by": "DA",
+    "commit": "1.0.1",
+    "tag": "v1.0.0"
+   },
+   "seq": 42,
+   "type": "gate.evaluated"
+  },
+  {
+   "actor": "DA",
+   "at": "2026-12-16T09:48:52Z",
+   "payload": {
+    "at": "12-16 09:48",
+    "by": "DA",
+    "commit": "1.0.1",
+    "id": "AT-02",
+    "st": "pass"
+   },
+   "seq": 41,
+   "type": "check.decided"
+  },
+  {
+   "actor": "DA",
+   "at": "2026-12-16T09:48:52Z",
+   "payload": {
+    "at": "12-16 09:48",
+    "by": "DA",
+    "commit": "1.0.1",
+    "id": "AT-01",
+    "st": "pass"
+   },
+   "seq": 40,
+   "type": "check.decided"
+  },
+  {
+   "actor": "i3-pipeline",
+   "at": "2026-12-16T09:48:02Z",
+   "payload": {
+    "id": "US-03",
+    "version": "1.0.1"
+   },
+   "seq": 39,
+   "type": "item.verified"
+  },
+  {
+   "actor": "i3-pipeline",
+   "at": "2026-12-16T09:48:02Z",
+   "payload": {
+    "id": "US-03"
+   },
+   "seq": 38,
+   "type": "item.waiting"
+  },
+  {
+   "actor": "i3-pipeline",
+   "at": "2026-12-16T09:48:02Z",
+   "payload": {
+    "at": "12-16 09:48",
+    "id": "US-03",
+    "k": "build",
+    "step": 5
+   },
+   "seq": 37,
+   "type": "item.step.done"
+  },
+  {
+   "actor": "x-ops",
+   "at": "2026-12-16T09:48:02Z",
+   "payload": {
+    "binary": true,
+    "commit": "1.0.1",
+    "digest": "sha256:cb44868d9e1f159188f282333239f7392e9b6fb8bb6c3e801d135b81a3f0d155",
+    "id": "US-03",
+    "treeSha": "sha256:c8439d9f4b89"
+   },
+   "seq": 36,
+   "type": "build.succeeded"
+  },
+  {
+   "actor": "i3-pipeline",
+   "at": "2026-12-16T09:48:01Z",
+   "payload": {
+    "at": "12-16 09:48",
+    "id": "US-03",
+    "k": "review",
+    "st": "done",
+    "step": 4
+   },
+   "seq": 35,
+   "type": "item.step.done"
+  },
+  {
+   "actor": "ai:mock-ai-draft",
+   "at": "2026-12-16T09:48:01Z",
+   "payload": {
+    "action": "ai_review",
+    "by": "mock-ai-draft",
+    "id": "US-03",
+    "kind": "ai",
+    "model": "mock-ai-draft",
+    "ms": 1,
+    "requestId": "chatcmpl-ai-draft",
+    "stage": "review",
+    "text": "## 1. 业务目标与范围\n业主可以在线查询本期账单并完成缴费，减少线下窗口排队。范围只覆盖居民住户的当期账单，\n不含滞纳金减免流程。\n\n## 2. 角色与主要流程\n业主登录后进入账单页，看到应缴金额与到期日，选择支付方式完成支付；财务在次日对账。\n每一步都只读已确认的 BRD，不引入外部系统。\n\n## 3. 业务规则与边界\n金额以分为单位存储，展示时保留两位小数；重复支付必须幂等返回同一笔结果；账单状态只能前进。\n未缴清前不允许发起新的账单周期。\n\n## 4. 数据口径与权限\n账单表按业主编号过滤，客服只能看到自己负责的楼栋。对账报表按日汇总，保留两位小数。\n\n## 5. 验收要点\n- Given 业主已登录，When 进入账单页，Then 看到应缴金额与到期日。\n- Given 账单已支付成功，When 业主再次提交支付，Then 返回同一笔结果且不重复扣款。\n- Given 账单已逾期未缴，When 业主查询账单，Then 看到逾期提示与补缴入口，页面不出现滞纳金减免。\n- Given 客服只看本楼栋，When 查询其他楼栋账单，Then 返回 404 且列表为空。",
+    "tokens": 640
+   },
+   "seq": 34,
+   "type": "item.note"
+  },
+  {
+   "actor": "i3-pipeline",
+   "at": "2026-12-16T09:48:01Z",
+   "payload": {
+    "at": "12-16 09:48",
+    "id": "US-03",
+    "k": "test",
+    "step": 3
+   },
+   "seq": 33,
+   "type": "item.step.done"
+  },
+  {
+   "actor": "x-qa",
+   "at": "2026-12-16T09:48:01Z",
+   "payload": {
+    "by": "x-qa",
+    "commit": "1.0.1",
+    "failures": null,
+    "id": "US-03",
+    "pass": 1,
+    "sandbox": "f6ce32a5e052f2351525530098048ef17342bee10b2c32cabc55f1695ebfc698",
+    "scope": "scaffold",
+    "total": 1
+   },
+   "seq": 32,
+   "type": "test.run"
+  },
+  {
+   "actor": "i3-pipeline",
+   "at": "2026-12-16T09:47:54Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "id": "US-03",
+    "k": "commit",
+    "step": 2
+   },
+   "seq": 31,
+   "type": "item.step.done"
+  },
+  {
+   "actor": "i3-pipeline",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "fast",
+    "msg": "prd 1.0.1 · proto 1.0.2 · ad 1.0.3 · at 1.0.4 · backlog 1.0.4 · code 1.0.6",
+    "no": "1.0.1",
+    "treeSha": "sha256:c8439d9f4b89",
+    "type": "new"
+   },
+   "seq": 30,
+   "type": "commit.created"
+  },
+  {
+   "actor": "i3-pipeline",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "id": "US-03",
+    "k": "converge",
+    "step": 1
+   },
+   "seq": 29,
+   "type": "item.step.done"
+  },
+  {
+   "actor": "x-fe",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-fe",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "code",
+    "v": "1.0.6"
+   },
+   "seq": 28,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-fe",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-fe",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "code",
+    "v": "1.0.5"
+   },
+   "seq": 27,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-ba",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-ba",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "backlog",
+    "v": "1.0.4",
+    "mdChars": 160
+   },
+   "seq": 26,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-fe",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-fe",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "code",
+    "v": "1.0.4"
+   },
+   "seq": 25,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-ba",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-ba",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "backlog",
+    "v": "1.0.3",
+    "mdChars": 160
+   },
+   "seq": 24,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-qa",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "PA",
+    "note": "保留人工制品内容，按上游最新版本更新引用",
+    "source": "手动编辑",
+    "st": "draft",
+    "t": "at",
+    "v": "1.0.4",
+    "mdChars": 298
+   },
+   "seq": 23,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-fe",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-fe",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "code",
+    "v": "1.0.3"
+   },
+   "seq": 22,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-ba",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-ba",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "backlog",
+    "v": "1.0.2",
+    "mdChars": 160
+   },
+   "seq": 21,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-qa",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "PA",
+    "note": "保留人工制品内容，按上游最新版本更新引用",
+    "source": "手动编辑",
+    "st": "draft",
+    "t": "at",
+    "v": "1.0.3",
+    "mdChars": 298
+   },
+   "seq": 20,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-fe",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-fe",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "ad",
+    "v": "1.0.3",
+    "mdChars": 204
+   },
+   "seq": 19,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-fe",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-fe",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "code",
+    "v": "1.0.2"
+   },
+   "seq": 18,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-qa",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "PA",
+    "note": "保留人工制品内容，按上游最新版本更新引用",
+    "source": "手动编辑",
+    "st": "draft",
+    "t": "at",
+    "v": "1.0.2",
+    "mdChars": 298
+   },
+   "seq": 17,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-fe",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-fe",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "ad",
+    "v": "1.0.2",
+    "mdChars": 204
+   },
+   "seq": 16,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-ui",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-ui",
+    "note": "按上游最新版本重算",
+    "source": "重算",
+    "st": "draft",
+    "t": "proto",
+    "v": "1.0.2",
+    "mdChars": 70
+   },
+   "seq": 15,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "i3-pipeline",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "id": "US-03",
+    "k": "artifacts",
+    "step": 0
+   },
+   "seq": 14,
+   "type": "item.step.done"
+  },
+  {
+   "actor": "x-fe",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-fe",
+    "note": "点检执行：扫码发起与异常升级",
+    "source": "生成",
+    "st": "draft",
+    "t": "code",
+    "v": "1.0.1"
+   },
+   "seq": 13,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-ba",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-ba",
+    "note": "点检执行：扫码发起与异常升级",
+    "source": "生成",
+    "st": "draft",
+    "t": "backlog",
+    "v": "1.0.1",
+    "mdChars": 160
+   },
+   "seq": 12,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-fe",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-fe",
+    "note": "点检执行：扫码发起与异常升级",
+    "source": "生成",
+    "st": "draft",
+    "t": "ad",
+    "v": "1.0.1",
+    "mdChars": 204
+   },
+   "seq": 11,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-ui",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-ui",
+    "note": "点检执行：扫码发起与异常升级",
+    "source": "生成",
+    "st": "draft",
+    "t": "proto",
+    "v": "1.0.1",
+    "mdChars": 70
+   },
+   "seq": 10,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "x-ba",
+   "at": "2026-12-16T09:47:53Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "x-ba",
+    "df": null,
+    "note": "点检执行：扫码发起与异常升级",
+    "source": "生成",
+    "st": "draft",
+    "t": "prd",
+    "v": "1.0.1",
+    "mdChars": 124
+   },
+   "seq": 9,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "ai:mock-ai-draft",
+   "at": "2026-12-16T09:47:52Z",
+   "payload": {
+    "action": "ai_plan",
+    "by": "mock-ai-draft",
+    "id": "US-03",
+    "kind": "ai",
+    "model": "mock-ai-draft",
+    "requestId": "chatcmpl-ai-draft",
+    "stage": "plan",
+    "text": "## 1. 业务目标与范围\n业主可以在线查询本期账单并完成缴费，减少线下窗口排队。范围只覆盖居民住户的当期账单，\n不含滞纳金减免流程。\n\n## 2. 角色与主要流程\n业主登录后进入账单页，看到应缴金额与到期日，选择支付方式完成支付；财务在次日对账。\n每一步都只读已确认的 BRD，不引入外部系统。\n\n## 3. 业务规则与边界\n金额以分为单位存储，展示时保留两位小数；重复支付必须幂等返回同一笔结果；账单状态只能前进。\n未缴清前不允许发起新的账单周期。\n\n## 4. 数据口径与权限\n账单表按业主编号过滤，客服只能看到自己负责的楼栋。对账报表按日汇总，保留两位小数。\n\n## 5. 验收要点\n- Given 业主已登录，When 进入账单页，Then 看到应缴金额与到期日。\n- Given 账单已支付成功，When 业主再次提交支付，Then 返回同一笔结果且不重复扣款。\n- Given 账单已逾期未缴，When 业主查询账单，Then 看到逾期提示与补缴入口，页面不出现滞纳金减免。\n- Given 客服只看本楼栋，When 查询其他楼栋账单，Then 返回 404 且列表为空。",
+    "tokens": 640
+   },
+   "seq": 8,
+   "type": "item.note"
+  },
+  {
+   "actor": "i3-pipeline",
+   "at": "2026-12-16T09:47:52Z",
+   "payload": {
+    "action": "clarify_check",
+    "by": "i3-pipeline",
+    "id": "US-03",
+    "kind": "system",
+    "stage": "clarify",
+    "text": "直通口径核查通过：本工作项 `spec.md` 未提出阻塞性待澄清问题，已按单元 PRD / AD / AT 与工作项验收口径直接放行进入方案规划。"
+   },
+   "seq": 7,
+   "type": "item.note"
+  },
+  {
+   "actor": "ai:mock-ai-draft",
+   "at": "2026-12-16T09:47:52Z",
+   "payload": {
+    "action": "ai_specify",
+    "by": "mock-ai-draft",
+    "id": "US-03",
+    "kind": "ai",
+    "model": "mock-ai-draft",
+    "ms": 1,
+    "requestId": "chatcmpl-ai-draft",
+    "stage": "specify",
+    "text": "## 1. 业务目标与范围\n业主可以在线查询本期账单并完成缴费，减少线下窗口排队。范围只覆盖居民住户的当期账单，\n不含滞纳金减免流程。\n\n## 2. 角色与主要流程\n业主登录后进入账单页，看到应缴金额与到期日，选择支付方式完成支付；财务在次日对账。\n每一步都只读已确认的 BRD，不引入外部系统。\n\n## 3. 业务规则与边界\n金额以分为单位存储，展示时保留两位小数；重复支付必须幂等返回同一笔结果；账单状态只能前进。\n未缴清前不允许发起新的账单周期。\n\n## 4. 数据口径与权限\n账单表按业主编号过滤，客服只能看到自己负责的楼栋。对账报表按日汇总，保留两位小数。\n\n## 5. 验收要点\n- Given 业主已登录，When 进入账单页，Then 看到应缴金额与到期日。\n- Given 账单已支付成功，When 业主再次提交支付，Then 返回同一笔结果且不重复扣款。\n- Given 账单已逾期未缴，When 业主查询账单，Then 看到逾期提示与补缴入口，页面不出现滞纳金减免。\n- Given 客服只看本楼栋，When 查询其他楼栋账单，Then 返回 404 且列表为空。",
+    "tokens": 640
+   },
+   "seq": 6,
+   "type": "item.note"
+  },
+  {
+   "actor": "DA",
+   "at": "2026-12-16T09:47:52Z",
+   "payload": {
+    "id": "US-03"
+   },
+   "seq": 5,
+   "type": "item.run.started"
+  },
+  {
+   "actor": "DA",
+   "at": "2026-12-16T09:47:52Z",
+   "payload": {
+    "by": "DA",
+    "id": "US-03",
+    "waivers": [
+     "范围边界：没拆到 task，涉及哪几个单元、要不要跨系统没落到账上",
+     "上下文齐备：没有关联的 AD / 外部契约 / 历史工单"
+    ]
+   },
+   "seq": 4,
+   "type": "item.admitted"
+  },
+  {
+   "actor": "PA",
+   "at": "2026-12-16T09:47:48Z",
+   "payload": {
+    "accept": [
+     "当工程部扫码发起一次电梯点检，则应生成含操作人与时间的点检记录"
+    ],
+    "acceptBy": "BA 业务",
+    "at": "12-16 09:47",
+    "by": "PA",
+    "complyBy": "SA 系统",
+    "data": [
+     "device.inspection"
+    ],
+    "env": "test",
+    "id": "US-03",
+    "kind": "Story",
+    "mode": "fast",
+    "owner": "—",
+    "pbc": "insp",
+    "pt": 3,
+    "run": "idea",
+    "st": "todo",
+    "step": 0,
+    "t": "点检执行：扫码发起与异常升级",
+    "type": "new"
+   },
+   "seq": 3,
+   "type": "item.created"
+  },
+  {
+   "actor": "PA",
+   "at": "2026-12-16T09:47:43Z",
+   "payload": {
+    "at": "12-16 09:47",
+    "by": "PA",
+    "note": "人工验收标准",
+    "source": "手动编辑",
+    "st": "draft",
+    "t": "at",
+    "v": "1.0.1",
+    "mdChars": 298
+   },
+   "seq": 2,
+   "type": "artifact.drafted"
+  },
+  {
+   "actor": "PA",
+   "at": "2026-12-16T09:40:26Z",
+   "payload": {
+    "agentId": "",
+    "kind": "pbc",
+    "name": "点检执行",
+    "profile": "",
+    "registrySeq": 5
+   },
+   "seq": 1,
+   "type": "unit.created"
+  }
+ ],
+ "pbc": "insp"
+}

@@ -1,0 +1,18 @@
+{
+ "facts": [
+  {
+   "actor": "PA",
+   "at": "2026-12-16T09:38:45Z",
+   "payload": {
+    "id": "p7e84",
+    "name": "设备管理数字化",
+    "owner": "PA",
+    "start": "brd",
+    "ws": ""
+   },
+   "seq": 1,
+   "type": "project.created"
+  }
+ ],
+ "pbc": "projects"
+}

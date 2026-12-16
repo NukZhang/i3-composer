@@ -1,0 +1,152 @@
+{
+ "facts": [
+  {
+   "actor": "SA",
+   "at": "2026-12-16T11:08:09Z",
+   "payload": {
+    "hash": "sha256:83041b554ee9e90655fc7cb843750194399d445d7e2fcbb0ba5d937d70de5902",
+    "ledger": "insp",
+    "seq": 70
+   },
+   "seq": 12,
+   "type": "backlog.generation.guard"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T11:07:41Z",
+   "payload": {
+    "hash": "sha256:071adde808e434d320ec4719a52639d3aa8ef6bcd8fcc103bbb3fa961fb82402",
+    "ledger": "insp",
+    "seq": 63
+   },
+   "seq": 11,
+   "type": "backlog.generation.guard"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T11:07:16Z",
+   "payload": {
+    "hash": "sha256:44e6822f448a77125c5caf9da116ebdb6587955472122e6269c673ded24be2eb",
+    "ledger": "insp",
+    "seq": 61
+   },
+   "seq": 10,
+   "type": "backlog.inputs.guard"
+  },
+  {
+   "actor": "PA",
+   "at": "2026-12-16T10:40:07Z",
+   "payload": {
+    "code": "PBC-UICHECK",
+    "id": "uicheck",
+    "kind": "pbc",
+    "name": "编辑器覆盖验证",
+    "proj": "p7e84"
+   },
+   "seq": 9,
+   "type": "unit.created"
+  },
+  {
+   "actor": "PA",
+   "at": "2026-12-16T09:52:49Z",
+   "payload": {
+    "hash": "sha256:7e99e09bb8735d31249b93a1e55318c00565dbfad372cec81056a965897d89d1",
+    "ledger": "insp",
+    "seq": 48
+   },
+   "seq": 8,
+   "type": "backlog.generation.guard"
+  },
+  {
+   "actor": "PA",
+   "at": "2026-12-16T09:52:40Z",
+   "payload": {
+    "hash": "sha256:ef57ec69887c9458fbabadc0d062c3bb7a963d220d7f7af0b2b011021a52a4ed",
+    "ledger": "insp",
+    "seq": 47
+   },
+   "seq": 7,
+   "type": "backlog.inputs.guard"
+  },
+  {
+   "actor": "PA",
+   "at": "2026-12-16T09:40:26Z",
+   "payload": {
+    "code": "PBC-MX",
+    "id": "mx",
+    "kind": "pbc",
+    "name": "维保计划",
+    "proj": "p7e84"
+   },
+   "seq": 6,
+   "type": "unit.created"
+  },
+  {
+   "actor": "PA",
+   "at": "2026-12-16T09:40:26Z",
+   "payload": {
+    "code": "PBC-INSP",
+    "id": "insp",
+    "kind": "pbc",
+    "name": "点检执行",
+    "proj": "p7e84"
+   },
+   "seq": 5,
+   "type": "unit.created"
+  },
+  {
+   "actor": "PA",
+   "at": "2026-12-16T09:40:26Z",
+   "payload": {
+    "code": "PBC-DEV",
+    "id": "dev",
+    "kind": "pbc",
+    "name": "设备台账",
+    "proj": "p7e84"
+   },
+   "seq": 4,
+   "type": "unit.created"
+  },
+  {
+   "actor": "PA",
+   "at": "2026-12-16T09:39:34Z",
+   "payload": {
+    "draftSeq": 2,
+    "proj": "p7e84",
+    "v": "v0.2"
+   },
+   "seq": 3,
+   "type": "brd.confirmed"
+  },
+  {
+   "actor": "PA",
+   "at": "2026-12-16T09:39:31Z",
+   "payload": {
+    "at": "12-16 09:39",
+    "by": "PA",
+    "note": "设备管理 BRD 初稿",
+    "proj": "p7e84",
+    "source": "手动编辑",
+    "st": "draft",
+    "v": "v0.2"
+   },
+   "seq": 2,
+   "type": "brd.saved"
+  },
+  {
+   "actor": "PA",
+   "at": "2026-12-16T09:38:45Z",
+   "payload": {
+    "at": "12-16 09:38",
+    "by": "PA",
+    "note": "新建 BRD：空白模板",
+    "proj": "p7e84",
+    "st": "draft",
+    "v": "v0.1"
+   },
+   "seq": 1,
+   "type": "brd.saved"
+  }
+ ],
+ "pbc": "units"
+}

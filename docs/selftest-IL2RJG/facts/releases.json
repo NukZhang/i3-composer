@@ -1,0 +1,393 @@
+{
+ "facts": [
+  {
+   "actor": "SA",
+   "at": "2026-12-16T10:49:03Z",
+   "payload": {
+    "at": "12-16 10:49",
+    "by": "SA",
+    "id": "REL-20261216-06",
+    "note": "回滚旧批次实验",
+    "proj": "p7e84"
+   },
+   "seq": 27,
+   "type": "release.batch.rolledback"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T10:47:56Z",
+   "payload": {
+    "at": "12-16 10:47",
+    "id": "REL-20261216-07",
+    "proj": "p7e84",
+    "runtimeId": "u-26d6e0a66af7",
+    "unit": "mx",
+    "url": "http://127.0.0.1:58752"
+   },
+   "seq": 26,
+   "type": "release.batch.progress"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T10:47:56Z",
+   "payload": {
+    "at": "12-16 10:47",
+    "id": "REL-20261216-07",
+    "proj": "p7e84",
+    "runtimeId": "u-ae75c955ebc8",
+    "unit": "insp",
+    "url": "http://127.0.0.1:58750"
+   },
+   "seq": 25,
+   "type": "release.batch.progress"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T10:47:56Z",
+   "payload": {
+    "at": "12-16 10:47",
+    "id": "REL-20261216-07",
+    "proj": "p7e84",
+    "runtimeId": "u-f89424def2ff",
+    "unit": "dev",
+    "url": "http://127.0.0.1:58744"
+   },
+   "seq": 24,
+   "type": "release.batch.progress"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T10:47:55Z",
+   "payload": {
+    "at": "12-16 10:47",
+    "by": "SA",
+    "env": "UAT",
+    "id": "REL-20261216-07",
+    "mode": "full",
+    "proj": "p7e84",
+    "status": "active"
+   },
+   "seq": 23,
+   "type": "release.batch.created"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T10:47:53Z",
+   "payload": {
+    "at": "12-16 10:47",
+    "id": "REL-20261216-06",
+    "proj": "p7e84",
+    "runtimeId": "u-26d6e0a66af7",
+    "unit": "mx",
+    "url": "http://127.0.0.1:58726"
+   },
+   "seq": 22,
+   "type": "release.batch.progress"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T10:47:52Z",
+   "payload": {
+    "at": "12-16 10:47",
+    "id": "REL-20261216-06",
+    "proj": "p7e84",
+    "runtimeId": "u-ae75c955ebc8",
+    "unit": "insp",
+    "url": "http://127.0.0.1:58721"
+   },
+   "seq": 21,
+   "type": "release.batch.progress"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T10:47:52Z",
+   "payload": {
+    "at": "12-16 10:47",
+    "id": "REL-20261216-06",
+    "proj": "p7e84",
+    "runtimeId": "u-f89424def2ff",
+    "unit": "dev",
+    "url": "http://127.0.0.1:58701"
+   },
+   "seq": 20,
+   "type": "release.batch.progress"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T10:47:51Z",
+   "payload": {
+    "at": "12-16 10:47",
+    "by": "SA",
+    "env": "UAT",
+    "id": "REL-20261216-06",
+    "mode": "full",
+    "proj": "p7e84",
+    "status": "active"
+   },
+   "seq": 19,
+   "type": "release.batch.created"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T10:30:31Z",
+   "payload": {
+    "at": "12-16 10:30",
+    "id": "REL-20261216-05",
+    "proj": "p7e84",
+    "runtimeId": "u-b55c09c57d0a",
+    "unit": "mx",
+    "url": "http://127.0.0.1:50812"
+   },
+   "seq": 18,
+   "type": "release.batch.progress"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T10:30:30Z",
+   "payload": {
+    "at": "12-16 10:30",
+    "id": "REL-20261216-05",
+    "proj": "p7e84",
+    "runtimeId": "u-e43c1c924dec",
+    "unit": "insp",
+    "url": "http://127.0.0.1:50807"
+   },
+   "seq": 17,
+   "type": "release.batch.progress"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T10:30:30Z",
+   "payload": {
+    "at": "12-16 10:30",
+    "id": "REL-20261216-05",
+    "proj": "p7e84",
+    "runtimeId": "u-1ade56c6c9e6",
+    "unit": "dev",
+    "url": "http://127.0.0.1:50786"
+   },
+   "seq": 16,
+   "type": "release.batch.progress"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T10:30:29Z",
+   "payload": {
+    "at": "12-16 10:30",
+    "by": "SA",
+    "env": "SIT",
+    "id": "REL-20261216-05",
+    "mode": "full",
+    "proj": "p7e84",
+    "status": "active"
+   },
+   "seq": 15,
+   "type": "release.batch.created"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T09:59:15Z",
+   "payload": {
+    "at": "12-16 09:59",
+    "id": "REL-20261216-04",
+    "proj": "p7e84",
+    "runtimeId": "u-1ade56c6c9e6",
+    "unit": "dev",
+    "url": "http://127.0.0.1:55685"
+   },
+   "seq": 14,
+   "type": "release.batch.progress"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T09:59:13Z",
+   "payload": {
+    "at": "12-16 09:59",
+    "by": "SA",
+    "env": "SIT",
+    "id": "REL-20261216-04",
+    "mode": "full",
+    "proj": "p7e84",
+    "status": "active"
+   },
+   "seq": 13,
+   "type": "release.batch.created"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T09:49:40Z",
+   "payload": {
+    "at": "12-16 09:49",
+    "batchIndex": 1,
+    "id": "REL-20261216-03",
+    "proj": "p7e84",
+    "runtimeId": "u-26d6e0a66af7",
+    "unit": "mx",
+    "url": "http://127.0.0.1:51509"
+   },
+   "seq": 12,
+   "type": "release.batch.progress"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T09:49:40Z",
+   "payload": {
+    "at": "12-16 09:49",
+    "batchIndex": 0,
+    "id": "REL-20261216-03",
+    "proj": "p7e84",
+    "runtimeId": "u-ae75c955ebc8",
+    "unit": "insp",
+    "url": "http://127.0.0.1:51505"
+   },
+   "seq": 11,
+   "type": "release.batch.progress"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T09:49:40Z",
+   "payload": {
+    "at": "12-16 09:49",
+    "batchIndex": 0,
+    "id": "REL-20261216-03",
+    "proj": "p7e84",
+    "runtimeId": "u-f89424def2ff",
+    "unit": "dev",
+    "url": "http://127.0.0.1:51502"
+   },
+   "seq": 10,
+   "type": "release.batch.progress"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T09:49:39Z",
+   "payload": {
+    "at": "12-16 09:49",
+    "by": "SA",
+    "env": "UAT",
+    "id": "REL-20261216-03",
+    "mode": "gray",
+    "proj": "p7e84",
+    "status": "active"
+   },
+   "seq": 9,
+   "type": "release.batch.created"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T09:49:20Z",
+   "payload": {
+    "at": "12-16 09:49",
+    "id": "REL-20261216-02",
+    "proj": "p7e84",
+    "runtimeId": "u-26d6e0a66af7",
+    "unit": "mx",
+    "url": "http://127.0.0.1:51383"
+   },
+   "seq": 8,
+   "type": "release.batch.progress"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T09:49:20Z",
+   "payload": {
+    "at": "12-16 09:49",
+    "id": "REL-20261216-02",
+    "proj": "p7e84",
+    "runtimeId": "u-ae75c955ebc8",
+    "unit": "insp",
+    "url": "http://127.0.0.1:51379"
+   },
+   "seq": 7,
+   "type": "release.batch.progress"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T09:49:20Z",
+   "payload": {
+    "at": "12-16 09:49",
+    "id": "REL-20261216-02",
+    "proj": "p7e84",
+    "runtimeId": "u-f89424def2ff",
+    "unit": "dev",
+    "url": "http://127.0.0.1:51375"
+   },
+   "seq": 6,
+   "type": "release.batch.progress"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T09:49:19Z",
+   "payload": {
+    "at": "12-16 09:49",
+    "by": "SA",
+    "env": "UAT",
+    "id": "REL-20261216-02",
+    "mode": "full",
+    "proj": "p7e84",
+    "sourceBatch": "REL-20261216-01",
+    "status": "active"
+   },
+   "seq": 5,
+   "type": "release.batch.created"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T09:49:02Z",
+   "payload": {
+    "at": "12-16 09:49",
+    "id": "REL-20261216-01",
+    "proj": "p7e84",
+    "runtimeId": "u-b55c09c57d0a",
+    "unit": "mx",
+    "url": "http://127.0.0.1:51227"
+   },
+   "seq": 4,
+   "type": "release.batch.progress"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T09:49:02Z",
+   "payload": {
+    "at": "12-16 09:49",
+    "id": "REL-20261216-01",
+    "proj": "p7e84",
+    "runtimeId": "u-e43c1c924dec",
+    "unit": "insp",
+    "url": "http://127.0.0.1:51223"
+   },
+   "seq": 3,
+   "type": "release.batch.progress"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T09:49:01Z",
+   "payload": {
+    "at": "12-16 09:49",
+    "id": "REL-20261216-01",
+    "proj": "p7e84",
+    "runtimeId": "u-1ade56c6c9e6",
+    "unit": "dev",
+    "url": "http://127.0.0.1:51206"
+   },
+   "seq": 2,
+   "type": "release.batch.progress"
+  },
+  {
+   "actor": "SA",
+   "at": "2026-12-16T09:49:01Z",
+   "payload": {
+    "at": "12-16 09:49",
+    "by": "SA",
+    "env": "SIT",
+    "id": "REL-20261216-01",
+    "mode": "full",
+    "proj": "p7e84",
+    "status": "active"
+   },
+   "seq": 1,
+   "type": "release.batch.created"
+  }
+ ],
+ "pbc": "releases"
+}
