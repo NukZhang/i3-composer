@@ -472,8 +472,18 @@ export const api = {
         ...(sinceSeq ? { sinceSeq: String(sinceSeq) } : {}),
       }).toString()),
   notifications: () => request('/api/notifications'),
-  deliveryMetrics: (project, signal) =>
-    request('/api/delivery-metrics' + (project ? '?project=' + encodeURIComponent(project) : ''), { signal, cache: 'no-store' }),
+  deliveryMetrics: (project, signal, version) =>
+    request('/api/delivery-metrics'
+      + '?' + new URLSearchParams({
+        ...(project ? { project } : {}),
+        ...(version ? { version } : {}),
+      }).toString(), { signal, cache: 'no-store' }),
+  // 版本视图（Gitee #IL2RJH）：里程碑与 issue 归属只来自显式同步，没有后台轮询。
+  versions: (project, signal) =>
+    request('/api/versions'
+      + '?' + new URLSearchParams(project ? { project } : {}).toString(), { signal, cache: 'no-store' }),
+  syncVersions: (project) =>
+    request('/api/versions/sync', { method: 'POST', body: JSON.stringify(project ? { project } : {}) }),
   inbox: () => request('/api/inbox'),
 
   // 写（角色来自服务端会话 cookie）

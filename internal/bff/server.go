@@ -276,6 +276,10 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/projects/{id}/trace", s.wrap(s.projectTrace))
 	m.HandleFunc("GET /api/projects/{id}/overview", s.wrap(s.projectOverview))
 	m.HandleFunc("GET /api/delivery-metrics", s.wrap(s.deliveryMetrics))
+	// 版本视图（Gitee #IL2RJH）：里程碑与 issue 归属来自人的显式同步，不做后台轮询。
+	// 页面落在交付指标页里的「版本」分区，不新建一级菜单。
+	m.HandleFunc("GET /api/versions", s.wrap(s.versions))
+	m.HandleFunc("POST /api/versions/sync", s.wrap(s.syncVersions))
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-inputs", s.wrap(s.backlogInputs))
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-inputs", s.wrap(s.lockBacklogInputs))
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-inputs/{snapshotSeq}/{kind}", s.wrap(s.readBacklogSnapshotInput))

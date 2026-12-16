@@ -28,6 +28,13 @@ type deliveryMetricSample struct {
 	Ready        *int   `json:"ready,omitempty"`
 	Total        int    `json:"total,omitempty"`
 	Href         string `json:"href"`
+	// Version 是这条样本对应来源 issue 的版本（Gitee #IL2RJH）。
+	//
+	// 空字符串不一定是「未定版本」：VersionKnown=false 才是判不了。
+	// 三种状态靠两个字段分开，页面不猜。
+	Version      string `json:"version,omitempty"`
+	VersionKnown bool   `json:"versionKnown,omitempty"`
+	VersionIssue string `json:"versionIssue,omitempty"`
 }
 
 type deliveryMetricCount struct {
@@ -76,16 +83,49 @@ type deliveryMetricsView struct {
 	Automatic      deliveryAttemptMetrics   `json:"automatic"`
 	Failures       []deliveryFailureMetrics `json:"failures"`
 	Manual         deliveryManualMetrics    `json:"manual"`
+	// Version 是版本维度的筛选口径（Gitee #IL2RJH）。
+	//
+	// 版本筛选是「按来源 issue 的里程碑」事后筛样本，不改任何计数口径：
+	// 没选版本时为空，选了版本时只留该版本的样本，并在 VersionKnown=false 时
+	// 说明判不了（快照里没有这条 issue / 还没有同步过）。
+	Version versionFilterView `json:"version"`
+}
+
+// versionFilterView 是一次按版本筛选的说明。
+type versionFilterView struct {
+	// Requested 是人选的版本（空 = 全部）。
+	Requested string `json:"requested,omitempty"`
+	// Repo 是版本数据来自哪个仓库的同步快照；空 = 没有可用绑定。
+	Repo string `json:"repo,omitempty"`
+	// ReadAt 是快照的读取时间：页面的「数据来自哪次读取」用它。
+	ReadAt string `json:"readAt,omitempty"`
+	// Synced=false 表示还没同步过：按版本筛选判不了。
+	Synced        bool   `json:"synced"`
+	UnknownReason string `json:"unknownReason,omitempty"`
+	// Skipped 是开启筛选时被判不了版本归属而漏掉的单元数：页面对这个数单独的说明。
+	Skipped int `json:"skipped,omitempty"`
 }
 
 // deliveryMetrics 统计已登记 PBC 的可核对记录。启动时点和终态来自同一次执行的账本，
 // 历史自动结果不会因当前容器退出、输入换版或待人工验证而改写。
+//
+// 版本维度（Gitee #IL2RJH）：?version=1.0 只统计能唯一归到该版本的单元。
+// 归属来自「单元工作项的来源 issue → 仓库里程碑」，所以要仓库绑定 + 至少一次
+// 显式同步；缺任何一环，样本标 versionKnown=false，页面写「判不了」。
 func (s *Server) deliveryMetrics(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	if err := c.require(ActView); err != nil {
 		return err
 	}
 	ctx := r.Context()
 	projectFilter := r.URL.Query().Get("project")
+	versionFilter := strings.TrimSpace(r.URL.Query().Get("version"))
+	if versionFilter != "" {
+		normalized, ok := domain.VersionLabel(versionFilter)
+		if !ok {
+			return fmt.Errorf("%w：版本筛选只接受「主版本.次版本」（如 1.0）", errBadRequest)
+		}
+		versionFilter = normalized
+	}
 	projectFacts, err := s.Log.Load(ctx, projectsLog)
 	if err != nil {
 		return err
@@ -115,20 +155,134 @@ func (s *Server) deliveryMetrics(w http.ResponseWriter, r *http.Request, c reqCt
 	if err := view.countProjectCreations(projectFacts, projects, projectFilter); err != nil {
 		return err
 	}
+	versions, versionView, err := s.deliveryVersionScope(ctx, projectFilter, versionFilter, units, projects)
+	if err != nil {
+		return err
+	}
+	view.Version = versionView
 	failures := make(map[string]*deliveryFailureMetrics)
 	for _, unit := range units.Units {
 		project, exists := projects[unit.Proj]
 		if !exists || !deliveryProjectMatches(projectFilter, unit.Proj) || unit.Kind != domain.KindPBC.String() {
 			continue
 		}
+		if versionFilter != "" {
+			labels, known := versions[unit.ID]
+			if !known {
+				// 归属判不了：不硬算进这一版，计数在 Version.Skipped 里说明。
+				view.Version.Skipped++
+				continue
+			}
+			// 明确属于别的版本：这是筛选的正常结果，不算「判不了」。
+			if !slices.Contains(labels, versionFilter) {
+				continue
+			}
+		}
 		if err := s.countDeliveryUnit(ctx, &view, failures, project, unit, registry, ledger); err != nil {
 			return err
 		}
 	}
 	view.limitSamples(failures)
+	view.annotateVersions(versions)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, view)
 	return nil
+}
+
+// deliveryVersionScope 读这个仓库的同步快照，并算每个单元「属于哪些版本」。
+//
+// 只算 PBC 单元：Agent 单元没有来源 issue，硬编一个版本等于编造。
+// 一个单元挂了几条不同版本的来源 issue 时返回全部版本：这时它既属于 1.0
+// 也属于 2.0，按任一版筛都算进去，但页面不会说它「只在 1.0」。
+func (s *Server) deliveryVersionScope(ctx context.Context, projectFilter, versionFilter string,
+	units *store.UnitsView, projects map[string]store.ProjectRow) (map[string][]string, versionFilterView, error) {
+	out := map[string][]string{}
+	scope := versionFilterView{Requested: versionFilter}
+	binding, _, reason := selectVersionRepo(projects, strings.TrimSpace(projectFilter))
+	if binding == nil {
+		// 没有可用仓库不是错误：不筛版本时交付指标照常统计，只是版本维度判不了。
+		scope.UnknownReason = reason
+		return out, scope, nil
+	}
+	scope.Repo = binding.Repo
+	snap, err := s.loadVersionSnapshot(ctx, binding)
+	if err != nil {
+		return nil, scope, err
+	}
+	if snap == nil {
+		scope.UnknownReason = "还没有同步过这个仓库的里程碑：按版本筛选判不了"
+		return out, scope, nil
+	}
+	scope.Synced, scope.ReadAt = true, snap.ReadAt
+	for _, unit := range units.Units {
+		if unit.Kind != domain.KindPBC.String() {
+			continue
+		}
+		if _, ok := projects[unit.Proj]; !ok {
+			continue
+		}
+		facts, err := s.Log.Load(ctx, unit.ID)
+		if err != nil {
+			return nil, scope, err
+		}
+		uview, err := store.Project(unit.ID, facts)
+		if err != nil {
+			return nil, scope, err
+		}
+		labels := []string{}
+		unknown := false
+		for _, item := range uview.Items {
+			source := item.Source
+			if source == nil || source.Kind != "issue" || strings.TrimSpace(source.Number) == "" {
+				continue
+			}
+			label, known := domain.VersionOfIssue(snap, source.Number)
+			if !known || label == "" {
+				unknown = true
+				continue
+			}
+			if !slices.Contains(labels, label) {
+				labels = append(labels, label)
+			}
+		}
+		if len(labels) == 0 || unknown {
+			// 判不了就不入表：筛选时会落进 Skipped，不被静默算进某一版。
+			continue
+		}
+		slices.Sort(labels)
+		out[unit.ID] = labels
+	}
+	return out, scope, nil
+}
+
+// annotateVersions 给每条样本标注它所在单元的版本归属。
+//
+// 归属不唯一时不写单一版本：页面显示「判不了」，而不是把 2.0 的单元算成 1.0。
+func (view *deliveryMetricsView) annotateVersions(versions map[string][]string) {
+	annotate := func(samples []deliveryMetricSample) {
+		for i := range samples {
+			labels := versions[samples[i].UnitID]
+			if samples[i].UnitID == "" {
+				continue
+			}
+			switch len(labels) {
+			case 0:
+			case 1:
+				samples[i].Version, samples[i].VersionKnown = labels[0], true
+			default:
+				samples[i].Version, samples[i].VersionKnown = strings.Join(labels, " / "), true
+			}
+		}
+	}
+	annotate(view.ProjectCreated.Samples)
+	annotate(view.Inputs.Samples)
+	annotate(view.Generation.Samples)
+	annotate(view.Confirmations.Samples)
+	annotate(view.Automatic.Samples)
+	annotate(view.Manual.Samples)
+	for i := range view.Failures {
+		annotate(view.Failures[i].Samples)
+	}
 }
 
 // deliveryConfirmationEvidence 回读样本绑定的确认事实，不跟随后来的草稿修订。
