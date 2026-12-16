@@ -58,7 +58,27 @@ func (s *Server) admitInput(v *store.View, it *store.Item) domain.AdmitInput {
 	if vs := v.Versions[domain.AD]; len(vs) > 0 {
 		in.ADText = strings.TrimSpace(vs[len(vs)-1].MD)
 	}
+
+	// AI 生成但未确认的 PRD / AD / AT：它们不是人工口径（IsManualSource 为 false），
+	// 准入本来就不会采用；这里只把「有这类草稿」带给 domain，拒绝时点名是哪一份
+	// （Gitee #IL2RJF）。按依赖序给，先 PRD 再 AD 再 AT。
+	in.AIDraftPending = aiDraftPending(v.Versions)
 	return in
+}
+
+// aiDraftPending 列出单元里「AI 生成、还是草稿」的 PRD / AD / AT。
+//
+// 只认最新一版：更早的 AI 草稿已经被新版本取代，提它只会让人困惑。
+func aiDraftPending(versions map[domain.Artifact][]domain.Version) []domain.Artifact {
+	var out []domain.Artifact
+	for _, t := range []domain.Artifact{domain.PRD, domain.AD, domain.AT} {
+		cur, ok := domain.LatestVersion(versions, t)
+		if !ok || cur.Source != domain.SourceAIDraft || cur.St != domain.StDraft {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
 }
 
 // manualText 取指定制品「人工维护」的最新一版正文。

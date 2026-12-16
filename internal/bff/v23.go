@@ -139,6 +139,41 @@ type stateView struct {
 	// ItemStageKeys 是五步键的顺序（后端 domain.ItemStages 的同一份）。
 	// 页面用它对齐步骤条，不必自己再写一遍顺序。
 	ItemStageKeys []string `json:"itemStageKeys,omitempty"`
+	// AIDrafts 是单元里 AI 生成草稿的「未确认 / 过期」结论（Gitee #IL2RJF）。
+	// 过期只在这里算：DF 指向的上游已经有更新的确认版本就算过期，
+	// 账本里不写「过期」事实——历史不能被后来的事实改写。
+	AIDrafts []aiDraftView `json:"aiDrafts,omitempty"`
+	// AI 是 AI 生成能力在服务端的可用状态：model 未配置时页面直接说清，
+	// 不让「点了没反应」冒充「生成失败」。
+	AI aiDraftAvailability `json:"ai"`
+}
+
+// aiDraftAvailability 是 /api/state 上 AI 生成能力的可用状态。
+type aiDraftAvailability struct {
+	// Model 是实际生效的模型名；空表示模型网关没配。
+	Model string `json:"model,omitempty"`
+	// Configured 即「WorkerModel != nil」，与接口拒绝的口径一致。
+	Configured bool `json:"configured"`
+	// Running 是各制品正在跑的生成进度（key=artifact）。
+	Running map[string]aiDraftRun `json:"running,omitempty"`
+	// Stale 是各制品「最新一版已经过期」的标记（key=artifact）。
+	Stale map[string]bool `json:"stale,omitempty"`
+}
+
+// aiDraftView 是某一版 AI 生成草稿的读时状态。
+type aiDraftView struct {
+	Artifact string `json:"artifact"`
+	Version  string `json:"version"`
+	// Confirmed 只有在同制品已有 accepted 版本、且它就是这一版时为 true。
+	Confirmed bool `json:"confirmed"`
+	// Stale 为 true 时 StaleOn 说明「基于哪一版、当前是哪一版」。
+	Stale   bool                  `json:"stale"`
+	StaleOn []domain.StaleAIInput `json:"staleOn,omitempty"`
+	// Text 是「基于 X，当前是 Y」的一句话；没有过期时为空。
+	Text string `json:"text,omitempty"`
+	Note string `json:"note,omitempty"`
+	By   string `json:"by,omitempty"`
+	At   string `json:"at,omitempty"`
 }
 
 // itemReviewView 是单个工作项在 HEAD 上的评审归因：结论、是否过期、是否正等着打 tag。
@@ -160,11 +195,18 @@ type invalidatedEvidence struct {
 	Reason  string `json:"reason"`
 }
 
-func (s *Server) stateWithAgent(ctx context.Context, v *store.View) (stateView, error) {
+func (s *Server) stateWithAgent(ctx context.Context, v *store.View, proj string) (stateView, error) {
 	sv := stateView{View: v}
 	sv.SpecHead = projectSpecHead(v)
 	sv.CheckAIReviewStatus = s.getCheckAIReviewStatus(v.PBC)
 	sv.ItemStageKeys = domain.ItemStageKeys()
+	// AI 生成草稿的未确认 / 过期是读时判断（Gitee #IL2RJF）：只在这里算，
+	// 不往账本写「过期」。算不出来（读不到 BRD）时整块不出现，页面回落到
+	// 版本线自身的 source / st，而不是显示一个猜的结论。
+	if drafts, err := s.aiDraftViews(ctx, v, proj); err == nil {
+		sv.AIDrafts = drafts
+	}
+	sv.AI = s.aiDraftAvailability(proj, v.PBC, sv.AIDrafts)
 	if len(v.Commits) > 0 {
 		facts, err := s.Log.Load(ctx, v.PBC)
 		if err != nil {
@@ -287,7 +329,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	if err != nil {
 		return err
 	}
-	sv, err := s.stateWithAgent(r.Context(), v)
+	sv, err := s.stateWithAgent(r.Context(), v, unit.Proj)
 	if err != nil {
 		return err
 	}

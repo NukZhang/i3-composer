@@ -678,6 +678,22 @@ export const api = {
       body: JSON.stringify({ action: 'confirm', expected, structure, note }),
     }),
 
+  // 单元级 AI 生成草稿（Gitee #IL2RJF）：PRD / AD / AT 各一个入口。
+  // 受理后回 202；结果是一版真实制品版本（Source=AI 生成 / St=draft），
+  // 成功后照旧 refresh 读版本线，不在本地拼一版。
+  aiDraftStart: (project, unit, artifact, body) =>
+    request(
+      '/api/projects/' + encodeURIComponent(project) + '/units/' + encodeURIComponent(unit) +
+        '/artifacts/' + encodeURIComponent(artifact) + '/ai-draft',
+      postJSON(body || {}),
+    ),
+  aiDraftStatus: (project, unit, artifact) =>
+    request(
+      '/api/projects/' + encodeURIComponent(project) + '/units/' + encodeURIComponent(unit) +
+        '/artifacts/' + encodeURIComponent(artifact) + '/ai-draft',
+      { cache: 'no-store' },
+    ),
+
   // 版本列表只给元数据；要正文再按 v 单独取（正文可能上万字，不随列表搬）。
   artifactVersions: (pbc, artifact, v) =>
     request(

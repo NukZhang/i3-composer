@@ -154,6 +154,10 @@ func ArtifactCN(a Artifact) string {
 	switch a {
 	case PRD:
 		return "PRD"
+	case BRDRef:
+		// BRD 不是交付制品，但 AI 草稿的 DF 里会引用它（Gitee #IL2RJF），
+		// 提示文案要能把它和单元制品分开念。
+		return "BRD"
 	case Proto:
 		return "原型"
 	case AD:

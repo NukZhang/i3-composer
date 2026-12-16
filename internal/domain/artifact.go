@@ -54,6 +54,17 @@ const SourceSpecGenerated = "规格生成"
 const SourceDSHGenerated = "DSH · 规格生成"
 const SourceAIRework = "AI 研发整改"
 
+// SourceAIDraft 是单元级 PRD / AD / AT 由 AI 生成草稿的来源（Gitee #IL2RJF）。
+//
+// 为什么不复用 SourceSpecGenerated：那是工作项级 Spec Kit 的产出（spec.md / plan.md
+// 随规格交付落成制品），走的是另一条链路；混用之后，页面和准入都分不清
+// 「这一版是照着 Story 规格生成的」还是「这一版是照着已确认 BRD 生成的」。
+//
+// 这个来源永远伴随 St=draft：AI 只出草稿，确认仍由人走既有确认路径。
+// 它不是人工来源（IsManualSource 对它返回 false）：机器写的验收口径不能
+// 当成「人确认过的正文」，否则准入就是自己给自己发合格证。
+const SourceAIDraft = "AI 生成"
+
 // BRD 从外部连接器拉取的来源（Gitee #IL2RJ7）。
 //
 // 分两个词而不是合成一个：WorkBuddy 是本单唯一指定要接的系统，来源就写它；
@@ -66,6 +77,9 @@ const (
 
 // IsManualSource 判定制品版本是否来自人工维护（在线编辑、文件上传或 Backlog 导入）。
 // 流水线生成与收敛、以及入口准入共用这一判据，避免上传或导入的制品被当作机器模板占位覆盖。
+//
+// AI 生成草稿（SourceAIDraft）不在其中：它由模型写字、由人确认后才生效。
+// 把它算成人工来源，准入就会把模型写的验收口径当成人的断言（#IL2RJF）。
 func IsManualSource(source string) bool {
 	return source == SourceManual || source == SourceManualUpload || source == SourceManualImport
 }

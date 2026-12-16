@@ -555,7 +555,7 @@ func TestIsManualSource(t *testing.T) {
 			t.Errorf("IsManualSource(%q) 应为 true", src)
 		}
 	}
-	for _, src := range []string{"", "生成", "重算", SourceSpecGenerated, SourceDSHGenerated, SourceAIRework} {
+	for _, src := range []string{"", "生成", "重算", SourceSpecGenerated, SourceDSHGenerated, SourceAIRework, SourceAIDraft} {
 		if IsManualSource(src) {
 			t.Errorf("IsManualSource(%q) 应为 false", src)
 		}

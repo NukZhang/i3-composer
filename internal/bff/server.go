@@ -104,6 +104,8 @@ type Server struct {
 	checkReviewStatus     map[string]*checkAIReviewStatus                 // key=pbc，记录验证页 AI 协助预审实时进度。
 	brdReviewMu           sync.Mutex                                      // 保护 brdReviewRuns（Gitee #IL2RJ8）
 	brdReviewRuns         map[string]*brdReviewRun                        // key=proj，记录 BRD 评审的后台进度。
+	aiDraftMu             sync.Mutex                                      // 保护 aiDraftRuns（Gitee #IL2RJF）
+	aiDraftRuns           map[string]*aiDraftRun                          // key=proj/unit/artifact，记录 AI 生成草稿的后台进度。
 	storyDAGMu            sync.Mutex                                      // 保护 storyDAG 与 mergeQueue 的懒初始化
 	storyDAG              *storyDAGScheduler
 	mergeQueue            *StoryMergeQueue
@@ -122,7 +124,8 @@ func NewServer(log *store.Store, d *dapr.Client, sess *Sessions, comp string) *S
 		aiReworkStages: map[string]string{}, unitAutoRework: map[string]bool{}, itemAutoRework: map[string]bool{},
 		autoReworkTriggered: map[string]string{}, autoReworkChecking: map[string]bool{}, autoReworkCheckQueued: map[string]bool{},
 		aiReviewStages: map[string]string{}, checkReviewStatus: map[string]*checkAIReviewStatus{},
-		brdReviewRuns: map[string]*brdReviewRun{}, sshTargets: map[string]*sshSITTarget{}}
+		brdReviewRuns: map[string]*brdReviewRun{}, sshTargets: map[string]*sshSITTarget{},
+		aiDraftRuns: map[string]*aiDraftRun{}}
 }
 
 // wfName 是本实例使用的 workflow 名；没配就用默认名。
@@ -296,6 +299,10 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/versions/sync", s.wrap(s.syncVersions))
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-inputs", s.wrap(s.backlogInputs))
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-inputs", s.wrap(s.lockBacklogInputs))
+	// 单元级 PRD / AD / AT 的 AI 生成草稿（Gitee #IL2RJF）：受理后回 202，
+	// 后台调用模型；成功才落一版 Source=AI 生成 / St=draft 的新版本。
+	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/artifacts/{artifact}/ai-draft", s.wrap(s.startAIDraft))
+	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/artifacts/{artifact}/ai-draft", s.wrap(s.aiDraftStatus))
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-inputs/{snapshotSeq}/{kind}", s.wrap(s.readBacklogSnapshotInput))
 	m.HandleFunc("GET /api/projects/{id}/units/{unitID}/backlog-generations", s.wrap(s.backlogGenerations))
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-generations", s.wrap(s.startBacklogGeneration))

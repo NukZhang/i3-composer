@@ -76,6 +76,13 @@ type AdmitInput struct {
 	// 「这条 Story 已经拆到 task」。它们是软项的证据。
 	HasBacklog       bool
 	HasTaskBreakdown bool
+
+	// AIDraftPending 是单元里「AI 生成但还没确认」的制品（PRD / AD / AT，按依赖序）。
+	//
+	// 单列出来不是为了换个方式放过它们，而是为了拒绝时说清是哪一类：
+	// 只有一句「没有可断言的验收标准」会让人怀疑系统没读到刚生成的那一版；
+	// 点名「AI 生成草稿尚未确认」才说清下一步该做什么（#IL2RJF）。
+	AIDraftPending []Artifact
 }
 
 // AdmitCheck 是一项检查的结论。
@@ -201,7 +208,21 @@ func admitTarget(in AdmitInput) AdmitCheck {
 	if hasManual {
 		return badTarget(c, "单元已有人工维护的 AT/PRD，但未识别出可断言的 Given/When/Then、当……则…… 或标准 AT/AC/TC 用例表")
 	}
+	if len(in.AIDraftPending) > 0 {
+		// 有一版 AI 生成但未确认的制品时把话说全：人刚点了生成，页面会问「怎么还是不行」。
+		// 这类版本按设计不进准入（它不是人写下的口径），拒绝理由要能直接指向下一步。
+		return badTarget(c, aiDraftPendingText(in.AIDraftPending)+"尚未确认，不能当作验收口径；请先确认或改为人工维护的版本")
+	}
 	return badTarget(c, "这条工作项没写验收口径，单元里也没有人写下的验收标准（生成的模板不算）")
+}
+
+// aiDraftPendingText 把待确认的 AI 草稿列成一句人话：「AI 生成草稿 AT 1.0.2」。
+func aiDraftPendingText(arts []Artifact) string {
+	names := make([]string, 0, len(arts))
+	for _, a := range arts {
+		names = append(names, ArtifactCN(a))
+	}
+	return "AI 生成草稿 " + strings.Join(names, " / ") + " "
 }
 
 func badTarget(c AdmitCheck, missing string) AdmitCheck {

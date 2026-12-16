@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { computed, onUnmounted, ref, watch } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
 import DocmostEditor from '../components/DocmostEditor.vue';
 import { S, refresh, currentUnit, unitKind, currentAgent, toast } from '../store.js';
@@ -16,6 +16,7 @@ import {
   methodBadge,
   structureTitle,
 } from '../adStructure.js';
+import { aiDraftBlockedReason, aiDraftBody, aiDraftRow, rowForVersion, runText, staleText, versionTag } from '../aiDrafts.js';
 
 const versions = computed(() => (S.state && S.state.versions) || {});
 const commits = computed(() => (S.state && S.state.commits) || []);
@@ -297,9 +298,137 @@ async function confirmStructure() {
   } finally {
     adStructBusy.value = false;
   }
-  await refresh();
-  await loadADStructure();
 }
+
+// ---------- AI 生成草稿（Gitee #IL2RJF） ----------
+//
+// 三条约定，与上传 / 保存同一条口径：
+//   - 点了按钮才生成（不是后台自动跑），输入版本取服务端认定的「已确认」版本；
+//   - 生成中只显示服务端给的阶段，不造百分比：读不到阶段就写「生成中…」；
+//   - 结果是一版真实制品版本（Source=AI 生成 / St=draft），成功后 refresh，
+//     过期与未确认的标记全部由 /api/state 的 aiDrafts 带下来。
+const aiAvailability = computed(() => (S.state && S.state.ai) || { configured: false });
+const aiRunning = computed(() => aiAvailability.value.running || {});
+const aiRows = computed(() => (S.state && S.state.aiDrafts) || []);
+const aiNote = ref('');
+const aiBusy = ref('');
+
+// confirmedBRD 是项目当前已确认的 BRD 版本；没有就不让生成（接口同样会拒）。
+const confirmedBRD = computed(() => {
+  const brd = S.brd && S.brd.project === S.projId ? S.brd : null;
+  if (!brd || !brd.confirmedVersion) return '';
+  // 确认版本必须仍是已确认的那一版：服务端 Confirmed() 是最新一条 accepted。
+  const hit = (brd.versions || []).find((v) => v.v === brd.confirmedVersion && v.st === 'accepted');
+  return hit ? hit.v : '';
+});
+
+function aiBlocked(art) {
+  return aiDraftBlockedReason({
+    signed: S.roleSigned,
+    canWrite: canWriteDoc.value,
+    // 投影还没到（S.state 为空）时 stateReady=false：说「正在读取」，
+    // 不把「还没读到」显示成「没配模型」。
+    stateReady: !!S.state,
+    modelConfigured: !!aiAvailability.value.configured,
+    artifact: art,
+    brd: confirmedBRD.value,
+    versions: versions.value,
+    running: !!(aiRunning.value[art] && aiRunning.value[art].running),
+  });
+}
+
+const aiBlockedReason = computed(() => aiBlocked(S.editArt));
+const canAIDraft = computed(() => !!DOC_ACT[S.editArt] && S.editArt !== 'backlog' && !aiBlockedReason.value);
+
+function aiRowOf(art) {
+  return aiDraftRow(aiRows.value, art);
+}
+
+function aiTag(version) {
+  return versionTag(version, rowForVersion(aiRows.value, version));
+}
+
+function aiStale(art) {
+  return staleText(aiRowOf(art));
+}
+
+function aiProgress(art) {
+  return runText(aiRunning.value[art]);
+}
+
+async function startAIDraft() {
+  const art = S.editArt;
+  if (!DOC_ACT[art] || art === 'backlog') return;
+  const blocked = aiBlocked(art);
+  if (blocked) {
+    toast(blocked, 'err');
+    return;
+  }
+  aiBusy.value = art;
+  try {
+    const body = aiDraftBody({ artifact: art, confirmedBRD: confirmedBRD.value, versions: versions.value, note: aiNote.value });
+    const j = await api.aiDraftStart(S.projId, S.pbcId, art, body);
+    if (j && j.started === false) {
+      toast('上一次生成还在跑，等它完成后再试', 'warn');
+    } else {
+      toast('已发起 AI 生成，完成后会落一版新草稿', 'ok');
+      pollAIDraft(art);
+    }
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    aiBusy.value = '';
+    await refresh();
+  }
+}
+
+// 轮询只看「这一版是不是还在跑」：进度来自 /api/state，不自己计时也不估百分比。
+// 换单元 / 换制品就停，不给新上下文套旧进度。
+let aiTimer = null;
+let aiPollFor = '';
+function stopAIPoll() {
+  if (aiTimer) clearTimeout(aiTimer);
+  aiTimer = null;
+  aiPollFor = '';
+}
+
+function pollAIDraft(art) {
+  const key = S.pbcId + '|' + art;
+  if (aiTimer && aiPollFor === key) return;
+  stopAIPoll();
+  aiPollFor = key;
+  aiTimer = setTimeout(async () => {
+    aiTimer = null;
+    if (S.roleSigned) {
+      const st = aiRunning.value[art];
+      const failed = st && !st.running && st.error;
+      if (failed) toast(st.error, 'err');
+    }
+    await refresh();
+    const cur = aiRunning.value[art];
+    if (S.pbcId + '|' + art !== key) return;
+    if (cur && cur.running) {
+      aiTimer = setTimeout(() => pollAIDraft(art), 2000);
+      aiPollFor = key;
+    } else {
+      aiPollFor = '';
+    }
+  }, 2000);
+}
+
+// 页面被别的入口打开（刷新后仍在跑）时从服务端现状接上轮询。
+watch(
+  () => [S.pbcId, S.editArt, aiRunning.value[S.editArt] && aiRunning.value[S.editArt].running],
+  ([pbc, art, running]) => {
+    if (!pbc || !art || !running) {
+      if (!running) stopAIPoll();
+      return;
+    }
+    pollAIDraft(art);
+  },
+);
+
+onUnmounted(stopAIPoll);
 </script>
 
 <template>
@@ -507,6 +636,24 @@ async function confirmStructure() {
           <input ref="uploadInput" type="file" accept=".md,.markdown,text/markdown" hidden @change="onUpload" />
           <button class="btn small" style="margin-left: 8px" @click="pickUpload"><span v-html="icon('plus', 11)" /> 上传 .md</button>
         </template>
+        <!-- AI 生成草稿（Gitee #IL2RJF）：与「上传 .md」并列，只对 PRD / AD / AT 开放。
+             不可点时把原因写在 title 上，不让「按钮灰着但不说为什么」。 -->
+        <template v-if="DOC_ACT[S.editArt] && S.editArt !== 'backlog'">
+          <input
+            v-model="aiNote"
+            placeholder="AI 补充要求（可选）"
+            style="width: 170px; margin-left: 8px; padding: 3px 8px; font-size: 11px"
+            data-testid="ai-draft-note"
+          />
+          <button
+            class="btn small"
+            style="margin-left: 6px"
+            :disabled="!canAIDraft || aiBusy === S.editArt"
+            :title="aiBlockedReason || '按已确认上游生成一版 AI 草稿（未确认，需人工确认）'"
+            data-testid="ai-draft-start"
+            @click="startAIDraft"
+          >{{ aiProgress(S.editArt) ? '生成中…' : 'AI 生成草稿' }}</button>
+        </template>
         <button class="btn small primary" style="margin-left: 8px" :disabled="!!reading || !canWriteDoc" @click="saveDraft">保存草稿</button>
       </div>
       <div class="dc">
@@ -679,6 +826,17 @@ async function confirmStructure() {
     </div>
     <div class="card">
       <div class="ch"><span v-html="icon('git')" /><h3>{{ ART[S.editArt].n }} 版本线</h3><span class="spacer" /><span class="small muted">{{ (versions[S.editArt] || []).length }} 版 · 点任意版本查看</span></div>
+      <!-- 未确认 / 过期（Gitee #IL2RJF）：结论来自 /api/state 的 aiDrafts，
+           页面不拿 DF 自己再算一遍。过期时写明「基于 X，当前 Y」。 -->
+      <div v-if="aiStale(S.editArt)" class="ai-draft-stale" role="status" data-testid="ai-draft-stale">
+        AI 生成草稿 {{ (aiRowOf(S.editArt) || {}).version }}：{{ aiStale(S.editArt) }}
+      </div>
+      <div v-else-if="aiProgress(S.editArt) && (aiRunning[S.editArt] || {}).running" class="small muted" role="status" data-testid="ai-draft-running">
+        {{ aiProgress(S.editArt) }}
+      </div>
+      <div v-else-if="(aiRunning[S.editArt] || {}).error" class="ai-draft-failed" role="alert" data-testid="ai-draft-error">
+        <b>这次生成没有结果。</b>{{ aiRunning[S.editArt].error }}
+      </div>
       <div
         v-for="x in (versions[S.editArt] || []).slice().reverse()"
         :key="x.v"
@@ -691,6 +849,7 @@ async function confirmStructure() {
         <span class="tag" :class="x.st === 'draft' ? 't-warn' : x.st === 'superseded' ? 't-gray' : 't-ok'" style="font-size: 9px">
           {{ x.st === 'draft' ? '草稿' : x.st === 'superseded' ? '已被覆盖' : '已接受' }}
         </span>
+        <span v-if="aiTag(x)" class="tag" :class="aiTag(x).tone" style="font-size: 9px" :title="aiTag(x).title" data-testid="ai-draft-tag">{{ aiTag(x).text }}</span>
         <span class="muted" style="flex: 1">{{ x.note || '' }}</span>
         <span v-if="x.file" class="small muted" style="margin-right: 8px">{{ x.file }}</span>
         <span class="small muted">{{ x.by }} · {{ x.at }}</span>
@@ -700,6 +859,26 @@ async function confirmStructure() {
 </template>
 
 <style scoped>
+/* AI 生成草稿（#IL2RJF）：只用 app.css 的 token，深色与 body.light 都由 token 负责。 */
+.ai-draft-stale {
+  border: 1px solid var(--line-warn2);
+  background: var(--bg-warn-soft2);
+  border-radius: 8px;
+  padding: 7px 10px;
+  margin-bottom: 7px;
+  font-size: 11.5px;
+  color: var(--warn-2);
+}
+.ai-draft-failed {
+  border: 1px solid var(--line-e);
+  background: var(--bg-panel);
+  border-radius: 8px;
+  padding: 7px 10px;
+  margin-bottom: 7px;
+  font-size: 11.5px;
+  color: var(--err);
+}
+
 .dc-meta-inline {
   display: inline-flex;
   align-items: center;
