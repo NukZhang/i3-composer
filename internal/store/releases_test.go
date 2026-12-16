@@ -170,3 +170,31 @@ func TestRemoteReleaseReplaysActiveVersionAndRollback(t *testing.T) {
 		t.Fatalf("远端批次状态不正确：%+v", got.Batches)
 	}
 }
+
+// 晋级批次带 sourceBatch（#IL2RJ0）：新事实能重放出来；没有这个字段的老事实重放结果不变。
+func TestProjectReleasesSourceBatch(t *testing.T) {
+	facts := []Fact{
+		releaseFact(t, FactReleaseBatch, map[string]any{
+			"id": "REL-1", "proj": "p1", "env": "SIT", "mode": "full", "by": "SA", "at": "11-25 10:00",
+			"units": []map[string]any{{"id": "u1", "name": "u1", "kind": "pbc", "tag": "v1", "commit": "1", "digest": "sha256:a"}},
+		}),
+		releaseFact(t, FactReleaseBatch, map[string]any{
+			"id": "REL-2", "proj": "p1", "env": "UAT", "mode": "full", "by": "SA", "at": "11-25 11:00",
+			"sourceBatch": "REL-1",
+			"units":       []map[string]any{{"id": "u1", "name": "u1", "kind": "pbc", "tag": "v1", "commit": "1", "digest": "sha256:a"}},
+		}),
+	}
+	v, err := ProjectReleases(facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Batches) != 2 {
+		t.Fatalf("应有两个批次：%+v", v.Batches)
+	}
+	if v.Batches[1].ID != "REL-1" || v.Batches[1].SourceBatch != "" || v.Batches[1].Status != "active" {
+		t.Fatalf("老事实重放应保持原样、sourceBatch 为空：%+v", v.Batches[1])
+	}
+	if v.Batches[0].ID != "REL-2" || v.Batches[0].SourceBatch != "REL-1" {
+		t.Fatalf("晋级批次应记来源批次：%+v", v.Batches[0])
+	}
+}

@@ -31,10 +31,12 @@ func (s *Server) releaseBatchView(r *http.Request, batch store.ReleaseBatch, uni
 		entry := releaseUnitView{ReleaseUnit: unit}
 		if batch.Remote != nil {
 			if batch.Remote.Provider == "ssh" {
-				if s.sshSIT.matches(batch) && batch.Status == "active" && sshSITHealthy(r.Context(), s.sshSIT.probeURLForBatch(batch), unit.ID, unit.Commit) {
+				// 远端目标按批次所属环境取：同一个单元的 SIT 与 UAT 是两台服务器（#IL2RJ0）。
+				t := s.sshTarget(batch.Env)
+				if t != nil && t.matches(batch) && batch.Status == "active" && sshSITHealthy(r.Context(), t.probeURLForBatch(batch), unit.ID, unit.Commit) {
 					entry.BrowserURL = batch.Remote.PublicURL
 				} else if batch.Status == "active" {
-					entry.BrowserReason = "远端 SIT 地址未通过本批提交的健康检查"
+					entry.BrowserReason = "远端 " + batch.Env + " 地址未通过本批提交的健康检查"
 				}
 			} else if s.gitLabSIT.matches(batch) && batch.Status == "active" && remoteSITHealthy(r.Context(), batch.Remote.PublicURL, unit.ID, unit.Commit) {
 				entry.BrowserURL = batch.Remote.PublicURL

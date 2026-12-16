@@ -572,6 +572,15 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ id, note: note || '' }),
     }),
+  // 跨环境汇总（Gitee #IL2RJ0）：每个环境在跑什么 + 环境差异。只读投影，缺证据时给 unknown。
+  releaseEnvs: (proj, signal) =>
+    request('/api/projects/' + encodeURIComponent(proj) + '/release-envs', { signal, cache: 'no-store' }),
+  // 晋级：新批次锁定来源批次那批 tag 与 digest，不重新取 HEAD。
+  advance: (proj, body) =>
+    request('/api/projects/' + encodeURIComponent(proj) + '/orch/advance', {
+      method: 'POST',
+      body: JSON.stringify(body || {}),
+    }),
   saveBRD: (text, note, proj) => request('/api/brd' + (proj ? '?proj=' + encodeURIComponent(proj) : ''), { method: 'POST', body: JSON.stringify({ text, note }) }),
   agentEval: (id, body) =>
     request('/api/agents/' + encodeURIComponent(id) + '/eval', { method: 'POST', body: JSON.stringify(body) }),

@@ -28,6 +28,72 @@ const can = (a) => (S.acts || []).includes(a);
 // 兼容旧编排接口把空单元集合返回为 null。
 const units = computed(() => data.value?.units ?? []);
 
+// 各环境在跑什么（Gitee #IL2RJ0）：单独一个只读投影，不跟编排那份一起动。
+// 它按环境汇总批次锁定的 tag / digest 与执行侧的存活结论；缺证据就是 unknown（「判不了」）。
+const envData = ref(null);
+const envErr = ref('');
+// 晋级进行中：按批次号记，避免同一行重复点。
+const advancing = ref('');
+
+async function loadEnvs() {
+  if (!S.projId) return;
+  try {
+    const cur = S.projId;
+    const j = await api.releaseEnvs(cur);
+    if (cur !== S.projId) return; // 切项目时旧请求可能晚到
+    envData.value = j;
+    envErr.value = '';
+  } catch (e) {
+    if (S.projId) envErr.value = e.message;
+    envData.value = null;
+  }
+}
+
+function healthText(h) {
+  return ({ ok: '在线', dead: '不在线', unknown: '判不了' })[h] || '判不了';
+}
+function healthCls(h) {
+  return h === 'ok' ? 't-ok' : h === 'dead' ? 't-err' : 't-gray';
+}
+function targetText(t) {
+  return ({ gitlab: 'GitLab', ssh: '远端 SSH', local: '本机进程' })[t] || '无目标';
+}
+function envStatusText(s) {
+  return ({ active: '已发布', pending: '部署中', rolledback: '已回滚', failed: '发布失败', superseded: '已替换' })[s] || (s || '—');
+}
+function shortDigest(d) {
+  return d ? d.slice(0, 12) : '—';
+}
+// 批次行上的「晋级到 X」：只给 active 的批次，且目标必须比它高。
+// 进不去的批次说明原因——不是目标环境 / 不是 active / 已是最高的那一档。
+const topEnv = computed(() => (data.value?.envs || [])[data.value?.envs?.length - 1] || '');
+function advanceTo(b) {
+  const order = data.value?.envs || [];
+  const at = order.indexOf(b.env);
+  return at >= 0 && at + 1 < order.length ? order[at + 1] : '';
+}
+function advanceBlocked(b) {
+  if (b.status !== 'active') return '只有已发布的批次能晋级';
+  if (!advanceTo(b)) return '已经是最高一档环境，没有更上级可晋级';
+  return '';
+}
+
+async function doAdvance(b, to) {
+  if (!to || advancing.value) return;
+  if (!window.confirm(`把批次 ${b.id}（${b.env}）整批晋级到 ${to}？新批次锁定的还是这一批的 tag 与 digest。`)) return;
+  advancing.value = b.id;
+  try {
+    const nb = await api.advance(S.projId, { from: b.id, to, note: '从 ' + b.env + ' 晋级' });
+    toast('批次 ' + nb.id + ' 已晋级到 ' + nb.env + ' · 来源 ' + (nb.sourceBatch || b.id), 'ok');
+    await load();
+    refresh();
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    advancing.value = '';
+  }
+}
+
 function kindText(k) {
   return k === 'agent' ? 'Agent' : 'PBC';
 }
@@ -48,6 +114,7 @@ async function load() {
     toast('拉取编排失败：' + e.message, 'err');
     data.value = null;
   }
+  await loadEnvs();
 }
 watch(
   () => [S.projId, S.view, S.tick],
@@ -56,7 +123,6 @@ watch(
   },
   { immediate: true },
 );
-
 const filtered = computed(() =>
   filter.value === 'all' ? units.value : units.value.filter((u) => u.kind === filter.value),
 );
@@ -234,6 +300,70 @@ async function rollback(b) {
   <div v-if="!data" class="card"><div class="empty">正在读取编排…</div></div>
 
   <template v-else>
+    <!-- 各环境在跑什么（Gitee #IL2RJ0）：发布是「构建」链路的最后一环，这一块仍在本页，
+         不新建页面。每行数据都来自账本：批次锁定的 tag / digest，加上执行侧的存活结论。 -->
+    <div class="card orch-envs" data-testid="orch-envs">
+      <div class="ch">
+        <span v-html="icon('layers')" /><h3>各环境在跑什么</h3><span class="spacer" />
+        <span class="small muted">数据来自各环境最近一批的账本事实</span>
+      </div>
+      <div v-if="envErr" class="small" style="color: var(--err-2)">读不到环境汇总：{{ envErr }}</div>
+      <div v-else-if="!envData" class="small muted">正在读取各环境…</div>
+      <template v-else>
+        <div class="orch-env-row orch-env-head">
+          <span>环境</span><span>目标</span><span>在跑单元与 tag</span><span>digest</span>
+          <span>批次</span><span>健康</span><span>最近更新</span>
+        </div>
+        <div v-for="row in envData.envs" :key="row.env" class="orch-env-row" :data-env="row.env">
+          <span class="tag t-info" style="font-size: 9px">{{ row.env }}</span>
+          <span class="small" :style="{ color: row.target ? 'var(--tx-6)' : 'var(--tx-11)' }">{{ targetText(row.target) }}</span>
+          <span class="small">
+            <template v-if="row.units.length">
+              <span v-for="(u, i) in row.units" :key="u.id">
+                {{ i ? '；' : '' }}{{ u.name }} <span class="mono muted">{{ u.tag || '—' }}</span>
+              </span>
+            </template>
+            <span v-else class="muted">没有在跑的单元</span>
+          </span>
+          <span class="mono small muted">
+            <template v-if="row.units.length">{{ shortDigest(row.units[0].digest) }}<span v-if="row.units.length > 1"> +{{ row.units.length - 1 }}</span></template>
+            <span v-else>—</span>
+          </span>
+          <span class="mono small muted">{{ row.batchId || '—' }}</span>
+          <span>
+            <span class="tag" :class="healthCls(row.health)" style="font-size: 9px">{{ healthText(row.health) }}</span>
+            <span v-if="row.health === 'unknown' && row.reason" class="small muted" style="display: block; margin-top: 2px">{{ row.reason }}</span>
+          </span>
+          <span class="small muted">{{ row.at || '—' }}<span v-if="row.status"> · {{ envStatusText(row.status) }}</span></span>
+        </div>
+      </template>
+    </div>
+
+    <!-- 环境差异：同一个单元在两档环境里 tag 或 digest 不一致时列出来，
+         并给出「先去哪个环境补齐」。落后量按 tag 在账本里的先后算，算不出来就不给数字。 -->
+    <div v-if="envData && envData.diff && envData.diff.length" class="card orch-diff" data-testid="orch-env-diff">
+      <div class="ch">
+        <span v-html="icon('alert')" /><h3>环境差异</h3><span class="spacer" />
+        <span class="small muted">{{ envData.diff.length }} 个单元不一致</span>
+      </div>
+      <div v-for="d in envData.diff" :key="d.unit" class="orch-diff-row" :data-unit="d.unit">
+        <div class="row" style="gap: 6px; align-items: center">
+          <span style="font-size: 11.5px; font-weight: 600; color: var(--tx-2)">{{ d.unit }}</span>
+          <span v-if="d.digestDiffers" class="tag t-warn" style="font-size: 9px">同名不同物：tag 一样、digest 不同</span>
+          <span class="spacer" />
+          <span v-if="d.catchUp" class="small" style="color: var(--warn-2)">先去 {{ d.catchUp }} 补齐</span>
+        </div>
+        <div v-for="s in d.sides" :key="s.env" class="row small" style="gap: 8px; padding: 2px 0">
+          <span class="tag t-gray" style="font-size: 9px">{{ s.env }}</span>
+          <span class="mono">{{ s.tag }}</span>
+          <span class="mono muted">{{ shortDigest(s.digest) }}</span>
+          <span v-if="s.behind !== null" :style="{ color: s.behind > 0 ? 'var(--warn-2)' : 'var(--tx-11)' }">
+            {{ s.behind > 0 ? '落后 ' + s.behind + ' 个 tag' : '最新' }}
+          </span>
+          <span v-else class="muted">{{ s.reason || '判不了' }}</span>
+        </div>
+      </div>
+    </div>
     <div class="card" style="margin-bottom: 9px">
       <div class="ch">
         <span v-html="icon('layers')" /><h3>编排链</h3>
@@ -399,6 +529,16 @@ async function rollback(b) {
         <span v-if="b.status === 'active' && hasURL(b)" class="tag" :class="liveOf(b) ? 't-ok' : 't-err'" style="font-size: 9px">{{ liveOf(b) ? '进程在线' : '进程不在' }}</span>
         <span v-if="b.reason" class="small" style="color:var(--err-2); flex: 1 0 100%">{{ b.reason }}</span>
         <span class="small muted">{{ b.by }} · {{ b.at }}</span>
+        <span v-if="b.sourceBatch" class="small muted">来源 {{ b.sourceBatch }}</span>
+        <!-- 晋级：只给 active 且还有更高一档的批次。进不去时说明原因，不把按钮画成灰却不说为什么。 -->
+        <button
+          v-if="can('tag') && advanceTo(b)"
+          class="btn small"
+          :disabled="busy || advancing === b.id"
+          data-testid="advance-batch"
+          @click="doAdvance(b, advanceTo(b))"
+        >{{ advancing === b.id ? '晋级中…' : '晋级到 ' + advanceTo(b) }}</button>
+        <span v-else-if="can('tag')" class="small muted">{{ advanceBlocked(b) }}</span>
         <button class="btn small" v-if="canRollback(b) && can('tag')" :disabled="busy" @click="rollback(b)">整批回滚</button>
       </div>
     </div>
@@ -438,6 +578,25 @@ async function rollback(b) {
 .orch-box { font-size: 13px; color: var(--tx-6); }
 .orch-arrow { align-self: center; color: var(--tx-11); font-size: 12px; }
 .orch-boundary { margin-bottom: 9px; }
+/* 各环境在跑什么（#IL2RJ0）：一行一个环境。只用全局 token，深色/浅色都跟着走。 */
+.orch-envs { margin-bottom: 9px; }
+.orch-env-row {
+  display: grid;
+  grid-template-columns: 64px 84px minmax(0, 1.6fr) 132px 132px minmax(110px, 0.9fr) minmax(110px, 0.8fr);
+  gap: 8px;
+  align-items: start;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line-e);
+}
+.orch-env-row:last-child { border-bottom: none; }
+.orch-env-head { color: var(--tx-11); font-size: 10px; padding-bottom: 4px; }
+.orch-diff { margin-bottom: 9px; }
+.orch-diff-row { padding: 6px 0; border-bottom: 1px solid var(--line-e); }
+.orch-diff-row:last-child { border-bottom: none; }
+@media (max-width: 1240px) {
+  .orch-env-row { grid-template-columns: 64px 84px minmax(0, 1.4fr) 110px 110px minmax(96px, 0.8fr); }
+  .orch-env-row > :last-child { display: none; }
+}
 .orch-blueprint { margin-bottom: 9px; }
 .orch-blueprint.err { border-color: var(--line-err3); background: var(--bg-err-soft3); }
 .orch-blueprint.warn { border-color: var(--line-warn2); background: var(--bg-warn-soft); }

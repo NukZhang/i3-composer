@@ -114,7 +114,9 @@ func (s *Server) probeConfigRuntimes(ctx context.Context, deps runtimeProbeDeps)
 	daprOK, _ := daprInfo["ok"].(bool)
 	daprDetail, _ := daprInfo["detail"].(string)
 
-	sitConfigured := s.sshSIT != nil || strings.TrimSpace(deps.getenv("I3_SSH_SIT_HOST")) != ""
+	// 这一项问的是「SIT 这一档有没有远端目标」，所以只看 SIT 那一张；
+	// 别的环境配了远端不代表 SIT 配了（#IL2RJ0）。
+	sitConfigured := s.sshTarget("SIT") != nil || strings.TrimSpace(deps.getenv("I3_SSH_SIT_HOST")) != ""
 	sitDataStore := strings.ToLower(strings.TrimSpace(deps.getenv("I3_SSH_SIT_DATA_STORE")))
 
 	return configRuntimesResponse{

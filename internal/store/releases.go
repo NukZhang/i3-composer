@@ -88,6 +88,9 @@ type ReleaseBatch struct {
 	Reason     string `json:"reason,omitempty"`
 	RollbackAt string `json:"rollbackAt,omitempty"`
 	RollbackBy string `json:"rollbackBy,omitempty"`
+	// SourceBatch 是晋级批次的来源批次（#IL2RJ0）：这一批的 tag 与 digest 锁的是来源批次锁过的东西，
+	// 不是重新取 HEAD。老事实没有这个字段，重放出来就是空，行为不变。
+	SourceBatch string `json:"sourceBatch,omitempty"`
 }
 
 // ReleasesView 是 releases 日志的投影。批次新的在前。

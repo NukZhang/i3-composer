@@ -77,6 +77,21 @@ i3-sit-app ALL=(root) NOPASSWD: /usr/local/sbin/i3-sit-receive-app /etc/i3-sit/a
 | `I3_SSH_SIT_UNITS` | `*` 或逗号分隔单元 ID | 允许直连 SIT 发布的 PBC 单元 |
 | `I3_SSH_SIT_GOARCH` | `amd64`（默认）或 `arm64` | 远端 SIT 主机 Go 目标架构；本地产物架构不一致时按锁定提交自动交叉编译 |
 
+### 按环境配置多台远端目标（Gitee #IL2RJ0）
+
+上面的 `I3_SSH_SIT_*` 是最初的写法，继续可用且行为不变。需要同时发到多个环境时，
+把变量名的 `SIT` 换成环境名即可，一个进程可以挂多张目标：
+
+| 变量 | 示例值 | 说明 |
+| --- | --- | --- |
+| `I3_SSH_UAT_HOST` / `I3_SSH_UAT_PUBLIC_URL` / … | 同上表 | 键名相同，只是环境段不同；每台机器各自一套私钥与 known_hosts |
+| `I3_SSH_STAGING_*` 或 `I3_SSH_PRE_*` | — | 归一成「预发」 |
+| `I3_SSH_PROD_*` 或 `I3_SSH_PRODUCTION_*` | — | 归一成「生产」 |
+
+- 环境段大小写不敏感，但只能是 `SIT / UAT / 预发 / 生产` 或上面的英文别名；配了别的名字会**启动报错**，不会静默忽略。
+- 同一环境只能配一组（例如 `I3_SSH_SIT_ENV=UAT` 与 `I3_SSH_UAT_*` 同时存在会报错）：一个环境发到哪台机器只能有一个答案。
+- GitLab 链路（`I3_GITLAB_SIT_*`）仍然只做 SIT；其他环境没有远端目标时走本机进程部署。
+
 ## 4. 本地模拟与真容器验证
 
 ```sh

@@ -14,7 +14,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zhangkun/i3-composer/internal/artifacts"
@@ -23,9 +25,12 @@ import (
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
-// sshSITTarget 描述直连 SSH 的远端 SIT 应用服务器目标。
+// sshSITTarget 描述直连 SSH 的远端应用服务器目标（一个环境一张）。
 // 相比 GitLab SIT 链路，它直接将 i3 产物仓库中已锁定 digest 的真实构建产物（Go 二进制、Spring Boot JAR 或 TypeScript/Node 归档）
 // 流式传输到远端受限 Docker 接收器完成原子切换、健康核对与原镜像回滚。
+//
+// 环境名是这张目标的身份：同一个单元的 SIT 与 UAT 是两台服务器、两个容器，
+// 取目标必须按「这次是哪个环境」，不能拿一张表通用（#IL2RJ0）。
 type sshSITTarget struct {
 	env          string
 	allUnits     bool
@@ -36,78 +41,183 @@ type sshSITTarget struct {
 	TargetGoArch string
 	DataStore    string
 	DaprEnabled  bool
-	client       deployer.SSHSITClient
+	// mu 串行化同一张目标的远端切换。环境之间是两台服务器，各自一把锁：
+	// 以前整台服务共用 sshSITMu，配了一个环境就够用，多环境并发时会把互不相关的发布排成队。
+	mu     sync.Mutex
+	client deployer.SSHSITClient
 }
 
-// ConfigureSSHSIT 从环境变量初始化直连 SSH 的远端 SIT 目标。未配置 I3_SSH_SIT_HOST 时保持关闭。
-func (s *Server) ConfigureSSHSIT() error {
-	host := strings.TrimSpace(os.Getenv("I3_SSH_SIT_HOST"))
-	if host == "" {
-		return nil
+// sshEnvAliases 把环境变量名里的一段映射到 ReleaseEnvs 里的环境名。
+//
+// 环境变量名里写中文不顺手，因此额外收两个英文别名（STAGING/PRE = 预发，PROD/PRODUCTION = 生产）。
+// 归一后必须落在 ReleaseEnvs 里：没见过的名字一律报错，见 ConfigureSSHSIT。
+var sshEnvAliases = map[string]string{
+	"SIT":        "SIT",
+	"UAT":        "UAT",
+	"预发":         "预发",
+	"STAGING":    "预发",
+	"PRE":        "预发",
+	"生产":         "生产",
+	"PROD":       "生产",
+	"PRODUCTION": "生产",
+}
+
+// normalizeReleaseEnv 归一一个环境名：大小写不敏感（中文不受影响），别名按 sshEnvAliases 展开，
+// 结果必须是 ReleaseEnvs 里的那个字符串。
+func normalizeReleaseEnv(raw string) (string, bool) {
+	env, ok := sshEnvAliases[strings.ToUpper(strings.TrimSpace(raw))]
+	if !ok {
+		return "", false
 	}
-	publicURL, err := url.Parse(strings.TrimSpace(os.Getenv("I3_SSH_SIT_PUBLIC_URL")))
+	for _, e := range ReleaseEnvs {
+		if e == env {
+			return env, true
+		}
+	}
+	return "", false
+}
+
+// ConfigureSSHSIT 从环境变量初始化直连 SSH 的远端发布目标。可以一个进程挂多张环境目标。
+//
+// 两种写法都认，键名相同：
+//   - I3_SSH_SIT_*：老写法，行为不变（既有部署文档与单测都按它写）；
+//   - I3_SSH_<ENV>_*：<ENV> 是环境名，例如 I3_SSH_UAT_HOST / I3_SSH_UAT_PUBLIC_URL / I3_SSH_UAT_UNITS…
+//
+// <ENV> 大小写不敏感，只接受 ReleaseEnvs 里的四个环境，另收 STAGING/PRE（=预发）与
+// PROD/PRODUCTION（=生产）两个英文别名。配了别的名字直接报错而不是静默忽略：
+// 写错名字的人以为自己在配 UAT，静默跳过会让他发到本机进程上还以为发了远端。
+//
+// 同一环境配了两组（例如 I3_SSH_SIT_ENV=UAT 与 I3_SSH_UAT_*）同样报错：
+// 「这个环境发到哪台机器」只能有一个答案。
+func (s *Server) ConfigureSSHSIT() error {
+	configured := map[string]*sshSITTarget{}
+	// configuredPrefix 只用于「同一环境配了两组」时点名先到的那一组。
+	configuredPrefix := map[string]string{}
+	if strings.TrimSpace(os.Getenv("I3_SSH_SIT_HOST")) != "" {
+		// 老写法：环境名默认 SIT，仍可由 I3_SSH_SIT_ENV 改写（与以前一致，只是现在要落在 ReleaseEnvs 里）。
+		env := "SIT"
+		if raw := strings.TrimSpace(os.Getenv("I3_SSH_SIT_ENV")); raw != "" {
+			name, ok := normalizeReleaseEnv(raw)
+			if !ok {
+				return fmt.Errorf("I3_SSH_SIT_ENV 只能是 %s 之一（当前为 %q）", strings.Join(ReleaseEnvs, " / "), raw)
+			}
+			env = name
+		}
+		t, err := parseSSHSITTarget("I3_SSH_SIT", env)
+		if err != nil {
+			return err
+		}
+		configured[env] = t
+		configuredPrefix[env] = "I3_SSH_SIT"
+	}
+	// 扫其余 <ENV> 组。SIT 这一段跳过：老写法已经解析过（它可能被 I3_SSH_SIT_ENV 改了名），
+	// 同一组变量不解析两次。
+	//
+	// 变量名先排序再解析：一次配错多个环境时，报哪一条错不该随进程环境块的顺序变。
+	keys := make([]string, 0, 8)
+	for _, kv := range os.Environ() {
+		keys = append(keys, strings.SplitN(kv, "=", 2)[0])
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		rest, ok := strings.CutPrefix(key, "I3_SSH_")
+		if !ok {
+			continue
+		}
+		segment, ok := strings.CutSuffix(rest, "_HOST")
+		if !ok || segment == "" || strings.EqualFold(segment, "SIT") {
+			continue
+		}
+		if strings.TrimSpace(os.Getenv(key)) == "" {
+			continue
+		}
+		env, ok := normalizeReleaseEnv(segment)
+		if !ok {
+			return fmt.Errorf("I3_SSH_%s_* 的环境名 %q 不在可选环境里（只能是 %s，或 STAGING/PRE、PROD/PRODUCTION）",
+				segment, segment, strings.Join(ReleaseEnvs, " / "))
+		}
+		if _, dup := configured[env]; dup {
+			return fmt.Errorf("环境 %s 配了两组远端 SSH 目标（%s 与 I3_SSH_%s_*），只能留一个", env, configuredPrefix[env], segment)
+		}
+		t, err := parseSSHSITTarget("I3_SSH_"+segment, env)
+		if err != nil {
+			return err
+		}
+		configured[env] = t
+		configuredPrefix[env] = "I3_SSH_" + segment
+	}
+	s.sshSITMu.Lock()
+	s.sshTargets = configured
+	s.sshSITMu.Unlock()
+	return nil
+}
+
+// parseSSHSITTarget 按一组环境变量前缀解析出一张远端目标。prefix 决定读哪组变量，
+// 报错信息里也用它点名——配 UAT 的人应该看到 I3_SSH_UAT_*，而不是一堆 SIT。
+func parseSSHSITTarget(prefix, env string) (*sshSITTarget, error) {
+	host := strings.TrimSpace(os.Getenv(prefix + "_HOST"))
+	if host == "" {
+		return nil, fmt.Errorf("%s_HOST 未配置", prefix)
+	}
+	publicURL, err := url.Parse(strings.TrimSpace(os.Getenv(prefix + "_PUBLIC_URL")))
 	if err != nil || !releaseOriginOK(publicURL) || publicURL.Hostname() == "" {
-		return errors.New("I3_SSH_SIT_PUBLIC_URL 必须是合法的 HTTP(S) 入口地址")
+		return nil, fmt.Errorf("%s_PUBLIC_URL 必须是合法的 HTTP(S) 入口地址", prefix)
 	}
 	pubClean := strings.TrimRight(publicURL.String(), "/")
 	probeClean := pubClean
-	if rawProbe := strings.TrimSpace(os.Getenv("I3_SSH_SIT_PROBE_URL")); rawProbe != "" {
+	if rawProbe := strings.TrimSpace(os.Getenv(prefix + "_PROBE_URL")); rawProbe != "" {
 		probeURL, err := url.Parse(rawProbe)
 		if err != nil || !releaseOriginOK(probeURL) || probeURL.Hostname() == "" {
-			return errors.New("I3_SSH_SIT_PROBE_URL 必须是合法的 HTTP(S) 探活地址")
+			return nil, fmt.Errorf("%s_PROBE_URL 必须是合法的 HTTP(S) 探活地址", prefix)
 		}
 		probeClean = strings.TrimRight(probeURL.String(), "/")
 	}
-	routing := strings.ToLower(strings.TrimSpace(os.Getenv("I3_SSH_SIT_ROUTING")))
+	routing := strings.ToLower(strings.TrimSpace(os.Getenv(prefix + "_ROUTING")))
 	if routing != "" && routing != "single" && routing != "path" {
-		return errors.New("I3_SSH_SIT_ROUTING 仅支持 single 或 path")
+		return nil, fmt.Errorf("%s_ROUTING 仅支持 single 或 path", prefix)
 	}
-	// 远端 SIT 目标主机架构默认为 amd64；本地宿主机为 arm64 或 macOS 时据此判断是否需要按锁定源码交叉编译。
-	targetGoArch := strings.ToLower(strings.TrimSpace(os.Getenv("I3_SSH_SIT_GOARCH")))
+	// 目标主机架构默认为 amd64；本地宿主机为 arm64 或 macOS 时据此判断是否需要按锁定源码交叉编译。
+	targetGoArch := strings.ToLower(strings.TrimSpace(os.Getenv(prefix + "_GOARCH")))
 	if targetGoArch == "" {
 		targetGoArch = "amd64"
 	}
 	if targetGoArch != "amd64" && targetGoArch != "arm64" {
-		return errors.New("I3_SSH_SIT_GOARCH 仅支持 amd64 或 arm64")
+		return nil, fmt.Errorf("%s_GOARCH 仅支持 amd64 或 arm64", prefix)
 	}
-	// 远端 SIT 数据存储默认为 mysql，可通过环境变量切换为 postgres / redis / sqlite / none。
-	dataStore := strings.ToLower(strings.TrimSpace(os.Getenv("I3_SSH_SIT_DATA_STORE")))
+	// 数据存储默认为 mysql，可通过环境变量切换为 postgres / redis / sqlite / none。
+	dataStore := strings.ToLower(strings.TrimSpace(os.Getenv(prefix + "_DATA_STORE")))
 	if dataStore == "" {
 		dataStore = "mysql"
 	}
 	if err := deployer.ValidateSSHDataStore(dataStore); err != nil {
-		return fmt.Errorf("I3_SSH_SIT_DATA_STORE 配置无效：%w", err)
+		return nil, fmt.Errorf("%s_DATA_STORE 配置无效：%w", prefix, err)
 	}
-	// 远端 SIT 默认启用 Dapr Sidecar；允许显式通过 I3_SSH_SIT_DAPR=false/0 关闭。
+	// 默认启用 Dapr Sidecar；允许显式通过 <prefix>_DAPR=false/0 关闭。
 	daprEnabled := true
-	if rawDapr := strings.ToLower(strings.TrimSpace(os.Getenv("I3_SSH_SIT_DAPR"))); rawDapr != "" {
+	if rawDapr := strings.ToLower(strings.TrimSpace(os.Getenv(prefix + "_DAPR"))); rawDapr != "" {
 		switch rawDapr {
 		case "true", "1", "yes", "on":
 			daprEnabled = true
 		case "false", "0", "no", "off":
 			daprEnabled = false
 		default:
-			return fmt.Errorf("I3_SSH_SIT_DAPR 仅支持 true 或 false（当前为 %q）", rawDapr)
+			return nil, fmt.Errorf("%s_DAPR 仅支持 true 或 false（当前为 %q）", prefix, rawDapr)
 		}
 	}
 	client, err := deployer.NewSSHSITClient(deployer.SSHSITConfig{
 		Host:           host,
-		User:           os.Getenv("I3_SSH_SIT_USER"),
-		KeyFile:        os.Getenv("I3_SSH_SIT_KEY_FILE"),
-		KnownHostsFile: os.Getenv("I3_SSH_SIT_KNOWN_HOSTS_FILE"),
+		User:           os.Getenv(prefix + "_USER"),
+		KeyFile:        os.Getenv(prefix + "_KEY_FILE"),
+		KnownHostsFile: os.Getenv(prefix + "_KNOWN_HOSTS_FILE"),
 		PublicURL:      pubClean,
-		Command:        os.Getenv("I3_SSH_SIT_COMMAND"),
+		Command:        os.Getenv(prefix + "_COMMAND"),
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	envName := strings.TrimSpace(os.Getenv("I3_SSH_SIT_ENV"))
-	if envName == "" {
-		envName = "SIT"
-	}
-	rawUnits := strings.TrimSpace(os.Getenv("I3_SSH_SIT_UNITS"))
+	rawUnits := strings.TrimSpace(os.Getenv(prefix + "_UNITS"))
 	t := &sshSITTarget{
-		env:          envName,
+		env:          env,
 		publicURL:    pubClean,
 		probeURL:     probeClean,
 		pathRouting:  routing == "path",
@@ -126,11 +236,50 @@ func (s *Server) ConfigureSSHSIT() error {
 			}
 		}
 		if len(t.units) == 0 {
-			return errors.New("I3_SSH_SIT_UNITS 未包含有效单元 ID")
+			return nil, fmt.Errorf("%s_UNITS 未包含有效单元 ID", prefix)
 		}
 	}
-	s.sshSIT = t
-	return nil
+	return t, nil
+}
+
+// sshTarget 取某个环境的远端 SSH 目标。没配就是 nil——这个环境只能走本机进程部署。
+func (s *Server) sshTarget(env string) *sshSITTarget {
+	if s == nil {
+		return nil
+	}
+	s.sshSITMu.Lock()
+	defer s.sshSITMu.Unlock()
+	return s.sshTargets[env]
+}
+
+// sshTargetsSnapshot 返回「环境 → 远端目标」的只读快照，调用方遍历时不用一直持锁。
+func (s *Server) sshTargetsSnapshot() map[string]*sshSITTarget {
+	if s == nil {
+		return nil
+	}
+	s.sshSITMu.Lock()
+	defer s.sshSITMu.Unlock()
+	if len(s.sshTargets) == 0 {
+		return nil
+	}
+	out := make(map[string]*sshSITTarget, len(s.sshTargets))
+	for env, t := range s.sshTargets {
+		out[env] = t
+	}
+	return out
+}
+
+// setSSHTarget 挂一张环境目标。配置与单测共用这一个入口，「按环境取目标」只有一处口径。
+func (s *Server) setSSHTarget(t *sshSITTarget) {
+	if s == nil || t == nil {
+		return
+	}
+	s.sshSITMu.Lock()
+	defer s.sshSITMu.Unlock()
+	if s.sshTargets == nil {
+		s.sshTargets = map[string]*sshSITTarget{}
+	}
+	s.sshTargets[t.env] = t
 }
 
 func (t *sshSITTarget) targetGoArch() string {
@@ -294,13 +443,19 @@ func (t *sshSITTarget) matches(batch store.ReleaseBatch) bool {
 	return got == want || got == t.publicURL
 }
 
-func (s *Server) executeSSHSITRelease(r *http.Request, c reqCtx, proj, env, mode string, locked []store.ReleaseUnit, builtBy map[string]string, byID map[string]store.Unit) (releaseBatchView, error) {
+func (s *Server) executeSSHSITRelease(r *http.Request, c reqCtx, proj, env, mode string, locked []store.ReleaseUnit, builtBy map[string]string, byID map[string]store.Unit, sourceBatch string) (releaseBatchView, error) {
+	t := s.sshTarget(env)
+	if t == nil {
+		// 调用方已经按「有没有这个环境的远端目标」选过通道；走到这里是装配错了，
+		// 不能悄悄退回本机进程——那会让「发到远端」变成「发到本机」。
+		return releaseBatchView{}, fmt.Errorf("%w：环境 %s 没有配置远端 SSH 目标", errBadRequest, env)
+	}
 	if len(locked) != 1 || !sshSITSupportsUnit(locked[0]) {
-		return releaseBatchView{}, fmt.Errorf("%w：远端 SIT 当前每批仅支持一个可执行 PBC（Go 二进制、Java JAR 或 TypeScript/Node）", errBadRequest)
+		return releaseBatchView{}, fmt.Errorf("%w：远端 %s 当前每批仅支持一个可执行 PBC（Go 二进制、Java JAR 或 TypeScript/Node）", errBadRequest, env)
 	}
 	unit := locked[0]
-	_, finishOps, err := s.prepareWorkerRun(r.Context(), "x-ops", unit.ID, "", "SIT 发布",
-		fmt.Sprintf("远端 SSH SIT 发布 %s（%s）", unit.Name, unit.Commit))
+	_, finishOps, err := s.prepareWorkerRun(r.Context(), "x-ops", unit.ID, "", env+" 发布",
+		fmt.Sprintf("远端 SSH %s 发布 %s（%s）", env, unit.Name, unit.Commit))
 	if err != nil {
 		return releaseBatchView{}, err
 	}
@@ -308,7 +463,7 @@ func (s *Server) executeSSHSITRelease(r *http.Request, c reqCtx, proj, env, mode
 	defer func() { finishOps(opsOK, 0) }()
 
 	if s.Pipe == nil || s.Pipe.Store == nil {
-		return releaseBatchView{}, fmt.Errorf("执行侧产物仓库未接入，无法发布到远端 SIT")
+		return releaseBatchView{}, fmt.Errorf("执行侧产物仓库未接入，无法发布到远端 %s", env)
 	}
 	payload, err := s.Pipe.Store.Get(unit.Digest)
 	if err != nil {
@@ -320,21 +475,21 @@ func (s *Server) executeSSHSITRelease(r *http.Request, c reqCtx, proj, env, mode
 	}
 	kind := classifySSHSITArtifactKind(unit, payload)
 
-	s.sshSITMu.Lock()
-	defer s.sshSITMu.Unlock()
+	// 只锁「这台目标的这一路部署」：不同环境是两台服务器，并发发不该互相排队。
+	t.mu.Lock()
+	defer t.mu.Unlock()
 
 	ctx := r.Context()
 	if err := s.Log.Ensure(ctx, unit.ID); err != nil {
 		return releaseBatchView{}, err
 	}
-	t := s.sshSIT
 	dataStore := t.dataStore()
 	if err := deployer.ValidateSSHDataStore(dataStore); err != nil {
 		return releaseBatchView{}, fmt.Errorf("%w：%v", errBadRequest, err)
 	}
 
-	// 默认直接传输产物仓库中锁定的原生产物；若为 Go 二进制且其 ELF 架构与远端 Linux SIT 不一致
-	// （例如本地在 arm64 容器或 macOS 上构建，而远端 SIT 为 linux/amd64），则按该 tag 锁定的提交源码
+	// 默认直接传输产物仓库中锁定的原生产物；若为 Go 二进制且其 ELF 架构与远端不一致
+	// （例如本地在 arm64 容器或 macOS 上构建，而远端为 linux/amd64），则按该 tag 锁定的提交源码
 	// 交叉编译一次目标架构静态二进制发往远端。账本批次仍锁定原 tag 的 unit.Digest，保留血缘不变；
 	// 远端 receive-app.sh 用本次传输的 deployDigest 校验字节完整性并生成目标架构镜像（回滚直接复用镜像摘要）。
 	deployPayload := payload
@@ -358,8 +513,8 @@ func (s *Server) executeSSHSITRelease(r *http.Request, c reqCtx, proj, env, mode
 			if artifacts.DigestOf(crossBin) != crossDigest {
 				return releaseBatchView{}, fmt.Errorf("%w：跨架构编译产物摘要校验不一致", errBadRequest)
 			}
-			slog.Info("远端 SIT 触发 Go 跨架构交叉编译",
-				"unit", unit.ID, "commit", unit.Commit, "localArch", localArch,
+			slog.Info("远端 SSH 触发 Go 跨架构交叉编译",
+				"env", env, "unit", unit.ID, "commit", unit.Commit, "localArch", localArch,
 				"targetArch", targetArch, "localDigest", unit.Digest, "deployDigest", crossDigest)
 			deployPayload = crossBin
 			deployDigest = crossDigest
@@ -368,13 +523,14 @@ func (s *Server) executeSSHSITRelease(r *http.Request, c reqCtx, proj, env, mode
 
 	// 先落 pending 批次，保证远端部署任何一步失败都有可追溯记录。
 	batch := store.ReleaseBatch{
-		Proj:   proj,
-		Env:    env,
-		Mode:   mode,
-		Units:  locked,
-		By:     string(c.Role),
-		At:     stampNow(),
-		Status: "pending",
+		Proj:        proj,
+		Env:         env,
+		Mode:        mode,
+		Units:       locked,
+		By:          string(c.Role),
+		At:          stampNow(),
+		Status:      "pending",
+		SourceBatch: sourceBatch,
 	}
 	s.releaseMu.Lock()
 	rel := s.sharedLog()
@@ -388,7 +544,7 @@ func (s *Server) executeSSHSITRelease(r *http.Request, c reqCtx, proj, env, mode
 		return releaseBatchView{}, err
 	}
 	batch.ID = s.nextBatchID(ctx, proj)
-	identity := sha256.Sum256([]byte(s.Log.Prefix() + "/ssh/" + proj + "/" + batch.ID + "/" + unit.ID))
+	identity := sha256.Sum256([]byte(s.Log.Prefix() + "/ssh/" + env + "/" + proj + "/" + batch.ID + "/" + unit.ID))
 	expectedURL := t.unitPublicURL(unit.ID)
 	probeURL := t.unitProbeURL(unit.ID)
 	batch.Remote = &store.RemoteRelease{
@@ -408,7 +564,7 @@ func (s *Server) executeSSHSITRelease(r *http.Request, c reqCtx, proj, env, mode
 	fail := func(reason string) (releaseBatchView, error) {
 		update := store.RemoteReleaseUpdate{ID: batch.ID, Proj: proj, Phase: "failed", Reason: reason}
 		if _, werr := rel.AppendOp(ctx, releasesLog, "ssh/"+batch.Remote.Ref+"/failed", store.FactReleaseRemote, "i3-ssh-sit", update); werr != nil {
-			slog.Warn("远端 SIT 失败事实未落账", "batch", batch.ID, "err", werr)
+			slog.Warn("远端 SSH 失败事实未落账", "batch", batch.ID, "err", werr)
 		}
 		s.publish("releases", "release.batch.failed", map[string]any{"id": batch.ID, "proj": proj})
 		return releaseBatchView{}, fmt.Errorf("%w：批次 %s 未上线：%s", errBadRequest, batch.ID, reason)
@@ -426,16 +582,16 @@ func (s *Server) executeSSHSITRelease(r *http.Request, c reqCtx, proj, env, mode
 		Dapr:      &daprEnabled,
 	}, deployPayload)
 	if err != nil {
-		return fail("部署 " + unit.Name + "（" + unit.Commit + "）到远端 SIT 失败：" + err.Error())
+		return fail("部署 " + unit.Name + "（" + unit.Commit + "）到远端 " + env + " 失败：" + err.Error())
 	}
 	if !remoteImageID.MatchString(res.ImageDigest) {
-		return fail(fmt.Sprintf("远端 SIT 返回的镜像摘要不合法：%q", res.ImageDigest))
+		return fail(fmt.Sprintf("远端 %s 返回的镜像摘要不合法：%q", env, res.ImageDigest))
 	}
 	if strings.TrimRight(res.URL, "/") != strings.TrimRight(expectedURL, "/") {
-		return fail(fmt.Sprintf("远端 SIT 返回地址 %q 与预期 %q 不一致", res.URL, expectedURL))
+		return fail(fmt.Sprintf("远端 %s 返回地址 %q 与预期 %q 不一致", env, res.URL, expectedURL))
 	}
 	if !waitSSHSITHealthy(ctx, probeURL, unit.ID, unit.Commit, 8*time.Second) {
-		return fail("远端 SIT 容器已切换，但从工作台探测 " + probeURL + "healthz 未通过本批版本核对")
+		return fail("远端 " + env + " 容器已切换，但从工作台探测 " + probeURL + "healthz 未通过本批版本核对")
 	}
 
 	d := store.Deploy{
@@ -443,11 +599,11 @@ func (s *Server) executeSSHSITRelease(r *http.Request, c reqCtx, proj, env, mode
 		Env: env, At: stampNow(), By: string(c.Role), Status: "success", Batch: batch.ID,
 	}
 	if _, err := s.Log.AppendOp(ctx, unit.ID, "ssh/"+batch.Remote.Ref+"/deployed", store.FactDeploySucceeded, "i3-ssh-sit", d); err != nil {
-		return fail("远端 SIT 已上线，但单元部署事实未落账：" + err.Error())
+		return fail("远端 " + env + " 已上线，但单元部署事实未落账：" + err.Error())
 	}
 	update := store.RemoteReleaseUpdate{ID: batch.ID, Proj: proj, Phase: "deployed", ImageDigest: res.ImageDigest}
 	if _, err := rel.AppendOp(ctx, releasesLog, "ssh/"+batch.Remote.Ref+"/deployed", store.FactReleaseRemote, "i3-ssh-sit", update); err != nil {
-		return fail("远端 SIT 已上线，但批次完成事实未落账：" + err.Error())
+		return fail("远端 " + env + " 已上线，但批次完成事实未落账：" + err.Error())
 	}
 	s.publish("releases", "release.batch.created", map[string]any{"id": batch.ID, "proj": proj})
 
@@ -460,32 +616,32 @@ func (s *Server) executeSSHSITRelease(r *http.Request, c reqCtx, proj, env, mode
 }
 
 func (s *Server) executeSSHSITRollback(r *http.Request, c reqCtx, proj string, target store.ReleaseBatch, note string, byID map[string]store.Unit) (any, error) {
-	if !s.sshSIT.matches(target) || target.Status != "active" {
-		return nil, fmt.Errorf("%w：此远端 SIT 批次当前无法回滚", errBadRequest)
+	t := s.sshTarget(target.Env)
+	if t == nil || !t.matches(target) || target.Status != "active" {
+		return nil, fmt.Errorf("%w：此远端 %s 批次当前无法回滚", errBadRequest, target.Env)
 	}
 	unitID := ""
 	if len(target.Units) > 0 {
 		unitID = target.Units[0].ID
 	}
-	_, finishOps, err := s.prepareWorkerRun(r.Context(), "x-ops", unitID, "", "SIT 回滚",
-		fmt.Sprintf("远端 SSH SIT 回滚批次 %s", target.ID))
+	_, finishOps, err := s.prepareWorkerRun(r.Context(), "x-ops", unitID, "", target.Env+" 回滚",
+		fmt.Sprintf("远端 SSH %s 回滚批次 %s", target.Env, target.ID))
 	if err != nil {
 		return nil, err
 	}
 	opsOK := false
 	defer func() { finishOps(opsOK, 0) }()
 
-	s.sshSITMu.Lock()
-	defer s.sshSITMu.Unlock()
+	t.mu.Lock()
+	defer t.mu.Unlock()
 
 	ctx := r.Context()
-	t := s.sshSIT
 	rel := s.sharedLog()
 	view, err := s.loadReleases(ctx)
 	if err != nil {
 		return nil, err
 	}
-	// 找到同一单元最近一个已替换且保留了镜像摘要的远端 SIT 批次。
+	// 找到同一环境里同一单元最近一个已替换且保留了镜像摘要的远端批次。
 	var previous *store.ReleaseBatch
 	for i := range view.Batches {
 		other := &view.Batches[i]
@@ -506,9 +662,9 @@ func (s *Server) executeSSHSITRollback(r *http.Request, c reqCtx, proj string, t
 	// 情况 1：没有上一个可恢复版本（首发批次），直接停掉远端容器并撤销当前批次。
 	if previous == nil {
 		if err := t.client.Stop(ctx, unit.ID); err != nil {
-			return nil, fmt.Errorf("%w：停止远端 SIT 容器失败：%v", errBadRequest, err)
+			return nil, fmt.Errorf("%w：停止远端 %s 容器失败：%v", errBadRequest, target.Env, err)
 		}
-		rb := map[string]any{"url": target.Remote.PublicURL, "batch": target.ID, "reason": "远端 SIT 回滚（首发停机）：" + note, "at": stampNow()}
+		rb := map[string]any{"url": target.Remote.PublicURL, "batch": target.ID, "reason": "远端 " + target.Env + " 回滚（首发停机）：" + note, "at": stampNow()}
 		if _, err := s.Log.Append(ctx, unit.ID, store.FactDeployRolledback, string(c.Role), rb); err != nil {
 			return nil, err
 		}
@@ -560,7 +716,7 @@ func (s *Server) executeSSHSITRollback(r *http.Request, c reqCtx, proj string, t
 		update := store.RemoteReleaseUpdate{ID: rbBatch.ID, Proj: proj, Phase: "failed", Reason: reason}
 		_, _ = rel.AppendOp(ctx, releasesLog, "ssh/"+rbBatch.Remote.Ref+"/failed", store.FactReleaseRemote, "i3-ssh-sit", update)
 		s.publish("releases", "release.batch.failed", map[string]any{"id": rbBatch.ID, "proj": proj})
-		return nil, fmt.Errorf("%w：远端 SIT 回滚批次 %s 失败：%s", errBadRequest, rbBatch.ID, reason)
+		return nil, fmt.Errorf("%w：远端 %s 回滚批次 %s 失败：%s", errBadRequest, target.Env, rbBatch.ID, reason)
 	}
 
 	res, err := t.client.Rollback(ctx, deployer.SSHRollbackRequest{
@@ -577,7 +733,7 @@ func (s *Server) executeSSHSITRollback(r *http.Request, c reqCtx, proj string, t
 		return fail(fmt.Sprintf("回滚后的镜像 %q 与上一批次 %q 不一致", res.ImageDigest, previous.Remote.ImageDigest))
 	}
 	if !waitSSHSITHealthy(ctx, probeURL, prevUnit.ID, prevUnit.Commit, 8*time.Second) {
-		return fail("远端 SIT 回滚切换完成，但公网地址健康核对未通过")
+		return fail("远端 " + target.Env + " 回滚切换完成，但公网地址健康核对未通过")
 	}
 
 	d := store.Deploy{
@@ -587,7 +743,7 @@ func (s *Server) executeSSHSITRollback(r *http.Request, c reqCtx, proj string, t
 	if _, err := s.Log.AppendOp(ctx, prevUnit.ID, "ssh/"+rbBatch.Remote.Ref+"/deployed", store.FactDeploySucceeded, "i3-ssh-sit", d); err != nil {
 		return fail("回滚部署事实未落账：" + err.Error())
 	}
-	rbFact := map[string]any{"url": target.Remote.PublicURL, "batch": target.ID, "reason": "远端 SIT 回滚：" + note, "at": stampNow()}
+	rbFact := map[string]any{"url": target.Remote.PublicURL, "batch": target.ID, "reason": "远端 " + target.Env + " 回滚：" + note, "at": stampNow()}
 	if _, err := s.Log.AppendOp(ctx, unit.ID, "ssh/"+rbBatch.Remote.Ref+"/rollback", store.FactDeployRolledback, "i3-ssh-sit", rbFact); err != nil {
 		return fail("原批次撤销事实未落账：" + err.Error())
 	}

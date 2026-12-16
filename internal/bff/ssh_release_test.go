@@ -119,7 +119,7 @@ func TestSSHSITDeployAndRollbackLifecycle(t *testing.T) {
 	var lastKind string
 	srv := NewServer(h.st, dapr.New(h.ds.URL), NewSessions([]byte("test-key")), "dapr")
 	srv.Pipe = pipe
-	srv.sshSIT = &sshSITTarget{
+	srv.setSSHTarget(&sshSITTarget{
 		env:       "SIT",
 		allUnits:  true,
 		publicURL: target.URL,
@@ -142,7 +142,7 @@ func TestSSHSITDeployAndRollbackLifecycle(t *testing.T) {
 				return nil
 			},
 		},
-	}
+	})
 
 	api := httptest.NewServer(srv.Handler())
 	t.Cleanup(api.Close)
@@ -253,7 +253,7 @@ func TestSSHSITMultiAppPathRoutingAndProbeURL(t *testing.T) {
 
 	srv := NewServer(h.st, dapr.New(h.ds.URL), NewSessions([]byte("test-key")), "dapr")
 	srv.Pipe = pipe
-	srv.sshSIT = &sshSITTarget{
+	srv.setSSHTarget(&sshSITTarget{
 		env:         "SIT",
 		allUnits:    true,
 		publicURL:   pubURL,
@@ -278,7 +278,7 @@ func TestSSHSITMultiAppPathRoutingAndProbeURL(t *testing.T) {
 				return nil
 			},
 		},
-	}
+	})
 
 	api := httptest.NewServer(srv.Handler())
 	t.Cleanup(api.Close)
@@ -435,8 +435,8 @@ func TestConfigureSSHSITGoArch(t *testing.T) {
 		if err := srv.ConfigureSSHSIT(); err != nil {
 			t.Fatalf("ConfigureSSHSIT failed: %v", err)
 		}
-		if srv.sshSIT == nil || srv.sshSIT.TargetGoArch != "amd64" {
-			t.Fatalf("expected default TargetGoArch=amd64, got %+v", srv.sshSIT)
+		if srv.sshTarget("SIT") == nil || srv.sshTarget("SIT").TargetGoArch != "amd64" {
+			t.Fatalf("expected default TargetGoArch=amd64, got %+v", srv.sshTarget("SIT"))
 		}
 	})
 
@@ -447,8 +447,8 @@ func TestConfigureSSHSITGoArch(t *testing.T) {
 		if err := srv.ConfigureSSHSIT(); err != nil {
 			t.Fatalf("ConfigureSSHSIT failed: %v", err)
 		}
-		if srv.sshSIT == nil || srv.sshSIT.TargetGoArch != "arm64" {
-			t.Fatalf("expected TargetGoArch=arm64, got %+v", srv.sshSIT)
+		if srv.sshTarget("SIT") == nil || srv.sshTarget("SIT").TargetGoArch != "arm64" {
+			t.Fatalf("expected TargetGoArch=arm64, got %+v", srv.sshTarget("SIT"))
 		}
 	})
 
@@ -539,7 +539,7 @@ func TestSSHSITGoCrossArchAndSameArchDeploy(t *testing.T) {
 		var gotPayload []byte
 		srv := NewServer(h.st, dapr.New(h.ds.URL), NewSessions([]byte("test-key")), "dapr")
 		srv.Pipe = pipe
-		srv.sshSIT = &sshSITTarget{
+		srv.setSSHTarget(&sshSITTarget{
 			env:          "SIT",
 			allUnits:     true,
 			publicURL:    target.URL,
@@ -552,7 +552,7 @@ func TestSSHSITGoCrossArchAndSameArchDeploy(t *testing.T) {
 					return deployer.SSHDeployResult{OK: true, ImageDigest: imgA, URL: target.URL, Container: "i3-sit-app"}, nil
 				},
 			},
-		}
+		})
 
 		api := httptest.NewServer(srv.Handler())
 		t.Cleanup(api.Close)
@@ -640,7 +640,7 @@ func TestSSHSITGoCrossArchAndSameArchDeploy(t *testing.T) {
 		var gotPayload []byte
 		srv := NewServer(h.st, dapr.New(h.ds.URL), NewSessions([]byte("test-key")), "dapr")
 		srv.Pipe = pipe
-		srv.sshSIT = &sshSITTarget{
+		srv.setSSHTarget(&sshSITTarget{
 			env:       "SIT",
 			allUnits:  true,
 			publicURL: target.URL,
@@ -653,7 +653,7 @@ func TestSSHSITGoCrossArchAndSameArchDeploy(t *testing.T) {
 					return deployer.SSHDeployResult{OK: true, ImageDigest: imgB, URL: target.URL, Container: "i3-sit-app"}, nil
 				},
 			},
-		}
+		})
 
 		api := httptest.NewServer(srv.Handler())
 		t.Cleanup(api.Close)
@@ -700,7 +700,7 @@ func TestSSHSITGoCrossArchAndSameArchDeploy(t *testing.T) {
 		deployed := false
 		srv := NewServer(h.st, dapr.New(h.ds.URL), NewSessions([]byte("test-key")), "dapr")
 		srv.Pipe = pipe
-		srv.sshSIT = &sshSITTarget{
+		srv.setSSHTarget(&sshSITTarget{
 			env:          "SIT",
 			allUnits:     true,
 			publicURL:    "http://127.0.0.1:18082",
@@ -711,7 +711,7 @@ func TestSSHSITGoCrossArchAndSameArchDeploy(t *testing.T) {
 					return deployer.SSHDeployResult{OK: true}, nil
 				},
 			},
-		}
+		})
 
 		api := httptest.NewServer(srv.Handler())
 		t.Cleanup(api.Close)
@@ -879,8 +879,8 @@ func TestConfigureSSHSITDataStoreAndDapr(t *testing.T) {
 		if err := srv.ConfigureSSHSIT(); err != nil {
 			t.Fatalf("ConfigureSSHSIT failed: %v", err)
 		}
-		if srv.sshSIT.DataStore != "mysql" || !srv.sshSIT.DaprEnabled {
-			t.Fatalf("expected defaults DataStore=mysql DaprEnabled=true, got %+v", srv.sshSIT)
+		if srv.sshTarget("SIT").DataStore != "mysql" || !srv.sshTarget("SIT").DaprEnabled {
+			t.Fatalf("expected defaults DataStore=mysql DaprEnabled=true, got %+v", srv.sshTarget("SIT"))
 		}
 	})
 
@@ -892,8 +892,8 @@ func TestConfigureSSHSITDataStoreAndDapr(t *testing.T) {
 			if err := srv.ConfigureSSHSIT(); err != nil {
 				t.Fatalf("ConfigureSSHSIT(%s) failed: %v", ds, err)
 			}
-			if srv.sshSIT.DataStore != ds {
-				t.Fatalf("expected DataStore=%q, got %q", ds, srv.sshSIT.DataStore)
+			if srv.sshTarget("SIT").DataStore != ds {
+				t.Fatalf("expected DataStore=%q, got %q", ds, srv.sshTarget("SIT").DataStore)
 			}
 		})
 	}
@@ -918,8 +918,8 @@ func TestConfigureSSHSITDataStoreAndDapr(t *testing.T) {
 			if err := srv.ConfigureSSHSIT(); err != nil {
 				t.Fatalf("ConfigureSSHSIT(dapr=%s) failed: %v", tc.raw, err)
 			}
-			if srv.sshSIT.DaprEnabled != tc.want {
-				t.Fatalf("expected DaprEnabled=%v for %q, got %v", tc.want, tc.raw, srv.sshSIT.DaprEnabled)
+			if srv.sshTarget("SIT").DaprEnabled != tc.want {
+				t.Fatalf("expected DaprEnabled=%v for %q, got %v", tc.want, tc.raw, srv.sshTarget("SIT").DaprEnabled)
 			}
 		})
 	}
@@ -1048,7 +1048,7 @@ func TestSSHSITTypeScriptUnitReleaseAndDataStoreDaprForwarding(t *testing.T) {
 	if err := srv.ConfigureSSHSIT(); err != nil {
 		t.Fatalf("ConfigureSSHSIT failed: %v", err)
 	}
-	srv.sshSIT.client = &fakeSSHSITClient{
+	srv.sshTarget("SIT").client = &fakeSSHSITClient{
 		deployFn: func(_ context.Context, req deployer.SSHDeployRequest, payload []byte) (deployer.SSHDeployResult, error) {
 			gotReq = req
 			gotPayload = append([]byte(nil), payload...)
@@ -1091,7 +1091,7 @@ func TestSSHSITTypeScriptUnitReleaseAndDataStoreDaprForwarding(t *testing.T) {
 
 	// 2. 验证未知 Execution 方案仍被排除在 SSH SIT 之外
 	unknownExec := &domain.ExecutionPlan{Executor: "unknown-runtime-v9"}
-	if srv.sshSIT.includes("SIT", []store.ReleaseUnit{{ID: unitID, Kind: "pbc", Binary: true, Execution: unknownExec}}) {
+	if srv.sshTarget("SIT").includes("SIT", []store.ReleaseUnit{{ID: unitID, Kind: "pbc", Binary: true, Execution: unknownExec}}) {
 		t.Fatal("unsupported Execution executor must not be included by sshSITTarget")
 	}
 

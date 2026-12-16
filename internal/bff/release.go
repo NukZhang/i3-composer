@@ -328,7 +328,9 @@ func (s *Server) orch(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 		ou := orchUnit{Unit: u}
 		if s.gitLabSIT != nil && s.gitLabSIT.unit == u.ID {
 			ou.SITBackend = "gitlab"
-		} else if s.sshSIT != nil && u.Kind == "pbc" && s.sshSIT.matchesUnit(u.ID) {
+		} else if t := s.sshTarget("SIT"); t != nil && u.Kind == "pbc" && t.matchesUnit(u.ID) {
+			// SITBackend 只描述「SIT 这一档走哪个远端」，页面据此提示。别的环境的远端目标
+			// 由发布目标表统一说明，不在这里再摊一份。
 			ou.SITBackend = "ssh"
 		}
 		if len(v.Commits) > 0 {
@@ -615,35 +617,48 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 		writeJSON(w, http.StatusAccepted, s.releaseBatchView(r, batch, byID))
 		return nil
 	}
-	if s.sshSIT.includes(in.Env, locked) {
-		view, err := s.executeSSHSITRelease(r, c, proj, in.Env, in.Mode, locked, builtBy, byID)
+	if t := s.sshTarget(in.Env); t != nil && t.includes(in.Env, locked) {
+		view, err := s.executeSSHSITRelease(r, c, proj, in.Env, in.Mode, locked, builtBy, byID, "")
 		if err != nil {
 			return err
 		}
 		writeJSON(w, http.StatusCreated, view)
 		return nil
 	}
+	view, err := s.executeLocalRelease(r, c, proj, in.Env, in.Mode, locked, builtBy, byID, "")
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusCreated, view)
+	return nil
+}
+
+// executeLocalRelease 用本机进程部署一个批次。
+//
+// release 与 advance 都走这里：「把这一批发出去」的落地逻辑只有一份，
+// 晋级的特殊性全在「锁定清单从哪来」，不在怎么部署（#IL2RJ0）。
+func (s *Server) executeLocalRelease(r *http.Request, c reqCtx, proj, env, mode string, locked []store.ReleaseUnit, builtBy map[string]string, byID map[string]store.Unit, sourceBatch string) (releaseBatchView, error) {
 	releaseUnitID := ""
 	if len(locked) > 0 {
 		releaseUnitID = locked[0].ID
 	}
-	releaseStage := in.Env + " 发布"
+	releaseStage := env + " 发布"
 	_, finishOps, opsErr := s.prepareWorkerRun(r.Context(), "x-ops", releaseUnitID, "", releaseStage,
-		fmt.Sprintf("项目 %s 发布至 %s（%d 个单元）", proj, in.Env, len(locked)))
+		fmt.Sprintf("项目 %s 发布至 %s（%d 个单元）", proj, env, len(locked)))
 	if opsErr != nil {
-		return opsErr
+		return releaseBatchView{}, opsErr
 	}
 	opsOK := false
 	defer func() { finishOps(opsOK, 0) }()
 
 	if s.Pipe == nil {
-		return fmt.Errorf("执行侧未接入，无法发布")
+		return releaseBatchView{}, fmt.Errorf("执行侧未接入，无法发布")
 	}
 	// 真部署：PBC 产物起进程并等 /healthz；Agent 产物没有进程，如实标 activated。
 	// 单元账本要先存在，后面的部署事实与撤销事实才落得进去。
 	for i := range locked {
 		if err := s.Log.Ensure(r.Context(), locked[i].ID); err != nil {
-			return err
+			return releaseBatchView{}, err
 		}
 	}
 	// 真部署：PBC 产物起进程并等 /healthz；Agent 产物没有进程，如实标 activated。
@@ -653,23 +668,24 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	// 却没有任何批次引用它们，进程又被收回——账本上留下一串「success 的死地址」，而且只会累加。
 	// 现在失败也有记录：已起的进程逐个收回，每个都补一条 deploy.rolledback，再补一条 release.batch.failed。
 	b := store.ReleaseBatch{
-		Proj: proj, Env: in.Env, Mode: in.Mode, Units: locked,
+		Proj: proj, Env: env, Mode: mode, Units: locked,
 		By: string(c.Role), At: stampNow(), Status: "active",
+		SourceBatch: sourceBatch,
 	}
 	// 批次在公共账本里：单元自己的账本也要先存在（失败的单元同样要有撤销事实可落）。
 	rel := s.sharedLog()
 	if err := s.recordReleaseBatch(r.Context(), &b); err != nil {
-		return err
+		return releaseBatchView{}, err
 	}
 	id := b.ID
 	// fail 收尾一次失败：停进程、逐条撤销已落的部署事实、把批次标成 failed，然后把原因报给调用方。
-	fail := func(reason string) error {
+	fail := func(reason string) (releaseBatchView, error) {
 		for i := range b.Units {
 			l := &b.Units[i]
 			if l.URL == "" || !l.Binary {
 				continue
 			}
-			s.Pipe.Stop(l.ID, in.Env)
+			s.Pipe.Stop(l.ID, env)
 			// 撤销事实落在单元自己的账本里（部署事实就在那儿）；落不进去就如实报，不吞。
 			rb := map[string]any{"url": l.URL, "batch": id, "reason": reason, "at": stampNow()}
 			if _, err := s.Log.Append(r.Context(), l.ID, store.FactDeployRolledback, string(c.Role), rb); err != nil {
@@ -678,7 +694,7 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 			// 头号嫌疑自查：fail 之前同 pbc 的旧 env 进程有没有被收掉。
 			// 没收掉的话，新进程可能根本没起在自己的键上（#41 自测遇过：进程还在应答，账本却说是回滚了）。
 			if s.Pipe != nil {
-				slog.Info("发布失败收尾后核对进程是否还在", "unit", l.ID, "env", in.Env, "alive", s.Pipe.Alive(l.ID, in.Env))
+				slog.Info("发布失败收尾后核对进程是否还在", "unit", l.ID, "env", env, "alive", s.Pipe.Alive(l.ID, env))
 			}
 			l.Status = "rolledback"
 		}
@@ -687,7 +703,7 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 			slog.Warn("批次失败事实没落账", "batch", id, "err", err)
 		}
 		s.publish("releases", "release.batch.failed", map[string]any{"id": id, "proj": proj})
-		return fmt.Errorf("%w：批次 %s 没有上线：%s", errBadRequest, id, reason)
+		return releaseBatchView{}, fmt.Errorf("%w：批次 %s 没有上线：%s", errBadRequest, id, reason)
 	}
 	for i := range b.Units {
 		l := &b.Units[i]
@@ -695,7 +711,7 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 			l.Status = "activated"
 			continue
 		}
-		out, err := s.Pipe.Deploy(r.Context(), l.ID, in.Env, l.Commit, l.Digest, true, l.Execution)
+		out, err := s.Pipe.Deploy(r.Context(), l.ID, env, l.Commit, l.Digest, true, l.Execution)
 		if err != nil {
 			// 产物找不到时把「谁算出这个 digest、仓库在哪」一起报出来：
 			// 换 ARTIFACT_DIR 或清掉目录后重启，账本还在、字节没了——
@@ -709,12 +725,12 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 			return fail("部署 " + l.Name + "（" + l.Commit + "）失败：" + err.Error() + "；" + where)
 		}
 		l.URL, l.RuntimeID, l.Status = out.URL, out.RuntimeID, "deployed"
-		if in.Env == "SIT" && byID[l.ID].Profile == domain.ProfileMaterialInbound {
-			l.BrowserURL = materialURL(l.ID, in.Env) + "?commit=" + l.Commit
+		if env == "SIT" && byID[l.ID].Profile == domain.ProfileMaterialInbound {
+			l.BrowserURL = materialURL(l.ID, env) + "?commit=" + l.Commit
 		}
 		// 部署事实落在单元自己的账本里：这条线的「谁在哪个环境、部署了哪个字节」可查。
 		// batch 让每条部署都能被某个批次认领——这是 #41 里那些「无批次引用的 success」不再出现的原因。
-		d := store.Deploy{ID: "release", Tag: l.Tag, Commit: l.Commit, URL: out.URL, Env: in.Env,
+		d := store.Deploy{ID: "release", Tag: l.Tag, Commit: l.Commit, URL: out.URL, Env: env,
 			At: stampNow(), By: string(c.Role), Status: "success", Batch: id}
 		if _, err := s.Log.Append(r.Context(), l.ID, store.FactDeploySucceeded, string(c.Role), d); err != nil {
 			return fail("部署 " + l.Name + " 已起进程，但部署事实没落进账本：" + err.Error())
@@ -735,7 +751,7 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 		if l.URL == "" || !l.Binary || liveURL(r.Context(), l.URL) {
 			continue
 		}
-		if s.Pipe != nil && s.Pipe.Alive(l.ID, in.Env) {
+		if s.Pipe != nil && s.Pipe.Alive(l.ID, env) {
 			continue
 		}
 		reason := "批次上线复核：地址不再应答"
@@ -747,8 +763,7 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	}
 	s.publish("releases", "release.batch.created", map[string]any{"id": id, "proj": proj})
 	opsOK = true
-	writeJSON(w, http.StatusCreated, s.releaseBatchView(r, b, byID))
-	return nil
+	return s.releaseBatchView(r, b, byID), nil
 }
 
 // rollback 整批回滚。批次是发布单位：只回一半会留下说不清的组合。

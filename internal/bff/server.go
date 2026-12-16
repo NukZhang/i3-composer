@@ -87,7 +87,7 @@ type Server struct {
 	gitLabSIT             *gitLabSITTarget
 	giteeWrite            *giteeWriteTarget
 	defaultGitLab         *scm.DefaultGitLab
-	sshSIT                *sshSITTarget
+	sshTargets            map[string]*sshSITTarget
 	unitRegistryMu        sync.Mutex
 	activeWorkers         map[string]bool                                 // 本进程内正在处理的模型请求。
 	reworkMu              sync.Mutex                                      // 保护 AI 自动整改与无人干预开关状态
@@ -122,7 +122,7 @@ func NewServer(log *store.Store, d *dapr.Client, sess *Sessions, comp string) *S
 		aiReworkStages: map[string]string{}, unitAutoRework: map[string]bool{}, itemAutoRework: map[string]bool{},
 		autoReworkTriggered: map[string]string{}, autoReworkChecking: map[string]bool{}, autoReworkCheckQueued: map[string]bool{},
 		aiReviewStages: map[string]string{}, checkReviewStatus: map[string]*checkAIReviewStatus{},
-		brdReviewRuns: map[string]*brdReviewRun{}}
+		brdReviewRuns: map[string]*brdReviewRun{}, sshTargets: map[string]*sshSITTarget{}}
 }
 
 // wfName 是本实例使用的 workflow 名；没配就用默认名。
@@ -332,6 +332,9 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/projects/{id}/releases/{batchID}/units/{unitID}/open", s.wrap(s.openPBCRelease))
 	m.HandleFunc("POST /api/projects/{id}/orch/release", s.wrap(s.release))
 	m.HandleFunc("POST /api/projects/{id}/orch/rollback", s.wrap(s.rollback))
+	// 跨环境汇总与晋级（#IL2RJ0）：发布是「构建」链路的最后一环，入口仍在编排页。
+	m.HandleFunc("GET /api/projects/{id}/release-envs", s.wrap(s.releaseEnvs))
+	m.HandleFunc("POST /api/projects/{id}/orch/advance", s.wrap(s.advance))
 	m.HandleFunc("GET /api/agents", s.wrap(s.agents))
 	m.HandleFunc("GET /api/agents/{id}", s.wrap(s.agent))
 	m.HandleFunc("POST /api/agents/{id}/work", s.wrap(s.workerRun))

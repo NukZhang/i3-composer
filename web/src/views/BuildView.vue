@@ -790,6 +790,15 @@ function switchTab(next) {
   S.bpTab = next;
 }
 
+// goRelease 是「发布」tab 的唯一动作：与 ProjectOverview 里 action === 'release' 走同一个跳转，
+// 不复制一套逻辑。未保存的改动仍按上面的口径确认，避免跳页把草稿丢掉。
+function goRelease() {
+  if (!leaving.value && dirty.value && canEdit.value) {
+    if (!window.confirm('构建页有未保存的改动，去发布编排会丢掉它们。继续？')) return;
+  }
+  S.view = 'orch';
+}
+
 // 浏览器关闭 / 刷新前的原生提示。只能在 setup 顶层注册，卸载时移除。
 function beforeUnload(event) {
   if (!dirty.value || !canEdit.value) return;
@@ -1182,6 +1191,11 @@ const acMap = computed(() => {
     </div>
     <div v-if="hasSvc" class="ptab" :class="{ on: tab === 'preview' }" @click="switchTab('preview')">
       <span v-html="icon('cloud', 11)" /> 启动预览
+    </div>
+    <!-- 发布是构建链路的最后一环（Gitee #IL2RJ0）：这里只是入口，跳的是同一页发布编排。
+         不在这里再写一套发布逻辑——侧栏项目行右侧的 layers 图标到的是同一个视图、同一份投影。 -->
+    <div class="ptab" data-testid="build-release-tab" @click="goRelease">
+      <span v-html="icon('layers', 11)" /> 发布
     </div>
     <div class="spacer" />
     <span class="small muted">{{ hasSvc ? (code.files?.['backend/pom.xml'] ? 'Vue 3 + Java Spring Boot 3 服务' : head?.execution ? 'TypeScript · Node.js 24 LTS 服务' : '通用服务代码使用 Go') : '自动生成 Agent 编排定义' }}</span>

@@ -830,7 +830,7 @@ func TestWorkerPipelineOpsMergeQueueSITAndBuildStageAttribution(t *testing.T) {
 	}
 
 	var sitLiveSnap map[string]any
-	h.bff.sshSIT = &sshSITTarget{
+	h.bff.setSSHTarget(&sshSITTarget{
 		env:       "SIT",
 		units:     map[string]bool{unitID: true},
 		publicURL: healthSrv.URL,
@@ -841,7 +841,7 @@ func TestWorkerPipelineOpsMergeQueueSITAndBuildStageAttribution(t *testing.T) {
 				return deployer.SSHDeployResult{ImageDigest: imgDig, URL: healthSrv.URL}, nil
 			},
 		},
-	}
+	})
 
 	rRel, relOut := h.do(t, http.MethodPost, "/api/projects/"+projID+"/orch/release", map[string]any{
 		"env":   "SIT",
