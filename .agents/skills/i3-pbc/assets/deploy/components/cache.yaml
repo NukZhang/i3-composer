@@ -1,0 +1,24 @@
+apiVersion: dapr.io/v1alpha1
+kind: Component
+metadata:
+  name: @@slug@@-cache
+spec:
+  type: state.redis
+  version: v1
+  metadata:
+    - name: redisHost
+      secretKeyRef:
+        name: @@slug@@-cache-connection
+        key: host
+    - name: redisUsername
+      secretKeyRef:
+        name: @@slug@@-cache-connection
+        key: username
+    - name: redisPassword
+      secretKeyRef:
+        name: @@slug@@-cache-connection
+        key: password
+    - name: enableTLS
+      value: "true"
+scopes:
+  - "@@slug@@"

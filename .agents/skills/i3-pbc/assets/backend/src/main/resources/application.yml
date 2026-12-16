@@ -1,0 +1,16 @@
+spring:
+  application.name: @@slug@@
+  datasource:
+    url: ${DM_JDBC_URL}
+    username: ${DM_USERNAME}
+    password: ${DM_PASSWORD}
+  sql.init.mode: never
+  jackson.deserialization.fail-on-unknown-properties: true
+server:
+  address: 127.0.0.1
+  servlet.session.cookie.same-site: strict
+  servlet.session.cookie.name: PBC_@@table@@
+dapr:
+  endpoint: ${DAPR_HTTP_ENDPOINT:http://127.0.0.1:3500}
+  store: ${DAPR_STATE_STORE:cache}
+  pubsub: ${DAPR_PUBSUB_NAME:events}

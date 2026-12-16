@@ -1,0 +1,12 @@
+{
+  "story": "SUP-001",
+  "title": "供应商名录",
+  "entity": "Supplier",
+  "slug": "suppliers",
+  "fields": [["name","供应商名称","text"],["rating","评级","int"]],
+  "ranges": {"rating":[1,5]},
+  "roles": {"director":"all","buyer":"scope"},
+  "writers": ["buyer"],
+  "fixtures": [["A","east","东区样例商户",3],["B","west","西区样例商户",5]],
+  "cases": [["AC1","director","hq",["A","B"]],["AC2","buyer","east",["A"]]]
+}

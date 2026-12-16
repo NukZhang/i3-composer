@@ -1,0 +1,50 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: "@@slug@@"
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: "@@slug@@"}
+  template:
+    metadata:
+      labels: {app: "@@slug@@"}
+      annotations:
+        dapr.io/enabled: "true"
+        dapr.io/app-id: "@@slug@@"
+    spec:
+      containers:
+        - name: app
+          image: registry.invalid/@@slug@@:0.1.0
+          ports: [{containerPort: 8080}]
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8080}
+            periodSeconds: 5
+          env:
+            - name: SPRING_FLYWAY_ENABLED
+              value: "false"
+            - name: ADDR
+              value: "0.0.0.0:8080"
+            - name: DM_JDBC_URL
+              valueFrom:
+                secretKeyRef: {name: @@slug@@-db, key: url}
+            - name: DM_USERNAME
+              valueFrom:
+                secretKeyRef: {name: @@slug@@-db, key: username}
+            - name: DM_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: @@slug@@-db, key: password}
+            - name: DAPR_STATE_STORE
+              value: "@@slug@@-cache"
+@@write@@
+            - name: DAPR_PUBSUB_NAME
+              value: "@@slug@@-events"
+@@end@@
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: "@@slug@@"
+spec:
+  selector: {app: "@@slug@@"}
+  ports: [{port: 80, targetPort: 8080}]

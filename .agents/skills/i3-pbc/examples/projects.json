@@ -1,0 +1,23 @@
+{
+  "story": "EXAMPLE-01",
+  "title": "项目清单",
+  "entity": "Project",
+  "slug": "projects",
+  "fields": [
+    ["code","项目编号","text"], ["name","项目名称","text"],
+    ["owner","负责人","text"], ["department","部门","text"],
+    ["phase","阶段","text"], ["progress","进度","int"]
+  ],
+  "roles": {"admin":"all","manager":"scope","member":"scope"},
+  "writers": [],
+  "fixtures": [
+    ["A","east","P01","云桥","林","东区","立项",0],
+    ["B","west","P02","星港","周","西区","实施",35]
+  ],
+  "cases": [
+    ["AC1","admin","hq",["A","B"]],
+    ["AC2","manager","east",["A"]],
+    ["AC3","member","west",["B"]],
+    ["AC4","member","north",[]]
+  ]
+}

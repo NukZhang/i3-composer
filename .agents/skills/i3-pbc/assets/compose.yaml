@@ -1,0 +1,42 @@
+# 仅用于本地联调。数据库和 Redis 无宿主机端口，使用临时存储。
+services:
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_DATABASE: pbc
+      MYSQL_USER: pbc
+      MYSQL_PASSWORD: ${PBC_DB_PASSWORD:?set PBC_DB_PASSWORD}
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+      PBC_SEED_PASSWORD: ${PBC_SEED_PASSWORD:?set PBC_SEED_PASSWORD}
+      PBC_DATA_MODE: ${PBC_DATA_MODE:-fixtures}
+    volumes:
+      - ./database/demo/init-local.sh:/docker-entrypoint-initdb.d/00-local.sh:ro
+    tmpfs: [/var/lib/mysql]
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql -h127.0.0.1 -upbc pbc -e 'SELECT 1'"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+  redis:
+    image: redis:7-alpine
+    tmpfs: [/data]
+  app:
+    image: maven:3.9-eclipse-temurin-21
+    entrypoint: [java, -jar, /app.jar]
+    volumes:
+      - ./backend/target/@@slug@@-0.1.0.jar:/app.jar:ro
+    ports:
+      - "127.0.0.1:${PBC_PORT:-18080}:8080"
+    environment:
+      ADDR: "0.0.0.0:8080"
+      DM_JDBC_URL: "jdbc:mysql://mysql:3306/pbc?allowPublicKeyRetrieval=true&useSSL=false"
+      DM_USERNAME: pbc
+      DM_PASSWORD: ${PBC_DB_PASSWORD}
+    depends_on:
+      mysql: {condition: service_healthy}
+  dapr:
+    image: daprio/daprd:1.19.0
+    command: ["./daprd", "--app-id", "@@slug@@", "--resources-path", "/components", "--dapr-http-port", "3500", "--dapr-listen-addresses", "127.0.0.1"]
+    network_mode: service:app
+    volumes: ["./dapr/components:/components:ro"]
+    depends_on: [app, redis]

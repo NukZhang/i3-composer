@@ -1,0 +1,24 @@
+apiVersion: dapr.io/v1alpha1
+kind: Component
+metadata:
+  name: @@slug@@-events
+spec:
+  type: pubsub.redis
+  version: v1
+  metadata:
+    - name: redisHost
+      secretKeyRef:
+        name: @@slug@@-events-connection
+        key: host
+    - name: redisUsername
+      secretKeyRef:
+        name: @@slug@@-events-connection
+        key: username
+    - name: redisPassword
+      secretKeyRef:
+        name: @@slug@@-events-connection
+        key: password
+    - name: enableTLS
+      value: "true"
+scopes:
+  - "@@slug@@"
