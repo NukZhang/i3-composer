@@ -1,0 +1,19 @@
+Tables_in_il2gm8_followup
+project
+story_principal
+fixture_row_count
+2
+=== RUN   TestIL2GM8SignedPreviewRealJar
+2026/12/16 06:13:25 INFO 部署进程已起 pbc=qa-signed-preview env=test pid=17 url=http://127.0.0.1:37173 key=qa-signed-preview/test
+    java_story_preview_test.go:125: 应用同源 R-01 login=200 me=200 list=403
+    java_story_preview_test.go:125: 应用同源 R-02 login=200 me=200 list=200
+    java_story_preview_test.go:125: 应用同源 R-03 login=200 me=200 list=200
+    java_story_preview_test.go:178: 同一 JAR sha256:99eeb7599b47e8c7b396616090c94be8b823c95916fc461dc54299d148270453 签名预览 open=303 handoff=303 page=200 login=200 Set-Cookie=false me=401 list=401，同一 Bearer 直连 GET 200
+--- PASS: TestIL2GM8SignedPreviewRealJar (3.34s)
+PASS
+Chromium R-01: me=200 list=403 emptyTable=false
+Chromium R-02: me=200 list=200 emptyTable=false
+Chromium R-03: me=200 list=200 emptyTable=false
+fixture_row_count
+0
+Chromium R-03: me=200 list=200 emptyTable=true

@@ -42,6 +42,8 @@ type Pipeline struct {
 	// LogFor 给出任意一本账的日志。执行侧不猜自己连的是哪本账：
 	// 单元登记在哪本书里，就从哪本书里读。
 	LogFor func(prefix string) *store.Store
+	// PlanJavaList 复用现有员工模型，把冻结材料转换为受控生成器的数据输入。
+	PlanJavaList func(context.Context, string, codegen.JavaListSources) (codegen.JavaListPlan, error)
 }
 
 // Root 是产物仓库根目录。产物不在仓库里时要把它报出来：
@@ -131,7 +133,7 @@ func (p *Pipeline) Acceptances(ctx context.Context, u wf.UnitInfo, title, change
 //
 // PBC 与组合单元产出可编译的 Go 服务；Agent 单元产出的是编排定义本身
 // （它的产物是「一份编排 + 一个 digest」，不是一个进程）。
-func (p *Pipeline) Code(_ context.Context, in wf.GenerationInput) (map[string]string, error) {
+func (p *Pipeline) Code(ctx context.Context, in wf.GenerationInput) (map[string]string, error) {
 	spec := specOf(in)
 	if spec.Kind == "agent" {
 		return agentFiles(spec), nil
@@ -139,28 +141,20 @@ func (p *Pipeline) Code(_ context.Context, in wf.GenerationInput) (map[string]st
 	// 当单元 AD 明确声明 Java / Spring Boot（如 Vue 3 + Java Spring Boot 3）时，
 	// 严格禁止静默退回 Go 脚手架覆盖已有代码：若当前运行容器缺少 JDK 21 / Maven / Vue 3 工具链，
 	// 直接报错拦截并指出缺失项，要求使用仓库根目录 Dockerfile 的 app 阶段镜像运行（#IL1PPO）。
-	// 若单元已上传 HTML 交互原型，从内容寻址仓库原样读入以实现 100% 原型还原（#IL1Q8V）。
 	if codegen.IsJavaVueStack(spec.ADText) {
 		if missing := JavaVueToolchainMissing(); len(missing) > 0 {
 			return nil, fmt.Errorf("AD 架构声明为 Java Spring Boot / Vue 3，但当前运行容器缺少离线工具链（%s）；已拦截执行，拒绝静默降级为 Go 脚手架覆盖源码，请使用仓库根目录 Dockerfile 构建完整镜像后重试", strings.Join(missing, "、"))
 		}
-		if in.ProtoDigest != "" && p.Store != nil {
-			if raw, err := p.Store.Get(in.ProtoDigest); err == nil && len(raw) > 0 {
-				spec.ProtoHTML = string(raw)
-				spec.ProtoFileName = in.ProtoFileName
-			}
+		if in.Story != nil {
+			files, _, err := p.JavaStoryCode(ctx, in)
+			return files, err
 		}
-		out := map[string]string{}
-		for _, f := range codegen.JavaVueFiles(spec) {
-			out[f.Path] = f.Content
+		out, err := codegen.JavaNeutralFiles(spec.UnitID, spec.ADText)
+		if err != nil {
+			return nil, err
 		}
-		// 已确认的结构化契约同样进这一条生成上下文（#IL2RJA）：前端接口与后端控制器
-		// 都按它对齐，而不是再从 AD 散文里读一遍。
-		for p, content := range codegen.ADContractFiles(spec) {
-			if _, taken := out[p]; taken {
-				continue
-			}
-			out[p] = content
+		for path, body := range codegen.ADContractFiles(spec) {
+			out[path] = body
 		}
 		return out, nil
 	}

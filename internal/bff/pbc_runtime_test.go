@@ -21,6 +21,41 @@ import (
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
+func TestIL2GM8ProxyKeepsApplicationSessionIsolated(t *testing.T) {
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" {
+			t.Error("预览代理传递了应用或工作台凭据")
+		}
+		if r.URL.Path == "/api/i3-session/login" {
+			http.SetCookie(w, &http.Cookie{Name: "JSESSIONID", Value: "fixture", HttpOnly: true, Path: "/"})
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer app.Close()
+	target, err := url.Parse(app.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		method, path string
+		status       int
+	}{
+		{http.MethodPost, "/api/i3-session/login", http.StatusNoContent},
+		{http.MethodGet, "/api/specimens", http.StatusForbidden},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		req.AddCookie(&http.Cookie{Name: "JSESSIONID", Value: "fixture"})
+		req.AddCookie(&http.Cookie{Name: pbcRuntimeCookie, Value: "workbench"})
+		req.Header.Set("Authorization", "fixture")
+		response := httptest.NewRecorder()
+		if err := forwardPBCRuntime(response, req, target); err != nil || response.Code != tc.status || response.Header().Get("Set-Cookie") != "" {
+			t.Fatalf("代理边界变化：%v status=%d Set-Cookie=%q", err, response.Code, response.Header().Get("Set-Cookie"))
+		}
+	}
+}
+
 func TestPBCRuntimeUsesExactDeployment(t *testing.T) {
 	h := newHarness(t)
 	b := NewServer(h.st, dapr.New(h.ds.URL), NewSessions([]byte("test-key")), "dapr")

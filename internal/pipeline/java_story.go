@@ -1,0 +1,79 @@
+package pipeline
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/zhangkun/i3-composer/internal/codegen"
+	"github.com/zhangkun/i3-composer/internal/wf"
+)
+
+func (p *Pipeline) JavaStoryCode(ctx context.Context, in wf.GenerationInput) (map[string]string, []string, error) {
+	if in.Story == nil {
+		return nil, nil, fmt.Errorf("缺少所选 Story 的冻结材料")
+	}
+	snapshot := in.Story
+	src := codegen.JavaListSources{Story: snapshot.ID, Title: in.Title, Accept: in.Accept,
+		Data: snapshot.Data, PRD: snapshot.PRD, AD: in.ADText, AT: snapshot.AT, Backlog: snapshot.Backlog, Versions: snapshot.Versions}
+	if in.ProtoDigest != "" && p.Store != nil {
+		html, err := p.Store.Get(in.ProtoDigest)
+		if err != nil {
+			return nil, nil, fmt.Errorf("读取冻结的 HTML 原型失败：%w", err)
+		}
+		src.Prototype = string(html)
+	}
+	if err := codegen.ValidateJavaListSources(src); err != nil {
+		return nil, nil, err
+	}
+	plan, found, err := codegen.JavaListPlanFromAT(strings.ReplaceAll(src.AT, "\r\n", "\n"), src.Story)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !found {
+		plan, found, err = codegen.JavaListFromDocuments(src)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	if !found {
+		if p.PlanJavaList == nil {
+			return nil, nil, fmt.Errorf("无法从冻结材料生成业务规格：未配置清单规划器")
+		}
+		planCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		defer cancel()
+		plan, err = p.PlanJavaList(planCtx, in.Unit.ID, src)
+		if err != nil {
+			return nil, nil, fmt.Errorf("根据冻结材料规划 Java/Vue Story 清单失败：%w", err)
+		}
+		if err := codegen.ValidateJavaListPlanEvidence(src, plan); err != nil {
+			return nil, nil, err
+		}
+	}
+	if ad := in.ADContract; ad != nil && len(ad.APIs) > 0 {
+		matched := false
+		for _, api := range ad.APIs {
+			if strings.EqualFold(api.Method, "GET") && api.Path == plan.Route {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return nil, nil, fmt.Errorf("清单 GET %s 不在已确认的 AD 接口契约内", plan.Route)
+		}
+	}
+	files, kept, err := codegen.JavaStoryFiles(in.Unit.ID, src, plan, codegen.JavaStoryBase{
+		Files: snapshot.BaseCode, LegacyOrigin: snapshot.LegacyOrigin, LegacyDeployed: snapshot.LegacyDeployed,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	for path, body := range codegen.ADContractFiles(specOf(in)) {
+		if existing, ok := files[path]; ok && existing != body {
+			return nil, nil, fmt.Errorf("已有文件 %s 与确认的 AD 契约冲突，请先核对", path)
+		}
+		files[path] = body
+	}
+	return files, kept, nil
+}

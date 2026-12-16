@@ -377,7 +377,7 @@ class SupervisionApplicationTest {
 		"internal/store/store_test.go": `package store
 func TestDrop() { _ = "DROP TABLE foo"; _ = "/tmp/test.db" }
 `,
-		"src/store.test.ts": `const sql = "TRUNCATE TABLE items"; const u = "jdbc:h2:mem:x";`,
+		"src/store.test.ts":    `const sql = "TRUNCATE TABLE items"; const u = "jdbc:h2:mem:x";`,
 		"test/persist.spec.js": `const sql = "DROP TABLE items";`,
 		"README.md":            `严禁使用 jdbc:h2:mem:、${java.io.tmpdir} 或 DROP TABLE 清表。`,
 
@@ -447,26 +447,15 @@ export async function atomicWrite(metaPath: string, data: string) {
 		t.Fatalf("测试文件、注释与合规代码不应触发误报，实际检出：%+v", risks)
 	}
 
-	// 真实 codegen.JavaVueFiles 基线中已完成 Wave 1 #IL29WL 加固的文件（application.yml、V001、RuntimeStateController、SchemaMigrationRunner、测试类）必须零误报
-	scaffoldMap := map[string]string{}
-	for _, f := range codegen.JavaVueFiles(codegen.Spec{
-		UnitID:   "pbc-supervision",
-		UnitName: "国资监管演示",
-		Kind:     string(domain.KindPBC),
-		Title:    "基线验收",
-	}) {
-		scaffoldMap[f.Path] = f.Content
+	// 中性 Java 工程的文件型数据库配置与增量迁移执行器不应误报。
+	scaffoldMap, err := codegen.JavaNeutralFiles("pbc-service", "Java 21 Spring Boot 3 Vue 3")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, r := range DetectDataPersistenceRisks(scaffoldMap) {
-		switch r.File {
-		case "backend/src/main/resources/application.yml",
-			"backend/src/main/resources/db/migration/common/V001__init_schema.sql",
-			"backend/src/main/java/com/gzw/supervision/runtime/RuntimeStateController.java",
-			"backend/src/main/java/com/gzw/supervision/common/SchemaMigrationRunner.java",
-			"backend/src/test/java/com/gzw/supervision/SupervisionApplicationTest.java":
-			t.Fatalf("已加固的 Java+Vue 基线文件 %s 不应触发误报，实际检出：%+v", r.File, r)
-		}
+	if risks := DetectDataPersistenceRisks(scaffoldMap); len(risks) != 0 {
+		t.Fatalf("中性 Java 工程不应触发持久化误报，实际：%+v", risks)
 	}
+
 }
 
 func TestVerifyAIInjectsPersistenceRisksIntoEvidenceAndResponse(t *testing.T) {

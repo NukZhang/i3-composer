@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zhangkun/i3-composer/internal/codegen"
 	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/scm"
 	"github.com/zhangkun/i3-composer/internal/store"
@@ -430,7 +431,10 @@ func (a *Activities) GenArtifacts(ctx context.Context, in StepInput) (StepResult
 	for _, t := range domain.Order {
 		have[t] = latest(t) != ""
 	}
-	input := generationInput(a.unitOf(ctx, in.Input), in.Input, v)
+	input, err := deliveryGenerationInput(a.unitOf(ctx, in.Input), in.Input, v, facts)
+	if err != nil {
+		return StepResult{Step: in.Step, Detail: err.Error()}, nil
+	}
 
 	n := 0
 	seq := v.Seq
@@ -441,8 +445,11 @@ func (a *Activities) GenArtifacts(ctx context.Context, in StepInput) (StepResult
 			continue
 		}
 		cur, _ := domain.LatestVersion(v.Versions, t)
-		if keepManualContent(cur) || hasUploadedPrototype(cur) {
-			continue
+		if keepManualContent(cur) || hasUploadedPrototype(cur) || documentChange(in.Type) && keepStoryCode(cur, input, in.Type) {
+			if cur.T != domain.Code || cur.Source != domain.SourceAIRework || input.Story == nil ||
+				!codegen.HasJavaStoryFiles(cur.Files) || keepStoryCode(cur, input, in.Type) {
+				continue
+			}
 		}
 		nv, err := domain.NextVersion(cur.V)
 		if err != nil {
@@ -472,6 +479,9 @@ func (a *Activities) GenArtifacts(ctx context.Context, in StepInput) (StepResult
 				files, err := a.D.Exec.Code(ctx, input)
 				if err != nil {
 					finishStage(false, 0)
+					if input.Story != nil {
+						return StepResult{Step: in.Step, Detail: "生成 Story 业务代码失败：" + err.Error()}, nil
+					}
 					return StepResult{}, fmt.Errorf("生成代码制品失败：%w", err)
 				}
 				ver.Files = files
@@ -653,7 +663,10 @@ func (a *Activities) Converge(ctx context.Context, in StepInput) (StepResult, er
 		if v.HasUnconfirmedRepairDraft() {
 			return StepResult{Step: in.Step, Detail: "待确认的修复代码草稿须从修复工作项交付"}, nil
 		}
-		input := generationInput(unit, in.Input, v)
+		input, err := deliveryGenerationInput(unit, in.Input, v, facts)
+		if err != nil {
+			return StepResult{Step: in.Step, Detail: err.Error()}, nil
+		}
 		stale := domain.Stale(v.Versions)
 		if len(stale) == 0 {
 			return a.done(ctx, in, "converge", StepResult{OK: true, Step: in.Step, Detail: "工作区已收敛"})
@@ -673,7 +686,7 @@ func (a *Activities) Converge(ctx context.Context, in StepInput) (StepResult, er
 			// 重算也要带真内容：否则重算出来的制品是空壳，
 			// 收敛之后的工作区反而比收敛前更假。
 			if prev, _ := domain.LatestVersion(v.Versions, s.T); keepManualContent(prev) || hasUploadedPrototype(prev) || len(s.On) == 0 ||
-				keepSpecContent(v, in.Type, prev) {
+				keepSpecContent(v, in.Type, prev) || keepStoryCode(prev, input, in.Type) {
 				ver.MD, ver.Files, ver.By, ver.Source = prev.MD, prev.Files, prev.By, prev.Source
 				ver.PrototypeImportSeq = prev.PrototypeImportSeq
 				ver.File = prev.File
@@ -682,6 +695,9 @@ func (a *Activities) Converge(ctx context.Context, in StepInput) (StepResult, er
 				if s.T == domain.Code {
 					files, err := a.D.Exec.Code(ctx, input)
 					if err != nil {
+						if input.Story != nil {
+							return StepResult{Step: in.Step, Detail: "重算 Story 业务代码失败：" + err.Error()}, nil
+						}
 						return StepResult{}, fmt.Errorf("重算代码制品失败：%w", err)
 					}
 					ver.Files = files
@@ -916,6 +932,9 @@ func (a *Activities) Test(ctx context.Context, in StepInput) (StepResult, error)
 	if len(files) == 0 {
 		return StepResult{OK: false, Step: in.Step, Detail: "提交里没有代码制品，无法测试"}, nil
 	}
+	if in.OrdinaryStart != nil && in.RunSpecStages && in.Mode == "fast" && !documentChange(in.Type) && codegen.IsLegacyJavaTemplate(files) {
+		return StepResult{Step: in.Step, Detail: "提交仍使用旧示例模板，缺少所选 Story 的业务测试与实现"}, nil
+	}
 	finishStage, stageErr := a.beginWorkerStage(ctx, "x-qa", in.PBC, in.ItemID, "测试执行", trimTitle(in.Title))
 	if stageErr != nil {
 		if errors.Is(stageErr, ErrWorkerDisabled) {
@@ -980,7 +999,7 @@ func (a *Activities) Test(ctx context.Context, in StepInput) (StepResult, error)
 	var cond []store.AppendCondition
 	// 文档收尾也要核对保留下来的业务场景，验证页使用新 HEAD 的测试证据。
 	_, hasSpecBase := v.SpecBase(head.No)
-	if spec != nil || hasSpecBase {
+	if spec != nil || hasSpecBase || codegen.HasJavaStoryFiles(files) {
 		p["passed"] = res.Passed
 	}
 	if spec != nil {

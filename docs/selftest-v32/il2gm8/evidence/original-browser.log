@@ -1,0 +1,12 @@
+Tables_in_il2gm8_followup
+project
+story_principal
+fixture_row_count
+6
+Chromium R-01: me=200 list=403 emptyTable=false
+Chromium R-02 refresh 200, logout, R-01 403, no previous rows
+Chromium R-02: me=200 list=200 emptyTable=false
+Chromium R-03: me=200 list=200 emptyTable=false
+fixture_row_count
+0
+Chromium R-03: me=200 list=200 emptyTable=true

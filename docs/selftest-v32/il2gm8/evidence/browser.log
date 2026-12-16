@@ -1,0 +1,12 @@
+projects admin: /api/pbc02/projects 200 [P1, P2]; forged request kept scope; anonymous 403
+projects coordinator: /api/pbc02/projects 200 [P1]; forged request kept scope; anonymous 403
+projects viewer: /api/pbc02/projects 200 [P1]; forged request kept scope; anonymous 403
+projects empty: /api/pbc02/projects 200 []; forged request kept scope; anonymous 403
+projects lowercase-scope: /api/pbc02/projects 200 []; forged request kept scope; anonymous 403
+project-role-change coordinator: /api/pbc02/projects 200 [P2]; forged request kept scope; anonymous 403
+instruments coordinator: /api/lab/instruments 200 [L1]; forged request kept scope; anonymous 403
+same-pbc-addition admin: /api/pbc02/projects 200 [P1, P2]; forged request kept scope; anonymous 403
+Stored unassigned role 403; spoofed role ignored; sample investment route 404.
+legacy-before H2: legacy investment route 200, selected Story 404
+legacy-cleaned H2: legacy investment route 404, selected Story 403
+legacy-protected H2: legacy investment route 200, selected Story 403

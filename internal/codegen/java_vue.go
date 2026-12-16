@@ -20,13 +20,8 @@ func IsJavaVueStack(adText string) bool {
 		strings.Contains(low, "jdk 21")
 }
 
-// JavaVueFiles 生成严格对齐 AD 1.0.3 的 Vue 3 (Vite + TypeScript) + Java Spring Boot 3 (Maven + JDBC + SQL 迁移) 全栈工程。
-// 后端采用 Controller → Service → Repository 三层架构，默认持久化至文件型 H2（Oracle 兼容模式），
-// 离线 Maven 仓库 /app/toolchains/m2 已预热 mysql-connector-j、postgresql、sqlite-jdbc 与 spring-boot-starter-data-redis，
-// 支持通过环境变量无缝切换 JDBC 数据源（MySQL / PostgreSQL / SQLite / 达梦 DM8），并推荐将跨存储业务状态经由
-// Dapr State Store HTTP API（${DAPR_HTTP_ENDPOINT:-http://127.0.0.1:3500}/v1.0/state/${DAPR_STATE_STORE:-statestore}）访问以实现零代码切换；
-// 若单元已上传 HTML 交互原型（s.ProtoHTML），则 100% 原样保留原型视觉与交互，并通过 Spring Boot 3 数据库持久化接口接通所有 User Story 功能。
-func JavaVueFiles(s Spec) []File {
+// legacyJavaVueFiles 保留旧生成物的原字节用于核对模板来源和兼容回归。新工程使用中性结构和 Story 业务生成器。
+func legacyJavaVueFiles(s Spec) []File {
 	unitID := s.UnitID
 	if unitID == "" {
 		unitID = "supervision"
@@ -45,83 +40,7 @@ func JavaVueFiles(s Spec) []File {
 		protoFile = "prototype.html"
 	}
 
-	pomXML := `<?xml version="1.0" encoding="UTF-8"?>
-<project xmlns="http://maven.apache.org/POM/4.0.0"
-         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
-  <modelVersion>4.0.0</modelVersion>
-  <parent>
-    <groupId>org.springframework.boot</groupId>
-    <artifactId>spring-boot-starter-parent</artifactId>
-    <version>3.3.5</version>
-    <relativePath/>
-  </parent>
-  <groupId>com.gzw</groupId>
-  <artifactId>supervision-service</artifactId>
-  <version>0.1.0</version>
-  <properties>
-    <java.version>21</java.version>
-    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-  </properties>
-  <dependencies>
-    <dependency>
-      <groupId>org.springframework.boot</groupId>
-      <artifactId>spring-boot-starter-web</artifactId>
-    </dependency>
-    <dependency>
-      <groupId>org.springframework.boot</groupId>
-      <artifactId>spring-boot-starter-jdbc</artifactId>
-    </dependency>
-    <dependency>
-      <groupId>org.springframework.boot</groupId>
-      <artifactId>spring-boot-starter-validation</artifactId>
-    </dependency>
-    <dependency>
-      <groupId>org.springframework.boot</groupId>
-      <artifactId>spring-boot-starter-actuator</artifactId>
-    </dependency>
-    <dependency>
-      <groupId>com.h2database</groupId>
-      <artifactId>h2</artifactId>
-      <scope>runtime</scope>
-    </dependency>
-    <dependency>
-      <groupId>com.mysql</groupId>
-      <artifactId>mysql-connector-j</artifactId>
-      <scope>runtime</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.postgresql</groupId>
-      <artifactId>postgresql</artifactId>
-      <scope>runtime</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.xerial</groupId>
-      <artifactId>sqlite-jdbc</artifactId>
-      <version>3.47.1.0</version>
-      <scope>runtime</scope>
-    </dependency>
-    <!-- 离线工具链 /app/toolchains/m2 已预热 com.mysql:mysql-connector-j、org.postgresql:postgresql、
-         org.xerial:sqlite-jdbc（上述已默认声明为 runtime 驱动，注入 DM_JDBC_URL=jdbc:mysql://... 等即可开箱即用）
-         以及 org.springframework.boot:spring-boot-starter-data-redis（按需启用）。
-         若需在 MySQL / PostgreSQL / Redis / SQLite 之间零代码切换，推荐直接使用 Java 21 HttpClient
-         或 Spring RestClient 调用 Dapr State Store HTTP API（http://127.0.0.1:3500/v1.0/state/statestore）。 -->
-    <dependency>
-      <groupId>org.springframework.boot</groupId>
-      <artifactId>spring-boot-starter-test</artifactId>
-      <scope>test</scope>
-    </dependency>
-  </dependencies>
-  <build>
-    <plugins>
-      <plugin>
-        <groupId>org.springframework.boot</groupId>
-        <artifactId>spring-boot-maven-plugin</artifactId>
-      </plugin>
-    </plugins>
-  </build>
-</project>
-`
+	pomXML := javaVuePOM
 
 	appYML := `server:
   address: 127.0.0.1
@@ -255,81 +174,11 @@ CREATE INDEX IF NOT EXISTS idx_inv_record_idem ON inv_record (idempotency_key);
 CREATE INDEX IF NOT EXISTS idx_inv_record_version_rec ON inv_record_version (record_id, version_no);
 `
 
-	appJava := `package com.gzw.supervision;
-
-import org.springframework.boot.SpringApplication;
-import org.springframework.boot.autoconfigure.SpringBootApplication;
-import org.springframework.boot.web.context.WebServerInitializedEvent;
-import org.springframework.context.ApplicationListener;
-
-@SpringBootApplication
-public class SupervisionApplication {
-  public static void main(String[] args) {
-    SpringApplication app = new SpringApplication(SupervisionApplication.class);
-    String addr = System.getenv("ADDR");
-    String host = "127.0.0.1";
-    int port = 8080;
-    if (addr != null && !addr.isBlank()) {
-      int idx = addr.lastIndexOf(':');
-      if (idx > 0) {
-        host = addr.substring(0, idx);
-        port = Integer.parseInt(addr.substring(idx + 1));
-      } else {
-        port = Integer.parseInt(addr.trim());
-      }
-    }
-    // System properties 优先级高于 application.yml，确保部署器通过 ADDR 分配的随机端口始终生效。
-    System.setProperty("server.address", host);
-    System.setProperty("server.port", String.valueOf(port));
-
-    final String listenHost = host;
-    app.addListeners((ApplicationListener<WebServerInitializedEvent>) event -> {
-      System.err.println("listen=" + listenHost + ":" + event.getWebServer().getPort());
-      System.err.flush();
-    });
-    app.run(args);
-  }
-}
-`
+	appJava := javaVueApplication
 
 	schemaMigrationJava := JavaVueSchemaMigrationRunner()
 
-	decimalConfigJava := `package com.gzw.supervision.common;
-
-import com.fasterxml.jackson.core.JsonGenerator;
-import com.fasterxml.jackson.databind.JsonSerializer;
-import com.fasterxml.jackson.databind.SerializerProvider;
-import com.fasterxml.jackson.databind.module.SimpleModule;
-import java.io.IOException;
-import java.math.BigDecimal;
-import org.springframework.boot.autoconfigure.jackson.Jackson2ObjectMapperBuilderCustomizer;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
-
-/**
- * 按 AD 1.0.3 ADR-01 将 BigDecimal 统一序列化为十进制明文字符串，避免前端 IEEE-754 浮点精度丢失。
- */
-@Configuration
-public class DecimalJsonConfig {
-  @Bean
-  public Jackson2ObjectMapperBuilderCustomizer bigDecimalPlainStringCustomizer() {
-    return builder -> {
-      SimpleModule module = new SimpleModule("Adr01BigDecimalModule");
-      module.addSerializer(BigDecimal.class, new JsonSerializer<>() {
-        @Override
-        public void serialize(BigDecimal value, JsonGenerator gen, SerializerProvider serializers) throws IOException {
-          if (value == null) {
-            gen.writeNull();
-          } else {
-            gen.writeString(value.toPlainString());
-          }
-        }
-      });
-      builder.modulesToInstall(module);
-    };
-  }
-}
-`
+	decimalConfigJava := javaVueDecimalConfig
 
 	healthJava := fmt.Sprintf(`package com.gzw.supervision;
 
@@ -2375,32 +2224,9 @@ class SupervisionApplicationTest {
 }
 `, hasProto, hasProto, javaStringLiteral(unitID), javaStringLiteral(unitID), javaStringLiteral(unitID), javaStringLiteral(unitID))
 
-	pkgJSON := `{
-  "name": "supervision-frontend",
-  "private": true,
-  "type": "module",
-  "scripts": {
-    "build": "vite build"
-  },
-  "dependencies": {
-    "vue": "3.5.13"
-  },
-  "devDependencies": {
-    "@vitejs/plugin-vue": "5.2.1",
-    "typescript": "5.9.3",
-    "vite": "6.0.7"
-  }
-}
-`
+	pkgJSON := javaVuePackageJSON
 
-	viteCfg := `import { defineConfig } from 'vite';
-import vue from '@vitejs/plugin-vue';
-
-export default defineConfig({
-  plugins: [vue()],
-  base: './',
-});
-`
+	viteCfg := javaVueViteConfig
 
 	var indexHTML, mainTS, appVue string
 	if hasProto {
@@ -3051,3 +2877,182 @@ func javaStringLiteral(s string) string {
 	r := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", "")
 	return `"` + r.Replace(s) + `"`
 }
+
+const javaVuePOM = `<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-parent</artifactId>
+    <version>3.3.5</version>
+    <relativePath/>
+  </parent>
+  <groupId>com.gzw</groupId>
+  <artifactId>supervision-service</artifactId>
+  <version>0.1.0</version>
+  <properties>
+    <java.version>21</java.version>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+  <dependencies>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-web</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-jdbc</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-validation</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-actuator</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.h2database</groupId>
+      <artifactId>h2</artifactId>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.mysql</groupId>
+      <artifactId>mysql-connector-j</artifactId>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.postgresql</groupId>
+      <artifactId>postgresql</artifactId>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.xerial</groupId>
+      <artifactId>sqlite-jdbc</artifactId>
+      <version>3.47.1.0</version>
+      <scope>runtime</scope>
+    </dependency>
+    <!-- 离线工具链 /app/toolchains/m2 已预热 com.mysql:mysql-connector-j、org.postgresql:postgresql、
+         org.xerial:sqlite-jdbc（上述已默认声明为 runtime 驱动，注入 DM_JDBC_URL=jdbc:mysql://... 等即可开箱即用）
+         以及 org.springframework.boot:spring-boot-starter-data-redis（按需启用）。
+         若需在 MySQL / PostgreSQL / Redis / SQLite 之间零代码切换，推荐直接使用 Java 21 HttpClient
+         或 Spring RestClient 调用 Dapr State Store HTTP API（http://127.0.0.1:3500/v1.0/state/statestore）。 -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-maven-plugin</artifactId>
+      </plugin>
+    </plugins>
+  </build>
+</project>
+`
+
+const javaVueApplication = `package com.gzw.supervision;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.web.context.WebServerInitializedEvent;
+import org.springframework.context.ApplicationListener;
+
+@SpringBootApplication
+public class SupervisionApplication {
+  public static void main(String[] args) {
+    SpringApplication app = new SpringApplication(SupervisionApplication.class);
+    String addr = System.getenv("ADDR");
+    String host = "127.0.0.1";
+    int port = 8080;
+    if (addr != null && !addr.isBlank()) {
+      int idx = addr.lastIndexOf(':');
+      if (idx > 0) {
+        host = addr.substring(0, idx);
+        port = Integer.parseInt(addr.substring(idx + 1));
+      } else {
+        port = Integer.parseInt(addr.trim());
+      }
+    }
+    // System properties 优先级高于 application.yml，确保部署器通过 ADDR 分配的随机端口始终生效。
+    System.setProperty("server.address", host);
+    System.setProperty("server.port", String.valueOf(port));
+
+    final String listenHost = host;
+    app.addListeners((ApplicationListener<WebServerInitializedEvent>) event -> {
+      System.err.println("listen=" + listenHost + ":" + event.getWebServer().getPort());
+      System.err.flush();
+    });
+    app.run(args);
+  }
+}
+`
+
+const javaVueDecimalConfig = `package com.gzw.supervision.common;
+
+import com.fasterxml.jackson.core.JsonGenerator;
+import com.fasterxml.jackson.databind.JsonSerializer;
+import com.fasterxml.jackson.databind.SerializerProvider;
+import com.fasterxml.jackson.databind.module.SimpleModule;
+import java.io.IOException;
+import java.math.BigDecimal;
+import org.springframework.boot.autoconfigure.jackson.Jackson2ObjectMapperBuilderCustomizer;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/**
+ * 按 AD 1.0.3 ADR-01 将 BigDecimal 统一序列化为十进制明文字符串，避免前端 IEEE-754 浮点精度丢失。
+ */
+@Configuration
+public class DecimalJsonConfig {
+  @Bean
+  public Jackson2ObjectMapperBuilderCustomizer bigDecimalPlainStringCustomizer() {
+    return builder -> {
+      SimpleModule module = new SimpleModule("Adr01BigDecimalModule");
+      module.addSerializer(BigDecimal.class, new JsonSerializer<>() {
+        @Override
+        public void serialize(BigDecimal value, JsonGenerator gen, SerializerProvider serializers) throws IOException {
+          if (value == null) {
+            gen.writeNull();
+          } else {
+            gen.writeString(value.toPlainString());
+          }
+        }
+      });
+      builder.modulesToInstall(module);
+    };
+  }
+}
+`
+
+const javaVuePackageJSON = `{
+  "name": "supervision-frontend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build"
+  },
+  "dependencies": {
+    "vue": "3.5.13"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "5.2.1",
+    "typescript": "5.9.3",
+    "vite": "6.0.7"
+  }
+}
+`
+
+const javaVueViteConfig = `import { defineConfig } from 'vite';
+import vue from '@vitejs/plugin-vue';
+
+export default defineConfig({
+  plugins: [vue()],
+  base: './',
+});
+`

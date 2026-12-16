@@ -235,6 +235,7 @@ func run() error {
 	}
 	exec.LogFor = logFor
 	// 工作流恢复前需要锁定原件与 DSH 制品共用的仓库。
+	exec.PlanJavaList = srv.PlanJavaList
 	srv.Pipe = exec
 	var coding wf.CodingExecutor
 	if runner := os.Getenv("I3_DSH_RUNNER_URL"); runner != "" {

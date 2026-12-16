@@ -15,7 +15,7 @@ func TestIsJavaVueStack(t *testing.T) {
 }
 
 func TestJavaVueFilesContainsBackendAndFrontend(t *testing.T) {
-	files := JavaVueFiles(Spec{
+	files := legacyJavaVueFiles(Spec{
 		UnitID:   "pbc-supervision",
 		UnitName: "智慧监管平台",
 		Title:    "US-02 填报端分组卡片表单",
@@ -235,7 +235,7 @@ func TestJavaVueFilesRestoresUploadedPrototype100Percent(t *testing.T) {
 })();
 </script></body></html>`
 
-	files := JavaVueFiles(Spec{
+	files := legacyJavaVueFiles(Spec{
 		UnitID:        "pbc-supervision",
 		UnitName:      "智慧监管平台",
 		Title:         "US-05 投资全生命周期流转",

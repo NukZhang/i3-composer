@@ -102,11 +102,7 @@ func reworkNewWorkspace(s *Server, pbc, itemID string, kind domain.UnitKind, sta
 }
 
 func (ws *reworkWorkspace) isProtected(cleanPath string) bool {
-	if !ws.protectedFiles[cleanPath] {
-		return false
-	}
-	orig, ok := ws.baseFiles[cleanPath]
-	return ok && strings.TrimSpace(orig) != ""
+	return reworkProtectedFile(ws.stack, ws.protectedFiles, ws.baseFiles, cleanPath)
 }
 
 func (ws *reworkWorkspace) changedPaths() []string {
@@ -480,7 +476,6 @@ func (ws *reworkWorkspace) toolEditFile(rawPath, oldString, newString string) (s
 }
 
 func (ws *reworkWorkspace) toolWriteFile(rawPath, content string) (string, error) {
-	const v001Path = "backend/src/main/resources/db/migration/common/V001__init_schema.sql"
 	clean, err := reworkCleanPath(rawPath)
 	if err != nil {
 		return "", err
@@ -499,11 +494,10 @@ func (ws *reworkWorkspace) toolWriteFile(rawPath, content string) (string, error
 	if _, ok := ws.workingFiles[clean]; ok {
 		existed = true
 	}
-	if ws.stack == unitStackJavaVue && clean == v001Path {
-		if orig, ok := ws.baseFiles[v001Path]; ok && strings.TrimSpace(orig) != "" {
-			content = mergeBaselineSQL(orig, content)
-		}
-	} else if existed {
+	if javaLegacyMigrationBlocks(ws.stack, ws.baseFiles, clean) {
+		return "", fmt.Errorf("旧迁移执行器不支持增量版本 %s，请人工确认兼容方案", clean)
+	}
+	if existed {
 		guardRef := ws.workingFiles[clean]
 		if baseOrig, ok := ws.baseFiles[clean]; ok && reworkCountLines(baseOrig) > reworkCountLines(guardRef) {
 			guardRef = baseOrig

@@ -87,6 +87,14 @@ func reworkProtectedFilesForStack(stack string) map[string]bool {
 	return protected
 }
 
+func reworkProtectedFile(stack string, protected map[string]bool, base map[string]string, path string) bool {
+	if base[path] == "" {
+		return false
+	}
+	return protected[path] || stack == unitStackJavaVue &&
+		(strings.HasPrefix(path, "backend/src/main/resources/db/migration/") || strings.HasSuffix(path, "/SchemaMigrationRunner.java"))
+}
+
 // reworkSplitLines 将文本按 LF 拆分为行切片（末尾单独的换行符不计作额外空行）。
 func reworkSplitLines(content string) []string {
 	if content == "" {
@@ -314,8 +322,8 @@ func reworkParseDualPatches(raw string) (reworkPatchSet, error) {
 
 // reworkApplyPatchBlocks 将双协议补丁安全应用到工作副本上（绝不修改传入的 baseFiles / workingFiles）：
 //   - 局部补丁要求每个 <<<SEARCH 在目标文件中精确唯一命中；
-//   - 全文件覆写复用受保护文件校验、V001 增量合并以及大文件防缩水护栏；
-//   - 允许自由新增 V002__*.sql..VNNN__*.sql 迁移脚本，并在旧仓库自动将单版本 SchemaMigrationRunner 升级为多版本扫描器；
+//   - 全文件覆写复用受保护文件校验及大文件防缩水护栏；
+//   - 仅支持在多版本迁移执行器上追加 V00N__*.sql，历史脚本和执行器保留；
 //   - 任意校验失败时返回错误，调用方保持原工作副本不受污染。
 func reworkApplyPatchBlocks(stack string, baseFiles, workingFiles map[string]string, patchSet reworkPatchSet) (candidate map[string]string, applied []string, err error) {
 	protected := reworkProtectedFilesForStack(stack)
@@ -326,11 +334,11 @@ func reworkApplyPatchBlocks(stack string, baseFiles, workingFiles map[string]str
 
 	// 1) 首选应用 ===PATCH: path=== 局部替换块。
 	for _, p := range slices.Sorted(maps.Keys(patchSet.Patches)) {
-		if protected[p] {
-			if orig, ok := baseFiles[p]; ok && strings.TrimSpace(orig) != "" {
-				candidate[p] = orig
-				continue
-			}
+		if reworkProtectedFile(stack, protected, baseFiles, p) {
+			continue
+		}
+		if javaLegacyMigrationBlocks(stack, baseFiles, p) {
+			return nil, nil, fmt.Errorf("旧迁移执行器不支持增量版本 %s，请人工确认兼容方案", p)
 		}
 		cur, exists := candidate[p]
 		if !exists {
@@ -361,11 +369,6 @@ func reworkApplyPatchBlocks(stack string, baseFiles, workingFiles map[string]str
 			}
 			cur = strings.Replace(cur, search, replace, 1)
 		}
-		if stack == unitStackJavaVue && p == javaV001MigrationPath {
-			if orig, ok := baseFiles[javaV001MigrationPath]; ok && strings.TrimSpace(orig) != "" {
-				cur = mergeBaselineSQL(orig, cur)
-			}
-		}
 		if len(cur) > maxAIReworkFileBytes {
 			return nil, nil, fmt.Errorf("文件 %s 应用补丁后超过 256 KiB 上限", p)
 		}
@@ -376,26 +379,20 @@ func reworkApplyPatchBlocks(stack string, baseFiles, workingFiles map[string]str
 	// 2) 兼容应用 ===FILE: path=== 全文件（施加受保护文件校验与大文件防缩水护栏）。
 	for _, p := range slices.Sorted(maps.Keys(patchSet.Files)) {
 		content := patchSet.Files[p]
-		if protected[p] {
-			if orig, ok := baseFiles[p]; ok && strings.TrimSpace(orig) != "" {
-				candidate[p] = orig
-				continue
-			}
+		if reworkProtectedFile(stack, protected, baseFiles, p) {
+			continue
 		}
-		if stack == unitStackJavaVue && p == javaV001MigrationPath {
-			if orig, ok := baseFiles[javaV001MigrationPath]; ok && strings.TrimSpace(orig) != "" {
-				content = mergeBaselineSQL(orig, content)
-			}
-		} else {
-			// 对已存在大文件施加防缩水护栏（同时对照基线与当前副本的较大行数，避免逐轮渐进式缩水绕过）。
-			guardRef := candidate[p]
-			if baseOrig, ok := baseFiles[p]; ok && reworkCountLines(baseOrig) > reworkCountLines(guardRef) {
-				guardRef = baseOrig
-			}
-			if guardRef != "" {
-				if guardErr := reworkShrinkGuard(p, guardRef, content); guardErr != nil {
-					return nil, nil, guardErr
-				}
+		if javaLegacyMigrationBlocks(stack, baseFiles, p) {
+			return nil, nil, fmt.Errorf("旧迁移执行器不支持增量版本 %s，请人工确认兼容方案", p)
+		}
+		// 对已存在大文件施加防缩水护栏（同时对照基线与当前副本的较大行数，避免逐轮渐进式缩水绕过）。
+		guardRef := candidate[p]
+		if baseOrig, ok := baseFiles[p]; ok && reworkCountLines(baseOrig) > reworkCountLines(guardRef) {
+			guardRef = baseOrig
+		}
+		if guardRef != "" {
+			if guardErr := reworkShrinkGuard(p, guardRef, content); guardErr != nil {
+				return nil, nil, guardErr
 			}
 		}
 		candidate[p] = content
@@ -406,8 +403,6 @@ func reworkApplyPatchBlocks(stack string, baseFiles, workingFiles map[string]str
 	if len(applied) == 0 {
 		return nil, nil, fmt.Errorf("补丁仅命中受保护基线文件，未产生任何有效业务改动")
 	}
-	applied = upgradeLegacySchemaMigrationRunnerIfNeeded(stack, candidate, applied)
-	slices.Sort(applied)
 	return candidate, applied, nil
 }
 
