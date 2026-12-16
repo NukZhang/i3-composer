@@ -1,0 +1,778 @@
+package bff
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/zhangkun/i3-composer/internal/domain"
+	"github.com/zhangkun/i3-composer/internal/mcp"
+	"github.com/zhangkun/i3-composer/internal/store"
+)
+
+// 锦程侧 MCP 服务（Gitee #IL367H）：鉴权、令牌生命周期、三个工具，以及对真实 HTTP 的链路。
+//
+// 全部用例都打 harness 那台 httptest 服务，走生产同一条路由、同一份签名会话与
+// 同一本（fake Dapr 上的）事实日志——没有一条去连真实 WorkBuddy。
+// 它们证明的是「协议、鉴权、落账形状正确」，不是「与 WorkBuddy 联调成功」。
+
+const mcpTestPasswordNeverStored = "i3mcp_test_token_do_not_leak_2f7a"
+
+type mcpClient struct {
+	t     *testing.T
+	h     *harness
+	token string
+}
+
+// rpc 发一条 JSON-RPC 请求；scope 由令牌决定，测试里通过 token 字段给。
+func (c mcpClient) rpc(method string, params any) (*http.Response, map[string]any) {
+	c.t.Helper()
+	req := map[string]any{"jsonrpc": "2.0", "id": 1, "method": method}
+	if params != nil {
+		req["params"] = params
+	}
+	b, _ := json.Marshal(req)
+	return c.raw(b)
+}
+
+// notify 发一条通知：JSON-RPC 里「没有 id」就是通知，期望 204 且无响应体。
+func (c mcpClient) notify(method string) (*http.Response, map[string]any) {
+	c.t.Helper()
+	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": method})
+	return c.raw(b)
+}
+
+func (c mcpClient) raw(body []byte) (*http.Response, map[string]any) {
+	c.t.Helper()
+	httpReq, err := http.NewRequest(http.MethodPost, c.h.srv.URL+"/mcp", bytes.NewReader(body))
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	if c.token != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	resp, err := http.DefaultClient.Do(httpReq)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	var out map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	resp.Body.Close()
+	return resp, out
+}
+
+func (c mcpClient) call(tool string, args map[string]any) (*http.Response, map[string]any) {
+	c.t.Helper()
+	return c.rpc("tools/call", map[string]any{"name": tool, "arguments": args})
+}
+
+// toolText 取 tools/call 的文本结果。
+func toolText(t *testing.T, out map[string]any) (string, bool) {
+	t.Helper()
+	result, ok := out["result"].(map[string]any)
+	if !ok {
+		t.Fatalf("期望 tools/call 结果，实际 %v", out)
+	}
+	content := result["content"].([]any)[0].(map[string]any)
+	return content["text"].(string), result["isError"] == true
+}
+
+// seedProjects 建一个非默认项目（默认项目 p1 允许直接保存 BRD，不需要登记）。
+func seedProjects(t *testing.T, h *harness, ids ...string) {
+	t.Helper()
+	for _, id := range ids {
+		if _, err := h.st.Append(t.Context(), projectsLog, store.FactProjectCreated, "PA",
+			map[string]any{"id": id, "name": "MCP 验收 " + id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// issueMCPToken 走真实接口生成一把令牌（SA），返回明文。
+func issueMCPToken(t *testing.T, h *harness, project string) (id, token, mask string) {
+	t.Helper()
+	resp, out := h.do(t, http.MethodPost, "/api/integrations/mcp/tokens", map[string]string{"project": project}, RoleSA)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("生成令牌应 201，实际 %d %v", resp.StatusCode, out)
+	}
+	token, _ = out["token"].(string)
+	id, _ = out["id"].(string)
+	mask, _ = out["mask"].(string)
+	if token == "" || id == "" || mask == "" {
+		t.Fatalf("生成回执缺字段：%v", out)
+	}
+	if !strings.HasPrefix(token, "i3mcp_") {
+		t.Fatalf("令牌应带可辨认前缀：%q", token)
+	}
+	return id, token, mask
+}
+
+func ledgerFacts(t *testing.T, h *harness, ledger string) []store.Fact {
+	t.Helper()
+	facts, err := h.st.Load(t.Context(), ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return facts
+}
+
+// assertTokenNotStored 逐条检查账本事实里没有令牌明文。
+func assertTokenNotStored(t *testing.T, facts []store.Fact, token string) {
+	t.Helper()
+	for _, f := range facts {
+		if strings.Contains(string(f.Payload), token) || strings.Contains(f.Actor, token) {
+			t.Fatalf("账本事实 %s 落进了令牌明文：%s", f.Type, f.Payload)
+		}
+	}
+}
+
+func TestMCPHandshakeAndToolsListOverHTTP(t *testing.T) {
+	h := newHarness(t)
+	seedProjects(t, h, "p-mcp-a")
+	_, token, _ := issueMCPToken(t, h, "p-mcp-a")
+	c := mcpClient{t: t, h: h, token: token}
+
+	resp, out := c.rpc("initialize", map[string]any{
+		"protocolVersion": "2025-06-18", "capabilities": map[string]any{},
+		"clientInfo": map[string]any{"name": "WorkBuddy"},
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("initialize 应 200，实际 %d %v", resp.StatusCode, out)
+	}
+	result := out["result"].(map[string]any)
+	if result["protocolVersion"] != "2025-06-18" {
+		t.Fatalf("协议版本不对：%v", result["protocolVersion"])
+	}
+	if result["serverInfo"].(map[string]any)["name"] != "jincheng" {
+		t.Fatalf("serverInfo.name 应为 jincheng：%v", result["serverInfo"])
+	}
+	if _, ok := result["capabilities"].(map[string]any)["tools"]; !ok {
+		t.Fatalf("capabilities 必须声明 tools：%v", result["capabilities"])
+	}
+
+	resp, out = c.notify("notifications/initialized")
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("通知应 204，实际 %d", resp.StatusCode)
+	}
+
+	_, out = c.rpc("tools/list", nil)
+	tools := out["result"].(map[string]any)["tools"].([]any)
+	if len(tools) != 3 {
+		t.Fatalf("应有 3 个工具，实际 %d", len(tools))
+	}
+
+	resp, out = c.rpc("ping", nil)
+	if resp.StatusCode != http.StatusOK || out["result"] == nil {
+		t.Fatalf("ping 应 200 + 空 result，实际 %d %v", resp.StatusCode, out)
+	}
+
+	// 未知方法 -32601；参数错 -32602。两者都是 HTTP 200 的 JSON-RPC 错误。
+	_, out = c.rpc("resources/list", nil)
+	if out["error"].(map[string]any)["code"].(float64) != -32601 {
+		t.Fatalf("未知方法应 -32601：%v", out)
+	}
+	_, out = c.call(mcp.ToolGetBRDVersion, map[string]any{"project": "p-mcp-a"})
+	if out["error"].(map[string]any)["code"].(float64) != -32602 {
+		t.Fatalf("缺 version 应 -32602：%v", out)
+	}
+}
+
+func TestMCPAuthFailuresAre401AndWriteNothing(t *testing.T) {
+	h := newHarness(t)
+	seedProjects(t, h, "p-mcp-a", "p-mcp-b")
+	id, token, _ := issueMCPToken(t, h, "p-mcp-a")
+
+	unitsBefore := len(ledgerFacts(t, h, unitsLog))
+	integrationsBefore := len(ledgerFacts(t, h, integrationsLog))
+
+	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"submit_brd_draft","arguments":{"project":"p-mcp-a","text":"# 偷写"}}}`
+
+	// 1) 没有令牌。
+	c := mcpClient{t: t, h: h}
+	resp, out := c.raw([]byte(body))
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("无令牌应 401，实际 %d", resp.StatusCode)
+	}
+	if out["error"] == nil {
+		t.Fatalf("401 也应是 JSON-RPC 错误对象：%v", out)
+	}
+
+	// 2) 错令牌。
+	c.token = token + "x"
+	resp, _ = c.raw([]byte(body))
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("错令牌应 401，实际 %d", resp.StatusCode)
+	}
+
+	// 3) 吊销后立即失效。
+	c.token = token
+	resp, _ = c.raw([]byte(body))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("有效令牌应放行，实际 %d", resp.StatusCode)
+	}
+	if resp, out := h.do(t, http.MethodDelete, "/api/integrations/mcp/tokens/"+id+"?proj=p-mcp-a", nil, RoleSA); resp.StatusCode != http.StatusOK {
+		t.Fatalf("吊销应 200，实际 %d %v", resp.StatusCode, out)
+	}
+	unitsAfterRevoke := len(ledgerFacts(t, h, unitsLog))
+	resp, _ = c.raw([]byte(body))
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("吊销后应 401，实际 %d", resp.StatusCode)
+	}
+
+	// 4) 跨项目 403：新令牌绑 p-mcp-a，却去写 p-mcp-b。
+	_, token2, _ := issueMCPToken(t, h, "p-mcp-a")
+	c.token = token2
+	crossBody := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"submit_brd_draft","arguments":{"project":"p-mcp-b","text":"# 越权"}}}`
+	resp, out = c.raw([]byte(crossBody))
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("跨项目应 403，实际 %d %v", resp.StatusCode, out)
+	}
+
+	// 所有失败都不落 BRD 事实：吊销前那次放行写了一条，之后的失败一条都没加。
+	unitsAfter := len(ledgerFacts(t, h, unitsLog))
+	if unitsAfter != unitsAfterRevoke {
+		t.Fatalf("鉴权失败不应落 BRD 事实：吊销后 %d，最后 %d", unitsAfterRevoke, unitsAfter)
+	}
+	if len(ledgerFacts(t, h, integrationsLog)) < integrationsBefore {
+		t.Fatal("integrations 账本不应减少")
+	}
+	if len(ledgerFacts(t, h, unitsLog)) < unitsBefore {
+		t.Fatal("units 账本不应减少")
+	}
+}
+
+func TestMCPTokenStoresDigestOnly(t *testing.T) {
+	h := newHarness(t)
+	seedProjects(t, h, "p-mcp-a")
+	id, token, mask := issueMCPToken(t, h, "p-mcp-a")
+	if mask != "i3mc****2f7a" && !strings.Contains(mask, "****") {
+		t.Fatalf("掩码形状不对：%q", mask)
+	}
+
+	// 回执带明文一次；列表接口只有掩码。
+	resp, out := h.do(t, http.MethodGet, "/api/integrations/mcp?proj=p-mcp-a", nil, RoleSA)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("读列表应 200，实际 %d %v", resp.StatusCode, out)
+	}
+	raw, _ := json.Marshal(out)
+	if strings.Contains(string(raw), token) {
+		t.Fatalf("列表接口回显了令牌明文：%s", raw)
+	}
+	tokens := out["tokens"].([]any)
+	if len(tokens) != 1 || tokens[0].(map[string]any)["mask"] != mask {
+		t.Fatalf("列表应有这一把令牌与掩码：%v", tokens)
+	}
+
+	// 账本里没有明文，也没有 32 字节摘要的 hex。
+	assertTokenNotStored(t, ledgerFacts(t, h, integrationsLog), token)
+	assertTokenNotStored(t, ledgerFacts(t, h, unitsLog), token)
+	digest := mcpDigest(token)
+	if strings.Contains(string(factsJSON(t, h, integrationsLog)), hexOf(digest)) {
+		t.Fatal("账本不应落令牌摘要")
+	}
+	if id == "" {
+		t.Fatal("令牌 id 不应为空")
+	}
+}
+
+func hexOf(d [32]byte) string {
+	const hexDigits = "0123456789abcdef"
+	out := make([]byte, 0, 64)
+	for _, b := range d {
+		out = append(out, hexDigits[b>>4], hexDigits[b&0x0f])
+	}
+	return string(out)
+}
+
+func factsJSON(t *testing.T, h *harness, ledger string) []byte {
+	t.Helper()
+	raw, err := json.Marshal(ledgerFacts(t, h, ledger))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestMCPTokenRotationInvalidatesOldToken(t *testing.T) {
+	h := newHarness(t)
+	seedProjects(t, h, "p-mcp-a")
+	id, oldToken, _ := issueMCPToken(t, h, "p-mcp-a")
+
+	resp, out := h.do(t, http.MethodPost, "/api/integrations/mcp/tokens",
+		map[string]string{"project": "p-mcp-a", "tokenId": id}, RoleSA)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("轮换应 201，实际 %d %v", resp.StatusCode, out)
+	}
+	newToken := out["token"].(string)
+	if newToken == oldToken {
+		t.Fatal("轮换必须换一个新值")
+	}
+	if out["id"] != id {
+		t.Fatalf("轮换沿用同一个 id：%v", out)
+	}
+
+	old := mcpClient{t: t, h: h, token: oldToken}
+	if resp, _ := old.rpc("ping", nil); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("旧令牌轮换后应 401，实际 %d", resp.StatusCode)
+	}
+	fresh := mcpClient{t: t, h: h, token: newToken}
+	if resp, _ := fresh.rpc("ping", nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("新令牌应可用，实际 %d", resp.StatusCode)
+	}
+
+	// 已吊销的令牌不能轮换。
+	if _, out := h.do(t, http.MethodDelete, "/api/integrations/mcp/tokens/"+id+"?proj=p-mcp-a", nil, RoleSA); out == nil {
+		t.Fatal("吊销失败")
+	}
+	if resp, _ := h.do(t, http.MethodPost, "/api/integrations/mcp/tokens",
+		map[string]string{"project": "p-mcp-a", "tokenId": id}, RoleSA); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("已吊销的令牌不能轮换，应 400，实际 %d", resp.StatusCode)
+	}
+}
+
+func TestMCPTokenConfigPermissions(t *testing.T) {
+	h := newHarness(t)
+	seedProjects(t, h, "p-mcp-a")
+	before := len(ledgerFacts(t, h, integrationsLog))
+	for _, role := range []Role{RolePA, RoleBA, RoleDA} {
+		if resp, _ := h.do(t, http.MethodPost, "/api/integrations/mcp/tokens",
+			map[string]string{"project": "p-mcp-a"}, role); resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("%s 生成令牌应 403，实际 %d", role, resp.StatusCode)
+		}
+	}
+	if resp, _ := h.do(t, http.MethodPost, "/api/integrations/mcp/tokens",
+		map[string]string{"project": "p-mcp-a"}, ""); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("匿名生成令牌应 403，实际 %d", resp.StatusCode)
+	}
+	if got := len(ledgerFacts(t, h, integrationsLog)); got != before {
+		t.Fatalf("越权不应落账：%d → %d", before, got)
+	}
+	// 读列表：PA 可以（与连接器读列表同口径），BA/DA 不行。
+	if resp, _ := h.do(t, http.MethodGet, "/api/integrations/mcp?proj=p-mcp-a", nil, RolePA); resp.StatusCode != http.StatusOK {
+		t.Fatalf("PA 读列表应 200，实际 %d", resp.StatusCode)
+	}
+	if resp, _ := h.do(t, http.MethodGet, "/api/integrations/mcp?proj=p-mcp-a", nil, RoleBA); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("BA 读列表应 403，实际 %d", resp.StatusCode)
+	}
+}
+
+func TestMCPListAndGetBRD(t *testing.T) {
+	h := newHarness(t)
+	seedProjects(t, h, "p-mcp-a")
+	_, token, _ := issueMCPToken(t, h, "p-mcp-a")
+	c := mcpClient{t: t, h: h, token: token}
+
+	if _, out := c.call(mcp.ToolSubmitBRDDraft, map[string]any{
+		"project": "p-mcp-a", "text": "# 需求\n第一版正文",
+	}); out["error"] != nil {
+		t.Fatalf("提交应成功：%v", out)
+	}
+
+	text, isErr := toolText(t, resultOf(t, c, mcp.ToolListBRDVersions, map[string]any{"project": "p-mcp-a"}))
+	if isErr {
+		t.Fatalf("列表不应失败：%s", text)
+	}
+	var listed struct {
+		Project  string              `json:"project"`
+		Versions []mcp.VersionSummary `json:"versions"`
+	}
+	if err := json.Unmarshal([]byte(text), &listed); err != nil {
+		t.Fatalf("列表不是 JSON 摘要：%v\n%s", err, text)
+	}
+	if len(listed.Versions) != 1 || listed.Versions[0].V != "v0.1" || listed.Versions[0].St != domain.StDraft {
+		t.Fatalf("版本摘要不对：%+v", listed.Versions)
+	}
+	if listed.Versions[0].Source != domain.SourceWorkBuddy {
+		t.Fatalf("来源应为 WorkBuddy：%+v", listed.Versions[0])
+	}
+	if listed.Versions[0].Words != len([]rune("# 需求\n第一版正文")) {
+		t.Fatalf("字数不对：%d", listed.Versions[0].Words)
+	}
+	if strings.Contains(text, "第一版正文") {
+		t.Fatalf("版本摘要不得带正文：%s", text)
+	}
+
+	text, isErr = toolText(t, resultOf(t, c, mcp.ToolGetBRDVersion, map[string]any{"project": "p-mcp-a", "version": "v0.1"}))
+	if isErr || text != "# 需求\n第一版正文" {
+		t.Fatalf("get 应原样返回正文，实际 isErr=%v %q", isErr, text)
+	}
+
+	// 版本不存在：工具失败 + 原因原文（不是 JSON-RPC 错误）。
+	text, isErr = toolText(t, resultOf(t, c, mcp.ToolGetBRDVersion, map[string]any{"project": "p-mcp-a", "version": "v9.9"}))
+	if !isErr || !strings.Contains(text, "v9.9") {
+		t.Fatalf("不存在的版本应报错并点名：isErr=%v %q", isErr, text)
+	}
+}
+
+// resultOf 发一次工具调用并断言它不是 JSON-RPC 错误，返回结果对象。
+func resultOf(t *testing.T, c mcpClient, tool string, args map[string]any) map[string]any {
+	t.Helper()
+	_, out := c.call(tool, args)
+	if out["result"] == nil {
+		t.Fatalf("期望 tools/call 结果，实际 %v", out)
+	}
+	return out
+}
+
+func TestMCPGetBRDOverLimitFailsWithoutTruncation(t *testing.T) {
+	h := newHarness(t)
+	seedProjects(t, h, "p-mcp-a")
+	// 直接把一份超过 1 MiB 的正文落进账本：提交路径会拦下来，读取路径必须明确报错。
+	big := strings.Repeat("需", brdTextLimit/3+1) // UTF-8 下每个汉字 3 字节
+	if len(big) <= brdTextLimit {
+		t.Fatalf("构造的正文不够大：%d", len(big))
+	}
+	if _, err := h.st.Append(t.Context(), unitsLog, store.FactBRDSaved, "PA", map[string]any{
+		"proj": "p-mcp-a", "v": "v0.1", "at": "12-16 10:00", "by": "PA", "st": "draft",
+		"textBase64": []byte(big), "note": "超限正文", "source": "手动编辑",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, token, _ := issueMCPToken(t, h, "p-mcp-a")
+	c := mcpClient{t: t, h: h, token: token}
+
+	text, isErr := toolText(t, resultOf(t, c, mcp.ToolGetBRDVersion, map[string]any{"project": "p-mcp-a", "version": "v0.1"}))
+	if !isErr {
+		t.Fatal("超限正文应报错，不能悄悄截断")
+	}
+	if !strings.Contains(text, "上限") || strings.Contains(text, "需需需") {
+		t.Fatalf("错误应说明超限且不返回正文：%q", text)
+	}
+}
+
+func TestMCPSubmitDraftNotConfirmed(t *testing.T) {
+	h := newHarness(t)
+	seedProjects(t, h, "p-mcp-a")
+	_, token, _ := issueMCPToken(t, h, "p-mcp-a")
+	c := mcpClient{t: t, h: h, token: token}
+
+	_, out := c.call(mcp.ToolSubmitBRDDraft, map[string]any{
+		"project": "p-mcp-a", "text": "# 仓库领料 · 需求说明书\n\n正文", "note": "WorkBuddy 初稿",
+		"externalId": "wb-doc-7", "externalVersion": "3", "source": "",
+	})
+	text, isErr := toolText(t, out)
+	if isErr {
+		t.Fatalf("提交应成功：%s", text)
+	}
+	var receipt mcp.DraftResult
+	if err := json.Unmarshal([]byte(text), &receipt); err != nil {
+		t.Fatalf("回执不是 JSON：%v\n%s", err, text)
+	}
+	if receipt.V != "v0.1" || receipt.Unchanged || receipt.Source != domain.SourceWorkBuddy {
+		t.Fatalf("回执不对：%+v", receipt)
+	}
+	if receipt.External == nil || receipt.External.ID != "wb-doc-7" || receipt.External.Version != "3" {
+		t.Fatalf("外部出处没带回：%+v", receipt.External)
+	}
+
+	// 账本事实：st=draft、source=WorkBuddy、external 保留；没有 brd.confirmed。
+	facts := ledgerFacts(t, h, unitsLog)
+	var saved map[string]any
+	for _, f := range facts {
+		if f.Type == store.FactBRDConfirmed {
+			t.Fatalf("submit_brd_draft 不得自动确认：%+v", f)
+		}
+		if f.Type == store.FactBRDSaved && f.Actor != "PA" {
+			var p map[string]any
+			_ = json.Unmarshal(f.Payload, &p)
+			if p["proj"] == "p-mcp-a" {
+				saved = p
+				if !strings.Contains(f.Actor, domain.SourceWorkBuddy) {
+					t.Fatalf("actor 应标出 WorkBuddy 与令牌 id：%q", f.Actor)
+				}
+			}
+		}
+	}
+	if saved == nil {
+		t.Fatal("没有落 brd.saved")
+	}
+	if saved["st"] != domain.StDraft || saved["source"] != domain.SourceWorkBuddy {
+		t.Fatalf("草稿事实形状不对：%v", saved)
+	}
+	external := saved["external"].(map[string]any)
+	if external["id"] != "wb-doc-7" || external["version"] != "3" || external["connectorId"] != "mcp" {
+		t.Fatalf("外部出处没落进事实：%v", external)
+	}
+
+	// 页面投影也必须是 draft（确认状态仍为草稿）。
+	_, brd := h.do(t, http.MethodGet, "/api/brd?proj=p-mcp-a", nil, RoleBA)
+	if brd["st"] != domain.StDraft {
+		t.Fatalf("BRD 投影状态应为 draft：%v", brd["st"])
+	}
+	if brd["confirmedVersion"] != nil {
+		t.Fatalf("不应有确认版本：%v", brd["confirmedVersion"])
+	}
+}
+
+func TestMCPSubmitIdempotentOnExternalVersion(t *testing.T) {
+	h := newHarness(t)
+	seedProjects(t, h, "p-mcp-a")
+	_, token, _ := issueMCPToken(t, h, "p-mcp-a")
+	c := mcpClient{t: t, h: h, token: token}
+
+	args := map[string]any{
+		"project": "p-mcp-a", "text": "# 需求\n同一份", "externalId": "wb-doc-1", "externalVersion": "7",
+	}
+	_, out := c.call(mcp.ToolSubmitBRDDraft, args)
+	first, _ := toolText(t, out)
+
+	countDrafts := func() int {
+		n := 0
+		for _, f := range ledgerFacts(t, h, unitsLog) {
+			if f.Type != store.FactBRDSaved {
+				continue
+			}
+			var p map[string]any
+			if json.Unmarshal(f.Payload, &p) == nil && p["proj"] == "p-mcp-a" {
+				n++
+			}
+		}
+		return n
+	}
+	if n := countDrafts(); n != 1 {
+		t.Fatalf("第一次提交应只有一版，实际 %d", n)
+	}
+
+	_, out = c.call(mcp.ToolSubmitBRDDraft, args)
+	second, _ := toolText(t, out)
+	if n := countDrafts(); n != 1 {
+		t.Fatalf("同一外部版本重复提交不应新增版本，实际 %d 版", n)
+	}
+	var receipt mcp.DraftResult
+	if err := json.Unmarshal([]byte(second), &receipt); err != nil {
+		t.Fatal(err)
+	}
+	if !receipt.Unchanged || receipt.V != "v0.1" {
+		t.Fatalf("幂等回执应说「已是最新」并给已有版本号：%+v（第一次：%s）", receipt, first)
+	}
+	if !strings.Contains(receipt.Message, "已是最新") {
+		t.Fatalf("回执文案应说明未新增：%q", receipt.Message)
+	}
+
+	// 外部版本变了：新增一版。
+	args["externalVersion"] = "8"
+	_, out = c.call(mcp.ToolSubmitBRDDraft, args)
+	if text, isErr := toolText(t, out); isErr {
+		t.Fatalf("新外部版本应成功：%s", text)
+	}
+	if n := countDrafts(); n != 2 {
+		t.Fatalf("外部版本变新应新增一版，实际 %d", n)
+	}
+
+	// 没给外部 id：每次都照常新增（调用方自己负责不重复调）。
+	plainArgs := map[string]any{"project": "p-mcp-a", "text": "# 需求\n无外部 id"}
+	c.call(mcp.ToolSubmitBRDDraft, plainArgs)
+	c.call(mcp.ToolSubmitBRDDraft, plainArgs)
+	if n := countDrafts(); n != 4 {
+		t.Fatalf("无外部出处时两次提交应各新增一版，累计 4，实际 %d", n)
+	}
+}
+
+func TestMCPSubmitRejectsOversizeAndEmpty(t *testing.T) {
+	h := newHarness(t)
+	seedProjects(t, h, "p-mcp-a")
+	_, token, _ := issueMCPToken(t, h, "p-mcp-a")
+	c := mcpClient{t: t, h: h, token: token}
+	before := len(ledgerFacts(t, h, unitsLog))
+
+	text, isErr := toolText(t, resultOf(t, c, mcp.ToolSubmitBRDDraft, map[string]any{
+		"project": "p-mcp-a", "text": strings.Repeat("a", brdTextLimit+1),
+	}))
+	if !isErr || !strings.Contains(text, "1 MiB") {
+		t.Fatalf("超 1 MiB 应明确报错：isErr=%v %q", isErr, text)
+	}
+
+	text, isErr = toolText(t, resultOf(t, c, mcp.ToolSubmitBRDDraft, map[string]any{
+		"project": "p-mcp-a", "text": "   ",
+	}))
+	if !isErr || !strings.Contains(text, "不能为空") {
+		t.Fatalf("空正文应报错：isErr=%v %q", isErr, text)
+	}
+
+	if got := len(ledgerFacts(t, h, unitsLog)); got != before {
+		t.Fatalf("被拒的提交不应落账：%d → %d", before, got)
+	}
+}
+
+func TestMCPToolUsesLedgerActorWithTokenID(t *testing.T) {
+	h := newHarness(t)
+	seedProjects(t, h, "p-mcp-a")
+	id, token, _ := issueMCPToken(t, h, "p-mcp-a")
+	c := mcpClient{t: t, h: h, token: token}
+	c.call(mcp.ToolSubmitBRDDraft, map[string]any{"project": "p-mcp-a", "text": "# 需求\n归因"})
+
+	found := false
+	for _, f := range ledgerFacts(t, h, unitsLog) {
+		if f.Type == store.FactBRDSaved && strings.Contains(f.Actor, id) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("账本 actor 应带令牌 id %s，便于追溯是哪台客户机写的", id)
+	}
+	assertTokenNotStored(t, ledgerFacts(t, h, unitsLog), token)
+}
+
+// TestMCPEndToEndClientFlow 是任务要求的「真实链路」：
+// 起一个 BFF 测试实例，用模拟 MCP 客户端走完 initialize → tools/list →
+// tools/call submit_brd_draft → GET /api/brd 读到新草稿。
+func TestMCPEndToEndClientFlow(t *testing.T) {
+	h := newHarness(t)
+	seedProjects(t, h, "p-mcp-e2e")
+	id, token, mask := issueMCPToken(t, h, "p-mcp-e2e")
+	c := mcpClient{t: t, h: h, token: token}
+
+	// 1) initialize
+	resp, out := c.rpc("initialize", map[string]any{
+		"protocolVersion": "2025-06-18", "capabilities": map[string]any{},
+		"clientInfo": map[string]any{"name": "workbuddy-sim", "version": "0"},
+	})
+	if resp.StatusCode != http.StatusOK || out["result"].(map[string]any)["protocolVersion"] != "2025-06-18" {
+		t.Fatalf("initialize 失败：%d %v", resp.StatusCode, out)
+	}
+	// 2) notifications/initialized
+	if resp, _ := c.notify("notifications/initialized"); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("initialized 通知应 204，实际 %d", resp.StatusCode)
+	}
+	// 3) tools/list
+	_, out = c.rpc("tools/list", nil)
+	names := []string{}
+	for _, tool := range out["result"].(map[string]any)["tools"].([]any) {
+		names = append(names, tool.(map[string]any)["name"].(string))
+	}
+	if strings.Join(names, ",") != "list_brd_versions,get_brd_version,submit_brd_draft" {
+		t.Fatalf("工具清单不对：%v", names)
+	}
+	// 4) tools/call submit_brd_draft
+	_, out = c.call(mcp.ToolSubmitBRDDraft, map[string]any{
+		"project": "p-mcp-e2e", "text": "# 锦程 MCP 链路验收\n\n由模拟 WorkBuddy 写入。",
+		"externalId": "wb-e2e-1", "externalVersion": "1",
+	})
+	text, isErr := toolText(t, out)
+	if isErr {
+		t.Fatalf("提交失败：%s", text)
+	}
+	var receipt mcp.DraftResult
+	if err := json.Unmarshal([]byte(text), &receipt); err != nil {
+		t.Fatal(err)
+	}
+	if receipt.V != "v0.1" {
+		t.Fatalf("应新增 v0.1，实际 %s", receipt.V)
+	}
+	// 5) GET /api/brd 读到新草稿（走工作台读接口，不是 MCP 自己）
+	resp, brd := h.do(t, http.MethodGet, "/api/brd?proj=p-mcp-e2e", nil, RoleBA)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("读 BRD 应 200，实际 %d", resp.StatusCode)
+	}
+	versions := brd["versions"].([]any)
+	if len(versions) != 1 {
+		t.Fatalf("应有 1 版，实际 %d", len(versions))
+	}
+	latest := versions[0].(map[string]any)
+	if latest["v"] != "v0.1" || latest["st"] != domain.StDraft || latest["source"] != domain.SourceWorkBuddy {
+		t.Fatalf("新草稿形状不对：%v", latest)
+	}
+	if latest["external"].(map[string]any)["id"] != "wb-e2e-1" {
+		t.Fatalf("外部出处没落进投影：%v", latest["external"])
+	}
+	// 正文用专用接口读：版本线列表不带正文。
+	resp, ver := h.do(t, http.MethodGet, "/api/projects/p-mcp-e2e/brd/versions/v0.1", nil, RoleBA)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(ver["text"].(string), "由模拟 WorkBuddy 写入") {
+		t.Fatalf("专用版本接口应读到正文：%d %v", resp.StatusCode, ver)
+	}
+	// 明文只在生成那一刻出现：整条链路之后，账本与列表都只有掩码。
+	assertTokenNotStored(t, ledgerFacts(t, h, integrationsLog), token)
+	assertTokenNotStored(t, ledgerFacts(t, h, unitsLog), token)
+	if strings.Contains(testJSON(t, brd), token) {
+		t.Fatal("BRD 投影里出现了令牌明文")
+	}
+	t.Logf("链路：initialize → tools/list → tools/call submit_brd_draft → GET /api/brd 读到 %s（令牌 %s 掩码 %s）",
+		receipt.V, id, mask)
+}
+
+func testJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestMCPEndpointReflectsPublicURL(t *testing.T) {
+	h := newHarness(t)
+	seedProjects(t, h, "p-mcp-a")
+
+	// 未配 I3_PUBLIC_URL：端点为空，页面据此显示「未配置对外地址」，不编地址。
+	_, out := h.do(t, http.MethodGet, "/api/integrations/mcp?proj=p-mcp-a", nil, RoleSA)
+	if out["endpoint"] != "" {
+		t.Fatalf("未配 PublicURL 时端点应为空，实际 %v", out["endpoint"])
+	}
+	if out["publicUrlEnv"] != "I3_PUBLIC_URL" || out["mcpPath"] != "/mcp" {
+		t.Fatalf("应点名环境变量与路径：%v", out)
+	}
+	if !strings.Contains(out["configExample"].(string), "mcpServers") ||
+		!strings.Contains(out["configExample"].(string), "Authorization") {
+		t.Fatalf(".mcp.json 片段形状不对：%v", out["configExample"])
+	}
+
+	// 配了对外地址：端点按它拼。
+	h.bff.PublicURL = "https://i3.example.com/"
+	_, out = h.do(t, http.MethodGet, "/api/integrations/mcp?proj=p-mcp-a", nil, RoleSA)
+	if out["endpoint"] != "https://i3.example.com/mcp" {
+		t.Fatalf("端点应按 PublicURL 拼，实际 %v", out["endpoint"])
+	}
+}
+
+func TestNormalizeMCPPath(t *testing.T) {
+	cases := map[string]string{
+		"":             "/mcp",
+		"/mcp":         "/mcp",
+		"/mcp/":        "/mcp",
+		"/api/v1/mcp/": "/api/v1/mcp",
+	}
+	for raw, want := range cases {
+		got, err := NormalizeMCPPath(raw)
+		if err != nil || got != want {
+			t.Fatalf("%q 应规范成 %q，实际 %q（%v）", raw, want, got, err)
+		}
+	}
+	for _, bad := range []string{"mcp", "/", "/mcp?x=1", "/mcp#a"} {
+		if _, err := NormalizeMCPPath(bad); err == nil {
+			t.Fatalf("%q 应被拒绝", bad)
+		}
+	}
+}
+
+func TestMCPTokenIssueRejectsUnknownProject(t *testing.T) {
+	h := newHarness(t)
+	if resp, _ := h.do(t, http.MethodPost, "/api/integrations/mcp/tokens",
+		map[string]string{"project": "p-nope"}, RoleSA); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("不存在的项目应 404，实际 %d", resp.StatusCode)
+	}
+	// 轮换不存在的令牌：400。
+	if resp, _ := h.do(t, http.MethodPost, "/api/integrations/mcp/tokens",
+		map[string]string{"project": store.DefaultProject, "tokenId": "mtffffffffffff"}, RoleSA); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("轮换不存在的令牌应 400，实际 %d", resp.StatusCode)
+	}
+}
+
+func TestMCPProjectTokensScopedListing(t *testing.T) {
+	h := newHarness(t)
+	seedProjects(t, h, "p-mcp-a", "p-mcp-b")
+	issueMCPToken(t, h, "p-mcp-a")
+	issueMCPToken(t, h, "p-mcp-b")
+	_, out := h.do(t, http.MethodGet, "/api/integrations/mcp?proj=p-mcp-a", nil, RoleSA)
+	tokens := out["tokens"].([]any)
+	if len(tokens) != 1 || tokens[0].(map[string]any)["proj"] != "p-mcp-a" {
+		t.Fatalf("列表应按项目过滤：%v", tokens)
+	}
+	// 列表里不出现摘要字段。
+	if strings.Contains(testJSON(t, out), "digest") {
+		t.Fatal("列表不应出现摘要字段")
+	}
+}
+

@@ -139,6 +139,13 @@ func run() error {
 	if err := srv.ConfigureSSHSIT(); err != nil {
 		return err
 	}
+	// MCP 端点（Gitee #IL367H）：WorkBuddy 在客户机上出站连到锦程。路径可配，
+	// 配错时启动就失败，而不是悄悄回落到默认路径让人猜。
+	if err := srv.ConfigureMCP(os.Getenv("I3_MCP_PATH")); err != nil {
+		return err
+	}
+	// initialize 的 serverInfo.version：部署方可给一个版本号，缺省由协议层回落产品版本。
+	srv.MCPVersion = strings.TrimSpace(os.Getenv("I3_VERSION"))
 	srv.PrototypeRenderSocket = os.Getenv("PROTOTYPE_RENDER_SOCKET")
 	srv.WebDir = webDir
 	srv.WorkerModel = workerModel

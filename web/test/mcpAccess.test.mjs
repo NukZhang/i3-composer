@@ -1,0 +1,94 @@
+// MCP 接入展示层纯函数单测（Gitee #IL367H）。
+// 运行：node --test web/test/mcpAccess.test.mjs
+//
+// 这组用例只钉口径，不起浏览器：
+//   - 没配 I3_PUBLIC_URL 就是「未配置对外地址」，不能拿 host 拼一个出来；
+//   - 令牌明文只在生成那一刻给一次，之后只有掩码；
+//   - 方向文案必须写清「WorkBuddy 主动连到锦程」。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  MCP_DIRECTION_NOTE,
+  canManageTokens,
+  canReadTokens,
+  configSnippet,
+  endpointState,
+  tokenPlainOnce,
+  tokenRowState,
+} from '../src/mcpAccess.js';
+
+test('端点：配了 I3_PUBLIC_URL 给完整地址', () => {
+  const s = endpointState({ endpoint: 'https://i3.example.com/mcp', mcpPath: '/mcp' });
+  assert.equal(s.known, true);
+  assert.equal(s.text, 'https://i3.example.com/mcp');
+});
+
+test('端点：没配对外地址时显示「未配置对外地址」并点名环境变量，不编地址', () => {
+  const s = endpointState({ endpoint: '', publicUrl: '', publicUrlEnv: 'I3_PUBLIC_URL', mcpPath: '/mcp' });
+  assert.equal(s.known, false);
+  assert.equal(s.text, '未配置对外地址');
+  assert.match(s.hint, /I3_PUBLIC_URL/);
+  assert.ok(!s.text.includes('http'), '未配置时不得出现任何拼出来的地址');
+});
+
+test('端点：路径被覆盖时提示里用实际路径', () => {
+  const s = endpointState({ endpoint: 'https://i3.example.com/api/v1/mcp', mcpPath: '/api/v1/mcp' });
+  assert.equal(s.hint, 'MCP 端点路径：/api/v1/mcp');
+});
+
+test('令牌行：有效与已吊销分开，吊销带吊销人与时间', () => {
+  const ok = tokenRowState({ mask: 'i3mc****abcd', by: 'SA', at: '12-16 10:00' });
+  assert.equal(ok.tone, 't-ok');
+  assert.equal(ok.label, '有效');
+  assert.match(ok.detail, /SA/);
+  const revoked = tokenRowState({ revoked: true, revokedBy: 'SA', revokedAt: '12-16 11:00' });
+  assert.equal(revoked.tone, 't-err');
+  assert.equal(revoked.label, '已吊销');
+  assert.match(revoked.detail, /11:00/);
+  assert.equal(tokenRowState(null).label, '判不了');
+});
+
+test('明文只给一次：生成与轮换的文案分别说清，且都带掩码', () => {
+  const created = tokenPlainOnce({ token: 'i3mcp_abc', mask: 'i3mc****bc', rotated: false });
+  assert.equal(created.token, 'i3mcp_abc');
+  assert.match(created.text, /只显示这一次/);
+  assert.match(created.text, /i3mc\*\*\*\*bc/);
+
+  const rotated = tokenPlainOnce({ token: 'i3mcp_new', mask: 'i3mc****ew', rotated: true });
+  assert.match(rotated.text, /轮换/);
+  assert.match(rotated.text, /旧令牌立即失效/);
+
+  assert.equal(tokenPlainOnce({}), null, '没有明文时不给出提示');
+});
+
+test('配置片段：有明文时拼完整 headers，没有时用占位符', () => {
+  const withToken = JSON.parse(configSnippet({ endpoint: 'https://i3.example.com/mcp', token: 'i3mcp_abc' }));
+  assert.equal(withToken.mcpServers.jincheng.type, 'http');
+  assert.equal(withToken.mcpServers.jincheng.url, 'https://i3.example.com/mcp');
+  assert.deepEqual(withToken.mcpServers.jincheng.headers, [
+    { name: 'Authorization', value: 'Bearer i3mcp_abc' },
+  ]);
+
+  const placeholder = JSON.parse(configSnippet({ endpoint: '', mcpPath: '/mcp' }));
+  assert.match(placeholder.mcpServers.jincheng.url, /I3_PUBLIC_URL/);
+  assert.ok(!/^https?:/i.test(placeholder.mcpServers.jincheng.url), '未配地址时片段里不得出现带 scheme 的地址');
+  assert.equal(placeholder.mcpServers.jincheng.headers[0].value, 'Bearer <MCP 访问令牌>');
+});
+
+test('方向文案：WorkBuddy 主动连到锦程，且写明网络可达', () => {
+  assert.match(MCP_DIRECTION_NOTE, /WorkBuddy 主动连到锦程/);
+  assert.match(MCP_DIRECTION_NOTE, /出站/);
+  assert.match(MCP_DIRECTION_NOTE, /网络可达/);
+  assert.match(MCP_DIRECTION_NOTE, /不要求客户机开入向端口/);
+});
+
+test('权限：生成/轮换/吊销只对签名 SA + 配置权限开放，读列表给 PA / SA', () => {
+  assert.equal(canManageTokens({ signed: true, role: 'SA', acts: ['config'] }), true);
+  assert.equal(canManageTokens({ signed: true, role: 'PA', acts: ['config'] }), false);
+  assert.equal(canManageTokens({ signed: false, role: 'SA', acts: ['config'] }), false);
+  assert.equal(canManageTokens({ signed: true, role: 'SA', acts: [] }), false);
+  assert.equal(canReadTokens({ signed: true, role: 'PA' }), true);
+  assert.equal(canReadTokens({ signed: true, role: 'SA' }), true);
+  assert.equal(canReadTokens({ signed: true, role: 'BA' }), false);
+  assert.equal(canReadTokens({ signed: false, role: 'PA' }), false);
+});

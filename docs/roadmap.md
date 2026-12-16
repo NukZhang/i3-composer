@@ -107,6 +107,7 @@
 | 能力 | 证据 | issue | 状态 |
 |---|---|---|---|
 | 通用连接器登记与 WorkBuddy 拉取 BRD 草稿 | `internal/connector/connector.go`、`internal/bff/connectors.go`、`docs/CONNECTORS.md` | #IL2RJ7 | 已合入（见提交 `4ebd0ec`；ERP / 监控的业务级接入、员工应用沙箱都还没有） |
+| 锦程侧 MCP 服务器（WorkBuddy 出站连入，读写 BRD） | `internal/mcp/mcp.go`、`internal/bff/mcp.go`、`docs/MCP.md` | #IL367H | 已合入（协议、鉴权、三工具与配置页；未与真实 WorkBuddy 联调，不做 SSE / OAuth / 多租户） |
 
 2.0 剩下的部分在仓库里**没有实现**：仓库里找不到 ERP / 监控的业务级接入（只有通用连接器与
 拉取 BRD 这一条路），也找不到员工应用的发布与沙箱管理。这一栏如实为空，不拿连接器登记去冒充。

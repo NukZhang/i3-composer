@@ -189,6 +189,28 @@ func (c *Client) putState(ctx context.Context, store, key string, value any, eta
 	return nil
 }
 
+// DeleteState 删一个键。MCP 令牌吊销、连接器凭据轮换用得上（Gitee #IL367H）。
+//
+// 删除不是幂等写：键已经不存在时 Dapr 回 204（部分版本回 404），两者都按成功处理——
+// 调用方要的是「这一格现在没有东西」，而不是「我删的时候它还在」。
+func (c *Client) DeleteState(ctx context.Context, store, key string) error {
+	u := fmt.Sprintf("%s/v1.0/state/%s/%s", c.base, url.PathEscape(store), url.PathEscape(key))
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, u, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	return fmt.Errorf("dapr delete state %s/%s: %d %s", store, key, resp.StatusCode, body)
+}
+
 // Publish 发一条事件。失败不阻断主流程，由调用方决定是否忽略。
 func (c *Client) Publish(ctx context.Context, pubsub, topic string, data any) error {
 	body, err := json.Marshal(data)

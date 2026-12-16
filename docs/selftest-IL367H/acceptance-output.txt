@@ -1,0 +1,13 @@
+PASS 无令牌 / 错令牌 → 401，错误体是 JSON-RPC 对象（-32001）
+PASS initialize → notifications/initialized（204）→ tools/list 三个工具
+PASS submit_brd_draft 落 v0.1（source=WorkBuddy、外部 id/版本保留），同外部版本重复提交不新增
+PASS GET /api/brd 读到新草稿 v0.1（draft、WorkBuddy、外部出处），账本无 brd.confirmed
+PASS list 只给摘要、get 给正文、不存在的版本报错并点名
+PASS 跨项目 → 403，且被写项目没有新增任何版本
+PASS 吊销后立即 401，且 units 账本事实数不变
+PASS 账本与列表接口都搜不到令牌明文
+PASS 配置页显示端点、方向文案与 .mcp.json 片段
+PASS 令牌明文只显示一次，收起后页面与片段只剩占位符/掩码
+PASS 未配 I3_PUBLIC_URL → 显示「未配置对外地址」并点名环境变量，不编地址
+EVIDENCE {"project":"p524a","other":"p66cb","tokenId":"mtc64a6c6bf446","mask":"i3mc****xnNI","versions":[{"v":"v0.1","st":"draft","source":"WorkBuddy","external":{"connectorId":"mcp","id":"wb-e2e-il367h","version":"1","readAt":"12-16 05:14"}}],"facts":[{"seq":1,"type":"brd.saved","actor":"WorkBuddy · mtc64a6c6bf446"}]}
+SUMMARY MCP 验收通过

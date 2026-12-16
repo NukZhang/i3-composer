@@ -261,6 +261,10 @@ docs/                     术语表、ADR、白皮书、执行说明、前端接
 | `ARTIFACT_DIR` | `./.i3-artifacts` | 产物仓库（内容寻址） |
 | `SEED_DEMO` | `1` | 是否写入演示起点数据 |
 | `SESSION_KEY` | 随机 | 会话签名密钥 |
+| `I3_PUBLIC_URL` | 空 | 部署的对外地址（如 `https://i3.example.com`）。MCP 接入页按它拼服务端点；未配置时页面显示「未配置对外地址」而不编地址 |
+| `I3_MCP_PATH` | `/mcp` | MCP 端点路径（必须以 `/` 开头，不能是根路径）；配错时启动失败 |
+| `I3_VERSION` | `0.3.0` | `initialize` 回执里的 `serverInfo.version` |
+| `I3_SECRET_KEY` | 空 | 32 字节密钥（base64 / hex / 原文）：MCP 令牌与连接器凭据的加密存储前置；未配置时拒绝保存 |
 
 ---
 
@@ -274,6 +278,7 @@ docs/                     术语表、ADR、白皮书、执行说明、前端接
 | [执行链说明](docs/EXECUTION.md) | 哪些是真的、哪些没接、怎么核对 |
 | [前端接线](docs/SPEC-frontend-wiring.md) / [FRONTEND](docs/FRONTEND.md) | 前后端契约与排障 |
 | [SuperAgent 会话试点](docs/AGENT-SESSIONS.md) | 受信网关、单项目授权与本机隔离验证 |
+| [MCP 接入](docs/MCP.md) | WorkBuddy 在客户机上出站连到锦程：协议、三个工具、令牌鉴权与幂等 |
 | [v3.2 自测报告](docs/selftest-v32/自测报告.md) | 按提交记录的验收结果、历史截图、问题清单 |
 | [规格](specs/001-v32-core-chain/spec.md) | v3.2 的需求、方案与任务 |
 

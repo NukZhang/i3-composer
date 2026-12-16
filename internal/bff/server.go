@@ -69,6 +69,11 @@ type Server struct {
 	// 验收里只看到「收到 0 条」，看不出原因。见 CheckPubsubWiring。
 	LocalPort int
 	WebDir    string
+	// MCPVersion 是 initialize 回执里 serverInfo.version（Gitee #IL367H）。
+	// 装配方给出产品版本；空时协议层回落默认值。
+	MCPVersion string
+	// mcpPath 是 MCP 端点的实际路径（默认 /mcp，可用 I3_MCP_PATH 覆盖）。
+	mcpPath string
 	// Pubsub 是启动时算出的投递地址校验结果，/api/health 原样带出。
 	Pubsub map[string]any
 
@@ -229,6 +234,15 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("PUT /api/integrations/connectors/{id}", s.wrap(s.updateConnector))
 	m.HandleFunc("POST /api/integrations/connectors/{id}/disable", s.wrap(s.disableConnector))
 	m.HandleFunc("POST /api/integrations/connectors/{id}/test", s.wrap(s.testConnector))
+	// MCP 接入（Gitee #IL367H）：WorkBuddy 在客户机上经自定义连接器**出站**连到锦程，
+	// 服务器不读客户机文件、不要求客户机开入向端口。令牌绑定项目，只存 SHA-256 摘要。
+	// 令牌管理是平台配置（SA），读列表给 PA / SA；/mcp 本体不走 wrap：
+	// 它的鉴权是 Bearer 令牌，不是工作台会话 Cookie。
+	m.HandleFunc("GET /api/integrations/mcp", s.wrap(s.mcpTokensRead))
+	m.HandleFunc("POST /api/integrations/mcp/tokens", s.wrap(s.mcpTokenIssue))
+	m.HandleFunc("DELETE /api/integrations/mcp/tokens/{id}", s.wrap(s.mcpTokenRevoke))
+	// 端点路径可配（I3_MCP_PATH），装配时规范化；这里注册实际路径。
+	m.HandleFunc("POST "+s.MCPPath(), s.mcpHandler)
 	m.HandleFunc("POST /api/projects/{id}/brd/pull", s.wrap(s.brdPull))
 	// 项目绑定 Git 仓库（#229）：绑定、解绑、连通性测试与提交。
 	m.HandleFunc("GET /api/projects/{id}/repo", s.wrap(s.projectRepo))

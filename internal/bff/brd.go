@@ -373,11 +373,6 @@ func (s *Server) writeBRDDraft(w http.ResponseWriter, r *http.Request, project s
 			draft.Source = domain.SourceManualUpload
 		}
 	}
-	// 小草稿保留旧事实的 text 字段。大草稿用 Base64，避免 JSON 转义超过 Dapr 的 4 MiB 请求限制。
-	if len(draft.Text) > 512<<10 {
-		draft.TextBase64 = []byte(draft.Text)
-		draft.Text = ""
-	}
 	version, err := s.appendBRDDraft(r.Context(), project, role.String(), draft, false)
 	if err != nil {
 		return err
@@ -401,14 +396,8 @@ func (s *Server) appendBRDDraft(ctx context.Context, project, by string, draft b
 		}
 		version := nextBRDVersion(cur)
 		// 版本号和初始模板的判断同一次落链，避免迟来的初始化覆盖人工草稿。
-		_, err = s.sharedLog().Append(ctx, unitsLog, store.FactBRDSaved, by, struct {
-			Proj string `json:"proj"`
-			V    string `json:"v"`
-			At   string `json:"at"`
-			By   string `json:"by"`
-			St   string `json:"st"`
-			brdDraft
-		}{Proj: project, V: version, At: nowStamp(), By: by, St: "draft", brdDraft: draft},
+		_, err = s.sharedLog().Append(ctx, unitsLog, store.FactBRDSaved, by,
+			newBRDSavedPayload(project, version, nowStamp(), by, "draft", draft),
 			store.AppendCondition{AfterSeq: len(facts)})
 		if errors.Is(err, store.ErrSnapshotChanged) {
 			continue
@@ -420,6 +409,31 @@ func (s *Server) appendBRDDraft(ctx context.Context, project, by string, draft b
 		return version, nil
 	}
 	return "", store.ErrAppendBusy
+}
+
+// brdSavedPayload 是 brd.saved 的落账形状。
+//
+// 人工保存、连接器拉取与 MCP 提交（Gitee #IL367H）三条写入路径共用它：
+// 各自拼一份 payload 时，字段名或状态值差一个字，重放就会静默丢一版。
+type brdSavedPayload struct {
+	Proj string `json:"proj"`
+	V    string `json:"v"`
+	At   string `json:"at"`
+	By   string `json:"by"`
+	St   string `json:"st"`
+	brdDraft
+}
+
+// newBRDSavedPayload 装配一条 brd.saved 载荷，并切换大正文的编码。
+//
+// 小草稿保留旧事实的 text 字段。大草稿用 Base64，避免 JSON 转义超过 Dapr 的 4 MiB 请求限制。
+// draft 按值传入，调用方的变量不受影响。
+func newBRDSavedPayload(project, version, at, by, st string, draft brdDraft) brdSavedPayload {
+	if len(draft.Text) > 512<<10 {
+		draft.TextBase64 = []byte(draft.Text)
+		draft.Text = ""
+	}
+	return brdSavedPayload{Proj: project, V: version, At: at, By: by, St: st, brdDraft: draft}
 }
 
 func nextBRDVersion(cur *store.BRDView) string {

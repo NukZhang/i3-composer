@@ -1,0 +1,590 @@
+// Package mcp 是锦程侧的 MCP（Model Context Protocol）服务端。
+//
+// 形态由 Gitee #IL367H 定：锦程部署在服务器，WorkBuddy 跑在客户机。服务器读不到
+// 客户机文件系统，也不能要求客户为每台机器开入向端口，所以方向倒过来——
+// **WorkBuddy 作为 MCP 客户端，经自定义连接器出站连到锦程**（`~/.workbuddy/.mcp.json`
+// 里 `type:"http"` 的服务器，字段 url / headers）。
+//
+// 传输只做 streamable HTTP 的最小子集：JSON-RPC 2.0 走 HTTP POST，
+// Content-Type 与响应都是 application/json。不做 SSE、不做 Mcp-Session-Id：
+//
+//   - 本实现的工具都是「读一次 / 写一次」的短请求，没有任何需要服务端主动推送的进度；
+//     开一条 SSE 只是多一个长连接与断线重连的状态机，没有对应收益。
+//   - 无状态意味着任一请求可以落到任一副本（BFF 本来就可以多副本），
+//     不需要为会话在 Redis 里再存一份握手状态。客户端若发 Mcp-Session-Id，忽略即可。
+//   - 握手后的「会话」只剩令牌本身，令牌绑定项目，鉴权在 HTTP 层完成（见 internal/bff/mcp.go）。
+//
+// 本包只依赖一个 Service 接口，不引用 bff 或 store：协议层能单独测，
+// 工具语义由调用方实现（锦程里是 bff.mcpBRDService）。
+package mcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+)
+
+// 协议版本。2025-06-18 是当前 streamable HTTP 的正式版；2025-03-26 的
+// streamable HTTP 形状与本实现相同（POST + 无状态），一并接受，便于客户端的稍旧实现。
+//
+// 协商规则：客户端给的版本在支持列表里就回它给的版本；不在列表里（或没给）就回
+// 我们支持的最高版本。理由：MCP 的版本协商是「客户端提议、服务端定夺」，
+// 服务端回一个自己真能解释的版本比硬回客户端的版本更诚实——回一个不支持的版本号
+// 只会让客户端按错误的规则解析响应。
+const (
+	ProtocolVersion20250618 = "2025-06-18"
+	ProtocolVersion20250326 = "2025-03-26"
+
+	// DefaultServerName 是 initialize 回执里的 serverInfo.name。
+	DefaultServerName = "jincheng"
+	// DefaultServerVersion 与 web/package.json 的产品版本同口径；装配方可以覆盖。
+	DefaultServerVersion = "0.3.0"
+
+	// DefaultMaxBody 是单次 JSON-RPC 请求体的上限。BRD 正文上限 1 MiB，
+	// JSON 可以把一个字节转义成六个字节，所以留 6 MiB + 说明字段的余量。
+	DefaultMaxBody = 6*(1<<20) + (600 << 10)
+)
+
+// SupportedProtocolVersions 按「从新到旧」排列。
+var SupportedProtocolVersions = []string{ProtocolVersion20250618, ProtocolVersion20250326}
+
+// MCP 方法名。
+const (
+	MethodInitialize  = "initialize"
+	MethodInitialized = "notifications/initialized"
+	MethodPing        = "ping"
+	MethodToolsList   = "tools/list"
+	MethodToolsCall   = "tools/call"
+)
+
+// JSON-RPC 2.0 错误码。
+const (
+	CodeParseError     = -32700
+	CodeInvalidRequest = -32600
+	CodeMethodNotFound = -32601
+	CodeInvalidParams  = -32602
+	CodeInternalError  = -32603
+
+	// -32000 到 -32099 留给实现自定义。鉴权与越权在这里各占一个，
+	// 客户端据此区分「令牌要重配」与「令牌没错但不能碰这个项目」。
+	CodeUnauthorized = -32001
+	CodeForbidden    = -32002
+
+	// CodeToolFailed 只出现在 content 上不是错误对象的地方；工具失败用 isError 表达，
+	// 这里保留常量是为了让测试与文档引用同一套编号。
+	CodeToolFailed = -32003
+)
+
+// 三个工具名。工具是「WorkBuddy 里的 AI 读写锦程 BRD」的唯一入口。
+const (
+	ToolListBRDVersions = "list_brd_versions"
+	ToolGetBRDVersion   = "get_brd_version"
+	ToolSubmitBRDDraft  = "submit_brd_draft"
+)
+
+// VersionSummary 是版本线上一个版本的字数与状态，绝不带正文：
+// 「列版本」是选版本用的，把整篇正文塞进列表会让一次读取变成几 MiB。
+type VersionSummary struct {
+	V           string `json:"version"`
+	St          string `json:"status"`
+	Source      string `json:"source,omitempty"`
+	By          string `json:"by,omitempty"`
+	At          string `json:"at,omitempty"`
+	ConfirmedBy string `json:"confirmedBy,omitempty"`
+	ConfirmedAt string `json:"confirmedAt,omitempty"`
+	Words       int    `json:"words"`
+}
+
+// VersionText 是某一版的正文与出处。
+type VersionText struct {
+	V      string `json:"version"`
+	St     string `json:"status"`
+	Source string `json:"source,omitempty"`
+	Words  int    `json:"words"`
+	Text   string `json:"text"`
+}
+
+// DraftInput 是一次 submit_brd_draft。ExternalID / ExternalVersion 成对出现时
+// 参与幂等；Source 是可选的外部标签，缺省由服务层记为 WorkBuddy
+// （这一版正文确实由客户机上的 WorkBuddy 写进来）。
+type DraftInput struct {
+	Project         string
+	Text            string
+	Note            string
+	ExternalID      string
+	ExternalVersion string
+	Source          string
+}
+
+// ExternalRef 是落进账本的出处，回执里原样带回，方便客户端核对。
+type ExternalRef struct {
+	Source  string `json:"source,omitempty"`
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	ReadAt  string `json:"readAt,omitempty"`
+}
+
+// DraftResult 是一次提交的回执。Unchanged=true 表示同一外部版本已经落过，没有新增。
+type DraftResult struct {
+	Project   string       `json:"project"`
+	V         string       `json:"version"`
+	Unchanged bool         `json:"unchanged"`
+	Source    string       `json:"source"`
+	External  *ExternalRef `json:"external,omitempty"`
+	Message   string       `json:"message"`
+}
+
+// Service 是工具语义的落点。锦程里由 BFF 实现，复用既有 BRD 写入路径与校验。
+//
+// 约定：实现返回的 error 文本会原样进 tools/call 的 content（isError=true），
+// 所以错误信息必须说清「是什么失败」，不能是「失败」两个字。
+type Service interface {
+	ListBRDVersions(ctx context.Context, project string) ([]VersionSummary, error)
+	GetBRDVersion(ctx context.Context, project, version string) (VersionText, error)
+	SubmitBRDDraft(ctx context.Context, project string, in DraftInput) (DraftResult, error)
+}
+
+// Scope 是本次请求的令牌范围。Project 非空时，工具参数里的 project
+// 必须与它一致，否则 403——令牌绑项目，跨项目调用不是「参数写错了」。
+type Scope struct {
+	TokenID string
+	Project string
+}
+
+// Server 是协议层。零值不可用，至少要装 Service。
+type Server struct {
+	Service          Service
+	Version          string
+	ProtocolVersions []string
+	MaxBody          int64
+}
+
+func (s *Server) serverVersion() string {
+	if s.Version != "" {
+		return s.Version
+	}
+	return DefaultServerVersion
+}
+
+func (s *Server) protocolVersions() []string {
+	if len(s.ProtocolVersions) > 0 {
+		return s.ProtocolVersions
+	}
+	return SupportedProtocolVersions
+}
+
+func (s *Server) maxBody() int64 {
+	if s.MaxBody > 0 {
+		return s.MaxBody
+	}
+	return DefaultMaxBody
+}
+
+// negotiate 按包注释的规则选版本。
+func (s *Server) negotiate(requested string) string {
+	requested = strings.TrimSpace(requested)
+	for _, v := range s.protocolVersions() {
+		if v == requested {
+			return v
+		}
+	}
+	return s.protocolVersions()[0]
+}
+
+// rpcRequest 是请求体。「是不是通知」只看 id 字段在不在：
+// id 缺省或为 null 是通知（无响应体），有值是请求（必回一条）。
+type rpcRequest struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params"`
+}
+
+type rpcError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+	Data    any    `json:"data,omitempty"`
+}
+
+type rpcResponse struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Result  any             `json:"result,omitempty"`
+	Error   *rpcError       `json:"error,omitempty"`
+}
+
+// contentItem 是 tools/call 的返回块。本实现只产出 text。
+type contentItem struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+type callResult struct {
+	Content []contentItem `json:"content"`
+	IsError bool          `json:"isError,omitempty"`
+}
+
+// failure 是一次请求级的失败：要么映射成 JSON-RPC 错误（HTTP 200），
+// 要么是鉴权/越权（HTTP 401/403）。
+type failure struct {
+	status  int
+	code    int
+	message string
+}
+
+func (f *failure) Error() string { return f.message }
+
+func rpcFail(code int, format string, args ...any) *failure {
+	return &failure{status: http.StatusOK, code: code, message: fmt.Sprintf(format, args...)}
+}
+
+// WriteHTTPError 供鉴权层（BFF）写 401/403。错误码按状态码定性：
+// 401 → -32001（令牌无效或已吊销），其它 → -32002（令牌没错但不能做这件事）。
+func WriteHTTPError(w http.ResponseWriter, status int, message string) {
+	code := CodeForbidden
+	if status == http.StatusUnauthorized {
+		code = CodeUnauthorized
+	}
+	writeError(w, nil, status, code, message)
+}
+
+func writeError(w http.ResponseWriter, id json.RawMessage, status, code int, message string) {
+	if id == nil {
+		id = json.RawMessage("null")
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if status != http.StatusOK {
+		w.WriteHeader(status)
+	}
+	_ = json.NewEncoder(w).Encode(rpcResponse{JSONRPC: "2.0", ID: id, Error: &rpcError{Code: code, Message: message}})
+}
+
+func writeResult(w http.ResponseWriter, id json.RawMessage, result any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(rpcResponse{JSONRPC: "2.0", ID: id, Result: result})
+}
+
+func isJSONContentType(ct string) bool {
+	media := strings.ToLower(strings.TrimSpace(strings.SplitN(ct, ";", 2)[0]))
+	return media == "application/json"
+}
+
+// Handle 处理一次 POST /mcp。鉴权由调用方在进入这里之前完成并给出 Scope。
+func (s *Server) Handle(w http.ResponseWriter, r *http.Request, scope Scope) {
+	if s == nil || s.Service == nil {
+		writeError(w, nil, http.StatusServiceUnavailable, CodeInternalError, "MCP 服务未装配")
+		return
+	}
+	if !isJSONContentType(r.Header.Get("Content-Type")) {
+		writeError(w, nil, http.StatusUnsupportedMediaType, CodeInvalidRequest,
+			"MCP 只接受 Content-Type: application/json 的 JSON-RPC 请求")
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, s.maxBody()))
+	if err != nil {
+		var overflow *http.MaxBytesError
+		if errors.As(err, &overflow) {
+			writeError(w, nil, http.StatusRequestEntityTooLarge, CodeInvalidRequest,
+				fmt.Sprintf("MCP 请求体超过 %d 字节上限", s.maxBody()))
+			return
+		}
+		writeError(w, nil, http.StatusBadRequest, CodeParseError, "读取 MCP 请求体失败："+err.Error())
+		return
+	}
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
+		writeError(w, nil, http.StatusBadRequest, CodeInvalidRequest, "MCP 请求体为空，需要一个 JSON-RPC 2.0 对象")
+		return
+	}
+	// 批量请求不在本单范围：客户端一次发一条，逐条要回执反而更好定位失败的那一条。
+	if trimmed[0] == '[' {
+		writeError(w, nil, http.StatusBadRequest, CodeInvalidRequest, "不支持 JSON-RPC 批量请求，请一次只发一个请求对象")
+		return
+	}
+	var req rpcRequest
+	if err := json.Unmarshal(trimmed, &req); err != nil {
+		writeError(w, nil, http.StatusBadRequest, CodeParseError, "JSON-RPC 请求不是合法 JSON："+err.Error())
+		return
+	}
+	if req.JSONRPC != "2.0" {
+		writeError(w, req.ID, http.StatusOK, CodeInvalidRequest,
+			fmt.Sprintf("jsonrpc 字段必须是 \"2.0\"，实际是 %q", req.JSONRPC))
+		return
+	}
+	notification := len(req.ID) == 0 || string(req.ID) == "null"
+
+	result, fail := s.dispatch(r.Context(), req, scope)
+	if notification {
+		// 通知没有响应体。会话已初始化、未知通知、工具通知一律 204：
+		// 回一个错误对象会被客户端当成「请求得到响应」而报协议错误。
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if fail != nil {
+		writeError(w, req.ID, fail.status, fail.code, fail.message)
+		return
+	}
+	writeResult(w, req.ID, result)
+}
+
+func (s *Server) dispatch(ctx context.Context, req rpcRequest, scope Scope) (any, *failure) {
+	switch req.Method {
+	case MethodInitialize:
+		return s.initialize(req.Params)
+	case MethodPing:
+		return map[string]any{}, nil
+	case MethodInitialized:
+		return map[string]any{}, nil
+	case MethodToolsList:
+		return map[string]any{"tools": ToolDefinitions()}, nil
+	case MethodToolsCall:
+		return s.callTool(ctx, req.Params, scope)
+	default:
+		return nil, rpcFail(CodeMethodNotFound,
+			"未知方法 %q；支持 initialize、notifications/initialized、ping、tools/list、tools/call", req.Method)
+	}
+}
+
+func (s *Server) initialize(params json.RawMessage) (any, *failure) {
+	var p struct {
+		ProtocolVersion string          `json:"protocolVersion"`
+		ClientInfo      json.RawMessage `json:"clientInfo"`
+	}
+	if len(params) > 0 && string(params) != "null" {
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, rpcFail(CodeInvalidParams, "initialize 的 params 应为对象：%v", err)
+		}
+	}
+	return map[string]any{
+		"protocolVersion": s.negotiate(p.ProtocolVersion),
+		"capabilities":    map[string]any{"tools": map[string]any{}},
+		"serverInfo":      map[string]any{"name": DefaultServerName, "version": s.serverVersion()},
+		"instructions": "锦程 · 项目 BRD 读写。" +
+			"list_brd_versions / get_brd_version 读取项目 BRD 版本线；" +
+			"submit_brd_draft 只落一版草稿，确认由人在锦程页面完成，工具不会替你确认。",
+	}, nil
+}
+
+func decodeArgs(raw json.RawMessage, out any) *failure {
+	if len(raw) == 0 || string(raw) == "null" {
+		// 参数对象可缺省，按空对象处理：必填项由各工具的显式校验点名。
+		raw = json.RawMessage("{}")
+	}
+	if err := json.Unmarshal(raw, out); err != nil {
+		return rpcFail(CodeInvalidParams, "tools/call 的 arguments 与工具入参不符：%v", err)
+	}
+	return nil
+}
+
+// scopeProject 合并工具参数与令牌范围：参数留空时用令牌绑定的项目；
+// 参数与令牌不一致时 403，而不是默默按令牌的项目去写。
+func scopeProject(arg string, scope Scope) (string, *failure) {
+	arg = strings.TrimSpace(arg)
+	if scope.Project != "" && arg != "" && arg != scope.Project {
+		return "", &failure{
+			status: http.StatusForbidden, code: CodeForbidden,
+			message: fmt.Sprintf("令牌绑定项目 %s，不能访问项目 %s", scope.Project, arg),
+		}
+	}
+	if arg == "" {
+		arg = scope.Project
+	}
+	if arg == "" {
+		return "", rpcFail(CodeInvalidParams, "缺少 project（项目 id）")
+	}
+	return arg, nil
+}
+
+func (s *Server) callTool(ctx context.Context, params json.RawMessage, scope Scope) (any, *failure) {
+	var p struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+	}
+	if len(params) == 0 || string(params) == "null" {
+		return nil, rpcFail(CodeInvalidParams, "tools/call 需要 name 与 arguments")
+	}
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, rpcFail(CodeInvalidParams, "tools/call 的 params 应为对象：%v", err)
+	}
+	p.Name = strings.TrimSpace(p.Name)
+	if p.Name == "" {
+		return nil, rpcFail(CodeInvalidParams, "tools/call 缺少 name")
+	}
+
+	switch p.Name {
+	case ToolListBRDVersions:
+		var args struct {
+			Project string `json:"project"`
+		}
+		if fail := decodeArgs(p.Arguments, &args); fail != nil {
+			return nil, fail
+		}
+		project, fail := scopeProject(args.Project, scope)
+		if fail != nil {
+			return nil, fail
+		}
+		versions, err := s.Service.ListBRDVersions(ctx, project)
+		if err != nil {
+			return toolError(err), nil
+		}
+		view, err := storeListPayload(project, versions)
+		if err != nil {
+			return nil, rpcFail(CodeInternalError, "序列化 BRD 版本摘要失败：%v", err)
+		}
+		return textResult(view, false), nil
+
+	case ToolGetBRDVersion:
+		var args struct {
+			Project string `json:"project"`
+			Version string `json:"version"`
+		}
+		if fail := decodeArgs(p.Arguments, &args); fail != nil {
+			return nil, fail
+		}
+		project, fail := scopeProject(args.Project, scope)
+		if fail != nil {
+			return nil, fail
+		}
+		version := strings.TrimSpace(args.Version)
+		if version == "" {
+			return nil, rpcFail(CodeInvalidParams, "get_brd_version 缺少 version（如 v0.1）")
+		}
+		doc, err := s.Service.GetBRDVersion(ctx, project, version)
+		if err != nil {
+			return toolError(err), nil
+		}
+		return textResult(doc.Text, false), nil
+
+	case ToolSubmitBRDDraft:
+		var args struct {
+			Project         string `json:"project"`
+			// Text 用指针区分「没给这个字段」（-32602，参数不全）
+			// 与「给了空正文」（交给服务层的 validateBRDText 判「不能为空」）——
+			// 后者是内容问题，错误信息应和页面保存时一致。
+			Text            *string `json:"text"`
+			Note            string  `json:"note"`
+			ExternalID      string  `json:"externalId"`
+			ExternalVersion string  `json:"externalVersion"`
+			Source          string  `json:"source"`
+		}
+		if fail := decodeArgs(p.Arguments, &args); fail != nil {
+			return nil, fail
+		}
+		project, fail := scopeProject(args.Project, scope)
+		if fail != nil {
+			return nil, fail
+		}
+		if args.Text == nil {
+			return nil, rpcFail(CodeInvalidParams, "submit_brd_draft 缺少 text（BRD 正文 Markdown）")
+		}
+		externalID := strings.TrimSpace(args.ExternalID)
+		externalVersion := strings.TrimSpace(args.ExternalVersion)
+		if (externalID == "") != (externalVersion == "") {
+			return nil, rpcFail(CodeInvalidParams, "externalId 与 externalVersion 需要同时提供，否则无法判幂等")
+		}
+		result, err := s.Service.SubmitBRDDraft(ctx, project, DraftInput{
+			Project: project, Text: *args.Text, Note: args.Note,
+			ExternalID: externalID, ExternalVersion: externalVersion, Source: strings.TrimSpace(args.Source),
+		})
+		if err != nil {
+			return toolError(err), nil
+		}
+		body, err := json.MarshalIndent(result, "", "  ")
+		if err != nil {
+			return nil, rpcFail(CodeInternalError, "序列化提交回执失败：%v", err)
+		}
+		return textResult(string(body), false), nil
+
+	default:
+		// MCP 规定未知工具名按「参数不合法」处理（-32602），不是「方法不存在」。
+		return nil, rpcFail(CodeInvalidParams, "未知工具 %q；可用工具：%s、%s、%s",
+			p.Name, ToolListBRDVersions, ToolGetBRDVersion, ToolSubmitBRDDraft)
+	}
+}
+
+func textResult(text string, isError bool) callResult {
+	return callResult{Content: []contentItem{{Type: "text", Text: text}}, IsError: isError}
+}
+
+// toolError 把服务层的失败翻成工具结果：isError=true + 原因原文。
+// 用 result 而不是 JSON-RPC error，客户端才能把这句话原样展示给用户
+// （版本不存在、正文超限这类是「工具做不了」，不是「请求不合协议」）。
+func toolError(err error) callResult {
+	return textResult(err.Error(), true)
+}
+
+func storeListPayload(project string, versions []VersionSummary) (string, error) {
+	if versions == nil {
+		versions = []VersionSummary{}
+	}
+	payload := struct {
+		Project  string           `json:"project"`
+		Versions []VersionSummary `json:"versions"`
+		Current  string           `json:"current,omitempty"`
+	}{Project: project}
+	payload.Versions = versions
+	if len(versions) > 0 {
+		payload.Current = versions[len(versions)-1].V
+	}
+	b, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+// ToolDefinitions 是三张工具名片的唯一来源：协议层 tools/list、文档与测试都读它。
+func ToolDefinitions() []map[string]any {
+	project := map[string]any{
+		"type":        "string",
+		"description": "项目 id。令牌绑定项目时必须与令牌的项目一致；留空按令牌的项目。",
+	}
+	object := func(props map[string]any, required ...string) map[string]any {
+		return map[string]any{
+			"type":                 "object",
+			"properties":           props,
+			"required":             required,
+			"additionalProperties": false,
+		}
+	}
+	return []map[string]any{
+		{
+			"name": ToolListBRDVersions,
+			"description": "列出某个项目的 BRD 版本线摘要：版本号、状态（draft / accepted / superseded）、" +
+				"来源、确认人与时间、字数。只返回摘要，不返回正文。",
+			"inputSchema": object(map[string]any{"project": project}, "project"),
+		},
+		{
+			"name": ToolGetBRDVersion,
+			"description": "读取某个项目某一版 BRD 的正文 Markdown。版本不存在或正文超过 1 MiB 时返回错误，不截断。",
+			"inputSchema": object(map[string]any{
+				"project": project,
+				"version": map[string]any{"type": "string", "description": "版本号，如 v0.1"},
+			}, "project", "version"),
+		},
+		{
+			"name": ToolSubmitBRDDraft,
+			"description": "把一份 BRD 正文作为一个**草稿版本**写进锦程（不自动确认，确认由人在锦程页面完成）。" +
+				"同时给出 externalId 与 externalVersion 时按「外部 id + 外部版本」幂等：同一对重复提交不会产生第二版。",
+			"inputSchema": object(map[string]any{
+				"project": project,
+				"text":    map[string]any{"type": "string", "description": "BRD 正文 Markdown，UTF-8，不超过 1 MiB"},
+				"note":    map[string]any{"type": "string", "description": "保存说明，可选；缺省记为「WorkBuddy 经 MCP 提交草稿」"},
+				"externalId": map[string]any{
+					"type": "string", "description": "外部文档 id（可选，需与 externalVersion 同时给）",
+				},
+				"externalVersion": map[string]any{
+					"type": "string", "description": "外部文档版本号（可选，需与 externalId 同时给）",
+				},
+				"source": map[string]any{
+					"type": "string", "description": "外部来源标签，可缺省；缺省记为 mcp。它只描述出处，不改变「草稿」这一属性。",
+				},
+			}, "project", "text"),
+		},
+	}
+}

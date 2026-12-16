@@ -348,6 +348,17 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ connectorId, documentId }),
     }),
+  // MCP 接入（Gitee #IL367H）：WorkBuddy 在客户机上出站连到锦程。
+  // 列表与生成/轮换/吊销都只回掩码；明文只出现在生成（或轮换）那一次的响应里。
+  mcpAccess: (proj) => request('/api/integrations/mcp?proj=' + encodeURIComponent(proj)),
+  issueMCPToken: (body) => request('/api/integrations/mcp/tokens', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  }),
+  revokeMCPToken: (id, proj) =>
+    request('/api/integrations/mcp/tokens/' + encodeURIComponent(id) + '?proj=' + encodeURIComponent(proj), {
+      method: 'DELETE',
+    }),
   // v3.3 项目概览（#140）：只读。五类制品状态、当前 Backlog 版本、最近执行、唯一下一步。
   projectOverview: (id) => request('/api/projects/' + encodeURIComponent(id) + '/overview'),
   // 005：仓库现状、需求同步与交付评审。现状的 GET 是只读，POST 才现读仓库并落账。

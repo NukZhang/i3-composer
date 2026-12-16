@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
 import GitCredentials from '../components/GitCredentials.vue';
+import McpAccess from '../components/McpAccess.vue';
 import { api } from '../api.js';
 import { S, toast } from '../store.js';
 import { icon } from '../icons.js';
@@ -374,6 +375,10 @@ onMounted(() => {
       </div>
     </form>
   </div>
+
+  <!-- MCP 接入（Gitee #IL367H）：挂在「连接器 · 外部系统接入」这一块下面，
+       不新增一级菜单——它和连接器是同一个问题的两面：谁去连谁。 -->
+  <McpAccess />
 
   <div class="card">
     <div class="ch">
