@@ -125,6 +125,15 @@ type Version struct {
 	//
 	// 只有 AD 会有它；其它制品的版本即使带上了也不参与任何判定。
 	Structured *ADContract `json:"structured,omitempty"`
+	// Contract 是代码版本的追溯引用：这一版代码依据哪一版 AD 的**已确认契约**生成（Gitee #IL2RJB）。
+	//
+	// 为什么不并进 DF：DF 是「引用闭合」闸的判据（CheckCommit / Stale 要求每个 Ref
+	// 都在制品树里且与树一致），契约不是树里的制品——它随 AD 同版本落账。塞进 DF
+	// 会让每个代码版本被判成「引用未闭合」。单独一个字段，老账本没有它就是
+	// omitempty，重放与旧闸眼里的字节都不变。
+	//
+	// 只有代码制品会有它；契约缺失（回退 AD 正文）时为空，回退原因写在交付说明里。
+	Contract *ContractRef `json:"contract,omitempty"`
 }
 
 // Tree 是一棵制品树的快照：制品 → 版本号。

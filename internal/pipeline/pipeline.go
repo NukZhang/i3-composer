@@ -94,7 +94,9 @@ func specOf(in wf.GenerationInput) codegen.Spec {
 		ADText:   in.ADText,
 		// 已确认的结构化契约原样带进生成上下文（#IL2RJA）；没有就是 nil，回退到 ADText。
 		ADContract: in.ADContract,
-		At:         stamp(),
+		// 回退原因由 domain 判，这里只转交（#IL2RJB）：生成产物要写清「没用已确认契约」。
+		ADStructure: in.ADStructure,
+		At:          stamp(),
 	}
 }
 
@@ -138,6 +140,28 @@ func (p *Pipeline) Code(ctx context.Context, in wf.GenerationInput) (map[string]
 	if spec.Kind == "agent" {
 		return agentFiles(spec), nil
 	}
+	// 契约闸（Gitee #IL2RJB）：有已确认结构契约的单元先生成前校验，不合格直接拒绝，
+	// 错误逐条点名。没有已确认契约的单元照旧读 AD 正文，回退原因写进交付说明。
+	// 这一步放在技术栈分流之前：Java 与 Go 两条路径共用同一道闸。
+	if spec.ADContract != nil {
+		registered, known := p.registeredUnits(ctx, spec.UnitID)
+		issues := domain.ValidateADContractForCodegen(spec.UnitID, *spec.ADContract, registered, known)
+		if blocking := domain.CodegenBlockingADIssues(issues); len(blocking) > 0 {
+			lines := make([]string, 0, len(blocking))
+			for _, i := range blocking {
+				lines = append(lines, i.Where+"："+i.Text)
+			}
+			return nil, fmt.Errorf("已确认的 AD 契约有 %d 处不能生成的问题：%s", len(blocking), strings.Join(lines, "；"))
+		}
+	}
+	// 跨单元引用的第一道：AD 正文里写死的 import。
+	//
+	// 放在技术栈分流之前，是因为两条路径都从 AD 派生代码，AD 里写明
+	// 「import 别的单元的内部包」等于把违规提前定了；而 Java 中性骨架并不原样抄
+	// AD 正文，等扫生成树时那行已经消失——只扫树会把这条漏掉。
+	if err := refuseCrossUnitInAD(spec); err != nil {
+		return nil, err
+	}
 	// 当单元 AD 明确声明 Java / Spring Boot（如 Vue 3 + Java Spring Boot 3）时，
 	// 严格禁止静默退回 Go 脚手架覆盖已有代码：若当前运行容器缺少 JDK 21 / Maven / Vue 3 工具链，
 	// 直接报错拦截并指出缺失项，要求使用仓库根目录 Dockerfile 的 app 阶段镜像运行（#IL1PPO）。
@@ -146,21 +170,60 @@ func (p *Pipeline) Code(ctx context.Context, in wf.GenerationInput) (map[string]
 			return nil, fmt.Errorf("AD 架构声明为 Java Spring Boot / Vue 3，但当前运行容器缺少离线工具链（%s）；已拦截执行，拒绝静默降级为 Go 脚手架覆盖源码，请使用仓库根目录 Dockerfile 构建完整镜像后重试", strings.Join(missing, "、"))
 		}
 		if in.Story != nil {
+			// 冻结 Story 走清单/V4 生成器：它自带「路由必须在已确认契约的接口里」
+			// 的核对（见 JavaStoryCode / generateV4），所以不再叠加 DDD 一致性说明——
+			// 那套按 `new Route(...)` 认路由，Spring 注解写法的工程会被误判成缺路由，
+			// 误报比不报更糟。契约文件仍随这次生成一起落盘。
 			files, _, err := p.JavaStoryCode(ctx, in)
-			return files, err
+			if err != nil {
+				return nil, err
+			}
+			// 这条路径要读冻结材料与既有代码，生成前判不了，所以产物一出来就扫；
+			// AD 正文那道闸在上面已经拦过一遍，这里补的是「既有代码里本来就有的引用」。
+			if err := refuseCrossUnit(spec, files); err != nil {
+				return nil, err
+			}
+			return files, nil
 		}
-		out, err := codegen.JavaNeutralFiles(spec.UnitID, spec.ADText)
+		out, err := javaNeutralFiles(spec.UnitID, spec.ADText)
 		if err != nil {
 			return nil, err
 		}
-		for path, body := range codegen.ADContractFiles(spec) {
-			out[path] = body
+		// 已确认契约的 DDD 分层（#IL2RJB）：领域 / 应用 / 接口 / 基础设施四层按契约逐条生成，
+		// 补在既有 Spring Boot + Vue 工程之上；没有契约时这里什么也不加。
+		for _, f := range dddJavaVueFiles(spec) {
+			if _, taken := out[f.Path]; taken {
+				continue
+			}
+			out[f.Path] = f.Content
 		}
+		// 已确认的结构化契约同样进这一条生成上下文（#IL2RJA）：前端接口与后端控制器
+		// 都按它对齐，而不是再从 AD 散文里读一遍。
+		for p, content := range codegen.ADContractFiles(spec) {
+			if _, taken := out[p]; taken {
+				continue
+			}
+			out[p] = content
+		}
+		// 跨单元只经 API / 事件：Java 与 Go 用同一个入口扫整棵树，口径只有一份。
+		if err := refuseCrossUnit(spec, out); err != nil {
+			return nil, err
+		}
+		p.finishCodegen(spec, out)
 		return out, nil
 	}
 	out := map[string]string{}
-	for _, f := range codegen.Files(spec) {
-		out[f.Path] = f.Content
+	if spec.ADContract != nil {
+		// 契约先行（#IL2RJB）：已确认契约逐条落成 DDD 分层代码——接口变路由与 DTO、
+		// 事件变主题与载荷、数据模型变实体与仓储接口。领域模板（材料入库）只在没有
+		// 已确认契约时生效：有契约就以契约为准，不让模板口径盖过人对契约的确认。
+		for path, content := range dddGoFiles(spec) {
+			out[path] = content
+		}
+	} else {
+		for _, f := range codegen.Files(spec) {
+			out[f.Path] = f.Content
+		}
 	}
 	// 已确认的结构化 AD 契约放进生成上下文（#IL2RJA）：代码与评审都能按字段读，
 	// 不用再从散文里猜。没有已确认契约时 ADContractFiles 返回空表，这里什么也不加——
@@ -171,8 +234,101 @@ func (p *Pipeline) Code(ctx context.Context, in wf.GenerationInput) (map[string]
 		}
 		out[p] = content
 	}
+	// 跨单元只经 API / 事件：整棵生成树扫一遍，有一条就整体拒绝，不落半成品。
+	// 放在拼完契约文件之后扫，是为了让「哪条路径生成的文件」不再影响判定——
+	// 曾经只在 Go 分支里扫，Java 分支漏了同一件事。
+	if err := refuseCrossUnit(spec, out); err != nil {
+		return nil, err
+	}
+	p.finishCodegen(spec, out)
 	return out, nil
 }
+
+// refuseCrossUnit 扫生成出来的文件树，有跨单元引用就返回点名错误。
+//
+// 两条技术栈路径、三种生成器都走这一个入口：口径只有一份，谁都不用记「我这条
+// 路径扫没扫」。self 是本单元 id；已声明的依赖从已确认契约里取，没有契约时为空——
+// 那意味着任何指向别的单元的包都算未声明，仍然拦。
+func refuseCrossUnit(spec codegen.Spec, files map[string]string) error {
+	deps := codegen.DeclaredDeps(spec.ADContract)
+	if bad := codegen.CrossUnitViolations(spec.UnitID, deps, files); len(bad) > 0 {
+		return fmt.Errorf("生成的代码出现跨单元内部引用，已拒绝产出：%s", strings.Join(bad, "；"))
+	}
+	return nil
+}
+
+// refuseCrossUnitInAD 扫 AD 正文里写死的跨单元 import，判据与生成树同一套。
+//
+// 与 refuseCrossUnit 分工：这道闸管「人提前在 AD 里写明的引用」，那道闸管
+// 「生成器实际落进树里的引用」。两者都过才放行——AD 里的违规不该等到
+// 生成完才发现，而生成树的违规也不该因为 AD 干净就被放过。
+func refuseCrossUnitInAD(spec codegen.Spec) error {
+	deps := codegen.DeclaredDeps(spec.ADContract)
+	if bad := codegen.CrossUnitADViolations(spec.UnitID, deps, spec.ADText); len(bad) > 0 {
+		return fmt.Errorf("AD 正文出现跨单元内部引用，已拒绝生成：%s", strings.Join(bad, "；"))
+	}
+	return nil
+}
+
+// finishCodegen 给生成产物补说明：契约一致性结论 + 回退说明。
+//
+// 一致性结论只写进说明，不判绿；回退说明只在没有已确认契约时出现，
+// 并且原因原样来自 domain 的判定（生成器不自己编一句解释）。
+func (p *Pipeline) finishCodegen(spec codegen.Spec, out map[string]string) {
+	if spec.ADContract != nil {
+		codegen.ApplyCoverageNote(out, codegen.CheckContractCoverage(spec.ADContract, out))
+		return
+	}
+	reason := ""
+	if spec.ADStructure != nil {
+		reason = spec.ADStructure.Reason
+	}
+	codegen.ApplyFallbackNotice(out, reason)
+}
+
+// registeredUnits 读单元登记，返回「在册单元 id → 是否登记」与「登记是否读得到」。
+//
+// 读不到登记（没有账本、账本失联）时 known=false：契约里指向别的单元的依赖
+// 这时判不了，生成继续，但只给提示不阻断（宪法 II：缺证据不判绿，也不当违规）。
+func (p *Pipeline) registeredUnits(ctx context.Context, self string) (map[string]bool, bool) {
+	log := p.Log
+	if log == nil {
+		return nil, false
+	}
+	facts, _, err := log.RegistryFacts(ctx, "units")
+	if err != nil {
+		return nil, false
+	}
+	if len(facts) == 0 {
+		// 登记账本为空：可能真没登记过，也可能是隔离实例读错了账。
+		// 只把自己的 id 当已知，其余一律判不了。
+		return map[string]bool{self: true}, false
+	}
+	uv, err := store.ProjectUnits(facts)
+	if err != nil {
+		return nil, false
+	}
+	out := make(map[string]bool, len(uv.Units)+len(uv.Removed))
+	for _, u := range uv.Units {
+		out[u.ID] = true
+	}
+	for id := range uv.Removed {
+		out[id] = true
+	}
+	return out, true
+}
+
+// dddGoFiles 是契约分层生成器的入口。留成变量只为一件事：让单测能塞一个
+// 「故意写了跨单元内部引用」的生成器，验证 Code 真的会在落文件之前拦住，
+// 而不是只有扫描函数自己单测过。
+var dddGoFiles = codegen.DDDGoFiles
+
+// dddJavaVueFiles / javaNeutralFiles 同理，给 Java 路径留同一对测试缝：
+// 生成器本身不写跨单元引用，只有把生成器换掉，才能验证 Code 真的在 return 前扫过。
+var (
+	dddJavaVueFiles  = codegen.DDDJavaVueFiles
+	javaNeutralFiles = codegen.JavaNeutralFiles
+)
 
 // agentFiles 是 Agent 单元的代码制品：一份可读可评审的定义。
 //

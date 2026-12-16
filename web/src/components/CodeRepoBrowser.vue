@@ -5,6 +5,7 @@ import { buildVisibleTreeRows, detectFileMeta, formatFileSize, highlightSource }
 import { md2html } from '../md.js';
 import { renderMermaidBlocks } from '../mermaidRender.js';
 import { toast } from '../store.js';
+import { dddLayerMeta } from '../adStructure.js';
 
 const props = defineProps({
   files: { type: Array, default: () => [] },
@@ -15,6 +16,8 @@ const props = defineProps({
   codeVersion: { type: String, default: '' },
   codeSource: { type: String, default: '' },
   derivedFrom: { type: Array, default: () => [] },
+  // contract 是代码版本的契约引用（Gitee #IL2RJB）：代码 ← 契约 ← AD 的追溯链。
+  contract: { type: Object, default: null },
   manualBase: { type: String, default: '' },
   changedCount: { type: Number, default: 0 },
   dirty: { type: Boolean, default: false },
@@ -27,6 +30,9 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['select', 'input', 'remove', 'open-doc']);
+
+// 契约追溯的结论由纯函数给（web/src/adStructure.js），组件只负责显示。
+const dddLayer = computed(() => dddLayerMeta(props.contract));
 
 const searchQuery = ref('');
 const expandedDirs = reactive({});
@@ -332,6 +338,16 @@ const pipelineSteps = computed(() => {
               改自 {{ manualBase }}（{{ changedCount }} 文件）
             </span>
             <span v-else class="gl-sub-text">CODE <b class="mono">{{ codeVersion || '草稿' }}</b></span>
+            <!-- 契约追溯（Gitee #IL2RJB）：代码 ← 契约 ← AD，只放在既有溯源行里，不加新区域。 -->
+            <span
+              v-if="!isReadOnlyDoc"
+              class="gl-sub-text"
+              :class="'trace-' + dddLayer.tone"
+              :title="dddLayer.detail"
+              data-testid="code-contract-trace"
+            >
+              {{ dddLayer.used ? '契约 AD ' + contract.v : dddLayer.text }}
+            </span>
             <a v-if="repoSyncSha && repoWebUrl" :href="repoWebUrl" target="_blank" rel="noopener" class="gl-sha-pill mono" title="在 GitLab 查看已同步提交">
               GitLab {{ repoSyncSha.slice(0, 7) }} ↗
             </a>
@@ -816,6 +832,19 @@ const pipelineSteps = computed(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+}
+
+/* 契约追溯（Gitee #IL2RJB）：只用 app.css 的 token，深色与 body.light 都由 token 负责。 */
+.gl-sub-text.trace-t-ok {
+  color: var(--ok-tx);
+}
+
+.gl-sub-text.trace-t-warn {
+  color: var(--warn-2);
+}
+
+.gl-sub-text.trace-t-gray {
+  color: var(--tx-8);
 }
 
 .gl-blob-meta {

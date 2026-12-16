@@ -1,0 +1,88 @@
+{
+  "components": [
+    {
+      "name": "收费服务",
+      "type": "服务",
+      "responsibility": "生成与查询账单",
+      "port": 8080
+    }
+  ],
+  "apis": [
+    {
+      "name": "费用列表",
+      "method": "GET",
+      "path": "/api/fees",
+      "request": "account",
+      "response": "id、amount",
+      "errors": [
+        {
+          "code": "404",
+          "meaning": "户号不存在"
+        }
+      ]
+    },
+    {
+      "name": "批量生成",
+      "method": "POST",
+      "path": "/api/fees/generate",
+      "request": "account",
+      "response": "id",
+      "errors": [
+        {
+          "code": "409",
+          "meaning": "幂等冲突"
+        }
+      ]
+    }
+  ],
+  "events": [
+    {
+      "topic": "fee.bill.created",
+      "direction": "pub",
+      "payload": "id、amount"
+    }
+  ],
+  "entities": [
+    {
+      "name": "账单",
+      "fields": [
+        {
+          "name": "id",
+          "type": "bigint",
+          "required": true
+        },
+        {
+          "name": "amount",
+          "type": "decimal"
+        }
+      ],
+      "relations": [
+        {
+          "target": "户号",
+          "kind": "1:n"
+        }
+      ]
+    },
+    {
+      "name": "户号",
+      "fields": [
+        {
+          "name": "account",
+          "type": "string",
+          "required": true
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "unit": "notice",
+      "kind": "event",
+      "ref": "notice.sent"
+    }
+  ],
+  "confirmed": true,
+  "confirmedBy": "PA",
+  "confirmedAt": "12-16 06:48",
+  "extractedFrom": "1.0.1"
+}

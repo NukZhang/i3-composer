@@ -11,15 +11,15 @@ import (
 )
 
 const (
-	DSHCodingEngine   = "dsh-debian"
-	SpecDraft         = "draft"
-	SpecClarification = "clarification"
-	SpecReview        = "review"
-	SpecReturned      = "returned"
-	SpecApproved      = "approved"
-	SpecRunning       = "running"
-	SpecVerified      = "verified"
-	SpecBlocked       = "blocked"
+	DSHCodingEngine     = "dsh-debian"
+	SpecDraft           = "draft"
+	SpecClarification   = "clarification"
+	SpecReview          = "review"
+	SpecReturned        = "returned"
+	SpecApproved        = "approved"
+	SpecRunning         = "running"
+	SpecVerified        = "verified"
+	SpecBlocked         = "blocked"
 	SpecFileStorage     = "file"
 	SpecDaprStorage     = "dapr"
 	SpecMySQLStorage    = "mysql"
@@ -361,7 +361,9 @@ func renderGoPlan(storage string) string {
 	// 保持 file 存储的既有文案完全不变，避免改变历史账本的 PlanSHA。
 	if storage == SpecFileStorage {
 		return "# 技术方案\n\nGo 标准库 · HTTP · 文件存储\n\n" +
-			"- 实体与校验由已确认规格决定。\n- 应用入口 cmd/service 组装领域、HTTP 和文件存储。\n" +
+			"- 实体与校验由已确认规格决定；分层按 DDD 基本分层（domain / application / interfaces / infrastructure）。\n" +
+			"- 不做 Event Sourcing，不做 CQRS：状态由仓储直接读写，事件只用于跨单元通知。\n" +
+			"- 应用入口 cmd/service 组装领域、HTTP 和文件存储。\n" +
 			"- 领域通过 Repository 接口使用存储，文件存储按单元与环境隔离数据。\n" +
 			"- 用 Go 工具链执行对应验收场景并构建可执行文件。\n" +
 			"- 提交时记录 " + GoLayeredV1 + " 结构检查，失败会阻止打 tag。\n"

@@ -105,3 +105,23 @@ test('标题说清「哪一版、什么状态」，方法与时机的文案与�
   assert.equal(directionText('sub'), '订阅');
   assert.equal(directionText('pub'), '发布');
 });
+// 追溯链（Gitee #IL2RJB）：代码版本 ← 契约版本 ← AD 版本。
+test('契约追溯链：有引用才说用了契约，没引用不冒充', async () => {
+  const { dddLayerMeta } = await import('../src/adStructure.js');
+  const used = dddLayerMeta({ t: 'ad', v: '1.0.4', by: 'PO', at: '12-16 10:00' });
+  assert.equal(used.used, true);
+  assert.equal(used.tone, 't-ok');
+  assert.match(used.text, /1\.0\.4/);
+  assert.match(used.detail, /代码 ← 契约/);
+  assert.match(used.detail, /PO/);
+
+  const fallback = dddLayerMeta(null);
+  assert.equal(fallback.used, false);
+  assert.equal(fallback.tone, 't-warn');
+  assert.match(fallback.detail, /AD 正文/);
+  assert.doesNotMatch(fallback.text, /已使用/);
+
+  const unknown = dddLayerMeta({});
+  assert.equal(unknown.used, false);
+  assert.equal(unknown.text, '判不了');
+});

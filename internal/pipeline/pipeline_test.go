@@ -528,3 +528,278 @@ func main() {
 		}
 	}
 }
+
+// ---------- 契约先行 + DDD 分层（Gitee #IL2RJB）----------
+
+func dddContract() *domain.ADContract {
+	return &domain.ADContract{Confirmed: true, ConfirmedBy: "PO", ConfirmedAt: "12-16 10:00", ExtractedFrom: "1.0.4",
+		APIs: []domain.ADAPI{
+			{Method: "GET", Path: "/api/fees", Request: "account", Response: "id"},
+			{Method: "POST", Path: "/api/fees/generate", Request: "account", Response: "id",
+				Errors: []domain.ADApiError{{Code: "409", Meaning: "幂等冲突"}}},
+		},
+		Events:   []domain.ADEvent{{Topic: "fee.bill.created", Direction: "pub", Payload: "id"}},
+		Entities: []domain.ADEntity{{Name: "账单", Fields: []domain.ADField{{Name: "id", Type: "bigint", Required: true}}}},
+	}
+}
+
+// 契约不合格时拒绝生成，错误逐条点名。
+func TestCodeRefusesInvalidConfirmedContractWithPerItemReasons(t *testing.T) {
+	pipe := newTestPipeline(t)
+	bad := dddContract()
+	bad.APIs[0].Path = "api/fees" // 路径非法
+	bad.APIs[0].Errors = []domain.ADApiError{{Code: "409", Meaning: "冲突"}}
+	bad.APIs[1].Errors = []domain.ADApiError{{Code: "409", Meaning: "重复"}} // 同一码两套含义
+	bad.Events[0].Direction = ""
+	bad.Entities[0].Fields = nil
+	files, err := pipe.Code(t.Context(), wf.GenerationInput{
+		Unit: wf.UnitInfo{ID: "fee", Kind: "pbc"}, Title: "批量生成缴费单", ADText: "# 老正文\n", ADContract: bad,
+	})
+	if err == nil {
+		t.Fatalf("不合格的契约必须拒绝生成，实际产出 %d 个文件", len(files))
+	}
+	if files != nil {
+		t.Fatal("拒绝时不应产出任何文件")
+	}
+	for _, want := range []string{"必须以 / 开头", "含义不一致", "没写方向", "没有字段"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("错误要逐条点名 %q，实际：%v", want, err)
+		}
+	}
+}
+
+// 无已确认契约时回退 AD 正文，并在交付说明里写清原因——不允许假装用了契约。
+func TestCodeWithoutConfirmedContractFallsBackAndSaysWhy(t *testing.T) {
+	pipe := newTestPipeline(t)
+	res := domain.ADResolution{Authority: domain.ADAuthorityMarkdown,
+		Reason: "结构化区块未确认（抽取只是预填），按 Markdown 正文生成"}
+	files, err := pipe.Code(t.Context(), wf.GenerationInput{
+		Unit: wf.UnitInfo{ID: "visitor", Kind: "pbc"}, Title: "访客通行", ADText: "# 老正文\n", ADStructure: &res,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := files["ad-contract.json"]; ok {
+		t.Fatal("没有已确认契约时不该带契约文件")
+	}
+	body := files["README.fallback.md"] + files["README.md"]
+	if !strings.Contains(body, "未使用已确认契约") || !strings.Contains(body, "未确认") {
+		t.Fatalf("回退说明要写清原因：%v", keysOf(files))
+	}
+	if _, ok := files["domain/domain.go"]; ok {
+		t.Fatal("没有契约时不该生成 DDD 分层代码")
+	}
+}
+
+// Go 路径：DDD 分层齐全、路由与 DTO 逐条生成、生成物能编译且单测通过。
+func TestCodeGeneratesDDDLayersForConfirmedContract(t *testing.T) {
+	pipe := newTestPipeline(t)
+	c := dddContract()
+	files, err := pipe.Code(t.Context(), wf.GenerationInput{
+		Unit: wf.UnitInfo{ID: "fee", Kind: "pbc"}, Title: "批量生成缴费单", ADText: "# 老正文\n", ADContract: c,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"domain/domain.go", "app/gateway.go", "interfaces/httpapi/router.go",
+		"interfaces/events/events.go", "infrastructure/memory/repository.go", "cmd/service/main.go",
+	} {
+		if files[want] == "" {
+			t.Fatalf("DDD 分层缺少 %s：%v", want, keysOf(files))
+		}
+	}
+	if !strings.Contains(files["interfaces/httpapi/router.go"], "POST /api/fees/generate") {
+		t.Fatal("路由要按契约逐条生成")
+	}
+	if !strings.Contains(files["README.md"], "契约 → 代码一致性") {
+		t.Fatal("生成结果里要带一致性校验结论")
+	}
+	if !strings.Contains(files["README.md"], "不做 Event Sourcing") {
+		t.Fatal("README 要写明不做 ES / CQRS")
+	}
+	// 真编译 + 真跑单测。
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("环境里没有 go，跳过编译")
+	}
+	dir := t.TempDir()
+	for p, content := range files {
+		full := filepath.Join(dir, p)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(args ...string) (string, error) {
+		cmd := exec.CommandContext(t.Context(), "go", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod", "GOPROXY=off", "GOWORK=off", "CGO_ENABLED=0")
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	if out, err := run("test", "-count=1", "./..."); err != nil {
+		t.Fatalf("生成单元内的 go test 应通过：%v\n%s", err, out)
+	}
+	if out, err := run("build", "-o", "app.bin", "./cmd/service"); err != nil {
+		t.Fatalf("生成物应能编译：%v\n%s", err, out)
+	}
+}
+
+// Java+Vue 路径：工具链缺失时走既有拦截分支，并断言拦截原因。
+func TestCodeGeneratesDDDForJavaVue(t *testing.T) {
+	emptyDir := t.TempDir()
+	t.Setenv("I3_JAVA_M2", filepath.Join(emptyDir, "missing-m2"))
+	t.Setenv("I3_VUE_TOOLCHAIN", filepath.Join(emptyDir, "missing-vue3"))
+	pipe := &Pipeline{}
+	ad := "# 架构设计\n前端 Vue 3 + TypeScript，后端 Java 21 + Spring Boot 3 + 达梦 DM8"
+	files, err := pipe.Code(t.Context(), wf.GenerationInput{
+		Unit:  wf.UnitInfo{ID: "pbc-gz", Name: "智慧监管平台", Kind: "pbc"},
+		Title: "智慧监管平台", ADText: ad, ADContract: dddContract(),
+	})
+	if err == nil {
+		t.Fatalf("工具链缺失时应拦截，实际产出 %d 个文件", len(files))
+	}
+	if !strings.Contains(err.Error(), "拒绝静默降级为 Go 脚手架") || !strings.Contains(err.Error(), "Maven (mvn)") {
+		t.Fatalf("拦截原因要点名缺失工具链：%v", err)
+	}
+	if files != nil {
+		t.Fatal("拦截时不应返回文件")
+	}
+}
+
+// 跨单元内部包引用在生成阶段就被拦住。
+//
+// 两件事分开验：
+//   - 扫描函数认得出「引用别的单元内部包」与「引用了未声明依赖的单元」；
+//   - Pipeline.Code 真的在落文件之前调它，并且一条违规就让整次生成失败（不落半成品）。
+func TestCodeRefusesCrossUnitInternalImport(t *testing.T) {
+	c := dddContract()
+	c.Dependencies = []domain.ADDependency{{Unit: "notice", Kind: domain.ADDepEvent, Ref: "notice.sent"}}
+	leaked := map[string]string{"domain/leak.go": "package domain\n\nimport \"i3/notice/internal/db\"\n\nvar _ = db.Open\n"}
+	if bad := codegen.CrossUnitViolations("fee", c.Dependencies, leaked); len(bad) == 0 {
+		t.Fatal("跨单元内部包必须被扫描拦住")
+	}
+
+	// 把生成器换成一个「会写出违规引用」的版本：Code 必须报错且不返回文件。
+	original := dddGoFiles
+	t.Cleanup(func() { dddGoFiles = original })
+	dddGoFiles = func(spec codegen.Spec) map[string]string {
+		out := original(spec)
+		out["domain/leak.go"] = "package domain\n\nimport \"i3/notice/internal/db\"\n\nvar _ = db.Open\n"
+		return out
+	}
+	pipe := newTestPipeline(t)
+	files, err := pipe.Code(t.Context(), wf.GenerationInput{
+		Unit: wf.UnitInfo{ID: "fee", Kind: "pbc"}, Title: "批量生成缴费单", ADText: "# 老正文\n", ADContract: c,
+	})
+	if err == nil {
+		t.Fatalf("生成阶段就该拒绝，实际落出 %d 个文件：%v", len(files), keysOf(files))
+	}
+	if files != nil {
+		t.Fatal("拒绝时不应返回半成品")
+	}
+	if !strings.Contains(err.Error(), "内部包") || !strings.Contains(err.Error(), "notice") {
+		t.Fatalf("错误要点名是哪一条跨单元引用：%v", err)
+	}
+}
+
+// fakeJavaToolchain 让 Java+Vue 分支真的走到生成那一步。
+//
+// 只指目录不够：JavaVueToolchainMissing 还要 exec.LookPath("mvn")，所以往 PATH
+// 前面插一个假的 mvn。这样测的是跨单元拦截，不是工具链拦截。
+func fakeJavaToolchain(t *testing.T) {
+	t.Helper()
+	m2 := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(m2, "org", "springframework", "boot"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	vue := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(vue, "node_modules", "vite"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(vue, "node_modules", "vite", "package.json"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "mvn"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("I3_JAVA_M2", m2)
+	t.Setenv("I3_VUE_TOOLCHAIN", vue)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if missing := JavaVueToolchainMissing(); len(missing) > 0 {
+		t.Fatalf("假工具链没搭好，仍缺：%v", missing)
+	}
+}
+
+// Java+Vue 单元：AD 正文里写死别的单元的 Java 包，生成阶段就拒绝。
+//
+// 与 Go 路径拦的是同一件事（issue 第 3 条没限定语言）。这条用例曾经直接走进
+// 工具链拦截分支，测不到跨单元——所以先把假工具链搭起来，确认真的到了生成。
+func TestCodeRefusesCrossUnitImportInJavaAD(t *testing.T) {
+	fakeJavaToolchain(t)
+	pipe := newTestPipeline(t)
+	ad := "# 架构设计\n前端 Vue 3 + TypeScript，后端 Java 21 + Spring Boot 3\n\n" +
+		"通知直接读通知单元的仓储实现：\n\n```java\nimport com.gzw.supervision.notice.NoticeRepository;\n```\n"
+	files, err := pipe.Code(t.Context(), wf.GenerationInput{
+		Unit: wf.UnitInfo{ID: "fee", Kind: "pbc"}, Title: "批量生成缴费单", ADText: ad, ADContract: dddContract(),
+	})
+	if err == nil {
+		t.Fatalf("Java 单元引用别的单元的包应被拒绝，实际产出 %d 个文件：%v", len(files), keysOf(files))
+	}
+	if files != nil {
+		t.Fatal("拒绝时不应返回半成品")
+	}
+	if !strings.Contains(err.Error(), "跨单元") || !strings.Contains(err.Error(), "notice") {
+		t.Fatalf("错误要点名是哪一条跨单元引用：%v", err)
+	}
+}
+
+// Java+Vue 分支返回前也要扫生成树，而不是只有 Go 分支扫。
+//
+// 生成器本身不写跨单元引用，所以把 javaNeutralFiles 换成一个「多写一个文件」的
+// 版本，验证 Code 真的在 return 前扫过整棵树。
+func TestCodeRefusesCrossUnitImportInJavaTree(t *testing.T) {
+	fakeJavaToolchain(t)
+	original := javaNeutralFiles
+	t.Cleanup(func() { javaNeutralFiles = original })
+	javaNeutralFiles = func(unit, ad string) (map[string]string, error) {
+		files, err := original(unit, ad)
+		if err != nil {
+			return nil, err
+		}
+		files["backend/src/main/java/com/gzw/supervision/domain/Leak.java"] = "package com.gzw.supervision.domain;\n\nimport com.gzw.supervision.ghost.Repo;\n\npublic class Leak {}\n"
+		return files, nil
+	}
+	pipe := newTestPipeline(t)
+	ad := "# 架构设计\n前端 Vue 3 + TypeScript，后端 Java 21 + Spring Boot 3"
+	files, err := pipe.Code(t.Context(), wf.GenerationInput{
+		Unit: wf.UnitInfo{ID: "fee", Kind: "pbc"}, Title: "批量生成缴费单", ADText: ad, ADContract: dddContract(),
+	})
+	if err == nil {
+		t.Fatalf("Java 生成树里的跨单元引用应被拒绝，实际产出 %d 个文件", len(files))
+	}
+	if !strings.Contains(err.Error(), "ghost") {
+		t.Fatalf("错误要点名是哪个单元的包：%v", err)
+	}
+}
+
+// AD 里引用的是契约声明过的依赖单元：放行，不误拦正常交付。
+func TestCodeAllowsDeclaredDependencyInJavaAD(t *testing.T) {
+	fakeJavaToolchain(t)
+	pipe := newTestPipeline(t)
+	ad := "# 架构设计\n前端 Vue 3 + TypeScript，后端 Java 21 + Spring Boot 3\n\n```java\nimport com.gzw.supervision.notice.NoticeClient;\n```\n"
+	c := dddContract()
+	c.Dependencies = []domain.ADDependency{{Unit: "notice", Kind: domain.ADDepEvent, Ref: "notice.sent"}}
+	files, err := pipe.Code(t.Context(), wf.GenerationInput{
+		Unit: wf.UnitInfo{ID: "fee", Kind: "pbc"}, Title: "批量生成缴费单", ADText: ad, ADContract: c,
+	})
+	if err != nil {
+		t.Fatalf("已声明依赖不应被拦：%v", err)
+	}
+	if len(files) == 0 {
+		t.Fatal("应正常产出文件")
+	}
+}

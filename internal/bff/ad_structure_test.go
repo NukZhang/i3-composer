@@ -311,3 +311,44 @@ func TestADStructureVersionViewKeepsOldVersionsReadable(t *testing.T) {
 		t.Fatal("老版本不该凭空多出结构化区块")
 	}
 }
+
+// 追溯链（Gitee #IL2RJB）：代码版本 ← 契约版本 ← AD 版本。
+//
+// 结构视图给出「当前代码版本依据的是哪一版 AD 的已确认契约」：
+// 没有契约引用时为空，页面据此说「判不了 / 回退」，不冒充用过契约。
+func TestADStructureViewCarriesCodeContractTrace(t *testing.T) {
+	h := newHarness(t)
+	registerUnit(t, h.st, "bpa")
+	seedADStructure(t, h, "bpa", adStructureMD)
+
+	// 还没有代码版本：追溯链判不了。
+	out := adStructureViewOf(t, h, "bpa", RolePA)
+	if _, has := out["codeContract"]; has {
+		t.Fatalf("没有代码版本时不该有契约引用：%v", out["codeContract"])
+	}
+
+	// 落一版由契约生成的代码版本。
+	if _, err := h.st.Append(t.Context(), "bpa", store.FactArtifactDrafted, "x-fe", domain.Version{
+		T: domain.Code, V: "1.0.1", At: "12-16 10:30", By: "x-fe", Source: "生成", St: domain.StDraft,
+		Files:    map[string]string{"go.mod": "module i3/bpa\n"},
+		Contract: &domain.ContractRef{T: domain.AD, V: "1.0.1", Unit: "bpa", By: "PO", At: "12-16 10:00"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out = adStructureViewOf(t, h, "bpa", RolePA)
+	trace, ok := out["codeContract"].(map[string]any)
+	if !ok {
+		t.Fatalf("应带出契约引用：%v", out)
+	}
+	if trace["v"] != "1.0.1" || trace["by"] != "PO" || trace["code"] != "1.0.1" {
+		t.Fatalf("追溯链要指到契约版本、确认人与代码版本：%v", trace)
+	}
+	// 看历史 AD 版本时也带同一条链：读旧版不该让溯源条消失。
+	resp, versionOut := h.do(t, http.MethodGet, "/api/artifacts/ad-structure/version?pbc=bpa&v=1.0.1", nil, RolePA)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("读历史版结构：%d %v", resp.StatusCode, versionOut)
+	}
+	if _, ok := versionOut["codeContract"].(map[string]any); !ok {
+		t.Fatalf("历史版本视图也要带契约引用：%v", versionOut)
+	}
+}

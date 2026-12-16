@@ -101,3 +101,30 @@ export function methodBadge(method) {
 export function directionText(direction) {
   return direction === 'sub' ? '订阅' : '发布';
 }
+// dddLayerMeta 是「这一版代码是不是按已确认契约分层生成的」的头顶结论（Gitee #IL2RJB）。
+//
+// 追溯链：代码版本 ← 契约版本 ← AD 版本。契约引用记在代码版本的 contract 上，
+// 不并进 df（df 是引用闭合闸的判据，契约不是树里的制品）。
+// 没有契约引用时不能写成「用了契约」：要么是回退 AD 正文，要么是判不了。
+export function dddLayerMeta(contract) {
+  if (contract === null || contract === undefined) {
+    return {
+      text: '契约未使用',
+      detail: '这一版代码没有记下契约引用：多半是由 AD 正文生成。回退原因见交付说明。',
+      tone: 't-warn',
+      used: false,
+    };
+  }
+  const v = String(contract.v || '').trim();
+  if (!v) {
+    return { text: '判不了', detail: '契约引用没有写版本号', tone: 't-gray', used: false };
+  }
+  const by = contract.by || '—';
+  const at = contract.at || '—';
+  return {
+    text: `契约 AD ${v} 已使用`,
+    detail: `代码 ← 契约（AD ${v}，${by} 于 ${at} 确认）← AD ${v}`,
+    tone: 't-ok',
+    used: true,
+  };
+}

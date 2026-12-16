@@ -36,7 +36,11 @@ type Spec struct {
 	// 本单元的权威契约：生成上下文（代码里的契约文件、文档的契约段落）一律读它，
 	// 而不是再从 ADText 里猜。nil 表示回退到 ADText——回退原因由调用方写进
 	// ADStructure（未确认 / 有阻断 / 没有结构），生成器不自己发明一句解释。
-	ADContract    *domain.ADContract
+	ADContract *domain.ADContract
+	// ADStructure 是「这一版 AD 的契约以谁为准」的结论（Gitee #IL2RJB）。
+	// 没有已确认契约时，生成侧从这里取回退原因写进交付说明——原因只由 domain 判，
+	// 生成器不自己发明一句解释。nil 表示调用方读不到 AD 结论（判不了）。
+	ADStructure   *domain.ADResolution
 	ProtoHTML     string // 单元最新已上传的 HTML 交互原型全文，用于 100% 还原原型界面
 	ProtoFileName string // 原型文件名（如 prototype.html）
 	Title         string // 工作项标题

@@ -485,6 +485,9 @@ func (a *Activities) GenArtifacts(ctx context.Context, in StepInput) (StepResult
 					return StepResult{}, fmt.Errorf("生成代码制品失败：%w", err)
 				}
 				ver.Files = files
+				// 追溯链（#IL2RJB）：代码版本记下它依据的是哪一版 AD 的已确认契约。
+				// 没有已确认契约（回退 AD 正文）时为空，回退原因写在交付说明里。
+				ver.Contract = domain.ContractRefOf(input.Unit.ID, input.ADContract, input.ADVersion)
 			} else {
 				md, err := a.D.Exec.Doc(ctx, input, t)
 				if err != nil {
@@ -524,6 +527,7 @@ func generationInput(unit UnitInfo, in Input, v *store.View) GenerationInput {
 			// 结构化 AD（#IL2RJA）：契约以谁为准由 domain 判，这里只照结论传下去。
 			// 未确认 / 有阻断 / 没结构时 ADContract 为 nil，生成侧照旧读正文，
 			// 回退原因随 ADStructure 一起给出去，页面和台账都看得到。
+			input.ADVersion = ad.V
 			res := domain.ResolveADStructure(unit.ID, ad)
 			input.ADStructure = &res
 			if c, ok := domain.ConfirmedADContract(unit.ID, ad); ok {
@@ -690,6 +694,10 @@ func (a *Activities) Converge(ctx context.Context, in StepInput) (StepResult, er
 				ver.MD, ver.Files, ver.By, ver.Source = prev.MD, prev.Files, prev.By, prev.Source
 				ver.PrototypeImportSeq = prev.PrototypeImportSeq
 				ver.File = prev.File
+				// 确认过的结构化契约、代码的契约引用都是「这一版内容的一部分」，
+				// 重接上游引用时不能丢：丢了就等于把「人确认过这份契约」这件事一起抹掉
+				// （#IL2RJB；#IL2RJA 的 Structured 也踩过同一个坑）。
+				ver.Structured, ver.Contract = prev.Structured, prev.Contract
 				ver.Note = "保留人工制品内容，按上游最新版本更新引用"
 			} else if a.D.Exec != nil {
 				if s.T == domain.Code {
@@ -701,6 +709,8 @@ func (a *Activities) Converge(ctx context.Context, in StepInput) (StepResult, er
 						return StepResult{}, fmt.Errorf("重算代码制品失败：%w", err)
 					}
 					ver.Files = files
+					// 重算出来的代码同样记追溯链（#IL2RJB）：吃的是哪一版契约就说哪一版。
+					ver.Contract = domain.ContractRefOf(input.Unit.ID, input.ADContract, input.ADVersion)
 				} else {
 					md, err := a.D.Exec.Doc(ctx, input, s.T)
 					if err != nil {

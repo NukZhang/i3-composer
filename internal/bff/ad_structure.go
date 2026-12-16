@@ -32,6 +32,37 @@ type adStructureView struct {
 	// ConfirmBlocked 写清不能确认的原因，避免「按钮灰着但不说为什么」。
 	CanConfirm     bool   `json:"canConfirm"`
 	ConfirmBlocked string `json:"confirmBlocked,omitempty"`
+	// CodeContract 是当前代码版本记下的契约引用（Gitee #IL2RJB）：代码 ← 契约 ← AD。
+	// nil 表示这一版代码没有按已确认契约生成（或还没有代码版本）：页面据此说「判不了 / 回退」，
+	// 不冒充用过契约。
+	CodeContract *codeContractView `json:"codeContract,omitempty"`
+}
+
+// codeContractView 是追溯链在页面上的形状：只给读，不参与任何判定。
+type codeContractView struct {
+	T    string `json:"t"`
+	V    string `json:"v"`
+	Unit string `json:"unit,omitempty"`
+	By   string `json:"by,omitempty"`
+	At   string `json:"at,omitempty"`
+	// Code 是记下这条引用的代码版本号：追溯链的起点。
+	Code string `json:"code,omitempty"`
+}
+
+// codeContractOf 取单元当前代码版本上的契约引用。
+//
+// 取「最新一版代码」而不是「提交里那一版」：方案页读的是工作区的最新结论，
+// 与版本线同一口径；历史版本的追溯按版本线自己看。
+func codeContractOf(v *store.View) *codeContractView {
+	if v == nil {
+		return nil
+	}
+	code, ok := domain.LatestVersion(v.Versions, domain.Code)
+	if !ok || code.Contract == nil {
+		return nil
+	}
+	c := code.Contract
+	return &codeContractView{T: string(c.T), V: c.V, Unit: c.Unit, By: c.By, At: c.At, Code: code.V}
 }
 
 // adDependencyCheck 是「结构化依赖能不能在蓝图上对上」的结论。
@@ -166,7 +197,7 @@ func (s *Server) adStructure(w http.ResponseWriter, r *http.Request, c reqCtx) e
 	}
 	out := adStructureView{
 		Artifact: string(domain.AD), Version: ver.V, Resolution: res, Blueprint: check,
-		CanConfirm: c.can(ActAcceptProto),
+		CanConfirm: c.can(ActAcceptProto), CodeContract: codeContractOf(v),
 	}
 	switch {
 	case !c.can(ActAcceptProto):
@@ -296,6 +327,9 @@ type adVersionView struct {
 	Text    string              `json:"text,omitempty"`
 	Stored  *domain.ADContract  `json:"stored,omitempty"`
 	Res     domain.ADResolution `json:"resolution"`
+	// CodeContract 是当前代码版本的契约引用；看历史 AD 时也一并给出，
+	// 免得读旧版时溯源条凭空消失。
+	CodeContract *codeContractView `json:"codeContract,omitempty"`
 }
 
 // adVersionStructure 是 GET /api/artifacts/ad-structure/version?v=：看历史版本的结构。
@@ -320,7 +354,7 @@ func (s *Server) adVersionStructure(w http.ResponseWriter, r *http.Request, c re
 	}
 	writeJSON(w, http.StatusOK, adVersionView{
 		Version: ver.V, Text: ver.MD, Stored: ver.Structured,
-		Res: domain.ResolveADStructure(c.PBC, ver),
+		Res: domain.ResolveADStructure(c.PBC, ver), CodeContract: codeContractOf(v),
 	})
 	return nil
 }

@@ -1802,6 +1802,7 @@ const acMap = computed(() => {
       :code-version="code.v || ''"
       :code-source="code.source || ''"
       :derived-from="code.df || []"
+      :contract="code.contract || null"
       :manual-base="code.base || ''"
       :changed-count="(code.changed || []).length"
       :dirty="dirty"

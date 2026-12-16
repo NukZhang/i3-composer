@@ -8,6 +8,7 @@ import { icon } from '../icons.js';
 import { latest, findVer, drafts, staleList, kindCls, kindText, PLAN_ARTS, ART, nextCommitNo, nextTag } from '../derive.js';
 import {
   authorityMeta,
+  dddLayerMeta,
   conflictText,
   countsText,
   dependencyState,
@@ -236,6 +237,8 @@ const adDeps = computed(() =>
   reading.value ? { state: 'unknown', text: '判不了', detail: '读的是历史版本：依赖核对只对最新版做，历史版本不重判', tone: 't-gray' }
     : dependencyState(adStruct.value && adStruct.value.blueprint),
 );
+// 代码 ← 契约 ← AD（#IL2RJB）：接口给出代码版本的契约引用，页面只换一句话显示。
+const adContractTrace = computed(() => dddLayerMeta(adStruct.value && adStruct.value.codeContract));
 const adTitle = computed(() =>
   structureTitle(reading.value || (adStruct.value && adStruct.value.version), adRes.value),
 );
@@ -816,7 +819,18 @@ onUnmounted(stopAIPoll);
               <span class="mono small" style="flex: 1">{{ d.ref }}</span>
             </div>
           </div>
-          <details class="ad-struct-json">
+          <!-- 契约 → 代码追溯（Gitee #IL2RJB）：代码 ← 契约 ← AD 读在方案页既有结构区块里，不加新区域。 -->
+        <div class="small muted" style="margin: 6px 0" data-testid="ad-contract-trace">
+          <template v-if="adStruct && adStruct.codeContract">
+            <span class="tag" :class="adContractTrace.tone">{{ adContractTrace.text }}</span>
+            <span style="margin-left: 6px">{{ adContractTrace.detail }}</span>
+          </template>
+          <template v-else>
+            <span class="tag t-gray">契约 → 代码：判不了</span>
+            <span style="margin-left: 6px">还没有按契约生成的代码版本</span>
+          </template>
+        </div>
+        <details class="ad-struct-json">
             <summary class="small muted">按字段看结构（生成上下文里的那一份）</summary>
             <pre class="ad-struct-pre">{{ adStructureJSON }}</pre>
           </details>

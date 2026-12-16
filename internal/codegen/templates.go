@@ -59,7 +59,12 @@ const adTmpl = `# {{UNIT}} · {{TITLE}} · 技术设计
 > 由 X-全栈工程师生成 · {{AT}}
 
 ## 1. 结构
-单库 + 领域聚合：{{UNIT}} 的读模型与写模型同库，靠幂等键与状态分区。
+单库 + 领域聚合，按 DDD 基本分层落地：domain/（实体、值对象、仓储接口）→
+application/（用例）→ interfaces/（路由、DTO、事件）→ infrastructure/（仓储实现）。
+{{UNIT}} 的读模型与写模型同库，靠幂等键与状态分区。
+
+**边界：不做 Event Sourcing，不做 CQRS。** 状态由仓储直接读写，没有事件溯源流，
+也没有读写模型分离——这是本仓库代码生成的固定边界（Gitee #IL2RJB）。
 
 ## 2. 关键设计
 ### 2.1 幂等
@@ -84,6 +89,7 @@ const adTmpl = `# {{UNIT}} · {{TITLE}} · 技术设计
 
 ## 4. 不做什么
 - 不引入外部依赖：不装包、不连外网，构建产物可离线复算。
+- 不做 Event Sourcing，不做 CQRS：事件只用于跨单元通知，不承担状态重建。
 `
 
 const atTmpl = `# {{UNIT}} · {{TITLE}} · 验收标准

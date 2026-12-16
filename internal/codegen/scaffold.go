@@ -86,7 +86,9 @@ func (s Spec) scaffoldDocs() map[domain.Artifact]string {
 	if len(criteria) == 0 {
 		backlog.WriteString("- [ ] 与 BA 确认验收口径，补业务实现和测试。\n")
 	}
-	design := "数据模型和业务接口待实现。生成的服务只提供健康检查。"
+	design := "数据模型和业务接口待实现。生成的服务只提供健康检查。\n\n" +
+		"分层按 DDD 基本分层（domain / application / interfaces / infrastructure）；\n" +
+		"**不做 Event Sourcing，不做 CQRS**：状态由仓储直接读写，事件只用于跨单元通知。"
 	if s.Kind == "agent" {
 		design = "生成制品为编排定义。业务节点和评测用例待补。"
 	}

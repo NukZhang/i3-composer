@@ -11,7 +11,8 @@
 1. **100% 还原上传原型**：若单元已上传 HTML 原型，禁止丢弃原型去写简陋占位表单；必须完整保留原型的 CSS、布局、菜单结构、表单分组与交互反馈，通过轻量级运行时桥接或组件化方式将原型动作接入真实后端 REST API 与服务端持久化（刷新页面 F5 数据不丢失）。
 2. **严格遵守 AD 技术栈、三层架构与真实数据库落库边界**：AD 声明 `Vue 3 + Java Spring Boot 3` 时必须交付可离线 `vite build`、`mvn -o test`、`mvn -o package` 的真实前后端工程，不引入离线仓库缺失的第三方依赖；后端必须严格采用 `Controller → Service → Repository` 三层分层，通过真实 JDBC（`NamedParameterJdbcTemplate`、`TransactionTemplate`）与幂等 SQL 迁移脚本（`db/migration/common/V001__init_schema.sql`）读写数据库（默认文件型 H2 Oracle 兼容模式，环境变量 `DM_JDBC_URL`/`DM_DRIVER_CLASS_NAME` 无缝切换达梦 DM8），并落实乐观锁（`opt_version` 冲突返回 `409 Conflict`）与 `BigDecimal` 十进制字符串序列化（ADR-01）。**严禁**使用内存 `List`/`Map` 或 `/tmp/*.json` 临时文件替代数据库；AD 声明 `Go` 或 `Node.js 24` 时同理严格对齐。
 3. **聚焦指定 User Story 并闭环后端逻辑**：围绕当前 Story 与子任务完整实现输入校验（必填、十进制非负金额、比例合计上限、唯一性等）、幂等键（`Idempotency-Key` 查库去重）、状态流转（草稿/待审批/通过/退回/修订）、不可变版本快照表（`inv_record_version`）、同事务原子联动作业（如 FG-03 转入 FG-02）、模板下载/导出与真实审计表（`sys_audit_log`）。
-4. **部署契约就绪**：服务监听地址必须服从部署器通过环境变量 `ADDR` 分配的回环端口（Spring Boot 用高优先级 System Property 覆盖配置文件端口），启动后向 stderr 输出 `listen=<host>:<port>`，并提供 `GET /healthz`（执行 `SELECT 1` 数据库连通探针，HTTP 200 返回 `db: "ok"`）与 `GET /api/v1/meta`（返回真实技术栈与 `prototypeRestored` 标识）。
+4. **契约先行 + DDD 基本分层（Gitee #IL2RJB）**：以已确认的结构化 AD 契约（接口方法/路径/入参出参/错误码、事件主题/方向/载荷、数据模型实体/字段/关系）作为代码的唯一依据，逐条落成路由、DTO、错误码常量、事件主题与载荷结构、实体与仓储接口；契约缺字段或自相矛盾时先回到 AD 补契约，不要在代码里自行补全。跨单元只经契约声明的 API 或事件，禁止引用其它单元的内部包。**明确不做 Event Sourcing，也不做 CQRS**：事件只用于跨单元通知，状态由仓储直接读写，不建事件溯源流、不拆读写模型。
+5. **部署契约就绪**：服务监听地址必须服从部署器通过环境变量 `ADDR` 分配的回环端口（Spring Boot 用高优先级 System Property 覆盖配置文件端口），启动后向 stderr 输出 `listen=<host>:<port>`，并提供 `GET /healthz`（执行 `SELECT 1` 数据库连通探针，HTTP 200 返回 `db: "ok"`）与 `GET /api/v1/meta`（返回真实技术栈与 `prototypeRestored` 标识）。
 
 ## 输出格式
 
@@ -24,7 +25,8 @@
   3. 数据源、SQL 迁移脚本、事务原子性与乐观锁（H2/DM8 兼容迁移登记、`TransactionTemplate` 事务边界、`opt_version` 409 冲突保护、`BigDecimal` 字符串精度）；
   4. 业务规则、输入校验、幂等与越权边界覆盖；
   5. 持久化与刷新恢复（F5 不丢数据、重启后数据仍在库中、跨角色状态一致）；
-  6. 自动化测试覆盖与部署契约（`ADDR`、`listen=`、`/healthz` 含 `SELECT 1` DB 探针）。
+  6. DDD 基本分层与契约对齐（每条契约接口/事件/实体都有落点，无跨单元内部包引用，未引入 ES / CQRS）；
+  7. 自动化测试覆盖与部署契约（`ADDR`、`listen=`、`/healthz` 含 `SELECT 1` DB 探针）。
 - `## 待验证`：给出建议执行的构建、测试与端到端核验命令及预期结果，标明仍需验证的依赖或假设。明确要求只出代码时遵循该交付格式。
 
 ## 验收标准

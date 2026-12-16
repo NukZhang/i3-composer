@@ -1,0 +1,269 @@
+{
+ "pbc": "fee3",
+ "versions": {
+  "ad": [
+   {
+    "v": "1.0.1",
+    "st": "superseded",
+    "source": "手动编辑",
+    "note": "DDD 契约真实验收",
+    "contract": null,
+    "structuredConfirmed": null,
+    "files": []
+   },
+   {
+    "v": "1.0.2",
+    "st": "superseded",
+    "source": "手动编辑",
+    "note": "确认 DDD 契约",
+    "contract": null,
+    "structuredConfirmed": true,
+    "files": []
+   },
+   {
+    "v": "1.0.3",
+    "st": "superseded",
+    "source": "手动编辑",
+    "note": "保留人工制品内容，按上游最新版本更新引用",
+    "contract": null,
+    "structuredConfirmed": true,
+    "files": []
+   },
+   {
+    "v": "1.0.4",
+    "st": "accepted",
+    "source": "手动编辑",
+    "note": "保留人工制品内容，按上游最新版本更新引用",
+    "contract": null,
+    "structuredConfirmed": true,
+    "files": []
+   }
+  ],
+  "code": [
+   {
+    "v": "1.0.1",
+    "st": "superseded",
+    "source": "生成",
+    "note": "批量生成账单",
+    "contract": {
+     "t": "ad",
+     "v": "1.0.1",
+     "unit": "fee3",
+     "by": "PA",
+     "at": "12-16 06:48"
+    },
+    "structuredConfirmed": null,
+    "files": [
+     "README.md",
+     "ad-contract.json",
+     "app/gateway.go",
+     "app/gateway_test.go",
+     "cmd/service/main.go",
+     "domain/domain.go",
+     "domain/domain_test.go",
+     "domain/repository.go",
+     "go.mod",
+     "infrastructure/memory/repository.go",
+     "interfaces/events/bus_test.go",
+     "interfaces/events/events.go",
+     "interfaces/httpapi/dto.go",
+     "interfaces/httpapi/errors.go",
+     "interfaces/httpapi/router.go",
+     "interfaces/httpapi/router_test.go"
+    ]
+   },
+   {
+    "v": "1.0.2",
+    "st": "superseded",
+    "source": "重算",
+    "note": "按上游最新版本重算",
+    "contract": {
+     "t": "ad",
+     "v": "1.0.1",
+     "unit": "fee3",
+     "by": "PA",
+     "at": "12-16 06:48"
+    },
+    "structuredConfirmed": null,
+    "files": [
+     "README.md",
+     "ad-contract.json",
+     "app/gateway.go",
+     "app/gateway_test.go",
+     "cmd/service/main.go",
+     "domain/domain.go",
+     "domain/domain_test.go",
+     "domain/repository.go",
+     "go.mod",
+     "infrastructure/memory/repository.go",
+     "interfaces/events/bus_test.go",
+     "interfaces/events/events.go",
+     "interfaces/httpapi/dto.go",
+     "interfaces/httpapi/errors.go",
+     "interfaces/httpapi/router.go",
+     "interfaces/httpapi/router_test.go"
+    ]
+   },
+   {
+    "v": "1.0.3",
+    "st": "superseded",
+    "source": "重算",
+    "note": "按上游最新版本重算",
+    "contract": {
+     "t": "ad",
+     "v": "1.0.1",
+     "unit": "fee3",
+     "by": "PA",
+     "at": "12-16 06:48"
+    },
+    "structuredConfirmed": null,
+    "files": [
+     "README.md",
+     "ad-contract.json",
+     "app/gateway.go",
+     "app/gateway_test.go",
+     "cmd/service/main.go",
+     "domain/domain.go",
+     "domain/domain_test.go",
+     "domain/repository.go",
+     "go.mod",
+     "infrastructure/memory/repository.go",
+     "interfaces/events/bus_test.go",
+     "interfaces/events/events.go",
+     "interfaces/httpapi/dto.go",
+     "interfaces/httpapi/errors.go",
+     "interfaces/httpapi/router.go",
+     "interfaces/httpapi/router_test.go"
+    ]
+   },
+   {
+    "v": "1.0.4",
+    "st": "superseded",
+    "source": "重算",
+    "note": "按上游最新版本重算",
+    "contract": {
+     "t": "ad",
+     "v": "1.0.1",
+     "unit": "fee3",
+     "by": "PA",
+     "at": "12-16 06:48"
+    },
+    "structuredConfirmed": null,
+    "files": [
+     "README.md",
+     "ad-contract.json",
+     "app/gateway.go",
+     "app/gateway_test.go",
+     "cmd/service/main.go",
+     "domain/domain.go",
+     "domain/domain_test.go",
+     "domain/repository.go",
+     "go.mod",
+     "infrastructure/memory/repository.go",
+     "interfaces/events/bus_test.go",
+     "interfaces/events/events.go",
+     "interfaces/httpapi/dto.go",
+     "interfaces/httpapi/errors.go",
+     "interfaces/httpapi/router.go",
+     "interfaces/httpapi/router_test.go"
+    ]
+   },
+   {
+    "v": "1.0.5",
+    "st": "superseded",
+    "source": "重算",
+    "note": "按上游最新版本重算",
+    "contract": {
+     "t": "ad",
+     "v": "1.0.1",
+     "unit": "fee3",
+     "by": "PA",
+     "at": "12-16 06:48"
+    },
+    "structuredConfirmed": null,
+    "files": [
+     "README.md",
+     "ad-contract.json",
+     "app/gateway.go",
+     "app/gateway_test.go",
+     "cmd/service/main.go",
+     "domain/domain.go",
+     "domain/domain_test.go",
+     "domain/repository.go",
+     "go.mod",
+     "infrastructure/memory/repository.go",
+     "interfaces/events/bus_test.go",
+     "interfaces/events/events.go",
+     "interfaces/httpapi/dto.go",
+     "interfaces/httpapi/errors.go",
+     "interfaces/httpapi/router.go",
+     "interfaces/httpapi/router_test.go"
+    ]
+   },
+   {
+    "v": "1.0.6",
+    "st": "accepted",
+    "source": "重算",
+    "note": "按上游最新版本重算",
+    "contract": {
+     "t": "ad",
+     "v": "1.0.1",
+     "unit": "fee3",
+     "by": "PA",
+     "at": "12-16 06:48"
+    },
+    "structuredConfirmed": null,
+    "files": [
+     "README.md",
+     "ad-contract.json",
+     "app/gateway.go",
+     "app/gateway_test.go",
+     "cmd/service/main.go",
+     "domain/domain.go",
+     "domain/domain_test.go",
+     "domain/repository.go",
+     "go.mod",
+     "infrastructure/memory/repository.go",
+     "interfaces/events/bus_test.go",
+     "interfaces/events/events.go",
+     "interfaces/httpapi/dto.go",
+     "interfaces/httpapi/errors.go",
+     "interfaces/httpapi/router.go",
+     "interfaces/httpapi/router_test.go"
+    ]
+   }
+  ]
+ },
+ "test": {
+  "id": "US-01",
+  "commit": "1.0.1",
+  "pass": 6,
+  "total": 6,
+  "sandbox": "8ba7ec6d7bc06b68431e37f767cf18d7a8a8c7c0f0f233d5b9d8072f9ad8c32e",
+  "at": "2026-12-16T06:49:02Z",
+  "by": "x-qa"
+ },
+ "commits": [
+  {
+   "no": "1.0.1",
+   "digest": "sha256:e9349e559b55d31ca965b83e1cc24c0c3ddbc13078f3ad6efb1e1628a7fe2f27",
+   "tree": {
+    "ad": "1.0.4",
+    "at": "1.0.4",
+    "backlog": "1.0.5",
+    "code": "1.0.6",
+    "prd": "1.0.1",
+    "proto": "1.0.2"
+   }
+  }
+ ],
+ "builds": {
+  "1.0.1": "sha256:e9349e559b55d31ca965b83e1cc24c0c3ddbc13078f3ad6efb1e1628a7fe2f27"
+ },
+ "items": {
+  "US-01": {
+   "run": "verified",
+   "step": 6
+  }
+ }
+}

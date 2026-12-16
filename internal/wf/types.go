@@ -36,6 +36,8 @@ type GenerationInput struct {
 	// ADContract 是已确认的结构化 AD 契约（Gitee #IL2RJA）：只有人确认且校验通过时才有值。
 	// 代码生成以它为准；nil 表示回退到 ADText，回退原因写在 ADStructure。
 	ADContract *domain.ADContract `json:"adContract,omitempty"`
+	// ADVersion 是这一版 AD 的版本号：契约的追溯链要写清「代码 ← 契约 ← 哪一版 AD」。
+	ADVersion string `json:"adVersion,omitempty"`
 	// ADStructure 是「这一版 AD 的契约以谁为准」的结论（含未确认草稿与回退原因）。
 	ADStructure   *domain.ADResolution `json:"adStructure,omitempty"`
 	ProtoDigest   string

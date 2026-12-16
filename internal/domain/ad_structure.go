@@ -366,7 +366,11 @@ func NormalizeADContract(c ADContract) ADContract {
 	for _, e := range c.Events {
 		e.Name = strings.TrimSpace(e.Name)
 		e.Topic = strings.TrimSpace(e.Topic)
-		e.Direction = NormalizeEventDirection(e.Direction)
+		// 空方向保持空：确认与生成都要能说「这一条没写方向」，
+		// 不能把「没写」悄悄收敛成「发布」（Gitee #IL2RJB）。
+		if strings.TrimSpace(e.Direction) != "" {
+			e.Direction = NormalizeEventDirection(e.Direction)
+		}
 		e.Payload = strings.TrimSpace(e.Payload)
 		out.Events = append(out.Events, e)
 	}
