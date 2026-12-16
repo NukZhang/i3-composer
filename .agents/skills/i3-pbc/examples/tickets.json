@@ -1,0 +1,11 @@
+{
+  "story": "EXAMPLE-02",
+  "title": "维修工单",
+  "entity": "Ticket",
+  "slug": "tickets",
+  "fields": [["summary","故障描述","text"],["priority","优先级","int"]],
+  "roles": {"dispatcher":"all","technician":"scope"},
+  "writers": ["technician"],
+  "fixtures": [["A","east","电梯检修",2],["B","west","空调维护",1]],
+  "cases": [["AC1","dispatcher","hq",["A","B"]],["AC2","technician","east",["A"]]]
+}

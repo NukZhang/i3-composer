@@ -1,0 +1,40 @@
+apiVersion: i3/v1
+kind: PBC
+metadata:
+  id: "@@slug@@"
+  name: "@@title@@"
+  version: "0.1.0"
+architecture:
+  frontend: vue3-typescript
+  backend: spring-boot-3-java21
+  persistence: {provider: mysql8, access: jdbc, migration: flyway}
+  runtime: dapr
+modules: ["@@module@@"]
+capabilities:
+  detailCache: {api: state, required: false}
+@@write@@
+  messaging: {api: pubsub, topic: "@@slug@@.created", delivery: at-least-once}
+@@end@@
+contracts:
+  openapi: contracts/openapi/api.json
+  input: pbc.json
+development:
+  story: "@@story@@"
+  instructions: AGENTS.md
+  specification: specs/001-@@module@@/spec.md
+verification:
+  build: scripts/build.sh
+  e2e: node tests/e2e/verify.cjs
+  migrationGuard: python3 tests/integration/check_guards.py
+  visual: node tests/visual/compare.cjs
+  integration: scripts/ci.sh
+specification:
+  engine: speckit
+  constitution: .specify/memory/constitution.md
+  features: specs/
+  current: .specify/feature.json
+integrations:
+  catalog: integrations.yaml
+  guide: docs/integrations/README.md
+  bindings: deploy/bindings/
+  check: python3 scripts/validate-integrations.py

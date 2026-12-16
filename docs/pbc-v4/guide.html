@@ -1,0 +1,419 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>新建 PBC 操作手册 · V4</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#173147;font:16px/1.8 system-ui,"PingFang SC",sans-serif;background:#f5f8fa}main{margin-left:288px;max-width:980px;background:white;padding:52px 5vw 90px;overflow-wrap:anywhere}nav{position:fixed;left:0;top:0;width:288px;padding:42px 24px;height:100vh;background:#112e42;color:#68e2cb;overflow:auto}nav a{display:block;text-decoration:none;color:white;padding:13px 2px;border-bottom:1px solid #315065;font-size:14px}nav a:hover{color:#68e2cb}h1,h2,h3{line-height:1.4}h1{font-size:36px;margin:8px 0 24px}h2{color:#006c66;border-top:2px solid #77c8ba;padding-top:22px;margin-top:54px;scroll-margin-top:18px}h3{margin-top:34px}b{letter-spacing:2px;font-size:13px}main b{color:#00766e}table{width:100%;border-collapse:collapse;font-size:14px;table-layout:fixed}td,th{border-bottom:1px solid #dce5ed;text-align:left;padding:10px;vertical-align:top}th{background:#e7f5f2}td:first-child{font-weight:600}pre{color:#f2fbff;background:#122e42;border-radius:8px;padding:18px;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.65 monospace}button{float:right;margin:0 0 6px 12px;background:#20546a;color:white;border:0;border-radius:5px;padding:6px 11px;cursor:pointer}
+@media(max-width:860px){nav{position:static;width:100%;height:auto;padding:16px 5vw}nav a{padding:5px}main{margin:0;padding:24px 5vw}td,th{padding:5px}}
+@media print{nav,button{display:none}main{margin:0;padding:0;max-width:none}body,table{font-size:10pt;background:white}pre{font-size:9pt;background:#eff4f6;color:#123}h2,h3{break-after:avoid;margin-top:16px}tr,pre{break-inside:avoid}}
+</style><nav><b>i3 PBC / V4</b><a href="#s1">1. 选对工作区，安装一次即可</a><a href="#s2">2. 第一次练习，用供应商名录生成工程</a><a href="#s3">3. 正式项目，交给 AI 从业务资料生成</a><a href="#s4">4. 切换到新项目，核对首次交付</a><a href="#s5">5. 本地启动、登录和验收</a><a href="#s6">6. 第二个需求开始，使用 Spec Kit 增量开发</a><a href="#s7">7. 常见问题与交付检查</a></nav><main><b>开发操作手册　/　CODEX + SPEC KIT</b><h1>从零新建 PBC 项目</h1>
+<p>适用版本为 i3 PBC V4，面向使用 Codex 和 Spec Kit 的研发团队。以下命令适用于 macOS、Linux 的 Bash 或 Zsh。代码块标注“对话”的内容发给 Codex，其他命令在终端执行。每一步成功后再继续。</p>
+<p><strong>第一次使用</strong>，按第 1、2、4、5 节跑通供应商名录。<strong>正式立项</strong>，在新建工作区执行第 3 节的提示词，再打开生成的项目做验收。<strong>已有项目</strong>，直接看第 6 节。</p>
+<h2 id="s1">1. 选对工作区，安装一次即可</h2>
+<table>
+<thead>
+<tr>
+<th>打开的目录</th>
+<th>使用哪个入口</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>i3 Composer 仓库或专用新建工作区</td>
+<td>带 scripts/generate.py 的 $i3-pbc</td>
+<td>从资料新建独立工程</td>
+</tr>
+<tr>
+<td>已生成的 PBC 根目录</td>
+<td>项目内的 $i3-pbc 和 $speckit-*</td>
+<td>增量开发、联调、验收</td>
+</tr>
+<tr>
+<td>只有产品资料的空目录</td>
+<td>先在新建工作区打开这些资料</td>
+<td>无需先创建目标代码目录</td>
+</tr>
+</tbody></table>
+<p><strong>同名技能有两种用途。</strong> 新建工作区包含生成器和模板。生成的项目内含 10 个 Spec Kit 技能和 7 个 PBC 技能，其中 $i3-pbc 负责增量开发，不包含新建脚本。不要把生成器复制到每一个业务仓库。</p>
+<h3>已经使用本仓库</h3>
+<p>在 i3-composer 根目录执行以下命令。如果能找到脚本并通过测试，就跳过独立安装。其他同事从远端拉取的仓库未必包含本机尚未提交的技能。</p>
+<pre><code class="language-sh">export SKILL_DIR=&quot;$PWD/.agents/skills/i3-pbc&quot;
+test -f &quot;$SKILL_DIR/scripts/generate.py&quot; &amp;&amp; python3 -B &quot;$SKILL_DIR/scripts/test_generate.py&quot;
+</code></pre>
+<h3>同事第一次独立安装</h3>
+<p>将分发包里的 i3-pbc-skills-v4.zip 复制到 Downloads。以下命令使用新的独立工作区，避免覆盖之前的技能。若目录已存在，检查原有版本或换一个目录名。生成器只需要 Python 3.9+ 和完整技能包。</p>
+<pre><code class="language-sh">export FACTORY=&quot;$HOME/work/i3-pbc-factory&quot;
+mkdir -p &quot;$HOME/work&quot;
+mkdir &quot;$FACTORY&quot; &amp;&amp; mkdir -p &quot;$FACTORY/.agents/skills&quot; &amp;&amp;
+  unzip -q &quot;$HOME/Downloads/i3-pbc-skills-v4.zip&quot; -d &quot;$FACTORY/.agents/skills&quot;
+cd &quot;$FACTORY&quot;
+export SKILL_DIR=&quot;$PWD/.agents/skills/i3-pbc&quot;
+ls .agents/skills
+python3 -B &quot;$SKILL_DIR/scripts/test_generate.py&quot;
+</code></pre>
+<p>预期为七个并列的 i3-pbc 技能目录和测试 OK。保留 i3-pbc 内的 assets、bundle、extensions、examples、references、scripts。用 Codex 打开工作区根目录，新开对话，输入 $i3-pbc 确认技能可见。若使用现有生成器包且不含 suppliers.json，可使用手册随附的同名文件。</p>
+<h2 id="s2">2. 第一次练习，用供应商名录生成工程</h2>
+<p>在上一步的工作区和同一个终端执行。练习会在工作区旁边生成独立项目 suppliers-lab。目标必须尚不存在。重新练习请换名字。</p>
+<pre><code class="language-sh">export OUTPUT=&quot;$(dirname &quot;$PWD&quot;)/suppliers-lab&quot;
+export CONTRACT=&quot;$SKILL_DIR/examples/suppliers.json&quot;
+python3 -B &quot;$SKILL_DIR/scripts/generate.py&quot; &quot;$CONTRACT&quot; &quot;$OUTPUT&quot;
+</code></pre>
+<p>本例用两个角色覆盖全量查询、区域查询和新增。下面是可直接保存为 suppliers.json 的完整输入。</p>
+<pre><code class="language-json">{
+  &quot;story&quot;: &quot;SUP-001&quot;,
+  &quot;title&quot;: &quot;供应商名录&quot;,
+  &quot;entity&quot;: &quot;Supplier&quot;,
+  &quot;slug&quot;: &quot;suppliers&quot;,
+  &quot;fields&quot;: [[&quot;name&quot;,&quot;供应商名称&quot;,&quot;text&quot;],[&quot;rating&quot;,&quot;评级&quot;,&quot;int&quot;]],
+  &quot;ranges&quot;: {&quot;rating&quot;:[1,5]},
+  &quot;roles&quot;: {&quot;director&quot;:&quot;all&quot;,&quot;buyer&quot;:&quot;scope&quot;},
+  &quot;writers&quot;: [&quot;buyer&quot;],
+  &quot;fixtures&quot;: [[&quot;A&quot;,&quot;east&quot;,&quot;东区样例商户&quot;,3],[&quot;B&quot;,&quot;west&quot;,&quot;西区样例商户&quot;,5]],
+  &quot;cases&quot;: [[&quot;AC1&quot;,&quot;director&quot;,&quot;hq&quot;,[&quot;A&quot;,&quot;B&quot;]],[&quot;AC2&quot;,&quot;buyer&quot;,&quot;east&quot;,[&quot;A&quot;]]]
+}
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>输入</th>
+<th>编写方法</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>story、title</td>
+<td>真实故事编号和页面标题。记录来源版本，保留原验收编号</td>
+</tr>
+<tr>
+<td>entity、slug</td>
+<td>Java 类名前缀和资源名。slug 会影响 API 路径、表名、Dapr 应用 ID 和事件名</td>
+</tr>
+<tr>
+<td>fields</td>
+<td>按页面顺序填英文驼峰名、中文名、类型。基础生成器支持必填 text 和 int</td>
+</tr>
+<tr>
+<td>roles、writers</td>
+<td>all 表示全部，scope 表示登录人所属范围。writers 只控制新增。空数组生成只读模块</td>
+</tr>
+<tr>
+<td>fixtures</td>
+<td>每行依次为字符串 ID、所属范围、按 fields 排列的合成值。至少准备一条跨范围反例</td>
+</tr>
+<tr>
+<td>cases</td>
+<td>每行依次为验收编号、角色、登录范围、预期 ID 升序列表。覆盖每个角色，按原始需求确定预期</td>
+</tr>
+<tr>
+<td>可选字段</td>
+<td>ranges 限制整数范围，summary 指定整数汇总，scopes 提供范围显示名</td>
+</tr>
+</tbody></table>
+<p><strong>预期效果</strong>为 case1 能看到 A、B，不能新增。case2 只看到 A，可以新增，新增归 east。生成的接口是 /api/suppliers。没有 OA 表、回调和外部业务系统，仍有 MySQL、Dapr 缓存与消息依赖。</p>
+<p>若要练习 OA，在新建工作区另选一个目标，用以下命令替代上述生成命令。这个样例显式启用了 integrationProfile，其他业务请勿照搬。</p>
+<pre><code class="language-sh">export OUTPUT=&quot;$(dirname &quot;$PWD&quot;)/project-approval-lab&quot;
+python3 -B &quot;$SKILL_DIR/scripts/generate.py&quot; &quot;$SKILL_DIR/examples/project-management.json&quot; &quot;$OUTPUT&quot; --prototype &quot;$SKILL_DIR/examples/project-prototype&quot;
+</code></pre>
+<h2 id="s3">3. 正式项目，交给 AI 从业务资料生成</h2>
+<p>建议把产品资料和代码输出目录分开。以下以合同台账为例。将资料放在新建工作区的 inputs/contracts 下，不要提交真实账号、密钥或未脱敏的客户数据。</p>
+<pre><code class="language-text">i3-pbc-factory/
+  .agents/skills/
+  inputs/contracts/
+    PRD.md                  业务对象、操作、状态和范围
+    stories.md              Story、验收编号、正反例
+    dictionary.xlsx         字段、单位、精度、唯一性、枚举
+    permissions.md          角色、可见范围、写入权限
+    AD.md                   架构及运行环境（如有）
+    prototype/index.html    完整静态原型及本地资源（如有）
+    external/               脱敏接口文档、事件和回调样例（如有）
+contract-management/        生成后才出现，与工作区并列
+</code></pre>
+<p>资料可以合并在一份文档里。最少要能判断业务对象、哪些人能看和写、以及如何验收。给复杂查询补充关联粒度、排序、分页、合计与权限口径。无原型可先做功能，视觉还原标记为待验证。</p>
+<h3>对话一 · 先确认业务边界</h3>
+<pre><code class="language-text">$i3-pbc
+请从当前工作区 inputs/contracts/ 读取合同台账资料，先分析，不生成代码。
+按原 Story 和验收编号列出字段、角色、可见与禁止的数据、写入条件、接口、事件及外部依赖。
+指出 V4 生成器直接支持的部分、需要定制的部分和影响实现的待确认问题。
+请以资料为准，不沿用项目管理样例中的角色、字段或 OA 流程。
+</code></pre>
+<p>重点核对金额精度、角色范围、状态变更、接口归属、重复请求和异常处理。不要为了套用 int 类型自行把金额取整。单模块生成器可处理清单、搜索、排序、分页、详情、整数汇总和可选新增。编辑、删除、复杂关联、真实身份、多轮审批需要单独实现。</p>
+<h3>对话二 · 生成并补齐业务实现</h3>
+<pre><code class="language-text">$i3-pbc
+按已经确认的合同台账需求，在当前工作区旁边的新目录 ../contract-management 创建独立 PBC。
+将匹配首个业务模块的输入契约保存到 inputs/contracts/pbc.json，再运行 V4 生成器。
+如有完整原型，归档后按 $i3-pbc-prototype 转换为 Vue 组件，绑定服务端 API。
+将原始需求和验收编号映射到 docs 与 specs。检查项目宪法、规格、计划及任务。
+对生成器未覆盖的需求，按 Spec Kit 拆解并完成相应代码和测试。
+有外部依赖时用 $i3-pbc-integration 更新清单、契约、绑定、适配器和验证。
+不要覆盖已有目录。输出工程绝对路径、已完成项、待确认项、实际测试证据和未联调项。
+</code></pre>
+<p>若当前工作区只能写入内部目录，可先在另一个可写的新目录生成，再把完整目录连同隐藏文件放入独立仓库。已有 Git 仓库即使只有 .git 也不能直接作为输出目录，应在旁边生成后审查差异、合入所需文件。</p>
+<h3>可选 · 手动复现生成步骤</h3>
+<p>仅在尚未生成时执行。脚本读取已准备好的 JSON，不直接解析 PRD。原型目录需含 index.html 和本地静态资源，不能包含符号链接。没有原型就省略 --prototype 及其参数。</p>
+<pre><code class="language-sh">export OUTPUT=&quot;$(dirname &quot;$PWD&quot;)/contract-management&quot;
+python3 -B &quot;$SKILL_DIR/scripts/generate.py&quot; &quot;$PWD/inputs/contracts/pbc.json&quot; &quot;$OUTPUT&quot; --prototype &quot;$PWD/inputs/contracts/prototype&quot;
+</code></pre>
+<p>原型选项会归档文件并建立映射初稿。后续核对 docs/prototype/mapping.json，完成真实 Vue 组件、状态、权限及接口绑定，不能用原型数组代替服务端数据。多个业务模块共用一套应用入口、认证和迁移历史。第二个模块在现有项目中增量实现。</p>
+<h2 id="s4">4. 切换到新项目，核对首次交付</h2>
+<p>在 Codex <strong>重新打开生成的项目根目录</strong>。在终端进入实际输出路径。如果刚刚由 AI 生成，请将 OUTPUT 设置为它返回的绝对路径。新终端不会继承之前的变量。</p>
+<pre><code class="language-sh">cd &quot;${OUTPUT:?请先设置生成项目的绝对路径}&quot;
+pwd
+ls -a
+find .agents/skills -name SKILL.md | wc -l
+.specify/scripts/bash/check-prerequisites.sh --paths-only --json
+python3 scripts/validate-integrations.py
+python3 tests/integration/check_catalog.py
+python3 tests/integration/check_guards.py
+</code></pre>
+<p>预期技能数量为 17。核对 FEATURE_DIR 和对应 spec.md 标题。供应商示例为 specs/001-supplier，OA 样例默认是 specs/002-project-approval。</p>
+<table>
+<thead>
+<tr>
+<th>优先查看</th>
+<th>要核对的问题</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>AGENTS.md、.specify/memory/constitution.md</td>
+<td>AI 是否遵循本项目的权限、数据和工程约定</td>
+</tr>
+<tr>
+<td>pbc.yaml、pbc.json</td>
+<td>模块、资源名、字段和角色是否匹配。pbc.json 只保留初始输入</td>
+</tr>
+<tr>
+<td>specs/、docs/acceptance/traceability.md</td>
+<td>每条业务验收能否对应账号、数据、操作及反例</td>
+</tr>
+<tr>
+<td>contracts/openapi/api.json、database/migrations/common</td>
+<td>页面、接口、字段、表结构和授权是否一致</td>
+</tr>
+<tr>
+<td>integrations.yaml、deploy/bindings/</td>
+<td>哪些系统必须接入，方向、协议、契约、代码、凭据引用和失败策略是否明确</td>
+</tr>
+</tbody></table>
+<p>清单校验只检查格式与工程引用。真实身份系统、第三方 API 和客户网络的接通情况需要分别实测。把整个业务项目纳入版本管理时保留 .agents、.specify 和 specs，排除 .env、客户秘密和本地构建目录。</p>
+<h2 id="s5">5. 本地启动、登录和验收</h2>
+<p>以下步骤在生成的 PBC 根目录、同一终端完成。具体项目以生成的 RUN.md 为准。仅运行生成器不需要 Maven，编译时需要 JDK 21、Maven 3.9、Node 22+、npm。本地联调还需 Docker Compose v2、OpenSSL、curl 和可用的镜像及依赖下载源。Dapr 由 Compose 启动。</p>
+<h3>构建</h3>
+<pre><code class="language-sh">python3 --version
+java -version
+mvn -version
+node -v
+npm -v
+docker compose version
+docker info --format &#39;{{.ServerVersion}}&#39;
+sh scripts/build.sh
+</code></pre>
+<p>确认 Maven 使用 Java 21。构建过程先校验依赖清单和迁移，再生成前端并打进 Spring Boot JAR，最后检查正式 JAR 的 SQL 清单。本机缺少 Maven 时，可以先执行 npm 构建，再用标准 Maven 容器编译。以下为本地 Docker 备用命令，首次需要下载依赖，最后一行按实际资源名和版本调整。</p>
+<pre><code class="language-sh">python3 scripts/validate-integrations.py
+python3 scripts/migrations.py check
+(cd frontend &amp;&amp; npm ci &amp;&amp; npm run build)
+docker run --rm -u &quot;$(id -u):$(id -g)&quot; -e MAVEN_CONFIG=/tmp/maven -v &quot;$PWD:/src&quot; -w /src/backend maven:3.9-eclipse-temurin-21 mvn -Dmaven.repo.local=/tmp/m2 clean package
+python3 scripts/migrations.py check --jar backend/target/suppliers-0.1.0.jar
+</code></pre>
+<h3>启动独立环境</h3>
+<pre><code class="language-sh">export PBC_DATA_MODE=fixtures
+export COMPOSE_PROJECT_NAME=&quot;pbc-$PBC_DATA_MODE-$(openssl rand -hex 5)&quot;
+export PBC_DB_PASSWORD=$(openssl rand -hex 24)
+export PBC_SEED_PASSWORD=$(openssl rand -hex 20)
+export PBC_PORT=18080
+export BASE=&quot;http://127.0.0.1:$PBC_PORT&quot;
+if [ -f tests/mocks/oa.py ]; then export OA_TOKEN=$(openssl rand -hex 32); fi
+docker compose up -d
+curl --retry 30 --retry-all-errors --retry-delay 1 -fsS &quot;$BASE/healthz&quot;
+</code></pre>
+<p>返回 {&quot;status&quot;:&quot;ok&quot;} 表示应用能访问数据库。此时还没有测试账号。开发演示改用 demo 模式并重新创建独立项目。测试和演示均不要连接客户库。</p>
+<h3>显式装载合成数据</h3>
+<pre><code class="language-sh">PASS=$(python3 scripts/seed.py &quot;$PBC_DATA_MODE&quot;) &amp;&amp; export PASS
+</code></pre>
+<p>打开 <a href="http://127.0.0.1:18080">http://127.0.0.1:18080</a> ，在私密终端用 <code>printf &#39;%s\n&#39; &quot;$PASS&quot;</code> 查看临时口令。不要把口令粘贴到对话、工单或验收记录中。账号为 case1、case2 等，逐个对应 cases。每个实例只装载一次。自动验收前不要手工新增或提交审批，以免改变数据基准。</p>
+<h3>浏览器验收</h3>
+<p>使用新建的 fixtures 实例。已有 Playwright 与 Chromium 时可直接设置 NODE_PATH 和 CHROMIUM_PATH，并跳过下面前四行。</p>
+<pre><code class="language-sh">export PW_DIR=$(mktemp -d)
+npm install --prefix &quot;$PW_DIR&quot; playwright
+export NODE_PATH=&quot;$PW_DIR/node_modules&quot;
+&quot;$PW_DIR/node_modules/.bin/playwright&quot; install chromium
+if [ -f docs/prototype/manifest.json ]; then node tests/visual/compare.cjs; fi
+node tests/e2e/verify.cjs
+if [ -f tests/contracts/approval.py ]; then python3 tests/contracts/approval.py; fi
+if [ -f tests/contracts/approval.cjs ]; then node tests/contracts/approval.cjs; fi
+</code></pre>
+<p>先检查视觉再执行会写入数据的测试。视觉结果在 visual-results。无原型时该项为“判不了”。供应商示例应显示 AC1、AC2 通过和新增记录 ID。等待几秒后核对消息 data.id 和新增 ID，待发数应归零。以下命令仅针对可写的供应商示例。</p>
+<pre><code class="language-sh">docker compose exec -T redis redis-cli XRANGE suppliers.created - +
+docker compose exec -T mysql sh -c &#39;MYSQL_PWD=&quot;$MYSQL_PASSWORD&quot; mysql -upbc pbc -e &quot;SELECT id,created_at FROM biz_suppliers; SELECT COUNT(*) FROM pbc_outbox&quot;&#39;
+</code></pre>
+<p>OA 示例从项目详情提交一次审批，约两秒后刷新。测试脚本会操作 A 和 C，可选另一条记录手动体验。模拟成功与客户 OA 的真实联调要分别记录。</p>
+<h3>回收临时环境</h3>
+<p>仅对本次新建的临时环境执行。临时数据库和 Redis 数据会丢失，先保存必要的脱敏验收证据。</p>
+<pre><code class="language-sh">docker compose down
+unset PASS OA_TOKEN PBC_DB_PASSWORD PBC_SEED_PASSWORD COMPOSE_PROJECT_NAME PBC_DATA_MODE BASE PBC_PORT
+</code></pre>
+<h2 id="s6">6. 第二个需求开始，使用 Spec Kit 增量开发</h2>
+<p>在生成的业务项目根目录新开对话。先让 AI 核对已有规格与新需求。已有同一故事时直接继续相应任务，不重新生成项目。新故事可分次发送以下提示词，每步检查产物后再继续。</p>
+<pre><code class="language-text">$speckit-specify
+为供应商名录新增停用功能。采购员只能停用本区供应商，主管可查询所有记录。
+停用后保留历史信息，重复操作不得重复发事件。请整理正反验收用例。
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>下一步对话</th>
+<th>应检查的结果</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>$speckit-clarify</td>
+<td>有歧义时确认可见性、恢复规则、审计字段和事件语义</td>
+</tr>
+<tr>
+<td>$speckit-plan</td>
+<td>说明前端、API、权限、增量 SQL、外部依赖、兼容性及测试方案</td>
+</tr>
+<tr>
+<td>$speckit-tasks</td>
+<td>每个故事有可执行任务、文件定位和验证步骤</td>
+</tr>
+<tr>
+<td>$speckit-analyze</td>
+<td>检查遗漏、冲突与不能验收的需求</td>
+</tr>
+<tr>
+<td>$speckit-implement</td>
+<td>按已确认的方案和任务修改已有代码，并运行测试</td>
+</tr>
+<tr>
+<td>$i3-pbc-acceptance</td>
+<td>按原编号提供证据，区分本地、模拟、真实联调和未验证项</td>
+</tr>
+</tbody></table>
+<p>定位已有规格时先核实完整目录。例如回看供应商首个故事，可运行以下只读命令。</p>
+<pre><code class="language-sh">SPECIFY_FEATURE_DIRECTORY=specs/001-supplier .specify/scripts/bash/check-prerequisites.sh --paths-only --json
+</code></pre>
+<h3>按任务使用专项技能</h3>
+<table>
+<thead>
+<tr>
+<th>任务</th>
+<th>对话入口</th>
+<th>关键产物</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>业务查询、权限、写入</td>
+<td>$i3-pbc-backend</td>
+<td>controller、service、repository、DTO、模块测试</td>
+</tr>
+<tr>
+<td>表结构变化</td>
+<td>$i3-pbc-database</td>
+<td>新增 Flyway 脚本、迁移锁和升级验证</td>
+</tr>
+<tr>
+<td>HTML 还原</td>
+<td>$i3-pbc-prototype</td>
+<td>原型存档、字段映射、视觉基准</td>
+</tr>
+<tr>
+<td>页面与真实数据</td>
+<td>$i3-pbc-frontend</td>
+<td>Vue 组件、API、状态与异常交互</td>
+</tr>
+<tr>
+<td>外部系统</td>
+<td>$i3-pbc-integration</td>
+<td>清单、端口、适配器、契约、绑定和测试</td>
+</tr>
+<tr>
+<td>跨层验收</td>
+<td>$i3-pbc-acceptance</td>
+<td>每项结果、证据及遗留缺口</td>
+</tr>
+</tbody></table>
+<p><strong>数据库变更</strong>在业务仓库根目录执行。运行第一行后编辑新 SQL 并评审，再运行登记和校验。不要直接修改历史脚本或手工覆盖迁移锁。</p>
+<pre><code class="language-sh">python3 scripts/migrations.py new SUP002_add_disabled
+# 在此暂停，写好并核对新 SQL，再继续
+python3 scripts/migrations.py record
+python3 scripts/migrations.py check
+</code></pre>
+<p>已有可信集成提交且其中包含 database/migrations.lock.json 时，使用 <code>sh scripts/ci.sh &lt;目标提交SHA&gt;</code> 对照历史。首次建库没有该基线时使用构建和独立测试。生产发布前另外验证存量数据升级和备份恢复。正式环境按 deploy/ENVIRONMENTS.md 由独立作业迁移，禁止装载 demo 或 fixtures。</p>
+<p><strong>集成任务对话示例</strong></p>
+<pre><code class="language-text">$i3-pbc-integration
+请依据本项目 docs/external/erp/ 下已确认的供应商接口资料接入 ERP。
+先核对数据所有权、方向、认证、字段、幂等、超时与失败补偿。
+更新 integrations.yaml、contracts/external、模块 port、适配器及环境绑定。
+补充 Mock 和契约测试，未拿到真实环境时将客户联调标为 Unknown。
+</code></pre>
+<p>先核实上述资料路径。绑定文件采用 JSON 兼容 YAML，按客户和环境单独维护，只记录凭据引用。例命令为 <code>python3 scripts/validate-integrations.py --binding /实际路径/integrations.yaml --environment staging</code>。客户环境还要独立注入配置并进行网络、认证和业务联调。</p>
+<h2 id="s7">7. 常见问题与交付检查</h2>
+<table>
+<thead>
+<tr>
+<th>现象</th>
+<th>排查方式</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>找不到 $i3-pbc</td>
+<td>确认打开的根目录含 .agents/skills/i3-pbc/SKILL.md，检查是否多解压了一层，再新开对话</td>
+</tr>
+<tr>
+<td>找不到 generate.py</td>
+<td>当前很可能是已生成的业务工程。回到新建工作区，重新设置 SKILL_DIR</td>
+</tr>
+<tr>
+<td>提示缺少技能或 bundle</td>
+<td>重新在空目录解压完整技能包，检查七个兄弟目录和隐藏目录</td>
+</tr>
+<tr>
+<td>输出目录已存在</td>
+<td>换空路径，在旁边生成后审查差异。不要删除已有项目重试</td>
+</tr>
+<tr>
+<td>契约校验失败</td>
+<td>对照 references/contract.md，检查未知键、字段类型、角色、范围及预期 ID 的顺序</td>
+</tr>
+<tr>
+<td>页面为空或不能登录</td>
+<td>核对健康检查、装载结果、账号范围和当前终端 PASS。不要向生产环境导入测试数据</td>
+</tr>
+<tr>
+<td>seed.py 拒绝执行</td>
+<td>核对本机 Unix socket、Docker 默认上下文、项目名和模式。远程 Docker 不适用，不要绕过检查</td>
+</tr>
+<tr>
+<td>端口被占用</td>
+<td>启动前更换 PBC_PORT，重新设置 BASE，浏览器也使用新端口</td>
+</tr>
+<tr>
+<td>原型比对失败</td>
+<td>核对入口、资源、字段映射、视口和数据是否被修改。没有客户基准不能声称已还原</td>
+</tr>
+<tr>
+<td>当前规格不对</td>
+<td>查看 .specify/feature.json，以完整的 SPECIFY_FEATURE_DIRECTORY 只读核对目录及标题</td>
+</tr>
+<tr>
+<td>OA 回调或外部依赖失败</td>
+<td>对照清单、原请求号、服务日志及绑定。排查时避免输出令牌。模拟通过不代表真实系统可用</td>
+</tr>
+</tbody></table>
+<p><strong>交付前逐项确认</strong></p>
+<ul>
+<li><input disabled="" type="checkbox"> 原始故事编号和验收项均可追溯，未混入其他项目的角色、页面、表或示例集成。</li>
+<li><input disabled="" type="checkbox"> 新工程可从干净目录构建。前端调用真实接口，服务端验证权限，正反用例均有证据。</li>
+<li><input disabled="" type="checkbox"> 迁移清单与 JAR 匹配，正式制品不含演示数据，增量变更验证过存量升级。</li>
+<li><input disabled="" type="checkbox"> 集成清单已核对，区分本地模拟、客户联调和生产验证。未验证项保留原因。</li>
+<li><input disabled="" type="checkbox"> 提交前检查隐藏目录、敏感配置、临时文件。按团队流程评审、合并和发布。</li>
+</ul>
+<p>创建工程不会自动接入 i3 Composer 直通流水线、创建远端仓库、提交代码或发布客户环境。</p>
+</main>
+<script>
+for(const code of document.querySelectorAll('pre code')){
+ const btn=document.createElement('button')
+ btn.innerText='复制'
+ btn.onclick=async()=>{
+ try{await navigator.clipboard.writeText(code.innerText);btn.innerText='已复制'}
+ catch{const r=document.createRange();r.selectNodeContents(code);getSelection().removeAllRanges();getSelection().addRange(r);btn.innerText='请手动复制'}
+ }
+ code.before(btn)
+}
+</script></html>

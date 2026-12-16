@@ -272,6 +272,7 @@ docs/                     术语表、ADR、白皮书、执行说明、前端接
 
 | 文档 | 内容 |
 |---|---|
+| [PBC V4 新建项目操作手册](docs/pbc-v4/README.md) | 技能安装、生成工程、Spec Kit 增量开发、联调与验收 |
 | [术语表](docs/glossary.md) | 锦程、智能应用工厂、交付单元、Agent、蓝图（Blueprint）、Backlog、Verify 等词的口径与代码对应物 |
 | [ADR-0001 产品命名](docs/adr/0001-product-name-jincheng.md) | 为什么叫「锦程」、对标 ServiceNow 的边界、代码标识为什么暂不改 |
 | [白皮书](docs/whitepaper.md) | 为什么做、怎么建模、架构、边界与路线图 |

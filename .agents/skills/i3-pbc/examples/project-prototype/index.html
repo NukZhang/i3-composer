@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>项目管理 · 列表原型</title><link rel="stylesheet" href="layout.css">
+</head>
+<body>
+<header><div>
+  <svg viewBox="0 0 36 36" aria-hidden="true"><path fill="#42e1b4" d="M2 8 18 1l16 7-16 7zM2 15l16 7 16-7v6l-16 7-16-7z"/><path fill="white" d="m2 24 16 7 16-7v4l-16 7-16-7z"/></svg>
+  <strong>业务工作台</strong><small>项目管理</small><button>退出</button>
+</div></header>
+<main>
+  <div class="heading"><h1>项目管理</h1><button class="primary"><span>＋ </span>新增</button></div>
+  <article>
+    <div class="tools">
+      <form><input type="search" placeholder="搜索关键字或所属范围"><button>查询</button></form>
+      <button>刷新</button><aside>匹配记录 · 预算（万元）合计 <b>7,550</b></aside>
+    </div>
+    <div class="scroll">
+      <table>
+        <thead><tr>
+          <th><button>项目编号 <span>↕</span></button></th>
+          <th><button>项目名称 <span>↕</span></button></th>
+          <th><button>负责人 <span>↕</span></button></th>
+          <th><button>阶段 <span>↕</span></button></th>
+          <th class="numeric"><button>预算（万元） <span>↕</span></button></th>
+          <th class="numeric"><button>进度（%） <span>↕</span></button></th>
+          <th>所属范围</th><th>操作</th>
+        </tr></thead>
+        <tbody>
+          <tr><td>PR-026</td><td>滨江智慧园区</td><td>许清</td><td>实施中</td>
+            <td class="numeric">1280</td><td class="numeric"><span class="meter"><progress max="100" value="68"></progress>68%</span></td>
+            <td>华东区</td><td><button class="link">详情</button></td></tr>
+          <tr><td>PR-027</td><td>南湾物流中心</td><td>陈安</td><td>验收中</td>
+            <td class="numeric">860</td><td class="numeric"><span class="meter"><progress max="100" value="92"></progress>92%</span></td>
+            <td>华南区</td><td><button class="link">详情</button></td></tr>
+          <tr><td>PR-028</td><td>城市数据平台</td><td>周敏</td><td>规划中</td>
+            <td class="numeric">540</td><td class="numeric"><span class="meter"><progress max="100" value="15"></progress>15%</span></td>
+            <td>华东区</td><td><button class="link">详情</button></td></tr>
+          <tr><td>PR-029</td><td>北辰储能一期</td><td>田野</td><td>实施中</td>
+            <td class="numeric">2300</td><td class="numeric"><span class="meter"><progress max="100" value="45"></progress>45%</span></td>
+            <td>华北区</td><td><button class="link">详情</button></td></tr>
+          <tr><td>PR-030</td><td>智造协同平台</td><td>沈言</td><td>已完成</td>
+            <td class="numeric">620</td><td class="numeric"><span class="meter"><progress max="100" value="100"></progress>100%</span></td>
+            <td>华东区</td><td><button class="link">详情</button></td></tr>
+          <tr><td>PR-031</td><td>港区仓储改造</td><td>王维</td><td>实施中</td>
+            <td class="numeric">860</td><td class="numeric"><span class="meter"><progress max="100" value="72"></progress>72%</span></td>
+            <td>华南区</td><td><button class="link">详情</button></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <footer><span>共 8 条</span><button disabled>上一页</button><span>1 / 2</span><button>下一页</button></footer>
+  </article>
+</main>
+</body></html>
