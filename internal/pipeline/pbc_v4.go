@@ -21,30 +21,27 @@ import (
 const v4Fence = "```i3-pbc-v4"
 
 // 契约随 AT 冻结。多故事共享一份 AT 时只选当前 Story，缺项不得改用其他模板。
-func v4Input(src codegen.JavaListSources) ([]byte, error) {
+func pbcInput(src codegen.JavaListSources, fence string) ([]byte, error) {
 	var selected []byte
-	blocks := strings.Split(strings.ReplaceAll(src.AT, "\r\n", "\n"), v4Fence)
+	blocks := strings.Split(strings.ReplaceAll(src.AT, "\r\n", "\n"), fence)
 	for _, block := range blocks[1:] {
 		raw, _, ok := strings.Cut(block, "\n```")
 		var header struct{ Story string }
 		if !ok || json.Unmarshal([]byte(raw), &header) != nil || header.Story == "" {
-			return nil, fmt.Errorf("AT 的 i3-pbc-v4 块缺少 story 或 JSON 无效")
+			return nil, fmt.Errorf("AT 的 PBC 块缺少 story 或 JSON 无效")
 		}
 		if header.Story != src.Story {
 			continue
 		}
 		if selected != nil {
-			return nil, fmt.Errorf("Story %s 存在重复的 V4 契约", src.Story)
+			return nil, fmt.Errorf("Story %s 存在重复的 PBC 契约", src.Story)
 		}
 		selected = []byte(raw)
-	}
-	if selected == nil && (len(blocks) > 1 || strings.Contains(strings.ToLower(src.AD), "i3-pbc-v4")) {
-		return nil, fmt.Errorf("AD 已选 i3-pbc-v4，请在 AT 补齐 %s 的 i3-pbc-v4 契约", src.Story)
 	}
 	return selected, nil
 }
 
-func generateV4(ctx context.Context, in wf.GenerationInput, src codegen.JavaListSources, raw []byte) (map[string]string, error) {
+func generatePBC(ctx context.Context, in wf.GenerationInput, src codegen.JavaListSources, raw []byte, v5 bool) (map[string]string, error) {
 	var spec struct {
 		Story, Entity, Slug, Title string
 		Fields                     [][]string
@@ -52,12 +49,12 @@ func generateV4(ctx context.Context, in wf.GenerationInput, src codegen.JavaList
 		Cases                      []json.RawMessage
 	}
 	if len(raw) > 256<<10 || json.Unmarshal(raw, &spec) != nil || len(spec.Cases) == 0 || len(spec.Cases) > 100 {
-		return nil, fmt.Errorf("V4 契约字段或用例无效")
+		return nil, fmt.Errorf("PBC 契约字段或用例无效")
 	}
 	route := "/api/" + spec.Slug
 	table := "biz_" + strings.ReplaceAll(spec.Slug, "-", "_")
 	if !slices.ContainsFunc(src.Data, func(d string) bool { return d == table || strings.HasPrefix(d, table+".") }) {
-		return nil, fmt.Errorf("V4 表 %s 不在当前 Story 数据范围内", table)
+		return nil, fmt.Errorf("PBC 表 %s 不在当前 Story 数据范围内", table)
 	}
 	for _, method := range []string{"GET", "POST"} {
 		if method == "POST" && len(spec.Writers) == 0 {
@@ -73,7 +70,7 @@ func generateV4(ctx context.Context, in wf.GenerationInput, src codegen.JavaList
 			}
 		}
 		if !found {
-			return nil, fmt.Errorf("V4 缺少 AD 声明 %s %s", method, route)
+			return nil, fmt.Errorf("PBC 缺少 AD 声明 %s %s", method, route)
 		}
 		if ad := in.ADContract; ad != nil && len(ad.APIs) > 0 {
 			found = false
@@ -89,11 +86,14 @@ func generateV4(ctx context.Context, in wf.GenerationInput, src codegen.JavaList
 	}
 	for _, field := range spec.Fields {
 		if len(field) != 3 || !strings.Contains(src.PRD, field[1]) || !strings.Contains(src.Prototype, field[1]) {
-			return nil, fmt.Errorf("V4 列名与冻结 PRD 或原型不符，请核对 %v", field)
+			return nil, fmt.Errorf("PBC 列名与冻结 PRD 或原型不符，请核对 %v", field)
 		}
 	}
 	base := in.Story.BaseCode
 	if len(base) > 0 {
+		if v5 || strings.Contains(base["pbc.yaml"], "access: mybatis-plus") || base["docs/story-index.json"] != "" {
+			return nil, fmt.Errorf("已有工程请指定 V5 增量操作，禁止全量覆盖")
+		}
 		if err := codegen.ValidateV4Base(base, src.Story); err != nil {
 			return nil, err
 		}
@@ -132,8 +132,12 @@ func generateV4(ctx context.Context, in wf.GenerationInput, src codegen.JavaList
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	// 仅执行镜像内的生成器及其固定检查，原型、契约和用户仓库都只能作为数据。
+	generate := []string{filepath.Join(root, "scripts/generate.py"), input, out, "--prototype", proto}
+	if v5 {
+		generate = append(generate, "--v5")
+	}
 	for _, args := range [][]string{
-		{filepath.Join(root, "scripts/generate.py"), input, out, "--prototype", proto},
+		generate,
 		{filepath.Join(out, "scripts/validate-integrations.py")},
 		{filepath.Join(out, "scripts/migrations.py"), "check"},
 	} {
@@ -141,7 +145,7 @@ func generateV4(ctx context.Context, in wf.GenerationInput, src codegen.JavaList
 		cmd.Dir = dir
 		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir}
 		if b, err := cmd.CombinedOutput(); err != nil {
-			return nil, fmt.Errorf("V4 %s 失败 %w %s", filepath.Base(args[0]), err, trimTail(string(b), 800))
+			return nil, fmt.Errorf("PBC %s 失败 %w %s", filepath.Base(args[0]), err, trimTail(string(b), 800))
 		}
 	}
 	files := map[string]string{}

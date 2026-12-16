@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="@@pkg@@.@@entity@@SqlMapper">
+  <resultMap id="row" type="@@pkg@@.@@entity@@Record">
+    <id column="id" property="id"/>
+    <result column="scope_label" property="scopeName"/>
+    @@results@@
+  </resultMap>
+  <sql id="visible">
+    FROM @@table@@ b LEFT JOIN pbc_scope s ON b.scope_key=s.scope_key WHERE 1=1
+    <if test="scope != null">AND b.scope_key=#{scope}</if>
+  </sql>
+  <sql id="filtered">
+    <include refid="visible"/>
+    <if test="q != null and q.length() > 0">
+      AND LOCATE(LOWER(#{q}), LOWER(CONCAT_WS(' ', b.id, @@search@@, s.display_name))) > 0
+    </if>
+  </sql>
+  <select id="totals" resultType="@@pkg@@.@@entity@@SqlMapper$Totals">
+    SELECT COUNT(*), @@sumSql@@ <include refid="filtered"/>
+  </select>
+  <sql id="columns">
+    b.id, @@search@@, COALESCE(s.display_name,CAST(b.scope_key AS CHAR(64))) AS scope_label
+  </sql>
+  <select id="page" resultMap="row">
+    SELECT <include refid="columns"/> <include refid="filtered"/>
+    ORDER BY <choose>
+      @@order@@
+      <otherwise>b.id</otherwise>
+    </choose>
+    <if test="desc">DESC</if>
+    <if test='sort != "id"'>, b.id ASC</if>
+    LIMIT #{size} OFFSET #{offset}
+  </select>
+  <select id="detail" resultMap="row">
+    SELECT <include refid="columns"/> <include refid="visible"/> AND b.id=#{id}
+  </select>
+</mapper>

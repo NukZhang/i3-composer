@@ -27,13 +27,31 @@ func (p *Pipeline) JavaStoryCode(ctx context.Context, in wf.GenerationInput) (ma
 	if err := codegen.ValidateJavaListSources(src); err != nil {
 		return nil, nil, err
 	}
-	raw, err := v4Input(src)
+	v5, err := pbcInput(src, v5Fence)
 	if err != nil {
 		return nil, nil, err
 	}
-	if raw != nil {
-		files, err := generateV4(ctx, in, src, raw)
+	raw, err := pbcInput(src, v4Fence)
+	if err != nil {
+		return nil, nil, err
+	}
+	if v5 != nil {
+		if raw != nil {
+			return nil, nil, fmt.Errorf("同一 Story 不能同时声明 V4 和 V5")
+		}
+		if len(snapshot.BaseCode) > 0 {
+			files, err := incrementPBC(ctx, in, src, v5)
+			return files, nil, err
+		}
+		files, err := generatePBC(ctx, in, src, v5, true)
 		return files, nil, err
+	}
+	if raw != nil {
+		files, err := generatePBC(ctx, in, src, raw, false)
+		return files, nil, err
+	}
+	if strings.Contains(strings.ToLower(src.AD), "i3-pbc-v") || strings.Contains(src.AT, "```i3-pbc-v") {
+		return nil, nil, fmt.Errorf("请补齐 %s 的 PBC 契约", src.Story)
 	}
 	if snapshot.BaseCode["pbc.yaml"] != "" {
 		return nil, nil, fmt.Errorf("已有 PBC 工程请按本地 Skill 增量开发，不能切换生成模板")

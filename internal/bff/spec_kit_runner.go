@@ -71,6 +71,9 @@ func (r bffSpecKitRunner) BeginWorkerStage(ctx context.Context, agentID, unit, s
 func v4StageContext(v *store.View) string {
 	ad, _ := domain.LatestVersion(v.Versions, domain.AD)
 	at, _ := domain.LatestVersion(v.Versions, domain.AT)
+	if strings.Contains(at.MD, "```i3-pbc-v5") || strings.Contains(strings.ToLower(ad.MD), "i3-pbc-v5") {
+		return "\nV5 按所选 Story 的契约、依赖和既有代码规划。先读 docs/story-index.json 和 specs，保留旧 API、权限、迁移和回归用例，核对变更范围和旧库升级。禁止自行补充未确认的业务规则。\n"
+	}
 	if !strings.Contains(at.MD, "```i3-pbc-v4") && !strings.Contains(strings.ToLower(ad.MD), "i3-pbc-v4") {
 		return ""
 	}

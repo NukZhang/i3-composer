@@ -1,6 +1,6 @@
 # 从零新建 PBC 项目
 
-适用版本为 i3 PBC V4，面向使用 Codex 和 Spec Kit 的研发团队。以下命令适用于 macOS、Linux 的 Bash 或 Zsh。代码块标注“对话”的内容发给 Codex，其他命令在终端执行。每一步成功后再继续。
+新工程请先读 [V5 增量开发](v5.md)。以下保留 V4 兼容操作，面向使用 Codex 和 Spec Kit 的研发团队。以下命令适用于 macOS、Linux 的 Bash 或 Zsh。代码块标注“对话”的内容发给 Codex，其他命令在终端执行。每一步成功后再继续。
 
 **第一次使用**，按第 1、2、4、5 节跑通供应商名录。**正式立项**，在新建工作区执行第 3 节的提示词，再打开生成的项目做验收。**已有项目**，直接看第 6 节。
 
@@ -12,7 +12,7 @@
 | 已生成的 PBC 根目录 | 项目内的 $i3-pbc 和 $speckit-* | 增量开发、联调、验收 |
 | 只有产品资料的空目录 | 先在新建工作区打开这些资料 | 无需先创建目标代码目录 |
 
-**同名技能有两种用途。** 新建工作区包含生成器和模板。生成的项目内含 10 个 Spec Kit 技能和 7 个 PBC 技能，其中 $i3-pbc 负责增量开发，不包含新建脚本。不要把生成器复制到每一个业务仓库。
+**同名技能有两种用途。** 新建工作区包含生成器和模板。生成的项目内含 10 个 Spec Kit 技能和 8 个 PBC 技能，其中 $i3-pbc 负责增量开发，不包含新建脚本。不要把生成器复制到每一个业务仓库。
 
 ### 已经使用本仓库
 
@@ -25,20 +25,20 @@ test -f "$SKILL_DIR/scripts/generate.py" && python3 -B "$SKILL_DIR/scripts/test_
 
 ### 同事第一次独立安装
 
-将分发包里的 i3-pbc-skills-v4.zip 复制到 Downloads。以下命令使用新的独立工作区，避免覆盖之前的技能。若目录已存在，检查原有版本或换一个目录名。生成器只需要 Python 3.9+ 和完整技能包。
+将分发包里的 i3-pbc-skills-v5.zip 复制到 Downloads。以下命令使用新的独立工作区，避免覆盖之前的技能。若目录已存在，检查原有版本或换一个目录名。生成器只需要 Python 3.9+ 和完整技能包。
 
 ```sh
 export FACTORY="$HOME/work/i3-pbc-factory"
 mkdir -p "$HOME/work"
 mkdir "$FACTORY" && mkdir -p "$FACTORY/.agents/skills" &&
-  unzip -q "$HOME/Downloads/i3-pbc-skills-v4.zip" -d "$FACTORY/.agents/skills"
+  unzip -q "$HOME/Downloads/i3-pbc-skills-v5.zip" -d "$FACTORY/.agents/skills"
 cd "$FACTORY"
 export SKILL_DIR="$PWD/.agents/skills/i3-pbc"
 ls .agents/skills
 python3 -B "$SKILL_DIR/scripts/test_generate.py"
 ```
 
-预期为七个并列的 i3-pbc 技能目录和测试 OK。保留 i3-pbc 内的 assets、bundle、extensions、examples、references、scripts。用 Codex 打开工作区根目录，新开对话，输入 $i3-pbc 确认技能可见。若使用现有生成器包且不含 suppliers.json，可使用手册随附的同名文件。
+预期为八个并列的 i3-pbc 技能目录和测试 OK。保留 i3-pbc 内的 assets、bundle、extensions、mybatis、incremental、examples、references、scripts。用 Codex 打开工作区根目录，新开对话，输入 $i3-pbc 确认技能可见。若使用现有生成器包且不含 suppliers.json，可使用手册随附的同名文件。
 
 ## 2. 第一次练习，用供应商名录生成工程
 
@@ -159,7 +159,7 @@ python3 tests/integration/check_catalog.py
 python3 tests/integration/check_guards.py
 ```
 
-预期技能数量为 17。核对 FEATURE_DIR 和对应 spec.md 标题。供应商示例为 specs/001-supplier，OA 样例默认是 specs/002-project-approval。
+预期技能数量为 18。核对 FEATURE_DIR 和对应 spec.md 标题。供应商示例为 specs/001-supplier，OA 样例默认是 specs/002-project-approval。
 
 | 优先查看 | 要核对的问题 |
 |---|---|
@@ -320,7 +320,7 @@ $i3-pbc-integration
 |---|---|
 | 找不到 $i3-pbc | 确认打开的根目录含 .agents/skills/i3-pbc/SKILL.md，检查是否多解压了一层，再新开对话 |
 | 找不到 generate.py | 当前很可能是已生成的业务工程。回到新建工作区，重新设置 SKILL_DIR |
-| 提示缺少技能或 bundle | 重新在空目录解压完整技能包，检查七个兄弟目录和隐藏目录 |
+| 提示缺少技能或 bundle | 重新在空目录解压完整技能包，检查八个兄弟目录和隐藏目录 |
 | 输出目录已存在 | 换空路径，在旁边生成后审查差异。不要删除已有项目重试 |
 | 契约校验失败 | 对照 references/contract.md，检查未知键、字段类型、角色、范围及预期 ID 的顺序 |
 | 页面为空或不能登录 | 核对健康检查、装载结果、账号范围和当前终端 PASS。不要向生产环境导入测试数据 |

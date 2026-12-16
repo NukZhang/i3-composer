@@ -558,7 +558,7 @@ func runAIReviewWithTools(
 	if files[codegen.V4Receipt] != "" {
 		// V4 同时核对跨层实现与验收证据，原 4096 上限会截断最终裁决。
 		limit = 8192
-		systemPrompt += "\n本次是 i3-pbc-v4 工程。按验收编号核对源码、权限、迁移和测试。查证时合并同类检索，保留最终输出轮次。区分真实业务证据与合成数据，未实测的外部依赖明确标注。所有必需评审章节保留，结论与依据尽量控制在 1200 字内。"
+		systemPrompt += "\n本次是 PBC 工程。增量变更查 docs/story-index.json 和 specs 下的 plan.json，并核对历史回归。按验收编号核对源码、权限、迁移和测试。查证时合并同类检索，保留最终输出轮次。区分真实业务证据与合成数据，未实测的外部依赖明确标注。所有必需评审章节保留，结论与依据尽量控制在 1200 字内。"
 	}
 	res, err := model.RunToolLoopDetailed(ctx, agentexec.ToolLoopConfig{
 		Model:        model.Name(),

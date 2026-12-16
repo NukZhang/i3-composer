@@ -66,7 +66,7 @@ class GeneratorTest(unittest.TestCase):
 
     def test_v4_opt_in_and_skill_bundle(self):
         generate(self.spec,self.out)
-        self.assertEqual(len(list(self.out.glob('.agents/skills/*/SKILL.md'))),17)
+        self.assertEqual(len(list(self.out.glob('.agents/skills/*/SKILL.md'))),18)
         self.assertEqual(json.loads((self.out/'integrations.yaml').read_text())['dependencies'],[])
         self.assertFalse(list(self.out.rglob('*Approval*.java')))
         self.assertTrue((self.out/'.specify/scripts/bash/check-prerequisites.sh').is_file())
