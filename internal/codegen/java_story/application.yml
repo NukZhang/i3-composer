@@ -1,0 +1,16 @@
+server:
+  address: 127.0.0.1
+  servlet:
+    session:
+      timeout: 30m
+      tracking-modes: cookie
+      cookie:
+        http-only: true
+        same-site: strict
+
+spring:
+  datasource:
+    url: ${DM_JDBC_URL:jdbc:h2:file:${I3_SPEC_DATA_DIR:${I3_DATA_DIR:./data}}/h2/app;MODE=MySQL;DATABASE_TO_UPPER=false}
+    driver-class-name: ${DM_DRIVER_CLASS_NAME:org.h2.Driver}
+    username: ${DM_USERNAME:sa}
+    password: ${DM_PASSWORD:}

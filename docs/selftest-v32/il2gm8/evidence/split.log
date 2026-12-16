@@ -1,0 +1,5 @@
+=== RUN   TestIL2GM8OriginalSignedScope
+    story_signed_source_test.go:112: 冻结阶段范围 core=true，限制角色拒绝清单，两种授权角色读取全量
+    story_signed_source_test.go:155: 原件生成测试 6/6，构建 sha256:d293133411de4a72ed43ed6e5fb82caa88d99961321c7ad555df99da86656cb4
+--- PASS: TestIL2GM8OriginalSignedScope (12.63s)
+PASS

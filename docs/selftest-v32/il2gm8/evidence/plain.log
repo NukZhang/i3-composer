@@ -1,0 +1,15 @@
+=== RUN   TestIL2GM8PlainDocuments
+=== RUN   TestIL2GM8PlainDocuments/asset-team_id
+    java_plain_test.go:49: Surefire 4/4 [com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_asset.StoryListTest.storyCase0 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_asset.StoryListTest.storyCase1 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_asset.StoryListTest.storyCase2 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_asset.StoryListTest.storyCase3]
+    java_plain_test.go:49: Boot jar sha256:fa3ec14588fc460f8d359ee634b9a254a19e5470c15ccac5359c851b5a6f9c4d，45820901 bytes
+=== RUN   TestIL2GM8PlainDocuments/asset-zone_id
+    java_plain_test.go:49: Surefire 4/4 [com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_asset.StoryListTest.storyCase0 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_asset.StoryListTest.storyCase1 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_asset.StoryListTest.storyCase2 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_asset.StoryListTest.storyCase3]
+    java_plain_test.go:49: Boot jar sha256:a48e69ac2fdb691f56b9e346a91aaa6b39c0d0358e8a8b6253a1ffbff9c9b763，45820902 bytes
+=== RUN   TestIL2GM8PlainDocuments/supplier-team_id
+    java_plain_test.go:49: Surefire 4/4 [com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_supplier.StoryListTest.storyCase0 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_supplier.StoryListTest.storyCase1 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_supplier.StoryListTest.storyCase2 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_supplier.StoryListTest.storyCase3]
+    java_plain_test.go:49: Boot jar sha256:d48c76a1626d4f26e3172a464adf1c450b765814e247996e96addc3cc14c920d，45820951 bytes
+--- PASS: TestIL2GM8PlainDocuments (30.76s)
+    --- PASS: TestIL2GM8PlainDocuments/asset-team_id (10.05s)
+    --- PASS: TestIL2GM8PlainDocuments/asset-zone_id (12.37s)
+    --- PASS: TestIL2GM8PlainDocuments/supplier-team_id (8.34s)
+PASS

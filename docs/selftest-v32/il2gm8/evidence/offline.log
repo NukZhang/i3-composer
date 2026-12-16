@@ -1,0 +1,45 @@
+=== RUN   TestIL2GM8SignedStoryPhase
+    java_story_signed_test.go:68: Surefire 6/6 [com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_project.StoryListTest.signedIdentityAndExpiration com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_project.StoryListTest.storyCase0 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_project.StoryListTest.storyCase1 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_project.StoryListTest.storyCase2 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_project.StoryListTest.storyCase3 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_project.StoryListTest.storyCase4]
+    java_story_signed_test.go:68: Boot jar sha256:99eeb7599b47e8c7b396616090c94be8b823c95916fc461dc54299d148270453，45824525 bytes
+--- PASS: TestIL2GM8SignedStoryPhase (10.78s)
+=== RUN   TestIL2GM8LegacyProjectsOffline
+=== RUN   TestIL2GM8LegacyProjectsOffline/before
+    java_story_test.go:43: Surefire 10/10 [healthzChecksDatabaseConnectivity optimisticLockConflictReturns409 investCrudPersistsToDatabaseAndValidatesInput schemaMigrationInitializedCoreTablesAndSeedData submitApproveLifecyclePersistsVersionsAndAuditLogs transferFg03ToFg02IsAtomicInDatabase idempotencyKeyPreventsDuplicateDatabaseRows runtimeStatePersistsToDatabaseTableAndSyncsInvestRecords exportCsvReturnsUtf8Csv runtimeStateFailsClosedOnCorruptedJsonAndPreservesRawPayload]
+    java_story_test.go:43: Boot jar sha256:644f083fd6ffab974db6a318818163a9dde47df4ab53cb81a31082123597771f，45850358 bytes
+=== RUN   TestIL2GM8LegacyProjectsOffline/cleaned
+    java_story_test.go:43: Surefire 3/3 [org.qa.archives.list_archive_entry.StoryListTest.storyCase0 org.qa.archives.list_archive_entry.StoryListTest.storyCase1 org.qa.archives.list_archive_entry.StoryListTest.storyCase2]
+    java_story_test.go:43: Boot jar sha256:deb2c1c9a1e97651e088bb9f2ce27eac20eb70e325e287d0e7e00c677225deab，45820679 bytes
+=== RUN   TestIL2GM8LegacyProjectsOffline/protected
+    java_story_test.go:43: Surefire 13/13 [com.gzw.supervision.SupervisionApplicationTest.healthzChecksDatabaseConnectivity com.gzw.supervision.SupervisionApplicationTest.optimisticLockConflictReturns409 com.gzw.supervision.SupervisionApplicationTest.investCrudPersistsToDatabaseAndValidatesInput com.gzw.supervision.SupervisionApplicationTest.schemaMigrationInitializedCoreTablesAndSeedData com.gzw.supervision.SupervisionApplicationTest.submitApproveLifecyclePersistsVersionsAndAuditLogs com.gzw.supervision.SupervisionApplicationTest.transferFg03ToFg02IsAtomicInDatabase com.gzw.supervision.SupervisionApplicationTest.idempotencyKeyPreventsDuplicateDatabaseRows com.gzw.supervision.SupervisionApplicationTest.runtimeStatePersistsToDatabaseTableAndSyncsInvestRecords com.gzw.supervision.SupervisionApplicationTest.exportCsvReturnsUtf8Csv com.gzw.supervision.SupervisionApplicationTest.runtimeStateFailsClosedOnCorruptedJsonAndPreservesRawPayload com.gzw.supervision.list_archive_entry.StoryListTest.storyCase0 com.gzw.supervision.list_archive_entry.StoryListTest.storyCase1 com.gzw.supervision.list_archive_entry.StoryListTest.storyCase2]
+    java_story_test.go:43: Boot jar sha256:0dce269990adf0e1bc50a30306cd3691d80881fd4b9070b88221a63878f8faab，45869200 bytes
+--- PASS: TestIL2GM8LegacyProjectsOffline (29.30s)
+    --- PASS: TestIL2GM8LegacyProjectsOffline/before (11.07s)
+    --- PASS: TestIL2GM8LegacyProjectsOffline/cleaned (8.87s)
+    --- PASS: TestIL2GM8LegacyProjectsOffline/protected (9.32s)
+=== RUN   TestIL2GM8NeutralScaffoldHasNoBusinessPass
+    java_story_test.go:61: 真实 Surefire 健康探针 1/1，scope=scaffold
+--- PASS: TestIL2GM8NeutralScaffoldHasNoBusinessPass (4.94s)
+=== RUN   TestIL2GM8JavaStoryGeneration
+=== RUN   TestIL2GM8JavaStoryGeneration/missing-inputs-and-template-mismatch
+=== RUN   TestIL2GM8JavaStoryGeneration/projects
+    java_story_test.go:253: Surefire 6/6 [com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_project.StoryListTest.storyCase0 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_project.StoryListTest.storyCase1 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_project.StoryListTest.storyCase2 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_project.StoryListTest.storyCase3 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_project.StoryListTest.storyCase4 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_project.StoryListTest.storyCase5]
+    java_story_test.go:253: Boot jar sha256:9ffdca9bd9375543f91e99f109436d92eb343baf11f640ef6ac20e1de3fe410f，45821089 bytes
+=== RUN   TestIL2GM8JavaStoryGeneration/instruments
+    java_story_test.go:253: Surefire 6/6 [com.i3.pbc.u9_pbc_a_e8419c71955acd8e.list_lab_instrument.StoryListTest.storyCase0 com.i3.pbc.u9_pbc_a_e8419c71955acd8e.list_lab_instrument.StoryListTest.storyCase1 com.i3.pbc.u9_pbc_a_e8419c71955acd8e.list_lab_instrument.StoryListTest.storyCase2 com.i3.pbc.u9_pbc_a_e8419c71955acd8e.list_lab_instrument.StoryListTest.storyCase3 com.i3.pbc.u9_pbc_a_e8419c71955acd8e.list_lab_instrument.StoryListTest.storyCase4 com.i3.pbc.u9_pbc_a_e8419c71955acd8e.list_lab_instrument.StoryListTest.storyCase5]
+    java_story_test.go:253: Boot jar sha256:1b4d632fa79a912977b5c608e26423bb88f39f075a91e8028f8bcdbc6aad0dae，45821126 bytes
+=== RUN   TestIL2GM8JavaStoryGeneration/project-role-change
+    java_story_test.go:253: Surefire 6/6 [com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_project.StoryListTest.storyCase0 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_project.StoryListTest.storyCase1 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_project.StoryListTest.storyCase2 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_project.StoryListTest.storyCase3 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_project.StoryListTest.storyCase4 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_project.StoryListTest.storyCase5]
+    java_story_test.go:253: Boot jar sha256:c417aed168f5238144f8a4c6af05de00ed6cd1e133d411a2c442c90c24b8d3fb，45821090 bytes
+=== RUN   TestIL2GM8JavaStoryGeneration/same-pbc-addition
+    java_story_test.go:253: Surefire 12/12 [com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_lab_instrument.StoryListTest.storyCase0 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_lab_instrument.StoryListTest.storyCase1 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_lab_instrument.StoryListTest.storyCase2 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_lab_instrument.StoryListTest.storyCase3 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_lab_instrument.StoryListTest.storyCase4 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_lab_instrument.StoryListTest.storyCase5 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_project.StoryListTest.storyCase0 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_project.StoryListTest.storyCase1 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_project.StoryListTest.storyCase2 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_project.StoryListTest.storyCase3 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_project.StoryListTest.storyCase4 com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_project.StoryListTest.storyCase5]
+    java_story_test.go:253: Boot jar sha256:eb8124fc6b2c8dd4490381f97ac700cb319e578ac2493f7a924f9dff02823b6e，45828181 bytes
+=== RUN   TestIL2GM8JavaStoryGeneration/role-assertion-must-fail
+    java_story_test.go:268: Surefire 5/6，失败用例 [com.i3.pbc.u9_pbc_a_2344e702dfefa704.list_project.StoryListTest.storyCase1]
+--- PASS: TestIL2GM8JavaStoryGeneration (46.84s)
+    --- PASS: TestIL2GM8JavaStoryGeneration/missing-inputs-and-template-mismatch (0.00s)
+    --- PASS: TestIL2GM8JavaStoryGeneration/projects (8.38s)
+    --- PASS: TestIL2GM8JavaStoryGeneration/instruments (11.69s)
+    --- PASS: TestIL2GM8JavaStoryGeneration/project-role-change (11.24s)
+    --- PASS: TestIL2GM8JavaStoryGeneration/same-pbc-addition (9.98s)
+    --- PASS: TestIL2GM8JavaStoryGeneration/role-assertion-must-fail (5.43s)
+PASS

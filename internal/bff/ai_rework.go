@@ -58,9 +58,9 @@ const (
    - 禁止破坏性 DDL（DROP TABLE、TRUNCATE TABLE、DELETE FROM 清表重建）；
    - JSON/快照与 Dapr State Store 持久化演进必须维护 schemaVersion 与向后兼容反序列化（严禁直接改名破坏老 JSON），反序列化异常必须 Fail-Closed 报错禁止 catch 后静默返回空 Map 或无条件清空重置种子数据，默认种子仅在独立哨兵不存在时写入一次；
    - 服务入口必须监听 SIGINT/SIGTERM 优雅停机排空请求（server.shutdown=graceful）。
-6. 新增表结构或增量加列时，SchemaMigrationRunner 会自动扫描 backend/src/main/resources/db/migration/common/V*__*.sql 并按自然版本号顺序（V001 < V002 < V003 < ... < V010）幂等执行与登记 sys_schema_migration：请按序新增增量迁移脚本 backend/src/main/resources/db/migration/common/V00N__*.sql（如 V002__story.sql，若仓库已存在 V002__* 则递增为 V003__* 等）并保持幂等加列，并在新建 Repository 上标注 @DependsOn("schemaMigrationRunner")（切勿删改 V001__init_schema.sql 中既有表或破坏 SchemaMigrationRunner.java）；查询既有表（如 inv_record、sys_enterprise、sys_audit_log）时必须严格使用已有迁移脚本中的真实列名；新增表/列 SQL 必须兼容 H2 Oracle 模式、达梦 DM8、MySQL 与 PostgreSQL：主键用 VARCHAR(64) PRIMARY KEY（UUID），时间字段用 VARCHAR(64) 或 TIMESTAMP，数值用 BIGINT / DECIMAL(20, 2)，大文本用 CLOB，严禁使用 AUTO_INCREMENT / SERIAL / RETURNING / ON DUPLICATE KEY / ENGINE=InnoDB / COMMENT '...'。
+6. 新增表结构或增量加列时，SchemaMigrationRunner 会自动扫描 backend/src/main/resources/db/migration/common/V*__*.sql 并按自然版本号顺序（V001 < V002 < V003 < ... < V010）幂等执行与登记 sys_schema_migration：请按序新增增量迁移脚本 backend/src/main/resources/db/migration/common/V00N__*.sql（如 V002__story.sql，若仓库已存在 V002__* 则递增为 V003__* 等）并保持幂等加列，并在新建 Repository 上标注 @DependsOn("schemaMigrationRunner")（切勿删改 V001__init_schema.sql 中既有表或破坏 SchemaMigrationRunner.java）；查询既有表时必须严格使用实际迁移脚本中的列名；新增表/列 SQL 必须兼容 H2 Oracle 模式、达梦 DM8、MySQL 与 PostgreSQL：主键用 VARCHAR(64) PRIMARY KEY（UUID），时间字段用 VARCHAR(64) 或 TIMESTAMP，数值用 BIGINT / DECIMAL(20, 2)，大文本用 CLOB，严禁使用 AUTO_INCREMENT / SERIAL / RETURNING / ON DUPLICATE KEY / ENGINE=InnoDB / COMMENT '...'。
 7. Spring Boot 3.3 + JDK 21 必须使用 jakarta.* 包（如 jakarta.annotation.PostConstruct、jakarta.validation.*），严禁使用已废弃的 javax.annotation / javax.validation。
-8. 严禁修改或破坏既有类（InvestController / InvestService / InvestRepository / InvestException / RuntimeStateController / HealthController / SchemaMigrationRunner）的构造与方法签名，也严禁重写覆盖已上传的 frontend/index.html 交互原型；本 Story 新增接口请新建独立的 Controller / Service / Repository 类与独立的 JUnit 5 MockMvc 测试类。注意：InvestException 仅由 InvestController 内部 @ExceptionHandler 捕获，新建 Controller/Service 中严禁抛出 InvestException，所有 400/404/409 业务异常必须统一抛出 new org.springframework.web.server.ResponseStatusException(HttpStatus.XXX, "...")！测试类必须使用与 SupervisionApplicationTest 一致的内存库配置（@SpringBootTest(properties = {"spring.datasource.url=jdbc:h2:mem:supervision_story_test;MODE=Oracle;DATABASE_TO_UPPER=false;DB_CLOSE_DELAY=-1"}) + @AutoConfigureMockMvc），覆盖查询、写入、持久化重查与幂等/异常校验，保证 mvn -o test 全部通过。
+8. 保留手写模块、既有公开路由、Java 根包和已登记迁移字节。按当前 Story 新建或局部修改 Controller、Service、Repository、前端查询和 JUnit 5 测试，使用真实数据库验证业务规则与拒绝访问边界。只有确认属于模板且未修改的内容才能移除。
 9. 保持代码精炼高内聚，确保在单次输出内完整闭合所有 ===END_PATCH=== / ===END_FILE===。`
 
 	aiReworkCodingInstructionGo = `你是 i3 交付工作台的 AI 研发工程师（X-全栈工程师）。现在 AI 代码评审指出了当前 Go 单模块提交的阻塞问题（review.md），请你严格依据单元 AD 架构、spec.md、plan.md、review.md 阻塞项与用户补充要求，直接输出可编译、可通过真实 go test 的代码补丁。
@@ -176,12 +176,7 @@ const (
 	javaSchemaMigrationRunnerPath = "backend/src/main/java/com/gzw/supervision/common/SchemaMigrationRunner.java"
 )
 
-var (
-	javaVersionedMigrationRe = regexp.MustCompile(`(?i)^V(\d+)__.+\.sql$`)
-	sqlCreateTargetRe        = regexp.MustCompile(`(?i)\bCREATE\s+(?:TABLE|INDEX)\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z0-9_]+)`)
-	sqlAlterAddColTargetRe   = regexp.MustCompile(`(?i)\bALTER\s+TABLE\s+([a-zA-Z0-9_]+)\s+ADD\s+(?:COLUMN\s+)?([a-zA-Z0-9_]+)`)
-	sqlDestructiveStmtRe     = regexp.MustCompile(`(?i)^\s*(?:DROP|TRUNCATE|DELETE)\b`)
-)
+var javaVersionedMigrationRe = regexp.MustCompile(`(?i)^V(\d+)__.+\.sql$`)
 
 func parseJavaMigrationVersion(filePath string) (int, bool) {
 	if !strings.HasPrefix(filePath, javaMigrationDirPrefix) {
@@ -219,136 +214,32 @@ func isLegacySingleVersionMigrationRunner(src string) bool {
 	return strings.Contains(trimmed, "V001__init_schema.sql") || strings.Contains(trimmed, "MIGRATION_PATH")
 }
 
-// upgradeLegacySchemaMigrationRunnerIfNeeded 解除旧仓库「SchemaMigrationRunner 锁死只跑 V001 + AI 新增 V002 永不执行」的规则死结（#IL29WL）：
-// 当 Java+Vue 仓库新增/更新迁移脚本（或已存在 V002+ 迁移文件）且 SchemaMigrationRunner.java 仍为旧版单版本实现时，
-// 自动将其平滑升级为标准多版本扫描器 codegen.JavaVueSchemaMigrationRunner()，同时仍禁止 AI 任意篡改。
-func upgradeLegacySchemaMigrationRunnerIfNeeded(stack string, candidate map[string]string, applied []string) []string {
-	if stack != unitStackJavaVue {
-		return applied
-	}
-	if !isLegacySingleVersionMigrationRunner(candidate[javaSchemaMigrationRunnerPath]) {
-		return applied
-	}
-	needsUpgrade := false
-	for _, p := range applied {
-		if isJavaVersionedMigrationFile(p) {
-			needsUpgrade = true
-			break
-		}
-	}
-	if !needsUpgrade {
-		for p := range candidate {
-			if ver, ok := parseJavaMigrationVersion(p); ok && ver >= 2 {
-				needsUpgrade = true
-				break
-			}
-		}
-	}
-	if !needsUpgrade {
-		return applied
-	}
-	candidate[javaSchemaMigrationRunnerPath] = codegen.JavaVueSchemaMigrationRunner()
-	if !slices.Contains(applied, javaSchemaMigrationRunnerPath) {
-		applied = append(applied, javaSchemaMigrationRunnerPath)
-	}
-	return applied
-}
-
-// applyAIReworkPatchesForStack 按技术栈合并 AI 补丁并保护构建清单/基线文件（#IL254H/#IL29WL）：
-//   - java_vue：保护 backend/pom.xml、frontend/index.html、SchemaMigrationRunner.java，
-//     对 V001__init_schema.sql 做只增不删的安全合并，允许自由新增 V002__*.sql..VNNN__*.sql 并在旧仓库自动升级多版本迁移扫描器；
-//   - go：保护 go.mod，避免引入离线不可达依赖；
-//   - typescript：保护 package.json 与 tsconfig.json。
+// applyAIReworkPatchesForStack 保留已有迁移脚本原字节，增量结构使用下一版本。
 func applyAIReworkPatchesForStack(stack string, baseFiles, workingFiles, patches map[string]string) (map[string]string, []string) {
-	protectedExact := map[string]bool{}
-	switch stack {
-	case unitStackJavaVue:
-		protectedExact["backend/pom.xml"] = true
-		protectedExact["frontend/index.html"] = true
-		protectedExact[javaSchemaMigrationRunnerPath] = true
-	case unitStackTypeScript:
-		protectedExact["package.json"] = true
-		protectedExact["tsconfig.json"] = true
-	default: // unitStackGo
-		protectedExact["go.mod"] = true
-	}
 	candidate := make(map[string]string, len(workingFiles)+len(patches))
 	maps.Copy(candidate, workingFiles)
+	protected := reworkProtectedFilesForStack(stack)
 	var applied []string
 	for p, content := range patches {
-		if protectedExact[p] {
-			if orig, ok := baseFiles[p]; ok && strings.TrimSpace(orig) != "" {
-				candidate[p] = orig
-				continue
-			}
-		}
-		if stack == unitStackJavaVue && p == javaV001MigrationPath {
-			if orig, ok := baseFiles[javaV001MigrationPath]; ok && strings.TrimSpace(orig) != "" {
-				// 始终完整保留基线 V001__init_schema.sql（防止 AI 基于截断片段覆盖丢失 sys_user / inv_record 等核心表），
-				// 仅把 AI 新增的安全 DDL 语句追加到末尾。
-				content = mergeBaselineSQL(orig, content)
-			}
+		if reworkProtectedFile(stack, protected, baseFiles, p) || javaLegacyMigrationBlocks(stack, baseFiles, p) {
+			continue
 		}
 		candidate[p] = content
 		applied = append(applied, p)
 	}
-	applied = upgradeLegacySchemaMigrationRunnerIfNeeded(stack, candidate, applied)
 	return candidate, applied
 }
 
-func stripLeadingSQLComments(stmt string) string {
-	var kept []string
-	for _, ln := range strings.Split(stmt, "\n") {
-		t := strings.TrimSpace(ln)
-		if t == "" || strings.HasPrefix(t, "--") {
-			continue
-		}
-		kept = append(kept, ln)
-	}
-	return strings.TrimSpace(strings.Join(kept, "\n"))
+func javaLegacyMigrationBlocks(stack string, files map[string]string, filename string) bool {
+	version, found := parseJavaMigrationVersion(filename)
+	return stack == unitStackJavaVue && found && version > 1 && isLegacySingleVersionMigrationRunner(files[javaSchemaMigrationRunnerPath])
 }
 
-func mergeBaselineSQL(baseSQL, aiSQL string) string {
-	existing := map[string]bool{}
-	for _, m := range sqlCreateTargetRe.FindAllStringSubmatch(baseSQL, -1) {
-		existing["create:"+strings.ToLower(m[1])] = true
+func javaRetainedFileDetail(paths []string) string {
+	if len(paths) == 0 {
+		return ""
 	}
-	for _, m := range sqlAlterAddColTargetRe.FindAllStringSubmatch(baseSQL, -1) {
-		existing["alter:"+strings.ToLower(m[1])+"."+strings.ToLower(m[2])] = true
-	}
-	var extras []string
-	for _, rawStmt := range strings.Split(aiSQL, ";") {
-		stmt := strings.TrimSpace(rawStmt)
-		if stmt == "" {
-			continue
-		}
-		effective := stripLeadingSQLComments(stmt)
-		if effective == "" {
-			continue
-		}
-		// 严禁向 V001__init_schema.sql 注入 DROP / TRUNCATE / DELETE 等破坏性语句。
-		if sqlDestructiveStmtRe.MatchString(effective) {
-			continue
-		}
-		if m := sqlCreateTargetRe.FindStringSubmatch(effective); len(m) >= 2 {
-			key := "create:" + strings.ToLower(m[1])
-			if existing[key] {
-				continue
-			}
-			existing[key] = true
-		} else if m := sqlAlterAddColTargetRe.FindStringSubmatch(effective); len(m) >= 3 {
-			key := "alter:" + strings.ToLower(m[1]) + "." + strings.ToLower(m[2])
-			if existing[key] {
-				continue
-			}
-			existing[key] = true
-		}
-		extras = append(extras, stmt+";")
-	}
-	if len(extras) == 0 {
-		return baseSQL
-	}
-	return strings.TrimRight(baseSQL, "\r\n") + "\n\n-- AI 研发增量建表 DDL\n" + strings.Join(extras, "\n\n") + "\n"
+	return "；历史迁移或归属待核对，保留 " + truncateRunes(strings.Join(paths, "、"), 420)
 }
 
 func (s *Server) reworkKey(pbc, itemID string) string { return pbc + ":" + itemID }
@@ -962,73 +853,6 @@ func (s *Server) loadItemLedgerCtx(ctx context.Context, pbc string) (*itemStatus
 	}, nil
 }
 
-func (s *Server) prepareReworkBaseFiles(v *store.View, unit store.Unit, it *store.Item) (files map[string]string, upgradedStack bool) {
-	files = map[string]string{}
-	if vs := v.Versions[domain.Code]; len(vs) > 0 {
-		maps.Copy(files, vs[len(vs)-1].Files)
-	}
-	var adText string
-	if vs := v.Versions[domain.AD]; len(vs) > 0 {
-		adText = vs[len(vs)-1].MD
-	}
-	// 若 AD 声明 Vue 3 + Java Spring Boot 3 且容器工具链就绪，而当前代码停留在 Go 脚手架或为空，
-	// 先对齐到真实的 Vue 3 + Java Spring Boot 3（含 100% 上传原型）基线，再由 AI 增量实现 Story 业务。
-	if codegen.IsJavaVueStack(adText) && pipeline.JavaVueToolchainReady() && !pipeline.IsJavaVueFiles(files) {
-		spec := codegen.Spec{
-			UnitID:   unit.ID,
-			UnitName: unit.Name,
-			Kind:     unit.Kind,
-			Profile:  unit.Profile,
-			Title:    it.Title,
-			Change:   it.Type,
-			Accept:   it.Accept,
-			ADText:   adText,
-			At:       time.Now().Format("01-02 15:04"),
-		}
-		if spec.UnitName == "" {
-			spec.UnitName = unit.ID
-		}
-		// 读取单元最新上传的 HTML 原型以保持 100% 原型还原。
-		if s.Pipe != nil && s.Pipe.Store != nil {
-			var protoDigest, protoName string
-			if ps := v.Versions[domain.Proto]; len(ps) > 0 {
-				seq := ps[len(ps)-1].PrototypeImportSeq
-				for _, imp := range v.ProtoImports {
-					if imp.Seq == seq && imp.MediaType == "text/html" && imp.Digest != "" {
-						protoDigest, protoName = imp.Digest, imp.FileName
-						break
-					}
-				}
-			}
-			if protoDigest == "" {
-				for i := len(v.ProtoImports) - 1; i >= 0; i-- {
-					imp := v.ProtoImports[i]
-					if imp.MediaType == "text/html" && imp.Digest != "" {
-						protoDigest, protoName = imp.Digest, imp.FileName
-						break
-					}
-				}
-			}
-			if protoDigest != "" {
-				if raw, err := s.Pipe.Store.Get(protoDigest); err == nil && len(raw) > 0 {
-					spec.ProtoHTML = string(raw)
-					spec.ProtoFileName = protoName
-				}
-			}
-		}
-		files = map[string]string{}
-		for _, f := range codegen.JavaVueFiles(spec) {
-			files[f.Path] = f.Content
-		}
-		upgradedStack = true
-	} else if pipeline.IsJavaVueFiles(files) && isLegacySingleVersionMigrationRunner(files[javaSchemaMigrationRunnerPath]) {
-		// 已有 Java+Vue 仓库若仍使用硬编码仅跑 V001 的旧版 SchemaMigrationRunner.java，
-		// 在进入 AI 整改前自动升级为多版本扫描器，确保新增 V002__*.sql 在本轮及后续 Story 中都能被正常发现并执行（#IL29WL）。
-		files[javaSchemaMigrationRunnerPath] = codegen.JavaVueSchemaMigrationRunner()
-	}
-	return files, upgradedStack
-}
-
 var (
 	reworkGoHeaderLineRe     = regexp.MustCompile(`^#\s+\S+`)
 	reworkGoCompileErrRe     = regexp.MustCompile(`\.go:\d+:\d+:`)
@@ -1640,19 +1464,17 @@ func (s *Server) runAutonomousAIReworkLoopWithOpts(pbc, itemID, actor, userInstr
 			}
 		}
 
-		baseFiles, upgradedStack := s.prepareReworkBaseFiles(ledger.view, unit, it)
+		code, _ := domain.LatestVersion(ledger.view.Versions, domain.Code)
+		baseFiles := code.Files
 		execPlan := itemExecutionPlan(ledger.view, it)
-		var adText string
-		if vs := ledger.view.Versions[domain.AD]; len(vs) > 0 {
-			adText = vs[len(vs)-1].MD
-		}
-		stack := detectUnitStack(adText, baseFiles, execPlan)
-		if upgradedStack {
-			_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
-				ID: itemID, Kind: "system", Action: "ai_rework_progress", Stage: "implement",
-				Text: fmt.Sprintf("第 %d 轮：检测到原提交偏离 AD 架构，AI 研发已自动对齐至 Vue 3 + Java Spring Boot 3 基线（含 100%% 原型还原），正在按评审意见实现业务代码…", round),
-				By:   "system",
-			})
+		ad, _ := domain.LatestVersion(ledger.view.Versions, domain.AD)
+		stack := detectUnitStack(ad.MD, baseFiles, execPlan)
+		var storyInput wf.GenerationInput
+		managedJava := false
+		if stack == unitStackJavaVue && it.Repair == nil {
+			storyInput = wf.JavaStoryGenerationInput(wf.UnitInfo{ID: unit.ID, Name: unit.Name, Kind: unit.Kind}, itemID, ledger.view)
+			managedJava = len(baseFiles) == 0 || !pipeline.IsJavaVueFiles(baseFiles) ||
+				codegen.HasJavaStoryFiles(baseFiles) || len(storyInput.Story.LegacyOrigin) != 0
 		}
 
 		// 按 x-fe 归口申请并发槽位与活跃任务；编码与补丁降级阶段复用同一份 feRT，
@@ -1679,49 +1501,54 @@ func (s *Server) runAutonomousAIReworkLoopWithOpts(pbc, itemID, actor, userInstr
 			patchTokens   int
 		)
 
-		agentRes := s.reworkRunAgentRoundWithRuntime(ctx, ledger, unit, it, stack, round, maxRounds, baseFiles, execPlan, userInstructions, feRT)
-		patchModel = agentRes.Model
-		patchTokens = agentRes.Tokens
-		if agentRes.AcceptedFiles != nil {
-			acceptedFiles = agentRes.AcceptedFiles
-			changedPaths = agentRes.ChangedPaths
-			preTestOut = agentRes.PreTestOut
-		} else {
-			lastTestErr = agentRes.LastTestErr
-			if ctx.Err() == nil {
-				initialRawText := ""
-				// 当上游网关不支持 tools（ToolCallsCount==0）并已直接返回文本补丁时，复用该文本作为降级首轮尝试，避免重复调用模型。
-				if !agentRes.UsedTools && agentRes.LoopErr == nil && strings.TrimSpace(agentRes.RawText) != "" {
-					initialRawText = agentRes.RawText
+		var retained []string
+		if managedJava {
+			// Java 清单整改使用相同冻结材料和生成器。兼容性或用例检查失败时保留原树。
+			if s.Pipe == nil {
+				lastTestErr = "未配置 Java/Vue Story 执行器"
+			} else {
+				candidate, kept, genErr := s.Pipe.JavaStoryCode(ctx, storyInput)
+				retained = kept
+				if genErr == nil {
+					preTestOut, genErr = reworkRunPipeTest(ctx, s, pbc, fmt.Sprintf("java-story-rework-r%d", round), domain.KindPBC, candidate, execPlan)
 				}
-				fbRes := s.reworkRunFallbackPatchLoopWithRuntime(
-					ctx, ledger, unit, it, stack, round, maxRounds,
-					baseFiles, execPlan, userInstructions,
-					initialRawText, patchModel, patchTokens, lastTestErr, feRT,
-				)
-				patchModel = fbRes.Model
-				patchTokens = fbRes.Tokens
-				lastTestErr = fbRes.LastTestErr
-				if fbRes.AcceptedFiles != nil {
-					acceptedFiles = fbRes.AcceptedFiles
-					changedPaths = fbRes.ChangedPaths
-					preTestOut = fbRes.PreTestOut
+				if genErr != nil {
+					lastTestErr = genErr.Error()
+				} else {
+					acceptedFiles = candidate
+					changedPaths = reworkDiffPaths(storyInput.Story.BaseCode, candidate)
 				}
 			}
-		}
-
-		// 若本轮 AI 补丁未过编译，但刚从错误 Go 脚手架切回已通过自测的 AD Java+Vue 基线，先落基线保证至少修复技术栈偏离。
-		if acceptedFiles == nil && upgradedStack && reworkHasPipeTest(s) {
-			if baseOut, baseErr := reworkRunPipeTest(ctx, s, pbc, fmt.Sprintf("ai-rework-base-r%d", round), domain.ParseKind(unit.Kind), baseFiles, execPlan); baseErr == nil {
-				acceptedFiles = baseFiles
-				preTestOut = baseOut
-				changedPaths = slices.Sorted(maps.Keys(baseFiles))
-				_ = s.appendItemNote(ctx, pbc, "system", store.ItemNote{
-					ID: itemID, Kind: "system", Action: "ai_rework_progress", Stage: "implement",
-					Text: fmt.Sprintf("AI 增量补丁编译未通过（%s），已先落账通过 %d/%d 真库测试的 AD Vue 3 + Java Spring Boot 3 完整基线并进入复审。",
-						truncateRunes(lastTestErr, 200), baseOut.Pass, baseOut.Total),
-					By: "system",
-				})
+		} else {
+			agentRes := s.reworkRunAgentRoundWithRuntime(ctx, ledger, unit, it, stack, round, maxRounds, baseFiles, execPlan, userInstructions, feRT)
+			patchModel = agentRes.Model
+			patchTokens = agentRes.Tokens
+			if agentRes.AcceptedFiles != nil {
+				acceptedFiles = agentRes.AcceptedFiles
+				changedPaths = agentRes.ChangedPaths
+				preTestOut = agentRes.PreTestOut
+			} else {
+				lastTestErr = agentRes.LastTestErr
+				if ctx.Err() == nil {
+					initialRawText := ""
+					// 当上游网关不支持 tools（ToolCallsCount==0）并已直接返回文本补丁时，复用该文本作为降级首轮尝试，避免重复调用模型。
+					if !agentRes.UsedTools && agentRes.LoopErr == nil && strings.TrimSpace(agentRes.RawText) != "" {
+						initialRawText = agentRes.RawText
+					}
+					fbRes := s.reworkRunFallbackPatchLoopWithRuntime(
+						ctx, ledger, unit, it, stack, round, maxRounds,
+						baseFiles, execPlan, userInstructions,
+						initialRawText, patchModel, patchTokens, lastTestErr, feRT,
+					)
+					patchModel = fbRes.Model
+					patchTokens = fbRes.Tokens
+					lastTestErr = fbRes.LastTestErr
+					if fbRes.AcceptedFiles != nil {
+						acceptedFiles = fbRes.AcceptedFiles
+						changedPaths = fbRes.ChangedPaths
+						preTestOut = fbRes.PreTestOut
+					}
+				}
 			}
 		}
 
@@ -1756,21 +1583,31 @@ func (s *Server) runAutonomousAIReworkLoopWithOpts(pbc, itemID, actor, userInstr
 			Note:   fmt.Sprintf("AI 研发第 %d 轮按 %s 评审意见自动整改（%d 个文件）", round, itemID, len(changedPaths)),
 			Files:  acceptedFiles,
 		}
-		if _, err := s.Log.Append(ctx, pbc, store.FactArtifactDrafted, "ai:"+patchModel, codeVer); err != nil {
+		draftActor := "ai:" + patchModel
+		if managedJava {
+			draftActor = "x-fe"
+			codeVer.Note = fmt.Sprintf("按冻结的 Story %s 生成并实测 Java/Vue 整改（%d 个文件）", itemID, len(changedPaths))
+			_, err = s.Log.AppendOp(ctx, pbc, fmt.Sprintf("%s/java-story-rework/%d", itemID, ledger.view.Seq),
+				store.FactArtifactDrafted, draftActor, codeVer, store.AppendCondition{AfterSeq: ledger.view.Seq})
+		} else {
+			_, err = s.Log.Append(ctx, pbc, store.FactArtifactDrafted, draftActor, codeVer)
+		}
+		if err != nil {
 			finishFE(false, patchTokens)
 			finalErr = err
 			return
 		}
+
 		// 编码与草稿落账完成，立即释放 x-fe 槽位并上报真实 token 消耗，再触发下游交付流水线。
 		finishFE(true, patchTokens)
 		testNote := ""
 		if preTestOut.Total > 0 {
 			testNote = fmt.Sprintf("，沙箱预检测试 %d/%d 通过", preTestOut.Pass, preTestOut.Total)
 		}
-		_ = s.appendItemNote(ctx, pbc, "ai:"+patchModel, store.ItemNote{
+		_ = s.appendItemNote(ctx, pbc, draftActor, store.ItemNote{
 			ID: itemID, Kind: "system", Action: "ai_rework_patched", Stage: "implement",
 			Text: fmt.Sprintf("第 %d 轮 AI 研发已完成代码整改并落草稿 CODE %s（涉及 %d 个文件：%s%s），正在自动发起交付构建与测试…",
-				round, nextV, len(changedPaths), truncateRunes(strings.Join(changedPaths, "、"), 220), testNote),
+				round, nextV, len(changedPaths), truncateRunes(strings.Join(changedPaths, "、"), 220), testNote) + javaRetainedFileDetail(retained),
 			Model: patchModel, Tokens: patchTokens, By: "x-fe",
 		})
 		s.publish(pbc, "artifact.drafted", map[string]any{"t": domain.Code, "v": nextV})

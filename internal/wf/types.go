@@ -40,6 +40,21 @@ type GenerationInput struct {
 	ADStructure   *domain.ADResolution `json:"adStructure,omitempty"`
 	ProtoDigest   string
 	ProtoFileName string
+	Story         *StoryGenerationInput
+}
+
+// StoryGenerationInput pins Code to the materials at admission. Only versions
+// and file fingerprints are written with the generated sources.
+type StoryGenerationInput struct {
+	ID             string
+	Data           []string
+	PRD            string
+	AT             string
+	Backlog        string
+	Versions       map[string]string
+	BaseCode       map[string]string
+	LegacyOrigin   map[string]string
+	LegacyDeployed bool
 }
 
 // Input 是一个工作项进入 workflow 时的全部输入。

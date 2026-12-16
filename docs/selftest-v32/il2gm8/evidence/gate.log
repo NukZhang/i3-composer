@@ -1,0 +1,11 @@
+=== RUN   TestIL2GM8FrozenStoryAndReviewGate
+=== RUN   TestIL2GM8FrozenStoryAndReviewGate/material-changed
+=== RUN   TestIL2GM8FrozenStoryAndReviewGate/wrong-template
+    story_generation_test.go:99: 工作项受阻 生成 Story 业务代码失败：清单表 inv_record 不在所选 Story 数据范围中，源码、测试、构建和 tag 均为空
+=== RUN   TestIL2GM8FrozenStoryAndReviewGate/real-java-tests-review-rejected
+    story_generation_test.go:121: 真实测试 3/3；使用替身评审结论；受阻事实已落链，构建数和 tag 数均为零
+--- PASS: TestIL2GM8FrozenStoryAndReviewGate (5.66s)
+    --- PASS: TestIL2GM8FrozenStoryAndReviewGate/material-changed (0.04s)
+    --- PASS: TestIL2GM8FrozenStoryAndReviewGate/wrong-template (0.03s)
+    --- PASS: TestIL2GM8FrozenStoryAndReviewGate/real-java-tests-review-rejected (5.60s)
+PASS

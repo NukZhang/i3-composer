@@ -9,9 +9,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/zhangkun/i3-composer/internal/builder"
+	"github.com/zhangkun/i3-composer/internal/codegen"
+	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/wf"
 )
 
@@ -165,6 +168,10 @@ type surefireDetail struct {
 }
 
 func parseSurefireReports(reportsDir string) (passed, failures []string, err error) {
+	return readSurefireReports(reportsDir, false)
+}
+
+func readSurefireReports(reportsDir string, qualified bool) (passed, failures []string, err error) {
 	matches, err := filepath.Glob(filepath.Join(reportsDir, "TEST-*.xml"))
 	if err != nil {
 		return nil, nil, err
@@ -183,6 +190,9 @@ func parseSurefireReports(reportsDir string) (passed, failures []string, err err
 				continue
 			}
 			name := strings.TrimSuffix(tc.Name, "()")
+			if qualified {
+				name = tc.ClassName + "." + name
+			}
 			if tc.Failure != nil || tc.Error != nil {
 				failures = append(failures, name)
 			} else {
@@ -267,6 +277,10 @@ func extractSurefireDiagnostics(reportsDir, fullOutput string) string {
 }
 
 func (p *Pipeline) testJavaVue(ctx context.Context, files map[string]string) (wf.TestOut, error) {
+	expected, err := codegen.JavaStoryTests(files)
+	if err != nil {
+		return wf.TestOut{}, err
+	}
 	dir, err := os.MkdirTemp(p.Work, "java-vue-test-*")
 	if err != nil {
 		return wf.TestOut{}, err
@@ -283,7 +297,7 @@ func (p *Pipeline) testJavaVue(ctx context.Context, files map[string]string) (wf
 	backendDir := filepath.Join(dir, "backend")
 	output, runErr := runMaven(ctx, backendDir, "test")
 	reportsDir := filepath.Join(backendDir, "target", "surefire-reports")
-	passed, failures, parseErr := parseSurefireReports(reportsDir)
+	passed, failures, parseErr := readSurefireReports(reportsDir, len(expected) > 0)
 	combinedOut := trimTail(output, 8000)
 	if runErr != nil || len(failures) > 0 {
 		if diag := extractSurefireDiagnostics(reportsDir, output); diag != "" {
@@ -307,10 +321,21 @@ func (p *Pipeline) testJavaVue(ctx context.Context, files map[string]string) (wf
 	if out.Total == 0 || out.Pass != out.Total {
 		return out, fmt.Errorf("mvn test 未产出全部通过的有效用例（%d/%d）", out.Pass, out.Total)
 	}
+	for _, test := range expected {
+		if !slices.Contains(passed, test) {
+			return wf.TestOut{Sandbox: out.Sandbox, Output: out.Output}, fmt.Errorf("Surefire 缺少当前 Story 业务用例结果：%s", test)
+		}
+	}
+	if len(expected) == 0 && len(passed) == 1 && passed[0] == "scaffoldHealth" {
+		out.Scope = domain.TestScopeScaffold
+	}
 	return out, nil
 }
 
 func (p *Pipeline) buildJavaVue(ctx context.Context, pbc, commit string, files map[string]string) (wf.BuildOut, error) {
+	if _, err := codegen.JavaStoryTests(files); err != nil {
+		return wf.BuildOut{}, err
+	}
 	dir, err := p.workspace(pbc, commit)
 	if err != nil {
 		return wf.BuildOut{}, err

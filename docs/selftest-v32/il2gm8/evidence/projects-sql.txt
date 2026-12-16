@@ -1,0 +1,7 @@
+Tables_in_projects
+project
+story_principal
+sys_schema_migration
+version	description
+V001	principal
+V002	list project
