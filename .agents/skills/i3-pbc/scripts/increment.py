@@ -5,6 +5,7 @@ import json
 import re
 import sys
 
+from values import strengthen
 from generate import ROOT, context, label, literal, require
 
 JAVA = 'backend/src/main/java/pbc/'
@@ -51,6 +52,23 @@ def apply(base, op):
         initial.update(amend(base, op, index[story], folder, data))
         initial[INDEX] = base[INDEX]
         return initial
+    if story in index and kind in ('amount', 'date'):
+        # 仅升级同一份冻结输入的旧模板。禁止覆盖后续 Story、手改文件或再次执行迁移。
+        folder = f"specs/{int(story.split('-')[1]):03d}-{name}/"
+        require(list(index)[-1] == story and json.loads(base[folder+'story.json']) == op,
+                '只能升级当前 Story 的原始契约')
+        plan = json.loads(base[folder+'plan.json'])
+        require(folder+'values-upgrade.json' not in base, '已经升级过当前契约')
+        require(json.loads(base[LOCK]) == {k[len(MIG):]:digest(b) for k,b in base.items() if k.startswith(MIG)},
+                '迁移清单不匹配')
+        updated = base.copy()
+        paths = strengthen(updated,op,data)
+        for path in paths:
+            require(plan['changes'][path]['after']==digest(base[path]), '文件已有改动 '+path)
+        patch = {path:updated[path] for path in paths}
+        patch[folder+'values-upgrade.json'] = dump({k:dict(before=digest(base[k]), after=digest(patch[k])) for k in paths})
+        patch[INDEX] = base[INDEX]
+        return patch
     require(story not in index, '该 Story 已生成，禁止重复执行。文本编辑如需收紧上限，请在原 AT 契约指定 maxLength 后重试')
     require(story not in history and op['dependsOn'] and isinstance(op['dependsOn'], list)
             and set(op['dependsOn']) <= set(history), '重复 Story 或前置 Story 未交付')
@@ -204,6 +222,8 @@ CREATE INDEX idx_{name}_parent ON {table}(parent_id);''')
     folder = f"specs/{int(story.split('-')[1]):03d}-{name}/"
     add(folder+'story.json',dump(op))
     add(folder+'spec.md',f"# {story} {op['title']}\n\nGET / POST {path}。沿用父资源的数据范围和新增权限。\n")
+    if kind in ('amount', 'date'):
+        strengthen(patch,op,data)
     add(folder+'plan.json',dump(dict(regression=history,test=test,changes={
         k:dict(before=digest(base[k]) if k in base else None,after=digest(b)) for k,b in sorted(patch.items())})))
     return patch

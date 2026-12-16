@@ -1,0 +1,13 @@
+{"status":"ok"}7 invalid inputs rejected with 400 INVALID_ALLOCATION_VALUE
+100 + 42 = 142, original budget = 1280
+2
+0
+=== RUN   TestPBCV5
+=== RUN   TestPBCV5/i3-pbc-v4
+    pbc_v5_test.go:118: 13 sha256:7d9f3a5b46048cddbf5a2ea215df5986c6f01687f2b8dff6dccfa643c5d94459
+=== RUN   TestPBCV5/i3-pbc-v5
+    pbc_v5_test.go:118: 13 sha256:add51e591641c9378ee99d590e8c5bee13fe98d0a93794ab709b6cdf1410221e
+--- PASS: TestPBCV5 (42.61s)
+    --- PASS: TestPBCV5/i3-pbc-v4 (21.44s)
+    --- PASS: TestPBCV5/i3-pbc-v5 (21.17s)
+PASS
