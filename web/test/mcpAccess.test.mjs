@@ -54,6 +54,10 @@ test('明文只给一次：生成与轮换的文案分别说清，且都带掩�
   assert.match(created.text, /只显示这一次/);
   assert.match(created.text, /i3mc\*\*\*\*bc/);
 
+  // 提示要直接说「复制」，而不是让人照着屏幕抄：O/0、I/l 抄错只会得到 401。
+  assert.match(created.hint, /复制令牌/);
+  assert.match(created.hint, /O\/0|I\/l/);
+
   const rotated = tokenPlainOnce({ token: 'i3mcp_new', mask: 'i3mc****ew', rotated: true });
   assert.match(rotated.text, /轮换/);
   assert.match(rotated.text, /旧令牌立即失效/);

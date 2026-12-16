@@ -164,6 +164,7 @@ watch([canRead, () => (proj.value ? proj.value.id : '')], load, { immediate: tru
       <div v-if="plain" class="honest mcp-plain" role="status" data-mcp-plain>
         <b>{{ plain.text }}</b>
         <div class="mono plain-token" style="margin-top: 6px">{{ plain.token }}</div>
+        <div class="small muted" style="margin-top: 4px">{{ plain.hint }}</div>
         <div class="row wrap" style="gap: 8px; margin-top: 6px">
           <button class="btn small primary" @click="copy(plain.token)">复制令牌</button>
           <button class="btn small" @click="plain = null">我已保存，收起</button>

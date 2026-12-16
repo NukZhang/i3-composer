@@ -245,6 +245,8 @@ async function main() {
       assert.match(snippet, /"type": "http"/);
       assert.match(snippet, /"name": "Authorization"/);
       assert.ok(snippet.includes(freshToken), '片段应带上当时给出的明文');
+      // 生成那一刻的 toast 还在页面上：等它走完再截，浮层不进证据。
+      await page.waitForTimeout(2800);
       await shot('02-token-once');
       await plain.getByRole('button', { name: '我已保存，收起' }).click();
       assert.equal(await plain.count(), 0);

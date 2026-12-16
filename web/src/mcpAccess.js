@@ -34,6 +34,9 @@ export function tokenRowState(token) {
 }
 
 // tokenPlainOnce 是一次生成/轮换之后的提示：明文只出现这一次。
+//
+// O 与 0、I 与 l 在等宽字体下几乎一样，人工把令牌抄进 .mcp.json 时容易错一位。
+// 提示里直接点名「复制」而不是「照着抄」——错了只会得到 401，很难看出是抄错还是吊销。
 export function tokenPlainOnce(result) {
   if (!result || !result.token) return null;
   return {
@@ -42,6 +45,7 @@ export function tokenPlainOnce(result) {
     text: result.rotated
       ? `已轮换：新令牌只显示这一次，旧令牌立即失效。掩码 ${result.mask || '****'}`
       : `已生成：令牌只显示这一次，收起后只保留掩码 ${result.mask || '****'}`,
+    hint: '请用「复制令牌」粘贴到客户机，不要照着屏幕抄：O/0、I/l 肉眼难以区分，抄错一位只会得到 401。',
   };
 }
 
