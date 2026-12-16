@@ -23,10 +23,24 @@ type releaseUnitView struct {
 type releaseBatchView struct {
 	store.ReleaseBatch
 	Units []releaseUnitView `json:"units"`
+	// CanaryStatus 是分批放量的放量比例与逐批状态（#IL2RJ2）。全量批次没有这一项。
+	//
+	// 字段名与批次事实里的 canary（分批计划）分开：两个都叫 canary 会让读 JSON 的人
+	// 分不清哪份是「当时打算怎么放」、哪份是「现在放到哪」。
+	// 它在服务端算而不是页面算：比例与每批状态都来自同一次账本重放，
+	// 页面各自再算一遍迟早和事实对不上。缺证据时 known=false + reason，
+	// 页面照实说「判不了」，不编一个百分比。
+	CanaryStatus *store.CanaryStatus `json:"canaryStatus,omitempty"`
 }
 
 func (s *Server) releaseBatchView(r *http.Request, batch store.ReleaseBatch, units map[string]store.Unit) releaseBatchView {
 	view := releaseBatchView{ReleaseBatch: batch, Units: make([]releaseUnitView, 0, len(batch.Units))}
+	// 只在账本里真的有分批计划时才给这一项：早年那种「选了灰度但一次性全上」的记录
+	// 不该被打扮成「分批 · 判不了」——页面要能直接说「早年灰度未分批」（#IL2RJ2）。
+	if batch.Mode == "gray" && batch.Canary != nil {
+		st := batch.CanaryStatus()
+		view.CanaryStatus = &st
+	}
 	for _, unit := range batch.Units {
 		entry := releaseUnitView{ReleaseUnit: unit}
 		if batch.Remote != nil {
@@ -75,6 +89,18 @@ func (s *Server) releaseBatchView(r *http.Request, batch store.ReleaseBatch, uni
 
 func (s *Server) releaseUnitInstance(batch store.ReleaseBatch, unit store.ReleaseUnit) (deployer.Instance, bool) {
 	if batch.Status != "active" || !unit.Binary || unit.URL == "" || unit.RuntimeID == "" || s.Pipe == nil || s.Pipe.Dep == nil {
+		return deployer.Instance{}, false
+	}
+	return s.releaseUnitLiveInstance(batch, unit)
+}
+
+// releaseUnitLiveInstance 只认「这条批次冻结的那个进程还在跑」，不看批次状态。
+//
+// 回滚要用它：分批放量中途失败时批次已经是 failed，但已放量那几批的进程特意留着
+// （那正是「停在已放量比例」），整批回滚必须能按 RuntimeID 认人把它收掉（#IL2RJ2）。
+// 健康入口不用它——那里「批次不是 active 就不给入口」的语义不变。
+func (s *Server) releaseUnitLiveInstance(batch store.ReleaseBatch, unit store.ReleaseUnit) (deployer.Instance, bool) {
+	if !unit.Binary || unit.URL == "" || unit.RuntimeID == "" || s.Pipe == nil || s.Pipe.Dep == nil {
 		return deployer.Instance{}, false
 	}
 	instance, ok := s.Pipe.Dep.Instance(unit.ID, batch.Env)

@@ -143,6 +143,99 @@ func TestReleaseProgressClaimsNamedUnit(t *testing.T) {
 	}
 }
 
+// 分批放量（#IL2RJ2）：进度事实带 batchIndex 时重放出「第几批、已放量多少」；
+// 老账本（gray 但没有 batchIndex）重放结果不变，CanaryStatus 明确说「没有分批证据」。
+func TestProjectReleasesCanaryProgress(t *testing.T) {
+	facts := []Fact{
+		releaseFact(t, FactReleaseBatch, map[string]any{
+			"id": "REL-1", "proj": "p1", "env": "UAT", "mode": "gray", "by": "SA", "at": "11-25 10:00",
+			"canary": map[string]any{
+				"batches":         []map[string]any{{"units": []string{"u1"}}, {"units": []string{"u2"}}},
+				"intervalSeconds": 5, "onFailure": "stop",
+			},
+			"units": []map[string]any{
+				{"id": "u1", "name": "u1", "kind": "pbc", "tag": "v1", "commit": "1", "digest": "sha256:a", "binary": true},
+				{"id": "u2", "name": "u2", "kind": "pbc", "tag": "v1", "commit": "1", "digest": "sha256:b", "binary": true},
+			},
+		}),
+		releaseFact(t, FactReleaseProgress, map[string]any{
+			"id": "REL-1", "proj": "p1", "unit": "u1", "url": "http://u1", "runtimeId": "r1", "batchIndex": 0,
+		}),
+	}
+	v, err := ProjectReleases(facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := v.Batches[0]
+	if b.Canary == nil || len(b.Canary.Batches) != 2 || b.Canary.IntervalSeconds != 5 || b.Canary.OnFailure != "stop" {
+		t.Fatalf("分批计划应重放出来：%+v", b.Canary)
+	}
+	if b.Units[0].BatchIndex == nil || *b.Units[0].BatchIndex != 0 {
+		t.Fatalf("u1 应记第 0 批：%+v", b.Units[0].BatchIndex)
+	}
+	if b.Units[1].BatchIndex != nil {
+		t.Fatalf("u2 还没放，不该有批号：%+v", *b.Units[1].BatchIndex)
+	}
+	st := b.CanaryStatus()
+	if !st.Known || st.Deployed != 1 || st.Total != 2 || st.Percent != 50 {
+		t.Fatalf("放量比例应是 1/2：%+v", st)
+	}
+	if len(st.Batches) != 2 || st.Batches[0].Status != "deployed" || st.Batches[1].Status != "pending" {
+		t.Fatalf("逐批状态不对：%+v", st.Batches)
+	}
+
+	// 失败事实带 batchIndex：点出没过的批次，比例随之停在已放量的部分。
+	facts = append(facts, releaseFact(t, FactReleaseFailed, map[string]any{
+		"id": "REL-1", "proj": "p1", "reason": "第 2 批没有通过", "batchIndex": 1,
+	}))
+	v, err = ProjectReleases(facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b = v.Batches[0]
+	if b.Status != "failed" || len(b.FailedBatches) != 1 || b.FailedBatches[0] != 1 {
+		t.Fatalf("失败批次下标应是 1：%+v", b)
+	}
+	if st := b.CanaryStatus(); st.Batches[0].Status != "deployed" || st.Batches[1].Status != "failed" {
+		t.Fatalf("第一批应仍是 deployed、第二批 failed：%+v", st.Batches)
+	}
+}
+
+// 早年那种「灰度但没真分批」的记录：没有 canary 计划、progress 也没有 batchIndex。
+// 重放结果与以前一致，CanaryStatus 不许编一个百分比出来。
+func TestProjectReleasesLegacyGrayHasNoCanaryEvidence(t *testing.T) {
+	v, err := ProjectReleases([]Fact{
+		releaseFact(t, FactReleaseBatch, map[string]any{
+			"id": "REL-9", "proj": "p1", "env": "生产", "mode": "gray",
+			"units": []map[string]any{{"id": "dun", "name": "催缴策略", "tag": "v2.0.0", "binary": true}},
+		}),
+		releaseFact(t, FactReleaseProgress, map[string]any{"id": "REL-9", "unit": "dun", "url": "http://x"}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := v.Batches[0]
+	if b.Status != "active" || b.Units[0].Status != "deployed" || b.Units[0].URL != "http://x" {
+		t.Fatalf("老账本重放结果应保持原样：%+v", b)
+	}
+	if b.Units[0].BatchIndex != nil {
+		t.Fatalf("老进度事实不该凭空有批号：%+v", *b.Units[0].BatchIndex)
+	}
+	st := b.CanaryStatus()
+	if st.Known || st.Percent != 0 || st.Reason == "" {
+		t.Fatalf("没有分批证据时应判不了并给原因：%+v", st)
+	}
+}
+
+// 只有定义制品的 gray 批次：没有可执行单元就没有放量比例的分母，照样判不了。
+func TestCanaryStatusUnknownWithoutExecutableUnits(t *testing.T) {
+	b := ReleaseBatch{ID: "REL-1", Mode: "gray", Units: []ReleaseUnit{{ID: "qa", Kind: "agent"}},
+		Canary: &CanaryPlan{Batches: []CanaryBatch{{Units: []string{"qa"}}}}}
+	if st := b.CanaryStatus(); st.Known || st.Reason == "" {
+		t.Fatalf("没有可执行单元时应判不了：%+v", st)
+	}
+}
+
 func TestRemoteReleaseReplaysActiveVersionAndRollback(t *testing.T) {
 	unit := ReleaseUnit{ID: "material-pilot", Commit: "1.0.1"}
 	first := ReleaseBatch{ID: "REL-1", Proj: "pilot", Env: "SIT", Status: "pending", Units: []ReleaseUnit{unit},

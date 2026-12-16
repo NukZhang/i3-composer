@@ -114,6 +114,10 @@ type Server struct {
 	workerHistoryMu       sync.Mutex // 保护平台员工历史回溯 5s 轻量缓存
 	workerHistoryCache    *workerHistoryCacheEntry
 	workerPersistWG       sync.WaitGroup // 追踪平台员工执行记录异步落账协程
+
+	// canarySleep 是分批放量的批间等待。生产走真实计时；单测注入它来观测
+	// 「上一批过完健康门禁之后才等，等到才起下一批」，不靠真实睡眠断言顺序（#IL2RJ2）。
+	canarySleep func(context.Context, time.Duration) error
 }
 
 func NewServer(log *store.Store, d *dapr.Client, sess *Sessions, comp string) *Server {

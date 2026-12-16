@@ -14,6 +14,7 @@ import { S, currentProject, toast, refresh } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
 import { releaseHint } from '../blueprint.js';
+import { canaryBatchLabel, canaryBatchLines, canaryPlanFromPercents, canarySummary, canaryTargetBlocked } from '../canary.js';
 
 const data = ref(null);
 const sel = ref({});
@@ -143,6 +144,35 @@ const selectedRemoteProvider = computed(() => {
   return '';
 });
 const remoteMixed = computed(() => gitLabSelection.value && selected.value.length > 1);
+
+// ---------- 分批放量（Gitee #IL2RJ2）----------
+//
+// 灰度现在是真的分批：每一批独立起进程、各自过健康门禁。页面只负责收集参数，
+// 切成「每批放哪些单元」与接口用同一套规则（canary.js），不在这里另算一份。
+const canaryPercents = ref([50, 100]);
+const canaryInterval = ref(0);
+const canaryOnFailure = ref('stop');
+// 分批只在本机进程部署上成立：远端目标（GitLab SIT / SSH）明确禁用并说明原因，
+// 与后端 canaryRejectReason 同一句理由。
+const canaryBlockedReason = computed(() => canaryTargetBlocked(env.value, selectedRemoteProvider.value));
+const canaryTargetDisabled = computed(() => !!canaryBlockedReason.value);
+const canaryPlan = computed(() => canaryPlanFromPercents(canaryPercents.value, selected.value.map((u) => u.id)));
+const canaryUnitName = (id) => (units.value.find((u) => u.id === id) || {}).name || id;
+const canaryPreview = computed(() => canaryPlan.value.batches.map((b) => ({
+  ...b,
+  names: b.units.map(canaryUnitName),
+  label: canaryBatchLabel(b.units.map(canaryUnitName)),
+})));
+const canaryError = computed(() => {
+  if (mode.value !== 'gray') return '';
+  if (canaryTargetDisabled.value) return canaryBlockedReason.value;
+  return canaryPlan.value.error;
+});
+// 选中灰度但目标不支持时退回全量：不允许「选了分批、发出去是全量」这种静默降级。
+watch([canaryTargetDisabled, env], () => {
+  if (canaryTargetDisabled.value && mode.value === 'gray') mode.value = 'full';
+});
+
 const canRelease = computed(() => selected.value.length > 0 && blocked.value.length === 0 && !remoteMixed.value);
 
 // 蓝图给的发布顺序与阻断结论（#IL2RJ5）。判定在服务端（domain 纯函数），
@@ -208,6 +238,14 @@ function canRollback(b) {
 function hasURL(b) {
   return (b.units || []).some((u) => u.url);
 }
+// 分批放量（Gitee #IL2RJ2）：放量比例与逐批状态全部由服务端从进度事实算出，页面只换一句话。
+// 早年的 gray 批次没有 canaryStatus —— canarySummary 说「早年灰度未分批」，不冒充成已分批。
+function canaryOf(b) {
+  return canarySummary(b);
+}
+function canaryLines(b) {
+  return canaryBatchLines(b);
+}
 // live 是编排接口现场探的 /healthz：账本说发过，进程在不在是另一回事（#29）。
 function liveOf(b) {
   const i = ((data.value && data.value.batches) || []).findIndex((x) => x.id === b.id);
@@ -224,14 +262,28 @@ function selectKinds() {
 }
 
 async function doRelease() {
-  if (!canRelease.value || blueprintBlocked.value) return;
+  if (!canRelease.value || blueprintBlocked.value || canaryError.value) return;
   preview.value = false;
   busy.value = true;
   try {
-    const b = await api.release(S.projId, { env: env.value, mode: mode.value, units: selected.value.map((u) => u.id) });
+    const body = { env: env.value, mode: mode.value, units: selected.value.map((u) => u.id) };
+    if (mode.value === 'gray') {
+      // 分批参数写进请求体，也随批次落进账本：每批放哪些单元、批间间隔、失败策略。
+      body.canary = {
+        batches: canaryPlan.value.batches.map((b) => ({ units: b.units })),
+        intervalSeconds: Number(canaryInterval.value) || 0,
+        onFailure: canaryOnFailure.value,
+      };
+    }
+    const b = await api.release(S.projId, body);
+    const canary = b.canaryStatus;
     toast(b.status === 'pending'
       ? '批次 ' + b.id + ' 已排队'
-      : '批次 ' + b.id + ' 已发布到 ' + b.env + ' · 锁定 ' + b.units.length + ' 个 tag', 'ok');
+      : b.status === 'failed'
+        ? '批次 ' + b.id + ' 未走完：' + (b.reason || '见批次原因')
+        : '批次 ' + b.id + ' 已发布到 ' + b.env + ' · 锁定 ' + b.units.length + ' 个 tag'
+          + (canary && canary.known ? ' · 已放量 ' + canary.deployed + '/' + canary.total : ''),
+    b.status === 'failed' ? 'err' : 'ok');
     await load();
     refresh();
   } catch (e) {
@@ -454,19 +506,76 @@ async function rollback(b) {
         </div>
         <div class="row" style="gap: 6px; margin-bottom: 9px">
           <span class="small muted" style="width: 34px">方式</span>
-          <select v-model="mode" class="bug-sev" style="flex: 1; font-size: 11px">
+          <select v-model="mode" class="bug-sev" style="flex: 1; font-size: 11px" data-testid="orch-mode">
             <option value="full">全量</option>
-            <!-- 灰度还没接（#23）：标成不可选并写明原因，别让人以为自己选了一个有区别的方式。 -->
-            <option value="gray" disabled>灰度（还没接，请用全量）</option>
+            <!-- 灰度从 #IL2RJ2 起是真分批放量：每一批单独起进程、各自过健康门禁。
+                 远端目标不支持分批时把这一项标出原因，并自动退回全量，不静默降级。 -->
+            <option value="gray" :disabled="canaryTargetDisabled">灰度（按批放量）</option>
           </select>
         </div>
-        <div class="small muted" style="margin: -3px 0 9px 40px">灰度按比例分批放量还没实现，现在只有全量。</div>
+        <div v-if="mode === 'gray'" class="canary-params" data-testid="orch-canary">
+          <div class="small muted" style="margin-bottom: 6px">
+            每一批单独起进程并过健康门禁，过了才进下一批。每批括号里是这一批会放出去的单元：
+          </div>
+          <div v-for="(p, i) in canaryPercents" :key="'cp-' + i" class="row" style="gap: 6px; margin-bottom: 5px">
+            <span class="small muted" style="width: 44px">第 {{ i + 1 }} 批</span>
+            <input
+              type="number"
+              min="1"
+              max="100"
+              style="width: 72px"
+              :data-testid="'canary-percent-' + i"
+              :value="p"
+              @input="canaryPercents[i] = Number($event.target.value)"
+            >
+            <span class="small muted">% 累计</span>
+            <span class="small" style="flex: 1; color: var(--tx-6)">{{ canaryPreview[i] ? canaryPreview[i].label : '—' }}</span>
+            <button
+              v-if="canaryPercents.length > 2"
+              class="btn small"
+              data-testid="canary-remove"
+              @click="canaryPercents.splice(i, 1)"
+            >删</button>
+          </div>
+          <div class="row" style="gap: 6px; margin-bottom: 5px">
+            <button class="btn small" data-testid="canary-add" :disabled="canaryPercents.length >= 8" @click="canaryPercents.splice(canaryPercents.length - 1, 0, Math.min(100, (canaryPercents[canaryPercents.length - 2] || 0) + 25))">
+              加一批
+            </button>
+            <span class="spacer" />
+            <span class="small muted">最后一批必须是 100%</span>
+          </div>
+          <div class="row" style="gap: 6px; margin-bottom: 5px">
+            <span class="small muted" style="width: 44px">批间隔</span>
+            <input
+              type="number"
+              min="0"
+              max="300"
+              style="width: 72px"
+              data-testid="canary-interval"
+              :value="canaryInterval"
+              @input="canaryInterval = Number($event.target.value)"
+            >
+            <span class="small muted">秒（上一批过完门禁后等待 0–300 秒）</span>
+          </div>
+          <div class="row" style="gap: 6px; margin-bottom: 5px">
+            <span class="small muted" style="width: 44px">某批失败</span>
+            <select v-model="canaryOnFailure" class="bug-sev" style="flex: 1; font-size: 11px" data-testid="canary-onfailure">
+              <option value="stop">停（停在已放量比例，已上线的仍可整批回滚）</option>
+              <option value="continue">继续（后批照跑，整批最终算失败并点名失败的那一批）</option>
+            </select>
+          </div>
+          <div v-if="canaryError" class="small" style="color: var(--err-2)" data-testid="canary-error">{{ canaryError }}</div>
+          <div v-else class="small muted" data-testid="canary-summary">
+            共 {{ canaryPreview.length }} 批 · 已放量比例按「成功批次的单元数 / 总数」算，从账本进度事实得出
+          </div>
+        </div>
+        <div v-else-if="canaryTargetDisabled" class="small muted" style="margin: -3px 0 9px 40px">{{ canaryBlockedReason }}</div>
         <div v-for="u in selected" :key="'r-' + u.id" class="small" style="padding: 3px 0">
           <span :style="{ color: u.ready ? 'var(--ok)' : 'var(--err)' }">{{ u.ready ? '✓' : '✕' }}</span>
           {{ u.name }}
           <span class="muted">{{ u.ready ? (u.tag) : (u.reason || '未就绪') }}</span>
         </div>
-        <button class="btn primary" style="width: 100%; margin-top: 10px" :disabled="!canRelease || blueprintBlocked || !can('tag') || busy" @click="preview = true">
+        <button class="btn primary" style="width: 100%; margin-top: 10px" :disabled="!canRelease || blueprintBlocked || !!canaryError || !can('tag') || busy" @click="preview = true">
           <span v-html="icon('cloud', 12)" /> 发布本批次（{{ selected.length }} 个单元）
         </button>
         <div v-if="!selected.length" class="small muted" style="margin-top: 6px">一个单元都没勾。</div>
@@ -491,7 +600,16 @@ async function rollback(b) {
       <div v-for="b in data.batches || []" :key="b.id" class="row wrap" style="padding: 7px 0; border-bottom: 1px solid var(--line-e); gap: 8px; align-items: center">
         <span class="mono small">{{ b.id }}</span>
         <span class="tag t-info" style="font-size: 9px">{{ b.env }}</span>
-        <span class="tag t-gray" style="font-size: 9px" :title="b.mode === 'gray' ? '这是早期批次留下的记录：当时灰度没有真正分批放量' : ''">{{ b.mode === 'gray' ? '灰度（未开放）' : '全量' }}</span>
+        <!-- 灰度口径（#IL2RJ2）：真分批说「已放量 N/M」，早年那种「选了灰度但一次性全上」照实说未分批。 -->
+        <span class="tag" :class="canaryOf(b).tone" style="font-size: 9px" :title="canaryOf(b).title" data-testid="batch-mode">{{ canaryOf(b).text }}</span>
+        <!-- 逐批结果：第几批、放了谁、什么状态。没有分批证据的老批次这里为空。 -->
+        <span v-if="canaryLines(b).length" class="canary-lines" data-testid="batch-canary-lines">
+          <span v-for="l in canaryLines(b)" :key="'cl-' + b.id + '-' + l.index" class="small">
+            第 {{ l.index + 1 }} 批 <span class="mono muted">{{ l.detail }}</span>
+            <span class="tag" :class="l.tone" style="font-size: 9px">{{ l.text }}</span>
+            <span class="muted">{{ l.units.map(canaryUnitName).join('、') }}</span>
+          </span>
+        </span>
         <span class="small" style="flex: 1">
           <template v-for="(u, idx) in b.units" :key="u.id">
             {{ idx ? '；' : '' }}{{ u.name }} {{ u.tag }}
@@ -545,8 +663,17 @@ async function rollback(b) {
 
     <div v-if="preview" class="mbox-bg" @click.self="preview = false">
       <div class="card mbox orch-mbox">
-        <div class="ch"><h3>确认发布 · {{ env }}</h3></div>
+        <div class="ch"><h3>确认发布 · {{ env }} · {{ mode === 'gray' ? '分批放量' : '全量' }}</h3></div>
         <div class="small muted" style="margin-bottom: 8px">这一批会锁住以下 tag 与 digest，生成后不可改；没勾的单元不在其中。</div>
+        <!-- 分批放量：确认框里把「第几批放谁」摊开，别让人签一份自己没看过的分批计划。 -->
+        <div v-if="mode === 'gray'" class="canary-plan" data-testid="canary-plan">
+          <div v-for="p in canaryPreview" :key="'pp-' + p.percent" class="small" style="padding: 2px 0">
+            {{ p.percent }}% · {{ p.label }}
+          </div>
+          <div class="small muted" style="margin-top: 4px">
+            批间隔 {{ Number(canaryInterval) || 0 }} 秒 · 某批失败：{{ canaryOnFailure === 'continue' ? '继续后批（整批最终算失败）' : '停（停在已放量比例）' }}
+          </div>
+        </div>
         <EnvDataBoundaryNotice
           :env="env"
           :remote-provider="selectedRemoteProvider"
@@ -616,5 +743,16 @@ async function rollback(b) {
   .orch-release-grid.drawer-open { grid-template-columns: minmax(0, 1fr); }
 }
 .orch-mbox { width: min(520px, calc(100vw - 32px)); max-width: 100%; }
+/* 分批放量参数（#IL2RJ2）：只用全局 token，深色 / 浅色都跟着走。 */
+.canary-params {
+  margin: 0 0 9px 40px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-i);
+  border-radius: 7px;
+  background: var(--bg-el);
+}
+/* 历史批次的逐批结果：一行一批，窄屏自动折行。 */
+.canary-lines { display: flex; flex-wrap: wrap; gap: 4px 10px; flex: 1 0 100%; padding-left: 2px; }
+.canary-plan { border: 1px solid var(--line-i); border-radius: 7px; padding: 6px 9px; margin-bottom: 8px; background: var(--bg-el); }
 .mbox-bg { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; z-index: 50; }
 </style>

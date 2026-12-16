@@ -171,7 +171,8 @@ func (s *Server) advance(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	if s.Pipe == nil {
 		return fmt.Errorf("%w：环境 %s 没有远端目标，执行侧也未接入，无法本机进程部署", errBadRequest, in.To)
 	}
-	view, err := s.executeLocalRelease(r, c, proj, in.To, "full", locked, builtBy, byID, src.ID)
+	// 晋级不分批：它搬的是来源批次已经锁过的整份字节，一次到位（#IL2RJ2 只给「发布」加了分批）。
+	view, err := s.executeLocalRelease(r, c, proj, in.To, "full", nil, locked, builtBy, byID, src.ID)
 	if err != nil {
 		return err
 	}

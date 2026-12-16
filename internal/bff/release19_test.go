@@ -172,7 +172,9 @@ func TestSameUnitTwoEnvsBothLive(t *testing.T) {
 	}
 }
 
-// 灰度还没接（#23）：mode=gray 必须拒绝，不能再「收下但行为与全量一样」。
+// 灰度从 #IL2RJ2 起是真分批放量：不再「收下但行为与全量一样」（#23），
+// 但也不能收下一个没有分批参数的 gray——那还是不分批。
+// 真正的分批行为在 release_canary_test.go 里验；这里只钉住「没参数就拒绝且不落批次」。
 func TestReleaseRefusesGrayMode(t *testing.T) {
 	h := newHarness(t)
 	registerUnit(t, h.st, "g1")
@@ -183,11 +185,11 @@ func TestReleaseRefusesGrayMode(t *testing.T) {
 		"env": "UAT", "mode": "gray", "units": []string{"g1"},
 	}, RoleSA)
 	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("gray 应被拒绝，实际 %d：%v", resp.StatusCode, out)
+		t.Fatalf("gray 没有分批参数应被拒绝，实际 %d：%v", resp.StatusCode, out)
 	}
 	msg, _ := out["error"].(string)
-	if !containsAll(msg, "灰度") {
-		t.Fatalf("拒绝原因应点名灰度：%s", msg)
+	if !containsAll(msg, "分批") {
+		t.Fatalf("拒绝原因应说清是分批参数的问题：%s", msg)
 	}
 	// 拒绝要发生在写批次之前：账本里不能留下一个 gray 批次。
 	rv, err := b.loadReleases(t.Context())

@@ -41,6 +41,9 @@ type releaseEnvRow struct {
 	Reason string `json:"reason,omitempty"`
 	// SourceBatch 是这一批的晋级来源（没有就是空）。
 	SourceBatch string `json:"sourceBatch,omitempty"`
+	// CanaryStatus 只在这个环境最近一批是 gray 时出现（#IL2RJ2）：
+	// 已放量 N/M 是从进度事实算出来的，老 gray 记录没有分批证据时 known=false + reason。
+	CanaryStatus *store.CanaryStatus `json:"canaryStatus,omitempty"`
 }
 
 // releaseEnvsView 是 GET /api/projects/{id}/release-envs 的返回。
@@ -109,6 +112,10 @@ func (s *Server) releaseEnvs(w http.ResponseWriter, r *http.Request, c reqCtx) e
 		}
 		row.Target = s.releaseTarget(env, b.Units)
 		row.BatchID, row.At, row.Status, row.SourceBatch = b.ID, b.At, b.Status, b.SourceBatch
+		if b.Mode == "gray" && b.Canary != nil {
+			st := b.CanaryStatus()
+			row.CanaryStatus = &st
+		}
 		for _, u := range b.Units {
 			row.Units = append(row.Units, releaseEnvUnitView{
 				ID: u.ID, Name: u.Name, Tag: u.Tag, Digest: u.Digest, Commit: u.Commit, URL: u.URL,

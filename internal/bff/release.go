@@ -387,12 +387,15 @@ func (s *Server) orch(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	var wg sync.WaitGroup
 	for i := range out.Batches {
 		b := &out.Batches[i]
-		if b.Status != "active" {
+		// failed 也要探：分批放量中途失败会停在已放量比例，那些进程确实还在跑，
+		// 「进程在线」是执行侧的事实，不该因为账本上批次失败了就给它画成不在线（#IL2RJ2）。
+		// rolledback / superseded 才是不再探的那几种：它们本来就该没有进程了。
+		if b.Status != "active" && b.Status != "failed" {
 			continue
 		}
 		lives[i] = make([]bool, len(b.Units))
 		if b.Remote != nil {
-			if len(b.Units) == 1 {
+			if len(b.Units) == 1 && b.Status == "active" {
 				lives[i][0] = b.Units[0].BrowserURL != ""
 			}
 			continue
@@ -412,7 +415,7 @@ func (s *Server) orch(w http.ResponseWriter, r *http.Request, c reqCtx) error {
 	wg.Wait()
 	out.Live = make([]bool, len(out.Batches))
 	for i := range out.Batches {
-		if out.Batches[i].Status != "active" {
+		if out.Batches[i].Status != "active" && out.Batches[i].Status != "failed" {
 			continue
 		}
 		all, any := true, false
@@ -443,6 +446,9 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 		Mode  string   `json:"mode"`
 		Units []string `json:"units"`
 		Note  string   `json:"note"`
+		// Canary 是分批放量参数（mode=gray 时必填）：每批放哪些单元或累计占比、
+		// 批间间隔、失败策略。mode=full 时忽略——全量的行为与以前一字不差。
+		Canary canaryInput `json:"canary"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&in); err != nil {
 		return fmt.Errorf("%w：%v", errBadRequest, err)
@@ -459,14 +465,11 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 	if in.Mode == "" {
 		in.Mode = "full"
 	}
-	// 灰度放量还没接（#23）：以前 gray 只是存进批次、行为与全量一模一样——
-	// 「选了灰度」的人以为自己在控制风险，其实什么都没变。判不了就不装作能判：
-	// 这里直接拒绝，等真的做了分批放量再放开。
-	if in.Mode == "gray" {
-		return fmt.Errorf("%w：灰度放量还没接，请用全量（mode=full）；按比例分批起进程还没实现", errBadRequest)
-	}
-	if in.Mode != "full" {
-		return fmt.Errorf("%w：方式只能是 full（全量）", errBadRequest)
+	// 灰度现在是真分批放量（#IL2RJ2）：入口放开，但参数要在写批次之前校验完——
+	// 校验失败就回到「账本里不多一个批次」，不能先落一个收下再失败的空壳。
+	// 具体解析放在蓝图排序之后：按占比切批时要跟着依赖顺序走。
+	if in.Mode != "full" && in.Mode != "gray" {
+		return fmt.Errorf("%w：方式只能是 full（全量）或 gray（分批放量）", errBadRequest)
 	}
 	if len(in.Units) == 0 {
 		return fmt.Errorf("%w：至少勾选一个单元", errBadRequest)
@@ -519,6 +522,18 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 			}
 			return ri < rj
 		})
+	}
+
+	// 分批参数在蓝图排序之后解析：按占比切批要沿着依赖顺序切，
+	// 否则「前 50%」可能切到调用方那一半（#IL2RJ5 的顺序 + #IL2RJ2 的分批）。
+	var canaryPlan *store.CanaryPlan
+	var canaryOrder []string
+	if in.Mode == "gray" {
+		plan, order, err := parseCanary(in.Canary, in.Units)
+		if err != nil {
+			return err
+		}
+		canaryPlan, canaryOrder = plan, order
 	}
 
 	// 先把整批锁定清单算出来：任何一个没就绪就整批不发，不落地半批。
@@ -598,7 +613,28 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 		}
 	}
 
-	if s.gitLabSIT.includes(in.Env, locked) {
+	// 分批的放量顺序由分批参数定：它按批次展开，锁定清单也按它排。
+	// 全量不动这个顺序——全量的行为与以前逐字节一致。
+	if canaryPlan != nil {
+		locked = canaryOrderLocked(locked, canaryOrder)
+	}
+
+	// 分批只在本机进程部署上成立：那里 (单元, 环境) 本来就是隔离的，一批一批起是安全的。
+	// 远端目标（GitLab SIT / SSH）每批只支持一个可执行 PBC、一次换整份，没有按比例切流量的能力，
+	// 明确拒绝并说明原因——不允许静默降级成全量（#23 的教训）。
+	gitLabTarget := s.gitLabSIT.includes(in.Env, locked)
+	sshTarget := s.sshTarget(in.Env)
+	sshMatched := sshTarget != nil && sshTarget.includes(in.Env, locked)
+	if canaryPlan != nil {
+		switch {
+		case gitLabTarget:
+			return canaryRejectReason(in.Env, "GitLab SIT")
+		case sshMatched:
+			return canaryRejectReason(in.Env, " 远端 SSH ")
+		}
+	}
+
+	if gitLabTarget {
 		if len(locked) != 1 || locked[0].Kind != "pbc" || !locked[0].Binary || locked[0].Execution != nil {
 			return fmt.Errorf("%w：远端 SIT 当前每批仅支持一个 Go PBC", errBadRequest)
 		}
@@ -617,7 +653,7 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 		writeJSON(w, http.StatusAccepted, s.releaseBatchView(r, batch, byID))
 		return nil
 	}
-	if t := s.sshTarget(in.Env); t != nil && t.includes(in.Env, locked) {
+	if sshMatched {
 		view, err := s.executeSSHSITRelease(r, c, proj, in.Env, in.Mode, locked, builtBy, byID, "")
 		if err != nil {
 			return err
@@ -625,7 +661,7 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 		writeJSON(w, http.StatusCreated, view)
 		return nil
 	}
-	view, err := s.executeLocalRelease(r, c, proj, in.Env, in.Mode, locked, builtBy, byID, "")
+	view, err := s.executeLocalRelease(r, c, proj, in.Env, in.Mode, canaryPlan, locked, builtBy, byID, "")
 	if err != nil {
 		return err
 	}
@@ -637,7 +673,10 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request, c reqCtx) error
 //
 // release 与 advance 都走这里：「把这一批发出去」的落地逻辑只有一份，
 // 晋级的特殊性全在「锁定清单从哪来」，不在怎么部署（#IL2RJ0）。
-func (s *Server) executeLocalRelease(r *http.Request, c reqCtx, proj, env, mode string, locked []store.ReleaseUnit, builtBy map[string]string, byID map[string]store.Unit, sourceBatch string) (releaseBatchView, error) {
+//
+// canary 非空时按分批放量执行（#IL2RJ2）：每一批单独起进程、各自过健康门禁、
+// 各自追加进度事实，然后才进入下一批。canary 为 nil 的全量路径与以前逐字节一致。
+func (s *Server) executeLocalRelease(r *http.Request, c reqCtx, proj, env, mode string, canary *store.CanaryPlan, locked []store.ReleaseUnit, builtBy map[string]string, byID map[string]store.Unit, sourceBatch string) (releaseBatchView, error) {
 	releaseUnitID := ""
 	if len(locked) > 0 {
 		releaseUnitID = locked[0].ID
@@ -670,7 +709,7 @@ func (s *Server) executeLocalRelease(r *http.Request, c reqCtx, proj, env, mode 
 	b := store.ReleaseBatch{
 		Proj: proj, Env: env, Mode: mode, Units: locked,
 		By: string(c.Role), At: stampNow(), Status: "active",
-		SourceBatch: sourceBatch,
+		SourceBatch: sourceBatch, Canary: canary,
 	}
 	// 批次在公共账本里：单元自己的账本也要先存在（失败的单元同样要有撤销事实可落）。
 	rel := s.sharedLog()
@@ -679,7 +718,10 @@ func (s *Server) executeLocalRelease(r *http.Request, c reqCtx, proj, env, mode 
 	}
 	id := b.ID
 	// fail 收尾一次失败：停进程、逐条撤销已落的部署事实、把批次标成 failed，然后把原因报给调用方。
-	fail := func(reason string) (releaseBatchView, error) {
+	//
+	// batchIndex 指出分批放量里没过的是哪一批（全量传 -1，失败事实里就没有这个字段）。
+	// stop 策略下它就是「停在哪」；continue 策略下它是第一个没过的批次，整批仍标 failed。
+	fail := func(reason string, batchIndex int) (releaseBatchView, error) {
 		for i := range b.Units {
 			l := &b.Units[i]
 			if l.URL == "" || !l.Binary {
@@ -698,14 +740,98 @@ func (s *Server) executeLocalRelease(r *http.Request, c reqCtx, proj, env, mode 
 			}
 			l.Status = "rolledback"
 		}
-		if _, err := rel.Append(r.Context(), releasesLog, store.FactReleaseFailed, string(c.Role),
-			map[string]any{"id": id, "proj": proj, "reason": reason, "at": stampNow()}); err != nil {
+		payload := map[string]any{"id": id, "proj": proj, "reason": reason, "at": stampNow()}
+		if batchIndex >= 0 {
+			payload["batchIndex"] = batchIndex
+		}
+		if _, err := rel.Append(r.Context(), releasesLog, store.FactReleaseFailed, string(c.Role), payload); err != nil {
 			slog.Warn("批次失败事实没落账", "batch", id, "err", err)
 		}
 		s.publish("releases", "release.batch.failed", map[string]any{"id": id, "proj": proj})
 		return releaseBatchView{}, fmt.Errorf("%w：批次 %s 没有上线：%s", errBadRequest, id, reason)
 	}
-	for i := range b.Units {
+	// groups 是执行分组：全量只有一个组（就是全部单元，行为与以前一致），分批按计划切。
+	//
+	// 每一组独立走完「起进程 → 过健康门禁 → 追加进度事实」才开始下一组；
+	// 批间间隔是「上一批过完门禁之后等」，不是并发起进程——并发就退回「一次性全上」了。
+	groups := canaryGroups(b.Units, canary)
+	var failedBatches []int
+	for gi, group := range groups {
+		if gi > 0 && canary != nil {
+			// 批间等待失败只可能是请求被取消：此时前面几批已经上线，
+			// 按「停在第几批」收尾，不装作后面几批也发了。
+			if err := s.canaryWait(r.Context(), time.Duration(canary.IntervalSeconds)*time.Second); err != nil {
+				reason := fmt.Sprintf("第 %d 批已上线，批间等待时请求被取消（%v），停在这个比例；已上线的单元仍可整批回滚", gi, err)
+				if _, ferr := rel.Append(r.Context(), releasesLog, store.FactReleaseFailed, string(c.Role),
+					map[string]any{"id": id, "proj": proj, "reason": reason, "at": stampNow(), "batchIndex": gi - 1}); ferr != nil {
+					slog.Warn("批次失败事实没落账", "batch", id, "err", ferr)
+				}
+				s.publish("releases", "release.batch.failed", map[string]any{"id": id, "proj": proj})
+				return releaseBatchView{}, fmt.Errorf("%w：批次 %s 停在第 %d 批：%s", errBadRequest, id, gi, reason)
+			}
+		}
+		if err := s.deployCanaryGroup(r, c, &b, group, gi, env, proj, id, canary != nil, builtBy, byID); err != nil {
+			if canary == nil {
+				// 全量：与以前完全一样，整批收回。
+				return fail(err.Error(), -1)
+			}
+			failedBatches = append(failedBatches, gi)
+			if canary.OnFailure != store.CanaryContinue {
+				// stop：停在已放量比例。已上线的不动（它们正是已放量的部分），
+				// 批次在账本上标 failed，随时可以整批回滚。
+				reason := fmt.Sprintf("第 %d 批（%s）没有通过：%s；停在已放量比例，已上线的单元仍可整批回滚",
+					gi+1, canaryBatchNames(b.Units, group), err.Error())
+				if _, ferr := rel.Append(r.Context(), releasesLog, store.FactReleaseFailed, string(c.Role),
+					map[string]any{"id": id, "proj": proj, "reason": reason, "at": stampNow(), "batchIndex": gi}); ferr != nil {
+					slog.Warn("批次失败事实没落账", "batch", id, "err", ferr)
+				}
+				s.publish("releases", "release.batch.failed", map[string]any{"id": id, "proj": proj})
+				return releaseBatchView{}, fmt.Errorf("%w：批次 %s 停在第 %d 批：%s", errBadRequest, id, gi+1, reason)
+			}
+			// continue：后批继续跑，但整批最终仍是 failed，Reason 点名失败的那一批。
+			// 这一批失败的原因不逐个落失败事实（那会让批次状态被反复改写），
+			// 统一在上面的循环结束后落一条，点名每一批没过的批次。
+			slog.Warn("分批放量：这一批没成，按 continue 继续后批", "batch", id, "batchIndex", gi, "err", err)
+		}
+	}
+	if len(failedBatches) > 0 {
+		// continue 策略跑完了全部批次，但有批次没过：整批 failed，Reason 点名这些批次。
+		names := make([]string, 0, len(failedBatches))
+		for _, gi := range failedBatches {
+			names = append(names, fmt.Sprintf("第 %d 批（%s）", gi+1, canaryBatchNames(b.Units, groups[gi])))
+		}
+		reason := strings.Join(names, "、") + " 没有通过，按 continue 继续跑完了后批；这一批整体仍算失败，已上线的单元可整批回滚"
+		if _, err := rel.Append(r.Context(), releasesLog, store.FactReleaseFailed, string(c.Role),
+			map[string]any{"id": id, "proj": proj, "reason": reason, "at": stampNow(), "batchIndex": failedBatches[0]}); err != nil {
+			slog.Warn("批次失败事实没落账", "batch", id, "err", err)
+		}
+		s.publish("releases", "release.batch.failed", map[string]any{"id": id, "proj": proj})
+		// 响应与账本同一个结论：整批 failed。不把「有批次没成」写成 active——
+		// 调用方拿这份响应去刷新页面，两个地方说的必须是一件事。
+		b.Status, b.Reason = "failed", reason
+		// 内存里也记上没过的批次，响应里的 canaryStatus 才不会把失败批画成「未开始」；
+		// 账本那一份由上面的失败事实带着 batchIndex 重放得出。
+		b.FailedBatches = append([]int{}, failedBatches...)
+		return s.releaseBatchView(r, b, byID), nil
+	}
+	// 上线之后复核一遍：同一单元别的环境还可能也在跑（#19），前一次部署在新进程起来之后
+	// 死掉了，这里才看得见。死了的落 deploy.lost——账本不能明明记着 success、
+	// 现实里进程已经没了，还一声不吭（宪法 I：事实日志是唯一权威；判不了就说判不了）。
+	// 部署器自己看得到的（登记表里那份）不算「lost」：那是正常换版本留下的。
+	s.reviewReleasedUnits(r, c, &b, env, id)
+	s.publish("releases", "release.batch.created", map[string]any{"id": id, "proj": proj})
+	opsOK = true
+	return s.releaseBatchView(r, b, byID), nil
+}
+
+// deployCanaryGroup 执行一组单元（全量时就是整批）：
+// 逐个起进程 → 部署器内部等 /healthz → 落部署事实 → 追加带 batchIndex 的进度事实。
+//
+// group 是 b.Units 的下标；canary 为真时进度事实带 batchIndex（分批放量的证据），
+// 全量时不带——全量的进度事实与以前逐字节一致，老账本重放结果不变。
+func (s *Server) deployCanaryGroup(r *http.Request, c reqCtx, b *store.ReleaseBatch, group []int, gi int, env, proj, id string, canary bool, builtBy map[string]string, byID map[string]store.Unit) error {
+	rel := s.sharedLog()
+	for _, i := range group {
 		l := &b.Units[i]
 		if !l.Binary {
 			l.Status = "activated"
@@ -722,7 +848,7 @@ func (s *Server) executeLocalRelease(r *http.Request, c reqCtx, proj, env, mode 
 			} else {
 				where += " · 账本里没有产出该 digest 的 build.succeeded"
 			}
-			return fail("部署 " + l.Name + "（" + l.Commit + "）失败：" + err.Error() + "；" + where)
+			return fmt.Errorf("部署 %s（%s）失败：%s；%s", l.Name, l.Commit, err.Error(), where)
 		}
 		l.URL, l.RuntimeID, l.Status = out.URL, out.RuntimeID, "deployed"
 		if env == "SIT" && byID[l.ID].Profile == domain.ProfileMaterialInbound {
@@ -733,19 +859,30 @@ func (s *Server) executeLocalRelease(r *http.Request, c reqCtx, proj, env, mode 
 		d := store.Deploy{ID: "release", Tag: l.Tag, Commit: l.Commit, URL: out.URL, Env: env,
 			At: stampNow(), By: string(c.Role), Status: "success", Batch: id}
 		if _, err := s.Log.Append(r.Context(), l.ID, store.FactDeploySucceeded, string(c.Role), d); err != nil {
-			return fail("部署 " + l.Name + " 已起进程，但部署事实没落进账本：" + err.Error())
+			return fmt.Errorf("部署 %s 已起进程，但部署事实没落进账本：%s", l.Name, err.Error())
 		}
-		if _, err := rel.Append(r.Context(), releasesLog, store.FactReleaseProgress, string(c.Role),
-			map[string]any{"id": id, "proj": proj, "unit": l.ID, "url": out.URL, "runtimeId": out.RuntimeID, "at": stampNow()}); err != nil {
+		progress := map[string]any{"id": id, "proj": proj, "unit": l.ID, "url": out.URL, "runtimeId": out.RuntimeID, "at": stampNow()}
+		if canary {
+			// 分批才写 batchIndex：重放时据此算出「已放量 N/M」与每批状态。
+			// 内存里的这一份也记上，响应里的 canaryStatus 才和重放出来的结论一致。
+			progress["batchIndex"] = gi
+			idx := gi
+			l.BatchIndex = &idx
+		}
+		if _, err := rel.Append(r.Context(), releasesLog, store.FactReleaseProgress, string(c.Role), progress); err != nil {
 			// progress 只是「这一批已经上到第几个」，丢了不影响真相（部署事实 + 批次都在）；
 			// 但账本不全会让人以为没上，宁可让发布失败、由人决定重发。
-			return fail("部署事实已落账，但批次进度没记上：" + err.Error())
+			return fmt.Errorf("部署事实已落账，但批次进度没记上：%s", err.Error())
 		}
 	}
-	// 上线之后复核一遍：同一单元别的环境还可能也在跑（#19），前一次部署在新进程起来之后
-	// 死掉了，这里才看得见。死了的落 deploy.lost——账本不能明明记着 success、
-	// 现实里进程已经没了，还一声不吭（宪法 I：事实日志是唯一权威；判不了就说判不了）。
-	// 部署器自己看得到的（登记表里那份）不算「lost」：那是正常换版本留下的。
+	return nil
+}
+
+// reviewReleasedUnits 在整批上线之后复核一遍进程还在不在，死了的落 deploy.lost。
+//
+// 按单元而不是按批复核：一批过完门禁、后面几批再起进程时，前面那批可能已经被同
+// (单元, 环境) 的新进程换掉——只在最后看一眼，才看得见这件事。
+func (s *Server) reviewReleasedUnits(r *http.Request, c reqCtx, b *store.ReleaseBatch, env, id string) {
 	for i := range b.Units {
 		l := &b.Units[i]
 		if l.URL == "" || !l.Binary || liveURL(r.Context(), l.URL) {
@@ -761,9 +898,6 @@ func (s *Server) executeLocalRelease(r *http.Request, c reqCtx, proj, env, mode 
 		}
 		l.Status = "lost"
 	}
-	s.publish("releases", "release.batch.created", map[string]any{"id": id, "proj": proj})
-	opsOK = true
-	return s.releaseBatchView(r, b, byID), nil
 }
 
 // rollback 整批回滚。批次是发布单位：只回一半会留下说不清的组合。
@@ -852,7 +986,10 @@ func (s *Server) rollback(w http.ResponseWriter, r *http.Request, c reqCtx) erro
 			// 停进程只认这条批次冻结的实例：同单元后来换的版本不会被顺手收掉。
 			// 不能退回按 (pbc, env) 停——批次账本的写入顺序不代表进程身份，
 			// 回滚旧批次会误杀新批次刚起的进程（#41 自测遇过）。
-			if instance, ok := s.releaseUnitInstance(*b, u); ok {
+			//
+			// 这里用 live 版认人：分批放量中途失败时批次已是 failed，但已放量那几批的进程
+			// 特意留着（「停在已放量比例」），整批回滚必须收得掉它们（#IL2RJ2）。
+			if instance, ok := s.releaseUnitLiveInstance(*b, u); ok {
 				s.Pipe.Dep.StopRuntime(u.ID, b.Env, instance.RuntimeID)
 			}
 			if u.URL == "" || !u.Binary {
