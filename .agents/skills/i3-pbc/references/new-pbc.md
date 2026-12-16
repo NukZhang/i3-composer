@@ -339,3 +339,14 @@ $i3-pbc-integration
 - [ ] 提交前检查隐藏目录、敏感配置、临时文件。按团队流程评审、合并和发布。
 
 创建工程不会自动接入 i3 Composer 直通流水线、创建远端仓库、提交代码或发布客户环境。
+
+## 在 Composer 中走 V4 直通
+
+可复制仓库中的[项目管理六份输入](../../../../docs/selftest-v32/il37ah/input/)。先在新项目创建 PBC，选择 Java 21、Spring Boot 3、Vue 3 和 MySQL。仅做本地演示时先核对默认建仓和 SIT 设置，避免向外部写入。
+
+1. 导入 BRD、PRD、自包含的单页 HTML、AD、AT 和 Backlog。将纸面验收和原型交给 `$i3-pbc` 整理契约。PRD 和原型都要包含契约中各列的显示名称。
+2. 在 AD 写入 `i3-pbc-v4` 和独立的接口行，如 `GET /api/projects`，可新增时还需 `POST /api/projects`。同步核对已确认的 API 契约。Backlog 数据范围包含 `biz_projects`，按 slug 将连字符替换为下划线并加 `biz_` 前缀。
+3. 在 AT 中为当前工作项写一个以三反引号和 `i3-pbc-v4` 开头的 JSON 代码块。完整示例见 [at.md](../../../../docs/selftest-v32/il37ah/input/at.md)。story 必须与工作项 ID 完全一致。多条 Story 可分块，当前生成器只处理选中项。此例没有 OA，省略 integrationProfile。
+4. 在工作项详情选择立即发起执行、直通。核对生成源码中的 `pbc.json`、`docs/story-inputs/i3-pbc-v4.json`、模块、迁移和测试。评审被跳过时需复审。下载源码后按工程 RUN.md 做真实数据库和浏览器验收，再由验收人决定是否打 tag。
+
+没有 V4 标记和契约的项目沿用原入口。已选 V4 时缺失、重复或错配契约会阻断生成。首版只支持空基线、同一 Story 的未编辑 V4 工程重跑，以及为已有字段首次追加 unique。其他增量、手写改动和跨 Story 合并需要单独设计，流水线会保留原工程并报错。

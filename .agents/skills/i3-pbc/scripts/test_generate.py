@@ -45,6 +45,15 @@ class GeneratorTest(unittest.TestCase):
                 generate({**self.spec, **patch}, self.out)
             self.assertFalse(self.out.exists())
 
+    def test_unique_is_opt_in(self):
+        spec = json.loads((ROOT/'examples/suppliers.json').read_text())
+        for field in ['rating','unknown']:
+            with self.assertRaises(ValueError):
+                generate({**spec,'unique':field}, self.out)
+        generate({**spec,'unique':'name'},self.out)
+        self.assertIn('biz_suppliers (f_name)',(self.out/'database/migrations/common/V004__unique_key.sql').read_text())
+        self.assertIn('409',json.loads((self.out/'contracts/openapi/api.json').read_text())['paths']['/api/suppliers']['post']['responses'])
+
     def test_project_contract_matches_api_and_scope(self):
         spec = json.loads((ROOT/'examples/project-management.json').read_text())
         generate(spec,self.out)

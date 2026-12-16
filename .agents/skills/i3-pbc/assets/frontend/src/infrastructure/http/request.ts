@@ -1,6 +1,7 @@
 export class HttpError extends Error {
   constructor(public status: number) {
     super(status === 403 ? '请核对登录凭据和访问权限' :
+          status === 409 ? '记录已存在，请修改后重试' :
           status === 400 ? '请检查输入范围' : '请求失败，请稍后重试')
   }
 }

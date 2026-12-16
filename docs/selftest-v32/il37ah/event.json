@@ -1,0 +1,9 @@
+{
+  "topic": "projects.created",
+  "data": {
+    "eventId": "2a8ea05e-e953-4fa2-99fc-4e15e406d98b",
+    "id": "8c844ad8-d32f-424e-99a5-250799c0fe0d"
+  },
+  "mysql": "8c844ad8-d32f-424e-99a5-250799c0fe0d",
+  "pending": 0
+}

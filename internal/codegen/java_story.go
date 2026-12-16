@@ -383,6 +383,7 @@ const javaMigrationDir = javaResourceDir + "db/migration/common/"
 const javaStoryPageDir = "frontend/src/stories/"
 
 const javaStoryReceiptDir = "docs/story-inputs/"
+const V4Receipt = javaStoryReceiptDir + "i3-pbc-v4.json"
 
 var javaMigrationName = regexp.MustCompile(`^V([0-9]{1,8})__([a-z0-9_]+)\.sql$`)
 
@@ -694,4 +695,35 @@ func cloneJavaFiles(files map[string]string) map[string]string {
 	result := map[string]string{}
 	maps.Copy(result, files)
 	return result
+}
+
+// 只允许同一 Story 的无手改 V4 工程随契约再生成。按原始摘要核对，而非按文件名猜测归属。
+func ValidateV4Base(files map[string]string, story string) error {
+	receipt := readJavaStoryReceipt(files[V4Receipt])
+	if receipt.Story != story || len(receipt.Files)+1 != len(files) || len(receipt.Cases) == 0 {
+		return fmt.Errorf("V4 初始化不能覆盖存量代码，请按工程 Skill 增量合并并保留迁移历史")
+	}
+	_, err := JavaStoryTests(files)
+	return err
+}
+
+// V4 的实际验收方法名由 generate.py 按输入顺序生成。完整工程摘要同时保护迁移、原型和测试。
+func RecordV4Story(files map[string]string, src JavaListSources, entity string, count int) error {
+	input, err := json.Marshal(src)
+	if err != nil {
+		return err
+	}
+	receipt := javaStoryReceipt{Story: src.Story, Versions: src.Versions, InputSHA256: javaSHA256(string(input)), Files: map[string]string{}}
+	for i := 1; i <= count; i++ {
+		receipt.Cases = append(receipt.Cases, fmt.Sprintf("pbc.%sTest.acceptance%d", entity, i))
+	}
+	for name, body := range files {
+		receipt.Files[name] = javaSHA256(body)
+	}
+	b, err := json.MarshalIndent(receipt, "", "  ")
+	if err != nil {
+		return err
+	}
+	files[V4Receipt] = string(b) + "\n"
+	return nil
 }

@@ -27,6 +27,17 @@ func (p *Pipeline) JavaStoryCode(ctx context.Context, in wf.GenerationInput) (ma
 	if err := codegen.ValidateJavaListSources(src); err != nil {
 		return nil, nil, err
 	}
+	raw, err := v4Input(src)
+	if err != nil {
+		return nil, nil, err
+	}
+	if raw != nil {
+		files, err := generateV4(ctx, in, src, raw)
+		return files, nil, err
+	}
+	if snapshot.BaseCode["pbc.yaml"] != "" {
+		return nil, nil, fmt.Errorf("已有 PBC 工程请按本地 Skill 增量开发，不能切换生成模板")
+	}
 	plan, found, err := codegen.JavaListPlanFromAT(strings.ReplaceAll(src.AT, "\r\n", "\n"), src.Story)
 	if err != nil {
 		return nil, nil, err

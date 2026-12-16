@@ -60,6 +60,8 @@ def emit(spec, out):
         schemas['Create'] = obj(props)
         paths[base]['post'] = dict(requestBody=dict(required=True,content={'application/json':{'schema':ref('Create')}}),
                                     responses={'201':response(ref('Item')),**invalid,**forbidden})
+        if spec.get('unique'):
+            paths[base]['post']['responses']['409'] = dict(description=spec['unique']+' 已存在')
         write('contracts/events/'+spec['slug']+'.created.json',obj(dict(eventId=text,id=text)))
     cookie = {'type':'apiKey','in':'cookie','name':'PBC_biz_'+spec['slug'].replace('-','_')}
     write('contracts/openapi/api.json',dict(openapi='3.0.3',info=dict(title=spec['title'],version='0.1.0'),

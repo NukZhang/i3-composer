@@ -1,0 +1,6 @@
+AC1 director east 通过
+AC2 manager east 通过
+AC3 viewer south 通过
+AC4 viewer west 通过
+新增成功 8c844ad8-d32f-424e-99a5-250799c0fe0d
+AC1 director east 通过

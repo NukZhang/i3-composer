@@ -66,6 +66,20 @@ class @@entity@@Test {
 
   @@cases@@
 @@write@@
+@@unique@@
+  @Test void rejectsDuplicateWithoutEvent() throws Exception {
+    String body = @@body@@;
+    var session = login("@@writer@@","east");
+    http.perform(post(API).session(session).contentType("application/json").content(body))
+        .andExpect(status().isCreated());
+    int rows = db.queryForObject("SELECT COUNT(*) FROM @@table@@", Integer.class);
+    http.perform(post(API).session(session).contentType("application/json").content(body))
+        .andExpect(status().isConflict());
+    assertEquals(rows, db.queryForObject("SELECT COUNT(*) FROM @@table@@", Integer.class));
+    assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM pbc_outbox", Integer.class));
+  }
+
+@@endunique@@
   @Test void writesAndRetries() throws Exception {
     String body = @@body@@;
     http.perform(post(API).session(login("unmapped-role","east"))

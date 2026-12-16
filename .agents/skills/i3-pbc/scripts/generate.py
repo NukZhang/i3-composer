@@ -30,7 +30,7 @@ def label(x):
 
 
 def context(spec):
-    require(set(spec) - {"summary","scopes","ranges"} == set("story title entity slug fields roles writers fixtures cases".split()),
+    require(set(spec) - {"summary","scopes","ranges","unique"} == set("story title entity slug fields roles writers fixtures cases".split()),
             "缺少输入或存在未支持的业务规则，请核对契约并单独实现扩展")
     entity, slug = spec["entity"], spec["slug"]
     require(re.fullmatch('[A-Z][a-zA-Z0-9]{1,40}', entity) and entity not in
@@ -113,6 +113,17 @@ def context(spec):
             require(any(r == role and 0 < len(ids) < len(rows) for _,r,_,ids in spec['cases']),
                     "受限角色需至少一条可见、一条不可见记录")
     require(covered == roles.keys(), "每个角色至少提供一个验收样例")
+    unique = spec.get("unique")
+    body = dict(zip(names,spec["fixtures"][0][2:]))
+    if "unique" in spec:
+        require(writers and unique in [n for n,_,k in fields if k=="text"], "unique 须是可写模块的文本字段")
+        index = names.index(unique) + 2
+        values = {row[index].strip().casefold() for row in spec["fixtures"]}
+        require(len(values) == len(spec["fixtures"]), "验收数据违反唯一约束")
+        fresh = "fixture-new"
+        while fresh in values:
+            fresh += "x"
+        body[unique] = fresh
     types = {'int':'Integer','text':'String'}
     params = [types[k]+' '+n for n, _, k in fields]
     def validation(n,k):
@@ -140,7 +151,7 @@ def context(spec):
         values=', '.join(f'input.{n}()' for n in names),
         ts='; '.join(n+(': number' if k=='int' else ': string') for n,_,k in fields),
         seed='\n    '.join(seed), cases='\n\n  '.join(tests),
-        body=literal(literal(dict(zip(names,spec["fixtures"][0][2:])))))
+        body=literal(literal(body)))
 
 
 def generate(spec, out, prototype=None):
@@ -162,8 +173,10 @@ def generate(spec, out, prototype=None):
             dst = out / str(f.relative_to(base)).replace('@@entity@@',data['entity']).replace('@@module@@',data['module'])
             if dst.suffix == ".tmpl":
                 dst = dst.with_suffix("")
-            text = re.sub(r'@@write@@\n(.*?)@@end@@\n',lambda m: m[1] if spec['writers'] else '',
+            text = re.sub(r'@@unique@@\n(.*?)@@endunique@@\n',lambda m: m[1] if spec.get('unique') else '',
                           f.read_text(encoding='utf8'), flags=re.S)
+            text = re.sub(r'@@write@@\n(.*?)@@end@@\n',lambda m: m[1] if spec['writers'] else '',
+                          text, flags=re.S)
             text = re.sub(r'@@(\w+)@@',lambda m:data[m[1]],text)
             require('@@' not in text, '残留未解析模板标记')
             dst.parent.mkdir(parents=True,exist_ok=True)
@@ -180,6 +193,11 @@ def generate(spec, out, prototype=None):
             archive(prototype, out, spec)
         emit(spec, out)
         extend(ROOT,out,spec,data)
+        if spec.get("unique"):
+            # 旧项目保留前三版迁移。唯一性由数据库保证，应用层不做有竞态的先查后写。
+            column = "f_" + spec["unique"].lower()
+            migration = out/"database/migrations/common/V004__unique_key.sql"
+            migration.write_text(f"CREATE UNIQUE INDEX uq_{column} ON {data['table']} ({column});\n",encoding="utf8")
         digests = {file.name:hashlib.sha256(file.read_bytes()).hexdigest()
                    for file in sorted((out/'database/migrations/common').glob('*.sql'))}
         (out/'database/migrations.lock.json').write_text(json.dumps(digests,indent=2,sort_keys=True)+'\n')

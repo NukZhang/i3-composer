@@ -378,6 +378,11 @@ func (p *Pipeline) buildJavaVue(ctx context.Context, pbc, commit string, files m
 	if jarPath == "" {
 		return wf.BuildOut{}, fmt.Errorf("mvn package 完成但未找到可执行 JAR 产物")
 	}
+	if files[codegen.V4Receipt] != "" {
+		if err := verifyV4Jar(ctx, dir, jarPath); err != nil {
+			return wf.BuildOut{}, err
+		}
+	}
 	raw, err := os.ReadFile(jarPath)
 	if err != nil {
 		return wf.BuildOut{}, err

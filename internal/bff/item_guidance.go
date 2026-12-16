@@ -1509,6 +1509,11 @@ func (s *Server) buildItemCodeReviewContext(ledger *itemStatusLedger, it *store.
 	}
 	if latestCode, _, ok := reviewResolveCodeSnapshot(v); ok {
 		paths := slices.Sorted(maps.Keys(latestCode.Files))
+		v4 := latestCode.Files[codegen.V4Receipt] != ""
+		if v4 {
+			paths = slices.DeleteFunc(paths, func(p string) bool { return strings.HasPrefix(p, ".agents/") || strings.HasPrefix(p, ".specify/") })
+			b.WriteString("\nV4 工程索引已略去内置技能和工具脚本。原型归档只作比对，应用运行入口在 frontend/src。\n")
+		}
 		fmt.Fprintf(&b, "代码版本：%s（来源：%s，共 %d 个文件）\n文件清单：%s\n",
 			latestCode.V, latestCode.Source, len(paths), strings.Join(paths, "、"))
 		persistenceRisks := DetectDataPersistenceRisks(latestCode.Files)
@@ -1560,6 +1565,16 @@ func (s *Server) buildItemCodeReviewContext(ledger *itemStatusLedger, it *store.
 
 		switch stack {
 		case unitStackJavaVue:
+			if v4 {
+				for _, p := range []string{"pbc.json", "docs/acceptance/traceability.md", "integrations.yaml", "database/migrations/common/V001__business.sql"} {
+					appendExcerpt(p, 1200)
+				}
+				for _, p := range paths {
+					if strings.Contains(p, "/modules/") || strings.HasSuffix(p, "Test.java") {
+						appendExcerpt(p, 1500)
+					}
+				}
+			}
 			priority := []string{
 				"frontend/index.html",
 				"frontend/src/App.vue",

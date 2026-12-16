@@ -1,0 +1,86 @@
+{
+  "project": "p6e5a",
+  "unit": "pm-v4-il37ah",
+  "story": "US-01",
+  "steps": [
+    {
+      "k": "artifacts",
+      "n": "生成源码",
+      "d": "按变更更新业务源码与配套工程文档",
+      "st": "done",
+      "at": "12-16 06:39"
+    },
+    {
+      "k": "converge",
+      "n": "收敛过期",
+      "d": "按依赖顺序重算，直到工作区干净",
+      "st": "done",
+      "at": "12-16 06:39"
+    },
+    {
+      "k": "commit",
+      "n": "原子提交",
+      "d": "整棵树落一个版本号，全落或全不落",
+      "st": "done",
+      "at": "12-16 06:39"
+    },
+    {
+      "k": "test",
+      "n": "测试",
+      "d": "单元测试 + 验收用例，全过才放行",
+      "st": "done",
+      "at": "12-16 06:39"
+    },
+    {
+      "k": "review",
+      "n": "AI 代码评审",
+      "d": "测试通过后查证源码、架构与单测证据并产出 review.md",
+      "st": "done",
+      "at": "12-16 06:40"
+    },
+    {
+      "k": "build",
+      "n": "构建产物",
+      "d": "评审通过后产出 digest 写回提交",
+      "st": "done",
+      "at": "12-16 06:40"
+    },
+    {
+      "k": "tag",
+      "n": "打 tag 进池",
+      "d": "验收全过才打得动；tag 是发布编排唯一认的东西",
+      "st": "todo",
+      "human": true
+    }
+  ],
+  "tree": {
+    "ad": "1.0.2",
+    "at": "1.0.3",
+    "backlog": "1.0.3",
+    "code": "1.0.5",
+    "prd": "1.0.1",
+    "proto": "1.0.1"
+  },
+  "test": {
+    "id": "US-01",
+    "commit": "1.0.2",
+    "pass": 9,
+    "total": 9,
+    "passed": [
+      "pbc.ModuleBoundaryTest.checksCompiledDependencies",
+      "pbc.ProjectTest.rejectsDuplicateWithoutEvent",
+      "pbc.ProjectTest.rejectsInvalidPaginationAndSort",
+      "pbc.ProjectTest.acceptance1",
+      "pbc.ProjectTest.acceptance2",
+      "pbc.ProjectTest.acceptance3",
+      "pbc.ProjectTest.acceptance4",
+      "pbc.ProjectTest.rejectsForgedRole",
+      "pbc.ProjectTest.writesAndRetries"
+    ],
+    "sandbox": "jdk21-maven-offline",
+    "at": "2026-12-16T06:39:13Z",
+    "by": "x-qa"
+  },
+  "build": "sha256:08f201a8561c0af2d227b1630bb9b76345b0201969b674fed94f717c142a5b67",
+  "review": "# US-01 项目管理台账 · 代码评审报告（review.md）\n\n## 1. 评审结论\n**结论：通过（可进入构建产物、AT 验收打 tag 与 SIT 部署）**"
+}

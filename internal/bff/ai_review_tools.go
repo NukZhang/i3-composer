@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/zhangkun/i3-composer/internal/agentexec"
+	"github.com/zhangkun/i3-composer/internal/codegen"
 	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/store"
 )
@@ -553,20 +554,26 @@ func runAIReviewWithTools(
 		}, nil
 	}
 
+	limit := reviewToolMaxTokens
+	if files[codegen.V4Receipt] != "" {
+		// V4 同时核对跨层实现与验收证据，原 4096 上限会截断最终裁决。
+		limit = 8192
+		systemPrompt += "\n本次是 i3-pbc-v4 工程。按验收编号核对源码、权限、迁移和测试。查证时合并同类检索，保留最终输出轮次。区分真实业务证据与合成数据，未实测的外部依赖明确标注。所有必需评审章节保留，结论与依据尽量控制在 1200 字内。"
+	}
 	res, err := model.RunToolLoopDetailed(ctx, agentexec.ToolLoopConfig{
 		Model:        model.Name(),
 		SystemPrompt: systemPrompt,
 		Input:        userPrompt,
 		Tools:        reviewToolDefs(),
 		MaxSteps:     reviewToolMaxSteps,
-		MaxTokens:    reviewToolMaxTokens,
+		MaxTokens:    limit,
 		OnStep:       stepHook,
 		Handler: func(_ context.Context, call agentexec.ToolCall) (string, error) {
 			return reviewDispatchTool(files, testView, call)
 		},
 	})
 	if err != nil && reviewShouldFallbackPlainCompletion(err) {
-		comp, fbErr := model.CompleteWithMaxTokens(ctx, systemPrompt, userPrompt, reviewToolMaxTokens)
+		comp, fbErr := model.CompleteWithMaxTokens(ctx, systemPrompt, userPrompt, limit)
 		if fbErr == nil {
 			return agentexec.ToolLoopResult{
 				Text:      comp.Text,

@@ -1,0 +1,20 @@
+{
+  "browser": "159.0.8154.59",
+  "manifest": "19d7eee9b9fc545f5a8545b1064551313a525735e65fc52dc659b5d487c9c5a6",
+  "summary": [
+    {
+      "width": 1360,
+      "height": 820,
+      "count": 0,
+      "ratio": 0,
+      "passed": true
+    },
+    {
+      "width": 390,
+      "height": 844,
+      "count": 0,
+      "ratio": 0,
+      "passed": true
+    }
+  ]
+}
