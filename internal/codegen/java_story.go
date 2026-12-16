@@ -727,3 +727,52 @@ func RecordV4Story(files map[string]string, src JavaListSources, entity string, 
 	files[V4Receipt] = string(b) + "\n"
 	return nil
 }
+
+// V4Receipt 路径也是旧工作台识别 PBC 工程的入口。保留此前快照，活动回执覆盖整棵新树和累计用例。
+func RecordPBCIncrement(files map[string]string, src JavaListSources, test string) error {
+	old := readJavaStoryReceipt(files[V4Receipt])
+	encoded, err := json.Marshal(src)
+	if err != nil {
+		return err
+	}
+	history := "docs/story-history/" + javaSHA256(files[V4Receipt]) + ".json"
+	if _, ok := files[history]; ok {
+		return fmt.Errorf("历史回执重复")
+	}
+	files[history] = files[V4Receipt]
+	current := javaStoryReceipt{Story: src.Story, Versions: src.Versions, InputSHA256: javaSHA256(string(encoded)), Cases: append(old.Cases, test), Files: map[string]string{}}
+	for k, v := range files {
+		if k != V4Receipt {
+			current.Files[k] = javaSHA256(v)
+		}
+	}
+	b, err := json.MarshalIndent(current, "", "  ")
+	if err != nil {
+		return err
+	}
+	files[V4Receipt] = string(b) + "\n"
+	return nil
+}
+
+// 允许已有业务扩展，禁止把漂移的工具链、迁移或验收用例重新签成可信基线。
+func ValidatePBCIncrement(files map[string]string) error {
+	receipt := readJavaStoryReceipt(files[V4Receipt])
+	if len(receipt.Cases) == 0 || len(receipt.Files) < 6 || receipt.Files["pbc.json"] == "" {
+		return fmt.Errorf("需要已登记的 PBC 基线")
+	}
+	for path, digest := range receipt.Files {
+		body, ok := files[path]
+		if !ok {
+			return fmt.Errorf("缺少基线文件 %s", path)
+		}
+		if javaSHA256(body) != digest && !strings.HasPrefix(path, "backend/src/main/java/pbc/modules/") && !strings.HasPrefix(path, "frontend/src/modules/") {
+			return fmt.Errorf("基线文件 %s 已变更，请先核对", path)
+		}
+	}
+	for path := range files {
+		if path != V4Receipt && receipt.Files[path] == "" && !strings.HasPrefix(path, "backend/src/main/java/pbc/modules/") && !strings.HasPrefix(path, "frontend/src/modules/") {
+			return fmt.Errorf("存在未登记的文件 %s，请先核对基线", path)
+		}
+	}
+	return nil
+}

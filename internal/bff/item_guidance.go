@@ -1512,7 +1512,7 @@ func (s *Server) buildItemCodeReviewContext(ledger *itemStatusLedger, it *store.
 		v4 := latestCode.Files[codegen.V4Receipt] != ""
 		if v4 {
 			paths = slices.DeleteFunc(paths, func(p string) bool { return strings.HasPrefix(p, ".agents/") || strings.HasPrefix(p, ".specify/") })
-			b.WriteString("\nV4 工程索引已略去内置技能和工具脚本。原型归档只作比对，应用运行入口在 frontend/src。\n")
+			b.WriteString("\nPBC 工程索引已略去内置技能和工具脚本。原型归档只作比对，应用运行入口在 frontend/src。\n")
 		}
 		fmt.Fprintf(&b, "代码版本：%s（来源：%s，共 %d 个文件）\n文件清单：%s\n",
 			latestCode.V, latestCode.Source, len(paths), strings.Join(paths, "、"))

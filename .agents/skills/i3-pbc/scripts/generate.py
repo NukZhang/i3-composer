@@ -154,7 +154,7 @@ def context(spec):
         body=literal(literal(body)))
 
 
-def generate(spec, out, prototype=None):
+def generate(spec, out, prototype=None, *, v5=False):
     data = context({k:v for k,v in spec.items() if k != 'integrationProfile'})
     if 'integrationProfile' in spec:
         require(spec['integrationProfile']=='project-approval' and spec['entity']=='Project'
@@ -164,6 +164,8 @@ def generate(spec, out, prototype=None):
     try:
         base = ROOT / "assets"
         for f in sorted(base.rglob('*')):
+            if v5 and 'jdbc' in f.parts:
+                continue
             if not f.is_file() or f.name == '.DS_Store':
                 continue
             if not spec['writers'] and f.name in ('Outbox.java','pubsub.yaml'):
@@ -183,7 +185,7 @@ def generate(spec, out, prototype=None):
             dst.write_text(text,encoding='utf8')
             if dst.suffix == '.sh':
                 dst.chmod(0o755)
-        for part in ('backend','database','frontend','prototype','acceptance','integration'):
+        for part in ('backend','database','frontend','prototype','acceptance','integration','incremental'):
             skill = ROOT.parent/('i3-pbc-'+part)/'SKILL.md'
             if skill.is_file():
                 dst = out/'.agents/skills'/skill.parent.name/'SKILL.md'
@@ -193,6 +195,9 @@ def generate(spec, out, prototype=None):
             archive(prototype, out, spec)
         emit(spec, out)
         extend(ROOT,out,spec,data)
+        if v5:
+            from mybatis import install
+            install(ROOT, out, spec, data)
         if spec.get("unique"):
             # 旧项目保留前三版迁移。唯一性由数据库保证，应用层不做有竞态的先查后写。
             column = "f_" + spec["unique"].lower()
@@ -212,8 +217,9 @@ if __name__ == '__main__':
     cli.add_argument('contract',type=Path)
     cli.add_argument('output',type=Path)
     cli.add_argument('--prototype',type=Path,help='静态原型目录，仅归档和生成待核对映射')
+    cli.add_argument('--v5',action='store_true')
     args = cli.parse_args()
     try:
-        generate(json.loads(args.contract.read_text(encoding='utf8')),args.output,args.prototype)
+        generate(json.loads(args.contract.read_text(encoding='utf8')),args.output,args.prototype,v5=args.v5)
     except (ValueError, TypeError, KeyError, OSError, AttributeError) as e:
         cli.error(str(e))

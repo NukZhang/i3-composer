@@ -5,11 +5,15 @@ description: 根据 PBC 的 Story、架构设计、原型和验收要求生成�
 
 # 从业务故事生成 PBC
 
-## V4 调用入口
+## V5 调用入口
+
+新建项目默认在下方生成命令中追加 --v5，业务表走 MyBatis-Plus 和 XML。兼容的 V4 命令不带此参数。已有工程先用 $i3-pbc-incremental。参阅 [V5 多 Story 操作手册](references/v5.md)，增量不切换持久化框架。
+
+## V4 兼容入口
 
 首次安装、从产品资料新建项目或排查生成问题时，参阅[新建 PBC 操作手册](references/new-pbc.md)和[供应商练习契约](examples/suppliers.json)。
 
-新建 PBC 先运行下方生成器。已有项目按任务选择同目录下的配套技能。后端分层和模块边界用 `$i3-pbc-backend`，Flyway 或演示数据用 `$i3-pbc-database`，产品 HTML 转换用 `$i3-pbc-prototype`，Vue 增量开发用 `$i3-pbc-frontend`，企业集成用 `$i3-pbc-integration`，交付检查用 `$i3-pbc-acceptance`。生成器仅复制实际安装的配套技能。请将技能包内七个目录并列放在 .agents/skills 下。
+新建 PBC 先运行下方生成器。已有项目按任务选择同目录下的配套技能。后端分层和模块边界用 `$i3-pbc-backend`，Flyway 或演示数据用 `$i3-pbc-database`，产品 HTML 转换用 `$i3-pbc-prototype`，Vue 增量开发用 `$i3-pbc-frontend`，企业集成用 `$i3-pbc-integration`，交付检查用 `$i3-pbc-acceptance`。生成器仅复制实际安装的配套技能。请将技能包内八个目录并列放在 .agents/skills 下。
 
 ## 先确定业务边界
 
@@ -35,7 +39,7 @@ python3 "$SKILL_DIR/scripts/generate.py" "$CONTRACT" "$OUTPUT"
 python3 "$SKILL_DIR/scripts/generate.py" "$SKILL_DIR/examples/project-management.json" ./project-management --prototype "$SKILL_DIR/examples/project-prototype"
 ```
 
-脚本仅需 Python 3.9+ 标准库。先从 pbc.yaml 查看生成工程，再按 [输入契约](references/contract.md) 检查 pbc.json。后端模块按 controller、service、repository/jdbc、domain、dto、mapper、api 和可选 event 分层，前端按同名模块分离视图、组件、组合函数和 API。按需生成写服务、Outbox 和消息组件。本地启动时 Flyway 执行 database/migrations/common，下发客户环境先由独立作业升级。按 [迁移约定](assets/database/README.md) 检查清单和隔离。检查生成的表、SQL 条件、会话授权、API、Vue、事件和测试是否逐项对应本次 Story。按输入原型补齐布局与交互，页面以真实接口响应为准。复杂需求按 [扩展说明](references/contract.md) 修改，避免向共享模板写入某个 PBC 的业务常量。
+脚本仅需 Python 3.9+ 标准库。先从 pbc.yaml 查看生成工程，再按 [输入契约](references/contract.md) 检查 pbc.json。后端模块按 controller、service、repository（按工程使用 mybatis 或 jdbc）、domain、dto、mapper、api 和可选 event 分层，前端按同名模块分离视图、组件、组合函数和 API。按需生成写服务、Outbox 和消息组件。本地启动时 Flyway 执行 database/migrations/common，下发客户环境先由独立作业升级。按 [迁移约定](assets/database/README.md) 检查清单和隔离。检查生成的表、SQL 条件、会话授权、API、Vue、事件和测试是否逐项对应本次 Story。按输入原型补齐布局与交互，页面以真实接口响应为准。复杂需求按 [扩展说明](references/contract.md) 修改，避免向共享模板写入某个 PBC 的业务常量。
 
 ## 工程维护
 

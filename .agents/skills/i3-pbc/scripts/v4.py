@@ -20,8 +20,8 @@ def extend(root,out,spec,data):
             dest.parent.mkdir(parents=True,exist_ok=True)
             shutil.copy(f,dest.with_suffix('') if dest.suffix=='.tmpl' else dest)
     skills=sorted(out.glob('.agents/skills/speckit-*/SKILL.md'))
-    if len(skills)!=10 or len(list(out.glob('.agents/skills/i3-pbc*/SKILL.md')))!=7:
-        raise ValueError('请完整安装七个 i3-pbc 技能及 bundle')
+    if len(skills)!=10 or len(list(out.glob('.agents/skills/i3-pbc*/SKILL.md')))!=8:
+        raise ValueError('请完整安装八个 i3-pbc 技能及 bundle')
     dump(out/'.specify/integrations/codex.manifest.json',dict(integration='codex',version='0.12.3.dev0',
         files={str(f.relative_to(out)):hashlib.sha256(f.read_bytes()).hexdigest() for f in skills}))
     catalog=dict(apiVersion='i3/v1',kind='IntegrationCatalog',pbc=spec['slug'],

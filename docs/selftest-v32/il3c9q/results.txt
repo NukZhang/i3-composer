@@ -1,0 +1,50 @@
+    pbc_v5_test.go:104: 13 sha256:7472089c16780d8eb96dee6dd03a9eea516f003409a9de59dcde5fadd40f4804
+    pbc_v5_test.go:104: 13 sha256:f878fdb57be96032a362d3d98bb28e0fd77f1181a545e14497727c835eacf523
+--- PASS: TestPBCV5 (25.08s)
+    --- PASS: TestPBCV5/i3-pbc-v4 (12.25s)
+    --- PASS: TestPBCV5/i3-pbc-v5 (12.83s)
+PASS
+fresh2
+[INFO] Tests run: 13, Failures: 0, Errors: 0, Skipped: 0
+{"status":"ok"}A,B,C,D,E,F,G,H	7550
+001,002,003,004,20261217090000,20261217090100,20261217090200,20261217090300
+迁移检查通过 8
+AC1 director east 通过
+AC2 manager east 通过
+AC3 viewer south 通过
+AC4 viewer west 通过
+AC1 director east 通过
+name {"values":["华东一期"],"total":null}
+member {"values":["陈东"],"total":null}
+allocation {"values":[100],"total":100}
+allocation {"values":[42,100],"total":142}
+expected_end_date {"values":["2027-06-01"],"total":null}
+跨区 404 只读 403
+projects.name.updated 1
+projects.member.created 1
+projects.allocation.created 2
+projects.expected_end_date.updated 1
+0
+legacy2
+[INFO] Tests run: 13, Failures: 0, Errors: 0, Skipped: 0
+{"status":"ok"}A,B,C,D,E,F,G,H	7550
+001,002,003,004
+{"status":"ok"}A,B,C,D,E,F,G,H	7550
+001,002,003,004,20261217090000,20261217090100,20261217090200,20261217090300
+迁移检查通过 8
+AC1 director east 通过
+AC2 manager east 通过
+AC3 viewer south 通过
+AC4 viewer west 通过
+AC1 director east 通过
+name {"values":["华东一期"],"total":null}
+member {"values":["陈东"],"total":null}
+allocation {"values":[100],"total":100}
+allocation {"values":[42,100],"total":142}
+expected_end_date {"values":["2027-06-01"],"total":null}
+跨区 404 只读 403
+projects.name.updated 1
+projects.member.created 1
+projects.allocation.created 2
+projects.expected_end_date.updated 1
+0

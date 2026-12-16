@@ -1,0 +1,6 @@
+[
+  {"story":"US-02","dependsOn":["US-01"],"title":"项目名称编辑","mode":"modify","operation":"edit","name":"name","version":"20261217090000","case":["manager","viewer","east","A","B","新的项目名称"]},
+  {"story":"US-03","dependsOn":["US-01"],"title":"项目成员","mode":"extend","operation":"member","name":"member","version":"20261217090100","case":["manager","viewer","east","A","B","李明"]},
+  {"story":"US-04","dependsOn":["US-01"],"title":"预算明细","mode":"extend","operation":"amount","name":"allocation","version":"20261217090200","case":["manager","viewer","east","A","B",42]},
+  {"story":"US-07","dependsOn":["US-01"],"title":"预计完成日期","mode":"modify","operation":"date","name":"expected_end_date","version":"20261217090300","case":["manager","viewer","east","A","B","2027-01-01"]}
+]

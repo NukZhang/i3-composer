@@ -7,7 +7,7 @@
 - 已发布迁移保持不变。新增迁移放在 database/migrations/common。环境凭据由部署注入。
 - 交付前按 RUN.md 实测。区分 H2、真实 MySQL、Dapr 和浏览器证据。不要向客户库装载样例。
 
-- controller 接收显式请求 DTO，service 应用权限和事务，repository/jdbc 负责 SQL，mapper 只映射允许响应的字段。跨模块只访问公开 api、dto 和 event。ModuleBoundaryTest 验证编译后依赖。
+- controller 接收显式请求 DTO，service 应用权限和事务，根据 pbc.yaml 使用 repository/jdbc 或 repository/mybatis 和 resources/mapper 下的 XML，mapper 只映射允许响应的字段。跨模块只访问公开 api、dto 和 event。ModuleBoundaryTest 验证编译后依赖。
 - 读取 database/README.md。正式、演示和测试数据分开维护。集成前对目标分支 SHA 运行 scripts/ci.sh。
 - 有原型时先核实 docs/prototype/manifest.json 与 mapping.json，保留原始资源。先做视觉比对再执行会写入的浏览器测试。无基准不能报告还原通过。
 
