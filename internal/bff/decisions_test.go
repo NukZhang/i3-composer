@@ -442,3 +442,124 @@ func TestDecisionDispatchMustMatchBinding(t *testing.T) {
 		t.Fatalf("不存在的派发号应被拦下：%d %s", reply.Code, reply.Body)
 	}
 }
+
+// ---------- 多选项决策卡（Gitee #IL41ZX） ----------
+
+// optionDecisionPath 与 decisionPath 同一套路由，只是单独起个名字让下面几个用例读起来更直白。
+func optionDecisionPath(goal domain.Session, suffix string) string { return decisionPath(goal, suffix) }
+
+// requestOptionDecision 通过接口挂一张带选项的 L2 卡，返回它的 id。
+func requestOptionDecision(t *testing.T, s *Server, goal domain.Session, id string) {
+	t.Helper()
+	body := `{"id":"` + id + `","level":"L2","question":"发布到哪个环境",` +
+		`"evidence":[{"kind":"run","id":"run-1","digest":"` + artifacts.DigestOf([]byte("run-1")) + `"}],` +
+		`"options":[{"key":"sit","label":"SIT"},{"key":"prod","label":"生产","description":"正式环境"}]}`
+	reply := sessionFixtureRequest(s, http.MethodPost, optionDecisionPath(goal, ""), body,
+		RolePA, RolePA, testSessionPrincipal, testSessionIngress)
+	requireSessionResponse(t, reply, http.StatusCreated)
+}
+
+// TestDecisionOptionsResolveAndReject 核对多选项卡的接口语义：
+// 选合法 key 落 decision.resolved 且记下 optionKey；选不存在的 key、有选项不带 key，
+// 都回 400 且账本事实条数不变。
+func TestDecisionOptionsResolveAndReject(t *testing.T) {
+	s, _, goal := decisionFixture(t)
+	requestOptionDecision(t, s, goal, "D-OPT")
+	if got, _ := decisionList(t, s, goal)["D-OPT"].(decisionView); len(got.Options) != 2 || got.Options[1].Key != "prod" {
+		t.Fatalf("卡片应带上两个选项：%+v", got)
+	}
+
+	before := decisionFacts(t, s, goal.ID)
+	for _, tt := range []struct{ name, body string }{
+		{"选了卡上没有的键", `{"resolution":"approved","reason":"我选了","optionKey":"uat"}`},
+		{"有选项却不带键", `{"resolution":"approved","reason":"我批准了"}`},
+		{"有选项却在驳回时带键", `{"resolution":"rejected","reason":"都不要","optionKey":"sit"}`},
+	} {
+		reply := sessionFixtureRequest(s, http.MethodPost, optionDecisionPath(goal, "/D-OPT/resolve"), tt.body,
+			RolePA, RolePA, testSessionPrincipal, testSessionIngress)
+		if reply.Code != http.StatusBadRequest || !strings.Contains(reply.Body.String(), "DECISION_OPTION_INVALID") {
+			t.Fatalf("%s：应回 400 且说清选项不合法，实际 %d %s", tt.name, reply.Code, reply.Body)
+		}
+		if got := decisionFacts(t, s, goal.ID); len(got) != len(before) {
+			t.Fatalf("%s：被拒的拍板改写了账本：%d → %d", tt.name, len(before), len(got))
+		}
+	}
+
+	reply := sessionFixtureRequest(s, http.MethodPost, optionDecisionPath(goal, "/D-OPT/resolve"),
+		`{"resolution":"approved","reason":"发生产","optionKey":"prod"}`, RolePA, RolePA, testSessionPrincipal, testSessionIngress)
+	requireSessionResponse(t, reply, http.StatusOK)
+	resolved, _ := decisionList(t, s, goal)["D-OPT"].(decisionView)
+	if resolved.State != domain.DecisionResolved || resolved.Resolution != domain.DecisionApproved || resolved.OptionKey != "prod" {
+		t.Fatalf("结论应记下选中的选项：%+v", resolved)
+	}
+	// 事实里也要有 optionKey：事后核对的是账本，不是投影。
+	var payload struct {
+		OptionKey string `json:"optionKey"`
+	}
+	if err := json.Unmarshal(lastDecisionFact(t, s, goal.ID, store.FactDecisionResolved).Payload, &payload); err != nil ||
+		payload.OptionKey != "prod" {
+		t.Fatalf("账本结论应带 optionKey：%v %+v", err, payload)
+	}
+}
+
+// TestDecisionLegacyCardRejectsOptionKey 核对「无 Options 的老卡带 optionKey 一律拒绝」：
+// 防止前端新代码打老账本时，把一张两按钮的卡当成有选项的卡处理。
+func TestDecisionLegacyCardRejectsOptionKey(t *testing.T) {
+	s, _, goal := decisionFixture(t)
+	evidence := `[{"kind":"diff","id":"diff-1","digest":"` + artifacts.DigestOf([]byte("diff of diff-1")) + `"}]`
+	reply := sessionFixtureRequest(s, http.MethodPost, optionDecisionPath(goal, ""),
+		`{"id":"D-PLAIN","level":"L2","question":"能不能打 tag","evidence":`+evidence+`}`,
+		RolePA, RolePA, testSessionPrincipal, testSessionIngress)
+	requireSessionResponse(t, reply, http.StatusCreated)
+
+	before := decisionFacts(t, s, goal.ID)
+	reply = sessionFixtureRequest(s, http.MethodPost, optionDecisionPath(goal, "/D-PLAIN/resolve"),
+		`{"resolution":"approved","reason":"批准","optionKey":"sit"}`, RolePA, RolePA, testSessionPrincipal, testSessionIngress)
+	if reply.Code != http.StatusBadRequest || !strings.Contains(reply.Body.String(), "DECISION_OPTION_INVALID") {
+		t.Fatalf("老卡带 optionKey 应回 400：%d %s", reply.Code, reply.Body)
+	}
+	if got := decisionFacts(t, s, goal.ID); len(got) != len(before) {
+		t.Fatalf("被拒的拍板改写了账本：%d → %d", len(before), len(got))
+	}
+}
+
+// TestDecisionRequestRejectsDuplicateOptionKeys 核对发起侧：重复 key 直接报请求不合法（400），
+// 不静默去重——执行分支按 key 分派，少一个键就少一条能走的路。
+func TestDecisionRequestRejectsDuplicateOptionKeys(t *testing.T) {
+	s, _, goal := decisionFixture(t)
+	before := decisionFacts(t, s, goal.ID)
+	body := `{"id":"D-DUP","level":"L2","question":"选哪个环境",` +
+		`"evidence":[{"kind":"run","id":"run-1","digest":"` + artifacts.DigestOf([]byte("run-1")) + `"}],` +
+		`"options":[{"key":"sit","label":"SIT"},{"key":"sit","label":"SIT 再来一次"}]}`
+	reply := sessionFixtureRequest(s, http.MethodPost, optionDecisionPath(goal, ""), body,
+		RolePA, RolePA, testSessionPrincipal, testSessionIngress)
+	if reply.Code != http.StatusBadRequest || !strings.Contains(reply.Body.String(), "DECISION_INVALID") {
+		t.Fatalf("重复 key 应回 400：%d %s", reply.Code, reply.Body)
+	}
+	if got := decisionFacts(t, s, goal.ID); len(got) != len(before) {
+		t.Fatalf("被拒的请求改写了账本：%d → %d", len(before), len(got))
+	}
+}
+
+// TestDecisionContinuationTextCarriesOptionKey 核对续跑正文：有选项的卡把「选中了哪一项」
+// 连同 key 一起告诉模型——只给中文标签，模型下一轮还得再翻译回参数。
+func TestDecisionContinuationTextCarriesOptionKey(t *testing.T) {
+	record := domain.DecisionRecord{
+		ID: "D-1", Level: domain.DecisionLevelApprove, Question: "发布到哪个环境",
+		Resolution: domain.DecisionApproved, Reason: "发生产", By: "SA",
+		Options:   []domain.DecisionOption{{Key: "uat", Label: "UAT"}, {Key: "prod", Label: "生产"}},
+		OptionKey: "prod",
+	}
+	text := decisionContinuationText(record, nil)
+	if !strings.Contains(text, "生产") || !strings.Contains(text, "prod") {
+		t.Fatalf("续跑正文应写明选中的选项：%s", text)
+	}
+	// 没有选项的老结论正文不变：不多出一个空的「选中：」。
+	legacy := decisionContinuationText(domain.DecisionRecord{
+		ID: "D-2", Level: domain.DecisionLevelApprove, Question: "能不能打 tag",
+		Resolution: domain.DecisionApproved, Reason: "已核对", By: "SA",
+	}, nil)
+	if strings.Contains(legacy, "选中") {
+		t.Fatalf("老结论不应出现选项字样：%s", legacy)
+	}
+}

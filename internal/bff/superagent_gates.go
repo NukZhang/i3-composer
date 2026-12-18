@@ -137,7 +137,7 @@ func (s *Server) toolConfirmBRD(ctx context.Context, req domain.ProjectSessionRu
 	if reason != "" {
 		question += " 理由：" + reason
 	}
-	return s.proposeSessionL2Decision(ctx, req, "confirm_brd", question, "artifact", "brd:"+proj,
+	return s.proposeSessionL2Decision(ctx, req, "confirm_brd", question, "artifact", "brd:"+proj, nil,
 		map[string]any{"proj": proj, "version": version, "reason": reason},
 		map[string]any{"projectId": proj, "version": version, "reason": reason},
 		nav,
@@ -218,7 +218,7 @@ func (s *Server) toolAcceptArtifact(ctx context.Context, req domain.ProjectSessi
 	if args.Reason != "" {
 		question += " 说明：" + args.Reason
 	}
-	return s.proposeSessionL2Decision(ctx, req, "accept_artifact", question, "artifact", u.ID+":"+string(t),
+	return s.proposeSessionL2Decision(ctx, req, "accept_artifact", question, "artifact", u.ID+":"+string(t), nil,
 		map[string]any{
 			"unitId": u.ID, "projectId": u.Proj,
 			"artifact": string(t), "version": args.Version, "reason": args.Reason,
@@ -301,7 +301,7 @@ func (s *Server) toolLockBacklogInputs(ctx context.Context, req domain.ProjectSe
 	}
 	question := fmt.Sprintf("是否批准锁定单元 %s 的 Backlog 五类输入快照 %s？锁定之后生成的 Backlog 就按这一组输入出草稿。",
 		u.ID, shortDigest(pre.Token))
-	return s.proposeSessionL2Decision(ctx, req, "lock_backlog_inputs", question, "artifact", u.ID,
+	return s.proposeSessionL2Decision(ctx, req, "lock_backlog_inputs", question, "artifact", u.ID, nil,
 		map[string]any{"unitId": u.ID, "projectId": u.Proj, "token": pre.Token},
 		map[string]any{"projectId": u.Proj, "unitId": u.ID, "token": pre.Token},
 		nav,
@@ -311,6 +311,10 @@ func (s *Server) toolLockBacklogInputs(ctx context.Context, req domain.ProjectSe
 // ---------- propose_release ----------
 
 // superAgentReleaseArgs 是发布提案的参数。canary 只在 mode=gray 时有意义。
+//
+// Env 保留在结构里只是为了能让 decodeToolArgs 接住旧调用，它不再被使用：
+// 传了非空 env 会被明确拒绝并要求省略（Gitee #IL41ZX）。环境由人在卡片上选，
+// 悄悄忽略会让模型以为「我说了发 UAT」，而人看到的卡上其实四个环境都在。
 type superAgentReleaseArgs struct {
 	Proj   string      `json:"proj"`
 	Env    string      `json:"env"`
@@ -318,6 +322,43 @@ type superAgentReleaseArgs struct {
 	Mode   string      `json:"mode"`
 	Canary canaryInput `json:"canary"`
 	Note   string      `json:"note"`
+}
+
+// releaseEnvOptionKeys 把环境名映射成卡片选项的稳定 key。
+//
+// 为什么 key 用 ASCII 而不是直接用「预发」「生产」：key 要落账本、要被外部工具
+// 与命令行原样传来传去（optionKey 走 JSON、走 CLI 参数），中文键在 URL 与日志里
+// 容易被转义成另一串字节。Label 仍然是给人看的中文/大写环境名，映射只有这一处。
+var releaseEnvOptionKeys = []struct {
+	Key   string
+	Env   string
+	Label string
+	Desc  string
+}{
+	{"sit", "SIT", "SIT", "系统集成测试环境，验证这一批能装起来、冒烟能过"},
+	{"uat", "UAT", "UAT", "用户验收环境，业务方按验收清单过一遍"},
+	{"staging", "预发", "预发", "生产同构的预发环境，上线前最后一道"},
+	{"prod", "生产", "生产", "正式环境：批次锁定 tag 与 digest，只能整批回滚"},
+}
+
+// releaseEnvOptions 把发布环境翻译成卡片选项。
+func releaseEnvOptions() []domain.DecisionOption {
+	out := make([]domain.DecisionOption, 0, len(releaseEnvOptionKeys))
+	for _, row := range releaseEnvOptionKeys {
+		out = append(out, domain.DecisionOption{Key: row.Key, Label: row.Label, Description: row.Desc})
+	}
+	return out
+}
+
+// releaseEnvOfOption 把选中的 optionKey 还原成发布入口认的环境名。
+// 找不到就返回空串：调用方据此拒绝，不拿一个猜出来的环境去发。
+func releaseEnvOfOption(optionKey string) string {
+	for _, row := range releaseEnvOptionKeys {
+		if row.Key == optionKey {
+			return row.Env
+		}
+	}
+	return ""
 }
 
 // releaseUnitPrecheck 只读核对「这些单元现在能不能进这一批」。
@@ -366,8 +407,11 @@ func (s *Server) releaseUnitPrecheck(ctx context.Context, proj string, units []s
 
 // toolProposeRelease 提请发起项目级发布（L2）。
 //
-// 参数带项目、环境、单元清单、方式；gray 还带分批计划。执行走既有
+// 参数带项目、单元清单、方式；gray 还带分批计划。执行走既有
 // POST /api/projects/{id}/orch/release，不在这里新写一套部署逻辑。
+//
+// 环境不在这里定（Gitee #IL41ZX）：SIT / UAT / 预发 / 生产 作为卡片选项摆给人选，
+// 工具传 env 会被拒绝——「发哪个环境」是人的决定，模型只能把选择摆出来，不能替人选。
 func (s *Server) toolProposeRelease(ctx context.Context, req domain.ProjectSessionRun, raw string) (superAgentToolOutcome, error) {
 	var args superAgentReleaseArgs
 	if err := decodeToolArgs(raw, &args); err != nil {
@@ -384,9 +428,9 @@ func (s *Server) toolProposeRelease(ctx context.Context, req domain.ProjectSessi
 	if proj == "" {
 		return superAgentToolOutcome{}, errors.New("缺少 proj：发起发布需要指明项目")
 	}
-	env := strings.TrimSpace(args.Env)
-	if !slices.Contains(ReleaseEnvs, env) {
-		return superAgentToolOutcome{}, fmt.Errorf("env 只能是 %s，收到 %q", strings.Join(ReleaseEnvs, " / "), args.Env)
+	if strings.TrimSpace(args.Env) != "" {
+		return superAgentToolOutcome{}, fmt.Errorf("不要传 env：环境由人在卡片上从 %s 中选，工具只负责把选项摆出来",
+			strings.Join(ReleaseEnvs, " / "))
 	}
 	mode := strings.ToLower(strings.TrimSpace(args.Mode))
 	if mode == "" {
@@ -418,13 +462,14 @@ func (s *Server) toolProposeRelease(ctx context.Context, req domain.ProjectSessi
 	if mode == "gray" {
 		modeLabel = fmt.Sprintf("分批放量（%d 批）", len(args.Canary.Batches))
 	}
-	question := fmt.Sprintf("是否批准把项目 %s 的 %d 个单元（%s）发布到 %s？方式：%s。",
-		proj, len(units), strings.Join(units, "、"), env, modeLabel)
+	question := fmt.Sprintf("是否批准把项目 %s 的 %d 个单元（%s）发布出去？方式：%s。发布到哪个环境，请在下面的选项里选一个。",
+		proj, len(units), strings.Join(units, "、"), modeLabel)
 	if args.Note != "" {
 		question += " 说明：" + args.Note
 	}
+	// payload 里不带 env：环境由人在拍板时选中的 optionKey 补进来（executeApprovedRelease）。
 	payload := map[string]any{
-		"proj": proj, "env": env, "units": units, "mode": mode, "note": args.Note,
+		"proj": proj, "units": units, "mode": mode, "note": args.Note,
 	}
 	if mode == "gray" {
 		payload["canary"] = args.Canary
@@ -436,12 +481,13 @@ func (s *Server) toolProposeRelease(ctx context.Context, req domain.ProjectSessi
 		metaUnits = append(metaUnits, id)
 	}
 	meta := map[string]any{
-		"projectId": proj, "env": env, "units": metaUnits, "mode": mode, "note": args.Note,
+		"projectId": proj, "units": metaUnits, "mode": mode, "note": args.Note,
 	}
 	if mode == "gray" {
 		meta["canary"] = args.Canary
 	}
-	return s.proposeSessionL2Decision(ctx, req, "create_release", question, "run", proj, payload, meta, nav)
+	return s.proposeSessionL2Decision(ctx, req, "create_release", question, "run", proj,
+		releaseEnvOptions(), payload, meta, nav)
 }
 
 // ---------- 批准后的执行 ----------

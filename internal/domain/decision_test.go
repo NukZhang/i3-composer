@@ -1,6 +1,8 @@
 package domain
 
 import (
+	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -90,10 +92,97 @@ func TestDecisionAcceptResolve(t *testing.T) {
 			reason = "  "
 		}
 		rec := tt.rec
-		err := rec.AcceptResolve(tt.res, tt.actor, reason)
+		err := rec.AcceptResolve(tt.res, tt.actor, reason, "")
 		if (err == nil) != tt.want {
 			t.Fatalf("%s：预期 %v，实际 %v", tt.name, tt.want, err)
 		}
+	}
+}
+
+// TestDecisionAcceptResolveOptions 核对带选项的拍板判据（Gitee #IL41ZX）。
+//
+// 规则定死在一条上，不两头都行：有 Options 的卡，批准必须带卡上真实存在的 key；
+// 驳回不带 key；无 Options 的老卡，带 key 一律拒绝。拒绝给的是 ErrDecisionOption，
+// 让 BFF 能映射成 400 而不是越权 403。
+func TestDecisionAcceptResolveOptions(t *testing.T) {
+	envs := []DecisionOption{{Key: "sit", Label: "SIT"}, {Key: "prod", Label: "生产"}}
+	withOptions := DecisionRecord{Level: DecisionLevelApprove, State: DecisionWaiting, Options: envs}
+	legacy := DecisionRecord{Level: DecisionLevelApprove, State: DecisionWaiting}
+	const reason = "已核对"
+	for _, tt := range []struct {
+		name   string
+		rec    DecisionRecord
+		res    string
+		option string
+		want   error // nil 表示应通过
+	}{
+		{"有选项 + 命中", withOptions, DecisionApproved, "prod", nil},
+		{"有选项 + 没选", withOptions, DecisionApproved, "", ErrDecisionOption},
+		{"有选项 + 不存在的键", withOptions, DecisionApproved, "uat", ErrDecisionOption},
+		{"有选项 + 驳回不带键", withOptions, DecisionRejected, "", nil},
+		{"有选项 + 驳回却带键", withOptions, DecisionRejected, "prod", ErrDecisionOption},
+		{"无选项 + 不带键", legacy, DecisionApproved, "", nil},
+		{"无选项 + 带键", legacy, DecisionApproved, "prod", ErrDecisionOption},
+	} {
+		err := tt.rec.AcceptResolve(tt.res, "PA", reason, tt.option)
+		if tt.want == nil {
+			if err != nil {
+				t.Fatalf("%s：应通过，实际 %v", tt.name, err)
+			}
+			continue
+		}
+		if !errors.Is(err, tt.want) {
+			t.Fatalf("%s：预期 %v，实际 %v", tt.name, tt.want, err)
+		}
+	}
+}
+
+// TestDecisionOptionsValidation 核对选项本身的判据：空 key、重复 key、超量都拒绝，
+// 不静默去重——执行分支按 key 分派，少一个选项就是少一条能走的路。
+func TestDecisionOptionsValidation(t *testing.T) {
+	ok := func(options ...DecisionOption) DecisionRequest {
+		return DecisionRequest{ID: "D-1", Level: DecisionLevelApprove, Question: "发布到哪个环境", Evidence: []DecisionEvidence{decisionEvidenceOK()}, Options: options}
+	}
+	for _, tt := range []struct {
+		name string
+		req  DecisionRequest
+		ok   bool
+	}{
+		{"两项合法", ok(DecisionOption{Key: "sit", Label: "SIT"}, DecisionOption{Key: "prod", Label: "生产"}), true},
+		{"没有选项仍然合法", ok(), true},
+		{"空 key", ok(DecisionOption{Key: " ", Label: "SIT"}), false},
+		{"key 含空格", ok(DecisionOption{Key: "s it", Label: "SIT"}), false},
+		{"重复 key", ok(DecisionOption{Key: "sit", Label: "SIT"}, DecisionOption{Key: "sit", Label: "SIT 再来一次"}), false},
+		{"标签为空", ok(DecisionOption{Key: "sit", Label: "  "}), false},
+	} {
+		if err := tt.req.Validate(); (err == nil) != tt.ok {
+			t.Fatalf("%s：预期 ok=%v，实际 %v", tt.name, tt.ok, err)
+		}
+	}
+}
+
+// TestDecisionRecordLegacyJSONKeepsBytes 钉住「老账本字节不变」：
+// 不含 options 的旧决策 JSON 反序列化再序列化，不能多出 options / optionKey 字段。
+// 这是宪法 II 的硬要求：升级后重放旧事实，读出来的字节表示必须与旧版一致。
+func TestDecisionRecordLegacyJSONKeepsBytes(t *testing.T) {
+	legacy := `{"seq":7,"id":"D-1","dispatchId":"super-x","level":"L2","question":"能不能打 tag",` +
+		`"state":"waiting","requestedAt":"2026-12-01T10:00:00Z","requestedBy":"PA"}`
+	var record DecisionRecord
+	if err := json.Unmarshal([]byte(legacy), &record); err != nil {
+		t.Fatal(err)
+	}
+	if record.HasOptions() || record.OptionKey != "" {
+		t.Fatalf("老账本不应读出选项：%+v", record)
+	}
+	encoded, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "options") || strings.Contains(string(encoded), "optionKey") {
+		t.Fatalf("老账本重新序列化多出了选项字段：%s", encoded)
+	}
+	if string(encoded) != legacy {
+		t.Fatalf("老账本重新序列化后字节变了：\n got %s\nwant %s", encoded, legacy)
 	}
 }
 

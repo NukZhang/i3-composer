@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
@@ -137,7 +138,7 @@ func TestDecisionByComesFromServerSession(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ResolveDecision(t.Context(), sessionID, "D-1", domain.DecisionApproved, "SA", "证据齐了"); err != nil {
+	if _, err := s.ResolveDecision(t.Context(), sessionID, "D-1", domain.DecisionApproved, "SA", "证据齐了", ""); err != nil {
 		t.Fatal(err)
 	}
 	record := findDecision(t, s, sessionID, "D-1")
@@ -161,7 +162,7 @@ func TestDecisionSuperAgentCannotResolve(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := len(mustLoad(t, s, sessionID))
-	_, err := s.ResolveDecision(t.Context(), sessionID, "D-1", domain.DecisionApproved, "superagent", "我说了算")
+	_, err := s.ResolveDecision(t.Context(), sessionID, "D-1", domain.DecisionApproved, "superagent", "我说了算", "")
 	if !errors.Is(err, ErrDecisionResolveForbidden) {
 		t.Fatalf("SuperAgent 拍板应被拒，实际 %v", err)
 	}
@@ -237,7 +238,7 @@ func TestDecisionL2ResolvesNormally(t *testing.T) {
 	if record := findDecision(t, s, sessionID, "D-1"); record.DispatchID != dispatch || !record.Blocking() {
 		t.Fatalf("等待中的 L2 应挡住动作且挂在当前派发：%+v", record)
 	}
-	if _, err := s.ResolveDecision(t.Context(), sessionID, "D-1", domain.DecisionApproved, "BA", "差异已核对"); err != nil {
+	if _, err := s.ResolveDecision(t.Context(), sessionID, "D-1", domain.DecisionApproved, "BA", "差异已核对", ""); err != nil {
 		t.Fatal(err)
 	}
 	record := findDecision(t, s, sessionID, "D-1")
@@ -252,10 +253,78 @@ func TestDecisionL2ResolvesNormally(t *testing.T) {
 	}
 	// 同一决策不能被拍板两次：第二次拒绝且不留事实。
 	before := len(mustLoad(t, s, sessionID))
-	if _, err := s.ResolveDecision(t.Context(), sessionID, "D-1", domain.DecisionRejected, "PA", "改主意了"); !errors.Is(err, ErrDecisionClosed) {
+	if _, err := s.ResolveDecision(t.Context(), sessionID, "D-1", domain.DecisionRejected, "PA", "改主意了", ""); !errors.Is(err, ErrDecisionClosed) {
 		t.Fatalf("已决的决策应拒绝再次拍板，实际 %v", err)
 	}
 	if got := len(mustLoad(t, s, sessionID)); got != before {
 		t.Fatal("重复拍板落进了账本")
+	}
+}
+
+// TestDecisionOptionsRoundTripAndLegacyReplay 核对多选项卡（Gitee #IL41ZX）在账本层的样子：
+//   - 有选项的请求落链后，投影读出选项，选中的 key 记进结论；
+//   - 老账本（不含 options 的旧事实）重放结果不变，重新序列化也不会多出 options / optionKey。
+func TestDecisionOptionsRoundTripAndLegacyReplay(t *testing.T) {
+	s, sessionID, _ := seedBoundSession(t, "p1")
+	options := []domain.DecisionOption{
+		{Key: "sit", Label: "SIT"},
+		{Key: "prod", Label: "生产", Description: "正式环境"},
+	}
+	if _, err := s.RequestDecision(t.Context(), sessionID, "PA", domain.DecisionRequest{
+		ID: "D-OPT", Level: domain.DecisionLevelApprove, Question: "发布到哪个环境",
+		Evidence: evidenceFixture("run-1"), Options: options,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	record := findDecision(t, s, sessionID, "D-OPT")
+	if len(record.Options) != 2 || record.Options[1].Key != "prod" || record.Options[1].Description != "正式环境" {
+		t.Fatalf("选项未按原样重放：%+v", record.Options)
+	}
+	// 有选项却不选：拒绝且不落事实。
+	before := len(mustLoad(t, s, sessionID))
+	if _, err := s.ResolveDecision(t.Context(), sessionID, "D-OPT", domain.DecisionApproved, "PA", "我批准了", ""); !errors.Is(err, ErrDecisionOptionInvalid) {
+		t.Fatalf("有选项却不选应被拒，实际 %v", err)
+	}
+	if got := len(mustLoad(t, s, sessionID)); got != before {
+		t.Fatalf("被拒的拍板落进了账本：%d → %d", before, got)
+	}
+	// 选不存在的键：同样拒绝。
+	if _, err := s.ResolveDecision(t.Context(), sessionID, "D-OPT", domain.DecisionApproved, "PA", "我选了", "uat"); !errors.Is(err, ErrDecisionOptionInvalid) {
+		t.Fatalf("选不存在的键应被拒，实际 %v", err)
+	}
+	if got := len(mustLoad(t, s, sessionID)); got != before {
+		t.Fatalf("被拒的拍板落进了账本：%d → %d", before, got)
+	}
+	// 选中合法 key：落链并在投影里留下 optionKey。
+	if _, err := s.ResolveDecision(t.Context(), sessionID, "D-OPT", domain.DecisionApproved, "PA", "发生产", "prod"); err != nil {
+		t.Fatal(err)
+	}
+	record = findDecision(t, s, sessionID, "D-OPT")
+	if record.OptionKey != "prod" || record.OptionLabel() != "生产" || record.Resolution != domain.DecisionApproved {
+		t.Fatalf("结论未记下选中的选项：%+v", record)
+	}
+
+	// 老账本：直接往账本里追加一条旧版 decision.requested（载荷里没有 options），
+	// 重放后不能凭空多出选项，重新序列化也不能多出 options / optionKey——
+	// 升级不改写旧事实的字节表示（宪法 II）。
+	view := sessionDecisionView(t, s, sessionID)
+	legacyPayload := map[string]any{
+		"id": "D-OLD", "dispatchId": view.sessionDispatchID(), "level": "L2",
+		"question": "能不能打 tag",
+		"evidence": []map[string]string{{"kind": "diff", "id": "diff-1", "digest": "sha256:" + strings.Repeat("c", 64)}},
+	}
+	if _, err := s.Append(t.Context(), SessionLedger(sessionID), FactDecisionRequested, "PA", legacyPayload); err != nil {
+		t.Fatal(err)
+	}
+	legacy := findDecision(t, s, sessionID, "D-OLD")
+	if legacy.HasOptions() || legacy.OptionKey != "" {
+		t.Fatalf("老账本不应读出选项：%+v", legacy)
+	}
+	encoded, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "options") || strings.Contains(string(encoded), "optionKey") {
+		t.Fatalf("老账本重新序列化多出了选项字段：%s", encoded)
 	}
 }
