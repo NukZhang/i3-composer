@@ -1,0 +1,20 @@
+# 隔离实例的环境变量（conve2e dogfood）。端口与账本前缀都不与既有实例重叠。
+export ADDR=:18120
+export DAPR_HTTP_ENDPOINT=http://127.0.0.1:3531
+export DAPR_GRPC_ENDPOINT=127.0.0.1:50051
+export LEDGER_PREFIX=conve2e/
+export WORKFLOW_NAME=conve2e
+export SEED_DEMO=0
+export SESSION_KEY=conve2e-session-key
+export WORK_DIR=/tmp/conve2e/work
+export ARTIFACT_DIR=/tmp/conve2e/artifacts
+export I3_SESSION_TRANSCRIPT_DIR=/tmp/conve2e/sessions
+export WEB_DIR=/Users/nukzhang/orca/workspaces/i3-composer/conv-e2e-2/web/dist
+export I3_AGENT_API_KEY_FILE=/tmp/conve2e/mock/model-key
+export I3_AGENT_BASE_URL=http://127.0.0.1:18121
+export I3_AGENT_MODEL=fixture-model
+export I3_SESSION_DRAFT_REVISION=conve2e-e2e
+export BACKLOG_TEST_GO_IMAGE=local-go:1.24
+export BACKLOG_RUN_DOCKER_SOCKET=/Users/nukzhang/.colima/default/docker.sock
+export BACKLOG_TEST_DOCKER_SOCKET=/Users/nukzhang/.colima/default/docker.sock
+export REQUIRE_PUBSUB=1
