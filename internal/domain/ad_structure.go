@@ -278,6 +278,14 @@ type ADResolution struct {
 	Conflicts []ADConflict `json:"conflicts"`
 	// Counts 是「当前生效那一份」的计数：以结构为准时数结构，否则数 Markdown 预填。
 	Counts ADCounts `json:"counts"`
+	// Authorization 是这一版「有没有有效授权」的结论（Gitee #IL48ZS T6）。
+	//
+	// 为什么不并进 Authority：Authority 回答「以结构还是 Markdown 为准」，
+	// 授权回答「这一版能不能当构建输入」。确认过的结构但没授权时两者会分开：
+	// Authority 回退 Markdown，Authorization 给出未授权的确切原因。
+	// 老账本没有授权事实时这里是迁移口径（source=legacy），WithADAuthorization 才填，
+	// ResolveADStructure 自身仍返回 nil——旧结论的字节一个都不变（有 golden 盯着）。
+	Authorization *ADAuthorizationState `json:"authorization,omitempty"`
 }
 
 // Effective 返回当前生效的那一份结构（可能为 nil）。
@@ -541,9 +549,25 @@ func ConfirmedADContract(unit string, v Version) (*ADContract, bool) {
 	if v.Structured == nil || !v.Structured.Confirmed {
 		return nil, false
 	}
-	c := NormalizeADContract(*v.Structured)
+	return ConfirmedADContractOf(unit, *v.Structured, v.V)
+}
+
+// ConfirmedADContractOf 是 ConfirmedADContract 的内容版：给定一份结构（不必是
+// 某一版的原件）与它所属的 AD 版本，判它能不能被代码生成采用。
+//
+// 为什么需要它（T6）：构建输入现在读「被授权的那个版本」，而摘要校验要按
+// 「账本里那一版的结构」算。把内容与版本号拆开，让同一条判定既服务「当前版本」
+// 也服务「授权指向的旧版本」，不必为了判定把版本对象造出来。
+func ConfirmedADContractOf(unit string, structured ADContract, adVersion string) (*ADContract, bool) {
+	if !structured.Confirmed {
+		return nil, false
+	}
+	c := NormalizeADContract(structured)
 	if len(GateBlockingIssues(ADGateAuthorize, ValidateADDesignForGate(ADGateAuthorize, unit, c, nil, false))) > 0 {
 		return nil, false
+	}
+	if adVersion = strings.TrimSpace(adVersion); adVersion != "" && strings.TrimSpace(c.ExtractedFrom) == "" {
+		c.ExtractedFrom = adVersion
 	}
 	return &c, true
 }

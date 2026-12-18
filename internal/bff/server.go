@@ -390,6 +390,11 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/artifacts/ad-structure", s.wrap(s.adStructure))
 	m.HandleFunc("PUT /api/artifacts/ad-structure", s.wrap(s.saveADStructure))
 	m.HandleFunc("GET /api/artifacts/ad-structure/version", s.wrap(s.adVersionStructure))
+	// AD 授权（Gitee #IL48ZS T6）：授权/撤销各落一条只追加的事实；回退复制出一版新结构。
+	// 三者都要求 If-Match 或 expected 前置条件（版本号或 ETag 均可），冲突回 409。
+	m.HandleFunc("POST /api/artifacts/ad-structure/authorize", s.wrap(s.adAuthorize))
+	m.HandleFunc("POST /api/artifacts/ad-structure/authorize/revoke", s.wrap(s.adRevokeAuthorization))
+	m.HandleFunc("POST /api/artifacts/ad-structure/rollback", s.wrap(s.adRollbackStructure))
 	m.HandleFunc("GET /api/facts", s.wrap(s.facts))
 	// v2.6：Agent 编排、构建、试跑、沉淀用例；知识库问题单
 	m.HandleFunc("PUT /api/agents/{id}/flow", s.wrap(s.agentFlow))

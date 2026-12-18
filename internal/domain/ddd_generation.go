@@ -105,6 +105,17 @@ type ContractRef struct {
 	// By / At 是确认人与确认时间：追溯链到人，而不是只有版本号。
 	By string `json:"by,omitempty"`
 	At string `json:"at,omitempty"`
+	// 以下是授权信息（Gitee #IL48ZS T6）。
+	//
+	// 为什么要记在契约引用上而不是另开一条：这条引用的含义本来就是「代码依据
+	// 哪一份契约」；有了授权之后，「哪一份」必须精确到「哪一次授权」。缺了它，
+	// 事后只能看到「依据 AD 1.0.3」，看不出「是 1.0.3 被授权的那一份」。
+	// 全部 omitempty：老账本的代码版本没有它们，重放字节不变。
+	GrantID string   `json:"grantId,omitempty"`
+	Digest  string   `json:"digest,omitempty"`
+	Scope   []string `json:"scope,omitempty"`
+	// Legacy 表示这条引用来自迁移口径（旧单元没有授权事实，已确认即视为已授权）。
+	Legacy bool `json:"legacy,omitempty"`
 }
 
 // Chain 是「代码 ← 契约 ← AD」的一条可读链（页面直接显示这句话）。
@@ -120,7 +131,13 @@ func (r ContractRef) Chain() string {
 	if at == "" {
 		at = "—"
 	}
-	return fmt.Sprintf("契约 AD %s（%s 于 %s 确认）← AD %s", r.V, by, at, r.V)
+	chain := fmt.Sprintf("契约 AD %s（%s 于 %s 确认）← AD %s", r.V, by, at, r.V)
+	if strings.TrimSpace(r.GrantID) != "" {
+		chain += "（授权 " + r.GrantID + "）"
+	} else if r.Legacy {
+		chain += "（迁移口径：已确认即视为已授权）"
+	}
+	return chain
 }
 
 // ContractRefOf 从一份已确认契约推导追溯引用。
@@ -129,6 +146,15 @@ func (r ContractRef) Chain() string {
 // adVersion 是兜底：契约没写 ExtractedFrom（例如手工确认时没带）时用调用方手上的
 // 当前 AD 版本——这仍然是事实，不是猜。
 func ContractRefOf(unit string, c *ADContract, adVersion string) *ContractRef {
+	return ContractRefWithAuthorization(unit, c, adVersion, nil)
+}
+
+// ContractRefWithAuthorization 在追溯引用上补授权信息（Gitee #IL48ZS T6）。
+//
+// auth 为 nil 表示调用方没有授权结论（旧路径）：引用只到版本与确认人，字段不变。
+// 授权有效时记下 GrantID / 摘要 / 范围，并把契约版本固定为授权指向的那一版——
+// 构建读的就是那一版，引用不能记成「最新版」。
+func ContractRefWithAuthorization(unit string, c *ADContract, adVersion string, auth *ADAuthorizationState) *ContractRef {
 	if c == nil {
 		return nil
 	}
@@ -136,8 +162,20 @@ func ContractRefOf(unit string, c *ADContract, adVersion string) *ContractRef {
 	if v == "" {
 		v = strings.TrimSpace(adVersion)
 	}
+	if auth != nil && auth.Authorized && strings.TrimSpace(auth.ADVersion) != "" {
+		v = strings.TrimSpace(auth.ADVersion)
+	}
 	if v == "" {
 		return nil
 	}
-	return &ContractRef{T: AD, V: v, Unit: unit, By: c.ConfirmedBy, At: c.ConfirmedAt}
+	ref := &ContractRef{T: AD, V: v, Unit: unit, By: c.ConfirmedBy, At: c.ConfirmedAt}
+	if auth != nil && auth.Authorized {
+		ref.Digest = auth.Digest
+		ref.Legacy = auth.Legacy
+		if auth.Auth != nil {
+			ref.GrantID = auth.Auth.GrantID
+			ref.Scope = auth.Auth.Scope
+		}
+	}
+	return ref
 }

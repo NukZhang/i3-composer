@@ -39,10 +39,19 @@ type GenerationInput struct {
 	// ADVersion 是这一版 AD 的版本号：契约的追溯链要写清「代码 ← 契约 ← 哪一版 AD」。
 	ADVersion string `json:"adVersion,omitempty"`
 	// ADStructure 是「这一版 AD 的契约以谁为准」的结论（含未确认草稿与回退原因）。
-	ADStructure   *domain.ADResolution `json:"adStructure,omitempty"`
-	ProtoDigest   string
-	ProtoFileName string
-	Story         *StoryGenerationInput
+	ADStructure *domain.ADResolution `json:"adStructure,omitempty"`
+	// ADAuthorization 是这次生成所依据的授权结论（Gitee #IL48ZS T6）。
+	// Authorized=true 时 ADVersion/ADContract 指的就是授权的那一版与那一份内容；
+	// LegacyAuthorization=true 表示没有授权事实的旧单元走了迁移口径。
+	ADAuthorization     *domain.ADAuthorizationState `json:"adAuthorization,omitempty"`
+	LegacyAuthorization bool                         `json:"legacyAuthorization,omitempty"`
+	// AuthorizationBlock 是严格口径下当前未授权时的阻断（Gitee #IL48ZS T6）。
+	// 非 nil 表示这次生成不得产出任何制品：调用方必须把 code 与原因原样报出去，
+	// 而不是把 ADContract 置空、回退到 AD 正文继续生成。
+	AuthorizationBlock *domain.DesignIssue `json:"authorizationBlock,omitempty"`
+	ProtoDigest        string
+	ProtoFileName      string
+	Story              *StoryGenerationInput
 }
 
 // StoryGenerationInput pins Code to the materials at admission. Only versions

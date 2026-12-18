@@ -11,6 +11,9 @@ import (
 )
 
 func (p *Pipeline) JavaStoryCode(ctx context.Context, in wf.GenerationInput) (map[string]string, []string, error) {
+	if err := authorizationRefusal(in); err != nil {
+		return nil, nil, err
+	}
 	if in.Story == nil {
 		return nil, nil, fmt.Errorf("缺少所选 Story 的冻结材料")
 	}

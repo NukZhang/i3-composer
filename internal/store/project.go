@@ -64,6 +64,11 @@ type View struct {
 	// 内部重放追踪：用于平滑兼容历史 6 步与上一版 7 步账本，并推导第 5/7 步「AI 代码评审」与第 6/7 步「构建产物」状态，不序列化。
 	legacySixStep map[string]bool
 	itemReview    map[string]*itemReviewTrack
+
+	// adAuth 是本账上的 AD 授权重放（Gitee #IL48ZS T6）。不序列化：
+	// 它是从同一批事实里算出来的派生结论，塞进 View 的 JSON 会让每个读视图的
+	// 响应都背上一份授权历史，也让「View 的字节」多一个需要兼容的字段。
+	adAuth *ADAuthorizationView
 }
 
 type itemReviewTrack struct {
@@ -651,7 +656,29 @@ func Project(pbc string, facts []Fact) (*View, error) {
 		v.CheckCommit = v.Commits[0].No
 	}
 	v.reconcileItemReviewSteps()
+	// 授权投影与 View 一起算：授权事实和 AD 版本线在同一本账上，分开读会在
+	// 「读版本线」与「读授权」之间留一个竞态窗口。算失败（载荷与本账对不上）
+	// 要如实报出来，不能当成「没有授权」——那会把写坏的账本读成未授权。
+	auth, err := ProjectADAuthorizations(facts, pbc)
+	if err != nil {
+		return nil, err
+	}
+	v.adAuth = auth
 	return v, nil
+}
+
+// ADAuthorizations 取本账上的 AD 授权重放结果（Gitee #IL48ZS T6）。
+//
+// 永远返回非 nil：没有授权事实时是一份空视图（Grants/Revokes 为空切片），
+// 调用方据此走迁移口径（旧单元按「已确认即视为已授权」处理）。
+func (v *View) ADAuthorizations() *ADAuthorizationView {
+	if v == nil {
+		return &ADAuthorizationView{Grants: []domain.ADAuthorization{}, Revokes: []domain.ADAuthorizationRevocation{}}
+	}
+	if v.adAuth == nil {
+		return &ADAuthorizationView{Grants: []domain.ADAuthorization{}, Revokes: []domain.ADAuthorizationRevocation{}}
+	}
+	return v.adAuth
 }
 
 // LatestArtifactFactSeq 区分旧账本上可能同号的制品版本。

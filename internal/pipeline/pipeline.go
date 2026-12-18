@@ -108,6 +108,9 @@ func (p *Pipeline) specOf(ctx context.Context, in wf.GenerationInput) codegen.Sp
 
 // Doc 产出文档类制品的内容。
 func (p *Pipeline) Doc(_ context.Context, in wf.GenerationInput, t domain.Artifact) (string, error) {
+	if err := authorizationRefusal(in); err != nil {
+		return "", err
+	}
 	docs := codegen.Docs(specOf(in))
 	md, ok := docs[t]
 	if !ok {
@@ -136,6 +139,11 @@ func (p *Pipeline) Acceptances(ctx context.Context, u wf.UnitInfo, title, change
 // PBC 与组合单元产出可编译的 Go 服务；Agent 单元产出的是编排定义本身
 // （它的产物是「一份编排 + 一个 digest」，不是一个进程）。
 func (p *Pipeline) Code(ctx context.Context, in wf.GenerationInput) (map[string]string, error) {
+	// 授权闸（Gitee #IL48ZS T6）：严格口径下当前未授权的单元不得生成代码。
+	// 这一层是最后一道：即使上游忘了拦，也不会有未授权内容被生成出来。
+	if err := authorizationRefusal(in); err != nil {
+		return nil, err
+	}
 	spec := specOf(in)
 	if spec.Kind == "agent" {
 		return agentFiles(spec), nil
@@ -242,6 +250,18 @@ func (p *Pipeline) Code(ctx context.Context, in wf.GenerationInput) (map[string]
 	}
 	p.finishCodegen(spec, out)
 	return out, nil
+}
+
+// authorizationRefusal 把「严格口径下未授权」翻成生成侧的错误。
+//
+// 为什么在 Code/Doc 入口再判一次而不是只靠 wf：执行侧是真正写出制品的那一层，
+// 它自己能说清拒绝原因，就不必依赖每个调用方都记得先看一眼 AuthorizationBlock。
+func authorizationRefusal(in wf.GenerationInput) error {
+	block := in.AuthorizationBlock
+	if block == nil {
+		return nil
+	}
+	return fmt.Errorf("AD 未授权，拒绝生成：%s（%s）", block.Text, block.Code)
 }
 
 // refuseCrossUnit 扫生成出来的文件树，有跨单元引用就返回点名错误。

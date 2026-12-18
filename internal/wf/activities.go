@@ -441,6 +441,13 @@ func (a *Activities) GenArtifacts(ctx context.Context, in StepInput) (StepResult
 	if err != nil {
 		return StepResult{Step: in.Step, Detail: err.Error()}, nil
 	}
+	// 授权闸（Gitee #IL48ZS T6）：严格口径下当前未授权就停在这一步，
+	// 一个制品都不产出。把 ADContract 置空、靠回退 AD 正文继续生成，等于让
+	// 未授权内容照旧进构建（PR !233 复核缺陷二）。
+	if block := input.AuthorizationBlock; block != nil {
+		return StepResult{OK: false, Step: in.Step,
+			Detail: fmt.Sprintf("AD 未授权，拒绝生成：%s（%s）", block.Text, block.Code)}, nil
+	}
 
 	n := 0
 	seq := v.Seq
@@ -493,7 +500,7 @@ func (a *Activities) GenArtifacts(ctx context.Context, in StepInput) (StepResult
 				ver.Files = files
 				// 追溯链（#IL2RJB）：代码版本记下它依据的是哪一版 AD 的已确认契约。
 				// 没有已确认契约（回退 AD 正文）时为空，回退原因写在交付说明里。
-				ver.Contract = domain.ContractRefOf(input.Unit.ID, input.ADContract, input.ADVersion)
+				ver.Contract = domain.ContractRefWithAuthorization(input.Unit.ID, input.ADContract, input.ADVersion, input.ADAuthorization)
 			} else {
 				md, err := a.D.Exec.Doc(ctx, input, t)
 				if err != nil {
@@ -528,15 +535,32 @@ func generationInput(unit UnitInfo, in Input, v *store.View) GenerationInput {
 			input.Accept = item.Accept
 		}
 		if vs := v.Versions[domain.AD]; len(vs) > 0 {
-			ad := vs[len(vs)-1]
+			latest := vs[len(vs)-1]
+			// 授权闸（Gitee #IL48ZS T6）：构建输入读的是**被授权的那个版本**，不是最新版。
+			// 授权之后又编辑出一版未授权的 AD 时，旧口径会读最新版（拿到未授权内容），
+			// 新口径必须仍然读被授权那一版。没有任何授权事实的旧单元走迁移口径
+			// （已确认即视为已授权，source=legacy），并由 LegacyAuthorization 标明。
+			auth := domain.ADAuthorizationOf(unit.ID, vs, v.ADAuthorizations().Grants, v.ADAuthorizations().Revokes)
+			input.ADAuthorization = &auth
+			input.LegacyAuthorization = auth.Legacy
+			// 严格口径且当前未授权：这次生成直接阻断（缺省契约、原因与 code 原样带出）。
+			// 不回退到 AD 正文——撤销/编辑之后照跑等于让「只有授权的版本才能作为构建输入」
+			// 这句话失效（PR !233 复核缺陷二）。迁移口径（没有任何授权事实的旧单元）不拦。
+			input.AuthorizationBlock = domain.ADGenerationBlock(auth)
+			ad := latest
+			if auth.Authorized {
+				if picked, ok := domain.ADVersionOf(vs, auth.ADVersion); ok {
+					ad = picked
+				}
+			}
 			input.ADText = ad.MD
 			// 结构化 AD（#IL2RJA）：契约以谁为准由 domain 判，这里只照结论传下去。
 			// 未确认 / 有阻断 / 没结构时 ADContract 为 nil，生成侧照旧读正文，
 			// 回退原因随 ADStructure 一起给出去，页面和台账都看得到。
 			input.ADVersion = ad.V
-			res := domain.ResolveADStructure(unit.ID, ad)
+			res := domain.WithADAuthorization(domain.ResolveADStructure(unit.ID, ad), auth)
 			input.ADStructure = &res
-			if c, ok := domain.ConfirmedADContract(unit.ID, ad); ok {
+			if c, ok := domain.ConfirmedADContract(unit.ID, ad); ok && (auth.Authorized || auth.Legacy) {
 				input.ADContract = c
 			}
 		}
@@ -677,6 +701,11 @@ func (a *Activities) Converge(ctx context.Context, in StepInput) (StepResult, er
 		if err != nil {
 			return StepResult{Step: in.Step, Detail: err.Error()}, nil
 		}
+		// 收敛同样要过授权闸：按未授权的 AD 重算代码与文档，与直接生成是同一个问题。
+		if block := input.AuthorizationBlock; block != nil {
+			return StepResult{OK: false, Step: in.Step,
+				Detail: fmt.Sprintf("AD 未授权，拒绝重算：%s（%s）", block.Text, block.Code)}, nil
+		}
 		stale := domain.Stale(v.Versions)
 		if len(stale) == 0 {
 			return a.done(ctx, in, "converge", StepResult{OK: true, Step: in.Step, Detail: "工作区已收敛"})
@@ -716,7 +745,7 @@ func (a *Activities) Converge(ctx context.Context, in StepInput) (StepResult, er
 					}
 					ver.Files = files
 					// 重算出来的代码同样记追溯链（#IL2RJB）：吃的是哪一版契约就说哪一版。
-					ver.Contract = domain.ContractRefOf(input.Unit.ID, input.ADContract, input.ADVersion)
+					ver.Contract = domain.ContractRefWithAuthorization(input.Unit.ID, input.ADContract, input.ADVersion, input.ADAuthorization)
 				} else {
 					md, err := a.D.Exec.Doc(ctx, input, s.T)
 					if err != nil {
