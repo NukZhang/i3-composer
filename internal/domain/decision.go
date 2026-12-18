@@ -304,9 +304,26 @@ type DecisionRecord struct {
 	Meta          map[string]any  `json:"meta,omitempty"`
 	// AutoContinue 表示这条决策是在「决策结论自动续跑」的那一轮里提出的（Gitee #IL41ZH）。
 	// 它不是事实字段，而是投影按账本推出来的：提出时正在执行的排队消息本身由决策结论派生。
-	// 用途只有一个——续跑出来的卡再被拍板/到期时不再自动续，保证一轮最多续一次。
+	//
+	// 用途只有一个，且判据在 #IL46CL 被收窄：它只在 *自动结论* 上关闭进一步的续跑
+	// （见 AutoContinueClosed）。人在这样的轮次里提出的卡被拍板时照常续跑——人点一下
+	// 就是新的输入，不构成自己喂自己。
 	AutoContinue bool `json:"autoContinue,omitempty"`
 }
+
+// AutoContinueClosed 判「这条结论再播报一次就变成模型自己喂自己」（Gitee #IL46CL）。
+//
+// 这条判据回答的是「这次续跑会不会让模型读到自己上一轮的产物」，而不是「这张卡是在哪一轮
+// 提出来的」——后者会把多步决策链（PRD → AD → AT、AC-001 → AC-002 → 打 tag）断在第一跳之后，
+// 人得再打一句才继续（#IL46CL 的实地断点 B2）。两条规则：
+//
+//   - 人工结论（Auto=false）永远可以续：拍板要人点，本身就是一份新输入，链路天然有界；
+//   - 自动结论（L0 出生即已决、L1 到期继续，Auto=true）只有在它自己也出自系统派生轮
+//     （AutoContinue=true）时才关：那一轮的输入本来就是一条系统消息，再续一圈，
+//     模型收到的两份输入都是自己产出的，没有新输入进入链路。
+//
+// 两个字段都来自投影，不看正文：改文案不会改变判定。
+func (d DecisionRecord) AutoContinueClosed() bool { return d.Auto && d.AutoContinue }
 
 // Blocking 表示这条决策正在挡住后续动作，应该出现在「等你拍板」里。
 func (d DecisionRecord) Blocking() bool {

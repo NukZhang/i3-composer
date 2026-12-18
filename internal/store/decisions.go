@@ -60,10 +60,10 @@ var (
 	ErrDecisionOptionInvalid = domain.ErrDecisionOption
 	// ErrDecisionExpireForbidden 是「这次到期处置不合法」：L2 超时不得自动继续。
 	ErrDecisionExpireForbidden = errors.New("决策不接受这次到期处置")
-	// ErrSessionAutoContinueClosed 表示「这一轮已经续过了」（Gitee #IL41ZH）：
-	// 最后一条消息本身就是上一次决策结论派生的系统消息，再落一条就等于自己喂自己。
+	// ErrSessionAutoContinueClosed 表示「这一圈续跑会让模型读到自己产出的输入」（Gitee #IL46CL）。
+	// 判据见 domain.DecisionRecord.AutoContinueClosed：只挡自动结论，人工结论照常续跑。
 	// 它发生在追加之前，账本一条不留。
-	ErrSessionAutoContinueClosed = errors.New("续跑只做一轮：上一轮已由决策结论派生，再续就是自己喂自己")
+	ErrSessionAutoContinueClosed = errors.New("自动结论不再叠加续跑：这一轮的输入本身就是系统派生的，再续就是自己喂自己")
 )
 
 type decisionRequestPayload struct {
@@ -146,7 +146,8 @@ func (v *SessionView) projectDecision(f Fact) error {
 			RequestedBy: f.Actor, TimeoutMinutes: p.TimeoutMinutes, Options: p.Options,
 			ActionKind: p.ActionKind, ActionPayload: p.ActionPayload, Meta: p.Meta,
 			// 提出时正在执行的那条排队消息若由决策结论派生，这张卡属于「续跑轮里提出来的」：
-			// 它再被拍板或到期时不再自动续（Gitee #IL41ZH）。判据取投影里的消息出处，不猜正文。
+			// 它若最终拿到的是自动结论（L0 出生即已决 / L1 到期继续），不再叠加续跑（Gitee #IL41ZH、#IL46CL）。
+			// 判据取投影里的消息出处，不猜正文；人拍板不受这一项限制。
 			AutoContinue: v.ActiveMessageIsSystem(),
 		}
 		if p.Level == domain.DecisionLevelAuto {
@@ -409,8 +410,8 @@ func (s *Store) ExpireDueDecisions(ctx context.Context, sessionID string, now ti
 // 三条判据都在追加之前：
 //  1. 决策必须已经有结论，且结论方向、拍板人与消息内容一致（投影重放时再判一次）；
 //  2. 同一条决策只播报一次——已经落过就返回冲突（ErrDecisionConflict），不重复喂给模型；
-//  3. 一轮最多续一次：结论所属的决策若本身是在续跑轮里提出来的（AutoContinue），
-//     不再落系统消息、也不续跑，正常停下等人。判据来自投影，不猜正文。
+//  3. 不让自己喂自己：只有「自动结论（L0 自动 / L1 到期继续）本身出自系统派生轮」时才停，
+//     人工结论永远可以续（Gitee #IL46CL）。判据只看投影字段（Auto / AutoContinue），不猜正文。
 func (s *Store) PostDecisionSystemMessage(ctx context.Context, sessionID string, message SessionSystemMessage) (Fact, error) {
 	if !IsSystemSessionMessageKind(message.Kind) || message.ID == "" || message.Mode != "queue" ||
 		message.Ref.Bytes <= 0 || message.DecisionID == "" {
@@ -425,8 +426,9 @@ func (s *Store) PostDecisionSystemMessage(ctx context.Context, sessionID string,
 		if record == nil {
 			return Fact{}, ErrDecisionNotFound
 		}
-		if record.AutoContinue {
-			// 续跑轮里提出的卡：正常停下等人，不再自动续（一轮最多续一次）。
+		// 自动结论若也是系统派生轮里提出来的，再续一圈就是自己喂自己：正常停下等人。
+		// 人拍板不在此列——人能点，链路天然有界（Gitee #IL46CL）。
+		if record.AutoContinueClosed() {
 			return Fact{}, ErrSessionAutoContinueClosed
 		}
 		if !view.systemMessageAnswersDecision(message) {

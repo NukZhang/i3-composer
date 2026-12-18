@@ -402,7 +402,7 @@ func (s *Server) expireAgentSessionDecisions(ctx context.Context, now time.Time)
 			s.notifyNativeSession(id, "", store.FactDecisionExpired, map[string]any{"count": len(expiredIDs)})
 		}
 		// 到期继续与人工结论语义一致（Gitee #IL41ZH）：结论告诉模型，让它自己接着走。
-		// 只续「这一趟真的到期」的那些；续跑轮里提出来的 L1 到期时不再落系统消息（一轮最多续一次）。
+		// 只续「这一趟真的到期」的那些；自动结论若出自系统派生轮，写入侧按其判据拒绝（#IL46CL）。
 		if view, err := s.loadAgentSession(ctx, id); err == nil {
 			s.continueExpiredDecisions(ctx, view, expiredIDs)
 		}
@@ -448,9 +448,10 @@ func (s *Server) continueExpiredDecisions(ctx context.Context, view store.Sessio
 	expired := make([]domain.DecisionRecord, 0, len(expiredIDs))
 	for _, id := range expiredIDs {
 		record := view.FindDecision(id)
-		// 只续「这一趟真的到期、还没播报过、也不是续跑轮里提出来的」那些：
-		// 同一条 L1 只喂给模型一次，续跑轮里的卡正常停下等人。
-		if record == nil || record.State != domain.DecisionExpired || record.AutoContinue ||
+		// 只续「这一趟真的到期、还没播报过」的那些：同一条 L1 只喂给模型一次。
+		// 自动结论若本身出自系统派生轮（AutoContinueClosed），写入侧会拒绝，这里先跳过，
+		// 免得一次到期处置把整组消息都挡在门外（Gitee #IL46CL）。
+		if record == nil || record.State != domain.DecisionExpired || record.AutoContinueClosed() ||
 			view.FindSystemMessageFor(record.ID) != nil {
 			continue
 		}
@@ -585,7 +586,7 @@ func (s *Server) postDecisionSystemMessage(ctx context.Context, view store.Sessi
 		})
 		return nil
 	case errors.Is(err, store.ErrSessionAutoContinueClosed), errors.Is(err, store.ErrDecisionConflict):
-		// 续跑只做一轮 / 这条结论已经播报过：都不是错误，安静停下等人。
+		// 自动结论不再叠加续跑 / 这条结论已经播报过：都不是错误，安静停下等人。
 		return nil
 	default:
 		return err

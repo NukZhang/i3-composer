@@ -229,14 +229,16 @@ func TestExpiredL1ContinuesSessionTurn(t *testing.T) {
 	}
 }
 
-// TestContinuationDecisionDoesNotLoop 核对「续跑轮里再提的决策卡 → 停下等人，不再自动续」。
+// TestContinuationDecisionStillContinues 是 #IL46CL 的核心用例：续跑轮里提出的卡，
+// 人批准后必须再落一条系统消息、队列必须再跑一轮——人能点，链路天然有界。
 //
 // 这里不靠模型真的去提卡：直接按队列的写法把系统消息标成在途，再在期间落一张 L2，
-// 投影据此把它标成 AutoContinue；随后拍板这张卡，续跑必须安静停下。
-func TestContinuationDecisionDoesNotLoop(t *testing.T) {
-	f, goal, _ := continuationFixture(t, func(*http.Request, []draftMessage) string {
-		return "续跑回复"
-	}, "continue-noloop")
+// 投影据此把它标成 AutoContinue；随后人拍板这张卡，续跑必须照常发生。
+// 旧判据（AutoContinue 为真即拒）在这里没有第二条系统消息、队列也不会再被领，用例因此是红的。
+func TestContinuationDecisionStillContinues(t *testing.T) {
+	f, goal, calls := continuationFixture(t, func(*http.Request, []draftMessage) string {
+		return "续跑回复：接着推进下一步"
+	}, "continue-chain")
 	s := f.server
 
 	if _, err := s.Log.RequestDecision(t.Context(), goal.ID, "PA", domain.DecisionRequest{
@@ -257,7 +259,7 @@ func TestContinuationDecisionDoesNotLoop(t *testing.T) {
 		store.SessionTurnStarted{MessageID: cue.ID}, store.AppendCondition{AfterSeq: view.Seq}); err != nil {
 		t.Fatal(err)
 	}
-	// 续跑这一轮里再提一张 L2：投影应把它标成「续跑轮里提出来的」。
+	// 续跑这一轮里再提一张 L2：投影应把它标成「续跑轮里提出来的」（字段保留，语义收窄）。
 	if _, err := s.Log.RequestDecision(t.Context(), goal.ID, "superagent", domain.DecisionRequest{
 		ID: "D-2", Level: domain.DecisionLevelApprove, Question: "续跑里再问一次", Evidence: decisionEvidenceFixture("second"),
 	}); err != nil {
@@ -268,7 +270,7 @@ func TestContinuationDecisionDoesNotLoop(t *testing.T) {
 		t.Fatal(err)
 	}
 	if record := view.FindDecision("D-2"); record == nil || !record.AutoContinue {
-		t.Fatalf("续跑轮里提出的卡应被标成 AutoContinue：%+v", record)
+		t.Fatalf("续跑轮里提出的卡仍应被标成 AutoContinue：%+v", record)
 	}
 
 	// 收尾在途轮次（落失败即解锁，语义与队列一致：这一轮没有产出）。
@@ -277,21 +279,76 @@ func TestContinuationDecisionDoesNotLoop(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	before := len(decisionFacts(t, s, goal.ID))
+	// 人批准第二张：必须再落一条系统消息，而不是安静停下。
 	requireSessionResponse(t, sessionFixtureRequest(s, http.MethodPost, decisionPath(goal, "/D-2/resolve"),
 		`{"resolution":"approved","reason":"再批一次"}`, RoleBA, RoleBA, testSessionPrincipal, testSessionIngress), http.StatusOK)
+	facts := systemMessages(t, s, goal.ID)
+	if len(facts) != 2 {
+		t.Fatalf("两跳链应落两条系统消息，实际 %d：%+v", len(facts), facts)
+	}
+	second := decodeSystemMessage(t, facts[1])
+	if second.DecisionID != "D-2" || second.Kind != store.SessionSystemDecisionApproved || second.By != "BA" {
+		t.Fatalf("第二条系统消息字段不符：%+v", second)
+	}
 
-	// 只多一条 decision.resolved：不再落系统消息，也就不会再有下一轮。
-	facts := decisionFacts(t, s, goal.ID)
-	if len(facts) != before+1 || facts[len(facts)-1].Type != store.FactDecisionResolved {
-		t.Fatalf("续跑轮里的卡拍板后不该再续：%+v", facts[before:])
+	// 队列确实还能再跑一轮：续跑输入带着第二条结论。
+	startSessionPilot(t, s)
+	input := lastUserInput(sessionPilotModelCall(t, calls))
+	if !strings.Contains(input, "你批准了") || !strings.Contains(input, "续跑里再问一次") {
+		t.Fatalf("第二条续跑输入没有带上结论：%s", input)
 	}
-	view, err = s.loadAgentSession(t.Context(), goal.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s.sessionHasQueuedMessage(view) {
-		t.Fatal("续跑轮里的卡拍板后不应留下排队消息")
+	waitSessionMessageState(t, s, goal.ID, second.ID, "completed")
+}
+
+// TestThreeApprovalsChainWithoutTyping 是 #IL46CL 的三跳链：PRD → AD → AT 连续批准，
+// 每一跳都由人点，每一次都自动续跑——人不需要在中间打字。
+//
+// 每一跳的后两张卡都落成「续跑轮里提出来的卡」：把上一条系统消息标成在途，
+// 再以 superagent 的身份提卡，然后收尾那一轮（模型这一轮没有产出可交付的回复）。
+func TestThreeApprovalsChainWithoutTyping(t *testing.T) {
+	f, goal, _ := continuationFixture(t, func(*http.Request, []draftMessage) string {
+		return "续跑回复"
+	}, "continue-chain-three")
+	s := f.server
+	ids := []string{"D-PRD", "D-AD", "D-AT"}
+	for i, id := range ids {
+		if i > 0 {
+			// 上一跳落下的系统消息被队列领走，这一张卡是在那一轮里提出来的。
+			cue := decodeSystemMessage(t, systemMessages(t, s, goal.ID)[i-1])
+			view, err := s.loadAgentSession(t.Context(), goal.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.Log.Append(t.Context(), store.SessionLedger(goal.ID), store.FactSessionTurnStarted, "superagent",
+				store.SessionTurnStarted{MessageID: cue.ID}, store.AppendCondition{AfterSeq: view.Seq}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.Log.RequestDecision(t.Context(), goal.ID, "superagent", domain.DecisionRequest{
+				ID: id, Level: domain.DecisionLevelApprove, Question: "接受制品 " + id, Evidence: decisionEvidenceFixture(id),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.finishAgentSessionTurn(t.Context(), goal.ID, cue.ID, store.FactSessionTurnFailed,
+				store.SessionTurnFailure{MessageID: cue.ID, Code: "SESSION_DRAFT_FAILED", Unknown: true}); err != nil {
+				t.Fatal(err)
+			}
+			view, err = s.loadAgentSession(t.Context(), goal.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if record := view.FindDecision(id); record == nil || !record.AutoContinue {
+				t.Fatalf("第 %d 跳的卡应提出于续跑轮：%+v", i+1, record)
+			}
+		} else if _, err := s.Log.RequestDecision(t.Context(), goal.ID, "PA", domain.DecisionRequest{
+			ID: id, Level: domain.DecisionLevelApprove, Question: "接受制品 " + id, Evidence: decisionEvidenceFixture(id),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		requireSessionResponse(t, sessionFixtureRequest(s, http.MethodPost, decisionPath(goal, "/"+id+"/resolve"),
+			`{"resolution":"approved","reason":"口径一致"}`, RoleBA, RoleBA, testSessionPrincipal, testSessionIngress), http.StatusOK)
+		if got := len(systemMessages(t, s, goal.ID)); got != i+1 {
+			t.Fatalf("第 %d 跳应落 %d 条系统消息，实际 %d", i+1, i+1, got)
+		}
 	}
 }
 
