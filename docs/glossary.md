@@ -15,7 +15,7 @@
 | 锦程 | 产品名 | 本产品的正式名称，取自「锦绣前程」；对内对外都这样叫，不再用旧名「i3 构建工作台」。 | 界面文案：`web/src/App.vue:296-297` 顶栏、`web/index.html:6` 页面标题、`web/src/views/ConversationWorkspace.vue:1660` 对话台标题 |
 | 智能应用工厂 | 对外说法 | 面向客户讲产品时用的说法，强调「按单元生产、按批次出厂」；与「锦程」是同一个东西，不是两个产品。 | 顶栏副标题 `web/src/App.vue:297`；README 标题。代码里没有同名字段 |
 | 智能应用管理平台 | 对外说法（别名） | 客户更关心「管理」时的说法，与「智能应用工厂」同义，二选一即可。 | 无（纯对外措辞） |
-| 平台员工 | 平台员工 | 平台自带的 6 名执行者（业务分析、原型、全栈、代码评审、测试、运维），**不对外交付、不单独打 tag**。 | `domain.Agent.Product == false`（`internal/domain/agent.go:111`），名册见 `store.ProjectAgents`（`internal/store/agents.go:351`） |
+| 平台员工 | 平台员工 | 平台自带的 7 名执行者（业务分析、原型、系统架构、全栈、代码评审、测试、运维），**不对外交付、不单独打 tag**。 | `domain.Agent.Product == false`（`internal/domain/agent.go:111`），名册见 `store.ProjectAgents`（`internal/store/agents.go:351`） |
 | 交付 Agent | 交付 Agent 产物 | 随交付单元走四阶段、有评测集、能打 tag、**交付给客户**的 Agent。 | `domain.Agent.Product == true`（`internal/domain/agent.go:111`） |
 | SuperAgent | 总协调 Agent | 对话工作台的唯一对话主体，负责调度其他 Agent；Worker 对人只读。 | `agentId == "superagent"`：`internal/bff/agent_session_agent.go:90`、`web/src/agentFactory.js:113` |
 

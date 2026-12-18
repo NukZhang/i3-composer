@@ -455,7 +455,7 @@ func (a *Activities) GenArtifacts(ctx context.Context, in StepInput) (StepResult
 		if err != nil {
 			return StepResult{}, err
 		}
-		agentID := workerFor(t)
+		agentID := domain.WorkerForArtifact(t)
 		finishStage, stageErr := a.beginWorkerStage(ctx, agentID, pbc, in.ItemID, artifactStageLabel(t), trimTitle(in.Title))
 		if stageErr != nil {
 			if errors.Is(stageErr, ErrWorkerDisabled) {
@@ -683,7 +683,7 @@ func (a *Activities) Converge(ctx context.Context, in StepInput) (StepResult, er
 				return StepResult{}, err
 			}
 			ver := domain.Version{
-				T: s.T, V: nv, At: stamp(), By: workerFor(s.T),
+				T: s.T, V: nv, At: stamp(), By: domain.WorkerForArtifact(s.T),
 				Source: "重算", DF: domain.DeriveRefs(s.T, latest),
 				St: domain.StDraft, Note: "按上游最新版本重算",
 			}
@@ -720,7 +720,7 @@ func (a *Activities) Converge(ctx context.Context, in StepInput) (StepResult, er
 				}
 			}
 			op := fmt.Sprintf("%s/recalc/%s/%s", in.OpID, s.T, s.V)
-			fact, err := a.logOf(in.Input).AppendOp(ctx, pbc, op, store.FactArtifactDrafted, workerFor(s.T), ver,
+			fact, err := a.logOf(in.Input).AppendOp(ctx, pbc, op, store.FactArtifactDrafted, domain.WorkerForArtifact(s.T), ver,
 				store.AppendCondition{AfterSeq: seq})
 			if errors.Is(err, store.ErrSnapshotChanged) || (err == nil && fact.Seq != seq+1) {
 				break
@@ -1338,20 +1338,6 @@ func deployURL(v *store.View) string {
 		}
 	}
 	return ""
-}
-
-func workerFor(t domain.Artifact) string {
-	switch t {
-	case domain.PRD, domain.Backlog:
-		return "x-ba"
-	case domain.Proto:
-		return "x-ui"
-	case domain.AD, domain.Code:
-		return "x-fe"
-	case domain.AT:
-		return "x-qa"
-	}
-	return "x-fe"
 }
 
 func artifactStageLabel(t domain.Artifact) string {

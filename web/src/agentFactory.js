@@ -65,7 +65,7 @@ export const DELIVERY_STAGES = Object.freeze(['方案', '原型', '构建', '验
 
 // productAgentCurrentTask 给出「交付的 Agent」卡片上的当前任务三段。
 //
-// 交付 Agent 没有平台员工那样的执行流水：/api/workers/activity 只覆盖 6 名平台员工，
+// 交付 Agent 没有平台员工那样的执行流水：/api/workers/activity 只覆盖 7 名平台员工，
 // 所以它的「工作项」一格本就没有可比对的证据，如实写判不了；能核对的是「挂在哪个交付单元」
 // 与「走到五阶段里的哪一步」。两样都没有时整行判不了，不拿 Agent 的自述任务冒充工作项。
 export function productAgentCurrentTask(agent, unit) {

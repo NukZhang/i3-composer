@@ -45,18 +45,22 @@ type WorkerRunRecord struct {
 	Source     string `json:"source,omitempty"` // "ledger" | "backfill"
 }
 
-// PlatformWorkerIDs 是平台固定 6 名内置员工的规范顺序。
-// 顺序对齐交付主链路：需求分析 → 原型设计 → 全栈实现 → 代码评审 → 测试验收 → 运维部署。
+// PlatformWorkerIDs 是平台固定 7 名内置员工的规范顺序。
+// 顺序对齐交付主链路与制品生成顺序（PRD → 原型 → AD → AT → 代码）：
+// 需求分析 → 原型设计 → 架构设计 → 全栈实现 → 代码评审 → 测试验收 → 运维部署。
+// x-architect 排在 x-ui 之后、x-fe 之前，因为它产出的 AD 在制品树里紧跟原型、
+// 又是编码的输入；这样员工列表的顺序和交付流水线实际经过的顺序一致。
 var PlatformWorkerIDs = []string{
 	"x-ba",
 	"x-ui",
+	"x-architect",
 	"x-fe",
 	"x-reviewer",
 	"x-qa",
 	"x-ops",
 }
 
-// IsPlatformWorker 判断指定 ID 是否属于 6 名内置平台员工。
+// IsPlatformWorker 判断指定 ID 是否属于 7 名内置平台员工。
 func IsPlatformWorker(id string) bool {
 	return slices.Contains(PlatformWorkerIDs, id)
 }

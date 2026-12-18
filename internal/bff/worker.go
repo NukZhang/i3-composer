@@ -45,12 +45,13 @@ var workerJobs = map[string]struct {
 	Act         Act
 	Instruction string
 }{
-	"x-ba":       {ActBrd, workerBAPrompt},
-	"x-ui":       {ActAcceptProto, workerUIPrompt},
-	"x-fe":       {ActBuild, workerFEPrompt},
-	"x-reviewer": {ActTest, workerReviewerPrompt},
-	"x-qa":       {ActTest, workerQAPrompt},
-	"x-ops":      {ActDeploy, workerOpsPrompt},
+	"x-ba":        {ActBrd, workerBAPrompt},
+	"x-ui":        {ActAcceptProto, workerUIPrompt},
+	"x-architect": {ActAcceptProto, workerArchitectPrompt},
+	"x-fe":        {ActBuild, workerFEPrompt},
+	"x-reviewer":  {ActTest, workerReviewerPrompt},
+	"x-qa":        {ActTest, workerQAPrompt},
+	"x-ops":       {ActDeploy, workerOpsPrompt},
 }
 
 type workerStatus struct {
@@ -151,7 +152,7 @@ func (s *Server) workerRun(w http.ResponseWriter, r *http.Request, c reqCtx) err
 		return fmt.Errorf("%w：平台员工 %s", errNotFound, c.ItemID)
 	}
 	if a == nil {
-		// 洁净环境（未灌入演示种子）下内置 6 名平台员工尚未登记在 agents 账本，
+		// 洁净环境（未灌入演示种子）下内置 7 名平台员工尚未登记在 agents 账本，
 		// 仅针对平台员工白名单按内置名称与职责回退，保持非内置未知员工 ID 返回 404。
 		if !domain.IsPlatformWorker(c.ItemID) {
 			return fmt.Errorf("%w：平台员工 %s", errNotFound, c.ItemID)
@@ -292,7 +293,10 @@ func (s *Server) projectOfUnit(ctx context.Context, unitID string) string {
 }
 
 func (s *Server) workerEvidence(r *http.Request, workerID, unitID string) (map[string]any, error) {
-	if workerID != "x-qa" && workerID != "x-ops" && workerID != "x-fe" && workerID != "x-ui" && workerID != "x-reviewer" {
+	// x-architect 也用单元账本证据：AD 设计要吃已确认的 AD / 原型基线，
+	// 少了这份上下文，架构师只能凭空写。
+	if workerID != "x-qa" && workerID != "x-ops" && workerID != "x-fe" && workerID != "x-ui" &&
+		workerID != "x-reviewer" && workerID != "x-architect" {
 		return nil, fmt.Errorf("%w：该岗位不使用单元账本证据", errBadRequest)
 	}
 	units, err := s.loadUnits(r.Context())

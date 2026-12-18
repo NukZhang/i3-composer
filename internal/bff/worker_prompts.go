@@ -13,6 +13,9 @@ var workerBAPrompt string
 //go:embed worker_prompts/x-ui.md
 var workerUIPrompt string
 
+//go:embed worker_prompts/x-architect.md
+var workerArchitectPrompt string
+
 //go:embed worker_prompts/x-fe.md
 var workerFEPrompt string
 

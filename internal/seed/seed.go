@@ -84,7 +84,7 @@ func prepareSeedExecution(ctx context.Context, opts Options, scope, pbc, codeVer
 	return evidence, nil
 }
 
-// Agents 解出 8 名数字员工的定义（6 名平台员工 + 2 个交付 Agent 产物；v2.7 新增独立 X-代码评审官）。
+// Agents 解出 9 名数字员工的定义（7 名平台员工 + 2 个交付 Agent 产物；v2.7 新增独立 X-代码评审官，IL48ZS 新增 X-系统架构师）。
 // 返回的是值拷贝，调用方可以随便改。
 func Agents() ([]domain.Agent, error) {
 	var out []domain.Agent
@@ -529,11 +529,13 @@ func seedProject(ctx context.Context, log *store.Store) error {
 	return nil
 }
 
-// seedAgents 写 8 名数字员工的定义与「已构建」状态（6 名平台员工 + 2 个交付 Agent 产物）。
+// seedAgents 写 9 名数字员工的定义与「已构建」状态（7 名平台员工 + 2 个交付 Agent 产物）。
 //
 // v2.6 的差异：编排（Flow）与知识库（KB）进了定义；qa 单元改挂 qa-agent；
 // X-测试工程师回到测试执行。v2.7 新增独立平台员工 x-reviewer（X-代码评审官），
 // 使用确定性 OpID "seed/v27/agent/x-reviewer"，确保老 Redis 账本重启升级后自动无损补种。
+// IL48ZS 新增第 7 名平台员工 x-architect（X-系统架构师），接续同一套补种做法：
+// 确定性 OpID "seed/v28/agent/x-architect"，老账本升级后自动补上，不重建已有人工配置。
 func seedAgents(ctx context.Context, log *store.Store) error {
 	if err := log.Ensure(ctx, "agents"); err != nil {
 		return err
@@ -552,17 +554,17 @@ func seedAgents(ctx context.Context, log *store.Store) error {
 	}
 	for _, a := range as {
 		cur := av.Agents[a.ID]
-		// x-reviewer 为 v2.7 新增的第 6 名独立平台员工：
-		// 老账本已完成过旧版 seed（仅有 5 名平台员工）时，按投影缺口与确定性 OpID 自动补写，
+		// x-reviewer（v2.7）与 x-architect（IL48ZS）是后续新增的独立平台员工：
+		// 老账本已完成过旧版 seed 时，按投影缺口与确定性 OpID 自动补写，
 		// 同时对 built 事实按投影状态判空，避免账本超过 findOp 64 条回溯窗口后重复追加。
-		if a.ID == "x-reviewer" {
+		if prefix, ok := retroSeededWorkerPrefix[a.ID]; ok {
 			if cur == nil || cur.Flow == nil {
-				if _, err := log.AppendOp(ctx, "agents", "seed/v27/agent/x-reviewer", store.FactAgentDefined, ActorSeed, a); err != nil {
+				if _, err := log.AppendOp(ctx, "agents", prefix+"/agent/"+a.ID, store.FactAgentDefined, ActorSeed, a); err != nil {
 					return err
 				}
 			}
 			if cur == nil || cur.Flow == nil || cur.BuiltDigest == "" {
-				if _, err := log.AppendOp(ctx, "agents", "seed/v27/agent/x-reviewer/built", store.FactAgentBuilt, ActorSeed,
+				if _, err := log.AppendOp(ctx, "agents", prefix+"/agent/"+a.ID+"/built", store.FactAgentBuilt, ActorSeed,
 					map[string]any{"agentId": a.ID, "ver": a.Ver, "digest": a.Digest}); err != nil {
 					return err
 				}
@@ -605,6 +607,14 @@ func seedAgents(ctx context.Context, log *store.Store) error {
 		}
 	}
 	return nil
+}
+
+// retroSeededWorkerPrefix 是「在旧版本 seed 之后新增」的平台员工的确定性补种前缀。
+// 用独立前缀而不是复用 seed/v26：v26 那批在旧账本里已有事实，OpID 相同会被当成
+// 「已经种过」而跳过，新员工就补不进来。新增员工时在这里加一行即可。
+var retroSeededWorkerPrefix = map[string]string{
+	"x-reviewer":  "seed/v27",
+	"x-architect": "seed/v28",
 }
 
 func agentDigestOf(as []domain.Agent, id string) string {

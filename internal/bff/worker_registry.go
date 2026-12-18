@@ -137,7 +137,7 @@ type WorkerActivityItem struct {
 	CurrentTask WorkerCurrentTask `json:"currentTask"`
 }
 
-// defaultPlatformWorkerMeta 缓存内置 6 名平台员工的缺省展示元数据与基础职责提示词，
+// defaultPlatformWorkerMeta 缓存内置 7 名平台员工的缺省展示元数据与基础职责提示词，
 // 用于无演示种子数据（SEED_DEMO=0）的洁净环境回退，不改动 GET /api/agents 账本语义。
 type defaultPlatformWorkerMeta struct {
 	Name   string
@@ -168,12 +168,13 @@ func loadDefaultPlatformWorkers() map[string]defaultPlatformWorkerMeta {
 		}
 		// 兜底保障：若种子定义缺失任意内置员工的元数据，按内置岗位表与内嵌系统提示词补齐。
 		fallbackMeta := map[string]struct{ name, spe, role string }{
-			"x-ba":       {"X-业务分析工程师", "BRD 续写 / backlog 拆解建议", "业务_worker"},
-			"x-ui":       {"X-原型工程师", "原型生成 / 按批注重生成", "原型_worker"},
-			"x-fe":       {"X-全栈工程师", "代码生成 / 修 bug / 单元测试", "开发_worker"},
-			"x-reviewer": {"X-代码评审官", "独立审码、架构合规与数据持久化红线把关", "评审_worker"},
-			"x-qa":       {"X-测试工程师", "BDD 验收 / 测试报告 / 还原对比", "测试_worker"},
-			"x-ops":      {"X-运维工程师", "镜像构建 / 部署 / 健康检查", "交付_worker"},
+			"x-ba":        {"X-业务分析工程师", "BRD 续写 / backlog 拆解建议", "业务_worker"},
+			"x-ui":        {"X-原型工程师", "原型生成 / 按批注重生成", "原型_worker"},
+			"x-architect": {"X-系统架构师", "PBC / DDD 架构设计 · AD 契约推导", "架构_worker"},
+			"x-fe":        {"X-全栈工程师", "代码生成 / 修 bug / 单元测试", "开发_worker"},
+			"x-reviewer":  {"X-代码评审官", "独立审码、架构合规与数据持久化红线把关", "评审_worker"},
+			"x-qa":        {"X-测试工程师", "BDD 验收 / 测试报告 / 还原对比", "测试_worker"},
+			"x-ops":       {"X-运维工程师", "镜像构建 / 部署 / 健康检查", "交付_worker"},
 		}
 		for _, id := range domain.PlatformWorkerIDs {
 			cur := m[id]

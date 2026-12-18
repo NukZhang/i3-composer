@@ -70,13 +70,13 @@ func newSeedStore(t *testing.T) *store.Store {
 	return store.New(dapr.New(srv.URL), "mem")
 }
 
-func TestAgentsIncludesSixPlatformWorkersAndReviewer(t *testing.T) {
+func TestAgentsIncludesSevenPlatformWorkersAndReviewer(t *testing.T) {
 	as, err := Agents()
 	if err != nil {
 		t.Fatalf("Agents() 失败：%v", err)
 	}
-	if len(as) != 8 {
-		t.Fatalf("期望 8 名数字员工（6 平台员工 + 2 产物），实际 %d", len(as))
+	if len(as) != 9 {
+		t.Fatalf("期望 9 名数字员工（7 平台员工 + 2 产物），实际 %d", len(as))
 	}
 	byID := map[string]domain.Agent{}
 	platformCount := 0
@@ -86,8 +86,8 @@ func TestAgentsIncludesSixPlatformWorkersAndReviewer(t *testing.T) {
 			platformCount++
 		}
 	}
-	if platformCount != 6 {
-		t.Fatalf("期望 6 名平台员工，实际 %d", platformCount)
+	if platformCount != 7 {
+		t.Fatalf("期望 7 名平台员工，实际 %d", platformCount)
 	}
 	for _, id := range domain.PlatformWorkerIDs {
 		a, ok := byID[id]
@@ -123,9 +123,9 @@ func TestSeedAgentsIdempotentBackfillOnLegacyLedger(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 模拟老环境（仅有旧版 5 名平台员工 + 2 个产物，缺少 x-reviewer）。
+	// 模拟老环境（仅有旧版 5 名平台员工 + 2 个产物，缺少 x-reviewer 与 x-architect）。
 	for _, a := range as {
-		if a.ID == "x-reviewer" {
+		if _, retro := retroSeededWorkerPrefix[a.ID]; retro {
 			continue
 		}
 		if _, err := log.AppendOp(ctx, "agents", "seed/v26/agent/"+a.ID, store.FactAgentDefined, ActorSeed, a); err != nil {
@@ -137,7 +137,7 @@ func TestSeedAgentsIdempotentBackfillOnLegacyLedger(t *testing.T) {
 		}
 	}
 
-	// 第一次执行 seedAgents：应自动幂等补种 x-reviewer。
+	// 第一次执行 seedAgents：应自动幂等补种 x-reviewer 与 x-architect。
 	if err := seedAgents(ctx, log); err != nil {
 		t.Fatalf("老账本补种失败：%v", err)
 	}
@@ -153,14 +153,20 @@ func TestSeedAgentsIdempotentBackfillOnLegacyLedger(t *testing.T) {
 	if rev == nil || rev.Name != "X-代码评审官" || rev.BuiltDigest == "" || rev.BuiltDigest != rev.Digest {
 		t.Fatalf("x-reviewer 补种投影不完整：%+v", rev)
 	}
-	foundOp := false
-	for _, f := range facts1 {
-		if f.OpID == "seed/v27/agent/x-reviewer" && f.Type == store.FactAgentDefined {
-			foundOp = true
-		}
+	arch := av.Agents["x-architect"]
+	if arch == nil || arch.Name != "X-系统架构师" || arch.BuiltDigest == "" || arch.BuiltDigest != arch.Digest {
+		t.Fatalf("x-architect 补种投影不完整：%+v", arch)
 	}
-	if !foundOp {
-		t.Fatal("补种事实应使用确定性 OpID seed/v27/agent/x-reviewer")
+	for _, want := range []string{"seed/v27/agent/x-reviewer", "seed/v28/agent/x-architect"} {
+		foundOp := false
+		for _, f := range facts1 {
+			if f.OpID == want && f.Type == store.FactAgentDefined {
+				foundOp = true
+			}
+		}
+		if !foundOp {
+			t.Fatalf("补种事实应使用确定性 OpID %s", want)
+		}
 	}
 
 	// 再次执行 seedAgents：必须严格幂等（不新增任何事实）。

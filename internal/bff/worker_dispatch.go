@@ -19,12 +19,13 @@ import (
 var ErrWorkerDisabled = wf.ErrWorkerDisabled
 
 var platformWorkerNames = map[string]string{
-	"x-ba":       "X-业务分析工程师",
-	"x-ui":       "X-原型工程师",
-	"x-fe":       "X-全栈工程师",
-	"x-reviewer": "X-代码评审官",
-	"x-qa":       "X-测试工程师",
-	"x-ops":      "X-运维工程师",
+	"x-ba":        "X-业务分析工程师",
+	"x-ui":        "X-原型工程师",
+	"x-architect": "X-系统架构师",
+	"x-fe":        "X-全栈工程师",
+	"x-reviewer":  "X-代码评审官",
+	"x-qa":        "X-测试工程师",
+	"x-ops":       "X-运维工程师",
 }
 
 func platformWorkerDisplayName(agentID string) string {

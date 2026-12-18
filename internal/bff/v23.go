@@ -1139,21 +1139,6 @@ func actFor(t domain.Artifact) Act {
 	}
 }
 
-// workerFor 是制品 → 负责的 X worker，与原型 ART_WORKER 一致。
-func workerFor(t domain.Artifact) string {
-	switch t {
-	case domain.PRD, domain.Backlog:
-		return "x-ba"
-	case domain.Proto:
-		return "x-ui"
-	case domain.AD, domain.Code:
-		return "x-fe"
-	case domain.AT:
-		return "x-qa"
-	}
-	return "x-fe"
-}
-
 // ---------- 批注 ----------
 
 func (s *Server) addAnnotation(w http.ResponseWriter, r *http.Request, c reqCtx) error {

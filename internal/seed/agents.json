@@ -1257,6 +1257,160 @@
   }
  },
  {
+  "ver": "0.1.0",
+  "st": [
+   "done",
+   "todo",
+   "todo",
+   "todo",
+   "todo"
+  ],
+  "eval": [
+   0,
+   0
+  ],
+  "model": "deepseek-v3 · DSH",
+  "tools": [
+   "doc.read",
+   "ad.structure.write",
+   "ad.validate",
+   "trace.link"
+  ],
+  "prompt": "从已确认 BRD（可选补充 PRD）推导 PBC 与 DDD 架构设计：先归一术语、需求、角色与场景，再划分领域/子域/限界上下文与上下文映射，定 PBC 与聚合边界，推导组件、接口、事件、表与系统级时序，最后交结构化 AD 草案。每条判断标注 source_fact / derived / open_question：材料没写的不替业务拍板，缺依据的写成待确认并说明影响；不编造接口、字段、数据归属，也不设计跨 PBC 直接写库。",
+  "runs": [],
+  "fails": [],
+  "trace": [],
+  "cases": [],
+  "id": "x-architect",
+  "n": "X-系统架构师",
+  "role": "架构_worker",
+  "spe": "PBC / DDD 架构设计 · AD 契约推导",
+  "task": "等待 AD 设计任务",
+  "flow": {
+   "nodes": [
+    {
+     "id": "n1",
+     "n": "任务进入",
+     "t": "start",
+     "c": 0,
+     "r": 1,
+     "sub": "由方案页或流水线派",
+     "ms": 0,
+     "tok": 0,
+     "cfg": {
+      "vars": [
+       [
+        "taskId",
+        "string",
+        "必填",
+        "调度器"
+       ],
+       [
+        "payload",
+        "object",
+        "选填",
+        "已确认 BRD 与 PRD"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "n2",
+     "n": "读需求材料",
+     "t": "tool",
+     "c": 1,
+     "r": 1,
+     "sub": "doc.read · 只读",
+     "ms": 0,
+     "tok": 0,
+     "cfg": {
+      "tool": "doc.read",
+      "tools": [
+       "doc.read",
+       "ad.structure.write",
+       "ad.validate",
+       "trace.link"
+      ],
+      "in": "payload → 已确认 BRD / PRD 正文",
+      "approve": "不需要（只读）"
+     }
+    },
+    {
+     "id": "n3",
+     "n": "检索",
+     "t": "kb",
+     "c": 2,
+     "r": 1,
+     "sub": "按 KB 配置",
+     "ms": 0,
+     "tok": 0,
+     "cfg": {
+      "out": "chunks[]（带出处）"
+     }
+    },
+    {
+     "id": "n4",
+     "n": "推导架构",
+     "t": "llm",
+     "c": 3,
+     "r": 1,
+     "sub": "按方案提示词",
+     "ms": 0,
+     "tok": 0,
+     "cfg": {
+      "temp": 0.2,
+      "out": "ad{domains,pbcs,aggregates,apis,events,tables}",
+      "prompt": "（这个节点用方案阶段定稿的系统提示词，没有单独覆写。）"
+     }
+    },
+    {
+     "id": "n5",
+     "n": "写 AD 与追溯",
+     "t": "end",
+     "c": 4,
+     "r": 1,
+     "sub": "ad.structure.write / trace.link",
+     "ms": 0,
+     "tok": 0,
+     "cfg": {
+      "outs": [
+       [
+        "taskId",
+        "继承"
+       ],
+       [
+        "ad",
+        "n4"
+       ]
+      ]
+     }
+    }
+   ],
+   "edges": [
+    [
+     "n1",
+     "n2",
+     ""
+    ],
+    [
+     "n2",
+     "n3",
+     ""
+    ],
+    [
+     "n3",
+     "n4",
+     ""
+    ],
+    [
+     "n4",
+     "n5",
+     ""
+    ]
+   ]
+  }
+ },
+ {
   "ver": "1.2.1",
   "st": [
    "done",

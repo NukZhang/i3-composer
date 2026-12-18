@@ -122,6 +122,7 @@ export const WORKER_NAME = {
   'x-fe': 'X-全栈工程师',
   'x-qa': 'X-测试工程师',
   'x-ui': 'X-原型工程师',
+  'x-architect': 'X-系统架构师',
   'x-reviewer': 'X-代码评审官',
   'x-ops': 'X-运维工程师',
   'x-ba': 'X-业务分析工程师',

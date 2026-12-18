@@ -254,7 +254,7 @@ func (a *Activities) generateSpecArtifacts(ctx context.Context, in StepInput, v 
 		if err != nil {
 			return res, err
 		}
-		ver := domain.Version{T: t, V: nv, At: stamp(), By: workerFor(t), Source: domain.SourceSpecGenerated,
+		ver := domain.Version{T: t, V: nv, At: stamp(), By: domain.WorkerForArtifact(t), Source: domain.SourceSpecGenerated,
 			DF: domain.DeriveRefs(t, func(t domain.Artifact) string { return tree[t] }),
 			St: domain.StDraft, Note: trimTitle(in.Title), MD: docs[t]}
 		if t == domain.Code {

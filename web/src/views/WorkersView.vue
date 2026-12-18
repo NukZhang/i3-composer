@@ -1,7 +1,7 @@
 <script setup>
 // Agent 工厂（v3.1 / #IL2BY8）：把「生产 Agent 的人」和「被交付的 Agent」分开。
 //
-//   平台员工：需求分析 / 原型设计 / 方案编码 / 独立审码 / 测试验收 / 构建发布，固定 6 名，
+//   平台员工：需求分析 / 原型设计 / 架构设计 / 方案编码 / 独立审码 / 测试验收 / 构建发布，固定 7 名，
 //             支持单员工独立配置（模型覆盖、并发上限、补充提示词、岗位专属参数）、
 //             实时多任务执行态卡片与消耗统计；不对外交付、不单独打 tag。
 //   交付的 Agent：客户拿到手的那一屏工具，随交付单元走四阶段、有评测集、
@@ -770,7 +770,7 @@ onBeforeUnmount(() => {
     </div>
   </div>
 
-  <!-- 平台员工（6 名固定顺序 + 独立配置 + 实时多任务执行态 + 消耗统计） -->
+  <!-- 平台员工（7 名固定顺序 + 独立配置 + 实时多任务执行态 + 消耗统计） -->
   <div class="card" data-testid="platform-workers-card">
     <div class="ch">
       <span v-html="icon('users')" /><h3>平台员工</h3>
@@ -1160,7 +1160,7 @@ onBeforeUnmount(() => {
         placeholder="填写任务目标、已有材料和交付要求"
         required
       />
-      <label v-if="['x-qa', 'x-ops', 'x-reviewer'].includes(selected.id)" class="row wrap small" style="gap: 8px">
+      <label v-if="['x-qa', 'x-ops', 'x-reviewer', 'x-architect'].includes(selected.id)" class="row wrap small" style="gap: 8px">
         附上单元账本证据
         <select v-model="unit" :disabled="submitting" style="width: auto; min-width: 180px">
           <option value="">不附加</option>

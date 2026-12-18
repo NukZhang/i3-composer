@@ -137,7 +137,7 @@ func (s *Server) startAIDraft(w http.ResponseWriter, r *http.Request, c reqCtx) 
 	if err := s.requireProjectUnit(r.Context(), proj, unit); err != nil {
 		return err
 	}
-	if _, err := s.ensureWorkerEnabled(r.Context(), workerFor(t), artifactAction(t)+" AI 生成"); err != nil {
+	if _, err := s.ensureWorkerEnabled(r.Context(), domain.WorkerForArtifact(t), artifactAction(t)+" AI 生成"); err != nil {
 		return err
 	}
 	if s.WorkerModel == nil {
@@ -361,7 +361,7 @@ func (s *Server) runAIDraftAsync(job aiDraftJob) {
 	}
 
 	detail := fmt.Sprintf("%s AI 生成 · %s · %s", artifactAction(job.Artifact), job.Proj, job.Unit)
-	rt, release, err := s.prepareWorkerRun(ctx, workerFor(job.Artifact), job.Unit, "", artifactAction(job.Artifact)+" AI 生成", detail)
+	rt, release, err := s.prepareWorkerRun(ctx, domain.WorkerForArtifact(job.Artifact), job.Unit, "", artifactAction(job.Artifact)+" AI 生成", detail)
 	if err != nil {
 		finish("", err)
 		return

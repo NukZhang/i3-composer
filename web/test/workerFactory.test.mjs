@@ -1,4 +1,4 @@
-// Agent 工厂前端（#IL2BY8）：6 名平台员工元数据/排序、阶段映射、Token 格式化、
+// Agent 工厂前端（#IL2BY8）：7 名平台员工元数据/排序、阶段映射、Token 格式化、
 // 活跃任务合并、配置表单归一化及 WorkerConfigModal 防挤压回归单测。
 // 运行：node --test web/test/workerFactory.test.mjs
 import test from 'node:test';
@@ -44,12 +44,13 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const readSrc = (rel) => fs.readFileSync(path.resolve(__dirname, '../src', rel), 'utf8');
 
-test('6 名平台员工固定顺序、精准职责元数据与 derive.js 姓名映射一致', () => {
-  assert.deepEqual(PLATFORM_WORKER_ORDER, ['x-ba', 'x-ui', 'x-fe', 'x-reviewer', 'x-qa', 'x-ops']);
-  assert.equal(Object.keys(PLATFORM_WORKER_META).length, 6);
+test('7 名平台员工固定顺序、精准职责元数据与 derive.js 姓名映射一致', () => {
+  assert.deepEqual(PLATFORM_WORKER_ORDER, ['x-ba', 'x-ui', 'x-architect', 'x-fe', 'x-reviewer', 'x-qa', 'x-ops']);
+  assert.equal(Object.keys(PLATFORM_WORKER_META).length, 7);
 
   assert.equal(WORKER_NAME['x-reviewer'], 'X-代码评审官');
   assert.equal(WORKER_NAME['x-ui'], 'X-原型工程师');
+  assert.equal(WORKER_NAME['x-architect'], 'X-系统架构师');
   assert.equal(WORKER_NAME['x-ba'], 'X-业务分析工程师');
   assert.equal(WORKER_NAME['x-fe'], 'X-全栈工程师');
   assert.equal(WORKER_NAME['x-qa'], 'X-测试工程师');
@@ -57,6 +58,7 @@ test('6 名平台员工固定顺序、精准职责元数据与 derive.js 姓名�
 
   assert.equal(getPlatformWorkerMeta('x-ba')?.duty, '需求规格与澄清 · Specify / Clarify / Backlog');
   assert.equal(getPlatformWorkerMeta('x-ui')?.duty, '页面与交互原型 · HTML 原型与样式规范');
+  assert.equal(getPlatformWorkerMeta('x-architect')?.duty, 'PBC / DDD 架构设计 · AD 契约推导');
   assert.equal(getPlatformWorkerMeta('x-fe')?.duty, '方案与编码实现 · Plan / 生成源码 / 自动修复 / 解冲突');
   assert.equal(getPlatformWorkerMeta('x-reviewer')?.duty, '独立代码评审 · 架构合规与数据持久化红线把关');
   assert.equal(getPlatformWorkerMeta('x-qa')?.duty, '测试与验收验证 · BDD / 单测执行 / 验证页预审');
@@ -64,13 +66,14 @@ test('6 名平台员工固定顺序、精准职责元数据与 derive.js 姓名�
   assert.equal(getPlatformWorkerMeta('unknown-id'), null);
 });
 
-test('sortPlatformWorkers：按固定 6 人顺序排序且不修改原数组，未知员工排在末尾保序', () => {
+test('sortPlatformWorkers：按固定 7 人顺序排序且不修改原数组，未知员工排在末尾保序', () => {
   const input = [
     { id: 'x-ops' },
     { id: 'x-custom-b' },
     { id: 'x-qa' },
     { id: 'x-reviewer' },
     { id: 'x-fe' },
+    { id: 'x-architect' },
     { id: 'x-custom-a' },
     { id: 'x-ui' },
     { id: 'x-ba' },
@@ -80,7 +83,7 @@ test('sortPlatformWorkers：按固定 6 人顺序排序且不修改原数组，�
 
   assert.deepEqual(
     sorted.map((x) => x.id),
-    ['x-ba', 'x-ui', 'x-fe', 'x-reviewer', 'x-qa', 'x-ops', 'x-custom-b', 'x-custom-a'],
+    ['x-ba', 'x-ui', 'x-architect', 'x-fe', 'x-reviewer', 'x-qa', 'x-ops', 'x-custom-b', 'x-custom-a'],
   );
   // 确认未原地修改输入数组
   assert.deepEqual(input.map((x) => x.id), snapshot);
@@ -299,11 +302,11 @@ test('workerStatusMeta、effectiveWorkerModel 与 mergeWorkerActivity：实时�
   assert.equal(isWorkerApiUnsupportedError({ status: 500 }), false);
 });
 
-test('mergeWorkerActivity（洁净环境 #IL2DAR）：空 workers 合成 6 名内置平台员工且不重复、保留已有字段', () => {
+test('mergeWorkerActivity（洁净环境 #IL2DAR）：空 workers 合成 7 名内置平台员工且不重复、保留已有字段', () => {
   const activityResp = {
     defaultModel: 'deepseek-v4.1-flash',
     items: [
-      // 故意打乱顺序，验证自动按固定 6 岗顺序输出
+      // 故意打乱顺序，验证自动按固定 7 岗顺序输出
       {
         agentId: 'x-ops',
         name: 'X-运维工程师',
@@ -390,6 +393,20 @@ test('mergeWorkerActivity（洁净环境 #IL2DAR）：空 workers 合成 6 名�
         config: { agentId: 'x-qa', maxConcurrency: 3, enabled: true },
       },
       {
+        agentId: 'x-architect',
+        name: 'X-系统架构师',
+        spe: 'PBC / DDD 架构设计 · AD 契约推导',
+        role: '架构_worker',
+        prompt: '从已确认 BRD 推导 PBC 与 DDD 架构设计。',
+        effectiveModel: 'deepseek-v4.1-flash',
+        canRun: true,
+        running: false,
+        activeCount: 0,
+        activeTasks: [],
+        stats: { totalRuns: 1, successRuns: 1, failedRuns: 0, totalTokens: 2600 },
+        config: { agentId: 'x-architect', maxConcurrency: 2, enabled: true },
+      },
+      {
         agentId: 'x-ui',
         name: 'X-原型工程师',
         spe: '原型生成 / 按批注重生成',
@@ -406,13 +423,13 @@ test('mergeWorkerActivity（洁净环境 #IL2DAR）：空 workers 合成 6 名�
     ],
   };
 
-  // 1. 洁净环境 workers=[]：合成全部 6 名平台员工，顺序对齐 PLATFORM_WORKER_ORDER，字段完整
+  // 1. 洁净环境 workers=[]：合成全部 7 名平台员工，顺序对齐 PLATFORM_WORKER_ORDER，字段完整
   const synthesized = sortPlatformWorkers(mergeWorkerActivity([], activityResp));
   assert.deepEqual(
     synthesized.map((w) => w.id),
-    ['x-ba', 'x-ui', 'x-fe', 'x-reviewer', 'x-qa', 'x-ops'],
+    ['x-ba', 'x-ui', 'x-architect', 'x-fe', 'x-reviewer', 'x-qa', 'x-ops'],
   );
-  assert.equal(new Set(synthesized.map((w) => w.id)).size, 6, '不应产生重复员工条目');
+  assert.equal(new Set(synthesized.map((w) => w.id)).size, 7, '不应产生重复员工条目');
 
   for (const w of synthesized) {
     assert.ok(w.n && w.name && w.n === w.name, `${w.id} 应具备展示名称`);
@@ -445,13 +462,19 @@ test('mergeWorkerActivity（洁净环境 #IL2DAR）：空 workers 合成 6 名�
     systemPromptExtra: '优先复用仓储层',
   });
 
+  const architect = synthesized.find((w) => w.id === 'x-architect');
+  assert.equal(architect.name, 'X-系统架构师');
+  assert.equal(architect.role, '架构_worker');
+  assert.equal(architect.worker.maxConcurrency, 2);
+  assert.equal(architect.worker.enabled, true);
+
   const reviewer = synthesized.find((w) => w.id === 'x-reviewer');
   assert.equal(reviewer.worker.modelOverride, 'deepseek-r1');
   assert.equal(reviewer.worker.reviewStrictness, 'strict');
   assert.equal(reviewer.worker.enabled, false);
   assert.equal(workerStatusMeta(reviewer.worker).key, 'disabled');
 
-  // 2. 部分已登记 + activityResp 含全部 6 名：不重复卡片、保留既有字段、并同步最新 config/stats
+  // 2. 部分已登记 + activityResp 含全部 7 名：不重复卡片、保留既有字段、并同步最新 config/stats
   const partialWorkers = [
     {
       id: 'x-fe',
@@ -482,10 +505,10 @@ test('mergeWorkerActivity（洁净环境 #IL2DAR）：空 workers 合成 6 名�
     },
   ];
   const mixed = sortPlatformWorkers(mergeWorkerActivity(partialWorkers, activityResp));
-  assert.equal(mixed.length, 6, '部分合并后应正好为 6 名员工，无重复卡片');
+  assert.equal(mixed.length, 7, '部分合并后应正好为 7 名员工，无重复卡片');
   assert.deepEqual(
     mixed.map((w) => w.id),
-    ['x-ba', 'x-ui', 'x-fe', 'x-reviewer', 'x-qa', 'x-ops'],
+    ['x-ba', 'x-ui', 'x-architect', 'x-fe', 'x-reviewer', 'x-qa', 'x-ops'],
   );
   const mixedFe = mixed.find((w) => w.id === 'x-fe');
   assert.equal(mixedFe.n, '自定义全栈名', '已有名称不被覆盖');
@@ -677,7 +700,7 @@ test('normalizeWorkerHistoryRecord：规范化完整记录、字段别名与容�
   assert.equal(emptyRec.durationMs, 0);
 });
 
-test('resolveStageWorkerAttribution：全 6 名员工映射、workerId 优先级与模型降级语义（#IL2CKE）', () => {
+test('resolveStageWorkerAttribution：白名单员工映射、workerId 优先级与模型降级语义（#IL2CKE）', () => {
   const matrix = [
     ['specify', 'x-ba', 'X-业务分析工程师', 'X-业务分析'],
     ['ai_specify', 'x-ba', 'X-业务分析工程师', 'X-业务分析'],
@@ -713,7 +736,7 @@ test('resolveStageWorkerAttribution：全 6 名员工映射、workerId 优先级
     }, `stageKey=${stageKey}`);
   }
 
-  // 自定义 workerId 在 6 名白名单内时优先级高于 stageKey 默认映射
+  // 自定义 workerId 在 7 名白名单内时优先级高于 stageKey 默认映射
   const overridden = resolveStageWorkerAttribution('plan', {
     workerId: 'X-QA',
     model: 'glm-5-4-261123',

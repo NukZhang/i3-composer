@@ -141,7 +141,7 @@ func TestWorkerActivityTrackerDynamicConcurrencySemaphore(t *testing.T) {
 
 func TestWorkerConfigAPIsPersistenceValidationAndActivity(t *testing.T) {
 	h := newHarness(t)
-	// 种入全部 6 名平台员工（含 x-reviewer）。
+	// 种入全部 7 名平台员工（含 x-reviewer、x-architect）。
 	for _, id := range domain.PlatformWorkerIDs {
 		a := goodAgent()
 		a.ID = id
@@ -154,7 +154,7 @@ func TestWorkerConfigAPIsPersistenceValidationAndActivity(t *testing.T) {
 	var seenSystem string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			Model    string                     `json:"model"`
+			Model    string                           `json:"model"`
 			Messages []struct{ Role, Content string } `json:"messages"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
@@ -171,7 +171,7 @@ func TestWorkerConfigAPIsPersistenceValidationAndActivity(t *testing.T) {
 	t.Cleanup(upstream.Close)
 	prepareWorkerHarness(t, h, upstream.URL)
 
-	// 1. GET /api/workers/config 默认返回全部 6 名员工。
+	// 1. GET /api/workers/config 默认返回全部 7 名员工。
 	resp, cfgOut := h.do(t, http.MethodGet, "/api/workers/config", nil, RoleDA)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /api/workers/config HTTP %d: %v", resp.StatusCode, cfgOut)
@@ -180,8 +180,8 @@ func TestWorkerConfigAPIsPersistenceValidationAndActivity(t *testing.T) {
 		t.Fatalf("defaultModel = %v, want test-model", cfgOut["defaultModel"])
 	}
 	workersMap, _ := cfgOut["workers"].(map[string]any)
-	if len(workersMap) != 6 {
-		t.Fatalf("应返回 6 名平台员工配置，实际 %d", len(workersMap))
+	if len(workersMap) != len(domain.PlatformWorkerIDs) {
+		t.Fatalf("应返回 %d 名平台员工配置，实际 %d", len(domain.PlatformWorkerIDs), len(workersMap))
 	}
 
 	// 2. 权限与参数校验：访客 403、未知员工 404、非法参数 400。
@@ -297,7 +297,7 @@ func TestWorkerConfigAPIsPersistenceValidationAndActivity(t *testing.T) {
 		t.Fatalf("workerStatus.stats 不符：%v", statsView)
 	}
 
-	// 6. 核对 GET /api/workers/activity 返回全部 6 名员工的实时运行态。
+	// 6. 核对 GET /api/workers/activity 返回全部 7 名员工的实时运行态。
 	finishLive := h.bff.BeginWorkerTask("x-fe", "fee", "US-02", "rework", "自动修复第 1 轮", "test-model")
 	defer finishLive(true, 15)
 
@@ -306,8 +306,8 @@ func TestWorkerConfigAPIsPersistenceValidationAndActivity(t *testing.T) {
 		t.Fatalf("GET /api/workers/activity HTTP %d: %v", respAct.StatusCode, actOut)
 	}
 	items, _ := actOut["items"].([]any)
-	if len(items) != 6 {
-		t.Fatalf("activity 应返回 6 名平台员工，实际 %d", len(items))
+	if len(items) != len(domain.PlatformWorkerIDs) {
+		t.Fatalf("activity 应返回 %d 名平台员工，实际 %d", len(domain.PlatformWorkerIDs), len(items))
 	}
 	foundFE := false
 	for _, raw := range items {
@@ -362,7 +362,7 @@ func TestGetWorkersActivityCleanEnvFallbackAndLedgerOverride(t *testing.T) {
 		t.Fatalf("空账本下 GET /api/agents 应返回空数组，实际 %d 条", len(list))
 	}
 
-	// 2. 空账本下 GET /api/workers/activity 仍返回全部 6 名平台员工，且每名均携带非空 prompt/name/spe/role/canRun。
+	// 2. 空账本下 GET /api/workers/activity 仍返回全部 7 名平台员工，且每名均携带非空 prompt/name/spe/role/canRun。
 	respAct, actOut := h.do(t, http.MethodGet, "/api/workers/activity", nil, RoleDA)
 	if respAct.StatusCode != http.StatusOK {
 		t.Fatalf("GET /api/workers/activity HTTP %d: %v", respAct.StatusCode, actOut)
@@ -414,13 +414,21 @@ func TestGetWorkersActivityCleanEnvFallbackAndLedgerOverride(t *testing.T) {
 	}
 	items2, _ := actOut2["items"].([]any)
 	if len(items2) != len(domain.PlatformWorkerIDs) {
-		t.Fatalf("期望 6 名平台员工，实际 %d", len(items2))
+		t.Fatalf("期望 %d 名平台员工，实际 %d", len(domain.PlatformWorkerIDs), len(items2))
 	}
-	baItem, _ := items2[0].(map[string]any)
+	// 顺序以 domain.PlatformWorkerIDs 为准，下标不能写死：新增员工会整体后移。
+	itemsByID := map[string]map[string]any{}
+	for _, raw := range items2 {
+		m, _ := raw.(map[string]any)
+		if id, ok := m["agentId"].(string); ok {
+			itemsByID[id] = m
+		}
+	}
+	baItem, _ := itemsByID["x-ba"]
 	if baItem["name"] != "账本定制业务分析" || baItem["prompt"] != "账本自定义基础职责提示词" {
 		t.Fatalf("应优先取账本中 x-ba 的 name/prompt：%v", baItem)
 	}
-	feItem, _ := items2[2].(map[string]any)
+	feItem, _ := itemsByID["x-fe"]
 	if prompt, _ := feItem["prompt"].(string); strings.TrimSpace(prompt) == "" {
 		t.Fatalf("未登记在账本的 x-fe 仍应回退默认 prompt：%v", feItem)
 	}

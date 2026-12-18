@@ -1,10 +1,19 @@
 // Agent 工厂平台员工元数据、排序、运行态格式化与配置校验纯函数模块（#IL2BY8）。
 //
 // 严格对齐后端 Wave 1（#IL2BY7）契约：
-//   - 6 名平台员工固定展示顺序与 ID：x-ba → x-ui → x-fe → x-reviewer → x-qa → x-ops；
+//   - 7 名平台员工固定展示顺序与 ID：x-ba → x-ui → x-architect → x-fe → x-reviewer → x-qa → x-ops；
+//     顺序与后端 domain.PlatformWorkerIDs 一致（IL48ZS 新增 x-architect）；
 //   - 所有展示派生均为纯函数，不持有第二份状态真相，便于 Node 单测独立验证。
 
-export const PLATFORM_WORKER_ORDER = ['x-ba', 'x-ui', 'x-fe', 'x-reviewer', 'x-qa', 'x-ops'];
+export const PLATFORM_WORKER_ORDER = [
+  'x-ba',
+  'x-ui',
+  'x-architect',
+  'x-fe',
+  'x-reviewer',
+  'x-qa',
+  'x-ops',
+];
 
 export const PLATFORM_WORKER_META = Object.freeze({
   'x-ba': Object.freeze({
@@ -18,6 +27,12 @@ export const PLATFORM_WORKER_META = Object.freeze({
     name: 'X-原型工程师',
     shortName: 'X-原型',
     duty: '页面与交互原型 · HTML 原型与样式规范',
+  }),
+  'x-architect': Object.freeze({
+    id: 'x-architect',
+    name: 'X-系统架构师',
+    shortName: 'X-架构师',
+    duty: 'PBC / DDD 架构设计 · AD 契约推导',
   }),
   'x-fe': Object.freeze({
     id: 'x-fe',
@@ -281,7 +296,7 @@ export function normalizeWorkerHistoryRecord(rec) {
 }
 
 // 统一按阶段/动作返回权威平台员工与模型标注对象（#IL2CKE）。
-// 若 opts.workerId 属于 6 名平台员工白名单，优先采用；模型优先取实际执行记录中的 opts.model，缺失时退回 opts.configuredModel。
+// 若 opts.workerId 属于 7 名平台员工白名单，优先采用；模型优先取实际执行记录中的 opts.model，缺失时退回 opts.configuredModel。
 export function resolveStageWorkerAttribution(stageKey, opts = {}) {
   const options = opts && typeof opts === 'object' ? opts : {};
   const explicitId = String(options.workerId || '').trim().toLowerCase();

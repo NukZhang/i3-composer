@@ -116,7 +116,7 @@ func (s *Server) sessionAgentOf(ctx context.Context, id string) (*domain.Agent, 
 	if a := av.Agents[id]; a != nil {
 		return a, nil
 	}
-	// 洁净环境（未灌入演示种子）里内置 6 名平台员工还没登记在 agents 账本上，
+	// 洁净环境（未灌入演示种子）里内置 7 名平台员工还没登记在 agents 账本上，
 	// 与 /api/worker、/api/workers/activity 一致地按内置岗位表回退。
 	if domain.IsPlatformWorker(id) {
 		def := defaultPlatformWorkerOf(id)

@@ -7,7 +7,7 @@ import (
 )
 
 func TestPlatformWorkerIDsAndDefaults(t *testing.T) {
-	want := []string{"x-ba", "x-ui", "x-fe", "x-reviewer", "x-qa", "x-ops"}
+	want := []string{"x-ba", "x-ui", "x-architect", "x-fe", "x-reviewer", "x-qa", "x-ops"}
 	if len(PlatformWorkerIDs) != len(want) {
 		t.Fatalf("PlatformWorkerIDs 数量不符：got=%v want=%v", PlatformWorkerIDs, want)
 	}
