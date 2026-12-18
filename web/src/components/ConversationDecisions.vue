@@ -58,6 +58,11 @@ const ACTION_KIND_LABELS = {
   rollback_rule: '回滚项目规则',
   sync_issues: '同步仓库 Issues',
   open_review: '发起代码交付评审',
+  // 四个「人的确认闸门」（Gitee #IL41ZO）：actionKind 与工具名不同名，
+  // 卡片标题按 actionKind 显示，用户看到的是「要批的是哪件事」。
+  confirm_brd: '确认项目 BRD',
+  accept_artifact: '接受制品为当前版',
+  lock_backlog_inputs: '锁定 Backlog 输入快照',
 };
 
 function actionKindLabel(kind) {
@@ -82,11 +87,15 @@ function payloadTargets(decision) {
   const p = parsePayload(decision?.actionPayload);
   if (!p || typeof p !== 'object') return [];
   const fields = [
-    ['项目', p.projectId || p.project],
+    ['项目', p.projectId || p.project || p.proj],
     ['单元', p.unitId || p.unit || p.pbc],
     ['工作项', p.itemId || p.item],
     ['标题', p.title || p.name],
     ['制品', p.artifact],
+    ['版本', p.version],
+    ['环境', p.env],
+    ['方式', p.mode],
+    ['单元清单', Array.isArray(p.units) ? p.units.join('、') : p.units],
     ['Tag', p.tag],
     ['批次', p.releaseId || p.batchId],
     ['目标', p.target],

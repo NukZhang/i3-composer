@@ -19,7 +19,7 @@ import (
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
-// 本文件实现 Super Agent 的多轮 Tool Calling 执行器、24 项受控业务工具集以及 L2 拍板执行闭环（#IL26GQ / #IL2A49）。
+// 本文件实现 Super Agent 的多轮 Tool Calling 执行器、28 项受控业务工具集以及 L2 拍板执行闭环（#IL26GQ / #IL2A49 / #IL41ZO）。
 //
 // 所有读写工具严格复用 BFF / Store 既有权威入口，绝不绕过账本 CAS、准入或门禁校验：
 //   - L0 只读工具（7 项）：list_projects / get_project_overview / get_unit_state / get_artifact_content / list_items / get_item_detail / analyze_story_dependencies；
@@ -27,7 +27,10 @@ import (
 //     review_item / update_item_inputs / save_artifact_draft / add_item_note / trigger_item_ai_step / navigate_workbench /
 //     create_workspace / create_project / create_unit（后三项是对话内从零开项目的一层，见 superagent_projects.go，Gitee #IL31O0；
 //     前四项补的是对话内推进 Backlog 与评审的一段，见 superagent_delivery.go / superagent_stage.go，Gitee #IL2RJD）；
-//   - L2 高影响拍板工具（4 项）：propose_start_item_run / propose_decide_check / propose_tag_unit / start_story_batch（只挂起 Decision 确认卡，经人批准后由 executeApprovedDecisionAction 真正落账执行）。
+//   - L2 高影响拍板工具（8 项）：propose_start_item_run / propose_decide_check / propose_tag_unit / start_story_batch，
+//     以及四个「人的确认闸门」confirm_brd / accept_artifact / lock_backlog_inputs / propose_release
+//     （见 superagent_gates.go，Gitee #IL41ZO）。它们都只挂起 Decision 确认卡，经人批准后由
+//     executeApprovedDecisionAction 真正落账执行。
 
 type superAgentExecutor struct {
 	srv     *Server
@@ -74,8 +77,8 @@ func buildSuperAgentSystemPrompt(req domain.ProjectSessionRun) string {
 	b.WriteString("请严格遵守以下原则：\n")
 	b.WriteString("1. **先查后答、绝不编造**：凡涉及项目、交付单元、工作项、制品、测试、构建、门禁、Tag、Story 依赖图或发布状态，必须先调用只读工具（含 analyze_story_dependencies）获取账本真实数据；缺少证据时如实说明「判不了」。\n")
 	b.WriteString("2. **低风险任务直接执行**：创建工作项（create_backlog_item）、按锁定输入生成 Backlog（generate_backlog）、确认/拒绝 Backlog 草稿（confirm_backlog_generation）、答复 Backlog 待确认项（answer_backlog_conflict）、跑一次 AI 代码评审（review_item）、更新工作项输入（update_item_inputs）、保存文档草稿（save_artifact_draft）、追加批注（add_item_note）、触发单步 AI 辅助（trigger_item_ai_step）、引导工作台跳转定位（navigate_workbench）可直接调用并向用户汇报结果。\n")
-	b.WriteString("3. **高影响操作必须提请 L2 拍板**：启动单条工作项交付流水线（propose_start_item_run）、按 DAG 批量并行启动多个 Story 交付（start_story_batch）、记录验收通过/打回结论（propose_decide_check）、给单元打 Tag 进发布池（propose_tag_unit）必须调用对应工具生成挂起的 L2 确认卡，等用户在页面点击「批准执行」，不得声称已直接执行。\n")
-	b.WriteString("4. **从零到打 tag 的完整链路**：按 建单元（create_unit）→ 生成 Backlog（generate_backlog，缺输入如实说哪一类缺、锁定快照是人的动作，工具不代锁）→ 确认 Backlog（confirm_backlog_generation）→ 启动执行（propose_start_item_run，L2）→ 看阶段（get_unit_state / get_item_detail 里的 stage 与 stages 说明卡在哪一步）→ 评审（review_item）→ 打 tag（propose_tag_unit，L2）推进；每一步都真实落账，并在汇报里写清「做了什么、结果如何、去哪儿看」（用工具返回的 NavTarget 引导）。\n")
+	b.WriteString("3. **高影响操作必须提请 L2 拍板**：启动单条工作项交付流水线（propose_start_item_run）、按 DAG 批量并行启动多个 Story 交付（start_story_batch）、记录验收通过/打回结论（propose_decide_check）、给单元打 Tag 进发布池（propose_tag_unit）、确认 BRD 版本（confirm_brd）、接受制品为当前版（accept_artifact）、锁定 Backlog 输入快照（lock_backlog_inputs）、发起项目级发布（propose_release）必须调用对应工具生成挂起的 L2 确认卡，等用户在页面点击「批准执行」，不得声称已直接执行。\n")
+	b.WriteString("4. **从零到打 tag 的完整链路**：按 建单元（create_unit）→ 确认 BRD（confirm_brd，L2；必须指明版本）→ 保存/接受制品（save_artifact_draft 存草稿，accept_artifact 接受为当前版，L2）→ 锁定 Backlog 输入（lock_backlog_inputs，L2，锁定是人的确认动作，工具不代锁）→ 生成 Backlog（generate_backlog，缺输入如实说哪一类缺）→ 确认 Backlog（confirm_backlog_generation）→ 启动执行（propose_start_item_run，L2）→ 看阶段（get_unit_state / get_item_detail 里的 stage 与 stages 说明卡在哪一步）→ 评审（review_item）→ 打 tag（propose_tag_unit，L2）→ 发布（propose_release，L2，环境为 SIT / UAT / 预发 / 生产）推进；每一步都真实落账，并在汇报里写清「做了什么、结果如何、去哪儿看」（用工具返回的 NavTarget 引导）。\n")
 	b.WriteString("5. **从零开项目**：当前会话没有绑定项目时，不要要求用户先去交付工作台。用户说要立项/开项目，就用 create_project 建项目（name 必填，≤40 字；ws 可空；start=brd 时顺带建 0.1 的 BRD 草稿；仓库绑定只引用已登记的 credentialId，绝不要让用户在对话里贴 token）。需要先有一个工作空间归拢项目时用 create_workspace（name ≤40 字，use 可为 org 或 team）。项目建好后当前会话会自动绑定到新项目，之后可直接 create_unit 建交付单元、save_artifact_draft 写 BRD、create_backlog_item 拆工作项。工具返回里 projectId / workspaceId / unitId 是唯一可信的 ID 来源，绝不编造。\n")
 	b.WriteString("6. **页面与对话联动**：如果用户正在查看某个项目、单元或工作项（见下方页面上下文），且口头提到「当前项目/这个单元/这条工作项/当前文档」，请优先使用页面上下文中的对应 ID；在完成建单、保存草稿或需要用户查看结果时，可用清晰简洁的简体中文 Markdown 汇报，必要时配合 navigate_workbench 引导跳转。\n")
 
@@ -376,6 +379,63 @@ func superAgentToolDefs() []agentexec.ToolDef {
 				"reason":    str("可选批量启动理由与并行说明"),
 			}, "unit"),
 		},
+		// 四个「人的确认闸门」（Gitee #IL41ZO）：都是 L2 确认卡，批准后由既有 HTTP 入口落地。
+		{
+			Name:        "confirm_brd",
+			Description: "发起 L2 拍板确认卡，提请用户批准确认某一版 BRD 为当前口径。version 必填，不接受「默认最新」。",
+			Parameters: obj(map[string]any{
+				"proj":    str("项目 ID；留空用当前会话绑定项目"),
+				"version": str("要确认的 BRD 版本号（如 v0.3），必须是最新草稿"),
+				"reason":  str("可选确认理由；评审结论为有阻断项时必填"),
+			}, "version"),
+		},
+		{
+			Name:        "accept_artifact",
+			Description: "发起 L2 拍板确认卡，提请用户把指定单元的某一版 PRD/AD/AT 接受为当前版本。AI 生成草稿也能被接受，但接受后来源仍是 AI 生成，不会变成人工口径。前置不满足（如 AD 尚未接受就要接受 AT）会如实返回原因。",
+			Parameters: obj(map[string]any{
+				"unitId":   str("交付单元 ID"),
+				"artifact": str("制品类型：PRD / AD / AT"),
+				"version":  str("要接受的版本号，必填"),
+				"reason":   str("可选接受理由"),
+			}, "unitId", "artifact", "version"),
+		},
+		{
+			Name:        "lock_backlog_inputs",
+			Description: "发起 L2 拍板确认卡，提请用户锁定单元当前的 Backlog 五类输入快照。锁定是人的确认动作：批准后由既有锁定入口落快照，返回 snapshotSeq / snapshotHash 可直接用于 generate_backlog。",
+			Parameters: obj(map[string]any{
+				"unitId": str("交付单元 ID"),
+				"token":  str("可选，前置检查给出的核对凭据；给了会核对当前输入仍是这一组"),
+			}, "unitId"),
+		},
+		{
+			Name:        "propose_release",
+			Description: "发起 L2 拍板确认卡，提请用户把一批已打 tag 的单元发布到指定环境（SIT / UAT / 预发 / 生产）。mode=gray 时按 canary 分批放量。",
+			Parameters: obj(map[string]any{
+				"proj":  str("项目 ID；留空用当前会话绑定项目"),
+				"env":   str("目标环境：SIT / UAT / 预发 / 生产"),
+				"units": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "要发布的单元 ID 清单（必须都已打 tag）"},
+				"mode":  str("可选发布方式：full（默认，全量）或 gray（分批放量）"),
+				"canary": map[string]any{
+					"type":        "object",
+					"description": "可选，gray 时必填：batches（每批 units 或 percent）、intervalSeconds、onFailure（stop / continue）",
+					"properties": map[string]any{
+						"batches": map[string]any{
+							"type": "array",
+							"items": map[string]any{
+								"type": "object",
+								"properties": map[string]any{
+									"units":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+									"percent": map[string]any{"type": "integer", "description": "累计占比（1–100）"},
+								},
+							},
+						},
+						"intervalSeconds": map[string]any{"type": "integer", "description": "批间间隔秒数，0–300"},
+						"onFailure":       str("失败策略：stop（默认，停在已放量比例）或 continue"),
+					},
+				},
+				"note": str("可选发布说明"),
+			}, "env", "units"),
+		},
 	}
 }
 
@@ -600,6 +660,17 @@ func (s *Server) executeSuperAgentTool(ctx context.Context, req domain.ProjectSe
 		return s.toolAnalyzeStoryDependencies(ctx, role, call.Arguments)
 	case "start_story_batch":
 		return s.toolProposeStartStoryBatch(ctx, req, role, call.Arguments)
+	// 四个「人的确认闸门」（Gitee #IL41ZO）：同样只挂 L2 卡，批准后由既有 HTTP 入口落地。
+	// 注意与同名的手动入口区分：这些 name 与 executeApprovedDecisionAction 里的 actionKind
+	// 是两套命名空间，工具名多了 propose_/动词前缀，只有 actionKind 才进执行 switch。
+	case "confirm_brd":
+		return s.toolConfirmBRD(ctx, req, call.Arguments)
+	case "accept_artifact":
+		return s.toolAcceptArtifact(ctx, req, call.Arguments)
+	case "lock_backlog_inputs":
+		return s.toolLockBacklogInputs(ctx, req, call.Arguments)
+	case "propose_release":
+		return s.toolProposeRelease(ctx, req, call.Arguments)
 	default:
 		return superAgentToolOutcome{}, fmt.Errorf("未知工具：%s", call.Name)
 	}
@@ -1892,6 +1963,8 @@ func (s *Server) proposeSessionL2Decision(ctx context.Context, req domain.Projec
 	if err != nil {
 		return superAgentToolOutcome{}, err
 	}
+	// 每张卡一个新标识：同一次提案重试会在调用方拿到错误后重发，那一次重发本来就该是新卡；
+	// 若标识按内容派生，「同一个人上个月批过、今天再提同一件事」会静默复用那张已拍板的卡。
 	decisionID := "DEC-" + strings.ToUpper(rand.Text()[:10])
 	evidenceDigest := artifacts.DigestOf(append([]byte(actionKind+":"), rawPayload...))
 	dReq := domain.DecisionRequest{
@@ -2408,6 +2481,68 @@ func (s *Server) executeApprovedDecisionAction(ctx context.Context, role Role, v
 					}
 				}
 			}
+		}
+
+	// 四个「人的确认闸门」（Gitee #IL41ZO）：批准之后才落到既有 HTTP 入口。
+	// 分支都显式枚举，未知 kind 仍然走下面的 default 拒绝。
+	case "confirm_brd":
+		var payload struct {
+			Proj    string `json:"proj"`
+			Version string `json:"version"`
+			Reason  string `json:"reason"`
+		}
+		if err := json.Unmarshal(record.ActionPayload, &payload); err != nil ||
+			strings.TrimSpace(payload.Proj) == "" || strings.TrimSpace(payload.Version) == "" {
+			result = decisionExecutionResult{OK: false, Summary: "确认 BRD 失败：决策参数缺少 proj 或 version", Error: "invalid actionPayload"}
+		} else {
+			result, notifyUnit = s.executeApprovedConfirmBRD(ctx, role, payload.Proj, payload.Version, payload.Reason)
+		}
+
+	case "accept_artifact":
+		var payload struct {
+			UnitID   string `json:"unitId"`
+			Artifact string `json:"artifact"`
+			Version  string `json:"version"`
+			Reason   string `json:"reason"`
+		}
+		if err := json.Unmarshal(record.ActionPayload, &payload); err != nil {
+			result = decisionExecutionResult{OK: false, Summary: "接受制品失败：决策参数解析失败", Error: "invalid actionPayload"}
+			break
+		}
+		t := domain.Artifact(strings.TrimSpace(payload.Artifact))
+		if strings.TrimSpace(payload.UnitID) == "" || strings.TrimSpace(payload.Version) == "" || !acceptArtifactKind(t) {
+			result = decisionExecutionResult{OK: false, Summary: "接受制品失败：决策参数缺少 unitId / version 或制品类型不受支持", Error: "invalid actionPayload"}
+		} else {
+			result, notifyUnit = s.executeApprovedAcceptArtifact(ctx, role, payload.UnitID, t, payload.Version, payload.Reason)
+		}
+
+	case "lock_backlog_inputs":
+		var payload struct {
+			UnitID string `json:"unitId"`
+			Proj   string `json:"projectId"`
+			Token  string `json:"token"`
+		}
+		if err := json.Unmarshal(record.ActionPayload, &payload); err != nil ||
+			strings.TrimSpace(payload.UnitID) == "" || strings.TrimSpace(payload.Token) == "" {
+			result = decisionExecutionResult{OK: false, Summary: "锁定 Backlog 输入失败：决策参数缺少 unitId 或 token", Error: "invalid actionPayload"}
+		} else {
+			result, notifyUnit = s.executeApprovedLockBacklogInputs(ctx, role, payload.UnitID, payload.Proj, payload.Token)
+		}
+
+	case "create_release":
+		var payload struct {
+			Proj   string       `json:"proj"`
+			Env    string       `json:"env"`
+			Units  []string     `json:"units"`
+			Mode   string       `json:"mode"`
+			Canary *canaryInput `json:"canary"`
+			Note   string       `json:"note"`
+		}
+		if err := json.Unmarshal(record.ActionPayload, &payload); err != nil ||
+			strings.TrimSpace(payload.Proj) == "" || strings.TrimSpace(payload.Env) == "" || len(payload.Units) == 0 {
+			result = decisionExecutionResult{OK: false, Summary: "发起发布失败：决策参数缺少 proj / env / units", Error: "invalid actionPayload"}
+		} else {
+			result, notifyUnit = s.executeApprovedRelease(ctx, role, payload.Proj, payload.Env, payload.Mode, payload.Units, payload.Canary, payload.Note)
 		}
 
 	default:

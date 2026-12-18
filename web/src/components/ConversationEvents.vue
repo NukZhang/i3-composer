@@ -55,6 +55,23 @@ const toolLabels = {
   navigate: '工作台页面跳转',
   tag_unit: '单元打 Tag',
   create_release: '创建发布批次',
+  // 四个「人的确认闸门」（Gitee #IL41ZO）：事件流里显示人话而不是裸工具名。
+  confirm_brd: '提请确认 BRD',
+  accept_artifact: '提请接受制品',
+  lock_backlog_inputs: '提请锁定 Backlog 输入',
+  propose_release: '提请发起发布',
+  propose_start_item_run: '提请启动工作项执行',
+  propose_decide_check: '提请记录验收结论',
+  propose_tag_unit: '提请给单元打 Tag',
+  start_story_batch: '提请批量并行启动',
+  generate_backlog: '发起 Backlog 生成',
+  confirm_backlog_generation: '确认/拒绝 Backlog 草稿',
+  answer_backlog_conflict: '答复 Backlog 待确认项',
+  review_item: 'AI 代码评审',
+  save_artifact_draft: '保存制品草稿',
+  add_item_note: '追加批注',
+  update_item_inputs: '更新工作项输入',
+  trigger_item_ai_step: '触发单步 AI 辅助',
 };
 
 const artifactLabels = {

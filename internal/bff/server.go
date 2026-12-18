@@ -370,6 +370,9 @@ func (s *Server) Handler() http.Handler {
 	// 版本列表按 ?v= 单独取正文，上传后「点任意版本」才看得到那一版。
 	m.HandleFunc("POST /api/artifacts/upload", s.wrap(s.uploadArtifact))
 	m.HandleFunc("POST /api/backlog/import", s.wrap(s.importBacklogMarkdown))
+	// 单元制品的显式「接受为当前版」（Gitee #IL41ZO / #IL3GBL B5）：
+	// 在它之前 artifact.accepted 只由「提交即接受」写入，AI 草稿与人工草稿都没有入口。
+	m.HandleFunc("POST /api/artifacts/accept", s.wrap(s.acceptArtifact))
 	m.HandleFunc("GET /api/artifacts/versions", s.wrap(s.artifactVersions))
 	// AD 结构化（Gitee #IL2RJA）：结构视图只读；抽取与确认各落一版新的 AD 草稿。
 	m.HandleFunc("GET /api/artifacts/ad-structure", s.wrap(s.adStructure))

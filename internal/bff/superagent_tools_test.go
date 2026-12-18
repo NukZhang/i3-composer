@@ -124,8 +124,8 @@ func TestSuperAgentToolLoopReadWriteAndSSE(t *testing.T) {
 	// 等待会话落完回复（created + bound + posted + started + 7 evidence + appended = 12）。
 	sessionPilotWaitFacts(t, s.Log, sess.ID, 12)
 
-	if sawToolCount.Load() != 24 {
-		t.Fatalf("应向模型暴露 24 项业务工具，实际 %d", sawToolCount.Load())
+	if sawToolCount.Load() != 28 {
+		t.Fatalf("应向模型暴露 28 项业务工具，实际 %d", sawToolCount.Load())
 	}
 	if !sawPromptWithPageCtx.Load() {
 		t.Fatal("系统提示词未正确注入 pageContext 与当前操作角色")
@@ -1360,6 +1360,8 @@ func TestSuperAgentCreateToolsExposedToModel(t *testing.T) {
 		"create_workspace", "create_project", "create_unit",
 		// 第二条交付路径（Gitee #IL2RJD）：Backlog 生成/确认/答复、阶段进度与评审。
 		"generate_backlog", "confirm_backlog_generation", "answer_backlog_conflict", "review_item",
+		// 四个「人的确认闸门」（Gitee #IL41ZO）：确认 BRD、接受制品、锁定 Backlog 输入、发起发布。
+		"confirm_brd", "accept_artifact", "lock_backlog_inputs", "propose_release",
 	} {
 		if !names[want] {
 			t.Fatalf("模型应能看到 %s 工具", want)
@@ -1371,7 +1373,11 @@ func TestSuperAgentCreateToolsExposedToModel(t *testing.T) {
 		t.Fatalf("空对话系统提示词缺少建项目这一层：%s", prompt)
 	}
 	// 系统提示词要写明完整链路与新增工具名，模型才知道这一步能直接用工具推进。
-	for _, want := range []string{"generate_backlog", "confirm_backlog_generation", "answer_backlog_conflict", "review_item", "从零到打 tag"} {
+	for _, want := range []string{
+		"generate_backlog", "confirm_backlog_generation", "answer_backlog_conflict", "review_item", "从零到打 tag",
+		// 四个闸门也必须出现在提示词里：模型不知道它们，就还是会让人切到交付工作台。
+		"confirm_brd", "accept_artifact", "lock_backlog_inputs", "propose_release",
+	} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("系统提示词缺少 %q：%s", want, prompt)
 		}

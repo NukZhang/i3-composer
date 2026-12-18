@@ -43,6 +43,7 @@ type superAgentBacklogSnapshot struct {
 
 type superAgentBacklogPreflight struct {
 	Ready     bool                        `json:"ready"`
+	Token     string                      `json:"token,omitempty"`
 	Inputs    []superAgentBacklogInput    `json:"inputs"`
 	Snapshots []superAgentBacklogSnapshot `json:"snapshots"`
 }
