@@ -455,6 +455,21 @@ type ItemSource struct {
 	ReadAt    string   `json:"readAt,omitempty"`
 	// nil 表示旧事实未记录正文状态，空字符串表示已读到非空正文。
 	Reason *string `json:"reason,omitempty"`
+	// Backlog 只在 Kind=backlog 时有值：记下这条工作项是从哪一版已确认草稿的哪条 Story
+	// 生成的（Gitee #IL46D0）。它是「按同一版草稿再生成一次」的幂等判据——
+	// 同一 (Generation, Story) 已经有工作项就直接跳过，重跑得到同一组结果。
+	Backlog *ItemBacklogRef `json:"backlog,omitempty"`
+}
+
+// ItemBacklogRef 是工作项到「已确认 Backlog 草稿」的出处引用。
+//
+// Edition 记下确认时的第几版，ConfirmationSeq 是那条确认事实的序号：
+// 两者一起回答「这条工作项依据的是哪一版草稿、哪一次确认」。
+type ItemBacklogRef struct {
+	Generation      string `json:"generation"`
+	Edition         int    `json:"edition,omitempty"`
+	Story           string `json:"story"`
+	ConfirmationSeq int    `json:"confirmationSeq,omitempty"`
 }
 
 // RepairRef 固定这条修复项来自哪次验收失败。重验只处理仍有效的那次失败。

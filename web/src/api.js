@@ -227,6 +227,10 @@ export const api = {
     request(backlogEditURL(project, unit, generation), postJSON({ edit, expectedRevision, opinion })),
   confirmBacklogDraft: (project, unit, generation, decision) =>
     request(backlogConfirmURL(project, unit, generation), postJSON(decision)),
+  // 按已确认草稿生成工作项（Gitee #IL46D0）：确认是前置，生成是幂等的、可重跑。
+  materializeBacklogItems: (project, unit, generation, defaults = {}) =>
+    request(backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(generation) + '/items',
+      postJSON(defaults)),
   rejectBacklogDraft: (project, unit, generation, decision) =>
     request(backlogGenerationsURL(project, unit) + '/' + encodeURIComponent(generation) + '/rejection', postJSON(decision)),
   backlogRunPlan: (project, unit, generation, selection, signal) =>

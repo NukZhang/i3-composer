@@ -40,3 +40,23 @@ test('事件流认得四个闸门工具名', () => {
     assert.match(vue, new RegExp(`^\\s*${tool}: '[^']+',`, 'm'), `事件流缺少工具标签 ${tool}`);
   }
 });
+
+// 「确认 Backlog」与「工作项存在」之间的接线（Gitee #IL46D0）。
+// 页面要给出「按本版生成工作项」的入口，并如实摊开逐条结果：
+// 事件流认得新工具名，BacklogEdits 认得 created / skipped / failed 三种状态。
+test('对话事件流认得按草稿生成工作项的工具名', () => {
+  const vue = readSrc('components/ConversationEvents.vue');
+  assert.match(vue, /^\s*materialize_backlog_items: '[^']+',/m, '事件流缺少 materialize_backlog_items 标签');
+});
+
+test('BacklogEdits 有「按本版生成工作项」入口并展示逐条结论', () => {
+  const vue = readSrc('components/BacklogEdits.vue');
+  assert.match(vue, /data-testid="backlog-materialize"/, '缺少生成入口');
+  assert.match(vue, /data-testid="backlog-materialize-report"/, '缺少逐条结果区域');
+  // 三种状态都要有对应的中文标签，failed 不能被静默吞掉。
+  for (const label of ["'新建'", "'跳过'", "'失败'"]) {
+    assert.ok(vue.includes(label), `逐条结果缺少状态 ${label}`);
+  }
+  // 生成前必须已确认：按钮的显示条件要带上 confirmedCurrent。
+  assert.match(vue, /canMaterialize = computed\(\(\) =>[^;]*confirmedCurrent/);
+});

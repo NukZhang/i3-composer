@@ -324,6 +324,8 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/conflicts/{conflictID}/answer", s.wrap(s.answerBacklogConflict))
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/edits", s.wrap(s.editBacklogGeneration))
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/confirmation", s.wrap(s.confirmBacklogGeneration))
+	// 按已确认草稿生成工作项（Gitee #IL46D0）：确认是前置，幂等、可重跑，逐条报告。
+	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/items", s.wrap(s.materializeBacklogItems))
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/rejection", s.wrap(s.rejectBacklogGeneration))
 	m.HandleFunc("POST /api/projects/{id}/units/{unitID}/backlog-generations/{generationID}/run-plan", s.wrap(s.previewBacklogRun))
 	s.registerBacklogRunRoutes(m)
@@ -661,6 +663,9 @@ type itemSourceSummary struct {
 	URL      string  `json:"url,omitempty"`
 	State    string  `json:"state,omitempty"`
 	Reason   *string `json:"reason,omitempty"`
+	// Backlog 是「这条工作项由哪一版已确认草稿的哪条 Story 生成」（Gitee #IL46D0），
+	// 页面据此说清依据；人工建单与 issue 同步的工作项没有这一段。
+	Backlog *store.ItemBacklogRef `json:"backlog,omitempty"`
 }
 
 func toTaskWithSource(it *store.Item) taskWithSource {
@@ -669,6 +674,7 @@ func toTaskWithSource(it *store.Item) taskWithSource {
 		out.Source = &itemSourceSummary{
 			Kind: src.Kind, Provider: src.Provider, Repo: src.Repo,
 			Number: src.Number, URL: src.URL, State: src.State, Reason: src.Reason,
+			Backlog: src.Backlog,
 		}
 	}
 	return out

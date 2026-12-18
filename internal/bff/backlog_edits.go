@@ -30,6 +30,14 @@ type backlogEditRequest struct {
 type backlogDraftActionInput struct {
 	Opinion          *string `json:"opinion"`
 	ExpectedRevision *int    `json:"expectedRevision"`
+	// Materialize 只在确认接口上有意义（Gitee #IL46D0）：确认成功后顺带按这一版
+	// 已确认草稿生成工作项。不传或 false 时确认的行为与以前完全一样——生成是
+	// 可选项，不是确认的副作用；确认本身仍然只锁版本与输入快照。
+	Materialize bool `json:"materialize"`
+	// 生成时的可选默认值，语义与 backlog.md 导入表单同源。
+	MaterializeAcceptBy string   `json:"materializeAcceptBy"`
+	MaterializeComplyBy string   `json:"materializeComplyBy"`
+	MaterializeData     []string `json:"materializeData"`
 }
 
 func (in backlogDraftActionInput) action(requireOpinion bool) (store.BacklogDraftAction, error) {
@@ -198,7 +206,34 @@ func (s *Server) confirmBacklogGeneration(w http.ResponseWriter, r *http.Request
 		return writeBacklogDraftActionError(w, err)
 	}
 	s.publish(scope.unit.ID, "backlog.generation.confirmed", map[string]any{"id": job.ID, "snapshotSeq": job.SnapshotSeq})
-	return s.writeBacklogEditView(w, r, confirmed)
+	if !in.Materialize {
+		return s.writeBacklogEditView(w, r, confirmed)
+	}
+	// 确认成功了才生成：生成失败（例如某条 Story 缺验收用例）不撤确认事实，
+	// 逐条结论放进 materialize 里如实返回，页面与对话都能看出是哪几条、为什么。
+	report, mErr := s.materializeBacklogDraft(r.Context(), scope, confirmed, c.Role.String(),
+		backlogMaterializeRequest{
+			AcceptBy: in.MaterializeAcceptBy, ComplyBy: in.MaterializeComplyBy,
+			Data: cleanInputs(in.MaterializeData),
+		})
+	if mErr != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"id": confirmed.ID, "revision": confirmed.Revision, "state": "saved",
+			"confirmed": true, "confirmedCurrent": domain.ConfirmedEdition(confirmed.Revision, confirmed.Confirmed),
+			"materializeError": mErr.Error(),
+		})
+		return nil
+	}
+	view, err := s.backlogViewDraft(r, confirmed)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"id": confirmed.ID, "revision": confirmed.Revision, "state": "saved",
+		"confirmed": true, "confirmedCurrent": domain.ConfirmedEdition(confirmed.Revision, confirmed.Confirmed),
+		"draft": view, "materialize": report,
+	})
+	return nil
 }
 
 func (s *Server) rejectBacklogGeneration(w http.ResponseWriter, r *http.Request, c reqCtx) error {

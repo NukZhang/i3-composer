@@ -55,6 +55,11 @@ const canReject = computed(() => props.inputFreshness === 'current' && !props.dr
 const canConfirm = computed(() => canReject.value && check.value.eligible);
 const error = ref('');
 const notice = ref('');
+// 按已确认草稿生成工作项（Gitee #IL46D0）：确认是前置，生成是幂等的、可重跑。
+// 这里不自动触发——人对「要不要现在落工作项」有决定权；生成结果逐条摊开，
+// failed 的条目要能看到缺什么，不许静默跳过。
+const materializing = ref(false);
+const materializeReport = ref(null);
 
 watch([() => S.role, () => props.generationId, () => props.draft.revision], () => {
   opinionText.value = '';
@@ -87,6 +92,8 @@ watch(() => props.draft, () => {
   if (genChanged) {
     notice.value = '';
     error.value = '';
+    // 换了一条生成记录，上一版的生成结果就不再是本页的结论。
+    materializeReport.value = null;
   }
 }, { immediate: true, deep: true });
 
@@ -142,6 +149,31 @@ function confirm() {
   if (!canConfirm.value) return;
   return decide('confirm', (target, decision) => api.confirmBacklogDraft(...target, decision),
     result => `已确认，锁定快照 #${result.draft?.confirmedSnapshot?.seq ?? ''}`);
+}
+
+// 已确认且这一版就是确认的那一版时才可生成：没确认的版本没有固定口径。
+const canMaterialize = computed(() => canEdit.value && !!props.draft.confirmedCurrent &&
+  props.inputFreshness === 'current' && !materializing.value && !pending.value);
+
+async function materialize() {
+  if (!canMaterialize.value) return;
+  materializing.value = true;
+  error.value = '';
+  notice.value = '';
+  materializeReport.value = null;
+  try {
+    const report = await api.materializeBacklogItems(props.projectId, props.unitId, props.generationId);
+    materializeReport.value = report;
+    const parts = [`新建 ${report.created || 0} 条`, `跳过 ${report.skipped || 0} 条`];
+    if (report.failed) parts.push(`失败 ${report.failed} 条`);
+    notice.value = `已按本版草稿生成工作项：${parts.join('，')}`;
+    await refresh();
+  } catch (e) {
+    error.value = e.message;
+    if (e.status === 409) await refresh();
+  } finally {
+    materializing.value = false;
+  }
 }
 
 function reject() {
@@ -210,7 +242,27 @@ function toggleStory(testId, storyId) {
         data-testid="backlog-edits-confirm" @click="confirm">{{ pending === 'confirm' ? '确认中…' : '确认这一版' }}</button>
       <button v-if="canEdit && canReject" type="button" class="btn small" :disabled="!canWrite || !opinion"
         data-testid="backlog-edits-reject" @click="reject">{{ pending === 'reject' ? '拒绝中…' : '拒绝这一版' }}</button>
+      <button v-if="canMaterialize" type="button" class="btn small"
+        data-testid="backlog-materialize" @click="materialize">{{ materializing ? '生成中…' : '按本版生成工作项' }}</button>
       <span v-if="!canEdit" class="small muted">修订与确认需要工作台会话</span>
+    </div>
+
+    <!-- 生成结果逐条摊开：新建 / 跳过 / 失败各是哪几条、失败缺什么（Gitee #IL46D0）。 -->
+    <div v-if="materializeReport" class="edits-materialize" data-testid="backlog-materialize-report">
+      <p class="small muted">
+        第 {{ materializeReport.edition || 1 }} 版 · 新建 {{ materializeReport.created || 0 }} ·
+        跳过 {{ materializeReport.skipped || 0 }} · 失败 {{ materializeReport.failed || 0 }}
+      </p>
+      <ul class="small">
+        <li v-for="item in materializeReport.items" :key="item.storyId"
+          :data-testid="'backlog-materialize-' + item.storyId">
+          <code>{{ item.storyId }}</code> {{ item.title }}
+          <span class="tag" :class="item.status === 'created' ? 't-ok' : (item.status === 'skipped' ? 't-info' : 't-err')"
+            style="font-size: 9.5px">{{ item.status === 'created' ? '新建' : (item.status === 'skipped' ? '跳过' : '失败') }}</span>
+          <span v-if="item.itemId" class="mono">{{ item.itemId }}</span>
+          <span v-if="item.reason" class="muted">· {{ item.reason }}</span>
+        </li>
+      </ul>
     </div>
 
     <!-- 确认前的逐项清单：类别固定，每一项说清哪里不对、要改成什么。 -->

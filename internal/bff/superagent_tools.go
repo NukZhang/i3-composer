@@ -20,14 +20,15 @@ import (
 	"github.com/zhangkun/i3-composer/internal/store"
 )
 
-// 本文件实现 Super Agent 的多轮 Tool Calling 执行器、28 项受控业务工具集以及 L2 拍板执行闭环（#IL26GQ / #IL2A49 / #IL41ZO）。
+// 本文件实现 Super Agent 的多轮 Tool Calling 执行器、29 项受控业务工具集以及 L2 拍板执行闭环（#IL26GQ / #IL2A49 / #IL41ZO）。
 //
 // 所有读写工具严格复用 BFF / Store 既有权威入口，绝不绕过账本 CAS、准入或门禁校验：
 //   - L0 只读工具（7 项）：list_projects / get_project_overview / get_unit_state / get_artifact_content / list_items / get_item_detail / analyze_story_dependencies；
-//   - L0/L1 低风险写工具（13 项）：create_backlog_item / generate_backlog / confirm_backlog_generation / answer_backlog_conflict /
+//   - L0/L1 低风险写工具（14 项）：create_backlog_item / generate_backlog / confirm_backlog_generation / materialize_backlog_items / answer_backlog_conflict /
 //     review_item / update_item_inputs / save_artifact_draft / add_item_note / trigger_item_ai_step / navigate_workbench /
 //     create_workspace / create_project / create_unit（后三项是对话内从零开项目的一层，见 superagent_projects.go，Gitee #IL31O0；
-//     前四项补的是对话内推进 Backlog 与评审的一段，见 superagent_delivery.go / superagent_stage.go，Gitee #IL2RJD）；
+//     前四项补的是对话内推进 Backlog 与评审的一段，见 superagent_delivery.go / superagent_stage.go，Gitee #IL2RJD；
+//     materialize_backlog_items 把「确认 Backlog」接到「工作项存在」，见 backlog_materialize.go，Gitee #IL46D0）；
 //   - L2 高影响拍板工具（8 项）：propose_start_item_run / propose_decide_check / propose_tag_unit / start_story_batch，
 //     以及四个「人的确认闸门」confirm_brd / accept_artifact / lock_backlog_inputs / propose_release
 //     （见 superagent_gates.go，Gitee #IL41ZO）。它们都只挂起 Decision 确认卡，经人批准后由
@@ -77,10 +78,11 @@ func buildSuperAgentSystemPrompt(req domain.ProjectSessionRun) string {
 	b.WriteString("你是 i3 Composer 交付工作台的 Super Agent，负责与用户通过对话协作查询状态、起草制品、拆建工作项、推进交付及治理发布。\n")
 	b.WriteString("请严格遵守以下原则：\n")
 	b.WriteString("1. **先查后答、绝不编造**：凡涉及项目、交付单元、工作项、制品、测试、构建、门禁、Tag、Story 依赖图或发布状态，必须先调用只读工具（含 analyze_story_dependencies）获取账本真实数据；缺少证据时如实说明「判不了」。\n")
-	b.WriteString("2. **低风险任务直接执行**：创建工作项（create_backlog_item）、按锁定输入生成 Backlog（generate_backlog）、确认/拒绝 Backlog 草稿（confirm_backlog_generation）、答复 Backlog 待确认项（answer_backlog_conflict）、跑一次 AI 代码评审（review_item）、更新工作项输入（update_item_inputs）、保存文档草稿（save_artifact_draft）、追加批注（add_item_note）、触发单步 AI 辅助（trigger_item_ai_step）、引导工作台跳转定位（navigate_workbench）可直接调用并向用户汇报结果。\n")
+	b.WriteString("2. **低风险任务直接执行**：创建工作项（create_backlog_item）、按锁定输入生成 Backlog（generate_backlog）、确认/拒绝 Backlog 草稿（confirm_backlog_generation）、按已确认草稿生成工作项（materialize_backlog_items）、答复 Backlog 待确认项（answer_backlog_conflict）、跑一次 AI 代码评审（review_item）、更新工作项输入（update_item_inputs）、保存文档草稿（save_artifact_draft）、追加批注（add_item_note）、触发单步 AI 辅助（trigger_item_ai_step）、引导工作台跳转定位（navigate_workbench）可直接调用并向用户汇报结果。\n")
 	b.WriteString("3. **高影响操作必须提请 L2 拍板**：启动单条工作项交付流水线（propose_start_item_run）、按 DAG 批量并行启动多个 Story 交付（start_story_batch）、记录验收通过/打回结论（propose_decide_check）、给单元打 Tag 进发布池（propose_tag_unit）、确认 BRD 版本（confirm_brd）、接受制品为当前版（accept_artifact）、锁定 Backlog 输入快照（lock_backlog_inputs）、发起项目级发布（propose_release）必须调用对应工具生成挂起的 L2 确认卡，等用户在页面点击「批准执行」，不得声称已直接执行。\n")
-	b.WriteString("4. **从零到打 tag 的完整链路**：按 建单元（create_unit）→ 确认 BRD（confirm_brd，L2；必须指明版本）→ 保存/接受制品（save_artifact_draft 存草稿，accept_artifact 接受为当前版，L2）→ 锁定 Backlog 输入（lock_backlog_inputs，L2，锁定是人的确认动作，工具不代锁）→ 生成 Backlog（generate_backlog，缺输入如实说哪一类缺）→ 确认 Backlog（confirm_backlog_generation）→ 启动执行（propose_start_item_run，L2）→ 看阶段（get_unit_state / get_item_detail 里的 stage 与 stages 说明卡在哪一步）→ 评审（review_item）→ 打 tag（propose_tag_unit，L2）→ 发布（propose_release，L2）推进；每一步都真实落账，并在汇报里写清「做了什么、结果如何、去哪儿看」（用工具返回的 NavTarget 引导）。\n")
-	b.WriteString("4.1 **需要人从几个方案里选一个时，把选项摆进卡片**：如发布环境这类多选一的决定，用 propose_release 这类带选项的工具把候选项交给卡片，不要替人选，也不要把「选哪个环境」写进问题正文让人打字回答。人点了哪一项，结论里会带回 optionKey，你据此继续。\n")
+	b.WriteString("4. **从零到打 tag 的完整链路**：按 建单元（create_unit）→ 确认 BRD（confirm_brd，L2；必须指明版本）→ 保存/接受制品（save_artifact_draft 存草稿，accept_artifact 接受为当前版，L2）→ 锁定 Backlog 输入（lock_backlog_inputs，L2，锁定是人的确认动作，工具不代锁）→ 生成 Backlog（generate_backlog，缺输入如实说哪一类缺）→ 确认 Backlog（confirm_backlog_generation）→ **按草稿生成工作项（materialize_backlog_items）** → 启动执行（propose_start_item_run，L2）→ 看阶段（get_unit_state / get_item_detail 里的 stage 与 stages 说明卡在哪一步）→ 评审（review_item）→ 打 tag（propose_tag_unit，L2）→ 发布（propose_release，L2）推进；每一步都真实落账，并在汇报里写清「做了什么、结果如何、去哪儿看」（用工具返回的 NavTarget 引导）。\n")
+	b.WriteString("4.1 **确认 Backlog 之后要生成工作项才能启动执行**：materialize_backlog_items 只收 unitId + generationId，按已确认那一版草稿逐条生成工作项，验收口径取自该 Story 已关联的 Given/When/Then 用例，数据范围取自用例的「数据」字段或锁定 AD 里真实出现的库表（推不出来就报失败并说明缺什么，不要自己编表名），责任人用与导入一致的默认值（BA 业务 / SA 系统）。工具是幂等的：同一版重复调用只会跳过已生成的那几条。任何一条 failed 都要如实告诉用户是哪条、缺什么，不要跳过不提。\n")
+	b.WriteString("4.2 **需要人从几个方案里选一个时，把选项摆进卡片**：如发布环境这类多选一的决定，用 propose_release 这类带选项的工具把候选项交给卡片，不要替人选，也不要把「选哪个环境」写进问题正文让人打字回答。人点了哪一项，结论里会带回 optionKey，你据此继续。\n")
 	b.WriteString("5. **从零开项目**：当前会话没有绑定项目时，不要要求用户先去交付工作台。用户说要立项/开项目，就用 create_project 建项目（name 必填，≤40 字；ws 可空；start=brd 时顺带建 0.1 的 BRD 草稿；仓库绑定只引用已登记的 credentialId，绝不要让用户在对话里贴 token）。需要先有一个工作空间归拢项目时用 create_workspace（name ≤40 字，use 可为 org 或 team）。项目建好后当前会话会自动绑定到新项目，之后可直接 create_unit 建交付单元、save_artifact_draft 写 BRD、create_backlog_item 拆工作项。工具返回里 projectId / workspaceId / unitId 是唯一可信的 ID 来源，绝不编造。\n")
 	b.WriteString("6. **页面与对话联动**：如果用户正在查看某个项目、单元或工作项（见下方页面上下文），且口头提到「当前项目/这个单元/这条工作项/当前文档」，请优先使用页面上下文中的对应 ID；在完成建单、保存草稿或需要用户查看结果时，可用清晰简洁的简体中文 Markdown 汇报，必要时配合 navigate_workbench 引导跳转。\n")
 
@@ -292,6 +294,14 @@ func superAgentToolDefs() []agentexec.ToolDef {
 				"confirm":      str("pass（确认）或 reject（拒绝）"),
 				"note":         str("可选说明；reject 时必填，会原样作为拒绝理由落账"),
 			}, "unitId", "generationId", "confirm"),
+		},
+		{
+			Name:        "materialize_backlog_items",
+			Description: "把已确认的 Backlog 草稿按 Story 生成工作项（含验收口径、数据范围、责任人），幂等、可重跑；尚未确认的草稿会被拒。返回逐条 created / skipped / failed 与原因。",
+			Parameters: obj(map[string]any{
+				"unitId":       str("交付单元 ID"),
+				"generationId": str("Backlog 生成记录 ID（confirm_backlog_generation 确认过的那一版）"),
+			}, "unitId", "generationId"),
 		},
 		{
 			Name:        "answer_backlog_conflict",
@@ -637,6 +647,8 @@ func (s *Server) executeSuperAgentTool(ctx context.Context, req domain.ProjectSe
 		return s.toolGenerateBacklog(ctx, req, call.Arguments)
 	case "confirm_backlog_generation":
 		return s.toolConfirmBacklogGeneration(ctx, req, call.Arguments)
+	case "materialize_backlog_items":
+		return s.toolMaterializeBacklogItems(ctx, req, call.Arguments)
 	case "answer_backlog_conflict":
 		return s.toolAnswerBacklogConflict(ctx, req, call.Arguments)
 	case "review_item":

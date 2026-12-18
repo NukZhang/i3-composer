@@ -351,6 +351,85 @@ func (s *Server) toolConfirmBacklogGeneration(ctx context.Context, req domain.Pr
 	}, nil
 }
 
+// toolMaterializeBacklogItems 把一版已确认草稿落成工作项（Gitee #IL46D0）。
+//
+// 参数只认 unitId + generationId：版本与依据由后端按已确认草稿确定，不让模型猜。
+// 生成动作本身是幂等的（同源重复生成跳过），工具只负责转述逐条结论：
+// created / skipped / failed 各几条、失败的是哪几条、为什么。未确认的草稿由
+// 后端拒绝，工具把原话带回，不假装已经生成。
+func (s *Server) toolMaterializeBacklogItems(ctx context.Context, req domain.ProjectSessionRun, raw string) (superAgentToolOutcome, error) {
+	var args struct {
+		UnitID       string `json:"unitId"`
+		GenerationID string `json:"generationId"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	role := Role(strings.TrimSpace(req.Role))
+	if !superAgentActPbc(role) {
+		return superAgentToolOutcome{}, superAgentWriteRefusal("materialize_backlog_items")
+	}
+	args.UnitID = strings.TrimSpace(args.UnitID)
+	args.GenerationID = strings.TrimSpace(args.GenerationID)
+	if args.UnitID == "" || args.GenerationID == "" {
+		return superAgentToolOutcome{}, errors.New("unitId 和 generationId 均为必填")
+	}
+	u, found, err := s.lookupUnitProject(ctx, args.UnitID)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	if !found {
+		return superAgentToolOutcome{}, fmt.Errorf("交付单元 %s 不存在", args.UnitID)
+	}
+	path := s.superAgentBacklogPath(u, "generations") + "/" + url.PathEscape(args.GenerationID) + "/items"
+	code, body, err := s.invokeAsRole(ctx, role, http.MethodPost, path, nil)
+	if err != nil {
+		return superAgentToolOutcome{}, err
+	}
+	if code != http.StatusOK {
+		return superAgentToolOutcome{NavTarget: superAgentBacklogNav(u)}, extractAPIError(code, body)
+	}
+	var report backlogMaterializeReport
+	if err := json.Unmarshal(body, &report); err != nil {
+		return superAgentToolOutcome{}, fmt.Errorf("读取生成结果失败：%w", err)
+	}
+	created, skipped, failed := make([]string, 0), make([]string, 0), make([]string, 0)
+	for _, item := range report.Items {
+		switch item.Status {
+		case "created":
+			created = append(created, item.ItemID)
+		case "skipped":
+			skipped = append(skipped, item.ItemID)
+		default:
+			failed = append(failed, fmt.Sprintf("%s：%s", item.StoryID, item.Reason))
+		}
+	}
+	summary := fmt.Sprintf("按已确认草稿 %s 生成工作项：新建 %d 条，跳过 %d 条，失败 %d 条",
+		args.GenerationID, report.Created, report.Skipped, report.Failed)
+	if len(created) > 0 {
+		summary += "；新建 " + strings.Join(created, "、")
+	}
+	if len(skipped) > 0 {
+		summary += "；已存在跳过 " + strings.Join(skipped, "、")
+	}
+	if len(failed) > 0 {
+		summary += "；失败 " + strings.Join(failed, "；")
+	}
+	out := map[string]any{
+		"ok": report.Failed == 0, "unitId": u.ID, "projectId": u.Proj,
+		"generationId": args.GenerationID, "edition": report.Edition,
+		"confirmationSeq": report.ConfirmationSeq, "replayed": report.Replayed,
+		"created": report.Created, "skipped": report.Skipped, "failed": report.Failed,
+		"items": report.Items, "sessionId": req.SessionID,
+	}
+	return superAgentToolOutcome{
+		Payload:    out,
+		Summary:    summary,
+		NotifyUnit: u.ID,
+		NavTarget:  superAgentBacklogNav(u),
+	}, nil
+}
+
 // toolAnswerBacklogConflict 集中答复一条待确认项。
 //
 // 答复落成独立事实，草稿按「锁定输入 + 答案」重出；工具随后读回草稿，如实说明

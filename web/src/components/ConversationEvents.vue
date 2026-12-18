@@ -66,6 +66,7 @@ const toolLabels = {
   start_story_batch: '提请批量并行启动',
   generate_backlog: '发起 Backlog 生成',
   confirm_backlog_generation: '确认/拒绝 Backlog 草稿',
+  materialize_backlog_items: '按已确认草稿生成工作项',
   answer_backlog_conflict: '答复 Backlog 待确认项',
   review_item: 'AI 代码评审',
   save_artifact_draft: '保存制品草稿',

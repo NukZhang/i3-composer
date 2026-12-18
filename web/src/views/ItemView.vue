@@ -1674,6 +1674,11 @@ function openItemSuperAgent() {
             <span v-if="item.source?.kind === 'issue'" class="small" data-testid="item-issue-source">
               <ItemIssueSource :source="item.source" />
             </span>
+            <!-- 来自已确认 Backlog 草稿（Gitee #IL46D0）：说清依据是哪一版、哪条 Story。 -->
+            <span v-else-if="item.source?.kind === 'backlog' && item.source.backlog" class="small muted"
+              data-testid="item-backlog-source">
+              来自 Backlog 第 {{ item.source.backlog.edition || '?' }} 版（{{ item.source.backlog.story }}）
+            </span>
           </div>
 
           <div class="icb-actions">
