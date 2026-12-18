@@ -178,6 +178,7 @@ func (s *Server) startDesignRun(w http.ResponseWriter, r *http.Request, c reqCtx
 				BRDVersion: version, BRDDigest: domain.ADBRDDigest(v.Text),
 				SpecVersion: domain.ADDesignSpecVersion, SchemaVersion: domain.ADContractSchemaVersion,
 				AgentID: in2.AgentID, Model: s.designModelName(),
+				SkillVersion: domain.ArchitectSkillVersion, SkillDigest: domain.ArchitectSkillDigest,
 				Stage: domain.ADDesignStageA, State: domain.ADDesignStateRunning, At: nowStamp(),
 			}); err != nil {
 			// 事实没写进去：实例已经在跑，它自己的第一个 Activity 还会再写一次。
@@ -196,6 +197,9 @@ func (s *Server) startDesignRun(w http.ResponseWriter, r *http.Request, c reqCtx
 		out["resumed"] = true
 		out["resumeFrom"] = in.ResumeFrom
 	}
+	// 技能的版本与摘要随受理结果回执：人不必等第一个 Activity 就知道这次跑的是哪版工作法。
+	out["skillVersion"] = domain.ArchitectSkillVersion
+	out["skillDigest"] = domain.ArchitectSkillDigest
 	writeJSON(w, http.StatusAccepted, out)
 	return nil
 }

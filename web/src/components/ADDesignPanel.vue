@@ -1,8 +1,8 @@
 <script setup>
 // AD 设计工作台（Gitee #IL48ZS 阶段 P8）：接在方案 · AD 页里，不新开菜单。
 //
-// 九个分区用页内 tab 分域（系统层 / PBC 下钻 / 概念 / 接口 / 事件 / 时序 / AT / 校验，
-// 外加分阶段设计与授权入口）。判定全部来自服务端：
+// 十个分区用页内 tab 分域（系统层 / PBC 下钻 / 概念 / 接口 / 事件 / 时序 / AT / 决策记录 /
+// 校验，外加分阶段设计与授权入口）。判定全部来自服务端：
 //   - 取哪份契约、哪些块判不了、哪些问题拦哪道闸、四类高风险结论、追溯表，
 //     都读 GET /api/artifacts/ad-design 的字段；
 //   - 按钮能不能点读 actions 与 confirmBlocked，前端不自己判权限；
@@ -36,6 +36,9 @@ import {
   systemDiagram,
   traceTable,
   blockTargets,
+  decisionCoverage,
+  decisionImpact,
+  decisionRows,
 } from '../adDesign.js';
 
 const props = defineProps({
@@ -49,7 +52,7 @@ const props = defineProps({
   brdVersion: { type: String, default: '' },
 });
 
-// 九个分区 + 分阶段设计入口。label 只回答「这一页看什么」，判定不在这里写。
+// 十个分区 + 分阶段设计入口。label 只回答「这一页看什么」，判定不在这里写。
 const TABS = [
   { key: 'system', label: '系统层' },
   { key: 'pbc', label: 'PBC 下钻' },
@@ -58,6 +61,7 @@ const TABS = [
   { key: 'event', label: '事件' },
   { key: 'sequence', label: '时序' },
   { key: 'at', label: 'AT' },
+  { key: 'decisions', label: '决策记录' },
   { key: 'check', label: '校验' },
   { key: 'design', label: '分阶段设计 / 授权' },
 ];
@@ -105,6 +109,12 @@ const rollbackChoices = computed(() => {
 });
 const gates = computed(() => gateSummary(view.value && view.value.validation));
 const risks = computed(() => riskTable(view.value && view.value.at && view.value.at.risks));
+// 决策记录分区（T10）：四类覆盖、记录本身、变化牵动的 AT 场景。
+const decisions = computed(() => (view.value && view.value.decisions) || null);
+const decRows = computed(() => decisionRows(decisions.value && decisions.value.items));
+const decCov = computed(() => decisionCoverage(decisions.value));
+const decImpact = computed(() => decisionImpact(decisions.value));
+const decIssues = computed(() => (decisions.value && decisions.value.validation) || []);
 const trace = computed(() => traceTable(view.value));
 const apis = computed(() => apiGroups(view.value));
 const events = computed(() => eventGroups(view.value));
@@ -851,7 +861,85 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
         </div>
       </section>
 
-      <!-- 8. 校验 -->
+      <!-- 8. 决策记录（Gitee #IL48ZS T10） -->
+      <section v-else-if="tab === 'decisions'" class="ad-sec" data-testid="ad-sec-decisions">
+        <div class="ad-sec-h">设计决策记录：四类关键决策、受影响对象与被取代关系</div>
+        <div class="small muted" style="margin-bottom: 6px" data-testid="ad-decision-coverage-text">
+          {{ decCov.text }}
+        </div>
+        <!-- 四类覆盖：判不了的写原因，有缺口的列出对象，不替人补。 -->
+        <div class="ad-box" data-testid="ad-decision-coverage">
+          <div
+            v-for="r in decCov.rows"
+            :key="'dec-cov-' + r.kind"
+            class="ad-row"
+            :data-testid="'ad-decision-kind-' + r.kind"
+          >
+            <span class="tag" :class="r.verdict === '已记录' ? 't-ok' : r.verdict === '判不了' ? 't-gray' : 't-warn'">
+              {{ r.verdict }}
+            </span>
+            <span class="small">{{ r.label }}</span>
+            <span class="small muted">记录 {{ r.recorded }} 条</span>
+            <span v-if="r.missing.length" class="small muted">缺：{{ r.missing.join('、') }}</span>
+            <span v-if="r.unjudged" class="small muted">{{ r.unjudged }}</span>
+          </div>
+        </div>
+
+        <!-- 变化影响：改了哪些决策、牵动哪些 AT 场景。判不了时显示原因，不给空表。 -->
+        <div class="ad-box" style="margin-top: 8px" data-testid="ad-decision-impact">
+          <div class="ad-box-h">设计变化 → AT 复核</div>
+          <div class="small muted">{{ decImpact.text }}</div>
+          <template v-if="decImpact.known">
+            <div v-if="decImpact.changed.length" class="small" style="margin-top: 4px">
+              变化的决策：<span class="mono">{{ decImpact.changed.join('、') }}</span>
+            </div>
+            <div v-if="decImpact.scenarios.length" class="small">
+              需复核的 AT 场景：<span class="mono" data-testid="ad-decision-scenarios">{{ decImpact.scenarios.join('、') }}</span>
+            </div>
+          </template>
+        </div>
+
+        <!-- 决策本身 -->
+        <div v-if="!decRows.length" class="small muted" style="margin-top: 8px">
+          这份设计还没有决策记录。缺什么、按什么类别补，见四类覆盖行。
+        </div>
+        <div
+          v-for="d in decRows"
+          :key="'dec-' + d.id"
+          class="ad-box"
+          style="margin-top: 8px"
+          data-testid="ad-decision-item"
+        >
+          <div class="row wrap" style="gap: 6px">
+            <span class="mono small">{{ d.id }}</span>
+            <span class="tag" :class="d.status === 'rejected' ? 't-err' : d.status === 'accepted' ? 't-ok' : d.status === 'superseded' ? 't-gray' : 't-warn'">
+              {{ d.statusLabel }}
+            </span>
+            <span class="tag t-gray">{{ d.kindLabel }}</span>
+            <span class="small">{{ d.title }}</span>
+          </div>
+          <div v-if="d.choice" class="small" style="margin-top: 4px">选中：{{ d.choice }}</div>
+          <div v-if="d.rationale" class="small muted">理由：{{ d.rationale }}</div>
+          <div v-if="d.affects.length" class="small muted">
+            影响对象：<span class="mono">{{ d.affects.join('、') }}</span>
+          </div>
+          <div v-if="d.supersededBy" class="small muted">被 {{ d.supersededBy }} 取代</div>
+          <div v-if="d.options.length" class="small muted" style="margin-top: 4px">
+            候选：{{ d.options.map((o) => o.name + '（利：' + (o.pros.join('、') || '—') + '；弊：' + (o.cons.join('、') || '—') + '）').join('；') }}
+          </div>
+        </div>
+
+        <!-- 结构诊断：悬空的 affects、取代关系与缺理由。 -->
+        <div v-if="decIssues.length" class="ad-warn" style="margin-top: 8px" data-testid="ad-decision-issues">
+          <div v-for="(i, n) in decIssues" :key="'dec-issue-' + n" class="small">
+            <span class="tag" :class="i.severity === 'block' ? 't-err' : 't-warn'">{{ severityText(i.severity) }}</span>
+            <span class="mono small">{{ i.code }}</span>
+            <span class="small">{{ i.path }}：{{ i.text }}</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 9. 校验 -->
       <section v-else-if="tab === 'check'" class="ad-sec" data-testid="ad-sec-check">
         <div class="small muted" style="margin-bottom: 6px">{{ gates.text }}</div>
         <div class="row wrap" style="gap: 6px; margin-bottom: 6px">
@@ -889,7 +977,7 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
         </div>
       </section>
 
-      <!-- 9. 分阶段设计 / 授权 -->
+      <!-- 10. 分阶段设计 / 授权 -->
       <section v-else-if="tab === 'design'" class="ad-sec" data-testid="ad-sec-design">
         <div class="ad-box" data-testid="ad-authorization">
           <div class="ad-box-h">授权 · <span class="tag" :class="authInfo.tone">{{ authInfo.state }}</span></div>

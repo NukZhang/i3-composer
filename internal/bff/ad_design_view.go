@@ -65,6 +65,11 @@ func (s *Server) adDesignWorkbenchView(w http.ResponseWriter, r *http.Request, c
 		return fmt.Errorf("%w：AD %s 没有可展示的结构（没有结构化区块，正文里也抽不出接口或事件）",
 			errNotFound, ver.V)
 	}
+	// 决策变化严格与「上一版 AD 的结构」比：view 看的这一版往往就是最新已确认快照，
+	// 拿它和「上一份已确认」比会永远得到「没有变化」——那等于把判据说成废话。
+	// 上一版没有结构化契约时不退回任何东西：判不了就如实说判不了。
+	view.Decisions = domain.BuildADDesignDecisions(*view.Design, adPreviousADStructure(v, ver.V))
+
 	// 依赖核对只对「当前生效的那一份」做：与结构化区块同一口径，同一句结论。
 	deps := []domain.ADDependency{}
 	if eff := domain.WithADAuthorization(domain.ResolveADStructure(c.PBC, ver), view.Authorization).Effective(); eff != nil {

@@ -555,6 +555,10 @@ type ADDesignBlocks struct {
 	// ATWaivers 是四类高风险检查的豁免说明（Gitee #IL48ZS T7）。
 	// 只由人写；AI 生成与接口提交都不填。omitempty：旧账本字节不变。
 	ATWaivers []ATWaiver `json:"atWaivers,omitempty"`
+	// Decisions 是设计决策记录（Gitee #IL48ZS T10）。只由架构师 Skill、
+	// 人工编辑与接口补丁写入；A–F 阶段提示词不提它（改提示词要换模板版本，
+	// 那是另一个话题）。omitempty：旧账本字节不变。
+	Decisions []ADDecision `json:"decisions,omitempty"`
 }
 
 // ADDesignBlocksOf 把一份契约的 v2 各块取成聚合视图（不复制内容，只共享切片）。
@@ -573,6 +577,6 @@ func ADDesignBlocksOf(c ADContract) ADDesignBlocks {
 		SystemSequences: c.SystemSequences, PBCSequences: c.PBCSequences,
 		UseCases: c.UseCases, ActivityFlows: c.ActivityFlows,
 		AcceptanceScenarios: c.AcceptanceScenarios, TraceLinks: c.TraceLinks,
-		ATWaivers: c.ATWaivers,
+		ATWaivers: c.ATWaivers, Decisions: c.Decisions,
 	}
 }

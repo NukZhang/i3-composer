@@ -38,19 +38,23 @@ const ADDesignLedger = "projects"
 
 // ADDesignStageRecord 是一次阶段事实在重放视图里的样子。
 type ADDesignStageRecord struct {
-	Stage         string               `json:"stage"`
-	State         string               `json:"state"` // finished | failed | corrected
-	Seq           int                  `json:"seq"`
-	At            string               `json:"at,omitempty"`
-	PromptVersion string               `json:"promptVersion,omitempty"`
-	SchemaID      string               `json:"schemaId,omitempty"`
-	Corrections   int                  `json:"corrections,omitempty"`
-	Model         string               `json:"model,omitempty"`
-	Tokens        int                  `json:"tokens,omitempty"`
-	Attempt       int                  `json:"attempt,omitempty"`
-	TargetIDs     []string             `json:"targetIds,omitempty"`
-	Issues        []domain.DesignIssue `json:"issues,omitempty"`
-	Detail        string               `json:"detail,omitempty"`
+	Stage         string `json:"stage"`
+	State         string `json:"state"` // finished | failed | corrected
+	Seq           int    `json:"seq"`
+	At            string `json:"at,omitempty"`
+	PromptVersion string `json:"promptVersion,omitempty"`
+	SchemaID      string `json:"schemaId,omitempty"`
+	// SkillVersion / SkillDigest 是这一阶段所用架构师技能的版本与摘要（Gitee #IL48ZS T9）。
+	// 旧账本没有它们时为空，omitempty 保证重放字节不变。
+	SkillVersion string               `json:"skillVersion,omitempty"`
+	SkillDigest  string               `json:"skillDigest,omitempty"`
+	Corrections  int                  `json:"corrections,omitempty"`
+	Model        string               `json:"model,omitempty"`
+	Tokens       int                  `json:"tokens,omitempty"`
+	Attempt      int                  `json:"attempt,omitempty"`
+	TargetIDs    []string             `json:"targetIds,omitempty"`
+	Issues       []domain.DesignIssue `json:"issues,omitempty"`
+	Detail       string               `json:"detail,omitempty"`
 }
 
 // ADDesignRunView 是一次设计运行的重放结果。
@@ -133,7 +137,8 @@ func ProjectADDesignRuns(facts []Fact, proj string) (*ADDesignRunsView, error) {
 			}
 			rec := ADDesignStageRecord{
 				Stage: p.Stage, State: p.State, Seq: f.Seq, At: orFactAt(p.At, f.At),
-				PromptVersion: p.PromptVersion, SchemaID: p.SchemaID, Corrections: p.Corrections,
+				PromptVersion: p.PromptVersion, SchemaID: p.SchemaID,
+				SkillVersion: p.SkillVersion, SkillDigest: p.SkillDigest, Corrections: p.Corrections,
 				Model: p.Model, Tokens: p.Tokens, Attempt: p.Attempt, TargetIDs: p.TargetIDs,
 				Issues: p.Issues, Detail: p.Detail,
 			}

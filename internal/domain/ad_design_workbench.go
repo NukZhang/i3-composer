@@ -80,6 +80,21 @@ type ADDesignWorkbenchView struct {
 	Sequences  ADDesignSequences  `json:"sequences"`
 	AT         ADDesignAT         `json:"at"`
 	Validation ADDesignValidation `json:"validation"`
+	// Decisions 是设计决策记录分区（Gitee #IL48ZS T10）：记录本身、四类覆盖与
+	// 「上次确认以来哪些 AT 场景需要复核」。判定全部来自 domain 的纯函数，
+	// 本结构只负责摆好。
+	Decisions ADDesignDecisions `json:"decisions"`
+}
+
+// ADDesignDecisions 是工作台的决策记录分区。
+type ADDesignDecisions struct {
+	Items []ADDecision `json:"items"`
+	// Coverage 是四类关键决策的覆盖结论；Available=false 表示判不了（页面显示原因）。
+	Coverage ADDecisionCoverage `json:"coverage"`
+	// Impact 是「与旧快照比，改了哪些决策、牵动哪些 AT 场景」。
+	Impact ATDecisionImpact `json:"impact"`
+	// Validation 是决策记录自身的结构诊断（悬空 affects、取代关系等）。
+	Validation []DesignIssue `json:"validation"`
 }
 
 // ADDesignStrategic 是战略层：领域、子域、限界上下文、上下文映射与 PBC 概况。
@@ -333,7 +348,36 @@ func BuildADDesignWorkbenchView(unit string, v Version, versions []Version,
 		TraceAvailable: len(c.Requirements) > 0,
 	}
 	view.Validation = adDesignValidation(unit, c, prev)
+	view.Decisions = BuildADDesignDecisions(*c, prev)
 	return view, true
+}
+
+// BuildADDesignDecisions 组装决策记录分区。
+//
+// before 是「用来比对的旧设计」：没有时为 nil，Impact 标 available=false 并写原因——
+// 空清单会被读成「没有场景要复核」。调用方可以传上一份已确认快照（默认口径），
+// 也可以传上一个 AD 版本的结构（工作台读某一版时，那一版之前的设计才是「变化前」）。
+func BuildADDesignDecisions(c ADContract, before *ADContract) ADDesignDecisions {
+	out := ADDesignDecisions{
+		Items:      c.Decisions,
+		Coverage:   ADDecisionCoverageOf(c),
+		Validation: ValidateADDecisions(c),
+	}
+	if out.Items == nil {
+		out.Items = []ADDecision{}
+	}
+	if out.Validation == nil {
+		out.Validation = []DesignIssue{}
+	}
+	if before == nil {
+		out.Impact = ATDecisionImpact{
+			ChangedDecisions: []string{}, AffectedObjects: []string{}, Scenarios: []string{},
+			Reason: "没有可比的旧设计快照，判不了决策变化影响了哪些 AT 场景",
+		}
+		return out
+	}
+	out.Impact = ATScenariosAffectedByChanges(*before, c)
+	return out
 }
 
 // adDesignCoverageWithNested 在覆盖报告上把聚合内的子对象算进对应块。

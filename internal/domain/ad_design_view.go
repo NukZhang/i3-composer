@@ -115,6 +115,7 @@ func ADDesignCoverageOf(c ADContract) ADDesignCoverage {
 		{Name: "acceptanceScenarios", Count: len(c.AcceptanceScenarios)},
 		{Name: "traceLinks", Count: len(c.TraceLinks)},
 		{Name: "atWaivers", Count: len(c.ATWaivers)},
+		{Name: "decisions", Count: len(c.Decisions)},
 	}
 	missing := make([]string, 0, len(blocks))
 	for i := range blocks {
@@ -167,7 +168,8 @@ func adDesignBlocksEmpty(c ADContract) bool {
 		len(b.EventSpecs) == 0 && len(b.Tables) == 0 && len(b.Indexes) == 0 &&
 		len(b.Constraints) == 0 && len(b.Migrations) == 0 && len(b.SystemSequences) == 0 &&
 		len(b.PBCSequences) == 0 && len(b.UseCases) == 0 && len(b.ActivityFlows) == 0 &&
-		len(b.AcceptanceScenarios) == 0 && len(b.TraceLinks) == 0 && len(b.ATWaivers) == 0
+		len(b.AcceptanceScenarios) == 0 && len(b.TraceLinks) == 0 && len(b.ATWaivers) == 0 &&
+		len(b.Decisions) == 0
 }
 
 // NormalizeADDesignModel 收敛 v2 各块的写法（去空白、方法与路径统一）。

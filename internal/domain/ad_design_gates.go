@@ -120,6 +120,23 @@ func ValidateADDesignForGateAgainst(gate ADGate, unit string, prev *ADContract, 
 	// Blocks），不拦任何闸：阶段 E 的修正循环不能因为「模型没写幂等场景」被反复
 	// 推着重写——那会把判据当提示词用。
 	issues = append(issues, ValidateATCoverage(c)...)
+	// 设计决策记录（Gitee #IL48ZS T10 / PR !236 复核缺陷）：决策的结构判据也要接在闸上，
+	// 否则 DECISION_AFFECTS_UNKNOWN / DECISION_SUPERSEDED_UNKNOWN 这两个 block 级判据
+	// 只活在工作台视图里，坏决策照样能被确认、被授权成构建输入——和 P7 之前 AT 判据
+	// 的缺口是同一个形状。
+	//
+	// 分级口径（与 AT 一致，别按 severity 猜）：
+	//   - block（affects 悬空、取代关系悬空、决策 ID 重复）按 adIssueGateBlocks 拦三道闸；
+	//   - warn（四类覆盖缺口、已接受却缺方案/理由、状态/类别写错）不拦任何闸：
+	//     它们是「还没补」，不是「补错了」。一上来就拦会让所有旧单元确认不了，
+	//     也会让阶段生成因为「模型没写决策」被反复推着重写——那是把判据当提示词用。
+	//     取舍写在 docs/ad-design-decisions.md「这些诊断拦哪道闸」。
+	//
+	// 覆盖缺口仍要进闸的返回（warn，不阻断）：闸的返回既是「能不能过」的判据，
+	// 也是「还差什么」的清单——与 P7 把 AT 高风险诊断接进闸是同一个口径。
+	// 只做前者会让确认页对「一条决策都没写」完全沉默。
+	issues = append(issues, ValidateADDecisions(c)...)
+	issues = append(issues, ADDecisionCoverageOf(c).Issues...)
 	if gate == ADGateCodegen {
 		issues = append(issues, adCodegenPlacementIssues(unit, c, registered, registryKnown)...)
 	}

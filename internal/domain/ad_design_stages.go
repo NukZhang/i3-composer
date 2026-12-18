@@ -137,6 +137,10 @@ func adBlockEmpty(c ADContract, name string) bool {
 		// 豁免块是必然可空的：它记录「为什么这一类不适用」，没有豁免是常态。
 		// 因此它永远按「非必产」判，进不了 RequiredBlocks 的空块判定。
 		return false
+	case "decisions":
+		// 决策记录同理：A–F 不产出它（不在任何阶段的允许块里），必产判定用不到它。
+		// 这里给出一条明确的空判，避免未知块名按「空」处理而掩盖拼写错误。
+		return len(c.Decisions) == 0
 	}
 	return true
 }

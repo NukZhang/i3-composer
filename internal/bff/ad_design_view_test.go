@@ -926,3 +926,105 @@ func TestADDesignEditInputRejectsOversizeBody(t *testing.T) {
 		t.Fatalf("超限请求体不该被接受")
 	}
 }
+
+// 决策记录分区（Gitee #IL48ZS T10）：GET /api/artifacts/ad-design 要带出 decisions 块。
+//
+// 三件事必须由服务端给、页面只摆：
+//   - 四类覆盖（缺哪类、哪个对象缺）；
+//   - 决策本身（原样）；
+//   - 与上一版 AD 的设计比，哪些决策变了、哪些 AT 场景需要复核。
+func TestADDesignViewCarriesDecisions(t *testing.T) {
+	h := newHarness(t)
+	registerUnit(t, h.st, "bpa")
+	seedV2AD(t, h, "bpa")
+	design := adV2Design()
+	design["decisions"] = []map[string]any{
+		{"id": "ADR-001", "kind": "pbc_boundary", "title": "验收独立成 PBC", "status": "accepted",
+			"requirementIds": []string{"REQ-001"},
+			"options": []map[string]any{
+				{"id": "ADO-001", "name": "并入计量", "pros": []string{"对象少"}, "cons": []string{"权限混"}},
+				{"id": "ADO-002", "name": "独立", "pros": []string{"边界清晰"}, "cons": []string{"多一个服务"}},
+			},
+			"choice": "独立", "rationale": "角色分离要求边界独立", "affects": []string{"PBC-001"}},
+		{"id": "ADR-002", "kind": "aggregate_consistency", "title": "审核结论与状态同聚合", "status": "accepted",
+			"options": []map[string]any{{"id": "ADO-003", "name": "同聚合", "pros": []string{"一致"}, "cons": []string{"聚合大"}}},
+			"choice":  "同聚合", "rationale": "RUL-001 要求不可撤销", "affects": []string{"AGG-001"}},
+		{"id": "ADR-003", "kind": "data_ownership", "title": "验收库只归验收 PBC", "status": "accepted",
+			"options": []map[string]any{{"id": "ADO-004", "name": "独立库", "pros": []string{"边界"}, "cons": []string{"跨域查询"}}},
+			"choice":  "独立库", "rationale": "禁止跨 PBC 写库", "affects": []string{"PBC-001", "DST-001", "TBL-001"}},
+		// 第二个 PBC 也要有一条边界决策：覆盖判定是按对象逐个判的。
+		{"id": "ADR-004", "kind": "pbc_boundary", "title": "通知独立成 PBC", "status": "accepted",
+			"options": []map[string]any{{"id": "ADO-005", "name": "并入验收", "pros": []string{"少一个服务"}, "cons": []string{"通知重试拖累验收"}}},
+			"choice":  "独立", "rationale": "通知失败不能影响验收写入", "affects": []string{"PBC-002"}},
+	}
+	saveV2Structure(t, h, "bpa", design)
+
+	view := adDesignViewOf(t, h, "bpa", RolePA)
+	dec, _ := view["decisions"].(map[string]any)
+	if dec == nil {
+		t.Fatalf("设计视图应带出 decisions 分区：%v", view)
+	}
+	items, _ := dec["items"].([]any)
+	if len(items) != 4 {
+		t.Fatalf("四条决策要原样带出：%v", dec["items"])
+	}
+	first, _ := items[0].(map[string]any)
+	if first["id"] != "ADR-001" || first["rationale"] != "角色分离要求边界独立" {
+		t.Fatalf("决策内容不能丢：%v", first)
+	}
+	// 四类覆盖：PBC 边界 / 聚合一致性 / 数据所有权有记录；没有东西向接口 → 同步/异步判不了。
+	cov, _ := dec["coverage"].(map[string]any)
+	if cov == nil || cov["available"] != true {
+		t.Fatalf("有 PBC / 聚合 / 表时应能判覆盖：%v", dec["coverage"])
+	}
+	kinds, _ := cov["kinds"].([]any)
+	byKind := map[string]map[string]any{}
+	for _, raw := range kinds {
+		k, _ := raw.(map[string]any)
+		byKind[k["kind"].(string)] = k
+	}
+	if byKind["pbc_boundary"]["recorded"] != float64(2) {
+		t.Fatalf("PBC 边界应有 2 条记录（两个 PBC 各一条）：%v", byKind["pbc_boundary"])
+	}
+	if byKind["data_ownership"]["recorded"] != float64(1) {
+		t.Fatalf("数据所有权应有 1 条记录：%v", byKind["data_ownership"])
+	}
+	// 有接口但没有东西向：同步/异步不需要决策，缺口为空（不是判不了——对象在，
+	// 只是没有一条需要说明方向的协作契约）。
+	if missing, _ := byKind["sync_async"]["missing"].([]any); len(missing) != 0 {
+		t.Fatalf("没有东西向接口时不该报同步/异步缺口：%v", byKind["sync_async"])
+	}
+	// 冲突判据：PBC-001 有自己的库与表，没有同名冲突。
+	if issues, _ := cov["issues"].([]any); len(issues) != 0 {
+		t.Fatalf("四类都有记录时不该报缺口：%v", cov["issues"])
+	}
+
+	// 第一版没有上一版可比：决策影响判不了并写原因（不是空清单、也不是「没有变化」）。
+	impact, _ := dec["impact"].(map[string]any)
+	if impact == nil || impact["available"] != false {
+		t.Fatalf("没有上一版结构时决策影响应判不了：%v", dec["impact"])
+	}
+	if s, _ := impact["reason"].(string); !strings.Contains(s, "旧设计") {
+		t.Fatalf("判不了要写原因：%v", impact)
+	}
+
+	// 第二版：改一条决策的理由 → 人读到「哪些 AT 场景需要复核」。
+	changed := adV2Design()
+	changed["decisions"] = design["decisions"].([]map[string]any)
+	changed["decisions"].([]map[string]any)[1]["rationale"] = "改成：审核结论可以延后写入"
+	saveV2Structure(t, h, "bpa", changed)
+	view2 := adDesignViewOf(t, h, "bpa", RolePA)
+	dec2, _ := view2["decisions"].(map[string]any)
+	impact2, _ := dec2["impact"].(map[string]any)
+	if impact2 == nil || impact2["available"] != true {
+		t.Fatalf("有上一版结构后应能算影响：%v", dec2["impact"])
+	}
+	changedIDs, _ := impact2["changedDecisions"].([]any)
+	if len(changedIDs) != 1 || changedIDs[0] != "ADR-002" {
+		t.Fatalf("应只报 ADR-002 变化：%v", impact2["changedDecisions"])
+	}
+	scenarios, _ := impact2["scenarios"].([]any)
+	if len(scenarios) != 1 || scenarios[0] != "AT-001" {
+		t.Fatalf("改聚合一致性决策应列出 AT-001：%v", impact2["scenarios"])
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/zhangkun/i3-composer/internal/dapr"
@@ -238,5 +239,67 @@ func TestProjectADDesignRunsFiltersByProject(t *testing.T) {
 	}
 	if p3.ADDesignRunOf("run-p1") != nil {
 		t.Fatal("别的项目的运行不该出现在本项目视图里")
+	}
+}
+
+// 决策记录（T10）的账本兼容：旧契约重放字节不变，带 decisions 的 v2 契约往返原样。
+//
+// 两条硬约束：
+//   - 加 decisions 块（omitempty）不能改动旧账本的字节：golden 已有断言，这里再补一条
+//     「marshal 后不含 decisions 键」的显式检查，防止 omitempty 被误删；
+//   - 带 decisions 的契约重放后决策原样还在，且字段顺序不影响重放结论。
+func TestDecisionsDoNotChangeOldLedgerBytes(t *testing.T) {
+	var legacy domain.ADContract
+	if err := json.Unmarshal(readStoreTestdata(t, "ad_contract_v1.json"), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "decisions") {
+		t.Fatalf("旧契约不该出现 decisions 键：%s", raw)
+	}
+	if string(raw) != string(readStoreTestdata(t, "ad_contract_v1.json")) {
+		t.Fatalf("旧契约往返字节变了：%s", raw)
+	}
+}
+
+func TestDecisionContractReplaysVerbatim(t *testing.T) {
+	c := domain.ADContract{
+		SchemaVersion: domain.ADContractSchemaVersion,
+		PBCs:          []domain.ADPBC{{ID: "PBC-001", Name: "验收", Responsibility: "负责验收"}},
+		Decisions: []domain.ADDecision{{
+			ID: "ADR-001", Kind: domain.ADDecisionKindPBCBoundary, Title: "验收独立成 PBC",
+			Status: domain.ADDecisionStatusAccepted, RequirementIDs: []string{"REQ-001"},
+			Options: []domain.ADDecisionOption{
+				{ID: "ADO-001", Name: "并入", Pros: []string{"少一个服务"}, Cons: []string{"权限混"}},
+				{ID: "ADO-002", Name: "独立", Pros: []string{"边界清晰"}, Cons: []string{"多一个服务"}},
+			},
+			Choice: "独立", Rationale: "角色分离要求边界独立",
+			Affects: []string{"PBC-001"},
+		}},
+		Requirements: []domain.ADRequirement{{ID: "REQ-001", Title: "提交完工申请"}},
+	}
+	facts := []Fact{factOf(t, 1, FactArtifactDrafted, adStructureVersion("1.0.3", &c))}
+	v, err := Project("fee", facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := v.Versions[domain.AD][0].Structured
+	if got == nil || len(got.Decisions) != 1 {
+		t.Fatalf("决策必须原样重放：%+v", got)
+	}
+	d := got.Decisions[0]
+	if d.ID != "ADR-001" || d.Kind != "pbc_boundary" || d.Choice != "独立" ||
+		len(d.Options) != 2 || d.Options[0].Pros[0] != "少一个服务" {
+		t.Fatalf("决策字段不能在重放里丢：%+v", d)
+	}
+	again, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(again), `"decisions"`) {
+		t.Fatalf("重放后应带 decisions 块：%s", again)
 	}
 }

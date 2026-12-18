@@ -1,0 +1,177 @@
+{
+  "schemaVersion": 2,
+  "requirements": [
+    {"id": "REQ-001", "title": "承包商提交完工申请并生成验收单", "provenance": "source_fact"},
+    {"id": "REQ-002", "title": "运行主管通过或驳回申请", "provenance": "source_fact"},
+    {"id": "REQ-003", "title": "驳回后承包商可修改并再次提交", "provenance": "source_fact"}
+  ],
+  "actors": [
+    {"id": "ACT-001", "name": "承包商", "kind": "org", "provenance": "source_fact"},
+    {"id": "ACT-002", "name": "运行主管", "kind": "person", "provenance": "source_fact"}
+  ],
+  "scenarios": [
+    {"id": "SCN-001", "name": "提交完工申请", "actorIds": ["ACT-001"], "requirementIds": ["REQ-001"], "provenance": "source_fact"},
+    {"id": "SCN-002", "name": "审核验收单", "actorIds": ["ACT-002"], "requirementIds": ["REQ-002"], "provenance": "source_fact"},
+    {"id": "SCN-003", "name": "驳回后重提", "actorIds": ["ACT-001"], "requirementIds": ["REQ-003"], "provenance": "source_fact"}
+  ],
+  "businessRules": [
+    {"id": "RUL-001", "statement": "被驳回的申请可再次提交，历史版本保留", "requirementIds": ["REQ-003"], "scenarioIds": ["SCN-003"]},
+    {"id": "RUL-002", "statement": "同一次申请只能由一名运行主管审核，审核后不可撤销", "requirementIds": ["REQ-002"], "scenarioIds": ["SCN-002"]}
+  ],
+  "openQuestions": [
+    {"id": "OQ-001", "question": "驳回原因是否必填？", "options": ["必填", "选填"], "refs": ["SCN-003"],
+     "provenance": "open_question"}
+  ],
+  "domains": [
+    {"id": "DOM-001", "name": "工程交付"}
+  ],
+  "subdomains": [
+    {"id": "SUB-001", "name": "完工验收", "kind": "core", "domainId": "DOM-001"}
+  ],
+  "boundedContexts": [
+    {"id": "CTX-001", "name": "验收上下文", "subdomainId": "SUB-001"}
+  ],
+  "contextMappings": [],
+  "pbcs": [
+    {"id": "PBC-001", "name": "验收", "responsibility": "受理完工申请、维护验收单状态与审核结论",
+     "boundary": "不持有工程进度与计量数据", "contextId": "CTX-001", "deploymentId": "DEP-001"}
+  ],
+  "concepts": [
+    {"id": "CON-001", "name": "验收单", "definition": "一次完工申请的验收凭据",
+     "color": "party_place_thing", "domainId": "DOM-001", "contextId": "CTX-001"}
+  ],
+  "conceptRelations": [],
+  "aggregates": [
+    {"id": "AGG-001", "name": "验收单", "root": "验收单", "pbcId": "PBC-001", "contextId": "CTX-001",
+     "entities": [{"id": "ENT-001", "name": "验收单"}],
+     "commands": [{"id": "CMD-001", "name": "提交完工申请", "ruleIds": ["RUL-001"]},
+                  {"id": "CMD-002", "name": "审核验收单", "ruleIds": ["RUL-002"]}],
+     "invariants": [{"id": "INV-001", "statement": "驳回后必须可以再次提交", "ruleIds": ["RUL-001"]},
+                    {"id": "INV-002", "statement": "审核结论一旦给出不可撤销", "ruleIds": ["RUL-002"]}],
+     "stateMachine": [{"id": "ST-001", "from": "draft", "to": "submitted", "event": "提交", "ruleId": "RUL-001"},
+                      {"id": "ST-002", "from": "submitted", "to": "accepted", "event": "通过", "ruleId": "RUL-002"},
+                      {"id": "ST-003", "from": "submitted", "to": "rejected", "event": "驳回", "ruleId": "RUL-001"}],
+     "domainEvents": [{"id": "DEV-001", "name": "验收已提交", "topic": "acceptance.submitted"}]}
+  ],
+  "components": [
+    {"id": "CMP-001", "name": "验收服务", "type": "服务", "port": 8080, "ownerPbcId": "PBC-001"}
+  ],
+  "datastores": [
+    {"id": "DST-001", "name": "验收库", "kind": "postgres", "ownerPbcId": "PBC-001"}
+  ],
+  "middleware": [],
+  "deployments": [
+    {"id": "DEP-001", "name": "验收服务", "kind": "service", "pbcId": "PBC-001", "componentIds": ["CMP-001"]}
+  ],
+  "apis": [
+    {"id": "API-01", "name": "提交完工申请", "method": "POST", "path": "/api/acceptance/submit",
+     "direction": "north_south", "providerPbcId": "PBC-001", "providerComponentId": "CMP-001",
+     "request": "applicationId", "response": "acceptanceId"}
+  ],
+  "apiSpecs": [
+    {"id": "ASPC-001", "apiId": "POST /api/acceptance/submit", "direction": "north_south",
+     "ownerPbcId": "PBC-001", "ownerComponentId": "CMP-001"}
+  ],
+  "events": [
+    {"id": "EVT-001", "topic": "acceptance.submitted", "direction": "pub", "payload": "acceptanceId",
+     "producerPbcId": "PBC-001"}
+  ],
+  "eventSpecs": [
+    {"id": "ESPC-001", "topic": "acceptance.submitted", "direction": "pub", "producerPbcId": "PBC-001",
+     "ownerComponentId": "CMP-001"}
+  ],
+  "tables": [
+    {"id": "TBL-001", "name": "acceptance", "aggregateId": "AGG-001", "pbcId": "PBC-001",
+     "columns": [{"id": "COL-001", "name": "id", "type": "bigint", "primaryKey": true},
+                 {"id": "COL-002", "name": "state", "type": "text"}],
+     "indexes": [{"id": "IDX-001", "name": "idx_state", "columns": ["state"]}],
+     "constraints": [{"id": "CONS-001", "name": "pk_acceptance", "kind": "primary"}]}
+  ],
+  "indexes": [],
+  "constraints": [],
+  "migrations": [{"id": "MIG-001", "name": "001_init", "tableIds": ["TBL-001"]}],
+  "systemSequences": [
+    {"id": "SSEQ-001", "name": "提交完工申请", "scenarioId": "SCN-001",
+     "messages": [{"id": "MSG-001", "from": "ACT-001", "to": "CMP-001", "kind": "sync",
+                   "ref": "POST /api/acceptance/submit"}]}
+  ],
+  "pbcSequences": [
+    {"id": "PSEQ-001", "name": "域内提交", "pbcId": "PBC-001", "scenarioId": "SCN-001",
+     "messages": [{"id": "MSG-002", "from": "CMP-001", "to": "DST-001", "kind": "sync"}]}
+  ],
+  "useCases": [
+    {"id": "UC-001", "name": "提交完工申请", "actorIds": ["ACT-001"], "requirementIds": ["REQ-001"]},
+    {"id": "UC-002", "name": "审核验收单", "actorIds": ["ACT-002"], "requirementIds": ["REQ-002"]},
+    {"id": "UC-003", "name": "驳回后重提", "actorIds": ["ACT-001"], "requirementIds": ["REQ-003"]}
+  ],
+  "activityFlows": [
+    {"id": "AF-001", "name": "提交与审核", "useCaseId": "UC-001",
+     "steps": ["承包商提交", "系统生成验收单", "运行主管审核", "通过或驳回"]}
+  ],
+  "acceptanceScenarios": [
+    {"id": "AT-01", "name": "提交成功", "given": "工程已完工", "when": "承包商提交申请", "then": "生成待验收的验收单",
+     "useCaseId": "UC-001", "requirementIds": ["REQ-001"]},
+    {"id": "AT-02", "name": "驳回后重提", "given": "验收单被驳回", "when": "承包商修改后再次提交", "then": "生成新版本验收单且历史保留",
+     "useCaseId": "UC-003", "requirementIds": ["REQ-003"]}
+  ],
+  "traceLinks": [
+    {"fromType": "requirement", "fromId": "REQ-001", "toType": "useCase", "toId": "UC-001"},
+    {"fromType": "requirement", "fromId": "REQ-002", "toType": "useCase", "toId": "UC-002"},
+    {"fromType": "requirement", "fromId": "REQ-003", "toType": "useCase", "toId": "UC-003"},
+    {"fromType": "useCase", "fromId": "UC-001", "toType": "acceptanceScenario", "toId": "AT-01"},
+    {"fromType": "useCase", "fromId": "UC-003", "toType": "acceptanceScenario", "toId": "AT-02"},
+    {"fromType": "acceptanceScenario", "fromId": "AT-01", "toType": "aggregate", "toId": "AGG-001"},
+    {"fromType": "acceptanceScenario", "fromId": "AT-01", "toType": "table", "toId": "TBL-001"},
+    {"fromType": "acceptanceScenario", "fromId": "AT-01", "toType": "api", "toId": "API-01"}
+  ],
+  "decisions": [
+    {"id": "ADR-001", "kind": "pbc_boundary", "title": "验收独立成一个 PBC，不并入工程进度",
+     "status": "accepted", "requirementIds": ["REQ-001", "REQ-002"],
+     "constraints": ["审核权限与进度维护权限分属不同岗位"],
+     "options": [
+       {"id": "ADO-001", "name": "并入工程进度 PBC", "pros": ["对象少"], "cons": ["审核权限与进度权限混在一起"]},
+       {"id": "ADO-002", "name": "独立验收 PBC", "pros": ["边界与权限清晰", "验收单可独立演进"], "cons": ["需要多一个部署单元"]}
+     ],
+     "choice": "独立验收 PBC",
+     "rationale": "BRD 中提交方与审核方是两个角色，独立边界才能分开授权（REQ-001 / REQ-002）",
+     "consequences": ["验收单状态变化对进度侧只通过事件通知"],
+     "affects": ["PBC-001"],
+     "provenance": "derived"},
+    {"id": "ADR-002", "kind": "aggregate_consistency", "title": "验收单是一个聚合，审核结论与状态同事务",
+     "status": "accepted", "requirementIds": ["REQ-002"],
+     "constraints": ["审核结论不可撤销，不能出现两条结论"],
+     "options": [
+       {"id": "ADO-003", "name": "审核结论单独存储", "pros": ["表结构简单"], "cons": ["结论与状态可能不一致"]},
+       {"id": "ADO-004", "name": "结论与状态同聚合", "pros": ["不变量在一个事务内成立"], "cons": ["聚合稍大"]}
+     ],
+     "choice": "结论与状态同聚合",
+     "rationale": "RUL-002 要求审核后不可撤销，必须与状态迁移同一事务",
+     "consequences": ["审核接口只有一个写入口"],
+     "affects": ["AGG-001", "TBL-001"],
+     "provenance": "derived"},
+    {"id": "ADR-003", "kind": "sync_async", "title": "验收提交对进度侧走异步事件",
+     "status": "accepted", "requirementIds": ["REQ-001"],
+     "constraints": ["进度侧不可用时不能阻塞承包商提交"],
+     "options": [
+       {"id": "ADO-005", "name": "同步调用进度接口", "pros": ["当场知道结果"], "cons": ["进度侧故障会阻塞提交"]},
+       {"id": "ADO-006", "name": "发事件由进度侧订阅", "pros": ["解耦", "可重试"], "cons": ["最终一致"]}
+     ],
+     "choice": "发 acceptance.submitted 事件",
+     "rationale": "提交是承包商动作，不应被下游可用性影响",
+     "consequences": ["需要事件重试与幂等消费"],
+     "affects": ["EVT-001"],
+     "provenance": "derived"},
+    {"id": "ADR-004", "kind": "data_ownership", "title": "验收库只归验收 PBC，进度侧只读事件",
+     "status": "accepted", "requirementIds": ["REQ-001", "REQ-003"],
+     "constraints": ["禁止跨 PBC 直接写库"],
+     "options": [
+       {"id": "ADO-007", "name": "共享一个库", "pros": ["查询方便"], "cons": ["两边都能写，边界失效"]},
+       {"id": "ADO-008", "name": "验收库独立", "pros": ["数据边界清晰"], "cons": ["跨域查询要靠接口"]}
+     ],
+     "choice": "验收库独立",
+     "rationale": "数据所有权与 PBC 边界一致，跨域只走接口或事件",
+     "consequences": ["进度侧需要副本或按需查询"],
+     "affects": ["PBC-001", "DST-001", "TBL-001"],
+     "provenance": "derived"}
+  ]
+}

@@ -215,6 +215,88 @@ type ADContract struct {
 	// ATWaivers 是四类高风险检查的豁免说明（Gitee #IL48ZS T7）：只由人写，
 	// 写清理由与确认人之后才放行对应类别；omitempty 保证旧契约字节不变。
 	ATWaivers []ATWaiver `json:"atWaivers,omitempty"`
+	// Decisions 是设计决策记录（Gitee #IL48ZS T10）。它与契约同版本落账：
+	// 授权的设计版本对应哪一组决策，只有放在同一份契约里才回答得了。
+	// omitempty：旧契约没有它，反序列化再序列化逐字节不变。
+	Decisions []ADDecision `json:"decisions,omitempty"`
+}
+
+// 决策记录（T10）的取值。状态与 ADMeta.DecisionStatus 同一套（proposed / confirmed /
+// rejected / open），另加 accepted（已采纳）与 superseded（被取代）两个只属于决策的
+// 状态——设计对象的「确认」是人对对象的动作，决策的「接受 / 取代」是决策之间的历史。
+const (
+	ADDecisionStatusAccepted   = "accepted"
+	ADDecisionStatusSuperseded = "superseded"
+)
+
+// 四类关键决策的类别码。判据只认这四个值，写错等于那一条不参与覆盖判定。
+const (
+	ADDecisionKindPBCBoundary          = "pbc_boundary"          // PBC 边界
+	ADDecisionKindAggregateConsistency = "aggregate_consistency" // 聚合一致性边界
+	ADDecisionKindSyncAsync            = "sync_async"            // 同步 / 异步选择
+	ADDecisionKindDataOwnership        = "data_ownership"        // 数据所有权
+)
+
+// ADDecisionKindValid 判类别是否在四类之内。
+func ADDecisionKindValid(kind string) bool {
+	switch kind {
+	case ADDecisionKindPBCBoundary, ADDecisionKindAggregateConsistency,
+		ADDecisionKindSyncAsync, ADDecisionKindDataOwnership:
+		return true
+	}
+	return false
+}
+
+// ADDecisionStatusValid 判决策状态是否在枚举内。空值合法（表示还没定）。
+//
+// 这里认的是「决策自己的历史」：proposed（提出）/ accepted（已采纳）/ rejected
+// （考虑过但没采纳）/ superseded（被后来的决策取代）/ open（还没走到决策）。
+// 设计对象的确认状态另有一套（ADDecision*，含 confirmed），两者不复用常量名。
+func ADDecisionStatusValid(status string) bool {
+	switch status {
+	case "", ADDecisionProposed, ADDecisionStatusAccepted,
+		ADDecisionRejected, ADDecisionStatusSuperseded, ADDecisionOpen:
+		return true
+	}
+	return false
+}
+
+// ADDecisionOption 是决策的一个可选方案。
+type ADDecisionOption struct {
+	ID   string   `json:"id,omitempty"`
+	Name string   `json:"name,omitempty"`
+	Pros []string `json:"pros,omitempty"`
+	Cons []string `json:"cons,omitempty"`
+	ADMeta
+}
+
+// ADDecision 是一条设计决策记录（ADR）。
+//
+// 字段回答的是「为什么这样设计、还考虑过什么、当时确认没有」：
+//   - RequirementIDs / Constraints 是依据（需求与约束）；
+//   - Options 是考虑过的方案（每个带 pros/cons），Choice 是选中的那个；
+//   - Rationale / Consequences 是取舍与后果；
+//   - Affects 是受影响对象的稳定 ID（PBC / 聚合 / 接口 / 事件 / 表），必须在契约里真实存在；
+//   - SupersededBy 指向取代它的另一条决策；
+//   - 内嵌 ADMeta 复用 confirmedBy / confirmedAt / decisionStatus 的对象级确认口径。
+//
+// 一条决策没有任何 Affects 也合法（例如「本阶段不引入异步」这类全局取舍），
+// 但那时它不参与 AT 复核求交——判不了的就不报，不替人编影响面。
+type ADDecision struct {
+	ID string `json:"id,omitempty"`
+	// Kind 取 ADDecisionKind* 之一；空表示没分类，不参与四类覆盖判定。
+	Kind           string             `json:"kind,omitempty"`
+	Title          string             `json:"title,omitempty"`
+	Status         string             `json:"status,omitempty"`
+	RequirementIDs []string           `json:"requirementIds,omitempty"`
+	Constraints    []string           `json:"constraints,omitempty"`
+	Options        []ADDecisionOption `json:"options,omitempty"`
+	Choice         string             `json:"choice,omitempty"`
+	Rationale      string             `json:"rationale,omitempty"`
+	Consequences   []string           `json:"consequences,omitempty"`
+	Affects        []string           `json:"affects,omitempty"`
+	SupersededBy   string             `json:"supersededBy,omitempty"`
+	ADMeta
 }
 
 // Counts 是结构视图上的四个计数（依赖另计）。

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/zhangkun/i3-composer/internal/dapr"
+	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/store"
 	"github.com/zhangkun/i3-composer/internal/wf"
 )
@@ -144,6 +145,24 @@ func TestADDesignRunPinsInputSnapshot(t *testing.T) {
 	}
 	if run.Run.SpecVersion == "" || run.Run.SchemaVersion == 0 || run.Run.AgentID != "x-architect" {
 		t.Fatalf("运行必须固定规范版本、schema 版本与 Agent：%+v", run.Run)
+	}
+	// 技能版本与摘要也要固定（Gitee #IL48ZS T9）：只有规范版本回答不了
+	// 「当时用的哪一版工作法」。摘要是内容哈希，改技能必然变。
+	if run.Run.SkillVersion != domain.ArchitectSkillVersion || run.Run.SkillDigest != domain.ArchitectSkillDigest {
+		t.Fatalf("运行必须固定技能版本与摘要：%+v", run.Run)
+	}
+	// 阶段事实同样带技能版本与摘要（它自证「这一阶段实际按哪版工作法跑」）。
+	found := false
+	for _, st := range run.Stages {
+		if st.SkillDigest != "" {
+			found = true
+			if st.SkillDigest != domain.ArchitectSkillDigest {
+				t.Fatalf("阶段事实的技能摘要不符：%+v", st)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("阶段事实应带技能摘要：%+v", run.Stages)
 	}
 }
 

@@ -70,6 +70,9 @@ var adMergeableBlocks = map[string]bool{
 	"systemSequences": true, "pbcSequences": true,
 	"useCases": true, "activityFlows": true, "acceptanceScenarios": true,
 	"traceLinks": true, "atWaivers": true,
+	// decisions 是 T10 的设计决策记录：编辑入口要能改它，否则「补一条决策」只能靠
+	// 直接改账本。它与别的块一样按稳定 ID 字段级合并。
+	"decisions": true,
 }
 
 // MergeADStructure 把一份 patch（原始 JSON）合进 base，返回新契约与诊断。

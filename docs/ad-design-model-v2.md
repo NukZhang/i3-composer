@@ -42,6 +42,7 @@ Gitee #IL48ZS 第 1 阶段（T1）的落地说明：数据模型、稳定 ID、�
 | `systemSequences` / `pbcSequences` | 时序，消息可 `ref` 到接口键或事件主题 |
 | `useCases` / `activityFlows` / `acceptanceScenarios` | 用例与验收 |
 | `traceLinks` | 追溯边：from/to 类型 + 稳定 ID |
+| `decisions` | 设计决策记录（ADR）：四类关键决策、候选方案与取舍、受影响对象、取代关系（T10） |
 
 通用元数据（`ADMeta`，平铺在各对象上）：`provenance`（`source_fact` / `derived` / `open_question`）、
 `confidence`（0-1，0 表示没给）、`decisionStatus`（`proposed` / `confirmed` / `rejected` / `open`）、
@@ -56,7 +57,7 @@ Gitee #IL48ZS 第 1 阶段（T1）的落地说明：数据模型、稳定 ID、�
 - 序号来自对象在契约里的**位置**，不用随机数、时间戳或名字哈希：同一份输入重跑得到同一组 ID。
 - 位置而不是名字：改名不该改变 ID 指向的对象；按名字排序会在改名时把后续 ID 全挪一遍。
 - 前缀表见 `internal/domain/ad_design_ids.go`（活动流 `AF`、组件 `CMP`、实体 `ENT`、消息 `MSG`、
-归属记录 `ASPC`/`ESPC` 等）。同一个前缀在同类型内按顺序编号；不同类之间 ID 全局唯一。
+归属记录 `ASPC`/`ESPC`、决策 `ADR` 等）。同一个前缀在同类型内按顺序编号；不同类之间 ID 全局唯一。
 
 ## 5. 校验分层
 

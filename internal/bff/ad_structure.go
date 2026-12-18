@@ -840,3 +840,35 @@ func (s *Server) adDesignProvenance(r *http.Request, unit string) (model, specVe
 	}
 	return "", ""
 }
+
+// adPreviousADStructure 取「当前版本之前最近一版 AD 的结构」（Gitee #IL48ZS T10）。
+//
+// 与 adLastConfirmedStructure 的区别：后者要求「已确认」，是确认保护的比对基准；
+// 决策变化要回答的是「这一版比上一版改了什么」，上一版没确认过也照样是比对对象。
+// 没有上一版时返回 nil，调用方按「判不了」处理。
+func adPreviousADStructure(v *store.View, cur string) *domain.ADContract {
+	if v == nil {
+		return nil
+	}
+	vs := v.Versions[domain.AD]
+	start := len(vs) - 1
+	if cur = strings.TrimSpace(cur); cur != "" {
+		found := -1
+		for i := len(vs) - 1; i >= 0; i-- {
+			if vs[i].V == cur {
+				found = i
+				break
+			}
+		}
+		if found >= 0 {
+			start = found - 1
+		}
+	}
+	for i := start; i >= 0; i-- {
+		if vs[i].Structured != nil {
+			c := domain.NormalizeADContract(*vs[i].Structured)
+			return &c
+		}
+	}
+	return nil
+}

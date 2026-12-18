@@ -66,7 +66,8 @@
     "acceptanceScenarios": { "type": "array", "items": { "$ref": "#/$defs/acceptanceScenario" } },
 
     "traceLinks": { "type": "array", "items": { "$ref": "#/$defs/traceLink" } },
-    "atWaivers": { "type": "array", "items": { "$ref": "#/$defs/atWaiver" } }
+    "atWaivers": { "type": "array", "items": { "$ref": "#/$defs/atWaiver" } },
+    "decisions": { "type": "array", "items": { "$ref": "#/$defs/decision" } }
   },
   "$defs": {
     "id": {
@@ -851,6 +852,61 @@
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
         "version": { "type": "string" }
+      }
+    },
+    "decisionOption": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "一个候选方案。pros / cons 是取舍依据；没有它们就等于只写了结论。",
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "pros": { "type": "array", "items": { "type": "string" } },
+        "cons": { "type": "array", "items": { "type": "string" } },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
+      }
+    },
+    "decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "设计决策记录（ADR，Gitee #IL48ZS T10）。与契约同版本落账：授权的设计版本对应哪一组决策只有放在同一份契约里才回答得了。affects 必须指向契约里真实存在的稳定 ID。",
+      "required": ["title"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": {
+          "enum": ["pbc_boundary", "aggregate_consistency", "sync_async", "data_ownership"],
+          "description": "四类关键决策：PBC 边界、聚合一致性边界、同步/异步选择、数据所有权。空或写错等于不参与覆盖判定。"
+        },
+        "title": { "type": "string" },
+        "status": {
+          "enum": ["proposed", "accepted", "rejected", "superseded", "open", "confirmed"],
+          "description": "决策状态；空表示还没走到决策。rejected 仍保留（说明考虑过），但不计入覆盖。"
+        },
+        "requirementIds": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+        "constraints": { "type": "array", "items": { "type": "string" } },
+        "options": { "type": "array", "items": { "$ref": "#/$defs/decisionOption" } },
+        "choice": { "type": "string" },
+        "rationale": { "type": "string" },
+        "consequences": { "type": "array", "items": { "type": "string" } },
+        "affects": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/id" },
+          "description": "受影响的 PBC / 聚合 / 接口 / 事件 / 表稳定 ID。平台校验要求它们真实存在。"
+        },
+        "supersededBy": { "$ref": "#/$defs/id" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "atWaiver": {

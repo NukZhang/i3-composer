@@ -163,5 +163,5 @@ type ADDesignModel interface {
 - 工作台呈现与编辑（P8）：接口方向切换、图的自动布局、抽屉等都不在本阶段。
 - 授权账本（P6）：已确认保护只用 `DecisionStatus=confirmed`，没有完整授权/撤销/回退记录。
 - 评测（P10）：没有独立评审人、评分与反例注入。
-- ADR（T10）：设计决策记录不在本阶段。
+- ADR（T10）：设计决策记录不在本阶段（P9 已补：决策记录进 `ADContract.decisions`，口径见 [设计决策记录](ad-design-decisions.md)）。
 - 真实模型跑分：见第 7 节。

@@ -107,6 +107,13 @@ type ADDesignRun struct {
 	// AgentID 是运行归口的平台员工（AD 归 x-architect），Model 是本次用的模型名。
 	AgentID string `json:"agentId"`
 	Model   string `json:"model"`
+	// SkillVersion / SkillDigest 是这次运行所用架构师技能的内容版本与摘要
+	// （Gitee #IL48ZS T9）。omitempty：旧账本没有它们，字节不变。
+	//
+	// 为什么要单独记：规范版本回答「规则改过没有」，技能版本回答「工作法改过没有」，
+	// 两者可能一个变一个不变；只记规范，升级技能后就回答不了「当时用的是哪版说明」。
+	SkillVersion string `json:"skillVersion,omitempty"`
+	SkillDigest  string `json:"skillDigest,omitempty"`
 	// Stage 是当前阶段；State 是当前状态。started 里固定为 A / running。
 	Stage string `json:"stage"`
 	State string `json:"state"`
@@ -127,6 +134,11 @@ type ADDesignStageFact struct {
 	// PromptVersion / SchemaID 固定这次阶段调用的模板与输出形状。
 	PromptVersion string `json:"promptVersion,omitempty"`
 	SchemaID      string `json:"schemaId,omitempty"`
+	// SkillVersion / SkillDigest 固定这次阶段调用所用的架构师技能版本与摘要
+	// （Gitee #IL48ZS T9）。运行记录已经有了，这里再记一次的理由：阶段事实是
+	// 「这一阶段实际做了什么」的证据，运行记录被作废、被续跑时它仍要自证。
+	SkillVersion string `json:"skillVersion,omitempty"`
+	SkillDigest  string `json:"skillDigest,omitempty"`
 	// Corrections 是这一阶段实际做过的定点修正轮数。
 	Corrections int    `json:"corrections,omitempty"`
 	Model       string `json:"model,omitempty"`

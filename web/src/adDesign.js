@@ -550,3 +550,101 @@ export function drawerPatch(body, orig, stamp) {
   }
   return out;
 }
+
+// ---------- 决策记录（Gitee #IL48ZS T10） ----------
+//
+// 判定全部来自服务端 view.decisions：四类覆盖、结构诊断、变化牵动的 AT 场景。
+// 这里只做展示变换：状态翻中文、四类摆成行、受影响对象排序稳定。
+// 「判不了」必须是显式的——空数组不能被页面读成「没有要复核的场景」。
+
+export const DECISION_KIND_LABELS = {
+  pbc_boundary: 'PBC 边界',
+  aggregate_consistency: '聚合一致性',
+  sync_async: '同步 / 异步',
+  data_ownership: '数据所有权',
+};
+
+export const DECISION_STATUS_LABELS = {
+  proposed: '提议中',
+  accepted: '已采纳',
+  rejected: '已否决',
+  superseded: '已被取代',
+  confirmed: '已确认',
+  open: '待定',
+};
+
+export function decisionStatusText(status) {
+  if (!status) return '未定';
+  return DECISION_STATUS_LABELS[status] || String(status);
+}
+
+// decisionRows 把一条决策摆成页面行：状态、四类、受影响对象、取代关系。
+export function decisionRows(items) {
+  return listOf(items).map((d) => ({
+    id: d.id || '（无 ID）',
+    title: d.title || '（未写标题）',
+    kind: d.kind || '',
+    kindLabel: d.kind ? DECISION_KIND_LABELS[d.kind] || d.kind : '未分类',
+    status: d.status || '',
+    statusLabel: decisionStatusText(d.status),
+    choice: d.choice || '',
+    rationale: d.rationale || '',
+    affects: listOf(d.affects),
+    supersededBy: d.supersededBy || '',
+    options: listOf(d.options).map((o) => ({
+      name: o.name || o.id || '（未命名方案）',
+      pros: listOf(o.pros),
+      cons: listOf(o.cons),
+    })),
+  }));
+}
+
+// decisionCoverage 把四类覆盖摆成行；available=false 时整块「判不了」并写原因。
+export function decisionCoverage(decisions) {
+  if (!decisions || !decisions.coverage) {
+    return { known: false, unknown: UNKNOWN, rows: [], text: '判不了：服务端没有给出决策覆盖结论' };
+  }
+  const cov = decisions.coverage;
+  const rows = listOf(cov.kinds).map((k) => ({
+    kind: k.kind,
+    label: k.label || DECISION_KIND_LABELS[k.kind] || k.kind,
+    recorded: Number(k.recorded || 0),
+    missing: listOf(k.missing),
+    unjudged: k.unjudged || '',
+    verdict: !k.unjudged && Number(k.recorded || 0) > 0 && listOf(k.missing).length === 0
+      ? '已记录'
+      : k.unjudged
+        ? '判不了'
+        : '有缺口',
+  }));
+  if (cov.available === false) {
+    return { known: false, unknown: UNKNOWN, rows, text: '判不了：这份设计没有可判的四类对象' };
+  }
+  const gaps = rows.filter((r) => r.verdict === '有缺口').length;
+  return {
+    known: true,
+    rows,
+    text: `${rows.length} 类 · ${gaps} 类缺口 · 共 ${Number(cov.decisions || 0)} 条决策`,
+  };
+}
+
+// decisionImpact 把「设计变化牵动哪些 AT 场景」摆成一句话 + 清单。
+export function decisionImpact(decisions) {
+  const impact = (decisions && decisions.impact) || null;
+  if (!impact) {
+    return { known: false, unknown: UNKNOWN, changed: [], affected: [], scenarios: [], text: '判不了：服务端没有给出决策变化结论' };
+  }
+  const changed = listOf(impact.changedDecisions);
+  const scenarios = listOf(impact.scenarios);
+  const affected = listOf(impact.affectedObjects);
+  if (impact.available === false) {
+    return {
+      known: false, unknown: UNKNOWN, changed, affected, scenarios,
+      text: impact.reason || '判不了：没有可比对的旧快照',
+    };
+  }
+  const text = changed.length
+    ? `${changed.length} 条决策有变化 · ${affected.length} 个对象受影响 · ${scenarios.length} 条 AT 场景需复核`
+    : impact.reason || '决策记录没有变化';
+  return { known: true, changed, affected, scenarios, text };
+}

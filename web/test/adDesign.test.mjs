@@ -397,3 +397,96 @@ test('drawerPatch：只回传改过的字段，盖章字段永不回传', () => 
   assert.deepEqual(added, { id: 'PBC-003', name: '新增' });
   assert.deepEqual(drawerPatch(null, orig, []), {});
 });
+
+// ---------- 决策记录（Gitee #IL48ZS T10） ----------
+//
+// 三组断言：四类覆盖的三态（已记录 / 有缺口 / 判不了）、决策行的字段翻中文、
+// 变化影响的三态（有 / 没有变化 / 判不了）。断言只读服务端字段，不自己判规则。
+
+import {
+  decisionCoverage,
+  decisionImpact,
+  decisionRows,
+  decisionStatusText,
+} from '../src/adDesign.js';
+
+function decisionSample() {
+  return {
+    items: [
+      {
+        id: 'ADR-001', kind: 'pbc_boundary', title: '验收独立成 PBC', status: 'accepted',
+        choice: '独立验收 PBC', rationale: '角色分离要求边界独立',
+        affects: ['PBC-001'],
+        options: [{ name: '并入', pros: ['对象少'], cons: ['权限混'] }],
+      },
+      { id: 'ADR-002', kind: 'sync_async', title: '提交走异步', status: 'superseded', supersededBy: 'ADR-003' },
+    ],
+    coverage: {
+      available: true, decisions: 2,
+      kinds: [
+        { kind: 'pbc_boundary', label: 'PBC 边界', recorded: 1, missing: [] },
+        { kind: 'aggregate_consistency', label: '聚合一致性边界', recorded: 0, missing: ['AGG-001'] },
+        { kind: 'sync_async', label: '同步 / 异步选择', recorded: 1, missing: [] },
+        { kind: 'data_ownership', label: '数据所有权', recorded: 0, missing: [], unjudged: '没有登记表或数据存储，判不了数据所有权决策' },
+      ],
+    },
+    impact: {
+      available: true, changedDecisions: ['ADR-002'], affectedObjects: ['AGG-001'], scenarios: ['AT-001'],
+    },
+    validation: [],
+  };
+}
+
+test('decisionRows 把状态与四类翻成中文，受影响对象原样保留', () => {
+  const rows = decisionRows(decisionSample().items);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].kindLabel, 'PBC 边界');
+  assert.equal(rows[0].statusLabel, '已采纳');
+  assert.deepEqual(rows[0].affects, ['PBC-001']);
+  assert.equal(rows[0].options[0].name, '并入');
+  assert.equal(rows[1].supersededBy, 'ADR-003');
+  assert.equal(decisionStatusText('superseded'), '已被取代');
+  assert.equal(decisionStatusText(''), '未定');
+  assert.equal(decisionStatusText('weird'), 'weird');
+});
+
+test('decisionCoverage 区分「有缺口」「判不了」与「全部已记录」', () => {
+  const cov = decisionCoverage(decisionSample());
+  assert.equal(cov.known, true);
+  assert.equal(cov.rows.length, 4);
+  assert.equal(cov.rows[1].verdict, '有缺口');
+  assert.equal(cov.rows[3].verdict, '判不了');
+  assert.match(cov.text, /1 类缺口/);
+
+  const unknown = decisionCoverage({
+    coverage: { available: false, kinds: [{ kind: 'pbc_boundary', recorded: 0, missing: [], unjudged: '没有登记 PBC' }] },
+  });
+  assert.equal(unknown.known, false);
+  assert.equal(unknown.unknown, 'unknown');
+  assert.equal(unknown.rows[0].verdict, '判不了');
+
+  const none = decisionCoverage(null);
+  assert.equal(none.known, false);
+  assert.match(none.text, /判不了/);
+});
+
+test('decisionImpact 三态：有变化 / 没有变化 / 判不了', () => {
+  const hit = decisionImpact(decisionSample());
+  assert.equal(hit.known, true);
+  assert.deepEqual(hit.scenarios, ['AT-001']);
+  assert.match(hit.text, /1 条 AT 场景需复核/);
+
+  const quiet = decisionImpact({
+    impact: { available: true, changedDecisions: [], scenarios: [], reason: '决策记录没有变化' },
+  });
+  assert.equal(quiet.known, true);
+  assert.equal(quiet.text, '决策记录没有变化');
+
+  const unknown = decisionImpact({ impact: { available: false, reason: '没有上一份已确认的 AD 快照' } });
+  assert.equal(unknown.known, false);
+  assert.equal(unknown.unknown, 'unknown');
+  assert.match(unknown.text, /没有上一份/);
+
+  const missing = decisionImpact(null);
+  assert.equal(missing.known, false);
+});

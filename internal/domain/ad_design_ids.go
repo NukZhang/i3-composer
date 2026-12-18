@@ -63,6 +63,8 @@ const (
 	ADPrefixAPISpec            = "ASPC"
 	ADPrefixEventSpec          = "ESPC"
 	ADPrefixSeqMessage         = "MSG"
+	// ADPrefixDecision 是设计决策记录的稳定 ID 前缀（Gitee #IL48ZS T10）。
+	ADPrefixDecision = "ADR"
 )
 
 // adIDWidth 是序号的最小位数：新生成的 ID 用三位（够一个单元的设计模型，
@@ -249,6 +251,11 @@ func AssignADStableIDs(c *ADContract) int {
 	fill(ADPrefixComponent, len(c.Components),
 		func(i int) string { return c.Components[i].ID },
 		func(i int, id string) { c.Components[i].ID = id })
+
+	// 决策记录（T10）：序号按在 decisions 块里的顺序，与其它对象同一条规则。
+	fill(ADPrefixDecision, len(c.Decisions),
+		func(i int) string { return c.Decisions[i].ID },
+		func(i int, id string) { c.Decisions[i].ID = id })
 
 	// 数据模型实体（v1 五块里的 entities）与聚合内的成员：
 	// 它们在 v2 里要能被追溯链接引用，所以也补 ID。序号按块内顺序。
@@ -488,6 +495,12 @@ func adAllIDs(c *ADContract) []string {
 	}
 	for _, x := range c.AcceptanceScenarios {
 		push(x.ID)
+	}
+	for _, x := range c.Decisions {
+		push(x.ID)
+		for _, opt := range x.Options {
+			push(opt.ID)
+		}
 	}
 	for _, x := range c.Entities {
 		push(x.ID)

@@ -214,6 +214,7 @@ func (a *Activities) designStage(ctx context.Context, in DesignStageInput, stage
 			RunID: in.RunID, ProjectID: in.ProjectID, Scope: in.Scope,
 			SpecVersion: domain.ADDesignSpecVersion, SchemaVersion: domain.ADContractSchemaVersion,
 			AgentID: designAgentID(in.AgentID), Model: a.designModelName(),
+			SkillVersion: domain.ArchitectSkillVersion, SkillDigest: domain.ArchitectSkillDigest,
 			Stage: domain.ADDesignStageA, State: domain.ADDesignStateRunning, At: now(),
 		}
 		if brd != nil {
@@ -498,6 +499,7 @@ func (a *Activities) finishDesignStage(ctx context.Context, log *store.Store, in
 		store.FactADDesignStageFinished, designAgentID(in.AgentID), domain.ADDesignStageFact{
 			RunID: in.RunID, ProjectID: in.ProjectID, Stage: stage, State: "finished",
 			At: now(), PromptVersion: spec.PromptVersion, SchemaID: spec.OutputSchema,
+			SkillVersion: domain.ArchitectSkillVersion, SkillDigest: domain.ArchitectSkillDigest,
 			Corrections: corrections, Model: model, Tokens: tokens,
 			Issues: issues, Design: designPtr(design),
 		})
