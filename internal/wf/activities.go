@@ -508,6 +508,13 @@ func (a *Activities) GenArtifacts(ctx context.Context, in StepInput) (StepResult
 					return StepResult{}, fmt.Errorf("生成 %s 失败：%w", t, err)
 				}
 				ver.MD = md
+				// AT 来自结构化设计时，版本 Note 写清依据哪一版 AD（Gitee #IL48ZS T7）：
+				// 「这一版 AT 是照设计渲染的」必须能审计，不能只从正文标题里猜。
+				if t == domain.AT {
+					if note, ok := domain.ATRenderNote(input.ADContract, input.ADVersion); ok {
+						ver.Note = note
+					}
+				}
 			}
 		}
 		// 如果人工在生成期间落了草稿，让 activity 重新读账本后再判断。
@@ -752,6 +759,13 @@ func (a *Activities) Converge(ctx context.Context, in StepInput) (StepResult, er
 						return StepResult{}, fmt.Errorf("重算 %s 失败：%w", s.T, err)
 					}
 					ver.MD = md
+					// 重算出来的 AT 同样要写清来源（Gitee #IL48ZS T7）：
+					// 否则同一份结构化 AT 在重算后看起来像「重算出来的模板」。
+					if s.T == domain.AT {
+						if note, ok := domain.ATRenderNote(input.ADContract, input.ADVersion); ok {
+							ver.Note = note
+						}
+					}
 				}
 			}
 			op := fmt.Sprintf("%s/recalc/%s/%s", in.OpID, s.T, s.V)

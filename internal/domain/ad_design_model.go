@@ -489,6 +489,19 @@ type ADTraceLink struct {
 	ADMeta
 }
 
+// ATWaiver 是「这一类高风险检查不适用」的显式说明（Gitee #IL48ZS T7）。
+//
+// 为什么要有它：权限、非法状态、幂等、异步这四类不是每个单元都成立。判据判不了
+// 的时候不能默认放行，也不能硬报一条假问题——只能由人写清理由与确认人，才放行。
+// 只认四类固定 kind；写错等于没豁免。
+type ATWaiver struct {
+	// Kind 取 ATRisk* 之一。
+	Kind   string `json:"kind"`
+	Reason string `json:"reason,omitempty"`
+	By     string `json:"by,omitempty"`
+	At     string `json:"at,omitempty"`
+}
+
 // ADDesignBlocks 是 v2 设计模型各块的只读聚合视图。
 //
 // 它不是 ADContract 的存储形态：字段真正声明在 ADContract 上（Go 1.26 的复合
@@ -539,6 +552,9 @@ type ADDesignBlocks struct {
 	AcceptanceScenarios []ADAcceptanceScenario `json:"acceptanceScenarios,omitempty"`
 
 	TraceLinks []ADTraceLink `json:"traceLinks,omitempty"`
+	// ATWaivers 是四类高风险检查的豁免说明（Gitee #IL48ZS T7）。
+	// 只由人写；AI 生成与接口提交都不填。omitempty：旧账本字节不变。
+	ATWaivers []ATWaiver `json:"atWaivers,omitempty"`
 }
 
 // ADDesignBlocksOf 把一份契约的 v2 各块取成聚合视图（不复制内容，只共享切片）。
@@ -557,5 +573,6 @@ func ADDesignBlocksOf(c ADContract) ADDesignBlocks {
 		SystemSequences: c.SystemSequences, PBCSequences: c.PBCSequences,
 		UseCases: c.UseCases, ActivityFlows: c.ActivityFlows,
 		AcceptanceScenarios: c.AcceptanceScenarios, TraceLinks: c.TraceLinks,
+		ATWaivers: c.ATWaivers,
 	}
 }

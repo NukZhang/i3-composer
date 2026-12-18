@@ -65,7 +65,8 @@
     "activityFlows": { "type": "array", "items": { "$ref": "#/$defs/activityFlow" } },
     "acceptanceScenarios": { "type": "array", "items": { "$ref": "#/$defs/acceptanceScenario" } },
 
-    "traceLinks": { "type": "array", "items": { "$ref": "#/$defs/traceLink" } }
+    "traceLinks": { "type": "array", "items": { "$ref": "#/$defs/traceLink" } },
+    "atWaivers": { "type": "array", "items": { "$ref": "#/$defs/atWaiver" } }
   },
   "$defs": {
     "id": {
@@ -850,6 +851,21 @@
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
         "version": { "type": "string" }
+      }
+    },
+    "atWaiver": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "四类高风险检查的豁免说明。只由人写；写完理由与确认人才放行对应类别。",
+      "required": ["kind"],
+      "properties": {
+        "kind": {
+          "enum": ["permission", "illegal_state", "idempotency", "async_retry"],
+          "description": "权限/租户隔离、非法状态迁移、幂等/重复提交、异步失败/重试/补偿。"
+        },
+        "reason": { "type": "string", "description": "为什么这一类在本单元不适用。" },
+        "by": { "type": "string", "description": "写豁免的确认人。" },
+        "at": { "type": "string", "description": "写豁免的时间（由调用方传入，本层不读时钟）。" }
       }
     }
   }

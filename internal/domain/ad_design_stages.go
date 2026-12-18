@@ -133,6 +133,10 @@ func adBlockEmpty(c ADContract, name string) bool {
 		return len(c.AcceptanceScenarios) == 0
 	case "traceLinks":
 		return len(c.TraceLinks) == 0
+	case "atWaivers":
+		// 豁免块是必然可空的：它记录「为什么这一类不适用」，没有豁免是常态。
+		// 因此它永远按「非必产」判，进不了 RequiredBlocks 的空块判定。
+		return false
 	}
 	return true
 }
@@ -360,7 +364,8 @@ func adValidateStageD(c ADContract) []DesignIssue {
 	return out
 }
 
-// adValidateStageE：每条需求都要有至少一条 AT 场景或用例覆盖。
+// adValidateStageE：每条需求都要有至少一条 AT 场景或用例覆盖，
+// 再叠上 T7 的追溯与高风险判据（场景回指、关键需求、四类风险与 waiver）。
 //
 // 只判「有没有覆盖」，不判覆盖得好不好：后者要人读业务语义。
 // 追溯边（requirement → acceptanceScenario）也算覆盖。
@@ -395,6 +400,11 @@ func adValidateStageE(c ADContract) []DesignIssue {
 			Hint:     "AT 从同一份 BRD 场景推导；缺覆盖的需求要么补场景，要么说明它不适用并记录理由", Refs: []string{id},
 		})
 	}
+	// T7：追溯与高风险的确定性判据。与上面的「需求有没有被覆盖」并列给出，
+	// 不替换它——两条判据回答的是不同问题，合起来才拼出完整缺口清单。
+	// 高风险与 waiver 只到警告级：它们不该把阶段生成反复推进修正轮，
+	// 但必须出现在同一份诊断里，让人能逐类看到缺口。
+	out = append(out, ValidateATRequirements(c, ValidateATRisks(c))...)
 	return out
 }
 

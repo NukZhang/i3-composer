@@ -109,6 +109,17 @@ func ValidateADDesignForGateAgainst(gate ADGate, unit string, prev *ADContract, 
 		})
 	}
 	issues = append(issues, ValidateADDesignModel(c)...)
+	// AT 追溯与覆盖判据（Gitee #IL48ZS T7）：block 级（场景没有回指需求/用例、
+	// 关键需求没有场景覆盖）按同一套 adIssueGateBlocks 口径拦确认、授权与生成。
+	//
+	// 为什么必须接在闸上而不是只在阶段 E：阶段 E 只覆盖「分阶段生成」这一条路径。
+	// 人手工确认、从别处导入一份契约、或回退到历史版本时，阶段 E 根本不跑——
+	// 之前那两个 block 级判据在这三条入口上完全不设防（PR !234 复核缺陷一）。
+	//
+	// 高风险与 waiver 诊断也一并返回，但它们仍是 warn 级（adIssueGateBlocks 不给
+	// Blocks），不拦任何闸：阶段 E 的修正循环不能因为「模型没写幂等场景」被反复
+	// 推着重写——那会把判据当提示词用。
+	issues = append(issues, ValidateATCoverage(c)...)
 	if gate == ADGateCodegen {
 		issues = append(issues, adCodegenPlacementIssues(unit, c, registered, registryKnown)...)
 	}

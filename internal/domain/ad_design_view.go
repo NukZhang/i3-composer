@@ -114,6 +114,7 @@ func ADDesignCoverageOf(c ADContract) ADDesignCoverage {
 		{Name: "activityFlows", Count: len(c.ActivityFlows)},
 		{Name: "acceptanceScenarios", Count: len(c.AcceptanceScenarios)},
 		{Name: "traceLinks", Count: len(c.TraceLinks)},
+		{Name: "atWaivers", Count: len(c.ATWaivers)},
 	}
 	missing := make([]string, 0, len(blocks))
 	for i := range blocks {
@@ -166,7 +167,7 @@ func adDesignBlocksEmpty(c ADContract) bool {
 		len(b.EventSpecs) == 0 && len(b.Tables) == 0 && len(b.Indexes) == 0 &&
 		len(b.Constraints) == 0 && len(b.Migrations) == 0 && len(b.SystemSequences) == 0 &&
 		len(b.PBCSequences) == 0 && len(b.UseCases) == 0 && len(b.ActivityFlows) == 0 &&
-		len(b.AcceptanceScenarios) == 0 && len(b.TraceLinks) == 0
+		len(b.AcceptanceScenarios) == 0 && len(b.TraceLinks) == 0 && len(b.ATWaivers) == 0
 }
 
 // NormalizeADDesignModel 收敛 v2 各块的写法（去空白、方法与路径统一）。
@@ -231,6 +232,29 @@ func NormalizeADDesignModel(c ADContract) ADContract {
 		out.Middleware[i].ID = strings.TrimSpace(out.Middleware[i].ID)
 		out.Middleware[i].OwnerPBCID = strings.TrimSpace(out.Middleware[i].OwnerPBCID)
 		out.Middleware[i].OwnerComponentID = strings.TrimSpace(out.Middleware[i].OwnerComponentID)
+	}
+	// 用例 / 活动流 / 验收场景 / 豁免的写法收敛（Gitee #IL48ZS T7）：ID 与引用
+	// 前后的空白会让「同一条引用」在追溯与豁免匹配时对不上，渲染出的 AT 也会带空格。
+	for i := range out.UseCases {
+		out.UseCases[i].ID = strings.TrimSpace(out.UseCases[i].ID)
+		out.UseCases[i].ActorIDs = trimAll(out.UseCases[i].ActorIDs)
+		out.UseCases[i].RequirementIDs = trimAll(out.UseCases[i].RequirementIDs)
+	}
+	for i := range out.ActivityFlows {
+		out.ActivityFlows[i].ID = strings.TrimSpace(out.ActivityFlows[i].ID)
+		out.ActivityFlows[i].UseCaseID = strings.TrimSpace(out.ActivityFlows[i].UseCaseID)
+	}
+	for i := range out.AcceptanceScenarios {
+		s := &out.AcceptanceScenarios[i]
+		s.ID = strings.TrimSpace(s.ID)
+		s.UseCaseID = strings.TrimSpace(s.UseCaseID)
+		s.RequirementIDs = trimAll(s.RequirementIDs)
+	}
+	for i := range out.ATWaivers {
+		out.ATWaivers[i].Kind = strings.TrimSpace(out.ATWaivers[i].Kind)
+		out.ATWaivers[i].Reason = strings.TrimSpace(out.ATWaivers[i].Reason)
+		out.ATWaivers[i].By = strings.TrimSpace(out.ATWaivers[i].By)
+		out.ATWaivers[i].At = strings.TrimSpace(out.ATWaivers[i].At)
 	}
 	return out
 }

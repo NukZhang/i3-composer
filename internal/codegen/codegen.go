@@ -94,17 +94,52 @@ func render(tmpl string, subs map[string]string) string {
 }
 
 // Docs 生成文档类制品的 markdown 正文。
+//
+// AT 由 ATText 统一给出：有结构化设计时渲染设计口径，没有时沿用原模板。
 func Docs(s Spec) map[domain.Artifact]string {
 	if !s.DemoBilling && s.Profile != domain.ProfileMaterialInbound {
-		return s.scaffoldDocs()
+		out := s.scaffoldDocs()
+		out[domain.AT] = s.ATText()
+		return out
 	}
 	out := map[domain.Artifact]string{}
 	out[domain.PRD] = s.prd()
 	out[domain.Proto] = s.proto()
 	out[domain.AD] = s.ad()
-	out[domain.AT] = s.at()
+	out[domain.AT] = s.ATText()
 	out[domain.Backlog] = s.backlog()
 	return out
+}
+
+// structuredAT 在契约带验收场景时渲染结构化 AT（Gitee #IL48ZS T7）。
+//
+// 走「设计优先、模板兜底」：有已确认且已授权的契约、且契约里真的有
+// AcceptanceScenarios，才用确定性渲染；其余一律沿用原来的模板路径——旧单元
+// 没有结构化设计，不能一刀切死。
+//
+// 渲染不调模型，也不写执行状态：同一份契约永远得到同一串字节。
+func (s Spec) structuredAT() (string, bool) {
+	if s.ADContract == nil || len(s.ADContract.AcceptanceScenarios) == 0 {
+		return "", false
+	}
+	md, _ := domain.RenderATFromDesign(*s.ADContract)
+	return md, true
+}
+
+// ATText 给出这一版 AT 的正文（结构化优先，模板兜底）。
+//
+// 清单与文档必须从同一份正文派生：pipeline.Acceptances 走的就是它，避免出现
+// 「AT 里写 AT-001、账本里记 AC-1」这种文档说一套、账本里没有的情况。
+func (s Spec) ATText() string {
+	if md, ok := s.structuredAT(); ok {
+		return md
+	}
+	if !s.DemoBilling && s.Profile != domain.ProfileMaterialInbound {
+		// 模板路径里 AT 由 scaffoldDocs 一并产出（含占位标识与待补口径）：
+		// 这里取同一份产出，单独再拼一份会与文档里那一版不一致。
+		return s.scaffoldDocs()[domain.AT]
+	}
+	return s.at()
 }
 
 // proto 是原型说明：这块交付物长什么样、用户怎么用它。

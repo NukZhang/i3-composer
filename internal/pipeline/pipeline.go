@@ -121,10 +121,25 @@ func (p *Pipeline) Doc(_ context.Context, in wf.GenerationInput, t domain.Artifa
 
 // Acceptances 把 AT 制品里的验收标准做成清单条目。
 //
-// 文档里写着 AC-1..AC-5，账本里就得有对应的五条待验——否则「文档说一套、
-// 账本里没有」：新拆出来的单元照样能打 tag（#70）。Commit 由调用方填，
-// 因为「这份 AT 属于哪个提交」只有落账那一刻才知道。
+// 文档里写着什么，账本里就得有对应的待验条目——否则「文档说一套、账本里没有」：
+// 新拆出来的单元照样能打 tag（#70）。所以清单从**提交树里那一版 AT 正文**派生
+// （DeliveryChecksFromAT），结构化设计渲染出的 AT 与模板 AT 共用这一个入口，
+// 不会出现「文档写 AT-001、清单记 AC-1」这种对不上的情况。
+//
+// 为什么按提交树取、而不是按最新版：`Check.Commit` 的语义是「这条 AC 出自哪个
+// 提交的 AT」（#70）。账本里审计之后又落了一版 AT 草稿时，最新版与 HEAD 树的 AT
+// 可能不是同一版；读最新版会让清单比提交里那一版多出或少掉条目，清单与提交就对不上。
+// 没有提交（还没落 HEAD）时才回退到最新版：此时没有「哪一版属于这个提交」可判。
+//
+// 账本读不到或正文解析不出条目时，回退到生成侧的 Acceptance()：模板路径里有
+// 正文为空、只有工作项口径的情形（例如 Agent 单元的验收输入），这条回退保住旧行为。
+// Commit 由调用方填，因为「这份 AT 属于哪个提交」只有落账那一刻才知道。
 func (p *Pipeline) Acceptances(ctx context.Context, u wf.UnitInfo, title, change string) []domain.Check {
+	if at := p.commitATText(ctx, u.ID); at != "" {
+		if checks := domain.DeliveryChecksFromAT(at); len(checks) > 0 {
+			return checks
+		}
+	}
 	out := []domain.Check{}
 	// 复用生成侧取 spec 的唯一入口：Acceptances 与 Code/Doc 必须看到同一份术语与 profile。
 	spec := p.specOf(ctx, wf.GenerationInput{Unit: u, Title: title, Change: change})
@@ -132,6 +147,36 @@ func (p *Pipeline) Acceptances(ctx context.Context, u wf.UnitInfo, title, change
 		out = append(out, domain.Check{ID: a.ID, N: a.Name, G: a.Given, W: a.When, T: a.Then, ST: domain.CheckTodo})
 	}
 	return out
+}
+
+// commitATText 读「清单要绑定的那一版 AT」正文：优先 HEAD 提交树里钉住的那一版，
+// 没有提交时才退回最新版。读不到时返回空串（判不了，不猜）。
+//
+// 这里不改清单归属、不写事实：只回答「这一版 AT 写的是什么」，
+// 让清单与文档说的是同一件事。
+func (p *Pipeline) commitATText(ctx context.Context, unit string) string {
+	log := p.logOf(unit)
+	if log == nil || strings.TrimSpace(unit) == "" {
+		return ""
+	}
+	facts, err := log.Load(ctx, unit)
+	if err != nil {
+		return ""
+	}
+	v, err := store.Project(unit, facts)
+	if err != nil {
+		return ""
+	}
+	if len(v.Commits) > 0 {
+		if ver, ok := domain.Find(v.Versions, domain.AT, v.Commits[0].Tree[domain.AT]); ok {
+			return ver.MD
+		}
+	}
+	at, ok := domain.LatestVersion(v.Versions, domain.AT)
+	if !ok {
+		return ""
+	}
+	return at.MD
 }
 
 // Code 产出代码类制品的文件。

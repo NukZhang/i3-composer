@@ -212,6 +212,9 @@ type ADContract struct {
 	AcceptanceScenarios []ADAcceptanceScenario `json:"acceptanceScenarios,omitempty"`
 
 	TraceLinks []ADTraceLink `json:"traceLinks,omitempty"`
+	// ATWaivers 是四类高风险检查的豁免说明（Gitee #IL48ZS T7）：只由人写，
+	// 写清理由与确认人之后才放行对应类别；omitempty 保证旧契约字节不变。
+	ATWaivers []ATWaiver `json:"atWaivers,omitempty"`
 }
 
 // Counts 是结构视图上的四个计数（依赖另计）。
