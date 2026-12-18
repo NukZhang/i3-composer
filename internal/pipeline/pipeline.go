@@ -108,7 +108,7 @@ func (p *Pipeline) specOf(ctx context.Context, in wf.GenerationInput) codegen.Sp
 
 // Doc 产出文档类制品的内容。
 func (p *Pipeline) Doc(_ context.Context, in wf.GenerationInput, t domain.Artifact) (string, error) {
-	if err := authorizationRefusal(in); err != nil {
+	if err := generationRefusal(in); err != nil {
 		return "", err
 	}
 	docs := codegen.Docs(specOf(in))
@@ -184,9 +184,10 @@ func (p *Pipeline) commitATText(ctx context.Context, unit string) string {
 // PBC 与组合单元产出可编译的 Go 服务；Agent 单元产出的是编排定义本身
 // （它的产物是「一份编排 + 一个 digest」，不是一个进程）。
 func (p *Pipeline) Code(ctx context.Context, in wf.GenerationInput) (map[string]string, error) {
-	// 授权闸（Gitee #IL48ZS T6）：严格口径下当前未授权的单元不得生成代码。
-	// 这一层是最后一道：即使上游忘了拦，也不会有未授权内容被生成出来。
-	if err := authorizationRefusal(in); err != nil {
+	// 授权闸（Gitee #IL48ZS T6）与评测闸（Gitee #IL48ZS T11）：严格口径下未授权、
+	// 或 v2 设计没有通过且未失效的评测，都不得生成代码。
+	// 这一层是最后一道：即使上游忘了拦，也不会有不该构建的内容被生成出来。
+	if err := generationRefusal(in); err != nil {
 		return nil, err
 	}
 	spec := specOf(in)
@@ -307,6 +308,26 @@ func authorizationRefusal(in wf.GenerationInput) error {
 		return nil
 	}
 	return fmt.Errorf("AD 未授权，拒绝生成：%s（%s）", block.Text, block.Code)
+}
+
+// generationRefusal 是执行侧的总入口：授权闸 + 评测闸（Gitee #IL48ZS T11）。
+//
+// 两道闸分别由 domain.ADGenerationBlock 与 domain.ADEvaluationBuildGate 给出结论，
+// 发起端（BFF、Workflow）已经算好时放在 in 里；执行侧只把它们翻成错误。
+// 分开写两条错误文案是为了让「未授权」与「评测不通过」在回执里一眼分得清——
+// 前者要去授权，后者要去补评测，处理路径不同。
+func generationRefusal(in wf.GenerationInput) error {
+	if err := authorizationRefusal(in); err != nil {
+		return err
+	}
+	// 评测闸本身由评测函数判（授权已在上一步判过，这里不再重判）。
+	// 执行侧不读账：它拿的是上游给的证据（记录 + 绑定），用同一个领域函数再判一次。
+	// 上游没给证据时这里不判——没有证据不等于没有评测，凭空判会拦掉旧路径。
+	gate := domain.ADEvaluationBuildGate(in.ADContract, in.EvalRecords, in.EvalBinding)
+	if gate.Passed {
+		return nil
+	}
+	return fmt.Errorf("AD 评测未通过，拒绝生成：%s（%s）", gate.Block.Text, gate.Block.Code)
 }
 
 // refuseCrossUnit 扫生成出来的文件树，有跨单元引用就返回点名错误。

@@ -401,6 +401,10 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/artifacts/ad-design/confirm-objects", s.wrap(s.adConfirmObjects))
 	m.HandleFunc("POST /api/artifacts/ad-design/revoke-confirm", s.wrap(s.adRevokeConfirm))
 	m.HandleFunc("POST /api/artifacts/ad-structure/authorize/transition", s.wrap(s.adAuthorizeTransition))
+	// AD 设计独立评测（Gitee #IL48ZS T11）：读八维视图与固定核对项；评审人落一条记录。
+	// 程序项由服务端自己跑，请求体只带评审判断；分数/摘要/独立性一律从服务端读。
+	m.HandleFunc("GET /api/artifacts/ad-evaluation", s.wrap(s.adEvaluationView))
+	m.HandleFunc("POST /api/artifacts/ad-evaluation", s.wrap(s.adEvaluationRecord))
 	m.HandleFunc("GET /api/facts", s.wrap(s.facts))
 	// v2.6：Agent 编排、构建、试跑、沉淀用例；知识库问题单
 	m.HandleFunc("PUT /api/agents/{id}/flow", s.wrap(s.agentFlow))

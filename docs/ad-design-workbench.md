@@ -38,7 +38,7 @@ GET /api/artifacts/ad-design?pbc=<unit>
 - `validation` 是授权闸的全部诊断；`validation.gates` 给出 draft / confirm / authorize /
   codegen 各自的阻断数。规则全部来自 `ValidateADDesignForGateAgainst`。
 
-## 二、九个分区各自回答什么
+## 二、十一个分区各自回答什么
 
 1.  **系统层**：端 → PBC 服务 → 数据与中间件的一张结构图。PBC 可点，点开进 PBC 下钻并定位。
 2.  **PBC 下钻**：选中 PBC 内独立服务组件（各自是节点，不合成一个框）、聚合（根 / 实体 /
@@ -51,9 +51,15 @@ GET /api/artifacts/ad-design?pbc=<unit>
    组件 / PBC / 参与者 ID 对照得到，页面不重排消息。
 7.  **AT**：验收场景（Given / When / Then）+ 四类高风险结论（`ATRiskStatuses`）+ 追溯表
    （`ATTraceRows`，缺的列标「缺口」）。
-8.  **校验**：阻断在前、提示在后，每条带对象路径与它拦哪几道闸；显示三道闸各自阻断数与
+8.  **决策记录**：登记的设计决策、四类覆盖（缺哪类）、新旧两份已确认快照之间改动了哪些
+   决策、牵动哪几条 AT 场景（规则在 `ValidateADDecisions` / `ADDecisionCoverageOf`）。
+9.  **评测**：独立评测的横幅（总分 / 能不能构建 / 失效原因）、八维记分条、逐项结论与证据、
+   评审人填判断的表单、只读核对清单与评测历史。分数与结论一律读服务端
+   （`GET /api/artifacts/ad-evaluation`），页面不自己算；规则见
+   [独立评测](ad-evaluation.md)。
+10. **校验**：阻断在前、提示在后，每条带对象路径与它拦哪几道闸；显示三道闸各自阻断数与
    草稿闸（只记录不拦）的计数；末尾列出判不了的块。
-9.  **分阶段设计 / 授权**：授权状态与历史、授权 / 撤销 / 回退 / 转严格口径 / 对象级确认按钮，
+11. **分阶段设计 / 授权**：授权状态与历史、授权 / 撤销 / 回退 / 转严格口径 / 对象级确认按钮，
    以及分阶段设计运行（启动、阶段进度、blocked 重试、取消）与阶段差异预览。
 
 ## 三、图的生成规则
@@ -187,3 +193,9 @@ POST /api/artifacts/ad-structure/authorize/transition   { expected }
   `providerPbcId` / `producerPbcId`、表的 `aggregateId` 引用。归不了组的进「无主 / 未归属」，
   静默丢掉比多列一条更糟。
 - 分阶段设计只做「接口与页面状态」：本机没有真实模型凭据时不能说明生成质量。
+
+## 本阶段没做的
+
+- 独立评测（评分、评审独立性、失效判定、构建前置）不在工作台里实现，规则与口径见
+  [独立评测](ad-evaluation.md)；本页只加一个「评测」分区读它的视图，按钮可用性仍由服务端
+  `canReview` 与 `unjudged` 给出。

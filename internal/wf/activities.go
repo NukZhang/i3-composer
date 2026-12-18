@@ -82,6 +82,76 @@ func (a *Activities) logOf(in Input) *store.Store {
 	return a.D.Log
 }
 
+// ADGenerationBlock 重新算出「这一次生成能不能开始」的阻断（Gitee #IL48ZS T11）。
+//
+// 判据只有一处：domain.ADGenerationGate（授权 + 评测）。这里只负责把输入凑齐——
+// 授权结论来自账本投影，评测记录来自同一本账的评测投影，绑定摘要按「当前这一版
+// 与当前 BRD」现算。返回的记录与绑定写进生成输入，执行侧用同一个领域函数再判一次
+// （见 pipeline.generationRefusal），不必自己读账。
+//
+// 为什么 activity 也要自己算：HTTP 准入与 Workflow 执行之间隔着 Dapr 的调度，
+// 中间这一段账本可能已经变了（撤销授权、编辑使评测失效）。只信发起端的结论，
+// 等于让「发起那一刻成立」替「执行这一刻」背书。
+func (a *Activities) ADGenerationBlock(ctx context.Context, step Input, v *store.View, unit UnitInfo,
+	auth *domain.ADAuthorizationState, c *domain.ADContract) (*domain.DesignIssue, []domain.ADEvaluation, domain.ADEvaluationBinding) {
+	if v == nil {
+		return nil, nil, domain.ADEvaluationBinding{}
+	}
+	// 评测只在 v2 设计上适用；旧五块契约没有可评的对象，不读 BRD 也不拼绑定。
+	if !domain.ADEvaluationRequired(c) {
+		return domain.ADGenerationGate(auth, c, nil, domain.ADEvaluationBinding{}), nil, domain.ADEvaluationBinding{}
+	}
+	records := v.ADEvaluations().Records
+	cur := a.adEvaluationBinding(ctx, step, v, *c)
+	// 带外部输入（BRD 摘要、单元登记）的绑定判据在 domain.ADEvaluationBuildGate 里，
+	// 这里只在账本上能拿到全部输入时判；读不到 BRD 时 cur 的 BRD 摘要为空，
+	// 失效判定会把它当成「判不了」——这正是「缺证据不放行」，不另做例外。
+	return domain.ADGenerationGate(auth, c, records, cur), records, cur
+}
+
+// adEvaluationBinding 算评测绑定的四份摘要。
+//
+// BRD 在另一本账（units）上：读不到就留空——空摘要表示「判不了」，与记录里非空
+// 的 BRD 摘要一比就是失效（缺证据不放行，不猜一个值）。AT 摘要由这一版设计
+// 确定性渲染得出，与 AD 摘要同一口径。
+func (a *Activities) adEvaluationBinding(ctx context.Context, step Input, v *store.View, c domain.ADContract) domain.ADEvaluationBinding {
+	brdVersion, brdDigest := "", ""
+	if proj := a.adUnitProject(ctx, step); proj != "" {
+		if reg, _, err := a.logOf(step).RegistryFacts(ctx, "units"); err == nil {
+			if bv, err := store.ProjectBRD(reg, proj); err == nil && bv != nil {
+				if latest := bv.Latest(); latest != nil {
+					brdVersion, brdDigest = latest.V, domain.ADBRDDigest(latest.Text)
+				}
+			}
+		}
+	}
+	av := v.ADAuthorizations()
+	auth := domain.ADAuthorizationOf(v.PBC, v.Versions[domain.AD], av.Grants, av.Revokes)
+	return domain.NewADEvaluationBinding(c, domain.Latest(v.Versions, domain.AD),
+		domain.Latest(v.Versions, domain.AT), brdVersion, brdDigest, &auth)
+}
+
+// adUnitProject 查单元所属项目；读不到时返回空串（绑定摘要里 BRD 一项留空）。
+func (a *Activities) adUnitProject(ctx context.Context, in Input) string {
+	if in.Unit != nil && strings.TrimSpace(in.Unit.Proj) != "" {
+		return strings.TrimSpace(in.Unit.Proj)
+	}
+	reg, _, err := a.logOf(in).RegistryFacts(ctx, "units")
+	if err != nil {
+		return ""
+	}
+	uv, err := store.ProjectUnits(reg)
+	if err != nil {
+		return ""
+	}
+	for _, u := range uv.Units {
+		if u.ID == in.PBC {
+			return strings.TrimSpace(u.Proj)
+		}
+	}
+	return ""
+}
+
 // Pub 抽象事件出口，避免 activity 直接依赖 dapr.Client（也便于测试）。
 type Pub interface {
 	Publish(ctx context.Context, topic string, data any) error
@@ -437,7 +507,8 @@ func (a *Activities) GenArtifacts(ctx context.Context, in StepInput) (StepResult
 	for _, t := range domain.Order {
 		have[t] = latest(t) != ""
 	}
-	input, err := deliveryGenerationInput(a.unitOf(ctx, in.Input), in.Input, v, facts)
+	unit := a.unitOf(ctx, in.Input)
+	input, err := deliveryGenerationInput(unit, in.Input, v, facts)
 	if err != nil {
 		return StepResult{Step: in.Step, Detail: err.Error()}, nil
 	}
@@ -447,6 +518,16 @@ func (a *Activities) GenArtifacts(ctx context.Context, in StepInput) (StepResult
 	if block := input.AuthorizationBlock; block != nil {
 		return StepResult{OK: false, Step: in.Step,
 			Detail: fmt.Sprintf("AD 未授权，拒绝生成：%s（%s）", block.Text, block.Code)}, nil
+	}
+	// 评测闸（Gitee #IL48ZS T11）：v2 设计必须有一条通过且不失效的评测，
+	// 否则与未授权同样在这里停住。判据与 BFF、pipeline 是同一个领域函数；
+	// 记录与绑定一并写进生成输入，执行侧用同一份证据再判一次。
+	block, records, binding := a.ADGenerationBlock(ctx, in.Input, v, unit,
+		input.ADAuthorization, input.ADContract)
+	input.EvalGate, input.EvalRecords, input.EvalBinding = block, records, binding
+	if block != nil {
+		return StepResult{OK: false, Step: in.Step,
+			Detail: fmt.Sprintf("AD 评测未通过，拒绝生成：%s（%s）", block.Text, block.Code)}, nil
 	}
 
 	n := 0
@@ -712,6 +793,14 @@ func (a *Activities) Converge(ctx context.Context, in StepInput) (StepResult, er
 		if block := input.AuthorizationBlock; block != nil {
 			return StepResult{OK: false, Step: in.Step,
 				Detail: fmt.Sprintf("AD 未授权，拒绝重算：%s（%s）", block.Text, block.Code)}, nil
+		}
+		// 评测闸同理：按没有评测（或评测已失效）的设计重算，与直接生成是同一个问题。
+		block, records, binding := a.ADGenerationBlock(ctx, in.Input, v, unit,
+			input.ADAuthorization, input.ADContract)
+		input.EvalGate, input.EvalRecords, input.EvalBinding = block, records, binding
+		if block != nil {
+			return StepResult{OK: false, Step: in.Step,
+				Detail: fmt.Sprintf("AD 评测未通过，拒绝重算：%s（%s）", block.Text, block.Code)}, nil
 		}
 		stale := domain.Stale(v.Versions)
 		if len(stale) == 0 {

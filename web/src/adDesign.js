@@ -648,3 +648,204 @@ export function decisionImpact(decisions) {
     : impact.reason || '决策记录没有变化';
   return { known: true, changed, affected, scenarios, text };
 }
+
+// ---------- 评测（Gitee #IL48ZS T11） ----------
+//
+// 一条硬规则：页面**不自己算总分**。分数、通过与否、失效原因全部读服务端给的
+// evaluation 视图（GET /api/artifacts/ad-evaluation）：总分在 view.total，
+// 每维得分在 view.dimensions[i].score，能不能构建在 view.gate.passed。
+// 这里只做展示变换：把结论翻成页面能画的行与一句话，不重算比例、不重判阻断。
+
+const EVAL_VERDICT_LABELS = {
+  pass: '通过',
+  fail: '不通过',
+  unknown: '未核实',
+  na: '不适用',
+};
+
+// evaluationSummary 把评测视图摆成横幅要的三段：总分 / 结论 / 失效原因。
+//
+// 四项都是服务端结论，这里一个数都不乘、不加：总分直接取 view.total，
+// 能不能构建直接取 view.gate.passed。判不了（available=false）时给 unknown，
+// 不显示 0 分——0 分是「评过了不及格」，与「评不了」是两件事。
+export function evaluationSummary(view) {
+  const ev = view || null;
+  if (!ev) {
+    return { known: false, unknown: UNKNOWN, total: null, passed: null, state: '判不了', tone: 't-gray', stale: [], detail: '' };
+  }
+  if (ev.available === false) {
+    return {
+      known: false, unknown: UNKNOWN, total: null, passed: null,
+      state: '判不了', tone: 't-gray', stale: [], detail: ev.reason || '这一版没有可评测的对象',
+    };
+  }
+  const gate = ev.gate || {};
+  const stale = listOf(gate.stale).map((s) => ({
+    code: s.code || '',
+    detail: s.detail || '',
+    recorded: s.recorded || '',
+    current: s.current || '',
+  }));
+  const total = typeof ev.total === 'number' ? ev.total : (ev.record && typeof ev.record.total === 'number' ? ev.record.total : null);
+  const passed = typeof gate.passed === 'boolean' ? gate.passed : (ev.record ? !!ev.record.passed : null);
+  const blocking = listOf(ev.record && ev.record.blocking).length;
+  const unverified = listOf(ev.record && ev.record.unverified);
+  let state = '不可构建';
+  let tone = 't-err';
+  if (!gate.applicable) {
+    state = '不适用';
+    tone = 't-gray';
+  } else if (passed) {
+    state = '可构建';
+    tone = 't-ok';
+  }
+  const pieces = [];
+  if (total != null) pieces.push(`${total.toFixed(2)} 分`);
+  if (gate.applicable) {
+    pieces.push(`${blocking} 处阻断`);
+    pieces.push(`${unverified.length} 项未核实`);
+  }
+  // 服务端 summary 不一定提失效（它先判分数）；失效原因补在后面，横幅照样显示，
+  // 免得「89 分」的横幅盖住「这条记录已经过期」更要紧的那句。
+  let detail = ev.summary || pieces.join(' · ');
+  if (stale.length && !stale.some((s) => detail.includes(s.code))) {
+    const line = '失效：' + stale.map((s) => s.code).join('、');
+    detail = detail ? `${detail}；${line}` : line;
+  }
+  return {
+    known: true,
+    unknown: UNKNOWN,
+    total,
+    passed,
+    state,
+    tone,
+    blocking,
+    unverified,
+    stale,
+    detail,
+  };
+}
+
+// evaluationDimensionRows 摆八维记分条：权重、得分、通过项/有效项、是否 excluded。
+//
+// 每维的 passed / effective / score 都是服务端算好的；这里只把 0 有效项
+// （整维判不了）标成 excluded，不替它补分。
+export function evaluationDimensions(view) {
+  const ev = view || null;
+  if (!ev || !Array.isArray(ev.dimensions)) {
+    return { known: false, unknown: UNKNOWN, rows: [], text: '判不了：服务端没有给出八维得分' };
+  }
+  const rows = ev.dimensions.map((d) => {
+    const effective = Number(d.effective || 0);
+    const weight = Number(d.weight || 0);
+    const score = Number(d.score || 0);
+    const excluded = !!d.excluded || effective === 0;
+    return {
+      key: d.key || '',
+      label: d.label || d.key || '',
+      weight,
+      score,
+      passed: Number(d.passed || 0),
+      effective,
+      total: Number(d.total || 0),
+      excluded,
+      // 进度条只按服务端给的 score/weight 画；weight 为 0 时按 0 画，不除零。
+      ratio: weight > 0 ? Math.max(0, Math.min(1, score / weight)) : 0,
+      text: excluded
+        ? `${d.label || d.key}：判不了（整维不适用，记 0 分）`
+        : `${d.label || d.key}：${score.toFixed(2)} / ${weight}（通过 ${d.passed || 0} / 有效 ${effective}）`,
+    };
+  });
+  return { known: true, rows, text: `${rows.length} 个维度` };
+}
+
+// evaluationRows 摆逐项表：核对项 ID、判据、判定、证据、扣分、问题对象、修正结果。
+//
+// 「扣分」= 这一项的权重减得分（fail 与 unknown 都扣满，na 不扣——它不在有效项里）。
+// 这只是展示运算，不参与判定：判定看的是服务端给的 verdict 与 blocking。
+export function evaluationRows(record) {
+  const items = listOf(record && record.items);
+  if (!items.length) {
+    return { known: false, unknown: UNKNOWN, rows: [], text: '判不了：还没有评测记录' };
+  }
+  const rows = items.map((it) => {
+    const verdict = it.verdict || UNKNOWN;
+    const weight = Number(it.weight || 0);
+    const score = Number(it.score || 0);
+    return {
+      checkId: it.checkId || '',
+      dimension: it.dimension || '',
+      statement: it.statement || '',
+      mode: it.mode || '',
+      verdict,
+      verdictLabel: EVAL_VERDICT_LABELS[verdict] || verdict,
+      tone: verdict === 'pass' ? 't-ok' : verdict === 'fail' ? 't-err' : verdict === 'na' ? 't-gray' : 't-warn',
+      evidence: listOf(it.evidence),
+      objects: listOf(it.objects),
+      reason: it.reason || '',
+      blocking: !!it.blocking,
+      correction: it.correction || '',
+      weight,
+      score,
+      deduction: verdict === 'na' ? 0 : weight - score,
+    };
+  });
+  const unknownCount = rows.filter((r) => r.verdict === 'unknown').length;
+  return { known: true, rows, unknownCount, text: `${rows.length} 个核对项 · ${unknownCount} 项未核实` };
+}
+
+// evaluationReviewForm 生成评审表单的初值：只给 review 项，未知项高亮。
+//
+// 初值来自服务端给的 judgments（上一次提交的判断原样带回），不回填任何倍数或分数。
+export function evaluationReviewForm(view) {
+  const ev = view || null;
+  const unjudged = new Set(listOf(ev && ev.unjudged));
+  // 判据文案从服务端的核对清单里取，页面不自带一份——两边漂移时页面会先露馅。
+  const spec = new Map(listOf(ev && ev.checks).map((c) => [c.id || '', c]));
+  const rows = listOf(ev && ev.judgments).map((j) => {
+    const verdict = j.verdict || UNKNOWN;
+    const c = spec.get(j.checkId || '') || {};
+    return {
+      checkId: j.checkId || '',
+      dimension: c.dimension || '',
+      statement: c.statement || '',
+      mode: c.mode || '',
+      verdict,
+      reason: j.reason || '',
+      evidence: listOf(j.evidence).join('；'),
+      objects: listOf(j.objects).join('、'),
+      blocking: !!j.blocking,
+      correction: j.correction || '',
+      unjudged: unjudged.has(j.checkId) || verdict === UNKNOWN,
+    };
+  });
+  return {
+    rows,
+    unjudged: [...unjudged],
+    text: rows.length ? `${rows.length} 项需评审 · ${[...unjudged].length} 项未给结论` : '判不了：没有 review 项',
+  };
+}
+
+// reviewSubmittable 判「提交评审」按钮能不能点：只看服务端给的能力与表单完整性。
+//
+// 为什么在页面也要拦一次：未签名会话 / 不是人类席位时服务端会 403/400，
+// 但那要等一次往返；按钮直接灰掉并给出原因，比让人点了才知道更清楚。
+// 判定仍以服务端为准——这里返回的 usable 不改变任何分数。
+export function reviewSubmittable(view, form) {
+  const ev = view || null;
+  if (!ev || ev.available === false) {
+    return { usable: false, reason: '这一版没有可评测的对象' };
+  }
+  if (!ev.canReview) {
+    return { usable: false, reason: ev.reviewBlocked || '当前会话不能落评测记录' };
+  }
+  const rows = listOf(form && form.rows);
+  if (!rows.length) {
+    return { usable: false, reason: '没有可提交的评审项' };
+  }
+  const unjudged = rows.filter((r) => !r.verdict || r.verdict === UNKNOWN);
+  if (unjudged.length) {
+    return { usable: false, reason: `${unjudged.length} 项还没有结论（未核实会计 0 分）`, pending: unjudged.map((r) => r.checkId) };
+  }
+  return { usable: true, reason: '' };
+}

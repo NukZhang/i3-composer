@@ -1,8 +1,8 @@
 <script setup>
 // AD 设计工作台（Gitee #IL48ZS 阶段 P8）：接在方案 · AD 页里，不新开菜单。
 //
-// 十个分区用页内 tab 分域（系统层 / PBC 下钻 / 概念 / 接口 / 事件 / 时序 / AT / 决策记录 /
-// 校验，外加分阶段设计与授权入口）。判定全部来自服务端：
+// 十一个分区用页内 tab 分域（系统层 / PBC 下钻 / 概念 / 接口 / 事件 / 时序 / AT / 决策记录 /
+// 评测 / 校验，外加分阶段设计与授权入口）。判定全部来自服务端：
 //   - 取哪份契约、哪些块判不了、哪些问题拦哪道闸、四类高风险结论、追溯表，
 //     都读 GET /api/artifacts/ad-design 的字段；
 //   - 按钮能不能点读 actions 与 confirmBlocked，前端不自己判权限；
@@ -39,6 +39,11 @@ import {
   decisionCoverage,
   decisionImpact,
   decisionRows,
+  evaluationDimensions,
+  evaluationReviewForm,
+  evaluationRows,
+  evaluationSummary,
+  reviewSubmittable,
 } from '../adDesign.js';
 
 const props = defineProps({
@@ -52,7 +57,7 @@ const props = defineProps({
   brdVersion: { type: String, default: '' },
 });
 
-// 十个分区 + 分阶段设计入口。label 只回答「这一页看什么」，判定不在这里写。
+// 十一个分区 + 分阶段设计入口。label 只回答「这一页看什么」，判定不在这里写。
 const TABS = [
   { key: 'system', label: '系统层' },
   { key: 'pbc', label: 'PBC 下钻' },
@@ -62,6 +67,7 @@ const TABS = [
   { key: 'sequence', label: '时序' },
   { key: 'at', label: 'AT' },
   { key: 'decisions', label: '决策记录' },
+  { key: 'evaluation', label: '评测' },
   { key: 'check', label: '校验' },
   { key: 'design', label: '分阶段设计 / 授权' },
 ];
@@ -92,6 +98,15 @@ const diff = ref(null);
 const diffError = ref('');
 const brdPick = ref('');
 
+// 评测（T11）：视图、评审表单与提交状态。分数与「能不能构建」全部读服务端，
+// 这里只保存页面输入；evalError 单独放，取不到视图时也要说清是「判不了」。
+const evalView = ref(null);
+const evalError = ref('');
+const evalForm = ref({ rows: [] });
+const evalCaseID = ref('');
+const evalNote = ref('');
+const evalBusy = ref(false);
+
 const source = computed(() => sourceNote(view.value));
 const coverage = computed(() => coverageRows(view.value));
 const actions = computed(() => (view.value && view.value.actions) || {});
@@ -118,6 +133,12 @@ const decIssues = computed(() => (decisions.value && decisions.value.validation)
 const trace = computed(() => traceTable(view.value));
 const apis = computed(() => apiGroups(view.value));
 const events = computed(() => eventGroups(view.value));
+// 评测分区的展示行（T11）：总分 / 八维 / 逐项 / 评审表全部读服务端视图。
+const evalBanner = computed(() => evaluationSummary(evalView.value));
+const evalDims = computed(() => evaluationDimensions(evalView.value));
+const evalRecordRows = computed(() => evaluationRows(evalView.value && evalView.value.record));
+const evalReview = computed(() => evaluationReviewForm(evalView.value));
+const evalSubmit = computed(() => reviewSubmittable(evalView.value, evalForm.value));
 const sysDiagram = computed(() => systemDiagram(view.value));
 const conceptGraph = computed(() => conceptDiagram(view.value));
 const groups = computed(() => (view.value && view.value.pbcGroups) || []);
@@ -177,6 +198,26 @@ async function loadRuns() {
   }
 }
 
+// loadEvaluation 拉评测视图（T11）。取不到时记 evalError，页面显示「判不了」而不是 0 分；
+// 拿到后把评审表单重置成服务端给的现状（上一次的判断原样带回）。
+async function loadEvaluation() {
+  if (!props.unit) {
+    evalView.value = null;
+    evalError.value = '';
+    return;
+  }
+  try {
+    const out = await api.adEvaluation(props.unit);
+    evalView.value = out;
+    evalError.value = '';
+    evalForm.value = evaluationReviewForm(out);
+  } catch (e) {
+    evalView.value = null;
+    evalError.value = e.message;
+    evalForm.value = { rows: [] };
+  }
+}
+
 watch(
   () => [props.unit, S.tick],
   () => { load(); },
@@ -185,6 +226,13 @@ watch(
 watch(
   () => props.project,
   () => { loadRuns(); },
+  { immediate: true },
+);
+// 评测与 AD 视图同源（单元 + 服务端 tick）：S.tick 触发刷新后两份都要重拉，
+// 否则评测分区的版本号会落后于 AD 视图。
+watch(
+  () => [props.unit, S.tick],
+  () => { loadEvaluation(); },
   { immediate: true },
 );
 watch(seqKind, () => {
@@ -305,6 +353,55 @@ function revokeConfirm() {
   const reason = window.prompt('撤销确认的原因（必填）');
   if (!reason) return Promise.resolve();
   return withWrite('已撤销确认', () => api.revokeADConfirm(props.unit, etag(), [], reason, '撤销确认'));
+}
+
+// ---------- 评测（T11） ----------
+//
+// 提交的只有**评审人的判断**：verdict / reason / evidence / objects / blocking / correction。
+// 分数、摘要、评审人签名与独立性都由服务端算与校验，这里不回传（回传也会被忽略）。
+function evalSetVerdict(row, verdict) {
+  row.verdict = verdict;
+}
+
+function evalRowOf(checkID) {
+  return (evalForm.value.rows || []).find((r) => r.checkId === checkID) || null;
+}
+
+function submitEvaluation() {
+  if (!evalView.value || evalBusy.value) return;
+  if (!evalSubmit.value.usable) {
+    toast(evalSubmit.value.reason, 'err');
+    return;
+  }
+  const caseID = (evalCaseID.value || '').trim();
+  if (!caseID) {
+    toast('案件编号必填：评测记录要能对上需求与验收的那一批场景', 'err');
+    return;
+  }
+  const judgments = (evalForm.value.rows || []).map((r) => ({
+    checkId: r.checkId,
+    verdict: r.verdict,
+    reason: r.reason || '',
+    evidence: (r.evidence || '').split(/[；;\n]/).map((s) => s.trim()).filter(Boolean),
+    objects: (r.objects || '').split(/[、,，\s]/).map((s) => s.trim()).filter(Boolean),
+    blocking: !!r.blocking,
+    correction: r.correction || '',
+  }));
+  evalBusy.value = true;
+  api.recordADEvaluation(props.unit, evalView.value.etag, caseID, (evalNote.value || '').trim(), judgments)
+    .then((out) => {
+      toast(`评测已记录：${out.total != null ? out.total.toFixed(2) + ' 分' : '判不了'}${out.passed ? '（通过）' : '（未通过）'}`, out.passed ? 'ok' : 'err');
+    })
+    .catch((e) => {
+      toast(e.message, 'err');
+    })
+    .then(async () => {
+      evalBusy.value = false;
+      await refresh();
+      await load();
+      await loadRuns();
+      await loadEvaluation();
+    });
 }
 
 // objectIDs 列出契约里带稳定 ID 的顶层对象（对象级确认点名用）。
@@ -939,7 +1036,141 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
         </div>
       </section>
 
-      <!-- 9. 校验 -->
+      <!-- 9. 评测（T11） -->
+      <section v-else-if="tab === 'evaluation'" class="ad-sec" data-testid="ad-sec-evaluation">
+        <div v-if="evalError" class="small" style="color: var(--warn-2)" data-testid="ad-evaluation-error">
+          判不了：{{ evalError }}
+        </div>
+        <template v-else>
+          <!-- 横幅：总分 / 结论 / 失效原因。三样都读服务端，页面不重算。 -->
+          <div class="ad-box" :class="evalBanner.known ? '' : 'ad-warn'" data-testid="ad-evaluation-banner">
+            <div class="ad-box-h">
+              独立评测
+              <span class="tag" :class="evalBanner.tone">{{ evalBanner.state }}</span>
+              <span v-if="evalBanner.total != null" class="mono" style="margin-left: 6px" data-testid="ad-evaluation-total">
+                {{ evalBanner.total.toFixed(2) }} 分
+              </span>
+            </div>
+            <div class="small muted" data-testid="ad-evaluation-detail">{{ evalBanner.detail }}</div>
+            <div v-if="evalBanner.stale.length" class="small" style="color: var(--warn-2); margin-top: 4px" data-testid="ad-evaluation-stale">
+              失效：{{ evalBanner.stale.map((s) => s.code + (s.detail ? '（' + s.detail + '）' : '')).join('；') }}
+              — 失效的记录不能用来构建，要按当前版本重评。
+            </div>
+            <div v-if="evalView && evalView.record" class="small muted" style="margin-top: 4px">
+              记录 {{ evalView.record.id }} · 案件 {{ evalView.record.caseId }} ·
+              评审 {{ evalView.record.reviewer.name }}（{{ evalView.record.reviewer.seat }}）·
+              {{ evalView.record.at }}
+            </div>
+            <div v-if="evalView && evalView.record" class="small muted" style="margin-top: 2px">
+              绑定：AD {{ evalView.record.binding.adVersion }} · AT {{ evalView.record.binding.atVersion || '—' }} ·
+              BRD {{ evalView.record.binding.brdVersion || '—' }} ·
+              运行 {{ evalView.designRunId || '判不了' }} · 模型 {{ evalView.model || '判不了' }} ·
+              规范 {{ evalView.specVersion || '判不了' }} · 技能 {{ evalView.skillVersion || '判不了' }}
+            </div>
+          </div>
+
+          <!-- 八维记分条：score / weight 是服务端算好的，进度条只按这两个数画。 -->
+          <div class="ad-box" style="margin-top: 6px" data-testid="ad-evaluation-dimensions">
+            <div class="ad-box-h">八维得分（{{ evalDims.text }}）</div>
+            <div v-if="!evalDims.known" class="small muted">{{ evalDims.text }}</div>
+            <div v-for="d in evalDims.rows" :key="'dim-' + d.key" class="ad-eval-dim" :data-testid="'ad-evaluation-dim-' + d.key">
+              <span class="small" style="width: 84px">{{ d.label }}</span>
+              <span class="ad-bar"><span class="ad-bar-fill" :class="d.excluded ? 's-gray' : d.score >= d.weight ? 's-ok' : 's-warn'" :style="{ width: (d.ratio * 100).toFixed(1) + '%' }" /></span>
+              <span class="mono small" style="width: 92px; text-align: right">
+                {{ d.excluded ? '判不了' : d.score.toFixed(2) + ' / ' + d.weight }}
+              </span>
+              <span class="small muted" style="width: 128px">通过 {{ d.passed }} / 有效 {{ d.effective }}</span>
+            </div>
+          </div>
+
+          <!-- 逐项表：判定、证据、问题对象、扣分与修正结果。 -->
+          <div class="ad-box" style="margin-top: 6px" data-testid="ad-evaluation-items">
+            <div class="ad-box-h">逐项结论（{{ evalRecordRows.text }}）</div>
+            <div v-if="!evalRecordRows.known" class="small muted">{{ evalRecordRows.text }}</div>
+            <table v-else class="ad-table">
+              <thead>
+                <tr><th>项</th><th>判定</th><th>判据</th><th>证据</th><th>问题对象</th><th>扣分</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="r in evalRecordRows.rows" :key="'evi-' + r.checkId" :data-testid="'ad-evaluation-item-' + r.checkId">
+                  <td class="mono">{{ r.checkId }}</td>
+                  <td><span class="tag" :class="r.tone">{{ r.verdictLabel }}</span><span v-if="r.blocking" class="tag t-err" style="margin-left: 4px">阻断</span></td>
+                  <td>{{ r.statement }}<div v-if="r.reason" class="small muted">{{ r.reason }}</div></td>
+                  <td class="small">{{ r.evidence.join('；') || '—' }}</td>
+                  <td class="small">{{ r.objects.join('、') || '—' }}</td>
+                  <td class="mono small">{{ r.deduction.toFixed(2) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- 评审区：只填 review 项。program 项由服务端现跑，不在这里填。 -->
+          <div class="ad-box" style="margin-top: 6px" data-testid="ad-evaluation-review">
+            <div class="ad-box-h">人工评审（{{ evalReview.text }}）</div>
+            <div v-if="evalView && !evalView.canReview" class="small muted" data-testid="ad-evaluation-review-blocked">
+              {{ evalView.reviewBlocked || '当前会话不能落评测记录' }}
+            </div>
+            <div class="row wrap" style="gap: 6px; margin: 6px 0">
+              <input v-model="evalCaseID" class="ad-input" placeholder="案件编号（必填）" data-testid="ad-evaluation-case" />
+              <input v-model="evalNote" class="ad-input" style="flex: 1" placeholder="评审备注（可选）" />
+            </div>
+            <div v-for="(r, n) in evalForm.rows" :key="'evr-' + r.checkId" class="ad-eval-row" :class="{ 's-unjudged': r.unjudged }" :data-testid="'ad-evaluation-review-' + r.checkId">
+              <div class="row wrap" style="gap: 6px; align-items: center">
+                <span class="mono small">{{ r.checkId }}</span>
+                <span v-if="r.statement" class="small" style="flex: 1">{{ r.statement }}</span>
+                <button
+                  v-for="v in ['pass', 'fail', 'na']"
+                  :key="'evv-' + r.checkId + '-' + v"
+                  type="button"
+                  class="btn tiny"
+                  :class="{ primary: r.verdict === v }"
+                  :disabled="evalBusy || !evalView.canReview"
+                  @click="evalSetVerdict(evalForm.rows[n], v)"
+                >{{ v === 'pass' ? '通过' : v === 'fail' ? '不通过' : '不适用' }}</button>
+                <span v-if="r.unjudged" class="tag t-warn" style="font-size: 9px">未核实（计 0 分）</span>
+                <label class="small muted" style="margin-left: auto">
+                  <input v-model="r.blocking" type="checkbox" :disabled="evalBusy || !evalView.canReview" /> 标阻断
+                </label>
+              </div>
+              <input v-model="r.reason" class="ad-input" style="width: 100%; margin-top: 4px" :placeholder="r.verdict === 'na' ? '不适用的理由（必填）' : '判断理由（不通过必填）'" />
+              <input v-model="r.evidence" class="ad-input" style="width: 100%; margin-top: 4px" placeholder="证据（分号分隔：需求号 / 文档 / 对象）" />
+              <input v-model="r.correction" class="ad-input" style="width: 100%; margin-top: 4px" placeholder="修正结果（可选）" />
+            </div>
+            <div class="row wrap" style="gap: 6px; margin-top: 6px">
+              <button class="btn small primary" :disabled="evalBusy || !evalSubmit.usable" data-testid="ad-evaluation-submit" @click="submitEvaluation">
+                提交评审
+              </button>
+              <span class="small muted" data-testid="ad-evaluation-submit-reason">
+                {{ evalSubmit.usable ? '提交后由服务端现跑程序项并计分' : evalSubmit.reason }}
+              </span>
+            </div>
+          </div>
+
+          <!-- 只读核对清单：条目、模式、证据来源都来自服务端（并入 GET，不另开接口）。 -->
+          <div class="ad-box" style="margin-top: 6px" data-testid="ad-evaluation-checks">
+            <div class="ad-box-h">核对清单（{{ (evalView && evalView.checks ? evalView.checks.length : 0) }} 项，只读）</div>
+            <div v-for="ch in (evalView && evalView.checks) || []" :key="'evc-' + ch.id" class="ad-eval-check">
+              <span class="mono small">{{ ch.id }}</span>
+              <span class="tag" :class="ch.mode === 'program' ? 't-gray' : 't-warn'" style="font-size: 9px">{{ ch.mode === 'program' ? '程序' : '评审' }}</span>
+              <span class="small" style="flex: 1">{{ ch.statement }}</span>
+              <span class="small muted">{{ ch.evidence }}</span>
+            </div>
+          </div>
+
+          <!-- 历史记录：只读，重评是再追加一条，不改旧记录。 -->
+          <div v-if="evalView && evalView.history && evalView.history.length > 1" class="ad-box" style="margin-top: 6px" data-testid="ad-evaluation-history">
+            <div class="ad-box-h">评测历史（{{ evalView.history.length }} 条，只追加）</div>
+            <div v-for="h in evalView.history" :key="'evh-' + h.id" class="ad-issue">
+              <span class="mono small">{{ h.id }}</span>
+              <span class="tag" :class="h.passed ? 't-ok' : 't-err'" style="font-size: 9px">{{ h.passed ? '通过' : '未通过' }}</span>
+              <span class="mono small">{{ h.total.toFixed(2) }} 分</span>
+              <span class="small muted">{{ h.caseId }} · {{ h.reviewer.name }}（{{ h.reviewer.seat }}）· {{ h.at }}</span>
+            </div>
+          </div>
+        </template>
+      </section>
+
+      <!-- 10. 校验 -->
       <section v-else-if="tab === 'check'" class="ad-sec" data-testid="ad-sec-check">
         <div class="small muted" style="margin-bottom: 6px">{{ gates.text }}</div>
         <div class="row wrap" style="gap: 6px; margin-bottom: 6px">
@@ -977,7 +1208,7 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
         </div>
       </section>
 
-      <!-- 10. 分阶段设计 / 授权 -->
+      <!-- 11. 分阶段设计 / 授权 -->
       <section v-else-if="tab === 'design'" class="ad-sec" data-testid="ad-sec-design">
         <div class="ad-box" data-testid="ad-authorization">
           <div class="ad-box-h">授权 · <span class="tag" :class="authInfo.tone">{{ authInfo.state }}</span></div>
@@ -1247,6 +1478,49 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
 }
 .ad-gap {
   color: var(--warn-2);
+}
+/* 评测分区（T11）：记分条只按服务端给的 score/weight 画宽度，
+   颜色只区分「拿满」「没拿满」「整维判不了」，不做别的判定。 */
+.ad-eval-dim {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 0;
+}
+.ad-bar {
+  flex: 1;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--bg-inset);
+  border: 1px solid var(--line-e);
+  overflow: hidden;
+}
+.ad-bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--warn-2);
+}
+.ad-bar-fill.s-ok {
+  background: var(--ok-2, var(--line-ok3));
+}
+.ad-bar-fill.s-gray {
+  background: var(--tx-7);
+}
+.ad-eval-row {
+  border-top: 1px dashed var(--line-a);
+  padding: 6px 0;
+}
+.ad-eval-row.s-unjudged {
+  background: var(--bg-warn-soft2);
+  border-radius: 8px;
+  padding: 6px;
+}
+.ad-eval-check {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 3px 0;
+  border-top: 1px dashed var(--line-a);
 }
 .ad-issue {
   display: flex;

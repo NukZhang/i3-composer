@@ -721,6 +721,17 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ expected, note }),
     }),
+  // AD 设计独立评测（Gitee #IL48ZS T11）：
+  //   - 读：八维记分卡、逐项结论、失效状态与「能不能构建」；
+  //   - 写：评审人只提交判断（verdict / 理由 / 证据 / 案例 ID），
+  //     分数、摘要、独立性与席位一律从服务端读。
+  adEvaluation: (pbc, signal) =>
+    request('/api/artifacts/ad-evaluation' + q(pbc), { signal, cache: 'no-store' }),
+  recordADEvaluation: (pbc, expected, caseId, note, judgments) =>
+    request('/api/artifacts/ad-evaluation' + q(pbc), {
+      method: 'POST',
+      body: JSON.stringify({ caseId, note, expected, judgments }),
+    }),
   // 分阶段架构设计（Gitee #IL48ZS T3 / P4）：启动 / 读取 / 取消 / 差异预览。
   startDesignRun: (project, body) =>
     request('/api/projects/' + encodeURIComponent(project) + '/design/runs', postJSON(body || {})),

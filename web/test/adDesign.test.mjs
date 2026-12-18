@@ -16,10 +16,15 @@ import {
   diffRows,
   drawerPatch,
   erDiagram,
+  evaluationDimensions,
+  evaluationReviewForm,
+  evaluationRows,
+  evaluationSummary,
   eventGroups,
   gateSummary,
   grantRows,
   riskTable,
+  reviewSubmittable,
   runSummary,
   sequenceSource,
   severityText,
@@ -489,4 +494,191 @@ test('decisionImpact 三态：有变化 / 没有变化 / 判不了', () => {
 
   const missing = decisionImpact(null);
   assert.equal(missing.known, false);
+});
+
+// ---------- 评测（Gitee #IL48ZS T11） ----------
+//
+// 一条硬规则：页面不自己算总分。下面刻意让 dimensions 的得分之和与 record.total 对不上，
+// 断言 evaluationSummary 用的是服务端 total，而不是把八维加起来——页面自己算就会露馅。
+
+function evaluationSample() {
+  return {
+    unit: 'bpa',
+    version: '1.0.2',
+    etag: '1.0.2@abc#1',
+    available: true,
+    checks: [
+      { id: 'COV-01', dimension: 'coverage', statement: '每条 BRD 需求都有承接', mode: 'program', evidence: 'ValidateADDesignStage(B)' },
+      { id: 'STR-01', dimension: 'strategic', statement: '限界上下文边界讲得清', mode: 'review', evidence: '限界上下文与 PBC 的对应表' },
+    ],
+    dimensions: [
+      { key: 'coverage', label: '需求覆盖', weight: 20, score: 20, passed: 5, effective: 5, total: 5 },
+      { key: 'strategic', label: '战略设计', weight: 15, score: 7.5, passed: 1, effective: 2, total: 2 },
+      { key: 'tactical', label: '战术设计', weight: 15, score: 0, passed: 0, effective: 0, total: 3, excluded: true },
+    ],
+    record: {
+      id: 'EV-bpa-1',
+      unit: 'bpa',
+      caseId: 'case-001',
+      binding: { adVersion: '1.0.2', adDigest: 'aaa', atVersion: 'AT-3', atDigest: 'bbb', brdVersion: 'B-2', brdDigest: 'ccc', grantId: 'G-1', authorizationDigest: 'ddd' },
+      reviewer: { name: '李四', seat: 'SA', at: '2026-12-18 10:00:00', signed: true },
+      // 服务端给的总分是 88.5：八维之和只有 27.5，页面若自己加就会显示 27.5。
+      total: 88.5,
+      totalRaw: 88.47,
+      passed: false,
+      items: [
+        { checkId: 'COV-01', dimension: 'coverage', statement: '每条 BRD 需求都有承接', mode: 'program', verdict: 'pass', weight: 4, score: 4, evidence: ['REQ-001 @ requirements[0]'] },
+        { checkId: 'STR-01', dimension: 'strategic', statement: '限界上下文边界讲得清', mode: 'review', verdict: 'fail', weight: 7.5, score: 0, evidence: ['ADR-002'], objects: ['PBC-002'], reason: '边界与需求冲突', correction: '拆出子域' },
+        { checkId: 'TAC-01', dimension: 'tactical', statement: '聚合不变量写清', mode: 'program', verdict: 'unknown', weight: 5, score: 0, reason: '判不了：没有聚合' },
+      ],
+      blocking: [{ code: 'API_DIRECTION_MISSING', path: 'apis[0].direction', text: '接口没标方向', program: true }],
+      unverified: ['TAC-01'],
+      reasons: ['EVAL_SCORE_BELOW', 'EVAL_UNKNOWN_ITEMS'],
+      at: '2026-12-18 10:00:00',
+    },
+    history: [],
+    gate: { applicable: true, passed: false, detail: '88.50 分，低于 90', stale: [] },
+    judgments: [
+      { checkId: 'STR-01', verdict: 'fail', reason: '边界与需求冲突', evidence: ['ADR-002'] },
+      { checkId: 'TAC-02', verdict: 'unknown' },
+    ],
+    unjudged: ['TAC-02'],
+    canReview: true,
+    reviewBlocked: '',
+    summary: '不可构建：88.50 分，低于 90，另有 1 项未核实',
+    designRunId: 'run-7',
+    model: 'm-1',
+    specVersion: 'v3.2',
+    skillVersion: 'skill-2',
+  };
+}
+
+test('evaluationSummary 只读服务端总分与结论，不自己加八维', () => {
+  const sum = evaluationSummary(evaluationSample());
+  assert.equal(sum.known, true);
+  assert.equal(sum.total, 88.5, '页面必须用服务端 total，而不是把维度加起来');
+  assert.equal(sum.passed, false);
+  assert.equal(sum.state, '不可构建');
+  assert.equal(sum.tone, 't-err');
+  assert.equal(sum.blocking, 1);
+  assert.deepEqual(sum.unverified, ['TAC-01']);
+  assert.match(sum.detail, /88\.50/);
+
+  // 通过时结论翻成「可构建」，total 仍是服务端的数。
+  const ok = evaluationSample();
+  ok.gate = { applicable: true, passed: true, stale: [] };
+  ok.record.passed = true;
+  ok.total = 92;
+  ok.record.blocking = [];
+  ok.record.unverified = [];
+  const passed = evaluationSummary(ok);
+  assert.equal(passed.state, '可构建');
+  assert.equal(passed.tone, 't-ok');
+  assert.equal(passed.total, 92);
+});
+
+test('evaluationSummary 判不了给 unknown，不显示 0 分', () => {
+  const na = evaluationSummary({ available: false, reason: '旧五块契约不适用评测' });
+  assert.equal(na.known, false);
+  assert.equal(na.total, null, '判不了不能显示 0 分');
+  assert.equal(na.state, '判不了');
+  assert.match(na.detail, /旧五块/);
+
+  const none = evaluationSummary(null);
+  assert.equal(none.known, false);
+  assert.equal(none.total, null);
+  assert.equal(none.state, '判不了');
+});
+
+test('evaluationSummary 带出失效原因（失效横幅读服务端 stale）', () => {
+  const stale = evaluationSample();
+  stale.gate = {
+    applicable: true,
+    passed: false,
+    stale: [{ code: 'EVAL_STALE_AD', recorded: 'aaa', current: 'zzz', detail: 'AD 结构摘要变了' }],
+    detail: 'AD 结构摘要变了，评测失效',
+  };
+  const sum = evaluationSummary(stale);
+  assert.equal(sum.known, true);
+  assert.equal(sum.state, '不可构建');
+  assert.equal(sum.stale.length, 1);
+  assert.equal(sum.stale[0].code, 'EVAL_STALE_AD');
+  assert.match(sum.detail, /EVAL_STALE_AD/);
+});
+
+test('evaluationDimensions 按服务端得分画条，整维判不了标 excluded', () => {
+  const dims = evaluationDimensions(evaluationSample());
+  assert.equal(dims.known, true);
+  assert.equal(dims.rows.length, 3);
+  assert.equal(dims.rows[0].score, 20);
+  assert.equal(dims.rows[0].ratio, 1);
+  assert.equal(dims.rows[1].score, 7.5);
+  assert.equal(dims.rows[1].ratio, 0.5);
+  assert.equal(dims.rows[2].excluded, true, '整维不适用要显式标出来');
+  assert.match(dims.rows[2].text, /判不了/);
+
+  const unknown = evaluationDimensions(null);
+  assert.equal(unknown.known, false);
+  assert.equal(unknown.unknown, 'unknown');
+  assert.match(unknown.text, /判不了/);
+});
+
+test('evaluationRows 逐项表：未核实高亮、扣分按判定算、na 不扣', () => {
+  const rows = evaluationRows(evaluationSample().record);
+  assert.equal(rows.known, true);
+  assert.equal(rows.rows.length, 3);
+  assert.equal(rows.unknownCount, 1);
+  assert.equal(rows.rows[0].verdictLabel, '通过');
+  assert.equal(rows.rows[0].tone, 't-ok');
+  assert.equal(rows.rows[1].verdictLabel, '不通过');
+  assert.equal(rows.rows[1].deduction, 7.5);
+  assert.deepEqual(rows.rows[1].objects, ['PBC-002']);
+  assert.equal(rows.rows[2].verdict, 'unknown');
+  assert.equal(rows.rows[2].tone, 't-warn', '未核实必须高亮成待办，不能当通过');
+  assert.match(rows.text, /1 项未核实/);
+
+  const na = evaluationRows({ items: [{ checkId: 'PHY-01', verdict: 'na', weight: 10, score: 0 }] });
+  assert.equal(na.rows[0].deduction, 0, '不适用不在有效项里，不该算扣分');
+
+  const none = evaluationRows(null);
+  assert.equal(none.known, false);
+  assert.match(none.text, /判不了/);
+});
+
+test('evaluationReviewForm 只给 review 项，判据从服务端清单取', () => {
+  const form = evaluationReviewForm(evaluationSample());
+  assert.equal(form.rows.length, 2);
+  assert.equal(form.rows[0].checkId, 'STR-01');
+  assert.equal(form.rows[0].statement, '限界上下文边界讲得清');
+  assert.equal(form.rows[0].unjudged, false);
+  assert.equal(form.rows[1].verdict, 'unknown');
+  assert.equal(form.rows[1].unjudged, true, '未给结论的项要高亮');
+  assert.deepEqual(form.unjudged, ['TAC-02']);
+  assert.match(form.text, /2 项需评审/);
+});
+
+test('reviewSubmittable 不可构建/未签名/有未核实项时禁用按钮', () => {
+  const view = evaluationSample();
+  const form = evaluationReviewForm(view);
+  assert.equal(reviewSubmittable(view, form).usable, false);
+  assert.match(reviewSubmittable(view, form).reason, /1 项还没有结论/);
+  assert.deepEqual(reviewSubmittable(view, form).pending, ['TAC-02']);
+
+  // 结论补齐后可以提交。
+  const filled = evaluationReviewForm(view);
+  filled.rows[1].verdict = 'pass';
+  assert.equal(reviewSubmittable(view, filled).usable, true);
+
+  // 未签名会话：服务端 canReview=false，按钮灰掉并给出服务端的原因。
+  const unsigned = evaluationSample();
+  unsigned.canReview = false;
+  unsigned.reviewBlocked = '当前会话没有签名';
+  const blocked = reviewSubmittable(unsigned, filled);
+  assert.equal(blocked.usable, false);
+  assert.match(blocked.reason, /没有签名/);
+
+  // 判不了的对象：不能提交，且原因不是「0 分」。
+  const missing = reviewSubmittable({ available: false, reason: '旧五块契约' }, filled);
+  assert.equal(missing.usable, false);
+  assert.match(missing.reason, /没有可评测的对象/);
 });

@@ -11,7 +11,7 @@ import (
 )
 
 func (p *Pipeline) JavaStoryCode(ctx context.Context, in wf.GenerationInput) (map[string]string, []string, error) {
-	if err := authorizationRefusal(in); err != nil {
+	if err := generationRefusal(in); err != nil {
 		return nil, nil, err
 	}
 	if in.Story == nil {

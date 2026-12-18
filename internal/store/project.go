@@ -69,6 +69,10 @@ type View struct {
 	// 它是从同一批事实里算出来的派生结论，塞进 View 的 JSON 会让每个读视图的
 	// 响应都背上一份授权历史，也让「View 的字节」多一个需要兼容的字段。
 	adAuth *ADAuthorizationView
+
+	// adEvals 是本账上的 AD 评测重放（Gitee #IL48ZS T11）。与 adAuth 同理：
+	// 它是从同一批事实里算出来的派生结论，不序列化，旧账本字节不变。
+	adEvals *ADEvaluationView
 }
 
 type itemReviewTrack struct {
@@ -664,6 +668,13 @@ func Project(pbc string, facts []Fact) (*View, error) {
 		return nil, err
 	}
 	v.adAuth = auth
+	// 评测投影同理：读坏了要如实报，不能当成「没有评测」——那会把写坏的账本
+	// 读成「这一版还没评」，构建前置的拒绝理由就变成了一条假原因。
+	evals, err := ProjectADEvaluations(facts, pbc)
+	if err != nil {
+		return nil, err
+	}
+	v.adEvals = evals
 	return v, nil
 }
 
@@ -679,6 +690,20 @@ func (v *View) ADAuthorizations() *ADAuthorizationView {
 		return &ADAuthorizationView{Grants: []domain.ADAuthorization{}, Revokes: []domain.ADAuthorizationRevocation{}}
 	}
 	return v.adAuth
+}
+
+// ADEvaluations 取本账上的 AD 评测重放结果（Gitee #IL48ZS T11）。
+//
+// 永远返回非 nil：没有评测事实时是一份空历史（Records 为空切片），
+// 构建前置据此判「没有评测记录」。
+func (v *View) ADEvaluations() *ADEvaluationView {
+	if v == nil {
+		return &ADEvaluationView{Records: []domain.ADEvaluation{}}
+	}
+	if v.adEvals == nil {
+		return &ADEvaluationView{Records: []domain.ADEvaluation{}}
+	}
+	return v.adEvals
 }
 
 // LatestArtifactFactSeq 区分旧账本上可能同号的制品版本。

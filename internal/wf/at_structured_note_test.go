@@ -80,6 +80,10 @@ func TestGenArtifactsRecordsStructuredATNote(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// 口径变更（Gitee #IL48ZS T11）：v2 设计的生成多了评测前置，本用例只验 AT 的
+	// 渲染来源，所以这里补一条**通过的评测事实**；它不是放宽判据——不给评测仍然被拦，
+	// 那条拦截由 internal/wf/ad_evaluation_test.go 单独守。
+	seedPassingEvaluation(t, log, "build-accept", c)
 	exec := &atRecordingExecutor{}
 	acts := &wf.Activities{D: wf.Deps{Log: log, Exec: exec}}
 	unit := wf.UnitInfo{ID: "build-accept", Name: "完工验收", Kind: "pbc"}

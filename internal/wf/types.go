@@ -52,6 +52,16 @@ type GenerationInput struct {
 	ProtoDigest        string
 	ProtoFileName      string
 	Story              *StoryGenerationInput
+	// EvalRecords / EvalBinding 是评测依据（Gitee #IL48ZS T11）：Activity 从账本读出，
+	// 交给执行侧用同一个领域函数再判一次（见 pipeline.generationRefusal）。
+	EvalRecords []domain.ADEvaluation      `json:"evalRecords,omitempty"`
+	EvalBinding domain.ADEvaluationBinding `json:"evalBinding,omitempty"`
+	// EvalGate 是发起端已经算出的评测/授权结论（Gitee #IL48ZS T11）。
+	//
+	// 为什么放进输入而不是让执行侧自己再读一遍：评审记录与 AD 版本线在单元账本上，
+	// 而执行侧拿到的是账本投影；发起端读的是那一份权威账本，结论原样带过来。
+	// 没有它时 activity 自己按同一个领域函数重算（见 Activities.ADGenerationBlock）。
+	EvalGate *domain.DesignIssue `json:"evalGate,omitempty"`
 }
 
 // StoryGenerationInput pins Code to the materials at admission. Only versions
