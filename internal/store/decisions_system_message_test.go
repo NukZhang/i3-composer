@@ -46,7 +46,7 @@ func TestDecisionSystemMessageIsQueuedAndDistinguishable(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ResolveDecision(t.Context(), sessionID, "D-1", domain.DecisionApproved, "BA", "差异已核对"); err != nil {
+	if _, err := s.ResolveDecision(t.Context(), sessionID, "D-1", domain.DecisionApproved, "BA", "差异已核对", ""); err != nil {
 		t.Fatal(err)
 	}
 	recordSystemCue(t, s, sessionID, "cue-1", SessionSystemMessage{
@@ -86,7 +86,7 @@ func TestDecisionSystemMessageReplayRejectsImpostors(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ResolveDecision(t.Context(), sessionID, "D-1", domain.DecisionApproved, "BA", "差异已核对"); err != nil {
+	if _, err := s.ResolveDecision(t.Context(), sessionID, "D-1", domain.DecisionApproved, "BA", "差异已核对", ""); err != nil {
 		t.Fatal(err)
 	}
 	body := []byte("伪造")
@@ -114,7 +114,7 @@ func TestDecisionSystemMessageReplayRejectsImpostors(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.ResolveDecision(t.Context(), sessionID, "D-1", domain.DecisionApproved, "BA", "差异已核对"); err != nil {
+			if _, err := s.ResolveDecision(t.Context(), sessionID, "D-1", domain.DecisionApproved, "BA", "差异已核对", ""); err != nil {
 				t.Fatal(err)
 			}
 			message := base
@@ -157,7 +157,7 @@ func TestPostDecisionSystemMessageGuards(t *testing.T) {
 	}
 
 	// 2. 正常落一条，同一决策再播报一遍：拒绝，账本不变。
-	if _, err := s.ResolveDecision(t.Context(), sessionID, "D-1", domain.DecisionApproved, "BA", "差异已核对"); err != nil {
+	if _, err := s.ResolveDecision(t.Context(), sessionID, "D-1", domain.DecisionApproved, "BA", "差异已核对", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.PostDecisionSystemMessage(t.Context(), sessionID, message); err != nil {
@@ -181,7 +181,7 @@ func TestDecisionInContinuationTurnStopsAutoContinue(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ResolveDecision(t.Context(), sessionID, "D-1", domain.DecisionApproved, "BA", "先批"); err != nil {
+	if _, err := s.ResolveDecision(t.Context(), sessionID, "D-1", domain.DecisionApproved, "BA", "先批", ""); err != nil {
 		t.Fatal(err)
 	}
 	recordSystemCue(t, s, sessionID, "cue-1", SessionSystemMessage{
@@ -208,7 +208,7 @@ func TestDecisionInContinuationTurnStopsAutoContinue(t *testing.T) {
 		SessionTurnFailure{MessageID: "cue-1", Code: "SESSION_DRAFT_FAILED"}, AppendCondition{AfterSeq: view.Seq}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ResolveDecision(t.Context(), sessionID, "D-2", domain.DecisionApproved, "BA", "再批一次"); err != nil {
+	if _, err := s.ResolveDecision(t.Context(), sessionID, "D-2", domain.DecisionApproved, "BA", "再批一次", ""); err != nil {
 		t.Fatal(err)
 	}
 	before := len(mustLoad(t, s, sessionID))
@@ -271,7 +271,7 @@ func TestSystemMessageDoesNotChangeOldLedgerReplay(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ResolveDecision(t.Context(), sessionID, "D-1", domain.DecisionApproved, "BA", "差异已核对"); err != nil {
+	if _, err := s.ResolveDecision(t.Context(), sessionID, "D-1", domain.DecisionApproved, "BA", "差异已核对", ""); err != nil {
 		t.Fatal(err)
 	}
 	view := sessionDecisionView(t, s, sessionID)

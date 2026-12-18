@@ -55,6 +55,19 @@ func resolveGate(t *testing.T, s *Server, sessionID, decisionID string, role Rol
 	return out
 }
 
+// resolveGateWithOption 走真实路由批准一张带选项的卡，并把选中的 optionKey 一起送出去。
+func resolveGateWithOption(t *testing.T, s *Server, sessionID, decisionID, optionKey string) map[string]any {
+	t.Helper()
+	body := `{"decision":"approve","note":"核对无误","optionKey":"` + optionKey + `"}`
+	res := nativeSessionRequest(s, http.MethodPost, "/api/sessions/"+sessionID+"/decisions/"+decisionID+"/resolve", body, RoleSA)
+	requireSessionResponse(t, res, http.StatusOK)
+	var out map[string]any
+	if err := json.Unmarshal(res.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
 // gateDecisionID 从工具回执里取决策号；没有就失败（工具本该挂卡却回了一个普通结果）。
 func gateDecisionID(t *testing.T, out superAgentToolOutcome) string {
 	t.Helper()
@@ -73,6 +86,20 @@ func gateDecisionID(t *testing.T, out superAgentToolOutcome) string {
 func sessionFactCount(t *testing.T, s *Server, sessionID string) int {
 	t.Helper()
 	return len(sessionPilotFacts(t, s.Log, sessionID))
+}
+
+// decisionRecordOf 重新重放会话账本，取一条决策的当前投影。
+func decisionRecordOf(t *testing.T, s *Server, sessionID, decisionID string) *domain.DecisionRecord {
+	t.Helper()
+	view, err := s.loadAgentSession(t.Context(), sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := view.FindDecision(decisionID)
+	if record == nil {
+		t.Fatalf("会话里没有决策 %s", decisionID)
+	}
+	return record
 }
 
 func appendBRDDraft(t *testing.T, s *Server, proj, version, state, text string) {
@@ -415,7 +442,8 @@ func TestSuperAgentProposeReleaseApprovedCreatesBatch(t *testing.T) {
 	gateReleaseServer(t, s, "rel1")
 	req := domain.ProjectSessionRun{SessionID: sessID, ProjectID: "p1", Role: "SA"}
 
-	out, err := s.toolProposeRelease(t.Context(), req, `{"proj":"p1","env":"UAT","units":["rel1"],"mode":"full"}`)
+	// 环境不再是工具参数（Gitee #IL41ZX）：工具只把四个环境摆成卡片选项。
+	out, err := s.toolProposeRelease(t.Context(), req, `{"proj":"p1","units":["rel1"],"mode":"full"}`)
 	if err != nil {
 		t.Fatalf("发布提案失败：%v", err)
 	}
@@ -423,11 +451,16 @@ func TestSuperAgentProposeReleaseApprovedCreatesBatch(t *testing.T) {
 	if out.NavTarget == nil || out.NavTarget.View != "orch" || out.NavTarget.ProjectID != "p1" {
 		t.Fatalf("发布提案应把用户领到发布编排页：%+v", out.NavTarget)
 	}
+	payload, _ := out.Payload.(map[string]any)
+	options, _ := payload["options"].([]domain.DecisionOption)
+	if len(options) != len(ReleaseEnvs) {
+		t.Fatalf("发布卡应摆出 %d 个环境选项：%+v", len(ReleaseEnvs), payload)
+	}
 	if n := countFacts(t, s, releasesLog, store.FactReleaseBatch); n != 0 {
 		t.Fatalf("批准之前不得产生批次：%d", n)
 	}
 
-	result := resolveGate(t, s, sessID, decisionID, RoleSA, true)
+	result := resolveGateWithOption(t, s, sessID, decisionID, "uat")
 	exec, _ := result["executionResult"].(map[string]any)
 	if exec == nil || exec["ok"] != true {
 		t.Fatalf("批准后应真实执行：%+v", result)
@@ -440,7 +473,7 @@ func TestSuperAgentProposeReleaseApprovedCreatesBatch(t *testing.T) {
 	if batchID == "" {
 		t.Fatalf("回执应带批次号：%+v", data)
 	}
-	// 与发布编排页同一个投影：批次里锁着 rel1 的 tag 与 digest。
+	// 与发布编排页同一个投影：批次里锁着 rel1 的 tag 与 digest，环境是人在卡上选的那个。
 	rv, err := s.loadReleases(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -448,6 +481,113 @@ func TestSuperAgentProposeReleaseApprovedCreatesBatch(t *testing.T) {
 	if len(rv.Batches) != 1 || rv.Batches[0].ID != batchID || rv.Batches[0].Env != "UAT" ||
 		len(rv.Batches[0].Units) != 1 || rv.Batches[0].Units[0].Tag != "v1.0.0" {
 		t.Fatalf("批次投影与编排页不一致：%+v", rv.Batches)
+	}
+	// 结论里要留下「选了哪一项」：账本事后要能回答发的是哪个环境，不用去猜正文。
+	record := decisionRecordOf(t, s, sessID, decisionID)
+	if record.OptionKey != "uat" || record.Resolution != domain.DecisionApproved {
+		t.Fatalf("结论应记下选中的环境：%+v", record)
+	}
+}
+
+// TestSuperAgentProposeReleaseRejectsEnvArg 钉住「环境不由工具决定」：
+// 传了 env 就明确拒绝并说明该由人选，而不是悄悄忽略或替人选。
+func TestSuperAgentProposeReleaseRejectsEnvArg(t *testing.T) {
+	s, _, sessID := gateFixture(t)
+	gateReleaseServer(t, s, "rel1")
+	beforeSession := sessionFactCount(t, s, sessID)
+	_, err := s.toolProposeRelease(t.Context(), domain.ProjectSessionRun{SessionID: sessID, ProjectID: "p1", Role: "SA"},
+		`{"proj":"p1","env":"UAT","units":["rel1"]}`)
+	if err == nil || !strings.Contains(err.Error(), "不要传 env") {
+		t.Fatalf("传 env 时应被拒并说明环境由人选，实际 %v", err)
+	}
+	if sessionFactCount(t, s, sessID) != beforeSession {
+		t.Fatal("被拒的提案不得挂卡")
+	}
+}
+
+// TestSuperAgentProposeReleaseOptionsPickBranch 钉住「选项决定走哪个分支」：
+// 同一批单元、同一张卡结构，选哪一项就落哪个环境的批次。
+// 这一条是「optionKey 真的进了执行分支」的证据，不只是「记了一个字段」。
+//
+// 只取 SIT / UAT：预发与生产在发布入口还要 Git 评审证据，那是发布闸门本身的事，
+// 本用例要验的是「选项 → 环境」这一段。
+func TestSuperAgentProposeReleaseOptionsPickBranch(t *testing.T) {
+	for _, tt := range []struct {
+		option string
+		env    string
+	}{
+		{"sit", "SIT"},
+		{"uat", "UAT"},
+	} {
+		t.Run(tt.option, func(t *testing.T) {
+			s, _, sessID := gateFixture(t)
+			gateReleaseServer(t, s, "rel1")
+			req := domain.ProjectSessionRun{SessionID: sessID, ProjectID: "p1", Role: "SA"}
+			out, err := s.toolProposeRelease(t.Context(), req, `{"proj":"p1","units":["rel1"],"mode":"full"}`)
+			if err != nil {
+				t.Fatalf("发布提案失败：%v", err)
+			}
+			decisionID := gateDecisionID(t, out)
+			result := resolveGateWithOption(t, s, sessID, decisionID, tt.option)
+			exec, _ := result["executionResult"].(map[string]any)
+			if exec == nil || exec["ok"] != true {
+				t.Fatalf("批准后应真实执行：%+v", result)
+			}
+			rv, err := s.loadReleases(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rv.Batches) != 1 || rv.Batches[0].Env != tt.env {
+				t.Fatalf("选 %s 应落一个 %s 批次：%+v", tt.option, tt.env, rv.Batches)
+			}
+		})
+	}
+}
+
+// TestSuperAgentProposeReleaseOptionsUnknownKeyRejected 核对「卡上没有的选项一律拒绝」：
+// 直接调 store 写一条带陌生 key 的结论会被拒，账本里不会多出 decision.resolved，
+// 也不会有任何批次。
+func TestSuperAgentProposeReleaseOptionsUnknownKeyRejected(t *testing.T) {
+	s, _, sessID := gateFixture(t)
+	gateReleaseServer(t, s, "rel1")
+	out, err := s.toolProposeRelease(t.Context(), domain.ProjectSessionRun{SessionID: sessID, ProjectID: "p1", Role: "SA"},
+		`{"proj":"p1","units":["rel1"],"mode":"full"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decisionID := gateDecisionID(t, out)
+	before := sessionFactCount(t, s, sessID)
+	if _, err := s.Log.ResolveDecision(t.Context(), sessID, decisionID, domain.DecisionApproved, "SA", "选了火星", "mars"); err == nil {
+		t.Fatal("卡上没有的选项应被拒绝")
+	}
+	if sessionFactCount(t, s, sessID) != before {
+		t.Fatal("被拒的拍板不得落任何事实")
+	}
+	if n := countFacts(t, s, releasesLog, store.FactReleaseBatch); n != 0 {
+		t.Fatalf("被拒的拍板不得产生批次：%d", n)
+	}
+}
+
+// TestSuperAgentProposeReleaseProdOptionMapsToProduction 核对「选 prod 就走生产」：
+// 生产比 SIT/UAT 多一道 Git 评审闸门，夹具没有评审证据，所以这里期望的执行结果是
+// 「被生产闸门挡下」——错误里点名的环境必须是「生产」，说明 optionKey 确实映射到了发布入口。
+func TestSuperAgentProposeReleaseProdOptionMapsToProduction(t *testing.T) {
+	s, _, sessID := gateFixture(t)
+	gateReleaseServer(t, s, "rel1")
+	out, err := s.toolProposeRelease(t.Context(), domain.ProjectSessionRun{SessionID: sessID, ProjectID: "p1", Role: "SA"},
+		`{"proj":"p1","units":["rel1"],"mode":"full"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decisionID := gateDecisionID(t, out)
+	result := resolveGateWithOption(t, s, sessID, decisionID, "prod")
+	exec, _ := result["executionResult"].(map[string]any)
+	summary, _ := exec["summary"].(string)
+	if exec == nil || !strings.Contains(summary, "生产") {
+		t.Fatalf("选 prod 应把环境映射成「生产」再走发布入口：%+v", result)
+	}
+	if n := countFacts(t, s, releasesLog, store.FactReleaseBatch); n != 0 {
+		t.Fatalf("被闸门挡下不应产生批次：%d", n)
 	}
 }
 
@@ -458,7 +598,7 @@ func TestSuperAgentProposeReleaseRefusedWithoutActTag(t *testing.T) {
 	before := len(mustFacts(t, s, releasesLog))
 	beforeSession := sessionFactCount(t, s, sessID)
 	_, err := s.toolProposeRelease(t.Context(), domain.ProjectSessionRun{SessionID: sessID, ProjectID: "p1"},
-		`{"proj":"p1","env":"UAT","units":["rel1"]}`)
+		`{"proj":"p1","units":["rel1"]}`)
 	if err == nil || !strings.Contains(err.Error(), "ActTag") {
 		t.Fatalf("没有 ActTag 时应如实拒绝，实际 %v", err)
 	}
@@ -478,19 +618,15 @@ func TestSuperAgentProposeReleaseBlockedByPreconditions(t *testing.T) {
 	req := domain.ProjectSessionRun{SessionID: sessID, ProjectID: "p1", Role: "SA"}
 
 	beforeSession := sessionFactCount(t, s, sessID)
-	if _, err := s.toolProposeRelease(t.Context(), req, `{"proj":"p1","env":"生产","units":["rel2"]}`); err == nil ||
+	if _, err := s.toolProposeRelease(t.Context(), req, `{"proj":"p1","units":["rel2"]}`); err == nil ||
 		!strings.Contains(err.Error(), "tag") {
 		t.Fatalf("没打 tag 的单元应被拒并点名 tag，实际 %v", err)
 	}
-	if _, err := s.toolProposeRelease(t.Context(), req, `{"proj":"p1","env":"火星","units":["rel1"]}`); err == nil ||
-		!strings.Contains(err.Error(), "SIT") {
-		t.Fatalf("非法环境应被拒并给出可选值，实际 %v", err)
-	}
-	if _, err := s.toolProposeRelease(t.Context(), req, `{"proj":"p1","env":"UAT","units":[]}`); err == nil ||
+	if _, err := s.toolProposeRelease(t.Context(), req, `{"proj":"p1","units":[]}`); err == nil ||
 		!strings.Contains(err.Error(), "units") {
 		t.Fatalf("空单元清单应被拒，实际 %v", err)
 	}
-	if _, err := s.toolProposeRelease(t.Context(), req, `{"proj":"p1","env":"UAT","units":["rel1"],"mode":"gray","canary":{"batches":[{"units":["rel1"]}]}}`); err == nil ||
+	if _, err := s.toolProposeRelease(t.Context(), req, `{"proj":"p1","units":["rel1"],"mode":"gray","canary":{"batches":[{"units":["rel1"]}]}}`); err == nil ||
 		!strings.Contains(err.Error(), "两批") {
 		t.Fatalf("单批灰度应被拒并说明至少要两批，实际 %v", err)
 	}

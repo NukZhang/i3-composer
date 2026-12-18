@@ -156,7 +156,7 @@ func TestShadowCountsHumanInterventionsFromDecisions(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Log.ResolveDecision(t.Context(), sessionID, "D-1", domain.DecisionApproved, "SA", "差异已核对"); err != nil {
+	if _, err := s.Log.ResolveDecision(t.Context(), sessionID, "D-1", domain.DecisionApproved, "SA", "差异已核对", ""); err != nil {
 		t.Fatal(err)
 	}
 	run := shadowSample("base-1", "task-1", domain.ShadowBaseline, domain.ShadowFailed, 0, 1000)

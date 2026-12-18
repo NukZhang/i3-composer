@@ -65,13 +65,28 @@ var decisionEvidenceKinds = map[string]bool{
 
 var decisionIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$`)
 var decisionEvidenceKey = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$`)
+var decisionOptionKey = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}$`)
+
+// 选项文案上限：标签是按钮上的一行字，描述是一句补充。超过就不是选项，是段落。
+const (
+	maxDecisionOptionLabel       = 60
+	maxDecisionOptionDescription = 500
+)
 
 // maxDecisionQuestion / maxDecisionEvidence 防止一次提问把账本撑大：证据是引用，不是正文。
 const (
 	maxDecisionQuestion      = 2000
 	maxDecisionEvidence      = 16
 	maxDecisionTimeoutMinute = 1440
+	// maxDecisionOptions 限制一张卡能摆几个选项：选项是「从几个可行方案里挑一个」，
+	// 超过十几个说明这件事还没归纳清楚，该拆成多张卡或先写进问题正文。
+	maxDecisionOptions = 12
 )
+
+// ErrDecisionOption 是「这次拍板带的选项与卡上可选项对不上」。
+// 单独一个哨兵而不是并进 ErrDecisionResolveForbidden：选错键是参数问题（400），
+// 越权/非法结论才是权限问题（403），BFF 要给两种状态码，不能混成一个。
+var ErrDecisionOption = errors.New("决策选项不合法")
 
 // DecisionEvidence 是一条证据引用。只存种类、标识与内容摘要：
 // 正文留在产物仓库或 Git 那边，账本不重复存一份，避免两处真相。
@@ -95,6 +110,76 @@ func (e DecisionEvidence) Valid() bool {
 	return err == nil && hexPart == strings.ToLower(hexPart)
 }
 
+// DecisionOption 是拍板卡上的一个可选项（Gitee #IL41ZX）。
+//
+// 为什么要有它：有些决策天然是多选一（发布到哪个环境、给哪一版打 tag），
+// 只给「批准 / 驳回」两个按钮时，模型只能把选择塞进问题正文里让人打字回答，
+// 等于绕过了卡片——人打的字既没有稳定标识，也没法被重放复核。
+//
+// Key 是稳定标识：落账本、走执行分支都用它，不随 Label 改名而变；
+// Label 给人看，Description 可选，补一句「选它意味着什么」。
+type DecisionOption struct {
+	Key         string `json:"key"`
+	Label       string `json:"label"`
+	Description string `json:"description,omitempty"`
+}
+
+// Valid 判一个选项能不能上卡：键要稳定可读、标签不能空。
+func (o DecisionOption) Valid() bool {
+	return decisionOptionKey.MatchString(o.Key) && strings.TrimSpace(o.Label) != "" &&
+		len([]rune(o.Label)) <= maxDecisionOptionLabel &&
+		len([]rune(o.Description)) <= maxDecisionOptionDescription
+}
+
+// validateOptions 判一组选项能不能上卡：数量、逐项合法、键在同一张卡里唯一。
+//
+// 重复键一律报错而不是静默去重：静默去重会让「执行分支按 key 分派」悄悄少掉一个
+// 调用方以为存在的选择，人看到四个按钮却只有三个能走到，比直接拒绝难查得多。
+func validateOptions(options []DecisionOption) error {
+	if len(options) == 0 {
+		return nil
+	}
+	if len(options) > maxDecisionOptions {
+		return fmt.Errorf("一张卡最多 %d 个可选项，收到 %d 个", maxDecisionOptions, len(options))
+	}
+	seen := make(map[string]bool, len(options))
+	for i, o := range options {
+		if strings.TrimSpace(o.Key) == "" {
+			return fmt.Errorf("第 %d 个可选项缺少 key", i+1)
+		}
+		if !o.Valid() {
+			return fmt.Errorf("可选项 %q 不合法：key 需为 1–64 字节的字母数字标识，label 需为 1–%d 字，description 不超过 %d 字",
+				o.Key, maxDecisionOptionLabel, maxDecisionOptionDescription)
+		}
+		if seen[o.Key] {
+			return fmt.Errorf("可选项 key %q 在同一张卡里重复", o.Key)
+		}
+		seen[o.Key] = true
+	}
+	return nil
+}
+
+// HasOptions 表示这张卡要在人面前摆出多个选项。
+func (d DecisionRecord) HasOptions() bool { return len(d.Options) > 0 }
+
+// FindOption 按 key 找卡上的选项。找不到返回 nil，调用方据此拒绝而不是猜。
+func (d DecisionRecord) FindOption(key string) *DecisionOption {
+	for i := range d.Options {
+		if d.Options[i].Key == key {
+			return &d.Options[i]
+		}
+	}
+	return nil
+}
+
+// OptionLabel 给已选中的选项一个人话名字；只用于拼接给人看与给模型读的正文。
+func (d DecisionRecord) OptionLabel() string {
+	if opt := d.FindOption(d.OptionKey); opt != nil {
+		return opt.Label
+	}
+	return d.OptionKey
+}
+
 // DecisionRequest 是一次拍板请求（写入账本前先过这里）。
 //
 // DispatchID 不在这里：它由会话绑定派生，调用方不能自带一个别的 dispatch 号来「借道」拍板。
@@ -105,6 +190,9 @@ type DecisionRequest struct {
 	Question       string             `json:"question"`
 	Evidence       []DecisionEvidence `json:"evidence,omitempty"`
 	TimeoutMinutes int                `json:"timeoutMinutes,omitempty"`
+	// Options 是这张卡的可选项（Gitee #IL41ZX）。omitempty 是硬要求：
+	// 老账本里的请求没有这一项，重放后再序列化不能凭空多出 "options":null。
+	Options []DecisionOption `json:"options,omitempty"`
 	// ActionKind / ActionPayload / Meta 为 P0-2 拍板通过后的自动动作执行预留结构化契约，缺省省略以兼容旧账本。
 	ActionKind    string          `json:"actionKind,omitempty"`
 	ActionPayload json.RawMessage `json:"actionPayload,omitempty"`
@@ -175,6 +263,11 @@ func (r DecisionRequest) Validate() error {
 	if r.TimeoutMinutes < 0 || r.TimeoutMinutes > maxDecisionTimeoutMinute {
 		return fmt.Errorf("时限需在 0 到 %d 分钟之间", maxDecisionTimeoutMinute)
 	}
+	// 选项在写账之前就判：空的 key、重复的 key 都不会被静默接受，
+	// 否则执行分支按 key 分派时会碰上一张「有两个同名按钮」的卡。
+	if err := validateOptions(r.Options); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -192,11 +285,18 @@ type DecisionRecord struct {
 	RequestedAt    string             `json:"requestedAt"`
 	RequestedBy    string             `json:"requestedBy"`
 	TimeoutMinutes int                `json:"timeoutMinutes,omitempty"`
-	Resolution     string             `json:"resolution,omitempty"`
-	Reason         string             `json:"reason,omitempty"`
-	By             string             `json:"by,omitempty"`
-	ResolvedAt     string             `json:"resolvedAt,omitempty"`
-	ExpiredPolicy  string             `json:"expiredPolicy,omitempty"`
+	// Options 是这张卡摆给人选的可选项（Gitee #IL41ZX）。omitempty 是硬要求：
+	// 老账本里的决策没有这一项，重放后再序列化不能凭空多出 "options":null，
+	// 否则老账本的字节表示会变（宪法 II：旧事实按原样重放）。
+	Options       []DecisionOption `json:"options,omitempty"`
+	Resolution    string           `json:"resolution,omitempty"`
+	Reason        string           `json:"reason,omitempty"`
+	By            string           `json:"by,omitempty"`
+	ResolvedAt    string           `json:"resolvedAt,omitempty"`
+	ExpiredPolicy string           `json:"expiredPolicy,omitempty"`
+	// OptionKey 是「选中的是哪一个选项」，只在有 Options 的卡被批准时非空。
+	// 它同样落进事实：事后要能回答「当时选的是哪一项」，而不是从理由正文去猜。
+	OptionKey string `json:"optionKey,omitempty"`
 	// Auto 为真表示这条结论不是人下的（L0 的自动结论或 L1 的到期继续）。
 	Auto          bool            `json:"auto,omitempty"`
 	ActionKind    string          `json:"actionKind,omitempty"`
@@ -224,7 +324,11 @@ func (d DecisionRecord) Informing() bool {
 //   - 只有 L2 能被人拍板；L0 出生即已决，L1 只能到期继续，都不接受人工结论；
 //   - 人只能是四种工作台角色，SuperAgent / i3-pipeline 这类 Agent actor 一律拒绝；
 //   - 结论只能是 approved / rejected，且必须写明理由（谁决定、为什么，事后要能复核）。
-func (d DecisionRecord) AcceptResolve(resolution, actor, reason string) error {
+//
+// optionKey 是本次拍板选中的选项（Gitee #IL41ZX），规则只有一条、不两头都行：
+// 有 Options 的卡，批准时必须带一个卡上真实存在的 optionKey；驳回时不带；
+// 无 Options 的老卡，optionKey 必须为空——带了就拒绝，防止前端新代码打老账本时行为漂移。
+func (d DecisionRecord) AcceptResolve(resolution, actor, reason, optionKey string) error {
 	if d.Level != DecisionLevelApprove {
 		return fmt.Errorf("%s 决策不接受人工拍板：L0 出生即已决，L1 只允许到期继续", d.Level)
 	}
@@ -239,6 +343,35 @@ func (d DecisionRecord) AcceptResolve(resolution, actor, reason string) error {
 	}
 	if strings.TrimSpace(reason) == "" {
 		return errors.New("拍板必须写明理由")
+	}
+	return d.AcceptOption(resolution, optionKey)
+}
+
+// AcceptOption 判这一次拍板带的选项能不能落到这条决策上。
+//
+// 单独拆出来是为了让「选错键」能给出自己的哨兵（domain.ErrDecisionOption）：
+// BFF 要把它映射成 400，而不是把越权那一条 403 一起套上去。
+// 规则两侧都不留模糊：有选项的卡不许「批准但不选」，没选项的卡不许「凭空选一个」。
+func (d DecisionRecord) AcceptOption(resolution, optionKey string) error {
+	key := strings.TrimSpace(optionKey)
+	if !d.HasOptions() {
+		if key != "" {
+			return fmt.Errorf("%w：这张卡没有可选项，不接受 optionKey %q", ErrDecisionOption, key)
+		}
+		return nil
+	}
+	// 驳回就是「哪一项都不选」：带 key 会让账本同时记下「拒绝」和「选了某一项」。
+	if resolution == DecisionRejected {
+		if key != "" {
+			return fmt.Errorf("%w：驳回不选任何选项，不接受 optionKey %q", ErrDecisionOption, key)
+		}
+		return nil
+	}
+	if key == "" {
+		return fmt.Errorf("%w：这张卡有 %d 个可选项，批准时必须写明选了哪一个", ErrDecisionOption, len(d.Options))
+	}
+	if d.FindOption(key) == nil {
+		return fmt.Errorf("%w：卡上没有选项 %q", ErrDecisionOption, key)
 	}
 	return nil
 }

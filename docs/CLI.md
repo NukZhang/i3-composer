@@ -28,8 +28,8 @@ go build -o /tmp/i3 ./cmd/i3
 | `i3 run start --project P --unit U --generation G` | `POST …/backlog-generations/{gen}/run-plan` → `POST …/runs` | 先用 run-plan 读到确认版本，再发起；`--plan` 只预览，`--environment` 只收 `dev`/`test` |
 | `i3 run watch [--project P] [--follow 2s]` | `GET /api/live` | ISS-07 在跑投影：阶段、执行者、已耗时、等待对象；执行者未知写「判不了」 |
 | `i3 run facts --unit U [--limit N]` | `GET /api/facts?pbc=` | 账本事实投影（seq / at / type / actor） |
-| `i3 run decide --dispatch super-<会话>` | `GET /api/dispatches/{id}/decisions` | 只列待拍板项 |
-| `i3 run decide … --decision D --resolution approved --reason 理由` | `POST …/decisions/{D}/resolve` | 落人工结论；`by` 只取服务端会话，命令行不传 |
+| `i3 run decide --dispatch super-<会话>` | `GET /api/dispatches/{id}/decisions` | 只列待拍板项；`OPTIONS` 列给出多选项卡的可选 key |
+| `i3 run decide … --decision D --resolution approved --reason 理由 [--option key]` | `POST …/decisions/{D}/resolve` | 落人工结论；`by` 只取服务端会话，命令行不传。有选项的卡批准时必须带 `--option`，没有选项的卡不能带 |
 
 `--json` 打印服务端原始 JSON。退出码：`2` 参数写错，`1` 服务端拒绝或连不上，`0` 成功。
 

@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { api } from '../api.js';
 import { S } from '../store.js';
-import { decisionChanges, decisionResolutionError } from '../decision.js';
+import { decisionChanges, decisionResolutionError, decisionOptions, optionTestId, resolvePayload } from '../decision.js';
 import { icon } from '../icons.js';
 
 const props = defineProps({
@@ -124,6 +124,20 @@ function shortDigest(digest) {
   return s.length > 16 ? s.slice(0, 16) + '…' : s;
 }
 
+// hasOptions 判这张卡是不是多选一（Gitee #IL41ZX）。
+// 有选项时按钮由选项生成，没有时仍是原来的「批准 / 驳回」两个按钮——
+// 老账本没有 options 字段，读出来是 undefined，走的还是老路径。
+function hasOptions(decision) {
+  return decisionOptions(decision).length > 0;
+}
+
+// optionLabelOf 把已选中的 optionKey 还原成中文标签；找不到就显示 key 本身（不猜）。
+function optionLabelOf(decision) {
+  const key = decision?.optionKey;
+  if (!key) return '';
+  return decisionOptions(decision).find((o) => o.key === key)?.label || key;
+}
+
 watch(
   () => [pendingCount.value, decisions.value.length],
   ([pending, total]) => {
@@ -161,26 +175,29 @@ async function refresh() {
   }
 }
 
-async function resolve(decision, resolution) {
+async function resolve(decision, resolution, optionKey = '') {
   if (resolving.value || readError.value || !projection.value?.canResolve || !decision.blocking) return;
   const { id } = decision;
   const targetDispatch = effectiveDispatchId.value;
   const rawNote = String(reasons[id] || '').trim();
   // 后端 domain.DecisionRecord.AcceptResolve 要求非空 reason；允许用户留空备注并自动补齐默认说明。
+  const optionLabel = optionKey
+    ? (decisionOptions(decision).find((o) => o.key === optionKey)?.label || optionKey)
+    : '';
   const finalReason = rawNote || (resolution === 'approved'
-    ? (decision.actionKind ? `确认批准执行（${actionKindLabel(decision.actionKind)}）` : '工作台确认批准')
+    ? (decision.actionKind ? `确认批准执行（${actionKindLabel(decision.actionKind)}）` : '工作台确认批准') +
+      (optionLabel ? `，选中：${optionLabel}` : '')
     : '工作台驳回该拍板请求');
 
   resolving.value = id;
-  resolvingAction.value = resolution;
+  // 选项按钮与「批准」共用同一个进行中标记，但文案要能区分是哪一项在提交。
+  resolvingAction.value = resolution === 'approved' && optionKey ? optionTestId(optionKey) : resolution;
   delete errors[id];
   try {
-    const receipt = await api.resolveSessionDecision(targetDispatch, id, {
-      resolution,
-      reason: finalReason,
-    });
+    const receipt = await api.resolveSessionDecision(targetDispatch, id, resolvePayload(decision, resolution, finalReason, optionKey));
     if (receipt?.dispatchId !== targetDispatch || receipt.decision?.id !== id ||
-        receipt.decision.state !== 'resolved' || receipt.decision.resolution !== resolution) {
+        receipt.decision.state !== 'resolved' || receipt.decision.resolution !== resolution ||
+        (optionKey && receipt.decision.optionKey !== optionKey)) {
       throw new Error('拍板回执无法核对。');
     }
     const executionResult = receipt.executionResult
@@ -301,12 +318,14 @@ onUnmounted(() => {
           </span>
         </div>
 
-        <!-- 待拍板动作区：可选备注 + 「批准执行」/「驳回」 -->
+        <!-- 待拍板动作区：可选备注 + 按钮组 -->
+        <!-- 有选项时按钮由选项生成（Gitee #IL41ZX）；没有选项时保持原来的「批准执行」/「驳回」两个按钮，
+             testid 一字不改——已有页面测试与验收脚本都按这两个 id 找按钮。 -->
         <template v-if="decision.blocking">
           <form
             v-if="projection?.canResolve && !readError"
             class="decision-form"
-            @submit.prevent="resolve(decision, 'approved')"
+            @submit.prevent="hasOptions(decision) ? undefined : resolve(decision, 'approved')"
           >
             <input
               v-model="reasons[decision.id]"
@@ -318,8 +337,35 @@ onUnmounted(() => {
               :disabled="!!resolving"
               :aria-label="'拍板备注 ' + decision.id"
             />
+            <div v-if="hasOptions(decision)" class="decision-options" role="group" :aria-label="'拍板选项 ' + decision.id">
+              <p class="small muted decision-options-hint">这项决定要在下列选项中选一个，点哪一项就按哪一项执行。</p>
+              <div class="decision-option-btns">
+                <button
+                  v-for="option in decisionOptions(decision)"
+                  :key="option.key"
+                  type="button"
+                  class="btn small primary decision-option-btn"
+                  :data-testid="optionTestId(option.key)"
+                  :title="option.description || option.label"
+                  :disabled="!!resolving"
+                  @click="resolve(decision, 'approved', option.key)"
+                >
+                  <span v-if="resolving === decision.id && resolvingAction === optionTestId(option.key)">提交中…</span>
+                  <span v-else>{{ option.label }}</span>
+                </button>
+              </div>
+              <p
+                v-for="option in decisionOptions(decision)"
+                v-show="option.description"
+                :key="'desc-' + option.key"
+                class="small muted decision-option-desc"
+              >
+                {{ option.label }}：{{ option.description }}
+              </p>
+            </div>
             <div class="decision-btns">
               <button
+                v-if="!hasOptions(decision)"
                 type="submit"
                 class="btn small primary"
                 data-testid="decision-approve-btn"
@@ -345,9 +391,11 @@ onUnmounted(() => {
           </p>
         </template>
 
-        <!-- 已拍板结论 -->
+        <!-- 已拍板结论：有选项的卡把「选了哪一项」一并写出来（Gitee #IL41ZX）。 -->
         <p v-else class="small decision-resolved-line" role="status">
-          {{ decision.resolution === 'approved' ? '已批准' : '已驳回' }} · {{ decision.by }} · {{ decision.reason }}
+          {{ decision.resolution === 'approved' ? '已批准' : '已驳回' }}<template
+            v-if="decision.resolution === 'approved' && decision.optionKey"
+          >（选中：{{ optionLabelOf(decision) }}）</template> · {{ decision.by }} · {{ decision.reason }}
         </p>
 
         <!-- 后端返回的自动动作执行结果（executionResult.summary） -->
@@ -540,6 +588,32 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+/* 多选项决策卡（Gitee #IL41ZX）：选项按钮一行排开，窄屏自动换行。 */
+.decision-options {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.decision-options-hint {
+  margin: 0;
+}
+
+.decision-option-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.decision-option-btn {
+  min-width: 72px;
+}
+
+.decision-option-desc {
+  margin: 0;
+  line-height: 1.45;
 }
 
 .decision-resolved-line {

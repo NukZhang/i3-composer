@@ -34,9 +34,12 @@ type agentSessionDecisionInput struct {
 	// Evidence 是引用而非正文：种类、标识、内容摘要。正文留在产物仓库或 Git。
 	Evidence       []domain.DecisionEvidence `json:"evidence"`
 	TimeoutMinutes int                       `json:"timeoutMinutes"`
-	ActionKind     string                    `json:"actionKind,omitempty"`
-	ActionPayload  json.RawMessage           `json:"actionPayload,omitempty"`
-	Meta           map[string]any            `json:"meta,omitempty"`
+	// Options 是这张卡摆给人选的可选项（Gitee #IL41ZX）：有它就渲染多个选项按钮，
+	// 没有就还是原来的「批准 / 驳回」两个按钮。
+	Options       []domain.DecisionOption `json:"options,omitempty"`
+	ActionKind    string                  `json:"actionKind,omitempty"`
+	ActionPayload json.RawMessage         `json:"actionPayload,omitempty"`
+	Meta          map[string]any          `json:"meta,omitempty"`
 	// By 只用于识别「客户端想代填拍板人」。非空即拒；空值等价于没传。
 	By string `json:"by"`
 }
@@ -46,6 +49,9 @@ type agentSessionDecisionResolveInput struct {
 	Decision   string `json:"decision,omitempty"`
 	Reason     string `json:"reason"`
 	Note       string `json:"note,omitempty"`
+	// OptionKey 是这次拍板选中的选项（Gitee #IL41ZX）。字段名与 DecisionOption.Key 对齐，
+	// 前端点哪个按钮就送哪个 key。有选项的卡必须给，没有选项的卡必须不给。
+	OptionKey string `json:"optionKey,omitempty"`
 	// By 同上：结论的执行者只能来自服务端会话。
 	By string `json:"by"`
 }
@@ -203,7 +209,7 @@ func (s *Server) handleRequestAgentSessionDecision(w http.ResponseWriter, r *htt
 	}
 	req := domain.DecisionRequest{
 		ID: in.ID, Level: in.Level, Question: in.Question,
-		Evidence: in.Evidence, TimeoutMinutes: in.TimeoutMinutes,
+		Evidence: in.Evidence, TimeoutMinutes: in.TimeoutMinutes, Options: in.Options,
 		ActionKind: in.ActionKind, ActionPayload: in.ActionPayload, Meta: in.Meta,
 	}
 	_, err = s.Log.RequestDecision(r.Context(), sessionID, c.Role.String(), req)
@@ -265,7 +271,10 @@ func (s *Server) handleResolveAgentSessionDecision(w http.ResponseWriter, r *htt
 	// 演示模式走网关主体，与试点一致要求 reason，L2 结论不能缺人工依据（评审 P2-1）。
 	resolution, reason := in.normalized(s.agentSessions.native)
 	decisionID := r.PathValue("decisionID")
-	_, err = s.Log.ResolveDecision(r.Context(), sessionID, decisionID, resolution, c.Role.String(), reason)
+	// optionKey 原样交给 store：哪里合法由 domain.DecisionRecord.AcceptOption 一处判，
+	// 这里不先猜。选错键在追加之前被拒（400），账本一条不留。
+	optionKey := strings.TrimSpace(in.OptionKey)
+	_, err = s.Log.ResolveDecision(r.Context(), sessionID, decisionID, resolution, c.Role.String(), reason, optionKey)
 	if err != nil {
 		return writeDecisionStoreError(w, err)
 	}
@@ -279,6 +288,7 @@ func (s *Server) handleResolveAgentSessionDecision(w http.ResponseWriter, r *htt
 	}
 	s.notifyNativeSession(sessionID, projectID, store.FactDecisionResolved, map[string]any{
 		"decisionId": record.ID, "resolution": record.Resolution, "by": record.By,
+		"optionKey": record.OptionKey,
 	})
 	resp := map[string]any{
 		"dispatchId": sessionDispatchIDOf(view), "decision": toDecisionView(*record),
@@ -349,6 +359,9 @@ func writeDecisionStoreError(w http.ResponseWriter, err error) error {
 		writeDecisionProblem(w, http.StatusNotFound, "DECISION_NOT_FOUND", err.Error())
 	case errors.Is(err, store.ErrDecisionClosed):
 		writeDecisionProblem(w, http.StatusConflict, "DECISION_CLOSED", err.Error())
+	case errors.Is(err, store.ErrDecisionOptionInvalid):
+		// 选错键是参数问题：说清楚卡上有什么，账本没有变化。
+		writeDecisionProblem(w, http.StatusBadRequest, "DECISION_OPTION_INVALID", err.Error())
 	case errors.Is(err, store.ErrDecisionResolveForbidden):
 		writeDecisionProblem(w, http.StatusForbidden, "DECISION_RESOLVE_FORBIDDEN", err.Error())
 	case errors.Is(err, store.ErrDecisionExpireForbidden):
@@ -470,7 +483,13 @@ func decisionContinuationText(record domain.DecisionRecord, execResult *decision
 	var b strings.Builder
 	switch {
 	case record.Resolution == domain.DecisionApproved && action != "":
-		b.WriteString("你批准了「" + question + "」（动作 " + action + "），")
+		b.WriteString("你批准了「" + question + "」")
+		// 有选项的卡要说清「选了哪一项」：模型据此换分支，也让人回看时不必点开详情。
+		// key 一并写出来：模型下一轮要用它拼参数，只给中文标签还得再翻译回去。
+		if record.OptionKey != "" {
+			b.WriteString("（选中：" + record.OptionLabel() + "（" + record.OptionKey + "））")
+		}
+		b.WriteString("（动作 " + action + "），")
 		if execResult == nil {
 			b.WriteString("执行结果：未执行（决策没有可执行的业务动作）。")
 		} else if execResult.OK {
@@ -484,7 +503,11 @@ func decisionContinuationText(record domain.DecisionRecord, execResult *decision
 			b.WriteString("执行失败：" + msg)
 		}
 	case record.Resolution == domain.DecisionApproved:
-		b.WriteString("你批准了「" + question + "」，理由：" + compactSessionSummary(record.Reason, 200) + "。")
+		b.WriteString("你批准了「" + question + "」")
+		if record.OptionKey != "" {
+			b.WriteString("（选中：" + record.OptionLabel() + "（" + record.OptionKey + "））")
+		}
+		b.WriteString("，理由：" + compactSessionSummary(record.Reason, 200) + "。")
 	case record.Resolution == domain.DecisionRejected:
 		b.WriteString("你驳回了「" + question + "」，理由：" + compactSessionSummary(record.Reason, 200) + "。")
 	default:

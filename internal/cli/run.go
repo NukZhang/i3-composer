@@ -309,7 +309,9 @@ type decideCmd struct {
 	decisionID string
 	resolution string
 	reason     string
-	asJSON     bool
+	// optionKey 是这次拍板选中的选项（Gitee #IL41ZX）：有选项的卡必须给，没有选项的卡不能给。
+	optionKey string
+	asJSON    bool
 }
 
 func (c *decideCmd) bind(fs *flag.FlagSet) {
@@ -317,6 +319,7 @@ func (c *decideCmd) bind(fs *flag.FlagSet) {
 	fs.StringVar(&c.decisionID, "decision", "", "要拍板的决策 id；不给就只列待拍板项")
 	fs.StringVar(&c.resolution, "resolution", "", "结论：approved 或 rejected")
 	fs.StringVar(&c.reason, "reason", "", "拍板理由（服务端要求必填）")
+	fs.StringVar(&c.optionKey, "option", "", "选中的选项 key；卡片列表的 OPTIONS 列给出可选值，有选项时批准必填")
 	fs.BoolVar(&c.asJSON, "json", false, "打印服务端原始 JSON")
 }
 
@@ -343,8 +346,12 @@ func (c *decideCmd) execute(ctx context.Context, cl *client, out io.Writer) erro
 	if strings.TrimSpace(c.reason) == "" {
 		return usagef("拍板必须带 --reason：结论要能复核")
 	}
-	// 请求体只有结论与理由：拍板人由服务端会话决定（带 by 会被服务端按身份冒认拒掉）。
+	// 请求体只有结论、理由与选中项：拍板人由服务端会话决定（带 by 会被服务端按身份冒认拒掉）。
 	body := map[string]string{"resolution": c.resolution, "reason": c.reason}
+	// 只有真的选了某一项才带 optionKey：空串会让服务端按「老卡带 optionKey」拒绝。
+	if key := strings.TrimSpace(c.optionKey); key != "" {
+		body["optionKey"] = key
+	}
 	var result decisionResolveView
 	if err := cl.do(ctx, "POST", path+"/"+url.PathEscape(c.decisionID)+"/resolve", nil, body, &result); err != nil {
 		return err
@@ -365,10 +372,11 @@ func writeDecisions(out io.Writer, list decisionsView) {
 		return
 	}
 	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tLEVEL\tSTATE\tBLOCKING\tINFORMING\tQUESTION")
+	fmt.Fprintln(tw, "ID\tLEVEL\tSTATE\tBLOCKING\tINFORMING\tOPTIONS\tQUESTION")
 	for _, d := range list.Decisions {
 		// 分级与是否阻塞只看服务端给的 blocking / informing，命令行不按动作名再推一遍。
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", d.ID, d.Level, d.State, yesNo(d.Blocking), yesNo(d.Informing), d.Question)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", d.ID, d.Level, d.State, yesNo(d.Blocking), yesNo(d.Informing),
+			cmpOr(d.optionKeys(), "-"), d.Question)
 	}
 	_ = tw.Flush()
 }
@@ -525,4 +533,28 @@ type decisionView struct {
 	By         string `json:"by"`
 	Blocking   bool   `json:"blocking"`
 	Informing  bool   `json:"informing"`
+	// OptionKey 是已选中的选项（Gitee #IL41ZX）；老卡没有这一项。
+	OptionKey string `json:"optionKey"`
+	// Options 是这张卡的可选项；列表里把 key 列出来，人才能在命令行上选。
+	Options []struct {
+		Key   string `json:"key"`
+		Label string `json:"label"`
+	} `json:"options"`
+}
+
+// optionKeys 把可选项拼成一行给人看：`sit（SIT）/ prod（生产）`。
+// 没有选项时返回空串，列表里那一列也就空着——与老账本的呈现一致。
+func (d decisionView) optionKeys() string {
+	if len(d.Options) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(d.Options))
+	for _, o := range d.Options {
+		if o.Label != "" && o.Label != o.Key {
+			parts = append(parts, o.Key+"（"+o.Label+"）")
+			continue
+		}
+		parts = append(parts, o.Key)
+	}
+	return strings.Join(parts, " / ")
 }

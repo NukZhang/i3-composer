@@ -53,6 +53,11 @@ var (
 	ErrDecisionClosed = errors.New("决策已不在等待状态")
 	// ErrDecisionResolveForbidden 是「这次拍板不合法」：非 L2、非真人角色、结论取值不对或没写理由。
 	ErrDecisionResolveForbidden = errors.New("决策不接受这次拍板")
+	// ErrDecisionOptionInvalid 是「这次拍板选的选项不合法」（Gitee #IL41ZX）：
+	// 有选项却没选、选了卡上没有的键，或没有选项的卡却带了键。它发生在追加之前，
+	// 账本一条不留；与越权分开，是因为它该回 400 而不是 403。
+	// 直接复用 domain 的哨兵：规则的唯一出处是 domain.AcceptOption，store 不再另造一个同义错误。
+	ErrDecisionOptionInvalid = domain.ErrDecisionOption
 	// ErrDecisionExpireForbidden 是「这次到期处置不合法」：L2 超时不得自动继续。
 	ErrDecisionExpireForbidden = errors.New("决策不接受这次到期处置")
 	// ErrSessionAutoContinueClosed 表示「这一轮已经续过了」（Gitee #IL41ZH）：
@@ -68,15 +73,20 @@ type decisionRequestPayload struct {
 	Question       string                    `json:"question"`
 	Evidence       []domain.DecisionEvidence `json:"evidence,omitempty"`
 	TimeoutMinutes int                       `json:"timeoutMinutes,omitempty"`
-	ActionKind     string                    `json:"actionKind,omitempty"`
-	ActionPayload  json.RawMessage           `json:"actionPayload,omitempty"`
-	Meta           map[string]any            `json:"meta,omitempty"`
+	// Options 只在有选项时出现（Gitee #IL41ZX）：老账本没有这一项，重放后重序列化
+	// 不能多出 "options":null，否则同一份旧事实的字节表示会变。
+	Options       []domain.DecisionOption `json:"options,omitempty"`
+	ActionKind    string                  `json:"actionKind,omitempty"`
+	ActionPayload json.RawMessage         `json:"actionPayload,omitempty"`
+	Meta          map[string]any          `json:"meta,omitempty"`
 }
 
 type decisionResolvePayload struct {
 	ID         string `json:"id"`
 	Resolution string `json:"resolution"`
 	Reason     string `json:"reason"`
+	// OptionKey 是这次拍板选中的选项；老账本里的结论事实没有这一项。
+	OptionKey string `json:"optionKey,omitempty"`
 }
 
 type decisionExpirePayload struct {
@@ -125,7 +135,7 @@ func (v *SessionView) projectDecision(f Fact) error {
 			return decisionError(f)
 		}
 		req := domain.DecisionRequest{ID: p.ID, Level: p.Level, Question: p.Question,
-			Evidence: p.Evidence, TimeoutMinutes: p.TimeoutMinutes,
+			Evidence: p.Evidence, TimeoutMinutes: p.TimeoutMinutes, Options: p.Options,
 			ActionKind: p.ActionKind, ActionPayload: p.ActionPayload, Meta: p.Meta}
 		if err := req.Validate(); err != nil {
 			return decisionError(f)
@@ -133,7 +143,7 @@ func (v *SessionView) projectDecision(f Fact) error {
 		record := domain.DecisionRecord{
 			Seq: f.Seq, ID: p.ID, DispatchID: p.DispatchID, Level: p.Level, Question: p.Question,
 			Evidence: p.Evidence, State: domain.DecisionWaiting, RequestedAt: f.At,
-			RequestedBy: f.Actor, TimeoutMinutes: p.TimeoutMinutes,
+			RequestedBy: f.Actor, TimeoutMinutes: p.TimeoutMinutes, Options: p.Options,
 			ActionKind: p.ActionKind, ActionPayload: p.ActionPayload, Meta: p.Meta,
 			// 提出时正在执行的那条排队消息若由决策结论派生，这张卡属于「续跑轮里提出来的」：
 			// 它再被拍板或到期时不再自动续（Gitee #IL41ZH）。判据取投影里的消息出处，不猜正文。
@@ -156,11 +166,12 @@ func (v *SessionView) projectDecision(f Fact) error {
 		}
 		// by 只能取事实的 actor（服务端会话写入）。这里再判一次，是为了让手写进账本的
 		// 「superagent 拍板」在读的时候就被识别成无效事实，而不是被读成一个通过的结论。
-		if err := record.AcceptResolve(p.Resolution, f.Actor, p.Reason); err != nil {
+		// 选项同理再判一次：事实里带的 optionKey 若不在这张卡上，重放必须报错而不是记成已决。
+		if err := record.AcceptResolve(p.Resolution, f.Actor, p.Reason, p.OptionKey); err != nil {
 			return decisionError(f)
 		}
 		record.State, record.Resolution, record.Reason = domain.DecisionResolved, p.Resolution, p.Reason
-		record.By, record.ResolvedAt = f.Actor, f.At
+		record.By, record.ResolvedAt, record.OptionKey = f.Actor, f.At, p.OptionKey
 		v.appendDecisionEvent(f, *record)
 	case FactDecisionExpired:
 		var p decisionExpirePayload
@@ -235,6 +246,7 @@ func (s *Store) RequestDecision(ctx context.Context, sessionID, actor string, re
 		payload := decisionRequestPayload{
 			ID: req.ID, DispatchID: dispatchID, Level: req.Level,
 			Question: req.Question, Evidence: req.Evidence, TimeoutMinutes: req.TimeoutMinutes,
+			Options:   req.Options,
 			ActionKind: req.ActionKind, ActionPayload: req.ActionPayload, Meta: req.Meta,
 		}
 		f, err := s.AppendOp(ctx, SessionLedger(sessionID), "decision/"+req.ID, FactDecisionRequested, actor, payload,
@@ -260,8 +272,23 @@ func (s *Store) RequestDecision(ctx context.Context, sessionID, actor string, re
 func submittedAs(record *domain.DecisionRecord, req domain.DecisionRequest) bool {
 	return record.Level == req.Level && record.Question == req.Question &&
 		record.TimeoutMinutes == req.TimeoutMinutes && sameDecisionEvidence(record.Evidence, req.Evidence) &&
+		sameDecisionOptions(record.Options, req.Options) &&
 		record.ActionKind == req.ActionKind && string(record.ActionPayload) == string(req.ActionPayload) &&
 		reflect.DeepEqual(record.Meta, req.Meta)
+}
+
+// sameDecisionOptions 判两次请求的选项是否一致。可选项会影响人看到几个按钮与走哪条执行分支，
+// 所以它和问题正文一样属于「同一 id 的请求内容」：改了选项就是另一张卡，按冲突处理。
+func sameDecisionOptions(a, b []domain.DecisionOption) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func sameDecisionEvidence(a, b []domain.DecisionEvidence) bool {
@@ -286,7 +313,10 @@ func sameDecisionEvidence(a, b []domain.DecisionEvidence) bool {
 // 「这个会话能不能拍这条决策」由调用方按绑定判（BFF 的 authorizeBoundSession）；
 // 这里只判决策本身的资格。两处判据分开，是因为前者依赖部署配置（哪些主体是作者），
 // 后者是领域规则（谁能被读成拍板人）。
-func (s *Store) ResolveDecision(ctx context.Context, sessionID, decisionID, resolution, actor, reason string) (Fact, error) {
+//
+// optionKey 是这次拍板选中的选项（Gitee #IL41ZX）：有选项的卡必须命中其中一项，
+// 没有选项的卡必须留空。判据在 domain.DecisionRecord.AcceptOption，投影重放时再判一次。
+func (s *Store) ResolveDecision(ctx context.Context, sessionID, decisionID, resolution, actor, reason, optionKey string) (Fact, error) {
 	for ctx.Err() == nil {
 		view, err := s.projectSessionLedger(ctx, sessionID)
 		if err != nil {
@@ -299,10 +329,14 @@ func (s *Store) ResolveDecision(ctx context.Context, sessionID, decisionID, reso
 		if record.State != domain.DecisionWaiting {
 			return Fact{}, ErrDecisionClosed
 		}
-		if err := record.AcceptResolve(resolution, actor, reason); err != nil {
+		if err := record.AcceptResolve(resolution, actor, reason, optionKey); err != nil {
+			// 选错键是参数问题，不是权限问题：单独一个哨兵给 BFF 映射 400。
+			if errors.Is(err, domain.ErrDecisionOption) {
+				return Fact{}, err
+			}
 			return Fact{}, fmt.Errorf("%w：%v", ErrDecisionResolveForbidden, err)
 		}
-		payload := decisionResolvePayload{ID: decisionID, Resolution: resolution, Reason: reason}
+		payload := decisionResolvePayload{ID: decisionID, Resolution: resolution, Reason: reason, OptionKey: optionKey}
 		f, err := s.AppendOp(ctx, SessionLedger(sessionID), "decision/"+decisionID+"/resolve", FactDecisionResolved, actor, payload,
 			AppendCondition{AfterSeq: view.Seq})
 		if err == nil {

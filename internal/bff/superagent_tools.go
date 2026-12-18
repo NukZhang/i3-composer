@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 
@@ -78,7 +79,8 @@ func buildSuperAgentSystemPrompt(req domain.ProjectSessionRun) string {
 	b.WriteString("1. **先查后答、绝不编造**：凡涉及项目、交付单元、工作项、制品、测试、构建、门禁、Tag、Story 依赖图或发布状态，必须先调用只读工具（含 analyze_story_dependencies）获取账本真实数据；缺少证据时如实说明「判不了」。\n")
 	b.WriteString("2. **低风险任务直接执行**：创建工作项（create_backlog_item）、按锁定输入生成 Backlog（generate_backlog）、确认/拒绝 Backlog 草稿（confirm_backlog_generation）、答复 Backlog 待确认项（answer_backlog_conflict）、跑一次 AI 代码评审（review_item）、更新工作项输入（update_item_inputs）、保存文档草稿（save_artifact_draft）、追加批注（add_item_note）、触发单步 AI 辅助（trigger_item_ai_step）、引导工作台跳转定位（navigate_workbench）可直接调用并向用户汇报结果。\n")
 	b.WriteString("3. **高影响操作必须提请 L2 拍板**：启动单条工作项交付流水线（propose_start_item_run）、按 DAG 批量并行启动多个 Story 交付（start_story_batch）、记录验收通过/打回结论（propose_decide_check）、给单元打 Tag 进发布池（propose_tag_unit）、确认 BRD 版本（confirm_brd）、接受制品为当前版（accept_artifact）、锁定 Backlog 输入快照（lock_backlog_inputs）、发起项目级发布（propose_release）必须调用对应工具生成挂起的 L2 确认卡，等用户在页面点击「批准执行」，不得声称已直接执行。\n")
-	b.WriteString("4. **从零到打 tag 的完整链路**：按 建单元（create_unit）→ 确认 BRD（confirm_brd，L2；必须指明版本）→ 保存/接受制品（save_artifact_draft 存草稿，accept_artifact 接受为当前版，L2）→ 锁定 Backlog 输入（lock_backlog_inputs，L2，锁定是人的确认动作，工具不代锁）→ 生成 Backlog（generate_backlog，缺输入如实说哪一类缺）→ 确认 Backlog（confirm_backlog_generation）→ 启动执行（propose_start_item_run，L2）→ 看阶段（get_unit_state / get_item_detail 里的 stage 与 stages 说明卡在哪一步）→ 评审（review_item）→ 打 tag（propose_tag_unit，L2）→ 发布（propose_release，L2，环境为 SIT / UAT / 预发 / 生产）推进；每一步都真实落账，并在汇报里写清「做了什么、结果如何、去哪儿看」（用工具返回的 NavTarget 引导）。\n")
+	b.WriteString("4. **从零到打 tag 的完整链路**：按 建单元（create_unit）→ 确认 BRD（confirm_brd，L2；必须指明版本）→ 保存/接受制品（save_artifact_draft 存草稿，accept_artifact 接受为当前版，L2）→ 锁定 Backlog 输入（lock_backlog_inputs，L2，锁定是人的确认动作，工具不代锁）→ 生成 Backlog（generate_backlog，缺输入如实说哪一类缺）→ 确认 Backlog（confirm_backlog_generation）→ 启动执行（propose_start_item_run，L2）→ 看阶段（get_unit_state / get_item_detail 里的 stage 与 stages 说明卡在哪一步）→ 评审（review_item）→ 打 tag（propose_tag_unit，L2）→ 发布（propose_release，L2）推进；每一步都真实落账，并在汇报里写清「做了什么、结果如何、去哪儿看」（用工具返回的 NavTarget 引导）。\n")
+	b.WriteString("4.1 **需要人从几个方案里选一个时，把选项摆进卡片**：如发布环境这类多选一的决定，用 propose_release 这类带选项的工具把候选项交给卡片，不要替人选，也不要把「选哪个环境」写进问题正文让人打字回答。人点了哪一项，结论里会带回 optionKey，你据此继续。\n")
 	b.WriteString("5. **从零开项目**：当前会话没有绑定项目时，不要要求用户先去交付工作台。用户说要立项/开项目，就用 create_project 建项目（name 必填，≤40 字；ws 可空；start=brd 时顺带建 0.1 的 BRD 草稿；仓库绑定只引用已登记的 credentialId，绝不要让用户在对话里贴 token）。需要先有一个工作空间归拢项目时用 create_workspace（name ≤40 字，use 可为 org 或 team）。项目建好后当前会话会自动绑定到新项目，之后可直接 create_unit 建交付单元、save_artifact_draft 写 BRD、create_backlog_item 拆工作项。工具返回里 projectId / workspaceId / unitId 是唯一可信的 ID 来源，绝不编造。\n")
 	b.WriteString("6. **页面与对话联动**：如果用户正在查看某个项目、单元或工作项（见下方页面上下文），且口头提到「当前项目/这个单元/这条工作项/当前文档」，请优先使用页面上下文中的对应 ID；在完成建单、保存草稿或需要用户查看结果时，可用清晰简洁的简体中文 Markdown 汇报，必要时配合 navigate_workbench 引导跳转。\n")
 
@@ -409,10 +411,9 @@ func superAgentToolDefs() []agentexec.ToolDef {
 		},
 		{
 			Name:        "propose_release",
-			Description: "发起 L2 拍板确认卡，提请用户把一批已打 tag 的单元发布到指定环境（SIT / UAT / 预发 / 生产）。mode=gray 时按 canary 分批放量。",
+			Description: "发起 L2 拍板确认卡，提请用户把一批已打 tag 的单元发布出去。环境（SIT / UAT / 预发 / 生产）由人在卡片上选，不要传 env；mode=gray 时按 canary 分批放量。",
 			Parameters: obj(map[string]any{
 				"proj":  str("项目 ID；留空用当前会话绑定项目"),
-				"env":   str("目标环境：SIT / UAT / 预发 / 生产"),
 				"units": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "要发布的单元 ID 清单（必须都已打 tag）"},
 				"mode":  str("可选发布方式：full（默认，全量）或 gray（分批放量）"),
 				"canary": map[string]any{
@@ -434,7 +435,7 @@ func superAgentToolDefs() []agentexec.ToolDef {
 					},
 				},
 				"note": str("可选发布说明"),
-			}, "env", "units"),
+			}, "units"),
 		},
 	}
 }
@@ -1958,7 +1959,11 @@ func (s *Server) toolNavigateWorkbench(ctx context.Context, raw string) (superAg
 	}, nil
 }
 
-func (s *Server) proposeSessionL2Decision(ctx context.Context, req domain.ProjectSessionRun, actionKind string, question string, evKind, evID string, actionPayload any, meta map[string]any, nav *store.SessionNavTarget) (superAgentToolOutcome, error) {
+// proposeSessionL2Decision 是「挂一张 L2 卡」的唯一出口：工具自己不写任何业务事实。
+//
+// options 是这张卡摆给人选的可选项（Gitee #IL41ZX）：为空时卡片仍是原来的
+// 「批准 / 驳回」两个按钮，行为与之前逐字节一致；非空时人必须选中一项才算批准。
+func (s *Server) proposeSessionL2Decision(ctx context.Context, req domain.ProjectSessionRun, actionKind string, question string, evKind, evID string, options []domain.DecisionOption, actionPayload any, meta map[string]any, nav *store.SessionNavTarget) (superAgentToolOutcome, error) {
 	rawPayload, err := json.Marshal(actionPayload)
 	if err != nil {
 		return superAgentToolOutcome{}, err
@@ -1974,6 +1979,7 @@ func (s *Server) proposeSessionL2Decision(ctx context.Context, req domain.Projec
 		Evidence: []domain.DecisionEvidence{
 			{Kind: evKind, ID: evID, Digest: evidenceDigest},
 		},
+		Options:       options,
 		ActionKind:    actionKind,
 		ActionPayload: rawPayload,
 		Meta:          meta,
@@ -1984,11 +1990,16 @@ func (s *Server) proposeSessionL2Decision(ctx context.Context, req domain.Projec
 	s.notifyNativeSession(req.SessionID, req.ProjectID, store.FactDecisionRequested, map[string]any{
 		"decisionId": decisionID, "level": domain.DecisionLevelApprove, "actionKind": actionKind,
 	})
+	payload := map[string]any{
+		"ok": true, "decisionId": decisionID, "level": "L2", "state": "waiting",
+		"actionKind": actionKind, "question": question,
+	}
+	if len(options) > 0 {
+		// 回执里带上可选项：模型据此知道「人还没选，别声称已经定了哪个环境」。
+		payload["options"] = options
+	}
 	return superAgentToolOutcome{
-		Payload: map[string]any{
-			"ok": true, "decisionId": decisionID, "level": "L2", "state": "waiting",
-			"actionKind": actionKind, "question": question,
-		},
+		Payload:   payload,
 		Summary:   fmt.Sprintf("已发起 L2 拍板确认卡 %s（%s），等待人工批准", decisionID, actionKind),
 		NavTarget: nav,
 	}, nil
@@ -2032,7 +2043,7 @@ func (s *Server) toolProposeStartItemRun(ctx context.Context, req domain.Project
 	if args.Reason != "" {
 		question += " 理由：" + args.Reason
 	}
-	return s.proposeSessionL2Decision(ctx, req, "start_item_run", question, "run", args.ItemID,
+	return s.proposeSessionL2Decision(ctx, req, "start_item_run", question, "run", args.ItemID, nil,
 		map[string]string{"unitId": u.ID, "itemId": args.ItemID},
 		map[string]any{"projectId": u.Proj, "unitId": u.ID, "itemId": args.ItemID, "reason": args.Reason},
 		&store.SessionNavTarget{View: "item", ProjectID: u.Proj, UnitID: u.ID, ItemID: args.ItemID, Label: "查看工作项 " + args.ItemID},
@@ -2074,7 +2085,7 @@ func (s *Server) toolProposeDecideCheck(ctx context.Context, req domain.ProjectS
 	if args.Note != "" {
 		question += " 说明：" + args.Note
 	}
-	return s.proposeSessionL2Decision(ctx, req, "decide_check", question, "check", args.ItemID,
+	return s.proposeSessionL2Decision(ctx, req, "decide_check", question, "check", args.ItemID, nil,
 		map[string]string{"unitId": u.ID, "itemId": args.ItemID, "verdict": verdict, "note": args.Note},
 		map[string]any{"projectId": u.Proj, "unitId": u.ID, "itemId": args.ItemID, "verdict": verdict, "note": args.Note},
 		&store.SessionNavTarget{View: "verify", ProjectID: u.Proj, UnitID: u.ID, ItemID: args.ItemID, Label: "前往验证页"},
@@ -2118,7 +2129,7 @@ func (s *Server) toolProposeTagUnit(ctx context.Context, req domain.ProjectSessi
 	if args.Note != "" {
 		question += " 说明：" + args.Note
 	}
-	return s.proposeSessionL2Decision(ctx, req, "tag_unit", question, "artifact", u.ID,
+	return s.proposeSessionL2Decision(ctx, req, "tag_unit", question, "artifact", u.ID, nil,
 		map[string]string{"unitId": u.ID, "version": args.Version, "note": args.Note},
 		map[string]any{"projectId": u.Proj, "unitId": u.ID, "version": args.Version, "note": args.Note},
 		&store.SessionNavTarget{View: "orch", ProjectID: u.Proj, UnitID: u.ID, Label: "查看发布编排"},
@@ -2308,7 +2319,7 @@ func (s *Server) toolProposeStartStoryBatch(ctx context.Context, req domain.Proj
 		"mergeMode":   effectiveMode,
 		"reason":      strings.TrimSpace(args.Reason),
 	}
-	return s.proposeSessionL2Decision(ctx, req, "start_story_batch", question, "run", u.ID,
+	return s.proposeSessionL2Decision(ctx, req, "start_story_batch", question, "run", u.ID, nil,
 		actionPayload, meta,
 		&store.SessionNavTarget{View: "build", ProjectID: u.Proj, UnitID: u.ID, Label: "查看批量并行交付 · " + u.ID},
 	)
@@ -2324,7 +2335,46 @@ type decisionExecutionResult struct {
 	NavTarget *store.SessionNavTarget `json:"navTarget,omitempty"`
 }
 
+// executeApprovedDecisionAction 执行一条已批准决策携带的业务动作（#IL26GQ）。
+//
+// 选项（Gitee #IL41ZX）在这里是分派依据：有选项的卡按 record.OptionKey 走不同分支，
+// 没有选项的老卡行为一字不差。optionKey 已在拍板时校验过一遍，这里再判一次是防
+// 「账本被外部工具写过」——判不了的选项直接拒绝，不落任何业务事实。
 func (s *Server) executeApprovedDecisionAction(ctx context.Context, role Role, view store.SessionView, record domain.DecisionRecord) decisionExecutionResult {
+	var result decisionExecutionResult
+	var notifyUnit string
+
+	if record.HasOptions() && strings.TrimSpace(record.OptionKey) == "" {
+		result = decisionExecutionResult{OK: false, Summary: "执行失败：这张卡有可选项，但没有记录选了哪一个", Error: "optionKey required"}
+	} else if !record.HasOptions() && strings.TrimSpace(record.OptionKey) != "" {
+		result = decisionExecutionResult{OK: false, Summary: "执行失败：这张卡没有可选项，却带了 optionKey", Error: "unexpected optionKey"}
+	} else {
+		result, notifyUnit = s.dispatchApprovedDecisionAction(ctx, role, record)
+	}
+	status, state := "ok", "completed"
+	if !result.OK {
+		status, state = "error", "failed"
+	}
+	_, _ = s.RecordSessionEvidence(ctx, view.Session.ID, agentexec.SuperAgentID, store.SessionEvidence{
+		Kind:      "decision_result",
+		ID:        "res-" + record.ID,
+		Name:      record.ActionKind,
+		ToolName:  record.ActionKind,
+		Status:    status,
+		State:     state,
+		Summary:   result.Summary,
+		NavTarget: result.NavTarget,
+	})
+	if notifyUnit != "" {
+		s.NotifyChange(notifyUnit)
+	}
+	return result
+}
+
+// dispatchApprovedDecisionAction 是 actionKind 分派表：每个分支都调既有 HTTP 入口落账，
+// 未知 kind 走 default 拒绝。它单独成一个函数，是因为「选项校验」与「动作分派」是两件事：
+// 前者决定这次拍板能不能执行，后者决定执行哪一条。
+func (s *Server) dispatchApprovedDecisionAction(ctx context.Context, role Role, record domain.DecisionRecord) (decisionExecutionResult, string) {
 	var result decisionExecutionResult
 	var notifyUnit string
 
@@ -2539,34 +2589,28 @@ func (s *Server) executeApprovedDecisionAction(ctx context.Context, role Role, v
 			Note   string       `json:"note"`
 		}
 		if err := json.Unmarshal(record.ActionPayload, &payload); err != nil ||
-			strings.TrimSpace(payload.Proj) == "" || strings.TrimSpace(payload.Env) == "" || len(payload.Units) == 0 {
-			result = decisionExecutionResult{OK: false, Summary: "发起发布失败：决策参数缺少 proj / env / units", Error: "invalid actionPayload"}
+			strings.TrimSpace(payload.Proj) == "" || len(payload.Units) == 0 {
+			result = decisionExecutionResult{OK: false, Summary: "发起发布失败：决策参数缺少 proj / units", Error: "invalid actionPayload"}
 		} else {
-			result, notifyUnit = s.executeApprovedRelease(ctx, role, payload.Proj, payload.Env, payload.Mode, payload.Units, payload.Canary, payload.Note)
+			// 环境以拍板时选中的选项为准（Gitee #IL41ZX）：actionPayload 里不再写 env，
+			// 这样「发到哪个环境」只有一个出处，不会出现「卡上选了生产、载荷里写着 UAT」。
+			env := releaseEnvOfOption(strings.TrimSpace(record.OptionKey))
+			if record.OptionKey == "" {
+				// 老卡兼容：这一轮之前挂出来的 create_release 卡把 env 写在载荷里，
+				// 它们仍没有 Options，重放后 OptionKey 为空，按原口径读载荷。
+				env = strings.TrimSpace(payload.Env)
+			}
+			if !slices.Contains(ReleaseEnvs, env) {
+				result = decisionExecutionResult{OK: false, Summary: fmt.Sprintf("发起发布失败：选项 %q 不对应任何发布环境（%s）", record.OptionKey, strings.Join(ReleaseEnvs, " / ")), Error: "invalid env"}
+			} else {
+				result, notifyUnit = s.executeApprovedRelease(ctx, role, payload.Proj, env, payload.Mode, payload.Units, payload.Canary, payload.Note)
+			}
 		}
 
 	default:
 		result = decisionExecutionResult{OK: false, Summary: fmt.Sprintf("不支持的拍板执行动作：%s", record.ActionKind), Error: "unsupported actionKind"}
 	}
-
-	status, state := "ok", "completed"
-	if !result.OK {
-		status, state = "error", "failed"
-	}
-	_, _ = s.RecordSessionEvidence(ctx, view.Session.ID, agentexec.SuperAgentID, store.SessionEvidence{
-		Kind:      "decision_result",
-		ID:        "res-" + record.ID,
-		Name:      record.ActionKind,
-		ToolName:  record.ActionKind,
-		Status:    status,
-		State:     state,
-		Summary:   result.Summary,
-		NavTarget: result.NavTarget,
-	})
-	if notifyUnit != "" {
-		s.NotifyChange(notifyUnit)
-	}
-	return result
+	return result, notifyUnit
 }
 
 func (s *Server) executeApprovedDecideCheck(ctx context.Context, role Role, unitID, itemID, checkID, verdict, note string) (decisionExecutionResult, string) {
