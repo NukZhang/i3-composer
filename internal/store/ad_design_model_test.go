@@ -2,9 +2,11 @@ package store
 
 import (
 	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"testing"
 
+	"github.com/zhangkun/i3-composer/internal/dapr"
 	"github.com/zhangkun/i3-composer/internal/domain"
 )
 
@@ -104,5 +106,137 @@ func TestProjectV2DesignModelReplaysVerbatim(t *testing.T) {
 	if domain.RenderADContract(*again.Versions[domain.AD][0].Structured) !=
 		domain.RenderADContract(*got) {
 		t.Fatal("两次重放的 v2 契约应一致")
+	}
+}
+
+// 阶段快照读取（Gitee #IL48ZS T5）：按 runID 给出「每个已完成阶段结束时的快照 + Seq」。
+//
+// 三条口径：只认 finished（failed 的半成品不进差异预览）；同一阶段多次完成取最后一次；
+// 阶段顺序按 A–F 而不是账本顺序（续跑会让两者不一致）。
+func TestADDesignStageSnapshotsUsesFinishedAndStageOrder(t *testing.T) {
+	ctx := t.Context()
+	mem := newMem()
+	sidecar := httptest.NewServer(mem)
+	t.Cleanup(sidecar.Close)
+	log := New(dapr.New(sidecar.URL), "mem")
+	if err := log.Ensure(ctx, ADDesignLedger); err != nil {
+		t.Fatal(err)
+	}
+	seed := func(fact string, payload any) {
+		t.Helper()
+		if _, err := log.Append(ctx, ADDesignLedger, fact, "x-architect", payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seed(FactADDesignRunStarted, domain.ADDesignRun{RunID: "run-snap", ProjectID: "p1"})
+	// 账本顺序故意乱：先落 C 再落 B，且 C 失败过一次后再完成。
+	b := domain.ADContract{SchemaVersion: 2, PBCs: []domain.ADPBC{{ID: "PBC-001", Name: "验收"}}}
+	c1 := domain.ADContract{SchemaVersion: 2, PBCs: []domain.ADPBC{{ID: "PBC-001", Name: "验收"}},
+		Aggregates: []domain.ADAggregate{{ID: "AGG-001", Name: "验收单", Root: "验收单"}}}
+	seed(FactADDesignStageFinished, domain.ADDesignStageFact{
+		RunID: "run-snap", ProjectID: "p1", Stage: "C", State: "finished", Design: &c1})
+	seed(FactADDesignStageFailed, domain.ADDesignStageFact{
+		RunID: "run-snap", ProjectID: "p1", Stage: "B", State: "failed",
+		Design: &domain.ADContract{SchemaVersion: 2}})
+	seed(FactADDesignStageFinished, domain.ADDesignStageFact{
+		RunID: "run-snap", ProjectID: "p1", Stage: "B", State: "finished", Design: &b})
+
+	facts, err := log.Load(ctx, ADDesignLedger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snaps, err := ADDesignStageSnapshots(facts, "run-snap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snaps.Stages) != 2 || snaps.Stages[0].Stage != "B" || snaps.Stages[1].Stage != "C" {
+		t.Fatalf("应按 A–F 顺序给出已完成阶段且不含 failed：%+v", snaps.Stages)
+	}
+	if snaps.Stages[0].Design == nil || len(snaps.Stages[0].Design.PBCs) != 1 {
+		t.Fatalf("快照要带该阶段结束时的设计：%+v", snaps.Stages[0])
+	}
+	// 每条快照带账本 Seq；这里账本顺序与阶段顺序故意相反（C 先落），
+	// 所以 C 的 Seq 更小——顺序按阶段走，Seq 如实带出。
+	for _, s := range snaps.Stages {
+		if s.Seq == 0 || s.At == "" {
+			t.Fatalf("每条快照要带账本 Seq 与时间：%+v", snaps.Stages)
+		}
+	}
+	if snaps.Stages[1].Seq >= snaps.Stages[0].Seq {
+		t.Fatalf("C 先落账，它的 Seq 应更小（排序按阶段、不按账本）：%+v", snaps.Stages)
+	}
+	if _, ok := snaps.StageSnapshot("A"); ok {
+		t.Fatal("没有完成过的阶段不应给出快照")
+	}
+	// 不存在的运行：报错而不是空视图（空视图会被读成「运行在、但一个阶段都没完成」）。
+	if _, err := ADDesignStageSnapshots(facts, "run-ghost"); err == nil {
+		t.Fatal("不存在的运行应报错")
+	}
+}
+
+// 项目过滤真的生效（PR !232 复核缺陷二，P4 遗留）。
+//
+// 旧实现 keep 写成「自己和自己比」，永远为真：一份属于 p1 的运行，
+// ProjectADDesignRuns(facts, "p2") 也能读到，等于项目隔离从未成立。
+func TestProjectADDesignRunsFiltersByProject(t *testing.T) {
+	ctx := t.Context()
+	mem := newMem()
+	sidecar := httptest.NewServer(mem)
+	t.Cleanup(sidecar.Close)
+	log := New(dapr.New(sidecar.URL), "mem")
+	if err := log.Ensure(ctx, ADDesignLedger); err != nil {
+		t.Fatal(err)
+	}
+	seed := func(fact string, payload any) {
+		t.Helper()
+		if _, err := log.Append(ctx, ADDesignLedger, fact, "x-architect", payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seed(FactADDesignRunStarted, domain.ADDesignRun{RunID: "run-p1", ProjectID: "p1"})
+	seed(FactADDesignStageFinished, domain.ADDesignStageFact{
+		RunID: "run-p1", ProjectID: "p1", Stage: "A", State: "finished",
+		Design: &domain.ADContract{SchemaVersion: 2}})
+	seed(FactADDesignRunStarted, domain.ADDesignRun{RunID: "run-p2", ProjectID: "p2"})
+
+	facts, err := log.Load(ctx, ADDesignLedger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		proj string
+		want []string
+	}{
+		{"p1", []string{"run-p1"}},
+		{"p2", []string{"run-p2"}},
+		// 别的项目读不到任何一条：不能因为「读得到这条事实」就当成属于自己。
+		{"p3", nil},
+		// 空项目表示不过滤（诊断用）。
+		{"", []string{"run-p1", "run-p2"}},
+	} {
+		view, err := ProjectADDesignRuns(facts, tc.proj)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, r := range view.Runs {
+			got = append(got, r.Run.RunID)
+		}
+		if len(got) != len(tc.want) {
+			t.Fatalf("项目 %q 应读到 %v，实际 %v", tc.proj, tc.want, got)
+		}
+		for i := range tc.want {
+			if got[i] != tc.want[i] {
+				t.Fatalf("项目 %q 应读到 %v，实际 %v", tc.proj, tc.want, got)
+			}
+		}
+	}
+	// 单次运行读取也按项目走：ADDesignRunOf 只在该项目的视图里找得到。
+	p3, err := ProjectADDesignRuns(facts, "p3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p3.ADDesignRunOf("run-p1") != nil {
+		t.Fatal("别的项目的运行不该出现在本项目视图里")
 	}
 }

@@ -103,7 +103,9 @@
         "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "field": {
@@ -217,7 +219,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "actor": {
@@ -231,7 +235,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "scenario": {
@@ -247,7 +253,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "businessRule": {
@@ -262,7 +270,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "openQuestion": {
@@ -278,7 +288,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "domain": {
@@ -291,7 +303,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "subdomain": {
@@ -306,7 +320,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "boundedContext": {
@@ -320,7 +336,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "contextMapping": {
@@ -335,7 +353,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "pbc": {
@@ -353,7 +373,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "concept": {
@@ -370,7 +392,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "conceptRelation": {
@@ -385,7 +409,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "aggregateEntity": {
@@ -399,7 +425,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "valueObject": {
@@ -413,7 +441,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "command": {
@@ -427,7 +457,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "invariant": {
@@ -441,7 +473,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "stateTransition": {
@@ -457,7 +491,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "domainService": {
@@ -470,7 +506,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "domainEvent": {
@@ -484,7 +522,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "aggregate": {
@@ -507,7 +547,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "datastore": {
@@ -523,7 +565,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "middleware": {
@@ -539,7 +583,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "deployment": {
@@ -555,7 +601,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "apiSpec": {
@@ -607,7 +655,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "index": {
@@ -622,7 +672,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "constraint": {
@@ -636,7 +688,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "table": {
@@ -654,7 +708,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "migration": {
@@ -668,7 +724,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "sequenceMessage": {
@@ -685,7 +743,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "systemSequence": {
@@ -700,7 +760,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "pbcSequence": {
@@ -716,7 +778,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "useCase": {
@@ -731,7 +795,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "activityFlow": {
@@ -746,7 +812,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "acceptanceScenario": {
@@ -764,7 +832,9 @@
         "confidence": { "type": "number" },
         "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
         "source": { "$ref": "#/$defs/sourceLoc" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "confirmedAt": { "type": "string" }
       }
     },
     "traceLink": {

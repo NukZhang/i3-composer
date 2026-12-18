@@ -167,3 +167,64 @@ func TestContractRefKeepsOldVersionReplayCompatible(t *testing.T) {
 		t.Fatalf("契约引用要落成一条精简引用：%s", withRef)
 	}
 }
+
+// 生成闸必须把统一入口的结论原样带出来（PR !232 复核缺陷一）。
+//
+// 一条「阻止授权」的待确认问题 severity 是 confirm（确认这一步只提示），但它拦
+// codegen 闸。旧签名把 Block 翻成「severity==block」，于是在真正的生成路径上
+// 它变成 Block=false，被 pipeline 的 CodegenBlockingADIssues 过滤掉——
+// 「没有答案前不能授权构建」这句话又没人守了。
+func TestCodegenGateKeepsAuthorizeBlockingOpenQuestion(t *testing.T) {
+	c := NormalizeADContract(codegenContract())
+	c.OpenQuestions = []ADOpenQuestion{{ID: "OQ-001", Question: "退费由谁审批？", BlocksAuthorization: true}}
+
+	registered := map[string]bool{"notice": true}
+	direct := GateBlockingIssues(ADGateCodegen, ValidateADDesignForGate(ADGateCodegen, "fee", c, registered, true))
+	viaLegacy := CodegenBlockingADIssues(ValidateADContractForCodegen("fee", c, registered, true))
+	if len(direct) != 1 || len(viaLegacy) != 1 {
+		t.Fatalf("两个入口的阻断条数必须一致（各 1 条），实际 %d / %d：direct=%+v viaLegacy=%+v",
+			len(direct), len(viaLegacy), direct, viaLegacy)
+	}
+	if !strings.Contains(viaLegacy[0].Text, "阻止授权") || !strings.Contains(viaLegacy[0].Where, CodeOpenQuestionBlocks) {
+		t.Fatalf("旧签名要带出阻断原因与稳定 code：%+v", viaLegacy[0])
+	}
+	// severity 仍是 confirm：没被改写成 block。
+	var severity string
+	for _, i := range ValidateADDesignForGate(ADGateCodegen, "fee", c, registered, true) {
+		if i.Code == CodeOpenQuestionBlocks {
+			severity = i.Severity
+		}
+	}
+	if severity != ADSeverityConfirm {
+		t.Fatalf("severity 必须保持 confirm：%q", severity)
+	}
+
+	// 反向：不标阻止授权时不拦，旧签名也不该凭空造一条阻断。
+	ok := NormalizeADContract(codegenContract())
+	ok.OpenQuestions = []ADOpenQuestion{{ID: "OQ-001", Question: "退费由谁审批？"}}
+	if got := CodegenBlockingADIssues(ValidateADContractForCodegen("fee", ok, registered, true)); len(got) != 0 {
+		t.Fatalf("没标阻止授权时不应拦生成：%+v", got)
+	}
+}
+
+// 非阻断项必须保留 Block=false：旧签名返回表白纸黑字写着「读不到登记只提示」。
+func TestCodegenGateKeepsWarnItemsUnblocked(t *testing.T) {
+	c := NormalizeADContract(codegenContract())
+	issues := ValidateADContractForCodegen("fee", c, nil, false)
+	blocking := CodegenBlockingADIssues(issues)
+	if len(blocking) != 0 {
+		t.Fatalf("读不到登记只提示，不拦：%+v", blocking)
+	}
+	found := false
+	for _, i := range issues {
+		if strings.Contains(i.Where, CodeDependencyRegistryUnknown) {
+			found = true
+			if i.Block {
+				t.Fatalf("「判不了」不能标成阻断：%+v", i)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("应给出 DEPENDENCY_REGISTRY_UNKNOWN：%+v", issues)
+	}
+}

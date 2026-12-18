@@ -39,6 +39,13 @@ type DesignIssue struct {
 	Text     string   `json:"text"`
 	Hint     string   `json:"hint,omitempty"`
 	Refs     []string `json:"refs,omitempty"`
+	// Blocks 是这条诊断会拦哪几道闸（取 ADGate* 的字符串值），T5 追加。
+	//
+	// 为什么需要它：severity 回答「这问题有多严重」，闸回答「这一步放不放行」，
+	// 两者不是一回事——阻止授权的待确认问题 severity 是 confirm（确认只提示），
+	// 但它拦授权与代码生成。只有 ValidateADDesignForGate* 会填它；其余来源
+	// （解析器、阶段闸）留空，表示「不是按闸产出的」，omitempty 保证旧载荷字节不变。
+	Blocks []string `json:"blocks,omitempty"`
 }
 
 // 稳定 issue code。新增规则在这里加一行，别在调用处写字面量。

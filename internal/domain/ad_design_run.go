@@ -291,6 +291,19 @@ func ADDesignNextStage(stage string) (string, bool) {
 	return "", false
 }
 
+// ADDesignStageRank 返回阶段在 A–F 里的序号（A=0 … F=5）；未知阶段返回 -1。
+//
+// 差异预览与阶段比较要靠它判「谁在前」：按字母比字母顺序恰好对，但按字符串比
+// 大小写或后续加阶段就不成立了，口径必须只有一处。
+func ADDesignStageRank(stage string) int {
+	for i, s := range ADDesignStageOrder() {
+		if s == stage {
+			return i
+		}
+	}
+	return -1
+}
+
 // ADDesignScopeValid 判范围写法：system / revise / pbc:<id>。
 //
 // 为什么要求 pbc: 前缀而不是裸 ID：范围要能回答「这是系统级还是某个 PBC」，

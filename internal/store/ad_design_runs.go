@@ -92,8 +92,10 @@ func ProjectADDesignRuns(facts []Fact, proj string) (*ADDesignRunsView, error) {
 		return nil
 	}
 	proj = strings.TrimSpace(proj)
+	// keep 判这笔事实是否属于要读的项目。proj 为空表示不过滤（诊断用）；
+	// 非空时与 proj 比——「和自己比」永远为真，等于过滤器从未生效（P4 遗留缺陷，P5 修）。
 	keep := func(p string) bool {
-		return proj == "" || strings.TrimSpace(p) == p
+		return proj == "" || strings.TrimSpace(p) == proj
 	}
 
 	for _, f := range facts {
@@ -240,6 +242,117 @@ func (v *ADDesignRunsView) ADDesignRunCurrent(proj string) *ADDesignRunView {
 		}
 	}
 	return nil
+}
+
+// ADDesignStageSnapshot 是一个已完成阶段结束时的快照（Gitee #IL48ZS T5）。
+//
+// 为什么要单独给：ADDesignStageRecord 只记 Seq / Issues / Model 这类元数据，
+// 差异预览需要「每阶段收尾时那份设计长什么样」。快照刻意不进 runs 列表响应——
+// 一次运行最多六份全量 JSON，列表每次带上它们会让项目页的响应膨胀几十倍。
+type ADDesignStageSnapshot struct {
+	Stage  string               `json:"stage"`
+	Seq    int                  `json:"seq"`
+	At     string               `json:"at,omitempty"`
+	Design *domain.ADContract   `json:"design,omitempty"`
+	Issues []domain.DesignIssue `json:"issues,omitempty"`
+}
+
+// ADDesignSnapshotsView 是一次运行各已完成阶段的快照。
+//
+// Stages 按 A–F 的阶段顺序给出（不是账本顺序）：阶段顺序由 domain 登记，
+// 这里不另排一套。同一阶段完成过多次（blocked 后按阶段续跑）时取最后一次
+// finished 的那条——重放口径与 ADDesignRunView.Design 一致：以最后一次为准。
+type ADDesignSnapshotsView struct {
+	RunID  string                  `json:"runId"`
+	Stages []ADDesignStageSnapshot `json:"stages"`
+}
+
+// StageSnapshot 取某阶段的快照；没有则返回 false（调用方必须显式处理，
+// 不能拿相邻阶段顶上）。
+func (v *ADDesignSnapshotsView) StageSnapshot(stage string) (ADDesignStageSnapshot, bool) {
+	if v == nil {
+		return ADDesignStageSnapshot{}, false
+	}
+	for _, s := range v.Stages {
+		if s.Stage == stage {
+			return s, true
+		}
+	}
+	return ADDesignStageSnapshot{}, false
+}
+
+// ADDesignStageSnapshots 按 runID 取每个已完成阶段结束时的快照。
+//
+// 只认 finished 事实：failed 也带 Design（保留草案），但它是「这一阶段没通过」的
+// 半成品，混进差异预览会把「没通过的草案」当成一次正式产出。运行不存在时返回
+// 错误而不是空视图——空视图会被读成「运行在、但一个阶段都没完成」。
+func ADDesignStageSnapshots(facts []Fact, runID string) (*ADDesignSnapshotsView, error) {
+	runID = strings.TrimSpace(runID)
+	out := &ADDesignSnapshotsView{RunID: runID, Stages: []ADDesignStageSnapshot{}}
+	if runID == "" {
+		return out, nil
+	}
+	seen := map[string]bool{}
+	for _, f := range facts {
+		switch f.Type {
+		case FactADDesignRunStarted:
+			var r domain.ADDesignRun
+			if err := json.Unmarshal(f.Payload, &r); err != nil {
+				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
+			}
+			if r.RunID == runID {
+				seen["started"] = true
+			}
+		case FactADDesignStageFinished:
+			var p domain.ADDesignStageFact
+			if err := json.Unmarshal(f.Payload, &p); err != nil {
+				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
+			}
+			if p.RunID != runID || strings.TrimSpace(p.Stage) == "" {
+				continue
+			}
+			seen["started"] = true
+			out.Stages = append(out.Stages, ADDesignStageSnapshot{
+				Stage: p.Stage, Seq: f.Seq, At: orFactAt(p.At, f.At),
+				Design: p.Design, Issues: p.Issues,
+			})
+		}
+	}
+	if !seen["started"] && len(out.Stages) == 0 {
+		return nil, fmt.Errorf("设计运行 %s 不存在", runID)
+	}
+	// 同一阶段多次完成：保留 Seq 最大的那条（最后一次），再按阶段序排。
+	last := map[string]ADDesignStageSnapshot{}
+	for _, s := range out.Stages {
+		if prev, ok := last[s.Stage]; !ok || s.Seq > prev.Seq {
+			last[s.Stage] = s
+		}
+	}
+	out.Stages = out.Stages[:0]
+	for _, stage := range domain.ADDesignStageOrder() {
+		if s, ok := last[stage]; ok {
+			out.Stages = append(out.Stages, s)
+		}
+	}
+	// 不在 A–F 之内的阶段（历史异常数据）排在后面：不丢、也不冒充正常阶段。
+	extra := make([]string, 0)
+	for stage := range last {
+		known := false
+		for _, s := range domain.ADDesignStageOrder() {
+			if s == stage {
+				known = true
+				break
+			}
+		}
+		if !known {
+			extra = append(extra, stage)
+		}
+	}
+	sort.Strings(extra)
+	for _, stage := range extra {
+		out.Stages = append(out.Stages, last[stage])
+	}
+	return out, nil
 }
 
 // StageDone 判某个阶段是否已经完成过（有 finished 事实）。

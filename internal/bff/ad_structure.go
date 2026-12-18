@@ -215,6 +215,44 @@ func (s *Server) adStructure(w http.ResponseWriter, r *http.Request, c reqCtx) e
 	return nil
 }
 
+// adLastConfirmedStructure 取「上一份已确认快照」：版本线里不晚于 cur 的、
+// 最近一版带已确认结构的。
+//
+// 为什么从 cur 往前找而不是扫全表：确认是对「人看到的那一版」做的，比对的也必须是
+// 那一刻之前最后一次人确认的那份。只看最新一版不够（抽取会落一版未确认的结构，
+// 确认时手里那一版未必已确认过）；扫全表也不对（cur 之后若有别的确认版本，
+// 拿它来比对等于用后来的决定否定当时的人）。cur 自己已确认时它就是要比对的那一份
+// （重确认同一批对象属于正常操作）。cur 在版本线里找不到时退回扫全表：
+// 调用方给了一个账本里没有的版本号，此时判不了「之前」，只能按最近一次确认处理。
+// 一份都没有（第一次确认）返回 nil：没有可比对的快照，保护判定不生效。
+func adLastConfirmedStructure(v *store.View, cur string) *domain.ADContract {
+	if v == nil {
+		return nil
+	}
+	vs := v.Versions[domain.AD]
+	start := len(vs) - 1
+	if cur = strings.TrimSpace(cur); cur != "" {
+		found := -1
+		for i := len(vs) - 1; i >= 0; i-- {
+			if vs[i].V == cur {
+				found = i
+				break
+			}
+		}
+		if found >= 0 {
+			start = found
+		}
+	}
+	for i := start; i >= 0; i-- {
+		ver := vs[i]
+		if ver.Structured != nil && ver.Structured.Confirmed {
+			c := domain.NormalizeADContract(*ver.Structured)
+			return &c
+		}
+	}
+	return nil
+}
+
 // saveADStructure 是 PUT /api/artifacts/ad-structure：落一版带结构化契约的 AD 草稿。
 //
 // 两种用法：
@@ -283,19 +321,31 @@ func (s *Server) saveADStructure(w http.ResponseWriter, r *http.Request, c reqCt
 	// 设计模型 v2（#IL48ZS T1）：只有真的带了 v2 各块才写 schemaVersion=2；
 	// 旧五块的契约保持原值，落账字节与改动前一致。
 	next = domain.StampADSchemaVersion(next)
+	// 已确认对象保护（T5）：确认一版新快照时，上一份已确认快照里
+	// DecisionStatus=confirmed 的对象被改动或删除，一律拦下。判定在 domain（闸=confirm），
+	// 这里只负责取「上一份已确认快照」并把结论翻成 400。
+	var prevConfirmed *domain.ADContract
+	if in.Action == "confirm" {
+		prevConfirmed = adLastConfirmedStructure(v, cur.V)
+	}
 	// 阻断问题不允许落成一版已确认的结构：自相矛盾的契约生效比没契约更糟。
+	// T5 起确认闸走统一入口：旧五块、v2 结构、已确认对象保护是同一套规则，
+	// 只是筛选范围不同（confirm 闸不把 confirm 级提示算成阻断）。
 	if next.Confirmed {
-		if blocking := domain.BlockingADIssues(domain.ValidateADContract(c.PBC, next)); len(blocking) > 0 {
-			return fmt.Errorf("%w：结构有 %d 处阻断问题，不能确认：%s", errBadRequest, len(blocking), blocking[0].Text)
+		confirmedIssues := domain.ValidateADDesignForGateAgainst(
+			domain.ADGateConfirm, c.PBC, prevConfirmed, next, nil, false)
+		if blocking := domain.GateBlockingIssues(domain.ADGateConfirm, confirmedIssues); len(blocking) > 0 {
+			return fmt.Errorf("%w：结构有 %d 处阻断问题，不能确认：%s（%s @ %s）",
+				errBadRequest, len(blocking), blocking[0].Text, blocking[0].Code, blocking[0].Path)
 		}
-		// v2 契约多一层结构判定：缺 ID、悬空引用、资源无主、方向冲突等。
-		// v1 契约没有 v2 各块，这里不会多出任何问题，确认行为不变。
-		if domain.EffectiveADSchemaVersion(next) >= domain.ADContractSchemaVersion {
-			if blocking := domain.BlockingDesignIssues(domain.ValidateADDesignModel(next)); len(blocking) > 0 {
-				return fmt.Errorf("%w：设计模型有 %d 处阻断问题，不能确认：%s（%s @ %s）",
-					errBadRequest, len(blocking), blocking[0].Text, blocking[0].Code, blocking[0].Path)
-			}
-		}
+	}
+	// 锁定口径（T5）：请求体自称「已确认且没变」的对象，盖章由服务端补齐；
+	// 内容没变的已确认对象原样保留上一份的 Version/By/At，不重新盖章。
+	if next.Confirmed && prevConfirmed != nil {
+		next = domain.PreserveADConfirmedObjectStamps(*prevConfirmed, next)
+	}
+	if next.Confirmed {
+		next = domain.StampADConfirmedObjects(next, s.seat(c), nowStamp())
 	}
 
 	nv, err := domain.NextVersion(cur.V)

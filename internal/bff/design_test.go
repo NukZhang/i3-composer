@@ -477,3 +477,56 @@ func TestDesignRunIsSeparateFromSingleShotDraft(t *testing.T) {
 }
 
 var _ = agentexec.ChatModel{}
+
+// 项目隔离（PR !232 复核缺陷二）：读列表、读单次运行、读 diff 都按路径里的项目过滤。
+//
+// 旧实现 store 的 keep 和自己比，过滤从未生效：别的项目能读到这条运行。
+// 三条入口都必须读不到，且 diff 不能因为「读得到 runID」就泄露它在别的项目里存在。
+func TestDesignRunReadsAreProjectScoped(t *testing.T) {
+	h := newHarness(t)
+	proj, v := designFixture(t, h)
+	resp, out := h.do(t, http.MethodPost, "/api/projects/"+proj+"/design/runs",
+		map[string]any{"brdVersion": v}, RolePA)
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("应受理：%d %v", resp.StatusCode, out)
+	}
+	runID, _ := out["runId"].(string)
+	if runID == "" {
+		t.Fatal("回执缺 runId")
+	}
+	if _, err := h.st.Append(t.Context(), store.ADDesignLedger, store.FactADDesignRunStarted, "x-architect",
+		domain.ADDesignRun{RunID: runID, ProjectID: proj, Scope: domain.ADDesignScopeSystem,
+			Stage: domain.ADDesignStageA, State: domain.ADDesignStateRunning}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 本项目读得到（对照组：否则下面三条 404 可能只是「什么都读不到」）。
+	resp, out = h.do(t, http.MethodGet, "/api/projects/"+proj+"/design/runs", nil, RolePA)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("本项目读列表：%d %v", resp.StatusCode, out)
+	}
+	if runs, _ := out["runs"].([]any); len(runs) != 1 {
+		t.Fatalf("本项目应读到这条运行：%v", out)
+	}
+
+	// 跨项目读列表：一条都没有。
+	resp, out = h.do(t, http.MethodGet, "/api/projects/zzz/design/runs", nil, RolePA)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("跨项目读列表：%d %v", resp.StatusCode, out)
+	}
+	if runs, _ := out["runs"].([]any); len(runs) != 0 {
+		t.Fatalf("别的项目不该读到这条运行：%v", out["runs"])
+	}
+
+	// 跨项目读单次运行：404。
+	code, out := brdRawStatus(t, h, http.MethodGet, "/api/projects/zzz/design/runs/"+runID, nil, RolePA)
+	if code != http.StatusNotFound {
+		t.Fatalf("跨项目读单次运行应 404：%d %v", code, out)
+	}
+
+	// 跨项目读 diff：404（不能泄露 runID 在别的项目里存在）。
+	code, out = brdRawStatus(t, h, http.MethodGet, "/api/projects/zzz/design/runs/"+runID+"/diff", nil, RolePA)
+	if code != http.StatusNotFound {
+		t.Fatalf("跨项目读 diff 应 404：%d %v", code, out)
+	}
+}

@@ -270,6 +270,10 @@ type ADResolution struct {
 	Preview *ADContract `json:"preview,omitempty"`
 	// Issues 是对生效结构/草稿/预填的校验结论（阻断在前）。
 	Issues []ADIssue `json:"issues"`
+	// DesignIssues 是同一份结构的 v2 结构层诊断（T5 追加）：带稳定 code 与对象路径，
+	// 与 Issues 并列给出而不是替换它——旧五块的结论口径与字节一个字都不改（有 golden
+	// 单测盯着），页面按 code/path 显示的那部分从新字段读。omitempty：旧版本重放字节不变。
+	DesignIssues []DesignIssue `json:"designIssues,omitempty"`
 	// Conflicts 是 Markdown 与结构的不一致项。
 	Conflicts []ADConflict `json:"conflicts"`
 	// Counts 是「当前生效那一份」的计数：以结构为准时数结构，否则数 Markdown 预填。
@@ -527,12 +531,18 @@ func BlockingADIssues(issues []ADIssue) []ADIssue {
 //
 // 只有同时满足三件事才返回值：结构存在、人已确认、校验没有阻断。
 // 少任何一样都返回 false——调用方必须回退到 Markdown，并说明为什么。
+//
+// 自 T5 起判定走统一入口（闸=authorize），与确认闸、生成闸同一套规则：
+// 旧五块阻断、v2 结构阻断、以及「阻止授权的待确认问题」都算不放行。用 authorize
+// 而不是 confirm：这个函数的返回值就是构建输入（pipeline 直接拿它生成代码），
+// 一条标了「有答案前不能授权构建」的待确认问题在这里必须真的拦住——否则那句话
+// 仍然没有代码在守。它不等于授权动作本身：授权要留下 who/when，属于 P6 的账本。
 func ConfirmedADContract(unit string, v Version) (*ADContract, bool) {
 	if v.Structured == nil || !v.Structured.Confirmed {
 		return nil, false
 	}
 	c := NormalizeADContract(*v.Structured)
-	if len(BlockingADIssues(ValidateADContract(unit, c))) > 0 {
+	if len(GateBlockingIssues(ADGateAuthorize, ValidateADDesignForGate(ADGateAuthorize, unit, c, nil, false))) > 0 {
 		return nil, false
 	}
 	return &c, true
@@ -542,6 +552,12 @@ func ConfirmedADContract(unit string, v Version) (*ADContract, bool) {
 //
 // 判断是纯函数：同样的一版 AD 必然得到同一个结论，不读时钟、不读环境。
 // Markdown 为空时不给预填（抽取一个空正文没有意义）。
+//
+// 自 T5 起「能不能当权威」与授权闸同一口径（代码生成读的就是这里判出来的结构）：
+// v2 各块有阻断（缺 ID、悬空引用、阻止授权的待确认问题等）时同样回退 Markdown，
+// 不再只在旧五块上判。Issues 里
+// 同时保留旧五块的 ADIssue（页面按 block/where/text 显示）与结构层的 DesignIssue
+// （按 code/path 显示），两套来源各自可核，不互相冒充。
 func ResolveADStructure(unit string, v Version) ADResolution {
 	res := ADResolution{ADVersion: v.V, Issues: []ADIssue{}, Conflicts: []ADConflict{}}
 	if strings.TrimSpace(v.MD) != "" {
@@ -554,10 +570,12 @@ func ResolveADStructure(unit string, v Version) ADResolution {
 	if v.Structured != nil {
 		draft := NormalizeADContract(*v.Structured)
 		structureIssues := ValidateADContract(unit, draft)
+		designIssues := ValidateADDesignForGate(ADGateAuthorize, unit, draft, nil, false)
+		res.DesignIssues = designIssues
 		if !draft.Confirmed {
 			res.Draft = &draft
 			res.Issues = structureIssues
-		} else if len(BlockingADIssues(structureIssues)) == 0 {
+		} else if len(BlockingADIssues(structureIssues)) == 0 && len(GateBlockingIssues(ADGateAuthorize, designIssues)) == 0 {
 			res.Structure = &draft
 			res.Issues = structureIssues
 		} else {
@@ -584,10 +602,13 @@ func ResolveADStructure(unit string, v Version) ADResolution {
 		res.Reason = "这一版 AD 没有结构化区块，按 Markdown 正文生成"
 		res.AuthorityText = "以 Markdown 为准"
 		res.Counts = res.Preview.Counts()
-	case len(BlockingADIssues(ValidateADContract(unit, NormalizeADContract(*v.Structured)))) > 0:
+	case blockedDesignCount(res) > 0 || len(BlockingADIssues(ValidateADContract(unit, NormalizeADContract(*v.Structured)))) > 0:
+		n := blockedDesignCount(res)
+		if n == 0 {
+			n = len(BlockingADIssues(ValidateADContract(unit, NormalizeADContract(*v.Structured))))
+		}
 		res.Authority = ADAuthorityMarkdown
-		res.Reason = fmt.Sprintf("结构化区块有 %d 处阻断问题，按 Markdown 正文生成",
-			len(BlockingADIssues(ValidateADContract(unit, NormalizeADContract(*v.Structured)))))
+		res.Reason = fmt.Sprintf("结构化区块有 %d 处阻断问题，按 Markdown 正文生成", n)
 		res.AuthorityText = "以 Markdown 为准"
 		res.Counts = res.Preview.Counts()
 	default:
@@ -597,6 +618,11 @@ func ResolveADStructure(unit string, v Version) ADResolution {
 		res.Counts = res.Preview.Counts()
 	}
 	return res
+}
+
+// blockedDesignCount 数授权闸的阻断项：结构与「能不能当构建输入」是同一个问题。
+func blockedDesignCount(res ADResolution) int {
+	return len(GateBlockingIssues(ADGateAuthorize, res.DesignIssues))
 }
 
 func draftBy(c *ADContract) string {

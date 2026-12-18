@@ -18,95 +18,60 @@ import (
 
 // ValidateADContractForCodegen 是生成阶段的契约闸。
 //
-// 返回的每条都是「不能生成」的具体原因（Block 恒为 true，便于与 ADIssue 同一套展示）；
-// 没有阻断时返回空表。registryKnown=false 表示读不到单元登记（比如没有账本），
-// 这时跨单元依赖判不了：只给提示，不拦生成（宪法 II：缺证据不判绿，也不当违规）。
+// 返回统一入口（闸=codegen）全部诊断，Block 取「它是否拦 codegen 闸」，而不是
+// severity 是否等于 block。两者不是一回事：阻止授权的待确认问题 severity 是
+// confirm（确认这一步只提示），但它拦授权与生成——按 severity 翻译会把这类问题
+// 在生成路径上悄悄放过去，正是 T5 要收的口子。
+// 因此返回表里既有阻断项也有提示项（例如读不到单元登记的「判不了」），
+// 调用方按 CodegenBlockingADIssues 取阻断。
+// registryKnown=false 表示读不到单元登记（比如没有账本），这时跨单元依赖判不了：
+// 只给提示，不拦生成（宪法 II：缺证据不判绿，也不当违规）。
+//
+// 实现自 T5 起委托给统一入口 ValidateADDesignForGate：规则只在 ad_design_gates.go
+// 写一份，确认闸、权威判定与生成闸看的是同一套规则，只是筛选范围不同。
+// 函数签名保持不变，internal/pipeline 的调用处不受影响。
 func ValidateADContractForCodegen(unit string, c ADContract, registered map[string]bool, registryKnown bool) []ADIssue {
-	out := []ADIssue{}
-	add := func(where, text string) { out = append(out, ADIssue{Block: true, Where: where, Text: text}) }
-
-	// 先复用确认阶段的口径：路径非法、方法不认识、重复登记、自依赖等。
-	for _, i := range BlockingADIssues(ValidateADContract(unit, c)) {
-		out = append(out, i)
-	}
-
-	// 实体写了名字却没有字段：推导不出领域结构，这是「缺字段」里最直接的一种。
-	// 整个契约一个实体都没有不算缺字段（已有契约的单元可能只声明接口），
-	// 这时生成一个空的领域包并在 README 里写明「契约没给数据模型」。
-	for _, ent := range c.Entities {
-		name := strings.TrimSpace(ent.Name)
-		if name == "" {
-			continue
-		}
-		if len(ent.Fields) == 0 {
-			add("数据模型", "实体 "+name+" 没有字段，生成不出领域层结构")
-		}
-	}
-
-	// 错误码：同一个接口里重复、或同一个码在不同接口里含义相左，都不能生成常量表——
-	// 常量是唯一的，两套含义会互相覆盖。
-	errMeaning := map[string]string{}
-	errWhere := map[string]string{}
-	for _, a := range c.APIs {
-		key := strings.ToUpper(strings.TrimSpace(a.Method)) + " " + strings.TrimSpace(a.Path)
-		seen := map[string]bool{}
-		for _, e := range a.Errors {
-			code := strings.TrimSpace(e.Code)
-			if code == "" {
-				continue
-			}
-			if seen[code] {
-				add("接口", "接口 "+key+" 的错误码 "+code+" 重复出现，无法生成错误码常量")
-				continue
-			}
-			seen[code] = true
-			meaning := strings.TrimSpace(e.Meaning)
-			if prev, ok := errMeaning[code]; ok && prev != meaning {
-				add("接口", fmt.Sprintf("错误码 %s 在 %s 与 %s 里含义不一致（%q / %q）", code, errWhere[code], key, prev, meaning))
-				continue
-			}
-			errMeaning[code] = meaning
-			errWhere[code] = key
-		}
-	}
-
-	for _, e := range c.Events {
-		topic := strings.TrimSpace(e.Topic)
-		if topic == "" {
-			continue
-		}
-		if strings.TrimSpace(e.Direction) == "" {
-			add("事件", "事件 "+topic+" 没写方向（pub / sub），生成不出发布还是订阅骨架")
-		}
-	}
-
-	if len(c.APIs) > 0 {
-		for _, a := range c.APIs {
-			key := strings.ToUpper(strings.TrimSpace(a.Method)) + " " + strings.TrimSpace(a.Path)
-			if strings.TrimSpace(a.Method) == "" || strings.TrimSpace(a.Path) == "" {
-				continue
-			}
-			if strings.TrimSpace(a.Request) == "" && strings.TrimSpace(a.Response) == "" {
-				add("接口", "接口 "+key+" 的入参与出参都没写，生成不出 DTO 骨架")
-			}
-		}
-	}
-
-	for _, d := range c.Dependencies {
-		target := strings.TrimSpace(d.Unit)
-		if target == "" || target == strings.TrimSpace(unit) {
-			continue // 空目标与自依赖已由 ValidateADContract 判过
-		}
-		if !registryKnown {
-			out = append(out, ADIssue{Where: "依赖",
-				Text: "依赖 " + target + "：读不到单元登记，是否登记判不了（生成继续，但契约里这条依赖没有被核过）"})
-			continue
-		}
-		if !registered[target] {
-			add("依赖", "依赖 "+target+"：单元登记里没有这个单元，跨单元只能依赖已登记单元")
-		}
+	gated := ValidateADDesignForGate(ADGateCodegen, unit, c, registered, registryKnown)
+	out := make([]ADIssue, 0, len(gated))
+	for _, i := range gated {
+		out = append(out, ADIssue{
+			Block: adIssueBlocksGate(i, ADGateCodegen),
+			Where: adIssueWhere(i),
+			Text:  adIssueText(i),
+		})
 	}
 	return out
+}
+
+// adIssueBlocksGate 判一条设计诊断是否拦某道闸。
+//
+// 只认 Blocks：severity 回答「问题多严重」，Blocks 回答「这一步放不放行」。
+// Blocks 为空（不是按闸产出的诊断源）时按 severity 兜底，否则任何来源的诊断
+// 在这层都会变成「不拦」。
+func adIssueBlocksGate(i DesignIssue, gate ADGate) bool {
+	for _, g := range i.Blocks {
+		if g == string(gate) {
+			return true
+		}
+	}
+	if len(i.Blocks) == 0 {
+		return i.Severity == ADSeverityBlock
+	}
+	return false
+}
+
+// adIssueWhere 把设计诊断的对象路径换成生成闸的「位置」：带稳定 code 与对象下标，
+// 既能让报错点名到具体对象，也便于测试按 code/path 断言而不是按文案。
+func adIssueWhere(i DesignIssue) string {
+	return i.Code + " @ " + i.Path
+}
+
+// adIssueText 是给生成闸的人读文本：诊断原文，必要时补上提示。
+func adIssueText(i DesignIssue) string {
+	if strings.TrimSpace(i.Hint) == "" {
+		return i.Text
+	}
+	return i.Text + "（" + i.Hint + "）"
 }
 
 // CodegenBlockingADIssues 取生成闸的阻断项，顺序稳定（便于逐条点名与单测）。

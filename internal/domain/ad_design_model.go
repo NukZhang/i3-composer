@@ -98,6 +98,13 @@ type ADMeta struct {
 	Source *ADSourceLoc `json:"source,omitempty"`
 	// Version 是该对象最后一次被确认/修订的设计版本号。
 	Version string `json:"version,omitempty"`
+	// ConfirmedBy / ConfirmedAt 是对象级确认记录（T5 追加）。
+	//
+	// 为什么要三个字段记「谁/何时/为什么撤销」：整份契约的 ConfirmedBy/At 只回答
+	// 「这一版谁确认的」，回答不了「这个 PBC 边界是谁在什么时候拍板的」。撤销时
+	// 要连同版本号与盖章一起清掉，撤销记录本身写到事实账本里（P6）。
+	ConfirmedBy string `json:"confirmedBy,omitempty"`
+	ConfirmedAt string `json:"confirmedAt,omitempty"`
 }
 
 // ADRequirement 是一条业务需求。

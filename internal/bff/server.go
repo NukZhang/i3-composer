@@ -276,6 +276,9 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/projects/{id}/design/runs", s.wrap(s.startDesignRun))
 	m.HandleFunc("GET /api/projects/{id}/design/runs", s.wrap(s.designRuns))
 	m.HandleFunc("GET /api/projects/{id}/design/runs/{runID}", s.wrap(s.designRun))
+	// 差异预览（Gitee #IL48ZS T5）：只读，给修正预览与版本比较用。
+	// 快照不塞进 runs 列表响应，单独按 runID 取。
+	m.HandleFunc("GET /api/projects/{id}/design/runs/{runID}/diff", s.wrap(s.designRunDiff))
 	m.HandleFunc("POST /api/projects/{id}/design/runs/{runID}/cancel", s.wrap(s.cancelDesignRun))
 
 	m.HandleFunc("GET /api/units/{id}/review", s.wrap(s.unitReview))

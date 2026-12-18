@@ -120,3 +120,116 @@ func TestADStructureConfirmV2SucceedsWhenStructureIsClean(t *testing.T) {
 		t.Fatalf("v2 各块应原样落账：%+v", ver.Structured.PBCs)
 	}
 }
+
+// TestADStructureConfirmV2BlocksOpenQuestionThatBlocksAuthorization 是第二处缺口
+// 在确认入口上的落点：确认这一步只提示（severity=confirm），不拦；这正是「授权闸
+// 与确认闸筛选范围不同」的意义——确认知道有问题，授权前必须解决。
+func TestADStructureConfirmV2ConfirmAllowsBlockingOpenQuestion(t *testing.T) {
+	h := newHarness(t)
+	registerUnit(t, h.st, "bpa")
+	seedADStructure(t, h, "bpa", adStructureMD)
+	v2 := map[string]any{
+		"schemaVersion": 2,
+		"pbcs":          []map[string]any{{"id": "PBC-001", "name": "收费", "responsibility": "负责收费"}},
+		"components": []map[string]any{{
+			"id": "CMP-001", "name": "收费服务", "port": 8080, "ownerPbcId": "PBC-001",
+		}},
+		"openQuestions": []map[string]any{{
+			"id": "OQ-001", "question": "退费由谁审批？", "blocksAuthorization": true,
+		}},
+	}
+	resp, out := h.do(t, http.MethodPut, "/api/artifacts/ad-structure?pbc=bpa", map[string]any{
+		"action": "confirm", "structure": v2,
+	}, RolePA)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("确认只提示、不拦阻止授权的待确认问题：%d %v", resp.StatusCode, out)
+	}
+	// 但结构视图里看得到这条问题，且「能不能当构建输入」的结论已经回退。
+	view := adStructureViewOf(t, h, "bpa", RolePA)
+	res := view["resolution"].(map[string]any)
+	if res["authority"] != domain.ADAuthorityMarkdown {
+		t.Fatalf("带阻止授权问题的结构不能被当成构建输入：%v", res)
+	}
+	designIssues, _ := res["designIssues"].([]any)
+	found := false
+	for _, i := range designIssues {
+		row, _ := i.(map[string]any)
+		if row["code"] == domain.CodeOpenQuestionBlocks {
+			found = true
+			if row["severity"] != domain.ADSeverityConfirm {
+				t.Fatalf("severity 必须保持 confirm：%v", row)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("结构视图要能显示这条待确认问题：%v", designIssues)
+	}
+}
+
+// TestADStructureConfirmRejectsChangedConfirmedObject 是第三处缺口在确认入口上的落点：
+// 确认一版新快照时，上一份已确认快照里被改动或删除的对象一律拦下。
+func TestADStructureConfirmRejectsChangedConfirmedObject(t *testing.T) {
+	h := newHarness(t)
+	registerUnit(t, h.st, "bpa")
+	seedADStructure(t, h, "bpa", adStructureMD)
+	base := map[string]any{
+		"schemaVersion": 2,
+		"pbcs": []map[string]any{{
+			"id": "PBC-001", "name": "收费", "responsibility": "负责收费",
+			"decisionStatus": "confirmed",
+		}},
+		"components": []map[string]any{{
+			"id": "CMP-001", "name": "收费服务", "port": 8080, "ownerPbcId": "PBC-001",
+		}},
+	}
+	if resp, out := h.do(t, http.MethodPut, "/api/artifacts/ad-structure?pbc=bpa", map[string]any{
+		"action": "confirm", "structure": base,
+	}, RolePA); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("第一次确认应成功：%d %v", resp.StatusCode, out)
+	}
+
+	// 再确认一版：PBC-001 还是 confirmed，但职责被改了。
+	changed := map[string]any{
+		"schemaVersion": 2,
+		"pbcs": []map[string]any{{
+			"id": "PBC-001", "name": "收费", "responsibility": "负责收费与退费",
+			"decisionStatus": "confirmed",
+		}},
+		"components": []map[string]any{{
+			"id": "CMP-001", "name": "收费服务", "port": 8080, "ownerPbcId": "PBC-001",
+		}},
+	}
+	before := len(bpaFacts(t, h))
+	resp, out := h.do(t, http.MethodPut, "/api/artifacts/ad-structure?pbc=bpa", map[string]any{
+		"action": "confirm", "structure": changed,
+	}, RolePA)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("已确认对象被改动应拒绝确认：%d %v", resp.StatusCode, out)
+	}
+	msg, _ := out["error"].(string)
+	for _, want := range []string{domain.CodeConfirmedObjectChanged, "pbcs[0]", "撤销确认"} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("报错要含 %q，实际 %q", want, msg)
+		}
+	}
+	if after := len(bpaFacts(t, h)); after != before {
+		t.Fatalf("拒绝确认不该留下事实：%d → %d", before, after)
+	}
+
+	// 撤销确认之后同一改动可以确认：撤销是一个明确动作。
+	revoked := map[string]any{
+		"schemaVersion": 2,
+		"pbcs": []map[string]any{{
+			"id": "PBC-001", "name": "收费", "responsibility": "负责收费与退费",
+			"decisionStatus": "open",
+		}},
+		"components": []map[string]any{{
+			"id": "CMP-001", "name": "收费服务", "port": 8080, "ownerPbcId": "PBC-001",
+		}},
+	}
+	if resp, out := h.do(t, http.MethodPut, "/api/artifacts/ad-structure?pbc=bpa", map[string]any{
+		"action": "confirm", "structure": revoked,
+	}, RolePA); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("撤销确认后应能确认新快照：%d %v", resp.StatusCode, out)
+	}
+}

@@ -144,6 +144,7 @@ type ADDesignModel interface {
 | GET | `/api/projects/{id}/design/runs` | 列出该项目的运行（含阶段记录与当前快照） |
 | GET | `/api/projects/{id}/design/runs/{runID}` | 读单次运行 |
 | POST | `/api/projects/{id}/design/runs/{runID}/cancel` | 取消：先落事实再终止实例 |
+| GET | `/api/projects/{id}/design/runs/{runID}/diff?from=&to=` | 差异预览（P5）：缺省为「上一个完成阶段 → 最新完成阶段」，阶段缺失如实 400/404 |
 
 ### 启动接口的分流
 
