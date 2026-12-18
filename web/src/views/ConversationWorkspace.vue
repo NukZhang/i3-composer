@@ -2148,6 +2148,7 @@ onUnmounted(() => {
                 :item-id="collabContext?.itemId || ''"
                 :session-id="sessionId"
                 :refresh-tick="contextRefreshTick"
+                :signed-role="board.signed"
                 @adjust="suggestAdjustment"
               />
             </aside>

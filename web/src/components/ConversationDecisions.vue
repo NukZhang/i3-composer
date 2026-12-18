@@ -2,7 +2,10 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { api } from '../api.js';
 import { S } from '../store.js';
-import { decisionChanges, decisionResolutionError, decisionOptions, optionTestId, resolvePayload } from '../decision.js';
+import {
+  decisionChanges, decisionListBottomSpacing, decisionResolutionError,
+  decisionOptions, optionTestId, resolvePayload,
+} from '../decision.js';
 import { icon } from '../icons.js';
 
 const props = defineProps({
@@ -35,6 +38,9 @@ const resolvingAction = ref('');
 const errors = reactive(Object.create(null));
 const reasons = reactive(Object.create(null));
 const execResults = reactive(Object.create(null));
+// listStyle 只下发「列表底部的留白」：内边距与 scroll-padding-block-end 取同一个常量，
+// 保证「滚到底时最后一张卡不漏边」这件事只有一处定义（Gitee #IL46B8）。
+const listStyle = computed(() => decisionListBottomSpacing());
 let read;
 let poll;
 let closed = false;
@@ -265,7 +271,12 @@ onUnmounted(() => {
 
     <p v-if="readError" class="small t-warn" role="status">{{ readError }}</p>
 
-    <ul v-if="decisions.length" class="decisions-list">
+    <ul
+      v-if="decisions.length"
+      class="decisions-list"
+      data-testid="decisions-list"
+      :style="listStyle"
+    >
       <li
         v-for="decision in decisions"
         :key="decision.id"
@@ -354,14 +365,6 @@ onUnmounted(() => {
                   <span v-else>{{ option.label }}</span>
                 </button>
               </div>
-              <p
-                v-for="option in decisionOptions(decision)"
-                v-show="option.description"
-                :key="'desc-' + option.key"
-                class="small muted decision-option-desc"
-              >
-                {{ option.label }}：{{ option.description }}
-              </p>
             </div>
             <div class="decision-btns">
               <button
@@ -384,6 +387,19 @@ onUnmounted(() => {
                 <span v-if="resolving === decision.id && resolvingAction === 'rejected'">提交中…</span>
                 <span v-else>驳回</span>
               </button>
+            </div>
+            <!-- 选项说明排在动作行之后（Gitee #IL46B8）：说明是补充信息，按钮是必须能点到的操作。
+                 列表高度封顶 34dvh，卡片比它高时被切掉的应该是说明，不该是「驳回」。
+                 说明仍完整保留，滚动列表即可读到，选项按钮的 title 里也各有一份。 -->
+            <div v-if="hasOptions(decision)" class="decision-option-descs">
+              <p
+                v-for="option in decisionOptions(decision)"
+                v-show="option.description"
+                :key="'desc-' + option.key"
+                class="small muted decision-option-desc"
+              >
+                {{ option.label }}：{{ option.description }}
+              </p>
             </div>
           </form>
           <p v-else-if="!readError && errors[decision.id] !== unavailable" class="small muted">
@@ -457,6 +473,10 @@ onUnmounted(() => {
   color: var(--tx-1);
 }
 
+/* 列表高度维持改版前的 34dvh（Gitee #IL46B8）：把列表撑到装下整张高卡，
+   会把转录区压到 min-height 以下、再把输入框顶出视口，等于换一个键看不见。
+   卡片比列表高时的兜底是「底部内边距 + scroll-padding-block-end」，
+   两者由组件按 DECISION_LIST_BOTTOM_PAD 一起下发，滚到底动作行必完整露出。 */
 .decisions-list {
   list-style: none;
   margin: 8px 0 0;
@@ -609,6 +629,15 @@ onUnmounted(() => {
 
 .decision-option-btn {
   min-width: 72px;
+}
+
+/* 选项说明（Gitee #IL46B8）：从选项按钮下面移到动作行之后，仍按原来的间距排。
+   放在单独容器里而不是塞回 .decision-options，是为了让动作行「紧跟着选项按钮」，
+   中间不再夹一段会被列表底边切掉的说明。 */
+.decision-option-descs {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
 }
 
 .decision-option-desc {

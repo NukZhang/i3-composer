@@ -1,31 +1,80 @@
-// 三个常见视口下量「待拍板卡的驳回键」相对决策列表可视区的位置：
-// 判断它是默认就看不见（裁切），还是只是排在滚动区下面。
+// 三档常见视口下量「待拍板卡的动作行」相对决策列表可视区的位置（Gitee #IL46B8）。
+//
+// 判据分两层，缺一不可：
+//   1) 默认状态：待拍板卡的动作行（驳回 / 批准 / 选项）在列表初始位置就完整可见——
+//      这是缺陷正文要的「默认看得见」；
+//   2) 滚到底：把列表滚到最底，最后一张卡的动作行与卡片下边缘必须完整露出——
+//      这是「卡比列表高时」的兜底（列表底部内边距 + scroll-padding-block-end）。
+// 两种卡都要量：带 N 个选项的卡（如发布环境）和不带选项、只有两键的普通卡。
+//
+// 用法：BASE=http://127.0.0.1:<port> SIDS=<会话1>,<会话2> node probe-reject.cjs
+//   SHOTS=<目录> 时同时存三档视口截图。
 const { chromium } = require('/Users/nukzhang/.hermes/hermes-agent/node_modules/playwright');
-const BASE='http://127.0.0.1:18120', SID=process.env.SID;
-(async()=>{
-  const b=await chromium.launch({executablePath:'/Users/nukzhang/Library/Caches/ms-playwright/chromium-1217/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',headless:true});
-  for (const vp of [{width:1440,height:1000},{width:1440,height:900},{width:1280,height:800}]) {
-    const p=await b.newPage({viewport:vp});
-    await p.goto(BASE+'/',{waitUntil:'domcontentloaded'});
-    await p.evaluate(async()=>{await fetch('/api/role',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({role:'PA'})});});
-    await p.goto(`${BASE}/conversation?session=${SID}&view=chat`,{waitUntil:'domcontentloaded'});
-    await p.waitForSelector('[data-testid="decision-approve-btn"], [data-testid="decision-option-sit"]',{timeout:30000});
-    const info=await p.evaluate(()=>{
-      const list=document.querySelector('.decisions-list');
-      const card=list.querySelector('.decision-card.blocking');
-      if(!card) return {pending:false};
-      const lr=list.getBoundingClientRect();
-      const pick=(sel)=>{const e=card.querySelector(sel); if(!e) return null; const r=e.getBoundingClientRect();
-        return {top:+r.top.toFixed(0),bottom:+r.bottom.toFixed(0),fullyVisible:r.top>=lr.top&&r.bottom<=lr.bottom};};
-      const rej=card.querySelector('[data-testid="decision-reject-btn"]');
-      const r=rej.getBoundingClientRect();
-      return {pending:true, decision:card.getAttribute('data-decision'),
-        list:{top:+lr.top.toFixed(0),bottom:+lr.bottom.toFixed(0),clientH:list.clientHeight,scrollH:list.scrollHeight},
-        option:pick('[data-testid="decision-option-sit"]'), reject:pick('[data-testid="decision-reject-btn"]'),
-        rejectOverflowPx:+Math.max(0, r.bottom-lr.bottom).toFixed(0)};
-    });
-    console.log(JSON.stringify(vp), JSON.stringify(info));
-    await p.close();
+const BASE = process.env.BASE || 'http://127.0.0.1:18120';
+const CHROME = process.env.CHROME || '/Users/nukzhang/Library/Caches/ms-playwright/chromium-1217/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
+const SESSIONS = (process.env.SIDS || process.env.SID || '').split(',').filter(Boolean);
+
+async function measure(page) {
+  return page.evaluate(() => {
+    const list = document.querySelector('.decisions-list');
+    if (!list) return { error: 'no .decisions-list' };
+    const lr = list.getBoundingClientRect();
+    const out = { list: { top: Math.round(lr.top), bottom: Math.round(lr.bottom), clientH: list.clientHeight, scrollH: list.scrollHeight, scrollTop: Math.round(list.scrollTop) } };
+    const pick = (card, sel) => {
+      const el = card.querySelector(sel);
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return {
+        top: Math.round(r.top), bottom: Math.round(r.bottom),
+        visible: r.top >= lr.top - 1 && r.bottom <= lr.bottom + 1,
+        overflowPx: Math.max(0, Math.round(r.bottom - lr.bottom)),
+      };
+    };
+    for (const card of list.querySelectorAll('.decision-card.blocking')) {
+      const cr = card.getBoundingClientRect();
+      out[card.getAttribute('data-decision')] = {
+        hasOptions: !!card.querySelector('[data-testid="decision-option-sit"]'),
+        card: { top: Math.round(cr.top), bottom: Math.round(cr.bottom), h: Math.round(cr.height) },
+        options: pick(card, '[data-testid="decision-option-sit"]'),
+        approve: pick(card, '[data-testid="decision-approve-btn"]'),
+        reject: pick(card, '[data-testid="decision-reject-btn"]'),
+      };
+    }
+    return out;
+  });
+}
+
+async function scrollToBottom(page) {
+  await page.evaluate(() => {
+    const list = document.querySelector('.decisions-list');
+    list.scrollTop = list.scrollHeight;
+  });
+  await page.waitForTimeout(150);
+}
+
+(async () => {
+  const browser = await chromium.launch({ executablePath: CHROME, headless: true });
+  for (const sid of SESSIONS) {
+    for (const vp of [{ width: 1440, height: 1000 }, { width: 1440, height: 900 }, { width: 1280, height: 800 }]) {
+      const page = await browser.newPage({ viewport: vp });
+      await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
+      await page.evaluate(async () => {
+        await fetch('/api/role', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role: 'PA' }) });
+      });
+      await page.goto(`${BASE}/conversation?session=${sid}&view=chat`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('[data-testid="decision-reject-btn"]', { timeout: 30000 });
+      const initial = await measure(page);
+      await scrollToBottom(page);
+      const bottom = await measure(page);
+      console.log(JSON.stringify({ session: sid.slice(0, 8), viewport: vp, initial, bottom }));
+      if (process.env.SHOTS) {
+        await page.screenshot({ path: `${process.env.SHOTS}/reject-${vp.width}x${vp.height}-${sid.slice(0, 6)}.png` });
+      }
+      await page.close();
+    }
   }
-  await b.close();
-})();
+  await browser.close();
+})().catch((e) => {
+  console.error('测量异常：', e);
+  process.exit(2);
+});

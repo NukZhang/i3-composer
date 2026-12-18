@@ -13,6 +13,11 @@ const props = defineProps({
   itemId: { type: String, default: '' },
   sessionId: { type: String, default: '' },
   refreshTick: { type: Number, default: 0 },
+  // signedRole 是「签名角色 Cookie 已就绪」（Gitee #IL46CO）。
+  // 直开 /conversation 时父组件在 onMounted 里异步签发角色，子组件若不等它
+  // 就先拉 /api/live，首屏那一条必然 403：接口要求服务端真签出来的会话。
+  // 默认 false：宁可晚一帧拿到「Worker 作业」，也不发一条注定失败的请求。
+  signedRole: { type: Boolean, default: false },
 });
 const emit = defineEmits(['adjust', 'select-item']);
 
@@ -239,19 +244,33 @@ async function refresh({ silent = false } = {}) {
       ? (state.units.find((u) => u.proj === projId)?.id || '')
       : '');
 
-    const tasks = [
-      api.live(projId, controller.signal)
-        .then((res) => {
-          if (seq !== fetchSeq) return;
-          state.liveJobs = Array.isArray(res?.jobs) ? res.jobs : [];
-          state.liveError = '';
-        })
-        .catch((err) => {
-          if (seq !== fetchSeq || controller.signal.aborted) return;
-          state.liveJobs = [];
-          state.liveError = err?.status === 403 ? '' : (err?.message || '');
-        }),
-    ];
+    const tasks = [];
+    // /api/live 要求服务端真签出来的会话（bff 的 requireSigned）。首屏签发角色
+    // 是父组件的异步动作，这里没就绪就先不发：发出去也只会是一条 403，
+    // 而且会把「Worker 作业」区拖到下一次 15s 轮询才有数据（Gitee #IL46CO）。
+    // 签名就绪后由下面的 signedRole watch 立即补拉，轮询节奏不变。
+    if (props.signedRole) {
+      tasks.push(
+        api.live(projId, controller.signal)
+          .then((res) => {
+            if (seq !== fetchSeq) return;
+            state.liveJobs = Array.isArray(res?.jobs) ? res.jobs : [];
+            state.liveError = '';
+          })
+          .catch((err) => {
+            if (seq !== fetchSeq || controller.signal.aborted) return;
+            state.liveJobs = [];
+            // 403 如实说出来，不吞：走到这里说明签名角色自认为就绪，服务端却拒了，
+            // 多半是 Cookie 过期或换角色途中，用户需要知道这块数据没读到。
+            state.liveError = err?.status === 403
+              ? '在跑作业需要签名会话，当前会话未通过校验，稍后会自动重试。'
+              : (err?.message || '');
+          }),
+      );
+    } else {
+      state.liveJobs = [];
+      state.liveError = '';
+    }
 
     if (unitId) {
       tasks.push(
@@ -325,6 +344,10 @@ watch(
     refresh({ silent: true });
   },
 );
+
+watch(() => props.signedRole, (signed) => {
+  if (signed) refresh({ silent: true });
+});
 
 onMounted(() => {
   reconnectStream();
