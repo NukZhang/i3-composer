@@ -1,0 +1,3197 @@
+[
+{
+"actor": "PA",
+"payload": {
+"agentId": "superagent",
+"draftVersion": "sha256:ec555d61e61820604207295aa4bd3dea07b6a2f7efaa88c94f1ef05e80a0906e",
+"ownerDigest": "sha256:d85b40105dd0b9cdbe46a1ee1b96abdf1474ae96fb86bd28ca701f44f017ac3b",
+"title": "对话工作台端到端重跑",
+"id": "WNUY56DMZOVWLTX6AYMDN4PLSS"
+},
+"seq": 1,
+"at": "2026-12-18T10:29:45Z",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"opId": "session/create",
+"prev": "",
+"hash": "sha256:94a0cfc983c27dfbfffea17768506e001905900aaeb06ce31438380c65f5dd72",
+"type": "session.created"
+},
+{
+"seq": 2,
+"at": "2026-12-18T10:29:52Z",
+"type": "message.posted",
+"payload": {
+"messageId": "KDX56MXRRL3BDVSKBL66XCN4SU",
+"mode": "queue",
+"ref": {
+"digest": "sha256:0055a63c9390246198c7267c9371235dae86510753f4109daf6fec7d48b74aae",
+"bytes": 18
+}
+},
+"prev": "sha256:94a0cfc983c27dfbfffea17768506e001905900aaeb06ce31438380c65f5dd72",
+"actor": "PA",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"opId": "message/KDX56MXRRL3BDVSKBL66XCN4SU",
+"hash": "sha256:54c59fe091408cbbf477556d1b8a3f73f22831c20597c46df06a05dbdb8cd2d1"
+},
+{
+"prev": "sha256:54c59fe091408cbbf477556d1b8a3f73f22831c20597c46df06a05dbdb8cd2d1",
+"hash": "sha256:6911b9368fb89dad3e06f27efcce5f5f8c230ef2ba7f2a31f69391ca251f40ee",
+"seq": 3,
+"at": "2026-12-18T10:29:52Z",
+"type": "session.turn.started",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"messageId": "KDX56MXRRL3BDVSKBL66XCN4SU",
+"executionId": "Y5MXO55FFO6ZOUBDWNZ7TZGABV"
+}
+},
+{
+"opId": "rebind/p1cc8",
+"payload": {
+"goalId": "goal-WNUY56DMZOVWLTX6AYMDN4PLSS",
+"dispatchId": "super-WNUY56DMZOVWLTX6AYMDN4PLSS",
+"purpose": "coordinator",
+"projectId": "p1cc8"
+},
+"hash": "sha256:e3ba711df2b8c4b495c9a25ce467da1b9b779d950d523fc0d804384fd6142912",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"prev": "sha256:6911b9368fb89dad3e06f27efcce5f5f8c230ef2ba7f2a31f69391ca251f40ee",
+"seq": 4,
+"at": "2026-12-18T10:29:52Z",
+"type": "session.rebound",
+"actor": "PA"
+},
+{
+"at": "2026-12-18T10:29:52Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"id": "ev-call_1_1797589792705-abtclj",
+"state": "completed",
+"name": "create_project",
+"toolName": "create_project",
+"status": "ok",
+"summary": "已在对话里新建项目「对话工作台端到端验证（重跑）」（p1cc8），当前会话已绑定到该项目",
+"navTarget": {
+"view": "projects",
+"projectId": "p1cc8",
+"label": "查看项目 对话工作台端到端验证（重跑）"
+},
+"kind": "tool"
+},
+"prev": "sha256:e3ba711df2b8c4b495c9a25ce467da1b9b779d950d523fc0d804384fd6142912",
+"hash": "sha256:109f3a32dfc3018e71d8da69b9dbf811378409fc5d2683ef05212ec62afd1ea6",
+"seq": 5
+},
+{
+"type": "session.appended",
+"actor": "superagent",
+"payload": {
+"turnId": "KDX56MXRRL3BDVSKBL66XCN4SU",
+"kind": "text",
+"status": "completed",
+"ref": {
+"digest": "sha256:07b25867279883be8164b3642d70f97a5648dd4cf6dd2e35edb9505eada43979",
+"bytes": 212
+},
+"model": "fixture-model",
+"revision": "convr2-e2e"
+},
+"prev": "sha256:109f3a32dfc3018e71d8da69b9dbf811378409fc5d2683ef05212ec62afd1ea6",
+"hash": "sha256:51d6b46c83b7911b763dc4adf7daf52fafaa77bccd945f7dcbe497ef93a05778",
+"seq": 6,
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"opId": "finish/KDX56MXRRL3BDVSKBL66XCN4SU",
+"at": "2026-12-18T10:29:52Z"
+},
+{
+"payload": {
+"ref": {
+"bytes": 25,
+"digest": "sha256:630a2f7f676136ad4c35598d9fbecefdfe9a1e0a760437fa00f61169cd22e44c"
+},
+"messageId": "BCF2FMXAWYY2CXUTVO4UPREPEJ",
+"mode": "queue"
+},
+"prev": "sha256:51d6b46c83b7911b763dc4adf7daf52fafaa77bccd945f7dcbe497ef93a05778",
+"hash": "sha256:e1613c64a95764ece7c02bf8e81af56ac5400ddfcd303e705ff8e826388a330e",
+"at": "2026-12-18T10:29:53Z",
+"opId": "message/BCF2FMXAWYY2CXUTVO4UPREPEJ",
+"seq": 7,
+"type": "message.posted",
+"actor": "PA",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS"
+},
+{
+"type": "session.turn.started",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"messageId": "BCF2FMXAWYY2CXUTVO4UPREPEJ",
+"executionId": "2TAHTIMRULA4OL55C7FYA3YXEP"
+},
+"prev": "sha256:e1613c64a95764ece7c02bf8e81af56ac5400ddfcd303e705ff8e826388a330e",
+"hash": "sha256:08c3a950781b4c5cf5eb3a410c688f1fc6d62f63760176fa471f654cb7d630d7",
+"seq": 8,
+"at": "2026-12-18T10:29:53Z"
+},
+{
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"navTarget": {
+"view": "brd",
+"projectId": "p1cc8",
+"artifact": "brd",
+"label": "查看 BRD v0.2"
+},
+"state": "completed",
+"toolName": "save_artifact_draft",
+"digest": "sha256:d9d4cbdf27bd0040144bc92c160cbdc202532cb7a22fa1c2280655c8d074ec1d",
+"kind": "artifact",
+"id": "ev-call_1_1797589793349-3mqu4t",
+"name": "brd",
+"status": "ok",
+"summary": "已保存项目 p1cc8 的 BRD 草稿 v0.2"
+},
+"prev": "sha256:08c3a950781b4c5cf5eb3a410c688f1fc6d62f63760176fa471f654cb7d630d7",
+"hash": "sha256:f1931021da17c44d3affb878f8b6efb74fe4d433f5ad54865cf4e18048f321b3",
+"seq": 9,
+"at": "2026-12-18T10:29:53Z",
+"type": "session.evidence.recorded",
+"actor": "superagent"
+},
+{
+"seq": 10,
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"opId": "decision/DEC-HCMV5GTOQ4",
+"at": "2026-12-18T10:29:53Z",
+"type": "decision.requested",
+"actor": "superagent",
+"payload": {
+"id": "DEC-HCMV5GTOQ4",
+"dispatchId": "super-WNUY56DMZOVWLTX6AYMDN4PLSS",
+"level": "L2",
+"question": "是否批准确认项目 p1cc8 的 BRD v0.2 为当前口径？ 理由：初始需求口径，作为本轮交付依据",
+"evidence": [
+{
+"digest": "sha256:944bf5770ee754524594e2965654e37eda73828a6a8f285d435ea636127d4da9",
+"kind": "artifact",
+"id": "brd:p1cc8"
+}
+],
+"actionKind": "confirm_brd",
+"actionPayload": {
+"reason": "初始需求口径，作为本轮交付依据",
+"version": "v0.2",
+"proj": "p1cc8"
+},
+"meta": {
+"reason": "初始需求口径，作为本轮交付依据",
+"version": "v0.2",
+"projectId": "p1cc8"
+}
+},
+"prev": "sha256:f1931021da17c44d3affb878f8b6efb74fe4d433f5ad54865cf4e18048f321b3",
+"hash": "sha256:85ba26226c14ac889e783c95fbf7dfaed7d7a0ea96592cedadd5ecf70631a039"
+},
+{
+"hash": "sha256:494724f6a74ab99675ec98acfc57b67d716eac8df0f24a40131da9cfd32b7c67",
+"seq": 11,
+"at": "2026-12-18T10:29:53Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"summary": "已发起 L2 拍板确认卡 DEC-HCMV5GTOQ4（confirm_brd），等待人工批准",
+"navTarget": {
+"projectId": "p1cc8",
+"artifact": "brd",
+"label": "查看项目 p1cc8 的 BRD",
+"view": "brd"
+},
+"kind": "tool",
+"id": "ev-call_2_1797589793379-xydo4z",
+"state": "completed",
+"name": "confirm_brd",
+"toolName": "confirm_brd",
+"status": "ok"
+},
+"prev": "sha256:85ba26226c14ac889e783c95fbf7dfaed7d7a0ea96592cedadd5ecf70631a039"
+},
+{
+"seq": 12,
+"at": "2026-12-18T10:29:53Z",
+"type": "session.appended",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"opId": "finish/BCF2FMXAWYY2CXUTVO4UPREPEJ",
+"prev": "sha256:494724f6a74ab99675ec98acfc57b67d716eac8df0f24a40131da9cfd32b7c67",
+"actor": "superagent",
+"payload": {
+"ref": {
+"digest": "sha256:bc936f7104521360b47a4378eaf90ed68e0d8ba24bf05f39cd52c3f0f0ab0bd3",
+"bytes": 188
+},
+"model": "fixture-model",
+"revision": "convr2-e2e",
+"turnId": "BCF2FMXAWYY2CXUTVO4UPREPEJ",
+"kind": "text",
+"status": "completed"
+},
+"hash": "sha256:9bb67b978f50a109606ada1a5f482f3f85608471df9afebd594ec3962517baaf"
+},
+{
+"prev": "sha256:9bb67b978f50a109606ada1a5f482f3f85608471df9afebd594ec3962517baaf",
+"seq": 13,
+"at": "2026-12-18T10:29:53Z",
+"opId": "decision/DEC-HCMV5GTOQ4/resolve",
+"payload": {
+"id": "DEC-HCMV5GTOQ4",
+"resolution": "approved",
+"reason": "端到端重跑：按卡片结论执行"
+},
+"hash": "sha256:1f778e11ef4fdd440997156768d9d4d292ef44c7f311024be2c4c418d5aa7021",
+"type": "decision.resolved",
+"actor": "PA",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS"
+},
+{
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"id": "res-DEC-HCMV5GTOQ4",
+"state": "completed",
+"name": "confirm_brd",
+"toolName": "confirm_brd",
+"status": "ok",
+"summary": "已批准并确认项目 p1cc8 的 BRD v0.2 为当前口径",
+"navTarget": {
+"projectId": "p1cc8",
+"artifact": "brd",
+"label": "查看项目 p1cc8 的 BRD",
+"view": "brd"
+},
+"kind": "decision_result"
+},
+"prev": "sha256:1f778e11ef4fdd440997156768d9d4d292ef44c7f311024be2c4c418d5aa7021",
+"hash": "sha256:1aea037d35490d93f7f81893f47a5a869584c8233070d0fd22305a72ef9372ca",
+"seq": 14,
+"at": "2026-12-18T10:29:53Z"
+},
+{
+"at": "2026-12-18T10:29:54Z",
+"type": "session.system.posted",
+"actor": "i3-system",
+"opId": "decision/DEC-HCMV5GTOQ4/system",
+"payload": {
+"level": "L2",
+"actionKind": "confirm_brd",
+"messageId": "cue-58947588eb83cfda990d77cfcc1ff118ba168cb0",
+"by": "PA",
+"turnRole": "PA",
+"mode": "queue",
+"ref": {
+"digest": "sha256:50961f0638a80e26f9778a95582f259b0a4a714dc60ebc0c939a1f289d50fb18",
+"bytes": 402
+},
+"kind": "decision.approved",
+"decisionId": "DEC-HCMV5GTOQ4"
+},
+"seq": 15,
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"prev": "sha256:1aea037d35490d93f7f81893f47a5a869584c8233070d0fd22305a72ef9372ca",
+"hash": "sha256:5c45c4f1f07968bbb69f2b2e63fe58ff9f48d55b957ce44a768304add6ab6a95"
+},
+{
+"payload": {
+"messageId": "cue-58947588eb83cfda990d77cfcc1ff118ba168cb0",
+"executionId": "K2GPX3EIZMHEWXRSFAPRP6FTOE"
+},
+"prev": "sha256:5c45c4f1f07968bbb69f2b2e63fe58ff9f48d55b957ce44a768304add6ab6a95",
+"hash": "sha256:1f3e9bb2848fe14cd14954e4ef30a6c76975be8e8503a18a26237383e3b485b4",
+"seq": 16,
+"at": "2026-12-18T10:29:54Z",
+"type": "session.turn.started",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS"
+},
+{
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"summary": "已在项目 p1cc8 下新建交付单元「费用报销」（conv-fee）",
+"navTarget": {
+"view": "plan",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"label": "查看单元 费用报销"
+},
+"kind": "tool",
+"id": "ev-call_1_1797589794049-iqpmn6",
+"state": "completed",
+"name": "create_unit",
+"toolName": "create_unit",
+"status": "ok"
+},
+"prev": "sha256:1f3e9bb2848fe14cd14954e4ef30a6c76975be8e8503a18a26237383e3b485b4",
+"hash": "sha256:af7102802ad8b3fdb1bcbe3aa425530b32ea79f242a29b229e25a9dc99ab2bec",
+"seq": 17,
+"at": "2026-12-18T10:29:54Z",
+"type": "session.evidence.recorded"
+},
+{
+"seq": 18,
+"at": "2026-12-18T10:29:54Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"toolName": "create_unit",
+"status": "ok",
+"summary": "已在项目 p1cc8 下新建交付单元「运营看板」（conv-ops）",
+"navTarget": {
+"view": "plan",
+"projectId": "p1cc8",
+"unitId": "conv-ops",
+"label": "查看单元 运营看板"
+},
+"kind": "tool",
+"id": "ev-call_2_1797589794108-pbalx5",
+"state": "completed",
+"name": "create_unit"
+},
+"prev": "sha256:af7102802ad8b3fdb1bcbe3aa425530b32ea79f242a29b229e25a9dc99ab2bec",
+"hash": "sha256:05cab99882c91d95932997b3205912093a2afdbc0719c9bc0b68e25ba0727fb5"
+},
+{
+"at": "2026-12-18T10:29:54Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"kind": "artifact",
+"id": "ev-call_3_1797589794173-ulfozb",
+"state": "completed",
+"toolName": "save_artifact_draft",
+"status": "ok",
+"name": "prd",
+"digest": "sha256:faede2dcdeb473b5df426b801c27b1747dac045e2b2e82008054b9a092aa30cd",
+"summary": "已保存单元 conv-fee 的 PRD 草稿 1.0.1",
+"navTarget": {
+"view": "plan",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"artifact": "prd",
+"label": "在工作台查看 PRD 1.0.1"
+}
+},
+"prev": "sha256:05cab99882c91d95932997b3205912093a2afdbc0719c9bc0b68e25ba0727fb5",
+"hash": "sha256:bd2012fd60e67a298444128d1c878bf8581f2237750084a67dfae875e27aa972",
+"seq": 19
+},
+{
+"payload": {
+"kind": "artifact",
+"id": "ev-call_4_1797589794233-kxpqms",
+"toolName": "save_artifact_draft",
+"status": "ok",
+"digest": "sha256:bf06eeab4eeddd282d41dd5ab2b1a3db3b4a94bbbff793256f4716b41db64b6d",
+"navTarget": {
+"view": "plan",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"artifact": "ad",
+"label": "在工作台查看 AD 1.0.1"
+},
+"state": "completed",
+"name": "ad",
+"summary": "已保存单元 conv-fee 的 AD 草稿 1.0.1"
+},
+"prev": "sha256:bd2012fd60e67a298444128d1c878bf8581f2237750084a67dfae875e27aa972",
+"hash": "sha256:fdb92e8fa4fe7d96c48d4e9c8fa82163253d977798debc8da379110a44f08fab",
+"seq": 20,
+"at": "2026-12-18T10:29:54Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS"
+},
+{
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"kind": "artifact",
+"id": "ev-call_5_1797589794293-deouit",
+"state": "completed",
+"status": "ok",
+"digest": "sha256:7d491b389c99e64f0fa134c5deb86e12f6444822d474345f4fa3634355b406f7",
+"navTarget": {
+"view": "plan",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"artifact": "at",
+"label": "在工作台查看 AT 1.0.1"
+},
+"name": "at",
+"toolName": "save_artifact_draft",
+"summary": "已保存单元 conv-fee 的 AT 草稿 1.0.1"
+},
+"prev": "sha256:fdb92e8fa4fe7d96c48d4e9c8fa82163253d977798debc8da379110a44f08fab",
+"hash": "sha256:37748673105de4069e2034836c4e4bf5a93810c7b71bb1353a409b18d9ffaac4",
+"seq": 21,
+"at": "2026-12-18T10:29:54Z",
+"type": "session.evidence.recorded"
+},
+{
+"prev": "sha256:37748673105de4069e2034836c4e4bf5a93810c7b71bb1353a409b18d9ffaac4",
+"hash": "sha256:a84d25e4849fe0e8fe7bed5bacdd3f2702d6be3eff5f474057b9c7cf717b6a00",
+"seq": 22,
+"at": "2026-12-18T10:29:54Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"toolName": "save_artifact_draft",
+"summary": "已保存单元 conv-fee 的 PROTO 草稿 1.0.1",
+"navTarget": {
+"artifact": "proto",
+"label": "在工作台查看 PROTO 1.0.1",
+"view": "proto",
+"projectId": "p1cc8",
+"unitId": "conv-fee"
+},
+"kind": "artifact",
+"state": "completed",
+"status": "ok",
+"digest": "sha256:a793ff43e1f370793ed6380b3d5d1083b559ce85178280972548ef41b0d2477d",
+"id": "ev-call_6_1797589794350-nyifys",
+"name": "proto"
+}
+},
+{
+"type": "decision.requested",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"opId": "decision/DEC-AQCA4K3FG6",
+"payload": {
+"level": "L2",
+"question": "是否批准接受单元 conv-fee 的 PRD 1.0.1 为当前版本？（来源：手动编辑） 说明：PRD 是本轮需求口径",
+"evidence": [
+{
+"kind": "artifact",
+"id": "conv-fee:prd",
+"digest": "sha256:36cdc952aeb1275c60594eb5b17699b6d6db8d79a8092d3a446dca9477b0b010"
+}
+],
+"actionKind": "accept_artifact",
+"actionPayload": {
+"version": "1.0.1",
+"artifact": "prd",
+"projectId": "p1cc8",
+"reason": "PRD 是本轮需求口径",
+"unitId": "conv-fee"
+},
+"meta": {
+"artifact": "prd",
+"projectId": "p1cc8",
+"reason": "PRD 是本轮需求口径",
+"source": "手动编辑",
+"unitId": "conv-fee",
+"version": "1.0.1"
+},
+"id": "DEC-AQCA4K3FG6",
+"dispatchId": "super-WNUY56DMZOVWLTX6AYMDN4PLSS"
+},
+"at": "2026-12-18T10:29:54Z",
+"prev": "sha256:a84d25e4849fe0e8fe7bed5bacdd3f2702d6be3eff5f474057b9c7cf717b6a00",
+"hash": "sha256:6d9e1e228045a9a98dcaa2dd9567349b691cbbf678cc754679520ed29cc242a4",
+"seq": 23
+},
+{
+"seq": 24,
+"at": "2026-12-18T10:29:54Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"navTarget": {
+"view": "plan",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"artifact": "prd",
+"label": "查看单元 conv-fee 的 PRD"
+},
+"kind": "tool",
+"id": "ev-call_7_1797589794411-ahtvqs",
+"state": "completed",
+"name": "accept_artifact",
+"toolName": "accept_artifact",
+"status": "ok",
+"summary": "已发起 L2 拍板确认卡 DEC-AQCA4K3FG6（accept_artifact），等待人工批准"
+},
+"prev": "sha256:6d9e1e228045a9a98dcaa2dd9567349b691cbbf678cc754679520ed29cc242a4",
+"hash": "sha256:ba5ba5584e4eaafc9b8c5b2bff914ee8515f69ef0484a3163144300bf87279ba"
+},
+{
+"opId": "finish/cue-58947588eb83cfda990d77cfcc1ff118ba168cb0",
+"at": "2026-12-18T10:29:54Z",
+"type": "session.appended",
+"payload": {
+"kind": "text",
+"status": "completed",
+"ref": {
+"digest": "sha256:f7fff059126b40a1bffac080b83dd1e273c97cb5348a9d31d3de12496c98fd7e",
+"bytes": 570
+},
+"model": "fixture-model",
+"revision": "convr2-e2e",
+"turnId": "cue-58947588eb83cfda990d77cfcc1ff118ba168cb0"
+},
+"prev": "sha256:ba5ba5584e4eaafc9b8c5b2bff914ee8515f69ef0484a3163144300bf87279ba",
+"hash": "sha256:36681888b61cba011001e6b75be907cf3cdfd0fb2b7732d38bf3afd6b210419c",
+"seq": 25,
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS"
+},
+{
+"actor": "PA",
+"opId": "decision/DEC-AQCA4K3FG6/resolve",
+"payload": {
+"id": "DEC-AQCA4K3FG6",
+"resolution": "approved",
+"reason": "端到端重跑：按卡片结论执行"
+},
+"prev": "sha256:36681888b61cba011001e6b75be907cf3cdfd0fb2b7732d38bf3afd6b210419c",
+"type": "decision.resolved",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"hash": "sha256:259a5c0c15f438ce2974adfe80ea5063b7d682204eff53ead395e5532f6b4f8c",
+"seq": 26,
+"at": "2026-12-18T10:30:10Z"
+},
+{
+"payload": {
+"navTarget": {
+"view": "plan",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"artifact": "prd",
+"label": "查看单元 conv-fee 的 PRD"
+},
+"kind": "decision_result",
+"id": "res-DEC-AQCA4K3FG6",
+"state": "completed",
+"name": "accept_artifact",
+"toolName": "accept_artifact",
+"status": "ok",
+"summary": "已批准并接受单元 conv-fee 的 PRD 1.0.1 为当前版本"
+},
+"prev": "sha256:259a5c0c15f438ce2974adfe80ea5063b7d682204eff53ead395e5532f6b4f8c",
+"hash": "sha256:15276205190ce02aa649ae15fa88cffd895712baa87648dc4015c4f65ff656ba",
+"seq": 27,
+"at": "2026-12-18T10:30:10Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS"
+},
+{
+"prev": "sha256:15276205190ce02aa649ae15fa88cffd895712baa87648dc4015c4f65ff656ba",
+"seq": 28,
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"opId": "decision/DEC-AQCA4K3FG6/system",
+"payload": {
+"ref": {
+"digest": "sha256:3ed904ac5c9d0d3d6449b688e120c74459f826294c228161b0e687d471bd120c",
+"bytes": 421
+},
+"kind": "decision.approved",
+"decisionId": "DEC-AQCA4K3FG6",
+"level": "L2",
+"by": "PA",
+"turnRole": "PA",
+"mode": "queue",
+"actionKind": "accept_artifact",
+"messageId": "cue-7e09bf92b2a083aa06f09c2d921a33c1584ebbbe"
+},
+"hash": "sha256:6541f8a44994c73f666f0eeee10c362eff3ea86d9d33048c34ebf0eeacebf288",
+"at": "2026-12-18T10:30:10Z",
+"type": "session.system.posted",
+"actor": "i3-system"
+},
+{
+"seq": 29,
+"at": "2026-12-18T10:30:10Z",
+"type": "session.turn.started",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"messageId": "cue-7e09bf92b2a083aa06f09c2d921a33c1584ebbbe",
+"executionId": "VSMGUEBXZBBGDO4DQT4NZCIUNW"
+},
+"prev": "sha256:6541f8a44994c73f666f0eeee10c362eff3ea86d9d33048c34ebf0eeacebf288",
+"hash": "sha256:892a9892c5445705ee38e6b7592dc3022464cdc499c0b27a96992ce45b90ef74"
+},
+{
+"at": "2026-12-18T10:30:10Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"navTarget": {
+"view": "plan",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"artifact": "prd",
+"label": "查看 PRD 1.0.1"
+},
+"kind": "tool",
+"id": "ev-call_1_1797589810295-tumb6m",
+"state": "completed",
+"name": "get_artifact_content",
+"toolName": "get_artifact_content",
+"status": "ok",
+"summary": "已读取单元 conv-fee 的 PRD（1.0.1，共 183 字）"
+},
+"prev": "sha256:892a9892c5445705ee38e6b7592dc3022464cdc499c0b27a96992ce45b90ef74",
+"hash": "sha256:5ba9dbf1d0e2475acc5af1fb11b9e36a81a1358f5fb31fcebfe3064cab578b77",
+"seq": 30
+},
+{
+"at": "2026-12-18T10:30:10Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"id": "ev-call_2_1797589810346-vilo4f",
+"state": "completed",
+"name": "get_artifact_content",
+"toolName": "get_artifact_content",
+"status": "ok",
+"summary": "已读取单元 conv-fee 的 AD（1.0.1，共 146 字）",
+"navTarget": {
+"view": "plan",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"artifact": "ad",
+"label": "查看 AD 1.0.1"
+},
+"kind": "tool"
+},
+"prev": "sha256:5ba9dbf1d0e2475acc5af1fb11b9e36a81a1358f5fb31fcebfe3064cab578b77",
+"hash": "sha256:f1064ec8b07912b2d5d5313c607ec95076fb4635bb46edeaccf4d2fac297b909",
+"seq": 31
+},
+{
+"seq": 32,
+"at": "2026-12-18T10:30:10Z",
+"type": "decision.requested",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"actor": "superagent",
+"opId": "decision/DEC-ZU2QSTM3HI",
+"payload": {
+"actionKind": "accept_artifact",
+"actionPayload": {
+"artifact": "ad",
+"projectId": "p1cc8",
+"reason": "AD 与上游口径一致",
+"unitId": "conv-fee",
+"version": "1.0.1"
+},
+"meta": {
+"artifact": "ad",
+"projectId": "p1cc8",
+"reason": "AD 与上游口径一致",
+"source": "手动编辑",
+"unitId": "conv-fee",
+"version": "1.0.1"
+},
+"id": "DEC-ZU2QSTM3HI",
+"dispatchId": "super-WNUY56DMZOVWLTX6AYMDN4PLSS",
+"level": "L2",
+"question": "是否批准接受单元 conv-fee 的 AD 1.0.1 为当前版本？（来源：手动编辑） 说明：AD 与上游口径一致",
+"evidence": [
+{
+"kind": "artifact",
+"id": "conv-fee:ad",
+"digest": "sha256:1d3b7c5e448d7025962ed7d9310b78c896e68f582c0c93b95dba23b5ad98cbbc"
+}
+]
+},
+"prev": "sha256:f1064ec8b07912b2d5d5313c607ec95076fb4635bb46edeaccf4d2fac297b909",
+"hash": "sha256:f25b3f847013070479c1061c3aebd71dac870920d90d06864ea12a1d40d2838f"
+},
+{
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"name": "accept_artifact",
+"toolName": "accept_artifact",
+"status": "ok",
+"summary": "已发起 L2 拍板确认卡 DEC-ZU2QSTM3HI（accept_artifact），等待人工批准",
+"navTarget": {
+"view": "plan",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"artifact": "ad",
+"label": "查看单元 conv-fee 的 AD"
+},
+"kind": "tool",
+"id": "ev-call_3_1797589810402-fxp2a3",
+"state": "completed"
+},
+"prev": "sha256:f25b3f847013070479c1061c3aebd71dac870920d90d06864ea12a1d40d2838f",
+"hash": "sha256:5bf8e007c07c7025217830d018cb3e9cbf8d58f3b255c4bffec67f2f5790bfb8",
+"seq": 33,
+"at": "2026-12-18T10:30:10Z",
+"type": "session.evidence.recorded"
+},
+{
+"hash": "sha256:1e9105f46d1862f1d35865c21557bc183b636b55f15718c5237e74b0e781e5b5",
+"seq": 34,
+"at": "2026-12-18T10:30:10Z",
+"actor": "superagent",
+"payload": {
+"revision": "convr2-e2e",
+"turnId": "cue-7e09bf92b2a083aa06f09c2d921a33c1584ebbbe",
+"kind": "text",
+"status": "completed",
+"ref": {
+"bytes": 589,
+"digest": "sha256:90af1aeff6fadda57e0f043c61086587e2fa4d8005f3e2f9234bd6c31427b93b"
+},
+"model": "fixture-model"
+},
+"type": "session.appended",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"opId": "finish/cue-7e09bf92b2a083aa06f09c2d921a33c1584ebbbe",
+"prev": "sha256:5bf8e007c07c7025217830d018cb3e9cbf8d58f3b255c4bffec67f2f5790bfb8"
+},
+{
+"at": "2026-12-18T10:30:12Z",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"opId": "decision/DEC-ZU2QSTM3HI/resolve",
+"type": "decision.resolved",
+"actor": "PA",
+"payload": {
+"id": "DEC-ZU2QSTM3HI",
+"resolution": "approved",
+"reason": "端到端重跑：按卡片结论执行"
+},
+"prev": "sha256:1e9105f46d1862f1d35865c21557bc183b636b55f15718c5237e74b0e781e5b5",
+"hash": "sha256:4c2672bb071dc875b55d19d7d155d944445ae6edfd778522f2f075ed135a6c2e",
+"seq": 35
+},
+{
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"navTarget": {
+"view": "plan",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"artifact": "ad",
+"label": "查看单元 conv-fee 的 AD"
+},
+"kind": "decision_result",
+"id": "res-DEC-ZU2QSTM3HI",
+"state": "completed",
+"name": "accept_artifact",
+"toolName": "accept_artifact",
+"status": "ok",
+"summary": "已批准并接受单元 conv-fee 的 AD 1.0.1 为当前版本"
+},
+"prev": "sha256:4c2672bb071dc875b55d19d7d155d944445ae6edfd778522f2f075ed135a6c2e",
+"hash": "sha256:74219f2d51ef1c0c84cb72259604d641c4bb9b4914673110b7ddc686d383e92d",
+"seq": 36,
+"at": "2026-12-18T10:30:12Z"
+},
+{
+"seq": 37,
+"at": "2026-12-18T10:30:12Z",
+"type": "session.system.posted",
+"opId": "decision/DEC-ZU2QSTM3HI/system",
+"prev": "sha256:74219f2d51ef1c0c84cb72259604d641c4bb9b4914673110b7ddc686d383e92d",
+"hash": "sha256:27b1e11c5b5cd1969ffb81fb22f9d75e7845d426b6532989abbd3c64cea2619a",
+"actor": "i3-system",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"ref": {
+"digest": "sha256:247af6a367ae1dec4f657c84be9cf2b3830c57826cb36769957b5342822ec7cb",
+"bytes": 418
+},
+"level": "L2",
+"by": "PA",
+"turnRole": "PA",
+"messageId": "cue-770beb75c68bda6f53f38b3ff6e3cfab80b61580",
+"mode": "queue",
+"kind": "decision.approved",
+"decisionId": "DEC-ZU2QSTM3HI",
+"actionKind": "accept_artifact"
+}
+},
+{
+"prev": "sha256:27b1e11c5b5cd1969ffb81fb22f9d75e7845d426b6532989abbd3c64cea2619a",
+"hash": "sha256:1978d3bb6d1d7dc068e9028d6f6b2557656c617720f4890b62a68b8d8d939683",
+"seq": 38,
+"at": "2026-12-18T10:30:12Z",
+"type": "session.turn.started",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"executionId": "5RDXTXR4T2EQDGSFWNDAS3T37G",
+"messageId": "cue-770beb75c68bda6f53f38b3ff6e3cfab80b61580"
+}
+},
+{
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"state": "completed",
+"name": "get_artifact_content",
+"toolName": "get_artifact_content",
+"status": "ok",
+"summary": "已读取单元 conv-fee 的 PRD（1.0.1，共 183 字）",
+"navTarget": {
+"view": "plan",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"artifact": "prd",
+"label": "查看 PRD 1.0.1"
+},
+"kind": "tool",
+"id": "ev-call_1_1797589812626-enqpdb"
+},
+"prev": "sha256:1978d3bb6d1d7dc068e9028d6f6b2557656c617720f4890b62a68b8d8d939683",
+"hash": "sha256:cd71120af2cd3e1aa061596120dd0ec52d0158dafaf1067b5f2276108feb0473",
+"seq": 39,
+"at": "2026-12-18T10:30:12Z"
+},
+{
+"payload": {
+"name": "get_artifact_content",
+"toolName": "get_artifact_content",
+"status": "ok",
+"summary": "已读取单元 conv-fee 的 AD（1.0.1，共 146 字）",
+"navTarget": {
+"view": "plan",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"artifact": "ad",
+"label": "查看 AD 1.0.1"
+},
+"kind": "tool",
+"id": "ev-call_2_1797589812691-xcmzcz",
+"state": "completed"
+},
+"prev": "sha256:cd71120af2cd3e1aa061596120dd0ec52d0158dafaf1067b5f2276108feb0473",
+"hash": "sha256:28833b7556e86c37542fbdca549719603f75716ef47f79207f075378d12bf914",
+"seq": 40,
+"at": "2026-12-18T10:30:12Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS"
+},
+{
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"state": "completed",
+"name": "get_artifact_content",
+"toolName": "get_artifact_content",
+"status": "ok",
+"summary": "已读取单元 conv-fee 的 AT（1.0.1，共 220 字）",
+"navTarget": {
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"artifact": "at",
+"label": "查看 AT 1.0.1",
+"view": "plan"
+},
+"kind": "tool",
+"id": "ev-call_3_1797589812757-pwzetb"
+},
+"prev": "sha256:28833b7556e86c37542fbdca549719603f75716ef47f79207f075378d12bf914",
+"hash": "sha256:add8372620e249925b04624aed3ea5aa1eaef791a70533d4e0c4ae39804d046b",
+"seq": 41,
+"at": "2026-12-18T10:30:12Z",
+"type": "session.evidence.recorded"
+},
+{
+"seq": 42,
+"type": "decision.requested",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"opId": "decision/DEC-CKAIHFKMSY",
+"payload": {
+"actionKind": "accept_artifact",
+"actionPayload": {
+"artifact": "at",
+"projectId": "p1cc8",
+"reason": "AT 与上游口径一致",
+"unitId": "conv-fee",
+"version": "1.0.1"
+},
+"meta": {
+"unitId": "conv-fee",
+"version": "1.0.1",
+"artifact": "at",
+"projectId": "p1cc8",
+"reason": "AT 与上游口径一致",
+"source": "手动编辑"
+},
+"id": "DEC-CKAIHFKMSY",
+"dispatchId": "super-WNUY56DMZOVWLTX6AYMDN4PLSS",
+"level": "L2",
+"question": "是否批准接受单元 conv-fee 的 AT 1.0.1 为当前版本？（来源：手动编辑） 说明：AT 与上游口径一致",
+"evidence": [
+{
+"kind": "artifact",
+"id": "conv-fee:at",
+"digest": "sha256:7d6bcc9a8c975eddfb69fc6109fc29b8215cac2f0eb60ac60c01f3a32624ca26"
+}
+]
+},
+"at": "2026-12-18T10:30:12Z",
+"prev": "sha256:add8372620e249925b04624aed3ea5aa1eaef791a70533d4e0c4ae39804d046b",
+"hash": "sha256:8a15843b52f243c37ac0c47777fed6a0b8ff0798f6c0865515512a3847a0362c"
+},
+{
+"hash": "sha256:4170add0e728241ead7fe771ea4b389aa075359583f1deed30c60b99755dc38a",
+"seq": 43,
+"at": "2026-12-18T10:30:12Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"status": "ok",
+"summary": "已发起 L2 拍板确认卡 DEC-CKAIHFKMSY（accept_artifact），等待人工批准",
+"navTarget": {
+"artifact": "at",
+"label": "查看单元 conv-fee 的 AT",
+"view": "plan",
+"projectId": "p1cc8",
+"unitId": "conv-fee"
+},
+"kind": "tool",
+"id": "ev-call_4_1797589812824-nzably",
+"state": "completed",
+"name": "accept_artifact",
+"toolName": "accept_artifact"
+},
+"prev": "sha256:8a15843b52f243c37ac0c47777fed6a0b8ff0798f6c0865515512a3847a0362c"
+},
+{
+"opId": "finish/cue-770beb75c68bda6f53f38b3ff6e3cfab80b61580",
+"payload": {
+"turnId": "cue-770beb75c68bda6f53f38b3ff6e3cfab80b61580",
+"kind": "text",
+"status": "completed",
+"ref": {
+"digest": "sha256:b1163e5be6669624f566b8202a70be7002d1749b2262a3ab115ee08002063580",
+"bytes": 586
+},
+"model": "fixture-model",
+"revision": "convr2-e2e"
+},
+"hash": "sha256:c8eb9c7d6e06ccf8b53d3ed9f369e6f9f3e8c976a6bda8fd095181e1e2147218",
+"actor": "superagent",
+"prev": "sha256:4170add0e728241ead7fe771ea4b389aa075359583f1deed30c60b99755dc38a",
+"seq": 44,
+"at": "2026-12-18T10:30:13Z",
+"type": "session.appended",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS"
+},
+{
+"at": "2026-12-18T10:30:14Z",
+"type": "decision.resolved",
+"opId": "decision/DEC-CKAIHFKMSY/resolve",
+"payload": {
+"id": "DEC-CKAIHFKMSY",
+"resolution": "approved",
+"reason": "端到端重跑：按卡片结论执行"
+},
+"prev": "sha256:c8eb9c7d6e06ccf8b53d3ed9f369e6f9f3e8c976a6bda8fd095181e1e2147218",
+"hash": "sha256:a25345c2fd016cea37ded1bd76c0dea08f939bf28e4bb8f77782da919dcca268",
+"actor": "PA",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"seq": 45
+},
+{
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"name": "accept_artifact",
+"toolName": "accept_artifact",
+"status": "ok",
+"summary": "已批准并接受单元 conv-fee 的 AT 1.0.1 为当前版本",
+"navTarget": {
+"artifact": "at",
+"label": "查看单元 conv-fee 的 AT",
+"view": "plan",
+"projectId": "p1cc8",
+"unitId": "conv-fee"
+},
+"kind": "decision_result",
+"id": "res-DEC-CKAIHFKMSY",
+"state": "completed"
+},
+"prev": "sha256:a25345c2fd016cea37ded1bd76c0dea08f939bf28e4bb8f77782da919dcca268",
+"hash": "sha256:4a09f8bd447941c03be7196e065ad1850831995ca8b39c23e5684933652ea2d2",
+"seq": 46,
+"at": "2026-12-18T10:30:14Z",
+"type": "session.evidence.recorded"
+},
+{
+"hash": "sha256:1e2a8c0787364b1c5cf8c3a2a79c106ac487d8c4a1bdccb2d72836a0aa59a417",
+"type": "session.system.posted",
+"actor": "i3-system",
+"opId": "decision/DEC-CKAIHFKMSY/system",
+"payload": {
+"decisionId": "DEC-CKAIHFKMSY",
+"level": "L2",
+"by": "PA",
+"mode": "queue",
+"ref": {
+"digest": "sha256:a97b3ae09a22ce81ea689ddcc1a3095e4454c25ae65cba840e52c3105900662b",
+"bytes": 418
+},
+"kind": "decision.approved",
+"actionKind": "accept_artifact",
+"turnRole": "PA",
+"messageId": "cue-77f58591083f3c769258fd624b78b2332c0afe59"
+},
+"seq": 47,
+"at": "2026-12-18T10:30:14Z",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"prev": "sha256:4a09f8bd447941c03be7196e065ad1850831995ca8b39c23e5684933652ea2d2"
+},
+{
+"seq": 48,
+"at": "2026-12-18T10:30:14Z",
+"type": "session.turn.started",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"messageId": "cue-77f58591083f3c769258fd624b78b2332c0afe59",
+"executionId": "JJNO6PDECE4BBPVWRRVRGRYJPL"
+},
+"prev": "sha256:1e2a8c0787364b1c5cf8c3a2a79c106ac487d8c4a1bdccb2d72836a0aa59a417",
+"hash": "sha256:d4fc9cc3f91581fc39d0851b8adfde7b1d6c5c217d87f1ddfe52d1b4f004e976"
+},
+{
+"payload": {
+"summary": "已读取单元 conv-fee 的 PRD（1.0.1，共 183 字）",
+"navTarget": {
+"view": "plan",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"artifact": "prd",
+"label": "查看 PRD 1.0.1"
+},
+"kind": "tool",
+"id": "ev-call_1_1797589814994-3l5jhd",
+"state": "completed",
+"name": "get_artifact_content",
+"toolName": "get_artifact_content",
+"status": "ok"
+},
+"prev": "sha256:d4fc9cc3f91581fc39d0851b8adfde7b1d6c5c217d87f1ddfe52d1b4f004e976",
+"hash": "sha256:8f7ede04b6999c84405f8eee9f03dc8661500fab0fe7c45a19edad7a347cd165",
+"seq": 49,
+"at": "2026-12-18T10:30:15Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS"
+},
+{
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"status": "ok",
+"summary": "已读取单元 conv-fee 的 AD（1.0.1，共 146 字）",
+"navTarget": {
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"artifact": "ad",
+"label": "查看 AD 1.0.1",
+"view": "plan"
+},
+"kind": "tool",
+"id": "ev-call_2_1797589815070-4bygui",
+"state": "completed",
+"name": "get_artifact_content",
+"toolName": "get_artifact_content"
+},
+"prev": "sha256:8f7ede04b6999c84405f8eee9f03dc8661500fab0fe7c45a19edad7a347cd165",
+"hash": "sha256:b3dd7054bb003abe9a91c6d6ea08ef18f39f553214c761a8dad11b92a96ba410",
+"seq": 50,
+"at": "2026-12-18T10:30:15Z",
+"type": "session.evidence.recorded",
+"actor": "superagent"
+},
+{
+"prev": "sha256:b3dd7054bb003abe9a91c6d6ea08ef18f39f553214c761a8dad11b92a96ba410",
+"hash": "sha256:683329d3ed09ff9b20c614d44e309b4caee020543b28c88b0e1aeaa86b6af53a",
+"seq": 51,
+"at": "2026-12-18T10:30:15Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"navTarget": {
+"view": "plan",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"artifact": "at",
+"label": "查看 AT 1.0.1"
+},
+"kind": "tool",
+"id": "ev-call_3_1797589815150-ru6hpm",
+"state": "completed",
+"name": "get_artifact_content",
+"toolName": "get_artifact_content",
+"status": "ok",
+"summary": "已读取单元 conv-fee 的 AT（1.0.1，共 220 字）"
+}
+},
+{
+"seq": 52,
+"type": "decision.requested",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"id": "DEC-L4YYJYD2G6",
+"dispatchId": "super-WNUY56DMZOVWLTX6AYMDN4PLSS",
+"level": "L2",
+"question": "是否批准锁定单元 conv-fee 的 Backlog 五类输入快照 114d24995470…？锁定之后生成的 Backlog 就按这一组输入出草稿。",
+"evidence": [
+{
+"kind": "artifact",
+"id": "conv-fee",
+"digest": "sha256:f38879c3a0eaa8e09bfae995fdd301ecb1f265a9a7d873e58f479bae0df9f73b"
+}
+],
+"actionKind": "lock_backlog_inputs",
+"actionPayload": {
+"token": "sha256:114d24995470ad599a3613f4afc2fb7116e1c85fc47bfd11c721f2500144e5cb",
+"unitId": "conv-fee",
+"projectId": "p1cc8"
+},
+"meta": {
+"token": "sha256:114d24995470ad599a3613f4afc2fb7116e1c85fc47bfd11c721f2500144e5cb",
+"unitId": "conv-fee",
+"projectId": "p1cc8"
+}
+},
+"prev": "sha256:683329d3ed09ff9b20c614d44e309b4caee020543b28c88b0e1aeaa86b6af53a",
+"hash": "sha256:352d853ba223653b75094e49ceb9ef83085b67d457f84aaaa9a91944104c1ce5",
+"at": "2026-12-18T10:30:15Z",
+"opId": "decision/DEC-L4YYJYD2G6"
+},
+{
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"id": "ev-call_4_1797589815231-umhp7t",
+"state": "completed",
+"name": "lock_backlog_inputs",
+"toolName": "lock_backlog_inputs",
+"status": "ok",
+"summary": "已发起 L2 拍板确认卡 DEC-L4YYJYD2G6（lock_backlog_inputs），等待人工批准",
+"navTarget": {
+"view": "build",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"label": "查看单元 费用报销 的 Backlog"
+},
+"kind": "tool"
+},
+"prev": "sha256:352d853ba223653b75094e49ceb9ef83085b67d457f84aaaa9a91944104c1ce5",
+"hash": "sha256:31057bbf46ffae847c9d437e474e54b8dec99058378217f932d18b9c954fca18",
+"seq": 53,
+"at": "2026-12-18T10:30:15Z",
+"type": "session.evidence.recorded",
+"actor": "superagent"
+},
+{
+"seq": 54,
+"at": "2026-12-18T10:30:15Z",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"opId": "finish/cue-77f58591083f3c769258fd624b78b2332c0afe59",
+"payload": {
+"status": "completed",
+"ref": {
+"digest": "sha256:235616e9e108c821c009341fd4c12626e81f652dfece11f19e51697f1be3edc7",
+"bytes": 590
+},
+"model": "fixture-model",
+"revision": "convr2-e2e",
+"turnId": "cue-77f58591083f3c769258fd624b78b2332c0afe59",
+"kind": "text"
+},
+"hash": "sha256:5a0720aefd4e9a770ad3c5e687a032f4083cdff9e71637648676ee77d501a549",
+"type": "session.appended",
+"actor": "superagent",
+"prev": "sha256:31057bbf46ffae847c9d437e474e54b8dec99058378217f932d18b9c954fca18"
+},
+{
+"seq": 55,
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"at": "2026-12-18T10:30:24Z",
+"type": "decision.resolved",
+"actor": "PA",
+"opId": "decision/DEC-L4YYJYD2G6/resolve",
+"payload": {
+"id": "DEC-L4YYJYD2G6",
+"resolution": "approved",
+"reason": "端到端重跑：按卡片结论执行"
+},
+"prev": "sha256:5a0720aefd4e9a770ad3c5e687a032f4083cdff9e71637648676ee77d501a549",
+"hash": "sha256:874b5ec04f0e394c6e633219b975289a452f29083ec71e19f2042bf56e40d4c2"
+},
+{
+"at": "2026-12-18T10:30:24Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"id": "res-DEC-L4YYJYD2G6",
+"state": "completed",
+"name": "lock_backlog_inputs",
+"toolName": "lock_backlog_inputs",
+"status": "ok",
+"summary": "已批准并锁定单元 conv-fee 的 Backlog 输入快照（第 9 条，08201cfac494…），可直接按它发起生成",
+"navTarget": {
+"view": "build",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"label": "查看单元 conv-fee 的 Backlog"
+},
+"kind": "decision_result"
+},
+"prev": "sha256:874b5ec04f0e394c6e633219b975289a452f29083ec71e19f2042bf56e40d4c2",
+"hash": "sha256:0ab8b7207ff06210ae354865b10e550fdf7623e40b8b2bbfeb3ef3e573a9f2d9",
+"seq": 56
+},
+{
+"prev": "sha256:0ab8b7207ff06210ae354865b10e550fdf7623e40b8b2bbfeb3ef3e573a9f2d9",
+"hash": "sha256:9d306d8b57d8b405997481146c802d8585aee23d1263cb98a652468f43145d4c",
+"type": "session.system.posted",
+"actor": "i3-system",
+"opId": "decision/DEC-L4YYJYD2G6/system",
+"seq": 57,
+"at": "2026-12-18T10:30:24Z",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"level": "L2",
+"actionKind": "lock_backlog_inputs",
+"by": "PA",
+"turnRole": "PA",
+"messageId": "cue-0cb08201172f249d8dc36f740cb124c2153d3bf2",
+"mode": "queue",
+"ref": {
+"digest": "sha256:094eee413fd46ff9baf1f208e5cbe6da3b2bf354d56acccf3991a53d9f460d65",
+"bytes": 501
+},
+"decisionId": "DEC-L4YYJYD2G6",
+"kind": "decision.approved"
+}
+},
+{
+"type": "session.turn.started",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"messageId": "cue-0cb08201172f249d8dc36f740cb124c2153d3bf2",
+"executionId": "HSAULRAWKLLLVJ6YM5ASLGHQM3"
+},
+"prev": "sha256:9d306d8b57d8b405997481146c802d8585aee23d1263cb98a652468f43145d4c",
+"hash": "sha256:eab405da16119940bd0a427aa4b429a7ce9fc7f6902880ad4ebf1495d462be92",
+"seq": 58,
+"at": "2026-12-18T10:30:24Z"
+},
+{
+"hash": "sha256:7e0cca1fc97290f0cc0d9c65c16165fa48f70f97e84abe4cc7a376102b8bac2f",
+"seq": 59,
+"at": "2026-12-18T10:30:24Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"id": "ev-call_1_1797589824382-xewqc2",
+"state": "completed",
+"name": "generate_backlog",
+"toolName": "generate_backlog",
+"status": "ok",
+"summary": "已按锁定快照（第 9 条，08201cfac494…）发起单元 conv-fee 的 Backlog 生成：backlog_conv_fee_9_2b8756542411a70a699bbb6a",
+"navTarget": {
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"label": "查看单元 费用报销 的 Backlog",
+"view": "build"
+},
+"kind": "tool"
+},
+"prev": "sha256:eab405da16119940bd0a427aa4b429a7ce9fc7f6902880ad4ebf1495d462be92"
+},
+{
+"payload": {
+"id": "ev-call_2_1797589824511-ekulps",
+"state": "failed",
+"name": "confirm_backlog_generation",
+"toolName": "confirm_backlog_generation",
+"status": "error",
+"summary": "调用 confirm_backlog_generation 失败：生成记录 backlog_conv_fee_9_2b8756542411a70a699bbb6a 还没有可确认的草稿（状态 queued）：后端没有给出失败原因",
+"kind": "tool"
+},
+"prev": "sha256:7e0cca1fc97290f0cc0d9c65c16165fa48f70f97e84abe4cc7a376102b8bac2f",
+"hash": "sha256:044a84a6f09c955bf138889f20022b9294fef4d099bc655bde2635c5783e07fe",
+"seq": 60,
+"at": "2026-12-18T10:30:24Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS"
+},
+{
+"payload": {
+"status": "error",
+"summary": "调用 confirm_backlog_generation 失败：生成记录 backlog_conv_fee_9_2b8756542411a70a699bbb6a 还没有可确认的草稿（状态 queued）：后端没有给出失败原因",
+"kind": "tool",
+"id": "ev-call_3_1797589824626-ivp5uo",
+"state": "failed",
+"name": "confirm_backlog_generation",
+"toolName": "confirm_backlog_generation"
+},
+"prev": "sha256:044a84a6f09c955bf138889f20022b9294fef4d099bc655bde2635c5783e07fe",
+"hash": "sha256:5c03aee11d0e235e920ba24b350612e282a9ad3412cda39558dc5b5dc18b7156",
+"seq": 61,
+"at": "2026-12-18T10:30:24Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS"
+},
+{
+"at": "2026-12-18T10:30:24Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"navTarget": {
+"view": "build",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"label": "查看单元 费用报销 的 Backlog"
+},
+"kind": "tool",
+"id": "ev-call_4_1797589824743-vu2r5n",
+"state": "completed",
+"name": "confirm_backlog_generation",
+"toolName": "confirm_backlog_generation",
+"status": "ok",
+"summary": "已确认单元 conv-fee 的 Backlog backlog_conv_fee_9_2b8756542411a70a699bbb6a（第 1 版）"
+},
+"prev": "sha256:5c03aee11d0e235e920ba24b350612e282a9ad3412cda39558dc5b5dc18b7156",
+"hash": "sha256:833ba1e00ea97df3b10b67a39d792f00c621c3dec5c9a4af6aac7b6fa896711f",
+"seq": 62
+},
+{
+"prev": "sha256:833ba1e00ea97df3b10b67a39d792f00c621c3dec5c9a4af6aac7b6fa896711f",
+"hash": "sha256:fd1a37ff4546d9da342014a3a6d51f53c5d880018f8d6a939ec3a5db759358ef",
+"seq": 63,
+"at": "2026-12-18T10:30:25Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"name": "materialize_backlog_items",
+"toolName": "materialize_backlog_items",
+"status": "ok",
+"summary": "按已确认草稿 backlog_conv_fee_9_2b8756542411a70a699bbb6a 生成工作项：新建 2 条，跳过 0 条，失败 0 条；新建 US-01、US-02",
+"navTarget": {
+"view": "build",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"label": "查看单元 费用报销 的 Backlog"
+},
+"kind": "tool",
+"id": "ev-call_5_1797589824924-v2uxlr",
+"state": "completed"
+}
+},
+{
+"seq": 64,
+"at": "2026-12-18T10:30:25Z",
+"type": "decision.requested",
+"actor": "superagent",
+"opId": "decision/DEC-WU75SLKEUK",
+"payload": {
+"meta": {
+"itemId": "US-01",
+"projectId": "p1cc8",
+"reason": "Backlog 已确认、准入输入齐全（本次生成 2 条）",
+"unitId": "conv-fee"
+},
+"id": "DEC-WU75SLKEUK",
+"dispatchId": "super-WNUY56DMZOVWLTX6AYMDN4PLSS",
+"level": "L2",
+"question": "是否批准启动工作项 US-01（提交领料单时校验逾期）的交付流水线？ 理由：Backlog 已确认、准入输入齐全（本次生成 2 条）",
+"evidence": [
+{
+"kind": "run",
+"id": "US-01",
+"digest": "sha256:ba668bd6f8c3351be1368b229313e6be20d9453e49a8537564ca184251706fa1"
+}
+],
+"actionKind": "start_item_run",
+"actionPayload": {
+"itemId": "US-01",
+"unitId": "conv-fee"
+}
+},
+"prev": "sha256:fd1a37ff4546d9da342014a3a6d51f53c5d880018f8d6a939ec3a5db759358ef",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"hash": "sha256:e014a0594ae1fcf5d4235e38522fa12b95cde6aea82644555f87a4b0cbed6957"
+},
+{
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"toolName": "propose_start_item_run",
+"status": "ok",
+"summary": "已发起 L2 拍板确认卡 DEC-WU75SLKEUK（start_item_run），等待人工批准",
+"navTarget": {
+"view": "item",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"itemId": "US-01",
+"label": "查看工作项 US-01"
+},
+"kind": "tool",
+"id": "ev-call_6_1797589825104-u33tj3",
+"state": "completed",
+"name": "propose_start_item_run"
+},
+"prev": "sha256:e014a0594ae1fcf5d4235e38522fa12b95cde6aea82644555f87a4b0cbed6957",
+"hash": "sha256:3124c426eeed2f6c92d3c6dc884097655e312a86c6ddf5d4e09c7a95855cb12e",
+"seq": 65,
+"at": "2026-12-18T10:30:25Z"
+},
+{
+"seq": 66,
+"at": "2026-12-18T10:30:25Z",
+"type": "session.appended",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"kind": "text",
+"status": "completed",
+"ref": {
+"digest": "sha256:39489acfe64be54e1821deefe8fe845e8ceeec26acb313c521572c76fe71728c",
+"bytes": 668
+},
+"model": "fixture-model",
+"revision": "convr2-e2e",
+"turnId": "cue-0cb08201172f249d8dc36f740cb124c2153d3bf2"
+},
+"prev": "sha256:3124c426eeed2f6c92d3c6dc884097655e312a86c6ddf5d4e09c7a95855cb12e",
+"hash": "sha256:d17c2b1ec7ce8ad6d80bf6c4135a5b76593abae44302b7fd6da76109fe59d8d6",
+"actor": "superagent",
+"opId": "finish/cue-0cb08201172f249d8dc36f740cb124c2153d3bf2"
+},
+{
+"actor": "PA",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"prev": "sha256:d17c2b1ec7ce8ad6d80bf6c4135a5b76593abae44302b7fd6da76109fe59d8d6",
+"seq": 67,
+"at": "2026-12-18T10:31:23Z",
+"opId": "decision/DEC-WU75SLKEUK/resolve",
+"payload": {
+"id": "DEC-WU75SLKEUK",
+"resolution": "approved",
+"reason": "端到端重跑：按卡片结论执行"
+},
+"hash": "sha256:b6ebf1558dd095dff9cc5cc4fe61b5a7bd600508b0c5763f9b13690e27ae2e3d",
+"type": "decision.resolved"
+},
+{
+"seq": 68,
+"at": "2026-12-18T10:31:23Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"status": "ok",
+"summary": "已批准并启动工作项 US-01 的交付流水线",
+"navTarget": {
+"view": "item",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"itemId": "US-01",
+"label": "查看运行状态 · US-01"
+},
+"kind": "decision_result",
+"id": "res-DEC-WU75SLKEUK",
+"state": "completed",
+"name": "start_item_run",
+"toolName": "start_item_run"
+},
+"prev": "sha256:b6ebf1558dd095dff9cc5cc4fe61b5a7bd600508b0c5763f9b13690e27ae2e3d",
+"hash": "sha256:29e45e84b43da7b1a216eb36a7a5601eba1fd29d98f2d32b76b935d29aa8bc6c"
+},
+{
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"prev": "sha256:29e45e84b43da7b1a216eb36a7a5601eba1fd29d98f2d32b76b935d29aa8bc6c",
+"hash": "sha256:e95b70d6c7f5ddebc8023ac072db395d0adafadea400cc0dc12a90992470d1dc",
+"type": "session.system.posted",
+"opId": "decision/DEC-WU75SLKEUK/system",
+"payload": {
+"level": "L2",
+"turnRole": "PA",
+"ref": {
+"digest": "sha256:06e033287ad17cd705cf7cf87fe0e59f63104f8b411eb5ca4b4fde27e62d5557",
+"bytes": 443
+},
+"kind": "decision.approved",
+"actionKind": "start_item_run",
+"by": "PA",
+"messageId": "cue-7d645c3c53f593e0b3ddf3670b3b33d32f2bda2d",
+"mode": "queue",
+"decisionId": "DEC-WU75SLKEUK"
+},
+"seq": 69,
+"at": "2026-12-18T10:31:23Z",
+"actor": "i3-system"
+},
+{
+"seq": 70,
+"at": "2026-12-18T10:31:23Z",
+"type": "session.turn.started",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"messageId": "cue-7d645c3c53f593e0b3ddf3670b3b33d32f2bda2d",
+"executionId": "AIN3AXJPRARZI53YQ55NHXEAOE"
+},
+"prev": "sha256:e95b70d6c7f5ddebc8023ac072db395d0adafadea400cc0dc12a90992470d1dc",
+"hash": "sha256:6cfbe73447fe26e85dfbd50faa9c800abc82aa8b02b63a6165557815a282d1a6"
+},
+{
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"navTarget": {
+"view": "item",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"itemId": "US-01",
+"label": "打开工作项 US-01"
+},
+"kind": "tool",
+"id": "ev-call_1_1797589883803-arg7iw",
+"state": "completed",
+"name": "get_item_detail",
+"toolName": "get_item_detail",
+"status": "ok",
+"summary": "已读取工作项 US-01（单元 conv-fee）详情与交付进度"
+},
+"prev": "sha256:6cfbe73447fe26e85dfbd50faa9c800abc82aa8b02b63a6165557815a282d1a6",
+"hash": "sha256:04b9315fa2809ba9b3a9d3aefcf6a18d3aacc309951470c3b850e1e6017e7cdb",
+"seq": 71,
+"at": "2026-12-18T10:31:23Z"
+},
+{
+"type": "session.appended",
+"actor": "superagent",
+"prev": "sha256:04b9315fa2809ba9b3a9d3aefcf6a18d3aacc309951470c3b850e1e6017e7cdb",
+"seq": 72,
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"opId": "finish/cue-7d645c3c53f593e0b3ddf3670b3b33d32f2bda2d",
+"payload": {
+"status": "completed",
+"ref": {
+"digest": "sha256:03b0d849ba8795d20175849657ce5d182d7d6ce8efa0e213620afa5ebbf7c4ac",
+"bytes": 714
+},
+"model": "fixture-model",
+"revision": "convr2-e2e",
+"turnId": "cue-7d645c3c53f593e0b3ddf3670b3b33d32f2bda2d",
+"kind": "text"
+},
+"hash": "sha256:bcb37cc05d1f3415337aa96a1c759667a7b38d1524e086d42cfa902014d65527",
+"at": "2026-12-18T10:31:24Z"
+},
+{
+"at": "2026-12-18T10:34:26Z",
+"type": "message.posted",
+"payload": {
+"messageId": "F7D2J2CF7BUJGR5DFYLE5M4MQD",
+"mode": "queue",
+"ref": {
+"digest": "sha256:d80d3671a8d8b3301b5ff4d534e04538b7afde38d439b180623933ce2e175ff9",
+"bytes": 36
+}
+},
+"seq": 73,
+"actor": "PA",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"opId": "message/F7D2J2CF7BUJGR5DFYLE5M4MQD",
+"prev": "sha256:bcb37cc05d1f3415337aa96a1c759667a7b38d1524e086d42cfa902014d65527",
+"hash": "sha256:5a2a44d7b4de5d1fa9af919d88c9180f7de1c47175b42249fbf20ca699a5453e"
+},
+{
+"type": "session.turn.started",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"messageId": "F7D2J2CF7BUJGR5DFYLE5M4MQD",
+"executionId": "J4B5YUKP4KBFQRH7JMMFKXEFUX"
+},
+"prev": "sha256:5a2a44d7b4de5d1fa9af919d88c9180f7de1c47175b42249fbf20ca699a5453e",
+"hash": "sha256:1cd3884a4417b311bc5d1e82a1150a6622d30ef695341f06e1f785c0d86075c4",
+"seq": 74,
+"at": "2026-12-18T10:34:26Z"
+},
+{
+"hash": "sha256:be0a73899d6ae4461ff7bdef0ce9575603fdc910ae74f9f67b863e5ca49c8c67",
+"seq": 75,
+"at": "2026-12-18T10:34:33Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"id": "ev-call_1_1797590066266-7v4wxn",
+"state": "completed",
+"name": "get_unit_state",
+"toolName": "get_unit_state",
+"status": "ok",
+"summary": "已读取交付单元 费用报销（conv-fee）状态与门禁证据",
+"navTarget": {
+"view": "plan",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"label": "查看单元 费用报销"
+},
+"kind": "tool"
+},
+"prev": "sha256:1cd3884a4417b311bc5d1e82a1150a6622d30ef695341f06e1f785c0d86075c4"
+},
+{
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"summary": "已读取工作项 US-01（单元 conv-fee）详情与交付进度",
+"navTarget": {
+"view": "item",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"itemId": "US-01",
+"label": "打开工作项 US-01"
+},
+"kind": "tool",
+"id": "ev-call_2_1797590073109-ptw3c7",
+"state": "completed",
+"name": "get_item_detail",
+"toolName": "get_item_detail",
+"status": "ok"
+},
+"prev": "sha256:be0a73899d6ae4461ff7bdef0ce9575603fdc910ae74f9f67b863e5ca49c8c67",
+"hash": "sha256:993fbd9369d3ddd0b9b50ae3af37e3875a87d3529b230f1d0d184286dad91676",
+"seq": 76,
+"at": "2026-12-18T10:34:33Z",
+"type": "session.evidence.recorded",
+"actor": "superagent"
+},
+{
+"hash": "sha256:aaeaf00c7366c149470165855ea8aedff22414b754fa6909aee7cb80209f89ec",
+"seq": 77,
+"at": "2026-12-18T10:34:33Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"name": "review_item",
+"toolName": "review_item",
+"status": "ok",
+"summary": "工作项 US-01 的 AI 代码评审结论：通过（实现与验收场景一致，无阻塞项）",
+"navTarget": {
+"view": "item",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"itemId": "US-01",
+"label": "查看评审结论 · US-01"
+},
+"kind": "tool",
+"id": "ev-call_3_1797590073288-vchcet",
+"state": "completed"
+},
+"prev": "sha256:993fbd9369d3ddd0b9b50ae3af37e3875a87d3529b230f1d0d184286dad91676"
+},
+{
+"type": "decision.requested",
+"opId": "decision/DEC-GCU5NSONE6",
+"payload": {
+"actionKind": "decide_check",
+"actionPayload": {
+"itemId": "AC-001",
+"note": "按 AT 场景 AC-001 手验通过",
+"unitId": "conv-fee",
+"verdict": "pass"
+},
+"meta": {
+"unitId": "conv-fee",
+"verdict": "pass",
+"itemId": "AC-001",
+"note": "按 AT 场景 AC-001 手验通过",
+"projectId": "p1cc8"
+},
+"id": "DEC-GCU5NSONE6",
+"dispatchId": "super-WNUY56DMZOVWLTX6AYMDN4PLSS",
+"level": "L2",
+"question": "是否批准对单元 conv-fee 的 AC-001 记录验收结论「通过」？ 说明：按 AT 场景 AC-001 手验通过",
+"evidence": [
+{
+"kind": "check",
+"id": "AC-001",
+"digest": "sha256:ab58f083b479f4e097419be94f5f44648469c49345ac6141e0a8a5c934dd36ae"
+}
+]
+},
+"hash": "sha256:5be0e4d23937ccc00a5673f4f6c18632c4f2e6a9b96fcaaaa0c94b41ab7d1777",
+"seq": 78,
+"at": "2026-12-18T10:34:33Z",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"prev": "sha256:aaeaf00c7366c149470165855ea8aedff22414b754fa6909aee7cb80209f89ec"
+},
+{
+"hash": "sha256:ed88f21a4fabe0e64beed4314d2dac024cefedfec1f30670ce8c2a1d5f47197d",
+"seq": 79,
+"at": "2026-12-18T10:34:33Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"name": "propose_decide_check",
+"toolName": "propose_decide_check",
+"status": "ok",
+"summary": "已发起 L2 拍板确认卡 DEC-GCU5NSONE6（decide_check），等待人工批准",
+"navTarget": {
+"view": "verify",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"itemId": "AC-001",
+"label": "前往验证页"
+},
+"kind": "tool",
+"id": "ev-call_4_1797590073498-2362nh",
+"state": "completed"
+},
+"prev": "sha256:5be0e4d23937ccc00a5673f4f6c18632c4f2e6a9b96fcaaaa0c94b41ab7d1777"
+},
+{
+"seq": 80,
+"actor": "superagent",
+"opId": "finish/F7D2J2CF7BUJGR5DFYLE5M4MQD",
+"hash": "sha256:4eac51efbdd5cb0397ad16ecfb84af497e23e9e00b764b1b33108436bdc72cbe",
+"at": "2026-12-18T10:34:33Z",
+"type": "session.appended",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"revision": "convr2-e2e",
+"turnId": "F7D2J2CF7BUJGR5DFYLE5M4MQD",
+"kind": "text",
+"status": "completed",
+"ref": {
+"bytes": 200,
+"digest": "sha256:7194bec14a01a08abfd3e8d7220a4355dc3a4067809697e34eef433560e67ccd"
+},
+"model": "fixture-model"
+},
+"prev": "sha256:ed88f21a4fabe0e64beed4314d2dac024cefedfec1f30670ce8c2a1d5f47197d"
+},
+{
+"type": "decision.resolved",
+"opId": "decision/DEC-GCU5NSONE6/resolve",
+"payload": {
+"resolution": "approved",
+"reason": "端到端重跑：按卡片结论执行",
+"id": "DEC-GCU5NSONE6"
+},
+"seq": 81,
+"at": "2026-12-18T10:34:41Z",
+"actor": "PA",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"prev": "sha256:4eac51efbdd5cb0397ad16ecfb84af497e23e9e00b764b1b33108436bdc72cbe",
+"hash": "sha256:c6754f4dfb221090e39a5b0fd7664be4910d39a3f1646b56194b1ce51fc66dc6"
+},
+{
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"kind": "decision_result",
+"id": "res-DEC-GCU5NSONE6",
+"state": "completed",
+"name": "decide_check",
+"toolName": "decide_check",
+"status": "ok",
+"summary": "已对验收项 AC-001 记录验收结论：pass",
+"navTarget": {
+"view": "verify",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"itemId": "AC-001",
+"label": "前往验证页"
+}
+},
+"prev": "sha256:c6754f4dfb221090e39a5b0fd7664be4910d39a3f1646b56194b1ce51fc66dc6",
+"hash": "sha256:cecb8ca38ed168b9f2f0ebefb0dd93c4f8c42a27b7bcc3e267f1e89e1c8dedf3",
+"seq": 82,
+"at": "2026-12-18T10:34:41Z",
+"type": "session.evidence.recorded",
+"actor": "superagent"
+},
+{
+"at": "2026-12-18T10:34:41Z",
+"actor": "i3-system",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"opId": "decision/DEC-GCU5NSONE6/system",
+"prev": "sha256:cecb8ca38ed168b9f2f0ebefb0dd93c4f8c42a27b7bcc3e267f1e89e1c8dedf3",
+"hash": "sha256:9907992528c6f263f4f688c275f6816ce06f36ed99f34164241481682eccbf59",
+"seq": 83,
+"type": "session.system.posted",
+"payload": {
+"turnRole": "PA",
+"messageId": "cue-826334bdf425bc00113cf94234f038399b8d4750",
+"mode": "queue",
+"ref": {
+"bytes": 393,
+"digest": "sha256:3e362606800b0c6b97c5b56d9c2b8d2c399f40ddb1787a8ef4b13ada6b1e57d9"
+},
+"kind": "decision.approved",
+"decisionId": "DEC-GCU5NSONE6",
+"level": "L2",
+"actionKind": "decide_check",
+"by": "PA"
+}
+},
+{
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"messageId": "cue-826334bdf425bc00113cf94234f038399b8d4750",
+"executionId": "HH34XTBLOSDS3ANAAFGPOP2J2V"
+},
+"prev": "sha256:9907992528c6f263f4f688c275f6816ce06f36ed99f34164241481682eccbf59",
+"hash": "sha256:4653d55d3164ec9f1b5f7387e1f828328c1b586b692aba6c3bffef716b2dfe75",
+"seq": 84,
+"at": "2026-12-18T10:34:42Z",
+"type": "session.turn.started",
+"actor": "superagent"
+},
+{
+"payload": {
+"summary": "已读取交付单元 费用报销（conv-fee）状态与门禁证据",
+"navTarget": {
+"label": "查看单元 费用报销",
+"view": "plan",
+"projectId": "p1cc8",
+"unitId": "conv-fee"
+},
+"kind": "tool",
+"id": "ev-call_1_1797590082092-udtjtx",
+"state": "completed",
+"name": "get_unit_state",
+"toolName": "get_unit_state",
+"status": "ok"
+},
+"prev": "sha256:4653d55d3164ec9f1b5f7387e1f828328c1b586b692aba6c3bffef716b2dfe75",
+"hash": "sha256:69455bf68870841397170bc1de298357310ec4e693cf5e4e36ebb5b09b5bdd68",
+"seq": 85,
+"at": "2026-12-18T10:34:48Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS"
+},
+{
+"seq": 86,
+"at": "2026-12-18T10:34:49Z",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"question": "是否批准对单元 conv-fee 的 AC-002 记录验收结论「通过」？ 说明：按 AT 场景 AC-002 手验通过",
+"evidence": [
+{
+"kind": "check",
+"id": "AC-002",
+"digest": "sha256:7c09ff91a5db8697eef829982a2707d159918757689cfa8a9e2082640dfdac01"
+}
+],
+"actionKind": "decide_check",
+"actionPayload": {
+"note": "按 AT 场景 AC-002 手验通过",
+"unitId": "conv-fee",
+"verdict": "pass",
+"itemId": "AC-002"
+},
+"meta": {
+"itemId": "AC-002",
+"note": "按 AT 场景 AC-002 手验通过",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"verdict": "pass"
+},
+"id": "DEC-VBL6IB77TT",
+"dispatchId": "super-WNUY56DMZOVWLTX6AYMDN4PLSS",
+"level": "L2"
+},
+"prev": "sha256:69455bf68870841397170bc1de298357310ec4e693cf5e4e36ebb5b09b5bdd68",
+"type": "decision.requested",
+"actor": "superagent",
+"opId": "decision/DEC-VBL6IB77TT",
+"hash": "sha256:f2c42d206b8ac9b6e25d92469b15f80ec5411387b88d868a1a30f53a55a063e1"
+},
+{
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"navTarget": {
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"itemId": "AC-002",
+"label": "前往验证页",
+"view": "verify"
+},
+"kind": "tool",
+"id": "ev-call_2_1797590088861-upn6f5",
+"state": "completed",
+"name": "propose_decide_check",
+"toolName": "propose_decide_check",
+"status": "ok",
+"summary": "已发起 L2 拍板确认卡 DEC-VBL6IB77TT（decide_check），等待人工批准"
+},
+"prev": "sha256:f2c42d206b8ac9b6e25d92469b15f80ec5411387b88d868a1a30f53a55a063e1",
+"hash": "sha256:8be33cadd69b038c4f1542e45d9a08fdf179011d234bb0922cdc1ca33d1d1ec8",
+"seq": 87,
+"at": "2026-12-18T10:34:49Z",
+"type": "session.evidence.recorded",
+"actor": "superagent"
+},
+{
+"seq": 88,
+"type": "session.appended",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"opId": "finish/cue-826334bdf425bc00113cf94234f038399b8d4750",
+"payload": {
+"status": "completed",
+"ref": {
+"digest": "sha256:01d3e1f7e42764c994eca458c2727dd4a57b60851e5e548841548fc671bd9272",
+"bytes": 558
+},
+"model": "fixture-model",
+"revision": "convr2-e2e",
+"turnId": "cue-826334bdf425bc00113cf94234f038399b8d4750",
+"kind": "text"
+},
+"prev": "sha256:8be33cadd69b038c4f1542e45d9a08fdf179011d234bb0922cdc1ca33d1d1ec8",
+"hash": "sha256:51dfc3f03ce276c11f965801cd3e7ac6fac92bbe137b49467a4034b6110cfa66",
+"at": "2026-12-18T10:34:49Z",
+"actor": "superagent"
+},
+{
+"seq": 89,
+"at": "2026-12-18T10:35:29Z",
+"opId": "decision/DEC-VBL6IB77TT/resolve",
+"payload": {
+"id": "DEC-VBL6IB77TT",
+"resolution": "approved",
+"reason": "端到端重跑：按卡片结论执行"
+},
+"hash": "sha256:f3c2744910837855a3eede15cb5e0ac37abd0ab345cf31c322eaec06515629e9",
+"type": "decision.resolved",
+"actor": "PA",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"prev": "sha256:51dfc3f03ce276c11f965801cd3e7ac6fac92bbe137b49467a4034b6110cfa66"
+},
+{
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"status": "ok",
+"summary": "已对验收项 AC-002 记录验收结论：pass",
+"navTarget": {
+"view": "verify",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"itemId": "AC-002",
+"label": "前往验证页"
+},
+"kind": "decision_result",
+"id": "res-DEC-VBL6IB77TT",
+"state": "completed",
+"name": "decide_check",
+"toolName": "decide_check"
+},
+"prev": "sha256:f3c2744910837855a3eede15cb5e0ac37abd0ab345cf31c322eaec06515629e9",
+"hash": "sha256:ae04e8aa0ade9a49aedcf656bb7fb7e42bf1be2f333f7fbc943a127ac98946f8",
+"seq": 90,
+"at": "2026-12-18T10:35:29Z"
+},
+{
+"type": "session.system.posted",
+"opId": "decision/DEC-VBL6IB77TT/system",
+"prev": "sha256:ae04e8aa0ade9a49aedcf656bb7fb7e42bf1be2f333f7fbc943a127ac98946f8",
+"seq": 91,
+"at": "2026-12-18T10:35:29Z",
+"actor": "i3-system",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"decisionId": "DEC-VBL6IB77TT",
+"level": "L2",
+"actionKind": "decide_check",
+"messageId": "cue-be144b8f9c85423b7175184e3f8e88d43f2fadfe",
+"ref": {
+"digest": "sha256:bc5265bf03ec5c413a2c080118f779c4a5404f4b30d2c6b71381be2cbcaf3bca",
+"bytes": 393
+},
+"by": "PA",
+"turnRole": "PA",
+"mode": "queue",
+"kind": "decision.approved"
+},
+"hash": "sha256:06f70dd5fbc0cd0c15992f3e525e65d4d3028a96d7de6d3437ecd2fe78c99e26"
+},
+{
+"at": "2026-12-18T10:35:29Z",
+"type": "session.turn.started",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"messageId": "cue-be144b8f9c85423b7175184e3f8e88d43f2fadfe",
+"executionId": "ATCX4BCAUVWEKPJINMB5UFMZP2"
+},
+"prev": "sha256:06f70dd5fbc0cd0c15992f3e525e65d4d3028a96d7de6d3437ecd2fe78c99e26",
+"hash": "sha256:b09c4f57a7ea4f3bef01c38ccb155940eb256f10102dac6a6500ff8b89b84b4b",
+"seq": 92
+},
+{
+"prev": "sha256:b09c4f57a7ea4f3bef01c38ccb155940eb256f10102dac6a6500ff8b89b84b4b",
+"hash": "sha256:0186ef86e2b92772332397122240527b953c8309449d314e27a14e3a41d69f72",
+"seq": 93,
+"at": "2026-12-18T10:35:36Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"navTarget": {
+"view": "plan",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"label": "查看单元 费用报销"
+},
+"kind": "tool",
+"id": "ev-call_1_1797590129985-76246y",
+"state": "completed",
+"name": "get_unit_state",
+"toolName": "get_unit_state",
+"status": "ok",
+"summary": "已读取交付单元 费用报销（conv-fee）状态与门禁证据"
+}
+},
+{
+"type": "decision.requested",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"prev": "sha256:0186ef86e2b92772332397122240527b953c8309449d314e27a14e3a41d69f72",
+"hash": "sha256:8146bba05d24ef62b2710f6fcac4f22e5dd843eba5d2a4dbd61f9f8ad2c0b416",
+"at": "2026-12-18T10:35:36Z",
+"opId": "decision/DEC-7DTHAYENWT",
+"payload": {
+"actionKind": "tag_unit",
+"actionPayload": {
+"note": "测试全过、验收清单全部通过，提请打 tag 进发布池",
+"unitId": "conv-fee",
+"version": "v1.0.0"
+},
+"meta": {
+"unitId": "conv-fee",
+"version": "v1.0.0",
+"note": "测试全过、验收清单全部通过，提请打 tag 进发布池",
+"projectId": "p1cc8"
+},
+"id": "DEC-7DTHAYENWT",
+"dispatchId": "super-WNUY56DMZOVWLTX6AYMDN4PLSS",
+"level": "L2",
+"question": "是否批准为交付单元 费用报销（conv-fee）打 Tag（v1.0.0）并进入发布编排池？ 说明：测试全过、验收清单全部通过，提请打 tag 进发布池",
+"evidence": [
+{
+"id": "conv-fee",
+"digest": "sha256:269ebda381e7d074ae78fce00598f7a7f38895473a9575115e835ee5e8c2316c",
+"kind": "artifact"
+}
+]
+},
+"seq": 94
+},
+{
+"hash": "sha256:094f4f1986fe5ab462d8a43f1d778645802f7186ee82fb7d6969fc56ed7d1548",
+"seq": 95,
+"at": "2026-12-18T10:35:37Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"kind": "tool",
+"id": "ev-call_2_1797590136714-lmg5tu",
+"state": "completed",
+"name": "propose_tag_unit",
+"toolName": "propose_tag_unit",
+"status": "ok",
+"summary": "已发起 L2 拍板确认卡 DEC-7DTHAYENWT（tag_unit），等待人工批准",
+"navTarget": {
+"view": "orch",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"label": "查看发布编排"
+}
+},
+"prev": "sha256:8146bba05d24ef62b2710f6fcac4f22e5dd843eba5d2a4dbd61f9f8ad2c0b416"
+},
+{
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"hash": "sha256:642279ddbc8cd920a9fd11947cafca1770333cbeeabc2b6aa4980e5384e8bf5f",
+"at": "2026-12-18T10:35:37Z",
+"actor": "superagent",
+"opId": "finish/cue-be144b8f9c85423b7175184e3f8e88d43f2fadfe",
+"payload": {
+"status": "completed",
+"ref": {
+"digest": "sha256:0d7cd1e82a30def92b1c0fe22e6a39aee763f9d5129cb88fb079d8a3a4dccd14",
+"bytes": 554
+},
+"model": "fixture-model",
+"revision": "convr2-e2e",
+"turnId": "cue-be144b8f9c85423b7175184e3f8e88d43f2fadfe",
+"kind": "text"
+},
+"prev": "sha256:094f4f1986fe5ab462d8a43f1d778645802f7186ee82fb7d6969fc56ed7d1548",
+"seq": 96,
+"type": "session.appended"
+},
+{
+"seq": 97,
+"at": "2026-12-18T10:36:15Z",
+"type": "decision.resolved",
+"opId": "decision/DEC-7DTHAYENWT/resolve",
+"payload": {
+"id": "DEC-7DTHAYENWT",
+"resolution": "approved",
+"reason": "端到端重跑：按卡片结论执行"
+},
+"actor": "PA",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"prev": "sha256:642279ddbc8cd920a9fd11947cafca1770333cbeeabc2b6aa4980e5384e8bf5f",
+"hash": "sha256:c91808443a6548326271d9209c6d37a5af79756a39affdb6fd62547e85f7ab29"
+},
+{
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"navTarget": {
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"label": "查看发布编排",
+"view": "orch"
+},
+"kind": "decision_result",
+"id": "res-DEC-7DTHAYENWT",
+"state": "completed",
+"name": "tag_unit",
+"toolName": "tag_unit",
+"status": "ok",
+"summary": "已为单元 conv-fee 打上 Tag v1.0.0 并进入发布池"
+},
+"prev": "sha256:c91808443a6548326271d9209c6d37a5af79756a39affdb6fd62547e85f7ab29",
+"hash": "sha256:31279ca0254038120604e6c8996636ec10e923ea5ffbda962627cd6836552bcc",
+"seq": 98,
+"at": "2026-12-18T10:36:15Z",
+"type": "session.evidence.recorded",
+"actor": "superagent"
+},
+{
+"seq": 99,
+"at": "2026-12-18T10:36:15Z",
+"actor": "i3-system",
+"opId": "decision/DEC-7DTHAYENWT/system",
+"hash": "sha256:448787e15cb385b2321da5dd71cd036fd197d4ecc9a41fba86c0928c9367dc0d",
+"type": "session.system.posted",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"messageId": "cue-850155461e3907b2c9e535a30157f75a50df8dd0",
+"mode": "queue",
+"kind": "decision.approved",
+"decisionId": "DEC-7DTHAYENWT",
+"level": "L2",
+"turnRole": "PA",
+"ref": {
+"digest": "sha256:12578d222a4e49af5028c51360f12a7eeab8056bf1b32656687a93e4fa6931d0",
+"bytes": 459
+},
+"actionKind": "tag_unit",
+"by": "PA"
+},
+"prev": "sha256:31279ca0254038120604e6c8996636ec10e923ea5ffbda962627cd6836552bcc"
+},
+{
+"seq": 100,
+"at": "2026-12-18T10:36:16Z",
+"type": "session.turn.started",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"messageId": "cue-850155461e3907b2c9e535a30157f75a50df8dd0",
+"executionId": "XDDEN3NHAHXT5XZGLSDNKY7QNG"
+},
+"prev": "sha256:448787e15cb385b2321da5dd71cd036fd197d4ecc9a41fba86c0928c9367dc0d",
+"hash": "sha256:c06c694a6bea45f8e871aa2e9afb7f8ad476a7ce3b267d593f29c1364ec71373"
+},
+{
+"seq": 101,
+"actor": "superagent",
+"opId": "decision/DEC-W7VSQGL6FD",
+"hash": "sha256:179658afb6ccd4860f19a272f89e0d00ef22184bf568cb97798671460b453b41",
+"at": "2026-12-18T10:36:16Z",
+"type": "decision.requested",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"id": "DEC-W7VSQGL6FD",
+"dispatchId": "super-WNUY56DMZOVWLTX6AYMDN4PLSS",
+"question": "是否批准把项目 p1cc8 的 1 个单元（conv-fee）发布出去？方式：全量。发布到哪个环境，请在下面的选项里选一个。 说明：首批发布",
+"evidence": [
+{
+"kind": "run",
+"id": "p1cc8",
+"digest": "sha256:a0d8bcf97e8d03d6b67738c1ee0cf2b991475516c72890ebac9e69734ecf15ea"
+}
+],
+"options": [
+{
+"key": "sit",
+"label": "SIT",
+"description": "系统集成测试环境，验证这一批能装起来、冒烟能过"
+},
+{
+"key": "uat",
+"label": "UAT",
+"description": "用户验收环境，业务方按验收清单过一遍"
+},
+{
+"key": "staging",
+"label": "预发",
+"description": "生产同构的预发环境，上线前最后一道"
+},
+{
+"key": "prod",
+"label": "生产",
+"description": "正式环境：批次锁定 tag 与 digest，只能整批回滚"
+}
+],
+"meta": {
+"note": "首批发布",
+"projectId": "p1cc8",
+"units": [
+"conv-fee"
+],
+"mode": "full"
+},
+"level": "L2",
+"actionKind": "create_release",
+"actionPayload": {
+"mode": "full",
+"note": "首批发布",
+"proj": "p1cc8",
+"units": [
+"conv-fee"
+]
+}
+},
+"prev": "sha256:c06c694a6bea45f8e871aa2e9afb7f8ad476a7ce3b267d593f29c1364ec71373"
+},
+{
+"payload": {
+"summary": "已发起 L2 拍板确认卡 DEC-W7VSQGL6FD（create_release），等待人工批准",
+"navTarget": {
+"label": "查看项目 p1cc8 的发布编排",
+"view": "orch",
+"projectId": "p1cc8"
+},
+"kind": "tool",
+"id": "ev-call_1_1797590176136-zpwv3g",
+"state": "completed",
+"name": "propose_release",
+"toolName": "propose_release",
+"status": "ok"
+},
+"prev": "sha256:179658afb6ccd4860f19a272f89e0d00ef22184bf568cb97798671460b453b41",
+"hash": "sha256:24ac63c512141d38c17869441f4c22420874f39de535b3f0fe46f2ac703d3403",
+"seq": 102,
+"at": "2026-12-18T10:36:16Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS"
+},
+{
+"seq": 103,
+"at": "2026-12-18T10:36:16Z",
+"type": "session.appended",
+"actor": "superagent",
+"opId": "finish/cue-850155461e3907b2c9e535a30157f75a50df8dd0",
+"payload": {
+"model": "fixture-model",
+"revision": "convr2-e2e",
+"turnId": "cue-850155461e3907b2c9e535a30157f75a50df8dd0",
+"kind": "text",
+"status": "completed",
+"ref": {
+"digest": "sha256:a225a1f15d01682bd45257c69a060be55069f65d45297824bfdda3ef612253f8",
+"bytes": 626
+}
+},
+"prev": "sha256:24ac63c512141d38c17869441f4c22420874f39de535b3f0fe46f2ac703d3403",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"hash": "sha256:dc8f7120a5db03c915580895c5d45d1b4598ad610e96a2df7c09a020af60873f"
+},
+{
+"actor": "PA",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"opId": "decision/DEC-W7VSQGL6FD/resolve",
+"type": "decision.resolved",
+"payload": {
+"id": "DEC-W7VSQGL6FD",
+"resolution": "approved",
+"reason": "端到端重跑：按卡片结论执行",
+"optionKey": "uat"
+},
+"prev": "sha256:dc8f7120a5db03c915580895c5d45d1b4598ad610e96a2df7c09a020af60873f",
+"hash": "sha256:c52d9aa8e1e2beee0180593fb741f78a8933ab6d58d8040e85db5b1314dcd38e",
+"seq": 104,
+"at": "2026-12-18T10:36:24Z"
+},
+{
+"hash": "sha256:d2ef1fc088a34c79a0f50853a486f98bd2adf4c9f04460704f4db69317a5e1a3",
+"seq": 105,
+"at": "2026-12-18T10:36:25Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"toolName": "create_release",
+"status": "ok",
+"summary": "已批准并创建项目 p1cc8 到 UAT 的发布批次 REL-20261218-01（1 个单元）",
+"navTarget": {
+"view": "orch",
+"projectId": "p1cc8",
+"label": "查看项目 p1cc8 的发布编排"
+},
+"kind": "decision_result",
+"id": "res-DEC-W7VSQGL6FD",
+"state": "completed",
+"name": "create_release"
+},
+"prev": "sha256:c52d9aa8e1e2beee0180593fb741f78a8933ab6d58d8040e85db5b1314dcd38e"
+},
+{
+"type": "session.system.posted",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"opId": "decision/DEC-W7VSQGL6FD/system",
+"prev": "sha256:d2ef1fc088a34c79a0f50853a486f98bd2adf4c9f04460704f4db69317a5e1a3",
+"seq": 106,
+"at": "2026-12-18T10:36:25Z",
+"actor": "i3-system",
+"payload": {
+"mode": "queue",
+"kind": "decision.approved",
+"level": "L2",
+"actionKind": "create_release",
+"turnRole": "PA",
+"messageId": "cue-78a4f84f12c96bfe1b4db5a5db4ff18e89103272",
+"ref": {
+"bytes": 515,
+"digest": "sha256:30fdf76dfc22da5a63b904a25399de617953e24952c703f98d71b9155363f250"
+},
+"decisionId": "DEC-W7VSQGL6FD",
+"by": "PA"
+},
+"hash": "sha256:e9cc005556baebeb32f23f7584d9518001734bf4ff69f952d6452989dbbc8030"
+},
+{
+"seq": 107,
+"at": "2026-12-18T10:36:26Z",
+"type": "session.turn.started",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"messageId": "cue-78a4f84f12c96bfe1b4db5a5db4ff18e89103272",
+"executionId": "WRAFDAN2SGYL7P42TJVG475ZLJ"
+},
+"prev": "sha256:e9cc005556baebeb32f23f7584d9518001734bf4ff69f952d6452989dbbc8030",
+"hash": "sha256:67bcb35447f9ba6f0f2fa1920e243e25cd1a2a1e873388394b9acc69b8071961"
+},
+{
+"seq": 108,
+"at": "2026-12-18T10:36:32Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"toolName": "get_unit_state",
+"status": "ok",
+"summary": "已读取交付单元 费用报销（conv-fee）状态与门禁证据",
+"navTarget": {
+"view": "plan",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"label": "查看单元 费用报销"
+},
+"kind": "tool",
+"id": "ev-call_1_1797590186135-7kn7d3",
+"state": "completed",
+"name": "get_unit_state"
+},
+"prev": "sha256:67bcb35447f9ba6f0f2fa1920e243e25cd1a2a1e873388394b9acc69b8071961",
+"hash": "sha256:846c2b40c0316ee21b47428c37e9e18b45f09b1f44f4d2d67cc4cec11128d73b"
+},
+{
+"at": "2026-12-18T10:36:33Z",
+"type": "session.appended",
+"actor": "superagent",
+"opId": "finish/cue-78a4f84f12c96bfe1b4db5a5db4ff18e89103272",
+"prev": "sha256:846c2b40c0316ee21b47428c37e9e18b45f09b1f44f4d2d67cc4cec11128d73b",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"status": "completed",
+"ref": {
+"digest": "sha256:cfd0a7471bf872afb7658b9aaa1e21150148f058b5189c8c84e9ebefbf60c2e2",
+"bytes": 688
+},
+"model": "fixture-model",
+"revision": "convr2-e2e",
+"turnId": "cue-78a4f84f12c96bfe1b4db5a5db4ff18e89103272",
+"kind": "text"
+},
+"hash": "sha256:12140c9e4412c2038a395753c7e23823f68c8f4d2c181b5c462f56f173b6cbc4",
+"seq": 109
+},
+{
+"payload": {
+"messageId": "EFBHGRHKFKEJO6ZRO63YYTPT2G",
+"mode": "queue",
+"ref": {
+"digest": "sha256:c72ba6c5d260f3bf459a65b555261ac65cd945abb77b5568cc6cec8c128fe4a8",
+"bytes": 19
+}
+},
+"prev": "sha256:12140c9e4412c2038a395753c7e23823f68c8f4d2c181b5c462f56f173b6cbc4",
+"hash": "sha256:398c540383ef1a1cdecab3e5a5447ce6ab7d77b8e841ec42abae85584b684637",
+"actor": "PA",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"seq": 110,
+"at": "2026-12-18T10:37:00Z",
+"type": "message.posted",
+"opId": "message/EFBHGRHKFKEJO6ZRO63YYTPT2G"
+},
+{
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"messageId": "EFBHGRHKFKEJO6ZRO63YYTPT2G",
+"executionId": "W2UO6NK2DG664U4RNPNFSROFR7"
+},
+"prev": "sha256:398c540383ef1a1cdecab3e5a5447ce6ab7d77b8e841ec42abae85584b684637",
+"hash": "sha256:92ec4f14042a72a3a755ffdb76da461012e03ee31230e84e6105881324a2ab71",
+"seq": 111,
+"at": "2026-12-18T10:37:00Z",
+"type": "session.turn.started",
+"actor": "superagent"
+},
+{
+"prev": "sha256:92ec4f14042a72a3a755ffdb76da461012e03ee31230e84e6105881324a2ab71",
+"seq": 112,
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"options": [
+{
+"description": "系统集成测试环境，验证这一批能装起来、冒烟能过",
+"key": "sit",
+"label": "SIT"
+},
+{
+"key": "uat",
+"label": "UAT",
+"description": "用户验收环境，业务方按验收清单过一遍"
+},
+{
+"key": "staging",
+"label": "预发",
+"description": "生产同构的预发环境，上线前最后一道"
+},
+{
+"key": "prod",
+"label": "生产",
+"description": "正式环境：批次锁定 tag 与 digest，只能整批回滚"
+}
+],
+"actionKind": "create_release",
+"actionPayload": {
+"note": "按你的要求再发一版",
+"proj": "p1cc8",
+"units": [
+"conv-fee"
+],
+"mode": "full"
+},
+"dispatchId": "super-WNUY56DMZOVWLTX6AYMDN4PLSS",
+"level": "L2",
+"evidence": [
+{
+"kind": "run",
+"id": "p1cc8",
+"digest": "sha256:81155ff37662556e2f26067ae2b7b2cd991caa175ff6c7afab1b6208099b529d"
+}
+],
+"meta": {
+"projectId": "p1cc8",
+"units": [
+"conv-fee"
+],
+"mode": "full",
+"note": "按你的要求再发一版"
+},
+"id": "DEC-OLC2S4XXHT",
+"question": "是否批准把项目 p1cc8 的 1 个单元（conv-fee）发布出去？方式：全量。发布到哪个环境，请在下面的选项里选一个。 说明：按你的要求再发一版"
+},
+"hash": "sha256:faa292bc97c3d487bee7b588f55e9264cf0a3e3a82e22bfc18dd18871b19c0da",
+"at": "2026-12-18T10:37:00Z",
+"type": "decision.requested",
+"actor": "superagent",
+"opId": "decision/DEC-OLC2S4XXHT"
+},
+{
+"payload": {
+"state": "completed",
+"name": "propose_release",
+"toolName": "propose_release",
+"status": "ok",
+"summary": "已发起 L2 拍板确认卡 DEC-OLC2S4XXHT（create_release），等待人工批准",
+"navTarget": {
+"projectId": "p1cc8",
+"label": "查看项目 p1cc8 的发布编排",
+"view": "orch"
+},
+"kind": "tool",
+"id": "ev-call_1_1797590220635-tnuyhe"
+},
+"prev": "sha256:faa292bc97c3d487bee7b588f55e9264cf0a3e3a82e22bfc18dd18871b19c0da",
+"hash": "sha256:dec60e0cd7c8db8c9123e662739ea8a273c7c070d0268aedf7cb4a2facb35490",
+"seq": 113,
+"at": "2026-12-18T10:37:01Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS"
+},
+{
+"hash": "sha256:090373f87212c3660fac6acc24797b4409810eb95aa958510fde4ff0c8d65cd1",
+"seq": 114,
+"at": "2026-12-18T10:37:01Z",
+"type": "session.appended",
+"actor": "superagent",
+"opId": "finish/EFBHGRHKFKEJO6ZRO63YYTPT2G",
+"prev": "sha256:dec60e0cd7c8db8c9123e662739ea8a273c7c070d0268aedf7cb4a2facb35490",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"turnId": "EFBHGRHKFKEJO6ZRO63YYTPT2G",
+"kind": "text",
+"status": "completed",
+"ref": {
+"bytes": 185,
+"digest": "sha256:d93d9bcc529bf053093d5aa6ac5df5b62e287bb29e86052405274cf7bdf1b5fb"
+},
+"model": "fixture-model",
+"revision": "convr2-e2e"
+}
+},
+{
+"at": "2026-12-18T10:38:18Z",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"opId": "decision/DEC-OLC2S4XXHT/resolve",
+"seq": 115,
+"type": "decision.resolved",
+"actor": "PA",
+"payload": {
+"reason": "确认批准执行（发起项目级发布），选中：SIT",
+"optionKey": "sit",
+"id": "DEC-OLC2S4XXHT",
+"resolution": "approved"
+},
+"prev": "sha256:090373f87212c3660fac6acc24797b4409810eb95aa958510fde4ff0c8d65cd1",
+"hash": "sha256:f1592ab7e0ad7516471f184b00480bbd718b9d78011bbf7dd3fa9a038191c8e0"
+},
+{
+"hash": "sha256:296ff32629ad9bb7856d3d600b142a38897d9436a7a728c0aa7a4b59bb0ceccb",
+"seq": 116,
+"at": "2026-12-18T10:38:19Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"navTarget": {
+"projectId": "p1cc8",
+"label": "查看项目 p1cc8 的发布编排",
+"view": "orch"
+},
+"kind": "decision_result",
+"id": "res-DEC-OLC2S4XXHT",
+"state": "completed",
+"name": "create_release",
+"toolName": "create_release",
+"status": "ok",
+"summary": "已批准并创建项目 p1cc8 到 SIT 的发布批次 REL-20261218-02（1 个单元）"
+},
+"prev": "sha256:f1592ab7e0ad7516471f184b00480bbd718b9d78011bbf7dd3fa9a038191c8e0"
+},
+{
+"hash": "sha256:9a00b19a7243a458791fcb6361d13dd1727d290a11cd20323a13bb6f07d8df19",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"opId": "decision/DEC-OLC2S4XXHT/system",
+"seq": 117,
+"at": "2026-12-18T10:38:19Z",
+"type": "session.system.posted",
+"actor": "i3-system",
+"payload": {
+"kind": "decision.approved",
+"decisionId": "DEC-OLC2S4XXHT",
+"turnRole": "PA",
+"messageId": "cue-f22e9f2cd9e6dd073529d063a2c71f135ad0d3c1",
+"level": "L2",
+"actionKind": "create_release",
+"by": "PA",
+"mode": "queue",
+"ref": {
+"digest": "sha256:f2a39d8c1b4220d0c3da777ac2d4ce95d6098e57a67a1f88d545fb4178ab3c9d",
+"bytes": 530
+}
+},
+"prev": "sha256:296ff32629ad9bb7856d3d600b142a38897d9436a7a728c0aa7a4b59bb0ceccb"
+},
+{
+"type": "session.turn.started",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"messageId": "cue-f22e9f2cd9e6dd073529d063a2c71f135ad0d3c1",
+"executionId": "J6IW42FJB3T2HYFXQFOTX6HEEL"
+},
+"prev": "sha256:9a00b19a7243a458791fcb6361d13dd1727d290a11cd20323a13bb6f07d8df19",
+"hash": "sha256:8a5a623824dafceae7610de5905cb3682df3e45d5725c7009a6f0c48ab40fce9",
+"seq": 118,
+"at": "2026-12-18T10:38:19Z"
+},
+{
+"seq": 119,
+"at": "2026-12-18T10:38:26Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"kind": "tool",
+"id": "ev-call_1_1797590299716-t3omq4",
+"state": "completed",
+"name": "get_unit_state",
+"toolName": "get_unit_state",
+"status": "ok",
+"summary": "已读取交付单元 费用报销（conv-fee）状态与门禁证据",
+"navTarget": {
+"view": "plan",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"label": "查看单元 费用报销"
+}
+},
+"prev": "sha256:8a5a623824dafceae7610de5905cb3682df3e45d5725c7009a6f0c48ab40fce9",
+"hash": "sha256:1a2ee68e845877525d37a7c475edbdda5d87a2754ccdc84333c27d32e7e338b3"
+},
+{
+"opId": "finish/cue-f22e9f2cd9e6dd073529d063a2c71f135ad0d3c1",
+"payload": {
+"model": "fixture-model",
+"revision": "convr2-e2e",
+"turnId": "cue-f22e9f2cd9e6dd073529d063a2c71f135ad0d3c1",
+"kind": "text",
+"status": "completed",
+"ref": {
+"digest": "sha256:e5d0e658c7da7bbe2b9ca070d36b502d58ed2c6eec9afa10e1ef541eec81479b",
+"bytes": 703
+}
+},
+"prev": "sha256:1a2ee68e845877525d37a7c475edbdda5d87a2754ccdc84333c27d32e7e338b3",
+"hash": "sha256:691c716bd1966bb62630821f465c8fedb739922d475487f98307c5b64062f5d7",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"seq": 120,
+"at": "2026-12-18T10:38:26Z",
+"type": "session.appended",
+"actor": "superagent"
+},
+{
+"payload": {
+"messageId": "IZVZPX4FT5RVDWHPTKRES2CTFT",
+"mode": "queue",
+"ref": {
+"digest": "sha256:91a395029a688f8f0ab30b63503abe279a1ff4bdab10d23a9763ac40a034deb5",
+"bytes": 12
+}
+},
+"prev": "sha256:691c716bd1966bb62630821f465c8fedb739922d475487f98307c5b64062f5d7",
+"hash": "sha256:86baf57e294f80d60cf97226ee1cf600464faf7fd9ccf861dedf5b188c52d8a5",
+"at": "2026-12-18T10:39:53Z",
+"actor": "PA",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"opId": "message/IZVZPX4FT5RVDWHPTKRES2CTFT",
+"seq": 121,
+"type": "message.posted"
+},
+{
+"at": "2026-12-18T10:39:53Z",
+"type": "session.turn.started",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"messageId": "IZVZPX4FT5RVDWHPTKRES2CTFT",
+"executionId": "A6KAUHXHCKD4I6YL3GM2LFI452"
+},
+"prev": "sha256:86baf57e294f80d60cf97226ee1cf600464faf7fd9ccf861dedf5b188c52d8a5",
+"hash": "sha256:d1a71f68e7bf006c95781deba20b05868767446ad1730eb0bde76ac38a8acf3d",
+"seq": 122
+},
+{
+"seq": 123,
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"opId": "decision/DEC-DQKWAISZG3",
+"prev": "sha256:d1a71f68e7bf006c95781deba20b05868767446ad1730eb0bde76ac38a8acf3d",
+"hash": "sha256:3ebf2d5d336c5d7a898b8a85bbc5a6584794b601a8a0b83df4ff9af5ee734650",
+"at": "2026-12-18T10:39:53Z",
+"type": "decision.requested",
+"actor": "superagent",
+"payload": {
+"level": "L2",
+"question": "是否批准启动工作项 US-02（打印领料凭条）的交付流水线？ 理由：按你的指定启动这条工作项",
+"evidence": [
+{
+"kind": "run",
+"id": "US-02",
+"digest": "sha256:24f548c2452061f0a7f939606f1810db76c419b450a5a656e6e7a1f549956025"
+}
+],
+"actionKind": "start_item_run",
+"actionPayload": {
+"itemId": "US-02",
+"unitId": "conv-fee"
+},
+"meta": {
+"unitId": "conv-fee",
+"itemId": "US-02",
+"projectId": "p1cc8",
+"reason": "按你的指定启动这条工作项"
+},
+"id": "DEC-DQKWAISZG3",
+"dispatchId": "super-WNUY56DMZOVWLTX6AYMDN4PLSS"
+}
+},
+{
+"at": "2026-12-18T10:39:53Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"kind": "tool",
+"id": "ev-call_1_1797590393243-zcnhsd",
+"state": "completed",
+"name": "propose_start_item_run",
+"toolName": "propose_start_item_run",
+"status": "ok",
+"summary": "已发起 L2 拍板确认卡 DEC-DQKWAISZG3（start_item_run），等待人工批准",
+"navTarget": {
+"view": "item",
+"projectId": "p1cc8",
+"unitId": "conv-fee",
+"itemId": "US-02",
+"label": "查看工作项 US-02"
+}
+},
+"prev": "sha256:3ebf2d5d336c5d7a898b8a85bbc5a6584794b601a8a0b83df4ff9af5ee734650",
+"hash": "sha256:7aa00f7bfabee6ab45ecc22105b5a9398db73ae3ab8bdb48269f80a5006fe4f5",
+"seq": 124
+},
+{
+"seq": 125,
+"at": "2026-12-18T10:39:53Z",
+"actor": "superagent",
+"opId": "finish/IZVZPX4FT5RVDWHPTKRES2CTFT",
+"payload": {
+"ref": {
+"digest": "sha256:f0f7db21999aed148e234495ca4f61a3d72e90c7813b76b37a27c2ae1e8e8c74",
+"bytes": 178
+},
+"model": "fixture-model",
+"revision": "convr2-e2e",
+"turnId": "IZVZPX4FT5RVDWHPTKRES2CTFT",
+"kind": "text",
+"status": "completed"
+},
+"prev": "sha256:7aa00f7bfabee6ab45ecc22105b5a9398db73ae3ab8bdb48269f80a5006fe4f5",
+"type": "session.appended",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"hash": "sha256:96b5cd71b08c761c62401b777747a5fbfc20528a9c31254dfd997d9e62070c19"
+},
+{
+"seq": 126,
+"actor": "PA",
+"payload": {
+"messageId": "CHDBOB2SNE6R5RU2UQWNAE64CT",
+"mode": "queue",
+"ref": {
+"digest": "sha256:a10038728ce34be2cb111f544bd8502e43d41f874c8d443a364f4748ae99ce2a",
+"bytes": 19
+}
+},
+"hash": "sha256:08429ad04a782898c43ed3e215c4c0d05f02361120d3324e44cd9e6a7b642203",
+"at": "2026-12-18T10:40:15Z",
+"type": "message.posted",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"opId": "message/CHDBOB2SNE6R5RU2UQWNAE64CT",
+"prev": "sha256:96b5cd71b08c761c62401b777747a5fbfc20528a9c31254dfd997d9e62070c19"
+},
+{
+"seq": 127,
+"at": "2026-12-18T10:40:15Z",
+"type": "session.turn.started",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"messageId": "CHDBOB2SNE6R5RU2UQWNAE64CT",
+"executionId": "7GXAZETVQYDGUE4OFBXFXVRA5S"
+},
+"prev": "sha256:08429ad04a782898c43ed3e215c4c0d05f02361120d3324e44cd9e6a7b642203",
+"hash": "sha256:d975a661be063018bf78dafcf1219a2f3393dd6ee4ad5d7b316245a5f20026b7"
+},
+{
+"type": "decision.requested",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"opId": "decision/DEC-Z7AQC2DZ5D",
+"payload": {
+"level": "L2",
+"options": [
+{
+"key": "sit",
+"label": "SIT",
+"description": "系统集成测试环境，验证这一批能装起来、冒烟能过"
+},
+{
+"label": "UAT",
+"description": "用户验收环境，业务方按验收清单过一遍",
+"key": "uat"
+},
+{
+"key": "staging",
+"label": "预发",
+"description": "生产同构的预发环境，上线前最后一道"
+},
+{
+"key": "prod",
+"label": "生产",
+"description": "正式环境：批次锁定 tag 与 digest，只能整批回滚"
+}
+],
+"actionKind": "create_release",
+"actionPayload": {
+"mode": "full",
+"note": "按你的要求再发一版",
+"proj": "p1cc8",
+"units": [
+"conv-fee"
+]
+},
+"id": "DEC-Z7AQC2DZ5D",
+"dispatchId": "super-WNUY56DMZOVWLTX6AYMDN4PLSS",
+"question": "是否批准把项目 p1cc8 的 1 个单元（conv-fee）发布出去？方式：全量。发布到哪个环境，请在下面的选项里选一个。 说明：按你的要求再发一版",
+"evidence": [
+{
+"kind": "run",
+"id": "p1cc8",
+"digest": "sha256:81155ff37662556e2f26067ae2b7b2cd991caa175ff6c7afab1b6208099b529d"
+}
+],
+"meta": {
+"projectId": "p1cc8",
+"units": [
+"conv-fee"
+],
+"mode": "full",
+"note": "按你的要求再发一版"
+}
+},
+"prev": "sha256:d975a661be063018bf78dafcf1219a2f3393dd6ee4ad5d7b316245a5f20026b7",
+"hash": "sha256:13e8ad263259dca448c32f6f0731692b004c425bc60548cd5ce5992941265e8d",
+"seq": 128,
+"at": "2026-12-18T10:40:15Z"
+},
+{
+"at": "2026-12-18T10:40:15Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"id": "ev-call_1_1797590415497-2xdupd",
+"state": "completed",
+"name": "propose_release",
+"toolName": "propose_release",
+"status": "ok",
+"summary": "已发起 L2 拍板确认卡 DEC-Z7AQC2DZ5D（create_release），等待人工批准",
+"navTarget": {
+"view": "orch",
+"projectId": "p1cc8",
+"label": "查看项目 p1cc8 的发布编排"
+},
+"kind": "tool"
+},
+"prev": "sha256:13e8ad263259dca448c32f6f0731692b004c425bc60548cd5ce5992941265e8d",
+"hash": "sha256:412a1650ec7a8eba1dfcc588188cd0be31fc3db95dfd75bad69355103bf1ec08",
+"seq": 129
+},
+{
+"opId": "finish/CHDBOB2SNE6R5RU2UQWNAE64CT",
+"prev": "sha256:412a1650ec7a8eba1dfcc588188cd0be31fc3db95dfd75bad69355103bf1ec08",
+"hash": "sha256:6121187bd6ecd58b9f4ad85e80869af297280eec0afb4b23406310ca413d90c1",
+"seq": 130,
+"type": "session.appended",
+"payload": {
+"ref": {
+"digest": "sha256:881d93a6cb61d4b1eaf3a7669007bc38fcd0d82be0d55903259374a46b82b162",
+"bytes": 185
+},
+"model": "fixture-model",
+"revision": "convr2-e2e",
+"turnId": "CHDBOB2SNE6R5RU2UQWNAE64CT",
+"kind": "text",
+"status": "completed"
+},
+"at": "2026-12-18T10:40:16Z",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS"
+},
+{
+"payload": {
+"id": "DEC-DQKWAISZG3",
+"resolution": "rejected",
+"reason": "界面测量用：驳回这张卡，保留发布卡单独测量"
+},
+"seq": 131,
+"type": "decision.resolved",
+"opId": "decision/DEC-DQKWAISZG3/resolve",
+"prev": "sha256:6121187bd6ecd58b9f4ad85e80869af297280eec0afb4b23406310ca413d90c1",
+"hash": "sha256:5873b1ce41f6c1e75566ef95e4f832d1e6f483fe5359ba9b1dbac31b839b40ec",
+"at": "2026-12-18T10:41:10Z",
+"actor": "PA",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS"
+},
+{
+"hash": "sha256:088ed375a26ca6d72ea989788d834ed4cef7c5756d3eb2ad5359437ff9cfcd40",
+"seq": 132,
+"at": "2026-12-18T10:41:10Z",
+"actor": "i3-system",
+"opId": "decision/DEC-DQKWAISZG3/system",
+"prev": "sha256:5873b1ce41f6c1e75566ef95e4f832d1e6f483fe5359ba9b1dbac31b839b40ec",
+"type": "session.system.posted",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"messageId": "cue-95ef6f0c16d6e3f47aa7bba7f48d841413f70d79",
+"ref": {
+"digest": "sha256:be7e0b7359970b71aaac5a7bfd3fce038afb7a69686a74c991881d5341d168da",
+"bytes": 386
+},
+"kind": "decision.rejected",
+"decisionId": "DEC-DQKWAISZG3",
+"level": "L2",
+"by": "PA",
+"mode": "queue",
+"actionKind": "start_item_run",
+"turnRole": "PA"
+}
+},
+{
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"messageId": "cue-95ef6f0c16d6e3f47aa7bba7f48d841413f70d79",
+"executionId": "RTVIFJZS4LVKJ5Y7PCWWDCNL6Z"
+},
+"prev": "sha256:088ed375a26ca6d72ea989788d834ed4cef7c5756d3eb2ad5359437ff9cfcd40",
+"hash": "sha256:43d5f1cb52a15fe91f05c3372a4470abbfd4d3d3d7a8b414bf46b3f55cf1ce82",
+"seq": 133,
+"at": "2026-12-18T10:41:10Z",
+"type": "session.turn.started",
+"actor": "superagent"
+},
+{
+"hash": "sha256:4f55e040c7371cc102a78557a9bcf7cb9eaaa6aeedba147e817bc421fe804c66",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"turnId": "cue-95ef6f0c16d6e3f47aa7bba7f48d841413f70d79",
+"kind": "text",
+"status": "completed",
+"ref": {
+"digest": "sha256:67d69c06c0dcf6d46577558f2aacf10b2cb407f603f124c859f2f7b84b8d1a33",
+"bytes": 530
+},
+"model": "fixture-model",
+"revision": "convr2-e2e"
+},
+"prev": "sha256:43d5f1cb52a15fe91f05c3372a4470abbfd4d3d3d7a8b414bf46b3f55cf1ce82",
+"seq": 134,
+"at": "2026-12-18T10:41:10Z",
+"type": "session.appended",
+"actor": "superagent",
+"opId": "finish/cue-95ef6f0c16d6e3f47aa7bba7f48d841413f70d79"
+},
+{
+"seq": 135,
+"at": "2026-12-18T10:55:09Z",
+"actor": "PA",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"messageId": "RHNYMQYHIXCLKFA2NQUULJEAMU",
+"mode": "queue",
+"ref": {
+"digest": "sha256:c72ba6c5d260f3bf459a65b555261ac65cd945abb77b5568cc6cec8c128fe4a8",
+"bytes": 19
+}
+},
+"hash": "sha256:66a675445e5b601c0570e4e6ef1ae282b9b884e1bb50778eb7d202384e57ac6f",
+"type": "message.posted",
+"opId": "message/RHNYMQYHIXCLKFA2NQUULJEAMU",
+"prev": "sha256:4f55e040c7371cc102a78557a9bcf7cb9eaaa6aeedba147e817bc421fe804c66"
+},
+{
+"seq": 136,
+"at": "2026-12-18T10:55:09Z",
+"type": "session.turn.started",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"messageId": "RHNYMQYHIXCLKFA2NQUULJEAMU",
+"executionId": "IH4HLDQYDOBECG32G2BVQUQH2S"
+},
+"prev": "sha256:66a675445e5b601c0570e4e6ef1ae282b9b884e1bb50778eb7d202384e57ac6f",
+"hash": "sha256:deabdacbc744c6d15d8e6ed6420ccc3ab113f34ae54c204c733b13f1f3940663"
+},
+{
+"payload": {
+"meta": {
+"mode": "full",
+"note": "按你的要求再发一版",
+"projectId": "p1cc8",
+"units": [
+"conv-fee"
+]
+},
+"id": "DEC-6QO6JW2RST",
+"dispatchId": "super-WNUY56DMZOVWLTX6AYMDN4PLSS",
+"actionPayload": {
+"mode": "full",
+"note": "按你的要求再发一版",
+"proj": "p1cc8",
+"units": [
+"conv-fee"
+]
+},
+"level": "L2",
+"question": "是否批准把项目 p1cc8 的 1 个单元（conv-fee）发布出去？方式：全量。发布到哪个环境，请在下面的选项里选一个。 说明：按你的要求再发一版",
+"evidence": [
+{
+"kind": "run",
+"id": "p1cc8",
+"digest": "sha256:81155ff37662556e2f26067ae2b7b2cd991caa175ff6c7afab1b6208099b529d"
+}
+],
+"options": [
+{
+"key": "sit",
+"label": "SIT",
+"description": "系统集成测试环境，验证这一批能装起来、冒烟能过"
+},
+{
+"description": "用户验收环境，业务方按验收清单过一遍",
+"key": "uat",
+"label": "UAT"
+},
+{
+"label": "预发",
+"description": "生产同构的预发环境，上线前最后一道",
+"key": "staging"
+},
+{
+"description": "正式环境：批次锁定 tag 与 digest，只能整批回滚",
+"key": "prod",
+"label": "生产"
+}
+],
+"actionKind": "create_release"
+},
+"hash": "sha256:eece90b911fc692ef4d818cb1ffdbaa74698317d144e214750f87638cc42b972",
+"seq": 137,
+"at": "2026-12-18T10:55:09Z",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"opId": "decision/DEC-6QO6JW2RST",
+"prev": "sha256:deabdacbc744c6d15d8e6ed6420ccc3ab113f34ae54c204c733b13f1f3940663",
+"type": "decision.requested"
+},
+{
+"prev": "sha256:eece90b911fc692ef4d818cb1ffdbaa74698317d144e214750f87638cc42b972",
+"hash": "sha256:f98cbe3e18cd613a11e9162c426d0e432606d8a9a164b2a5b0a8494d872dc560",
+"seq": 138,
+"at": "2026-12-18T10:55:09Z",
+"type": "session.evidence.recorded",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"payload": {
+"id": "ev-call_1_1797591309267-giwrqi",
+"state": "completed",
+"name": "propose_release",
+"toolName": "propose_release",
+"status": "ok",
+"summary": "已发起 L2 拍板确认卡 DEC-6QO6JW2RST（create_release），等待人工批准",
+"navTarget": {
+"view": "orch",
+"projectId": "p1cc8",
+"label": "查看项目 p1cc8 的发布编排"
+},
+"kind": "tool"
+}
+},
+{
+"prev": "sha256:f98cbe3e18cd613a11e9162c426d0e432606d8a9a164b2a5b0a8494d872dc560",
+"seq": 139,
+"at": "2026-12-18T10:55:10Z",
+"payload": {
+"kind": "text",
+"status": "completed",
+"ref": {
+"digest": "sha256:c9aaeccfe0e89adc990ae6d2f8d9078b4e1b970f0d3599753b950df9efc5be4b",
+"bytes": 185
+},
+"model": "fixture-model",
+"revision": "convr2-e2e",
+"turnId": "RHNYMQYHIXCLKFA2NQUULJEAMU"
+},
+"hash": "sha256:a2686987a168c67b61fc88ff6cf983e16570de6562e49cfa6bb37b7d7b9e8391",
+"type": "session.appended",
+"actor": "superagent",
+"pbc": "@session/WNUY56DMZOVWLTX6AYMDN4PLSS",
+"opId": "finish/RHNYMQYHIXCLKFA2NQUULJEAMU"
+}
+]

@@ -1,0 +1,45 @@
+{
+  "messages": 0,
+  "clicks": 1,
+  "trace": [
+    {
+      "step": "release-cards",
+      "ok": true,
+      "detail": [
+        {
+          "id": "DEC-W7VSQGL6FD",
+          "options": [
+            "sit",
+            "uat",
+            "staging",
+            "prod"
+          ],
+          "q": "是否批准把项目 p1cc8 的 1 个单元（conv-fee）发布出去？方式：全量。发布到哪个环境，请在下面的选项里选一个。 说明：首批发布"
+        }
+      ]
+    },
+    {
+      "step": "release-uat",
+      "ok": true,
+      "detail": {
+        "optionKey": "uat",
+        "execution": "已批准并创建项目 p1cc8 到 UAT 的发布批次 REL-20261218-01（1 个单元）",
+        "continued": {
+          "continued": true,
+          "systemMessages": 1,
+          "turns": 1,
+          "tools": 1,
+          "superagent": 1
+        }
+      }
+    },
+    {
+      "step": "summary",
+      "ok": true,
+      "detail": {
+        "messages": 0,
+        "clicks": 1
+      }
+    }
+  ]
+}

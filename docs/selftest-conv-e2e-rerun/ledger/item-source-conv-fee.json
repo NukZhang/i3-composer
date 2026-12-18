@@ -1,0 +1,56 @@
+{
+ "pbc": "conv-fee",
+ "note": "直接按 key 读 Redis 原始 payload（/api/facts 只留标量，嵌套的 source 会被裁掉）",
+ "items": [
+  {
+   "seq": 17,
+   "at": "2026-12-18T10:30:24Z",
+   "type": "item.created",
+   "actor": "PA",
+   "id": "US-01",
+   "title": "提交领料单时校验逾期",
+   "source": {
+    "kind": "backlog",
+    "backlog": {
+     "confirmationSeq": 16,
+     "generation": "backlog_conv_fee_9_2b8756542411a70a699bbb6a",
+     "edition": 1,
+     "story": "US-001"
+    }
+   },
+   "accept": [
+    "当仓管员提交领料单（领料单已超期），则应提交被拒绝且领料单状态为已冻结"
+   ],
+   "data": [
+    "conv.requisition.bill"
+   ],
+   "acceptBy": "BA 业务",
+   "complyBy": "SA 系统"
+  },
+  {
+   "seq": 18,
+   "at": "2026-12-18T10:30:25Z",
+   "type": "item.created",
+   "actor": "PA",
+   "id": "US-02",
+   "title": "打印领料凭条",
+   "source": {
+    "kind": "backlog",
+    "backlog": {
+     "generation": "backlog_conv_fee_9_2b8756542411a70a699bbb6a",
+     "edition": 1,
+     "story": "US-002",
+     "confirmationSeq": 16
+    }
+   },
+   "accept": [
+    "当仓管员打印凭条（领料单校验通过），则应留痕记录写入且返回凭条编号"
+   ],
+   "data": [
+    "conv.receipt.log"
+   ],
+   "acceptBy": "BA 业务",
+   "complyBy": "SA 系统"
+  }
+ ]
+}
