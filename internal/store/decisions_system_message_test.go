@@ -1,7 +1,9 @@
 package store
 
 import (
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -172,59 +174,254 @@ func TestPostDecisionSystemMessageGuards(t *testing.T) {
 	}
 }
 
-// TestDecisionInContinuationTurnStopsAutoContinue 核对「续跑轮里提出的卡不再自动续」：
-// 提出时正在执行的那一轮是系统消息，投影把它标成 AutoContinue，写入侧据此拒绝再落系统消息。
-func TestDecisionInContinuationTurnStopsAutoContinue(t *testing.T) {
+// startCue 让队列领走一条系统消息：在途轮次就是它，后续提出的卡因此带上「提出于续跑轮」。
+func startCue(t *testing.T, s *Store, sessionID, cueID string) {
+	t.Helper()
+	view := sessionDecisionView(t, s, sessionID)
+	if _, err := s.Append(t.Context(), SessionLedger(sessionID), FactSessionTurnStarted, "superagent",
+		SessionTurnStarted{MessageID: cueID}, AppendCondition{AfterSeq: view.Seq}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// endCue 收尾在途轮次（落失败即解锁，语义与队列一致：这一轮没有产出可交付的回复）。
+func endCue(t *testing.T, s *Store, sessionID, cueID string) {
+	t.Helper()
+	view := sessionDecisionView(t, s, sessionID)
+	if _, err := s.Append(t.Context(), SessionLedger(sessionID), FactSessionTurnFailed, "superagent",
+		SessionTurnFailure{MessageID: cueID, Code: "SESSION_DRAFT_FAILED"}, AppendCondition{AfterSeq: view.Seq}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// approveAndCueInTurn 走完一跳人的拍板：落结论 → 落系统消息，之后把消息排进队列。
+// 给了 nextDecisionID 时再把它当作「续跑轮里提出的卡」写进账本，并收尾那一轮——
+// 它复刻生产上的顺序：BFF 先 ResolveDecision，再 PostDecisionSystemMessage，队列随后领取。
+// 不给 nextDecisionID 时只落消息、不领取，调用方可以据此断言「这一条正等着队列来领」。
+func approveAndCueInTurn(t *testing.T, s *Store, sessionID, decisionID, cueID, nextDecisionID, question string) {
+	t.Helper()
+	if _, err := s.ResolveDecision(t.Context(), sessionID, decisionID, domain.DecisionApproved, "BA", "人点过", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PostDecisionSystemMessage(t.Context(), sessionID, systemCueMessage(cueID, decisionID)); err != nil {
+		t.Fatalf("人拍板后应落系统消息 %s：%v", cueID, err)
+	}
+	if nextDecisionID == "" {
+		return
+	}
+	startCue(t, s, sessionID, cueID)
+	if _, err := s.RequestDecision(t.Context(), sessionID, "superagent", domain.DecisionRequest{
+		ID: nextDecisionID, Level: domain.DecisionLevelApprove, Question: question, Evidence: evidenceFixture(nextDecisionID),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	endCue(t, s, sessionID, cueID)
+}
+
+func systemCueMessage(cueID, decisionID string) SessionSystemMessage {
+	body := []byte("结论：" + decisionID)
+	return SessionSystemMessage{
+		SessionMessage: SessionMessage{ID: cueID, Mode: "queue",
+			Ref: SessionTranscriptRef{Digest: artifacts.DigestOf(body), Bytes: int64(len(body))}},
+		Kind: SessionSystemDecisionApproved, DecisionID: decisionID,
+		Level: domain.DecisionLevelApprove, By: "BA", TurnRole: "BA",
+	}
+}
+
+// TestHumanDecisionInContinuationTurnStillContinues 是 #IL46CL 的核心用例：
+// 续跑轮里提出的卡由人批准后必须照常续跑——人能点，链路天然有界，不构成自己喂自己。
+//
+// 两跳链：批准卡 A → 系统消息 A → 队列领走 → 这一轮提出卡 B → 人批准 B →
+// 必须再落一条 session.system.posted，且队列能再领一轮。
+// 旧判据（AutoContinue 为真即拒）在这里返回 ErrSessionAutoContinueClosed，用例因此是红的。
+func TestHumanDecisionInContinuationTurnStillContinues(t *testing.T) {
 	s, sessionID, _ := seedBoundSession(t, "p1")
 	if _, err := s.RequestDecision(t.Context(), sessionID, "PA", domain.DecisionRequest{
 		ID: "D-1", Level: domain.DecisionLevelApprove, Question: "第一次拍板", Evidence: evidenceFixture("first"),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ResolveDecision(t.Context(), sessionID, "D-1", domain.DecisionApproved, "BA", "先批", ""); err != nil {
-		t.Fatal(err)
+	approveAndCueInTurn(t, s, sessionID, "D-1", "cue-1", "D-2", "续跑轮里再问一次")
+
+	// 投影仍如实记下「这张卡提出于系统派生轮」：字段本身不变，变的是它关不关续跑。
+	if record := findDecision(t, s, sessionID, "D-2"); record == nil || !record.AutoContinue || record.Auto {
+		t.Fatalf("续跑轮里提出的 L2 应带 AutoContinue、且不是自动结论：%+v", record)
 	}
-	recordSystemCue(t, s, sessionID, "cue-1", SessionSystemMessage{
-		Kind: SessionSystemDecisionApproved, DecisionID: "D-1", Level: domain.DecisionLevelApprove, By: "BA", TurnRole: "BA",
-	})
-	// 队列领走这条系统消息：在途轮次就是它。
+
+	// 第二跳：人批准 D-2 —— 必须落第二条系统消息，而不是安静停下。
+	approveAndCueInTurn(t, s, sessionID, "D-2", "cue-2", "", "")
 	view := sessionDecisionView(t, s, sessionID)
-	if _, err := s.Append(t.Context(), SessionLedger(sessionID), FactSessionTurnStarted, "superagent",
-		SessionTurnStarted{MessageID: "cue-1"}, AppendCondition{AfterSeq: view.Seq}); err != nil {
-		t.Fatal(err)
+	var cues []string
+	for _, message := range view.Messages {
+		if message.IsSystem() {
+			cues = append(cues, message.ID)
+		}
 	}
-	// 续跑这一轮里再提一张 L2。
-	if _, err := s.RequestDecision(t.Context(), sessionID, "superagent", domain.DecisionRequest{
-		ID: "D-2", Level: domain.DecisionLevelApprove, Question: "续跑里再问", Evidence: evidenceFixture("second"),
+	if len(cues) != 2 || cues[0] != "cue-1" || cues[1] != "cue-2" {
+		t.Fatalf("两跳链应各落一条系统消息，实际 %v", cues)
+	}
+	// 队列能领走第二条，即「再跑一轮」成立。
+	if message := view.FindMessage("cue-2"); message == nil || message.State != "queued" {
+		t.Fatalf("第二条系统消息应以 queued 等待领取：%+v", message)
+	}
+	// 再走一遍队列领取：确实还能跑一轮，不靠「事实写进去了」自证。
+	startCue(t, s, sessionID, "cue-2")
+	claimed := sessionDecisionView(t, s, sessionID)
+	if message := claimed.FindMessage("cue-2"); message == nil || message.State != "running" || message.TurnRole != "BA" {
+		t.Fatalf("第二条系统消息应被队列领走并沿用拍板角色：%+v", message)
+	}
+}
+
+// TestThreeHopDecisionChainNeedsOnlyClicks 核对 PRD → AD → AT 那样的连续批准不断：
+// 三跳都由人拍板，每一跳都自动续跑，人一次字都不用打。
+func TestThreeHopDecisionChainNeedsOnlyClicks(t *testing.T) {
+	s, sessionID, _ := seedBoundSession(t, "p1")
+	// 第一张卡由人的一句需求提出。
+	if _, err := s.RequestDecision(t.Context(), sessionID, "PA", domain.DecisionRequest{
+		ID: "D-PRD", Level: domain.DecisionLevelApprove, Question: "接受 PRD 1.0.1", Evidence: evidenceFixture("prd"),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if record := findDecision(t, s, sessionID, "D-2"); record == nil || !record.AutoContinue {
-		t.Fatalf("续跑轮里提出的卡应被标成 AutoContinue：%+v", record)
+	approveAndCueInTurn(t, s, sessionID, "D-PRD", "cue-1", "D-AD", "接受 AD 1.0.1")
+	approveAndCueInTurn(t, s, sessionID, "D-AD", "cue-2", "D-AT", "接受 AT 1.0.1")
+	approveAndCueInTurn(t, s, sessionID, "D-AT", "cue-3", "", "")
+
+	view := sessionDecisionView(t, s, sessionID)
+	count := 0
+	for _, message := range view.Messages {
+		if message.IsSystem() {
+			count++
+		}
 	}
-	// 收尾这一轮，再拍 D-2：写入侧拒绝落系统消息——不续跑，正常停下等人。
-	view = sessionDecisionView(t, s, sessionID)
-	if _, err := s.Append(t.Context(), SessionLedger(sessionID), FactSessionTurnFailed, "superagent",
-		SessionTurnFailure{MessageID: "cue-1", Code: "SESSION_DRAFT_FAILED"}, AppendCondition{AfterSeq: view.Seq}); err != nil {
-		t.Fatal(err)
+	if count != 3 {
+		t.Fatalf("三跳连续批准应落三条系统消息，实际 %d：%+v", count, view.Messages)
 	}
-	if _, err := s.ResolveDecision(t.Context(), sessionID, "D-2", domain.DecisionApproved, "BA", "再批一次", ""); err != nil {
-		t.Fatal(err)
-	}
-	before := len(mustLoad(t, s, sessionID))
-	body := []byte("续跑里的结论")
-	message := SessionSystemMessage{
-		SessionMessage: SessionMessage{ID: "cue-2", Mode: "queue",
-			Ref: SessionTranscriptRef{Digest: artifacts.DigestOf(body), Bytes: int64(len(body))}},
-		Kind: SessionSystemDecisionApproved, DecisionID: "D-2", Level: domain.DecisionLevelApprove, By: "BA", TurnRole: "BA",
-	}
-	if _, err := s.PostDecisionSystemMessage(t.Context(), sessionID, message); !errors.Is(err, ErrSessionAutoContinueClosed) {
-		t.Fatalf("续跑轮里的卡不应再自动续：%v", err)
-	}
-	if got := len(mustLoad(t, s, sessionID)); got != before {
-		t.Fatalf("被拒的续跑落进了账本：%d → %d", before, got)
+	for _, id := range []string{"D-PRD", "D-AD", "D-AT"} {
+		if record := view.FindDecision(id); record == nil || record.State != domain.DecisionResolved {
+			t.Fatalf("决策 %s 应已由人拍板：%+v", id, record)
+		}
 	}
 }
+
+// TestAutomaticDecisionInContinuationTurnStopsContinue 核对上界只落在自动结论上（#IL46CL）：
+// 自动结论（L1 到期继续；L0 出生即已决）若本身出自系统派生轮，再续一圈就是自己喂自己。
+func TestAutomaticDecisionInContinuationTurnStopsContinue(t *testing.T) {
+	s, sessionID, _ := seedBoundSession(t, "p1")
+	if _, err := s.RequestDecision(t.Context(), sessionID, "PA", domain.DecisionRequest{
+		ID: "D-1", Level: domain.DecisionLevelApprove, Question: "第一次拍板", Evidence: evidenceFixture("first"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	approveAndCueInTurn(t, s, sessionID, "D-1", "cue-1", "", "")
+	startCue(t, s, sessionID, "cue-1")
+	// 续跑轮里落一条 L1，随后到期：它的输入来自系统消息，到期再续就成环。
+	if _, err := s.RequestDecision(t.Context(), sessionID, "superagent", domain.DecisionRequest{
+		ID: "D-L1", Level: domain.DecisionLevelInform, Question: "已生成草稿", TimeoutMinutes: 5,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	endCue(t, s, sessionID, "cue-1")
+	expired, err := s.ExpireDueDecisions(t.Context(), sessionID, time.Now().UTC().Add(10*time.Minute))
+	if err != nil || len(expired) != 1 || expired[0] != "D-L1" {
+		t.Fatalf("L1 到期处置：ids=%v err=%v", expired, err)
+	}
+	if record := findDecision(t, s, sessionID, "D-L1"); !record.AutoContinueClosed() {
+		t.Fatalf("续跑轮里提出的 L1 到期后应判为「不再叠加续跑」：%+v", record)
+	}
+	before := len(mustLoad(t, s, sessionID))
+	body := []byte("到期继续")
+	message := SessionSystemMessage{
+		SessionMessage: SessionMessage{ID: "cue-l1", Mode: "queue",
+			Ref: SessionTranscriptRef{Digest: artifacts.DigestOf(body), Bytes: int64(len(body))}},
+		Kind: SessionSystemDecisionExpired, DecisionID: "D-L1", Level: domain.DecisionLevelInform, TurnRole: "PA",
+	}
+	if _, err := s.PostDecisionSystemMessage(t.Context(), sessionID, message); !errors.Is(err, ErrSessionAutoContinueClosed) {
+		t.Fatalf("系统派生轮里的 L1 到期不应再续：%v", err)
+	}
+	if got := len(mustLoad(t, s, sessionID)); got != before {
+		t.Fatalf("被拒的到期续跑落进了账本：%d → %d", before, got)
+	}
+}
+
+// TestAutomaticDecisionOutsideContinuationTurnContinues 是上一条的反面：
+// 人在自己的那一轮里落下的 L1 到期时照常续跑一次——它不是自喂。
+func TestAutomaticDecisionOutsideContinuationTurnContinues(t *testing.T) {
+	s, sessionID, _ := seedBoundSession(t, "p1")
+	if _, err := s.RequestDecision(t.Context(), sessionID, "PA", domain.DecisionRequest{
+		ID: "D-L1", Level: domain.DecisionLevelInform, Question: "已生成草稿", TimeoutMinutes: 5,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ExpireDueDecisions(t.Context(), sessionID, time.Now().UTC().Add(10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	record := findDecision(t, s, sessionID, "D-L1")
+	if !record.Auto || record.AutoContinue || record.AutoContinueClosed() {
+		t.Fatalf("人工轮里的 L1 到期应记为自动结论但可续：%+v", record)
+	}
+	body := []byte("到期继续")
+	if _, err := s.PostDecisionSystemMessage(t.Context(), sessionID, SessionSystemMessage{
+		SessionMessage: SessionMessage{ID: "cue-l1", Mode: "queue",
+			Ref: SessionTranscriptRef{Digest: artifacts.DigestOf(body), Bytes: int64(len(body))}},
+		Kind: SessionSystemDecisionExpired, DecisionID: "D-L1", Level: domain.DecisionLevelInform, TurnRole: "PA",
+	}); err != nil {
+		t.Fatalf("人工轮里的 L1 到期应续跑一次：%v", err)
+	}
+}
+
+// TestL0NeverProducesContinuation 钉住 L0 这条自动结论路径：它出生即已决，
+// 既没有续跑生产者（只有 L2 拍板与 L1 到期会落系统消息），也不能被手写一条系统消息喂进队列。
+func TestL0NeverProducesContinuation(t *testing.T) {
+	s, sessionID, _ := seedBoundSession(t, "p1")
+	if _, err := s.RequestDecision(t.Context(), sessionID, "i3-pipeline", domain.DecisionRequest{
+		ID: "D-L0", Level: domain.DecisionLevelAuto, Question: "编译与测试是否全绿",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	record := findDecision(t, s, sessionID, "D-L0")
+	if record.State != domain.DecisionResolved || !record.Auto {
+		t.Fatalf("L0 应出生即已决：%+v", record)
+	}
+	// 到期处置不碰 L0（Due 只对 L1 为真），所以它不会再产生任何结论。
+	if expired, err := s.ExpireDueDecisions(t.Context(), sessionID, time.Now().UTC().Add(7*24*time.Hour)); err != nil || len(expired) != 0 {
+		t.Fatalf("L0 不应有到期处置：ids=%v err=%v", expired, err)
+	}
+	// 即便有人手写一条「批准了 L0」的系统消息，投影也判它答不上一份结论（结论方向对不上）。
+	before := len(mustLoad(t, s, sessionID))
+	body := []byte("伪造 L0 结论")
+	message := SessionSystemMessage{
+		SessionMessage: SessionMessage{ID: "cue-l0", Mode: "queue",
+			Ref: SessionTranscriptRef{Digest: artifacts.DigestOf(body), Bytes: int64(len(body))}},
+		Kind: SessionSystemDecisionApproved, DecisionID: "D-L0", Level: domain.DecisionLevelAuto, By: "BA", TurnRole: "BA",
+	}
+	if _, err := s.PostDecisionSystemMessage(t.Context(), sessionID, message); !errors.Is(err, ErrDecisionInvalid) {
+		t.Fatalf("L0 不接受结论派生的系统消息：%v", err)
+	}
+	if got := len(mustLoad(t, s, sessionID)); got != before {
+		t.Fatalf("伪造的 L0 续跑落进了账本：%d → %d", before, got)
+	}
+}
+
+// TestDecisionCueIsPostedOncePerDecision 核对「同一条决策只播报一次」（#IL46CL 要求保留去重）：
+// 重复处置同一条决策不会让模型把同一份结论读第二遍，也不重复排队。
+func TestDecisionCueIsPostedOncePerDecision(t *testing.T) {
+	s, sessionID, _ := seedBoundSession(t, "p1")
+	if _, err := s.RequestDecision(t.Context(), sessionID, "PA", domain.DecisionRequest{
+		ID: "D-1", Level: domain.DecisionLevelApprove, Question: "第一次拍板", Evidence: evidenceFixture("first"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	approveAndCueInTurn(t, s, sessionID, "D-1", "cue-1", "", "")
+	before := len(mustLoad(t, s, sessionID))
+	message := systemCueMessage("cue-1-again", "D-1")
+	if _, err := s.PostDecisionSystemMessage(t.Context(), sessionID, message); !errors.Is(err, ErrDecisionConflict) {
+		t.Fatalf("同一条决策应只播报一次：%v", err)
+	}
+	if got := len(mustLoad(t, s, sessionID)); got != before {
+		t.Fatalf("重复播报落进了账本：%d → %d", before, got)
+	}
+}
+
 
 // TestExpiredL1SystemMessageKeepsDecisionSet 核对 L1 到期合成一条系统消息可以覆盖多条决策，
 // 且同一条决策不会再被重复播报（重复处置不会让模型把同一份结论读第二遍）。
@@ -287,5 +484,14 @@ func TestSystemMessageDoesNotChangeOldLedgerReplay(t *testing.T) {
 	}
 	if record := view.FindDecision("D-1"); record.AutoContinue {
 		t.Fatalf("没有续跑事实时不应标成续跑轮：%+v", record)
+	}
+	// 字节不变：老账本没有 session.system.posted，重放出的决策重新序列化不能多出
+	// autoContinue（它是投影字段、带 omitempty），也不能多出任何系统消息字段。
+	encoded, err := json.Marshal(view.FindDecision("D-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "autoContinue") || strings.Contains(string(encoded), "system") {
+		t.Fatalf("老账本重放后多出了续跑相关字段：%s", encoded)
 	}
 }

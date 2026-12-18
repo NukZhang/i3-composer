@@ -186,6 +186,27 @@ func TestDecisionRecordLegacyJSONKeepsBytes(t *testing.T) {
 	}
 }
 
+// TestDecisionAutoContinueClosed 钉住 #IL46CL 的续跑判据：只有「自动结论 + 出自系统派生轮」
+// 才关闭续跑。人拍板永远可以续——人能点，链路天然有界；把「提出于续跑轮」当成一律拒绝，
+// 会把 PRD → AD → AT 这类连续决策链断在第二跳（实地断点 B2）。
+func TestDecisionAutoContinueClosed(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		rec  DecisionRecord
+		want bool
+	}{
+		{"人拍板、提出于人工轮", DecisionRecord{Level: DecisionLevelApprove, State: DecisionResolved}, false},
+		{"人拍板、提出于续跑轮", DecisionRecord{Level: DecisionLevelApprove, State: DecisionResolved, AutoContinue: true}, false},
+		{"L1 到期、提出于人工轮", DecisionRecord{Level: DecisionLevelInform, State: DecisionExpired, Auto: true}, false},
+		{"L1 到期、提出于续跑轮", DecisionRecord{Level: DecisionLevelInform, State: DecisionExpired, Auto: true, AutoContinue: true}, true},
+		{"L0 自动、提出于续跑轮", DecisionRecord{Level: DecisionLevelAuto, State: DecisionResolved, Auto: true, AutoContinue: true}, true},
+	} {
+		if got := tt.rec.AutoContinueClosed(); got != tt.want {
+			t.Fatalf("%s：预期 %v，实际 %v", tt.name, tt.want, got)
+		}
+	}
+}
+
 // TestDecisionAcceptExpire 核对到期处置：只有 L1 + auto_continue + 平台 actor。
 func TestDecisionAcceptExpire(t *testing.T) {
 	for _, tt := range []struct {
