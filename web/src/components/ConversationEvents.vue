@@ -246,13 +246,15 @@ function errorSummary(event) {
     <li v-for="event in events" :key="event.id" :data-event-type="event.type" :data-turn-id="event.turnId">
       <!-- 对话正文：人机区分样式，助手正文用 md2html 安全渲染富文本 -->
       <article
-        v-if="event.type === 'text' && ['human', 'superagent'].includes(event.data?.speaker)"
+        v-if="event.type === 'text' && ['human', 'superagent', 'system'].includes(event.data?.speaker)"
         class="event-message"
-        :class="{ human: event.data.speaker === 'human', assistant: event.data.speaker === 'superagent' }"
+        :class="{ human: event.data.speaker === 'human', assistant: event.data.speaker === 'superagent', system: event.data.speaker === 'system' }"
       >
         <div class="row wrap small event-meta">
           <strong class="speaker-name">
-            {{ event.data.speaker === 'human' ? '你' : '✨ ' + (props.agentLabel || 'SuperAgent') }}
+            {{ event.data.speaker === 'human' ? '你'
+              : event.data.speaker === 'system' ? '系统 · 决策结论'
+              : '✨ ' + (props.agentLabel || 'SuperAgent') }}
           </strong>
           <span v-if="event.data.state === 'queued' || event.data.state === 'steered'" class="tag t-info">
             {{ stateLabels[event.data.state] }}
@@ -268,6 +270,8 @@ function errorSummary(event) {
             class="event-md"
             v-html="md2html(event.data.text)"
           />
+          <!-- 系统消息是决策结论（Gitee #IL41ZH）：纯文本、弱化样式，不冒充用户发言。 -->
+          <div v-else-if="event.data.speaker === 'system'" class="event-plain muted">{{ event.data.text }}</div>
           <div v-else class="event-plain">{{ event.data.text }}</div>
         </template>
         <div v-else class="muted small">当前身份仅可查看消息状态。</div>
@@ -380,6 +384,13 @@ function errorSummary(event) {
 .event-message.assistant {
   background: var(--bg-card);
   border-left: 3px solid var(--accent);
+}
+
+/* 决策结论的系统消息：与两侧气泡区分开，用中性色，不抢人机对话的视觉权重。 */
+.event-message.system {
+  background: var(--bg-soft, var(--bg-card));
+  border-style: dashed;
+  border-left: 3px solid var(--line-c);
 }
 
 .event-meta {

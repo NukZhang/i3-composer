@@ -609,7 +609,9 @@ func (s *Server) sessionEventRow(id string, event store.SessionEventRecord, show
 	switch event.Kind {
 	case "text":
 		row.Data["speaker"], row.Data["state"] = event.Speaker, event.State
-		if showText && event.Speaker == "human" {
+		// 系统消息（决策结论，Gitee #IL41ZH）与人的消息一样是纯文本转录，按同一套权限与
+		// 缺失处理读回正文。它不冒充人发的：speaker 仍是 system，页面据此走既有系统/弱化样式。
+		if showText && (event.Speaker == "human" || event.Speaker == "system") {
 			text, err := s.sessionMessageText(event.Ref)
 			if err != nil {
 				// 原生模式下旧轮次转录文件缺失时返回占位正文并保留事件元数据与周边证据/决策卡；

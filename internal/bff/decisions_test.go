@@ -46,6 +46,23 @@ func decisionFacts(t *testing.T, s *Server, id string) []store.Fact {
 	return facts
 }
 
+// lastDecisionFact 取账本里最后一条指定类型的事实。
+//
+// 续跑上线后（Gitee #IL41ZH）一次拍板会追加两条事实：decision.resolved 与随之而来的
+// session.system.posted。断言「结论是谁拍的」时不能再假设 resolved 就是最后一条，
+// 否则读到的是系统消息。找不到时直接报错，不用零值蒙混。
+func lastDecisionFact(t *testing.T, s *Server, id, typ string) store.Fact {
+	t.Helper()
+	facts := decisionFacts(t, s, id)
+	for i := len(facts) - 1; i >= 0; i-- {
+		if facts[i].Type == typ {
+			return facts[i]
+		}
+	}
+	t.Fatalf("账本里没有 %s 事实", typ)
+	return store.Fact{}
+}
+
 func decisionList(t *testing.T, s *Server, goal domain.Session) map[string]any {
 	t.Helper()
 	reply := sessionFixtureRequest(s, http.MethodGet, decisionPath(goal, ""), "", RoleBA, RoleBA, testSessionPrincipal, testSessionIngress)
@@ -165,8 +182,7 @@ func TestDecisionAuthorizedRolesAndConcurrentResolution(t *testing.T) {
 		if err := json.Unmarshal(reply.Body.Bytes(), &out); err != nil || out.Decision.By != role.String() {
 			t.Fatalf("%s 的结论归因错误：%s", role, reply.Body)
 		}
-		facts := decisionFacts(t, s, goal.ID)
-		if last := facts[len(facts)-1]; last.Type != store.FactDecisionResolved || last.Actor != role.String() {
+		if last := lastDecisionFact(t, s, goal.ID, store.FactDecisionResolved); last.Actor != role.String() {
 			t.Fatalf("%s 的账本归因错误：%+v", role, last)
 		}
 	}
@@ -206,11 +222,16 @@ func TestDecisionAuthorizedRolesAndConcurrentResolution(t *testing.T) {
 		t.Fatalf("并发拍板预期一次提交与一次冲突：%v", statuses)
 	}
 	facts := decisionFacts(t, s, goal.ID)
-	if len(facts) != len(before)+1 || !reflect.DeepEqual(facts[:len(before)], before) {
-		t.Fatal("并发拍板应完整保留历史并只追加一条事实")
+	// 一次成功拍板追加两条事实：结论本身与随后的续跑系统消息（Gitee #IL41ZH）。
+	// 失败的那次并发提交一条都不留，所以历史的完整前缀必须逐字节不变。
+	if len(facts) != len(before)+2 || !reflect.DeepEqual(facts[:len(before)], before) {
+		t.Fatalf("并发拍板应完整保留历史并只追加结论与续跑消息：%d → %d", len(before), len(facts))
 	}
-	if last := facts[len(facts)-1]; last.Type != store.FactDecisionResolved || last.Prev != before[len(before)-1].Hash {
-		t.Fatalf("结论未接入原有哈希链：%+v", last)
+	if facts[len(before)].Type != store.FactDecisionResolved || facts[len(before)].Prev != before[len(before)-1].Hash {
+		t.Fatalf("结论未接入原有哈希链：%+v", facts[len(before)])
+	}
+	if facts[len(before)+1].Type != store.FactSessionSystemPosted || facts[len(before)+1].Prev != facts[len(before)].Hash {
+		t.Fatalf("续跑消息未接在结论之后：%+v", facts[len(before)+1])
 	}
 }
 
@@ -276,8 +297,7 @@ func TestDecisionByIsIgnoredFromBody(t *testing.T) {
 	if err := json.Unmarshal(reply.Body.Bytes(), &out); err != nil || out.Decision.By != "SA" {
 		t.Fatalf("拍板人应取签名会话的 SA：%v %+v", err, out)
 	}
-	facts := decisionFacts(t, s, goal.ID)
-	if last := facts[len(facts)-1]; last.Type != store.FactDecisionResolved || last.Actor != "SA" {
+	if last := lastDecisionFact(t, s, goal.ID, store.FactDecisionResolved); last.Actor != "SA" {
 		t.Fatalf("账本里的拍板人不是签名会话：%+v", last)
 	}
 }

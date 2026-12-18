@@ -202,6 +202,10 @@ type DecisionRecord struct {
 	ActionKind    string          `json:"actionKind,omitempty"`
 	ActionPayload json.RawMessage `json:"actionPayload,omitempty"`
 	Meta          map[string]any  `json:"meta,omitempty"`
+	// AutoContinue 表示这条决策是在「决策结论自动续跑」的那一轮里提出的（Gitee #IL41ZH）。
+	// 它不是事实字段，而是投影按账本推出来的：提出时正在执行的排队消息本身由决策结论派生。
+	// 用途只有一个——续跑出来的卡再被拍板/到期时不再自动续，保证一轮最多续一次。
+	AutoContinue bool `json:"autoContinue,omitempty"`
 }
 
 // Blocking 表示这条决策正在挡住后续动作，应该出现在「等你拍板」里。

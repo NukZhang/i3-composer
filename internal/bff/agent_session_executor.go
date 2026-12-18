@@ -73,10 +73,16 @@ func (s *Server) runProjectSessionExecutor(ctx context.Context, view store.Sessi
 	} else if message.PageContext != nil {
 		projectID = message.PageContext.ProjectID
 	}
+	// 系统消息（决策结论）不是人发的：执行角色取结论的拍板人或最近一位发言的人（Gitee #IL41ZH）。
+	// 工具权限、审计归因仍按人算，系统消息不会把续跑升级成 Agent 身份的执行。
+	role := message.Actor
+	if message.IsSystem() && message.TurnRole != "" {
+		role = message.TurnRole
+	}
 	request := domain.TurnRequest{
 		SessionID:   view.Session.ID,
 		ProjectID:   projectID,
-		Role:        message.Actor,
+		Role:        role,
 		TurnID:      message.ID,
 		ThreadID:    view.ThreadID,
 		ExecutionID: executionID,

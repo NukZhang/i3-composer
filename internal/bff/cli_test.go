@@ -190,10 +190,12 @@ func TestCLIDecidePermissionMatchesPage(t *testing.T) {
 		t.Fatalf("回执没有交代结论与拍板人：%s", stdout)
 	}
 	facts := decisionFacts(t, s, goal.ID)
-	last := facts[len(facts)-1]
-	if len(facts) != len(before)+1 || last.Type != store.FactDecisionResolved || last.Actor != "SA" {
-		t.Fatalf("账本里的拍板人不是签名会话：%+v", last)
+	// 续跑上线后（Gitee #IL41ZH）一次拍板会追加两条事实：结论与随后的系统消息。
+	if len(facts) != len(before)+2 || facts[len(before)].Type != store.FactDecisionResolved ||
+		facts[len(before)].Actor != "SA" || facts[len(facts)-1].Type != store.FactSessionSystemPosted {
+		t.Fatalf("拍板应追加结论与续跑消息：%+v", facts[len(before):])
 	}
+	last := lastDecisionFact(t, s, goal.ID, store.FactDecisionResolved)
 	var payload struct {
 		ID         string `json:"id"`
 		Resolution string `json:"resolution"`

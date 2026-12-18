@@ -80,9 +80,11 @@ const hasPendingQueuedMessage = computed(() => {
       finished.add(ev.messageId);
     }
   }
+  // 决策结论的系统消息（Gitee #IL41ZH）也是排队中会跑的一轮：把它算作运行中，
+  // 否则批准后到队列真正领取的这段空档里页面看起来是「闲着」。
   return events.value.some(
     (ev) => ev?.type === 'text'
-      && ev.data?.speaker === 'human'
+      && (ev.data?.speaker === 'human' || ev.data?.speaker === 'system')
       && ev.data?.state === 'queued'
       && ev.messageId
       && !finished.has(ev.messageId),

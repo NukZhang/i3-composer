@@ -119,10 +119,11 @@ func TestDecisionTodosDropAfterResolve(t *testing.T) {
 	if findTodo(after.Waiting, "D-L2") != nil || findTodo(after.Informing, "D-L2") != nil {
 		t.Fatal("拍板后这条决策仍出现在待办里")
 	}
+	// 一次拍板追加结论与续跑消息两条（Gitee #IL41ZH）；结论的归因仍只看 decision.resolved。
 	facts := decisionFacts(t, s, goal.ID)
-	if len(facts) != len(before)+1 || facts[len(facts)-1].Type != store.FactDecisionResolved ||
-		facts[len(facts)-1].Actor != "SA" {
-		t.Fatalf("拍板应只追加一条 decision.resolved：%+v", facts[len(facts)-1])
+	if len(facts) != len(before)+2 || facts[len(before)].Type != store.FactDecisionResolved ||
+		facts[len(before)].Actor != "SA" || facts[len(before)+1].Type != store.FactSessionSystemPosted {
+		t.Fatalf("拍板应追加 decision.resolved 与续跑消息：%+v", facts[len(before):])
 	}
 	// 反证：重复拍板被拒（409），待办保持「已拍过就不在」的同一结论，账本不再增长。
 	reply = sessionFixtureRequest(s, http.MethodPost, decisionPath(goal, "/D-L2/resolve"),

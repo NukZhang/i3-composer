@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/zhangkun/i3-composer/internal/artifacts"
 	"github.com/zhangkun/i3-composer/internal/domain"
 	"github.com/zhangkun/i3-composer/internal/store"
 )
@@ -282,10 +284,15 @@ func (s *Server) handleResolveAgentSessionDecision(w http.ResponseWriter, r *htt
 		"dispatchId": sessionDispatchIDOf(view), "decision": toDecisionView(*record),
 	}
 	// 闭合 L2 拍板执行回路（#IL26GQ）：仅在人工批准且决策携带结构化动作时，校验权限并真实执行业务动作。
+	var execResult *decisionExecutionResult
 	if record.Resolution == domain.DecisionApproved && strings.TrimSpace(record.ActionKind) != "" {
-		execResult := s.executeApprovedDecisionAction(r.Context(), c.Role, view, *record)
-		resp["executionResult"] = execResult
+		result := s.executeApprovedDecisionAction(r.Context(), c.Role, view, *record)
+		execResult = &result
+		resp["executionResult"] = result
 	}
+	// 结论接着往下走（Gitee #IL41ZH）：把「结论 + 执行结果」作为一条系统消息入队，模型自己续一轮。
+	// 它只是把结论告诉模型，不代替人拍板：能走到这里说明 ActDecide 已经过了，store 也已落链。
+	s.continueAfterDecision(r.Context(), view, *record, execResult)
 	writeJSON(w, http.StatusOK, resp)
 	return nil
 }
@@ -374,9 +381,17 @@ func (s *Server) expireAgentSessionDecisions(ctx context.Context, now time.Time)
 			return ctx.Err()
 		}
 		// 单条失败不拖垮其它会话：这里只做到期处置，错过的下一轮会再试一次。
-		expired, _ := s.Log.ExpireDecisions(ctx, id, now)
-		if expired > 0 && s.agentSessions.native {
-			s.notifyNativeSession(id, "", store.FactDecisionExpired, map[string]any{"count": expired})
+		expiredIDs, _ := s.Log.ExpireDueDecisions(ctx, id, now)
+		if len(expiredIDs) == 0 {
+			continue
+		}
+		if s.agentSessions.native {
+			s.notifyNativeSession(id, "", store.FactDecisionExpired, map[string]any{"count": len(expiredIDs)})
+		}
+		// 到期继续与人工结论语义一致（Gitee #IL41ZH）：结论告诉模型，让它自己接着走。
+		// 只续「这一趟真的到期」的那些；续跑轮里提出来的 L1 到期时不再落系统消息（一轮最多续一次）。
+		if view, err := s.loadAgentSession(ctx, id); err == nil {
+			s.continueExpiredDecisions(ctx, view, expiredIDs)
 		}
 	}
 	return nil
@@ -384,3 +399,180 @@ func (s *Server) expireAgentSessionDecisions(ctx context.Context, now time.Time)
 
 // 会话创建者与拍板人都从签名 Cookie 派生，不读请求体。agentexec 的 SuperAgent 标识
 // 在 resolve 路径上没有任何入口：它没有签名 Cookie，而 store 也拒绝非真人 actor。
+
+// continueAfterDecision 把一次人工结论告诉模型，让对话自己往下走（Gitee #IL41ZH）。
+//
+// 为什么必须落成一条排队消息：会话队列只领「有在途轮次」或「有 state=queued 消息」的会话
+// （agent_session_queue.go 的领取条件）。决策解析原先既不追加消息也不唤醒，队列就再也不会
+// 领这个会话，人得再打一句话模型才动。这里落一条系统消息并 wake()，语义仍是「把结论告诉模型」，
+// 不是「代替人拍板」——能走到这里说明 ActDecide 已经过了、decision.resolved 已经落链。
+//
+// 失败一律不改变接口结果：这条消息只是加速，写不进去时页面上的结论与执行结果照样成立；
+// 写进去了但续跑失败，走既有的 session.turn.failed / SESSION_TURN_INTERRUPTED，不重投。
+func (s *Server) continueAfterDecision(ctx context.Context, view store.SessionView, record domain.DecisionRecord, execResult *decisionExecutionResult) {
+	if s.agentSessions == nil || !s.agentSessions.enabled() || view.Session.ID == "" {
+		return
+	}
+	kind := store.SessionSystemDecisionApproved
+	if record.Resolution == domain.DecisionRejected {
+		kind = store.SessionSystemDecisionRejected
+	}
+	text := decisionContinuationText(record, execResult)
+	if err := s.postDecisionSystemMessage(ctx, view, store.SessionSystemMessage{
+		Kind: kind, DecisionID: record.ID, Level: record.Level, ActionKind: record.ActionKind,
+		By: record.By, TurnRole: continuationRole(record.By, view.LastActor),
+	}, text); err != nil {
+		slogContinuation(view.Session.ID, record.ID, err)
+	}
+}
+
+// continueExpiredDecisions 是 L1 到期的续跑出口，语义与人工结论一致（Gitee #IL41ZH）。
+// 一次到期处置可能覆盖多条 L1：合成一条系统消息，正文逐条写明，账本只多一条事实。
+func (s *Server) continueExpiredDecisions(ctx context.Context, view store.SessionView, expiredIDs []string) {
+	if s.agentSessions == nil || !s.agentSessions.enabled() || view.Session.ID == "" {
+		return
+	}
+	expired := make([]domain.DecisionRecord, 0, len(expiredIDs))
+	for _, id := range expiredIDs {
+		record := view.FindDecision(id)
+		// 只续「这一趟真的到期、还没播报过、也不是续跑轮里提出来的」那些：
+		// 同一条 L1 只喂给模型一次，续跑轮里的卡正常停下等人。
+		if record == nil || record.State != domain.DecisionExpired || record.AutoContinue ||
+			view.FindSystemMessageFor(record.ID) != nil {
+			continue
+		}
+		expired = append(expired, *record)
+	}
+	if len(expired) == 0 {
+		return
+	}
+	ids := make([]string, 0, len(expired))
+	lines := make([]string, 0, len(expired))
+	for _, record := range expired {
+		ids = append(ids, record.ID)
+		lines = append(lines, "「"+compactSessionSummary(record.Question, 60)+"」（L1 告知）到期待确认，按策略继续。")
+	}
+	first := expired[0]
+	if err := s.postDecisionSystemMessage(ctx, view, store.SessionSystemMessage{
+		Kind: store.SessionSystemDecisionExpired, DecisionID: first.ID, DecisionIDs: ids,
+		Level: first.Level, ActionKind: first.ActionKind,
+		TurnRole: continuationRole("", view.LastActor),
+	}, strings.Join(lines, "\n")+"\n"+decisionContinuationHint); err != nil {
+		slogContinuation(view.Session.ID, first.ID, err)
+	}
+}
+
+// decisionContinuationText 拼出给人看、也给模型读的结论正文。
+// 文案只描述账本里已经发生的事（谁批准/驳回、执行成功与否、错误原文），不替模型编下一步。
+func decisionContinuationText(record domain.DecisionRecord, execResult *decisionExecutionResult) string {
+	question := compactSessionSummary(record.Question, 120)
+	action := strings.TrimSpace(record.ActionKind)
+	var b strings.Builder
+	switch {
+	case record.Resolution == domain.DecisionApproved && action != "":
+		b.WriteString("你批准了「" + question + "」（动作 " + action + "），")
+		if execResult == nil {
+			b.WriteString("执行结果：未执行（决策没有可执行的业务动作）。")
+		} else if execResult.OK {
+			b.WriteString("执行结果：" + compactSessionSummary(execResult.Summary, 300))
+		} else {
+			// 失败如实带上原文：模型据此决定是换方案还是回头问人，而不是当成已成功。
+			msg := compactSessionSummary(execResult.Summary, 300)
+			if strings.TrimSpace(execResult.Error) != "" {
+				msg += "；错误原文：" + compactSessionSummary(execResult.Error, 300)
+			}
+			b.WriteString("执行失败：" + msg)
+		}
+	case record.Resolution == domain.DecisionApproved:
+		b.WriteString("你批准了「" + question + "」，理由：" + compactSessionSummary(record.Reason, 200) + "。")
+	case record.Resolution == domain.DecisionRejected:
+		b.WriteString("你驳回了「" + question + "」，理由：" + compactSessionSummary(record.Reason, 200) + "。")
+	default:
+		b.WriteString("「" + question + "」已有结论：" + record.Resolution + "。")
+	}
+	if record.By != "" {
+		b.WriteString("（拍板人 " + record.By + "）")
+	}
+	b.WriteString("\n" + decisionContinuationHint)
+	return b.String()
+}
+
+// decisionContinuationHint 说清这条消息的来路：它是系统消息，不是用户发言。
+// 模型据此知道「结论已定，继续推进」，也不会把它当成新的一句需求。
+const decisionContinuationHint = "（系统消息：以上是决策结论，不是用户发言。请据此继续推进下一步；需要人拍板的仍按原规则提卡等人。）"
+
+// continuationRole 选出续跑轮的执行角色：优先结论的拍板人，其次最近一位发言的人。
+// 只接受工作台四角色——系统消息不能把续跑变成 Agent 身份的执行（工具权限仍按人算）。
+func continuationRole(by, lastActor string) string {
+	if domain.HumanDecisionActor(by) {
+		return by
+	}
+	if domain.HumanDecisionActor(lastActor) {
+		return lastActor
+	}
+	return ""
+}
+
+// postDecisionSystemMessage 写入正文、追加系统消息并唤醒队列。
+//
+// 写之前的几道闸都只回答「这条消息会不会被队列领走」：项目已归档、执行器版本已变、
+// 队列长度已满时都不落事实——排一条永远不会被领的消息只会让账本多一条读不懂的排队项。
+func (s *Server) postDecisionSystemMessage(ctx context.Context, view store.SessionView, message store.SessionSystemMessage, text string) error {
+	if strings.TrimSpace(text) == "" || len(text) > maxSessionInput {
+		return errors.New("系统消息正文为空或超长")
+	}
+	if len(view.Messages)+len(view.Steers) >= maxSessionTurns {
+		return errors.New("会话消息已满，不再追加系统消息")
+	}
+	if view.Session.Binding != nil {
+		_, active, err := s.sessionProjectStatus(ctx, view.Session.Binding.ProjectID)
+		if err != nil {
+			return err
+		}
+		if !active {
+			return errors.New("项目暂不可用，不续跑")
+		}
+	}
+	if s.agentSessions.enforcesDraftVersion() && view.Session.DraftVersion != s.agentSessions.projectVersion() {
+		return errors.New("会话绑定的执行器版本已不可用，不续跑")
+	}
+	body := []byte(text)
+	if _, _, err := s.agentSessions.transcripts.PutVerified(body); err != nil {
+		return err
+	}
+	// 消息标识由「会话 + 决策」派生，不用正文摘要：同一句问题被两次拍板时正文可能一字不差，
+	// 用正文派生会让第二条系统消息撞上第一条而整条判无效。同一决策重复处置仍拿到同一个 ID，
+	// store 按 OpID 与投影双重去重。
+	message.SessionMessage = store.SessionMessage{
+		ID:   "cue-" + strings.TrimPrefix(artifacts.DigestOf([]byte(view.Session.ID+"\x00"+message.DecisionID+"\x00"+message.Kind)), "sha256:")[:40],
+		Mode: "queue",
+		Ref:  store.SessionTranscriptRef{Digest: artifacts.DigestOf(body), Bytes: int64(len(body))},
+	}
+	_, err := s.Log.PostDecisionSystemMessage(ctx, view.Session.ID, message)
+	switch {
+	case err == nil:
+		projectID := ""
+		if view.Session.Binding != nil {
+			projectID = view.Session.Binding.ProjectID
+		}
+		// 队列按 state=queued 领取：唤醒它，别等下一次 tick。
+		s.agentSessions.wake()
+		s.notifyNativeSession(view.Session.ID, projectID, store.FactSessionSystemPosted, map[string]any{
+			"messageId": message.ID, "decisionId": message.DecisionID, "kind": message.Kind,
+		})
+		return nil
+	case errors.Is(err, store.ErrSessionAutoContinueClosed), errors.Is(err, store.ErrDecisionConflict):
+		// 续跑只做一轮 / 这条结论已经播报过：都不是错误，安静停下等人。
+		return nil
+	default:
+		return err
+	}
+}
+
+// slogContinuation 记录续跑投递失败。它不影响已经落链的结论，只说明这一次没有自动往下走。
+func slogContinuation(sessionID, decisionID string, err error) {
+	if err == nil {
+		return
+	}
+	slog.Warn("决策结论未能自动续跑", "session", sessionID, "decision", decisionID, "err", err)
+}
