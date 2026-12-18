@@ -2,6 +2,7 @@
 import { getCurrentInstance } from 'vue';
 import { md2html } from '../md.js';
 import { icon } from '../icons.js';
+import { systemSpeakerLabel } from '../sessionEvents.js';
 
 const props = defineProps({
   events: { type: Array, required: true },
@@ -254,7 +255,7 @@ function errorSummary(event) {
         <div class="row wrap small event-meta">
           <strong class="speaker-name">
             {{ event.data.speaker === 'human' ? '你'
-              : event.data.speaker === 'system' ? '系统 · 决策结论'
+              : event.data.speaker === 'system' ? systemSpeakerLabel(event.data)
               : '✨ ' + (props.agentLabel || 'SuperAgent') }}
           </strong>
           <span v-if="event.data.state === 'queued' || event.data.state === 'steered'" class="tag t-info">
@@ -271,7 +272,7 @@ function errorSummary(event) {
             class="event-md"
             v-html="md2html(event.data.text)"
           />
-          <!-- 系统消息是决策结论（Gitee #IL41ZH）：纯文本、弱化样式，不冒充用户发言。 -->
+          <!-- 系统消息（决策结论 Gitee #IL41ZH / 流水线终态 #IL4912）：纯文本、弱化样式，不冒充用户发言。 -->
           <div v-else-if="event.data.speaker === 'system'" class="event-plain muted">{{ event.data.text }}</div>
           <div v-else class="event-plain">{{ event.data.text }}</div>
         </template>

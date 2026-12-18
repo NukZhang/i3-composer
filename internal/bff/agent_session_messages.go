@@ -609,6 +609,11 @@ func (s *Server) sessionEventRow(id string, event store.SessionEventRecord, show
 	switch event.Kind {
 	case "text":
 		row.Data["speaker"], row.Data["state"] = event.Speaker, event.State
+		// 系统消息的出处（Gitee #IL4912）：决策结论与流水线终态共用 speaker=system，
+		// 页面按这个值选标题。人发的消息没有出处，不下发空字段。
+		if event.SystemKind != "" {
+			row.Data["systemKind"] = event.SystemKind
+		}
 		// 系统消息（决策结论，Gitee #IL41ZH）与人的消息一样是纯文本转录，按同一套权限与
 		// 缺失处理读回正文。它不冒充人发的：speaker 仍是 system，页面据此走既有系统/弱化样式。
 		if showText && (event.Speaker == "human" || event.Speaker == "system") {

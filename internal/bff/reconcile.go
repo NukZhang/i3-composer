@@ -62,6 +62,12 @@ func (s *Server) reconcileRun(ctx context.Context, pbc string, v *store.View, id
 	}
 	// 失败事实必须绑定本次读取的实例，避免迟到的旧轮次终态盖住新轮次。
 	v.Seq++
+	// 补落的失败同样要告诉绑定了这个项目的会话（Gitee #IL4912）：workflow 没跑到 blocked
+	// 出口时，会话侧本来一条消息都收不到。这里已经在 BFF 里，直接走同一条播报口。
+	// 失败不改变本次读取：播报是加速，读到的投影照样成立。
+	if err := s.wakeSessionsForItemRun(ctx, map[string]any{"pbc": pbc, "item": id, "kind": "failed"}); err != nil {
+		slog.Warn("补落失败后未能播报会话", "item", id, "err", err)
+	}
 	return true
 }
 

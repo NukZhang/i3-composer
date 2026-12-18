@@ -116,6 +116,14 @@ func (s *Server) receiveEvent(w http.ResponseWriter, r *http.Request, c reqCtx) 
 			})
 		}
 	}
+	// 流水线终态要唤醒绑定了这个单元的会话（Gitee #IL4912）：这条订阅本来就是
+	// 「单元事实落链」的既有出口，在这里转成会话系统消息，不再另造一套消息机制。
+	// 失败要回 5xx 让 sidecar 重投：同一份事实的 SourceID 不变，重投不会重复播报。
+	if topic == "item.changed" && data != nil {
+		if err := s.wakeSessionsForItemRun(r.Context(), data); err != nil {
+			return err
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"received": true, "topic": topic})
 	return nil
 }
