@@ -72,6 +72,14 @@ type ADSourceLoc struct {
 	Section string `json:"section,omitempty"`
 	Anchor  string `json:"anchor,omitempty"`
 	Quote   string `json:"quote,omitempty"`
+	// LineStart / LineEnd 是原文里真实存在的行号区间（1 起，含两端）。
+	//
+	// T2 追加（Gitee #IL48ZS）：只靠章节标题定位回查不到具体哪一句，而「来源必须
+	// 可定位」要在段落级别成立。零值表示没给（旧账本与模型推导的对象都没有），
+	// 不是「第 0 行」——BRD_SOURCE_NOT_FOUND 只在事实声明自己是 source_fact 且
+	// 带了行号时才按区间判。
+	LineStart int `json:"lineStart,omitempty"`
+	LineEnd   int `json:"lineEnd,omitempty"`
 }
 
 // ADMeta 是每个设计对象共用的元数据。

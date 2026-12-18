@@ -90,7 +90,9 @@
         "file": { "type": "string" },
         "section": { "type": "string" },
         "anchor": { "type": "string" },
-        "quote": { "type": "string" }
+        "quote": { "type": "string" },
+        "lineStart": { "type": "integer", "minimum": 1 },
+        "lineEnd": { "type": "integer", "minimum": 1 }
       }
     },
     "meta": {

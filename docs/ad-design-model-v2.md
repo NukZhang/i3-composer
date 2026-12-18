@@ -45,7 +45,9 @@ Gitee #IL48ZS 第 1 阶段（T1）的落地说明：数据模型、稳定 ID、�
 
 通用元数据（`ADMeta`，平铺在各对象上）：`provenance`（`source_fact` / `derived` / `open_question`）、
 `confidence`（0-1，0 表示没给）、`decisionStatus`（`proposed` / `confirmed` / `rejected` / `open`）、
-`source`（文件 / 章节 / 锚点 / 引文）、`version`。
+`source`（文件 / 章节 / 锚点 / 引文 / `lineStart`+`lineEnd` 行号区间）、`version`。
+行号区间是 T2 追加的可选字段（`omitempty`）：仅靠章节标题落不到「哪一行」，而「来源必须可定位」
+要求在段落级别成立；旧账本没有这两个字段，往返字节不变。
 
 ## 4. 稳定 ID
 
