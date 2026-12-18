@@ -1,14 +1,25 @@
-// 复核 /api/live 的 403 是不是「首屏在建签之前就发请求」的竞态。
+// 复核 /api/live 的 403 是不是「首屏在建签之前就发请求」的竞态（Gitee #IL46CO）。
+//
+// 两轮对比：
+//   cold —— 无 Cookie 直接进 /conversation，角色 Cookie 由页面自己签发；
+//   warm —— 先落到首页把角色 Cookie 签好，再进 /conversation。
+// 除失败请求外，单独列出 /api/live 的每次状态码：修复前 cold 首帧必有一条 403，
+// 修复后 cold 应当从第一条起就是 200。
 const { chromium } = require('/Users/nukzhang/.hermes/hermes-agent/node_modules/playwright');
 const BASE = process.env.BASE || 'http://127.0.0.1:18120';
 const SID = process.env.SID;
-const CHROME = '/Users/nukzhang/Library/Caches/ms-playwright/chromium-1217/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
+const CHROME = process.env.CHROME || '/Users/nukzhang/Library/Caches/ms-playwright/chromium-1217/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
 
 async function run(label, preSign) {
   const browser = await chromium.launch({ executablePath: CHROME, headless: true });
   const page = await browser.newPage();
   const fails = [];
-  page.on('response', (r) => { if (r.status() >= 400) fails.push(r.status() + ' ' + new URL(r.url()).pathname); });
+  const live = [];
+  page.on('response', (r) => {
+    const pathname = new URL(r.url()).pathname;
+    if (pathname === '/api/live') live.push(r.status() + ' /api/live');
+    if (r.status() >= 400) fails.push(r.status() + ' ' + pathname);
+  });
   if (preSign) {
     await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
     await page.evaluate(async () => {
@@ -18,7 +29,7 @@ async function run(label, preSign) {
   await page.goto(`${BASE}/conversation?session=${SID}&view=chat`, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('[data-testid="workspace-composer"]', { timeout: 30000 });
   await page.waitForTimeout(4000);
-  console.log(label, JSON.stringify(fails));
+  console.log(label, 'live=' + JSON.stringify(live), 'fails=' + JSON.stringify(fails));
   await browser.close();
 }
 
