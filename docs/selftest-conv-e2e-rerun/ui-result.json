@@ -1,0 +1,58 @@
+[
+  {
+    "name": "发布卡把四个环境都渲染成选项按钮",
+    "ok": true,
+    "detail": {
+      "sit": true,
+      "uat": true,
+      "staging": true,
+      "prod": true
+    }
+  },
+  {
+    "name": "决策结论显示为「系统 · 决策结论」",
+    "ok": true,
+    "detail": {
+      "count": 10
+    }
+  },
+  {
+    "name": "已拍板的发布卡显示「选中：UAT」",
+    "ok": true,
+    "detail": {
+      "count": 3
+    }
+  },
+  {
+    "name": "待拍板的多选项卡可点选",
+    "ok": true
+  },
+  {
+    "name": "点选 SIT 后落结论并真实执行（页面未再发消息）",
+    "ok": true
+  },
+  {
+    "name": "卡片显示真实执行结果",
+    "ok": true,
+    "detail": {
+      "execText": "已批准并创建项目 p1cc8 到 SIT 的发布批次 REL-20261218-02（1 个单元）\n在工作台查看 →"
+    }
+  },
+  {
+    "name": "页面显示本轮模型",
+    "ok": true,
+    "detail": {
+      "modelText": "fixture-model"
+    }
+  },
+  {
+    "name": "页面无脚本错误",
+    "ok": true,
+    "detail": []
+  },
+  {
+    "name": "页面无失败请求",
+    "ok": true,
+    "detail": []
+  }
+]

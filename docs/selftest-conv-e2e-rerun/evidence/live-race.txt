@@ -1,0 +1,2 @@
+cold（直接进 /conversation，无 Cookie） live=["200 /api/live","200 /api/live","200 /api/live"] fails=[]
+warm（先签发角色 Cookie） live=["200 /api/live","200 /api/live","200 /api/live"] fails=[]
