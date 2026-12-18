@@ -380,6 +380,21 @@ func PreserveADConfirmedObjectStamps(prev, next ADContract) ADContract {
 	return out
 }
 
+// ADConfirmedObjectChanged 取「已确认对象被改动或删除」的诊断（Gitee #IL48ZS P8）。
+//
+// 编辑入口要用它：一次普通的草稿编辑不该被「结构里别处有阻断」拦下（草稿闸本来
+// 只记录不拦），但改动一个已确认对象必须拦——那是保护，不是提示。判定仍是
+// adConfirmedObjectIssues 那一份（经确认闸跑出来再筛 code），本函数不新增规则。
+func ADConfirmedObjectChanged(unit string, prev, next ADContract) []DesignIssue {
+	out := []DesignIssue{}
+	for _, i := range ValidateADDesignForGateAgainst(ADGateConfirm, unit, &prev, next, nil, false) {
+		if i.Code == CodeConfirmedObjectChanged {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
 // ADConfirmRevocation 是一次显式撤销确认。
 //
 // ObjectIDs 为空表示整份撤销。By / At / Reason 三个字段都必须有值：撤销是人的动作，

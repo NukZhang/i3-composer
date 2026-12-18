@@ -681,6 +681,68 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ action: 'confirm', expected, structure, note }),
     }),
+  // AD 设计视图与编辑（Gitee #IL48ZS P8）：
+  //   - 读：一次聚合视图（九个分区 + 授权 + 校验结论 + 按钮可用性）；
+  //   - 写：编辑只回传被改的那一块（服务端按稳定 ID 合并），落一版未确认草稿；
+  //   - 对象级确认 / 撤销确认 / 转严格口径各一个入口。全部走服务端结论，前端不预判。
+  adDesign: (pbc) => request('/api/artifacts/ad-design' + q(pbc), { cache: 'no-store' }),
+  updateADStructure: (pbc, expected, structure, note) =>
+    request('/api/artifacts/ad-structure' + q(pbc), {
+      method: 'PUT',
+      body: JSON.stringify({ action: 'update', expected, structure, note }),
+    }),
+  confirmADObjects: (pbc, expected, ids, note) =>
+    request('/api/artifacts/ad-design/confirm-objects' + q(pbc), {
+      method: 'POST',
+      body: JSON.stringify({ ids, expected, note }),
+    }),
+  revokeADConfirm: (pbc, expected, objectIds, reason, note) =>
+    request('/api/artifacts/ad-design/revoke-confirm' + q(pbc), {
+      method: 'POST',
+      body: JSON.stringify({ objectIds, reason, expected, note }),
+    }),
+  authorizeAD: (pbc, expected, adVersion, scope, note) =>
+    request('/api/artifacts/ad-structure/authorize' + q(pbc), {
+      method: 'POST',
+      body: JSON.stringify({ adVersion, scope, expected, note }),
+    }),
+  revokeADAuthorization: (pbc, expected, grantId, reason) =>
+    request('/api/artifacts/ad-structure/authorize/revoke' + q(pbc), {
+      method: 'POST',
+      body: JSON.stringify({ grantId, reason, expected }),
+    }),
+  rollbackADStructure: (pbc, expected, from, note) =>
+    request('/api/artifacts/ad-structure/rollback' + q(pbc), {
+      method: 'POST',
+      body: JSON.stringify({ from, expected, note }),
+    }),
+  transitionADAuthorization: (pbc, expected, note) =>
+    request('/api/artifacts/ad-structure/authorize/transition' + q(pbc), {
+      method: 'POST',
+      body: JSON.stringify({ expected, note }),
+    }),
+  // 分阶段架构设计（Gitee #IL48ZS T3 / P4）：启动 / 读取 / 取消 / 差异预览。
+  startDesignRun: (project, body) =>
+    request('/api/projects/' + encodeURIComponent(project) + '/design/runs', postJSON(body || {})),
+  designRuns: (project, signal) =>
+    request('/api/projects/' + encodeURIComponent(project) + '/design/runs', { signal, cache: 'no-store' }),
+  designRun: (project, runID, signal) =>
+    request('/api/projects/' + encodeURIComponent(project) + '/design/runs/' + encodeURIComponent(runID),
+      { signal, cache: 'no-store' }),
+  designRunDiff: (project, runID, from, to, signal) => {
+    const query = new URLSearchParams();
+    if (from) query.set('from', from);
+    if (to) query.set('to', to);
+    const qs = query.toString();
+    return request(
+      '/api/projects/' + encodeURIComponent(project) + '/design/runs/' + encodeURIComponent(runID) + '/diff' +
+        (qs ? '?' + qs : ''),
+      { signal, cache: 'no-store' },
+    );
+  },
+  cancelDesignRun: (project, runID, reason) =>
+    request('/api/projects/' + encodeURIComponent(project) + '/design/runs/' + encodeURIComponent(runID) + '/cancel',
+      postJSON({ reason })),
 
   // 单元级 AI 生成草稿（Gitee #IL2RJF）：PRD / AD / AT 各一个入口。
   // 受理后回 202；结果是一版真实制品版本（Source=AI 生成 / St=draft），

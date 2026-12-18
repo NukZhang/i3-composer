@@ -330,6 +330,27 @@ func TestIssueCodeMatrix(t *testing.T) {
 		{name: "接口没方向", code: CodeAPIDirectionMissing, path: "apis[1].direction", issues: stageD},
 		{name: "表与聚合不同域", code: CodeTablePBCMismatch, path: "tables[1]", issues: stageD},
 		{name: "需求没覆盖", code: CodeRequirementUncovered, path: "requirements[1]", issues: stageE},
+
+		// ---- 编辑补丁（Gitee #IL48ZS P8） ----
+		// 块名写错等于什么都没改：必须当场判出、带回错误的块名路径。
+		{name: "补丁块名不认识", code: CodePatchBlockUnknown, path: "structure.pbcx",
+			issues: func() []DesignIssue {
+				_, issues := MergeADStructure(cleanDesign(), []byte(`{"pbcx":[]}`))
+				return issues
+			}()},
+		// 块名对、形状错：反序列化失败会被静默跳过，接口就回 201 说保存成功了。
+		{name: "补丁块形状对不上", code: CodePatchShapeInvalid, path: "structure.pbcs",
+			issues: func() []DesignIssue {
+				_, issues := MergeADStructure(cleanDesign(), []byte(`{"pbcs":["PBC-001"]}`))
+				return issues
+			}()},
+		// patch 想改确认盖章：忽略并说清，不能让它悄悄改掉确认状态。
+		{name: "补丁改确认盖章", code: CodePatchStampIgnored, path: "structure.pbcs[0].decisionStatus",
+			issues: func() []DesignIssue {
+				_, issues := MergeADStructure(cleanDesign(),
+					[]byte(`{"pbcs":[{"id":"PBC-001","decisionStatus":"open"}]}`))
+				return issues
+			}()},
 	}
 	assertNegativeCases(t, cases)
 }

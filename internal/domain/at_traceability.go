@@ -713,6 +713,40 @@ func adATTraceRows(c ADContract) [][4]string {
 	return rows
 }
 
+// ATTraceRow 是追溯表的一行，字段可空（空表示那一段是缺口）。
+//
+// 为什么把它从 adATTraceRows 的 [4]string 里拆出来（Gitee #IL48ZS P8）：页面要按列
+// 渲染表格，也要能按「需求 / 用例 / 验收场景 / 聚合与表与接口」分列高亮缺口。
+// 但行的生成规则只能有一份——Markdown 渲染与工作台视图读同一个 ATTraceRows，
+// 两处各写一遍迟早出现「文档里四行、页面上三行」。
+type ATTraceRow struct {
+	// Requirement 是「需求 ID + 标题」，与渲染正文同一写法。
+	Requirement string `json:"requirement"`
+	UseCases    string `json:"useCases"`
+	Scenarios   string `json:"scenarios"`
+	Resources   string `json:"resources"`
+	// Gaps 列出为空的列名（useCases / scenarios / resources）：页面据此标「缺口」。
+	Gaps []string `json:"gaps"`
+}
+
+// ATTraceRows 生成追溯表的行（导出给工作台视图用）。
+//
+// 顺序与 Requirements 一致；没有需求时返回空切片（表判不了，由调用方说明原因）。
+func ATTraceRows(c ADContract) []ATTraceRow {
+	raw := adATTraceRows(c)
+	out := make([]ATTraceRow, 0, len(raw))
+	for _, r := range raw {
+		row := ATTraceRow{Requirement: r[0], UseCases: r[1], Scenarios: r[2], Resources: r[3], Gaps: []string{}}
+		for i, name := range []string{"useCases", "scenarios", "resources"} {
+			if strings.TrimSpace(r[i+1]) == "缺口" {
+				row.Gaps = append(row.Gaps, name)
+			}
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
 func adATUseCasesOf(c ADContract, reqID string) []string {
 	var out []string
 	seen := map[string]bool{}

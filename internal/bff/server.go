@@ -395,6 +395,12 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/artifacts/ad-structure/authorize", s.wrap(s.adAuthorize))
 	m.HandleFunc("POST /api/artifacts/ad-structure/authorize/revoke", s.wrap(s.adRevokeAuthorization))
 	m.HandleFunc("POST /api/artifacts/ad-structure/rollback", s.wrap(s.adRollbackStructure))
+	// AD 设计视图与编辑（Gitee #IL48ZS P8）：只读聚合视图 + 对象级确认/撤销确认 +
+	// 迁移口径转严格口径。编辑走 PUT /api/artifacts/ad-structure 的 action=update。
+	m.HandleFunc("GET /api/artifacts/ad-design", s.wrap(s.adDesignWorkbenchView))
+	m.HandleFunc("POST /api/artifacts/ad-design/confirm-objects", s.wrap(s.adConfirmObjects))
+	m.HandleFunc("POST /api/artifacts/ad-design/revoke-confirm", s.wrap(s.adRevokeConfirm))
+	m.HandleFunc("POST /api/artifacts/ad-structure/authorize/transition", s.wrap(s.adAuthorizeTransition))
 	m.HandleFunc("GET /api/facts", s.wrap(s.facts))
 	// v2.6：Agent 编排、构建、试跑、沉淀用例；知识库问题单
 	m.HandleFunc("PUT /api/agents/{id}/flow", s.wrap(s.agentFlow))

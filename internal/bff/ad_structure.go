@@ -360,17 +360,23 @@ func (s *Server) saveADStructure(w http.ResponseWriter, r *http.Request, c reqCt
 	if _, err := s.registeredUnit(r.Context(), c.PBC); err != nil {
 		return err
 	}
-	var in struct {
-		Action    string             `json:"action"`
-		Expected  string             `json:"expected"`
-		Structure *domain.ADContract `json:"structure"`
-		Note      string             `json:"note"`
+	// 三个动作共用一个入口、一张表（Gitee #IL48ZS P8 追加 update）：
+	//   extract 按正文抽取预填；confirm 把整份结构标成已确认；update 只改被点的那些块。
+	// structure 的形态随动作不同（整份契约 / 块级补丁），所以先收原始 JSON 再按动作解。
+	in, inContract, err := decodeADStructureWrite(w, r)
+	if err != nil {
+		return err
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
-		return fmt.Errorf("%w：%v", errBadRequest, err)
+	switch in.Action {
+	case "extract", "confirm", "update":
+	default:
+		return fmt.Errorf("%w：action 只能是 extract / confirm / update", errBadRequest)
 	}
-	if in.Action != "extract" && in.Action != "confirm" {
-		return fmt.Errorf("%w：action 只能是 extract 或 confirm", errBadRequest)
+	// update 在前置条件之前分流，并且自己负责那一次 CAS（adWriteContext）：
+	// 同一个 expected 只判一处。放在这里之后判，等于同一份参数判两遍，第二次是死代码——
+	// 删掉它不会有任何用例变红，留着却让人以为两道判定各有职责。
+	if in.Action == "update" {
+		return s.adUpdateStructure(w, r, c, in, in.Raw)
 	}
 	v, err := s.load(r, c.PBC)
 	if err != nil {
@@ -382,8 +388,9 @@ func (s *Server) saveADStructure(w http.ResponseWriter, r *http.Request, c reqCt
 	}
 	// CAS：人看到的是哪一版，就针对那一版操作。迟到的请求不能把新版本的结构盖掉。
 	// 前置条件接受 If-Match 头或 expected 字段，两者都认版本号与 ETag（见 adETagMatches）。
-	if !adETagMatches(r, cur, in.Expected, v.ADAuthorizations().Writes()) {
-		return adWriteConflict(w, cur, v.ADAuthorizations().Writes(), firstNonEmpty(r.Header.Get("If-Match"), in.Expected))
+	auths := v.ADAuthorizations().Writes()
+	if !adETagMatches(r, cur, in.Expected, auths) {
+		return adWriteConflict(w, cur, auths, firstNonEmpty(r.Header.Get("If-Match"), in.Expected))
 	}
 
 	var next domain.ADContract
@@ -397,10 +404,10 @@ func (s *Server) saveADStructure(w http.ResponseWriter, r *http.Request, c reqCt
 		next.ConfirmedBy, next.ConfirmedAt = "", ""
 		next.ExtractedFrom = cur.V
 	case "confirm":
-		if in.Structure == nil {
+		if inContract == nil {
 			return fmt.Errorf("%w：确认需要给出要确认的结构（structure）", errBadRequest)
 		}
-		next = *in.Structure
+		next = *inContract
 		next.Confirmed = true
 		next.ConfirmedBy = s.seat(c)
 		next.ConfirmedAt = nowStamp()

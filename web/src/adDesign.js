@@ -1,0 +1,552 @@
+// AD 设计视图的展示层纯函数（Gitee #IL48ZS 阶段 P8）。
+//
+// 一条硬规则（与 adStructure.js 同一条约定）：判断全部在服务端，这里只把结论换成
+// 页面能画的东西——图源、分组、表格行。前端不重判「哪些问题算阻断」「哪道闸拦谁」，
+// 也不按 issue code 写文案（web/test/adStructureCodes.test.mjs 会扫字面量）。
+//
+// 判不了的地方一律返回显式的 unknown：不返回空图、空表冒充「没有」。
+
+const UNKNOWN = 'unknown';
+
+// 四色语义的展示文案。颜色值由服务端给（ADConcept* 常量），没给时显示「未定色」。
+const CONCEPT_COLORS = [
+  { value: 'role', label: '角色' },
+  { value: 'party_place_thing', label: '人 / 地 / 物' },
+  { value: 'description', label: '描述' },
+  { value: 'moment_interval', label: '时刻 / 流程' },
+];
+
+// mermaid 节点文本要转义：括号与引号会让 flowchart 语法断掉。
+function nodeText(text) {
+  const s = String(text == null ? '' : text).trim();
+  if (!s) return '';
+  return s.replace(/"/g, "'").replace(/[<>{}[\]]/g, '');
+}
+
+function nodeID(prefix, raw, index) {
+  const s = String(raw == null ? '' : raw).trim();
+  const safe = s.replace(/[^A-Za-z0-9_]/g, '_');
+  return safe ? `${prefix}_${safe}` : `${prefix}_${index}`;
+}
+
+function listOf(v) {
+  return Array.isArray(v) ? v : [];
+}
+
+// sourceNote 是「这份视图取的是哪一份契约」的一句话，页面显示在分区标题旁。
+export function sourceNote(view) {
+  if (!view) return { text: '判不了', detail: '还没读到这一版 AD 的设计视图', tone: 't-gray' };
+  if (view.source === 'structure') {
+    return { text: '已确认结构', detail: view.authorityText || '', tone: 't-ok', confirmed: true };
+  }
+  if (view.source === 'draft') {
+    return { text: '未确认草稿', detail: '这是落账了但还没确认的草稿；确认后才可能作为构建输入', tone: 't-warn', confirmed: false };
+  }
+  if (view.source === 'preview') {
+    return { text: '正文预填（未确认）', detail: '这一版没有结构化区块，按 Markdown 正文现抽；抽取只是预填', tone: 't-warn', confirmed: false };
+  }
+  return { text: '判不了', detail: `来源 ${view.source || '（空）'} 不认识`, tone: 't-gray' };
+}
+
+// coverageRows 把覆盖报告摆成「写了 / 判不了」两类。
+//
+// missing 非空就是判不了：页面不能把「这块没写」说成「这块写了 0 条」。
+export function coverageRows(view) {
+  const cov = (view && view.coverage) || null;
+  if (!cov || !Array.isArray(cov.blocks)) {
+    return { known: false, unknown: UNKNOWN, present: [], missing: [], text: '判不了：没有覆盖报告' };
+  }
+  const present = cov.blocks.filter((b) => b.present);
+  const missing = cov.blocks.filter((b) => !b.present);
+  return {
+    known: true,
+    present,
+    missing,
+    text: `${present.length} 块有内容 · ${missing.length} 块没写（判不了）`,
+  };
+}
+
+// systemDiagram 生成系统层结构图：端在边界外、PBC 服务居中、数据与中间件在 PBC 内。
+//
+// 为什么端在边界外：端与外部系统不是本系统所有，把它们画进 PBC 里会让人以为
+// 它们由本 PBC 部署。这一点与原型的信息分组一致，不是装饰。
+export function systemDiagram(view) {
+  if (!view) return { ok: false, unknown: UNKNOWN, source: '', text: '判不了：还没读到设计视图' };
+  const groups = listOf(view.pbcGroups);
+  const apis = (view.apis && (listOf(view.apis.northSouth).concat(listOf(view.apis.unlabeled)))) || [];
+  if (!groups.length && !apis.length) {
+    return { ok: false, unknown: UNKNOWN, source: '', text: '判不了：这一版没有登记 PBC 或南北向接口' };
+  }
+  const lines = ['flowchart LR'];
+  lines.push('  subgraph boundary["系统边界"]');
+  let n = 0;
+  const pbcNode = new Map();
+  for (const g of groups) {
+    const pbc = g.pbc || {};
+    const id = nodeID('pbc', pbc.id, n++);
+    pbcNode.set(pbc.id, id);
+    lines.push(`    ${id}["${nodeText(pbc.name || pbc.id || '未命名 PBC')}"]`);
+    // PBC 内的独立服务各是一个节点：不合成一个框（原型的信息分组要求）。
+    const comps = listOf(g.components);
+    let ci = 0;
+    for (const comp of comps) {
+      const cid = nodeID('svc', comp.id || comp.name, ci++);
+      lines.push(`    ${id} --> ${cid}["${nodeText(comp.name || comp.id || '服务')}"]`);
+    }
+    const ds = listOf(g.datastores);
+    const mw = listOf(g.middleware);
+    if (ds.length || mw.length) {
+      lines.push(`    subgraph res_${id}["${nodeText(pbc.name || pbc.id)} 的数据与中间件"]`);
+      let ri = 0;
+      for (const d of ds) {
+        const did = nodeID('ds', d.id || d.name, ri++);
+        lines.push(`      ${did}[("${nodeText(d.name || d.id || '数据存储')}")]`);
+        lines.push(`      ${id} -.-> ${did}`);
+      }
+      for (const m of mw) {
+        const mid = nodeID('mw', m.id || m.name, ri++);
+        lines.push(`      ${mid}[["${nodeText(m.name || m.id || '中间件')}"]]`);
+        lines.push(`      ${id} -.-> ${mid}`);
+      }
+      lines.push('    end');
+    }
+  }
+  // 南北向接口：端 → 提供方 PBC。端在边界 subgraph 之外（先关掉边界再画端）。
+  const ends = [];
+  let ei = 0;
+  const edgeLines = [];
+  for (const a of apis) {
+    const provider = pbcNode.get(a.providerPbcId);
+    if (!provider) continue;
+    const consumer = listOf(a.consumers)[0] || '端';
+    const eid = nodeID('end', consumer, ei++);
+    if (!ends.find((e) => e.id === eid)) {
+      ends.push({ id: eid, name: consumer });
+    }
+    edgeLines.push(`  ${eid} -->|"${nodeText(a.method || '')} ${nodeText(a.path || '')}"| ${provider}`);
+  }
+  lines.push('  end');
+  for (const e of ends) lines.push(`  ${e.id}(["${nodeText(e.name)}"])`);
+  const unowned = view.unowned || {};
+  const unDS = listOf(unowned.datastores);
+  const unMW = listOf(unowned.middleware);
+  if (unDS.length || unMW.length) {
+    lines.push('  subgraph unowned["无主资源（不属于任何 PBC）"]');
+    let ui = 0;
+    for (const d of unDS) lines.push(`    ${nodeID('uds', d.id || d.name, ui++)}[("${nodeText(d.name || d.id)}")]`);
+    for (const m of unMW) lines.push(`    ${nodeID('umw', m.id || m.name, ui++)}[["${nodeText(m.name || m.id)}"]]`);
+    lines.push('  end');
+  }
+  lines.push(...edgeLines);
+  return {
+    ok: true,
+    source: lines.join('\n'),
+    text: `${groups.length} 个 PBC · ${ends.length} 个端`,
+  };
+}
+
+// conceptDiagram 生成概念关系图。颜色只按服务端给的 color 上色；空值显示「未定色」。
+export function conceptDiagram(view) {
+  if (!view) return { ok: false, unknown: UNKNOWN, source: '', text: '判不了：还没读到设计视图' };
+  const concepts = listOf(view.concepts);
+  if (!concepts.length) {
+    return { ok: false, unknown: UNKNOWN, source: '', text: '判不了：这一版没有登记概念' };
+  }
+  const byID = new Map();
+  concepts.forEach((c, i) => {
+    if (c && c.id) byID.set(c.id, nodeID('con', c.id, i));
+  });
+  const lines = ['flowchart LR'];
+  let colors = 0;
+  concepts.forEach((c, i) => {
+    const id = byID.get(c.id) || nodeID('con', c.id, i);
+    const color = String(c.color || '').trim();
+    const label = color ? c.name || c.id : `${c.name || c.id}（未定色）`;
+    lines.push(`  ${id}["${nodeText(label)}"]`);
+    const known = CONCEPT_COLORS.find((x) => x.value === color);
+    if (known) {
+      lines.push(`  class ${id} ${nodeID('color', color, i)}`);
+      colors++;
+    }
+  });
+  const rels = listOf(view.conceptRelations);
+  let relsDrawn = 0;
+  for (const r of rels) {
+    const from = byID.get(r.fromConceptId);
+    const to = byID.get(r.toConceptId);
+    if (!from || !to) continue;
+    lines.push(`  ${from} -->|"${nodeText(r.kind || '关系')}"| ${to}`);
+    relsDrawn++;
+  }
+  // 四色分 classDef：只对真的出现的颜色下定义，颜色值来自服务端的枚举。
+  const present = new Set(concepts.map((c) => String(c.color || '').trim()).filter(Boolean));
+  for (const color of CONCEPT_COLORS) {
+    if (!present.has(color.value)) continue;
+    lines.push(`  classDef ${nodeID('color', color.value, 0)} fill:#12161d,stroke:#3a4353,color:#dde4ef`);
+  }
+  const uncolored = concepts.length - colors;
+  return {
+    ok: true,
+    source: lines.join('\n'),
+    text: `${concepts.length} 个概念 · ${relsDrawn} 条关系${uncolored ? ` · ${uncolored} 个未定色` : ''}`,
+  };
+}
+
+// erDiagram 生成某个 PBC 的物理表关系图：只出这个 PBC 的表。
+export function erDiagram(view, pbcId) {
+  if (!view) return { ok: false, unknown: UNKNOWN, source: '', text: '判不了：还没读到设计视图' };
+  const groups = listOf(view.pbcGroups);
+  const group = groups.find((g) => (g.pbc || {}).id === pbcId);
+  if (!group) return { ok: false, unknown: UNKNOWN, source: '', text: `判不了：没有 PBC ${pbcId || '（未选）'}` };
+  const tables = listOf(group.tables);
+  if (!tables.length) {
+    return { ok: false, unknown: UNKNOWN, source: '', text: '判不了：这个 PBC 没有登记物理表' };
+  }
+  const lines = ['erDiagram'];
+  const names = new Map();
+  tables.forEach((t, i) => {
+    const name = nodeID('t', t.name || t.id, i);
+    names.set(t.id, name);
+    lines.push(`  ${name} {`);
+    for (const col of listOf(t.columns)) {
+      const kind = col.type ? String(col.type).replace(/[^A-Za-z0-9_]/g, '_') : 'string';
+      const mark = col.primaryKey ? ' PK' : '';
+      lines.push(`    ${kind} ${nodeID('c', col.name, 0)}${mark}`);
+    }
+    lines.push('  }');
+  });
+  // 表间关系：同一 PBC 内按聚合根引用画（这里只有表自身的聚合归属，不猜外键）。
+  return { ok: true, source: lines.join('\n'), text: `${tables.length} 张表` };
+}
+
+// sequenceSource 生成时序图源（kind=system|pbc）。
+export function sequenceSource(seq, kind, view) {
+  if (!seq) return { ok: false, unknown: UNKNOWN, source: '', text: '判不了：没有选中时序' };
+  const messages = listOf(seq.messages);
+  if (!messages.length) return { ok: false, unknown: UNKNOWN, source: '', text: '判不了：这条时序没有消息' };
+  const labels = participantNames(view);
+  const lines = ['sequenceDiagram'];
+  const seen = new Set();
+  for (const m of messages) {
+    for (const p of [m.from, m.to]) {
+      if (!p || seen.has(p)) continue;
+      seen.add(p);
+      lines.push(`  participant ${nodeID('p', p, 0)} as ${labels.get(p) || p}`);
+    }
+  }
+  for (const m of messages) {
+    const arrow = m.kind === 'async' ? '-->>' : '->>';
+    const ref = m.ref ? `（${m.ref}）` : '';
+    const branch = m.branch ? ` [${m.branch}]` : '';
+    lines.push(`  ${nodeID('p', m.from, 0)}${arrow}${nodeID('p', m.to, 0)}: ${nodeText(m.id || '')}${ref}${branch}`);
+  }
+  return { ok: true, source: lines.join('\n'), text: `${messages.length} 条消息（${kind === 'pbc' ? '域内' : '系统'}时序）` };
+}
+
+// participantNames 把 ID 换成名字（概念/组件/PBC 都查一遍），查不到就原样显示 ID。
+function participantNames(view) {
+  const out = new Map();
+  if (!view) return out;
+  const design = view.design || {};
+  for (const c of listOf(design.components)) if (c.id) out.set(c.id, c.name || c.id);
+  for (const p of listOf(design.pbcs)) if (p.id) out.set(p.id, p.name || p.id);
+  for (const a of listOf(design.actors)) if (a.id) out.set(a.id, a.name || a.id);
+  for (const d of listOf(design.datastores)) if (d.id) out.set(d.id, d.name || d.id);
+  for (const m of listOf(design.middleware)) if (m.id) out.set(m.id, m.name || m.id);
+  return out;
+}
+
+// apiGroups 取按方向分好的接口；缺数据时三组都是空并标 unknown。
+export function apiGroups(view) {
+  const apis = (view && view.apis) || null;
+  if (!apis) {
+    return { known: false, unknown: UNKNOWN, northSouth: [], eastWest: [], unlabeled: [] };
+  }
+  return {
+    known: true,
+    northSouth: listOf(apis.northSouth),
+    eastWest: listOf(apis.eastWest),
+    unlabeled: listOf(apis.unlabeled),
+  };
+}
+
+// eventGroups 取按发布/订阅分好的事件；空方向单独一组。
+export function eventGroups(view) {
+  const ev = (view && view.events) || null;
+  if (!ev) {
+    return { known: false, unknown: UNKNOWN, published: [], subscribed: [], unlabeled: [] };
+  }
+  return {
+    known: true,
+    published: listOf(ev.published),
+    subscribed: listOf(ev.subscribed),
+    unlabeled: listOf(ev.unlabeled),
+  };
+}
+
+// riskTable 把四类高风险结论摆成展示行（适用 / 覆盖 / 豁免 / 缺口数）。
+//
+// 结论文案只按服务端给的布尔组合拼，不按 code 写文案。
+export function riskTable(statuses) {
+  const all = listOf(statuses);
+  if (!all.length) {
+    return { known: false, unknown: UNKNOWN, rows: [], text: '判不了：没有四类高风险结论' };
+  }
+  const rows = all.map((s) => {
+    let verdict = '不适用';
+    let tone = 't-gray';
+    if (s.waived) {
+      verdict = '豁免';
+      tone = 't-info';
+    } else if (s.covered) {
+      verdict = '已覆盖';
+      tone = 't-ok';
+    } else if (s.applicable) {
+      verdict = '缺口';
+      tone = 't-warn';
+    }
+    return {
+      kind: s.kind,
+      label: s.label || s.kind,
+      verdict,
+      tone,
+      applicable: !!s.applicable,
+      covered: !!s.covered,
+      waived: !!s.waived,
+      reason: s.reason || '',
+      evidence: listOf(s.evidence),
+      missing: listOf(s.missing),
+      gapCount: listOf(s.missing).length,
+    };
+  });
+  const gaps = rows.filter((r) => r.verdict === '缺口').length;
+  return { known: true, rows, text: `${rows.length} 类 · ${gaps} 类缺口` };
+}
+
+// traceRows 把追溯表摆成页面行；没有需求时说「判不了」而不是给空表。
+export function traceTable(view) {
+  const at = (view && view.at) || null;
+  if (!at) return { known: false, unknown: UNKNOWN, rows: [], text: '判不了：还没读到 AT 结论' };
+  if (at.traceAvailable === false) {
+    return { known: false, unknown: UNKNOWN, rows: [], text: '判不了：这份设计没有登记需求，追溯表无从生成' };
+  }
+  const rows = listOf(at.traceRows).map((r) => ({
+    requirement: r.requirement || '缺口',
+    useCases: r.useCases || '缺口',
+    scenarios: r.scenarios || '缺口',
+    resources: r.resources || '缺口',
+    gaps: listOf(r.gaps),
+  }));
+  return { known: true, rows, text: `${rows.length} 条需求` };
+}
+
+// gateSummary 把校验结论分成「三道闸阻断数 + 阻断 / 提示两组」。
+//
+// 分组只按服务端给的 severity 与 blocks：一条诊断拦不拦这道闸由 blocks 说，
+// 严重度由 severity 说，前端不按 code 判。
+export function gateSummary(validation) {
+  if (!validation || !validation.gates) {
+    return {
+      known: false,
+      unknown: UNKNOWN,
+      gates: [],
+      blocking: [],
+      warnings: [],
+      text: '判不了：服务端没有给出闸结论',
+    };
+  }
+  const gates = ['confirm', 'authorize', 'codegen'].map((g) => ({
+    key: g,
+    label: g === 'confirm' ? '确认闸' : g === 'authorize' ? '授权闸' : '生成闸',
+    count: Number(validation.gates[g] || 0),
+  }));
+  const blocking = listOf(validation.authorizeBlocking);
+  const blockingKeys = new Set(blocking.map((i) => `${i.code}|${i.path}|${i.text}`));
+  const warnings = listOf(validation.issues).filter((i) => !blockingKeys.has(`${i.code}|${i.path}|${i.text}`));
+  const total = gates.reduce((n, g) => n + g.count, 0);
+  return {
+    known: true,
+    gates,
+    blocking,
+    warnings,
+    draftBlocking: Number(validation.gates.draft || 0),
+    text: `${blocking.length} 条阻断 · ${warnings.length} 条提示 · 三道闸共 ${total} 处阻断`,
+  };
+}
+
+// severityText 是严重度的展示名（值域来自服务端，不在这里判规则）。
+export function severityText(severity) {
+  if (severity === 'block') return '阻断';
+  if (severity === 'confirm') return '待确认';
+  if (severity === 'warn') return '提示';
+  return String(severity || '—');
+}
+
+// blockTargets 把一条诊断的 blocks 翻成「拦哪几道闸」的短名。
+export function blockTargets(blocks) {
+  const names = { draft: '草稿', confirm: '确认', authorize: '授权', codegen: '生成' };
+  return listOf(blocks).map((b) => names[b] || b);
+}
+
+// authorizationSummary 把授权结论与历史摆成页面要的三行。
+export function authorizationSummary(view) {
+  const auth = (view && view.authorization) || null;
+  const grants = listOf(view && view.grants);
+  if (!auth) {
+    return { known: false, unknown: UNKNOWN, state: '判不了', tone: 't-gray', detail: '', grants };
+  }
+  if (auth.authorized) {
+    return {
+      known: true,
+      state: auth.source === 'legacy' ? '已授权（迁移口径）' : '已授权',
+      tone: auth.source === 'legacy' ? 't-warn' : 't-ok',
+      detail: auth.source === 'legacy'
+        ? '这个单元还没有任何授权事实：按「已确认即视为已授权」的迁移口径放行，可显式转严格口径'
+        : `授权指向 AD ${auth.adVersion || '—'}（${auth.digest || '无摘要'}）`,
+      legacy: !!auth.legacy,
+      grants,
+    };
+  }
+  return {
+    known: true,
+    state: '未授权',
+    tone: 't-warn',
+    detail: auth.reason || '没有有效授权',
+    legacy: !!auth.legacy,
+    grants,
+  };
+}
+
+// grantRows 把授权历史摆成行：被撤销 / 被取代都要看得见。
+export function grantRows(grants) {
+  return listOf(grants).map((g) => ({
+    grantId: g.grantId || '—',
+    adVersion: g.adVersion || '—',
+    by: g.by || '—',
+    at: g.at || '—',
+    revoked: !!g.revoked,
+    revokeReason: (g.revocation && g.revocation.reason) || '',
+    superseded: !!g.superseded,
+    supersededBy: g.supersededBy || '',
+    state: g.revoked ? '已撤销' : g.superseded ? '已被取代' : '当前有效',
+  }));
+}
+
+// diffRows 把差异预览摆成行（只读展示 before/after 字段变化）。
+//
+// 结构照服务端给的 ADDesignDiff：按块分组，条目带 kind / path / changes / children。
+// 子对象（聚合下的命令、表下的列）挂在父条目里，不另起一行冒充「父对象改了」。
+export function diffRows(diff) {
+  if (!diff || !diff.byBlock) {
+    return { known: false, unknown: UNKNOWN, rows: [], text: '判不了：没有差异结果' };
+  }
+  const rows = [];
+  const walk = (entry, block, depth) => {
+    const changes = listOf(entry.changes).map((f) => ({
+      field: f.field || '',
+      before: f.before == null ? '' : f.before,
+      after: f.after == null ? '' : f.after,
+    }));
+    rows.push({
+      block,
+      kind: entry.kind || 'unchanged',
+      path: entry.path || '',
+      id: entry.id || '',
+      depth,
+      changes,
+    });
+    for (const child of listOf(entry.children)) walk(child, block, depth + 1);
+  };
+  for (const block of Object.keys(diff.byBlock).sort()) {
+    for (const entry of listOf(diff.byBlock[block])) walk(entry, block, 0);
+  }
+  const counts = { added: diff.added || 0, removed: diff.removed || 0, modified: diff.modified || 0 };
+  return {
+    known: true,
+    rows,
+    counts,
+    text: `新增 ${counts.added} · 删除 ${counts.removed} · 修改 ${counts.modified}`,
+  };
+}
+
+// stageProgress 把一次设计运行的阶段记录摆成进度条数据。
+export function stageProgress(run) {
+  const stages = ['A', 'B', 'C', 'D', 'E', 'F'];
+  const records = listOf(run && run.stages);
+  const byStage = new Map();
+  for (const r of records) {
+    if (!r || !r.stage) continue;
+    // 同一阶段可能有多条（续跑重试）：以最后一条为准。
+    byStage.set(r.stage, r);
+  }
+  return stages.map((s) => {
+    const rec = byStage.get(s) || null;
+    let state = 'pending';
+    if (rec) {
+      if (rec.state === 'finished') state = 'done';
+      else if (rec.state === 'failed') state = 'failed';
+      else if (rec.state === 'corrected') state = 'corrected';
+      else state = 'other';
+    }
+    return {
+      stage: s,
+      state,
+      at: (rec && rec.at) || '',
+      corrections: (rec && rec.corrections) || 0,
+      model: (rec && rec.model) || '',
+      issues: listOf(rec && rec.issues),
+    };
+  });
+}
+
+// runSummary 是一次运行的头顶结论：状态、停在哪个阶段、能不能重试 / 取消。
+export function runSummary(run) {
+  if (!run) return { known: false, unknown: UNKNOWN, state: '判不了', tone: 't-gray', detail: '' };
+  const r = run.run || run;
+  const state = r.state || run.state || '';
+  const stage = r.stage || run.stage || '';
+  const tone = state === 'done' ? 't-ok' : state === 'blocked' ? 't-err' : state === 'running' ? 't-info' : 't-gray';
+  const text = {
+    running: '运行中',
+    blocked: '停在阻断阶段',
+    done: '已完成',
+    failed: '失败',
+    canceled: '已取消',
+  }[state] || state || '判不了';
+  return {
+    known: true,
+    state,
+    stage,
+    tone,
+    text,
+    // blocked 时服务端把失败原因写在 detail 里：原样显示，不改写。
+    detail: run.detail || '',
+    canResume: state === 'blocked' && !!stage,
+    canCancel: state === 'running',
+  };
+}
+
+// conceptColorText 是概念颜色的展示名；空值说「未定色」，不默认成任何一色。
+export function conceptColorText(color) {
+  const hit = CONCEPT_COLORS.find((c) => c.value === color);
+  return hit ? hit.label : '未定色';
+}
+
+// drawerPatch 是抽屉的「只回传改过的字段」规则（Gitee #IL48ZS P8；PR !235 复核）。
+//
+// 页面打开抽屉时记下原值，保存时逐字段比对：变了的字段进 patch，没变的、以及盖章字段
+// （stamp）一律不进去。服务端按字段级合并，没回传的字段保持原值；这样「只改一个字段」
+// 不可能顺带把别的字段还原成打开时的样子。
+//
+// 为什么不在页面里直接 {...body}：那会把服务端下发的 decisionStatus 一起回传。
+// 服务端现在会忽略它，但页面不该依赖这条保护——两边都收紧才叫不会出错。
+export function drawerPatch(body, orig, stamp) {
+  const skip = new Set(listOf(stamp));
+  const out = {};
+  for (const [k, v] of Object.entries(body || {})) {
+    if (skip.has(k)) continue;
+    const before = orig ? orig[k] : undefined;
+    if (JSON.stringify(v) !== JSON.stringify(before)) out[k] = v;
+  }
+  return out;
+}

@@ -2,6 +2,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
 import DocmostEditor from '../components/DocmostEditor.vue';
+import ADDesignPanel from '../components/ADDesignPanel.vue';
 import { S, refresh, currentUnit, unitKind, currentAgent, toast } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
@@ -245,6 +246,10 @@ const adTitle = computed(() =>
 // 只有「还没确认过」的结构才给人按确认：抽取出来的预填也算（那是人要确认的对象）。
 // 读历史版本时不能确认——确认落的是最新版，不是正在读的这一版。
 const canConfirmNow = computed(() => !reading.value && !!(adStruct.value && adStruct.value.canConfirm));
+// 分阶段设计的输入：BRD 版本线来自全局投影（S.brd）；项目取当前项目。
+// 没有 BRD 或没有项目时组件自己说「还没有选中项目」，页面不在这里判。
+const brdVersions = computed(() => (S.brd && S.brd.versions) || []);
+const brdVersion = computed(() => (S.brd && S.brd.v) || '');
 const adStructureJSON = computed(() => {
   const c = adShown.value;
   return c ? JSON.stringify(c, null, 2) : '';
@@ -838,6 +843,16 @@ onUnmounted(stopAIPoll);
         <div v-else class="small muted">这一版没有可展示的结构：正文里也抽不出接口或事件。</div>
       </template>
     </div>
+    <!-- AD 设计视图（Gitee #IL48ZS P8）：接在结构化区块之后，不新开菜单。
+         九个分区用页内 tab 分域；判定全部来自 /api/artifacts/ad-design。 -->
+    <ADDesignPanel
+      v-if="isAD"
+      :unit="S.pbcId"
+      :project="S.projId"
+      :readonly="!!reading || !canWriteDoc"
+      :brd-versions="brdVersions"
+      :brd-version="brdVersion"
+    />
     <div class="card">
       <div class="ch"><span v-html="icon('git')" /><h3>{{ ART[S.editArt].n }} 版本线</h3><span class="spacer" /><span class="small muted">{{ (versions[S.editArt] || []).length }} 版 · 点任意版本查看</span></div>
       <!-- 未确认 / 过期（Gitee #IL2RJF）：结论来自 /api/state 的 aiDrafts，
