@@ -280,10 +280,21 @@ func (s *Server) saveADStructure(w http.ResponseWriter, r *http.Request, c reqCt
 		}
 	}
 	next = domain.NormalizeADContract(next)
+	// 设计模型 v2（#IL48ZS T1）：只有真的带了 v2 各块才写 schemaVersion=2；
+	// 旧五块的契约保持原值，落账字节与改动前一致。
+	next = domain.StampADSchemaVersion(next)
 	// 阻断问题不允许落成一版已确认的结构：自相矛盾的契约生效比没契约更糟。
 	if next.Confirmed {
 		if blocking := domain.BlockingADIssues(domain.ValidateADContract(c.PBC, next)); len(blocking) > 0 {
 			return fmt.Errorf("%w：结构有 %d 处阻断问题，不能确认：%s", errBadRequest, len(blocking), blocking[0].Text)
+		}
+		// v2 契约多一层结构判定：缺 ID、悬空引用、资源无主、方向冲突等。
+		// v1 契约没有 v2 各块，这里不会多出任何问题，确认行为不变。
+		if domain.EffectiveADSchemaVersion(next) >= domain.ADContractSchemaVersion {
+			if blocking := domain.BlockingDesignIssues(domain.ValidateADDesignModel(next)); len(blocking) > 0 {
+				return fmt.Errorf("%w：设计模型有 %d 处阻断问题，不能确认：%s（%s @ %s）",
+					errBadRequest, len(blocking), blocking[0].Text, blocking[0].Code, blocking[0].Path)
+			}
 		}
 	}
 

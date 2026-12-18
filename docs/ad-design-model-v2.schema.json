@@ -1,0 +1,784 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://i3-composer.local/schema/ad-design-model-v2.schema.json",
+  "title": "i3 Composer 结构化设计模型（ADContract）",
+  "description": "schemaVersion=2 的设计契约。v1（字段缺失或 schemaVersion=1）只有 components / apis / events / entities / dependencies 五块；v2 在此基础上追加设计模型各块，全部字段可选，缺省表示「这一块没写，判不了」，读取方不得补造。本文件与 internal/domain/ad_structure.go 的 ADContract 同步，单测会比对字段集合。",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "enum": [1, 2],
+      "description": "0 与 1 都按 v1 语义读；2 才带设计模型各块。读取不自动升级。"
+    },
+    "confirmed": { "type": "boolean", "description": "只有人能置位；抽取与提交一律 false。" },
+    "confirmedBy": { "type": "string" },
+    "confirmedAt": { "type": "string" },
+    "extractedFrom": { "type": "string", "description": "抽取所依据的 AD 版本号。" },
+
+    "components": { "type": "array", "items": { "$ref": "#/$defs/component" } },
+    "apis": { "type": "array", "items": { "$ref": "#/$defs/api" } },
+    "events": { "type": "array", "items": { "$ref": "#/$defs/event" } },
+    "entities": { "type": "array", "items": { "$ref": "#/$defs/entity" } },
+    "dependencies": { "type": "array", "items": { "$ref": "#/$defs/dependency" } },
+
+    "requirements": { "type": "array", "items": { "$ref": "#/$defs/requirement" } },
+    "actors": { "type": "array", "items": { "$ref": "#/$defs/actor" } },
+    "scenarios": { "type": "array", "items": { "$ref": "#/$defs/scenario" } },
+    "businessRules": { "type": "array", "items": { "$ref": "#/$defs/businessRule" } },
+    "openQuestions": { "type": "array", "items": { "$ref": "#/$defs/openQuestion" } },
+
+    "domains": { "type": "array", "items": { "$ref": "#/$defs/domain" } },
+    "subdomains": { "type": "array", "items": { "$ref": "#/$defs/subdomain" } },
+    "boundedContexts": { "type": "array", "items": { "$ref": "#/$defs/boundedContext" } },
+    "contextMappings": { "type": "array", "items": { "$ref": "#/$defs/contextMapping" } },
+
+    "pbcs": { "type": "array", "items": { "$ref": "#/$defs/pbc" } },
+
+    "concepts": { "type": "array", "items": { "$ref": "#/$defs/concept" } },
+    "conceptRelations": { "type": "array", "items": { "$ref": "#/$defs/conceptRelation" } },
+
+    "aggregates": { "type": "array", "items": { "$ref": "#/$defs/aggregate" } },
+    "valueObjects": { "type": "array", "items": { "$ref": "#/$defs/valueObject" } },
+    "domainServices": { "type": "array", "items": { "$ref": "#/$defs/domainService" } },
+    "commands": { "type": "array", "items": { "$ref": "#/$defs/command" } },
+    "invariants": { "type": "array", "items": { "$ref": "#/$defs/invariant" } },
+    "stateTransitions": { "type": "array", "items": { "$ref": "#/$defs/stateTransition" } },
+    "domainEvents": { "type": "array", "items": { "$ref": "#/$defs/domainEvent" } },
+
+    "datastores": { "type": "array", "items": { "$ref": "#/$defs/datastore" } },
+    "middleware": { "type": "array", "items": { "$ref": "#/$defs/middleware" } },
+    "deployments": { "type": "array", "items": { "$ref": "#/$defs/deployment" } },
+
+    "apiSpecs": { "type": "array", "items": { "$ref": "#/$defs/apiSpec" } },
+    "eventSpecs": { "type": "array", "items": { "$ref": "#/$defs/eventSpec" } },
+
+    "tables": { "type": "array", "items": { "$ref": "#/$defs/table" } },
+    "indexes": { "type": "array", "items": { "$ref": "#/$defs/index" } },
+    "constraints": { "type": "array", "items": { "$ref": "#/$defs/constraint" } },
+    "migrations": { "type": "array", "items": { "$ref": "#/$defs/migration" } },
+
+    "systemSequences": { "type": "array", "items": { "$ref": "#/$defs/systemSequence" } },
+    "pbcSequences": { "type": "array", "items": { "$ref": "#/$defs/pbcSequence" } },
+
+    "useCases": { "type": "array", "items": { "$ref": "#/$defs/useCase" } },
+    "activityFlows": { "type": "array", "items": { "$ref": "#/$defs/activityFlow" } },
+    "acceptanceScenarios": { "type": "array", "items": { "$ref": "#/$defs/acceptanceScenario" } },
+
+    "traceLinks": { "type": "array", "items": { "$ref": "#/$defs/traceLink" } }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Z]{2,6}-[0-9]{2,}$",
+      "description": "稳定 ID：大写前缀 2-6 位 + 至少两位数字序号。由结构顺序决定，不用随机数或时间戳。",
+      "examples": ["REQ-001", "ACT-01", "PBC-01", "AGG-001", "API-01", "EVT-01", "TBL-01", "AT-01"]
+    },
+    "provenance": { "enum": ["source_fact", "derived", "open_question"] },
+    "decisionStatus": { "enum": ["proposed", "confirmed", "rejected", "open"] },
+    "conceptColor": {
+      "enum": ["role", "party_place_thing", "description", "moment_interval"],
+      "description": "四色语义；空/缺省表示待确认，不默认成任何一色。"
+    },
+    "direction": { "enum": ["north_south", "east_west"] },
+    "deploymentKind": { "enum": ["service", "job", "gateway", "static"] },
+    "severity": { "enum": ["block", "warn", "confirm"] },
+    "sourceLoc": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "file": { "type": "string" },
+        "section": { "type": "string" },
+        "anchor": { "type": "string" },
+        "quote": { "type": "string" }
+      }
+    },
+    "meta": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "field": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "type": { "type": "string" },
+        "required": { "type": "boolean" }
+      }
+    },
+    "component": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "type": { "type": "string" },
+        "responsibility": { "type": "string" },
+        "port": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "id": { "$ref": "#/$defs/id" },
+        "ownerPbcId": { "$ref": "#/$defs/id" }
+      },
+      "required": ["name"]
+    },
+    "api": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "method": { "type": "string" },
+        "path": { "type": "string" },
+        "request": { "type": "string" },
+        "response": { "type": "string" },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": { "code": { "type": "string" }, "meaning": { "type": "string" } },
+            "required": ["code"]
+          }
+        },
+        "id": { "$ref": "#/$defs/id" },
+        "direction": { "$ref": "#/$defs/direction" },
+        "providerPbcId": { "$ref": "#/$defs/id" },
+        "providerComponentId": { "$ref": "#/$defs/id" },
+        "consumers": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+        "version": { "type": "string" },
+        "schema": { "type": "string" }
+      },
+      "required": ["method", "path"]
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "topic": { "type": "string" },
+        "direction": { "enum": ["pub", "sub"] },
+        "payload": { "type": "string" },
+        "id": { "$ref": "#/$defs/id" },
+        "producerPbcId": { "$ref": "#/$defs/id" },
+        "producerComponentId": { "$ref": "#/$defs/id" },
+        "consumers": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+        "version": { "type": "string" },
+        "schema": { "type": "string" }
+      },
+      "required": ["topic", "direction"]
+    },
+    "relation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "target": { "type": "string" },
+        "kind": { "type": "string" }
+      },
+      "required": ["target"]
+    },
+    "entity": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "fields": { "type": "array", "items": { "$ref": "#/$defs/field" } },
+        "relations": { "type": "array", "items": { "$ref": "#/$defs/relation" } },
+        "id": { "$ref": "#/$defs/id" },
+        "aggregateId": { "$ref": "#/$defs/id" }
+      },
+      "required": ["name"]
+    },
+    "dependency": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "unit": { "type": "string" },
+        "kind": { "enum": ["api", "event"] },
+        "ref": { "type": "string" }
+      },
+      "required": ["unit", "kind", "ref"]
+    },
+    "requirement": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "title": { "type": "string" },
+        "text": { "type": "string" },
+        "status": { "type": "string" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "actor": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "kind": { "type": "string" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "scenario": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "goal": { "type": "string" },
+        "actorIds": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+        "requirementIds": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "businessRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "statement": { "type": "string" },
+        "requirementIds": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+        "scenarioIds": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "openQuestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "question": { "type": "string" },
+        "options": { "type": "array", "items": { "type": "string" } },
+        "blocksAuthorization": { "type": "boolean" },
+        "refs": { "type": "array", "items": { "type": "string" } },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "domain": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "subdomain": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "kind": { "enum": ["core", "supporting", "generic"] },
+        "domainId": { "$ref": "#/$defs/id" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "boundedContext": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "subdomainId": { "$ref": "#/$defs/id" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "contextMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "fromContextId": { "$ref": "#/$defs/id" },
+        "toContextId": { "$ref": "#/$defs/id" },
+        "kind": { "type": "string" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "pbc": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "responsibility": { "type": "string" },
+        "boundary": { "type": "string" },
+        "contextId": { "$ref": "#/$defs/id" },
+        "deploymentId": { "$ref": "#/$defs/id" },
+        "dependsOnPbcIds": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "concept": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "definition": { "type": "string" },
+        "color": { "$ref": "#/$defs/conceptColor" },
+        "domainId": { "$ref": "#/$defs/id" },
+        "contextId": { "$ref": "#/$defs/id" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "conceptRelation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "fromConceptId": { "$ref": "#/$defs/id" },
+        "toConceptId": { "$ref": "#/$defs/id" },
+        "kind": { "type": "string" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "aggregateEntity": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "fields": { "type": "array", "items": { "$ref": "#/$defs/field" } },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "valueObject": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "fields": { "type": "array", "items": { "$ref": "#/$defs/field" } },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "command": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "ruleIds": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "invariant": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "statement": { "type": "string" },
+        "ruleIds": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "stateTransition": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "from": { "type": "string" },
+        "to": { "type": "string" },
+        "event": { "type": "string" },
+        "ruleId": { "$ref": "#/$defs/id" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "domainService": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "domainEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "topic": { "type": "string" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "aggregate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "root": { "type": "string", "description": "聚合根（实体名）；缺失即阻断。" },
+        "pbcId": { "$ref": "#/$defs/id" },
+        "contextId": { "$ref": "#/$defs/id" },
+        "entities": { "type": "array", "items": { "$ref": "#/$defs/aggregateEntity" } },
+        "valueObjects": { "type": "array", "items": { "$ref": "#/$defs/valueObject" } },
+        "commands": { "type": "array", "items": { "$ref": "#/$defs/command" } },
+        "invariants": { "type": "array", "items": { "$ref": "#/$defs/invariant" } },
+        "stateMachine": { "type": "array", "items": { "$ref": "#/$defs/stateTransition" } },
+        "domainServices": { "type": "array", "items": { "$ref": "#/$defs/domainService" } },
+        "domainEvents": { "type": "array", "items": { "$ref": "#/$defs/domainEvent" } },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "datastore": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "kind": { "type": "string" },
+        "ownerPbcId": { "$ref": "#/$defs/id" },
+        "ownerComponentId": { "$ref": "#/$defs/id" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "middleware": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "kind": { "type": "string" },
+        "ownerPbcId": { "$ref": "#/$defs/id" },
+        "ownerComponentId": { "$ref": "#/$defs/id" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "deployment": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "kind": { "$ref": "#/$defs/deploymentKind" },
+        "pbcId": { "$ref": "#/$defs/id" },
+        "componentIds": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "apiSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "apiId": { "type": "string", "description": "接口键：METHOD + 空格 + 路径（方法大写）。" },
+        "direction": { "$ref": "#/$defs/direction" },
+        "ownerPbcId": { "$ref": "#/$defs/id" },
+        "ownerComponentId": { "$ref": "#/$defs/id" },
+        "consumerPbcIds": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+        "version": { "type": "string" },
+        "schema": { "type": "string" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" }
+      }
+    },
+    "eventSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "topic": { "type": "string" },
+        "direction": { "enum": ["pub", "sub"] },
+        "producerPbcId": { "$ref": "#/$defs/id" },
+        "ownerComponentId": { "$ref": "#/$defs/id" },
+        "consumerPbcIds": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+        "version": { "type": "string" },
+        "schema": { "type": "string" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" }
+      }
+    },
+    "column": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "type": { "type": "string" },
+        "nullable": { "type": "boolean" },
+        "primaryKey": { "type": "boolean" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "index": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "columns": { "type": "array", "items": { "type": "string" } },
+        "unique": { "type": "boolean" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "constraint": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "kind": { "type": "string" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "table": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "aggregateId": { "$ref": "#/$defs/id" },
+        "pbcId": { "$ref": "#/$defs/id" },
+        "columns": { "type": "array", "items": { "$ref": "#/$defs/column" } },
+        "indexes": { "type": "array", "items": { "$ref": "#/$defs/index" } },
+        "constraints": { "type": "array", "items": { "$ref": "#/$defs/constraint" } },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "migration": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "tableIds": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "sequenceMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "from": { "type": "string" },
+        "to": { "type": "string" },
+        "kind": { "enum": ["sync", "async"] },
+        "ref": { "type": "string" },
+        "branch": { "type": "string" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "systemSequence": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "scenarioId": { "$ref": "#/$defs/id" },
+        "messages": { "type": "array", "items": { "$ref": "#/$defs/sequenceMessage" } },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "pbcSequence": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "pbcId": { "$ref": "#/$defs/id" },
+        "scenarioId": { "$ref": "#/$defs/id" },
+        "messages": { "type": "array", "items": { "$ref": "#/$defs/sequenceMessage" } },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "useCase": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "actorIds": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+        "requirementIds": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "activityFlow": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "useCaseId": { "$ref": "#/$defs/id" },
+        "steps": { "type": "array", "items": { "type": "string" } },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "acceptanceScenario": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "given": { "type": "string" },
+        "when": { "type": "string" },
+        "then": { "type": "string" },
+        "useCaseId": { "$ref": "#/$defs/id" },
+        "requirementIds": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    },
+    "traceLink": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "fromType": { "type": "string" },
+        "fromId": { "$ref": "#/$defs/id" },
+        "toType": { "type": "string" },
+        "toId": { "$ref": "#/$defs/id" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "confidence": { "type": "number" },
+        "decisionStatus": { "$ref": "#/$defs/decisionStatus" },
+        "source": { "$ref": "#/$defs/sourceLoc" },
+        "version": { "type": "string" }
+      }
+    }
+  }
+}

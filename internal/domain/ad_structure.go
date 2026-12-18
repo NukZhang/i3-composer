@@ -28,12 +28,19 @@ const (
 )
 
 // ADComponent 是一个组件：名称、类型、职责、端口。
+//
+// ID / OwnerPBCID 是 schemaVersion=2 追加字段（Gitee #IL48ZS T1）：
+// 设计模型要求「资源有主」，组件必须挂在某个 PBC 下。追加字段全部 omitempty，
+// 旧账本里没有它们，反序列化再序列化字节不变；语义与校验口径见 ad_design_model.go。
 type ADComponent struct {
 	Name           string `json:"name"`
 	Type           string `json:"type,omitempty"`
 	Responsibility string `json:"responsibility,omitempty"`
 	// Port 是组件对外监听的端口；0 表示没有独立端口（库、前端静态资源等）。
 	Port int `json:"port,omitempty"`
+	// 以下为 v2 追加字段，旧数据为空。
+	ID         string `json:"id,omitempty"`
+	OwnerPBCID string `json:"ownerPbcId,omitempty"`
 }
 
 // ADApiError 是一个错误码。
@@ -43,6 +50,10 @@ type ADApiError struct {
 }
 
 // ADAPI 是一条对外接口。比蓝图摘要多出入参、出参与错误码。
+//
+// v2 追加字段（Gitee #IL48ZS T1）全部 omitempty：方向、归属组件、消费方、
+// 版本与 Schema 是设计模型要的信息，旧账本没有它们时序列化字节不变。
+// 原有字段的名称、tag 与语义一个字都不改。
 type ADAPI struct {
 	Name     string       `json:"name,omitempty"`
 	Method   string       `json:"method"`
@@ -50,14 +61,39 @@ type ADAPI struct {
 	Request  string       `json:"request,omitempty"`
 	Response string       `json:"response,omitempty"`
 	Errors   []ADApiError `json:"errors,omitempty"`
+	// 以下为 v2 追加字段。
+	// ID 是稳定 ID（API-01 之类），设计模型内部按它被追溯引用。
+	ID string `json:"id,omitempty"`
+	// Direction 取 ADAPIDirection* 之一（南北向 / 东西向）；空表示没写。
+	Direction string `json:"direction,omitempty"`
+	// ProviderPBCID / ProviderComponentID 是提供方；Consumers 是消费方 PBC。
+	ProviderPBCID       string   `json:"providerPbcId,omitempty"`
+	ProviderComponentID string   `json:"providerComponentId,omitempty"`
+	Consumers           []string `json:"consumers,omitempty"`
+	// Version 是接口版本（ADMeta.Version），Schema 是契约 Schema 引用。
+	Schema string `json:"schema,omitempty"`
+	ADMeta
 }
 
 // ADEvent 是一个事件：主题、方向（pub/sub）、载荷摘要。
+//
+// v2 追加字段同样全部 omitempty；Direction 的既有取值口径（pub/sub）不变，
+// 追加的是「谁生产、谁消费」这类归属信息。
 type ADEvent struct {
 	Name      string `json:"name,omitempty"`
 	Topic     string `json:"topic"`
 	Direction string `json:"direction"`
 	Payload   string `json:"payload,omitempty"`
+	// 以下为 v2 追加字段。
+	ID string `json:"id,omitempty"`
+	// ProducerPBCID / ProducerComponentID 只有发布方才有意义；订阅条目的
+	// 生产者由「同主题的发布条目」或显式字段给出，缺了就是「事件无生产者」。
+	ProducerPBCID       string   `json:"producerPbcId,omitempty"`
+	ProducerComponentID string   `json:"producerComponentId,omitempty"`
+	Consumers           []string `json:"consumers,omitempty"`
+	// Version 是事件契约版本（ADMeta.Version），Schema 是载荷 Schema 引用。
+	Schema string `json:"schema,omitempty"`
+	ADMeta
 }
 
 // ADField 是数据模型里的一个字段。
@@ -75,10 +111,15 @@ type ADRelation struct {
 }
 
 // ADEntity 是一个数据模型实体。
+//
+// v2 追加 ID / AggregateID：设计模型里实体要能按稳定 ID 被追溯，并指出它属于
+// 哪个聚合。旧账本没有这两个字段，语义（名称、字段、关系）不变。
 type ADEntity struct {
-	Name      string       `json:"name"`
-	Fields    []ADField    `json:"fields,omitempty"`
-	Relations []ADRelation `json:"relations,omitempty"`
+	Name        string       `json:"name"`
+	Fields      []ADField    `json:"fields,omitempty"`
+	Relations   []ADRelation `json:"relations,omitempty"`
+	ID          string       `json:"id,omitempty"`
+	AggregateID string       `json:"aggregateId,omitempty"`
 }
 
 // 依赖的类型：只经 API 或事件两种方式（与蓝图同一条口径）。
@@ -101,6 +142,12 @@ type ADDependency struct {
 //
 // Confirmed 只有人能置位（落账时由服务端强制）：AI 抽取、接口提交都只能给出
 // Confirmed=false 的结构。这样「代码生成吃已确认契约」才有意义。
+//
+// SchemaVersion 与设计模型各块是 v2 追加（Gitee #IL48ZS T1）：
+//   - SchemaVersion 为 0（旧账本）或 1 时都按旧五块语义处理，见
+//     EffectiveADSchemaVersion；读取不自动升级，也不改写历史事实；
+//   - 追加字段全部 omitempty，JSON 平铺：旧契约反序列化再序列化逐字节不变
+//     （有单测盯住），ValidateADContract 的既有判定也不变。
 type ADContract struct {
 	Components   []ADComponent  `json:"components,omitempty"`
 	APIs         []ADAPI        `json:"apis,omitempty"`
@@ -113,6 +160,58 @@ type ADContract struct {
 	ConfirmedAt string `json:"confirmedAt,omitempty"`
 	// ExtractedFrom 是抽取所依据的 AD 版本，方便人回查原文。
 	ExtractedFrom string `json:"extractedFrom,omitempty"`
+	// SchemaVersion 是设计模型的 schema 版本：0 与 1 都按旧语义读，2 才带 v2 各块。
+	SchemaVersion int `json:"schemaVersion,omitempty"`
+
+	// 以下为 v2 追加的设计模型各块（Gitee #IL48ZS T1）。
+	//
+	// 为什么不内嵌一个 ADDesignBlocks 结构：内嵌后 Go 1.26 的复合字面量不能写
+	// 提升字段（PromotedFieldInLiteral 要 1.27），所有构造点都得绕一层，反而更容易
+	// 写错。JSON 上两种写法都是平铺的，所以这里直接平铺，字段全 omitempty。
+	Requirements  []ADRequirement  `json:"requirements,omitempty"`
+	Actors        []ADActor        `json:"actors,omitempty"`
+	Scenarios     []ADScenario     `json:"scenarios,omitempty"`
+	BusinessRules []ADBusinessRule `json:"businessRules,omitempty"`
+	OpenQuestions []ADOpenQuestion `json:"openQuestions,omitempty"`
+
+	Domains         []ADDomain         `json:"domains,omitempty"`
+	Subdomains      []ADSubdomain      `json:"subdomains,omitempty"`
+	BoundedContexts []ADBoundedContext `json:"boundedContexts,omitempty"`
+	ContextMappings []ADContextMapping `json:"contextMappings,omitempty"`
+
+	PBCs []ADPBC `json:"pbcs,omitempty"`
+
+	Concepts         []ADConcept         `json:"concepts,omitempty"`
+	ConceptRelations []ADConceptRelation `json:"conceptRelations,omitempty"`
+
+	Aggregates       []ADAggregate       `json:"aggregates,omitempty"`
+	ValueObjects     []ADValueObject     `json:"valueObjects,omitempty"`
+	DomainServices   []ADDomainService   `json:"domainServices,omitempty"`
+	Commands         []ADCommand         `json:"commands,omitempty"`
+	Invariants       []ADInvariant       `json:"invariants,omitempty"`
+	StateTransitions []ADStateTransition `json:"stateTransitions,omitempty"`
+	DomainEvents     []ADDomainEvent     `json:"domainEvents,omitempty"`
+
+	Datastores  []ADDatastore  `json:"datastores,omitempty"`
+	Middleware  []ADMiddleware `json:"middleware,omitempty"`
+	Deployments []ADDeployment `json:"deployments,omitempty"`
+
+	APISpecs   []ADAPISpec   `json:"apiSpecs,omitempty"`
+	EventSpecs []ADEventSpec `json:"eventSpecs,omitempty"`
+
+	Tables      []ADTable      `json:"tables,omitempty"`
+	Indexes     []ADIndex      `json:"indexes,omitempty"`
+	Constraints []ADConstraint `json:"constraints,omitempty"`
+	Migrations  []ADMigration  `json:"migrations,omitempty"`
+
+	SystemSequences []ADSystemSequence `json:"systemSequences,omitempty"`
+	PBCSequences    []ADPBCSequence    `json:"pbcSequences,omitempty"`
+
+	UseCases            []ADUseCase            `json:"useCases,omitempty"`
+	ActivityFlows       []ADActivityFlow       `json:"activityFlows,omitempty"`
+	AcceptanceScenarios []ADAcceptanceScenario `json:"acceptanceScenarios,omitempty"`
+
+	TraceLinks []ADTraceLink `json:"traceLinks,omitempty"`
 }
 
 // Counts 是结构视图上的四个计数（依赖另计）。
