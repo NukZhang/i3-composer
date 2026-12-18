@@ -112,7 +112,7 @@ func ProjectSession(id string, facts []Fact) (SessionView, error) {
 			}
 			view.Turns = append(view.Turns, SessionTurnRecord{SessionTurn: p, Seq: f.Seq, At: f.At})
 			view.Session.LastActiveAt = f.At
-		case FactSessionBound, FactSessionRebound, FactSessionMessagePosted, FactSessionTurnStarted, FactSessionTurnFailed, FactSessionEvidenceRecorded:
+		case FactSessionBound, FactSessionRebound, FactSessionMessagePosted, FactSessionSystemPosted, FactSessionTurnStarted, FactSessionTurnFailed, FactSessionEvidenceRecorded:
 			if err := view.projectSessionMessage(f); err != nil {
 				return SessionView{}, err
 			}

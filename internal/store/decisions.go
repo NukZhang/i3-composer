@@ -55,6 +55,10 @@ var (
 	ErrDecisionResolveForbidden = errors.New("决策不接受这次拍板")
 	// ErrDecisionExpireForbidden 是「这次到期处置不合法」：L2 超时不得自动继续。
 	ErrDecisionExpireForbidden = errors.New("决策不接受这次到期处置")
+	// ErrSessionAutoContinueClosed 表示「这一轮已经续过了」（Gitee #IL41ZH）：
+	// 最后一条消息本身就是上一次决策结论派生的系统消息，再落一条就等于自己喂自己。
+	// 它发生在追加之前，账本一条不留。
+	ErrSessionAutoContinueClosed = errors.New("续跑只做一轮：上一轮已由决策结论派生，再续就是自己喂自己")
 )
 
 type decisionRequestPayload struct {
@@ -131,6 +135,9 @@ func (v *SessionView) projectDecision(f Fact) error {
 			Evidence: p.Evidence, State: domain.DecisionWaiting, RequestedAt: f.At,
 			RequestedBy: f.Actor, TimeoutMinutes: p.TimeoutMinutes,
 			ActionKind: p.ActionKind, ActionPayload: p.ActionPayload, Meta: p.Meta,
+			// 提出时正在执行的那条排队消息若由决策结论派生，这张卡属于「续跑轮里提出来的」：
+			// 它再被拍板或到期时不再自动续（Gitee #IL41ZH）。判据取投影里的消息出处，不猜正文。
+			AutoContinue: v.ActiveMessageIsSystem(),
 		}
 		if p.Level == domain.DecisionLevelAuto {
 			record.State, record.Resolution, record.ResolvedAt = domain.DecisionResolved, domain.DecisionResolutionAuto, f.At
@@ -320,7 +327,17 @@ func (s *Store) ResolveDecision(ctx context.Context, sessionID, decisionID, reso
 // L2 即使给了时限也不会在这里产生任何事实：超时保持等待，是本轮最关键的语义。
 // 返回落链的事实条数；一条都不落时返回 0，调用方据此判断「有没有变化」。
 func (s *Store) ExpireDecisions(ctx context.Context, sessionID string, now time.Time) (int, error) {
-	expired := 0
+	ids, err := s.ExpireDueDecisions(ctx, sessionID, now)
+	return len(ids), err
+}
+
+// ExpireDueDecisions 与 ExpireDecisions 同一套判据，只是把「这一次到期了哪几条」也交回去。
+//
+// 为什么需要这个出口（Gitee #IL41ZH）：到期继续要触发一轮自动续跑，而续跑只能针对
+// 「这一趟真的到期」的那些。若按「账本里所有已到期、还没播报过的决策」去找，升级后
+// 第一次调度就会把历史上早已到期的 L1 全部当成新结论，给一批早就没人等的会话凭空排队。
+func (s *Store) ExpireDueDecisions(ctx context.Context, sessionID string, now time.Time) ([]string, error) {
+	expired := make([]string, 0, 1)
 	for ctx.Err() == nil {
 		view, err := s.projectSessionLedger(ctx, sessionID)
 		if err != nil {
@@ -340,7 +357,7 @@ func (s *Store) ExpireDecisions(ctx context.Context, sessionID string, now time.
 		_, err = s.AppendOp(ctx, SessionLedger(sessionID), "decision/"+due.ID+"/expire", FactDecisionExpired, DecisionClockActor, payload,
 			AppendCondition{AfterSeq: view.Seq})
 		if err == nil {
-			expired++
+			expired = append(expired, due.ID)
 			continue
 		}
 		if !errors.Is(err, ErrSnapshotChanged) {
@@ -348,6 +365,52 @@ func (s *Store) ExpireDecisions(ctx context.Context, sessionID string, now time.
 		}
 	}
 	return expired, ctx.Err()
+}
+
+// PostDecisionSystemMessage 把一次决策结论的「系统消息」追加进会话账本（Gitee #IL41ZH）。
+//
+// 这条消息不是人发的：落账主体固定为 SessionSystemActor，投影记为 speaker=system，
+// 队列照常把它当一条排队消息领走，于是模型能接着往下走，而不是等人再催一句。
+//
+// 三条判据都在追加之前：
+//  1. 决策必须已经有结论，且结论方向、拍板人与消息内容一致（投影重放时再判一次）；
+//  2. 同一条决策只播报一次——已经落过就返回冲突（ErrDecisionConflict），不重复喂给模型；
+//  3. 一轮最多续一次：结论所属的决策若本身是在续跑轮里提出来的（AutoContinue），
+//     不再落系统消息、也不续跑，正常停下等人。判据来自投影，不猜正文。
+func (s *Store) PostDecisionSystemMessage(ctx context.Context, sessionID string, message SessionSystemMessage) (Fact, error) {
+	if !IsSystemSessionMessageKind(message.Kind) || message.ID == "" || message.Mode != "queue" ||
+		message.Ref.Bytes <= 0 || message.DecisionID == "" {
+		return Fact{}, fmt.Errorf("%w：系统消息必须写明出处、决策与正文引用", ErrDecisionInvalid)
+	}
+	for ctx.Err() == nil {
+		view, err := s.projectSessionLedger(ctx, sessionID)
+		if err != nil {
+			return Fact{}, err
+		}
+		record := view.FindDecision(message.DecisionID)
+		if record == nil {
+			return Fact{}, ErrDecisionNotFound
+		}
+		if record.AutoContinue {
+			// 续跑轮里提出的卡：正常停下等人，不再自动续（一轮最多续一次）。
+			return Fact{}, ErrSessionAutoContinueClosed
+		}
+		if !view.systemMessageAnswersDecision(message) {
+			return Fact{}, fmt.Errorf("%w：系统消息与账本里的决策结论对不上", ErrDecisionInvalid)
+		}
+		if existing := view.FindSystemMessageFor(message.DecisionID); existing != nil {
+			return Fact{}, ErrDecisionConflict
+		}
+		f, err := s.AppendOp(ctx, SessionLedger(sessionID), "decision/"+message.DecisionID+"/system",
+			FactSessionSystemPosted, SessionSystemActor, message, AppendCondition{AfterSeq: view.Seq})
+		if err == nil {
+			return f, nil
+		}
+		if !errors.Is(err, ErrSnapshotChanged) {
+			return Fact{}, err
+		}
+	}
+	return Fact{}, ctx.Err()
 }
 
 // projectSessionLedger 读一次私有会话账本并重放。私有账本不经 BFF 的路由，
