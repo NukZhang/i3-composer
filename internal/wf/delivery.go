@@ -197,6 +197,10 @@ func RegisterAs(r *workflow.Registry, a *Activities, name string) error {
 	if err := r.AddWorkflowN(name, Delivery); err != nil {
 		return err
 	}
+	// 分阶段架构设计（Gitee #IL48ZS T3）：与交付流水线并存，互不抢工作项。
+	if err := r.AddWorkflowN(DesignWorkflowName(name), Design); err != nil {
+		return err
+	}
 	if err := r.AddWorkflowN(SpecWorkflowName(name), SpecDelivery); err != nil {
 		return err
 	}
@@ -239,6 +243,13 @@ func RegisterAs(r *workflow.Registry, a *Activities, name string) error {
 		{ActVerified, activity(a.Verified)},
 		{ActWaiting, activity(a.Waiting)},
 		{ActBlocked, activity(a.Blocked)},
+		// 分阶段架构设计的六个阶段 Activity（Gitee #IL48ZS T3）。
+		{ActDesignStageA, activity(a.DesignStageA)},
+		{ActDesignStageB, activity(a.DesignStageB)},
+		{ActDesignStageC, activity(a.DesignStageC)},
+		{ActDesignStageD, activity(a.DesignStageD)},
+		{ActDesignStageE, activity(a.DesignStageE)},
+		{ActDesignStageF, activity(a.DesignStageF)},
 	}
 	for _, x := range acts {
 		if err := r.AddActivityN(x.name, x.fn); err != nil {

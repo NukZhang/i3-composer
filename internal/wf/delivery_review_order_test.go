@@ -261,6 +261,13 @@ func (s *inMemoryTaskHubServer) CompleteActivityTask(_ context.Context, resp *pr
 
 func runDeliveryWorkflowInMemory(t *testing.T, acts *wf.Activities, instanceID string, in wf.Input) (*protos.CompleteWorkflowAction, []string) {
 	t.Helper()
+	return runWorkflowNamed(t, acts, instanceID, wf.NameDelivery, in)
+}
+
+// runWorkflowNamed 用内存 Task Hub 驱动指定的工作流名。
+// 阶段设计与交付流水线共用同一个 registry 与同一套调度夹具，只换启动的名字。
+func runWorkflowNamed(t *testing.T, acts *wf.Activities, instanceID, name string, in any) (*protos.CompleteWorkflowAction, []string) {
+	t.Helper()
 	hub := newInMemoryTaskHubServer()
 	lis := bufconn.Listen(1 << 20)
 	grpcServer := grpc.NewServer()
@@ -294,7 +301,7 @@ func runDeliveryWorkflowInMemory(t *testing.T, acts *wf.Activities, instanceID s
 		t.Fatalf("StartWorker failed: %v", err)
 	}
 
-	if err := hub.startWorkflow(instanceID, wf.NameDelivery, in); err != nil {
+	if err := hub.startWorkflow(instanceID, name, in); err != nil {
 		t.Fatalf("startWorkflow failed: %v", err)
 	}
 
@@ -308,7 +315,7 @@ func runDeliveryWorkflowInMemory(t *testing.T, acts *wf.Activities, instanceID s
 		hub.mu.Lock()
 		calls := append([]string(nil), hub.calledActs...)
 		hub.mu.Unlock()
-		t.Fatalf("等待 wf.Delivery 完成超时，已调度活动：%v", calls)
+		t.Fatalf("等待工作流 %s 完成超时，已调度活动：%v", name, calls)
 		return nil, nil
 	}
 }

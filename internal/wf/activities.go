@@ -64,6 +64,12 @@ type Deps struct {
 	//
 	// 没有它（默认 nil）时一律用 Log。
 	LogFor func(prefix string) *store.Store
+	// DesignModel 是分阶段架构设计的模型端口（Gitee #IL48ZS T3）。
+	//
+	// 接口而不是具体客户端：分阶段编排的测试要在没有模型凭据的环境里跑通全链路，
+	// 编排、校验闸与失败恢复才是验收对象；生成质量由评测阶段管。
+	// 为 nil 时阶段 B–F 落 blocked 并说明「未配置设计模型」，不假装跑过。
+	DesignModel domain.ADDesignModel
 }
 
 // logOf 选出这个工作项该写哪本账。

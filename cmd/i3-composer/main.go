@@ -303,7 +303,10 @@ func run() error {
 		},
 		ReadPrototype: srv.ReadPrototypeBytes,
 		SpecKit:       srv.SpecKitRunner(),
-		LogFor:        logFor,
+		// 分阶段架构设计的模型端口（Gitee #IL48ZS T3）：未配置模型网关时该字段为 nil，
+		// 阶段 B–F 会落 blocked 并说明「未配置设计模型」，不会假装跑过。
+		DesignModel: srv.DesignModel(),
+		LogFor:      logFor,
 	}}
 	if err := wf.RegisterAs(registry, acts, wfName); err != nil {
 		return fmt.Errorf("注册 workflow 失败：%w", err)

@@ -118,7 +118,9 @@ func (f *fakeDapr) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 
 	default:
-		f.calls = append(f.calls, r.Method+" "+r.URL.Path)
+		// 记完整请求 URI：工作流启动的实例号在查询串里，只记 Path 就断言不了
+		// 「续跑换了实例号」（PR !230 复核缺陷的回归用例要用）。
+		f.calls = append(f.calls, r.Method+" "+r.URL.RequestURI())
 		if r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/workflows/") && strings.HasSuffix(r.URL.Path, "/start") {
 			if body, err := io.ReadAll(r.Body); err == nil && len(body) > 0 {
 				f.wfInputs = append(f.wfInputs, body)

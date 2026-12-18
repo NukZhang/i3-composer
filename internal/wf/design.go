@@ -1,0 +1,551 @@
+package wf
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/dapr/durabletask-go/workflow"
+
+	"github.com/zhangkun/i3-composer/internal/domain"
+	"github.com/zhangkun/i3-composer/internal/store"
+)
+
+// 分阶段架构设计的编排（Gitee #IL48ZS T3 / 本单阶段 P4）。
+//
+// 分工写死在这里：
+//   - Design 是 Workflow，只做确定性编排：按 A→F 依次调度，拿到结果决定停还是继续。
+//     它不读时钟、不读账本、不调模型——重放时这些都会与原始执行分叉。
+//   - 每个阶段一个 Activity（ActDesignA…ActDesignF）。账本读写、模型调用、时钟、
+//     BRD 换版核对全在 Activity 里。
+//
+// 与既有单次 AI 草稿（internal/bff/ai_draft.go）的关系：那条路径是一次调用出一份
+// Markdown 草稿，保留不动；这里是分阶段生成结构化设计、逐阶段过校验闸。两条路径
+// 不合并，也不互相调用——合并会让历史草稿与分阶段设计的审计字段混在一起。
+
+// 设计工作流与阶段 Activity 的 Dapr 名字。名字是历史契约，改一个字母就断掉已发起实例。
+const (
+	NameDesign      = "i3-design"
+	ActDesignStageA = "i3-design-stage-a"
+	ActDesignStageB = "i3-design-stage-b"
+	ActDesignStageC = "i3-design-stage-c"
+	ActDesignStageD = "i3-design-stage-d"
+	ActDesignStageE = "i3-design-stage-e"
+	ActDesignStageF = "i3-design-stage-f"
+)
+
+// 阶段 Activity 的返回状态（与运行状态不是同一套取值）：
+//   - done     这一阶段完成，可以进入下一阶段；
+//   - blocked  这一阶段失败：草案与诊断已落账，不进入下一阶段，但允许按阶段重试；
+//   - canceled 运行已被取消，后续阶段一律不再落账；
+//   - voided   输入已换版，这次运行作废，不覆盖新稿。
+const (
+	DesignStageDone     = "done"
+	DesignStageBlocked  = "blocked"
+	DesignStageCanceled = "canceled"
+	DesignStageVoided   = "voided"
+)
+
+// DesignRunInput 是一次分阶段设计运行的输入。
+//
+// Ledger 与交付流水线同一口径：工作项落到哪本账由发起方指定，Activity 不能拿
+// 进程自己那本账去冒充。ResumeFrom 为空表示从 A 开始；从 blocked 恢复时给失败的阶段。
+type DesignRunInput struct {
+	RunID     string `json:"runId"`
+	ProjectID string `json:"projectId"`
+	Scope     string `json:"scope"`
+	// BRDVersion 是发起时人选的 BRD 版本；摘要由 Activity 从该版正文计算并随运行固定。
+	BRDVersion string `json:"brdVersion,omitempty"`
+	ResumeFrom string `json:"resumeFrom,omitempty"`
+	Ledger     string `json:"ledger,omitempty"`
+	// AgentID 是运行归口的平台员工；空表示 x-architect（AD 唯一的执行岗位）。
+	AgentID string `json:"agentId,omitempty"`
+}
+
+// DesignStageInput 是单个阶段 Activity 的入参。OpID 是幂等键：
+// 同一阶段重放时不让账本多出一条、也不重复调模型。
+type DesignStageInput struct {
+	DesignRunInput
+	Stage string `json:"stage"`
+	OpID  string `json:"opId"`
+}
+
+// DesignStageResult 是单个阶段 Activity 的返回。只回状态与一句原因；
+// 真正的产物与诊断在账本里，不靠 workflow history 传递。
+type DesignStageResult struct {
+	OK          bool   `json:"ok"`
+	State       string `json:"state"`
+	Stage       string `json:"stage"`
+	Detail      string `json:"detail,omitempty"`
+	Corrections int    `json:"corrections,omitempty"`
+}
+
+// Design 是分阶段设计的工作流：A 归一 → B 战略模型 → C 战术模型 → D 技术投影 →
+// E AT 推导 → F 整体收敛。任何阶段没通过确定性校验就停在那里，不往前推。
+func Design(ctx *workflow.WorkflowContext) (any, error) {
+	var in DesignRunInput
+	if err := ctx.GetInput(&in); err != nil {
+		return nil, fmt.Errorf("解码设计运行输入失败：%w", err)
+	}
+	start := in.ResumeFrom
+	if start == "" {
+		start = domain.ADDesignStageA
+	}
+	stages := domain.ADDesignStagesFrom(start)
+	if len(stages) == 0 {
+		return nil, fmt.Errorf("恢复阶段 %q 不在 A–F 之内", start)
+	}
+	for _, stage := range stages {
+		name, ok := designActivityOf(stage)
+		if !ok {
+			return nil, fmt.Errorf("阶段 %q 没有对应的 Activity", stage)
+		}
+		step := DesignStageInput{
+			DesignRunInput: in, Stage: stage,
+			// 幂等键按实例与阶段拼：同一实例重放同一阶段是同一个键；
+			// 从 blocked 重试会起新实例，键随之变化，于是能继续写新事实。
+			OpID: ctx.ID() + "/stage/" + stage,
+		}
+		var res DesignStageResult
+		if err := ctx.CallActivity(name, workflow.WithActivityInput(step),
+			workflow.WithActivityRetryPolicy(retry)).Await(&res); err != nil {
+			return nil, fmt.Errorf("设计阶段 %s 执行失败：%w", stage, err)
+		}
+		if res.State != DesignStageDone {
+			// blocked / canceled / voided 都是「到此为止」：不进入下一阶段。
+			return map[string]any{
+				"runId": in.RunID, "state": res.State, "stage": stage, "detail": res.Detail,
+			}, nil
+		}
+	}
+	return map[string]any{"runId": in.RunID, "state": domain.ADDesignStateDone, "stage": domain.ADDesignStageF}, nil
+}
+
+// DesignWorkflowName 给出设计工作流在 Dapr 侧的名字（按实例前缀隔离）。
+func DesignWorkflowName(base string) string {
+	if base == "" {
+		base = NameDesign
+	}
+	return base + "-design-v1"
+}
+
+// designActivityOf 是阶段 → Activity 名的唯一映射。
+func designActivityOf(stage string) (string, bool) {
+	switch stage {
+	case domain.ADDesignStageA:
+		return ActDesignStageA, true
+	case domain.ADDesignStageB:
+		return ActDesignStageB, true
+	case domain.ADDesignStageC:
+		return ActDesignStageC, true
+	case domain.ADDesignStageD:
+		return ActDesignStageD, true
+	case domain.ADDesignStageE:
+		return ActDesignStageE, true
+	case domain.ADDesignStageF:
+		return ActDesignStageF, true
+	}
+	return "", false
+}
+
+// ---------- Activity ----------
+
+func (a *Activities) DesignStageA(ctx context.Context, in DesignStageInput) (DesignStageResult, error) {
+	return a.designStage(ctx, in, domain.ADDesignStageA)
+}
+
+func (a *Activities) DesignStageB(ctx context.Context, in DesignStageInput) (DesignStageResult, error) {
+	return a.designStage(ctx, in, domain.ADDesignStageB)
+}
+
+func (a *Activities) DesignStageC(ctx context.Context, in DesignStageInput) (DesignStageResult, error) {
+	return a.designStage(ctx, in, domain.ADDesignStageC)
+}
+
+func (a *Activities) DesignStageD(ctx context.Context, in DesignStageInput) (DesignStageResult, error) {
+	return a.designStage(ctx, in, domain.ADDesignStageD)
+}
+
+func (a *Activities) DesignStageE(ctx context.Context, in DesignStageInput) (DesignStageResult, error) {
+	return a.designStage(ctx, in, domain.ADDesignStageE)
+}
+
+func (a *Activities) DesignStageF(ctx context.Context, in DesignStageInput) (DesignStageResult, error) {
+	return a.designStage(ctx, in, domain.ADDesignStageF)
+}
+
+// designStage 是所有阶段 Activity 的实现。stage 由注册时固定，入参里的 Stage
+// 必须与它一致——否则说明有人拿错了 Activity 名。
+func (a *Activities) designStage(ctx context.Context, in DesignStageInput, stage string) (DesignStageResult, error) {
+	if in.Stage != "" && in.Stage != stage {
+		return DesignStageResult{State: DesignStageBlocked, Stage: stage,
+			Detail: fmt.Sprintf("Activity 对应阶段 %s，入参却是 %s", stage, in.Stage)}, nil
+	}
+	if in.RunID == "" || in.ProjectID == "" {
+		return DesignStageResult{State: DesignStageBlocked, Stage: stage,
+			Detail: "设计运行缺少 runId 或 projectId"}, nil
+	}
+	// 设计运行与项目 BRD 同一本账（projects）：走 LogFor 按输入前缀选账本，
+	// 再切到主账本——项目资产是跨实例共享的，隔离实例里不能写进自己的前缀账。
+	log := a.logOf(Input{Ledger: in.Ledger}).Shared()
+	if log == nil {
+		return DesignStageResult{}, errors.New("没有可用的账本")
+	}
+	facts, err := log.Load(ctx, store.ADDesignLedger)
+	if err != nil {
+		return DesignStageResult{}, err
+	}
+	runs, err := store.ProjectADDesignRuns(facts, in.ProjectID)
+	if err != nil {
+		return DesignStageResult{}, err
+	}
+	run := runs.ADDesignRunOf(in.RunID)
+	var brd *store.BRDVersion
+	brdText := ""
+
+	if run == nil {
+		// 新运行：从 BRD 版本线锁定输入快照。BRD 不存在也要落一条 started，
+		// 否则这次运行在账本里完全不存在，连「为什么失败」都读不出来。
+		brd, brdText, _, err = a.designBRD(ctx, log, in.ProjectID, in.BRDVersion)
+		if err != nil {
+			return DesignStageResult{}, err
+		}
+		r := domain.ADDesignRun{
+			RunID: in.RunID, ProjectID: in.ProjectID, Scope: in.Scope,
+			SpecVersion: domain.ADDesignSpecVersion, SchemaVersion: domain.ADContractSchemaVersion,
+			AgentID: designAgentID(in.AgentID), Model: a.designModelName(),
+			Stage: domain.ADDesignStageA, State: domain.ADDesignStateRunning, At: now(),
+		}
+		if brd != nil {
+			r.BRDVersion, r.BRDDigest = brd.V, domain.ADBRDDigest(brd.Text)
+		}
+		if _, err := log.AppendOp(ctx, store.ADDesignLedger, in.RunID+"/started",
+			store.FactADDesignRunStarted, designAgentID(in.AgentID), r); err != nil {
+			return DesignStageResult{}, err
+		}
+		facts, err = log.Load(ctx, store.ADDesignLedger)
+		if err != nil {
+			return DesignStageResult{}, err
+		}
+		if runs, err = store.ProjectADDesignRuns(facts, in.ProjectID); err != nil {
+			return DesignStageResult{}, err
+		}
+		run = runs.ADDesignRunOf(in.RunID)
+		if run == nil {
+			return DesignStageResult{}, errors.New("设计运行写入后仍读不到")
+		}
+	}
+
+	// 取消优先于一切：取消之后不再推进任何阶段，也不改写已有事实。
+	if run.State == domain.ADDesignStateCanceled {
+		return DesignStageResult{State: DesignStageCanceled, Stage: stage, Detail: "运行已取消"}, nil
+	}
+	// 已收口的运行（done / failed）不再推进；blocked 只允许从它停下的那个阶段继续。
+	if run.State == domain.ADDesignStateDone || run.State == domain.ADDesignStateFailed {
+		return DesignStageResult{State: DesignStageBlocked, Stage: stage,
+			Detail: "运行已结束（" + run.State + "），请重新发起"}, nil
+	}
+	if run.State == domain.ADDesignStateBlocked && run.Stage != stage {
+		return DesignStageResult{State: DesignStageBlocked, Stage: stage,
+			Detail: fmt.Sprintf("运行停在阶段 %s，不能直接跑阶段 %s", run.Stage, stage)}, nil
+	}
+
+	// 换版保护：落账前重读 BRD 版本与摘要。不符就作废这次运行，绝不覆盖新稿。
+	brd, brdText, latest, err := a.designBRD(ctx, log, in.ProjectID, run.Run.BRDVersion)
+	if err != nil {
+		return DesignStageResult{}, err
+	}
+	if why := designInputDrift(run, brd, brdText, latest); why != "" {
+		return a.voidDesignRun(ctx, log, in, stage, why)
+	}
+
+	// 幂等：这一阶段已经完成过就直接回报结果，不重复调模型、不重复落账。
+	if run.StageDone(stage) {
+		if stage == domain.ADDesignStageF {
+			if err := a.finishDesignRun(ctx, log, in, stage, domain.ADDesignStateDone, nil, ""); err != nil {
+				return DesignStageResult{}, err
+			}
+		}
+		return DesignStageResult{OK: true, State: DesignStageDone, Stage: stage}, nil
+	}
+
+	base := domain.ADContract{}
+	if run.Design != nil {
+		base = *run.Design
+	}
+
+	spec, _ := domain.ADDesignStageSpecOf(stage)
+	var issues []domain.DesignIssue
+	corrections := 0
+	modelName, tokens := "", 0
+
+	if stage == domain.ADDesignStageA {
+		// A 阶段不调模型：由确定性解析产出业务事实。模型在这里只会引入编造。
+		if brd == nil || brdText == "" {
+			return a.blockDesignStage(ctx, log, in, stage, spec, base, []domain.DesignIssue{{
+				Code: "BRD_INPUT_MISSING", Path: "brd", Severity: domain.ADSeverityBlock,
+				Text: "没有可读取的 BRD 正文，无法做归一",
+				Hint: "先保存并确认一版 BRD；设计运行固定的是项目 BRD 的某一版",
+			}}, "BRD 正文为空或版本不存在")
+		}
+		parsed, parseIssues := domain.ParseBRDFacts(brdText, domain.BRDParseOptions{File: brd.V})
+		// A 的产出只来自解析器：业务事实五块整体写入，其余块保留 base（恢复重跑时
+		// 不应把后面的阶段产物冲掉），最后按写库规则盖上 schemaVersion。
+		merged := base
+		merged.Requirements, merged.Actors = parsed.Requirements, parsed.Actors
+		merged.Scenarios, merged.BusinessRules, merged.OpenQuestions = parsed.Scenarios, parsed.BusinessRules, parsed.OpenQuestions
+		merged = domain.StampADSchemaVersion(merged)
+		issues = append(parseIssues, domain.ValidateADDesignStage(stage, merged)...)
+		if len(domain.BlockingDesignIssues(issues)) > 0 {
+			return a.blockDesignStage(ctx, log, in, stage, spec, merged, issues, "BRD 归一有阻断项")
+		}
+		if err := a.finishDesignStage(ctx, log, in, stage, spec, merged, issues, 0, "", 0); err != nil {
+			return DesignStageResult{}, err
+		}
+		return DesignStageResult{OK: true, State: DesignStageDone, Stage: stage}, nil
+	}
+
+	if a.D.DesignModel == nil {
+		return a.blockDesignStage(ctx, log, in, stage, spec, base, []domain.DesignIssue{{
+			Code: "DESIGN_MODEL_UNAVAILABLE", Path: "model", Severity: domain.ADSeverityBlock,
+			Text: "未配置设计模型，阶段 " + stage + " 无法生成",
+			Hint: "配置模型网关后再从本阶段重试；已完成的阶段产物保留在账本里",
+		}}, "未配置设计模型")
+	}
+
+	allowed := domain.ADDesignStageAllowedBlocks(stage)
+	out, err := a.D.DesignModel.Complete(ctx, domain.ADStageInput{
+		Run: run.Run, Stage: stage, BRDText: brdText, Base: base,
+	})
+	if err != nil {
+		return a.blockDesignStage(ctx, log, in, stage, spec, base, []domain.DesignIssue{{
+			Code: "DESIGN_MODEL_FAILED", Path: "model", Severity: domain.ADSeverityBlock,
+			Text: "阶段 " + stage + " 调用模型失败：" + err.Error(),
+			Hint: "模型网关可用后从本阶段重试；已完成的阶段产物不受影响",
+		}}, "调用模型失败")
+	}
+	modelName, tokens = out.Model, out.Tokens
+	patch, err := domain.ParseADStageDesign(out.Design)
+	if err != nil {
+		return a.blockDesignStage(ctx, log, in, stage, spec, base, []domain.DesignIssue{{
+			Code: "DESIGN_OUTPUT_UNPARSABLE", Path: "model.output", Severity: domain.ADSeverityBlock,
+			Text: "阶段 " + stage + " 的输出不可解析：" + err.Error(),
+			Hint: "按本阶段的输出 Schema 返回 JSON 对象；解析失败不进入下一阶段",
+		}}, "模型输出不可解析")
+	}
+	merged := domain.MergeADDesignStage(base, patch, allowed)
+	issues = domain.ValidateADDesignStage(stage, merged)
+
+	// 有界定点修正：只带诊断与目标对象，最多 MaxFixRounds 轮。超限停在 blocked。
+	for len(domain.BlockingDesignIssues(issues)) > 0 && corrections < spec.MaxFixRounds {
+		corrections++
+		req := domain.BuildADStageCorrectionRequest(in.RunID, stage, corrections, merged,
+			domain.BlockingDesignIssues(issues))
+		if err := a.recordDesignCorrection(ctx, log, in, stage, spec, req, modelName); err != nil {
+			return DesignStageResult{}, err
+		}
+		out, err = a.D.DesignModel.Complete(ctx, domain.ADStageInput{
+			Run: run.Run, Stage: stage, BRDText: brdText, Base: merged,
+			Issues: req.Issues, Targets: req.Targets, Attempt: corrections,
+		})
+		if err != nil {
+			return a.blockDesignStage(ctx, log, in, stage, spec, merged, []domain.DesignIssue{{
+				Code: "DESIGN_MODEL_FAILED", Path: "model", Severity: domain.ADSeverityBlock,
+				Text: fmt.Sprintf("阶段 %s 第 %d 轮修正调用模型失败：%v", stage, corrections, err),
+				Hint: "模型网关可用后从本阶段重试；草案已保留",
+			}}, fmt.Sprintf("第 %d 轮修正调用模型失败", corrections))
+		}
+		modelName, tokens = out.Model, out.Tokens
+		patch, perr := domain.ParseADStageDesign(out.Design)
+		if perr != nil {
+			return a.blockDesignStage(ctx, log, in, stage, spec, merged, []domain.DesignIssue{{
+				Code: "DESIGN_OUTPUT_UNPARSABLE", Path: "model.output", Severity: domain.ADSeverityBlock,
+				Text: fmt.Sprintf("阶段 %s 第 %d 轮修正输出不可解析：%v", stage, corrections, perr),
+				Hint: "修正轮同样按本阶段输出 Schema 返回 JSON 对象",
+			}}, fmt.Sprintf("第 %d 轮修正输出不可解析", corrections))
+		}
+		merged = domain.MergeADDesignStage(merged, patch, allowed)
+		issues = domain.ValidateADDesignStage(stage, merged)
+	}
+
+	if len(domain.BlockingDesignIssues(issues)) > 0 {
+		return a.blockDesignStage(ctx, log, in, stage, spec, merged, issues,
+			fmt.Sprintf("阶段 %s 经 %d 轮定点修正仍有阻断项", stage, corrections))
+	}
+	if err := a.finishDesignStage(ctx, log, in, stage, spec, merged, issues, corrections, modelName, tokens); err != nil {
+		return DesignStageResult{}, err
+	}
+	if stage == domain.ADDesignStageF {
+		if err := a.finishDesignRun(ctx, log, in, stage, domain.ADDesignStateDone, nil, ""); err != nil {
+			return DesignStageResult{}, err
+		}
+	}
+	return DesignStageResult{OK: true, State: DesignStageDone, Stage: stage, Corrections: corrections}, nil
+}
+
+// designAgentID 给出运行归口的员工：AD 只归 x-architect。
+func designAgentID(in string) string {
+	if id := domain.WorkerForArtifact(domain.AD); id != "" && in == "" {
+		return id
+	}
+	if in == "" {
+		return "x-architect"
+	}
+	return in
+}
+
+// designModelName 取模型名（模型适配器可选实现 ModelName）。没有就留空：
+// 留空表示「判不了」，不拿一个猜的名字冒充运行记录。
+func (a *Activities) designModelName() string {
+	if a.D.DesignModel == nil {
+		return ""
+	}
+	if n, ok := a.D.DesignModel.(interface{ ModelName() string }); ok {
+		return n.ModelName()
+	}
+	return ""
+}
+
+// designBRD 读项目 BRD 的指定版本；version 为空时取当前最新版。
+//
+// 第二个返回是「当前最新版本号」：换版保护要拿它和运行固定的版本比。
+func (a *Activities) designBRD(ctx context.Context, log *store.Store, projectID, version string) (*store.BRDVersion, string, string, error) {
+	facts, _, err := log.RegistryFacts(ctx, "units")
+	if err != nil {
+		return nil, "", "", err
+	}
+	view, err := store.ProjectBRD(facts, projectID)
+	if err != nil {
+		return nil, "", "", err
+	}
+	if view == nil || len(view.Vers) == 0 {
+		return nil, "", "", nil
+	}
+	latest := view.V
+	var v *store.BRDVersion
+	if version == "" {
+		v = view.Latest()
+	} else {
+		v = view.Version(version)
+	}
+	if v == nil {
+		return nil, "", latest, nil
+	}
+	return v, v.Text, latest, nil
+}
+
+// designInputDrift 判这次运行的固定输入是否还成立。返回非空说明要作废。
+//
+// 判两件事：
+//   - 当前最新 BRD 版本是否仍是运行锁定的那一版（换版就作废）；
+//   - 锁定那一版的正文摘要是否仍与运行记录一致（悄悄改稿同样作废）。
+//
+// 只比摘要不比版本号是不够的：同一版本号下改正文是常见的「就地修订」写法。
+func designInputDrift(run *store.ADDesignRunView, brd *store.BRDVersion, brdText, latest string) string {
+	if latest != "" && run.Run.BRDVersion != "" && latest != run.Run.BRDVersion {
+		return fmt.Sprintf("BRD 已从 %s 换到 %s，旧运行作废，不覆盖新稿", run.Run.BRDVersion, latest)
+	}
+	if brd == nil {
+		return "BRD 版本 " + run.Run.BRDVersion + " 已不存在（被删除或替换为其他版本）"
+	}
+	if d := domain.ADBRDDigest(brdText); run.Run.BRDDigest != "" && d != run.Run.BRDDigest {
+		return "BRD 正文摘要与本次运行锁定的不一致（正文被改过），旧运行作废"
+	}
+	return ""
+}
+
+// voidDesignRun 落一条作废收口事实，并回 voided。
+func (a *Activities) voidDesignRun(ctx context.Context, log *store.Store, in DesignStageInput,
+	stage, why string) (DesignStageResult, error) {
+	issues := []domain.DesignIssue{{
+		Code: "DESIGN_INPUT_CHANGED", Path: "brd", Severity: domain.ADSeverityBlock,
+		Text: why,
+		Hint: "按新的 BRD 版本重新发起一次设计运行；旧运行的已完成阶段只作为历史保留",
+	}}
+	if _, err := log.AppendOp(ctx, store.ADDesignLedger, in.OpID+"/void",
+		store.FactADDesignRunFinished, designAgentID(in.AgentID), domain.ADDesignRunResult{
+			RunID: in.RunID, ProjectID: in.ProjectID, State: domain.ADDesignStateFailed,
+			Stage: stage, At: now(), Voided: true, Issues: issues, Detail: why,
+		}); err != nil {
+		return DesignStageResult{}, err
+	}
+	return DesignStageResult{State: DesignStageVoided, Stage: stage, Detail: why}, nil
+}
+
+// blockDesignStage 保留「已完成的阶段产物 + 失败阶段诊断」，状态 blocked。
+func (a *Activities) blockDesignStage(ctx context.Context, log *store.Store, in DesignStageInput,
+	stage string, spec domain.ADDesignStageSpec, design domain.ADContract,
+	issues []domain.DesignIssue, detail string) (DesignStageResult, error) {
+	if _, err := log.AppendOp(ctx, store.ADDesignLedger, in.OpID+"/failed",
+		store.FactADDesignStageFailed, designAgentID(in.AgentID), domain.ADDesignStageFact{
+			RunID: in.RunID, ProjectID: in.ProjectID, Stage: stage, State: "failed",
+			At: now(), PromptVersion: spec.PromptVersion, SchemaID: spec.OutputSchema,
+			Issues: issues, Detail: detail, Design: designPtr(design),
+		}); err != nil {
+		return DesignStageResult{}, err
+	}
+	if err := a.finishDesignRun(ctx, log, in, stage, domain.ADDesignStateBlocked, issues, detail); err != nil {
+		return DesignStageResult{}, err
+	}
+	return DesignStageResult{State: DesignStageBlocked, Stage: stage, Detail: detail}, nil
+}
+
+// finishDesignStage 落这一阶段的完成事实（含结束时的累积快照）。
+func (a *Activities) finishDesignStage(ctx context.Context, log *store.Store, in DesignStageInput,
+	stage string, spec domain.ADDesignStageSpec, design domain.ADContract,
+	issues []domain.DesignIssue, corrections int, model string, tokens int) error {
+	_, err := log.AppendOp(ctx, store.ADDesignLedger, in.OpID,
+		store.FactADDesignStageFinished, designAgentID(in.AgentID), domain.ADDesignStageFact{
+			RunID: in.RunID, ProjectID: in.ProjectID, Stage: stage, State: "finished",
+			At: now(), PromptVersion: spec.PromptVersion, SchemaID: spec.OutputSchema,
+			Corrections: corrections, Model: model, Tokens: tokens,
+			Issues: issues, Design: designPtr(design),
+		})
+	return err
+}
+
+// recordDesignCorrection 记录一轮定点修正：第几轮、目标对象、允许改的块。
+//
+// 记它的理由：修正请求本身也是「模型看到了什么」的证据，事后要能回答
+// 「这一轮是不是整份重写」。
+func (a *Activities) recordDesignCorrection(ctx context.Context, log *store.Store, in DesignStageInput,
+	stage string, spec domain.ADDesignStageSpec, req domain.ADStageCorrectionRequest, model string) error {
+	_, err := log.AppendOp(ctx, store.ADDesignLedger,
+		fmt.Sprintf("%s/correct/%d", in.OpID, req.Attempt),
+		store.FactADDesignStageCorrected, designAgentID(in.AgentID), domain.ADDesignStageFact{
+			RunID: in.RunID, ProjectID: in.ProjectID, Stage: stage, State: "corrected",
+			At: now(), PromptVersion: spec.PromptVersion, SchemaID: spec.OutputSchema,
+			Attempt: req.Attempt, TargetIDs: req.Targets, Issues: req.Issues,
+			Model: model,
+			Detail: fmt.Sprintf("第 %d 轮定点修正：目标 %s，允许改 %s",
+				req.Attempt, joinOrDash(req.Targets), joinOrDash(req.AllowedBlocks)),
+		})
+	return err
+}
+
+// finishDesignRun 落运行收口事实。OpID 固定，重复调用不会多写。
+func (a *Activities) finishDesignRun(ctx context.Context, log *store.Store, in DesignStageInput,
+	stage, state string, issues []domain.DesignIssue, detail string) error {
+	_, err := log.AppendOp(ctx, store.ADDesignLedger, in.OpID+"/run/finished",
+		store.FactADDesignRunFinished, designAgentID(in.AgentID), domain.ADDesignRunResult{
+			RunID: in.RunID, ProjectID: in.ProjectID, State: state, Stage: stage,
+			At: now(), Issues: issues, Detail: detail,
+		})
+	return err
+}
+
+func designPtr(c domain.ADContract) *domain.ADContract { return &c }
+
+func joinOrDash(xs []string) string {
+	if len(xs) == 0 {
+		return "（无具体对象）"
+	}
+	out := ""
+	for i, x := range xs {
+		if i > 0 {
+			out += "、"
+		}
+		out += x
+	}
+	return out
+}

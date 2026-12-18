@@ -1,0 +1,975 @@
+package domain
+
+import (
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// 分阶段设计的阶段闸与定点修正（Gitee #IL48ZS T3）。
+//
+// 阶段闸只做确定性判断：结构自洽（沿用 ValidateADDesignModel）、本阶段必产块非空、
+// 更早阶段的必产块没被抹掉、以及几条跨块的一致性（聚合归属、表归属、需求覆盖）。
+// 「像不像业务」仍不在这一层——那属于评测与人审，写进校验器只会让同一份结构
+// 因模型换版而时红时绿。
+//
+// 定点修正的原则：修正请求只带「校验 issue + 目标对象 + 允许改的块」，不带整份设计；
+// 回写时只合并允许改的块，且绝不覆盖已人工确认（DecisionStatus=confirmed）的对象。
+
+// 阶段闸专有的稳定 issue code。命名与 ValidateADDesignModel 的 code 同一口径：
+// 同一判据永远同一个码。
+const (
+	// CodeStageUnknown 表示模型或调用方给了一个不在 A–F 里的阶段。
+	CodeStageUnknown = "STAGE_UNKNOWN"
+	// CodeStageRequiredBlockEmpty 表示本阶段应产出的块是空的：模型没按 Schema 答。
+	CodeStageRequiredBlockEmpty = "STAGE_REQUIRED_BLOCK_EMPTY"
+	// CodeStageCarriedBlockMissing 表示更早阶段已有的块被后一阶段抹掉了：
+	// 设计只能增量追加，不能把前文重画成空白。
+	CodeStageCarriedBlockMissing = "STAGE_CARRIED_BLOCK_MISSING"
+	// CodeRequirementUncovered 表示 E 阶段有关键需求没有任何用例或验收场景覆盖。
+	CodeRequirementUncovered = "AT_REQUIREMENT_UNCOVERED"
+	// 以下三条是 B 阶段的确定性判据：省掉归属的划分等于没有划分。
+	CodeSubdomainDomainMissing = "SUBDOMAIN_DOMAIN_MISSING"
+	CodePBCContextMissing      = "PBC_CONTEXT_MISSING"
+	CodeConceptOrphan          = "CONCEPT_ORPHAN"
+	// CodeDomainTechnicalComponent 是「把技术组件当领域」的最小确定性判据：
+	// 名称里出现明确的实现词就报，判不了的不报。
+	CodeDomainTechnicalComponent = "DOMAIN_TECHNICAL_COMPONENT"
+	// 以下两条是 C 阶段的确定性判据：聚合没有归属、迁移没有规则来源。
+	CodeAggregatePBCMissing      = "AGGREGATE_PBC_MISSING"
+	CodeStateTransitionRuleEmpty = "STATE_TRANSITION_RULE_MISSING"
+	CodeInvariantRuleEmpty       = "INVARIANT_RULE_MISSING"
+	// 以下两条是 D 阶段的确定性判据：接口没有方向、表与聚合不同域。
+	CodeAPIDirectionMissing = "API_DIRECTION_MISSING"
+	CodeTablePBCMismatch    = "TABLE_PBC_MISMATCH"
+)
+
+// adTechnicalWords 是「属于实现、不属于业务领域」的名称线索。
+//
+// 只收明确的技术名词；「网关」「服务」这类在业务里也可能有含义的词也收，
+// 但对应的判定只给 warn：它提示人去核对，不替人拍板。
+var adTechnicalWords = []string{
+	"数据库", "中间件", "缓存", "消息队列", "网关", "微服务", "容器", "集群",
+	"redis", "kafka", "mysql", "postgres", "http", "api 网关", "service", "microservice",
+}
+
+// adBlockEmpty 判一个块是否为空（按 JSON 字段名）。未知块名按空处理：
+// 字段名写错时宁可报「必产块为空」，也不要静默放过。
+func adBlockEmpty(c ADContract, name string) bool {
+	switch name {
+	case "requirements":
+		return len(c.Requirements) == 0
+	case "actors":
+		return len(c.Actors) == 0
+	case "scenarios":
+		return len(c.Scenarios) == 0
+	case "businessRules":
+		return len(c.BusinessRules) == 0
+	case "openQuestions":
+		return len(c.OpenQuestions) == 0
+	case "domains":
+		return len(c.Domains) == 0
+	case "subdomains":
+		return len(c.Subdomains) == 0
+	case "boundedContexts":
+		return len(c.BoundedContexts) == 0
+	case "contextMappings":
+		return len(c.ContextMappings) == 0
+	case "pbcs":
+		return len(c.PBCs) == 0
+	case "concepts":
+		return len(c.Concepts) == 0
+	case "conceptRelations":
+		return len(c.ConceptRelations) == 0
+	case "aggregates":
+		return len(c.Aggregates) == 0
+	case "valueObjects":
+		return len(c.ValueObjects) == 0
+	case "domainServices":
+		return len(c.DomainServices) == 0
+	case "commands":
+		return len(c.Commands) == 0
+	case "invariants":
+		return len(c.Invariants) == 0
+	case "stateTransitions":
+		return len(c.StateTransitions) == 0
+	case "domainEvents":
+		return len(c.DomainEvents) == 0
+	case "components":
+		return len(c.Components) == 0
+	case "datastores":
+		return len(c.Datastores) == 0
+	case "middleware":
+		return len(c.Middleware) == 0
+	case "deployments":
+		return len(c.Deployments) == 0
+	case "apis":
+		return len(c.APIs) == 0
+	case "events":
+		return len(c.Events) == 0
+	case "apiSpecs":
+		return len(c.APISpecs) == 0
+	case "eventSpecs":
+		return len(c.EventSpecs) == 0
+	case "tables":
+		return len(c.Tables) == 0
+	case "indexes":
+		return len(c.Indexes) == 0
+	case "constraints":
+		return len(c.Constraints) == 0
+	case "migrations":
+		return len(c.Migrations) == 0
+	case "systemSequences":
+		return len(c.SystemSequences) == 0
+	case "pbcSequences":
+		return len(c.PBCSequences) == 0
+	case "useCases":
+		return len(c.UseCases) == 0
+	case "activityFlows":
+		return len(c.ActivityFlows) == 0
+	case "acceptanceScenarios":
+		return len(c.AcceptanceScenarios) == 0
+	case "traceLinks":
+		return len(c.TraceLinks) == 0
+	}
+	return true
+}
+
+// ValidateADDesignStage 是每个阶段的确定性闸门。
+//
+// 返回的诊断既有结构层（ValidateADDesignModel）也有阶段层（必产块、被抹掉的块、
+// 跨块一致性）。调用方按 BlockingDesignIssues 判能否进入下一阶段。
+func ValidateADDesignStage(stage string, c ADContract) []DesignIssue {
+	spec, ok := ADDesignStageSpecOf(stage)
+	if !ok {
+		return []DesignIssue{{
+			Code: CodeStageUnknown, Path: "stage", Severity: ADSeverityBlock,
+			Text: fmt.Sprintf("阶段 %q 不在 A–F 之内", stage),
+			Hint: "阶段的定义与顺序只在 ADDesignStageOrder 里登记",
+		}}
+	}
+
+	out := ValidateADDesignModel(c)
+
+	for _, name := range spec.RequiredBlocks {
+		if adBlockEmpty(c, name) {
+			out = append(out, DesignIssue{
+				Code: CodeStageRequiredBlockEmpty, Path: name, Severity: ADSeverityBlock,
+				Text: fmt.Sprintf("阶段 %s 应产出 %s，实际为空", stage, name),
+				Hint: "按本阶段的输出 Schema 补齐；空块不能当作「这里不需要」",
+			})
+		}
+	}
+	for _, name := range spec.CarriedBlocks {
+		if adBlockEmpty(c, name) {
+			out = append(out, DesignIssue{
+				Code: CodeStageCarriedBlockMissing, Path: name, Severity: ADSeverityBlock,
+				Text: fmt.Sprintf("阶段 %s 把更早阶段已有的 %s 抹掉了", stage, name),
+				Hint: "设计只允许增量追加；后一阶段在已有快照上继续写，不能从空白重画",
+			})
+		}
+	}
+
+	switch stage {
+	case ADDesignStageB:
+		out = append(out, adValidateStageB(c)...)
+	case ADDesignStageC:
+		out = append(out, adValidateStageC(c)...)
+	case ADDesignStageD:
+		out = append(out, adValidateStageD(c)...)
+	case ADDesignStageE:
+		out = append(out, adValidateStageE(c)...)
+	}
+	return sortDesignIssues(out)
+}
+
+// adValidateStageB：战略模型阶段只判「划分有没有归属」与「有没有把技术当领域」。
+func adValidateStageB(c ADContract) []DesignIssue {
+	var out []DesignIssue
+	for i, s := range c.Subdomains {
+		if strings.TrimSpace(s.DomainID) == "" {
+			out = append(out, DesignIssue{
+				Code: CodeSubdomainDomainMissing, Path: fmt.Sprintf("subdomains[%d]", i),
+				Severity: ADSeverityBlock,
+				Text:     fmt.Sprintf("子域 %q 没有归属的领域", strings.TrimSpace(s.Name)),
+				Hint:     "先有顶层领域，再分子域；没有归属的子域无法回答「它是谁的边界」", Refs: idRef(s.ID),
+			})
+		}
+	}
+	for i, p := range c.PBCs {
+		if strings.TrimSpace(p.ContextID) == "" {
+			out = append(out, DesignIssue{
+				Code: CodePBCContextMissing, Path: fmt.Sprintf("pbcs[%d]", i),
+				Severity: ADSeverityBlock,
+				Text:     fmt.Sprintf("PBC %q 没有归属的限界上下文", strings.TrimSpace(p.Name)),
+				Hint:     "PBC 是部署边界，但仍要说明它承载哪个上下文的业务能力", Refs: idRef(p.ID),
+			})
+		}
+	}
+	for i, con := range c.Concepts {
+		if strings.TrimSpace(con.DomainID) == "" && strings.TrimSpace(con.ContextID) == "" {
+			out = append(out, DesignIssue{
+				Code: CodeConceptOrphan, Path: fmt.Sprintf("concepts[%d]", i),
+				Severity: ADSeverityWarn,
+				Text:     fmt.Sprintf("概念 %q 没有任何领域或上下文归属", strings.TrimSpace(con.Name)),
+				Hint:     "孤立概念要么补归属，要么确认它其实不属于本系统", Refs: idRef(con.ID),
+			})
+		}
+	}
+	// 技术组件预警：名称里出现实现词时提示人核对，不阻断。
+	for i, s := range c.Subdomains {
+		if adLooksTechnical(s.Name) {
+			out = append(out, DesignIssue{
+				Code: CodeDomainTechnicalComponent, Path: fmt.Sprintf("subdomains[%d].name", i),
+				Severity: ADSeverityWarn,
+				Text:     fmt.Sprintf("子域名称 %q 看起来是技术组件，不像业务领域", strings.TrimSpace(s.Name)),
+				Hint:     "领域按业务能力划分，技术组件放到 D 阶段的组件与资源里", Refs: idRef(s.ID),
+			})
+		}
+	}
+	for i, p := range c.PBCs {
+		if adLooksTechnical(p.Name) {
+			out = append(out, DesignIssue{
+				Code: CodeDomainTechnicalComponent, Path: fmt.Sprintf("pbcs[%d].name", i),
+				Severity: ADSeverityWarn,
+				Text:     fmt.Sprintf("PBC 名称 %q 看起来是技术组件，不像业务能力", strings.TrimSpace(p.Name)),
+				Hint:     "PBC 承载业务能力；技术实现放 D 阶段", Refs: idRef(p.ID),
+			})
+		}
+	}
+	return out
+}
+
+// adLooksTechnical 判名称里有没有明确的技术词汇（小写比较）。
+func adLooksTechnical(name string) bool {
+	n := strings.ToLower(strings.TrimSpace(name))
+	if n == "" {
+		return false
+	}
+	for _, w := range adTechnicalWords {
+		if strings.Contains(n, w) {
+			return true
+		}
+	}
+	return false
+}
+
+func idRef(id string) []string {
+	if strings.TrimSpace(id) == "" {
+		return nil
+	}
+	return []string{id}
+}
+
+// adValidateStageC：聚合必须有归属与根，命令/不变量/状态迁移必须有规则来源。
+//
+// 后面三条在 T1 的结构校验里只在「写了引用」时判悬空；这里把「没写」也判掉：
+// 战术模型没有规则来源，就是凭空加的限制，构建出来没人认得出它对应哪条业务规则。
+func adValidateStageC(c ADContract) []DesignIssue {
+	var out []DesignIssue
+	for i, a := range c.Aggregates {
+		p := fmt.Sprintf("aggregates[%d]", i)
+		if strings.TrimSpace(a.PBCID) == "" {
+			out = append(out, DesignIssue{
+				Code: CodeAggregatePBCMissing, Path: p, Severity: ADSeverityBlock,
+				Text: fmt.Sprintf("聚合 %q 没有归属的 PBC", strings.TrimSpace(a.Name)),
+				Hint: "聚合的一致性边界必须落在某个 PBC 内，否则数据归属漂移", Refs: idRef(a.ID),
+			})
+		}
+		for j, st := range a.StateMachine {
+			if strings.TrimSpace(st.RuleID) == "" {
+				out = append(out, DesignIssue{
+					Code: CodeStateTransitionRuleEmpty, Path: fmt.Sprintf("%s.stateMachine[%d]", p, j),
+					Severity: ADSeverityBlock,
+					Text:     fmt.Sprintf("聚合 %q 的状态迁移 %s→%s 没有规则来源", strings.TrimSpace(a.Name), strings.TrimSpace(st.From), strings.TrimSpace(st.To)),
+					Hint:     "每条状态迁移都要回指业务规则；没有规则的迁移是凭空加的流程", Refs: idRef(st.ID),
+				})
+			}
+		}
+		for j, inv := range a.Invariants {
+			if len(inv.RuleIDs) == 0 {
+				out = append(out, DesignIssue{
+					Code: CodeInvariantRuleEmpty, Path: fmt.Sprintf("%s.invariants[%d]", p, j),
+					Severity: ADSeverityBlock,
+					Text:     fmt.Sprintf("聚合 %q 的不变量 %q 没有规则来源", strings.TrimSpace(a.Name), strings.TrimSpace(inv.Statement)),
+					Hint:     "不变量必须回指业务规则，否则就是设计者自己加的限制", Refs: idRef(inv.ID),
+				})
+			}
+		}
+	}
+	for i, inv := range c.Invariants {
+		if len(inv.RuleIDs) == 0 {
+			out = append(out, DesignIssue{
+				Code: CodeInvariantRuleEmpty, Path: fmt.Sprintf("invariants[%d]", i),
+				Severity: ADSeverityBlock,
+				Text:     fmt.Sprintf("顶层不变量 %q 没有规则来源", strings.TrimSpace(inv.Statement)),
+				Hint:     "不变量必须回指业务规则", Refs: idRef(inv.ID),
+			})
+		}
+	}
+	for i, st := range c.StateTransitions {
+		if strings.TrimSpace(st.RuleID) == "" {
+			out = append(out, DesignIssue{
+				Code: CodeStateTransitionRuleEmpty, Path: fmt.Sprintf("stateTransitions[%d]", i),
+				Severity: ADSeverityBlock,
+				Text:     fmt.Sprintf("顶层状态迁移 %s→%s 没有规则来源", strings.TrimSpace(st.From), strings.TrimSpace(st.To)),
+				Hint:     "状态迁移必须回指业务规则", Refs: idRef(st.ID),
+			})
+		}
+	}
+	return out
+}
+
+// adValidateStageD：技术投影阶段判方向与归属一致。
+//
+// 两条最能确定性判的：每条接口都要有南北/东西方向（否则「跨域协作」与「对外契约」
+// 分不开），每张表的 PBC 必须与它所属聚合的 PBC 相同（否则就是跨 PBC 直写库的雏形）。
+func adValidateStageD(c ADContract) []DesignIssue {
+	var out []DesignIssue
+	aggPBC := map[string]string{}
+	for _, a := range c.Aggregates {
+		aggPBC[strings.TrimSpace(a.ID)] = strings.TrimSpace(a.PBCID)
+	}
+	for i, a := range c.APIs {
+		if strings.TrimSpace(a.Direction) == "" {
+			out = append(out, DesignIssue{
+				Code: CodeAPIDirectionMissing, Path: fmt.Sprintf("apis[%d].direction", i),
+				Severity: ADSeverityBlock,
+				Text:     fmt.Sprintf("接口 %s %s 没有标明方向", strings.TrimSpace(a.Method), strings.TrimSpace(a.Path)),
+				Hint:     "南北向是端/外部系统对 PBC 的契约，东西向是 PBC 之间的协作契约；两者不能混", Refs: idRef(a.ID),
+			})
+		}
+	}
+	for i, t := range c.Tables {
+		agg := strings.TrimSpace(t.AggregateID)
+		pbc := strings.TrimSpace(t.PBCID)
+		if agg == "" || pbc == "" {
+			continue // 缺字段由 T1 的 TABLE_AGGREGATE_MISSING / 引用校验负责
+		}
+		if ap := aggPBC[agg]; ap != "" && ap != pbc {
+			out = append(out, DesignIssue{
+				Code: CodeTablePBCMismatch, Path: fmt.Sprintf("tables[%d]", i),
+				Severity: ADSeverityBlock,
+				Text:     fmt.Sprintf("表 %q 归属 %s，但它关联的聚合属于 %s", strings.TrimSpace(t.Name), pbc, ap),
+				Hint:     "表跟着聚合走；跨 PBC 写库要走接口或事件，不能直接挂到别人的库上", Refs: idRef(t.ID),
+			})
+		}
+	}
+	return out
+}
+
+// adValidateStageE：每条需求都要有至少一条 AT 场景或用例覆盖。
+//
+// 只判「有没有覆盖」，不判覆盖得好不好：后者要人读业务语义。
+// 追溯边（requirement → acceptanceScenario）也算覆盖。
+func adValidateStageE(c ADContract) []DesignIssue {
+	covered := map[string]bool{}
+	for _, s := range c.AcceptanceScenarios {
+		for _, id := range s.RequirementIDs {
+			covered[strings.TrimSpace(id)] = true
+		}
+	}
+	for _, u := range c.UseCases {
+		for _, id := range u.RequirementIDs {
+			covered[strings.TrimSpace(id)] = true
+		}
+	}
+	for _, tl := range c.TraceLinks {
+		from, to := strings.TrimSpace(tl.FromType), strings.TrimSpace(tl.ToType)
+		if from == "requirement" && (to == "acceptanceScenario" || to == "useCase") {
+			covered[strings.TrimSpace(tl.FromID)] = true
+		}
+	}
+	var out []DesignIssue
+	for i, r := range c.Requirements {
+		id := strings.TrimSpace(r.ID)
+		if id == "" || covered[id] {
+			continue
+		}
+		out = append(out, DesignIssue{
+			Code: CodeRequirementUncovered, Path: fmt.Sprintf("requirements[%d]", i),
+			Severity: ADSeverityBlock,
+			Text:     fmt.Sprintf("需求 %s《%s》没有用例或验收场景覆盖", id, strings.TrimSpace(r.Title)),
+			Hint:     "AT 从同一份 BRD 场景推导；缺覆盖的需求要么补场景，要么说明它不适用并记录理由", Refs: []string{id},
+		})
+	}
+	return out
+}
+
+// ADDesignStageAllowedBlocks 返回某阶段允许生成/修正的顶层块（JSON 字段名）。
+//
+// 它同时是「模型这一阶段该写什么」和「修正回写时能碰什么」的唯一口径：
+// 两处分开写，迟早出现「模型改了 C 阶段的聚合，修正却把 D 阶段的表一起覆盖」。
+func ADDesignStageAllowedBlocks(stage string) []string {
+	switch stage {
+	case ADDesignStageA:
+		// A 的产出由确定性解析写，模型没有可写的块。
+		return nil
+	case ADDesignStageB:
+		return []string{"domains", "subdomains", "boundedContexts", "contextMappings",
+			"pbcs", "concepts", "conceptRelations"}
+	case ADDesignStageC:
+		return []string{"aggregates", "valueObjects", "domainServices", "commands",
+			"invariants", "stateTransitions", "domainEvents"}
+	case ADDesignStageD:
+		return []string{"components", "datastores", "middleware", "deployments",
+			"apis", "events", "apiSpecs", "eventSpecs",
+			"tables", "indexes", "constraints", "migrations",
+			"systemSequences", "pbcSequences"}
+	case ADDesignStageE:
+		return []string{"useCases", "activityFlows", "acceptanceScenarios", "traceLinks"}
+	case ADDesignStageF:
+		// F 只收敛既有内容：待确认问题与追溯边可以补，不能重画别的块。
+		return []string{"openQuestions", "traceLinks", "activityFlows"}
+	}
+	return nil
+}
+
+// MergeADDesignStage 把模型产出合并进已有快照，只允许改 allowed 里列出的块。
+//
+// 合并规则：
+//   - allowed 之外的块一律保留 base（模型写了也不认，避免「顺手改了别的阶段」）；
+//   - allowed 内的块：patch 里非 nil 的整块替换（模型要给出该块的完整写法）；
+//     patch 里为 nil 的保留 base；
+//   - 已人工确认（DecisionStatus=confirmed）的对象受保护：patch 里同 ID 的同类型对象
+//     不覆盖 base 的那一条，base 里有而 patch 里没有的 confirmed 对象补回去。
+//
+// 为什么整块替换而不是逐对象合并：删掉一个对象也是设计决定（例如合并两个概念），
+// 逐对象合并会让「删除」永远无法表达。保护只针对 confirmed，其余按模型给的结果为准。
+func MergeADDesignStage(base, patch ADContract, allowed []string) ADContract {
+	allow := map[string]bool{}
+	for _, a := range allowed {
+		allow[a] = true
+	}
+	out := base
+	if allow["domains"] && patch.Domains != nil {
+		out.Domains = adProtectConfirmed(base.Domains, patch.Domains, func(x ADDomain) string { return x.ID }, func(x *ADDomain) *ADMeta { return &x.ADMeta })
+	}
+	if allow["subdomains"] && patch.Subdomains != nil {
+		out.Subdomains = adProtectConfirmed(base.Subdomains, patch.Subdomains, func(x ADSubdomain) string { return x.ID }, func(x *ADSubdomain) *ADMeta { return &x.ADMeta })
+	}
+	if allow["boundedContexts"] && patch.BoundedContexts != nil {
+		out.BoundedContexts = adProtectConfirmed(base.BoundedContexts, patch.BoundedContexts, func(x ADBoundedContext) string { return x.ID }, func(x *ADBoundedContext) *ADMeta { return &x.ADMeta })
+	}
+	if allow["contextMappings"] && patch.ContextMappings != nil {
+		out.ContextMappings = adProtectConfirmed(base.ContextMappings, patch.ContextMappings, func(x ADContextMapping) string { return x.ID }, func(x *ADContextMapping) *ADMeta { return &x.ADMeta })
+	}
+	if allow["pbcs"] && patch.PBCs != nil {
+		out.PBCs = adProtectConfirmed(base.PBCs, patch.PBCs, func(x ADPBC) string { return x.ID }, func(x *ADPBC) *ADMeta { return &x.ADMeta })
+	}
+	if allow["concepts"] && patch.Concepts != nil {
+		out.Concepts = adProtectConfirmed(base.Concepts, patch.Concepts, func(x ADConcept) string { return x.ID }, func(x *ADConcept) *ADMeta { return &x.ADMeta })
+	}
+	if allow["conceptRelations"] && patch.ConceptRelations != nil {
+		out.ConceptRelations = adProtectConfirmed(base.ConceptRelations, patch.ConceptRelations, func(x ADConceptRelation) string { return x.ID }, func(x *ADConceptRelation) *ADMeta { return &x.ADMeta })
+	}
+	if allow["aggregates"] && patch.Aggregates != nil {
+		out.Aggregates = adProtectConfirmed(base.Aggregates, patch.Aggregates, func(x ADAggregate) string { return x.ID }, func(x *ADAggregate) *ADMeta { return &x.ADMeta })
+	}
+	if allow["valueObjects"] && patch.ValueObjects != nil {
+		out.ValueObjects = adProtectConfirmed(base.ValueObjects, patch.ValueObjects, func(x ADValueObject) string { return x.ID }, func(x *ADValueObject) *ADMeta { return &x.ADMeta })
+	}
+	if allow["domainServices"] && patch.DomainServices != nil {
+		out.DomainServices = adProtectConfirmed(base.DomainServices, patch.DomainServices, func(x ADDomainService) string { return x.ID }, func(x *ADDomainService) *ADMeta { return &x.ADMeta })
+	}
+	if allow["commands"] && patch.Commands != nil {
+		out.Commands = adProtectConfirmed(base.Commands, patch.Commands, func(x ADCommand) string { return x.ID }, func(x *ADCommand) *ADMeta { return &x.ADMeta })
+	}
+	if allow["invariants"] && patch.Invariants != nil {
+		out.Invariants = adProtectConfirmed(base.Invariants, patch.Invariants, func(x ADInvariant) string { return x.ID }, func(x *ADInvariant) *ADMeta { return &x.ADMeta })
+	}
+	if allow["stateTransitions"] && patch.StateTransitions != nil {
+		out.StateTransitions = adProtectConfirmed(base.StateTransitions, patch.StateTransitions, func(x ADStateTransition) string { return x.ID }, func(x *ADStateTransition) *ADMeta { return &x.ADMeta })
+	}
+	if allow["domainEvents"] && patch.DomainEvents != nil {
+		out.DomainEvents = adProtectConfirmed(base.DomainEvents, patch.DomainEvents, func(x ADDomainEvent) string { return x.ID }, func(x *ADDomainEvent) *ADMeta { return &x.ADMeta })
+	}
+	if allow["components"] && patch.Components != nil {
+		// ADComponent 没有 ADMeta（v1 结构保持不动），因此这一块没有「已确认」标记可保护：
+		// 确认态只记在 ADContract 顶层。整块按模型产出替换。
+		out.Components = patch.Components
+	}
+	if allow["datastores"] && patch.Datastores != nil {
+		out.Datastores = adProtectConfirmed(base.Datastores, patch.Datastores, func(x ADDatastore) string { return x.ID }, func(x *ADDatastore) *ADMeta { return &x.ADMeta })
+	}
+	if allow["middleware"] && patch.Middleware != nil {
+		out.Middleware = adProtectConfirmed(base.Middleware, patch.Middleware, func(x ADMiddleware) string { return x.ID }, func(x *ADMiddleware) *ADMeta { return &x.ADMeta })
+	}
+	if allow["deployments"] && patch.Deployments != nil {
+		out.Deployments = adProtectConfirmed(base.Deployments, patch.Deployments, func(x ADDeployment) string { return x.ID }, func(x *ADDeployment) *ADMeta { return &x.ADMeta })
+	}
+	if allow["apis"] && patch.APIs != nil {
+		out.APIs = adProtectConfirmed(base.APIs, patch.APIs, func(x ADAPI) string { return x.ID }, func(x *ADAPI) *ADMeta { return &x.ADMeta })
+	}
+	if allow["events"] && patch.Events != nil {
+		out.Events = adProtectConfirmed(base.Events, patch.Events, func(x ADEvent) string { return x.ID }, func(x *ADEvent) *ADMeta { return &x.ADMeta })
+	}
+	if allow["apiSpecs"] && patch.APISpecs != nil {
+		out.APISpecs = adProtectConfirmed(base.APISpecs, patch.APISpecs, func(x ADAPISpec) string { return x.ID }, func(x *ADAPISpec) *ADMeta { return &x.ADMeta })
+	}
+	if allow["eventSpecs"] && patch.EventSpecs != nil {
+		out.EventSpecs = adProtectConfirmed(base.EventSpecs, patch.EventSpecs, func(x ADEventSpec) string { return x.ID }, func(x *ADEventSpec) *ADMeta { return &x.ADMeta })
+	}
+	if allow["tables"] && patch.Tables != nil {
+		out.Tables = adProtectConfirmed(base.Tables, patch.Tables, func(x ADTable) string { return x.ID }, func(x *ADTable) *ADMeta { return &x.ADMeta })
+	}
+	if allow["indexes"] && patch.Indexes != nil {
+		out.Indexes = adProtectConfirmed(base.Indexes, patch.Indexes, func(x ADIndex) string { return x.ID }, func(x *ADIndex) *ADMeta { return &x.ADMeta })
+	}
+	if allow["constraints"] && patch.Constraints != nil {
+		out.Constraints = adProtectConfirmed(base.Constraints, patch.Constraints, func(x ADConstraint) string { return x.ID }, func(x *ADConstraint) *ADMeta { return &x.ADMeta })
+	}
+	if allow["migrations"] && patch.Migrations != nil {
+		out.Migrations = adProtectConfirmed(base.Migrations, patch.Migrations, func(x ADMigration) string { return x.ID }, func(x *ADMigration) *ADMeta { return &x.ADMeta })
+	}
+	if allow["systemSequences"] && patch.SystemSequences != nil {
+		out.SystemSequences = adProtectConfirmed(base.SystemSequences, patch.SystemSequences, func(x ADSystemSequence) string { return x.ID }, func(x *ADSystemSequence) *ADMeta { return &x.ADMeta })
+	}
+	if allow["pbcSequences"] && patch.PBCSequences != nil {
+		out.PBCSequences = adProtectConfirmed(base.PBCSequences, patch.PBCSequences, func(x ADPBCSequence) string { return x.ID }, func(x *ADPBCSequence) *ADMeta { return &x.ADMeta })
+	}
+	if allow["useCases"] && patch.UseCases != nil {
+		out.UseCases = adProtectConfirmed(base.UseCases, patch.UseCases, func(x ADUseCase) string { return x.ID }, func(x *ADUseCase) *ADMeta { return &x.ADMeta })
+	}
+	if allow["activityFlows"] && patch.ActivityFlows != nil {
+		out.ActivityFlows = adProtectConfirmed(base.ActivityFlows, patch.ActivityFlows, func(x ADActivityFlow) string { return x.ID }, func(x *ADActivityFlow) *ADMeta { return &x.ADMeta })
+	}
+	if allow["acceptanceScenarios"] && patch.AcceptanceScenarios != nil {
+		out.AcceptanceScenarios = adProtectConfirmed(base.AcceptanceScenarios, patch.AcceptanceScenarios, func(x ADAcceptanceScenario) string { return x.ID }, func(x *ADAcceptanceScenario) *ADMeta { return &x.ADMeta })
+	}
+	if allow["traceLinks"] && patch.TraceLinks != nil {
+		out.TraceLinks = adProtectConfirmed(base.TraceLinks, patch.TraceLinks, func(x ADTraceLink) string { return x.FromType + "→" + x.FromID + "→" + x.ToType + "→" + x.ToID }, func(x *ADTraceLink) *ADMeta { return &x.ADMeta })
+	}
+	if allow["openQuestions"] && patch.OpenQuestions != nil {
+		out.OpenQuestions = adProtectConfirmed(base.OpenQuestions, patch.OpenQuestions, func(x ADOpenQuestion) string { return x.ID }, func(x *ADOpenQuestion) *ADMeta { return &x.ADMeta })
+	}
+	// 业务事实块（requirements/actors/scenarios/businessRules）只来自 A 阶段，
+	// 任何阶段的 patch 都不改它们；这里显式保留 base 的值。
+	out.Requirements, out.Actors, out.Scenarios, out.BusinessRules = base.Requirements, base.Actors, base.Scenarios, base.BusinessRules
+	return StampADSchemaVersion(out)
+}
+
+// adProtectConfirmed 合并一个块：patch 覆盖 base，但已确认对象受保护。
+//
+// key 用 ID（追溯边用四元组拼的字符串）。保护规则见 MergeADDesignStage。
+func adProtectConfirmed[T any](base, patch []T, key func(T) string, meta func(*T) *ADMeta) []T {
+	if patch == nil {
+		return base
+	}
+	confirmed := map[string]T{}
+	for _, b := range base {
+		if m := meta(&b); m != nil && m.DecisionStatus == ADDecisionConfirmed {
+			confirmed[key(b)] = b
+		}
+	}
+	out := make([]T, 0, len(patch)+len(confirmed))
+	for _, p := range patch {
+		k := key(p)
+		if b, ok := confirmed[k]; ok {
+			// 已确认对象不让模型改：保留 base 那一条。
+			out = append(out, b)
+			delete(confirmed, k)
+			continue
+		}
+		out = append(out, p)
+	}
+	// base 里有、patch 里没写的已确认对象补回去：删除已确认对象同样需要人工动作。
+	missing := make([]string, 0, len(confirmed))
+	for k := range confirmed {
+		missing = append(missing, k)
+	}
+	sort.Strings(missing)
+	for _, k := range missing {
+		out = append(out, confirmed[k])
+	}
+	return out
+}
+
+// ADDesignCorrectionTargets 从一组诊断里提取「这一轮只允许改哪些对象」。
+//
+// 目标 ID 优先取诊断的 Refs（校验器已把对象 ID 放进去）；没有 Refs 时按路径
+// 找到对象本身。两者都取不到的对象（例如 schemaVersion）不进入目标列表——
+// 修正请求不能变成「整份重写」。
+func ADDesignCorrectionTargets(c ADContract, issues []DesignIssue) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	add := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			return
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	for _, is := range issues {
+		for _, r := range is.Refs {
+			add(r)
+		}
+		if len(is.Refs) == 0 {
+			add(ADObjectIDAtPath(c, is.Path))
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ADObjectIDAtPath 按诊断路径找到对象的稳定 ID；找不到返回空串。
+//
+// 只覆盖校验器实际会产出的路径形状（顶层块 + 下标，聚合下再嵌一层）。找不到时
+// 返回空串而不是编一个：目标列表里出现不存在的对象，修正请求就失去意义。
+func ADObjectIDAtPath(c ADContract, path string) string {
+	block, rest, ok := cutPathBlock(path)
+	if !ok {
+		return ""
+	}
+	idx, sub, hasSub := cutPathIndex(rest)
+	pick := func(n int) bool { return idx >= 0 && idx < n }
+	switch block {
+	case "requirements":
+		if pick(len(c.Requirements)) {
+			return c.Requirements[idx].ID
+		}
+	case "actors":
+		if pick(len(c.Actors)) {
+			return c.Actors[idx].ID
+		}
+	case "scenarios":
+		if pick(len(c.Scenarios)) {
+			return c.Scenarios[idx].ID
+		}
+	case "businessRules":
+		if pick(len(c.BusinessRules)) {
+			return c.BusinessRules[idx].ID
+		}
+	case "openQuestions":
+		if pick(len(c.OpenQuestions)) {
+			return c.OpenQuestions[idx].ID
+		}
+	case "domains":
+		if pick(len(c.Domains)) {
+			return c.Domains[idx].ID
+		}
+	case "subdomains":
+		if pick(len(c.Subdomains)) {
+			return c.Subdomains[idx].ID
+		}
+	case "boundedContexts":
+		if pick(len(c.BoundedContexts)) {
+			return c.BoundedContexts[idx].ID
+		}
+	case "contextMappings":
+		if pick(len(c.ContextMappings)) {
+			return c.ContextMappings[idx].ID
+		}
+	case "pbcs":
+		if pick(len(c.PBCs)) {
+			return c.PBCs[idx].ID
+		}
+	case "concepts":
+		if pick(len(c.Concepts)) {
+			return c.Concepts[idx].ID
+		}
+	case "conceptRelations":
+		if pick(len(c.ConceptRelations)) {
+			return c.ConceptRelations[idx].ID
+		}
+	case "aggregates":
+		if !pick(len(c.Aggregates)) {
+			return ""
+		}
+		a := c.Aggregates[idx]
+		if !hasSub {
+			return a.ID
+		}
+		return adAggregateChildID(a, sub)
+	case "valueObjects":
+		if pick(len(c.ValueObjects)) {
+			return c.ValueObjects[idx].ID
+		}
+	case "domainServices":
+		if pick(len(c.DomainServices)) {
+			return c.DomainServices[idx].ID
+		}
+	case "commands":
+		if pick(len(c.Commands)) {
+			return c.Commands[idx].ID
+		}
+	case "invariants":
+		if pick(len(c.Invariants)) {
+			return c.Invariants[idx].ID
+		}
+	case "stateTransitions":
+		if pick(len(c.StateTransitions)) {
+			return c.StateTransitions[idx].ID
+		}
+	case "domainEvents":
+		if pick(len(c.DomainEvents)) {
+			return c.DomainEvents[idx].ID
+		}
+	case "components":
+		if pick(len(c.Components)) {
+			return c.Components[idx].ID
+		}
+	case "datastores":
+		if pick(len(c.Datastores)) {
+			return c.Datastores[idx].ID
+		}
+	case "middleware":
+		if pick(len(c.Middleware)) {
+			return c.Middleware[idx].ID
+		}
+	case "deployments":
+		if pick(len(c.Deployments)) {
+			return c.Deployments[idx].ID
+		}
+	case "apis":
+		if pick(len(c.APIs)) {
+			return c.APIs[idx].ID
+		}
+	case "events":
+		if pick(len(c.Events)) {
+			return c.Events[idx].ID
+		}
+	case "apiSpecs":
+		if pick(len(c.APISpecs)) {
+			return c.APISpecs[idx].ID
+		}
+	case "eventSpecs":
+		if pick(len(c.EventSpecs)) {
+			return c.EventSpecs[idx].ID
+		}
+	case "tables":
+		if !pick(len(c.Tables)) {
+			return ""
+		}
+		t := c.Tables[idx]
+		if !hasSub {
+			return t.ID
+		}
+		return adTableChildID(t, sub)
+	case "indexes":
+		if pick(len(c.Indexes)) {
+			return c.Indexes[idx].ID
+		}
+	case "constraints":
+		if pick(len(c.Constraints)) {
+			return c.Constraints[idx].ID
+		}
+	case "migrations":
+		if pick(len(c.Migrations)) {
+			return c.Migrations[idx].ID
+		}
+	case "systemSequences":
+		if !pick(len(c.SystemSequences)) {
+			return ""
+		}
+		x := c.SystemSequences[idx]
+		if !hasSub {
+			return x.ID
+		}
+		return adMessageChildID(x.Messages, sub)
+	case "pbcSequences":
+		if !pick(len(c.PBCSequences)) {
+			return ""
+		}
+		x := c.PBCSequences[idx]
+		if !hasSub {
+			return x.ID
+		}
+		return adMessageChildID(x.Messages, sub)
+	case "useCases":
+		if pick(len(c.UseCases)) {
+			return c.UseCases[idx].ID
+		}
+	case "activityFlows":
+		if pick(len(c.ActivityFlows)) {
+			return c.ActivityFlows[idx].ID
+		}
+	case "acceptanceScenarios":
+		if pick(len(c.AcceptanceScenarios)) {
+			return c.AcceptanceScenarios[idx].ID
+		}
+	}
+	return ""
+}
+
+// cutPathBlock 把 "aggregates[0].commands[1]" 拆成块名与剩余部分。
+func cutPathBlock(path string) (block, rest string, ok bool) {
+	path = strings.TrimSpace(path)
+	i := strings.IndexByte(path, '[')
+	if i <= 0 {
+		return "", "", false
+	}
+	return path[:i], path[i:], true
+}
+
+// cutPathIndex 从 "[2]" 或 "[2].commands[1]" 里取下标记与剩余部分。
+func cutPathIndex(rest string) (idx int, sub string, ok bool) {
+	if !strings.HasPrefix(rest, "[") {
+		return -1, "", false
+	}
+	end := strings.IndexByte(rest, ']')
+	if end < 0 {
+		return -1, "", false
+	}
+	n, err := strconv.Atoi(rest[1:end])
+	if err != nil || n < 0 {
+		return -1, "", false
+	}
+	sub = strings.TrimPrefix(rest[end+1:], ".")
+	return n, sub, true
+}
+
+// adAggregateChildID 解析聚合下的子对象路径（entities[1] / commands[0] 等）。
+func adAggregateChildID(a ADAggregate, sub string) string {
+	if sub == "" {
+		return a.ID
+	}
+	block, rest, ok := cutPathBlock(sub)
+	if !ok {
+		return ""
+	}
+	idx, _, _ := cutPathIndex(rest)
+	pick := func(n int) bool { return idx >= 0 && idx < n }
+	switch block {
+	case "entities":
+		if pick(len(a.Entities)) {
+			return a.Entities[idx].ID
+		}
+	case "valueObjects":
+		if pick(len(a.ValueObjects)) {
+			return a.ValueObjects[idx].ID
+		}
+	case "commands":
+		if pick(len(a.Commands)) {
+			return a.Commands[idx].ID
+		}
+	case "invariants":
+		if pick(len(a.Invariants)) {
+			return a.Invariants[idx].ID
+		}
+	case "stateMachine":
+		if pick(len(a.StateMachine)) {
+			return a.StateMachine[idx].ID
+		}
+	case "domainServices":
+		if pick(len(a.DomainServices)) {
+			return a.DomainServices[idx].ID
+		}
+	case "domainEvents":
+		if pick(len(a.DomainEvents)) {
+			return a.DomainEvents[idx].ID
+		}
+	}
+	return ""
+}
+
+// adTableChildID 解析表下的列/索引/约束路径。
+func adTableChildID(t ADTable, sub string) string {
+	block, rest, ok := cutPathBlock(sub)
+	if !ok {
+		return ""
+	}
+	idx, _, _ := cutPathIndex(rest)
+	pick := func(n int) bool { return idx >= 0 && idx < n }
+	switch block {
+	case "columns":
+		if pick(len(t.Columns)) {
+			return t.Columns[idx].ID
+		}
+	case "indexes":
+		if pick(len(t.Indexes)) {
+			return t.Indexes[idx].ID
+		}
+	case "constraints":
+		if pick(len(t.Constraints)) {
+			return t.Constraints[idx].ID
+		}
+	}
+	return ""
+}
+
+// adMessageChildID 解析时序消息路径。
+func adMessageChildID(msgs []ADSequenceMessage, sub string) string {
+	block, rest, ok := cutPathBlock(sub)
+	if !ok || block != "messages" {
+		return ""
+	}
+	idx, _, _ := cutPathIndex(rest)
+	if idx >= 0 && idx < len(msgs) {
+		return msgs[idx].ID
+	}
+	return ""
+}
+
+// ADDesignCorrectionPayload 把「允许改的对象」摘出来，作为修正请求的正文。
+//
+// 这里返回的是 JSON：调用方把它放进模型请求，模型只看得到这些对象与诊断，
+// 看不到整份设计。取不到对象时返回 nil，由调用方如实标注「目标已在快照里不存在」。
+func ADDesignCorrectionPayload(c ADContract, targetIDs []string) json.RawMessage {
+	if len(targetIDs) == 0 {
+		return nil
+	}
+	want := map[string]bool{}
+	for _, id := range targetIDs {
+		want[strings.TrimSpace(id)] = true
+	}
+	blocks := ADDesignBlocksOf(c)
+	picked := ADContract{
+		Requirements:        adPickByID(blocks.Requirements, want, func(x ADRequirement) string { return x.ID }),
+		Actors:              adPickByID(blocks.Actors, want, func(x ADActor) string { return x.ID }),
+		Scenarios:           adPickByID(blocks.Scenarios, want, func(x ADScenario) string { return x.ID }),
+		BusinessRules:       adPickByID(blocks.BusinessRules, want, func(x ADBusinessRule) string { return x.ID }),
+		OpenQuestions:       adPickByID(blocks.OpenQuestions, want, func(x ADOpenQuestion) string { return x.ID }),
+		Domains:             adPickByID(blocks.Domains, want, func(x ADDomain) string { return x.ID }),
+		Subdomains:          adPickByID(blocks.Subdomains, want, func(x ADSubdomain) string { return x.ID }),
+		BoundedContexts:     adPickByID(blocks.BoundedContexts, want, func(x ADBoundedContext) string { return x.ID }),
+		ContextMappings:     adPickByID(blocks.ContextMappings, want, func(x ADContextMapping) string { return x.ID }),
+		PBCs:                adPickByID(blocks.PBCs, want, func(x ADPBC) string { return x.ID }),
+		Concepts:            adPickByID(blocks.Concepts, want, func(x ADConcept) string { return x.ID }),
+		ConceptRelations:    adPickByID(blocks.ConceptRelations, want, func(x ADConceptRelation) string { return x.ID }),
+		Aggregates:          adPickByID(blocks.Aggregates, want, func(x ADAggregate) string { return x.ID }),
+		ValueObjects:        adPickByID(blocks.ValueObjects, want, func(x ADValueObject) string { return x.ID }),
+		DomainServices:      adPickByID(blocks.DomainServices, want, func(x ADDomainService) string { return x.ID }),
+		Commands:            adPickByID(blocks.Commands, want, func(x ADCommand) string { return x.ID }),
+		Invariants:          adPickByID(blocks.Invariants, want, func(x ADInvariant) string { return x.ID }),
+		StateTransitions:    adPickByID(blocks.StateTransitions, want, func(x ADStateTransition) string { return x.ID }),
+		DomainEvents:        adPickByID(blocks.DomainEvents, want, func(x ADDomainEvent) string { return x.ID }),
+		Datastores:          adPickByID(blocks.Datastores, want, func(x ADDatastore) string { return x.ID }),
+		Middleware:          adPickByID(blocks.Middleware, want, func(x ADMiddleware) string { return x.ID }),
+		Deployments:         adPickByID(blocks.Deployments, want, func(x ADDeployment) string { return x.ID }),
+		APISpecs:            adPickByID(blocks.APISpecs, want, func(x ADAPISpec) string { return x.ID }),
+		EventSpecs:          adPickByID(blocks.EventSpecs, want, func(x ADEventSpec) string { return x.ID }),
+		Tables:              adPickByID(blocks.Tables, want, func(x ADTable) string { return x.ID }),
+		Indexes:             adPickByID(blocks.Indexes, want, func(x ADIndex) string { return x.ID }),
+		Constraints:         adPickByID(blocks.Constraints, want, func(x ADConstraint) string { return x.ID }),
+		Migrations:          adPickByID(blocks.Migrations, want, func(x ADMigration) string { return x.ID }),
+		SystemSequences:     adPickByID(blocks.SystemSequences, want, func(x ADSystemSequence) string { return x.ID }),
+		PBCSequences:        adPickByID(blocks.PBCSequences, want, func(x ADPBCSequence) string { return x.ID }),
+		UseCases:            adPickByID(blocks.UseCases, want, func(x ADUseCase) string { return x.ID }),
+		ActivityFlows:       adPickByID(blocks.ActivityFlows, want, func(x ADActivityFlow) string { return x.ID }),
+		AcceptanceScenarios: adPickByID(blocks.AcceptanceScenarios, want, func(x ADAcceptanceScenario) string { return x.ID }),
+	}
+	out, err := json.Marshal(picked)
+	if err != nil {
+		return nil
+	}
+	return out
+}
+
+func adPickByID[T any](in []T, want map[string]bool, key func(T) string) []T {
+	var out []T
+	for _, x := range in {
+		if want[key(x)] {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// SortIssuesForRequest 把诊断按稳定顺序排好，供修正请求正文使用。
+func SortIssuesForRequest(issues []DesignIssue) []DesignIssue {
+	return sortDesignIssues(issues)
+}

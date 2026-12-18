@@ -1,0 +1,298 @@
+package store
+
+import (
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/zhangkun/i3-composer/internal/domain"
+)
+
+// 分阶段架构设计运行的事实与重放（Gitee #IL48ZS T3 / 阶段 P4）。
+//
+// 四条事实：
+//   - ad.design.run.started      运行固定输入（BRD 版本/摘要、规范版本、schema 版本、Agent、模型）
+//   - ad.design.stage.finished   某阶段完成（含该阶段结束时的累积快照与修正轮数）
+//   - ad.design.stage.failed     某阶段失败的诊断（不改动已完成的快照）
+//   - ad.design.run.finished     运行收口（done / blocked / failed；作废也走这条并标 voided）
+//   - ad.design.run.canceled     人取消
+//
+// 事实只追加：阶段重试不删旧事实，重放按 seq 顺序把「最后一次」读成当前值。
+// 同一 RunID 的新事实不会改写旧事实，页面按 Seq 显示时间线。
+//
+// 账本：设计运行写在本账的 project 名下（ledger = "projects"，pbc = 项目 ID），
+// 与 BRD 版本线同一本账——「这次运行依据哪个 BRD 版本」在同一本账上才核对得上。
+
+const (
+	FactADDesignRunStarted     = "ad.design.run.started"
+	FactADDesignStageFinished  = "ad.design.stage.finished"
+	FactADDesignStageFailed    = "ad.design.stage.failed"
+	FactADDesignStageCorrected = "ad.design.stage.corrected"
+	FactADDesignRunFinished    = "ad.design.run.finished"
+	FactADDesignRunCanceled    = "ad.design.run.canceled"
+)
+
+// ADDesignLedger 是设计运行与项目 BRD 所在的账本名。
+const ADDesignLedger = "projects"
+
+// ADDesignStageRecord 是一次阶段事实在重放视图里的样子。
+type ADDesignStageRecord struct {
+	Stage         string               `json:"stage"`
+	State         string               `json:"state"` // finished | failed | corrected
+	Seq           int                  `json:"seq"`
+	At            string               `json:"at,omitempty"`
+	PromptVersion string               `json:"promptVersion,omitempty"`
+	SchemaID      string               `json:"schemaId,omitempty"`
+	Corrections   int                  `json:"corrections,omitempty"`
+	Model         string               `json:"model,omitempty"`
+	Tokens        int                  `json:"tokens,omitempty"`
+	Attempt       int                  `json:"attempt,omitempty"`
+	TargetIDs     []string             `json:"targetIds,omitempty"`
+	Issues        []domain.DesignIssue `json:"issues,omitempty"`
+	Detail        string               `json:"detail,omitempty"`
+}
+
+// ADDesignRunView 是一次设计运行的重放结果。
+//
+// Design 只在「至少一个阶段完成」时有值：它是最后一次完成的阶段事实里的累积快照。
+// 失败阶段不会把 Design 清空——失败保留已完成的产物，这正是「不落半份设计」的另一面：
+// 已完成的阶段产物是真实发生过的，不能因为后一阶段失败而消失。
+type ADDesignRunView struct {
+	Run        domain.ADDesignRun    `json:"run"`
+	State      string                `json:"state"`
+	Stage      string                `json:"stage"`
+	Seq        int                   `json:"seq"`
+	Stages     []ADDesignStageRecord `json:"stages,omitempty"`
+	Design     *domain.ADContract    `json:"design,omitempty"`
+	Issues     []domain.DesignIssue  `json:"issues,omitempty"`
+	Detail     string                `json:"detail,omitempty"`
+	Voided     bool                  `json:"voided,omitempty"`
+	Canceled   bool                  `json:"canceled,omitempty"`
+	FinishedAt string                `json:"finishedAt,omitempty"`
+}
+
+// ADDesignRunsView 是一本账上所有设计运行（按开始顺序）。
+type ADDesignRunsView struct {
+	Seq  int               `json:"seq"`
+	Runs []ADDesignRunView `json:"runs"`
+}
+
+// ProjectADDesignRuns 重放一本账上的设计运行。
+//
+// proj 为空表示不过滤（项目页与诊断用）；旧账本没有这些事实时返回空视图，
+// 这不影响任何既有投影——ProjectProjects 不读它。
+func ProjectADDesignRuns(facts []Fact, proj string) (*ADDesignRunsView, error) {
+	v := &ADDesignRunsView{Seq: len(facts), Runs: []ADDesignRunView{}}
+	idx := map[string]int{}
+	get := func(runID string) *ADDesignRunView {
+		if i, ok := idx[runID]; ok {
+			return &v.Runs[i]
+		}
+		return nil
+	}
+	proj = strings.TrimSpace(proj)
+	keep := func(p string) bool {
+		return proj == "" || strings.TrimSpace(p) == p
+	}
+
+	for _, f := range facts {
+		switch f.Type {
+		case FactADDesignRunStarted:
+			var r domain.ADDesignRun
+			if err := json.Unmarshal(f.Payload, &r); err != nil {
+				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
+			}
+			if r.RunID == "" || !keep(r.ProjectID) {
+				continue
+			}
+			if _, ok := idx[r.RunID]; ok {
+				// 同一 RunID 只能开始一次：Dapr 实例号唯一，重复事实视为账本异常，
+				// 但重放不能因此整体不可用——保留第一条，后来的忽略。
+				continue
+			}
+			if r.Stage == "" {
+				r.Stage = domain.ADDesignStageA
+			}
+			if r.State == "" {
+				r.State = domain.ADDesignStateRunning
+			}
+			idx[r.RunID] = len(v.Runs)
+			v.Runs = append(v.Runs, ADDesignRunView{Run: r, State: r.State, Stage: r.Stage, Seq: f.Seq})
+
+		case FactADDesignStageFinished, FactADDesignStageFailed, FactADDesignStageCorrected:
+			var p domain.ADDesignStageFact
+			if err := json.Unmarshal(f.Payload, &p); err != nil {
+				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
+			}
+			r := get(p.RunID)
+			if r == nil || !keep(p.ProjectID) {
+				continue
+			}
+			rec := ADDesignStageRecord{
+				Stage: p.Stage, State: p.State, Seq: f.Seq, At: orFactAt(p.At, f.At),
+				PromptVersion: p.PromptVersion, SchemaID: p.SchemaID, Corrections: p.Corrections,
+				Model: p.Model, Tokens: p.Tokens, Attempt: p.Attempt, TargetIDs: p.TargetIDs,
+				Issues: p.Issues, Detail: p.Detail,
+			}
+			if rec.State == "" {
+				switch f.Type {
+				case FactADDesignStageFinished:
+					rec.State = "finished"
+				case FactADDesignStageFailed:
+					rec.State = "failed"
+				default:
+					rec.State = "corrected"
+				}
+			}
+			r.Stages = append(r.Stages, rec)
+			switch f.Type {
+			case FactADDesignStageFinished:
+				if p.Design != nil {
+					r.Design = p.Design
+				}
+				if p.Stage != "" {
+					r.Stage = p.Stage
+				}
+				if next, ok := domain.ADDesignNextStage(p.Stage); ok {
+					r.Stage = next
+				}
+				r.State = domain.ADDesignStateRunning
+				r.Issues, r.Detail = p.Issues, ""
+			case FactADDesignStageFailed:
+				// 失败保留已完成阶段的快照；状态停在 blocked，不往前推。
+				r.State = domain.ADDesignStateBlocked
+				if p.Stage != "" {
+					r.Stage = p.Stage
+				}
+				r.Issues, r.Detail = p.Issues, p.Detail
+			}
+
+		case FactADDesignRunFinished:
+			var p domain.ADDesignRunResult
+			if err := json.Unmarshal(f.Payload, &p); err != nil {
+				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
+			}
+			r := get(p.RunID)
+			if r == nil || !keep(p.ProjectID) {
+				continue
+			}
+			if p.State != "" {
+				r.State = p.State
+			}
+			if p.Stage != "" {
+				r.Stage = p.Stage
+			}
+			r.Voided = p.Voided || r.Voided
+			r.Issues = p.Issues
+			r.Detail = p.Detail
+			r.FinishedAt = orFactAt(p.At, f.At)
+
+		case FactADDesignRunCanceled:
+			var p domain.ADDesignCancel
+			if err := json.Unmarshal(f.Payload, &p); err != nil {
+				return nil, fmt.Errorf("重放 %s 失败：%w", f, err)
+			}
+			r := get(p.RunID)
+			if r == nil || !keep(p.ProjectID) {
+				continue
+			}
+			r.State = domain.ADDesignStateCanceled
+			r.Canceled = true
+			if p.Stage != "" && r.Stage == "" {
+				r.Stage = p.Stage
+			}
+			r.FinishedAt = orFactAt(p.At, f.At)
+		}
+	}
+	sort.SliceStable(v.Runs, func(i, j int) bool { return v.Runs[i].Seq < v.Runs[j].Seq })
+	return v, nil
+}
+
+func orFactAt(at, factAt string) string {
+	if strings.TrimSpace(at) != "" {
+		return at
+	}
+	return factAt
+}
+
+// ADDesignRunOf 取某个运行；不存在返回 nil。
+func (v *ADDesignRunsView) ADDesignRunOf(runID string) *ADDesignRunView {
+	if v == nil {
+		return nil
+	}
+	for i := range v.Runs {
+		if v.Runs[i].Run.RunID == runID {
+			return &v.Runs[i]
+		}
+	}
+	return nil
+}
+
+// ADDesignRunCurrent 取某项目最近一次设计运行；没有返回 nil。
+func (v *ADDesignRunsView) ADDesignRunCurrent(proj string) *ADDesignRunView {
+	if v == nil {
+		return nil
+	}
+	for i := len(v.Runs) - 1; i >= 0; i-- {
+		if strings.TrimSpace(v.Runs[i].Run.ProjectID) == strings.TrimSpace(proj) {
+			return &v.Runs[i]
+		}
+	}
+	return nil
+}
+
+// StageDone 判某个阶段是否已经完成过（有 finished 事实）。
+//
+// 幂等靠它：Activity 重放时同一阶段已经有 finished 就跳过模型调用与落账，
+// 只回报「这一步早就成了」。
+func (v *ADDesignRunView) StageDone(stage string) bool {
+	if v == nil {
+		return false
+	}
+	for _, s := range v.Stages {
+		if s.Stage == stage && s.State == "finished" {
+			return true
+		}
+	}
+	return false
+}
+
+// StageFailed 判某个阶段是否留下过失败诊断。
+func (v *ADDesignRunView) StageFailed(stage string) bool {
+	if v == nil {
+		return false
+	}
+	for _, s := range v.Stages {
+		if s.Stage == stage && s.State == "failed" {
+			return true
+		}
+	}
+	return false
+}
+
+// RetryAttempts 数某个运行累计失败过几次（按阶段失败事实计）。
+//
+// 续跑实例号按它编号（runID + 第几次重试）：N 只能由账本里已发生的 failed 事实推出，
+// 不能取时钟或随机数，否则重放出来的实例号与当初不一致。
+//
+// 为什么按「整次运行的失败数」而不是「某阶段的失败数」：取消时手里只有运行视图，
+// 当前阶段可能已经推进到下一阶段（续跑成功之后），按阶段数就会还原出首次实例号，
+// 终止错实例。整次运行的重试序号在开始与取消两侧算出同一个值。返回 0 表示还没失败过。
+func (v *ADDesignRunsView) RetryAttempts(runID string) int {
+	if v == nil {
+		return 0
+	}
+	n := 0
+	for _, r := range v.Runs {
+		if r.Run.RunID != runID {
+			continue
+		}
+		for _, s := range r.Stages {
+			if s.State == "failed" {
+				n++
+			}
+		}
+	}
+	return n
+}
