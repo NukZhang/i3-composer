@@ -655,3 +655,114 @@ func fmtOf(v any) string {
 	s, _ := v.(string)
 	return s
 }
+
+// TestADTracebackIgnoresCommentedAndTestOnlyWiring 是 T12 复核缺陷的 HTTP 层复现：
+//
+// 抽取层曾经不剥注释、也不区分测试文件，于是「注释掉的接线」被当成接上了、
+// 一句注释里的建表被判成越界写库、只在测试里接过也算通过。这一组走真实 HTTP
+// 与真实账本，逐条核对交付闸不再被这三种写法骗过去：
+//  1. 注释掉唯一订阅 → 事件缺 consumer，打 tag 被拦；
+//  2. 注释里的建表 → 不算多余表，打 tag 放行；
+//  3. 生产接线删掉、只在 events_test.go 里 Subscribe → 事件缺 consumer，打 tag 被拦。
+func TestADTracebackIgnoresCommentedAndTestOnlyWiring(t *testing.T) {
+	h, unit := tracebackUnitFixture(t)
+	healthy := renderTracebackCode(t, tracebackDesign())
+	// 先补一份「本该有」的迁移，再在它上面做注释注入；否则迁移维整维判不了。
+	withMigrations := map[string]string{}
+	for p, body := range healthy {
+		withMigrations[p] = body
+	}
+	withMigrations["db/migration/V001__init.sql"] = "CREATE TABLE IF NOT EXISTS acceptance (\n  id BIGINT PRIMARY KEY,\n  state VARCHAR(32) NOT NULL\n);\n"
+
+	events := withMigrations["interfaces/events/events.go"]
+	if !strings.Contains(events, "_ = bus.Subscribe(") {
+		t.Fatalf("生成器没有产出订阅接线，用例前提不成立：%s", events)
+	}
+
+	// 1. 把唯一一行订阅接线注释掉（保留行本身，只是前面加 //）。
+	commented := map[string]string{}
+	for p, body := range withMigrations {
+		commented[p] = body
+	}
+	var lines []string
+	for _, line := range strings.Split(events, "\n") {
+		if strings.Contains(line, "_ = bus.Subscribe(") {
+			line = "// " + line
+		}
+		lines = append(lines, line)
+	}
+	commented["interfaces/events/events.go"] = strings.Join(lines, "\n")
+	// 2. 同时把一条越界建表写进 SQL 注释里：它不能被判成越界写库。
+	commented["db/migration/V002__extra.sql"] = "-- CREATE TABLE IF NOT EXISTS audit_extra (\n--   id BIGINT PRIMARY KEY\n-- );\n"
+	seedInjectedHead(t, h, unit, commented)
+
+	view := tracebackViewOf(t, h, unit, RolePA)
+	if d := tracebackDimOf(t, view, domain.ADTraceDimEvent); d["status"] != domain.ADTracebackMissing ||
+		!jsonListHas(d["missing"], "accept.submitted") {
+		t.Fatalf("注释掉的订阅不能算接上：%v", d)
+	}
+	if d := tracebackDimOf(t, view, domain.ADTraceDimMigration); jsonListHas(d["extra"], "audit_extra") {
+		t.Fatalf("注释里的建表不能判成越界写库：%v", d)
+	}
+	if resp, out := h.do(t, http.MethodPost, "/api/artifacts/ad-traceback?pbc="+unit, map[string]any{
+		"caseId": "inject-commented-wiring", "expected": view["etag"],
+	}, RolePA); resp.StatusCode != http.StatusCreated || out["passed"] != false {
+		t.Fatalf("注释掉接线后反查不得通过：%d %v", resp.StatusCode, out)
+	}
+	resp, out := h.do(t, http.MethodPost, "/api/units/"+unit+"/tag", nil, RoleSA)
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(fmtOf(out["error"]), domain.CodeADTracebackBlocked) ||
+		!strings.Contains(fmtOf(out["error"]), "accept.submitted") {
+		t.Fatalf("注释掉的订阅必须拦住打 tag 并点名主题：%d %v", resp.StatusCode, out)
+	}
+
+	// 3. 只把注释去掉、事件接线恢复，同时删掉生产事件的接线文件、只在测试里订阅：
+	//    测试里接过不算生产接上，仍要判缺 consumer。
+	testOnly := map[string]string{}
+	for p, body := range withMigrations {
+		testOnly[p] = body
+	}
+	delete(testOnly, "interfaces/events/events.go")
+	testOnly["interfaces/events/events_test.go"] = `package events
+
+import "testing"
+
+func TestWireInTest(t *testing.T) {
+	bus := NewBus()
+	_ = bus.Subscribe("accept.submitted", func(any) error { return nil })
+	_ = bus.Publish("accept.submitted", nil)
+}
+`
+	seedInjectedHead(t, h, unit, testOnly)
+	view = tracebackViewOf(t, h, unit, RolePA)
+	if d := tracebackDimOf(t, view, domain.ADTraceDimEvent); d["status"] != domain.ADTracebackMissing ||
+		!jsonListHas(d["missing"], "accept.submitted") {
+		t.Fatalf("只在测试里订阅不能算生产接线：%v", d)
+	}
+	// 这一版的测试里确实有 Subscribe：它最容易把「测试里接过」当成「生产接上了」，
+	// 所以这里落一条记录，让闸比的是这一版的结论（否则会先报上一版记录的失效）。
+	if resp, out := h.do(t, http.MethodPost, "/api/artifacts/ad-traceback?pbc="+unit, map[string]any{
+		"caseId": "test-only-wiring", "expected": view["etag"],
+	}, RolePA); resp.StatusCode != http.StatusCreated || out["passed"] != false {
+		t.Fatalf("只有测试接线时反查不得通过：%d %v", resp.StatusCode, out)
+	}
+	if resp, out := h.do(t, http.MethodPost, "/api/units/"+unit+"/tag", nil, RoleSA); resp.StatusCode != http.StatusBadRequest ||
+		!strings.Contains(fmtOf(out["error"]), domain.CodeADTracebackBlocked) ||
+		!strings.Contains(fmtOf(out["error"]), "accept.submitted") {
+		t.Fatalf("只有测试接线时必须拦住打 tag 并点名主题：%d %v", resp.StatusCode, out)
+	}
+
+	// 恢复成干净的一版：反查通过、打 tag 放行。
+	seedInjectedHead(t, h, unit, withMigrations)
+	view = tracebackViewOf(t, h, unit, RolePA)
+	if d := tracebackDimOf(t, view, domain.ADTraceDimEvent); d["status"] != domain.ADTracebackOK {
+		t.Fatalf("恢复接线后事件维度应 ok：%v", d)
+	}
+	if resp, out := h.do(t, http.MethodPost, "/api/artifacts/ad-traceback?pbc="+unit, map[string]any{
+		"caseId": "restored", "expected": view["etag"],
+	}, RolePA); resp.StatusCode != http.StatusCreated || out["passed"] != true {
+		t.Fatalf("恢复后反查应通过：%d %v", resp.StatusCode, out)
+	}
+	if resp, out := h.do(t, http.MethodPost, "/api/units/"+unit+"/tag", nil, RoleSA); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("恢复后应能打 tag：%d %v", resp.StatusCode, out)
+	}
+}

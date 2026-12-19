@@ -147,6 +147,8 @@
   必须有 `Subscribe`，会让每一条跨单元事件都判缺失。
 - 代码里既没有 Publish 也没有 Subscribe 调用（这一版没有事件接线层）→ `unknown` 并写清
   「代码里没有可识别的 Publish / Subscribe 接线」，**不判成每条主题都缺接线**。
+  例外：这些调用**只出现在测试文件里**时不算「没有接线层」——测试里接过不算生产接上，
+  按缺 producer / consumer 判 `missing`（见第 10 节）。
 
 ### 3.6 数据库迁移（`migration`）
 
@@ -398,7 +400,81 @@ GET 视图里的 `gate` 比的是**落账的最后一条记录**与「现在」�
 | 摘掉打 tag 入口的反查闸 | `TestADTracebackTagGateLifecycle`：「没有反查记录时应拦打 tag 并点名：201 … tag:v1.0.0」；两个注入用例同样 201 放行 | 绿 |
 | 页面：把 `unknown` 的色调改成通过色 | `状态文案与色调：unknown 不等于 ok`（`# fail 1`） | `# pass 46 / # fail 0` |
 
-## 10. 本阶段没验证的
+## 10. 注释与测试文件
+
+抽取层拿到的是一版代码的文件树（字符串），不是编译器产物。所以「真的接上了」这件事
+必须先自己判：**注释掉的注册不是注册，测试里的接线不是生产接线**。
+
+### 10.1 先剥注释，再跑正则
+
+`adTraceStripComments` 在跑任何一条正则之前，把注释字符逐个换成空格、换行原样保留，
+然后才交给既有的 `mux.HandleFunc`、`bus.Subscribe/Publish`、`create table`、`@Mapping`
+等正则——**口径一个字都没改**，只是不再把注释里的字面量当成代码。
+
+| 语言 | 剥什么 | 保留什么 |
+|---|---|---|
+| Go | `//` 到行尾、`/* … */` | `"…"` 与 `` `…` `` 里的内容（URL 的 `http://`、正则里的 `//`） |
+| Java | `//` 到行尾、`/* … */` | `"…"`、`'c'`、文本块 `"""…"""` |
+| SQL | `--` 到行尾、`/* … */` | `'…'` 与 `"…"` 里的内容 |
+
+三条实现约束：
+
+- **字符位置不变**：注释字符替换成空格，行号与行内偏移和原文一一对应，落点位置仍能
+  指回原文件；未闭合的块注释剥到文件末尾（注释没写完更不是接线）。
+- **字符串里的 `//` 不是注释**：`const docsURL = "http://example.com/a//b"` 这类行
+  原样保留，否则它后面的注册会被一并剥掉，路由反而误判成缺失。有用例钉住这一条。
+- **只认本语言的写法**：Go / Java 的 `--` 不是注释，SQL 的 `//` 也不是——按扩展名选。
+
+注释被剥掉之后，「只剩注释」的写法自然落到缺失：`// mux.HandleFunc("POST /api/accept")`
+不再被路由正则命中，判 `missing`；`-- CREATE TABLE audit_extra (...)` 不再被建表正则命中，
+**不会**被判成越界写库（此前一句注释就能让反查挡住打 tag，是反方向的误判）。
+
+错误码的「含义」仍从原文注释取（`materialsFromComments`）：常量本身在剥过注释的行上认，
+含义读原文的上一行——两份文本逐行对齐，不会把注掉的常量当常量，也不会丢含义。
+
+### 10.2 测试文件不算接线证据
+
+判据只看路径（`adTraceIsTestFile`）：
+
+| 判成测试资产 | 例子 |
+|---|---|
+| Go | `*_test.go` |
+| Java | `*Test.java` / `*Tests.java` / `*IT.java` |
+| JS / TS | `*.test.js` / `*.test.ts` / `*.test.jsx` / `*.test.tsx` / `*.spec.js` / `*.spec.ts` |
+| 路径段 | `test/`、`tests/`、`testdata/`、`__tests__/`（含 `src/test/java/…`） |
+
+测试资产里**不算接线**的：路由注册、发布 / 订阅、建表 / 改表、事务边界、鉴权落点。
+**仍照常读**的：结构体与字段（`json` tag，字段比对要用）、常量（主题 / 错误码 / 状态值，
+它们被生产代码引用，值本身与文件是不是测试无关）。
+
+为什么必须区分：生成的 Go 工程里 `interfaces/events/bus_test.go` 本来就有
+`bus.Subscribe(topic, …)`，`router_test.go` 会真的发请求、`app/gateway_test.go` 会建
+内存仓储。把测试里接过、测过当成生产接上了，等于让「只在测试里注册」通过交付闸——
+而发布出去的是生产代码。
+
+**「只在测试里接过」不等于「判不了」**：事件维区分两件事——
+
+- 生产代码里一次 Publish / Subscribe 都没有、测试里也没有 → 这一版没有事件接线层，记
+  `unknown` 并写清缺哪类证据；
+- 生产代码里没有、**测试里出现过** → 测试里接过不算生产接上，落到逐主题比对，按要求
+  的一侧判 `missing`（点名 producer / consumer）。
+
+第二种情况如果退化成「判不了」，删掉生产接线只留测试接线就又能通过交付闸了。
+
+### 10.3 用例与反向对照
+
+- 领域层 `TestADTracebackIgnoresComments`：Go 行注释路由、Go 块注释路由、Java 只剩注释
+  的 `@PostMapping`、注释掉唯一订阅、SQL 行注释里的建表（并加一句「同一段改成真建表必须
+  判多余」的对照）、字符串 URL 里的 `//` 不算注释。
+- 领域层 `TestADTracebackIgnoresTestFiles`：生产接线删掉只剩 `events_test.go`、生产路由
+  删掉只剩 `router_test.go`、`test/fixtures/schema.sql` 不算迁移层。
+- HTTP 层 `TestADTracebackIgnoresCommentedAndTestOnlyWiring`：注释掉订阅 → 事件缺 consumer
+  → 落记录 `passed=false` → 打 tag 400 点名 `accept.submitted`；同一版的 SQL 注释建表
+  不被判成越界写库；只留测试接线仍被拦；恢复后 `passed=true`、tag 201。
+- 反向对照：把 `adTraceStripComments` 换成原文（不剥注释），上述注释用例全部变红；把
+  `adTraceIsTestFile` 过滤去掉，三条测试文件用例全部变红。恢复后全绿。
+
+## 11. 本阶段没验证的
 
 - **没有真实模型凭据**：反查的对象是夹具里生成的代码。真实模型的代码风格（不同的路由
   写法、框架、分层）会让部分抽取认不出来——那些情况一律落 `unknown`（判不了），不会
