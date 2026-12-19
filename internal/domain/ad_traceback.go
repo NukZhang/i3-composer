@@ -297,6 +297,136 @@ var adTraceSQLKeywords = map[string]bool{
 	"index": true, "foreign": true, "check": true, "create": true,
 }
 
+// ---------- 注释与测试文件：什么叫「真的接上了」 ----------
+
+// adTraceStripComments 把源码里的注释换成空格，供后续正则照常匹配。
+//
+// 为什么必须在抽取前剥：注释掉的注册不是注册。`// mux.HandleFunc(...)`、被
+// `/* */` 包住的路由、`// @PostMapping(...)`、SQL 里 `-- CREATE TABLE ...`
+// 都是「没接上」，原文匹配会把它们当成接上了，交付闸就被一句注释骗过去。
+//
+// 三条约束：
+//   - 字符位置不变：注释字符逐个换成空格、换行原样保留，于是行号与行内偏移和原文
+//     一一对应（materialsFromComments 还要按行回读原注释来取错误码含义）；
+//   - 字符串字面量不剥：Go / Java 的 `"…"`、Go 的 “ `…` “、Java 的 `'c'` 与文本块
+//     `"""…"""`、SQL 的 `'…'` 与 `"…"` 里的 `//`（例如 URL）不是注释；
+//   - 只认本语言的写法：Go / Java 用 `//` 与 `/* */`，SQL 用 `--` 与 `/* */`。
+func adTraceStripComments(body, lang string) string {
+	if body == "" {
+		return body
+	}
+	out := []byte(body)
+	blank := func(i int) { out[i] = ' ' }
+	lineComment := "//"
+	if lang == "sql" {
+		lineComment = "--"
+	}
+	for i := 0; i < len(body); {
+		rest := body[i:]
+		switch {
+		case strings.HasPrefix(rest, lineComment):
+			for i < len(body) && body[i] != '\n' {
+				blank(i)
+				i++
+			}
+		case strings.HasPrefix(rest, "/*"):
+			// 块注释一直剥到 `*/`（未闭合时剥到文件末尾）：注释没写完更不是接线。
+			blank(i)
+			blank(i + 1)
+			i += 2
+			for i < len(body) {
+				if strings.HasPrefix(body[i:], "*/") {
+					blank(i)
+					blank(i + 1)
+					i += 2
+					break
+				}
+				if body[i] != '\n' {
+					blank(i)
+				}
+				i++
+			}
+		case lang == "java" && strings.HasPrefix(rest, `"""`):
+			// Java 文本块：整段当字符串，里面的 `//` 与 `/*` 都不是注释。
+			i += 3
+			for i < len(body) {
+				if strings.HasPrefix(body[i:], `"""`) {
+					i += 3
+					break
+				}
+				i++
+			}
+		case body[i] == '"' || body[i] == '\'' || (lang == "go" && body[i] == '`'):
+			quote := body[i]
+			i++
+			for i < len(body) {
+				if body[i] == '\\' && quote != '`' {
+					i += 2
+					continue
+				}
+				if body[i] == quote {
+					i++
+					break
+				}
+				i++
+			}
+		default:
+			i++
+		}
+	}
+	return string(out)
+}
+
+// adTraceIsTestFile 判一个文件是不是测试资产：测试里的接线不算生产接线。
+//
+// 判据只看路径，不猜内容：
+//   - Go：`*_test.go`；
+//   - Java：`*Test.java` / `*Tests.java` / `*IT.java`（Maven / Gradle 的默认测试命名）；
+//   - 任一路径段是 `test` / `tests` / `testdata` / `__tests__`（含 `src/test/java`）。
+//
+// 为什么必须排除：生成的 Go 工程里 `interfaces/events/bus_test.go` 本来就有
+// `bus.Subscribe(topic, …)`，`router_test.go` 会真的发请求。把测试里接过、测过
+// 当成生产接上了，等于让「只在测试里注册」通过交付闸——而发布出去的是生产代码。
+func adTraceIsTestFile(path string) bool {
+	segments := strings.Split(strings.ToLower(strings.ReplaceAll(path, "\\", "/")), "/")
+	base := segments[len(segments)-1]
+	switch {
+	case strings.HasSuffix(base, "_test.go"),
+		strings.HasSuffix(base, "test.java"),
+		strings.HasSuffix(base, "tests.java"),
+		strings.HasSuffix(base, "it.java"),
+		// JS / TS 测试：生成器目前不产，但页面侧演示稿里的 res.test.js 是测试资产，
+		// 判据按扩展名一次写全，免得下次补前端生成物时漏掉。
+		strings.HasSuffix(base, ".test.js"),
+		strings.HasSuffix(base, ".test.ts"),
+		strings.HasSuffix(base, ".test.jsx"),
+		strings.HasSuffix(base, ".test.tsx"),
+		strings.HasSuffix(base, ".spec.js"),
+		strings.HasSuffix(base, ".spec.ts"):
+		return true
+	}
+	for _, seg := range segments[:len(segments)-1] {
+		switch seg {
+		case "test", "tests", "testdata", "__tests__":
+			return true
+		}
+	}
+	return false
+}
+
+// adTraceLangOf 按扩展名定注释写法；认不出的扩展名按 Go 处理（`//` 最常见，
+// 且这些文件本来也不会进路由 / 接线抽取）。
+func adTraceLangOf(path string) string {
+	switch {
+	case strings.HasSuffix(path, ".sql"):
+		return "sql"
+	case strings.HasSuffix(path, ".java"):
+		return "java"
+	default:
+		return "go"
+	}
+}
+
 // adTraceCode 是抽取结果（一次算好，各维度共用）。
 type adTraceCode struct {
 	consts    map[string]string           // 常量名 → 字符串值
@@ -316,6 +446,15 @@ type adTraceCode struct {
 	deps      map[string][]ADCodeLocation // 被引用的单元 → 位置
 	auth      []ADCodeLocation
 	hasSQL    bool
+	// eventWiring 记「生产代码里出现过 Publish / Subscribe 调用」。
+	// 判「这一版有没有事件接线层」要用它，不能用最终命中的主题数——把最后一条接线
+	// 注释掉之后，调用仍在（被剥成空格）只是没接上，这与「这一版没有事件层」是两回事，
+	// 不能混成同一个「判不了」。
+	eventWiring bool
+	// testEventWiring 记「只有测试文件里出现过 Publish / Subscribe 调用」。
+	// 测试里接过不算生产接上；它与「这一版根本没有事件层」也不是一回事：
+	// 前者要按缺 consumer / producer 判，后者才记判不了。见 docs/ad-traceback.md「注释与测试文件」。
+	testEventWiring bool
 }
 
 func adTraceExtract(code map[string]string) adTraceCode {
@@ -329,7 +468,12 @@ func adTraceExtract(code map[string]string) adTraceCode {
 		states: map[string][]ADCodeLocation{}, deps: map[string][]ADCodeLocation{},
 	}
 	for _, path := range sortedKeysOf(code) {
-		body := code[path]
+		// 先剥注释再跑正则：注释掉的注册不是注册（见 adTraceStripComments）。
+		// 字符位置不变，所以落点行号与原文一致；materialsFromComments 仍读原文取注释含义。
+		raw := code[path]
+		body := adTraceStripComments(raw, adTraceLangOf(path))
+		// 测试资产里的接线不算生产接线；常量与结构体（字段比对要用）照常读。
+		wiring := !adTraceIsTestFile(path)
 		loc := func(symbol, kind string) ADCodeLocation {
 			return ADCodeLocation{File: path, Symbol: symbol, Kind: kind}
 		}
@@ -342,11 +486,11 @@ func adTraceExtract(code map[string]string) adTraceCode {
 		}
 		switch {
 		case strings.HasSuffix(path, ".go"):
-			out.collectGo(path, body, loc)
+			out.collectGo(path, body, wiring, loc)
 		case strings.HasSuffix(path, ".java"):
-			out.collectJava(path, body, loc)
+			out.collectJava(path, body, wiring, loc)
 		case strings.HasSuffix(path, ".sql"):
-			out.collectSQL(body, loc)
+			out.collectSQL(body, wiring, loc)
 		}
 		if strings.HasSuffix(path, "go.mod") {
 			out.deps["go.mod"] = append(out.deps["go.mod"], loc("go.mod", ADTraceLocDependency))
@@ -360,11 +504,19 @@ func adTraceExtract(code map[string]string) adTraceCode {
 //
 // 只认紧挨着的上一行注释；隔了空行或别的语句就不收——把远处的注释当含义，
 // 会让「码存在但含义对不上」判成对上了。
+//
+// 常量本身在**剥过注释**的行上认（注释掉的常量不是常量），含义仍从原文的注释行取：
+// 剥注释时字符位置不变，两份文本逐行对齐，不会把上一行注释错配到下一行。
 func (out *adTraceCode) materialsFromComments(code map[string]string) {
 	for _, path := range sortedKeysOf(code) {
-		lines := strings.Split(code[path], "\n")
-		for i, line := range lines {
-			m := adTraceConstRe.FindStringSubmatch(line)
+		raw := code[path]
+		lines := strings.Split(raw, "\n")
+		stripped := strings.Split(adTraceStripComments(raw, adTraceLangOf(path)), "\n")
+		for i := range lines {
+			if i >= len(stripped) {
+				break
+			}
+			m := adTraceConstRe.FindStringSubmatch(stripped[i])
 			if m == nil {
 				continue
 			}
@@ -419,10 +571,19 @@ func adTraceCommentText(line string) (string, bool) {
 	return "", false
 }
 
-func (out *adTraceCode) collectGo(path, body string, loc func(symbol, kind string) ADCodeLocation) {
-	for _, m := range adTraceGoRouteRe.FindAllStringSubmatch(body, -1) {
-		key := adTraceAPIKey(m[1])
-		out.routes[key] = append(out.routes[key], loc(key, ADTraceLocRoute))
+// collectGo 收 Go 文件的接线。wiring=false 表示这是测试资产：结构体与字段照读
+// （DTO 比对要用），但路由、发布/订阅、事务、鉴权落点不算数——测试里的注册不是生产接线。
+//
+// 测试文件里认到事件调用会记一笔（testEventWiring）：它让「只在测试里接过」与
+// 「这一版根本没有事件层」区分得开，前者要按缺失判，后者才记判不了。
+// 路由不需要这一笔：契约声明的接口在代码里找不到就是缺失，与有没有测试无关。
+// 见 docs/ad-traceback.md「注释与测试文件」。
+func (out *adTraceCode) collectGo(path, body string, wiring bool, loc func(symbol, kind string) ADCodeLocation) {
+	if wiring {
+		for _, m := range adTraceGoRouteRe.FindAllStringSubmatch(body, -1) {
+			key := adTraceAPIKey(m[1])
+			out.routes[key] = append(out.routes[key], loc(key, ADTraceLocRoute))
+		}
 	}
 	for _, m := range adTraceGoStructRe.FindAllStringSubmatchIndex(body, -1) {
 		name := body[m[2]:m[3]]
@@ -438,6 +599,14 @@ func (out *adTraceCode) collectGo(path, body string, loc func(symbol, kind strin
 	for _, m := range adTraceGoImportRe.FindAllStringSubmatch(body, -1) {
 		out.deps[m[1]] = append(out.deps[m[1]], loc(m[1], ADTraceLocDependency))
 	}
+	if !wiring {
+		// 测试资产：生产接线不算上，但要记下「测试里出现过事件调用」——
+		// 它让「只有测试里接过」与「这一版没有事件层」区分得开。
+		if adTracePublishRe.MatchString(body) || adTraceSubscribeRe.MatchString(body) {
+			out.testEventWiring = true
+		}
+		return
+	}
 	out.collectWiring(body, loc)
 	if adTraceTxRe.MatchString(body) {
 		out.tx = append(out.tx, loc("transaction", ADTraceLocTransaction))
@@ -449,21 +618,23 @@ func (out *adTraceCode) collectGo(path, body string, loc func(symbol, kind strin
 	}
 }
 
-func (out *adTraceCode) collectJava(path, body string, loc func(symbol, kind string) ADCodeLocation) {
-	for _, m := range adTraceJavaRouteRe.FindAllStringSubmatch(body, -1) {
-		key := adTraceAPIKey(m[1] + " " + m[2])
-		out.routes[key] = append(out.routes[key], loc(key, ADTraceLocRoute))
-	}
-	// Spring 控制器：类级 @RequestMapping 是前缀，方法级注解是相对路径。
-	// 只在没有 Route 表的文件里按前缀拼：Route 表那套已经带全路径，重复拼会造出假接口。
-	if !strings.Contains(body, "new Route(") {
-		base := ""
-		if m := adTraceJavaBaseRe.FindStringSubmatch(body); m != nil {
-			base = strings.TrimRight(strings.TrimSpace(m[1]), "/")
-		}
-		for _, m := range adTraceJavaMountRe.FindAllStringSubmatch(body, -1) {
-			key := adTraceAPIKey(strings.ToUpper(m[1]) + " " + base + strings.TrimSpace(m[2]))
+func (out *adTraceCode) collectJava(path, body string, wiring bool, loc func(symbol, kind string) ADCodeLocation) {
+	if wiring {
+		for _, m := range adTraceJavaRouteRe.FindAllStringSubmatch(body, -1) {
+			key := adTraceAPIKey(m[1] + " " + m[2])
 			out.routes[key] = append(out.routes[key], loc(key, ADTraceLocRoute))
+		}
+		// Spring 控制器：类级 @RequestMapping 是前缀，方法级注解是相对路径。
+		// 只在没有 Route 表的文件里按前缀拼：Route 表那套已经带全路径，重复拼会造出假接口。
+		if !strings.Contains(body, "new Route(") {
+			base := ""
+			if m := adTraceJavaBaseRe.FindStringSubmatch(body); m != nil {
+				base = strings.TrimRight(strings.TrimSpace(m[1]), "/")
+			}
+			for _, m := range adTraceJavaMountRe.FindAllStringSubmatch(body, -1) {
+				key := adTraceAPIKey(strings.ToUpper(m[1]) + " " + base + strings.TrimSpace(m[2]))
+				out.routes[key] = append(out.routes[key], loc(key, ADTraceLocRoute))
+			}
 		}
 	}
 	for _, m := range adTraceJavaRecordRe.FindAllStringSubmatch(body, -1) {
@@ -472,6 +643,12 @@ func (out *adTraceCode) collectJava(path, body string, loc func(symbol, kind str
 		out.addDTO(name, loc)
 		// record 的字段是构造参数；这里不比字段（Java 侧字段与 AD 摘要没有稳定对应），
 		// 字段维度对 Java 记判不了，见 docs/ad-traceback.md。
+	}
+	if !wiring {
+		if adTracePublishRe.MatchString(body) || adTraceSubscribeRe.MatchString(body) {
+			out.testEventWiring = true
+		}
+		return
 	}
 	out.collectWiring(body, loc)
 	if adTraceTxRe.MatchString(body) {
@@ -493,13 +670,18 @@ func (out *adTraceCode) addDTO(ident string, loc func(symbol, kind string) ADCod
 
 // collectWiring 收发布与订阅接线。参数既可能是字面量也可能是常量名：
 // 常量名能解析就解析，解析不到就跳过——认不出来的接线不算证据。
+//
+// 认出来的主题进 pub / sub；只要出现过 Publish / Subscribe 调用就记 eventWiring，
+// 主题认不出也算「这一版有接线层」（否则会把它误判成「这类代码没有事件层」）。
 func (out *adTraceCode) collectWiring(body string, loc func(symbol, kind string) ADCodeLocation) {
 	for _, m := range adTracePublishRe.FindAllStringSubmatch(body, -1) {
+		out.eventWiring = true
 		if topic := out.topicOf(m[1]); topic != "" {
 			out.pub[topic] = append(out.pub[topic], loc(topic, ADTraceLocPublisher))
 		}
 	}
 	for _, m := range adTraceSubscribeRe.FindAllStringSubmatch(body, -1) {
+		out.eventWiring = true
 		if topic := out.topicOf(m[1]); topic != "" {
 			out.sub[topic] = append(out.sub[topic], loc(topic, ADTraceLocSubscriber))
 		}
@@ -521,7 +703,12 @@ func (out *adTraceCode) topicOf(token string) string {
 	return ""
 }
 
-func (out *adTraceCode) collectSQL(body string, loc func(symbol, kind string) ADCodeLocation) {
+// collectSQL 收建表 / 改表语句。wiring=false 表示测试资产：它既不算接线，
+// 也不算「这一版有迁移」——测试里的 DDL 不发布。
+func (out *adTraceCode) collectSQL(body string, wiring bool, loc func(symbol, kind string) ADCodeLocation) {
+	if !wiring {
+		return
+	}
 	out.hasSQL = true
 	for _, m := range adTraceCreateTable.FindAllStringSubmatchIndex(body, -1) {
 		name := adTracePlainTableName(body[m[2]:m[3]])
@@ -1187,13 +1374,19 @@ func adTraceEventDim(in ADTracebackInput, code adTraceCode, res *adTraceResult) 
 			n.pub = true
 		}
 	}
-	if len(need) == 0 && len(code.pub)+len(code.sub) == 0 {
+	if len(need) == 0 && !code.eventWiring {
 		d.Reason = "契约没有声明事件，代码里也没有发布/订阅接线，判不了"
 		return d.finalize()
 	}
-	// 代码里既没有 Publish 也没有 Subscribe 调用：这一版代码没有事件接线层，
-	// 不能把它判成「每条主题都缺接线」。判不了并说清缺哪一侧证据。
-	if len(code.pub)+len(code.sub) == 0 {
+	// 生产代码里一次 Publish / Subscribe 都没有：
+	//   - 测试里也没有 → 这一版没有事件接线层，判不了并说清缺哪类证据；
+	//   - 测试里有（code.testEventWiring）→ 测试里接过不算生产接上，落到下面的逐主题
+	//     比对按缺 producer / consumer 判。不能因为测试里出现过一次 Subscribe 就当成
+	//     「这一版没有事件层」，那样删掉生产接线只留测试接线照样能通过。
+	//
+	// 判据是「有没有出现过调用」而不是「有没有认出主题」：主题常量的值认不出来时，
+	// 接线层仍然存在，只是那一条没法核对——它与「没有事件层」不是一回事。
+	if !code.eventWiring && !code.testEventWiring {
 		d.Reason = "代码里没有可识别的 Publish / Subscribe 接线（这一版代码没有事件接线层），发布与消费判不了"
 		return d.finalize()
 	}

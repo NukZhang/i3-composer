@@ -612,3 +612,201 @@ func tracebackExtraRowOf(t *testing.T, tr ADTraceback, obj string) ADTracebackRo
 	t.Fatalf("矩阵里没有多余行 %s：%+v", obj, tr.Rows)
 	return ADTracebackRow{}
 }
+
+// TestADTracebackIgnoresComments 守「注释掉的注册不是注册」：
+//
+// 抽取前先剥注释，四种写法各一条（Go 行注释、Go 块注释、Java 注解注释、SQL 行注释），
+// 外加「字符串字面量里的 // 不是注释」与「测试文件不算生产接线」两条反向保护。
+// 交付闸比的是生产代码里真的挂上/真的接上的东西；一句注释就能让它判绿或判「越界写库」，
+// 等于把核心判据做弱。
+func TestADTracebackIgnoresComments(t *testing.T) {
+	t.Run("Go 行注释掉的路由 → missing（不是 ok）", func(t *testing.T) {
+		code := tracebackCode()
+		code["interfaces/httpapi/router.go"] = `package httpapi
+
+import "net/http"
+
+func NewRouter() *http.ServeMux {
+	mux := http.NewServeMux()
+	// mux.HandleFunc("POST /api/accept", func(w http.ResponseWriter, _ *http.Request) {})
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {})
+	return mux
+}
+`
+		tr := BuildADTraceback(tracebackInput(tracebackContract(), code, tracebackTest()))
+		d := tracebackDimOf(tr, ADTraceDimRoute)
+		if d.Status != ADTracebackMissing || !containsStringForTest(d.Missing, "POST /api/accept") {
+			t.Fatalf("注释掉的路由不能算接上：%+v", d)
+		}
+		if tr.Passed {
+			t.Fatal("路由只在注释里时不得通过")
+		}
+	})
+	t.Run("Go 块注释掉的路由 → missing", func(t *testing.T) {
+		code := tracebackCode()
+		code["interfaces/httpapi/router.go"] = `package httpapi
+
+import "net/http"
+
+func NewRouter() *http.ServeMux {
+	mux := http.NewServeMux()
+	/*
+	mux.HandleFunc("POST /api/accept", func(w http.ResponseWriter, _ *http.Request) {})
+	*/
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {})
+	return mux
+}
+`
+		tr := BuildADTraceback(tracebackInput(tracebackContract(), code, tracebackTest()))
+		if d := tracebackDimOf(tr, ADTraceDimRoute); d.Status != ADTracebackMissing {
+			t.Fatalf("/* */ 里的路由不能算接上：%+v", d)
+		}
+	})
+	t.Run("Java 只剩注释的 @PostMapping → missing", func(t *testing.T) {
+		code := tracebackCode()
+		delete(code, "interfaces/httpapi/router.go")
+		code["interfaces/httpapi/AcceptController.java"] = `package demo;
+
+public class AcceptController {
+	// @PostMapping("/api/accept")
+	public String accept() { return "ok"; }
+}
+`
+		tr := BuildADTraceback(tracebackInput(tracebackContract(), code, tracebackTest()))
+		d := tracebackDimOf(tr, ADTraceDimRoute)
+		if d.Status != ADTracebackMissing || !containsStringForTest(d.Missing, "POST /api/accept") {
+			t.Fatalf("注释掉的 Spring 映射不能算挂上：%+v", d)
+		}
+	})
+	t.Run("注释掉唯一的订阅接线 → 事件缺 consumer，不是判不了", func(t *testing.T) {
+		code := tracebackCode()
+		code["interfaces/events/events.go"] = `package events
+
+const TopicAcceptSubmitted = "accept.submitted"
+
+func wire(bus *Bus) {
+	// _ = bus.Subscribe(TopicAcceptSubmitted, func(any) error { return nil })
+	_ = bus.Publish(TopicAcceptSubmitted, nil)
+}
+`
+		tr := BuildADTraceback(tracebackInput(tracebackContract(), code, tracebackTest()))
+		d := tracebackDimOf(tr, ADTraceDimEvent)
+		if d.Status != ADTracebackMissing || !containsStringForTest(d.Missing, "accept.submitted") {
+			t.Fatalf("注释掉的订阅不能算接上：%+v", d)
+		}
+		if tr.Passed {
+			t.Fatal("只有发布没有消费时不得通过")
+		}
+	})
+	t.Run("SQL 行注释里的建表 → 不算多余表", func(t *testing.T) {
+		code := tracebackCode()
+		code["db/migration/V002__extra.sql"] = `-- CREATE TABLE IF NOT EXISTS audit_extra (
+--   id BIGINT PRIMARY KEY
+-- );
+`
+		tr := BuildADTraceback(tracebackInput(tracebackContract(), code, tracebackTest()))
+		d := tracebackDimOf(tr, ADTraceDimMigration)
+		if containsStringForTest(d.Extra, "audit_extra") {
+			t.Fatalf("注释里的建表不能判成越界写库：%+v", d)
+		}
+		for _, row := range tr.Rows {
+			if containsStringForTest(row.TableIDs, "audit_extra") {
+				t.Fatalf("注释里的表不该进入矩阵：%+v", row)
+			}
+		}
+		// 同一条注释改成真建表：必须判多余。这一句是上一条的对照——证明上面
+		// 不是「这条 SQL 根本没被读到」而是「注释被剥掉了」。
+		code["db/migration/V002__extra.sql"] = "CREATE TABLE IF NOT EXISTS audit_extra (\n  id BIGINT PRIMARY KEY\n);\n"
+		tr = BuildADTraceback(tracebackInput(tracebackContract(), code, tracebackTest()))
+		if d := tracebackDimOf(tr, ADTraceDimMigration); d.Status != ADTracebackExtra || !containsStringForTest(d.Extra, "audit_extra") {
+			t.Fatalf("真建表必须判越界写库：%+v", d)
+		}
+	})
+	t.Run("字符串字面量里的 // 不是注释（URL 照常保留）", func(t *testing.T) {
+		code := tracebackCode()
+		// 真实路由放在一行字符串常量之后：若把字符串里的 // 当注释，这一行后面的
+		// 注册会被一并剥掉，路由就会误判成缺失。
+		code["interfaces/httpapi/router.go"] = `package httpapi
+
+import "net/http"
+
+const docsURL = "http://example.com/api//accept"
+
+func NewRouter() *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/accept", func(w http.ResponseWriter, _ *http.Request) {})
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {})
+	return mux
+}
+`
+		tr := BuildADTraceback(tracebackInput(tracebackContract(), code, tracebackTest()))
+		if d := tracebackDimOf(tr, ADTraceDimRoute); d.Status != ADTracebackOK {
+			t.Fatalf("URL 里的 // 不能当注释剥掉后面的注册：%+v", d)
+		}
+	})
+}
+
+// TestADTracebackIgnoresTestFiles 守「测试文件不算生产接线」：
+//
+// 生成的 Go 工程里 events 的测试本来就有 bus.Subscribe、router 的测试会真的发请求。
+// 生产接线删掉、只剩测试里接过时，反查必须判缺 consumer / 缺路由，而不是通过。
+func TestADTracebackIgnoresTestFiles(t *testing.T) {
+	t.Run("生产接线删掉、只有 events_test.go 里有 Subscribe → 事件缺消费者，不通过", func(t *testing.T) {
+		code := tracebackCode()
+		delete(code, "interfaces/events/events.go")
+		code["interfaces/events/events_test.go"] = `package events
+
+import "testing"
+
+func TestWire(t *testing.T) {
+	bus := NewBus()
+	_ = bus.Subscribe("accept.submitted", func(any) error { return nil })
+	_ = bus.Publish("accept.submitted", nil)
+}
+`
+		tr := BuildADTraceback(tracebackInput(tracebackContract(), code, tracebackTest()))
+		d := tracebackDimOf(tr, ADTraceDimEvent)
+		if d.Status != ADTracebackMissing || !containsStringForTest(d.Missing, "accept.submitted") {
+			t.Fatalf("测试里的订阅不能当生产接线，应判缺消费者：%+v", d)
+		}
+		if tr.Passed {
+			t.Fatal("只有测试里接过时不得通过")
+		}
+	})
+	t.Run("生产路由删掉、只有 router_test.go 里注册 → 路由缺失", func(t *testing.T) {
+		code := tracebackCode()
+		code["interfaces/httpapi/router.go"] = `package httpapi
+
+import "net/http"
+
+func NewRouter() *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {})
+	return mux
+}
+`
+		code["interfaces/httpapi/router_test.go"] = `package httpapi
+
+import "net/http"
+
+func registerInTest(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/accept", func(w http.ResponseWriter, _ *http.Request) {})
+}
+`
+		tr := BuildADTraceback(tracebackInput(tracebackContract(), code, tracebackTest()))
+		d := tracebackDimOf(tr, ADTraceDimRoute)
+		if d.Status != ADTracebackMissing || !containsStringForTest(d.Missing, "POST /api/accept") {
+			t.Fatalf("测试里注册的路由不能算挂上：%+v", d)
+		}
+	})
+	t.Run("测试目录下的 SQL 不算迁移层", func(t *testing.T) {
+		code := tracebackCode()
+		delete(code, "db/migration/V001__init.sql")
+		code["test/fixtures/schema.sql"] = "CREATE TABLE IF NOT EXISTS acceptance (\n  id BIGINT PRIMARY KEY,\n  state VARCHAR(32) NOT NULL\n);\n"
+		tr := BuildADTraceback(tracebackInput(tracebackContract(), code, tracebackTest()))
+		d := tracebackDimOf(tr, ADTraceDimMigration)
+		if d.Status == ADTracebackOK || containsStringForTest(d.Extra, "acceptance") {
+			t.Fatalf("测试夹具里的建表不能算生产迁移：%+v", d)
+		}
+	})
+}
