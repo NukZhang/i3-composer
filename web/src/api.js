@@ -732,6 +732,15 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ caseId, note, expected, judgments }),
     }),
+  // 构建后反查（Gitee #IL48ZS T12）：GET 现算证据矩阵，POST 只落案例与备注。
+  // 矩阵、计数与结论由服务端重算；请求体里写 passed / counts 也不会被采信。
+  adTraceback: (pbc, signal) =>
+    request('/api/artifacts/ad-traceback' + q(pbc), { signal, cache: 'no-store' }),
+  recordADTraceback: (pbc, expected, caseId, note) =>
+    request('/api/artifacts/ad-traceback' + q(pbc), {
+      method: 'POST',
+      body: JSON.stringify({ caseId, note, expected }),
+    }),
   // 分阶段架构设计（Gitee #IL48ZS T3 / P4）：启动 / 读取 / 取消 / 差异预览。
   startDesignRun: (project, body) =>
     request('/api/projects/' + encodeURIComponent(project) + '/design/runs', postJSON(body || {})),

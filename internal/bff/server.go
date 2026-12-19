@@ -405,6 +405,10 @@ func (s *Server) Handler() http.Handler {
 	// 程序项由服务端自己跑，请求体只带评审判断；分数/摘要/独立性一律从服务端读。
 	m.HandleFunc("GET /api/artifacts/ad-evaluation", s.wrap(s.adEvaluationView))
 	m.HandleFunc("POST /api/artifacts/ad-evaluation", s.wrap(s.adEvaluationRecord))
+	// AD 构建后反查（Gitee #IL48ZS T12）：GET 现算证据矩阵，POST 落一条记录。
+	// 行、计数与结论一律服务端按已授权契约与这一版代码重算，请求体只带案例与备注。
+	m.HandleFunc("GET /api/artifacts/ad-traceback", s.wrap(s.adTracebackView))
+	m.HandleFunc("POST /api/artifacts/ad-traceback", s.wrap(s.adTracebackRecord))
 	m.HandleFunc("GET /api/facts", s.wrap(s.facts))
 	// v2.6：Agent 编排、构建、试跑、沉淀用例；知识库问题单
 	m.HandleFunc("PUT /api/agents/{id}/flow", s.wrap(s.agentFlow))

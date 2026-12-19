@@ -73,6 +73,10 @@ type View struct {
 	// adEvals 是本账上的 AD 评测重放（Gitee #IL48ZS T11）。与 adAuth 同理：
 	// 它是从同一批事实里算出来的派生结论，不序列化，旧账本字节不变。
 	adEvals *ADEvaluationView
+
+	// adTraces 是本账上的 AD 构建后反查重放（Gitee #IL48ZS T12）。与 adEvals 同理：
+	// 派生结论、不序列化，旧账本重放字节不变。
+	adTraces *ADTracebackView
 }
 
 type itemReviewTrack struct {
@@ -675,6 +679,13 @@ func Project(pbc string, facts []Fact) (*View, error) {
 		return nil, err
 	}
 	v.adEvals = evals
+	// 反查投影同理：读坏了要如实报，不能当成「没有反查」——那会把写坏的账本
+	// 读成「这一版还没查」，交付闸的拒绝理由就变成了一条假原因。
+	traces, err := ProjectADTracebacks(facts, pbc)
+	if err != nil {
+		return nil, err
+	}
+	v.adTraces = traces
 	return v, nil
 }
 
@@ -704,6 +715,20 @@ func (v *View) ADEvaluations() *ADEvaluationView {
 		return &ADEvaluationView{Records: []domain.ADEvaluation{}}
 	}
 	return v.adEvals
+}
+
+// ADTracebacks 取本账上的 AD 反查重放结果（Gitee #IL48ZS T12）。
+//
+// 永远返回非 nil：没有反查事实时是一份空历史（Records 为空切片），
+// 交付闸据此判「没有反查记录」。
+func (v *View) ADTracebacks() *ADTracebackView {
+	if v == nil {
+		return &ADTracebackView{Records: []domain.ADTraceback{}}
+	}
+	if v.adTraces == nil {
+		return &ADTracebackView{Records: []domain.ADTraceback{}}
+	}
+	return v.adTraces
 }
 
 // LatestArtifactFactSeq 区分旧账本上可能同号的制品版本。

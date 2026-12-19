@@ -189,6 +189,14 @@ func (s *Server) tagUnit(w http.ResponseWriter, r *http.Request, c reqCtx) error
 			return fmt.Errorf("%w：验收项 %s 的修复正在执行，完成后再重验和打 tag", errBadRequest, c.ID)
 		}
 	}
+	// 3.5 构建后反查（Gitee #IL48ZS T12）：v2 单元的交付证据必须覆盖「已授权契约 vs
+	// 这一版代码」的逐条比对。判定在 domain.ADTracebackGate，这里只把结论翻成 400。
+	// 放在「已构建、测试全过」之后：反查比对的是这一版已构建的代码，不是草稿。
+	if domain.ParseKind(u.Kind) == domain.KindPBC {
+		if block := s.adTracebackTagBlock(r, v); block != nil {
+			return fmt.Errorf("%w：%s：%s，不能打 tag", errBadRequest, block.Code, block.Text)
+		}
+	}
 	// 4. 验收清单是 HEAD 这一版的，并且全验过。
 	//
 	// 模板占位或缺少验收条目的提交也可能通过机器测试，仍需检查真人验收。

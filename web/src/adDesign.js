@@ -1022,3 +1022,170 @@ export function reviewSubmittable(view, form) {
   }
   return { usable: true, reason: '' };
 }
+
+// ---------- 构建后反查（Gitee #IL48ZS T12） ----------
+//
+// 判定全部来自服务端 view（domain.BuildADTraceback 的矩阵）：行的状态、路由、
+// 维度结论与计数都不在这里重算。这里只做展示变换：分组、染色、把「判不了」
+// 摆成一句说清缺哪类证据的话。
+//
+// 一条硬规则：unknown 不是 ok。页面给 unknown 单独的灰色与文案，不并进「通过」。
+
+export const TRACEBACK_STATUS_LABELS = {
+  ok: '对得上',
+  missing: '缺失',
+  extra: '多余',
+  deviated: '偏离',
+  unverified: '未验证',
+  unknown: '判不了',
+};
+
+// 状态 → 标签色调。ok 绿、missing / deviated 红、extra 琥珀、unverified 橙、unknown 灰。
+const TRACEBACK_TONES = {
+  ok: 't-ok',
+  missing: 't-err',
+  extra: 't-warn',
+  deviated: 't-err',
+  unverified: 't-warn',
+  unknown: 't-gray',
+};
+
+export function tracebackStatusText(status) {
+  if (!status) return '判不了';
+  return TRACEBACK_STATUS_LABELS[status] || String(status);
+}
+
+export function tracebackTone(status) {
+  return TRACEBACK_TONES[status] || 't-gray';
+}
+
+// tracebackSummary 把反查视图摆成横幅：结论 / 计数 / 一句话。
+//
+// 计数直接取服务端 counts，不在这里累加行——两边各算一次就会出现「横幅说 3 条缺失、
+// 表里只有 2 行」这种对不上的画面。
+export function tracebackSummary(view) {
+  const v = view || null;
+  if (!v) {
+    return { known: false, state: '判不了', tone: 't-gray', counts: null, detail: '还没有反查结果' };
+  }
+  const counts = v.counts || null;
+  const gate = v.gate || {};
+  const passed = typeof gate.passed === 'boolean' ? gate.passed : !!v.passed;
+  let state = '不通过';
+  let tone = 't-err';
+  if (gate.applicable === false) {
+    state = '不适用';
+    tone = 't-gray';
+  } else if (passed) {
+    state = '通过';
+    tone = 't-ok';
+  } else if (counts && (counts.missing + counts.extra + counts.deviated + counts.unverified) === 0 && counts.unknown > 0) {
+    // 没有明确问题、但有判不了的格：那不是「不通过」，是「判不了」。
+    state = '判不了';
+    tone = 't-gray';
+  }
+  const parts = [];
+  if (counts) {
+    parts.push(`对得上 ${counts.ok || 0}`);
+    if (counts.missing) parts.push(`缺失 ${counts.missing}`);
+    if (counts.extra) parts.push(`多余 ${counts.extra}`);
+    if (counts.deviated) parts.push(`偏离 ${counts.deviated}`);
+    if (counts.unverified) parts.push(`未验证 ${counts.unverified}`);
+    if (counts.unknown) parts.push(`判不了 ${counts.unknown}`);
+  }
+  return {
+    known: true,
+    state,
+    tone,
+    counts,
+    passed,
+    code: gate.code || '',
+    detail: v.summary || parts.join(' · '),
+    gateDetail: gate.detail || '',
+  };
+}
+
+// tracebackDimensions 摆维度表：每维的状态、判不了的原因、问题对象与代码落点。
+export function tracebackDimensions(view) {
+  const dims = listOf(view && view.dimensions);
+  if (!dims.length) {
+    return { known: false, rows: [], text: '判不了：服务端没有给出维度结论' };
+  }
+  const rows = dims.map((d) => ({
+    key: d.key || '',
+    label: d.label || d.key || '',
+    status: d.status || 'unknown',
+    statusLabel: tracebackStatusText(d.status || 'unknown'),
+    tone: tracebackTone(d.status || 'unknown'),
+    reason: d.reason || '',
+    note: d.note || '',
+    compared: Number(d.compared || 0),
+    missing: listOf(d.missing),
+    extra: listOf(d.extra),
+    deviated: listOf(d.deviated),
+    unverified: listOf(d.unverified),
+    locations: listOf(d.locations).map((l) => ({
+      file: (l && l.file) || '',
+      symbol: (l && l.symbol) || '',
+      kind: (l && l.kind) || '',
+    })),
+  }));
+  const unknown = rows.filter((r) => r.status === 'unknown').length;
+  return { known: true, rows, unknown, text: `${rows.length} 个维度 · ${unknown} 维判不了` };
+}
+
+// tracebackRows 按需求分组摆证据矩阵。
+//
+// 分组口径与页面其它分区一致：有需求号的行按需求号排在一起；没挂需求的行
+// （多余的接口 / 表 / 主题）单独一组放到最后，标题说「未挂需求」——
+// 它们是「契约里没人认领」，不能混进需求行里冒充覆盖。
+export function tracebackRows(view) {
+  const rows = listOf(view && view.rows);
+  if (!rows.length) {
+    return { known: false, groups: [], text: '判不了：矩阵里没有可核对的条目' };
+  }
+  const byReq = new Map();
+  const order = [];
+  const orphan = [];
+  for (const r of rows) {
+    const row = {
+      requirementId: r.requirementId || '',
+      businessRuleIds: listOf(r.businessRuleIds),
+      aggregateId: r.aggregateId || '',
+      apiKeys: listOf(r.apiKeys),
+      eventTopics: listOf(r.eventTopics),
+      tableIds: listOf(r.tableIds),
+      codeLocations: listOf(r.codeLocations).map((l) => ({
+        file: (l && l.file) || '',
+        symbol: (l && l.symbol) || '',
+        kind: (l && l.kind) || '',
+      })),
+      runtimeAssertions: listOf(r.runtimeAssertions),
+      unverifiedAssertions: listOf(r.unverifiedAssertions),
+      status: r.status || 'unknown',
+      statusLabel: tracebackStatusText(r.status || 'unknown'),
+      tone: tracebackTone(r.status || 'unknown'),
+      route: r.route || '',
+      routeLabel: r.route === 'design' ? '回设计并重新授权' : r.route === 'development' ? '回开发' : '',
+      issues: listOf(r.issues).map((i) => ({
+        code: (i && i.code) || '',
+        path: (i && i.path) || '',
+        text: (i && i.text) || '',
+        hint: (i && i.hint) || '',
+      })),
+    };
+    if (!row.requirementId) {
+      orphan.push(row);
+      continue;
+    }
+    if (!byReq.has(row.requirementId)) {
+      byReq.set(row.requirementId, []);
+      order.push(row.requirementId);
+    }
+    byReq.get(row.requirementId).push(row);
+  }
+  const groups = order.map((id) => ({ requirementId: id, rows: byReq.get(id) }));
+  if (orphan.length) groups.push({ requirementId: '', title: '未挂需求', rows: orphan });
+  const bad = rows.filter((r) => (r.status || 'unknown') !== 'ok').length;
+  return { known: true, groups, text: `${rows.length} 行 · ${bad} 行不是 ok` };
+}
