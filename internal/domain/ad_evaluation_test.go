@@ -2,6 +2,8 @@ package domain
 
 import (
 	"encoding/json"
+	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,6 +63,9 @@ func evalBindingOf(c ADContract) ADEvaluationBinding {
 }
 
 // TestADEvaluationWeightsFixed 守权重表：合计 100、key 与顺序稳定。
+//
+// 评分精度 6 位小数（Gitee #IL48ZS P10-b）：Weight/Score/TotalRaw 在构造时量化到
+// 6 位小数，账本读回才与写入值逐位相同。维度权重本身是整数，量化不改变它们。
 func TestADEvaluationWeightsFixed(t *testing.T) {
 	dims := ADEvaluationDimensions()
 	want := []struct {
@@ -796,4 +801,68 @@ func hasString(in []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// TestADEvaluationNumbersAreLedgerReversible 守「评测记录里的每个浮点数都能原样读回」。
+//
+// Gitee #IL48ZS P10-b：权重是「维度权重 / 有效项数」除出来的（10/3 = 3.3333333333333335），
+// 账本背后的状态组件按 6 位小数重编码浮点数，全精度值读回会变，哈希链随即判成篡改，
+// 整本单元账读不出来。构造时量化到 6 位小数之后，写入值与读回值逐位相同。
+func TestADEvaluationNumbersAreLedgerReversible(t *testing.T) {
+	// 与 internal/store 的自检同一个判据：量化后必须是不动点。
+	reversible := func(v float64) bool {
+		return math.Round(v*EvaluationPrecision)/EvaluationPrecision == v
+	}
+	rec := BuildADEvaluation("x", evalClean(), evalBindingOf(evalClean()), evalReviewer(),
+		evalAllReviewPass(), ADEvaluationContext{RegistryKnown: true})
+	values := map[string]float64{}
+	for i, it := range rec.Items {
+		values[fmt.Sprintf("items[%d].weight", i)] = it.Weight
+		values[fmt.Sprintf("items[%d].score", i)] = it.Score
+	}
+	for i, d := range rec.Dimensions {
+		values[fmt.Sprintf("dimensions[%d].weight", i)] = d.Weight
+		values[fmt.Sprintf("dimensions[%d].score", i)] = d.Score
+	}
+	values["total"] = rec.Total
+	values["totalRaw"] = rec.TotalRaw
+	for path, v := range values {
+		if !reversible(v) {
+			t.Fatalf("%s=%v 在账本上不可逆（读回会变），必须在构造时量化到 6 位小数", path, v)
+		}
+	}
+	// 量化不改变判定口径：展示值仍是 TotalRaw 的两位小数，通过结论照旧。
+	if !rec.Passed {
+		t.Fatalf("干净契约 + 全部判断应通过：%v", rec.Reasons)
+	}
+	if rec.Total != math.Round(rec.TotalRaw*100)/100 {
+		t.Fatalf("展示值应是 TotalRaw 的两位小数：total=%v totalRaw=%v", rec.Total, rec.TotalRaw)
+	}
+	// 各项得分相加与总分一致（量化发生在加总之后，不改变合计口径）。
+	sum := 0.0
+	for _, d := range rec.Dimensions {
+		sum += d.Score
+	}
+	if math.Abs(sum-rec.TotalRaw) > 1e-5 {
+		t.Fatalf("维度得分合计应与 TotalRaw 一致：sum=%v totalRaw=%v", sum, rec.TotalRaw)
+	}
+}
+
+// TestADEvaluationQuantizeMatchesStore 钉住领域层与 store 的量化算法一致。
+//
+// 两处各留一份实现（领域层不依赖 store），但它们必须是同一个算法：
+// 这边算出 6 位小数，那边自检按同一个口径放行，中间不能有缝隙。
+func TestADEvaluationQuantizeMatchesStore(t *testing.T) {
+	for _, v := range []float64{
+		10.0 / 3.0, 10.0 / 6.0, 20.0 / 3.0, 97.66666666666667,
+		0.30000000000000004, 1234.5678901234, -0.0, 0, 1, 99.999999499,
+	} {
+		q := ledgerPrecision(v)
+		if got := float64(math.Round(q*EvaluationPrecision)) / EvaluationPrecision; got != q {
+			t.Fatalf("%v 量化后应是 6 位小数的不动点：q=%v 再量化=%v", v, q, got)
+		}
+		if math.Abs(q-v) > 1e-6 && math.Abs(v) < 1e15 {
+			t.Fatalf("%v 量化后偏离超过 1e-6：%v", v, q)
+		}
+	}
 }

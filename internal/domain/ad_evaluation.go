@@ -803,10 +803,46 @@ func BuildADEvaluation(unit string, c ADContract, binding ADEvaluationBinding, r
 	}
 	rec.Items = items
 	rec.Dimensions, rec.TotalRaw = adEvaluationScore(items)
+	// 评分精度 6 位小数（Gitee #IL48ZS P10-b）：权重按「维度权重 / 有效项数」除出来
+	// （10/3 = 3.3333333333333335），全精度值写进账本会被状态组件重编码成 3.333333，
+	// 读回哈希就对不上。这里在构造时量化到账本能原样读回的精度：结果稳定、可核对，
+	// 且 1e-6 以下的差别不改变判定（通过线 90，判定用 TotalRaw 同一个量化口径）。
+	// 账本侧另有写入口自检兜底，见 internal/store/numbers.go。
+	rec.TotalRaw = ledgerPrecision(rec.TotalRaw)
+	for i := range rec.Dimensions {
+		rec.Dimensions[i].Score = ledgerPrecision(rec.Dimensions[i].Score)
+	}
+	for i := range rec.Items {
+		rec.Items[i].Weight = ledgerPrecision(rec.Items[i].Weight)
+		rec.Items[i].Score = ledgerPrecision(rec.Items[i].Score)
+	}
 	rec.Total = math.Round(rec.TotalRaw*100) / 100
 	rec.Blocking, rec.Unverified = adEvaluationBlockingOf(items, j)
 	rec.Passed, rec.Reasons = adEvaluationVerdict(rec, j, ctx)
 	return rec
+}
+
+// EvaluationPrecision 是评测评分的显示与落账精度：6 位小数。
+//
+// 为什么是 6 位：账本背后的状态组件按 6 位小数重编码浮点数（实测 dapr 1.19.2
+// + state.redis），写入值只有量化到这个精度，读回才与写入值逐位相同，
+// 哈希链才不会被一次合法的写入读坏。文档口径见 docs/ad-evaluation.md。
+const EvaluationPrecision = 1_000_000
+
+// ledgerPrecision 把一个评分数值量化到账本能原样读回的精度。
+//
+// 与 store.QuantizeLedgerNumber 同一算法、同一比例（6 位小数）。领域层不依赖 store，
+// 所以各留一份；store 侧有用例钉住两边比例与负零口径一致（TestDomainAndStoreQuantizeAgree）。
+func ledgerPrecision(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	q := math.Round(v*EvaluationPrecision) / EvaluationPrecision
+	// 负零统一收敛成 0：状态组件把 -0 写成 0（符号丢失），不收敛就与自检口径不一致。
+	if q == 0 {
+		return 0
+	}
+	return q
 }
 
 // adEvaluationItemOf 判一个核对项。program 项读既有判据，review 项读评审判断。

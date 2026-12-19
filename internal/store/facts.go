@@ -648,6 +648,13 @@ func (s *Store) containsFact(ctx context.Context, expected Fact) bool {
 }
 
 func (s *Store) writeFact(ctx context.Context, pbc, opID, typ, actor string, payload json.RawMessage, h head) (Fact, error) {
+	// 写入口的数值自检（Gitee #IL48ZS P10-b）：状态组件会把浮点数按 6 位小数、
+	// 大整数按 float64 重编码，写进去的值与读回的值不同，哈希就对不上，整本账读不出来。
+	// 这里当场拒绝并点名字段，而不是先落链再读坏。只在写路径跑：Load 不自检，
+	// 历史事实（旧账本里的 seed、BRD、制品、授权、评测）原样可读。
+	if err := verifyLedgerNumbers(typ, payload); err != nil {
+		return Fact{}, err
+	}
 	f := Fact{
 		Seq:     h.Seq + 1,
 		At:      nowRFC3339(),
