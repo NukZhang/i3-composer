@@ -748,6 +748,18 @@ type ADEvaluation struct {
 	At      string   `json:"at,omitempty"`
 	// Note 是评审备注（请求体唯一自由文本，落账留痕）。
 	Note string `json:"note,omitempty"`
+
+	// 以下五项是三轮评测的跨轮字段（Gitee #IL48ZS T13），全部 omitempty：旧账本
+	// 没有它们时评测记录的字节一个都不变（与 P10 / T12 的追加同一做法）。
+	//
+	// CaseKind / CaseTuned 是落记录时按案例登记盖的章（请求体不采信）。为什么要盖章
+	// 而不是事后回查登记：登记可以再追加新版本（比如后来才发现这份案例被用过），
+	// 而「这一轮当时算不算盲测」是历史事实，不能因为后来的登记改变口径。
+	Round        int    `json:"round,omitempty"`
+	RegressionOf string `json:"regressionOf,omitempty"`
+	CaseVersion  int    `json:"caseVersion,omitempty"`
+	CaseKind     string `json:"caseKind,omitempty"`
+	CaseTuned    bool   `json:"caseTuned,omitempty"`
 }
 
 // ADEvaluationBlocking 是一条被汇总的阻断。

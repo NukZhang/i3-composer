@@ -1,0 +1,99 @@
+# 升级回归闸复核（2026-12-19 13:15:49，实例 http://127.0.0.1:18223，账本 t13r1/）
+
+## 当前评测 ETag
+1.0.2@dc96f2415098#7
+
+## A. 案例 case-env 登记环境 model-a/skill-1/spec-1；账本里最近一次设计运行是 model-b/skill-2/spec-2
+   → 不写 regressionOf 直接重评（应拒 EVAL_CASE_REGRESSION_REQUIRED）
+status=400
+body={"error":"请求不合法：模型 已升级（model-a → model-b）（EVAL_CASE_REGRESSION_REQUIRED @ env）"}
+
+## B. regressionOf 指向不存在的记录（应拒 EVAL_CASE_REGRESSION_UNKNOWN）
+status=400
+body={"error":"请求不合法：回归指向 EV-nope，但它不是案例 case-env 的评测记录（EVAL_CASE_REGRESSION_UNKNOWN @ regressionOf）"}
+
+## C. regressionOf 指向同一案例的首轮记录 EV-t13u-3（应 201，第 3 轮，升级回归）
+status=201
+body={"blocking":0,"case":"案例 case-env · v1 · 不是盲测（案例类别 business_brd） · 第 3 轮 · 升级回归（重跑 EV-t13u-3）","caseId":"case-env","caseKind":"business_brd","caseTuned":false,"caseVersion":1,"etag":"1.0.2@dc96f2415098#8","id":"EV-t13u-8","passed":true,"reasons":null,"regressionOf":"EV-t13u-3","round":3,"total":100,"totalRaw":100,"unit":"t13u","unverified":[]}
+
+## D. GET 案例视图里 case-env 的轮次表（回归标记与澄清判不了）
+{
+ "rounds": [
+  {
+   "round": 1,
+   "roundKnown": true,
+   "recordId": "EV-t13u-3",
+   "at": "12-19 12:43",
+   "score": 100,
+   "scoreKnown": true,
+   "passed": true,
+   "blind": "no",
+   "regression": false,
+   "defects": null,
+   "blocking": 0,
+   "interventions": 0,
+   "rework": false
+  },
+  {
+   "round": 2,
+   "roundKnown": true,
+   "recordId": "EV-t13u-4",
+   "at": "12-19 12:43",
+   "score": 100,
+   "scoreKnown": true,
+   "passed": true,
+   "blind": "no",
+   "regression": true,
+   "regressionOf": "EV-t13u-3",
+   "defects": null,
+   "blocking": 0,
+   "interventions": 0,
+   "rework": false
+  },
+  {
+   "round": 3,
+   "roundKnown": true,
+   "recordId": "EV-t13u-7",
+   "at": "12-19 13:15",
+   "score": 100,
+   "scoreKnown": true,
+   "passed": true,
+   "blind": "no",
+   "regression": true,
+   "regressionOf": "EV-t13u-3",
+   "defects": null,
+   "blocking": 0,
+   "interventions": 0,
+   "rework": false
+  },
+  {
+   "round": 3,
+   "roundKnown": true,
+   "recordId": "EV-t13u-8",
+   "at": "12-19 13:15",
+   "score": 100,
+   "scoreKnown": true,
+   "passed": true,
+   "blind": "no",
+   "regression": true,
+   "regressionOf": "EV-t13u-3",
+   "defects": null,
+   "blocking": 0,
+   "interventions": 0,
+   "rework": false
+  }
+ ],
+ "firstScore": 100,
+ "latestScore": 100,
+ "regression": true,
+ "regressionRounds": [
+  2,
+  3,
+  3
+ ],
+ "clarificationsKnown": false,
+ "unknown": [
+  "clarifications"
+ ],
+ "summary": "首轮 100.00 分 · 最新 100.00 分 · 4 轮 · 含升级回归 · 缺陷 0 项 · 非盲测 · 澄清判不了"
+}

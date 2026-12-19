@@ -77,6 +77,10 @@ type View struct {
 	// adTraces 是本账上的 AD 构建后反查重放（Gitee #IL48ZS T12）。与 adEvals 同理：
 	// 派生结论、不序列化，旧账本重放字节不变。
 	adTraces *ADTracebackView
+
+	// adCases 是本账上的 AD 评测案例登记重放（Gitee #IL48ZS T13）。与 adEvals 同理：
+	// 派生结论、不序列化，旧账本重放字节不变。
+	adCases *ADEvalCaseView
 }
 
 type itemReviewTrack struct {
@@ -686,6 +690,13 @@ func Project(pbc string, facts []Fact) (*View, error) {
 		return nil, err
 	}
 	v.adTraces = traces
+	// 案例登记投影同理：读坏了要如实报，不能当成「没有登记」——那会把写坏的账本
+	// 读成「这个案例没登记过」，评测写入的校验理由就变成了一条假原因。
+	cases, err := ProjectADEvalCases(facts, pbc)
+	if err != nil {
+		return nil, err
+	}
+	v.adCases = cases
 	return v, nil
 }
 
@@ -729,6 +740,20 @@ func (v *View) ADTracebacks() *ADTracebackView {
 		return &ADTracebackView{Records: []domain.ADTraceback{}}
 	}
 	return v.adTraces
+}
+
+// ADEvalCases 取本账上的 AD 评测案例登记重放（Gitee #IL48ZS T13）。
+//
+// 永远返回非 nil：没有登记事实时是一份空登记（Records 为空切片），
+// 评测写入据此判「案例未登记」。
+func (v *View) ADEvalCases() *ADEvalCaseView {
+	if v == nil {
+		return &ADEvalCaseView{Records: []domain.ADEvalCase{}}
+	}
+	if v.adCases == nil {
+		return &ADEvalCaseView{Records: []domain.ADEvalCase{}}
+	}
+	return v.adCases
 }
 
 // LatestArtifactFactSeq 区分旧账本上可能同号的制品版本。

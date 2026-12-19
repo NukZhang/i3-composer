@@ -409,6 +409,10 @@ func (s *Server) Handler() http.Handler {
 	// 行、计数与结论一律服务端按已授权契约与这一版代码重算，请求体只带案例与备注。
 	m.HandleFunc("GET /api/artifacts/ad-traceback", s.wrap(s.adTracebackView))
 	m.HandleFunc("POST /api/artifacts/ad-traceback", s.wrap(s.adTracebackRecord))
+	// AD 三轮评测的案例登记与跨轮比较（Gitee #IL48ZS T13）：GET 读登记与轮次表，
+	// POST 登记案例。摘要、是否用过、封存摘要一律服务端按账本内容算。
+	m.HandleFunc("GET /api/artifacts/ad-eval-cases", s.wrap(s.adEvalCaseView))
+	m.HandleFunc("POST /api/artifacts/ad-eval-cases", s.wrap(s.adEvalCaseRecord))
 	m.HandleFunc("GET /api/facts", s.wrap(s.facts))
 	// v2.6：Agent 编排、构建、试跑、沉淀用例；知识库问题单
 	m.HandleFunc("PUT /api/agents/{id}/flow", s.wrap(s.agentFlow))

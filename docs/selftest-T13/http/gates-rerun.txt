@@ -1,0 +1,37 @@
+# T13 HTTP 闸复核（2026-12-19 13:15:08，实例 http://127.0.0.1:18223，账本 t13r1/）
+
+## 1. GET /api/artifacts/ad-eval-cases（无会话）
+status=403
+body={"error":"权限不足"}
+
+## 2. POST /api/artifacts/ad-eval-cases（无会话）
+status=403
+body={"error":"权限不足"}
+
+## 3. POST 盲测案例、BRD 已在评测里用过（应拒 EVAL_CASE_BLIND_TUNED）
+status=400
+body={"error":"请求不合法：盲测案例已被用过（登记为已用于调优 / 已参与设计或评测）（EVAL_CASE_BLIND_TUNED @ tuned）"}
+
+## 4. POST 盲测案例、只封存关键路径（应拒 EVAL_CASE_SEAL_MISSING）
+status=400
+body={"error":"请求不合法：盲测案例的封存断言不完整：关键路径 1 条、拒绝/异常 0 条（EVAL_CASE_SEAL_MISSING @ sealed）"}
+
+## 5. POST 盲测案例、断言 ID 重复（应拒 EVAL_CASE_ASSERTION_DUPLICATE）
+status=400
+body={"error":"请求不合法：断言 ID SA-01 重复登记（已出现在 sealed.items[0]）（EVAL_CASE_ASSERTION_DUPLICATE @ sealed.items[1].id）"}
+
+## 6. POST 评测、案例未登记（应拒 EVAL_CASE_NOT_REGISTERED）
+status=400
+body={"error":"请求不合法：评测引用的案例没有登记（EVAL_CASE_NOT_REGISTERED @ caseId）"}
+
+## 7. POST 案例登记、CAS 过期（应 409 AD_EVAL_CASE_CONFLICT）
+status=409
+body={"code":"AD_EVAL_CASE_CONFLICT","error":"案例登记已更新，请刷新后重试","expected":"cases#6","retryable":true}
+
+## 8. POST 评测、无 caseId（T11 兼容：应 201 且明说不算盲测）
+status=201
+body={"blocking":0,"case":"没有案例 ID：这次评测不算盲测，也不能参与跨轮比较","caseId":"","caseKind":"","caseTuned":false,"caseVersion":0,"etag":"1.0.2@dc96f2415098#6","id":"EV-t13u-6","passed":true,"reasons":null,"regressionOf":"","round":0,"total":100,"totalRaw":100,"unit":"t13u","unverified":[]}
+
+## 9. POST 分阶段设计（第二轮入口；本机无模型凭据）
+status=400
+body={"error":"请求不合法：未配置 AI 模型网关，无法执行分阶段设计"}

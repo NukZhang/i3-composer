@@ -1,0 +1,3287 @@
+[
+ {
+  "prototype": "meiyi",
+  "page": "系统上下文",
+  "shot": "shots/meiyi-系统上下文.png",
+  "click": {
+   "scope": "default",
+   "text": "（打开即此页）"
+  },
+  "errors": [],
+  "mainLen": 1150,
+  "h1": [
+   "系统上下文 · AD"
+  ],
+  "h2": [
+   "投放域",
+   "交易域",
+   "履约域",
+   "会员域",
+   "供应链域",
+   "事件流向 　11 条订阅"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 2,
+  "svg": 2,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域系统上下文 · AD医美平台系统 / BRD v0.2 / 5 个限界上下文PBC 架构概念模型跨域时序设计检查17端与外部系统━ 入口调用 ┄ 集成事件−100%＋企微侧边栏小程序店务系统平台管理端外部支付渠道PBC 01 · 支撑域投放域CDP 客户数据服务CMS 内容管理服务Ads 投放归因服务▱ "
+ },
+ {
+  "prototype": "meiyi",
+  "page": "系统-概念模型",
+  "shot": "shots/meiyi-系统-概念模型.png",
+  "click": {
+   "scope": "nav",
+   "text": "概念模型",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1947,
+  "h1": [
+   "系统上下文 · AD"
+  ],
+  "h2": [
+   "事件流向 　11 条订阅"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 3,
+  "svg": 1,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 5,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 27,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域系统上下文 · AD医美平台系统 / BRD v0.2 / 5 个限界上下文PBC 架构概念模型跨域时序设计检查17时标与凭证角色参与方、地点与物品描述领域对象与限界上下文实线 对象关系 虚线 跨域事件 点击域名下钻┄ 集成事件−100%＋投放域 支撑域 ↘交易域 核心域 ↘履约域 核心域 ↘会员域 支撑"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "系统-跨域时序",
+  "shot": "shots/meiyi-系统-跨域时序.png",
+  "click": {
+   "scope": "nav",
+   "text": "跨域时序",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 700,
+  "h1": [
+   "系统上下文 · AD"
+  ],
+  "h2": [],
+  "h3": [],
+  "panels": 1,
+  "rows": 2,
+  "svg": 1,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 1,
+  "chips": 26,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域系统上下文 · AD医美平台系统 / BRD v0.2 / 5 个限界上下文PBC 架构概念模型跨域时序设计检查17线索转化与服务复购实线 调用 虚线 消息或返回客户 / 管理后台投放 PBC交易 PBC供应链 PBC履约 PBC会员 PBC1 · 提交线索2 · LeadCaptured3 · 查询可售"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "系统-设计检查",
+  "shot": "shots/meiyi-系统-设计检查.png",
+  "click": {
+   "scope": "nav",
+   "text": "设计检查17",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 725,
+  "h1": [
+   "系统上下文 · AD"
+  ],
+  "h2": [
+   "17 项设计记录待补齐"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 18,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 17,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域系统上下文 · AD医美平台系统 / BRD v0.2 / 5 个限界上下文PBC 架构概念模型跨域时序设计检查1717 项设计记录待补齐检查归属、必填项、索引字段与契约结构。业务语义、迁移和验收测试仍需评审，当前为设计草案。投放域 · 业务对象渠道关键属性（候选）修改 ↗投放域 · 业务对象活动关键属性"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "投放域-PBC架构",
+  "shot": "shots/meiyi-投放域-PBC架构.png",
+  "click": {
+   "scope": "aside",
+   "text": "投放域3 服务",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 790,
+  "h1": [
+   "投放域 · PBC AD"
+  ],
+  "h2": [
+   "事件流向 　3 条订阅"
+  ],
+  "h3": [
+   "上下游契约拓扑"
+  ],
+  "panels": 1,
+  "rows": 2,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 4,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD投放域 · PBC AD编辑 PBC＋ 新增服务承接投放与内容渠道，将匿名流量转为可识别、可归因的客户线索。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查4服务与资源归属−100%＋独立部署单元 · 投放域上下游契约拓扑端在 PBC 外 · 服务、数据与中间件归属本"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "投放域-领域模型",
+  "shot": "shots/meiyi-投放域-领域模型.png",
+  "click": {
+   "scope": "nav",
+   "text": "领域模型",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1422,
+  "h1": [
+   "投放域 · PBC AD"
+  ],
+  "h2": [
+   "线索",
+   "事件流向 　3 条订阅"
+  ],
+  "h3": [],
+  "panels": 2,
+  "rows": 4,
+  "svg": 1,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 3,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 14,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD投放域 · PBC AD编辑 PBC＋ 新增聚合承接投放与内容渠道，将匿名流量转为可识别、可归因的客户线索。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查4时标与凭证角色参与方、地点与物品描述聚合与对象关系实线 聚合内对象 虚线 ID 引用（非外键） 橙色 领域事件"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "投放域-物理模型",
+  "shot": "shots/meiyi-投放域-物理模型.png",
+  "click": {
+   "scope": "nav",
+   "text": "物理模型",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1892,
+  "h1": [
+   "投放域 · PBC AD"
+  ],
+  "h2": [
+   "事件流向 　3 条订阅"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 2,
+  "svg": 1,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 3,
+  "tableNodes": 8,
+  "fieldNodes": 74,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 8,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD投放域 · PBC AD编辑 PBC＋ 新增数据表承接投放与内容渠道，将匿名流量转为可识别、可归因的客户线索。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查4物理模型 ER 图点击聚合标题扩表 · 点击表查看字段 实线 域内关联 虚线 跨聚合引用−100%＋线索 聚"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "投放域-南北向接口",
+  "shot": "shots/meiyi-投放域-南北向接口.png",
+  "click": {
+   "scope": "nav",
+   "text": "南北向接口",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1724,
+  "h1": [
+   "投放域 · PBC AD"
+  ],
+  "h2": [
+   "登记渠道线索"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 4,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 3,
+  "catalogEntries": 5,
+  "detailLen": 1270,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD投放域 · PBC AD编辑 PBC＋ 新增接口承接投放与内容渠道，将匿名流量转为可识别、可归因的客户线索。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查4南北向 · 端或外部渠道 → PBC 目录按本域实现方分组。CDP 客户数据服务 2POST /leadsPO"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "投放域-东西向接口",
+  "shot": "shots/meiyi-投放域-东西向接口.png",
+  "click": {
+   "scope": "nav",
+   "text": "东西向接口",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1796,
+  "h1": [
+   "投放域 · PBC AD"
+  ],
+  "h2": [
+   "读取归因链路"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 4,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 3,
+  "catalogEntries": 1,
+  "detailLen": 1299,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD投放域 · PBC AD编辑 PBC＋ 新增接口承接投放与内容渠道，将匿名流量转为可识别、可归因的客户线索。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查4东西向 · 服务 → 服务 目录按本域实现方分组。CDP 客户数据服务 0CMS 内容管理服务 0Ads 投放"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "投放域-事件清单",
+  "shot": "shots/meiyi-投放域-事件清单.png",
+  "click": {
+   "scope": "nav",
+   "text": "事件清单",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1303,
+  "h1": [
+   "投放域 · PBC AD"
+  ],
+  "h2": [
+   "LeadCaptured"
+  ],
+  "h3": [
+   "关联设计"
+  ],
+  "panels": 0,
+  "rows": 4,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 3,
+  "catalogEntries": 5,
+  "detailLen": 983,
+  "sequenceRows": 0,
+  "chips": 1,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD投放域 · PBC AD编辑 PBC＋ 新增发布事件＋ 订阅承接投放与内容渠道，将匿名流量转为可识别、可归因的客户线索。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查4CDP 客户数据服务 2发布 LeadCaptured发布 IdentityResolvedCMS"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "投放域-域内时序",
+  "shot": "shots/meiyi-投放域-域内时序.png",
+  "click": {
+   "scope": "nav",
+   "text": "域内时序",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 328,
+  "h1": [
+   "投放域 · PBC AD"
+  ],
+  "h2": [],
+  "h3": [],
+  "panels": 1,
+  "rows": 2,
+  "svg": 1,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 1,
+  "chips": 4,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD投放域 · PBC AD编辑 PBC承接投放与内容渠道，将匿名流量转为可识别、可归因的客户线索。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查4线索登记与身份归并实线 调用 虚线 消息或返回企微侧边栏CDP 客户数据服务线索事件总线1 · POST /leads2 "
+ },
+ {
+  "prototype": "meiyi",
+  "page": "投放域-设计检查",
+  "shot": "shots/meiyi-投放域-设计检查.png",
+  "click": {
+   "scope": "nav",
+   "text": "设计检查4",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 295,
+  "h1": [
+   "投放域 · PBC AD"
+  ],
+  "h2": [
+   "4 项设计记录待补齐"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 5,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 4,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD投放域 · PBC AD编辑 PBC承接投放与内容渠道，将匿名流量转为可识别、可归因的客户线索。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查44 项设计记录待补齐检查归属、必填项、索引字段与契约结构。业务语义、迁移和验收测试仍需评审，当前为设计草案。投放域 · 业"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "交易域-PBC架构",
+  "shot": "shots/meiyi-交易域-PBC架构.png",
+  "click": {
+   "scope": "aside",
+   "text": "交易域4 服务",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1425,
+  "h1": [
+   "交易域 · PBC AD"
+  ],
+  "h2": [
+   "事件流向 　9 条订阅"
+  ],
+  "h3": [
+   "上下游契约拓扑"
+  ],
+  "panels": 1,
+  "rows": 2,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 4,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD交易域 · PBC AD编辑 PBC＋ 新增服务管理客户关系、商品、订单与支付，形成可信交易事实；不承担实际服务履约。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查3服务与资源归属−100%＋独立部署单元 · 交易域上下游契约拓扑端在 PBC 外 · 服务、数据与中"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "交易域-领域模型",
+  "shot": "shots/meiyi-交易域-领域模型.png",
+  "click": {
+   "scope": "nav",
+   "text": "领域模型",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1849,
+  "h1": [
+   "交易域 · PBC AD"
+  ],
+  "h2": [
+   "客户",
+   "事件流向 　9 条订阅"
+  ],
+  "h3": [],
+  "panels": 2,
+  "rows": 4,
+  "svg": 1,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 4,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 22,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD交易域 · PBC AD编辑 PBC＋ 新增聚合管理客户关系、商品、订单与支付，形成可信交易事实；不承担实际服务履约。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查3时标与凭证角色参与方、地点与物品描述聚合与对象关系实线 聚合内对象 虚线 ID 引用（非外键） 橙色"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "交易域-物理模型",
+  "shot": "shots/meiyi-交易域-物理模型.png",
+  "click": {
+   "scope": "nav",
+   "text": "物理模型",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 2658,
+  "h1": [
+   "交易域 · PBC AD"
+  ],
+  "h2": [
+   "事件流向 　9 条订阅"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 2,
+  "svg": 1,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 4,
+  "tableNodes": 10,
+  "fieldNodes": 97,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 10,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD交易域 · PBC AD编辑 PBC＋ 新增数据表管理客户关系、商品、订单与支付，形成可信交易事实；不承担实际服务履约。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查3物理模型 ER 图点击聚合标题扩表 · 点击表查看字段 实线 域内关联 虚线 跨聚合引用−100%"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "交易域-南北向接口",
+  "shot": "shots/meiyi-交易域-南北向接口.png",
+  "click": {
+   "scope": "nav",
+   "text": "南北向接口",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 2552,
+  "h1": [
+   "交易域 · PBC AD"
+  ],
+  "h2": [
+   "确认售前承诺"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 4,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 4,
+  "catalogEntries": 6,
+  "detailLen": 1746,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD交易域 · PBC AD编辑 PBC＋ 新增接口管理客户关系、商品、订单与支付，形成可信交易事实；不承担实际服务履约。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查3南北向 · 端或外部渠道 → PBC 目录按本域实现方分组。客户服务 1POST /promises"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "交易域-东西向接口",
+  "shot": "shots/meiyi-交易域-东西向接口.png",
+  "click": {
+   "scope": "nav",
+   "text": "东西向接口",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1489,
+  "h1": [
+   "交易域 · PBC AD"
+  ],
+  "h2": [
+   "读取客户主档"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 4,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 4,
+  "catalogEntries": 1,
+  "detailLen": 1051,
+  "sequenceRows": 0,
+  "chips": 4,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD交易域 · PBC AD编辑 PBC＋ 新增接口管理客户关系、商品、订单与支付，形成可信交易事实；不承担实际服务履约。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查3东西向 · 服务 → 服务 目录按本域实现方分组。本域调用，对端实现 客户服务 → 投放域 / 读取"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "交易域-事件清单",
+  "shot": "shots/meiyi-交易域-事件清单.png",
+  "click": {
+   "scope": "nav",
+   "text": "事件清单",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1537,
+  "h1": [
+   "交易域 · PBC AD"
+  ],
+  "h2": [
+   "PromiseConfirmed"
+  ],
+  "h3": [
+   "关联设计"
+  ],
+  "panels": 0,
+  "rows": 4,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 4,
+  "catalogEntries": 14,
+  "detailLen": 1063,
+  "sequenceRows": 0,
+  "chips": 1,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD交易域 · PBC AD编辑 PBC＋ 新增发布事件＋ 订阅管理客户关系、商品、订单与支付，形成可信交易事实；不承担实际服务履约。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查3客户服务 3发布 PromiseConfirmed订阅 LeadCaptured订阅 I"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "交易域-域内时序",
+  "shot": "shots/meiyi-交易域-域内时序.png",
+  "click": {
+   "scope": "nav",
+   "text": "域内时序",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 369,
+  "h1": [
+   "交易域 · PBC AD"
+  ],
+  "h2": [],
+  "h3": [],
+  "panels": 1,
+  "rows": 2,
+  "svg": 1,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 1,
+  "chips": 3,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD交易域 · PBC AD编辑 PBC管理客户关系、商品、订单与支付，形成可信交易事实；不承担实际服务履约。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查3支付确认与回调幂等同步可售库存实线 调用 虚线 消息或返回外部支付渠道支付服务支付记录订单服务事件总线1 · P"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "交易域-设计检查",
+  "shot": "shots/meiyi-交易域-设计检查.png",
+  "click": {
+   "scope": "nav",
+   "text": "设计检查3",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 282,
+  "h1": [
+   "交易域 · PBC AD"
+  ],
+  "h2": [
+   "3 项设计记录待补齐"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 4,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 3,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD交易域 · PBC AD编辑 PBC管理客户关系、商品、订单与支付，形成可信交易事实；不承担实际服务履约。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查33 项设计记录待补齐检查归属、必填项、索引字段与契约结构。业务语义、迁移和验收测试仍需评审，当前为设计草案。交易"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "履约域-PBC架构",
+  "shot": "shots/meiyi-履约域-PBC架构.png",
+  "click": {
+   "scope": "aside",
+   "text": "履约域4 服务",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1147,
+  "h1": [
+   "履约域 · PBC AD"
+  ],
+  "h2": [
+   "事件流向 　6 条订阅"
+  ],
+  "h3": [
+   "上下游契约拓扑"
+  ],
+  "panels": 1,
+  "rows": 2,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 4,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD履约域 · PBC AD编辑 PBC＋ 新增服务把已支付订单转化为可执行服务，覆盖预约、到店、治疗记录与术后随访。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查4服务与资源归属−100%＋独立部署单元 · 履约域上下游契约拓扑端在 PBC 外 · 服务、数据与中间件"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "履约域-领域模型",
+  "shot": "shots/meiyi-履约域-领域模型.png",
+  "click": {
+   "scope": "nav",
+   "text": "领域模型",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1797,
+  "h1": [
+   "履约域 · PBC AD"
+  ],
+  "h2": [
+   "预约",
+   "事件流向 　6 条订阅"
+  ],
+  "h3": [],
+  "panels": 2,
+  "rows": 4,
+  "svg": 1,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 4,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 21,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD履约域 · PBC AD编辑 PBC＋ 新增聚合把已支付订单转化为可执行服务，覆盖预约、到店、治疗记录与术后随访。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查4时标与凭证角色参与方、地点与物品描述聚合与对象关系实线 聚合内对象 虚线 ID 引用（非外键） 橙色 领"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "履约域-物理模型",
+  "shot": "shots/meiyi-履约域-物理模型.png",
+  "click": {
+   "scope": "nav",
+   "text": "物理模型",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 2076,
+  "h1": [
+   "履约域 · PBC AD"
+  ],
+  "h2": [
+   "事件流向 　6 条订阅"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 2,
+  "svg": 1,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 4,
+  "tableNodes": 8,
+  "fieldNodes": 76,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 8,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD履约域 · PBC AD编辑 PBC＋ 新增数据表把已支付订单转化为可执行服务，覆盖预约、到店、治疗记录与术后随访。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查4物理模型 ER 图点击聚合标题扩表 · 点击表查看字段 实线 域内关联 虚线 跨聚合引用−100%＋预"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "履约域-南北向接口",
+  "shot": "shots/meiyi-履约域-南北向接口.png",
+  "click": {
+   "scope": "nav",
+   "text": "南北向接口",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1995,
+  "h1": [
+   "履约域 · PBC AD"
+  ],
+  "h2": [
+   "创建预约"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 4,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 4,
+  "catalogEntries": 7,
+  "detailLen": 1366,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD履约域 · PBC AD编辑 PBC＋ 新增接口把已支付订单转化为可执行服务，覆盖预约、到店、治疗记录与术后随访。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查4南北向 · 端或外部渠道 → PBC 目录按本域实现方分组。预约服务 2POST /appointmen"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "履约域-东西向接口",
+  "shot": "shots/meiyi-履约域-东西向接口.png",
+  "click": {
+   "scope": "nav",
+   "text": "东西向接口",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 2521,
+  "h1": [
+   "履约域 · PBC AD"
+  ],
+  "h2": [
+   "查询履约进度"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 4,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 4,
+  "catalogEntries": 1,
+  "detailLen": 1667,
+  "sequenceRows": 0,
+  "chips": 2,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD履约域 · PBC AD编辑 PBC＋ 新增接口把已支付订单转化为可执行服务，覆盖预约、到店、治疗记录与术后随访。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查4东西向 · 服务 → 服务 目录按本域实现方分组。本域调用，对端实现 治疗履约服务 → 供应链域 / 检"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "履约域-事件清单",
+  "shot": "shots/meiyi-履约域-事件清单.png",
+  "click": {
+   "scope": "nav",
+   "text": "事件清单",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1382,
+  "h1": [
+   "履约域 · PBC AD"
+  ],
+  "h2": [
+   "AppointmentMissed"
+  ],
+  "h3": [],
+  "panels": 0,
+  "rows": 4,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 4,
+  "catalogEntries": 10,
+  "detailLen": 985,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD履约域 · PBC AD编辑 PBC＋ 新增发布事件＋ 订阅把已支付订单转化为可执行服务，覆盖预约、到店、治疗记录与术后随访。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查4预约服务 3发布 AppointmentMissed发布 SlotReserved订阅 Sl"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "履约域-域内时序",
+  "shot": "shots/meiyi-履约域-域内时序.png",
+  "click": {
+   "scope": "nav",
+   "text": "域内时序",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 332,
+  "h1": [
+   "履约域 · PBC AD"
+  ],
+  "h2": [],
+  "h3": [],
+  "panels": 1,
+  "rows": 2,
+  "svg": 1,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 1,
+  "chips": 4,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD履约域 · PBC AD编辑 PBC把已支付订单转化为可执行服务，覆盖预约、到店、治疗记录与术后随访。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查4支付事件创建履约单实线 调用 虚线 消息或返回事件总线治疗履约服务履约单消费记录1 · 消费 OrderPaid2 "
+ },
+ {
+  "prototype": "meiyi",
+  "page": "履约域-设计检查",
+  "shot": "shots/meiyi-履约域-设计检查.png",
+  "click": {
+   "scope": "nav",
+   "text": "设计检查4",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 320,
+  "h1": [
+   "履约域 · PBC AD"
+  ],
+  "h2": [
+   "4 项设计记录待补齐"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 5,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 4,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD履约域 · PBC AD编辑 PBC把已支付订单转化为可执行服务，覆盖预约、到店、治疗记录与术后随访。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查44 项设计记录待补齐检查归属、必填项、索引字段与契约结构。业务语义、迁移和验收测试仍需评审，当前为设计草案。履约域 "
+ },
+ {
+  "prototype": "meiyi",
+  "page": "会员域-PBC架构",
+  "shot": "shots/meiyi-会员域-PBC架构.png",
+  "click": {
+   "scope": "aside",
+   "text": "会员域4 服务",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1085,
+  "h1": [
+   "会员域 · PBC AD"
+  ],
+  "h2": [
+   "事件流向 　5 条订阅"
+  ],
+  "h3": [
+   "上下游契约拓扑"
+  ],
+  "panels": 1,
+  "rows": 2,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 4,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD会员域 · PBC AD编辑 PBC＋ 新增服务维护会员等级、权益与复购运营，基于履约结果驱动回访，不承担交易记账。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查3服务与资源归属−100%＋独立部署单元 · 会员域上下游契约拓扑端在 PBC 外 · 服务、数据与中间"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "会员域-领域模型",
+  "shot": "shots/meiyi-会员域-领域模型.png",
+  "click": {
+   "scope": "nav",
+   "text": "领域模型",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1653,
+  "h1": [
+   "会员域 · PBC AD"
+  ],
+  "h2": [
+   "会员档案",
+   "事件流向 　5 条订阅"
+  ],
+  "h3": [],
+  "panels": 2,
+  "rows": 4,
+  "svg": 1,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 4,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 19,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD会员域 · PBC AD编辑 PBC＋ 新增聚合维护会员等级、权益与复购运营，基于履约结果驱动回访，不承担交易记账。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查3时标与凭证角色参与方、地点与物品描述聚合与对象关系实线 聚合内对象 虚线 ID 引用（非外键） 橙色 "
+ },
+ {
+  "prototype": "meiyi",
+  "page": "会员域-物理模型",
+  "shot": "shots/meiyi-会员域-物理模型.png",
+  "click": {
+   "scope": "nav",
+   "text": "物理模型",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 2083,
+  "h1": [
+   "会员域 · PBC AD"
+  ],
+  "h2": [
+   "事件流向 　5 条订阅"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 2,
+  "svg": 1,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 4,
+  "tableNodes": 8,
+  "fieldNodes": 77,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 8,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD会员域 · PBC AD编辑 PBC＋ 新增数据表维护会员等级、权益与复购运营，基于履约结果驱动回访，不承担交易记账。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查3物理模型 ER 图点击聚合标题扩表 · 点击表查看字段 实线 域内关联 虚线 跨聚合引用−100%＋"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "会员域-南北向接口",
+  "shot": "shots/meiyi-会员域-南北向接口.png",
+  "click": {
+   "scope": "nav",
+   "text": "南北向接口",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1685,
+  "h1": [
+   "会员域 · PBC AD"
+  ],
+  "h2": [
+   "生成沉默会员召回任务"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 4,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 4,
+  "catalogEntries": 7,
+  "detailLen": 1182,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD会员域 · PBC AD编辑 PBC＋ 新增接口维护会员等级、权益与复购运营，基于履约结果驱动回访，不承担交易记账。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查3南北向 · 端或外部渠道 → PBC 目录按本域实现方分组。会员服务 1POST /recall-ta"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "会员域-东西向接口",
+  "shot": "shots/meiyi-会员域-东西向接口.png",
+  "click": {
+   "scope": "nav",
+   "text": "东西向接口",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1632,
+  "h1": [
+   "会员域 · PBC AD"
+  ],
+  "h2": [
+   "申请权益核销"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 4,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 4,
+  "catalogEntries": 1,
+  "detailLen": 1230,
+  "sequenceRows": 0,
+  "chips": 1,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD会员域 · PBC AD编辑 PBC＋ 新增接口维护会员等级、权益与复购运营，基于履约结果驱动回访，不承担交易记账。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查3东西向 · 服务 → 服务 目录按本域实现方分组。本域调用，对端实现 会员服务 → 履约域 / 查询履"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "会员域-事件清单",
+  "shot": "shots/meiyi-会员域-事件清单.png",
+  "click": {
+   "scope": "nav",
+   "text": "事件清单",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1354,
+  "h1": [
+   "会员域 · PBC AD"
+  ],
+  "h2": [
+   "RecallTaskCreated"
+  ],
+  "h3": [],
+  "panels": 0,
+  "rows": 4,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 4,
+  "catalogEntries": 9,
+  "detailLen": 972,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD会员域 · PBC AD编辑 PBC＋ 新增发布事件＋ 订阅维护会员等级、权益与复购运营，基于履约结果驱动回访，不承担交易记账。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查3会员服务 3发布 RecallTaskCreated订阅 ServiceCompleted"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "会员域-域内时序",
+  "shot": "shots/meiyi-会员域-域内时序.png",
+  "click": {
+   "scope": "nav",
+   "text": "域内时序",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 410,
+  "h1": [
+   "会员域 · PBC AD"
+  ],
+  "h2": [],
+  "h3": [],
+  "panels": 1,
+  "rows": 2,
+  "svg": 1,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 1,
+  "chips": 7,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD会员域 · PBC AD编辑 PBC维护会员等级、权益与复购运营，基于履约结果驱动回访，不承担交易记账。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查3跨店权益核销实线 调用 虚线 消息或返回交易域 · 订单服务权益服务权益账户权益流水事件总线1 · POST /b"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "会员域-设计检查",
+  "shot": "shots/meiyi-会员域-设计检查.png",
+  "click": {
+   "scope": "nav",
+   "text": "设计检查3",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 281,
+  "h1": [
+   "会员域 · PBC AD"
+  ],
+  "h2": [
+   "3 项设计记录待补齐"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 4,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 3,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD会员域 · PBC AD编辑 PBC维护会员等级、权益与复购运营，基于履约结果驱动回访，不承担交易记账。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查33 项设计记录待补齐检查归属、必填项、索引字段与契约结构。业务语义、迁移和验收测试仍需评审，当前为设计草案。会员域"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "供应链域-PBC架构",
+  "shot": "shots/meiyi-供应链域-PBC架构.png",
+  "click": {
+   "scope": "aside",
+   "text": "供应链域4 服务",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 700,
+  "h1": [
+   "供应链域 · PBC AD"
+  ],
+  "h2": [
+   "事件流向 　3 条订阅"
+  ],
+  "h3": [
+   "上下游契约拓扑"
+  ],
+  "panels": 1,
+  "rows": 2,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 4,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD供应链域 · PBC AD编辑 PBC＋ 新增服务维护供应链相关的供应商、商品供给、采购与库存协同，为交易和履约提供稳定的商品与库存保障。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查3服务与资源归属−100%＋独立部署单元 · 供应链域上下游契约拓扑端在 PBC "
+ },
+ {
+  "prototype": "meiyi",
+  "page": "供应链域-领域模型",
+  "shot": "shots/meiyi-供应链域-领域模型.png",
+  "click": {
+   "scope": "nav",
+   "text": "领域模型",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1472,
+  "h1": [
+   "供应链域 · PBC AD"
+  ],
+  "h2": [
+   "供应商",
+   "事件流向 　3 条订阅"
+  ],
+  "h3": [],
+  "panels": 2,
+  "rows": 4,
+  "svg": 1,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 4,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 17,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD供应链域 · PBC AD编辑 PBC＋ 新增聚合维护供应链相关的供应商、商品供给、采购与库存协同，为交易和履约提供稳定的商品与库存保障。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查3时标与凭证角色参与方、地点与物品描述聚合与对象关系实线 聚合内对象 虚线 ID "
+ },
+ {
+  "prototype": "meiyi",
+  "page": "供应链域-物理模型",
+  "shot": "shots/meiyi-供应链域-物理模型.png",
+  "click": {
+   "scope": "nav",
+   "text": "物理模型",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 2229,
+  "h1": [
+   "供应链域 · PBC AD"
+  ],
+  "h2": [
+   "事件流向 　3 条订阅"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 2,
+  "svg": 1,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 4,
+  "tableNodes": 9,
+  "fieldNodes": 88,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 9,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD供应链域 · PBC AD编辑 PBC＋ 新增数据表维护供应链相关的供应商、商品供给、采购与库存协同，为交易和履约提供稳定的商品与库存保障。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查3物理模型 ER 图点击聚合标题扩表 · 点击表查看字段 实线 域内关联 虚线 "
+ },
+ {
+  "prototype": "meiyi",
+  "page": "供应链域-南北向接口",
+  "shot": "shots/meiyi-供应链域-南北向接口.png",
+  "click": {
+   "scope": "nav",
+   "text": "南北向接口",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1572,
+  "h1": [
+   "供应链域 · PBC AD"
+  ],
+  "h2": [
+   "查询供应商目录"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 4,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 4,
+  "catalogEntries": 3,
+  "detailLen": 1062,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD供应链域 · PBC AD编辑 PBC＋ 新增接口维护供应链相关的供应商、商品供给、采购与库存协同，为交易和履约提供稳定的商品与库存保障。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查3南北向 · 端或外部渠道 → PBC 目录按本域实现方分组。供应商服务 1GET"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "供应链域-东西向接口",
+  "shot": "shots/meiyi-供应链域-东西向接口.png",
+  "click": {
+   "scope": "nav",
+   "text": "东西向接口",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1815,
+  "h1": [
+   "供应链域 · PBC AD"
+  ],
+  "h2": [
+   "检查机构医生项目资质"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 4,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 4,
+  "catalogEntries": 4,
+  "detailLen": 1335,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD供应链域 · PBC AD编辑 PBC＋ 新增接口维护供应链相关的供应商、商品供给、采购与库存协同，为交易和履约提供稳定的商品与库存保障。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查3东西向 · 服务 → 服务 目录按本域实现方分组。供应商服务 1POST /qu"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "供应链域-事件清单",
+  "shot": "shots/meiyi-供应链域-事件清单.png",
+  "click": {
+   "scope": "nav",
+   "text": "事件清单",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1420,
+  "h1": [
+   "供应链域 · PBC AD"
+  ],
+  "h2": [
+   "QualificationChecked"
+  ],
+  "h3": [],
+  "panels": 0,
+  "rows": 4,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 4,
+  "catalogEntries": 6,
+  "detailLen": 1057,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD供应链域 · PBC AD编辑 PBC＋ 新增发布事件＋ 订阅维护供应链相关的供应商、商品供给、采购与库存协同，为交易和履约提供稳定的商品与库存保障。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查3供应商服务 1发布 QualificationChecked采购协同"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "供应链域-域内时序",
+  "shot": "shots/meiyi-供应链域-域内时序.png",
+  "click": {
+   "scope": "nav",
+   "text": "域内时序",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 271,
+  "h1": [
+   "供应链域 · PBC AD"
+  ],
+  "h2": [],
+  "h3": [],
+  "panels": 1,
+  "rows": 2,
+  "svg": 1,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 1,
+  "chips": 1,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD供应链域 · PBC AD编辑 PBC维护供应链相关的供应商、商品供给、采购与库存协同，为交易和履约提供稳定的商品与库存保障。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查3可售库存查询实线 调用 虚线 消息或返回交易域 · 商品服务库存服务库存余额1 · GET "
+ },
+ {
+  "prototype": "meiyi",
+  "page": "供应链域-设计检查",
+  "shot": "shots/meiyi-供应链域-设计检查.png",
+  "click": {
+   "scope": "nav",
+   "text": "设计检查3",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 299,
+  "h1": [
+   "供应链域 · PBC AD"
+  ],
+  "h2": [
+   "3 项设计记录待补齐"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 4,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 3,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域← 系统 AD供应链域 · PBC AD编辑 PBC维护供应链相关的供应商、商品供给、采购与库存协同，为交易和履约提供稳定的商品与库存保障。PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查33 项设计记录待补齐检查归属、必填项、索引字段与契约结构。业务语义、迁移和验收测试仍需评审，"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "BRD",
+  "shot": "shots/meiyi-BRD.png",
+  "click": {
+   "scope": "aside",
+   "text": "▧ BRD 总览 v1.0",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 3314,
+  "h1": [
+   "医美平台系统 · BRD"
+  ],
+  "h2": [
+   "1. 文档目的",
+   "2. 业务目标",
+   "3. 业务范围",
+   "4. 用户与业务角色",
+   "5. 用户业务旅程",
+   "6. 核心业务问题",
+   "7. 业务需求",
+   "8. 业务规则",
+   "9. 业务验收目标"
+  ],
+  "h3": [
+   "6.1 身份连续性",
+   "6.2 售前承诺一致性",
+   "6.3 预约与履约一致性",
+   "6.4 服务后持续经营",
+   "6.5 复购与权益使用",
+   "6.6 供应与可兑现性",
+   "BR-01 统一客户身份",
+   "BR-02 内容与触点管理"
+  ],
+  "panels": 0,
+  "rows": 0,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域医美平台系统 · BRD 1. 文档目的 本 BRD 用于描述企业用户经营系统需要解决的业务问题、业务目标和业务需求，作为业务需求确认和范围协作的统一依据。 2. 业务目标 系统需要支持一个用户从首次接触内容开始，经过留资、售前承接、预约、到店、履约、随访和复购的连续业务过程。 系统需要让业务人员能够识别"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "AT",
+  "shot": "shots/meiyi-AT.png",
+  "click": {
+   "scope": "aside",
+   "text": "✓ AT 验收测试",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 770,
+  "h1": [
+   "验收测试 · AT"
+  ],
+  "h2": [
+   "业务用例图",
+   "跨店核销可用权益"
+  ],
+  "h3": [
+   "活动图 · AT-01　蓝色路径为本场景预期",
+   "AD 追溯"
+  ],
+  "panels": 1,
+  "rows": 3,
+  "svg": 2,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 8,
+  "catalogEntries": 7,
+  "detailLen": 369,
+  "sequenceRows": 0,
+  "chips": 5,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域验收测试 · AT查看对应 AD 时序 ↗核销构建演示 →AT 从 BRD 业务目标识别参与者与用例，再将场景、活动流、验收断言追溯到 AD。当前内容为可评审的原型草案，未连接测试执行器。用例与验收TDD 实现循环覆盖缺口业务用例图按 PBC 划分系统边界 · 选择用例查看验收场景会员域 PBC门店员工U"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "AT-用例与验收",
+  "shot": "shots/meiyi-AT-用例与验收.png",
+  "click": {
+   "scope": "nav",
+   "text": "用例与验收",
+   "changed": false,
+   "retried": false,
+   "alreadyOn": true
+  },
+  "errors": [],
+  "mainLen": 770,
+  "h1": [
+   "验收测试 · AT"
+  ],
+  "h2": [
+   "业务用例图",
+   "跨店核销可用权益"
+  ],
+  "h3": [
+   "活动图 · AT-01　蓝色路径为本场景预期",
+   "AD 追溯"
+  ],
+  "panels": 1,
+  "rows": 3,
+  "svg": 2,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 8,
+  "catalogEntries": 7,
+  "detailLen": 369,
+  "sequenceRows": 0,
+  "chips": 5,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域验收测试 · AT查看对应 AD 时序 ↗核销构建演示 →AT 从 BRD 业务目标识别参与者与用例，再将场景、活动流、验收断言追溯到 AD。当前内容为可评审的原型草案，未连接测试执行器。用例与验收TDD 实现循环覆盖缺口业务用例图按 PBC 划分系统边界 · 选择用例查看验收场景会员域 PBC门店员工U"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "AT-TDD 实现循环",
+  "shot": "shots/meiyi-AT-TDD-实现循环.png",
+  "click": {
+   "scope": "nav",
+   "text": "TDD 实现循环",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 846,
+  "h1": [
+   "验收测试 · AT"
+  ],
+  "h2": [
+   "从验收行为到实现测试"
+  ],
+  "h3": [
+   "AT-01 · 跨店核销可用权益",
+   "测试边界"
+  ],
+  "panels": 0,
+  "rows": 1,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 21,
+  "catalogEntries": 20,
+  "detailLen": 360,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域验收测试 · AT查看对应 AD 时序 ↗核销构建演示 →AT 从 BRD 业务目标识别参与者与用例，再将场景、活动流、验收断言追溯到 AD。当前内容为可评审的原型草案，未连接测试执行器。用例与验收TDD 实现循环覆盖缺口TDD / ATDD 协作 · AT-01AT-01跨店核销可用权益AT-02余额不"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "AT-覆盖缺口",
+  "shot": "shots/meiyi-AT-覆盖缺口.png",
+  "click": {
+   "scope": "nav",
+   "text": "覆盖缺口",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 402,
+  "h1": [
+   "验收测试 · AT"
+  ],
+  "h2": [
+   "6 个聚合缺少直接绑定的验收场景"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 7,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 6,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域验收测试 · AT查看对应 AD 时序 ↗核销构建演示 →AT 从 BRD 业务目标识别参与者与用例，再将场景、活动流、验收断言追溯到 AD。当前内容为可评审的原型草案，未连接测试执行器。用例与验收TDD 实现循环覆盖缺口6 个聚合缺少直接绑定的验收场景仅表示当前示例中未关联场景，不代表测试通过率。交易域"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "构建演示",
+  "shot": "shots/meiyi-构建演示.png",
+  "click": {
+   "scope": "aside",
+   "text": "◇ 构建演示",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 311,
+  "h1": [
+   "构建演示 · 会员域 / 权益服务"
+  ],
+  "h2": [
+   "核对聚合与验收条件"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 6,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 4,
+  "checkItems": 4,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域构建演示 · 会员域 / 权益服务返回验收场景跨店权益核销 · 示例代码与类图，未连接生产构建或部署。01 选取设计02 先写测试03 最小实现04 重构与类图核对聚合与验收条件下一步 →余额不可为负权益账户 ↗权益账户 ↗权益流水 ↗BenefitRedeemed ↗AT-01 跨店核销可用权益 剩余 "
+ },
+ {
+  "prototype": "meiyi",
+  "page": "构建-02　先写测试",
+  "shot": "shots/meiyi-构建-02-先写测试.png",
+  "click": {
+   "scope": "main",
+   "text": "02 先写测试",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 311,
+  "h1": [
+   "构建演示 · 会员域 / 权益服务"
+  ],
+  "h2": [
+   "RED · 余额不足必须拒绝"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 2,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域构建演示 · 会员域 / 权益服务返回验收场景跨店权益核销 · 示例代码与类图，未连接生产构建或部署。01 选取设计02 先写测试03 最小实现04 重构与类图RED · 余额不足必须拒绝下一步 →// AT-02 · 示例，尚未实现 redeem const account = new BenefitA"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "构建-03　最小实现",
+  "shot": "shots/meiyi-构建-03-最小实现.png",
+  "click": {
+   "scope": "main",
+   "text": "03 最小实现",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 335,
+  "h1": [
+   "构建演示 · 会员域 / 权益服务"
+  ],
+  "h2": [
+   "GREEN · 只实现余额校验"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 2,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域构建演示 · 会员域 / 权益服务返回验收场景跨店权益核销 · 示例代码与类图，未连接生产构建或部署。01 选取设计02 先写测试03 最小实现04 重构与类图GREEN · 只实现余额校验下一步 →class BenefitAccount { constructor(balance) { this.ba"
+ },
+ {
+  "prototype": "meiyi",
+  "page": "构建-04　重构与类图",
+  "shot": "shots/meiyi-构建-04-重构与类图.png",
+  "click": {
+   "scope": "main",
+   "text": "04 重构与类图",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 652,
+  "h1": [
+   "构建演示 · 会员域 / 权益服务"
+  ],
+  "h2": [
+   "REFACTOR · 从示例实现整理类图"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 2,
+  "svg": 1,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统投放域交易域履约域会员域供应链域构建演示 · 会员域 / 权益服务返回验收场景跨店权益核销 · 示例代码与类图，未连接生产构建或部署。01 选取设计02 先写测试03 最小实现04 重构与类图REFACTOR · 从示例实现整理类图重新演示class BenefitAccount { constructor(balance) { thi"
+ },
+ {
+  "prototype": "ginspace",
+  "page": "系统上下文",
+  "shot": "shots/ginspace-系统上下文.png",
+  "click": {
+   "scope": "default",
+   "text": "（打开即此页）"
+  },
+  "errors": [],
+  "mainLen": 1458,
+  "h1": [
+   "系统上下文 · AD"
+  ],
+  "h2": [
+   "设备与运行",
+   "维护与安全",
+   "能碳管理"
+  ],
+  "h3": [
+   "从业务角色出发的系统操作旅程",
+   "跨 PBC 集成关系"
+  ],
+  "panels": 0,
+  "rows": 6,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 设施运维平台系统上下文 · AD● 设计草案PBC 架构概念模型系统时序设计检查系统 PBC 架构 · 北向入口 / PBC 服务边界 / 南向资源虚线箭头表示跨 PBC 事件或数据交接从业务角色出发的系统操作旅程按真实使用者串联端、领域能力与跨 PBC 交接运行值班员查看系统时"
+ },
+ {
+  "prototype": "ginspace",
+  "page": "系统-概念模型",
+  "shot": "shots/ginspace-系统-概念模型.png",
+  "click": {
+   "scope": "nav",
+   "text": "概念模型",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 2052,
+  "h1": [
+   "系统上下文 · AD"
+  ],
+  "h2": [],
+  "h3": [],
+  "panels": 0,
+  "rows": 3,
+  "svg": 1,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 3,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 46,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 设施运维平台系统上下文 · AD● 设计草案PBC 架构概念模型系统时序设计检查顶层领域模型 · 业务本体与领域划分点击领域对象查看语义与归属−100%＋M时刻 / 流程R角色P参与方 / 地点 / 事物D描述设备与运行 支撑域 ↘维护与安全 核心域（候选） ↘能碳管理 支撑域 "
+ },
+ {
+  "prototype": "ginspace",
+  "page": "系统-系统时序",
+  "shot": "shots/ginspace-系统-系统时序.png",
+  "click": {
+   "scope": "nav",
+   "text": "系统时序",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 568,
+  "h1": [
+   "系统上下文 · AD"
+  ],
+  "h2": [
+   "运行值班员 · 告警转工单闭环"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 2,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 设施运维平台系统上下文 · AD● 设计草案PBC 架构概念模型系统时序设计检查系统级跨 PBC 业务时序运行值班员 · 告警转工单闭环只展示 PBC 边界间的业务交接运行值班员 · 发现设备告警并跟进维修闭环能碳管理员 · 复核读数并完成账单审核与锁账运行值班员查看告警与设备状"
+ },
+ {
+  "prototype": "ginspace",
+  "page": "系统-设计检查",
+  "shot": "shots/ginspace-系统-设计检查.png",
+  "click": {
+   "scope": "nav",
+   "text": "设计检查",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 443,
+  "h1": [
+   "系统上下文 · AD"
+  ],
+  "h2": [
+   "系统架构设计检查"
+  ],
+  "h3": [
+   "待业务/架构评审确认"
+  ],
+  "panels": 1,
+  "rows": 2,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 设施运维平台系统上下文 · AD● 设计草案PBC 架构概念模型系统时序设计检查架构完整性检查系统架构设计检查草案检查完成✓设备与运行表均归属本 PBC 聚合通过✓设备与运行接口调用方与实现方已登记通过✓设备与运行事件订阅均可追溯发布事件通过✓维护与安全表均归属本 PBC 聚合通"
+ },
+ {
+  "prototype": "ginspace",
+  "page": "设备与运行-PBC架构",
+  "shot": "shots/ginspace-设备与运行-PBC架构.png",
+  "click": {
+   "scope": "aside",
+   "text": "设备与运行5 服务",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1649,
+  "h1": [
+   "设备与运行 · PBC 架构设计"
+  ],
+  "h2": [],
+  "h3": [],
+  "panels": 0,
+  "rows": 2,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 设施运维平台设备与运行 · PBC 架构设计← 返回系统架构● 设计草案PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查PBC 内部部署拓扑 · 北向入口 / 域内服务 / 南向资源每个服务为独立部署单元；PBC 自有数据与中间件只归属本 PBC北向 · "
+ },
+ {
+  "prototype": "ginspace",
+  "page": "设备与运行-领域模型",
+  "shot": "shots/ginspace-设备与运行-领域模型.png",
+  "click": {
+   "scope": "nav",
+   "text": "领域模型",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1724,
+  "h1": [
+   "设备与运行 · PBC 架构设计"
+  ],
+  "h2": [],
+  "h3": [],
+  "panels": 0,
+  "rows": 3,
+  "svg": 1,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 4,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 36,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 设施运维平台设备与运行 · PBC 架构设计← 返回系统架构● 设计草案PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查PBC 领域模型 · 聚合与对象关系实线：聚合内关系 虚线：跨聚合标识引用全部关系聚合内关系跨聚合 ID 引用领域事件−100%＋M时刻"
+ },
+ {
+  "prototype": "ginspace",
+  "page": "设备与运行-物理模型",
+  "shot": "shots/ginspace-设备与运行-物理模型.png",
+  "click": {
+   "scope": "nav",
+   "text": "物理模型",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1888,
+  "h1": [
+   "设备与运行 · PBC 架构设计"
+  ],
+  "h2": [],
+  "h3": [],
+  "panels": 0,
+  "rows": 2,
+  "svg": 1,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 4,
+  "tableNodes": 12,
+  "fieldNodes": 78,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 12,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 设施运维平台设备与运行 · PBC 架构设计← 返回系统架构● 设计草案PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查设备与运行 · 物理模型 ER实线/虚线关系由本 PBC 外键与业务引用组成 · 点击表查看字段定义−100%＋资产台账 聚合 资产主数"
+ },
+ {
+  "prototype": "ginspace",
+  "page": "设备与运行-南北向接口",
+  "shot": "shots/ginspace-设备与运行-南北向接口.png",
+  "click": {
+   "scope": "nav",
+   "text": "南北向接口",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1700,
+  "h1": [
+   "设备与运行 · PBC 架构设计"
+  ],
+  "h2": [
+   "南北向接口",
+   "新增资产"
+  ],
+  "h3": [
+   "请求 Schema · v1",
+   "响应 Schema"
+  ],
+  "panels": 1,
+  "rows": 2,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 设施运维平台设备与运行 · PBC 架构设计← 返回系统架构● 设计草案PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查契约目录 · 设备与运行南北向接口终端 / 外部系统 ↔ PBC 服务草案 · 未授权资产主数据服务POST/api/assets新增资"
+ },
+ {
+  "prototype": "ginspace",
+  "page": "设备与运行-东西向接口",
+  "shot": "shots/ginspace-设备与运行-东西向接口.png",
+  "click": {
+   "scope": "nav",
+   "text": "东西向接口",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1365,
+  "h1": [
+   "设备与运行 · PBC 架构设计"
+  ],
+  "h2": [
+   "东西向接口",
+   "回写告警处置状态"
+  ],
+  "h3": [
+   "请求 Schema · v1",
+   "响应 Schema"
+  ],
+  "panels": 1,
+  "rows": 2,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 设施运维平台设备与运行 · PBC 架构设计← 返回系统架构● 设计草案PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查契约目录 · 设备与运行东西向接口PBC 服务 ↔ 其它 PBC 服务草案 · 未授权资产主数据服务GET/internal/asset"
+ },
+ {
+  "prototype": "ginspace",
+  "page": "设备与运行-事件清单",
+  "shot": "shots/ginspace-设备与运行-事件清单.png",
+  "click": {
+   "scope": "nav",
+   "text": "事件清单",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 596,
+  "h1": [
+   "设备与运行 · PBC 架构设计"
+  ],
+  "h2": [],
+  "h3": [
+   "本域发布 / 消费关系",
+   "跨 PBC 消息流"
+  ],
+  "panels": 0,
+  "rows": 2,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 设施运维平台设备与运行 · PBC 架构设计← 返回系统架构● 设计草案PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查事件契约 · 发布与消费发布者拥有事件事实；消费者仅保存引用并幂等处理本域发布 / 消费关系发布AlarmRaisedasset.ala"
+ },
+ {
+  "prototype": "ginspace",
+  "page": "设备与运行-域内时序",
+  "shot": "shots/ginspace-设备与运行-域内时序.png",
+  "click": {
+   "scope": "nav",
+   "text": "域内时序",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 472,
+  "h1": [
+   "设备与运行 · PBC 架构设计"
+  ],
+  "h2": [
+   "遥测归一、质量校验与告警"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 2,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 设施运维平台设备与运行 · PBC 架构设计← 返回系统架构● 设计草案PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查设备与运行 · PBC 内部时序遥测归一、质量校验与告警仅展开当前 PBC 内的服务、聚合与存储遥测归一、质量校验与告警边缘网关上报 r"
+ },
+ {
+  "prototype": "ginspace",
+  "page": "设备与运行-设计检查",
+  "shot": "shots/ginspace-设备与运行-设计检查.png",
+  "click": {
+   "scope": "nav",
+   "text": "设计检查",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 366,
+  "h1": [
+   "设备与运行 · PBC 架构设计"
+  ],
+  "h2": [
+   "设备与运行 · PBC 设计检查"
+  ],
+  "h3": [
+   "待业务/架构评审确认"
+  ],
+  "panels": 1,
+  "rows": 2,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 设施运维平台设备与运行 · PBC 架构设计← 返回系统架构● 设计草案PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查架构完整性检查设备与运行 · PBC 设计检查草案检查完成✓设备与运行表均归属本 PBC 聚合通过✓设备与运行接口调用方与实现方已登记通"
+ },
+ {
+  "prototype": "ginspace",
+  "page": "维护与安全-PBC架构",
+  "shot": "shots/ginspace-维护与安全-PBC架构.png",
+  "click": {
+   "scope": "aside",
+   "text": "维护与安全4 服务",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1380,
+  "h1": [
+   "维护与安全 · PBC 架构设计"
+  ],
+  "h2": [],
+  "h3": [],
+  "panels": 0,
+  "rows": 2,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 设施运维平台维护与安全 · PBC 架构设计← 返回系统架构● 设计草案PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查PBC 内部部署拓扑 · 北向入口 / 域内服务 / 南向资源每个服务为独立部署单元；PBC 自有数据与中间件只归属本 PBC北向 · "
+ },
+ {
+  "prototype": "ginspace",
+  "page": "维护与安全-领域模型",
+  "shot": "shots/ginspace-维护与安全-领域模型.png",
+  "click": {
+   "scope": "nav",
+   "text": "领域模型",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1551,
+  "h1": [
+   "维护与安全 · PBC 架构设计"
+  ],
+  "h2": [],
+  "h3": [],
+  "panels": 0,
+  "rows": 3,
+  "svg": 1,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 4,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 34,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 设施运维平台维护与安全 · PBC 架构设计← 返回系统架构● 设计草案PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查PBC 领域模型 · 聚合与对象关系实线：聚合内关系 虚线：跨聚合标识引用全部关系聚合内关系跨聚合 ID 引用领域事件−100%＋M时刻"
+ },
+ {
+  "prototype": "ginspace",
+  "page": "维护与安全-物理模型",
+  "shot": "shots/ginspace-维护与安全-物理模型.png",
+  "click": {
+   "scope": "nav",
+   "text": "物理模型",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 2247,
+  "h1": [
+   "维护与安全 · PBC 架构设计"
+  ],
+  "h2": [],
+  "h3": [],
+  "panels": 0,
+  "rows": 2,
+  "svg": 1,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 4,
+  "tableNodes": 14,
+  "fieldNodes": 94,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 14,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 设施运维平台维护与安全 · PBC 架构设计← 返回系统架构● 设计草案PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查维护与安全 · 物理模型 ER实线/虚线关系由本 PBC 外键与业务引用组成 · 点击表查看字段定义−100%＋工单处置 聚合 工单与 "
+ },
+ {
+  "prototype": "ginspace",
+  "page": "维护与安全-南北向接口",
+  "shot": "shots/ginspace-维护与安全-南北向接口.png",
+  "click": {
+   "scope": "nav",
+   "text": "南北向接口",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1647,
+  "h1": [
+   "维护与安全 · PBC 架构设计"
+  ],
+  "h2": [
+   "南北向接口",
+   "工单看板"
+  ],
+  "h3": [
+   "请求 Schema · v1",
+   "响应 Schema"
+  ],
+  "panels": 1,
+  "rows": 2,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 设施运维平台维护与安全 · PBC 架构设计← 返回系统架构● 设计草案PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查契约目录 · 维护与安全南北向接口终端 / 外部系统 ↔ PBC 服务草案 · 未授权工单与 SLA 服务GET/api/workord"
+ },
+ {
+  "prototype": "ginspace",
+  "page": "维护与安全-东西向接口",
+  "shot": "shots/ginspace-维护与安全-东西向接口.png",
+  "click": {
+   "scope": "nav",
+   "text": "东西向接口",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 198,
+  "h1": [
+   "维护与安全 · PBC 架构设计"
+  ],
+  "h2": [
+   "东西向接口"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 1,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 设施运维平台维护与安全 · PBC 架构设计← 返回系统架构● 设计草案PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查契约目录 · 维护与安全东西向接口PBC 服务 ↔ 其它 PBC 服务草案 · 未授权工单与 SLA 服务巡检任务服务安全许可与风险服务"
+ },
+ {
+  "prototype": "ginspace",
+  "page": "维护与安全-事件清单",
+  "shot": "shots/ginspace-维护与安全-事件清单.png",
+  "click": {
+   "scope": "nav",
+   "text": "事件清单",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 767,
+  "h1": [
+   "维护与安全 · PBC 架构设计"
+  ],
+  "h2": [],
+  "h3": [
+   "本域发布 / 消费关系",
+   "跨 PBC 消息流"
+  ],
+  "panels": 0,
+  "rows": 2,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 设施运维平台维护与安全 · PBC 架构设计← 返回系统架构● 设计草案PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查事件契约 · 发布与消费发布者拥有事件事实；消费者仅保存引用并幂等处理本域发布 / 消费关系发布WorkOrderOpenedmaint"
+ },
+ {
+  "prototype": "ginspace",
+  "page": "维护与安全-域内时序",
+  "shot": "shots/ginspace-维护与安全-域内时序.png",
+  "click": {
+   "scope": "nav",
+   "text": "域内时序",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 574,
+  "h1": [
+   "维护与安全 · PBC 架构设计"
+  ],
+  "h2": [
+   "告警转工单与单点在途"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 2,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 设施运维平台维护与安全 · PBC 架构设计← 返回系统架构● 设计草案PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查维护与安全 · PBC 内部时序告警转工单与单点在途仅展开当前 PBC 内的服务、聚合与存储告警转工单与单点在途事件总线接收 Alarm"
+ },
+ {
+  "prototype": "ginspace",
+  "page": "维护与安全-设计检查",
+  "shot": "shots/ginspace-维护与安全-设计检查.png",
+  "click": {
+   "scope": "nav",
+   "text": "设计检查",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 366,
+  "h1": [
+   "维护与安全 · PBC 架构设计"
+  ],
+  "h2": [
+   "维护与安全 · PBC 设计检查"
+  ],
+  "h3": [
+   "待业务/架构评审确认"
+  ],
+  "panels": 1,
+  "rows": 2,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 设施运维平台维护与安全 · PBC 架构设计← 返回系统架构● 设计草案PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查架构完整性检查维护与安全 · PBC 设计检查草案检查完成✓维护与安全表均归属本 PBC 聚合通过✓维护与安全接口调用方与实现方已登记通"
+ },
+ {
+  "prototype": "ginspace",
+  "page": "能碳管理-PBC架构",
+  "shot": "shots/ginspace-能碳管理-PBC架构.png",
+  "click": {
+   "scope": "aside",
+   "text": "能碳管理4 服务",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 948,
+  "h1": [
+   "能碳管理 · PBC 架构设计"
+  ],
+  "h2": [],
+  "h3": [],
+  "panels": 0,
+  "rows": 2,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 设施运维平台能碳管理 · PBC 架构设计← 返回系统架构● 设计草案PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查PBC 内部部署拓扑 · 北向入口 / 域内服务 / 南向资源每个服务为独立部署单元；PBC 自有数据与中间件只归属本 PBC北向 · 使"
+ },
+ {
+  "prototype": "ginspace",
+  "page": "能碳管理-领域模型",
+  "shot": "shots/ginspace-能碳管理-领域模型.png",
+  "click": {
+   "scope": "nav",
+   "text": "领域模型",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1812,
+  "h1": [
+   "能碳管理 · PBC 架构设计"
+  ],
+  "h2": [],
+  "h3": [],
+  "panels": 0,
+  "rows": 3,
+  "svg": 1,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 4,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 37,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 设施运维平台能碳管理 · PBC 架构设计← 返回系统架构● 设计草案PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查PBC 领域模型 · 聚合与对象关系实线：聚合内关系 虚线：跨聚合标识引用全部关系聚合内关系跨聚合 ID 引用领域事件−100%＋M时刻 "
+ },
+ {
+  "prototype": "ginspace",
+  "page": "能碳管理-物理模型",
+  "shot": "shots/ginspace-能碳管理-物理模型.png",
+  "click": {
+   "scope": "nav",
+   "text": "物理模型",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 2450,
+  "h1": [
+   "能碳管理 · PBC 架构设计"
+  ],
+  "h2": [],
+  "h3": [],
+  "panels": 0,
+  "rows": 2,
+  "svg": 1,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 4,
+  "tableNodes": 15,
+  "fieldNodes": 107,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 15,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 设施运维平台能碳管理 · PBC 架构设计← 返回系统架构● 设计草案PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查能碳管理 · 物理模型 ER实线/虚线关系由本 PBC 外键与业务引用组成 · 点击表查看字段定义−100%＋计量读数 聚合 计量与读数服"
+ },
+ {
+  "prototype": "ginspace",
+  "page": "能碳管理-南北向接口",
+  "shot": "shots/ginspace-能碳管理-南北向接口.png",
+  "click": {
+   "scope": "nav",
+   "text": "南北向接口",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1683,
+  "h1": [
+   "能碳管理 · PBC 架构设计"
+  ],
+  "h2": [
+   "南北向接口",
+   "抄表或补录"
+  ],
+  "h3": [
+   "请求 Schema · v1",
+   "响应 Schema"
+  ],
+  "panels": 1,
+  "rows": 2,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 设施运维平台能碳管理 · PBC 架构设计← 返回系统架构● 设计草案PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查契约目录 · 能碳管理南北向接口终端 / 外部系统 ↔ PBC 服务草案 · 未授权计量与读数服务POST/api/meters/{id}"
+ },
+ {
+  "prototype": "ginspace",
+  "page": "能碳管理-东西向接口",
+  "shot": "shots/ginspace-能碳管理-东西向接口.png",
+  "click": {
+   "scope": "nav",
+   "text": "东西向接口",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1283,
+  "h1": [
+   "能碳管理 · PBC 架构设计"
+  ],
+  "h2": [
+   "东西向接口",
+   "提交巡检抄表读数"
+  ],
+  "h3": [
+   "请求 Schema · v1",
+   "响应 Schema"
+  ],
+  "panels": 1,
+  "rows": 2,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 设施运维平台能碳管理 · PBC 架构设计← 返回系统架构● 设计草案PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查契约目录 · 能碳管理东西向接口PBC 服务 ↔ 其它 PBC 服务草案 · 未授权计量与读数服务POST/internal/meters"
+ },
+ {
+  "prototype": "ginspace",
+  "page": "能碳管理-事件清单",
+  "shot": "shots/ginspace-能碳管理-事件清单.png",
+  "click": {
+   "scope": "nav",
+   "text": "事件清单",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 732,
+  "h1": [
+   "能碳管理 · PBC 架构设计"
+  ],
+  "h2": [],
+  "h3": [
+   "本域发布 / 消费关系",
+   "跨 PBC 消息流"
+  ],
+  "panels": 0,
+  "rows": 2,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 设施运维平台能碳管理 · PBC 架构设计← 返回系统架构● 设计草案PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查事件契约 · 发布与消费发布者拥有事件事实；消费者仅保存引用并幂等处理本域发布 / 消费关系发布MeterReadingAcceptede"
+ },
+ {
+  "prototype": "ginspace",
+  "page": "能碳管理-域内时序",
+  "shot": "shots/ginspace-能碳管理-域内时序.png",
+  "click": {
+   "scope": "nav",
+   "text": "域内时序",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 473,
+  "h1": [
+   "能碳管理 · PBC 架构设计"
+  ],
+  "h2": [
+   "计量读数复核、账单审核与锁账"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 2,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 设施运维平台能碳管理 · PBC 架构设计← 返回系统架构● 设计草案PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查能碳管理 · PBC 内部时序计量读数复核、账单审核与锁账仅展开当前 PBC 内的服务、聚合与存储计量读数复核、账单审核与锁账遥测 / 巡"
+ },
+ {
+  "prototype": "ginspace",
+  "page": "能碳管理-设计检查",
+  "shot": "shots/ginspace-能碳管理-设计检查.png",
+  "click": {
+   "scope": "nav",
+   "text": "设计检查",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 361,
+  "h1": [
+   "能碳管理 · PBC 架构设计"
+  ],
+  "h2": [
+   "能碳管理 · PBC 设计检查"
+  ],
+  "h3": [
+   "待业务/架构评审确认"
+  ],
+  "panels": 1,
+  "rows": 2,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 设施运维平台能碳管理 · PBC 架构设计← 返回系统架构● 设计草案PBC 架构领域模型物理模型南北向接口东西向接口事件清单域内时序设计检查架构完整性检查能碳管理 · PBC 设计检查草案检查完成✓能碳管理表均归属本 PBC 聚合通过✓能碳管理接口调用方与实现方已登记通过✓能碳"
+ },
+ {
+  "prototype": "ginspace",
+  "page": "BRD",
+  "shot": "shots/ginspace-BRD.png",
+  "click": {
+   "scope": "aside",
+   "text": "▧ BRD 业务需求 v1.0",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 1703,
+  "h1": [
+   "GinSpace（锦域）设施运维平台 — 业务需求"
+  ],
+  "h2": [
+   "业务背景",
+   "业务目标",
+   "用户与参与方",
+   "业务范围",
+   "核心业务流程",
+   "全局业务规则",
+   "质量与合规要求",
+   "验收判据"
+  ],
+  "h3": [
+   "范围内",
+   "范围外"
+  ],
+  "panels": 0,
+  "rows": 0,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域）设施运维平台 — 业务需求业务背景设施运维中的设备台账、现场运行、维护作业、能源计量与碳核算分散在不同工具和流程中，造成对象编码不一致、运行数据可信度不足、工单与安全作业难以闭环、能耗结果缺少可复核依据。业务目标建设面向园区及供热等设施运维场景的产品化平台，支持客户差异通过配置管理；形"
+ },
+ {
+  "prototype": "ginspace",
+  "page": "AT",
+  "shot": "shots/ginspace-AT.png",
+  "click": {
+   "scope": "aside",
+   "text": "✓ AT 验收测试",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 897,
+  "h1": [
+   "验收测试 · AT"
+  ],
+  "h2": [
+   "业务用例图",
+   "识别不完整运行数据"
+  ],
+  "h3": [
+   "活动图 · AT-01",
+   "设计追溯"
+  ],
+  "panels": 1,
+  "rows": 3,
+  "svg": 1,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 7,
+  "catalogEntries": 6,
+  "detailLen": 411,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 业务需求验收验收测试 · AT查看对应 PBC 时序 ↗进入构建演示 →用例与业务需求对应；活动图展示可观察的业务路径。当前为可评审的测试设计草案，未连接执行器。用例与验收覆盖缺口业务用例图按 PBC 划分系统边界 · 点击用例查看 GWT 与活动路径GinSpace · 设备与"
+ },
+ {
+  "prototype": "ginspace",
+  "page": "AT-用例与验收",
+  "shot": "shots/ginspace-AT-用例与验收.png",
+  "click": {
+   "scope": "nav",
+   "text": "用例与验收",
+   "changed": false,
+   "retried": false,
+   "alreadyOn": true
+  },
+  "errors": [],
+  "mainLen": 897,
+  "h1": [
+   "验收测试 · AT"
+  ],
+  "h2": [
+   "业务用例图",
+   "识别不完整运行数据"
+  ],
+  "h3": [
+   "活动图 · AT-01",
+   "设计追溯"
+  ],
+  "panels": 1,
+  "rows": 3,
+  "svg": 1,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 7,
+  "catalogEntries": 6,
+  "detailLen": 411,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 业务需求验收验收测试 · AT查看对应 PBC 时序 ↗进入构建演示 →用例与业务需求对应；活动图展示可观察的业务路径。当前为可评审的测试设计草案，未连接执行器。用例与验收覆盖缺口业务用例图按 PBC 划分系统边界 · 点击用例查看 GWT 与活动路径GinSpace · 设备与"
+ },
+ {
+  "prototype": "ginspace",
+  "page": "AT-覆盖缺口",
+  "shot": "shots/ginspace-AT-覆盖缺口.png",
+  "click": {
+   "scope": "nav",
+   "text": "覆盖缺口",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 408,
+  "h1": [
+   "验收测试 · AT"
+  ],
+  "h2": [
+   "需求与领域覆盖"
+  ],
+  "h3": [],
+  "panels": 1,
+  "rows": 1,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 业务需求验收验收测试 · AT查看对应 PBC 时序 ↗进入构建演示 →用例与业务需求对应；活动图展示可观察的业务路径。当前为可评审的测试设计草案，未连接执行器。用例与验收覆盖缺口需求与领域覆盖AT-01识别不完整运行数据遥测接收与质量 · TelemetryNormalized"
+ },
+ {
+  "prototype": "ginspace",
+  "page": "构建演示",
+  "shot": "shots/ginspace-构建演示.png",
+  "click": {
+   "scope": "aside",
+   "text": "◇ 构建演示",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 306,
+  "h1": [
+   "构建阶段 · 从已授权设计到实现"
+  ],
+  "h2": [],
+  "h3": [],
+  "panels": 0,
+  "rows": 1,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 实施准备构建阶段 · 从已授权设计到实现当前为原型草案构建阶段读取已授权的 PBC 边界、领域规则、接口/事件契约及表结构，再按测试驱动开发逐项实现。类图在代码形成后生成，不预先伪造为 AD 内容。01评审并授权设计基线业务/架构负责人确认方案02按 PBC 创建独立代码单元以 "
+ },
+ {
+  "prototype": "ginspace",
+  "page": "构建-演示实施后的类图",
+  "shot": "shots/ginspace-构建-演示实施后的类图.png",
+  "click": {
+   "scope": "main",
+   "text": "演示实施后的类图",
+   "changed": true,
+   "retried": false,
+   "alreadyOn": false
+  },
+  "errors": [],
+  "mainLen": 487,
+  "h1": [
+   "构建阶段 · 从已授权设计到实现"
+  ],
+  "h2": [
+   "构建阶段产物 · 领域类图示意"
+  ],
+  "h3": [],
+  "panels": 0,
+  "rows": 2,
+  "svg": 0,
+  "tables": 0,
+  "topologyZones": 0,
+  "modelGroups": 0,
+  "tableNodes": 0,
+  "fieldNodes": 0,
+  "catalogGroups": 0,
+  "catalogEntries": 0,
+  "detailLen": 0,
+  "sequenceRows": 0,
+  "chips": 0,
+  "checkItems": 0,
+  "nodes": 0,
+  "excerpt": "BRDADAT构建系统设备与运行维护与安全能碳管理GinSpace（锦域） / 实施准备构建阶段 · 从已授权设计到实现当前为原型草案构建阶段读取已授权的 PBC 边界、领域规则、接口/事件契约及表结构，再按测试驱动开发逐项实现。类图在代码形成后生成，不预先伪造为 AD 内容。01评审并授权设计基线业务/架构负责人确认方案02按 PBC 创建独立代码单元以 "
+ }
+]

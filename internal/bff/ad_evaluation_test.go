@@ -20,12 +20,16 @@ import (
 //     再改一版 AD 使评测失效 → 又被拦且点名 EVAL_STALE_AD。
 
 // evalUnitFixture 准备一个登记过的单元 + 一版 v2 结构（走 confirm 入口，让服务端盖章）。
+//
+// 同时登记评测案例 case-001（Gitee #IL48ZS T13）：T13 起带 caseId 的评测要求案例
+// 已登记，T11 的这些用例本来就带 caseId，所以夹具替它们把登记补齐。
 func evalUnitFixture(t *testing.T) (*harness, string) {
 	t.Helper()
 	h := newHarness(t)
 	registerUnit(t, h.st, "evalbpa")
 	seedV2AD(t, h, "evalbpa")
 	saveV2Structure(t, h, "evalbpa", evalDesign())
+	registerEvalCase(t, h, "evalbpa", "case-001", "design_reference", "医美设计工作台")
 	return h, "evalbpa"
 }
 
@@ -245,6 +249,7 @@ func TestADEvaluationDecisionsHTTP(t *testing.T) {
 	h := newHarness(t)
 	registerUnit(t, h.st, "evalbpa")
 	seedV2AD(t, h, "evalbpa")
+	registerEvalCase(t, h, "evalbpa", "case-001", "design_reference", "医美设计工作台")
 	unit := "evalbpa"
 	saveV2Structure(t, h, unit, evalDesignNoDecisions())
 	acts := &wf.Activities{D: wf.Deps{Log: h.st, Exec: &stubDocExec{}}}
