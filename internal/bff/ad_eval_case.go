@@ -90,6 +90,7 @@ type ADEvalCaseItem struct {
 func adEvalCaseGuidelines() []string {
 	return []string{
 		"盲测只能用没参与过调教的新案例：已用过的案例不能记成 blind（引擎按 BRD 摘要与设计运行 / 评测记录核对）。",
+		"盲测记录必须绑定与案例同一份 BRD：绑定读不到或对不上时不放行（EVAL_CASE_BRD_MISMATCH）。",
 		"盲测案例必须在设计之前封存关键路径与拒绝或异常断言；封存后改断言会让封存摘要变化。",
 		"模型、Skill 或规则（spec）升级后，旧案例必须按回归重跑：RegressionOf 指向被重跑的那条记录。",
 		"澄清次数没有账本事实，判不了；页面与报告写 unknown，不补零。",
@@ -138,18 +139,22 @@ func (s *Server) adEvalCaseBRD(r *http.Request, proj string) (version, text stri
 // adEvalCaseTuned 判「这份案例已经被用过」：BRD 摘要出现在设计运行或评测绑定里。
 //
 // 口径写死在这里（请求体自报不采信）：
-//   - 读得到设计运行（项目账本）时，任何一次以同一 BRD 摘要开始的运行都算用过；
-//   - 任何一条评测记录的绑定 BRD 摘要与它相同也算用过；
-//   - 两者都读不到时返回 known=false：判不了，不当成「没用过」。
+//   - 评测视图读成功，就逐条比绑定 BRD 摘要；设计运行读成功，就逐条比输入 BRD 摘要；
+//   - known 的语义是「比对跑过了」，不是「有匹配摘要」。封存要求先于设计与评测，
+//     盲测案例第一次登记时账本里必然没有任何匹配摘要——那是「还没用过」这件事实，
+//     不是判不了；把这种情况判成 unknown 会让所有盲测案例都无法登记，机制直接关死。
+//   - 只有账本读失败（Load 报错）才是 known=false：判不了，按「已用过」拒绝盲测登记。
 func (s *Server) adEvalCaseTuned(r *http.Request, v *store.View, proj, digest string) (tuned bool, reason string, known bool) {
 	digest = strings.TrimSpace(digest)
 	if digest == "" {
+		// 正常登记走不到这里：登记要求有 BRD 正文，ValidateADEvalCase 也拦空摘要。
+		// 仍留一道防线：没有摘要就证明不了「没用过」。
 		return false, "案例没有 BRD 摘要，判不了是否用过", false
 	}
-	known = false
-	if evals := v.ADEvaluations(); evals != nil {
+	// 当前单元视图已经在调用方加载成功；能走到这里就说明评测记录这批比对能跑。
+	if v != nil {
 		known = true
-		for _, rec := range evals.Records {
+		for _, rec := range v.ADEvaluations().Records {
 			if strings.TrimSpace(rec.Binding.BRDDigest) == digest {
 				return true, fmt.Sprintf("评测记录 %s 用的就是这份 BRD", rec.ID), true
 			}
@@ -158,8 +163,7 @@ func (s *Server) adEvalCaseTuned(r *http.Request, v *store.View, proj, digest st
 	if strings.TrimSpace(proj) != "" {
 		facts, err := s.sharedLog().Load(r.Context(), store.ADDesignLedger)
 		if err == nil {
-			runs, err := store.ProjectADDesignRuns(facts, proj)
-			if err == nil {
+			if runs, rerr := store.ProjectADDesignRuns(facts, proj); rerr == nil {
 				known = true
 				for _, run := range runs.Runs {
 					if strings.TrimSpace(run.Run.BRDDigest) == digest {
@@ -362,7 +366,7 @@ func adEvalCaseConflict(w http.ResponseWriter, writes int) error {
 // 只挂在评测记录写入上（不改确认 / 授权 / 构建的判定）。没有 caseId 的旧请求
 // （T11 兼容）不在这里拦——它们照旧可以落，只是不算盲测。
 func evalCaseGate(v *store.View, caseID string, records []domain.ADEvaluation,
-	model, skillVersion, specVersion, regressionOf string) (*domain.ADEvalCase, int, error) {
+	model, skillVersion, specVersion, brdDigest, regressionOf string) (*domain.ADEvalCase, int, error) {
 	caseID = strings.TrimSpace(caseID)
 	if caseID == "" {
 		return nil, 0, nil
@@ -370,7 +374,7 @@ func evalCaseGate(v *store.View, caseID string, records []domain.ADEvaluation,
 	cases := v.ADEvalCases()
 	cur := cases.LatestByID(caseID)
 	version := cases.Version(caseID)
-	for _, issue := range domain.ADEvalCaseUseIssues(cur, records, model, skillVersion, specVersion, regressionOf) {
+	for _, issue := range domain.ADEvalCaseUseIssues(cur, records, model, skillVersion, specVersion, brdDigest, regressionOf) {
 		if issue.Severity != domain.ADSeverityBlock {
 			continue
 		}

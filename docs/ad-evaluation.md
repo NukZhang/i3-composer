@@ -295,9 +295,10 @@ T13 起，`caseId` **可选**但语义变了：
 
 - 不写 `caseId`：照旧落记录（T11 兼容），但记录上显式写「不算盲测、不参与跨轮比较」；
 - 写了 `caseId`：案例必须先登记，否则 400 `EVAL_CASE_NOT_REGISTERED`；盲测但已用过 400
-  `EVAL_CASE_BLIND_TUNED`；模型 / Skill / spec 与登记不一致又没写 `regressionOf` 则 400
+  `EVAL_CASE_BLIND_TUNED`；盲测绑定的 BRD 不是案例封存的那一份（或绑定为空、判不了）则 400
+  `EVAL_CASE_BRD_MISMATCH`；模型 / Skill / spec 与登记不一致又没写 `regressionOf` 则 400
   `EVAL_CASE_REGRESSION_REQUIRED`；`regressionOf` 指不到同案例的旧记录则 400
-  `EVAL_CASE_REGRESSION_UNKNOWN`。这三条只挂在评测写入上，不碰确认 / 授权 / 构建。
+  `EVAL_CASE_REGRESSION_UNKNOWN`。这几条只挂在评测写入上，不碰确认 / 授权 / 构建。
 
 记录只追加：重评就是再 POST 一次，旧记录仍可读、可比较（`history`）。
 

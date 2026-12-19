@@ -298,7 +298,8 @@ func (s *Server) adEvaluationRecord(w http.ResponseWriter, r *http.Request, c re
 	run, model, specVersion, skillVersion, designAgent := s.adDesignRunEvidence(r, c.PBC)
 	evals := v.ADEvaluations()
 	// 案例校验（Gitee #IL48ZS T13）：只挂在评测记录写入上，不改确认 / 授权 / 构建。
-	caseRec, caseVersion, err := evalCaseGate(v, in.CaseID, evals.Records, model, skillVersion, specVersion, in.RegressionOf)
+	// brdDigest 传这次评测实际绑定的摘要（服务端按项目账本算）：盲测必须与案例同一份输入。
+	caseRec, caseVersion, err := evalCaseGate(v, in.CaseID, evals.Records, model, skillVersion, specVersion, binding.BRDDigest, in.RegressionOf)
 	if err != nil {
 		return err
 	}
