@@ -37,6 +37,14 @@ type adEvaluationWrite struct {
 	Note      string                        `json:"note"`
 	Judgments []domain.ADEvaluationJudgment `json:"judgments"`
 	Expected  string                        `json:"expected"`
+
+	// 以下四项是三轮评测的跨轮字段（Gitee #IL48ZS T13），全部可选：
+	//   - Round 是这一评属于第几轮（1 起）；0 表示没写，轮次表按账本顺序摆并标判不了；
+	//   - RegressionOf 是升级后的回归指向哪一条旧记录；写了它就不再要求环境一致；
+	//   - CaseVersion 由服务端按登记次数填，请求体写了也不采信；
+	//   - 案例类别与「是否用过」同理，从登记读、盖在记录上。
+	Round        int    `json:"round"`
+	RegressionOf string `json:"regressionOf"`
 }
 
 // adEvaluationResponse 是 GET 与 POST 共用的响应体。
@@ -60,6 +68,11 @@ type adEvaluationResponse struct {
 	Judgments []domain.ADEvaluationJudgment `json:"judgments"`
 	// Summary 是一句话结论（横幅直接显示）。
 	Summary string `json:"summary"`
+	// Case 是这条评测属于哪个案例、是不是盲测、是不是回归的那句话（Gitee #IL48ZS T13）。
+	// 与案例视图、POST 回执共用 domain.ADEvalCaseSentence，页面不另算一遍。
+	Case string `json:"case,omitempty"`
+	// Trace 是这个案例的轮次表（首轮 / 修正后 / 回归 / 缺陷 / 干预 / 澄清）。
+	Trace domain.ADEvalRoundTrace `json:"trace"`
 }
 
 // adEvaluationHTTP 组装 GET / POST 共用的上下文：当前结构、绑定摘要、运行证据。
@@ -180,6 +193,14 @@ func (s *Server) adEvaluationView(w http.ResponseWriter, r *http.Request, c reqC
 		Judgments:    view.Judgments,
 		Summary:      domain.ADEvaluationSummaryLine(view.Gate, view.Record),
 	}
+	// 案例口径（Gitee #IL48ZS T13）：这条评测属于哪个案例、是不是盲测、是不是回归。
+	// 案例登记读得到就把登记一起交给同一句话的判定函数；读不到时按记录自己的章说。
+	var reg *domain.ADEvalCase
+	if view.Record != nil {
+		reg = v.ADEvalCases().LatestByID(view.Record.CaseID)
+	}
+	out.Case = domain.ADEvalCaseSentence(view.Record, reg)
+	out.Trace = domain.BuildADEvaluationRoundTrace(v.ADEvaluations().Records, caseIDOf(view.Record))
 	if gate := c.requireSigned(); gate != nil {
 		out.ReviewBlocked = "当前会话没有签名：评测记录必须由已签名的人类席位落下"
 	} else if !c.can(ActAcceptProto) {
@@ -262,9 +283,10 @@ func (s *Server) adEvaluationRecord(w http.ResponseWriter, r *http.Request, c re
 		return fmt.Errorf("%w：%v", errBadRequest, err)
 	}
 	in.CaseID = strings.TrimSpace(in.CaseID)
-	if in.CaseID == "" {
-		return fmt.Errorf("%w：评测记录要写清案例 ID（这一轮评的是哪个案例）", errBadRequest)
-	}
+	in.RegressionOf = strings.TrimSpace(in.RegressionOf)
+	// 案例 ID 不再是硬门槛（Gitee #IL48ZS T13）：T11 的历史请求带着它，但 T13 要把
+	// 「没有案例 ID」显式说成「不算盲测」。没有 ID 时不拦，记录上 CaseKind 留空，
+	// 句子与轮次表都显示「判不了 / 不算盲测」。
 	v, cur, design, binding, ok, err := s.adEvaluationContext(w, r, c)
 	if err != nil {
 		return err
@@ -272,7 +294,14 @@ func (s *Server) adEvaluationRecord(w http.ResponseWriter, r *http.Request, c re
 	if !ok {
 		return nil
 	}
+	// 环境证据先读：案例校验要拿当前的模型 / Skill / spec 与登记比对（升级须回归）。
+	run, model, specVersion, skillVersion, designAgent := s.adDesignRunEvidence(r, c.PBC)
 	evals := v.ADEvaluations()
+	// 案例校验（Gitee #IL48ZS T13）：只挂在评测记录写入上，不改确认 / 授权 / 构建。
+	caseRec, caseVersion, err := evalCaseGate(v, in.CaseID, evals.Records, model, skillVersion, specVersion, in.RegressionOf)
+	if err != nil {
+		return err
+	}
 	if !adEvaluationETagMatches(r, cur, strings.TrimSpace(in.Expected), evals.Writes(), design) {
 		return adEvaluationConflict(w, cur, evals.Writes(), design, firstNonEmpty(r.Header.Get("If-Match"), in.Expected))
 	}
@@ -286,7 +315,6 @@ func (s *Server) adEvaluationRecord(w http.ResponseWriter, r *http.Request, c re
 		}
 	}
 	// 评审人从会话读：姓名留空（会话里还没有主体名），席位是角色，签名状态是这个请求。
-	run, model, specVersion, skillVersion, designAgent := s.adDesignRunEvidence(r, c.PBC)
 	designRunID := ""
 	if run != nil {
 		designRunID = run.Run.RunID
@@ -304,6 +332,17 @@ func (s *Server) adEvaluationRecord(w http.ResponseWriter, r *http.Request, c re
 	rec := domain.BuildADEvaluation(c.PBC, *design, binding, reviewer, in.Judgments, ctx)
 	rec.CaseID = in.CaseID
 	rec.Note = strings.TrimSpace(in.Note)
+	// 跨轮字段（Gitee #IL48ZS T13）：轮次与回归由请求方给，案例版本与「当时算不算
+	// 盲测」由服务端按登记盖章——事后登记改了，历史记录的口径不变。
+	rec.Round = in.Round
+	rec.RegressionOf = in.RegressionOf
+	if caseRec != nil {
+		rec.CaseVersion = caseVersion
+		rec.CaseKind = caseRec.Kind
+		// 「已用过」以登记时按账本核对出的结论为准，不看类别：非盲测案例被用过
+		// 也不影响它作为业务案例，但记录上要能看出「这份输入参与过设计 / 评测」。
+		rec.CaseTuned = caseRec.Tuned
+	}
 	// 重评换号：ID 取已有记录数的下一条，与 GrantID 同一口径（重放确定、不读时钟）。
 	rec.ID = domain.ADEvaluationID(c.PBC, len(evals.Records))
 	rec.At = nowStamp()
@@ -318,9 +357,20 @@ func (s *Server) adEvaluationRecord(w http.ResponseWriter, r *http.Request, c re
 		"id": rec.ID, "unit": rec.Unit, "caseId": rec.CaseID,
 		"total": rec.Total, "totalRaw": rec.TotalRaw, "passed": rec.Passed,
 		"blocking": len(rec.Blocking), "unverified": rec.Unverified, "reasons": rec.Reasons,
-		"etag": adEvaluationETag(cur, evals.Writes()+1, design),
+		"etag":  adEvaluationETag(cur, evals.Writes()+1, design),
+		"case":  domain.ADEvalCaseSentence(&rec, caseRec),
+		"round": rec.Round, "regressionOf": rec.RegressionOf, "caseVersion": rec.CaseVersion,
+		"caseKind": rec.CaseKind, "caseTuned": rec.CaseTuned,
 	})
 	return nil
+}
+
+// caseIDOf 取一条记录的案例 ID（没有记录时为空串）。
+func caseIDOf(rec *domain.ADEvaluation) string {
+	if rec == nil {
+		return ""
+	}
+	return strings.TrimSpace(rec.CaseID)
 }
 
 // registeredUnitSet 取单元登记集合（跨单元依赖判据用）。读不到时返回空表 + false 由调用方处理。

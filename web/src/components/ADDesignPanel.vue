@@ -44,6 +44,10 @@ import {
   evaluationReviewForm,
   evaluationRows,
   evaluationSummary,
+  evalCaseBlindText,
+  evalCaseRows,
+  evalRoundRows,
+  evalRoundSummary,
   reviewSubmittable,
   tracebackDimensions,
   tracebackRows,
@@ -72,6 +76,7 @@ const TABS = [
   { key: 'at', label: 'AT' },
   { key: 'decisions', label: '决策记录' },
   { key: 'evaluation', label: '评测' },
+  { key: 'rounds', label: '三轮评测' },
   { key: 'traceback', label: '反查' },
   { key: 'check', label: '校验' },
   { key: 'design', label: '分阶段设计 / 授权' },
@@ -111,6 +116,16 @@ const evalForm = ref({ rows: [] });
 const evalCaseID = ref('');
 const evalNote = ref('');
 const evalBusy = ref(false);
+// 跨轮字段（T13）：这一评属于第几轮、是不是升级回归。留空就是 T11 的单轮写法。
+const evalRound = ref('');
+const evalRegressionOf = ref('');
+
+// 三轮评测（T13）：案例登记、轮次表与登记表单。判定全部读服务端：
+// 一个案例算不算盲测、是不是已用过、轮次表里的得分与返工次数都不在这里算。
+const roundView = ref(null);
+const roundError = ref('');
+const roundBusy = ref(false);
+const caseForm = ref({ id: '', name: '', kind: 'business_brd', source: '', brdVersion: '', brdText: '', assertions: '' });
 
 // 构建后反查（T12）：矩阵、维度与闸结论全部读服务端，页面只保存案例与备注。
 // tbError 单独放：取不到视图时页面要显示「判不了」，而不是一张空矩阵。
@@ -152,6 +167,24 @@ const evalDims = computed(() => evaluationDimensions(evalView.value));
 const evalRecordRows = computed(() => evaluationRows(evalView.value && evalView.value.record));
 const evalReview = computed(() => evaluationReviewForm(evalView.value));
 const evalSubmit = computed(() => reviewSubmittable(evalView.value, evalForm.value));
+// 案例行与轮次表：行、盲测口径、封存计数都来自服务端视图（GET /api/artifacts/ad-eval-cases）。
+const caseRows = computed(() => evalCaseRows(roundView.value));
+// roundRows 是已登记案例逐个展开的轮次表（页面按案例分组）。
+const roundTables = computed(() => caseRows.value.rows.map((r) => ({
+  id: r.id,
+  name: r.name,
+  kindLabel: r.kindLabel,
+  blind: r.blind,
+  blindText: evalCaseBlindText(r),
+  summary: evalRoundSummary(r.trace),
+  rows: evalRoundRows(r.trace),
+})));
+// 未登记的案例（历史自由文本 CaseID）：只给轮次表，不当作已登记案例。
+const unregisteredRounds = computed(() => ((roundView.value && roundView.value.rounds) || []).map((t) => ({
+  id: t.caseId,
+  summary: evalRoundSummary(t),
+  rows: evalRoundRows(t),
+})));
 // 反查分区的展示行（T12）：横幅 / 维度 / 按需求分组的证据矩阵。
 const tbBanner = computed(() => tracebackSummary(tbView.value));
 const tbDims = computed(() => tracebackDimensions(tbView.value));
@@ -252,6 +285,29 @@ watch(
   () => { loadEvaluation(); },
   { immediate: true },
 );
+// 案例登记与评测同源：评测落一条之后轮次表就变了，两份一起重拉。
+watch(
+  () => [props.unit, S.tick],
+  () => { loadRoundCases(); },
+  { immediate: true },
+);
+
+// loadRoundCases 拉案例登记与轮次表（T13）。取不到时记 roundError，页面显示「判不了」
+// 而不是一张空表——空表会被读成「一个案例都没有登记过」，那是另一件事。
+async function loadRoundCases() {
+  if (!props.unit) {
+    roundView.value = null;
+    roundError.value = '';
+    return;
+  }
+  try {
+    roundView.value = await api.adEvalCases(props.unit);
+    roundError.value = '';
+  } catch (e) {
+    roundView.value = null;
+    roundError.value = e.message;
+  }
+}
 
 // loadTraceback 拉反查视图（T12）。取不到时记 tbError，页面显示「判不了」；
 // 拿到后把案例编号留在页面里（重查要能对上同一批场景）。
@@ -435,17 +491,66 @@ function evalRowOf(checkID) {
   return (evalForm.value.rows || []).find((r) => r.checkId === checkID) || null;
 }
 
+// submitCase 登记一个案例（T13）。请求体只带「这份案例是什么」：
+// 摘要、封存摘要、是否已用过都由服务端按账本内容算，页面回传的值不采信。
+// 断言按「一行一条：ID | 类别 | 判据 | 期望」解析，解析不了当场说，不发请求。
+function parseAssertions(text) {
+  const out = [];
+  const bad = [];
+  String(text || '').split('\n').forEach((line) => {
+    const raw = line.trim();
+    if (!raw) return;
+    const parts = raw.split('|').map((s) => s.trim());
+    if (parts.length < 4 || !parts[0] || !parts[1] || !parts[2] || !parts[3]) {
+      bad.push(raw);
+      return;
+    }
+    out.push({ id: parts[0], kind: parts[1], statement: parts[2], expectation: parts[3] });
+  });
+  return { items: out, bad };
+}
+
+function submitEvalCase() {
+  if (roundBusy.value) return;
+  if (!(roundView.value && roundView.value.canRegister)) {
+    toast((roundView.value && roundView.value.registerBlocked) || '当前会话不能登记案例', 'err');
+    return;
+  }
+  const f = caseForm.value;
+  if (!String(f.id || '').trim()) {
+    toast('案例 ID 必填：轮次表与评测记录都按它引用', 'err');
+    return;
+  }
+  const parsed = parseAssertions(f.assertions);
+  if (parsed.bad.length) {
+    toast(`封存断言写法不对（要 ID | 类别 | 判据 | 期望）：${parsed.bad[0]}`, 'err');
+    return;
+  }
+  roundBusy.value = true;
+  api.registerADEvalCase(props.unit, roundView.value.etag, {
+    id: f.id, name: f.name, kind: f.kind, source: f.source,
+    brdVersion: f.brdVersion, brdText: f.brdText, assertions: parsed.items,
+  })
+    .then((out) => {
+      toast(`案例已登记：${out.id} · ${out.blind ? '算盲测' : '不算盲测'}${out.tuned ? '（已用过）' : ''}`, 'ok');
+      caseForm.value = { id: '', name: '', kind: 'business_brd', source: '', brdVersion: '', brdText: '', assertions: '' };
+    })
+    .catch((e) => toast(e.message, 'err'))
+    .then(async () => {
+      roundBusy.value = false;
+      await loadRoundCases();
+    });
+}
+
 function submitEvaluation() {
   if (!evalView.value || evalBusy.value) return;
   if (!evalSubmit.value.usable) {
     toast(evalSubmit.value.reason, 'err');
     return;
   }
+  // 案例编号可空（Gitee #IL48ZS T13）：T11 的旧请求没有 caseId，照旧能落；空着只是
+  // 「这次评测不算盲测、不参与跨轮比较」，由服务端在回执里说清，页面不替它拦。
   const caseID = (evalCaseID.value || '').trim();
-  if (!caseID) {
-    toast('案件编号必填：评测记录要能对上需求与验收的那一批场景', 'err');
-    return;
-  }
   const judgments = (evalForm.value.rows || []).map((r) => ({
     checkId: r.checkId,
     verdict: r.verdict,
@@ -456,7 +561,10 @@ function submitEvaluation() {
     correction: r.correction || '',
   }));
   evalBusy.value = true;
-  api.recordADEvaluation(props.unit, evalView.value.etag, caseID, (evalNote.value || '').trim(), judgments)
+  const extra = {};
+  if (String(evalRound.value || '').trim()) extra.round = Number(evalRound.value);
+  if (String(evalRegressionOf.value || '').trim()) extra.regressionOf = String(evalRegressionOf.value).trim();
+  api.recordADEvaluation(props.unit, evalView.value.etag, caseID, (evalNote.value || '').trim(), judgments, extra)
     .then((out) => {
       toast(`评测已记录：${out.total != null ? out.total.toFixed(2) + ' 分' : '判不了'}${out.passed ? '（通过）' : '（未通过）'}`, out.passed ? 'ok' : 'err');
     })
@@ -1156,7 +1264,7 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
               — 失效的记录不能用来构建，要按当前版本重评。
             </div>
             <div v-if="evalView && evalView.record" class="small muted" style="margin-top: 4px">
-              记录 {{ evalView.record.id }} · 案件 {{ evalView.record.caseId }} ·
+              记录 {{ evalView.record.id }} · 案例 {{ evalView.record.caseId || '没有（不算盲测）' }} ·
               评审 {{ evalView.record.reviewer.name }}（{{ evalView.record.reviewer.seat }}）·
               {{ evalView.record.at }}
             </div>
@@ -1165,6 +1273,10 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
               BRD {{ evalView.record.binding.brdVersion || '—' }} ·
               运行 {{ evalView.designRunId || '判不了' }} · 模型 {{ evalView.model || '判不了' }} ·
               规范 {{ evalView.specVersion || '判不了' }} · 技能 {{ evalView.skillVersion || '判不了' }}
+            </div>
+            <!-- T13：属于哪个案例、是不是盲测、是不是回归——与案例视图同一句话。 -->
+            <div v-if="evalView" class="small" style="margin-top: 2px" data-testid="ad-evaluation-case-line">
+              {{ evalView.case || '还没有评测记录' }}
             </div>
           </div>
 
@@ -1210,7 +1322,9 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
               {{ evalView.reviewBlocked || '当前会话不能落评测记录' }}
             </div>
             <div class="row wrap" style="gap: 6px; margin: 6px 0">
-              <input v-model="evalCaseID" class="ad-input" placeholder="案件编号（必填）" data-testid="ad-evaluation-case" />
+              <input v-model="evalCaseID" class="ad-input" placeholder="案例编号（可空：空则不算盲测）" data-testid="ad-evaluation-case" />
+              <input v-model="evalRound" class="ad-input" style="width: 96px" placeholder="第几轮" data-testid="ad-evaluation-round" />
+              <input v-model="evalRegressionOf" class="ad-input" style="width: 150px" placeholder="回归指向（旧记录 ID）" data-testid="ad-evaluation-regression" />
               <input v-model="evalNote" class="ad-input" style="flex: 1" placeholder="评审备注（可选）" />
             </div>
             <div v-for="(r, n) in evalForm.rows" :key="'evr-' + r.checkId" class="ad-eval-row" :class="{ 's-unjudged': r.unjudged }" :data-testid="'ad-evaluation-review-' + r.checkId">
@@ -1264,6 +1378,161 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
               <span class="tag" :class="h.passed ? 't-ok' : 't-err'" style="font-size: 9px">{{ h.passed ? '通过' : '未通过' }}</span>
               <span class="mono small">{{ h.total.toFixed(2) }} 分</span>
               <span class="small muted">{{ h.caseId }} · {{ h.reviewer.name }}（{{ h.reviewer.seat }}）· {{ h.at }}</span>
+            </div>
+          </div>
+        </template>
+      </section>
+
+      <!-- 9.2 三轮评测（T13）：案例登记 + 每个案例的轮次表。
+           盲测口径、是否已用过、首轮 / 修正后 / 回归得分全部读服务端；
+           澄清次数判不了就写判不了，不补零。 -->
+      <section v-else-if="tab === 'rounds'" class="ad-sec" data-testid="ad-sec-rounds">
+        <div v-if="roundError" class="small" style="color: var(--warn-2)" data-testid="ad-rounds-error">
+          判不了：{{ roundError }}
+        </div>
+        <template v-else>
+          <div class="ad-box" data-testid="ad-rounds-cases">
+            <div class="ad-box-h">
+              评测案例（{{ caseRows.text }}）
+              <span class="tag t-gray" style="margin-left: 6px">登记 {{ (roundView && roundView.records ? roundView.records.length : 0) }} 条</span>
+            </div>
+            <div v-if="!caseRows.known" class="small muted">{{ caseRows.text }}</div>
+            <table v-else class="ad-table">
+              <thead>
+                <tr><th>案例</th><th>类别</th><th>版本</th><th>盲测</th><th>封存断言</th><th>已用过</th><th>轮次</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="c in caseRows.rows" :key="'case-' + c.id" :data-testid="'ad-case-' + c.id">
+                  <td class="mono">{{ c.id }}<div class="small muted">{{ c.name }}</div></td>
+                  <td>{{ c.kindLabel }}</td>
+                  <td class="mono small">v{{ c.version }}</td>
+                  <td><span class="tag" :class="c.blind ? 't-ok' : 't-gray'" style="font-size: 9px">{{ c.blindLabel }}</span></td>
+                  <td class="small">
+                    <template v-if="c.sealed">
+                      关键路径 {{ c.sealed.critical }} · 拒绝 {{ c.sealed.rejection }} · 异常 {{ c.sealed.exception }}
+                      <span class="tag" :class="c.sealed.complete ? 't-ok' : 't-err'" style="font-size: 9px">{{ c.sealed.complete ? '封存完整' : '封存不完整' }}</span>
+                    </template>
+                    <span v-else class="muted">没有封存断言</span>
+                  </td>
+                  <td class="small">
+                    <span v-if="c.tuned" class="tag t-warn" style="font-size: 9px">已用过</span>
+                    <span v-if="c.tunedReason" class="small muted">{{ c.tunedReason }}</span>
+                    <span v-if="!c.tuned" class="muted">未用过</span>
+                  </td>
+                  <td class="small">{{ c.traceSummary }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <div v-if="caseRows.unregistered.length" class="small muted" style="margin-top: 6px" data-testid="ad-rounds-unregistered">
+              未登记案例（历史评测带过这些 ID）：{{ caseRows.unregistered.join('、') }}——它们不算盲测，也不参与已登记案例的登记校验。
+            </div>
+            <div v-for="c in caseRows.rows.filter((x) => x.issues.length)" :key="'casei-' + c.id" class="small" style="margin-top: 4px">
+              <span class="mono small">{{ c.id }}</span>
+              <span v-for="(i, n) in c.issues" :key="'ci-' + c.id + '-' + n" class="small" style="margin-left: 6px">
+                <span class="tag" :class="i.severity === 'block' ? 't-err' : 't-warn'" style="font-size: 9px">{{ i.severity === 'block' ? '阻断' : '提示' }}</span>
+                <span class="mono small">{{ i.code }}</span> {{ i.text }}
+              </span>
+            </div>
+          </div>
+
+          <!-- 轮次表：每个案例一张，首轮 / 修正后 / 回归 / 缺陷 / 干预 / 澄清。 -->
+          <div class="ad-box" style="margin-top: 6px" data-testid="ad-rounds-tables">
+            <div class="ad-box-h">轮次表（{{ roundTables.length }} 个案例）</div>
+            <div v-if="!roundTables.length" class="small muted">还没有案例：先登记案例，再按案例落评测记录。</div>
+            <div v-for="t in roundTables" :key="'rt-' + t.id" class="ad-issue" :data-testid="'ad-round-' + t.id" style="align-items: flex-start">
+              <div style="flex: 1">
+                <div class="row wrap" style="gap: 6px; align-items: center">
+                  <span class="mono small">{{ t.id }}</span>
+                  <span class="tag t-gray" style="font-size: 9px">{{ t.kindLabel }}</span>
+                  <span class="tag" :class="t.blind ? 't-ok' : 't-gray'" style="font-size: 9px">{{ t.summary.blindLabel }}</span>
+                  <span class="small muted">{{ t.blindText }}</span>
+                </div>
+                <div v-if="!t.summary.known" class="small muted" :data-testid="'ad-round-summary-' + t.id">
+                  {{ t.summary.summary }}
+                </div>
+                <template v-else>
+                  <div class="small" style="margin-top: 2px" :data-testid="'ad-round-summary-' + t.id">
+                    首轮 {{ t.summary.firstLabel }} 分 · 修正后
+                    <template v-if="t.summary.revised.length"><span v-for="(r, n) in t.summary.revised" :key="'rv-' + t.id + '-' + n">{{ n ? '、' : '' }}{{ r.roundLabel }} {{ r.scoreLabel }} 分</span></template>
+                    <span v-else class="muted">没有（还没返工）</span>
+                    · 返工 {{ t.summary.rework }} 次 ·
+                    <span v-if="t.summary.regression">含升级回归第 {{ t.summary.regressionRounds.join('、') }} 轮</span>
+                    <span v-else>没有升级回归</span>
+                    · 干预 {{ t.summary.interventions }} 处 · 缺陷 {{ t.summary.defects.length }} 项 ·
+                    澄清
+                    <span v-if="t.summary.clarifications == null" class="tag t-warn" style="font-size: 9px">判不了</span>
+                    <span v-else class="mono">{{ t.summary.clarifications }}</span>
+                  </div>
+                  <div v-if="t.summary.clarifications == null && t.summary.clarificationNote" class="small muted">
+                    {{ t.summary.clarificationNote }}
+                  </div>
+                </template>
+                <table v-if="t.rows.known" class="ad-table" style="margin-top: 4px">
+                  <thead>
+                    <tr><th>轮</th><th>得分</th><th>结论</th><th>盲测</th><th>回归</th><th>缺陷</th><th>阻断</th><th>干预</th></tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="(r, n) in t.rows.rows" :key="'rr-' + t.id + '-' + n">
+                      <td class="small">{{ r.roundLabel }}<span v-if="r.rework" class="tag t-warn" style="font-size: 9px; margin-left: 4px">返工</span></td>
+                      <td class="mono small">{{ r.scoreLabel }}</td>
+                      <td><span class="tag" :class="r.passed ? 't-ok' : 't-err'" style="font-size: 9px">{{ r.passed ? '通过' : '未通过' }}</span></td>
+                      <td class="small">{{ r.blindLabel }}</td>
+                      <td class="small">{{ r.regression ? '回归 ' + r.regressionOf : '—' }}</td>
+                      <td class="mono small">{{ r.defects.join('、') || '—' }}</td>
+                      <td class="mono small">{{ r.blocking }}</td>
+                      <td class="mono small">{{ r.interventions }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+                <div v-else class="small muted">{{ t.rows.text }}</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 未登记案例的轮次表：能算，但不当作已登记案例。 -->
+          <div v-if="unregisteredRounds.length" class="ad-box" style="margin-top: 6px" data-testid="ad-rounds-unregistered-tables">
+            <div class="ad-box-h">未登记案例的轮次表（{{ unregisteredRounds.length }} 个）</div>
+            <div v-for="u in unregisteredRounds" :key="'ur-' + u.id" class="ad-issue">
+              <span class="mono small">{{ u.id }}</span>
+              <span class="small muted">{{ u.summary.summary }}</span>
+            </div>
+          </div>
+
+          <!-- 登记案例：只提交「这份案例是什么」。 -->
+          <div class="ad-box" style="margin-top: 6px" data-testid="ad-rounds-register">
+            <div class="ad-box-h">登记案例</div>
+            <div v-if="roundView && !roundView.canRegister" class="small muted" data-testid="ad-rounds-register-blocked">
+              {{ roundView.registerBlocked || '当前会话不能登记案例' }}
+            </div>
+            <div class="row wrap" style="gap: 6px; margin: 6px 0">
+              <input v-model="caseForm.id" class="ad-input" placeholder="案例 ID（必填）" data-testid="ad-case-id" />
+              <input v-model="caseForm.name" class="ad-input" placeholder="名称" />
+              <select v-model="caseForm.kind" class="ad-select" data-testid="ad-case-kind">
+                <option value="design_reference">参考原型</option>
+                <option value="business_brd">脱敏业务 BRD</option>
+                <option value="blind">盲测</option>
+              </select>
+              <input v-model="caseForm.source" class="ad-input" placeholder="来源（文件 / 提供人 / 时间）" />
+            </div>
+            <div class="row wrap" style="gap: 6px; margin: 6px 0">
+              <input v-model="caseForm.brdVersion" class="ad-input" style="width: 120px" placeholder="BRD 版本" />
+              <input v-model="caseForm.brdText" class="ad-input" style="flex: 1" placeholder="BRD 正文（留空则取项目当前 BRD）" />
+            </div>
+            <textarea
+              v-model="caseForm.assertions"
+              class="ad-input"
+              style="width: 100%; min-height: 64px"
+              placeholder="封存断言（每行一条：ID | 类别 | 判据 | 期望；类别 critical_path / rejection / exception）"
+              data-testid="ad-case-assertions"
+            />
+            <div class="row wrap" style="gap: 6px; margin-top: 6px">
+              <button class="btn small primary" :disabled="roundBusy || !(roundView && roundView.canRegister)" data-testid="ad-case-submit" @click="submitEvalCase">
+                登记案例
+              </button>
+              <span class="small muted">盲测案例必须封存至少一条关键路径与一条拒绝或异常断言；已用过的案例不能登记成盲测。</span>
+            </div>
+            <div v-if="roundView && roundView.guidelines && roundView.guidelines.length" class="small muted" style="margin-top: 6px" data-testid="ad-rounds-guidelines">
+              <div v-for="(g, n) in roundView.guidelines" :key="'g-' + n">· {{ g }}</div>
             </div>
           </div>
         </template>

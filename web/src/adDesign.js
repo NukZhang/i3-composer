@@ -1189,3 +1189,176 @@ export function tracebackRows(view) {
   const bad = rows.filter((r) => (r.status || 'unknown') !== 'ok').length;
   return { known: true, groups, text: `${rows.length} 行 · ${bad} 行不是 ok` };
 }
+
+// ---------- 三轮评测：案例登记与轮次表（Gitee #IL48ZS T13） ----------
+//
+// 判定全部来自服务端（GET /api/artifacts/ad-eval-cases 与评测记录的 trace）：
+// 案例算不算盲测（blind）、是否已用过（case.tuned）、轮次表里的得分与返工次数，
+// 都是服务端算好的结论。这里只做展示变换：把三态翻成文案、把判不了的字段显式写出来。
+//
+// 一条硬规则：判不了不补零。服务端给 clarificationsKnown=false 时页面显示「判不了」，
+// 显示 0 会让人以为「这一轮没有澄清」——那是两个完全不同的结论。
+
+export const CASE_KIND_LABELS = {
+  design_reference: '参考原型',
+  business_brd: '脱敏业务 BRD',
+  blind: '盲测',
+};
+
+export const ASSERTION_KIND_LABELS = {
+  critical_path: '关键路径',
+  rejection: '拒绝',
+  exception: '异常',
+};
+
+// evalCaseRows 把案例视图摆成表格行：类别、版本、盲测、封存断言、轮次摘要、校验诊断。
+export function evalCaseRows(view) {
+  const cases = listOf(view && view.cases);
+  if (!cases.length) {
+    return {
+      known: false, rows: [], unregistered: listOf(view && view.unregistered),
+      text: '还没有登记案例：评测记录可以落，但不算盲测、不能参与跨轮比较',
+    };
+  }
+  const rows = cases.map((item) => {
+    const c = (item && item.case) || {};
+    const sealed = c.sealed || null;
+    const items = listOf(sealed && sealed.items);
+    const counts = { critical_path: 0, rejection: 0, exception: 0 };
+    for (const it of items) {
+      if (counts[it.kind] != null) counts[it.kind] += 1;
+    }
+    const issues = listOf(item && item.validate).map((i) => ({
+      code: (i && i.code) || '',
+      path: (i && i.path) || '',
+      text: (i && i.text) || '',
+      severity: (i && i.severity) || '',
+    }));
+    const trace = (item && item.trace) || {};
+    return {
+      id: c.id || '',
+      name: c.name || '',
+      kind: c.kind || '',
+      kindLabel: CASE_KIND_LABELS[c.kind] || (c.kind || UNKNOWN),
+      version: Number(item.version || 0),
+      source: c.source || '',
+      brdVersion: c.brdVersion || '',
+      brdDigest: c.brdDigest || '',
+      tuned: !!c.tuned,
+      tunedReason: c.tunedReason || '',
+      // blind 是服务端唯一判定（domain.ADEvalBlindCountsAsBlind）；页面不重算。
+      blind: item.blind === true,
+      blindLabel: item.blind === true ? '盲测' : c.kind === 'blind' ? '不是有效盲测' : '不是盲测',
+      sealed: sealed
+        ? {
+          digest: sealed.digest || '',
+          total: items.length,
+          critical: counts.critical_path,
+          rejection: counts.rejection,
+          exception: counts.exception,
+          sealedAt: sealed.sealedAt || '',
+          sealedBy: sealed.sealedBy || '',
+          complete: counts.critical_path > 0 && counts.rejection + counts.exception > 0,
+        }
+        : null,
+      sentence: (item && item.sentence) || '',
+      trace,
+      traceSummary: trace.summary || '判不了：没有轮次表',
+      rounds: Number(listOf(trace.rounds).length),
+      issues,
+      blocking: issues.filter((i) => i.severity === 'block').length,
+    };
+  });
+  const blind = rows.filter((r) => r.blind).length;
+  return {
+    known: true, rows, blind,
+    unregistered: listOf(view && view.unregistered),
+    text: `${rows.length} 个案例 · ${blind} 个算盲测`,
+  };
+}
+
+// evalRoundRows 摆一个案例的轮次表：每轮得分、盲测、回归、缺陷、干预。
+export function evalRoundRows(trace) {
+  const rounds = listOf(trace && trace.rounds);
+  if (!rounds.length) {
+    return { known: false, rows: [], text: '判不了：这个案例还没有评测记录' };
+  }
+  const rows = rounds.map((r) => ({
+    // 旧记录没有轮次：显式写「判不了」，不按数组下标补一个 1、2、3。
+    round: r.roundKnown ? r.round : null,
+    roundLabel: r.roundKnown ? `第 ${r.round} 轮` : '轮次判不了',
+    recordId: r.recordId || '',
+    at: r.at || '',
+    score: typeof r.score === 'number' && r.scoreKnown !== false ? r.score : null,
+    scoreLabel: typeof r.score === 'number' && r.scoreKnown !== false ? r.score.toFixed(2) : '判不了',
+    passed: !!r.passed,
+    blind: r.blind || UNKNOWN,
+    blindLabel: r.blind === 'yes' ? '盲测' : r.blind === 'no' ? '不是盲测' : '盲测判不了',
+    blindNote: r.blindNote || '',
+    regression: !!r.regression,
+    regressionOf: r.regressionOf || '',
+    defects: listOf(r.defects),
+    blocking: Number(r.blocking || 0),
+    interventions: Number(r.interventions || 0),
+    rework: !!r.rework,
+  }));
+  const bad = rows.filter((r) => !r.passed).length;
+  return { known: true, rows, text: `${rows.length} 轮 · ${bad} 轮未通过` };
+}
+
+// evalRoundSummary 摆轮次表横幅：首轮、修正后、返工、回归、澄清。
+//
+// 每一个「判不了」都单独标出来，并给出服务端写的 note——页面不替它编一个 0。
+export function evalRoundSummary(trace) {
+  const t = trace || null;
+  if (!t || !listOf(t.rounds).length) {
+    return {
+      known: false, first: null, latest: null, revised: [],
+      rework: 0, regression: false, regressionRounds: [], blind: UNKNOWN,
+      clarifications: null, defects: [], summary: (t && t.summary) || '判不了：没有轮次表',
+      unknown: listOf(t && t.unknown),
+    };
+  }
+  const first = t.firstScoreKnown === false ? null : typeof t.firstScore === 'number' ? t.firstScore : null;
+  const latest = t.latestScoreKnown === false ? null : typeof t.latestScore === 'number' ? t.latestScore : null;
+  const revised = listOf(t.revised).map((r) => ({
+    round: Number(r.round || 0),
+    roundLabel: Number(r.round || 0) > 0 ? `第 ${r.round} 轮` : '轮次判不了',
+    recordId: r.recordId || '',
+    score: typeof r.score === 'number' && r.scoreKnown !== false ? r.score : null,
+    scoreLabel: typeof r.score === 'number' && r.scoreKnown !== false ? r.score.toFixed(2) : '判不了',
+    regression: !!r.regression,
+  }));
+  return {
+    known: true,
+    first,
+    firstLabel: first == null ? '判不了' : first.toFixed(2),
+    latest,
+    latestLabel: latest == null ? '判不了' : latest.toFixed(2),
+    revised,
+    rework: Number(t.rework || 0),
+    regression: !!t.regression,
+    regressionRounds: listOf(t.regressionRounds),
+    blind: t.blind || UNKNOWN,
+    blindLabel: t.blind === 'yes' ? '盲测' : t.blind === 'no' ? '不是盲测' : '盲测判不了',
+    blindNote: t.blindNote || '',
+    // 澄清次数：known=false 时给 null，页面显示「判不了」而不是 0。
+    clarifications: t.clarificationsKnown ? Number(t.clarifications || 0) : null,
+    clarificationNote: t.clarificationsNote || '',
+    defects: listOf(t.defects),
+    interventions: Number(t.interventions || 0),
+    summary: t.summary || '',
+    unknown: listOf(t.unknown),
+  };
+}
+
+// evalCaseBlindText 把案例的盲测口径翻成一句话（页面与报告共用）。
+export function evalCaseBlindText(row) {
+  if (!row) return '判不了：没有案例';
+  if (row.blind) return '盲测：没参与过调教、封存断言完整';
+  if (row.kind === 'blind' && row.tuned) return '不是盲测：登记为盲测，但已用于调优 / 已参与设计与评测';
+  if (row.kind === 'blind' && (!row.sealed || !row.sealed.complete)) {
+    return '不是有效盲测：封存断言缺关键路径或拒绝/异常';
+  }
+  return `不是盲测：案例类别是${CASE_KIND_LABELS[row.kind] || row.kind || UNKNOWN}`;
+}

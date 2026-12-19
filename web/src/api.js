@@ -727,10 +727,21 @@ export const api = {
   //     分数、摘要、独立性与席位一律从服务端读。
   adEvaluation: (pbc, signal) =>
     request('/api/artifacts/ad-evaluation' + q(pbc), { signal, cache: 'no-store' }),
-  recordADEvaluation: (pbc, expected, caseId, note, judgments) =>
+  recordADEvaluation: (pbc, expected, caseId, note, judgments, extra) =>
     request('/api/artifacts/ad-evaluation' + q(pbc), {
       method: 'POST',
-      body: JSON.stringify({ caseId, note, expected, judgments }),
+      // round / regressionOf 是 T13 的跨轮字段：可选，不传就是 T11 的写法。
+      body: JSON.stringify({ caseId, note, expected, judgments, ...(extra || {}) }),
+    }),
+  // AD 三轮评测的案例登记（Gitee #IL48ZS T13）：
+  //   - 读：登记与每个案例的轮次表；
+  //   - 写：只提交「这份案例是什么」，摘要、封存摘要、是否用过一律服务端算。
+  adEvalCases: (pbc, signal) =>
+    request('/api/artifacts/ad-eval-cases' + q(pbc), { signal, cache: 'no-store' }),
+  registerADEvalCase: (pbc, expected, body) =>
+    request('/api/artifacts/ad-eval-cases' + q(pbc), {
+      method: 'POST',
+      body: JSON.stringify({ ...(body || {}), expected }),
     }),
   // 构建后反查（Gitee #IL48ZS T12）：GET 现算证据矩阵，POST 只落案例与备注。
   // 矩阵、计数与结论由服务端重算；请求体里写 passed / counts 也不会被采信。

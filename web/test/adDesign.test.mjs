@@ -1029,3 +1029,143 @@ test('状态文案与色调：unknown 不等于 ok', () => {
   assert.equal(tracebackTone('missing'), 't-err');
   assert.equal(tracebackTone('extra'), 't-warn');
 });
+
+// ---------- 三轮评测：案例登记与轮次表（Gitee #IL48ZS T13） ----------
+//
+// 四组断言：案例行（盲测 / 不是有效盲测 / 判不了）、轮次表（首轮 / 修正后 / 回归）、
+// 判不了不补零（澄清次数）、以及「没有登记案例」时显式说清不算盲测。
+
+import {
+  CASE_KIND_LABELS,
+  evalCaseBlindText,
+  evalCaseRows,
+  evalRoundRows,
+  evalRoundSummary,
+} from '../src/adDesign.js';
+
+function evalCaseView() {
+  return {
+    unit: 'bpa',
+    etag: 'cases#1',
+    cases: [
+      {
+        case: {
+          id: 'case-blind', name: '新行业盲测', kind: 'blind', source: '独立评审人',
+          brdVersion: 'v1.0', brdDigest: 'sha256:abc', tuned: false,
+          sealed: {
+            digest: 'sha256:seal', sealedAt: '12-19 10:00', sealedBy: 'PA',
+            items: [
+              { id: 'SA-01', kind: 'critical_path', statement: 'a', expectation: 'b' },
+              { id: 'SA-02', kind: 'rejection', statement: 'c', expectation: 'd' },
+            ],
+          },
+        },
+        version: 1, blind: true, validate: [],
+        sentence: '案例 case-blind · 盲测 · 第 1 轮 · 不是回归',
+        trace: {
+          rounds: [{ round: 1, roundKnown: true, recordId: 'EV-1', score: 88.5, scoreKnown: true }],
+          summary: '首轮 88.50 分 · 1 轮 · 缺陷 0 项 · 盲测 · 澄清判不了',
+        },
+      },
+      {
+        case: { id: 'case-half', name: '半份盲测', kind: 'blind', sealed: {
+          items: [{ id: 'SA-01', kind: 'critical_path', statement: 'a', expectation: 'b' }],
+        } },
+        version: 1, blind: false,
+        validate: [{ code: 'EVAL_CASE_SEAL_MISSING', path: 'sealed', severity: 'block', text: '缺拒绝/异常断言' }],
+        trace: { rounds: [], summary: '判不了：案例 case-half 还没有评测记录' },
+      },
+      {
+        case: { id: 'case-brd', name: '脱敏业务 BRD', kind: 'business_brd', tuned: true, tunedReason: '设计运行 run-1 用过' },
+        version: 2, blind: false, validate: [],
+        trace: { rounds: [], summary: '判不了：案例 case-brd 还没有评测记录' },
+      },
+    ],
+    unregistered: ['case-legacy'],
+    guidelines: [],
+  };
+}
+
+test('evalCaseRows 摆案例：盲测 / 不是有效盲测 / 已用过，判定读服务端', () => {
+  const r = evalCaseRows(evalCaseView());
+  assert.equal(r.known, true);
+  assert.equal(r.rows.length, 3);
+  assert.equal(r.blind, 1);
+  const blind = r.rows[0];
+  assert.equal(blind.kindLabel, CASE_KIND_LABELS.blind);
+  assert.equal(blind.blind, true);
+  assert.equal(blind.sealed.complete, true);
+  assert.equal(blind.sealed.critical, 1);
+  assert.equal(blind.sealed.rejection, 1);
+  // 封存不完整：服务端判 blind=false，页面写「不是有效盲测」，不自己判成盲测。
+  const half = r.rows[1];
+  assert.equal(half.blind, false);
+  assert.equal(half.blindLabel, '不是有效盲测');
+  assert.match(evalCaseBlindText(half), /不是有效盲测/);
+  // 已用过的业务案例：不是盲测，原因来自服务端。
+  const brd = r.rows[2];
+  assert.equal(brd.tuned, true);
+  assert.equal(brd.tunedReason, '设计运行 run-1 用过');
+  assert.match(evalCaseBlindText(brd), /不是盲测/);
+  assert.deepEqual(r.unregistered, ['case-legacy']);
+});
+
+test('evalCaseRows 没有登记时判不了，并说清「不算盲测」', () => {
+  const r = evalCaseRows({ cases: [] });
+  assert.equal(r.known, false);
+  assert.match(r.text, /不算盲测/);
+  assert.equal(evalCaseRows(null).known, false);
+});
+
+test('evalRoundRows 逐轮摆表：轮次判不了写 unknown，不按序补 1、2、3', () => {
+  const r = evalRoundRows({
+    rounds: [
+      { round: 1, roundKnown: true, recordId: 'EV-1', score: 88.5, scoreKnown: true, passed: false,
+        blind: 'yes', defects: ['ADR-02'], blocking: 1, interventions: 0, rework: false },
+      { round: 0, roundKnown: false, recordId: 'EV-0', score: 90, scoreKnown: true, passed: true,
+        blind: 'unknown', defects: [], blocking: 0, interventions: 1, rework: false },
+    ],
+  });
+  assert.equal(r.known, true);
+  assert.equal(r.rows.length, 2);
+  assert.equal(r.rows[0].roundLabel, '第 1 轮');
+  assert.equal(r.rows[0].blindLabel, '盲测');
+  assert.deepEqual(r.rows[0].defects, ['ADR-02']);
+  assert.equal(r.rows[1].round, null);
+  assert.equal(r.rows[1].roundLabel, '轮次判不了');
+  assert.equal(r.rows[1].blindLabel, '盲测判不了');
+  assert.match(r.text, /1 轮未通过/);
+  assert.equal(evalRoundRows(null).known, false);
+});
+
+test('evalRoundSummary 首轮 / 修正后 / 回归 / 澄清判不了', () => {
+  const s = evalRoundSummary({
+    rounds: [{ round: 1, roundKnown: true }, { round: 2, roundKnown: true }, { round: 3, roundKnown: true }],
+    firstScore: 88.5, firstScoreKnown: true,
+    latestScore: 94, latestScoreKnown: true,
+    revised: [{ round: 2, recordId: 'EV-2', score: 93, scoreKnown: true, regression: false }],
+    rework: 1, regression: true, regressionRounds: [3],
+    blind: 'yes', defects: ['ADR-02'], interventions: 0,
+    clarifications: 0, clarificationsKnown: false,
+    clarificationsNote: '评测记录没有澄清字段：判不了',
+    summary: '首轮 88.50 分 · 最新 94.00 分 · 3 轮 · 返工 1 次 · 含升级回归',
+    unknown: ['clarifications'],
+  });
+  assert.equal(s.known, true);
+  assert.equal(s.firstLabel, '88.50');
+  assert.equal(s.latestLabel, '94.00');
+  assert.equal(s.revised.length, 1);
+  assert.equal(s.revised[0].scoreLabel, '93.00');
+  assert.equal(s.rework, 1);
+  assert.equal(s.regression, true);
+  assert.deepEqual(s.regressionRounds, [3]);
+  assert.equal(s.blindLabel, '盲测');
+  // 澄清判不了：给 null，不给 0。
+  assert.equal(s.clarifications, null);
+  assert.match(s.clarificationNote, /判不了/);
+  assert.deepEqual(s.unknown, ['clarifications']);
+  // 没有轮次表：判不了，不编首轮分。
+  const empty = evalRoundSummary(null);
+  assert.equal(empty.known, false);
+  assert.equal(empty.first, null);
+});
