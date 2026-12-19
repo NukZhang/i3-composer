@@ -304,43 +304,58 @@ func TestADEvalCaseSentence(t *testing.T) {
 	}
 }
 
-// TestADEvalCaseUseIssues 守「拿这份登记去落评测」的四条判据（页面、BFF 与报告共用）。
+// TestADEvalCaseUseIssues 守「拿这份登记去落评测」的五条判据（页面、BFF 与报告共用）。
 func TestADEvalCaseUseIssues(t *testing.T) {
 	registered := tfCase("case-u", ADEvalCaseKindBusinessBRD, nil)
 	registered.Model, registered.SkillVersion, registered.SpecVersion = "model-a", "skill-1", "spec-1"
 	records := []ADEvaluation{{ID: "EV-fee-1", CaseID: "case-u", CaseKind: ADEvalCaseKindBusinessBRD}}
 
 	// 未登记：点名 EVAL_CASE_NOT_REGISTERED，路径是 caseId。
-	issues := ADEvalCaseUseIssues(nil, records, "model-a", "skill-1", "spec-1", "")
+	issues := ADEvalCaseUseIssues(nil, records, "model-a", "skill-1", "spec-1", "", "")
 	assertNegativeCases(t, []negCase{{name: "案例未登记", code: CodeEvalCaseNotRegistered, path: "caseId", issues: issues}})
 
 	// 登记齐全、环境一致：放行。
-	if issues := ADEvalCaseUseIssues(&registered, records, "model-a", "skill-1", "spec-1", ""); len(issues) != 0 {
+	if issues := ADEvalCaseUseIssues(&registered, records, "model-a", "skill-1", "spec-1", "", ""); len(issues) != 0 {
 		t.Fatalf("环境一致时不该有诊断：%v", tfCodes(issues))
 	}
 
-	// 盲测 + 已用过：EVAL_CASE_BLIND_TUNED。
+	// 盲测 + 已用过：EVAL_CASE_BLIND_TUNED。绑定除了「用过」以外要成立（摘要相等），
+	// 否则先撞上的会是 BRD 同一性，测不到这一条。
 	tuned := tfCase("case-u2", ADEvalCaseKindBlind, tfSeal())
 	tuned.Tuned = true
 	assertNegativeCases(t, []negCase{{name: "盲测已被用过", code: CodeEvalCaseBlindTuned, path: "tuned",
-		issues: ADEvalCaseUseIssues(&tuned, records, "", "", "", "")}})
+		issues: ADEvalCaseUseIssues(&tuned, records, "", "", "", tuned.BRDDigest, "")}})
+
+	// 盲测必须与评测绑定同一份 BRD：判不了（绑定为空）、绑定为别的 BRD，都是 BRD_MISMATCH。
+	blind := tfCase("case-u3", ADEvalCaseKindBlind, tfSeal())
+	if issues := ADEvalCaseUseIssues(&blind, records, "", "", "", blind.BRDDigest, ""); len(issues) != 0 {
+		t.Fatalf("绑定与案例摘要一致时应放行：%v", tfCodes(issues))
+	}
+	assertNegativeCases(t, []negCase{{name: "盲测绑定为空", code: CodeEvalCaseBRDMismatch, path: "brdDigest",
+		issues: ADEvalCaseUseIssues(&blind, records, "", "", "", "", "")}})
+	assertNegativeCases(t, []negCase{{name: "盲测绑定另一份 BRD", code: CodeEvalCaseBRDMismatch, path: "brdDigest",
+		issues: ADEvalCaseUseIssues(&blind, records, "", "", "", ADBRDDigest("# 另一份 BRD"), "")}})
+	// 非盲测案例不要求 BRD 相等：参考原型与脱敏业务 BRD 本来就是别的输入。
+	if issues := ADEvalCaseUseIssues(&registered, records, "model-a", "skill-1", "spec-1", ADBRDDigest("# 别的输入"), ""); len(issues) != 0 {
+		t.Fatalf("非盲测案例不该被 BRD 同一性拦住：%v", tfCodes(issues))
+	}
 
 	// 回归指向不存在 / 不属于同一案例：EVAL_CASE_REGRESSION_UNKNOWN。
 	assertNegativeCases(t, []negCase{{name: "回归指错", code: CodeEvalCaseRegressionUnknown, path: "regressionOf",
-		issues: ADEvalCaseUseIssues(&registered, records, "model-a", "skill-1", "spec-1", "EV-fee-9")}})
+		issues: ADEvalCaseUseIssues(&registered, records, "model-a", "skill-1", "spec-1", "", "EV-fee-9")}})
 	assertNegativeCases(t, []negCase{{name: "回归指向别的案例", code: CodeEvalCaseRegressionUnknown, path: "regressionOf",
-		issues: ADEvalCaseUseIssues(&registered, records, "model-a", "skill-1", "spec-1", "EV-other-1")}})
-	if issues := ADEvalCaseUseIssues(&registered, records, "model-a", "skill-1", "spec-1", "EV-fee-1"); len(issues) != 0 {
+		issues: ADEvalCaseUseIssues(&registered, records, "model-a", "skill-1", "spec-1", "", "EV-other-1")}})
+	if issues := ADEvalCaseUseIssues(&registered, records, "model-a", "skill-1", "spec-1", "", "EV-fee-1"); len(issues) != 0 {
 		t.Fatalf("回归指向同案例的真实记录应放行：%v", tfCodes(issues))
 	}
 
 	// 环境升级但没声明回归：EVAL_CASE_REGRESSION_REQUIRED。
 	assertNegativeCases(t, []negCase{{name: "模型升级", code: CodeEvalCaseRegressionRequired, path: "env",
-		issues: ADEvalCaseUseIssues(&registered, records, "model-b", "skill-1", "spec-1", "")}})
+		issues: ADEvalCaseUseIssues(&registered, records, "model-b", "skill-1", "spec-1", "", "")}})
 	assertNegativeCases(t, []negCase{{name: "Skill 升级", code: CodeEvalCaseRegressionRequired, path: "env",
-		issues: ADEvalCaseUseIssues(&registered, records, "model-a", "skill-2", "spec-1", "")}})
+		issues: ADEvalCaseUseIssues(&registered, records, "model-a", "skill-2", "spec-1", "", "")}})
 	assertNegativeCases(t, []negCase{{name: "规则升级", code: CodeEvalCaseRegressionRequired, path: "env",
-		issues: ADEvalCaseUseIssues(&registered, records, "model-a", "skill-1", "spec-2", "")}})
+		issues: ADEvalCaseUseIssues(&registered, records, "model-a", "skill-1", "spec-2", "", "")}})
 }
 
 // TestADEvalCaseRegisterRejectsBadInput 守登记本身的格式判据（ID / 类别 / BRD 摘要）。

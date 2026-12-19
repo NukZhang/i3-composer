@@ -47,6 +47,9 @@ const (
 	CodeEvalCaseAssertionDuplicate = "EVAL_CASE_ASSERTION_DUPLICATE"
 	// CodeEvalCaseRegressionRequired 表示模型 / Skill / 规则升级或 BRD 换版后必须重跑。
 	CodeEvalCaseRegressionRequired = "EVAL_CASE_REGRESSION_REQUIRED"
+	// CodeEvalCaseBRDMismatch 表示盲测记录绑定的 BRD 与案例封存的那一份不是同一份
+	// （或这次评测读不到 BRD 摘要，判不了评的是哪份输入）。
+	CodeEvalCaseBRDMismatch = "EVAL_CASE_BRD_MISMATCH"
 	// 以下是登记本身的格式问题（与上面四条同属案例口径）。
 	CodeEvalCaseIDMissing           = "EVAL_CASE_ID_MISSING"
 	CodeEvalCaseKindInvalid         = "EVAL_CASE_KIND_INVALID"
@@ -350,15 +353,23 @@ func ADEvalCaseRegressionRequired(c ADEvalCase, model, skillVersion, specVersion
 
 // ADEvalCaseUseIssues 判「拿这份登记去落一条评测记录」成不成立（纯函数）。
 //
-// 四条，与 T13 的口径一一对应，诊断的 code 就是拒绝理由：
+// 五条，与 T13 的口径一一对应，诊断的 code 就是拒绝理由：
 //   - 没有对应登记 → EVAL_CASE_NOT_REGISTERED（path=caseId）；
 //   - 登记是盲测但已有过用痕迹 → EVAL_CASE_BLIND_TUNED（path=tuned）；
+//   - 盲测记录绑定的 BRD 不是案例封存的那一份（或读不到绑定摘要）→
+//     EVAL_CASE_BRD_MISMATCH（path=brdDigest）；
 //   - 声明了回归却指不到同案例的旧记录 → EVAL_CASE_REGRESSION_UNKNOWN（path=regressionOf）；
-//   - 环境（模型 / Skill / 规则 / BRD）与登记对不上又没声明回归 → EVAL_CASE_REGRESSION_REQUIRED（path=env）。
+//   - 环境（模型 / Skill / 规则）与登记对不上又没声明回归 → EVAL_CASE_REGRESSION_REQUIRED（path=env）。
+//
+// brdDigest 是这次评测实际绑定的 BRD 摘要（服务端从项目账本算，不是请求体）。
+// 盲测必须与案例同一份输入：第三轮要求「用独立评审人提供的新行业 BRD 重新设计」，
+// 评了别的设计却记成「盲测」，等于把陌生案例的结论搬到另一份输入上。判不了（绑定
+// 为空）同样拒绝——「不知道评的是哪份 BRD」不能记成盲测。非盲测案例不要求相等：
+// 参考原型与脱敏业务 BRD 本来就是别的输入。
 //
 // 为什么放在领域层而不是 BFF：页面（预览「这一轮能不能提交」）、BFF（拒绝写入）与
 // 报告都要用同一套判据；写两处一定会漂移，而这里漂移的代价是盲测被悄悄放行。
-func ADEvalCaseUseIssues(c *ADEvalCase, records []ADEvaluation, model, skillVersion, specVersion, regressionOf string) []DesignIssue {
+func ADEvalCaseUseIssues(c *ADEvalCase, records []ADEvaluation, model, skillVersion, specVersion, brdDigest, regressionOf string) []DesignIssue {
 	if c == nil {
 		return []DesignIssue{{Code: CodeEvalCaseNotRegistered, Path: "caseId", Severity: ADSeverityBlock,
 			Text: "评测引用的案例没有登记", Hint: "先登记案例，再按案例落评测记录"}}
@@ -366,6 +377,24 @@ func ADEvalCaseUseIssues(c *ADEvalCase, records []ADEvaluation, model, skillVers
 	if c.Kind == ADEvalCaseKindBlind && c.Tuned {
 		return []DesignIssue{{Code: CodeEvalCaseBlindTuned, Path: "tuned", Severity: ADSeverityBlock,
 			Text: "盲测案例已被用过，不能当作陌生盲测", Hint: "改用没参与过设计与评测的新案例"}}
+	}
+	if c.Kind == ADEvalCaseKindBlind {
+		bound := strings.TrimSpace(brdDigest)
+		want := strings.TrimSpace(c.BRDDigest)
+		switch {
+		case bound == "":
+			return []DesignIssue{{Code: CodeEvalCaseBRDMismatch, Path: "brdDigest", Severity: ADSeverityBlock,
+				Text: "这次评测读不到 BRD 摘要，判不了评的是哪份输入，不能记成盲测",
+				Hint: "先给项目落一份 BRD（或让案例登记带上与评测一致的 BRD 正文）再评"}}
+		case want == "":
+			return []DesignIssue{{Code: CodeEvalCaseBRDMismatch, Path: "brdDigest", Severity: ADSeverityBlock,
+				Text: "案例没有 BRD 摘要，判不了评测的输入是不是它封存的那一份",
+				Hint: "重新登记案例并带上 BRD 正文"}}
+		case bound != want:
+			return []DesignIssue{{Code: CodeEvalCaseBRDMismatch, Path: "brdDigest", Severity: ADSeverityBlock,
+				Text: fmt.Sprintf("评测绑定的 BRD（%s）与案例封存的那一份（%s）不是同一份输入", shortDigest(bound), shortDigest(want)),
+				Hint: "盲测只能评它封存的那份 BRD 产出的设计；评别的输入请改用非盲测案例"}}
+		}
 	}
 	regressionOf = strings.TrimSpace(regressionOf)
 	if regressionOf != "" {

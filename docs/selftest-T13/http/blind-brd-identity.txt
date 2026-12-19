@@ -1,0 +1,21 @@
+# T13 复核修复的真实 HTTP 验证（2026-12-19 23:26:34，实例 http://127.0.0.1:18163，账本 t12show，main eadd8f9 + 本单修复）
+
+PASS 无项目 BRD 登记盲测 => 201 (want 201)
+PASS 无项目 BRD 登记盲测 blind => true (want true)
+PASS 无 BRD 绑定发盲测评测 => 400 (want 400)
+PASS 拒因 EVAL_CASE_BRD_MISMATCH => true (want true)
+PASS 登记盲测（另一份正文） => 201 (want 201)
+PASS 绑定另一份 BRD 发盲测评测 => 400 (want 400)
+PASS 拒因 EVAL_CASE_BRD_MISMATCH => true (want true)
+PASS 登记盲测（同一份正文） => 201 (want 201)
+PASS 第一次登记 blind=true => true (want true)
+PASS 绑定同一份 BRD 发盲测评测 => 201 (want 201)
+PASS 记录 caseKind=blind => blind (want blind)
+PASS 记录绑定摘要非空 => true (want true)
+PASS 同正文再登记盲测 => 400 (want 400)
+PASS 拒因 EVAL_CASE_BLIND_TUNED => true (want true)
+PASS 登记参考原型案例 => 201 (want 201)
+PASS 非盲测绑定不一致照旧放行 => 201 (want 201)
+PASS 非盲测可重复登记（不要求没用过） => 201 (want 201)
+---
+ALL PASS

@@ -432,3 +432,120 @@ func eulLegacyEvaluation(unit, caseID, id string) domain.ADEvaluation {
 		At:         "12-18 10:00",
 	}
 }
+
+// brdUnitFixture 造一个「单元挂在项目下、项目有一份 BRD」的夹具。
+//
+// 与 evalUnitFixture 的区别：那个夹具的单元没有所属项目，评测绑定的 BRD 摘要为空，
+// 正好是「判不了评的是哪份输入」的场景；这里用来验证「绑定与案例摘要一致」的放行路径。
+func brdUnitFixture(t *testing.T, brdText string) (*harness, string) {
+	t.Helper()
+	h := newHarness(t)
+	seedProject(t, h.st, "p-brd", "BRD 项目")
+	seedUnitIn(t, h.st, "evalbrd", "p-brd")
+	seedV2AD(t, h, "evalbrd")
+	saveV2Structure(t, h, "evalbrd", evalDesign())
+	if strings.TrimSpace(brdText) != "" {
+		resp, out := h.do(t, http.MethodPost, "/api/brd?proj=p-brd", map[string]string{"text": brdText}, RoleBA)
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("保存项目 BRD：%d %v", resp.StatusCode, out)
+		}
+	}
+	return h, "evalbrd"
+}
+
+// TestADEvalCaseBlindBRDSameInput 守「盲测必须绑定与案例同一份 BRD」。
+//
+// 三条真实路径（Gitee #IL48ZS T13 复核）：
+//   - 绑定为空（单元没有项目 BRD）：400 EVAL_CASE_BRD_MISMATCH，不能把「不知道评的是哪份 BRD」记成盲测；
+//   - 绑定为另一份 BRD：400 EVAL_CASE_BRD_MISMATCH；
+//   - 绑定与案例封存摘要一致：201，记录上 caseKind=blind；
+//   - 非盲测案例绑定不一致：照旧 201（不误伤参考原型与脱敏业务 BRD）。
+func TestADEvalCaseBlindBRDSameInput(t *testing.T) {
+	// 1) 绑定为空：单元没有所属项目，评测绑定里没有 BRD 摘要。
+	h, unit := evalUnitFixture(t)
+	registerEvalCaseBody(t, h, unit, map[string]any{
+		"id": "blind-empty", "name": "盲测（无项目 BRD）", "kind": "blind", "source": "复核",
+		"brdText": "# 盲测输入\n- 冷链温控", "assertions": blindAssertions(),
+	})
+	view := evalViewOf(t, h, unit, RolePA)
+	resp, out := h.do(t, http.MethodPost, "/api/artifacts/ad-evaluation?pbc="+unit, map[string]any{
+		"caseId": "blind-empty", "expected": view["etag"], "judgments": evalJudgmentsPass(),
+	}, RolePA)
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(errString(out), domain.CodeEvalCaseBRDMismatch) {
+		t.Fatalf("绑定为空时盲测评测应 400 并点名 %s：%d %v", domain.CodeEvalCaseBRDMismatch, resp.StatusCode, out)
+	}
+
+	// 2) 绑定为另一份 BRD：项目 BRD 与案例正文不同。
+	h2, unit2 := brdUnitFixture(t, "# 项目 BRD\n- 物业收费")
+	registerEvalCaseBody(t, h2, unit2, map[string]any{
+		"id": "blind-other", "name": "盲测（另一份 BRD）", "kind": "blind", "source": "复核",
+		"brdText": "# 盲测输入\n- 冷链温控", "assertions": blindAssertions(),
+	})
+	view2 := evalViewOf(t, h2, unit2, RolePA)
+	resp, out = h2.do(t, http.MethodPost, "/api/artifacts/ad-evaluation?pbc="+unit2, map[string]any{
+		"caseId": "blind-other", "expected": view2["etag"], "judgments": evalJudgmentsPass(),
+	}, RolePA)
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(errString(out), domain.CodeEvalCaseBRDMismatch) {
+		t.Fatalf("绑定另一份 BRD 时盲测评测应 400 并点名 %s：%d %v", domain.CodeEvalCaseBRDMismatch, resp.StatusCode, out)
+	}
+
+	// 3) 绑定与案例摘要一致：201，记录盖章 blind。
+	h3, unit3 := brdUnitFixture(t, "# 盲测输入\n- 冷链温控")
+	registerEvalCaseBody(t, h3, unit3, map[string]any{
+		"id": "blind-match", "name": "盲测（同一份 BRD）", "kind": "blind", "source": "复核",
+		"brdText": "# 盲测输入\n- 冷链温控", "assertions": blindAssertions(),
+	})
+	view3 := evalViewOf(t, h3, unit3, RolePA)
+	resp, out = h3.do(t, http.MethodPost, "/api/artifacts/ad-evaluation?pbc="+unit3, map[string]any{
+		"caseId": "blind-match", "expected": view3["etag"], "judgments": evalJudgmentsPass(),
+	}, RolePA)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("绑定与案例摘要一致时应放行：%d %v", resp.StatusCode, out)
+	}
+	if out["caseKind"] != domain.ADEvalCaseKindBlind {
+		t.Fatalf("记录上要盖 blind：%v", out["caseKind"])
+	}
+	if s, _ := out["case"].(string); !strings.Contains(s, "盲测") {
+		t.Fatalf("回执要说清这一轮算盲测：%v", out["case"])
+	}
+
+	// 4) 非盲测案例绑定不一致：照旧放行（参考原型 / 脱敏业务 BRD 本来就是别的输入）。
+	registerEvalCase(t, h3, unit3, "ref-other", "design_reference", "参考原型")
+	view3 = evalViewOf(t, h3, unit3, RolePA)
+	resp, out = h3.do(t, http.MethodPost, "/api/artifacts/ad-evaluation?pbc="+unit3, map[string]any{
+		"caseId": "ref-other", "expected": view3["etag"], "judgments": evalJudgmentsPass(),
+	}, RolePA)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("非盲测案例不该被 BRD 同一性拦住：%d %v", resp.StatusCode, out)
+	}
+}
+
+// TestADEvalCaseBlindTunedAfterMatchingEval 守「同一份 BRD 评过之后不能再登记成盲测」。
+//
+// 这是复核给出的三条真实路径：项目 BRD 与案例正文相同 → 登记成功 → 用它评测（绑定
+// 摘要等于案例摘要）→ 再登记同一正文，400 EVAL_CASE_BLIND_TUNED。反过来说明第 1 条
+// 的 known 口径：第一次登记时账本里没有任何匹配摘要，但比对跑过了，是「还没用过」。
+func TestADEvalCaseBlindTunedAfterMatchingEval(t *testing.T) {
+	h, unit := brdUnitFixture(t, "# 盲测 B")
+	body := map[string]any{
+		"id": "blind-B", "name": "盲测 B", "kind": "blind", "source": "复核",
+		"brdText": "# 盲测 B", "assertions": blindAssertions(),
+	}
+	out := registerEvalCaseBody(t, h, unit, body)
+	if out["blind"] != true || out["tuned"] != false {
+		t.Fatalf("第一次登记：封存完整、没用过，应算盲测：%v", out)
+	}
+
+	view := evalViewOf(t, h, unit, RolePA)
+	resp, out := h.do(t, http.MethodPost, "/api/artifacts/ad-evaluation?pbc="+unit, map[string]any{
+		"caseId": "blind-B", "expected": view["etag"], "judgments": evalJudgmentsPass(),
+	}, RolePA)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("绑定同一份 BRD 的盲测评测应放行：%d %v", resp.StatusCode, out)
+	}
+
+	_, again := h.do(t, http.MethodPost, "/api/artifacts/ad-eval-cases?pbc="+unit, body, RolePA)
+	if !strings.Contains(errString(again), domain.CodeEvalCaseBlindTuned) {
+		t.Fatalf("同一份 BRD 评过之后再登记成盲测应被拒并点名 %s：%v", domain.CodeEvalCaseBlindTuned, again)
+	}
+}
