@@ -45,6 +45,9 @@ import {
   evaluationRows,
   evaluationSummary,
   reviewSubmittable,
+  tracebackDimensions,
+  tracebackRows,
+  tracebackSummary,
 } from '../adDesign.js';
 
 const props = defineProps({
@@ -69,6 +72,7 @@ const TABS = [
   { key: 'at', label: 'AT' },
   { key: 'decisions', label: '决策记录' },
   { key: 'evaluation', label: '评测' },
+  { key: 'traceback', label: '反查' },
   { key: 'check', label: '校验' },
   { key: 'design', label: '分阶段设计 / 授权' },
 ];
@@ -108,6 +112,14 @@ const evalCaseID = ref('');
 const evalNote = ref('');
 const evalBusy = ref(false);
 
+// 构建后反查（T12）：矩阵、维度与闸结论全部读服务端，页面只保存案例与备注。
+// tbError 单独放：取不到视图时页面要显示「判不了」，而不是一张空矩阵。
+const tbView = ref(null);
+const tbError = ref('');
+const tbCaseID = ref('');
+const tbNote = ref('');
+const tbBusy = ref(false);
+
 const source = computed(() => sourceNote(view.value));
 const coverage = computed(() => coverageRows(view.value));
 const actions = computed(() => (view.value && view.value.actions) || {});
@@ -140,6 +152,10 @@ const evalDims = computed(() => evaluationDimensions(evalView.value));
 const evalRecordRows = computed(() => evaluationRows(evalView.value && evalView.value.record));
 const evalReview = computed(() => evaluationReviewForm(evalView.value));
 const evalSubmit = computed(() => reviewSubmittable(evalView.value, evalForm.value));
+// 反查分区的展示行（T12）：横幅 / 维度 / 按需求分组的证据矩阵。
+const tbBanner = computed(() => tracebackSummary(tbView.value));
+const tbDims = computed(() => tracebackDimensions(tbView.value));
+const tbRows = computed(() => tracebackRows(tbView.value));
 const sysDiagram = computed(() => systemDiagram(view.value));
 const conceptGraph = computed(() => conceptDiagram(view.value));
 const groups = computed(() => (view.value && view.value.pbcGroups) || []);
@@ -234,6 +250,30 @@ watch(
 watch(
   () => [props.unit, S.tick],
   () => { loadEvaluation(); },
+  { immediate: true },
+);
+
+// loadTraceback 拉反查视图（T12）。取不到时记 tbError，页面显示「判不了」；
+// 拿到后把案例编号留在页面里（重查要能对上同一批场景）。
+async function loadTraceback() {
+  if (!props.unit) {
+    tbView.value = null;
+    tbError.value = '';
+    return;
+  }
+  try {
+    const out = await api.adTraceback(props.unit);
+    tbView.value = out;
+    tbError.value = '';
+  } catch (e) {
+    tbView.value = null;
+    tbError.value = e.message;
+  }
+}
+
+watch(
+  () => [props.unit, S.tick],
+  () => { loadTraceback(); },
   { immediate: true },
 );
 watch(seqKind, () => {
@@ -429,6 +469,37 @@ function submitEvaluation() {
       await load();
       await loadRuns();
       await loadEvaluation();
+    });
+}
+
+// ---------- 反查（T12） ----------
+//
+// 只提交案例与备注：矩阵、计数与结论服务端重算，请求体里自报的 passed / counts 也会被忽略。
+function submitTraceback() {
+  if (!tbView.value || tbBusy.value) return;
+  if (!tbView.value.canRecord) {
+    toast(tbView.value.recordBlocked || '当前会话不能落反查记录', 'err');
+    return;
+  }
+  const caseID = (tbCaseID.value || '').trim();
+  if (!caseID) {
+    toast('案例编号必填：反查记录要能对上需求与验收的那一批场景', 'err');
+    return;
+  }
+  tbBusy.value = true;
+  api.recordADTraceback(props.unit, tbView.value.etag, caseID, (tbNote.value || '').trim())
+    .then((out) => {
+      const c = out.counts || {};
+      toast(`反查已记录：${out.passed ? '通过' : '未通过'}（缺 ${c.missing || 0} / 多 ${c.extra || 0} / 偏 ${c.deviated || 0} / 未验证 ${c.unverified || 0} / 判不了 ${c.unknown || 0}）`, out.passed ? 'ok' : 'err');
+    })
+    .catch((e) => {
+      toast(e.message, 'err');
+    })
+    .then(async () => {
+      tbBusy.value = false;
+      await refresh();
+      await load();
+      await loadTraceback();
     });
 }
 
@@ -1198,6 +1269,103 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
         </template>
       </section>
 
+      <!-- 9.5 反查（T12）：证据矩阵按需求分组，缺失 / 多余 / 偏离 / 未验证 / 判不了各有着色。 -->
+      <section v-else-if="tab === 'traceback'" class="ad-sec" data-testid="ad-sec-traceback">
+        <div v-if="tbError" class="small" style="color: var(--warn-2)" data-testid="ad-traceback-error">
+          判不了：{{ tbError }}
+        </div>
+        <template v-else>
+          <div class="ad-box" :class="tbBanner.known ? '' : 'ad-warn'" data-testid="ad-traceback-banner">
+            <div class="ad-box-h">
+              构建后反查
+              <span class="tag" :class="tbBanner.tone" data-testid="ad-traceback-state">{{ tbBanner.state }}</span>
+              <span v-if="tbView && tbView.codeVersion" class="mono small" style="margin-left: 6px">
+                代码 {{ tbView.codeVersion }} · 提交 {{ tbView.commitNo || '判不了' }} · 测试 {{ tbView.testCommit || '判不了' }}
+              </span>
+            </div>
+            <div class="small muted" data-testid="ad-traceback-detail">{{ tbBanner.detail }}</div>
+            <div v-if="tbBanner.code" class="small" style="margin-top: 4px">
+              <span class="mono">{{ tbBanner.code }}</span>
+              <span class="small muted" style="margin-left: 6px">{{ tbBanner.gateDetail }}</span>
+            </div>
+            <div v-if="tbView && tbView.rows && tbView.rows.length" class="small muted" style="margin-top: 4px">
+              绑定：AD {{ (tbView.binding || {}).adVersion || '判不了' }} · AT {{ (tbView.binding || {}).atVersion || '—' }} ·
+              BRD {{ (tbView.binding || {}).brdVersion || '—' }} ·
+              记录 {{ tbView.id || '还没落记录' }}
+            </div>
+          </div>
+
+          <!-- 维度：判不了的维度单独标灰并给出原因，不并进「通过」。 -->
+          <div class="ad-box" style="margin-top: 6px" data-testid="ad-traceback-dimensions">
+            <div class="ad-box-h">比对维度（{{ tbDims.text }}）</div>
+            <div v-if="!tbDims.known" class="small muted">{{ tbDims.text }}</div>
+            <div v-for="d in tbDims.rows" :key="'tbd-' + d.key" class="ad-traceback-dim" :data-testid="'ad-traceback-dim-' + d.key">
+              <span class="tag" :class="d.tone" style="font-size: 9px">{{ d.statusLabel }}</span>
+              <span class="small" style="width: 96px">{{ d.label }}</span>
+              <span class="small muted" style="flex: 1">{{ d.reason || d.note || '比对过 ' + d.compared + ' 个对象' }}</span>
+              <span v-if="d.missing.length" class="small mono">缺：{{ d.missing.join('、') }}</span>
+              <span v-if="d.extra.length" class="small mono">多：{{ d.extra.join('、') }}</span>
+              <span v-if="d.deviated.length" class="small mono">偏：{{ d.deviated.join('、') }}</span>
+              <span v-if="d.unverified.length" class="small mono">未验：{{ d.unverified.join('、') }}</span>
+            </div>
+          </div>
+
+          <!-- 证据矩阵：需求 → 规则 → 聚合 → 接口 / 事件 / 表 → 代码位置 → 运行断言。 -->
+          <div class="ad-box" style="margin-top: 6px" data-testid="ad-traceback-matrix">
+            <div class="ad-box-h">证据矩阵（{{ tbRows.text }}）</div>
+            <div v-if="!tbRows.known" class="small muted">{{ tbRows.text }}</div>
+            <template v-else>
+              <div v-for="g in tbRows.groups" :key="'tbg-' + (g.requirementId || 'orphan')" class="ad-traceback-group" :data-testid="'ad-traceback-group-' + (g.requirementId || 'orphan')">
+                <div class="ad-sec-h">{{ g.title || g.requirementId }}</div>
+                <div v-for="(r, n) in g.rows" :key="'tbr-' + (g.requirementId || 'orphan') + '-' + n" class="ad-traceback-row" :data-testid="'ad-traceback-row-' + (g.requirementId || 'orphan') + '-' + n">
+                  <div class="row wrap" style="gap: 6px; align-items: center">
+                    <span class="tag" :class="r.tone" style="font-size: 9px">{{ r.statusLabel }}</span>
+                    <span v-if="r.routeLabel" class="tag" :class="r.route === 'design' ? 't-warn' : 't-gray'" style="font-size: 9px">{{ r.routeLabel }}</span>
+                    <span v-if="r.aggregateId" class="mono small">{{ r.aggregateId }}</span>
+                    <span v-if="r.businessRuleIds.length" class="small muted">规则 {{ r.businessRuleIds.join('、') }}</span>
+                  </div>
+                  <div class="small" style="margin-top: 2px">
+                    <span v-if="r.apiKeys.length" class="mono">接口 {{ r.apiKeys.join('、') }} </span>
+                    <span v-if="r.eventTopics.length" class="mono">事件 {{ r.eventTopics.join('、') }} </span>
+                    <span v-if="r.tableIds.length" class="mono">表 {{ r.tableIds.join('、') }}</span>
+                  </div>
+                  <div v-if="r.codeLocations.length" class="small muted" style="margin-top: 2px">
+                    代码位置：{{ r.codeLocations.map((l) => (l.file ? l.file + '#' : '') + (l.symbol || '') + '（' + l.kind + '）').join('；') }}
+                  </div>
+                  <div v-if="r.runtimeAssertions.length" class="small" style="margin-top: 2px">
+                    运行断言：{{ r.runtimeAssertions.join('、') }}
+                    <span v-if="r.unverifiedAssertions.length" class="ad-gap">（未验证 / 判不了：{{ r.unverifiedAssertions.join('、') }}）</span>
+                  </div>
+                  <div v-for="(i, k) in r.issues" :key="'tbi-' + n + '-' + k" class="small" style="margin-top: 2px">
+                    <span class="mono small">{{ i.code }}</span>
+                    <span class="small">{{ i.path }}：{{ i.text }}</span>
+                  </div>
+                </div>
+              </div>
+            </template>
+          </div>
+
+          <!-- 落记录：只填案例与备注；矩阵与结论由服务端重算。 -->
+          <div class="ad-box" style="margin-top: 6px" data-testid="ad-traceback-record">
+            <div class="ad-box-h">落一条反查记录</div>
+            <div v-if="tbView && !tbView.canRecord" class="small muted" data-testid="ad-traceback-record-blocked">
+              {{ tbView.recordBlocked || '当前会话不能落反查记录' }}
+            </div>
+            <div class="row wrap" style="gap: 6px; margin: 6px 0">
+              <input v-model="tbCaseID" class="ad-input" placeholder="案例编号（必填）" data-testid="ad-traceback-case" />
+              <input v-model="tbNote" class="ad-input" style="flex: 1" placeholder="备注（可选）" />
+              <button class="btn small primary" :disabled="tbBusy || !(tbView && tbView.canRecord)" data-testid="ad-traceback-submit" @click="submitTraceback">
+                记录这次反查
+              </button>
+            </div>
+            <div class="small muted">
+              打 tag 前必须有一条「通过且未失效」的反查记录；矩阵里的缺失 / 偏离回开发，多余回设计补契约并重新授权。
+              不得为了通过而改低断言。
+            </div>
+          </div>
+        </template>
+      </section>
+
       <!-- 10. 校验 -->
       <section v-else-if="tab === 'check'" class="ad-sec" data-testid="ad-sec-check">
         <div class="small muted" style="margin-bottom: 6px">{{ gates.text }}</div>
@@ -1506,6 +1674,22 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
 }
 .ad-gap {
   color: var(--warn-2);
+}
+/* 反查分区（T12）：维度行与矩阵行只按服务端给的状态上色，
+   五种状态各有自己的色：ok 绿、missing/deviated 红、extra 琥珀、unverified 橙、unknown 灰。 */
+.ad-traceback-dim {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 3px 0;
+  border-top: 1px dashed var(--line-a);
+}
+.ad-traceback-group {
+  margin-top: 6px;
+}
+.ad-traceback-row {
+  border-top: 1px dashed var(--line-a);
+  padding: 5px 0;
 }
 /* 评测分区（T11）：记分条只按服务端给的 score/weight 画宽度，
    颜色只区分「拿满」「没拿满」「整维判不了」，不做别的判定。 */

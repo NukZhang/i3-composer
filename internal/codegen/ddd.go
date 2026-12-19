@@ -759,6 +759,25 @@ func (b *Bus) Subscribe(topic string, handler func(payload any) error) error {
 	return nil
 }
 `)
+	// 契约事件的接线（Gitee #IL48ZS T12）：只声明主题常量不算接上。
+	// 每个订阅条目登记一个消费者、每个发布条目给出发布入口，反查才有可核对的落点；
+	// 缺了哪一侧，反查会把它判成 missing（这正是注入「缺失事件消费」要拦的）。
+	if len(shape.Events) > 0 {
+		b.WriteString("\n// Wire 按契约把订阅条目接到总线上。\nfunc Wire(bus *Bus) {\n")
+		for _, e := range shape.Events {
+			if e.Direction == "sub" {
+				fmt.Fprintf(&b, "\t_ = bus.Subscribe(Topic%s, func(payload any) error { return nil })\n", e.Ident)
+			}
+		}
+		b.WriteString("}\n")
+		for _, e := range shape.Events {
+			if e.Direction == "sub" {
+				continue
+			}
+			fmt.Fprintf(&b, "\n// Publish%s 把一条「%s」交给总线。\nfunc Publish%s(bus *Bus, payload any) error {\n\treturn bus.Publish(Topic%s, payload)\n}\n",
+				e.Ident, e.Topic, e.Ident, e.Ident)
+		}
+	}
 	return b.String()
 }
 
@@ -1142,12 +1161,31 @@ func javaContracts(shape DDDShape, root string) string {
 
 func javaEvents(shape DDDShape, root string) string {
 	var b strings.Builder
-	b.WriteString("package " + root + ".interfaces.events;\n\nimport java.util.List;\nimport java.util.Map;\n\n")
+	b.WriteString("package " + root + ".interfaces.events;\n\nimport java.util.List;\nimport java.util.Map;\nimport java.util.function.Consumer;\n\n")
 	b.WriteString("/**\n * 事件主题与载荷：方向只有发布 / 订阅两种。不做 Event Sourcing。\n */\n")
 	b.WriteString("public final class DddEvents {\n\n  private DddEvents() {}\n")
 	for _, e := range shape.Events {
 		fmt.Fprintf(&b, "\n  /** 契约事件主题（方向：%s）。 */\n  public static final String TOPIC_%s = %s;\n", directionText(e.Direction), javaIdent(e.Ident), javaStr(e.Topic))
 		fmt.Fprintf(&b, "\n  /** 「%s」的载荷骨架（AD 摘要：%s）。 */\n  public record %sPayload(List<String> fields) {}\n", e.Topic, orDash(e.Payload), e.Ident)
+	}
+	// 事件总线的最小接口 + 契约接线（Gitee #IL48ZS T12）：只声明主题不算接上，
+	// 反查按 .publish / .subscribe 的调用点核对发布方与消费方。
+	b.WriteString("\n  /** 事件总线的最小能力：发布与订阅。 */\n  public interface EventBus {\n    void publish(String topic, Object payload);\n    void subscribe(String topic, Consumer<Object> handler);\n  }\n")
+	if len(shape.Events) > 0 {
+		b.WriteString("\n  /** 按契约把订阅条目接到总线上。 */\n  public static void wire(EventBus bus) {\n")
+		for _, e := range shape.Events {
+			if e.Direction == "sub" {
+				fmt.Fprintf(&b, "    bus.subscribe(TOPIC_%s, payload -> {});\n", javaIdent(e.Ident))
+			}
+		}
+		b.WriteString("  }\n")
+		for _, e := range shape.Events {
+			if e.Direction == "sub" {
+				continue
+			}
+			fmt.Fprintf(&b, "\n  /** 把一条「%s」交给总线。 */\n  public static void publish%s(EventBus bus, Object payload) {\n    bus.publish(TOPIC_%s, payload);\n  }\n",
+				e.Topic, javaIdent(e.Ident), javaIdent(e.Ident))
+		}
 	}
 	b.WriteString("}\n")
 	return b.String()

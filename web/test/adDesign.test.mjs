@@ -922,3 +922,110 @@ test('reviewSubmittable 不可构建/未签名/有未核实项时禁用按钮', 
   assert.equal(missing.usable, false);
   assert.match(missing.reason, /没有可评测的对象/);
 });
+
+// ---------- 构建后反查（Gitee #IL48ZS T12） ----------
+
+import {
+  tracebackDimensions,
+  tracebackRows,
+  tracebackStatusText,
+  tracebackSummary,
+  tracebackTone,
+} from '../src/adDesign.js';
+
+// tracebackView 是一份服务端视图（字段名与 bff.adTracebackResponse 一致）。
+function tracebackView() {
+  return {
+    unit: 'bpa',
+    version: '1.0.2',
+    codeVersion: '1.0.1',
+    commitNo: '1.0.1',
+    testCommit: '1.0.1',
+    counts: { ok: 3, missing: 1, extra: 1, deviated: 0, unverified: 1, unknown: 1 },
+    passed: false,
+    summary: '反查不通过：缺 1、多 1、偏 0、未验证 1、判不了 1',
+    gate: { applicable: true, passed: false, code: 'AD_TRACEBACK_BLOCKED', detail: '反查不通过：…' },
+    dimensions: [
+      { key: 'route', label: '路由', status: 'ok', compared: 1, locations: [{ file: 'router.go', symbol: 'POST /api/accept', kind: 'route' }] },
+      { key: 'event', label: '发布与消费', status: 'missing', compared: 0, missing: ['accept.submitted'] },
+      { key: 'permission', label: '权限', status: 'unknown', reason: '代码里没有可识别的鉴权落点，权限判不了（缺代码侧证据）' },
+      { key: 'migration', label: '数据库迁移', status: 'extra', extra: ['audit_extra'] },
+      { key: 'field', label: '字段 / DTO', status: 'ok', compared: 2, note: '1 个 v2 聚合内实体不在生成物里，未参与字段比对' },
+    ],
+    rows: [
+      {
+        requirementId: 'REQ-001', apiKeys: ['POST /api/accept'], tableIds: ['acceptance'],
+        runtimeAssertions: ['AT-001'], unverifiedAssertions: ['AT-001'],
+        status: 'missing', route: 'development',
+        issues: [{ code: 'TRACEBACK_MISSING', path: 'events', text: '契约事件主题 accept.submitted 在代码里缺 consumer 接线' }],
+      },
+      { requirementId: 'REQ-002', apiKeys: ['GET /api/accept/status'], status: 'ok' },
+      { requirementId: '', tableIds: ['audit_extra'], status: 'extra', route: 'design',
+        issues: [{ code: 'TRACEBACK_EXTRA', path: 'tables', text: '代码建了表 audit_extra，但已授权契约里没有这张表（越界写库）' }] },
+    ],
+  };
+}
+
+test('tracebackSummary 直接读服务端计数与结论，不自己累加', () => {
+  const s = tracebackSummary(tracebackView());
+  assert.equal(s.known, true);
+  assert.equal(s.state, '不通过');
+  assert.equal(s.tone, 't-err');
+  assert.equal(s.counts.missing, 1);
+  assert.match(s.detail, /缺 1/);
+  const missing = tracebackSummary(null);
+  assert.equal(missing.known, false);
+  assert.equal(missing.state, '判不了');
+});
+
+test('tracebackSummary：只有判不了的格时显示「判不了」，不显示「不通过」', () => {
+  const v = tracebackView();
+  v.counts = { ok: 4, missing: 0, extra: 0, deviated: 0, unverified: 0, unknown: 1 };
+  v.gate = { applicable: true, passed: false, code: 'AD_TRACEBACK_BLOCKED' };
+  const s = tracebackSummary(v);
+  assert.equal(s.state, '判不了');
+  assert.equal(s.tone, 't-gray');
+});
+
+test('tracebackSummary：旧契约不适用时给「不适用」', () => {
+  const v = tracebackView();
+  v.gate = { applicable: false, passed: true, detail: '不适用：旧五块契约不要求反查' };
+  const s = tracebackSummary(v);
+  assert.equal(s.state, '不适用');
+  assert.equal(s.tone, 't-gray');
+});
+
+test('tracebackDimensions 逐维给状态与判不了的原因', () => {
+  const d = tracebackDimensions(tracebackView());
+  assert.equal(d.known, true);
+  assert.equal(d.rows.length, 5);
+  const perm = d.rows.find((r) => r.key === 'permission');
+  assert.equal(perm.status, 'unknown');
+  assert.match(perm.reason, /权限判不了/);
+  const field = d.rows.find((r) => r.key === 'field');
+  assert.match(field.note, /未参与字段比对/);
+  assert.match(d.text, /1 维判不了/);
+  assert.equal(tracebackDimensions(null).known, false);
+});
+
+test('tracebackRows 按需求分组，未挂需求的行单独成组', () => {
+  const r = tracebackRows(tracebackView());
+  assert.equal(r.known, true);
+  assert.equal(r.groups.length, 3);
+  assert.equal(r.groups[0].requirementId, 'REQ-001');
+  const last = r.groups[r.groups.length - 1];
+  assert.equal(last.requirementId, '');
+  assert.equal(last.title, '未挂需求');
+  assert.equal(last.rows[0].routeLabel, '回设计并重新授权');
+  assert.equal(r.groups[0].rows[0].routeLabel, '回开发');
+  assert.equal(tracebackRows(null).known, false);
+});
+
+test('状态文案与色调：unknown 不等于 ok', () => {
+  assert.equal(tracebackStatusText('ok'), '对得上');
+  assert.equal(tracebackStatusText('unknown'), '判不了');
+  assert.equal(tracebackTone('ok'), 't-ok');
+  assert.notEqual(tracebackTone('unknown'), 't-ok');
+  assert.equal(tracebackTone('missing'), 't-err');
+  assert.equal(tracebackTone('extra'), 't-warn');
+});
