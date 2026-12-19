@@ -34,6 +34,7 @@ import {
   sourceNote,
   stageProgress,
   systemDiagram,
+  diagramNodeKey,
   traceTable,
   blockTargets,
   decisionCoverage,
@@ -257,6 +258,32 @@ function hostRef(key) {
   };
 }
 
+// bindNodeClicks 给渲染出的图挂节点点击（Gitee #IL48ZS P8 复核缺陷 4）。
+//
+// 为什么不给 mermaid 图源写 `click` 指令：渲染器统一用 securityLevel='strict'，
+// `click` 回调会被安全策略掐掉，写了也点不动。这里在 renderMermaidSVG 之后按节点 id
+// 做委托绑定：mermaid 渲染后的 `g.node` id 形如 `<renderId>-flowchart-<节点 id>-<序号>`，
+// 节点 id 由纯函数生成、图源里能反查（diagramNodeKey），所以映射可逆、不会点到别的对象。
+// innerHTML 每次重画都换掉整棵 SVG，旧的监听随旧节点一起丢掉，不需要手动解绑。
+function bindNodeClicks(el, spec) {
+  const nodes = (spec && spec.nodes) || [];
+  if (!nodes.length) return;
+  for (const g of el.querySelectorAll('svg g.node')) {
+    const biz = diagramNodeKey(g.id, nodes);
+    if (!biz) continue;
+    g.style.cursor = 'pointer';
+    g.setAttribute('role', 'button');
+    g.setAttribute('tabindex', '0');
+    g.setAttribute('data-ad-pbc', biz);
+    g.addEventListener('click', () => focusPBC(biz));
+    g.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Enter' && ev.key !== ' ') return;
+      ev.preventDefault();
+      focusPBC(biz);
+    });
+  }
+}
+
 async function drawDiagram(key, spec) {
   const el = diagramHosts.get(key);
   if (!el) return;
@@ -273,6 +300,7 @@ async function drawDiagram(key, spec) {
     const isLight = document.body.classList.contains('light');
     const svg = await renderMermaidSVG(spec.source, isLight);
     el.innerHTML = svg || '';
+    bindNodeClicks(el, spec);
     diagramState.value = { ...diagramState.value, [key]: { state: 'ok', err: '' } };
   } catch (e) {
     el.innerHTML = '';
@@ -650,7 +678,7 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
 
       <!-- 1. 系统层 -->
       <section v-if="tab === 'system'" class="ad-sec" data-testid="ad-sec-system">
-        <div class="ad-sec-h">系统结构：端在边界外，PBC 服务居中，数据与中间件归在所属 PBC 内</div>
+        <div class="ad-sec-h">系统结构：端在边界外，PBC 服务居中，数据与中间件归在所属 PBC 内；跨 PBC 的东西向协作与事件另画</div>
         <div class="small muted" style="margin-bottom: 6px" data-testid="ad-system-text">{{ sysDiagram.text }}</div>
         <div :ref="hostRef('sys')" class="ad-diagram" data-testid="ad-system-diagram" />
         <div v-if="diagramState.sys && diagramState.sys.state === 'error'" class="small" style="color: var(--warn-2)">

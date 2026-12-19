@@ -16,6 +16,22 @@ const CONCEPT_COLORS = [
   { value: 'moment_interval', label: '时刻 / 流程' },
 ];
 
+// 四色的填色 / 描边。四组都是「深色底 + 浅色字」，明暗两套主题下都读得清：
+// mermaid 的 classDef 只认字面颜色（`fill:var(--x)` 会直接解析失败），拿不到页面 token，
+// 所以只能写死一组在两种主题里都成立的深色。四组色相分开（紫 / 青 / 琥珀 / 蓝），
+// 不论并排还是缩略都分得清（复核缺陷 3：原先四色全填 #12161d，等于单色）。
+//
+// 边界：这四组是「暗底」配色，浅色主题下图仍是深底浅字——不是跟随主题，是有意为之：
+// 跟随主题就得为两套各写一组，而 mermaid 一次只渲染一种主题；先保证四色在任何主题下
+// 都互不相同、都读得清，比「浅色主题下也变浅底」更要紧。
+const CONCEPT_STYLE = {
+  role: { fill: '#3d3260', stroke: '#9c86e0' },
+  party_place_thing: { fill: '#17453f', stroke: '#45ab9d' },
+  description: { fill: '#4a3517', stroke: '#c69148' },
+  moment_interval: { fill: '#1d3550', stroke: '#5f93d3' },
+};
+const CONCEPT_TEXT_COLOR = '#e8eef7';
+
 // mermaid 节点文本要转义：括号与引号会让 flowchart 语法断掉。
 function nodeText(text) {
   const s = String(text == null ? '' : text).trim();
@@ -27,6 +43,98 @@ function nodeID(prefix, raw, index) {
   const s = String(raw == null ? '' : raw).trim();
   const safe = s.replace(/[^A-Za-z0-9_]/g, '_');
   return safe ? `${prefix}_${safe}` : `${prefix}_${index}`;
+}
+
+// 端节点 id 只由「第几个不同消费方」决定，不拿名字拼。
+//
+// 为什么（Gitee #IL48ZS P8 复核缺陷 5）：nodeID 把名字里所有非字母数字都换成下划线，
+// 「承包商」「质检员」「监理方」于是全部变成 end____，三个角色塌成一个节点、两条边被吃掉，
+// 其中一个角色在图源里出现 0 次。中文名不可能靠字符替换得到可区分且可复现的 id；
+// 用下标最稳：同一份输入（同样的接口顺序）永远得到同样的 end_0 / end_1 …，不做名字哈希。
+// 同名消费方复用同一个节点，所以按「首次出现」分配，而不是按接口条数。
+function endNodeIDs(apis) {
+  const byName = new Map();
+  const list = [];
+  for (const a of apis) {
+    const name = listOf(a.consumers)[0] || '端';
+    if (!byName.has(name)) {
+      const id = `end_${byName.size}`;
+      byName.set(name, id);
+      list.push({ id, name });
+    }
+  }
+  return { byName, list };
+}
+
+// mergeEventsByTopic 把一个视图里的事件按主题归并成「生产方 → 消费方集合」。
+//
+// 为什么不在 systemDiagram 里就地读条目（Gitee #IL48ZS P8 复核 2）：契约把同一主题拆成
+// 发布条目（写 producerPbcId）与订阅条目（写 consumers）是合法形状——ad_structure.go:89-90
+// 明说「订阅条目的生产者由同主题的发布条目或显式字段给出」，stages.md D 阶段也要求
+// 「每个订阅主题必须有发布方」。只按条目读时这种形状一条边都画不出来，而校验不阻断。
+//
+// 口径（本函数只做展示变换，不补对象、不猜方向）：
+//   - 主题取 topic 原文（只 trim），不改大小写、不合并近似写法：主题是对外契约的键，
+//     把它归一成「看起来一样」反而会把两个真不同的契约并成一条边。
+//   - 生产方：该主题各条目上的 producerPbcId。发布条目优先；发布条目没写时，订阅条目上
+//     的显式 producerPbcId 同样采信（字段注释把它列为「显式字段」）。两处都没有 → 生产方
+//     为空，调用方据此不画边（判不了），不挑一个 PBC 顶上。
+//   - 消费方：该主题各条目 consumers 的并集，按首次出现去重；等于生产方的自环在调用方剔除。
+//   - 生产方与消费方都不写、只剩主题的空条目：不进结果（没有流向可画）。
+// 输出的顺序按主题首次出现排，同一份输入永远得到同一组边（图源要可复现）。
+export function mergeEventsByTopic(published, subscribed) {
+  const order = [];
+  const byTopic = new Map();
+  const slot = (topic) => {
+    // 只 trim：服务端校验用 strings.TrimSpace(topic) 对主题，页面跟着 trim 才不会把
+    // 「末尾多个空格」的两个条目画成两条主题；大小写与近似写法不动。
+    const key = String(topic == null ? '' : topic).trim();
+    if (!byTopic.has(key)) {
+      byTopic.set(key, { topic: key, pubProducer: '', subProducer: '', consumers: [], seen: new Set() });
+      order.push(key);
+    }
+    return byTopic.get(key);
+  };
+  const addConsumers = (grp, list) => {
+    for (const c of listOf(list)) {
+      const s = String(c == null ? '' : c).trim();
+      if (!s || grp.seen.has(s)) continue;
+      grp.seen.add(s);
+      grp.consumers.push(s);
+    }
+  };
+  for (const e of listOf(published)) {
+    const grp = slot(e && e.topic);
+    const producer = String((e && e.producerPbcId) || '').trim();
+    if (producer && !grp.pubProducer) grp.pubProducer = producer;
+    addConsumers(grp, e && e.consumers);
+  }
+  for (const e of listOf(subscribed)) {
+    const grp = slot(e && e.topic);
+    const producer = String((e && e.producerPbcId) || '').trim();
+    if (producer && !grp.subProducer) grp.subProducer = producer;
+    addConsumers(grp, e && e.consumers);
+  }
+  const out = [];
+  for (const key of order) {
+    const grp = byTopic.get(key);
+    const producer = grp.pubProducer || grp.subProducer;
+    if (!producer && !grp.consumers.length) continue;
+    out.push({ topic: grp.topic, producer, consumers: grp.consumers });
+  }
+  return out;
+}
+
+// diagramNodeKey 把 mermaid 渲染后的节点 id 换回我们给的节点 id，再查它对应的业务 id。
+//
+// 为什么需要：mermaid 渲染后的 `g.node` id 形如 `<renderId>-flowchart-<nodeId>-<序号>`，
+// 不能直接当业务 id 用。这里用「同一条图源里的节点清单」反查，保证可逆：只有图源里
+// 真有的节点才会命中，点不到不存在的对象。返回空串表示这个节点不是可下钻对象。
+export function diagramNodeKey(renderedID, nodes) {
+  const m = /-flowchart-(.+)-(\d+)$/.exec(String(renderedID || ''));
+  if (!m) return '';
+  const hit = listOf(nodes).find((n) => n && n.id === m[1]);
+  return hit ? hit.key || '' : '';
 }
 
 function listOf(v) {
@@ -66,25 +174,42 @@ export function coverageRows(view) {
   };
 }
 
-// systemDiagram 生成系统层结构图：端在边界外、PBC 服务居中、数据与中间件在 PBC 内。
+// systemDiagram 生成系统层结构图：端在边界外、PBC 服务居中、数据与中间件在 PBC 内，
+// 再加两类跨 PBC 的协作——东西向接口（调用方 → 提供方）与事件（发布方 → 消费方）。
 //
 // 为什么端在边界外：端与外部系统不是本系统所有，把它们画进 PBC 里会让人以为
 // 它们由本 PBC 部署。这一点与原型的信息分组一致，不是装饰。
+//
+// 四类边分开画，不混成一种：
+//   - 南北向：端 → 提供方 PBC，实线，标签是方法与路径；
+//   - 东西向：调用方 PBC → 提供方 PBC，虚线，标签是方法与路径（原型：东西向协作）；
+//   - 事件：发布方 PBC → 消费方 PBC，虚线，标签是 topic（原型：事件流向）；
+//   - 资源：PBC → 数据 / 中间件，点线。
+// 事件与东西向都只画「两端都登记过」的：消费方 / 调用方没登记成 PBC 时画不出边，
+// 那属于判不了（事件分区里能逐条看到），不在这里凭空补一个节点。
 export function systemDiagram(view) {
   if (!view) return { ok: false, unknown: UNKNOWN, source: '', text: '判不了：还没读到设计视图' };
   const groups = listOf(view.pbcGroups);
-  const apis = (view.apis && (listOf(view.apis.northSouth).concat(listOf(view.apis.unlabeled)))) || [];
-  if (!groups.length && !apis.length) {
-    return { ok: false, unknown: UNKNOWN, source: '', text: '判不了：这一版没有登记 PBC 或南北向接口' };
+  const nsApis = (view.apis && (listOf(view.apis.northSouth).concat(listOf(view.apis.unlabeled)))) || [];
+  const ewApis = (view.apis && listOf(view.apis.eastWest)) || [];
+  const events = listOf(view.events && view.events.published)
+    .concat(listOf(view.events && view.events.subscribed));
+  if (!groups.length && !nsApis.length && !ewApis.length && !events.length) {
+    return { ok: false, unknown: UNKNOWN, source: '', text: '判不了：这一版没有登记 PBC、接口或事件' };
   }
   const lines = ['flowchart LR'];
   lines.push('  subgraph boundary["系统边界"]');
   let n = 0;
   const pbcNode = new Map();
+  // clickNodes 是「渲染后的节点 → 业务对象」的反查表：只放可下钻的 PBC 节点。
+  const clickNodes = [];
   for (const g of groups) {
     const pbc = g.pbc || {};
     const id = nodeID('pbc', pbc.id, n++);
-    pbcNode.set(pbc.id, id);
+    if (pbc.id) {
+      pbcNode.set(pbc.id, id);
+      clickNodes.push({ id, key: pbc.id, kind: 'pbc' });
+    }
     lines.push(`    ${id}["${nodeText(pbc.name || pbc.id || '未命名 PBC')}"]`);
     // PBC 内的独立服务各是一个节点：不合成一个框（原型的信息分组要求）。
     const comps = listOf(g.components);
@@ -112,21 +237,58 @@ export function systemDiagram(view) {
     }
   }
   // 南北向接口：端 → 提供方 PBC。端在边界 subgraph 之外（先关掉边界再画端）。
-  const ends = [];
-  let ei = 0;
+  const { byName: endByConsumer, list: ends } = endNodeIDs(nsApis);
   const edgeLines = [];
-  for (const a of apis) {
+  for (const a of nsApis) {
     const provider = pbcNode.get(a.providerPbcId);
     if (!provider) continue;
     const consumer = listOf(a.consumers)[0] || '端';
-    const eid = nodeID('end', consumer, ei++);
-    if (!ends.find((e) => e.id === eid)) {
-      ends.push({ id: eid, name: consumer });
-    }
+    const eid = endByConsumer.get(consumer);
     edgeLines.push(`  ${eid} -->|"${nodeText(a.method || '')} ${nodeText(a.path || '')}"| ${provider}`);
   }
   lines.push('  end');
   for (const e of ends) lines.push(`  ${e.id}(["${nodeText(e.name)}"])`);
+
+  // 东西向：调用方 → 提供方。原型把东西向放在系统图里，因为「跨 PBC 的协作」是
+  // 系统层的结构事实，不是接口目录里的一个 tab 才看得见的细节。
+  // 只画两端都登记过的：调用方是消费方 PBC，提供方由 providerPbcId 给。
+  let ewDrawn = 0;
+  for (const a of ewApis) {
+    const provider = pbcNode.get(a.providerPbcId);
+    if (!provider) continue;
+    for (const caller of listOf(a.consumers)) {
+      const from = pbcNode.get(caller);
+      if (!from || from === provider) continue;
+      edgeLines.push(`  ${from} -.->|"${nodeText(a.method || '')} ${nodeText(a.path || '')}"| ${provider}`);
+      ewDrawn++;
+    }
+  }
+
+  // 事件：按**主题**归并后再画（Gitee #IL48ZS P8 复核 2），口径见 mergeEventsByTopic。
+  // 这里只负责「主题 → 每个消费方一条边」与两端是否存在：生产方或消费方没登记成 PBC 时
+  // 不补节点、不画边（判不了）。未标方向的条目（events.unlabeled）不参与——方向判不了
+  // 就不能当流向证据。seenEvent 防的是同一 (生产方, 主题, 消费方) 被重复画出（归并已去重，
+  // 这是第二道，别再退回到「按条目读」）。
+  const eventFlows = mergeEventsByTopic(
+    listOf(view.events && view.events.published),
+    listOf(view.events && view.events.subscribed),
+  );
+  const seenEvent = new Set();
+  let evDrawn = 0;
+  for (const grp of eventFlows) {
+    const producer = pbcNode.get(grp.producer);
+    if (!producer) continue;
+    for (const to of grp.consumers) {
+      const dst = pbcNode.get(to);
+      if (!dst || dst === producer) continue;
+      const key = `${producer}|${grp.topic}|${dst}`;
+      if (seenEvent.has(key)) continue;
+      seenEvent.add(key);
+      edgeLines.push(`  ${producer} -.->|"${nodeText(grp.topic || '事件')}"| ${dst}`);
+      evDrawn++;
+    }
+  }
+
   const unowned = view.unowned || {};
   const unDS = listOf(unowned.datastores);
   const unMW = listOf(unowned.middleware);
@@ -141,7 +303,12 @@ export function systemDiagram(view) {
   return {
     ok: true,
     source: lines.join('\n'),
-    text: `${groups.length} 个 PBC · ${ends.length} 个端`,
+    // 计数只写真的画出来的：没有东西向 / 事件时不多出一截「0 条」，图也不多个空框。
+    text: `${groups.length} 个 PBC · ${ends.length} 个端` +
+      (ewDrawn ? ` · ${ewDrawn} 条东西向` : '') +
+      (evDrawn ? ` · ${evDrawn} 条事件` : ''),
+    // 可下钻节点：mermaid 渲染后的节点 id 反查用（见 diagramNodeKey）。
+    nodes: clickNodes,
   };
 }
 
@@ -179,10 +346,16 @@ export function conceptDiagram(view) {
     relsDrawn++;
   }
   // 四色分 classDef：只对真的出现的颜色下定义，颜色值来自服务端的枚举。
+  // 每色一套自己的填色 / 描边（CONCEPT_STYLE）：四色同时出现时四个 classDef 必须互不相同，
+  // 否则「四色」在图上只是一块颜色，看不出分类。只对出现的颜色下定义，不凭空补空定义。
   const present = new Set(concepts.map((c) => String(c.color || '').trim()).filter(Boolean));
   for (const color of CONCEPT_COLORS) {
     if (!present.has(color.value)) continue;
-    lines.push(`  classDef ${nodeID('color', color.value, 0)} fill:#12161d,stroke:#3a4353,color:#dde4ef`);
+    const st = CONCEPT_STYLE[color.value];
+    lines.push(
+      `  classDef ${nodeID('color', color.value, 0)} ` +
+      `fill:${st.fill},stroke:${st.stroke},stroke-width:1.5px,color:${CONCEPT_TEXT_COLOR}`,
+    );
   }
   const uncolored = concepts.length - colors;
   return {

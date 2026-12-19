@@ -14,7 +14,9 @@ import {
   conceptDiagram,
   coverageRows,
   diffRows,
+  diagramNodeKey,
   drawerPatch,
+  mergeEventsByTopic,
   erDiagram,
   evaluationDimensions,
   evaluationReviewForm,
@@ -172,6 +174,178 @@ test('systemDiagram：首行是 flowchart，端在边界外、PBC 内各服务�
   assert.ok(d.source.includes('无主资源'), '无主资源要单独列出：\n' + d.source);
 });
 
+// 东西向协作（Gitee #IL48ZS P8 复核）：原型要求端在边界外、东西向协作单独可辨。
+// 只断言「接口名进了图源」不够——两个 PBC 之间真的要有一条带方法与路径的边。
+test('systemDiagram：东西向接口进系统图，带方法、路径与两端 PBC', () => {
+  const v = sampleView();
+  v.apis.eastWest = [{
+    id: 'API-EW-1', name: '查通知', method: 'GET', path: '/api/notice/latest',
+    providerPbcId: 'PBC-002', providerComponentId: 'CMP-002', consumers: ['PBC-001'],
+  }];
+  const d = systemDiagram(v);
+  assert.ok(d.ok, d.text);
+  assert.ok(d.source.includes('GET /api/notice/latest'), '东西向的接口名要进图源：\n' + d.source);
+  // 调用方 PBC → 提供方服务：两端都得是图里已有的节点，不能凭空造。
+  assert.match(
+    d.source,
+    /pbc_PBC_001\s+-\.->\|"GET \/api\/notice\/latest"\|/,
+    '东西向要画成调用方 → 提供方的协作边：\n' + d.source,
+  );
+  assert.ok(d.text.includes('1 条东西向'), d.text);
+});
+
+// 事件流向（Gitee #IL48ZS P8 复核）：原型系统层有「事件流向 · N 条订阅」，
+// 每条是发布方 → 消费方，虚线并带 topic。没有事件时保持原样，不画空框。
+test('systemDiagram：事件画成带 topic 的虚线边，消费方按 consumers 展开', () => {
+  const v = sampleView();
+  v.events = {
+    published: [{
+      id: 'EVT-001', topic: 'accept.submitted', direction: 'pub',
+      producerPbcId: 'PBC-001', consumers: ['PBC-002', 'PBC-003'],
+    }],
+    subscribed: [],
+    unlabeled: [],
+  };
+  // PBC-003 也登记了，否则消费方端点不在图里，画不出边（那属于判不了，不是画空框）。
+  v.pbcGroups.push({
+    pbc: { id: 'PBC-003', name: '归档' }, components: [], aggregates: [], tables: [],
+    domainServices: [], commands: [], apis: [], events: [], datastores: [], middleware: [], sequences: [],
+  });
+  const d = systemDiagram(v);
+  assert.ok(d.ok, d.text);
+  assert.match(
+    d.source,
+    /pbc_PBC_001\s+-\.->\|"accept\.submitted"\|\s+pbc_PBC_002/,
+    '发布方 → 消费方要画虚线并带 topic：\n' + d.source,
+  );
+  assert.match(d.source, /pbc_PBC_001\s+-\.->\|"accept\.submitted"\|\s+pbc_PBC_003/, d.source);
+  assert.ok(d.text.includes('2 条事件'), d.text);
+
+  // 没有事件时不出现事件边，也不出现事件子图。
+  const none = sampleView();
+  none.events = { published: [], subscribed: [], unlabeled: [] };
+  const nd = systemDiagram(none);
+  assert.equal(nd.source.includes('accept.submitted'), false, nd.source);
+  assert.equal(nd.text.includes('条事件'), false, '没有事件时计数里也不出现事件：' + nd.text);
+});
+
+// 事件按主题归并（Gitee #IL48ZS P8 复核 2）：契约允许生产者与消费者分写在同一主题的
+// pub / sub 两条记录上——ad_structure.go:89-90「订阅条目的生产者由同主题的发布条目或
+// 显式字段给出」，stages.md D 阶段「每个订阅主题必须有发布方」。按条目读时这种形状
+// 一条边都画不出来，而校验并不阻断（EVENT_NO_PRODUCER 只在两处都没有时才算）。
+function viewWithPBCs(events, ids = ['PBC-001', 'PBC-002', 'PBC-003']) {
+  const v = sampleView();
+  v.pbcGroups = ids.map((id, i) => ({
+    pbc: { id, name: `PBC${i + 1}` },
+    components: [], aggregates: [], tables: [], domainServices: [], commands: [],
+    apis: [], events: [], datastores: [], middleware: [], sequences: [],
+  }));
+  v.apis = { northSouth: [], eastWest: [], unlabeled: [] };
+  v.unowned = {};
+  v.events = events;
+  return v;
+}
+
+test('systemDiagram：同一主题的生产者与消费者分写在 pub / sub 两条条目上也能画出边', () => {
+  const v = viewWithPBCs({
+    published: [{ id: 'EVT-001', topic: 'order.created', direction: 'pub', producerPbcId: 'PBC-001' }],
+    subscribed: [{ id: 'EVT-002', topic: 'order.created', direction: 'sub', consumers: ['PBC-002'] }],
+    unlabeled: [],
+  });
+  const d = systemDiagram(v);
+  assert.ok(d.ok, d.text);
+  assert.match(
+    d.source,
+    /pbc_PBC_001\s+-\.->\|"order\.created"\|\s+pbc_PBC_002/,
+    '生产者在 pub、消费者在 sub 时要按主题合成一条边：\n' + d.source,
+  );
+  assert.ok(d.text.includes('1 条事件'), d.text);
+});
+
+test('systemDiagram：一条 pub + 两条 sub（两个消费者）画出两条边', () => {
+  const v = viewWithPBCs({
+    published: [{ id: 'EVT-001', topic: 'order.created', direction: 'pub', producerPbcId: 'PBC-001' }],
+    subscribed: [
+      { id: 'EVT-002', topic: 'order.created', direction: 'sub', consumers: ['PBC-002'] },
+      { id: 'EVT-003', topic: 'order.created', direction: 'sub', consumers: ['PBC-003'] },
+    ],
+    unlabeled: [],
+  });
+  const d = systemDiagram(v);
+  assert.ok(d.ok, d.text);
+  assert.match(d.source, /pbc_PBC_001\s+-\.->\|"order\.created"\|\s+pbc_PBC_002/, d.source);
+  assert.match(d.source, /pbc_PBC_001\s+-\.->\|"order\.created"\|\s+pbc_PBC_003/, d.source);
+  assert.ok(d.text.includes('2 条事件'), d.text);
+});
+
+test('systemDiagram：同主题 pub 与 sub 重复描述同一条边时只画一次', () => {
+  const v = viewWithPBCs({
+    published: [{ id: 'EVT-001', topic: 'order.created', direction: 'pub', producerPbcId: 'PBC-001', consumers: ['PBC-002'] }],
+    subscribed: [{ id: 'EVT-002', topic: 'order.created', direction: 'sub', consumers: ['PBC-002'] }],
+    unlabeled: [],
+  });
+  const d = systemDiagram(v);
+  const edges = d.source.split('\n').filter((l) => l.includes('-.->|"order.created"'));
+  assert.equal(edges.length, 1, '同一条边只画一次：\n' + d.source);
+  assert.ok(d.text.includes('1 条事件'), d.text);
+});
+
+test('mergeEventsByTopic：按主题归并生产方与消费方，输出顺序与消费方去重都稳定', () => {
+  const pub = [
+    { topic: 'b.topic', producerPbcId: 'PBC-002' },
+    { topic: 'a.topic', producerPbcId: 'PBC-001', consumers: ['PBC-002', 'PBC-002'] },
+  ];
+  const sub = [
+    { topic: 'b.topic', consumers: ['PBC-001', 'PBC-003'] },
+    { topic: 'a.topic', consumers: ['PBC-003'] },
+  ];
+  const out = mergeEventsByTopic(pub, sub);
+  assert.deepEqual(out.map((x) => x.topic), ['b.topic', 'a.topic'], '顺序按主题首次出现');
+  assert.deepEqual(out[0], { topic: 'b.topic', producer: 'PBC-002', consumers: ['PBC-001', 'PBC-003'] });
+  assert.deepEqual(out[1].consumers, ['PBC-002', 'PBC-003'], '同名消费方只留一次');
+  // 发布条目没写生产者时采信订阅条目上的显式字段（契约把两处都算「显式字段」）。
+  assert.deepEqual(mergeEventsByTopic([], [{ topic: 'x', producerPbcId: 'PBC-001', consumers: ['PBC-002'] }]),
+    [{ topic: 'x', producer: 'PBC-001', consumers: ['PBC-002'] }]);
+  // 两处都没有生产者的主题：生产方为空，调用方据此不画边。
+  assert.deepEqual(mergeEventsByTopic([], [{ topic: 'y', consumers: ['PBC-002'] }]),
+    [{ topic: 'y', producer: '', consumers: ['PBC-002'] }]);
+  // 只有主题、没有生产方也没有消费方的空条目：没有流向可画，不进结果；空输入同理。
+  assert.deepEqual(mergeEventsByTopic([{ topic: 'z' }], []), []);
+  assert.deepEqual(mergeEventsByTopic(null, null), []);
+  // 主题按服务端口径 trim（ad_design_validate 用 strings.TrimSpace 对主题）：末尾空格
+  // 不同的两个条目是同一个主题。发布条目与订阅条目本来就在两次循环里，拆开给。
+  assert.deepEqual(mergeEventsByTopic([{ topic: ' q ', producerPbcId: 'PBC-001' }], [{ topic: 'q', consumers: ['PBC-002'] }]),
+    [{ topic: 'q', producer: 'PBC-001', consumers: ['PBC-002'] }]);
+});
+
+test('systemDiagram：事件生产方或消费方没登记成 PBC 时不补节点、不画边', () => {
+  // 生产方没登记：只有一条 sub 条目、没有同主题 pub，生产者判不了。
+  const noProducer = viewWithPBCs({
+    published: [],
+    subscribed: [{ id: 'EVT-001', topic: 'order.created', direction: 'sub', consumers: ['PBC-002'] }],
+    unlabeled: [],
+  });
+  // 生产方是本图之外的 PBC-404：同样不画。
+  const ghostProducer = viewWithPBCs({
+    published: [{ id: 'EVT-001', topic: 'order.created', direction: 'pub', producerPbcId: 'PBC-404' }],
+    subscribed: [{ id: 'EVT-002', topic: 'order.created', direction: 'sub', consumers: ['PBC-002'] }],
+    unlabeled: [],
+  });
+  // 消费方是没登记的 PBC-404：边画不出，也不能凭空补一个节点。
+  const ghostConsumer = viewWithPBCs({
+    published: [{ id: 'EVT-001', topic: 'order.created', direction: 'pub', producerPbcId: 'PBC-001' }],
+    subscribed: [{ id: 'EVT-002', topic: 'order.created', direction: 'sub', consumers: ['PBC-404'] }],
+    unlabeled: [],
+  });
+  for (const [name, v] of [['无生产者', noProducer], ['生产者不在图里', ghostProducer], ['消费者不在图里', ghostConsumer]]) {
+    const d = systemDiagram(v);
+    assert.ok(d.ok, name + '：' + d.text);
+    assert.equal(d.source.includes('order.created'), false, name + '：不该画事件边\n' + d.source);
+    assert.equal(d.source.includes('PBC-404'), false, name + '：不该凭空补节点\n' + d.source);
+    assert.equal(d.text.includes('条事件'), false, name + '：计数里也不该出现事件：' + d.text);
+  }
+});
+
 test('systemDiagram：没有 PBC 也没有接口时显式判不了', () => {
   const d = systemDiagram({ pbcGroups: [], apis: { northSouth: [], eastWest: [], unlabeled: [] } });
   assert.equal(d.ok, false);
@@ -191,6 +365,72 @@ test('conceptDiagram：首行 flowchart，颜色只按 color 上色，空值标�
   const empty = conceptDiagram({ concepts: [] });
   assert.equal(empty.ok, false);
   assert.equal(empty.unknown, 'unknown');
+});
+
+// 端节点撞名（Gitee #IL48ZS P8 复核，明确缺陷）：nodeID 把非字母数字整段换成下划线，
+// 三个同字数的中文角色（承包商 / 质检员 / 监理方）都塌成 end____，后两个端节点被
+// `ends` 去重吃掉，图源里一名角色出现 0 次、边也少两条。
+test('systemDiagram：三个同字数中文消费方各是一个端节点，名字与 id 都不塌成一个', () => {
+  const v = sampleView();
+  const roles = ['承包商', '质检员', '监理方'];
+  v.apis.northSouth = roles.map((who, i) => ({
+    id: `API-NS-${i + 1}`, method: 'POST', path: `/api/accept/${i + 1}`,
+    providerPbcId: 'PBC-001', consumers: [who],
+  }));
+  v.apis.unlabeled = [];
+  const d = systemDiagram(v);
+  assert.ok(d.ok, d.text);
+  // 端节点声明行：`  <id>(["名字"])`。
+  const endNodes = d.source.split('\n')
+    .map((l) => l.match(/^\s{2}(end_\S+?)\(\["(.*)"\]\)/))
+    .filter(Boolean);
+  assert.equal(endNodes.length, 3, '三个消费方要画三个端节点：\n' + d.source);
+  const ids = endNodes.map((m) => m[1]);
+  assert.equal(new Set(ids).size, 3, '端节点 id 必须互不相同：' + ids.join('、'));
+  for (const who of roles) {
+    assert.ok(d.source.includes(who), `端名 ${who} 要出现在图源里：\n` + d.source);
+  }
+  // 三条边各自指向一个端：不能有两条边共用同一个节点。
+  const from = d.source.split('\n').filter((l) => /^\s{2}end_\S+ -->\|/.test(l));
+  assert.equal(from.length, 3, d.source);
+  assert.equal(new Set(from.map((l) => l.trim().split(' ')[0])).size, 3, d.source);
+});
+
+// 点节点下钻（Gitee #IL48ZS P8 复核缺陷 4）：mermaid 渲染后的节点 id 不能直接当业务 id，
+// 必须能反查回图源里的节点，且只命中图源里真的有的节点。
+test('systemDiagram / diagramNodeKey：渲染后的节点 id 能可逆地换回 PBC id', () => {
+  const d = systemDiagram(sampleView());
+  assert.ok(d.ok, d.text);
+  assert.deepEqual(d.nodes.map((n) => n.key), ['PBC-001', 'PBC-002']);
+  // 实测的渲染 id 形状：<renderId>-flowchart-<节点 id>-<序号>。
+  assert.equal(diagramNodeKey('i3-mmd-7-flowchart-pbc_PBC_001-0', d.nodes), 'PBC-001');
+  assert.equal(diagramNodeKey('i3-mmd-7-flowchart-pbc_PBC_002-1', d.nodes), 'PBC-002');
+  // 不认识的节点、不是 flowchart 的 id、空值一律不命中（点不到不存在的对象）。
+  assert.equal(diagramNodeKey('i3-mmd-7-flowchart-pbc_PBC_404-2', d.nodes), '');
+  assert.equal(diagramNodeKey('end_0', d.nodes), '');
+  assert.equal(diagramNodeKey('', d.nodes), '');
+});
+
+test('conceptDiagram：四色各一个概念时，四个 classDef 的填色互不相同', () => {
+  const v = sampleView();
+  v.concepts = [
+    { id: 'CON-101', name: '责任人', color: 'role' },
+    { id: 'CON-102', name: '现场', color: 'party_place_thing' },
+    { id: 'CON-103', name: '验收意见', color: 'description' },
+    { id: 'CON-104', name: '验收当天', color: 'moment_interval' },
+  ];
+  v.conceptRelations = [];
+  const d = conceptDiagram(v);
+  assert.ok(d.ok, d.text);
+  const defs = d.source.split('\n').filter((l) => l.includes('classDef'));
+  assert.equal(defs.length, 4, '四色各要一条 classDef：\n' + d.source);
+  // 填色（fill:#xxxxxx 或 fill:var(--x)）必须四个都不同，否则等于单色。
+  const fills = defs.map((l) => (l.match(/fill:([^,\s]+)/) || [])[1]);
+  assert.equal(new Set(fills).size, 4, '四色填色互不相同：' + fills.join(' / '));
+  for (const f of fills) assert.ok(f, '每条 classDef 都要写 fill：\n' + d.source);
+  // conceptColorText 的展示名不受影响。
+  assert.equal(conceptColorText('role'), '角色');
+  assert.equal(conceptColorText(''), '未定色');
 });
 
 test('erDiagram：首行 erDiagram，只出这个 PBC 的表', () => {

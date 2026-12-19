@@ -65,17 +65,91 @@ GET /api/artifacts/ad-design?pbc=<unit>
 ## 三、图的生成规则
 
 图源由纯函数 `web/src/adDesign.js` 生成，渲染走仓库既有的 mermaid 通道
-（`renderMermaidSVG` / `MermaidCodeBlock.vue`），不引第三方图库。
+（`renderMermaidSVG` / `MermaidCodeBlock.vue`），不引第三方图库。图源只读 `view` 里服务端
+给的结论，不在前端补造对象；`view` 里没有的东西，图上就不出现。
 
-- `systemDiagram(view)` → `flowchart LR`。**端画在「系统边界」subgraph 之外**：端与外部系统
-  不归本系统部署，画进 PBC 里会让人以为它们由本 PBC 自己拥有。PBC 内的每个服务各是一个
-  节点；数据与中间件放在该 PBC 的子图里；没有归属 PBC 的资源单独成「无主资源」子图。
-  南北向接口画成「端 → 提供方 PBC」的带标签边。
-- `conceptDiagram(view)` → `flowchart LR`，`classDef` 只对确实出现的颜色定义，空值节点的
+### 系统图（`systemDiagram(view)` → `flowchart LR`）
+
+**端画在「系统边界」subgraph 之外**：端与外部系统不归本系统部署，画进 PBC 里会让人以为
+它们由本 PBC 自己拥有。PBC 内的每个服务各是一个节点；数据与中间件放在该 PBC 的子图里；
+没有归属 PBC 的资源单独成「无主资源」子图。
+
+图上有四类边：
+
+| 边 | 画法 | 标签 |
+|---|---|---|
+| 南北向接口 | 端 → 提供方 PBC，实线 `-->` | 方法 + 路径 |
+| 东西向协作 | 调用方 PBC → 提供方 PBC，虚线 `-.->` | 方法 + 路径 |
+| 事件流向 | 发布方 PBC → 消费方 PBC，虚线 `-.->` | topic |
+| 资源归属 | PBC → 数据 / 中间件，点线 `-.->` | — |
+
+- 端节点 id 由「第几个不同消费方」决定（`end_0` / `end_1` …），不拿名字拼。原先用名字
+  替换出 id，中文角色名（「承包商」「质检员」「监理方」）会整段塌成 `end____`，三个端并成
+  一个节点、两条边被吃掉。下标法同一份输入永远得到同一组 id，可复现，也不做名字哈希。
+- 东西向按 `apis.eastWest` 画，消费方是调用方 PBC；两端都得在图里（提供方与调用方都登记成
+  PBC）才画。没有接口、没有事件时保持原样，**不凭空画空框或空子图**。
+- 事件**按主题归并**后再画（`mergeEventsByTopic`），不是按条目逐条读。契约允许同一主题拆成
+  两条记录：发布条目只写 `producerPbcId`、订阅条目只写 `consumers`
+  （`internal/domain/ad_structure.go:89-90`「订阅条目的生产者由同主题的发布条目或显式字段
+  给出」；`.agents/skills/pbc-ddd-architect/references/stages.md` D 阶段「每个订阅主题必须有
+  发布方」）。按条目读时这种形状一条边都画不出来，而校验并不阻断：`EVENT_NO_PRODUCER` 只在
+  `eventSpecs` 条目上判、且只在该主题没有任何同主题 pub 记录时才算
+  （`internal/domain/ad_design_validate.go:497-534`），`events` 列表里 pub / sub 分写是合法形状。
+  页面于是会把「有协作」显示成「没有协作」。
+  - 生产方：该主题各条目上的 `producerPbcId`，发布条目优先，发布条目没写时采信订阅条目上的
+    显式字段；两处都没有就是判不了，不挑一个 PBC 顶上。
+  - 消费方：该主题各条目 `consumers` 的并集（发布条目与订阅条目一并算），按 PBC 去重；
+    一条主题对每个消费方画一条边，同一（生产方, 主题, 消费方）只画一次。
+  - 未标方向的条目（`events.unlabeled`）不参与归并：方向都判不了，就不能当成流向证据。
+  - 生产方或消费方没登记成 PBC：不补节点、不画边，事件分区里仍逐条列出原文。
+- 图下文字写清计数（`N 个 PBC · N 个端 · N 条东西向 · N 条事件`）；一条边都画不出时仍然是
+  一张只有节点与资源的图，不冒充「没有协作」。
+
+### 点节点下钻
+
+系统图里的 PBC 节点可点，点了切到「PBC 下钻」并选中该 PBC（与卡片按钮同一个入口
+`focusPBC`）。实现方式：`renderMermaidSVG` 之后在容器上按节点 id 挂委托监听——mermaid
+渲染后的 `g.node` id 形如 `<renderId>-flowchart-<节点 id>-<序号>`，纯函数同时给出
+`nodes`（节点 id → 业务 id 的可逆映射，`diagramNodeKey` 负责反查），只有图源里真有的
+节点才命中，点不到不存在的对象。
+
+**不写 mermaid 的 `click` 指令**：渲染器统一开 `securityLevel='strict'`，`click` 回调会被
+安全策略掐掉，写了也点不动。这一点在真实页面里核对过（见「判不了与已经验过的」）。
+服务节点与端节点当前不可下钻：它们没有对应的可编辑对象页，点了没有去处；光标也保持默认，
+不做「看起来能点」的假象。
+
+### 概念图（`conceptDiagram(view)` → `flowchart LR`）
+
+四色（`role` / `party_place_thing` / `description` / `moment_interval`）各有一套**互不相同的
+填色与描边**：
+
+| 色 | 填色 | 描边 |
+|---|---|---|
+| 角色 `role` | `#3d3260` | `#9c86e0` |
+| 人 / 地 / 物 `party_place_thing` | `#17453f` | `#45ab9d` |
+| 描述 `description` | `#4a3517` | `#c69148` |
+| 时刻 / 流程 `moment_interval` | `#1d3550` | `#5f93d3` |
+
+- 颜色写死是没办法：mermaid 的 `classDef` 只认字面颜色，`fill:var(--x)` 会直接解析失败，
+  拿不到页面的 CSS token。选的四组都是深底浅字，深色与浅色两套主题下都读得清；色相分开
+  （紫 / 青 / 琥珀 / 蓝），缩略时也分得清。要改色只改 `CONCEPT_STYLE` 一处。
+- `classDef` 只对确实出现的颜色定义；一条概念都没写颜色时不出现 `classDef`。空值节点的
   标签带「（未定色）」。
+
+### 其余图
+
 - `erDiagram(view, pbcId)` → mermaid `erDiagram`，只出这个 PBC 的表（列 + 主键标记）。
 - `sequenceSource(seq, kind)` → `sequenceDiagram`，async 用 `-->>`，每条消息带 `ref` 与分支。
 - 没有可画的内容时返回 `{ok:false, unknown:'unknown'}`，页面不画空图，正文说「判不了：…」。
+
+### 判不了与已经验过的
+
+- 东西向 / 事件的两端只要有一端没登记成 PBC，就没有边可画。这不是「没有协作」，是判不了：
+  事件分区会逐条列出「生产者 / 消费者」原文，图不替它补节点。
+- 已在本机隔离实例上用真实页面核对（`web/e2e/acceptance_ad_diagram.cjs`，判据是渲染后的
+  DOM 而不是图源字符串）：三个中文端各成一个节点（`end_0` / `end_1` / `end_2`）、两条东西向
+  与两条事件各画出一条边、四个概念节点填色互不相同、点击 PBC 节点切到 PBC 下钻并选中对应
+  PBC。跑法：`BASE=<隔离实例> RUN_TAG=<本轮> SHOTS=<截图目录> node web/e2e/acceptance_ad_diagram.cjs`。
 
 ## 四、编辑与 CAS
 
