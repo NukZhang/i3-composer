@@ -1,0 +1,330 @@
+{
+  "actions": {
+    "writable": true,
+    "canStart": false,
+    "canResume": true,
+    "canCancel": false,
+    "resumeStage": "B",
+    "startBrdVersion": "v0.1",
+    "reason": {
+      "start": "运行停在阶段 B，请从失败阶段继续"
+    }
+  },
+  "brd": {
+    "changed": false,
+    "digest": "sha256:3f270a0dbf03343a2a6ffe3af6167f253b0d7b784c269749544c1acc83627de6",
+    "version": "v0.1"
+  },
+  "candidates": [],
+  "designRun": {
+    "status": "blocked",
+    "statusText": "阻塞",
+    "runId": "adrun-fb403e73e1e8",
+    "projectId": "p110c",
+    "scope": "system",
+    "state": "blocked",
+    "stage": "B",
+    "stageLabel": "业务本体与 DDD 战略模型",
+    "stageText": "阶段 B · 业务本体与 DDD 战略模型",
+    "brdVersion": "v0.1",
+    "brdDigest": "sha256:3f270a0dbf03343a2a6ffe3af6167f253b0d7b784c269749544c1acc83627de6",
+    "currentBrdVersion": "v0.1",
+    "currentBrdDigest": "sha256:3f270a0dbf03343a2a6ffe3af6167f253b0d7b784c269749544c1acc83627de6",
+    "model": "claude-code",
+    "specVersion": "ad-spec-2026-12-1",
+    "skillVersion": "1.0.5",
+    "skillDigest": "sha256:4fb4e956683ae41f",
+    "startedAt": "12-20 22:59",
+    "finishedAt": "2026-12-20T14:59:26Z",
+    "detail": "调用模型失败",
+    "errorSummary": "DESIGN_MODEL_FAILED：阶段 B 调用模型失败：调用模型失败（第 1 次尝试，累计 tokens=0）：CLI 模型返回错误（is_error=true; subtype=error_during_execution; result=上游模型网关返回 HTTP 524（A timeout occurred）；Authorization:*** *** api_key:***",
+    "suggestion": "阶段 B 调用模型失败，已完成的阶段产物仍保留，旧的有效 AD 不受影响。确认模型网关可用后使用「从阶段 B 继续」，复用已完成阶段，不重复发起。",
+    "designAvailable": true,
+    "issues": [
+      {
+        "code": "DESIGN_MODEL_FAILED",
+        "path": "model",
+        "severity": "block",
+        "text": "阶段 B 调用模型失败：调用模型失败（第 1 次尝试，累计 tokens=0）：CLI 模型返回错误（is_error=true; subtype=error_during_execution; result=上游模型网关返回 HTTP 524（A timeout occurred）；Authorization:*** *** api_key:***",
+        "hint": "模型网关可用后从本阶段重试；已完成的阶段产物不受影响"
+      }
+    ],
+    "stages": [
+      {
+        "stage": "A",
+        "label": "BRD 归一",
+        "state": "finished",
+        "stateText": "已完成",
+        "seq": 12,
+        "at": "2026-12-20T14:59:26Z",
+        "promptVersion": "a-2026-12-1",
+        "schemaId": "ad-stage-a-output/v1",
+        "issueCount": 10,
+        "issues": [
+          {
+            "code": "ACTOR_UNRESOLVED",
+            "path": "brd:line-98",
+            "severity": "warn",
+            "text": "第 98 行的动作句里出现执行者「业务人员」，但角色章节没有登记它",
+            "hint": "在「角色/参与方」章节补上这个角色；若它其实是业务实体而不是人，改成主谓明确的人称写法"
+          },
+          {
+            "code": "BRD_ACCEPTANCE_ACTOR_MISSING",
+            "path": "brd:line-106",
+            "severity": "confirm",
+            "text": "第 106 行提到验收/审批，但没有写明由谁负责",
+            "hint": "补上验收角色与权限；这一步不猜，缺角色就拦住后续有角色起点的时序与权限设计"
+          },
+          {
+            "code": "BRD_ACCEPTANCE_ACTOR_MISSING",
+            "path": "brd:line-132",
+            "severity": "confirm",
+            "text": "第 132 行提到验收/审批，但没有写明由谁负责",
+            "hint": "补上验收角色与权限；这一步不猜，缺角色就拦住后续有角色起点的时序与权限设计"
+          },
+          {
+            "code": "BRD_SECTION_UNKNOWN",
+            "path": "sections[10]",
+            "severity": "warn",
+            "text": "章节《6.4 服务后持续经营》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+            "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+          },
+          {
+            "code": "BRD_SECTION_UNKNOWN",
+            "path": "sections[11]",
+            "severity": "warn",
+            "text": "章节《6.5 复购与权益使用》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+            "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+          },
+          {
+            "code": "BRD_SECTION_UNKNOWN",
+            "path": "sections[12]",
+            "severity": "warn",
+            "text": "章节《6.6 供应与可兑现性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+            "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+          },
+          {
+            "code": "BRD_SECTION_UNKNOWN",
+            "path": "sections[1]",
+            "severity": "warn",
+            "text": "章节《1. 文档目的》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+            "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+          },
+          {
+            "code": "BRD_SECTION_UNKNOWN",
+            "path": "sections[7]",
+            "severity": "warn",
+            "text": "章节《6.1 身份连续性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+            "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+          },
+          {
+            "code": "BRD_SECTION_UNKNOWN",
+            "path": "sections[8]",
+            "severity": "warn",
+            "text": "章节《6.2 售前承诺一致性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+            "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+          },
+          {
+            "code": "BRD_SECTION_UNKNOWN",
+            "path": "sections[9]",
+            "severity": "warn",
+            "text": "章节《6.3 预约与履约一致性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+            "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+          }
+        ]
+      },
+      {
+        "stage": "B",
+        "label": "业务本体与 DDD 战略模型",
+        "state": "failed",
+        "stateText": "失败",
+        "seq": 13,
+        "at": "2026-12-20T14:59:26Z",
+        "promptVersion": "b-2026-12-20-2",
+        "schemaId": "ad-stage-b-output/v1",
+        "detail": "调用模型失败",
+        "modelAttempts": 1,
+        "issueCount": 1,
+        "issues": [
+          {
+            "code": "DESIGN_MODEL_FAILED",
+            "path": "model",
+            "severity": "block",
+            "text": "阶段 B 调用模型失败：调用模型失败（第 1 次尝试，累计 tokens=0）：CLI 模型返回错误（is_error=true; subtype=error_during_execution; result=上游模型网关返回 HTTP 524（A timeout occurred）；Authorization:*** *** api_key:***",
+            "hint": "模型网关可用后从本阶段重试；已完成的阶段产物不受影响"
+          }
+        ]
+      }
+    ]
+  },
+  "overview": {
+    "available": false,
+    "reason": "项目内还没有已确认或草稿形态的结构化 AD 契约，也没有可用的分阶段设计快照",
+    "sources": [],
+    "pbcs": [],
+    "endpoints": [],
+    "entryEdges": [],
+    "dependencies": [],
+    "eventFlows": [],
+    "concepts": [],
+    "conceptRelations": [],
+    "sequences": [],
+    "checks": [],
+    "summary": {
+      "units": 0,
+      "pbcs": 0,
+      "endpoints": 0,
+      "entryEdges": 0,
+      "edges": 0,
+      "eventFlows": 0,
+      "concepts": 0,
+      "sequences": 0,
+      "checks": 0,
+      "blocking": 0
+    }
+  },
+  "proj": "p110c",
+  "runs": [
+    {
+      "status": "blocked",
+      "statusText": "阻塞",
+      "runId": "adrun-fb403e73e1e8",
+      "projectId": "p110c",
+      "scope": "system",
+      "state": "blocked",
+      "stage": "B",
+      "stageLabel": "业务本体与 DDD 战略模型",
+      "stageText": "阶段 B · 业务本体与 DDD 战略模型",
+      "brdVersion": "v0.1",
+      "brdDigest": "sha256:3f270a0dbf03343a2a6ffe3af6167f253b0d7b784c269749544c1acc83627de6",
+      "currentBrdVersion": "v0.1",
+      "currentBrdDigest": "sha256:3f270a0dbf03343a2a6ffe3af6167f253b0d7b784c269749544c1acc83627de6",
+      "model": "claude-code",
+      "specVersion": "ad-spec-2026-12-1",
+      "skillVersion": "1.0.5",
+      "skillDigest": "sha256:4fb4e956683ae41f",
+      "startedAt": "12-20 22:59",
+      "finishedAt": "2026-12-20T14:59:26Z",
+      "detail": "调用模型失败",
+      "errorSummary": "DESIGN_MODEL_FAILED：阶段 B 调用模型失败：调用模型失败（第 1 次尝试，累计 tokens=0）：CLI 模型返回错误（is_error=true; subtype=error_during_execution; result=上游模型网关返回 HTTP 524（A timeout occurred）；Authorization:*** *** api_key:***",
+      "suggestion": "阶段 B 调用模型失败，已完成的阶段产物仍保留，旧的有效 AD 不受影响。确认模型网关可用后使用「从阶段 B 继续」，复用已完成阶段，不重复发起。",
+      "designAvailable": true,
+      "issues": [
+        {
+          "code": "DESIGN_MODEL_FAILED",
+          "path": "model",
+          "severity": "block",
+          "text": "阶段 B 调用模型失败：调用模型失败（第 1 次尝试，累计 tokens=0）：CLI 模型返回错误（is_error=true; subtype=error_during_execution; result=上游模型网关返回 HTTP 524（A timeout occurred）；Authorization:*** *** api_key:***",
+          "hint": "模型网关可用后从本阶段重试；已完成的阶段产物不受影响"
+        }
+      ],
+      "stages": [
+        {
+          "stage": "A",
+          "label": "BRD 归一",
+          "state": "finished",
+          "stateText": "已完成",
+          "seq": 12,
+          "at": "2026-12-20T14:59:26Z",
+          "promptVersion": "a-2026-12-1",
+          "schemaId": "ad-stage-a-output/v1",
+          "issueCount": 10,
+          "issues": [
+            {
+              "code": "ACTOR_UNRESOLVED",
+              "path": "brd:line-98",
+              "severity": "warn",
+              "text": "第 98 行的动作句里出现执行者「业务人员」，但角色章节没有登记它",
+              "hint": "在「角色/参与方」章节补上这个角色；若它其实是业务实体而不是人，改成主谓明确的人称写法"
+            },
+            {
+              "code": "BRD_ACCEPTANCE_ACTOR_MISSING",
+              "path": "brd:line-106",
+              "severity": "confirm",
+              "text": "第 106 行提到验收/审批，但没有写明由谁负责",
+              "hint": "补上验收角色与权限；这一步不猜，缺角色就拦住后续有角色起点的时序与权限设计"
+            },
+            {
+              "code": "BRD_ACCEPTANCE_ACTOR_MISSING",
+              "path": "brd:line-132",
+              "severity": "confirm",
+              "text": "第 132 行提到验收/审批，但没有写明由谁负责",
+              "hint": "补上验收角色与权限；这一步不猜，缺角色就拦住后续有角色起点的时序与权限设计"
+            },
+            {
+              "code": "BRD_SECTION_UNKNOWN",
+              "path": "sections[10]",
+              "severity": "warn",
+              "text": "章节《6.4 服务后持续经营》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+              "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+            },
+            {
+              "code": "BRD_SECTION_UNKNOWN",
+              "path": "sections[11]",
+              "severity": "warn",
+              "text": "章节《6.5 复购与权益使用》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+              "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+            },
+            {
+              "code": "BRD_SECTION_UNKNOWN",
+              "path": "sections[12]",
+              "severity": "warn",
+              "text": "章节《6.6 供应与可兑现性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+              "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+            },
+            {
+              "code": "BRD_SECTION_UNKNOWN",
+              "path": "sections[1]",
+              "severity": "warn",
+              "text": "章节《1. 文档目的》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+              "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+            },
+            {
+              "code": "BRD_SECTION_UNKNOWN",
+              "path": "sections[7]",
+              "severity": "warn",
+              "text": "章节《6.1 身份连续性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+              "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+            },
+            {
+              "code": "BRD_SECTION_UNKNOWN",
+              "path": "sections[8]",
+              "severity": "warn",
+              "text": "章节《6.2 售前承诺一致性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+              "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+            },
+            {
+              "code": "BRD_SECTION_UNKNOWN",
+              "path": "sections[9]",
+              "severity": "warn",
+              "text": "章节《6.3 预约与履约一致性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+              "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+            }
+          ]
+        },
+        {
+          "stage": "B",
+          "label": "业务本体与 DDD 战略模型",
+          "state": "failed",
+          "stateText": "失败",
+          "seq": 13,
+          "at": "2026-12-20T14:59:26Z",
+          "promptVersion": "b-2026-12-20-2",
+          "schemaId": "ad-stage-b-output/v1",
+          "detail": "调用模型失败",
+          "modelAttempts": 1,
+          "issueCount": 1,
+          "issues": [
+            {
+              "code": "DESIGN_MODEL_FAILED",
+              "path": "model",
+              "severity": "block",
+              "text": "阶段 B 调用模型失败：调用模型失败（第 1 次尝试，累计 tokens=0）：CLI 模型返回错误（is_error=true; subtype=error_during_execution; result=上游模型网关返回 HTTP 524（A timeout occurred）；Authorization:*** *** api_key:***",
+              "hint": "模型网关可用后从本阶段重试；已完成的阶段产物不受影响"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

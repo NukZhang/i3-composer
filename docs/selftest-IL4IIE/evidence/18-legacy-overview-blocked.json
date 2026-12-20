@@ -1,0 +1,674 @@
+{
+  "actions": {
+    "writable": true,
+    "canStart": false,
+    "canResume": true,
+    "canCancel": false,
+    "resumeStage": "B",
+    "startBrdVersion": "v0.1",
+    "reason": {
+      "start": "运行停在阶段 B，请从失败阶段继续"
+    }
+  },
+  "brd": {
+    "changed": false,
+    "digest": "sha256:3f270a0dbf03343a2a6ffe3af6167f253b0d7b784c269749544c1acc83627de6",
+    "version": "v0.1"
+  },
+  "candidates": [],
+  "designRun": {
+    "status": "blocked",
+    "statusText": "阻塞",
+    "runId": "adrun-f227c0441e12",
+    "projectId": "p4f00",
+    "scope": "system",
+    "state": "blocked",
+    "stage": "B",
+    "stageLabel": "业务本体与 DDD 战略模型",
+    "stageText": "阶段 B · 业务本体与 DDD 战略模型",
+    "brdVersion": "v0.1",
+    "brdDigest": "sha256:3f270a0dbf03343a2a6ffe3af6167f253b0d7b784c269749544c1acc83627de6",
+    "currentBrdVersion": "v0.1",
+    "currentBrdDigest": "sha256:3f270a0dbf03343a2a6ffe3af6167f253b0d7b784c269749544c1acc83627de6",
+    "model": "claude-code",
+    "specVersion": "ad-spec-2026-12-1",
+    "skillVersion": "1.0.5",
+    "skillDigest": "sha256:4fb4e956683ae41f",
+    "startedAt": "12-20 22:59",
+    "finishedAt": "2026-12-20T14:59:45Z",
+    "detail": "调用模型失败",
+    "errorSummary": "DESIGN_MODEL_FAILED：阶段 B 调用模型失败：调用模型失败（第 1 次尝试，累计 tokens=0）：CLI 模型返回错误（is_error=true; subtype=error_during_execution; result=上游模型网关返回 HTTP 524（A timeout occurred）；Authorization:*** *** api_key:***",
+    "suggestion": "阶段 B 调用模型失败，已完成的阶段产物仍保留，旧的有效 AD 不受影响。确认模型网关可用后使用「从阶段 B 继续」，复用已完成阶段，不重复发起。",
+    "designAvailable": true,
+    "issues": [
+      {
+        "code": "DESIGN_MODEL_FAILED",
+        "path": "model",
+        "severity": "block",
+        "text": "阶段 B 调用模型失败：调用模型失败（第 1 次尝试，累计 tokens=0）：CLI 模型返回错误（is_error=true; subtype=error_during_execution; result=上游模型网关返回 HTTP 524（A timeout occurred）；Authorization:*** *** api_key:***",
+        "hint": "模型网关可用后从本阶段重试；已完成的阶段产物不受影响"
+      }
+    ],
+    "stages": [
+      {
+        "stage": "A",
+        "label": "BRD 归一",
+        "state": "finished",
+        "stateText": "已完成",
+        "seq": 24,
+        "at": "2026-12-20T14:59:45Z",
+        "promptVersion": "a-2026-12-1",
+        "schemaId": "ad-stage-a-output/v1",
+        "issueCount": 10,
+        "issues": [
+          {
+            "code": "ACTOR_UNRESOLVED",
+            "path": "brd:line-98",
+            "severity": "warn",
+            "text": "第 98 行的动作句里出现执行者「业务人员」，但角色章节没有登记它",
+            "hint": "在「角色/参与方」章节补上这个角色；若它其实是业务实体而不是人，改成主谓明确的人称写法"
+          },
+          {
+            "code": "BRD_ACCEPTANCE_ACTOR_MISSING",
+            "path": "brd:line-106",
+            "severity": "confirm",
+            "text": "第 106 行提到验收/审批，但没有写明由谁负责",
+            "hint": "补上验收角色与权限；这一步不猜，缺角色就拦住后续有角色起点的时序与权限设计"
+          },
+          {
+            "code": "BRD_ACCEPTANCE_ACTOR_MISSING",
+            "path": "brd:line-132",
+            "severity": "confirm",
+            "text": "第 132 行提到验收/审批，但没有写明由谁负责",
+            "hint": "补上验收角色与权限；这一步不猜，缺角色就拦住后续有角色起点的时序与权限设计"
+          },
+          {
+            "code": "BRD_SECTION_UNKNOWN",
+            "path": "sections[10]",
+            "severity": "warn",
+            "text": "章节《6.4 服务后持续经营》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+            "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+          },
+          {
+            "code": "BRD_SECTION_UNKNOWN",
+            "path": "sections[11]",
+            "severity": "warn",
+            "text": "章节《6.5 复购与权益使用》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+            "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+          },
+          {
+            "code": "BRD_SECTION_UNKNOWN",
+            "path": "sections[12]",
+            "severity": "warn",
+            "text": "章节《6.6 供应与可兑现性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+            "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+          },
+          {
+            "code": "BRD_SECTION_UNKNOWN",
+            "path": "sections[1]",
+            "severity": "warn",
+            "text": "章节《1. 文档目的》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+            "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+          },
+          {
+            "code": "BRD_SECTION_UNKNOWN",
+            "path": "sections[7]",
+            "severity": "warn",
+            "text": "章节《6.1 身份连续性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+            "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+          },
+          {
+            "code": "BRD_SECTION_UNKNOWN",
+            "path": "sections[8]",
+            "severity": "warn",
+            "text": "章节《6.2 售前承诺一致性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+            "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+          },
+          {
+            "code": "BRD_SECTION_UNKNOWN",
+            "path": "sections[9]",
+            "severity": "warn",
+            "text": "章节《6.3 预约与履约一致性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+            "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+          }
+        ]
+      },
+      {
+        "stage": "B",
+        "label": "业务本体与 DDD 战略模型",
+        "state": "failed",
+        "stateText": "失败",
+        "seq": 25,
+        "at": "2026-12-20T14:59:45Z",
+        "promptVersion": "b-2026-12-20-2",
+        "schemaId": "ad-stage-b-output/v1",
+        "detail": "调用模型失败",
+        "modelAttempts": 1,
+        "issueCount": 1,
+        "issues": [
+          {
+            "code": "DESIGN_MODEL_FAILED",
+            "path": "model",
+            "severity": "block",
+            "text": "阶段 B 调用模型失败：调用模型失败（第 1 次尝试，累计 tokens=0）：CLI 模型返回错误（is_error=true; subtype=error_during_execution; result=上游模型网关返回 HTTP 524（A timeout occurred）；Authorization:*** *** api_key:***",
+            "hint": "模型网关可用后从本阶段重试；已完成的阶段产物不受影响"
+          }
+        ]
+      }
+    ]
+  },
+  "overview": {
+    "available": true,
+    "sources": [
+      {
+        "unit": "legacy2k58",
+        "unitName": "既有缴费",
+        "version": "1.0.2",
+        "source": "structure",
+        "confirmed": true,
+        "authorized": true,
+        "authority": "structure",
+        "authorityText": "以结构化契约为准",
+        "reason": "AD 1.0.2 的结构由 PA 于 12-20 22:59 确认，代码生成读这一份"
+      }
+    ],
+    "pbcs": [
+      {
+        "key": "legacy2k58#PBC-001",
+        "id": "PBC-001",
+        "unit": "legacy2k58",
+        "unitName": "既有缴费",
+        "name": "既有缴费",
+        "responsibility": "负责既有缴费",
+        "contextId": "CTX-001",
+        "source": "structure",
+        "version": "1.0.2",
+        "confirmed": true,
+        "authorized": true,
+        "components": [
+          {
+            "name": "缴费应用",
+            "type": "service",
+            "responsibility": "缴费处理",
+            "id": "CMP-001",
+            "ownerPbcId": "PBC-001"
+          }
+        ],
+        "datastores": [],
+        "middleware": [],
+        "aggregates": [],
+        "aggregateCount": 0,
+        "tableCount": 0,
+        "apiCount": 0,
+        "eventCount": 0
+      }
+    ],
+    "endpoints": [],
+    "entryEdges": [],
+    "dependencies": [],
+    "eventFlows": [],
+    "concepts": [
+      {
+        "key": "legacy2k58#CON-001",
+        "id": "CON-001",
+        "name": "账单",
+        "definition": "既有账单",
+        "color": "description",
+        "contextId": "CTX-001",
+        "unit": "legacy2k58",
+        "unitName": "既有缴费"
+      }
+    ],
+    "conceptRelations": [],
+    "sequences": [],
+    "checks": [
+      {
+        "unit": "legacy2k58",
+        "unitName": "既有缴费",
+        "scopeKey": "legacy2k58#",
+        "scopeName": "既有缴费",
+        "code": "DECISION_PBC_BOUNDARY_MISSING",
+        "path": "pbcs[0]",
+        "severity": "warn",
+        "text": "PBC PBC-001《既有缴费》没有边界决策记录",
+        "hint": "补一条 kind=pbc_boundary 的决策：负责什么、谁拥有数据、为什么与相邻 PBC 分开"
+      },
+      {
+        "unit": "legacy2k58",
+        "unitName": "既有缴费",
+        "scopeKey": "legacy2k58#",
+        "scopeName": "既有缴费",
+        "code": "COVERAGE_MISSING",
+        "path": "structure.acceptanceScenarios",
+        "severity": "warn",
+        "text": "未登记设计块：acceptanceScenarios"
+      },
+      {
+        "unit": "legacy2k58",
+        "unitName": "既有缴费",
+        "scopeKey": "legacy2k58#",
+        "scopeName": "既有缴费",
+        "code": "COVERAGE_MISSING",
+        "path": "structure.activityFlows",
+        "severity": "warn",
+        "text": "未登记设计块：activityFlows"
+      },
+      {
+        "unit": "legacy2k58",
+        "unitName": "既有缴费",
+        "scopeKey": "legacy2k58#",
+        "scopeName": "既有缴费",
+        "code": "COVERAGE_MISSING",
+        "path": "structure.aggregates",
+        "severity": "warn",
+        "text": "未登记设计块：aggregates"
+      },
+      {
+        "unit": "legacy2k58",
+        "unitName": "既有缴费",
+        "scopeKey": "legacy2k58#",
+        "scopeName": "既有缴费",
+        "code": "COVERAGE_MISSING",
+        "path": "structure.apiSpecs",
+        "severity": "warn",
+        "text": "未登记设计块：apiSpecs"
+      },
+      {
+        "unit": "legacy2k58",
+        "unitName": "既有缴费",
+        "scopeKey": "legacy2k58#",
+        "scopeName": "既有缴费",
+        "code": "COVERAGE_MISSING",
+        "path": "structure.atWaivers",
+        "severity": "warn",
+        "text": "未登记设计块：atWaivers"
+      },
+      {
+        "unit": "legacy2k58",
+        "unitName": "既有缴费",
+        "scopeKey": "legacy2k58#",
+        "scopeName": "既有缴费",
+        "code": "COVERAGE_MISSING",
+        "path": "structure.businessRules",
+        "severity": "warn",
+        "text": "未登记设计块：businessRules"
+      },
+      {
+        "unit": "legacy2k58",
+        "unitName": "既有缴费",
+        "scopeKey": "legacy2k58#",
+        "scopeName": "既有缴费",
+        "code": "COVERAGE_MISSING",
+        "path": "structure.commands",
+        "severity": "warn",
+        "text": "未登记设计块：commands"
+      },
+      {
+        "unit": "legacy2k58",
+        "unitName": "既有缴费",
+        "scopeKey": "legacy2k58#",
+        "scopeName": "既有缴费",
+        "code": "COVERAGE_MISSING",
+        "path": "structure.conceptRelations",
+        "severity": "warn",
+        "text": "未登记设计块：conceptRelations"
+      },
+      {
+        "unit": "legacy2k58",
+        "unitName": "既有缴费",
+        "scopeKey": "legacy2k58#",
+        "scopeName": "既有缴费",
+        "code": "COVERAGE_MISSING",
+        "path": "structure.constraints",
+        "severity": "warn",
+        "text": "未登记设计块：constraints"
+      },
+      {
+        "unit": "legacy2k58",
+        "unitName": "既有缴费",
+        "scopeKey": "legacy2k58#",
+        "scopeName": "既有缴费",
+        "code": "COVERAGE_MISSING",
+        "path": "structure.contextMappings",
+        "severity": "warn",
+        "text": "未登记设计块：contextMappings"
+      },
+      {
+        "unit": "legacy2k58",
+        "unitName": "既有缴费",
+        "scopeKey": "legacy2k58#",
+        "scopeName": "既有缴费",
+        "code": "COVERAGE_MISSING",
+        "path": "structure.datastores",
+        "severity": "warn",
+        "text": "未登记设计块：datastores"
+      },
+      {
+        "unit": "legacy2k58",
+        "unitName": "既有缴费",
+        "scopeKey": "legacy2k58#",
+        "scopeName": "既有缴费",
+        "code": "COVERAGE_MISSING",
+        "path": "structure.decisions",
+        "severity": "warn",
+        "text": "未登记设计块：decisions"
+      },
+      {
+        "unit": "legacy2k58",
+        "unitName": "既有缴费",
+        "scopeKey": "legacy2k58#",
+        "scopeName": "既有缴费",
+        "code": "COVERAGE_MISSING",
+        "path": "structure.deployments",
+        "severity": "warn",
+        "text": "未登记设计块：deployments"
+      },
+      {
+        "unit": "legacy2k58",
+        "unitName": "既有缴费",
+        "scopeKey": "legacy2k58#",
+        "scopeName": "既有缴费",
+        "code": "COVERAGE_MISSING",
+        "path": "structure.domainEvents",
+        "severity": "warn",
+        "text": "未登记设计块：domainEvents"
+      },
+      {
+        "unit": "legacy2k58",
+        "unitName": "既有缴费",
+        "scopeKey": "legacy2k58#",
+        "scopeName": "既有缴费",
+        "code": "COVERAGE_MISSING",
+        "path": "structure.domainServices",
+        "severity": "warn",
+        "text": "未登记设计块：domainServices"
+      },
+      {
+        "unit": "legacy2k58",
+        "unitName": "既有缴费",
+        "scopeKey": "legacy2k58#",
+        "scopeName": "既有缴费",
+        "code": "COVERAGE_MISSING",
+        "path": "structure.eventSpecs",
+        "severity": "warn",
+        "text": "未登记设计块：eventSpecs"
+      },
+      {
+        "unit": "legacy2k58",
+        "unitName": "既有缴费",
+        "scopeKey": "legacy2k58#",
+        "scopeName": "既有缴费",
+        "code": "COVERAGE_MISSING",
+        "path": "structure.indexes",
+        "severity": "warn",
+        "text": "未登记设计块：indexes"
+      },
+      {
+        "unit": "legacy2k58",
+        "unitName": "既有缴费",
+        "scopeKey": "legacy2k58#",
+        "scopeName": "既有缴费",
+        "code": "COVERAGE_MISSING",
+        "path": "structure.invariants",
+        "severity": "warn",
+        "text": "未登记设计块：invariants"
+      },
+      {
+        "unit": "legacy2k58",
+        "unitName": "既有缴费",
+        "scopeKey": "legacy2k58#",
+        "scopeName": "既有缴费",
+        "code": "COVERAGE_MISSING",
+        "path": "structure.middleware",
+        "severity": "warn",
+        "text": "未登记设计块：middleware"
+      },
+      {
+        "unit": "legacy2k58",
+        "unitName": "既有缴费",
+        "scopeKey": "legacy2k58#",
+        "scopeName": "既有缴费",
+        "code": "COVERAGE_MISSING",
+        "path": "structure.migrations",
+        "severity": "warn",
+        "text": "未登记设计块：migrations"
+      },
+      {
+        "unit": "legacy2k58",
+        "unitName": "既有缴费",
+        "scopeKey": "legacy2k58#",
+        "scopeName": "既有缴费",
+        "code": "COVERAGE_MISSING",
+        "path": "structure.openQuestions",
+        "severity": "warn",
+        "text": "未登记设计块：openQuestions"
+      },
+      {
+        "unit": "legacy2k58",
+        "unitName": "既有缴费",
+        "scopeKey": "legacy2k58#",
+        "scopeName": "既有缴费",
+        "code": "COVERAGE_MISSING",
+        "path": "structure.pbcSequences",
+        "severity": "warn",
+        "text": "未登记设计块：pbcSequences"
+      },
+      {
+        "unit": "legacy2k58",
+        "unitName": "既有缴费",
+        "scopeKey": "legacy2k58#",
+        "scopeName": "既有缴费",
+        "code": "COVERAGE_MISSING",
+        "path": "structure.stateTransitions",
+        "severity": "warn",
+        "text": "未登记设计块：stateTransitions"
+      },
+      {
+        "unit": "legacy2k58",
+        "unitName": "既有缴费",
+        "scopeKey": "legacy2k58#",
+        "scopeName": "既有缴费",
+        "code": "COVERAGE_MISSING",
+        "path": "structure.systemSequences",
+        "severity": "warn",
+        "text": "未登记设计块：systemSequences"
+      },
+      {
+        "unit": "legacy2k58",
+        "unitName": "既有缴费",
+        "scopeKey": "legacy2k58#",
+        "scopeName": "既有缴费",
+        "code": "COVERAGE_MISSING",
+        "path": "structure.tables",
+        "severity": "warn",
+        "text": "未登记设计块：tables"
+      },
+      {
+        "unit": "legacy2k58",
+        "unitName": "既有缴费",
+        "scopeKey": "legacy2k58#",
+        "scopeName": "既有缴费",
+        "code": "COVERAGE_MISSING",
+        "path": "structure.traceLinks",
+        "severity": "warn",
+        "text": "未登记设计块：traceLinks"
+      },
+      {
+        "unit": "legacy2k58",
+        "unitName": "既有缴费",
+        "scopeKey": "legacy2k58#",
+        "scopeName": "既有缴费",
+        "code": "COVERAGE_MISSING",
+        "path": "structure.useCases",
+        "severity": "warn",
+        "text": "未登记设计块：useCases"
+      },
+      {
+        "unit": "legacy2k58",
+        "unitName": "既有缴费",
+        "scopeKey": "legacy2k58#",
+        "scopeName": "既有缴费",
+        "code": "COVERAGE_MISSING",
+        "path": "structure.valueObjects",
+        "severity": "warn",
+        "text": "未登记设计块：valueObjects"
+      }
+    ],
+    "summary": {
+      "units": 1,
+      "pbcs": 1,
+      "endpoints": 0,
+      "entryEdges": 0,
+      "edges": 0,
+      "eventFlows": 0,
+      "concepts": 1,
+      "sequences": 0,
+      "checks": 29,
+      "blocking": 0
+    }
+  },
+  "proj": "p4f00",
+  "runs": [
+    {
+      "status": "blocked",
+      "statusText": "阻塞",
+      "runId": "adrun-f227c0441e12",
+      "projectId": "p4f00",
+      "scope": "system",
+      "state": "blocked",
+      "stage": "B",
+      "stageLabel": "业务本体与 DDD 战略模型",
+      "stageText": "阶段 B · 业务本体与 DDD 战略模型",
+      "brdVersion": "v0.1",
+      "brdDigest": "sha256:3f270a0dbf03343a2a6ffe3af6167f253b0d7b784c269749544c1acc83627de6",
+      "currentBrdVersion": "v0.1",
+      "currentBrdDigest": "sha256:3f270a0dbf03343a2a6ffe3af6167f253b0d7b784c269749544c1acc83627de6",
+      "model": "claude-code",
+      "specVersion": "ad-spec-2026-12-1",
+      "skillVersion": "1.0.5",
+      "skillDigest": "sha256:4fb4e956683ae41f",
+      "startedAt": "12-20 22:59",
+      "finishedAt": "2026-12-20T14:59:45Z",
+      "detail": "调用模型失败",
+      "errorSummary": "DESIGN_MODEL_FAILED：阶段 B 调用模型失败：调用模型失败（第 1 次尝试，累计 tokens=0）：CLI 模型返回错误（is_error=true; subtype=error_during_execution; result=上游模型网关返回 HTTP 524（A timeout occurred）；Authorization:*** *** api_key:***",
+      "suggestion": "阶段 B 调用模型失败，已完成的阶段产物仍保留，旧的有效 AD 不受影响。确认模型网关可用后使用「从阶段 B 继续」，复用已完成阶段，不重复发起。",
+      "designAvailable": true,
+      "issues": [
+        {
+          "code": "DESIGN_MODEL_FAILED",
+          "path": "model",
+          "severity": "block",
+          "text": "阶段 B 调用模型失败：调用模型失败（第 1 次尝试，累计 tokens=0）：CLI 模型返回错误（is_error=true; subtype=error_during_execution; result=上游模型网关返回 HTTP 524（A timeout occurred）；Authorization:*** *** api_key:***",
+          "hint": "模型网关可用后从本阶段重试；已完成的阶段产物不受影响"
+        }
+      ],
+      "stages": [
+        {
+          "stage": "A",
+          "label": "BRD 归一",
+          "state": "finished",
+          "stateText": "已完成",
+          "seq": 24,
+          "at": "2026-12-20T14:59:45Z",
+          "promptVersion": "a-2026-12-1",
+          "schemaId": "ad-stage-a-output/v1",
+          "issueCount": 10,
+          "issues": [
+            {
+              "code": "ACTOR_UNRESOLVED",
+              "path": "brd:line-98",
+              "severity": "warn",
+              "text": "第 98 行的动作句里出现执行者「业务人员」，但角色章节没有登记它",
+              "hint": "在「角色/参与方」章节补上这个角色；若它其实是业务实体而不是人，改成主谓明确的人称写法"
+            },
+            {
+              "code": "BRD_ACCEPTANCE_ACTOR_MISSING",
+              "path": "brd:line-106",
+              "severity": "confirm",
+              "text": "第 106 行提到验收/审批，但没有写明由谁负责",
+              "hint": "补上验收角色与权限；这一步不猜，缺角色就拦住后续有角色起点的时序与权限设计"
+            },
+            {
+              "code": "BRD_ACCEPTANCE_ACTOR_MISSING",
+              "path": "brd:line-132",
+              "severity": "confirm",
+              "text": "第 132 行提到验收/审批，但没有写明由谁负责",
+              "hint": "补上验收角色与权限；这一步不猜，缺角色就拦住后续有角色起点的时序与权限设计"
+            },
+            {
+              "code": "BRD_SECTION_UNKNOWN",
+              "path": "sections[10]",
+              "severity": "warn",
+              "text": "章节《6.4 服务后持续经营》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+              "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+            },
+            {
+              "code": "BRD_SECTION_UNKNOWN",
+              "path": "sections[11]",
+              "severity": "warn",
+              "text": "章节《6.5 复购与权益使用》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+              "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+            },
+            {
+              "code": "BRD_SECTION_UNKNOWN",
+              "path": "sections[12]",
+              "severity": "warn",
+              "text": "章节《6.6 供应与可兑现性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+              "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+            },
+            {
+              "code": "BRD_SECTION_UNKNOWN",
+              "path": "sections[1]",
+              "severity": "warn",
+              "text": "章节《1. 文档目的》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+              "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+            },
+            {
+              "code": "BRD_SECTION_UNKNOWN",
+              "path": "sections[7]",
+              "severity": "warn",
+              "text": "章节《6.1 身份连续性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+              "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+            },
+            {
+              "code": "BRD_SECTION_UNKNOWN",
+              "path": "sections[8]",
+              "severity": "warn",
+              "text": "章节《6.2 售前承诺一致性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+              "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+            },
+            {
+              "code": "BRD_SECTION_UNKNOWN",
+              "path": "sections[9]",
+              "severity": "warn",
+              "text": "章节《6.3 预约与履约一致性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+              "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+            }
+          ]
+        },
+        {
+          "stage": "B",
+          "label": "业务本体与 DDD 战略模型",
+          "state": "failed",
+          "stateText": "失败",
+          "seq": 25,
+          "at": "2026-12-20T14:59:45Z",
+          "promptVersion": "b-2026-12-20-2",
+          "schemaId": "ad-stage-b-output/v1",
+          "detail": "调用模型失败",
+          "modelAttempts": 1,
+          "issueCount": 1,
+          "issues": [
+            {
+              "code": "DESIGN_MODEL_FAILED",
+              "path": "model",
+              "severity": "block",
+              "text": "阶段 B 调用模型失败：调用模型失败（第 1 次尝试，累计 tokens=0）：CLI 模型返回错误（is_error=true; subtype=error_during_execution; result=上游模型网关返回 HTTP 524（A timeout occurred）；Authorization:*** *** api_key:***",
+              "hint": "模型网关可用后从本阶段重试；已完成的阶段产物不受影响"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

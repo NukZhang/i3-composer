@@ -1,0 +1,140 @@
+{
+  "actors": [
+    "客户",
+    "市场与内容人员",
+    "售前管家",
+    "门店人员",
+    "会员与客服人员",
+    "供应链与机构人员",
+    "平台运营人员",
+    "财务人员"
+  ],
+  "actorCount": 8,
+  "scenarios": [
+    {
+      "id": "SCN-001",
+      "name": "认知",
+      "line": 43
+    },
+    {
+      "id": "SCN-002",
+      "name": "种草",
+      "line": 44
+    },
+    {
+      "id": "SCN-003",
+      "name": "留资",
+      "line": 45
+    },
+    {
+      "id": "SCN-004",
+      "name": "售前承接",
+      "line": 46
+    },
+    {
+      "id": "SCN-005",
+      "name": "预约",
+      "line": 47
+    },
+    {
+      "id": "SCN-006",
+      "name": "到店面诊",
+      "line": 48
+    },
+    {
+      "id": "SCN-007",
+      "name": "履约治疗",
+      "line": 49
+    },
+    {
+      "id": "SCN-008",
+      "name": "术后随访",
+      "line": 50
+    },
+    {
+      "id": "SCN-009",
+      "name": "复购会员",
+      "line": 51
+    },
+    {
+      "id": "SCN-010",
+      "name": "口碑裂变",
+      "line": 52
+    }
+  ],
+  "scenarioCount": 10,
+  "requirements": 59,
+  "issues": [
+    {
+      "stage": "A",
+      "state": "finished",
+      "issues": [
+        {
+          "code": "ACTOR_UNRESOLVED",
+          "text": "第 98 行的动作句里出现执行者「业务人员」，但角色章节没有登记它"
+        },
+        {
+          "code": "BRD_ACCEPTANCE_ACTOR_MISSING",
+          "text": "第 106 行提到验收/审批，但没有写明由谁负责"
+        },
+        {
+          "code": "BRD_ACCEPTANCE_ACTOR_MISSING",
+          "text": "第 132 行提到验收/审批，但没有写明由谁负责"
+        },
+        {
+          "code": "BRD_SECTION_UNKNOWN",
+          "text": "章节《6.4 服务后持续经营》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类"
+        },
+        {
+          "code": "BRD_SECTION_UNKNOWN",
+          "text": "章节《6.5 复购与权益使用》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类"
+        },
+        {
+          "code": "BRD_SECTION_UNKNOWN",
+          "text": "章节《6.6 供应与可兑现性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类"
+        },
+        {
+          "code": "BRD_SECTION_UNKNOWN",
+          "text": "章节《1. 文档目的》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类"
+        },
+        {
+          "code": "BRD_SECTION_UNKNOWN",
+          "text": "章节《6.1 身份连续性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类"
+        },
+        {
+          "code": "BRD_SECTION_UNKNOWN",
+          "text": "章节《6.2 售前承诺一致性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类"
+        },
+        {
+          "code": "BRD_SECTION_UNKNOWN",
+          "text": "章节《6.3 预约与履约一致性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类"
+        }
+      ]
+    },
+    {
+      "stage": "B",
+      "state": "finished",
+      "issues": []
+    },
+    {
+      "stage": "C",
+      "state": "finished",
+      "issues": []
+    },
+    {
+      "stage": "D",
+      "state": "finished",
+      "issues": []
+    },
+    {
+      "stage": "E",
+      "state": "finished",
+      "issues": []
+    },
+    {
+      "stage": "F",
+      "state": "finished",
+      "issues": []
+    }
+  ]
+}

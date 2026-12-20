@@ -532,3 +532,155 @@ export function overviewGraph(ov) {
   }));
   return { pbcs, names, entryEdges, deps, flows };
 }
+
+// ---------- 分阶段设计运行状态与候选 PBC 绑定（Gitee #IL4IIE） ----------
+//
+// 所有状态、错误摘要、建议与动作可用性都读服务端下发的 designRun/actions；
+// 这里只做摆法、默认值与「缺字段显示判不了」，不重新判定权限或运行结果。
+
+const DESIGN_RUN_TONE = {
+  not_started: 't-gray',
+  running: 't-info',
+  blocked: 't-warn',
+  done: 't-ok',
+  failed: 't-err',
+  canceled: 't-gray',
+};
+
+export function designRunStatus(run) {
+  if (!run || !run.status) {
+    return { status: 'not_started', label: '未开始', tone: 't-gray', stage: '', stageText: '' };
+  }
+  const status = run.status;
+  return {
+    status,
+    label: run.statusText || status,
+    tone: DESIGN_RUN_TONE[status] || 't-gray',
+    stage: run.stage || '',
+    stageText: run.stageText || (run.stage ? '阶段 ' + run.stage : ''),
+  };
+}
+
+// designRunStages 把阶段记录摆成表格行；没有记录时返回空列表（显示「尚无阶段记录」）。
+export function designRunStages(run) {
+  return listOf(run && run.stages).map((s, i) => ({
+    key: `${s.stage || '?'}-${s.seq || i}-${s.state || ''}`,
+    stage: s.stage || '',
+    label: s.label || '',
+    state: s.state || '',
+    stateText: s.stateText || s.state || '判不了',
+    at: s.at || '',
+    detail: s.detail || '',
+    model: s.model || '',
+    tokens: s.tokens || 0,
+    modelAttempts: s.modelAttempts || 0,
+    corrections: s.corrections || 0,
+    attempt: s.attempt || 0,
+    issueCount: s.issueCount != null ? s.issueCount : listOf(s.issues).length,
+    issues: listOf(s.issues),
+  }));
+}
+
+// designRunDetailRows 是运行详情的键值行：版本、时间、模型、错误摘要与建议。
+export function designRunDetailRows(run) {
+  if (!run) return [];
+  const rows = [];
+  const add = (label, value) => {
+    if (value !== undefined && value !== null && String(value).trim() !== '') {
+      rows.push({ label, value: String(value) });
+    }
+  };
+  const status = designRunStatus(run);
+  add('运行状态', status.label + (run.voided ? '（已作废）' : ''));
+  add('当前阶段', run.stage ? (run.stageText || status.stageText) : '');
+  add('关联 BRD 版本', [run.brdVersion, run.brdDigest ? shortDigest(run.brdDigest) : ''].filter(Boolean).join(' · '));
+  add('当前最新 BRD', [run.currentBrdVersion, run.currentBrdDigest ? shortDigest(run.currentBrdDigest) : ''].filter(Boolean).join(' · '));
+  add('模型', run.model);
+  add('规范版本', run.specVersion);
+  add('技能版本', run.skillVersion);
+  add('开始时间', run.startedAt);
+  add('结束时间', run.finishedAt);
+  add('错误摘要', run.errorSummary);
+  add('可操作建议', run.suggestion);
+  return rows;
+}
+
+function shortDigest(d) {
+  const s = String(d || '');
+  if (s.startsWith('sha256:') && s.length > 19) return s.slice(0, 19) + '…';
+  return s;
+}
+
+export function designRunActions(out) {
+  const a = (out && out.actions) || {};
+  return {
+    writable: !!a.writable,
+    canStart: !!a.canStart,
+    canResume: !!a.canResume,
+    canCancel: !!a.canCancel,
+    resumeStage: a.resumeStage || '',
+    startBrdVersion: a.startBrdVersion || '',
+    reason: a.reason || {},
+  };
+}
+
+// designRunStartBody 构造发起/续跑请求体：续跑复用运行固定的 BRD 版本与范围，
+// 发起用服务端给的最新版本；resumeFrom 只给失败阶段。
+export function designRunStartBody(run, actions, opts = {}) {
+  const a = actions || {};
+  if (opts.resume && a.canResume) {
+    return {
+      brdVersion: (run && run.brdVersion) || a.startBrdVersion || '',
+      scope: (run && run.scope) || 'system',
+      resumeFrom: a.resumeStage || (run && run.stage) || '',
+    };
+  }
+  return {
+    brdVersion: a.startBrdVersion || (run && run.currentBrdVersion) || '',
+    scope: 'system',
+  };
+}
+
+export function overviewCandidates(out) {
+  return listOf(out && out.candidates);
+}
+
+// overviewCandidateOf 按卡片 key / PBC ID 找候选信息；没有时返回 null。
+export function overviewCandidateOf(out, card) {
+  if (!card) return null;
+  const list = overviewCandidates(out);
+  return list.find((c) => (card.key && c.key === card.key) || (card.id && c.pbcId === card.id)) || null;
+}
+
+// designRunStageLabel 是阶段的中文标签（服务端没给时退回阶段字母）。
+export function designRunStageLabel(stage) {
+  const map = {
+    A: 'BRD 归一', B: '业务本体与 DDD 战略模型', C: '战术模型',
+    D: '技术投影', E: 'AT 推导', F: '整体收敛',
+  };
+  return map[stage] || (stage ? '阶段 ' + stage : '判不了');
+}
+
+// candidateBindBody 构造显式绑定请求：总是带 confirm=true；有未绑定的同名/指定
+// 已有单元时带上 unitId（只关联、不新建、不覆盖）。
+export function candidateBindBody(candidate, extra = {}) {
+  const c = candidate || {};
+  const body = {
+    runId: c.runId || '',
+    pbcId: c.pbcId || '',
+    confirm: true,
+    ...extra,
+  };
+  if (!c.bound && c.unitId && !body.unitId) body.unitId = c.unitId;
+  if (!body.unitName && extra.unitName) body.unitName = extra.unitName;
+  return body;
+}
+
+// candidateBindText 把绑定回执翻成一句可读提示。
+export function candidateBindText(res) {
+  if (!res) return '';
+  const unit = res.unitName || res.unitId || '交付单元';
+  const ver = res.adVersion ? 'AD ' + res.adVersion : '';
+  const prefix = res.alreadyBound ? '已绑定到' : '已绑定并写入草稿：';
+  return `${prefix} ${unit}${ver ? ' · ' + ver : ''}（未确认、未授权）`;
+}

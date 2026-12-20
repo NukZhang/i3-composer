@@ -24,7 +24,7 @@ var brdFenceRe = regexp.MustCompile("^[ \t]{0,3}(`{3,}|~{3,})")
 
 // brdListRe 认无序列表（- * +）与常见中文有序列表（1. / 1) / 1、 / （1））。
 // 只认行首带缩进的写法；「2024 年目标」这类正文不会被误判成列表项。
-var brdListRe = regexp.MustCompile(`^([ \t]*)([-*+]|\d{1,3}[.)]|（\d{1,3}）|\d{1,3}、)[ \t]+(.*)$`)
+var brdListRe = regexp.MustCompile(`^([ \t]*)((?:[-*+])[ \t]+|\d{1,3}[.)][ \t]+|（\d{1,3}）[ \t]*|\d{1,3}、[ \t]*)(.*)$`)
 
 // brdHRule 认分隔线（---、***、___ 及带空格写法）。
 //
@@ -288,11 +288,13 @@ func brdSectionKindOf(title string) string {
 	switch {
 	case has("待确认", "待定", "待补充", "待补", "待澄清", "未决", "开放问题", "tbd"):
 		return brdSectionOpenQuestion
-	case has("场景", "用例", "业务流程", "流程", "操作步骤", "业务过程"):
+	case has("场景", "用例", "业务流程", "流程", "旅程", "操作步骤", "业务过程", "业务步骤", "步骤"):
 		return brdSectionScenario
 	case has("需求", "功能", "业务能力", "验收标准", "用户故事", "故事", "要求"):
 		return brdSectionRequirement
-	case has("角色", "参与方", "参与者", "干系人", "用户", "人员", "使用方"):
+	case has("外部系统", "第三方系统", "外部服务", "对接系统", "外部平台"):
+		return brdSectionExternal
+	case has("角色", "参与方", "参与者", "干系人", "用户", "人员", "使用方", "岗位"):
 		return brdSectionActor
 	case has("规则", "约束", "限制", "合规", "政策", "制度", "校验"):
 		return brdSectionRule

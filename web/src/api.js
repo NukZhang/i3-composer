@@ -689,6 +689,19 @@ export const api = {
   // 项目级整体 AD（Gitee #IL4HNO）：系统上下文的只读聚合视图。
   adOverview: (project, signal) =>
     request('/api/projects/' + encodeURIComponent(project) + '/ad-overview', { signal, cache: 'no-store' }),
+  // 候选 PBC 只读预览与显式确认绑定（Gitee #IL4IIE）：
+  //   - 预览读完成快照的结构视图（design_draft，只读）；绑定需显式 confirm=true。
+  adOverviewCandidate: (project, pbcId, runId, signal) => {
+    const query = new URLSearchParams();
+    if (pbcId) query.set('pbc', pbcId);
+    if (runId) query.set('runId', runId);
+    return request(
+      '/api/projects/' + encodeURIComponent(project) + '/ad-overview/candidate?' + query.toString(),
+      { signal, cache: 'no-store' },
+    );
+  },
+  bindOverviewPBC: (project, body) =>
+    request('/api/projects/' + encodeURIComponent(project) + '/ad-overview/bind', postJSON(body || {})),
   updateADStructure: (pbc, expected, structure, note) =>
     request('/api/artifacts/ad-structure' + q(pbc), {
       method: 'PUT',

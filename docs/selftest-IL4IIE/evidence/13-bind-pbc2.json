@@ -1,0 +1,17 @@
+{
+  "adVersion": "1.0.1",
+  "alreadyBound": false,
+  "authorized": false,
+  "confirmed": false,
+  "etag": "1.0.1@a4fa43803bec#0",
+  "origin": "design-run:adrun-fb403e73e1e8/PBC-002",
+  "pbcId": "PBC-002",
+  "pbcName": "履约交付",
+  "proj": "p110c",
+  "runId": "adrun-fb403e73e1e8",
+  "source": "design_draft",
+  "unitId": "pbc-07781ddb",
+  "unitKind": "pbc",
+  "unitName": "履约交付",
+  "version": "1.0.1"
+}

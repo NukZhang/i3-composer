@@ -293,9 +293,12 @@ func (a *Activities) designStage(ctx context.Context, in DesignStageInput, stage
 		parsed, parseIssues := domain.ParseBRDFacts(brdText, domain.BRDParseOptions{File: brd.V})
 		// A 的产出只来自解析器：业务事实五块整体写入，其余块保留 base（恢复重跑时
 		// 不应把后面的阶段产物冲掉），最后按写库规则盖上 schemaVersion。
+		// 五块的合并统一走 BRDFactsADContract：外部系统单列在 facts.ExternalSystems，
+		// 进契约时以 Kind=system 并入 Actors，避免每个调用方各写一遍而漏掉它。
+		factContract := domain.BRDFactsADContract(parsed)
 		merged := base
-		merged.Requirements, merged.Actors = parsed.Requirements, parsed.Actors
-		merged.Scenarios, merged.BusinessRules, merged.OpenQuestions = parsed.Scenarios, parsed.BusinessRules, parsed.OpenQuestions
+		merged.Requirements, merged.Actors = factContract.Requirements, factContract.Actors
+		merged.Scenarios, merged.BusinessRules, merged.OpenQuestions = factContract.Scenarios, factContract.BusinessRules, factContract.OpenQuestions
 		merged = domain.StampADSchemaVersion(merged)
 		issues = append(parseIssues, domain.ValidateADDesignStage(stage, merged)...)
 		if len(domain.BlockingDesignIssues(issues)) > 0 {

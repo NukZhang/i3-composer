@@ -3,6 +3,7 @@ package domain
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 )
@@ -614,4 +615,228 @@ func hasIssue(issues []DesignIssue, code string) bool {
 		}
 	}
 	return false
+}
+
+// TestParseBRDFactsMedicalBRDAStage 盯住 IL4IIE P0：医美 BRD 的 A 阶段产出。
+// §4「用户与业务角色」8 个角色；§5「用户业务旅程」10 个有序场景（带来源行），
+// 旅程步骤不能被认成角色；不改词表、不硬编码医美行业词。
+func TestParseBRDFactsMedicalBRDAStage(t *testing.T) {
+	md, err := os.ReadFile("../../docs/proposals/2026-12-multi-agent/ad-workbench/brd.md")
+	if err != nil {
+		t.Fatalf("读医美 BRD 样例失败：%v", err)
+	}
+	facts, issues := ParseBRDFacts(string(md), BRDParseOptions{File: "v0.1"})
+	if len(facts.Actors) != 8 {
+		t.Fatalf("应识别 8 个业务角色，实得 %d：%+v", len(facts.Actors), facts.Actors)
+	}
+	wantActors := []string{"客户", "市场与内容人员", "售前管家", "门店人员",
+		"会员与客服人员", "供应链与机构人员", "平台运营人员", "财务人员"}
+	for i, want := range wantActors {
+		if facts.Actors[i].Name != want {
+			t.Fatalf("第 %d 个角色应为 %q，实为 %q", i+1, want, facts.Actors[i].Name)
+		}
+		if facts.Actors[i].Source == nil || facts.Actors[i].Source.Section != "4. 用户与业务角色" {
+			t.Fatalf("角色 %s 来源应落在 §4：%+v", want, facts.Actors[i].Source)
+		}
+	}
+	if len(facts.Scenarios) != 10 {
+		t.Fatalf("应识别 10 个业务旅程场景，实得 %d：%+v", len(facts.Scenarios), facts.Scenarios)
+	}
+	wantScenarios := []string{"认知", "种草", "留资", "售前承接", "预约",
+		"到店面诊", "履约治疗", "术后随访", "复购会员", "口碑裂变"}
+	prevLine := 0
+	for i, want := range wantScenarios {
+		sc := facts.Scenarios[i]
+		if sc.Name != want {
+			t.Fatalf("第 %d 个场景名应为 %q，实为 %q", i+1, want, sc.Name)
+		}
+		if sc.Source == nil || sc.Source.Section != "5. 用户业务旅程" {
+			t.Fatalf("场景 %s 来源章节应为 §5：%+v", want, sc.Source)
+		}
+		if sc.Source.LineStart <= prevLine || sc.Source.Quote == "" {
+			t.Fatalf("场景 %s 来源行应递增且带引文：%+v（上一行 %d）", want, sc.Source, prevLine)
+		}
+		prevLine = sc.Source.LineStart
+		if sc.Goal == "" || !strings.Contains(sc.Goal, want) {
+			t.Fatalf("场景 %s 的 goal 应保留原文：%q", want, sc.Goal)
+		}
+	}
+	// 旅程步骤不能出现在角色登记里（含任何一条都算误认）。
+	for _, a := range facts.Actors {
+		for _, w := range append(wantActors, wantScenarios...) {
+			if a.Name == w && a.Name != "客户" {
+				if a.Name == w && brdTestHasString(wantScenarios, w) {
+					t.Fatalf("业务旅程步骤 %q 被误认成角色", a.Name)
+				}
+			}
+		}
+	}
+	if got := BlockingDesignIssues(ValidateBRDSources(string(md), facts)); len(got) != 0 {
+		t.Fatalf("A 阶段来源必须全部可定位：%+v", got)
+	}
+	for _, i := range issues {
+		if i.Code == CodeBRDSourceNotFound && i.Severity == ADSeverityBlock {
+			t.Fatalf("不该有来源阻断：%+v", i)
+		}
+	}
+}
+
+func brdTestHasString(xs []string, want string) bool {
+	for _, x := range xs {
+		if x == want {
+			return true
+		}
+	}
+	return false
+}
+
+// TestParseBRDFactsJourneySectionVariations：标题、编号与顺序变化都不能让旅程被认成角色。
+func TestParseBRDFactsJourneySectionVariations(t *testing.T) {
+	cases := []struct {
+		name    string
+		heading string
+		items   []string
+		want    []string
+	}{
+		{
+			name:    "用户业务旅程+有序编号",
+			heading: "## 5. 用户业务旅程",
+			items:   []string{"1. 探访问询：留下需求。", "2. 方案确认：确认服务范围。", "3. 交付验收：完成交付。"},
+			want:    []string{"探访问询", "方案确认", "交付验收"},
+		},
+		{
+			name:    "标题改为业务步骤+中文顿号编号",
+			heading: "## 步骤 用户流程",
+			items:   []string{"1、提交申请：说明诉求。", "2、受理分派：确定负责人。", "3、结果反馈：通知申请人。"},
+			want:    []string{"提交申请", "受理分派", "结果反馈"},
+		},
+		{
+			name:    "中文括号编号与顺序变化",
+			heading: "## 业务旅程",
+			items:   []string{"（1）结果反馈：通知申请人。", "（2）提交申请：说明诉求。", "（3）受理分派：确定负责人。"},
+			want:    []string{"结果反馈", "提交申请", "受理分派"},
+		},
+		{
+			name:    "无编号列表",
+			heading: "## 用户操作步骤",
+			items:   []string{"- 登记：录入基础信息。", "- 审核：核验材料。", "- 归档：保存结果。"},
+			want:    []string{"登记", "审核", "归档"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			md := "# 某行业系统 BRD\n\n## 4. 用户与业务角色\n\n- 经办人员：办理业务\n- 复核人员：复核业务\n\n" +
+				tc.heading + "\n\n" + strings.Join(tc.items, "\n") + "\n"
+			facts, _ := ParseBRDFacts(md, BRDParseOptions{})
+			if len(facts.Actors) != 2 {
+				t.Fatalf("只有角色章节的 2 条是角色，旅程步骤不能进 actors：%+v", facts.Actors)
+			}
+			if len(facts.Scenarios) != len(tc.want) {
+				t.Fatalf("应有 %d 个场景，实得 %d：%+v", len(tc.want), len(facts.Scenarios), facts.Scenarios)
+			}
+			for i, name := range tc.want {
+				if facts.Scenarios[i].Name != name {
+					t.Fatalf("第 %d 个场景顺序/名称应为 %q，实为 %q", i+1, name, facts.Scenarios[i].Name)
+				}
+				if facts.Scenarios[i].Source == nil || facts.Scenarios[i].Source.LineStart == 0 {
+					t.Fatalf("场景 %q 缺来源行：%+v", name, facts.Scenarios[i].Source)
+				}
+			}
+		})
+	}
+}
+
+// TestParseBRDFactsExternalSystemsSeparate：外部系统单列，不混进业务角色。
+func TestParseBRDFactsExternalSystemsSeparate(t *testing.T) {
+	md := `# 某配送平台 BRD
+
+## 2. 参与者
+
+- 站点调度员：安排配送
+
+## 3. 外部系统
+
+- 支付网关：处理在线支付与退款
+- 地图服务（第三方）：提供地址解析
+
+## 4. 业务旅程
+
+1. 下单：填写地址并支付。
+2. 配送：调度员安排骑手送达。
+
+## 5. 业务需求
+
+- 调度员查看待配送订单。
+`
+	facts, issues := ParseBRDFacts(md, BRDParseOptions{})
+	if len(facts.Actors) != 1 || facts.Actors[0].Name != "站点调度员" {
+		t.Fatalf("业务角色只来自角色章节：%+v", facts.Actors)
+	}
+	if len(facts.ExternalSystems) != 2 {
+		t.Fatalf("外部系统应单列 2 条：%+v", facts.ExternalSystems)
+	}
+	if facts.ExternalSystems[0].Name != "支付网关" || facts.ExternalSystems[1].Name != "地图服务" {
+		t.Fatalf("外部系统名应取冒号前主体：%+v", facts.ExternalSystems)
+	}
+	for _, ext := range facts.ExternalSystems {
+		if ext.Kind != "system" {
+			t.Fatalf("外部系统 Kind 应为 system：%+v", ext)
+		}
+	}
+	if len(facts.Scenarios) != 2 {
+		t.Fatalf("旅程应产出 2 个场景：%+v", facts.Scenarios)
+	}
+	contract := BRDFactsADContract(facts)
+	seenSystem := false
+	for _, a := range contract.Actors {
+		if a.Name == "支付网关" && a.Kind == "system" {
+			seenSystem = true
+		}
+	}
+	if !seenSystem {
+		t.Fatalf("进契约时外部系统应以 Kind=system 保留，并继续与业务角色区分：%+v", contract.Actors)
+	}
+	for _, i := range issues {
+		if i.Code == CodeBRDSourceNotFound || i.Code == CodeBRDSectionUnknown {
+			t.Fatalf("外部系统章节不该报未知或来源问题：%+v", i)
+		}
+	}
+}
+
+// TestParseBRDFactsAmbiguousRoleOpenQuestion：角色不确定时给待确认问题，不生造权限主体。
+func TestParseBRDFactsAmbiguousRoleOpenQuestion(t *testing.T) {
+	md := `# 某平台 BRD
+
+## 2. 用户与角色
+
+- 客户：提交申请
+- 订单：提交订单
+- 客户、运营：共同处理申请
+- 这条说明很长而且没有给出明确的角色名称只是描述业务背景与协作方式
+
+## 3. 业务需求
+
+- 客户查看申请进度。
+`
+	facts, issues := ParseBRDFacts(md, BRDParseOptions{})
+	if len(facts.Actors) != 1 || facts.Actors[0].Name != "客户" {
+		t.Fatalf("只有「客户」是明确的单一角色，其余不确定条目不能生造成角色：%+v", facts.Actors)
+	}
+	if !hasIssue(issues, CodeBRDRoleAmbiguous) {
+		t.Fatalf("角色不确定应报 BRD_ROLE_AMBIGUOUS：%+v", issues)
+	}
+	questions := strings.Join(oqTexts(facts), "\n")
+	for _, want := range []string{"订单", "客户、运营", "这条说明"} {
+		if !strings.Contains(questions, want) {
+			t.Fatalf("待确认问题应点名不确定条目 %q：%s", want, questions)
+		}
+	}
+}
+
+func oqTexts(f BRDFacts) []string {
+	out := make([]string, 0, len(f.OpenQuestions))
+	for _, q := range f.OpenQuestions {
+		out = append(out, q.Question)
+	}
+	return out
 }

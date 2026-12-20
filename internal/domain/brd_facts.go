@@ -43,6 +43,7 @@ const (
 	brdSectionOther        = ""
 	brdSectionRequirement  = "requirement"
 	brdSectionActor        = "actor"
+	brdSectionExternal     = "external_system"
 	brdSectionScenario     = "scenario"
 	brdSectionRule         = "rule"
 	brdSectionOpenQuestion = "open_question"
@@ -71,6 +72,8 @@ const (
 	CodeBRDRequirementDuplicate = "BRD_REQUIREMENT_DUPLICATE"
 	// CodeBRDAcceptanceActorMissing 表示提到要验收/审批但没写由谁做。
 	CodeBRDAcceptanceActorMissing = "BRD_ACCEPTANCE_ACTOR_MISSING"
+	// CodeBRDRoleAmbiguous 表示角色章节里的条目无法确定为单一角色（多个主体、过长或像业务实体）。
+	CodeBRDRoleAmbiguous = "BRD_ROLE_AMBIGUOUS"
 	// CodeBRDDocumentEmpty 表示材料除标题外没有任何内容。
 	CodeBRDDocumentEmpty = "BRD_DOCUMENT_EMPTY"
 )
@@ -98,12 +101,13 @@ type BRDParseStats struct {
 // 五个切片就是 ADContract 的五个业务事实块，可直接填进去；没有另外一层转换，
 // 避免出现「事实模型」与「设计模型」两套字段各说各话。
 type BRDFacts struct {
-	Stats         BRDParseStats    `json:"stats"`
-	Requirements  []ADRequirement  `json:"requirements,omitempty"`
-	Actors        []ADActor        `json:"actors,omitempty"`
-	Scenarios     []ADScenario     `json:"scenarios,omitempty"`
-	BusinessRules []ADBusinessRule `json:"businessRules,omitempty"`
-	OpenQuestions []ADOpenQuestion `json:"openQuestions,omitempty"`
+	Stats           BRDParseStats    `json:"stats"`
+	Requirements    []ADRequirement  `json:"requirements,omitempty"`
+	Actors          []ADActor        `json:"actors,omitempty"`
+	ExternalSystems []ADActor        `json:"externalSystems,omitempty"`
+	Scenarios       []ADScenario     `json:"scenarios,omitempty"`
+	BusinessRules   []ADBusinessRule `json:"businessRules,omitempty"`
+	OpenQuestions   []ADOpenQuestion `json:"openQuestions,omitempty"`
 }
 
 // ---------- 脱敏 ----------
@@ -283,7 +287,8 @@ func ParseBRDFacts(md string, opts BRDParseOptions) (BRDFacts, []DesignIssue) {
 					},
 				})
 			case sec.Kind == brdSectionActor:
-				if name := brdActorName(b, text); name != "" {
+				name, why := brdActorNameWithReason(b, text)
+				if name != "" {
 					actSeq++
 					id := ADStableID(ADPrefixActor, actSeq)
 					actorIndex[name] = id
@@ -295,12 +300,47 @@ func ParseBRDFacts(md string, opts BRDParseOptions) (BRDFacts, []DesignIssue) {
 							Source:         sourceOf(sec, *b),
 						},
 					})
+				} else {
+					// 角色章节里认不出单一角色时不猜、不登记：提待确认问题，避免把
+					// 业务实体、多个主体或说明句生造成权限主体。
+					src := sourceOf(sec, *b)
+					issues.add(ADSeverityConfirm, CodeBRDRoleAmbiguous,
+						fmt.Sprintf("sections[%d].actors", si),
+						fmt.Sprintf("章节《%s》%s的条目「%s」无法确定为单一角色：%s",
+							sec.Title, brdLineRange(src), brdSnippet(text, 40), why),
+						"请确认角色名称与权限范围后重跑；未确认前不把它登记为角色")
+					facts.OpenQuestions = append(facts.OpenQuestions, brdOpenQuestion(
+						len(facts.OpenQuestions)+1,
+						fmt.Sprintf("材料《%s》%s的条目「%s」无法确定为单一业务角色（%s）。请确认它是不是角色、名称是什么、拥有什么权限范围；未确认前系统不把它当作角色。",
+							sec.Title, brdLineRange(src), brdSnippet(text, 80), why),
+						src, nil, false))
+				}
+			case sec.Kind == brdSectionExternal:
+				name, why := brdExternalNameWithReason(b, text)
+				if name != "" {
+					actSeq++
+					id := ADStableID(ADPrefixActor, actSeq)
+					facts.ExternalSystems = append(facts.ExternalSystems, ADActor{
+						ID: id, Name: name, Kind: "system",
+						ADMeta: ADMeta{
+							Provenance:     ADProvenanceSourceFact,
+							DecisionStatus: ADDecisionProposed,
+							Source:         sourceOf(sec, *b),
+						},
+					})
+				} else {
+					src := sourceOf(sec, *b)
+					issues.add(ADSeverityConfirm, CodeBRDSectionUnknown,
+						fmt.Sprintf("sections[%d].externalSystems", si),
+						fmt.Sprintf("章节《%s》%s的外部系统条目「%s」无法确定名称：%s",
+							sec.Title, brdLineRange(src), brdSnippet(text, 40), why),
+						"请确认外部系统名称后重跑；外部系统单列，不登记为业务角色")
 				}
 			case sec.Kind == brdSectionScenario:
 				scnSeq++
 				facts.Scenarios = append(facts.Scenarios, ADScenario{
 					ID:   ADStableID(ADPrefixScenario, scnSeq),
-					Name: brdFactTitle(b, text),
+					Name: brdScenarioName(b, text),
 					Goal: text,
 					ADMeta: ADMeta{
 						Provenance:     ADProvenanceSourceFact,
@@ -488,23 +528,127 @@ func brdLooksLikeEntity(name string) bool {
 // 支持三种写法：「承包商」「承包商：负责提交」「承包商（施工方）：……」。只取
 // 冒号或括号之前的部分，后面是职责说明，不是名字。实体词结尾的直接丢弃。
 func brdActorName(b *brdBlock, text string) string {
-	name := strings.TrimSpace(b.Title)
-	if name == "" {
-		name = text
-		for _, sep := range []string{"：", ":", "（", "(", "—", "-", "，", "、"} {
-			if i := strings.Index(name, sep); i > 0 {
-				name = strings.TrimSpace(name[:i])
-				break
-			}
+	name, _ := brdActorNameWithReason(b, text)
+	return name
+}
+
+// brdActorNameWithReason 与 brdActorName 相同，同时说明为什么判不出角色。
+//
+// 判不出的三种情形都交给人确认（BRD_ROLE_AMBIGUOUS / OpenQuestion），不生造主体：
+//   - 列出多个主体（名字里带顿号、逗号或斜杠）：不知道是一个角色还是多个；
+//   - 名字过长（超过 12 字）：多半是说明句而不是角色名；
+//   - 以业务实体词结尾（订单、设备、申请……）：那是数据，不是权限主体。
+func brdActorNameWithReason(b *brdBlock, text string) (string, string) {
+	candidate, fromPrefix := brdSubjectCandidate(b, text)
+	if candidate == "" {
+		return "", "条目没有可识别的角色名称"
+	}
+	if !fromPrefix && b.Kind == "para" {
+		return "", "段落没有「角色：职责」的边界，无法区分角色名与说明句"
+	}
+	for _, sep := range []string{"、", "，", ",", "/", "／"} {
+		if strings.Contains(candidate, sep) {
+			return "", "条目列出多个主体，无法确定是一个角色还是多个"
 		}
 	}
-	if name == "" || utf8.RuneCountInString(name) > 12 {
+	if utf8.RuneCountInString(candidate) > 12 {
+		return "", "名称过长，不像单一角色名"
+	}
+	if brdLooksLikeEntity(candidate) {
+		return "", "名称以业务实体词结尾，更像数据而不是角色"
+	}
+	return candidate, ""
+}
+
+// brdExternalNameWithReason 从「外部系统」章节条目里取出系统名。
+//
+// 外部系统与业务角色分开登记：它们是系统边界外的参与方，不是内部权限主体，
+// 因此不套用角色后缀/实体后缀判据，只取冒号或括号前的名称。
+func brdExternalNameWithReason(b *brdBlock, text string) (string, string) {
+	candidate, _ := brdSubjectCandidate(b, text)
+	if candidate == "" {
+		return "", "条目没有可识别的系统名称"
+	}
+	for _, sep := range []string{"、", "，", ",", "/", "／"} {
+		if strings.Contains(candidate, sep) {
+			return "", "条目列出多个外部系统，无法确定是一个还是多个"
+		}
+	}
+	if utf8.RuneCountInString(candidate) > 24 {
+		return "", "名称过长，不像单一系统名"
+	}
+	return candidate, ""
+}
+
+// brdSubjectCandidate 取条目里冒号/括号之前的主体名。fromPrefix 表示真的遇到
+// 了分隔符并截出了前缀；列表里的裸名字（没有冒号）也接受。
+func brdSubjectCandidate(b *brdBlock, text string) (string, bool) {
+	name := strings.TrimSpace(b.Title)
+	if name != "" {
+		// 表格行的首列本身可能带「名称：说明」，仍按分隔符截一次。
+		if candidate, ok := brdCutSubjectPrefix(name); ok {
+			return candidate, true
+		}
+		return name, true
+	}
+	if candidate, ok := brdCutSubjectPrefix(text); ok {
+		return candidate, true
+	}
+	name = strings.TrimSpace(text)
+	// 没有分隔符时，列表项只接受短名称（裸角色名）；过长的交给调用方判为不确定。
+	return name, false
+}
+
+// brdCutSubjectPrefix 在最早的「名称 + 说明」分隔符处截出前缀。
+//
+// 必须取最早出现的分隔符而不是按分隔符种类逐个试：「承包商（施工方）：负责」
+// 同时有括号和冒号，按种类先找冒号会得到「承包商（施工方）」而不是「承包商」。
+func brdCutSubjectPrefix(s string) (string, bool) {
+	s = strings.TrimSpace(s)
+	cut := -1
+	for _, sep := range []string{"：", ":", "（", "(", "—", "-", "，", ","} {
+		if i := strings.Index(s, sep); i > 0 && (cut < 0 || i < cut) {
+			cut = i
+		}
+	}
+	if cut > 0 {
+		return strings.TrimSpace(s[:cut]), true
+	}
+	return "", false
+}
+
+// brdScenarioName 取场景名：列表条目优先用冒号前的阶段名（如「认知」「留房」），
+// 其余沿用首句截断。顺序由场景 ID 与来源行保留，不在这里重排。
+func brdScenarioName(b *brdBlock, text string) string {
+	if b != nil && (b.Kind == "list" || b.Kind == "table_row") {
+		if prefix, ok := brdCutSubjectPrefix(text); ok && prefix != "" && utf8.RuneCountInString(prefix) <= 24 {
+			return prefix
+		}
+	}
+	return brdFactTitle(b, text)
+}
+
+// brdLineRange / brdSnippet 是给待确认问题的定位与截断说明。
+func brdLineRange(src *ADSourceLoc) string {
+	if src == nil {
 		return ""
 	}
-	if brdLooksLikeEntity(name) {
-		return ""
+	switch {
+	case src.LineStart > 0 && src.LineEnd > src.LineStart:
+		return fmt.Sprintf("第 %d-%d 行", src.LineStart, src.LineEnd)
+	case src.LineStart > 0:
+		return fmt.Sprintf("第 %d 行", src.LineStart)
 	}
-	return name
+	return ""
+}
+
+func brdSnippet(s string, maxRunes int) string {
+	s = strings.TrimSpace(strings.ReplaceAll(s, "\n", " "))
+	rs := []rune(s)
+	if len(rs) > maxRunes {
+		return string(rs[:maxRunes]) + "…"
+	}
+	return s
 }
 
 // brdActionRe 认「角色 + 动作」句式：主语必须以角色后缀结尾，紧跟一个动作词。
@@ -580,6 +724,16 @@ func brdActorMentions(text string) []string {
 			if i := strings.LastIndex(name, "由"); i >= 0 && i+len("由") < len(name) {
 				name = strings.TrimSpace(name[i+len("由"):])
 			}
+			// 「系统应允许业务人员查看」这类把系统情态词嵌在主语前面的写法：
+			// 截到最后一个情态词之后，报出去的是「业务人员」而不是一整句。
+			for _, sep := range []string{"允许", "支持", "需要", "应该", "应", "必须", "需", "让"} {
+				if i := strings.LastIndex(name, sep); i >= 0 && i+len(sep) < len(name) {
+					if tail := strings.TrimSpace(name[i+len(sep):]); tail != "" {
+						name = tail
+					}
+					break
+				}
+			}
 			// 主语前缀里如果还嵌着另一个角色后缀（「换热站运行主管」取全名），
 			// 这里保留全名：登记表里有「运行主管」时由调用方做包含匹配。
 			if name == "" || seen[name] || brdLooksLikeEntity(name) {
@@ -621,9 +775,16 @@ func brdResolveActors(facts *BRDFacts, actorIndex map[string]string,
 				continue
 			}
 			reported[key] = true
+			safe := red.redact(subject)
 			issues.add(ADSeverityWarn, CodeBRDActorUnresolved, fmt.Sprintf("brd:line-%d", lineStart),
-				fmt.Sprintf("第 %d 行的动作句里出现执行者「%s」，但角色章节没有登记它", lineStart, red.redact(subject)),
+				fmt.Sprintf("第 %d 行的动作句里出现执行者「%s」，但角色章节没有登记它", lineStart, safe),
 				"在「角色/参与方」章节补上这个角色；若它其实是业务实体而不是人，改成主谓明确的人称写法")
+			// 不猜权限主体：未登记的执行者只提待确认问题，不自动补一个角色。
+			facts.OpenQuestions = append(facts.OpenQuestions, brdOpenQuestion(
+				len(facts.OpenQuestions)+1,
+				fmt.Sprintf("第 %d 行的动作句里出现执行者「%s」，但角色章节没有登记它。请确认它是不是角色、名称是什么、拥有什么权限范围；未确认前不把它当作权限主体。", lineStart, safe),
+				&ADSourceLoc{Anchor: fmt.Sprintf("L%d-L%d", lineStart, lineStart), LineStart: lineStart, LineEnd: lineStart},
+				nil, false))
 		}
 	}
 
@@ -868,6 +1029,9 @@ func ValidateBRDSources(md string, facts BRDFacts) []DesignIssue {
 	for i, r := range facts.Actors {
 		all = append(all, item{fmt.Sprintf("actors[%d]", i), r.ID, r.Source, r.Provenance == ADProvenanceSourceFact})
 	}
+	for i, r := range facts.ExternalSystems {
+		all = append(all, item{fmt.Sprintf("externalSystems[%d]", i), r.ID, r.Source, r.Provenance == ADProvenanceSourceFact})
+	}
 	for i, r := range facts.Scenarios {
 		all = append(all, item{fmt.Sprintf("scenarios[%d]", i), r.ID, r.Source, r.Provenance == ADProvenanceSourceFact})
 	}
@@ -923,9 +1087,18 @@ func ValidateBRDSources(md string, facts BRDFacts) []DesignIssue {
 // 的产出，留空表示「判不了」，而不是「没有」。schemaVersion 按 T1 的写库规则标记，
 // 因为这里确实写入了 v2 各块。
 func BRDFactsADContract(f BRDFacts) ADContract {
+	// 外部系统单列在 BRDFacts.ExternalSystems；进契约时按 Actor.Kind=system 登记，
+	// 与业务角色区分开，同时满足场景/接口对它们的引用校验。
+	actors := append([]ADActor{}, f.Actors...)
+	for _, ext := range f.ExternalSystems {
+		if ext.Kind == "" {
+			ext.Kind = "system"
+		}
+		actors = append(actors, ext)
+	}
 	c := ADContract{
 		Requirements:  f.Requirements,
-		Actors:        f.Actors,
+		Actors:        actors,
 		Scenarios:     f.Scenarios,
 		BusinessRules: f.BusinessRules,
 		OpenQuestions: f.OpenQuestions,

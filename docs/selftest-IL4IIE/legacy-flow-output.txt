@@ -1,0 +1,15 @@
+PASS 创建既有单元
+PASS 保存既有 AD 正文
+PASS 确认既有结构
+PASS 既有 AD 授权成功
+PASS 既有授权有效
+PASS 阻塞运行不影响旧有效 AD 支撑总览
+PASS 总览来源仍是旧有效已授权 AD
+PASS 运行状态独立显示阻塞
+PASS 阻塞运行仍可从 B 续跑
+PASS 阻塞后旧有效 AD/版本/授权不变
+PASS 从 B 续跑受理
+PASS 续跑完成后旧有效 AD/版本/授权不变
+PASS 总览仍优先显示旧有效已授权 AD，不被设计快照覆盖
+PASS 设计运行独立完成且旧单元卡片保留
+LEGACY PASS proj=p4f00 unit=legacy2k58 version=1.0.2

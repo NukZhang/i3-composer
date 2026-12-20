@@ -31,7 +31,51 @@ const (
 	FactADDesignStageCorrected = "ad.design.stage.corrected"
 	FactADDesignRunFinished    = "ad.design.run.finished"
 	FactADDesignRunCanceled    = "ad.design.run.canceled"
+	// FactADDesignPBCBound 记录「候选 PBC 已显式确认绑定到交付单元」（Gitee #IL4IIE）。
+	// 它是人的动作，不是运行产物：重放设计运行时不改运行状态，只供总览找回绑定关系。
+	FactADDesignPBCBound = "ad.design.pbc.bound"
 )
+
+// ADDesignBinding 是一条候选 PBC → 交付单元的绑定事实载荷。
+type ADDesignBinding struct {
+	ProjectID string `json:"projectId"`
+	RunID     string `json:"runId"`
+	PBCID     string `json:"pbcId"`
+	PBCName   string `json:"pbcName,omitempty"`
+	UnitID    string `json:"unitId"`
+	UnitName  string `json:"unitName,omitempty"`
+	ADVersion string `json:"adVersion,omitempty"`
+	By        string `json:"by,omitempty"`
+	At        string `json:"at,omitempty"`
+}
+
+// ADDesignBindingKey 是「运行 + PBC」的稳定键：同一快照的同一候选 PBC 只应绑定一次。
+func ADDesignBindingKey(runID, pbcID string) string {
+	return strings.TrimSpace(runID) + "\x00" + strings.TrimSpace(pbcID)
+}
+
+// ProjectADDesignBindings 读出某项目全部候选 PBC 绑定（按出现顺序，后者覆盖前者）。
+func ProjectADDesignBindings(facts []Fact, proj string) map[string]ADDesignBinding {
+	out := map[string]ADDesignBinding{}
+	proj = strings.TrimSpace(proj)
+	for _, f := range facts {
+		if f.Type != FactADDesignPBCBound {
+			continue
+		}
+		var b ADDesignBinding
+		if err := json.Unmarshal(f.Payload, &b); err != nil {
+			continue
+		}
+		if proj != "" && strings.TrimSpace(b.ProjectID) != proj {
+			continue
+		}
+		if strings.TrimSpace(b.RunID) == "" || strings.TrimSpace(b.PBCID) == "" {
+			continue
+		}
+		out[ADDesignBindingKey(b.RunID, b.PBCID)] = b
+	}
+	return out
+}
 
 // ADDesignLedger 是设计运行与项目 BRD 所在的账本名。
 const ADDesignLedger = "projects"

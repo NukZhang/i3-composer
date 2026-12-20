@@ -40,6 +40,9 @@ const props = defineProps({
   unit: { type: String, default: '' },
   project: { type: String, default: '' },
   readonly: { type: Boolean, default: false },
+  // 候选 PBC 只读预览（Gitee #IL4IIE）：{ project, pbcId, runId }。
+  // 非空时改为读 /api/projects/{id}/ad-overview/candidate，不读单元 ad-design。
+  previewSource: { type: Object, default: null },
   brdVersions: { type: Array, default: () => [] },
   brdVersion: { type: String, default: '' },
 });
@@ -151,6 +154,24 @@ function itemKey(o, i) {
 }
 
 async function load() {
+  const preview = props.previewSource;
+  if (preview && preview.project && preview.pbcId) {
+    try {
+      const out = await api.adOverviewCandidate(preview.project, preview.pbcId, preview.runId);
+      view.value = out;
+      error.value = '';
+      const gs = pbcGroupsOf(out);
+      pbcId.value = gs.length ? ((gs[0].pbc || {}).id || '') : (preview.pbcId || '');
+      const open = {};
+      for (const g of out.pbcGroups || []) open[(g.pbc || {}).id || ''] = true;
+      if (!Object.keys(openPhysical.value).length) openPhysical.value = open;
+      if (!selSeqId.value && (out.sequences && out.sequences.pbc || []).length) selSeqId.value = out.sequences.pbc[0].id || '';
+    } catch (e) {
+      view.value = null;
+      error.value = e.message;
+    }
+    return;
+  }
   if (!props.unit) {
     view.value = null;
     error.value = '';
@@ -180,7 +201,7 @@ async function load() {
   }
 }
 
-watch(() => [props.unit, S.tick], () => { load(); }, { immediate: true });
+watch(() => [props.unit, S.tick, props.previewSource && props.previewSource.project, props.previewSource && props.previewSource.pbcId, props.previewSource && props.previewSource.runId], () => { load(); }, { immediate: true });
 watch(selApiId, () => {});
 watch(() => [tab.value, nsApis.value.items.length, ewApis.value.items.length], () => {
   const list = tab.value === 'api-ew' ? ewApis.value.items : nsApis.value.items;
@@ -804,6 +825,9 @@ function onErResize() { nextTick(computeErEdges); }
       <span class="small muted" data-testid="ad-pbc-version">{{ view ? 'AD ' + view.version : '' }}</span>
     </div>
 
+    <div v-if="view && (view.candidate || view.source === 'design_draft')" class="small ad-candidate-note" data-testid="ad-pbc-candidate-note">
+      候选 PBC · 设计草案（只读）：来自完成的设计快照；尚未绑定交付单元，绑定不会自动确认或授权。
+    </div>
     <div v-if="error" class="small ad-warn" data-testid="ad-pbc-error">
       判不了：{{ error }}
     </div>
@@ -1837,5 +1861,16 @@ function onErResize() { nextTick(computeErEdges); }
   .ad-field { grid-template-columns: 1fr; }
   .ad-drawer { width: 100vw; max-width: 100vw; border-left: 0; }
   .er-board { overflow-x: auto; }
+}
+</style>
+
+<style scoped>
+.ad-candidate-note {
+  border: 1px solid var(--line-warn2, var(--line-c));
+  background: var(--bg-warn-soft2, var(--bg-inset));
+  color: var(--warn-2, var(--tx-4));
+  border-radius: 8px;
+  padding: 6px 10px;
+  margin-bottom: 6px;
 }
 </style>

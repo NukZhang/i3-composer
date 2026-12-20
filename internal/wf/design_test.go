@@ -830,3 +830,167 @@ func TestDesignStageFailureRecordsModelAttemptsAndTokens(t *testing.T) {
 		t.Fatalf("失败说明应保留：%+v", res)
 	}
 }
+
+// TestDesignResumesAfterBlockedStageBForBoundedFailure：B 阶段受控失败（如 HTTP 524）后
+// 从 B 续跑：A 的产物被复用、不重复完成 A，最终 done（Gitee #IL4IIE）。
+func TestDesignResumesAfterBlockedStageBForBoundedFailure(t *testing.T) {
+	log, acts, m, _ := newDesignFixture(t)
+	runID := "wf-run-b-block"
+	m.byStage["B"] = []func(in domain.ADStageInput) (domain.ADStageOutput, error){
+		func(domain.ADStageInput) (domain.ADStageOutput, error) {
+			return domain.ADStageOutput{}, fmt.Errorf("上游响应 HTTP 524")
+		},
+		func(domain.ADStageInput) (domain.ADStageOutput, error) {
+			return domain.ADStageOutput{Design: json.RawMessage(fixtureB), Model: "fixture-model", Tokens: 100}, nil
+		},
+	}
+	// 首次：A 完成，B 调用模型失败 → blocked/B。
+	if res, err := runStage(t, acts, runID, "inst-first", "A"); err != nil || res.State != wf.DesignStageDone {
+		t.Fatalf("A 应完成：%+v %v", res, err)
+	}
+	if res, err := runStage(t, acts, runID, "inst-first", "B"); err != nil || res.State != wf.DesignStageBlocked {
+		t.Fatalf("B 失败应 blocked：%+v %v", res, err)
+	}
+	run := designRuns(t, log, runID)
+	if run.State != domain.ADDesignStateBlocked || run.Stage != "B" {
+		t.Fatalf("运行应停在 blocked/B：%s/%s", run.State, run.Stage)
+	}
+	if run.Design == nil || len(run.Design.Requirements) == 0 {
+		t.Fatalf("失败的 B 应保留已完成的 A 快照：%+v", run.Design)
+	}
+	var failedCode string
+	for _, is := range run.Issues {
+		if is.Code == "DESIGN_MODEL_FAILED" {
+			failedCode = is.Code
+		}
+	}
+	if failedCode == "" {
+		t.Fatalf("B 失败应写 DESIGN_MODEL_FAILED 诊断：%+v", run.Issues)
+	}
+
+	// 续跑：只从 B 开始，A 不再调度；最终 done。
+	done, calls := runDesignWorkflow(t, acts, "inst_first_retry_1", wf.DesignRunInput{
+		RunID: runID, ProjectID: "p1", Scope: "system", BRDVersion: "0.1", ResumeFrom: "B",
+	})
+	want := []string{wf.ActDesignStageB, wf.ActDesignStageC, wf.ActDesignStageD,
+		wf.ActDesignStageE, wf.ActDesignStageF}
+	if strings.Join(calls, ",") != strings.Join(want, ",") {
+		t.Fatalf("续跑应只从 B 调度到 F，实际 %v", calls)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(done.GetResult().GetValue()), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out["state"] != domain.ADDesignStateDone {
+		t.Fatalf("续跑后应 done：%v", out)
+	}
+	if run := designRuns(t, log, runID); run.State != domain.ADDesignStateDone || run.Stage != "F" {
+		t.Fatalf("账本应变为 done/F：%s/%s", run.State, run.Stage)
+	}
+	if n := m.count("A"); n != 0 {
+		t.Fatalf("续跑不得重跑 A：模型 A 调用 %d", n)
+	}
+	// A 的完成事实只有一条（复用，不重复生成）。
+	facts, err := log.Load(t.Context(), store.ADDesignLedger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	finishedA := 0
+	for _, f := range facts {
+		if f.Type != store.FactADDesignStageFinished {
+			continue
+		}
+		var p domain.ADDesignStageFact
+		if err := json.Unmarshal(f.Payload, &p); err == nil && p.RunID == runID && p.Stage == domain.ADDesignStageA {
+			finishedA++
+		}
+	}
+	if finishedA != 1 {
+		t.Fatalf("A 阶段完成事实应只有 1 条，实际 %d", finishedA)
+	}
+}
+
+// TestDesignStageAMergesExternalSystemsIntoActors 盯设计阶段产物（不是只测解析函数）：
+// A 跑完后落账的契约里，外部系统以 Kind=system 出现在 Actors 中，与业务角色区分。
+func TestDesignStageAMergesExternalSystemsIntoActors(t *testing.T) {
+	log := designStore(t)
+	ctx := t.Context()
+	for _, name := range []string{store.ADDesignLedger, "units"} {
+		if err := log.Ensure(ctx, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := log.Append(ctx, store.ADDesignLedger, store.FactProjectCreated, "PA",
+		map[string]any{"id": "p-ext", "ws": "w1", "name": "外部系统项目"}); err != nil {
+		t.Fatal(err)
+	}
+	const md = `# 某配送平台 BRD
+
+## 2. 参与者
+
+- 站点调度员：安排配送
+
+## 3. 外部系统
+
+- 支付网关：处理在线支付与退款
+- 地图服务（第三方）：提供地址解析
+
+## 4. 业务旅程
+
+1. 下单：填写地址并支付。
+2. 配送：调度员安排骑手送达。
+
+## 5. 业务需求
+
+- 调度员查看待配送订单。
+`
+	if _, err := log.Append(ctx, "units", store.FactBRDSaved, "BA",
+		map[string]any{"proj": "p-ext", "v": "0.1", "text": md}); err != nil {
+		t.Fatal(err)
+	}
+	acts := &wf.Activities{D: wf.Deps{Log: log}}
+	if res, err := acts.DesignStageA(ctx, wf.DesignStageInput{
+		DesignRunInput: wf.DesignRunInput{RunID: "run-ext", ProjectID: "p-ext", Scope: "system", BRDVersion: "0.1"},
+		Stage:          "A", OpID: "inst-ext/stage/A",
+	}); err != nil || res.State != wf.DesignStageDone {
+		t.Fatalf("A 阶段应完成：%+v %v", res, err)
+	}
+	facts, err := log.Load(ctx, store.ADDesignLedger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs, err := store.ProjectADDesignRuns(facts, "p-ext")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := runs.ADDesignRunOf("run-ext")
+	if run == nil || run.Design == nil {
+		t.Fatalf("A 阶段完成后应有契约快照：%+v", run)
+	}
+	byName := map[string]domain.ADActor{}
+	for _, a := range run.Design.Actors {
+		byName[a.Name] = a
+	}
+	if role, ok := byName["站点调度员"]; !ok || role.Kind != "" {
+		t.Fatalf("业务角色应保留且不带 system 类型：%+v", run.Design.Actors)
+	}
+	for _, name := range []string{"支付网关", "地图服务"} {
+		ext, ok := byName[name]
+		if !ok {
+			t.Fatalf("A 阶段契约 Actors 应包含外部系统 %q：%+v", name, run.Design.Actors)
+		}
+		if ext.Kind != "system" {
+			t.Fatalf("外部系统 %q 应以 Kind=system 登记：%+v", name, ext)
+		}
+		if ext.ID == "" || ext.Source == nil || ext.Source.Section != "3. 外部系统" {
+			t.Fatalf("外部系统 %q 应保留稳定 ID 与来源：%+v", name, ext)
+		}
+	}
+	if len(run.Design.Scenarios) != 2 {
+		t.Fatalf("旅程场景应产出 2 条：%+v", run.Design.Scenarios)
+	}
+	// 外部系统不能被误当成业务角色写进 Kind 为空的角色列表里。
+	if len(run.Design.Actors) != 3 {
+		t.Fatalf("Actors 应为 1 个业务角色 + 2 个外部系统：%+v", run.Design.Actors)
+	}
+}

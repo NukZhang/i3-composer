@@ -1,0 +1,54 @@
+PASS PA 会话签发
+PASS 创建空项目
+PASS 上传医美 BRD：201
+PASS 上传返回 BRD 版本 v0.1
+PASS 确认 BRD 版本 v0.1
+PASS 未开始总览 available=false
+PASS 总览显示未开始
+PASS 总览提供发起入口（服务端 actions）
+PASS 空项目没有交付单元
+PASS 发起设计运行 202
+PASS 受控失败停在 blocked/B
+PASS A 阶段已完成并保留
+PASS B 阶段失败事实已落账
+PASS B 失败诊断含 HTTP 524
+PASS 阻塞时无快照仍 available=false
+PASS 总览显示阻塞与阶段 B
+PASS 总览显示关联 BRD 版本
+PASS 总览错误摘要可读：DESIGN_MODEL_FAILED：阶段 B 调用模型失败：调用模型失败（第 1 次尝试，累计 tokens=0）：CLI 模型返回错误（is_error=true; subtype=error_during_execution; result=上游模型网关返回 HTTP 524（A timeout occurred）；Authorization:*** *** api_key:***
+PASS 错误摘要已脱敏，不含密钥
+PASS 阻塞建议说明可从阶段 B 继续
+PASS 阻塞时服务端提供续跑入口
+PASS 阶段详情不含密钥
+PASS resumeFrom=B 受理续跑
+PASS 续跑后设计运行完成 done/F
+PASS A 阶段只完成一次（复用，不重复生成）
+PASS B 失败后从 B 续跑成功
+PASS A 产出 8 个业务角色（实际 8）
+PASS A 产出 10 个有序场景（实际 10）
+PASS 业务旅程步骤未被误认成角色
+PASS 场景顺序与来源行完整
+PASS 总览显示完成
+PASS 完成快照支撑总览并给出 2 张候选 PBC 卡片
+PASS 候选 PBC 只读可预览、可显式绑定
+PASS 完成且同版本不重复发起
+PASS 候选预览标设计草案只读
+PASS 候选预览只展示该 PBC 结构
+PASS 候选预览不可编辑
+PASS 无 confirm 的绑定被拒绝
+PASS 显式确认绑定生成交付单元与草稿 1.0.1
+PASS 绑定不自动确认、不自动授权
+PASS 绑定后单元 AD 为未确认草稿
+PASS 绑定后可编辑
+PASS 绑定后未授权
+PASS 绑定草稿保留追溯来源
+PASS 绑定后可编辑落新草稿 1.0.2
+PASS 编辑后仍未授权
+PASS 重复绑定幂等
+PASS 第二个候选绑定到不同单元
+PASS 绑定后总览汇总两个真实单元
+PASS 绑定后卡片给出可下钻单元且未授权
+PASS 保存新 BRD 版本
+PASS BRD 变更提示重新校验
+PASS BRD 变更不影响已绑定的旧有效 AD（仍未授权、版本保留）
+SUMMARY project=p110c run=adrun-fb403e73e1e8 unit1=pbc-f4aca4bd unit2=pbc-07781ddb brd2=v0.2

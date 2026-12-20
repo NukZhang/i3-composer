@@ -36,12 +36,104 @@ func (s *Server) adProjectOverview(w http.ResponseWriter, r *http.Request, c req
 	if !ok {
 		return fmt.Errorf("%w：项目 %s 不存在", errNotFound, proj)
 	}
-	out, _, err := s.buildADProjectOverview(r, proj)
+	out, units, err := s.buildADProjectOverview(r, proj)
 	if err != nil {
 		return err
 	}
+
+	// 当前 BRD 版本与摘要：用来提示「运行固定的 BRD 已变更」，不预判任何根因。
+	brd, err := s.loadBRD(r.Context(), proj)
+	if err != nil {
+		return err
+	}
+	curVersion, curDigest := "", ""
+	if brd != nil {
+		if latest := brd.Latest(); latest != nil {
+			curVersion = latest.V
+			curDigest = domain.ADBRDDigest(latest.Text)
+		}
+	}
+
+	// 设计运行状态与候选 PBC：与 overview.available 分开给出，未开始/失败时也能解释。
+	facts, err := s.sharedLog().Load(r.Context(), store.ADDesignLedger)
+	if err != nil {
+		return err
+	}
+	runs, err := store.ProjectADDesignRuns(facts, proj)
+	if err != nil {
+		return err
+	}
+	bindings := store.ProjectADDesignBindings(facts, proj)
+	designRun, runList := adDesignRunSummaries(runs, proj, curVersion, curDigest)
+
+	// 分阶段设计快照没有单元作用域：先按绑定事实、再按 PBC ID 或名称对上项目内
+	// 交付单元；对不上就保持不可下钻，不编一个单元。
+	candidates := []adOverviewCandidate{}
+	if len(out.Sources) == 1 && out.Sources[0].Source == domain.ADProjectSourceDesignDraft {
+		runID := strings.TrimSpace(out.Sources[0].Version)
+		writableBind := c.can(ActPbc) && c.can(ActAcceptProto)
+		for i := range out.PBCs {
+			card := &out.PBCs[i]
+			cand := adOverviewCandidate{
+				Key: card.Key, PBCID: card.ID, PBCName: card.Name, RunID: runID,
+				Source: domain.ADProjectSourceDesignDraft, ReadOnly: true, CanPreview: true,
+			}
+			if b, ok := bindings[store.ADDesignBindingKey(runID, card.ID)]; ok {
+				cand.Bound = true
+				cand.UnitID, cand.UnitName = b.UnitID, b.UnitName
+				card.Unit, card.UnitName = b.UnitID, b.UnitName
+				cand.BindBlocked = fmt.Sprintf("已绑定到交付单元「%s」", nonEmptyOr(b.UnitName, b.UnitID))
+			} else {
+				// 对已有同名/同 ID 的交付单元：只关联，不覆盖已有 AD。
+				for _, u := range units {
+					if strings.TrimSpace(u.Proj) != proj || strings.TrimSpace(u.Kind) == "agent" {
+						continue
+					}
+					if card.ID == u.ID || card.Name == u.Name {
+						card.Unit = u.ID
+						card.UnitName = u.Name
+						cand.UnitID, cand.UnitName = u.ID, u.Name
+						if v, verr := s.load(r, u.ID); verr == nil {
+							if ver, has := adLatestVersion(v); has {
+								cand.BindBlocked = fmt.Sprintf("交付单元「%s」已有 AD 版本 %s，不覆盖已有单元", u.Name, ver.V)
+							}
+						}
+						break
+					}
+				}
+				switch {
+				case cand.BindBlocked != "":
+				case !writableBind:
+					cand.BindBlocked = "当前会话没有创建/关联单元与写入 AD 的权限"
+				default:
+					cand.CanBind = true
+				}
+			}
+			candidates = append(candidates, cand)
+		}
+	}
+
+	// 运行入口可用性：权限、模型网关与架构师启停都按服务端状态算。
+	writableRun := c.can(actFor(domain.AD))
+	modelReady := s.WorkerModel != nil
+	workerEnabled := false
+	if modelReady && s.Log != nil {
+		if rt, rerr := s.ResolveWorkerRuntime(r.Context(), domain.WorkerForArtifact(domain.AD)); rerr == nil {
+			workerEnabled = rt.Enabled
+		}
+	}
+	actions := domain.ADDesignRunActionsFor(designRun, writableRun, modelReady, workerEnabled, curVersion)
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"proj": proj, "overview": out,
+		"designRun":  designRun,
+		"runs":       runList,
+		"actions":    actions,
+		"candidates": candidates,
+		"brd": map[string]any{
+			"version": curVersion, "digest": curDigest,
+			"changed": designRun.BRDChanged,
+		},
 	})
 	return nil
 }

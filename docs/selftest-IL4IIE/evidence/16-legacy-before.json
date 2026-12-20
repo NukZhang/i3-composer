@@ -1,0 +1,586 @@
+{
+  "version": "1.0.2",
+  "source": "structure",
+  "authority": "structure",
+  "authorityText": "以结构化契约为准",
+  "reason": "AD 1.0.2 的结构由 PA 于 12-20 22:59 确认，代码生成读这一份",
+  "confirmed": true,
+  "legacy": false,
+  "schemaVersion": 2,
+  "counts": {
+    "components": 1,
+    "apis": 0,
+    "events": 0,
+    "entities": 0,
+    "dependencies": 0
+  },
+  "coverage": {
+    "schemaVersion": 2,
+    "legacy": false,
+    "blocks": [
+      {
+        "name": "requirements",
+        "count": 1,
+        "present": true
+      },
+      {
+        "name": "actors",
+        "count": 1,
+        "present": true
+      },
+      {
+        "name": "scenarios",
+        "count": 1,
+        "present": true
+      },
+      {
+        "name": "businessRules",
+        "count": 0,
+        "present": false
+      },
+      {
+        "name": "openQuestions",
+        "count": 0,
+        "present": false
+      },
+      {
+        "name": "domains",
+        "count": 1,
+        "present": true
+      },
+      {
+        "name": "subdomains",
+        "count": 1,
+        "present": true
+      },
+      {
+        "name": "boundedContexts",
+        "count": 1,
+        "present": true
+      },
+      {
+        "name": "contextMappings",
+        "count": 0,
+        "present": false
+      },
+      {
+        "name": "pbcs",
+        "count": 1,
+        "present": true
+      },
+      {
+        "name": "concepts",
+        "count": 1,
+        "present": true
+      },
+      {
+        "name": "conceptRelations",
+        "count": 0,
+        "present": false
+      },
+      {
+        "name": "aggregates",
+        "count": 0,
+        "present": false
+      },
+      {
+        "name": "valueObjects",
+        "count": 0,
+        "present": false
+      },
+      {
+        "name": "domainServices",
+        "count": 0,
+        "present": false
+      },
+      {
+        "name": "commands",
+        "count": 0,
+        "present": false
+      },
+      {
+        "name": "invariants",
+        "count": 0,
+        "present": false
+      },
+      {
+        "name": "stateTransitions",
+        "count": 0,
+        "present": false
+      },
+      {
+        "name": "domainEvents",
+        "count": 0,
+        "present": false
+      },
+      {
+        "name": "datastores",
+        "count": 0,
+        "present": false
+      },
+      {
+        "name": "middleware",
+        "count": 0,
+        "present": false
+      },
+      {
+        "name": "deployments",
+        "count": 0,
+        "present": false
+      },
+      {
+        "name": "apiSpecs",
+        "count": 0,
+        "present": false
+      },
+      {
+        "name": "eventSpecs",
+        "count": 0,
+        "present": false
+      },
+      {
+        "name": "tables",
+        "count": 0,
+        "present": false
+      },
+      {
+        "name": "indexes",
+        "count": 0,
+        "present": false
+      },
+      {
+        "name": "constraints",
+        "count": 0,
+        "present": false
+      },
+      {
+        "name": "migrations",
+        "count": 0,
+        "present": false
+      },
+      {
+        "name": "systemSequences",
+        "count": 0,
+        "present": false
+      },
+      {
+        "name": "pbcSequences",
+        "count": 0,
+        "present": false
+      },
+      {
+        "name": "useCases",
+        "count": 0,
+        "present": false
+      },
+      {
+        "name": "activityFlows",
+        "count": 0,
+        "present": false
+      },
+      {
+        "name": "acceptanceScenarios",
+        "count": 0,
+        "present": false
+      },
+      {
+        "name": "traceLinks",
+        "count": 0,
+        "present": false
+      },
+      {
+        "name": "atWaivers",
+        "count": 0,
+        "present": false
+      },
+      {
+        "name": "decisions",
+        "count": 0,
+        "present": false
+      }
+    ],
+    "missing": [
+      "businessRules",
+      "openQuestions",
+      "contextMappings",
+      "conceptRelations",
+      "aggregates",
+      "valueObjects",
+      "domainServices",
+      "commands",
+      "invariants",
+      "stateTransitions",
+      "domainEvents",
+      "datastores",
+      "middleware",
+      "deployments",
+      "apiSpecs",
+      "eventSpecs",
+      "tables",
+      "indexes",
+      "constraints",
+      "migrations",
+      "systemSequences",
+      "pbcSequences",
+      "useCases",
+      "activityFlows",
+      "acceptanceScenarios",
+      "traceLinks",
+      "atWaivers",
+      "decisions"
+    ]
+  },
+  "authorization": {
+    "unit": "legacy2k58",
+    "authorized": true,
+    "source": "grant",
+    "authorization": {
+      "unit": "legacy2k58",
+      "adVersion": "1.0.2",
+      "digest": "sha256:53062eb02b42a4f578d3e23875453f827f9d2e082a72a9e12a7408bef20ed96c",
+      "by": "PA",
+      "at": "12-20 22:59",
+      "grantId": "ADG-legacy2k58-1"
+    },
+    "adVersion": "1.0.2",
+    "digest": "sha256:53062eb02b42a4f578d3e23875453f827f9d2e082a72a9e12a7408bef20ed96c"
+  },
+  "grants": [
+    {
+      "unit": "legacy2k58",
+      "adVersion": "1.0.2",
+      "digest": "sha256:53062eb02b42a4f578d3e23875453f827f9d2e082a72a9e12a7408bef20ed96c",
+      "by": "PA",
+      "at": "12-20 22:59",
+      "grantId": "ADG-legacy2k58-1"
+    }
+  ],
+  "strategic": {
+    "domains": [
+      {
+        "id": "DOM-001",
+        "name": "缴费域"
+      }
+    ],
+    "subdomains": [
+      {
+        "id": "SUB-001",
+        "name": "缴费子域",
+        "kind": "core",
+        "domainId": "DOM-001"
+      }
+    ],
+    "boundedContexts": [
+      {
+        "id": "CTX-001",
+        "name": "缴费上下文",
+        "subdomainId": "SUB-001"
+      }
+    ],
+    "contextMappings": [],
+    "pbcs": [
+      {
+        "id": "PBC-001",
+        "name": "既有缴费",
+        "responsibility": "负责既有缴费",
+        "contextId": "CTX-001",
+        "aggregateCount": 0,
+        "tableCount": 0,
+        "apiCount": 0,
+        "eventCount": 0
+      }
+    ]
+  },
+  "concepts": [
+    {
+      "id": "CON-001",
+      "name": "账单",
+      "definition": "既有账单",
+      "color": "description",
+      "contextId": "CTX-001"
+    }
+  ],
+  "conceptRelations": [],
+  "pbcGroups": [
+    {
+      "pbc": {
+        "id": "PBC-001",
+        "name": "既有缴费",
+        "responsibility": "负责既有缴费",
+        "contextId": "CTX-001",
+        "aggregateCount": 0,
+        "tableCount": 0,
+        "apiCount": 0,
+        "eventCount": 0
+      },
+      "components": [
+        {
+          "name": "缴费应用",
+          "type": "service",
+          "responsibility": "缴费处理",
+          "id": "CMP-001",
+          "ownerPbcId": "PBC-001"
+        }
+      ],
+      "aggregates": [],
+      "tables": [],
+      "domainServices": [],
+      "commands": [],
+      "apis": [],
+      "events": [],
+      "datastores": [],
+      "middleware": [],
+      "sequences": []
+    }
+  ],
+  "ungrouped": {
+    "valueObjects": [],
+    "domainServices": [],
+    "commands": [],
+    "invariants": [],
+    "stateTransitions": [],
+    "domainEvents": []
+  },
+  "unowned": {
+    "datastores": [],
+    "middleware": []
+  },
+  "apis": {
+    "northSouth": [],
+    "eastWest": [],
+    "unlabeled": []
+  },
+  "events": {
+    "published": [],
+    "subscribed": [],
+    "unlabeled": []
+  },
+  "design": {
+    "components": [
+      {
+        "name": "缴费应用",
+        "type": "service",
+        "responsibility": "缴费处理",
+        "id": "CMP-001",
+        "ownerPbcId": "PBC-001"
+      }
+    ],
+    "confirmed": true,
+    "confirmedBy": "PA",
+    "confirmedAt": "12-20 22:59",
+    "extractedFrom": "1.0.1",
+    "schemaVersion": 2,
+    "requirements": [
+      {
+        "id": "REQ-001",
+        "title": "缴费",
+        "text": "客户缴纳费用"
+      }
+    ],
+    "actors": [
+      {
+        "id": "ACT-001",
+        "name": "客户"
+      }
+    ],
+    "scenarios": [
+      {
+        "id": "SCN-001",
+        "name": "缴费",
+        "actorIds": [
+          "ACT-001"
+        ],
+        "requirementIds": [
+          "REQ-001"
+        ]
+      }
+    ],
+    "domains": [
+      {
+        "id": "DOM-001",
+        "name": "缴费域"
+      }
+    ],
+    "subdomains": [
+      {
+        "id": "SUB-001",
+        "name": "缴费子域",
+        "kind": "core",
+        "domainId": "DOM-001"
+      }
+    ],
+    "boundedContexts": [
+      {
+        "id": "CTX-001",
+        "name": "缴费上下文",
+        "subdomainId": "SUB-001"
+      }
+    ],
+    "pbcs": [
+      {
+        "id": "PBC-001",
+        "name": "既有缴费",
+        "responsibility": "负责既有缴费",
+        "contextId": "CTX-001"
+      }
+    ],
+    "concepts": [
+      {
+        "id": "CON-001",
+        "name": "账单",
+        "definition": "既有账单",
+        "color": "description",
+        "contextId": "CTX-001"
+      }
+    ]
+  },
+  "sequences": {
+    "system": [],
+    "pbc": []
+  },
+  "at": {
+    "scenarios": [],
+    "risks": [
+      {
+        "kind": "permission",
+        "label": "权限 / 租户隔离",
+        "applicable": false,
+        "covered": false,
+        "reason": "设计里没有出现权限、租户、鉴权相关口径"
+      },
+      {
+        "kind": "illegal_state",
+        "label": "非法状态迁移",
+        "applicable": false,
+        "covered": false,
+        "reason": "设计里没有以驳回、取消、关闭这类终态收尾的状态迁移"
+      },
+      {
+        "kind": "idempotency",
+        "label": "幂等 / 重复提交",
+        "applicable": false,
+        "covered": false,
+        "reason": "设计里没有出现幂等、重复提交相关口径"
+      },
+      {
+        "kind": "async_retry",
+        "label": "异步、重试与补偿",
+        "applicable": false,
+        "covered": false,
+        "reason": "设计里没有异步、重试、补偿或死信相关口径"
+      }
+    ],
+    "traceRows": [
+      {
+        "requirement": "REQ-001 缴费",
+        "useCases": "缺口",
+        "scenarios": "缺口",
+        "resources": "缺口",
+        "gaps": [
+          "useCases",
+          "scenarios",
+          "resources"
+        ]
+      }
+    ],
+    "traceAvailable": true
+  },
+  "validation": {
+    "issues": [
+      {
+        "code": "DECISION_PBC_BOUNDARY_MISSING",
+        "path": "pbcs[0]",
+        "severity": "warn",
+        "text": "PBC PBC-001《既有缴费》没有边界决策记录",
+        "hint": "补一条 kind=pbc_boundary 的决策：负责什么、谁拥有数据、为什么与相邻 PBC 分开",
+        "refs": [
+          "PBC-001"
+        ]
+      }
+    ],
+    "authorizeBlocking": [],
+    "gates": {
+      "authorize": 0,
+      "codegen": 0,
+      "confirm": 0,
+      "draft": 0
+    }
+  },
+  "decisions": {
+    "items": [],
+    "coverage": {
+      "available": true,
+      "kinds": [
+        {
+          "kind": "pbc_boundary",
+          "label": "PBC 边界",
+          "recorded": 0,
+          "missing": [
+            "PBC-001"
+          ]
+        },
+        {
+          "kind": "aggregate_consistency",
+          "label": "聚合一致性边界",
+          "recorded": 0,
+          "missing": [],
+          "unjudged": "没有登记聚合，判不了一致性边界决策"
+        },
+        {
+          "kind": "sync_async",
+          "label": "同步 / 异步选择",
+          "recorded": 0,
+          "missing": [],
+          "unjudged": "没有登记接口，判不了同步/异步选择"
+        },
+        {
+          "kind": "data_ownership",
+          "label": "数据所有权",
+          "recorded": 0,
+          "missing": [],
+          "unjudged": "没有登记表或数据存储，判不了数据所有权决策"
+        }
+      ],
+      "issues": [
+        {
+          "code": "DECISION_PBC_BOUNDARY_MISSING",
+          "path": "pbcs[0]",
+          "severity": "warn",
+          "text": "PBC PBC-001《既有缴费》没有边界决策记录",
+          "hint": "补一条 kind=pbc_boundary 的决策：负责什么、谁拥有数据、为什么与相邻 PBC 分开",
+          "refs": [
+            "PBC-001"
+          ]
+        }
+      ],
+      "decisions": 0
+    },
+    "impact": {
+      "available": false,
+      "reason": "没有可比的旧设计快照，判不了决策变化影响了哪些 AT 场景",
+      "changedDecisions": [],
+      "affectedObjects": [],
+      "scenarios": []
+    },
+    "validation": []
+  },
+  "actions": {
+    "canEdit": true,
+    "canConfirmObjects": true,
+    "canRevokeConfirm": true,
+    "canAuthorize": true,
+    "canRevokeAuthorization": true,
+    "canRollback": true,
+    "canTransitionToStrict": false,
+    "reason": {
+      "transition": "当前已按严格口径判定（账本里存在授权或撤销事实）"
+    }
+  },
+  "unit": "legacy2k58",
+  "etag": "1.0.2@53062eb02b42#1",
+  "blueprint": {
+    "known": false,
+    "issues": [],
+    "checked": 0
+  }
+}

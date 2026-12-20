@@ -1,0 +1,17 @@
+{
+  "adVersion": "1.0.1",
+  "alreadyBound": false,
+  "authorized": false,
+  "confirmed": false,
+  "etag": "1.0.1@989f9badedf2#0",
+  "origin": "design-run:adrun-fb403e73e1e8/PBC-001",
+  "pbcId": "PBC-001",
+  "pbcName": "客户经营",
+  "proj": "p110c",
+  "runId": "adrun-fb403e73e1e8",
+  "source": "design_draft",
+  "unitId": "pbc-f4aca4bd",
+  "unitKind": "pbc",
+  "unitName": "客户经营",
+  "version": "1.0.1"
+}

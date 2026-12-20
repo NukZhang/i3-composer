@@ -1,0 +1,61 @@
+{
+  "proj": "pe0f3",
+  "runTag": "il4iie5",
+  "unitId": "pbc-afa40420",
+  "brdVersion": "v0.1",
+  "newBrdVersion": "v0.2",
+  "runId": "adrun-96f6d093acc3",
+  "runState": "done",
+  "aStagesFinished": 1,
+  "actors": [
+    "客户",
+    "市场与内容人员",
+    "售前管家",
+    "门店人员",
+    "会员与客服人员",
+    "供应链与机构人员",
+    "平台运营人员",
+    "财务人员"
+  ],
+  "scenarioNames": [
+    "认知",
+    "种草",
+    "留资",
+    "售前承接",
+    "预约",
+    "到店面诊",
+    "履约治疗",
+    "术后随访",
+    "复购会员",
+    "口碑裂变"
+  ],
+  "bind": {
+    "adVersion": "1.0.1",
+    "alreadyBound": false,
+    "authorized": false,
+    "confirmed": false,
+    "etag": "1.0.1@989f9badedf2#0",
+    "origin": "design-run:adrun-96f6d093acc3/PBC-001",
+    "pbcId": "PBC-001",
+    "pbcName": "客户经营",
+    "proj": "pe0f3",
+    "runId": "adrun-96f6d093acc3",
+    "source": "design_draft",
+    "unitId": "pbc-afa40420",
+    "unitKind": "pbc",
+    "unitName": "客户经营",
+    "version": "1.0.1"
+  },
+  "designAuthorization": {
+    "unit": "pbc-afa40420",
+    "authorized": false,
+    "source": "legacy",
+    "legacy": true,
+    "migration": true,
+    "code": "AD_AUTHORIZATION_REQUIRED",
+    "reason": "结构未确认，且没有任何授权事实；未授权的版本不能作为构建输入"
+  },
+  "designSource": "draft",
+  "designConfirmed": false,
+  "extractedFrom": "design-run:adrun-96f6d093acc3/PBC-001"
+}

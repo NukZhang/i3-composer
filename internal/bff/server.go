@@ -275,6 +275,9 @@ func (s *Server) Handler() http.Handler {
 	// 工作台呈现留给 P8。单次 AI 草稿（artifacts/{artifact}/ai-draft）保持不动。
 	// 项目级整体 AD（Gitee #IL4HNO）：与 BRD 同级的系统上下文只读聚合。
 	m.HandleFunc("GET /api/projects/{id}/ad-overview", s.wrap(s.adProjectOverview))
+	// 候选 PBC 只读预览与显式确认绑定（Gitee #IL4IIE）：不自动建单元、不自动授权。
+	m.HandleFunc("GET /api/projects/{id}/ad-overview/candidate", s.wrap(s.adOverviewCandidateView))
+	m.HandleFunc("POST /api/projects/{id}/ad-overview/bind", s.wrap(s.adOverviewBind))
 	m.HandleFunc("POST /api/projects/{id}/design/runs", s.wrap(s.startDesignRun))
 	m.HandleFunc("GET /api/projects/{id}/design/runs", s.wrap(s.designRuns))
 	m.HandleFunc("GET /api/projects/{id}/design/runs/{runID}", s.wrap(s.designRun))

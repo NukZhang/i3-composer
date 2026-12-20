@@ -153,6 +153,9 @@ export function sourceNote(view) {
   if (view.source === 'preview') {
     return { text: '正文预填（未确认）', detail: '这一版没有结构化区块，按 Markdown 正文现抽；抽取只是预填', tone: 't-warn', confirmed: false };
   }
+  if (view.source === 'design_draft') {
+    return { text: '设计草案（只读）', detail: '分阶段设计快照的候选 PBC 预览；显式确认绑定到交付单元后才可编辑', tone: 't-info', confirmed: false, readOnly: true };
+  }
   return { text: '判不了', detail: `来源 ${view.source || '（空）'} 不认识`, tone: 't-gray' };
 }
 

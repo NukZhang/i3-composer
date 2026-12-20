@@ -1,0 +1,10 @@
+{
+  "brdVersion": "v0.1",
+  "instance": "adrun-fb403e73e1e8",
+  "proj": "p110c",
+  "runId": "adrun-fb403e73e1e8",
+  "scope": "system",
+  "skillDigest": "sha256:4fb4e956683ae41f",
+  "skillVersion": "1.0.5",
+  "started": true
+}

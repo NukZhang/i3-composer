@@ -1,0 +1,16 @@
+{
+  "proj": "p110c",
+  "brdVersion": "v0.1",
+  "upload": {
+    "proj": "p110c",
+    "v": "v0.1"
+  },
+  "confirm": {
+    "proj": "p110c",
+    "reason": "",
+    "reviewVerdict": "",
+    "reviewed": false,
+    "st": "accepted",
+    "v": "v0.1"
+  }
+}

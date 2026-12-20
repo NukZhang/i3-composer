@@ -1,0 +1,771 @@
+{
+  "actions": {
+    "writable": true,
+    "canStart": false,
+    "canResume": false,
+    "canCancel": false,
+    "startBrdVersion": "v0.1",
+    "reason": {
+      "resume": "已完成的运行不需要续跑",
+      "start": "这次设计运行已完成；要重跑请换 BRD 版本或范围重新发起"
+    }
+  },
+  "brd": {
+    "changed": false,
+    "digest": "sha256:3f270a0dbf03343a2a6ffe3af6167f253b0d7b784c269749544c1acc83627de6",
+    "version": "v0.1"
+  },
+  "candidates": [
+    {
+      "key": "PBC-001",
+      "pbcId": "PBC-001",
+      "pbcName": "客户经营",
+      "runId": "adrun-fb403e73e1e8",
+      "source": "design_draft",
+      "readOnly": true,
+      "canPreview": true,
+      "canBind": true,
+      "bound": false
+    },
+    {
+      "key": "PBC-002",
+      "pbcId": "PBC-002",
+      "pbcName": "履约交付",
+      "runId": "adrun-fb403e73e1e8",
+      "source": "design_draft",
+      "readOnly": true,
+      "canPreview": true,
+      "canBind": true,
+      "bound": false
+    }
+  ],
+  "designRun": {
+    "status": "done",
+    "statusText": "完成",
+    "runId": "adrun-fb403e73e1e8",
+    "projectId": "p110c",
+    "scope": "system",
+    "state": "done",
+    "stage": "F",
+    "stageLabel": "整体收敛",
+    "stageText": "阶段 F · 整体收敛",
+    "brdVersion": "v0.1",
+    "brdDigest": "sha256:3f270a0dbf03343a2a6ffe3af6167f253b0d7b784c269749544c1acc83627de6",
+    "currentBrdVersion": "v0.1",
+    "currentBrdDigest": "sha256:3f270a0dbf03343a2a6ffe3af6167f253b0d7b784c269749544c1acc83627de6",
+    "model": "claude-code",
+    "specVersion": "ad-spec-2026-12-1",
+    "skillVersion": "1.0.5",
+    "skillDigest": "sha256:4fb4e956683ae41f",
+    "startedAt": "12-20 22:59",
+    "finishedAt": "2026-12-20T14:59:28Z",
+    "errorSummary": "DESIGN_MODEL_FAILED：阶段 B 调用模型失败：调用模型失败（第 1 次尝试，累计 tokens=0）：CLI 模型返回错误（is_error=true; subtype=error_during_execution; result=上游模型网关返回 HTTP 524（A timeout occurred）；Authorization:*** *** api_key:***",
+    "suggestion": "设计已完成：可只读预览候选 PBC 卡片；需要编辑时先显式确认绑定到交付单元，绑定不会自动确认或授权。",
+    "designAvailable": true,
+    "stages": [
+      {
+        "stage": "A",
+        "label": "BRD 归一",
+        "state": "finished",
+        "stateText": "已完成",
+        "seq": 12,
+        "at": "2026-12-20T14:59:26Z",
+        "promptVersion": "a-2026-12-1",
+        "schemaId": "ad-stage-a-output/v1",
+        "issueCount": 10,
+        "issues": [
+          {
+            "code": "ACTOR_UNRESOLVED",
+            "path": "brd:line-98",
+            "severity": "warn",
+            "text": "第 98 行的动作句里出现执行者「业务人员」，但角色章节没有登记它",
+            "hint": "在「角色/参与方」章节补上这个角色；若它其实是业务实体而不是人，改成主谓明确的人称写法"
+          },
+          {
+            "code": "BRD_ACCEPTANCE_ACTOR_MISSING",
+            "path": "brd:line-106",
+            "severity": "confirm",
+            "text": "第 106 行提到验收/审批，但没有写明由谁负责",
+            "hint": "补上验收角色与权限；这一步不猜，缺角色就拦住后续有角色起点的时序与权限设计"
+          },
+          {
+            "code": "BRD_ACCEPTANCE_ACTOR_MISSING",
+            "path": "brd:line-132",
+            "severity": "confirm",
+            "text": "第 132 行提到验收/审批，但没有写明由谁负责",
+            "hint": "补上验收角色与权限；这一步不猜，缺角色就拦住后续有角色起点的时序与权限设计"
+          },
+          {
+            "code": "BRD_SECTION_UNKNOWN",
+            "path": "sections[10]",
+            "severity": "warn",
+            "text": "章节《6.4 服务后持续经营》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+            "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+          },
+          {
+            "code": "BRD_SECTION_UNKNOWN",
+            "path": "sections[11]",
+            "severity": "warn",
+            "text": "章节《6.5 复购与权益使用》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+            "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+          },
+          {
+            "code": "BRD_SECTION_UNKNOWN",
+            "path": "sections[12]",
+            "severity": "warn",
+            "text": "章节《6.6 供应与可兑现性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+            "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+          },
+          {
+            "code": "BRD_SECTION_UNKNOWN",
+            "path": "sections[1]",
+            "severity": "warn",
+            "text": "章节《1. 文档目的》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+            "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+          },
+          {
+            "code": "BRD_SECTION_UNKNOWN",
+            "path": "sections[7]",
+            "severity": "warn",
+            "text": "章节《6.1 身份连续性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+            "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+          },
+          {
+            "code": "BRD_SECTION_UNKNOWN",
+            "path": "sections[8]",
+            "severity": "warn",
+            "text": "章节《6.2 售前承诺一致性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+            "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+          },
+          {
+            "code": "BRD_SECTION_UNKNOWN",
+            "path": "sections[9]",
+            "severity": "warn",
+            "text": "章节《6.3 预约与履约一致性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+            "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+          }
+        ]
+      },
+      {
+        "stage": "B",
+        "label": "业务本体与 DDD 战略模型",
+        "state": "failed",
+        "stateText": "失败",
+        "seq": 13,
+        "at": "2026-12-20T14:59:26Z",
+        "promptVersion": "b-2026-12-20-2",
+        "schemaId": "ad-stage-b-output/v1",
+        "detail": "调用模型失败",
+        "modelAttempts": 1,
+        "issueCount": 1,
+        "issues": [
+          {
+            "code": "DESIGN_MODEL_FAILED",
+            "path": "model",
+            "severity": "block",
+            "text": "阶段 B 调用模型失败：调用模型失败（第 1 次尝试，累计 tokens=0）：CLI 模型返回错误（is_error=true; subtype=error_during_execution; result=上游模型网关返回 HTTP 524（A timeout occurred）；Authorization:*** *** api_key:***",
+            "hint": "模型网关可用后从本阶段重试；已完成的阶段产物不受影响"
+          }
+        ]
+      },
+      {
+        "stage": "B",
+        "label": "业务本体与 DDD 战略模型",
+        "state": "finished",
+        "stateText": "已完成",
+        "seq": 15,
+        "at": "2026-12-20T14:59:27Z",
+        "promptVersion": "b-2026-12-20-2",
+        "schemaId": "ad-stage-b-output/v1",
+        "model": "fake-architect-model",
+        "tokens": 46,
+        "modelAttempts": 1
+      },
+      {
+        "stage": "C",
+        "label": "战术模型",
+        "state": "finished",
+        "stateText": "已完成",
+        "seq": 16,
+        "at": "2026-12-20T14:59:27Z",
+        "promptVersion": "c-2026-12-20-2",
+        "schemaId": "ad-stage-c-output/v1",
+        "model": "fake-architect-model",
+        "tokens": 46,
+        "modelAttempts": 1
+      },
+      {
+        "stage": "D",
+        "label": "技术投影",
+        "state": "finished",
+        "stateText": "已完成",
+        "seq": 17,
+        "at": "2026-12-20T14:59:27Z",
+        "promptVersion": "d-2026-12-20-5",
+        "schemaId": "ad-stage-d-output/v1",
+        "model": "fake-architect-model",
+        "tokens": 46,
+        "modelAttempts": 1
+      },
+      {
+        "stage": "E",
+        "label": "AT 推导",
+        "state": "finished",
+        "stateText": "已完成",
+        "seq": 18,
+        "at": "2026-12-20T14:59:27Z",
+        "promptVersion": "e-2026-12-20-4",
+        "schemaId": "ad-stage-e-output/v1",
+        "model": "fake-architect-model",
+        "tokens": 46,
+        "modelAttempts": 1,
+        "issueCount": 2,
+        "issues": [
+          {
+            "code": "AT_HIGH_RISK_UNCOVERED",
+            "path": "acceptanceScenarios",
+            "severity": "warn",
+            "text": "高风险类别「权限 / 租户隔离」有缺口：设计涉及权限或租户隔离，但没有任何验收场景断言越权 / 越界访问的结果",
+            "hint": "补一条覆盖该风险的验收场景，或在 atWaivers 里写明这一类不适用的理由"
+          },
+          {
+            "code": "AT_HIGH_RISK_UNCOVERED",
+            "path": "businessRules[4]",
+            "severity": "warn",
+            "text": "高风险类别「幂等 / 重复提交」有缺口：业务规则 RUL-005 涉及幂等或重复提交，但没有任何验收场景覆盖",
+            "hint": "补一条覆盖该风险的验收场景，或在 atWaivers 里写明这一类不适用的理由"
+          }
+        ]
+      },
+      {
+        "stage": "F",
+        "label": "整体收敛",
+        "state": "finished",
+        "stateText": "已完成",
+        "seq": 19,
+        "at": "2026-12-20T14:59:28Z",
+        "promptVersion": "f-2026-12-20-5",
+        "schemaId": "ad-stage-f-output/v1",
+        "model": "fake-architect-model",
+        "tokens": 46,
+        "modelAttempts": 1
+      }
+    ]
+  },
+  "overview": {
+    "available": true,
+    "sources": [
+      {
+        "version": "adrun-fb403e73e1e8",
+        "source": "design_draft",
+        "confirmed": false,
+        "authorized": false,
+        "authority": "markdown",
+        "authorityText": "以 Markdown 为准",
+        "reason": "结构化区块未确认（抽取只是预填），按 Markdown 正文生成"
+      }
+    ],
+    "pbcs": [
+      {
+        "key": "PBC-001",
+        "id": "PBC-001",
+        "name": "客户经营",
+        "responsibility": "负责客户身份、留资、售前与会员权益",
+        "boundary": "负责客户主档与线索",
+        "contextId": "CTX-001",
+        "source": "design_draft",
+        "version": "adrun-fb403e73e1e8",
+        "confirmed": false,
+        "authorized": false,
+        "components": [
+          {
+            "name": "客户经营应用",
+            "type": "service",
+            "responsibility": "客户主档与售前承接",
+            "port": 8081,
+            "id": "CMP-001",
+            "ownerPbcId": "PBC-001"
+          }
+        ],
+        "datastores": [
+          {
+            "id": "DST-001",
+            "name": "客户经营库",
+            "kind": "postgres",
+            "ownerPbcId": "PBC-001",
+            "ownerComponentId": "CMP-001"
+          }
+        ],
+        "middleware": [
+          {
+            "id": "MW-001",
+            "name": "事件总线",
+            "kind": "kafka",
+            "ownerPbcId": "PBC-001",
+            "ownerComponentId": "CMP-001"
+          }
+        ],
+        "aggregates": [
+          {
+            "id": "AGG-001",
+            "name": "客户",
+            "root": "客户"
+          }
+        ],
+        "aggregateCount": 1,
+        "tableCount": 1,
+        "apiCount": 1,
+        "eventCount": 1
+      },
+      {
+        "key": "PBC-002",
+        "id": "PBC-002",
+        "name": "履约交付",
+        "responsibility": "负责预约、到店、履约治疗与术后随访",
+        "boundary": "负责履约流程",
+        "contextId": "CTX-002",
+        "source": "design_draft",
+        "version": "adrun-fb403e73e1e8",
+        "confirmed": false,
+        "authorized": false,
+        "components": [
+          {
+            "name": "履约交付应用",
+            "type": "service",
+            "responsibility": "预约与履约服务",
+            "port": 8082,
+            "id": "CMP-002",
+            "ownerPbcId": "PBC-002"
+          }
+        ],
+        "datastores": [
+          {
+            "id": "DST-002",
+            "name": "履约交付库",
+            "kind": "postgres",
+            "ownerPbcId": "PBC-002",
+            "ownerComponentId": "CMP-002"
+          }
+        ],
+        "middleware": [],
+        "aggregates": [
+          {
+            "id": "AGG-002",
+            "name": "预约单",
+            "root": "预约单"
+          }
+        ],
+        "aggregateCount": 1,
+        "tableCount": 1,
+        "apiCount": 1,
+        "eventCount": 1
+      }
+    ],
+    "endpoints": [
+      "未登记端（契约未写消费方）"
+    ],
+    "entryEdges": [
+      {
+        "endpoint": "未登记端（契约未写消费方）",
+        "apiId": "API-001",
+        "name": "客户登记与查询",
+        "method": "POST",
+        "path": "/api/customer/intake",
+        "providerKey": "PBC-001",
+        "providerName": "客户经营",
+        "providerId": "PBC-001",
+        "direction": "north_south",
+        "unregisteredConsumer": true
+      },
+      {
+        "endpoint": "未登记端（契约未写消费方）",
+        "apiId": "API-002",
+        "name": "创建预约",
+        "method": "POST",
+        "path": "/api/appointment/create",
+        "providerKey": "PBC-002",
+        "providerName": "履约交付",
+        "providerId": "PBC-002",
+        "direction": "north_south",
+        "unregisteredConsumer": true
+      }
+    ],
+    "dependencies": [],
+    "eventFlows": [],
+    "concepts": [
+      {
+        "key": "CON-001",
+        "id": "CON-001",
+        "name": "客户",
+        "definition": "统一身份的客户",
+        "color": "party_place_thing",
+        "contextId": "CTX-001",
+        "domainId": "DOM-001"
+      },
+      {
+        "key": "CON-002",
+        "id": "CON-002",
+        "name": "服务方案",
+        "definition": "售前确认的服务承诺",
+        "color": "description",
+        "contextId": "CTX-001",
+        "domainId": "DOM-001"
+      },
+      {
+        "key": "CON-003",
+        "id": "CON-003",
+        "name": "预约",
+        "definition": "客户选择的履约时间与门店",
+        "color": "moment_interval",
+        "contextId": "CTX-002",
+        "domainId": "DOM-002"
+      },
+      {
+        "key": "CON-004",
+        "id": "CON-004",
+        "name": "履约记录",
+        "definition": "到店后的面诊与治疗记录",
+        "color": "description",
+        "contextId": "CTX-002",
+        "domainId": "DOM-002"
+      }
+    ],
+    "conceptRelations": [
+      {
+        "id": "CREL-001",
+        "fromKey": "CON-001",
+        "fromName": "客户",
+        "toKey": "CON-002",
+        "toName": "服务方案",
+        "kind": "has"
+      },
+      {
+        "id": "CREL-002",
+        "fromKey": "CON-001",
+        "fromName": "客户",
+        "toKey": "CON-003",
+        "toName": "预约",
+        "kind": "has"
+      },
+      {
+        "id": "CREL-003",
+        "fromKey": "CON-003",
+        "fromName": "预约",
+        "toKey": "CON-004",
+        "toName": "履约记录",
+        "kind": "produces"
+      }
+    ],
+    "sequences": [
+      {
+        "key": "SSEQ-001",
+        "id": "SSEQ-001",
+        "name": "客户从留资到预约",
+        "scenarioId": "SCN-003",
+        "messages": [
+          {
+            "id": "MSG-001",
+            "from": "ACT-001",
+            "to": "CMP-001",
+            "kind": "sync",
+            "ref": "POST /api/customer/intake"
+          },
+          {
+            "id": "MSG-002",
+            "from": "ACT-001",
+            "to": "CMP-002",
+            "kind": "sync",
+            "ref": "POST /api/appointment/create"
+          }
+        ],
+        "names": {
+          "ACT-001": "客户",
+          "ACT-002": "市场与内容人员",
+          "ACT-003": "售前管家",
+          "ACT-004": "门店人员",
+          "ACT-005": "会员与客服人员",
+          "ACT-006": "供应链与机构人员",
+          "ACT-007": "平台运营人员",
+          "ACT-008": "财务人员",
+          "AGG-001": "客户",
+          "AGG-002": "预约单",
+          "CMP-001": "客户经营应用",
+          "CMP-002": "履约交付应用",
+          "DST-001": "客户经营库",
+          "DST-002": "履约交付库",
+          "MW-001": "事件总线",
+          "PBC-001": "客户经营",
+          "PBC-002": "履约交付"
+        }
+      }
+    ],
+    "checks": [
+      {
+        "code": "AT_HIGH_RISK_UNCOVERED",
+        "path": "acceptanceScenarios",
+        "severity": "warn",
+        "text": "高风险类别「权限 / 租户隔离」有缺口：设计涉及权限或租户隔离，但没有任何验收场景断言越权 / 越界访问的结果",
+        "hint": "补一条覆盖该风险的验收场景，或在 atWaivers 里写明这一类不适用的理由"
+      },
+      {
+        "code": "AT_HIGH_RISK_UNCOVERED",
+        "path": "businessRules[4]",
+        "severity": "warn",
+        "text": "高风险类别「幂等 / 重复提交」有缺口：业务规则 RUL-005 涉及幂等或重复提交，但没有任何验收场景覆盖",
+        "hint": "补一条覆盖该风险的验收场景，或在 atWaivers 里写明这一类不适用的理由"
+      },
+      {
+        "code": "COVERAGE_MISSING",
+        "path": "structure.atWaivers",
+        "severity": "warn",
+        "text": "未登记设计块：atWaivers"
+      },
+      {
+        "code": "COVERAGE_MISSING",
+        "path": "structure.constraints",
+        "severity": "warn",
+        "text": "未登记设计块：constraints"
+      },
+      {
+        "code": "COVERAGE_MISSING",
+        "path": "structure.domainServices",
+        "severity": "warn",
+        "text": "未登记设计块：domainServices"
+      },
+      {
+        "code": "COVERAGE_MISSING",
+        "path": "structure.indexes",
+        "severity": "warn",
+        "text": "未登记设计块：indexes"
+      }
+    ],
+    "summary": {
+      "units": 1,
+      "pbcs": 2,
+      "endpoints": 1,
+      "entryEdges": 2,
+      "edges": 0,
+      "eventFlows": 0,
+      "concepts": 4,
+      "sequences": 1,
+      "checks": 6,
+      "blocking": 0
+    }
+  },
+  "proj": "p110c",
+  "runs": [
+    {
+      "status": "done",
+      "statusText": "完成",
+      "runId": "adrun-fb403e73e1e8",
+      "projectId": "p110c",
+      "scope": "system",
+      "state": "done",
+      "stage": "F",
+      "stageLabel": "整体收敛",
+      "stageText": "阶段 F · 整体收敛",
+      "brdVersion": "v0.1",
+      "brdDigest": "sha256:3f270a0dbf03343a2a6ffe3af6167f253b0d7b784c269749544c1acc83627de6",
+      "currentBrdVersion": "v0.1",
+      "currentBrdDigest": "sha256:3f270a0dbf03343a2a6ffe3af6167f253b0d7b784c269749544c1acc83627de6",
+      "model": "claude-code",
+      "specVersion": "ad-spec-2026-12-1",
+      "skillVersion": "1.0.5",
+      "skillDigest": "sha256:4fb4e956683ae41f",
+      "startedAt": "12-20 22:59",
+      "finishedAt": "2026-12-20T14:59:28Z",
+      "errorSummary": "DESIGN_MODEL_FAILED：阶段 B 调用模型失败：调用模型失败（第 1 次尝试，累计 tokens=0）：CLI 模型返回错误（is_error=true; subtype=error_during_execution; result=上游模型网关返回 HTTP 524（A timeout occurred）；Authorization:*** *** api_key:***",
+      "suggestion": "设计已完成：可只读预览候选 PBC 卡片；需要编辑时先显式确认绑定到交付单元，绑定不会自动确认或授权。",
+      "designAvailable": true,
+      "stages": [
+        {
+          "stage": "A",
+          "label": "BRD 归一",
+          "state": "finished",
+          "stateText": "已完成",
+          "seq": 12,
+          "at": "2026-12-20T14:59:26Z",
+          "promptVersion": "a-2026-12-1",
+          "schemaId": "ad-stage-a-output/v1",
+          "issueCount": 10,
+          "issues": [
+            {
+              "code": "ACTOR_UNRESOLVED",
+              "path": "brd:line-98",
+              "severity": "warn",
+              "text": "第 98 行的动作句里出现执行者「业务人员」，但角色章节没有登记它",
+              "hint": "在「角色/参与方」章节补上这个角色；若它其实是业务实体而不是人，改成主谓明确的人称写法"
+            },
+            {
+              "code": "BRD_ACCEPTANCE_ACTOR_MISSING",
+              "path": "brd:line-106",
+              "severity": "confirm",
+              "text": "第 106 行提到验收/审批，但没有写明由谁负责",
+              "hint": "补上验收角色与权限；这一步不猜，缺角色就拦住后续有角色起点的时序与权限设计"
+            },
+            {
+              "code": "BRD_ACCEPTANCE_ACTOR_MISSING",
+              "path": "brd:line-132",
+              "severity": "confirm",
+              "text": "第 132 行提到验收/审批，但没有写明由谁负责",
+              "hint": "补上验收角色与权限；这一步不猜，缺角色就拦住后续有角色起点的时序与权限设计"
+            },
+            {
+              "code": "BRD_SECTION_UNKNOWN",
+              "path": "sections[10]",
+              "severity": "warn",
+              "text": "章节《6.4 服务后持续经营》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+              "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+            },
+            {
+              "code": "BRD_SECTION_UNKNOWN",
+              "path": "sections[11]",
+              "severity": "warn",
+              "text": "章节《6.5 复购与权益使用》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+              "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+            },
+            {
+              "code": "BRD_SECTION_UNKNOWN",
+              "path": "sections[12]",
+              "severity": "warn",
+              "text": "章节《6.6 供应与可兑现性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+              "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+            },
+            {
+              "code": "BRD_SECTION_UNKNOWN",
+              "path": "sections[1]",
+              "severity": "warn",
+              "text": "章节《1. 文档目的》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+              "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+            },
+            {
+              "code": "BRD_SECTION_UNKNOWN",
+              "path": "sections[7]",
+              "severity": "warn",
+              "text": "章节《6.1 身份连续性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+              "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+            },
+            {
+              "code": "BRD_SECTION_UNKNOWN",
+              "path": "sections[8]",
+              "severity": "warn",
+              "text": "章节《6.2 售前承诺一致性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+              "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+            },
+            {
+              "code": "BRD_SECTION_UNKNOWN",
+              "path": "sections[9]",
+              "severity": "warn",
+              "text": "章节《6.3 预约与履约一致性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+              "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+            }
+          ]
+        },
+        {
+          "stage": "B",
+          "label": "业务本体与 DDD 战略模型",
+          "state": "failed",
+          "stateText": "失败",
+          "seq": 13,
+          "at": "2026-12-20T14:59:26Z",
+          "promptVersion": "b-2026-12-20-2",
+          "schemaId": "ad-stage-b-output/v1",
+          "detail": "调用模型失败",
+          "modelAttempts": 1,
+          "issueCount": 1,
+          "issues": [
+            {
+              "code": "DESIGN_MODEL_FAILED",
+              "path": "model",
+              "severity": "block",
+              "text": "阶段 B 调用模型失败：调用模型失败（第 1 次尝试，累计 tokens=0）：CLI 模型返回错误（is_error=true; subtype=error_during_execution; result=上游模型网关返回 HTTP 524（A timeout occurred）；Authorization:*** *** api_key:***",
+              "hint": "模型网关可用后从本阶段重试；已完成的阶段产物不受影响"
+            }
+          ]
+        },
+        {
+          "stage": "B",
+          "label": "业务本体与 DDD 战略模型",
+          "state": "finished",
+          "stateText": "已完成",
+          "seq": 15,
+          "at": "2026-12-20T14:59:27Z",
+          "promptVersion": "b-2026-12-20-2",
+          "schemaId": "ad-stage-b-output/v1",
+          "model": "fake-architect-model",
+          "tokens": 46,
+          "modelAttempts": 1
+        },
+        {
+          "stage": "C",
+          "label": "战术模型",
+          "state": "finished",
+          "stateText": "已完成",
+          "seq": 16,
+          "at": "2026-12-20T14:59:27Z",
+          "promptVersion": "c-2026-12-20-2",
+          "schemaId": "ad-stage-c-output/v1",
+          "model": "fake-architect-model",
+          "tokens": 46,
+          "modelAttempts": 1
+        },
+        {
+          "stage": "D",
+          "label": "技术投影",
+          "state": "finished",
+          "stateText": "已完成",
+          "seq": 17,
+          "at": "2026-12-20T14:59:27Z",
+          "promptVersion": "d-2026-12-20-5",
+          "schemaId": "ad-stage-d-output/v1",
+          "model": "fake-architect-model",
+          "tokens": 46,
+          "modelAttempts": 1
+        },
+        {
+          "stage": "E",
+          "label": "AT 推导",
+          "state": "finished",
+          "stateText": "已完成",
+          "seq": 18,
+          "at": "2026-12-20T14:59:27Z",
+          "promptVersion": "e-2026-12-20-4",
+          "schemaId": "ad-stage-e-output/v1",
+          "model": "fake-architect-model",
+          "tokens": 46,
+          "modelAttempts": 1,
+          "issueCount": 2,
+          "issues": [
+            {
+              "code": "AT_HIGH_RISK_UNCOVERED",
+              "path": "acceptanceScenarios",
+              "severity": "warn",
+              "text": "高风险类别「权限 / 租户隔离」有缺口：设计涉及权限或租户隔离，但没有任何验收场景断言越权 / 越界访问的结果",
+              "hint": "补一条覆盖该风险的验收场景，或在 atWaivers 里写明这一类不适用的理由"
+            },
+            {
+              "code": "AT_HIGH_RISK_UNCOVERED",
+              "path": "businessRules[4]",
+              "severity": "warn",
+              "text": "高风险类别「幂等 / 重复提交」有缺口：业务规则 RUL-005 涉及幂等或重复提交，但没有任何验收场景覆盖",
+              "hint": "补一条覆盖该风险的验收场景，或在 atWaivers 里写明这一类不适用的理由"
+            }
+          ]
+        },
+        {
+          "stage": "F",
+          "label": "整体收敛",
+          "state": "finished",
+          "stateText": "已完成",
+          "seq": 19,
+          "at": "2026-12-20T14:59:28Z",
+          "promptVersion": "f-2026-12-20-5",
+          "schemaId": "ad-stage-f-output/v1",
+          "model": "fake-architect-model",
+          "tokens": 46,
+          "modelAttempts": 1
+        }
+      ]
+    }
+  ]
+}

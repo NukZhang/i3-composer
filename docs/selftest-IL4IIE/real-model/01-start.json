@@ -1,0 +1,15 @@
+{
+  "proj": "p804d",
+  "brdVersion": "v0.1",
+  "runId": "adrun-013262daa02a",
+  "start": {
+    "brdVersion": "v0.1",
+    "instance": "adrun-013262daa02a",
+    "proj": "p804d",
+    "runId": "adrun-013262daa02a",
+    "scope": "system",
+    "skillDigest": "sha256:4fb4e956683ae41f",
+    "skillVersion": "1.0.5",
+    "started": true
+  }
+}

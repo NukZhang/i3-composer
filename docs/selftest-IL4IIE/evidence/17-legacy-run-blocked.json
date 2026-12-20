@@ -1,0 +1,1507 @@
+{
+  "run": {
+    "runId": "adrun-f227c0441e12",
+    "projectId": "p4f00",
+    "scope": "system",
+    "brdVersion": "v0.1",
+    "brdDigest": "sha256:3f270a0dbf03343a2a6ffe3af6167f253b0d7b784c269749544c1acc83627de6",
+    "specVersion": "ad-spec-2026-12-1",
+    "schemaVersion": 2,
+    "agentId": "x-architect",
+    "model": "claude-code",
+    "skillVersion": "1.0.5",
+    "skillDigest": "sha256:4fb4e956683ae41f",
+    "stage": "A",
+    "state": "running",
+    "at": "12-20 22:59"
+  },
+  "state": "blocked",
+  "stage": "B",
+  "seq": 23,
+  "stages": [
+    {
+      "stage": "A",
+      "state": "finished",
+      "seq": 24,
+      "at": "2026-12-20T14:59:45Z",
+      "promptVersion": "a-2026-12-1",
+      "schemaId": "ad-stage-a-output/v1",
+      "skillVersion": "1.0.5",
+      "skillDigest": "sha256:4fb4e956683ae41f",
+      "issues": [
+        {
+          "code": "ACTOR_UNRESOLVED",
+          "path": "brd:line-98",
+          "severity": "warn",
+          "text": "第 98 行的动作句里出现执行者「业务人员」，但角色章节没有登记它",
+          "hint": "在「角色/参与方」章节补上这个角色；若它其实是业务实体而不是人，改成主谓明确的人称写法"
+        },
+        {
+          "code": "BRD_ACCEPTANCE_ACTOR_MISSING",
+          "path": "brd:line-106",
+          "severity": "confirm",
+          "text": "第 106 行提到验收/审批，但没有写明由谁负责",
+          "hint": "补上验收角色与权限；这一步不猜，缺角色就拦住后续有角色起点的时序与权限设计"
+        },
+        {
+          "code": "BRD_ACCEPTANCE_ACTOR_MISSING",
+          "path": "brd:line-132",
+          "severity": "confirm",
+          "text": "第 132 行提到验收/审批，但没有写明由谁负责",
+          "hint": "补上验收角色与权限；这一步不猜，缺角色就拦住后续有角色起点的时序与权限设计"
+        },
+        {
+          "code": "BRD_SECTION_UNKNOWN",
+          "path": "sections[10]",
+          "severity": "warn",
+          "text": "章节《6.4 服务后持续经营》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+          "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+        },
+        {
+          "code": "BRD_SECTION_UNKNOWN",
+          "path": "sections[11]",
+          "severity": "warn",
+          "text": "章节《6.5 复购与权益使用》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+          "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+        },
+        {
+          "code": "BRD_SECTION_UNKNOWN",
+          "path": "sections[12]",
+          "severity": "warn",
+          "text": "章节《6.6 供应与可兑现性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+          "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+        },
+        {
+          "code": "BRD_SECTION_UNKNOWN",
+          "path": "sections[1]",
+          "severity": "warn",
+          "text": "章节《1. 文档目的》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+          "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+        },
+        {
+          "code": "BRD_SECTION_UNKNOWN",
+          "path": "sections[7]",
+          "severity": "warn",
+          "text": "章节《6.1 身份连续性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+          "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+        },
+        {
+          "code": "BRD_SECTION_UNKNOWN",
+          "path": "sections[8]",
+          "severity": "warn",
+          "text": "章节《6.2 售前承诺一致性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+          "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+        },
+        {
+          "code": "BRD_SECTION_UNKNOWN",
+          "path": "sections[9]",
+          "severity": "warn",
+          "text": "章节《6.3 预约与履约一致性》有内容，但标题认不出属于需求/角色/场景/规则中的哪一类",
+          "hint": "把标题改成能读懂的类目（例如「业务规则」），或把内容并入对应章节；本阶段不猜它的类别"
+        }
+      ]
+    },
+    {
+      "stage": "B",
+      "state": "failed",
+      "seq": 25,
+      "at": "2026-12-20T14:59:45Z",
+      "promptVersion": "b-2026-12-20-2",
+      "schemaId": "ad-stage-b-output/v1",
+      "modelAttempts": 1,
+      "issues": [
+        {
+          "code": "DESIGN_MODEL_FAILED",
+          "path": "model",
+          "severity": "block",
+          "text": "阶段 B 调用模型失败：调用模型失败（第 1 次尝试，累计 tokens=0）：CLI 模型返回错误（is_error=true; subtype=error_during_execution; result=上游模型网关返回 HTTP 524（A timeout occurred）；Authorization: Bearer [替身注入的测试哨兵凭据-已脱敏] api_key=[替身注入的测试哨兵凭据-已脱敏]）",
+          "hint": "模型网关可用后从本阶段重试；已完成的阶段产物不受影响"
+        }
+      ],
+      "detail": "调用模型失败"
+    }
+  ],
+  "design": {
+    "confirmed": false,
+    "schemaVersion": 2,
+    "requirements": [
+      {
+        "id": "REQ-001",
+        "title": "系统需要支持一个用户从首次接触内容开始，经过留资、售前承接、预约、到店、履约、随…",
+        "text": "系统需要支持一个用户从首次接触内容开始，经过留资、售前承接、预约、到店、履约、随访和复购的连续业务过程。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "2. 业务目标",
+          "anchor": "L9-L9",
+          "quote": "系统需要支持一个用户从首次接触内容开始，经过留资、售前承接、预约、到店、履约、随访和复购的连续业务过程。",
+          "lineStart": 9,
+          "lineEnd": 9
+        }
+      },
+      {
+        "id": "REQ-002",
+        "title": "系统需要让业务人员能够识别用户、承接用户、兑现承诺、记录服务过程，并持续处理复购…",
+        "text": "系统需要让业务人员能够识别用户、承接用户、兑现承诺、记录服务过程，并持续处理复购、客诉和口碑传播。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "2. 业务目标",
+          "anchor": "L11-L11",
+          "quote": "系统需要让业务人员能够识别用户、承接用户、兑现承诺、记录服务过程，并持续处理复购、客诉和口碑传播。",
+          "lineStart": 11,
+          "lineEnd": 11
+        }
+      },
+      {
+        "id": "REQ-003",
+        "title": "系统需要围绕用户旅程组织业务能力，减少因身份断裂、承诺不一致、预约不可履约和服务…",
+        "text": "系统需要围绕用户旅程组织业务能力，减少因身份断裂、承诺不一致、预约不可履约和服务后无人跟进造成的业务损失。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "2. 业务目标",
+          "anchor": "L13-L13",
+          "quote": "系统需要围绕用户旅程组织业务能力，减少因身份断裂、承诺不一致、预约不可履约和服务后无人跟进造成的业务损失。",
+          "lineStart": 13,
+          "lineEnd": 13
+        }
+      },
+      {
+        "id": "REQ-004",
+        "title": "内容触达、投放触点和线索留资",
+        "text": "内容触达、投放触点和线索留资",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务范围",
+          "anchor": "L19-L19",
+          "quote": "- 内容触达、投放触点和线索留资",
+          "lineStart": 19,
+          "lineEnd": 19
+        }
+      },
+      {
+        "id": "REQ-005",
+        "title": "用户身份识别、客户主档和触点归并",
+        "text": "用户身份识别、客户主档和触点归并",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务范围",
+          "anchor": "L20-L20",
+          "quote": "- 用户身份识别、客户主档和触点归并",
+          "lineStart": 20,
+          "lineEnd": 20
+        }
+      },
+      {
+        "id": "REQ-006",
+        "title": "售前咨询、方案承诺和门店接单",
+        "text": "售前咨询、方案承诺和门店接单",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务范围",
+          "anchor": "L21-L21",
+          "quote": "- 售前咨询、方案承诺和门店接单",
+          "lineStart": 21,
+          "lineEnd": 21
+        }
+      },
+      {
+        "id": "REQ-007",
+        "title": "商品、订单、支付、退款和结算",
+        "text": "商品、订单、支付、退款和结算",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务范围",
+          "anchor": "L22-L22",
+          "quote": "- 商品、订单、支付、退款和结算",
+          "lineStart": 22,
+          "lineEnd": 22
+        }
+      },
+      {
+        "id": "REQ-008",
+        "title": "预约、到店、面诊、治疗和服务记录",
+        "text": "预约、到店、面诊、治疗和服务记录",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务范围",
+          "anchor": "L23-L23",
+          "quote": "- 预约、到店、面诊、治疗和服务记录",
+          "lineStart": 23,
+          "lineEnd": 23
+        }
+      },
+      {
+        "id": "REQ-009",
+        "title": "术后随访、问题升级和处理闭环",
+        "text": "术后随访、问题升级和处理闭环",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务范围",
+          "anchor": "L24-L24",
+          "quote": "- 术后随访、问题升级和处理闭环",
+          "lineStart": 24,
+          "lineEnd": 24
+        }
+      },
+      {
+        "id": "REQ-010",
+        "title": "会员权益、跨店核销、活动和复购",
+        "text": "会员权益、跨店核销、活动和复购",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务范围",
+          "anchor": "L25-L25",
+          "quote": "- 会员权益、跨店核销、活动和复购",
+          "lineStart": 25,
+          "lineEnd": 25
+        }
+      },
+      {
+        "id": "REQ-011",
+        "title": "客诉处理、评价管理和口碑内容沉淀",
+        "text": "客诉处理、评价管理和口碑内容沉淀",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务范围",
+          "anchor": "L26-L26",
+          "quote": "- 客诉处理、评价管理和口碑内容沉淀",
+          "lineStart": 26,
+          "lineEnd": 26
+        }
+      },
+      {
+        "id": "REQ-012",
+        "title": "机构资质、服务品项、库存和供应保障",
+        "text": "机构资质、服务品项、库存和供应保障",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务范围",
+          "anchor": "L27-L27",
+          "quote": "- 机构资质、服务品项、库存和供应保障",
+          "lineStart": 27,
+          "lineEnd": 27
+        }
+      },
+      {
+        "id": "REQ-013",
+        "title": "面向经营人员的用户旅程查询和业务任务处理",
+        "text": "面向经营人员的用户旅程查询和业务任务处理",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务范围",
+          "anchor": "L28-L28",
+          "quote": "- 面向经营人员的用户旅程查询和业务任务处理",
+          "lineStart": 28,
+          "lineEnd": 28
+        }
+      },
+      {
+        "id": "REQ-014",
+        "title": "系统应支持从不同渠道识别同一客户，并将客户触点归集到统一客户身份下",
+        "text": "系统应支持从不同渠道识别同一客户，并将客户触点归集到统一客户身份下。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-01 统一客户身份",
+          "anchor": "L96-L96",
+          "quote": "系统应支持从不同渠道识别同一客户，并将客户触点归集到统一客户身份下。",
+          "lineStart": 96,
+          "lineEnd": 96
+        }
+      },
+      {
+        "id": "REQ-015",
+        "title": "系统应允许业务人员查看客户从内容接触、留资、购买、到店、履约到复购的连续记录",
+        "text": "系统应允许业务人员查看客户从内容接触、留资、购买、到店、履约到复购的连续记录。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-01 统一客户身份",
+          "anchor": "L98-L98",
+          "quote": "系统应允许业务人员查看客户从内容接触、留资、购买、到店、履约到复购的连续记录。",
+          "lineStart": 98,
+          "lineEnd": 98
+        }
+      },
+      {
+        "id": "REQ-016",
+        "title": "系统应在身份信息冲突时进入人工确认流程，不得直接覆盖已有客户信息",
+        "text": "系统应在身份信息冲突时进入人工确认流程，不得直接覆盖已有客户信息。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-01 统一客户身份",
+          "anchor": "L100-L100",
+          "quote": "系统应在身份信息冲突时进入人工确认流程，不得直接覆盖已有客户信息。",
+          "lineStart": 100,
+          "lineEnd": 100
+        }
+      },
+      {
+        "id": "REQ-017",
+        "title": "系统应支持记录内容、渠道、活动和客户触点之间的关系",
+        "text": "系统应支持记录内容、渠道、活动和客户触点之间的关系。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-02 内容与触点管理",
+          "anchor": "L104-L104",
+          "quote": "系统应支持记录内容、渠道、活动和客户触点之间的关系。",
+          "lineStart": 104,
+          "lineEnd": 104
+        }
+      },
+      {
+        "id": "REQ-018",
+        "title": "系统应支持对内容进行创建、审核、发布、撤回和版本管理",
+        "text": "系统应支持对内容进行创建、审核、发布、撤回和版本管理。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-02 内容与触点管理",
+          "anchor": "L106-L106",
+          "quote": "系统应支持对内容进行创建、审核、发布、撤回和版本管理。",
+          "lineStart": 106,
+          "lineEnd": 106
+        }
+      },
+      {
+        "id": "REQ-019",
+        "title": "系统应支持线索登记、来源记录、负责人分配、跟进记录和线索状态变更",
+        "text": "系统应支持线索登记、来源记录、负责人分配、跟进记录和线索状态变更。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-03 线索承接",
+          "anchor": "L112-L112",
+          "quote": "系统应支持线索登记、来源记录、负责人分配、跟进记录和线索状态变更。",
+          "lineStart": 112,
+          "lineEnd": 112
+        }
+      },
+      {
+        "id": "REQ-020",
+        "title": "同一渠道来源的重复提交应能够识别，并避免形成无法解释的重复线索",
+        "text": "同一渠道来源的重复提交应能够识别，并避免形成无法解释的重复线索。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-03 线索承接",
+          "anchor": "L114-L114",
+          "quote": "同一渠道来源的重复提交应能够识别，并避免形成无法解释的重复线索。",
+          "lineStart": 114,
+          "lineEnd": 114
+        }
+      },
+      {
+        "id": "REQ-021",
+        "title": "线索需要能够进入售前承接流程，并保留交接过程",
+        "text": "线索需要能够进入售前承接流程，并保留交接过程。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-03 线索承接",
+          "anchor": "L116-L116",
+          "quote": "线索需要能够进入售前承接流程，并保留交接过程。",
+          "lineStart": 116,
+          "lineEnd": 116
+        }
+      },
+      {
+        "id": "REQ-022",
+        "title": "系统应支持创建客户服务方案，并记录服务内容、数量、有效期、适用门店和限制条件",
+        "text": "系统应支持创建客户服务方案，并记录服务内容、数量、有效期、适用门店和限制条件。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-04 售前方案与承诺",
+          "anchor": "L120-L120",
+          "quote": "系统应支持创建客户服务方案，并记录服务内容、数量、有效期、适用门店和限制条件。",
+          "lineStart": 120,
+          "lineEnd": 120
+        }
+      },
+      {
+        "id": "REQ-023",
+        "title": "系统应支持客户确认、管家确认和门店接单前的承诺核对",
+        "text": "系统应支持客户确认、管家确认和门店接单前的承诺核对。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-04 售前方案与承诺",
+          "anchor": "L122-L122",
+          "quote": "系统应支持客户确认、管家确认和门店接单前的承诺核对。",
+          "lineStart": 122,
+          "lineEnd": 122
+        }
+      },
+      {
+        "id": "REQ-024",
+        "title": "承诺内容发生变化时，系统应保留原版本和变更记录",
+        "text": "承诺内容发生变化时，系统应保留原版本和变更记录。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-04 售前方案与承诺",
+          "anchor": "L124-L124",
+          "quote": "承诺内容发生变化时，系统应保留原版本和变更记录。",
+          "lineStart": 124,
+          "lineEnd": 124
+        }
+      },
+      {
+        "id": "REQ-025",
+        "title": "系统应支持商品选择、订单创建、订单状态管理、支付确认和支付结果查询",
+        "text": "系统应支持商品选择、订单创建、订单状态管理、支付确认和支付结果查询。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-05 商品、订单与支付",
+          "anchor": "L128-L128",
+          "quote": "系统应支持商品选择、订单创建、订单状态管理、支付确认和支付结果查询。",
+          "lineStart": 128,
+          "lineEnd": 128
+        }
+      },
+      {
+        "id": "REQ-026",
+        "title": "系统应能够识别重复支付通知，避免重复入账和重复触发后续业务",
+        "text": "系统应能够识别重复支付通知，避免重复入账和重复触发后续业务。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-05 商品、订单与支付",
+          "anchor": "L130-L130",
+          "quote": "系统应能够识别重复支付通知，避免重复入账和重复触发后续业务。",
+          "lineStart": 130,
+          "lineEnd": 130
+        }
+      },
+      {
+        "id": "REQ-027",
+        "title": "退款申请、退款复核和结算处理应保留申请人、处理人、金额、原因和处理结果",
+        "text": "退款申请、退款复核和结算处理应保留申请人、处理人、金额、原因和处理结果。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-05 商品、订单与支付",
+          "anchor": "L132-L132",
+          "quote": "退款申请、退款复核和结算处理应保留申请人、处理人、金额、原因和处理结果。",
+          "lineStart": 132,
+          "lineEnd": 132
+        }
+      },
+      {
+        "id": "REQ-028",
+        "title": "系统应支持统一维护可预约时间、门店、服务人员和可用容量",
+        "text": "系统应支持统一维护可预约时间、门店、服务人员和可用容量。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-06 预约与到店",
+          "anchor": "L136-L136",
+          "quote": "系统应支持统一维护可预约时间、门店、服务人员和可用容量。",
+          "lineStart": 136,
+          "lineEnd": 136
+        }
+      },
+      {
+        "id": "REQ-029",
+        "title": "系统应支持客户预约、改期、取消、爽约和到店登记",
+        "text": "系统应支持客户预约、改期、取消、爽约和到店登记。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-06 预约与到店",
+          "anchor": "L138-L138",
+          "quote": "系统应支持客户预约、改期、取消、爽约和到店登记。",
+          "lineStart": 138,
+          "lineEnd": 138
+        }
+      },
+      {
+        "id": "REQ-030",
+        "title": "同一时间段的并发预约不能超过可用容量",
+        "text": "同一时间段的并发预约不能超过可用容量。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-06 预约与到店",
+          "anchor": "L140-L140",
+          "quote": "同一时间段的并发预约不能超过可用容量。",
+          "lineStart": 140,
+          "lineEnd": 140
+        }
+      },
+      {
+        "id": "REQ-031",
+        "title": "到店登记应关联已有客户身份，不应重复创建客户档案",
+        "text": "到店登记应关联已有客户身份，不应重复创建客户档案。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-06 预约与到店",
+          "anchor": "L142-L142",
+          "quote": "到店登记应关联已有客户身份，不应重复创建客户档案。",
+          "lineStart": 142,
+          "lineEnd": 142
+        }
+      },
+      {
+        "id": "REQ-032",
+        "title": "系统应支持记录面诊结论、服务方案、执行人员、使用物料和服务过程",
+        "text": "系统应支持记录面诊结论、服务方案、执行人员、使用物料和服务过程。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-07 面诊与履约记录",
+          "anchor": "L146-L146",
+          "quote": "系统应支持记录面诊结论、服务方案、执行人员、使用物料和服务过程。",
+          "lineStart": 146,
+          "lineEnd": 146
+        }
+      },
+      {
+        "id": "REQ-033",
+        "title": "服务开始前应检查机构、人员、项目和物料是否满足业务条件",
+        "text": "服务开始前应检查机构、人员、项目和物料是否满足业务条件。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-07 面诊与履约记录",
+          "anchor": "L148-L148",
+          "quote": "服务开始前应检查机构、人员、项目和物料是否满足业务条件。",
+          "lineStart": 148,
+          "lineEnd": 148
+        }
+      },
+      {
+        "id": "REQ-034",
+        "title": "系统应支持记录服务前后必要的客户资料，并按授权范围控制访问",
+        "text": "系统应支持记录服务前后必要的客户资料，并按授权范围控制访问。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-07 面诊与履约记录",
+          "anchor": "L150-L150",
+          "quote": "系统应支持记录服务前后必要的客户资料，并按授权范围控制访问。",
+          "lineStart": 150,
+          "lineEnd": 150
+        }
+      },
+      {
+        "id": "REQ-035",
+        "title": "系统应按服务项目和客户情况生成随访事项",
+        "text": "系统应按服务项目和客户情况生成随访事项。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-08 随访与问题闭环",
+          "anchor": "L154-L154",
+          "quote": "系统应按服务项目和客户情况生成随访事项。",
+          "lineStart": 154,
+          "lineEnd": 154
+        }
+      },
+      {
+        "id": "REQ-036",
+        "title": "系统应支持记录计划时间、执行人员、客户反馈、风险等级、升级对象和处理证据",
+        "text": "系统应支持记录计划时间、执行人员、客户反馈、风险等级、升级对象和处理证据。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-08 随访与问题闭环",
+          "anchor": "L156-L156",
+          "quote": "系统应支持记录计划时间、执行人员、客户反馈、风险等级、升级对象和处理证据。",
+          "lineStart": 156,
+          "lineEnd": 156
+        }
+      },
+      {
+        "id": "REQ-037",
+        "title": "高风险问题必须经过指定人员处理，满足关闭条件后才能完成随访事项",
+        "text": "高风险问题必须经过指定人员处理，满足关闭条件后才能完成随访事项。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-08 随访与问题闭环",
+          "anchor": "L158-L158",
+          "quote": "高风险问题必须经过指定人员处理，满足关闭条件后才能完成随访事项。",
+          "lineStart": 158,
+          "lineEnd": 158
+        }
+      },
+      {
+        "id": "REQ-038",
+        "title": "系统应支持会员账户、权益发放、权益使用、权益调整和权益过期管理",
+        "text": "系统应支持会员账户、权益发放、权益使用、权益调整和权益过期管理。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-09 会员权益与复购",
+          "anchor": "L162-L162",
+          "quote": "系统应支持会员账户、权益发放、权益使用、权益调整和权益过期管理。",
+          "lineStart": 162,
+          "lineEnd": 162
+        }
+      },
+      {
+        "id": "REQ-039",
+        "title": "系统应支持客户在允许范围内跨店使用权益，并记录使用门店和业务依据",
+        "text": "系统应支持客户在允许范围内跨店使用权益，并记录使用门店和业务依据。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-09 会员权益与复购",
+          "anchor": "L164-L164",
+          "quote": "系统应支持客户在允许范围内跨店使用权益，并记录使用门店和业务依据。",
+          "lineStart": 164,
+          "lineEnd": 164
+        }
+      },
+      {
+        "id": "REQ-040",
+        "title": "系统应支持活动参与、复购机会识别和客户召回",
+        "text": "系统应支持活动参与、复购机会识别和客户召回。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-09 会员权益与复购",
+          "anchor": "L166-L166",
+          "quote": "系统应支持活动参与、复购机会识别和客户召回。",
+          "lineStart": 166,
+          "lineEnd": 166
+        }
+      },
+      {
+        "id": "REQ-041",
+        "title": "系统应支持客诉登记、分级、分派、升级、处理和关闭",
+        "text": "系统应支持客诉登记、分级、分派、升级、处理和关闭。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-10 客诉与评价",
+          "anchor": "L170-L170",
+          "quote": "系统应支持客诉登记、分级、分派、升级、处理和关闭。",
+          "lineStart": 170,
+          "lineEnd": 170
+        }
+      },
+      {
+        "id": "REQ-042",
+        "title": "系统应支持客户评价提交、审核和授权管理",
+        "text": "系统应支持客户评价提交、审核和授权管理。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-10 客诉与评价",
+          "anchor": "L172-L172",
+          "quote": "系统应支持客户评价提交、审核和授权管理。",
+          "lineStart": 172,
+          "lineEnd": 172
+        }
+      },
+      {
+        "id": "REQ-043",
+        "title": "系统应支持维护机构、人员、服务项目、资质、供应品项和库存信息",
+        "text": "系统应支持维护机构、人员、服务项目、资质、供应品项和库存信息。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-11 机构与供应保障",
+          "anchor": "L178-L178",
+          "quote": "系统应支持维护机构、人员、服务项目、资质、供应品项和库存信息。",
+          "lineStart": 178,
+          "lineEnd": 178
+        }
+      },
+      {
+        "id": "REQ-044",
+        "title": "系统应能够根据有效资质、服务条件和库存情况判断服务是否可以销售或执行",
+        "text": "系统应能够根据有效资质、服务条件和库存情况判断服务是否可以销售或执行。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-11 机构与供应保障",
+          "anchor": "L180-L180",
+          "quote": "系统应能够根据有效资质、服务条件和库存情况判断服务是否可以销售或执行。",
+          "lineStart": 180,
+          "lineEnd": 180
+        }
+      },
+      {
+        "id": "REQ-045",
+        "title": "系统应支持采购、入库、预留、消耗和库存调整的过程记录",
+        "text": "系统应支持采购、入库、预留、消耗和库存调整的过程记录。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-11 机构与供应保障",
+          "anchor": "L182-L182",
+          "quote": "系统应支持采购、入库、预留、消耗和库存调整的过程记录。",
+          "lineStart": 182,
+          "lineEnd": 182
+        }
+      },
+      {
+        "id": "REQ-046",
+        "title": "系统应根据客户旅程和业务状态生成待处理任务，并将任务分配给对应角色",
+        "text": "系统应根据客户旅程和业务状态生成待处理任务，并将任务分配给对应角色。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-12 业务任务与查询",
+          "anchor": "L186-L186",
+          "quote": "系统应根据客户旅程和业务状态生成待处理任务，并将任务分配给对应角色。",
+          "lineStart": 186,
+          "lineEnd": 186
+        }
+      },
+      {
+        "id": "REQ-047",
+        "title": "业务人员应能够按照客户、门店、服务、订单、任务和问题查看业务过程",
+        "text": "业务人员应能够按照客户、门店、服务、订单、任务和问题查看业务过程。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-12 业务任务与查询",
+          "anchor": "L188-L188",
+          "quote": "业务人员应能够按照客户、门店、服务、订单、任务和问题查看业务过程。",
+          "lineStart": 188,
+          "lineEnd": 188
+        }
+      },
+      {
+        "id": "REQ-048",
+        "title": "系统应支持查看业务对象的当前状态、历史变化和处理责任人",
+        "text": "系统应支持查看业务对象的当前状态、历史变化和处理责任人。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-12 业务任务与查询",
+          "anchor": "L190-L190",
+          "quote": "系统应支持查看业务对象的当前状态、历史变化和处理责任人。",
+          "lineStart": 190,
+          "lineEnd": 190
+        }
+      },
+      {
+        "id": "REQ-049",
+        "title": "系统上线后，业务人员应能够围绕一个客户回答以下问题：",
+        "text": "系统上线后，业务人员应能够围绕一个客户回答以下问题：",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "9. 业务验收目标",
+          "anchor": "L207-L207",
+          "quote": "系统上线后，业务人员应能够围绕一个客户回答以下问题：",
+          "lineStart": 207,
+          "lineEnd": 207
+        }
+      },
+      {
+        "id": "REQ-050",
+        "title": "客户从哪里接触到服务内容",
+        "text": "客户从哪里接触到服务内容？",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "9. 业务验收目标",
+          "anchor": "L209-L209",
+          "quote": "- 客户从哪里接触到服务内容？",
+          "lineStart": 209,
+          "lineEnd": 209
+        }
+      },
+      {
+        "id": "REQ-051",
+        "title": "客户留下过哪些信息",
+        "text": "客户留下过哪些信息？",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "9. 业务验收目标",
+          "anchor": "L210-L210",
+          "quote": "- 客户留下过哪些信息？",
+          "lineStart": 210,
+          "lineEnd": 210
+        }
+      },
+      {
+        "id": "REQ-052",
+        "title": "谁负责跟进，跟进到了哪一步",
+        "text": "谁负责跟进，跟进到了哪一步？",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "9. 业务验收目标",
+          "anchor": "L211-L211",
+          "quote": "- 谁负责跟进，跟进到了哪一步？",
+          "lineStart": 211,
+          "lineEnd": 211
+        }
+      },
+      {
+        "id": "REQ-053",
+        "title": "向客户承诺了什么",
+        "text": "向客户承诺了什么？",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "9. 业务验收目标",
+          "anchor": "L212-L212",
+          "quote": "- 向客户承诺了什么？",
+          "lineStart": 212,
+          "lineEnd": 212
+        }
+      },
+      {
+        "id": "REQ-054",
+        "title": "客户购买和使用了什么服务",
+        "text": "客户购买和使用了什么服务？",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "9. 业务验收目标",
+          "anchor": "L213-L213",
+          "quote": "- 客户购买和使用了什么服务？",
+          "lineStart": 213,
+          "lineEnd": 213
+        }
+      },
+      {
+        "id": "REQ-055",
+        "title": "客户是否顺利预约、到店和完成履约",
+        "text": "客户是否顺利预约、到店和完成履约？",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "9. 业务验收目标",
+          "anchor": "L214-L214",
+          "quote": "- 客户是否顺利预约、到店和完成履约？",
+          "lineStart": 214,
+          "lineEnd": 214
+        }
+      },
+      {
+        "id": "REQ-056",
+        "title": "服务后是否按要求完成随访",
+        "text": "服务后是否按要求完成随访？",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "9. 业务验收目标",
+          "anchor": "L215-L215",
+          "quote": "- 服务后是否按要求完成随访？",
+          "lineStart": 215,
+          "lineEnd": 215
+        }
+      },
+      {
+        "id": "REQ-057",
+        "title": "当前是否存在未解决的问题",
+        "text": "当前是否存在未解决的问题？",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "9. 业务验收目标",
+          "anchor": "L216-L216",
+          "quote": "- 当前是否存在未解决的问题？",
+          "lineStart": 216,
+          "lineEnd": 216
+        }
+      },
+      {
+        "id": "REQ-058",
+        "title": "客户还可以使用哪些权益，是否可能再次购买",
+        "text": "客户还可以使用哪些权益，是否可能再次购买？",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "9. 业务验收目标",
+          "anchor": "L217-L217",
+          "quote": "- 客户还可以使用哪些权益，是否可能再次购买？",
+          "lineStart": 217,
+          "lineEnd": 217
+        }
+      },
+      {
+        "id": "REQ-059",
+        "title": "哪些内容和评价可以在授权范围内继续使用",
+        "text": "哪些内容和评价可以在授权范围内继续使用？",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "9. 业务验收目标",
+          "anchor": "L218-L218",
+          "quote": "- 哪些内容和评价可以在授权范围内继续使用？",
+          "lineStart": 218,
+          "lineEnd": 218
+        }
+      }
+    ],
+    "actors": [
+      {
+        "id": "ACT-001",
+        "name": "客户",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 用户与业务角色",
+          "anchor": "L32-L32",
+          "quote": "- **客户**：接收内容、提交信息、购买服务、到店接受服务、参与复购和评价。",
+          "lineStart": 32,
+          "lineEnd": 32
+        }
+      },
+      {
+        "id": "ACT-002",
+        "name": "市场与内容人员",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 用户与业务角色",
+          "anchor": "L33-L33",
+          "quote": "- **市场与内容人员**：管理内容和投放触点，承接线索来源和内容效果。",
+          "lineStart": 33,
+          "lineEnd": 33
+        }
+      },
+      {
+        "id": "ACT-003",
+        "name": "售前管家",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 用户与业务角色",
+          "anchor": "L34-L34",
+          "quote": "- **售前管家**：跟进客户、记录沟通、确认服务方案和维护客户承诺。",
+          "lineStart": 34,
+          "lineEnd": 34
+        }
+      },
+      {
+        "id": "ACT-004",
+        "name": "门店人员",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 用户与业务角色",
+          "anchor": "L35-L35",
+          "quote": "- **门店人员**：处理预约、到店、面诊、治疗和服务后的客户沟通。",
+          "lineStart": 35,
+          "lineEnd": 35
+        }
+      },
+      {
+        "id": "ACT-005",
+        "name": "会员与客服人员",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 用户与业务角色",
+          "anchor": "L36-L36",
+          "quote": "- **会员与客服人员**：管理权益、复购、召回、客诉和评价。",
+          "lineStart": 36,
+          "lineEnd": 36
+        }
+      },
+      {
+        "id": "ACT-006",
+        "name": "供应链与机构人员",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 用户与业务角色",
+          "anchor": "L37-L37",
+          "quote": "- **供应链与机构人员**：维护机构、资质、服务品项、库存和可兑现条件。",
+          "lineStart": 37,
+          "lineEnd": 37
+        }
+      },
+      {
+        "id": "ACT-007",
+        "name": "平台运营人员",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 用户与业务角色",
+          "anchor": "L38-L38",
+          "quote": "- **平台运营人员**：管理业务规则、任务、内容、品项和全局业务视图。",
+          "lineStart": 38,
+          "lineEnd": 38
+        }
+      },
+      {
+        "id": "ACT-008",
+        "name": "财务人员",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 用户与业务角色",
+          "anchor": "L39-L39",
+          "quote": "- **财务人员**：处理支付、退款、结算和相关复核业务。",
+          "lineStart": 39,
+          "lineEnd": 39
+        }
+      }
+    ],
+    "scenarios": [
+      {
+        "id": "SCN-001",
+        "name": "认知",
+        "goal": "认知：客户接触品牌和服务内容。",
+        "actorIds": [
+          "ACT-001"
+        ],
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 用户业务旅程",
+          "anchor": "L43-L43",
+          "quote": "1. 认知：客户接触品牌和服务内容。",
+          "lineStart": 43,
+          "lineEnd": 43
+        }
+      },
+      {
+        "id": "SCN-002",
+        "name": "种草",
+        "goal": "种草：客户了解项目、案例、评价和服务信息。",
+        "actorIds": [
+          "ACT-001"
+        ],
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 用户业务旅程",
+          "anchor": "L44-L44",
+          "quote": "2. 种草：客户了解项目、案例、评价和服务信息。",
+          "lineStart": 44,
+          "lineEnd": 44
+        }
+      },
+      {
+        "id": "SCN-003",
+        "name": "留资",
+        "goal": "留资：客户留下可联系信息并形成待跟进事项。",
+        "actorIds": [
+          "ACT-001"
+        ],
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 用户业务旅程",
+          "anchor": "L45-L45",
+          "quote": "3. 留资：客户留下可联系信息并形成待跟进事项。",
+          "lineStart": 45,
+          "lineEnd": 45
+        }
+      },
+      {
+        "id": "SCN-004",
+        "name": "售前承接",
+        "goal": "售前承接：业务人员了解需求并形成服务方案。",
+        "requirementIds": [
+          "REQ-001",
+          "REQ-021"
+        ],
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 用户业务旅程",
+          "anchor": "L46-L46",
+          "quote": "4. 售前承接：业务人员了解需求并形成服务方案。",
+          "lineStart": 46,
+          "lineEnd": 46
+        }
+      },
+      {
+        "id": "SCN-005",
+        "name": "预约",
+        "goal": "预约：客户选择时间、门店和服务项目。",
+        "actorIds": [
+          "ACT-001"
+        ],
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 用户业务旅程",
+          "anchor": "L47-L47",
+          "quote": "5. 预约：客户选择时间、门店和服务项目。",
+          "lineStart": 47,
+          "lineEnd": 47
+        }
+      },
+      {
+        "id": "SCN-006",
+        "name": "到店面诊",
+        "goal": "到店面诊：门店识别客户并完成接诊。",
+        "actorIds": [
+          "ACT-001"
+        ],
+        "requirementIds": [
+          "REQ-008"
+        ],
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 用户业务旅程",
+          "anchor": "L48-L48",
+          "quote": "6. 到店面诊：门店识别客户并完成接诊。",
+          "lineStart": 48,
+          "lineEnd": 48
+        }
+      },
+      {
+        "id": "SCN-007",
+        "name": "履约治疗",
+        "goal": "履约治疗：按照确认的方案提供服务并记录过程。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 用户业务旅程",
+          "anchor": "L49-L49",
+          "quote": "7. 履约治疗：按照确认的方案提供服务并记录过程。",
+          "lineStart": 49,
+          "lineEnd": 49
+        }
+      },
+      {
+        "id": "SCN-008",
+        "name": "术后随访",
+        "goal": "术后随访：按服务项目跟进客户状态，处理异常问题。",
+        "actorIds": [
+          "ACT-001"
+        ],
+        "requirementIds": [
+          "REQ-009"
+        ],
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 用户业务旅程",
+          "anchor": "L50-L50",
+          "quote": "8. 术后随访：按服务项目跟进客户状态，处理异常问题。",
+          "lineStart": 50,
+          "lineEnd": 50
+        }
+      },
+      {
+        "id": "SCN-009",
+        "name": "复购会员",
+        "goal": "复购会员：客户使用权益、参与活动并再次购买服务。",
+        "actorIds": [
+          "ACT-001"
+        ],
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 用户业务旅程",
+          "anchor": "L51-L51",
+          "quote": "9. 复购会员：客户使用权益、参与活动并再次购买服务。",
+          "lineStart": 51,
+          "lineEnd": 51
+        }
+      },
+      {
+        "id": "SCN-010",
+        "name": "口碑裂变",
+        "goal": "口碑裂变：经客户授权的评价和案例可以继续服务于内容传播。",
+        "actorIds": [
+          "ACT-001"
+        ],
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 用户业务旅程",
+          "anchor": "L52-L52",
+          "quote": "10. 口碑裂变：经客户授权的评价和案例可以继续服务于内容传播。",
+          "lineStart": 52,
+          "lineEnd": 52
+        }
+      }
+    ],
+    "businessRules": [
+      {
+        "id": "RUL-001",
+        "statement": "一个客户在系统中应有可持续识别的统一身份。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "8. 业务规则",
+          "anchor": "L194-L194",
+          "quote": "- 一个客户在系统中应有可持续识别的统一身份。",
+          "lineStart": 194,
+          "lineEnd": 194
+        }
+      },
+      {
+        "id": "RUL-002",
+        "statement": "每类核心业务对象应有明确的业务负责方。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "8. 业务规则",
+          "anchor": "L195-L195",
+          "quote": "- 每类核心业务对象应有明确的业务负责方。",
+          "lineStart": 195,
+          "lineEnd": 195
+        }
+      },
+      {
+        "id": "RUL-003",
+        "statement": "跨业务域协作必须保留交接事实和处理结果。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "8. 业务规则",
+          "anchor": "L196-L196",
+          "quote": "- 跨业务域协作必须保留交接事实和处理结果。",
+          "lineStart": 196,
+          "lineEnd": 196
+        }
+      },
+      {
+        "id": "RUL-004",
+        "statement": "业务人员只能在授权范围内查看和处理客户信息。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "8. 业务规则",
+          "anchor": "L197-L197",
+          "quote": "- 业务人员只能在授权范围内查看和处理客户信息。",
+          "lineStart": 197,
+          "lineEnd": 197
+        }
+      },
+      {
+        "id": "RUL-005",
+        "statement": "重复请求不能导致重复扣款、重复扣减权益或重复创建履约事项。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "8. 业务规则",
+          "anchor": "L198-L198",
+          "quote": "- 重复请求不能导致重复扣款、重复扣减权益或重复创建履约事项。",
+          "lineStart": 198,
+          "lineEnd": 198
+        }
+      },
+      {
+        "id": "RUL-006",
+        "statement": "退款金额不能超过可退款金额，申请和复核职责应分离。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "8. 业务规则",
+          "anchor": "L199-L199",
+          "quote": "- 退款金额不能超过可退款金额，申请和复核职责应分离。",
+          "lineStart": 199,
+          "lineEnd": 199
+        }
+      },
+      {
+        "id": "RUL-007",
+        "statement": "预约容量不能被并发操作突破。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "8. 业务规则",
+          "anchor": "L200-L200",
+          "quote": "- 预约容量不能被并发操作突破。",
+          "lineStart": 200,
+          "lineEnd": 200
+        }
+      },
+      {
+        "id": "RUL-008",
+        "statement": "资质、服务条件或物料不满足时，不能开始对应履约。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "8. 业务规则",
+          "anchor": "L201-L201",
+          "quote": "- 资质、服务条件或物料不满足时，不能开始对应履约。",
+          "lineStart": 201,
+          "lineEnd": 201
+        }
+      },
+      {
+        "id": "RUL-009",
+        "statement": "客诉和随访事项只有满足关闭条件后才能结束。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "8. 业务规则",
+          "anchor": "L202-L202",
+          "quote": "- 客诉和随访事项只有满足关闭条件后才能结束。",
+          "lineStart": 202,
+          "lineEnd": 202
+        }
+      },
+      {
+        "id": "RUL-010",
+        "statement": "客户未授权的身份、照片、评价和案例不能用于对外传播。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "8. 业务规则",
+          "anchor": "L203-L203",
+          "quote": "- 客户未授权的身份、照片、评价和案例不能用于对外传播。",
+          "lineStart": 203,
+          "lineEnd": 203
+        }
+      }
+    ],
+    "openQuestions": [
+      {
+        "id": "OQ-001",
+        "question": "第 98 行的动作句里出现执行者「业务人员」，但角色章节没有登记它。请确认它是不是角色、名称是什么、拥有什么权限范围；未确认前不把它当作权限主体。",
+        "provenance": "open_question",
+        "decisionStatus": "open",
+        "source": {
+          "anchor": "L98-L98",
+          "lineStart": 98,
+          "lineEnd": 98
+        }
+      },
+      {
+        "id": "OQ-002",
+        "question": "材料提到验收/审批（第 106 行），但没有说明谁有验收权。请确认验收角色及其权限范围。",
+        "provenance": "open_question",
+        "decisionStatus": "open",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-02 内容与触点管理",
+          "anchor": "L106-L106",
+          "lineStart": 106,
+          "lineEnd": 106
+        }
+      },
+      {
+        "id": "OQ-003",
+        "question": "材料提到验收/审批（第 132 行），但没有说明谁有验收权。请确认验收角色及其权限范围。",
+        "provenance": "open_question",
+        "decisionStatus": "open",
+        "source": {
+          "file": "v0.1",
+          "section": "BR-05 商品、订单与支付",
+          "anchor": "L132-L132",
+          "lineStart": 132,
+          "lineEnd": 132
+        }
+      }
+    ]
+  },
+  "issues": [
+    {
+      "code": "DESIGN_MODEL_FAILED",
+      "path": "model",
+      "severity": "block",
+      "text": "阶段 B 调用模型失败：调用模型失败（第 1 次尝试，累计 tokens=0）：CLI 模型返回错误（is_error=true; subtype=error_during_execution; result=上游模型网关返回 HTTP 524（A timeout occurred）；Authorization: Bearer [替身注入的测试哨兵凭据-已脱敏] api_key=[替身注入的测试哨兵凭据-已脱敏]）",
+      "hint": "模型网关可用后从本阶段重试；已完成的阶段产物不受影响"
+    }
+  ],
+  "detail": "调用模型失败",
+  "finishedAt": "2026-12-20T14:59:45Z"
+}

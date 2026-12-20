@@ -1,0 +1,23 @@
+{
+  "artifact": "ad",
+  "blocking": [],
+  "confirmed": false,
+  "etag": "1.0.2@823508da7e11#1",
+  "issues": [
+    {
+      "code": "AT_HIGH_RISK_UNCOVERED",
+      "path": "acceptanceScenarios",
+      "severity": "warn",
+      "text": "高风险类别「权限 / 租户隔离」有缺口：设计涉及权限或租户隔离，但没有任何验收场景断言越权 / 越界访问的结果",
+      "hint": "补一条覆盖该风险的验收场景，或在 atWaivers 里写明这一类不适用的理由"
+    },
+    {
+      "code": "AT_HIGH_RISK_UNCOVERED",
+      "path": "businessRules[4]",
+      "severity": "warn",
+      "text": "高风险类别「幂等 / 重复提交」有缺口：业务规则 RUL-005 涉及幂等或重复提交，但没有任何验收场景覆盖",
+      "hint": "补一条覆盖该风险的验收场景，或在 atWaivers 里写明这一类不适用的理由"
+    }
+  ],
+  "version": "1.0.2"
+}

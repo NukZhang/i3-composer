@@ -1,0 +1,7 @@
+2026/12/20 23:03:48 INFO 平台员工模型后端 backend=cli model=claude-code
+2026/12/20 23:03:48 INFO workflow worker 启动 grpc=127.0.0.1:50081 workflow=il4iie-real
+INFO: 2026/12/20 23:03:48 connecting work item listener stream
+2026/12/20 23:03:48 INFO BFF 监听 addr=:18181 stateStore=statestore workflowComponent=dapr
+INFO: 2026/12/20 23:03:48 starting background processor
+2026/12/20 23:03:49 INFO 启动自检通过 workflow=il4iie-real probe=i3-probe app-id=il4iie-real
+2026/12/20 23:03:49 INFO pubsub 投递地址 detail="sidecar 的 app-port=18181，与本实例一致"
