@@ -1,0 +1,53 @@
+{
+  "base": "http://127.0.0.1:18163",
+  "brdSha256": "08583066a668fbd54b8cfb9f4adaddd07dcbfb22c44999f7fec4d16300f7ccdb",
+  "brdDigestExpected": "sha256:08583066a668fbd54b8cfb9f4adaddd07dcbfb22c44999f7fec4d16300f7ccdb",
+  "brdBytes": 40920,
+  "steps": {
+    "role": {
+      "status": 200
+    }
+  },
+  "project": {
+    "id": "p0bfd",
+    "name": "GinSpace园区盲测-mxvjra7v"
+  },
+  "brd": {
+    "version": "v0.1",
+    "sha256": "08583066a668fbd54b8cfb9f4adaddd07dcbfb22c44999f7fec4d16300f7ccdb",
+    "digestExpected": "sha256:08583066a668fbd54b8cfb9f4adaddd07dcbfb22c44999f7fec4d16300f7ccdb",
+    "confirmStatus": 200
+  },
+  "unit": {
+    "id": "gs-park-core"
+  },
+  "case": {
+    "registerStatus": 201,
+    "response": {
+      "blind": true,
+      "brdDigest": "sha256:08583066a668fbd54b8cfb9f4adaddd07dcbfb22c44999f7fec4d16300f7ccdb",
+      "etag": "cases#1",
+      "id": "ginspace-park-v1",
+      "kind": "blind",
+      "tuned": false,
+      "unit": "gs-park-core",
+      "version": 1
+    },
+    "digestMatch": true,
+    "blind": true
+  },
+  "caseView": {
+    "unit": "gs-park-core",
+    "etag": "cases#1",
+    "casesCount": 1,
+    "firstCase": {
+      "blind": true,
+      "tuned": false,
+      "tunedKnown": true,
+      "brdDigest": "sha256:08583066a668fbd54b8cfb9f4adaddd07dcbfb22c44999f7fec4d16300f7ccdb",
+      "sealedDigest": "sha256:877e40a0bc2096117f45b11672a72e6128a64fb721f95c96eae17e2a56030077",
+      "version": 1,
+      "validate": []
+    }
+  }
+}

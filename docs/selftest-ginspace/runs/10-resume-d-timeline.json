@@ -1,0 +1,102 @@
+[
+  {
+    "at": "2026-12-20T08:05:01.162Z",
+    "elapsedMs": 12,
+    "state": "blocked",
+    "stage": "D",
+    "stages": [
+      {
+        "stage": "A",
+        "state": "finished",
+        "seq": 58,
+        "issues": []
+      },
+      {
+        "stage": "B",
+        "state": "finished",
+        "seq": 59,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 71174,
+        "issues": []
+      },
+      {
+        "stage": "C",
+        "state": "failed",
+        "seq": 60,
+        "issues": [
+          "DESIGN_MODEL_FAILED:阶段 C 调用模型失败：模型回答不是合法 JSON"
+        ]
+      },
+      {
+        "stage": "C",
+        "state": "finished",
+        "seq": 62,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 205802,
+        "issues": []
+      },
+      {
+        "stage": "D",
+        "state": "failed",
+        "seq": 63,
+        "issues": [
+          "DESIGN_MODEL_FAILED:阶段 D 调用模型失败：模型回答不是合法 JSON"
+        ]
+      }
+    ]
+  },
+  {
+    "at": "2026-12-20T08:06:49.954Z",
+    "elapsedMs": 108803,
+    "state": "blocked",
+    "stage": "D",
+    "stages": [
+      {
+        "stage": "A",
+        "state": "finished",
+        "seq": 58,
+        "issues": []
+      },
+      {
+        "stage": "B",
+        "state": "finished",
+        "seq": 59,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 71174,
+        "issues": []
+      },
+      {
+        "stage": "C",
+        "state": "failed",
+        "seq": 60,
+        "issues": [
+          "DESIGN_MODEL_FAILED:阶段 C 调用模型失败：模型回答不是合法 JSON"
+        ]
+      },
+      {
+        "stage": "C",
+        "state": "finished",
+        "seq": 62,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 205802,
+        "issues": []
+      },
+      {
+        "stage": "D",
+        "state": "failed",
+        "seq": 63,
+        "issues": [
+          "DESIGN_MODEL_FAILED:阶段 D 调用模型失败：模型回答不是合法 JSON"
+        ]
+      },
+      {
+        "stage": "D",
+        "state": "failed",
+        "seq": 65,
+        "issues": [
+          "DESIGN_MODEL_FAILED:阶段 D 调用模型失败：模型回答不是合法 JSON"
+        ]
+      }
+    ]
+  }
+]

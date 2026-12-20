@@ -1,0 +1,15 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/projects/p0bfd/brd/versions/v0.1/confirm"
+  },
+  "status": 200,
+  "body": {
+    "proj": "p0bfd",
+    "reason": "",
+    "reviewVerdict": "",
+    "reviewed": false,
+    "st": "accepted",
+    "v": "v0.1"
+  }
+}

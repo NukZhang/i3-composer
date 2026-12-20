@@ -1,0 +1,123 @@
+{
+  "runId": "adrun-bf606bae3e77",
+  "state": "blocked",
+  "stage": "D",
+  "detail": "调用模型失败",
+  "finishedAt": "2026-12-20T08:06:49Z",
+  "runModel": "claude-code",
+  "brdDigest": "sha256:08583066a668fbd54b8cfb9f4adaddd07dcbfb22c44999f7fec4d16300f7ccdb",
+  "stages": [
+    {
+      "stage": "A",
+      "state": "finished",
+      "seq": 58,
+      "at": "2026-12-20T07:51:10Z"
+    },
+    {
+      "stage": "B",
+      "state": "finished",
+      "seq": 59,
+      "at": "2026-12-20T07:52:15Z",
+      "model": "deepseek-v4.1-flash[1m]",
+      "tokens": 71174
+    },
+    {
+      "stage": "C",
+      "state": "failed",
+      "seq": 60,
+      "at": "2026-12-20T07:54:58Z",
+      "issues": [
+        {
+          "code": "DESIGN_MODEL_FAILED",
+          "path": "model",
+          "severity": "block",
+          "text": "阶段 C 调用模型失败：模型回答不是合法 JSON",
+          "hint": "模型网关可用后从本阶段重试；已完成的阶段产物不受影响"
+        }
+      ]
+    },
+    {
+      "stage": "C",
+      "state": "finished",
+      "seq": 62,
+      "at": "2026-12-20T08:00:13Z",
+      "model": "deepseek-v4.1-flash[1m]",
+      "tokens": 205802
+    },
+    {
+      "stage": "D",
+      "state": "failed",
+      "seq": 63,
+      "at": "2026-12-20T08:03:22Z",
+      "issues": [
+        {
+          "code": "DESIGN_MODEL_FAILED",
+          "path": "model",
+          "severity": "block",
+          "text": "阶段 D 调用模型失败：模型回答不是合法 JSON",
+          "hint": "模型网关可用后从本阶段重试；已完成的阶段产物不受影响"
+        }
+      ]
+    },
+    {
+      "stage": "D",
+      "state": "failed",
+      "seq": 65,
+      "at": "2026-12-20T08:06:49Z",
+      "issues": [
+        {
+          "code": "DESIGN_MODEL_FAILED",
+          "path": "model",
+          "severity": "block",
+          "text": "阶段 D 调用模型失败：模型回答不是合法 JSON",
+          "hint": "模型网关可用后从本阶段重试；已完成的阶段产物不受影响"
+        }
+      ]
+    }
+  ],
+  "hasDesign": true,
+  "caseView": {
+    "status": 200,
+    "cases": [
+      {
+        "id": "ginspace-park-v1",
+        "kind": "blind",
+        "blind": true,
+        "tuned": false,
+        "tunedKnown": true,
+        "brdDigest": "sha256:08583066a668fbd54b8cfb9f4adaddd07dcbfb22c44999f7fec4d16300f7ccdb",
+        "sealedDigest": "sha256:877e40a0bc2096117f45b11672a72e6128a64fb721f95c96eae17e2a56030077",
+        "version": 1,
+        "trace": {
+          "caseId": "ginspace-park-v1",
+          "caseVersion": 0,
+          "versionKnown": false,
+          "rounds": [],
+          "firstScore": 0,
+          "firstScoreKnown": false,
+          "revised": [],
+          "latestScore": 0,
+          "latestScoreKnown": false,
+          "clarifications": 0,
+          "clarificationsKnown": false,
+          "interventions": 0,
+          "defects": [],
+          "rework": 0,
+          "regression": false,
+          "regressionRounds": [],
+          "blind": "unknown",
+          "blindNote": "这个案例还没有评测记录",
+          "unknown": [
+            "rounds",
+            "firstScore",
+            "revised",
+            "latestScore",
+            "clarifications"
+          ],
+          "summary": "判不了：案例 ginspace-park-v1 还没有评测记录"
+        },
+        "validate": []
+      }
+    ]
+  }
+}

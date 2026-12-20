@@ -1,0 +1,12 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/role",
+    "body": {
+      "role": "PA"
+    }
+  },
+  "status": 200,
+  "body": "{\"acts\":[\"brd\",\"prd\",\"backlog\",\"lockBacklogInputs\",\"generateBacklog\",\"runBacklog\",\"answerBacklogConflict\",\"acceptAT\",\"pbc\",\"store\",\"acceptProto\",\"build\",\"test\",\"deploy\",\"config\",\"tag\",\"view\",\"readAgentSession\",\"sendAgentSession\",\"decideDecision\",\"proposeRule\",\"activateRule\",\"rollbackRule\"],\"name\":\"PA 产品\",\"role\":\"PA\",\"signed\":true}\n",
+  "cookie": "i3_sess=UEE.e000c14a093169fd71d8441b93c6e4d0cdd86ca328a19a99bd76921822d7b892; Path=/; Max-Age=86400; HttpOnly; SameSite=Lax"
+}

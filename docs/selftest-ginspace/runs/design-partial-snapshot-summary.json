@@ -1,0 +1,571 @@
+{
+  "requirements": 26,
+  "actors": 8,
+  "scenarios": 13,
+  "businessRules": 64,
+  "openQuestions": [
+    {
+      "id": "OQ-001",
+      "question": "Q2 技改预算数据来源待确认；当前默认在平台内维护并标注来源，预算执行率可信度受影响。"
+    },
+    {
+      "id": "OQ-002",
+      "question": "Q5 作业票种范围待确认；当前默认覆盖八类票种，未覆盖票种走线下并标注。"
+    },
+    {
+      "id": "OQ-003",
+      "question": "Q9 工单 SLA 四节点具体时限待确认；园区版给出五类可配置示例模板（写字楼、厂房、宿舍/食堂、公共区域、租户报修），具体时限与按影响范围、季节、时段的分档需业务方确认。"
+    },
+    {
+      "id": "OQ-004",
+      "question": "Q10 巡检漏检率分母口径待确认；当前默认取应执行任务数且不含计划变更，需冻结后再用于考评。"
+    },
+    {
+      "id": "OQ-005",
+      "question": "Q3 通知单送达确认是否强制待确认；当前默认非强制但持续提醒，未确认 2 小时提醒一次、24 小时升级至班组长。"
+    },
+    {
+      "id": "OQ-006",
+      "question": "Q4 巡检路线耗时预估依据待确认；当前默认标注「预估不准确」。"
+    },
+    {
+      "id": "OQ-007",
+      "question": "Q6 事故事件是否支持匿名上报待确认；当前默认按支持匿名上报呈现。"
+    },
+    {
+      "id": "OQ-008",
+      "question": "Q12 安全作业与政府监管平台是否对接待确认；当前默认不对接，仅做标准导出。"
+    },
+    {
+      "id": "OQ-009",
+      "question": "Q7 共用能耗是否启用估算式拆分待确认；未拍板前禁用估算式拆分，仅提示计量不完备。"
+    },
+    {
+      "id": "OQ-010",
+      "question": "Q8 能碳与安全指标清单是否向管理驾驶舱供数待确认；当前默认只供原始数据不供指标。"
+    },
+    {
+      "id": "OQ-011",
+      "question": "Q11 能碳一级、二级、三级计量比例要求待确认；当前默认按客户能源审计要求执行。"
+    },
+    {
+      "id": "OQ-012",
+      "question": "园区设备预留模型数量口径待确认：园区设备模型清单中充电桩、光伏逆变器、储能 PCS 三类标为预留，而验收口径写为「10 类接采集、2 类预留」；当前统一按「12 类模型可加载，预留模型不接采集、不进报表」处理，具体口径待确认。"
+    }
+  ],
+  "domains": 6,
+  "subdomains": 20,
+  "boundedContexts": 20,
+  "contextMappings": 25,
+  "pbcs": 20,
+  "concepts": 50,
+  "conceptRelations": 42,
+  "aggregates": 32,
+  "aggregateDetails": [
+    {
+      "id": "AGG-001",
+      "name": "园区空间聚合",
+      "pbcId": "PBC-001",
+      "entities": 5,
+      "valueObjects": 0,
+      "commands": 4,
+      "invariants": 2,
+      "stateMachines": 0,
+      "domainServices": 0,
+      "domainEvents": 1
+    },
+    {
+      "id": "AGG-002",
+      "name": "入驻企业聚合",
+      "pbcId": "PBC-002",
+      "entities": 1,
+      "valueObjects": 0,
+      "commands": 1,
+      "invariants": 1,
+      "stateMachines": 0,
+      "domainServices": 0,
+      "domainEvents": 1
+    },
+    {
+      "id": "AGG-003",
+      "name": "租赁合同聚合",
+      "pbcId": "PBC-002",
+      "entities": 1,
+      "valueObjects": 1,
+      "commands": 3,
+      "invariants": 2,
+      "stateMachines": 0,
+      "domainServices": 1,
+      "domainEvents": 2
+    },
+    {
+      "id": "AGG-004",
+      "name": "设备台账聚合",
+      "pbcId": "PBC-003",
+      "entities": 2,
+      "valueObjects": 1,
+      "commands": 5,
+      "invariants": 4,
+      "stateMachines": 0,
+      "domainServices": 0,
+      "domainEvents": 2
+    },
+    {
+      "id": "AGG-005",
+      "name": "特种设备检验聚合",
+      "pbcId": "PBC-003",
+      "entities": 2,
+      "valueObjects": 0,
+      "commands": 3,
+      "invariants": 1,
+      "stateMachines": 0,
+      "domainServices": 1,
+      "domainEvents": 1
+    },
+    {
+      "id": "AGG-006",
+      "name": "外部主数据同步聚合",
+      "pbcId": "PBC-004",
+      "entities": 1,
+      "valueObjects": 0,
+      "commands": 3,
+      "invariants": 2,
+      "stateMachines": 0,
+      "domainServices": 0,
+      "domainEvents": 1
+    },
+    {
+      "id": "AGG-007",
+      "name": "接入设备注册聚合",
+      "pbcId": "PBC-005",
+      "entities": 2,
+      "valueObjects": 1,
+      "commands": 4,
+      "invariants": 4,
+      "stateMachines": 0,
+      "domainServices": 0,
+      "domainEvents": 2
+    },
+    {
+      "id": "AGG-008",
+      "name": "物模型聚合",
+      "pbcId": "PBC-005",
+      "entities": 2,
+      "valueObjects": 1,
+      "commands": 3,
+      "invariants": 3,
+      "stateMachines": 0,
+      "domainServices": 0,
+      "domainEvents": 1
+    },
+    {
+      "id": "AGG-009",
+      "name": "采集数据质量聚合",
+      "pbcId": "PBC-006",
+      "entities": 2,
+      "valueObjects": 1,
+      "commands": 4,
+      "invariants": 5,
+      "stateMachines": 0,
+      "domainServices": 0,
+      "domainEvents": 2
+    },
+    {
+      "id": "AGG-010",
+      "name": "告警规则聚合",
+      "pbcId": "PBC-007",
+      "entities": 2,
+      "valueObjects": 0,
+      "commands": 2,
+      "invariants": 1,
+      "stateMachines": 0,
+      "domainServices": 0,
+      "domainEvents": 1
+    },
+    {
+      "id": "AGG-011",
+      "name": "告警聚合",
+      "pbcId": "PBC-007",
+      "entities": 2,
+      "valueObjects": 0,
+      "commands": 4,
+      "invariants": 3,
+      "stateMachines": 0,
+      "domainServices": 0,
+      "domainEvents": 2
+    },
+    {
+      "id": "AGG-012",
+      "name": "SLA规则聚合",
+      "pbcId": "PBC-008",
+      "entities": 2,
+      "valueObjects": 0,
+      "commands": 2,
+      "invariants": 2,
+      "stateMachines": 0,
+      "domainServices": 0,
+      "domainEvents": 1
+    },
+    {
+      "id": "AGG-013",
+      "name": "工单聚合",
+      "pbcId": "PBC-008",
+      "entities": 5,
+      "valueObjects": 1,
+      "commands": 12,
+      "invariants": 6,
+      "stateMachines": 0,
+      "domainServices": 1,
+      "domainEvents": 5
+    },
+    {
+      "id": "AGG-014",
+      "name": "巡检计划聚合",
+      "pbcId": "PBC-009",
+      "entities": 3,
+      "valueObjects": 0,
+      "commands": 3,
+      "invariants": 2,
+      "stateMachines": 0,
+      "domainServices": 0,
+      "domainEvents": 1
+    },
+    {
+      "id": "AGG-015",
+      "name": "巡检任务聚合",
+      "pbcId": "PBC-009",
+      "entities": 2,
+      "valueObjects": 1,
+      "commands": 5,
+      "invariants": 3,
+      "stateMachines": 0,
+      "domainServices": 0,
+      "domainEvents": 2
+    },
+    {
+      "id": "AGG-016",
+      "name": "租户报修聚合",
+      "pbcId": "PBC-010",
+      "entities": 2,
+      "valueObjects": 1,
+      "commands": 5,
+      "invariants": 3,
+      "stateMachines": 0,
+      "domainServices": 0,
+      "domainEvents": 2
+    },
+    {
+      "id": "AGG-017",
+      "name": "风险点聚合",
+      "pbcId": "PBC-011",
+      "entities": 3,
+      "valueObjects": 0,
+      "commands": 6,
+      "invariants": 3,
+      "stateMachines": 0,
+      "domainServices": 0,
+      "domainEvents": 2
+    },
+    {
+      "id": "AGG-018",
+      "name": "缺陷隐患台账聚合",
+      "pbcId": "PBC-012",
+      "entities": 4,
+      "valueObjects": 0,
+      "commands": 6,
+      "invariants": 4,
+      "stateMachines": 0,
+      "domainServices": 0,
+      "domainEvents": 2
+    },
+    {
+      "id": "AGG-019",
+      "name": "作业票聚合",
+      "pbcId": "PBC-013",
+      "entities": 4,
+      "valueObjects": 1,
+      "commands": 10,
+      "invariants": 5,
+      "stateMachines": 0,
+      "domainServices": 0,
+      "domainEvents": 2
+    },
+    {
+      "id": "AGG-020",
+      "name": "事故事件聚合",
+      "pbcId": "PBC-014",
+      "entities": 3,
+      "valueObjects": 0,
+      "commands": 5,
+      "invariants": 3,
+      "stateMachines": 0,
+      "domainServices": 0,
+      "domainEvents": 2
+    },
+    {
+      "id": "AGG-021",
+      "name": "应急资源聚合",
+      "pbcId": "PBC-014",
+      "entities": 3,
+      "valueObjects": 0,
+      "commands": 4,
+      "invariants": 2,
+      "stateMachines": 0,
+      "domainServices": 0,
+      "domainEvents": 1
+    },
+    {
+      "id": "AGG-022",
+      "name": "计量点与器具聚合",
+      "pbcId": "PBC-015",
+      "entities": 3,
+      "valueObjects": 0,
+      "commands": 4,
+      "invariants": 3,
+      "stateMachines": 0,
+      "domainServices": 0,
+      "domainEvents": 1
+    },
+    {
+      "id": "AGG-023",
+      "name": "抄表读数与账期聚合",
+      "pbcId": "PBC-015",
+      "entities": 5,
+      "valueObjects": 0,
+      "commands": 7,
+      "invariants": 4,
+      "stateMachines": 0,
+      "domainServices": 0,
+      "domainEvents": 2
+    },
+    {
+      "id": "AGG-024",
+      "name": "分项归集聚合",
+      "pbcId": "PBC-016",
+      "entities": 3,
+      "valueObjects": 0,
+      "commands": 4,
+      "invariants": 3,
+      "stateMachines": 0,
+      "domainServices": 0,
+      "domainEvents": 1
+    },
+    {
+      "id": "AGG-025",
+      "name": "公摊规则聚合",
+      "pbcId": "PBC-017",
+      "entities": 2,
+      "valueObjects": 0,
+      "commands": 2,
+      "invariants": 1,
+      "stateMachines": 0,
+      "domainServices": 0,
+      "domainEvents": 1
+    },
+    {
+      "id": "AGG-026",
+      "name": "租户账单聚合",
+      "pbcId": "PBC-017",
+      "entities": 5,
+      "valueObjects": 0,
+      "commands": 8,
+      "invariants": 5,
+      "stateMachines": 0,
+      "domainServices": 0,
+      "domainEvents": 2
+    },
+    {
+      "id": "AGG-027",
+      "name": "碳因子聚合",
+      "pbcId": "PBC-018",
+      "entities": 2,
+      "valueObjects": 0,
+      "commands": 2,
+      "invariants": 1,
+      "stateMachines": 0,
+      "domainServices": 0,
+      "domainEvents": 1
+    },
+    {
+      "id": "AGG-028",
+      "name": "碳核算聚合",
+      "pbcId": "PBC-018",
+      "entities": 3,
+      "valueObjects": 0,
+      "commands": 4,
+      "invariants": 3,
+      "stateMachines": 0,
+      "domainServices": 0,
+      "domainEvents": 2
+    },
+    {
+      "id": "AGG-029",
+      "name": "平台租户聚合",
+      "pbcId": "PBC-019",
+      "entities": 3,
+      "valueObjects": 0,
+      "commands": 3,
+      "invariants": 2,
+      "stateMachines": 0,
+      "domainServices": 0,
+      "domainEvents": 1
+    },
+    {
+      "id": "AGG-030",
+      "name": "审计记录聚合",
+      "pbcId": "PBC-019",
+      "entities": 1,
+      "valueObjects": 0,
+      "commands": 2,
+      "invariants": 2,
+      "stateMachines": 0,
+      "domainServices": 0,
+      "domainEvents": 1
+    },
+    {
+      "id": "AGG-031",
+      "name": "行业包聚合",
+      "pbcId": "PBC-020",
+      "entities": 3,
+      "valueObjects": 0,
+      "commands": 2,
+      "invariants": 2,
+      "stateMachines": 0,
+      "domainServices": 0,
+      "domainEvents": 1
+    },
+    {
+      "id": "AGG-032",
+      "name": "租户配置聚合",
+      "pbcId": "PBC-020",
+      "entities": 2,
+      "valueObjects": 0,
+      "commands": 4,
+      "invariants": 2,
+      "stateMachines": 0,
+      "domainServices": 0,
+      "domainEvents": 1
+    }
+  ],
+  "components": 0,
+  "datastores": 0,
+  "middleware": 0,
+  "deployments": 0,
+  "apis": 0,
+  "events": 0,
+  "apiSpecs": 0,
+  "eventSpecs": 0,
+  "tables": 0,
+  "indexes": 0,
+  "constraints": 0,
+  "migrations": 0,
+  "systemSequences": 0,
+  "pbcSequences": 0,
+  "useCases": 0,
+  "activityFlows": 0,
+  "acceptanceScenarios": 0,
+  "traceLinks": 0,
+  "decisions": 0,
+  "pbcList": [
+    {
+      "id": "PBC-001",
+      "name": "空间主数据服务",
+      "contextId": "CTX-001"
+    },
+    {
+      "id": "PBC-002",
+      "name": "入驻企业与租赁合同服务",
+      "contextId": "CTX-002"
+    },
+    {
+      "id": "PBC-003",
+      "name": "设备台账与特种设备服务",
+      "contextId": "CTX-003"
+    },
+    {
+      "id": "PBC-004",
+      "name": "外部主数据同步服务",
+      "contextId": "CTX-004"
+    },
+    {
+      "id": "PBC-005",
+      "name": "设备接入与物模型服务",
+      "contextId": "CTX-005"
+    },
+    {
+      "id": "PBC-006",
+      "name": "采集数据质量服务",
+      "contextId": "CTX-006"
+    },
+    {
+      "id": "PBC-007",
+      "name": "运行监测与告警服务",
+      "contextId": "CTX-007"
+    },
+    {
+      "id": "PBC-008",
+      "name": "工单与SLA服务",
+      "contextId": "CTX-008"
+    },
+    {
+      "id": "PBC-009",
+      "name": "巡检服务",
+      "contextId": "CTX-009"
+    },
+    {
+      "id": "PBC-010",
+      "name": "租户报修与回访服务",
+      "contextId": "CTX-010"
+    },
+    {
+      "id": "PBC-011",
+      "name": "风险分级管控服务",
+      "contextId": "CTX-011"
+    },
+    {
+      "id": "PBC-012",
+      "name": "隐患与缺陷治理服务",
+      "contextId": "CTX-012"
+    },
+    {
+      "id": "PBC-013",
+      "name": "作业许可服务",
+      "contextId": "CTX-013"
+    },
+    {
+      "id": "PBC-014",
+      "name": "事故事件与应急服务",
+      "contextId": "CTX-014"
+    },
+    {
+      "id": "PBC-015",
+      "name": "计量与抄表服务",
+      "contextId": "CTX-015"
+    },
+    {
+      "id": "PBC-016",
+      "name": "分项能耗与平衡校验服务",
+      "contextId": "CTX-016"
+    },
+    {
+      "id": "PBC-017",
+      "name": "公摊与租户账单服务",
+      "contextId": "CTX-017"
+    },
+    {
+      "id": "PBC-018",
+      "name": "碳核算服务",
+      "contextId": "CTX-018"
+    },
+    {
+      "id": "PBC-019",
+      "name": "平台治理服务",
+      "contextId": "CTX-019"
+    },
+    {
+      "id": "PBC-020",
+      "name": "行业包与租户配置服务",
+      "contextId": "CTX-020"
+    }
+  ]
+}

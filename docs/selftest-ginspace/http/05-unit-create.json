@@ -1,0 +1,20 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/units",
+    "body": {
+      "id": "gs-park-core",
+      "name": "GinSpace 园区版",
+      "kind": "pbc",
+      "proj": "p0bfd"
+    }
+  },
+  "status": 201,
+  "body": {
+    "id": "gs-park-core",
+    "kind": "pbc",
+    "profile": "",
+    "proj": "p0bfd",
+    "registrySeq": 47
+  }
+}

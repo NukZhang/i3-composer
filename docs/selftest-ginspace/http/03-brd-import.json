@@ -1,0 +1,17 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/brd?proj=p0bfd",
+    "bodySummary": {
+      "textBytes": 40920,
+      "sha256": "08583066a668fbd54b8cfb9f4adaddd07dcbfb22c44999f7fec4d16300f7ccdb",
+      "note": "导入 GinSpace 园区版脱敏业务 BRD（整理稿）"
+    }
+  },
+  "status": 201,
+  "body": {
+    "proj": "p0bfd",
+    "v": "v0.1"
+  },
+  "ms": 205
+}

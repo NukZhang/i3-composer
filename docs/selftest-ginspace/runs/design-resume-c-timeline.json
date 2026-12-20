@@ -1,0 +1,27 @@
+[
+  {
+    "at": "2026-12-20T07:58:06.507Z",
+    "elapsedMs": 368,
+    "state": "blocked",
+    "stage": "C",
+    "stages": [
+      {
+        "stage": "A",
+        "state": "finished",
+        "issues": 0
+      },
+      {
+        "stage": "B",
+        "state": "finished",
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 71174,
+        "issues": 0
+      },
+      {
+        "stage": "C",
+        "state": "failed",
+        "issues": 1
+      }
+    ]
+  }
+]

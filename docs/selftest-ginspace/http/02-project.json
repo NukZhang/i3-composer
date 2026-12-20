@@ -1,0 +1,14 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/projects",
+    "body": {
+      "name": "GinSpace园区盲测-mxvjra7v"
+    }
+  },
+  "status": 201,
+  "body": {
+    "id": "p0bfd",
+    "name": "GinSpace园区盲测-mxvjra7v"
+  }
+}

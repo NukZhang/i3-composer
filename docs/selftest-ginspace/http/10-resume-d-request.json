@@ -1,0 +1,14 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/projects/p0bfd/design/runs",
+    "body": {
+      "brdVersion": "v0.1",
+      "scope": "system",
+      "resumeFrom": "D"
+    }
+  },
+  "status": 202,
+  "body": "{\"brdVersion\":\"v0.1\",\"instance\":\"adrun_bf606bae3e77_retry_2\",\"proj\":\"p0bfd\",\"resumeFrom\":\"D\",\"resumed\":true,\"runId\":\"adrun-bf606bae3e77\",\"scope\":\"system\",\"skillDigest\":\"sha256:980b17874f6e33d8\",\"skillVersion\":\"1.0.1\",\"started\":true}\n",
+  "ms": 149
+}

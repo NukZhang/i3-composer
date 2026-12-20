@@ -1,0 +1,30 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/artifacts/ad-eval-cases?pbc=gs-park-core",
+    "bodySummary": {
+      "id": "ginspace-park-v1",
+      "name": "GinSpace 园区版盲测（T13 第二轮/第三轮输入）",
+      "kind": "blind",
+      "source": "主人提供的 GinSpace（锦域）平台设计交付包 GinSpace-平台设计-v1.0.zip（sha256 438210d968302d734d212e430083c0236a2afc8f6c9c317dce7dde7aec93378b，解压树 sha256 a01f7dddd10803fe9fafe690db7f4a28d3baed25f2e159d91224afb259b44bad），由 bot 从包内需求/规格/评审整理筛选为园区版脱敏业务 BRD；整理人=本 bot，非独立第三方评审人",
+      "brdVersion": "v0.1",
+      "brdTextBytes": 40920,
+      "assertionsCount": 26,
+      "sealedBy": "PA（bot 操作的已签名席位，非独立人类评审人）",
+      "sealedAt": "2026-12-20T07:51:04.876Z",
+      "note": "本案例按机制记为盲测（kind=blind、设计前封存断言、评测绑定同一份 BRD、未参与过设计与评测）；但整理人与评测评审人均由本 bot 操作，不是独立于产品调教的第三方人类评审人，T13 第三轮要求的独立评审人在本机不具备。只有一份 BRD（GinSpace 园区版），不是原计划的两份。"
+    }
+  },
+  "status": 201,
+  "body": {
+    "blind": true,
+    "brdDigest": "sha256:08583066a668fbd54b8cfb9f4adaddd07dcbfb22c44999f7fec4d16300f7ccdb",
+    "etag": "cases#1",
+    "id": "ginspace-park-v1",
+    "kind": "blind",
+    "tuned": false,
+    "unit": "gs-park-core",
+    "version": 1
+  },
+  "ms": 111
+}
