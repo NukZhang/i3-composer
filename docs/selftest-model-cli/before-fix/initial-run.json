@@ -1,0 +1,1560 @@
+{
+  "run": {
+    "runId": "adrun-e10ccdc8e6c3",
+    "projectId": "pd1eb",
+    "scope": "system",
+    "brdVersion": "v0.1",
+    "brdDigest": "sha256:62624998f2160692b68177519c02a233dc7fc19153252e6f41922bc4e2644062",
+    "specVersion": "ad-spec-2026-12-1",
+    "schemaVersion": 2,
+    "agentId": "x-architect",
+    "model": "claude-code",
+    "skillVersion": "1.0.0",
+    "skillDigest": "sha256:a0fc6fea49958b52",
+    "stage": "A",
+    "state": "running",
+    "at": "12-20 12:09"
+  },
+  "state": "blocked",
+  "stage": "B",
+  "seq": 23,
+  "stages": [
+    {
+      "stage": "A",
+      "state": "finished",
+      "seq": 24,
+      "at": "2026-12-20T04:09:00Z",
+      "promptVersion": "a-2026-12-1",
+      "schemaId": "ad-stage-a-output/v1",
+      "skillVersion": "1.0.0",
+      "skillDigest": "sha256:a0fc6fea49958b52"
+    },
+    {
+      "stage": "B",
+      "state": "corrected",
+      "seq": 25,
+      "at": "2026-12-20T04:09:37Z",
+      "promptVersion": "b-2026-12-1",
+      "schemaId": "ad-stage-b-output/v1",
+      "model": "deepseek-v4.1-flash[1m]",
+      "attempt": 1,
+      "targetIds": [
+        "CM-001",
+        "CM-002",
+        "CM-003",
+        "PBC-001",
+        "PBC-002",
+        "REL-001",
+        "REL-002",
+        "REL-003",
+        "REL-004",
+        "REL-005",
+        "REL-006",
+        "REL-007",
+        "REL-008",
+        "REL-009",
+        "REL-010",
+        "REL-011",
+        "REL-012",
+        "REL-013",
+        "REL-014",
+        "REL-015",
+        "REL-016",
+        "REL-017",
+        "REL-018",
+        "REL-019",
+        "REL-020"
+      ],
+      "issues": [
+        {
+          "code": "PBC_CONTEXT_MISSING",
+          "path": "pbcs[0]",
+          "severity": "block",
+          "text": "PBC \"完工申请服务\" 没有归属的限界上下文",
+          "hint": "PBC 是部署边界，但仍要说明它承载哪个上下文的业务能力",
+          "refs": [
+            "PBC-001"
+          ]
+        },
+        {
+          "code": "PBC_CONTEXT_MISSING",
+          "path": "pbcs[1]",
+          "severity": "block",
+          "text": "PBC \"验收审核服务\" 没有归属的限界上下文",
+          "hint": "PBC 是部署边界，但仍要说明它承载哪个上下文的业务能力",
+          "refs": [
+            "PBC-002"
+          ]
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[0]",
+          "severity": "block",
+          "text": "conceptRelations[0] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[10]",
+          "severity": "block",
+          "text": "conceptRelations[10] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[11]",
+          "severity": "block",
+          "text": "conceptRelations[11] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[12]",
+          "severity": "block",
+          "text": "conceptRelations[12] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[13]",
+          "severity": "block",
+          "text": "conceptRelations[13] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[14]",
+          "severity": "block",
+          "text": "conceptRelations[14] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[15]",
+          "severity": "block",
+          "text": "conceptRelations[15] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[16]",
+          "severity": "block",
+          "text": "conceptRelations[16] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[17]",
+          "severity": "block",
+          "text": "conceptRelations[17] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[18]",
+          "severity": "block",
+          "text": "conceptRelations[18] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[19]",
+          "severity": "block",
+          "text": "conceptRelations[19] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[1]",
+          "severity": "block",
+          "text": "conceptRelations[1] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[2]",
+          "severity": "block",
+          "text": "conceptRelations[2] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[3]",
+          "severity": "block",
+          "text": "conceptRelations[3] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[4]",
+          "severity": "block",
+          "text": "conceptRelations[4] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[5]",
+          "severity": "block",
+          "text": "conceptRelations[5] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[6]",
+          "severity": "block",
+          "text": "conceptRelations[6] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[7]",
+          "severity": "block",
+          "text": "conceptRelations[7] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[8]",
+          "severity": "block",
+          "text": "conceptRelations[8] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[9]",
+          "severity": "block",
+          "text": "conceptRelations[9] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "contextMappings[0]",
+          "severity": "block",
+          "text": "contextMappings[0] 的上下文映射缺端点",
+          "hint": "映射的两个端点都必须写成已登记的上下文 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "contextMappings[1]",
+          "severity": "block",
+          "text": "contextMappings[1] 的上下文映射缺端点",
+          "hint": "映射的两个端点都必须写成已登记的上下文 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "contextMappings[2]",
+          "severity": "block",
+          "text": "contextMappings[2] 的上下文映射缺端点",
+          "hint": "映射的两个端点都必须写成已登记的上下文 ID"
+        }
+      ],
+      "detail": "第 1 轮定点修正：目标 CM-001、CM-002、CM-003、PBC-001、PBC-002、REL-001、REL-002、REL-003、REL-004、REL-005、REL-006、REL-007、REL-008、REL-009、REL-010、REL-011、REL-012、REL-013、REL-014、REL-015、REL-016、REL-017、REL-018、REL-019、REL-020，允许改 domains、subdomains、boundedContexts、contextMappings、pbcs、concepts、conceptRelations"
+    },
+    {
+      "stage": "B",
+      "state": "corrected",
+      "seq": 26,
+      "at": "2026-12-20T04:09:56Z",
+      "promptVersion": "b-2026-12-1",
+      "schemaId": "ad-stage-b-output/v1",
+      "model": "deepseek-v4.1-flash[1m]",
+      "attempt": 2,
+      "targetIds": [
+        "CM-001",
+        "CM-002",
+        "CM-003",
+        "PBC-001",
+        "PBC-002",
+        "REL-001",
+        "REL-002",
+        "REL-003",
+        "REL-004",
+        "REL-005",
+        "REL-006",
+        "REL-007",
+        "REL-008",
+        "REL-009",
+        "REL-010",
+        "REL-011",
+        "REL-012",
+        "REL-013",
+        "REL-014",
+        "REL-015",
+        "REL-016",
+        "REL-017",
+        "REL-018",
+        "REL-019",
+        "REL-020"
+      ],
+      "issues": [
+        {
+          "code": "PBC_CONTEXT_MISSING",
+          "path": "pbcs[0]",
+          "severity": "block",
+          "text": "PBC \"完工申请服务\" 没有归属的限界上下文",
+          "hint": "PBC 是部署边界，但仍要说明它承载哪个上下文的业务能力",
+          "refs": [
+            "PBC-001"
+          ]
+        },
+        {
+          "code": "PBC_CONTEXT_MISSING",
+          "path": "pbcs[1]",
+          "severity": "block",
+          "text": "PBC \"验收审核服务\" 没有归属的限界上下文",
+          "hint": "PBC 是部署边界，但仍要说明它承载哪个上下文的业务能力",
+          "refs": [
+            "PBC-002"
+          ]
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[0]",
+          "severity": "block",
+          "text": "conceptRelations[0] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[10]",
+          "severity": "block",
+          "text": "conceptRelations[10] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[11]",
+          "severity": "block",
+          "text": "conceptRelations[11] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[12]",
+          "severity": "block",
+          "text": "conceptRelations[12] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[13]",
+          "severity": "block",
+          "text": "conceptRelations[13] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[14]",
+          "severity": "block",
+          "text": "conceptRelations[14] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[15]",
+          "severity": "block",
+          "text": "conceptRelations[15] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[16]",
+          "severity": "block",
+          "text": "conceptRelations[16] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[17]",
+          "severity": "block",
+          "text": "conceptRelations[17] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[18]",
+          "severity": "block",
+          "text": "conceptRelations[18] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[19]",
+          "severity": "block",
+          "text": "conceptRelations[19] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[1]",
+          "severity": "block",
+          "text": "conceptRelations[1] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[2]",
+          "severity": "block",
+          "text": "conceptRelations[2] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[3]",
+          "severity": "block",
+          "text": "conceptRelations[3] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[4]",
+          "severity": "block",
+          "text": "conceptRelations[4] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[5]",
+          "severity": "block",
+          "text": "conceptRelations[5] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[6]",
+          "severity": "block",
+          "text": "conceptRelations[6] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[7]",
+          "severity": "block",
+          "text": "conceptRelations[7] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[8]",
+          "severity": "block",
+          "text": "conceptRelations[8] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[9]",
+          "severity": "block",
+          "text": "conceptRelations[9] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "contextMappings[0]",
+          "severity": "block",
+          "text": "contextMappings[0] 的上下文映射缺端点",
+          "hint": "映射的两个端点都必须写成已登记的上下文 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "contextMappings[1]",
+          "severity": "block",
+          "text": "contextMappings[1] 的上下文映射缺端点",
+          "hint": "映射的两个端点都必须写成已登记的上下文 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "contextMappings[2]",
+          "severity": "block",
+          "text": "contextMappings[2] 的上下文映射缺端点",
+          "hint": "映射的两个端点都必须写成已登记的上下文 ID"
+        }
+      ],
+      "detail": "第 2 轮定点修正：目标 CM-001、CM-002、CM-003、PBC-001、PBC-002、REL-001、REL-002、REL-003、REL-004、REL-005、REL-006、REL-007、REL-008、REL-009、REL-010、REL-011、REL-012、REL-013、REL-014、REL-015、REL-016、REL-017、REL-018、REL-019、REL-020，允许改 domains、subdomains、boundedContexts、contextMappings、pbcs、concepts、conceptRelations"
+    },
+    {
+      "stage": "B",
+      "state": "failed",
+      "seq": 27,
+      "at": "2026-12-20T04:10:15Z",
+      "promptVersion": "b-2026-12-1",
+      "schemaId": "ad-stage-b-output/v1",
+      "issues": [
+        {
+          "code": "CONCEPT_COLOR_UNKNOWN",
+          "path": "concepts[0].color",
+          "severity": "warn",
+          "text": "概念 CON-001 的四色语义 \"yellow\" 不认识",
+          "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+        },
+        {
+          "code": "CONCEPT_COLOR_UNKNOWN",
+          "path": "concepts[10].color",
+          "severity": "warn",
+          "text": "概念 CON-011 的四色语义 \"blue\" 不认识",
+          "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+        },
+        {
+          "code": "CONCEPT_COLOR_UNKNOWN",
+          "path": "concepts[11].color",
+          "severity": "warn",
+          "text": "概念 CON-012 的四色语义 \"orange\" 不认识",
+          "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+        },
+        {
+          "code": "CONCEPT_COLOR_UNKNOWN",
+          "path": "concepts[12].color",
+          "severity": "warn",
+          "text": "概念 CON-013 的四色语义 \"orange\" 不认识",
+          "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+        },
+        {
+          "code": "CONCEPT_COLOR_UNKNOWN",
+          "path": "concepts[13].color",
+          "severity": "warn",
+          "text": "概念 CON-014 的四色语义 \"orange\" 不认识",
+          "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+        },
+        {
+          "code": "CONCEPT_COLOR_UNKNOWN",
+          "path": "concepts[14].color",
+          "severity": "warn",
+          "text": "概念 CON-015 的四色语义 \"orange\" 不认识",
+          "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+        },
+        {
+          "code": "CONCEPT_COLOR_UNKNOWN",
+          "path": "concepts[15].color",
+          "severity": "warn",
+          "text": "概念 CON-016 的四色语义 \"orange\" 不认识",
+          "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+        },
+        {
+          "code": "CONCEPT_COLOR_UNKNOWN",
+          "path": "concepts[16].color",
+          "severity": "warn",
+          "text": "概念 CON-017 的四色语义 \"green\" 不认识",
+          "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+        },
+        {
+          "code": "CONCEPT_COLOR_UNKNOWN",
+          "path": "concepts[17].color",
+          "severity": "warn",
+          "text": "概念 CON-018 的四色语义 \"green\" 不认识",
+          "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+        },
+        {
+          "code": "CONCEPT_COLOR_UNKNOWN",
+          "path": "concepts[1].color",
+          "severity": "warn",
+          "text": "概念 CON-002 的四色语义 \"yellow\" 不认识",
+          "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+        },
+        {
+          "code": "CONCEPT_COLOR_UNKNOWN",
+          "path": "concepts[2].color",
+          "severity": "warn",
+          "text": "概念 CON-003 的四色语义 \"yellow\" 不认识",
+          "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+        },
+        {
+          "code": "CONCEPT_COLOR_UNKNOWN",
+          "path": "concepts[3].color",
+          "severity": "warn",
+          "text": "概念 CON-004 的四色语义 \"yellow\" 不认识",
+          "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+        },
+        {
+          "code": "CONCEPT_COLOR_UNKNOWN",
+          "path": "concepts[4].color",
+          "severity": "warn",
+          "text": "概念 CON-005 的四色语义 \"yellow\" 不认识",
+          "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+        },
+        {
+          "code": "CONCEPT_COLOR_UNKNOWN",
+          "path": "concepts[5].color",
+          "severity": "warn",
+          "text": "概念 CON-006 的四色语义 \"yellow\" 不认识",
+          "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+        },
+        {
+          "code": "CONCEPT_COLOR_UNKNOWN",
+          "path": "concepts[6].color",
+          "severity": "warn",
+          "text": "概念 CON-007 的四色语义 \"yellow\" 不认识",
+          "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+        },
+        {
+          "code": "CONCEPT_COLOR_UNKNOWN",
+          "path": "concepts[7].color",
+          "severity": "warn",
+          "text": "概念 CON-008 的四色语义 \"blue\" 不认识",
+          "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+        },
+        {
+          "code": "CONCEPT_COLOR_UNKNOWN",
+          "path": "concepts[8].color",
+          "severity": "warn",
+          "text": "概念 CON-009 的四色语义 \"blue\" 不认识",
+          "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+        },
+        {
+          "code": "CONCEPT_COLOR_UNKNOWN",
+          "path": "concepts[9].color",
+          "severity": "warn",
+          "text": "概念 CON-010 的四色语义 \"blue\" 不认识",
+          "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+        },
+        {
+          "code": "CONCEPT_ORPHAN",
+          "path": "concepts[0]",
+          "severity": "warn",
+          "text": "概念 \"完工申请\" 没有任何领域或上下文归属",
+          "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+          "refs": [
+            "CON-001"
+          ]
+        },
+        {
+          "code": "CONCEPT_ORPHAN",
+          "path": "concepts[10]",
+          "severity": "warn",
+          "text": "概念 \"驳回申请\" 没有任何领域或上下文归属",
+          "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+          "refs": [
+            "CON-011"
+          ]
+        },
+        {
+          "code": "CONCEPT_ORPHAN",
+          "path": "concepts[11]",
+          "severity": "warn",
+          "text": "概念 \"完工申请已提交\" 没有任何领域或上下文归属",
+          "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+          "refs": [
+            "CON-012"
+          ]
+        },
+        {
+          "code": "CONCEPT_ORPHAN",
+          "path": "concepts[12]",
+          "severity": "warn",
+          "text": "概念 \"验收单已生成\" 没有任何领域或上下文归属",
+          "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+          "refs": [
+            "CON-013"
+          ]
+        },
+        {
+          "code": "CONCEPT_ORPHAN",
+          "path": "concepts[13]",
+          "severity": "warn",
+          "text": "概念 \"验收单已通过\" 没有任何领域或上下文归属",
+          "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+          "refs": [
+            "CON-014"
+          ]
+        },
+        {
+          "code": "CONCEPT_ORPHAN",
+          "path": "concepts[14]",
+          "severity": "warn",
+          "text": "概念 \"验收单已驳回\" 没有任何领域或上下文归属",
+          "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+          "refs": [
+            "CON-015"
+          ]
+        },
+        {
+          "code": "CONCEPT_ORPHAN",
+          "path": "concepts[15]",
+          "severity": "warn",
+          "text": "概念 \"申请版本已更新\" 没有任何领域或上下文归属",
+          "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+          "refs": [
+            "CON-016"
+          ]
+        },
+        {
+          "code": "CONCEPT_ORPHAN",
+          "path": "concepts[16]",
+          "severity": "warn",
+          "text": "概念 \"驳回原因查询视图\" 没有任何领域或上下文归属",
+          "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+          "refs": [
+            "CON-017"
+          ]
+        },
+        {
+          "code": "CONCEPT_ORPHAN",
+          "path": "concepts[17]",
+          "severity": "warn",
+          "text": "概念 \"验收单状态视图\" 没有任何领域或上下文归属",
+          "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+          "refs": [
+            "CON-018"
+          ]
+        },
+        {
+          "code": "CONCEPT_ORPHAN",
+          "path": "concepts[1]",
+          "severity": "warn",
+          "text": "概念 \"完工申请版本\" 没有任何领域或上下文归属",
+          "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+          "refs": [
+            "CON-002"
+          ]
+        },
+        {
+          "code": "CONCEPT_ORPHAN",
+          "path": "concepts[2]",
+          "severity": "warn",
+          "text": "概念 \"验收单\" 没有任何领域或上下文归属",
+          "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+          "refs": [
+            "CON-003"
+          ]
+        },
+        {
+          "code": "CONCEPT_ORPHAN",
+          "path": "concepts[3]",
+          "severity": "warn",
+          "text": "概念 \"验收单状态\" 没有任何领域或上下文归属",
+          "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+          "refs": [
+            "CON-004"
+          ]
+        },
+        {
+          "code": "CONCEPT_ORPHAN",
+          "path": "concepts[4]",
+          "severity": "warn",
+          "text": "概念 \"验收材料\" 没有任何领域或上下文归属",
+          "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+          "refs": [
+            "CON-005"
+          ]
+        },
+        {
+          "code": "CONCEPT_ORPHAN",
+          "path": "concepts[5]",
+          "severity": "warn",
+          "text": "概念 \"驳回原因\" 没有任何领域或上下文归属",
+          "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+          "refs": [
+            "CON-006"
+          ]
+        },
+        {
+          "code": "CONCEPT_ORPHAN",
+          "path": "concepts[6]",
+          "severity": "warn",
+          "text": "概念 \"审核记录\" 没有任何领域或上下文归属",
+          "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+          "refs": [
+            "CON-007"
+          ]
+        },
+        {
+          "code": "CONCEPT_ORPHAN",
+          "path": "concepts[7]",
+          "severity": "warn",
+          "text": "概念 \"提交完工申请\" 没有任何领域或上下文归属",
+          "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+          "refs": [
+            "CON-008"
+          ]
+        },
+        {
+          "code": "CONCEPT_ORPHAN",
+          "path": "concepts[8]",
+          "severity": "warn",
+          "text": "概念 \"再次提交申请\" 没有任何领域或上下文归属",
+          "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+          "refs": [
+            "CON-009"
+          ]
+        },
+        {
+          "code": "CONCEPT_ORPHAN",
+          "path": "concepts[9]",
+          "severity": "warn",
+          "text": "概念 \"审核通过\" 没有任何领域或上下文归属",
+          "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+          "refs": [
+            "CON-010"
+          ]
+        },
+        {
+          "code": "PBC_NO_RESPONSIBILITY",
+          "path": "pbcs[0]",
+          "severity": "warn",
+          "text": "pbcs[0] 没有写职责",
+          "hint": "PBC 的职责是边界依据；没写就没法判断它该拥有哪些实体与资源"
+        },
+        {
+          "code": "PBC_NO_RESPONSIBILITY",
+          "path": "pbcs[1]",
+          "severity": "warn",
+          "text": "pbcs[1] 没有写职责",
+          "hint": "PBC 的职责是边界依据；没写就没法判断它该拥有哪些实体与资源"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[0]",
+          "severity": "block",
+          "text": "conceptRelations[0] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[10]",
+          "severity": "block",
+          "text": "conceptRelations[10] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[11]",
+          "severity": "block",
+          "text": "conceptRelations[11] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[12]",
+          "severity": "block",
+          "text": "conceptRelations[12] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[13]",
+          "severity": "block",
+          "text": "conceptRelations[13] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[14]",
+          "severity": "block",
+          "text": "conceptRelations[14] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[15]",
+          "severity": "block",
+          "text": "conceptRelations[15] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[16]",
+          "severity": "block",
+          "text": "conceptRelations[16] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[17]",
+          "severity": "block",
+          "text": "conceptRelations[17] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[18]",
+          "severity": "block",
+          "text": "conceptRelations[18] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[19]",
+          "severity": "block",
+          "text": "conceptRelations[19] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[1]",
+          "severity": "block",
+          "text": "conceptRelations[1] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[2]",
+          "severity": "block",
+          "text": "conceptRelations[2] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[3]",
+          "severity": "block",
+          "text": "conceptRelations[3] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[4]",
+          "severity": "block",
+          "text": "conceptRelations[4] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[5]",
+          "severity": "block",
+          "text": "conceptRelations[5] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[6]",
+          "severity": "block",
+          "text": "conceptRelations[6] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[7]",
+          "severity": "block",
+          "text": "conceptRelations[7] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[8]",
+          "severity": "block",
+          "text": "conceptRelations[8] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        },
+        {
+          "code": "RELATION_ENDPOINT_MISSING",
+          "path": "conceptRelations[9]",
+          "severity": "block",
+          "text": "conceptRelations[9] 的概念关系缺端点",
+          "hint": "关系的两端都必须写成已登记的概念 ID"
+        }
+      ],
+      "detail": "阶段 B 经 2 轮定点修正仍有阻断项"
+    }
+  ],
+  "design": {
+    "confirmed": false,
+    "schemaVersion": 2,
+    "requirements": [
+      {
+        "id": "REQ-001",
+        "title": "支持承包商提交完工申请并生成验收单",
+        "text": "支持承包商提交完工申请并生成验收单。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L19-L19",
+          "quote": "- 支持承包商提交完工申请并生成验收单。",
+          "lineStart": 19,
+          "lineEnd": 19
+        }
+      },
+      {
+        "id": "REQ-002",
+        "title": "支持运行主管通过或驳回申请",
+        "text": "支持运行主管通过或驳回申请。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L20-L20",
+          "quote": "- 支持运行主管通过或驳回申请。",
+          "lineStart": 20,
+          "lineEnd": 20
+        }
+      },
+      {
+        "id": "REQ-003",
+        "title": "支持承包商查看被驳回的原因并再次提交",
+        "text": "支持承包商查看被驳回的原因并再次提交。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L21-L21",
+          "quote": "- 支持承包商查看被驳回的原因并再次提交。",
+          "lineStart": 21,
+          "lineEnd": 21
+        }
+      }
+    ],
+    "actors": [
+      {
+        "id": "ACT-001",
+        "name": "承包商",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "2. 业务角色",
+          "anchor": "L7-L7",
+          "quote": "- 承包商：提交完工申请、查看验收结论",
+          "lineStart": 7,
+          "lineEnd": 7
+        }
+      },
+      {
+        "id": "ACT-002",
+        "name": "运行主管",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "2. 业务角色",
+          "anchor": "L8-L8",
+          "quote": "- 运行主管：审核材料、通过或驳回",
+          "lineStart": 8,
+          "lineEnd": 8
+        }
+      }
+    ],
+    "scenarios": [
+      {
+        "id": "SCN-001",
+        "name": "承包商提交完工申请，系统生成验收单并进入待验收状态",
+        "goal": "承包商提交完工申请，系统生成验收单并进入待验收状态。",
+        "actorIds": [
+          "ACT-001"
+        ],
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务场景",
+          "anchor": "L11-L11",
+          "quote": "- 承包商提交完工申请，系统生成验收单并进入待验收状态。",
+          "lineStart": 11,
+          "lineEnd": 11
+        }
+      },
+      {
+        "id": "SCN-002",
+        "name": "运行主管审核验收单：通过则状态变为已验收",
+        "goal": "运行主管审核验收单：通过则状态变为已验收；驳回则承包商可修改后再次提交。",
+        "actorIds": [
+          "ACT-001",
+          "ACT-002"
+        ],
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务场景",
+          "anchor": "L12-L12",
+          "quote": "- 运行主管审核验收单：通过则状态变为已验收；驳回则承包商可修改后再次提交。",
+          "lineStart": 12,
+          "lineEnd": 12
+        }
+      }
+    ],
+    "businessRules": [
+      {
+        "id": "RUL-001",
+        "statement": "被驳回的申请可以再次提交，历史版本保留。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L15-L15",
+          "quote": "- 被驳回的申请可以再次提交，历史版本保留。",
+          "lineStart": 15,
+          "lineEnd": 15
+        }
+      },
+      {
+        "id": "RUL-002",
+        "statement": "同一次申请只能由一名运行主管审核，审核后不可撤销。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L16-L16",
+          "quote": "- 同一次申请只能由一名运行主管审核，审核后不可撤销。",
+          "lineStart": 16,
+          "lineEnd": 16
+        }
+      }
+    ]
+  },
+  "issues": [
+    {
+      "code": "CONCEPT_COLOR_UNKNOWN",
+      "path": "concepts[0].color",
+      "severity": "warn",
+      "text": "概念 CON-001 的四色语义 \"yellow\" 不认识",
+      "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+    },
+    {
+      "code": "CONCEPT_COLOR_UNKNOWN",
+      "path": "concepts[10].color",
+      "severity": "warn",
+      "text": "概念 CON-011 的四色语义 \"blue\" 不认识",
+      "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+    },
+    {
+      "code": "CONCEPT_COLOR_UNKNOWN",
+      "path": "concepts[11].color",
+      "severity": "warn",
+      "text": "概念 CON-012 的四色语义 \"orange\" 不认识",
+      "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+    },
+    {
+      "code": "CONCEPT_COLOR_UNKNOWN",
+      "path": "concepts[12].color",
+      "severity": "warn",
+      "text": "概念 CON-013 的四色语义 \"orange\" 不认识",
+      "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+    },
+    {
+      "code": "CONCEPT_COLOR_UNKNOWN",
+      "path": "concepts[13].color",
+      "severity": "warn",
+      "text": "概念 CON-014 的四色语义 \"orange\" 不认识",
+      "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+    },
+    {
+      "code": "CONCEPT_COLOR_UNKNOWN",
+      "path": "concepts[14].color",
+      "severity": "warn",
+      "text": "概念 CON-015 的四色语义 \"orange\" 不认识",
+      "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+    },
+    {
+      "code": "CONCEPT_COLOR_UNKNOWN",
+      "path": "concepts[15].color",
+      "severity": "warn",
+      "text": "概念 CON-016 的四色语义 \"orange\" 不认识",
+      "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+    },
+    {
+      "code": "CONCEPT_COLOR_UNKNOWN",
+      "path": "concepts[16].color",
+      "severity": "warn",
+      "text": "概念 CON-017 的四色语义 \"green\" 不认识",
+      "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+    },
+    {
+      "code": "CONCEPT_COLOR_UNKNOWN",
+      "path": "concepts[17].color",
+      "severity": "warn",
+      "text": "概念 CON-018 的四色语义 \"green\" 不认识",
+      "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+    },
+    {
+      "code": "CONCEPT_COLOR_UNKNOWN",
+      "path": "concepts[1].color",
+      "severity": "warn",
+      "text": "概念 CON-002 的四色语义 \"yellow\" 不认识",
+      "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+    },
+    {
+      "code": "CONCEPT_COLOR_UNKNOWN",
+      "path": "concepts[2].color",
+      "severity": "warn",
+      "text": "概念 CON-003 的四色语义 \"yellow\" 不认识",
+      "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+    },
+    {
+      "code": "CONCEPT_COLOR_UNKNOWN",
+      "path": "concepts[3].color",
+      "severity": "warn",
+      "text": "概念 CON-004 的四色语义 \"yellow\" 不认识",
+      "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+    },
+    {
+      "code": "CONCEPT_COLOR_UNKNOWN",
+      "path": "concepts[4].color",
+      "severity": "warn",
+      "text": "概念 CON-005 的四色语义 \"yellow\" 不认识",
+      "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+    },
+    {
+      "code": "CONCEPT_COLOR_UNKNOWN",
+      "path": "concepts[5].color",
+      "severity": "warn",
+      "text": "概念 CON-006 的四色语义 \"yellow\" 不认识",
+      "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+    },
+    {
+      "code": "CONCEPT_COLOR_UNKNOWN",
+      "path": "concepts[6].color",
+      "severity": "warn",
+      "text": "概念 CON-007 的四色语义 \"yellow\" 不认识",
+      "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+    },
+    {
+      "code": "CONCEPT_COLOR_UNKNOWN",
+      "path": "concepts[7].color",
+      "severity": "warn",
+      "text": "概念 CON-008 的四色语义 \"blue\" 不认识",
+      "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+    },
+    {
+      "code": "CONCEPT_COLOR_UNKNOWN",
+      "path": "concepts[8].color",
+      "severity": "warn",
+      "text": "概念 CON-009 的四色语义 \"blue\" 不认识",
+      "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+    },
+    {
+      "code": "CONCEPT_COLOR_UNKNOWN",
+      "path": "concepts[9].color",
+      "severity": "warn",
+      "text": "概念 CON-010 的四色语义 \"blue\" 不认识",
+      "hint": "只认 role / party_place_thing / description / moment_interval；判不了就留空表示待确认"
+    },
+    {
+      "code": "CONCEPT_ORPHAN",
+      "path": "concepts[0]",
+      "severity": "warn",
+      "text": "概念 \"完工申请\" 没有任何领域或上下文归属",
+      "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+      "refs": [
+        "CON-001"
+      ]
+    },
+    {
+      "code": "CONCEPT_ORPHAN",
+      "path": "concepts[10]",
+      "severity": "warn",
+      "text": "概念 \"驳回申请\" 没有任何领域或上下文归属",
+      "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+      "refs": [
+        "CON-011"
+      ]
+    },
+    {
+      "code": "CONCEPT_ORPHAN",
+      "path": "concepts[11]",
+      "severity": "warn",
+      "text": "概念 \"完工申请已提交\" 没有任何领域或上下文归属",
+      "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+      "refs": [
+        "CON-012"
+      ]
+    },
+    {
+      "code": "CONCEPT_ORPHAN",
+      "path": "concepts[12]",
+      "severity": "warn",
+      "text": "概念 \"验收单已生成\" 没有任何领域或上下文归属",
+      "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+      "refs": [
+        "CON-013"
+      ]
+    },
+    {
+      "code": "CONCEPT_ORPHAN",
+      "path": "concepts[13]",
+      "severity": "warn",
+      "text": "概念 \"验收单已通过\" 没有任何领域或上下文归属",
+      "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+      "refs": [
+        "CON-014"
+      ]
+    },
+    {
+      "code": "CONCEPT_ORPHAN",
+      "path": "concepts[14]",
+      "severity": "warn",
+      "text": "概念 \"验收单已驳回\" 没有任何领域或上下文归属",
+      "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+      "refs": [
+        "CON-015"
+      ]
+    },
+    {
+      "code": "CONCEPT_ORPHAN",
+      "path": "concepts[15]",
+      "severity": "warn",
+      "text": "概念 \"申请版本已更新\" 没有任何领域或上下文归属",
+      "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+      "refs": [
+        "CON-016"
+      ]
+    },
+    {
+      "code": "CONCEPT_ORPHAN",
+      "path": "concepts[16]",
+      "severity": "warn",
+      "text": "概念 \"驳回原因查询视图\" 没有任何领域或上下文归属",
+      "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+      "refs": [
+        "CON-017"
+      ]
+    },
+    {
+      "code": "CONCEPT_ORPHAN",
+      "path": "concepts[17]",
+      "severity": "warn",
+      "text": "概念 \"验收单状态视图\" 没有任何领域或上下文归属",
+      "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+      "refs": [
+        "CON-018"
+      ]
+    },
+    {
+      "code": "CONCEPT_ORPHAN",
+      "path": "concepts[1]",
+      "severity": "warn",
+      "text": "概念 \"完工申请版本\" 没有任何领域或上下文归属",
+      "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+      "refs": [
+        "CON-002"
+      ]
+    },
+    {
+      "code": "CONCEPT_ORPHAN",
+      "path": "concepts[2]",
+      "severity": "warn",
+      "text": "概念 \"验收单\" 没有任何领域或上下文归属",
+      "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+      "refs": [
+        "CON-003"
+      ]
+    },
+    {
+      "code": "CONCEPT_ORPHAN",
+      "path": "concepts[3]",
+      "severity": "warn",
+      "text": "概念 \"验收单状态\" 没有任何领域或上下文归属",
+      "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+      "refs": [
+        "CON-004"
+      ]
+    },
+    {
+      "code": "CONCEPT_ORPHAN",
+      "path": "concepts[4]",
+      "severity": "warn",
+      "text": "概念 \"验收材料\" 没有任何领域或上下文归属",
+      "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+      "refs": [
+        "CON-005"
+      ]
+    },
+    {
+      "code": "CONCEPT_ORPHAN",
+      "path": "concepts[5]",
+      "severity": "warn",
+      "text": "概念 \"驳回原因\" 没有任何领域或上下文归属",
+      "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+      "refs": [
+        "CON-006"
+      ]
+    },
+    {
+      "code": "CONCEPT_ORPHAN",
+      "path": "concepts[6]",
+      "severity": "warn",
+      "text": "概念 \"审核记录\" 没有任何领域或上下文归属",
+      "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+      "refs": [
+        "CON-007"
+      ]
+    },
+    {
+      "code": "CONCEPT_ORPHAN",
+      "path": "concepts[7]",
+      "severity": "warn",
+      "text": "概念 \"提交完工申请\" 没有任何领域或上下文归属",
+      "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+      "refs": [
+        "CON-008"
+      ]
+    },
+    {
+      "code": "CONCEPT_ORPHAN",
+      "path": "concepts[8]",
+      "severity": "warn",
+      "text": "概念 \"再次提交申请\" 没有任何领域或上下文归属",
+      "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+      "refs": [
+        "CON-009"
+      ]
+    },
+    {
+      "code": "CONCEPT_ORPHAN",
+      "path": "concepts[9]",
+      "severity": "warn",
+      "text": "概念 \"审核通过\" 没有任何领域或上下文归属",
+      "hint": "孤立概念要么补归属，要么确认它其实不属于本系统",
+      "refs": [
+        "CON-010"
+      ]
+    },
+    {
+      "code": "PBC_NO_RESPONSIBILITY",
+      "path": "pbcs[0]",
+      "severity": "warn",
+      "text": "pbcs[0] 没有写职责",
+      "hint": "PBC 的职责是边界依据；没写就没法判断它该拥有哪些实体与资源"
+    },
+    {
+      "code": "PBC_NO_RESPONSIBILITY",
+      "path": "pbcs[1]",
+      "severity": "warn",
+      "text": "pbcs[1] 没有写职责",
+      "hint": "PBC 的职责是边界依据；没写就没法判断它该拥有哪些实体与资源"
+    },
+    {
+      "code": "RELATION_ENDPOINT_MISSING",
+      "path": "conceptRelations[0]",
+      "severity": "block",
+      "text": "conceptRelations[0] 的概念关系缺端点",
+      "hint": "关系的两端都必须写成已登记的概念 ID"
+    },
+    {
+      "code": "RELATION_ENDPOINT_MISSING",
+      "path": "conceptRelations[10]",
+      "severity": "block",
+      "text": "conceptRelations[10] 的概念关系缺端点",
+      "hint": "关系的两端都必须写成已登记的概念 ID"
+    },
+    {
+      "code": "RELATION_ENDPOINT_MISSING",
+      "path": "conceptRelations[11]",
+      "severity": "block",
+      "text": "conceptRelations[11] 的概念关系缺端点",
+      "hint": "关系的两端都必须写成已登记的概念 ID"
+    },
+    {
+      "code": "RELATION_ENDPOINT_MISSING",
+      "path": "conceptRelations[12]",
+      "severity": "block",
+      "text": "conceptRelations[12] 的概念关系缺端点",
+      "hint": "关系的两端都必须写成已登记的概念 ID"
+    },
+    {
+      "code": "RELATION_ENDPOINT_MISSING",
+      "path": "conceptRelations[13]",
+      "severity": "block",
+      "text": "conceptRelations[13] 的概念关系缺端点",
+      "hint": "关系的两端都必须写成已登记的概念 ID"
+    },
+    {
+      "code": "RELATION_ENDPOINT_MISSING",
+      "path": "conceptRelations[14]",
+      "severity": "block",
+      "text": "conceptRelations[14] 的概念关系缺端点",
+      "hint": "关系的两端都必须写成已登记的概念 ID"
+    },
+    {
+      "code": "RELATION_ENDPOINT_MISSING",
+      "path": "conceptRelations[15]",
+      "severity": "block",
+      "text": "conceptRelations[15] 的概念关系缺端点",
+      "hint": "关系的两端都必须写成已登记的概念 ID"
+    },
+    {
+      "code": "RELATION_ENDPOINT_MISSING",
+      "path": "conceptRelations[16]",
+      "severity": "block",
+      "text": "conceptRelations[16] 的概念关系缺端点",
+      "hint": "关系的两端都必须写成已登记的概念 ID"
+    },
+    {
+      "code": "RELATION_ENDPOINT_MISSING",
+      "path": "conceptRelations[17]",
+      "severity": "block",
+      "text": "conceptRelations[17] 的概念关系缺端点",
+      "hint": "关系的两端都必须写成已登记的概念 ID"
+    },
+    {
+      "code": "RELATION_ENDPOINT_MISSING",
+      "path": "conceptRelations[18]",
+      "severity": "block",
+      "text": "conceptRelations[18] 的概念关系缺端点",
+      "hint": "关系的两端都必须写成已登记的概念 ID"
+    },
+    {
+      "code": "RELATION_ENDPOINT_MISSING",
+      "path": "conceptRelations[19]",
+      "severity": "block",
+      "text": "conceptRelations[19] 的概念关系缺端点",
+      "hint": "关系的两端都必须写成已登记的概念 ID"
+    },
+    {
+      "code": "RELATION_ENDPOINT_MISSING",
+      "path": "conceptRelations[1]",
+      "severity": "block",
+      "text": "conceptRelations[1] 的概念关系缺端点",
+      "hint": "关系的两端都必须写成已登记的概念 ID"
+    },
+    {
+      "code": "RELATION_ENDPOINT_MISSING",
+      "path": "conceptRelations[2]",
+      "severity": "block",
+      "text": "conceptRelations[2] 的概念关系缺端点",
+      "hint": "关系的两端都必须写成已登记的概念 ID"
+    },
+    {
+      "code": "RELATION_ENDPOINT_MISSING",
+      "path": "conceptRelations[3]",
+      "severity": "block",
+      "text": "conceptRelations[3] 的概念关系缺端点",
+      "hint": "关系的两端都必须写成已登记的概念 ID"
+    },
+    {
+      "code": "RELATION_ENDPOINT_MISSING",
+      "path": "conceptRelations[4]",
+      "severity": "block",
+      "text": "conceptRelations[4] 的概念关系缺端点",
+      "hint": "关系的两端都必须写成已登记的概念 ID"
+    },
+    {
+      "code": "RELATION_ENDPOINT_MISSING",
+      "path": "conceptRelations[5]",
+      "severity": "block",
+      "text": "conceptRelations[5] 的概念关系缺端点",
+      "hint": "关系的两端都必须写成已登记的概念 ID"
+    },
+    {
+      "code": "RELATION_ENDPOINT_MISSING",
+      "path": "conceptRelations[6]",
+      "severity": "block",
+      "text": "conceptRelations[6] 的概念关系缺端点",
+      "hint": "关系的两端都必须写成已登记的概念 ID"
+    },
+    {
+      "code": "RELATION_ENDPOINT_MISSING",
+      "path": "conceptRelations[7]",
+      "severity": "block",
+      "text": "conceptRelations[7] 的概念关系缺端点",
+      "hint": "关系的两端都必须写成已登记的概念 ID"
+    },
+    {
+      "code": "RELATION_ENDPOINT_MISSING",
+      "path": "conceptRelations[8]",
+      "severity": "block",
+      "text": "conceptRelations[8] 的概念关系缺端点",
+      "hint": "关系的两端都必须写成已登记的概念 ID"
+    },
+    {
+      "code": "RELATION_ENDPOINT_MISSING",
+      "path": "conceptRelations[9]",
+      "severity": "block",
+      "text": "conceptRelations[9] 的概念关系缺端点",
+      "hint": "关系的两端都必须写成已登记的概念 ID"
+    }
+  ],
+  "detail": "阶段 B 经 2 轮定点修正仍有阻断项",
+  "finishedAt": "2026-12-20T04:10:15Z"
+}

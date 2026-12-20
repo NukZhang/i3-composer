@@ -18,8 +18,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -122,6 +124,11 @@ func run() error {
 	workerModel, err := loadWorkerModel()
 	if err != nil {
 		return err
+	}
+	if workerModel != nil {
+		slog.Info("平台员工模型后端", "backend", workerModel.Backend(), "model", workerModel.Name())
+	} else {
+		slog.Info("平台员工模型后端未配置", "backend", "none", "model", "")
 	}
 	dc := dapr.New(httpEnd)
 	log := store.New(dc, stateSt, ledger)
@@ -469,18 +476,79 @@ func configureAgentSessionsFromEnv(srv *bff.Server, sessKey, webDir, artDir, wor
 }
 
 func loadWorkerModel() (*agentexec.ChatModel, error) {
-	keyFile := env("I3_AGENT_API_KEY_FILE", "")
-	if keyFile == "" {
+	return loadWorkerModelFromEnv(os.Getenv, exec.LookPath)
+}
+
+// loadWorkerModelFromEnv 是 loadWorkerModel 的可测内核：getenv / lookPath 可替换，便于覆盖
+// 环境分支而不碰真实进程环境。
+//
+// 优先级：
+//  1. I3_AGENT_API_KEY_FILE 已设置 → HTTP 网关（方舟 Agent Plan），保持既有默认值；
+//  2. I3_AGENT_CLI 为 off / none / 0 → 明确禁用，返回 nil；
+//  3. I3_AGENT_CLI 未设置 → 自动探测 claude；探测不到返回 nil（保持「未配置模型网关」）；
+//     显式设置了 I3_AGENT_CLI 却找不到二进制 → 启动失败，避免悄悄回落成未配置；
+//  4. I3_AGENT_CLI_BIN 可覆盖路径；I3_AGENT_MODEL 只在显式设置时传 --model；
+//  5. I3_AGENT_CLI_TIMEOUT 为正整数秒数，缺省由 agentexec 给 10 分钟。
+func loadWorkerModelFromEnv(getenv func(string) string, lookPath func(string) (string, error)) (*agentexec.ChatModel, error) {
+	get := func(key, def string) string {
+		if v := strings.TrimSpace(getenv(key)); v != "" {
+			return v
+		}
+		return def
+	}
+	if keyFile := get("I3_AGENT_API_KEY_FILE", ""); keyFile != "" {
+		key, err := os.ReadFile(keyFile)
+		if err != nil {
+			return nil, fmt.Errorf("读取平台员工模型密钥失败：%w", err)
+		}
+		return agentexec.NewChatModel(
+			get("I3_AGENT_BASE_URL", "https://ark.cn-beijing.volces.com/api/plan/v3"),
+			string(key), get("I3_AGENT_MODEL", "deepseek-v4.1-flash"),
+		)
+	}
+
+	cliRaw := strings.TrimSpace(getenv("I3_AGENT_CLI"))
+	switch strings.ToLower(cliRaw) {
+	case "off", "none", "0":
 		return nil, nil
 	}
-	key, err := os.ReadFile(keyFile)
-	if err != nil {
-		return nil, fmt.Errorf("读取平台员工模型密钥失败：%w", err)
+	binOverride := strings.TrimSpace(getenv("I3_AGENT_CLI_BIN"))
+	explicit := cliRaw != "" || binOverride != ""
+	binary := cliRaw
+	if binary == "" {
+		binary = "claude"
 	}
-	return agentexec.NewChatModel(
-		env("I3_AGENT_BASE_URL", "https://ark.cn-beijing.volces.com/api/plan/v3"),
-		string(key), env("I3_AGENT_MODEL", "deepseek-v4.1-flash"),
-	)
+	if binOverride != "" {
+		binary = binOverride
+	}
+	resolved, err := lookPath(binary)
+	if err != nil {
+		if explicit {
+			return nil, fmt.Errorf("I3_AGENT_CLI 指定的 CLI 模型后端 %q 不可用：%w", binary, err)
+		}
+		slog.Info("未探测到 claude CLI，平台员工模型保持未配置", "binary", binary)
+		return nil, nil
+	}
+
+	timeout := time.Duration(0)
+	if raw := strings.TrimSpace(getenv("I3_AGENT_CLI_TIMEOUT")); raw != "" {
+		secs, convErr := strconv.Atoi(raw)
+		if convErr != nil || secs <= 0 {
+			return nil, fmt.Errorf("I3_AGENT_CLI_TIMEOUT 应为正整数秒数，实际 %q", raw)
+		}
+		timeout = time.Duration(secs) * time.Second
+	}
+	// CLI 后端不套 HTTP 默认模型 deepseek-v4.1-flash：未显式设置 I3_AGENT_MODEL 时
+	// 不传 --model，沿用本机 claude 的默认模型。
+	model, err := agentexec.NewCLIChatModel(resolved, strings.TrimSpace(getenv("I3_AGENT_MODEL")), timeout)
+	if err != nil {
+		if explicit {
+			return nil, fmt.Errorf("初始化 CLI 模型后端失败：%w", err)
+		}
+		slog.Info("自动探测到的 claude CLI 不可用，平台员工模型保持未配置", "binary", resolved, "err", err)
+		return nil, nil
+	}
+	return model, nil
 }
 
 // publisher 把 activity 的事件发到 Dapr pub/sub。占位 topic 由组件 routing 决定去向。

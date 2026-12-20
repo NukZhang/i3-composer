@@ -16,12 +16,17 @@ import (
 // ErrOutputTruncated 表示模型输出达到 max_tokens 上限提前截断（finish_reason=="length"）（#IL281E）。
 var ErrOutputTruncated = errors.New("模型输出达到 max_tokens 上限被截断")
 
-// ChatModel 调用方舟 Agent Plan 的 OpenAI 兼容接口。密钥只在服务端使用。
+// ChatModel 是平台员工的模型客户端：默认走方舟 Agent Plan 的 OpenAI 兼容接口，
+// 也可切换为 CLI 后端（见 cli_model.go）调用本机 claude CLI。密钥只在服务端或子进程环境使用。
 type ChatModel struct {
 	endpoint string
 	key      string
 	name     string
 	client   *http.Client
+	// 以下字段仅在 CLI 后端（cliBinary 非空）时使用；HTTP 路径保持原样。
+	cliBinary  string
+	cliModel   string
+	cliTimeout time.Duration
 }
 
 func NewChatModel(baseURL, key, name string) (*ChatModel, error) {
@@ -58,6 +63,16 @@ func (m *ChatModel) WithModel(model string) *ChatModel {
 		return nil
 	}
 	override := strings.TrimSpace(model)
+	if m.isCLI() {
+		// CLI 模式只覆盖模型名；是否真的传 --model 由 cliModel 决定（显式覆盖才传）。
+		if override == "" || (override == m.name && override == m.cliModel) {
+			return m
+		}
+		cp := *m
+		cp.name = override
+		cp.cliModel = override
+		return &cp
+	}
 	if override == "" || override == m.name {
 		return m
 	}
@@ -152,6 +167,9 @@ func (m *ChatModel) completeMessages(ctx context.Context, messages []chatMessage
 // 兼容 finish_reason=="tool_calls" 与 "stop"（以及部分厂商返回 tool_calls 但 finish_reason 为 stop 的情况）；
 // 若上游因不支持 tools 参数返回 HTTP 400，则自动降级为无工具普通文本请求以保障可用性。
 func (m *ChatModel) CompleteWithTools(ctx context.Context, messages []ToolMessage, tools []ToolDef, maxTokens int) (ToolTurnResult, error) {
+	if m.isCLI() {
+		return ToolTurnResult{}, ErrCLIToolsUnsupported
+	}
 	if maxTokens <= 0 {
 		maxTokens = 4096
 	}
@@ -178,6 +196,9 @@ func (m *ChatModel) CompleteWithTools(ctx context.Context, messages []ToolMessag
 }
 
 func (m *ChatModel) doCompleteWithTools(ctx context.Context, messages []ToolMessage, tools []ToolDef, maxTokens int) (ToolTurnResult, int, error) {
+	if m.isCLI() {
+		return ToolTurnResult{}, 0, ErrCLIToolsUnsupported
+	}
 	wireMsgs := make([]map[string]any, 0, len(messages))
 	for _, msg := range messages {
 		entry := map[string]any{"role": msg.Role}
@@ -325,6 +346,9 @@ func (m *ChatModel) doCompleteWithTools(ctx context.Context, messages []ToolMess
 }
 
 func (m *ChatModel) completeMessagesWithLimit(ctx context.Context, messages []chatMessage, maxTokens int) (Completion, error) {
+	if m.isCLI() {
+		return m.completeWithCLI(ctx, messages)
+	}
 	data, err := json.Marshal(map[string]any{
 		"model":      m.name,
 		"messages":   messages,

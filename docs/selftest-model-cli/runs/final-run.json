@@ -1,0 +1,5129 @@
+{
+  "run": {
+    "runId": "adrun-cd147d201a63",
+    "projectId": "pf625",
+    "scope": "system",
+    "brdVersion": "v0.1",
+    "brdDigest": "sha256:62624998f2160692b68177519c02a233dc7fc19153252e6f41922bc4e2644062",
+    "specVersion": "ad-spec-2026-12-1",
+    "schemaVersion": 2,
+    "agentId": "x-architect",
+    "model": "claude-code",
+    "skillVersion": "1.0.1",
+    "skillDigest": "sha256:980b17874f6e33d8",
+    "stage": "A",
+    "state": "running",
+    "at": "12-20 12:25"
+  },
+  "state": "done",
+  "stage": "F",
+  "seq": 46,
+  "stages": [
+    {
+      "stage": "A",
+      "state": "finished",
+      "seq": 47,
+      "at": "2026-12-20T04:25:55Z",
+      "promptVersion": "a-2026-12-1",
+      "schemaId": "ad-stage-a-output/v1",
+      "skillVersion": "1.0.1",
+      "skillDigest": "sha256:980b17874f6e33d8"
+    },
+    {
+      "stage": "B",
+      "state": "finished",
+      "seq": 48,
+      "at": "2026-12-20T04:26:21Z",
+      "promptVersion": "b-2026-12-20",
+      "schemaId": "ad-stage-b-output/v1",
+      "skillVersion": "1.0.1",
+      "skillDigest": "sha256:980b17874f6e33d8",
+      "model": "deepseek-v4.1-flash[1m]",
+      "tokens": 32227
+    },
+    {
+      "stage": "C",
+      "state": "finished",
+      "seq": 49,
+      "at": "2026-12-20T04:27:05Z",
+      "promptVersion": "c-2026-12-20",
+      "schemaId": "ad-stage-c-output/v1",
+      "skillVersion": "1.0.1",
+      "skillDigest": "sha256:980b17874f6e33d8",
+      "model": "deepseek-v4.1-flash[1m]",
+      "tokens": 45894
+    },
+    {
+      "stage": "D",
+      "state": "finished",
+      "seq": 50,
+      "at": "2026-12-20T04:28:18Z",
+      "promptVersion": "d-2026-12-20",
+      "schemaId": "ad-stage-d-output/v1",
+      "skillVersion": "1.0.1",
+      "skillDigest": "sha256:980b17874f6e33d8",
+      "model": "deepseek-v4.1-flash[1m]",
+      "tokens": 61823
+    },
+    {
+      "stage": "E",
+      "state": "finished",
+      "seq": 51,
+      "at": "2026-12-20T04:29:20Z",
+      "promptVersion": "e-2026-12-20",
+      "schemaId": "ad-stage-e-output/v1",
+      "skillVersion": "1.0.1",
+      "skillDigest": "sha256:980b17874f6e33d8",
+      "model": "deepseek-v4.1-flash[1m]",
+      "tokens": 62020,
+      "issues": [
+        {
+          "code": "AT_HIGH_RISK_UNCOVERED",
+          "path": "acceptanceScenarios",
+          "severity": "warn",
+          "text": "高风险类别「权限 / 租户隔离」有缺口：设计涉及权限或租户隔离，但没有任何验收场景断言越权 / 越界访问的结果",
+          "hint": "补一条覆盖该风险的验收场景，或在 atWaivers 里写明这一类不适用的理由"
+        }
+      ]
+    },
+    {
+      "stage": "F",
+      "state": "failed",
+      "seq": 52,
+      "at": "2026-12-20T04:30:45Z",
+      "promptVersion": "f-2026-12-20",
+      "schemaId": "ad-stage-f-output/v1",
+      "issues": [
+        {
+          "code": "DESIGN_MODEL_FAILED",
+          "path": "model",
+          "severity": "block",
+          "text": "阶段 F 调用模型失败：模型回答不是合法 JSON",
+          "hint": "模型网关可用后从本阶段重试；已完成的阶段产物不受影响"
+        }
+      ],
+      "detail": "调用模型失败"
+    },
+    {
+      "stage": "F",
+      "state": "finished",
+      "seq": 54,
+      "at": "2026-12-20T04:33:01Z",
+      "promptVersion": "f-2026-12-20",
+      "schemaId": "ad-stage-f-output/v1",
+      "skillVersion": "1.0.1",
+      "skillDigest": "sha256:980b17874f6e33d8",
+      "model": "deepseek-v4.1-flash[1m]",
+      "tokens": 175694
+    }
+  ],
+  "design": {
+    "components": [
+      {
+        "name": "acceptance-application-service",
+        "type": "service",
+        "responsibility": "承载完工申请与验收单聚合：受理承包商提交、生成待验收单，消费审核结论与版本事件并更新验收单状态。",
+        "port": 8081,
+        "id": "CMP-001",
+        "ownerPbcId": "PBC-001"
+      },
+      {
+        "name": "acceptance-review-service",
+        "type": "service",
+        "responsibility": "承载验收单审核聚合：校验唯一审核，记录通过/驳回结论与驳回原因，发布审核结论事件。",
+        "port": 8082,
+        "id": "CMP-002",
+        "ownerPbcId": "PBC-002"
+      },
+      {
+        "name": "application-version-service",
+        "type": "service",
+        "responsibility": "承载申请版本档案聚合：保存每次提交快照，受理驳回后的再次提交并发布版本生成事件。",
+        "port": 8083,
+        "id": "CMP-003",
+        "ownerPbcId": "PBC-003"
+      },
+      {
+        "name": "party-identity-service",
+        "type": "service",
+        "responsibility": "维护承包商与运行主管的身份与角色信息，对外提供参与方查询接口。",
+        "port": 8084,
+        "id": "CMP-004",
+        "ownerPbcId": "PBC-004"
+      }
+    ],
+    "apis": [
+      {
+        "name": "提交完工申请",
+        "method": "POST",
+        "path": "/api/acceptance/applications",
+        "request": "contractorId, description, attachments[], submitterId",
+        "response": "applicationId, acceptanceOrderId, versionNo, status(=待验收)",
+        "errors": [
+          {
+            "code": "VALIDATION_ERROR",
+            "meaning": "申请内容缺失或不合法"
+          },
+          {
+            "code": "PARTY_NOT_CONTRACTOR",
+            "meaning": "提交人不具备承包商角色"
+          }
+        ],
+        "id": "API-001",
+        "direction": "north_south",
+        "providerPbcId": "PBC-001",
+        "providerComponentId": "CMP-001",
+        "schema": "acceptance/api/submit-application.v1",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L19-L19",
+          "quote": "- 支持承包商提交完工申请并生成验收单。",
+          "lineStart": 19,
+          "lineEnd": 19
+        }
+      },
+      {
+        "name": "通过验收单",
+        "method": "POST",
+        "path": "/api/acceptance/orders/{acceptanceOrderId}/approve",
+        "request": "reviewerId",
+        "response": "reviewId, acceptanceOrderId, conclusion(=PASSED), reviewedAt",
+        "errors": [
+          {
+            "code": "ORDER_NOT_PENDING",
+            "meaning": "验收单不处于待验收状态"
+          },
+          {
+            "code": "ALREADY_REVIEWED",
+            "meaning": "该验收单已有有效审核结论"
+          },
+          {
+            "code": "PARTY_NOT_REVIEWER",
+            "meaning": "操作人不具备运行主管角色"
+          }
+        ],
+        "id": "API-002",
+        "direction": "north_south",
+        "providerPbcId": "PBC-002",
+        "providerComponentId": "CMP-002",
+        "schema": "acceptance/api/approve-order.v1",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L20-L20",
+          "quote": "- 支持运行主管通过或驳回申请。",
+          "lineStart": 20,
+          "lineEnd": 20
+        }
+      },
+      {
+        "name": "驳回验收单",
+        "method": "POST",
+        "path": "/api/acceptance/orders/{acceptanceOrderId}/reject",
+        "request": "reviewerId, rejectionReason",
+        "response": "reviewId, acceptanceOrderId, conclusion(=REJECTED), rejectionReason, reviewedAt",
+        "errors": [
+          {
+            "code": "REJECTION_REASON_REQUIRED",
+            "meaning": "驳回必须填写驳回原因"
+          },
+          {
+            "code": "ORDER_NOT_PENDING",
+            "meaning": "验收单不处于待验收状态"
+          },
+          {
+            "code": "ALREADY_REVIEWED",
+            "meaning": "该验收单已有有效审核结论"
+          },
+          {
+            "code": "PARTY_NOT_REVIEWER",
+            "meaning": "操作人不具备运行主管角色"
+          }
+        ],
+        "id": "API-003",
+        "direction": "north_south",
+        "providerPbcId": "PBC-002",
+        "providerComponentId": "CMP-002",
+        "schema": "acceptance/api/reject-order.v1",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L20-L21",
+          "quote": "- 支持运行主管通过或驳回申请。\n- 支持承包商查看被驳回的原因并再次提交。",
+          "lineStart": 20,
+          "lineEnd": 21
+        }
+      },
+      {
+        "name": "查看验收单审核结论",
+        "method": "GET",
+        "path": "/api/acceptance/orders/{acceptanceOrderId}/conclusion",
+        "request": "acceptanceOrderId（路径参数）",
+        "response": "acceptanceOrderId, conclusion, rejectionReason, reviewerId, reviewedAt",
+        "errors": [
+          {
+            "code": "ORDER_NOT_FOUND",
+            "meaning": "验收单不存在"
+          },
+          {
+            "code": "CONCLUSION_NOT_FOUND",
+            "meaning": "验收单尚无审核结论"
+          }
+        ],
+        "id": "API-004",
+        "direction": "north_south",
+        "providerPbcId": "PBC-002",
+        "providerComponentId": "CMP-002",
+        "schema": "acceptance/api/order-conclusion.v1",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L21-L21",
+          "quote": "- 支持承包商查看被驳回的原因并再次提交。",
+          "lineStart": 21,
+          "lineEnd": 21
+        }
+      },
+      {
+        "name": "再次提交完工申请",
+        "method": "POST",
+        "path": "/api/acceptance/applications/{applicationId}/resubmit",
+        "request": "applicationId（路径参数）, submitterId, description, attachments[]",
+        "response": "versionId, applicationId, versionNo, previousVersionId",
+        "errors": [
+          {
+            "code": "LATEST_ORDER_NOT_REJECTED",
+            "meaning": "最新版本对应验收单未处于已驳回状态"
+          },
+          {
+            "code": "VALIDATION_ERROR",
+            "meaning": "申请内容缺失或不合法"
+          },
+          {
+            "code": "PARTY_NOT_CONTRACTOR",
+            "meaning": "提交人不具备承包商角色"
+          }
+        ],
+        "id": "API-005",
+        "direction": "north_south",
+        "providerPbcId": "PBC-003",
+        "providerComponentId": "CMP-003",
+        "schema": "acceptance/api/resubmit-application.v1",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L21-L21",
+          "quote": "- 支持承包商查看被驳回的原因并再次提交。",
+          "lineStart": 21,
+          "lineEnd": 21
+        }
+      },
+      {
+        "name": "查看申请历史版本",
+        "method": "GET",
+        "path": "/api/acceptance/applications/{applicationId}/versions",
+        "request": "applicationId（路径参数）",
+        "response": "versions[{versionId, versionNo, snapshot, submitterId, submittedAt, previousVersionId}]",
+        "errors": [
+          {
+            "code": "APPLICATION_NOT_FOUND",
+            "meaning": "申请不存在"
+          }
+        ],
+        "id": "API-006",
+        "direction": "north_south",
+        "providerPbcId": "PBC-003",
+        "providerComponentId": "CMP-003",
+        "schema": "acceptance/api/application-versions.v1",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L15-L15",
+          "quote": "- 被驳回的申请可以再次提交，历史版本保留。",
+          "lineStart": 15,
+          "lineEnd": 15
+        }
+      },
+      {
+        "name": "查询验收单",
+        "method": "GET",
+        "path": "/api/acceptance/orders/{acceptanceOrderId}",
+        "request": "acceptanceOrderId（路径参数）",
+        "response": "acceptanceOrderId, applicationId, versionNo, status, submittedAt",
+        "errors": [
+          {
+            "code": "ORDER_NOT_FOUND",
+            "meaning": "验收单不存在"
+          }
+        ],
+        "id": "API-007",
+        "direction": "east_west",
+        "providerPbcId": "PBC-001",
+        "providerComponentId": "CMP-001",
+        "consumers": [
+          "PBC-002",
+          "PBC-003"
+        ],
+        "schema": "acceptance/api/get-order.v1",
+        "provenance": "derived",
+        "confidence": 0.8,
+        "decisionStatus": "proposed"
+      },
+      {
+        "name": "查询参与方与角色",
+        "method": "GET",
+        "path": "/api/identity/parties/{partyId}",
+        "request": "partyId（路径参数）",
+        "response": "partyId, name, roleCode, roleName",
+        "errors": [
+          {
+            "code": "PARTY_NOT_FOUND",
+            "meaning": "参与方不存在"
+          }
+        ],
+        "id": "API-008",
+        "direction": "east_west",
+        "providerPbcId": "PBC-004",
+        "providerComponentId": "CMP-004",
+        "consumers": [
+          "PBC-001",
+          "PBC-002",
+          "PBC-003"
+        ],
+        "schema": "identity/api/get-party.v1",
+        "provenance": "derived",
+        "confidence": 0.55,
+        "decisionStatus": "open"
+      }
+    ],
+    "events": [
+      {
+        "name": "完工申请已提交",
+        "topic": "acceptance.application.submitted",
+        "direction": "pub",
+        "payload": "applicationId, contractorId, versionNo, acceptanceOrderId, submittedAt",
+        "id": "EVT-001",
+        "producerPbcId": "PBC-001",
+        "producerComponentId": "CMP-001",
+        "consumers": [
+          "PBC-003"
+        ],
+        "schema": "acceptance/events/application-submitted.v1",
+        "provenance": "derived",
+        "confidence": 0.8,
+        "decisionStatus": "proposed"
+      },
+      {
+        "name": "验收单已生成",
+        "topic": "acceptance.order.created",
+        "direction": "pub",
+        "payload": "acceptanceOrderId, applicationId, versionNo, status(=待验收), submittedAt",
+        "id": "EVT-002",
+        "producerPbcId": "PBC-001",
+        "producerComponentId": "CMP-001",
+        "consumers": [
+          "PBC-002"
+        ],
+        "schema": "acceptance/events/order-created.v1",
+        "provenance": "derived",
+        "confidence": 0.8,
+        "decisionStatus": "proposed"
+      },
+      {
+        "name": "申请已再次提交",
+        "topic": "acceptance.application.resubmitted",
+        "direction": "pub",
+        "payload": "applicationId, versionNo, acceptanceOrderId, resubmittedAt",
+        "id": "EVT-003",
+        "producerPbcId": "PBC-001",
+        "producerComponentId": "CMP-001",
+        "consumers": [
+          "PBC-002"
+        ],
+        "schema": "acceptance/events/application-resubmitted.v1",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed"
+      },
+      {
+        "name": "验收单已通过",
+        "topic": "acceptance.order.approved",
+        "direction": "pub",
+        "payload": "acceptanceOrderId, applicationId, reviewerId, conclusion(=PASSED), reviewedAt",
+        "id": "EVT-004",
+        "producerPbcId": "PBC-002",
+        "producerComponentId": "CMP-002",
+        "consumers": [
+          "PBC-001"
+        ],
+        "schema": "acceptance/events/order-approved.v1",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed"
+      },
+      {
+        "name": "验收单已驳回",
+        "topic": "acceptance.order.rejected",
+        "direction": "pub",
+        "payload": "acceptanceOrderId, applicationId, reviewerId, conclusion(=REJECTED), rejectionReason, reviewedAt",
+        "id": "EVT-005",
+        "producerPbcId": "PBC-002",
+        "producerComponentId": "CMP-002",
+        "consumers": [
+          "PBC-001",
+          "PBC-003"
+        ],
+        "schema": "acceptance/events/order-rejected.v1",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed"
+      },
+      {
+        "name": "申请版本已生成",
+        "topic": "acceptance.version.created",
+        "direction": "pub",
+        "payload": "versionId, applicationId, versionNo, previousVersionId, submitterId, submittedAt",
+        "id": "EVT-006",
+        "producerPbcId": "PBC-003",
+        "producerComponentId": "CMP-003",
+        "consumers": [
+          "PBC-001"
+        ],
+        "schema": "acceptance/events/version-created.v1",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed"
+      }
+    ],
+    "confirmed": false,
+    "schemaVersion": 2,
+    "requirements": [
+      {
+        "id": "REQ-001",
+        "title": "支持承包商提交完工申请并生成验收单",
+        "text": "支持承包商提交完工申请并生成验收单。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L19-L19",
+          "quote": "- 支持承包商提交完工申请并生成验收单。",
+          "lineStart": 19,
+          "lineEnd": 19
+        }
+      },
+      {
+        "id": "REQ-002",
+        "title": "支持运行主管通过或驳回申请",
+        "text": "支持运行主管通过或驳回申请。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L20-L20",
+          "quote": "- 支持运行主管通过或驳回申请。",
+          "lineStart": 20,
+          "lineEnd": 20
+        }
+      },
+      {
+        "id": "REQ-003",
+        "title": "支持承包商查看被驳回的原因并再次提交",
+        "text": "支持承包商查看被驳回的原因并再次提交。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L21-L21",
+          "quote": "- 支持承包商查看被驳回的原因并再次提交。",
+          "lineStart": 21,
+          "lineEnd": 21
+        }
+      }
+    ],
+    "actors": [
+      {
+        "id": "ACT-001",
+        "name": "承包商",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "2. 业务角色",
+          "anchor": "L7-L7",
+          "quote": "- 承包商：提交完工申请、查看验收结论",
+          "lineStart": 7,
+          "lineEnd": 7
+        }
+      },
+      {
+        "id": "ACT-002",
+        "name": "运行主管",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "2. 业务角色",
+          "anchor": "L8-L8",
+          "quote": "- 运行主管：审核材料、通过或驳回",
+          "lineStart": 8,
+          "lineEnd": 8
+        }
+      }
+    ],
+    "scenarios": [
+      {
+        "id": "SCN-001",
+        "name": "承包商提交完工申请，系统生成验收单并进入待验收状态",
+        "goal": "承包商提交完工申请，系统生成验收单并进入待验收状态。",
+        "actorIds": [
+          "ACT-001"
+        ],
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务场景",
+          "anchor": "L11-L11",
+          "quote": "- 承包商提交完工申请，系统生成验收单并进入待验收状态。",
+          "lineStart": 11,
+          "lineEnd": 11
+        }
+      },
+      {
+        "id": "SCN-002",
+        "name": "运行主管审核验收单：通过则状态变为已验收",
+        "goal": "运行主管审核验收单：通过则状态变为已验收；驳回则承包商可修改后再次提交。",
+        "actorIds": [
+          "ACT-001",
+          "ACT-002"
+        ],
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务场景",
+          "anchor": "L12-L12",
+          "quote": "- 运行主管审核验收单：通过则状态变为已验收；驳回则承包商可修改后再次提交。",
+          "lineStart": 12,
+          "lineEnd": 12
+        }
+      }
+    ],
+    "businessRules": [
+      {
+        "id": "RUL-001",
+        "statement": "被驳回的申请可以再次提交，历史版本保留。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L15-L15",
+          "quote": "- 被驳回的申请可以再次提交，历史版本保留。",
+          "lineStart": 15,
+          "lineEnd": 15
+        }
+      },
+      {
+        "id": "RUL-002",
+        "statement": "同一次申请只能由一名运行主管审核，审核后不可撤销。",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L16-L16",
+          "quote": "- 同一次申请只能由一名运行主管审核，审核后不可撤销。",
+          "lineStart": 16,
+          "lineEnd": 16
+        }
+      }
+    ],
+    "domains": [
+      {
+        "id": "DOM-001",
+        "name": "工程完工验收",
+        "provenance": "derived",
+        "confidence": 0.85,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务场景",
+          "anchor": "L11-L12",
+          "quote": "- 承包商提交完工申请，系统生成验收单并进入待验收状态。\n- 运行主管审核验收单：通过则状态变为已验收；驳回则承包商可修改后再次提交。",
+          "lineStart": 11,
+          "lineEnd": 12
+        }
+      }
+    ],
+    "subdomains": [
+      {
+        "id": "SUB-001",
+        "name": "完工验收流程",
+        "kind": "core",
+        "domainId": "DOM-001",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L19-L21",
+          "quote": "- 支持承包商提交完工申请并生成验收单。\n- 支持运行主管通过或驳回申请。\n- 支持承包商查看被驳回的原因并再次提交。",
+          "lineStart": 19,
+          "lineEnd": 21
+        }
+      },
+      {
+        "id": "SUB-002",
+        "name": "申请版本存档",
+        "kind": "supporting",
+        "domainId": "DOM-001",
+        "provenance": "derived",
+        "confidence": 0.75,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L15-L15",
+          "quote": "- 被驳回的申请可以再次提交，历史版本保留。",
+          "lineStart": 15,
+          "lineEnd": 15
+        }
+      },
+      {
+        "id": "SUB-003",
+        "name": "参与方身份",
+        "kind": "generic",
+        "domainId": "DOM-001",
+        "provenance": "derived",
+        "confidence": 0.6,
+        "decisionStatus": "open",
+        "source": {
+          "file": "v0.1",
+          "section": "2. 业务角色",
+          "anchor": "L7-L8",
+          "quote": "- 承包商：提交完工申请、查看验收结论\n- 运行主管：审核材料、通过或驳回",
+          "lineStart": 7,
+          "lineEnd": 8
+        }
+      }
+    ],
+    "boundedContexts": [
+      {
+        "id": "CTX-001",
+        "name": "完工申请与验收单上下文",
+        "subdomainId": "SUB-001",
+        "provenance": "derived",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务场景",
+          "anchor": "L11-L11",
+          "quote": "- 承包商提交完工申请，系统生成验收单并进入待验收状态。",
+          "lineStart": 11,
+          "lineEnd": 11
+        }
+      },
+      {
+        "id": "CTX-002",
+        "name": "验收单审核上下文",
+        "subdomainId": "SUB-001",
+        "provenance": "derived",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务场景",
+          "anchor": "L12-L12",
+          "quote": "- 运行主管审核验收单：通过则状态变为已验收；驳回则承包商可修改后再次提交。",
+          "lineStart": 12,
+          "lineEnd": 12
+        }
+      },
+      {
+        "id": "CTX-003",
+        "name": "申请版本存档上下文",
+        "subdomainId": "SUB-002",
+        "provenance": "derived",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L15-L15",
+          "quote": "- 被驳回的申请可以再次提交，历史版本保留。",
+          "lineStart": 15,
+          "lineEnd": 15
+        }
+      },
+      {
+        "id": "CTX-004",
+        "name": "参与方身份上下文",
+        "subdomainId": "SUB-003",
+        "provenance": "derived",
+        "confidence": 0.6,
+        "decisionStatus": "open",
+        "source": {
+          "file": "v0.1",
+          "section": "2. 业务角色",
+          "anchor": "L7-L8",
+          "quote": "- 承包商：提交完工申请、查看验收结论\n- 运行主管：审核材料、通过或驳回",
+          "lineStart": 7,
+          "lineEnd": 8
+        }
+      }
+    ],
+    "contextMappings": [
+      {
+        "id": "MAP-001",
+        "fromContextId": "CTX-001",
+        "toContextId": "CTX-002",
+        "kind": "customer_supplier",
+        "provenance": "derived",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务场景",
+          "anchor": "L11-L12",
+          "lineStart": 11,
+          "lineEnd": 12
+        }
+      },
+      {
+        "id": "MAP-002",
+        "fromContextId": "CTX-002",
+        "toContextId": "CTX-001",
+        "kind": "customer_supplier",
+        "provenance": "derived",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务场景",
+          "anchor": "L12-L12",
+          "lineStart": 12,
+          "lineEnd": 12
+        }
+      },
+      {
+        "id": "MAP-003",
+        "fromContextId": "CTX-001",
+        "toContextId": "CTX-003",
+        "kind": "customer_supplier",
+        "provenance": "derived",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L15-L15",
+          "lineStart": 15,
+          "lineEnd": 15
+        }
+      },
+      {
+        "id": "MAP-004",
+        "fromContextId": "CTX-001",
+        "toContextId": "CTX-004",
+        "kind": "conformist",
+        "provenance": "derived",
+        "confidence": 0.55,
+        "decisionStatus": "open",
+        "source": {
+          "file": "v0.1",
+          "section": "2. 业务角色",
+          "anchor": "L7-L8",
+          "lineStart": 7,
+          "lineEnd": 8
+        }
+      },
+      {
+        "id": "MAP-005",
+        "fromContextId": "CTX-002",
+        "toContextId": "CTX-004",
+        "kind": "conformist",
+        "provenance": "derived",
+        "confidence": 0.55,
+        "decisionStatus": "open",
+        "source": {
+          "file": "v0.1",
+          "section": "2. 业务角色",
+          "anchor": "L7-L8",
+          "lineStart": 7,
+          "lineEnd": 8
+        }
+      }
+    ],
+    "pbcs": [
+      {
+        "id": "PBC-001",
+        "name": "完工申请提交 PBC",
+        "responsibility": "接收承包商提交的完工申请，生成对应的验收单并将其置为待验收状态。",
+        "boundary": "负责完工申请与验收单的创建及初始状态；不负责审核判定与版本历史留存。",
+        "contextId": "CTX-001",
+        "dependsOnPbcIds": [
+          "PBC-004"
+        ],
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L19-L19",
+          "quote": "- 支持承包商提交完工申请并生成验收单。",
+          "lineStart": 19,
+          "lineEnd": 19
+        }
+      },
+      {
+        "id": "PBC-002",
+        "name": "验收单审核 PBC",
+        "responsibility": "由运行主管对验收单作出通过或驳回结论，记录结论并向承包商展示驳回原因；同一次申请仅允许一名运行主管审核且审核后不可撤销。",
+        "boundary": "负责审核结论与驳回原因；不直接改动完工申请实体，审核结果通过事件通知完工申请与验收单上下文。",
+        "contextId": "CTX-002",
+        "dependsOnPbcIds": [
+          "PBC-001",
+          "PBC-004"
+        ],
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L20-L21",
+          "quote": "- 支持运行主管通过或驳回申请。\n- 支持承包商查看被驳回的原因并再次提交。",
+          "lineStart": 20,
+          "lineEnd": 21
+        }
+      },
+      {
+        "id": "PBC-003",
+        "name": "申请版本与驳回重提 PBC",
+        "responsibility": "保留每次提交的历史版本，并支持被驳回的申请修改后再次提交，形成新的申请版本。",
+        "boundary": "负责申请版本记录与重提入口；审核判定仍归审核 PBC。",
+        "contextId": "CTX-003",
+        "dependsOnPbcIds": [
+          "PBC-001",
+          "PBC-002"
+        ],
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L15-L15",
+          "quote": "- 被驳回的申请可以再次提交，历史版本保留。",
+          "lineStart": 15,
+          "lineEnd": 15
+        }
+      },
+      {
+        "id": "PBC-004",
+        "name": "参与方身份 PBC",
+        "responsibility": "维护承包商与运行主管的身份与角色信息，供完工申请提交与验收单审核流程引用。",
+        "boundary": "仅提供参与方身份与角色；具体身份来源与授权方式在业务材料中未说明，待确认。",
+        "contextId": "CTX-004",
+        "provenance": "derived",
+        "confidence": 0.55,
+        "decisionStatus": "open",
+        "source": {
+          "file": "v0.1",
+          "section": "2. 业务角色",
+          "anchor": "L7-L8",
+          "quote": "- 承包商：提交完工申请、查看验收结论\n- 运行主管：审核材料、通过或驳回",
+          "lineStart": 7,
+          "lineEnd": 8
+        }
+      }
+    ],
+    "concepts": [
+      {
+        "id": "CON-001",
+        "name": "完工申请",
+        "definition": "承包商为某一工程完工事项提交的申请，提交后用于生成验收单。",
+        "color": "role",
+        "domainId": "DOM-001",
+        "contextId": "CTX-001",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L19-L19",
+          "quote": "- 支持承包商提交完工申请并生成验收单。",
+          "lineStart": 19,
+          "lineEnd": 19
+        }
+      },
+      {
+        "id": "CON-002",
+        "name": "验收单",
+        "definition": "由完工申请提交而生成的待验收凭据，承载验收状态与审核结论。",
+        "color": "role",
+        "domainId": "DOM-001",
+        "contextId": "CTX-001",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务场景",
+          "anchor": "L11-L11",
+          "quote": "- 承包商提交完工申请，系统生成验收单并进入待验收状态。",
+          "lineStart": 11,
+          "lineEnd": 11
+        }
+      },
+      {
+        "id": "CON-003",
+        "name": "申请版本",
+        "definition": "同一完工申请在每次提交（含被驳回后的再次提交）时保留的历史快照。",
+        "color": "description",
+        "domainId": "DOM-001",
+        "contextId": "CTX-003",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L15-L15",
+          "quote": "- 被驳回的申请可以再次提交，历史版本保留。",
+          "lineStart": 15,
+          "lineEnd": 15
+        }
+      },
+      {
+        "id": "CON-004",
+        "name": "审核结论",
+        "definition": "运行主管对验收单作出的通过或驳回判定结果，作出后不可撤销。",
+        "color": "description",
+        "domainId": "DOM-001",
+        "contextId": "CTX-002",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L16-L16",
+          "quote": "- 同一次申请只能由一名运行主管审核，审核后不可撤销。",
+          "lineStart": 16,
+          "lineEnd": 16
+        }
+      },
+      {
+        "id": "CON-005",
+        "name": "驳回原因",
+        "definition": "验收单被驳回时记录的理由，承包商可查看并据此修改再次提交。",
+        "color": "description",
+        "domainId": "DOM-001",
+        "contextId": "CTX-002",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L21-L21",
+          "quote": "- 支持承包商查看被驳回的原因并再次提交。",
+          "lineStart": 21,
+          "lineEnd": 21
+        }
+      },
+      {
+        "id": "CON-006",
+        "name": "承包商",
+        "definition": "提交完工申请、查看验收结论并查看驳回原因的业务角色。",
+        "color": "party_place_thing",
+        "domainId": "DOM-001",
+        "contextId": "CTX-004",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "2. 业务角色",
+          "anchor": "L7-L7",
+          "quote": "- 承包商：提交完工申请、查看验收结论",
+          "lineStart": 7,
+          "lineEnd": 7
+        }
+      },
+      {
+        "id": "CON-007",
+        "name": "运行主管",
+        "definition": "审核验收材料并作出通过或驳回结论的业务角色。",
+        "color": "party_place_thing",
+        "domainId": "DOM-001",
+        "contextId": "CTX-004",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "2. 业务角色",
+          "anchor": "L8-L8",
+          "quote": "- 运行主管：审核材料、通过或驳回",
+          "lineStart": 8,
+          "lineEnd": 8
+        }
+      },
+      {
+        "id": "CON-008",
+        "name": "验收单状态",
+        "definition": "验收单所处状态，业务材料中出现待验收、已验收，驳回后再次提交也隐含被驳回状态。",
+        "color": "role",
+        "domainId": "DOM-001",
+        "contextId": "CTX-001",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务场景",
+          "anchor": "L11-L12",
+          "quote": "- 承包商提交完工申请，系统生成验收单并进入待验收状态。\n- 运行主管审核验收单：通过则状态变为已验收；驳回则承包商可修改后再次提交。",
+          "lineStart": 11,
+          "lineEnd": 12
+        }
+      },
+      {
+        "id": "CON-009",
+        "name": "提交完工申请",
+        "definition": "承包商发起完工申请提交的业务活动，触发验收单生成并进入待验收状态。",
+        "color": "moment_interval",
+        "domainId": "DOM-001",
+        "contextId": "CTX-001",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务场景",
+          "anchor": "L11-L11",
+          "quote": "- 承包商提交完工申请，系统生成验收单并进入待验收状态。",
+          "lineStart": 11,
+          "lineEnd": 11
+        }
+      },
+      {
+        "id": "CON-010",
+        "name": "审核验收单",
+        "definition": "运行主管对验收单进行审核并给出通过或驳回结论的业务活动。",
+        "color": "moment_interval",
+        "domainId": "DOM-001",
+        "contextId": "CTX-002",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务场景",
+          "anchor": "L12-L12",
+          "quote": "- 运行主管审核验收单：通过则状态变为已验收；驳回则承包商可修改后再次提交。",
+          "lineStart": 12,
+          "lineEnd": 12
+        }
+      }
+    ],
+    "conceptRelations": [
+      {
+        "id": "CREL-001",
+        "fromConceptId": "CON-006",
+        "toConceptId": "CON-001",
+        "kind": "submits",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L19-L19",
+          "lineStart": 19,
+          "lineEnd": 19
+        }
+      },
+      {
+        "id": "CREL-002",
+        "fromConceptId": "CON-001",
+        "toConceptId": "CON-002",
+        "kind": "generates",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L19-L19",
+          "lineStart": 19,
+          "lineEnd": 19
+        }
+      },
+      {
+        "id": "CREL-003",
+        "fromConceptId": "CON-002",
+        "toConceptId": "CON-008",
+        "kind": "has_state",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务场景",
+          "anchor": "L11-L12",
+          "lineStart": 11,
+          "lineEnd": 12
+        }
+      },
+      {
+        "id": "CREL-004",
+        "fromConceptId": "CON-002",
+        "toConceptId": "CON-004",
+        "kind": "has_conclusion",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务场景",
+          "anchor": "L12-L12",
+          "lineStart": 12,
+          "lineEnd": 12
+        }
+      },
+      {
+        "id": "CREL-005",
+        "fromConceptId": "CON-004",
+        "toConceptId": "CON-005",
+        "kind": "has_reason",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L21-L21",
+          "lineStart": 21,
+          "lineEnd": 21
+        }
+      },
+      {
+        "id": "CREL-006",
+        "fromConceptId": "CON-007",
+        "toConceptId": "CON-002",
+        "kind": "reviews",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L20-L20",
+          "lineStart": 20,
+          "lineEnd": 20
+        }
+      },
+      {
+        "id": "CREL-007",
+        "fromConceptId": "CON-001",
+        "toConceptId": "CON-003",
+        "kind": "has_version",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L15-L15",
+          "lineStart": 15,
+          "lineEnd": 15
+        }
+      },
+      {
+        "id": "CREL-008",
+        "fromConceptId": "CON-009",
+        "toConceptId": "CON-003",
+        "kind": "produces_version",
+        "provenance": "derived",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L15-L15",
+          "lineStart": 15,
+          "lineEnd": 15
+        }
+      },
+      {
+        "id": "CREL-009",
+        "fromConceptId": "CON-010",
+        "toConceptId": "CON-004",
+        "kind": "produces",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务场景",
+          "anchor": "L12-L12",
+          "lineStart": 12,
+          "lineEnd": 12
+        }
+      },
+      {
+        "id": "CREL-010",
+        "fromConceptId": "CON-006",
+        "toConceptId": "CON-005",
+        "kind": "views",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L21-L21",
+          "lineStart": 21,
+          "lineEnd": 21
+        }
+      },
+      {
+        "id": "CREL-011",
+        "fromConceptId": "CON-006",
+        "toConceptId": "CON-001",
+        "kind": "resubmits",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L21-L21",
+          "quote": "- 支持承包商查看被驳回的原因并再次提交。",
+          "lineStart": 21,
+          "lineEnd": 21
+        }
+      }
+    ],
+    "aggregates": [
+      {
+        "id": "AGG-001",
+        "name": "完工申请与验收单",
+        "root": "完工申请",
+        "pbcId": "PBC-001",
+        "contextId": "CTX-001",
+        "entities": [
+          {
+            "id": "ENT-001",
+            "name": "完工申请",
+            "fields": [
+              {
+                "name": "id",
+                "type": "string",
+                "required": true
+              },
+              {
+                "name": "contractorId",
+                "type": "partyId",
+                "required": true
+              },
+              {
+                "name": "currentVersionNo",
+                "type": "int",
+                "required": true
+              },
+              {
+                "name": "currentAcceptanceOrderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "name": "submittedAt",
+                "type": "datetime",
+                "required": true
+              }
+            ],
+            "provenance": "source_fact",
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "5. 业务需求",
+              "anchor": "L19-L19",
+              "quote": "- 支持承包商提交完工申请并生成验收单。",
+              "lineStart": 19,
+              "lineEnd": 19
+            }
+          },
+          {
+            "id": "ENT-002",
+            "name": "验收单",
+            "fields": [
+              {
+                "name": "id",
+                "type": "string",
+                "required": true
+              },
+              {
+                "name": "applicationId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "name": "versionNo",
+                "type": "int",
+                "required": true
+              },
+              {
+                "name": "status",
+                "type": "验收单状态",
+                "required": true
+              },
+              {
+                "name": "submittedAt",
+                "type": "datetime",
+                "required": true
+              }
+            ],
+            "provenance": "source_fact",
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "3. 业务场景",
+              "anchor": "L11-L11",
+              "quote": "- 承包商提交完工申请，系统生成验收单并进入待验收状态。",
+              "lineStart": 11,
+              "lineEnd": 11
+            }
+          }
+        ],
+        "valueObjects": [
+          {
+            "id": "VO-001",
+            "name": "验收单状态",
+            "fields": [
+              {
+                "name": "code",
+                "type": "string",
+                "required": true
+              },
+              {
+                "name": "name",
+                "type": "string",
+                "required": true
+              }
+            ],
+            "provenance": "source_fact",
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "3. 业务场景",
+              "anchor": "L11-L12",
+              "quote": "- 承包商提交完工申请，系统生成验收单并进入待验收状态。\n- 运行主管审核验收单：通过则状态变为已验收；驳回则承包商可修改后再次提交。",
+              "lineStart": 11,
+              "lineEnd": 12
+            }
+          },
+          {
+            "id": "VO-002",
+            "name": "完工申请内容",
+            "fields": [
+              {
+                "name": "description",
+                "type": "text",
+                "required": true
+              },
+              {
+                "name": "attachments",
+                "type": "string[]"
+              },
+              {
+                "name": "submitterId",
+                "type": "partyId",
+                "required": true
+              },
+              {
+                "name": "submittedAt",
+                "type": "datetime",
+                "required": true
+              }
+            ],
+            "provenance": "derived",
+            "confidence": 0.7,
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "5. 业务需求",
+              "anchor": "L19-L19",
+              "lineStart": 19,
+              "lineEnd": 19
+            }
+          }
+        ],
+        "commands": [
+          {
+            "id": "CMD-001",
+            "name": "提交完工申请",
+            "ruleIds": [
+              "RUL-001"
+            ],
+            "provenance": "derived",
+            "confidence": 0.75,
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "5. 业务需求",
+              "anchor": "L19-L19",
+              "quote": "- 支持承包商提交完工申请并生成验收单。",
+              "lineStart": 19,
+              "lineEnd": 19
+            }
+          }
+        ],
+        "invariants": [
+          {
+            "id": "INV-001",
+            "statement": "每次提交（含被驳回后的再次提交）必须生成一张状态为待验收的验收单；同一完工申请不得同时存在两张待验收的验收单。",
+            "ruleIds": [
+              "RUL-001"
+            ],
+            "provenance": "derived",
+            "confidence": 0.75,
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "3. 业务场景",
+              "anchor": "L11-L15",
+              "lineStart": 11,
+              "lineEnd": 15
+            }
+          },
+          {
+            "id": "INV-002",
+            "statement": "验收单一旦进入已验收或已驳回状态，其审核结论不可撤销，状态不得回退至待验收。",
+            "ruleIds": [
+              "RUL-002"
+            ],
+            "provenance": "derived",
+            "confidence": 0.8,
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "4. 业务规则",
+              "anchor": "L16-L16",
+              "quote": "- 同一次申请只能由一名运行主管审核，审核后不可撤销。",
+              "lineStart": 16,
+              "lineEnd": 16
+            }
+          }
+        ],
+        "stateMachine": [
+          {
+            "id": "ST-001",
+            "from": "未提交",
+            "to": "待验收",
+            "event": "提交完工申请",
+            "ruleId": "RUL-001",
+            "provenance": "derived",
+            "confidence": 0.75,
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "3. 业务场景",
+              "anchor": "L11-L11",
+              "quote": "- 承包商提交完工申请，系统生成验收单并进入待验收状态。",
+              "lineStart": 11,
+              "lineEnd": 11
+            }
+          },
+          {
+            "id": "ST-002",
+            "from": "待验收",
+            "to": "已验收",
+            "event": "验收单已通过",
+            "ruleId": "RUL-002",
+            "provenance": "source_fact",
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "3. 业务场景",
+              "anchor": "L12-L16",
+              "lineStart": 12,
+              "lineEnd": 16
+            }
+          },
+          {
+            "id": "ST-003",
+            "from": "待验收",
+            "to": "已驳回",
+            "event": "验收单已驳回",
+            "ruleId": "RUL-002",
+            "provenance": "source_fact",
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "3. 业务场景",
+              "anchor": "L12-L16",
+              "lineStart": 12,
+              "lineEnd": 16
+            }
+          },
+          {
+            "id": "ST-004",
+            "from": "已驳回",
+            "to": "待验收",
+            "event": "再次提交",
+            "ruleId": "RUL-001",
+            "provenance": "source_fact",
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "4. 业务规则",
+              "anchor": "L15-L21",
+              "lineStart": 15,
+              "lineEnd": 21
+            }
+          }
+        ],
+        "domainServices": [
+          {
+            "id": "DSV-001",
+            "name": "验收单生成服务",
+            "provenance": "derived",
+            "confidence": 0.8,
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "3. 业务场景",
+              "anchor": "L11-L11",
+              "quote": "- 承包商提交完工申请，系统生成验收单并进入待验收状态。",
+              "lineStart": 11,
+              "lineEnd": 11
+            }
+          }
+        ],
+        "domainEvents": [
+          {
+            "id": "DEV-001",
+            "name": "完工申请已提交",
+            "topic": "acceptance.application.submitted",
+            "provenance": "derived",
+            "confidence": 0.8,
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "5. 业务需求",
+              "anchor": "L19-L19",
+              "lineStart": 19,
+              "lineEnd": 19
+            }
+          },
+          {
+            "id": "DEV-002",
+            "name": "验收单已生成",
+            "topic": "acceptance.order.created",
+            "provenance": "derived",
+            "confidence": 0.8,
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "3. 业务场景",
+              "anchor": "L11-L11",
+              "lineStart": 11,
+              "lineEnd": 11
+            }
+          },
+          {
+            "id": "DEV-003",
+            "name": "申请已再次提交",
+            "topic": "acceptance.application.resubmitted",
+            "provenance": "source_fact",
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "4. 业务规则",
+              "anchor": "L15-L21",
+              "lineStart": 15,
+              "lineEnd": 21
+            }
+          }
+        ],
+        "provenance": "derived",
+        "confidence": 0.85,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L19-L19",
+          "quote": "- 支持承包商提交完工申请并生成验收单。",
+          "lineStart": 19,
+          "lineEnd": 19
+        },
+        "version": "v0.1"
+      },
+      {
+        "id": "AGG-002",
+        "name": "验收单审核",
+        "root": "验收单审核",
+        "pbcId": "PBC-002",
+        "contextId": "CTX-002",
+        "entities": [
+          {
+            "id": "ENT-003",
+            "name": "验收单审核",
+            "fields": [
+              {
+                "name": "id",
+                "type": "string",
+                "required": true
+              },
+              {
+                "name": "acceptanceOrderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "name": "reviewerId",
+                "type": "partyId",
+                "required": true
+              },
+              {
+                "name": "conclusion",
+                "type": "审核结论",
+                "required": true
+              },
+              {
+                "name": "rejectionReason",
+                "type": "text"
+              },
+              {
+                "name": "reviewedAt",
+                "type": "datetime",
+                "required": true
+              }
+            ],
+            "provenance": "source_fact",
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "5. 业务需求",
+              "anchor": "L20-L21",
+              "lineStart": 20,
+              "lineEnd": 21
+            }
+          }
+        ],
+        "valueObjects": [
+          {
+            "id": "VO-003",
+            "name": "审核结论",
+            "fields": [
+              {
+                "name": "result",
+                "type": "enum(PASSED,REJECTED)",
+                "required": true
+              },
+              {
+                "name": "rejectionReason",
+                "type": "text"
+              },
+              {
+                "name": "reviewerId",
+                "type": "partyId",
+                "required": true
+              },
+              {
+                "name": "reviewedAt",
+                "type": "datetime",
+                "required": true
+              }
+            ],
+            "provenance": "source_fact",
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "4. 业务规则",
+              "anchor": "L16-L16",
+              "quote": "- 同一次申请只能由一名运行主管审核，审核后不可撤销。",
+              "lineStart": 16,
+              "lineEnd": 16
+            }
+          }
+        ],
+        "commands": [
+          {
+            "id": "CMD-002",
+            "name": "通过验收单",
+            "ruleIds": [
+              "RUL-002"
+            ],
+            "provenance": "source_fact",
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "5. 业务需求",
+              "anchor": "L20-L20",
+              "quote": "- 支持运行主管通过或驳回申请。",
+              "lineStart": 20,
+              "lineEnd": 20
+            }
+          },
+          {
+            "id": "CMD-003",
+            "name": "驳回验收单",
+            "ruleIds": [
+              "RUL-002"
+            ],
+            "provenance": "source_fact",
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "5. 业务需求",
+              "anchor": "L20-L21",
+              "lineStart": 20,
+              "lineEnd": 21
+            }
+          }
+        ],
+        "invariants": [
+          {
+            "id": "INV-003",
+            "statement": "同一验收单只能由一名运行主管审核，且只允许存在一条有效审核结论。",
+            "ruleIds": [
+              "RUL-002"
+            ],
+            "provenance": "source_fact",
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "4. 业务规则",
+              "anchor": "L16-L16",
+              "quote": "- 同一次申请只能由一名运行主管审核，审核后不可撤销。",
+              "lineStart": 16,
+              "lineEnd": 16
+            }
+          },
+          {
+            "id": "INV-004",
+            "statement": "审核结论作出后不可撤销、不可变更，不提供撤回或改判路径。",
+            "ruleIds": [
+              "RUL-002"
+            ],
+            "provenance": "source_fact",
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "4. 业务规则",
+              "anchor": "L16-L16",
+              "quote": "- 同一次申请只能由一名运行主管审核，审核后不可撤销。",
+              "lineStart": 16,
+              "lineEnd": 16
+            }
+          },
+          {
+            "id": "INV-005",
+            "statement": "驳回结论必须伴随非空驳回原因，且该原因对承包商可见。",
+            "ruleIds": [
+              "RUL-002"
+            ],
+            "provenance": "derived",
+            "confidence": 0.7,
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "5. 业务需求",
+              "anchor": "L21-L21",
+              "quote": "- 支持承包商查看被驳回的原因并再次提交。",
+              "lineStart": 21,
+              "lineEnd": 21
+            }
+          }
+        ],
+        "stateMachine": [
+          {
+            "id": "ST-005",
+            "from": "待审核",
+            "to": "已通过",
+            "event": "审核通过",
+            "ruleId": "RUL-002",
+            "provenance": "source_fact",
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "3. 业务场景",
+              "anchor": "L12-L16",
+              "lineStart": 12,
+              "lineEnd": 16
+            }
+          },
+          {
+            "id": "ST-006",
+            "from": "待审核",
+            "to": "已驳回",
+            "event": "审核驳回",
+            "ruleId": "RUL-002",
+            "provenance": "source_fact",
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "3. 业务场景",
+              "anchor": "L12-L16",
+              "lineStart": 12,
+              "lineEnd": 16
+            }
+          }
+        ],
+        "domainServices": [
+          {
+            "id": "DSV-002",
+            "name": "审核唯一性校验服务",
+            "provenance": "derived",
+            "confidence": 0.8,
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "4. 业务规则",
+              "anchor": "L16-L16",
+              "quote": "- 同一次申请只能由一名运行主管审核，审核后不可撤销。",
+              "lineStart": 16,
+              "lineEnd": 16
+            }
+          }
+        ],
+        "domainEvents": [
+          {
+            "id": "DEV-004",
+            "name": "验收单已通过",
+            "topic": "acceptance.order.approved",
+            "provenance": "source_fact",
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "3. 业务场景",
+              "anchor": "L12-L12",
+              "lineStart": 12,
+              "lineEnd": 12
+            }
+          },
+          {
+            "id": "DEV-005",
+            "name": "验收单已驳回",
+            "topic": "acceptance.order.rejected",
+            "provenance": "source_fact",
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "3. 业务场景",
+              "anchor": "L12-L12",
+              "lineStart": 12,
+              "lineEnd": 12
+            }
+          }
+        ],
+        "provenance": "derived",
+        "confidence": 0.85,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L20-L21",
+          "lineStart": 20,
+          "lineEnd": 21
+        },
+        "version": "v0.1"
+      },
+      {
+        "id": "AGG-003",
+        "name": "申请版本档案",
+        "root": "申请版本档案",
+        "pbcId": "PBC-003",
+        "contextId": "CTX-003",
+        "entities": [
+          {
+            "id": "ENT-004",
+            "name": "申请版本",
+            "fields": [
+              {
+                "name": "id",
+                "type": "string",
+                "required": true
+              },
+              {
+                "name": "applicationId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "name": "versionNo",
+                "type": "int",
+                "required": true
+              },
+              {
+                "name": "snapshot",
+                "type": "申请内容快照",
+                "required": true
+              },
+              {
+                "name": "submitterId",
+                "type": "partyId",
+                "required": true
+              },
+              {
+                "name": "submittedAt",
+                "type": "datetime",
+                "required": true
+              },
+              {
+                "name": "previousVersionId",
+                "type": "string"
+              }
+            ],
+            "provenance": "source_fact",
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "4. 业务规则",
+              "anchor": "L15-L15",
+              "quote": "- 被驳回的申请可以再次提交，历史版本保留。",
+              "lineStart": 15,
+              "lineEnd": 15
+            }
+          }
+        ],
+        "valueObjects": [
+          {
+            "id": "VO-004",
+            "name": "申请内容快照",
+            "fields": [
+              {
+                "name": "description",
+                "type": "text",
+                "required": true
+              },
+              {
+                "name": "attachments",
+                "type": "string[]"
+              },
+              {
+                "name": "submittedAt",
+                "type": "datetime",
+                "required": true
+              }
+            ],
+            "provenance": "derived",
+            "confidence": 0.75,
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "4. 业务规则",
+              "anchor": "L15-L15",
+              "lineStart": 15,
+              "lineEnd": 15
+            }
+          }
+        ],
+        "commands": [
+          {
+            "id": "CMD-004",
+            "name": "记录申请版本",
+            "ruleIds": [
+              "RUL-001"
+            ],
+            "provenance": "source_fact",
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "4. 业务规则",
+              "anchor": "L15-L15",
+              "quote": "- 被驳回的申请可以再次提交，历史版本保留。",
+              "lineStart": 15,
+              "lineEnd": 15
+            }
+          },
+          {
+            "id": "CMD-005",
+            "name": "再次提交申请",
+            "ruleIds": [
+              "RUL-001"
+            ],
+            "provenance": "source_fact",
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "5. 业务需求",
+              "anchor": "L21-L21",
+              "quote": "- 支持承包商查看被驳回的原因并再次提交。",
+              "lineStart": 21,
+              "lineEnd": 21
+            }
+          }
+        ],
+        "invariants": [
+          {
+            "id": "INV-006",
+            "statement": "每次提交生成一条新的申请版本记录，历史版本保留且不可修改或删除。",
+            "ruleIds": [
+              "RUL-001"
+            ],
+            "provenance": "source_fact",
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "4. 业务规则",
+              "anchor": "L15-L15",
+              "quote": "- 被驳回的申请可以再次提交，历史版本保留。",
+              "lineStart": 15,
+              "lineEnd": 15
+            }
+          },
+          {
+            "id": "INV-007",
+            "statement": "仅当最新版本对应的验收单处于已驳回状态时，才允许再次提交产生新版本。",
+            "ruleIds": [
+              "RUL-001"
+            ],
+            "provenance": "source_fact",
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "4. 业务规则",
+              "anchor": "L15-L15",
+              "quote": "- 被驳回的申请可以再次提交，历史版本保留。",
+              "lineStart": 15,
+              "lineEnd": 15
+            }
+          }
+        ],
+        "stateMachine": [
+          {
+            "id": "ST-007",
+            "from": "最新版本",
+            "to": "历史版本",
+            "event": "再次提交",
+            "ruleId": "RUL-001",
+            "provenance": "derived",
+            "confidence": 0.7,
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "4. 业务规则",
+              "anchor": "L15-L15",
+              "lineStart": 15,
+              "lineEnd": 15
+            }
+          }
+        ],
+        "domainServices": [
+          {
+            "id": "DSV-003",
+            "name": "申请版本快照服务",
+            "provenance": "derived",
+            "confidence": 0.8,
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "4. 业务规则",
+              "anchor": "L15-L15",
+              "quote": "- 被驳回的申请可以再次提交，历史版本保留。",
+              "lineStart": 15,
+              "lineEnd": 15
+            }
+          }
+        ],
+        "domainEvents": [
+          {
+            "id": "DEV-006",
+            "name": "申请版本已生成",
+            "topic": "acceptance.version.created",
+            "provenance": "source_fact",
+            "decisionStatus": "proposed",
+            "source": {
+              "file": "v0.1",
+              "section": "4. 业务规则",
+              "anchor": "L15-L15",
+              "lineStart": 15,
+              "lineEnd": 15
+            }
+          }
+        ],
+        "provenance": "derived",
+        "confidence": 0.85,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L15-L15",
+          "quote": "- 被驳回的申请可以再次提交，历史版本保留。",
+          "lineStart": 15,
+          "lineEnd": 15
+        },
+        "version": "v0.1"
+      },
+      {
+        "id": "AGG-004",
+        "name": "参与方",
+        "root": "参与方",
+        "pbcId": "PBC-004",
+        "contextId": "CTX-004",
+        "entities": [
+          {
+            "id": "ENT-005",
+            "name": "参与方",
+            "fields": [
+              {
+                "name": "id",
+                "type": "partyId",
+                "required": true
+              },
+              {
+                "name": "name",
+                "type": "string",
+                "required": true
+              },
+              {
+                "name": "role",
+                "type": "参与方角色",
+                "required": true
+              },
+              {
+                "name": "externalIdentityId",
+                "type": "string"
+              }
+            ],
+            "provenance": "source_fact",
+            "decisionStatus": "open",
+            "source": {
+              "file": "v0.1",
+              "section": "2. 业务角色",
+              "anchor": "L7-L8",
+              "quote": "- 承包商：提交完工申请、查看验收结论\n- 运行主管：审核材料、通过或驳回",
+              "lineStart": 7,
+              "lineEnd": 8
+            }
+          }
+        ],
+        "valueObjects": [
+          {
+            "id": "VO-005",
+            "name": "参与方角色",
+            "fields": [
+              {
+                "name": "roleCode",
+                "type": "string",
+                "required": true
+              },
+              {
+                "name": "roleName",
+                "type": "string",
+                "required": true
+              }
+            ],
+            "provenance": "source_fact",
+            "decisionStatus": "open",
+            "source": {
+              "file": "v0.1",
+              "section": "2. 业务角色",
+              "anchor": "L7-L8",
+              "lineStart": 7,
+              "lineEnd": 8
+            }
+          }
+        ],
+        "provenance": "open_question",
+        "confidence": 0.55,
+        "decisionStatus": "open",
+        "source": {
+          "file": "v0.1",
+          "section": "2. 业务角色",
+          "anchor": "L7-L8",
+          "quote": "- 承包商：提交完工申请、查看验收结论\n- 运行主管：审核材料、通过或驳回",
+          "lineStart": 7,
+          "lineEnd": 8
+        },
+        "version": "v0.1"
+      }
+    ],
+    "datastores": [
+      {
+        "id": "DST-001",
+        "name": "acceptance_application_db",
+        "kind": "postgres",
+        "ownerPbcId": "PBC-001",
+        "ownerComponentId": "CMP-001",
+        "provenance": "derived",
+        "confidence": 0.85,
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "DST-002",
+        "name": "acceptance_review_db",
+        "kind": "postgres",
+        "ownerPbcId": "PBC-002",
+        "ownerComponentId": "CMP-002",
+        "provenance": "derived",
+        "confidence": 0.85,
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "DST-003",
+        "name": "application_version_db",
+        "kind": "postgres",
+        "ownerPbcId": "PBC-003",
+        "ownerComponentId": "CMP-003",
+        "provenance": "derived",
+        "confidence": 0.85,
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "DST-004",
+        "name": "party_identity_db",
+        "kind": "postgres",
+        "ownerPbcId": "PBC-004",
+        "ownerComponentId": "CMP-004",
+        "provenance": "open_question",
+        "confidence": 0.5,
+        "decisionStatus": "open"
+      }
+    ],
+    "middleware": [
+      {
+        "id": "MW-001",
+        "name": "acceptance-event-bus",
+        "kind": "kafka",
+        "ownerPbcId": "PBC-001",
+        "ownerComponentId": "CMP-001",
+        "provenance": "derived",
+        "confidence": 0.8,
+        "decisionStatus": "proposed"
+      }
+    ],
+    "deployments": [
+      {
+        "id": "DEP-001",
+        "name": "acceptance-application",
+        "kind": "service",
+        "pbcId": "PBC-001",
+        "componentIds": [
+          "CMP-001"
+        ],
+        "provenance": "derived",
+        "confidence": 0.85,
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "DEP-002",
+        "name": "acceptance-review",
+        "kind": "service",
+        "pbcId": "PBC-002",
+        "componentIds": [
+          "CMP-002"
+        ],
+        "provenance": "derived",
+        "confidence": 0.85,
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "DEP-003",
+        "name": "application-version",
+        "kind": "service",
+        "pbcId": "PBC-003",
+        "componentIds": [
+          "CMP-003"
+        ],
+        "provenance": "derived",
+        "confidence": 0.85,
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "DEP-004",
+        "name": "party-identity",
+        "kind": "service",
+        "pbcId": "PBC-004",
+        "componentIds": [
+          "CMP-004"
+        ],
+        "provenance": "open_question",
+        "confidence": 0.5,
+        "decisionStatus": "open"
+      }
+    ],
+    "apiSpecs": [
+      {
+        "id": "ASPC-001",
+        "apiId": "POST /api/acceptance/applications",
+        "direction": "north_south",
+        "ownerPbcId": "PBC-001",
+        "ownerComponentId": "CMP-001",
+        "version": "v1",
+        "schema": "acceptance/api/submit-application.v1",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "ASPC-002",
+        "apiId": "POST /api/acceptance/orders/{acceptanceOrderId}/approve",
+        "direction": "north_south",
+        "ownerPbcId": "PBC-002",
+        "ownerComponentId": "CMP-002",
+        "version": "v1",
+        "schema": "acceptance/api/approve-order.v1",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "ASPC-003",
+        "apiId": "POST /api/acceptance/orders/{acceptanceOrderId}/reject",
+        "direction": "north_south",
+        "ownerPbcId": "PBC-002",
+        "ownerComponentId": "CMP-002",
+        "version": "v1",
+        "schema": "acceptance/api/reject-order.v1",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "ASPC-004",
+        "apiId": "GET /api/acceptance/orders/{acceptanceOrderId}/conclusion",
+        "direction": "north_south",
+        "ownerPbcId": "PBC-002",
+        "ownerComponentId": "CMP-002",
+        "version": "v1",
+        "schema": "acceptance/api/order-conclusion.v1",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "ASPC-005",
+        "apiId": "POST /api/acceptance/applications/{applicationId}/resubmit",
+        "direction": "north_south",
+        "ownerPbcId": "PBC-003",
+        "ownerComponentId": "CMP-003",
+        "version": "v1",
+        "schema": "acceptance/api/resubmit-application.v1",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "ASPC-006",
+        "apiId": "GET /api/acceptance/applications/{applicationId}/versions",
+        "direction": "north_south",
+        "ownerPbcId": "PBC-003",
+        "ownerComponentId": "CMP-003",
+        "version": "v1",
+        "schema": "acceptance/api/application-versions.v1",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "ASPC-007",
+        "apiId": "GET /api/acceptance/orders/{acceptanceOrderId}",
+        "direction": "east_west",
+        "ownerPbcId": "PBC-001",
+        "ownerComponentId": "CMP-001",
+        "consumerPbcIds": [
+          "PBC-002",
+          "PBC-003"
+        ],
+        "version": "v1",
+        "schema": "acceptance/api/get-order.v1",
+        "provenance": "derived",
+        "confidence": 0.8,
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "ASPC-008",
+        "apiId": "GET /api/identity/parties/{partyId}",
+        "direction": "east_west",
+        "ownerPbcId": "PBC-004",
+        "ownerComponentId": "CMP-004",
+        "consumerPbcIds": [
+          "PBC-001",
+          "PBC-002",
+          "PBC-003"
+        ],
+        "version": "v1",
+        "schema": "identity/api/get-party.v1",
+        "provenance": "derived",
+        "confidence": 0.55,
+        "decisionStatus": "open"
+      }
+    ],
+    "eventSpecs": [
+      {
+        "id": "ESPC-001",
+        "topic": "acceptance.application.submitted",
+        "direction": "pub",
+        "producerPbcId": "PBC-001",
+        "ownerComponentId": "CMP-001",
+        "consumerPbcIds": [
+          "PBC-003"
+        ],
+        "version": "v1",
+        "schema": "acceptance/events/application-submitted.v1",
+        "provenance": "derived",
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "ESPC-002",
+        "topic": "acceptance.order.created",
+        "direction": "pub",
+        "producerPbcId": "PBC-001",
+        "ownerComponentId": "CMP-001",
+        "consumerPbcIds": [
+          "PBC-002"
+        ],
+        "version": "v1",
+        "schema": "acceptance/events/order-created.v1",
+        "provenance": "derived",
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "ESPC-003",
+        "topic": "acceptance.order.approved",
+        "direction": "pub",
+        "producerPbcId": "PBC-002",
+        "ownerComponentId": "CMP-002",
+        "consumerPbcIds": [
+          "PBC-001"
+        ],
+        "version": "v1",
+        "schema": "acceptance/events/order-approved.v1",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "ESPC-004",
+        "topic": "acceptance.order.rejected",
+        "direction": "pub",
+        "producerPbcId": "PBC-002",
+        "ownerComponentId": "CMP-002",
+        "consumerPbcIds": [
+          "PBC-001",
+          "PBC-003"
+        ],
+        "version": "v1",
+        "schema": "acceptance/events/order-rejected.v1",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "ESPC-005",
+        "topic": "acceptance.version.created",
+        "direction": "pub",
+        "producerPbcId": "PBC-003",
+        "ownerComponentId": "CMP-003",
+        "consumerPbcIds": [
+          "PBC-001"
+        ],
+        "version": "v1",
+        "schema": "acceptance/events/version-created.v1",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "ESPC-006",
+        "topic": "acceptance.application.resubmitted",
+        "direction": "pub",
+        "producerPbcId": "PBC-001",
+        "ownerComponentId": "CMP-001",
+        "consumerPbcIds": [
+          "PBC-002"
+        ],
+        "version": "v1",
+        "schema": "acceptance/events/application-resubmitted.v1",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "ESPC-007",
+        "topic": "acceptance.application.submitted",
+        "direction": "sub",
+        "producerPbcId": "PBC-001",
+        "ownerComponentId": "CMP-003",
+        "consumerPbcIds": [
+          "PBC-003"
+        ],
+        "version": "v1",
+        "schema": "acceptance/events/application-submitted.v1",
+        "provenance": "derived",
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "ESPC-008",
+        "topic": "acceptance.order.created",
+        "direction": "sub",
+        "producerPbcId": "PBC-001",
+        "ownerComponentId": "CMP-002",
+        "consumerPbcIds": [
+          "PBC-002"
+        ],
+        "version": "v1",
+        "schema": "acceptance/events/order-created.v1",
+        "provenance": "derived",
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "ESPC-009",
+        "topic": "acceptance.order.approved",
+        "direction": "sub",
+        "producerPbcId": "PBC-002",
+        "ownerComponentId": "CMP-001",
+        "consumerPbcIds": [
+          "PBC-001"
+        ],
+        "version": "v1",
+        "schema": "acceptance/events/order-approved.v1",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "ESPC-010",
+        "topic": "acceptance.order.rejected",
+        "direction": "sub",
+        "producerPbcId": "PBC-002",
+        "ownerComponentId": "CMP-001",
+        "consumerPbcIds": [
+          "PBC-001"
+        ],
+        "version": "v1",
+        "schema": "acceptance/events/order-rejected.v1",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "ESPC-011",
+        "topic": "acceptance.order.rejected",
+        "direction": "sub",
+        "producerPbcId": "PBC-002",
+        "ownerComponentId": "CMP-003",
+        "consumerPbcIds": [
+          "PBC-003"
+        ],
+        "version": "v1",
+        "schema": "acceptance/events/order-rejected.v1",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "ESPC-012",
+        "topic": "acceptance.version.created",
+        "direction": "sub",
+        "producerPbcId": "PBC-003",
+        "ownerComponentId": "CMP-001",
+        "consumerPbcIds": [
+          "PBC-001"
+        ],
+        "version": "v1",
+        "schema": "acceptance/events/version-created.v1",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "ESPC-013",
+        "topic": "acceptance.application.resubmitted",
+        "direction": "sub",
+        "producerPbcId": "PBC-001",
+        "ownerComponentId": "CMP-002",
+        "consumerPbcIds": [
+          "PBC-002"
+        ],
+        "version": "v1",
+        "schema": "acceptance/events/application-resubmitted.v1",
+        "provenance": "source_fact",
+        "decisionStatus": "proposed"
+      }
+    ],
+    "tables": [
+      {
+        "id": "TBL-001",
+        "name": "acceptance_application",
+        "aggregateId": "AGG-001",
+        "pbcId": "PBC-001",
+        "columns": [
+          {
+            "id": "COL-001",
+            "name": "id",
+            "type": "varchar(64)",
+            "primaryKey": true
+          },
+          {
+            "id": "COL-002",
+            "name": "contractor_id",
+            "type": "varchar(64)"
+          },
+          {
+            "id": "COL-003",
+            "name": "current_version_no",
+            "type": "integer"
+          },
+          {
+            "id": "COL-004",
+            "name": "current_acceptance_order_id",
+            "type": "varchar(64)"
+          },
+          {
+            "id": "COL-005",
+            "name": "submitted_at",
+            "type": "timestamptz"
+          }
+        ],
+        "indexes": [
+          {
+            "id": "IDX-001",
+            "name": "idx_acceptance_application_contractor",
+            "columns": [
+              "contractor_id"
+            ],
+            "provenance": "derived",
+            "decisionStatus": "proposed"
+          }
+        ],
+        "constraints": [
+          {
+            "id": "CONS-001",
+            "name": "pk_acceptance_application",
+            "kind": "primary",
+            "provenance": "derived",
+            "decisionStatus": "proposed"
+          }
+        ],
+        "provenance": "derived",
+        "confidence": 0.85,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L19-L19",
+          "lineStart": 19,
+          "lineEnd": 19
+        }
+      },
+      {
+        "id": "TBL-002",
+        "name": "acceptance_order",
+        "aggregateId": "AGG-001",
+        "pbcId": "PBC-001",
+        "columns": [
+          {
+            "id": "COL-006",
+            "name": "id",
+            "type": "varchar(64)",
+            "primaryKey": true
+          },
+          {
+            "id": "COL-007",
+            "name": "application_id",
+            "type": "varchar(64)"
+          },
+          {
+            "id": "COL-008",
+            "name": "version_no",
+            "type": "integer"
+          },
+          {
+            "id": "COL-009",
+            "name": "status",
+            "type": "varchar(32)"
+          },
+          {
+            "id": "COL-010",
+            "name": "submitted_at",
+            "type": "timestamptz"
+          }
+        ],
+        "indexes": [
+          {
+            "id": "IDX-002",
+            "name": "idx_acceptance_order_application",
+            "columns": [
+              "application_id"
+            ],
+            "provenance": "derived",
+            "decisionStatus": "proposed"
+          },
+          {
+            "id": "IDX-003",
+            "name": "ux_acceptance_order_application_version",
+            "columns": [
+              "application_id",
+              "version_no"
+            ],
+            "unique": true,
+            "provenance": "derived",
+            "decisionStatus": "proposed"
+          }
+        ],
+        "constraints": [
+          {
+            "id": "CONS-002",
+            "name": "pk_acceptance_order",
+            "kind": "primary",
+            "provenance": "derived",
+            "decisionStatus": "proposed"
+          },
+          {
+            "id": "CONS-003",
+            "name": "uq_acceptance_order_application_version",
+            "kind": "unique",
+            "provenance": "derived",
+            "decisionStatus": "proposed"
+          },
+          {
+            "id": "CONS-004",
+            "name": "ck_acceptance_order_status",
+            "kind": "check",
+            "provenance": "derived",
+            "decisionStatus": "proposed"
+          }
+        ],
+        "provenance": "derived",
+        "confidence": 0.85,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务场景",
+          "anchor": "L11-L12",
+          "lineStart": 11,
+          "lineEnd": 12
+        }
+      },
+      {
+        "id": "TBL-003",
+        "name": "acceptance_review",
+        "aggregateId": "AGG-002",
+        "pbcId": "PBC-002",
+        "columns": [
+          {
+            "id": "COL-011",
+            "name": "id",
+            "type": "varchar(64)",
+            "primaryKey": true
+          },
+          {
+            "id": "COL-012",
+            "name": "acceptance_order_id",
+            "type": "varchar(64)"
+          },
+          {
+            "id": "COL-013",
+            "name": "reviewer_id",
+            "type": "varchar(64)"
+          },
+          {
+            "id": "COL-014",
+            "name": "conclusion",
+            "type": "varchar(16)"
+          },
+          {
+            "id": "COL-015",
+            "name": "rejection_reason",
+            "type": "text",
+            "nullable": true
+          },
+          {
+            "id": "COL-016",
+            "name": "reviewed_at",
+            "type": "timestamptz"
+          },
+          {
+            "id": "COL-017",
+            "name": "created_at",
+            "type": "timestamptz"
+          }
+        ],
+        "indexes": [
+          {
+            "id": "IDX-004",
+            "name": "ux_acceptance_review_order",
+            "columns": [
+              "acceptance_order_id"
+            ],
+            "unique": true,
+            "provenance": "source_fact",
+            "decisionStatus": "proposed"
+          }
+        ],
+        "constraints": [
+          {
+            "id": "CONS-005",
+            "name": "pk_acceptance_review",
+            "kind": "primary",
+            "provenance": "derived",
+            "decisionStatus": "proposed"
+          },
+          {
+            "id": "CONS-006",
+            "name": "ck_acceptance_review_conclusion",
+            "kind": "check",
+            "provenance": "derived",
+            "decisionStatus": "proposed"
+          },
+          {
+            "id": "CONS-007",
+            "name": "ck_acceptance_review_rejection_reason",
+            "kind": "check",
+            "provenance": "derived",
+            "decisionStatus": "proposed"
+          }
+        ],
+        "provenance": "derived",
+        "confidence": 0.85,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L16-L16",
+          "lineStart": 16,
+          "lineEnd": 16
+        }
+      },
+      {
+        "id": "TBL-004",
+        "name": "application_version",
+        "aggregateId": "AGG-003",
+        "pbcId": "PBC-003",
+        "columns": [
+          {
+            "id": "COL-018",
+            "name": "id",
+            "type": "varchar(64)",
+            "primaryKey": true
+          },
+          {
+            "id": "COL-019",
+            "name": "application_id",
+            "type": "varchar(64)"
+          },
+          {
+            "id": "COL-020",
+            "name": "version_no",
+            "type": "integer"
+          },
+          {
+            "id": "COL-021",
+            "name": "snapshot",
+            "type": "jsonb"
+          },
+          {
+            "id": "COL-022",
+            "name": "submitter_id",
+            "type": "varchar(64)"
+          },
+          {
+            "id": "COL-023",
+            "name": "submitted_at",
+            "type": "timestamptz"
+          },
+          {
+            "id": "COL-024",
+            "name": "previous_version_id",
+            "type": "varchar(64)",
+            "nullable": true
+          }
+        ],
+        "indexes": [
+          {
+            "id": "IDX-005",
+            "name": "idx_application_version_application",
+            "columns": [
+              "application_id"
+            ],
+            "provenance": "derived",
+            "decisionStatus": "proposed"
+          },
+          {
+            "id": "IDX-006",
+            "name": "ux_application_version_app_version",
+            "columns": [
+              "application_id",
+              "version_no"
+            ],
+            "unique": true,
+            "provenance": "derived",
+            "decisionStatus": "proposed"
+          }
+        ],
+        "constraints": [
+          {
+            "id": "CONS-008",
+            "name": "pk_application_version",
+            "kind": "primary",
+            "provenance": "derived",
+            "decisionStatus": "proposed"
+          }
+        ],
+        "provenance": "derived",
+        "confidence": 0.85,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L15-L15",
+          "quote": "- 被驳回的申请可以再次提交，历史版本保留。",
+          "lineStart": 15,
+          "lineEnd": 15
+        }
+      },
+      {
+        "id": "TBL-005",
+        "name": "party",
+        "aggregateId": "AGG-004",
+        "pbcId": "PBC-004",
+        "columns": [
+          {
+            "id": "COL-025",
+            "name": "id",
+            "type": "varchar(64)",
+            "primaryKey": true
+          },
+          {
+            "id": "COL-026",
+            "name": "name",
+            "type": "varchar(200)"
+          },
+          {
+            "id": "COL-027",
+            "name": "role_code",
+            "type": "varchar(32)"
+          },
+          {
+            "id": "COL-028",
+            "name": "external_identity_id",
+            "type": "varchar(128)",
+            "nullable": true
+          }
+        ],
+        "indexes": [
+          {
+            "id": "IDX-007",
+            "name": "idx_party_role_code",
+            "columns": [
+              "role_code"
+            ],
+            "provenance": "derived",
+            "decisionStatus": "open"
+          }
+        ],
+        "constraints": [
+          {
+            "id": "CONS-009",
+            "name": "pk_party",
+            "kind": "primary",
+            "provenance": "derived",
+            "decisionStatus": "open"
+          }
+        ],
+        "provenance": "open_question",
+        "confidence": 0.55,
+        "decisionStatus": "open",
+        "source": {
+          "file": "v0.1",
+          "section": "2. 业务角色",
+          "anchor": "L7-L8",
+          "lineStart": 7,
+          "lineEnd": 8
+        }
+      }
+    ],
+    "migrations": [
+      {
+        "id": "MIG-001",
+        "name": "init_acceptance_application",
+        "tableIds": [
+          "TBL-001"
+        ],
+        "provenance": "derived",
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "MIG-002",
+        "name": "init_acceptance_order",
+        "tableIds": [
+          "TBL-002"
+        ],
+        "provenance": "derived",
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "MIG-003",
+        "name": "init_acceptance_review",
+        "tableIds": [
+          "TBL-003"
+        ],
+        "provenance": "derived",
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "MIG-004",
+        "name": "init_application_version",
+        "tableIds": [
+          "TBL-004"
+        ],
+        "provenance": "derived",
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "MIG-005",
+        "name": "init_party",
+        "tableIds": [
+          "TBL-005"
+        ],
+        "provenance": "derived",
+        "decisionStatus": "open"
+      }
+    ],
+    "systemSequences": [
+      {
+        "id": "SSEQ-001",
+        "name": "承包商提交完工申请并生成验收单",
+        "scenarioId": "SCN-001",
+        "messages": [
+          {
+            "id": "MSG-001",
+            "from": "ACT-001",
+            "to": "CMP-001",
+            "kind": "sync",
+            "ref": "POST /api/acceptance/applications",
+            "branch": "承包商提交完工申请",
+            "provenance": "source_fact",
+            "decisionStatus": "proposed"
+          },
+          {
+            "id": "MSG-002",
+            "from": "CMP-001",
+            "to": "CMP-004",
+            "kind": "sync",
+            "ref": "GET /api/identity/parties/{partyId}",
+            "branch": "校验提交人为承包商角色（身份来源待确认）",
+            "provenance": "derived",
+            "confidence": 0.55,
+            "decisionStatus": "open"
+          },
+          {
+            "id": "MSG-003",
+            "from": "CMP-001",
+            "to": "CMP-003",
+            "kind": "async",
+            "ref": "acceptance.application.submitted",
+            "branch": "通知申请版本存档",
+            "provenance": "derived",
+            "decisionStatus": "proposed"
+          },
+          {
+            "id": "MSG-004",
+            "from": "CMP-001",
+            "to": "CMP-002",
+            "kind": "async",
+            "ref": "acceptance.order.created",
+            "branch": "待验收单进入待审核",
+            "provenance": "derived",
+            "decisionStatus": "proposed"
+          },
+          {
+            "id": "MSG-005",
+            "from": "CMP-001",
+            "to": "ACT-001",
+            "kind": "sync",
+            "ref": "POST /api/acceptance/applications",
+            "branch": "返回 applicationId、acceptanceOrderId 与状态=待验收",
+            "provenance": "source_fact",
+            "decisionStatus": "proposed"
+          }
+        ],
+        "provenance": "derived",
+        "confidence": 0.85,
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "SSEQ-002",
+        "name": "运行主管审核验收单：通过或驳回",
+        "scenarioId": "SCN-002",
+        "messages": [
+          {
+            "id": "MSG-006",
+            "from": "ACT-002",
+            "to": "CMP-002",
+            "kind": "sync",
+            "ref": "POST /api/acceptance/orders/{acceptanceOrderId}/approve",
+            "branch": "审核通过",
+            "provenance": "source_fact",
+            "decisionStatus": "proposed"
+          },
+          {
+            "id": "MSG-007",
+            "from": "ACT-002",
+            "to": "CMP-002",
+            "kind": "sync",
+            "ref": "POST /api/acceptance/orders/{acceptanceOrderId}/reject",
+            "branch": "审核驳回（必填驳回原因）",
+            "provenance": "source_fact",
+            "decisionStatus": "proposed"
+          },
+          {
+            "id": "MSG-008",
+            "from": "CMP-002",
+            "to": "CMP-004",
+            "kind": "sync",
+            "ref": "GET /api/identity/parties/{partyId}",
+            "branch": "校验审核人为运行主管角色（身份来源待确认）",
+            "provenance": "derived",
+            "confidence": 0.55,
+            "decisionStatus": "open"
+          },
+          {
+            "id": "MSG-009",
+            "from": "CMP-002",
+            "to": "CMP-001",
+            "kind": "async",
+            "ref": "acceptance.order.approved",
+            "branch": "通过：验收单状态→已验收",
+            "provenance": "source_fact",
+            "decisionStatus": "proposed"
+          },
+          {
+            "id": "MSG-010",
+            "from": "CMP-002",
+            "to": "CMP-001",
+            "kind": "async",
+            "ref": "acceptance.order.rejected",
+            "branch": "驳回：验收单状态→已驳回",
+            "provenance": "source_fact",
+            "decisionStatus": "proposed"
+          },
+          {
+            "id": "MSG-011",
+            "from": "CMP-002",
+            "to": "CMP-003",
+            "kind": "async",
+            "ref": "acceptance.order.rejected",
+            "branch": "驳回：标记最新申请版本可再次提交",
+            "provenance": "source_fact",
+            "decisionStatus": "proposed"
+          }
+        ],
+        "provenance": "derived",
+        "confidence": 0.85,
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "SSEQ-003",
+        "name": "承包商查看驳回原因并再次提交",
+        "scenarioId": "SCN-002",
+        "messages": [
+          {
+            "id": "MSG-012",
+            "from": "ACT-001",
+            "to": "CMP-002",
+            "kind": "sync",
+            "ref": "GET /api/acceptance/orders/{acceptanceOrderId}/conclusion",
+            "branch": "查看驳回原因",
+            "provenance": "source_fact",
+            "decisionStatus": "proposed"
+          },
+          {
+            "id": "MSG-013",
+            "from": "ACT-001",
+            "to": "CMP-003",
+            "kind": "sync",
+            "ref": "POST /api/acceptance/applications/{applicationId}/resubmit",
+            "branch": "修改后再次提交",
+            "provenance": "source_fact",
+            "decisionStatus": "proposed"
+          },
+          {
+            "id": "MSG-014",
+            "from": "CMP-003",
+            "to": "CMP-001",
+            "kind": "sync",
+            "ref": "GET /api/acceptance/orders/{acceptanceOrderId}",
+            "branch": "校验最新验收单为已驳回",
+            "provenance": "derived",
+            "decisionStatus": "proposed"
+          },
+          {
+            "id": "MSG-015",
+            "from": "CMP-003",
+            "to": "CMP-001",
+            "kind": "async",
+            "ref": "acceptance.version.created",
+            "branch": "通知新版本已生成",
+            "provenance": "source_fact",
+            "decisionStatus": "proposed"
+          },
+          {
+            "id": "MSG-016",
+            "from": "CMP-001",
+            "to": "CMP-002",
+            "kind": "async",
+            "ref": "acceptance.application.resubmitted",
+            "branch": "重提后生成新的待验收单并进入待审核",
+            "provenance": "derived",
+            "decisionStatus": "proposed"
+          },
+          {
+            "id": "MSG-017",
+            "from": "CMP-003",
+            "to": "ACT-001",
+            "kind": "sync",
+            "ref": "POST /api/acceptance/applications/{applicationId}/resubmit",
+            "branch": "返回新版本 versionNo",
+            "provenance": "source_fact",
+            "decisionStatus": "proposed"
+          }
+        ],
+        "provenance": "derived",
+        "confidence": 0.8,
+        "decisionStatus": "proposed"
+      }
+    ],
+    "pbcSequences": [
+      {
+        "id": "PSEQ-001",
+        "name": "PBC-001 提交完工申请内部处理",
+        "pbcId": "PBC-001",
+        "scenarioId": "SCN-001",
+        "messages": [
+          {
+            "id": "MSG-018",
+            "from": "CMP-001",
+            "to": "DST-001",
+            "kind": "sync",
+            "branch": "写入完工申请（current_version_no=1）与验收单（status=待验收）",
+            "provenance": "derived",
+            "decisionStatus": "proposed"
+          },
+          {
+            "id": "MSG-019",
+            "from": "CMP-001",
+            "to": "MW-001",
+            "kind": "async",
+            "ref": "acceptance.application.submitted",
+            "provenance": "derived",
+            "decisionStatus": "proposed"
+          },
+          {
+            "id": "MSG-020",
+            "from": "CMP-001",
+            "to": "MW-001",
+            "kind": "async",
+            "ref": "acceptance.order.created",
+            "provenance": "derived",
+            "decisionStatus": "proposed"
+          }
+        ],
+        "provenance": "derived",
+        "confidence": 0.85,
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "PSEQ-002",
+        "name": "PBC-001 接收审核结论与重提版本内部处理",
+        "pbcId": "PBC-001",
+        "scenarioId": "SCN-002",
+        "messages": [
+          {
+            "id": "MSG-021",
+            "from": "MW-001",
+            "to": "CMP-001",
+            "kind": "async",
+            "ref": "acceptance.order.approved",
+            "branch": "更新验收单状态为已验收",
+            "provenance": "source_fact",
+            "decisionStatus": "proposed"
+          },
+          {
+            "id": "MSG-022",
+            "from": "MW-001",
+            "to": "CMP-001",
+            "kind": "async",
+            "ref": "acceptance.order.rejected",
+            "branch": "更新验收单状态为已驳回",
+            "provenance": "source_fact",
+            "decisionStatus": "proposed"
+          },
+          {
+            "id": "MSG-023",
+            "from": "MW-001",
+            "to": "CMP-001",
+            "kind": "async",
+            "ref": "acceptance.version.created",
+            "branch": "更新 current_version_no 并生成新的待验收单",
+            "provenance": "derived",
+            "decisionStatus": "proposed"
+          },
+          {
+            "id": "MSG-024",
+            "from": "CMP-001",
+            "to": "DST-001",
+            "kind": "sync",
+            "branch": "持久化验收单状态与申请当前版本",
+            "provenance": "derived",
+            "decisionStatus": "proposed"
+          },
+          {
+            "id": "MSG-025",
+            "from": "CMP-001",
+            "to": "MW-001",
+            "kind": "async",
+            "ref": "acceptance.order.created",
+            "branch": "重提生成的新待验收单",
+            "provenance": "derived",
+            "decisionStatus": "proposed"
+          },
+          {
+            "id": "MSG-026",
+            "from": "CMP-001",
+            "to": "MW-001",
+            "kind": "async",
+            "ref": "acceptance.application.resubmitted",
+            "provenance": "source_fact",
+            "decisionStatus": "proposed"
+          }
+        ],
+        "provenance": "derived",
+        "confidence": 0.8,
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "PSEQ-003",
+        "name": "PBC-002 验收单审核内部处理",
+        "pbcId": "PBC-002",
+        "scenarioId": "SCN-002",
+        "messages": [
+          {
+            "id": "MSG-027",
+            "from": "MW-001",
+            "to": "CMP-002",
+            "kind": "async",
+            "ref": "acceptance.order.created",
+            "branch": "待审核验收单进入审核",
+            "provenance": "derived",
+            "decisionStatus": "proposed"
+          },
+          {
+            "id": "MSG-028",
+            "from": "CMP-002",
+            "to": "DST-002",
+            "kind": "sync",
+            "branch": "校验唯一审核后写入审核结论与驳回原因",
+            "provenance": "source_fact",
+            "decisionStatus": "proposed"
+          },
+          {
+            "id": "MSG-029",
+            "from": "CMP-002",
+            "to": "MW-001",
+            "kind": "async",
+            "ref": "acceptance.order.approved",
+            "branch": "通过",
+            "provenance": "source_fact",
+            "decisionStatus": "proposed"
+          },
+          {
+            "id": "MSG-030",
+            "from": "CMP-002",
+            "to": "MW-001",
+            "kind": "async",
+            "ref": "acceptance.order.rejected",
+            "branch": "驳回（含驳回原因）",
+            "provenance": "source_fact",
+            "decisionStatus": "proposed"
+          }
+        ],
+        "provenance": "derived",
+        "confidence": 0.85,
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "PSEQ-004",
+        "name": "PBC-003 申请版本存档与重提内部处理",
+        "pbcId": "PBC-003",
+        "scenarioId": "SCN-002",
+        "messages": [
+          {
+            "id": "MSG-031",
+            "from": "MW-001",
+            "to": "CMP-003",
+            "kind": "async",
+            "ref": "acceptance.application.submitted",
+            "branch": "记录首版申请版本",
+            "provenance": "derived",
+            "decisionStatus": "proposed"
+          },
+          {
+            "id": "MSG-032",
+            "from": "MW-001",
+            "to": "CMP-003",
+            "kind": "async",
+            "ref": "acceptance.order.rejected",
+            "branch": "标记最新验收单已驳回，允许重提",
+            "provenance": "source_fact",
+            "decisionStatus": "proposed"
+          },
+          {
+            "id": "MSG-033",
+            "from": "CMP-003",
+            "to": "DST-003",
+            "kind": "sync",
+            "branch": "写入新版本快照（previous_version_id 指向上一个版本，历史版本不可修改）",
+            "provenance": "source_fact",
+            "decisionStatus": "proposed"
+          },
+          {
+            "id": "MSG-034",
+            "from": "CMP-003",
+            "to": "MW-001",
+            "kind": "async",
+            "ref": "acceptance.version.created",
+            "branch": "通知新版本已生成",
+            "provenance": "source_fact",
+            "decisionStatus": "proposed"
+          }
+        ],
+        "provenance": "derived",
+        "confidence": 0.85,
+        "decisionStatus": "proposed"
+      },
+      {
+        "id": "PSEQ-005",
+        "name": "PBC-004 参与方身份查询内部处理",
+        "pbcId": "PBC-004",
+        "scenarioId": "SCN-001",
+        "messages": [
+          {
+            "id": "MSG-035",
+            "from": "CMP-004",
+            "to": "DST-004",
+            "kind": "sync",
+            "branch": "按 partyId 查询参与方与角色（身份来源与授权方式待确认）",
+            "provenance": "open_question",
+            "decisionStatus": "open"
+          }
+        ],
+        "provenance": "open_question",
+        "confidence": 0.55,
+        "decisionStatus": "open"
+      }
+    ],
+    "useCases": [
+      {
+        "id": "UC-001",
+        "name": "提交完工申请并生成验收单",
+        "actorIds": [
+          "ACT-001"
+        ],
+        "requirementIds": [
+          "REQ-001"
+        ],
+        "provenance": "source_fact",
+        "confidence": 0.9,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L19-L19",
+          "quote": "- 支持承包商提交完工申请并生成验收单。",
+          "lineStart": 19,
+          "lineEnd": 19
+        }
+      },
+      {
+        "id": "UC-002",
+        "name": "运行主管审核验收单（通过或驳回）",
+        "actorIds": [
+          "ACT-002"
+        ],
+        "requirementIds": [
+          "REQ-002"
+        ],
+        "provenance": "source_fact",
+        "confidence": 0.9,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L20-L20",
+          "quote": "- 支持运行主管通过或驳回申请。",
+          "lineStart": 20,
+          "lineEnd": 20
+        }
+      },
+      {
+        "id": "UC-003",
+        "name": "查看验收单审核结论与驳回原因",
+        "actorIds": [
+          "ACT-001"
+        ],
+        "requirementIds": [
+          "REQ-003"
+        ],
+        "provenance": "source_fact",
+        "confidence": 0.85,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L21-L21",
+          "quote": "- 支持承包商查看被驳回的原因并再次提交。",
+          "lineStart": 21,
+          "lineEnd": 21
+        }
+      },
+      {
+        "id": "UC-004",
+        "name": "被驳回的申请修改后再次提交",
+        "actorIds": [
+          "ACT-001"
+        ],
+        "requirementIds": [
+          "REQ-003"
+        ],
+        "provenance": "source_fact",
+        "confidence": 0.9,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L21-L21",
+          "quote": "- 支持承包商查看被驳回的原因并再次提交。",
+          "lineStart": 21,
+          "lineEnd": 21
+        }
+      },
+      {
+        "id": "UC-005",
+        "name": "查看申请历史版本",
+        "actorIds": [
+          "ACT-001"
+        ],
+        "requirementIds": [
+          "REQ-003"
+        ],
+        "provenance": "derived",
+        "confidence": 0.7,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L15-L15",
+          "quote": "- 被驳回的申请可以再次提交，历史版本保留。",
+          "lineStart": 15,
+          "lineEnd": 15
+        }
+      }
+    ],
+    "activityFlows": [
+      {
+        "id": "AF-001",
+        "name": "提交完工申请主成功路径",
+        "useCaseId": "UC-001",
+        "steps": [
+          "承包商提交完工申请，提供工程说明、附件与提交人。",
+          "系统通过参与方身份查询确认提交人具备承包商角色（身份与角色信息来源待确认）。",
+          "系统校验申请内容合法后，创建一条完工申请、生成一张验收单，验收单状态置为待验收，申请当前版本号记为 1。",
+          "系统异步发出完工申请已提交与验收单已生成通知，分别供申请版本存档与验收单审核处理。",
+          "系统向承包商返回申请编号、验收单编号、版本号 1 与状态=待验收。"
+        ],
+        "provenance": "source_fact",
+        "confidence": 0.85,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务场景",
+          "anchor": "L11-L11",
+          "quote": "- 承包商提交完工申请，系统生成验收单并进入待验收状态。",
+          "lineStart": 11,
+          "lineEnd": 11
+        }
+      },
+      {
+        "id": "AF-002",
+        "name": "提交完工申请被拒绝（角色不符或内容非法）",
+        "useCaseId": "UC-001",
+        "steps": [
+          "承包商提交完工申请。",
+          "若申请内容缺失或不合法，系统拒绝本次提交并返回 VALIDATION_ERROR，不创建完工申请与验收单，也不产生后续通知。",
+          "若提交人不具备承包商角色，系统拒绝本次提交并返回 PARTY_NOT_CONTRACTOR，不创建完工申请与验收单。",
+          "拒绝后原数据保持不变；承包商修正内容或使用具备承包商角色的提交人重新发起提交，按 AF-001 处理。"
+        ],
+        "provenance": "derived",
+        "confidence": 0.7,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L19-L19",
+          "lineStart": 19,
+          "lineEnd": 19
+        }
+      },
+      {
+        "id": "AF-003",
+        "name": "提交完工申请的重复提交与幂等",
+        "useCaseId": "UC-001",
+        "steps": [
+          "承包商因网络重试或界面重复点击，对同一次提交再次发起完工申请。",
+          "在已判定为重复提交的前提下，系统不得创建第二份完工申请，也不得为同一完工申请生成第二张待验收验收单。",
+          "重复请求返回结果应与首次受理结果一致（同一申请编号、验收单编号与版本号）或明确提示重复，具体约定待确认。",
+          "重复提交的判定依据（如提交请求标识、相同内容加时间窗）业务材料未说明，属于待确认问题。"
+        ],
+        "provenance": "derived",
+        "confidence": 0.5,
+        "decisionStatus": "open",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务场景",
+          "anchor": "L11-L11",
+          "lineStart": 11,
+          "lineEnd": 11
+        }
+      },
+      {
+        "id": "AF-004",
+        "name": "验收单生成后异步通知失败与重试",
+        "useCaseId": "UC-001",
+        "steps": [
+          "完工申请与待验收验收单已成功保存，承包商已收到受理结果。",
+          "系统向申请版本存档与验收单审核发送完工申请已提交、验收单已生成通知。",
+          "若某次通知投递失败或超时，已受理的申请与待验收验收单不回滚、不重复生成。",
+          "系统按重试策略重投未送达的通知；接收方按通知标识去重，避免重复记录版本或重复进入审核。",
+          "接收方最终收到通知后，申请可查询首版版本、验收单可进入审核；重试次数、间隔与超时告警规则业务材料未说明，待确认。"
+        ],
+        "provenance": "derived",
+        "confidence": 0.6,
+        "decisionStatus": "open",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务场景",
+          "anchor": "L11-L11",
+          "lineStart": 11,
+          "lineEnd": 11
+        }
+      },
+      {
+        "id": "AF-005",
+        "name": "运行主管通过验收单主成功路径",
+        "useCaseId": "UC-002",
+        "steps": [
+          "运行主管针对一张待验收的验收单提交通过。",
+          "系统确认操作人具备运行主管角色。",
+          "系统确认该验收单处于待验收状态且尚无有效审核结论。",
+          "系统记录一条结论为通过（PASSED）的审核记录，包含审核人与审核时间；验收单状态由待验收变为已验收。",
+          "系统异步发出验收单已通过通知。",
+          "系统向运行主管返回审核编号、验收单编号、结论=通过与审核时间。"
+        ],
+        "provenance": "source_fact",
+        "confidence": 0.85,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L20-L20",
+          "quote": "- 支持运行主管通过或驳回申请。",
+          "lineStart": 20,
+          "lineEnd": 20
+        }
+      },
+      {
+        "id": "AF-006",
+        "name": "运行主管驳回验收单主成功路径",
+        "useCaseId": "UC-002",
+        "steps": [
+          "运行主管针对一张待验收的验收单提交驳回，并填写驳回原因。",
+          "系统确认操作人具备运行主管角色，且该验收单处于待验收状态、尚无有效审核结论。",
+          "系统确认驳回原因非空。",
+          "系统记录一条结论为驳回（REJECTED）的审核记录，包含驳回原因、审核人与审核时间；验收单状态由待验收变为已驳回。",
+          "系统异步发出验收单已驳回通知，携带驳回原因，供完工申请上下文更新状态、申请版本上下文标记可再次提交。",
+          "系统向运行主管返回审核编号、验收单编号、结论=驳回、驳回原因与审核时间。",
+          "承包商后续可查看驳回原因并按 AF-010 再次提交。"
+        ],
+        "provenance": "source_fact",
+        "confidence": 0.85,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L20-L21",
+          "lineStart": 20,
+          "lineEnd": 21
+        }
+      },
+      {
+        "id": "AF-007",
+        "name": "重复审核与审核后不可撤销",
+        "useCaseId": "UC-002",
+        "steps": [
+          "某张验收单已存在有效审核结论（通过或驳回）。",
+          "同一运行主管或其他运行主管再次对该验收单提交通过或驳回。",
+          "系统识别该验收单已有有效审核结论，拒绝本次提交并返回 ALREADY_REVIEWED。",
+          "已记录的结论、审核人、审核时间与验收单状态均不发生改变，系统不提供撤回或改判入口。",
+          "同一申请再次提交后生成的新验收单是否仍受同一运行主管限制，业务规则中的同一次申请表述存在歧义，待确认。"
+        ],
+        "provenance": "source_fact",
+        "confidence": 0.8,
+        "decisionStatus": "open",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L16-L16",
+          "quote": "- 同一次申请只能由一名运行主管审核，审核后不可撤销。",
+          "lineStart": 16,
+          "lineEnd": 16
+        }
+      },
+      {
+        "id": "AF-008",
+        "name": "审核结论异步通知失败与重试",
+        "useCaseId": "UC-002",
+        "steps": [
+          "审核结论已成功保存，对应验收单的本地状态已更新为已验收或已驳回。",
+          "系统向完工申请上下文与申请版本上下文发出验收单已通过或验收单已驳回通知。",
+          "若通知投递失败或超时，已保存的审核结论不变，且不会产生第二条审核记录。",
+          "系统重投未送达的通知；接收方按通知标识去重，避免重复更新验收单状态或重复标记可再次提交。",
+          "重试次数、告警与人工介入条件业务材料未说明，待确认。"
+        ],
+        "provenance": "derived",
+        "confidence": 0.6,
+        "decisionStatus": "open",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L16-L16",
+          "lineStart": 16,
+          "lineEnd": 16
+        }
+      },
+      {
+        "id": "AF-009",
+        "name": "承包商查看审核结论与驳回原因",
+        "useCaseId": "UC-003",
+        "steps": [
+          "承包商对某张验收单查询审核结论。",
+          "若验收单不存在，系统返回 ORDER_NOT_FOUND。",
+          "若验收单存在但尚无审核结论，系统返回 CONCLUSION_NOT_FOUND，不返回臆造的结论或原因。",
+          "若验收单已有审核结论，系统返回结论、审核人与审核时间；结论为驳回时同时返回驳回原因。",
+          "是否仅允许该申请对应的承包商查看结论，业务材料未说明，待确认。"
+        ],
+        "provenance": "source_fact",
+        "confidence": 0.8,
+        "decisionStatus": "open",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L21-L21",
+          "quote": "- 支持承包商查看被驳回的原因并再次提交。",
+          "lineStart": 21,
+          "lineEnd": 21
+        }
+      },
+      {
+        "id": "AF-010",
+        "name": "被驳回申请再次提交主成功路径",
+        "useCaseId": "UC-004",
+        "steps": [
+          "承包商查看驳回原因后，修改申请说明与附件并再次提交。",
+          "系统确认操作人具备承包商角色，且提交内容合法。",
+          "系统确认该申请最新版本对应的验收单处于已驳回状态。",
+          "系统保留原版本内容不变，新增一条申请版本，版本号递增，上一版本编号指向原最新版本。",
+          "系统异步发出申请版本已生成与申请已再次提交通知；完工申请上下文据此更新申请当前版本号并生成新的待验收验收单。",
+          "系统向承包商返回新版本编号、申请编号、新版本号与上一版本编号。"
+        ],
+        "provenance": "source_fact",
+        "confidence": 0.85,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L15-L21",
+          "lineStart": 15,
+          "lineEnd": 21
+        }
+      },
+      {
+        "id": "AF-011",
+        "name": "非已驳回状态或非法内容的再次提交被拒绝",
+        "useCaseId": "UC-004",
+        "steps": [
+          "承包商对某完工申请发起再次提交，但该申请最新版本对应的验收单处于待验收或已验收状态。",
+          "系统拒绝本次提交并返回 LATEST_ORDER_NOT_REJECTED。",
+          "系统不产生新的申请版本，不修改任何历史版本，也不改变验收单当前状态与已审核结论。",
+          "若修改后的内容缺失或不合法，系统返回 VALIDATION_ERROR 且不产生新版本。",
+          "若提交人不具备承包商角色，系统返回 PARTY_NOT_CONTRACTOR 且不产生新版本。",
+          "承包商可先查询当前验收单状态或结论，再决定后续操作。"
+        ],
+        "provenance": "derived",
+        "confidence": 0.8,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L15-L15",
+          "lineStart": 15,
+          "lineEnd": 15
+        }
+      },
+      {
+        "id": "AF-012",
+        "name": "再次提交的重复请求与并发幂等",
+        "useCaseId": "UC-004",
+        "steps": [
+          "承包商针对同一已驳回版本重复发起再次提交（重复点击、网络重试或并发请求）。",
+          "系统只接受其中一次，生成一条新申请版本；不得出现两个相同版本号或两条内容重复的版本记录。",
+          "同一申请不得因重复再次提交而同时存在两张待验收验收单。",
+          "重复请求返回同一新版本结果或明确拒绝，具体约定待确认；重复提交的判定依据业务材料未说明，待确认。"
+        ],
+        "provenance": "open_question",
+        "confidence": 0.45,
+        "decisionStatus": "open",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L15-L15",
+          "lineStart": 15,
+          "lineEnd": 15
+        }
+      },
+      {
+        "id": "AF-013",
+        "name": "再次提交后的异步通知失败与重试",
+        "useCaseId": "UC-004",
+        "steps": [
+          "新的申请版本已保存，承包商已收到新版本号。",
+          "若申请版本已生成或申请已再次提交通知投递失败或延迟，新版本记录仍可查询，历史版本保持不变。",
+          "系统重投未送达通知；接收方按通知标识去重，避免重复生成待验收验收单。",
+          "若重提通知延迟送达，完工申请上下文生成新的待验收验收单可能晚于版本记录；在生成前再次提交的拦截依据业务材料未明确，待确认。",
+          "超过重试窗口仍未送达时的人工介入与补偿机制业务材料未说明，待确认。"
+        ],
+        "provenance": "derived",
+        "confidence": 0.55,
+        "decisionStatus": "open",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L15-L15",
+          "lineStart": 15,
+          "lineEnd": 15
+        }
+      },
+      {
+        "id": "AF-014",
+        "name": "查看申请历史版本",
+        "useCaseId": "UC-005",
+        "steps": [
+          "承包商查询某完工申请的历史版本。",
+          "若申请不存在，系统返回 APPLICATION_NOT_FOUND。",
+          "若申请存在，系统返回该申请全部版本，每条包含版本编号、内容快照、提交人、提交时间与上一版本编号。",
+          "各历史版本内容保持提交时快照不变，不被后续再次提交覆盖或删除。",
+          "是否仅允许该申请对应的承包商查询历史版本，业务材料未说明，待确认。"
+        ],
+        "provenance": "derived",
+        "confidence": 0.7,
+        "decisionStatus": "open",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L15-L15",
+          "lineStart": 15,
+          "lineEnd": 15
+        }
+      },
+      {
+        "id": "AF-015",
+        "name": "角色校验所依赖的参与方身份不可用（待确认）",
+        "useCaseId": "UC-001",
+        "steps": [
+          "提交、再次提交或审核时，系统需要通过参与方身份查询确认操作人是否为承包商或运行主管；参与方身份来源与授权方式业务材料未说明（沿用 PBC-004 待确认项）。",
+          "若参与方身份查询不可用、查无此人或角色信息缺失，业务材料未规定应拒绝还是放行。",
+          "在业务确认前，系统按无法确认角色处理并返回明确的角色校验失败，不生成申请、版本或审核结论；最终处置方式待确认。",
+          "身份查询恢复后，操作人可重新发起同一业务动作，按对应主成功路径处理。"
+        ],
+        "provenance": "open_question",
+        "confidence": 0.4,
+        "decisionStatus": "open",
+        "source": {
+          "file": "v0.1",
+          "section": "2. 业务角色",
+          "anchor": "L7-L8",
+          "lineStart": 7,
+          "lineEnd": 8
+        }
+      }
+    ],
+    "acceptanceScenarios": [
+      {
+        "id": "AT-001",
+        "name": "承包商提交完工申请生成待验收验收单",
+        "given": "提交人具备承包商角色，且该工程尚未提交过完工申请。",
+        "when": "承包商提交包含工程说明、附件与提交人的完工申请。",
+        "then": "系统生成一份完工申请和一张状态为待验收的验收单，申请当前版本号为 1，并向承包商返回申请编号、验收单编号、版本号 1 与状态=待验收。",
+        "useCaseId": "UC-001",
+        "requirementIds": [
+          "REQ-001"
+        ],
+        "provenance": "source_fact",
+        "confidence": 0.9,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务场景",
+          "anchor": "L11-L11",
+          "quote": "- 承包商提交完工申请，系统生成验收单并进入待验收状态。",
+          "lineStart": 11,
+          "lineEnd": 11
+        }
+      },
+      {
+        "id": "AT-002",
+        "name": "非承包商提交完工申请被拒绝",
+        "given": "提交人不具备承包商角色（参与方角色信息来源待确认）。",
+        "when": "该提交人提交完工申请。",
+        "then": "系统拒绝提交并返回 PARTY_NOT_CONTRACTOR，不生成完工申请与验收单，也不发出完工申请已提交与验收单已生成通知。",
+        "useCaseId": "UC-001",
+        "requirementIds": [
+          "REQ-001"
+        ],
+        "provenance": "derived",
+        "confidence": 0.7,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L19-L19",
+          "lineStart": 19,
+          "lineEnd": 19
+        }
+      },
+      {
+        "id": "AT-003",
+        "name": "申请内容缺失或不合法被拒绝",
+        "given": "承包商提交的申请缺少工程说明或缺少提交人。",
+        "when": "承包商提交该完工申请。",
+        "then": "系统拒绝提交并返回 VALIDATION_ERROR，不生成完工申请与验收单，也不产生后续通知。",
+        "useCaseId": "UC-001",
+        "requirementIds": [
+          "REQ-001"
+        ],
+        "provenance": "derived",
+        "confidence": 0.7,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L19-L19",
+          "lineStart": 19,
+          "lineEnd": 19
+        }
+      },
+      {
+        "id": "AT-004",
+        "name": "重复提交不生成第二张待验收验收单",
+        "given": "某完工申请已存在一张状态为待验收的验收单。",
+        "when": "承包商因重复点击或网络重试再次发起同一笔提交。",
+        "then": "系统不生成第二份完工申请或第二张待验收验收单，同一完工申请仍只有一张待验收验收单；对重复请求返回首次结果还是明确拒绝，以及重复提交的判定依据，均待确认。",
+        "useCaseId": "UC-001",
+        "requirementIds": [
+          "REQ-001"
+        ],
+        "provenance": "derived",
+        "confidence": 0.55,
+        "decisionStatus": "open",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务场景",
+          "anchor": "L11-L11",
+          "lineStart": 11,
+          "lineEnd": 11
+        }
+      },
+      {
+        "id": "AT-005",
+        "name": "验收单生成后通知投递失败重试保持唯一待验收单",
+        "given": "承包商提交的完工申请已成功保存且验收单为待验收，首次验收单已生成通知投递失败。",
+        "when": "系统重投未送达的验收单已生成与完工申请已提交通知。",
+        "then": "承包商已收到的受理结果与验收单待验收状态保持不变，系统中不出现第二张待验收验收单；接收方最终收到一次通知并按通知标识去重处理；重试次数、间隔与超时告警规则待确认。",
+        "useCaseId": "UC-001",
+        "requirementIds": [
+          "REQ-001"
+        ],
+        "provenance": "derived",
+        "confidence": 0.55,
+        "decisionStatus": "open",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务场景",
+          "anchor": "L11-L11",
+          "lineStart": 11,
+          "lineEnd": 11
+        }
+      },
+      {
+        "id": "AT-006",
+        "name": "运行主管通过验收单状态变为已验收",
+        "given": "存在一张状态为待验收且尚无审核结论的验收单，操作人具备运行主管角色。",
+        "when": "运行主管对该验收单提交通过。",
+        "then": "系统记录一条结论为通过（PASSED）的审核记录，包含审核人与审核时间；验收单状态由待验收变为已验收，并发出验收单已通过通知。",
+        "useCaseId": "UC-002",
+        "requirementIds": [
+          "REQ-002"
+        ],
+        "provenance": "source_fact",
+        "confidence": 0.9,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "3. 业务场景",
+          "anchor": "L12-L12",
+          "quote": "- 运行主管审核验收单：通过则状态变为已验收；驳回则承包商可修改后再次提交。",
+          "lineStart": 12,
+          "lineEnd": 12
+        }
+      },
+      {
+        "id": "AT-007",
+        "name": "驳回未填写驳回原因被拒绝",
+        "given": "存在一张状态为待验收且尚无审核结论的验收单，操作人具备运行主管角色。",
+        "when": "运行主管提交驳回但未填写驳回原因或原因为空。",
+        "then": "系统拒绝提交并返回 REJECTION_REASON_REQUIRED，不记录审核结论，验收单保持待验收。",
+        "useCaseId": "UC-002",
+        "requirementIds": [
+          "REQ-002"
+        ],
+        "provenance": "derived",
+        "confidence": 0.75,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L20-L21",
+          "lineStart": 20,
+          "lineEnd": 21
+        }
+      },
+      {
+        "id": "AT-008",
+        "name": "运行主管驳回验收单记录原因并变为已驳回",
+        "given": "存在一张状态为待验收且尚无审核结论的验收单，操作人具备运行主管角色。",
+        "when": "运行主管填写非空驳回原因并提交驳回。",
+        "then": "系统记录一条结论为驳回（REJECTED）的审核记录，包含驳回原因、审核人与审核时间；验收单状态由待验收变为已驳回，并发出携带驳回原因的验收单已驳回通知；承包商可在结论查询中看到该驳回原因。",
+        "useCaseId": "UC-002",
+        "requirementIds": [
+          "REQ-002",
+          "REQ-003"
+        ],
+        "provenance": "source_fact",
+        "confidence": 0.85,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L20-L21",
+          "lineStart": 20,
+          "lineEnd": 21
+        }
+      },
+      {
+        "id": "AT-009",
+        "name": "同一验收单重复审核被拒绝且结论不可撤销",
+        "given": "某张验收单已存在一条有效审核结论，无论通过或驳回。",
+        "when": "同一运行主管或其他运行主管再次对该验收单提交通过或驳回。",
+        "then": "系统拒绝提交并返回 ALREADY_REVIEWED；原审核结论、审核人、审核时间与验收单状态均保持不变，系统不提供撤回或改判入口，也不存在第二条有效审核记录。",
+        "useCaseId": "UC-002",
+        "requirementIds": [
+          "REQ-002"
+        ],
+        "provenance": "source_fact",
+        "confidence": 0.85,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L16-L16",
+          "quote": "- 同一次申请只能由一名运行主管审核，审核后不可撤销。",
+          "lineStart": 16,
+          "lineEnd": 16
+        }
+      },
+      {
+        "id": "AT-010",
+        "name": "同一申请跨版本更换审核人的规则范围待确认",
+        "given": "同一完工申请的第 1 版验收单已被运行主管 A 驳回并再次提交，生成了新的待验收验收单。",
+        "when": "运行主管 B 对新的待验收验收单提交通过。",
+        "then": "按当前验收单维度唯一性设计，该审核可被接受并记录结论为通过；但业务规则中同一次申请只能由一名运行主管审核是否限制跨版本同一审核人存在歧义，待业务确认，确认前本场景结果不作为定论。",
+        "useCaseId": "UC-002",
+        "requirementIds": [
+          "REQ-002"
+        ],
+        "provenance": "open_question",
+        "confidence": 0.4,
+        "decisionStatus": "open",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L16-L16",
+          "lineStart": 16,
+          "lineEnd": 16
+        }
+      },
+      {
+        "id": "AT-011",
+        "name": "非运行主管审核被拒绝",
+        "given": "操作人不具备运行主管角色。",
+        "when": "该操作人对一张待验收验收单提交通过或驳回。",
+        "then": "系统拒绝提交并返回 PARTY_NOT_REVIEWER，不记录审核结论，验收单保持待验收。",
+        "useCaseId": "UC-002",
+        "requirementIds": [
+          "REQ-002"
+        ],
+        "provenance": "derived",
+        "confidence": 0.7,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "2. 业务角色",
+          "anchor": "L8-L8",
+          "lineStart": 8,
+          "lineEnd": 8
+        }
+      },
+      {
+        "id": "AT-012",
+        "name": "审核结论通知投递失败重试不产生第二条审核",
+        "given": "运行主管已成功提交通过或驳回，审核结论已保存，首次审核结论通知投递失败。",
+        "when": "系统重投未送达的验收单已通过或验收单已驳回通知。",
+        "then": "审核记录与验收单状态保持不变且不产生第二条审核记录；完工申请上下文与申请版本上下文最终各收到一次对应结论通知并完成状态更新；重试上限、告警与超时处理待确认。",
+        "useCaseId": "UC-002",
+        "requirementIds": [
+          "REQ-002"
+        ],
+        "provenance": "derived",
+        "confidence": 0.55,
+        "decisionStatus": "open",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L16-L16",
+          "lineStart": 16,
+          "lineEnd": 16
+        }
+      },
+      {
+        "id": "AT-013",
+        "name": "承包商查看驳回原因",
+        "given": "某验收单已被驳回，并记录了非空的驳回原因。",
+        "when": "承包商查询该验收单的审核结论。",
+        "then": "系统返回结论=驳回、驳回原因、审核人与审核时间，驳回原因内容与运行主管提交时一致。",
+        "useCaseId": "UC-003",
+        "requirementIds": [
+          "REQ-003"
+        ],
+        "provenance": "source_fact",
+        "confidence": 0.85,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L21-L21",
+          "quote": "- 支持承包商查看被驳回的原因并再次提交。",
+          "lineStart": 21,
+          "lineEnd": 21
+        }
+      },
+      {
+        "id": "AT-014",
+        "name": "尚无审核结论时查看结论返回无结论",
+        "given": "某验收单存在，但尚无审核结论。",
+        "when": "承包商查询该验收单的审核结论。",
+        "then": "系统返回 CONCLUSION_NOT_FOUND，不返回任何臆造的结论、驳回原因或审核人。",
+        "useCaseId": "UC-003",
+        "requirementIds": [
+          "REQ-003"
+        ],
+        "provenance": "derived",
+        "confidence": 0.75,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L21-L21",
+          "lineStart": 21,
+          "lineEnd": 21
+        }
+      },
+      {
+        "id": "AT-015",
+        "name": "被驳回后再次提交生成新版本并保留历史版本",
+        "given": "某完工申请最新版本对应的验收单处于已驳回状态，操作人具备承包商角色。",
+        "when": "承包商修改工程说明与附件后再次提交该申请。",
+        "then": "系统生成版本号为 2 的新申请版本，上一版本编号指向版本 1；版本 1 的内容保持不变且仍可查询；系统发出新版本通知并由完工申请上下文生成新的待验收验收单，申请当前版本号变为 2；系统返回新版本编号、申请编号、版本号 2 与上一版本编号。",
+        "useCaseId": "UC-004",
+        "requirementIds": [
+          "REQ-003"
+        ],
+        "provenance": "source_fact",
+        "confidence": 0.85,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L15-L21",
+          "lineStart": 15,
+          "lineEnd": 21
+        }
+      },
+      {
+        "id": "AT-016",
+        "name": "最新验收单非已驳回时再次提交被拒绝",
+        "given": "某完工申请最新版本对应的验收单处于待验收或已验收状态。",
+        "when": "承包商对该申请发起再次提交。",
+        "then": "系统拒绝提交并返回 LATEST_ORDER_NOT_REJECTED，不产生新版本，验收单当前状态与已存在的审核结论均不发生改变。",
+        "useCaseId": "UC-004",
+        "requirementIds": [
+          "REQ-003"
+        ],
+        "provenance": "derived",
+        "confidence": 0.8,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L15-L15",
+          "lineStart": 15,
+          "lineEnd": 15
+        }
+      },
+      {
+        "id": "AT-017",
+        "name": "再次提交内容不合法或提交人角色不符被拒绝",
+        "given": "某完工申请最新版本对应的验收单处于已驳回状态。",
+        "when": "承包商再次提交但内容缺失、不合法，或提交人不具备承包商角色。",
+        "then": "内容缺失或不合法时返回 VALIDATION_ERROR，非承包商时返回 PARTY_NOT_CONTRACTOR；两种情况下均不产生新版本，历史版本与验收单状态保持不变。",
+        "useCaseId": "UC-004",
+        "requirementIds": [
+          "REQ-003"
+        ],
+        "provenance": "derived",
+        "confidence": 0.75,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "5. 业务需求",
+          "anchor": "L21-L21",
+          "lineStart": 21,
+          "lineEnd": 21
+        }
+      },
+      {
+        "id": "AT-018",
+        "name": "再次提交重复请求不产生重复版本",
+        "given": "某已驳回申请刚完成一次再次提交，已生成版本号 2。",
+        "when": "同一再次提交请求被重复发送或并发到达。",
+        "then": "系统不产生重复的版本 2 记录，同一申请不出现两个相同版本号，也不生成第二张待验收验收单；重复请求返回同一新版本结果还是明确拒绝，以及重复提交判定依据待确认。",
+        "useCaseId": "UC-004",
+        "requirementIds": [
+          "REQ-003"
+        ],
+        "provenance": "open_question",
+        "confidence": 0.45,
+        "decisionStatus": "open",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L15-L15",
+          "lineStart": 15,
+          "lineEnd": 15
+        }
+      },
+      {
+        "id": "AT-019",
+        "name": "再次提交通知失败重试后只生成一张新待验收单",
+        "given": "再次提交的新申请版本已保存，首次申请版本已生成或申请已再次提交通知投递失败。",
+        "when": "系统重投未送达通知。",
+        "then": "版本记录与历史版本保持不变；完工申请上下文最终收到一次通知并只生成一张新的待验收验收单，不产生重复版本或重复待验收验收单；重试上限与超时补偿机制待确认。",
+        "useCaseId": "UC-004",
+        "requirementIds": [
+          "REQ-003"
+        ],
+        "provenance": "derived",
+        "confidence": 0.55,
+        "decisionStatus": "open",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L15-L15",
+          "lineStart": 15,
+          "lineEnd": 15
+        }
+      },
+      {
+        "id": "AT-020",
+        "name": "查看申请历史版本保留每次提交快照",
+        "given": "某完工申请已提交 3 次，存在 3 个申请版本。",
+        "when": "承包商查询该申请的历史版本。",
+        "then": "系统返回该申请全部 3 条版本记录，每条包含版本编号、内容快照、提交人、提交时间与上一版本编号；各历史版本内容与对应提交时一致，未被后续提交覆盖，且版本编号与上一版本编号呈顺序关联。",
+        "useCaseId": "UC-005",
+        "requirementIds": [
+          "REQ-003"
+        ],
+        "provenance": "derived",
+        "confidence": 0.75,
+        "decisionStatus": "proposed",
+        "source": {
+          "file": "v0.1",
+          "section": "4. 业务规则",
+          "anchor": "L15-L15",
+          "quote": "- 被驳回的申请可以再次提交，历史版本保留。",
+          "lineStart": 15,
+          "lineEnd": 15
+        }
+      }
+    ],
+    "traceLinks": [
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-001",
+        "toType": "useCase",
+        "toId": "UC-001",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-002",
+        "toType": "useCase",
+        "toId": "UC-002",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-003",
+        "toType": "useCase",
+        "toId": "UC-003",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-003",
+        "toType": "useCase",
+        "toId": "UC-004",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-003",
+        "toType": "useCase",
+        "toId": "UC-005",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-001",
+        "toType": "api",
+        "toId": "API-001",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-002",
+        "toType": "api",
+        "toId": "API-002",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-002",
+        "toType": "api",
+        "toId": "API-003",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-002",
+        "toType": "api",
+        "toId": "API-004",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-003",
+        "toType": "api",
+        "toId": "API-004",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-003",
+        "toType": "api",
+        "toId": "API-005",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-003",
+        "toType": "api",
+        "toId": "API-006",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-001",
+        "toType": "acceptanceScenario",
+        "toId": "AT-001",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-001",
+        "toType": "acceptanceScenario",
+        "toId": "AT-002",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-001",
+        "toType": "acceptanceScenario",
+        "toId": "AT-003",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-001",
+        "toType": "acceptanceScenario",
+        "toId": "AT-004",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-001",
+        "toType": "acceptanceScenario",
+        "toId": "AT-005",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-002",
+        "toType": "acceptanceScenario",
+        "toId": "AT-006",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-002",
+        "toType": "acceptanceScenario",
+        "toId": "AT-007",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-002",
+        "toType": "acceptanceScenario",
+        "toId": "AT-008",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-002",
+        "toType": "acceptanceScenario",
+        "toId": "AT-009",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-002",
+        "toType": "acceptanceScenario",
+        "toId": "AT-010",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-002",
+        "toType": "acceptanceScenario",
+        "toId": "AT-011",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-002",
+        "toType": "acceptanceScenario",
+        "toId": "AT-012",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-003",
+        "toType": "acceptanceScenario",
+        "toId": "AT-013",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-003",
+        "toType": "acceptanceScenario",
+        "toId": "AT-014",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-004",
+        "toType": "acceptanceScenario",
+        "toId": "AT-015",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-004",
+        "toType": "acceptanceScenario",
+        "toId": "AT-016",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-004",
+        "toType": "acceptanceScenario",
+        "toId": "AT-017",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-004",
+        "toType": "acceptanceScenario",
+        "toId": "AT-018",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-004",
+        "toType": "acceptanceScenario",
+        "toId": "AT-019",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-005",
+        "toType": "acceptanceScenario",
+        "toId": "AT-020",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-001",
+        "toType": "acceptanceScenario",
+        "toId": "AT-001",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-001",
+        "toType": "acceptanceScenario",
+        "toId": "AT-002",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-001",
+        "toType": "acceptanceScenario",
+        "toId": "AT-003",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-001",
+        "toType": "acceptanceScenario",
+        "toId": "AT-004",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-001",
+        "toType": "acceptanceScenario",
+        "toId": "AT-005",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-002",
+        "toType": "acceptanceScenario",
+        "toId": "AT-006",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-002",
+        "toType": "acceptanceScenario",
+        "toId": "AT-007",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-002",
+        "toType": "acceptanceScenario",
+        "toId": "AT-008",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-002",
+        "toType": "acceptanceScenario",
+        "toId": "AT-009",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-002",
+        "toType": "acceptanceScenario",
+        "toId": "AT-010",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-002",
+        "toType": "acceptanceScenario",
+        "toId": "AT-011",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-002",
+        "toType": "acceptanceScenario",
+        "toId": "AT-012",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-003",
+        "toType": "acceptanceScenario",
+        "toId": "AT-013",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-003",
+        "toType": "acceptanceScenario",
+        "toId": "AT-014",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-003",
+        "toType": "acceptanceScenario",
+        "toId": "AT-015",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-003",
+        "toType": "acceptanceScenario",
+        "toId": "AT-016",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-003",
+        "toType": "acceptanceScenario",
+        "toId": "AT-017",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-003",
+        "toType": "acceptanceScenario",
+        "toId": "AT-018",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-003",
+        "toType": "acceptanceScenario",
+        "toId": "AT-019",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "requirement",
+        "fromId": "REQ-003",
+        "toType": "acceptanceScenario",
+        "toId": "AT-020",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-001",
+        "toType": "activityFlow",
+        "toId": "AF-001",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-001",
+        "toType": "activityFlow",
+        "toId": "AF-002",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-001",
+        "toType": "activityFlow",
+        "toId": "AF-003",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-001",
+        "toType": "activityFlow",
+        "toId": "AF-004",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-001",
+        "toType": "activityFlow",
+        "toId": "AF-015",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-002",
+        "toType": "activityFlow",
+        "toId": "AF-005",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-002",
+        "toType": "activityFlow",
+        "toId": "AF-006",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-002",
+        "toType": "activityFlow",
+        "toId": "AF-007",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-002",
+        "toType": "activityFlow",
+        "toId": "AF-008",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-003",
+        "toType": "activityFlow",
+        "toId": "AF-009",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-004",
+        "toType": "activityFlow",
+        "toId": "AF-010",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-004",
+        "toType": "activityFlow",
+        "toId": "AF-011",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-004",
+        "toType": "activityFlow",
+        "toId": "AF-012",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-004",
+        "toType": "activityFlow",
+        "toId": "AF-013",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-005",
+        "toType": "activityFlow",
+        "toId": "AF-014",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-001",
+        "toType": "aggregate",
+        "toId": "AGG-001",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-002",
+        "toType": "aggregate",
+        "toId": "AGG-002",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-003",
+        "toType": "aggregate",
+        "toId": "AGG-002",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-004",
+        "toType": "aggregate",
+        "toId": "AGG-001",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-004",
+        "toType": "aggregate",
+        "toId": "AGG-003",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "useCase",
+        "fromId": "UC-005",
+        "toType": "aggregate",
+        "toId": "AGG-003",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-001",
+        "toType": "api",
+        "toId": "API-001",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-001",
+        "toType": "event",
+        "toId": "EVT-001",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-001",
+        "toType": "event",
+        "toId": "EVT-002",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-002",
+        "toType": "api",
+        "toId": "API-001",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-002",
+        "toType": "api",
+        "toId": "API-008",
+        "provenance": "open_question"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-003",
+        "toType": "api",
+        "toId": "API-001",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-004",
+        "toType": "api",
+        "toId": "API-001",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-005",
+        "toType": "event",
+        "toId": "EVT-001",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-005",
+        "toType": "event",
+        "toId": "EVT-002",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-006",
+        "toType": "api",
+        "toId": "API-002",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-006",
+        "toType": "event",
+        "toId": "EVT-004",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-007",
+        "toType": "api",
+        "toId": "API-003",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-008",
+        "toType": "api",
+        "toId": "API-003",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-008",
+        "toType": "event",
+        "toId": "EVT-005",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-009",
+        "toType": "api",
+        "toId": "API-002",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-009",
+        "toType": "api",
+        "toId": "API-003",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-010",
+        "toType": "api",
+        "toId": "API-002",
+        "provenance": "open_question"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-011",
+        "toType": "api",
+        "toId": "API-002",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-011",
+        "toType": "api",
+        "toId": "API-003",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-011",
+        "toType": "api",
+        "toId": "API-008",
+        "provenance": "open_question"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-012",
+        "toType": "event",
+        "toId": "EVT-004",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-012",
+        "toType": "event",
+        "toId": "EVT-005",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-013",
+        "toType": "api",
+        "toId": "API-004",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-014",
+        "toType": "api",
+        "toId": "API-004",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-015",
+        "toType": "api",
+        "toId": "API-005",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-015",
+        "toType": "event",
+        "toId": "EVT-006",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-015",
+        "toType": "event",
+        "toId": "EVT-003",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-016",
+        "toType": "api",
+        "toId": "API-005",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-016",
+        "toType": "api",
+        "toId": "API-007",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-017",
+        "toType": "api",
+        "toId": "API-005",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-017",
+        "toType": "api",
+        "toId": "API-008",
+        "provenance": "open_question"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-018",
+        "toType": "api",
+        "toId": "API-005",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-019",
+        "toType": "event",
+        "toId": "EVT-006",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-019",
+        "toType": "event",
+        "toId": "EVT-003",
+        "provenance": "derived"
+      },
+      {
+        "fromType": "acceptanceScenario",
+        "fromId": "AT-020",
+        "toType": "api",
+        "toId": "API-006",
+        "provenance": "derived"
+      }
+    ]
+  },
+  "finishedAt": "2026-12-20T04:33:01Z"
+}

@@ -1,0 +1,10 @@
+2026/12/20 12:20:08 INFO 平台员工模型后端 backend=cli model=claude-code
+2026/12/20 12:20:08 INFO workflow worker 启动 grpc=127.0.0.1:50071 workflow=t12show
+INFO: 2026/12/20 12:20:08 connecting work item listener stream
+2026/12/20 12:20:08 INFO BFF 监听 addr=:18163 stateStore=statestore workflowComponent=dapr
+INFO: 2026/12/20 12:20:08 starting background processor
+2026/12/20 12:20:09 INFO 启动自检通过 workflow=t12show probe=i3-probe app-id=t12show
+2026/12/20 12:20:10 INFO pubsub 投递地址 detail="sidecar 的 app-port=18163，与本实例一致"
+2026/12/20 12:25:40 INFO 收尾中…
+INFO: 2026/12/20 12:25:40 stopping background processor: rpc error: code = Canceled desc = context canceled
+INFO: 2026/12/20 12:25:40 stopping background processor

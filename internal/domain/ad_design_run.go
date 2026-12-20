@@ -59,11 +59,11 @@ const ADDesignSpecVersion = "ad-spec-2026-12-1"
 // 两者都落账，审计时才能分清是「规则换了」还是「说法换了」。
 const (
 	ADStagePromptVersionA = "a-2026-12-1"
-	ADStagePromptVersionB = "b-2026-12-1"
-	ADStagePromptVersionC = "c-2026-12-1"
-	ADStagePromptVersionD = "d-2026-12-1"
-	ADStagePromptVersionE = "e-2026-12-1"
-	ADStagePromptVersionF = "f-2026-12-1"
+	ADStagePromptVersionB = "b-2026-12-20"
+	ADStagePromptVersionC = "c-2026-12-20"
+	ADStagePromptVersionD = "d-2026-12-20"
+	ADStagePromptVersionE = "e-2026-12-20"
+	ADStagePromptVersionF = "f-2026-12-20"
 )
 
 // 每阶段输入/输出 Schema 的稳定标识。这个标识是「模型该按什么形状答」的契约键，

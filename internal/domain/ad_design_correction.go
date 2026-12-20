@@ -89,6 +89,18 @@ type ADStageCorrectionRequest struct {
 	Objects json.RawMessage `json:"objects,omitempty"`
 	// Confirmed 是不得被覆盖的已确认对象 ID 清单。
 	Confirmed []string `json:"confirmed,omitempty"`
+	// FieldContracts 是按诊断 code / 路径挑出的相关字段契约，与阶段提示同源，
+	// 让模型在定点修正时知道确切字段名、枚举与引用要求，而不是继续猜字段。
+	FieldContracts []ADStageFieldContract `json:"fieldContracts,omitempty"`
+}
+
+// ADStageFieldContract 描述一个相关块的字段契约（用于定点修正请求）。
+type ADStageFieldContract struct {
+	Block  string   `json:"block"`
+	Object string   `json:"object"`
+	Reason []string `json:"reason,omitempty"`
+	Fields []string `json:"fields"`
+	Nested []string `json:"nested,omitempty"`
 }
 
 // BuildADStageCorrectionRequest 组装一次修正请求。
@@ -100,11 +112,12 @@ func BuildADStageCorrectionRequest(runID, stage string, attempt int, base ADCont
 	targets := ADDesignCorrectionTargets(base, issues)
 	return ADStageCorrectionRequest{
 		RunID: runID, Stage: stage, Attempt: attempt,
-		AllowedBlocks: ADDesignStageAllowedBlocks(stage),
-		Issues:        SortIssuesForRequest(issues),
-		Targets:       targets,
-		Objects:       ADDesignCorrectionPayload(base, targets),
-		Confirmed:     ADConfirmedIDs(base),
+		AllowedBlocks:  ADDesignStageAllowedBlocks(stage),
+		Issues:         SortIssuesForRequest(issues),
+		Targets:        targets,
+		Objects:        ADDesignCorrectionPayload(base, targets),
+		Confirmed:      ADConfirmedIDs(base),
+		FieldContracts: adStageRelevantContracts(stage, issues),
 	}
 }
 

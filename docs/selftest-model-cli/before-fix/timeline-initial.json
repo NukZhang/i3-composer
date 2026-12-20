@@ -1,0 +1,37 @@
+[
+  {
+    "at": "2026-12-20T04:09:00.593Z",
+    "elapsedMs": 207,
+    "state": "running",
+    "stage": "A",
+    "sig": "[\"running\",\"A\",[]]"
+  },
+  {
+    "at": "2026-12-20T04:09:05.720Z",
+    "elapsedMs": 5333,
+    "state": "running",
+    "stage": "A",
+    "sig": "[\"running\",\"A\",[[\"A\",\"finished\",null,null,null,0]]]"
+  },
+  {
+    "at": "2026-12-20T04:09:41.555Z",
+    "elapsedMs": 41168,
+    "state": "running",
+    "stage": "A",
+    "sig": "[\"running\",\"A\",[[\"A\",\"finished\",null,null,null,0],[\"B\",\"corrected\",null,\"deepseek-v4.1-flash[1m]\",null,25]]]"
+  },
+  {
+    "at": "2026-12-20T04:10:02.036Z",
+    "elapsedMs": 61649,
+    "state": "running",
+    "stage": "A",
+    "sig": "[\"running\",\"A\",[[\"A\",\"finished\",null,null,null,0],[\"B\",\"corrected\",null,\"deepseek-v4.1-flash[1m]\",null,25],[\"B\",\"corrected\",null,\"deepseek-v4.1-flash[1m]\",null,25]]]"
+  },
+  {
+    "at": "2026-12-20T04:10:17.426Z",
+    "elapsedMs": 77039,
+    "state": "running",
+    "stage": "A",
+    "sig": "[\"running\",\"A\",[[\"A\",\"finished\",null,null,null,0],[\"B\",\"corrected\",null,\"deepseek-v4.1-flash[1m]\",null,25],[\"B\",\"corrected\",null,\"deepseek-v4.1-flash[1m]\",null,25],[\"B\",\"failed\",null,null,null,58]]]"
+  }
+]

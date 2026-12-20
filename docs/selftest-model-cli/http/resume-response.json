@@ -1,0 +1,15 @@
+{
+  "status": 202,
+  "body": {
+    "brdVersion": "v0.1",
+    "instance": "adrun_cd147d201a63_retry_1",
+    "proj": "pf625",
+    "resumeFrom": "F",
+    "resumed": true,
+    "runId": "adrun-cd147d201a63",
+    "scope": "system",
+    "skillDigest": "sha256:980b17874f6e33d8",
+    "skillVersion": "1.0.1",
+    "started": true
+  }
+}

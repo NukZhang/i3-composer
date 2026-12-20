@@ -1,0 +1,15 @@
+{
+  "status": 202,
+  "body": {
+    "brdVersion": "v0.1",
+    "instance": "adrun_e10ccdc8e6c3_retry_1",
+    "proj": "pd1eb",
+    "resumeFrom": "B",
+    "resumed": true,
+    "runId": "adrun-e10ccdc8e6c3",
+    "scope": "system",
+    "skillDigest": "sha256:a0fc6fea49958b52",
+    "skillVersion": "1.0.0",
+    "started": true
+  }
+}

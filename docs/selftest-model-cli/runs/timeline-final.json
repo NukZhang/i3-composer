@@ -1,0 +1,246 @@
+[
+  {
+    "at": "2026-12-20T04:25:55.869Z",
+    "elapsedMs": 339,
+    "state": "running",
+    "stage": "A",
+    "stages": []
+  },
+  {
+    "at": "2026-12-20T04:25:58.898Z",
+    "elapsedMs": 3367,
+    "state": "running",
+    "stage": "B",
+    "stages": [
+      [
+        "A",
+        "finished",
+        null,
+        null,
+        null,
+        0,
+        0
+      ]
+    ]
+  },
+  {
+    "at": "2026-12-20T04:26:24.322Z",
+    "elapsedMs": 28791,
+    "state": "running",
+    "stage": "C",
+    "stages": [
+      [
+        "A",
+        "finished",
+        null,
+        null,
+        null,
+        0,
+        0
+      ],
+      [
+        "B",
+        "finished",
+        null,
+        "deepseek-v4.1-flash[1m]",
+        32227,
+        0,
+        0
+      ]
+    ]
+  },
+  {
+    "at": "2026-12-20T04:27:06.178Z",
+    "elapsedMs": 70647,
+    "state": "running",
+    "stage": "D",
+    "stages": [
+      [
+        "A",
+        "finished",
+        null,
+        null,
+        null,
+        0,
+        0
+      ],
+      [
+        "B",
+        "finished",
+        null,
+        "deepseek-v4.1-flash[1m]",
+        32227,
+        0,
+        0
+      ],
+      [
+        "C",
+        "finished",
+        null,
+        "deepseek-v4.1-flash[1m]",
+        45894,
+        0,
+        0
+      ]
+    ]
+  },
+  {
+    "at": "2026-12-20T04:28:20.298Z",
+    "elapsedMs": 144767,
+    "state": "running",
+    "stage": "E",
+    "stages": [
+      [
+        "A",
+        "finished",
+        null,
+        null,
+        null,
+        0,
+        0
+      ],
+      [
+        "B",
+        "finished",
+        null,
+        "deepseek-v4.1-flash[1m]",
+        32227,
+        0,
+        0
+      ],
+      [
+        "C",
+        "finished",
+        null,
+        "deepseek-v4.1-flash[1m]",
+        45894,
+        0,
+        0
+      ],
+      [
+        "D",
+        "finished",
+        null,
+        "deepseek-v4.1-flash[1m]",
+        61823,
+        0,
+        0
+      ]
+    ]
+  },
+  {
+    "at": "2026-12-20T04:29:21.748Z",
+    "elapsedMs": 206217,
+    "state": "running",
+    "stage": "F",
+    "stages": [
+      [
+        "A",
+        "finished",
+        null,
+        null,
+        null,
+        0,
+        0
+      ],
+      [
+        "B",
+        "finished",
+        null,
+        "deepseek-v4.1-flash[1m]",
+        32227,
+        0,
+        0
+      ],
+      [
+        "C",
+        "finished",
+        null,
+        "deepseek-v4.1-flash[1m]",
+        45894,
+        0,
+        0
+      ],
+      [
+        "D",
+        "finished",
+        null,
+        "deepseek-v4.1-flash[1m]",
+        61823,
+        0,
+        0
+      ],
+      [
+        "E",
+        "finished",
+        null,
+        "deepseek-v4.1-flash[1m]",
+        62020,
+        1,
+        0
+      ]
+    ]
+  },
+  {
+    "at": "2026-12-20T04:30:46.218Z",
+    "elapsedMs": 290687,
+    "state": "blocked",
+    "stage": "F",
+    "stages": [
+      [
+        "A",
+        "finished",
+        null,
+        null,
+        null,
+        0,
+        0
+      ],
+      [
+        "B",
+        "finished",
+        null,
+        "deepseek-v4.1-flash[1m]",
+        32227,
+        0,
+        0
+      ],
+      [
+        "C",
+        "finished",
+        null,
+        "deepseek-v4.1-flash[1m]",
+        45894,
+        0,
+        0
+      ],
+      [
+        "D",
+        "finished",
+        null,
+        "deepseek-v4.1-flash[1m]",
+        61823,
+        0,
+        0
+      ],
+      [
+        "E",
+        "finished",
+        null,
+        "deepseek-v4.1-flash[1m]",
+        62020,
+        1,
+        0
+      ],
+      [
+        "F",
+        "failed",
+        null,
+        null,
+        null,
+        1,
+        1
+      ]
+    ]
+  }
+]

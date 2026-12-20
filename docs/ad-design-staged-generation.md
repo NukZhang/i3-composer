@@ -41,17 +41,21 @@ BRD 只摘要正文，不掺版本号：同一份稿子换标签不算输入变�
 | 阶段 | 调模型 | 提示模板版本 | 必产块（空即 block） | 必须保留的更早阶段块 | 修正轮上限 |
 |---|---|---|---|---|---|
 | A BRD 归一 | 否 | `a-2026-12-1` | `requirements` | — | 0 |
-| B 战略模型 | 是 | `b-2026-12-1` | `subdomains` `boundedContexts` `pbcs` | `requirements` | 2 |
-| C 战术模型 | 是 | `c-2026-12-1` | `aggregates` | `requirements` `pbcs` | 2 |
-| D 技术投影 | 是 | `d-2026-12-1` | `tables` `apis` | `requirements` `pbcs` `aggregates` | 2 |
-| E AT 推导 | 是 | `e-2026-12-1` | `useCases` `acceptanceScenarios` | `requirements` `pbcs` `aggregates` `tables` | 2 |
-| F 整体收敛 | 是 | `f-2026-12-1` | — | `requirements` `pbcs` `aggregates` `tables` `useCases` | 2 |
+| B 战略模型 | 是 | `b-2026-12-20` | `subdomains` `boundedContexts` `pbcs` | `requirements` | 2 |
+| C 战术模型 | 是 | `c-2026-12-20` | `aggregates` | `requirements` `pbcs` | 2 |
+| D 技术投影 | 是 | `d-2026-12-20` | `tables` `apis` | `requirements` `pbcs` `aggregates` | 2 |
+| E AT 推导 | 是 | `e-2026-12-20` | `useCases` `acceptanceScenarios` | `requirements` `pbcs` `aggregates` `tables` | 2 |
+| F 整体收敛 | 是 | `f-2026-12-20` | — | `requirements` `pbcs` `aggregates` `tables` `useCases` | 2 |
 
 每个阶段另有输入/输出 Schema 标识（`ad-stage-<阶段>-input/v1`、`-output/v1`），随阶段事实落账。
 `domain.ADDesignMaxFixRounds = 2`。
 
 A 阶段不调模型：它直接复用 `ParseBRDFacts` + `ValidateBRDSources`（T2），由确定性解析产出
 业务事实五块。T2 的 `BRD_DOCUMENT_EMPTY` 等警告也随 A 阶段事实落账。
+
+B–F 阶段提示词附带「输出字段契约」：逐块列出允许块的精确 JSON 字段名（以结构体 json tag 为准）、
+类型、必填/可选、合法枚举、引用与嵌套结构，并由单测核对「提示字段集合 == 允许块结构体字段集合」。
+定点修正请求另附 `fieldContracts`，按 issue code / 路径挑出与本轮诊断相关的字段契约，且只限本阶段允许块。
 
 ## 4. 阶段闸判什么
 
@@ -80,6 +84,7 @@ T1 的结构层诊断（`ValidateADDesignModel`）也一起返回，两套 code 
 - 允许修改/重写的对象稳定 ID（来自诊断的 `refs`，没有就按路径解析，见 `ADObjectIDAtPath`）；
 - 这些对象的**当前值**（不是整份设计）；
 - 本阶段允许写的块（`ADDesignStageAllowedBlocks`）；
+- 本轮诊断涉及的相关字段契约（`fieldContracts`，与阶段提示同源，按 issue code/路径挑选且只限本阶段允许块）；
 - 不得覆盖的已确认对象 ID（`ADConfirmedIDs`，按 `DecisionStatus=confirmed` 判，完整授权账本留给 P6）。
 
 回写时 `domain.MergeADDesignStage` 只认允许的块；已确认对象既不能被模型覆盖，也不能被模型删掉

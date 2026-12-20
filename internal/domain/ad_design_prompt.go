@@ -52,6 +52,9 @@ func ADDesignPrompt(in ADStageInput) (system, user string, ok bool) {
 	if len(spec.CarriedBlocks) > 0 {
 		fmt.Fprintf(&b, "必须保留的更早阶段块：%s\n", strings.Join(spec.CarriedBlocks, "、"))
 	}
+	if contract := adStageFieldContractText(in.Stage); contract != "" {
+		b.WriteString("\n" + contract + "\n")
+	}
 
 	base, _ := json.Marshal(in.Base)
 	fmt.Fprintf(&b, "\n已有设计快照（只读，作为本阶段的输入）：\n%s\n", string(base))
@@ -63,10 +66,13 @@ func ADDesignPrompt(in ADStageInput) (system, user string, ok bool) {
 这是一次定点修正（第 %d 轮）。输入只有校验诊断、目标对象与允许修改的块：
 - 只修 issues 指出的问题，且只改 targets 里列出的对象；
 - 不要重写没被指出的对象，不要改动 confirmed 清单里的对象；
-- 仍然只填写「本阶段允许写的块」，输出与首次生成相同形状的 JSON 对象。
+- 仍然只填写「本阶段允许写的块」，输出与首次生成相同形状的 JSON 对象；
+- 字段名、枚举与引用必须严格按上面的输出字段契约与本轮相关字段契约，不要自拟字段名。
 修正请求：
 %s
-`, in.Attempt, string(reqJSON))
+
+%s
+`, in.Attempt, string(reqJSON), adStageCorrectionContractsText(req.FieldContracts))
 	} else {
 		fmt.Fprintf(&b, "\n请按阶段 %s 的要求输出 JSON 对象。\n", in.Stage)
 	}

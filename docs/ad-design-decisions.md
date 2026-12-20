@@ -42,7 +42,7 @@ examples/contract-min.json  最小可用输出示例（结构通过 schema 与�
 
 | 项 | 值 | 来源 |
 |---|---|---|
-| Skill 版本 | `1.0.0` | `VERSION` / `domain.ArchitectSkillVersion` |
+| Skill 版本 | `1.0.1` | `VERSION` / `domain.ArchitectSkillVersion` |
 | 规范版本 | `ad-spec-2026-12-1` | `ADDesignSpecVersion` |
 | Schema 版本 | `2` | `ADContractSchemaVersion` |
 

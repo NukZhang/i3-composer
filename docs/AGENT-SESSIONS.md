@@ -12,7 +12,7 @@ Session 记录一个固定版本 SuperAgent 的连续草稿轮次。每轮提交
 | `I3_SESSION_TRANSCRIPT_DIR` | 持久卷上的绝对路径，根目录归应用用户管理，权限为 0700，与 `WEB_DIR`、`ARTIFACT_DIR` 分开。卷和 Redis 账本一起备份，应用重启沿用原卷及 `LEDGER_PREFIX`。 |
 | `SESSION_KEY` | 应用签名 Cookie 的稳定密钥。 |
 | `I3_SESSION_DRAFT_REVISION` | 绑定当前草稿执行部署的固定版本标识。更换模型部署时更新此值。会话固定草稿协议、提示词、模型接口地址、模型名和版本标识的摘要。 |
-| 模型配置 | 复用 `I3_AGENT_API_KEY_FILE`、`I3_AGENT_BASE_URL`、`I3_AGENT_MODEL`；`I3_AGENT_MODELS` 可选，声明对话输入框可切换的模型白名单。试点要确认该模型部署可处理已提交的会话正文。 |
+| 模型配置 | 复用 `I3_AGENT_API_KEY_FILE`、`I3_AGENT_BASE_URL`、`I3_AGENT_MODEL`；`I3_AGENT_MODELS` 可选，声明对话输入框可切换的模型白名单。未配置 API Key 时可改用本机 Claude Code CLI（`I3_AGENT_CLI` 等，见 [AD 模型 CLI 后端](ad-model-cli.md)）；CLI 后端只支持纯文本补全，工具调用循环路径（`CompleteWithTools` / `RunToolLoop`）会明确拒绝，不静默降级。试点要确认该模型部署可处理已提交的会话正文。 |
 
 网关先剥离客户端传入的 `X-I3-Session-Key`、`X-I3-Session-Principal`、`X-I3-Session-Role`，再按已认证且授权的主体仅在受保护的 `/api/` 路由重新注入。接入层使用受保护的服务间通道，凭据仅传给 BFF。主体使用网关生成的稳定、非个人资料标识（最多 128 字节，字母、数字、冒号、下划线和连字符）。角色来自网关的权限映射，须与应用签名 Cookie 完全一致。网关转发原始 Host 以便同源检查。业务 Agent 的 Bearer 凭据独立处理。
 

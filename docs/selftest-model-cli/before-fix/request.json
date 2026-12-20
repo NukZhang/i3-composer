@@ -1,0 +1,52 @@
+{
+  "base": "http://127.0.0.1:18163",
+  "projectName": "model-cli-真实CLI验收-mxvbtp7d",
+  "proj": "pd1eb",
+  "brdPath": "/Users/nukzhang/orca/workspaces/i3-composer/IL48ZS-model-cli/.agents/skills/pbc-ddd-architect/examples/brd-min.md",
+  "brdText": "# 承包商完工验收 · 业务需求（最小示例）\n\n## 1. 业务背景\n工程项目由承包商施工，完工后提交验收申请，运行主管决定是否通过。\n\n## 2. 业务角色\n- 承包商：提交完工申请、查看验收结论\n- 运行主管：审核材料、通过或驳回\n\n## 3. 业务场景\n- 承包商提交完工申请，系统生成验收单并进入待验收状态。\n- 运行主管审核验收单：通过则状态变为已验收；驳回则承包商可修改后再次提交。\n\n## 4. 业务规则\n- 被驳回的申请可以再次提交，历史版本保留。\n- 同一次申请只能由一名运行主管审核，审核后不可撤销。\n\n## 5. 业务需求\n- 支持承包商提交完工申请并生成验收单。\n- 支持运行主管通过或驳回申请。\n- 支持承包商查看被驳回的原因并再次提交。\n",
+  "brdVersion": "v0.1",
+  "responses": {
+    "role": {
+      "status": 200
+    },
+    "project": {
+      "status": 201,
+      "body": {
+        "id": "pd1eb",
+        "name": "model-cli-真实CLI验收-mxvbtp7d"
+      }
+    },
+    "brd": {
+      "status": 201,
+      "body": {
+        "proj": "pd1eb",
+        "v": "v0.1"
+      }
+    },
+    "confirm": {
+      "status": 200,
+      "body": {
+        "proj": "pd1eb",
+        "reason": "",
+        "reviewVerdict": "",
+        "reviewed": false,
+        "st": "accepted",
+        "v": "v0.1"
+      }
+    },
+    "start": {
+      "status": 202,
+      "body": {
+        "brdVersion": "v0.1",
+        "instance": "adrun-e10ccdc8e6c3",
+        "proj": "pd1eb",
+        "runId": "adrun-e10ccdc8e6c3",
+        "scope": "system",
+        "skillDigest": "sha256:a0fc6fea49958b52",
+        "skillVersion": "1.0.0",
+        "started": true
+      },
+      "ms": 162
+    }
+  }
+}

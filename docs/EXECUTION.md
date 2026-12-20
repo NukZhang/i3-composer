@@ -428,6 +428,15 @@ go test ./internal/wf/ -run TestDeliveryChainReallyBuildsTestsAndDeploys -v
 
 服务端设置 `I3_AGENT_API_KEY_FILE` 指向只读密钥文件。默认模型是 `deepseek-v4.1-flash`，接口是方舟 Agent Plan 的 `https://ark.cn-beijing.volces.com/api/plan/v3`。可用 `I3_AGENT_MODEL`、`I3_AGENT_BASE_URL` 覆盖。对话工作台按轮切换模型时，再用 `I3_AGENT_MODELS`（逗号分隔）声明白名单；默认模型始终在名单内，未配置时页面只显示默认模型。Docker 部署时将仓库外的密钥文件以只读方式挂到应用容器，确保运行用户可读。密钥只用于服务端请求头。
 
+未配置 `I3_AGENT_API_KEY_FILE` 时，可改用本机已安装并认证的 Claude Code CLI 作为纯文本模型后端（详见 [AD 模型 CLI 后端](ad-model-cli.md)）：
+
+- 优先级：`I3_AGENT_API_KEY_FILE` > `I3_AGENT_CLI` > 自动探测 `claude`。
+- `I3_AGENT_CLI`：默认 `claude`，可填命令名或绝对路径；设为 `off` / `none` / `0`（大小写不敏感）时明确禁用，保持未配置模型。显式设置但找不到可执行文件时启动报错；未显式设置且自动探测不到 `claude` 时保持 `WorkerModel=nil`（仍返回「未配置 AI 模型网关」）。
+- `I3_AGENT_CLI_BIN`：覆盖可执行文件路径。
+- `I3_AGENT_MODEL`：仅显式设置时作为 `--model` 传入；未设置时沿用本机 claude 默认模型（不套用 HTTP 的 `deepseek-v4.1-flash`）。未指定模型时 `Name()` 返回稳定名 `claude-code`。
+- `I3_AGENT_CLI_TIMEOUT`：单次调用超时秒数，缺省 10 分钟，不套用 HTTP 客户端的 150 秒超时。
+- 限制：CLI 后端只支持纯文本补全，`CompleteWithTools` / `RunToolLoop` 等工具调用循环会返回明确错误（`当前模型后端（CLI）不支持工具调用循环`），不静默降级；子进程继承当前进程环境，凭据由本机 claude 自身配置提供，应用不保存任何 token。
+
 在 Agent 工厂派发任务时，BA 可使用业务分析，PA 可使用原型，DA 可使用全栈、测试和运维。测试与运维可附上所选单元的历史账本证据。员工返回供人工审核的草稿。BRD 续写把模型文本追加到当前编辑框，仍由 BA 保存。测试执行、构建、部署与发布继续走原有交付流程。
 
 ---

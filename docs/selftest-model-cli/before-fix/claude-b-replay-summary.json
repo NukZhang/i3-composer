@@ -1,0 +1,28 @@
+{
+  "note": "为定位阶段 B 阻断原因，用同一份 B 阶段提示词在本机真实 claude CLI 重放一次（独立诊断，不替代正式运行记录）；仅保留摘要，不落原始正文",
+  "command": "claude -p --output-format json --no-session-persistence --tools '' --system-prompt <B系统提示> < <B任务正文>",
+  "cwd": "新建空临时目录",
+  "exitCode": 0,
+  "subtype": "success",
+  "is_error": false,
+  "stop_reason": "end_turn",
+  "modelUsageKeys": ["deepseek-v4.1-flash[1m]"],
+  "usage": {
+    "input_tokens": 21327,
+    "output_tokens": 11673,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0
+  },
+  "resultBytes": 17951,
+  "topLevelKeys": ["schemaVersion", "confirmed", "requirements", "actors", "scenarios", "businessRules", "domains", "subdomains", "boundedContexts", "contextMappings", "pbcs", "concepts", "conceptRelations"],
+  "schemaFieldMismatchExamples": {
+    "pbcs[0]": "模型给出 boundedContextId / responsibilities / boundaries / businessCapabilities，契约要 contextId / responsibility / boundary",
+    "concepts[0]": "模型给出 fourColorSemantic / boundedContextId，契约要 color / contextId",
+    "conceptRelations[0]": "本次重放用了 fromConceptId / toConceptId（与契约一致），但同模型在正式运行中用过不一致的端点字段，导致全部关系被判 RELATION_ENDPOINT_MISSING"
+  },
+  "validationOnReplay": {
+    "totalIssues": 17,
+    "blockIssues": 2,
+    "blockCodes": ["PBC_CONTEXT_MISSING"]
+  }
+}
