@@ -286,8 +286,8 @@ var adContractObjects = map[string]adContractObjectDoc{
 			adField("name", "string", false, "可选，接口名称"),
 			adField("method", "string", true, "必填，HTTP 方法大写，如 `GET` / `POST`"),
 			adField("path", "string", true, "必填，路径以 `/` 开头"),
-			adField("request", "string", false, "可选，入参摘要"),
-			adField("response", "string", false, "可选，出参摘要"),
+			adField("request", "string", true, "必填，入参摘要（不能与 response 都留空；缺失 block 要补）"),
+			adField("response", "string", true, "必填，出参摘要（不能与 request 都留空；缺失 block 要补）"),
 			adField("errors", "object[]", false, "可选，错误码数组；元素字段见嵌套对象 `ADApiError`"),
 			adField("id", "string", true, "稳定 ID，前缀 `API`，如 `API-001`"),
 			adField("direction", "string", true, "必填方向枚举 `north_south` | `east_west`（缺失报 `API_DIRECTION_MISSING`）"),
@@ -480,6 +480,33 @@ var adContractObjects = map[string]adContractObjectDoc{
 			adField("refs", "string[]", false, "可选引用数组：相关对象 ID"),
 		},
 	},
+	"decision": {
+		GoName: "ADDecision", Sample: ADDecision{}, Meta: true, IDPrefix: "ADR",
+		Fields: []adContractFieldDoc{
+			adField("id", "string", true, "稳定 ID，前缀 `ADR`，如 `ADR-001`"),
+			adField("kind", "string", true, "必填类别枚举 `pbc_boundary` | `aggregate_consistency` | `sync_async` | `data_ownership`"),
+			adField("title", "string", true, "一句能独立读懂的决策标题"),
+			adField("status", "string", true, "必填枚举 `proposed` | `accepted` | `rejected` | `superseded` | `open`；本阶段关键决策写 `accepted`（已接受时 options/choice/rationale 必填）"),
+			adField("requirementIds", "string[]", true, "依据的需求 ID 数组（来自 `requirements`），至少一条"),
+			adField("constraints", "string[]", false, "可选，依据的约束（合规、性能、外部系统能力等，文字）"),
+			adField("options", "object[]", true, "候选方案数组，至少两个；元素字段见嵌套对象 `ADDecisionOption`，每个带 pros/cons"),
+			adField("choice", "string", true, "选中的方案（写方案 id 或名称）"),
+			adField("rationale", "string", true, "取舍理由，回指需求或约束"),
+			adField("consequences", "string[]", true, "后果（对构建、运维、数据、测试的影响），至少一条"),
+			adField("affects", "string[]", true, "受影响的真实稳定 ID（PBC / 聚合 / 接口 / 事件 / 表）；必须全部存在于本契约，不得写不存在对象"),
+			adField("supersededBy", "string", false, "可选：取代它的决策 ID；没有就留空"),
+		},
+		Children: []adContractChildDoc{{Field: "options", Object: "decisionOption"}},
+	},
+	"decisionOption": {
+		GoName: "ADDecisionOption", Sample: ADDecisionOption{}, Meta: true, IDPrefix: "ADO",
+		Fields: []adContractFieldDoc{
+			adField("id", "string", true, "方案 ID，前缀 `ADO`，如 `ADO-001`"),
+			adField("name", "string", true, "方案名称"),
+			adField("pros", "string[]", false, "优点数组"),
+			adField("cons", "string[]", false, "缺点数组"),
+		},
+	},
 }
 
 var adContractBlocks = map[string]adContractBlockDoc{
@@ -516,6 +543,7 @@ var adContractBlocks = map[string]adContractBlockDoc{
 	"acceptanceScenarios": {Block: "acceptanceScenarios", Object: "acceptanceScenario"},
 	"traceLinks":          {Block: "traceLinks", Object: "traceLink"},
 	"openQuestions":       {Block: "openQuestions", Object: "openQuestion"},
+	"decisions":           {Block: "decisions", Object: "decision"},
 }
 
 // adContractFieldLine 渲染一条字段契约行；格式固定，供测试解析字段集合。
@@ -697,12 +725,27 @@ func adStageRelevantContracts(stage string, issues []DesignIssue) []ADStageField
 			for _, b := range []string{"contextMappings", "conceptRelations", "apiSpecs", "eventSpecs", "systemSequences", "pbcSequences", "traceLinks"} {
 				add(b, code)
 			}
-		case CodeAPIDirectionMissing, CodeAPIDirectionConflict:
+		case CodeAPIDirectionMissing, CodeAPIDirectionConflict, CodeAPIDTOMissing:
 			add("apis", code)
 			add("apiSpecs", code)
 		case CodeEventNoProducer:
 			add("events", code)
 			add("eventSpecs", code)
+		case CodeAPISpecMissing:
+			add("apis", code)
+			add("apiSpecs", code)
+		case CodeTablePBCMissing:
+			add("tables", code)
+			add("migrations", code)
+		case CodeSequenceRefUnknown:
+			add("systemSequences", code)
+			add("pbcSequences", code)
+		case CodeDecisionPBCBoundaryMissing, CodeDecisionAggregateConsistencyMissing,
+			CodeDecisionSyncAsyncMissing, CodeDecisionDataOwnershipMissing,
+			CodeDecisionOwnershipConflict, CodeDecisionAffectsUnknown,
+			CodeDecisionSupersededUnknown, CodeDecisionIncomplete,
+			CodeDecisionStatusUnknown, CodeDecisionKindUnknown:
+			add("decisions", code)
 		case CodeTableAggregateMissing, CodeTablePBCMismatch, CodeIndexColumnUnknown:
 			add("tables", code)
 		case CodeAggregateRootMissing, CodeAggregateRootUnknown, CodeAggregatePBCMissing,

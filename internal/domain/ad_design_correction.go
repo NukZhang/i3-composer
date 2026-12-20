@@ -23,8 +23,36 @@ type ADStageOutput struct {
 	Design json.RawMessage `json:"design,omitempty"`
 	Model  string          `json:"model,omitempty"`
 	Tokens int             `json:"tokens,omitempty"`
+	// Attempts 是这次阶段调用实际发出的模型请求次数（首次 + 输出格式重问），至少 1。
+	// 累计 Tokens 覆盖全部尝试；两者一起随阶段事实落账，供审计区分「一次写对」与
+	// 「重问后成功」，以及计算真实模型消耗。
+	Attempts int `json:"attempts,omitempty"`
 	// Note 是模型给自己产出的一句说明（例如「这几块材料不足，留作待确认」）。
 	Note string `json:"note,omitempty"`
+}
+
+// ADStageModelFailure 是模型适配层在完成有界尝试后仍拿不到可用产出时的错误。
+//
+// Attempts / Tokens 是这一轮阶段调用实际用掉的请求次数与累计 tokens：失败路径也
+// 要能落进阶段事实与诊断，不能因为「最后失败了」就把已消耗的调用记成 0。
+type ADStageModelFailure struct {
+	Attempts int
+	Tokens   int
+	Err      error
+}
+
+func (e *ADStageModelFailure) Error() string {
+	if e == nil || e.Err == nil {
+		return "模型调用失败"
+	}
+	return e.Err.Error()
+}
+
+func (e *ADStageModelFailure) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
 }
 
 // ADStageInput 是模型一次阶段调用的输入：固定快照摘要 + 已有设计 + 本阶段要求。
@@ -249,6 +277,11 @@ func ADConfirmedIDs(c ADContract) []string {
 		}
 	}
 	for _, x := range c.AcceptanceScenarios {
+		if x.DecisionStatus == ADDecisionConfirmed {
+			add(x.ID)
+		}
+	}
+	for _, x := range c.Decisions {
 		if x.DecisionStatus == ADDecisionConfirmed {
 			add(x.ID)
 		}

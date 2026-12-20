@@ -1,0 +1,24 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/artifacts/ad-structure?pbc=gs-park-core"
+  },
+  "status": 200,
+  "body": {
+    "version": "1.0.1",
+    "etag": "1.0.1#0",
+    "artifact": "ad",
+    "canConfirm": true,
+    "resolutionKeys": [
+      "adVersion",
+      "authority",
+      "authorityText",
+      "reason",
+      "preview",
+      "issues",
+      "conflicts",
+      "counts",
+      "authorization"
+    ]
+  }
+}

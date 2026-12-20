@@ -1,0 +1,22 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/projects/p0bfd/design/runs",
+    "body": {
+      "brdVersion": "v0.1",
+      "scope": "pbc:gs-park-core"
+    }
+  },
+  "status": 202,
+  "body": {
+    "brdVersion": "v0.1",
+    "instance": "adrun-cc47e018196b",
+    "proj": "p0bfd",
+    "runId": "adrun-cc47e018196b",
+    "scope": "pbc:gs-park-core",
+    "skillDigest": "sha256:4fb4e956683ae41f",
+    "skillVersion": "1.0.5",
+    "started": true
+  },
+  "ms": 287
+}

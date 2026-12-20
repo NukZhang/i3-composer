@@ -120,12 +120,12 @@ func ValidateADDecisions(c ADContract) []DesignIssue {
 		}
 		for j, ref := range x.Affects {
 			ref = strings.TrimSpace(ref)
-			if ref == "" || ids[ref] {
+			if ref == "" || ids[ref] || adDecisionAffectsAPIKeyKnown(c, ref) {
 				continue
 			}
 			d.add(ADSeverityBlock, CodeDecisionAffectsUnknown, fmt.Sprintf("%s.affects[%d]", p, j),
 				fmt.Sprintf("决策 %s 声明影响 %q，但契约里没有这个对象", x.ID, ref),
-				"affects 只写真实存在的稳定 ID（PBC / 聚合 / 接口 / 事件 / 表）；删除对象时要同步改决策", x.ID)
+				"affects 只写真实存在的稳定 ID（PBC / 聚合 / 接口 / 事件 / 表）或已登记的接口键（METHOD 路径）；删除对象时要同步改决策", x.ID)
 		}
 		if sup := strings.TrimSpace(x.SupersededBy); sup != "" {
 			if !decisionIDs[sup] || sup == strings.TrimSpace(x.ID) {
@@ -155,6 +155,27 @@ func ValidateADDecisions(c ADContract) []DesignIssue {
 		return d.out[i].Path < d.out[j].Path
 	})
 	return d.out
+}
+
+// adDecisionAffectsAPIKeyKnown 判决策的 affects 里是否写了一个已登记的接口键（METHOD 路径）。
+// 四类覆盖判定允许 sync_async 决策用接口键作为 affected 对象；结构校验必须认同一口径，
+// 否则「按契约写接口键」会被判成 DECISION_AFFECTS_UNKNOWN 而永远补不齐。
+func adDecisionAffectsAPIKeyKnown(c ADContract, ref string) bool {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return false
+	}
+	for _, a := range c.APIs {
+		if adAPIKey(a.Method, a.Path) == ref {
+			return true
+		}
+	}
+	for _, s := range c.APISpecs {
+		if strings.TrimSpace(s.APIID) == ref {
+			return true
+		}
+	}
+	return false
 }
 
 // ADDecisionKindStatus 是某一类决策的覆盖情况。

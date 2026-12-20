@@ -59,11 +59,11 @@ const ADDesignSpecVersion = "ad-spec-2026-12-1"
 // 两者都落账，审计时才能分清是「规则换了」还是「说法换了」。
 const (
 	ADStagePromptVersionA = "a-2026-12-1"
-	ADStagePromptVersionB = "b-2026-12-20"
-	ADStagePromptVersionC = "c-2026-12-20"
-	ADStagePromptVersionD = "d-2026-12-20"
-	ADStagePromptVersionE = "e-2026-12-20"
-	ADStagePromptVersionF = "f-2026-12-20"
+	ADStagePromptVersionB = "b-2026-12-20-2"
+	ADStagePromptVersionC = "c-2026-12-20-2"
+	ADStagePromptVersionD = "d-2026-12-20-5"
+	ADStagePromptVersionE = "e-2026-12-20-4"
+	ADStagePromptVersionF = "f-2026-12-20-5"
 )
 
 // 每阶段输入/输出 Schema 的稳定标识。这个标识是「模型该按什么形状答」的契约键，
@@ -140,9 +140,12 @@ type ADDesignStageFact struct {
 	SkillVersion string `json:"skillVersion,omitempty"`
 	SkillDigest  string `json:"skillDigest,omitempty"`
 	// Corrections 是这一阶段实际做过的定点修正轮数。
-	Corrections int    `json:"corrections,omitempty"`
-	Model       string `json:"model,omitempty"`
-	Tokens      int    `json:"tokens,omitempty"`
+	Corrections int `json:"corrections,omitempty"`
+	// ModelAttempts 是这一阶段模型调用总次数（首次生成、JSON 格式重问与定点修正调用之和）。
+	// 与 Corrections 分开：格式重问不是设计修正，但会消耗模型调用，必须可审计。
+	ModelAttempts int    `json:"modelAttempts,omitempty"`
+	Model         string `json:"model,omitempty"`
+	Tokens        int    `json:"tokens,omitempty"`
 	// Issues 是这一阶段留下的确定性诊断；只有阻断项会导致 failed。
 	Issues []DesignIssue `json:"issues,omitempty"`
 	// Design 是这一阶段结束时的累积快照（已完成的全部阶段产物）。
@@ -192,7 +195,7 @@ type ADDesignStageSpec struct {
 	// NeedsModel=false 的只有 A：它由确定性解析完成，调模型反而会引入编造。
 	NeedsModel bool
 	// RequiredBlocks 是这一阶段产出里必须非空的块（JSON 字段名）。
-	// 为空表示这一阶段不新增块（F 只收敛已有内容）。
+	// 为空表示这一阶段不新增必产块（例如旧版 F 只收敛已有内容）。
 	RequiredBlocks []string
 	// CarriedBlocks 是更早阶段的必产块：到了这一阶段它们必须仍然在快照里。
 	// 这条是「后一阶段不能把前面的设计删掉重画」的确定性闸门。
@@ -247,9 +250,10 @@ var adDesignStageSpecs = []ADDesignStageSpec{
 		Stage: ADDesignStageF, PromptVersion: ADStagePromptVersionF,
 		InputSchema: ADStageSchemaFIn, OutputSchema: ADStageSchemaFOut,
 		NeedsModel: true,
-		// F 不新增块：它只对既有内容提修订与待确认项。
-		CarriedBlocks: []string{"requirements", "pbcs", "aggregates", "tables", "useCases"},
-		MaxFixRounds:  ADDesignMaxFixRounds,
+		// F 不重画既有边界，但必须补齐四类关键决策记录（本阶段 convergence 产物）。
+		RequiredBlocks: []string{"decisions"},
+		CarriedBlocks:  []string{"requirements", "pbcs", "aggregates", "tables", "useCases"},
+		MaxFixRounds:   ADDesignMaxFixRounds,
 	},
 }
 

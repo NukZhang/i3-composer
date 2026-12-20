@@ -1,0 +1,84 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/artifacts/ad-structure?pbc=gs-park-core"
+  },
+  "status": 200,
+  "body": {
+    "version": "1.0.4",
+    "etag": "1.0.4@354d3d579a40#3",
+    "authorization": {
+      "unit": "gs-park-core",
+      "authorized": true,
+      "source": "grant",
+      "authorization": {
+        "unit": "gs-park-core",
+        "adVersion": "1.0.4",
+        "digest": "sha256:354d3d579a40dba5810f33fae26b58e1be5967303efd478f8c7f1b90d1f997e2",
+        "scope": [
+          "pbc:gs-park-core"
+        ],
+        "by": "PA",
+        "at": "12-20 17:08",
+        "grantId": "ADG-gs-park-core-2"
+      },
+      "adVersion": "1.0.4",
+      "digest": "sha256:354d3d579a40dba5810f33fae26b58e1be5967303efd478f8c7f1b90d1f997e2"
+    },
+    "active": {
+      "unit": "gs-park-core",
+      "authorized": true,
+      "source": "grant",
+      "authorization": {
+        "unit": "gs-park-core",
+        "adVersion": "1.0.4",
+        "digest": "sha256:354d3d579a40dba5810f33fae26b58e1be5967303efd478f8c7f1b90d1f997e2",
+        "scope": [
+          "pbc:gs-park-core"
+        ],
+        "by": "PA",
+        "at": "12-20 17:08",
+        "grantId": "ADG-gs-park-core-2"
+      },
+      "adVersion": "1.0.4",
+      "digest": "sha256:354d3d579a40dba5810f33fae26b58e1be5967303efd478f8c7f1b90d1f997e2"
+    },
+    "grants": [
+      {
+        "unit": "gs-park-core",
+        "adVersion": "1.0.2",
+        "digest": "sha256:db4dca6d95f61ef7dfe38dd1211601a7fcc217f1f33b70e0f916bf3e944ef64d",
+        "scope": [
+          "pbc:gs-park-core"
+        ],
+        "by": "PA",
+        "at": "12-20 16:27",
+        "grantId": "ADG-gs-park-core-1",
+        "revoked": true,
+        "revocation": {
+          "unit": "gs-park-core",
+          "grantId": "ADG-gs-park-core-1",
+          "adVersion": "1.0.2",
+          "digest": "sha256:db4dca6d95f61ef7dfe38dd1211601a7fcc217f1f33b70e0f916bf3e944ef64d",
+          "by": "PA",
+          "at": "12-20 17:08",
+          "reason": "content-changed",
+          "auto": true
+        },
+        "superseded": true,
+        "supersededBy": "ADG-gs-park-core-2"
+      },
+      {
+        "unit": "gs-park-core",
+        "adVersion": "1.0.4",
+        "digest": "sha256:354d3d579a40dba5810f33fae26b58e1be5967303efd478f8c7f1b90d1f997e2",
+        "scope": [
+          "pbc:gs-park-core"
+        ],
+        "by": "PA",
+        "at": "12-20 17:08",
+        "grantId": "ADG-gs-park-core-2"
+      }
+    ]
+  }
+}

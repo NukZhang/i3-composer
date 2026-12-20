@@ -1,0 +1,305 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/projects/p0bfd/design/runs/adrun-bf606bae3e77"
+  },
+  "status": 200,
+  "bodySummary": {
+    "state": "done",
+    "stage": "F",
+    "finishedAt": "2026-12-20T08:26:00Z",
+    "stages": [
+      {
+        "stage": "A",
+        "state": "finished",
+        "seq": 58,
+        "at": "2026-12-20T07:51:10Z",
+        "promptVersion": "a-2026-12-1",
+        "schemaId": "ad-stage-a-output/v1",
+        "skillVersion": "1.0.1",
+        "skillDigest": "sha256:980b17874f6e33d8"
+      },
+      {
+        "stage": "B",
+        "state": "finished",
+        "seq": 59,
+        "at": "2026-12-20T07:52:15Z",
+        "promptVersion": "b-2026-12-20",
+        "schemaId": "ad-stage-b-output/v1",
+        "skillVersion": "1.0.1",
+        "skillDigest": "sha256:980b17874f6e33d8",
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 71174
+      },
+      {
+        "stage": "C",
+        "state": "failed",
+        "seq": 60,
+        "at": "2026-12-20T07:54:58Z",
+        "promptVersion": "c-2026-12-20",
+        "schemaId": "ad-stage-c-output/v1",
+        "issues": [
+          {
+            "code": "DESIGN_MODEL_FAILED",
+            "path": "model",
+            "severity": "block",
+            "text": "阶段 C 调用模型失败：模型回答不是合法 JSON",
+            "hint": "模型网关可用后从本阶段重试；已完成的阶段产物不受影响"
+          }
+        ],
+        "detail": "调用模型失败"
+      },
+      {
+        "stage": "C",
+        "state": "finished",
+        "seq": 62,
+        "at": "2026-12-20T08:00:13Z",
+        "promptVersion": "c-2026-12-20",
+        "schemaId": "ad-stage-c-output/v1",
+        "skillVersion": "1.0.1",
+        "skillDigest": "sha256:980b17874f6e33d8",
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 205802
+      },
+      {
+        "stage": "D",
+        "state": "failed",
+        "seq": 63,
+        "at": "2026-12-20T08:03:22Z",
+        "promptVersion": "d-2026-12-20",
+        "schemaId": "ad-stage-d-output/v1",
+        "issues": [
+          {
+            "code": "DESIGN_MODEL_FAILED",
+            "path": "model",
+            "severity": "block",
+            "text": "阶段 D 调用模型失败：模型回答不是合法 JSON",
+            "hint": "模型网关可用后从本阶段重试；已完成的阶段产物不受影响"
+          }
+        ],
+        "detail": "调用模型失败"
+      },
+      {
+        "stage": "D",
+        "state": "failed",
+        "seq": 65,
+        "at": "2026-12-20T08:06:49Z",
+        "promptVersion": "d-2026-12-20",
+        "schemaId": "ad-stage-d-output/v1",
+        "issues": [
+          {
+            "code": "DESIGN_MODEL_FAILED",
+            "path": "model",
+            "severity": "block",
+            "text": "阶段 D 调用模型失败：模型回答不是合法 JSON",
+            "hint": "模型网关可用后从本阶段重试；已完成的阶段产物不受影响"
+          }
+        ],
+        "detail": "调用模型失败"
+      },
+      {
+        "stage": "D",
+        "state": "finished",
+        "seq": 67,
+        "at": "2026-12-20T08:24:07Z",
+        "promptVersion": "d-2026-12-20-2",
+        "schemaId": "ad-stage-d-output/v1",
+        "skillVersion": "1.0.2",
+        "skillDigest": "sha256:66a209c5ea370c59",
+        "modelAttempts": 1,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 231451,
+        "issues": [
+          {
+            "code": "SEQUENCE_REF_UNKNOWN",
+            "path": "pbcSequences[1].messages[2].ref",
+            "severity": "warn",
+            "text": "pbcSequences[1].messages[2] 的消息引用 \"bill.issued\" 对不上任何接口或事件",
+            "hint": "ref 写接口键（METHOD 路径）或事件主题，让时序能回到契约条目",
+            "refs": [
+              "bill.issued"
+            ]
+          }
+        ]
+      },
+      {
+        "stage": "E",
+        "state": "finished",
+        "seq": 68,
+        "at": "2026-12-20T08:25:04Z",
+        "promptVersion": "e-2026-12-20-2",
+        "schemaId": "ad-stage-e-output/v1",
+        "skillVersion": "1.0.2",
+        "skillDigest": "sha256:66a209c5ea370c59",
+        "modelAttempts": 1,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 101945,
+        "issues": [
+          {
+            "code": "AT_HIGH_RISK_UNCOVERED",
+            "path": "acceptanceScenarios",
+            "severity": "warn",
+            "text": "高风险类别「异步、重试与补偿」有缺口：设计涉及异步、重试或补偿，但没有任何验收场景覆盖",
+            "hint": "补一条覆盖该风险的验收场景，或在 atWaivers 里写明这一类不适用的理由"
+          },
+          {
+            "code": "AT_HIGH_RISK_UNCOVERED",
+            "path": "aggregates[10].stateMachine[3]",
+            "severity": "warn",
+            "text": "高风险类别「非法状态迁移」有缺口：状态迁移 已转单→已关闭 走到终态，但没有任何验收场景覆盖这条路径",
+            "hint": "补一条覆盖该风险的验收场景，或在 atWaivers 里写明这一类不适用的理由"
+          },
+          {
+            "code": "AT_HIGH_RISK_UNCOVERED",
+            "path": "aggregates[12].stateMachine[4]",
+            "severity": "warn",
+            "text": "高风险类别「非法状态迁移」有缺口：状态迁移 待验收→已关闭 走到终态，但没有任何验收场景覆盖这条路径",
+            "hint": "补一条覆盖该风险的验收场景，或在 atWaivers 里写明这一类不适用的理由"
+          },
+          {
+            "code": "AT_HIGH_RISK_UNCOVERED",
+            "path": "aggregates[12].stateMachine[7]",
+            "severity": "warn",
+            "text": "高风险类别「非法状态迁移」有缺口：状态迁移 待派单→已取消 走到终态，但没有任何验收场景覆盖这条路径",
+            "hint": "补一条覆盖该风险的验收场景，或在 atWaivers 里写明这一类不适用的理由"
+          },
+          {
+            "code": "AT_HIGH_RISK_UNCOVERED",
+            "path": "aggregates[15].stateMachine[5]",
+            "severity": "warn",
+            "text": "高风险类别「非法状态迁移」有缺口：状态迁移 回访中→已关闭 走到终态，但没有任何验收场景覆盖这条路径",
+            "hint": "补一条覆盖该风险的验收场景，或在 atWaivers 里写明这一类不适用的理由"
+          },
+          {
+            "code": "AT_HIGH_RISK_UNCOVERED",
+            "path": "aggregates[18].stateMachine[5]",
+            "severity": "warn",
+            "text": "高风险类别「非法状态迁移」有缺口：状态迁移 作业中→已关闭 走到终态，但没有任何验收场景覆盖这条路径",
+            "hint": "补一条覆盖该风险的验收场景，或在 atWaivers 里写明这一类不适用的理由"
+          },
+          {
+            "code": "AT_HIGH_RISK_UNCOVERED",
+            "path": "aggregates[18].stateMachine[6]",
+            "severity": "warn",
+            "text": "高风险类别「非法状态迁移」有缺口：状态迁移 草稿→已作废 走到终态，但没有任何验收场景覆盖这条路径",
+            "hint": "补一条覆盖该风险的验收场景，或在 atWaivers 里写明这一类不适用的理由"
+          },
+          {
+            "code": "AT_HIGH_RISK_UNCOVERED",
+            "path": "aggregates[25].stateMachine[7]",
+            "severity": "warn",
+            "text": "高风险类别「非法状态迁移」有缺口：状态迁移 待缴费→已作废 走到终态，但没有任何验收场景覆盖这条路径",
+            "hint": "补一条覆盖该风险的验收场景，或在 atWaivers 里写明这一类不适用的理由"
+          },
+          {
+            "code": "SEQUENCE_REF_UNKNOWN",
+            "path": "pbcSequences[1].messages[2].ref",
+            "severity": "warn",
+            "text": "pbcSequences[1].messages[2] 的消息引用 \"bill.issued\" 对不上任何接口或事件",
+            "hint": "ref 写接口键（METHOD 路径）或事件主题，让时序能回到契约条目",
+            "refs": [
+              "bill.issued"
+            ]
+          }
+        ]
+      },
+      {
+        "stage": "F",
+        "state": "corrected",
+        "seq": 69,
+        "at": "2026-12-20T08:25:48Z",
+        "promptVersion": "f-2026-12-20-2",
+        "schemaId": "ad-stage-f-output/v1",
+        "model": "deepseek-v4.1-flash[1m]",
+        "attempt": 1,
+        "targetIds": [
+          "ASPC-015",
+          "ASPC-031"
+        ],
+        "issues": [
+          {
+            "code": "REF_TARGET_MISSING",
+            "path": "openQuestions[0].refs[1].",
+            "severity": "block",
+            "text": "openQuestions[0].refs[1]. 引用 \"ASPC-015\"，但契约里没有这个对象",
+            "hint": "待确认问题引用的对象必须存在",
+            "refs": [
+              "ASPC-015"
+            ]
+          },
+          {
+            "code": "REF_TARGET_MISSING",
+            "path": "openQuestions[3].refs[4].",
+            "severity": "block",
+            "text": "openQuestions[3].refs[4]. 引用 \"ASPC-031\"，但契约里没有这个对象",
+            "hint": "待确认问题引用的对象必须存在",
+            "refs": [
+              "ASPC-031"
+            ]
+          }
+        ],
+        "detail": "第 1 轮定点修正：目标 ASPC-015、ASPC-031，允许改 openQuestions、traceLinks、activityFlows"
+      },
+      {
+        "stage": "F",
+        "state": "finished",
+        "seq": 70,
+        "at": "2026-12-20T08:26:00Z",
+        "promptVersion": "f-2026-12-20-2",
+        "schemaId": "ad-stage-f-output/v1",
+        "skillVersion": "1.0.2",
+        "skillDigest": "sha256:66a209c5ea370c59",
+        "corrections": 1,
+        "modelAttempts": 2,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 203460,
+        "issues": [
+          {
+            "code": "SEQUENCE_REF_UNKNOWN",
+            "path": "pbcSequences[1].messages[2].ref",
+            "severity": "warn",
+            "text": "pbcSequences[1].messages[2] 的消息引用 \"bill.issued\" 对不上任何接口或事件",
+            "hint": "ref 写接口键（METHOD 路径）或事件主题，让时序能回到契约条目",
+            "refs": [
+              "bill.issued"
+            ]
+          }
+        ]
+      }
+    ],
+    "designKeys": [
+      "components",
+      "apis",
+      "events",
+      "confirmed",
+      "schemaVersion",
+      "requirements",
+      "actors",
+      "scenarios",
+      "businessRules",
+      "openQuestions",
+      "domains",
+      "subdomains",
+      "boundedContexts",
+      "contextMappings",
+      "pbcs",
+      "concepts",
+      "conceptRelations",
+      "aggregates",
+      "datastores",
+      "middleware",
+      "deployments",
+      "apiSpecs",
+      "eventSpecs",
+      "tables",
+      "indexes",
+      "migrations",
+      "systemSequences",
+      "pbcSequences",
+      "useCases",
+      "activityFlows",
+      "acceptanceScenarios",
+      "traceLinks"
+    ]
+  }
+}

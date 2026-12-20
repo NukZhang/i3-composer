@@ -1,0 +1,44 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/artifacts/ad-structure?pbc=gs-park-core"
+  },
+  "status": 200,
+  "body": {
+    "version": "1.0.3",
+    "etag": "1.0.3#1",
+    "artifact": "ad",
+    "canConfirm": true,
+    "authorization": {
+      "unit": "gs-park-core",
+      "authorized": false,
+      "source": "grant",
+      "authorization": {
+        "unit": "gs-park-core",
+        "adVersion": "1.0.2",
+        "digest": "sha256:db4dca6d95f61ef7dfe38dd1211601a7fcc217f1f33b70e0f916bf3e944ef64d",
+        "scope": [
+          "pbc:gs-park-core"
+        ],
+        "by": "PA",
+        "at": "12-20 16:27",
+        "grantId": "ADG-gs-park-core-1"
+      },
+      "adVersion": "1.0.2",
+      "digest": "sha256:db4dca6d95f61ef7dfe38dd1211601a7fcc217f1f33b70e0f916bf3e944ef64d",
+      "code": "AD_AUTHORIZATION_REQUIRED",
+      "reason": "这一版没有被授权（当前有效授权在 AD 1.0.2）"
+    },
+    "resolutionKeys": [
+      "adVersion",
+      "authority",
+      "authorityText",
+      "reason",
+      "preview",
+      "issues",
+      "conflicts",
+      "counts",
+      "authorization"
+    ]
+  }
+}

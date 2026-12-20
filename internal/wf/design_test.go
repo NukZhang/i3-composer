@@ -109,6 +109,7 @@ const (
   "middleware": [{"id": "MW-001", "name": "事件总线", "kind": "kafka", "ownerPbcId": "PBC-001"}],
   "deployments": [{"id": "DEP-001", "name": "验收部署", "kind": "service", "pbcId": "PBC-001", "componentIds": ["CMP-001"]}],
   "apis": [{"id": "API-01", "name": "提交完工申请", "method": "POST", "path": "/acceptances", "direction": "north_south",
+    "request": "完工申请内容与附件清单", "response": "验收单号与当前状态",
     "providerPbcId": "PBC-001", "providerComponentId": "CMP-001", "schema": "acceptance/v1"}],
   "events": [{"id": "EVT-001", "name": "验收通过", "topic": "acceptance.passed", "direction": "pub", "producerPbcId": "PBC-001"}],
   "apiSpecs": [{"id": "ASPC-001", "apiId": "POST /acceptances", "direction": "north_south", "ownerPbcId": "PBC-001", "version": "v1"}],
@@ -131,7 +132,24 @@ const (
 }`
 	fixtureF = `{
   "openQuestions": [{"id": "OQ-001", "question": "验收超时如何提醒？"}],
-  "traceLinks": [{"fromType": "requirement", "fromId": "REQ-001", "toType": "useCase", "toId": "UC-001"}]
+  "traceLinks": [{"fromType": "requirement", "fromId": "REQ-001", "toType": "useCase", "toId": "UC-001"}],
+  "decisions": [
+    {"id": "ADR-001", "kind": "pbc_boundary", "title": "验收独立成 PBC", "status": "accepted",
+     "requirementIds": ["REQ-001"], "options": [{"id": "ADO-001", "name": "并入其他 PBC", "pros": ["少一个部署"], "cons": ["边界不清"]},
+     {"id": "ADO-002", "name": "独立验收 PBC", "pros": ["职责清晰"], "cons": ["多一个部署"]}],
+     "choice": "独立验收 PBC", "rationale": "验收职责与提交方分离", "consequences": ["独立部署与数据边界"],
+     "affects": ["PBC-001"]},
+    {"id": "ADR-002", "kind": "aggregate_consistency", "title": "验收单状态与结论同事务", "status": "accepted",
+     "requirementIds": ["REQ-001"], "options": [{"id": "ADO-003", "name": "拆开存储", "pros": ["表小"], "cons": ["可能不一致"]},
+     {"id": "ADO-004", "name": "同聚合同事务", "pros": ["不变量成立"], "cons": ["聚合稍大"]}],
+     "choice": "同聚合同事务", "rationale": "只能验收一次", "consequences": ["单一写入口"],
+     "affects": ["AGG-001", "TBL-001"]},
+    {"id": "ADR-003", "kind": "data_ownership", "title": "验收库只归验收 PBC", "status": "accepted",
+     "requirementIds": ["REQ-001"], "options": [{"id": "ADO-005", "name": "共享库", "pros": ["查询方便"], "cons": ["跨 PBC 写库"]},
+     {"id": "ADO-006", "name": "独立库", "pros": ["数据边界清晰"], "cons": ["跨域要走接口"]}],
+     "choice": "独立库", "rationale": "数据所有权与 PBC 边界一致", "consequences": ["跨域只走接口或事件"],
+     "affects": ["PBC-001", "DST-001", "TBL-001"]}
+  ]
 }`
 )
 
@@ -727,5 +745,88 @@ func TestDesignStageInputCarriesIdentity(t *testing.T) {
 		if !strings.Contains(string(raw), k) {
 			t.Fatalf("阶段入参必须带 %s：%s", k, raw)
 		}
+	}
+}
+
+// 阶段事实记录模型调用次数与累计 tokens：格式重问与定点修正消耗都算进去，失败路径也记录。
+func TestDesignStageRecordsModelAttemptsAndCumulativeTokens(t *testing.T) {
+	log, acts, m, _ := newDesignFixture(t)
+	runID := "run-attempts"
+	m.byStage["B"] = []func(domain.ADStageInput) (domain.ADStageOutput, error){
+		func(domain.ADStageInput) (domain.ADStageOutput, error) {
+			return domain.ADStageOutput{Design: json.RawMessage(`{
+				"domains":[{"id":"DOM-001","name":"园区运维"}],
+				"subdomains":[{"id":"SUB-001","name":"完工验收","kind":"core","domainId":"DOM-001"}],
+				"boundedContexts":[{"id":"CTX-001","name":"验收上下文","subdomainId":"SUB-001"}],
+				"pbcs":[{"id":"PBC-001","name":"验收","responsibility":"负责验收","contextId":"CTX-001"},
+				        {"id":"PBC-002","name":"结算","responsibility":"负责结算"}]}`),
+				Model: "fixture-model", Tokens: 30, Attempts: 2}, nil
+		},
+		func(domain.ADStageInput) (domain.ADStageOutput, error) {
+			return domain.ADStageOutput{Design: json.RawMessage(`{
+				"domains":[{"id":"DOM-001","name":"园区运维"}],
+				"subdomains":[{"id":"SUB-001","name":"完工验收","kind":"core","domainId":"DOM-001"}],
+				"boundedContexts":[{"id":"CTX-001","name":"验收上下文","subdomainId":"SUB-001"}],
+				"pbcs":[{"id":"PBC-001","name":"验收","responsibility":"负责验收","contextId":"CTX-001"},
+				        {"id":"PBC-002","name":"结算","responsibility":"负责结算","contextId":"CTX-001"}]}`),
+				Model: "fixture-model", Tokens: 40, Attempts: 1}, nil
+		},
+	}
+	if res, err := runStage(t, acts, runID, "inst-attempts", "A"); err != nil || res.State != wf.DesignStageDone {
+		t.Fatalf("A 阶段应完成：%+v %v", res, err)
+	}
+	res, err := runStage(t, acts, runID, "inst-attempts", "B")
+	if err != nil || res.State != wf.DesignStageDone {
+		t.Fatalf("B 阶段经一轮修正应完成：%+v %v", res, err)
+	}
+	run := designRuns(t, log, runID)
+	var b *store.ADDesignStageRecord
+	for i := range run.Stages {
+		if run.Stages[i].Stage == "B" && run.Stages[i].State == "finished" {
+			b = &run.Stages[i]
+		}
+	}
+	if b == nil {
+		t.Fatalf("缺少 B 阶段完成事实：%+v", run.Stages)
+	}
+	if b.Corrections != 1 || b.ModelAttempts != 3 || b.Tokens != 70 {
+		t.Fatalf("阶段事实应记录累计尝试与 tokens：%+v", b)
+	}
+}
+
+// 模型失败（如连续非 JSON 达上限）也要把尝试次数与累计 tokens 写进失败阶段事实与诊断。
+func TestDesignStageFailureRecordsModelAttemptsAndTokens(t *testing.T) {
+	log, acts, m, _ := newDesignFixture(t)
+	runID := "run-attempts-fail"
+	m.byStage["B"] = []func(domain.ADStageInput) (domain.ADStageOutput, error){
+		func(domain.ADStageInput) (domain.ADStageOutput, error) {
+			return domain.ADStageOutput{}, &domain.ADStageModelFailure{
+				Attempts: 3, Tokens: 15,
+				Err: fmt.Errorf("模型回答连续 3 次不是合法 JSON（累计 tokens=15）"),
+			}
+		},
+	}
+	if res, err := runStage(t, acts, runID, "inst-attempts-fail", "A"); err != nil || res.State != wf.DesignStageDone {
+		t.Fatalf("A 阶段应完成：%+v %v", res, err)
+	}
+	res, err := runStage(t, acts, runID, "inst-attempts-fail", "B")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.State != wf.DesignStageBlocked {
+		t.Fatalf("模型失败应 blocked：%+v", res)
+	}
+	run := designRuns(t, log, runID)
+	var failed *store.ADDesignStageRecord
+	for i := range run.Stages {
+		if run.Stages[i].Stage == "B" && run.Stages[i].State == "failed" {
+			failed = &run.Stages[i]
+		}
+	}
+	if failed == nil || failed.ModelAttempts != 3 || failed.Tokens != 15 {
+		t.Fatalf("失败阶段事实应记录尝试次数与累计 tokens：%+v", failed)
+	}
+	if !strings.Contains(res.Detail, "调用模型失败") {
+		t.Fatalf("失败说明应保留：%+v", res)
 	}
 }

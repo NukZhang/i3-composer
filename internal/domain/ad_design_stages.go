@@ -44,6 +44,10 @@ const (
 	// 以下两条是 D 阶段的确定性判据：接口没有方向、表与聚合不同域。
 	CodeAPIDirectionMissing = "API_DIRECTION_MISSING"
 	CodeTablePBCMismatch    = "TABLE_PBC_MISMATCH"
+	// CodeAPISpecMissing 表示接口没有对应的 apiSpecs 归属记录（同接口键）。
+	CodeAPISpecMissing = "API_SPEC_MISSING"
+	// CodeTablePBCMissing 表示拥有聚合或数据存储的 PBC 没有任何物理表。
+	CodeTablePBCMissing = "TABLE_PBC_MISSING"
 )
 
 // adTechnicalWords 是「属于实现、不属于业务领域」的名称线索。
@@ -138,8 +142,8 @@ func adBlockEmpty(c ADContract, name string) bool {
 		// 因此它永远按「非必产」判，进不了 RequiredBlocks 的空块判定。
 		return false
 	case "decisions":
-		// 决策记录同理：A–F 不产出它（不在任何阶段的允许块里），必产判定用不到它。
-		// 这里给出一条明确的空判，避免未知块名按「空」处理而掩盖拼写错误。
+		// 决策记录由 F（整体收敛）阶段补齐并作为必产块；这里给出一条明确的空判，
+		// 避免未知块名按「空」处理而掩盖拼写错误。
 		return len(c.Decisions) == 0
 	}
 	return true
@@ -187,10 +191,44 @@ func ValidateADDesignStage(stage string, c ADContract) []DesignIssue {
 		out = append(out, adValidateStageC(c)...)
 	case ADDesignStageD:
 		out = append(out, adValidateStageD(c)...)
+		// 阶段 D 是技术投影的落账入口：消息引用必须能回到 apis / events 条目。
+		// 结构层仍把 SEQUENCE_REF_UNKNOWN 保持为 warn（旧契约与人工编辑不因一条
+		// 时序提示被拦），但阶段 D 生成时引用写错会让后续评测与追溯失真，所以在这里
+		// 提升为 block，让有界修正轮把 ref 改对，而不是带着坏引用进入 E/F。
+		out = adUpgradeStageDSequenceRefs(out)
 	case ADDesignStageE:
 		out = append(out, adValidateStageE(c)...)
+	case ADDesignStageF:
+		out = append(out, adValidateStageF(c)...)
 	}
 	return sortDesignIssues(out)
+}
+
+// adUpgradeStageDSequenceRefs 把阶段 D 的 SEQUENCE_REF_UNKNOWN 从 warn 提升为 block。
+func adUpgradeStageDSequenceRefs(issues []DesignIssue) []DesignIssue {
+	for i := range issues {
+		if issues[i].Code == CodeSequenceRefUnknown && issues[i].Severity == ADSeverityWarn {
+			issues[i].Severity = ADSeverityBlock
+		}
+	}
+	return issues
+}
+
+// adValidateStageF 判整体收敛阶段的决策完整性（Gitee #IL48ZS 返工轮）。
+//
+// 四类关键决策（PBC 边界 / 聚合一致性 / 同步异步 / 数据所有权）与已接受决策的
+// 取舍记录在确认/授权闸仍是 warn（不给存量设计突然加阻断），但分阶段生成的 F
+// 阶段必须把它们补齐：这里把 ValidateADDecisions 与 ADDecisionCoverageOf 的
+// 覆盖缺口提升为 block，交给有界修正轮定点补写。判据本身仍只有一套，不另写规则。
+func adValidateStageF(c ADContract) []DesignIssue {
+	out := append([]DesignIssue{}, ValidateADDecisions(c)...)
+	out = append(out, ADDecisionCoverageOf(c).Issues...)
+	for i := range out {
+		if out[i].Severity == ADSeverityWarn {
+			out[i].Severity = ADSeverityBlock
+		}
+	}
+	return out
 }
 
 // adValidateStageB：战略模型阶段只判「划分有没有归属」与「有没有把技术当领域」。
@@ -365,6 +403,72 @@ func adValidateStageD(c ADContract) []DesignIssue {
 			})
 		}
 	}
+	// 接口入参与出参都没写：生成闸会以 API_DTO_MISSING 阻断代码生成，阶段 D 提前
+	// 拦下并让模型在有限修正轮里补出 request/response 摘要，避免带着空接口一路收敛到评测。
+	for i, a := range c.APIs {
+		key := adAPIKey(a.Method, a.Path)
+		if key == "" {
+			continue
+		}
+		if strings.TrimSpace(a.Request) == "" && strings.TrimSpace(a.Response) == "" {
+			out = append(out, DesignIssue{
+				Code: CodeAPIDTOMissing, Path: fmt.Sprintf("apis[%d]", i),
+				Severity: ADSeverityBlock,
+				Text:     "接口 " + key + " 的入参与出参都没写，生成不出 DTO 骨架",
+				Hint:     "至少写出参摘要；接口是代码的入口，没有载荷就落不了 DTO", Refs: idRef(a.ID),
+			})
+		}
+	}
+	// 接口归属记录（apiSpecs）必须与接口一一对应：没有归属与消费方的接口，跨 PBC
+	// 协作与所有权无法核对，后续评测只能判成接口语义覆盖不完整。
+	specKeys := map[string]bool{}
+	for _, s := range c.APISpecs {
+		if k := strings.TrimSpace(s.APIID); k != "" {
+			specKeys[k] = true
+		}
+	}
+	for i, a := range c.APIs {
+		key := adAPIKey(a.Method, a.Path)
+		if key == "" || specKeys[key] {
+			continue
+		}
+		out = append(out, DesignIssue{
+			Code: CodeAPISpecMissing, Path: fmt.Sprintf("apis[%d]", i),
+			Severity: ADSeverityBlock,
+			Text:     fmt.Sprintf("接口 %s 没有对应的 apiSpecs 归属记录", key),
+			Hint:     "apiSpecs 必须与 apis 一一对应（同一接口键、同方向、归属 PBC/组件一致、消费方列全）", Refs: idRef(a.ID),
+		})
+	}
+	// 物理表覆盖：拥有聚合或数据存储的 PBC 至少要有一张表，否则数据所有权没有落点。
+	pbcHasTable := map[string]bool{}
+	for _, t := range c.Tables {
+		if p := strings.TrimSpace(t.PBCID); p != "" {
+			pbcHasTable[p] = true
+		}
+	}
+	pbcNeedsTable := map[string]bool{}
+	for _, a := range c.Aggregates {
+		if p := strings.TrimSpace(a.PBCID); p != "" {
+			pbcNeedsTable[p] = true
+		}
+	}
+	for _, d := range c.Datastores {
+		if p := strings.TrimSpace(d.OwnerPBCID); p != "" {
+			pbcNeedsTable[p] = true
+		}
+	}
+	for i, p := range c.PBCs {
+		id := strings.TrimSpace(p.ID)
+		if id == "" || !pbcNeedsTable[id] || pbcHasTable[id] {
+			continue
+		}
+		out = append(out, DesignIssue{
+			Code: CodeTablePBCMissing, Path: fmt.Sprintf("pbcs[%d]", i),
+			Severity: ADSeverityBlock,
+			Text:     fmt.Sprintf("PBC %s《%s》拥有聚合/数据存储但没有物理表", id, strings.TrimSpace(p.Name)),
+			Hint:     "每个拥有聚合或数据存储的 PBC 至少有一张表（写主键、关键业务列、约束与索引及迁移）", Refs: idRef(id),
+		})
+	}
 	return out
 }
 
@@ -435,8 +539,8 @@ func ADDesignStageAllowedBlocks(stage string) []string {
 	case ADDesignStageE:
 		return []string{"useCases", "activityFlows", "acceptanceScenarios", "traceLinks"}
 	case ADDesignStageF:
-		// F 只收敛既有内容：待确认问题与追溯边可以补，不能重画别的块。
-		return []string{"openQuestions", "traceLinks", "activityFlows"}
+		// F 收敛既有内容并补齐决策记录、待确认问题与追溯边；不重画已完成的边界与契约。
+		return []string{"openQuestions", "traceLinks", "activityFlows", "decisions"}
 	}
 	return nil
 }
@@ -548,21 +652,174 @@ func MergeADDesignStage(base, patch ADContract, allowed []string) ADContract {
 		out.UseCases = adProtectConfirmed(base.UseCases, patch.UseCases, func(x ADUseCase) string { return x.ID }, func(x *ADUseCase) *ADMeta { return &x.ADMeta })
 	}
 	if allow["activityFlows"] && patch.ActivityFlows != nil {
-		out.ActivityFlows = adProtectConfirmed(base.ActivityFlows, patch.ActivityFlows, func(x ADActivityFlow) string { return x.ID }, func(x *ADActivityFlow) *ADMeta { return &x.ADMeta })
+		// F 阶段「补齐」语义：按 ID 合并，保留快照里已有但 patch 未重写的活动流。
+		out.ActivityFlows = adMergeUnion(base.ActivityFlows, patch.ActivityFlows,
+			func(x ADActivityFlow) string {
+				if id := strings.TrimSpace(x.ID); id != "" {
+					return id
+				}
+				return "name:" + strings.TrimSpace(x.Name)
+			},
+			func(x *ADActivityFlow) *ADMeta { return &x.ADMeta }, nil)
 	}
 	if allow["acceptanceScenarios"] && patch.AcceptanceScenarios != nil {
 		out.AcceptanceScenarios = adProtectConfirmed(base.AcceptanceScenarios, patch.AcceptanceScenarios, func(x ADAcceptanceScenario) string { return x.ID }, func(x *ADAcceptanceScenario) *ADMeta { return &x.ADMeta })
 	}
 	if allow["traceLinks"] && patch.TraceLinks != nil {
-		out.TraceLinks = adProtectConfirmed(base.TraceLinks, patch.TraceLinks, func(x ADTraceLink) string { return x.FromType + "→" + x.FromID + "→" + x.ToType + "→" + x.ToID }, func(x *ADTraceLink) *ADMeta { return &x.ADMeta })
+		// 追溯边按四元组合并：保留 base 中端点仍存在的既有边，避免一次「补齐」
+		// 只返回新增边时把 E 阶段已经写好的全部追溯边覆盖掉。
+		ids := ADIDSet(out)
+		out.TraceLinks = adMergeTraceLinks(base.TraceLinks, patch.TraceLinks, ids)
 	}
 	if allow["openQuestions"] && patch.OpenQuestions != nil {
-		out.OpenQuestions = adProtectConfirmed(base.OpenQuestions, patch.OpenQuestions, func(x ADOpenQuestion) string { return x.ID }, func(x *ADOpenQuestion) *ADMeta { return &x.ADMeta })
+		// 待确认问题同样按 ID 合并：F 阶段追加/改写问题时不丢 A 阶段解析出的原始问题。
+		out.OpenQuestions = adMergeUnion(base.OpenQuestions, patch.OpenQuestions,
+			func(x ADOpenQuestion) string {
+				if id := strings.TrimSpace(x.ID); id != "" {
+					return id
+				}
+				return "q:" + strings.TrimSpace(x.Question)
+			},
+			func(x *ADOpenQuestion) *ADMeta { return &x.ADMeta }, nil)
+	}
+	if allow["decisions"] && patch.Decisions != nil {
+		// 决策记录按 ID 合并而不是整块替换：修正轮往往只补一条覆盖缺口，
+		// 整块替换会把人在此前写下的其余决策一起抹掉。已确认决策仍受保护。
+		out.Decisions = adMergeDecisions(base.Decisions, patch.Decisions)
 	}
 	// 业务事实块（requirements/actors/scenarios/businessRules）只来自 A 阶段，
 	// 任何阶段的 patch 都不改它们；这里显式保留 base 的值。
 	out.Requirements, out.Actors, out.Scenarios, out.BusinessRules = base.Requirements, base.Actors, base.Scenarios, base.BusinessRules
 	return StampADSchemaVersion(out)
+}
+
+// adMergeUnion 按 key 合并「补齐型」块：patch 同 key 覆盖 base（已确认对象保留 base），
+// base 里 patch 没提到的对象保留，patch 新增的对象追加；keep 可过滤 base 的失效对象。
+func adMergeUnion[T any](base, patch []T, key func(T) string, meta func(*T) *ADMeta, keep func(T) bool) []T {
+	if patch == nil {
+		return base
+	}
+	patchByKey := map[string]T{}
+	patchOrder := make([]string, 0, len(patch))
+	for _, p := range patch {
+		k := key(p)
+		if _, exists := patchByKey[k]; !exists {
+			patchOrder = append(patchOrder, k)
+		}
+		patchByKey[k] = p
+	}
+	out := make([]T, 0, len(base)+len(patch))
+	seen := map[string]bool{}
+	for _, b := range base {
+		if keep != nil && !keep(b) {
+			continue
+		}
+		k := key(b)
+		if p, ok := patchByKey[k]; ok {
+			if m := meta(&b); m != nil && m.DecisionStatus == ADDecisionConfirmed {
+				out = append(out, b)
+			} else {
+				out = append(out, p)
+			}
+			seen[k] = true
+			continue
+		}
+		out = append(out, b)
+		seen[k] = true
+	}
+	for _, k := range patchOrder {
+		if seen[k] {
+			continue
+		}
+		out = append(out, patchByKey[k])
+	}
+	return out
+}
+
+// adMergeTraceLinks 按四元组合并追溯边，并过滤掉 base 中端点已不存在的悬空旧边。
+func adMergeTraceLinks(base, patch []ADTraceLink, ids map[string]bool) []ADTraceLink {
+	key := func(l ADTraceLink) string {
+		return strings.TrimSpace(l.FromType) + "→" + strings.TrimSpace(l.FromID) + "→" +
+			strings.TrimSpace(l.ToType) + "→" + strings.TrimSpace(l.ToID)
+	}
+	patchByKey := map[string]ADTraceLink{}
+	patchOrder := make([]string, 0, len(patch))
+	for _, p := range patch {
+		k := key(p)
+		if _, exists := patchByKey[k]; !exists {
+			patchOrder = append(patchOrder, k)
+		}
+		patchByKey[k] = p
+	}
+	out := make([]ADTraceLink, 0, len(base)+len(patch))
+	seen := map[string]bool{}
+	for _, b := range base {
+		k := key(b)
+		if ids != nil {
+			from := strings.TrimSpace(b.FromID)
+			to := strings.TrimSpace(b.ToID)
+			if from != "" && to != "" && (!ids[from] || !ids[to]) {
+				continue // 悬空旧边不让合并继续把它带下去，交给本轮 patch/校验处理
+			}
+		}
+		if p, ok := patchByKey[k]; ok {
+			if b.ADMeta.DecisionStatus == ADDecisionConfirmed {
+				out = append(out, b)
+			} else {
+				out = append(out, p)
+			}
+			seen[k] = true
+			continue
+		}
+		out = append(out, b)
+		seen[k] = true
+	}
+	for _, k := range patchOrder {
+		if seen[k] {
+			continue
+		}
+		out = append(out, patchByKey[k])
+	}
+	return out
+}
+
+// adMergeDecisions 按 ID 合并决策：patch 同 ID 覆盖 base（已确认的不覆盖），
+// base 里有而 patch 没写的保留（不因一次修正丢掉已写的决策）。
+func adMergeDecisions(base, patch []ADDecision) []ADDecision {
+	if patch == nil {
+		return base
+	}
+	baseByID := map[string]ADDecision{}
+	for _, b := range base {
+		if id := strings.TrimSpace(b.ID); id != "" {
+			baseByID[id] = b
+		}
+	}
+	out := make([]ADDecision, 0, len(base)+len(patch))
+	index := map[string]int{}
+	add := func(d ADDecision) {
+		if id := strings.TrimSpace(d.ID); id != "" {
+			if i, ok := index[id]; ok {
+				out[i] = d
+				return
+			}
+			index[id] = len(out)
+		}
+		out = append(out, d)
+	}
+	for _, b := range base {
+		add(b)
+	}
+	for _, p := range patch {
+		if id := strings.TrimSpace(p.ID); id != "" {
+			if b, ok := baseByID[id]; ok && b.ADMeta.DecisionStatus == ADDecisionConfirmed {
+				add(b)
+				continue
+			}
+		}
+		add(p)
+	}
+	return out
 }
 
 // adProtectConfirmed 合并一个块：patch 覆盖 base，但已确认对象受保护。
@@ -805,6 +1062,31 @@ func ADObjectIDAtPath(c ADContract, path string) string {
 		if pick(len(c.AcceptanceScenarios)) {
 			return c.AcceptanceScenarios[idx].ID
 		}
+	case "decisions":
+		if !pick(len(c.Decisions)) {
+			return ""
+		}
+		d := c.Decisions[idx]
+		if !hasSub {
+			return d.ID
+		}
+		return adDecisionChildID(d, sub)
+	}
+	return ""
+}
+
+// adDecisionChildID 解析决策下的子对象路径（options[0]）。空子路径返回决策自身 ID。
+func adDecisionChildID(d ADDecision, sub string) string {
+	if strings.TrimSpace(sub) == "" {
+		return d.ID
+	}
+	block, rest, ok := cutPathBlock(sub)
+	if !ok || block != "options" {
+		return ""
+	}
+	idx, _, _ := cutPathIndex(rest)
+	if idx >= 0 && idx < len(d.Options) {
+		return d.Options[idx].ID
 	}
 	return ""
 }
@@ -965,6 +1247,7 @@ func ADDesignCorrectionPayload(c ADContract, targetIDs []string) json.RawMessage
 		UseCases:            adPickByID(blocks.UseCases, want, func(x ADUseCase) string { return x.ID }),
 		ActivityFlows:       adPickByID(blocks.ActivityFlows, want, func(x ADActivityFlow) string { return x.ID }),
 		AcceptanceScenarios: adPickByID(blocks.AcceptanceScenarios, want, func(x ADAcceptanceScenario) string { return x.ID }),
+		Decisions:           adPickByID(blocks.Decisions, want, func(x ADDecision) string { return x.ID }),
 	}
 	out, err := json.Marshal(picked)
 	if err != nil {

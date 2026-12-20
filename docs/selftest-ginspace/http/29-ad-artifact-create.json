@@ -1,0 +1,17 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/artifacts?pbc=gs-park-core",
+    "bodySummary": {
+      "artifact": "ad",
+      "textBytes": 717,
+      "note": "写入分阶段设计运行 adrun-5b6cb89dd573 的 AD 概要正文（返工轮）"
+    }
+  },
+  "status": 201,
+  "body": {
+    "artifact": "ad",
+    "version": "1.0.3"
+  },
+  "ms": 138
+}

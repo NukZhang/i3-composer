@@ -1,0 +1,267 @@
+[
+  {
+    "at": "2026-12-20T09:06:36.508Z",
+    "elapsedMs": 23,
+    "state": "blocked",
+    "stage": "F",
+    "stages": [
+      {
+        "stage": "A",
+        "state": "finished",
+        "seq": 73,
+        "issues": []
+      },
+      {
+        "stage": "B",
+        "state": "finished",
+        "seq": 74,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 55358,
+        "modelAttempts": 1,
+        "issues": []
+      },
+      {
+        "stage": "C",
+        "state": "finished",
+        "seq": 75,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 186309,
+        "modelAttempts": 1,
+        "issues": [
+          "AGGREGATE_ROOT_UNKNOWN:aggregates[15] 的聚合根 \"分项能耗归集\" 不在聚合内的实体里"
+        ]
+      },
+      {
+        "stage": "D",
+        "state": "corrected",
+        "seq": 76,
+        "model": "deepseek-v4.1-flash[1m]",
+        "issues": [
+          "STAGE_REQUIRED_BLOCK_EMPTY:阶段 D 应产出 apis，实际为空",
+          "STAGE_REQUIRED_BLOCK_EMPTY:阶段 D 应产出 tables，实际为空"
+        ]
+      },
+      {
+        "stage": "D",
+        "state": "corrected",
+        "seq": 77,
+        "model": "deepseek-v4.1-flash[1m]",
+        "issues": [
+          "STAGE_REQUIRED_BLOCK_EMPTY:阶段 D 应产出 apis，实际为空",
+          "STAGE_REQUIRED_BLOCK_EMPTY:阶段 D 应产出 tables，实际为空"
+        ]
+      },
+      {
+        "stage": "D",
+        "state": "failed",
+        "seq": 78,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 959136,
+        "modelAttempts": 4,
+        "issues": [
+          "AGGREGATE_ROOT_UNKNOWN:aggregates[15] 的聚合根 \"分项能耗归集\" 不在聚合内的实体里",
+          "STAGE_REQUIRED_BLOCK_EMPTY:阶段 D 应产出 apis，实际为空",
+          "STAGE_REQUIRED_BLOCK_EMPTY:阶段 D 应产出 tables，实际为空"
+        ]
+      },
+      {
+        "stage": "D",
+        "state": "finished",
+        "seq": 80,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 206094,
+        "modelAttempts": 1,
+        "issues": [
+          "AGGREGATE_ROOT_UNKNOWN:aggregates[15] 的聚合根 \"分项能耗归集\" 不在聚合内的实体里"
+        ]
+      },
+      {
+        "stage": "E",
+        "state": "finished",
+        "seq": 81,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 91892,
+        "modelAttempts": 1,
+        "issues": [
+          "AGGREGATE_ROOT_UNKNOWN:aggregates[15] 的聚合根 \"分项能耗归集\" 不在聚合内的实体里"
+        ]
+      },
+      {
+        "stage": "F",
+        "state": "corrected",
+        "seq": 82,
+        "model": "deepseek-v4.1-flash[1m]",
+        "issues": [
+          "DECISION_AFFECTS_UNKNOWN:决策 ADR-013 声明影响 \"POST /workorders/from-source\"，但契约里没有这个对象",
+          "DECISION_AFFECTS_UNKNOWN:决策 ADR-013 声明影响 \"ASPC-02\"，但契约里没有这个对象",
+          "DECISION_AFFECTS_UNKNOWN:决策 ADR-014 声明影响 \"GET /energy/usage\"，但契约里没有这个对象",
+          "DECISION_AFFECTS_UNKNOWN:决策 ADR-014 声明影响 \"ASPC-03\"，但契约里没有这个对象",
+          "REF_TARGET_MISSING:openQuestions[1].refs[2]. 引用 \"ESPC-01\"，但契约里没有这个对象",
+          "REF_TARGET_MISSING:openQuestions[1].refs[3]. 引用 \"ESPC-03\"，但契约里没有这个对象",
+          "REF_TARGET_MISSING:openQuestions[3].refs[1]. 引用 \"ASPC-03\"，但契约里没有这个对象"
+        ]
+      },
+      {
+        "stage": "F",
+        "state": "corrected",
+        "seq": 83,
+        "model": "deepseek-v4.1-flash[1m]",
+        "issues": [
+          "DECISION_SYNC_ASYNC_MISSING:东西向接口 ASPC-02 没有同步/异步选择记录",
+          "DECISION_SYNC_ASYNC_MISSING:东西向接口 ASPC-03 没有同步/异步选择记录"
+        ]
+      },
+      {
+        "stage": "F",
+        "state": "failed",
+        "seq": 84,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 281322,
+        "modelAttempts": 3,
+        "issues": [
+          "AGGREGATE_ROOT_UNKNOWN:aggregates[15] 的聚合根 \"分项能耗归集\" 不在聚合内的实体里",
+          "DECISION_AFFECTS_UNKNOWN:决策 ADR-013 声明影响 \"ASPC-02\"，但契约里没有这个对象",
+          "DECISION_AFFECTS_UNKNOWN:决策 ADR-014 声明影响 \"ASPC-03\"，但契约里没有这个对象"
+        ]
+      }
+    ]
+  },
+  {
+    "at": "2026-12-20T09:07:29.256Z",
+    "elapsedMs": 52770,
+    "state": "done",
+    "stage": "F",
+    "stages": [
+      {
+        "stage": "A",
+        "state": "finished",
+        "seq": 73,
+        "issues": []
+      },
+      {
+        "stage": "B",
+        "state": "finished",
+        "seq": 74,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 55358,
+        "modelAttempts": 1,
+        "issues": []
+      },
+      {
+        "stage": "C",
+        "state": "finished",
+        "seq": 75,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 186309,
+        "modelAttempts": 1,
+        "issues": [
+          "AGGREGATE_ROOT_UNKNOWN:aggregates[15] 的聚合根 \"分项能耗归集\" 不在聚合内的实体里"
+        ]
+      },
+      {
+        "stage": "D",
+        "state": "corrected",
+        "seq": 76,
+        "model": "deepseek-v4.1-flash[1m]",
+        "issues": [
+          "STAGE_REQUIRED_BLOCK_EMPTY:阶段 D 应产出 apis，实际为空",
+          "STAGE_REQUIRED_BLOCK_EMPTY:阶段 D 应产出 tables，实际为空"
+        ]
+      },
+      {
+        "stage": "D",
+        "state": "corrected",
+        "seq": 77,
+        "model": "deepseek-v4.1-flash[1m]",
+        "issues": [
+          "STAGE_REQUIRED_BLOCK_EMPTY:阶段 D 应产出 apis，实际为空",
+          "STAGE_REQUIRED_BLOCK_EMPTY:阶段 D 应产出 tables，实际为空"
+        ]
+      },
+      {
+        "stage": "D",
+        "state": "failed",
+        "seq": 78,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 959136,
+        "modelAttempts": 4,
+        "issues": [
+          "AGGREGATE_ROOT_UNKNOWN:aggregates[15] 的聚合根 \"分项能耗归集\" 不在聚合内的实体里",
+          "STAGE_REQUIRED_BLOCK_EMPTY:阶段 D 应产出 apis，实际为空",
+          "STAGE_REQUIRED_BLOCK_EMPTY:阶段 D 应产出 tables，实际为空"
+        ]
+      },
+      {
+        "stage": "D",
+        "state": "finished",
+        "seq": 80,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 206094,
+        "modelAttempts": 1,
+        "issues": [
+          "AGGREGATE_ROOT_UNKNOWN:aggregates[15] 的聚合根 \"分项能耗归集\" 不在聚合内的实体里"
+        ]
+      },
+      {
+        "stage": "E",
+        "state": "finished",
+        "seq": 81,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 91892,
+        "modelAttempts": 1,
+        "issues": [
+          "AGGREGATE_ROOT_UNKNOWN:aggregates[15] 的聚合根 \"分项能耗归集\" 不在聚合内的实体里"
+        ]
+      },
+      {
+        "stage": "F",
+        "state": "corrected",
+        "seq": 82,
+        "model": "deepseek-v4.1-flash[1m]",
+        "issues": [
+          "DECISION_AFFECTS_UNKNOWN:决策 ADR-013 声明影响 \"POST /workorders/from-source\"，但契约里没有这个对象",
+          "DECISION_AFFECTS_UNKNOWN:决策 ADR-013 声明影响 \"ASPC-02\"，但契约里没有这个对象",
+          "DECISION_AFFECTS_UNKNOWN:决策 ADR-014 声明影响 \"GET /energy/usage\"，但契约里没有这个对象",
+          "DECISION_AFFECTS_UNKNOWN:决策 ADR-014 声明影响 \"ASPC-03\"，但契约里没有这个对象",
+          "REF_TARGET_MISSING:openQuestions[1].refs[2]. 引用 \"ESPC-01\"，但契约里没有这个对象",
+          "REF_TARGET_MISSING:openQuestions[1].refs[3]. 引用 \"ESPC-03\"，但契约里没有这个对象",
+          "REF_TARGET_MISSING:openQuestions[3].refs[1]. 引用 \"ASPC-03\"，但契约里没有这个对象"
+        ]
+      },
+      {
+        "stage": "F",
+        "state": "corrected",
+        "seq": 83,
+        "model": "deepseek-v4.1-flash[1m]",
+        "issues": [
+          "DECISION_SYNC_ASYNC_MISSING:东西向接口 ASPC-02 没有同步/异步选择记录",
+          "DECISION_SYNC_ASYNC_MISSING:东西向接口 ASPC-03 没有同步/异步选择记录"
+        ]
+      },
+      {
+        "stage": "F",
+        "state": "failed",
+        "seq": 84,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 281322,
+        "modelAttempts": 3,
+        "issues": [
+          "AGGREGATE_ROOT_UNKNOWN:aggregates[15] 的聚合根 \"分项能耗归集\" 不在聚合内的实体里",
+          "DECISION_AFFECTS_UNKNOWN:决策 ADR-013 声明影响 \"ASPC-02\"，但契约里没有这个对象",
+          "DECISION_AFFECTS_UNKNOWN:决策 ADR-014 声明影响 \"ASPC-03\"，但契约里没有这个对象"
+        ]
+      },
+      {
+        "stage": "F",
+        "state": "finished",
+        "seq": 86,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 94557,
+        "modelAttempts": 1,
+        "issues": [
+          "AGGREGATE_ROOT_UNKNOWN:aggregates[15] 的聚合根 \"分项能耗归集\" 不在聚合内的实体里"
+        ]
+      }
+    ]
+  }
+]

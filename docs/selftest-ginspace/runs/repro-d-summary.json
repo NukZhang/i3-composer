@@ -1,0 +1,98 @@
+{
+  "note": "用真实 Claude Code CLI 复现 D 阶段提示的 3 次调用摘要；完整输出不落盘到仓库，仅在 /tmp/ginspace-eval/repro-d-*.json",
+  "runs": [
+    {
+      "run": 1,
+      "result_chars": 36502,
+      "stop_reason": "end_turn",
+      "subtype": "success",
+      "is_error": false,
+      "usage": {
+        "input_tokens": 80665,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 100992,
+        "output_tokens": 53175,
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 0,
+          "ephemeral_5m_input_tokens": 0
+        },
+        "inference_geo": "",
+        "iterations": [],
+        "speed": "standard"
+      },
+      "model": [
+        "deepseek-v4.1-flash[1m]"
+      ],
+      "json_valid": true,
+      "head_120": "{\"components\":[{\"id\":\"CMP-001\",\"name\":\"空间主数据服务\",\"type\":\"service\",\"ownerPbcId\":\"PBC-001\"},{\"id\":\"CMP-002\",\"name\":\"入驻企业与租赁",
+      "tail_120": ",\"to\":\"DST-019\",\"kind\":\"sync\"},{\"id\":\"MSG-033\",\"from\":\"AGG-030\",\"to\":\"MW-001\",\"kind\":\"async\",\"ref\":\"audit.recorded\"}]}]}"
+    },
+    {
+      "run": 2,
+      "result_chars": 47367,
+      "stop_reason": "end_turn",
+      "subtype": "success",
+      "is_error": false,
+      "usage": {
+        "input_tokens": 104089,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 77568,
+        "output_tokens": 51115,
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 0,
+          "ephemeral_5m_input_tokens": 0
+        },
+        "inference_geo": "",
+        "iterations": [],
+        "speed": "standard"
+      },
+      "model": [
+        "deepseek-v4.1-flash[1m]"
+      ],
+      "json_valid": true,
+      "head_120": "{\n  \"components\": [\n    {\"id\":\"CMP-001\",\"name\":\"空间主数据服务\",\"type\":\"service\",\"port\":8081,\"ownerPbcId\":\"PBC-001\"},\n    {\"id\"",
+      "tail_120": "s/{id}/allocate\"},\n      {\"id\":\"MSG-036\",\"from\":\"AGG-026\",\"to\":\"MW-001\",\"kind\":\"async\",\"ref\":\"bill.issued\"}\n    ]}\n  ]\n}"
+    },
+    {
+      "run": 3,
+      "result_chars": 8370,
+      "stop_reason": "end_turn",
+      "subtype": "success",
+      "is_error": false,
+      "usage": {
+        "input_tokens": 75174,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 245376,
+        "output_tokens": 67541,
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 0,
+          "ephemeral_5m_input_tokens": 0
+        },
+        "inference_geo": "",
+        "iterations": [],
+        "speed": "standard"
+      },
+      "model": [
+        "deepseek-v4.1-flash[1m]"
+      ],
+      "json_valid": false,
+      "head_120": "\"uuid\",\"nullable\":false,\"primaryKey\":true},{\"id\":\"COL-072\",\"name\":\"platform_tenant_id\",\"type\":\"uuid\",\"nullable\":false},{",
+      "tail_120": "\":\"sync\",\"branch\":\"CMD-100 识别八类计量异常\"},\n      {\"id\":\"MSG-042\",\"from\":\"CMP-015\",\"to\":\"DST-015\",\"kind\":\"sync\"}\n    ]}\n  ]\n}"
+    }
+  ]
+}

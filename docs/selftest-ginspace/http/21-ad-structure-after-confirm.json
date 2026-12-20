@@ -1,0 +1,26 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/artifacts/ad-structure?pbc=gs-park-core"
+  },
+  "status": 200,
+  "body": {
+    "version": "1.0.2",
+    "etag": "1.0.2@db4dca6d95f6#0",
+    "canConfirm": false,
+    "authorization": {
+      "unit": "gs-park-core",
+      "authorized": true,
+      "source": "legacy",
+      "adVersion": "1.0.2",
+      "digest": "sha256:db4dca6d95f61ef7dfe38dd1211601a7fcc217f1f33b70e0f916bf3e944ef64d",
+      "legacy": true,
+      "migration": true
+    },
+    "resolution": {
+      "authority": "structure",
+      "reason": "AD 1.0.2 的结构由 PA 于 12-20 16:27 确认，代码生成读这一份",
+      "structureConfirmed": true
+    }
+  }
+}

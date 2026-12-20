@@ -71,14 +71,25 @@
      方向与载荷摘要。
   4. 物理表（`tables`）关联聚合（`aggregateId`）与所属 PBC（`pbcId`），两者必须一致。
   5. 系统级时序（`systemSequences`）从 BRD 角色的业务动作出发；PBC 内时序
-     （`pbcSequences`）只讲本 PBC 内部协作。
+     （`pbcSequences`）只讲本 PBC 内部协作。每条消息的 `from`/`to` 用真实 ID，
+     `ref` 必须严格等于已登记的接口键（`METHOD /path`）或事件主题；多角色/岗位分离
+     流程必须按角色逐步写出参与者与校验顺序，不能只写同一对参与者自调用。
+  6. 每条接口必须写 `request` 与 `response` 摘要（不能都留空），有业务拒绝写 `errors`；
+     `providerPbcId`/`providerComponentId` 归属一致，消费者列全；`apiSpecs` 同键、同方向、
+     归属一致。每张表写主键与必要约束及至少一个高频查询索引，迁移覆盖全部表。
+  7. 输出必须是完整且体积受控的单个 JSON 对象（目标 ≤28,000 字符）：必须输出本阶段全部允许块（可空写 []），
+     并逐一覆盖全部 PBC（有多少个 PBC 就写多少条 components/datastores/deployments/tables，apiSpecs 与 apis 一一对应）。
+     预算：不写可选元数据；每 PBC 1 张表、列 4–5、表内 1 约束+1 索引、每表 1 迁移；apis 每 PBC 1 条关键接口且总计 ≤24；
+     events/eventSpecs 8–12 条；systemSequences 4 条覆盖主要业务主线、pbcSequences 1–2 条（含四权分离）、每条 4–5 消息，
+     避免超过单次输出上限被截断。
 - **输出**：`ad-stage-d-output/v1`；允许块 `components`、`datastores`、`middleware`、
   `deployments`、`apis`、`events`、`apiSpecs`、`eventSpecs`、`tables`、`indexes`、
   `constraints`、`migrations`、`systemSequences`、`pbcSequences`。
 - **必产块**：`tables`、`apis`；承接块 `requirements`、`pbcs`、`aggregates`。
 - **诊断**：`PBC_RESOURCE_NO_OWNER`、`API_DIRECTION_CONFLICT`、`EVENT_NO_PRODUCER`、
   `TABLE_AGGREGATE_MISSING`、`TABLE_PBC_MISMATCH`、`API_DIRECTION_MISSING`、
-  `RELATION_ENDPOINT_MISSING`、`SEQUENCE_REF_UNKNOWN`、`INDEX_COLUMN_UNKNOWN`。
+  `RELATION_ENDPOINT_MISSING`、`SEQUENCE_REF_UNKNOWN`、`INDEX_COLUMN_UNKNOWN`、
+  `API_SPEC_MISSING`、`TABLE_PBC_MISSING`。
 
 ## E · AT 推导
 
@@ -88,8 +99,13 @@
   2. 关键用例给活动流（`activityFlows`）：主成功路径、拒绝 / 非法状态、幂等 / 重复提交、
      异步失败与重试。
   3. 每条需求至少被一个验收场景（`acceptanceScenarios`，Given/When/Then）或用例覆盖，
-     用 `traceLinks` 写明追溯。
-  4. 断言写业务可观察的结果，不写实现细节；不声称任何测试已执行。
+     用 `traceLinks` 写明追溯；每条需求还要补至少一条到 `aggregate`/`table`/`api` 的资源
+     追溯边，确保追溯表资源列无缺口。
+  4. 四类高风险必须有可核对断言：权限/租户隔离场景含权限词且 Then 有拒绝/不变等断言；
+     每条终态状态迁移（驳回/取消/关闭/归档/作废/终止等）有场景写明迁移 ID 或终态名；
+     幂等/重复提交场景 When 有幂等词且 Then 有唯一/一次/不重复等断言；异步/重试/补偿场景
+     文本含对应词且 Then 有可核对断言。豁免只由人写，模型不要写 waiver。
+  5. 断言写业务可观察的结果，不写实现细节；不声称任何测试已执行。
 - **输出**：`ad-stage-e-output/v1`；允许块 `useCases`、`activityFlows`、
   `acceptanceScenarios`、`traceLinks`。
 - **必产块**：`useCases`、`acceptanceScenarios`；承接块 `requirements`、`pbcs`、
@@ -101,13 +117,18 @@
 
 - **输入**：`ad-stage-f-input/v1`，A–E 与校验报告。
 - **规则**：
-  1. 通读已完成的设计，只针对具体问题给修订建议与待确认问题（`openQuestions`）。
-  2. 不重画已完成的边界与契约；确需变更时写进 `openQuestions` 并说明影响范围。
-  3. 补齐缺失的追溯边（`traceLinks`）与活动流（`activityFlows`）。
-  4. 不新增 PBC、聚合、表或接口。
-- **输出**：`ad-stage-f-output/v1`；允许块 `openQuestions`、`traceLinks`、`activityFlows`。
-- **必产块**：无（F 只收敛既有内容）；承接块 `requirements`、`pbcs`、`aggregates`、
-  `tables`、`useCases`。
+  1. 补齐四类关键设计决策（`decisions`，本阶段必产）：`pbc_boundary` 覆盖每个 PBC；
+     `aggregate_consistency` 覆盖每个聚合（或其表）；`sync_async` 覆盖每条东西向接口
+     （affects 写接口键或接口 ID）；`data_ownership` 覆盖每个拥有表/数据存储的 PBC。
+     每条决策写 id/kind/title/status=accepted/requirementIds/options(≥2)/choice/rationale/
+     consequences/affects；同理由对象可合并但 affects 列全真实 ID。
+  2. 通读已完成的设计，只针对具体问题给修订建议与待确认问题（`openQuestions`）；已有问题不要删除，如无新增可省略。
+  3. 不重画已完成的边界与契约；确需变更时写进 `openQuestions` 并说明影响范围。
+  4. 补齐缺失的追溯边（`traceLinks`）与活动流（`activityFlows`）；E 阶段已完整时 traceLinks/activityFlows 可省略，
+     确需补充时输出完整块（原有全部边/活动流 + 新增），不得只输出新增子集。
+  5. 不新增 PBC、聚合、表或接口。
+- **输出**：`ad-stage-f-output/v1`；允许块 `openQuestions`、`traceLinks`、`activityFlows`、`decisions`。
+- **必产块**：`decisions`；承接块 `requirements`、`pbcs`、`aggregates`、`tables`、`useCases`。
 - **诊断**：`STAGE_CARRIED_BLOCK_MISSING`、`OPEN_QUESTION_BLOCKS_AUTHORIZATION`。
 
 ## ID 前缀表

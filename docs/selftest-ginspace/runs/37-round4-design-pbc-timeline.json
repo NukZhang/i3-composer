@@ -1,0 +1,228 @@
+[
+  {
+    "at": "2026-12-20T09:11:31.236Z",
+    "elapsedMs": 296,
+    "state": "running",
+    "stage": "A",
+    "stages": []
+  },
+  {
+    "at": "2026-12-20T09:11:36.519Z",
+    "elapsedMs": 5579,
+    "state": "running",
+    "stage": "B",
+    "stages": [
+      {
+        "stage": "A",
+        "state": "finished",
+        "seq": 89,
+        "issues": []
+      }
+    ]
+  },
+  {
+    "at": "2026-12-20T09:12:50.599Z",
+    "elapsedMs": 79659,
+    "state": "running",
+    "stage": "C",
+    "stages": [
+      {
+        "stage": "A",
+        "state": "finished",
+        "seq": 89,
+        "issues": []
+      },
+      {
+        "stage": "B",
+        "state": "finished",
+        "seq": 90,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 73451,
+        "modelAttempts": 1,
+        "issues": []
+      }
+    ]
+  },
+  {
+    "at": "2026-12-20T09:14:57.418Z",
+    "elapsedMs": 206478,
+    "state": "running",
+    "stage": "D",
+    "stages": [
+      {
+        "stage": "A",
+        "state": "finished",
+        "seq": 89,
+        "issues": []
+      },
+      {
+        "stage": "B",
+        "state": "finished",
+        "seq": 90,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 73451,
+        "modelAttempts": 1,
+        "issues": []
+      },
+      {
+        "stage": "C",
+        "state": "finished",
+        "seq": 91,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 197793,
+        "modelAttempts": 1,
+        "issues": []
+      }
+    ]
+  },
+  {
+    "at": "2026-12-20T09:17:52.448Z",
+    "elapsedMs": 381508,
+    "state": "running",
+    "stage": "E",
+    "stages": [
+      {
+        "stage": "A",
+        "state": "finished",
+        "seq": 89,
+        "issues": []
+      },
+      {
+        "stage": "B",
+        "state": "finished",
+        "seq": 90,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 73451,
+        "modelAttempts": 1,
+        "issues": []
+      },
+      {
+        "stage": "C",
+        "state": "finished",
+        "seq": 91,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 197793,
+        "modelAttempts": 1,
+        "issues": []
+      },
+      {
+        "stage": "D",
+        "state": "finished",
+        "seq": 92,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 202080,
+        "modelAttempts": 1,
+        "issues": []
+      }
+    ]
+  },
+  {
+    "at": "2026-12-20T09:18:50.282Z",
+    "elapsedMs": 439342,
+    "state": "running",
+    "stage": "F",
+    "stages": [
+      {
+        "stage": "A",
+        "state": "finished",
+        "seq": 89,
+        "issues": []
+      },
+      {
+        "stage": "B",
+        "state": "finished",
+        "seq": 90,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 73451,
+        "modelAttempts": 1,
+        "issues": []
+      },
+      {
+        "stage": "C",
+        "state": "finished",
+        "seq": 91,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 197793,
+        "modelAttempts": 1,
+        "issues": []
+      },
+      {
+        "stage": "D",
+        "state": "finished",
+        "seq": 92,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 202080,
+        "modelAttempts": 1,
+        "issues": []
+      },
+      {
+        "stage": "E",
+        "state": "finished",
+        "seq": 93,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 102492,
+        "modelAttempts": 1,
+        "issues": []
+      }
+    ]
+  },
+  {
+    "at": "2026-12-20T09:20:15.470Z",
+    "elapsedMs": 524530,
+    "state": "done",
+    "stage": "F",
+    "stages": [
+      {
+        "stage": "A",
+        "state": "finished",
+        "seq": 89,
+        "issues": []
+      },
+      {
+        "stage": "B",
+        "state": "finished",
+        "seq": 90,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 73451,
+        "modelAttempts": 1,
+        "issues": []
+      },
+      {
+        "stage": "C",
+        "state": "finished",
+        "seq": 91,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 197793,
+        "modelAttempts": 1,
+        "issues": []
+      },
+      {
+        "stage": "D",
+        "state": "finished",
+        "seq": 92,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 202080,
+        "modelAttempts": 1,
+        "issues": []
+      },
+      {
+        "stage": "E",
+        "state": "finished",
+        "seq": 93,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 102492,
+        "modelAttempts": 1,
+        "issues": []
+      },
+      {
+        "stage": "F",
+        "state": "finished",
+        "seq": 94,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 121176,
+        "modelAttempts": 1,
+        "issues": []
+      }
+    ]
+  }
+]

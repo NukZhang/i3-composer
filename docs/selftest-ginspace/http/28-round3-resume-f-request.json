@@ -1,0 +1,25 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/projects/p0bfd/design/runs",
+    "body": {
+      "brdVersion": "v0.1",
+      "scope": "revise",
+      "resumeFrom": "F"
+    }
+  },
+  "status": 202,
+  "body": {
+    "brdVersion": "v0.1",
+    "instance": "adrun_5b6cb89dd573_retry_2",
+    "proj": "p0bfd",
+    "resumeFrom": "F",
+    "resumed": true,
+    "runId": "adrun-5b6cb89dd573",
+    "scope": "revise",
+    "skillDigest": "sha256:92531f1c3d1af037",
+    "skillVersion": "1.0.4",
+    "started": true
+  },
+  "ms": 49
+}

@@ -1,0 +1,167 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/artifacts/ad-evaluation?pbc=gs-park-core",
+    "bodySummary": {
+      "caseId": "ginspace-park-v1",
+      "round": 3,
+      "note": "评审人=BA 已签名席位（由本 bot 操作，不是独立于产品调教的第三方人类评审人）；T13 GinSpace 园区版返工第二轮评测（设计运行 adrun-cc47e018196b，skill 1.0.5，案件 ginspace-park-v1 v2 non-blind/tuned）。",
+      "expected": "1.0.6@a9293f88303f#2",
+      "judgmentsCount": 9,
+      "judgments": [
+        {
+          "checkId": "COV-05",
+          "verdict": "pass",
+          "reason": "26 条需求、13 条业务场景、20 个用例与 44 条验收场景覆盖 REQ-001~REQ-026；覆盖范围与 BRD 业务目标、范围一致，未发现超出 BRD 编造业务能力。",
+          "evidence": [
+            "design.requirements[0..25]",
+            "design.scenarios[0..12]",
+            "design.useCases[0..19]",
+            "design.acceptanceScenarios[0..43]",
+            "design.traceLinks"
+          ],
+          "objects": []
+        },
+        {
+          "checkId": "STR-03",
+          "verdict": "pass",
+          "reason": "6 个领域、22 个子域（核心域覆盖空间、租户合同、设备台账/接入/监测、计量账单、工单报修巡检、风险隐患作业许可）、22 个限界上下文与 22 个 PBC 对应园区业务能力；子域分类核心/支撑/通用合理，未把数据库/缓存/消息队列等技术组件当领域或子域。",
+          "evidence": [
+            "design.domains",
+            "design.subdomains",
+            "design.boundedContexts",
+            "design.pbcs"
+          ],
+          "objects": []
+        },
+        {
+          "checkId": "TAC-04",
+          "verdict": "pass",
+          "reason": "ADR-007~ADR-012 六条 aggregate_consistency 决策覆盖全部 22 个聚合，逐领域说明哪些不变量在聚合内同一事务成立、哪些跨聚合/跨 PBC 走事件最终一致，并给出后果；聚合间不变量与命令/状态迁移均回指业务规则。",
+          "evidence": [
+            "design.decisions[ADR-007..ADR-012]",
+            "design.aggregates[AGG-001..AGG-022]",
+            "design.decisions[ADR-009,ADR-011]"
+          ],
+          "objects": [
+            "AGG-001",
+            "AGG-008",
+            "AGG-010",
+            "AGG-012",
+            "AGG-018"
+          ]
+        },
+        {
+          "checkId": "ADR-03",
+          "verdict": "pass",
+          "reason": "20 条决策均含至少两个候选方案（带 pros/cons）、选中方案、回指需求/约束的取舍理由与后果，affects 指向真实对象；四类关键决策分别说明边界、聚合一致性、同步/异步与数据所有权/容量取舍，未见占位或空话。",
+          "evidence": [
+            "design.decisions[0..19]",
+            "design.decisions[ADR-001,ADR-013,ADR-016,ADR-020]"
+          ],
+          "objects": [
+            "decisions"
+          ]
+        },
+        {
+          "checkId": "PBC-03",
+          "verdict": "pass",
+          "reason": "22 个 PBC 按业务能力划分；22 张表各归属单一 PBC 与聚合且表的 PBC 与聚合一致，22 个数据存储各归属单一 PBC，未发现同名表/库被两个 PBC 共享或跨 PBC 直写库路径；pbc_boundary 与 data_ownership 决策说明边界与数据归属。",
+          "evidence": [
+            "design.pbcs",
+            "design.tables[*].pbcId",
+            "design.tables[*].aggregateId",
+            "design.datastores[*].ownerPbcId",
+            "design.decisions[ADR-001..006,ADR-015..020]"
+          ],
+          "objects": []
+        },
+        {
+          "checkId": "API-04",
+          "verdict": "pass",
+          "reason": "24 条接口（22 条南北向各挂一个 PBC、2 条东西向：POST /api/work-orders/from-source 与 GET /api/meters/period-readings）与 24 条 apiSpecs 一一对应，东西向与关键外部接口写明消费 PBC；6 个跨 PBC 事件主题各配 pub/sub 记录且 producer/consumer 列全（空间变更、设备状态、计量冻结、工单关闭、许可审批、配置发布）；providerPbcId/providerComponentId 一致，sync_async 决策 ADR-013/ADR-014 说明取舍；OQ-013/014 记录幂等键与未冻结读数待确认，但无未定义引用或语义冲突。",
+          "evidence": [
+            "design.apis[API-001..API-024]",
+            "design.apiSpecs[ASPC-001..ASPC-024]",
+            "design.events[EVT-001..EVT-012]",
+            "design.eventSpecs[ESPC-001..ESPC-012]",
+            "design.decisions[ADR-013,ADR-014]"
+          ],
+          "objects": [
+            "API-013",
+            "API-023",
+            "API-024",
+            "EVT-005",
+            "EVT-007"
+          ]
+        },
+        {
+          "checkId": "PHY-03",
+          "verdict": "pass",
+          "reason": "22 个 PBC 各有 1 张表（TBL-001~022，每表 5 列含主键/租户或归属键/业务键/状态）与 1 条迁移（MIG-001~022 覆盖全部表）；每表含 primary 与 unique/check 约束及高频查询索引；data_ownership 决策说明数据归属、只追加/分区留存、高写入时序数据容量基线等取舍，与物理模型相符。",
+          "evidence": [
+            "design.tables[0..21]",
+            "design.migrations[0..21]",
+            "design.decisions[ADR-015..ADR-020]",
+            "design.indexes/tables[*].indexes",
+            "design.tables[*].constraints"
+          ],
+          "objects": [
+            "TBL-001",
+            "TBL-012",
+            "TBL-021",
+            "MIG-001",
+            "MIG-022"
+          ]
+        },
+        {
+          "checkId": "PRO-03",
+          "verdict": "pass",
+          "reason": "4 条系统级时序覆盖园区空间与合同建档、告警转工单、计量与账单、碳核算与因子四类主线，消息端点/接口键/事件主题均有效，同步与异步步骤与 BRD 流程一致；PBC 内时序 PSEQ-001 按抄表复核→核算→审核→差异处理顺序写出不同岗位（branch 标注财务岗A/财务岗B/园区管理员/独立经办）与校验，PSEQ-002 写出作业许可申请→资质校验→审批；20 条活动流与用例对应并体现拒绝/异常分支。",
+          "evidence": [
+            "design.systemSequences[SSEQ-001..SSEQ-004]",
+            "design.pbcSequences[PSEQ-001,PSEQ-002]",
+            "design.activityFlows[0..19]",
+            "design.useCases[0..19]"
+          ],
+          "objects": [
+            "SSEQ-001",
+            "SSEQ-003",
+            "PSEQ-001",
+            "PSEQ-002"
+          ]
+        },
+        {
+          "checkId": "TST-04",
+          "verdict": "pass",
+          "reason": "44 条验收场景均带 useCaseId 与 requirementIds，断言写业务可观察结果与拒绝/异常路径（同时段合同冲突被拒、无质量码拒写、四权同一人兼任被拒、终态迁移与重复提交/异步重放等），未声称测试已执行。",
+          "evidence": [
+            "design.acceptanceScenarios[AT-002,AT-003,AT-010,AT-013,AT-018,AT-037]",
+            "design.traceLinks"
+          ],
+          "objects": []
+        }
+      ]
+    }
+  },
+  "status": 201,
+  "body": {
+    "blocking": 0,
+    "case": "案例 ginspace-park-v1 · v2 · 不是盲测（案例类别 business_brd） · 第 3 轮 · 不是回归",
+    "caseId": "ginspace-park-v1",
+    "caseKind": "business_brd",
+    "caseTuned": true,
+    "caseVersion": 2,
+    "etag": "1.0.6@a9293f88303f#3",
+    "id": "EV-gs-park-core-3",
+    "passed": true,
+    "reasons": null,
+    "regressionOf": "",
+    "round": 3,
+    "total": 100,
+    "totalRaw": 100,
+    "unit": "gs-park-core",
+    "unverified": []
+  },
+  "ms": 365
+}

@@ -1,0 +1,11 @@
+2026/12/20 17:06:33 INFO 平台员工模型后端 backend=cli model=claude-code
+2026/12/20 17:06:33 INFO workflow worker 启动 grpc=127.0.0.1:50071 workflow=t12show
+INFO: 2026/12/20 17:06:33 connecting work item listener stream
+2026/12/20 17:06:33 INFO BFF 监听 addr=:18163 stateStore=statestore workflowComponent=dapr
+INFO: 2026/12/20 17:06:33 starting background processor
+2026/12/20 17:06:34 INFO 启动自检通过 workflow=t12show probe=i3-probe app-id=t12show
+2026/12/20 17:06:34 INFO pubsub 投递地址 detail="sidecar 的 app-port=18163，与本实例一致"
+2026/12/20 17:09:25 WARN bff path=/api/artifacts/ad-evaluation role=BA err="请求不合法：评审判断不成立：核对项 \"ADR-003\" 不在固定清单里（EVAL_CHECK_UNKNOWN @ judgments[3].checkId）"
+2026/12/20 17:11:25 INFO 收尾中…
+INFO: 2026/12/20 17:11:25 stopping background processor: rpc error: code = Canceled desc = context canceled
+INFO: 2026/12/20 17:11:25 stopping background processor

@@ -1,0 +1,7 @@
+2026/12/20 17:11:27 INFO 平台员工模型后端 backend=cli model=claude-code
+2026/12/20 17:11:27 INFO workflow worker 启动 grpc=127.0.0.1:50071 workflow=t12show
+INFO: 2026/12/20 17:11:27 connecting work item listener stream
+2026/12/20 17:11:27 INFO BFF 监听 addr=:18163 stateStore=statestore workflowComponent=dapr
+INFO: 2026/12/20 17:11:27 starting background processor
+2026/12/20 17:11:28 INFO 启动自检通过 workflow=t12show probe=i3-probe app-id=t12show
+2026/12/20 17:11:29 INFO pubsub 投递地址 detail="sidecar 的 app-port=18163，与本实例一致"

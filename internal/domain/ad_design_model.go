@@ -555,9 +555,8 @@ type ADDesignBlocks struct {
 	// ATWaivers 是四类高风险检查的豁免说明（Gitee #IL48ZS T7）。
 	// 只由人写；AI 生成与接口提交都不填。omitempty：旧账本字节不变。
 	ATWaivers []ATWaiver `json:"atWaivers,omitempty"`
-	// Decisions 是设计决策记录（Gitee #IL48ZS T10）。只由架构师 Skill、
-	// 人工编辑与接口补丁写入；A–F 阶段提示词不提它（改提示词要换模板版本，
-	// 那是另一个话题）。omitempty：旧账本字节不变。
+	// Decisions 是设计决策记录（Gitee #IL48ZS T10）。由 F 阶段（整体收敛）按四类
+	// 覆盖缺口产出，也可由人工编辑与接口补丁写入；omitempty：旧账本字节不变。
 	Decisions []ADDecision `json:"decisions,omitempty"`
 }
 

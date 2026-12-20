@@ -1,0 +1,55 @@
+{
+  "request": {
+    "method": "PUT",
+    "path": "/api/artifacts/ad-structure?pbc=gs-park-core",
+    "bodySummary": {
+      "action": "confirm",
+      "expected": "1.0.1#0",
+      "structureKeys": [
+        "components",
+        "apis",
+        "events",
+        "confirmed",
+        "schemaVersion",
+        "requirements",
+        "actors",
+        "scenarios",
+        "businessRules",
+        "openQuestions",
+        "domains",
+        "subdomains",
+        "boundedContexts",
+        "contextMappings",
+        "pbcs",
+        "concepts",
+        "conceptRelations",
+        "aggregates",
+        "datastores",
+        "middleware",
+        "deployments",
+        "apiSpecs",
+        "eventSpecs",
+        "tables",
+        "indexes",
+        "migrations",
+        "systemSequences",
+        "pbcSequences",
+        "useCases",
+        "activityFlows",
+        "acceptanceScenarios",
+        "traceLinks"
+      ],
+      "note": "确认分阶段设计运行 adrun-bf606bae3e77 产出的结构化 AD 快照"
+    }
+  },
+  "status": 201,
+  "body": {
+    "artifact": "ad",
+    "confirmed": true,
+    "confirmedAt": "12-20 16:27",
+    "confirmedBy": "PA",
+    "etag": "1.0.2@db4dca6d95f6#1",
+    "version": "1.0.2"
+  },
+  "ms": 55
+}
