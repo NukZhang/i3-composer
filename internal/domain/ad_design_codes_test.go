@@ -300,6 +300,11 @@ func TestIssueCodeMatrix(t *testing.T) {
 		{name: "事件无生产者", code: CodeEventNoProducer, path: "eventSpecs[0]", issues: structure},
 		{name: "聚合缺根", code: CodeAggregateRootMissing, path: "aggregates[0]", issues: structure},
 		{name: "聚合根对不上", code: CodeAggregateRootUnknown, path: "aggregates[1].root", issues: structure},
+		{name: "聚合身份重复", code: CodeAggregateIdentityDuplicate, path: "aggregates[1].identity",
+			issues: ValidateADDesignModel(ADContract{SchemaVersion: 2, Aggregates: []ADAggregate{
+				{ID: "AGG-001", Name: "订单", Root: "订单", PBCID: "PBC-001", Identity: "order"},
+				{ID: "AGG-002", Name: "订单副本", Root: "订单副本", PBCID: "PBC-001", Identity: "order"},
+			}})},
 		{name: "表缺聚合", code: CodeTableAggregateMissing, path: "tables[0]", issues: structure},
 		{name: "关系缺端点", code: CodeRelationEndpointMissing, path: "contextMappings[0]", issues: structure},
 		{name: "PBC 没职责", code: CodePBCNoResponsibility, path: "pbcs[1]", issues: structure},

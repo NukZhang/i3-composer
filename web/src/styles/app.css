@@ -780,3 +780,16 @@ details.as-exp summary::marker{color:var(--tx-11)}
 .ov-unit-name{font-size:12.5px;font-weight:600;color:var(--tx-2b)}
 .ov-arts{display:flex;flex-wrap:wrap;gap:6px}
 .ov-art{gap:5px}
+
+
+/* 窄屏（Gitee #IL4IG5）：收起左右两栏，正文占满可用宽度；图内自带平移缩放，
+   抽屉保持顶层可关闭，避免 390×844 下 .stage 被两侧栏挤成 40px。 */
+@media (max-width: 820px){
+  .topbar{height:auto;min-height:48px;flex-wrap:wrap;padding:6px 8px;gap:6px}
+  .body{width:100%;max-width:100%}
+  .sidebar{display:none}
+  .rpane,.rpane.hide{display:none}
+  .stage{flex:1 1 100%;width:100%;max-width:100%;min-width:0;padding:10px 10px 56px}
+  .card{padding:10px}
+  .ad-drawer-mask{align-items:stretch}
+}

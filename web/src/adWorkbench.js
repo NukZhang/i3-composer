@@ -1,3 +1,5 @@
+import { deriveTableRelations } from './adPhysical.js';
+
 // 整体 AD 与 PBC AD 的展示层纯函数（Gitee #IL4HNO）。
 //
 // 所有判定读服务端视图（/api/projects/{id}/ad-overview 与 /api/artifacts/ad-design），
@@ -346,7 +348,11 @@ export function physicalModel(view, pbcId) {
     tables: tables.filter((t) => t.aggregateId === (a.id || '')),
   }));
   const orphan = tables.filter((t) => !t.aggregateId || !aggregates.some((a) => a.id === t.aggregateId));
-  return { aggregates, tables, byAggregate, orphan };
+  const designTables = listOf(view && view.design && view.design.tables);
+  const projectTables = listOf(view && view.project && view.project.projectTables);
+  const allTables = [...designTables, ...projectTables];
+  const relations = deriveTableRelations(tables, allTables);
+  return { aggregates, tables, byAggregate, orphan, relations };
 }
 
 export function apiList(view, pbcId, direction) {

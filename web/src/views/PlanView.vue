@@ -639,6 +639,7 @@ onUnmounted(stopAIPoll);
 
   <template v-else>
     <div v-if="isAD" class="ptabs ad-subtabs" data-testid="ad-unit-tabs">
+      <button type="button" class="btn small" data-testid="ad-back-overview" title="返回项目级整体 AD 视图（浏览器后退同样保留原视图）" @click="S.view = 'ad'">← 返回项目 AD</button>
       <div class="ptab" :class="{ on: adSub === 'pbc' }" data-testid="ad-unit-tab-pbc" @click="adSub = 'pbc'">PBC AD</div>
       <div class="ptab" :class="{ on: adSub === 'governance' }" data-testid="ad-unit-tab-governance" @click="adSub = 'governance'">治理（授权 / 评测 / 决策）</div>
       <div class="ptab" :class="{ on: adSub === 'doc' }" data-testid="ad-unit-tab-doc" @click="adSub = 'doc'">文档与版本</div>

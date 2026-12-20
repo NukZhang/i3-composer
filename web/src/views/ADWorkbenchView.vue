@@ -1,18 +1,19 @@
 <script setup>
-// 项目级整体 AD（Gitee #IL4HNO）：系统上下文 · AD。
+// 项目级整体 AD（Gitee #IL4HNO / #IL4IG5）：系统上下文 · AD。
 //
 // 与 BRD 总览同级挂在项目下（见 Sidebar 的导航模型，不新开顶层菜单）。
 // 数据全部来自 GET /api/projects/{id}/ad-overview：单元结构 / 草稿 / 分阶段设计快照，
 // 页面只按返回里的 PBC、依赖、概念、时序、检查展示；未登记就写「未登记 / 判不了」。
 import { computed, ref, watch } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
+import ADSystemGraph from '../components/ADSystemGraph.vue';
+import ADConceptGraph from '../components/ADConceptGraph.vue';
+import ADSequenceDiagram from '../components/ADSequenceDiagram.vue';
 import { S, refresh, currentProject, currentWorkspace } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
-import { conceptColorText } from '../adDesign.js';
 import {
   checkSeverityText,
-  listOf,
   overviewChecks,
   overviewConceptRelations,
   overviewConcepts,
@@ -22,6 +23,7 @@ import {
   overviewSummary,
   sourceText,
 } from '../adWorkbench.js';
+import { overviewSequenceModel } from '../adSequence.js';
 
 const proj = computed(() => currentProject());
 const ws = computed(() => currentWorkspace());
@@ -50,11 +52,15 @@ const checks = computed(() => overviewChecks(overview.value));
 const concepts = computed(() => overviewConcepts(overview.value));
 const relations = computed(() => overviewConceptRelations(overview.value));
 const sequences = computed(() => overviewSequences(overview.value));
+const diagnostics = computed(() => (overview.value && overview.value.diagnostics) || []);
+const subscriptions = computed(() => (overview.value && overview.value.eventSubscriptions) || []);
+const apiDeps = computed(() => graph.value.deps.filter((d) => d.kind !== 'event'));
 const activeSeq = computed(() => {
   const list = sequences.value;
   if (!list.length) return null;
   return list.find((s) => s.key === seqKey.value) || list[0];
 });
+const activeSeqModel = computed(() => (activeSeq.value ? overviewSequenceModel(activeSeq.value) : null));
 const blockingChecks = computed(() => checks.value.filter((c) => c.severity === 'block'));
 
 async function load() {
@@ -85,9 +91,13 @@ watch(sequences, (list) => {
   if (!list.some((s) => s.key === seqKey.value)) seqKey.value = list[0].key;
 }, { immediate: true });
 
-// 下钻到 PBC 的单元 AD：设置当前项目/单元并进入方案 · AD（默认 PBC AD 视图）。
+// 下钻到 PBC 的单元 AD：先压入当前整体 AD 的 URL 快照，浏览器后退可回到原视图；
+// 再设置当前项目/单元并进入方案 · AD（默认 PBC AD 视图）。
 function enterPBC(card) {
   if (!card || !card.unit) return;
+  if (typeof window !== 'undefined' && window.history) {
+    window.history.pushState(window.history.state, '', window.location.href);
+  }
   S.pbcId = card.unit;
   const u = S.units.find((x) => x.id === card.unit);
   if (u && u.proj) {
@@ -102,17 +112,13 @@ function enterPBC(card) {
 }
 
 function kindLabel(kind) {
-  return { api: '接口调用', event: '事件', depends_on: '声明依赖' }[kind] || kind || '依赖';
-}
-
-function seqName(seq, id) {
-  return (seq && seq.names && seq.names[id]) || id || '—';
+  return { api: '接口调用', event: '事件流向', depends_on: '声明依赖' }[kind] || kind || '依赖';
 }
 </script>
 
 <template>
   <PageHeader :title="title" :sub="stats.text + (proj ? ' · 汇总项目内 PBC 的结构化 AD、契约与设计检查' : '')">
-    <button class="btn small" @click="S.view = 'projects'"><span v-html="icon('box', 12)" /> 返回项目</button>
+    <button class="btn small" data-testid="ad-overview-back-projects" @click="S.view = 'projects'"><span v-html="icon('box', 12)" /> 返回项目</button>
     <button class="btn small" :disabled="loading" @click="load"><span v-html="icon('refresh', 12)" /> 刷新</button>
   </PageHeader>
 
@@ -154,125 +160,65 @@ function seqName(seq, id) {
           >{{ t.label }}<small v-if="t.key === 'check'"> {{ checks.length }}</small></button>
         </nav>
 
-        <!-- 系统上下文：端 / 外部系统 → PBC → 服务与资源 → PBC 间依赖 -->
+        <!-- 系统上下文：首屏是可缩放系统关系图；入口接口明细与依赖明细在展开/选择后查看 -->
         <section v-if="tab === 'arch'" class="ov-sec" data-testid="ad-overview-arch">
-          <div class="ov-zone" data-testid="ad-overview-endpoints">
-            <div class="ov-zone-h">端 / 外部系统（PBC 边界外）</div>
-            <div class="ov-ends">
-              <span v-for="ep in overview.endpoints || []" :key="'ep-' + ep" class="ov-end">{{ ep }}</span>
-              <span v-if="!(overview.endpoints || []).length" class="small muted">尚未登记端或外部系统</span>
-            </div>
-            <div class="ov-entry-list">
-              <div v-for="(e, i) in graph.entryEdges" :key="'entry-' + i" class="ov-entry" data-testid="ad-overview-entry-edge">
-                <span class="ov-end small" :class="{ 'ov-end-unregistered': e.unregisteredConsumer }">{{ e.endpoint }}</span>
-                <span v-if="e.unregisteredConsumer" class="tag t-warn" style="font-size: 9px">未登记消费方</span>
-                <span class="ov-arrow">→</span>
-                <b class="small">{{ e.providerName }}</b>
-                <span class="mono small muted">{{ e.method }} {{ e.path }}</span>
-              </div>
-              <div v-if="!graph.entryEdges.length" class="small muted">未登记入口关系（南北向接口的消费方）</div>
-            </div>
-          </div>
+          <ADSystemGraph
+            :graph="graph"
+            :endpoints="overview.endpoints || []"
+            @enter-pbc="enterPBC"
+          />
 
-          <div class="ov-pbc-grid" data-testid="ad-overview-pbcs">
-            <article
-              v-for="p in graph.pbcs"
-              :key="'pbc-' + p.key"
-              class="ov-pbc"
-              data-testid="ad-overview-pbc"
-              :data-pbc-key="p.key"
-              :data-unit="p.unit || ''"
-            >
-              <div class="row wrap" style="gap: 6px">
-                <b>{{ p.name || p.id || '未命名 PBC' }}</b>
-                <span class="tag t-gray" style="font-size: 9px">{{ sourceText(p.source) }}</span>
-                <span class="tag" :class="p.authorized ? 't-ok' : p.confirmed ? 't-info' : 't-warn'" style="font-size: 9px">
-                  {{ p.authorized ? '已授权' : p.confirmed ? '已确认未授权' : '草稿' }}
-                </span>
-              </div>
-              <div class="small muted" style="margin-top: 3px">{{ p.responsibility || '未登记职责' }}</div>
-              <div class="ov-unit-line small muted">
-                单元 {{ p.unitName || p.unit || '未绑定' }} · {{ p.version || '—' }}
-              </div>
-              <div class="ov-svc-list">
-                <span v-for="c in p.components || []" :key="'svc-' + (c.id || c.name)" class="ov-svc">
-                  ◇ {{ c.name || c.id }}
-                </span>
-                <span v-if="!(p.components || []).length" class="small muted">未登记服务组件</span>
-              </div>
-              <div class="ov-res-list">
-                <span v-for="d in p.datastores || []" :key="'ds-' + (d.id || d.name)" class="ov-res">▱ {{ d.name || d.id }}</span>
-                <span v-for="m in p.middleware || []" :key="'mw-' + (m.id || m.name)" class="ov-res">⇢ {{ m.name || m.id }}</span>
-                <span v-if="!(p.datastores || []).length && !(p.middleware || []).length" class="small muted">未登记数据与中间件</span>
-              </div>
-              <div class="small muted" style="margin-top: 4px">
-                聚合 {{ p.aggregateCount || 0 }} · 表 {{ p.tableCount || 0 }} · 接口 {{ p.apiCount || 0 }} · 事件 {{ p.eventCount || 0 }}
-              </div>
-              <button
-                type="button"
-                class="btn small"
-                style="margin-top: 6px"
-                :disabled="!p.unit"
-                :title="p.unit ? '打开该 PB C 的 PBC AD' : '没有对应交付单元，无法下钻'"
-                data-testid="ad-overview-enter-pbc"
-                @click="enterPBC(p)"
-              >进入 PBC AD ↘</button>
-              <div v-if="!p.unit" class="small muted">没有对应交付单元（判不了下钻目标）</div>
-            </article>
-            <div v-if="!graph.pbcs.length" class="small muted">未登记任何 PBC（判不了）</div>
+          <div v-if="diagnostics.length" class="ov-zone ov-diag" data-testid="ad-overview-diagnostics">
+            <div class="ov-zone-h">跨单元解析诊断（{{ diagnostics.length }}）</div>
+            <div v-for="(d, i) in diagnostics" :key="'diag-' + i" class="ov-dep" data-testid="ad-overview-diagnostic" :data-code="d.code">
+              <span class="tag t-warn" style="font-size: 9px">{{ d.code }}</span>
+              <span class="small" style="flex: 1">{{ d.text }}</span>
+              <span v-if="d.topic" class="mono small muted">{{ d.topic }}</span>
+            </div>
           </div>
 
           <div class="ov-zone" style="margin-top: 8px" data-testid="ad-overview-dependencies">
-            <div class="ov-zone-h">PBC 之间的关系（有向依赖）</div>
-            <div v-for="(d, i) in graph.deps" :key="'dep-' + i" class="ov-dep" data-testid="ad-overview-dependency" :data-kind="d.kind">
+            <div class="ov-zone-h">PBC 之间的关系（有向 · 调用方 → 提供方）</div>
+            <div v-for="(d, i) in apiDeps" :key="'dep-' + i" class="ov-dep" data-testid="ad-overview-dependency" :data-kind="d.kind" :data-from="d.fromKey" :data-to="d.toKey">
               <span class="tag t-gray" style="font-size: 9px">{{ kindLabel(d.kind) }}</span>
               <b class="small">{{ d.fromName }}</b>
               <span class="ov-arrow">→</span>
               <b class="small">{{ d.toName }}</b>
               <span class="mono small muted">{{ d.label }}</span>
             </div>
-            <div v-if="!graph.deps.length" class="small muted">
-              尚未登记 PBC 间依赖（东西向接口、跨 PBC 事件或 dependsOn）——判不了
+            <div v-if="!apiDeps.length" class="small muted">
+              尚未登记 PBC 间调用依赖（东西向接口或 dependsOn）——判不了
             </div>
           </div>
 
           <div class="ov-zone" style="margin-top: 8px" data-testid="ad-overview-event-flows">
-            <div class="ov-zone-h">跨域事件流向（{{ graph.flows.length }}）</div>
-            <div v-for="(f, i) in graph.flows" :key="'flow-' + i" class="ov-dep">
-              <span class="tag t-warn" style="font-size: 9px">事件</span>
+            <div class="ov-zone-h">跨域事件流向（{{ graph.flows.length }} 条有向事件流）</div>
+            <div v-for="(f, i) in graph.flows" :key="'flow-' + i" class="ov-dep" data-testid="ad-overview-dependency" :data-kind="'event'" :data-from="f.producerKey" :data-to="f.consumerKey" :data-event-flow="'1'">
+              <span class="tag t-warn" style="font-size: 9px">事件流向</span>
               <b class="small">{{ f.producerName }}</b>
               <span class="ov-arrow">→</span>
               <b class="small">{{ f.consumerName }}</b>
               <span class="mono small muted">{{ f.topic }}</span>
+              <span v-if="f.version" class="tag t-gray" style="font-size: 9px">v{{ f.version }}</span>
             </div>
             <div v-if="!graph.flows.length" class="small muted">尚未登记跨 PBC 事件订阅（判不了）</div>
+            <details v-if="subscriptions.length" class="ov-sub-details" data-testid="ad-overview-subscriptions">
+              <summary class="small muted">订阅依赖（{{ subscriptions.length }}：消费者 ← 生产者）</summary>
+              <div v-for="(s, i) in subscriptions" :key="'sub-' + i" class="ov-dep" data-testid="ad-overview-subscription" :data-topic="s.topic">
+                <span class="tag t-gray" style="font-size: 9px">订阅依赖</span>
+                <b class="small">{{ s.consumerName || s.consumerKey || '未解析消费方' }}</b>
+                <span class="ov-arrow">←</span>
+                <b class="small">{{ s.producerName || '未解析生产者' }}</b>
+                <span class="mono small muted">{{ s.topic }}</span>
+                <span v-if="!s.resolved" class="tag t-warn" style="font-size: 9px">{{ s.diagnostic || '未解析' }}</span>
+              </div>
+            </details>
           </div>
         </section>
 
-        <!-- 顶层概念模型 -->
+        <!-- 顶层概念模型：可点选关系图 -->
         <section v-else-if="tab === 'concept'" class="ov-sec" data-testid="ad-overview-concept">
-          <div class="ov-zone">
-            <div class="ov-zone-h">领域概念（{{ concepts.length }}）</div>
-            <div class="ov-concept-grid">
-              <div v-for="c in concepts" :key="'con-' + c.key" class="ov-concept" data-testid="ad-overview-concept-item">
-                <b class="small">{{ c.name || c.id }}</b>
-                <span class="tag" :class="c.color ? 't-info' : 't-gray'" style="font-size: 9px">{{ conceptColorText(c.color) }}</span>
-                <span class="small muted">{{ c.definition || '未登记定义' }}</span>
-                <span class="small muted">{{ c.unitName || c.unit || '系统' }}</span>
-              </div>
-              <div v-if="!concepts.length" class="small muted">这一版没有登记概念（判不了）</div>
-            </div>
-          </div>
-          <div class="ov-zone" style="margin-top: 8px" data-testid="ad-overview-concept-relations">
-            <div class="ov-zone-h">概念关系（{{ relations.length }}）</div>
-            <div v-for="r in relations" :key="'rel-' + (r.id || r.fromKey + r.toKey)" class="ov-dep">
-              <b class="small">{{ r.fromName || r.fromKey }}</b>
-              <span class="ov-arrow">—{{ r.kind || '关系' }}→</span>
-              <b class="small">{{ r.toName || r.toKey }}</b>
-              <span class="small muted">{{ r.unit || '系统' }}</span>
-            </div>
-            <div v-if="!relations.length" class="small muted">未登记概念关系（判不了）</div>
-          </div>
+          <ADConceptGraph :concepts="concepts" :relations="relations" />
         </section>
 
         <!-- 跨域业务时序 -->
@@ -288,6 +234,7 @@ function seqName(seq, id) {
                 type="button"
                 class="btn small"
                 :class="{ primary: activeSeq && activeSeq.key === s.key }"
+                data-testid="ad-overview-sequence-tab"
                 @click="seqKey = s.key"
               >{{ s.name || s.id }}</button>
             </div>
@@ -296,15 +243,7 @@ function seqName(seq, id) {
                 {{ activeSeq.name || activeSeq.id }} · {{ activeSeq.unitName || activeSeq.unit || '系统' }}
                 · {{ (activeSeq.messages || []).length }} 条消息
               </div>
-              <div v-for="(m, i) in activeSeq.messages || []" :key="'msg-' + (m.id || i)" class="ov-seq-row">
-                <span class="mono small muted">{{ i + 1 }}</span>
-                <b class="small">{{ seqName(activeSeq, m.from) }}</b>
-                <span class="ov-arrow">{{ m.kind === 'async' ? '⇠⇢ 异步' : '→ 同步' }}</span>
-                <b class="small">{{ seqName(activeSeq, m.to) }}</b>
-                <span class="mono small muted">{{ m.ref || '未登记契约引用' }}</span>
-                <span v-if="m.branch" class="tag t-gray" style="font-size: 9px">{{ m.branch }}</span>
-              </div>
-              <div v-if="!(activeSeq.messages || []).length" class="small muted">这条时序没有消息（判不了）</div>
+              <ADSequenceDiagram :model="activeSeqModel" />
             </div>
           </template>
         </section>
@@ -383,23 +322,14 @@ function seqName(seq, id) {
   background: var(--bg-inset);
   min-width: 0;
 }
+.ov-diag { margin-top: 8px; }
 .ov-zone-h {
   font-size: 11px;
   color: var(--tx-6);
   margin-bottom: 5px;
   font-weight: 600;
 }
-.ov-ends { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
-.ov-end {
-  border: 1px dashed var(--line-c);
-  border-radius: 6px;
-  padding: 3px 8px;
-  background: var(--bg-card);
-  font-size: 11.5px;
-}
-.ov-end-unregistered { border-style: dotted; color: var(--warn-2); }
-.ov-entry-list { display: flex; flex-direction: column; gap: 3px; }
-.ov-entry, .ov-dep, .ov-seq-row, .ov-check {
+.ov-dep, .ov-check {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -408,54 +338,13 @@ function seqName(seq, id) {
   border-top: 1px dashed var(--line-a);
   min-width: 0;
 }
-.ov-entry:first-child, .ov-dep:first-child { border-top: 0; }
+.ov-dep:first-child { border-top: 0; }
 .ov-arrow { color: var(--blue, var(--info)); font-size: 11.5px; }
-.ov-pbc-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 8px;
-  margin-top: 8px;
-}
-.ov-pbc {
-  border: 1px solid var(--line-c);
-  border-top: 3px solid var(--accent, #c45120);
-  border-radius: 8px;
-  padding: 9px 10px;
-  background: var(--bg-card);
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-.ov-unit-line { margin-top: 2px; }
-.ov-svc-list, .ov-res-list { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
-.ov-svc {
-  font-size: 11px;
-  padding: 2px 6px;
-  border-radius: 5px;
-  border: 1px solid var(--line-e);
-  background: var(--bg-inset);
-}
-.ov-res {
-  font-size: 11px;
-  padding: 2px 6px;
-  border-radius: 5px;
-  background: var(--bg-ok-soft3, var(--bg-inset));
-  color: var(--tx-4);
-}
-.ov-concept-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 6px;
-}
-.ov-concept {
-  border: 1px solid var(--line-e);
-  border-radius: 6px;
-  padding: 6px 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  background: var(--bg-card);
-  min-width: 0;
-}
+.ov-sub-details { margin-top: 6px; }
+.ov-sub-details summary { cursor: pointer; }
 .ov-check { align-items: baseline; }
+@media (max-width: 820px) {
+  .ad-overview { padding: 8px; }
+  .ov-zone { padding: 7px; }
+}
 </style>

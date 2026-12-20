@@ -594,6 +594,8 @@ const VIEW_ALIAS_MAP = {
   trace: 'trace',
   blueprint: 'blueprint',
   config: 'config',
+  // 项目级整体 AD（Gitee #IL4IG5）：?view=ad 必须保持 AD 视图，不能落到 plan/project。
+  ad: 'ad',
 };
 
 const URL_VIEW_MAP = {
@@ -615,6 +617,7 @@ const URL_VIEW_MAP = {
   trace: 'trace',
   blueprint: 'blueprint',
   config: 'config',
+  ad: 'ad',
 };
 
 export const VIEW_LABELS = {
@@ -637,6 +640,7 @@ export const VIEW_LABELS = {
   trace: '执行轨迹',
   blueprint: '蓝图',
   config: '配置',
+  ad: 'AD 架构设计',
 };
 
 const VALID_ARTIFACTS = new Set(['prd', 'ad', 'at', 'backlog']);

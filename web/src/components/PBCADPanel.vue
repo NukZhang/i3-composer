@@ -6,10 +6,12 @@
 // 视图与关系推导），页面只做摆图与抽屉；新增/编辑/删除走 PUT /api/artifacts/ad-structure
 // 的 action=update（块级补丁 / 条目级 $delete），每次保存落一版未确认草稿，
 // 授权清除与确认保护由服务端处理。
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { S, refresh, toast } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
+import ADSequenceDiagram from './ADSequenceDiagram.vue';
+import { pbcSequenceModel } from '../adSequence.js';
 import {
   authorizationSummary,
   coverageRows,
@@ -95,6 +97,20 @@ const rollbackChoices = computed(() => {
   }
   return [...seen.values()];
 });
+const project = computed(() => (view.value && view.value.project) || null);
+const localPbcKey = computed(() => {
+  const p = project.value;
+  if (!p || !p.pbcKeys) return '';
+  return p.pbcKeys[currentPbcID.value] || '';
+});
+const outboundApis = computed(() => (project.value && project.value.outboundApis) || []);
+const inboundApis = computed(() => (project.value && project.value.inboundApis) || []);
+const projectDiagnostics = computed(() => (project.value && project.value.diagnostics) || []);
+const outboundEventFlows = computed(() => {
+  const flows = (project.value && project.value.eventFlows) || [];
+  const key = localPbcKey.value;
+  return key ? flows.filter((f) => f.producerKey === key) : [];
+});
 const actions = computed(() => (view.value && view.value.actions) || {});
 const etag = computed(() => (view.value && view.value.etag) || '');
 const selectedApi = computed(() => {
@@ -109,6 +125,18 @@ const selectedSeq = computed(() => {
   const list = seqs.value.items;
   return list.find((s) => s.id === selSeqId.value) || list[0] || null;
 });
+const selectedSeqModel = computed(() => (selectedSeq.value ? pbcSequenceModel(selectedSeq.value, view.value, { names: seqNameMap() }) : null));
+const systemSeqs = computed(() => listOf(view.value && view.value.sequences && view.value.sequences.system));
+const selSysSeqId = ref('');
+const selectedSysSeq = computed(() => {
+  const list = systemSeqs.value;
+  return list.find((s) => s.id === selSysSeqId.value) || list[0] || null;
+});
+const selectedSysSeqModel = computed(() => (selectedSysSeq.value ? pbcSequenceModel(selectedSysSeq.value, view.value, { names: seqNameMap() }) : null));
+watch(systemSeqs, (list) => {
+  if (!list.length) { selSysSeqId.value = ''; return; }
+  if (!list.some((s) => s.id === selSysSeqId.value)) selSysSeqId.value = list[0].id || '';
+}, { immediate: true });
 
 function apiKey(a) {
   if (!a) return '';
@@ -166,6 +194,11 @@ watch(domainGraph, () => {
     if (!found) domainDetail.value = null;
   }
 });
+
+watch(() => [tab.value, physical.value.relations.length, Object.values(openPhysical.value).join(',')], () => {
+  if (tab.value === 'table') nextTick(computeErEdges);
+}, { immediate: true });
+watch(() => [props.unit, S.tick], () => { nextTick(resetErEls); }, { immediate: true });
 
 // ---------- 写操作（沿用既有授权/回退入口） ----------
 async function withWrite(label, fn) {
@@ -264,6 +297,9 @@ const FORMS = {
       { key: 'name', label: '聚合名称' },
       { key: 'root', label: '聚合根' },
       { key: 'contextId', label: '所属上下文 ID（可选）' },
+      { key: 'responsibility', label: '业务职责' },
+      { key: 'identity', label: '身份标识' },
+      { key: 'lifecycle', label: '生命周期' },
       { key: 'entities', label: '实体（JSON 数组）', json: true },
       { key: 'valueObjects', label: '值对象（JSON 数组）', json: true },
       { key: 'commands', label: '命令（JSON 数组）', json: true },
@@ -352,7 +388,13 @@ function openEdit(kind, item, opts = {}) {
     if (kind === 'table') {
       body.columns = listOf(item.columns).map((c) => ({ ...c }));
       body.indexes = listOf(item.indexes).map((x) => ({ ...x, columnsText: listOf(x.columns).join(',') }));
-      body.constraints = listOf(item.constraints).map((x) => ({ ...x }));
+      body.constraints = listOf(item.constraints).map((x) => ({
+        ...x,
+        columnsText: listOf(x.columns).join(','),
+        refTable: x.refTable || '',
+        refColumnsText: listOf(x.refColumns).join(','),
+        cardinality: x.cardinality || '',
+      }));
     }
   } else {
     body = defaultBody(kind);
@@ -401,8 +443,12 @@ function onKey(e) {
 }
 if (typeof window !== 'undefined') window.addEventListener('keydown', onKey);
 onBeforeUnmount(() => {
-  if (typeof window !== 'undefined') window.removeEventListener('keydown', onKey);
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', onKey);
+    window.removeEventListener('resize', onErResize);
+  }
 });
+if (typeof window !== 'undefined') window.addEventListener('resize', onErResize);
 
 function normalizeBody(kind, body) {
   const form = FORMS[kind];
@@ -442,6 +488,14 @@ function normalizeBody(kind, body) {
     out.constraints = listOf(body.constraints).map((x) => {
       const cons = { name: String(x.name || '').trim(), kind: String(x.kind || '').trim() };
       if (x.id) cons.id = x.id;
+      const cols = String(x.columnsText != null ? x.columnsText : listOf(x.columns).join(','))
+        .split(/[,，\s]+/).map((s) => s.trim()).filter(Boolean);
+      const refCols = String(x.refColumnsText != null ? x.refColumnsText : listOf(x.refColumns).join(','))
+        .split(/[,，\s]+/).map((s) => s.trim()).filter(Boolean);
+      if (cols.length) cons.columns = cols;
+      if (String(x.refTable || '').trim()) cons.refTable = String(x.refTable).trim();
+      if (refCols.length) cons.refColumns = refCols;
+      if (String(x.cardinality || '').trim()) cons.cardinality = String(x.cardinality).trim();
       return cons;
     });
   }
@@ -617,7 +671,8 @@ function buildDomainBoard(groups, edges) {
 }
 
 function togglePhysical(id) {
-  openPhysical.value = { ...openPhysical.value, [id]: !openPhysical.value[id] };
+  const cur = openPhysical.value[id] !== false;
+  openPhysical.value = { ...openPhysical.value, [id]: !cur };
 }
 function aggName(id) {
   const a = (physical.value.aggregates || []).find((x) => x.id === id);
@@ -627,18 +682,116 @@ function svcName(id) {
   const c = (arch.value.components || []).find((x) => x.id === id);
   return c ? c.name : id;
 }
-function seqParts(seq) {
-  const names = new Map();
+function seqNameMap() {
+  const names = {};
   const design = (view.value && view.value.design) || {};
   for (const list of [design.components, design.pbcs, design.actors, design.datastores, design.middleware, design.aggregates]) {
-    for (const x of listOf(list)) if (x.id) names.set(x.id, x.name || x.id);
+    for (const x of listOf(list)) if (x.id) names[x.id] = x.name || x.id;
   }
-  const out = [];
-  for (const m of listOf(seq && seq.messages)) {
-    for (const p of [m.from, m.to]) if (p && !out.includes(p)) out.push(p);
-  }
-  return { names, parts: out };
+  return names;
 }
+function actorName(id) {
+  const key = String(id || '').trim();
+  if (!key) return '';
+  const p = project.value;
+  if (p && p.actorNames && p.actorNames[key]) return p.actorNames[key];
+  const design = (view.value && view.value.design) || {};
+  for (const a of listOf(design.actors)) {
+    if (a && a.id === key && a.name) return a.name;
+  }
+  return key;
+}
+function consumerText(api) {
+  const ids = listOf(api && api.consumers).map((x) => String(x || '').trim()).filter(Boolean);
+  if (!ids.length) return '未登记';
+  return ids.map((id) => {
+    const name = actorName(id);
+    return name && name !== id ? `${name}（${id}）` : id;
+  }).join('、');
+}
+function subscriptionProducer(ev) {
+  const topic = String((ev && ev.topic) || '').trim();
+  const p = project.value;
+  if (!p) return null;
+  const key = localPbcKey.value;
+  const subs = listOf(p.subscriptions).filter((x) => x && x.topic === topic);
+  const match = subs.find((x) => x.resolved && (!key || !x.consumerKey || x.consumerKey === key))
+    || subs.find((x) => x.resolved)
+    || null;
+  if (match) return match;
+  const flow = listOf(p.eventFlows).find((f) => f && f.topic === topic && (!key || f.producerKey !== key));
+  if (flow) return { producerName: flow.producerName, producerKey: flow.producerKey, resolved: true };
+  return null;
+}
+function subscriptionProducerText(ev) {
+  const hit = subscriptionProducer(ev);
+  if (hit && hit.producerName) return hit.producerName;
+  return '未登记生产者（项目内无发布方）';
+}
+
+// ---------- 物理模型 ER 叠层：按当前渲染出的表卡片位置画边 ----------
+const erBoard = ref(null);
+const erTableEls = new Map();
+const erEdgePaths = ref([]);
+const erOverlay = reactive({ w: 0, h: 0 });
+function erKey(t) { return (t && (t.id || t.name)) || ''; }
+function setErTableRef(t, el) {
+  const key = erKey(t);
+  if (!key) return;
+  if (el) erTableEls.set(key, el);
+  else erTableEls.delete(key);
+}
+function resetErEls() { erTableEls.clear(); }
+function computeErEdges() {
+  const board = erBoard.value;
+  if (!board) { erEdgePaths.value = []; return; }
+  const br = board.getBoundingClientRect();
+  erOverlay.w = board.scrollWidth;
+  erOverlay.h = board.scrollHeight;
+  const paths = [];
+  for (const r of listOf(physical.value.relations)) {
+    if (!r || !r.verified) continue;
+    const fromEl = erTableEls.get(r.fromTableId || r.fromTable);
+    const toEl = erTableEls.get(r.toTableId || r.toTable);
+    if (!fromEl || !toEl) continue;
+    const a = fromEl.getBoundingClientRect();
+    const b = toEl.getBoundingClientRect();
+    const ax = a.left - br.left + board.scrollLeft;
+    const ay = a.top - br.top + board.scrollTop;
+    const bx = b.left - br.left + board.scrollLeft;
+    const by = b.top - br.top + board.scrollTop;
+    const acx = ax + a.width / 2;
+    const acy = ay + a.height / 2;
+    const bcx = bx + b.width / 2;
+    const bcy = by + b.height / 2;
+    const horizontal = Math.abs(bcx - acx) >= Math.abs(bcy - acy);
+    let sx, sy, tx, ty, d;
+    if (horizontal) {
+      const right = bcx >= acx;
+      sx = right ? ax + a.width : ax;
+      sy = acy;
+      tx = right ? bx : bx + b.width;
+      ty = bcy;
+      const mx = (sx + tx) / 2;
+      d = `M ${sx} ${sy} C ${mx} ${sy} ${mx} ${ty} ${tx} ${ty}`;
+    } else {
+      const down = bcy >= acy;
+      sx = acx;
+      sy = down ? ay + a.height : ay;
+      tx = bcx;
+      ty = down ? by : by + b.height;
+      const my = (sy + ty) / 2;
+      d = `M ${sx} ${sy} C ${sx} ${my} ${tx} ${my} ${tx} ${ty}`;
+    }
+    paths.push({
+      id: r.id, d, sx, sy, tx, ty, kind: r.kind, cardinality: r.cardinality,
+      fromTable: r.fromTable, toTable: r.toTable, fromColumn: r.fromColumn, toColumn: r.toColumn,
+      labelX: Math.round((sx + tx) / 2), labelY: Math.round((sy + ty) / 2) - 5,
+    });
+  }
+  erEdgePaths.value = paths;
+}
+function onErResize() { nextTick(computeErEdges); }
 </script>
 
 <template>
@@ -714,13 +867,13 @@ function seqParts(seq) {
                   <strong>{{ a.name || a.path }}</strong>
                   <small>{{ a.path }}</small>
                   <span>→ {{ a.providerComponentId ? svcName(a.providerComponentId) : (a.providerPbcId || currentPBC.name) }}</span>
-                  <small>调用方：{{ listOf(a.consumers).filter((c) => String(c || '').trim()).join('、') || '未登记' }}</small>
+                  <small data-testid="ad-arch-north-consumers">调用方：{{ consumerText(a) }}</small>
                 </button>
                 <div v-if="!arch.northSouth.length" class="topo-empty">尚未登记南北向接口</div>
               </div>
             </section>
             <section class="topo-zone east" data-testid="ad-arch-east">
-              <header><b>东西向依赖</b><small>服务 ↔ 服务 / PBC</small></header>
+              <header><b>东西向依赖</b><small>调用方 → 提供方（含项目内入站 / 出站）</small></header>
               <div class="topo-items">
                 <button
                   v-for="a in arch.eastWest"
@@ -736,19 +889,71 @@ function seqParts(seq) {
                   <span>{{ a.method }} {{ a.path }}</span>
                 </button>
                 <button
+                  v-for="(d, i) in outboundApis"
+                  :key="'outb-' + (d.apiId || d.label || i)"
+                  type="button"
+                  class="topo-card outbound"
+                  data-testid="ad-arch-outbound-api"
+                  :data-from="d.fromKey"
+                  :data-to="d.toKey"
+                  :data-path="d.path || ''"
+                  :title="'出站依赖：' + (d.fromName || '本 PBC') + ' → ' + (d.toName || '')"
+                >
+                  <i>出站 → {{ d.toName || d.toKey }}</i>
+                  <strong>{{ d.label || (d.method + ' ' + d.path) }}</strong>
+                  <small>{{ d.fromName || currentPBC.name }} → {{ d.toName || d.toKey }}</small>
+                  <span>{{ d.method }} {{ d.path }}</span>
+                </button>
+                <button
+                  v-for="(d, i) in inboundApis"
+                  :key="'inb-' + (d.apiId || d.label || i)"
+                  type="button"
+                  class="topo-card inbound"
+                  data-testid="ad-arch-inbound-api"
+                  :data-from="d.fromKey"
+                  :data-to="d.toKey"
+                  :data-path="d.path || ''"
+                  :title="'入站调用：' + (d.fromName || '') + ' → ' + (d.toName || '本 PBC')"
+                >
+                  <i>入站 ← {{ d.fromName || d.fromKey }}</i>
+                  <strong>{{ d.label || (d.method + ' ' + d.path) }}</strong>
+                  <small>{{ d.fromName || d.fromKey }} → {{ d.toName || currentPBC.name }}</small>
+                  <span>{{ d.method }} {{ d.path }}</span>
+                </button>
+                <button
                   v-for="e in arch.subscriptions"
                   :key="'sub-' + eventKey(e)"
                   type="button"
                   class="topo-card"
                   data-testid="ad-arch-east-sub"
+                  :data-topic="e.topic || ''"
+                  :data-producer="subscriptionProducerText(e)"
                   @click="focusEvent(e)"
                 >
                   <i>订阅</i>
                   <strong>{{ e.topic }}</strong>
-                  <small>来自 {{ e.producerPbcId || '未登记生产者' }} PBC</small>
+                  <small>来自 {{ subscriptionProducerText(e) }} PBC</small>
                   <span>→ 本 PBC 消费</span>
                 </button>
-                <div v-if="!arch.eastWest.length && !arch.subscriptions.length" class="topo-empty">尚未登记跨 PBC 调用或事件订阅</div>
+                <button
+                  v-for="(f, i) in outboundEventFlows"
+                  :key="'evout-' + i"
+                  type="button"
+                  class="topo-card"
+                  data-testid="ad-arch-event-outbound"
+                  :data-topic="f.topic || ''"
+                  :data-consumer="f.consumerKey || ''"
+                >
+                  <i>发布 → {{ f.consumerName || f.consumerKey }}</i>
+                  <strong>{{ f.topic }}</strong>
+                  <small>本 PBC → {{ f.consumerName || f.consumerKey }}</small>
+                  <span>异步事件流向</span>
+                </button>
+                <div v-if="!arch.eastWest.length && !arch.subscriptions.length && !outboundApis.length && !inboundApis.length && !outboundEventFlows.length" class="topo-empty">尚未登记跨 PBC 调用或事件订阅</div>
+                <div v-if="projectDiagnostics.length" class="topo-empty" data-testid="ad-arch-project-diagnostics">
+                  <span class="tag t-warn" style="font-size: 9px">诊断</span>
+                  <span v-for="(d, i) in projectDiagnostics" :key="'pd-' + i" class="small muted">{{ d.code }}：{{ d.text }}</span>
+                </div>
               </div>
             </section>
             <section class="topo-zone core" data-testid="ad-arch-core">
@@ -863,33 +1068,110 @@ function seqParts(seq) {
       <!-- 3. 物理模型 -->
       <section v-else-if="tab === 'table'" class="ad-sec" data-testid="ad-sec-table">
         <div class="row wrap" style="gap: 6px; margin-bottom: 6px">
-          <b class="small">物理模型 ER 图 · {{ physical.tables.length }} 张表</b>
+          <b class="small">物理模型 ER 图 · {{ physical.tables.length }} 张表 · {{ physical.relations.length }} 条关系</b>
           <span class="spacer" style="flex: 1" />
-          <span class="small muted">点击聚合标题扩表 · 点击表查看字段</span>
+          <span class="small muted">点击聚合标题扩表 · 点击表查看字段与编辑</span>
           <button type="button" class="btn tiny" :disabled="readonly" data-testid="ad-add-table" @click="openEdit('table', null)">＋ 新增表</button>
         </div>
         <div v-if="!physical.tables.length" class="small muted" data-testid="ad-physical-empty">未登记物理表（判不了）</div>
-        <div class="er-grid" data-testid="ad-physical-er">
+        <div class="er-relations" data-testid="ad-er-relations">
+          <div class="small muted" style="margin-bottom: 3px">ER 关系（按源表/列、目标表/列与约束证据核对；证据不足标「待补」，跨域标逻辑引用）</div>
           <div
-            v-for="grp in physical.byAggregate"
-            :key="'er-' + ((grp.aggregate || {}).id || '')"
-            class="er-group"
-            data-testid="ad-physical-aggregate"
-            :data-agg="(grp.aggregate || {}).id || ''"
+            v-for="r in physical.relations"
+            :key="'er-rel-' + (r.constraintId || r.id || r.constraintName)"
+            class="er-rel-row"
+            data-testid="ad-er-edge"
+            :data-kind="r.kind"
+            :data-verified="r.verified ? '1' : '0'"
+            :data-cardinality="r.cardinality"
+            :data-from-table="r.fromTable"
+            :data-from-column="r.fromColumn"
+            :data-to-table="r.toTable"
+            :data-to-column="r.toColumn"
           >
-            <button
-              type="button"
-              class="er-group-title"
-              :data-testid="'ad-physical-toggle-' + ((grp.aggregate || {}).id || '')"
-              @click="togglePhysical((grp.aggregate || {}).id || '')"
+            <b class="small">{{ r.fromTable || '待补' }}</b>
+            <span class="mono small">{{ r.fromColumn || '待补' }}</span>
+            <span class="ov-arrow">→</span>
+            <b class="small">{{ r.toTable || '待补' }}</b>
+            <span class="mono small">{{ r.toColumn || '待补' }}</span>
+            <span class="tag" :class="r.kind === 'foreign' ? 't-ok' : r.kind === 'logical' ? 't-info' : 't-warn'" style="font-size: 9px">
+              {{ r.kind === 'foreign' ? '外键' : r.kind === 'logical' ? '逻辑引用' : '待补' }}
+            </span>
+            <span class="tag t-gray" style="font-size: 9px" data-testid="ad-er-cardinality">{{ r.cardinality }}</span>
+            <span v-if="r.missing && r.missing.length" class="small muted">待补：{{ r.missing.join('；') }}</span>
+          </div>
+          <div v-if="!physical.relations.length" class="small muted">未登记外键约束或关系证据不足（待补）</div>
+        </div>
+        <div ref="erBoard" class="er-board" data-testid="ad-physical-board">
+          <svg v-if="erEdgePaths.length" class="er-overlay" :width="erOverlay.w" :height="erOverlay.h">
+            <defs>
+              <marker id="ad-er-tip" markerWidth="6" markerHeight="6" refX="5.6" refY="3" orient="auto">
+                <path fill="currentColor" d="M0 0L6 3L0 6Z" />
+              </marker>
+            </defs>
+            <g
+              v-for="e in erEdgePaths"
+              :key="'erp-' + e.id"
+              class="er-overlay-edge"
+              :class="e.kind"
+              data-testid="ad-er-edge-path"
+              :data-from-table="e.fromTable"
+              :data-from-column="e.fromColumn"
+              :data-to-table="e.toTable"
+              :data-to-column="e.toColumn"
+              :data-kind="e.kind"
+              :data-cardinality="e.cardinality"
             >
-              <strong>{{ (grp.aggregate || {}).name || (grp.aggregate || {}).id || '未命名聚合' }} 聚合</strong>
-              <small>{{ openPhysical[(grp.aggregate || {}).id || ''] === false ? '展开表' : '收起' }} · {{ grp.tables.length }} 张表</small>
-            </button>
-            <template v-if="openPhysical[(grp.aggregate || {}).id || ''] !== false">
+              <path :d="e.d" fill="none" :stroke-dasharray="e.kind === 'logical' ? '5 4' : null" marker-end="url(#ad-er-tip)" />
+              <text :x="e.labelX" :y="e.labelY" text-anchor="middle">{{ e.cardinality }}</text>
+            </g>
+          </svg>
+          <div class="er-grid" data-testid="ad-physical-er">
+            <div
+              v-for="grp in physical.byAggregate"
+              :key="'er-' + ((grp.aggregate || {}).id || '')"
+              class="er-group"
+              data-testid="ad-physical-aggregate"
+              :data-agg="(grp.aggregate || {}).id || ''"
+            >
               <button
-                v-for="t in grp.tables"
-                :key="'tbl-' + (t.id || t.name)"
+                type="button"
+                class="er-group-title"
+                :data-testid="'ad-physical-toggle-' + ((grp.aggregate || {}).id || '')"
+                @click="togglePhysical((grp.aggregate || {}).id || '')"
+              >
+                <strong>{{ (grp.aggregate || {}).name || (grp.aggregate || {}).id || '未命名聚合' }} 聚合</strong>
+                <small>{{ openPhysical[(grp.aggregate || {}).id || ''] === false ? '展开表' : '收起' }} · {{ grp.tables.length }} 张表</small>
+              </button>
+              <template v-if="openPhysical[(grp.aggregate || {}).id || ''] !== false">
+                <button
+                  v-for="t in grp.tables"
+                  :key="'tbl-' + (t.id || t.name)"
+                  :ref="(el) => setErTableRef(t, el)"
+                  type="button"
+                  class="er-table"
+                  data-testid="ad-physical-table"
+                  :data-table="t.id || ''"
+                  @click="openEdit('table', t)"
+                >
+                  <div class="er-table-h"><b>{{ t.name || t.id }}</b><small class="mono">{{ t.id }}</small></div>
+                  <div v-for="c in listOf(t.columns)" :key="'c-' + (c.id || c.name)" class="er-col mono">
+                    <span>{{ c.name }}</span><span>{{ c.type || '—' }}{{ c.primaryKey ? ' PK' : '' }}{{ c.nullable ? ' NULL' : '' }}</span>
+                  </div>
+                  <div v-if="!listOf(t.columns).length" class="small muted">未登记字段</div>
+                  <div v-if="listOf(t.indexes).length" class="small muted">索引：{{ listOf(t.indexes).map((x) => (x.name || '') + '(' + listOf(x.columns).join(',') + ')' + (x.unique ? ' UNIQUE' : '')).join('、') }}</div>
+                  <div v-if="listOf(t.constraints).length" class="small muted">约束：{{ listOf(t.constraints).map((x) => (x.kind || '') + ' ' + (x.name || '')).join('、') }}</div>
+                </button>
+                <div v-if="!grp.tables.length" class="small muted" style="padding: 4px">该聚合尚未映射表（点击新增表）</div>
+                <button v-if="!readonly" type="button" class="btn tiny" style="margin: 4px" @click="addTableForAggregate(grp.aggregate)">＋ 为此聚合新增表</button>
+              </template>
+            </div>
+            <div v-if="physical.orphan.length" class="er-group" data-testid="ad-physical-orphan">
+              <div class="er-group-title"><strong>未关联聚合的表</strong><small>{{ physical.orphan.length }} 张</small></div>
+              <button
+                v-for="t in physical.orphan"
+                :key="'ot-' + (t.id || t.name)"
+                :ref="(el) => setErTableRef(t, el)"
                 type="button"
                 class="er-table"
                 data-testid="ad-physical-table"
@@ -897,30 +1179,8 @@ function seqParts(seq) {
                 @click="openEdit('table', t)"
               >
                 <div class="er-table-h"><b>{{ t.name || t.id }}</b><small class="mono">{{ t.id }}</small></div>
-                <div v-for="c in listOf(t.columns)" :key="'c-' + (c.id || c.name)" class="er-col mono">
-                  <span>{{ c.name }}</span><span>{{ c.type || '—' }}{{ c.primaryKey ? ' PK' : '' }}{{ c.nullable ? ' NULL' : '' }}</span>
-                </div>
-                <div v-if="!listOf(t.columns).length" class="small muted">未登记字段</div>
-                <div v-if="listOf(t.indexes).length" class="small muted">索引：{{ listOf(t.indexes).map((x) => (x.name || '') + '(' + listOf(x.columns).join(',') + ')' + (x.unique ? ' UNIQUE' : '')).join('、') }}</div>
-                <div v-if="listOf(t.constraints).length" class="small muted">约束：{{ listOf(t.constraints).map((x) => (x.kind || '') + ' ' + (x.name || '')).join('、') }}</div>
               </button>
-              <div v-if="!grp.tables.length" class="small muted" style="padding: 4px">该聚合尚未映射表（点击新增表）</div>
-              <button v-if="!readonly" type="button" class="btn tiny" style="margin: 4px" @click="addTableForAggregate(grp.aggregate)">＋ 为此聚合新增表</button>
-            </template>
-          </div>
-          <div v-if="physical.orphan.length" class="er-group" data-testid="ad-physical-orphan">
-            <div class="er-group-title"><strong>未关联聚合的表</strong><small>{{ physical.orphan.length }} 张</small></div>
-            <button
-              v-for="t in physical.orphan"
-              :key="'ot-' + (t.id || t.name)"
-              type="button"
-              class="er-table"
-              data-testid="ad-physical-table"
-              :data-table="t.id || ''"
-              @click="openEdit('table', t)"
-            >
-              <div class="er-table-h"><b>{{ t.name || t.id }}</b><small class="mono">{{ t.id }}</small></div>
-            </button>
+            </div>
           </div>
         </div>
       </section>
@@ -1094,8 +1354,23 @@ function seqParts(seq) {
         </div>
       </section>
 
-      <!-- 7. 域内时序 -->
+      <!-- 7. 时序：系统层（端 → 服务 → 跨域）+ 域内层（服务 → 存储 / 消息） -->
       <section v-else-if="tab === 'sequence'" class="ad-sec" data-testid="ad-sec-sequence">
+        <div v-if="systemSeqs.length" class="ad-box" style="margin-bottom: 8px" data-testid="ad-pbc-system-sequence">
+          <div class="ad-box-h">系统层时序（{{ systemSeqs.length }}）· 端 / 外部系统 → 服务 → 跨域消息</div>
+          <div v-if="systemSeqs.length > 1" class="row wrap" style="gap: 6px; margin-bottom: 6px">
+            <button
+              v-for="s in systemSeqs"
+              :key="'sysseq-' + (s.id || s.name)"
+              type="button"
+              class="btn small"
+              :class="{ primary: selectedSysSeq && selectedSysSeq.id === s.id }"
+              data-testid="ad-pbc-system-sequence-tab"
+              @click="selSysSeqId = s.id || ''"
+            >{{ s.name || s.id }}</button>
+          </div>
+          <ADSequenceDiagram :model="selectedSysSeqModel" />
+        </div>
         <div v-if="!seqs.items.length" class="small muted" data-testid="ad-pbc-sequence-empty">未登记域内时序（判不了）</div>
         <template v-else>
           <div class="row wrap" style="gap: 6px; margin-bottom: 6px">
@@ -1111,20 +1386,7 @@ function seqParts(seq) {
           </div>
           <div v-if="selectedSeq" class="ad-box" data-testid="ad-pbc-sequence">
             <div class="ad-box-h">{{ selectedSeq.name || selectedSeq.id }} · {{ listOf(selectedSeq.messages).length }} 条消息</div>
-            <div class="seq-participants">
-              <span v-for="p in seqParts(selectedSeq).parts" :key="'sp-' + p" class="seq-part">
-                {{ seqParts(selectedSeq).names.get(p) || p }}
-              </span>
-            </div>
-            <div v-for="(m, i) in listOf(selectedSeq.messages)" :key="'sm-' + (m.id || i)" class="seq-row" data-testid="ad-pbc-sequence-row">
-              <span class="mono small muted">{{ i + 1 }}</span>
-              <b class="small">{{ seqParts(selectedSeq).names.get(m.from) || m.from || '—' }}</b>
-              <span class="seq-arrow" :class="m.kind === 'async' ? 'async' : 'sync'">{{ m.kind === 'async' ? '⇠⇢ 异步' : '→ 同步' }}</span>
-              <b class="small">{{ seqParts(selectedSeq).names.get(m.to) || m.to || '—' }}</b>
-              <span class="mono small muted">{{ m.ref || '未登记契约引用' }}</span>
-              <span v-if="m.branch" class="tag t-gray" style="font-size: 9px">分支 {{ m.branch }}</span>
-            </div>
-            <div v-if="!listOf(selectedSeq.messages).length" class="small muted">这条时序没有消息（判不了）</div>
+            <ADSequenceDiagram :model="selectedSeqModel" />
           </div>
         </template>
       </section>
@@ -1180,9 +1442,9 @@ function seqParts(seq) {
           <h5>领域对象定义</h5>
           <div class="small"><span class="muted">对象类型</span>：{{ domainDetail.kind === 'entity' ? '实体' : domainDetail.kind === 'value' ? '值对象' : domainDetail.kind === 'domainEvent' ? '领域事件' : domainDetail.kind === 'command' ? '命令' : domainDetail.kind }}</div>
           <div class="small"><span class="muted">名称 / 标识</span>：{{ (domainDetail.item && (domainDetail.item.name || domainDetail.item.id)) || '未登记' }}</div>
-          <div class="small"><span class="muted">领域职责</span>：未登记（契约无此字段）</div>
-          <div class="small"><span class="muted">身份标识</span>：{{ (domainDetail.item && domainDetail.item.id) || '未登记' }}</div>
-          <div class="small"><span class="muted">生命周期</span>：未登记（契约无此字段）</div>
+          <div class="small"><span class="muted">领域职责</span>：{{ (domainDetail.item && domainDetail.item.responsibility) || detailAggregate.responsibility || '未登记' }}</div>
+          <div class="small"><span class="muted">身份标识</span>：{{ (domainDetail.item && (domainDetail.item.identity || domainDetail.item.id)) || detailAggregate.identity || '未登记' }}</div>
+          <div class="small"><span class="muted">生命周期</span>：{{ (domainDetail.item && domainDetail.item.lifecycle) || detailAggregate.lifecycle || '未登记' }}</div>
           <template v-if="listOf(domainDetail.item && domainDetail.item.fields).length">
             <div class="small muted" style="margin-top: 4px">字段</div>
             <pre class="ad-pre">{{ listOf(domainDetail.item.fields).map((f) => (f.name || '') + (f.type ? ' ' + f.type : '') + (f.required ? ' *' : '')).join('\n') }}</pre>
@@ -1196,8 +1458,9 @@ function seqParts(seq) {
         </div>
         <div class="drawer-section">
           <h5>业务职责与规则</h5>
-          <div class="small"><span class="muted">领域职责</span>：未登记（契约无此字段）</div>
-          <div class="small"><span class="muted">身份 / 生命周期</span>：未登记（契约无此字段）</div>
+          <div class="small" data-testid="ad-aggregate-responsibility"><span class="muted">领域职责</span>：{{ detailAggregate.responsibility || '未登记' }}</div>
+          <div class="small" data-testid="ad-aggregate-identity"><span class="muted">身份标识</span>：{{ detailAggregate.identity || '未登记' }}</div>
+          <div class="small" data-testid="ad-aggregate-lifecycle"><span class="muted">生命周期</span>：{{ detailAggregate.lifecycle || '未登记' }}</div>
           <div class="small"><span class="muted">命令</span>：{{ listOf(detailAggregate.commands).map((c) => c.name || c.id).join('、') || '未登记' }}</div>
           <div class="small"><span class="muted">不变量</span>：{{ listOf(detailAggregate.invariants).map((i) => i.statement || i.id).join('；') || '未登记' }}</div>
           <div class="small"><span class="muted">状态机</span>：{{ listOf(detailAggregate.stateMachine).map((s) => (s.from || '?') + ' → ' + (s.to || '?') + (s.event ? '（' + s.event + '）' : '')).join('、') || '未登记' }}</div>
@@ -1308,11 +1571,15 @@ function seqParts(seq) {
               <div class="row" style="gap: 6px; margin-bottom: 4px">
                 <span class="small muted">约束</span>
                 <span class="spacer" style="flex: 1" />
-                <button type="button" class="btn tiny" @click="editDrawer.body.constraints.push({ name: '', kind: '' })">＋ 约束</button>
+                <button type="button" class="btn tiny" @click="editDrawer.body.constraints.push({ name: '', kind: '', columnsText: '', refTable: '', refColumnsText: '', cardinality: '' })">＋ 约束</button>
               </div>
               <div v-for="(x, i) in editDrawer.body.constraints" :key="'cons-' + i" class="col-row">
                 <input v-model="x.name" class="ad-input" placeholder="约束名" />
                 <input v-model="x.kind" class="ad-input" placeholder="类型，如 primary / unique / fk" />
+                <input v-model="x.columnsText" class="ad-input" placeholder="源列（逗号分隔）" data-testid="ad-table-cons-columns" />
+                <input v-model="x.refTable" class="ad-input" placeholder="目标表（外键）" data-testid="ad-table-cons-reftable" />
+                <input v-model="x.refColumnsText" class="ad-input" placeholder="目标列（逗号分隔）" data-testid="ad-table-cons-refcolumns" />
+                <input v-model="x.cardinality" class="ad-input" placeholder="基数，如 N:1" data-testid="ad-table-cons-cardinality" />
                 <button type="button" class="btn tiny danger" @click="editDrawer.body.constraints.splice(i, 1)">删除</button>
               </div>
             </div>
@@ -1457,7 +1724,15 @@ function seqParts(seq) {
 .ad-node.kind-value { border-style: dashed; }
 .ad-node:hover { outline: 2px solid var(--accent, #c45120); outline-offset: 1px; }
 .ad-edge-legend { margin-top: 4px; }
-.er-grid { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
+.er-relations { border: 1px solid var(--line-e); border-radius: 8px; padding: 7px 9px; background: var(--bg-inset); margin-bottom: 8px; }
+.er-rel-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 3px 0; border-top: 1px dashed var(--line-a); }
+.er-rel-row:first-of-type { border-top: 0; }
+.er-board { position: relative; }
+.er-overlay { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; z-index: 2; color: var(--info); }
+.er-overlay-edge path { stroke: var(--info); stroke-width: 1.4; }
+.er-overlay-edge.logical path { stroke: var(--purple); }
+.er-overlay-edge text { font-size: 9px; fill: var(--tx-6); paint-order: stroke; stroke: var(--bg-inset); stroke-width: 3px; }
+.er-grid { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; position: relative; z-index: 1; }
 .er-group {
   border: 1px solid var(--line-e); border-radius: 8px; background: var(--bg-inset);
   padding: 6px; min-width: 220px; flex: 1 1 280px;
@@ -1560,5 +1835,7 @@ function seqParts(seq) {
   .ad-catalog { grid-template-columns: 1fr; }
   .ad-directory { border-right: 0; border-bottom: 1px solid var(--line-e); }
   .ad-field { grid-template-columns: 1fr; }
+  .ad-drawer { width: 100vw; max-width: 100vw; border-left: 0; }
+  .er-board { overflow-x: auto; }
 }
 </style>

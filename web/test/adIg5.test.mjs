@@ -1,0 +1,262 @@
+// IL4IG5 图形视图与语义纯函数单测。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildSystemGraph,
+  graphEdgeAnchored,
+  groupSystemEdges,
+  pbcCardsIntersect,
+} from '../src/adOverviewGraph.js';
+import {
+  conceptGroupsOf,
+  layoutConceptGroup,
+  parseRelationKind,
+  conceptRelationsOf,
+} from '../src/adConceptGraph.js';
+import { deriveTableRelations } from '../src/adPhysical.js';
+import {
+  pbcSequenceModel,
+  overviewSequenceModel,
+  findMessageObject,
+  traceATsFor,
+  branchIsFailure,
+} from '../src/adSequence.js';
+
+function sampleOverview() {
+  return {
+    pbcs: [
+      { key: 'u1#PBC-001', name: '投放域', unit: 'u1', components: [{ id: 'CMP-001', name: '投放服务' }], datastores: [{ id: 'DST-001', name: '投放库' }], middleware: [{ id: 'MW-001', name: '事件总线' }] },
+      { key: 'u1#PBC-002', name: '交易域', unit: 'u1', components: [{ id: 'CMP-002', name: '订单服务' }, { id: 'CMP-003', name: '支付服务' }], datastores: [{ id: 'DST-002', name: '交易库' }], middleware: [] },
+      { key: 'u1#PBC-003', name: '履约域', unit: 'u1', components: [{ id: 'CMP-004', name: '履约服务' }], datastores: [], middleware: [] },
+    ],
+    entryEdges: [
+      { endpoint: '小程序', providerKey: 'u1#PBC-002', method: 'POST', path: '/orders', providerName: '交易域' },
+      { endpoint: '小程序', providerKey: 'u1#PBC-002', method: 'POST', path: '/refunds', providerName: '交易域' },
+      { endpoint: '平台管理端', providerKey: 'u1#PBC-001', method: 'POST', path: '/leads', providerName: '投放域' },
+    ],
+    deps: [
+      { kind: 'api', fromKey: 'u1#PBC-002', toKey: 'u1#PBC-001', label: 'GET /attribution/{id}' },
+      { kind: 'api', fromKey: 'u1#PBC-002', toKey: 'u1#PBC-001', label: 'GET /x' },
+      { kind: 'event', fromKey: 'u1#PBC-002', toKey: 'u1#PBC-003', label: 'trade.order.paid.v1' },
+    ],
+    flows: [
+      { topic: 'trade.order.paid.v1', producerKey: 'u1#PBC-002', consumerKey: 'u1#PBC-003' },
+      { topic: 'trade.promise.confirmed.v1', producerKey: 'u1#PBC-002', consumerKey: 'u1#PBC-003' },
+    ],
+  };
+}
+
+test('系统关系图：分组聚合入口/调用/事件，起终点锚定节点边界且节点不相交', () => {
+  const data = sampleOverview();
+  const groups = groupSystemEdges(data);
+  assert.equal(groups.entries.length, 2);
+  assert.equal(groups.apis.length, 1);
+  assert.equal(groups.apis[0].count, 2);
+  assert.equal(groups.events.length, 1);
+  assert.equal(groups.events[0].count, 2);
+
+  const layout = buildSystemGraph(data, { endpoints: ['小程序', '平台管理端'] });
+  assert.equal(layout.endpointNodes.length, 2);
+  assert.equal(layout.pbcNodes.length, 3);
+  // 五端/域位置：端在北、PBC 在南。
+  for (const ep of layout.endpointNodes) {
+    for (const p of layout.pbcNodes) {
+      assert.ok(ep.y + ep.h < p.y, '端应在 PBC 之上');
+    }
+  }
+  // PBC 卡片互不相交。
+  for (let i = 0; i < layout.pbcNodes.length; i++) {
+    for (let j = i + 1; j < layout.pbcNodes.length; j++) {
+      assert.equal(pbcCardsIntersect(layout.pbcNodes[i], layout.pbcNodes[j]), false, `卡片 ${i}/${j} 相交`);
+    }
+  }
+  // 域内服务独立节点、资源归本域。
+  const trade = layout.pbcNodes.find((n) => n.key === 'u1#PBC-002');
+  assert.equal(trade.services.length, 2);
+  assert.equal(trade.services[0].name, '订单服务');
+  assert.equal(trade.resources.length, 1);
+  const ads = layout.pbcNodes.find((n) => n.key === 'u1#PBC-001');
+  assert.equal(ads.resources.length, 2);
+
+  // 每条边两端都锚定对应节点矩形边界，且方向数据正确。
+  for (const e of layout.edges) {
+    assert.equal(graphEdgeAnchored(e, layout), true, `边未锚定：${e.id}`);
+  }
+  const api = layout.edges.find((e) => e.kind === 'api');
+  assert.equal(api.from, 'u1#PBC-002');
+  assert.equal(api.to, 'u1#PBC-001');
+  assert.equal(api.fromName, '交易域');
+  assert.equal(api.toName, '投放域');
+  const ev = layout.edges.find((e) => e.kind === 'event');
+  assert.equal(ev.from, 'u1#PBC-002');
+  assert.equal(ev.to, 'u1#PBC-003');
+  assert.equal(ev.labels.includes('trade.order.paid.v1'), true);
+  // 调用与事件边分属不同 kind/样式。
+  assert.notEqual(api.kind, ev.kind);
+  // 全部边数据都不穿卡片：边起点/终点在卡片外边界，入口边停留在两行之间。
+  for (const e of layout.edges) {
+    if (e.kind === 'entry') {
+      assert.ok(e.y1 < e.y2, '入口边应自上而下');
+    }
+  }
+});
+
+test('PBC 双向调用与多消费事件各自保留独立边', () => {
+  const data = {
+    pbcs: [{ key: 'a', name: '甲' }, { key: 'b', name: '乙' }],
+    entryEdges: [],
+    deps: [
+      { kind: 'api', fromKey: 'a', toKey: 'b', label: 'GET /b' },
+      { kind: 'api', fromKey: 'b', toKey: 'a', label: 'GET /a' },
+    ],
+    flows: [
+      { topic: 't1', producerKey: 'a', consumerKey: 'b' },
+      { topic: 't2', producerKey: 'b', consumerKey: 'a' },
+    ],
+  };
+  const groups = groupSystemEdges(data);
+  assert.equal(groups.apis.length, 2);
+  assert.equal(groups.events.length, 2);
+  const layout = buildSystemGraph(data);
+  assert.equal(layout.edges.filter((e) => e.kind === 'api').length, 2);
+  assert.equal(layout.edges.filter((e) => e.kind === 'event').length, 2);
+  // 正反方向的边分配不同泳道或不同端点，不叠成一条。
+  const apiEdges = layout.edges.filter((e) => e.kind === 'api');
+  assert.notEqual(apiEdges[0].d, apiEdges[1].d);
+  for (const e of layout.edges) assert.equal(graphEdgeAnchored(e, layout), true);
+});
+
+test('概念图：四色语义、限界上下文分区、关系名与基数拆分、关联对象可查', () => {
+  const concepts = [
+    { key: 'u#CON-1', id: 'CON-1', name: '客户', color: 'role', contextId: 'CTX-1', contextName: '交易上下文', unit: 'u', unitName: '交易域', definition: '客户定义' },
+    { key: 'u#CON-2', id: 'CON-2', name: '订单', color: 'moment_interval', contextId: 'CTX-1', contextName: '交易上下文', unit: 'u', unitName: '交易域' },
+    { key: 'u#CON-3', id: 'CON-3', name: '投放渠道', color: 'party_place_thing', contextId: 'CTX-2', contextName: '投放上下文', unit: 'u', unitName: '投放域' },
+  ];
+  const relations = [
+    { id: 'R1', fromKey: 'u#CON-1', toKey: 'u#CON-2', fromName: '客户', toName: '订单', kind: '提交 · 1:N' },
+    { id: 'R2', fromKey: 'u#CON-3', toKey: 'u#CON-1', fromName: '投放渠道', toName: '客户', kind: '获取 · N:M' },
+  ];
+  const parsed = parseRelationKind('提交 · 1:N');
+  assert.equal(parsed.name, '提交');
+  assert.equal(parsed.cardinality, '1:N');
+  assert.equal(parseRelationKind('处理').cardinality, '基数未登记');
+  const model = conceptGroupsOf(concepts, relations);
+  assert.equal(model.groups.length, 2);
+  const trade = model.groups.find((g) => g.contextName === '交易上下文');
+  assert.equal(trade.concepts.length, 2);
+  assert.equal(trade.colorCounts.role, 1);
+  assert.equal(trade.colorCounts.moment_interval, 1);
+  assert.equal(trade.internalRelations.length, 1);
+  assert.equal(trade.crossRelations.length, 1);
+  const layout = layoutConceptGroup(trade);
+  assert.equal(layout.nodes.length, 2);
+  assert.equal(layout.edges.length, 1);
+  assert.equal(layout.edges[0].cardinality, '1:N');
+  const related = conceptRelationsOf('u#CON-1', relations);
+  assert.equal(related.length, 2);
+  assert.ok(related.some((x) => x.otherName === '订单' && x.dir === 'out'));
+  assert.ok(related.some((x) => x.otherName === '投放渠道' && x.dir === 'in'));
+});
+
+test('物理模型 ER：核验列证据得到 sales_order_item.order_id → sales_order.id N:1，缺证据标待补，跨域标逻辑引用', () => {
+  const tables = [
+    {
+      id: 'TBL-1', name: 'sales_order', aggregateId: 'A1', columns: [
+        { id: 'c1', name: 'id', type: 'bigint', primaryKey: true },
+        { id: 'c2', name: 'customer_id', type: 'bigint' },
+      ], constraints: [{ id: 'pk1', name: 'pk_sales_order', kind: 'primary' }],
+    },
+    {
+      id: 'TBL-2', name: 'sales_order_item', aggregateId: 'A2', columns: [
+        { id: 'c3', name: 'id', type: 'bigint', primaryKey: true },
+        { id: 'c4', name: 'order_id', type: 'bigint' },
+      ],
+      constraints: [{ id: 'fk1', name: 'fk_sales_order_item__sales_order', kind: 'foreign' }],
+    },
+    {
+      id: 'TBL-3', name: 'lost_table', aggregateId: 'A2', columns: [{ id: 'c5', name: 'id', type: 'bigint', primaryKey: true }],
+      constraints: [{ id: 'fk2', name: 'fk_lost_table__ghost_table', kind: 'foreign' }],
+    },
+  ];
+  const rels = deriveTableRelations(tables);
+  const mo = rels.find((r) => r.fromTable === 'sales_order_item' && r.toTable === 'sales_order');
+  assert.ok(mo, JSON.stringify(rels));
+  assert.equal(mo.fromColumn, 'order_id');
+  assert.equal(mo.toColumn, 'id');
+  assert.equal(mo.kind, 'foreign');
+  assert.equal(mo.cardinality, 'N:1');
+  assert.equal(mo.verified, true);
+  const pending = rels.find((r) => r.fromTable === 'lost_table');
+  assert.ok(pending);
+  assert.equal(pending.kind, 'pending');
+  assert.equal(pending.cardinality, '待补');
+  assert.equal(pending.verified, false);
+  assert.ok(pending.missing.length > 0);
+  // 跨 PBC 表：标逻辑引用而不是跨库外键。
+  const otherPbcTables = [...tables, {
+    id: 'TBL-9', name: 'other_table', aggregateId: 'A9', columns: [{ id: 'c9', name: 'id', type: 'bigint', primaryKey: true }],
+  }];
+  const cross = deriveTableRelations([{
+    id: 'TBL-8', name: 'cross_ref', aggregateId: 'A8', columns: [
+      { id: 'c8', name: 'id', type: 'bigint', primaryKey: true },
+      { id: 'c9', name: 'other_table_id', type: 'bigint' },
+    ],
+    constraints: [{ id: 'fk8', name: 'fk_cross_ref__other_table', kind: 'foreign' }],
+  }], otherPbcTables);
+  assert.equal(cross[0].kind, 'logical');
+  assert.equal(cross[0].logical, true);
+  assert.equal(cross[0].verified, true);
+});
+
+test('时序图：同步/异步、失败分支、契约引用与可追溯 AT；缺映射提示不补造', () => {
+  const design = {
+    components: [{ id: 'CMP-1', name: '订单服务' }, { id: 'CMP-2', name: '支付服务' }],
+    actors: [{ id: 'ACT-1', name: '客户' }],
+    datastores: [{ id: 'DST-1', name: '交易库' }],
+    middleware: [{ id: 'MW-1', name: '事件总线' }],
+    apis: [{ id: 'API-1', name: '创建订单', method: 'POST', path: '/orders' }],
+    events: [{ id: 'EVT-1', name: '支付确认', topic: 'trade.payment.confirmed.v1' }],
+    acceptanceScenarios: [{ id: 'AT-201', name: '重复支付只记一次账' }, { id: 'AT-202', name: '超时拒绝' }],
+    traceLinks: [
+      { fromType: 'acceptanceScenario', fromId: 'AT-201', toType: 'api', toId: 'API-1' },
+      { fromType: 'acceptanceScenario', fromId: 'AT-202', toType: 'aggregate', toId: 'AGG-1' },
+      { fromType: 'event', fromId: 'EVT-1', toType: 'aggregate', toId: 'AGG-1' },
+    ],
+  };
+  const seq = {
+    id: 'PSEQ-1', name: '下单与支付', pbcId: 'PBC-1',
+    messages: [
+      { id: 'm1', from: 'ACT-1', to: 'CMP-1', kind: 'sync', ref: 'POST /orders' },
+      { id: 'm2', from: 'CMP-2', to: 'CMP-1', kind: 'async', ref: 'trade.payment.confirmed.v1' },
+      { id: 'm3', from: 'CMP-1', to: 'ACT-1', kind: 'sync', ref: 'POST /orders', branch: '保护分支 · 重复支付通知只记一次账' },
+      { id: 'm4', from: 'CMP-1', to: 'MW-1', kind: 'async', ref: 'unknown.event.v1' },
+    ],
+  };
+  const model = pbcSequenceModel(seq, { design });
+  assert.equal(model.participants.length, 4);
+  assert.equal(model.messages[0].fromName, '客户');
+  assert.equal(model.messages[0].toName, '订单服务');
+  assert.equal(model.messages[0].objectId, 'API-1');
+  assert.deepEqual(model.messages[0].ats.map((a) => a.id), ['AT-201']);
+  assert.equal(model.messages[1].objectType, 'event');
+  assert.equal(model.messages[1].kind, 'async');
+  assert.deepEqual(model.messages[1].ats.map((a) => a.id), ['AT-202'], '事件应沿 event→aggregate 找到 AT');
+  assert.equal(model.messages[2].failureBranch, true);
+  assert.equal(branchIsFailure('保护分支 · 重复支付通知只记一次账'), true);
+  assert.equal(branchIsFailure('成功'), false);
+  assert.equal(model.messages[3].missing, true);
+  assert.equal(model.messages[3].ats.length, 0);
+  assert.match(model.messages[3].missingReason, /找不到引用/);
+  assert.equal(model.missingCount, 1);
+  // 整体 AD 服务端详情渲染为同一模型。
+  const ovModel = overviewSequenceModel({
+    names: { ACT: '客户', SVC: '订单服务' },
+    messages: [{ id: 'm1', from: 'ACT', to: 'SVC', kind: 'sync', ref: 'POST /orders', branch: '拒绝' }],
+    details: [{ index: 0, messageId: 'm1', ref: 'POST /orders', objectType: 'api', objectId: 'API-1', objectName: '创建订单', ats: [{ id: 'AT-1', name: '创建订单' }] }],
+  });
+  assert.equal(ovModel.messages[0].fromName, '客户');
+  assert.equal(ovModel.messages[0].failureBranch, true);
+  assert.equal(ovModel.messages[0].ats[0].id, 'AT-1');
+  assert.equal(findMessageObject(design, 'nope').missing, true);
+  assert.equal(traceATsFor(design, 'api', 'API-1')[0].id, 'AT-201');
+});

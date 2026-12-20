@@ -50,23 +50,24 @@ type DesignIssue struct {
 
 // 稳定 issue code。新增规则在这里加一行，别在调用处写字面量。
 const (
-	CodeSchemaVersionUnsupported = "SCHEMA_VERSION_UNSUPPORTED"
-	CodeIDMissing                = "ID_MISSING"
-	CodeIDDuplicate              = "ID_DUPLICATE"
-	CodeIDMalformed              = "ID_MALFORMED"
-	CodeRefTargetMissing         = "REF_TARGET_MISSING"
-	CodePBCResourceNoOwner       = "PBC_RESOURCE_NO_OWNER"
-	CodeAPIDirectionConflict     = "API_DIRECTION_CONFLICT"
-	CodeEventNoProducer          = "EVENT_NO_PRODUCER"
-	CodeAggregateRootMissing     = "AGGREGATE_ROOT_MISSING"
-	CodeAggregateRootUnknown     = "AGGREGATE_ROOT_UNKNOWN"
-	CodeTableAggregateMissing    = "TABLE_AGGREGATE_MISSING"
-	CodeRelationEndpointMissing  = "RELATION_ENDPOINT_MISSING"
-	CodePBCNoResponsibility      = "PBC_NO_RESPONSIBILITY"
-	CodeConceptColorUnknown      = "CONCEPT_COLOR_UNKNOWN"
-	CodeIndexColumnUnknown       = "INDEX_COLUMN_UNKNOWN"
-	CodeSequenceRefUnknown       = "SEQUENCE_REF_UNKNOWN"
-	CodeOpenQuestionBlocks       = "OPEN_QUESTION_BLOCKS_AUTHORIZATION"
+	CodeSchemaVersionUnsupported   = "SCHEMA_VERSION_UNSUPPORTED"
+	CodeIDMissing                  = "ID_MISSING"
+	CodeIDDuplicate                = "ID_DUPLICATE"
+	CodeIDMalformed                = "ID_MALFORMED"
+	CodeRefTargetMissing           = "REF_TARGET_MISSING"
+	CodePBCResourceNoOwner         = "PBC_RESOURCE_NO_OWNER"
+	CodeAPIDirectionConflict       = "API_DIRECTION_CONFLICT"
+	CodeEventNoProducer            = "EVENT_NO_PRODUCER"
+	CodeAggregateRootMissing       = "AGGREGATE_ROOT_MISSING"
+	CodeAggregateRootUnknown       = "AGGREGATE_ROOT_UNKNOWN"
+	CodeAggregateIdentityDuplicate = "AGGREGATE_IDENTITY_DUPLICATE"
+	CodeTableAggregateMissing      = "TABLE_AGGREGATE_MISSING"
+	CodeRelationEndpointMissing    = "RELATION_ENDPOINT_MISSING"
+	CodePBCNoResponsibility        = "PBC_NO_RESPONSIBILITY"
+	CodeConceptColorUnknown        = "CONCEPT_COLOR_UNKNOWN"
+	CodeIndexColumnUnknown         = "INDEX_COLUMN_UNKNOWN"
+	CodeSequenceRefUnknown         = "SEQUENCE_REF_UNKNOWN"
+	CodeOpenQuestionBlocks         = "OPEN_QUESTION_BLOCKS_AUTHORIZATION"
 )
 
 // designCollector 收集诊断，顺便维持「同一规则同一路径只报一次」。
@@ -273,12 +274,23 @@ func ValidateADDesignModel(c ADContract) []DesignIssue {
 
 	// ---------- 聚合（含聚合下的实体/值对象/命令/不变量/状态机/领域服务/领域事件） ----------
 	entityNames := map[int]map[string]bool{}
+	aggregateIdentities := map[string]string{}
 	for i, a := range c.Aggregates {
 		p := fmt.Sprintf("aggregates[%d]", i)
 		d.validateID(p, a.ID)
 		noteID(a.ID, p)
 		ref(p, "pbcId", a.PBCID, "聚合必须归属到已登记的 PBC")
 		ref(p, "contextId", a.ContextID, "聚合必须归属到已登记的上下文")
+		// 业务身份是跨聚合对齐业务对象的主键；同一个身份挂在两个聚合上不能静默成立。
+		if identity := strings.TrimSpace(a.Identity); identity != "" {
+			if prev, ok := aggregateIdentities[identity]; ok {
+				d.add(ADSeverityWarn, CodeAggregateIdentityDuplicate, p+".identity",
+					fmt.Sprintf("%s 的身份标识 %q 与 %s 重复", p, identity, prev),
+					"同一个业务身份只能由一个聚合负责；不同聚合应使用可区分的身份标识")
+			} else {
+				aggregateIdentities[identity] = p
+			}
+		}
 
 		// 聚合根：没有根就没有一致性边界，这是阻断；根写了但与聚合内实体对不上只是警告。
 		root := strings.TrimSpace(a.Root)

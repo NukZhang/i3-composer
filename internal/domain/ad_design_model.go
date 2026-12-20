@@ -227,11 +227,16 @@ type ADConceptRelation struct {
 // 这些都在聚合下，因为共享同一个一致性边界；拆成顶层平铺会让人以为一个命令
 // 可以随便跨两个聚合改数据。
 type ADAggregate struct {
-	ID             string              `json:"id,omitempty"`
-	Name           string              `json:"name,omitempty"`
-	Root           string              `json:"root,omitempty"`
-	PBCID          string              `json:"pbcId,omitempty"`
-	ContextID      string              `json:"contextId,omitempty"`
+	ID        string `json:"id,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Root      string `json:"root,omitempty"`
+	PBCID     string `json:"pbcId,omitempty"`
+	ContextID string `json:"contextId,omitempty"`
+	// Responsibility / Identity / Lifecycle 是业务职责、身份标识与生命周期（Gitee #IL4IG5）。
+	// 聚合与实体都能真正写、改、校验与展示，不再固定显示「契约无此字段」。
+	Responsibility string              `json:"responsibility,omitempty"`
+	Identity       string              `json:"identity,omitempty"`
+	Lifecycle      string              `json:"lifecycle,omitempty"`
 	Entities       []ADAggregateEntity `json:"entities,omitempty"`
 	ValueObjects   []ADValueObject     `json:"valueObjects,omitempty"`
 	Commands       []ADCommand         `json:"commands,omitempty"`
@@ -244,17 +249,23 @@ type ADAggregate struct {
 
 // ADAggregateEntity 是聚合内的实体。
 type ADAggregateEntity struct {
-	ID     string    `json:"id,omitempty"`
-	Name   string    `json:"name,omitempty"`
-	Fields []ADField `json:"fields,omitempty"`
+	ID             string    `json:"id,omitempty"`
+	Name           string    `json:"name,omitempty"`
+	Responsibility string    `json:"responsibility,omitempty"`
+	Identity       string    `json:"identity,omitempty"`
+	Lifecycle      string    `json:"lifecycle,omitempty"`
+	Fields         []ADField `json:"fields,omitempty"`
 	ADMeta
 }
 
 // ADValueObject 是值对象。既可作为聚合内成员，也可顶层声明复用。
 type ADValueObject struct {
-	ID     string    `json:"id,omitempty"`
-	Name   string    `json:"name,omitempty"`
-	Fields []ADField `json:"fields,omitempty"`
+	ID             string    `json:"id,omitempty"`
+	Name           string    `json:"name,omitempty"`
+	Responsibility string    `json:"responsibility,omitempty"`
+	Identity       string    `json:"identity,omitempty"`
+	Lifecycle      string    `json:"lifecycle,omitempty"`
+	Fields         []ADField `json:"fields,omitempty"`
 	ADMeta
 }
 
@@ -402,6 +413,12 @@ type ADConstraint struct {
 	ID   string `json:"id,omitempty"`
 	Name string `json:"name,omitempty"`
 	Kind string `json:"kind,omitempty"`
+	// Columns / RefTable / RefColumns / Cardinality 是外键关系的可维护形状（Gitee #IL4IG5）：
+	// 源列、目标表、目标列与基数。缺字段时页面只按表结构证据推导，推不出就标「待补」。
+	Columns     []string `json:"columns,omitempty"`
+	RefTable    string   `json:"refTable,omitempty"`
+	RefColumns  []string `json:"refColumns,omitempty"`
+	Cardinality string   `json:"cardinality,omitempty"`
 	ADMeta
 }
 

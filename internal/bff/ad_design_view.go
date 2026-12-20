@@ -36,6 +36,9 @@ type adDesignView struct {
 	ETag string `json:"etag"`
 	// Blueprint 沿用结构视图同一份依赖核对结论：设计视图与结构化区块说同一句话。
 	Blueprint adDependencyCheck `json:"blueprint"`
+	// Project 是同一项目内其它单元解析出的上下游上下文（Gitee #IL4IG5）：
+	// 出站/入站接口、跨单元事件生产者、actor 名称与未解析诊断。无项目归属时省略。
+	Project *domain.ADUnitProjectContext `json:"project,omitempty"`
 }
 
 // adDesignWorkbenchView 是 GET /api/artifacts/ad-design：这一版 AD 的设计视图。
@@ -79,12 +82,25 @@ func (s *Server) adDesignWorkbenchView(w http.ResponseWriter, r *http.Request, c
 	if err != nil {
 		return err
 	}
+	var projectCtx *domain.ADUnitProjectContext
+	if proj, err := s.adUnitProject(r.Context(), c.PBC); err != nil {
+		return err
+	} else if proj != "" {
+		ov, _, err := s.buildADProjectOverview(r, proj)
+		if err != nil {
+			return err
+		}
+		ctx := domain.BuildADUnitProjectContext(ov, c.PBC)
+		ctx.Project = proj
+		projectCtx = &ctx
+	}
 	out := adDesignView{
 		ADDesignWorkbenchView: view,
 		Unit:                  c.PBC,
 		Actions:               domain.ADDesignActionsFor(view, c.can(ActAcceptProto)),
 		ETag:                  adStructureETag(ver, av.Writes()),
 		Blueprint:             check,
+		Project:               projectCtx,
 	}
 	writeJSON(w, http.StatusOK, out)
 	return nil

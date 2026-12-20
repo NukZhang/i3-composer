@@ -1,0 +1,146 @@
+{
+  "project": "p0c84",
+  "beforeDedup": {
+    "dependencies": 29,
+    "apiDependencies": 7,
+    "eventDependencies": 22,
+    "eventFlows": 11,
+    "note": "基线把每条订阅依赖再记一条反向「事件」边（11 组正反同类记录）"
+  },
+  "afterDedup": {
+    "dependencies": 18,
+    "apiDependencies": 7,
+    "eventDependencies": 11,
+    "eventFlows": 11,
+    "eventSubscriptions": 11,
+    "diagnostics": 0
+  },
+  "tradeOutbound": [
+    "/attribution/{id}",
+    "/benefits/redeem",
+    "/inventory/reserve",
+    "/inventory/{sku}"
+  ],
+  "endpoints": [
+    "企微侧边栏",
+    "外部支付渠道",
+    "小程序",
+    "平台管理端",
+    "店务系统"
+  ],
+  "leadSubscription": {
+    "topic": "lead.captured.v1",
+    "consumerKey": "md20-trade#PBC-002",
+    "consumerId": "md20-trade#PBC-002",
+    "consumerName": "交易域",
+    "producerKey": "md20-ads#PBC-001",
+    "producerId": "PBC-001",
+    "producerName": "投放域",
+    "unit": "md20-trade",
+    "sourceUnit": "md20-trade",
+    "targetUnit": "md20-ads",
+    "eventId": "EVT-101",
+    "resolved": true
+  },
+  "topics": {
+    "md20-ads#PBC-001→md20-trade#PBC-002 ads.identity.resolved.v1": {
+      "topic": "ads.identity.resolved.v1",
+      "afterFlow": "投放域 → 交易域",
+      "afterKind": "eventFlow",
+      "beforeSubscriptionDependency": "交易域 → 投放域",
+      "subscriptions": [
+        "交易域 ← 投放域"
+      ]
+    },
+    "md20-fulfill#PBC-003→md20-member#PBC-004 fulfill.follow.up.resolved.v1": {
+      "topic": "fulfill.follow.up.resolved.v1",
+      "afterFlow": "履约域 → 会员域",
+      "afterKind": "eventFlow",
+      "beforeSubscriptionDependency": "会员域 → 履约域",
+      "subscriptions": [
+        "会员域 ← 履约域"
+      ]
+    },
+    "md20-fulfill#PBC-003→md20-member#PBC-004 fulfillment.service.completed.v1": {
+      "topic": "fulfillment.service.completed.v1",
+      "afterFlow": "履约域 → 会员域",
+      "afterKind": "eventFlow",
+      "beforeSubscriptionDependency": "会员域 → 履约域",
+      "subscriptions": [
+        "会员域 ← 履约域"
+      ]
+    },
+    "md20-fulfill#PBC-003→md20-org#PBC-005 fulfillment.service.completed.v1": {
+      "topic": "fulfillment.service.completed.v1",
+      "afterFlow": "履约域 → 供应链域",
+      "afterKind": "eventFlow",
+      "beforeSubscriptionDependency": "供应链域 → 履约域",
+      "subscriptions": [
+        "供应链域 ← 履约域"
+      ]
+    },
+    "md20-ads#PBC-001→md20-trade#PBC-002 lead.captured.v1": {
+      "topic": "lead.captured.v1",
+      "afterFlow": "投放域 → 交易域",
+      "afterKind": "eventFlow",
+      "beforeSubscriptionDependency": "交易域 → 投放域",
+      "subscriptions": [
+        "交易域 ← 投放域"
+      ]
+    },
+    "md20-member#PBC-004→md20-trade#PBC-002 member.benefit.redeemed.v1": {
+      "topic": "member.benefit.redeemed.v1",
+      "afterFlow": "会员域 → 交易域",
+      "afterKind": "eventFlow",
+      "beforeSubscriptionDependency": "交易域 → 会员域",
+      "subscriptions": [
+        "交易域 ← 会员域"
+      ]
+    },
+    "md20-member#PBC-004→md20-ads#PBC-001 member.review.approved.v1": {
+      "topic": "member.review.approved.v1",
+      "afterFlow": "会员域 → 投放域",
+      "afterKind": "eventFlow",
+      "beforeSubscriptionDependency": "投放域 → 会员域",
+      "subscriptions": [
+        "投放域 ← 会员域"
+      ]
+    },
+    "md20-org#PBC-005→md20-trade#PBC-002 org.inventory.reserved.v1": {
+      "topic": "org.inventory.reserved.v1",
+      "afterFlow": "供应链域 → 交易域",
+      "afterKind": "eventFlow",
+      "beforeSubscriptionDependency": "交易域 → 供应链域",
+      "subscriptions": [
+        "交易域 ← 供应链域"
+      ]
+    },
+    "md20-org#PBC-005→md20-trade#PBC-002 supply-chain.inventory.changed.v1": {
+      "topic": "supply-chain.inventory.changed.v1",
+      "afterFlow": "供应链域 → 交易域",
+      "afterKind": "eventFlow",
+      "beforeSubscriptionDependency": "交易域 → 供应链域",
+      "subscriptions": [
+        "交易域 ← 供应链域"
+      ]
+    },
+    "md20-trade#PBC-002→md20-fulfill#PBC-003 trade.order.paid.v1": {
+      "topic": "trade.order.paid.v1",
+      "afterFlow": "交易域 → 履约域",
+      "afterKind": "eventFlow",
+      "beforeSubscriptionDependency": "履约域 → 交易域",
+      "subscriptions": [
+        "履约域 ← 交易域"
+      ]
+    },
+    "md20-trade#PBC-002→md20-fulfill#PBC-003 trade.promise.confirmed.v1": {
+      "topic": "trade.promise.confirmed.v1",
+      "afterFlow": "交易域 → 履约域",
+      "afterKind": "eventFlow",
+      "beforeSubscriptionDependency": "履约域 → 交易域",
+      "subscriptions": [
+        "履约域 ← 交易域"
+      ]
+    }
+  }
+}
