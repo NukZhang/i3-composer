@@ -42,7 +42,7 @@ examples/contract-min.json  最小可用输出示例（结构通过 schema 与�
 
 | 项 | 值 | 来源 |
 |---|---|---|
-| Skill 版本 | `1.0.1` | `VERSION` / `domain.ArchitectSkillVersion` |
+| Skill 版本 | `1.0.2` | `VERSION` / `domain.ArchitectSkillVersion` |
 | 规范版本 | `ad-spec-2026-12-1` | `ADDesignSpecVersion` |
 | Schema 版本 | `2` | `ADContractSchemaVersion` |
 
@@ -66,9 +66,10 @@ examples/contract-min.json  最小可用输出示例（结构通过 schema 与�
   v1 golden 盯着）。
 - BFF 受理接口的回执也带 `skillVersion` / `skillDigest`，人不必等第一个 Activity。
 
-**技能不参与 A–F 的块集合**：决策记录不是任何阶段的允许块，提示词里也不提它。原因：
-改阶段语义必须换 `ADStagePromptVersion*`，那是另一个话题；P9 只补「工作法的说明与记录方式」，
-不动生成流程本身。
+**F 阶段产出决策记录（返工轮调整）**：`decisions` 现在属于 F（整体收敛）的允许块且为必产块，
+提示词与输出字段契约包含 `ADDecision`/`ADDecisionOption`；F 阶段把四类覆盖缺口提升为 block，
+由有界修正轮补齐，合并按 ID 合并、不丢已有决策。A–E 仍不写决策；当时「技能不参与 A–F」
+的取舍记录保留在本节历史说明中。
 
 ## 3. T10：决策记录进契约
 
@@ -142,6 +143,7 @@ examples/contract-min.json  最小可用输出示例（结构通过 schema 与�
 - 覆盖缺口回答「有没有写决策」，不回答「决策对不对」。把它当阻断，等于要求每份契约
   先补齐十条 ADR 才能确认——存量单元会全部确认不了，而它们本来就没有决策记录。
 - 阶段生成（A–F）会反复重跑：模型一旦没写决策就被阻断，修正轮次会被耗在「凑一条决策」
+  （返工轮起 F 阶段专门把决策覆盖作为必产与阻断项，见上文与 `docs/ad-design-staged-generation.md`）
   上，和 P7 里 AT 高风险场景的处理是同一个道理（判据不能当提示词用）。
 - 真要卡「关键决策必须先有记录」，那是发布编排（P10/P11）的口径：那里可以按单元类型
   与风险等级决定是否把覆盖缺口升级为阻断。本阶段只保证诊断看得见、结构问题拦得住。

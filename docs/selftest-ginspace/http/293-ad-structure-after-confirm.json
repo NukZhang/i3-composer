@@ -1,0 +1,22 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/artifacts/ad-structure?pbc=gs-park-core"
+  },
+  "status": 200,
+  "body": {
+    "version": "1.0.4",
+    "etag": "1.0.4@354d3d579a40#2",
+    "canConfirm": true,
+    "authorization": {
+      "unit": "gs-park-core",
+      "authorized": false,
+      "code": "AD_AUTHORIZATION_REQUIRED",
+      "reason": "当前没有有效授权（最后一条授权已被撤销，或从未授权）"
+    },
+    "resolution": {
+      "authority": "markdown",
+      "reason": "结构已确认但未授权：当前没有有效授权（最后一条授权已被撤销，或从未授权）（AD_AUTHORIZATION_REQUIRED）"
+    }
+  }
+}

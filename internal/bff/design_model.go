@@ -3,9 +3,12 @@ package bff
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 
+	"github.com/zhangkun/i3-composer/internal/agentexec"
 	"github.com/zhangkun/i3-composer/internal/domain"
 )
 
@@ -15,11 +18,20 @@ import (
 //   - 每次阶段调用都要过员工启停与并发槽位（与既有 AI 草稿同一条纪律），
 //     停用架构师时阶段直接失败并说明原因，不静默换人；
 //   - 提示词由 domain.ADDesignPrompt 拼，版本常量在 domain 里，适配层不自己写提示语；
-//   - 模型答的正文按 JSON 读，解析失败由 Activity 落 blocked，不在这里兜底重试。
+//   - 模型答的正文按 JSON 读。真实模型对大型阶段可能返回截断/串坏的 JSON 或
+//     前后带说明文字；这里做有界的格式重问（总计不超过 designStageMaxAttempts 次），
+//     累计 tokens 与尝试次数随输出返回并落入阶段事实；到上限仍失败才交 Activity
+//     按 blocked 处理，不静默截断，也不把半截输出当成功。
 
 // designStageMaxTokens 是单阶段输出的 token 预算。D 阶段（组件/接口/表/时序）最大，
 // 8k 对结构化 JSON 够用；超了会被 agentexec 报 ErrOutputTruncated，按失败处理。
+// CLI 后端不读取这个值（沿用本机 claude 的默认上限），仅 HTTP 后端使用。
 const designStageMaxTokens = 8192
+
+// designStageMaxAttempts 是单次阶段调用的模型格式尝试上限：首次 + 最多 2 次重问。
+// 连续达到上限仍不是合法 JSON 时返回 ADStageModelFailure（含尝试次数与累计 tokens），
+// 由 Activity 落 blocked；不在适配层无限重试。
+const designStageMaxAttempts = 3
 
 // DesignModel 返回分阶段设计的模型端口，由装配层注入 wf.Deps.DesignModel。
 func (s *Server) DesignModel() domain.ADDesignModel { return bffDesignModel{s: s} }
@@ -73,43 +85,215 @@ func (m bffDesignModel) Complete(ctx context.Context, in domain.ADStageInput) (d
 	success, tokens := false, 0
 	defer func() { release(success, tokens) }()
 
-	comp, err := callModel.CompleteWithMaxTokens(ctx,
-		appendWorkerPromptExtra(system, rt.SystemPromptExtra), user, designStageMaxTokens)
-	if err != nil {
-		return domain.ADStageOutput{}, fmt.Errorf("调用模型失败：%w", err)
+	systemPrompt := appendWorkerPromptExtra(system, rt.SystemPromptExtra)
+	task := user
+	totalTokens := 0
+	attempts := 0
+	modelName := ""
+	var lastErr error
+	for attempt := 1; attempt <= designStageMaxAttempts; attempt++ {
+		attempts = attempt
+		comp, callErr := callModel.CompleteWithMaxTokens(ctx, systemPrompt, task, designStageMaxTokens)
+		if callErr != nil {
+			if errors.Is(callErr, agentexec.ErrOutputTruncated) {
+				var truncated *agentexec.CLIOutputTruncatedError
+				if errors.As(callErr, &truncated) {
+					totalTokens += truncated.Tokens
+					tokens = totalTokens
+					if truncated.Model != "" {
+						modelName = truncated.Model
+					}
+				}
+				lastErr = callErr
+				if attempt < designStageMaxAttempts {
+					task = buildDesignFormatRetryTask(user, attempt,
+						"输出达到长度上限被截断（"+callErr.Error()+"）")
+					continue
+				}
+				return domain.ADStageOutput{}, &domain.ADStageModelFailure{
+					Attempts: attempts, Tokens: totalTokens,
+					Err: fmt.Errorf("调用模型失败（共尝试 %d 次，累计 tokens=%d）：%w；"+
+						"输出过长被截断，已要求精简输出（紧凑 JSON、不复述已有快照块、每块只写必要对象），可缩小范围后从本阶段重试",
+						attempts, totalTokens, callErr),
+				}
+			}
+			return domain.ADStageOutput{}, &domain.ADStageModelFailure{
+				Attempts: attempts, Tokens: totalTokens,
+				Err: fmt.Errorf("调用模型失败（第 %d 次尝试，累计 tokens=%d）：%w", attempts, totalTokens, callErr),
+			}
+		}
+		totalTokens += comp.Tokens
+		tokens = totalTokens
+		if comp.Model != "" {
+			modelName = comp.Model
+		}
+		raw, perr := designJSON(comp.Text)
+		if perr == nil {
+			if missing := designStageMissingRequiredBlocks(raw, in.Stage); len(missing) > 0 {
+				perr = fmt.Errorf("模型回答缺少本阶段必产块 %s（可能只输出了部分 JSON 或被截断）；"+
+					"必须一次输出完整 JSON 对象、包含本阶段全部允许块，并遵守阶段提示里的长度预算",
+					strings.Join(missing, "、"))
+			} else {
+				if modelName == "" {
+					modelName = callModel.Name()
+				}
+				success = true
+				return domain.ADStageOutput{
+					Design: raw, Model: modelName, Tokens: totalTokens, Attempts: attempts,
+				}, nil
+			}
+		}
+		lastErr = perr
+		if attempt < designStageMaxAttempts {
+			task = buildDesignFormatRetryTask(user, attempt, perr.Error())
+			continue
+		}
 	}
-	raw, err := designJSON(comp.Text)
-	if err != nil {
-		return domain.ADStageOutput{}, err
+	return domain.ADStageOutput{}, &domain.ADStageModelFailure{
+		Attempts: attempts, Tokens: totalTokens,
+		Err: fmt.Errorf("模型回答连续 %d 次不是合法 JSON 或缺少本阶段必产块（最后一次：%v；累计 tokens=%d）",
+			attempts, lastErr, totalTokens),
 	}
-	success, tokens = true, comp.Tokens
-	model := comp.Model
-	if model == "" {
-		model = callModel.Name()
-	}
-	return domain.ADStageOutput{Design: raw, Model: model, Tokens: tokens}, nil
 }
 
-// designJSON 从模型回答里取出 JSON 对象。
+// designStageMissingRequiredBlocks 检查模型回答是否包含本阶段的必产块（非空）。
 //
-// 模型常把 JSON 包进 ```json 围栏或前后加一句说明：先剥围栏，再取第一对花括号
-// 之间的内容。取不到就报错——这里不做「猜字段」的兜底，解析失败要留诊断。
+// 只检查 JSON 形状，不替代确定性校验：模型有时因输出过长被 CLI 截掉前缀，
+// 剩下的尾段可能恰好仍是合法 JSON（例如只剩 tables/sequences），或者只回了
+// 部分块；这种回答交给校验闸只会落成「必产块为空」并耗掉一轮定点修正，不如
+// 在适配层按「格式不合格」做同样的有界重问，让模型在重问提示里看到「必须完整
+// 输出全部允许块 + 遵守长度预算」。
+func designStageMissingRequiredBlocks(raw json.RawMessage, stage string) []string {
+	spec, ok := domain.ADDesignStageSpecOf(stage)
+	if !ok || len(spec.RequiredBlocks) == 0 {
+		return nil
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return spec.RequiredBlocks
+	}
+	missing := make([]string, 0, len(spec.RequiredBlocks))
+	for _, block := range spec.RequiredBlocks {
+		v, ok := m[block]
+		if !ok {
+			missing = append(missing, block)
+			continue
+		}
+		t := strings.TrimSpace(string(v))
+		if t == "" || t == "null" || t == "[]" || t == "{}" {
+			missing = append(missing, block)
+		}
+	}
+	return missing
+}
+
+// buildDesignFormatRetryTask 在原阶段任务后追加格式重问说明。
+//
+// 每次重问都明确：上一次回答不是合法 JSON、原因是什么、只输出一个合法 JSON 对象、
+// 不要解释/围栏/多个对象、尽量简洁并满足本阶段字段契约。原任务不裁剪：已有设计
+// 快照仍是模型做设计的依据，重问只纠正输出格式与体积。
+func buildDesignFormatRetryTask(user string, attempt int, reason string) string {
+	return strings.TrimSpace(user) + fmt.Sprintf(
+		"\n\n【JSON 格式重试（第 %d 次重问）】\n"+
+			"上一次回答不是合法 JSON（原因：%s）。\n"+
+			"请只输出一个合法 JSON 对象：不要任何解释文字，不要 Markdown 代码围栏，不要输出多个 JSON 对象；"+
+			"JSON 保持紧凑（不要缩进与多余空白），不要重复「已有设计快照」里已经写过的块，"+
+			"每个块只保留本阶段必要的对象，并严格满足本阶段输出字段契约。",
+		attempt, reason)
+}
+
+// designJSON 从模型回答里取出第一个完整 JSON 对象。
+//
+// 模型常把 JSON 包进 ```json 围栏、前后加说明文字，或在超大输出时返回截断/串坏的
+// 片段：先剥完整围栏，再从第一个 `{` 用 json.Decoder 解码一个完整 JSON 值，允许
+// 尾部带解释文字（不再用「首个 { 到末个 }」的切片，那会把尾部说明里的大括号一起
+// 吞进来）。取不到或语法不成立时给出具体原因与尾部片段，交给上层做有界重问。
 func designJSON(text string) (json.RawMessage, error) {
 	body := strings.TrimSpace(domain.UnwrapMarkdownFence(text))
-	if !json.Valid([]byte(body)) {
-		start := strings.Index(body, "{")
-		end := strings.LastIndex(body, "}")
-		if start < 0 || end <= start {
-			return nil, fmt.Errorf("模型回答里没有 JSON 对象")
-		}
-		body = body[start : end+1]
+	if body == "" {
+		return nil, fmt.Errorf("模型回答为空")
 	}
-	if !json.Valid([]byte(body)) {
-		return nil, fmt.Errorf("模型回答不是合法 JSON")
+	start := strings.Index(body, "{")
+	if start < 0 {
+		return nil, fmt.Errorf("模型回答里没有 JSON 对象；开头片段（≤200 字）：%s",
+			designJSONHeadSnippet(body, 200))
+	}
+	if looksLikeJSONFragmentPrefix(body[:start]) {
+		return nil, fmt.Errorf("模型回答不是合法 JSON：首个对象之前出现 JSON 片段（可能被截断或串坏）；"+
+			"开头片段（≤200 字）：%s；尾部片段（≤200 字）：%s",
+			designJSONHeadSnippet(body, 200), designJSONTailSnippet(body, 200))
+	}
+	candidate := body[start:]
+	dec := json.NewDecoder(strings.NewReader(candidate))
+	var raw json.RawMessage
+	if err := dec.Decode(&raw); err != nil {
+		return nil, fmt.Errorf("模型回答不是合法 JSON：%s；尾部片段（≤200 字）：%s",
+			describeDesignJSONError(err), designJSONTailSnippet(candidate, 200))
+	}
+	trimmed := strings.TrimSpace(string(raw))
+	if !strings.HasPrefix(trimmed, "{") {
+		return nil, fmt.Errorf("模型回答不是 JSON 对象：首个 JSON 值不是对象")
 	}
 	var probe map[string]any
-	if err := json.Unmarshal([]byte(body), &probe); err != nil {
-		return nil, fmt.Errorf("模型回答不是 JSON 对象：%w", err)
+	if err := json.Unmarshal(raw, &probe); err != nil {
+		return nil, fmt.Errorf("模型回答不是 JSON 对象：%v；尾部片段（≤200 字）：%s",
+			err, designJSONTailSnippet(candidate, 200))
 	}
-	return json.RawMessage(body), nil
+	return json.RawMessage(trimmed), nil
+}
+
+// describeDesignJSONError 把 json.Decoder 的错误翻成可定位的诊断：语法错误带字节位置，
+// 提前结束明确指出可能被截断。不把整段输出写进错误或账本。
+func describeDesignJSONError(err error) string {
+	var syn *json.SyntaxError
+	if errors.As(err, &syn) {
+		return fmt.Sprintf("JSON 语法错误（第 %d 字节附近：%s）", syn.Offset, syn.Error())
+	}
+	if errors.Is(err, io.ErrUnexpectedEOF) || strings.Contains(err.Error(), "unexpected EOF") {
+		return "JSON 不完整或提前结束（可能被截断）"
+	}
+	return fmt.Sprintf("JSON 解析错误：%v", err)
+}
+
+func designJSONTailSnippet(s string, maxRunes int) string {
+	s = strings.TrimSpace(s)
+	rs := []rune(s)
+	if len(rs) > maxRunes {
+		s = "…" + string(rs[len(rs)-maxRunes:])
+	}
+	s = strings.ReplaceAll(s, "\n", "\\n")
+	s = strings.ReplaceAll(s, "\r", "\\r")
+	return s
+}
+
+func designJSONHeadSnippet(s string, maxRunes int) string {
+	rs := []rune(strings.TrimSpace(s))
+	if len(rs) > maxRunes {
+		rs = rs[:maxRunes]
+	}
+	s = string(rs)
+	s = strings.ReplaceAll(s, "\n", "\\n")
+	s = strings.ReplaceAll(s, "\r", "\\r")
+	return s
+}
+
+// looksLikeJSONFragmentPrefix 判断第一个 `{` 之前的前缀是不是残缺 JSON 片段而不是
+// 普通说明文字：超大输出被从中间截断/串坏时，结果可能以字段尾部（含 `"`、`}`、`]`
+// 或逗号/冒号结尾）开头。命中后直接报「不是合法 JSON」，交给格式重问，避免把后面
+// 某个嵌套对象误当成顶层设计对象。
+func looksLikeJSONFragmentPrefix(prefix string) bool {
+	p := strings.TrimSpace(prefix)
+	if p == "" {
+		return false
+	}
+	if strings.ContainsAny(p, "}]") {
+		return true
+	}
+	if strings.Contains(p, `"`) && strings.ContainsAny(p, ",:") {
+		return true
+	}
+	if strings.HasSuffix(p, ",") || strings.HasSuffix(p, ":") {
+		return true
+	}
+	return false
 }

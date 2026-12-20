@@ -1,0 +1,187 @@
+{
+  "requirements": 26,
+  "actors": 8,
+  "scenarios": 13,
+  "businessRules": 64,
+  "openQuestions": 4,
+  "domains": 6,
+  "subdomains": 20,
+  "boundedContexts": 20,
+  "contextMappings": 25,
+  "pbcs": [
+    {
+      "id": "PBC-001",
+      "name": "空间主数据服务",
+      "responsibility": "维护园区、楼宇、楼层、房间与公共区域的空间层级与面积主数据，区分房间与公共区域，保留空间变更的操作人、时间与原因。",
+      "contextId": "CTX-001"
+    },
+    {
+      "id": "PBC-002",
+      "name": "入驻企业与租赁合同服务",
+      "responsibility": "维护入驻企业（租户）档案与租赁合同，记录承租房间、面积、起止日期与计费方式，校验同房间同时段唯一在租合同，按月重算公摊面积。",
+      "contextId": "CTX-002"
+    },
+    {
+      "id": "PBC-003",
+      "name": "设备台账与特种设备服务",
+      "responsibility": "维护设备分类、设备台账、设备挂载末端空间与生命周期/运行/通讯三组状态，维护特种设备使用登记证、检验/年检/安全附件周期并对外提供检验过期阻断校验。",
+      "contextId": "CTX-003"
+    },
+    {
+      "id": "PBC-004",
+      "name": "外部主数据同步服务",
+      "responsibility": "处理外部权威主数据与平台数据的冲突比对，标注差异并在人工确认后同步，不得静默覆盖，保留同步记录。",
+      "contextId": "CTX-004"
+    },
+    {
+      "id": "PBC-005",
+      "name": "设备接入与物模型服务",
+      "responsibility": "管理接入设备注册认证、分组台账、边缘网关纳管與物模型版本发布及设备绑定，标识接入台账与业务台账的关联缺失。",
+      "contextId": "CTX-005"
+    },
+    {
+      "id": "PBC-006",
+      "name": "采集数据质量服务",
+      "responsibility": "对采集数据强制标注质量码、识别数据完整性、控制插值开关与断网补传标识，维护数据缺失与估算的显式标示规则。",
+      "contextId": "CTX-006"
+    },
+    {
+      "id": "PBC-007",
+      "name": "运行监测与告警服务",
+      "responsibility": "提供运行总览、分层监测对象、告警规则版本管理与实时告警，支持告警确认、屏蔽与转单校验。",
+      "contextId": "CTX-007"
+    },
+    {
+      "id": "PBC-008",
+      "name": "工单与SLA服务",
+      "responsibility": "管理工单类型、多业态 SLA 规则版本、工单派单/改派/拒单/外委/验收全流程状态机、SLA 计时暂停与预警升级，并执行业务对象单点在途校验。",
+      "contextId": "CTX-008"
+    },
+    {
+      "id": "PBC-009",
+      "name": "巡检服务",
+      "responsibility": "管理巡检点位、标准工作单模板与按季节配置的巡检计划，支持移动端执行、离线补传、漏检统计与补检标识，并将巡检异常登记到缺陷台账。",
+      "contextId": "CTX-009"
+    },
+    {
+      "id": "PBC-010",
+      "name": "租户报修与回访服务",
+      "responsibility": "受理租户账号通过房间二维码或线上入口的报修，记录报修要素、关联同户重复报修、跟踪六节点进度、生成回访任务与返修单。",
+      "contextId": "CTX-010"
+    },
+    {
+      "id": "PBC-011",
+      "name": "风险分级管控服务",
+      "responsibility": "管理风险点辨识、评价、四色分级与管控措施，重大风险挂牌督办与复审到期控制。",
+      "contextId": "CTX-011"
+    },
+    {
+      "id": "PBC-012",
+      "name": "隐患与缺陷治理服务",
+      "responsibility": "维护缺陷、隐患与检查问题共用台账，按来源登记、分级、整改、延期审批、验收销号与转工单回链。",
+      "contextId": "CTX-012"
+    },
+    {
+      "id": "PBC-013",
+      "name": "作业许可服务",
+      "responsibility": "管理八类作业票申请、风险辨识与措施确认、气体检测、审批、监护、有效期与延期、作业过程与归档，并执行许可先行与人员资质/白名单校验。",
+      "contextId": "CTX-013"
+    },
+    {
+      "id": "PBC-014",
+      "name": "事故事件与应急服务",
+      "responsibility": "管理事故事件上报、分级、调查、整改、补报与结案，以及应急预案、演练与应急物资到期提醒。",
+      "contextId": "CTX-014"
+    },
+    {
+      "id": "PBC-015",
+      "name": "计量与抄表服务",
+      "responsibility": "维护计量点层级、计量器具与检定周期、抄表读数与来源优先级，识别八类计量异常、补录复核与账期冻结。",
+      "contextId": "CTX-015"
+    },
+    {
+      "id": "PBC-016",
+      "name": "分项能耗与平衡校验服务",
+      "responsibility": "按照明、空调、动力、特殊、其他五类归集分项能耗，执行总表与分表平衡校验并在偏差超限时生成差异单阻断出账。",
+      "contextId": "CTX-016"
+    },
+    {
+      "id": "PBC-017",
+      "name": "公摊与租户账单服务",
+      "responsibility": "配置版本化公摊规则，核算、审核、分摊、出账与缴费登记租户账单，执行四权分离、账期锁定与差异处理，并向租户提供本期用量与账单查询。",
+      "contextId": "CTX-017"
+    },
+    {
+      "id": "PBC-018",
+      "name": "碳核算服务",
+      "responsibility": "维护碳因子版本与 GWP 版本，按账期核算范围一、范围二排放并生成标注因子版本的报表，保留历史报表不重算改写与重述版本并存。",
+      "contextId": "CTX-018"
+    },
+    {
+      "id": "PBC-019",
+      "name": "平台治理服务",
+      "responsibility": "提供平台租户开通与隔离、角色与数据范围权限校验、关键操作审计记录与留存。",
+      "contextId": "CTX-019"
+    },
+    {
+      "id": "PBC-020",
+      "name": "行业包与租户配置服务",
+      "responsibility": "管理园区行业包能力边界与租户差异化配置版本化、回滚与升级保留，保证预留能力不启用。",
+      "contextId": "CTX-020"
+    }
+  ],
+  "concepts": 50,
+  "conceptRelations": 42,
+  "aggregates": 32,
+  "components": 20,
+  "datastores": 20,
+  "middleware": 4,
+  "deployments": 20,
+  "apis": 32,
+  "events": 13,
+  "apiSpecs": 32,
+  "eventSpecs": 13,
+  "tables": 20,
+  "indexes": 3,
+  "constraints": 0,
+  "migrations": 1,
+  "systemSequences": 4,
+  "pbcSequences": 2,
+  "useCases": 22,
+  "activityFlows": 9,
+  "acceptanceScenarios": 39,
+  "traceLinks": 47,
+  "decisions": 0,
+  "counts": {
+    "components": 20,
+    "apis": 32,
+    "events": 13,
+    "requirements": 26,
+    "actors": 8,
+    "scenarios": 13,
+    "businessRules": 64,
+    "openQuestions": 4,
+    "domains": 6,
+    "subdomains": 20,
+    "boundedContexts": 20,
+    "contextMappings": 25,
+    "pbcs": 20,
+    "concepts": 50,
+    "conceptRelations": 42,
+    "aggregates": 32,
+    "datastores": 20,
+    "middleware": 4,
+    "deployments": 20,
+    "apiSpecs": 32,
+    "eventSpecs": 13,
+    "tables": 20,
+    "indexes": 3,
+    "migrations": 1,
+    "systemSequences": 4,
+    "pbcSequences": 2,
+    "useCases": 22,
+    "activityFlows": 9,
+    "acceptanceScenarios": 39,
+    "traceLinks": 47
+  }
+}

@@ -1,0 +1,397 @@
+[
+  {
+    "at": "2026-12-20T08:21:52.128Z",
+    "elapsedMs": 14,
+    "state": "blocked",
+    "stage": "D",
+    "stages": [
+      {
+        "stage": "A",
+        "state": "finished",
+        "seq": 58,
+        "issues": []
+      },
+      {
+        "stage": "B",
+        "state": "finished",
+        "seq": 59,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 71174,
+        "issues": []
+      },
+      {
+        "stage": "C",
+        "state": "failed",
+        "seq": 60,
+        "issues": [
+          "DESIGN_MODEL_FAILED:阶段 C 调用模型失败：模型回答不是合法 JSON"
+        ]
+      },
+      {
+        "stage": "C",
+        "state": "finished",
+        "seq": 62,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 205802,
+        "issues": []
+      },
+      {
+        "stage": "D",
+        "state": "failed",
+        "seq": 63,
+        "issues": [
+          "DESIGN_MODEL_FAILED:阶段 D 调用模型失败：模型回答不是合法 JSON"
+        ]
+      },
+      {
+        "stage": "D",
+        "state": "failed",
+        "seq": 65,
+        "issues": [
+          "DESIGN_MODEL_FAILED:阶段 D 调用模型失败：模型回答不是合法 JSON"
+        ]
+      }
+    ]
+  },
+  {
+    "at": "2026-12-20T08:24:12.226Z",
+    "elapsedMs": 140111,
+    "state": "running",
+    "stage": "E",
+    "stages": [
+      {
+        "stage": "A",
+        "state": "finished",
+        "seq": 58,
+        "issues": []
+      },
+      {
+        "stage": "B",
+        "state": "finished",
+        "seq": 59,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 71174,
+        "issues": []
+      },
+      {
+        "stage": "C",
+        "state": "failed",
+        "seq": 60,
+        "issues": [
+          "DESIGN_MODEL_FAILED:阶段 C 调用模型失败：模型回答不是合法 JSON"
+        ]
+      },
+      {
+        "stage": "C",
+        "state": "finished",
+        "seq": 62,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 205802,
+        "issues": []
+      },
+      {
+        "stage": "D",
+        "state": "failed",
+        "seq": 63,
+        "issues": [
+          "DESIGN_MODEL_FAILED:阶段 D 调用模型失败：模型回答不是合法 JSON"
+        ]
+      },
+      {
+        "stage": "D",
+        "state": "failed",
+        "seq": 65,
+        "issues": [
+          "DESIGN_MODEL_FAILED:阶段 D 调用模型失败：模型回答不是合法 JSON"
+        ]
+      },
+      {
+        "stage": "D",
+        "state": "finished",
+        "seq": 67,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 231451,
+        "issues": [
+          "SEQUENCE_REF_UNKNOWN:pbcSequences[1].messages[2] 的消息引用 \"bill.issued\" 对不上任何接口或事件"
+        ]
+      }
+    ]
+  },
+  {
+    "at": "2026-12-20T08:25:09.454Z",
+    "elapsedMs": 197339,
+    "state": "running",
+    "stage": "F",
+    "stages": [
+      {
+        "stage": "A",
+        "state": "finished",
+        "seq": 58,
+        "issues": []
+      },
+      {
+        "stage": "B",
+        "state": "finished",
+        "seq": 59,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 71174,
+        "issues": []
+      },
+      {
+        "stage": "C",
+        "state": "failed",
+        "seq": 60,
+        "issues": [
+          "DESIGN_MODEL_FAILED:阶段 C 调用模型失败：模型回答不是合法 JSON"
+        ]
+      },
+      {
+        "stage": "C",
+        "state": "finished",
+        "seq": 62,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 205802,
+        "issues": []
+      },
+      {
+        "stage": "D",
+        "state": "failed",
+        "seq": 63,
+        "issues": [
+          "DESIGN_MODEL_FAILED:阶段 D 调用模型失败：模型回答不是合法 JSON"
+        ]
+      },
+      {
+        "stage": "D",
+        "state": "failed",
+        "seq": 65,
+        "issues": [
+          "DESIGN_MODEL_FAILED:阶段 D 调用模型失败：模型回答不是合法 JSON"
+        ]
+      },
+      {
+        "stage": "D",
+        "state": "finished",
+        "seq": 67,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 231451,
+        "issues": [
+          "SEQUENCE_REF_UNKNOWN:pbcSequences[1].messages[2] 的消息引用 \"bill.issued\" 对不上任何接口或事件"
+        ]
+      },
+      {
+        "stage": "E",
+        "state": "finished",
+        "seq": 68,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 101945,
+        "issues": [
+          "AT_HIGH_RISK_UNCOVERED:高风险类别「异步、重试与补偿」有缺口：设计涉及异步、重试或补偿，但没有任何验收场景覆盖",
+          "AT_HIGH_RISK_UNCOVERED:高风险类别「非法状态迁移」有缺口：状态迁移 已转单→已关闭 走到终态，但没有任何验收场景覆盖这条路径",
+          "AT_HIGH_RISK_UNCOVERED:高风险类别「非法状态迁移」有缺口：状态迁移 待验收→已关闭 走到终态，但没有任何验收场景覆盖这条路径",
+          "AT_HIGH_RISK_UNCOVERED:高风险类别「非法状态迁移」有缺口：状态迁移 待派单→已取消 走到终态，但没有任何验收场景覆盖这条路径",
+          "AT_HIGH_RISK_UNCOVERED:高风险类别「非法状态迁移」有缺口：状态迁移 回访中→已关闭 走到终态，但没有任何验收场景覆盖这条路径",
+          "AT_HIGH_RISK_UNCOVERED:高风险类别「非法状态迁移」有缺口：状态迁移 作业中→已关闭 走到终态，但没有任何验收场景覆盖这条路径",
+          "AT_HIGH_RISK_UNCOVERED:高风险类别「非法状态迁移」有缺口：状态迁移 草稿→已作废 走到终态，但没有任何验收场景覆盖这条路径",
+          "AT_HIGH_RISK_UNCOVERED:高风险类别「非法状态迁移」有缺口：状态迁移 待缴费→已作废 走到终态，但没有任何验收场景覆盖这条路径",
+          "SEQUENCE_REF_UNKNOWN:pbcSequences[1].messages[2] 的消息引用 \"bill.issued\" 对不上任何接口或事件"
+        ]
+      }
+    ]
+  },
+  {
+    "at": "2026-12-20T08:25:51.165Z",
+    "elapsedMs": 239050,
+    "state": "running",
+    "stage": "F",
+    "stages": [
+      {
+        "stage": "A",
+        "state": "finished",
+        "seq": 58,
+        "issues": []
+      },
+      {
+        "stage": "B",
+        "state": "finished",
+        "seq": 59,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 71174,
+        "issues": []
+      },
+      {
+        "stage": "C",
+        "state": "failed",
+        "seq": 60,
+        "issues": [
+          "DESIGN_MODEL_FAILED:阶段 C 调用模型失败：模型回答不是合法 JSON"
+        ]
+      },
+      {
+        "stage": "C",
+        "state": "finished",
+        "seq": 62,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 205802,
+        "issues": []
+      },
+      {
+        "stage": "D",
+        "state": "failed",
+        "seq": 63,
+        "issues": [
+          "DESIGN_MODEL_FAILED:阶段 D 调用模型失败：模型回答不是合法 JSON"
+        ]
+      },
+      {
+        "stage": "D",
+        "state": "failed",
+        "seq": 65,
+        "issues": [
+          "DESIGN_MODEL_FAILED:阶段 D 调用模型失败：模型回答不是合法 JSON"
+        ]
+      },
+      {
+        "stage": "D",
+        "state": "finished",
+        "seq": 67,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 231451,
+        "issues": [
+          "SEQUENCE_REF_UNKNOWN:pbcSequences[1].messages[2] 的消息引用 \"bill.issued\" 对不上任何接口或事件"
+        ]
+      },
+      {
+        "stage": "E",
+        "state": "finished",
+        "seq": 68,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 101945,
+        "issues": [
+          "AT_HIGH_RISK_UNCOVERED:高风险类别「异步、重试与补偿」有缺口：设计涉及异步、重试或补偿，但没有任何验收场景覆盖",
+          "AT_HIGH_RISK_UNCOVERED:高风险类别「非法状态迁移」有缺口：状态迁移 已转单→已关闭 走到终态，但没有任何验收场景覆盖这条路径",
+          "AT_HIGH_RISK_UNCOVERED:高风险类别「非法状态迁移」有缺口：状态迁移 待验收→已关闭 走到终态，但没有任何验收场景覆盖这条路径",
+          "AT_HIGH_RISK_UNCOVERED:高风险类别「非法状态迁移」有缺口：状态迁移 待派单→已取消 走到终态，但没有任何验收场景覆盖这条路径",
+          "AT_HIGH_RISK_UNCOVERED:高风险类别「非法状态迁移」有缺口：状态迁移 回访中→已关闭 走到终态，但没有任何验收场景覆盖这条路径",
+          "AT_HIGH_RISK_UNCOVERED:高风险类别「非法状态迁移」有缺口：状态迁移 作业中→已关闭 走到终态，但没有任何验收场景覆盖这条路径",
+          "AT_HIGH_RISK_UNCOVERED:高风险类别「非法状态迁移」有缺口：状态迁移 草稿→已作废 走到终态，但没有任何验收场景覆盖这条路径",
+          "AT_HIGH_RISK_UNCOVERED:高风险类别「非法状态迁移」有缺口：状态迁移 待缴费→已作废 走到终态，但没有任何验收场景覆盖这条路径",
+          "SEQUENCE_REF_UNKNOWN:pbcSequences[1].messages[2] 的消息引用 \"bill.issued\" 对不上任何接口或事件"
+        ]
+      },
+      {
+        "stage": "F",
+        "state": "corrected",
+        "seq": 69,
+        "model": "deepseek-v4.1-flash[1m]",
+        "issues": [
+          "REF_TARGET_MISSING:openQuestions[0].refs[1]. 引用 \"ASPC-015\"，但契约里没有这个对象",
+          "REF_TARGET_MISSING:openQuestions[3].refs[4]. 引用 \"ASPC-031\"，但契约里没有这个对象"
+        ]
+      }
+    ]
+  },
+  {
+    "at": "2026-12-20T08:26:01.596Z",
+    "elapsedMs": 249481,
+    "state": "done",
+    "stage": "F",
+    "stages": [
+      {
+        "stage": "A",
+        "state": "finished",
+        "seq": 58,
+        "issues": []
+      },
+      {
+        "stage": "B",
+        "state": "finished",
+        "seq": 59,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 71174,
+        "issues": []
+      },
+      {
+        "stage": "C",
+        "state": "failed",
+        "seq": 60,
+        "issues": [
+          "DESIGN_MODEL_FAILED:阶段 C 调用模型失败：模型回答不是合法 JSON"
+        ]
+      },
+      {
+        "stage": "C",
+        "state": "finished",
+        "seq": 62,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 205802,
+        "issues": []
+      },
+      {
+        "stage": "D",
+        "state": "failed",
+        "seq": 63,
+        "issues": [
+          "DESIGN_MODEL_FAILED:阶段 D 调用模型失败：模型回答不是合法 JSON"
+        ]
+      },
+      {
+        "stage": "D",
+        "state": "failed",
+        "seq": 65,
+        "issues": [
+          "DESIGN_MODEL_FAILED:阶段 D 调用模型失败：模型回答不是合法 JSON"
+        ]
+      },
+      {
+        "stage": "D",
+        "state": "finished",
+        "seq": 67,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 231451,
+        "issues": [
+          "SEQUENCE_REF_UNKNOWN:pbcSequences[1].messages[2] 的消息引用 \"bill.issued\" 对不上任何接口或事件"
+        ]
+      },
+      {
+        "stage": "E",
+        "state": "finished",
+        "seq": 68,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 101945,
+        "issues": [
+          "AT_HIGH_RISK_UNCOVERED:高风险类别「异步、重试与补偿」有缺口：设计涉及异步、重试或补偿，但没有任何验收场景覆盖",
+          "AT_HIGH_RISK_UNCOVERED:高风险类别「非法状态迁移」有缺口：状态迁移 已转单→已关闭 走到终态，但没有任何验收场景覆盖这条路径",
+          "AT_HIGH_RISK_UNCOVERED:高风险类别「非法状态迁移」有缺口：状态迁移 待验收→已关闭 走到终态，但没有任何验收场景覆盖这条路径",
+          "AT_HIGH_RISK_UNCOVERED:高风险类别「非法状态迁移」有缺口：状态迁移 待派单→已取消 走到终态，但没有任何验收场景覆盖这条路径",
+          "AT_HIGH_RISK_UNCOVERED:高风险类别「非法状态迁移」有缺口：状态迁移 回访中→已关闭 走到终态，但没有任何验收场景覆盖这条路径",
+          "AT_HIGH_RISK_UNCOVERED:高风险类别「非法状态迁移」有缺口：状态迁移 作业中→已关闭 走到终态，但没有任何验收场景覆盖这条路径",
+          "AT_HIGH_RISK_UNCOVERED:高风险类别「非法状态迁移」有缺口：状态迁移 草稿→已作废 走到终态，但没有任何验收场景覆盖这条路径",
+          "AT_HIGH_RISK_UNCOVERED:高风险类别「非法状态迁移」有缺口：状态迁移 待缴费→已作废 走到终态，但没有任何验收场景覆盖这条路径",
+          "SEQUENCE_REF_UNKNOWN:pbcSequences[1].messages[2] 的消息引用 \"bill.issued\" 对不上任何接口或事件"
+        ]
+      },
+      {
+        "stage": "F",
+        "state": "corrected",
+        "seq": 69,
+        "model": "deepseek-v4.1-flash[1m]",
+        "issues": [
+          "REF_TARGET_MISSING:openQuestions[0].refs[1]. 引用 \"ASPC-015\"，但契约里没有这个对象",
+          "REF_TARGET_MISSING:openQuestions[3].refs[4]. 引用 \"ASPC-031\"，但契约里没有这个对象"
+        ]
+      },
+      {
+        "stage": "F",
+        "state": "finished",
+        "seq": 70,
+        "corrections": 1,
+        "model": "deepseek-v4.1-flash[1m]",
+        "tokens": 203460,
+        "issues": [
+          "SEQUENCE_REF_UNKNOWN:pbcSequences[1].messages[2] 的消息引用 \"bill.issued\" 对不上任何接口或事件"
+        ]
+      }
+    ]
+  }
+]

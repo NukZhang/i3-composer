@@ -1,0 +1,60 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/artifacts/ad-structure?pbc=gs-park-core"
+  },
+  "status": 200,
+  "body": {
+    "version": "1.0.2",
+    "etag": "1.0.2@db4dca6d95f6#1",
+    "authorization": {
+      "unit": "gs-park-core",
+      "authorized": true,
+      "source": "grant",
+      "authorization": {
+        "unit": "gs-park-core",
+        "adVersion": "1.0.2",
+        "digest": "sha256:db4dca6d95f61ef7dfe38dd1211601a7fcc217f1f33b70e0f916bf3e944ef64d",
+        "scope": [
+          "pbc:gs-park-core"
+        ],
+        "by": "PA",
+        "at": "12-20 16:27",
+        "grantId": "ADG-gs-park-core-1"
+      },
+      "adVersion": "1.0.2",
+      "digest": "sha256:db4dca6d95f61ef7dfe38dd1211601a7fcc217f1f33b70e0f916bf3e944ef64d"
+    },
+    "active": {
+      "unit": "gs-park-core",
+      "authorized": true,
+      "source": "grant",
+      "authorization": {
+        "unit": "gs-park-core",
+        "adVersion": "1.0.2",
+        "digest": "sha256:db4dca6d95f61ef7dfe38dd1211601a7fcc217f1f33b70e0f916bf3e944ef64d",
+        "scope": [
+          "pbc:gs-park-core"
+        ],
+        "by": "PA",
+        "at": "12-20 16:27",
+        "grantId": "ADG-gs-park-core-1"
+      },
+      "adVersion": "1.0.2",
+      "digest": "sha256:db4dca6d95f61ef7dfe38dd1211601a7fcc217f1f33b70e0f916bf3e944ef64d"
+    },
+    "grants": [
+      {
+        "unit": "gs-park-core",
+        "adVersion": "1.0.2",
+        "digest": "sha256:db4dca6d95f61ef7dfe38dd1211601a7fcc217f1f33b70e0f916bf3e944ef64d",
+        "scope": [
+          "pbc:gs-park-core"
+        ],
+        "by": "PA",
+        "at": "12-20 16:27",
+        "grantId": "ADG-gs-park-core-1"
+      }
+    ]
+  }
+}

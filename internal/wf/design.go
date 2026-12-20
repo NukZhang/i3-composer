@@ -279,6 +279,7 @@ func (a *Activities) designStage(ctx context.Context, in DesignStageInput, stage
 	var issues []domain.DesignIssue
 	corrections := 0
 	modelName, tokens := "", 0
+	modelAttempts := 0
 
 	if stage == domain.ADDesignStageA {
 		// A 阶段不调模型：由确定性解析产出业务事实。模型在这里只会引入编造。
@@ -300,7 +301,7 @@ func (a *Activities) designStage(ctx context.Context, in DesignStageInput, stage
 		if len(domain.BlockingDesignIssues(issues)) > 0 {
 			return a.blockDesignStage(ctx, log, in, stage, spec, merged, issues, "BRD 归一有阻断项")
 		}
-		if err := a.finishDesignStage(ctx, log, in, stage, spec, merged, issues, 0, "", 0); err != nil {
+		if err := a.finishDesignStage(ctx, log, in, stage, spec, merged, issues, 0, "", 0, 0); err != nil {
 			return DesignStageResult{}, err
 		}
 		return DesignStageResult{OK: true, State: DesignStageDone, Stage: stage}, nil
@@ -319,20 +320,23 @@ func (a *Activities) designStage(ctx context.Context, in DesignStageInput, stage
 		Run: run.Run, Stage: stage, BRDText: brdText, Base: base,
 	})
 	if err != nil {
-		return a.blockDesignStage(ctx, log, in, stage, spec, base, []domain.DesignIssue{{
+		attempts, tok := stageModelFailureStats(err)
+		modelAttempts += attempts
+		tokens += tok
+		return a.blockDesignStageWithStats(ctx, log, in, stage, spec, base, []domain.DesignIssue{{
 			Code: "DESIGN_MODEL_FAILED", Path: "model", Severity: domain.ADSeverityBlock,
 			Text: "阶段 " + stage + " 调用模型失败：" + err.Error(),
 			Hint: "模型网关可用后从本阶段重试；已完成的阶段产物不受影响",
-		}}, "调用模型失败")
+		}}, "调用模型失败", modelName, modelAttempts, tokens)
 	}
-	modelName, tokens = out.Model, out.Tokens
+	modelName, tokens, modelAttempts = accumulateStageModel(modelName, tokens, modelAttempts, out)
 	patch, err := domain.ParseADStageDesign(out.Design)
 	if err != nil {
-		return a.blockDesignStage(ctx, log, in, stage, spec, base, []domain.DesignIssue{{
+		return a.blockDesignStageWithStats(ctx, log, in, stage, spec, base, []domain.DesignIssue{{
 			Code: "DESIGN_OUTPUT_UNPARSABLE", Path: "model.output", Severity: domain.ADSeverityBlock,
 			Text: "阶段 " + stage + " 的输出不可解析：" + err.Error(),
 			Hint: "按本阶段的输出 Schema 返回 JSON 对象；解析失败不进入下一阶段",
-		}}, "模型输出不可解析")
+		}}, "模型输出不可解析", modelName, modelAttempts, tokens)
 	}
 	merged := domain.MergeADDesignStage(base, patch, allowed)
 	issues = domain.ValidateADDesignStage(stage, merged)
@@ -350,30 +354,34 @@ func (a *Activities) designStage(ctx context.Context, in DesignStageInput, stage
 			Issues: req.Issues, Targets: req.Targets, Attempt: corrections,
 		})
 		if err != nil {
-			return a.blockDesignStage(ctx, log, in, stage, spec, merged, []domain.DesignIssue{{
+			attempts, tok := stageModelFailureStats(err)
+			modelAttempts += attempts
+			tokens += tok
+			return a.blockDesignStageWithStats(ctx, log, in, stage, spec, merged, []domain.DesignIssue{{
 				Code: "DESIGN_MODEL_FAILED", Path: "model", Severity: domain.ADSeverityBlock,
 				Text: fmt.Sprintf("阶段 %s 第 %d 轮修正调用模型失败：%v", stage, corrections, err),
 				Hint: "模型网关可用后从本阶段重试；草案已保留",
-			}}, fmt.Sprintf("第 %d 轮修正调用模型失败", corrections))
+			}}, fmt.Sprintf("第 %d 轮修正调用模型失败", corrections), modelName, modelAttempts, tokens)
 		}
-		modelName, tokens = out.Model, out.Tokens
+		modelName, tokens, modelAttempts = accumulateStageModel(modelName, tokens, modelAttempts, out)
 		patch, perr := domain.ParseADStageDesign(out.Design)
 		if perr != nil {
-			return a.blockDesignStage(ctx, log, in, stage, spec, merged, []domain.DesignIssue{{
+			return a.blockDesignStageWithStats(ctx, log, in, stage, spec, merged, []domain.DesignIssue{{
 				Code: "DESIGN_OUTPUT_UNPARSABLE", Path: "model.output", Severity: domain.ADSeverityBlock,
 				Text: fmt.Sprintf("阶段 %s 第 %d 轮修正输出不可解析：%v", stage, corrections, perr),
 				Hint: "修正轮同样按本阶段输出 Schema 返回 JSON 对象",
-			}}, fmt.Sprintf("第 %d 轮修正输出不可解析", corrections))
+			}}, fmt.Sprintf("第 %d 轮修正输出不可解析", corrections), modelName, modelAttempts, tokens)
 		}
 		merged = domain.MergeADDesignStage(merged, patch, allowed)
 		issues = domain.ValidateADDesignStage(stage, merged)
 	}
 
 	if len(domain.BlockingDesignIssues(issues)) > 0 {
-		return a.blockDesignStage(ctx, log, in, stage, spec, merged, issues,
-			fmt.Sprintf("阶段 %s 经 %d 轮定点修正仍有阻断项", stage, corrections))
+		return a.blockDesignStageWithStats(ctx, log, in, stage, spec, merged, issues,
+			fmt.Sprintf("阶段 %s 经 %d 轮定点修正仍有阻断项", stage, corrections),
+			modelName, modelAttempts, tokens)
 	}
-	if err := a.finishDesignStage(ctx, log, in, stage, spec, merged, issues, corrections, modelName, tokens); err != nil {
+	if err := a.finishDesignStage(ctx, log, in, stage, spec, merged, issues, corrections, modelName, tokens, modelAttempts); err != nil {
 		return DesignStageResult{}, err
 	}
 	if stage == domain.ADDesignStageF {
@@ -477,10 +485,19 @@ func (a *Activities) voidDesignRun(ctx context.Context, log *store.Store, in Des
 func (a *Activities) blockDesignStage(ctx context.Context, log *store.Store, in DesignStageInput,
 	stage string, spec domain.ADDesignStageSpec, design domain.ADContract,
 	issues []domain.DesignIssue, detail string) (DesignStageResult, error) {
+	return a.blockDesignStageWithStats(ctx, log, in, stage, spec, design, issues, detail, "", 0, 0)
+}
+
+// blockDesignStageWithStats 与 blockDesignStage 相同，同时把本轮已消耗的模型调用次数、
+// 模型名与累计 tokens 写进失败阶段事实：失败路径也要说明「重问了几次、花了多少」。
+func (a *Activities) blockDesignStageWithStats(ctx context.Context, log *store.Store, in DesignStageInput,
+	stage string, spec domain.ADDesignStageSpec, design domain.ADContract,
+	issues []domain.DesignIssue, detail, model string, modelAttempts, tokens int) (DesignStageResult, error) {
 	if _, err := log.AppendOp(ctx, store.ADDesignLedger, in.OpID+"/failed",
 		store.FactADDesignStageFailed, designAgentID(in.AgentID), domain.ADDesignStageFact{
 			RunID: in.RunID, ProjectID: in.ProjectID, Stage: stage, State: "failed",
 			At: now(), PromptVersion: spec.PromptVersion, SchemaID: spec.OutputSchema,
+			ModelAttempts: modelAttempts, Model: model, Tokens: tokens,
 			Issues: issues, Detail: detail, Design: designPtr(design),
 		}); err != nil {
 		return DesignStageResult{}, err
@@ -494,13 +511,13 @@ func (a *Activities) blockDesignStage(ctx context.Context, log *store.Store, in 
 // finishDesignStage 落这一阶段的完成事实（含结束时的累积快照）。
 func (a *Activities) finishDesignStage(ctx context.Context, log *store.Store, in DesignStageInput,
 	stage string, spec domain.ADDesignStageSpec, design domain.ADContract,
-	issues []domain.DesignIssue, corrections int, model string, tokens int) error {
+	issues []domain.DesignIssue, corrections int, model string, tokens, modelAttempts int) error {
 	_, err := log.AppendOp(ctx, store.ADDesignLedger, in.OpID,
 		store.FactADDesignStageFinished, designAgentID(in.AgentID), domain.ADDesignStageFact{
 			RunID: in.RunID, ProjectID: in.ProjectID, Stage: stage, State: "finished",
 			At: now(), PromptVersion: spec.PromptVersion, SchemaID: spec.OutputSchema,
 			SkillVersion: domain.ArchitectSkillVersion, SkillDigest: domain.ArchitectSkillDigest,
-			Corrections: corrections, Model: model, Tokens: tokens,
+			Corrections: corrections, ModelAttempts: modelAttempts, Model: model, Tokens: tokens,
 			Issues: issues, Design: designPtr(design),
 		})
 	return err
@@ -537,6 +554,35 @@ func (a *Activities) finishDesignRun(ctx context.Context, log *store.Store, in D
 }
 
 func designPtr(c domain.ADContract) *domain.ADContract { return &c }
+
+// stageModelFailureStats 取模型失败携带的尝试次数与累计 tokens；非适配层错误按 1 次计。
+func stageModelFailureStats(err error) (attempts, tokens int) {
+	var f *domain.ADStageModelFailure
+	if errors.As(err, &f) {
+		attempts = f.Attempts
+		if attempts <= 0 {
+			attempts = 1
+		}
+		return attempts, f.Tokens
+	}
+	return 1, 0
+}
+
+// accumulateStageModel 把一次成功的阶段/修正调用累计进阶段的模型调用计数。
+// 旧夹具没有填 Attempts 时按 1 次调用计；Tokens 累加而不是覆盖，保证修正轮与格式
+// 重问的消耗都记在阶段事实上。
+func accumulateStageModel(model string, tokens, attempts int, out domain.ADStageOutput) (string, int, int) {
+	if out.Model != "" {
+		model = out.Model
+	}
+	tokens += out.Tokens
+	if out.Attempts > 0 {
+		attempts += out.Attempts
+	} else {
+		attempts++
+	}
+	return model, tokens, attempts
+}
 
 func joinOrDash(xs []string) string {
 	if len(xs) == 0 {

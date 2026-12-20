@@ -39,6 +39,24 @@ const (
 // ErrCLIToolsUnsupported 表示当前模型后端是 CLI，不支持工具调用循环。
 var ErrCLIToolsUnsupported = errors.New("当前模型后端（CLI）不支持工具调用循环")
 
+// CLIOutputTruncatedError 是 CLI 后端因 stop_reason=max_tokens 提前截断时的错误。
+// 它包住 ErrOutputTruncated（errors.Is 行为不变），并保留本次已消耗的 usage 合计
+// 与模型名，供上层累计 tokens 与诊断使用；不把半截 result 当成功。
+type CLIOutputTruncatedError struct {
+	Tokens int
+	Model  string
+}
+
+func (e *CLIOutputTruncatedError) Error() string {
+	if e == nil {
+		return ErrOutputTruncated.Error()
+	}
+	return fmt.Sprintf("%v（CLI stop_reason=max_tokens, tokens=%d）：模型未返回完整产出，请缩小任务范围后重试",
+		ErrOutputTruncated, e.Tokens)
+}
+
+func (e *CLIOutputTruncatedError) Unwrap() error { return ErrOutputTruncated }
+
 func (m *ChatModel) isCLI() bool {
 	return m != nil && m.cliBinary != ""
 }
@@ -197,15 +215,6 @@ func (m *ChatModel) completeWithCLI(ctx context.Context, messages []chatMessage)
 		detail := cliFailureDetail(parsed, true, stderr.String())
 		return Completion{}, fmt.Errorf("CLI 模型返回错误（%s）", detail)
 	}
-	if parsed.StopReason == "max_tokens" {
-		return Completion{}, fmt.Errorf("%w（CLI stop_reason=max_tokens）：模型未返回完整产出，请缩小任务范围后重试",
-			ErrOutputTruncated)
-	}
-	text := strings.TrimSpace(parsed.Result)
-	if text == "" {
-		return Completion{}, errors.New("CLI 模型未返回完整产出，请缩小任务范围后重试")
-	}
-
 	// usage 合计口径：输入 + 输出 + 缓存写入 + 缓存读取，与 HTTP 后端的 total_tokens
 	// 相比，宁可多算上下文读取量也不漏记真实消耗；不同 CLI 版本缺字段按 0 计。
 	tokens := parsed.Usage.InputTokens + parsed.Usage.OutputTokens +
@@ -219,6 +228,13 @@ func (m *ChatModel) completeWithCLI(ctx context.Context, messages []chatMessage)
 	}
 	if model == "" {
 		model = cliDefaultModelName
+	}
+	if parsed.StopReason == "max_tokens" {
+		return Completion{}, &CLIOutputTruncatedError{Tokens: tokens, Model: model}
+	}
+	text := strings.TrimSpace(parsed.Result)
+	if text == "" {
+		return Completion{}, errors.New("CLI 模型未返回完整产出，请缩小任务范围后重试")
 	}
 	return Completion{
 		Text:      text,

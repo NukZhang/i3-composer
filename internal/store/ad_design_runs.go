@@ -46,15 +46,17 @@ type ADDesignStageRecord struct {
 	SchemaID      string `json:"schemaId,omitempty"`
 	// SkillVersion / SkillDigest 是这一阶段所用架构师技能的版本与摘要（Gitee #IL48ZS T9）。
 	// 旧账本没有它们时为空，omitempty 保证重放字节不变。
-	SkillVersion string               `json:"skillVersion,omitempty"`
-	SkillDigest  string               `json:"skillDigest,omitempty"`
-	Corrections  int                  `json:"corrections,omitempty"`
-	Model        string               `json:"model,omitempty"`
-	Tokens       int                  `json:"tokens,omitempty"`
-	Attempt      int                  `json:"attempt,omitempty"`
-	TargetIDs    []string             `json:"targetIds,omitempty"`
-	Issues       []domain.DesignIssue `json:"issues,omitempty"`
-	Detail       string               `json:"detail,omitempty"`
+	SkillVersion string `json:"skillVersion,omitempty"`
+	SkillDigest  string `json:"skillDigest,omitempty"`
+	Corrections  int    `json:"corrections,omitempty"`
+	// ModelAttempts 是这一阶段模型调用总次数（首次 + 格式重问 + 定点修正），omitempty 兼容旧账本。
+	ModelAttempts int                  `json:"modelAttempts,omitempty"`
+	Model         string               `json:"model,omitempty"`
+	Tokens        int                  `json:"tokens,omitempty"`
+	Attempt       int                  `json:"attempt,omitempty"`
+	TargetIDs     []string             `json:"targetIds,omitempty"`
+	Issues        []domain.DesignIssue `json:"issues,omitempty"`
+	Detail        string               `json:"detail,omitempty"`
 }
 
 // ADDesignRunView 是一次设计运行的重放结果。
@@ -139,7 +141,8 @@ func ProjectADDesignRuns(facts []Fact, proj string) (*ADDesignRunsView, error) {
 				Stage: p.Stage, State: p.State, Seq: f.Seq, At: orFactAt(p.At, f.At),
 				PromptVersion: p.PromptVersion, SchemaID: p.SchemaID,
 				SkillVersion: p.SkillVersion, SkillDigest: p.SkillDigest, Corrections: p.Corrections,
-				Model: p.Model, Tokens: p.Tokens, Attempt: p.Attempt, TargetIDs: p.TargetIDs,
+				ModelAttempts: p.ModelAttempts,
+				Model:         p.Model, Tokens: p.Tokens, Attempt: p.Attempt, TargetIDs: p.TargetIDs,
 				Issues: p.Issues, Detail: p.Detail,
 			}
 			if rec.State == "" {

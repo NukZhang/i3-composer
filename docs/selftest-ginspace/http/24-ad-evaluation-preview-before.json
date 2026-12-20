@@ -1,0 +1,381 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/artifacts/ad-evaluation?pbc=gs-park-core"
+  },
+  "status": 200,
+  "body": {
+    "available": true,
+    "checks": [
+      {
+        "id": "COV-01",
+        "dimension": "coverage",
+        "statement": "需求侧的业务事实对象（需求/参与者/场景/规则/待确认）都有格式合法的稳定 ID",
+        "mode": "program",
+        "evidence": "授权闸（ValidateADDesignModel）的 ID_MISSING / ID_MALFORMED / ID_DUPLICATE，路径限 requirements / actors / scenarios / businessRules / openQuestions"
+      },
+      {
+        "id": "COV-02",
+        "dimension": "coverage",
+        "statement": "每条需求至少被一个用例或验收场景覆盖",
+        "mode": "program",
+        "evidence": "ValidateADDesignStage(E) 的 AT_REQUIREMENT_UNCOVERED"
+      },
+      {
+        "id": "COV-03",
+        "dimension": "coverage",
+        "statement": "被业务规则引用的关键需求有验收场景覆盖",
+        "mode": "program",
+        "evidence": "ValidateADDesignStage(E)（ValidateATRequirements）的 AT_CRITICAL_REQUIREMENT_UNCOVERED"
+      },
+      {
+        "id": "COV-04",
+        "dimension": "coverage",
+        "statement": "没有标记为阻止授权的未决问题",
+        "mode": "program",
+        "evidence": "授权闸的 OPEN_QUESTION_BLOCKS_AUTHORIZATION"
+      },
+      {
+        "id": "COV-05",
+        "dimension": "coverage",
+        "statement": "需求覆盖是否真的对上了 BRD 的业务目标与范围",
+        "mode": "review",
+        "evidence": "评审人读 BRD 与 design.requirements / scenarios / acceptanceScenarios"
+      },
+      {
+        "id": "STR-01",
+        "dimension": "strategic",
+        "statement": "领域、子域、限界上下文与上下文映射的引用全部闭合",
+        "mode": "program",
+        "evidence": "授权闸的 REF_TARGET_MISSING / RELATION_ENDPOINT_MISSING，路径限 domains / subdomains / boundedContexts / contextMappings"
+      },
+      {
+        "id": "STR-02",
+        "dimension": "strategic",
+        "statement": "每个子域有归属领域、每个 PBC 有归属限界上下文",
+        "mode": "program",
+        "evidence": "ValidateADDesignStage(B) 的 SUBDOMAIN_DOMAIN_MISSING / PBC_CONTEXT_MISSING"
+      },
+      {
+        "id": "STR-03",
+        "dimension": "strategic",
+        "statement": "子域分类与上下文划分在业务上站得住（核心域没被拆错、没把技术组件当领域）",
+        "mode": "review",
+        "evidence": "评审人读 design.subdomains / boundedContexts / contextMappings 与 BRD"
+      },
+      {
+        "id": "TAC-01",
+        "dimension": "tactical",
+        "statement": "每个聚合有归属 PBC 与聚合根",
+        "mode": "program",
+        "evidence": "ValidateADDesignStage(C) 的 AGGREGATE_PBC_MISSING，以及结构层的 AGGREGATE_ROOT_MISSING"
+      },
+      {
+        "id": "TAC-02",
+        "dimension": "tactical",
+        "statement": "命令、不变量与状态迁移都回指业务规则",
+        "mode": "program",
+        "evidence": "ValidateADDesignStage(C) 的 INVARIANT_RULE_MISSING / STATE_TRANSITION_RULE_MISSING"
+      },
+      {
+        "id": "TAC-03",
+        "dimension": "tactical",
+        "statement": "实体写了名字就有字段，生成得出领域结构",
+        "mode": "program",
+        "evidence": "生成闸（CodegenBlockingADIssues 口径）的 ENTITY_FIELDS_MISSING"
+      },
+      {
+        "id": "TAC-04",
+        "dimension": "tactical",
+        "statement": "聚合边界就是一致性边界（哪些不变量必须同事务成立、哪些走最终一致）",
+        "mode": "review",
+        "evidence": "评审人读 design.aggregates 与 decisions（aggregate_consistency）"
+      },
+      {
+        "id": "ADR-01",
+        "dimension": "tactical",
+        "statement": "决策记录本身没有结构问题（ID、类别、状态、取代关系与已接受决策的取舍记录都成立）",
+        "mode": "program",
+        "evidence": "ValidateADDecisions 的 ID_MISSING / ID_MALFORMED / ID_DUPLICATE / DECISION_AFFECTS_UNKNOWN / DECISION_SUPERSEDED_UNKNOWN / DECISION_INCOMPLETE / DECISION_STATUS_UNKNOWN / DECISION_KIND_UNKNOWN"
+      },
+      {
+        "id": "ADR-03",
+        "dimension": "tactical",
+        "statement": "关键决策的取舍理由与后果站得住（回指需求或约束，后果说得清）",
+        "mode": "review",
+        "evidence": "评审人读 design.decisions（options / choice / rationale / consequences）与 BRD 的需求与约束"
+      },
+      {
+        "id": "PBC-01",
+        "dimension": "pbc_independence",
+        "statement": "跨单元依赖只指向已登记单元",
+        "mode": "program",
+        "evidence": "生成闸的 DEPENDENCY_UNREGISTERED；读不到单元登记时记 unknown（DEPENDENCY_REGISTRY_UNKNOWN 只提示）"
+      },
+      {
+        "id": "PBC-02",
+        "dimension": "pbc_independence",
+        "statement": "组件、数据存储与中间件都有归属 PBC 或组件",
+        "mode": "program",
+        "evidence": "授权闸的 PBC_RESOURCE_NO_OWNER"
+      },
+      {
+        "id": "PBC-03",
+        "dimension": "pbc_independence",
+        "statement": "PBC 按业务能力划分，没有跨 PBC 直写库或共享表",
+        "mode": "review",
+        "evidence": "评审人读 design.pbcs / tables / datastores 与 decisions（pbc_boundary / data_ownership）"
+      },
+      {
+        "id": "ADR-02",
+        "dimension": "pbc_independence",
+        "statement": "四类关键决策（PBC 边界 / 聚合一致性 / 同步异步 / 数据所有权）覆盖无缺口，且没有跨 PBC 数据所有权冲突",
+        "mode": "program",
+        "evidence": "ADDecisionCoverageOf 的 DECISION_PBC_BOUNDARY_MISSING / DECISION_AGGREGATE_CONSISTENCY_MISSING / DECISION_SYNC_ASYNC_MISSING / DECISION_DATA_OWNERSHIP_MISSING / DECISION_DATA_OWNERSHIP_CONFLICT"
+      },
+      {
+        "id": "API-01",
+        "dimension": "interface_event",
+        "statement": "每条接口都标了南北向或东西向",
+        "mode": "program",
+        "evidence": "ValidateADDesignStage(D) 的 API_DIRECTION_MISSING"
+      },
+      {
+        "id": "API-02",
+        "dimension": "interface_event",
+        "statement": "同一接口键方向不冲突，每条订阅都有发布方",
+        "mode": "program",
+        "evidence": "授权闸的 API_DIRECTION_CONFLICT / EVENT_NO_PRODUCER"
+      },
+      {
+        "id": "API-03",
+        "dimension": "interface_event",
+        "statement": "接口与事件写得出来（DTO、错误码含义唯一、事件有方向）",
+        "mode": "program",
+        "evidence": "生成闸的 API_DTO_MISSING / API_ERROR_CODE_DUPLICATE / API_ERROR_MEANING_CONFLICT / EVENT_DIRECTION_MISSING"
+      },
+      {
+        "id": "API-04",
+        "dimension": "interface_event",
+        "statement": "接口与事件的语义覆盖了跨 PBC 协作与外部集成",
+        "mode": "review",
+        "evidence": "评审人读 design.apis / apiSpecs / events / eventSpecs 与 decisions（sync_async）"
+      },
+      {
+        "id": "PHY-01",
+        "dimension": "physical",
+        "statement": "每张表关联聚合，且表的 PBC 与聚合的 PBC 一致",
+        "mode": "program",
+        "evidence": "授权闸的 TABLE_AGGREGATE_MISSING 与 ValidateADDesignStage(D) 的 TABLE_PBC_MISMATCH"
+      },
+      {
+        "id": "PHY-02",
+        "dimension": "physical",
+        "statement": "表的列、索引与约束引用都能解析",
+        "mode": "program",
+        "evidence": "授权闸的 REF_TARGET_MISSING / INDEX_COLUMN_UNKNOWN，路径限 tables"
+      },
+      {
+        "id": "PHY-03",
+        "dimension": "physical",
+        "statement": "物理模型与数据所有权、迁移与容量约束相符",
+        "mode": "review",
+        "evidence": "评审人读 design.tables / columns / indexes / migrations 与 decisions（data_ownership）"
+      },
+      {
+        "id": "PRO-01",
+        "dimension": "process",
+        "statement": "系统时序与域内时序的消息端点与引用都解析得到",
+        "mode": "program",
+        "evidence": "授权闸的 RELATION_ENDPOINT_MISSING / SEQUENCE_REF_UNKNOWN，路径限 systemSequences / pbcSequences"
+      },
+      {
+        "id": "PRO-02",
+        "dimension": "process",
+        "statement": "追溯边的两端都指向已登记对象",
+        "mode": "program",
+        "evidence": "授权闸的 REF_TARGET_MISSING / RELATION_ENDPOINT_MISSING，路径限 traceLinks"
+      },
+      {
+        "id": "PRO-03",
+        "dimension": "process",
+        "statement": "时序与活动流跟业务流程一致（步序、参与者、同步异步）",
+        "mode": "review",
+        "evidence": "评审人读 design.systemSequences / pbcSequences / activityFlows / useCases"
+      },
+      {
+        "id": "TST-01",
+        "dimension": "test_trace",
+        "statement": "每条验收场景都回指需求与用例",
+        "mode": "program",
+        "evidence": "授权闸（ValidateATCoverage）的 AT_SCENARIO_NO_REFERENCE"
+      },
+      {
+        "id": "TST-02",
+        "dimension": "test_trace",
+        "statement": "四类高风险适用时都有场景覆盖或写法完整的 waiver",
+        "mode": "program",
+        "evidence": "ValidateATRisks 的 AT_HIGH_RISK_UNCOVERED / AT_WAIVER_KIND_UNKNOWN / AT_WAIVER_REASON_EMPTY"
+      },
+      {
+        "id": "TST-03",
+        "dimension": "test_trace",
+        "statement": "追溯表每一行的用例、场景与资源列都没有缺口",
+        "mode": "program",
+        "evidence": "ATTraceRows：任一行的 gaps 非空即不通过"
+      },
+      {
+        "id": "TST-04",
+        "dimension": "test_trace",
+        "statement": "验收场景真的验到了业务结果（断言可核对，不是复述步骤）",
+        "mode": "review",
+        "evidence": "评审人读 design.acceptanceScenarios 与 BRD 的验收口径"
+      }
+    ],
+    "dimensions": [
+      {
+        "Key": "coverage",
+        "Label": "需求覆盖",
+        "Weight": 20
+      },
+      {
+        "Key": "strategic",
+        "Label": "战略设计",
+        "Weight": 15
+      },
+      {
+        "Key": "tactical",
+        "Label": "战术设计",
+        "Weight": 15
+      },
+      {
+        "Key": "pbc_independence",
+        "Label": "PBC 独立性",
+        "Weight": 10
+      },
+      {
+        "Key": "interface_event",
+        "Label": "接口与事件",
+        "Weight": 15
+      },
+      {
+        "Key": "physical",
+        "Label": "物理模型",
+        "Weight": 10
+      },
+      {
+        "Key": "process",
+        "Label": "流程一致性",
+        "Weight": 10
+      },
+      {
+        "Key": "test_trace",
+        "Label": "测试追溯",
+        "Weight": 5
+      }
+    ],
+    "history": [],
+    "gate": {
+      "applicable": true,
+      "passed": false,
+      "block": {
+        "code": "AD_EVALUATION_REQUIRED",
+        "path": "evaluation",
+        "severity": "block",
+        "text": "这一版 v2 设计还没有评测记录，不能构建",
+        "hint": "先在「评测」分区落一条评审记录：程序项由服务端跑，review 项由独立评审人签字",
+        "blocks": [
+          "confirm",
+          "authorize",
+          "codegen"
+        ]
+      },
+      "detail": "不可构建：还没有评测记录"
+    },
+    "unjudged": [
+      "COV-05",
+      "STR-03",
+      "TAC-04",
+      "ADR-03",
+      "PBC-03",
+      "API-04",
+      "PHY-03",
+      "PRO-03",
+      "TST-04"
+    ],
+    "brdVersion": "v0.1",
+    "atAvailable": true,
+    "unit": "gs-park-core",
+    "version": "1.0.2",
+    "etag": "1.0.2@db4dca6d95f6#0",
+    "canReview": true,
+    "judgments": [
+      {
+        "checkId": "COV-05",
+        "verdict": "unknown"
+      },
+      {
+        "checkId": "STR-03",
+        "verdict": "unknown"
+      },
+      {
+        "checkId": "TAC-04",
+        "verdict": "unknown"
+      },
+      {
+        "checkId": "ADR-03",
+        "verdict": "unknown"
+      },
+      {
+        "checkId": "PBC-03",
+        "verdict": "unknown"
+      },
+      {
+        "checkId": "API-04",
+        "verdict": "unknown"
+      },
+      {
+        "checkId": "PHY-03",
+        "verdict": "unknown"
+      },
+      {
+        "checkId": "PRO-03",
+        "verdict": "unknown"
+      },
+      {
+        "checkId": "TST-04",
+        "verdict": "unknown"
+      }
+    ],
+    "summary": "不可构建：还没有评测记录",
+    "case": "还没有评测记录",
+    "trace": {
+      "caseId": "",
+      "caseVersion": 0,
+      "versionKnown": false,
+      "rounds": [],
+      "firstScore": 0,
+      "firstScoreKnown": false,
+      "revised": [],
+      "latestScore": 0,
+      "latestScoreKnown": false,
+      "clarifications": 0,
+      "clarificationsKnown": false,
+      "interventions": 0,
+      "defects": [],
+      "rework": 0,
+      "regression": false,
+      "regressionRounds": [],
+      "blind": "unknown",
+      "blindNote": "没有案例 ID：无法判断这一轮评的是哪个案例",
+      "unknown": [
+        "caseId",
+        "rounds",
+        "firstScore",
+        "revised",
+        "clarifications"
+      ],
+      "summary": "判不了：没有案例 ID"
+    }
+  }
+}

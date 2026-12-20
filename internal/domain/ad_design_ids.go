@@ -451,7 +451,13 @@ func adAllIDs(c *ADContract) []string {
 	for _, x := range c.APIs {
 		push(x.ID)
 	}
+	for _, x := range c.APISpecs {
+		push(x.ID)
+	}
 	for _, x := range c.Events {
+		push(x.ID)
+	}
+	for _, x := range c.EventSpecs {
 		push(x.ID)
 	}
 	for _, x := range c.Tables {

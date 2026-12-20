@@ -1,0 +1,28 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/artifacts/ad-structure/authorize?pbc=gs-park-core",
+    "body": {
+      "adVersion": "1.0.6",
+      "scope": [
+        "pbc:gs-park-core"
+      ],
+      "expected": "1.0.6@a9293f88303f#4",
+      "note": "T13 GinSpace 园区版返工轮设计运行 adrun-cc47e018196b 授权（评测前）"
+    }
+  },
+  "status": 201,
+  "body": {
+    "adVersion": "1.0.6",
+    "at": "12-20 17:20",
+    "by": "PA",
+    "digest": "sha256:a9293f88303f9ef1191490af2928099504dda63084f61efaacac091fdfe70c56",
+    "grantId": "ADG-gs-park-core-3",
+    "note": "T13 GinSpace 园区版返工轮设计运行 adrun-cc47e018196b 授权（评测前）",
+    "scope": [
+      "pbc:gs-park-core"
+    ],
+    "unit": "gs-park-core"
+  },
+  "ms": 369
+}

@@ -26,7 +26,7 @@ func TestBFFDesignModelUsesCLIBackend(t *testing.T) {
   for a in "$@"; do printf 'ARG=%s\n' "$a"; done
 } > "$FAKE_CLI_CAPTURE/argv"
 cat > "$FAKE_CLI_CAPTURE/stdin"
-printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"{\"pbcs\":[]}","stop_reason":"end_turn","session_id":"sess-bff","usage":{"input_tokens":30,"output_tokens":10,"cache_read_input_tokens":5},"modelUsage":{"claude-code-test":{"inputTokens":30}}}'
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"{\"subdomains\":[{\"id\":\"SUB-001\"}],\"boundedContexts\":[{\"id\":\"CTX-001\"}],\"pbcs\":[{\"id\":\"PBC-001\"}]}","stop_reason":"end_turn","session_id":"sess-bff","usage":{"input_tokens":30,"output_tokens":10,"cache_read_input_tokens":5},"modelUsage":{"claude-code-test":{"inputTokens":30}}}'
 `
 	if err := os.WriteFile(script, []byte(body), 0755); err != nil {
 		t.Fatal(err)
@@ -52,7 +52,7 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"{
 	if err != nil {
 		t.Fatalf("CLI 后端下阶段调用应走通：%v", err)
 	}
-	if string(out.Design) != `{"pbcs":[]}` {
+	if !strings.Contains(string(out.Design), `"pbcs"`) || !strings.Contains(string(out.Design), `"PBC-001"`) {
 		t.Fatalf("Design 应来自 CLI result：%s", out.Design)
 	}
 	if out.Model != "claude-code-test" || out.Tokens != 45 {

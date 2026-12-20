@@ -1,0 +1,157 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/artifacts/ad-evaluation?pbc=gs-park-core",
+    "bodySummary": {
+      "caseId": "ginspace-park-v1",
+      "round": 1,
+      "note": "评审人=BA 已签名席位（由本 bot 操作，不是独立于产品调教的第三方人类评审人）；T13 GinSpace 园区版第二轮首轮评测（修复模型非 JSON 后设计运行 adrun-bf606bae3e77，部分阶段由系统 resumeFrom 续跑）。",
+      "expected": "1.0.2@db4dca6d95f6#0",
+      "judgmentsCount": 9,
+      "judgments": [
+        {
+          "checkId": "COV-05",
+          "verdict": "pass",
+          "reason": "26 条需求全部进入 design.requirements，13 条业务场景与 39 条验收场景覆盖 REQ-001~REQ-026，主线与 BRD 业务目标、范围和验收口径一致，未发现需求遗漏或超出 BRD 编造业务能力。",
+          "evidence": [
+            "design.requirements[0..25]",
+            "design.scenarios[0..12]",
+            "design.acceptanceScenarios[0..38]",
+            "design.traceLinks"
+          ],
+          "objects": []
+        },
+        {
+          "checkId": "STR-03",
+          "verdict": "pass",
+          "reason": "6 个领域与 20 个子域/20 个限界上下文/20 个 PBC 对应园区空间与资产、设备接入与运行监测、运维服务与工单、安全生产、能源计量与碳结算、平台治理六类业务能力；核心域覆盖运行监测、工单 SLA、巡检缺陷、风险/隐患/作业许可与计量账单，未把数据库、缓存、消息队列等技术组件当领域或子域。",
+          "evidence": [
+            "design.domains",
+            "design.subdomains",
+            "design.boundedContexts",
+            "design.pbcs"
+          ],
+          "objects": []
+        },
+        {
+          "checkId": "TAC-04",
+          "verdict": "fail",
+          "reason": "32 个聚合内有 invariants 与 commands，但 design.decisions 为空（0 条），缺少 aggregate_consistency 决策说明哪些不变量必须同一事务成立、哪些走最终一致，无法核对聚合边界就是一致性边界。",
+          "evidence": [
+            "design.decisions: [] (0 条，缺 aggregate_consistency)",
+            "design.aggregates: 仅局部 invariants，无跨聚合一致性取舍"
+          ],
+          "objects": [
+            "decisions",
+            "AGG-013",
+            "AGG-019",
+            "AGG-026"
+          ]
+        },
+        {
+          "checkId": "ADR-03",
+          "verdict": "fail",
+          "reason": "design.decisions 为空（0 条），四类关键决策均没有候选方案、选中方案、取舍理由与后果记录，无法核对关键决策是否回指需求与约束。",
+          "evidence": [
+            "design.decisions: [] (0 条)"
+          ],
+          "objects": [
+            "decisions"
+          ]
+        },
+        {
+          "checkId": "PBC-03",
+          "verdict": "pass",
+          "reason": "PBC 按业务能力划分；20 张表与 20 个数据存储均归属单一 PBC，表归属的 aggregateId/pbcId 与聚合所属 PBC 一致，未发现同名表或同名库被两个 PBC 共享，也未发现跨 PBC 直写库路径。",
+          "evidence": [
+            "design.pbcs",
+            "design.tables[*].pbcId",
+            "design.datastores[*].ownerPbcId",
+            "design.middleware[*].ownerPbcId"
+          ],
+          "objects": []
+        },
+        {
+          "checkId": "API-04",
+          "verdict": "fail",
+          "reason": "跨 PBC 接口与事件语义存在矛盾与缺口：API-015 providerComponentId=CMP-015（计量抄表服务）与其 providerPbcId=PBC-013 及 ASPC-015 ownerComponentId=CMP-013 冲突；PBC-004 外部主数据同步无对外 API/事件；API-031 权限校验消费者仅列 PBC-007/PBC-008/PBC-017，漏 PBC-015/PBC-016；PSEQ-002 引用 bill.issued 无对应事件。",
+          "evidence": [
+            "design.apis[API-015].providerComponentId=CMP-015 vs PBC-013/CMP-013",
+            "design.openQuestions[OQ-013/OQ-014/OQ-016]",
+            "design.pbcSequences[1].messages[2].ref=bill.issued 未定义"
+          ],
+          "objects": [
+            "API-015",
+            "PBC-004",
+            "API-031",
+            "PSEQ-002"
+          ]
+        },
+        {
+          "checkId": "PHY-03",
+          "verdict": "fail",
+          "reason": "表列可解析且表的 PBC 与聚合一致，但 design.decisions 为空缺 data_ownership 决策；constraints 为 0、indexes 仅 3 条、migrations 仅 1 条初始化迁移，缺数据所有权、一致性与容量约束的取舍记录，无法判定物理模型与数据所有权和容量约束相符。",
+          "evidence": [
+            "design.decisions: [] (缺 data_ownership)",
+            "design.indexes: 3 条",
+            "design.constraints: 0 条",
+            "design.migrations: 1 条 MIG-001"
+          ],
+          "objects": [
+            "TBL-008",
+            "TBL-017",
+            "MIG-001"
+          ]
+        },
+        {
+          "checkId": "PRO-03",
+          "verdict": "fail",
+          "reason": "系统级时序覆盖空间合同、告警转单、计量账单与碳核算 4 条主线，但 PBC 内时序 PSEQ-002（账单四权分离）仅用 PBC-017 与 CMP-017 自调用、引用未定义的 bill.issued 事件，未体现抄表复核/核算/审核/差异处理的参与者与顺序，与 BRD 四权分离业务流程不一致。",
+          "evidence": [
+            "design.pbcSequences[1].messages[2].ref=bill.issued（SEQUENCE_REF_UNKNOWN）",
+            "design.pbcSequences[1] 仅有 3 条消息且无四权角色顺序",
+            "design.activityFlows: 9 条"
+          ],
+          "objects": [
+            "PSEQ-002",
+            "SCN-011",
+            "AGG-026"
+          ]
+        },
+        {
+          "checkId": "TST-04",
+          "verdict": "pass",
+          "reason": "39 条验收场景全部带 useCaseId 与 requirementIds，未发现缺少需求引用的场景；断言写可观察的业务结果与拒绝/异常路径（同房间重叠合同被拒、特种设备检验过期阻断、重复转单返回在途单号、无质量码拒写），且未声称测试已执行。",
+          "evidence": [
+            "design.acceptanceScenarios[AT-002/AT-007/AT-009/AT-012]",
+            "design.traceLinks"
+          ],
+          "objects": []
+        }
+      ]
+    }
+  },
+  "status": 201,
+  "body": {
+    "blocking": 122,
+    "case": "案例 ginspace-park-v1 · v2 · 不是盲测（案例类别 business_brd） · 第 1 轮 · 不是回归",
+    "caseId": "ginspace-park-v1",
+    "caseKind": "business_brd",
+    "caseTuned": true,
+    "caseVersion": 2,
+    "etag": "1.0.2@db4dca6d95f6#1",
+    "id": "EV-gs-park-core-1",
+    "passed": false,
+    "reasons": [
+      "EVAL_SCORE_BELOW：总分 72.5000 低于 90",
+      "EVAL_BLOCKING_ITEMS：122 处阻断（首条 API_DTO_MISSING @ apis[0]）"
+    ],
+    "regressionOf": "",
+    "round": 1,
+    "total": 72.5,
+    "totalRaw": 72.5,
+    "unit": "gs-park-core",
+    "unverified": []
+  },
+  "ms": 329
+}

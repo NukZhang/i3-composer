@@ -41,11 +41,11 @@ BRD 只摘要正文，不掺版本号：同一份稿子换标签不算输入变�
 | 阶段 | 调模型 | 提示模板版本 | 必产块（空即 block） | 必须保留的更早阶段块 | 修正轮上限 |
 |---|---|---|---|---|---|
 | A BRD 归一 | 否 | `a-2026-12-1` | `requirements` | — | 0 |
-| B 战略模型 | 是 | `b-2026-12-20` | `subdomains` `boundedContexts` `pbcs` | `requirements` | 2 |
-| C 战术模型 | 是 | `c-2026-12-20` | `aggregates` | `requirements` `pbcs` | 2 |
-| D 技术投影 | 是 | `d-2026-12-20` | `tables` `apis` | `requirements` `pbcs` `aggregates` | 2 |
-| E AT 推导 | 是 | `e-2026-12-20` | `useCases` `acceptanceScenarios` | `requirements` `pbcs` `aggregates` `tables` | 2 |
-| F 整体收敛 | 是 | `f-2026-12-20` | — | `requirements` `pbcs` `aggregates` `tables` `useCases` | 2 |
+| B 战略模型 | 是 | `b-2026-12-20-2` | `subdomains` `boundedContexts` `pbcs` | `requirements` | 2 |
+| C 战术模型 | 是 | `c-2026-12-20-2` | `aggregates` | `requirements` `pbcs` | 2 |
+| D 技术投影 | 是 | `d-2026-12-20-5` | `tables` `apis` | `requirements` `pbcs` `aggregates` | 2 |
+| E AT 推导 | 是 | `e-2026-12-20-4` | `useCases` `acceptanceScenarios` | `requirements` `pbcs` `aggregates` `tables` | 2 |
+| F 整体收敛 | 是 | `f-2026-12-20-5` | `decisions`（四类关键决策覆盖无缺口） | `requirements` `pbcs` `aggregates` `tables` `useCases` | 2 |
 
 每个阶段另有输入/输出 Schema 标识（`ad-stage-<阶段>-input/v1`、`-output/v1`），随阶段事实落账。
 `domain.ADDesignMaxFixRounds = 2`。
@@ -56,6 +56,59 @@ A 阶段不调模型：它直接复用 `ParseBRDFacts` + `ValidateBRDSources`（
 B–F 阶段提示词附带「输出字段契约」：逐块列出允许块的精确 JSON 字段名（以结构体 json tag 为准）、
 类型、必填/可选、合法枚举、引用与嵌套结构，并由单测核对「提示字段集合 == 允许块结构体字段集合」。
 定点修正请求另附 `fieldContracts`，按 issue code / 路径挑出与本轮诊断相关的字段契约，且只限本阶段允许块。
+
+### 3.1 模型输出 JSON 解析与有界格式重问
+
+真实模型在大型阶段（如 D 技术投影）可能返回被截断/串坏的 JSON（实测出现结果只剩后半段、
+`output_tokens` 异常偏高、`stop_reason=end_turn` 但内容从字段中间开始），也可能在 JSON 前后
+加说明文字或围栏。处理口径写入 `internal/bff/design_model.go`：
+
+- **解析**：先剥离完整 Markdown 围栏，再从第一个 `{` 用 `json.Decoder` 解码**第一个完整 JSON 值**，
+  允许尾部带说明文字（不再用「首个 `{` 到末个 `}`」切片，避免把尾部说明里的大括号吞进来）。
+  解析失败给出具体诊断：JSON 语法错误字节位置或「不完整/可能被截断」，以及截断到 ≤200 字的
+  尾部片段；不把整段输出写进错误或账本。
+- **有界重问**：单次阶段调用在「输出不是合法 JSON」或 CLI 返回 `ErrOutputTruncated`
+  （`stop_reason=max_tokens`）时自动重问，最多 **3 次尝试**（首次 + 2 次重问）；每次重问在原任务后
+  明确追加「上一次回答不是合法 JSON（原因：…），只输出一个合法 JSON 对象，不要解释/围栏/多个对象，
+  JSON 保持紧凑不复述已有快照块，只写必要对象并满足本阶段字段契约」。修正轮（`Attempt>0`）同样适用。
+- **精简提示**：B–F 阶段系统提示新增「输出保持精简」硬性约束（紧凑 JSON、不复述已有快照块、每块只写
+  必要对象），D 阶段任务另加强调；为同步这次提示词变化，`ADStagePromptVersionB–F` 升至
+  `*-2026-12-20-2`，技能版本升至 `1.0.2`（摘要 `sha256:66a209c5ea370c59`）。
+  CLI 后端不读取 `designStageMaxTokens`；HTTP 后端仍按 8192 token 预算并在 `finish_reason=length`
+  时返回 `ErrOutputTruncated`。
+- **可审计**：`ADStageOutput.Attempts` 返回本次调用的尝试次数，阶段事实新增
+  `modelAttempts`（首次、格式重问与定点修正调用之和；`omitempty` 兼容旧账本），`tokens` 为
+  全部尝试累计；失败时 `ADStageModelFailure` 带走尝试次数与累计 tokens，`DESIGN_MODEL_FAILED`
+  诊断文本包含尝试次数与累计消耗，阶段失败事实同样落 `modelAttempts`/`tokens`。
+  到上限仍失败才落 `blocked`，不无限重试，也不把截断内容当成功。
+
+### 3.2 阶段 D/E/F 的输出契约与收口闸（GinSpace 返工轮）
+
+真实模型在 GinSpace 园区版设计上暴露的评测缺陷（评测首轮 72.50 分、122 处阻断）
+定位为提示契约与阶段收口缺口，做了以下有限修复（不改确定性判据本身、不改评测权重）：
+
+- **D 技术投影**：输出字段契约把 `request`/`response` 标为必填；阶段任务要求每条接口
+  写清入参/出参摘要与错误码、`providerComponentId` 必须归属 `providerPbcId`、消费者列全、
+  每个 PBC 至少一条对外接口或事件、表写约束与索引且迁移覆盖全部表、时序消息 `ref`
+  必须严格引用已登记接口键或事件主题（多角色流程逐步写出参与者与顺序）。阶段 D 校验
+  新增两项阻断：接口入参/出参都为空报 `API_DTO_MISSING`；结构层的
+  `SEQUENCE_REF_UNKNOWN` 在 D 阶段提升为 block，由有界修正轮改对。
+- **E AT 推导**：任务要求每条需求同时补资源追溯边（requirement/useCase/acceptanceScenario
+  → aggregate/table/api），并对四类高风险给出可核对断言：权限/租户隔离、每条终态状态迁移
+  （写明迁移 ID 或终态名称）、幂等/重复提交、异步/重试/补偿（场景文本与 Then 断言词）。
+- **F 整体收敛**：`decisions` 进入 F 的允许块并列为必产块。F 阶段按四类关键决策
+  （`pbc_boundary` / `aggregate_consistency` / `sync_async` / `data_ownership`）补齐覆盖；
+  每条决策要求 `status=accepted`、`options`≥2、`choice`、`rationale`、`consequences`、
+  `affects`（只写真实 ID）。`ValidateADDecisions` 与 `ADDecisionCoverageOf` 的覆盖缺口在
+  F 阶段提升为 block，交给有界修正轮；`decisions` 合并按 ID 合并并保护已确认决策，
+  不因一次修正丢掉既有决策。输出字段契约新增 `ADDecision` / `ADDecisionOption`。
+  `openQuestions` / `traceLinks` / `activityFlows` 在合并时按 ID（追溯边按四元组）并集保留既有对象，
+  并过滤端点已不存在的悬空旧边，防止「补齐」只输出增量子集时覆盖 E/A 阶段已有产物。
+- **ID 集合与决策 affects**：`adAllIDs` 补齐 `apiSpecs` / `eventSpecs` 的稳定 ID；`ValidateADDecisions`
+  的 `affects` 允许已登记的接口键（`METHOD 路径`），与四类覆盖判定口径一致。
+- **版本**：D/F 提示模板升至 `*-2026-12-20-5`（E 为 `-4`，B/C 未改），技能版本升至 `1.0.5`
+  （摘要 `sha256:4fb4e956683ae41f`），同步 `references/stages.json`、`examples/contract-min.json`
+  与 `internal/seed/agents.json`。
 
 ## 4. 阶段闸判什么
 
@@ -73,6 +126,11 @@ B–F 阶段提示词附带「输出字段契约」：逐块列出允许块的�
 | `AGGREGATE_PBC_MISSING` / `INVARIANT_RULE_MISSING` / `STATE_TRANSITION_RULE_MISSING` | block | 战术模型没有归属或规则来源 |
 | `API_DIRECTION_MISSING` / `TABLE_PBC_MISMATCH` | block | 接口没有方向 / 表的 PBC 与聚合不一致 |
 | `AT_REQUIREMENT_UNCOVERED` | block | 有需求没有被用例或验收场景覆盖 |
+| `API_DTO_MISSING` | block（D） | 接口入参与出参都为空，无法生成 DTO（E/F 与生成闸同口径） |
+| `API_SPEC_MISSING` | block（D） | 接口没有同接口键的 apiSpecs 归属记录 |
+| `TABLE_PBC_MISSING` | block（D） | 拥有聚合或数据存储的 PBC 没有任何物理表 |
+| `SEQUENCE_REF_UNKNOWN` | block（D）/ warn（结构层） | D 阶段时序消息 `ref` 对不上任何接口键或事件主题，修正轮必须改对 |
+| `DECISION_*` 覆盖/结构缺口 | block（F）/ warn（确认与授权闸） | F 阶段把 `ValidateADDecisions` 与 `ADDecisionCoverageOf` 的缺口提升为 block，由有界修正轮补齐四类决策 |
 
 T1 的结构层诊断（`ValidateADDesignModel`）也一起返回，两套 code 不重名。
 
@@ -168,5 +226,5 @@ type ADDesignModel interface {
 - 工作台呈现与编辑（P8）：接口方向切换、图的自动布局、抽屉等都不在本阶段。
 - 授权账本（P6）：已确认保护只用 `DecisionStatus=confirmed`，没有完整授权/撤销/回退记录。
 - 评测（P10）：没有独立评审人、评分与反例注入。
-- ADR（T10）：设计决策记录不在本阶段（P9 已补：决策记录进 `ADContract.decisions`，口径见 [设计决策记录](ad-design-decisions.md)）。
+- ADR（T10）：P9 已补决策记录进 `ADContract.decisions`（口径见 [设计决策记录](ad-design-decisions.md)）；返工轮起 F 阶段产出 `decisions` 并把四类覆盖缺口作为阶段闸阻断项，合并按 ID 合并、保留既有与已确认决策。
 - 真实模型跑分：见第 7 节。
