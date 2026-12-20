@@ -164,7 +164,8 @@ function seqName(seq, id) {
             </div>
             <div class="ov-entry-list">
               <div v-for="(e, i) in graph.entryEdges" :key="'entry-' + i" class="ov-entry" data-testid="ad-overview-entry-edge">
-                <span class="ov-end small">{{ e.endpoint }}</span>
+                <span class="ov-end small" :class="{ 'ov-end-unregistered': e.unregisteredConsumer }">{{ e.endpoint }}</span>
+                <span v-if="e.unregisteredConsumer" class="tag t-warn" style="font-size: 9px">未登记消费方</span>
                 <span class="ov-arrow">→</span>
                 <b class="small">{{ e.providerName }}</b>
                 <span class="mono small muted">{{ e.method }} {{ e.path }}</span>
@@ -396,6 +397,7 @@ function seqName(seq, id) {
   background: var(--bg-card);
   font-size: 11.5px;
 }
+.ov-end-unregistered { border-style: dotted; color: var(--warn-2); }
 .ov-entry-list { display: flex; flex-direction: column; gap: 3px; }
 .ov-entry, .ov-dep, .ov-seq-row, .ov-check {
   display: flex;

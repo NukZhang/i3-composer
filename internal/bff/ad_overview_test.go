@@ -339,3 +339,51 @@ func indexOf(s, sub string) int {
 	}
 	return -1
 }
+
+func TestADProjectOverviewNorthSouthWithoutConsumersFallsBackToUnregisteredEndpoint(t *testing.T) {
+	h := newHarness(t)
+	proj := createOverviewProject(t, h, "无消费方入口项目")
+	createProjectUnit(t, h, proj, "u-ov-open", "报修受理")
+	r, out := h.do(t, http.MethodPost, "/api/artifacts?pbc=u-ov-open", map[string]any{
+		"artifact": "ad", "text": adStructureMD, "note": "无消费方验收正文",
+	}, RolePA)
+	if r.StatusCode != http.StatusCreated {
+		t.Fatalf("保存 AD 正文：%d %v", r.StatusCode, out)
+	}
+	view := adStructureViewOf(t, h, "u-ov-open", RolePA)
+	design := adV2Design()
+	apis := design["apis"].([]map[string]any)
+	delete(apis[0], "consumers") // 去掉南北向接口的消费者：真实模型常不写
+	r, out = h.do(t, http.MethodPut, "/api/artifacts/ad-structure?pbc=u-ov-open", map[string]any{
+		"action": "confirm", "expected": view["etag"], "structure": design, "note": "确认无消费方契约",
+	}, RolePA)
+	if r.StatusCode != http.StatusCreated {
+		t.Fatalf("确认结构：%d %v", r.StatusCode, out)
+	}
+	resp, out := h.do(t, http.MethodGet, "/api/projects/"+proj+"/ad-overview", nil, RolePA)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET ad-overview：%d %v", resp.StatusCode, out)
+	}
+	ov := out["overview"].(map[string]any)
+	endpoints, _ := ov["endpoints"].([]any)
+	foundEP, foundEdge := false, false
+	for _, raw := range endpoints {
+		if raw == domain.ADOverviewUnregisteredEndpoint {
+			foundEP = true
+		}
+	}
+	edges, _ := ov["entryEdges"].([]any)
+	for _, raw := range edges {
+		e := raw.(map[string]any)
+		if e["endpoint"] == domain.ADOverviewUnregisteredEndpoint && e["unregisteredConsumer"] == true &&
+			e["providerName"] == "验收" {
+			foundEdge = true
+		}
+	}
+	if !foundEP || !foundEdge {
+		t.Fatalf("无 consumers 的南北向接口应回落为未登记端入口：endpoints=%v edges=%v", endpoints, edges)
+	}
+	if ov["available"] != true {
+		t.Fatalf("有其它结构时 overview 仍应 available：%v", ov)
+	}
+}

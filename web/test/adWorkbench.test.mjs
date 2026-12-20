@@ -221,3 +221,27 @@ test('overviewGraph 把整体 AD 的入口边/依赖/事件流向映射成显示
   assert.equal(g.deps[0].toName, '派单调度');
   assert.equal(g.flows[0].consumerName, '派单调度');
 });
+
+
+test('无 consumers 的南北向接口保留在 PBC 北向列表，未登记端入口边可展示', () => {
+  const view = designView();
+  view.apis.northSouth.push({
+    id: 'API-009', name: '未写消费方接口', method: 'GET', path: '/api/open',
+    direction: 'north_south', providerPbcId: 'PBC-001', consumers: [],
+  });
+  const arch = pbcArchitecture(view, 'PBC-001');
+  assert.equal(arch.northSouth.length, 2);
+  assert.deepEqual(arch.northSouth[1].consumers, []);
+  const g = overviewGraph({
+    pbcs: [{ key: 'u1#PBC-001', name: '报修受理' }],
+    endpoints: ['未登记端（契约未写消费方）'],
+    entryEdges: [{
+      endpoint: '未登记端（契约未写消费方）', providerKey: 'u1#PBC-001',
+      method: 'GET', path: '/api/open', unregisteredConsumer: true,
+    }],
+  });
+  assert.equal(g.entryEdges.length, 1);
+  assert.equal(g.entryEdges[0].endpoint, '未登记端（契约未写消费方）');
+  assert.equal(g.entryEdges[0].providerName, '报修受理');
+  assert.equal(g.entryEdges[0].unregisteredConsumer, true);
+});

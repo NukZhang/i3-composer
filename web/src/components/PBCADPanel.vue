@@ -714,7 +714,7 @@ function seqParts(seq) {
                   <strong>{{ a.name || a.path }}</strong>
                   <small>{{ a.path }}</small>
                   <span>→ {{ a.providerComponentId ? svcName(a.providerComponentId) : (a.providerPbcId || currentPBC.name) }}</span>
-                  <small v-if="listOf(a.consumers).length">调用方：{{ listOf(a.consumers).join('、') }}</small>
+                  <small>调用方：{{ listOf(a.consumers).filter((c) => String(c || '').trim()).join('、') || '未登记' }}</small>
                 </button>
                 <div v-if="!arch.northSouth.length" class="topo-empty">尚未登记南北向接口</div>
               </div>

@@ -109,6 +109,13 @@ type ADOverviewAggregate struct {
 	Root string `json:"root,omitempty"`
 }
 
+// ADOverviewUnregisteredEndpoint 是南北向接口没写消费方时的占位端名。
+//
+// 为什么不直接丢掉这条入口：真实模型生成的契约经常不写 consumers，丢掉会让
+// 整体 AD 顶部的「端 / 外部系统 → PBC」整块为空；旧系统图同样回落到「端」节点。
+// 占位名明确写出「未登记」，不伪造具体端名，同一占位端合并成一个节点。
+const ADOverviewUnregisteredEndpoint = "未登记端（契约未写消费方）"
+
 // ADOverviewEntry 是一条端 / 外部系统 → PBC 的入口关系。
 type ADOverviewEntry struct {
 	Endpoint     string `json:"endpoint"`
@@ -121,6 +128,9 @@ type ADOverviewEntry struct {
 	ProviderID   string `json:"providerId,omitempty"`
 	Unit         string `json:"unit,omitempty"`
 	Direction    string `json:"direction,omitempty"`
+	// UnregisteredConsumer 表示这条入口来自「南北向接口未写消费者」的回落，
+	// 不是契约里登记过的真实端；页面据此标明，不把它当成真实端名。
+	UnregisteredConsumer bool `json:"unregisteredConsumer,omitempty"`
 }
 
 // ADOverviewDependency 是一条 PBC 之间的有向依赖。
@@ -413,16 +423,31 @@ func BuildADProjectOverview(inputs []ADProjectUnitInput) ADProjectOverview {
 			}
 		}
 		// 2) 入口关系：南北向接口的端/外部系统 → 提供方 PBC。
+		//    consumers 为空（或全空白）时回落到一个明确的「未登记端」占位节点，
+		//    不丢整条入口、也不伪造具体端名；有真实消费者时行为不变。
 		for _, a := range view.APIs.NorthSouth {
 			providerKey := resolveKey(unit, a.ProviderPBCID)
 			if _, ok := cards[providerKey]; !ok {
 				continue
 			}
-			for _, consumer := range a.Consumers {
-				consumer = strings.TrimSpace(consumer)
-				if consumer == "" {
-					continue
+			consumers := []string{}
+			for _, c := range a.Consumers {
+				if c = strings.TrimSpace(c); c != "" {
+					consumers = append(consumers, c)
 				}
+			}
+			if len(consumers) == 0 {
+				endpointSet[ADOverviewUnregisteredEndpoint] = true
+				out.EntryEdges = append(out.EntryEdges, ADOverviewEntry{
+					Endpoint: ADOverviewUnregisteredEndpoint, APIID: a.ID, Name: a.Name,
+					Method: a.Method, Path: a.Path,
+					ProviderKey: providerKey, ProviderName: names[providerKey],
+					ProviderID: a.ProviderPBCID, Unit: unit, Direction: a.Direction,
+					UnregisteredConsumer: true,
+				})
+				continue
+			}
+			for _, consumer := range consumers {
 				display := consumer
 				if n, ok := actorNames[consumer]; ok {
 					display = n

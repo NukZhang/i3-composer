@@ -211,3 +211,30 @@ func TestADRemovedIDReferencesBlocksDanglingReference(t *testing.T) {
 		t.Fatalf("删除未被引用的表不该报：%+v", got)
 	}
 }
+
+func TestBuildADProjectOverviewNorthSouthWithoutConsumersUsesUnregisteredEndpoint(t *testing.T) {
+	// 真实模型常不写 consumers：不能整条丢掉入口边，也不能伪造具体端名。
+	c := overviewTestDesign("PBC-001", "报修受理", "受理报修")
+	c.APIs = []ADAPI{
+		{ID: "API-001", Name: "提交报修", Method: "POST", Path: "/api/repair", Direction: ADAPIDirectionNorthSouth, ProviderPBCID: "PBC-001"},
+		{ID: "API-002", Name: "查询进度", Method: "GET", Path: "/api/repair/status", Direction: ADAPIDirectionNorthSouth, ProviderPBCID: "PBC-001", Consumers: []string{"  ", ""}},
+	}
+	out := BuildADProjectOverview([]ADProjectUnitInput{{
+		Unit: "u1", UnitName: "报修受理", View: overviewView(t, "u1", c),
+		Source: ADProjectSourceStructure, Version: "1.0.1", Confirmed: true,
+	}})
+	if len(out.Endpoints) != 1 || out.Endpoints[0] != ADOverviewUnregisteredEndpoint {
+		t.Fatalf("无消费者的南北向接口应合并成一个未登记端占位节点：%+v", out.Endpoints)
+	}
+	if len(out.EntryEdges) != 2 {
+		t.Fatalf("两条南北向接口各应生成一条入口边：%+v", out.EntryEdges)
+	}
+	for _, e := range out.EntryEdges {
+		if e.Endpoint != ADOverviewUnregisteredEndpoint || !e.UnregisteredConsumer {
+			t.Fatalf("入口边应标明是未登记消费方回落：%+v", e)
+		}
+		if e.ProviderKey != "u1#PBC-001" || e.ProviderName != "报修受理" {
+			t.Fatalf("入口边应指向提供方 PBC：%+v", e)
+		}
+	}
+}
