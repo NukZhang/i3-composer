@@ -727,8 +727,9 @@ func TestADStructureUpdateMixedArrayKeepsConfirmation(t *testing.T) {
 	if fields, _ := ents[0]["fields"].([]any); len(fields) != 1 {
 		t.Fatalf("已确认实体的字段应保留：%v", ents[0])
 	}
-	if ents[1]["name"] != "没有稳定 ID 的新实体" || ents[1]["id"] != nil {
-		t.Fatalf("无 ID 新实体应按 patch 追加：%v", ents[1])
+	// Gitee #IL4HNO：无 ID 的新增对象由补丁层生成稳定 ID，便于后续编辑/引用。
+	if ents[1]["name"] != "没有稳定 ID 的新实体" || ents[1]["id"] != "ENT-002" {
+		t.Fatalf("无 ID 新实体应按 patch 追加并补稳定 ID：%v", ents[1])
 	}
 }
 

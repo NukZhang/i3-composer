@@ -3,6 +3,7 @@ import { computed, onUnmounted, ref, watch } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
 import DocmostEditor from '../components/DocmostEditor.vue';
 import ADDesignPanel from '../components/ADDesignPanel.vue';
+import PBCADPanel from '../components/PBCADPanel.vue';
 import { S, refresh, currentUnit, unitKind, currentAgent, toast } from '../store.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
@@ -27,6 +28,10 @@ const unit = computed(() => currentUnit() || {});
 const kind = computed(() => unitKind());
 const agent = computed(() => currentAgent());
 const editing = computed(() => S.planTab !== 'history');
+// AD 子页（Gitee #IL4HNO）：默认 PBC AD 视图；文档编辑器与治理降为同页次要入口。
+const adSub = ref('pbc');
+watch(() => S.pbcId, () => { adSub.value = 'pbc'; });
+watch(() => S.editArt, (v) => { if (v === 'ad') adSub.value = 'pbc'; });
 const ws = computed(() => drafts(versions.value));
 const stale = computed(() => staleList(versions.value));
 const head = computed(() => commits.value[0] || null);
@@ -633,6 +638,30 @@ onUnmounted(stopAIPoll);
   </template>
 
   <template v-else>
+    <div v-if="isAD" class="ptabs ad-subtabs" data-testid="ad-unit-tabs">
+      <div class="ptab" :class="{ on: adSub === 'pbc' }" data-testid="ad-unit-tab-pbc" @click="adSub = 'pbc'">PBC AD</div>
+      <div class="ptab" :class="{ on: adSub === 'governance' }" data-testid="ad-unit-tab-governance" @click="adSub = 'governance'">治理（授权 / 评测 / 决策）</div>
+      <div class="ptab" :class="{ on: adSub === 'doc' }" data-testid="ad-unit-tab-doc" @click="adSub = 'doc'">文档与版本</div>
+      <div class="spacer" />
+      <span class="small muted">下钻默认进入 PBC AD；文档编辑器、版本线与结构抽取在「文档与版本」保留</span>
+    </div>
+    <PBCADPanel
+      v-if="isAD && adSub === 'pbc'"
+      :unit="S.pbcId"
+      :project="S.projId"
+      :readonly="!!reading || !canWriteDoc"
+      :brd-versions="brdVersions"
+      :brd-version="brdVersion"
+    />
+    <ADDesignPanel
+      v-if="isAD && adSub === 'governance'"
+      :unit="S.pbcId"
+      :project="S.projId"
+      :readonly="!!reading || !canWriteDoc"
+      :brd-versions="brdVersions"
+      :brd-version="brdVersion"
+    />
+    <template v-if="!isAD || adSub === 'doc'">
     <div class="card">
       <div class="ch">
         <span v-html="icon('doc')" /><h3>{{ ART[S.editArt].n }} · 文档</h3><span class="spacer" />
@@ -843,16 +872,6 @@ onUnmounted(stopAIPoll);
         <div v-else class="small muted">这一版没有可展示的结构：正文里也抽不出接口或事件。</div>
       </template>
     </div>
-    <!-- AD 设计视图（Gitee #IL48ZS P8）：接在结构化区块之后，不新开菜单。
-         九个分区用页内 tab 分域；判定全部来自 /api/artifacts/ad-design。 -->
-    <ADDesignPanel
-      v-if="isAD"
-      :unit="S.pbcId"
-      :project="S.projId"
-      :readonly="!!reading || !canWriteDoc"
-      :brd-versions="brdVersions"
-      :brd-version="brdVersion"
-    />
     <div class="card">
       <div class="ch"><span v-html="icon('git')" /><h3>{{ ART[S.editArt].n }} 版本线</h3><span class="spacer" /><span class="small muted">{{ (versions[S.editArt] || []).length }} 版 · 点任意版本查看</span></div>
       <!-- 未确认 / 过期（Gitee #IL2RJF）：结论来自 /api/state 的 aiDrafts，
@@ -884,6 +903,7 @@ onUnmounted(stopAIPoll);
         <span class="small muted">{{ x.by }} · {{ x.at }}</span>
       </div>
     </div>
+    </template>
   </template>
 </template>
 

@@ -1,0 +1,1 @@
+{"name":"ginspace-architecture-workbench","version":"1.0.0","private":true,"type":"module","scripts":{"build":"vite build && cp dist/index.html ginspace-pbc-ddd-architecture-standalone.html"},"dependencies":{"vue":"^3.5.0"},"devDependencies":{"vite":"^6.4.6","vite-plugin-singlefile":"^2.3.4","playwright":"^1.66.0"}}

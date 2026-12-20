@@ -1,0 +1,1564 @@
+<script setup>
+// PBC AD 全功能视图（Gitee #IL4HNO）：PBC 下钻默认呈现的 8 个分区。
+//
+// 分区：PBC 架构 / 领域模型 / 物理模型 / 南北向接口 / 东西向接口 / 事件清单 /
+// 域内时序 / 设计检查。数据全部来自 GET /api/artifacts/ad-design（沿用既有服务端
+// 视图与关系推导），页面只做摆图与抽屉；新增/编辑/删除走 PUT /api/artifacts/ad-structure
+// 的 action=update（块级补丁 / 条目级 $delete），每次保存落一版未确认草稿，
+// 授权清除与确认保护由服务端处理。
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import { S, refresh, toast } from '../store.js';
+import { api } from '../api.js';
+import { icon } from '../icons.js';
+import {
+  authorizationSummary,
+  coverageRows,
+  grantRows,
+  sourceNote,
+} from '../adDesign.js';
+import {
+  activePBCGroup,
+  aggregateTrace,
+  apiDetailRows,
+  apiList,
+  checkSeverityText,
+  designCheckRows,
+  domainModel,
+  eventDetailRows,
+  eventList,
+  filterDomainEdges,
+  listOf,
+  pbcArchitecture,
+  pbcGroupsOf,
+  physicalModel,
+  sequenceList,
+} from '../adWorkbench.js';
+
+const props = defineProps({
+  unit: { type: String, default: '' },
+  project: { type: String, default: '' },
+  readonly: { type: Boolean, default: false },
+  brdVersions: { type: Array, default: () => [] },
+  brdVersion: { type: String, default: '' },
+});
+
+const TABS = [
+  { key: 'arch', label: 'PBC 架构' },
+  { key: 'aggregate', label: '领域模型' },
+  { key: 'table', label: '物理模型' },
+  { key: 'api-ns', label: '南北向接口' },
+  { key: 'api-ew', label: '东西向接口' },
+  { key: 'event', label: '事件清单' },
+  { key: 'sequence', label: '域内时序' },
+  { key: 'check', label: '设计检查' },
+];
+
+const view = ref(null);
+const error = ref('');
+const busy = ref(false);
+const pbcId = ref('');
+const tab = ref('arch');
+const relationFilter = ref('all');
+const selApiId = ref('');
+const selEventId = ref('');
+const selSeqId = ref('');
+const openPhysical = ref({});
+const domainDetail = ref(null);
+const editDrawer = ref(null);
+const editError = ref('');
+const editBusy = ref(false);
+const editJSON = reactive({});
+
+const groups = computed(() => pbcGroupsOf(view.value));
+const activeGroup = computed(() => activePBCGroup(view.value, pbcId.value));
+const currentPBC = computed(() => (activeGroup.value && activeGroup.value.pbc) || {});
+const currentPbcID = computed(() => currentPBC.value.id || pbcId.value || '');
+const arch = computed(() => pbcArchitecture(view.value, pbcId.value));
+const domainGraph = computed(() => domainModel(view.value, pbcId.value));
+const filteredDomainEdges = computed(() => filterDomainEdges(domainGraph.value.edges, relationFilter.value));
+const board = computed(() => buildDomainBoard(domainGraph.value.groups, filteredDomainEdges.value));
+const physical = computed(() => physicalModel(view.value, pbcId.value));
+const nsApis = computed(() => apiList(view.value, pbcId.value, 'northSouth'));
+const ewApis = computed(() => apiList(view.value, pbcId.value, 'eastWest'));
+const evs = computed(() => eventList(view.value, pbcId.value));
+const seqs = computed(() => sequenceList(view.value, pbcId.value));
+const checks = computed(() => designCheckRows(view.value, pbcId.value));
+const source = computed(() => sourceNote(view.value));
+const coverage = computed(() => coverageRows(view.value));
+const authInfo = computed(() => authorizationSummary(view.value));
+const grants = computed(() => grantRows(view.value && view.value.grants));
+const rollbackChoices = computed(() => {
+  const seen = new Map();
+  for (const g of grants.value) {
+    if (!g.adVersion || g.adVersion === '—') continue;
+    if (!seen.has(g.adVersion)) seen.set(g.adVersion, g);
+  }
+  return [...seen.values()];
+});
+const actions = computed(() => (view.value && view.value.actions) || {});
+const etag = computed(() => (view.value && view.value.etag) || '');
+const selectedApi = computed(() => {
+  const list = tab.value === 'api-ew' ? ewApis.value.items : nsApis.value.items;
+  return list.find((a) => apiKey(a) === selApiId.value) || list[0] || null;
+});
+const selectedEvent = computed(() => {
+  const all = [...evs.value.published, ...evs.value.subscribed, ...evs.value.unlabeled];
+  return all.find((e) => eventKey(e) === selEventId.value) || all[0] || null;
+});
+const selectedSeq = computed(() => {
+  const list = seqs.value.items;
+  return list.find((s) => s.id === selSeqId.value) || list[0] || null;
+});
+
+function apiKey(a) {
+  if (!a) return '';
+  return a.id || `${a.method || ''} ${a.path || ''}`;
+}
+function eventKey(e) {
+  if (!e) return '';
+  return e.id || `${e.topic || ''}|${e.direction || ''}`;
+}
+function itemKey(o, i) {
+  return (o && (o.id || o.name)) || `item-${i}`;
+}
+
+async function load() {
+  if (!props.unit) {
+    view.value = null;
+    error.value = '';
+    return;
+  }
+  try {
+    const out = await api.adDesign(props.unit);
+    view.value = out;
+    error.value = '';
+    const gs = pbcGroupsOf(out);
+    if (!gs.some((g) => (g.pbc || {}).id === pbcId.value)) {
+      pbcId.value = gs.length ? ((gs[0].pbc || {}).id || '') : '';
+    }
+    // 默认展开物理模型里的聚合分组。
+    const open = {};
+    for (const g of out.pbcGroups || []) {
+      const agg = g.pbc || {};
+      open[agg.id || ''] = true;
+    }
+    if (!Object.keys(openPhysical.value).length) openPhysical.value = open;
+    if (!selSeqId.value && (out.sequences && out.sequences.pbc || []).length) {
+      selSeqId.value = out.sequences.pbc[0].id || '';
+    }
+  } catch (e) {
+    view.value = null;
+    error.value = e.message;
+  }
+}
+
+watch(() => [props.unit, S.tick], () => { load(); }, { immediate: true });
+watch(selApiId, () => {});
+watch(() => [tab.value, nsApis.value.items.length, ewApis.value.items.length], () => {
+  const list = tab.value === 'api-ew' ? ewApis.value.items : nsApis.value.items;
+  if (list.length && !list.some((a) => apiKey(a) === selApiId.value)) {
+    selApiId.value = apiKey(list[0]);
+  }
+});
+watch(domainGraph, () => {
+  if (domainDetail.value) {
+    const found = domainGraph.value.groups.find((g) => g.key === domainDetail.value.aggregateKey);
+    if (!found) domainDetail.value = null;
+  }
+});
+
+// ---------- 写操作（沿用既有授权/回退入口） ----------
+async function withWrite(label, fn) {
+  if (busy.value || props.readonly) return;
+  busy.value = true;
+  try {
+    const out = await fn();
+    toast(label + (out && out.version ? '：新版本 ' + out.version : ''), 'ok');
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    busy.value = false;
+  }
+  await refresh();
+  await load();
+}
+
+function authorizeContract() {
+  return withWrite('已授权', () => api.authorizeAD(props.unit, etag.value, view.value ? view.value.version : '', [], '在 PBC AD 授权'));
+}
+function revokeAuthorization() {
+  return withWrite('已撤销授权', () => api.revokeADAuthorization(props.unit, etag.value, '', '在 PBC AD 撤销'));
+}
+function rollbackTo(version) {
+  if (!version) return Promise.resolve();
+  return withWrite('已回退为 ' + version + '（新版本，需重新授权）', () =>
+    api.rollbackADStructure(props.unit, etag.value, version, '回退到 ' + version));
+}
+
+// ---------- 跳转聚焦 ----------
+function focusApi(a) {
+  if (!a) return;
+  selApiId.value = apiKey(a);
+  tab.value = a.direction === 'east_west' ? 'api-ew' : 'api-ns';
+}
+function focusEvent(e) {
+  if (!e) return;
+  selEventId.value = eventKey(e);
+  tab.value = 'event';
+}
+
+// ---------- 抽屉：详情 ----------
+function openAggregateDetail(group, item, kind) {
+  if (!group) return;
+  domainDetail.value = {
+    aggregateKey: group.key,
+    kind: kind || 'aggregate',
+    item: item || group.aggregate,
+    aggregate: group.aggregate,
+  };
+}
+function openDomainDetail(edge) {
+  if (!edge || !edge.record) return;
+  const rec = edge.record;
+  if (rec.aggregate) {
+    domainDetail.value = {
+      aggregateKey: rec.aggregate.id || '', kind: rec.kind || 'object',
+      item: rec.item || null, aggregate: rec.aggregate,
+    };
+  }
+}
+function selectNode(node) {
+  if (!node) return;
+  const g = domainGraph.value.groups.find((x) => x.key === node.aggregateKey)
+    || domainGraph.value.groups.find((x) => x.objects.some((o) => o.key === node.key));
+  if (!g) return;
+  if (node.type === 'root') {
+    domainDetail.value = { aggregateKey: g.key, kind: 'aggregate', item: g.aggregate, aggregate: g.aggregate };
+    return;
+  }
+  domainDetail.value = { aggregateKey: g.key, kind: node.type, item: node.record, aggregate: g.aggregate };
+}
+const detailTrace = computed(() => {
+  if (!domainDetail.value) return { tables: [], apis: [], events: [], at: [], missing: [] };
+  return aggregateTrace(view.value, pbcId.value, domainDetail.value.aggregate);
+});
+const detailAggregate = computed(() => domainDetail.value && domainDetail.value.aggregate);
+function closeDetail() {
+  domainDetail.value = null;
+}
+
+// ---------- 抽屉：新增 / 编辑 ----------
+const FORMS = {
+  service: {
+    block: 'components', label: '服务', ownerField: 'ownerPbcId',
+    fields: [
+      { key: 'name', label: '名称' },
+      { key: 'type', label: '类型' },
+      { key: 'responsibility', label: '职责' },
+      { key: 'port', label: '端口', type: 'number' },
+    ],
+  },
+  aggregate: {
+    block: 'aggregates', label: '聚合', ownerField: 'pbcId',
+    fields: [
+      { key: 'name', label: '聚合名称' },
+      { key: 'root', label: '聚合根' },
+      { key: 'contextId', label: '所属上下文 ID（可选）' },
+      { key: 'entities', label: '实体（JSON 数组）', json: true },
+      { key: 'valueObjects', label: '值对象（JSON 数组）', json: true },
+      { key: 'commands', label: '命令（JSON 数组）', json: true },
+      { key: 'invariants', label: '不变量（JSON 数组）', json: true },
+      { key: 'stateMachine', label: '状态机（JSON 数组）', json: true },
+      { key: 'domainServices', label: '领域服务（JSON 数组）', json: true },
+      { key: 'domainEvents', label: '领域事件（JSON 数组）', json: true },
+    ],
+  },
+  table: {
+    block: 'tables', label: '表', ownerField: 'pbcId', special: 'table',
+    fields: [
+      { key: 'name', label: '表名' },
+      { key: 'aggregateId', label: '所属聚合', select: 'aggregates' },
+    ],
+  },
+  api: {
+    block: 'apis', label: '接口', ownerField: 'providerPbcId',
+    fields: [
+      { key: 'name', label: '名称' },
+      { key: 'method', label: '方法' },
+      { key: 'path', label: '路径' },
+      { key: 'direction', label: '方向', options: [['north_south', '南北向'], ['east_west', '东西向']] },
+      { key: 'providerComponentId', label: '实现组件 ID' },
+      { key: 'consumers', label: '调用方 / 消费方（逗号分隔）', list: true },
+      { key: 'request', label: '请求参数 / Schema 摘要' },
+      { key: 'response', label: '响应字段 / Schema 摘要' },
+      { key: 'schema', label: '契约 Schema 引用' },
+      { key: 'errors', label: '错误码（JSON 数组）', json: true },
+    ],
+  },
+  event: {
+    block: 'events', label: '事件', ownerField: 'producerPbcId',
+    fields: [
+      { key: 'name', label: '事件名称' },
+      { key: 'topic', label: 'Topic' },
+      { key: 'direction', label: '方向', options: [['pub', '发布'], ['sub', '订阅']] },
+      { key: 'producerComponentId', label: '生产组件 ID' },
+      { key: 'consumers', label: '消费者 PBC（逗号分隔）', list: true },
+      { key: 'payload', label: 'Payload' },
+      { key: 'schema', label: '契约 Schema 引用' },
+    ],
+  },
+};
+
+function defaultBody(kind) {
+  const form = FORMS[kind];
+  const body = {};
+  for (const f of form.fields) {
+    if (f.list) body[f.key] = '';
+    else if (f.json) body[f.key] = [];
+    else if (f.key === 'port') body[f.key] = 0;
+    else body[f.key] = '';
+  }
+  if (kind === 'api') {
+    body.method = 'GET';
+    body.direction = tab.value === 'api-ew' ? 'east_west' : 'north_south';
+    body.errors = [];
+  }
+  if (kind === 'event') body.direction = 'pub';
+  if (kind === 'table') {
+    body.aggregateId = ((physical.value.aggregates || [])[0] || {}).id || '';
+    body.columns = [{ name: 'id', type: 'bigint', primaryKey: true, nullable: false }];
+    body.indexes = [];
+    body.constraints = [];
+  }
+  if (kind === 'aggregate') {
+    body.entities = [{ name: '', fields: [] }];
+  }
+  return body;
+}
+
+function openEdit(kind, item, opts = {}) {
+  if (props.readonly) return;
+  const form = FORMS[kind];
+  if (!form) return;
+  editError.value = '';
+  let body;
+  if (item) {
+    body = {};
+    for (const f of form.fields) {
+      if (f.list) body[f.key] = listOf(item[f.key]).join('、');
+      else if (f.json) body[f.key] = listOf(item[f.key]).map((x) => JSON.parse(JSON.stringify(x)));
+      else body[f.key] = item[f.key] == null ? '' : item[f.key];
+    }
+    if (kind === 'table') {
+      body.columns = listOf(item.columns).map((c) => ({ ...c }));
+      body.indexes = listOf(item.indexes).map((x) => ({ ...x, columnsText: listOf(x.columns).join(',') }));
+      body.constraints = listOf(item.constraints).map((x) => ({ ...x }));
+    }
+  } else {
+    body = defaultBody(kind);
+    if (kind === 'event' && opts === 'sub') body.direction = 'sub';
+  }
+  if (form.ownerField) body[form.ownerField] = body[form.ownerField] || currentPbcID.value;
+  const orig = JSON.parse(JSON.stringify(body));
+  for (const k of Object.keys(editJSON)) delete editJSON[k];
+  for (const f of form.fields) {
+    if (f.json) editJSON[f.key] = JSON.stringify(body[f.key] == null ? [] : body[f.key], null, 2);
+  }
+  if (kind === 'table') {
+    editJSON.columns = JSON.stringify(body.columns, null, 2);
+  }
+  editDrawer.value = {
+    kind, block: form.block, form, label: form.label,
+    id: item && item.id ? item.id : '',
+    isNew: !(item && item.id),
+    body, orig, pbcId: currentPbcID.value,
+  };
+}
+
+function addTableForAggregate(agg) {
+  openEdit('table', null);
+  if (editDrawer.value && agg && agg.id) editDrawer.value.body.aggregateId = agg.id;
+}
+
+function syncJSON(key) {
+  try {
+    editDrawer.value.body[key] = JSON.parse(editJSON[key] || '[]');
+    editError.value = '';
+  } catch (e) {
+    editError.value = `字段 ${key} 不是合法 JSON：` + e.message;
+  }
+}
+
+function closeEdit() {
+  editDrawer.value = null;
+  editError.value = '';
+}
+
+function onKey(e) {
+  if (e.key !== 'Escape') return;
+  if (editDrawer.value) closeEdit();
+  else if (domainDetail.value) closeDetail();
+}
+if (typeof window !== 'undefined') window.addEventListener('keydown', onKey);
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') window.removeEventListener('keydown', onKey);
+});
+
+function normalizeBody(kind, body) {
+  const form = FORMS[kind];
+  const out = {};
+  for (const f of form.fields) {
+    let v = body[f.key];
+    if (f.list) v = String(v || '').split(/[,，、\s]+/).map((s) => s.trim()).filter(Boolean);
+    if (f.json) {
+      if (typeof v === 'string') {
+        try { v = JSON.parse(v); } catch { throw new Error(`字段 ${f.key} 不是合法 JSON`); }
+      }
+      v = Array.isArray(v) ? v : [];
+    }
+    if (f.type === 'number') v = Number(v || 0);
+    if (v === undefined || v === null) v = '';
+    out[f.key] = v;
+  }
+  if (form.ownerField) out[form.ownerField] = body[form.ownerField] || currentPbcID.value;
+  if (kind === 'table') {
+    out.columns = listOf(body.columns).map((c) => {
+      const col = { name: String(c.name || '').trim(), type: String(c.type || '').trim() };
+      if (c.id) col.id = c.id;
+      if (c.primaryKey) col.primaryKey = true;
+      if (c.nullable) col.nullable = true;
+      return col;
+    });
+    out.indexes = listOf(body.indexes).map((x) => {
+      const idx = {
+        name: String(x.name || '').trim(),
+        columns: String(x.columnsText != null ? x.columnsText : listOf(x.columns).join(','))
+          .split(/[,，\s]+/).map((s) => s.trim()).filter(Boolean),
+      };
+      if (x.id) idx.id = x.id;
+      if (x.unique) idx.unique = true;
+      return idx;
+    });
+    out.constraints = listOf(body.constraints).map((x) => {
+      const cons = { name: String(x.name || '').trim(), kind: String(x.kind || '').trim() };
+      if (x.id) cons.id = x.id;
+      return cons;
+    });
+  }
+  return out;
+}
+
+async function saveEdit() {
+  if (!editDrawer.value || editBusy.value) return;
+  const { kind, block, id, isNew, body, orig } = editDrawer.value;
+  let normalized;
+  try {
+    normalized = normalizeBody(kind, body);
+  } catch (e) {
+    editError.value = e.message;
+    return;
+  }
+  const patchItem = {};
+  if (!isNew) {
+    patchItem.id = id;
+    const origNorm = normalizeBody(kind, orig);
+    for (const [k, v] of Object.entries(normalized)) {
+      if (k === 'id') continue;
+      if (JSON.stringify(v) !== JSON.stringify(origNorm[k])) patchItem[k] = v;
+    }
+    if (Object.keys(patchItem).length === 1) {
+      editError.value = '没有改动';
+      return;
+    }
+  } else {
+    for (const [k, v] of Object.entries(normalized)) {
+      if (v === '' || (Array.isArray(v) && v.length === 0 && k !== 'entities' && k !== 'columns' && k !== 'errors')) continue;
+      patchItem[k] = v;
+    }
+  }
+  editBusy.value = true;
+  editError.value = '';
+  try {
+    const out = await api.updateADStructure(props.unit, etag.value, { [block]: [patchItem] },
+      (isNew ? '新增' : '编辑') + editDrawer.value.label + (id ? ' ' + id : ''));
+    const notes = (out && out.patchIssues) || [];
+    // 先把最新视图拉回来再关抽屉：否则用户紧接着再保存会拿着旧 ETag 撞 409。
+    await refresh();
+    await load();
+    closeEdit();
+    if (domainDetail.value) closeDetail();
+    if (notes.length) {
+      toast('已保存为新草稿；' + (notes[0].text || '有字段未采纳'), 'warn');
+    } else {
+      toast('已保存为新草稿' + (out && out.version ? ' ' + out.version : ''), 'ok');
+    }
+    if (out && out.revokedGrantId) {
+      toast('内容已变，原授权已自动撤销', 'warn');
+    }
+  } catch (e) {
+    editError.value = e.message;
+  } finally {
+    editBusy.value = false;
+  }
+}
+
+async function deleteById(kind, item) {
+  if (!item || !item.id || props.readonly || busy.value) return;
+  const form = FORMS[kind];
+  if (!form) return;
+  busy.value = true;
+  try {
+    await api.updateADStructure(props.unit, etag.value, { [form.block]: [{ id: item.id, $delete: true }] },
+      '删除' + form.label + ' ' + item.id);
+    await refresh();
+    await load();
+    if (domainDetail.value) closeDetail();
+    toast('已删除 ' + item.id + '，落一版新草稿', 'ok');
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function deleteItem() {
+  if (!editDrawer.value || editBusy.value || editDrawer.value.isNew) return;
+  const { block, id, label } = editDrawer.value;
+  editBusy.value = true;
+  editError.value = '';
+  try {
+    await api.updateADStructure(props.unit, etag.value, { [block]: [{ id, $delete: true }] },
+      '删除' + label + ' ' + id);
+    await refresh();
+    await load();
+    closeEdit();
+    if (domainDetail.value) closeDetail();
+    toast('已删除 ' + id + '，落一版新草稿', 'ok');
+  } catch (e) {
+    editError.value = e.message;
+  } finally {
+    editBusy.value = false;
+  }
+}
+
+function editFromCheck(row) {
+  if (!row || !row.targetKind) return;
+  const kind = row.targetKind;
+  const form = FORMS[kind];
+  if (!form) return;
+  const pool = kind === 'service' ? arch.value.components
+    : kind === 'aggregate' ? arch.value.aggregates
+      : kind === 'table' ? arch.value.tables
+        : kind === 'api' ? [...nsApis.value.items, ...ewApis.value.items]
+          : [...evs.value.published, ...evs.value.subscribed, ...evs.value.unlabeled];
+  const item = pool.find((x) => x.id === row.targetId) || null;
+  if (item) openEdit(kind, item);
+}
+
+// Board 布局：聚合分组 + 根/成员节点 + 过滤后的边（实线聚合内 / 虚线跨聚合 / 事件）。
+function buildDomainBoard(groups, edges) {
+  const width = 960;
+  const nodeMap = new Map();
+  const boxes = [];
+  const nodes = [];
+  let y = 12;
+  for (const g of groups) {
+    const members = g.objects.slice(1);
+    const h = 58 + Math.max(1, members.length) * 46 + 8;
+    const box = { key: g.key, title: g.label, sub: g.sub, x: 12, y, w: 936, h };
+    boxes.push(box);
+    const rootNode = {
+      ...g.root, x: box.x + 20, y: y + 62, w: 156, h: 36,
+      style: { left: box.x + 20 + 'px', top: y + 62 + 'px', width: 156 + 'px', height: 36 + 'px' },
+      groupKey: g.key,
+    };
+    nodes.push(rootNode);
+    nodeMap.set(rootNode.key, rootNode);
+    members.forEach((o, j) => {
+      const n = {
+        ...o, x: box.x + 468, y: y + 46 + j * 46, w: 300, h: 36,
+        style: { left: box.x + 468 + 'px', top: y + 46 + j * 46 + 'px', width: 300 + 'px', height: 36 + 'px' },
+        groupKey: g.key,
+      };
+      nodes.push(n);
+      nodeMap.set(n.key, n);
+    });
+    y += h + 14;
+  }
+  const paths = [];
+  for (const e of edges) {
+    const a = nodeMap.get(e.from);
+    let b = nodeMap.get(e.to);
+    if (e.kind === 'reference' && b && b.key.endsWith('#root')) {
+      // 跨聚合引用从源根节点右侧走一道弧线到目标根节点左侧。
+    }
+    if (!a || !b) continue;
+    const ax = a.x + a.w;
+    const ay = a.y + a.h / 2;
+    const bx = b.x;
+    const by = b.y + b.h / 2;
+    let d;
+    if (Math.abs(by - ay) < 4) {
+      d = `M${ax} ${ay} H${bx}`;
+    } else if (e.kind === 'reference') {
+      const lane = width - 12;
+      d = `M${ax} ${ay} C${lane} ${ay} ${lane} ${by} ${bx + 60} ${by}`;
+    } else {
+      const cx = ax + 80;
+      d = `M${ax} ${ay} C${cx} ${ay} ${bx - 90} ${by} ${bx} ${by}`;
+    }
+    paths.push({
+      ...e, d, dashed: e.kind !== 'internal',
+      className: e.kind === 'internal' ? 'solid' : e.kind === 'reference' ? 'dashed' : 'event',
+      labelX: (ax + bx) / 2, labelY: (ay + by) / 2 - 5,
+    });
+  }
+  return { width, height: Math.max(y, 80), boxes, nodes, paths };
+}
+
+function togglePhysical(id) {
+  openPhysical.value = { ...openPhysical.value, [id]: !openPhysical.value[id] };
+}
+function aggName(id) {
+  const a = (physical.value.aggregates || []).find((x) => x.id === id);
+  return a ? (a.name || a.id) : (id || '未关联聚合');
+}
+function svcName(id) {
+  const c = (arch.value.components || []).find((x) => x.id === id);
+  return c ? c.name : id;
+}
+function seqParts(seq) {
+  const names = new Map();
+  const design = (view.value && view.value.design) || {};
+  for (const list of [design.components, design.pbcs, design.actors, design.datastores, design.middleware, design.aggregates]) {
+    for (const x of listOf(list)) if (x.id) names.set(x.id, x.name || x.id);
+  }
+  const out = [];
+  for (const m of listOf(seq && seq.messages)) {
+    for (const p of [m.from, m.to]) if (p && !out.includes(p)) out.push(p);
+  }
+  return { names, parts: out };
+}
+</script>
+
+<template>
+  <div class="ad-pbc" data-testid="ad-pbc-ad">
+    <div class="ch ad-pbc-head">
+      <span v-html="icon('layers')" />
+      <h3>PBC AD · {{ currentPBC.name || '本单元' }}</h3>
+      <span class="spacer" />
+      <span class="tag" :class="source.tone" data-testid="ad-pbc-source">{{ source.text }}</span>
+      <span class="small muted" data-testid="ad-pbc-version">{{ view ? 'AD ' + view.version : '' }}</span>
+    </div>
+
+    <div v-if="error" class="small ad-warn" data-testid="ad-pbc-error">
+      判不了：{{ error }}
+    </div>
+    <template v-else-if="view">
+      <div class="row wrap ad-pbc-strip" data-testid="ad-pbc-coverage">
+        <span class="tag" :class="coverage.known ? 't-gray' : 't-warn'">{{ coverage.text }}</span>
+        <span class="tag" :class="authInfo.tone" data-testid="ad-pbc-auth-state">{{ authInfo.state }}</span>
+        <span class="small muted">{{ authInfo.detail }}</span>
+        <span class="spacer" style="flex: 1" />
+        <span class="small muted">契约级授权 · 未授权契约不进代码生成上下文</span>
+      </div>
+
+      <div v-if="groups.length > 1" class="row wrap" style="gap: 6px; margin-bottom: 6px">
+        <button
+          v-for="g in groups"
+          :key="'pbcsel-' + ((g.pbc || {}).id || '')"
+          type="button"
+          class="btn small"
+          :class="{ primary: ((g.pbc || {}).id || '') === currentPbcID }"
+          data-testid="ad-pbc-select"
+          @click="pbcId = (g.pbc || {}).id || ''"
+        >{{ (g.pbc || {}).name || (g.pbc || {}).id || '未登记 PBC' }}</button>
+      </div>
+
+      <nav class="ad-pbc-tabs" role="tablist">
+        <button
+          v-for="t in TABS"
+          :key="t.key"
+          type="button"
+          class="ad-pbc-tab"
+          :class="{ on: tab === t.key }"
+          role="tab"
+          :data-testid="'ad-pbc-tab-' + t.key"
+          @click="tab = t.key"
+        >{{ t.label }}<small v-if="t.key === 'check'"> {{ checks.rows.length }}</small></button>
+      </nav>
+
+      <!-- 1. PBC 架构：北向入口 / 东西向依赖 / 本 PBC 服务组件 / 南向基础设施 -->
+      <section v-if="tab === 'arch'" class="ad-sec" data-testid="ad-sec-arch">
+        <div class="pbc-topology" data-testid="ad-pbc-topology">
+          <div class="topo-head">
+            <div>
+              <small class="muted">独立部署单元 · {{ currentPBC.name || '本单元' }}</small>
+              <h4>上下游契约拓扑</h4>
+            </div>
+            <small class="muted">端在 PBC 外 · 服务、数据与中间件归属本 PBC</small>
+          </div>
+          <div class="topo-grid">
+            <section class="topo-zone north" data-testid="ad-arch-north">
+              <header><b>北向入口</b><small>端 / 外部系统 → 本 PBC</small></header>
+              <div class="topo-items">
+                <button
+                  v-for="a in arch.northSouth"
+                  :key="'n-' + apiKey(a)"
+                  type="button"
+                  class="topo-card"
+                  data-testid="ad-arch-north-api"
+                  @click="focusApi(a)"
+                >
+                  <i>{{ a.method || 'API' }}</i>
+                  <strong>{{ a.name || a.path }}</strong>
+                  <small>{{ a.path }}</small>
+                  <span>→ {{ a.providerComponentId ? svcName(a.providerComponentId) : (a.providerPbcId || currentPBC.name) }}</span>
+                  <small v-if="listOf(a.consumers).length">调用方：{{ listOf(a.consumers).join('、') }}</small>
+                </button>
+                <div v-if="!arch.northSouth.length" class="topo-empty">尚未登记南北向接口</div>
+              </div>
+            </section>
+            <section class="topo-zone east" data-testid="ad-arch-east">
+              <header><b>东西向依赖</b><small>服务 ↔ 服务 / PBC</small></header>
+              <div class="topo-items">
+                <button
+                  v-for="a in arch.eastWest"
+                  :key="'e-' + apiKey(a)"
+                  type="button"
+                  class="topo-card"
+                  data-testid="ad-arch-east-api"
+                  @click="focusApi(a)"
+                >
+                  <i>{{ a.providerPbcId === currentPbcID ? '被调用' : '调用' }}</i>
+                  <strong>{{ a.name || a.path }}</strong>
+                  <small>{{ a.providerPbcId === currentPbcID ? '本 PBC → ' + listOf(a.consumers).join('、') : listOf(a.consumers).join('、') + ' → ' + (a.providerPbcId || '未登记') }}</small>
+                  <span>{{ a.method }} {{ a.path }}</span>
+                </button>
+                <button
+                  v-for="e in arch.subscriptions"
+                  :key="'sub-' + eventKey(e)"
+                  type="button"
+                  class="topo-card"
+                  data-testid="ad-arch-east-sub"
+                  @click="focusEvent(e)"
+                >
+                  <i>订阅</i>
+                  <strong>{{ e.topic }}</strong>
+                  <small>来自 {{ e.producerPbcId || '未登记生产者' }} PBC</small>
+                  <span>→ 本 PBC 消费</span>
+                </button>
+                <div v-if="!arch.eastWest.length && !arch.subscriptions.length" class="topo-empty">尚未登记跨 PBC 调用或事件订阅</div>
+              </div>
+            </section>
+            <section class="topo-zone core" data-testid="ad-arch-core">
+              <header>
+                <b>本 PBC 服务组件</b>
+                <small>{{ arch.components.length }} 个独立服务</small>
+                <button
+                  type="button"
+                  class="btn tiny"
+                  :disabled="readonly"
+                  data-testid="ad-add-service"
+                  @click="openEdit('service', null)"
+                >＋ 新增服务</button>
+              </header>
+              <div class="topo-services">
+                <button
+                  v-for="(c, i) in arch.components"
+                  :key="'svc-' + itemKey(c, i)"
+                  type="button"
+                  class="topo-card svc"
+                  data-testid="ad-arch-service"
+                  @click="!readonly && openEdit('service', c)"
+                >
+                  <span>◇</span>
+                  <strong>{{ c.name || c.id }}</strong>
+                  <small>{{ c.type || 'service' }}{{ c.port ? ' :' + c.port : '' }}</small>
+                  <em>{{ c.responsibility || '未登记职责' }}</em>
+                </button>
+                <div v-if="!arch.components.length" class="topo-empty">未登记服务组件</div>
+              </div>
+            </section>
+            <section class="topo-zone south" data-testid="ad-arch-south">
+              <header><b>南向基础设施</b><small>本 PBC 自有资源</small></header>
+              <div class="topo-resources">
+                <span v-for="(d, i) in arch.datastores" :key="'ds-' + itemKey(d, i)" data-testid="ad-arch-datastore">▱ {{ d.name || d.id }}<small v-if="d.kind"> · {{ d.kind }}</small></span>
+                <span v-for="(m, i) in arch.middleware" :key="'mw-' + itemKey(m, i)" data-testid="ad-arch-middleware">⇢ {{ m.name || m.id }}<small v-if="m.kind"> · {{ m.kind }}</small></span>
+                <span v-if="!arch.datastores.length && !arch.middleware.length" class="small muted">未登记数据与中间件</span>
+              </div>
+            </section>
+          </div>
+        </div>
+        <div v-if="(view.unowned && ((view.unowned.datastores || []).length || (view.unowned.middleware || []).length))" class="ad-warn" data-testid="ad-pbc-unowned">
+          无主资源（不属于任何 PBC）：
+          {{ (view.unowned.datastores || []).map((d) => d.name || d.id).join('、') }}
+          {{ (view.unowned.middleware || []).map((m) => m.name || m.id).join('、') }}
+        </div>
+      </section>
+
+      <!-- 2. 领域模型 -->
+      <section v-else-if="tab === 'aggregate'" class="ad-sec" data-testid="ad-sec-aggregate">
+        <div class="row wrap legend4">
+          <span class="tone0">时标与凭证</span>
+          <span class="tone1">角色</span>
+          <span class="tone2">参与方、地点与物品</span>
+          <span class="tone3">描述</span>
+          <span class="spacer" style="flex: 1" />
+          <select v-model="relationFilter" class="ad-select" aria-label="领域关系筛选" data-testid="ad-domain-relation-filter">
+            <option value="all">全部关系</option>
+            <option value="internal">聚合内关系</option>
+            <option value="reference">跨聚合 ID 引用</option>
+            <option value="event">领域事件</option>
+          </select>
+          <button type="button" class="btn tiny" :disabled="readonly" data-testid="ad-add-aggregate" @click="openEdit('aggregate', null)">＋ 新增聚合</button>
+        </div>
+        <div class="small muted" style="margin-bottom: 4px">
+          实线 聚合内对象 · 虚线 ID 引用（非外键） · 橙色 领域事件 · 点击对象查看规则与追溯
+        </div>
+        <div v-if="!domainGraph.groups.length" class="small muted" data-testid="ad-domain-empty">未登记聚合（判不了）</div>
+        <div
+          v-else
+          class="ad-model-board"
+          :style="{ width: board.width + 'px', height: board.height + 'px' }"
+          data-testid="ad-domain-board"
+        >
+          <div v-for="b in board.boxes" :key="'box-' + b.key" class="model-group" :style="{ left: b.x + 'px', top: b.y + 'px', width: b.w + 'px', height: b.h + 'px' }">
+            <button type="button" class="group-title" data-testid="ad-domain-aggregate-title" @click="openAggregateDetail(domainGraph.groups.find((g) => g.key === b.key), null, 'aggregate')">
+              <strong>{{ b.title }}</strong>　<small>{{ b.sub }}</small>
+            </button>
+          </div>
+          <svg class="ad-model-edges" :viewBox="`0 0 ${board.width} ${board.height}`" :width="board.width" :height="board.height">
+            <defs>
+              <marker id="ad-tip" markerWidth="6" markerHeight="6" refX="5.8" refY="3" orient="auto">
+                <path fill="currentColor" d="M0 0L6 3L0 6Z" />
+              </marker>
+            </defs>
+            <g v-for="(e, i) in board.paths" :key="'edge-' + i" :class="'ad-edge ' + e.className" :data-kind="e.kind">
+              <path :d="e.d" fill="none" :stroke-dasharray="e.dashed ? '6 4' : null" marker-end="url(#ad-tip)" />
+              <text :x="e.labelX" :y="e.labelY">{{ e.label }}</text>
+            </g>
+          </svg>
+          <button
+            v-for="n in board.nodes"
+            :key="'node-' + n.key"
+            type="button"
+            class="ad-node"
+            :class="'kind-' + n.type"
+            :style="n.style"
+            :title="(n.label || '') + ' · ' + (n.sub || '')"
+            :data-testid="'ad-domain-node-' + n.type"
+            @click="selectNode(n)"
+          >
+            <b>{{ n.label }}</b>
+            <span>{{ n.sub }}</span>
+          </button>
+        </div>
+        <div class="ad-edge-legend small muted">
+          <span>实线：聚合内关系</span> · <span>虚线：跨聚合 ID 引用</span> · <span>橙色虚线：领域事件</span>
+          · 当前显示 {{ board.paths.length }} / {{ domainGraph.edges.length }} 条边
+        </div>
+      </section>
+
+      <!-- 3. 物理模型 -->
+      <section v-else-if="tab === 'table'" class="ad-sec" data-testid="ad-sec-table">
+        <div class="row wrap" style="gap: 6px; margin-bottom: 6px">
+          <b class="small">物理模型 ER 图 · {{ physical.tables.length }} 张表</b>
+          <span class="spacer" style="flex: 1" />
+          <span class="small muted">点击聚合标题扩表 · 点击表查看字段</span>
+          <button type="button" class="btn tiny" :disabled="readonly" data-testid="ad-add-table" @click="openEdit('table', null)">＋ 新增表</button>
+        </div>
+        <div v-if="!physical.tables.length" class="small muted" data-testid="ad-physical-empty">未登记物理表（判不了）</div>
+        <div class="er-grid" data-testid="ad-physical-er">
+          <div
+            v-for="grp in physical.byAggregate"
+            :key="'er-' + ((grp.aggregate || {}).id || '')"
+            class="er-group"
+            data-testid="ad-physical-aggregate"
+            :data-agg="(grp.aggregate || {}).id || ''"
+          >
+            <button
+              type="button"
+              class="er-group-title"
+              :data-testid="'ad-physical-toggle-' + ((grp.aggregate || {}).id || '')"
+              @click="togglePhysical((grp.aggregate || {}).id || '')"
+            >
+              <strong>{{ (grp.aggregate || {}).name || (grp.aggregate || {}).id || '未命名聚合' }} 聚合</strong>
+              <small>{{ openPhysical[(grp.aggregate || {}).id || ''] === false ? '展开表' : '收起' }} · {{ grp.tables.length }} 张表</small>
+            </button>
+            <template v-if="openPhysical[(grp.aggregate || {}).id || ''] !== false">
+              <button
+                v-for="t in grp.tables"
+                :key="'tbl-' + (t.id || t.name)"
+                type="button"
+                class="er-table"
+                data-testid="ad-physical-table"
+                :data-table="t.id || ''"
+                @click="openEdit('table', t)"
+              >
+                <div class="er-table-h"><b>{{ t.name || t.id }}</b><small class="mono">{{ t.id }}</small></div>
+                <div v-for="c in listOf(t.columns)" :key="'c-' + (c.id || c.name)" class="er-col mono">
+                  <span>{{ c.name }}</span><span>{{ c.type || '—' }}{{ c.primaryKey ? ' PK' : '' }}{{ c.nullable ? ' NULL' : '' }}</span>
+                </div>
+                <div v-if="!listOf(t.columns).length" class="small muted">未登记字段</div>
+                <div v-if="listOf(t.indexes).length" class="small muted">索引：{{ listOf(t.indexes).map((x) => (x.name || '') + '(' + listOf(x.columns).join(',') + ')' + (x.unique ? ' UNIQUE' : '')).join('、') }}</div>
+                <div v-if="listOf(t.constraints).length" class="small muted">约束：{{ listOf(t.constraints).map((x) => (x.kind || '') + ' ' + (x.name || '')).join('、') }}</div>
+              </button>
+              <div v-if="!grp.tables.length" class="small muted" style="padding: 4px">该聚合尚未映射表（点击新增表）</div>
+              <button v-if="!readonly" type="button" class="btn tiny" style="margin: 4px" @click="addTableForAggregate(grp.aggregate)">＋ 为此聚合新增表</button>
+            </template>
+          </div>
+          <div v-if="physical.orphan.length" class="er-group" data-testid="ad-physical-orphan">
+            <div class="er-group-title"><strong>未关联聚合的表</strong><small>{{ physical.orphan.length }} 张</small></div>
+            <button
+              v-for="t in physical.orphan"
+              :key="'ot-' + (t.id || t.name)"
+              type="button"
+              class="er-table"
+              data-testid="ad-physical-table"
+              :data-table="t.id || ''"
+              @click="openEdit('table', t)"
+            >
+              <div class="er-table-h"><b>{{ t.name || t.id }}</b><small class="mono">{{ t.id }}</small></div>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4/5. 南北向 / 东西向接口 -->
+      <section v-else-if="tab === 'api-ns' || tab === 'api-ew'" class="ad-sec" data-testid="ad-sec-api">
+        <div class="row wrap" style="gap: 6px; margin-bottom: 6px">
+          <b class="small">{{ tab === 'api-ns' ? '南北向 · 端或外部渠道 → PBC' : '东西向 · 服务 → 服务' }}</b>
+          <span class="small muted">目录按本 PBC 实现方 / 协作方分组</span>
+          <span class="spacer" style="flex: 1" />
+          <button
+            type="button"
+            class="btn tiny primary"
+            :disabled="readonly"
+            data-testid="ad-add-api"
+            @click="openEdit('api', null)"
+          >＋ 新增接口</button>
+        </div>
+        <div class="ad-catalog">
+          <div class="ad-directory" data-testid="ad-api-catalog">
+            <template v-for="src in [tab === 'api-ew' ? ewApis : nsApis]" :key="'dir-' + tab">
+              <div class="dir-group">
+                <strong class="small">{{ currentPBC.name || '本单元' }} <small class="muted">{{ tab === 'api-ns' ? nsApis.items.length : ewApis.items.length }} 条</small></strong>
+                <button
+                  v-for="(a, i) in src.items"
+                  :key="'ai-' + itemKey(a, i)"
+                  type="button"
+                  class="dir-item"
+                  :class="{ on: selectedApi && apiKey(selectedApi) === apiKey(a) }"
+                  data-testid="ad-api-item"
+                  :data-api="apiKey(a)"
+                  @click="selApiId = apiKey(a)"
+                >
+                  <i class="mono">{{ a.method || 'API' }}</i> {{ a.name || a.path }}
+                </button>
+                <div v-if="!src.items.length" class="small muted" style="padding: 4px">
+                  {{ tab === 'api-ns' ? '没有登记南北向接口' : '没有登记东西向接口（跨 PBC 协作没有登记）' }}
+                </div>
+                <div v-if="src.unlabeled.length" class="dir-group">
+                  <strong class="small" style="color: var(--warn-2)">未标方向（判不了）{{ src.unlabeled.length }}</strong>
+                  <div v-for="(a, i) in src.unlabeled" :key="'un-' + itemKey(a, i)" class="small muted">· {{ a.method }} {{ a.path }} {{ a.name || '' }}</div>
+                </div>
+              </div>
+            </template>
+          </div>
+          <article v-if="selectedApi" class="ad-detail" data-testid="ad-api-detail" :data-api="apiKey(selectedApi)">
+            <div class="row wrap" style="gap: 6px">
+              <span class="tag t-gray mono" style="font-size: 9px">{{ selectedApi.method || '—' }}</span>
+              <b>{{ selectedApi.name || selectedApi.path }}</b>
+              <span class="spacer" style="flex: 1" />
+              <button type="button" class="btn tiny" :disabled="readonly" data-testid="ad-api-edit" @click="openEdit('api', selectedApi)">编辑</button>
+              <button type="button" class="btn tiny danger" :disabled="readonly" data-testid="ad-api-delete" @click="deleteById('api', selectedApi)">删除</button>
+            </div>
+            <div v-for="row in apiDetailRows(selectedApi)" :key="'af-' + row.label" class="ad-field-row">
+              <small class="muted">{{ row.label }}</small><span>{{ row.value }}</span>
+            </div>
+            <div class="contract-governance" data-testid="ad-contract-governance">
+              <div class="row wrap" style="gap: 8px">
+                <strong class="small">契约 {{ view.version }}</strong>
+                <span class="tag" :class="view.authorization && view.authorization.authorized ? 't-ok' : 't-warn'" data-testid="ad-contract-status">
+                  {{ view.authorization && view.authorization.authorized ? '已授权' : '未授权' }}
+                </span>
+                <span class="spacer" style="flex: 1" />
+                <button type="button" class="btn tiny primary" :disabled="busy || readonly || !actions.canAuthorize" data-testid="ad-contract-authorize" @click="authorizeContract">授权认可</button>
+                <button type="button" class="btn tiny" :disabled="busy || readonly || !actions.canRevokeAuthorization" data-testid="ad-contract-revoke" @click="revokeAuthorization">撤销授权</button>
+              </div>
+              <div class="small muted" style="margin-top: 4px">
+                未授权契约不进入代码生成上下文；编辑后自动撤销当前授权并生成新草稿版本。
+              </div>
+              <div class="row wrap" style="gap: 6px; margin-top: 6px">
+                <span class="small muted">版本历史 / 回退：</span>
+                <button
+                  v-for="g in rollbackChoices"
+                  :key="'rb-' + g.grantId"
+                  type="button"
+                  class="btn tiny"
+                  :disabled="busy || readonly || !actions.canRollback"
+                  :data-testid="'ad-contract-rollback-' + g.adVersion"
+                  @click="rollbackTo(g.adVersion)"
+                >回退到 AD {{ g.adVersion }}</button>
+                <span v-if="!rollbackChoices.length" class="small muted">还没有授权历史版本可回退</span>
+              </div>
+            </div>
+          </article>
+          <div v-else class="ad-detail small muted">尚未登记{{ tab === 'api-ns' ? '南北向' : '东西向' }}接口，可从右上角新增。</div>
+        </div>
+      </section>
+
+      <!-- 6. 事件清单 -->
+      <section v-else-if="tab === 'event'" class="ad-sec" data-testid="ad-sec-event">
+        <div class="row wrap" style="gap: 6px; margin-bottom: 6px">
+          <b class="small">事件清单 · 发布 / 订阅</b>
+          <span class="spacer" style="flex: 1" />
+          <button type="button" class="btn tiny primary" :disabled="readonly" data-testid="ad-add-event" @click="openEdit('event', null)">＋ 新增事件</button>
+          <button type="button" class="btn tiny" :disabled="readonly" data-testid="ad-add-sub" @click="openEdit('event', null, 'sub')">＋ 订阅</button>
+        </div>
+        <div class="ad-catalog">
+          <div class="ad-directory" data-testid="ad-event-catalog">
+            <div class="dir-group">
+              <strong class="small">发布（{{ evs.published.length }}）</strong>
+              <button
+                v-for="(e, i) in evs.published"
+                :key="'ep-' + itemKey(e, i)"
+                type="button"
+                class="dir-item"
+                :class="{ on: selectedEvent && eventKey(selectedEvent) === eventKey(e) }"
+                data-testid="ad-event-item"
+                :data-topic="e.topic || ''"
+                @click="selEventId = eventKey(e)"
+              ><small class="tag t-gray" style="font-size: 9px">发布</small> {{ e.topic || e.name || e.id }}</button>
+              <div v-if="!evs.published.length" class="small muted" style="padding: 4px">没有登记发布事件</div>
+            </div>
+            <div class="dir-group">
+              <strong class="small">订阅（{{ evs.subscribed.length }}）</strong>
+              <button
+                v-for="(e, i) in evs.subscribed"
+                :key="'es-' + itemKey(e, i)"
+                type="button"
+                class="dir-item"
+                :class="{ on: selectedEvent && eventKey(selectedEvent) === eventKey(e) }"
+                data-testid="ad-event-item"
+                :data-topic="e.topic || ''"
+                @click="selEventId = eventKey(e)"
+              ><small class="tag t-warn" style="font-size: 9px">订阅</small> {{ e.topic || e.name || e.id }}</button>
+              <div v-if="!evs.subscribed.length" class="small muted" style="padding: 4px">没有登记订阅事件</div>
+            </div>
+            <div v-if="evs.unlabeled.length" class="dir-group">
+              <strong class="small" style="color: var(--warn-2)">未标方向（判不了）{{ evs.unlabeled.length }}</strong>
+              <button
+                v-for="(e, i) in evs.unlabeled"
+                :key="'eu-' + itemKey(e, i)"
+                type="button"
+                class="dir-item"
+                data-testid="ad-event-item"
+                @click="selEventId = eventKey(e)"
+              >{{ e.topic || e.name || e.id }}</button>
+            </div>
+          </div>
+          <article v-if="selectedEvent" class="ad-detail" data-testid="ad-event-detail" :data-topic="selectedEvent.topic || ''">
+            <div class="row wrap" style="gap: 6px">
+              <b>{{ selectedEvent.name || selectedEvent.topic || selectedEvent.id }}</b>
+              <span class="spacer" style="flex: 1" />
+              <button type="button" class="btn tiny" :disabled="readonly" data-testid="ad-event-edit" @click="openEdit('event', selectedEvent)">编辑</button>
+              <button type="button" class="btn tiny danger" :disabled="readonly" data-testid="ad-event-delete" @click="deleteById('event', selectedEvent)">删除</button>
+            </div>
+            <div v-for="row in eventDetailRows(selectedEvent)" :key="'ef-' + row.label" class="ad-field-row">
+              <small class="muted">{{ row.label }}</small><span>{{ row.value }}</span>
+            </div>
+            <div class="contract-governance" data-testid="ad-event-governance">
+              <div class="row wrap" style="gap: 8px">
+                <strong class="small">契约 {{ view.version }}</strong>
+                <span class="tag" :class="view.authorization && view.authorization.authorized ? 't-ok' : 't-warn'">
+                  {{ view.authorization && view.authorization.authorized ? '已授权' : '未授权' }}
+                </span>
+                <span class="small muted">未授权契约不进入代码生成上下文</span>
+              </div>
+              <div v-if="rollbackChoices.length" class="row wrap" style="gap: 6px; margin-top: 6px">
+                <span class="small muted">回退：</span>
+                <button
+                  v-for="g in rollbackChoices"
+                  :key="'evrb-' + g.grantId"
+                  type="button"
+                  class="btn tiny"
+                  :disabled="busy || readonly || !actions.canRollback"
+                  @click="rollbackTo(g.adVersion)"
+                >AD {{ g.adVersion }}</button>
+              </div>
+            </div>
+          </article>
+          <div v-else class="ad-detail small muted">尚未登记事件，可从右上角新增。</div>
+        </div>
+      </section>
+
+      <!-- 7. 域内时序 -->
+      <section v-else-if="tab === 'sequence'" class="ad-sec" data-testid="ad-sec-sequence">
+        <div v-if="!seqs.items.length" class="small muted" data-testid="ad-pbc-sequence-empty">未登记域内时序（判不了）</div>
+        <template v-else>
+          <div class="row wrap" style="gap: 6px; margin-bottom: 6px">
+            <button
+              v-for="s in seqs.items"
+              :key="'seq-' + (s.id || s.name)"
+              type="button"
+              class="btn small"
+              :class="{ primary: selectedSeq && selectedSeq.id === s.id }"
+              data-testid="ad-pbc-sequence-tab"
+              @click="selSeqId = s.id || ''"
+            >{{ s.name || s.id }}</button>
+          </div>
+          <div v-if="selectedSeq" class="ad-box" data-testid="ad-pbc-sequence">
+            <div class="ad-box-h">{{ selectedSeq.name || selectedSeq.id }} · {{ listOf(selectedSeq.messages).length }} 条消息</div>
+            <div class="seq-participants">
+              <span v-for="p in seqParts(selectedSeq).parts" :key="'sp-' + p" class="seq-part">
+                {{ seqParts(selectedSeq).names.get(p) || p }}
+              </span>
+            </div>
+            <div v-for="(m, i) in listOf(selectedSeq.messages)" :key="'sm-' + (m.id || i)" class="seq-row" data-testid="ad-pbc-sequence-row">
+              <span class="mono small muted">{{ i + 1 }}</span>
+              <b class="small">{{ seqParts(selectedSeq).names.get(m.from) || m.from || '—' }}</b>
+              <span class="seq-arrow" :class="m.kind === 'async' ? 'async' : 'sync'">{{ m.kind === 'async' ? '⇠⇢ 异步' : '→ 同步' }}</span>
+              <b class="small">{{ seqParts(selectedSeq).names.get(m.to) || m.to || '—' }}</b>
+              <span class="mono small muted">{{ m.ref || '未登记契约引用' }}</span>
+              <span v-if="m.branch" class="tag t-gray" style="font-size: 9px">分支 {{ m.branch }}</span>
+            </div>
+            <div v-if="!listOf(selectedSeq.messages).length" class="small muted">这条时序没有消息（判不了）</div>
+          </div>
+        </template>
+      </section>
+
+      <!-- 8. 设计检查 -->
+      <section v-else-if="tab === 'check'" class="ad-sec" data-testid="ad-sec-check">
+        <div class="small muted" style="margin-bottom: 6px">
+          {{ checks.text }} · 检查归属、必填项、索引字段、契约结构、订阅对应事件；缺失项如实列出。
+        </div>
+        <div v-if="!checks.rows.length" class="small muted" data-testid="ad-pbc-check-empty">没有发现设计缺口</div>
+        <button
+          v-for="(c, i) in checks.rows"
+          :key="'chk-' + i"
+          type="button"
+          class="ad-check-row"
+          data-testid="ad-pbc-check-item"
+          :data-code="c.code"
+          :disabled="!c.targetKind || readonly"
+          @click="editFromCheck(c)"
+        >
+          <span class="tag" :class="c.severity === 'block' ? 't-err' : c.severity === 'confirm' ? 't-warn' : 't-gray'" style="font-size: 9px">
+            {{ checkSeverityText(c.severity) }}
+          </span>
+          <span class="small" style="width: 105px">{{ c.source }}</span>
+          <b class="small">{{ c.code }}</b>
+          <span class="small" style="flex: 1">{{ c.text }}</span>
+          <span class="small muted" v-if="c.targetKind">修改 ↗</span>
+        </button>
+      </section>
+    </template>
+
+    <!-- 领域对象详情抽屉 -->
+    <div v-if="domainDetail && detailAggregate" class="ad-drawer-mask" data-testid="ad-domain-drawer" @click.self="closeDetail">
+      <aside class="ad-drawer" role="dialog" aria-modal="true">
+        <div class="row" style="gap: 8px; margin-bottom: 8px">
+          <div>
+            <small class="muted">{{ currentPBC.name || '本单元' }} / DDD 领域模型</small>
+            <h4 style="margin: 2px 0; font-size: 14px">{{ (domainDetail.item && (domainDetail.item.name || domainDetail.item.statement)) || detailAggregate.name || detailAggregate.id }}</h4>
+          </div>
+          <span class="spacer" style="flex: 1" />
+          <button type="button" class="btn tiny" data-testid="ad-domain-drawer-close" @click="closeDetail">关闭 ×</button>
+        </div>
+        <div class="drawer-section">
+          <h5>聚合边界</h5>
+          <p class="small">
+            {{ detailAggregate.name || detailAggregate.id }} 聚合根（{{ detailAggregate.root || '未登记根' }}）
+            维护本聚合内状态一致性；跨聚合只通过标识符引用，不由此推断数据库外键。
+          </p>
+          <button type="button" class="btn tiny" :disabled="readonly" data-testid="ad-domain-edit" @click="openEdit('aggregate', detailAggregate)">编辑聚合定义</button>
+          <button type="button" class="btn tiny danger" :disabled="readonly" data-testid="ad-domain-delete" @click="deleteById('aggregate', detailAggregate)">删除聚合</button>
+        </div>
+        <div v-if="domainDetail.kind !== 'aggregate'" class="drawer-section">
+          <h5>领域对象定义</h5>
+          <div class="small"><span class="muted">对象类型</span>：{{ domainDetail.kind === 'entity' ? '实体' : domainDetail.kind === 'value' ? '值对象' : domainDetail.kind === 'domainEvent' ? '领域事件' : domainDetail.kind === 'command' ? '命令' : domainDetail.kind }}</div>
+          <div class="small"><span class="muted">名称 / 标识</span>：{{ (domainDetail.item && (domainDetail.item.name || domainDetail.item.id)) || '未登记' }}</div>
+          <div class="small"><span class="muted">领域职责</span>：未登记（契约无此字段）</div>
+          <div class="small"><span class="muted">身份标识</span>：{{ (domainDetail.item && domainDetail.item.id) || '未登记' }}</div>
+          <div class="small"><span class="muted">生命周期</span>：未登记（契约无此字段）</div>
+          <template v-if="listOf(domainDetail.item && domainDetail.item.fields).length">
+            <div class="small muted" style="margin-top: 4px">字段</div>
+            <pre class="ad-pre">{{ listOf(domainDetail.item.fields).map((f) => (f.name || '') + (f.type ? ' ' + f.type : '') + (f.required ? ' *' : '')).join('\n') }}</pre>
+          </template>
+          <template v-if="domainDetail.kind === 'domainEvent'">
+            <div class="small"><span class="muted">Topic</span>：{{ (domainDetail.item && domainDetail.item.topic) || '未登记' }}</div>
+          </template>
+          <template v-if="domainDetail.kind === 'command'">
+            <div class="small"><span class="muted">回指规则</span>：{{ listOf(domainDetail.item && domainDetail.item.ruleIds).join('、') || '未登记' }}</div>
+          </template>
+        </div>
+        <div class="drawer-section">
+          <h5>业务职责与规则</h5>
+          <div class="small"><span class="muted">领域职责</span>：未登记（契约无此字段）</div>
+          <div class="small"><span class="muted">身份 / 生命周期</span>：未登记（契约无此字段）</div>
+          <div class="small"><span class="muted">命令</span>：{{ listOf(detailAggregate.commands).map((c) => c.name || c.id).join('、') || '未登记' }}</div>
+          <div class="small"><span class="muted">不变量</span>：{{ listOf(detailAggregate.invariants).map((i) => i.statement || i.id).join('；') || '未登记' }}</div>
+          <div class="small"><span class="muted">状态机</span>：{{ listOf(detailAggregate.stateMachine).map((s) => (s.from || '?') + ' → ' + (s.to || '?') + (s.event ? '（' + s.event + '）' : '')).join('、') || '未登记' }}</div>
+          <div class="small"><span class="muted">聚合内实体</span>：{{ listOf(detailAggregate.entities).map((e) => e.name || e.id).join('、') || '未登记' }}</div>
+          <div class="small"><span class="muted">值对象</span>：{{ listOf(detailAggregate.valueObjects).map((v) => v.name || v.id).join('、') || '未登记' }}</div>
+          <div class="small"><span class="muted">领域事件</span>：{{ listOf(detailAggregate.domainEvents).map((e) => e.name || e.topic || e.id).join('、') || '未登记' }}</div>
+        </div>
+        <div class="drawer-section" data-testid="ad-domain-trace">
+          <h5>接口、事件与数据追溯</h5>
+          <div v-for="t in detailTrace.tables" :key="'tr-t-' + t.id" class="trace-item small">表 · {{ t.name || t.id }}</div>
+          <div v-for="a in detailTrace.apis" :key="'tr-a-' + (a.id || a.path)" class="trace-item small">接口 · {{ a.method }} {{ a.path }}</div>
+          <div v-for="e in detailTrace.events" :key="'tr-e-' + (e.id || e.topic)" class="trace-item small">事件 · {{ e.topic }}</div>
+          <div v-for="s in detailTrace.at" :key="'tr-at-' + s.id" class="trace-item small">AT · {{ s.id }} {{ s.name }}</div>
+          <div v-if="!detailTrace.tables.length && !detailTrace.apis.length && !detailTrace.events.length && !detailTrace.at.length" class="small muted">当前聚合暂无关联契约或表</div>
+          <div v-for="m in detailTrace.missing" :key="'tr-m-' + m" class="small muted">· {{ m }}</div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- 新增 / 编辑抽屉 -->
+    <div v-if="editDrawer" class="ad-drawer-mask" data-testid="ad-edit-drawer" @click.self="closeEdit">
+      <form class="ad-drawer" role="dialog" aria-modal="true" @submit.prevent="saveEdit">
+        <div class="row" style="gap: 8px; margin-bottom: 8px">
+          <h4 style="margin: 0; font-size: 13px">
+            {{ editDrawer.isNew ? '新增' : '编辑' }}{{ editDrawer.label }} {{ editDrawer.id || '' }}
+          </h4>
+          <span class="spacer" style="flex: 1" />
+          <button type="button" class="btn tiny" data-testid="ad-edit-close" @click="closeEdit">关闭 ×</button>
+        </div>
+        <div class="small muted" style="margin-bottom: 6px">
+          {{ currentPBC.name || '本单元' }} · {{ editDrawer.isNew ? '新对象（保存时由服务端补稳定 ID）' : '只回传改过的字段，其余保持原值' }} · 保存落一版未确认草稿
+        </div>
+        <div v-if="editError" class="small ad-warn" role="alert" data-testid="ad-edit-error">{{ editError }}</div>
+        <div class="ad-fields">
+          <label v-for="f in editDrawer.form.fields" :key="'ef-' + f.key" class="ad-field">
+            <span class="small muted">{{ f.label || f.key }}</span>
+            <select
+              v-if="f.options"
+              v-model="editDrawer.body[f.key]"
+              class="ad-select"
+              :data-testid="'ad-field-' + f.key"
+            >
+              <option v-for="opt in f.options" :key="opt[0]" :value="opt[0]">{{ opt[1] }}</option>
+            </select>
+            <select
+              v-else-if="f.select === 'aggregates'"
+              v-model="editDrawer.body[f.key]"
+              class="ad-select"
+              :data-testid="'ad-field-' + f.key"
+            >
+              <option value="">请选择聚合</option>
+              <option v-for="a in arch.aggregates" :key="'opt-' + (a.id || a.name)" :value="a.id || ''">{{ a.name || a.id }}（{{ a.id }}）</option>
+            </select>
+            <textarea
+              v-else-if="f.json"
+              v-model="editJSON[f.key]"
+              class="ad-input ad-textarea"
+              :data-testid="'ad-field-' + f.key"
+              @input="syncJSON(f.key)"
+            />
+            <input
+              v-else-if="f.type === 'number'"
+              v-model.number="editDrawer.body[f.key]"
+              type="number"
+              class="ad-input"
+              :data-testid="'ad-field-' + f.key"
+            />
+            <input
+              v-else
+              v-model="editDrawer.body[f.key]"
+              class="ad-input"
+              :data-testid="'ad-field-' + f.key"
+            />
+          </label>
+
+          <!-- 物理模型：结构化字段 / 主键 / 索引 / 约束 -->
+          <template v-if="editDrawer.kind === 'table'">
+            <div class="ad-field-block">
+              <div class="row" style="gap: 6px; margin-bottom: 4px">
+                <span class="small muted">字段（列）</span>
+                <span class="spacer" style="flex: 1" />
+                <button type="button" class="btn tiny" data-testid="ad-table-add-column" @click="editDrawer.body.columns.push({ name: '', type: '', primaryKey: false, nullable: false })">＋ 字段</button>
+              </div>
+              <div v-for="(c, i) in editDrawer.body.columns" :key="'col-' + i" class="col-row" data-testid="ad-table-column-row">
+                <input v-model="c.name" class="ad-input" placeholder="字段名" data-testid="ad-table-col-name" />
+                <input v-model="c.type" class="ad-input" placeholder="类型，如 VARCHAR(64)" data-testid="ad-table-col-type" />
+                <label class="small muted"><input v-model="c.primaryKey" type="checkbox" data-testid="ad-table-col-pk" /> 主键</label>
+                <label class="small muted"><input v-model="c.nullable" type="checkbox" /> 可空</label>
+                <button type="button" class="btn tiny danger" data-testid="ad-table-remove-column" @click="editDrawer.body.columns.splice(i, 1)">删除</button>
+              </div>
+              <div v-if="!editDrawer.body.columns.length" class="small muted">未登记字段</div>
+            </div>
+            <div class="ad-field-block">
+              <div class="row" style="gap: 6px; margin-bottom: 4px">
+                <span class="small muted">索引</span>
+                <span class="spacer" style="flex: 1" />
+                <button type="button" class="btn tiny" @click="editDrawer.body.indexes.push({ name: '', columnsText: '', unique: false })">＋ 索引</button>
+              </div>
+              <div v-for="(x, i) in editDrawer.body.indexes" :key="'idx-' + i" class="col-row">
+                <input v-model="x.name" class="ad-input" placeholder="索引名" />
+                <input v-model="x.columnsText" class="ad-input" placeholder="列（逗号分隔）" />
+                <label class="small muted"><input v-model="x.unique" type="checkbox" /> 唯一</label>
+                <button type="button" class="btn tiny danger" @click="editDrawer.body.indexes.splice(i, 1)">删除</button>
+              </div>
+              <div v-if="!editDrawer.body.indexes.length" class="small muted">未登记索引</div>
+            </div>
+            <div class="ad-field-block">
+              <div class="row" style="gap: 6px; margin-bottom: 4px">
+                <span class="small muted">约束</span>
+                <span class="spacer" style="flex: 1" />
+                <button type="button" class="btn tiny" @click="editDrawer.body.constraints.push({ name: '', kind: '' })">＋ 约束</button>
+              </div>
+              <div v-for="(x, i) in editDrawer.body.constraints" :key="'cons-' + i" class="col-row">
+                <input v-model="x.name" class="ad-input" placeholder="约束名" />
+                <input v-model="x.kind" class="ad-input" placeholder="类型，如 primary / unique / fk" />
+                <button type="button" class="btn tiny danger" @click="editDrawer.body.constraints.splice(i, 1)">删除</button>
+              </div>
+            </div>
+          </template>
+
+          <div v-if="editDrawer.form.ownerField" class="small muted">
+            归属：{{ currentPBC.name || '本单元' }}（{{ editDrawer.body[editDrawer.form.ownerField] || currentPbcID || '未登记' }}）
+          </div>
+        </div>
+        <div class="row" style="gap: 6px; margin-top: 10px">
+          <button type="submit" class="btn small primary" :disabled="editBusy" data-testid="ad-edit-save">保存为新草稿</button>
+          <button v-if="!editDrawer.isNew" type="button" class="btn small danger" :disabled="editBusy" data-testid="ad-edit-delete" @click="deleteItem">删除</button>
+          <button type="button" class="btn small" :disabled="editBusy" @click="closeEdit">取消</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.ad-pbc { min-width: 0; }
+.ad-pbc-head { display: flex; align-items: center; gap: 8px; }
+.ad-pbc-strip { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.ad-warn {
+  border: 1px solid var(--line-warn2);
+  background: var(--bg-warn-soft2);
+  border-radius: 8px;
+  padding: 7px 10px;
+  color: var(--warn-2);
+  margin-bottom: 6px;
+}
+.ad-pbc-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--bg-chip);
+  border: 1px solid var(--line-a);
+  margin-bottom: 8px;
+}
+.ad-pbc-tab {
+  border: 0;
+  background: transparent;
+  color: var(--tx-7);
+  font-size: 11.5px;
+  padding: 4px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.ad-pbc-tab.on { background: var(--bg-el); color: var(--tx-1); font-weight: 600; }
+.ad-sec { min-width: 0; }
+.pbc-topology {
+  border: 1px solid var(--line-e);
+  border-radius: 10px;
+  padding: 10px;
+  background: var(--bg-inset);
+}
+.topo-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; }
+.topo-head h4 { margin: 2px 0 0; font-size: 13px; }
+.topo-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(240px, 1fr);
+  grid-template-areas: "north east" "core east" "south south";
+  gap: 10px;
+}
+.topo-zone {
+  border: 1px solid var(--line-e);
+  border-radius: 8px;
+  background: var(--bg-card);
+  overflow: hidden;
+  min-width: 0;
+}
+.topo-zone.north { grid-area: north; }
+.topo-zone.core { grid-area: core; }
+.topo-zone.east { grid-area: east; }
+.topo-zone.south { grid-area: south; }
+.topo-zone > header {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 7px 10px; background: var(--bg-inset); border-bottom: 1px solid var(--line-e);
+}
+.topo-zone > header small { margin-right: auto; color: var(--tx-7); font-size: 10.5px; }
+.topo-items, .topo-services { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 6px; padding: 8px; }
+.topo-card {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+  text-align: left; padding: 7px 8px; border: 1px solid var(--line-e); border-radius: 6px;
+  background: var(--bg-card); color: var(--tx-2); cursor: pointer; min-width: 0;
+}
+.topo-card.svc { border-top: 2px solid var(--accent, #c45120); }
+.topo-card strong { font-size: 11.5px; }
+.topo-card small, .topo-card span, .topo-card em { font-size: 10.5px; color: var(--tx-7); font-style: normal; }
+.topo-card i { font-style: normal; font-size: 10px; color: var(--info); }
+.topo-empty { padding: 8px; color: var(--tx-7); font-size: 11.5px; }
+.topo-resources { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px; }
+.topo-resources > span {
+  padding: 5px 9px; border-radius: 6px; background: var(--bg-inset); color: var(--tx-4); font-size: 11.5px;
+}
+.legend4 { gap: 10px; align-items: center; margin: 4px 0 6px; font-size: 11.5px; }
+.legend4 span { border-left: 5px solid var(--tone); padding: 0 8px; }
+.legend4 .tone0 { --tone: #dc6797; }
+.legend4 .tone1 { --tone: #edab36; }
+.legend4 .tone2 { --tone: #40a473; }
+.legend4 .tone3 { --tone: #489ada; }
+.ad-model-board {
+  position: relative;
+  margin: 4px 0;
+  border: 1px solid var(--line-e);
+  border-radius: 8px;
+  background:
+    radial-gradient(var(--line-e) 0.8px, transparent 1px) 0 0 / 16px 16px,
+    var(--bg-inset);
+  overflow: auto;
+}
+.model-group {
+  position: absolute;
+  border: 1px solid var(--line-c);
+  border-radius: 8px;
+  background: var(--bg-card);
+  z-index: 0;
+}
+.group-title {
+  width: 100%; height: 34px; border: 0; border-radius: 8px 8px 0 0;
+  background: var(--bg-inset); color: var(--info); text-align: left; padding: 0 10px; cursor: pointer;
+  font-size: 11.5px;
+}
+.ad-model-edges { position: absolute; inset: 0; pointer-events: none; z-index: 1; color: var(--tx-7); overflow: visible; }
+.ad-model-edges text { font-size: 10px; fill: var(--tx-7); text-anchor: middle; }
+.ad-edge.solid path { stroke: var(--info); stroke-width: 1.4; }
+.ad-edge.dashed path { stroke: var(--info); stroke-width: 1.4; opacity: 0.85; }
+.ad-edge.event path { stroke: var(--accent, #c45120); stroke-width: 1.4; }
+.ad-node {
+  position: absolute;
+  z-index: 2;
+  display: flex; flex-direction: column; justify-content: center; align-items: flex-start;
+  border: 1px solid var(--line-c); border-radius: 5px; background: var(--bg-card);
+  color: var(--tx-2); padding: 3px 7px; text-align: left; cursor: pointer; overflow: hidden;
+}
+.ad-node b { font-size: 11.5px; white-space: nowrap; }
+.ad-node span { font-size: 9.5px; color: var(--tx-7); white-space: nowrap; }
+.ad-node.kind-root { border-left: 3px solid var(--info); }
+.ad-node.kind-event { border-color: var(--accent, #c45120); background: var(--bg-warn-soft2); }
+.ad-node.kind-value { border-style: dashed; }
+.ad-node:hover { outline: 2px solid var(--accent, #c45120); outline-offset: 1px; }
+.ad-edge-legend { margin-top: 4px; }
+.er-grid { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
+.er-group {
+  border: 1px solid var(--line-e); border-radius: 8px; background: var(--bg-inset);
+  padding: 6px; min-width: 220px; flex: 1 1 280px;
+}
+.er-group-title {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%;
+  border: 0; background: transparent; color: var(--info); cursor: pointer; padding: 3px 4px;
+  text-align: left;
+}
+.er-group-title small { color: var(--tx-7); }
+.er-table {
+  display: block; width: 100%; text-align: left; margin-top: 5px;
+  border: 1px solid var(--line-c); border-left: 3px solid var(--info); border-radius: 6px;
+  background: var(--bg-card); color: var(--tx-2); padding: 5px 7px; cursor: pointer;
+}
+.er-table-h { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 3px; }
+.er-col { display: flex; justify-content: space-between; gap: 8px; font-size: 10.5px; color: var(--tx-4); }
+.ad-catalog {
+  display: grid;
+  grid-template-columns: 230px minmax(0, 1fr);
+  border: 1px solid var(--line-e);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg-card);
+}
+.ad-directory { background: var(--bg-inset); padding: 8px; border-right: 1px solid var(--line-e); min-width: 0; }
+.dir-group { margin-bottom: 8px; }
+.dir-group strong { display: block; padding: 4px; }
+.dir-item {
+  display: block; width: 100%; text-align: left; border: 0; background: transparent;
+  padding: 4px 6px; border-radius: 5px; cursor: pointer; font-size: 11.5px; color: var(--tx-2);
+  overflow-wrap: anywhere;
+}
+.dir-item.on, .dir-item:hover { background: var(--bg-el); color: var(--accent, #c45120); }
+.dir-item i { font-style: normal; color: var(--info); font-size: 10px; }
+.ad-detail { padding: 12px 14px; min-width: 0; }
+.ad-field-row {
+  display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 8px;
+  padding: 6px 0; border-top: 1px solid var(--line-e); font-size: 11.5px; white-space: pre-wrap;
+}
+.ad-field-row small { font-size: 11px; }
+.contract-governance {
+  margin-top: 10px; padding: 8px 10px; border: 1px solid var(--line-e);
+  border-radius: 8px; background: var(--bg-inset);
+}
+.ad-box { border: 1px solid var(--line-e); border-radius: 8px; padding: 9px 10px; background: var(--bg-inset); }
+.ad-box-h { font-size: 11px; color: var(--tx-6); margin-bottom: 5px; font-weight: 600; }
+.seq-participants { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.seq-part {
+  padding: 3px 9px; border: 1px solid var(--line-c); border-radius: 6px;
+  background: var(--bg-card); font-size: 11.5px;
+}
+.seq-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 7px;
+  padding: 4px 0; border-top: 1px dashed var(--line-a);
+}
+.seq-arrow { color: var(--info); font-size: 11px; }
+.seq-arrow.async { color: var(--accent, #c45120); }
+.ad-check-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%;
+  text-align: left; border: 0; border-top: 1px solid var(--line-e);
+  background: transparent; padding: 8px 4px; cursor: pointer; color: var(--tx-2);
+}
+.ad-check-row:disabled { cursor: default; }
+.ad-check-row:hover:not(:disabled) { background: var(--bg-inset); }
+.trace-item { padding: 4px 6px; border-top: 1px dashed var(--line-a); }
+/* 抽屉层级压过画布、菜单与 toast：mask 900，抽屉 901。 */
+.ad-drawer-mask {
+  position: fixed; inset: 0; background: var(--mask, rgba(0, 0, 0, 0.35));
+  z-index: 900; display: flex; justify-content: flex-end;
+  backdrop-filter: blur(2px);
+}
+.ad-drawer {
+  width: min(560px, 94vw); height: 100%; overflow: auto;
+  background: var(--bg-modal, var(--bg-card)); border-left: 1px solid var(--line-i, var(--line-c));
+  padding: 14px 16px; box-shadow: 0 24px 60px var(--shadow-1, rgba(0, 0, 0, 0.3));
+  z-index: 901;
+}
+.drawer-section { padding: 8px 0; border-top: 1px solid var(--line-e); }
+.drawer-section h5 { margin: 0 0 5px; font-size: 12px; color: var(--tx-2); }
+.drawer-section p { margin: 0 0 6px; line-height: 1.6; }
+.ad-fields { display: flex; flex-direction: column; gap: 6px; max-height: 60vh; overflow: auto; }
+.ad-field { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 8px; align-items: start; }
+.ad-field-block { border-top: 1px dashed var(--line-a); padding-top: 6px; }
+.col-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 3px 0; }
+.col-row .ad-input { width: auto; flex: 1 1 110px; min-width: 0; }
+.ad-select, .ad-input {
+  background: var(--bg-btn, var(--bg-card)); border: 1px solid var(--line-h, var(--line-c));
+  border-radius: 6px; color: var(--tx-2); font-size: 11.5px; padding: 4px 7px; min-width: 0;
+}
+.ad-textarea { min-height: 64px; font-family: "SF Mono", Menlo, monospace; width: 100%; }
+.ad-pre {
+  margin: 4px 0 0; max-height: 180px; overflow: auto; background: var(--bg-code, var(--bg-inset));
+  border: 1px solid var(--line-f, var(--line-e)); border-radius: 6px; padding: 6px 8px;
+  font-family: "SF Mono", Menlo, monospace; font-size: 10.5px; color: var(--tx-4);
+  white-space: pre-wrap;
+}
+@media (max-width: 820px) {
+  .topo-grid { grid-template-columns: 1fr; grid-template-areas: "north" "core" "east" "south"; }
+  .ad-catalog { grid-template-columns: 1fr; }
+  .ad-directory { border-right: 0; border-bottom: 1px solid var(--line-e); }
+  .ad-field { grid-template-columns: 1fr; }
+}
+</style>

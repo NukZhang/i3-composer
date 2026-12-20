@@ -95,6 +95,8 @@ async function main() {
 
     // 2. 进方案页的 AD：系统层图必须画出来。
     await page.goto(`/?view=plan&unit=${unit}&project=${proj}&artifact=ad`, { waitUntil: 'domcontentloaded' });
+    // Gitee #IL4HNO：方案 · AD 默认是 PBC AD；原有设计视图移到页内「治理」子页，能力保留。
+    await page.locator('[data-testid="ad-unit-tab-governance"]').click();
     const card = page.locator('[data-testid="ad-design"]');
     await card.waitFor();
     await card.locator('[data-testid="ad-tab-system"]').click();

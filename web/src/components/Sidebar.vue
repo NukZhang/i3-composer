@@ -170,6 +170,14 @@ function grayModule(name) {
               <span v-if="p.brd" class="mono" style="color:var(--warn-2)">{{ p.brd.v }}</span>
               <span v-else class="cnt" style="color:var(--warn-2)">待建</span>
             </div>
+            <div
+              class="trow sub"
+              :class="{ on: S.view === 'ad' }"
+              data-testid="nav-ad-overview"
+              @click="go('ad')"
+            >
+              <span v-html="icon('layers', 12)" /> AD 架构设计
+            </div>
             <template v-for="u in curUnits" :key="u.id">
               <div
                 class="trow sub"
@@ -226,6 +234,14 @@ function grayModule(name) {
             <span v-html="icon('doc', 12)" /> BRD
             <span v-if="p.brd" class="mono" style="color:var(--warn-2)">{{ p.brd.v }}</span>
             <span v-else class="cnt" style="color:var(--warn-2)">待建</span>
+          </div>
+          <div
+            class="trow sub"
+            :class="{ on: S.view === 'ad' }"
+            data-testid="nav-ad-overview"
+            @click="go('ad')"
+          >
+            <span v-html="icon('layers', 12)" /> AD 架构设计
           </div>
           <template v-for="u in unitsOfProject(p.id)" :key="u.id">
             <div

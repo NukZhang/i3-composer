@@ -273,6 +273,8 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/units/{id}/defects/{defect}/issue/close", s.wrap(s.closeDefectIssue))
 	// 分阶段架构设计（Gitee #IL48ZS T3）：启动 / 读取 / 取消。本阶段只给 HTTP 面，
 	// 工作台呈现留给 P8。单次 AI 草稿（artifacts/{artifact}/ai-draft）保持不动。
+	// 项目级整体 AD（Gitee #IL4HNO）：与 BRD 同级的系统上下文只读聚合。
+	m.HandleFunc("GET /api/projects/{id}/ad-overview", s.wrap(s.adProjectOverview))
 	m.HandleFunc("POST /api/projects/{id}/design/runs", s.wrap(s.startDesignRun))
 	m.HandleFunc("GET /api/projects/{id}/design/runs", s.wrap(s.designRuns))
 	m.HandleFunc("GET /api/projects/{id}/design/runs/{runID}", s.wrap(s.designRun))

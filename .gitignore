@@ -23,3 +23,6 @@
 # 用不带前导斜杠的写法：任何层级下生成的都不入库。
 .i3-artifacts/
 .i3-work/
+
+# 本地原型依赖（由各原型目录 npm ci 生成）
+node_modules/

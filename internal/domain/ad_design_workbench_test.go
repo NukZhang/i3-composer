@@ -289,8 +289,9 @@ func TestMergeADStructureMergesFieldsAndRejectsUnknownBlock(t *testing.T) {
 	if cols[0].Type != "bigint" || !cols[0].PrimaryKey {
 		t.Fatalf("命中的子对象要保留没写的字段：%+v", cols[0])
 	}
-	if cols[1].Name != "新列" || cols[1].ID != "" {
-		t.Fatalf("没 ID 的子对象按追加处理：%+v", cols[1])
+	// Gitee #IL4HNO：新增子对象没带 ID 时由补丁层补一个稳定 ID，后续可被引用与编辑。
+	if cols[1].Name != "新列" || cols[1].ID == "" {
+		t.Fatalf("没 ID 的子对象按追加处理并补稳定 ID：%+v", cols[1])
 	}
 	// 无 ID 子对象也不能自称已确认：盖章照样剥掉并回 warn。
 	nested, issues = MergeADStructure(base, json.RawMessage(

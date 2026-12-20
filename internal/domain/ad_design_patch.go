@@ -2,6 +2,7 @@ package domain
 
 import (
 	"encoding/json"
+	"sort"
 	"strings"
 )
 
@@ -51,6 +52,43 @@ var adPatchStampKeys = map[string]bool{
 	"confirmedBy":    true,
 	"confirmedAt":    true,
 	"version":        true,
+}
+
+// adPatchDeleteField 是条目级删除标记（Gitee #IL4HNO）。
+//
+// 为什么用条目内标记而不是「没出现就删」：合并语义是字段级增量，缺省表示不动；
+// 删除必须是显式动作，且整条 patch 仍然按块名与稳定 ID 对齐。写法：
+//
+//	{"components":[{"id":"CMP-001","$delete":true}]}
+//
+// 嵌套对象数组（聚合实体、表列、序列消息等）同样适用。
+const adPatchDeleteField = "$delete"
+
+// adIDPrefixByField 是块/嵌套字段名到稳定 ID 前缀的映射（Gitee #IL4HNO）。
+//
+// 新增对象没带 ID 时由这里补一个稳定 ID（前缀 + 下一个未占用序号），
+// 保证「新增后能立刻被引用、删除/编辑不重新编号」。空串表示该字段不使用稳定 ID。
+var adIDPrefixByField = map[string]string{
+	"requirements": ADPrefixRequirement, "actors": ADPrefixActor, "scenarios": ADPrefixScenario,
+	"businessRules": ADPrefixBusinessRule, "openQuestions": ADPrefixOpenQuestion,
+	"domains": ADPrefixDomain, "subdomains": ADPrefixSubdomain,
+	"boundedContexts": ADPrefixBoundedContext, "contextMappings": ADPrefixContextMapping,
+	"pbcs": ADPrefixPBC, "concepts": ADPrefixConcept, "conceptRelations": ADPrefixConceptRelation,
+	"aggregates": ADPrefixAggregate, "valueObjects": ADPrefixValueObject,
+	"domainServices": ADPrefixDomainService, "commands": ADPrefixCommand,
+	"invariants": ADPrefixInvariant, "stateTransitions": ADPrefixStateTransition,
+	"domainEvents": ADPrefixDomainEvent, "datastores": ADPrefixDatastore,
+	"middleware": ADPrefixMiddleware, "deployments": ADPrefixDeployment,
+	"components": ADPrefixComponent, "apis": ADPrefixAPI, "events": ADPrefixEvent,
+	"apiSpecs": ADPrefixAPISpec, "eventSpecs": ADPrefixEventSpec,
+	"tables": ADPrefixTable, "indexes": ADPrefixIndex, "constraints": ADPrefixConstraint,
+	"migrations": ADPrefixMigration, "systemSequences": ADPrefixSystemSequence,
+	"pbcSequences": ADPrefixPBCSequence, "useCases": ADPrefixUseCase,
+	"activityFlows": ADPrefixActivityFlow, "acceptanceScenarios": ADPrefixAcceptanceScenario,
+	"decisions": ADPrefixDecision, "entities": ADPrefixEntity,
+	// 嵌套对象数组
+	"stateMachine": ADPrefixStateTransition, "columns": ADPrefixColumn,
+	"messages": ADPrefixSeqMessage,
 }
 
 // adMergeableBlocks 是允许通过 patch 覆盖的顶层块（JSON 字段名）。
@@ -191,16 +229,33 @@ func adMergeSliceJSON(block string, base, patch json.RawMessage, issues *[]Desig
 	if len(patchRaw) == 0 {
 		return json.RawMessage("[]"), true // 显式清空
 	}
+	deletes := map[string]bool{}
+	for _, raw := range patchRaw {
+		if id, del := adDeleteTarget(raw); del && id != "" {
+			deletes[id] = true
+		}
+	}
 	out := make([]json.RawMessage, 0, len(baseRaw)+len(patchRaw))
 	index := map[string]int{}
+	used := map[string]bool{}
 	for _, raw := range baseRaw {
 		if id := adRawID(raw); id != "" {
+			if deletes[id] {
+				// 显式删除：从结果里移除该条；ID 仍记入已占用，避免新对象复用被删 ID。
+				used[id] = true
+				continue
+			}
 			index[id] = len(out)
+			used[id] = true
 		}
 		out = append(out, raw)
 	}
+	prefix := adIDPrefixByField[block]
 	for i, raw := range patchRaw {
 		path := "structure." + block + "[" + itoa(i) + "]"
+		if _, del := adDeleteTarget(raw); del {
+			continue
+		}
 		id := adRawID(raw)
 		if id != "" {
 			if j, ok := index[id]; ok {
@@ -211,7 +266,16 @@ func adMergeSliceJSON(block string, base, patch json.RawMessage, issues *[]Desig
 					continue
 				}
 			}
+			used[id] = true
 			index[id] = len(out)
+		} else if prefix != "" {
+			// 新增对象没带 ID：补一个稳定 ID，后续引用与再次编辑都有键可依。
+			raw = adAssignRawID(raw, adNextArrayID(prefix, used))
+			id = adRawID(raw)
+			if id != "" {
+				used[id] = true
+				index[id] = len(out)
+			}
 		}
 		// 新对象：同样不接受盖章字段，其余原样追加。
 		cleaned, _ := adStripStampKeys(path, raw, issues)
@@ -301,16 +365,32 @@ func adMergeNestedObjects(path string, base, patch json.RawMessage, issues *[]De
 	if !adObjectArray(patchRaw) {
 		return nil, false // 不是对象数组：整体替换
 	}
+	deletes := map[string]bool{}
+	for _, raw := range patchRaw {
+		if id, del := adDeleteTarget(raw); del && id != "" {
+			deletes[id] = true
+		}
+	}
 	out := make([]json.RawMessage, 0, len(baseRaw)+len(patchRaw))
 	index := map[string]int{}
+	used := map[string]bool{}
 	for _, raw := range baseRaw {
 		if id := adRawID(raw); id != "" {
+			if deletes[id] {
+				used[id] = true
+				continue
+			}
 			index[id] = len(out)
+			used[id] = true
 		}
 		out = append(out, raw)
 	}
+	prefix := adIDPrefixByField[adLastPathField(path)]
 	for i, raw := range patchRaw {
 		itemPath := path + "[" + itoa(i) + "]"
+		if _, del := adDeleteTarget(raw); del {
+			continue
+		}
 		if id := adRawID(raw); id != "" {
 			if j, ok := index[id]; ok {
 				merged, ok := adMergeObjectJSON(itemPath, out[j], raw, issues)
@@ -319,6 +399,14 @@ func adMergeNestedObjects(path string, base, patch json.RawMessage, issues *[]De
 				}
 				out[j] = merged
 				continue
+			}
+			used[id] = true
+			index[id] = len(out)
+		} else if prefix != "" {
+			raw = adAssignRawID(raw, adNextArrayID(prefix, used))
+			if id := adRawID(raw); id != "" {
+				used[id] = true
+				index[id] = len(out)
 			}
 		}
 		// 新子对象（带新 ID 或还没填 ID）：统一剥掉盖章键，不能凭空自称已确认。
@@ -419,4 +507,123 @@ func adRawID(raw json.RawMessage) string {
 // adRawIsNull 判一个 JSON 值是不是字面量 null。
 func adRawIsNull(raw json.RawMessage) bool {
 	return strings.TrimSpace(string(raw)) == "null"
+}
+
+// adDeleteTarget 判一条 patch 对象是不是显式删除标记。
+func adDeleteTarget(raw json.RawMessage) (string, bool) {
+	var o map[string]json.RawMessage
+	if json.Unmarshal(raw, &o) != nil {
+		return "", false
+	}
+	v, ok := o[adPatchDeleteField]
+	if !ok {
+		return "", false
+	}
+	var del bool
+	if json.Unmarshal(v, &del) != nil || !del {
+		return "", false
+	}
+	return adRawID(raw), true
+}
+
+// adNextArrayID 在同块已占用 ID 里挑下一个未占用的稳定 ID。
+func adNextArrayID(prefix string, used map[string]bool) string {
+	for n := 1; ; n++ {
+		id := ADStableID(prefix, n)
+		if !used[id] {
+			used[id] = true
+			return id
+		}
+	}
+}
+
+// adAssignRawID 给一个 JSON 对象补上 id 字段；不是对象或解析失败时原样返回。
+func adAssignRawID(raw json.RawMessage, id string) json.RawMessage {
+	if id == "" {
+		return raw
+	}
+	var o map[string]json.RawMessage
+	if json.Unmarshal(raw, &o) != nil {
+		return raw
+	}
+	o["id"], _ = json.Marshal(id)
+	out, err := json.Marshal(o)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+// adLastPathField 取路径最后一段字段名（例如 structure.aggregates[0].entities → entities）。
+func adLastPathField(path string) string {
+	if i := strings.LastIndex(path, "."); i >= 0 {
+		return path[i+1:]
+	}
+	return path
+}
+
+// ADRemovedIDReferences 判一份编辑删掉了仍被引用的对象（Gitee #IL4HNO）。
+//
+// 删除是显式动作，但删掉的对象如果还被别的对象引用（表指向的聚合、接口指向的
+// 组件/PBC、追溯边指向的对象、决策影响对象），落出来的契约就是悬空的。这里只报
+// 「这次删除造成的悬空引用」：before 有、after 没有的 ID，且 after 里仍有引用；
+// 不把历史上已有的其它诊断混进来。返回阻断诊断，调用方据此拒绝整次编辑。
+func ADRemovedIDReferences(before, after ADContract) []DesignIssue {
+	beforeIDs := ADIDSet(before)
+	afterIDs := ADIDSet(after)
+	removed := map[string]bool{}
+	for id := range beforeIDs {
+		if !afterIDs[id] {
+			removed[id] = true
+		}
+	}
+	if len(removed) == 0 {
+		return []DesignIssue{}
+	}
+	out := []DesignIssue{}
+	seen := map[string]bool{}
+	add := func(is DesignIssue) {
+		k := is.Code + "|" + is.Path + "|" + is.Text
+		if seen[k] {
+			return
+		}
+		seen[k] = true
+		out = append(out, is)
+	}
+	for _, is := range ValidateADDesignModel(after) {
+		if is.Severity != ADSeverityBlock {
+			continue
+		}
+		hit := false
+		for _, ref := range is.Refs {
+			if removed[ref] {
+				hit = true
+				break
+			}
+		}
+		if hit {
+			add(is)
+		}
+	}
+	// 决策记录的 affects 不在模型校验里，但删掉被决策影响的对象同样会让引用悬空。
+	for i, d := range after.Decisions {
+		for j, ref := range d.Affects {
+			if removed[strings.TrimSpace(ref)] {
+				id := strings.TrimSpace(ref)
+				add(DesignIssue{
+					Code: CodeRefTargetMissing, Path: "decisions[" + itoa(i) + "].affects[" + itoa(j) + "]",
+					Severity: ADSeverityBlock,
+					Text:     "决策 " + d.ID + " 影响的 " + id + " 已被删除",
+					Hint:     "先调整决策记录的 affects，再删除被引用的对象", Refs: []string{id},
+				})
+			}
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Code != out[j].Code {
+			return out[i].Code < out[j].Code
+		}
+		return out[i].Path < out[j].Path
+	})
+	return out
 }

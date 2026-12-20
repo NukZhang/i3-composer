@@ -686,6 +686,9 @@ export const api = {
   //   - 写：编辑只回传被改的那一块（服务端按稳定 ID 合并），落一版未确认草稿；
   //   - 对象级确认 / 撤销确认 / 转严格口径各一个入口。全部走服务端结论，前端不预判。
   adDesign: (pbc) => request('/api/artifacts/ad-design' + q(pbc), { cache: 'no-store' }),
+  // 项目级整体 AD（Gitee #IL4HNO）：系统上下文的只读聚合视图。
+  adOverview: (project, signal) =>
+    request('/api/projects/' + encodeURIComponent(project) + '/ad-overview', { signal, cache: 'no-store' }),
   updateADStructure: (pbc, expected, structure, note) =>
     request('/api/artifacts/ad-structure' + q(pbc), {
       method: 'PUT',

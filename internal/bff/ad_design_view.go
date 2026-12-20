@@ -167,6 +167,12 @@ func (s *Server) adUpdateStructure(w http.ResponseWriter, r *http.Request, c req
 				errBadRequest, blocking[0].Text, blocking[0].Code, blocking[0].Path)
 		}
 	}
+	// 删除引用校验（Gitee #IL4HNO）：删掉的对象还被别的对象引用时拒绝整次编辑，
+	// 不落一份悬空契约。只判这次删除造成的悬空引用，不混入历史诊断。
+	if refBlocking := domain.ADRemovedIDReferences(base, next); len(refBlocking) > 0 {
+		return fmt.Errorf("%w：被引用的对象不能直接删除：%s（%s @ %s）；先调整引用再删",
+			errBadRequest, refBlocking[0].Text, refBlocking[0].Code, refBlocking[0].Path)
+	}
 	note := strings.TrimSpace(in.Note)
 	if note == "" {
 		note = "编辑结构化契约（未确认）"

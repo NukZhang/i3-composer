@@ -1,0 +1,528 @@
+// 整体 AD 与 PBC AD 的展示层纯函数（Gitee #IL4HNO）。
+//
+// 所有判定读服务端视图（/api/projects/{id}/ad-overview 与 /api/artifacts/ad-design），
+// 这里只做分组、筛选、摆图与「缺失写未登记/判不了」的文案，不替服务端猜值。
+
+export const UNKNOWN_TEXT = '判不了';
+
+export function listOf(v) {
+  return Array.isArray(v) ? v : [];
+}
+
+export function sourceText(source) {
+  switch (source) {
+    case 'structure': return '单元已确认结构';
+    case 'draft': return '单元结构草稿（未确认）';
+    case 'design_draft': return '分阶段设计快照（只读草案）';
+    default: return source ? String(source) : UNKNOWN_TEXT;
+  }
+}
+
+export function overviewSummary(ov) {
+  if (!ov) return { available: false, text: UNKNOWN_TEXT, reason: '' };
+  const s = ov.summary || {};
+  const parts = [];
+  if (s.pbcs != null) parts.push(`${s.pbcs} 个 PBC`);
+  if (s.endpoints != null) parts.push(`${s.endpoints} 个端`);
+  if (s.edges != null) parts.push(`${s.edges} 条依赖`);
+  if (s.concepts != null) parts.push(`${s.concepts} 个概念`);
+  if (s.sequences != null) parts.push(`${s.sequences} 条跨域时序`);
+  if (s.checks != null) parts.push(`${s.checks} 项检查${s.blocking ? `（${s.blocking} 阻断）` : ''}`);
+  return {
+    available: !!ov.available,
+    text: parts.length ? parts.join(' · ') : UNKNOWN_TEXT,
+    reason: ov.reason || '',
+    summary: s,
+  };
+}
+
+export function overviewPBCs(ov) {
+  return listOf(ov && ov.pbcs);
+}
+
+export function overviewEntryEdges(ov) {
+  return listOf(ov && ov.entryEdges);
+}
+
+export function overviewDependencies(ov) {
+  return listOf(ov && ov.dependencies);
+}
+
+export function overviewEventFlows(ov) {
+  return listOf(ov && ov.eventFlows);
+}
+
+export function overviewConcepts(ov) {
+  return listOf(ov && ov.concepts);
+}
+
+export function overviewConceptRelations(ov) {
+  return listOf(ov && ov.conceptRelations);
+}
+
+export function overviewSequences(ov) {
+  return listOf(ov && ov.sequences);
+}
+
+export function overviewChecks(ov) {
+  return listOf(ov && ov.checks);
+}
+
+export function overviewSources(ov) {
+  return listOf(ov && ov.sources);
+}
+
+export function checkSeverityText(severity) {
+  switch (severity) {
+    case 'block': return '阻断';
+    case 'confirm': return '待确认';
+    case 'warn': return '提示';
+    default: return severity || UNKNOWN_TEXT;
+  }
+}
+
+// pbcGroupsOf 取设计视图里的 PBC 分组；没有 PBC 声明但契约里有对象时，合成一个
+// 「本单元」分组，让 8 个分区仍能展示真实结构，而不是全部空白。
+export function pbcGroupsOf(view) {
+  const groups = listOf(view && view.pbcGroups);
+  if (groups.length) return groups;
+  const design = (view && view.design) || null;
+  if (!design) return [];
+  const hasAnything = ['components', 'aggregates', 'tables', 'apis', 'events', 'datastores', 'middleware', 'pbcs']
+    .some((k) => listOf(design[k]).length);
+  if (!hasAnything && !listOf(view && view.concepts).length) return [];
+  const pbcs = listOf(design.pbcs);
+  if (pbcs.length) {
+    // 有 PBC 但 pbcGroups 为空（极少见）：按声明补齐卡片，不猜归属。
+    return pbcs.map((p) => ({
+      pbc: {
+        ...p, aggregateCount: 0, tableCount: 0, apiCount: 0, eventCount: 0,
+      },
+      components: listOf(design.components).filter((c) => c.ownerPbcId === p.id),
+      aggregates: listOf(design.aggregates).filter((a) => a.pbcId === p.id),
+      tables: listOf(design.tables).filter((t) => t.pbcId === p.id),
+      domainServices: [], commands: [],
+      apis: listOf(design.apis).filter((a) => a.providerPbcId === p.id),
+      events: listOf(design.events).filter((e) => e.producerPbcId === p.id || listOf(e.consumers).includes(p.id)),
+      datastores: listOf(design.datastores).filter((d) => d.ownerPbcId === p.id),
+      middleware: listOf(design.middleware).filter((m) => m.ownerPbcId === p.id),
+      sequences: listOf(design.pbcSequences).filter((s) => s.pbcId === p.id),
+    }));
+  }
+  return [{
+    pbc: {
+      id: '', name: '本单元（未登记 PBC）', responsibility: '',
+      aggregateCount: listOf(design.aggregates).length,
+      tableCount: listOf(design.tables).length,
+      apiCount: listOf(design.apis).length,
+      eventCount: listOf(design.events).length,
+    },
+    components: listOf(design.components),
+    aggregates: listOf(design.aggregates),
+    tables: listOf(design.tables),
+    domainServices: listOf(design.domainServices),
+    commands: listOf(design.commands),
+    apis: listOf(design.apis),
+    events: listOf(design.events),
+    datastores: listOf(design.datastores),
+    middleware: listOf(design.middleware),
+    sequences: listOf(design.pbcSequences),
+  }];
+}
+
+export function activePBCGroup(view, pbcId) {
+  const groups = pbcGroupsOf(view);
+  if (!groups.length) return null;
+  return groups.find((g) => (g.pbc || {}).id === pbcId) || groups[0];
+}
+
+// touchesPBC 判一条接口/事件是否属于或触及当前 PBC。
+function matchesPBC(pbcId, candidates) {
+  if (!pbcId) return true;
+  return listOf(candidates).includes(pbcId);
+}
+
+// pbcArchitecture 给 PBC 架构四区拓扑：北向入口 / 东西向依赖 / 服务组件 / 南向基础设施。
+export function pbcArchitecture(view, pbcId) {
+  const group = activePBCGroup(view, pbcId);
+  const apis = (view && view.apis) || {};
+  const events = (view && view.events) || {};
+  const pbc = (group && group.pbc) || {};
+  const id = pbc.id || pbcId || '';
+  const northSouth = listOf(apis.northSouth).filter(
+    (a) => !id || a.providerPbcId === id,
+  );
+  const eastWest = listOf(apis.eastWest).filter(
+    (a) => !id || a.providerPbcId === id || matchesPBC(id, a.consumers),
+  );
+  const subscriptions = listOf(events.subscribed).filter(
+    (e) => !id || matchesPBC(id, e.consumers),
+  );
+  const publications = listOf(events.published).filter(
+    (e) => !id || e.producerPbcId === id,
+  );
+  return {
+    pbc,
+    known: !!group,
+    northSouth,
+    eastWest,
+    subscriptions,
+    publications,
+    components: listOf(group && group.components),
+    datastores: listOf(group && group.datastores),
+    middleware: listOf(group && group.middleware),
+    aggregates: listOf(group && group.aggregates),
+    tables: listOf(group && group.tables),
+  };
+}
+
+const FIELD_REF_RE = /^([A-Za-z][A-Za-z0-9_]*)Id$/;
+
+function normRefName(s) {
+  return String(s || '').replace(/[-_\s]/g, '').toLowerCase();
+}
+
+// domainModel 生成 PBC 领域模型的关系图数据：
+//   - 每个聚合一组（聚合根 + 实体/值对象/领域事件/跨聚合引用）；
+//   - internal 实线：聚合根 → 聚合内实体 / 值对象；
+//   - event 领域事件：聚合 → 领域事件；
+//   - reference 虚线：实体字段里的 <对象>Id 命中另一个聚合的根/名称/实体名时，
+//     画跨聚合 ID 引用（不推断数据库外键）。
+export function domainModel(view, pbcId) {
+  const group = activePBCGroup(view, pbcId);
+  const aggregates = listOf(group && group.aggregates);
+  const groups = [];
+  const edges = [];
+  const index = new Map();
+  aggregates.forEach((agg, ai) => {
+    const key = agg.id || `agg-${ai}`;
+    const aggregateKey = key;
+    const rootName = agg.root || agg.name || key;
+    const objects = [];
+    const root = {
+      key: `${aggregateKey}#root`, id: agg.id || '', label: rootName, sub: '聚合根', type: 'root', aggregateKey,
+      record: agg,
+    };
+    objects.push(root);
+    listOf(agg.entities).forEach((ent, ei) => {
+      if (ent.name === rootName && objects.length === 1) return;
+      const okey = ent.id || `${key}#ent-${ei}`;
+      objects.push({
+        key: okey, id: ent.id || '', label: ent.name || ent.id || '未命名实体', sub: '实体',
+        type: 'entity', aggregateKey, record: ent, fields: listOf(ent.fields),
+      });
+      edges.push({
+        from: root.key, to: okey, label: '包含', kind: 'internal', aggregateKey,
+        record: { kind: 'entity', aggregate: agg, item: ent },
+      });
+    });
+    listOf(agg.valueObjects).forEach((vo, vi) => {
+      const okey = vo.id || `${key}#vo-${vi}`;
+      objects.push({
+        key: okey, id: vo.id || '', label: vo.name || vo.id || '未命名值对象', sub: '值对象',
+        type: 'value', aggregateKey, record: vo, fields: listOf(vo.fields),
+      });
+      edges.push({
+        from: root.key, to: okey, label: '持有', kind: 'internal', aggregateKey,
+        record: { kind: 'value', aggregate: agg, item: vo },
+      });
+    });
+    listOf(agg.domainEvents).forEach((ev, ei) => {
+      const okey = ev.id || `${key}#ev-${ei}`;
+      objects.push({
+        key: okey, id: ev.id || '', label: ev.name || ev.topic || ev.id || '领域事件', sub: '领域事件',
+        type: 'event', aggregateKey, record: ev,
+      });
+      edges.push({
+        from: root.key, to: okey, label: '发布', kind: 'event', aggregateKey,
+        record: { kind: 'domainEvent', aggregate: agg, item: ev },
+      });
+    });
+    listOf(agg.commands).forEach((c, ci) => {
+      const okey = c.id || `${key}#cmd-${ci}`;
+      objects.push({
+        key: okey, id: c.id || '', label: c.name || c.id || '命令', sub: '命令',
+        type: 'command', aggregateKey, record: c,
+      });
+      edges.push({
+        from: root.key, to: okey, label: '命令', kind: 'internal', aggregateKey,
+        record: { kind: 'command', aggregate: agg, item: c },
+      });
+    });
+    const item = {
+      aggregate: agg, key, root, objects,
+      label: agg.name || agg.id || '未命名聚合', sub: rootName,
+    };
+    groups.push(item);
+    index.set(aggregateKey, item);
+    if (agg.name) index.set(`name:${normRefName(agg.name)}`, item);
+    if (rootName) index.set(`name:${normRefName(rootName)}`, item);
+    listOf(agg.entities).forEach((ent) => {
+      if (ent.name) index.set(`name:${normRefName(ent.name)}`, item);
+    });
+    if (agg.id) index.set(`id:${agg.id}`, item);
+  });
+
+  // 跨聚合 ID 引用：实体字段 <X>Id / <X>_id 命中另一聚合。
+  aggregates.forEach((agg, ai) => {
+    const key = agg.id || `agg-${ai}`;
+    const refs = [];
+    listOf(agg.entities).forEach((ent) => {
+      listOf(ent.fields).forEach((f) => {
+        const m = FIELD_REF_RE.exec(String(f.name || ''));
+        if (!m) return;
+        const target = index.get(`name:${normRefName(m[1])}`);
+        if (!target || target.key === key || refs.some((r) => r.toKey === target.key && r.field === f.name)) return;
+        refs.push({ toKey: target.key, toLabel: target.label, field: f.name });
+        edges.push({
+          from: `${key}#root`, to: `${target.key}#root`, label: `${f.name} ID 引用`,
+          kind: 'reference', aggregateKey: key, targetAggregateKey: target.key,
+          field: f.name, fromLabel: agg.name || agg.id, toLabel: target.label,
+        });
+      });
+    });
+    const g = index.get(key);
+    if (g) g.references = refs;
+  });
+
+  return { groups, edges, aggregates };
+}
+
+export function filterDomainEdges(edges, filter) {
+  const all = listOf(edges);
+  if (!filter || filter === 'all') return all;
+  if (filter === 'internal') return all.filter((e) => e.kind === 'internal');
+  if (filter === 'reference') return all.filter((e) => e.kind === 'reference');
+  if (filter === 'event') return all.filter((e) => e.kind === 'event');
+  return all;
+}
+
+// aggregateTrace 汇总一个聚合的关联契约/表/AT 追溯（只按稳定引用，不按名称猜）。
+export function aggregateTrace(view, pbcId, aggregate) {
+  if (!aggregate) return { tables: [], apis: [], events: [], at: [], missing: ['未选择聚合'] };
+  const group = activePBCGroup(view, pbcId);
+  const design = (view && view.design) || {};
+  const aggID = aggregate.id || '';
+  const tables = listOf(group && group.tables).filter(
+    (t) => (aggID && t.aggregateId === aggID) || (!aggID && false),
+  );
+  const eventTopics = new Set(listOf(aggregate.domainEvents).map((e) => e.topic).filter(Boolean));
+  const events = listOf(group && group.events).filter(
+    (e) => e.topic && eventTopics.has(e.topic),
+  );
+  const traces = listOf(design.traceLinks);
+  const linkedIDs = new Set([aggID, ...tables.map((t) => t.id).filter(Boolean)].filter(Boolean));
+  const linkedScenarios = new Set();
+  for (const l of traces) {
+    const from = String(l.fromType || '');
+    const to = String(l.toType || '');
+    if ((from === 'aggregate' || from === 'acceptanceScenario') && linkedIDs.has(l.fromId) && to === 'acceptanceScenario') {
+      linkedScenarios.add(l.toId);
+    }
+    if (to === 'aggregate' && linkedIDs.has(l.toId) && from === 'acceptanceScenario') {
+      linkedScenarios.add(l.fromId);
+    }
+    if (to === 'aggregate' && linkedIDs.has(l.toId) && (from === 'api' || from === 'table' || from === 'event')) {
+      linkedIDs.add(l.fromId);
+    }
+  }
+  const at = listOf(design.acceptanceScenarios).filter((s) => linkedScenarios.has(s.id));
+  const apis = listOf(group && group.apis).filter((a) => a.id && linkedIDs.has(a.id));
+  const missing = [];
+  if (!tables.length) missing.push('未登记关联表');
+  if (!apis.length) missing.push('未登记关联接口');
+  if (!events.length) missing.push('未登记关联事件');
+  if (!at.length) missing.push('没有直接映射的 AT 场景');
+  return { tables, apis, events, at, missing };
+}
+
+// physicalModel 取本 PBC 的聚合与表；refs 从表字段的 FK 标记/名称给出可见关联（不猜外键）。
+export function physicalModel(view, pbcId) {
+  const group = activePBCGroup(view, pbcId);
+  const aggregates = listOf(group && group.aggregates);
+  const tables = listOf(group && group.tables);
+  const byAggregate = aggregates.map((a) => ({
+    aggregate: a,
+    tables: tables.filter((t) => t.aggregateId === (a.id || '')),
+  }));
+  const orphan = tables.filter((t) => !t.aggregateId || !aggregates.some((a) => a.id === t.aggregateId));
+  return { aggregates, tables, byAggregate, orphan };
+}
+
+export function apiList(view, pbcId, direction) {
+  const group = activePBCGroup(view, pbcId);
+  const pbc = (group && group.pbc) || {};
+  const id = pbc.id || pbcId || '';
+  const apis = (view && view.apis) || {};
+  const own = listOf(apis[direction] || []).filter(
+    (a) => !id || a.providerPbcId === id || (direction === 'eastWest' && matchesPBC(id, a.consumers)),
+  );
+  const unlabeled = listOf(apis.unlabeled || []).filter(
+    (a) => !id || a.providerPbcId === id || matchesPBC(id, a.consumers),
+  );
+  return { items: own, unlabeled, pbc, known: !!view && !!(apis.northSouth || apis.eastWest) };
+}
+
+export function apiDetailRows(api) {
+  if (!api) return [];
+  const directionText = api.direction === 'north_south' ? '南北向'
+    : api.direction === 'east_west' ? '东西向' : '未标方向';
+  return [
+    { label: '名称', value: api.name || '未登记' },
+    { label: '方法与路径', value: `${api.method || '—'} ${api.path || ''}`.trim() },
+    { label: '调用方 / 消费方', value: listOf(api.consumers).join('、') || '未登记' },
+    { label: '实现方', value: [api.providerPbcId, api.providerComponentId].filter(Boolean).join(' / ') || '未登记' },
+    { label: '方向', value: directionText },
+    { label: '请求 Schema', value: api.request || api.schema || '未登记' },
+    { label: '响应 Schema', value: api.response || '未登记' },
+    { label: '错误码', value: listOf(api.errors).map((e) => e.code + (e.meaning ? ' ' + e.meaning : '')).join('、') || '未登记' },
+    { label: '鉴权', value: '未登记（契约无此字段）' },
+    { label: '幂等', value: '未登记（契约无此字段）' },
+    { label: '契约版本', value: api.version || '未登记' },
+  ];
+}
+
+export function eventList(view, pbcId) {
+  const group = activePBCGroup(view, pbcId);
+  const id = ((group && group.pbc) || {}).id || pbcId || '';
+  const events = (view && view.events) || {};
+  const touch = (e) => !id || e.producerPbcId === id || matchesPBC(id, e.consumers);
+  return {
+    published: listOf(events.published).filter(touch),
+    subscribed: listOf(events.subscribed).filter(touch),
+    unlabeled: listOf(events.unlabeled).filter(touch),
+    known: !!view && !!events,
+  };
+}
+
+export function eventDetailRows(ev) {
+  if (!ev) return [];
+  return [
+    { label: '事件名称', value: ev.name || ev.id || '未登记' },
+    { label: 'Topic', value: ev.topic || '未登记' },
+    { label: '方向', value: ev.direction === 'sub' || ev.direction === 'subscribe' || ev.direction === '订阅' ? '订阅' : ev.direction ? '发布' : '未标方向' },
+    { label: 'Payload', value: ev.payload || '未登记' },
+    { label: '生产者', value: [ev.producerPbcId, ev.producerComponentId].filter(Boolean).join(' / ') || '未登记' },
+    { label: '消费者', value: listOf(ev.consumers).join('、') || '未登记' },
+    { label: '投递策略', value: '未登记（契约无此字段）' },
+    { label: '契约版本', value: ev.version || '未登记' },
+  ];
+}
+
+export function sequenceList(view, pbcId) {
+  const group = activePBCGroup(view, pbcId);
+  const pbc = (group && group.pbc) || {};
+  const id = pbc.id || pbcId || '';
+  const all = listOf(view && view.sequences && view.sequences.pbc);
+  const items = id ? all.filter((s) => s.pbcId === id) : all;
+  return { items, known: !!view && !!view.sequences };
+}
+
+// designCheckRows 汇总设计检查：服务端校验诊断 + 未登记块 + 归属/必填/索引/订阅对应
+// 等可确定性判出的缺口。缺失如实写「未登记」，不编造通过结论。
+export function designCheckRows(view, pbcId) {
+  if (!view) return { known: false, rows: [], text: UNKNOWN_TEXT };
+  const group = activePBCGroup(view, pbcId);
+  const pbc = (group && group.pbc) || {};
+  const rows = [];
+  const add = (r) => rows.push({ severity: 'warn', ...r });
+  const validation = (view.validation && listOf(view.validation.issues)) || [];
+  for (const i of validation) {
+    add({
+      code: i.code || 'VALIDATION', path: i.path || '', severity: i.severity || 'warn',
+      text: i.text || '', source: '服务端校验', blocks: listOf(i.blocks),
+    });
+  }
+  const cov = (view.coverage && listOf(view.coverage.missing)) || [];
+  for (const block of cov) {
+    add({ code: 'UI_COVERAGE_MISSING', path: `structure.${block}`, severity: 'warn', text: `未登记设计块：${block}`, source: '覆盖报告' });
+  }
+  if (!group) {
+    add({ code: 'UI_PBC_MISSING', path: 'pbcs', severity: 'warn', text: '未登记 PBC（判不了）', source: '归属' });
+  }
+  const comps = listOf(group && group.components);
+  const aggs = listOf(group && group.aggregates);
+  const tables = listOf(group && group.tables);
+  const apis = listOf(group && group.apis);
+  const events = listOf(group && group.events);
+  if (group && !comps.length) add({ code: 'UI_NO_COMPONENT', path: 'components', severity: 'warn', text: '未登记服务组件', source: '必填项' });
+  for (const c of comps) {
+    if (!String(c.name || '').trim()) add({ code: 'UI_REQUIRED_MISSING', path: `components/${c.id || '?'}.name`, severity: 'block', text: '组件缺少名称', source: '必填项', targetKind: 'service', targetId: c.id || '' });
+    if (!String(c.ownerPbcId || '').trim() && String(pbc.id || '').trim()) add({ code: 'UI_OWNER_MISSING', path: `components/${c.id || '?'}.ownerPbcId`, severity: 'block', text: `组件 ${c.name || c.id} 未归属 PBC`, source: '归属', targetKind: 'service', targetId: c.id || '' });
+  }
+  for (const a of aggs) {
+    if (!String(a.name || '').trim()) add({ code: 'UI_REQUIRED_MISSING', path: `aggregates/${a.id || '?'}.name`, severity: 'block', text: '聚合缺少名称', source: '必填项', targetKind: 'aggregate', targetId: a.id || '' });
+    if (!String(a.root || '').trim()) add({ code: 'UI_AGGREGATE_ROOT_MISSING', path: `aggregates/${a.id || '?'}.root`, severity: 'block', text: `聚合 ${a.name || a.id} 缺少聚合根`, source: '必填项', targetKind: 'aggregate', targetId: a.id || '' });
+    if (!String(a.pbcId || '').trim() && String(pbc.id || '').trim()) add({ code: 'UI_OWNER_MISSING', path: `aggregates/${a.id || '?'}.pbcId`, severity: 'block', text: `聚合 ${a.name || a.id} 未归属 PBC`, source: '归属', targetKind: 'aggregate', targetId: a.id || '' });
+  }
+  for (const t of tables) {
+    if (!String(t.name || '').trim()) add({ code: 'UI_REQUIRED_MISSING', path: `tables/${t.id || '?'}.name`, severity: 'block', text: '表缺少表名', source: '必填项', targetKind: 'table', targetId: t.id || '' });
+    if (!String(t.aggregateId || '').trim()) add({ code: 'UI_TABLE_AGGREGATE_MISSING', path: `tables/${t.id || '?'}.aggregateId`, severity: 'block', text: `表 ${t.name || t.id} 未关联聚合`, source: '归属', targetKind: 'table', targetId: t.id || '' });
+    if (!listOf(t.columns).length) add({ code: 'UI_REQUIRED_MISSING', path: `tables/${t.id || '?'}.columns`, severity: 'warn', text: `表 ${t.name || t.id} 未登记字段`, source: '必填项', targetKind: 'table', targetId: t.id || '' });
+    const colNames = new Set(listOf(t.columns).map((c) => String(c.name || '').trim()).filter(Boolean));
+    for (const idx of listOf(t.indexes)) {
+      for (const col of listOf(idx.columns)) {
+        if (!colNames.has(String(col).trim())) {
+          add({ code: 'UI_INDEX_COLUMN_MISSING', path: `tables/${t.id || '?'}.indexes/${idx.name || '?'}`, severity: 'warn', text: `表 ${t.name || t.id} 索引 ${idx.name || ''} 引用不存在的列 ${col}`, source: '索引字段', targetKind: 'table', targetId: t.id || '' });
+        }
+      }
+    }
+  }
+  for (const a of apis) {
+    for (const [field, label] of [['method', '方法'], ['path', '路径'], ['name', '名称']]) {
+      if (!String(a[field] || '').trim()) add({ code: 'UI_REQUIRED_MISSING', path: `apis/${a.id || '?'}.${field}`, severity: 'block', text: `接口 ${a.name || a.id || ''} 缺少${label}`, source: '必填项', targetKind: 'api', targetId: a.id || '' });
+    }
+    if (!String(a.providerPbcId || '').trim() && String(pbc.id || '').trim()) add({ code: 'UI_OWNER_MISSING', path: `apis/${a.id || '?'}.providerPbcId`, severity: 'warn', text: `接口 ${a.name || a.id} 未写提供方 PBC`, source: '归属', targetKind: 'api', targetId: a.id || '' });
+    if (!String(a.schema || '').trim() && !(String(a.request || '').trim() && String(a.response || '').trim())) {
+      add({ code: 'UI_CONTRACT_SHAPE', path: `apis/${a.id || '?'}.schema`, severity: 'warn', text: `接口 ${a.name || a.id} 请求/响应契约结构不完整`, source: '契约结构', targetKind: 'api', targetId: a.id || '' });
+    }
+  }
+  for (const e of events) {
+    if (!String(e.topic || '').trim()) add({ code: 'UI_REQUIRED_MISSING', path: `events/${e.id || '?'}.topic`, severity: 'block', text: '事件缺少 topic', source: '必填项', targetKind: 'event', targetId: e.id || '' });
+    if (!String(e.direction || '').trim()) add({ code: 'UI_REQUIRED_MISSING', path: `events/${e.id || '?'}.direction`, severity: 'warn', text: `事件 ${e.topic || e.id} 未标方向`, source: '必填项', targetKind: 'event', targetId: e.id || '' });
+    if (!String(e.payload || '').trim()) add({ code: 'UI_REQUIRED_MISSING', path: `events/${e.id || '?'}.payload`, severity: 'warn', text: `事件 ${e.topic || e.id} 未登记 payload`, source: '必填项', targetKind: 'event', targetId: e.id || '' });
+    if (e.direction === 'pub' || e.direction === 'publish' || e.direction === '发布') {
+      if (!String(e.producerPbcId || '').trim() && String(pbc.id || '').trim()) add({ code: 'UI_OWNER_MISSING', path: `events/${e.id || '?'}.producerPbcId`, severity: 'warn', text: `发布事件 ${e.topic || e.id} 未写生产者 PBC`, source: '归属', targetKind: 'event', targetId: e.id || '' });
+    }
+  }
+  // 订阅对应事件：订阅条目的 topic 必须能找到发布条目。
+  for (const e of events) {
+    const dir = String(e.direction || '').toLowerCase();
+    if (['sub', 'subscribe', '订阅'].includes(dir)) {
+      const hasPub = events.some((x) => x.topic === e.topic && ['pub', 'publish', '发布'].includes(String(x.direction || '').toLowerCase()));
+      if (!hasPub) add({ code: 'UI_EVENT_NO_PUBLISHER', path: `events/${e.id || '?'}.topic`, severity: 'block', text: `订阅事件 ${e.topic || e.id} 找不到对应发布事件`, source: '订阅对应事件', targetKind: 'event', targetId: e.id || '' });
+    }
+  }
+  // 无主资源（服务端分组出来的）：全局保留一条，避免静默丢失。
+  const unowned = (view && view.unowned) || {};
+  if (listOf(unowned.datastores).length || listOf(unowned.middleware).length) {
+    add({ code: 'UI_RESOURCE_NO_OWNER', path: 'unowned', severity: 'block', text: '存在无主数据或中间件资源', source: '归属' });
+  }
+  const blocking = rows.filter((r) => r.severity === 'block').length;
+  return {
+    known: true,
+    rows,
+    blocking,
+    text: rows.length ? `${rows.length} 项待补齐${blocking ? `（${blocking} 项阻断）` : ''}` : '没有发现设计缺口',
+  };
+}
+
+// topologyForOverview 把整体 AD 的入口边与依赖按 PBC key 分组，供页面卡片/连线使用。
+export function overviewGraph(ov) {
+  const pbcs = overviewPBCs(ov);
+  const names = new Map(pbcs.map((p) => [p.key, p.name || p.id || p.key]));
+  const entryEdges = overviewEntryEdges(ov).map((e) => ({
+    ...e, providerName: e.providerName || names.get(e.providerKey) || e.providerKey,
+  }));
+  const deps = overviewDependencies(ov).map((d) => ({
+    ...d,
+    fromName: d.fromName || names.get(d.fromKey) || d.fromKey,
+    toName: d.toName || names.get(d.toKey) || d.toKey,
+  }));
+  const flows = overviewEventFlows(ov).map((f) => ({
+    ...f,
+    producerName: f.producerName || names.get(f.producerKey) || f.producerKey,
+    consumerName: f.consumerName || names.get(f.consumerKey) || f.consumerKey,
+  }));
+  return { pbcs, names, entryEdges, deps, flows };
+}

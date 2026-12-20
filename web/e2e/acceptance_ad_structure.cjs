@@ -99,6 +99,8 @@ async function main() {
     await page.locator('.sidebar .trow').filter({ hasText: '收费缴费' }).click();
     await page.locator('.sidebar .trow.sub2').filter({ hasText: '方案' }).click();
     await page.locator('.ptabs').getByText('AD', { exact: true }).click();
+    // Gitee #IL4HNO：方案 · AD 默认进入 PBC AD 视图，文档/结构/版本线在「文档与版本」子页保留。
+    await stage.locator('[data-testid="ad-unit-tab-doc"]').click();
     const card = stage.locator('[data-testid="ad-structure"]');
     await card.waitFor();
     // 结构卡片在编辑器与版本线之下：截图前把它滚进视野，证据图才看得到这一块。
@@ -184,6 +186,7 @@ async function main() {
     await page.locator('.sidebar .trow').filter({ hasText: '收费缴费' }).click();
     await page.locator('.sidebar .trow.sub2').filter({ hasText: '方案' }).click();
     await page.locator('.ptabs').getByText('AD', { exact: true }).click();
+    await stage.locator('[data-testid="ad-unit-tab-doc"]').click();
     await card.waitFor();
     await card.scrollIntoViewIfNeeded();
     await page.waitForFunction(() => {
@@ -205,6 +208,7 @@ async function main() {
     // 9. 读旧版本：结构区块跟着切到那一版（1.0.1 没有结构化区块），
     //    不能继续显示最新版已确认的结构——否则会被读成一份契约。
     await page.locator('.trow.sub2, .trow').filter({ hasText: '方案' }).first().click();
+    await stage.locator('[data-testid="ad-unit-tab-doc"]').click();
     await stage.locator('[data-testid="ad-structure"]').waitFor();
     const vline = stage.locator('.vline').filter({ hasText: '1.0.1' }).first();
     await vline.click();

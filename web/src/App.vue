@@ -27,6 +27,7 @@ import WorkersView from './views/WorkersView.vue';
 import AgentView from './views/AgentView.vue';
 import ItemView from './views/ItemView.vue';
 import BRDView from './views/BRDView.vue';
+import ADWorkbenchView from './views/ADWorkbenchView.vue';
 import NotifyView from './views/NotifyView.vue';
 import BacklogAuditView from './views/BacklogAuditView.vue';
 import DeliveryMetricsView from './views/DeliveryMetricsView.vue';
@@ -50,6 +51,8 @@ const VIEWS = {
   agent: AgentView,
   item: ItemView,
   brd: BRDView,
+  // 项目级整体 AD（Gitee #IL4HNO）：与 BRD 总览同级，不是新顶层菜单。
+  ad: ADWorkbenchView,
   notify: NotifyView,
   deliveryMetrics: DeliveryMetricsView,
   backlogAudit: BacklogAuditView,
