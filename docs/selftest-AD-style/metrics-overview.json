@@ -1,0 +1,92 @@
+{
+  "stageWidth": 1308,
+  "rightPaneDisplay": "none",
+  "zoom": "100%",
+  "canvasTransform": "matrix(1, 0, 0, 1, 12, 0)",
+  "runBar": {
+    "x": 266,
+    "y": 126,
+    "w": 1260,
+    "h": 57,
+    "bottom": 183
+  },
+  "overview": {
+    "x": 266,
+    "y": 191,
+    "w": 1260,
+    "h": 1094,
+    "bottom": 1285
+  },
+  "viewport": {
+    "x": 283,
+    "y": 330,
+    "w": 1226,
+    "h": 520,
+    "bottom": 850
+  },
+  "relationsStart": 896,
+  "pbcCards": [
+    {
+      "key": "md20-ads#PBC-001",
+      "x": 312,
+      "y": 425,
+      "w": 224,
+      "h": 280,
+      "bottom": 705
+    },
+    {
+      "key": "md20-trade#PBC-002",
+      "x": 548,
+      "y": 425,
+      "w": 224,
+      "h": 280,
+      "bottom": 705
+    },
+    {
+      "key": "md20-fulfill#PBC-003",
+      "x": 784,
+      "y": 425,
+      "w": 224,
+      "h": 280,
+      "bottom": 705
+    },
+    {
+      "key": "md20-member#PBC-004",
+      "x": 1020,
+      "y": 425,
+      "w": 224,
+      "h": 280,
+      "bottom": 705
+    },
+    {
+      "key": "md20-org#PBC-005",
+      "x": 1256,
+      "y": 425,
+      "w": 224,
+      "h": 280,
+      "bottom": 705
+    }
+  ],
+  "fonts": {
+    "pbcTitle": "17px",
+    "pbcSub": "12px",
+    "service": "12px",
+    "resource": "12px",
+    "endpoint": "13px",
+    "nav": "13px"
+  },
+  "colors": {
+    "canvasBg": "radial-gradient(rgb(225, 230, 238) 0.8px, rgba(0, 0, 0, 0) 1px), none",
+    "pbcCard": "rgb(255, 255, 255)",
+    "pbcTop": "rgb(196, 81, 32)",
+    "serviceBg": "rgb(247, 248, 250)",
+    "resourceBg": "rgb(237, 245, 252)",
+    "resourceColor": "rgb(35, 109, 168)",
+    "edgeEntry": "rgb(196, 81, 32)",
+    "edgeApi": "rgb(35, 109, 168)",
+    "edgeEvent": "rgb(91, 143, 196)",
+    "edgeEventDash": "6px, 4px"
+  },
+  "edgeLabelsVisible": 0,
+  "overflowX": false
+}

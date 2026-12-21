@@ -73,7 +73,7 @@ function enterPBC(pbc) {
 function fit() {
   const el = viewport.value;
   const w = el ? el.clientWidth : 900;
-  const next = Math.min(1, Math.max(0.35, (w - 4) / layout.value.width));
+  const next = Math.min(1, Math.max(0.25, (w - 4) / layout.value.width));
   scale.value = Math.round(next * 1000) / 1000;
   const usedW = layout.value.width * scale.value;
   pan.value = { x: usedW < w - 4 ? Math.round((w - usedW) / 2) : 0, y: 0 };
@@ -108,6 +108,13 @@ function onPointerUp() {
 }
 function kindLabel(kind) {
   return GRAPH_KIND_LABEL[kind] || kind;
+}
+function pbcSourceText(record) {
+  const source = record && record.source;
+  if (source === 'structure') return '已确认结构';
+  if (source === 'draft') return '结构草稿';
+  if (source === 'design_draft') return '设计快照';
+  return '限界上下文';
 }
 function entryItemsOfEndpoint(name) {
   return (props.graph.entryEdges || []).filter((e) => e.endpoint === name);
@@ -145,10 +152,9 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
   <div class="ad-sysgraph" data-testid="ad-system-graph">
     <div class="ad-graph-bar">
       <div class="ad-graph-legend">
-        <span class="lg entry"><i /> 入口调用（实线）</span>
-        <span class="lg api"><i /> PBC 调用（实线）</span>
-        <span class="lg event"><i /> 异步事件（虚线）</span>
-        <span class="small muted">五端在北 · 五域在南 · 域内服务独立节点</span>
+        <span class="lg entry"><i /> 入口调用</span>
+        <span class="lg api"><i /> PBC 调用</span>
+        <span class="lg event"><i /> 异步事件</span>
       </div>
       <span class="spacer" />
       <button type="button" class="btn tiny" data-testid="ad-graph-zoom-out" title="缩小" @click="zoomBy(0.82)">－</button>
@@ -184,13 +190,13 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
         >
           <defs>
             <marker id="ad-arrow-entry" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
-              <path fill="#7db8e8" d="M0 0L7 3.5L0 7Z" />
+              <path class="arrow-fill entry" d="M0 0L7 3.5L0 7Z" />
             </marker>
             <marker id="ad-arrow-api" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
-              <path fill="#54d29b" d="M0 0L7 3.5L0 7Z" />
+              <path class="arrow-fill api" d="M0 0L7 3.5L0 7Z" />
             </marker>
             <marker id="ad-arrow-event" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
-              <path fill="#eab06a" d="M0 0L7 3.5L0 7Z" />
+              <path class="arrow-fill event" d="M0 0L7 3.5L0 7Z" />
             </marker>
           </defs>
           <g
@@ -227,7 +233,7 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
               <title>{{ kindLabel(e.kind) }}：{{ e.fromName }} → {{ e.toName }}（{{ e.labels.join('、') }}）</title>
             </path>
             <text
-              v-if="e.kind !== 'entry' || selectedEdge === e.id"
+              v-if="selectedEdge === e.id"
               class="ad-sys-edge-label"
               :x="e.labelX"
               :y="e.labelY"
@@ -249,7 +255,6 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
           data-graph-node
           @click.stop="selectNode(n)"
         >
-          <span class="node-kind">端</span>
           <b>{{ n.name }}</b>
         </button>
 
@@ -264,24 +269,16 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
           :data-pbc-key="n.key"
           :data-unit="n.record.unit || ''"
           :data-graph-node="'pbc:' + n.key"
+          :title="(n.name || '') + (n.record.responsibility ? ' · ' + n.record.responsibility : '')"
           @click.stop="selectNode(n)"
           @dblclick.stop="enterPBC(n)"
         >
           <div class="pbc-head">
             <div class="pbc-title">
+              <span class="pbc-sub">PBC 0{{ n.index || 1 }} · {{ pbcSourceText(n.record) }}</span>
               <b>{{ n.name }}</b>
-              <span class="pbc-sub">单元 {{ n.record.unitName || n.record.unit || '未绑定' }}</span>
             </div>
-            <button
-              type="button"
-              class="btn tiny pbc-enter"
-              :disabled="!n.record.unit"
-              :title="n.record.unit ? '打开该 PBC 的 PBC AD' : '没有对应交付单元，无法下钻'"
-              data-testid="ad-overview-enter-pbc"
-              @click.stop="enterPBC(n)"
-            >进入 PBC AD ↘</button>
           </div>
-          <div class="pbc-resp" :title="n.record.responsibility || ''">{{ n.record.responsibility || '未登记职责' }}</div>
           <div
             v-for="s in n.services"
             :key="s.id"
@@ -290,16 +287,25 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
             data-testid="ad-graph-service"
             :data-service-id="s.key"
             :title="(s.name || '') + (s.record && s.record.responsibility ? ' · ' + s.record.responsibility : '')"
-          >◇ {{ s.name }}</div>
+          >{{ s.name }}</div>
           <div
             v-for="r in n.resources"
             :key="r.id"
             class="res-node"
+            :class="['res-' + r.resKind, { 'res-top': r === n.resources[0], 'res-bottom': r === n.resources[n.resources.length - 1] }]"
             :style="{ left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px' }"
             data-testid="ad-graph-resource"
             :data-resource-id="r.key"
             :title="r.name"
           >{{ r.resKind === 'middleware' ? '⇢' : '▱' }} {{ r.name }}</div>
+          <button
+            type="button"
+            class="pbc-enter"
+            :disabled="!n.record.unit"
+            :title="n.record.unit ? '打开该 PBC 的 PBC AD' : '没有对应交付单元，无法下钻'"
+            data-testid="ad-overview-enter-pbc"
+            @click.stop="enterPBC(n)"
+          >进入 PBC AD ↘</button>
         </div>
       </div>
     </div>
@@ -356,50 +362,95 @@ watch(() => [props.graph && props.graph.pbcs && props.graph.pbcs.length, props.g
 </template>
 
 <style scoped>
-.ad-sysgraph { min-width: 0; border: 1px solid var(--line-e); border-radius: 8px; background: var(--bg-inset); padding: 8px; }
+.ad-sysgraph { min-width: 0; border: 0; border-radius: 0; background: transparent; padding: 0; }
 .ad-graph-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
-.ad-graph-legend { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 11px; color: var(--tx-6); }
-.ad-graph-legend .lg { display: inline-flex; align-items: center; gap: 4px; }
-.ad-graph-legend .lg i { display: inline-block; width: 18px; height: 0; border-top: 2px solid var(--info); }
-.ad-graph-legend .lg.api i { border-top-color: var(--ok); }
-.ad-graph-legend .lg.event i { border-top: 2px dashed var(--warn); }
-.ad-sys-viewport { position: relative; overflow: hidden; border: 1px solid var(--line-e); border-radius: 8px; background: radial-gradient(var(--line-e) 0.8px, transparent 1px) 0 0 / 16px 16px, var(--bg-card); cursor: grab; touch-action: none; }
+.ad-graph-legend { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 11.5px; color: var(--ad-dim, var(--tx-6)); }
+.ad-graph-legend .lg { display: inline-flex; align-items: center; gap: 5px; }
+.ad-graph-legend .lg i { display: inline-block; width: 20px; height: 0; border-top: 2px solid var(--ad-accent, #c45120); }
+.ad-graph-legend .lg.api i { border-top-color: var(--ad-blue, #236da8); }
+.ad-graph-legend .lg.event i { border-top: 2px dashed var(--ad-event, #5b8fc4); }
+.ad-sys-viewport {
+  position: relative; overflow: hidden; border: 1px solid var(--ad-line, #e1e6ee); border-radius: 10px;
+  background: radial-gradient(var(--ad-canvas-dot, #e1e6ee) .8px, transparent 1px) 0 0 / 16px 16px, var(--ad-canvas, #fafafa);
+  cursor: grab; touch-action: none;
+}
 .ad-sys-viewport.dragging { cursor: grabbing; }
 .ad-sys-canvas { position: relative; transform-origin: top left; }
 .ad-sys-edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
-.ad-sys-edge-line { stroke-width: 1.5; }
-.ad-sys-edge.entry .ad-sys-edge-line { stroke: var(--info); }
-.ad-sys-edge.api .ad-sys-edge-line { stroke: var(--ok); }
-.ad-sys-edge.event .ad-sys-edge-line { stroke: var(--warn); }
-.ad-sys-edge.dim { opacity: 0.16; }
-.ad-sys-edge.selected .ad-sys-edge-line { stroke-width: 2.6; filter: drop-shadow(0 0 3px currentColor); }
-.ad-sys-edge-hit { stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: pointer; }
-.ad-sys-edge-label { font-size: 9.5px; fill: var(--tx-6); pointer-events: none; paint-order: stroke; stroke: var(--bg-card); stroke-width: 3px; }
-.ad-graph-node { position: absolute; box-sizing: border-box; font-family: inherit; color: var(--tx-2); }
-.ad-graph-node.endpoint { display: flex; align-items: center; gap: 6px; padding: 0 9px; border: 1px dashed var(--line-c); border-radius: 8px; background: var(--bg-card); cursor: pointer; text-align: left; }
-.ad-graph-node.endpoint b { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ad-graph-node .node-kind { font-size: 9px; color: var(--info); border: 1px solid var(--line-info); border-radius: 4px; padding: 0 4px; }
-.ad-graph-node.pbc { border: 1px solid var(--line-c); border-top: 3px solid var(--accent, #c45120); border-radius: 8px; background: var(--bg-card); cursor: pointer; overflow: hidden; }
-.ad-graph-node.selected { outline: 2px solid var(--accent, #c45120); outline-offset: 1px; z-index: 3; }
-.ad-graph-node.dim { opacity: 0.35; }
-.pbc-head { position: absolute; left: 0; top: 0; right: 0; height: 34px; display: flex; align-items: flex-start; gap: 4px; padding: 5px 6px 0 8px; box-sizing: border-box; }
-.pbc-title { display: flex; flex-direction: column; min-width: 0; flex: 1; }
-.pbc-title b { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pbc-sub { font-size: 9px; color: var(--tx-8); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pbc-enter { flex: 0 0 auto; padding: 0 4px; font-size: 9px; height: 18px; }
-.pbc-resp { position: absolute; left: 8px; top: 36px; right: 6px; height: 18px; font-size: 9.5px; color: var(--tx-7); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.svc-node { position: absolute; box-sizing: border-box; display: flex; align-items: center; padding: 0 6px; border: 1px solid var(--line-e); border-left: 2px solid var(--accent, #c45120); border-radius: 4px; background: var(--bg-inset); font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.res-node { position: absolute; box-sizing: border-box; display: flex; align-items: center; padding: 0 6px; border-radius: 4px; background: var(--bg-ok-soft3, var(--bg-inset)); color: var(--tx-6); font-size: 9.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ad-graph-foot { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-top: 8px; }
-.ad-graph-inspector { border: 1px dashed var(--line-c); border-radius: 6px; padding: 6px 8px; background: var(--bg-card); min-height: 30px; display: flex; flex-direction: column; gap: 3px; }
-.ad-graph-details summary { cursor: pointer; color: var(--tx-6); }
-.ad-entry-list { display: flex; flex-direction: column; gap: 3px; margin-top: 4px; max-height: 180px; overflow: auto; }
-.ov-entry { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 3px 0; border-top: 1px dashed var(--line-a); min-width: 0; }
-.ov-arrow { color: var(--blue, var(--info)); font-size: 11.5px; }
-.ov-end { border: 1px dashed var(--line-c); border-radius: 6px; padding: 1px 6px; background: var(--bg-card); }
+.ad-sys-edge-line { stroke-width: 1.5; opacity: .78; }
+.ad-sys-edge.entry .ad-sys-edge-line { stroke: var(--ad-accent, #d96738); }
+.ad-sys-edge.api .ad-sys-edge-line { stroke: var(--ad-blue, #236da8); }
+.ad-sys-edge.event .ad-sys-edge-line { stroke: var(--ad-event, #5b8fc4); stroke-dasharray: 6 4; }
+.arrow-fill.entry { fill: var(--ad-accent, #d96738); }
+.arrow-fill.api { fill: var(--ad-blue, #236da8); }
+.arrow-fill.event { fill: var(--ad-event, #5b8fc4); }
+.ad-sys-edge.dim { opacity: 0.14; }
+.ad-sys-edge.selected .ad-sys-edge-line { stroke-width: 2.6; opacity: 1; filter: drop-shadow(0 0 3px currentColor); }
+.ad-sys-edge:hover .ad-sys-edge-line { stroke-width: 2.2; opacity: 1; }
+.ad-sys-edge-hit { stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; }
+.ad-sys-edge-label { font-size: 11px; fill: var(--ad-blue, #236da8); pointer-events: none; paint-order: stroke; stroke: var(--ad-paper, #fff); stroke-width: 4px; }
+.ad-graph-node { position: absolute; box-sizing: border-box; font-family: inherit; color: var(--ad-ink, var(--tx-2)); }
+.ad-graph-node.endpoint {
+  display: flex; align-items: center; justify-content: center; padding: 0 10px;
+  border: 1px solid var(--ad-line, #e1e6ee); border-radius: 9px; background: var(--ad-paper, #fff);
+  box-shadow: var(--ad-shadow-sm, 0 2px 5px rgba(25, 40, 62, .03));
+  cursor: pointer; text-align: center;
+}
+.ad-graph-node.endpoint:last-of-type { border-style: dashed; }
+.ad-graph-node.endpoint b { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ad-graph-node.endpoint:hover { border-color: var(--ad-accent, #c45120); color: var(--ad-accent, #c45120); }
+.ad-graph-node.pbc {
+  border: 1px solid var(--ad-line, #e1e6ee); border-top: 3px solid var(--ad-accent, #d96738);
+  border-radius: 9px; background: var(--ad-paper, #fff);
+  box-shadow: var(--ad-shadow, 0 2px 5px rgba(25, 40, 62, .03));
+  cursor: pointer; overflow: hidden; transition: border-color .15s ease, box-shadow .15s ease;
+}
+.ad-graph-node.pbc:hover { border-color: var(--ad-accent, #c45120); border-top-color: var(--ad-accent, #c45120); }
+.ad-graph-node.selected { outline: 2px solid var(--ad-accent, #c45120); outline-offset: 1px; z-index: 3; }
+.ad-graph-node.dim { opacity: 0.32; }
+.pbc-head { position: absolute; left: 0; top: 0; right: 0; padding: 9px 12px 0; box-sizing: border-box; }
+.pbc-title { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.pbc-title b { font-size: 17px; font-weight: 650; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ad-ink, #232a35); }
+.pbc-sub { font-size: 12px; line-height: 1.35; color: var(--ad-dim, #647082); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.svc-node {
+  position: absolute; box-sizing: border-box; display: flex; align-items: center; padding: 0 9px;
+  border: 1px solid transparent; border-radius: 6px; background: var(--ad-wash, #f7f8fa);
+  color: var(--ad-ink, #232a35); font-size: 12px; line-height: 1;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.svc-node:hover { border-color: var(--ad-accent, #c45120); color: var(--ad-accent, #c45120); }
+.res-node {
+  position: absolute; box-sizing: border-box; display: flex; align-items: center; padding: 0 9px;
+  border-radius: 0; background: var(--ad-ice, #edf5fc); color: var(--ad-blue, #236da8);
+  font-size: 12px; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.res-node.res-top { border-radius: 6px 6px 0 0; }
+.res-node.res-bottom { border-radius: 0 0 6px 6px; }
+.res-node.res-top.res-bottom { border-radius: 6px; }
+.res-node.res-middleware { font-size: 11.5px; }
+.pbc-enter {
+  position: absolute; left: 12px; bottom: 4px; height: 24px; padding: 0;
+  border: 0; background: transparent; color: var(--ad-accent, #c45120);
+  font-size: 12px; cursor: pointer; text-align: left;
+}
+.pbc-enter:hover:not(:disabled) { text-decoration: underline; }
+.pbc-enter:disabled { color: var(--ad-dim, #647082); cursor: not-allowed; opacity: .65; }
+.ad-graph-foot { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 10px; margin-top: 6px; }
+.ad-graph-inspector {
+  flex: 1 1 460px; border: 1px solid var(--ad-line, #e1e6ee); border-radius: 6px; padding: 5px 8px;
+  background: var(--ad-paper, #fff); min-height: 28px; display: flex; flex-direction: column; gap: 2px; box-sizing: border-box;
+  font-size: 11.5px;
+}
+.ad-graph-details { flex: 0 1 auto; min-width: 0; }
+.ad-graph-details summary { cursor: pointer; color: var(--ad-dim, #647082); font-size: 11.5px; line-height: 28px; white-space: nowrap; }
+.ad-entry-list { display: flex; flex-direction: column; gap: 3px; margin-top: 4px; max-height: 180px; overflow: auto; min-width: 420px; }
+.ov-entry { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 3px 0; border-top: 1px dashed var(--ad-line, #e1e6ee); min-width: 0; }
+.ov-arrow { color: var(--ad-blue, #236da8); font-size: 11.5px; }
+.ov-end { border: 1px dashed var(--ad-line, #e1e6ee); border-radius: 6px; padding: 1px 6px; background: var(--ad-paper, #fff); }
 .ov-end-unregistered { border-style: dotted; color: var(--warn-2); }
 @media (max-width: 820px) {
   .ad-graph-bar { gap: 4px; }
-  .ad-graph-legend { gap: 6px; font-size: 10px; }
+  .ad-graph-legend { gap: 6px; font-size: 10.5px; }
+  .ad-entry-list { min-width: 0; }
 }
 </style>

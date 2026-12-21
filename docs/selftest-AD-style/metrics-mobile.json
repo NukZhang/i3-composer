@@ -1,0 +1,16 @@
+{
+  "overview": {
+    "stageWidth": 390,
+    "scrollWidth": 390,
+    "docScrollWidth": 390,
+    "viewportWidth": 352,
+    "sidebar": "none",
+    "rpane": "none"
+  },
+  "pbc": {
+    "stageWidth": 390,
+    "scrollWidth": 390,
+    "docScrollWidth": 390,
+    "rpane": "none"
+  }
+}

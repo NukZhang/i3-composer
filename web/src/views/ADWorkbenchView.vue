@@ -102,6 +102,26 @@ const previewCandidate = computed(() => {
 const previewSource = computed(() => preview.value ? {
   project: S.projId, pbcId: preview.value.pbcId, runId: preview.value.runId,
 } : null);
+// 设计运行状态区：有 AD 可用且运行已完成时默认收成一行，避免抢占首屏；
+// 其余状态（未开始 / 运行中 / 阻塞 / 失败 / 无 AD）保持展开，状态、错误摘要、建议与阶段详情都可见。
+const runOpenManual = ref(null);
+const runHasOverview = computed(() => !!(overview.value && overview.value.available));
+// 已完成：收成一行简报；未开始但已有 AD 可看：只保留状态/发起与一行建议，详情可展开；
+// 运行中 / 阻塞 / 失败 / 无 AD：完整展开，确保错误摘要、建议与阶段记录直接可见。
+const runCanCompact = computed(() => runHasOverview.value && runStatus.value.status === 'done' && !runBrdChange.value);
+const runMinimal = computed(() => runHasOverview.value && runStatus.value.status === 'not_started' && !runBrdChange.value);
+const runCollapsible = computed(() => runCanCompact.value || runMinimal.value);
+const runOpen = computed(() => !runCollapsible.value || runOpenManual.value === true);
+const runBrdSummary = computed(() => {
+  const row = runRows.value.find((r) => r.label === '关联 BRD 版本');
+  return row ? row.value : '';
+});
+watch(() => [runStatus.value.status, !!(overview.value && overview.value.available), runBrdChange.value], () => {
+  runOpenManual.value = null;
+});
+function toggleRun() {
+  runOpenManual.value = !runOpen.value;
+}
 
 function candidateOf(card) {
   return overviewCandidateOf({ candidates: candidates.value }, card);
@@ -273,14 +293,14 @@ function kindLabel(kind) {
 </script>
 
 <template>
-  <PageHeader :title="title" :sub="stats.text + (proj ? ' · 汇总项目内 PBC 的结构化 AD、契约与设计检查' : '')">
+  <PageHeader :title="title" :sub="proj ? '汇总项目内 PBC 的结构化 AD、契约与设计检查' : ''">
     <button class="btn small" data-testid="ad-overview-back-projects" @click="S.view = 'projects'"><span v-html="icon('box', 12)" /> 返回项目</button>
     <button class="btn small" :disabled="loading" @click="load"><span v-html="icon('refresh', 12)" /> 刷新</button>
   </PageHeader>
 
   <!-- 分阶段设计运行状态（Gitee #IL4IIE）：先于总览给出未开始/运行中/阻塞/完成、
        关联 BRD、错误摘要、建议与运行详情；状态与权限结论都来自服务端。 -->
-  <div v-if="proj" class="card ad-run" data-testid="ad-design-run">
+  <div v-if="proj" class="card ad-run" :class="{ 'ad-run-compact': !runOpen }" data-testid="ad-design-run">
     <div class="ch">
       <span v-html="icon('activity', 14)" />
       <h3>分阶段系统设计运行</h3>
@@ -311,6 +331,14 @@ function kindLabel(kind) {
         data-testid="ad-design-run-cancel"
         @click="cancelDesignRun"
       >取消运行</button>
+      <button
+        v-if="runCollapsible"
+        type="button"
+        class="btn small"
+        :aria-expanded="runOpen ? 'true' : 'false'"
+        data-testid="ad-design-run-toggle"
+        @click="toggleRun"
+      >{{ runOpen ? '收起详情' : '展开详情' }}</button>
       <button class="btn small" :disabled="loading" data-testid="ad-design-run-refresh" @click="load">
         <span v-html="icon('refresh', 12)" /> 刷新状态
       </button>
@@ -318,6 +346,14 @@ function kindLabel(kind) {
 
     <div v-if="!designRun" class="small muted" data-testid="ad-design-run-loading">
       {{ loading ? '正在读取设计运行状态…' : '判不了：还没有读到设计运行状态' }}
+    </div>
+    <div v-else-if="!runOpen" class="small muted ad-run-brief" data-testid="ad-design-run-brief">
+      <template v-if="runStatus.status === 'done'">
+        设计运行已完成{{ runBrdSummary ? ' · 关联 BRD ' + runBrdSummary : '' }}；阶段与诊断已折叠，点「展开详情」查看。
+      </template>
+      <template v-else>
+        尚未发起设计运行{{ runSuggestion ? ' · 建议：' + runSuggestion : '' }}
+      </template>
     </div>
     <template v-else>
       <div v-if="runBrdChange" class="small ov-warn" data-testid="ad-design-run-brd-change">
@@ -401,12 +437,15 @@ function kindLabel(kind) {
   </div>
 
   <div class="card ad-overview" data-testid="ad-overview">
-    <div class="ch">
+    <div class="ch ov-head">
       <span v-html="icon('layers')" />
       <h3>系统上下文 · AD</h3>
+      <span v-if="overview && overview.available" class="small muted ov-summary" data-testid="ad-overview-summary">{{ stats.text }}</span>
       <span class="spacer" />
-      <span v-for="s in sources" :key="'src-' + (s.unit || s.version)" class="tag t-gray" :title="s.reason || ''" data-testid="ad-overview-source">
-        {{ s.unitName || s.unit || '系统' }} · {{ sourceText(s.source) }} · {{ s.version || '—' }}
+      <span v-if="sources.length" class="ov-sources">
+        <span v-for="s in sources" :key="'src-' + (s.unit || s.version)" class="ov-source" :title="s.reason || ''" data-testid="ad-overview-source">
+          {{ s.unitName || s.unit || '系统' }} / {{ sourceText(s.source) }} / {{ s.version || '—' }}
+        </span>
       </span>
     </div>
 
@@ -423,8 +462,6 @@ function kindLabel(kind) {
         <div class="small muted">先在单元的「方案 · AD」里确认一版结构化契约，或完成一次分阶段设计运行。</div>
       </div>
       <template v-else>
-        <div class="small muted ov-stats" data-testid="ad-overview-summary">{{ stats.text }}</div>
-
         <nav class="ov-tabs" role="tablist">
           <button
             v-for="t in TABS"
@@ -502,7 +539,8 @@ function kindLabel(kind) {
             </div>
           </div>
 
-          <div class="ov-zone" style="margin-top: 8px" data-testid="ad-overview-dependencies">
+          <div class="ov-relations-grid">
+          <div class="ov-zone" data-testid="ad-overview-dependencies">
             <div class="ov-zone-h">PBC 之间的关系（有向 · 调用方 → 提供方）</div>
             <div v-for="(d, i) in apiDeps" :key="'dep-' + i" class="ov-dep" data-testid="ad-overview-dependency" :data-kind="d.kind" :data-from="d.fromKey" :data-to="d.toKey">
               <span class="tag t-gray" style="font-size: 9px">{{ kindLabel(d.kind) }}</span>
@@ -516,7 +554,7 @@ function kindLabel(kind) {
             </div>
           </div>
 
-          <div class="ov-zone" style="margin-top: 8px" data-testid="ad-overview-event-flows">
+          <div class="ov-zone" data-testid="ad-overview-event-flows">
             <div class="ov-zone-h">跨域事件流向（{{ graph.flows.length }} 条有向事件流）</div>
             <div v-for="(f, i) in graph.flows" :key="'flow-' + i" class="ov-dep" data-testid="ad-overview-dependency" :data-kind="'event'" :data-from="f.producerKey" :data-to="f.consumerKey" :data-event-flow="'1'">
               <span class="tag t-warn" style="font-size: 9px">事件流向</span>
@@ -538,6 +576,7 @@ function kindLabel(kind) {
                 <span v-if="!s.resolved" class="tag t-warn" style="font-size: 9px">{{ s.diagnostic || '未解析' }}</span>
               </div>
             </details>
+          </div>
           </div>
         </section>
 
@@ -597,7 +636,25 @@ function kindLabel(kind) {
 </template>
 
 <style scoped>
-.ad-overview { min-width: 0; }
+/* 整体 AD 工作台：色板取自原型（app.css 中 --ad-* 限定在 AD 容器内），
+   顶栏运行状态可折叠、页签为下划线 nav 风格、主画布保留给五域关系图。 */
+.ad-overview {
+  min-width: 0;
+  background: var(--ad-paper, #fff);
+  border-color: var(--ad-line, #e1e6ee);
+  box-shadow: var(--ad-shadow, 0 2px 5px rgba(25, 40, 62, .03));
+  padding: 12px 16px 14px;
+  margin-bottom: 10px;
+}
+.ad-overview :deep(.ch h3) { font-size: 15px; color: var(--ad-ink, #232a35); }
+.ov-head { margin-bottom: 8px; gap: 8px; }
+.ov-summary { font-size: 11.5px; color: var(--ad-dim, #647082); }
+.ov-sources { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.ov-source {
+  font-size: 11px; color: var(--ad-dim, #647082); white-space: nowrap;
+}
+.ov-source + .ov-source::before { content: ' · '; }
+.ad-run-brief { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .ov-stats { margin-bottom: 6px; }
 .ov-warn {
   border: 1px solid var(--line-warn2);
@@ -607,10 +664,10 @@ function kindLabel(kind) {
   color: var(--warn-2);
 }
 .ov-empty {
-  border: 1px dashed var(--line-c);
+  border: 1px dashed var(--ad-line, #e1e6ee);
   border-radius: 8px;
   padding: 14px;
-  background: var(--bg-inset);
+  background: var(--ad-wash, #f7f8fa);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -618,39 +675,46 @@ function kindLabel(kind) {
 .ov-tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 3px;
-  padding: 3px;
-  border-radius: 8px;
-  background: var(--bg-chip);
-  border: 1px solid var(--line-a);
-  margin-bottom: 8px;
+  gap: 24px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--ad-line, #e1e6ee);
+  margin-bottom: 10px;
 }
 .ov-tab {
   border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
   background: transparent;
-  color: var(--tx-7);
-  font-size: 11.5px;
-  padding: 4px 9px;
-  border-radius: 6px;
+  color: var(--ad-dim, #647082);
+  font-size: 13px;
+  padding: 8px 1px;
+  border-radius: 0;
   cursor: pointer;
 }
-.ov-tab.on {
-  background: var(--bg-el);
-  color: var(--tx-1);
-  font-weight: 600;
-}
+.ov-tab:hover { color: var(--ad-ink, #232a35); }
+.ov-tab.on { background: transparent; color: var(--ad-accent, #c45120); border-bottom-color: var(--ad-accent, #c45120); font-weight: 600; }
 .ov-sec { min-width: 0; }
 .ov-zone {
-  border: 1px solid var(--line-e);
-  border-radius: 8px;
-  padding: 9px 10px;
-  background: var(--bg-inset);
+  border: 1px solid var(--ad-line, #e1e6ee);
+  border-radius: 10px;
+  padding: 9px 12px;
+  background: var(--ad-paper, #fff);
   min-width: 0;
 }
 .ov-diag { margin-top: 8px; }
+.ov-relations-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  margin-top: 10px;
+  align-items: start;
+}
 .ov-zone-h {
-  font-size: 11px;
-  color: var(--tx-6);
+  font-size: 11.5px;
+  color: var(--ad-dim, #647082);
   margin-bottom: 5px;
   font-weight: 600;
 }
@@ -659,24 +723,47 @@ function kindLabel(kind) {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  padding: 3px 0;
-  border-top: 1px dashed var(--line-a);
+  padding: 4px 0;
+  border-top: 1px dashed var(--ad-line, #e1e6ee);
   min-width: 0;
+  font-size: 12px;
 }
 .ov-dep:first-child { border-top: 0; }
-.ov-arrow { color: var(--blue, var(--info)); font-size: 11.5px; }
+.ov-arrow { color: var(--ad-blue, #236da8); font-size: 11.5px; }
 .ov-sub-details { margin-top: 6px; }
 .ov-sub-details summary { cursor: pointer; }
 .ov-check { align-items: baseline; }
+.ov-pbc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px; }
+.ov-pbc {
+  border: 1px solid var(--ad-line, #e1e6ee); border-radius: 9px; padding: 9px 11px;
+  background: var(--ad-paper, #fff); min-width: 0;
+}
+.ov-pbc .tag { font-size: 10px; }
+@media (max-width: 1000px) {
+  .ov-relations-grid { grid-template-columns: 1fr; }
+}
 @media (max-width: 820px) {
   .ad-overview { padding: 8px; }
   .ov-zone { padding: 7px; }
+  .ov-tabs { gap: 16px; }
 }
 
-.ad-run { margin-bottom: 10px; }
+.ad-run {
+  margin-bottom: 8px;
+  background: var(--ad-paper, #fff);
+  border-color: var(--ad-line, #e1e6ee);
+  box-shadow: var(--ad-shadow, 0 2px 5px rgba(25, 40, 62, .03));
+  padding: 7px 12px;
+}
+.ad-run :deep(.ch) { margin-bottom: 4px; }
+.ad-run :deep(.ch h3) { font-size: 13.5px; color: var(--ad-ink, #232a35); }
+.ad-run-compact { padding: 4px 12px; }
+.ad-run-compact :deep(.ch) { margin-bottom: 0; }
+.ad-run-compact :deep(.ch h3) { font-size: 12.5px; }
+.ad-run-brief { padding: 1px 0 2px; font-size: 11.5px; }
 .ad-run-suggestion {
-  border: 1px solid var(--line-e);
-  background: var(--bg-inset);
+  border: 1px solid var(--ad-line, #e1e6ee);
+  background: var(--ad-wash, #f7f8fa);
   border-radius: 8px;
   padding: 6px 10px;
   margin-top: 6px;
@@ -684,34 +771,34 @@ function kindLabel(kind) {
 .ad-run-grid {
   display: grid;
   grid-template-columns: minmax(220px, 1fr) minmax(280px, 1.4fr);
-  gap: 10px;
-  margin-top: 8px;
+  gap: 8px;
+  margin-top: 4px;
 }
 @media (max-width: 900px) {
   .ad-run-grid { grid-template-columns: 1fr; }
 }
 .ad-run-kv {
-  border: 1px solid var(--line-e);
+  border: 1px solid var(--ad-line, #e1e6ee);
   border-radius: 8px;
-  padding: 8px 10px;
-  background: var(--bg-inset);
+  padding: 4px 8px;
+  background: var(--ad-wash, #f7f8fa);
   min-width: 0;
 }
 .ad-run-row {
   display: flex;
   gap: 8px;
-  padding: 2px 0;
-  border-top: 1px dashed var(--line-a);
+  padding: 1px 0;
+  border-top: 1px dashed var(--ad-line, #e1e6ee);
   min-width: 0;
 }
 .ad-run-row:first-child { border-top: 0; }
 .ad-run-k { flex: 0 0 96px; }
 .ad-run-v { flex: 1; min-width: 0; word-break: break-word; }
 .ad-run-stages {
-  border: 1px solid var(--line-e);
+  border: 1px solid var(--ad-line, #e1e6ee);
   border-radius: 8px;
-  padding: 8px 10px;
-  background: var(--bg-inset);
+  padding: 4px 8px;
+  background: var(--ad-wash, #f7f8fa);
   min-width: 0;
 }
 .ad-run-stage {
@@ -719,12 +806,16 @@ function kindLabel(kind) {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  padding: 4px 0;
-  border-top: 1px dashed var(--line-a);
+  padding: 3px 0;
+  border-top: 1px dashed var(--ad-line, #e1e6ee);
 }
 .ad-run-stage:first-of-type { border-top: 0; }
 .ad-run-issue { flex-basis: 100%; padding-left: 4px; }
-.ad-preview { margin-bottom: 10px; }
+.ad-preview {
+  margin-bottom: 8px;
+  background: var(--ad-paper, #fff);
+  border-color: var(--ad-line, #e1e6ee);
+}
 @media (max-width: 900px) {
   .ad-run-grid { grid-template-columns: 1fr; }
 }

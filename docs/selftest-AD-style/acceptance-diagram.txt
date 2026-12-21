@@ -1,0 +1,6 @@
+PASS 项目、三个单元与 AD 契约通过真实接口建好
+PASS 三个中文端各成一个节点：承包商、质检员、监理方
+PASS 东西向与事件进系统图，渲染出 10 条边，事件标签：repair.submitted、repair.submitted、repair.dispatched、repair.dispatched
+PASS 点 PBC 节点切到 PBC 下钻：派单调度 · 派单
+PASS 四色概念填色互不相同：报修单=#3d3260 / 现场=#17453f / 报修说明=#4a3517 / 受理时刻=#1d3550
+ALL PASS 系统图与原型对齐（东西向、事件、端节点、四色、点节点下钻）

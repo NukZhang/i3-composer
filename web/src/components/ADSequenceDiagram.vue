@@ -38,17 +38,17 @@ function markerFor(m) {
       <svg :width="model.width" :height="model.height" :viewBox="`0 0 ${model.width} ${model.height}`" class="ad-seq-svg">
         <defs>
           <marker id="ad-seq-arrow-sync" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-            <path fill="#7db8e8" d="M0 0L8 4L0 8Z" />
+            <path class="seq-arrow-fill sync" d="M0 0L8 4L0 8Z" />
           </marker>
           <marker id="ad-seq-arrow-async" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-            <path fill="#eab06a" d="M0 0L8 4L0 8Z" />
+            <path class="seq-arrow-fill async" d="M0 0L8 4L0 8Z" />
           </marker>
           <marker id="ad-seq-arrow-fail" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-            <path fill="#ef7e89" d="M0 0L8 4L0 8Z" />
+            <path class="seq-arrow-fill fail" d="M0 0L8 4L0 8Z" />
           </marker>
         </defs>
         <g v-for="p in model.participants" :key="'pt-' + p.id" data-testid="ad-seq-participant" :data-participant="p.id" :data-kind="p.kind">
-          <line :x1="p.cx" :y1="p.y + p.h" :x2="p.cx" :y2="model.lifelineBottom" stroke="var(--line-c)" stroke-dasharray="4 4" />
+          <line :x1="p.cx" :y1="p.y + p.h" :x2="p.cx" :y2="model.lifelineBottom" stroke="var(--ad-line, #e1e6ee)" stroke-dasharray="4 5" />
           <rect :x="p.x" :y="p.y" :width="p.w" :height="p.h" rx="6" class="pt-box" :class="'kind-' + p.kind" />
           <text :x="p.cx" :y="p.y + 14" text-anchor="middle" class="pt-name">{{ p.name }}</text>
           <text :x="p.cx" :y="p.y + 27" text-anchor="middle" class="pt-kind">{{ kindText(p.kind) }}</text>
@@ -112,29 +112,35 @@ function markerFor(m) {
 </template>
 
 <style scoped>
-.ad-seq { min-width: 0; }
-.seq-legend { gap: 8px; margin-bottom: 4px; align-items: center; }
-.ad-seq-scroll { overflow: auto; border: 1px solid var(--line-e); border-radius: 8px; background: var(--bg-inset); max-width: 100%; }
+.ad-seq { min-width: 0; color: var(--ad-ink, var(--tx-2)); }
+.seq-legend { gap: 10px; margin-bottom: 6px; align-items: center; font-size: 11.5px; color: var(--ad-dim, var(--tx-6)); }
+.ad-seq-scroll {
+  overflow: auto; border: 1px solid var(--ad-line, var(--line-e)); border-radius: 8px;
+  background: var(--ad-wash, var(--bg-inset)); max-width: 100%;
+}
 .ad-seq-svg { display: block; }
-.pt-box { fill: var(--bg-card); stroke: var(--line-c); stroke-width: 1; }
-.pt-box.kind-actor { stroke: var(--warn); }
-.pt-box.kind-service { stroke: var(--accent, #c45120); }
-.pt-box.kind-datastore { stroke: var(--ok); }
-.pt-box.kind-middleware { stroke: var(--purple); }
-.pt-name { font-size: 10.5px; fill: var(--tx-1); font-weight: 600; }
-.pt-kind { font-size: 8.5px; fill: var(--tx-8); }
-.seq-line { stroke: var(--info); stroke-width: 1.5; }
-.seq-msg.async .seq-line { stroke: var(--warn); }
+.pt-box { fill: var(--ad-paper, var(--bg-card)); stroke: var(--ad-blue, #236da8); stroke-width: 1.2; }
+.pt-box.kind-actor { stroke: var(--ad-accent, #d96738); }
+.pt-name { font-size: 11.5px; fill: var(--ad-ink, var(--tx-1)); font-weight: 600; }
+.pt-kind { font-size: 9.5px; fill: var(--ad-dim, var(--tx-8)); }
+.seq-line { stroke: var(--ad-blue, var(--info)); stroke-width: 1.5; }
+.seq-msg.async .seq-line { stroke: var(--ad-accent, var(--warn)); }
 .seq-msg.fail .seq-line { stroke: var(--err); }
-.seq-ref { font-size: 9.5px; fill: var(--tx-5); font-family: "SF Mono", Menlo, monospace; paint-order: stroke; stroke: var(--bg-inset); stroke-width: 3px; }
-.seq-branch { font-size: 9px; fill: var(--tx-6); paint-order: stroke; stroke: var(--bg-inset); stroke-width: 3px; }
+.seq-arrow-fill.sync { fill: var(--ad-blue, #236da8); }
+.seq-arrow-fill.async { fill: var(--ad-accent, #c45120); }
+.seq-arrow-fill.fail { fill: var(--err, #cf3b4c); }
+.seq-ref { font-size: 10.5px; fill: var(--ad-ink, var(--tx-5)); font-family: "SF Mono", Menlo, monospace; paint-order: stroke; stroke: var(--ad-wash, var(--bg-inset)); stroke-width: 3px; }
+.seq-branch { font-size: 10px; fill: var(--ad-dim, var(--tx-6)); paint-order: stroke; stroke: var(--ad-wash, var(--bg-inset)); stroke-width: 3px; }
 .seq-branch.fail { fill: var(--err); }
-.seq-map { font-size: 9px; fill: var(--info); paint-order: stroke; stroke: var(--bg-inset); stroke-width: 3px; }
+.seq-map { font-size: 10px; fill: var(--ad-blue, var(--info)); paint-order: stroke; stroke: var(--ad-wash, var(--bg-inset)); stroke-width: 3px; }
 .seq-msg.missing .seq-map { fill: var(--warn); }
-.seq-at { font-size: 8.5px; fill: var(--ok); paint-order: stroke; stroke: var(--bg-inset); stroke-width: 3px; }
-.seq-details { margin-top: 6px; border: 1px solid var(--line-e); border-radius: 8px; padding: 6px 8px; background: var(--bg-inset); }
-.seq-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 0; border-top: 1px dashed var(--line-a); }
+.seq-at { font-size: 9.5px; fill: var(--ok); paint-order: stroke; stroke: var(--ad-wash, var(--bg-inset)); stroke-width: 3px; }
+.seq-details {
+  margin-top: 8px; border: 1px solid var(--ad-line, var(--line-e)); border-radius: 8px;
+  padding: 8px 10px; background: var(--ad-paper, var(--bg-inset)); font-size: 12px;
+}
+.seq-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 0; border-top: 1px dashed var(--ad-line, var(--line-a)); }
 .seq-row:first-child { border-top: 0; }
-.seq-arrow { color: var(--info); font-size: 11px; }
-.seq-arrow.async { color: var(--warn); }
+.seq-arrow { color: var(--ad-blue, var(--info)); font-size: 11px; }
+.seq-arrow.async { color: var(--ad-accent, var(--warn)); }
 </style>

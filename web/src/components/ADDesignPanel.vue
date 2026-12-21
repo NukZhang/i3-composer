@@ -1824,33 +1824,38 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
 .ad-tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 3px;
-  padding: 3px;
-  border-radius: 8px;
-  background: var(--bg-chip);
-  border: 1px solid var(--line-a);
-  margin-bottom: 8px;
+  gap: 22px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--ad-line, var(--line-a));
+  margin-bottom: 10px;
 }
 .ad-tab {
   border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
   background: transparent;
-  color: var(--tx-7);
-  font-size: 11.5px;
-  padding: 4px 9px;
-  border-radius: 6px;
+  color: var(--ad-dim, var(--tx-7));
+  font-size: 12.5px;
+  padding: 8px 1px;
+  border-radius: 0;
   cursor: pointer;
 }
 .ad-tab.on {
-  background: var(--bg-el);
-  color: var(--tx-1);
+  background: transparent;
+  color: var(--ad-accent, #c45120);
+  border-bottom-color: var(--ad-accent, #c45120);
   font-weight: 600;
 }
 .ad-sec {
   min-width: 0;
+  color: var(--ad-ink, var(--tx-2));
 }
 .ad-sec-h {
-  font-size: 11.5px;
-  color: var(--tx-2b);
+  font-size: 12.5px;
+  color: var(--ad-ink, var(--tx-2b));
   font-weight: 600;
   margin-bottom: 4px;
 }
@@ -1860,10 +1865,10 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
   gap: 8px;
 }
 .ad-box {
-  border: 1px solid var(--line-e);
-  border-radius: 8px;
-  padding: 8px 10px;
-  background: var(--bg-inset);
+  border: 1px solid var(--ad-line, var(--line-e));
+  border-radius: 9px;
+  padding: 10px 12px;
+  background: var(--ad-wash, var(--bg-inset));
   min-width: 0;
 }
 .ad-box-h {
@@ -1872,10 +1877,12 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
   margin-bottom: 4px;
 }
 .ad-pbc-card {
-  border: 1px solid var(--line-c);
-  border-radius: 8px;
-  padding: 8px 10px;
-  background: var(--bg-card);
+  border: 1px solid var(--ad-line, var(--line-c));
+  border-top: 3px solid var(--ad-accent, #d96738);
+  border-radius: 9px;
+  padding: 10px 12px;
+  background: var(--ad-paper, var(--bg-card));
+  box-shadow: var(--ad-shadow-sm, none);
 }
 .ad-row {
   display: flex;
@@ -1892,10 +1899,10 @@ const myth = (list) => (Array.isArray(list) && list.length ? list.join('、') : 
   min-height: 80px;
   max-height: 460px;
   overflow: auto;
-  border: 1px solid var(--line-e);
-  border-radius: 8px;
-  background: var(--bg-scr);
-  padding: 8px;
+  border: 1px solid var(--ad-line, var(--line-e));
+  border-radius: 10px;
+  background: var(--ad-canvas, var(--bg-scr));
+  padding: 10px;
 }
 .ad-diagram :deep(svg) {
   max-width: 100%;

@@ -452,7 +452,7 @@ onUnmounted(stopAIPoll);
     <button class="btn primary small" @click="S.view = 'projects'"><span v-html="icon('plus', 12)" /> 发起变更</button>
   </PageHeader>
 
-  <div class="unitbar">
+  <div class="unitbar" :class="{ 'ad-unitbar': isAD }">
     <span class="tag" :class="kindCls(kind)" style="font-size: 9px">{{ kindText(kind) }}</span>
     <template v-if="kind === 'pbc'">
       <b>微服务 ×1</b><span class="muted">验证看还原对比 + 测试验收</span>
@@ -488,7 +488,7 @@ onUnmounted(stopAIPoll);
     </div>
   </div>
 
-  <div class="ws" :class="{ clean: !ws.length && !stale.length }">
+  <div class="ws" :class="{ clean: !ws.length && !stale.length, 'ad-ws': isAD }">
     <template v-if="ws.length || stale.length">
       <div class="ws-h">
         <span v-html="icon('alert')" /> 工作区：{{ ws.length }} 项未提交变更
@@ -522,7 +522,7 @@ onUnmounted(stopAIPoll);
     </template>
   </div>
 
-  <div class="ptabs">
+  <div class="ptabs" :class="{ 'ad-top-tabs': isAD }">
     <div
       v-for="t in PLAN_ARTS"
       :key="t"
@@ -639,7 +639,7 @@ onUnmounted(stopAIPoll);
 
   <template v-else>
     <div v-if="isAD" class="ptabs ad-subtabs" data-testid="ad-unit-tabs">
-      <button type="button" class="btn small" data-testid="ad-back-overview" title="返回项目级整体 AD 视图（浏览器后退同样保留原视图）" @click="S.view = 'ad'">← 返回项目 AD</button>
+      <button type="button" class="btn small ad-back-link" data-testid="ad-back-overview" title="返回项目级整体 AD 视图（浏览器后退同样保留原视图）" @click="S.view = 'ad'">← 返回项目 AD</button>
       <div class="ptab" :class="{ on: adSub === 'pbc' }" data-testid="ad-unit-tab-pbc" @click="adSub = 'pbc'">PBC AD</div>
       <div class="ptab" :class="{ on: adSub === 'governance' }" data-testid="ad-unit-tab-governance" @click="adSub = 'governance'">治理（授权 / 评测 / 决策）</div>
       <div class="ptab" :class="{ on: adSub === 'doc' }" data-testid="ad-unit-tab-doc" @click="adSub = 'doc'">文档与版本</div>
@@ -970,5 +970,42 @@ onUnmounted(stopAIPoll);
   font-family: "SF Mono", Menlo, monospace;
   font-size: 10.5px;
   color: var(--tx-4);
+}
+
+/* AD 下钻页（Gitee 样式还原）：压缩未提交条与二级页签，二级改为轻量下划线 nav，
+   把首屏与留白让给 PBC AD 主体；不改其它方案页的样式。 */
+.unitbar.ad-unitbar { display: none; }
+.ws.ad-ws {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 3px 10px;
+  padding: 4px 9px; margin-bottom: 6px; border-radius: 7px;
+  border-color: var(--ad-line, var(--line-warn2)); background: var(--ad-wash, var(--bg-warn-soft2));
+}
+.ws.ad-ws.clean { border-color: var(--ad-line, var(--line-ok3)); background: var(--ad-paper, var(--bg-ok-soft)); }
+.ws.ad-ws .ws-h { margin-bottom: 0; font-size: 11px; gap: 6px; color: var(--ad-dim, var(--warn-2)); }
+.ws.ad-ws .ws-item { padding: 0; font-size: 11px; }
+.ws.ad-ws > .small.muted { display: none; }
+.ws.ad-ws > .row { margin-top: 0 !important; gap: 6px; }
+.ws.ad-ws > .row .small { font-size: 11px; }
+.ad-top-tabs { margin-bottom: 0; min-height: 0; }
+.ad-top-tabs .ptab { padding: 3px 9px; font-size: 11.5px; }
+.ad-subtabs {
+  border-bottom: 1px solid var(--ad-line, var(--line-1));
+  margin-bottom: 8px; gap: 16px; padding-bottom: 0; min-height: 0;
+}
+.ad-subtabs .ad-back-link {
+  border: 0; background: transparent; color: var(--ad-accent, #c45120);
+  padding: 3px 2px; margin-right: 4px; font-size: 11.5px;
+}
+.ad-subtabs .ad-back-link:hover { text-decoration: underline; color: var(--ad-accent, #c45120); }
+.ad-subtabs .ptab {
+  padding: 4px 1px; font-size: 12px; color: var(--ad-dim, var(--tx-7));
+  border-bottom: 2px solid transparent; margin-bottom: -1px;
+}
+.ad-subtabs .ptab.on { color: var(--ad-accent, #c45120); border-bottom-color: var(--ad-accent, #c45120); font-weight: 600; }
+.ad-subtabs > .small.muted { font-size: 11px; color: var(--ad-dim, var(--tx-8)); }
+@media (max-width: 820px) {
+  .ad-subtabs { gap: 12px; }
+  .ad-subtabs > .small.muted { display: none; }
+  .ad-unitbar { display: none; }
 }
 </style>

@@ -104,51 +104,73 @@ function assignLanes(edges) {
 }
 
 // buildSystemGraph 返回可确定性渲染的节点与边。
+// 版式对齐原型系统上下文画布：五列等宽 PBC 白底大卡（顶边 3px 橙线）、
+// 端节点居中排在各自列上方、域内服务整行浅灰条、数据/中间件浅蓝块；
+// 尺寸按 1200 世界宽度设计，1550×1000 桌面在隐藏右栏后可按 100% 原尺寸显示。
 export function buildSystemGraph(data, options = {}) {
   const pbcs = listOf(data && data.pbcs);
   const names = new Map();
   for (const p of pbcs) names.set(p.key, p.name || p.id || p.key);
   const edges = groupSystemEdges(data);
+  const pbcIndex = new Map();
+  pbcs.forEach((p, i) => pbcIndex.set(p.key, i));
 
-  const endpoints = [];
+  // 端节点：按「主要调用域的平均列位置」排序，减少入口箭头交叉；同一份投影结果稳定。
+  const entryGroups = edges.entries.slice();
   const epSeen = new Set();
-  for (const g of edges.entries) {
+  const rawEndpoints = [];
+  const epTargets = new Map();
+  for (const g of entryGroups) {
     if (!epSeen.has(g.from)) {
       epSeen.add(g.from);
-      endpoints.push(g.from);
+      rawEndpoints.push(g.from);
     }
+    if (!epTargets.has(g.from)) epTargets.set(g.from, []);
+    const idx = pbcIndex.has(g.to) ? pbcIndex.get(g.to) : 99;
+    epTargets.get(g.from).push(idx);
   }
   for (const ep of listOf(options.endpoints)) {
     if (ep && !epSeen.has(ep)) {
       epSeen.add(ep);
-      endpoints.push(String(ep));
+      rawEndpoints.push(String(ep));
     }
   }
-  endpoints.sort((a, b) => a.localeCompare(b));
+  const endpointScore = (name) => {
+    const list = epTargets.get(name) || [];
+    if (!list.length) return 99;
+    return list.reduce((a, b) => a + b, 0) / list.length;
+  };
+  const endpoints = rawEndpoints.sort((a, b) => {
+    const d = endpointScore(a) - endpointScore(b);
+    if (Math.abs(d) > 0.0001) return d;
+    return a.localeCompare(b);
+  });
 
-  const perRow = Math.max(1, Math.min(5, endpoints.length || 1));
+  const cardW = 224;
+  const gap = 12;
+  const padding = 16;
+  const columns = Math.max(1, Math.min(5, pbcs.length || endpoints.length || 1));
+  const contentW = pbcs.length
+    ? pbcs.length * cardW + Math.max(0, pbcs.length - 1) * gap
+    : columns * cardW + Math.max(0, columns - 1) * gap;
+  const worldW = Math.max(760, padding * 2 + contentW);
+  const offsetX = padding + Math.max(0, (worldW - padding * 2 - contentW) / 2);
+  const colCenter = (col) => offsetX + col * (cardW + gap) + cardW / 2;
+
+  const perRow = Math.max(1, columns);
   const rows = Math.max(1, Math.ceil(endpoints.length / perRow));
-  const cardW = 200;
-  const gap = 20;
-  const padding = 20;
-  const worldW = Math.max(760, padding * 2 + pbcs.length * cardW + Math.max(0, pbcs.length - 1) * gap);
-  const epW = 150;
-  const epH = 40;
-  const rowH = 54;
-  const topArea = rows * rowH + 10;
-  const pbcY = topArea + 44;
-
+  const epW = Math.min(180, cardW - 16);
+  const epH = 36;
+  const epGap = 10;
+  const epTop = 14;
   const endpointNodes = [];
   const endpointByName = new Map();
   endpoints.forEach((name, i) => {
     const row = Math.floor(i / perRow);
-    const rowCount = Math.min(perRow, endpoints.length - row * perRow);
     const col = i % perRow;
-    const usable = worldW - padding * 2;
-    const step = rowCount > 1 ? usable / (rowCount - 1) : 0;
-    const cx = rowCount > 1 ? padding + col * step : worldW / 2;
-    const x = Math.round(Math.min(worldW - padding - epW, Math.max(padding, cx - epW / 2)));
-    const y = padding + row * rowH;
+    const cx = colCenter(col);
+    const x = Math.round(cx - epW / 2);
+    const y = epTop + row * (epH + epGap);
     const node = {
       id: 'endpoint:' + name, key: name, type: 'endpoint', name,
       x, y, w: epW, h: epH, cx: x + epW / 2, cy: y + epH / 2,
@@ -157,18 +179,26 @@ export function buildSystemGraph(data, options = {}) {
     endpointByName.set(name, node);
   });
 
-  // PBC 卡片高度按域内服务/资源数量统一取最大值，保证一行卡片顶边对齐、互不相交。
-  let cardH = 190;
+  // PBC 卡片高度按域内服务/资源数量统一取最大值，保证一行卡片顶边/底边对齐、互不相交。
+  const svcStart = 64;
+  const svcH = 28;
+  const svcStep = 32;
+  const resStartPad = 4;
+  const resH = 26;
+  const resStep = 26;
+  let cardH = 180;
   for (const p of pbcs) {
     const svcs = listOf(p.components);
     const ress = [...listOf(p.datastores), ...listOf(p.middleware)];
-    const h = 64 + Math.max(1, svcs.length) * 24 + (ress.length ? 16 + ress.length * 20 : 0) + 8;
+    const h = svcStart + svcs.length * svcStep + resStartPad + ress.length * resStep + 32;
     cardH = Math.max(cardH, h);
   }
+  const topArea = epTop + rows * epH + (rows - 1) * epGap;
+  const pbcY = topArea + 44;
   const pbcNodes = [];
   const pbcByKey = new Map();
   pbcs.forEach((p, i) => {
-    const x = padding + i * (cardW + gap);
+    const x = Math.round(offsetX + i * (cardW + gap));
     const y = pbcY;
     const services = listOf(p.components).map((c, j) => ({
       id: 'service:' + (c.id || c.name || j),
@@ -176,7 +206,7 @@ export function buildSystemGraph(data, options = {}) {
       type: 'service',
       name: c.name || c.id || '未登记服务',
       record: c,
-      x: 8, y: 58 + j * 24, w: cardW - 16, h: 20,
+      x: 12, y: svcStart + j * svcStep, w: cardW - 24, h: svcH,
     }));
     const resources = [
       ...listOf(p.datastores).map((d) => ({ kind: 'datastore', record: d })),
@@ -188,11 +218,13 @@ export function buildSystemGraph(data, options = {}) {
       resKind: r.kind,
       name: r.record.name || r.record.id || '未登记资源',
       record: r.record,
-      x: 8, y: 58 + Math.max(1, services.length) * 24 + 16 + j * 20, w: cardW - 16, h: 18,
+      x: 12, y: svcStart + services.length * svcStep + resStartPad + j * resStep,
+      w: cardW - 24, h: resH,
     }));
     const node = {
       id: 'pbc:' + p.key, key: p.key, type: 'pbc', name: names.get(p.key) || p.key,
-      record: p, x, y, w: cardW, h: cardH, cx: x + cardW / 2, cy: y + cardH / 2,
+      index: i + 1, record: p, x, y, w: cardW, h: cardH,
+      cx: x + cardW / 2, cy: y + cardH / 2,
       services, resources,
     };
     pbcNodes.push(node);
@@ -200,10 +232,10 @@ export function buildSystemGraph(data, options = {}) {
   });
 
   // 入口边：端底部 → PBC 顶部，端口按方向排序分散，弧线留在两行之间的空白区。
-  const entryGroups = edges.entries.filter((g) => endpointByName.has(g.from) && pbcByKey.has(g.to));
+  const entryGroupsByTarget = entryGroups.filter((g) => endpointByName.has(g.from) && pbcByKey.has(g.to));
   const outByEp = new Map();
   const inByPbc = new Map();
-  for (const g of entryGroups) {
+  for (const g of entryGroupsByTarget) {
     addTo(outByEp, g.from, g);
     addTo(inByPbc, g.to, g);
   }
@@ -211,7 +243,7 @@ export function buildSystemGraph(data, options = {}) {
     const node = endpointByName.get(name);
     list.sort((a, b) => (pbcByKey.get(a.to).cx - pbcByKey.get(b.to).cx) || a.to.localeCompare(b.to));
     list.forEach((g, i) => {
-      const port = list.length === 1 ? node.cx : node.x + 16 + (i * (node.w - 32)) / (list.length - 1);
+      const port = list.length === 1 ? node.cx : node.x + 18 + (i * (node.w - 36)) / (list.length - 1);
       g.startX = Math.round(port * 10) / 10;
       g.startY = node.y + node.h;
     });
@@ -220,7 +252,7 @@ export function buildSystemGraph(data, options = {}) {
     const node = pbcByKey.get(key);
     list.sort((a, b) => (endpointByName.get(a.from).cx - endpointByName.get(b.from).cx) || a.from.localeCompare(b.from));
     list.forEach((g, i) => {
-      const port = list.length === 1 ? node.cx : node.x + 14 + (i * (node.w - 28)) / (list.length - 1);
+      const port = list.length === 1 ? node.cx : node.x + 18 + (i * (node.w - 36)) / (list.length - 1);
       g.endX = Math.round(port * 10) / 10;
       g.endY = node.y;
     });
@@ -243,22 +275,22 @@ export function buildSystemGraph(data, options = {}) {
   for (const node of pbcNodes) {
     const outs = pbcEdges.filter((g) => g.from === node.key).sort((a, b) => a.to.localeCompare(b.to));
     outs.forEach((g, i) => {
-      const off = outs.length > 1 ? (i - (outs.length - 1) / 2) * 14 : 0;
+      const off = outs.length > 1 ? (i - (outs.length - 1) / 2) * 16 : 0;
       g.startX = Math.round((node.cx + off) * 10) / 10;
     });
     const ins = pbcEdges.filter((g) => g.to === node.key).sort((a, b) => a.from.localeCompare(b.from));
     ins.forEach((g, i) => {
-      const off = ins.length > 1 ? (i - (ins.length - 1) / 2) * 14 : 0;
+      const off = ins.length > 1 ? (i - (ins.length - 1) / 2) * 16 : 0;
       g.endX = Math.round((node.cx + off) * 10) / 10;
     });
   }
   const laneCount = assignLanes(pbcEdges);
-  const laneStep = 20;
-  const firstLane = 30;
-  const worldH = bottomY + firstLane + Math.max(1, laneCount) * laneStep + 18;
+  const laneStep = 11;
+  const firstLane = 18;
+  const worldH = bottomY + firstLane + Math.max(1, laneCount) * laneStep + 12;
 
   const graphEdges = [];
-  for (const g of entryGroups) {
+  for (const g of entryGroupsByTarget) {
     const dy = g.endY - g.startY;
     const mid = g.startY + dy * 0.5;
     const d = `M ${g.startX} ${g.startY} C ${g.startX} ${Math.round(mid)} ${g.endX} ${Math.round(mid)} ${g.endX} ${g.endY}`;
@@ -283,7 +315,7 @@ export function buildSystemGraph(data, options = {}) {
       x1: g.startX, y1: g.startY, x2: g.endX, y2: g.endY, d,
       lane: g.lane || 0,
       labelX: Math.round((g.startX + g.endX) / 2),
-      labelY: Math.round(bottomY + laneY),
+      labelY: Math.round(cy),
       label: `${GRAPH_KIND_LABEL[g.kind] || g.kind} × ${g.count}`,
     });
   }

@@ -793,3 +793,68 @@ details.as-exp summary::marker{color:var(--tx-11)}
   .card{padding:10px}
   .ad-drawer-mask{align-items:stretch}
 }
+
+/* AD 工作台原型色板（仅作用域在 AD 工作台容器内，不影响其它页面）。
+   原型配色见 docs/proposals/2026-12-multi-agent/ad-workbench/style.css：
+   明亮 paper 白 / wash #f7f8fa / line #e1e6ee / ink #232a35 / dim #647082 /
+   accent #c45120 / soft #fff1e8 / blue #236da8 / ice #edf5fc；
+   平台默认深色用原型 .dark 对应值。 */
+.ad-overview,
+.ad-pbc,
+.ad-design,
+.ad-run,
+.ad-preview,
+.ad-subtabs,
+.ad-ws,
+.ad-candidate-note {
+  --ad-paper: #1d2128;
+  --ad-wash: #14181e;
+  --ad-line: #333e4a;
+  --ad-ink: #e4e8ec;
+  --ad-dim: #a1adbc;
+  --ad-accent: #ff9866;
+  --ad-accent-deep: #e07a45;
+  --ad-soft: #412d24;
+  --ad-blue: #83c1ee;
+  --ad-event: #6fa3d0;
+  --ad-ice: #243649;
+  --ad-canvas: #14181e;
+  --ad-canvas-dot: #333e4a;
+  --ad-shadow: 0 3px 10px rgba(0, 0, 0, .28);
+  --ad-shadow-sm: 0 2px 5px rgba(0, 0, 0, .22);
+}
+body.light .ad-overview,
+body.light .ad-pbc,
+body.light .ad-design,
+body.light .ad-run,
+body.light .ad-preview,
+body.light .ad-subtabs,
+body.light .ad-ws,
+body.light .ad-candidate-note {
+  --ad-paper: #ffffff;
+  --ad-wash: #f7f8fa;
+  --ad-line: #e1e6ee;
+  --ad-ink: #232a35;
+  --ad-dim: #647082;
+  --ad-accent: #c45120;
+  --ad-accent-deep: #b54818;
+  --ad-soft: #fff1e8;
+  --ad-blue: #236da8;
+  --ad-event: #5b8fc4;
+  --ad-ice: #edf5fc;
+  --ad-canvas: #fafafa;
+  --ad-canvas-dot: #e1e6ee;
+  --ad-shadow: 0 2px 5px rgba(25, 40, 62, .03);
+  --ad-shadow-sm: 0 2px 5px rgba(25, 40, 62, .03);
+}
+/* AD 页面沿用原型「单一白色主画布」：只给 AD 视图改舞台底色与留白。 */
+body.light .stage.ad-stage { background: #fff; }
+body:not(.light) .stage.ad-stage { background: #1d2128; }
+.stage.ad-stage { padding: 18px 24px 60px; }
+@media (max-width: 1380px) {
+  .stage.ad-stage { padding: 14px 18px 60px; }
+}
+@media (max-width: 820px) {
+  .stage.ad-stage { padding: 12px 10px 60px; }
+}
+.stage.ad-stage .ph { margin-bottom: 8px; }

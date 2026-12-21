@@ -65,6 +65,13 @@ const VIEWS = {
 };
 
 const current = computed(() => VIEWS[S.view] || ProjectsView);
+// AD 工作台（整体 AD / PBC AD 下钻）沿用原型单一白色主画布：舞台底色与留白只在 AD 生效。
+const adStage = computed(() => S.view === 'ad' || (S.view === 'plan' && S.editArt === 'ad'));
+// AD 工作台（整体 AD 与 PBC 下钻）默认收起右侧运行时栏，把首屏留给关系图与 PBC AD；
+// 仍可从顶栏「显示右栏」手动展开。只在进入 AD 视图时自动收起一次，不覆盖用户随后手动切换的选择。
+watch(adStage, (on) => {
+  if (on) S.rpOpen = false;
+});
 const conversationURL = computed(() => buildConversationURL());
 
 const backlogParams = ['backlogProject', 'backlogUnit', 'backlogGeneration', 'backlogRun'];
@@ -296,7 +303,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="topbar">
+  <div class="topbar" :class="{ 'ad-topbar': adStage }">
     <!-- 产品名「锦程」与对外说法「智能应用工厂」口径见 docs/glossary.md；
          仓库标识仍叫 i3-composer，界面只写产品名，不混用代码标识。 -->
     <div class="brand">
@@ -358,7 +365,7 @@ onUnmounted(() => {
 
   <div class="body" :class="{ 'drawer-open': S.agentDrawerOpen }">
     <SideBar />
-    <main class="stage">
+    <main class="stage" :class="{ 'ad-stage': adStage }">
       <BacklogRunVerification v-if="focusedBacklog" :target="backlogTarget" />
       <component v-else :is="current" />
     </main>
@@ -375,6 +382,10 @@ onUnmounted(() => {
 
 <style scoped>
 .conversation-link{ text-decoration:none }
+/* AD 页窄屏：让顶栏按内容换行撑开，避免固定 52px 把第二行按钮裁成一条橙色残影。 */
+@media (max-width: 820px) {
+  .topbar.ad-topbar { flex: 0 0 auto; height: auto; }
+}
 /* 主行动按钮的悬停交给 .btn.primary 自己的提亮：这里再改字色会把橙底压成白字。 */
 .conversation-link:hover{ filter:brightness(1.08) }
 

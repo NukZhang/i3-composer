@@ -1,0 +1,39 @@
+{
+  "stageWidth": 1308,
+  "rightPaneDisplay": "none",
+  "topo": {
+    "x": 266,
+    "y": 324,
+    "w": 1260,
+    "h": 1518,
+    "bottom": 1842
+  },
+  "pbcHead": {
+    "x": 266,
+    "y": 222,
+    "w": 1260,
+    "h": 29,
+    "bottom": 252
+  },
+  "strip": {
+    "x": 266,
+    "y": 254,
+    "w": 1260,
+    "h": 27,
+    "bottom": 280
+  },
+  "tabs": {
+    "x": 266,
+    "y": 282,
+    "w": 1260,
+    "h": 32,
+    "bottom": 314
+  },
+  "fonts": {
+    "title": "19px",
+    "tab": "13px",
+    "topoStrong": "13px",
+    "topoSmall": "12px"
+  },
+  "overflowX": false
+}
